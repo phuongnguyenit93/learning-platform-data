@@ -1,33 +1,33 @@
-# OptimisticLockingFailureException và cách phản hồi cho bên gọi trong Spring Data Couchbase
+# `OptimisticLockingFailureException` and How to Respond to the Caller in Spring Data Couchbase
 
-## 1. Bối cảnh: xung đột ghi là kết quả cần được xử lý, không chỉ là lỗi kỹ thuật
+## 1. Context: A Write Conflict Is an Expected Outcome to Handle, Not Just a Technical Error
 
-Trong Spring Data Couchbase, một entity có thể được nhiều request hoặc worker đọc và cập nhật đồng thời. Cơ chế **optimistic locking** dùng **CAS (Compare-And-Swap)** của Couchbase để phát hiện phiên bản mà một writer định ghi đã bị thay đổi.
+In Spring Data Couchbase, an entity may be read and updated concurrently by multiple requests or workers. **Optimistic locking** uses Couchbase **CAS (Compare-And-Swap)** to detect when the version a writer intends to overwrite has changed.
 
-Khi dùng entity gắn `@Version` qua đường Spring Data hỗ trợ, một phiên bản cũ cố ghi đè phiên bản mới có thể dẫn tới ngoại lệ thuộc nhóm **`org.springframework.dao.OptimisticLockingFailureException`**.
+When using an entity annotated with `@Version` through a supported Spring Data path, an attempt by an older version to overwrite a newer version can raise an exception in the **`org.springframework.dao.OptimisticLockingFailureException`** family.
 
-Ví dụ, hai quản trị viên đồng thời sửa khóa học:
+For example, two administrators concurrently edit a course:
 
 ```text
-09:00   Admin A đọc Course K, version=c0
-09:00   Admin B đọc Course K, version=c0
-09:02   Admin A đổi tiêu đề và save với c0
-        -> thành công; document nhận CAS c1
-09:04   Admin B đổi giá từ snapshot c0 rồi save với c0
-        -> xung đột: CAS hiện hành đã là c1
+09:00   Admin A reads Course K, version=c0
+09:00   Admin B reads Course K, version=c0
+09:02   Admin A changes title and saves with c0
+        -> success; document receives CAS c1
+09:04   Admin B changes price from snapshot c0 and saves with c0
+        -> conflict: current CAS is already c1
 ```
 
-Nếu hệ thống bỏ qua xung đột rồi dùng `upsert` hoặc nạp version mới để ép lưu bản B, thao tác B có thể ghi đè tiêu đề mà A vừa sửa. Vì thế:
+If the system ignored the conflict and used `upsert` or fetched the latest version to force-save B, B's write could overwrite the title A just changed. Therefore:
 
-> **Optimistic locking failure là thông tin rằng một giả định về trạng thái dữ liệu không còn đúng.** Ứng dụng phải quyết định người gọi nên đọc lại, hòa giải thay đổi, thử lại có kiểm soát hay nhận một kết quả xung đột.
+> **An optimistic locking failure signals that an assumption about data state is no longer true.** The application must decide whether the caller should reload, reconcile changes, retry in a controlled way, or receive a conflict response.
 
-Bài này tập trung vào **cách phân loại, bắt, chuyển đổi và phản hồi** lỗi optimistic locking trong các tầng repository, service, REST API và reactive; đồng thời làm rõ khi nào chọn HTTP `409 Conflict`, `412 Precondition Failed`, `428 Precondition Required` hoặc lỗi khác.
+This article focuses on **how to classify, catch, translate, and respond to** optimistic locking errors across repository, service, REST API, and reactive layers — while clarifying when to choose HTTP `409 Conflict`, `412 Precondition Failed`, `428 Precondition Required`, or other status codes.
 
-## 2. Hiểu đúng cơ chế dẫn đến `OptimisticLockingFailureException`
+## 2. Understanding What Leads to `OptimisticLockingFailureException`
 
-### 2.1. `@Version` liên kết entity với CAS
+### 2.1. `@Version` Links the Entity to CAS
 
-Couchbase quản lý một token CAS cho phiên bản của mỗi document. Khi Spring Data Couchbase đọc document bằng mapping hỗ trợ, token được gán vào thuộc tính:
+Couchbase manages a CAS token for each document version. When Spring Data Couchbase reads a document via supported mapping, that token is assigned to the version property:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -66,21 +66,21 @@ public class CourseDocument {
 
     public void rename(String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tên khóa học không hợp lệ");
+            throw new IllegalArgumentException("Invalid course title");
         }
         this.displayTitle = title;
     }
 
     public void changeTuition(int amount) {
         if (amount < 0) {
-            throw new IllegalArgumentException("Học phí không được âm");
+            throw new IllegalArgumentException("Tuition amount cannot be negative");
         }
         this.tuitionAmount = amount;
     }
 }
 ```
 
-Ở đây, `@Version` phải được import từ **`org.springframework.data.annotation.Version`**. Nó ánh xạ CAS của Couchbase, **không phải số đếm revision do ứng dụng tự tăng** và không phải `@jakarta.persistence.Version` của JPA.
+Here, `@Version` must be imported from **`org.springframework.data.annotation.Version`**. It maps Couchbase's CAS, **not an application-incremented revision counter** and not JPA's `@jakarta.persistence.Version`.
 
 Repository:
 
@@ -92,9 +92,9 @@ public interface CourseRepository
 }
 ```
 
-Một entity mới với `version == null` chưa mang CAS đã lưu. Một entity tải từ repository có version từ Couchbase. Khi cập nhật entity đã đọc, đường mapping có optimistic locking dùng CAS đó làm điều kiện ghi.
+A new entity with `version == null` has no saved CAS yet. An entity loaded from the repository carries its version from Couchbase. When updating a loaded entity, the optimistic-locking-enabled mapping path uses that CAS as the write condition.
 
-### 2.2. Hai bản cùng CAS: chỉ bản cập nhật hợp lệ trước có thể ghi
+### 2.2. Two Copies with the Same CAS: Only the First Valid Update Writes
 
 ```mermaid
 sequenceDiagram
@@ -110,31 +110,31 @@ sequenceDiagram
     C-->>B: body v0, CAS=c0
     A->>R: save(entityA, version=c0)
     R->>C: replace(K, bodyA, CAS=c0)
-    C-->>A: thành công, CAS=c1
+    C-->>A: success, CAS=c1
     B->>R: save(entityB, version=c0)
     R->>C: replace(K, bodyB, CAS=c0)
     C-->>R: CAS mismatch
     R-->>B: OptimisticLockingFailureException
 ```
 
-Sơ đồ minh họa loại lỗi thường gặp; **exception cụ thể còn tùy API và phiên bản thư viện**. Couchbase Java SDK trực tiếp thường dùng `CasMismatchException` cho mutation CAS không khớp, còn Spring Data có thể chuyển đổi lỗi sang hệ phân cấp exception của Spring.
+This diagram illustrates the typical error category; **the exact exception class depends on the API and library version**. The direct Couchbase Java SDK normally uses `CasMismatchException` for CAS mismatches on mutations, while Spring Data translates errors into Spring's exception hierarchy.
 
-### 2.3. Tại sao exception này là một cơ chế bảo vệ?
+### 2.3. Why Is This Exception a Protective Mechanism?
 
-Nếu B không bị từ chối, body từ snapshot cũ có thể làm mất một hoặc nhiều cập nhật của A. Một lỗi optimistic locking được trả đúng thời điểm giúp ứng dụng giữ nguyên phiên bản mới và chuyển quyết định **merge hay ghi đè** cho nơi có đủ ngữ cảnh nghiệp vụ.
+If B were not rejected, the body from its stale snapshot could wipe out one or more of A's updates. Raising an optimistic locking failure at the right time preserves the newer version and delegates the **merge vs. overwrite** decision to the layer with full business context.
 
-Điều quan trọng là phân biệt:
+Distinguish carefully:
 
-- **Lệnh ghi được từ chối do xung đột phiên bản:** thao tác ghi theo CAS không được áp dụng trên phiên bản hiện hành.
-- **Request HTTP có kết quả không xác định do timeout:** không thể suy ra server đã ghi hay chưa.
-- **Document bị xóa hoặc hết TTL:** document có thể không còn để thay thế; đây không nhất thiết là lỗi CAS mismatch.
-- **Không đủ quyền truy cập:** không phải xung đột phiên bản.
+- **Write rejected due to version conflict:** the CAS-checked write was not applied to the current version.
+- **HTTP request outcome unknown due to timeout:** you cannot infer whether the server committed or not.
+- **Document deleted or TTL expired:** the document is no longer present to replace; this is not necessarily a CAS mismatch.
+- **Insufficient access permissions:** not a version conflict.
 
-Không gộp mọi trường hợp vào cùng một mã lỗi hoặc cùng một chiến lược retry.
+Never collapse all of these cases into the same error code or the same retry policy.
 
-## 3. Phân biệt ba tầng lỗi: Couchbase SDK, Spring Data và API
+## 3. Distinguishing Three Error Layers: Couchbase SDK, Spring Data, and API
 
-Một ứng dụng có thể đi qua các tầng:
+An application typically spans these layers:
 
 ```text
 HTTP Controller
@@ -143,86 +143,86 @@ Application Service
       |
 Spring Data Repository / CouchbaseTemplate
       |
-Couchbase Java SDK và Couchbase Server
+Couchbase Java SDK and Couchbase Server
 ```
 
-Lỗi tại mỗi tầng có ý nghĩa gần nhau nhưng không nhất thiết có cùng class.
+Errors at each layer share related semantics without necessarily sharing the same class.
 
-| Nguồn | Loại lỗi tiêu biểu | Ý nghĩa |
+| Source | Typical Error Type | Meaning |
 | --- | --- | --- |
-| Couchbase Java SDK, mutation có CAS | `CasMismatchException` | Token CAS client gửi không còn khớp |
-| Spring Data, optimistic locking | `OptimisticLockingFailureException` hoặc subtype | Entity mang phiên bản cũ không thể lưu hợp lệ |
-| Couchbase Java SDK, tạo document | `DocumentExistsException` | Document ID đích đã tồn tại |
-| Couchbase Java SDK, cập nhật/xóa | `DocumentNotFoundException` | Document không còn ở key đích |
-| API HTTP có điều kiện `If-Match` | `412 Precondition Failed` | Phiên bản mà client dùng làm điều kiện không còn khớp |
-| API command không mang điều kiện HTTP | `409 Conflict` | Không thể hoàn tất vì trạng thái hiện hành xung đột với ý định |
-| API yêu cầu `If-Match` nhưng bị thiếu | `428 Precondition Required` | Client phải cung cấp điều kiện phiên bản |
+| Couchbase Java SDK, CAS mutation | `CasMismatchException` | CAS token sent by client no longer matches |
+| Spring Data, optimistic locking | `OptimisticLockingFailureException` or subtype | Entity holding a stale version cannot be saved |
+| Couchbase Java SDK, create document | `DocumentExistsException` | Target document ID already exists |
+| Couchbase Java SDK, update/delete | `DocumentNotFoundException` | Document no longer exists at target key |
+| Conditional HTTP API with `If-Match` | `412 Precondition Failed` | Version supplied as precondition by client no longer matches |
+| Command API without HTTP precondition | `409 Conflict` | Cannot complete because current state conflicts with intent |
+| API requiring `If-Match` when omitted | `428 Precondition Required` | Client must supply a version precondition |
 
-**Lưu ý:** Đây là bảng tương quan ngữ nghĩa, **không phải ánh xạ một-một bắt buộc của mọi exception sang status**. Một exception từ repository có thể được application service chuyển thành lỗi domain trước khi tới controller. Việc chọn 409 hay 412 phụ thuộc **hợp đồng HTTP có yêu cầu điều kiện phiên bản cụ thể hay không**.
+**Note:** This is a semantic correlation table, **not a mandatory one-to-one mapping from every exception to a status code**. An exception from a repository may be translated into a domain error by the application service before reaching the controller. Choosing `409` vs. `412` depends on **whether the HTTP contract requires a specific version precondition**.
 
-### 3.1. `OptimisticLockingFailureException` thuộc Spring DAO
+### 3.1. `OptimisticLockingFailureException` Belongs to Spring DAO
 
-Import quan trọng:
+Key import:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
 ```
 
-Đây là exception trong Spring DAO hierarchy. Các phiên bản và đường thao tác khác nhau có thể dùng subtype hoặc chuyển đổi khác nhau. Khi xử lý ở biên service/REST, nên bắt một loại đủ phù hợp với đường thực thi đã chọn, và dùng integration test để xác minh ngoại lệ được ném ra thực tế.
+This is an exception in the Spring DAO hierarchy. Different versions and operational paths may use subtypes or different translations. When handling it at the service/REST boundary, catch a type suited to your chosen execution path and verify the actual thrown exception with integration tests.
 
-Không giả định mọi lỗi `save` là optimistic locking. Ví dụ cùng `@Id` nhưng `@Version == null` có thể đưa đường save versioned vào **insert**, dẫn tới lỗi key đã tồn tại thay vì stale CAS. Cũng không suy luận rằng SQL++ UPDATE hoặc SDK upsert trực tiếp sẽ đọc annotation `@Version`.
+Do not assume every `save` failure is optimistic locking. For example, having an existing `@Id` with `@Version == null` routes versioned `save` into **insert**, producing a duplicate-key error rather than a stale CAS error. Nor do SQL++ `UPDATE` statements or direct SDK `upsert` calls inspect `@Version`.
 
-## 4. Chọn mã HTTP nào khi có xung đột?
+## 4. Which HTTP Status Code Should You Return on Conflict?
 
-Một API chất lượng không nên trả chung `500 Internal Server Error` cho mọi optimistic locking conflict. Xung đột xảy ra trong concurrency bình thường, và client có thể có hành động phục hồi rõ ràng.
+A well-designed API should not return a generic `500 Internal Server Error` for every optimistic locking conflict. Conflicts happen during normal concurrency, and callers can take clear recovery actions.
 
-### 4.1. Bảng quyết định
+### 4.1. Decision Table
 
-| Tình huống API | Phản hồi thường phù hợp | Hành động được gợi ý cho bên gọi |
+| API Situation | Typically Appropriate Response | Suggested Caller Action |
 | --- | --- | --- |
-| Client gửi `If-Match` đại diện phiên bản cũ | **412 Precondition Failed** | GET lại, so sánh thay đổi rồi gửi điều kiện mới nếu vẫn muốn sửa |
-| Client không gửi `If-Match` trong API bắt buộc | **428 Precondition Required** | GET resource và gửi `If-Match` |
-| Command nội bộ read–modify–write gặp CAS conflict, không có precondition từ client | **409 Conflict** | Retry an toàn hoặc yêu cầu người dùng giải quyết, tùy nghiệp vụ |
-| Hai lệnh tạo cùng key và không được phép ghi đè | **409 Conflict** (hoặc hợp đồng create khác) | Kiểm tra ID/ý định; không tự upsert |
-| Không đủ số lượng sau khi tải lại | **409 Conflict** hoặc lỗi domain được công bố | Thay đổi yêu cầu/chọn phương án khác |
-| Document đã bị xóa/hết TTL | **404 Not Found** hoặc quy tắc vòng đời riêng | Không tự động tái tạo nếu đang update-only |
-| Request sai payload | **400 Bad Request** hoặc **422 Unprocessable Content** theo hợp đồng | Sửa dữ liệu đầu vào |
-| Token hoặc quyền truy cập không hợp lệ | **401/403** theo cơ chế xác thực | Xác thực hoặc xin quyền; không tiết lộ dữ liệu |
-| Couchbase tạm không khả dụng | **503 Service Unavailable** hoặc lỗi hạ tầng thích hợp | Retry có backoff và idempotency theo chính sách |
-| Ghi bị timeout, commit chưa rõ | Mã lỗi tạm thời theo API; **không kết luận chưa commit** | Đối soát bằng operation ID/đọc lại trước khi phát lại tác dụng |
+| Client sent `If-Match` representing a stale version | **412 Precondition Failed** | Re-GET, compare changes, resend with new precondition if still desired |
+| Client omitted `If-Match` on an endpoint requiring it | **428 Precondition Required** | GET the resource and include `If-Match` |
+| Internal RMW command hit CAS conflict without client precondition | **409 Conflict** | Safe retry or ask user to resolve, per business rules |
+| Two creates target the same key and overwrite is forbidden | **409 Conflict** (or other create contract) | Check ID/intent; do not blindly upsert |
+| Insufficient quantity after reloading | **409 Conflict** or documented domain error | Adjust request / choose another option |
+| Document deleted / TTL expired | **404 Not Found** or dedicated lifecycle rule | Do not auto-recreate when update-only |
+| Invalid request payload | **400 Bad Request** or **422 Unprocessable Content** per contract | Fix input data |
+| Invalid token or access rights | **401`/`403` per auth mechanism | Authenticate or request permission; do not leak data |
+| Couchbase temporarily unavailable | **503 Service Unavailable** or appropriate infra error | Retry with backoff and idempotency per policy |
+| Write timed out, commit unknown | Transient error per API; **do not assume uncommitted** | Reconcile via operation ID / re-read before replaying effects |
 
-Đây là **gợi ý thiết kế API**, không phải yêu cầu Couchbase bắt buộc trả các status trên. Tầng application cần biết request đang thực hiện command nào, client có gửi điều kiện phiên bản hay không, và có được phép retry tự động không.
+These are **API design recommendations**, not rules enforced by Couchbase itself. The application layer needs to know which command a request is executing, whether the client sent a version precondition, and whether automatic retries are permitted.
 
-### 4.2. `409 Conflict` và `412 Precondition Failed` khác nhau ra sao?
+### 4.2. How Do `409 Conflict` and `412 Precondition Failed` Differ?
 
-**409 Conflict** mô tả việc request không phù hợp trạng thái hiện tại của resource theo quy tắc ứng dụng. Ví dụ một worker muốn chuyển một enrollment từ `CANCELLED` thành `ACTIVE`, nhưng trạng thái hiện hành không cho phép.
+**409 Conflict** indicates the request clashes with the resource's current state under application rules — for example, a worker tries to transition an enrollment from `CANCELLED` to `ACTIVE` when the current state forbids it.
 
-**412 Precondition Failed** là kết quả khi một **điều kiện HTTP** như `If-Match` không được đáp ứng. Ví dụ trình duyệt nói “chỉ sửa nếu resource vẫn là phiên bản tôi thấy khi mở trang”, nhưng resource đã đổi.
+**412 Precondition Failed** applies when an **HTTP precondition** such as `If-Match` is not met — for example, the browser says "only update if the resource is still the version I saw when opening the page", and the resource has since changed.
 
-Với một endpoint có yêu cầu `If-Match`:
+For an endpoint requiring `If-Match`:
 
-- Không khớp ngay khi kiểm tra: trả **412**.
-- Khớp lúc kiểm tra nhưng writer khác chen vào trước lệnh save: **CAS mismatch cũng có thể được dịch thành 412** trong hợp đồng đó, vì điều kiện phiên bản client đã gửi không còn đúng tại thời điểm ghi.
-- Nếu điều kiện khớp nhưng nghiệp vụ từ chối vì trạng thái không hợp lệ: có thể trả **409** với mã lỗi domain cụ thể.
+- Mismatch right at check time: return **412**.
+- Matched at check time, then another writer intervened before save: **a CAS mismatch may also be translated to 412** under that contract, because the client's version precondition was no longer true at write time.
+- Precondition matched, yet business logic rejects due to invalid state: return **409** with a specific domain error code.
 
-Không nên đổi xung đột 412 thành 500 chỉ vì exception xuất phát từ cơ sở dữ liệu.
+Never turn a 412 conflict into 500 just because the underlying exception came from the database.
 
-### 4.3. `428 Precondition Required` dùng khi nào?
+### 4.3. When to Use `428 Precondition Required`?
 
-Khi endpoint PUT/PATCH muốn buộc client dùng điều kiện phiên bản, thiếu `If-Match` phải được nhận diện rõ:
+When a PUT/PATCH endpoint requires clients to send a version precondition, a missing `If-Match` header should be rejected explicitly:
 
 ```http
 HTTP/1.1 428 Precondition Required
 Content-Type: application/problem+json
 ```
 
-Điều này giúp ngăn trường hợp client cũ gửi dữ liệu từ một form cũ nhưng không biết phải cung cấp phiên bản. Nếu endpoint cho phép cập nhật vô điều kiện theo thiết kế, không nên tự áp đặt 428 lên mọi request.
+This prevents older clients from submitting stale form data unaware that versioning is required. Conversely, if an endpoint is intentionally designed for unconditional updates, do not enforce 428 on every request.
 
-## 5. Phản hồi lỗi bằng Problem Details có cấu trúc
+## 5. Returning Structured Errors via Problem Details
 
-Một response chỉ chứa chuỗi `"OptimisticLockingFailureException"` không hữu ích cho người dùng và có thể làm lộ chi tiết nội bộ. Nên trả thông báo ổn định, mã lỗi máy đọc được và hành động phù hợp.
+A response containing only `"OptimisticLockingFailureException"` is unhelpful to users and may expose internal details. Return a stable message, a machine-readable error code, and actionable guidance.
 
-Ví dụ cho `409`:
+Example for `409`:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -232,14 +232,14 @@ Content-Type: application/problem+json
 ```json
 {
   "type": "about:blank",
-  "title": "Dữ liệu đã thay đổi",
+  "title": "Data has changed",
   "status": 409,
-  "detail": "Tài liệu đã được cập nhật bởi một yêu cầu khác. Hãy tải lại trước khi thử lưu.",
+  "detail": "The document was updated by another request. Please reload before saving.",
   "code": "DOCUMENT_VERSION_CONFLICT"
 }
 ```
 
-Ví dụ cho `412`:
+Example for `412`:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -249,30 +249,30 @@ Content-Type: application/problem+json
 ```json
 {
   "type": "about:blank",
-  "title": "Phiên bản không còn hợp lệ",
+  "title": "Version no longer valid",
   "status": 412,
-  "detail": "Phiên bản đã xem không còn là phiên bản hiện tại của tài liệu.",
+  "detail": "The viewed version is no longer the current version of the document.",
   "code": "STALE_RESOURCE_VERSION"
 }
 ```
 
-Các trường `type`, `title`, `status`, `detail` thuộc mô hình HTTP Problem Details; `code` là extension do ứng dụng quy định. Không dùng `detail` để trả stack trace, thông tin cluster, bucket/collection bí mật hoặc payload của tenant khác.
+`type`, `title`, `status`, and `detail` belong to HTTP Problem Details; `code` is an application-defined extension. Never put stack traces, cluster details, secret bucket/collection names, or another tenant's payload into `detail`.
 
-### 5.1. Một response tốt nên giúp caller quyết định
+### 5.1. A Good Response Helps the Caller Decide
 
-Client có thể dựa vào:
+Clients can rely on:
 
-- **HTTP status**: phân biệt conflict, điều kiện phiên bản, lỗi xác thực hay hạ tầng.
-- **`code` ổn định**: như `STALE_RESOURCE_VERSION` hoặc `OUT_OF_STOCK` để chọn luồng UI.
-- **Thông điệp dễ hiểu**: người dùng cần tải lại hoặc so sánh thay đổi.
-- **Correlation/request ID**: giúp bộ phận vận hành truy vết; giá trị phải phù hợp quy tắc bảo mật.
-- **Thông tin phiên bản mới**: chỉ trả nếu caller có quyền đọc và API thật sự có nhu cầu; không bắt buộc kèm snapshot mới trong error.
+- **HTTP status:** distinguishes conflict, version precondition failure, auth errors, or infrastructure failures.
+- **Stable `code`:** such as `STALE_RESOURCE_VERSION` or `OUT_OF_STOCK` to drive UI flows.
+- **Clear message:** tells users to reload or compare changes.
+- **Correlation/request ID:** helps operations trace logs; ensure the value conforms to security policy.
+- **New version details:** include only if the caller is authorized to read and the API genuinely needs it; embedding the new snapshot in errors is not mandatory.
 
-Không cần công khai CAS số 64 bit thô trong body lỗi. CAS không phải secret, nhưng công khai mọi thông tin nội bộ khi không cần thiết làm phức tạp hợp đồng và có thể tăng nguy cơ lộ thông tin.
+There is no need to expose the raw 64-bit numeric CAS in the error body. CAS is not a secret, yet unnecessarily leaking internal metadata complicates the contract and increases information exposure.
 
-## 6. REST Controller Advice: xử lý lỗi optimistic locking tập trung
+## 6. REST Controller Advice: Centralized Handling of Optimistic Locking Errors
 
-Với Spring Framework 6/Spring Boot 3, có thể dùng `ProblemDetail` và `@RestControllerAdvice`. Ví dụ sau tách lỗi optimistic locking thông thường khỏi lỗi tiền điều kiện của API.
+With Spring Framework 6 / Spring Boot 3, you can use `ProblemDetail` and `@RestControllerAdvice`. The example below separates general optimistic locking conflicts from API precondition failures.
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -291,8 +291,8 @@ public class ApiConflictExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.CONFLICT,
-            "Tài liệu đã được sửa đồng thời. Hãy tải lại và thử lại khi phù hợp.");
-        problem.setTitle("Dữ liệu đã thay đổi");
+            "The document was modified concurrently. Please reload and retry when appropriate.");
+        problem.setTitle("Data has changed");
         problem.setProperty("code", "DOCUMENT_VERSION_CONFLICT");
 
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
@@ -304,8 +304,8 @@ public class ApiConflictExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.PRECONDITION_FAILED,
-            "Phiên bản tài liệu mà bên gọi cung cấp không còn hợp lệ.");
-        problem.setTitle("Điều kiện phiên bản thất bại");
+            "The document version supplied by the caller is no longer valid.");
+        problem.setTitle("Version precondition failed");
         problem.setProperty("code", "STALE_RESOURCE_VERSION");
 
         return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED)
@@ -318,8 +318,8 @@ public class ApiConflictExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.PRECONDITION_REQUIRED,
-            "Yêu cầu cập nhật phải gửi If-Match từ lần đọc trước.");
-        problem.setTitle("Thiếu điều kiện phiên bản");
+            "Update request must include If-Match from a prior read.");
+        problem.setTitle("Missing version precondition");
         problem.setProperty("code", "VERSION_PRECONDITION_REQUIRED");
 
         return ResponseEntity.status(HttpStatus.PRECONDITION_REQUIRED)
@@ -340,16 +340,16 @@ class VersionRequiredException extends RuntimeException {
 }
 ```
 
-Ví dụ xử lý này cho thấy **hai hướng response khác nhau**:
+This handler shows **two distinct response paths**:
 
-1. Nếu lỗi `OptimisticLockingFailureException` đi đến handler chung, trả **409**.
-2. Nếu service đang thực hiện endpoint yêu cầu `If-Match`, service có thể chuyển lỗi version thành **`StaleResourceVersionException`** để handler trả **412**.
+1. If `OptimisticLockingFailureException` reaches the general handler, return **409**.
+2. If a service is executing an endpoint requiring `If-Match`, the service can translate the version failure into **`StaleResourceVersionException`** so the handler returns **412**.
 
-Không nên để một advice chung tự đoán client đã gửi `If-Match` chỉ dựa vào chuỗi thông báo của exception. Tầng ứng dụng phải biết đúng hợp đồng đang được thực thi.
+Do not let generic advice guess whether the client sent `If-Match` by inspecting exception message strings. The application layer must know which contract is being executed.
 
-**Các class ngoại lệ domain trong snippet chỉ minh họa.** Ứng dụng có thể tổ chức chúng ở package riêng, bổ sung `requestId`/log đã được kiểm soát và quy tắc mapping cho `404`, `400`, `503`.
+**The domain exception classes in the snippet are illustrative only.** Real applications can place them in a dedicated package, add sanitized `requestId`/logging, and define mapping rules for `404`, `400`, and `503`.
 
-### 6.1. Không bắt lỗi quá rộng
+### 6.1. Do Not Catch Too Broadly
 
 Anti-pattern:
 
@@ -357,23 +357,23 @@ Anti-pattern:
 try {
     repository.save(entity);
 } catch (Exception ex) {
-    throw new RuntimeException("Lưu thất bại, vui lòng thử lại");
+    throw new RuntimeException("Save failed, please try again");
 }
 ```
 
-Nhánh này đánh đồng xung đột bình thường với lỗi mạng, thiếu quyền, dữ liệu không hợp lệ hoặc lỗi chương trình. Nếu handler phía trên chỉ trả 500, client không biết cần đọc lại hay gửi yêu cầu mới.
+This lumps normal concurrency conflicts together with network failures, missing permissions, invalid data, and program bugs. If an outer handler turns that into `500`, the client has no idea whether to reload or fix input.
 
-Nên:
+Instead:
 
-- Bắt **loại exception dự kiến** tại ranh giới phù hợp.
-- Bảo toàn exception nguyên nhân để log nội bộ có thể phân tích.
-- Chuyển sang lỗi domain khi cần thêm ngữ cảnh của request.
-- Để lỗi chưa biết đi qua chính sách xử lý 5xx/hạ tầng thích hợp.
-- Không biến mọi lỗi thành retry tự động.
+- Catch **expected exception types** at the right boundary.
+- Preserve the cause exception so internal logs can diagnose it.
+- Translate to domain errors when request context is needed.
+- Let unknown failures flow through appropriate 5xx/infrastructure handling.
+- Never turn every error into an automatic retry.
 
-## 7. Service read–modify–write: chuyển lỗi theo ngữ nghĩa
+## 7. Read–Modify–Write Service: Translating Errors by Semantics
 
-Một service đơn giản muốn đổi tiêu đề course dựa trên phiên bản mới nhất:
+A simple service renaming a course based on the latest version:
 
 ```java
 import java.util.NoSuchElementException;
@@ -392,43 +392,43 @@ public final class CourseService {
 
         CourseDocument loaded = repository.findById(
             authorizedDocumentId
-        ).orElseThrow(() -> new NoSuchElementException("Không tìm thấy course"));
+        ).orElseThrow(() -> new NoSuchElementException("Course not found"));
 
-        // Ví dụ giả định tầng gọi đã kiểm tra quyền với tenant của course.
+        // Example assumes the calling layer already verified permission for the course's tenant.
         loaded.rename(title);
 
         try {
             return repository.save(loaded);
         } catch (OptimisticLockingFailureException conflict) {
-            // Với endpoint không dùng If-Match:
-            // cho phép advice chung trả 409 Conflict.
+            // For endpoints not using If-Match:
+            // allow the shared advice to return 409 Conflict.
             throw conflict;
         }
     }
 }
 ```
 
-Bản thân `catch ... throw conflict` có thể bỏ đi nếu service không cần log/đo lường thêm. Nó được viết ra để chỉ rõ **không dùng một stale entity để ghi đè vô điều kiện**.
+The `catch ... throw conflict` itself can be omitted if the service needs no extra logging or metrics. It is written out here to highlight **never using a stale entity for an unconditional overwrite**.
 
-Đây là **một lần thử** từ trạng thái mới nhất ngay trong request. Nó phát hiện writer chen vào giữa `findById` và `save`, nhưng **chưa bảo vệ** phiên bản mà người dùng đã mở trên giao diện từ trước.
+This represents **a single attempt** from the latest state within the request. It catches a writer interleaving between `findById` and `save`, yet **does not protect** the version a user opened earlier in a UI.
 
-### 7.1. Vì sao một request có thể “đúng CAS” mà vẫn ghi đè form cũ?
+### 7.1. Why Can a Request Have a "Valid CAS" Yet Still Overwrite an Old Form?
 
 ```text
-09:00: Client GET Course, nhận bản c0
-09:05: Admin khác lưu bản c1
-09:30: Client PUT payload dựng từ bản c0
-09:30: Service đọc latest c1 rồi ghi với c1
-        -> có thể thành công dù người dùng chưa xem c1
+09:00: Client GET Course, receives version c0
+09:05: Another admin saves version c1
+09:30: Client PUTs payload built from version c0
+09:30: Service reads latest c1 then writes with c1
+        -> can succeed even though the user never saw c1
 ```
 
-Ở đây, CAS chỉ bảo vệ cửa sổ **09:30 từ đọc tới ghi**. Vì request không mang token của bản c0 mà người dùng thực sự đã xem, server không biết client đang sửa một snapshot cũ.
+Here, CAS protects only the **09:30 read-to-write** window. Because the request did not carry the token of `c0` that the user actually saw, the server has no way of knowing the client is submitting from a stale snapshot.
 
-Để chống mất cập nhật từ giao diện, API cần một hợp đồng **conditional write**.
+To prevent lost updates from UIs, the API needs a **conditional write** contract.
 
-## 8. ETag/If-Match: trả 412 cho phiên bản client đã xem
+## 8. `ETag`/`If-Match`: Returning `412` for the Version the Client Viewed
 
-Một API có thể trả **ETag** đại diện cho phiên bản document khi GET, rồi yêu cầu PUT/PATCH gửi lại qua **If-Match**.
+An API can return an **`ETag`** representing the document version on GET, then require PUT/PATCH to send it back via **`If-Match`**.
 
 ```http
 GET /api/courses/course::acme::java-101
@@ -437,48 +437,48 @@ HTTP/1.1 200 OK
 ETag: "cas-2f9a"
 Content-Type: application/json
 
-{"courseId":"java-101","displayTitle":"Java căn bản"}
+{"courseId":"java-101","displayTitle":"Java Fundamentals"}
 ```
 
-Client gửi:
+The client sends:
 
 ```http
 PUT /api/courses/course::acme::java-101/title
 If-Match: "cas-2f9a"
 Content-Type: application/json
 
-{"displayTitle":"Java cơ bản"}
+{"displayTitle":"Java Basics"}
 ```
 
-ETag trên là **ví dụ minh họa định dạng**, không phải CAS thật từ cluster. Khi triển khai, nên mã hóa CAS 64 bit thành **chuỗi opaque ổn định**; tránh truyền qua số JavaScript có thể làm mất độ chính xác. Ví dụ URL dùng trực tiếp document ID để khớp với tham số `id` của controller; API production có thể dùng mã public và phân giải sang document ID theo tenant đã xác thực, tránh để caller tự quyết định namespace.
+The ETag above is a **format illustration**, not a real CAS from a cluster. In implementation, encode the 64-bit CAS into a **stable opaque string**; avoid passing it through JavaScript numbers that can lose precision. The URL example uses the document ID directly to match the controller's `id` parameter; production APIs can use a public code and resolve it to the document ID under the authenticated tenant, preventing callers from dictating key namespaces.
 
-Một trình tự đúng:
+A sound sequence:
 
-1. Xác thực người gọi, xác định tenant và document ID được phép thao tác.
-2. Kiểm tra `If-Match` có mặt, đúng cú pháp và được hỗ trợ.
-3. Đọc entity hiện hành cùng CAS.
-4. So ETag hiện hành với token mà client gửi.
-5. Nếu không khớp, trả **412** mà không sửa dữ liệu.
-6. Nếu khớp, thực hiện thay đổi nghiệp vụ trên entity vừa đọc.
-7. Gọi `save` với CAS từ entity đó.
-8. Nếu writer khác chen vào trước bước 7 khiến `OptimisticLockingFailureException`, trả **412** theo cùng hợp đồng.
-9. Nếu lưu thành công, trả ETag mới cho phiên bản vừa lưu.
+1. Authenticate the caller and determine the allowed tenant and document ID.
+2. Verify `If-Match` is present, syntactically valid, and supported.
+3. Read the current entity along with its CAS.
+4. Compare the current ETag with the token sent by the client.
+5. On mismatch, return **412** without mutating data.
+6. On match, apply business changes onto the newly read entity.
+7. Call `save` with that entity's CAS.
+8. If another writer intervenes before step 7 and triggers `OptimisticLockingFailureException`, return **412** under the same contract.
+9. On successful save, return the new ETag for the newly saved version.
 
-### 8.1. Tại sao phải dùng CAS dù đã kiểm tra If-Match?
+### 8.1. Why Still Use CAS Even After Checking `If-Match`?
 
-Bởi vì vẫn có một cửa sổ race:
+Because a race window still exists:
 
 ```text
-T0: Server đọc c0; If-Match của client là c0 -> khớp
-T1: Worker khác ghi document -> CAS đổi thành c1
-T2: Server save dựa trên c0
+T0: Server reads c0; client's If-Match is c0 -> match
+T1: Another worker writes document -> CAS changes to c1
+T2: Server saves based on c0
 ```
 
-Nếu bước T2 không dùng CAS, kiểm tra ở T0 sẽ trở nên vô nghĩa: worker có thể chen vào **sau bước so phiên bản nhưng trước bước ghi**. Spring Data `@Version` giúp chặn thao tác này khi đường lưu hỗ trợ optimistic locking.
+If step T2 omits CAS, the check at T0 becomes meaningless: a worker can slip in **after the version comparison and before the write**. Spring Data's `@Version` blocks that stale save whenever the save path supports optimistic locking.
 
-### 8.2. Một codec ETag giản lược cho CAS 64 bit
+### 8.2. A Simplified ETag Codec for 64-bit CAS
 
-Đoạn sau quy định API **chỉ hỗ trợ một strong ETag duy nhất** trong If-Match, không hỗ trợ danh sách tag hoặc ký hiệu `*`. Trong HTTP đầy đủ, `If-Match` có thể mang nhiều giá trị; nếu muốn hỗ trợ, phải dùng parser phù hợp thay vì xử lý chuỗi giản lược.
+The code below defines an API that **supports only a single strong ETag** in `If-Match`, without tag lists or `*`. In full HTTP semantics, `If-Match` can hold multiple tags; if you need to support that, use a proper parser instead of simplified string matching.
 
 ```java
 import java.util.regex.Pattern;
@@ -491,7 +491,7 @@ public final class CasEtags {
 
     public static String encode(Long cas) {
         if (cas == null) {
-            throw new IllegalStateException("Document chưa có CAS đã lưu");
+            throw new IllegalStateException("Document does not have a saved CAS yet");
         }
 
         return "\"cas-" + Long.toUnsignedString(cas.longValue(), 16) + "\"";
@@ -508,11 +508,11 @@ public final class CasEtags {
 }
 ```
 
-Không cần suy ra CAS tăng hay giảm theo số. `Long.toUnsignedString(...,16)` dùng để giữ nguyên **bit-pattern 64 bit** ở dạng text. Nếu API thay đổi cách biểu diễn response, ETag cũng phải tuân thủ ngữ nghĩa HTTP của phiên bản biểu diễn đã chọn.
+Never infer numeric growth or ordering from CAS. `Long.toUnsignedString(..., 16)` preserves the **64-bit bit-pattern** as text. If the API changes response representations, the ETag must also adhere to HTTP semantics for the chosen representation.
 
-**Cảnh báo bảo mật:** ETag không phải thông tin xác thực. Việc biết một ETag không cho phép người dùng sửa tài liệu. Phải kiểm tra quyền tenant/resource trước khi dùng token để đọc/ghi.
+**Security warning:** An ETag is not an authentication credential. Knowing an ETag does not grant permission to edit a document. Always verify tenant/resource authorization before using a token to read or write.
 
-### 8.3. Service trả 412 kể cả khi xung đột xảy ra giữa so phiên bản và save
+### 8.3. Service Returning 412 Even When Conflict Occurs Between Check and Save
 
 ```java
 import java.util.NoSuchElementException;
@@ -536,14 +536,14 @@ public final class ConditionalCourseService {
 
         if (!CasEtags.isSupportedIfMatch(ifMatch)) {
             throw new IllegalArgumentException(
-                "If-Match không thuộc định dạng được API hỗ trợ");
+                "If-Match is not in a format supported by the API");
         }
 
         CourseDocument current = repository.findById(
             authorizedDocumentId
-        ).orElseThrow(() -> new NoSuchElementException("Course không tồn tại"));
+        ).orElseThrow(() -> new NoSuchElementException("Course does not exist"));
 
-        // Quyền thao tác phải được kiểm tra trên tenant của current.
+        // Operation permissions must be checked against current's tenant.
         if (!CasEtags.matches(ifMatch, current.getVersion())) {
             throw new StaleResourceVersionException();
         }
@@ -553,18 +553,18 @@ public final class ConditionalCourseService {
         try {
             return repository.save(current);
         } catch (OptimisticLockingFailureException conflict) {
-            // Một writer đã ghi sau khi so If-Match.
+            // Another writer wrote after the If-Match check.
             throw new StaleResourceVersionException();
         }
     }
 }
 ```
 
-Service này minh họa concurrency logic và giả định `authorizedDocumentId` đã được cấp sau khi xác thực/ủy quyền; trong ứng dụng thật, nên kiểm tra quyền trước khi đọc/tiết lộ kết quả hoặc dùng chính sách masking phù hợp. Ngoại lệ `IllegalArgumentException` cần một handler lỗi đầu vào như `400 Bad Request`; `NoSuchElementException` cần hợp đồng `404` hoặc xử lý phù hợp.
+This service illustrates concurrency logic and assumes `authorizedDocumentId` has already passed authentication/authorization; in production, verify permissions before reading/exposing outcomes or apply an appropriate masking policy. `IllegalArgumentException` needs an input-error handler such as `400 Bad Request`; `NoSuchElementException` needs a `404` contract or suitable handling.
 
-### 8.4. Controller trả ETag mới sau khi lưu
+### 8.4. Controller Returning the New ETag After Saving
 
-Một controller tối giản, dùng service đã được khởi tạo:
+A minimal controller using an initialized service:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -601,54 +601,54 @@ public class CourseController {
 }
 ```
 
-Đây là **mẫu endpoint điều kiện**; cần bổ sung service load cho GET trả ETag, kiểm soát tenant, validation và handler lỗi đầy đủ. Thay đổi ở code controller không loại bỏ nhu cầu xác minh mapping/version trong integration test.
+This is a **conditional endpoint pattern**; production needs a GET service returning the ETag, tenant controls, validation, and full error handlers. Adding controller code does not eliminate the need to verify mapping/version behavior in integration tests.
 
-Việc gửi header `If-Match` trên endpoint chuyên sửa title là lựa chọn hợp đồng; endpoint có thể là PUT/PATCH miễn semantics được xác định rõ.
+Sending `If-Match` on a dedicated title-update endpoint is a contract choice; the endpoint can be PUT or PATCH provided its semantics are clearly defined.
 
-## 9. Vì sao không thể xử lý mọi optimistic conflict bằng retry?
+## 9. Why Can't Every Optimistic Conflict Be Solved by Retrying?
 
-Một bản cập nhật từ snapshot cũ có thể chứa **ý định không còn hợp lệ**. Sau xung đột, đơn giản đọc lại rồi áp dụng cùng payload có thể phá bất biến.
+An update from a stale snapshot may carry an **intent that is no longer valid**. After a conflict, simply re-reading and applying the same payload can break invariants.
 
-### 9.1. Trường hợp nên trả conflict cho người dùng
+### 9.1. Cases Where You Should Return a Conflict to the User
 
-Hai quản trị viên cùng sửa **mức học phí**:
-
-```text
-Course hiện tại: tuition = 1.000.000
-A đề xuất 900.000
-B đề xuất 800.000
-A lưu trước -> 900.000
-B lưu từ snapshot cũ -> conflict
-```
-
-Nếu server tự đọc mức mới rồi ép ghi 800.000, ý định của A bị ghi đè mà B chưa biết. Với UI chỉnh sửa dữ liệu quan trọng, nên **412/409 kèm hướng dẫn tải lại** để B quyết định có muốn thay đổi giá từ 900.000 xuống 800.000 hay không.
-
-### 9.2. Trường hợp có thể retry trong service
-
-Một worker xử lý một lệnh **được định nghĩa là tái áp dụng an toàn** trên trạng thái mới nhất. Ví dụ thêm một tag vào một tập hợp tag, có thể đọc lại rồi chỉ thêm nếu chưa tồn tại, theo quy tắc nghiệp vụ.
-
-Retry đúng:
+Two administrators concurrently adjust **tuition**:
 
 ```text
-Đọc phiên bản mới nhất + CAS
-   -> kiểm tra lại điều kiện/ủy quyền
-   -> tính toán thay đổi từ phiên bản mới
-   -> lưu có CAS
-   -> nếu conflict, có thể thử lại trong giới hạn
+Current course: tuition = 1,000,000
+A proposes 900,000
+B proposes 800,000
+A saves first -> 900,000
+B saves from stale snapshot -> conflict
 ```
 
-Retry sai:
+If the server silently reads the new price and force-writes `800,000`, A's intent is overwritten without B ever knowing. For UIs editing critical data, return **412/409 with reload instructions** so B can decide whether to lower `900,000` to `800,000`.
+
+### 9.2. Cases Where Retrying Inside the Service Can Work
+
+A worker processes a command **defined as safe to reapply** onto the latest state — for example, adding a tag to a tag set, where it can re-read and add the tag only if absent according to business rules.
+
+Correct retry:
 
 ```text
-Đọc body v0 + CAS c0
-   -> save với c0 -> conflict
-   -> save lại chính body v0, CAS c0
-   -> conflict / hoặc thay bằng upsert để ép ghi
+Read latest version + CAS
+   -> recheck preconditions/authorization
+   -> compute changes from the new version
+   -> save with CAS
+   -> if conflict, may retry within bounds
 ```
 
-Không tự động thay `save(staleEntity)` bằng `upsert` để “khắc phục lỗi”, vì như vậy vô hiệu hóa optimistic locking.
+Wrong retry:
 
-### 9.3. Retry có giới hạn
+```text
+Read body v0 + CAS c0
+   -> save with c0 -> conflict
+   -> save same body v0, CAS c0 again
+   -> conflict / or swap to upsert to force write
+```
+
+Never replace `save(staleEntity)` with `upsert` to "fix the error", because that disables optimistic locking.
+
+### 9.3. Bounded Retry
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -664,7 +664,7 @@ public CourseDocument renameWithBoundedRetry(
             authorizedDocumentId
         ).orElseThrow();
 
-        // Chỉ phù hợp nếu nghiệp vụ cho phép áp dụng lên bản mới nhất.
+        // Only suitable if business rules permit applying onto the latest version.
         fresh.rename(nextTitle);
 
         try {
@@ -673,76 +673,76 @@ public CourseDocument renameWithBoundedRetry(
             if (attempt == maxAttempts) {
                 throw conflict;
             }
-            // Production: cân nhắc backoff/jitter và giới hạn thời gian.
+            // Production: consider backoff/jitter and time bounds.
         }
     }
 
-    throw new IllegalStateException("Nhánh không thể xảy ra");
+    throw new IllegalStateException("Unreachable branch");
 }
 ```
 
-Hàm trên giả định nằm trong service có trường `repository`. Nó chỉ là **minh họa retry cho command không dùng If-Match của snapshot cũ**. Không đưa nguyên hàm này vào một API hứa “không ghi đè khi form cũ được lưu”, vì retry sẽ tự vượt qua ý nghĩa của phiên bản mà client đã xem.
+This assumes it sits inside a service with a `repository` field. It only **illustrates retrying a command that does not enforce `If-Match` for an old snapshot**. Never drop this function into an API that promises "never overwrite when an old form is submitted", because the retry bypasses the version the client viewed.
 
-Cũng không dùng vòng retry này nguyên xi cho trừ tiền, tăng điểm, gửi email hoặc tạo order. Những use case đó cần quy tắc idempotency và bảo toàn bất biến riêng.
+Nor should you use this retry loop verbatim for deducting money, adding points, sending emails, or creating orders. Those use cases require dedicated idempotency and invariant checks.
 
-## 10. Retry với timeout khác retry do CAS conflict
+## 10. Retrying After a Timeout Differs from Retrying After a CAS Conflict
 
-Một CAS mismatch cho thấy server đã từ chối thao tác ghi dựa trên một phiên bản không còn khớp. Một **timeout** không luôn cho biết mutation đã thành công hay thất bại:
+A CAS mismatch shows the server rejected the write because the version no longer matched. A **timeout** does not tell you whether the mutation succeeded or failed:
 
 ```text
-T0: Client gửi replace với CAS c0
-T1: Couchbase có thể ghi thành công, cấp CAS c1
-T2: Mất phản hồi trên đường về
-T3: Client nhận timeout
+T0: Client sends replace with CAS c0
+T1: Couchbase may write successfully, assigning CAS c1
+T2: Response lost in transit
+T3: Client receives timeout
 ```
 
-Nếu client retry ngay với ID mới hoặc thực hiện side effect lần nữa, có thể tạo trùng dữ liệu. Nếu retry cùng CAS c0, nó có thể gặp mismatch vì **chính lần ghi trước đã thành công**.
+If the client immediately retries with a new ID or repeats external side effects, it can duplicate data. If it retries with the same CAS `c0`, it can hit a mismatch precisely because **the earlier write actually succeeded**.
 
-Cách xử lý khi outcome không xác định:
+How to handle uncertain outcomes:
 
-1. Giữ **business operation ID/idempotency key** ổn định.
-2. Tra cứu trạng thái bền vững để xác định mutation trước có được áp dụng chưa.
-3. So sánh dữ liệu và marker nghiệp vụ, không chỉ dựa vào giá trị CAS đã đổi.
-4. Chỉ thực hiện lại phần chưa hoàn tất nếu đảm bảo an toàn.
-5. Với payment/email/event ngoài database, dùng idempotency riêng hoặc outbox/reconciliation.
+1. Keep a stable **business operation ID / idempotency key**.
+2. Query durable state to determine whether the previous mutation was applied.
+3. Compare data and business markers rather than relying solely on CAS having changed.
+4. Re-execute only unfinished work when confirmed safe.
+5. For payments, emails, or external events, use dedicated idempotency or outbox/reconciliation.
 
-**Không suy luận “CAS mismatch sau timeout nghĩa là request đã thất bại”**, cũng không suy luận “document hiện giống payload thì chắc chắn request của mình đã ghi” nếu nhiều writer có thể tạo cùng nội dung.
+**Never infer "CAS mismatch after a timeout means the original request failed"**, nor infer "the document matches my payload, so my request must have written it" if multiple writers can produce identical payloads.
 
-## 11. Tránh nhầm optimistic conflict với các lỗi khác
+## 11. Avoiding Confusion Between Optimistic Conflicts and Other Errors
 
-Một handler nên tách các nguyên nhân:
+A handler should separate root causes:
 
-| Tình huống | Lỗi/biểu hiện có thể gặp | Không nên làm |
+| Situation | Likely Error / Symptom | What Not to Do |
 | --- | --- | --- |
-| Entity có CAS cũ | `OptimisticLockingFailureException` | Upsert mù để ép ghi |
-| SDK replace dùng stale CAS | `CasMismatchException` | Retry vô hạn với cũ |
-| Document đã bị xóa/hết hạn | `DocumentNotFoundException` hoặc mapping tương ứng | Tự tạo lại khi API chỉ cho update |
-| Entity mới nhưng ID đã tồn tại | `DocumentExistsException` hoặc exception Spring tương ứng | Coi là stale update rồi tự replace |
-| Timeout không rõ commit | Timeout exception | Tự khẳng định chưa ghi |
-| Tenant hoặc scope sai | Permission/not found | Nâng quyền hay dò key khác tenant |
-| Business transition không hợp lệ | Lỗi domain như `CANNOT_REOPEN_CANCELLED_ORDER` | Gọi lại save không đổi trạng thái |
-| Xung đột transaction | Transaction abort/retry tùy API | Dùng CAS một document để đoán cả transaction |
-| Dữ liệu sai định dạng | Validation error | Retry như lỗi concurrency |
+| Entity holds stale CAS | `OptimisticLockingFailureException` | Blindly `upsert` to force the write |
+| SDK `replace` uses stale CAS | `CasMismatchException` | Retry infinitely with old snapshot |
+| Document deleted / expired | `DocumentNotFoundException` or mapped error | Recreate automatically when update-only |
+| New entity whose ID already exists | `DocumentExistsException` or Spring equivalent | Treat as stale update and blindly replace |
+| Timeout with unknown commit | Timeout exception | Assume it was not written |
+| Wrong tenant or scope | Permission / not-found | Escalate privileges or probe other tenant keys |
+| Invalid business transition | Domain error like `CANNOT_REOPEN_CANCELLED_ORDER` | Re-call `save` without changing state |
+| Transaction conflict | Transaction abort/retry per API | Use single-document CAS to infer whole transaction |
+| Malformed data | Validation error | Retry as a concurrency conflict |
 
-**Không chỉ dựa vào exception message** để xác định logic; dùng class exception, contract của tầng truy cập và trạng thái request. Nếu kết hợp Spring Data và SDK trực tiếp, cần có lớp chuyển lỗi phù hợp cho từng đường ghi.
+**Never base logic solely on exception message text**; use exception classes, data-access layer contracts, and request context. If mixing Spring Data and direct SDK calls, provide proper error translation for each write path.
 
-### 11.1. `@Version` không tự bảo vệ mọi writer
+### 11.1. `@Version` Does Not Automatically Protect Every Writer
 
-Nếu một service khác gọi:
+If another service calls:
 
 ```java
 collection.upsert(documentId, jsonBody);
 ```
 
-thì Couchbase Java SDK trực tiếp không kiểm tra annotation `@Version` trên entity Java ở service này. Nó có thể thay document và tạo CAS mới; request Spring Data đang giữ CAS cũ sẽ gặp optimistic conflict, nhưng bản upsert trực tiếp **không tự bị chặn bởi annotation**.
+the direct Couchbase Java SDK does not inspect `@Version` on this service's Java entity. It can overwrite the document and produce a new CAS; an in-flight Spring Data request holding the old CAS will hit an optimistic conflict, yet the direct `upsert` **is not blocked by the annotation**.
 
-Tương tự, một câu SQL++ UPDATE không tự động chèn điều kiện version chỉ vì application entity có `@Version`.
+Likewise, a SQL++ `UPDATE` statement does not automatically inject a version predicate just because an application entity carries `@Version`.
 
-Do đó, phải kiểm kê các đường ghi: repository, `CouchbaseTemplate`, SDK KV, SQL++, job nền, migration và API reactive.
+Therefore, inventory every write path: repositories, `CouchbaseTemplate`, KV SDK, SQL++, background jobs, migrations, and reactive APIs.
 
-## 12. Reactive API: truyền lỗi đến caller mà không che nguyên nhân
+## 12. Reactive API: Propagate Errors to Callers Without Hiding the Cause
 
-Với `ReactiveCouchbaseRepository`, optimistic locking failure được truyền dưới dạng **tín hiệu lỗi** trong publisher, không phải exception ném ngay khi tạo `Mono`.
+With `ReactiveCouchbaseRepository`, an optimistic locking failure propagates as an **error signal** in the publisher rather than an exception thrown synchronously when constructing the `Mono`.
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -762,7 +762,7 @@ public final class ReactiveCourseService {
     public Mono<CourseDocument> renameOnce(String id, String title) {
         return repository.findById(id)
             .switchIfEmpty(Mono.error(
-                new IllegalArgumentException("Course không tồn tại")))
+                new IllegalArgumentException("Course does not exist")))
             .flatMap(course -> {
                 course.rename(title);
                 return repository.save(course);
@@ -771,9 +771,9 @@ public final class ReactiveCourseService {
 }
 ```
 
-Ví dụ chỉ tập trung vào pipeline đọc–sửa–ghi; production cần phân biệt not-found với validation và kiểm tra quyền tenant.
+This example focuses strictly on the read–modify–write pipeline; production must distinguish not-found from validation errors and enforce tenant authorization.
 
-### 12.1. Chuyển lỗi theo loại trong Reactor
+### 12.1. Mapping Errors by Type in Reactor
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -784,7 +784,7 @@ public Mono<CourseDocument> renameWithDomainError(
 
     return repository.findById(id)
         .switchIfEmpty(Mono.error(
-            new IllegalArgumentException("Course không tồn tại")))
+            new IllegalArgumentException("Course does not exist")))
         .flatMap(course -> {
             course.rename(title);
             return repository.save(course);
@@ -796,135 +796,135 @@ public Mono<CourseDocument> renameWithDomainError(
 
 class ConcurrentCourseUpdateException extends RuntimeException {
     ConcurrentCourseUpdateException(Throwable cause) {
-        super("Course đã bị sửa đồng thời", cause);
+        super("Course was modified concurrently", cause);
     }
 }
 ```
 
-Một `@RestControllerAdvice` có thể map `ConcurrentCourseUpdateException` sang 409; với API yêu cầu If-Match thì chuyển sang lỗi tiền điều kiện 412 theo hợp đồng.
+A `@RestControllerAdvice` can map `ConcurrentCourseUpdateException` to `409`; for endpoints requiring `If-Match`, map it to `412` per contract.
 
-Không dùng:
+Avoid patterns like:
 
 ```java
 .onErrorResume(error -> repository.save(staleEntity))
 ```
 
-nếu cách đó dùng lại entity/phiên bản đã cũ. Một lần subscribe mới có thể thực thi lại pipeline; cần xác định phần retry và side effect nào có thể được gọi lại.
+when that reuses a stale entity/version. A new subscription can replay the pipeline; carefully control which segments retry and which side effects might re-run.
 
-### 12.2. Phạm vi retry trong reactive rất quan trọng
+### 12.2. Retry Scope in Reactive Pipelines Matters
 
-Một retry chỉ bao quanh `save(staleEntity)` có thể lặp lại cùng CAS cũ. Một retry bao quanh **toàn bộ findById → xử lý → save** có thể đọc CAS mới, nhưng vẫn cần kiểm tra lại điều kiện nghiệp vụ và idempotency.
+Wrapping only `save(staleEntity)` in a retry keeps reusing the old CAS. Wrapping **the entire `findById` → process → `save`** sequence fetches a fresh CAS, yet still requires rechecking business preconditions and idempotency.
 
-Nếu API sử dụng If-Match từ người dùng, **không tự retry bằng cách chấp nhận CAS mới**. Client cần biết phiên bản mình đã chỉnh đã bị thay đổi.
+If the API enforces user-supplied `If-Match`, **never auto-retry by accepting the newer CAS**. The caller needs to know the version they edited has changed.
 
-## 13. `CouchbaseTemplate` và Spring Data repository: kiểm tra đường exception thực tế
+## 13. `CouchbaseTemplate` and Spring Data Repositories: Verify the Actual Exception Path
 
-Repository và `CouchbaseTemplate` cùng thuộc hệ sinh thái Spring Data nhưng không phải mọi thao tác template đều có cùng semantics.
+Repositories and `CouchbaseTemplate` belong to the same Spring Data ecosystem, yet not every template operation shares identical semantics:
 
-- **Repository save trên entity có `@Version`:** đường mapping phù hợp có thể dùng CAS và báo optimistic locking failure khi stale.
-- **Entity operations của template:** có thể hỗ trợ CAS/optimistic locking tùy method; phải kiểm tra overload và phiên bản thực tế.
-- **SDK trực tiếp `replace(..., cas=...)`:** phản hồi qua exception SDK như `CasMismatchException`.
-- **SDK upsert không điều kiện:** không tự kích hoạt optimistic locking của Spring Data.
-- **SQL++ UPDATE:** cần chính sách concurrent update riêng, không tự kế thừa `@Version`.
+- **Repository `save` on a `@Version` entity:** supported mapping paths use CAS and raise optimistic locking failures when stale.
+- **Template entity operations:** may support CAS/optimistic locking depending on the method; check the exact overload and version.
+- **Direct SDK `replace(..., cas=...)`:** reports via SDK exceptions such as `CasMismatchException`.
+- **Unconditional SDK `upsert`:** does not trigger Spring Data optimistic locking.
+- **SQL++ `UPDATE`:** needs its own concurrent update policy; it does not inherit `@Version`.
 
-Đặc biệt, entity có `version == null` và entity có CAS cũ **không cùng trạng thái**. Với đường `save` Couchbase được tài liệu hóa, version `null`/`0` thường đi vào nhánh **insert**, còn version đã được cấp đi vào nhánh **replace**. Nếu entity mới trùng key đang tồn tại, lỗi có thể là **duplicate key** chứ không phải optimistic conflict.
+In particular, an entity with `version == null` and an entity with a stale CAS **are not in the same state**. Under documented Couchbase `save` paths, `null`/`0` routes to **insert**, whereas an assigned version routes to **replace**. If a new entity collides with an existing key, the error may be a **duplicate key** error rather than an optimistic conflict.
 
-Không viết handler đổi mọi lỗi `DocumentExistsException` thành “tài liệu đã bị sửa đồng thời” mà không xét yêu cầu tạo mới.
+Never write a handler that turns every `DocumentExistsException` into "document modified concurrently" without considering creation semantics.
 
-## 14. CAS, TTL và document không còn tồn tại
+## 14. CAS, TTL, and Missing Documents
 
-Một document có TTL có thể biến mất sau khi service đọc nhưng trước lúc ghi:
+A document with a TTL can disappear after the service reads it and before it writes:
 
 ```text
 T0: findById(K) -> body, CAS=c0
-T1: K hết hạn
-T2: save(entity c0) -> có thể gặp not-found/optimistic failure theo đường API
+T1: K expires
+T2: save(entity c0) -> may hit not-found/optimistic failure depending on API path
 ```
 
-Cần biết:
+Clarify:
 
-1. Đây là document được phép hết hạn hay dữ liệu chính cần lưu vĩnh viễn?
-2. API update-only có cho phép tạo lại khi document biến mất không?
-3. Nếu document được tạo lại cùng ID, nó có còn cùng identity nghiệp vụ không?
-4. Có job hoặc client cũ vẫn gửi mutation đến một document đã hết hạn không?
+1. Is this document allowed to expire, or is it primary permanent data?
+2. Is an update-only API allowed to recreate the document if it vanished?
+3. If recreated under the same ID, does it still represent the same business identity?
+4. Could stale jobs or clients still send mutations to an expired document?
 
-**Không** tự sửa version thành `null` để chuyển update thành insert, trừ khi có một quy trình tái tạo tài liệu **được nghiệp vụ cho phép** và kiểm soát idempotency.
+**Do not** reset `version` to `null` to turn an update into an insert unless a **business-approved** recreation workflow with idempotency control explicitly allows it.
 
-Khi `replace` với CAS thành công, cũng cần kiểm tra riêng chính sách expiry/durability của thao tác. CAS chỉ bảo vệ phiên bản; nó không tự cam kết TTL được giữ lại hay mutation được sao chép tới mọi node theo mức durability mong muốn.
+When a CAS `replace` succeeds, also inspect the operation's expiry and durability policy separately. CAS protects only the version; it does not promise TTL was preserved or that the mutation replicated to nodes per desired durability.
 
-## 15. Xung đột nhiều document không được giải quyết bằng một exception handler
+## 15. Multi-Document Conflicts Are Not Solved by an Exception Handler
 
-Giả sử nghiệp vụ tạo đăng ký khóa học cần:
+Suppose course registration requires updating:
 
 ```text
 course-capacity::acme::java-101.remainingSeats -= 1
 enrollment::acme::enr-901 = created
 ```
 
-CAS trên document sức chứa có thể bảo vệ việc giảm số chỗ khỏi lost update, nhưng không bảo đảm document enrollment được tạo **cùng commit**. Nếu bước tạo enrollment thất bại, trạng thái có thể nửa chừng.
+CAS on the capacity document protects decrementing seats against lost updates, but cannot guarantee the enrollment document is created **in the same commit**. If creating the enrollment fails, state is left halfway done.
 
-Khi nhiều document phải có tính nguyên tử, cần cân nhắc **Couchbase distributed ACID transactions** với các thao tác/collection được hỗ trợ hoặc workflow state machine có compensation. Nếu có email hoặc payment, transaction Couchbase **không** tự bao trùm side effect đó.
+When multiple documents require atomicity, consider **Couchbase distributed ACID transactions** for supported operations and collections, or a stateful workflow with compensation. If emails or payments are involved, Couchbase transactions **do not** automatically cover those external side effects.
 
-Một HTTP `409` phù hợp có thể thông báo xung đột, nhưng **không sửa dữ liệu**. Application phải có quy trình bảo toàn dữ liệu đúng trước khi quyết định trả mã lỗi cho caller.
+Returning an HTTP `409` communicates a conflict, yet **does not fix inconsistent data**. The application must enforce data integrity before returning an error code to the caller.
 
-### 15.1. Xung đột không giống deadlock hoặc write skew
+### 15.1. Conflicts Are Not Deadlocks or Write Skew
 
-- **Lost update:** writer ghi đè phiên bản cũ của cùng document; CAS phát hiện.
-- **Write skew:** hai transaction đọc một bất biến trên nhiều document rồi sửa các document khác nhau, có thể vi phạm bất biến dù CAS của từng document khớp.
-- **Document quá nóng:** rất nhiều writer cùng tranh một key, gây tỷ lệ CAS conflict cao; có thể cần giảm contention.
-- **Lỗi giao dịch đa document:** cần xử lý theo hợp đồng transaction và khả năng retry/commit của API đó.
+- **Lost update:** a writer overwrites an older version of the same document; CAS detects this.
+- **Write skew:** two transactions read a cross-document invariant and modify different documents, potentially breaking the invariant even though every single document's CAS matched.
+- **Hot document:** many writers contend on one key, causing high CAS conflict rates; contention reduction may be needed.
+- **Multi-document transaction failure:** handle per the transaction API's retry/commit contract.
 
-Đừng giải quyết mọi loại lỗi bằng việc tăng giới hạn retry CAS lên vô hạn.
+Never try to solve every category of failure by cranking the CAS retry limit up indefinitely.
 
-## 16. Trải nghiệm người dùng khi có xung đột phiên bản
+## 16. User Experience During Version Conflicts
 
-Một lỗi “409” thuần kỹ thuật không đủ. UI nên hỗ trợ luồng phục hồi có chủ đích.
+A purely technical "409" error is not enough. The UI should support intentional recovery flows.
 
-### 16.1. Trang chỉnh sửa tài liệu
+### 16.1. Document Editing Pages
 
-Khi nhận 412, giao diện có thể:
+Upon receiving `412`, the UI can:
 
-1. Giữ lại nội dung người dùng vừa nhập ở bộ nhớ UI.
-2. Tải phiên bản mới nhất nếu được phép đọc.
-3. Hiển thị khác biệt giữa **bản người dùng đã xem**, **bản hiện tại** và **nội dung họ muốn lưu**.
-4. Cho người dùng chọn cập nhật nội dung rồi gửi một yêu cầu mới với ETag mới.
-5. Không tự gửi lại cùng payload với ETag mới mà không có sự xác nhận hoặc quy tắc merge rõ ràng.
+1. Preserve the user's unsaved form input in local UI memory.
+2. Fetch the latest version if authorized to read.
+3. Highlight differences between **what the user saw**, **the current server version**, and **what they want to save**.
+4. Let the user adjust their edits and submit a new request with the new ETag.
+5. Never silently resubmit the old payload with the new ETag without explicit confirmation or clear merge rules.
 
-Ví dụ lời nhắn:
+Example user message:
 
-> Khóa học đã được cập nhật bởi một người khác. Nội dung bạn nhập vẫn được giữ lại; hãy xem phiên bản mới nhất trước khi lưu tiếp.
+> This course was updated by someone else. Your edits are still preserved; please review the latest version before saving.
 
-Không cần hiển thị “CAS mismatch” hoặc tên exception Java cho người dùng cuối.
+There is no need to expose "CAS mismatch" or Java exception class names to end users.
 
-### 16.2. Mobile/offline client
+### 16.2. Mobile / Offline Clients
 
-Một ứng dụng offline có thể giữ bản copy nhiều giờ hoặc nhiều ngày. Xung đột có thể là hoạt động bình thường, không phải sự cố hệ thống.
+An offline app may hold a local copy for hours or days. Conflicts are normal operations, not system outages.
 
-Cần:
+Design for:
 
-- Lưu token phiên bản cùng bản dữ liệu offline.
-- Công bố chính sách merge theo loại entity.
-- Cho phép xếp hàng các thay đổi riêng lẻ khi an toàn; không gửi snapshot cũ đè toàn bộ.
-- Hỗ trợ conflict resolution khi hai người sửa cùng trường.
-- Dùng operation ID/idempotency cho các lệnh tạo mới khi client kết nối lại.
+- Storing the version token alongside offline cached data.
+- Publishing merge policies per entity type.
+- Queuing granular field-level intents when safe rather than sending stale full snapshots.
+- Supporting conflict resolution when two users edit the same field.
+- Using operation IDs / idempotency for create commands when reconnecting.
 
-### 16.3. Worker backend
+### 16.3. Backend Workers
 
-Một worker xử lý event có thể không có người dùng để trả lời 409. Khi đó phải:
+An event-processing worker has no human user to inspect a 409. Instead:
 
-- Phân loại event có thể tái áp dụng trên trạng thái mới hay không.
-- Retry hữu hạn với backoff/jitter nếu hợp lệ.
-- Ghi event vào dead-letter queue hoặc hàng đợi xử lý thủ công nếu không thể hòa giải.
-- Đảm bảo event cũ không làm lùi trạng thái.
-- Phân biệt conflict từ cạnh tranh thường xuyên với lỗi payload/permission.
+- Classify whether the event can be safely reapplied onto newer state.
+- Retry within bounds using backoff/jitter when valid.
+- Route irreconcilable events to a dead-letter queue or manual review queue.
+- Ensure stale events never move business state backward.
+- Separate normal contention conflicts from payload or permission errors.
 
-## 17. Kiểm thử hành vi từ repository tới HTTP
+## 17. Testing Behavior from Repository to HTTP
 
-Các bài test tốt phải chứng minh cả **tính đúng của dữ liệu** lẫn **mã phản hồi đúng hợp đồng**.
+Good tests prove both **data correctness** and **contract-compliant status codes**.
 
-### 17.1. Integration test stale entity
+### 17.1. Stale Entity Integration Test
 
-Test sau chỉ minh họa ý tưởng; fixture thực tế cần inject repository, tạo dữ liệu sạch và cleanup.
+The test below is illustrative; a real fixture must inject the repository, seed clean data, and clean up afterward.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -940,14 +940,14 @@ class CourseOptimisticLockingTest {
         String id = "course::test::java-101";
 
         repository.save(new CourseDocument(
-            id, "test", "java-101", "Java căn bản", 900000));
+            id, "test", "java-101", "Java Fundamentals", 900000));
 
         CourseDocument a = repository.findById(id).orElseThrow();
         CourseDocument b = repository.findById(id).orElseThrow();
 
         assertEquals(a.getVersion(), b.getVersion());
 
-        a.rename("Java cơ bản");
+        a.rename("Java Basics");
         repository.save(a);
 
         b.changeTuition(800000);
@@ -959,102 +959,102 @@ class CourseOptimisticLockingTest {
         CourseDocument current =
             repository.findById(id).orElseThrow();
 
-        assertEquals("Java cơ bản", current.getDisplayTitle());
+        assertEquals("Java Basics", current.getDisplayTitle());
         assertEquals(900000, current.getTuitionAmount());
     }
 }
 ```
 
-Cần đọc cả A và B **trước** khi A ghi; nếu B đọc sau khi A lưu, B sẽ có CAS mới và test không tạo stale snapshot.
+Both A and B must be read **before** A writes; if B reads after A saves, B gets the new CAS and no stale snapshot is created.
 
-### 17.2. Test response HTTP với If-Match
+### 17.2. Testing HTTP Responses with `If-Match`
 
-Một kịch bản test API:
+An API test scenario:
 
-1. GET Course, nhận body và ETag `E0`.
-2. Dùng một worker khác cập nhật cùng document, CAS đổi sang `E1`.
-3. PUT với `If-Match: E0` và payload cũ.
-4. Kỳ vọng **412**, body lỗi có `code=STALE_RESOURCE_VERSION`.
-5. GET lại, xác minh dữ liệu từ worker thứ hai **không bị ghi đè**.
-6. PUT tiếp với `If-Match: E1` và payload đã được người dùng điều chỉnh.
-7. Kỳ vọng thành công và ETag mới.
+1. GET Course, receiving body and ETag `E0`.
+2. Update the same document via another writer so CAS changes to `E1`.
+3. PUT with `If-Match: E0` and the stale payload.
+4. Expect **412**, with error body containing `code=STALE_RESOURCE_VERSION`.
+5. GET again and verify the second writer's data **was not overwritten**.
+6. PUT with `If-Match: E1` and the user-adjusted payload.
+7. Expect success and a new ETag.
 
-Nếu thiếu `If-Match` ở endpoint bắt buộc, test **428**. Nếu token sai cú pháp, test **400**. Với endpoint command không dùng If-Match, test optimistic conflict được map **409** theo policy.
+If `If-Match` is omitted on an endpoint requiring it, test **428**. If the token is malformed, test **400**. For command endpoints not using `If-Match`, verify optimistic conflicts map to **409** per policy.
 
-### 17.3. Test race sau bước so ETag
+### 17.3. Testing Races After the ETag Check
 
-Không chỉ test ETag đã cũ trước khi service chạy. Cần một bài test có kiểm soát thời điểm:
+Do not test only ETags that are already stale before the service starts. Add a timing-controlled test:
 
 ```text
-Request A: đọc CAS c0, so If-Match=c0 -> đúng
-Request B: ghi và commit -> CAS c1
-Request A: save entity mang c0 -> OptimisticLockingFailureException
-API A: trả 412, không ghi đè B
+Request A: reads CAS c0, compares If-Match=c0 -> match
+Request B: writes and commits -> CAS c1
+Request A: saves entity carrying c0 -> OptimisticLockingFailureException
+API A: returns 412, does not overwrite B
 ```
 
-Đây là chứng minh rằng việc so ETag **và** CAS ở mutation cùng bảo vệ request.
+This proves that ETag comparison **and** CAS at mutation time work together to protect the request.
 
-### 17.4. Ma trận kiểm thử nên có
+### 17.4. Recommended Test Matrix
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Hai repository reader cùng CAS | Writer thứ hai không ghi đè |
-| Stale entity `@Version` | Spring optimistic failure được bắt đúng |
-| SDK stale CAS | `CasMismatchException` được phân loại phù hợp |
-| Không If-Match ở endpoint bắt buộc | 428 |
-| If-Match sai cú pháp | 400 hoặc lỗi được công bố |
-| If-Match đã cũ | 412, không mutation |
-| If-Match đúng nhưng có race sau kiểm tra | 412, không mutation của request stale |
-| Xung đột domain dù version vẫn khớp | 409 hoặc lỗi domain phù hợp |
-| Entity mới trùng ID | Lỗi duplicate, không chuyển thành update mù |
-| Document bị xóa/hết TTL | Not-found/optimistic failure có phân loại |
-| Timeout không xác định commit | Có reconciliation/idempotency |
-| Retry chỉ `save(staleEntity)` | Test phát hiện sai logic |
-| Retry đọc lại nhưng vi phạm bất biến | Phải trả business conflict |
-| Reactive error signal | `onErrorMap`/handler giữ nguyên ngữ nghĩa |
-| SQL++/SDK writer khác sửa document | Repository snapshot cũ bị từ chối |
-| User không có quyền tenant | Không lộ body/ETag của tenant khác |
-| Nhiều writer cùng một hot key | Có giới hạn retry và metric |
-| Nhiều document trong workflow | Transaction/compensation được kiểm thử |
+| Two repository readers sharing CAS | Second writer does not overwrite |
+| Stale `@Version` entity | Spring optimistic failure caught properly |
+| SDK stale CAS | `CasMismatchException` classified accurately |
+| Missing `If-Match` on required endpoint | `428` |
+| Malformed `If-Match` | `400` or documented error |
+| Stale `If-Match` | `412`, no mutation |
+| Valid `If-Match` with race after check | `412`, stale request does not mutate |
+| Domain conflict even when version matches | `409` or appropriate domain error |
+| New entity colliding on ID | Duplicate error; does not become blind update |
+| Document deleted / TTL expired | Classified not-found / optimistic failure |
+| Timeout with unknown commit | Reconciled / idempotent |
+| Retry of `save(staleEntity)` only | Test catches broken retry logic |
+| Retry re-reads yet violates invariant | Must return business conflict |
+| Reactive error signal | `onErrorMap`/handler preserves semantics |
+| Another SQL++/SDK writer modifies document | Repository's stale snapshot is rejected |
+| User lacks tenant permission | Never leaks another tenant's body or ETag |
+| Multiple writers on one hot key | Retry limits and metrics verified |
+| Multiple documents in workflow | Transaction/compensation verified |
 
-### 17.5. Test exception handler với Spring MVC
+### 17.5. Testing the Exception Handler with Spring MVC
 
-Nếu dùng MockMvc, nên test code và status thay vì so message tiếng Việt chính xác từng ký tự, vì nội dung hiển thị có thể được cải tiến:
+When using MockMvc, assert on the error code and status rather than comparing the exact human-readable message character by character, since display wording may evolve:
 
 ```java
-// Pseudocode MockMvc, cần controller/service mock và cấu hình test thật.
+// MockMvc pseudocode; requires controller/service mocks and real test setup.
 mockMvc.perform(
         put("/api/courses/course::acme::java-101/title")
             .header("If-Match", "\"cas-1a2b\"")
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"title\":\"Java cơ bản\"}")
+            .content("{\"title\":\"Java Basics\"}")
     )
     .andExpect(status().isPreconditionFailed())
     .andExpect(jsonPath("$.code").value("STALE_RESOURCE_VERSION"));
 ```
 
-Đây là *pseudocode*; token `"cas-1a2b"` chỉ minh họa một ETag **đúng cú pháp** theo codec hex ở phần 8, không phải CAS lấy từ test database. Test thực tế nên lấy ETag cũ bằng một lần GET hợp lệ, cập nhật document bằng writer khác rồi gửi lại token cũ để chứng minh kết quả **412 do stale version**, không phải do token sai cú pháp.
+This is *pseudocode*; `"cas-1a2b"` merely illustrates a **syntactically valid** ETag under the hex codec in Section 8, not a CAS retrieved from a test database. Real tests should obtain the old ETag via a real GET, update the document through another writer, and resend the old token to prove **`412` occurs due to a stale version**, not malformed syntax.
 
-## 18. Quan sát, log và vận hành
+## 18. Observability, Logging, and Operations
 
-Optimistic locking conflict là tình huống bình thường trong hệ thống có concurrency, nhưng tỷ lệ cao bất thường có thể gây suy giảm trải nghiệm và hiệu năng.
+Optimistic locking conflicts are normal in concurrent systems, yet abnormally high rates degrade user experience and throughput.
 
-Theo dõi tối thiểu:
+Track at minimum:
 
-- Số `OptimisticLockingFailureException` theo operation và document type.
-- Số `CasMismatchException` từ các luồng SDK trực tiếp.
-- Tỷ lệ HTTP `409`, `412`, `428` theo endpoint.
-- Số request retry, số lần thử trung bình và tỷ lệ đạt max retry.
-- Thời gian từ read đến write: RMW window càng dài, khả năng xung đột càng cao.
-- Số document hot key bị cập nhật tập trung.
-- Số timeout/ambiguous mutation cần đối soát.
-- Lỗi TTL/not-found và số worker cũ vẫn ghi vào document đã chuyển.
-- Tỷ lệ client dùng ETag cũ hoặc thiếu If-Match.
-- Số xung đột không thể hòa giải, đưa vào xử lý thủ công.
+- Counts of `OptimisticLockingFailureException` by operation and document type.
+- Counts of `CasMismatchException` from direct SDK paths.
+- Rates of HTTP `409`, `412`, and `428` per endpoint.
+- Retried request counts, average attempt counts, and rate hitting max retries.
+- Time between read and write: the wider the RMW window, the higher the conflict probability.
+- Hot document keys receiving concentrated updates.
+- Timeouts / ambiguous mutations requiring reconciliation.
+- TTL/not-found errors and stale workers still targeting moved/expired documents.
+- Rate of clients sending stale ETags or omitting `If-Match`.
+- Unreconcilable conflicts routed to manual handling.
 
-### 18.1. Log thế nào để vừa hữu ích vừa an toàn?
+### 18.1. How to Log Both Usefully and Safely
 
-Log nội bộ có thể lưu:
+Internal logs can capture:
 
 ```text
 event=optimistic_lock_conflict
@@ -1065,27 +1065,27 @@ requestId=<correlation-id>
 attempt=2
 ```
 
-Không log raw body chứa dữ liệu nhạy cảm, thông tin đăng nhập, payment hoặc stack trace vào response công khai. Tránh đưa cả document ID có chứa email/PII vào log nếu không cần; có thể hash hoặc rút gọn theo chính sách.
+Never log raw bodies with sensitive data, credentials, payment fields, or stack traces in public responses. Avoid logging document IDs containing emails/PII unnecessarily; hash or redact per policy.
 
-Một số xung đột 409 không nhất thiết là lỗi vận hành. Alert nên dựa vào **tỷ lệ bất thường và tác động thực tế**, không chỉ đếm exception đơn lẻ.
+An occasional `409` is not necessarily an operational incident. Base alerts on **abnormal rates and real impact**, not single exception occurrences.
 
-### 18.2. Khi conflict quá nhiều, thay thiết kế thay vì retry vô hạn
+### 18.2. When Conflicts Spike, Change the Design Instead of Retrying Forever
 
-Nếu nhiều worker liên tục tranh một document:
+If multiple workers repeatedly contend on one document:
 
-- Rút ngắn thời gian giữa đọc và ghi.
-- Dùng sub-document operation hoặc counter atomic khi ngữ nghĩa phù hợp.
-- Tách aggregate/hot key nếu dữ liệu không cần cập nhật trong cùng document.
-- Xếp hàng/serialize thay đổi theo document ID khi có thể.
-- Xem xét transaction cho bất biến liên document.
-- Đưa backoff và jitter vào retry hợp lệ.
-- Tránh thực hiện network call ngoài Couchbase giữa bước đọc và ghi nếu không cần.
+- Shorten the window between read and write.
+- Use sub-document operations or atomic counters when semantics fit.
+- Split aggregates/hot keys if fields do not need to update in the same document.
+- Queue/serialize mutations per document ID where feasible.
+- Consider transactions for cross-document invariants.
+- Add backoff and jitter to valid retries.
+- Avoid external network calls between read and write when unnecessary.
 
-Không dùng tăng số lần retry như biện pháp duy nhất; nó có thể gây retry storm và khiến contention tệ hơn.
+Never rely solely on raising retry counts; that triggers retry storms and worsens contention.
 
-## 19. Bài tập tình huống: chỉnh sửa Course từ web và mobile
+## 19. Case Study Exercise: Editing a Course from Web and Mobile
 
-Nền tảng đào tạo lưu:
+A training platform stores:
 
 ```text
 Document ID: course::acme::spring-data-couchbase
@@ -1094,60 +1094,60 @@ Tuition:     990000
 CAS:         c0
 ```
 
-Ba bên cùng thao tác:
+Three actors operate concurrently:
 
-- Web Admin A GET lúc 09:00, nhận ETag đại diện `c0`.
-- Mobile Admin B GET lúc 09:00, cũng nhận `c0`.
-- Worker C cập nhật một trường metadata bằng SDK lúc 09:02.
-- Web A gửi PUT title lúc 09:03 với `If-Match=c0`.
-- Mobile B gửi PUT tuition lúc 09:05 nhưng **không gửi If-Match**.
+- Web Admin A calls GET at 09:00, receiving an ETag representing `c0`.
+- Mobile Admin B calls GET at 09:00, also receiving `c0`.
+- Worker C updates a metadata field via the SDK at 09:02.
+- Web A sends PUT for `title` at 09:03 with `If-Match=c0`.
+- Mobile B sends PUT for `tuition` at 09:05 **without sending `If-Match`**.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao request của A không nên được tự động ghi đè metadata từ C chỉ vì A sửa title?
-2. Nếu CAS hiện tại không còn `c0`, API có yêu cầu If-Match nên trả mã nào?
-3. Nếu endpoint của B bắt buộc If-Match, B nên nhận mã nào?
-4. Nếu SDK writer C dùng upsert không điều kiện, annotation `@Version` của Course ở Spring Data có tự bảo vệ bước ghi C không?
-5. Nếu A và B sửa hai trường độc lập, có thể merge không? Điều kiện nghiệp vụ cần kiểm tra?
-6. Nếu response PUT của A bị timeout sau một mutation thành công, có thể khẳng định A chưa lưu không?
-7. Những metric nào cho thấy các client đang sử dụng dữ liệu cũ hoặc một document quá nóng?
+1. Why must A's request not silently overwrite C's metadata just because A only wanted to edit `title`?
+2. If the current CAS is no longer `c0`, what status code should an `If-Match`-enforcing API return?
+3. If B's endpoint requires `If-Match`, what status code should B receive?
+4. If SDK writer C uses an unconditional `upsert`, does the Course entity's `@Version` in Spring Data automatically guard C's write?
+5. If A and B edit two independent fields, can they merge? What business preconditions must be checked?
+6. If A's PUT response times out after a successful mutation, can you conclude A did not save?
+7. Which metrics reveal that clients are holding stale data or that a document is too hot?
 
-**Gợi ý:** A phải so ETag đã xem với CAS hiện hành; khi không khớp trả `412`, giữ nguyên dữ liệu mới. B thiếu điều kiện có thể nhận `428` nếu API yêu cầu. Writer SDK trực tiếp không áp dụng annotation Spring Data nếu không dùng cơ chế CAS tương ứng. Merge chỉ nên làm khi business cho phép, sau khi đọc lại và bảo vệ phiên bản mới tại lệnh ghi. Timeout cần đối soát thay vì đoán. Theo dõi 409/412/428, retry count, RMW window và hot key.
+**Hints:** A must compare its viewed ETag against current CAS; on mismatch return `412`, preserving the newer data. Missing precondition from B can return `428` if required by the API. Direct SDK writers do not enforce Spring Data annotations unless they explicitly use CAS. Merging should occur only if business rules allow, after re-reading and protecting the new version on write. Timeouts require reconciliation instead of guessing. Monitor `409`/`412`/`428`, retry counts, RMW windows, and hot keys.
 
-## 20. Checklist phản hồi lỗi optimistic locking trước production
+## 20. Pre-Production Checklist for Handling Optimistic Locking Errors
 
-1. Entity dùng đúng `@Version` từ Spring Data và repository/template được cấu hình đúng?
-2. Có hiểu `OptimisticLockingFailureException` là xung đột phiên bản, không phải mọi lỗi `save`?
-3. Các đường SDK trực tiếp bắt/đối chiếu `CasMismatchException` riêng?
-4. Có phân biệt duplicate key, document not found, TTL và timeout không rõ commit?
-5. Endpoint đã quyết định rõ **409 hay 412** theo hợp đồng có/không có `If-Match`?
-6. API bắt buộc điều kiện có trả `428` nếu client thiếu token?
-7. Problem Details có mã lỗi ổn định và thông điệp dễ hành động, không lộ chi tiết nội bộ?
-8. Với form UI, client có giữ ETag của **phiên bản thực sự đã xem**?
-9. Server có so token client và vẫn dùng CAS ở mutation để chặn race sau so sánh?
-10. Nếu request 412, có giữ nội dung người dùng nhập và hỗ trợ tải/merge?
-11. Có tránh tự chuyển conflict thành `upsert` hoặc tự sửa `@Version`?
-12. Retry chỉ áp dụng cho command an toàn, đọc lại và kiểm tra lại bất biến?
-13. Retry có giới hạn, backoff và metric; không lặp side effect ngoài database?
-14. POST/command có tác dụng không lặp có idempotency key hoặc operation ID ổn định?
-15. Có transaction hoặc workflow nhất quán khi cập nhật nhiều document?
-16. Có kiểm tra phân quyền tenant trước khi tiết lộ trạng thái hoặc ETag?
-17. Có xử lý reactive error signal và tránh resubscription gây lặp tác dụng?
-18. Có integration test hai snapshot cùng CAS và test HTTP 409/412/428?
-19. Có test timeout, xóa/TTL, SDK/SQL++ writer xen vào và rollback/reconciliation?
-20. Có dashboard conflict rate, latency, hot key và hành vi client retry?
+1. Does the entity use the right `@Version` from Spring Data, with repository/template configured properly?
+2. Do you treat `OptimisticLockingFailureException` as a version conflict rather than every possible `save` error?
+3. Do direct SDK paths catch/map `CasMismatchException` separately?
+4. Are duplicate keys, document not-found, TTL expirations, and ambiguous timeouts distinguished?
+5. Have endpoints explicitly chosen **`409` vs. `412`** depending on whether `If-Match` is used?
+6. Do precondition-required APIs return `428` when the client omits the token?
+7. Do Problem Details include stable error codes and actionable messages without leaking internals?
+8. For form UIs, does the client preserve the ETag of **the version actually viewed**?
+9. Does the server check the client token and still enforce CAS at mutation time to close the race window after comparison?
+10. On `412`, does the UI keep the user's input and assist with reload/merge?
+11. Do you avoid turning conflicts into `upsert` or manually editing `@Version`?
+12. Do retries apply only to safe commands, re-reading and rechecking invariants?
+13. Are retries bounded with backoff and metrics, avoiding duplicated non-DB side effects?
+14. Do POST/non-idempotent commands use stable idempotency keys or operation IDs?
+15. Are transactions or consistency workflows used when updating multiple documents?
+16. Is tenant authorization verified before exposing state or ETags?
+17. Are reactive error signals handled properly without resubscription duplicating effects?
+18. Are there integration tests for two snapshots sharing CAS and HTTP `409`/`412`/`428` responses?
+19. Are timeouts, deletes/TTL, interleaved SDK/SQL++ writers, and rollback/reconciliation tested?
+20. Are dashboards tracking conflict rates, latency, hot keys, and client retry behavior?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): ánh xạ `@Version`, repository, template, optimistic locking và reactive operations.
-- [Spring Data Commons Reference](https://docs.spring.io/spring-data/commons/reference/): entity lifecycle và optimistic locking.
-- [Spring Framework — ProblemDetail](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): trả lỗi HTTP theo Problem Details.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, `replace`, mutation errors và điều kiện ghi.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): xử lý tính nguyên tử khi nhiều document có cùng nghiệp vụ.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa `409 Conflict`, `412 Precondition Failed` và `If-Match`.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): `@Version` mapping, repositories, templates, optimistic locking, and reactive operations.
+- [Spring Data Commons Reference](https://docs.spring.io/spring-data/commons/reference/): entity lifecycle and optimistic locking.
+- [Spring Framework — ProblemDetail](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): returning HTTP errors using Problem Details.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, `replace`, mutation errors, and write options.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): handling atomicity across multiple documents in one business flow.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): semantics of `409 Conflict`, `412 Precondition Failed`, and `If-Match`.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required`.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): định dạng lỗi có cấu trúc.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error format.
 
-## Kết luận
+## Conclusion
 
-**`OptimisticLockingFailureException` là tín hiệu bảo vệ dữ liệu khỏi việc ghi đè bằng một phiên bản Couchbase đã cũ.** Trong Spring Data Couchbase, `@Version` ánh xạ CAS và cho phép đường lưu entity phát hiện xung đột khi hai writer cùng đọc rồi sửa một document. Cách xử lý đúng không phải nuốt exception, tăng CAS thủ công hay ép ghi bằng upsert, mà là **phản hồi theo hợp đồng của bên gọi**: `409 Conflict` cho xung đột command thông thường, `412 Precondition Failed` khi `If-Match` của client không còn đúng, và `428 Precondition Required` khi API bắt buộc token nhưng client không gửi. Chỉ retry khi nghiệp vụ cho phép, luôn đọc lại và kiểm tra điều kiện trên phiên bản mới, đồng thời bổ sung idempotency, transaction, TTL policy, kiểm thử đồng thời và quan sát vận hành khi cần.
+**`OptimisticLockingFailureException` is the signal that protects data from being overwritten by a stale Couchbase version.** In Spring Data Couchbase, `@Version` maps CAS and allows entity save paths to catch conflicts when two writers read and edit the same document concurrently. Proper handling is neither swallowing the exception, manually incrementing CAS, nor forcing writes with `upsert`, but **responding according to the caller's contract**: `409 Conflict` for standard command conflicts, `412 Precondition Failed` when the client's `If-Match` no longer matches, and `428 Precondition Required` when the API requires a version token and the client omitted it. Retry only when business rules permit, always re-read and recheck conditions on the newer version, and add idempotency, transactions, TTL policies, concurrency tests, and operational observability where needed.

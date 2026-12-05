@@ -1,78 +1,78 @@
-# Quản lý version bằng Spring Modulith BOM
+# Version Management with the Spring Modulith BOM
 
-Khi học **Spring Modulith** trên một ứng dụng Spring Boot, bạn thường cần nhiều thành phần cùng lúc: thư viện mô hình hóa application module, công cụ kiểm tra ranh giới, công cụ sinh tài liệu module graph, và các thành phần hỗ trợ Actuator, event metrics hoặc tracing. Nếu tự chọn một version riêng cho từng thư viện Spring Modulith, dự án rất dễ có một tập dependency không đồng bộ.
+When learning **Spring Modulith** on a Spring Boot application, you often need several components at once: the application module modeling library, boundary verification tools, module graph documentation generators, and support for Actuator, event metrics, or tracing. If you pick a separate version manually for each Spring Modulith library, the project can easily end up with an inconsistent set of dependencies.
 
-**Spring Modulith BOM** (*Bill of Materials*) giúp quản lý vấn đề này: khai báo **một version của BOM** để công cụ build biết version tương ứng của các artifact Spring Modulith mà BOM quản lý. Bạn vẫn phải khai báo những dependency thật sự muốn sử dụng; BOM chỉ đưa ra thông tin quản lý phiên bản.
+**Spring Modulith BOM** (*Bill of Materials*) solves this problem: declare **a single BOM version** so the build tool knows the corresponding versions of the Spring Modulith artifacts managed by that BOM. You still must declare the dependencies you actually want to use; the BOM only supplies version management metadata.
 
-Trong phạm vi học phần `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, BOM là nền tảng để các thành phần tài liệu hóa kiến trúc và quan sát runtime được phối hợp trên cùng một dòng phát hành. Bài này tập trung vào **cách khai báo, chọn, kiểm tra và nâng cấp version**, đồng thời phân biệt trách nhiệm của Spring Modulith BOM với Spring Boot dependency management.
+Within the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module, the BOM is the foundation ensuring architecture documentation and runtime observability components align on the same release line. This lesson focuses on **how to declare, select, verify, and upgrade versions**, while distinguishing the responsibility of the Spring Modulith BOM from Spring Boot dependency management.
 
-## 1. Vì sao một ứng dụng Modulith cần BOM?
+## 1. Why Does a Modulith Application Need a BOM?
 
-Giả sử dự án dùng những thư viện sau:
+Suppose a project uses the following libraries:
 
 ```text
-Ứng dụng Spring Boot
-├── spring-modulith-starter-core        → mô hình application module
-├── spring-modulith-starter-test        → hỗ trợ kiểm thử module
-├── spring-modulith-docs                → sinh tài liệu/module graph
-└── thành phần quan sát Spring Modulith → quan sát tương tác module
+Spring Boot Application
+├── spring-modulith-starter-core        → application module model
+├── spring-modulith-starter-test        → module testing support
+├── spring-modulith-docs                → documentation/module graph generation
+└── Spring Modulith observability parts   → module interaction observation
 ```
 
-Đây là **các vai trò minh họa**, không phải danh sách dependency bắt buộc. Một ứng dụng có thể chỉ dùng một phần trong số đó. Tên artifact cung cấp chức năng quan sát có thể phụ thuộc dòng phiên bản Spring Modulith đang dùng, vì vậy cần đối chiếu tài liệu phát hành trước khi thêm dependency cụ thể.
+These are **illustrative roles**, not a mandatory dependency list. An application may use only a subset of them. Artifact names providing observability features can depend on the Spring Modulith release line in use, so consult the release documentation before adding specific dependencies.
 
-Nếu mỗi artifact dùng version do người viết `pom.xml` hoặc `build.gradle` chọn độc lập, một lần nâng cấp có thể vô tình giữ lại thư viện cũ. Trường hợp xấu có thể dẫn đến lỗi liên kết lớp/phương thức khi chạy, cấu hình tự động không tương thích, hoặc hành vi kiểm thử khác với runtime.
+If each artifact uses a version chosen independently by whoever edits `pom.xml` or `build.gradle`, an upgrade can accidentally leave an old library behind. In the worst case, this causes class/method linkage errors at runtime, incompatible auto-configuration, or test behavior diverging from runtime.
 
-Với BOM, sơ đồ quản lý trở nên rõ ràng:
+With a BOM, the management diagram becomes clear:
 
 ```mermaid
 flowchart TD
-    B[Spring Modulith BOM - version đã chọn]
-    B -.->|quản lý version| C[starter-core]
-    B -.->|quản lý version| T[starter-test]
-    B -.->|quản lý version| D[docs]
-    B -.->|quản lý version| O[các artifact Modulith khác trong BOM]
-    APP[Ứng dụng] -->|khai báo dependency cần dùng| C
-    APP -->|khai báo dependency cần dùng| T
-    APP -->|khai báo dependency cần dùng| D
+    B[Spring Modulith BOM - chosen version]
+    B -.->|manages version| C[starter-core]
+    B -.->|manages version| T[starter-test]
+    B -.->|manages version| D[docs]
+    B -.->|manages version| O[other Modulith artifacts in BOM]
+    APP[Application] -->|declares needed dependency| C
+    APP -->|declares needed dependency| T
+    APP -->|declares needed dependency| D
 ```
 
-Các mũi tên nét đứt thể hiện **quản lý version**, không phải việc BOM tự kéo thư viện vào classpath. Điều này đặc biệt quan trọng khi cấu hình observability: chỉ nhập BOM không tự bật Actuator endpoint, tự sinh trace, tạo event metrics hoặc xuất dữ liệu sang Jaeger/Tempo.
+The dashed arrows represent **version management**, not the BOM automatically pulling libraries onto the classpath. This is especially important when configuring observability: importing the BOM alone does not enable Actuator endpoints, generate traces, create event metrics, or export data to Jaeger/Tempo.
 
-### BOM, starter và module graph có nhiệm vụ khác nhau
+### BOM, Starters, and Module Graphs Have Different Jobs
 
-| Thành phần | Vai trò chính | Điều không tự làm |
+| Component | Primary role | What it does not do automatically |
 | --- | --- | --- |
-| `spring-modulith-bom` | Quản lý version của các artifact thuộc tập BOM | Không thêm dependency runtime, không kiểm chứng module |
-| Spring Modulith starter/thư viện | Cung cấp API, auto-configuration hoặc tính năng cụ thể tùy artifact | Không quyết định toàn bộ version của hệ sinh thái Spring Boot |
-| Spring Boot BOM/parent | Quản lý bộ version của nhiều thư viện thuộc hệ sinh thái Boot | Không thay thế việc chọn dòng Spring Modulith tương thích |
-| Module verification/documentation | Phân tích cấu trúc, kiểm tra phụ thuộc và có thể sinh tài liệu module graph | Không giải quyết xung đột dependency bằng chính nó |
-| Actuator/Micrometer/Tracing | Cung cấp hạ tầng quan sát khi được cấu hình | Không bảo đảm đúng kiến trúc module chỉ từ số liệu runtime |
+| `spring-modulith-bom` | Manages versions of artifacts included in the BOM | Does not add runtime dependencies or verify modules |
+| Spring Modulith starter/library | Provides APIs, auto-configuration, or specific features depending on artifact | Does not govern all versions across the Spring Boot ecosystem |
+| Spring Boot BOM/parent | Manages versions for libraries in the Boot ecosystem | Does not replace choosing a compatible Spring Modulith release line |
+| Module verification/documentation | Analyzes structure, checks dependencies, and can generate module graph docs | Does not resolve dependency conflicts by itself |
+| Actuator/Micrometer/Tracing | Provides observation infrastructure when configured | Does not guarantee valid module architecture from runtime numbers alone |
 
-## 2. BOM hoạt động như thế nào?
+## 2. How Does a BOM Work?
 
-Trong Maven, BOM là một artifact có packaging kiểu POM, thường chứa các khai báo trong `dependencyManagement`. Trong Gradle, có thể nhập BOM dưới dạng **platform** hoặc qua plugin quản lý dependency tương thích với Maven BOM.
+In Maven, a BOM is an artifact with `pom` packaging, typically containing declarations inside `dependencyManagement`. In Gradle, a BOM can be imported as a **platform** or via a dependency management plugin compatible with Maven BOMs.
 
-Điểm cốt lõi:
+Core mechanics:
 
-1. Bạn chọn một **version Spring Modulith BOM** cụ thể.
-2. Bạn nhập BOM vào cơ chế dependency management của công cụ build.
-3. Khi khai báo một artifact được BOM quản lý mà **không chỉ định version riêng**, công cụ build lấy version từ ràng buộc/quy tắc quản lý được áp dụng.
-4. Bạn kiểm tra dependency đã **được resolve** trước khi chạy hoặc phát hành ứng dụng.
+1. You select a specific **Spring Modulith BOM version**.
+2. You import the BOM into your build tool's dependency management mechanism.
+3. When declaring an artifact managed by the BOM **without specifying an explicit version**, the build tool resolves its version from the applied management rules/constraints.
+4. You verify the **resolved** dependencies before running or releasing the application.
 
-Ví dụ về ý tưởng, không phải tên version phát hành thực tế:
+Conceptual illustration, not actual release version names:
 
 ```text
 spring-modulith-bom:VERSION_M
-    ├── spring-modulith-starter-core → version do BOM M quản lý
-    ├── spring-modulith-starter-test → version do BOM M quản lý
-    └── spring-modulith-docs         → version do BOM M quản lý
+    ├── spring-modulith-starter-core → version managed by BOM M
+    ├── spring-modulith-starter-test → version managed by BOM M
+    └── spring-modulith-docs         → version managed by BOM M
 ```
 
-**Không có nghĩa** BOM có thể tự sửa mọi xung đột. Version được resolve cuối cùng còn phụ thuộc vào cơ chế ưu tiên dependency của Maven/Gradle, version khai báo trực tiếp, các BOM khác và dependency graph. Do đó, “đã import BOM” và “các thư viện đã được resolve như mong muốn” là hai điều cần kiểm tra riêng.
+**This does not mean** a BOM can automatically fix every conflict. Final resolved versions still depend on Maven/Gradle dependency resolution rules, directly declared versions, other BOMs, and the dependency graph. Therefore, "imported the BOM" and "libraries resolved as intended" are two separate things to verify.
 
-## 3. Khai báo Spring Modulith BOM với Maven
+## 3. Declaring the Spring Modulith BOM with Maven
 
-Với một dự án Maven sử dụng Spring Boot parent, bạn có thể khai báo BOM Spring Modulith trong `dependencyManagement`:
+In a Maven project using the Spring Boot parent, you can declare the Spring Modulith BOM inside `dependencyManagement`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -127,23 +127,23 @@ Với một dự án Maven sử dụng Spring Boot parent, bạn có thể khai 
 </project>
 ```
 
-`BOOT_VERSION` và `MODULITH_VERSION` là **chỗ giữ chỗ**: thay bằng **số phiên bản phát hành thật** có trong kho artifact và được ghi nhận là tương thích trước khi chạy build. `java.version` cũng phải đáp ứng yêu cầu của dòng Spring Boot/Modulith được chọn. Ví dụ chỉ minh họa cấu trúc quản lý phiên bản, không tuyên bố một cặp version cụ thể.
+`BOOT_VERSION` and `MODULITH_VERSION` are **placeholders**: replace them with **real release version numbers** available in the artifact repository and documented as compatible before running the build. `java.version` must also meet the requirements of the chosen Spring Boot/Modulith line. The example illustrates version management structure only, without endorsing a specific version pair.
 
-Trong cấu hình này:
+In this configuration:
 
-- Spring Boot parent cung cấp phần dependency management cho hệ sinh thái Spring Boot và cấu hình build liên quan.
-- Spring Modulith BOM cung cấp version cho các artifact Spring Modulith mà BOM liệt kê.
-- `starter-core` là dependency dùng bởi ứng dụng; `starter-test` và `docs` chỉ được đặt ở phạm vi test trong ví dụ.
-- Các dependency Spring Modulith **không có thẻ `<version>`**, nên chủ đích quản lý tập trung được thể hiện ngay trong POM.
+- Spring Boot parent supplies dependency management for the Spring Boot ecosystem and related build configuration.
+- Spring Modulith BOM supplies versions for the Spring Modulith artifacts listed in the BOM.
+- `starter-core` is used by the application; `starter-test` and `docs` are placed in test scope in the example.
+- Spring Modulith dependencies **have no `<version>` tag**, making centralized version management explicit right in the POM.
 
-Nếu không sử dụng `spring-boot-starter-parent`, có thể nhập Spring Boot BOM trong `dependencyManagement` và tự cấu hình plugin cần thiết. **Import BOM không thay thế `pluginManagement` hay cấu hình Maven Compiler/Surefire.**
+If you do not use `spring-boot-starter-parent`, you can import the Spring Boot BOM inside `dependencyManagement` and configure required plugins yourself. **Importing a BOM does not replace `pluginManagement` or Maven Compiler/Surefire configuration.**
 
-### Vì sao phải đặt BOM trong `dependencyManagement`?
+### Why must the BOM be placed inside `dependencyManagement`?
 
-Đoạn sau **không đúng mục đích**:
+The snippet below is **misused**:
 
 ```xml
-<!-- Sai: đặt BOM như một dependency thông thường. -->
+<!-- Wrong: declaring the BOM as a regular dependency. -->
 <dependencies>
     <dependency>
         <groupId>org.springframework.modulith</groupId>
@@ -154,17 +154,17 @@ Nếu không sử dụng `spring-boot-starter-parent`, có thể nhập Spring B
 </dependencies>
 ```
 
-Maven cần `dependencyManagement` với `type=pom`, `scope=import` để nhập các khai báo version mà BOM quản lý. BOM không phải một thư viện Java để đưa vào application classpath như `starter-core`.
+Maven requires `dependencyManagement` with `type=pom` and `scope=import` to import the version declarations managed by the BOM. A BOM is not a Java library to put onto the application classpath like `starter-core`.
 
-### Khi dự án Maven có nhiều module build
+### When a Maven project has multiple build modules
 
-Ví dụ dự án gồm `shop-app`, `shop-api` và `shop-integration-test` (đây là **Maven modules**, khác với khái niệm *application module* của Spring Modulith). Có thể đặt Spring Modulith BOM tại **POM cha mà các Maven module thực sự kế thừa**. Các POM con chỉ cần khai báo artifact Spring Modulith phù hợp với chức năng của từng module.
+For example, a project with `shop-app`, `shop-api`, and `shop-integration-test` (these are **Maven modules**, distinct from Spring Modulith's *application module* concept). You can place the Spring Modulith BOM in the **parent POM that the Maven modules actually inherit from**. Child POMs then only declare the Spring Modulith artifacts appropriate to each module's function.
 
-Nếu một POM chỉ đóng vai trò *aggregator* qua `<modules>` nhưng POM con không khai báo nó làm `<parent>`, đừng mặc định rằng `dependencyManagement` của aggregator sẽ tự được kế thừa.
+If a POM acts solely as an *aggregator* via `<modules>` while child POMs do not declare it as their `<parent>`, do not assume the aggregator's `dependencyManagement` is inherited automatically.
 
-## 4. Khai báo BOM với Gradle
+## 4. Declaring the BOM with Gradle
 
-Gradle có thể tiêu thụ Maven BOM qua **native platform**. Với Gradle Groovy DSL, ví dụ phần cấu hình dependency:
+Gradle can consume a Maven BOM via a **native platform**. With Gradle Groovy DSL, an example dependency configuration:
 
 ```groovy
 // build.gradle (Groovy DSL)
@@ -180,12 +180,12 @@ dependencies {
 }
 ```
 
-Đây là **phần cấu hình minh họa**, giả định dự án đã có các plugin và repository cần thiết cho Java/Spring Boot. Thay `MODULITH_VERSION` bằng version thật. Platform trong `implementation` cung cấp các constraint liên quan đến cấu hình ứng dụng; khai báo riêng cho `testImplementation` ở đây nhằm thể hiện rõ mục đích quản lý version của dependency test.
+This is an **illustrative configuration snippet**, assuming the project already has the necessary Java/Spring Boot plugins and repositories. Replace `MODULITH_VERSION` with an actual version. The platform in `implementation` provides constraints for application configurations; declaring it separately for `testImplementation` here makes version management of test dependencies explicit.
 
-Một dự án Gradle sử dụng plugin `io.spring.dependency-management` cũng có thể nhập Maven BOM theo phong cách quen thuộc của hệ sinh thái Spring:
+A Gradle project using the `io.spring.dependency-management` plugin can also import a Maven BOM in the familiar Spring ecosystem style:
 
 ```groovy
-// Chỉ dùng khi dự án đã áp dụng plugin io.spring.dependency-management.
+// Only use when the project already applies the io.spring.dependency-management plugin.
 ext['springModulithVersion'] = 'MODULITH_VERSION'
 
 dependencyManagement {
@@ -200,51 +200,51 @@ dependencies {
 }
 ```
 
-Hai đoạn trên minh họa **hai cơ chế khác nhau**: Gradle native `platform(...)` và plugin `io.spring.dependency-management`. Chọn cơ chế phù hợp với dự án và kiểm tra version resolve của nó; tránh nhập cùng BOM lặp lại mà không có mục đích rõ ràng. Với Gradle, cách xử lý ràng buộc version có thể khác Maven, đặc biệt khi xuất hiện các platform khác hoặc version được chỉ định trực tiếp.
+The two snippets demonstrate **two different mechanisms**: Gradle's native `platform(...)` and the `io.spring.dependency-management` plugin. Choose the mechanism suited to your project and inspect its resolved versions; avoid importing the same BOM repeatedly without a clear reason. In Gradle, version constraint resolution can behave differently from Maven, especially when other platforms or explicit versions are present.
 
-### Khác nhau giữa Maven BOM và Gradle platform
+### Differences Between Maven BOM and Gradle Platform
 
-| Nội dung | Maven | Gradle native |
+| Aspect | Maven | Gradle native |
 | --- | --- | --- |
-| Nhập BOM | `dependencyManagement` + `type=pom` + `scope=import` | `platform("group:artifact:version")` |
-| Khai báo thư viện dùng thật | Trong `<dependencies>` | Trong `dependencies { ... }` |
-| Không viết version cho từng artifact | Maven lấy version từ dependency management đang có hiệu lực | Gradle resolve theo constraints/platform và các version yêu cầu khác |
-| Kiểm tra kết quả | `help:effective-pom`, `dependency:tree` | `dependencies`, `dependencyInsight` |
-| Phạm vi test | `<scope>test</scope>` | `testImplementation`, `testRuntimeOnly` tùy mục tiêu |
+| Importing BOM | `dependencyManagement` + `type=pom` + `scope=import` | `platform("group:artifact:version")` |
+| Declaring used libraries | Inside `<dependencies>` | Inside `dependencies { ... }` |
+| Omitting per-artifact versions | Maven takes versions from active dependency management | Gradle resolves via constraints/platforms and other requested versions |
+| Inspecting results | `help:effective-pom`, `dependency:tree` | `dependencies`, `dependencyInsight` |
+| Test scope | `<scope>test</scope>` | `testImplementation`, `testRuntimeOnly` depending on goal |
 
-## 5. Chọn version: Spring Boot BOM và Spring Modulith BOM phải phối hợp
+## 5. Choosing Versions: Spring Boot BOM and Spring Modulith BOM Must Work Together
 
-Một ngộ nhận phổ biến: **“Tôi đã chọn Spring Modulith BOM nên các version Spring Boot, Actuator, Micrometer và tracing cũng tự đúng.”** Điều đó không được đảm bảo chỉ bằng Spring Modulith BOM.
+A common misconception: **"I picked the Spring Modulith BOM, so Spring Boot, Actuator, Micrometer, and tracing versions are automatically right too."** That is not guaranteed by the Spring Modulith BOM alone.
 
-Spring Boot và Spring Modulith có **dòng phát hành và phạm vi dependency management khác nhau**. Trong học phần về documentation và observability, các thư viện có vai trò như sau:
+Spring Boot and Spring Modulith have **different release lines and dependency management scopes**. In this documentation and observability module, libraries play these roles:
 
 ```mermaid
 flowchart TB
     BOOT[Spring Boot version / BOM] --> FRAME[Spring Framework & Spring Boot stack]
-    BOOT --> ACT[Actuator, Micrometer, tracing stack thuộc Boot management]
+    BOOT --> ACT[Actuator, Micrometer, tracing stack under Boot management]
     MOD[Spring Modulith BOM version] --> CORE[Modulith core, test, docs]
-    MOD --> OBS[Các artifact Modulith phục vụ observability]
-    FRAME -.-> APP[Ứng dụng Spring Boot]
+    MOD --> OBS[Modulith observability artifacts]
+    FRAME -.-> APP[Spring Boot Application]
     ACT -.-> APP
     CORE -.-> APP
     OBS -.-> APP
 ```
 
-Sơ đồ mô tả **phạm vi quản lý chủ yếu**, không khẳng định mọi artifact trong nhóm đều được quản lý bởi BOM tương ứng ở tất cả dòng phiên bản. Cần xem nội dung BOM được phát hành và dependency graph của dự án thực tế.
+The diagram describes **primary management scopes**, not an assertion that every artifact in a group is managed by its corresponding BOM across all version lines. Inspect the published BOM contents and your actual project's dependency graph.
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Xác định dòng Spring Boot hiện dùng** và yêu cầu Java tương ứng.
-2. **Đọc compatibility matrix/release notes** của dòng Spring Modulith dự định áp dụng để chọn phiên bản được hỗ trợ với Spring Boot đó.
-3. **Pin** một version cụ thể của Spring Modulith BOM, tránh version động hoặc dải version không kiểm soát trong build phát hành.
-4. **Khai báo artifact Spring Modulith không kèm version riêng** khi nó được BOM quản lý, trừ trường hợp có lý do và đã kiểm tra kỹ.
-5. **Kiểm tra dependency đã resolve** của cả môi trường compile, test và runtime, đặc biệt sau khi đổi Spring Boot hoặc Modulith.
+1. **Identify the Spring Boot line in use** and its corresponding Java requirement.
+2. **Read the compatibility matrix/release notes** of the Spring Modulith line you plan to adopt to select a version supported with that Spring Boot version.
+3. **Pin** a concrete Spring Modulith BOM version, avoiding dynamic versions or uncontrolled version ranges in release builds.
+4. **Declare Spring Modulith artifacts without individual versions** when managed by the BOM, unless there is a documented and thoroughly tested reason.
+5. **Verify resolved dependencies** across compile, test, and runtime environments, especially after changing Spring Boot or Modulith.
 
-Spring Modulith BOM giúp **đồng bộ version nội bộ Modulith**, nhưng bản thân nó không chứng minh toàn bộ tổ hợp Spring Boot + Modulith + Micrometer + exporter đã tương thích. Nếu cần một tổ hợp khác với tài liệu tương thích chính thức, phải kiểm thử chủ động thay vì giả định BOM tự khắc phục.
+The Spring Modulith BOM helps **align Modulith's internal versions**, yet does not by itself prove the entire Spring Boot + Modulith + Micrometer + exporter combination is compatible. If you need a combination outside the official compatibility matrix, test proactively rather than assuming the BOM fixes it automatically.
 
-### Chuyện gì xảy ra khi ghi đè version thủ công?
+### What happens when a version is overridden manually?
 
-Ví dụ Maven này tạo ra một điểm cần kiểm soát:
+This Maven example introduces a point requiring control:
 
 ```xml
 <dependency>
@@ -254,22 +254,22 @@ Ví dụ Maven này tạo ra một điểm cần kiểm soát:
 </dependency>
 ```
 
-Version trực tiếp của dependency có thể ghi đè ý định lấy version từ BOM. Khi một artifact được ép sang bản khác mà các artifact liên quan vẫn theo BOM, lợi ích đồng bộ giảm đi. Nếu phải override để xử lý một lỗi đã biết, hãy ghi lại nguyên nhân, phạm vi và kế hoạch gỡ override, rồi kiểm tra version resolve thực tế.
+A direct dependency version can override the BOM's intended version. When one artifact is forced onto another version while related artifacts still follow the BOM, synchronization benefits diminish. If you must override to work around a known bug, document the reason, scope, and removal plan, then verify the actual resolved versions.
 
-## 6. Kiểm tra version đang được sử dụng thật sự
+## 6. Inspecting Which Versions Are Actually Used
 
-**Đọc file build chưa đủ.** Cần xem dependency graph sau khi Maven/Gradle giải quyết constraints, phần kế thừa và các dependency transitives.
+**Reading the build file is not enough.** Inspect the dependency graph after Maven/Gradle resolves constraints, inheritance, and transitive dependencies.
 
 ### Maven
 
-Trong thư mục dự án Maven, có thể chạy:
+Inside the Maven project directory, you can run:
 
 ```bash
 ./mvnw help:effective-pom
 ./mvnw dependency:tree -Dincludes=org.springframework.modulith
 ```
 
-Trên Windows PowerShell, dùng `./mvnw.cmd` hoặc `.\mvnw.cmd` thay cho `./mvnw`. `effective-pom` giúp xem khai báo đã được kết hợp từ parent và dependency management; `dependency:tree` cho biết các artifact Modulith thực tế trong dependency tree cùng version được resolve. Nếu plugin hoặc artifact filter hoạt động khác theo phiên bản Maven Dependency Plugin, có thể chạy `dependency:tree` không filter rồi tìm các artifact có `groupId` `org.springframework.modulith`.
+On Windows PowerShell, use `./mvnw.cmd` or `.\mvnw.cmd` instead of `./mvnw`. `effective-pom` shows combined declarations from parent and dependency management; `dependency:tree` shows the actual Modulith artifacts in the dependency tree along with their resolved versions. If plugins or artifact filters behave differently across Maven Dependency Plugin versions, run `dependency:tree` unfiltered and search for artifacts with `groupId` `org.springframework.modulith`.
 
 ### Gradle
 
@@ -279,109 +279,109 @@ Trên Windows PowerShell, dùng `./mvnw.cmd` hoặc `.\mvnw.cmd` thay cho `./mvn
 ./gradlew dependencyInsight --dependency spring-modulith --configuration runtimeClasspath
 ```
 
-Với Windows, dùng `gradlew.bat`. `dependencyInsight` giúp xem lý do chọn một version, nhưng nếu cần kiểm tra một artifact cụ thể, nên đặt tên artifact cụ thể vào `--dependency` thay vì lọc quá rộng. Hai cấu hình `runtimeClasspath` và `testRuntimeClasspath` có thể chứa tập artifact khác nhau.
+On Windows, use `gradlew.bat`. `dependencyInsight` shows why a version was selected, though if inspecting a specific artifact, pass the exact artifact name to `--dependency` instead of filtering too broadly. `runtimeClasspath` and `testRuntimeClasspath` can contain different sets of artifacts.
 
-Kiểm tra tối thiểu ba điều:
+Check at least three things:
 
-| Câu hỏi kiểm tra | Vì sao quan trọng? |
+| Verification question | Why does it matter? |
 | --- | --- |
-| Các artifact Spring Modulith đã về đúng version dự kiến chưa? | Phát hiện version trực tiếp hoặc constraint khác ghi đè BOM |
-| Dependency dùng ở runtime và test có cùng dòng Modulith tương thích không? | Tránh test qua một API nhưng runtime dùng phiên bản khác |
-| Spring Boot và thư viện liên quan đến Actuator/tracing đang ở version nào? | Đánh giá tính tương thích với môi trường observability |
+| Did all Spring Modulith artifacts resolve to the expected version? | Detects direct versions or other constraints overriding the BOM |
+| Do runtime and test dependencies belong to the same compatible Modulith line? | Prevents testing against one API while runtime uses a different version |
+| What versions are Spring Boot and Actuator/tracing libraries on? | Assesses compatibility with the observability environment |
 
-Sau khi version đã khớp, tiếp tục chạy bài test module và các bài kiểm tra tích hợp phù hợp. Ví dụ, test gọi `ApplicationModules.of(...).verify()` phát hiện vấn đề phụ thuộc module trong phạm vi Spring Modulith hỗ trợ; nó **không thay cho** việc kiểm tra dependency graph.
+Once versions match, run module tests and appropriate integration tests. For example, a test calling `ApplicationModules.of(...).verify()` catches module dependency issues within Spring Modulith's scope; it **does not replace** checking the dependency graph.
 
-## 7. Áp dụng BOM vào bài toán documentation và observability
+## 7. Applying the BOM to Documentation and Observability
 
-Trong một ứng dụng `shop` có các application module `order`, `inventory`, `payment`, bạn có thể dùng tài liệu/module graph để thấy các quan hệ phụ thuộc được khai báo và dùng quan sát runtime để kiểm tra trace khi đặt hàng qua nhiều module.
+In a `shop` application with application modules `order`, `inventory`, and `payment`, you can use documentation/module graphs to view declared dependency relationships and runtime observability to inspect traces when placing an order across multiple modules.
 
-Một lộ trình thiết lập hợp lý là:
+A sensible setup roadmap is:
 
-1. **Chọn dòng phiên bản.** Chốt Spring Boot và Spring Modulith tương thích; khai báo Spring Modulith BOM ở nơi quản lý dependency chung.
-2. **Thêm core và test.** Khai báo các artifact Spring Modulith cần cho mô hình và kiểm chứng module, để BOM quyết định version của chúng.
-3. **Thêm công cụ documentation nếu dùng.** Ví dụ `spring-modulith-docs` cho bài test sinh tài liệu/module graph; kiểm tra version được quản lý qua BOM.
-4. **Thêm các thành phần Actuator/observability/tracing phù hợp.** Phân biệt artifact của Spring Modulith với Actuator, Micrometer và exporter thuộc hệ sinh thái Spring Boot. Những thành phần này cần dependency và cấu hình riêng.
-5. **Đối chiếu runtime.** Chạy một yêu cầu qua `order` → `inventory` → `payment`, quan sát span/log/metric được thu thập, rồi so với ranh giới module trong tài liệu đã sinh.
+1. **Choose the version line.** Lock in compatible Spring Boot and Spring Modulith versions; declare the Spring Modulith BOM in shared dependency management.
+2. **Add core and test.** Declare Spring Modulith artifacts needed for modeling and verifying modules, letting the BOM determine their versions.
+3. **Add documentation tools if used.** For instance, `spring-modulith-docs` for tests generating documentation/module graphs; confirm its version is managed by the BOM.
+4. **Add matching Actuator/observability/tracing components.** Distinguish Spring Modulith artifacts from Actuator, Micrometer, and exporters belonging to the Spring Boot ecosystem. Those components need their own dependencies and configuration.
+5. **Cross-check at runtime.** Run a request through `order` → `inventory` → `payment`, observe collected spans/logs/metrics, and compare against module boundaries in the generated documentation.
 
-Sơ đồ chuỗi công việc:
+Workflow diagram:
 
 ```mermaid
 flowchart LR
-    V[Chọn cặp Boot/Modulith tương thích] --> BOM[Import Modulith BOM]
-    BOM --> DEP[Thêm dependency cần dùng]
-    DEP --> RES[Kiểm tra resolved versions]
-    RES --> DOC[Sinh module graph / verify]
-    RES --> OBS[Chạy Actuator / metrics / tracing]
-    DOC --> CMP[Đối chiếu kiến trúc với runtime]
+    V[Choose compatible Boot/Modulith pair] --> BOM[Import Modulith BOM]
+    BOM --> DEP[Add needed dependencies]
+    DEP --> RES[Verify resolved versions]
+    RES --> DOC[Generate module graph / verify]
+    RES --> OBS[Run Actuator / metrics / tracing]
+    DOC --> CMP[Cross-check architecture with runtime]
     OBS --> CMP
 ```
 
-Ví dụ quan trọng: khi trace không xuất hiện trong backend, việc có BOM đúng **không đủ** để kết luận observability đã hoạt động. Còn cần kiểm tra những thứ như cấu hình tracing/exporter, sampling, collector, thiết lập truyền context qua luồng bất đồng bộ, và liệu đường gọi cần quan sát có được instrument không.
+Important example: when traces do not appear in the backend, having the right BOM **is not enough** to conclude observability is working. You also need to check tracing/exporter configuration, sampling, the collector, async context propagation setup, and whether the target call path is actually instrumented.
 
-Ngược lại, khi module graph cho thấy dependency không hợp lệ, việc nâng version BOM cũng không phải phương án sửa kiến trúc. Cần kiểm tra API công khai của module, cấu trúc package và hướng phụ thuộc trong code.
+Conversely, when the module graph shows an invalid dependency, upgrading the BOM version is not an architectural fix. Inspect the module's public API, package structure, and dependency directions in code.
 
-## 8. Các lỗi cấu hình thường gặp
+## 8. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to check | How to fix |
 | --- | --- | --- |
-| Maven báo dependency Spring Modulith không có version | BOM chưa được import hoặc artifact không nằm trong BOM đang dùng | Kiểm tra `dependencyManagement`, `scope=import`, tọa độ artifact và BOM phát hành |
-| Gradle không resolve được dependency thiếu version | Chưa có platform/constraint có hiệu lực ở cấu hình liên quan | Kiểm tra `implementation`/`testImplementation`, plugin dependency management và dependency graph |
-| Đã import BOM nhưng một artifact vẫn dùng version khác | Version trực tiếp hoặc rule/constraint khác đã tham gia giải quyết | Xem effective POM hoặc `dependencyInsight`, loại bỏ override không cần thiết |
-| Test chạy nhưng ứng dụng lỗi `NoSuchMethodError`/`NoClassDefFoundError` | Có thể có version không tương thích hoặc thiếu artifact ở runtime | So sánh compile/test/runtime classpath và compatibility matrix; không mặc định chỉ có một nguyên nhân |
-| Dùng BOM mới mà runtime tracing không có dữ liệu | Thiếu instrumentation, bridge/exporter/collector hoặc do sampling | Kiểm tra cấu hình quan sát và đường xuất trace, bên cạnh dependency |
-| Nhiều subproject có các BOM version khác nhau | Version được khai báo lặp lại ở nhiều nơi | Đưa version về một nguồn quản lý có chủ đích, kiểm tra từng subproject |
-| Đổi Spring Boot nhưng giữ nguyên Modulith không kiểm tra | Cặp version có thể vượt ngoài phạm vi được hỗ trợ | Đọc tài liệu tương thích và kiểm thử trước khi nâng cấp |
+| Maven reports a Spring Modulith dependency has no version | BOM not imported or artifact not in the BOM in use | Check `dependencyManagement`, `scope=import`, artifact coordinates, and published BOM |
+| Gradle cannot resolve a versionless dependency | No active platform/constraint in the relevant configuration | Check `implementation`/`testImplementation`, dependency management plugin, and dependency graph |
+| BOM imported, yet one artifact still uses another version | Direct version or another rule/constraint participated in resolution | Inspect effective POM or `dependencyInsight`; remove unnecessary overrides |
+| Tests run, yet app fails with `NoSuchMethodError`/`NoClassDefFoundError` | Possible incompatible versions or missing runtime artifact | Compare compile/test/runtime classpaths and compatibility matrix; do not assume a single cause |
+| New BOM used, yet runtime tracing produces no data | Missing instrumentation, bridge/exporter/collector, or sampling | Check observability configuration and trace export path alongside dependencies |
+| Multiple subprojects have different BOM versions | Version declared redundantly in multiple places | Centralize the version to a single intentional source; audit each subproject |
+| Upgraded Spring Boot while leaving Modulith unchecked | Version pair may fall outside the supported range | Consult compatibility docs and test before upgrading |
 
-### Không nhầm dependency management với plugin management
+### Do not confuse dependency management with plugin management
 
-Các plugin của Maven/Gradle chịu trách nhiệm compile, test, đóng gói và chạy build. Version plugin **không mặc nhiên** được Spring Modulith BOM quản lý. Ví dụ Maven Compiler Plugin hoặc plugin Spring Boot của Gradle phải được cấu hình theo quy ước build của dự án; import `spring-modulith-bom` không quyết định version của chúng.
+Maven/Gradle plugins handle compiling, testing, packaging, and running builds. Plugin versions are **not automatically** managed by the Spring Modulith BOM. For example, the Maven Compiler Plugin or Gradle's Spring Boot plugin must be configured per project build conventions; importing `spring-modulith-bom` does not govern their versions.
 
-### Không nhầm Maven module với Spring Modulith application module
+### Do not confuse a Maven module with a Spring Modulith application module
 
-Một dự án Maven multi-module có thể tạo nhiều JAR ở thời điểm build; Spring Modulith application module lại là một đơn vị kiến trúc bên trong ứng dụng Spring Boot. BOM hoạt động ở **lớp dependency management của build**, còn phân tích ranh giới bằng Spring Modulith hoạt động ở **lớp kiến trúc ứng dụng**. Dự án chỉ có một `pom.xml` vẫn có thể có nhiều application module; dự án nhiều POM chưa chắc đã thiết kế đúng application module.
+A multi-module Maven project can produce multiple JARs at build time; a Spring Modulith application module is an architectural unit inside a Spring Boot application. The BOM operates at the **build's dependency management layer**, whereas Spring Modulith boundary analysis operates at the **application architecture layer**. A project with a single `pom.xml` can still have many application modules; a project with many POMs does not automatically have well-designed application modules.
 
-## 9. Quy trình nâng cấp có kiểm soát
+## 9. Controlled Upgrade Workflow
 
-Khi muốn nâng Spring Modulith để dùng tính năng documentation hoặc observability mới, nên tiến hành theo chuỗi sau:
+When upgrading Spring Modulith to adopt new documentation or observability features, follow this sequence:
 
 ```text
-Kiểm tra phiên bản hiện tại
+Check current version
     ↓
-Đọc release notes và tương thích Spring Boot/Java
+Read release notes and Spring Boot/Java compatibility
     ↓
-Cập nhật đúng một version BOM ở nơi quản lý chung
+Update the single BOM version in the centralized management location
     ↓
-Resolve lại dependency graph (runtime + test)
+Re-resolve dependency graph (runtime + test)
     ↓
-Chạy test module và test tích hợp
+Run module tests and integration tests
     ↓
-Thử sinh tài liệu, Actuator, event metrics, tracing
+Test doc generation, Actuator, event metrics, tracing
     ↓
-Đối chiếu kết quả trước/sau và ghi nhận thay đổi
+Compare before/after results and record changes
 ```
 
-Nếu version được quản lý tập trung, diff nâng cấp thường nhỏ và dễ review hơn vì không phải sửa rải rác nhiều dependency. Tuy vậy, nâng BOM có thể thay đổi nhiều thư viện cùng lúc; cần xem release notes về API, cấu hình, thay đổi auto-configuration và yêu cầu Java/Spring Boot trước khi phát hành.
+When versions are managed centrally, upgrade diffs are typically smaller and easier to review since you avoid scattered edits across many dependencies. Still, bumping a BOM can update multiple libraries at once; review release notes for API, configuration, auto-configuration changes, and Java/Spring Boot requirements before releasing.
 
-Để build có thể lặp lại, ưu tiên **pin version phát hành cụ thể**, kiểm tra lockfile/dependency locking nếu dự án dùng, lưu lại kết quả test quan trọng và bảo đảm pipeline dùng cùng cấu hình dependency management. BOM không tự tạo lockfile hay bảo đảm bit-for-bit reproducible build.
+For repeatable builds, prefer **pinning an exact release version**, check lockfiles/dependency locking if your project uses them, archive key test results, and ensure CI pipelines use the same dependency management setup. A BOM does not generate lockfiles or guarantee bit-for-bit reproducible builds by itself.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Practice Exercise
 
-**Bối cảnh:** ứng dụng Spring Boot có các module `order`, `inventory` và `notification`. Bạn muốn sinh tài liệu module graph, chạy test xác thực ranh giới, và bật tracing để quan sát việc xử lý đặt hàng.
+**Scenario:** a Spring Boot application has modules `order`, `inventory`, and `notification`. You want to generate module graph documentation, run boundary verification tests, and enable tracing to observe order processing.
 
-1. Chọn một cặp Spring Boot/Spring Modulith tương thích từ tài liệu chính thức. Viết rõ version dự định dùng cho mỗi bên.
-2. Với Maven hoặc Gradle, khai báo Spring Modulith BOM tại đúng nơi, rồi thêm core và test mà không ghi version riêng cho từng dependency Modulith.
-3. Thêm dependency cho việc sinh tài liệu module graph, bảo đảm nó có phạm vi phù hợp với nơi chạy `Documenter` của ứng dụng.
-4. Dùng `dependency:tree` hoặc `dependencyInsight` kiểm tra các artifact Spring Modulith thực sự đã resolve; ghi lại version và phát hiện bất kỳ override nào.
-5. Chạy kiểm tra application module, sinh tài liệu kiến trúc và thực hiện một luồng đặt hàng có trace. Giải thích vì sao **BOM chỉ giải quyết một phần** yêu cầu của ba hoạt động này.
-6. Thử đặt version trực tiếp khác với BOM cho một artifact trong nhánh thử nghiệm, quan sát kết quả resolve, sau đó đưa dependency trở lại cơ chế quản lý tập trung. Không đưa override thử nghiệm vào nhánh phát hành.
+1. Pick a compatible Spring Boot/Spring Modulith pair from official documentation. State the exact intended version for each.
+2. In Maven or Gradle, declare the Spring Modulith BOM in the right place, then add core and test without specifying per-dependency Modulith versions.
+3. Add the dependency for generating module graph documentation, ensuring its scope matches where the application runs `Documenter`.
+4. Use `dependency:tree` or `dependencyInsight` to inspect the actually resolved Spring Modulith artifacts; record their versions and spot any overrides.
+5. Run application module verification, generate architectural documentation, and execute a traced order flow. Explain why **the BOM solves only part** of the requirements for these three activities.
+6. Temporarily set a direct version differing from the BOM on one artifact in a test branch, observe the resolution result, then restore centralized management. Do not merge the experimental override into release branches.
 
-**Tiêu chí hoàn thành:** bạn giải thích được BOM có quản lý những gì, import đúng cách trong Maven/Gradle, biết chọn version Spring Modulith tương thích với Spring Boot, xác nhận version đã resolve, và không đồng nhất quản lý version với khả năng sinh tài liệu hoặc quan sát ứng dụng khi chạy.
+**Completion criteria:** you can explain what a BOM manages, import it properly in Maven/Gradle, pick a Spring Modulith version compatible with Spring Boot, confirm resolved versions, and avoid equating version management with documentation generation or runtime observability.
 
-## Tài liệu tra cứu khi áp dụng vào dự án
+## Reference Documentation for Project Application
 
-- [Spring Modulith Reference Documentation](https://docs.spring.io/spring-modulith/reference/) — tìm phần cấu hình dependency, release compatibility, documentation và observability của **phiên bản sẽ sử dụng**.
-- [Spring Boot Reference Documentation](https://docs.spring.io/spring-boot/reference/) — đối chiếu yêu cầu Java, dependency management, Actuator và Micrometer Tracing.
-- [Maven Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — cách Maven quản lý và ưu tiên version.
-- [Gradle Platforms](https://docs.gradle.org/current/userguide/platforms.html) — cơ chế import BOM thành platform và dependency constraints.
+- [Spring Modulith Reference Documentation](https://docs.spring.io/spring-modulith/reference/) — locate dependency setup, release compatibility, documentation, and observability for the **exact version you will use**.
+- [Spring Boot Reference Documentation](https://docs.spring.io/spring-boot/reference/) — cross-check Java requirements, dependency management, Actuator, and Micrometer Tracing.
+- [Maven Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — how Maven manages and prioritizes versions.
+- [Gradle Platforms](https://docs.gradle.org/current/userguide/platforms.html) — importing BOMs as platforms and dependency constraints.
 
-Các đường dẫn dẫn tới tài liệu tham khảo chung; khi build thật, cần chọn đúng **nhánh phiên bản** ứng với dự án thay vì mặc định sử dụng nội dung của bản tài liệu mới nhất.
+These links lead to general reference documentation; in real builds, select the **exact version branch** matching your project instead of assuming the latest documentation applies.

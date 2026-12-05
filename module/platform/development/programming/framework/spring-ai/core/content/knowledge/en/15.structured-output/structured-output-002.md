@@ -1,34 +1,34 @@
-# Chuyển kết quả sang class hoặc record bằng entity
+# Converting Results to a Class or Record with entity
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao ứng dụng nên ánh xạ phản hồi của mô hình thành kiểu dữ liệu Java có cấu trúc.
-- Dùng `ChatClient` và `.entity(...)` để chuyển kết quả thành class hoặc record.
-- Ánh xạ danh sách và kiểu dữ liệu generic bằng `ParameterizedTypeReference`.
-- Hiểu vai trò của `BeanOutputConverter` và format instructions.
-- Kiểm tra dữ liệu sau khi chuyển đổi, xử lý lỗi parse và bảo vệ ranh giới nghiệp vụ.
-- Phân biệt DTO nhận từ mô hình với entity lưu trữ trong cơ sở dữ liệu.
+- Explain why applications should map model responses to structured Java data types.
+- Use `ChatClient` and `.entity(...)` to convert results into a class or record.
+- Map lists and generic types using `ParameterizedTypeReference`.
+- Understand the role of `BeanOutputConverter` and format instructions.
+- Validate data after conversion, handle parse errors, and protect business boundaries.
+- Distinguish DTOs received from the model from entities persisted in a database.
 
-## 1. Vì sao cần chuyển kết quả thành kiểu Java?
+## 1. Why Convert Results into Java Types?
 
-Khi gọi mô hình bằng `.content()`, ứng dụng nhận một chuỗi văn bản. Chuỗi này phù hợp để hiển thị hoặc đọc trực tiếp, nhưng khó sử dụng an toàn trong logic nghiệp vụ. Nếu cần lấy tên sản phẩm, giá, danh sách lợi ích hoặc phân loại yêu cầu, việc tự tách chuỗi bằng thao tác tìm kiếm văn bản rất dễ sai khi cách diễn đạt thay đổi.
+When calling a model with `.content()`, the application receives a plain string. This string is suitable for direct display or reading, but hard to use safely in business logic. If you need to extract a product name, price, list of benefits, or request classification, manually splitting strings with text-search operations easily breaks when wording changes.
 
-Structured output cho phép ứng dụng mô tả hình dạng dữ liệu mong muốn và chuyển phản hồi thành một kiểu Java. Thay vì xử lý chuỗi, service có thể làm việc với getter hoặc accessor có kiểu rõ ràng.
+Structured output lets the application describe the desired data shape and convert the response into a Java type. Instead of parsing raw text, services can work with strongly typed getters or accessors.
 
-Ví dụ, ứng dụng cần nhận một đề xuất sản phẩm gồm:
+For example, an application needs to receive a product proposal containing:
 
-- Tên sản phẩm.
-- Mô tả ngắn.
-- Giá tham khảo.
-- Danh sách lợi ích.
+- Product name.
+- Short summary.
+- Estimated price.
+- List of benefits.
 
-Một Java `record` mô tả hợp đồng này rõ ràng hơn một đoạn văn tự do. Sau khi chuyển đổi, ứng dụng vẫn phải kiểm tra giá trị và quyền sử dụng dữ liệu trước khi lưu hoặc thực hiện hành động.
+A Java `record` expresses this contract more clearly than free-form prose. After conversion, the application must still validate the values and verify authorization before saving or taking action.
 
-## 2. Khai báo kiểu dữ liệu đích bằng record
+## 2. Declaring the Target Data Type with a Record
 
-Java record phù hợp với dữ liệu đầu ra vì nó biểu diễn một tập giá trị bất biến, có constructor và accessor được sinh tự động.
+A Java record fits output data well because it represents an immutable set of values with an automatically generated constructor and accessors.
 
 ```java
 import java.math.BigDecimal;
@@ -42,21 +42,21 @@ public record ProductBrief(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `name` và `summary` là chuỗi.
-- `estimatedPrice` dùng `BigDecimal` để tránh sai số nhị phân khi biểu diễn số thập phân.
-- `benefits` là danh sách chuỗi.
+- `name` and `summary` are strings.
+- `estimatedPrice` uses `BigDecimal` to avoid binary floating-point rounding errors when representing decimals.
+- `benefits` is a list of strings.
 
-Record không tự bảo đảm các giá trị có ý nghĩa nghiệp vụ. Mô hình vẫn có thể trả tên rỗng, giá âm, danh sách quá dài hoặc thông tin không có căn cứ. Kiểu dữ liệu chỉ giúp kiểm tra hình dạng và chuyển đổi giá trị; validation cần được thực hiện riêng.
+A record does not automatically guarantee that values make business sense. The model can still return an empty name, a negative price, an overly long list, or ungrounded information. The data type only enforces shape and value conversion; validation must be performed separately.
 
-Nếu dự án dùng Java class thay vì record, có thể khai báo POJO với constructor, getter/setter và các quy tắc Jackson phù hợp. Kiểu đích cần tương thích với converter được sử dụng.
+If the project uses a Java class instead of a record, you can declare a POJO with constructors, getters/setters, and appropriate Jackson rules. The target type must be compatible with the converter being used.
 
-## 3. Chuyển kết quả bằng ChatClient.entity()
+## 3. Converting Results with ChatClient.entity()
 
-Spring AI `ChatClient` cung cấp phương thức `.entity(...)` trên kết quả gọi đồng bộ để ánh xạ nội dung mô hình sinh thành kiểu Java mong muốn.
+Spring AI `ChatClient` provides the `.entity(...)` method on synchronous call results to map generated model content to the desired Java type.
 
-Ví dụ service yêu cầu mô hình tạo thông tin sản phẩm:
+Example service asking the model to generate product information:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -74,13 +74,13 @@ public class ProductBriefService {
     public ProductBrief createBrief(String productData) {
         return chatClient.prompt()
                 .system("""
-                        Bạn là trợ lý chuẩn hóa thông tin sản phẩm.
-                        Chỉ sử dụng dữ liệu được cung cấp.
-                        Không tự suy đoán giá hoặc đặc tính không có trong dữ liệu.
+                        You are an assistant that standardizes product information.
+                        Use only the provided data.
+                        Do not guess prices or features that are not present in the data.
                         """)
                 .user(user -> user
                         .text("""
-                              Chuyển dữ liệu sản phẩm sau thành thông tin có cấu trúc:
+                              Convert the following product data into structured information:
                               {productData}
                               """)
                         .param("productData", productData))
@@ -90,44 +90,44 @@ public class ProductBriefService {
 }
 ```
 
-`entity(ProductBrief.class)` cho Spring AI biết kiểu dữ liệu đích. Trong luồng chuyển đổi phổ biến, Spring AI sử dụng output converter phù hợp, tạo chỉ dẫn định dạng cho mô hình và chuyển nội dung trả về thành instance của kiểu đích.
+`entity(ProductBrief.class)` tells Spring AI the target data type. In the standard conversion flow, Spring AI uses an appropriate output converter, generates format instructions for the model, and converts the returned content into an instance of the target type.
 
-Đây là thao tác đồng bộ: `.call()` thực hiện lời gọi mô hình và `.entity(...)` lấy kết quả đã chuyển đổi. Nếu cần giữ metadata như usage hoặc finish reason, hãy dùng API response tương ứng của phiên bản Spring AI đang dùng thay vì chỉ lấy entity.
+This is a synchronous operation: `.call()` executes the model request and `.entity(...)` retrieves the converted result. If you need to keep metadata such as usage or finish reason, use the corresponding response API of your Spring AI version instead of fetching only the entity.
 
-Tên package, overload và hành vi converter có thể thay đổi giữa các phiên bản Spring AI. Đối chiếu Javadoc của dependency trong dự án trước khi áp dụng.
+Package names, overloads, and converter behavior may change across Spring AI versions. Check the Javadoc of the dependency in your project before applying.
 
-## 4. Điều gì xảy ra trong quá trình chuyển đổi?
+## 4. What Happens During Conversion?
 
-Quá trình có thể được hình dung qua các bước:
+The process can be pictured in the following steps:
 
-1. Ứng dụng khai báo class hoặc record đích.
-2. Output converter phân tích kiểu đích và tạo format instructions, thường mô tả cấu trúc JSON cần có.
-3. Spring AI đưa chỉ dẫn định dạng cùng yêu cầu nghiệp vụ vào prompt.
-4. Mô hình sinh nội dung theo định dạng được yêu cầu.
-5. Converter đọc nội dung phản hồi, phân tích dữ liệu và ánh xạ vào class hoặc record.
-6. Ứng dụng kiểm tra kết quả theo quy tắc nghiệp vụ trước khi sử dụng.
+1. The application declares the target class or record.
+2. The output converter analyzes the target type and generates format instructions, usually describing the required JSON structure.
+3. Spring AI includes the format instructions along with the business request in the prompt.
+4. The model generates content in the requested format.
+5. The converter reads the response content, parses the data, and maps it into the class or record.
+6. The application validates the result against business rules before using it.
 
 ```mermaid
 flowchart TD
-    A[Class hoặc record đích] --> B[Output converter tạo format instructions]
-    C[System instruction và user request] --> D[Tạo Prompt]
+    A[Target class or record] --> B[Output converter generates format instructions]
+    C[System instruction and user request] --> D[Build Prompt]
     B --> D
-    D --> E[ChatClient gọi model]
-    E --> F[Model sinh nội dung có cấu trúc]
-    F --> G[Converter parse và ánh xạ]
-    G --> H{Chuyển đổi thành công?}
-    H -- Không --> I[Xử lý lỗi định dạng]
-    H -- Có --> J[Validate dữ liệu]
-    J --> K{Hợp lệ nghiệp vụ?}
-    K -- Không --> L[Từ chối hoặc yêu cầu xử lý lại có kiểm soát]
-    K -- Có --> M[Sử dụng DTO trong ứng dụng]
+    D --> E[ChatClient calls model]
+    E --> F[Model generates structured content]
+    F --> G[Converter parses and maps]
+    G --> H{Conversion succeeded?}
+    H -- No --> I[Handle formatting error]
+    H -- Yes --> J[Validate data]
+    J --> K{Business-valid?}
+    K -- No --> L[Reject or trigger controlled reprocessing]
+    K -- Yes --> M[Use DTO in application]
 ```
 
-Điểm quan trọng là converter xử lý việc chuyển đổi cấu trúc. Nó không chứng minh nội dung do mô hình sinh ra là đúng, hợp lệ về nghiệp vụ hoặc có nguồn đáng tin cậy.
+The key point is that the converter handles structural conversion. It does not prove that the model-generated content is accurate, business-valid, or backed by a trustworthy source.
 
-## 5. Chuyển thành class hoặc record lồng nhau
+## 5. Converting to Nested Classes or Records
 
-Kiểu đích có thể chứa object lồng nhau, enum hoặc danh sách. Ví dụ:
+A target type can contain nested objects, enums, or lists. Example:
 
 ```java
 import java.util.List;
@@ -146,7 +146,7 @@ public record SupportAnalysis(
 }
 ```
 
-Prompt cần mô tả ý nghĩa từng trường và những giá trị được phép. Với `category` hoặc `priority`, nếu miền giá trị hữu hạn, nên dùng enum để kiểm soát chặt hơn:
+The prompt should describe the meaning of each field and the allowed values. For `category` or `priority`, if the value domain is finite, use an enum for stricter control:
 
 ```java
 public enum SupportPriority {
@@ -157,13 +157,13 @@ public enum SupportPriority {
 }
 ```
 
-Khi dùng enum, mô hình phải trả một giá trị có thể ánh xạ chính xác. Nếu provider hoặc converter không thể ánh xạ giá trị không hợp lệ, quá trình chuyển đổi có thể thất bại. Hãy hướng dẫn model sử dụng đúng tên enum và vẫn kiểm tra kết quả sau khi parse.
+When using an enum, the model must return a value that can be mapped accurately. If the provider or converter cannot map an invalid value, conversion may fail. Instruct the model to use exact enum names and still validate the parsed result.
 
-Không nên tạo kiểu đích quá sâu hoặc có nhiều trường không cần thiết. Hợp đồng càng rõ và gọn, mô hình càng dễ tạo dữ liệu phù hợp và ứng dụng càng dễ kiểm tra.
+Avoid creating overly deep target types or unnecessary fields. The clearer and leaner the contract, the easier it is for the model to generate matching data and for the application to validate it.
 
-## 6. Chuyển danh sách hoặc kiểu generic
+## 6. Converting Lists or Generic Types
 
-Với kiểu đơn giản như `ProductBrief`, có thể truyền `Class<T>`. Với kiểu generic như `List<ProductBrief>`, Java type erasure khiến `List.class` không giữ thông tin kiểu phần tử. Dùng `ParameterizedTypeReference` để cung cấp đầy đủ kiểu đích:
+For simple types like `ProductBrief`, you can pass `Class<T>`. For generic types such as `List<ProductBrief>`, Java type erasure causes `List.class` to lose element type information. Use `ParameterizedTypeReference` to supply the full target type:
 
 ```java
 import java.util.List;
@@ -171,18 +171,18 @@ import java.util.List;
 import org.springframework.core.ParameterizedTypeReference;
 
 List<ProductBrief> products = chatClient.prompt()
-        .user("Tạo danh sách ba đề xuất sản phẩm từ dữ liệu sau: " + catalogData)
+        .user("Create a list of three product proposals from the following data: " + catalogData)
         .call()
         .entity(new ParameterizedTypeReference<List<ProductBrief>>() {});
 ```
 
-`ParameterizedTypeReference` giữ thông tin kiểu generic tại runtime để converter biết mỗi phần tử cần được ánh xạ thành `ProductBrief`.
+`ParameterizedTypeReference` preserves generic type information at runtime so the converter knows each element should be mapped to `ProductBrief`.
 
-Với map hoặc cấu trúc generic phức tạp, hãy xác định rõ kiểu key/value và kiểm thử converter của phiên bản đang dùng. Tránh dùng `Map<String, Object>` cho mọi trường hợp nếu ứng dụng cần một hợp đồng ổn định; class hoặc record giúp phát hiện lỗi kiểu sớm hơn.
+For maps or complex generic structures, specify explicit key/value types and test the converter in the version you are using. Avoid using `Map<String, Object>` everywhere when the application needs a stable contract; a class or record catches type errors earlier.
 
-## 7. Dùng BeanOutputConverter trực tiếp
+## 7. Using BeanOutputConverter Directly
 
-Trong trường hợp cần kiểm soát format instructions hoặc tách bước render prompt khỏi bước gọi model, có thể sử dụng `BeanOutputConverter` trực tiếp.
+When you need finer control over format instructions or want to separate prompt rendering from model invocation, you can use `BeanOutputConverter` directly.
 
 ```java
 import org.springframework.ai.converter.BeanOutputConverter;
@@ -195,7 +195,7 @@ String formatInstructions = converter.getFormat();
 String rawContent = chatClient.prompt()
         .user(user -> user
                 .text("""
-                      Tạo thông tin sản phẩm từ dữ liệu sau:
+                      Generate product information from the following data:
                       {data}
 
                       {format}
@@ -208,13 +208,13 @@ String rawContent = chatClient.prompt()
 ProductBrief result = converter.convert(rawContent);
 ```
 
-`getFormat()` cung cấp chỉ dẫn định dạng mà converter cần. `convert(...)` thực hiện parse và ánh xạ chuỗi đầu ra thành kiểu đích. Cách này hữu ích khi ứng dụng cần ghi nhận raw content, tự kiểm soát prompt hoặc dùng cùng converter ở nhiều nơi.
+`getFormat()` provides the format instructions the converter expects. `convert(...)` parses and maps the output string into the target type. This approach is useful when the application needs to log raw content, control prompt placement directly, or reuse the same converter in multiple places.
 
-Với tác vụ thông thường, `.entity(ProductBrief.class)` ngắn gọn hơn vì Spring AI kết hợp bước tạo format instructions và chuyển đổi trong API của `ChatClient`. `BeanOutputConverter` là một lựa chọn mức thấp hơn khi cần kiểm soát rõ từng bước.
+For standard tasks, `.entity(ProductBrief.class)` is more concise because Spring AI combines generating format instructions and converting within the `ChatClient` API. `BeanOutputConverter` is a lower-level option when explicit step-by-step control is required.
 
-## 8. Thêm validation cho record
+## 8. Adding Validation to Records
 
-Sau khi converter tạo object, ứng dụng cần kiểm tra dữ liệu. Jakarta Bean Validation có thể đặt ràng buộc ngay trên record component:
+After the converter creates an object, the application needs to validate the data. Jakarta Bean Validation constraints can be placed directly on record components:
 
 ```java
 import jakarta.validation.constraints.DecimalMin;
@@ -234,7 +234,7 @@ public record ValidatedProductBrief(
 }
 ```
 
-Các annotation chỉ khai báo quy tắc. Việc chuyển đổi bằng `.entity(...)` không đồng nghĩa Bean Validation tự động chạy. Service có thể inject `jakarta.validation.Validator` và gọi kiểm tra sau khi chuyển đổi:
+Annotations only declare the rules. Calling `.entity(...)` does not mean Bean Validation runs automatically. A service can inject `jakarta.validation.Validator` and validate after conversion:
 
 ```java
 import jakarta.validation.ConstraintViolation;
@@ -243,7 +243,7 @@ import java.util.Set;
 
 public ValidatedProductBrief createAndValidate(String productData) {
     ValidatedProductBrief result = chatClient.prompt()
-            .user("Chuẩn hóa dữ liệu sản phẩm sau: " + productData)
+            .user("Standardize the following product data: " + productData)
             .call()
             .entity(ValidatedProductBrief.class);
 
@@ -251,22 +251,22 @@ public ValidatedProductBrief createAndValidate(String productData) {
             validator.validate(result);
 
     if (!violations.isEmpty()) {
-        throw new IllegalArgumentException("Dữ liệu do model tạo không hợp lệ");
+        throw new IllegalArgumentException("Model-generated data is invalid");
     }
 
     return result;
 }
 ```
 
-Ứng dụng cần có implementation Bean Validation phù hợp, thường được cung cấp qua dependency validation của Spring Boot. Không trả chi tiết nội bộ của violation cho người dùng nếu thông tin đó tiết lộ dữ liệu hoặc cấu trúc hệ thống.
+The application must include an appropriate Bean Validation implementation, typically provided via Spring Boot's validation dependency. Do not expose internal violation details to users if that information reveals data or system internals.
 
-Ngoài Bean Validation, vẫn cần kiểm tra các quy tắc nghiệp vụ như giá nằm trong phạm vi cho phép, mã sản phẩm có tồn tại, danh mục có hợp lệ và dữ liệu có thuộc tenant hiện tại hay không.
+Beyond Bean Validation, business rules still need checking—such as whether the price falls within an allowed range, the product code exists, the category is valid, and the data belongs to the current tenant.
 
-## 9. Phân biệt DTO với entity lưu trữ
+## 9. Distinguishing DTOs from Persistent Entities
 
-Trong bài này, từ `entity` trong `.entity(ProductBrief.class)` chỉ kiểu Java đích dùng để ánh xạ structured output. Nó không bắt buộc phải là JPA `@Entity` hay đối tượng được lưu trong cơ sở dữ liệu.
+In this lesson, the word `entity` in `.entity(ProductBrief.class)` refers to the target Java type used to map structured output. It does not have to be a JPA `@Entity` or an object persisted in a database.
 
-Nên dùng DTO hoặc record chuyên biệt để nhận dữ liệu từ mô hình:
+Use a dedicated DTO or record to receive data from the model:
 
 ```text
 Model response
@@ -275,79 +275,79 @@ Model response
 ProductBrief DTO / record
       |
       v
-Parse và validation
+Parse and validation
       |
       v
-Kiểm tra quyền và quy tắc nghiệp vụ
+Authorization and business rule checks
       |
       v
-Mapping sang ProductEntity
+Mapping to ProductEntity
       |
       v
-Repository lưu dữ liệu
+Repository persists data
 ```
 
-Không nên chuyển trực tiếp phản hồi chưa xác thực thành JPA entity rồi lưu. Mô hình có thể tự sinh ID, trạng thái, giá hoặc trường quyền sở hữu không hợp lệ. Ứng dụng phải tự xác định các trường nhạy cảm như tenant ID, user ID, trạng thái phê duyệt và audit metadata.
+Never map an unverified response directly to a JPA entity and save it. The model could fabricate an invalid ID, status, price, or ownership field. The application must determine sensitive fields such as tenant ID, user ID, approval status, and audit metadata on its own.
 
-Nếu cần lưu dữ liệu, hãy tạo entity từ DTO sau khi xác thực quyền, tra cứu các tham chiếu cần thiết và kiểm tra mọi ràng buộc. Giá trị do mô hình đề xuất chỉ là dữ liệu đầu vào để ứng dụng xem xét.
+If persistence is needed, construct the entity from the DTO only after verifying permissions, looking up required references, and checking all constraints. Model-suggested values are merely input candidates for the application to inspect.
 
-## 10. Xử lý lỗi chuyển đổi
+## 10. Handling Conversion Errors
 
-Structured output có thể thất bại dù HTTP request đến provider thành công. Một số trường hợp thường gặp:
+Structured output can fail even when the HTTP request to the provider succeeds. Common cases include:
 
-| Lỗi | Nguyên nhân có thể | Hướng xử lý |
+| Error | Possible Cause | Mitigation |
 | --- | --- | --- |
-| JSON không hợp lệ | Model thêm lời giải thích, markdown fence hoặc dấu phẩy sai cú pháp. | Làm rõ format instructions; kiểm tra raw output đã được che dữ liệu. |
-| Thiếu trường bắt buộc | Model không tạo đủ thuộc tính của record. | Nêu rõ trường bắt buộc, bổ sung validation và đánh giá prompt. |
-| Sai kiểu dữ liệu | Giá trị số trả thành chuỗi hoặc object trả sai cấu trúc. | Dùng kiểu đích rõ ràng, hướng dẫn định dạng và kiểm tra converter. |
-| Enum không hợp lệ | Model trả giá trị ngoài miền enum. | Liệt kê giá trị hợp lệ và xử lý lỗi mapping. |
-| Response bị cắt | Giới hạn output token hoặc kết thúc do provider. | Kiểm tra finish reason, giới hạn token và kích thước schema. |
-| Nội dung rỗng | Provider trả response rỗng hoặc model không hoàn thành. | Phân loại lỗi, thử lại có giới hạn nếu nguyên nhân tạm thời. |
-| Dữ liệu đúng cấu trúc nhưng sai nghiệp vụ | Model sinh giá trị có vẻ hợp lệ nhưng không đúng nguồn. | Validation nghiệp vụ và đối chiếu dữ liệu chuẩn. |
+| Invalid JSON | Model added explanations, markdown fences, or syntax errors like trailing commas. | Clarify format instructions; inspect redacted raw output. |
+| Missing required field | Model did not generate all record properties. | State required fields clearly, add validation, and evaluate the prompt. |
+| Type mismatch | Numeric value returned as a string or object returned with wrong structure. | Use explicit target types, format guidance, and test the converter. |
+| Invalid enum | Model returned a value outside the enum domain. | List allowed values and handle mapping errors. |
+| Truncated response | Output token limit reached or provider stopped generation. | Check finish reason, token limits, and schema size. |
+| Empty content | Provider returned an empty response or model did not complete. | Classify the error and retry with limits if the cause is transient. |
+| Structurally valid but business-wrong | Model generated plausible-looking values not grounded in the source. | Enforce business validation and cross-check authoritative data. |
 
-Phân biệt lỗi gọi provider với lỗi chuyển đổi. Lỗi mạng, xác thực hoặc rate limit xảy ra ở tầng gọi; lỗi parse thường xảy ra sau khi đã có nội dung response. Không retry vô hạn cho một lỗi JSON/schema lặp lại với cùng prompt.
+Distinguish provider invocation errors from conversion errors. Network, authentication, or rate-limit errors happen at the call layer; parse errors usually happen after a response body is received. Do not retry indefinitely on a recurring JSON/schema failure with the same prompt.
 
-Nếu có cơ chế sửa hoặc yêu cầu model tạo lại output, cần giới hạn số lần và chỉ gửi lại thông tin lỗi cần thiết. Không đưa exception stack trace, thông tin nội bộ hoặc dữ liệu nhạy cảm vào prompt sửa lỗi.
+If there is a repair mechanism or retry asking the model to regenerate output, cap the number of attempts and send back only the necessary error details. Never include exception stack traces, internal details, or sensitive data in repair prompts.
 
-## 11. Structured output không bảo đảm tính đúng đắn
+## 11. Structured Output Does Not Guarantee Correctness
 
-Chuyển thành record thành công chỉ chứng minh dữ liệu có thể được ánh xạ vào kiểu Java. Nó không chứng minh:
+Successfully converting into a record only proves the data could be mapped into a Java type. It does not prove:
 
-- Giá trị có đúng với thực tế hay không.
-- Mô hình có căn cứ cho từng trường hay không.
-- Người dùng có quyền xem hoặc sử dụng dữ liệu đó hay không.
-- Giá trị có phù hợp chính sách và quy tắc nghiệp vụ hay không.
-- Model có bỏ sót thông tin quan trọng hay không.
+- Whether the values match reality.
+- Whether the model has grounding for each field.
+- Whether the user is authorized to view or use that data.
+- Whether the values comply with policies and business rules.
+- Whether the model omitted critical information.
 
-Với dữ liệu truy xuất, có thể giữ metadata nguồn ở phía ứng dụng và yêu cầu mô hình trả thêm danh sách nguồn tham khảo. Tuy nhiên, ứng dụng cần xác minh các nguồn đó dựa trên mapping do server quản lý, không tin một URL hoặc mã tài liệu do model tự bịa.
+For retrieved data, keep source metadata on the application side and ask the model to return a list of reference IDs. However, the application must verify those sources against server-managed mappings rather than trusting a URL or document ID fabricated by the model.
 
-Với dữ liệu quan trọng như giá, trạng thái đơn hàng hoặc quyền truy cập, hãy lấy giá trị chuẩn từ hệ thống nghiệp vụ. Mô hình có thể tóm tắt hoặc giải thích dữ liệu, nhưng không nên là nguồn xác thực duy nhất.
+For critical data such as prices, order statuses, or access permissions, fetch authoritative values from business systems. The model can summarize or explain data, but should not serve as the sole source of truth.
 
-## 12. Kiểm thử structured output
+## 12. Testing Structured Output
 
-Một bộ kiểm thử nên bao gồm nhiều lớp:
+A test suite should include multiple layers:
 
-| Cấp kiểm thử | Nội dung |
+| Test Level | Scope |
 | --- | --- |
-| Unit test cho DTO | Kiểm tra validation, enum, miền giá trị và quy tắc nghiệp vụ. |
-| Converter test | Chuyển JSON hợp lệ, thiếu trường, sai kiểu, enum lạ và JSON lỗi thành record. |
-| Service test | Mock `ChatClient` hoặc tầng gọi model để xác nhận service yêu cầu đúng kiểu đích và xử lý lỗi. |
-| Integration test | Kiểm tra prompt, converter và provider test kết hợp với nhau. |
-| Evaluation test | Đánh giá độ chính xác và độ đầy đủ trên tập dữ liệu đại diện qua nhiều lần sinh. |
+| DTO unit tests | Verify validation, enums, value ranges, and business rules. |
+| Converter tests | Convert valid JSON, missing fields, wrong types, unknown enums, and malformed JSON into records. |
+| Service tests | Mock `ChatClient` or the model layer to verify the service requests the right target type and handles errors. |
+| Integration tests | Test prompts, converters, and a test provider together. |
+| Evaluation tests | Measure accuracy and completeness across representative datasets over multiple generations. |
 
-Không nên chỉ dùng một response cố định làm thước đo chất lượng của mô hình. Với đầu ra không tất định, đánh giá theo schema validity, field-level accuracy, tỷ lệ thiếu trường, độ bám nguồn và các quy tắc nghiệp vụ. Với trường quan trọng, nên có test case âm và dữ liệu mâu thuẫn.
+Do not rely on a single fixed response as the measure of model quality. For non-deterministic outputs, evaluate schema validity, field-level accuracy, missing-field rate, source grounding, and business rules. For critical fields, include negative test cases and contradictory inputs.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Spring AI `ChatClient` có thể chuyển kết quả thành class hoặc record bằng `.entity(...)`. Kiểu đích mô tả cấu trúc dữ liệu; `BeanOutputConverter` hỗ trợ tạo format instructions và parse phản hồi thành object. Với danh sách generic, dùng `ParameterizedTypeReference` để giữ thông tin kiểu phần tử.
+Spring AI `ChatClient` can convert results into a class or record via `.entity(...)`. The target type defines the data structure; `BeanOutputConverter` helps generate format instructions and parse responses into objects. For generic lists, use `ParameterizedTypeReference` to preserve element type information.
 
-Converter không thay thế validation. Sau khi ánh xạ, hãy kiểm tra ràng buộc Java, quy tắc nghiệp vụ, quyền truy cập và nguồn dữ liệu. Dùng DTO/record để nhận output, rồi mới ánh xạ sang entity lưu trữ sau khi xác thực. Structured output giúp dữ liệu dễ xử lý hơn nhưng không bảo đảm mô hình sinh ra sự thật.
+A converter does not replace validation. After mapping, verify Java constraints, business rules, access permissions, and data sources. Use a DTO/record to receive output, and only map to a persistent entity after verification. Structured output makes data easier to process, but does not guarantee the model generates the truth.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao chuyển phản hồi thành record an toàn và dễ bảo trì hơn việc tự tách chuỗi?
-2. `.entity(ProductBrief.class)` đảm nhiệm bước nào trong lời gọi `ChatClient`?
-3. Vì sao cần `ParameterizedTypeReference` khi chuyển thành `List<ProductBrief>`?
-4. `BeanOutputConverter` cung cấp những khả năng nào?
-5. Vì sao Bean Validation không tự động chạy chỉ vì đã gọi `.entity(...)`?
-6. Vì sao không nên lưu trực tiếp phản hồi của mô hình vào JPA entity?
+1. Why is converting a response into a record safer and easier to maintain than manually splitting strings?
+2. What step does `.entity(ProductBrief.class)` handle in a `ChatClient` call?
+3. Why is `ParameterizedTypeReference` needed when converting to `List<ProductBrief>`?
+4. What capabilities does `BeanOutputConverter` provide?
+5. Why does Bean Validation not run automatically just by calling `.entity(...)`?
+6. Why should a model response not be persisted directly into a JPA entity?

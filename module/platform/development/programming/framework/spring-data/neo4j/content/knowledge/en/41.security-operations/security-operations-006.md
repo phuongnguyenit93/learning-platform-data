@@ -1,23 +1,23 @@
-# Cấu hình logger cho SDN, driver và truy vấn Cypher
+# Configuring Loggers for SDN, Driver, and Cypher Queries
 
-Khi vận hành ứng dụng Spring Data Neo4j (SDN), log cần giúp trả lời ba câu hỏi: ứng dụng đã gửi câu Cypher nào, Neo4j Java Driver gặp vấn đề gì khi kết nối hoặc trao đổi Bolt, và server đã thực thi truy vấn ra sao. Ba loại thông tin này đến từ các lớp khác nhau nên không thể bật một logger duy nhất rồi kỳ vọng nhìn thấy toàn bộ luồng.
+When operating a Spring Data Neo4j (SDN) application, logs must help answer three questions: which Cypher statement did the application send, what issue did the Neo4j Java Driver encounter during connection or Bolt communication, and how did the server execute the query? These three types of information come from different layers, so you cannot enable a single logger and expect to see the entire flow.
 
-Spring Boot quản lý logging của ứng dụng; SDN có logger riêng cho câu lệnh và Cypher notification; Neo4j Java Driver dùng `System.Logger`; còn query log của Neo4j được cấu hình ở phía database server. Cần bật đúng phạm vi khi chẩn đoán, giữ mức log thấp trong môi trường production và tránh ghi parameter chứa dữ liệu nhạy cảm.
+Spring Boot manages application logging; SDN has dedicated loggers for statements and Cypher notifications; the Neo4j Java Driver uses `System.Logger`; and Neo4j query logs are configured on the database server side. Enable only the necessary scope when diagnosing, keep log levels low in production, and avoid logging parameters containing sensitive data.
 
-## 1. Phân biệt các lớp logging
+## 1. Distinguishing the Logging Layers
 
-| Lớp | Nguồn log | Dùng để tìm hiểu |
+| Layer | Log Source | Used to Investigate |
 |---|---|---|
-| Spring Boot / ứng dụng | Logger của service, repository, controller và framework | Luồng nghiệp vụ, request, correlation ID, exception và thời gian xử lý |
-| Spring Data Neo4j | `org.springframework.data.neo4j` và `org.springframework.data.neo4j.cypher` | Hoạt động mapping, statement do SDN gọi và Cypher notification từ server |
-| Neo4j Java Driver | `org.neo4j.driver`, `org.neo4j.bolt.connection` | Tạo driver, pool, kết nối, routing, handshake và trao đổi Bolt |
-| Neo4j server | `neo4j.log`, `debug.log`, `query.log`, `security.log` và `gc.log` | Truy vấn thực thi, thời gian chạy, sự kiện bảo mật, lỗi server và GC |
+| Spring Boot / Application | Service, repository, controller, and framework loggers | Business flow, requests, correlation IDs, exceptions, and processing time |
+| Spring Data Neo4j | `org.springframework.data.neo4j` and `org.springframework.data.neo4j.cypher` | Mapping activity, statements issued by SDN, and Cypher notifications from the server |
+| Neo4j Java Driver | `org.neo4j.driver`, `org.neo4j.bolt.connection` | Driver creation, pooling, connections, routing, handshakes, and Bolt communication |
+| Neo4j Server | `neo4j.log`, `debug.log`, `query.log`, `security.log`, and `gc.log` | Executed queries, execution time, security events, server errors, and GC |
 
-Log của SDN cho biết ứng dụng gửi statement nào và server trả notification gì. Log của Driver hữu ích khi truy vấn không đến được server, connection pool cạn, routing table lỗi hoặc Bolt connection bị ngắt. Query log ở server giúp phân tích thời gian planning, waiting, page hit và thông tin thực thi. Hãy dùng đúng lớp để tránh tăng log toàn hệ thống mà vẫn không nhìn thấy nguyên nhân.
+SDN logs show which statements the application sent and which notifications the server returned. Driver logs are useful when queries fail to reach the server, the connection pool is exhausted, the routing table fails, or Bolt connections drop. Server query logs help analyze planning time, waiting time, page hits, and execution details. Target the right layer to avoid flooding system-wide logs without revealing the root cause.
 
-## 2. Cấu hình mức log Spring Boot
+## 2. Configuring Spring Boot Log Levels
 
-Spring Boot dùng Logback mặc định khi ứng dụng sử dụng các starter phổ biến. Có thể đặt logger level trong `application.yml` mà không cần viết cấu hình Logback riêng:
+Spring Boot uses Logback by default when using standard starters. You can set logger levels in `application.yml` without writing a separate Logback configuration:
 
 ```yaml
 logging:
@@ -27,9 +27,9 @@ logging:
     org.springframework.data.neo4j.cypher: DEBUG
 ```
 
-`root: INFO` giữ log chung ở mức vừa phải. `org.springframework.data.neo4j: INFO` cho phép quan sát thông tin SDN thông thường; logger Cypher được nâng riêng lên `DEBUG` để theo dõi statement và notification.
+`root: INFO` keeps general logs at a moderate level. `org.springframework.data.neo4j: INFO` lets you observe routine SDN information; the Cypher logger is elevated separately to `DEBUG` to track statements and notifications.
 
-Nếu muốn cấu hình trong `application.properties`:
+If you prefer configuring in `application.properties`:
 
 ```properties
 logging.level.root=INFO
@@ -37,30 +37,30 @@ logging.level.org.springframework.data.neo4j=INFO
 logging.level.org.springframework.data.neo4j.cypher=DEBUG
 ```
 
-Spring Boot hỗ trợ các mức `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL` và `OFF`. Có thể dùng biến môi trường cho package logger:
+Spring Boot supports the levels `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `FATAL`, and `OFF`. You can use environment variables for package loggers:
 
 ```text
 LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_DATA_NEO4J_CYPHER=DEBUG
 ```
 
-Biến môi trường phù hợp với cấu hình theo môi trường triển khai. Với logger class cụ thể có chữ hoa trong tên, relaxed binding có thể chuyển tên thành chữ thường; dùng `SPRING_APPLICATION_JSON` hoặc file logging config nếu cần chỉ định logger class chính xác.
+Environment variables work well for per-environment deployment configuration. For specific class loggers with uppercase letters in their names, relaxed binding can convert names to lowercase; use `SPRING_APPLICATION_JSON` or a logging configuration file if you need to target an exact class logger name.
 
-## 3. Bật logger Cypher của Spring Data Neo4j
+## 3. Enabling Spring Data Neo4j's Cypher Logger
 
-Từ Spring Data Neo4j 7.1.5, logger `org.springframework.data.neo4j.cypher` bao gồm các statement do SDN gọi và notification nhận từ server. Các notification có những category riêng:
+Since Spring Data Neo4j 7.1.5, the `org.springframework.data.neo4j.cypher` logger covers statements executed by SDN and notifications received from the server. Notifications have dedicated categories:
 
-| Logger category | Ý nghĩa |
+| Logger Category | Meaning |
 |---|---|
-| `org.springframework.data.neo4j.cypher.performance` | Notification liên quan đến hiệu năng |
-| `org.springframework.data.neo4j.cypher.hint` | Hint hoặc gợi ý cho query planner |
-| `org.springframework.data.neo4j.cypher.unrecognized` | Notification chưa được nhận diện |
-| `org.springframework.data.neo4j.cypher.unsupported` | Tính năng hoặc hành vi chưa được hỗ trợ |
-| `org.springframework.data.neo4j.cypher.deprecation` | Cảnh báo API hoặc cú pháp đã deprecated |
-| `org.springframework.data.neo4j.cypher.generic` | Notification chung |
-| `org.springframework.data.neo4j.cypher.security` | Notification liên quan bảo mật |
-| `org.springframework.data.neo4j.cypher.topology` | Notification liên quan topology |
+| `org.springframework.data.neo4j.cypher.performance` | Performance-related notifications |
+| `org.springframework.data.neo4j.cypher.hint` | Hints or suggestions for the query planner |
+| `org.springframework.data.neo4j.cypher.unrecognized` | Unrecognized notifications |
+| `org.springframework.data.neo4j.cypher.unsupported` | Unsupported features or behaviors |
+| `org.springframework.data.neo4j.cypher.deprecation` | Deprecated API or syntax warnings |
+| `org.springframework.data.neo4j.cypher.generic` | Generic notifications |
+| `org.springframework.data.neo4j.cypher.security` | Security-related notifications |
+| `org.springframework.data.neo4j.cypher.topology` | Topology-related notifications |
 
-Có thể điều chỉnh từng category riêng mà không phải nâng toàn bộ logger Cypher:
+You can tune each category individually without raising the entire Cypher logger:
 
 ```yaml
 logging:
@@ -70,13 +70,13 @@ logging:
     org.springframework.data.neo4j.cypher.performance: WARN
 ```
 
-Khi nâng logger parent lên `DEBUG`, các statement do SDN gọi sẽ dễ quan sát hơn. Nếu cần thêm chi tiết, chỉ bật `TRACE` trong thời gian ngắn ở môi trường phát triển hoặc staging đã kiểm soát dữ liệu. Tùy phiên bản và đường đi thực thi, mức chi tiết cao có thể làm lộ parameter hoặc thông tin graph; hãy kiểm tra nội dung log thực tế trước khi chia sẻ.
+Raising the parent logger to `DEBUG` makes statements issued by SDN easier to inspect. If more detail is needed, enable `TRACE` only briefly in a controlled development or staging environment. Depending on the version and execution path, high verbosity may expose parameters or graph data; inspect actual log output before sharing it.
 
-Logger SDN không thay thế log của những lệnh được gọi trực tiếp qua một Driver độc lập bên ngoài SDN. Với các lệnh đó, dùng Driver logger hoặc query log phía server.
+SDN loggers do not replace logs for statements executed directly through a standalone Driver outside SDN. For those statements, use the Driver logger or server-side query logs.
 
-## 4. Cấu hình Neo4j Java Driver
+## 4. Configuring the Neo4j Java Driver
 
-Neo4j Java Driver 6 sử dụng Java `System.Logger` mặc định. Tài liệu Driver hướng dẫn điều chỉnh hai logger chính qua file `$JAVA_HOME/conf/logging.properties`:
+Neo4j Java Driver 6 uses Java's `System.Logger` by default. The Driver documentation describes adjusting two main loggers via `$JAVA_HOME/conf/logging.properties`:
 
 ```properties
 # Driver lifecycle, pool and routing
@@ -89,70 +89,70 @@ org.neo4j.bolt.connection.level = FINE
 java.util.logging.ConsoleHandler.level = FINE
 ```
 
-Đây là cấu hình Java Util Logging (JUL) cho JDK đang chạy ứng dụng. Hãy sửa file logging.properties đang được JVM sử dụng, giữ lại các handler hiện có và chỉ thêm hoặc điều chỉnh các dòng cần thiết. Nếu muốn trỏ đến một file khác, truyền system property khi khởi động JVM:
+This is a Java Util Logging (JUL) configuration for the JDK running the application. Edit the `logging.properties` file used by your JVM, keep existing handlers intact, and add or adjust only the needed lines. To point to a different file, pass a system property at JVM startup:
 
 ```bash
 java -Djava.util.logging.config.file=/etc/myapp/driver-logging.properties -jar app.jar
 ```
 
-Mức `FINE` giúp chẩn đoán các sự kiện như driver được tạo, connection pool, routing và trao đổi Bolt. Nếu Spring Boot hoặc ứng dụng đã cấu hình bridge cho `System.Logger`/JUL sang logging backend khác, cần xác nhận đường đi của log để tránh không thấy log hoặc ghi trùng hai lần.
+The `FINE` level helps diagnose events such as driver creation, connection pooling, routing, and Bolt exchange. If Spring Boot or the application already bridges `System.Logger`/JUL to another logging backend, verify the log routing path so logs are neither missing nor duplicated.
 
-Không nên dùng API `Config.builder().withLogging(Logging.slf4j())` trong ví dụ cũ để cấu hình Driver 6: abstraction `org.neo4j.driver.Logging` đã deprecated và Driver dùng `System.Logger` mặc định. Hãy ưu tiên cấu hình logger theo tài liệu của đúng phiên bản Driver đang chạy.
+Do not use the legacy `Config.builder().withLogging(Logging.slf4j())` API from older examples to configure Driver 6: the `org.neo4j.driver.Logging` abstraction is deprecated and the Driver uses `System.Logger` by default. Configure loggers according to the documentation for your exact running Driver version.
 
-### Phân biệt FINE, FINER và TRACE
+### Distinguishing `FINE`, `FINER`, and `TRACE`
 
-Driver dùng mức log của `System.Logger`/JUL, không dùng tên mức giống hệt SLF4J:
+The Driver uses `System.Logger`/JUL levels rather than identical SLF4J level names:
 
-| JUL level | Mức tương đương thường dùng | Mục đích |
+| JUL Level | Common Equivalent | Purpose |
 |---|---|---|
-| `INFO` | INFO | Driver lifecycle và thông tin tổng quát |
-| `WARNING` | WARN | Cảnh báo kết nối hoặc hoạt động |
-| `FINE` | DEBUG | Pool, routing và thông điệp Bolt ở mức debug |
-| `FINER` | Chi tiết hơn DEBUG | Thông tin nhạy cảm có thể xuất hiện |
-| `FINEST` | TRACE | Dữ liệu giao thức rất chi tiết, lượng log lớn |
+| `INFO` | INFO | Driver lifecycle and general information |
+| `WARNING` | WARN | Connection or operational warnings |
+| `FINE` | DEBUG | Pool, routing, and Bolt messages at debug level |
+| `FINER` | More detailed than DEBUG | Sensitive information may appear |
+| `FINEST` | TRACE | Very detailed protocol data, high log volume |
 
-Neo4j cảnh báo log `FINER` có thể chứa thông tin nhạy cảm như database credentials. Không bật `FINER` hoặc `FINEST` trên production. Nếu cần chẩn đoán trong môi trường cô lập, giới hạn thời gian, người truy cập và nơi lưu log; sau khi thu thập đủ bằng chứng, đưa level về trạng thái ban đầu.
+Neo4j warns that `FINER` logs may contain sensitive information such as database credentials. Do not enable `FINER` or `FINEST` in production. If diagnostics are needed in an isolated environment, restrict the duration, accessor permissions, and log storage location; once sufficient evidence is collected, revert the level to its original state.
 
-## 5. Phân biệt log của ứng dụng và query log phía Neo4j server
+## 5. Distinguishing Application Logs from Neo4j Server Query Logs
 
-Log của ứng dụng cho biết câu lệnh được gửi từ client; query log ghi nhận câu lệnh được server thực thi. Query log được cấu hình trong `neo4j.conf` và được ghi vào `query.log`. Đây là thành phần server-side, độc lập với `application.yml` của Spring Boot.
+Application logs show statements sent from the client; query logs record statements executed by the server. Query logging is configured in `neo4j.conf` and written to `query.log`. It is a server-side component independent of Spring Boot's `application.yml`.
 
-Neo4j có các file log chính:
+Neo4j has the following primary log files:
 
-| File | Nội dung |
+| File | Contents |
 |---|---|
-| `neo4j.log` | Thông tin tổng quát của database server |
-| `debug.log` | Thông tin phục vụ điều tra lỗi server; nên giữ định dạng mặc định |
-| `query.log` | Truy vấn được thực thi và số liệu thực thi |
-| `security.log` | Sự kiện xác thực và bảo mật |
-| `gc.log` | Thông tin garbage collection của JVM |
+| `neo4j.log` | General database server information |
+| `debug.log` | Information for investigating server errors; keep the default format |
+| `query.log` | Executed queries and execution metrics |
+| `security.log` | Authentication and security events |
+| `gc.log` | JVM garbage collection information |
 
-Query log là tính năng Enterprise Edition. Trên các phiên bản Neo4j hiện hành, `db.logs.query.enabled` có các lựa chọn:
+Query logging is an Enterprise Edition feature. In current Neo4j versions, `db.logs.query.enabled` offers these options:
 
-- `OFF`: tắt query log.
-- `INFO`: ghi khi truy vấn hoàn tất và vượt ngưỡng `db.logs.query.threshold`.
-- `VERBOSE`: ghi thời điểm bắt đầu và kết thúc của mọi truy vấn, không phụ thuộc threshold.
+- `OFF`: disables query logging.
+- `INFO`: logs when a query completes and exceeds the `db.logs.query.threshold` threshold.
+- `VERBOSE`: logs the start and end of every query regardless of threshold.
 
-Tài liệu Neo4j hiện hành ghi nhận `VERBOSE` là giá trị mặc định của query logging. Vì vậy, nếu không muốn ghi mọi query, hãy đặt `INFO` hoặc `OFF` một cách tường minh trong cấu hình server thay vì dựa vào mặc định.
+Current Neo4j documentation notes `VERBOSE` as the default value for query logging. Therefore, if you do not want to log every query, explicitly set `INFO` or `OFF` in server configuration instead of relying on the default.
 
-Ví dụ cấu hình theo dõi truy vấn chậm trong `neo4j.conf`:
+Example configuration in `neo4j.conf` to monitor slow queries:
 
 ```properties
 db.logs.query.enabled=INFO
 db.logs.query.threshold=250ms
 ```
 
-Ngưỡng `250ms` chỉ là ví dụ ban đầu. Hãy chọn ngưỡng dựa trên latency SLO và đặc điểm workload. Với `INFO`, truy vấn chỉ được ghi sau khi hoàn tất và vượt ngưỡng; nếu cần quan sát tất cả query trong môi trường test, có thể tạm dùng `VERBOSE`.
+The `250ms` threshold is only a starting example. Choose a threshold based on your latency SLO and workload characteristics. With `INFO`, queries are logged only after completion when they exceed the threshold; if you need to observe all queries in a test environment, you can temporarily use `VERBOSE`.
 
-Query log có thể cung cấp thời gian planning, waiting, CPU, allocated bytes, page hits, page faults, database, user, transaction ID và query plan nếu được bật. Những số liệu này giúp phân biệt query chậm do planning, chờ lock hay đọc nhiều page.
+Query logs can provide planning time, waiting time, CPU time, allocated bytes, page hits, page faults, database, user, transaction ID, and the query plan if enabled. These metrics help distinguish slow queries caused by planning, lock contention, or excessive page reads.
 
-## 6. Bảo vệ parameter và literal trong query log
+## 6. Protecting Parameters and Literals in Query Logs
 
-Một query thường truyền dữ liệu qua parameter như `$email`, `$customerId` hoặc `$token`. Parameterization giúp tái sử dụng query plan và tránh ghép giá trị trực tiếp vào chuỗi Cypher, nhưng không tự động bảo đảm giá trị parameter sẽ không xuất hiện trong log.
+A query typically passes data via parameters like `$email`, `$customerId`, or `$token`. Parameterization enables query plan reuse and avoids concatenating values directly into Cypher strings, but it does not automatically guarantee parameter values will stay out of logs.
 
-Ở Neo4j, query logging có cấu hình `db.logs.query.parameter_logging_enabled`. Trên các phiên bản hiện hành, mặc định của setting này là `true`. Vì vậy, khi bật query log, cần chủ động quyết định có cần lưu parameter hay không.
+In Neo4j, query logging has the `db.logs.query.parameter_logging_enabled` setting. In current versions, this setting defaults to `true`. Therefore, when enabling query logs, explicitly decide whether parameters should be logged.
 
-Ví dụ cấu hình ưu tiên bảo vệ dữ liệu:
+Example configuration prioritizing data protection:
 
 ```properties
 db.logs.query.enabled=INFO
@@ -162,28 +162,28 @@ db.logs.query.obfuscate_literals=true
 db.logs.query.plan_description_enabled=false
 ```
 
-Hai cài đặt bảo vệ cần hiểu riêng:
+Understand these two protective settings separately:
 
-- `db.logs.query.obfuscate_literals=true` che các literal trong query text. Nó không che parameter values.
-- `db.logs.query.parameter_logging_enabled=false` ngăn query log ghi parameter values.
+- `db.logs.query.obfuscate_literals=true` masks literals inside the query text. It does not mask parameter values.
+- `db.logs.query.parameter_logging_enabled=false` prevents the query log from recording parameter values.
 
-Với Neo4j từ 2026.01 trở lên, có thêm `db.logs.query.obfuscate_errors=true` để che thông tin nhạy cảm có thể xuất hiện trong nội dung lỗi. Kiểm tra phiên bản trước khi thêm setting này vào cấu hình cũ:
+From Neo4j 2026.01 onward, `db.logs.query.obfuscate_errors=true` is also available to mask sensitive information that might appear in error messages. Check your version before adding this setting to older configurations:
 
 ```properties
 db.logs.query.obfuscate_errors=true
 ```
 
-Không bật `db.logs.query.early_raw_logging_enabled` trong môi trường chứa dữ liệu thật nếu chưa đánh giá rủi ro: setting này ghi query text và parameters sớm, trước khi obfuscation password được áp dụng. Ngoài ra, nếu query sai cú pháp và không parse được, server không thể obfuscate literal theo cấu trúc query.
+Do not enable `db.logs.query.early_raw_logging_enabled` in environments with real data without assessing the risk: this setting logs the query text and parameters early, before password obfuscation is applied. Additionally, if a query has a syntax error and fails to parse, the server cannot obfuscate literals based on query structure.
 
-### Không ghi parameter map bằng logger ứng dụng
+### Do Not Log Parameter Maps with Application Loggers
 
-Tránh cách ghi sau:
+Avoid logging like this:
 
 ```java
 log.debug("Executing Cypher: {} with params {}", cypher, parameters);
 ```
 
-`parameters` có thể chứa email, số điện thoại, thông tin thanh toán, access token hoặc dữ liệu cá nhân. Nếu cần log ở tầng ứng dụng, chỉ ghi metadata không nhạy cảm:
+`parameters` may contain emails, phone numbers, payment information, access tokens, or personal data. When logging at the application layer, record only non-sensitive metadata:
 
 ```java
 log.info(
@@ -195,13 +195,13 @@ log.info(
         recordCount);
 ```
 
-Nếu database alias hoặc correlation ID cũng có thể nhận diện tenant/người dùng, dùng mã nội bộ đã được kiểm soát hoặc rút gọn trước khi ghi. Không log credentials, bearer token, nội dung request body hay toàn bộ node properties.
+If a database alias or correlation ID could identify a tenant or user, use a controlled internal identifier or truncate it before logging. Never log credentials, bearer tokens, request body contents, or entire node property maps.
 
-## 7. Cấu hình query plan logging có kiểm soát
+## 7. Controlled Query Plan Logging
 
-Neo4j có setting `db.logs.query.plan_description_enabled` để thêm query plan vào query log. Plan có thể hữu ích khi cần biết query dùng index seek, label scan hay expand nhiều relationship. Tuy nhiên, việc thu thập và ghi plan có chi phí; không nên bật thường trực cho toàn bộ workload production.
+Neo4j provides `db.logs.query.plan_description_enabled` to include query plans in the query log. Plans are helpful when determining whether a query uses an index seek, label scan, or expands many relationships. However, collecting and writing plans carries overhead; do not leave it permanently enabled across all production workloads.
 
-Chỉ bật trong một khoảng điều tra có mục tiêu:
+Enable it only during a targeted investigation window:
 
 ```properties
 db.logs.query.enabled=INFO
@@ -209,35 +209,35 @@ db.logs.query.threshold=500ms
 db.logs.query.plan_description_enabled=true
 ```
 
-Sau khi thu thập đủ dữ liệu, tắt lại:
+Once enough data has been collected, disable it again:
 
 ```properties
 db.logs.query.plan_description_enabled=false
 ```
 
-Nếu cần phân tích một query cụ thể, chạy `EXPLAIN` để xem kế hoạch mà không thực thi query; dùng `PROFILE` trong môi trường kiểm thử hoặc với query đã hiểu rõ tác động vì `PROFILE` thực sự thực thi query. Query log plan là công cụ quan sát vận hành, không thay thế việc kiểm tra query plan có chủ đích.
+To analyze a specific query, run `EXPLAIN` to inspect the plan without executing the query; use `PROFILE` in test environments or on queries whose side effects are understood because `PROFILE` actually executes the query. Query log plans are an operational observability tool, not a replacement for deliberate query plan analysis.
 
-## 8. Dùng category để khoanh vùng vấn đề
+## 8. Using Categories to Isolate Issues
 
-Khi một query chậm hoặc có notification, không cần bật `TRACE` cho toàn bộ ứng dụng. Có thể chọn category phù hợp:
+When a query is slow or emits notifications, you do not need to enable `TRACE` application-wide. Select the appropriate category:
 
-| Triệu chứng | Nơi bắt đầu điều tra |
+| Symptom | Where to Start Investigating |
 |---|---|
-| SDN phát sinh query không như mong đợi | `org.springframework.data.neo4j.cypher` ở `DEBUG` |
-| Query có cảnh báo hiệu năng | `org.springframework.data.neo4j.cypher.performance` |
-| Planner bỏ qua hoặc cảnh báo hint | `org.springframework.data.neo4j.cypher.hint` |
-| Cú pháp hoặc tính năng bị cảnh báo không hỗ trợ | `org.springframework.data.neo4j.cypher.unsupported` và `.unrecognized` |
-| Dùng cú pháp/API deprecated | `org.springframework.data.neo4j.cypher.deprecation` |
-| Lỗi kết nối, routing hoặc pool | Driver `org.neo4j.driver` ở `FINE` |
-| Lỗi trao đổi Bolt | `org.neo4j.bolt.connection` ở `FINE` |
-| Query chạy lâu trên server | `query.log` với `INFO` và threshold phù hợp |
-| Lỗi đăng nhập hoặc phân quyền | `security.log` phía server và exception phía ứng dụng |
+| SDN generates unexpected queries | `org.springframework.data.neo4j.cypher` at `DEBUG` |
+| Query emits performance warnings | `org.springframework.data.neo4j.cypher.performance` |
+| Planner ignores or warns on hints | `org.springframework.data.neo4j.cypher.hint` |
+| Unsupported syntax or feature warning | `org.springframework.data.neo4j.cypher.unsupported` and `.unrecognized` |
+| Deprecated syntax or API usage | `org.springframework.data.neo4j.cypher.deprecation` |
+| Connection, routing, or pool errors | Driver `org.neo4j.driver` at `FINE` |
+| Bolt protocol exchange errors | `org.neo4j.bolt.connection` at `FINE` |
+| Slow query execution on server | `query.log` with `INFO` and an appropriate threshold |
+| Login or authorization failures | Server-side `security.log` and application-side exceptions |
 
-Ví dụ, nếu SDN gửi query nhưng request vẫn timeout, trước tiên xác nhận statement ở logger SDN. Nếu log cho thấy statement đã gửi nhưng Driver liên tục acquire connection hoặc reconnect, chuyển sang Driver logger. Nếu query đến server nhưng mất nhiều thời gian, dùng query log và query plan để xem planning, lock wait và page hits.
+For example, if SDN dispatches a query yet the request still times out, first confirm the statement in the SDN logger. If logs show the statement was sent while the Driver repeatedly acquires connections or reconnects, inspect the Driver logger. If the query reaches the server but takes a long time, use the query log and query plan to inspect planning, lock wait, and page hits.
 
-## 9. Tách cấu hình theo profile
+## 9. Separating Configuration by Profile
 
-Không nên bật cùng một mức log cho mọi môi trường. Có thể giữ cấu hình mặc định trong `application.yml` và bật logger chi tiết trong `application-local.yml`:
+Do not enable the same log levels for every environment. Keep conservative defaults in `application.yml` and enable detailed loggers in `application-local.yml`:
 
 ```yaml
 # application.yml
@@ -254,31 +254,31 @@ logging:
     org.springframework.data.neo4j.cypher: DEBUG
 ```
 
-Khi chạy local:
+When running locally:
 
 ```bash
 java -jar app.jar --spring.profiles.active=local
 ```
 
-Với staging, chỉ bật logger cần cho một đợt kiểm thử hoặc tái hiện lỗi. Production nên giữ log nghiệp vụ có cấu trúc ở `INFO`, exception ở `WARN`/`ERROR`, và chỉ nâng một category cụ thể khi có ticket điều tra.
+For staging, enable only the loggers required for a specific test run or bug reproduction. Production should keep structured business logs at `INFO`, exceptions at `WARN`/`ERROR`, and elevate a specific category only during an active investigation ticket.
 
-Spring Boot khởi tạo logging trước khi `ApplicationContext` được tạo. Vì vậy, không dùng `@PropertySource` trong class `@Configuration` để thay đổi logging system hoặc cấu hình logger sớm. Nếu cần custom appender, rolling policy hoặc JSON layout, dùng `logback-spring.xml`/`log4j2-spring.xml` hoặc chỉ định `logging.config`.
+Spring Boot initializes logging before the `ApplicationContext` is created. Therefore, do not use `@PropertySource` on a `@Configuration` class to change the logging system or configure early loggers. If you need custom appenders, rolling policies, or JSON layouts, use `logback-spring.xml`/`log4j2-spring.xml` or specify `logging.config`.
 
-## 10. Gắn correlation ID và metadata vào log ứng dụng
+## 10. Attaching Correlation IDs and Metadata to Application Logs
 
-Khi request đi qua controller, service và repository, correlation ID giúp ghép các log thuộc cùng một request. Dùng tracing/MDC đã được ứng dụng cấu hình để gắn ID vào log pattern hoặc structured log. Không tạo một ID mới ở từng tầng vì sẽ mất khả năng đối chiếu.
+As a request passes through controllers, services, and repositories, a correlation ID ties together all logs belonging to that request. Use tracing/MDC configured by the application to attach the ID to the log pattern or structured logs. Do not generate a new ID at each layer, as that breaks traceability.
 
-Một dòng log nghiệp vụ có thể chứa:
+A business log entry can contain:
 
-- `correlationId` hoặc `traceId`.
-- Tên operation, ví dụ `loadCustomerGraph`.
-- Database alias đã được kiểm soát.
-- Thời gian xử lý và số record trả về.
-- Kết quả thành công/thất bại và error code.
+- `correlationId` or `traceId`.
+- Operation name, e.g., `loadCustomerGraph`.
+- Controlled database alias.
+- Processing duration and returned record count.
+- Success/failure status and error code.
 
-Không đưa raw query parameters vào MDC hoặc structured key-values. MDC được sao chép vào log output và có thể được chuyển đến hệ thống tập trung; chỉ đưa các giá trị được phép lưu trữ.
+Do not place raw query parameters into MDC or structured key-values. MDC is copied into log output and may be shipped to a centralized logging system; include only values permitted for storage.
 
-Nếu dùng Spring Boot structured logging, có thể chọn định dạng JSON cho console hoặc file:
+When using Spring Boot structured logging, you can choose a JSON format for console or file output:
 
 ```yaml
 logging:
@@ -290,32 +290,32 @@ logging:
     name: logs/spring-data-neo4j.json
 ```
 
-Structured logging giúp hệ thống log tìm kiếm theo `traceId`, logger, level hoặc operation. Nếu đã có custom Logback configuration, cần cấu hình encoder/layout tương ứng để sử dụng các property structured format của Spring Boot.
+Structured logging helps log systems search by `traceId`, logger, level, or operation. If you already have a custom Logback configuration, configure the corresponding encoder/layout to use Spring Boot's structured format properties.
 
-## 11. Kiểm tra logging có hoạt động
+## 11. Verifying That Logging Works
 
-Sau khi thay đổi logger level, chạy một use case nhỏ có query đã biết và xác nhận:
+After changing logger levels, run a small use case with a known query and confirm:
 
-1. Log ứng dụng có correlation ID và tên operation.
-2. Logger SDN hiển thị statement do SDN gọi nếu phiên bản hỗ trợ logger Cypher.
-3. Cypher notification xuất hiện dưới category tương ứng nếu server gửi notification.
-4. Driver logger hiển thị driver lifecycle hoặc connection event khi cần.
-5. Query log phía server có entry phù hợp với threshold và cấu hình đã chọn.
-6. Parameter nhạy cảm không xuất hiện trong log.
-7. Sau khi điều tra, tất cả logger được đưa về level vận hành bình thường.
+1. Application logs contain the correlation ID and operation name.
+2. The SDN logger shows statements executed by SDN if your version supports the Cypher logger.
+3. Cypher notifications appear under their corresponding category if the server emits notifications.
+4. The Driver logger shows driver lifecycle or connection events when needed.
+5. The server-side query log records entries matching the chosen threshold and configuration.
+6. Sensitive parameters do not appear in the logs.
+7. After investigation, all loggers are returned to normal operational levels.
 
-Nếu không thấy log:
+If logs do not appear:
 
-- Kiểm tra tên logger và level thực tế.
-- Kiểm tra backend đang dùng là Logback, Log4j2 hay JUL.
-- Với Driver 6, xác nhận `System.Logger`/JUL đang được route đến nơi thu log.
-- Kiểm tra console handler/file appender có ngưỡng thấp hơn hoặc bằng level cần thu.
-- Xác nhận server query logging có hỗ trợ edition và setting đã được áp dụng.
-- Kiểm tra query có vượt threshold nếu `db.logs.query.enabled=INFO`.
+- Check the exact logger name and effective level.
+- Check whether the active backend is Logback, Log4j2, or JUL.
+- For Driver 6, confirm `System.Logger`/JUL is routed to the log destination.
+- Check that the console handler or file appender has a threshold lower than or equal to the desired level.
+- Confirm server query logging is supported by your edition and that settings have been applied.
+- Verify whether the query actually exceeded the threshold when `db.logs.query.enabled=INFO`.
 
-## 12. Quản lý log file, retention và quyền truy cập
+## 12. Managing Log Files, Retention, and Access Permissions
 
-Spring Boot mặc định ghi log ra console. Có thể đặt `logging.file.name` để ghi thêm ra file và cấu hình rotation của Logback:
+Spring Boot logs to the console by default. You can set `logging.file.name` to also write to a file and configure Logback rotation:
 
 ```yaml
 logging:
@@ -328,59 +328,59 @@ logging:
       total-size-cap: 2GB
 ```
 
-Server Neo4j dùng Log4j 2 và cấu hình riêng trong thư mục `conf`, thường qua `user-logs.xml` và `server-logs.xml`. Không chỉnh cấu hình Log4j của Neo4j để mong thay đổi logger Logback của ứng dụng Spring Boot.
+The Neo4j server uses Log4j 2 configured separately under its `conf` directory, typically via `user-logs.xml` and `server-logs.xml`. Do not edit Neo4j's Log4j configuration expecting it to alter the Spring Boot application's Logback loggers.
 
-Vận hành log cần xác định:
+Log operations should define:
 
-- Ai có quyền đọc application log và database log.
-- Log được giữ trong bao lâu và khi nào bị xóa.
-- Có mã hóa khi truyền và khi lưu hay không.
-- Rotation và dung lượng tối đa.
-- Quy trình redaction khi log vô tình chứa dữ liệu nhạy cảm.
-- Cách cấp quyền truy cập tạm thời cho người điều tra và thu hồi sau đó.
+- Who has read access to application logs and database logs.
+- How long logs are retained and when they are purged.
+- Whether logs are encrypted in transit and at rest.
+- Rotation and maximum storage capacity.
+- A redaction procedure if logs accidentally capture sensitive data.
+- How temporary access is granted to investigators and revoked afterward.
 
-Giữ `debug.log` của Neo4j theo khuyến nghị mặc định và không thay đổi format của file này nếu không có lý do vận hành cụ thể. Nếu cần format khác, tạo appender bổ sung thay vì làm thay đổi format phục vụ công cụ hỗ trợ.
+Keep Neo4j's `debug.log` at the recommended defaults and do not change its format without a specific operational reason. If another format is needed, add an additional appender rather than altering the format expected by support tooling.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chỉ bật `root=DEBUG` | Log toàn ứng dụng tăng mạnh và khó đọc | Nâng riêng logger SDN hoặc Driver cần điều tra |
-| Nhầm SDN logger với Driver logger | Không thấy lỗi pool/routing hoặc statement do SDN gọi | Tách `org.springframework.data.neo4j.cypher` và Driver logger |
-| Dùng cấu hình `withLogging(Logging.slf4j())` cũ với Driver 6 | Dựa vào API đã deprecated | Dùng `System.Logger` và cấu hình JUL theo tài liệu Driver |
-| Chỉ đặt `org.neo4j.driver.level=FINE` nhưng console handler vẫn INFO | Driver FINE không xuất hiện | Hạ level của `ConsoleHandler` hoặc cấu hình appender phù hợp |
-| Bật `FINER`/`FINEST` trên production | Có thể lộ credential và dữ liệu giao thức, log tăng nhanh | Dùng FINE có thời hạn; không bật trace sâu thường trực |
-| Bật query log VERBOSE cho workload lớn | Ghi mọi query ở cả đầu và cuối, tạo lượng log lớn | Dùng INFO và threshold phù hợp |
-| Để parameter logging bật với dữ liệu thật | Email, token hoặc PII có thể vào query.log | Tắt `db.logs.query.parameter_logging_enabled` |
-| Chỉ bật obfuscate literals | Parameter values vẫn có thể xuất hiện | Tắt parameter logging riêng |
-| Log toàn bộ parameter map trong service | Rò rỉ dữ liệu nghiệp vụ | Chỉ log operation, duration, count và correlation ID |
-| Bật query plan logging liên tục | Tăng chi phí thu thập và ghi log | Chỉ bật trong đợt điều tra ngắn |
-| Dùng `@PropertySource` để đổi logging sớm | Logging đã khởi tạo trước ApplicationContext | Dùng application config hoặc native logging config |
-| Quên hạ level sau khi debug | Tăng dung lượng log và rủi ro lộ dữ liệu | Có thời hạn điều tra và checklist khôi phục level |
+| Setting only `root=DEBUG` | Application-wide logs spike and become hard to read | Elevate only the specific SDN or Driver logger being investigated |
+| Confusing SDN loggers with Driver loggers | Missing pool/routing errors or missing SDN statements | Separate `org.springframework.data.neo4j.cypher` and Driver loggers |
+| Using old `withLogging(Logging.slf4j())` config with Driver 6 | Relies on a deprecated API | Use `System.Logger` and configure JUL per Driver documentation |
+| Setting `org.neo4j.driver.level=FINE` while console handler stays INFO | Driver FINE records do not appear | Lower `ConsoleHandler` level or configure an appropriate appender |
+| Enabling `FINER`/`FINEST` in production | May expose credentials and protocol payloads; huge log volume | Use time-bounded FINE; never leave deep tracing on permanently |
+| Leaving query log at VERBOSE for heavy workloads | Logs every query at start and end, generating massive output | Use INFO with a suitable threshold |
+| Leaving parameter logging enabled with real data | Emails, tokens, or PII can enter `query.log` | Disable `db.logs.query.parameter_logging_enabled` |
+| Enabling only obfuscate literals | Parameter values can still appear | Disable parameter logging separately |
+| Logging the entire parameter map in a service | Business data leakage | Log only operation, duration, count, and correlation ID |
+| Leaving query plan logging on continuously | Extra collection and I/O overhead | Enable only during brief investigations |
+| Using `@PropertySource` to alter logging early | Logging is initialized before `ApplicationContext` | Use application config or native logging config |
+| Forgetting to lower levels after debugging | Increased storage usage and data exposure risk | Use a time-boxed investigation and a level-restoration checklist |
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Xây dựng cấu hình logging cho một ứng dụng Spring Data Neo4j:
+Build a logging configuration for a Spring Data Neo4j application:
 
-1. Đặt root logger ở `INFO` và `org.springframework.data.neo4j` ở `INFO`.
-2. Bật `org.springframework.data.neo4j.cypher` ở `DEBUG` trong profile local.
-3. Chạy một repository query và xác nhận statement xuất hiện trong log SDN.
-4. Tạo một query có notification hoặc cú pháp deprecated trong môi trường test và xác nhận category phù hợp.
-5. Cấu hình Driver `org.neo4j.driver` và `org.neo4j.bolt.connection` ở JUL `FINE`; xác nhận log pool/routing xuất hiện.
-6. Tạo file query log phía Neo4j Enterprise với `INFO` và threshold phù hợp.
-7. Tắt parameter logging, bật obfuscate literals và xác nhận giá trị email/token không xuất hiện trong log.
-8. Bật query plan logging trong thời gian ngắn, kiểm tra plan, sau đó tắt lại.
-9. Thêm correlation ID và operation metadata vào application log.
-10. Chạy một request, đối chiếu log ứng dụng, SDN, Driver và server theo cùng thời điểm/correlation ID.
-11. Khôi phục mọi logger về mức production và xác nhận không còn parameter nhạy cảm trong log mới.
+1. Set the root logger to `INFO` and `org.springframework.data.neo4j` to `INFO`.
+2. Enable `org.springframework.data.neo4j.cypher` at `DEBUG` in the local profile.
+3. Run a repository query and confirm the statement appears in SDN logs.
+4. Trigger a query with a notification or deprecated syntax in a test environment and confirm the matching category.
+5. Configure Driver `org.neo4j.driver` and `org.neo4j.bolt.connection` at JUL `FINE`; confirm pool/routing logs appear.
+6. Configure the Neo4j Enterprise server query log with `INFO` and an appropriate threshold.
+7. Disable parameter logging, enable literal obfuscation, and confirm email/token values do not appear in logs.
+8. Temporarily enable query plan logging, inspect a plan, and then disable it again.
+9. Add correlation IDs and operation metadata to application logs.
+10. Execute a request and correlate application, SDN, Driver, and server logs by timestamp and correlation ID.
+11. Restore all loggers to production levels and verify no sensitive parameters appear in new log entries.
 
-Sau bài tập, hãy giải thích được sự khác nhau giữa logger SDN, logger Driver và query log server; cách chọn level; vì sao `FINE` khác `FINER`; và vì sao obfuscate literal không thay thế việc tắt parameter logging.
+After the exercise, explain the difference between SDN loggers, Driver loggers, and server query logs; how to choose log levels; why `FINE` differs from `FINER`; and why literal obfuscation does not replace disabling parameter logging.
 
-## Kết luận
+## Conclusion
 
-Cấu hình logging hiệu quả cần tách bốn lớp: Spring Boot/application, Spring Data Neo4j, Neo4j Java Driver và Neo4j server. Dùng `org.springframework.data.neo4j.cypher` để theo dõi statement và notification, cấu hình Driver 6 qua `System.Logger`/JUL, và dùng query log server để phân tích truy vấn thực thi. Trong production, ưu tiên mức log có mục tiêu, đặt query threshold, tắt parameter logging và obfuscate dữ liệu nhạy cảm. Chỉ bật log chi tiết hoặc query plan trong thời gian điều tra, giới hạn quyền truy cập và đưa cấu hình về mức bình thường sau khi hoàn tất.
+Effective logging configuration separates four layers: Spring Boot/application, Spring Data Neo4j, Neo4j Java Driver, and the Neo4j server. Use `org.springframework.data.neo4j.cypher` to track statements and notifications, configure Driver 6 via `System.Logger`/JUL, and use server query logs to analyze query execution. In production, prefer targeted log levels, set query thresholds, disable parameter logging, and obfuscate sensitive data. Enable verbose or query-plan logging only during active investigations, restrict access, and return configurations to normal levels once done.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Logging](https://docs.spring.io/spring-data/neo4j/reference/appendix/logging.html)
 - [Spring Boot – Logging](https://docs.spring.io/spring-boot/reference/features/logging.html)

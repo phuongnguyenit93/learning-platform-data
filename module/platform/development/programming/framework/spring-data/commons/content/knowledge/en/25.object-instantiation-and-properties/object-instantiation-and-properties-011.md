@@ -1,46 +1,46 @@
-# Kiểm thử mô hình miền trước khi tối ưu cơ chế ánh xạ
+# Testing the Domain Model Before Optimizing the Mapping Mechanism
 
-## 1. Vì sao cần chứng minh tính đúng trước?
+## 1. Why Prove Correctness First?
 
-Cơ chế ánh xạ của Spring Data phải tạo object từ dữ liệu lưu trữ, chuyển đổi kiểu và cung cấp giá trị cho các thuộc tính. Hạ tầng có thể dùng constructor, factory, field accessor, setter hoặc cơ chế tạo accessor tối ưu tùy mô hình và module.
+Spring Data's mapping mechanism must construct objects from stored data, convert types, and supply values to properties. The infrastructure may use constructors, factories, field accessors, setters, or optimized generated accessors depending on the model and module.
 
-Một thay đổi nhằm giảm chi phí khởi tạo có thể vô tình:
+A change meant to reduce instantiation overhead can accidentally:
 
-- Bỏ qua validation vốn chạy trong constructor.
-- Làm mất ID hoặc version khi tạo bản sao immutable.
-- Thay đổi giá trị do getter, setter hoặc converter xử lý.
-- Khiến dữ liệu lịch sử không còn nạp được.
-- Làm framework nhận nhầm object đã tồn tại là object mới.
-- Ghi đè dữ liệu chưa được nạp khi lưu một object không đầy đủ.
+- Bypass validation that used to run inside the constructor.
+- Drop the ID or version when creating an immutable copy.
+- Alter values processed by getters, setters, or converters.
+- Cause historical data to fail to load.
+- Cause the framework to mistake an existing object for a new one.
+- Overwrite unloaded data when saving an incomplete object.
 
-Vì vậy, câu hỏi đầu tiên không phải là “có dùng generated accessor không?”, mà là “mô hình được tạo, đọc, sửa và lưu có giữ đúng trạng thái và quy tắc nghiệp vụ không?”.
+Therefore, the first question is not "is a generated accessor used?", but "do creating, reading, modifying, and saving the model preserve the expected state and business rules?".
 
-Trong Spring Data Commons, các abstraction như metadata entity, metadata thuộc tính và repository giúp diễn đạt mô hình chung. Nhưng cách converter, repository và store thực hiện một thao tác phải được kiểm chứng trên module thực tế.
+In Spring Data Commons, abstractions such as entity metadata, property metadata, and repositories express the shared model. Yet how converters, repositories, and stores execute an operation must be verified on the actual module.
 
-## 2. Xác định hợp đồng cần giữ nguyên
+## 2. Identify the Contracts to Preserve
 
-Trước khi tối ưu, viết ra những hành vi quan sát được mà ứng dụng cần giữ.
+Before optimizing, write down the observable behaviors the application must preserve.
 
-| Nhóm hành vi | Ví dụ hợp đồng |
+| Behavior group | Example contract |
 | --- | --- |
-| Invariant nghiệp vụ | SKU không rỗng, số lượng lớn hơn 0, đơn giá không âm |
-| Khởi tạo | Creator nhận đủ dữ liệu cần thiết và không âm thầm làm mất trạng thái |
-| Bản sao immutable | Đổi số lượng giữ nguyên ID, SKU, đơn giá và version |
-| Mapping | Tên thuộc tính, tên field lưu trữ và kiểu dữ liệu được xử lý đúng |
-| Vòng đời persistence | Tạo mới, nhận ID, cập nhật và optimistic locking hoạt động đúng |
-| Dữ liệu lịch sử | Bản ghi cũ được nạp hoặc từ chối theo chính sách đã định |
-| Projection | Kiểu kết quả chỉ chứa dữ liệu được yêu cầu, không bị dùng như entity đầy đủ |
-| Hiệu năng | Đạt mục tiêu đo lường mà không phá các hợp đồng trên |
+| Business invariants | Non-blank SKU, quantity greater than 0, non-negative unit price |
+| Instantiation | Creator receives all required data without silently dropping state |
+| Immutable copies | Changing quantity preserves ID, SKU, unit price, and version |
+| Mapping | Property names, storage field names, and data types are handled accurately |
+| Persistence lifecycle | Creation, receiving ID, updating, and optimistic locking work properly |
+| Historical data | Old records load or are rejected according to the defined policy |
+| Projection | Result type contains only requested data and is not used as a full entity |
+| Performance | Meets measured targets without breaking any contract above |
 
-Không cần một test cho mọi dòng code. Cần những test có khả năng phát hiện thay đổi sai về hành vi.
+You do not need a test for every single line of code. You need tests capable of catching unintended behavioral changes.
 
-Ví dụ, test chỉ xác nhận một getter trả lại field vừa được gán ít giá trị hơn test chứng minh một method tạo bản sao không làm mất version dùng cho optimistic locking.
+For example, a test checking only that a getter returns a field just assigned is far less valuable than a test proving a copy method does not lose the version used for optimistic locking.
 
-## 3. Mô hình mẫu: dòng mua hàng immutable
+## 3. Sample Model: Immutable Purchase Line
 
-Ví dụ sử dụng số nguyên biểu diễn đơn giá theo đơn vị tiền nhỏ nhất để tập trung vào khởi tạo và mapping. Đây không phải mô hình tiền tệ đầy đủ cho mọi hệ thống.
+The example uses integer amounts representing unit prices in the smallest currency unit to focus on instantiation and mapping. This is not a complete monetary model for every system.
 
-Model sử dụng annotation của Spring Data Commons:
+Model using Spring Data Commons annotations:
 
 ```java
 package com.example.purchase;
@@ -160,27 +160,27 @@ public final class PurchaseLine {
 }
 ```
 
-### Các chủ đích trong thiết kế
+### Design Intentions
 
-- Constructor cho phép ID và version null vì object mới có thể chưa được persistence cấp metadata.
-- Validation áp dụng cả khi ứng dụng tạo mới và khi mapper tái tạo dữ liệu.
-- Factory `create` dành cho tạo mới, không được đánh dấu là persistence creator.
-- Creator dùng để đọc nhận đủ cả ID và version.
-- Các method thay đổi trạng thái trả instance mới.
-- Tổng tiền là giá trị suy ra, không lưu thành một nguồn dữ liệu thứ hai.
-- `Math.multiplyExact` làm lộ lỗi tràn số thay vì trả một kết quả sai trong im lặng.
+- The constructor allows null ID and version because a new object may not yet have persistence-assigned metadata.
+- Validation applies both when the application creates a new instance and when the mapper rehydrates data.
+- The `create` factory is for new creation and is not annotated as a persistence creator.
+- The creator used for reads accepts both ID and version.
+- State-changing methods return new instances.
+- The total price is a derived value, not persisted as a second data source.
+- `Math.multiplyExact` exposes overflow errors instead of silently returning a wrong result.
 
-Ví dụ dùng class thông thường, nên constructor mapping cần có thông tin tên tham số phù hợp. Giả định artifact được biên dịch với metadata tên tham số, chẳng hạn qua `-parameters`, hoặc cơ chế tương đương mà mapper hỗ trợ.
+The example uses a regular class, so constructor mapping needs suitable parameter name information. Assume the artifact is compiled with parameter name metadata, such as via `-parameters`, or an equivalent mechanism supported by the mapper.
 
-`@PersistenceCreator` chỉ định creator; nó không tự cung cấp tên cho mọi tham số bị thiếu metadata.
+`@PersistenceCreator` designates the creator; it does not supply names for parameters missing metadata.
 
-Các ví dụ kiểm thử bên dưới dùng JUnit Jupiter. Code được trình bày để đưa vào project kiểm thử của ứng dụng, không thay thế cấu hình dependency và môi trường store thực tế.
+The test examples below use JUnit Jupiter. The code is written for inclusion in an application test project and does not replace dependency configuration and a real store environment.
 
-## 4. Lớp kiểm thử thứ nhất: nghiệp vụ thuần Java
+## 4. First Test Layer: Pure Java Business Logic
 
-Kiểm thử lớp này không cần application context hoặc database.
+Testing this layer requires no application context or database.
 
-### 4.1. Từ chối trạng thái không hợp lệ
+### 4.1. Rejecting Invalid State
 
 ```java
 package com.example.purchase;
@@ -212,11 +212,11 @@ class PurchaseLineInvariantTest {
 }
 ```
 
-Những test này xác nhận chính sách của domain. Chúng chưa chứng minh Spring Data sử dụng đúng constructor khi đọc dữ liệu.
+These tests verify domain policy. They do not yet prove Spring Data uses the right constructor when reading data.
 
-Nếu có yêu cầu cho phép số lượng 0 để biểu diễn một trạng thái riêng, phải đổi hợp đồng và test tương ứng. Không giữ validation chỉ vì nó có trong ví dụ.
+If a requirement emerges to allow quantity 0 to represent a specific state, update the contract and corresponding tests. Do not keep validation merely because it appeared in the example.
 
-### 4.2. Kiểm tra bản sao không làm mất metadata
+### 4.2. Verifying Copies Do Not Lose Metadata
 
 ```java
 @Test
@@ -253,26 +253,26 @@ void quantityChangePreservesPersistentIdentity() {
 }
 ```
 
-Đoạn method dùng các static assertion tương ứng của JUnit Jupiter và được đặt trong test class.
+This method snippet uses the corresponding JUnit Jupiter static assertions and belongs inside a test class.
 
-Test này phát hiện một lỗi quan trọng: method tạo bản sao gọi nhầm factory `create`, khiến ID và version trở về null.
+This test catches a critical bug: a copy method mistakenly calling the `create` factory, resetting ID and version back to null.
 
-Không chỉ assert số lượng mới. Nếu metadata bị mất, phép tính nghiệp vụ vẫn có thể đúng nhưng lần lưu tiếp theo lại sai vòng đời.
+Do not assert only the new quantity. If metadata is lost, business arithmetic may still look right while the next save breaks persistence lifecycle.
 
-### 4.3. Kiểm tra đường cập nhật metadata
+### 4.3. Checking Metadata Update Paths
 
-Các method `withId` và `withVersion` có thể được hạ tầng immutable mapping sử dụng khi module hỗ trợ cơ chế đó.
+The `withId` and `withVersion` methods may be used by immutable mapping infrastructure when the module supports that mechanism.
 
-Cần kiểm tra chúng:
+Verify that they:
 
-- Chỉ thay giá trị được yêu cầu.
-- Giữ nguyên tất cả trạng thái còn lại.
-- Không sửa instance ban đầu.
-- Không vô tình chuẩn hóa lại dữ liệu theo một chính sách khác.
+- Change only the requested value.
+- Preserve all remaining state.
+- Do not mutate the original instance.
+- Do not accidentally re-normalize data under a different policy.
 
-Không viết test giả định mọi store đều tự động nhận diện và sử dụng các method này. Việc hạ tầng có thực sự dùng được chúng thuộc lớp kiểm thử mapping và integration.
+Do not write tests assuming every store automatically discovers and invokes these methods. Whether the infrastructure actually uses them belongs to the mapping and integration test layers.
 
-### 4.4. Kiểm tra giới hạn số học
+### 4.4. Checking Arithmetic Boundaries
 
 ```java
 @Test
@@ -289,17 +289,17 @@ void totalFailsExplicitlyOnOverflow() {
 }
 ```
 
-Nếu domain yêu cầu từ chối tràn số ngay từ lúc tạo object, hãy đưa kiểm tra vào creator và đổi test để phản ánh chính sách đó.
+If the domain requires rejecting overflow immediately at object creation, move the check into the creator and update the test to reflect that policy.
 
-Điểm cần chốt trước tối ưu là lỗi số học được phát hiện ở đâu, không phải chọn cách nhanh hơn rồi để hành vi thay đổi ngẫu nhiên.
+What must be locked down before optimizing is where arithmetic errors are caught—never pick a faster implementation and let behavior change randomly.
 
-## 5. Lớp kiểm thử thứ hai: converter và metadata thực tế
+## 5. Second Test Layer: Actual Converters and Metadata
 
-Một object tạo được bằng `new` chưa chắc được mapper tái tạo đúng. Kiểm thử converter giúp phát hiện lỗi creator, tên thuộc tính, kiểu dữ liệu và thuộc tính không persistent.
+An object constructible via `new` is not guaranteed to be reconstructed properly by a mapper. Converter tests catch errors in creators, property names, data types, and non-persistent properties.
 
-Phần sau minh họa Spring Data MongoDB. Không dùng `MappingMongoConverter` để suy ra hành vi của JDBC hoặc JPA.
+The following section illustrates Spring Data MongoDB. Do not use `MappingMongoConverter` to infer JDBC or JPA behavior.
 
-### 5.1. Fixture converter tối thiểu
+### 5.1. Minimal Converter Fixture
 
 ```java
 package com.example.purchase;
@@ -399,87 +399,87 @@ class PurchaseLineMongoMappingTest {
 }
 ```
 
-Fixture này không cần kết nối MongoDB và không dành để kiểm tra DBRef. `NoOpDbRefResolver` phù hợp vì model ví dụ không có DBRef.
+This fixture needs no MongoDB connection and is not meant to test DBRefs. `NoOpDbRefResolver` is suitable because the sample model has no DBRefs.
 
-Nếu ứng dụng có custom conversions, naming strategy, type mapper hoặc cấu hình mapping khác, fixture tối thiểu không thay thế converter đã cấu hình trong ứng dụng. Cần bổ sung kiểm thử sử dụng cấu hình đó.
+If the application has custom conversions, naming strategies, type mappers, or other mapping configuration, a minimal fixture does not replace the converter configured in the application. Add tests using that configuration.
 
-### 5.2. Vì sao chuẩn bị raw document độc lập?
+### 5.2. Why Prepare Independent Raw Documents?
 
-Chỉ kiểm tra:
+Testing only:
 
 ```text
 object → converter.write → converter.read → object
 ```
 
-có thể bỏ sót lỗi mà cả chiều ghi và chiều đọc cùng mắc theo một quy ước sai.
+can miss bugs where both write and read paths share the same wrong convention.
 
-Ví dụ, ứng dụng cần field `unit_price`, nhưng converter ghi và đọc cùng tên `unitPrice`. Round-trip tự tạo vẫn có thể pass trong khi dữ liệu thật không tương thích.
+For example, the application needs a `unit_price` field, yet the converter writes and reads `unitPrice`. A self-written round-trip still passes while real stored data is incompatible.
 
-Vì vậy nên có cả:
+Therefore, include:
 
-- Fixture raw được thiết kế theo schema hoặc dữ liệu thực tế.
-- Kiểm tra chiều đọc độc lập.
-- Kiểm tra chiều ghi độc lập.
-- Một số round-trip đại diện.
+- Raw fixtures modeled on the real schema or production data.
+- Independent read-direction tests.
+- Independent write-direction tests.
+- Selected representative round-trips.
 
-Không cần sao chép nguyên document nội bộ rồi assert tuyệt đối mọi key như `_class` nếu ứng dụng không coi chi tiết đó là hợp đồng. Tập trung vào trạng thái persistent và quy tắc ứng dụng phụ thuộc.
+There is no need to copy entire internal documents and assert strictly on every key like `_class` if the application does not treat those internals as a contract. Focus on persistent state and rules the application depends on.
 
-### 5.3. Kiểm tra dữ liệu không hợp lệ khi nạp
+### 5.3. Testing Invalid Data on Load
 
-Tạo raw document có `quantity = 0`, rồi đọc bằng converter.
+Create a raw document with `quantity = 0`, then read it with the converter.
 
-Kỳ vọng nghiệp vụ là dữ liệu bị từ chối vì constructor không chấp nhận số lượng đó. Lỗi có thể được bọc trong exception khởi tạo hoặc conversion.
+The business expectation is that the data is rejected because the constructor forbids that quantity. The error may be wrapped in an instantiation or conversion exception.
 
-Khi kiểm tra lỗi:
+When asserting errors:
 
-- Xác nhận nguyên nhân liên quan invariant mong đợi.
-- Phân biệt với lỗi không tìm thấy creator hoặc lỗi kiểu dữ liệu.
-- Tránh buộc test phụ thuộc toàn bộ chuỗi thông báo nội bộ.
-- Không bắt mọi exception rồi coi đó là PASS.
+- Confirm the root cause relates to the expected invariant.
+- Distinguish it from missing-creator or type-mismatch errors.
+- Avoid coupling tests to the entire internal message string.
+- Never catch every exception and mark the test as PASS.
 
-Ví dụ, một lỗi thiếu dependency cũng làm test thất bại, nhưng không chứng minh validation của constructor đã được thực thi.
+For example, a missing-dependency error also fails the test, yet proves nothing about constructor validation running.
 
-## 6. Ma trận dữ liệu cần thử trước khi thay đổi cơ chế khởi tạo
+## 6. Data Matrix to Test Before Changing the Instantiation Mechanism
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 | --- | --- |
-| Đầy đủ field, đúng kiểu | Giá trị được gán đúng và giữ metadata |
-| Thiếu field tùy chọn | Default hoặc null đúng chính sách |
-| Thiếu field bắt buộc | Lỗi hoặc migration đúng kế hoạch |
-| Giá trị null | Không bị đánh đồng với 0 hoặc chuỗi rỗng |
-| Numeric khác kiểu biểu diễn | Conversion đúng hoặc từ chối rõ ràng |
-| Tên field khác tên Java | Metadata đổi tên được áp dụng |
-| Thuộc tính kế thừa hoặc bị shadow | Đúng thuộc tính tham gia mapping |
-| Field hoặc getter tính toán | Không bị lưu nhầm nếu phải transient |
-| Creator có validation | Validation vẫn chạy khi nạp |
-| Object immutable có ID/version | Bản sao giữ đủ trạng thái persistence |
-| Dữ liệu được projection một phần | Không bị coi là entity đầy đủ để ghi lại |
+| All fields present, right types | Values assigned properly and metadata preserved |
+| Missing optional field | Default or null matches policy |
+| Missing required field | Error or planned migration behavior |
+| Null value | Not equated with 0 or empty string |
+| Differently typed numeric representation | Proper conversion or clear rejection |
+| Field name differs from Java name | Renaming metadata is applied |
+| Inherited or shadowed property | The right property participates in mapping |
+| Computed field or getter | Not mistakenly stored if meant to be transient |
+| Creator has validation | Validation still runs on load |
+| Immutable object with ID/version | Copies preserve full persistent state |
+| Partially projected data | Not treated as a complete entity safe for saving back |
 
-Không cần triển khai mọi trường hợp nếu domain không có đặc điểm tương ứng. Chọn dữ liệu có khả năng làm thay đổi quyết định thiết kế.
+You do not need to implement every row if your domain lacks that characteristic. Pick data capable of changing design decisions.
 
-### Dữ liệu lịch sử là một đầu vào riêng
+### Historical Data Is a Distinct Input
 
-Một constructor mới cấm null có thể đúng với dữ liệu được tạo từ hôm nay nhưng phá khả năng đọc dữ liệu đã lưu nhiều năm trước.
+A new constructor forbidding null may be right for data created from today onward, yet break reading data stored years ago.
 
-Trước khi siết invariant hoặc đổi primitive sang wrapper, cần xác định:
+Before tightening invariants or switching primitives to wrappers, determine:
 
-1. Dữ liệu cũ có trạng thái nào?
-2. Domain có chấp nhận chúng không?
-3. Có cần migration không?
-4. Giá trị mặc định có làm mất ý nghĩa “chưa biết” không?
-5. Có thể triển khai nhiều phiên bản ứng dụng cùng lúc không?
+1. What states exist in old data?
+2. Does the domain accept them?
+3. Is migration required?
+4. Do default values erase the "unknown" meaning?
+5. Might multiple application versions run concurrently?
 
-Không xử lý dữ liệu lịch sử bằng cách âm thầm đổi constructor thành “luôn chấp nhận mọi thứ” chỉ để benchmark chạy được.
+Do not handle historical data by silently changing constructors to "accept everything" merely so a benchmark runs.
 
-## 7. Lớp kiểm thử thứ ba: thao tác với store thật
+## 7. Third Test Layer: Operating Against a Real Store
 
-Converter test không chứng minh database cấp ID, kiểm tra version hoặc thực thi câu lệnh như mong đợi.
+Converter tests do not prove the database assigns IDs, checks versions, or executes statements as expected.
 
-Với integration test, cần một môi trường store dành cho kiểm thử và cấu hình giống đường ứng dụng sử dụng ở các điểm quan trọng: converter, callback, write concern, transaction hoặc naming strategy.
+For integration tests, use a test store environment configured like the application's real path at critical points: converters, callbacks, write concerns, transactions, or naming strategies.
 
-### 7.1. Kiểm tra vòng đời của object immutable
+### 7.1. Testing the Lifecycle of an Immutable Object
 
-Đoạn method sau được đặt trong integration test đã cung cấp field `MongoTemplate template` kết nối tới MongoDB kiểm thử:
+The method below sits in an integration test providing a `MongoTemplate template` field connected to a test MongoDB instance:
 
 ```java
 @Test
@@ -532,53 +532,53 @@ void savesAndReloadsImmutableLine() {
 }
 ```
 
-Model không cần `@Document` trong ví dụ vì collection được truyền tường minh. Nếu dùng repository, phải cấu hình domain type, collection và package scanning theo module.
+The model does not need `@Document` in the example because the collection is passed explicitly. If using a repository, configure domain type, collection, and package scanning per module.
 
-Test cố ý:
+The test deliberately:
 
-- Giữ kết quả `save`.
-- Không kỳ vọng instance immutable ban đầu bị gán ID tại chỗ.
-- Không đóng đinh version ban đầu vào một con số khi mục tiêu chỉ là có metadata hợp lệ.
-- Đọc lại dữ liệu authoritative từ store.
+- Retains the result of `save`.
+- Does not expect the initial immutable instance to receive an ID in place.
+- Does not hardcode the initial version to a specific number when the goal is simply valid metadata.
+- Reads back authoritative data from the store.
 
-Giả định cấu hình MongoDB hỗ trợ ID `String` sinh tự động và các annotation của model theo phiên bản sử dụng. Nếu ứng dụng có chính sách ID riêng, fixture và kỳ vọng phải theo chính sách đó.
+Assume MongoDB configuration supports auto-generated `String` IDs and the model's annotations per the version in use. If the application has a custom ID policy, fixtures and expectations must follow that policy.
 
-### 7.2. Kiểm tra optimistic locking bằng hai bản đọc
+### 7.2. Testing Optimistic Locking with Two Reads
 
-Kịch bản có ý nghĩa hơn việc chỉ xác nhận field version tồn tại:
+A scenario more meaningful than merely confirming a version field exists:
 
-1. Lưu một dòng mua hàng.
-2. Đọc nó thành hai instance độc lập A và B.
-3. A thay đổi số lượng rồi được lưu thành công.
-4. B vẫn giữ version cũ.
-5. Lưu thay đổi của B và xác nhận lỗi optimistic locking theo module.
+1. Save a purchase line.
+2. Read it into two independent instances A and B.
+3. Modify quantity on A and save successfully.
+4. B still holds the old version.
+5. Save B's change and verify the module's optimistic locking error.
 
-Với đường MongoDB hỗ trợ versioning, test có thể kỳ vọng `OptimisticLockingFailureException` khi lưu instance cũ, trong cấu hình ghi có xác nhận phù hợp.
+In MongoDB paths supporting versioning, the test can expect `OptimisticLockingFailureException` when saving the stale instance under a write configuration with appropriate acknowledgment.
 
-Kịch bản phát hiện lỗi method tạo bản sao không giữ version hoặc cấu hình ghi không thực hiện kiểm tra mong muốn.
+This scenario catches copy methods that drop version or write configurations failing to perform the expected check.
 
-Nếu đổi sang custom update, bulk operation hoặc native client, phải kiểm tra lại. Những đường đó không tự được coi là tương đương với repository/template save có quản lý version.
+If switching to custom updates, bulk operations, or native clients, re-test. Those paths are not automatically equivalent to version-managed repository/template saves.
 
-### 7.3. Kiểm tra nhận diện object mới
+### 7.3. Testing New-Object Detection
 
-ID và version có thể tham gia quyết định object mới hay đã tồn tại.
+ID and version can participate in deciding whether an object is new or already exists.
 
-Đặc biệt, với chiến lược dựa trên version dạng nullable, một bản sao làm mất version có thể bị xem là mới dù vẫn có ID, tùy hạ tầng và cấu hình.
+In particular, with nullable version-based strategies, a copy that drops the version might be treated as new even while still having an ID, depending on infrastructure and configuration.
 
-Cần có test:
+Include tests ensuring:
 
-- Tạo mới chỉ tạo bản ghi theo dự kiến.
-- Cập nhật không biến thành một thao tác tạo mới ngoài ý muốn.
-- Method domain không làm mất metadata.
-- Đối tượng triển khai `Persistable`, nếu có, trả trạng thái `isNew` đúng vòng đời.
+- New creation creates only expected records.
+- Updates do not turn into accidental inserts.
+- Domain methods never lose metadata.
+- Objects implementing `Persistable`, if any, return `isNew` accurately across the lifecycle.
 
-Không sửa chiến lược `isNew` để che lỗi mất metadata trong method tạo bản sao.
+Do not alter the `isNew` strategy to mask metadata loss inside a copy method.
 
-## 8. Projection và dữ liệu chỉ được nạp một phần
+## 8. Projections and Partially Loaded Data
 
-Một tối ưu thường gặp là chỉ lấy những field cần thiết. Đây là tối ưu query và dữ liệu truyền, khác với tối ưu creator.
+A common optimization is fetching only needed fields. That is a query and payload optimization, distinct from creator optimization.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record PurchaseLineSummary(
@@ -587,227 +587,227 @@ public record PurchaseLineSummary(
 }
 ```
 
-Khi module hỗ trợ DTO projection, canonical constructor có thể dùng để dựng kết quả này.
+When a module supports DTO projections, the canonical constructor can be used to build this result.
 
-Kiểm thử cần chứng minh:
+Tests must prove:
 
-- DTO nhận đúng các field được chọn.
-- Constructor phù hợp tên, alias và kiểu dữ liệu của query.
-- Null từ kết quả hợp lệ được xử lý theo chính sách.
-- Projection không bị đưa vào đường lưu entity đầy đủ.
+- The DTO receives the exact selected fields.
+- The constructor matches query names, aliases, and data types.
+- Nulls from valid query results follow policy.
+- Projections are never routed into a full-entity save path.
 
-Không nạp một phần dữ liệu vào `PurchaseLine`, điền phần còn lại bằng default rồi gọi `save` như thể đã có toàn bộ trạng thái. Tùy store và thao tác replacement/update, điều đó có thể ghi đè dữ liệu chưa được đọc.
+Do not load partial data into `PurchaseLine`, fill the rest with defaults, and call `save` as if full state were present. Depending on the store and replace/update semantics, doing so can overwrite unread data.
 
-### Phân trang và sắp xếp
+### Pagination and Sorting
 
-Nếu thêm `Pageable` hoặc `Sort`, kiểm thử kết quả phải đi qua store hỗ trợ đường truy vấn đó.
+If adding `Pageable` or `Sort`, test results through a store supporting that query path.
 
-Constructor mapping chỉ dựng từng phần tử. Nó không tự bảo đảm thứ tự ổn định, tổng số bản ghi đúng hoặc không có truy vấn bổ sung.
+Constructor mapping only constructs each element. It does not guarantee stable ordering, accurate total counts, or absence of extra queries.
 
-Muốn tối ưu độ trễ của một màn hình danh sách, cần tách rõ:
+To optimize latency of a list screen, separate:
 
-- Chi phí query và index.
-- Chi phí count.
-- Lượng dữ liệu trả về.
-- Chi phí conversion và khởi tạo object.
+- Query and index cost.
+- Count cost.
+- Returned payload size.
+- Conversion and object instantiation cost.
 
-Không gán toàn bộ độ trễ cho reflection chỉ vì model có nhiều thuộc tính.
+Do not blame all latency on reflection merely because the model has many properties.
 
-## 9. Không đồng nhất khả năng giữa các store
+## 9. Do Not Conflate Capabilities Across Stores
 
-| Module hoặc đường đọc–ghi | Cách kiểm chứng phù hợp |
+| Module or read-write path | Appropriate verification approach |
 | --- | --- |
-| MongoDB mapping | Raw document, converter và thao tác MongoDB thực tế |
-| JDBC/R2DBC mapping | Giá trị cột, constructor binding, SQL được sinh và vòng đời generated value |
-| JPA | Mapping của provider, persistence context, lifecycle và SQL thực thi |
-| Custom repository fragment | Cả logic fragment và việc ghép fragment vào proxy repository |
-| Custom converter | Chuyển đổi riêng và việc converter được đăng ký trong đường ứng dụng |
-| Native client hoặc câu lệnh thủ công | Contract riêng của đường thao tác đó |
+| MongoDB mapping | Raw documents, converters, and actual MongoDB operations |
+| JDBC/R2DBC mapping | Column values, constructor binding, generated SQL, and generated-value lifecycle |
+| JPA | Provider mapping, persistence context, lifecycle, and executed SQL |
+| Custom repository fragment | Both fragment logic and wiring the fragment into the repository proxy |
+| Custom converter | Individual conversion and verifying the converter is registered in the application path |
+| Native client or manual statements | That operation path's specific contract |
 
-Spring Data JPA không thể được đánh giá chỉ bằng một test `MappingMongoConverter`. Entity JPA còn phải tuân theo cơ chế của provider; một mô hình final immutable phù hợp với mapper khác không tự trở thành entity JPA hợp lệ.
+Spring Data JPA cannot be evaluated solely with a `MappingMongoConverter` test. JPA entities are also bound by the provider's mechanisms; an immutable final model suitable for another mapper does not automatically become a valid JPA entity.
 
-Tương tự, test blocking không chứng minh đường R2DBC hoặc repository reactive không chặn luồng.
+Similarly, blocking tests do not prove R2DBC or reactive repository paths are non-blocking.
 
-Giới hạn kết luận theo chính đường đã kiểm tra giúp tránh biến một PASS cục bộ thành một khẳng định cho mọi store.
+Scoping conclusions strictly to the tested path prevents turning a local PASS into a claim for every store.
 
-## 10. Sau khi các hợp đồng PASS, mới đặt giả thuyết tối ưu
+## 10. Only Formulate Optimization Hypotheses After Contracts PASS
 
-Một giả thuyết có thể kiểm tra được:
+A testable hypothesis:
 
-> Trong workload đọc nhiều object nhỏ, phần khởi tạo và population đang chiếm tỷ lệ đáng kể; thay đổi đường khởi tạo có thể giảm allocation hoặc CPU.
+> In workloads reading many small objects, instantiation and population account for a significant fraction; changing the instantiation path can reduce allocations or CPU.
 
-Một giả thuyết chưa đủ rõ:
+An underspecified hypothesis:
 
-> Reflection chậm nên cần bỏ setter.
+> Reflection is slow so we must remove setters.
 
-Muốn đánh giá giả thuyết, cần biết:
+To evaluate a hypothesis, know:
 
-- Đường nào đang tiêu tốn thời gian.
-- Tần suất tạo object.
-- Số thuộc tính và kiểu dữ liệu.
-- Conversion có phức tạp không.
-- Chi phí mạng hoặc database có lấn át mapping không.
-- Tối ưu có làm thay đổi model hoặc API không.
+- Which path is actually consuming time.
+- Frequency of object creation.
+- Number of properties and data types.
+- Whether conversions are complex.
+- Whether network or database cost dominates mapping.
+- Whether the optimization changes the model or API.
 
-### Không đánh đổi contract mà không nhận diện
+### Do Not Trade Away Contracts Unknowingly
 
-Một số thay đổi có thể trông giống tối ưu nhưng thực chất đổi hành vi:
+Some changes look like optimizations yet actually alter behavior:
 
-| Thay đổi | Rủi ro cần test lại |
+| Change | Regression risk to re-test |
 | --- | --- |
-| Chuyển property access sang field access | Bỏ qua setter normalization hoặc validation |
-| Thêm constructor không tham số | Creator được chọn hoặc đường population thay đổi |
-| Thay constructor nhận đủ tham số bằng factory thiếu metadata | Mất ID, version hoặc giá trị từ store |
-| Chuyển class sang record | Accessor, equality, nullability và cách cập nhật immutable thay đổi |
-| Đổi visibility để phù hợp accessor tối ưu | Phạm vi API và khả năng truy cập thay đổi |
-| Bỏ custom converter | Kiểu lưu trữ hoặc dữ liệu lịch sử không còn tương thích |
-| Chỉ nạp một phần field | Object kết quả không còn an toàn để lưu như entity đầy đủ |
+| Switch property access to field access | Skips setter normalization or validation |
+| Add a no-arg constructor | Selected creator or population path changes |
+| Replace full-parameter constructor with factory lacking metadata | Loses ID, version, or stored values |
+| Convert class to record | Accessors, equality, nullability, and immutable updates change |
+| Change visibility to suit optimized accessors | API surface and accessibility change |
+| Remove custom converter | Stored types or historical data become incompatible |
+| Load only partial fields | Resulting object is no longer safe to save as a full entity |
 
-Không đổi tất cả cùng lúc. Chọn một thay đổi, chạy lại các contract liên quan rồi mới so sánh số đo.
+Do not change everything at once. Pick one change, re-run relevant contracts, and only then compare measurements.
 
-## 11. Đo hiệu năng mà không biến unit test thành benchmark
+## 11. Measuring Performance Without Turning Unit Tests into Benchmarks
 
-Không dùng một assertion kiểu:
+Do not use an assertion like:
 
 ```java
-// Không dùng làm tiêu chí unit test ổn định.
+// Do not use as a stable unit test criterion.
 // assertTrue(elapsedNanos < 1_000_000);
 ```
 
-Thời gian có thể dao động vì JIT, class loading, GC, tải máy và môi trường CI.
+Timings fluctuate due to JIT, class loading, GC, machine load, and CI environments.
 
-### 11.1. Tách hai phép đo
+### 11.1. Separate Two Measurements
 
-| Phép đo | Bao gồm | Câu hỏi trả lời |
+| Measurement | Includes | Question answered |
 | --- | --- | --- |
-| Benchmark mapping riêng | Dữ liệu raw có sẵn, conversion, khởi tạo và population | Đường mapping nào tốn CPU hoặc allocation? |
-| Đo workload ứng dụng | Query, mạng, mapping, callback và xử lý nghiệp vụ liên quan | Thay đổi có cải thiện trải nghiệm hoặc throughput thực tế không? |
+| Mapping-only benchmark | In-memory raw data, conversion, instantiation, and population | Which mapping path costs more CPU or allocations? |
+| Application workload measurement | Query, network, mapping, callbacks, and related business logic | Does the change improve real user latency or throughput? |
 
-Nếu dùng công cụ microbenchmark như JMH, cần thiết kế warmup, measurement và cách tiêu thụ kết quả phù hợp. Không để JVM loại bỏ toàn bộ công việc vì kết quả không được dùng.
+If using a microbenchmarking tool like JMH, configure proper warmup, measurement, and result consumption. Do not let the JVM dead-code-eliminate the work because results went unused.
 
-### 11.2. Giữ điều kiện so sánh tương đương
+### 11.2. Keep Comparison Conditions Equivalent
 
-Hai phương án cần dùng:
+Both alternatives must use:
 
-- Cùng dữ liệu đầu vào và phân bố kích thước.
-- Cùng conversion và quy tắc nghiệp vụ.
-- Cùng cấu hình JVM, dependency và phần cứng đo.
-- Cùng ranh giới đo.
-- Đủ lần chạy để quan sát biến động.
+- Identical input data and size distributions.
+- Identical conversions and business rules.
+- Identical JVM configuration, dependencies, and measurement hardware.
+- Identical measurement boundaries.
+- Enough runs to observe variance.
 
-Không so sánh `new PurchaseLine(...)` thuần Java với một bên gồm query mạng rồi kết luận sự khác biệt là chi phí mapper.
+Do not compare pure Java `new PurchaseLine(...)` against a path including a network query and conclude the difference is mapper overhead.
 
-Nếu benchmark chỉ dùng dữ liệu hợp lệ nhưng production có nhánh xử lý dữ liệu thiếu hoặc converter đặc thù, cần ghi rõ giới hạn kết luận.
+If a benchmark uses only valid data while production hits missing-data branches or specialized converters, state that limitation clearly.
 
-### 11.3. Số đo cần quan tâm
+### 11.3. Metrics Worth Watching
 
-Tùy mục tiêu, có thể theo dõi:
+Depending on goals, track:
 
 - Throughput.
-- Thời gian mỗi operation.
-- Allocation mỗi operation.
-- Áp lực GC.
-- Độ trễ của request hoặc batch thực tế.
-- Tỷ lệ thời gian mapping trong tổng workload.
+- Time per operation.
+- Allocations per operation.
+- GC pressure.
+- Latency of real requests or batches.
+- Share of mapping time in total workload.
 
-Không đưa một tỷ lệ tăng tốc cố định thành lời hứa cho mọi model. Đặc điểm class, classloader, module system, JDK và phiên bản Spring Data có thể ảnh hưởng đường tối ưu được sử dụng.
+Do not turn a fixed speedup ratio into a promise for every model. Class characteristics, classloaders, module system, JDK, and Spring Data version can all affect which optimization path is used.
 
-## 12. Không buộc test nghiệp vụ phụ thuộc implementation nội bộ
+## 12. Do Not Couple Business Tests to Internal Implementation
 
-Một contract test tốt xác nhận dữ liệu và hành vi.
+A good contract test verifies data and behavior.
 
-Không nên làm test nghiệp vụ thất bại chỉ vì tên class accessor nội bộ thay đổi từ một implementation sang implementation khác, nếu dữ liệu và hành vi vẫn đúng.
+Do not fail business tests simply because an internal accessor class name changes from one implementation to another while data and behavior remain right.
 
-Cũng không assert “reflection tuyệt đối không được dùng” trong toàn ứng dụng nếu yêu cầu thực tế chỉ là đạt độ trễ hoặc throughput cụ thể.
+Nor should you assert "reflection is never used anywhere" across the whole application when the real requirement is simply meeting a specific latency or throughput target.
 
-Khi cần xác định framework có dùng đường sinh mã tối ưu hay fallback:
+When you need to verify whether the framework uses generated optimization code or fallback:
 
-- Dùng công cụ quan sát, profiling hoặc chẩn đoán phù hợp.
-- Kiểm tra điều kiện hỗ trợ của phiên bản.
-- Tách quan sát đó khỏi contract nghiệp vụ.
-- Đánh giá tác động bằng số đo.
+- Use appropriate observability, profiling, or diagnostic tools.
+- Check version support conditions.
+- Keep that observation separate from business contract tests.
+- Evaluate impact via measurements.
 
-Một fallback đúng có thể đủ nhanh cho workload. Một generated accessor không khắc phục được query thiếu index hoặc payload quá lớn.
+A working fallback may be fast enough for the workload. A generated accessor cannot fix a missing index on a query or an oversized payload.
 
-## 13. Bộ kiểm tra hồi quy tối thiểu sau một thay đổi mapping
+## 13. Minimum Regression Suite After a Mapping Change
 
-Không cần chạy mọi kiểm thử của mọi module cho một thay đổi cục bộ, nhưng phải giữ những lớp liên quan.
+You do not need to run every test across every module for a local change, but keep all relevant layers covered.
 
-Ví dụ thay `PurchaseLine` bằng một mô hình constructor khác:
+For example, changing `PurchaseLine` to a different constructor model:
 
-1. Chạy test invariant và method tạo bản sao.
-2. Chạy fixture raw chiều đọc.
-3. Chạy test chiều ghi và thuộc tính transient.
-4. Chạy test save–reload với store.
-5. Chạy optimistic locking nếu metadata hoặc creator bị ảnh hưởng.
-6. Chạy projection nếu tên hoặc kiểu thuộc tính thay đổi.
-7. Đo lại cùng benchmark sau khi các contract đã PASS.
+1. Run invariant and copy-method tests.
+2. Run read-direction raw fixtures.
+3. Run write-direction and transient-property tests.
+4. Run save–reload tests against the store.
+5. Run optimistic locking tests if metadata or creators were affected.
+6. Run projection tests if property names or types changed.
+7. Re-run the same benchmark after contracts PASS.
 
-Nếu thay đổi chỉ là query projection, test tương ứng phải kiểm tra nội dung query, dữ liệu thiếu và khả năng sử dụng kết quả. Không kéo theo việc sửa creator toàn domain khi chưa có bằng chứng cần thiết.
+If the change is only a query projection, corresponding tests must verify query contents, missing data, and result usability. Do not drag in domain-wide creator rewrites without evidence it is needed.
 
-### Hồ sơ kết quả có thể review
+### Reviewable Result Record
 
-Lưu thông tin đủ để người khác hiểu quyết định:
+Save enough context for others to understand the decision:
 
 ```text
-Thay đổi: mô tả một thay đổi cụ thể về creator/accessor.
-Contract: những hành vi được xác nhận và phạm vi store.
-Dữ liệu: fixture đại diện và dữ liệu lịch sử liên quan.
-Môi trường: JDK, Spring Data, converter và store.
-Số đo: workload, ranh giới đo, kết quả và độ dao động.
-Quyết định: giữ hoặc bỏ thay đổi cùng lý do.
+Change: describe one specific change to creator/accessor.
+Contract: verified behaviors and store scope.
+Data: representative fixtures and relevant historical data.
+Environment: JDK, Spring Data, converter, and store.
+Measurements: workload, measurement boundary, results, and variance.
+Decision: keep or revert the change with reasons.
 ```
 
-Nếu không có cải thiện đáng kể trong workload mục tiêu, không cần giữ một model khó hiểu hơn chỉ vì benchmark riêng lẻ có chênh lệch nhỏ.
+If there is no meaningful improvement in the target workload, there is no reason to keep a harder-to-understand model merely because an isolated benchmark showed a tiny difference.
 
-## 14. Lỗi tư duy thường gặp
+## 14. Common Thinking Mistakes
 
-| Nhận định | Vấn đề | Cách sửa |
+| Claim | Problem | Fix |
 | --- | --- | --- |
-| Unit test dùng `new` PASS nên mapping chắc chắn đúng | Chưa kiểm tra creator và converter | Thêm fixture raw và test mapping |
-| Round-trip PASS nên schema đúng | Hai chiều có thể cùng sai quy ước | Kiểm tra raw fixture độc lập |
-| Có field version nên optimistic locking đúng | Chưa có xung đột thực tế | Thử hai instance cùng version |
-| `save` đã chạy nên object cũ có metadata mới | Immutable model có thể nhận bản sao | Dùng instance trả về |
-| Thêm no-arg constructor luôn giúp persistence | Có thể đổi đường tạo object | Kiểm tra creator và invariant |
-| Generated accessor luôn tạo khác biệt lớn | Chi phí mapping có thể nhỏ trong workload | Profile rồi đo đúng ranh giới |
-| Bỏ validation sẽ nhanh hơn nên là tối ưu hợp lệ | Đã đổi hợp đồng domain | Tách quyết định nghiệp vụ khỏi tối ưu kỹ thuật |
-| Test MongoDB PASS nên JPA cũng đúng | Khác mapping và lifecycle | Kiểm tra module/provider tương ứng |
-| Query thiếu field rồi lưu lại vẫn an toàn | Có thể mất dữ liệu | Dùng DTO hoặc thiết kế update có chọn lọc |
-| Assert thời gian trong JUnit chứng minh hiệu năng | Dễ nhiễu và thiếu kiểm soát | Dùng phép đo chuyên biệt, giữ unit test xác định |
+| Unit tests using `new` PASS so mapping must be right | Creator and converter were never tested | Add raw fixtures and mapping tests |
+| Round-trip PASSES so schema is right | Both directions may share the same wrong convention | Test independent raw fixtures |
+| Version field exists so optimistic locking works | Never tested an actual conflict | Test two instances with the same version |
+| `save` ran so old object has new metadata | Immutable models may produce a copy | Use the returned instance |
+| Adding a no-arg constructor always helps persistence | May alter the instantiation path | Check creator and invariants |
+| Generated accessors always make a huge difference | Mapping cost may be small in the workload | Profile and measure at the right boundary |
+| Removing validation is faster so it is a valid optimization | Altered the domain contract | Separate business decisions from technical optimization |
+| MongoDB tests PASS so JPA works too | Different mapping and lifecycle | Test with the corresponding module/provider |
+| Querying partial fields and saving back is safe | Can lose data | Use DTOs or design selective updates |
+| Timing assertion in JUnit proves performance | Noisy and uncontrolled | Use dedicated benchmarks; keep unit tests deterministic |
 
-## 15. Bài thực hành
+## 15. Hands-On Exercise
 
-Dùng một model immutable có ID, version và ít nhất một invariant.
+Use an immutable model with ID, version, and at least one invariant.
 
-### Phần A: tạo baseline đúng
+### Part A: Establish a Correct Baseline
 
-1. Viết test cho trạng thái hợp lệ và không hợp lệ.
-2. Kiểm tra method tạo bản sao giữ nguyên metadata.
-3. Chuẩn bị raw fixture đầy đủ và một fixture lịch sử thiếu dữ liệu.
-4. Kiểm tra chiều đọc và chiều ghi riêng.
-5. Kiểm tra save–reload trên store của ứng dụng.
-6. Kiểm tra xung đột version nếu module và model sử dụng optimistic locking.
+1. Write tests for valid and invalid states.
+2. Verify copy methods preserve metadata.
+3. Prepare a complete raw fixture and a historical fixture with missing data.
+4. Test read and write directions independently.
+5. Test save–reload against the application's store.
+6. Test version conflicts if the module and model use optimistic locking.
 
-### Phần B: đề xuất đúng một thay đổi
+### Part B: Propose Exactly One Change
 
-Chọn một thay đổi về creator hoặc cách truy cập thuộc tính mà phiên bản đang dùng hỗ trợ.
+Pick one change to the creator or property access mechanism supported by the version in use.
 
-Trước khi sửa, ghi rõ:
+Before editing, write down:
 
-- Hành vi nào phải giữ nguyên.
-- Chi phí nào dự kiến giảm.
-- Test nào có thể phát hiện hồi quy.
-- Phép đo nào xác nhận giả thuyết.
+- Which behaviors must remain unchanged.
+- Which cost is expected to decrease.
+- Which tests can catch regressions.
+- Which measurement confirms the hypothesis.
 
-Sau khi sửa, chạy lại các contract liên quan rồi mới đo hiệu năng. Nếu hành vi thay đổi, phải xem đó là thay đổi thiết kế cần được đánh giá, không gọi đơn thuần là tối ưu.
+After editing, re-run the relevant contracts before measuring performance. If behavior changed, treat it as a design change needing evaluation, not merely an optimization.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Domain invariant được kiểm tra độc lập với framework.
-- Converter đọc được dữ liệu theo schema thực.
-- Bản sao immutable không làm mất ID hoặc version.
-- Store xử lý vòng đời và xung đột như ứng dụng yêu cầu.
-- Kết quả đo có ranh giới và môi trường rõ ràng.
-- Quyết định tối ưu dựa trên lợi ích quan sát được và vẫn giữ hợp đồng.
+- Domain invariants are verified independently of the framework.
+- Converters read data conforming to the real schema.
+- Immutable copies never drop ID or version.
+- The store handles lifecycle and conflicts as required by the application.
+- Measurements state clear boundaries and environments.
+- Optimization decisions rest on observed benefits while preserving contracts.
 
-Một mô hình miền phù hợp với Spring Data trước hết phải tái tạo đúng trạng thái và bảo vệ đúng quy tắc. Tối ưu creator hoặc accessor chỉ có ý nghĩa khi những hành vi đó đã được kiểm chứng và chi phí mapping thực sự là vấn đề cần giải quyết.
+A domain model suited to Spring Data must first reconstruct state accurately and enforce rules properly. Optimizing creators or accessors only makes sense once those behaviors are verified and mapping cost is proven to be a problem worth solving.

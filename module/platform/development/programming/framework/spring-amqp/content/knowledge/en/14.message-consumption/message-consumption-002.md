@@ -1,23 +1,23 @@
-# receiveAndConvert() và chuyển kiểu dữ liệu phía nhận
+# receiveAndConvert() and Consumer-Side Data Conversion
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Trong **Spring AMQP**, producer thường dùng **RabbitTemplate.convertAndSend()** để biến một đối tượng Java thành thông điệp gửi tới RabbitMQ. Ở chiều ngược lại, ứng dụng có thể **chủ động lấy một message từ queue** và chuyển nó thành dữ liệu Java bằng **RabbitTemplate.receiveAndConvert()**. Đây là cách tiêu thụ **đồng bộ theo yêu cầu (polling)**, khác với cơ chế listener chạy liên tục của **@RabbitListener**.
+In **Spring AMQP**, producers typically use **RabbitTemplate.convertAndSend()** to turn a Java object into a message sent to RabbitMQ. Conversely, an application can **actively fetch a message from a queue** and convert it into Java data using **RabbitTemplate.receiveAndConvert()**. This is **on-demand synchronous consumption (polling)**, distinct from the continuous listener mechanism of **@RabbitListener**.
 
-Bài này thuộc chương **Nhận thông điệp** của module **SPRING_AMQP**. Ngoài việc chuyển đổi dữ liệu, ta sẽ gắn kiến thức với exchange, queue, binding, xác nhận giao nhận, retry, dead-letter và quan sát hệ thống để xây xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Message Consumption** chapter of the **SPRING_AMQP** module. Beyond data conversion, we will connect these concepts with exchanges, queues, bindings, delivery acknowledgements, retries, dead-lettering, and system observability to build reliable asynchronous processing.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **receive()**, **receiveAndConvert()**, **receiveAndConvert(queue, timeout)** và cách chúng nhận dữ liệu.
-2. Phân biệt **message không có**, **lỗi kết nối**, **lỗi conversion** và **lỗi nghiệp vụ**.
-3. Hiểu **MessageConverter** xử lý **body byte[]**, **contentType**, **contentEncoding**, type headers và kiểu Java đích.
-4. Nhận **String**, **byte[]**, **DTO JSON** và dữ liệu generic bằng converter phù hợp.
-5. Quyết định khi nào nên polling bằng RabbitTemplate, khi nào nên dùng **@RabbitListener**.
-6. Tránh mất message khi conversion lỗi và xử lý trùng bằng **idempotency**.
+1. Explain **receive()**, **receiveAndConvert()**, **receiveAndConvert(queue, timeout)**, and how they retrieve data.
+2. Distinguish **no message available**, **connection errors**, **conversion errors**, and **business errors**.
+3. Understand how **MessageConverter** handles **body byte[]**, **contentType**, **contentEncoding**, type headers, and the target Java type.
+4. Receive **String**, **byte[]**, **JSON DTOs**, and generic types using an appropriate converter.
+5. Decide when to poll with RabbitTemplate and when to use **@RabbitListener**.
+6. Prevent message loss on conversion failure and handle duplicates using **idempotency**.
 
-## 1. Đường đi từ RabbitMQ message đến Java object
+## 1. The Path from a RabbitMQ Message to a Java Object
 
-RabbitMQ lưu và giao message dưới dạng body bytes cùng các thuộc tính AMQP. Nó **không tự biết class Java nào sẽ đại diện cho body đó**.
+RabbitMQ stores and delivers messages as body bytes alongside AMQP properties. It **does not automatically know which Java class represents that body**.
 
 ~~~mermaid
 flowchart LR
@@ -29,12 +29,12 @@ flowchart LR
     C --> O["String / byte[] / DTO"]
 ~~~
 
-Về mặt chức năng, **receiveAndConvert()** bao gồm hai công việc:
+Functionally, **receiveAndConvert()** performs two tasks:
 
-1. **Receive:** lấy một message từ queue RabbitMQ qua giao thức AMQP.
-2. **Convert:** gọi converter để biến **org.springframework.amqp.core.Message** thành đối tượng Java.
+1. **Receive:** fetches a message from a RabbitMQ queue over the AMQP protocol.
+2. **Convert:** invokes a converter to turn **org.springframework.amqp.core.Message** into a Java object.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~java
 Message message = rabbitTemplate.receive("orders.created.receive");
@@ -43,68 +43,68 @@ Object value = message == null
         : rabbitTemplate.getMessageConverter().fromMessage(message);
 ~~~
 
-Đây là **mô phỏng logic**, không phải cách cài đặt nội bộ chính xác của mọi phiên bản. Nó cho thấy vì sao phải tách **lấy message** khỏi **giải mã body** khi chẩn đoán lỗi.
+This is a **logical illustration**, not the exact internal implementation of every version. It shows why you must separate **fetching the message** from **decoding the body** when diagnosing errors.
 
-### Những kiểu message dễ nhầm
+### Easily confused message types
 
-| Kiểu | Thuộc thư viện | Dữ liệu chính |
+| Type | Library | Primary Data |
 | --- | --- | --- |
-| **org.springframework.amqp.core.Message** | Spring AMQP | **byte[] body** và **MessageProperties** |
-| **org.springframework.messaging.Message&lt;T&gt;** | Spring Messaging | **payload T** và MessageHeaders |
-| **OrderCreatedEvent** | DTO do ứng dụng định nghĩa | Dữ liệu nghiệp vụ như eventId, orderId |
-| **com.rabbitmq.client.GetResponse** | RabbitMQ Java Client | Kết quả low-level của một lệnh basic.get |
+| **org.springframework.amqp.core.Message** | Spring AMQP | **byte[] body** and **MessageProperties** |
+| **org.springframework.messaging.Message&lt;T&gt;** | Spring Messaging | **payload T** and MessageHeaders |
+| **OrderCreatedEvent** | Application-defined DTO | Business data such as eventId, orderId |
+| **com.rabbitmq.client.GetResponse** | RabbitMQ Java Client | Low-level result of a basic.get command |
 
-**receive()** trả về AMQP Message thô. **receiveAndConvert()** trả về kết quả do converter tạo ra; **không** mặc định trả về một DTO chỉ vì JSON trông giống DTO đó.
+**receive()** returns a raw AMQP Message. **receiveAndConvert()** returns whatever the converter produces; it does **not** return a DTO by default merely because the JSON looks like that DTO.
 
-## 2. API receiveAndConvert() trong RabbitTemplate
+## 2. The receiveAndConvert() API in RabbitTemplate
 
-Các lời gọi thường gặp:
+Common calls:
 
 ~~~java
-// Đọc từ default receive queue đã cấu hình trên RabbitTemplate.
+// Read from the default receive queue configured on RabbitTemplate.
 Object a = rabbitTemplate.receiveAndConvert();
 
-// Đọc từ queue đích được chỉ định tường minh.
+// Read from an explicitly specified target queue.
 Object b = rabbitTemplate.receiveAndConvert("orders.created.receive");
 
-// Đọc queue và có thể chờ tối đa khoảng 2 giây.
+// Read from the queue and wait up to about 2 seconds.
 Object c = rabbitTemplate.receiveAndConvert(
         "orders.created.receive", 2_000L);
 ~~~
 
-**receiveAndConvert() không nhận tên exchange/routing key** giống **convertAndSend()**. Nó nhận từ **một queue đã tồn tại**. Exchange và binding quyết định message đã vào queue nào **trước khi** consumer gọi receive.
+**receiveAndConvert() does not take an exchange/routing key** like **convertAndSend()**. It consumes from **an existing queue**. Exchanges and bindings determine which queue a message lands in **before** the consumer calls receive.
 
-| Lời gọi | Cách chọn queue | Hành vi |
+| Call | Queue Selection | Behavior |
 | --- | --- | --- |
-| **receiveAndConvert()** | Dùng default receive queue trên RabbitTemplate | Phù hợp khi template phục vụ một queue cụ thể |
-| **receiveAndConvert(queueName)** | Tên queue truyền vào | Lấy một message từ queue đó theo timeout được cấu hình |
-| **receiveAndConvert(queueName, timeoutMillis)** | Tên queue + timeout | Cho phép chờ message đến trong khoảng thời gian chỉ định |
-| **receive(queueName)** | Tên queue | Trả về Message thô, không convert |
-| **receiveAndConvert(queueName, ParameterizedTypeReference&lt;T&gt;)** | Queue + kiểu đích | Trả kiểu T khi converter hỗ trợ **SmartMessageConverter** |
+| **receiveAndConvert()** | Uses default receive queue on RabbitTemplate | Suitable when a template serves one specific queue |
+| **receiveAndConvert(queueName)** | Queue name passed in | Fetches a message from that queue using the configured timeout |
+| **receiveAndConvert(queueName, timeoutMillis)** | Queue name + timeout | Allows waiting for a message up to the specified duration |
+| **receive(queueName)** | Queue name | Returns raw Message without conversion |
+| **receiveAndConvert(queueName, ParameterizedTypeReference&lt;T&gt;)** | Queue + target type | Returns type T when the converter supports **SmartMessageConverter** |
 
-### 2.1. Không có message thì nhận gì?
+### 2.1. What is returned when there is no message?
 
-Nếu queue không có message để giao trong khoảng chờ, các phương thức receive/receiveAndConvert thường trả **null**.
+If the queue has no deliverable message within the wait window, receive/receiveAndConvert methods normally return **null**.
 
 ~~~java
 Object result = rabbitTemplate.receiveAndConvert(
         "orders.created.receive");
 
 if (result == null) {
-    // Không nhận được message trong thời gian chờ.
+    // No message received within the wait window.
     return;
 }
 
 System.out.println(result);
 ~~~
 
-**null không đồng nghĩa lỗi kết nối**. Lỗi authentication, broker không sẵn sàng hoặc queue không tồn tại thường dẫn tới exception, không đơn thuần trả null. Không nên viết catch(Exception) rồi trả null vì sẽ che mất sự cố.
+**null does not mean a connection error**. Authentication failures, an unavailable broker, or a nonexistent queue normally raise an exception rather than simply returning null. Do not write catch(Exception) and return null, as that hides operational failures.
 
-Nếu ứng dụng có một converter đặc biệt có thể trả null từ một message hợp lệ, cần đọc hợp đồng converter đó. Trong ví dụ học tập dùng converter chuẩn, null nên được xem là tín hiệu không nhận được message.
+If your application uses a custom converter that may return null from a valid message, consult that converter's contract. In learning examples using standard converters, null should be treated as a signal that no message was received.
 
-### 2.2. Timeout: không chờ và chờ có hạn
+### 2.2. Timeout: non-waiting and bounded waiting
 
-Theo cách sử dụng thông thường, **receiveTimeout=0** có nghĩa không chờ message khi queue đang trống. Có thể cấu hình:
+In standard usage, **receiveTimeout=0** means not waiting for a message when the queue is empty. You can configure it as:
 
 ~~~java
 rabbitTemplate.setReceiveTimeout(2_000L);
@@ -112,35 +112,35 @@ Object received =
         rabbitTemplate.receiveAndConvert("orders.created.receive");
 ~~~
 
-Hoặc truyền timeout riêng cho một lần đọc:
+Or pass a timeout for a single read:
 
 ~~~java
 Object received = rabbitTemplate.receiveAndConvert(
         "orders.created.receive", 2_000L);
 ~~~
 
-Các tham số timeout được tính bằng **mili-giây**. Khi dùng timeout dương, một thao tác receive có thể phải **giữ thread chờ** đến khi message tới hoặc hết hạn. **Đây không phải cơ chế scheduler**: ứng dụng vẫn phải chủ động gọi lại nếu muốn polling theo chu kỳ.
+Timeout arguments are measured in **milliseconds**. With a positive timeout, a receive operation may **block the calling thread** until a message arrives or the timeout expires. **This is not a scheduler**: the application must still explicitly call it again to poll periodically.
 
-Một số API/nhánh hỗ trợ giá trị timeout đặc biệt để chờ không giới hạn; trong ứng dụng production, ưu tiên **timeout hữu hạn** và quản lý deadline tổng thể thay vì giữ thread vô thời hạn.
+Some APIs/branches support a special timeout value for indefinite waiting; in production applications, prefer **finite timeouts** and manage overall deadlines instead of holding threads indefinitely.
 
-### 2.3. receiveAndConvert() không phải peek
+### 2.3. receiveAndConvert() is not peek
 
-Quan trọng nhất: **receiveAndConvert là một thao tác tiêu thụ message**, không phải xem bản sao trong queue. Khi một message được lấy thành công, nó không còn là message ready để một worker khác lấy y nguyên theo cách polling thông thường.
+Most importantly: **receiveAndConvert is a message-consuming operation**, not a non-destructive read of a copy in the queue. Once a message is successfully retrieved, it is no longer a ready message for another worker to fetch intact via standard polling.
 
-Đừng dùng receiveAndConvert trên queue production chỉ để “xem thử payload”. Nếu cần kiểm tra, hãy dùng queue thử nghiệm, một bản sao gửi sang audit queue, hoặc công cụ quản trị phù hợp với chế độ requeue/thận trọng về ACK.
+Do not use receiveAndConvert on a production queue just to "take a look at the payload." If you need to inspect messages, use a test queue, a copy routed to an audit queue, or an admin tool with appropriate requeue/ACK caution.
 
-## 3. Converter mặc định: SimpleMessageConverter
+## 3. Default Converter: SimpleMessageConverter
 
-Nếu không cấu hình loại khác, RabbitTemplate thường dùng **SimpleMessageConverter**. Converter này nhìn vào **contentType** và **contentEncoding** của message để quyết định cách giải mã.
+If no other converter is configured, RabbitTemplate typically uses **SimpleMessageConverter**. This converter inspects the message's **contentType** and **contentEncoding** to decide how to decode it.
 
-| Body/properties lúc nhận | Kết quả thường gặp của SimpleMessageConverter | Cần lưu ý |
+| Incoming Body/Properties | Typical SimpleMessageConverter Result | Things to Note |
 | --- | --- | --- |
-| **text/plain** cùng charset phù hợp | **String** | Cần producer/consumer thống nhất encoding |
-| **byte[]** với contentType không phải text/serialization | **byte[]** | Không tự biến JSON thành DTO |
-| **application/json** nhưng không có JSON converter | Thường **byte[]** | ContentType JSON không làm SimpleMessageConverter tự dùng Jackson |
-| **application/x-java-serialized-object** | Có thể giải mã Java serialized object nếu cho phép theo cấu hình | Không nên dùng native Java serialization làm hợp đồng liên dịch vụ |
+| **text/plain** with matching charset | **String** | Producer and consumer must agree on encoding |
+| **byte[]** with non-text/non-serialization contentType | **byte[]** | Does not automatically turn JSON into a DTO |
+| **application/json** without a JSON converter | Usually **byte[]** | JSON contentType does not make SimpleMessageConverter use Jackson automatically |
+| **application/x-java-serialized-object** | May decode a Java serialized object if allowed by config | Do not use native Java serialization as an inter-service contract |
 
-### 3.1. Ví dụ gửi và nhận String
+### 3.1. Example: sending and receiving a String
 
 ~~~java
 // Producer.
@@ -158,11 +158,11 @@ if (value instanceof String text) {
 }
 ~~~
 
-Ví dụ giả định exchange **orders.events** đã bind routing key **order.created** tới queue **orders.created.receive**, và hai phía đều dùng converter mặc định phù hợp.
+This example assumes exchange **orders.events** already binds routing key **order.created** to queue **orders.created.receive**, and both sides use compatible default converters.
 
-### 3.2. Vì sao nhận byte[] dù producer gửi JSON?
+### 3.2. Why do you get byte[] even when the producer sent JSON?
 
-Producer có thể tự tạo AMQP Message với body JSON và contentType **application/json**:
+A producer can construct an AMQP Message with a JSON body and contentType **application/json**:
 
 ~~~java
 String json = "{\"eventId\":\"e-101\",\"orderId\":\"ORD-1001\"}";
@@ -176,7 +176,7 @@ Message message = new Message(
 rabbitTemplate.send("orders.events", "order.created", message);
 ~~~
 
-Nếu phía nhận chỉ có **SimpleMessageConverter**, kết quả của receiveAndConvert có thể vẫn là **byte[]**. Khi đó:
+If the receiving side only has **SimpleMessageConverter**, the result of receiveAndConvert may still be **byte[]**. In that case:
 
 ~~~java
 Object value = rabbitTemplate.receiveAndConvert(
@@ -184,35 +184,35 @@ Object value = rabbitTemplate.receiveAndConvert(
 
 if (value instanceof byte[] bytes) {
     String jsonText = new String(bytes, StandardCharsets.UTF_8);
-    // Parse JSON bằng thư viện JSON đã chọn và validate schema.
+    // Parse JSON with your chosen JSON library and validate the schema.
 }
 ~~~
 
-**Không ép kiểu trực tiếp** như **(OrderCreatedEvent) value** khi chưa biết converter trả kiểu gì. Java sẽ ném **ClassCastException**, trong khi message có thể đã được lấy khỏi queue.
+**Do not cast directly** like **(OrderCreatedEvent) value** without knowing what type the converter returns. Java will throw **ClassCastException**, while the message may already have been removed from the queue.
 
-### 3.3. Java native serialization: không dùng làm định dạng sự kiện
+### 3.3. Java native serialization: do not use as an event format
 
-SimpleMessageConverter có hỗ trợ các kiểu Serializable và cơ chế Java serialization/deserialization trong những điều kiện nhất định. Cách này ràng buộc chặt với Java class và có nguy cơ bảo mật khi đọc dữ liệu không đáng tin.
+SimpleMessageConverter supports Serializable types and Java serialization/deserialization under certain conditions. This approach tightly couples services to Java classes and introduces security risks when reading untrusted data.
 
-Trong hệ thống nhiều service, ưu tiên **JSON, Protobuf, Avro** hoặc một định dạng có contract và schema rõ ràng. Không mở rộng danh sách class được deserialize một cách tùy tiện để chữa lỗi conversion.
+In multi-service systems, prefer **JSON, Protobuf, Avro**, or a format with an explicit contract and schema. Do not arbitrarily widen the deserialization class allowlist just to fix conversion errors.
 
-## 4. Ví dụ hoàn chỉnh: JSON DTO với Spring AMQP 3.x
+## 4. Complete Example: JSON DTO with Spring AMQP 3.x
 
-Đây là ví dụ sử dụng **Spring Boot 3.x**, **Spring AMQP 3.x** và **Jackson2JsonMessageConverter**. Nếu dự án dùng nhánh Spring AMQP 4.x/Jackson 3, API converter có tên khác; hãy chọn đúng phiên bản thay vì trộn code.
+This example uses **Spring Boot 3.x**, **Spring AMQP 3.x**, and **Jackson2JsonMessageConverter**. If your project uses the Spring AMQP 4.x/Jackson 3 branch, converter APIs have different names; choose the right version rather than mixing code.
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
 ~~~xml
-<!-- Ví dụ Spring Boot 3.x: phiên bản được BOM của Boot quản lý. -->
+<!-- Spring Boot 3.x example: version is managed by Boot's BOM. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
 </dependency>
 ~~~
 
-Môi trường chạy cần RabbitMQ AMQP 0.9.1, thường ở cổng **5672**, và một tài khoản có quyền tương ứng. Dự án cũng cần Jackson JSON trên classpath; trong Spring Boot Web thường đã có, còn ứng dụng tối giản cần kiểm tra dependencies thực tế.
+The runtime environment requires RabbitMQ AMQP 0.9.1, typically on port **5672**, and an account with appropriate permissions. The project also needs Jackson JSON on the classpath; Spring Boot Web usually includes it, while minimal apps must check their actual dependencies.
 
-### 4.2. Hợp đồng DTO
+### 4.2. DTO contract
 
 ~~~java
 // OrderCreatedEvent.java
@@ -225,7 +225,7 @@ public record OrderCreatedEvent(
 }
 ~~~
 
-Body JSON tương ứng:
+Corresponding JSON body:
 
 ~~~json
 {
@@ -235,9 +235,9 @@ Body JSON tương ứng:
 }
 ~~~
 
-Trong hệ thống thật, hãy bổ sung **schemaVersion**, **occurredAt**, **currency** và validation theo nghiệp vụ. **eventId** phải đủ ổn định để nhận diện sự kiện khi publisher retry hoặc consumer nhận lại.
+In a real system, add **schemaVersion**, **occurredAt**, **currency**, and business validation. **eventId** must be stable enough to identify the event when the publisher retries or the consumer redelivers.
 
-### 4.3. Khai báo queue, exchange, binding, converter và template
+### 4.3. Declaring queue, exchange, binding, converter, and template
 
 ~~~java
 package com.example;
@@ -287,7 +287,7 @@ public class OrderReceiveConfig {
                 "com.example.contracts.orders",
                 "java.lang",
                 "java.util");
-        // Với @Bean, Spring gọi afterPropertiesSet() khi cần.
+        // With @Bean, Spring invokes afterPropertiesSet() as needed.
         return mapper;
     }
 
@@ -312,16 +312,16 @@ public class OrderReceiveConfig {
 }
 ~~~
 
-**Ý nghĩa các bean:**
+**Role of each bean:**
 
-- **ordersExchange** và **orderReceiveQueue** là tài nguyên RabbitMQ, được liên kết bởi **orderReceiveBinding**.
-- **orderClassMapper** chuyển alias **order.created.v1** sang **OrderCreatedEvent.class** và hạn chế package dùng khi đọc type metadata.
-- **orderJsonConverter** biến đối tượng thành JSON lúc gửi và giải mã JSON lúc nhận.
-- **orderRabbitTemplate** dùng converter đó cho cả **convertAndSend** và **receiveAndConvert**, với khoảng chờ polling 2 giây mặc định.
+- **ordersExchange** and **orderReceiveQueue** are RabbitMQ resources linked by **orderReceiveBinding**.
+- **orderClassMapper** maps the alias **order.created.v1** to **OrderCreatedEvent.class** and restricts packages used when reading type metadata.
+- **orderJsonConverter** serializes objects to JSON on send and decodes JSON on receive.
+- **orderRabbitTemplate** uses that converter for both **convertAndSend** and **receiveAndConvert**, with a default 2-second polling wait.
 
-Ứng dụng giả định **RabbitAdmin** hoặc công cụ provisioning khai báo topology. Nếu đã có RabbitTemplate khác do Boot tạo, hãy **chọn đúng bean bằng @Qualifier**, không giả định mọi template trong ApplicationContext tự dùng converter mới.
+The application assumes **RabbitAdmin** or a provisioning tool declares the topology. If Boot already created another RabbitTemplate, **select the right bean with @Qualifier**; do not assume every template in the ApplicationContext automatically picks up the new converter.
 
-### 4.4. Producer publish DTO
+### 4.4. Producer publishing the DTO
 
 ~~~java
 package com.example;
@@ -356,11 +356,11 @@ public class OrderProducer {
 }
 ~~~
 
-Vì converter sử dụng **DefaultClassMapper**, khi gửi **OrderCreatedEvent**, message JSON có thể kèm header **__TypeId__=order.created.v1**. **messageId** và custom header **schemaVersion** là thông tin bổ sung; chúng không tự biến một DTO thành hợp đồng tương thích nếu schema thay đổi sai cách.
+Because the converter uses **DefaultClassMapper**, sending **OrderCreatedEvent** may attach the header **__TypeId__=order.created.v1** to the JSON message. **messageId** and custom header **schemaVersion** are supplementary metadata; they do not automatically make a DTO compatible if the schema evolves incompatibly.
 
-**Điểm về độ tin cậy:** **convertAndSend** không trả về kết quả xử lý của consumer. Muốn biết broker xác nhận publish và có route thành công, cần xử lý **publisher confirms, mandatory returns** và topology đúng.
+**Reliability note:** **convertAndSend** does not return the consumer's processing outcome. To know whether the broker confirmed the publish and routed it successfully, handle **publisher confirms, mandatory returns**, and proper topology.
 
-### 4.5. Consumer polling bằng receiveAndConvert
+### 4.5. Consumer polling with receiveAndConvert
 
 ~~~java
 package com.example;
@@ -396,7 +396,7 @@ public class OrderPollingConsumer {
 
         validate(event);
         System.out.println("Received order " + event.orderId());
-        // Production: ghi DB idempotently theo event.eventId().
+        // Production: write to DB idempotently keyed by event.eventId().
     }
 
     private void validate(OrderCreatedEvent event) {
@@ -409,15 +409,15 @@ public class OrderPollingConsumer {
 }
 ~~~
 
-Phương thức này **chủ động polling một lần**; nó không tự chạy liên tục. Ứng dụng có thể gọi nó từ một job hoặc một thao tác bảo trì có điều phối. Để chạy nhiều lần, cần scheduler, giới hạn tần suất và quản lý lỗi riêng; một vòng **while(true)** không có backoff, shutdown signal hay giới hạn số thread dễ gây lãng phí tài nguyên.
+This method **actively polls once**; it does not run continuously on its own. The application can call it from a scheduled job or a coordinated maintenance operation. Repeated execution requires a scheduler, rate limits, and dedicated error management; a **while(true)** loop without backoff, shutdown signals, or thread limits easily wastes resources.
 
-**Cảnh báo quan trọng về ví dụ polling:** với RabbitTemplate.receiveAndConvert() theo cách dùng phổ biến, việc lấy/ACK message được thực hiện bởi template theo lifecycle nhận, **không gắn nguyên tử** với validate() hoặc lưu DB sau khi method trả về. Nếu validate() thất bại sau khi converter đã trả object, message có thể **đã bị lấy khỏi queue**; không được mong RabbitMQ tự giao lại như khi @RabbitListener ném exception trong container.
+**Important warning about the polling example:** with common usage of RabbitTemplate.receiveAndConvert(), fetching/ACKing the message is performed by the template during the receive lifecycle, **not atomically** with validate() or saving to the DB after the method returns. If validate() fails after the converter returns the object, the message may **already have been removed from the queue**; do not expect RabbitMQ to redeliver it automatically as when @RabbitListener throws an exception inside a container.
 
-## 5. Nhận kiểu generic bằng ParameterizedTypeReference
+## 5. Receiving Generic Types with ParameterizedTypeReference
 
-Một DTO đơn thường có thể xác định bằng type header **__TypeId__**. Với JSON array hoặc object có generic, chỉ nhận **Object** có thể tạo cấu trúc **List/Map** chứa những phần tử không phải DTO.
+A single DTO can often be identified via the **__TypeId__** type header. With JSON arrays or generic objects, receiving only **Object** may produce a **List/Map** containing elements that are not your DTO.
 
-Ví dụ body:
+Example body:
 
 ~~~json
 [
@@ -426,7 +426,7 @@ Ví dụ body:
 ]
 ~~~
 
-Để cung cấp kiểu đích **List&lt;OrderCreatedEvent&gt;**, có thể dùng **ParameterizedTypeReference** khi **MessageConverter** hỗ trợ **SmartMessageConverter**:
+To supply the target type **List&lt;OrderCreatedEvent&gt;**, you can use **ParameterizedTypeReference** when **MessageConverter** supports **SmartMessageConverter**:
 
 ~~~java
 import com.example.contracts.orders.OrderCreatedEvent;
@@ -447,174 +447,174 @@ if (events != null) {
 }
 ~~~
 
-**Điều kiện sử dụng:**
+**Usage requirements:**
 
-- Converter của RabbitTemplate phải hỗ trợ **SmartMessageConverter** và hiểu type hint (chẳng hạn Jackson JSON converter tương ứng).
-- Body phải thực sự là **JSON array** của event phù hợp; không dùng type List cho message chứa một object JSON đơn.
-- Nếu converter không hỗ trợ typed conversion, API có thể báo lỗi thay vì tự suy ra generic an toàn.
-- Type hint do caller cung cấp không thay thế việc kiểm tra **schemaVersion, contentType, field bắt buộc và giới hạn kích thước**.
+- RabbitTemplate's converter must implement **SmartMessageConverter** and understand type hints (such as the corresponding Jackson JSON converter).
+- The body must actually be a **JSON array** of matching events; do not use a List type for a message containing a single JSON object.
+- If the converter does not support typed conversion, the API may raise an error rather than safely inferring generics.
+- A caller-supplied type hint does not replace checking **schemaVersion, contentType, required fields, and size limits**.
 
-**Lựa chọn kiến trúc:** trong RabbitMQ, phần lớn event nên publish **mỗi message chứa một event** để ACK/retry độc lập. Gói một list lớn trong một message khiến một phần tử lỗi có thể buộc xử lý lại cả batch và làm message nặng hơn.
+**Architectural choice:** in RabbitMQ, most events should be published **one event per message** for independent ACKs/retries. Packing a large list into one message means one bad item can force reprocessing the entire batch and makes messages heavier.
 
-## 6. contentType, contentEncoding và type headers
+## 6. contentType, contentEncoding, and Type Headers
 
-Chuyển kiểu JSON không chỉ nhìn body. Với converter, ba nguồn thông tin thường quan trọng:
+JSON conversion does not look at the body alone. For converters, three metadata sources are typically important:
 
-| Metadata | Mục đích | Ví dụ |
+| Metadata | Purpose | Example |
 | --- | --- | --- |
-| **contentType** | Xác định dữ liệu có phải JSON hoặc format phù hợp | **application/json** |
-| **contentEncoding** / charset | Biết cách giải mã chuỗi byte | **UTF-8** |
-| **__TypeId__** | Gợi ý kiểu Java/alias theo quy ước Spring AMQP | **order.created.v1** |
-| **__ContentTypeId__**, **__KeyTypeId__** | Gợi ý kiểu phần tử của collection/map | Alias hoặc class name |
-| **schemaVersion** | Hợp đồng nghiệp vụ để validation/evolution | **1**, **2** |
+| **contentType** | Identifies whether data is JSON or a matching format | **application/json** |
+| **contentEncoding** / charset | Specifies how to decode byte sequences | **UTF-8** |
+| **__TypeId__** | Java type/alias hint following Spring AMQP conventions | **order.created.v1** |
+| **__ContentTypeId__**, **__KeyTypeId__** | Element type hints for collections/maps | Alias or class name |
+| **schemaVersion** | Business contract for validation/evolution | **1**, **2** |
 
-### 6.1. RabbitMQ không tự sinh type header Java
+### 6.1. RabbitMQ does not generate Java type headers automatically
 
-Header **__TypeId__** thường do **Spring JSON converter phía publisher** tạo. Nếu producer là Go, Node.js, Python hoặc một hệ thống không dùng Spring, message có thể chỉ chứa JSON và **không có __TypeId__**.
+The **__TypeId__** header is typically produced by a **Spring JSON converter on the publisher side**. If the producer is Go, Node.js, Python, or another non-Spring system, the message may contain only JSON and **no __TypeId__**.
 
-Khi ấy, receiveAndConvert() không có DTO đích tường minh có thể chuyển thành **Map** hoặc gặp khó khăn chọn class. Giải pháp:
+In that case, receiveAndConvert() without an explicit target DTO may convert to a **Map** or struggle to pick a class. Solutions:
 
-1. Cấu hình **defaultType** nếu queue chỉ nhận một contract rõ ràng.
-2. Sử dụng overload với **ParameterizedTypeReference** khi converter hỗ trợ.
-3. Nhận raw **Message** và parse bằng schema registry/serializer thống nhất.
-4. Dùng **alias mapping** được hai phía thỏa thuận, không phụ thuộc tên class producer.
+1. Configure **defaultType** if the queue only receives one explicit contract.
+2. Use the overload with **ParameterizedTypeReference** when supported by the converter.
+3. Receive the raw **Message** and parse using a shared schema registry/serializer.
+4. Use an **alias mapping** agreed upon by both sides instead of depending on producer class names.
 
-### 6.2. Alias ổn định hơn tên package Java
+### 6.2. Aliases are more stable than Java package names
 
-Nếu producer gửi **__TypeId__=com.producer.internal.OrderCreatedEvent**, consumer chưa chắc có class tương ứng. Alias **order.created.v1** có thể được ánh xạ sang DTO nội bộ của từng service, dù package khác nhau.
+If a producer sends **__TypeId__=com.producer.internal.OrderCreatedEvent**, the consumer might not have that exact class. An alias **order.created.v1** can be mapped to each service's internal DTO, even across different packages.
 
-**DefaultClassMapper** cho phép **setIdClassMapping**, **setDefaultType**, **setTrustedPackages**. Các header Java type nằm ở tầng chuyển đổi, không nên nhầm với **eventType** và **schemaVersion** của hợp đồng nghiệp vụ.
+**DefaultClassMapper** provides **setIdClassMapping**, **setDefaultType**, and **setTrustedPackages**. Java type headers belong to the conversion layer and should not be confused with **eventType** and **schemaVersion** in the business contract.
 
-### 6.3. Trusted packages và dữ liệu từ publisher
+### 6.3. Trusted packages and data from publishers
 
-**Type headers là dữ liệu có thể do người gửi điều khiển.** Với JSON class mapping, chỉ cho phép package dự kiến, không khắc phục lỗi bằng cách mở rộng **trustedPackages("*")** trong môi trường không kiểm soát nguồn gửi.
+**Type headers are sender-controlled data.** With JSON class mapping, allow only expected packages; never fix errors by opening **trustedPackages("*")** in environments where message sources are not strictly controlled.
 
-Allowlist package **không phải** xác thực người gửi. Vẫn phải kiểm soát quyền publish trên vhost/exchange, dùng TLS khi thích hợp, giới hạn kích thước message và validate DTO trước khi ghi DB hay gọi API bên ngoài.
+A package allowlist is **not** sender authentication. You must still enforce publish permissions on vhosts/exchanges, use TLS where appropriate, limit message sizes, and validate DTOs before writing to a DB or calling external APIs.
 
-### 6.4. Vì sao @RabbitListener có thể hoạt động nhưng receiveAndConvert lại không?
+### 6.4. Why can @RabbitListener work while receiveAndConvert does not?
 
 ~~~java
 @RabbitListener(queues = "orders.created.receive")
 public void onEvent(OrderCreatedEvent event) {
-    // Spring có thể suy ra type từ chữ ký method này.
+    // Spring can infer the type from this method signature.
 }
 ~~~
 
-Với listener method, Spring có thể **suy ra kiểu đích OrderCreatedEvent từ tham số method**, tùy converter và cấu hình TypePrecedence. Trong khi đó, **receiveAndConvert("orders.created.receive")** không có method argument để suy luận; nó chủ yếu dựa vào converter, type headers, defaultType hoặc kiểu do caller cung cấp.
+With a listener method, Spring can **infer the target type OrderCreatedEvent from the method parameter**, depending on the converter and TypePrecedence configuration. Meanwhile, **receiveAndConvert("orders.created.receive")** has no method argument to infer from; it relies primarily on the converter, type headers, defaultType, or a caller-provided type.
 
-Vì vậy đừng chẩn đoán “converter hỏng” chỉ bằng việc thấy một phương pháp nhận được DTO còn phương pháp kia trả Map/byte[]: **bối cảnh lựa chọn kiểu đích khác nhau**.
+So do not diagnose "the converter is broken" just because one approach receives a DTO and the other returns a Map/byte[]: **the target type selection context is different**.
 
-## 7. Lỗi chuyển đổi và thời điểm ACK: nguy cơ mất message
+## 7. Conversion Errors and ACK Timing: Risk of Message Loss
 
-Trong quá trình receiveAndConvert, có thể gặp:
+During receiveAndConvert, you may encounter:
 
-- JSON sai cú pháp.
-- **contentType** không khớp body hoặc converter không phù hợp.
-- Type header trỏ đến alias/class không được phép hoặc không có trên classpath.
-- DTO thiếu constructor/creator hoặc có trường bắt buộc sai định dạng.
-- Dữ liệu JSON parse được nhưng vi phạm quy tắc nghiệp vụ.
+- Malformed JSON syntax.
+- **contentType** mismatching the body or an unsuitable converter.
+- Type header pointing to a disallowed alias/class or one missing from the classpath.
+- DTO missing a constructor/creator or having required fields in the wrong format.
+- JSON parses cleanly, but violates business rules.
 
-### 7.1. Phân biệt các loại lỗi
+### 7.1. Distinguishing error categories
 
-| Tình huống | Kết quả | Có nên retry ngay cùng message? |
+| Situation | Outcome | Should you immediately retry the same message? |
 | --- | --- | --- |
-| Queue trống trong thời gian chờ | **null** | Không phải lỗi; quay lại chu kỳ polling |
-| Broker tạm mất kết nối | **AmqpException** hoặc lỗi connection | Retry kết nối có backoff và giới hạn |
-| Body sai JSON, converter báo lỗi | **MessageConversionException** hoặc lỗi chuyển đổi tương ứng | Không retry vô hạn cùng payload |
-| Deserialize thành kiểu không mong đợi | Có thể là Map/byte[] hoặc lỗi cast | Sửa converter/contract, không coi là lỗi mạng |
-| DTO hợp lệ nhưng DB tạm thời offline | Lỗi nghiệp vụ/hạ tầng | Cần retry có kiểm soát **và giữ được message** |
-| Publisher gửi event trùng | Hai message hợp lệ cùng eventId | Idempotent consumer, không dựa vào redelivered |
+| Queue empty during wait window | **null** | Not an error; continue the polling cycle |
+| Broker temporarily disconnected | **AmqpException** or connection error | Retry connection with backoff and limits |
+| Malformed JSON body, converter errors | **MessageConversionException** or corresponding conversion error | Do not retry the same payload infinitely |
+| Deserialized into unexpected type | May be Map/byte[] or cast error | Fix converter/contract; do not treat as network error |
+| Valid DTO but DB temporarily offline | Business/infrastructure error | Needs controlled retry **while preserving the message** |
+| Publisher sends duplicate event | Two valid messages with the same eventId | Idempotent consumer; do not rely on redelivered |
 
-### 7.2. Tại sao try/catch trong pollOnce chưa đủ?
+### 7.2. Why try/catch inside pollOnce is not enough
 
-Với đường nhận không giao dịch thông thường, **RabbitTemplate có thể ACK/lấy message khỏi queue trong bước receive, trước khi code ứng dụng hoàn tất conversion và xử lý nghiệp vụ**. Nếu converter hoặc handler ném exception, một vòng retry chỉ gọi lại receiveAndConvert **không bảo đảm lấy lại chính message lỗi**.
+On the standard non-transactional receive path, **RabbitTemplate may ACK/remove the message from the queue during the receive step, before application code completes conversion and business processing**. If the converter or handler throws an exception, a retry loop that merely calls receiveAndConvert again **does not guarantee retrieving the failed message again**.
 
 ~~~text
-T0  RabbitTemplate nhận message M từ queue
-T1  Message M được xác nhận/lấy khỏi queue theo cơ chế của template
-T2  MessageConverter cố parse body của M
-T3  Lỗi JSON / type mapping
-T4  Ứng dụng catch exception
-T5  Poll tiếp: không bảo đảm M còn trên queue
+T0  RabbitTemplate receives message M from queue
+T1  Message M is acknowledged/removed from queue per template mechanism
+T2  MessageConverter attempts to parse M's body
+T3  JSON / type mapping error
+T4  Application catches exception
+T5  Next poll: no guarantee M is still on the queue
 ~~~
 
-**Đừng nhầm nhận một message với xử lý thành công về mặt nghiệp vụ.** Để hệ thống đáng tin cậy, cần thiết kế **acknowledgement gắn với kết quả xử lý** hoặc kênh xử lý lỗi bền vững.
+**Do not confuse receiving a message with succeeding in business processing.** For a reliable system, design **acknowledgement tied to processing outcome** or durable error-handling channels.
 
-### 7.3. Ba lựa chọn cho workload quan trọng
+### 7.3. Three options for critical workloads
 
-1. **Ưu tiên @RabbitListener** với acknowledge mode phù hợp. Container có thể ACK sau khi handler xử lý thành công, hoặc NACK/reject theo error handler và chính sách retry/DLQ.
-2. **Dùng transaction/channel được quản lý phù hợp** cho polling trong các yêu cầu cần rollback theo phạm vi AMQP, hiểu rõ giới hạn đối với database transaction và hiệu năng. Không mặc nhiên coi **channelTransacted=true** là transaction phân tán nguyên tử với DB.
-3. **Xây low-level consumption có manual ACK** nếu buộc phải kiểm soát trực tiếp từng bước. Phải ACK/NACK trên đúng channel và deliveryTag, xử lý lifecycle khi connection đứt, prefetch và exception. Cách này thường phức tạp hơn listener container.
+1. **Prefer @RabbitListener** with an appropriate acknowledge mode. The container can ACK after the handler succeeds, or NACK/reject via error handlers and retry/DLQ policies.
+2. **Use properly managed transactions/channels** for polling when AMQP-scoped rollback is required, clearly understanding limitations with database transactions and performance. Do not assume **channelTransacted=true** provides an atomic distributed transaction with the DB.
+3. **Build low-level consumption with manual ACK** if step-by-step direct control is mandatory. You must ACK/NACK on the exact channel and deliveryTag, and handle connection-drop lifecycles, prefetch, and exceptions. This is usually more complex than a listener container.
 
-**Không nên chỉ dùng receiveAndConvert + catch exception + RabbitTemplate retry rồi khẳng định có at-least-once processing.** Template retry chủ yếu giải quyết lỗi thao tác hạ tầng; nó không thể tự khôi phục một message đã được ACK và mất khỏi queue.
+**Do not just combine receiveAndConvert + catch exception + RabbitTemplate retry and claim at-least-once processing.** Template retry mainly handles infrastructure operation failures; it cannot recover a message that was already ACKed and removed from the queue.
 
-### 7.4. Trường hợp lỗi poison message
+### 7.4. Poison message errors
 
-Một message chứa **schemaVersion=999** trong khi consumer chỉ hiểu phiên bản 1 và 2 là lỗi **không tự phục hồi**. Nếu cứ requeue liên tục, có thể hình thành hot loop.
+A message containing **schemaVersion=999** when the consumer only understands versions 1 and 2 is a **non-recoverable** error. Repeatedly requeuing it can create a hot loop.
 
-Thiết kế đề xuất:
+Recommended design:
 
-- Phân loại lỗi **permanent** (schema, JSON, quyền) so với **transient** (DB, API tạm lỗi).
-- Retry transient với **số lần hữu hạn**, backoff và metric.
-- Với lỗi permanent, lưu metadata và chuyển message tới **dead-letter queue** hoặc error queue được quản lý.
-- Không log payload nhạy cảm; giữ **eventId**, **correlationId**, routing key, nguyên nhân lỗi để điều tra.
+- Classify **permanent** errors (schema, JSON, permissions) vs. **transient** errors (temporary DB/API failures).
+- Retry transient errors with **bounded attempts**, backoff, and metrics.
+- For permanent errors, record metadata and route the message to a **dead-letter queue** or managed error queue.
+- Do not log sensitive payloads; keep **eventId**, **correlationId**, routing key, and error reason for investigation.
 
-Việc lỗi conversion xảy ra **trước khi @RabbitListener method được gọi** cũng cần được xử lý ở tầng **container/error handler**, thay vì mong try/catch bên trong listener bắt được mọi lỗi.
+Conversion errors occurring **before the @RabbitListener method is invoked** must also be handled at the **container/error handler** layer, rather than expecting a try/catch inside the listener to catch everything.
 
-## 8. Polling hay @RabbitListener?
+## 8. Polling or @RabbitListener?
 
-| Yếu tố | **RabbitTemplate.receiveAndConvert()** | **@RabbitListener** |
+| Factor | **RabbitTemplate.receiveAndConvert()** | **@RabbitListener** |
 | --- | --- | --- |
-| Kiểu chạy | Ứng dụng **chủ động gọi**, thường từng lần | Container đăng ký consumer và gọi method khi có message |
-| Cách lấy message | Polling/receive, có timeout tùy cấu hình | Push delivery qua consumer callback của broker |
-| Độ đồng thời | Do code/scheduler của bạn tự quản lý | Container quản lý concurrent consumers |
-| Chuyển đổi | MessageConverter của RabbitTemplate | Converter của listener container/adapter và type inference |
-| Kiểu đích | Type header/defaultType/type hint; nếu không có có thể là Object | Có thể suy ra từ tham số listener |
-| ACK/lỗi nghiệp vụ | Cần đặc biệt chú ý thời điểm message bị ACK và phần code chạy sau receive | Có AcknowledgeMode, error handler, reject/requeue, retry interceptor |
-| Retry/DLQ | Phải thiết kế tường minh, tránh mất message đã lấy | Dễ tích hợp retry/recoverer/DLX theo container |
-| Use case | Công cụ nội bộ, thao tác batch có kiểm soát, polling theo nhịp hoặc demo | Worker xử lý liên tục, workload nghiệp vụ cần tin cậy |
+| Execution style | Application **actively calls**, typically one at a time | Container registers a consumer and invokes the method on arrival |
+| Retrieval mechanism | Polling/receive, with configurable timeout | Push delivery via broker consumer callback |
+| Concurrency | Managed by your own code/scheduler | Container manages concurrent consumers |
+| Conversion | RabbitTemplate's MessageConverter | Listener container/adapter converter and type inference |
+| Target type | Type header/defaultType/type hint; otherwise may be Object | Can be inferred from listener method parameters |
+| ACK/business errors | Requires special care around when ACK happens and post-receive code | Built-in AcknowledgeMode, error handler, reject/requeue, retry interceptor |
+| Retry/DLQ | Must be explicitly designed to avoid losing fetched messages | Easily integrates container retry/recoverer/DLX |
+| Use case | Internal tools, controlled batch operations, paced polling, or demos | Continuous workers, business workloads requiring reliability |
 
-**Khuyến nghị:** dùng **@RabbitListener** cho một consumer sản xuất xử lý hàng đợi liên tục, cần quản lý ACK, retry, backpressure, concurrency và graceful shutdown. Dùng **receiveAndConvert()** khi ứng dụng thực sự muốn chủ động kéo một message, hiểu giới hạn về ACK và có phương án xử lý lỗi phù hợp.
+**Recommendation:** use **@RabbitListener** for a production consumer processing a queue continuously that needs ACK management, retries, backpressure, concurrency, and graceful shutdown. Use **receiveAndConvert()** when the application genuinely wants to pull a message on demand, understands ACK limitations, and has an appropriate error-handling plan.
 
-### So sánh code
+### Code comparison
 
 ~~~java
-// Polling: ứng dụng quyết định khi nào lấy một message.
+// Polling: the application decides when to fetch a message.
 Object value = rabbitTemplate.receiveAndConvert("orders.created.receive");
 if (value != null) {
-    // Tự chuyển sang workflow xử lý và điều phối polling tiếp.
+    // Hand off to processing workflow and coordinate subsequent polling.
 }
 ~~~
 
 ~~~java
-// Listener: container nhận và gọi method khi có message.
+// Listener: the container receives and invokes the method when a message arrives.
 @RabbitListener(
         queues = "orders.created.receive",
         containerFactory = "orderListenerFactory")
 public void onOrderCreated(OrderCreatedEvent event) {
-    // Xử lý nghiệp vụ; ném exception nếu thất bại.
+    // Process business logic; throw an exception on failure.
 }
 ~~~
 
-Ví dụ listener giả định **orderListenerFactory** đã được cấu hình với JSON converter và chính sách ACK phù hợp. **Không chạy polling consumer và @RabbitListener cùng queue rồi tưởng cả hai đều nhận mỗi event**: chúng là competing consumers; mỗi message thường được giao cho một trong các consumer.
+The listener example assumes **orderListenerFactory** is configured with a JSON converter and appropriate ACK policy. **Do not run a polling consumer and @RabbitListener on the same queue expecting both to receive every event**: they are competing consumers; each message is normally delivered to only one of them.
 
-### 8.1. Nếu có cả polling và listener cùng lúc
+### 8.1. When both polling and listener exist concurrently
 
 ~~~mermaid
 flowchart TB
     Q[("orders.created.receive")] --> P["Polling RabbitTemplate"]
     Q --> L["@RabbitListener container"]
-    P --> A["Lấy một số message"]
-    L --> B["Nhận các message khác"]
+    P --> A["Takes some messages"]
+    L --> B["Receives the other messages"]
 ~~~
 
-Tăng số consumer không tự biến queue thành một broadcast stream. Nếu mỗi service phải nhận **bản sao** của một event, cần **queue riêng cho mỗi nhóm** và các binding tương ứng với exchange.
+Adding more consumers does not turn a queue into a broadcast stream. If each service must receive a **copy** of an event, create **a separate queue per group** with corresponding bindings to the exchange.
 
-## 9. Thiết kế xử lý idempotent sau khi chuyển đổi
+## 9. Designing Idempotent Processing After Conversion
 
-Giả sử event **OrderCreated(eventId=evt-101)** bị publish hai lần do publisher mất confirm và retry. Consumer polling hoặc listener đều có thể thấy hai bản độc lập, ngay cả khi **redelivered=false**.
+Suppose event **OrderCreated(eventId=evt-101)** is published twice because the publisher lost a confirm and retried. Either a polling consumer or a listener may see two independent copies, even when **redelivered=false**.
 
-Một bảng chống trùng đơn giản (PostgreSQL):
+A simple deduplication table (PostgreSQL):
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -625,7 +625,7 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Đoạn xử lý nghiệp vụ minh họa:
+Illustrative business handler:
 
 ~~~java
 @Transactional
@@ -639,108 +639,108 @@ public void saveOrderProjection(OrderCreatedEvent event) {
         "order-projection", event.eventId());
 
     if (inserted == 0) {
-        return; // Sự kiện này đã được xử lý ở consumer group này.
+        return; // This event was already processed in this consumer group.
     }
 
     orderProjectionRepository.insertFromEvent(event);
 }
 ~~~
 
-Ở đây **jdbcTemplate** và **orderProjectionRepository** là các thành phần do ứng dụng định nghĩa. **Insert processed_events và cập nhật projection phải nằm trong cùng DB transaction** để tránh ghi nhận processed nhưng tác động nghiệp vụ thất bại.
+Here **jdbcTemplate** and **orderProjectionRepository** are application-defined components. **Inserting into processed_events and updating the projection must happen in the same DB transaction** so you never record an event as processed while the business side-effect fails.
 
-Với tác động bên ngoài DB như gửi email hoặc gọi cổng thanh toán, transaction trên không tự bao trùm hệ thống ngoài; cân nhắc **notification outbox, idempotency key, reconciliation** và kết quả xử lý từng bước.
+For side-effects outside the DB such as sending emails or calling a payment gateway, that transaction does not automatically span external systems; consider a **notification outbox, idempotency keys, reconciliation**, and step-by-step tracking.
 
-**Idempotency giúp chống tác động trùng**, nhưng **không khôi phục message bị ACK rồi mất do lỗi conversion**. Cần cả chính sách ACK/retry/DLQ phù hợp.
+**Idempotency prevents duplicate effects**, but **does not recover a message lost after being ACKed due to a conversion error**. You still need proper ACK/retry/DLQ policies.
 
-## 10. Observability: phân biệt không có message và nhận lỗi
+## 10. Observability: Distinguishing Empty Polls from Failures
 
-Vì receiveAndConvert thường được gọi trong lịch polling, nên đo các chỉ số:
+Because receiveAndConvert is often invoked on a polling schedule, track these metrics:
 
-| Metric | Điều theo dõi | Ý nghĩa |
+| Metric | What It Tracks | Meaning |
 | --- | --- | --- |
-| **poll_attempt_total** | Số lần cố đọc queue | Cho thấy nhịp polling |
-| **poll_empty_total** | Số lần nhận null | Có thể bình thường khi queue vắng message |
-| **receive_error_total** | Lỗi network, channel hoặc broker | Phát hiện vấn đề hạ tầng |
-| **conversion_error_total** | JSON/type mapping không hợp lệ | Phát hiện poison message và lỗi schema |
-| **business_error_total** | Logic nghiệp vụ/DB thất bại | Không được gộp thành conversion error |
-| **poll_duration_seconds** | Thời gian chờ mỗi lần receive | Giám sát timeout và thread bị giữ |
-| **queue_ready / unacked** | Backlog và message đang xử lý | Kiểm tra khả năng tiêu thụ |
-| **duplicate_event_total** | EventId bị bỏ qua vì đã xử lý | Đo publisher retry/redelivery |
-| **DLQ/error_queue_count** | Message lỗi chưa được xử lý | Hỗ trợ vận hành và replay có kiểm soát |
+| **poll_attempt_total** | Number of queue read attempts | Shows polling cadence |
+| **poll_empty_total** | Number of null results | Can be normal when the queue is quiet |
+| **receive_error_total** | Network, channel, or broker errors | Surfaces infrastructure issues |
+| **conversion_error_total** | Invalid JSON or type mapping | Detects poison messages and schema issues |
+| **business_error_total** | Business logic/DB failures | Must not be lumped into conversion errors |
+| **poll_duration_seconds** | Wait time per receive call | Monitors timeouts and held threads |
+| **queue_ready / unacked** | Backlog and in-flight messages | Checks consumption capacity |
+| **duplicate_event_total** | EventIds skipped as already processed | Measures publisher retries/redeliveries |
+| **DLQ/error_queue_count** | Unhandled failed messages | Supports operations and controlled replay |
 
-**Queue trống không phải sự cố** nếu polling theo nhịp và workload thưa. Ngược lại, nếu queue có backlog nhưng poll_empty_total vẫn tăng, cần kiểm tra **đúng queue/vhost**, consumer khác đang lấy message, trạng thái message unacked và quyền truy cập.
+**An empty queue is not an incident** when polling periodically under sparse traffic. Conversely, if the queue has a backlog while poll_empty_total keeps rising, check **correct queue/vhost**, whether another consumer is taking messages, unacked message states, and access permissions.
 
-Log hữu ích nên có **queueName**, **eventId**, **schemaVersion**, **contentType**, loại converter, thời gian xử lý và correlationId khi có. Không log toàn bộ body nếu chứa dữ liệu người dùng nhạy cảm.
+Useful logs should include **queueName**, **eventId**, **schemaVersion**, **contentType**, converter type, processing duration, and correlationId when present. Do not log the full body if it contains sensitive user data.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi receiveAndConvert để “xem thử” queue production | Message có thể bị tiêu thụ | Dùng môi trường test, mirror/audit queue hoặc công cụ quản trị phù hợp |
-| Nghĩ nhận **null** là broker lỗi | Báo động giả, retry quá mức | Phân biệt empty polling với exception |
-| Ép kiểu trực tiếp **(OrderCreatedEvent)** khi đang dùng SimpleMessageConverter | **ClassCastException** | Dùng JSON converter hoặc kiểm tra kiểu trước |
-| Chỉ gắn **contentType=application/json** mà mong DTO xuất hiện | Vẫn nhận byte[] với converter không hỗ trợ JSON | Cấu hình JSON converter ở phía nhận |
-| Producer và consumer dùng type mapper khác nhau | Alias không resolve, Map hoặc conversion exception | Thống nhất alias, schemaVersion và trusted packages |
-| Dùng **trustedPackages("*")** để chữa lỗi | Mở rộng type resolution không cần thiết | Dùng allowlist và contract rõ ràng |
-| Quên rằng receiveAndConvert tiêu thụ message | Mất message khi validate/DB lỗi sau receive | Ưu tiên listener có ACK/error policy hoặc thiết kế transactional/manual ack |
-| Vừa polling vừa chạy @RabbitListener cùng queue | Các consumer chia nhau message không đoán trước | Chọn một cách consume hoặc tách queue |
-| Poll liên tục khi queue trống | Tốn CPU, connection/channel, tăng tải broker | Timeout hữu hạn, backoff, scheduler |
-| Chỉ retry exception mà không kiểm tra ACK | Không bảo đảm lấy lại message cũ | Thiết kế lifecycle nhận và acknowledgement đúng |
-| Cho rằng redelivered=false là message đầu tiên của event | Bỏ sót trùng do publisher retry | Dedupe theo eventId |
-| Không đo conversion errors | Poison message âm thầm làm mất dữ liệu | Metric, cảnh báo và error queue/DLQ |
+| Calling receiveAndConvert to "peek" at a production queue | Messages may be consumed | Use a test environment, mirror/audit queue, or proper admin tools |
+| Assuming **null** means broker failure | False alerts, excessive retries | Distinguish empty polling from exceptions |
+| Casting directly to **(OrderCreatedEvent)** while using SimpleMessageConverter | **ClassCastException** | Use a JSON converter or check type first |
+| Setting **contentType=application/json** and expecting a DTO to appear | Still gets byte[] with a non-JSON converter | Configure a JSON converter on the consumer side |
+| Producer and consumer using mismatched type mappers | Unresolved alias, Map, or conversion exception | Align aliases, schemaVersion, and trusted packages |
+| Using **trustedPackages("*")** to fix errors | Unnecessarily widens type resolution | Use an allowlist and explicit contracts |
+| Forgetting that receiveAndConvert consumes messages | Message loss if validation/DB fails after receive | Prefer a listener with ACK/error policy or transactional/manual ack design |
+| Polling and running @RabbitListener on the same queue | Consumers split messages unpredictably | Pick one consumption model or separate queues |
+| Polling continuously when the queue is empty | Wastes CPU, connections/channels, loads broker | Finite timeout, backoff, scheduler |
+| Retrying exceptions without checking ACK | No guarantee of retrieving the original message | Design receive and acknowledgement lifecycle properly |
+| Assuming redelivered=false means the first occurrence of an event | Misses duplicates from publisher retries | Deduplicate by eventId |
+| Not measuring conversion errors | Poison messages silently drop data | Metrics, alerts, and error queue/DLQ |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-### Bài 1 — Nhận String và body bytes
+### Exercise 1 — Receiving String and body bytes
 
-Khai báo **orders.events** và queue **orders.created.receive** theo mục 4. Gửi một message String bằng **convertAndSend** với SimpleMessageConverter và đọc bằng **receiveAndConvert**. In class thực tế của object. Sau đó gửi một message JSON raw có contentType **application/json** và nhận bằng SimpleMessageConverter; giải thích vì sao kết quả có thể là byte[].
+Declare **orders.events** and queue **orders.created.receive** per Section 4. Send a String message using **convertAndSend** with SimpleMessageConverter and read it with **receiveAndConvert**. Print the actual runtime class of the object. Next, send a raw JSON message with contentType **application/json** and receive it with SimpleMessageConverter; explain why the result can be byte[].
 
-### Bài 2 — Timeout và null
+### Exercise 2 — Timeout and null
 
-Gọi **receiveAndConvert(queue, 0)** khi queue trống, đo thời gian trả về; tiếp theo dùng **receiveAndConvert(queue, 2000)**. So sánh thời gian chờ. Gửi một message khi đang chờ và xem kết quả. Thử tên queue không tồn tại để phân biệt **null** với exception.
+Call **receiveAndConvert(queue, 0)** on an empty queue and measure return duration; then call **receiveAndConvert(queue, 2000)**. Compare wait times. Send a message while waiting and observe the result. Try a nonexistent queue name to distinguish **null** from an exception.
 
-### Bài 3 — DTO JSON và type alias
+### Exercise 3 — JSON DTO and type alias
 
-Cấu hình Jackson2JsonMessageConverter cùng DefaultClassMapper như mục 4. Gửi **OrderCreatedEvent**, nhận bằng receiveAndConvert, kiểm tra class thực tế và các trường. Quan sát **__TypeId__=order.created.v1** bằng cách đọc raw Message trong một lần gửi khác trên queue test.
+Configure Jackson2JsonMessageConverter with DefaultClassMapper as in Section 4. Send **OrderCreatedEvent**, receive it with receiveAndConvert, and verify the actual class and fields. Observe **__TypeId__=order.created.v1** by reading the raw Message in a separate send on a test queue.
 
-### Bài 4 — Kiểu generic
+### Exercise 4 — Generic types
 
-Gửi một JSON array chứa hai order events, thử dùng **receiveAndConvert(queue)** rồi so sánh với overload có **ParameterizedTypeReference&lt;List&lt;OrderCreatedEvent&gt;&gt;**. Ghi lại điều kiện converter cần hỗ trợ và vì sao một event/message thường dễ retry độc lập hơn một danh sách.
+Send a JSON array containing two order events, test **receiveAndConvert(queue)**, and compare with the **ParameterizedTypeReference&lt;List&lt;OrderCreatedEvent&gt;&gt;** overload. Document the converter capabilities required and why one event per message is usually easier to retry independently than a list.
 
-### Bài 5 — Lỗi conversion và mất message
+### Exercise 5 — Conversion error and message loss
 
-Trên queue thử nghiệm, gửi JSON sai cú pháp. Gọi receiveAndConvert bằng JSON converter, ghi lại exception. Kiểm tra queue còn message đó hay không sau lỗi, đối chiếu ACK/transaction configuration. **Không thực hiện thử nghiệm này trên queue dữ liệu thật.** Đề xuất cách bảo vệ bằng listener error handler và DLQ.
+On a test queue, send malformed JSON. Call receiveAndConvert with a JSON converter and record the exception. Check whether the message remains in the queue after the error, comparing against ACK/transaction configuration. **Do not run this experiment on a real data queue.** Propose protection using a listener error handler and DLQ.
 
-### Bài 6 — Polling so với listener
+### Exercise 6 — Polling vs. listener
 
-Tạo hai consumer đọc cùng queue: một dùng polling, một dùng @RabbitListener. Publish 20 event, ghi nhận consumer nào nhận từng event. Giải thích vì sao tổng số event được phân phối cho hai consumer thay vì mỗi consumer đều có 20 bản.
+Create two consumers reading the same queue: one polling, one using @RabbitListener. Publish 20 events and record which consumer receives each event. Explain why the total events are distributed across both consumers rather than each receiving all 20 copies.
 
-### Bài 7 — Chống xử lý trùng
+### Exercise 7 — Preventing duplicate processing
 
-Publish hai lần cùng **eventId** nhưng khác attempt ở producer; consumer ghi processed_events và projection trong một DB transaction. Xác minh chỉ có một thay đổi trạng thái nghiệp vụ. Giải thích vì sao cơ chế này không thay thế retry/DLQ khi conversion lỗi.
+Publish the same **eventId** twice across separate producer attempts; have the consumer record processed_events and the projection in a single DB transaction. Verify only one business state change occurs. Explain why this mechanism does not replace retry/DLQ on conversion errors.
 
-### Câu hỏi tự đánh giá
+### Self-Check Questions
 
-1. **receive()** khác **receiveAndConvert()** ở bước nào?
-2. Vì sao **receiveAndConvert()** không nhận exchange/routing key?
-3. Khi nào nhận **null**, khi nào nhận **AmqpException**?
-4. SimpleMessageConverter có tự biến **application/json** thành DTO không?
-5. Tại sao **@RabbitListener(OrderCreatedEvent event)** có thể chuyển kiểu được dù không có type header, còn receiveAndConvert không có type hint lại trả Map?
-6. Khi nào nên dùng **ParameterizedTypeReference**? Converter cần có khả năng gì?
-7. Vì sao một lỗi JSON trong polling không tự động được retry như exception từ method của @RabbitListener?
-8. Nếu producer gửi hai bản cùng eventId nhưng redelivered=false, consumer chống trùng ra sao?
-9. Nếu bạn cần bảo đảm việc xử lý DB hoàn tất trước ACK, bạn sẽ chọn polling đơn giản hay listener có cơ chế acknowledgement phù hợp?
+1. At which step does **receive()** differ from **receiveAndConvert()**?
+2. Why does **receiveAndConvert()** not accept an exchange/routing key?
+3. When do you get **null**, and when do you get **AmqpException**?
+4. Does SimpleMessageConverter automatically turn **application/json** into a DTO?
+5. Why can **@RabbitListener(OrderCreatedEvent event)** convert without a type header, whereas receiveAndConvert without a type hint returns a Map?
+6. When should you use **ParameterizedTypeReference**? What capability must the converter have?
+7. Why is a JSON error in polling not automatically retried like an exception from an @RabbitListener method?
+8. If a producer sends two copies with the same eventId and redelivered=false, how does the consumer deduplicate?
+9. If you must guarantee DB processing finishes before ACK, would you choose simple polling or a listener with an appropriate acknowledgement mechanism?
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html): RabbitTemplate.receive/receiveAndConvert, timeout, polling và listener.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): SimpleMessageConverter, JSON converter, contentType và type mapping.
-- [Spring AMQP — Annotated Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): @RabbitListener, conversion và method arguments.
-- [Spring AMQP API — RabbitTemplate](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): các overload receiveAndConvert, receiveTimeout và MessageConverter.
-- [Spring AMQP API — MessageConverter](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/support/converter/MessageConverter.html): toMessage và fromMessage.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/NACK, redelivery và publisher confirms.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): competing consumers, queue properties và đặc tính tiêu thụ.
+- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html): RabbitTemplate.receive/receiveAndConvert, timeouts, polling, and listeners.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): SimpleMessageConverter, JSON converters, contentType, and type mapping.
+- [Spring AMQP — Annotated Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): @RabbitListener, conversion, and method arguments.
+- [Spring AMQP API — RabbitTemplate](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/rabbit/core/RabbitTemplate.html): receiveAndConvert overloads, receiveTimeout, and MessageConverter.
+- [Spring AMQP API — MessageConverter](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/support/converter/MessageConverter.html): toMessage and fromMessage.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/NACK, redelivery, and publisher confirms.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): competing consumers, queue properties, and consumption characteristics.
 
 ---
 
-**Ghi nhớ:** **RabbitTemplate.receiveAndConvert() là polling lấy message từ queue rồi chuyển body thành Java object bằng MessageConverter**. Khi queue trống có thể trả **null**; kiểu dữ liệu nhận được phụ thuộc **contentType, encoding, converter, type headers và type hint**. **SimpleMessageConverter không tự biến JSON thành DTO**; muốn typed JSON cần converter phù hợp. **Polling không phải peek** và lỗi conversion/DB sau khi message được lấy có thể gây mất dữ liệu nếu ACK không được thiết kế đúng. Với workload quan trọng, ưu tiên **@RabbitListener có acknowledgement, retry/DLQ và idempotency** rõ ràng.
+**Key Takeaway:** **RabbitTemplate.receiveAndConvert() polls a message from a queue and converts its body into a Java object via MessageConverter**. When the queue is empty, it can return **null**; the resulting data type depends on **contentType, encoding, converter, type headers, and type hints**. **SimpleMessageConverter does not automatically turn JSON into a DTO**; typed JSON requires an appropriate converter. **Polling is not a peek**, and conversion/DB errors after fetching a message can cause data loss if ACKs are not designed properly. For critical workloads, prefer **@RabbitListener with explicit acknowledgement, retry/DLQ, and idempotency**.

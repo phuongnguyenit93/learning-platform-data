@@ -1,39 +1,39 @@
-# Nhận diện API đã bỏ hoặc đổi package khi đọc ví dụ cũ
+# Identifying Removed or Repackaged APIs When Reading Older Examples
 
-Khi tìm ví dụ Spring Shell trên blog, diễn đàn hoặc kho mã nguồn, bạn có thể gặp những import và annotation không còn xuất hiện trong dự án hiện tại. Một ví dụ dùng `@CliCommand`, ví dụ khác dùng `@ShellMethod`, còn tài liệu mới hơn lại dùng `@Command`. Có trường hợp lớp vẫn tồn tại nhưng đã chuyển package; có trường hợp tên API đã đổi; cũng có trường hợp API cũ đã bị loại bỏ hoàn toàn.
+When searching for Spring Shell examples on blogs, forums, or source repositories, you may encounter imports and annotations that no longer exist in your current project. One example uses `@CliCommand`, another uses `@ShellMethod`, and newer documentation uses `@Command`. In some cases a class still exists under a different package; in other cases an API name changed; and in still others the old API was completely removed.
 
-Muốn đánh giá một ví dụ có dùng được hay không, trước tiên phải xác định phiên bản Spring Shell mà ví dụ được viết cho và phiên bản thực tế mà dự án đang nạp. Sau đó mới phân loại khác biệt là API cũ, API bị deprecated, API được đổi tên, API chuyển package hay API bị xóa. Cách làm này giúp tránh sửa import theo cảm tính hoặc thêm một dependency cũ chỉ để làm cho ví dụ biên dịch được.
+To evaluate whether an example is usable, first determine which Spring Shell version the example was written for and which version your project actually loads. Only then classify each difference as a legacy API, deprecated API, renamed API, moved package, or removed API. This approach avoids guessing imports or adding outdated dependencies just to make an example compile.
 
-## 1. Phân biệt các dạng thay đổi API
+## 1. Distinguishing Types of API Changes
 
-Các thông báo lỗi khi đọc mã cũ thường giống nhau, nhưng nguyên nhân và cách xử lý khác nhau:
+Error messages when reading older code often look alike, yet their causes and fixes differ:
 
-| Dạng thay đổi | Ý nghĩa | Cách nhận diện |
+| Change Type | Meaning | How to Identify |
 |---|---|---|
-| Deprecated | API vẫn còn trong phiên bản hiện tại nhưng được đánh dấu không nên dùng và có thể bị xóa ở phiên bản sau | Javadoc hoặc trình biên dịch hiển thị `@Deprecated` và thường có hướng thay thế |
-| Removed | API đã bị xóa khỏi phiên bản đang dùng | Không tìm thấy lớp hoặc phương thức trong Javadoc và JAR của phiên bản đó |
-| Renamed | API được thay bằng tên khác | Tài liệu migration ghi rõ tên cũ và tên mới |
-| Moved package | API vẫn có vai trò tương tự nhưng package đã thay đổi | Tên lớp cũ không resolve; Javadoc phiên bản mới cho thấy package khác |
-| Moved module | API hoặc tính năng được chuyển sang artifact khác | Lớp có thể tồn tại trong tài liệu nhưng dependency hiện tại không chứa artifact cung cấp nó |
-| Changed behavior or contract | Tên API còn đó nhưng thuộc tính, chữ ký, cách đăng ký hoặc hành vi đã đổi | Mã có thể biên dịch nhưng chạy khác hoặc không đăng ký command như mong đợi |
+| Deprecated | The API still exists in the current version but is marked as discouraged and may be removed in a future release | Javadoc or the compiler shows `@Deprecated` and usually suggests a replacement |
+| Removed | The API has been removed from the version in use | The class or method cannot be found in the Javadoc or JAR for that version |
+| Renamed | The API has been replaced with a different name | Migration documentation explicitly lists old and new names |
+| Moved package | The API retains a similar role, but its package changed | The old class name fails to resolve; the newer Javadoc shows a different package |
+| Moved module | The API or feature moved into another artifact | The class may exist in documentation, yet your current dependencies lack the artifact providing it |
+| Changed behavior or contract | The API name remains, but its attributes, signature, registration mechanism, or behavior changed | Code may compile yet behave differently or fail to register commands as expected |
 
-Không nên kết luận API đã bị xóa chỉ vì IDE báo `cannot find symbol`. Lỗi đó cũng có thể do dependency chưa được khai báo, dependency bị loại khỏi classpath, phiên bản xung đột hoặc import sai. Ngược lại, đổi package thành công cũng chưa chắc đủ nếu hợp đồng API đã thay đổi.
+Do not conclude an API was removed simply because the IDE reports `cannot find symbol`. That error can also stem from a missing dependency declaration, an excluded classpath dependency, a version conflict, or a wrong import. Conversely, updating a package name successfully does not guarantee everything works if the API contract itself changed.
 
-## 2. Nhận diện các thế hệ khai báo command
+## 2. Recognizing Command Declaration Generations
 
-Spring Shell đã thay đổi mô hình khai báo command qua nhiều thế hệ. Nhìn vào annotation và package import thường giúp nhận diện nhanh tuổi của ví dụ.
+Spring Shell has changed its command declaration model across multiple generations. Looking at annotations and package imports usually reveals an example's age quickly.
 
-### Spring Shell 1.x: CommandMarker và nhóm annotation Cli
+### Spring Shell 1.x: CommandMarker and the Cli Annotation Family
 
-Ví dụ thuộc thế hệ 1.x thường có các dấu hiệu:
+Examples from the 1.x generation typically exhibit these signs:
 
-- Lớp command triển khai `CommandMarker`.
-- Dùng `@CliCommand` để khai báo command.
-- Dùng `@CliOption` trên tham số để mô tả option, giá trị bắt buộc và giá trị mặc định.
-- Dùng `@CliAvailabilityIndicator` để điều khiển command có khả dụng hay không.
-- Các import thường nằm trong `org.springframework.shell.core` và `org.springframework.shell.core.annotation`.
+- The command class implements `CommandMarker`.
+- Uses `@CliCommand` to declare a command.
+- Uses `@CliOption` on parameters to describe options, mandatory flags, and default values.
+- Uses `@CliAvailabilityIndicator` to control whether a command is available.
+- Imports typically live under `org.springframework.shell.core` and `org.springframework.shell.core.annotation`.
 
-Ví dụ theo Spring Shell 1.2:
+Example following Spring Shell 1.2:
 
 ```java
 import org.springframework.shell.core.CommandMarker;
@@ -59,18 +59,18 @@ public class StockCommands implements CommandMarker {
 }
 ```
 
-Nếu gặp `CommandMarker`, `@CliCommand`, `@CliOption` hoặc `@CliAvailabilityIndicator`, hãy kiểm tra xem ví dụ có thực sự nhắm đến Spring Shell 1.x hay không. Đây là mô hình cũ; không thể giữ nguyên các import đó rồi chỉ thay phiên bản dependency lên 2.x, 3.x hoặc 4.x.
+When encountering `CommandMarker`, `@CliCommand`, `@CliOption`, or `@CliAvailabilityIndicator`, check whether the example actually targets Spring Shell 1.x. This is a legacy model; you cannot keep those imports and merely bump the dependency version to 2.x, 3.x, or 4.x.
 
-### Spring Shell 2.x: standard API với ShellComponent và ShellMethod
+### Spring Shell 2.x: Standard API with ShellComponent and ShellMethod
 
-Spring Shell 2 là một lần viết lại lớn, sử dụng JLine 3, tổ chức module mới và tích hợp tốt hơn với Spring Boot. Mô hình command được khuyến nghị chuyển sang các annotation trong package `org.springframework.shell.standard`:
+Spring Shell 2 was a major rewrite using JLine 3, a new module organization, and tighter Spring Boot integration. The recommended command model shifted to annotations in the `org.springframework.shell.standard` package:
 
-- `@ShellComponent` đánh dấu lớp chứa command.
-- `@ShellMethod` đánh dấu phương thức command và cung cấp mô tả, tên command hoặc alias.
-- `@ShellOption` mô tả option và giá trị mặc định của tham số.
-- `@ShellMethodAvailability` kết hợp với `Availability` để biểu diễn trạng thái khả dụng.
+- `@ShellComponent` marks a class containing commands.
+- `@ShellMethod` marks a command method and provides description, command name, or aliases.
+- `@ShellOption` describes options and parameter default values.
+- `@ShellMethodAvailability` pairs with `Availability` to represent availability state.
 
-Ví dụ theo standard API của Spring Shell 2.x:
+Example following Spring Shell 2.x's standard API:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -88,15 +88,15 @@ public class StockCommands {
 }
 ```
 
-Ở thế hệ này, lớp command không cần triển khai `CommandMarker` như ví dụ 1.x. Các annotation `@CliCommand`, `@CliOption` và `@CliAvailabilityIndicator` cũng không còn là mô hình khai báo command tiêu chuẩn. Hãy đọc ví dụ 1.x như tài liệu lịch sử hoặc tài liệu tham khảo ý tưởng, rồi chuyển command sang standard API nếu dự án đang dùng 2.x.
+In this generation, the command class does not implement `CommandMarker` as in the 1.x example. `@CliCommand`, `@CliOption`, and `@CliAvailabilityIndicator` are no longer the standard command declaration model either. Read 1.x examples as historical reference or conceptual inspiration, and rewrite commands using the standard API if your project uses 2.x.
 
-Spring Shell 2.1 tiếp tục cải tổ phần nội bộ và giới thiệu `CommandRegistration` làm cách khai báo command bằng Java API. Blog phát hành 2.1 cho biết mô hình annotation hiện có được giữ tương thích trong thay đổi đó. Vì vậy, khi đọc mã 2.1, bạn có thể gặp cả standard annotation API lẫn cách đăng ký command bằng builder.
+Spring Shell 2.1 further refactored internals and introduced `CommandRegistration` as a Java API for declaring commands. The 2.1 release blog noted that the existing annotation model remained compatible through that change. Thus, when reading 2.1 code, you may encounter both the standard annotation API and builder-based command registration.
 
-### Spring Shell 3.x: giai đoạn chuyển tiếp sang annotation model mới
+### Spring Shell 3.x: Transition Period Toward the New Annotation Model
 
-Trong 3.x, cần phân biệt hai mô hình annotation. Tài liệu 3.1.x gọi `@ShellComponent`, `@ShellMethod` và `@ShellOption` là *legacy annotation model*. Mô hình mới dùng `@Command` và `@Option`, đồng thời hỗ trợ đăng ký command theo chương trình bằng `CommandRegistration`.
+In 3.x, you must distinguish two annotation models. The 3.1.x documentation refers to `@ShellComponent`, `@ShellMethod`, and `@ShellOption` as the *legacy annotation model*. The new model uses `@Command` and `@Option`, while also supporting programmatic registration with `CommandRegistration`.
 
-Ở các bản 3.1.x, package của mô hình mới có dạng:
+In 3.1.x releases, the new model's packages look like:
 
 ```java
 org.springframework.shell.command.annotation.Command
@@ -106,7 +106,7 @@ org.springframework.shell.command.annotation.CommandScan
 org.springframework.shell.command.CommandRegistration
 ```
 
-Ví dụ khai báo command theo mô hình mới trong Spring Shell 3.1.x:
+Example declaring a command with the new model in Spring Shell 3.1.x:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -121,21 +121,21 @@ public class StockCommands {
 }
 ```
 
-Lớp chứa command còn phải được đăng ký bằng cơ chế phù hợp, chẳng hạn `@EnableCommand` hoặc `@CommandScan`. Khi đọc tài liệu 3.x, hãy kiểm tra mục *Reading Docs* hoặc *Registration* để biết ví dụ đang dùng legacy annotation model, annotation model mới hay programmatic model. Hai đoạn mã cùng chạy trên một nhánh phiên bản nhưng không có nghĩa là chúng dùng cùng một bộ annotation.
+The command class must also be registered via an appropriate mechanism, such as `@EnableCommand` or `@CommandScan`. When reading 3.x documentation, check the *Reading Docs* or *Registration* section to verify whether an example uses the legacy annotation model, the new annotation model, or the programmatic model. Two snippets running on the same version line do not necessarily use the same set of annotations.
 
-### Spring Shell 4.x: mô hình mới và package core
+### Spring Shell 4.x: New Model and Core Package
 
-Spring Shell 4 loại bỏ legacy annotation model đã deprecated trong 3.x. Các annotation `@ShellComponent`, `@ShellMethod`, `@ShellOption` và những annotation liên quan không còn được cung cấp. Mô hình mới dùng các annotation trong package `org.springframework.shell.core.command.annotation` của module `spring-shell-core`:
+Spring Shell 4 removes the legacy annotation model that was deprecated in 3.x. `@ShellComponent`, `@ShellMethod`, `@ShellOption`, and related annotations are no longer provided. The new model uses annotations in the `org.springframework.shell.core.command.annotation` package of the `spring-shell-core` module:
 
-- `@Command` đánh dấu phương thức command.
-- `@Option` mô tả tham số dạng option có tên.
-- `@Argument` mô tả tham số vị trí; `@Arguments` nhận một tập argument.
-- `@CommandGroup` nhóm các command có chung prefix.
-- `@EnableCommand` bật đăng ký command trong cấu hình không dùng Spring Boot.
+- `@Command` marks a command method.
+- `@Option` describes a named option parameter.
+- `@Argument` describes a positional parameter; `@Arguments` accepts a collection of arguments.
+- `@CommandGroup` groups commands sharing a common prefix.
+- `@EnableCommand` enables command registration in configurations not using Spring Boot.
 
-Spring Shell 4 dựa trên Spring Framework 7; khi dùng cùng Spring Boot, yêu cầu Spring Boot 4 trở lên. Kiểm tra yêu cầu nền tảng trước khi nâng dependency, vì chỉ thay version Spring Shell có thể chưa đủ để dự án khởi động.
+Spring Shell 4 is built on Spring Framework 7; when used with Spring Boot, it requires Spring Boot 4 or higher. Check platform requirements before bumping dependencies, because changing only the Spring Shell version may not be enough for the project to start.
 
-Ví dụ theo mô hình mới của Spring Shell 4:
+Example using Spring Shell 4's new model:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -155,57 +155,57 @@ public class StockCommands {
 }
 ```
 
-Trong ứng dụng Spring Boot, command scanning được bật tự động theo cách cấu hình của Spring Shell 4; không cần thêm `@CommandScan`. Nếu không dùng Spring Boot, dùng `@EnableCommand` để bật đăng ký command. Đây là khác biệt quan trọng khi một ví dụ cũ biên dịch được nhưng command không xuất hiện trong `help`.
+In Spring Boot applications, command scanning is enabled automatically under Spring Shell 4's configuration; adding `@CommandScan` is unnecessary. When not using Spring Boot, use `@EnableCommand` to enable command registration. This is an important difference when an older example compiles yet commands do not appear in `help`.
 
-Một số thuộc tính và cách nhóm command cũng thay đổi giữa 3.x và 4.x. Thuộc tính `command` của `@Command` trong 3.x được đổi thành `name` trong 4.x. Nếu 3.x dùng `@Command` ở cấp lớp để đặt prefix hoặc nhóm command, 4.x dùng `@CommandGroup` ở cấp lớp và giữ `@Command` trên từng phương thức.
+Several attributes and grouping mechanisms also changed between 3.x and 4.x. The `command` attribute of `@Command` in 3.x was renamed to `name` in 4.x. Whereas 3.x placed `@Command` at the class level to set a command prefix or group, 4.x uses `@CommandGroup` at the class level and keeps `@Command` on individual methods.
 
-## 3. Bảng nhận diện nhanh annotation và package
+## 3. Quick Annotation and Package Identification Table
 
-| Thế hệ | Dấu hiệu trong mã | Package tiêu biểu | Cách xử lý khi dự án dùng thế hệ mới hơn |
+| Generation | Clues in Code | Typical Packages | How to Handle on a Newer Generation Project |
 |---|---|---|---|
-| 1.x | `CommandMarker`, `@CliCommand`, `@CliOption`, `@CliAvailabilityIndicator` | `org.springframework.shell.core`, `org.springframework.shell.core.annotation` | Chuyển sang mô hình command tương ứng của 2.x trở lên |
-| 2.x | `@ShellComponent`, `@ShellMethod`, `@ShellOption`, `@ShellMethodAvailability` | `org.springframework.shell.standard`; `Availability` thuộc `org.springframework.shell` | Với 3.x có thể dùng legacy model trong giai đoạn chuyển tiếp; ưu tiên mô hình mới nếu dự án đã chọn nó |
-| 3.1.x | `@Command(command = ...)`, `@Option(longNames = ...)`, `CommandRegistration` | `org.springframework.shell.command.annotation`, `org.springframework.shell.command` | Đối chiếu chữ ký và package với API 4.x; không chỉ thay prefix package |
-| 4.x | `@Command(name = ...)`, `@Option`, `@Argument`, `@CommandGroup` | `org.springframework.shell.core.command.annotation` | Dùng API 4.x và module tương ứng; legacy annotation đã bị xóa |
+| 1.x | `CommandMarker`, `@CliCommand`, `@CliOption`, `@CliAvailabilityIndicator` | `org.springframework.shell.core`, `org.springframework.shell.core.annotation` | Migrate to the command model of 2.x or newer |
+| 2.x | `@ShellComponent`, `@ShellMethod`, `@ShellOption`, `@ShellMethodAvailability` | `org.springframework.shell.standard`; `Availability` is in `org.springframework.shell` | On 3.x, the legacy model works during transition; prefer the new model if your project adopted it |
+| 3.1.x | `@Command(command = ...)`, `@Option(longNames = ...)`, `CommandRegistration` | `org.springframework.shell.command.annotation`, `org.springframework.shell.command` | Cross-check signatures and packages against 4.x APIs; do not just swap package prefixes |
+| 4.x | `@Command(name = ...)`, `@Option`, `@Argument`, `@CommandGroup` | `org.springframework.shell.core.command.annotation` | Use 4.x APIs and matching modules; legacy annotations have been removed |
 
-Đây là các mốc nhận diện chính, không phải quy tắc rằng mọi phiên bản patch trong cùng nhánh đều có API giống hệt nhau. Khi cần kết luận về một lớp hoặc phương thức cụ thể, hãy mở Javadoc đúng phiên bản đang dùng.
+These are key identification landmarks, not a rule that every patch version in the same line shares identical APIs. Whenever you need certainty about a specific class or method, open the Javadoc for the exact version in use.
 
-## 4. Các thay đổi package và module đáng chú ý trong Spring Shell 4
+## 4. Notable Package and Module Changes in Spring Shell 4
 
-Ngoài mô hình annotation, Spring Shell 4 còn tổ chức lại package và artifact. Một số ví dụ cũ có thể tham chiếu đúng chức năng nhưng sai package hoặc thiếu module.
+Beyond the annotation model, Spring Shell 4 reorganized packages and artifacts. Some older examples may reference the right feature under the wrong package or miss a required module.
 
-| Thành phần ở 3.x | Thay đổi ở 4.x | Điều cần kiểm tra |
+| Component in 3.x | Change in 4.x | What to Check |
 |---|---|---|
-| API trong `org.springframework.shell` của `spring-shell-core` | Chuyển dưới package `org.springframework.shell.core` | Kiểm tra package mới của lớp core cụ thể, ví dụ `ShellRunner` |
-| API trong `org.springframework.shell.standard` của `spring-shell-standard` | Chuyển vào package `org.springframework.shell.core` trong `spring-shell-core` | Một số annotation legacy đã bị xóa; không suy ra rằng chỉ cần đổi import |
-| `org.springframework.shell.table` trong `spring-shell-table` | Chuyển thành `org.springframework.shell.jline.tui.table` trong `spring-shell-jline` | Thêm module JLine khi dùng bảng và các tính năng phụ thuộc JLine |
-| `spring-shell-autoconfigure` | Đổi tên thành `spring-shell-core-autoconfigure` | Cập nhật dependency nếu khai báo artifact này trực tiếp |
-| `spring-shell-standard`, `spring-shell-standard-commands` | Gộp vào `spring-shell-core` | Loại dependency cũ theo hướng dẫn migration và kiểm tra dependency tree |
-| `spring-shell-table` | Gộp vào `spring-shell-jline` | Chỉ cần module JLine khi ứng dụng dùng chức năng đó |
+| APIs in `org.springframework.shell` of `spring-shell-core` | Moved under `org.springframework.shell.core` | Verify the new package of specific core classes, such as `ShellRunner` |
+| APIs in `org.springframework.shell.standard` of `spring-shell-standard` | Moved into `org.springframework.shell.core` inside `spring-shell-core` | Several legacy annotations were removed; do not assume a simple import change suffices |
+| `org.springframework.shell.table` in `spring-shell-table` | Moved to `org.springframework.shell.jline.tui.table` in `spring-shell-jline` | Add the JLine module when using tables and JLine-dependent features |
+| `spring-shell-autoconfigure` | Renamed to `spring-shell-core-autoconfigure` | Update dependencies if declaring this artifact directly |
+| `spring-shell-standard`, `spring-shell-standard-commands` | Merged into `spring-shell-core` | Remove old dependencies per the migration guide and check the dependency tree |
+| `spring-shell-table` | Merged into `spring-shell-jline` | Only include the JLine module when the application uses that feature |
 
-Trong 4.x, `spring-shell-core` không còn phụ thuộc Spring Boot hoặc JLine. Nếu dùng Spring Boot, hãy thêm `spring-shell-core-autoconfigure` hoặc starter phù hợp. Nếu cần console dựa trên JLine, khai báo `spring-shell-jline`. Không nên thêm lại module `spring-shell-standard` chỉ để tìm `@ShellMethod`, vì annotation này đã bị loại bỏ trong 4.x.
+In 4.x, `spring-shell-core` no longer depends on Spring Boot or JLine. If using Spring Boot, add `spring-shell-core-autoconfigure` or an appropriate starter. If you need a JLine-based console, declare `spring-shell-jline`. Do not re-add the `spring-shell-standard` module just to look for `@ShellMethod`, because that annotation was removed in 4.x.
 
-Một số API cũng được đổi tên hoặc loại bỏ:
+Several APIs were also renamed or removed:
 
-| API cũ | Thay đổi trong 4.x |
+| Old API | Change in 4.x |
 |---|---|
-| `EnumValueProvider` | Đổi tên thành `EnumCompletionProvider` |
-| `FileValueProvider` | Đổi tên thành `FileNameCompletionProvider` |
-| `CommandExceptionResolver` | Thay bằng `ExitStatusExceptionMapper`; hợp đồng xử lý exception cũng thay đổi |
-| `CommandHandlingResult` và các API exit code liên quan của 3.x | Dùng `ExitStatus` theo mô hình mới |
-| `CommandRegistration` và cách đăng ký command bằng `CommandCatalog` của 3.x | Mô hình programmatic được thiết kế lại quanh `Command.Builder` và `CommandRegistry` |
-| `InteractionMode` | Bị loại bỏ; chế độ tương tác được quyết định khi khởi động shell |
-| `@OptionValues` | Bị loại bỏ; completion được cấu hình qua `CompletionProvider` ở cấp command |
-| Lệnh tích hợp `stacktrace` | Bị loại bỏ; dùng chế độ debug để hiển thị stack trace |
-| Lệnh tích hợp `completion` | Bị loại bỏ; cấu hình completion theo shell như Bash hoặc Zsh |
+| `EnumValueProvider` | Renamed to `EnumCompletionProvider` |
+| `FileValueProvider` | Renamed to `FileNameCompletionProvider` |
+| `CommandExceptionResolver` | Replaced by `ExitStatusExceptionMapper`; the exception handling contract also changed |
+| `CommandHandlingResult` and related 3.x exit-code APIs | Use `ExitStatus` under the new model |
+| `CommandRegistration` and 3.x `CommandCatalog` registration | Programmatic model redesigned around `Command.Builder` and `CommandRegistry` |
+| `InteractionMode` | Removed; interactive mode is decided when starting the shell |
+| `@OptionValues` | Removed; completion is configured via `CompletionProvider` at the command level |
+| Built-in `stacktrace` command | Removed; use debug mode to display stack traces |
+| Built-in `completion` command | Removed; configure completion for shells such as Bash or Zsh |
 
-Các API kiểm thử cũ như `ShellWriteSequence`, `ShellTypeExcludeFilter`, `SpringShellTestProperties`, `@AutoConfigureShell` và `@AutoConfigureShellTestClient` cũng bị loại bỏ theo migration guide 4.x. Nếu gặp chúng trong ví dụ kiểm thử, cần tra API test hiện hành thay vì chỉ sửa import.
+Legacy test APIs such as `ShellWriteSequence`, `ShellTypeExcludeFilter`, `SpringShellTestProperties`, `@AutoConfigureShell`, and `@AutoConfigureShellTestClient` were also removed per the 4.x migration guide. When encountering them in test examples, consult the current test API rather than merely adjusting imports.
 
-## 5. Ví dụ chuyển cùng một command qua các thế hệ
+## 5. Example: Migrating the Same Command Across Generations
 
-Giả sử cần khai báo command hiển thị tồn kho. Bốn đoạn sau minh họa cách tư duy về cùng một chức năng qua các thế hệ API; chúng là các ví dụ theo từng phiên bản và không thể trộn import hoặc annotation giữa các đoạn.
+Suppose you need to declare a command that displays stock. The following four snippets illustrate how to think about the same capability across API generations; they are version-specific examples and cannot have imports or annotations mixed across snippets.
 
-**Thế hệ 1.x**
+**1.x Generation**
 
 ```java
 @Component
@@ -219,7 +219,7 @@ public class StockCommands implements CommandMarker {
 }
 ```
 
-**Thế hệ 2.x**
+**2.x Generation**
 
 ```java
 @ShellComponent
@@ -232,7 +232,7 @@ public class StockCommands {
 }
 ```
 
-**Mô hình annotation mới của 3.1.x**
+**3.1.x New Annotation Model**
 
 ```java
 @Command(command = "stock show", description = "Show stock")
@@ -241,7 +241,7 @@ public String show(@Option(longNames = "sku") String sku) {
 }
 ```
 
-**Mô hình annotation của 4.x**
+**4.x Annotation Model**
 
 ```java
 @Command(name = "stock show", description = "Show stock")
@@ -250,92 +250,92 @@ public String show(@Argument(index = 0, description = "Product SKU") String sku)
 }
 ```
 
-Điểm khác biệt cần chú ý là `CommandMarker` biến mất khi chuyển khỏi mô hình 1.x; `@ShellComponent` và `@ShellMethod` thuộc standard/legacy model; mô hình mới của 3.x dùng `command` và `longNames`; còn 4.x dùng `name`, `longName`/`shortName` cho option và annotation riêng cho argument. Ở 4.x, cách đăng ký command bằng chương trình cũng chuyển từ `CommandRegistration`/`CommandCatalog` sang `Command.Builder`/`CommandRegistry`. Khi migrate thật, cần kiểm tra cả cấu hình đăng ký command, validation, default value, completion và kết quả trả về.
+Key differences to note are that `CommandMarker` disappears once you leave the 1.x model; `@ShellComponent` and `@ShellMethod` belong to the standard/legacy model; the new 3.x model uses `command` and `longNames`; and 4.x uses `name`, `longName`/`shortName` for options, and a dedicated annotation for arguments. In 4.x, programmatic command registration also shifts from `CommandRegistration`/`CommandCatalog` to `Command.Builder`/`CommandRegistry`. During an actual migration, verify command registration setup, validation, default values, completion, and return values as well.
 
-## 6. Xác định phiên bản thật mà dự án đang sử dụng
+## 6. Determining the Actual Version Used by Your Project
 
-Không nên chọn tài liệu dựa trên phiên bản Spring Boot được nhớ từ một bài blog. Spring Boot và Spring Shell có quan hệ tương thích, nhưng số phiên bản của hai dự án không giống nhau. Hãy kiểm tra dependency đã được build tool phân giải.
+Do not pick documentation based on a Spring Boot version remembered from a blog post. Spring Boot and Spring Shell are compatibility-paired, yet the two projects do not share identical version numbers. Inspect the dependencies resolved by your build tool.
 
-### Với Maven
+### With Maven
 
-Tìm khai báo starter, BOM và version trong `pom.xml`. Sau đó chạy:
+Look up starter, BOM, and version declarations in `pom.xml`. Then run:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.shell
 ```
 
-Lệnh này cho biết các artifact Spring Shell thực tế có mặt trong dependency graph, bao gồm dependency được kéo vào gián tiếp. Nếu dự án dùng BOM, kiểm tra version được quản lý bởi BOM thay vì chỉ nhìn vào dependency không ghi version.
+This command reveals which Spring Shell artifacts are actually present in the dependency graph, including transitive dependencies. If the project uses a BOM, check the version managed by the BOM instead of looking only at unversioned dependency entries.
 
-### Với Gradle
+### With Gradle
 
-Kiểm tra `dependencies`, version catalog và dependency management trong các file build. Sau đó chạy:
+Inspect `dependencies`, version catalogs, and dependency management in your build files. Then run:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Có thể thu hẹp kết quả bằng cách kiểm tra dependency cụ thể hoặc dùng `dependencyInsight` để biết thành phần nào đã chọn version cuối cùng và vì sao.
+You can narrow the output by checking a specific dependency or using `dependencyInsight` to learn which component chose the final version and why.
 
-### Kiểm tra nội dung JAR
+### Inspecting JAR Contents
 
-Khi đã biết JAR được resolve, có thể liệt kê class bên trong để xác nhận package thực tế. Ví dụ trên môi trường có JDK:
+Once you know the resolved JAR, you can list the classes inside it to confirm the actual package. For example, in an environment with a JDK:
 
 ```bash
 jar tf path/to/spring-shell-core.jar
 ```
 
-Tìm class cần kiểm tra trong kết quả, rồi dùng `javap` để xem chữ ký public nếu cần:
+Find the class you want to inspect in the output, then use `javap` to examine public signatures if needed:
 
 ```bash
 javap -classpath path/to/spring-shell-core.jar \
   org.springframework.shell.core.ShellRunner
 ```
 
-Đường dẫn JAR và tên class phải lấy từ dependency đã resolve của dự án. Ví dụ trên chỉ minh họa cách kiểm tra; package `ShellRunner` phải được đối chiếu với đúng nhánh Spring Shell đang dùng.
+The JAR path and class name must come from your project's resolved dependencies. The example above only illustrates the verification technique; the `ShellRunner` package must be cross-checked against your exact Spring Shell branch.
 
-## 7. Quy trình xử lý khi ví dụ cũ không biên dịch
+## 7. Troubleshooting Workflow When an Old Example Fails to Compile
 
-Thực hiện lần lượt các bước sau để khoanh vùng nguyên nhân:
+Follow these steps in order to isolate the cause:
 
-1. **Ghi nhận phiên bản mục tiêu.** Xác định version Spring Shell trong dependency graph, không chỉ dựa vào version được ghi trong một file hoặc tài liệu hướng dẫn.
-2. **Nhận diện thế hệ API.** Tìm import và annotation: `@CliCommand` thường chỉ 1.x; `@ShellMethod` chỉ standard/legacy model; `@Command` cần xác định package và thuộc tính để phân biệt 3.x với 4.x.
-3. **Mở tài liệu đúng phiên bản.** Dùng reference documentation, Javadoc và migration guide của đúng nhánh. Không copy một ví dụ từ `current` hoặc `SNAPSHOT` vào dự án đang dùng bản phát hành cũ.
-4. **Phân loại lỗi.** Xác định lớp bị deprecated, removed, renamed, moved package, moved module hay thay đổi hợp đồng.
-5. **Chọn cách chuyển đổi.** Dùng API thay thế chính thức nếu có. Với API bị xóa, chuyển sang mô hình mới; không thêm lại artifact cũ nếu artifact đó không tương thích với phiên bản nền.
-6. **Kiểm tra đăng ký command.** Nếu code biên dịch nhưng command không xuất hiện, kiểm tra `@EnableCommand`, `@CommandScan` ở 3.x hoặc quy tắc auto scanning của Spring Boot ở 4.x.
-7. **Build và kiểm tra hành vi.** Xác nhận command xuất hiện trong `help`, tham số được bind đúng, validation và completion hoạt động, output và mã thoát phù hợp với cách chạy tương tác hoặc script.
+1. **Record the target version.** Identify the Spring Shell version in the dependency graph, not just a version written in a single file or tutorial.
+2. **Identify the API generation.** Inspect imports and annotations: `@CliCommand` usually points to 1.x; `@ShellMethod` points to the standard/legacy model; for `@Command`, check package and attributes to distinguish 3.x from 4.x.
+3. **Open version-matched documentation.** Use the reference documentation, Javadoc, and migration guide for the exact branch. Do not copy an example from `current` or `SNAPSHOT` into a project using an older release.
+4. **Classify the error.** Determine whether the type was deprecated, removed, renamed, moved to another package, moved to another module, or changed contract.
+5. **Pick a migration path.** Use the official replacement API when available. For removed APIs, move to the new model; do not re-add old artifacts if they are incompatible with the platform baseline.
+6. **Verify command registration.** If the code compiles yet commands do not appear, check `@EnableCommand` or `@CommandScan` in 3.x, or Spring Boot auto-scanning rules in 4.x.
+7. **Build and test behavior.** Confirm the command appears in `help`, parameters bind properly, validation and completion work, and output and exit codes fit interactive or script execution.
 
-Một số lỗi phổ biến có thể được diễn giải như sau:
+Common errors can be interpreted as follows:
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to Check |
 |---|---|
-| `package org.springframework.shell.core.annotation does not exist` | Ví dụ đang dùng API 1.x nhưng dự án dùng nhánh mới hơn |
-| `cannot find symbol: ShellMethod` trong dự án 4.x | Legacy annotation đã bị loại bỏ; cần chuyển sang `@Command` và annotation tham số của 4.x |
-| `package org.springframework.shell.standard does not exist` | Có thể thiếu module ở 3.x hoặc đang đọc code 3.x trong dự án 4.x; kiểm tra package move và API removal riêng biệt |
-| `NoClassDefFoundError` khi chạy | Kiểm tra artifact bị thiếu, version xung đột hoặc thay đổi module/dependency |
-| Ứng dụng khởi động nhưng command không xuất hiện | Kiểm tra annotation model và cơ chế đăng ký/scanning theo phiên bản |
-| Không tìm thấy `stacktrace` hoặc `completion` | Hai built-in command này đã bị loại bỏ trong 4.x |
+| `package org.springframework.shell.core.annotation does not exist` | The example uses the 1.x API while the project uses a newer branch |
+| `cannot find symbol: ShellMethod` in a 4.x project | Legacy annotations were removed; migrate to `@Command` and 4.x parameter annotations |
+| `package org.springframework.shell.standard does not exist` | May be missing a module in 3.x or reading 3.x code in a 4.x project; check package moves and API removals separately |
+| `NoClassDefFoundError` at runtime | Check for missing artifacts, version conflicts, or module/dependency changes |
+| App starts yet commands do not appear | Check the annotation model and version-specific registration/scanning mechanism |
+| `stacktrace` or `completion` not found | Both built-in commands were removed in 4.x |
 
-## 8. Những sai lầm cần tránh
+## 8. Mistakes to Avoid
 
-- **Chỉ sửa dòng import.** Một API có thể đổi package nhưng cũng có thể đã bị xóa hoặc đổi hợp đồng. Luôn kiểm tra tên lớp, chữ ký và hướng dẫn migration.
-- **Trộn hai annotation model.** Trong 3.x, legacy annotation và annotation model mới cùng tồn tại. Chọn một mô hình nhất quán cho command và đăng ký nó theo đúng cách.
-- **Thêm dependency cũ để chữa lỗi compile.** Việc đưa module của 1.x hoặc 2.x vào dự án 4.x có thể tạo xung đột và không khôi phục API đã bị loại bỏ.
-- **Dùng tài liệu `current` cho dự án cũ.** `current` thay đổi theo thời gian; hãy mở Javadoc và reference documentation gắn với version cụ thể.
-- **Đồng nhất version Spring Boot với Spring Shell.** Hãy kiểm tra bảng tương thích và yêu cầu nền tảng trong tài liệu phát hành của Spring Shell.
-- **Chỉ kiểm tra compile.** Một command vẫn có thể không được scan, không hiện trong `help`, bind sai tham số hoặc thay đổi hành vi khi chạy script.
+- **Only fixing import lines.** An API might have moved packages, or it might have been removed or changed contract. Always verify class names, signatures, and migration guides.
+- **Mixing two annotation models.** In 3.x, legacy annotations and the new annotation model coexist. Choose one consistent model per command and register it appropriately.
+- **Adding old dependencies to fix compile errors.** Pulling 1.x or 2.x modules into a 4.x project can create conflicts and will not restore removed APIs.
+- **Using `current` docs for older projects.** `current` changes over time; open Javadoc and reference documentation pinned to your specific version.
+- **Equating Spring Boot and Spring Shell versions.** Check the compatibility matrix and platform requirements in Spring Shell's release documentation.
+- **Testing only compilation.** A command may still fail to be scanned, fail to appear in `help`, bind parameters incorrectly, or behave differently when run in scripts.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Khi đọc ví dụ Spring Shell cũ, annotation và package là manh mối để nhận diện thế hệ API, còn dependency graph cho biết phiên bản thực tế mà dự án sử dụng. Spring Shell 1.x dùng `CommandMarker` và nhóm `@Cli*`; 2.x chuyển sang standard API với `@ShellComponent` và `@ShellMethod`; 3.x bổ sung mô hình `@Command` trong khi vẫn còn legacy model; 4.x loại bỏ legacy model, chuyển package core và tổ chức lại module.
+When reading older Spring Shell examples, annotations and packages are clues for identifying the API generation, while the dependency graph reveals the actual version your project uses. Spring Shell 1.x used `CommandMarker` and the `@Cli*` family; 2.x moved to the standard API with `@ShellComponent` and `@ShellMethod`; 3.x added the `@Command` model while keeping the legacy model; 4.x removed the legacy model, moved core packages, and reorganized modules.
 
-Hãy phân biệt rõ API deprecated, API removed, API renamed, API moved package và API moved module. Sau khi xác định đúng loại thay đổi, dùng migration guide và Javadoc đúng phiên bản để chuyển đổi, rồi kiểm tra cả việc đăng ký command và hành vi lúc chạy.
+Clearly distinguish deprecated, removed, renamed, moved-package, and moved-module APIs. Once you identify the exact type of change, use the version-matched migration guide and Javadoc to migrate, and verify both command registration and runtime behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 1.2.0 Reference Documentation](https://docs.spring.io/spring-shell/docs/1.2.0.RELEASE/reference/pdf/spring-shell-reference.pdf) — mô hình `CommandMarker`, `@CliCommand`, `@CliOption` và `@CliAvailabilityIndicator`.
-- [Spring Shell 2.0 Reference Documentation](https://docs.spring.io/spring-shell/docs/2.0.0.RELEASE/reference/htmlsingle/) — standard API với `@ShellComponent`, `@ShellMethod` và `@ShellOption`.
-- [Spring Shell 2.1.0 release announcement](https://spring.io/blog/2022/07/25/spring-shell-2-1-0-is-now-available/) — `CommandRegistration`, thay đổi nội bộ và khả năng tương thích annotation hiện có.
-- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — phân biệt legacy annotation model, annotation model mới và programmatic model.
-- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — các API bị xóa, package/module được di chuyển, API đổi tên và thay đổi hành vi.
-- [Spring Shell 4.x command annotation package](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/package-summary.html) — danh sách annotation mới như `@Command`, `@Option`, `@Argument`, `@Arguments` và `@CommandGroup`.
+- [Spring Shell 1.2.0 Reference Documentation](https://docs.spring.io/spring-shell/docs/1.2.0.RELEASE/reference/pdf/spring-shell-reference.pdf) — `CommandMarker`, `@CliCommand`, `@CliOption`, and `@CliAvailabilityIndicator` model.
+- [Spring Shell 2.0 Reference Documentation](https://docs.spring.io/spring-shell/docs/2.0.0.RELEASE/reference/htmlsingle/) — standard API with `@ShellComponent`, `@ShellMethod`, and `@ShellOption`.
+- [Spring Shell 2.1.0 release announcement](https://spring.io/blog/2022/07/25/spring-shell-2-1-0-is-now-available/) — `CommandRegistration`, internal refactoring, and existing annotation compatibility.
+- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — distinguishing the legacy annotation model, new annotation model, and programmatic model.
+- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — removed APIs, moved packages/modules, renamed APIs, and behavior changes.
+- [Spring Shell 4.x command annotation package](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/package-summary.html) — list of new annotations such as `@Command`, `@Option`, `@Argument`, `@Arguments`, and `@CommandGroup`.

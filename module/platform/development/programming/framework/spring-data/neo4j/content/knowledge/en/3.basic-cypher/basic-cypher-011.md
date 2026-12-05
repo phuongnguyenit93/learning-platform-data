@@ -1,41 +1,41 @@
-# CALL, truy vấn con và gọi procedure trong phạm vi hỗ trợ của phiên bản
+# CALL, Subqueries, and Calling Procedures Within Version Support
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Cypher có hai cơ chế thường được viết bằng từ khóa `CALL`: gọi một **procedure** đã được Neo4j hoặc plugin cung cấp, và thực thi một **subquery** (truy vấn con) được viết trực tiếp bằng Cypher. Hai cơ chế có cách khai báo, mục đích và yêu cầu tương thích khác nhau.
+Cypher provides two mechanisms commonly written with the `CALL` keyword: invoking a **procedure** provided by Neo4j or a plugin, and executing a **subquery** written directly in Cypher. These two mechanisms have different syntax, purposes, and compatibility requirements.
 
-Trong ứng dụng Spring Data Neo4j (SDN), bạn có thể dùng chúng trong `@Query` để lấy dữ liệu tổng hợp, kết hợp nhiều nhánh truy vấn, gọi chức năng quản trị hoặc xử lý tập dữ liệu lớn theo từng transaction. Bài học này trình bày cách đọc cú pháp, truyền dữ liệu giữa truy vấn ngoài và truy vấn con, nhận kết quả bằng `YIELD` hoặc `RETURN`, và kiểm tra hỗ trợ theo phiên bản Neo4j đang chạy.
+In a Spring Data Neo4j (SDN) application, you can use them inside `@Query` to fetch aggregated data, combine multiple query branches, invoke administrative functionality, or process large datasets across separate transactions. This lesson covers how to read the syntax, pass data between the outer query and a subquery, receive results via `YIELD` or `RETURN`, and verify support for your running Neo4j version.
 
-## 1. Phân biệt procedure và subquery
+## 1. Distinguishing Procedures and Subqueries
 
-| Cơ chế | Nội dung được gọi | Mục đích thường gặp |
+| Mechanism | What is invoked | Common purpose |
 |---|---|---|
-| Gọi procedure | Một thủ tục có tên, được cài đặt trong Neo4j hoặc plugin | Lấy metadata, gọi chức năng tích hợp hoặc mở rộng |
-| Gọi subquery | Một khối câu lệnh Cypher nằm trong `CALL { ... }` | Tách một phần truy vấn, dùng biến từ truy vấn ngoài, tổng hợp hoặc xử lý theo nhóm |
+| Calling a procedure | A named procedure installed in Neo4j or a plugin | Fetching metadata, invoking built-in or extension functionality |
+| Calling a subquery | A block of Cypher statements inside `CALL { ... }` | Isolating part of a query, importing outer variables, aggregating or processing in groups |
 
-Procedure có tên định danh như `db.labels` hoặc `apoc.path.expandConfig`. Neo4j cung cấp các procedure tích hợp; plugin như APOC bổ sung procedure riêng nếu đã được cài đặt và cấu hình. Mỗi procedure có chữ ký đầu vào và đầu ra cụ thể.
+A procedure has a qualified name such as `db.labels` or `apoc.path.expandConfig`. Neo4j ships built-in procedures; plugins like APOC add their own procedures if installed and configured. Every procedure has a specific input and output signature.
 
-Subquery không phải plugin hay hàm được cài đặt. Nó là một khối Cypher có thể chứa `MATCH`, `WHERE`, `WITH`, `CREATE`, `SET`, `DELETE` và các mệnh đề Cypher phù hợp khác. Subquery thường được dùng để xử lý từng dòng đầu vào, gom dữ liệu liên quan hoặc kết hợp nhiều tập kết quả.
+A subquery is not a plugin or an installed function. It is a Cypher block that can contain `MATCH`, `WHERE`, `WITH`, `CREATE`, `SET`, `DELETE`, and other valid Cypher clauses. Subqueries are commonly used to process each input row, gather related data, or combine multiple result sets.
 
-Cùng dùng từ khóa `CALL`, nhưng không thể thay thế hai cơ chế cho nhau: procedure được gọi bằng tên và nhận đối số; subquery được bao trong dấu ngoặc nhọn và trả dữ liệu ra qua `RETURN`.
+Although both use the `CALL` keyword, the two mechanisms are not interchangeable: a procedure is called by name and accepts arguments; a subquery is enclosed in curly braces and passes data out via `RETURN`.
 
-## 2. Gọi procedure với CALL và YIELD
+## 2. Calling Procedures with CALL and YIELD
 
-### Cấu trúc cơ bản
+### Basic Structure
 
-Cú pháp tổng quát:
+General syntax:
 
 ```cypher
-CALL ten.namespace.procedureName(arg1, arg2)
+CALL some.namespace.procedureName(arg1, arg2)
 YIELD outputField1, outputField2
 RETURN outputField1, outputField2;
 ```
 
-- `CALL` gọi procedure theo tên đầy đủ và truyền các đối số theo chữ ký của nó.
-- `YIELD` chọn những cột đầu ra mà truy vấn muốn sử dụng.
-- Có thể lọc các cột được yield bằng `WHERE`, rồi tiếp tục xử lý hoặc trả kết quả bằng `RETURN`.
+- `CALL` invokes the procedure by its full name and passes arguments matching its signature.
+- `YIELD` selects which output columns the query wants to use.
+- You can filter yielded columns with `WHERE`, then continue processing or return results with `RETURN`.
 
-Ví dụ dùng procedure tích hợp để liệt kê label đang có trong graph:
+Example using a built-in procedure to list labels present in the graph:
 
 ```cypher
 CALL db.labels() YIELD label
@@ -43,7 +43,7 @@ RETURN label
 ORDER BY label;
 ```
 
-Tương tự, có thể liệt kê các kiểu relationship:
+Similarly, you can list relationship types:
 
 ```cypher
 CALL db.relationshipTypes() YIELD relationshipType
@@ -51,7 +51,7 @@ RETURN relationshipType
 ORDER BY relationshipType;
 ```
 
-Lọc ngay sau `YIELD` giúp giảm dữ liệu đi qua các bước tiếp theo:
+Filtering right after `YIELD` reduces the data flowing into subsequent steps:
 
 ```cypher
 CALL db.labels() YIELD label
@@ -59,11 +59,11 @@ WHERE label STARTS WITH 'P'
 RETURN label;
 ```
 
-Ở đây `label` là tên cột do procedure trả về. Tên cột và kiểu dữ liệu đầu ra phụ thuộc chữ ký của từng procedure; hãy dùng đúng tên mà procedure công bố.
+Here `label` is the column name returned by the procedure. Output column names and types depend on each procedure's signature; use the exact names published by the procedure.
 
-### Kiểm tra procedure có sẵn
+### Checking Available Procedures
 
-Có thể xem danh sách procedure mà máy chủ công bố bằng lệnh quản trị:
+You can inspect the list of procedures published by the server using an administrative command:
 
 ```cypher
 SHOW PROCEDURES
@@ -72,38 +72,38 @@ RETURN name, signature, description
 ORDER BY name;
 ```
 
-Danh sách này giúp xác định tên, tham số và kiểu kết quả trước khi gọi. Một số thông tin hoặc thao tác quản trị có thể yêu cầu quyền phù hợp. Nếu gọi procedure không tồn tại, lỗi thường liên quan đến tên sai, plugin chưa cài, plugin chưa được cấu hình cho phép, hoặc phiên bản máy chủ không cung cấp procedure đó.
+This listing helps confirm exact names, parameters, and return types before calling. Some metadata or administrative operations may require appropriate privileges. Calling a nonexistent procedure usually fails due to a misspelled name, an uninstalled plugin, a plugin not configured as allowed, or a server version that does not include that procedure.
 
-Không nên mặc định mọi máy Neo4j đều có APOC. Trước khi dùng một procedure APOC, hãy xác minh plugin đã được cài và cấu hình đúng cho phiên bản Neo4j của môi trường đích. Với ứng dụng triển khai ở nhiều môi trường, cần kiểm tra khả năng hỗ trợ khi khởi động hoặc trong bước kiểm tra triển khai thay vì chỉ dựa vào môi trường phát triển.
+Never assume every Neo4j instance has APOC installed. Before calling an APOC procedure, verify that the plugin is installed and properly configured for the target environment's Neo4j version. For applications deployed across multiple environments, check support at startup or during deployment verification rather than relying solely on your local development environment.
 
-### Quyền và tác động của procedure
+### Permissions and Side Effects of Procedures
 
-Procedure có thể chỉ đọc dữ liệu, ghi dữ liệu, thực hiện thao tác quản trị hoặc truy cập chức năng mở rộng. Quyền gọi phụ thuộc loại procedure và cấu hình bảo mật của Neo4j. Chỉ cấp quyền cần thiết cho tài khoản ứng dụng; không cấp quyền quản trị rộng chỉ để một truy vấn thông thường hoạt động.
+Procedures can be read-only, write data, perform administrative actions, or access extension capabilities. Execution permissions depend on the procedure type and Neo4j security configuration. Grant only the privileges needed by the application account; do not grant broad administrative privileges just to make an ordinary query work.
 
-Hãy đọc tài liệu hoặc chữ ký của procedure trước khi dùng, đặc biệt với procedure có tác động ghi hoặc thao tác trên nhiều node. Không đưa dữ liệu đầu vào trực tiếp vào chuỗi Cypher để tạo tên procedure hay câu lệnh động; tên procedure nên được xác định trong mã, còn giá trị đầu vào được truyền bằng tham số theo chữ ký hỗ trợ.
+Read the procedure documentation or signature before using it, especially for write procedures or procedures operating across many nodes. Never inject user input directly into Cypher strings to construct dynamic procedure names or statements; procedure names should be fixed in code, while input values are passed as parameters matching supported signatures.
 
-## 3. Subquery với CALL { ... }
+## 3. Subqueries with CALL { ... }
 
-### Cấu trúc và phạm vi biến
+### Structure and Variable Scope
 
-Subquery được đặt trong cặp dấu ngoặc nhọn:
+A subquery is enclosed in curly braces:
 
 ```cypher
 CALL {
-    // Các mệnh đề Cypher bên trong subquery.
+    // Cypher clauses inside the subquery.
     MATCH (n:Person)
     RETURN n
 }
 RETURN n;
 ```
 
-Các biến được tạo bên trong chỉ có phạm vi trong subquery, trừ những cột được đưa ra bằng `RETURN`. Truy vấn ngoài có thể sử dụng các cột đó như kết quả của một phần truy vấn.
+Variables created inside are scoped only to the subquery, except for columns exported via `RETURN`. The outer query can use those exported columns as results from that query block.
 
-Subquery có thể độc lập với dữ liệu bên ngoài hoặc có thể nhận biến từ từng dòng đầu vào. Trường hợp thứ hai được gọi là subquery tương quan (correlated subquery): khối `CALL` được thực thi theo từng dòng mà truy vấn ngoài truyền vào.
+A subquery can be independent of outer data or receive variables from each input row. The latter is called a correlated subquery: the `CALL` block executes once per row passed in from the outer query.
 
-### Truyền biến từ truy vấn ngoài
+### Passing Variables from the Outer Query
 
-Cú pháp nhập biến truyền thống dùng `WITH` ngay đầu subquery:
+The traditional import syntax uses `WITH` at the very start of the subquery:
 
 ```cypher
 MATCH (p:Person)
@@ -116,19 +116,19 @@ RETURN p.name AS personName, groupNames
 ORDER BY personName;
 ```
 
-Diễn giải:
+Walkthrough:
 
-1. Truy vấn ngoài tìm từng node `Person` và đặt node hiện tại vào biến `p`.
-2. `WITH p` đưa biến `p` vào phạm vi của subquery.
-3. `OPTIONAL MATCH` tìm các nhóm mà người đó tham gia; nếu không có nhóm, truy vấn vẫn giữ kết quả.
-4. `collect(g.name)` gom tên nhóm thành một danh sách.
-5. `RETURN` trong subquery xuất `groupNames` ra ngoài; truy vấn ngoài kết hợp danh sách đó với tên người.
+1. The outer query matches each `Person` node and binds the current node to `p`.
+2. `WITH p` brings `p` into the subquery's scope.
+3. `OPTIONAL MATCH` finds groups that the person belongs to; if none exist, the query still keeps the row.
+4. `collect(g.name)` gathers group names into a list.
+5. `RETURN` inside the subquery exports `groupNames` outward; the outer query combines that list with the person's name.
 
-Mỗi lần thực thi subquery tương quan nhận một dòng đầu vào. Khi có nhiều node `Person`, phần truy vấn con được áp dụng cho từng người. Đây là cách hữu ích để tính số lượng hoặc danh sách liên kết riêng cho từng node.
+Each execution of a correlated subquery receives one input row. When there are multiple `Person` nodes, the subquery runs for each person. This is a clean way to compute per-node counts or related lists.
 
-### Cú pháp phạm vi biến ở Neo4j mới hơn
+### Variable Scope Syntax in Newer Neo4j Versions
 
-Từ Neo4j 5.23, subquery hỗ trợ cú pháp khai báo biến ngay trong phần đầu `CALL`, thường gọi là *scope clause*:
+Starting in Neo4j 5.23, subqueries support declaring imported variables right in the `CALL` header, commonly known as the *scope clause*:
 
 ```cypher
 MATCH (p:Person)
@@ -140,13 +140,13 @@ RETURN p.name AS personName, groupNames
 ORDER BY personName;
 ```
 
-`CALL (p)` khai báo rõ biến ngoài được phép dùng bên trong. Cú pháp này giúp thể hiện phạm vi biến ngay tại điểm gọi và là lựa chọn nên ưu tiên khi phiên bản máy chủ hỗ trợ.
+`CALL (p)` explicitly declares which outer variable is allowed inside. This syntax makes variable scope visible right at the call site and is the preferred choice when supported by the server version.
 
-Với các phiên bản cũ hơn, dùng `CALL { WITH p ... }` như ví dụ trước. Không trộn hai cách khai báo trong cùng một subquery. Khi triển khai trên nhiều phiên bản Neo4j, hãy chọn cú pháp chung mà tất cả phiên bản đích hỗ trợ hoặc duy trì truy vấn riêng theo phiên bản.
+On older versions, use `CALL { WITH p ... }` as in the previous example. Do not mix both styles in the same subquery. When deploying across multiple Neo4j versions, choose a shared syntax supported by all target versions or maintain version-specific queries.
 
-### Kết hợp nhiều nhánh bằng UNION
+### Combining Multiple Branches with UNION
 
-Subquery có thể chứa `UNION` để kết hợp các truy vấn có cùng cấu trúc kết quả. Ví dụ, tạo một danh sách thống nhất gồm người mà một người theo dõi và nhóm mà người đó tham gia:
+A subquery can contain `UNION` to combine queries that produce the same result shape. For example, building a unified list of people a person follows and groups a person belongs to:
 
 ```cypher
 CALL {
@@ -166,13 +166,13 @@ RETURN personName, relationType, relatedName
 ORDER BY personName, relationType, relatedName;
 ```
 
-Mỗi nhánh phải trả về cùng số cột, theo cùng thứ tự và có kiểu dữ liệu tương thích. `UNION` loại bỏ các dòng trùng nhau; `UNION ALL` giữ lại tất cả dòng, thường ít tốn công loại trùng hơn. Hãy chọn theo ý nghĩa dữ liệu, không chỉ theo thói quen.
+Each branch must return the exact same number of columns, in the same order, with compatible data types. `UNION` removes duplicate rows; `UNION ALL` preserves all rows and typically avoids deduplication overhead. Choose based on data semantics, not habit.
 
-## 4. Subquery theo transaction và xử lý dữ liệu lớn
+## 4. Transactional Subqueries and Large Data Processing
 
-### Chia một thao tác ghi thành nhiều transaction
+### Splitting a Write Operation into Multiple Transactions
 
-Với tập dữ liệu lớn, một transaction duy nhất có thể giữ quá nhiều dữ liệu trong bộ nhớ hoặc kéo dài thời gian khóa. Subquery có thể được thực thi theo từng lô bằng `IN TRANSACTIONS`:
+For large datasets, a single transaction can hold too much data in memory or hold locks for too long. A subquery can be executed in batches using `IN TRANSACTIONS`:
 
 ```cypher
 MATCH (p:Person)
@@ -183,25 +183,25 @@ CALL {
 RETURN count(*) AS processedPeople;
 ```
 
-Ví dụ này lấy các node `Person` và cập nhật theo từng lô tối đa 500 dòng. Mỗi lô được xử lý trong transaction riêng, giúp giới hạn kích thước transaction. Kích thước lô cần được chọn dựa trên lượng dữ liệu, chi phí cập nhật và tài nguyên của máy chủ.
+This example fetches `Person` nodes and updates them in batches of up to 500 rows. Each batch executes in its own transaction, capping transaction size. Choose the batch size based on data volume, update cost, and server resources.
 
-Subquery dạng này hữu ích cho thao tác bảo trì hoặc chuyển đổi dữ liệu hàng loạt. Nó cũng có thể kết hợp với `LOAD CSV` để nhập dữ liệu theo lô, nhưng cần thiết kế cách xử lý lỗi và khả năng chạy lại cẩn thận: các lô đã commit vẫn được giữ lại nếu một lô sau gặp lỗi.
+This form of subquery is useful for maintenance tasks or bulk data migrations. It can also be combined with `LOAD CSV` for batched imports, though error handling and resumability must be planned carefully: committed batches persist even if a later batch fails.
 
-### Giới hạn transaction khi tích hợp với Spring
+### Transaction Limitations When Integrating with Spring
 
-`CALL { ... } IN TRANSACTIONS` yêu cầu được thực thi trong implicit transaction (transaction ngầm định) do driver mở cho một câu lệnh. Nó không chạy bên trong một explicit transaction (transaction tường minh) đã được mở trước, chẳng hạn ranh giới transaction do `@Transactional` quản lý.
+`CALL { ... } IN TRANSACTIONS` requires execution inside an implicit transaction opened by the driver for a single statement. It cannot run inside an already-open explicit transaction, such as a transaction boundary managed by `@Transactional`.
 
-Vì vậy, không đặt truy vấn dùng `IN TRANSACTIONS` vào một service method đang chạy trong transaction tường minh. Khi dùng Spring Data Neo4j, cần xác minh đường gọi thực tế của phiên bản SDN và Neo4j Java Driver: repository method hoặc `Neo4jClient` có thể tham gia transaction Spring hiện tại. Với tác vụ theo lô, hãy chọn cách thực thi implicit transaction được hỗ trợ trong kiến trúc ứng dụng, ví dụ một luồng driver riêng không tham gia transaction đang mở, và kiểm tra kỹ hành vi commit/rollback.
+Therefore, do not place a query using `IN TRANSACTIONS` inside a service method already running in an explicit transaction. When using Spring Data Neo4j, check the actual execution path of your SDN and Neo4j Java Driver versions: a repository method or `Neo4jClient` may join the active Spring transaction. For batched jobs, choose an execution path that runs an implicit transaction in your architecture—such as a dedicated driver flow outside any open transaction—and test commit/rollback behavior thoroughly.
 
-Đối với nghiệp vụ cần tất cả thay đổi cùng thành công hoặc cùng rollback, dùng transaction thông thường do Spring quản lý và tránh chia nhỏ bằng `IN TRANSACTIONS`. Với nhập hoặc cập nhật hàng loạt có thể chấp nhận commit theo từng lô, thiết kế quy trình có thể tiếp tục hoặc chạy lại an toàn.
+For business operations requiring all changes to succeed or roll back together, use a standard Spring-managed transaction and avoid splitting work with `IN TRANSACTIONS`. For bulk imports or updates where per-batch commits are acceptable, design a process that can resume or rerun safely.
 
-## 5. Sử dụng CALL trong Spring Data Neo4j
+## 5. Using CALL in Spring Data Neo4j
 
-SDN cho phép đặt Cypher trong `@Query`. Kết quả procedure hoặc subquery cần được ánh xạ theo đúng các cột mà câu lệnh trả về.
+SDN lets you place Cypher inside `@Query`. Results from a procedure or subquery must be mapped according to the exact columns returned by the statement.
 
-### Ánh xạ kết quả subquery sang projection
+### Mapping Subquery Results to a Projection
 
-Ví dụ truy vấn trả về số nhóm của mỗi người:
+Example query returning the number of groups per person:
 
 ```java
 public interface PersonGroupCount {
@@ -225,11 +225,11 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Các alias `personName` và `groupCount` cần khớp với getter của projection. Nếu dùng scope clause của Neo4j 5.23 trở lên, phần subquery có thể viết `CALL (p) { ... }`; hãy cân nhắc phiên bản Neo4j đang triển khai trước khi thay cú pháp.
+The aliases `personName` and `groupCount` must match the projection getters. If using the Neo4j 5.23+ scope clause, the subquery can be written `CALL (p) { ... }`; verify your deployed Neo4j version before switching syntax.
 
-### Ánh xạ kết quả procedure
+### Mapping Procedure Results
 
-Ví dụ đọc danh sách label thông qua procedure tích hợp:
+Example reading the list of labels through a built-in procedure:
 
 ```java
 public interface LabelView {
@@ -245,43 +245,43 @@ public interface GraphMetadataRepository extends Neo4jRepository<Person, String>
 }
 ```
 
-Projection giữ kết quả ở dạng dữ liệu ứng dụng cần dùng. Nếu một procedure trả nhiều cột, có thể tạo projection với getter tương ứng hoặc dùng kiểu kết quả phù hợp với mapping của SDN. Kiểm tra tên cột trong `YIELD` và `RETURN` trước khi xử lý lỗi ánh xạ.
+Projections keep results in the exact shape the application needs. If a procedure returns multiple columns, create a projection with matching getters or use a return type compatible with SDN mapping. Verify column names in `YIELD` and `RETURN` before troubleshooting mapping errors.
 
-Với truy vấn phức tạp hoặc cần điều khiển cách thực thi, `Neo4jClient` và Neo4j Java Driver cũng là các lựa chọn trong hệ sinh thái Spring Data Neo4j. Dù chọn cách nào, vẫn cần bảo đảm tham số được truyền riêng, kiểu kết quả được ánh xạ rõ và transaction phù hợp với loại câu lệnh.
+For complex queries or finer execution control, `Neo4jClient` and the Neo4j Java Driver are also options within the Spring Data Neo4j ecosystem. Whichever approach you choose, ensure parameters are passed separately, result types are explicitly mapped, and transaction handling matches the statement type.
 
-## 6. Cân nhắc tương thích phiên bản
+## 6. Version Compatibility Considerations
 
-Cú pháp Cypher và tập procedure thay đổi theo phiên bản Neo4j, cấu hình máy chủ và plugin được cài. Bảng sau là mốc định hướng để chọn cú pháp; hãy đối chiếu với phiên bản Neo4j thực tế của môi trường triển khai.
+Cypher syntax and available procedures vary by Neo4j version, server configuration, and installed plugins. The table below serves as a baseline guide when selecting syntax; verify against the actual Neo4j version in your deployment environment.
 
-| Tính năng | Mốc hỗ trợ cần lưu ý | Cách chọn |
+| Feature | Version support note | How to choose |
 |---|---|---|
-| Gọi procedure bằng `CALL ... YIELD` | Phụ thuộc procedure cụ thể và phiên bản máy chủ | Kiểm tra procedure có trong danh sách và chữ ký của máy chủ |
-| Subquery `CALL { ... }` | Có từ Neo4j 4.0 | Dùng cho các môi trường Neo4j hỗ trợ subquery |
-| Subquery `IN TRANSACTIONS` | Có từ Neo4j 4.4 | Chỉ dùng cho tác vụ chia lô và thực thi bằng implicit transaction |
-| Scope clause `CALL (p) { ... }` | Có từ Neo4j 5.23 | Dùng cú pháp này trên phiên bản hỗ trợ; phiên bản cũ dùng `WITH p` |
-| Procedure của APOC | Phụ thuộc phiên bản và việc cài/cấu hình plugin | Xác minh APOC tương thích với Neo4j và được bật ở môi trường đích |
+| Calling procedures with `CALL ... YIELD` | Depends on specific procedure and server version | Verify the procedure appears in the server's listing and signature |
+| Subquery `CALL { ... }` | Available since Neo4j 4.0 | Use in Neo4j environments supporting subqueries |
+| `IN TRANSACTIONS` subquery | Available since Neo4j 4.4 | Use only for batched jobs executed via implicit transactions |
+| Scope clause `CALL (p) { ... }` | Available since Neo4j 5.23 | Use this syntax on supported versions; older versions use `WITH p` |
+| APOC procedures | Depends on version and plugin install/config | Verify APOC matches Neo4j version and is enabled in the target environment |
 
-Khi ứng dụng cần hỗ trợ nhiều phiên bản, đừng chỉ kiểm tra phiên bản Spring Data Neo4j. Khả năng thực thi câu lệnh còn phụ thuộc phiên bản Neo4j server và Cypher mà server chấp nhận. Cần xác định phiên bản thấp nhất được hỗ trợ, chạy thử truy vấn trên phiên bản đó và cập nhật tài liệu khi nâng cấp.
+When an application must support multiple versions, do not check only the Spring Data Neo4j version. Statement execution also depends on the Neo4j server version and the Cypher syntax that server accepts. Identify the lowest supported server version, test queries against that version, and update documentation upon upgrades.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and How to Fix Them
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to fix |
 |---|---|---|
-| Gọi procedure không tồn tại | Sai tên, plugin chưa cài hoặc không tương thích phiên bản | Kiểm tra `SHOW PROCEDURES`, chữ ký và cấu hình plugin |
-| Dùng sai cột sau `YIELD` | Nhầm tên hoặc kiểu đầu ra của procedure | Đọc chữ ký procedure và chỉ yield các cột có thật |
-| Biến ngoài không dùng được trong subquery | Chưa import biến bằng `WITH` hoặc scope clause | Dùng `WITH p` ở phiên bản cũ hoặc `CALL (p)` ở phiên bản mới |
-| Truy vấn ngoài không thấy biến bên trong | Subquery chưa đưa biến ra qua `RETURN` | Trả về cột cần dùng và đặt alias rõ ràng |
-| Các nhánh `UNION` không tương thích | Số cột, thứ tự hoặc kiểu dữ liệu khác nhau | Chuẩn hóa danh sách cột và kiểu trả về của từng nhánh |
-| `IN TRANSACTIONS` lỗi trong service | Câu lệnh đang tham gia transaction tường minh | Thực thi bằng implicit transaction, ngoài ranh giới `@Transactional` |
-| Projection không ánh xạ được kết quả | Alias Cypher không khớp getter hoặc kiểu dữ liệu | Đồng bộ alias, getter và kiểu Java |
+| Calling a nonexistent procedure | Misspelled name, plugin not installed, or version incompatibility | Check `SHOW PROCEDURES`, signatures, and plugin configuration |
+| Wrong column after `YIELD` | Mistaken output column name or type from procedure | Read the procedure signature and yield only valid columns |
+| Outer variable unavailable in subquery | Variable not imported via `WITH` or scope clause | Use `WITH p` on older versions or `CALL (p)` on newer versions |
+| Outer query cannot see inner variable | Subquery did not export the variable via `RETURN` | Return needed columns with clear aliases |
+| Incompatible `UNION` branches | Differing column count, order, or data types | Standardize column lists and return types across branches |
+| `IN TRANSACTIONS` fails inside service | Statement is participating in an explicit transaction | Execute via an implicit transaction outside `@Transactional` boundaries |
+| Projection fails to map results | Cypher aliases do not match getters or data types | Align aliases, getters, and Java types |
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Điểm khác nhau cơ bản giữa `CALL db.labels() YIELD label` và `CALL { MATCH ... RETURN ... }` là gì?
-2. Vì sao truy vấn dùng `CALL { WITH p ... }` cần đưa `p` vào subquery?
-3. Trường hợp nào nên dùng `UNION ALL` thay cho `UNION`?
-4. Vì sao `CALL { ... } IN TRANSACTIONS` không phù hợp bên trong một transaction tường minh do `@Transactional` quản lý?
-5. Nếu ứng dụng chạy trên Neo4j 5.22 và 5.23, cần chú ý gì khi chọn cú pháp truyền biến vào subquery?
-6. Khi một procedure không tồn tại ở môi trường triển khai, bạn sẽ kiểm tra những thông tin nào trước khi thay đổi mã ứng dụng?
+1. What is the fundamental difference between `CALL db.labels() YIELD label` and `CALL { MATCH ... RETURN ... }`?
+2. Why does a query using `CALL { WITH p ... }` need to pass `p` into the subquery?
+3. When should `UNION ALL` be used instead of `UNION`?
+4. Why is `CALL { ... } IN TRANSACTIONS` unsuitable inside an explicit transaction managed by `@Transactional`?
+5. If an application runs on both Neo4j 5.22 and 5.23, what should you pay attention to when choosing how to pass variables into a subquery?
+6. When a procedure does not exist in a deployment environment, what should you check before changing application code?
 
-Thực hành: chạy `CALL db.labels() YIELD label RETURN label`; sau đó viết một subquery đếm số nhóm mà mỗi người tham gia. Thử lần lượt cú pháp `WITH p` và scope clause `CALL (p)` trên các máy chủ có phiên bản hỗ trợ tương ứng. Cuối cùng, thử một truy vấn cập nhật theo lô trong môi trường thử nghiệm để quan sát ranh giới commit của từng batch.
+Practice: run `CALL db.labels() YIELD label RETURN label`; then write a subquery that counts how many groups each person belongs to. Try both the `WITH p` syntax and the `CALL (p)` scope clause on servers whose versions support them. Finally, test a batched update query in a staging/test environment to observe per-batch commit boundaries.

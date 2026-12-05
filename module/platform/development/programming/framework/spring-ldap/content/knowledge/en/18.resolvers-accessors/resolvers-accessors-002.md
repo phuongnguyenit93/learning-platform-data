@@ -1,73 +1,73 @@
-# DirContextAdapter làm nguồn property trong Spring LDAP
+# DirContextAdapter as a Property Source in Spring LDAP
 
-## 1. Vì sao cần một nguồn property từ LDAP?
+## 1. Why Do We Need a Property Source from LDAP?
 
-Trong **Spring LDAP**, một entry LDAP là tập các **attribute** (thuộc tính thư mục) được xác định bởi một **DN** (*Distinguished Name*). Ứng dụng Java thường muốn làm việc với các property có ý nghĩa nghiệp vụ như `displayName`, `email`, `groups`, thay vì trực tiếp xử lý `Attributes` và `Attribute` của JNDI ở mọi tầng. `DirContextAdapter` giúp đọc các attribute từ entry dưới dạng những giá trị có thể ánh xạ sang property của đối tượng Java.
+In **Spring LDAP**, an LDAP entry is a set of **attributes** (directory attributes) identified by a **DN** (*Distinguished Name*). Java applications typically prefer working with domain-meaningful properties such as `displayName`, `email`, and `groups`, rather than directly handling JNDI's `Attributes` and `Attribute` across every layer. `DirContextAdapter` helps read attributes from an entry as values that can be mapped to Java object properties.
 
-Ví dụ một entry trong thư mục:
+Example of a directory entry:
 
 ```ldif
 dn: uid=an,ou=people,dc=example,dc=org
 objectClass: inetOrgPerson
 uid: an
-cn: Nguyễn Văn An
-sn: Nguyễn
+cn: Nguyen Van An
+sn: Nguyen
 mail: an@example.org
 telephoneNumber: +84 28 1234 5678
 ```
 
-Ứng dụng cần tạo ra dữ liệu tương ứng:
+The application needs to produce corresponding data:
 
-| Attribute LDAP | Property ứng dụng | Cách đọc từ adapter |
+| LDAP Attribute | Application Property | How to Read from Adapter |
 | --- | --- | --- |
 | `uid` | `username` | `getStringAttribute("uid")` |
 | `cn` | `displayName` | `getStringAttribute("cn")` |
 | `mail` | `email` | `getStringAttribute("mail")` |
 | `telephoneNumber` | `phone` | `getStringAttribute("telephoneNumber")` |
-| `memberOf` (nếu server hỗ trợ) | `groupDns` | `getStringAttributes("memberOf")` |
+| `memberOf` (if supported by the server) | `groupDns` | `getStringAttributes("memberOf")` |
 
-Đây là cách hiểu chính xác của cụm từ **“nguồn property”** trong bài: dữ liệu attribute trên `DirContextAdapter` là đầu vào để *resolver* hoặc *accessor* chuyển thành property ở tầng ứng dụng. `DirContextAdapter` **không tự động** biến các attribute LDAP thành JavaBean property, cũng không tự đăng ký chúng vào `Environment` của Spring.
+This is the exact meaning of the phrase **"property source"** in this lesson: attribute data on `DirContextAdapter` serves as input for a *resolver* or *accessor* to transform into properties at the application layer. `DirContextAdapter` does **not** automatically turn LDAP attributes into JavaBean properties, nor does it automatically register them in Spring's `Environment`.
 
-## 2. Vai trò của `DirContextAdapter` và `DirContextOperations`
+## 2. Role of `DirContextAdapter` and `DirContextOperations`
 
-`org.springframework.ldap.core.DirContextAdapter` là lớp adapter của Spring LDAP, triển khai giao diện `DirContextOperations`. Lớp này bao bọc dữ liệu entry, cung cấp thao tác thuận tiện để đọc hoặc thay đổi attribute và theo dõi những thay đổi phục vụ thao tác cập nhật thư mục.
+`org.springframework.ldap.core.DirContextAdapter` is a Spring LDAP adapter class that implements the `DirContextOperations` interface. This class wraps entry data, provides convenient operations to read or modify attributes, and tracks changes for directory update operations.
 
-Sơ đồ luồng đọc:
+Read flow diagram:
 
 ```text
 LDAP server
-    │ tìm kiếm / lookup entry
+    │ search / lookup entry
     ▼
 LdapTemplate
-    │ chuyển entry thành đối tượng context
+    │ converts entry into a context object
     ▼
 DirContextAdapter (DirContextOperations)
     │ getStringAttribute / getStringAttributes / getObjectAttribute
     ▼
 ContextMapper / accessor / resolver
-    │ quy tắc ánh xạ và kiểm tra dữ liệu
+    │ mapping rules and data validation
     ▼
-UserProfile, DTO hoặc property ứng dụng
+UserProfile, DTO, or application property
 ```
 
-Trong mã ứng dụng, nên khai báo tham số theo **`DirContextOperations`** khi chỉ cần đọc giá trị. Dùng tên lớp **`DirContextAdapter`** khi cần chỉ rõ kiểu triển khai, tạo adapter để thử nghiệm hoặc cần chức năng đặc thù của adapter.
+In application code, you should declare parameters as **`DirContextOperations`** when you only need to read values. Use the class name **`DirContextAdapter`** when you need to specify the concrete implementation type, instantiate an adapter for testing, or require adapter-specific functionality.
 
-Những phương thức quan trọng:
+Key methods:
 
-| Phương thức | Ý nghĩa | Điểm cần lưu ý |
+| Method | Meaning | Notes |
 | --- | --- | --- |
-| `getStringAttribute(name)` | Lấy một giá trị `String` của attribute | Với attribute nhiều giá trị, chỉ nhận một giá trị; không dùng để lấy toàn bộ nhóm |
-| `getStringAttributes(name)` | Lấy mảng `String[]` | Có thể trả về `null` nếu attribute vắng mặt; không giả định thứ tự có ý nghĩa |
-| `getObjectAttribute(name)` | Lấy giá trị dạng đối tượng | Dành cho dữ liệu không phù hợp với `String`, chẳng hạn dữ liệu nhị phân |
-| `getObjectAttributes(name)` | Lấy các giá trị dạng đối tượng | Cần xử lý kiểu trả về theo schema và LDAP provider |
-| `getDn()` | Lấy DN của entry | DN dùng để định vị entry, không tương đương một attribute thông thường |
-| `setAttributeValue(name, value)` | Đặt giá trị attribute trong adapter | Chỉ sửa trạng thái adapter; muốn lưu cần thao tác cập nhật qua `LdapTemplate` |
+| `getStringAttribute(name)` | Retrieves a single `String` value of an attribute | For multi-valued attributes, returns only one value; do not use to retrieve all group memberships |
+| `getStringAttributes(name)` | Retrieves a `String[]` array | May return `null` if the attribute is absent; do not assume meaningful ordering |
+| `getObjectAttribute(name)` | Retrieves a value as an object | Intended for data unsuitable for `String`, such as binary data |
+| `getObjectAttributes(name)` | Retrieves values as objects | Return types must be handled according to schema and LDAP provider |
+| `getDn()` | Retrieves the entry's DN | DN locates the entry and is not equivalent to a regular attribute |
+| `setAttributeValue(name, value)` | Sets an attribute value in the adapter | Only modifies the adapter's state; persisting requires an update operation via `LdapTemplate` |
 
-Tên attribute thường được xử lý không phân biệt chữ hoa/chữ thường theo đặc tính LDAP, nhưng **tên property Java** (`displayName`, `email`) là do ứng dụng tự quy định. Không nên suy luận rằng `displayName` sẽ tự động tìm tới `cn` nếu chưa khai báo ánh xạ.
+Attribute names are typically handled case-insensitively per LDAP conventions, whereas **Java property names** (`displayName`, `email`) are defined by the application. Do not assume that `displayName` will automatically resolve to `cn` unless a mapping is explicitly declared.
 
-## 3. Ánh xạ một entry thành property của đối tượng Java
+## 3. Mapping an Entry to Java Object Properties
 
-Giả sử ứng dụng Spring đã cấu hình `LdapTemplate` với `ContextSource`, base DN `dc=example,dc=org` và cơ chế bảo mật kết nối phù hợp. Ta dùng `ContextMapper` để đọc `DirContextOperations` rồi tạo đối tượng miền. Mẫu sau sử dụng Java 17 (`record`); hai kiểu `public` trong ví dụ được đặt vào hai tệp riêng (`UserProfile.java` và `UserProfileMapper.java`).
+Assume the Spring application has configured `LdapTemplate` with a `ContextSource`, base DN `dc=example,dc=org`, and appropriate connection security. We use `ContextMapper` to read `DirContextOperations` and construct a domain object. The sample below uses Java 17 (`record`); the two `public` types in the example are placed in separate files (`UserProfile.java` and `UserProfileMapper.java`).
 
 ```java
 import java.util.Arrays;
@@ -90,7 +90,7 @@ public final class UserProfileMapper {
     public static UserProfile from(DirContextOperations entry) {
         String username = entry.getStringAttribute("uid");
         if (username == null || username.isBlank()) {
-            throw new IllegalArgumentException("LDAP entry thiếu uid");
+            throw new IllegalArgumentException("LDAP entry is missing uid");
         }
 
         String[] memberOf = entry.getStringAttributes("memberOf");
@@ -107,9 +107,9 @@ public final class UserProfileMapper {
 }
 ```
 
-Ở đây, `uid` được coi là bắt buộc theo **quy tắc nghiệp vụ của ví dụ**, còn `cn`, `mail`, `memberOf` có thể vắng mặt. `memberOf` là attribute thường gặp trong Active Directory và một số hệ thống khác, **không được bảo đảm tồn tại trên mọi LDAP server**. Việc tính danh sách nhóm có thể cần một truy vấn tới entry nhóm, tùy schema.
+Here, `uid` is treated as required by **the example's business rule**, while `cn`, `mail`, and `memberOf` may be absent. `memberOf` is a common attribute in Active Directory and certain other systems, and **is not guaranteed to exist on every LDAP server**. Resolving group memberships may require querying group entries, depending on the schema.
 
-Sử dụng mapper khi tìm kiếm:
+Using the mapper during a search:
 
 ```java
 import java.util.List;
@@ -136,13 +136,13 @@ public class UserDirectory {
 }
 ```
 
-Lệnh tìm kiếm trả về danh sách vì LDAP có thể trả về nhiều entry khớp filter. `LdapQueryBuilder` tạo filter với giá trị đầu vào được escape theo cách của Spring LDAP; tránh ghép chuỗi trực tiếp như `"(uid=" + uid + ")"`. Base `ou=people` ở ví dụ là **DN tương đối** với base đã cấu hình trong `ContextSource`.
+The search method returns a list because LDAP may return multiple entries matching the filter. `LdapQueryBuilder` constructs filters with input values escaped in Spring LDAP's standard way; avoid raw string concatenation such as `"(uid=" + uid + ")"`. The base `ou=people` in the example is a **DN relative** to the base configured in `ContextSource`.
 
-Lợi ích của cách tổ chức này là `UserProfileMapper` không phụ thuộc vào cách tìm entry. Có thể tái sử dụng nó khi `lookup` một DN cụ thể hoặc khi tìm kiếm bằng filter khác.
+The benefit of this structure is that `UserProfileMapper` does not depend on how the entry was found. It can be reused when performing a `lookup` on a specific DN or when searching with a different filter.
 
-## 4. Tự viết accessor để xử lý property có quy tắc riêng
+## 4. Writing a Custom Accessor for Properties with Specific Rules
 
-Đối với các property cần chuẩn hóa, nên viết accessor rõ ràng thay vì rải `getStringAttribute(...)` trong controller, service và mapper. Ví dụ:
+For properties that require normalization, write a clear accessor instead of scattering `getStringAttribute(...)` across controllers, services, and mappers. For example:
 
 ```java
 import java.util.Locale;
@@ -173,20 +173,20 @@ public final class LdapPropertyAccessor {
 }
 ```
 
-Trong hệ thống thật, chuẩn hóa email phải tuân theo chính sách dữ liệu của hệ thống; ví dụ trên minh họa cách đặt một quy tắc chuyển đổi tại một nơi. Với các attribute nhiều giá trị như `memberOf` hoặc `objectClass`, phải dùng `getStringAttributes(...)` và quy định rõ chiến lược xử lý: giữ danh sách, kiểm tra có chứa một giá trị hay chọn theo điều kiện. Không nên gọi `getStringAttribute(...)` rồi ngầm giả định chỉ có một giá trị.
+In a real system, email normalization must follow the system's data policy; the example above illustrates placing a transformation rule in one place. For multi-valued attributes such as `memberOf` or `objectClass`, use `getStringAttributes(...)` and define a clear handling strategy: keep the list, check for containment of a value, or select by condition. Do not call `getStringAttribute(...)` and implicitly assume there is only a single value.
 
-Nếu cần truy cập attribute nhị phân như `jpegPhoto`, kiểm tra kiểu dữ liệu lấy qua `getObjectAttribute(...)` trước khi ép kiểu; không chuyển trực tiếp sang chuỗi bằng `toString()`:
+If you need to access a binary attribute such as `jpegPhoto`, check the data type returned by `getObjectAttribute(...)` before casting; do not convert directly to a string using `toString()`:
 
 ```java
 Object value = entry.getObjectAttribute("jpegPhoto");
 byte[] photo = value instanceof byte[] bytes ? bytes : null;
 ```
 
-## 5. Khi thực sự cần Spring `PropertySource`
+## 5. When You Actually Need a Spring `PropertySource`
 
-Trong Spring Framework, **`PropertySource`** là cơ chế để `Environment` phân giải tên cấu hình như `directory.supportEmail`. Đây là khái niệm khác với property của `UserProfile`. Nếu muốn dùng một entry LDAP chứa **cấu hình ứng dụng** làm nguồn giá trị cho `Environment`, phải viết adapter `PropertySource` riêng và chủ động đăng ký nó.
+In Spring Framework, **`PropertySource`** is the mechanism for `Environment` to resolve configuration names such as `directory.supportEmail`. This is a different concept from `UserProfile` properties. If you want to use an LDAP entry containing **application configuration** as a value source for `Environment`, you must write a custom `PropertySource` adapter and explicitly register it.
 
-Ví dụ giả sử một entry cấu hình có các attribute `o` và `mail`, và ứng dụng chỉ cho phép công bố hai khóa cấu hình:
+For example, suppose a configuration entry has attributes `o` and `mail`, and the application only permits exposing two configuration keys:
 
 ```java
 import java.util.Map;
@@ -218,7 +218,7 @@ public final class LdapEntryPropertySource
 }
 ```
 
-Sau khi đã lấy **entry cấu hình** bằng `LdapTemplate`, có thể đặt phương thức sau trong một thành phần cấu hình để đăng ký nguồn giá trị khi khởi tạo ứng dụng:
+After fetching the **configuration entry** via `LdapTemplate`, you can place the following method in a configuration component to register the property source during application startup:
 
 ```java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -232,38 +232,38 @@ public void registerLdapConfiguration(
 }
 ```
 
-Khi đó `environment.getProperty("directory.supportEmail")` có thể trả về `mail` từ entry cấu hình. `addLast` đặt nguồn này sau các nguồn có độ ưu tiên cao hơn; cách sắp xếp phải phù hợp chính sách cấu hình. Nếu giá trị không tồn tại hoặc chưa được phép ánh xạ, `getProperty(...)` trả `null`, cho phép resolver xét nguồn khác.
+Then `environment.getProperty("directory.supportEmail")` can return `mail` from the configuration entry. `addLast` places this source after higher-priority sources; the ordering must match your configuration policy. If the value does not exist or is not permitted for mapping, `getProperty(...)` returns `null`, allowing the resolver to check other sources.
 
-**Giới hạn quan trọng:** Chỉ dùng ví dụ này với entry cấu hình có vòng đời phù hợp với ứng dụng. Không đưa dữ liệu của từng người dùng vào `Environment` dùng chung toàn ứng dụng: dữ liệu có thể bị truy cập chéo giữa các request. `DirContextAdapter` là ảnh dữ liệu entry tại thời điểm đọc; khi entry trên server thay đổi, property source không tự làm mới. Nếu cần refresh, thiết kế cơ chế tải lại và thay nguồn dữ liệu có kiểm soát.
+**Important limitations:** Only use this pattern for configuration entries whose lifecycle matches the application's. Do not put per-user data into an application-wide `Environment`: data could leak across requests. `DirContextAdapter` is a snapshot of the entry at read time; when the entry changes on the server, the property source does not automatically refresh. If refreshing is needed, design a controlled reload and source-replacement mechanism.
 
-## 6. Những lỗi thường gặp và cách xử lý
+## 6. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `getStringAttribute("mail")` trả `null` | Entry không có `mail`, không đủ quyền đọc, hoặc search chỉ yêu cầu một số attribute | Xác minh schema, ACL và danh sách attribute yêu cầu trong truy vấn |
-| Danh sách nhóm bị thiếu | Dùng phương thức lấy một giá trị hoặc server không cung cấp `memberOf` | Đọc đa trị, kiểm tra schema, hoặc tìm membership từ các entry nhóm |
-| `ClassCastException` khi đọc ảnh | Attribute nhị phân bị giả định là `String` | Dùng accessor dạng object và kiểm tra kiểu |
-| Giá trị trên server không đổi sau `setAttributeValue(...)` | Thay đổi mới nằm trong adapter | Gọi thao tác cập nhật phù hợp của `LdapTemplate` với quyền ghi hợp lệ |
-| Property trong `Environment` không được phân giải | Chưa đăng ký `PropertySource`, khóa không nằm trong whitelist hoặc nguồn bị nguồn khác che | Kiểm tra đăng ký, key ánh xạ và thứ tự `PropertySources` |
-| Tên DN bị lặp base hoặc tìm sai entry | Trộn DN đầy đủ với DN tương đối trong `ContextSource` | Thống nhất quy ước base DN; tạo DN bằng `LdapNameBuilder` khi cần |
+| `getStringAttribute("mail")` returns `null` | Entry lacks `mail`, insufficient read permissions, or the search requested only specific attributes | Verify schema, ACLs, and the list of requested attributes in the query |
+| Group list is incomplete | Used a single-value getter or the server does not provide `memberOf` | Read multi-valued attributes, check schema, or query membership from group entries |
+| `ClassCastException` when reading an image | Binary attribute assumed to be a `String` | Use an object-based accessor and check the runtime type |
+| Server value unchanged after `setAttributeValue(...)` | Changes only exist in the adapter | Call the appropriate `LdapTemplate` update operation with valid write permissions |
+| Property in `Environment` is not resolved | `PropertySource` not registered, key not in allowlist, or shadowed by another source | Check registration, key mapping, and `PropertySources` precedence order |
+| DN has duplicated base or resolves the wrong entry | Mixing full DNs with relative DNs in `ContextSource` | Standardize base DN conventions; build DNs with `LdapNameBuilder` when needed |
 
-Trong bài toán thật, cần thêm các nguyên tắc sau:
+In real-world applications, apply these additional principles:
 
-- **Tôn trọng schema và dữ liệu thiếu:** Không mặc định entry nào cũng có `mail`, `telephoneNumber` hay `memberOf`; chỉ coi là bắt buộc khi đã có ràng buộc nghiệp vụ và kiểm tra rõ ràng.
-- **Giữ nguyên ngữ nghĩa đa trị:** Không phụ thuộc vào thứ tự của attribute LDAP nếu schema không quy định thứ tự; chuẩn hóa hoặc sắp xếp ở tầng ứng dụng khi cần hiển thị ổn định.
-- **Hạn chế dữ liệu nhạy cảm:** Không đưa `userPassword`, token hoặc attribute nội bộ vào `PropertySource`, DTO công khai hay log. Giới hạn thuộc tính được đọc theo nhu cầu và cấu hình kết nối LDAP an toàn bằng TLS/LDAPS.
-- **Phân biệt lỗi kết nối với thiếu dữ liệu:** Lỗi xác thực, quyền hoặc kết nối phải được xử lý riêng; không biến tất cả lỗi thành `null` vì có thể che giấu sự cố thư mục.
+- **Respect schema and missing data:** Do not assume every entry has `mail`, `telephoneNumber`, or `memberOf`; treat fields as required only when backed by business constraints and explicit validation.
+- **Preserve multi-valued semantics:** Do not rely on the ordering of LDAP attributes unless the schema guarantees order; normalize or sort at the application layer when stable display is required.
+- **Restrict sensitive data:** Do not expose `userPassword`, tokens, or internal attributes in `PropertySource`, public DTOs, or logs. Limit queried attributes to what is needed and secure LDAP connections with TLS/LDAPS.
+- **Distinguish connection errors from missing data:** Authentication, authorization, or connection errors must be handled separately; do not turn all errors into `null`, as that can mask directory outages.
 
-## 7. Thử nhanh mapper mà không cần LDAP server
+## 7. Quick Mapper Testing Without an LDAP Server
 
-`DirContextAdapter` có thể tạo trực tiếp trong kiểm thử của mapper để xác minh quy tắc ánh xạ. Việc này kiểm tra logic đọc property, không thay thế kiểm thử tích hợp với schema và server thực tế.
+`DirContextAdapter` can be instantiated directly in mapper tests to verify mapping rules. This tests property-reading logic and does not replace integration testing against an actual schema and server.
 
 ```java
 import org.springframework.ldap.core.DirContextAdapter;
 
 DirContextAdapter entry = new DirContextAdapter();
 entry.setAttributeValue("uid", "an");
-entry.setAttributeValue("cn", "Nguyễn Văn An");
+entry.setAttributeValue("cn", "Nguyen Van An");
 entry.setAttributeValue("mail", "an@example.org");
 entry.setAttributeValues("memberOf", new String[] {
         "cn=engineering,ou=groups,dc=example,dc=org",
@@ -273,14 +273,14 @@ entry.setAttributeValues("memberOf", new String[] {
 UserProfile profile = UserProfileMapper.from(entry);
 
 assert "an".equals(profile.username());
-assert "Nguyễn Văn An".equals(profile.displayName());
+assert "Nguyen Van An".equals(profile.displayName());
 assert profile.groupDns().size() == 2;
 ```
 
-Trong môi trường kiểm thử tự động, nên dùng assertion của JUnit thay cho `assert` của Java vì Java assertion có thể bị tắt khi không bật `-ea`. Tối thiểu cần kiểm tra các trường hợp thiếu `uid`, không có `mail`, không có `memberOf` và attribute nhiều giá trị.
+In automated test environments, use JUnit assertions instead of Java's `assert` keyword, since Java assertions may be disabled when `-ea` is not enabled. At a minimum, test cases with missing `uid`, missing `mail`, missing `memberOf`, and multi-valued attributes.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Trong chủ đề **Resolver và accessor**, `DirContextAdapter` đóng vai trò nguồn dữ liệu entry LDAP, còn lớp mapper/accessor quyết định cách biến attribute thành property. `getStringAttribute(...)` phù hợp với giá trị đơn; `getStringAttributes(...)` dùng cho đa trị; `getObjectAttribute(...)` dành cho giá trị dạng đối tượng. Việc ánh xạ phải phản ánh schema, đặc điểm thiếu dữ liệu và yêu cầu bảo mật.
+In the **Resolvers and Accessors** topic, `DirContextAdapter` acts as the LDAP entry data source, while the mapper/accessor class determines how attributes are transformed into properties. `getStringAttribute(...)` fits single values; `getStringAttributes(...)` is for multi-valued attributes; `getObjectAttribute(...)` is for object-typed values. Mapping must account for schema, missing-data characteristics, and security requirements.
 
-Khi cần đưa dữ liệu LDAP vào hệ thống cấu hình Spring, triển khai `PropertySource` riêng với danh sách khóa cho phép và phạm vi vòng đời phù hợp. Hai trường hợp dùng chung dữ liệu từ adapter nhưng phục vụ mục đích khác nhau: **property của đối tượng nghiệp vụ** và **property cấu hình ứng dụng**.
+When LDAP data needs to feed into Spring's configuration system, implement a dedicated `PropertySource` with an allowlist of keys and an appropriate lifecycle scope. Both use cases share data from the adapter but serve distinct purposes: **domain object properties** and **application configuration properties**.

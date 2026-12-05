@@ -1,87 +1,87 @@
-# Truy cập Java SDK qua client factory khi cần tính năng cấp thấp
+# Accessing the Java SDK via Client Factory When Low-Level Features Are Needed
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trách nhiệm của `CouchbaseRepository`, `CouchbaseOperations`/`CouchbaseTemplate` và **Couchbase Java SDK**.
-2. Lấy `Cluster`, `Bucket`, `Scope` và `Collection` do Spring Data quản lý thông qua `CouchbaseClientFactory`, không khởi tạo kết nối thứ hai cho từng yêu cầu.
-3. Chọn đúng bucket/scope/collection khi gọi API thấp hơn, nhận biết ranh giới mà `CouchbaseClientFactory.withScope(…)` và `getCollection(…)` tác động.
-4. Sử dụng API SDK khi có nhu cầu rõ ràng: đọc/ghi sub-document, CAS, giữ TTL, durability, timeout riêng, SQL++ raw có tham số hoặc truy cập bất đồng bộ/reactive.
-5. Hiểu hệ quả khi đi vòng qua entity converter: tên field JSON, metadata ID/CAS, `@Version`, lifecycle callbacks, kiểm soát kiểu dữ liệu và dịch exception.
-6. Xác định ranh giới transaction, idempotency, quyền truy cập và trách nhiệm giải phóng tài nguyên khi pha trộn API cấp cao với SDK.
+1. Distinguish the responsibilities of `CouchbaseRepository`, `CouchbaseOperations`/`CouchbaseTemplate`, and the **Couchbase Java SDK**.
+2. Obtain `Cluster`, `Bucket`, `Scope`, and `Collection` managed by Spring Data through `CouchbaseClientFactory`, without opening a second connection per request.
+3. Select the exact bucket/scope/collection when calling lower-level APIs, recognizing the boundaries affected by `CouchbaseClientFactory.withScope(…)` and `getCollection(…)`.
+4. Use SDK APIs when there is a clear need: sub-document reads/writes, CAS, preserving TTL, durability, custom timeouts, parameterized raw SQL++, or async/reactive access.
+5. Understand the consequences of bypassing entity converters: JSON field names, ID/CAS metadata, `@Version`, lifecycle callbacks, type control, and exception translation.
+6. Define boundaries for transactions, idempotency, access permissions, and resource cleanup responsibility when mixing high-level APIs with the SDK.
 
-**Phạm vi:** Module `SPRING_DATA_COUCHBASE` tập trung xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; bao gồm thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive để đảm bảo hiệu năng, nhất quán và khả năng vận hành. Bài thuộc chương **Template**, làm rõ cách đi xuống SDK **có chủ đích** mà vẫn giữ hạ tầng Spring Data là nguồn quản lý kết nối và mapping chính.
+**Scope:** The `SPRING_DATA_COUCHBASE` module focuses on building the Couchbase data access layer via document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries—covering bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive API choices to ensure performance, consistency, and operability. This lesson in the **Template** chapter clarifies how to drop down to the SDK **intentionally** while keeping Spring Data infrastructure as the primary connection and mapping manager.
 
-> **Thông điệp trung tâm:** Truy cập SDK qua client factory là mở rộng công cụ, **không** phải lối tắt thay toàn bộ Spring Data. Trước mỗi lần dùng SDK, phải trả lời được: “Tính năng nào Template/repository chưa đáp ứng?”, “Ai giữ kết nối?”, “Ai ánh xạ JSON và metadata?”, “Lệnh này có tham gia transaction mong muốn không?”.
+> **Core takeaway:** Accessing the SDK through the client factory expands your toolkit; it is **not** a shortcut to replace all of Spring Data. Before each SDK usage, answer: "Which feature do Template/repository lack?", "Who holds the connection?", "Who maps JSON and metadata?", and "Does this command participate in the intended transaction?".
 
-## 1. Ba lớp truy cập và tiêu chí chọn API
+## 1. Three Access Layers and API Selection Criteria
 
-Trong ứng dụng Spring Data Couchbase, ta thường gặp ba lớp:
+In a Spring Data Couchbase application, you typically encounter three layers:
 
-| Lớp | Đối tượng thường dùng | Phù hợp nhất khi | Điều cần tự quản lý |
+| Layer | Commonly Used Objects | Best Suited When | What You Must Manage Yourself |
 | --- | --- | --- | --- |
-| Repository | `CouchbaseRepository<T, ID>`, repository reactive | CRUD/query ổn định, phân trang, projection | Quy tắc nghiệp vụ và transaction boundary |
-| Template | `CouchbaseOperations`, `CouchbaseTemplate` | Fluent CRUD, query động, tùy chọn mutation/query, ánh xạ entity | Query, scope/collection override, xử lý lỗi |
-| Couchbase Java SDK | `Cluster`, `Collection`, `GetOptions`, `MutateInOptions`, `QueryOptions` | Chức năng KV/sub-document hoặc option cấp thấp chuyên biệt | JSON/metadata, lỗi SDK, CAS, TTL, timeout, transaction context |
+| Repository | `CouchbaseRepository<T, ID>`, reactive repositories | Stable CRUD/queries, paging, projections | Business rules and transaction boundaries |
+| Template | `CouchbaseOperations`, `CouchbaseTemplate` | Fluent CRUD, dynamic queries, mutation/query options, entity mapping | Queries, scope/collection overrides, error handling |
+| Couchbase Java SDK | `Cluster`, `Collection`, `GetOptions`, `MutateInOptions`, `QueryOptions` | Specialized KV/sub-document features or low-level options | JSON/metadata, SDK errors, CAS, TTL, timeouts, transaction context |
 
-Ví dụ những tác vụ tương ứng:
+Examples of corresponding tasks:
 
 ```java
-// Repository: tìm entity khi đã biết ID.
+// Repository: find entity when ID is known.
 OrderDocument order = repository.findById(id).orElseThrow();
 
-// Template: điều khiển rõ thao tác KV và entity mapping.
+// Template: explicitly control KV operation and entity mapping.
 OrderDocument mapped = operations.findById(OrderDocument.class)
         .one(id);
 
-// SDK: chỉ lấy một đường dẫn bên trong JSON và metadata CAS.
+// SDK: fetch only a single path inside JSON and CAS metadata.
 LookupInResult partial = sdkCollection.lookupIn(
         id, java.util.List.of(LookupInSpec.get("status")));
 String state = partial.contentAs(0, String.class);
 long cas = partial.cas();
 ```
 
-Các biến `repository`, `operations` và `sdkCollection` chỉ minh họa ba tầng khác nhau; mã hoàn chỉnh lấy SDK collection từ factory sẽ có ở phần tiếp theo.
+The variables `repository`, `operations`, and `sdkCollection` merely illustrate the three layers; full code retrieving the SDK collection from the factory follows in the next section.
 
-**Nguyên tắc chọn:** Nếu cần đọc/sửa toàn bộ entity với `@Field`, `@Version` và callbacks, bắt đầu bằng Repository/Template. Nếu chỉ cần thay một trường JSON với `MutateInOptions.preserveExpiry(true)` hoặc đặt `GetOptions.timeout(…)` khác mặc định, SDK có thể giúp diễn đạt trực tiếp hơn.
+**Selection rule:** If you need to read/modify a full entity with `@Field`, `@Version`, and callbacks, start with Repository/Template. If you only need to modify one JSON field with `MutateInOptions.preserveExpiry(true)` or set a non-default `GetOptions.timeout(…)`, the SDK can express it more directly.
 
 ```mermaid
 flowchart TD
-    A["Use case cần truy cập Couchbase"] --> B{"Repository đáp ứng đủ?"}
-    B -- "Có" --> C["Repository"]
-    B -- "Không" --> D{"Template đáp ứng đủ?"}
-    D -- "Có" --> E["CouchbaseOperations / Template"]
-    D -- "Không" --> F["CouchbaseClientFactory"]
-    F --> G["Lấy managed Cluster / Scope / Collection"]
-    G --> H["Chỉ sử dụng API SDK cần thiết"]
-    H --> I["Quản lý JSON, metadata, lỗi và lifecycle"]
+    A["Use case needs Couchbase access"] --> B{"Does Repository suffice?"}
+    B -- "Yes" --> C["Repository"]
+    B -- "No" --> D{"Does Template suffice?"}
+    D -- "Yes" --> E["CouchbaseOperations / Template"]
+    D -- "No" --> F["CouchbaseClientFactory"]
+    F --> G["Obtain managed Cluster / Scope / Collection"]
+    G --> H["Use only the needed SDK API"]
+    H --> I["Manage JSON, metadata, errors, and lifecycle"]
 ```
 
-## 2. CouchbaseClientFactory là gì và quản lý điều gì?
+## 2. What Is CouchbaseClientFactory and What Does It Manage?
 
-`CouchbaseClientFactory` nằm trong package `org.springframework.data.couchbase`. Nó là đường truy cập đến **SDK instance và tài nguyên đã được framework quản lý**; không cần gọi `Cluster.connect(…)` mỗi khi cần thao tác cấp thấp.
+`CouchbaseClientFactory` resides in package `org.springframework.data.couchbase`. It is the access path to **framework-managed SDK instances and resources**; you do not need to call `Cluster.connect(…)` whenever low-level operations are needed.
 
-### 2.1. API chính của factory
+### 2.1. Core Factory API
 
-Theo Javadoc của Spring Data Couchbase, interface cung cấp:
+According to Spring Data Couchbase Javadoc, the interface provides:
 
-| API | Kết quả | Ý nghĩa |
+| API | Result | Meaning |
 | --- | --- | --- |
-| `getCluster()` | `com.couchbase.client.java.Cluster` | Client SDK cấp cluster |
-| `getBucket()` | `Bucket` | Bucket gắn với factory |
-| `getScope()` | `Scope` | Scope gắn với factory |
-| `getCollection(String name)` | `Collection` | Collection tên `name` trong **scope của factory** |
-| `getDefaultCollection()` | `Collection` | Collection mặc định trong phạm vi factory |
-| `withScope(String scopeName)` | `CouchbaseClientFactory` | Factory view đặt sang scope khác, **vẫn cùng bucket** |
-| `getExceptionTranslator()` | `PersistenceExceptionTranslator` | Công cụ hỗ trợ dịch exception của tầng persistence |
-| `close()` | `void` | Đóng tài nguyên do factory sở hữu: **không gọi từ service dùng chung** |
+| `getCluster()` | `com.couchbase.client.java.Cluster` | Cluster-level SDK client |
+| `getBucket()` | `Bucket` | Bucket bound to the factory |
+| `getScope()` | `Scope` | Scope bound to the factory |
+| `getCollection(String name)` | `Collection` | Collection named `name` inside **the factory's scope** |
+| `getDefaultCollection()` | `Collection` | Default collection within the factory's scope |
+| `withScope(String scopeName)` | `CouchbaseClientFactory` | Factory view switched to another scope, **still in the same bucket** |
+| `getExceptionTranslator()` | `PersistenceExceptionTranslator` | Helper for translating persistence-layer exceptions |
+| `close()` | `void` | Closes resources owned by the factory: **never call from shared services** |
 
-**Điểm phải nhớ:** Một `CouchbaseClientFactory` gắn với **một bucket**. `withScope` không đổi bucket, và `getCollection("orders")` chỉ chọn collection trong scope của factory đang dùng. Nếu ứng dụng thực sự dùng nhiều bucket, phải có cấu hình client factory/template phù hợp cho từng bucket; không tự thêm `.withBucket(…)` vì interface không cung cấp phương thức đó.
+**Key point to remember:** One `CouchbaseClientFactory` is bound to **one bucket**. `withScope` does not change the bucket, and `getCollection("orders")` only selects a collection inside the active factory's scope. If an application genuinely uses multiple buckets, configure dedicated client factories/templates per bucket; do not append `.withBucket(…)` because the interface has no such method.
 
-### 2.2. Lấy factory từ CouchbaseOperations
+### 2.2. Obtaining the Factory from CouchbaseOperations
 
-Cách này giúp SDK access đi theo cùng nguồn cấu hình với Template hiện có:
+This ensures SDK access shares the same configuration source as the existing Template:
 
 ```java
 import org.springframework.data.couchbase.CouchbaseClientFactory;
@@ -108,41 +108,41 @@ public class CouchbaseSdkAccess {
 }
 ```
 
-`CouchbaseOperations.getCouchbaseClientFactory()` trả factory nền của Template. Khi ứng dụng dùng nhiều Template/bucket, phải inject **đúng** `CouchbaseOperations` của ngữ cảnh nghiệp vụ. Không dựa vào sự trùng tên bean hoặc bucket mặc định một cách ngầm định trong hệ thống đa nguồn dữ liệu.
+`CouchbaseOperations.getCouchbaseClientFactory()` returns the Template's underlying factory. When an application uses multiple Templates/buckets, inject the **exact** `CouchbaseOperations` for the business context. Do not rely implicitly on bean naming or a default bucket in multi-source systems.
 
-### 2.3. Hai con đường tương đương để chọn collection
+### 2.3. Two Equivalent Ways to Select a Collection
 
 ```java
 CouchbaseClientFactory factory =
         operations.getCouchbaseClientFactory();
 
-// Dùng scope-bound factory.
+// Use scope-bound factory.
 com.couchbase.client.java.Collection a =
         factory.withScope("commerce").getCollection("orders");
 
-// Đi từ Bucket SDK đã được quản lý.
+// Navigate from the managed SDK Bucket.
 com.couchbase.client.java.Collection b =
         factory.getBucket().scope("commerce").collection("orders");
 ```
 
-Cả hai biểu thị đường đến `appdata.commerce.orders` nếu factory đang gắn bucket `appdata`. Không được giả định `factory.getCollection("orders")` sẽ luôn chọn `commerce.orders`: điều đó chỉ đúng nếu **scope hiện tại của factory** là `commerce`.
+Both resolve to `appdata.commerce.orders` if the factory is bound to bucket `appdata`. Never assume `factory.getCollection("orders")` always selects `commerce.orders`: that is only true when the **factory's current scope** is `commerce`.
 
-### 2.4. Vòng đời: nhận handle, đừng tự đóng
+### 2.4. Lifecycle: Borrow the Handle, Never Close It Yourself
 
-Factory và SDK client thường thuộc lifecycle của Spring container. Service hoặc adapter chỉ **dùng lại**:
+The factory and SDK clients normally belong to the Spring container lifecycle. Services or adapters only **reuse** them:
 
-- **Không** tạo một `Cluster.connect(…)` mới trong mỗi request, trừ khi có kiến trúc client độc lập được quản lý rõ.
-- **Không** gọi `factory.close()`, `factory.getCluster().disconnect()` hoặc shutdown environment từ method xử lý request; việc đó có thể làm hỏng các request khác dùng chung client.
-- `withScope("commerce")` trả một factory view; không nên tự đóng view ấy khi nó chia sẻ SDK instance do framework quản lý. Để Spring quản lý việc đóng tài nguyên.
-- Có thể giữ `Collection` handle dùng chung trong adapter khi scope/collection cố định; handle không phải một TCP connection riêng cần đóng sau mỗi lệnh.
+- **Do not** create a new `Cluster.connect(…)` on every request unless an explicit independent client architecture is intentionally managed.
+- **Do not** call `factory.close()`, `factory.getCluster().disconnect()`, or shut down the environment from a request-handling method; doing so breaks other requests sharing the client.
+- `withScope("commerce")` returns a factory view; do not close that view yourself when it shares framework-managed SDK instances. Let Spring manage resource shutdown.
+- You can retain a shared `Collection` handle inside an adapter when scope/collection are fixed; the handle is not a separate TCP connection requiring closing after every command.
 
-Nếu tự bootstrap client bên ngoài Spring, **chính** code tạo nó phải quản lý shutdown ở cấp ứng dụng; hai mô hình sở hữu này không được trộn tùy tiện.
+If bootstrapping a client yourself outside Spring, **the exact code** that created it must manage shutdown at the application level; never mix these two ownership models arbitrarily.
 
-## 3. Entity mapping và dữ liệu mẫu
+## 3. Entity Mapping and Sample Data
 
-Giả sử hệ thống quản lý tồn kho trong bucket `appdata`, scope `commerce`, collection `inventory`. Document ID: `sku::P1001`.
+Suppose an inventory system uses bucket `appdata`, scope `commerce`, collection `inventory`. Document ID: `sku::P1001`.
 
-Document JSON minh họa:
+Illustrative JSON document:
 
 ```json
 {
@@ -155,7 +155,7 @@ Document JSON minh họa:
 }
 ```
 
-`_class` là ví dụ metadata kiểu mà Spring Data có thể thêm, tùy converter và cấu hình. Document ID `sku::P1001` và CAS nằm trong metadata Couchbase; chúng không nhất thiết là field JSON. 
+`_class` is an example of type metadata that Spring Data may add depending on converters and configuration. Document ID `sku::P1001` and CAS live in Couchbase metadata; they are not necessarily JSON fields.
 
 Entity:
 
@@ -219,13 +219,13 @@ public class InventoryDocument {
 }
 ```
 
-Dùng Template, Spring Data ánh xạ `available_qty` trong JSON về `availableQty` của Java. Khi dùng SDK `lookupIn` hay `mutateIn`, phải truyền tên đường dẫn **thực sự trong JSON**, tức `"available_qty"`, không phải `"availableQty"`.
+With Template, Spring Data maps JSON `available_qty` to Java `availableQty`. When using SDK `lookupIn` or `mutateIn`, pass the **actual field path inside JSON**, i.e., `"available_qty"`, not `"availableQty"`.
 
-`@Version` map CAS để bảo vệ optimistic locking khi dùng thao tác Spring Data hỗ trợ. SDK raw **không** tự gọi converter Spring Data để điền hoặc cập nhật field `version` trong entity. Nếu adapter đã sửa document bằng SDK, mọi entity đọc trước đó có CAS cũ sẽ trở thành stale; cần đọc lại trước lần ghi tiếp theo.
+`@Version` maps CAS to protect optimistic locking when using supported Spring Data operations. The raw SDK does **not** automatically invoke Spring Data converters to populate or update the entity's `version` field. If an adapter modified the document via the SDK, any previously read entity holding the old CAS becomes stale and must be re-read before the next write.
 
-## 4. Bắt đầu bằng Template: không đi xuống SDK khi không cần
+## 4. Start with Template: Do Not Drop Down to the SDK Unnecessarily
 
-Giả sử chỉ cần xem số lượng tồn kho theo ID và cập nhật toàn bộ entity có CAS:
+Suppose you just need to check inventory by ID and update the entire entity with CAS:
 
 ```java
 import java.util.NoSuchElementException;
@@ -242,7 +242,7 @@ public InventoryDocument changeStateWithTemplate(
             .one(id);
 
     if (current == null) {
-        throw new NoSuchElementException("Không tồn tại SKU " + id);
+        throw new NoSuchElementException("SKU does not exist: " + id);
     }
 
     current.setState(newState);
@@ -250,15 +250,15 @@ public InventoryDocument changeStateWithTemplate(
 }
 ```
 
-Ưu điểm: Spring Data quản lý mapping `@Field`, metadata `@Id`/`@Version` và cơ chế optimistic locking của `save`. Không cần raw `JsonObject` chỉ để đổi một trạng thái đơn giản khi toàn bộ entity và quy tắc domain đều đã sẵn.
+Advantage: Spring Data manages `@Field` mapping, `@Id`/`@Version` metadata, and `save`'s optimistic locking. There is no need for raw `JsonObject` just to change a simple status when the full entity and domain rules are already in place.
 
-Tuy nhiên, khi document lớn và cần thay **chỉ một đường dẫn**, hoặc muốn kết hợp option `preserveExpiry`, per-operation timeout và CAS ở cấp KV, SDK sub-document là lựa chọn thích hợp để cân nhắc.
+However, when a document is large and only **one path** needs updating, or you want to combine `preserveExpiry`, per-operation timeouts, and KV-level CAS, the SDK sub-document API is worth considering.
 
-## 5. Đọc một phần JSON bằng lookupIn
+## 5. Reading Partial JSON with lookupIn
 
-Sub-document API cho phép chỉ lấy các đường dẫn JSON cần thiết thay vì yêu cầu toàn bộ document. Nó là thao tác key-value theo ID, **không đòi secondary index**.
+The sub-document API lets you fetch only needed JSON paths instead of requesting the entire document. It is a key-value operation by ID and **does not require a secondary index**.
 
-### 5.1. Ví dụ lấy số lượng và trạng thái
+### 5.1. Example Retrieving Quantity and Status
 
 ```java
 package com.example.stock;
@@ -309,15 +309,15 @@ public class InventorySubdocReader {
 }
 ```
 
-Cần lưu ý:
+Keep in mind:
 
-- Các path `available_qty` và `state` là **tên field JSON**. Chúng không được converter từ `@Field` tự đổi tên khi dùng SDK.
-- `result.contentAs(0, Number.class)` lấy giá trị của spec vị trí 0; spec vị trí 1 tương ứng `state`.
-- `result.cas()` là CAS của document ở thời điểm đọc; đây là metadata, không phải một property JSON.
-- Nếu thiếu document hoặc path, SDK có thể ném các exception tương ứng; không biến chúng thành số lượng `0` vì `0` là giá trị tồn kho hợp lệ.
-- `InventorySnapshot` là read model của adapter, không phải entity dùng `operations.save(snapshot)`.
+- Paths `available_qty` and `state` are **JSON field names**. They are not automatically renamed by `@Field` converters when using the SDK.
+- `result.contentAs(0, Number.class)` reads the value of spec index 0; spec index 1 corresponds to `state`.
+- `result.cas()` is the document's CAS at read time; this is metadata, not a JSON property.
+- If the document or path is missing, the SDK may throw corresponding exceptions; never turn them into quantity `0` because `0` is a valid stock level.
+- `InventorySnapshot` is an adapter read model, not an entity to pass to `operations.save(snapshot)`.
 
-### 5.2. Nếu chỉ cần biết field tồn tại
+### 5.2. When Only Checking Whether a Field Exists
 
 ```java
 import com.couchbase.client.java.kv.LookupInSpec;
@@ -328,13 +328,13 @@ boolean hasInventoryField = inventory.lookupIn(
         .exists(0);
 ```
 
-`LookupInSpec.exists("available_qty")` chỉ kiểm tra sự tồn tại của path; nó không đọc giá trị số. Điều đó khác `existsById` của Template, vốn kiểm tra **toàn bộ document ID**. Với `LookupInSpec.get` trên path không tồn tại, cần xử lý lỗi path-not-found phù hợp.
+`LookupInSpec.exists("available_qty")` checks only whether the path exists; it does not read the numeric value. This differs from Template's `existsById`, which checks **the entire document ID**. With `LookupInSpec.get` on a missing path, handle path-not-found errors appropriately.
 
-## 6. Chỉ sửa một phần document bằng mutateIn + CAS
+## 6. Updating Only Part of a Document with mutateIn + CAS
 
-Xét một thao tác đặt trước tồn kho: đọc `available_qty` và `state`, kiểm tra đơn còn hoạt động và còn đủ hàng, sau đó giảm số lượng còn lại.
+Consider an inventory reservation operation: read `available_qty` and `state`, check the item is active with enough stock, then decrement the remaining quantity.
 
-### 6.1. Một mutation sub-document có điều kiện
+### 6.1. A Conditional Sub-Document Mutation
 
 ```java
 package com.example.stock;
@@ -358,11 +358,11 @@ public class InventoryReservationAdapter {
         this.inventory = inventory;
     }
 
-    // Một lần thử; xung đột CAS để tầng use case quyết định.
+    // Single attempt; CAS conflicts are handled by the use-case layer.
     public long reserveOnce(String documentId, long requested) {
         if (requested <= 0) {
             throw new IllegalArgumentException(
-                    "requested phải lớn hơn 0");
+                    "requested must be greater than 0");
         }
 
         LookupInResult snapshot = inventory.lookupIn(
@@ -377,10 +377,10 @@ public class InventoryReservationAdapter {
 
         if (!"ACTIVE".equals(state)) {
             throw new IllegalStateException(
-                    "SKU chưa sẵn sàng để đặt hàng");
+                    "SKU is not ready for ordering");
         }
         if (available < requested) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient inventory");
         }
 
         long remaining = available - requested;
@@ -396,23 +396,23 @@ public class InventoryReservationAdapter {
                         .timeout(Duration.ofSeconds(3)));
 
         long newCas = result.cas();
-        // Ghi metric CAS mới nếu cần; không coi là số tuần tự.
+        // Record new CAS metric if needed; do not treat as a sequential counter.
         return remaining;
     }
 }
 ```
 
-Ví dụ gộp ba yêu cầu cấp thấp vào cùng mutation:
+The example combines multiple low-level requirements in one mutation:
 
-1. `cas(snapshot.cas())`: nếu worker khác đã cập nhật document sau bước đọc, lệnh bị từ chối; tránh ghi dựa trên tồn kho cũ.
-2. `preserveExpiry(true)`: giữ mốc hết hạn đang có thay vì vô tình xóa/gia hạn expiry.
-3. `durability(MAJORITY)`: chờ cluster xác nhận mutation theo mức majority phù hợp.
-4. `timeout(Duration.ofSeconds(3))`: timeout riêng cho mutation này theo SDK, không phải deadline toàn bộ use case.
-5. `MutateInSpec.replace("available_qty", remaining)`: chỉ sửa đường dẫn đã tồn tại, **không thay toàn bộ JSON**, giữ các trường `_class`, tenant và trường mới chưa biết.
+1. `cas(snapshot.cas())`: if another worker updated the document after the read step, the command is rejected; prevents writing based on stale stock.
+2. `preserveExpiry(true)`: preserves the existing expiration deadline instead of accidentally clearing or extending expiry.
+3. `durability(MAJORITY)`: waits for cluster acknowledgment at the appropriate majority level.
+4. `timeout(Duration.ofSeconds(3))`: SDK timeout specific to this mutation, not the overall use-case deadline.
+5. `MutateInSpec.replace("available_qty", remaining)`: edits only an existing path, **without replacing the whole JSON**, preserving `_class`, tenant, and unknown new fields.
 
-**Ranh giới của ví dụ:** Phép tính `available - requested` và quyết định trạng thái được bảo vệ bằng CAS cho một document. Nó **chưa** bảo đảm mỗi yêu cầu đặt hàng chỉ trừ tồn kho đúng một lần khi client retry sau timeout hoặc đã có side effect ngoài Couchbase. Production cần command/reservation ID ổn định, idempotency và có thể cần transaction với document đơn hàng.
+**Boundary of the example:** The `available - requested` calculation and state check are protected by CAS for one document. It does **not yet** guarantee each order request deducts stock exactly once if a client retries after a timeout or if external side effects exist outside Couchbase. Production needs deterministic command/reservation IDs, idempotency, and possibly transactions with the order document.
 
-### 6.2. Xử lý CAS conflict khác timeout
+### 6.2. Handling CAS Conflicts Differently from Timeouts
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -429,24 +429,24 @@ public long reserveWithLimitedCasRetry(
             if (attempt == 3) {
                 throw conflict;
             }
-            // Vòng sau phải ĐỌC LẠI trạng thái và CAS.
+            // Next iteration must RE-READ state and CAS.
         }
     }
     throw new IllegalStateException("Unreachable");
 }
 ```
 
-Chỉ bắt `CasMismatchException` cho retry CAS trong ví dụ. **Không** bắt mọi exception và retry: timeout ghi có thể xảy ra khi mutation đã được server áp dụng, rồi việc retry làm trừ hàng lần thứ hai. Nếu nghiệp vụ không cho phép kết quả chưa chắc chắn, phải thiết kế cơ chế idempotency và đối soát bằng reservation ID.
+The example catches only `CasMismatchException` for CAS retries. **Never** catch all exceptions and retry: a write timeout can occur after the server already applied the mutation, causing the retry to deduct stock a second time. If business rules cannot tolerate uncertain outcomes, design an idempotency and reconciliation mechanism using a reservation ID.
 
-### 6.3. Điều gì xảy ra với optimistic locking của Spring Data?
+### 6.3. What Happens to Spring Data's Optimistic Locking?
 
-Giả sử service A dùng `operations.findById(InventoryDocument.class).one(id)` và nhận entity có CAS A. Service B dùng SDK `mutateIn` đổi `available_qty`, làm CAS thành B. Nếu A tiếp tục `operations.save(entityA)` với `@Version` A, optimistic locking phải phát hiện CAS cũ và từ chối (trên đường ghi hỗ trợ CAS).
+Suppose service A uses `operations.findById(InventoryDocument.class).one(id)` and gets an entity with CAS A. Service B uses SDK `mutateIn` to update `available_qty`, advancing CAS to B. If A proceeds to call `operations.save(entityA)` with `@Version` A, optimistic locking must detect the stale CAS and reject it (on CAS-checked write paths).
 
-Đây là **hành vi đúng**. Không copy số CAS B một cách tùy tiện vào entity A để vượt kiểm tra: A vẫn chưa đọc lại field tồn kho và chưa áp dụng lại quy tắc nghiệp vụ.
+This is the **correct behavior**. Never arbitrarily copy CAS B onto entity A to bypass the check: A still hasn't re-read the stock field or re-evaluated business rules.
 
-## 7. TTL, expiry và option cấp thấp
+## 7. TTL, Expiry, and Low-Level Options
 
-Một số vấn đề metadata không thể suy ra chỉ từ body JSON. SDK cho phép lấy expiry khi đọc:
+Certain metadata details cannot be inferred from the JSON body alone. The SDK allows retrieving expiry on read:
 
 ```java
 import java.time.Instant;
@@ -463,14 +463,14 @@ Optional<Instant> expiry = loaded.expiryTime();
 long cas = loaded.cas();
 ```
 
-- `withExpiry(true)` yêu cầu SDK lấy metadata expiry nếu có.
-- `expiryTime()` trả `Optional<Instant>` cho thời điểm hết hạn; không có expiry thì có thể rỗng.
-- `cas()` cho biết CAS hiện hành của document.
-- Không trộn TTL với timeout: expiry là **vòng đời document**, còn `GetOptions.timeout` là khoảng client chờ câu lệnh.
+- `withExpiry(true)` asks the SDK to fetch expiry metadata if present.
+- `expiryTime()` returns `Optional<Instant>` for the expiration instant; it may be empty if there is no expiry.
+- `cas()` provides the document's current CAS.
+- Never confuse TTL with timeout: expiry is **document lifecycle**, whereas `GetOptions.timeout` is how long the client waits for the command.
 
-Khi thay nội dung một document có TTL cố định, `preserveExpiry(true)` phù hợp nếu nghiệp vụ muốn **không gia hạn**. Nếu cần sliding expiration, hãy đặt expiry mới rõ ràng bằng option tương ứng hoặc tác vụ `touch`; hai chính sách khác nhau đáng kể.
+When replacing content of a document with a fixed TTL, `preserveExpiry(true)` fits if business rules require **not extending** lifetime. If sliding expiration is desired, explicitly set a new expiry using the corresponding option or a `touch` call; the two policies differ significantly.
 
-Ví dụ tạo token tạm bằng SDK:
+Example creating a temporary token using the SDK:
 
 ```java
 import java.time.Duration;
@@ -490,15 +490,15 @@ tokens.insert(
                 .expiry(Duration.ofMinutes(15)));
 ```
 
-`tokens` ở ví dụ được lấy từ factory hiện có, không tự mở cluster khác. Dùng `insert` để không ghi đè token trùng ID. Nếu bị timeout sau khi gửi, kết quả có thể không chắc chắn; dùng request ID để đối soát chứ không tự thay ID và tạo token mới.
+`tokens` in the example comes from the existing factory without opening another cluster. Use `insert` to avoid overwriting a duplicate-ID token. If a timeout occurs after sending, the outcome may be ambiguous; use the request ID to reconcile instead of swapping the ID and creating a second token.
 
-Nếu cùng document được Template quản lý bởi `@Document(expiry=...)` hoặc Couchbase bucket/collection có `maxExpiry`, cần đối chiếu ưu tiên cấu hình và hành vi update. SDK raw không tự áp dụng annotation của Spring Data khi ghi.
+If the same document is also managed by Template via `@Document(expiry=...)` or the Couchbase bucket/collection has `maxExpiry`, cross-check config precedence and update behavior. The raw SDK does not automatically apply Spring Data annotations on writes.
 
-## 8. SQL++ raw và QueryOptions khi Fluent Query chưa đủ
+## 8. Raw SQL++ and QueryOptions When Fluent Query Is Insufficient
 
-Template `findByQuery` thường phù hợp khi muốn trả entity và dùng `QueryCriteria`. Đôi khi cần truy vấn aggregate đặc biệt, hint, profiling hoặc timeout riêng chưa được biểu đạt tiện lợi ở fluent builder. Khi đó `factory.getCluster().query(…)` là đường SDK.
+Template `findByQuery` usually fits when returning entities and using `QueryCriteria`. Occasionally you need specialized aggregate queries, hints, profiling, or custom timeouts not conveniently expressed in the fluent builder. In those cases, `factory.getCluster().query(…)` is the SDK path.
 
-### 8.1. Ví dụ aggregate số lượng tồn kho theo tenant
+### 8.1. Example Aggregating Inventory Quantities by Tenant
 
 ```java
 package com.example.stock;
@@ -551,9 +551,9 @@ public class InventoryReportGateway {
 }
 ```
 
-Đây là code minh họa Java 17+ với text block và `Stream.toList()`. Câu SQL++ dùng tên **bucket.scope.collection đầy đủ**, nên không phụ thuộc vào scope hiện tại của factory. Named parameter `$tenantId` được truyền bằng `QueryOptions.parameters(…)`; không nối trực tiếp giá trị người dùng vào SQL++.
+This is Java 17+ illustrative code using text blocks and `Stream.toList()`. The SQL++ query uses the **full bucket.scope.collection** path, so it does not depend on the factory's current scope. Named parameter `$tenantId` is passed via `QueryOptions.parameters(…)`; never concatenate user values directly into SQL++.
 
-Cần xác thực `tenantId` từ security context, không tin input tùy ý. Index cho filter và GROUP BY phụ thuộc workload; ví dụ ban đầu:
+Validate `tenantId` from the security context rather than trusting arbitrary input. Indexes for filters and GROUP BY depend on workload; initial example:
 
 ```sql
 CREATE INDEX `idx_inventory_tenant_state_qty`
@@ -561,19 +561,19 @@ ON `appdata`.`commerce`.`inventory`
     (tenantId, state, available_qty);
 ```
 
-Khi tối ưu, dùng `EXPLAIN` với chính câu query thực tế và đo chi phí index scan, sort/aggregate và dữ liệu trả về. `REQUEST_PLUS` giúp query chờ index bắt kịp mutation theo mức yêu cầu, nhưng có thể tăng latency; **không** thay CAS hoặc transaction.
+When tuning, run `EXPLAIN` on the actual query and measure index scan, sort/aggregate, and returned payload costs. `REQUEST_PLUS` makes the query wait for indexes to catch up with mutations to the requested level, which can increase latency; it does **not** replace CAS or transactions.
 
-### 8.2. Khác biệt giữa kết quả SDK và Spring Data
+### 8.2. Differences Between SDK Results and Spring Data
 
-`QueryResult.rowsAsObject()` trả `List<JsonObject>`. Nó **không** tự ánh xạ thành `InventoryDocument`, không tự điền `@Id` hay `@Version`, và không gọi Spring Data lifecycle callbacks.
+`QueryResult.rowsAsObject()` returns `List<JsonObject>`. It does **not** automatically map to `InventoryDocument`, does not populate `@Id` or `@Version`, and does not invoke Spring Data lifecycle callbacks.
 
-Thêm nữa, kết quả aggregate như `SUM(available_qty)` **không** đại diện một document hoàn chỉnh. Mapping đúng thường là DTO `InventoryGroup`, không phải entity dùng để `save`.
+Furthermore, aggregate results like `SUM(available_qty)` do **not** represent a complete document. The proper mapping is usually a DTO such as `InventoryGroup`, not an entity meant for `save`.
 
-Nếu vẫn cần một entity Spring Data từ raw JSON, phải quản lý đúng mapping metadata và converter, không chỉ cast `JsonObject` sang Java object. Trong đa số trường hợp, dùng Template để đọc entity đầy đủ hoặc đưa raw aggregate về DTO riêng sẽ rõ nghĩa hơn.
+If you still need a Spring Data entity from raw JSON, manage mapping metadata and converters properly instead of merely casting `JsonObject` to a Java object. In most cases, using Template to read full entities or mapping raw aggregates to dedicated DTOs is much clearer.
 
-## 9. Thao tác cấp thấp có thể dùng async hoặc reactive
+## 9. Low-Level Operations Can Be Synchronous, Async, or Reactive
 
-Từ `com.couchbase.client.java.Collection`, Couchbase Java SDK cho phép dùng API đồng bộ, bất đồng bộ hoặc reactive trên **cùng managed collection handle**:
+From `com.couchbase.client.java.Collection`, the Couchbase Java SDK lets you use synchronous, asynchronous, or reactive APIs on **the same managed collection handle**:
 
 ```java
 import java.util.List;
@@ -583,104 +583,104 @@ import com.couchbase.client.java.kv.LookupInResult;
 import com.couchbase.client.java.kv.LookupInSpec;
 import reactor.core.publisher.Mono;
 
-// Đồng bộ: kết quả trực tiếp.
+// Synchronous: direct result.
 LookupInResult blockingResult = inventory.lookupIn(
         "sku::P1001",
         List.of(LookupInSpec.get("available_qty")));
 
-// Async: CompletableFuture từ SDK.
+// Async: CompletableFuture from the SDK.
 CompletableFuture<LookupInResult> future = inventory.async()
         .lookupIn("sku::P1001",
                 List.of(LookupInSpec.get("available_qty")));
 
-// Reactive: publisher Reactor từ SDK.
+// Reactive: Reactor publisher from the SDK.
 Mono<LookupInResult> publisher = inventory.reactive()
         .lookupIn("sku::P1001",
                 List.of(LookupInSpec.get("available_qty")));
 ```
 
-`inventory` trong snippet là SDK collection được lấy từ factory. Với Spring WebFlux, ưu tiên **trả publisher** từ service, tránh gọi `.block()` trên event loop. Một publisher có thể thực thi lại nếu subscribe nhiều lần; đối với mutation cần idempotency, đặc biệt khi caller retry.
+`inventory` in the snippet is an SDK collection obtained from the factory. With Spring WebFlux, prefer **returning the publisher** from services and avoid calling `.block()` on the event loop. A publisher can re-execute if subscribed multiple times; mutations need idempotency, especially when callers retry.
 
-Nếu dữ liệu là entity Spring Data và không có nhu cầu SDK đặc biệt, `ReactiveCouchbaseOperations` vẫn là lựa chọn thuận tiện vì giữ converter, repository integration và các quy ước mapping. Không chuyển toàn bộ ứng dụng sang raw SDK chỉ vì có một lệnh `lookupIn`.
+If the data is a Spring Data entity and no special SDK feature is needed, `ReactiveCouchbaseOperations` remains convenient because it preserves converters, repository integration, and mapping conventions. Never rewrite the entire application on the raw SDK just because one command uses `lookupIn`.
 
-### 9.1. Không trộn ownership của reactive và async
+### 9.1. Do Not Mix Reactive and Async Ownership
 
-- `CompletableFuture`: caller nhận completion/error của operation SDK; cần quản lý timeout và callback, tránh fire-and-forget không quan sát.
-- `Mono`: caller/subscriber quản lý subscription, cancellation và lỗi trong Reactor pipeline.
-- `Flux`: trả nhiều kết quả, cần giới hạn concurrency và tránh unbounded buffering.
-- Timeout/hủy ở tầng client không bảo đảm mutation đã gửi được **rollback** trên Couchbase Server.
+- `CompletableFuture`: caller receives SDK operation completion/error; manage timeouts and callbacks, avoiding unobserved fire-and-forget.
+- `Mono`: caller/subscriber manages subscription, cancellation, and errors inside the Reactor pipeline.
+- `Flux`: emits multiple results; cap concurrency and avoid unbounded buffering.
+- Client-level timeouts/cancellations do not guarantee a mutation already sent is **rolled back** on Couchbase Server.
 
-Trong một adapter nên chọn một mô hình chủ đạo (imperative/async/reactive) phù hợp với tầng gọi, và giữ quy tắc xử lý lỗi nhất quán.
+Inside an adapter, choose one primary model (imperative/async/reactive) matching the calling layer, and keep error-handling conventions consistent.
 
-## 10. Spring Data mapping, callback và exception không tự theo raw SDK
+## 10. Spring Data Mapping, Callbacks, and Exceptions Do Not Automatically Follow the Raw SDK
 
-Đây là khác biệt có thể làm phát sinh bug nghiêm trọng:
+This difference can cause serious bugs:
 
-| Vấn đề | Template / Repository | Java SDK trực tiếp |
+| Aspect | Template / Repository | Direct Java SDK |
 | --- | --- | --- |
-| Mapping `@Document` / `@Field` | Có converter của Spring Data | SDK đọc/ghi JSON theo path/body mà code cung cấp |
-| ID từ document key | Có quy tắc map `@Id` | Caller biết ID hoặc lấy metadata/query alias |
-| CAS vào `@Version` | Được Spring Data mapping khi đọc | Lấy `GetResult.cas()`/`LookupInResult.cas()` và tự truyền vào option |
-| Entity callbacks/auditing | Theo Spring Data entity lifecycle tương ứng | Không tự chạy callbacks |
-| Custom conversions | Theo converter đã đăng ký trong Spring Data | Serializer/transcoder SDK có cơ chế riêng |
-| Exception translation | Qua Spring Data/Spring DAO khi áp dụng | Exception từ Couchbase SDK, ví dụ `CasMismatchException` |
-| Transaction Spring | Tham gia khi operation/framework hỗ trợ | Không mặc nhiên tham gia Spring transaction context |
-| TTL annotation | Có thể được Spring Data áp dụng | Phải đặt expiry/preserveExpiry trực tiếp hoặc dựa policy server |
+| `@Document` / `@Field` mapping | Handled by Spring Data converters | SDK reads/writes JSON by paths/bodies supplied in code |
+| ID from document key | Follows `@Id` mapping rules | Caller knows ID or retrieves metadata/query alias |
+| CAS into `@Version` | Mapped by Spring Data on read | Read `GetResult.cas()`/`LookupInResult.cas()` and pass to options manually |
+| Entity callbacks/auditing | Follows Spring Data entity lifecycle | Callbacks do not run automatically |
+| Custom conversions | Uses converters registered in Spring Data | SDK serializer/transcoder has its own mechanism |
+| Exception translation | Translated via Spring Data/Spring DAO where applicable | Couchbase SDK exceptions, e.g., `CasMismatchException` |
+| Spring transactions | Participates when operation/framework supports it | Does not implicitly join Spring transaction context |
+| TTL annotations | Can be applied by Spring Data | Must pass expiry/preserveExpiry directly or rely on server policy |
 
-### 10.1. Sai field name vì nhầm Java property với JSON
+### 10.1. Wrong Field Name from Confusing Java Property with JSON
 
-Entity có:
+Entity has:
 
 ```java
 @Field("available_qty")
 private long availableQty;
 ```
 
-Đường path SDK đúng là `"available_qty"`. Nếu code gọi `MutateInSpec.upsert("availableQty", 9)` thì có thể tạo thêm field **khác** trong JSON. Sau này Spring Data vẫn đọc `available_qty`, khiến bên SDK và bên Template nhìn ra hai số lượng khác nhau.
+The correct SDK path is `"available_qty"`. If code calls `MutateInSpec.upsert("availableQty", 9)`, it can create a **separate** field in the JSON. Later Spring Data still reads `available_qty`, causing SDK code and Template code to see two different quantities.
 
-**Hướng bảo vệ:** tập trung tên field JSON và keyspace ở một adapter đã kiểm thử, không rải raw string trong nhiều service. Khi đổi schema, cần cùng lúc cập nhật converter, SDK path và migration dữ liệu.
+**Protection strategy:** centralize JSON field names and keyspaces in one tested adapter rather than scattering raw strings across services. When schemas change, update converters, SDK paths, and data migrations together.
 
-### 10.2. Bypass callback/auditing
+### 10.2. Bypassing Callbacks/Auditing
 
-Ví dụ ứng dụng có callback Spring Data tự điền `updatedAt` hoặc validate trước khi lưu. Lệnh SDK `mutateIn` chỉ thay `available_qty` sẽ không tự gọi callback đó. Nếu audit yêu cầu trường cập nhật mới nhất, đưa việc cập nhật `updatedAt` vào cùng thao tác sub-document hoặc định nghĩa cơ chế giám sát khác.
+Suppose the application has a Spring Data callback populating `updatedAt` or validating before save. An SDK `mutateIn` call updating only `available_qty` will not invoke that callback. If auditing requires the latest update timestamp, include `updatedAt` in the same sub-document operation or define another tracking mechanism.
 
-Đừng nghĩ rằng SDK cấp thấp ít code đồng nghĩa mọi invariant đã được Spring Data bảo vệ.
+Never assume less code with the low-level SDK means all Spring Data invariants remain enforced.
 
-### 10.3. Exception translation
+### 10.3. Exception Translation
 
-Factory có `getExceptionTranslator()` để hỗ trợ chuyển exception persistence thành kiểu `DataAccessException`. Khi viết adapter raw SDK, có thể chủ động dịch lỗi qua Spring nếu cần thống nhất hợp đồng, nhưng phải dùng theo contract của translator cụ thể và giữ nguyên ý nghĩa lỗi:
+The factory provides `getExceptionTranslator()` to help translate persistence exceptions into `DataAccessException` types. When writing a raw SDK adapter, you can explicitly translate errors through Spring to unify contracts, while respecting the translator's contract and preserving error semantics:
 
-- CAS mismatch khác document not found.
-- Path not found khác document tồn tại nhưng giá trị bằng 0.
-- Timeout khác duplicate key hoặc lỗi quyền.
-- Ambiguous mutation/commit outcome không thể mặc định thành thất bại chắc chắn.
+- CAS mismatch differs from document not found.
+- Path not found differs from an existing document whose value is 0.
+- Timeout differs from duplicate key or permission error.
+- Ambiguous mutation/commit outcomes must not default to definite failure.
 
-Không bắt tất cả `Exception` rồi trả `null`/danh sách rỗng. Điều đó làm mất khả năng đối soát dữ liệu và quan sát vận hành.
+Never catch all `Exception` types and return `null`/empty lists. That destroys data reconciliation and operational observability.
 
-## 11. Transaction: ranh giới đặc biệt khi pha trộn Template và SDK
+## 11. Transactions: Special Boundaries When Mixing Template and SDK
 
-Một điểm dễ sai là gọi SDK raw **bên trong** Spring `@Transactional`, rồi giả định nó tự tham gia mọi transaction đang mở:
+An easy mistake is calling raw SDK **inside** Spring `@Transactional` and assuming it automatically joins any open transaction:
 
 ```java
 @Transactional
 public void updateTwoDocuments() {
-    // Operation của Template có thể tham gia Spring transaction.
+    // Template operation can join the Spring transaction.
     operations.save(order);
 
-    // Lệnh raw SDK sau KHÔNG mặc nhiên theo cùng context:
+    // The following raw SDK call does NOT implicitly follow the same context:
     factory.withScope("commerce").getCollection("inventory")
             .upsert("sku::P1001", rawInventoryJson);
 }
 ```
 
-**Không dùng mẫu trên** để bảo đảm atomicity xuyên đơn hàng và tồn kho. Việc Spring transaction manager đã mở không có nghĩa mọi lời gọi `Collection.upsert` trên cùng cluster được đưa vào transaction.
+**Do not use the pattern above** to guarantee atomicity across orders and inventory. An active Spring transaction manager does not mean every `Collection.upsert` on the same cluster enters the transaction.
 
-Nếu một use case cần transaction qua nhiều document, có hai hướng:
+When a use case needs a multi-document transaction, there are two paths:
 
-1. **Spring Data Couchbase transaction:** dùng `@Transactional`/transaction manager đã cấu hình, và chỉ gọi các operation được framework hỗ trợ tham gia context. Kiểm thử rollback/xung đột với đúng phiên bản.
-2. **SDK transaction:** gọi `factory.getCluster().transactions().run(ctx -> …)` và sử dụng ***ctx.get/ctx.insert/ctx.replace/ctx.remove*** trong callback; không chen các thao tác SDK thường ngoài `ctx`.
+1. **Spring Data Couchbase transaction:** use configured `@Transactional`/transaction manager, calling only operations supported by the framework to join the context. Test rollbacks/conflicts on your exact version.
+2. **SDK transaction:** call `factory.getCluster().transactions().run(ctx -> …)` and use ***ctx.get/ctx.insert/ctx.replace/ctx.remove*** inside the callback; never mix plain SDK calls outside `ctx`.
 
-Ví dụ SDK transaction tối giản trên JSON raw:
+Minimal SDK transaction example on raw JSON:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -701,7 +701,7 @@ public void confirmOrderAndAudit(
 
         if (!"NEW".equals(body.getString("status"))) {
             throw new IllegalStateException(
-                    "Trạng thái đơn hàng không hợp lệ");
+                    "Invalid order status");
         }
 
         body.put("status", "CONFIRMED");
@@ -718,94 +718,94 @@ public void confirmOrderAndAudit(
 }
 ```
 
-`orders` và `events` phải là collection handle đúng bucket/scope đã được lấy qua factory; ví dụ không tự `Cluster.connect(…)`. Transaction callback có thể bị chạy lại do retry; **không** gửi email, gọi thanh toán hoặc sinh ID mới bên trong callback.
+`orders` and `events` must be collection handles for the exact bucket/scope obtained via the factory; the example does not call `Cluster.connect(…)`. Transaction callbacks can re-run due to retries; **never** send emails, call payment gateways, or generate new IDs inside the callback.
 
-Transaction quản lý atomicity của dữ liệu Couchbase được tham gia đúng cách, **không** tự giao dịch luôn với email service, message broker hay database ngoài. Với side effect cần đảm bảo sau commit, cân nhắc transactional outbox và idempotency.
+Transactions manage atomicity for properly participating Couchbase data; they do **not** transact across email services, message brokers, or external databases. For side effects required after commit, consider a transactional outbox and idempotency.
 
-## 12. Bảo mật, multi-tenant và giới hạn quyền
+## 12. Security, Multi-Tenancy, and Permission Boundaries
 
-Client factory cung cấp truy cập SDK đến cluster/bucket mà account ứng dụng được cấp quyền. Vì vậy, dùng nó trực tiếp đòi hỏi kiểm soát phạm vi nghiêm ngặt hơn ở adapter:
+The client factory grants SDK access to the cluster/bucket authorized for the application account. Therefore, using it directly requires stricter boundary enforcement in the adapter:
 
-- Không nhận nguyên chuỗi scope/collection từ HTTP request rồi gọi `factory.withScope(input).getCollection(input)` nếu chưa xác thực.
-- Lấy tenant từ security context và ánh xạ qua allowlist các keyspace được phép; áp dụng RBAC tối thiểu ở Couchbase.
-- Với SQL++ raw, dùng named parameters cho **giá trị**. Tên bucket/scope/collection là identifier, không thể coi raw user input là parameter giá trị thông thường; chọn từ cấu hình/allowlist.
-- Không log body raw chứa địa chỉ, token, dữ liệu thanh toán, connection string có password hoặc thông tin truy cập.
-- Giới hạn kích thước truy vấn/đối tượng trả về; báo cáo SQL++ raw có thể làm lộ dữ liệu ngoài tenant nếu thiếu filter.
-- Phân tách SDK adapter có quyền quản trị hoặc thao tác nhạy cảm khỏi API thông thường; không cấp role cluster admin chỉ để thực hiện KV read/write.
+- Never accept raw scope/collection strings from HTTP requests and pass them to `factory.withScope(input).getCollection(input)` without validation.
+- Derive tenant from the security context and map through an allowlist of permitted keyspaces; enforce least-privilege RBAC in Couchbase.
+- For raw SQL++, use named parameters for **values**. Bucket/scope/collection names are identifiers and cannot treat raw user input as ordinary value parameters; select them from config/allowlists.
+- Never log raw bodies containing addresses, tokens, payment data, connection strings with passwords, or credentials.
+- Cap query/result sizes; raw SQL++ reports can leak cross-tenant data if filters are missing.
+- Isolate SDK adapters carrying admin or sensitive permissions from regular APIs; never grant cluster admin roles just to perform KV reads/writes.
 
-**Multi-bucket:** Vì `CouchbaseClientFactory` gắn với một bucket, cấu hình client factory/template của từng bucket khi thật sự cần; việc dùng `getCluster()` để query keyspace khác vẫn cần quyền độc lập và phải có ranh giới ứng dụng kiểm soát. Không tự chuyển tenant sang bucket ngoài phạm vi hợp đồng.
+**Multi-bucket:** Because `CouchbaseClientFactory` is bound to a single bucket, configure per-bucket client factories/templates when truly needed; using `getCluster()` to query another keyspace still requires independent permissions and application-enforced boundaries. Never route a tenant to an out-of-contract bucket.
 
-## 13. Hiệu năng và quan sát khi dùng SDK cấp thấp
+## 13. Performance and Observability When Using the Low-Level SDK
 
-Chỉ đi xuống SDK khi có lợi ích đo được hoặc API tính năng cần thiết:
+Drop down to the SDK only when there is a measurable benefit or required API feature:
 
-| Tác vụ | Hướng mặc định | Khi nên cân nhắc SDK |
+| Task | Default Choice | When to Consider the SDK |
 | --- | --- | --- |
-| CRUD entity đầy đủ | Repository / Template | Cần KV option đặc biệt |
-| Đọc một vài field theo ID | Template projection hoặc sub-document | `lookupIn` giúp chỉ đọc path cần thiết |
-| Đổi một field JSON lớn | Đọc + save với CAS khi nghiệp vụ phức tạp | `mutateIn` với CAS khi logic hẹp, cần giữ nguyên field khác |
-| Query lọc thuộc tính | `findByQuery` và index | SQL++ raw, option query hoặc aggregate chuyên biệt |
-| TTL | `@Document(expiry)`/`withExpiry` | Cần preserveExpiry/touch và metadata rõ ràng |
-| Durable write | `withDurability` khi hỗ trợ | Cần option mutation cấp thấp |
-| Transaction nhiều document | Spring Data transaction nếu được hỗ trợ | SDK transaction nếu toàn bộ luồng dùng `ctx` |
-| WebFlux | `ReactiveCouchbaseOperations` | SDK `collection.reactive()` cho chức năng chưa được bọc |
+| Full entity CRUD | Repository / Template | Custom KV options needed |
+| Reading a few fields by ID | Template projection or sub-document | `lookupIn` reads only required paths |
+| Updating one field of a large JSON | Read + save with CAS when business rules are complex | `mutateIn` with CAS when logic is narrow and other fields must remain untouched |
+| Attribute filtering query | `findByQuery` and index | Raw SQL++, custom query options, or specialized aggregates |
+| TTL | `@Document(expiry)`/`withExpiry` | Need explicit `preserveExpiry`/`touch` and metadata inspection |
+| Durable writes | `withDurability` where supported | Low-level mutation options needed |
+| Multi-document transactions | Spring Data transaction if supported | SDK transaction when entire flow uses `ctx` |
+| WebFlux | `ReactiveCouchbaseOperations` | SDK `collection.reactive()` for unwrapped features |
 
-Metric nên theo dõi: loại operation (KV get/lookupIn/mutateIn/query), scope/collection, latency p50/p95/p99, timeout, CAS mismatch, retry, số document/field được đọc, query plan/index backlog và mức durability. Với query SQL++ raw, chạy `EXPLAIN` và theo dõi index thật sự được chọn.
+Metrics to monitor: operation type (KV get/lookupIn/mutateIn/query), scope/collection, p50/p95/p99 latencies, timeouts, CAS mismatches, retries, document/field counts read, query plans/index backlogs, and durability levels. For raw SQL++ queries, run `EXPLAIN` and monitor which indexes are actually chosen.
 
-Timeout mỗi operation không thay thế deadline toàn request. Một `get` 2 giây, một `mutateIn` 3 giây và một lượt retry có thể khiến API vượt SLA. Khi gặp latency cao, kiểm tra query plan, node load và network trước khi tăng timeout bừa bãi.
+Per-operation timeouts do not replace whole-request deadlines. A 2-second `get`, a 3-second `mutateIn`, and one retry can push an API past its SLA. When encountering high latency, inspect query plans, node load, and network health before blindly raising timeouts.
 
-## 14. Lỗi thường gặp khi dùng client factory
+## 14. Common Mistakes When Using the Client Factory
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo `Cluster.connect` cho từng request | Tốn tài nguyên và kết nối | Lấy managed SDK từ `CouchbaseClientFactory` |
-| Đóng `factory`/`Cluster` trong service | Làm hỏng những request khác | Để Spring quản lý shutdown |
-| Nghĩ `withScope` đổi bucket | Truy cập sai keyspace | Factory gắn một bucket; đổi scope trong bucket đó |
-| Gọi `getCollection("inventory")` khi scope hiện tại không phải `commerce` | Đọc/ghi sai collection hoặc not found | `factory.withScope("commerce").getCollection("inventory")` |
-| Dùng tên Java `availableQty` làm SDK JSON path | Tạo/read field sai schema | Dùng tên lưu trữ `available_qty` |
-| Trả raw `JsonObject` trực tiếp ra API | Rò metadata/nội dung nhạy cảm | Map vào DTO và kiểm tra authorization |
-| Dùng `mutateIn` không CAS trên dữ liệu cạnh tranh | Có thể mất cập nhật | Đọc CAS và mutation có điều kiện, hoặc transaction phù hợp |
-| Retry mutation sau timeout như thể chưa ghi | Có thể trừ tồn kho hai lần | Idempotency key, đối soát trạng thái |
-| Dùng SDK thường trong Spring `@Transactional` | Mutation không chắc tham gia transaction | Chọn Spring transaction operations hoặc SDK `ctx` nhất quán |
-| Tưởng raw SDK chạy entity callbacks | Trường audit/schema bị thiếu | Tự bảo đảm invariants hoặc dùng Template |
-| Dùng `REQUEST_PLUS` để chống lost update | CAS conflict vẫn có thể xảy ra | Dùng CAS cho điều kiện phiên bản |
-| Không index cho SQL++ report | Query chậm hoặc không khả thi | Tạo secondary index và xem `EXPLAIN` |
-| Dùng `.block()` trong WebFlux | Có thể nghẽn event loop | Trả `Mono`/`Flux` từ SDK reactive |
-| Multi-tenant dựa vào raw input keyspace | Có nguy cơ vượt phạm vi tenant | Resolver + allowlist + RBAC |
+| Calling `Cluster.connect` per request | Wastes resources and connections | Obtain managed SDK from `CouchbaseClientFactory` |
+| Closing `factory`/`Cluster` inside a service | Breaks other in-flight requests | Let Spring manage shutdown |
+| Thinking `withScope` changes bucket | Accesses wrong keyspace | Factory binds one bucket; switch scopes within that bucket |
+| Calling `getCollection("inventory")` when current scope is not `commerce` | Reads/writes wrong collection or hits not found | `factory.withScope("commerce").getCollection("inventory")` |
+| Using Java field name `availableQty` as SDK JSON path | Writes/reads wrong schema field | Use persisted field name `available_qty` |
+| Returning raw `JsonObject` directly from API | Leaks metadata/sensitive contents | Map to DTO and enforce authorization |
+| Using `mutateIn` without CAS on contended data | Risk of lost updates | Read CAS and execute conditional mutation, or use transaction |
+| Retrying mutation after timeout as if unapplied | Can deduct inventory twice | Idempotency keys, state reconciliation |
+| Using plain SDK inside Spring `@Transactional` | Mutation does not reliably join transaction | Choose Spring transaction operations or SDK `ctx` consistently |
+| Assuming raw SDK triggers entity callbacks | Audit/schema fields go missing | Enforce invariants manually or use Template |
+| Using `REQUEST_PLUS` to prevent lost updates | CAS conflicts can still occur | Use CAS for version conditions |
+| Missing index for SQL++ reports | Slow or infeasible queries | Create secondary index and inspect `EXPLAIN` |
+| Calling `.block()` in WebFlux | Can stall the event loop | Return `Mono`/`Flux` from reactive SDK |
+| Multi-tenancy built on raw keyspace input | Risk of cross-tenant breach | Resolver + allowlist + RBAC |
 
-## 15. Bài thực hành có kiểm chứng
+## 15. Verified Hands-On Lab
 
-Chuẩn bị môi trường Couchbase thử nghiệm với bucket `appdata`, scope `commerce`, collection `inventory`, `checkout_tokens`, `orders` và `order_events`; cấp quyền tối thiểu cho account ứng dụng. Không dùng dữ liệu production.
+Prepare a test Couchbase environment with bucket `appdata`, scope `commerce`, and collections `inventory`, `checkout_tokens`, `orders`, and `order_events`; grant least-privilege permissions to the application account. Never use production data.
 
-1. **Factory:** Inject `CouchbaseOperations`, lấy `getCouchbaseClientFactory()`; ghi lại bucket/scope hiện hành. Chứng minh `getCluster()`/`getBucket()` dùng tài nguyên managed.
-2. **Collection:** Lấy `inventory` bằng `factory.withScope("commerce").getCollection("inventory")` và bằng `factory.getBucket().scope("commerce").collection("inventory")`; xác minh đọc cùng key.
-3. **Mapping:** Tạo entity `InventoryDocument` có `@Field("available_qty")` và `@Version`, lưu bằng Template. Đọc JSON qua SDK, so sánh tên field thực và metadata CAS.
-4. **lookupIn:** Chỉ lấy `available_qty`/`state` qua sub-document, trả `InventorySnapshot` DTO. So sánh payload với full `get`/Spring Data entity.
-5. **CAS:** Dùng hai worker đọc một CAS rồi mutate cùng trường. Xác nhận một mutation dựa trên CAS cũ bị từ chối, và retry đọc lại trạng thái.
-6. **Expiry:** Tạo document token thử với TTL ngắn; ghi sub-document có `preserveExpiry(true)` và kiểm tra không tự kéo dài hạn dùng.
-7. **Durability/timeout:** Áp dụng `durability(MAJORITY)` và timeout riêng trên một mutation thử nghiệm. Ghi nhận latency và xử lý outcome không chắc chắn khi timeout.
-8. **SQL++:** Tạo index trên `tenantId, state, available_qty`. Chạy aggregate có named parameter và `QueryOptions.timeout/scanConsistency`; đọc kết quả `rowsAsObject()`.
-9. **Reactive:** Dùng `inventory.reactive().lookupIn(…)` trả `Mono<LookupInResult>`. Không `block()` trong event loop, kiểm tra lỗi và subscription.
-10. **Transaction:** Thử một `@Transactional` dùng Template và gọi SDK raw ngoài context để thấy rủi ro thiết kế; sau đó xây luồng SDK transaction chỉ dùng `ctx.get/replace/insert` và kiểm tra rollback. Chỉ chạy thử trong môi trường cô lập.
-11. **Bảo mật:** Giả lập hai tenant; xác minh adapter không nhận tên collection/scope không qua resolver hoặc lọc sai tenant.
-12. **Vận hành:** Ghi log operation, collection, latency, error class và request/command ID an toàn; giải thích vì sao không log raw token/payload.
+1. **Factory:** Inject `CouchbaseOperations`, obtain `getCouchbaseClientFactory()`, and log the active bucket/scope. Confirm `getCluster()`/`getBucket()` use managed resources.
+2. **Collection:** Obtain `inventory` via `factory.withScope("commerce").getCollection("inventory")` and via `factory.getBucket().scope("commerce").collection("inventory")`; verify reading the same key.
+3. **Mapping:** Create `InventoryDocument` with `@Field("available_qty")` and `@Version`, and save via Template. Read JSON with the SDK, comparing actual field names and CAS metadata.
+4. **lookupIn:** Fetch only `available_qty`/`state` via sub-document and return an `InventorySnapshot` DTO. Compare payload size against full `get`/Spring Data entity.
+5. **CAS:** Have two workers read one CAS and mutate the same field. Confirm one mutation with the stale CAS is rejected, and retry by re-reading state.
+6. **Expiry:** Create a test token document with a short TTL; perform a sub-document write with `preserveExpiry(true)` and verify expiration is not extended.
+7. **Durability/timeout:** Apply `durability(MAJORITY)` and a custom timeout on a test mutation. Record latency and handle ambiguous outcomes on timeout.
+8. **SQL++:** Create an index on `tenantId, state, available_qty`. Run an aggregate with named parameters and `QueryOptions.timeout/scanConsistency`; read `rowsAsObject()`.
+9. **Reactive:** Use `inventory.reactive().lookupIn(…)` returning `Mono<LookupInResult>`. Do not call `block()` on the event loop; verify error handling and subscription.
+10. **Transaction:** Test a `@Transactional` method using Template alongside a raw SDK call outside context to see the design hazard; then build an SDK transaction flow using only `ctx.get/replace/insert` and test rollback. Run only in an isolated environment.
+11. **Security:** Simulate two tenants; verify the adapter rejects collection/scope names bypassing the resolver and prevents cross-tenant filtering mistakes.
+12. **Operations:** Safely log operation, collection, latency, error class, and request/command ID; explain why raw tokens/payloads must never be logged.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- `CouchbaseClientFactory` lấy từ đâu khi một service đã inject `CouchbaseOperations`?
-- `factory.withScope("archive")` có đổi bucket không? `getCollection("orders")` dùng scope nào?
-- Vì sao không nên gọi `cluster.disconnect()` trong mỗi HTTP request?
-- `lookupIn` khác `findByQuery` ở kiểu truy cập và nhu cầu secondary index thế nào?
-- Khi entity có `@Field("available_qty")`, SDK path cần dùng tên nào?
-- `mutateIn` chỉ sửa một field có tự kiểm tra CAS không nếu không truyền option?
-- `preserveExpiry(true)` khác `expiry(Duration)` về chính sách retention ra sao?
-- Vì sao một timeout sau SDK mutation có thể khiến retry trừ tồn kho hai lần?
-- Khi dùng `@Transactional` của Spring, lệnh raw SDK `Collection.upsert` có tự nằm trong transaction đó không?
-- Khi nào nên dùng `ReactiveCouchbaseOperations` thay vì `Collection.reactive()`?
-- Vì sao SQL++ raw cần named parameters và query plan/index, còn KV theo ID không cần secondary index?
-- Ai chịu trách nhiệm chuyển `JsonObject` thành DTO và kiểm tra quyền truy cập?
+- Where does `CouchbaseClientFactory` come from when a service already injects `CouchbaseOperations`?
+- Does `factory.withScope("archive")` switch buckets? Which scope does `getCollection("orders")` use?
+- Why should you never call `cluster.disconnect()` inside every HTTP request?
+- How does `lookupIn` differ from `findByQuery` in access path and secondary index needs?
+- When an entity has `@Field("available_qty")`, which name must the SDK path use?
+- Does `mutateIn` editing a single field automatically check CAS if no option is passed?
+- How does `preserveExpiry(true)` differ from `expiry(Duration)` in retention policy?
+- Why can a timeout after an SDK mutation cause a retry to deduct inventory twice?
+- When using Spring `@Transactional`, does a raw SDK `Collection.upsert` automatically participate in that transaction?
+- When should you use `ReactiveCouchbaseOperations` instead of `Collection.reactive()`?
+- Why does raw SQL++ require named parameters and query plans/indexes, while KV by ID needs no secondary index?
+- Who is responsible for converting `JsonObject` to DTOs and enforcing access control?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Template and direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 - [Spring Data Couchbase Javadoc — CouchbaseClientFactory](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/CouchbaseClientFactory.html).
@@ -819,4 +819,4 @@ Chuẩn bị môi trường Couchbase thử nghiệm với bucket `appdata`, sco
 - [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html).
 - [Couchbase Java SDK — Client settings / timeouts](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html).
 
-> **Giới hạn phiên bản:** Ví dụ dựa trên API Spring Data Couchbase và Couchbase Java SDK hiện đại; cần đối chiếu Javadoc của phiên bản dependency thực tế trước khi tích hợp. Đặc biệt, các option sub-document, preserveExpiry, transaction participation, exception translation và cách cấu hình nhiều bucket có thể khác theo phiên bản. Bài được viết ở STEP 4; không thay thế kiểm thử tích hợp và Content QA học thuật ở STEP 6.
+> **Version boundary:** Examples are based on modern Spring Data Couchbase and Couchbase Java SDK APIs; check the Javadoc for your actual dependency version before integrating. Specifically, sub-document options, preserveExpiry, transaction participation, exception translation, and multi-bucket configuration may vary by version. This lesson was authored at STEP 4; it does not replace integration testing and academic Content QA in STEP 6.

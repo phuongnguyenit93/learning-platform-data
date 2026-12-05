@@ -1,108 +1,108 @@
-# Đo tác động của prefetch, concurrency và batching
+# Measuring the Impact of Prefetch, Concurrency, and Batching
 
-## 1. Tình huống thực hành: worker đã có RabbitMQ nhưng xử lý chậm
+## 1. Practice Scenario: Workers Connected to RabbitMQ Yet Processing Slowly
 
-Trong chương **Thực hành tổng hợp** của **SPRING_AMQP**, chúng ta triển khai một nhóm worker xử lý sự kiện `OrderExportRequested`. Producer dùng `RabbitTemplate` publish message tới exchange, binding định tuyến vào **một work queue**, còn nhiều `@RabbitListener` consumer cạnh tranh nhận việc. Worker xử lý xong mới ACK; nếu gặp lỗi, hệ thống cần retry và dead-letter có kiểm soát.
+In the **Hands-On Practice** chapter of **SPRING_AMQP**, we deploy a group of workers processing `OrderExportRequested` events. A producer uses `RabbitTemplate` to publish messages to an exchange, a binding routes them into **one work queue**, and multiple `@RabbitListener` consumers compete for work. Workers ACK only after finishing; on failures, the system must retry and dead-letter safely.
 
-Giả sử queue có `Ready=80.000`, `Unacked=250`, nhưng thông lượng chỉ 100 message/giây. Ta có ba nút điều chỉnh thường được đề xuất:
+Suppose the queue shows `Ready=80,000`, `Unacked=250`, yet throughput is only 100 messages/second. Three tuning knobs are commonly suggested:
 
-- Tăng **prefetch** để broker đẩy thêm message trước khi nhận ACK.
-- Tăng **concurrency** để chạy thêm consumer song song.
-- Bật **batching** để gom ACK hoặc cho một listener xử lý danh sách message.
+- Increase **prefetch** so the broker pushes more messages before receiving ACKs.
+- Increase **concurrency** to run more consumers in parallel.
+- Enable **batching** to group ACKs or pass a list of messages into a single listener call.
 
-Mỗi cách thay đổi **một phần khác nhau** của pipeline. Tăng số lượng message đang giữ ở JVM không đồng nghĩa tăng số message được xử lý; batch 20 message trong một lời gọi Java không tự khiến 20 transaction database nhanh hơn; và thêm consumer có thể làm nghẽn connection pool.
+Each knob alters **a different part** of the pipeline. Holding more messages in the JVM does not mean processing more messages; batching 20 messages into one Java call does not automatically make 20 database transactions faster; and adding consumers can saturate the connection pool.
 
 ```mermaid
 flowchart LR
     P["RabbitTemplate publisher"] --> E["Direct exchange"]
     E -->|"binding"| Q["lab.jobs.q"]
-    Q -->|"prefetch: delivery chưa ACK"| C1["Consumer 1"]
+    Q -->|"prefetch: unacked deliveries"| C1["Consumer 1"]
     Q --> C2["Consumer 2"]
     Q --> C3["Consumer N"]
     C1 --> H["Handler / batch listener"]
     C2 --> H
     C3 --> H
     H --> DB[("DB / external dependency")]
-    H -. "ACK sau xử lý" .-> Q
-    Q -. "reject, nếu cấu hình DLX" .-> DLQ["Dead-letter queue"]
+    H -. "ACK after processing" .-> Q
+    Q -. "reject, if DLX configured" .-> DLQ["Dead-letter queue"]
 ```
 
-**Mục tiêu bài lab:** đo một cách có thể tái lập ảnh hưởng của từng tham số, biết lúc nào throughput tăng, lúc nào p95 latency hoặc số Unacked tăng mà không cải thiện kết quả, và không đánh đổi độ tin cậy lấy chỉ số benchmark đẹp.
+**Lab goal:** reproducibly measure each parameter's effect, recognize when throughput improves vs. when p95 latency or Unacked climbs without helping results, and never sacrifice reliability for prettier benchmark numbers.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `prefetchCount`, số consumer song song, `batchSize` gom ACK, **consumer-side batching** và **producer-side batching**.
-2. Dựng môi trường RabbitMQ cô lập; chạy thí nghiệm theo **ma trận chỉ thay một biến mỗi lượt**.
-3. Viết listener một message và listener nhận `List<String>` với `SimpleRabbitListenerContainerFactory`.
-4. Đo **messages/s, job completion latency, callback batch size, Ready/Unacked, ack rate, CPU, memory và downstream pool**.
-5. Phân tích trade-off throughput–fairness–latency–duplicate delivery.
-6. Chọn cấu hình dựa trên workload thật và có kế hoạch hồi quy khi worker/broker gặp lỗi.
+1. Distinguish `prefetchCount`, concurrent consumer count, `batchSize` ACK grouping, **consumer-side batching**, and **producer-side batching**.
+2. Spin up an isolated RabbitMQ setup and run experiments via a **one-variable-at-a-time matrix**.
+3. Write single-message listeners and `List<String>` batch listeners with `SimpleRabbitListenerContainerFactory`.
+4. Measure **messages/s, job completion latency, callback batch size, Ready/Unacked, ack rate, CPU, memory, and downstream pools**.
+5. Analyze throughput–fairness–latency–duplicate-delivery trade-offs.
+6. Choose configurations grounded in real workloads and define rollback plans when workers or brokers fail.
 
-## 2. Năm khái niệm phải tách biệt trước khi đo
+## 2. Five Concepts to Separate Before Measuring
 
-| Tham số/cơ chế | Điều nó điều khiển | Điều nó **không** trực tiếp điều khiển |
+| Parameter / Mechanism | What It Controls | What It Does **Not** Directly Control |
 |---|---|---|
-| `prefetchCount` | Credit: số delivery chưa ack tối đa tại mỗi consumer theo QoS RabbitMQ thông thường | Số thread Java thực sự xử lý đồng thời |
-| `concurrentConsumers` | Số consumer khởi tạo trên **một listener container SMLC** | Số replica; năng lực DB/CPU bên dưới |
-| `batchSize` trên SMLC, `AUTO` | Số message có thể xử lý trước một ACK/commit theo batch | Không nhất thiết truyền `List<?>` tới listener |
-| `consumerBatchEnabled=true` + `batchListener=true` | Container gom **những message rời** để gọi listener với `List<?>` | Không tự bulk insert DB; không làm 20 lần gọi API thành một request |
-| `BatchingRabbitTemplate` | Producer gộp nhiều logical message thành **một physical AMQP message** | Không đồng nghĩa consumer gom các delivery độc lập |
+| `prefetchCount` | Credit: max unacked deliveries per consumer under standard RabbitMQ QoS | Number of Java threads executing concurrently |
+| `concurrentConsumers` | Number of consumers started on **one SMLC listener container** | Replica count; underlying DB/CPU capacity |
+| `batchSize` on SMLC, `AUTO` | Number of messages processed before a batched ACK/commit | Does not necessarily pass `List<?>` to the listener |
+| `consumerBatchEnabled=true` + `batchListener=true` | Container gathers **separate messages** to invoke listener with `List<?>` | Does not bulk-insert DB automatically or turn 20 API calls into one request |
+| `BatchingRabbitTemplate` | Producer packs multiple logical messages into **one physical AMQP message** | Does not mean the consumer batches independent deliveries |
 
-Trong RabbitMQ, `basic.qos(prefetch)` với cách dùng thông thường áp dụng mức giới hạn theo **consumer**; `prefetch=0` có nghĩa **không giới hạn**, không phải “không nhận message”. Với consumer container kiểu Simple, `prefetch` rất lớn làm nhiều delivery nằm ở bộ đệm client và tăng Unacked ngay cả khi chỉ một handler đang chạy.
+In RabbitMQ, `basic.qos(prefetch)` in typical usage applies a **per-consumer** limit; `prefetch=0` means **unlimited**, not "receive zero messages". With Simple-style consumer containers, a huge `prefetch` buffers many deliveries in the client and raises Unacked even when only one handler runs.
 
-### 2.1. ACK trong Spring AMQP
+### 2.1. ACKs in Spring AMQP
 
-Với `AcknowledgeMode.AUTO`, Spring container ACK **sau khi listener xử lý thành công**; nó khác RabbitMQ **auto-ack** (ứng với `AcknowledgeMode.NONE` trong Spring). Bài lab dùng `AUTO` để tránh đánh đổi mất dữ liệu chỉ nhằm tăng thông lượng.
+With `AcknowledgeMode.AUTO`, the Spring container ACKs **after the listener succeeds**; this differs from RabbitMQ **auto-ack** (which corresponds to `AcknowledgeMode.NONE` in Spring). The lab uses `AUTO` to avoid trading away data safety just for throughput.
 
-Khi `batchSize > prefetchCount`, Spring AMQP **có thể tự tăng prefetch thực** lên tối thiểu bằng `batchSize`. Vì vậy thí nghiệm so `prefetch=1,batchSize=50` với `prefetch=1,batchSize=1` **không hề giữ nguyên prefetch**. Trong lab, ta sẽ bắt buộc `prefetch >= batchSize` và ghi lại prefetch thực của broker (xem tài liệu *Message Listener Container Configuration* ở cuối bài).
+When `batchSize > prefetchCount`, Spring AMQP **may automatically raise effective prefetch** to at least `batchSize`. Thus an experiment comparing `prefetch=1,batchSize=50` against `prefetch=1,batchSize=1` **does not hold prefetch constant**. In this lab, we enforce `prefetch >= batchSize` and record the broker's actual prefetch (see *Message Listener Container Configuration* in References).
 
-### 2.2. Chọn SMLC thay vì DMLC cho lab này
+### 2.2. Choosing SMLC Over DMLC for This Lab
 
-Spring AMQP có:
+Spring AMQP offers:
 
-- **SimpleMessageListenerContainer (SMLC):** hỗ trợ `batchSize`, `consumerBatchEnabled`, `concurrentConsumers` và auto-scale consumer; phù hợp bài thực hành.
-- **DirectMessageListenerContainer (DMLC):** điều khiển concurrency bằng `consumersPerQueue`, có `messagesPerAck` và `ackTimeout` nhưng **không hỗ trợ consumer-side batching** giống SMLC.
+- **SimpleMessageListenerContainer (SMLC):** supports `batchSize`, `consumerBatchEnabled`, `concurrentConsumers`, and consumer auto-scaling; fits this lab.
+- **DirectMessageListenerContainer (DMLC):** controls concurrency via `consumersPerQueue`, has `messagesPerAck` and `ackTimeout`, yet **does not support consumer-side batching** like SMLC.
 
-Giữ **SMLC** suốt các lượt đo để không thay đổi luôn threading model. Nếu sau này cần so SMLC với DMLC, đó là một **thí nghiệm mới**, không gộp vào phép đo prefetch/concurrency. 
+Keep **SMLC** across all measurement runs so you do not change the threading model mid-experiment. If you later compare SMLC vs. DMLC, treat it as a **separate experiment**, never mixed into prefetch/concurrency runs.
 
-## 3. Thiết kế benchmark: đo cái gì và giữ nguyên cái gì?
+## 3. Benchmark Design: What to Measure and What to Hold Constant?
 
-Chọn hai nhóm workload, bởi kết luận cho công việc ngắn không nhất thiết đúng với job dài:
+Pick two workload groups, because conclusions for short CPU work do not hold for slow I/O jobs:
 
-| Workload | Hành vi mô phỏng | Mục đích |
+| Workload | Simulated Behavior | Purpose |
 |---|---|---|
-| **W1: xử lý đơn giản** | Mỗi message có 1–5 ms công việc nhẹ hoặc một phép tính nhỏ | Thấy ảnh hưởng ACK overhead, delivery pipeline và batch |
-| **W2: I/O chậm** | Mỗi message đợi 20–50 ms, hoặc gọi DB/test service có delay cố định | Thấy tác động của concurrency, in-flight và downstream capacity |
-| **W3: bulk operation** | Một lần ghi DB thực sự cho `List<Job>` thay vì gọi DB N lần | Chỉ dùng sau khi có W1/W2, để đo **bulk API thực**, không đồng nhất với consumer batching |
+| **W1: light processing** | Each message does 1–5 ms of light work or minor computation | Reveal ACK overhead, delivery pipeline, and batching effects |
+| **W2: slow I/O** | Each message waits 20–50 ms, or calls a DB/test service with fixed delay | Reveal effects of concurrency, in-flight depth, and downstream capacity |
+| **W3: bulk operation** | One real bulk DB write for `List<Job>` instead of N DB calls | Use only after W1/W2 to measure **real bulk APIs**, distinct from consumer batching |
 
-`Thread.sleep` trong W2 là **mô phỏng chờ I/O**, không phản ánh CPU và không tạo tải trên database. Kết quả từ W2 chỉ chứng minh lợi ích/giới hạn của worker thread trong kịch bản đợi; phải kiểm thêm với DB thật để chọn cấu hình production.
+`Thread.sleep` in W2 **simulates I/O wait**; it exerts neither CPU load nor database contention. W2 results only demonstrate worker-thread wait benefits/limits; test against a real DB before choosing production settings.
 
-### 3.1. Hai kiểu benchmark không được trộn
+### 3.1. Two Benchmark Modes Never to Conflate
 
-**A. Drain benchmark:** đưa sẵn N message vào queue khi listener chưa chạy, xác nhận chúng đã được broker nhận, rồi mới bật consumer và bấm giờ. Kết quả đo **tốc độ dọn backlog**, không đo publisher throughput hoặc thời gian chờ queue từ lúc HTTP request.
+**A. Drain benchmark:** pre-load N messages into the queue while listeners are stopped, verify broker confirms, then start consumers and start the timer. This measures **backlog drain speed**, not publisher throughput or queue waiting time from HTTP arrival.
 
-**B. Steady-state benchmark:** consumer chạy trước, publisher gửi ở tốc độ xác định (ví dụ 100 msg/s) trong nhiều phút. Đo **end-to-end latency**, Ready/Unacked, tuổi message, ack rate và độ ổn định khi tốc độ đến gần capacity.
+**B. Steady-state benchmark:** consumers run first while the producer sends at a controlled rate (e.g., 100 msg/s) for several minutes. Measures **end-to-end latency**, Ready/Unacked, message age, ack rate, and stability near capacity.
 
-Lab sẽ có mã runnable minh họa dạng A để so công bằng. Phần B có hướng dẫn mở rộng và bảng ghi kết quả riêng, vì latency end-to-end cần đồng bộ timestamp, traffic rate và warm-up chặt chẽ hơn.
+The lab provides runnable code illustrating Mode A for fair comparisons. Mode B includes extension guidance and a separate recording template because end-to-end latency needs stricter clock sync, rate pacing, and warm-ups.
 
-### 3.2. Những yếu tố phải cố định
+### 3.2. Variables to Hold Constant
 
-Giữ nguyên giữa các lượt: phiên bản RabbitMQ, queue type, durability, routing, kích thước message, tổng N, giả lập latency, JVM heap/CPU, số replica, network, publisher confirm policy, ACK mode, retry policy, quota DB và runtime/CI host.
+Keep constant across runs: RabbitMQ version, queue type, durability, routing, message size, total N, simulated latency, JVM heap/CPU, replica count, network, publisher confirm policy, ACK mode, retry policy, DB quota, and runtime/CI host.
 
-Không chạy các kịch bản đồng thời trên **cùng queue**. Với mỗi lượt, dùng **một broker/container mới** hoặc queue/exchange/vhost riêng, dừng listener cũ và dọn dữ liệu. Không purge/delete queue dùng chung trong môi trường production.
+Never run scenarios concurrently against the **same queue**. For each run, use a **fresh broker/container** or isolated queue/exchange/vhost, stop old listeners, and clean up data. Never purge/delete shared queues in production.
 
-## 4. Chuẩn bị môi trường thực hành
+## 4. Preparing the Lab Environment
 
-Đề xuất:
+Recommended setup:
 
-- Java **17+**, Maven, Spring Boot/Spring AMQP tương thích (ví dụ Spring Boot 3.5 + Spring AMQP 3.2; nếu dùng Boot 4.x hãy đối chiếu API/packaging tương ứng).
-- `spring-boot-starter-amqp` để dùng `RabbitTemplate`, `@RabbitListener`, `SimpleRabbitListenerContainerFactory`.
-- Spring Boot Actuator/Micrometer để đọc metrics; RabbitMQ Management UI/Prometheus để đọc Ready/Unacked/ack rate.
-- Docker hoặc Testcontainers để chạy broker **cô lập**. Không cần đọc module khác hoặc cấu hình production để thực hiện bài.
+- Java **17+**, Maven, compatible Spring Boot/Spring AMQP (e.g., Spring Boot 3.5 + Spring AMQP 3.2; if using Boot 4.x, check matching APIs/packaging).
+- `spring-boot-starter-amqp` for `RabbitTemplate`, `@RabbitListener`, and `SimpleRabbitListenerContainerFactory`.
+- Spring Boot Actuator/Micrometer for metrics; RabbitMQ Management UI/Prometheus for Ready/Unacked/ack rates.
+- Docker or Testcontainers to run an **isolated** broker. No other modules or production configs are required.
 
-### 4.1. Chạy RabbitMQ lab riêng
+### 4.1. Running a Dedicated Lab RabbitMQ
 
-Trong một terminal dành cho lab:
+In a dedicated lab terminal:
 
 ```bash
 docker run --rm --detach \
@@ -114,20 +114,20 @@ docker run --rm --detach \
   rabbitmq:4.1-management
 
 # UI: http://localhost:15672
-# Chỉ là tài khoản lab local, KHÔNG dùng password này ngoài máy thử.
+# Local lab credentials only; NEVER use this password outside a test machine.
 ```
 
-Sau mỗi lượt cần broker thật sự sạch, dừng container và khởi tạo lại (hoặc dùng Testcontainers tạo container mới):
+After each run needing a pristine broker, stop and recreate the container (or let Testcontainers create a fresh container):
 
 ```bash
 docker stop amqp-prefetch-lab
 ```
 
-Tag image ở trên là **ví dụ**; nên pin một patch/digest đã phê duyệt khi so sánh benchmark lâu dài. Nếu môi trường không cho bind cổng 5672/15672, thay port và cấu hình Spring Boot cho đúng. Các câu lệnh minh họa **chưa được chạy** trong bài.
+The image tag above is an **example**; pin an approved patch/digest for long-term benchmark comparisons. If ports 5672/15672 are busy, remap ports and update Spring Boot accordingly. These sample commands **have not been executed** here.
 
-### 4.2. Dependency tối thiểu
+### 4.2. Minimum Dependencies
 
-Trong Maven project đã dùng Spring Boot dependency management:
+In a Maven project using Spring Boot dependency management:
 
 ```xml
 <dependency>
@@ -145,9 +145,9 @@ Trong Maven project đã dùng Spring Boot dependency management:
 </dependency>
 ```
 
-Các đoạn Java bên dưới tương ứng **những file class riêng** trong ứng dụng thử nghiệm, không phải một file Java duy nhất. Khi copy vào project cần đưa vào package của ứng dụng và import theo code đang sử dụng. Lab không yêu cầu triển khai giao diện web hay Spring Data.
+The Java snippets below correspond to **separate class files** in the test app, not a single monolithic file. Place them in your app package with appropriate imports. The lab does not require web endpoints or Spring Data.
 
-### 4.3. application-lab.yml
+### 4.3. `application-lab.yml`
 
 ```yaml
 spring:
@@ -173,11 +173,11 @@ lab:
   timeout-seconds: 180
 ```
 
-Chạy với profile `lab` **và** đúng một trong hai profile `lab-single` hoặc `lab-batch`. Các property `lab.*` là tùy chọn tự định nghĩa, **không phải** tên property mặc định của Spring Boot; `LabListenerConfig` bên dưới sẽ đọc chúng.
+Run with profile `lab` **plus** exactly one of `lab-single` or `lab-batch`. `lab.*` properties are custom lab properties, **not** built-in Spring Boot keys; `LabListenerConfig` below reads them.
 
-## 5. Khai báo topology cố định cho một lượt đo
+## 5. Declaring Fixed Topology for Each Measurement Run
 
-Ta dùng một direct exchange, một queue durable và routing key cố định. Vì mỗi lượt chạy trên **broker mới**, không phải dùng queue chung từ lần trước.
+We use one direct exchange, one durable queue, and a fixed routing key. Because each run uses a **fresh broker**, queues do not carry leftover messages from prior runs.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -214,13 +214,13 @@ public class LabTopology {
 }
 ```
 
-Trong lab, không tạo producer-created batch và không thêm DLX ở vòng đầu; mục tiêu là loại các biến gây nhiễu khi đo. Ở vòng reliability phía sau, ta sẽ **thêm DLX/retry** trong một topology mới và kiểm tra hành vi sau lỗi. Không nên tắt DLQ của queue nghiệp vụ production chỉ để benchmark.
+In the initial lab runs, omit producer-created batches and DLX to eliminate confounding variables. In the reliability phase later, we **add DLX/retry** in a fresh topology and test failure handling. Never disable DLQs on production queues just to benchmark.
 
-`RabbitAdmin` auto-declare topology khi kết nối, nếu ứng dụng có quyền; bên dưới ta gọi `RabbitAdmin.initialize()` để bảo đảm exchange/queue/binding được khai báo **trước khi publish**.
+`RabbitAdmin` auto-declares topology upon connecting when permissions allow; below we explicitly call `RabbitAdmin.initialize()` so exchange/queue/binding exist **before publishing**.
 
-## 6. Container factory: điều chỉnh đúng ba biến
+## 6. Container Factory: Controlling Exactly Three Variables
 
-`SimpleRabbitListenerContainerFactory` cho phép đặt fixed concurrency, prefetch, ACK mode và chế độ batch. Cấu hình lab cố ý **tắt auto-startup** để prefill queue trước.
+`SimpleRabbitListenerContainerFactory` sets fixed concurrency, prefetch, ACK mode, and batch settings. The lab config intentionally **disables auto-startup** so the queue can be pre-filled first.
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -266,22 +266,22 @@ public class LabListenerConfig {
 }
 ```
 
-**Giải thích những lựa chọn quan trọng:**
+**Important configuration choices:**
 
-- `setMaxConcurrentConsumers(consumers)` khóa số consumer; nếu để dynamic scaling, kết quả giữa hai lượt `prefetch=1` và `prefetch=20` có thể còn đổi cả số consumer.
-- `batchSize=1,consumerBatch=false` là baseline: một callback, ACK thông thường.
-- `batchSize=10,consumerBatch=false` là thí nghiệm **ACK batching của SMLC**: listener vẫn nhận một `String` mỗi lần; ACK có thể gom.
-- `batchSize=10,consumerBatch=true` bật **consumer-side batch**: listener nhận `List<String>`. Cần ≥10 prefetch, và nhận batch không đồng nghĩa DB batch.
-- `setBatchReceiveTimeout` giảm thời gian chờ đầy batch trong traffic ít; phải đo chi phí latency của batch không đầy.
-- Mọi thí nghiệm dùng `AUTO` ACK. Không dùng `AcknowledgeMode.NONE` để “tăng throughput”: đó là thay đổi độ tin cậy, không phải tối ưu thuần túy.
+- `setMaxConcurrentConsumers(consumers)` locks the consumer count; dynamic scaling would mix consumer changes between `prefetch=1` and `prefetch=20` runs.
+- `batchSize=1,consumerBatch=false` is the baseline: one callback, normal ACK.
+- `batchSize=10,consumerBatch=false` tests **SMLC ACK batching**: listener still receives one `String` at a time while ACKs can be grouped.
+- `batchSize=10,consumerBatch=true` enables **consumer-side batching**: listener receives `List<String>`. Requires prefetch ≥ 10, and batch delivery does not imply DB batching.
+- `setBatchReceiveTimeout` reduces waiting for full batches under light traffic; measure the latency cost of partial batches.
+- All runs use `AUTO` ACK. Never use `AcknowledgeMode.NONE` to "boost throughput": that compromises reliability rather than purely tuning performance.
 
-Lưu ý phiên bản: `batchReceiveTimeout` có trong các dòng Spring AMQP mới; nếu dùng version cũ chưa có API tương ứng, bỏ hoặc kiểm Javadoc rồi thay cơ chế phù hợp, **không tự đổi tùy tiện `receiveTimeout` và cho rằng tương đương hoàn toàn**.
+Version note: `batchReceiveTimeout` exists in recent Spring AMQP releases; if an older version lacks it, omit it or check Javadoc for the equivalent mechanism—**never arbitrarily change `receiveTimeout` assuming they are identical**.
 
-## 7. Đếm kết quả theo từng logical message
+## 7. Counting Results per Logical Message
 
-Bài lab cần biết **N job duy nhất đã hoàn tất**, không chỉ `N listener invocations`. Với consumer-side batch, một callback có thể chứa 10 message; đếm callback như đếm job sẽ khiến kết luận sai.
+The lab must measure **N unique jobs completed**, not just `N listener invocations`. With consumer-side batching, one callback holds 10 messages; counting callbacks as jobs skews results.
 
-### 7.1. Meter một lượt chạy, có chống đếm trùng
+### 7.1. Single-Run Meter with Duplicate Protection
 
 ```java
 import java.time.Duration;
@@ -344,9 +344,9 @@ public class LabMeter {
 }
 ```
 
-Đây là **meter in-memory cho một JVM**, không phải hệ thống idempotency production. Khi consumer restart, meter mất trạng thái. Khi xử lý message trùng, lab vẫn ghi số duplicate, còn side effect thật phải được bảo vệ bằng database unique constraint/inbox hoặc idempotency key.
+This is an **in-memory meter for a single JVM**, not a production idempotency store. On restart, the meter loses state. In real systems, record duplicates for observability while guarding actual side effects with DB unique constraints/inboxes or idempotency keys.
 
-### 7.2. Mô phỏng cùng một lượng công việc mỗi logical message
+### 7.2. Simulating Equal Work per Logical Message
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -364,7 +364,7 @@ public class LabWork {
     }
 
     public void processOne(String raw) throws InterruptedException {
-        // Thực hành W2: mô phỏng I/O chậm, không phải tải CPU thật.
+        // W2 lab: simulates slow I/O, not real CPU load.
         if (workMs > 0) {
             Thread.sleep(workMs);
         }
@@ -373,13 +373,13 @@ public class LabWork {
 }
 ```
 
-Với `workMs=20`, một consumer tuần tự có trần lý tưởng khoảng `50 job/s` trước chi phí Spring/RabbitMQ. Với `workMs=0`, phép đo nhạy với ACK, scheduler, client buffer, JVM và overhead của framework; nên tăng N và lặp lượt nhiều lần để giảm nhiễu.
+With `workMs=20`, a single sequential consumer has an ideal ceiling around `50 jobs/s` before Spring/RabbitMQ overhead. With `workMs=0`, measurements become sensitive to ACKs, scheduling, client buffers, JVM warmup, and framework overhead; increase N and repeat runs to reduce noise.
 
-## 8. Hai listener thay thế nhau bằng profile
+## 8. Two Mutually Exclusive Listeners via Profiles
 
-**Chỉ bật một trong hai profile** dưới đây cho mỗi lượt chạy. Cả hai dùng **cùng queue và listener ID** vì được thiết kế thay thế, tuyệt đối không cùng kích hoạt trong một context.
+**Enable only one of these two profiles** per run. Both use the **same queue and listener ID** as interchangeable alternatives—never activate both in the same context.
 
-### 8.1. Listener nhận từng message
+### 8.1. Single-Message Listener
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -408,7 +408,7 @@ public class LabSingleListener {
 }
 ```
 
-### 8.2. Listener nhận List qua consumer-side batching
+### 8.2. List Listener via Consumer-Side Batching
 
 ```java
 import java.util.List;
@@ -441,13 +441,13 @@ public class LabBatchListener {
 }
 ```
 
-Trong lab này, batch listener **vẫn xử lý tuần tự từng logical message** và mỗi message vẫn `sleep(workMs)`. Do đó không kỳ vọng consumer batching biến thời gian xử lý 10 × 20 ms thành 20 ms. Để đo lợi ích của **bulk JDBC insert**, cần thay vòng lặp bằng một thao tác bulk thực và kiểm transaction/idempotency.
+In this lab, the batch listener **still processes each logical message sequentially**, sleeping `workMs` per item. Do not expect consumer batching to turn 10 × 20 ms into 20 ms. To measure **bulk JDBC insert** gains, replace the loop with a real bulk operation and verify transaction/idempotency behavior.
 
-Với `consumerBatchEnabled=true`, `batchListener=true`, container gom những message rời thành batch tối đa `batchSize`. Nếu producer đã tạo physical batch từ trước, tổng số **logical message** truyền tới listener có thể **vượt `batchSize`** do việc de-batch; vì vậy bài đo đầu **không dùng producer batching**.
+With `consumerBatchEnabled=true` and `batchListener=true`, the container groups separate messages up to `batchSize`. If the producer already created physical batches, the total **logical messages** delivered to the listener can **exceed `batchSize`** after de-batching; therefore keep **producer batching off** in baseline runs.
 
-## 9. Runner: nạp sẵn queue, xác nhận publish rồi mới đo drain
+## 9. Runner: Pre-Fill Queue, Confirm Publishes, Then Time the Drain
 
-Runner sử dụng `RabbitAdmin` để khai báo topology, `RabbitTemplate` để nạp N message, `CorrelationData` để chờ publisher confirms; chỉ khi nạp xong mới khởi chạy listener thông qua `RabbitListenerEndpointRegistry`.
+The runner uses `RabbitAdmin` to declare topology, `RabbitTemplate` to enqueue N messages, and `CorrelationData` to await publisher confirms; only afterward does it start the listener via `RabbitListenerEndpointRegistry`.
 
 ```java
 import java.time.Duration;
@@ -488,7 +488,7 @@ public class LabRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
-        admin.initialize(); // Chắc chắn đã declare queue/binding.
+        admin.initialize(); // Ensure queue/binding are declared.
         MessageListenerContainer listener =
                 registry.getListenerContainer("labConsumer");
         if (listener == null || listener.isRunning()) {
@@ -506,7 +506,7 @@ public class LabRunner implements ApplicationRunner {
                     meter.runId() + "|" + i, cd);
         }
 
-        // Bỏ biến thời gian publisher khỏi phép đo consumer.
+        // Exclude publisher duration from consumer measurements.
         for (CorrelationData cd : pending) {
             var confirm = cd.getFuture().get(30, TimeUnit.SECONDS);
             if (!confirm.isAck() || cd.getReturned() != null) {
@@ -520,7 +520,7 @@ public class LabRunner implements ApplicationRunner {
             listener.start();
             finished = meter.await(Duration.ofSeconds(deadlineSeconds));
         } finally {
-            listener.stop(); // Stop đúng container do lab sở hữu.
+            listener.stop(); // Stop the lab-owned container cleanly.
         }
         double seconds = (System.nanoTime() - started) / 1_000_000_000.0;
         System.out.printf(Locale.ROOT,
@@ -538,208 +538,208 @@ public class LabRunner implements ApplicationRunner {
 }
 ```
 
-**Diễn giải kết quả:** `LAB_RESULT.throughput` ở ví dụ đo từ khi gọi `start()` đến khi **handler đã hoàn tất N logical message**; nó có tính cả một phần chi phí khởi tạo consumer trong lần chạy đầu. Nó **không phải** “ACK throughput” và không đo thời gian xếp hàng từ lúc producer gửi message. Với batch, `LabMeter.jobCompleted` đếm job trước khi method `onMessages` return, nên ACK cuối batch có thể đến sau mốc tính toán. Để xác nhận delivery đã settle, kiểm tiếp **broker Unacked về 0/ack rate và database effect** trước khi kết luận.
+**Interpreting results:** `LAB_RESULT.throughput` measures from `start()` until **the handler completes N logical messages**; it includes initial consumer startup overhead on the first run. It is **not** "ACK throughput" and excludes queue wait before `start()`. In batch mode, `LabMeter.jobCompleted` counts items before `onMessages` returns, so the final batch ACK happens slightly after the timer stops. To verify all deliveries settled, check **broker Unacked returning to 0 / ack rate and durable DB effects** before concluding.
 
-Để so sánh nghiêm ngặt hơn, tách giai đoạn warm-up, đợi consumer `active` rồi mới bắt đầu cửa sổ đo steady-state. Runner này là một **harness học tập** cho drain, không thay tải kiểm thử production.
+For stricter comparisons, separate a warm-up phase, wait until consumers are `active`, and then time a steady-state window. This runner is a **learning harness** for drain tests, not a replacement for production load testing.
 
-### 9.1. Định dạng chạy từng lượt
+### 9.1. Running Each Trial
 
-Ví dụ command-line với Maven Spring Boot plugin; đường dẫn project/binary cần điều chỉnh cho môi trường thực:
+Example command with the Maven Spring Boot plugin; adjust project/binary paths for your environment:
 
 ```bash
-# Baseline: một consumer, prefetch 1, không batch, 20 ms/job.
+# Baseline: 1 consumer, prefetch 1, no batching, 20 ms/job.
 ./mvnw spring-boot:run \
   -Dspring-boot.run.arguments="--spring.profiles.active=lab,lab-single --lab.prefetch=1 --lab.consumers=1 --lab.batch-size=1 --lab.consumer-batch=false --lab.work-ms=20"
 ```
 
-Trên Windows, dùng `mvnw.cmd`/cách truyền arguments phù hợp shell. Sau khi thu kết quả, **dừng ứng dụng, khởi tạo broker sạch và chạy lần kế tiếp**. Nếu dùng Spring TestContext, cẩn trọng cache context: factory/consumer cũ có thể không được khởi tạo lại chỉ vì đổi test parameters.
+On Windows, use `mvnw.cmd` and shell-appropriate quoting. After recording results, **stop the app, reset a clean broker, and start the next trial**. When using Spring TestContext, beware context caching: factories/consumers might not reinitialize just because test properties changed.
 
-### 9.2. Kiểm queue bằng Management HTTP API
+### 9.2. Inspecting the Queue via the Management HTTP API
 
-Với tài khoản lab tạo ở trên:
+Using the lab credentials created earlier:
 
 ```bash
 curl --user lab:lab-local-only \
   http://localhost:15672/api/queues/%2F/lab.jobs.q
 ```
 
-Trong dữ liệu JSON, chú ý `messages_ready`, `messages_unacknowledged`, `consumers` và `message_stats.ack_details.rate` (nếu có). Không đưa credentials thực vào terminal history, CI log hay URL; ví dụ này chỉ dùng tài khoản tạm trên broker lab local.
+In the JSON response, inspect `messages_ready`, `messages_unacknowledged`, `consumers`, and `message_stats.ack_details.rate` (when available). Never put real credentials into shell history, CI logs, or URLs; this uses temporary local lab credentials only.
 
-**Tiêu chí chuẩn bị:** trước khi start listener, queue có gần N message Ready, `Unacked=0`, consumer count bằng 0; sau khi start, số consumer đúng `lab.consumers`, `Unacked` tiến tới giới hạn prefetch khi đủ tải.
+**Pre-start check:** before starting the listener, the queue holds ~N Ready messages, `Unacked=0`, and 0 consumers; once started, consumer count equals `lab.consumers` and `Unacked` climbs toward the prefetch limit under load.
 
-## 10. Ma trận thí nghiệm: chỉ thay một yếu tố mỗi lượt
+## 10. Experiment Matrix: Change One Variable per Run
 
-Giữ `total=2000`, workload `20 ms/job`, broker/CPU cố định; mỗi tổ hợp dùng broker/queue sạch và ghi kết quả ít nhất **ba lần** (tốt hơn 5 lần) sau một warm-up.
+Keep `total=2000`, workload `20 ms/job`, and fixed broker/CPU; run each combination on a clean broker/queue at least **three times** (preferably five) after a warm-up.
 
-| Lượt | Prefetch | Consumer | batchSize | consumerBatch | Profile | Giả thuyết |
+| Run | Prefetch | Consumers | `batchSize` | `consumerBatch` | Profile | Hypothesis |
 |---|---:|---:|---:|---|---|---|
-| B0 baseline | 1 | 1 | 1 | false | lab-single | ~50 job/s khi sleep 20ms và overhead thấp |
-| P1 | 10 | 1 | 1 | false | lab-single | Có thể giảm giao tiếp/idle nhưng không thay thread xử lý |
-| P2 | 50 | 1 | 1 | false | lab-single | Unacked tăng; throughput không nhất thiết tăng |
-| P3 | 250 | 1 | 1 | false | lab-single | Có thể giữ payload lớn trong JVM |
-| C1 | 1 | 2 | 1 | false | lab-single | Lý tưởng gần 2× nếu công việc chờ I/O độc lập |
-| C2 | 1 | 4 | 1 | false | lab-single | Tăng nếu downstream còn capacity |
-| C3 | 1 | 8 | 1 | false | lab-single | Có thể plateau hoặc giảm vì contention |
-| A1 | 10 | 1 | 10 | false | lab-single | ACK theo nhóm, listener vẫn 1 message/call |
-| A2 | 50 | 1 | 50 | false | lab-single | ACK ít hơn, có thể tăng redelivery sau crash |
-| L1 | 10 | 1 | 10 | true | lab-batch | Một callback chứa nhiều logical message |
-| L2 | 50 | 1 | 50 | true | lab-batch | Ít callback hơn, nhưng batch lâu hơn trước ACK |
-| L3 | 10 | 4 | 10 | true | lab-batch | Gom batch kết hợp parallel consumers; cần đo p95 |
+| B0 baseline | 1 | 1 | 1 | false | lab-single | ~50 jobs/s with 20ms sleep and low overhead |
+| P1 | 10 | 1 | 1 | false | lab-single | May cut round-trip idle time without adding processing threads |
+| P2 | 50 | 1 | 1 | false | lab-single | Unacked climbs; throughput does not necessarily increase |
+| P3 | 250 | 1 | 1 | false | lab-single | Can buffer large payloads in JVM memory |
+| C1 | 1 | 2 | 1 | false | lab-single | Ideally near 2× when I/O waits are independent |
+| C2 | 1 | 4 | 1 | false | lab-single | Climbs if downstream still has capacity |
+| C3 | 1 | 8 | 1 | false | lab-single | May plateau or drop due to contention |
+| A1 | 10 | 1 | 10 | false | lab-single | Grouped ACKs; listener still gets 1 message/call |
+| A2 | 50 | 1 | 50 | false | lab-single | Fewer ACKs; larger redelivery wave on crash |
+| L1 | 10 | 1 | 10 | true | lab-batch | One callback receives multiple logical messages |
+| L2 | 50 | 1 | 50 | true | lab-batch | Fewer callbacks, yet longer wait before batch ACK |
+| L3 | 10 | 4 | 10 | true | lab-batch | Combines batching and parallel consumers; check p95 |
 
-Số **~50 job/s** ở baseline là một **ước tính lý thuyết** (1/0,02s), không phải benchmark đã chạy. Các lượt còn lại **không có kết quả định trước**; học viên phải đo.
+The **~50 jobs/s** figure for B0 is a **theoretical estimate** (`1 / 0.02s`), not an observed benchmark. All other runs have **no preset numbers**; learners must measure them.
 
-Để phân tích công bằng:
+For fair comparisons:
 
-- Khi so **prefetch** P1–P3, giữ `concurrency=1, batchSize=1`.
-- Khi so **concurrency** C1–C3, giữ `prefetch=1, batchSize=1`.
-- Khi so **ACK batching**, giữ `prefetch=10` cho B' và A1, thay **duy nhất** `batchSize=1 → 10`; bảng trên có B0 khác prefetch nên **không** dùng B0 làm đối chứng trực tiếp cho A1.
-- Khi so **consumer-side batching**, so A1 với L1: cùng prefetch, consumer, batchSize, chỉ đổi `consumerBatch=false → true` và listener profile (đây là thay đổi bắt buộc của API).
-- Khi so **cộng hưởng**, dùng L3 so với các lượt đối chứng thích hợp, không kết luận “batch giúp 4×” khi cũng tăng consumer 4 lần.
+- When comparing **prefetch** P1–P3, keep `concurrency=1, batchSize=1`.
+- When comparing **concurrency** C1–C3, keep `prefetch=1, batchSize=1`.
+- When comparing **ACK batching**, hold `prefetch=10` for both a baseline B' and A1, changing **only** `batchSize=1 → 10`; B0 in the table has `prefetch=1`, so do **not** use B0 directly as A1's control.
+- When comparing **consumer-side batching**, compare A1 vs. L1: same prefetch, consumers, and `batchSize`, changing only `consumerBatch=false → true` and the listener profile (required by the API).
+- When comparing **combined changes**, compare L3 against proper controls rather than claiming "batching gave 4×" when concurrency also increased 4×.
 
-## 11. Thí nghiệm A: prefetch làm thay đổi gì?
+## 11. Experiment A: What Does Prefetch Change?
 
-### 11.1. Bước thực hiện
+### 11.1. Execution Steps
 
-1. Chạy B0, sau đó P1, P2, P3 trên broker sạch.
-2. Trong lúc chạy, lấy mẫu `Ready`, `Unacked`, số consumer, ack rate mỗi 1–5 giây.
-3. Chép `LAB_RESULT` sau khi đủ N job, kiểm queue còn Unacked hay không.
-4. Giữ lại CPU/RSS heap, GC pause và độ trễ của listener.
+1. Run B0, then P1, P2, P3 on a clean broker.
+2. While running, sample `Ready`, `Unacked`, consumer count, and ack rate every 1–5 seconds.
+3. Record `LAB_RESULT` after N jobs finish, and check whether Unacked drains to zero.
+4. Capture CPU/RSS heap, GC pauses, and listener latency.
 
-### 11.2. Cách suy luận
+### 11.2. How to Reason About It
 
-Với một consumer, `prefetch=1` có thể tạo **nhịp gửi–ACK–gửi**; tăng lên 10 giảm thời gian consumer rảnh do round-trip. Nhưng khi `Thread.sleep(20ms)` chiếm gần hết thời gian, lợi ích có thể nhỏ.
-
-```text
-P=1    → thường Unacked ≤ 1
-P=10   → thường Unacked ≤ 10
-P=250  → có thể Unacked tới 250 nhưng vẫn chỉ một handler đang chạy
-```
-
-Các giá trị trên là **mức trần thông thường**, không phải cam kết broker luôn cấp đủ số message. Khi backlog lớn, message lớn hoặc nhiều queue/channels, giới hạn hiệu quả có thể khác.
-
-**Điều cần phát hiện:** Unacked tăng từ 1 lên 250 nhưng throughput giữ nguyên nghĩa là tăng prefetch **không giải quyết bottleneck xử lý**. Khi code bắt đầu giữ nhiều payload ở memory, hiệu suất thực thậm chí có thể tệ hơn do GC.
-
-### 11.3. Công bằng phân phối
-
-Khi có nhiều consumer với tốc độ khác nhau, prefetch lớn có thể khiến consumer chậm “giữ” nhiều message trong buffer và consumer nhanh thiếu việc. Một bài mở rộng: worker A giả lập `sleep(200ms)`, worker B `sleep(5ms)` trên cùng queue; đo số job hoàn tất trên mỗi worker với `prefetch=1` và `prefetch=100`.
-
-RabbitMQ **không cam kết chia job đều 50/50**, nên mục tiêu là so **throughput, thời gian chờ và độ lệch**, không phải assert mỗi consumer nhận đúng N/2.
-
-## 12. Thí nghiệm B: concurrency tăng tới đâu là có ích?
-
-`concurrency` của SMLC tạo thêm consumer đang nghe cùng queue. Với workload mô phỏng chờ 20 ms và không có bottleneck ngoài, throughput lý tưởng có thể tăng gần tuyến tính khi tăng consumer cho tới khi CPU, scheduler, broker hoặc JVM trở thành giới hạn.
+With one consumer, `prefetch=1` creates a **deliver–ACK–deliver** cadence; raising to 10 hides network round-trip gaps. Yet when `Thread.sleep(20ms)` dominates total time, the gain may be small.
 
 ```text
-1 consumer  × ~50 job/s lý tưởng = ~50 job/s
-2 consumers × ~50 job/s lý tưởng = ~100 job/s
-4 consumers × ~50 job/s lý tưởng = ~200 job/s
-8 consumers × ~50 job/s lý tưởng = ~400 job/s
+P=1    → typically Unacked ≤ 1
+P=10   → typically Unacked ≤ 10
+P=250  → Unacked can reach 250 while still only one handler runs
 ```
 
-Đây chỉ là **ước lượng cho thời gian chờ giả định**, không phải số đo từ lab. Nếu mô phỏng một database chỉ có bốn connection hoặc CPU-bound workload, thêm 8 consumer có thể không tăng được thông lượng.
+These numbers are **typical upper bounds**, not guarantees that the broker always fills the full credit. With large payloads, backlogs, or multiple queues/channels, effective buffering differs.
 
-### 12.1. Bảng để ghi kết quả
+**Key takeaway:** if Unacked climbs from 1 to 250 while throughput stays flat, raising prefetch **did not fix the processing bottleneck**. Buffering huge payloads in heap can even degrade performance via GC pressure.
 
-| Consumers | Throughput đo (job/s) | Speedup so C1 | CPU (%) | DB pool pending | Ack rate | Nhận xét |
+### 11.3. Dispatch Fairness
+
+With multiple consumers running at different speeds, a high prefetch lets a slow consumer "hoard" buffered messages while fast consumers sit idle. Extension experiment: worker A simulates `sleep(200ms)` and worker B `sleep(5ms)` on the same queue; count jobs completed per worker at `prefetch=1` vs. `prefetch=100`.
+
+RabbitMQ **does not guarantee a 50/50 split**, so focus on **throughput, wait time, and skew**, rather than asserting each consumer gets exactly N/2.
+
+## 12. Experiment B: How Far Does Concurrency Help?
+
+SMLC `concurrency` spawns additional consumers listening on the same queue. For a 20 ms wait workload with no external bottleneck, ideal throughput scales nearly linearly until CPU, scheduler, broker, or JVM limits hit:
+
+```text
+1 consumer  × ~50 jobs/s ideal = ~50 jobs/s
+2 consumers × ~50 jobs/s ideal = ~100 jobs/s
+4 consumers × ~50 jobs/s ideal = ~200 jobs/s
+8 consumers × ~50 jobs/s ideal = ~400 jobs/s
+```
+
+These are **ideal estimates for simulated wait**, not measured lab data. Against a real 4-connection DB pool or CPU-bound work, 8 consumers may yield zero gain.
+
+### 12.1. Result Recording Table
+
+| Consumers | Measured Throughput (jobs/s) | Speedup vs. C1 | CPU (%) | DB Pool Pending | Ack Rate | Notes |
 |---:|---:|---:|---:|---:|---:|---|
-| 1 | _điền sau khi đo_ | 1.00× | — | — | — | |
+| 1 | _fill after measuring_ | 1.00× | — | — | — | |
 | 2 | — | — | — | — | — | |
 | 4 | — | — | — | — | — | |
 | 8 | — | — | — | — | — | |
 
-Một cấu hình có throughput cao hơn 5% nhưng CPU/DB pool saturation tăng đột biến có thể **không đáng chọn** cho production. Đặt budget cho resource, p95 latency và retry, không tối đa hóa messages/s bằng mọi giá.
+A setting offering 5% higher throughput while spiking CPU/DB pool saturation is usually **not worth choosing** for production. Budget resources, p95 latency, and retries instead of chasing peak msg/s at all costs.
 
-### 12.2. Horizontal scaling khác số consumer mỗi pod
+### 12.2. Horizontal Scaling vs. Consumers per Pod
 
-Ví dụ `3 replica × concurrency=4 = 12 consumer`. Nếu quay trở lại cấu hình 1 replica nhưng concurrency=12, tổng consumer như nhau nhưng khác số pod, CPU limit, connection/channel, locality và failover. Trong benchmark phải **ghi đồng thời số replica và số consumer mỗi replica**. Đừng âm thầm bật auto-scaling SMLC giữa các lượt.
+For example, `3 replicas × concurrency=4 = 12 consumers`. Compared to `1 replica × concurrency=12`, total consumers match yet pod counts, CPU limits, connections/channels, locality, and failover blast radius differ. Benchmarks must **record both replica count and consumers per replica**. Never leave SMLC auto-scaling silently active across runs.
 
-## 13. Thí nghiệm C: ba kiểu batching và phép so đúng
+## 13. Experiment C: Three Types of Batching and Fair Comparisons
 
-### 13.1. ACK batching: không đổi chữ ký listener
+### 13.1. ACK Batching: Listener Signature Unchanged
 
-Với SMLC, `batchSize=10,consumerBatchEnabled=false` vẫn có thể gọi:
+With SMLC, `batchSize=10,consumerBatchEnabled=false` still invokes:
 
 ```java
 @RabbitListener(queues = LabTopology.QUEUE,
         containerFactory = "labListenerFactory")
 public void onMessage(String body) {
-    // Một logical message mỗi invocation.
+    // One logical message per invocation.
 }
 ```
 
-Container cố xử lý tới 10 message rồi mới ACK theo nhóm (hoặc ít hơn khi timeout); nó **không** tự truyền `List<String>` cho listener. Mục tiêu của thí nghiệm A1/A2 là đo việc giảm số ACK gửi tới broker, không phải đo bulk processing.
+The container tries to process up to 10 messages before sending a grouped ACK (or fewer on timeout); it **does not** pass `List<String>` to the listener. Experiments A1/A2 measure reduced ACK traffic to the broker, not bulk business processing.
 
-**Đánh đổi:** nếu một consumer chết khi đang giữ nhiều message đã xử lý nhưng chưa ACK, broker có thể redeliver **nhiều message hơn** sau reconnect. Bắt buộc có `eventId` và idempotent business effects.
+**Trade-off:** if a consumer dies holding processed-yet-unacked messages, the broker redelivers **more messages** on reconnect. `eventId` and idempotent business effects are mandatory.
 
-### 13.2. Consumer-side batching: callback nhận List
+### 13.2. Consumer-Side Batching: Callback Receives `List`
 
-Khi bật `consumerBatchEnabled=true` trong factory:
+With `consumerBatchEnabled=true` on the factory:
 
 ```java
 @RabbitListener(queues = LabTopology.QUEUE,
         containerFactory = "labListenerFactory")
 public void onMessages(List<String> items) {
-    // List có thể là partial batch.
+    // List may be a partial batch.
 }
 ```
 
-Container gom message đến `batchSize` hoặc hết thời gian chờ. Với lưu lượng ít, một batch 10 có thể được giao chỉ với 2–3 message, và người dùng phải chịu **thời gian chờ gom batch**. Đo cả:
+The container collects messages up to `batchSize` or until timeout. Under low traffic, a batch of 10 may fire with only 2–3 items, adding **batch-collection wait time**. Measure:
 
-- `callbacks` và `maxCallbackSize`;
-- **phân phối kích thước batch** (cần thêm histogram, không chỉ max);
-- thời gian từ enqueue đến khi handler bắt đầu;
-- thời gian từ handler bắt đầu đến lúc tất cả logical message trong batch hoàn tất.
+- `callbacks` and `maxCallbackSize`;
+- **batch size distribution** (add a histogram, not just max);
+- time from enqueue until handler starts;
+- time from handler start until all logical messages in the batch finish.
 
-**Rủi ro lỗi:** nếu listener xử lý 9 message rồi ném exception ở message thứ 10, các message trước đó có thể đã có side effect nhưng ACK của cả delivery/batch chưa hoàn tất. Trường hợp này **không được coi là xử lý từng message độc lập**. Dùng idempotent handling, transaction phù hợp, hoặc thiết kế chia batch và error policy rõ ràng.
+**Failure risk:** if the listener processes 9 messages and throws on the 10th, the first 9 may already have side effects while the whole delivery/batch remains unacked. This **cannot be treated as independent per-message processing**. Use idempotent handling, suitable transactions, or explicit batch splitting and error policies.
 
-### 13.3. Producer-side batching: một physical message chứa nhiều logical message
+### 13.3. Producer-Side Batching: One Physical Message Holds Multiple Logical Messages
 
-Spring AMQP có `BatchingRabbitTemplate` và `SimpleBatchingStrategy`. Producer gom nhiều payload và chỉ gửi khi đầy batch, vượt giới hạn buffer hoặc hết timeout:
+Spring AMQP offers `BatchingRabbitTemplate` and `SimpleBatchingStrategy`. The producer buffers payloads and flushes only when batch size, buffer limit, or timeout hits:
 
 ```java
-// Mẫu ý tưởng, cần cấu hình scheduler/connection factory phù hợp:
+// Conceptual pattern; configure matching scheduler and connection factory:
 var strategy = new SimpleBatchingStrategy(
-        100,        // batchSize: tối đa 100 logical messages
+        100,         // batchSize: max 100 logical messages
         1024 * 1024, // bufferLimit: 1 MiB
-        1000L);      // timeout: 1 giây
+        1000L);      // timeout: 1 second
 // new BatchingRabbitTemplate(connectionFactory, strategy, taskScheduler);
 ```
 
-Batch này được biểu diễn thành **một physical AMQP message**, có header `springBatchFormat=lengthHeader4`; listener container Spring AMQP có thể de-batch theo format. Nó khác hoàn toàn consumer-side batching (gom N physical deliveries).
+This batch travels as **one physical AMQP message** carrying header `springBatchFormat=lengthHeader4`; Spring AMQP listener containers de-batch it automatically. It is completely distinct from consumer-side batching (which groups N physical deliveries).
 
-**Tác động quan trọng:**
+**Important consequences:**
 
-1. Message còn ở bộ đệm producer **chưa được gửi broker** có thể mất khi process crash. Publisher confirms chỉ áp dụng khi physical batch thực sự được publish.
-2. `prefetch=1` lúc này có thể giữ **một physical batch chứa nhiều logical message**; không so trực tiếp với prefetch=1 khi gửi từng message.
-3. Một message không hợp lệ trong producer-created batch có thể khiến **toàn bộ physical batch bị reject/redeliver**, tăng chi phí duplicate.
-4. Nếu consumer-side batching cùng bật, số logical message ở `List<?>` **có thể vượt `batchSize`**; phải đếm physical và logical riêng.
+1. Messages sitting in the producer buffer **have not reached the broker** and can be lost on a process crash. Publisher confirms apply only once the physical batch publishes.
+2. `prefetch=1` now buffers **one physical batch containing many logical messages**; do not compare directly with single-message `prefetch=1`.
+3. One invalid item inside a producer-created batch can cause **the entire physical batch to be rejected/redelivered**, increasing duplicate work.
+4. When consumer-side batching is also enabled, the logical count in `List<?>` **can exceed `batchSize`**; count physical and logical messages separately.
 
-Vì vậy **không bật publisher batching trong baseline**. Chỉ thêm vòng P-batch sau khi đã có kết quả P/C/L và định nghĩa tiêu chí về mất dữ liệu, độ trễ publish và message size.
+Therefore **leave producer batching off in the baseline**. Add a P-batch round only after collecting P/C/L results and defining criteria for data loss, publish latency, and message size.
 
-### 13.4. Bảng so sánh để tránh đọc sai kết quả
+### 13.4. Comparison Table to Avoid Misreading Results
 
-| Cơ chế | Số physical AMQP messages | Listener method được gọi bao lần | Rủi ro chính |
+| Mechanism | Physical AMQP Messages | Listener Invocations | Primary Risk |
 |---|---|---|---|
-| Không batch | N | ~N lần với một-message listener | N callbacks/ACK tùy cấu hình |
-| ACK batching `batchSize=10` | N | ~N lần | ACK trễ, có thể redeliver nhiều |
-| Consumer-side batching `batchSize=10` | N | ~N/10 lần khi đủ batch | Chờ gom, lỗi một phần batch |
-| Producer-side batch 10 | ~N/10 | Tùy listener de-batch và mode | Buffer producer, reject cả physical batch |
+| No batching | N | ~N with single-message listener | N callbacks/ACKs depending on config |
+| ACK batching `batchSize=10` | N | ~N | Delayed ACK; larger redeliveries |
+| Consumer-side batching `batchSize=10` | N | ~N/10 when batches fill | Collection wait; partial-batch failure |
+| Producer-side batch 10 | ~N/10 | Depends on listener de-batching and mode | Producer buffer loss; whole physical batch rejected |
 
-Con số ở bảng là **xấp xỉ**, chưa tính partial batches, timeout, recovery, retries và việc một physical batch chứa nhiều logical messages.
+Counts in this table are **approximate**, ignoring partial batches, timeouts, recovery, retries, and multi-item physical batches.
 
-## 14. Thống kê đúng: throughput, latency và resource
+## 14. Proper Statistics: Throughput, Latency, and Resources
 
-### 14.1. Công thức throughput
+### 14.1. Throughput Formula
 
-Với drain benchmark:
+For a drain benchmark:
 
 \[
-\text{throughput} = \frac{\text{số logical job hoàn tất duy nhất}}{\text{elapsedSeconds}}
+\text{throughput} = \frac{\text{unique logical jobs completed}}{\text{elapsedSeconds}}
 \]
 
-Ví dụ **giả định**, nếu hoàn tất 2000 job trong 20 giây thì throughput là 100 job/s. Không coi đây là số đo của lượt lab.
+As a **hypothetical example**, completing 2,000 jobs in 20 seconds gives 100 jobs/s. Do not mistake this example for a measured lab result.
 
-### 14.2. Speedup và efficiency
+### 14.2. Speedup and Efficiency
 
 \[
 \text{speedup}(N) = \frac{T_1}{T_N}
@@ -749,82 +749,82 @@ Ví dụ **giả định**, nếu hoàn tất 2000 job trong 20 giây thì throu
 \text{efficiency}(N) = \frac{\text{speedup}(N)}{N}
 \]
 
-Trong đó `N` là số consumer, `T_1` là thời gian baseline với một consumer và `T_N` là thời gian với N consumer **cùng workload**. Nếu 4 consumer chỉ nhanh hơn 2 lần, efficiency là 50%; cần xem saturation hoặc overhead.
+Where `N` is consumer count, `T_1` is baseline time with 1 consumer, and `T_N` is time with N consumers on **the same workload**. If 4 consumers run only 2× faster, efficiency is 50%; investigate saturation or overhead.
 
-### 14.3. Latency không thể suy từ throughput
+### 14.3. Latency Cannot Be Inferred from Throughput
 
-Có ít nhất ba loại latency cần tách:
+Separate at least three latency metrics:
 
-- **Queue wait:** từ khi broker nhận message đến khi listener bắt đầu xử lý.
-- **Handler duration:** từ khi handler bắt đầu đến khi nghiệp vụ hoàn tất.
-- **End-to-end completion latency:** từ khi request/job được chấp nhận cho đến khi có trạng thái `COMPLETED` bền.
+- **Queue wait:** from when the broker receives a message until the listener begins processing.
+- **Handler duration:** from when the handler starts until business work finishes.
+- **End-to-end completion latency:** from when the request/job is accepted until durable `COMPLETED` state is reached.
 
-Trong drain benchmark, message cuối có queue wait lớn do đã nạp toàn bộ backlog; p95 completion latency phản ánh chính workload đó. Trong steady-state benchmark, gửi với arrival rate cố định để đánh giá latency khi hệ thống gần tải bình thường.
+In a drain benchmark, the last message incurs huge queue wait because the entire backlog was preloaded; p95 completion latency reflects that test design. In a steady-state benchmark, publish at a fixed arrival rate to evaluate latency under normal load.
 
-Nếu so timestamp của **nhiều JVM**, cần đồng bộ đồng hồ hoặc dùng nguồn thời gian chung. `System.nanoTime()` chỉ thích hợp đo **duration trong cùng JVM**, không so trực tiếp giữa producer JVM và consumer JVM.
+When comparing timestamps across **multiple JVMs**, synchronize clocks or use a shared time source. `System.nanoTime()` measures **durations inside one JVM only**, never directly across producer and consumer JVMs.
 
-### 14.4. Percentile: hãy thu thập phân phối
+### 14.4. Percentiles: Capture the Full Distribution
 
-Không báo chỉ giá trị trung bình. Hãy ghi:
+Never report averages alone. Record:
 
-| Metric | Vì sao quan trọng |
+| Metric | Why It Matters |
 |---|---|
-| `completed/s` | Năng lực hoàn tất thực, không phải nhận delivery |
-| `p50/p95/p99 handler duration` | Phát hiện tail latency và job dài |
-| `p95/p99 end-to-end latency` | Ảnh hưởng trực tiếp tới SLO |
-| `messages_ready/unacked` | Thấy backlog và credit đang giữ |
-| `ack rate` và `redelivery rate` | Kiểm ACK efficiency và độ tin cậy |
-| `active consumers`, `prefetch` thực | Kiểm biến cấu hình có thực sự áp dụng |
-| `CPU/RSS/GC/threads` | Cân bằng throughput và resource |
-| `DB pool active/pending` | Phát hiện bottleneck chuyển xuống DB |
-| `batch callback size histogram` | Phân biệt batch đủ và partial |
-| `DLQ depth/retry count` | Không tăng throughput bằng việc bỏ qua message lỗi |
+| `completed/s` | True completion capacity, not merely delivery rate |
+| `p50/p95/p99 handler duration` | Catches tail latency and slow jobs |
+| `p95/p99 end-to-end latency` | Directly impacts SLOs |
+| `messages_ready/unacked` | Shows backlog and outstanding credit |
+| `ack rate` and `redelivery rate` | Verifies ACK efficiency and reliability |
+| `active consumers`, effective `prefetch` | Confirms tuning parameters actually took effect |
+| `CPU/RSS/GC/threads` | Balances throughput against resource cost |
+| `DB pool active/pending` | Spots bottlenecks shifting to the DB |
+| `batch callback size histogram` | Separates full batches from partial batches |
+| `DLQ depth/retry count` | Ensures throughput wasn't boosted by dropping errors |
 
-Micrometer `Timer` có thể ghi handler duration theo queue alias và mode (single/batch), nhưng **không dùng `runId`, `messageId` hoặc payload làm metric tags** vì cardinality và rò rỉ dữ liệu.
+Micrometer `Timer` can record handler duration by queue alias and mode (single/batch), but **never use `runId`, `messageId`, or payloads as metric tags** due to cardinality explosion and data leakage.
 
-### 14.5. Đừng tự suy từ một mẫu
+### 14.5. Never Extrapolate from One Sample
 
-Kết quả benchmark nên có **warm-up**, tối thiểu ba lần đo cho mỗi tổ hợp, lấy median, p95 và độ lệch. Đảo thứ tự chạy các tổ hợp để tránh kết quả bị ảnh hưởng bởi thời gian của máy/GC/network. Các workload phải cùng byte size, tổng N, mức độ durable/persistent và quy tắc xác nhận publish.
+Run a **warm-up**, take at least three trials per configuration, and report median, p95, and spread. Randomize run order to prevent machine/GC/network drift from biasing results. Keep byte size, total N, durability/persistence, and publish-confirm rules identical across workloads.
 
-## 15. Phân tích trường hợp thường gặp sau khi đo
+## 15. Post-Measurement Troubleshooting Patterns
 
-### 15.1. Prefetch tăng, Unacked tăng, throughput không đổi
+### 15.1. Prefetch Rises, Unacked Rises, Throughput Stays Flat
 
-Khả năng lớn là handler/DB mới là bottleneck. Prefetch chỉ tăng in-flight buffer. Giữ prefetch thấp vừa đủ để không mất thời gian chờ delivery; kiểm heap, GC và fairness giữa worker nhanh/chậm.
+The handler or DB is likely the bottleneck. Prefetch only enlarges the in-flight buffer. Keep prefetch just high enough to avoid delivery starvation; inspect heap, GC, and fast/slow worker fairness.
 
-### 15.2. Concurrency tăng nhưng throughput bắt đầu giảm
+### 15.2. Concurrency Rises Yet Throughput Starts Dropping
 
-Theo dõi DB pool pending, lock wait, CPU throttling, connection/channel count và GC. Nếu 8 consumer tranh 4 DB connections, thời gian chờ lớn có thể chiếm hết các delivery prefetched, làm p95 tăng; giảm concurrency hoặc tăng downstream capacity có kiểm soát.
+Check DB pool pending waits, lock contention, CPU throttling, connection/channel counts, and GC. If 8 consumers fight over 4 DB connections, wait times pile up across prefetched deliveries and p95 climbs; lower concurrency or scale downstream capacity carefully.
 
-### 15.3. Consumer batching giảm số callback nhưng latency xấu
+### 15.3. Consumer Batching Cuts Callbacks Yet Latency Worsens
 
-Với traffic thấp, container chờ đủ batch hoặc timeout. Tăng kích thước batch có thể giảm overhead nhưng kéo dài thời gian đợi message đầu; hãy thử `batchSize` thấp hơn và `batchReceiveTimeout` ngắn hơn hoặc chỉ bật batching ở giờ cao điểm.
+Under low traffic, the container waits for full batches or timeout. Larger batches cut per-call overhead while delaying the first message; try a smaller `batchSize` and shorter `batchReceiveTimeout`, or enable batching only during peak traffic.
 
-### 15.4. ACK batching làm ack rate giảm nhưng throughput tăng ít
+### 15.4. ACK Batching Lowers Ack Rate with Little Throughput Gain
 
-Ack rate giảm có thể là hành vi **dự kiến** nếu ACK được gộp; không coi số ACK/s thấp hơn là consumer kẹt. Cần so `logical completed/s` và Unacked/ready trend. Bù lại, khi crash có thể redeliver nhiều job đã có side effect.
+Lower ack rate is **expected** when ACKs are grouped; do not mistake fewer ACK/s for a stalled consumer. Track `logical completed/s` alongside Unacked/ready trends. Meanwhile, crashes may redeliver more already-processed jobs.
 
-### 15.5. Batch=50 chạy nhanh trên dữ liệu giả nhưng lỗi trên DB thật
+### 15.5. `Batch=50` Runs Fast on Dummy Data Yet Fails on Real DB
 
-Có thể JDBC driver/database không hỗ trợ bulk operation hiệu quả, statement batch bị rollback toàn bộ, hoặc transaction giữ lock lâu. Phân biệt **gọi listener bằng List** với **thao tác bulk I/O thực**, rồi đo transaction commit time và ảnh hưởng partial failure.
+The JDBC driver/DB may not optimize bulk operations, a statement batch may roll back atomically on one bad row, or transactions may hold locks too long. Distinguish **calling a listener with a `List`** from **true bulk I/O**, then measure transaction commit times and partial-failure impact.
 
-## 16. Thử nghiệm lỗi: hiệu năng không được đánh đổi reliability
+## 16. Failure Testing: Performance Must Never Cost Reliability
 
-Sau khi chọn vài cấu hình có throughput tốt, chạy fault injection trong **broker test cô lập**:
+After picking a few high-throughput candidates, run fault injection on an **isolated test broker**:
 
-| Kịch bản | Hành động | Điều phải xác minh |
+| Scenario | Action | What to Verify |
 |---|---|---|
-| Consumer chết trước ACK | Dừng JVM/đóng connection khi Unacked > 0 | Broker redeliver; handler idempotent |
-| Handler ném lỗi ở giữa batch | Cho item số 7/10 throw exception | Trạng thái từng job đúng; không duplicate side effect |
-| Publisher confirm timeout | Ngắt connection sau publish | Không tạo job mới với ID khác khi retry |
-| Broker restart | Restart broker lab có durable queue/message | Recovery, topology, data consistency |
-| DB pool quá tải | Giới hạn pool nhỏ hơn số consumer | Không retry nóng, không sụp latency/SLO lâu dài |
-| DLQ unavailable | Cấu hình DLX đúng trong test rồi chặn đích | Không hiểu nhầm rằng mọi message reject đều an toàn |
-| Rolling shutdown | Stop một replica đang giữ delivery prefetched | Unacked redelivery được xử lý đúng một lần về mặt nghiệp vụ |
+| Consumer dies before ACK | Kill JVM / drop connection while `Unacked > 0` | Broker redelivers; handler is idempotent |
+| Handler throws mid-batch | Throw on item 7 of 10 | Every job ends in accurate state; no duplicate side effects |
+| Publisher confirm timeout | Drop connection after publish | Retries never mint new job IDs |
+| Broker restart | Restart lab broker holding durable queues/messages | Recovery, topology, and data consistency |
+| DB pool overload | Size pool smaller than consumer count | No hot retry loops; bounded latency/SLO degradation |
+| DLQ unavailable | Configure DLX in test then block destination | Never assume every rejected message is safely preserved |
+| Rolling shutdown | Stop a replica holding prefetched deliveries | Unacked redeliveries apply once at the business layer |
 
-### 16.1. Thêm DLX cho vòng reliability
+### 16.1. Adding DLX for the Reliability Round
 
-Trong môi trường test mới, có thể khai báo:
+In a fresh test setup, declare:
 
 ```java
 Queue reliableQueue = QueueBuilder.durable("lab.reliable.q")
@@ -833,23 +833,23 @@ Queue reliableQueue = QueueBuilder.durable("lab.reliable.q")
         .build();
 ```
 
-Cần **khai báo thêm DLX, DLQ và binding** `failed` đúng; chỉ khai báo queue argument ở trên chưa đủ để message đi vào DLQ. Để kiểm retry, dùng Spring Retry với `maxAttempts` hữu hạn và recoverer phù hợp. Nếu một recoverer chỉ ghi log rồi nuốt exception, container có thể ACK message lỗi thay vì dead-letter. Với quorum queue, `delivery-limit` thuộc broker và **khác** số invocation của Spring Retry.
+You must **also declare `lab.reliable.dlx`, the DLQ, and the `failed` binding**; queue arguments alone do not deliver messages to a DLQ. To test retries, configure Spring Retry with bounded `maxAttempts` and an appropriate recoverer. If a recoverer merely logs and swallows exceptions, the container ACKs failed messages instead of dead-lettering them. With quorum queues, `delivery-limit` is broker-enforced and **distinct** from Spring Retry invocations.
 
-**Đặc biệt khi batching:** ACK của nhiều logical messages có thể liên quan cùng một physical message/batch; một lần lỗi có thể làm nhiều logical job chạy lại. Yêu cầu `eventId`, transaction và idempotency càng quan trọng.
+**Especially with batching:** ACKs for multiple logical messages can share one physical message/batch; one failure can replay multiple logical jobs. `eventId`, transactions, and idempotency become even more critical.
 
-### 16.2. Tiêu chí “pass” đầy đủ
+### 16.2. Complete "Pass" Criteria
 
-Không chỉ dùng `LAB_RESULT completed=N`. Một vòng tin cậy cần kiểm cả:
+Do not stop at `LAB_RESULT completed=N`. A reliability pass also verifies:
 
-1. N unique job hoàn tất ở **DB hoặc sink bền** (không chỉ bộ đếm in-memory).
-2. Message đã settle, không còn stuck Unacked/Ready ngoài dự kiến.
-3. Không có side effect trùng sau restart/retry, dù tổng listener invocations có thể lớn hơn N.
-4. Message lỗi vĩnh viễn được phân loại và tới DLQ theo hợp đồng.
-5. Publisher confirm/return và trạng thái outbox được đối soát.
+1. N unique jobs completed in a **durable DB or sink** (not solely an in-memory counter).
+2. All messages settled with no unexpected stuck Unacked/Ready backlog.
+3. Zero duplicate business side effects across restarts/retries, even if total listener invocations exceed N.
+4. Permanent-failure messages are classified and routed to the DLQ per contract.
+5. Publisher confirms/returns and outbox states reconcile cleanly.
 
-## 17. Mẫu báo cáo kết quả thí nghiệm
+## 17. Lab Results Report Template
 
-Ghi lại thông tin môi trường và dữ liệu **đã đo**, tuyệt đối không điền số đo giả vào báo cáo:
+Record environment metadata and **actually measured** numbers—never fabricate numbers in a report:
 
 ```text
 SPRING AMQP CONSUMER PERFORMANCE LAB
@@ -889,67 +889,67 @@ Reasoning:
   Rollback threshold    : ______________________
 ```
 
-### 17.1. Cách chốt cấu hình
+### 17.1. Finalizing Configuration
 
-Chỉ chọn “tốt nhất” khi nó đạt đồng thời:
+Pick a "best" configuration only when it simultaneously satisfies:
 
-- Throughput đủ lớn cho tải đỉnh và có headroom.
-- p95/p99 end-to-end latency và queue age trong SLO.
-- CPU, heap, connection pool và broker resources không bị đẩy đến mức nguy hiểm.
-- Không tăng retry/DLQ hoặc duplicate side effects khi fault injection.
-- Có phương án rollback `prefetch`, `concurrency`, `batchSize` mà không xóa queue hoặc làm mất message.
+- Throughput meets peak load with headroom.
+- p95/p99 end-to-end latency and queue age meet SLOs.
+- CPU, heap, connection pools, and broker resources stay within safe bounds.
+- Fault injection shows no surge in retries, DLQ depth, or duplicate side effects.
+- A rollback path exists for `prefetch`, `concurrency`, and `batchSize` without deleting queues or losing messages.
 
-Không có một bộ số `prefetch=100,concurrency=8,batch=50` tốt cho mọi service. Điều đúng là **quy trình đo và tiêu chí quyết định**.
+There is no magic `prefetch=100,concurrency=8,batch=50` preset that fits every service. What transfers everywhere is **the measurement methodology and decision criteria**.
 
-## 18. Lỗi thường gặp khi làm bài lab
+## 18. Common Mistakes During the Lab
 
-| Lỗi | Kết luận sai/ảnh hưởng | Cách sửa |
+| Mistake | Wrong Conclusion / Impact | Fix |
 |---|---|---|
-| So P=1/batch=1 với P=1/batch=50 | SMLC có thể tự tăng prefetch thực tới 50 | Luôn `prefetch >= batchSize`, quan sát prefetch broker |
-| Bật auto-scale consumer khi đo prefetch | Concurrency thay đổi ngoài ý muốn | Giữ min=max consumers |
-| Đếm method calls thay số logical messages | Batch 10 bị tính là một job | `LabMeter` đếm unique message ID |
-| Dùng queue chứa message từ lần trước | Kết quả và throughput lẫn dữ liệu cũ | Broker/queue riêng mỗi lượt |
-| Đo publisher + consumer chung một stopwatch nhưng gọi là consumer throughput | Đưa thời gian publish vào latency | Tách drain và steady-state |
-| Chỉ dùng `Thread.sleep` rồi kết luận DB sẽ nhanh tương ứng | Giả lập không có contention thực | Thêm workload DB thật và đo pool |
-| Coi `batchSize` luôn là List size | ACK batching khác consumer batching | Kiểm `consumerBatchEnabled`, listener profile |
-| Gửi producer batch và đếm physical thay logical | Throughput tính quá thấp/cao | Đếm cả hai mức và kiểm de-batching |
-| `prefetch=0` để “tắt prefetch” | Có thể cấp không giới hạn và tăng memory | Dùng 1 để giới hạn một delivery |
-| Chuyển sang `NONE` để benchmark cao | Đánh đổi mất dữ liệu | Giữ ACK mode nhất quán |
-| Đo một lần duy nhất | GC/JIT/network gây nhiễu | Warm-up, nhiều lượt, median và p95 |
-| Không kiểm broker ack sau khi meter đủ N | Meter hoàn tất trước khi ACK được gửi | Kiểm Unacked/ack rate và sink bền |
-| Coi batch lỗi một item chỉ retry item đó | Có thể requeue cả batch/physical delivery | Thiết kế idempotency và test partial failure |
-| Bật DMLC trong một lượt | Thay cả threading và batching capability | Giữ SMLC; so DMLC riêng |
-| Tăng concurrency quá DB pool | Throughput plateau, timeout tăng | Tune downstream cùng budget |
+| Comparing P=1/batch=1 vs. P=1/batch=50 | SMLC may silently raise effective prefetch to 50 | Always enforce `prefetch >= batchSize`; inspect broker prefetch |
+| Leaving consumer auto-scale on during prefetch tests | Concurrency shifts unexpectedly | Lock `min == max` consumers |
+| Counting method calls instead of logical messages | Batch of 10 counted as 1 job | `LabMeter` counts unique message IDs |
+| Reusing a queue with leftover messages | Old data skews throughput/counts | Fresh broker/queue per run |
+| Timing publisher + consumer together as consumer throughput | Includes publish time in latency | Separate drain and steady-state tests |
+| Using `Thread.sleep` only and assuming DB scales identically | Simulation lacks real lock/pool contention | Add real DB workloads and monitor pool wait |
+| Assuming `batchSize` always equals `List` size | ACK batching differs from consumer batching | Check `consumerBatchEnabled` and listener profile |
+| Sending producer batches and counting physical instead of logical | Misstates true job throughput | Track both layers and verify de-batching |
+| Setting `prefetch=0` to "disable prefetch" | Grants unlimited credit and risks OOM | Use `1` to limit to one delivery |
+| Switching to `NONE` for higher benchmarks | Trades away message durability | Keep ACK mode consistent |
+| Measuring a single run only | GC/JIT/network jitter skews conclusions | Warm up, repeat runs, use median and p95 |
+| Not checking broker ACKs after meter hits N | Meter finishes before final ACK arrives | Verify Unacked/ack rate and durable sink |
+| Assuming one bad item in a batch retries only that item | Can requeue the whole batch/physical delivery | Design idempotency and test partial failures |
+| Switching to DMLC mid-experiment | Changes both threading and batching capabilities | Stick to SMLC; compare DMLC separately |
+| Raising concurrency past DB pool size | Throughput plateaus and timeouts climb | Tune downstream pools together with budget |
 
-## 19. Câu hỏi và bài tập mở rộng
+## 19. Extension Questions and Exercises
 
-1. Giải thích bằng lời vì sao `prefetch=50` và `concurrency=1` không có nghĩa có 50 Java handler chạy đồng thời.
-2. Với `concurrency=4,prefetch=10`, mức Unacked thường có thể tiến tới bao nhiêu nếu queue còn backlog và chưa có ACK?
-3. Vì sao so `prefetch=1,batchSize=1` với `prefetch=1,batchSize=20` không cô lập tác động của batching?
-4. `batchSize=20`, `consumerBatchEnabled=false` và `true` khác nhau thế nào về chữ ký `@RabbitListener`?
-5. Nếu batch listener nhận 4 message khi `batchSize=10`, nguyên nhân nào có thể dẫn tới partial batch?
-6. Với W2 sleep 20 ms, 4 consumer lý tưởng hoàn tất khoảng bao nhiêu job mỗi giây? Điều kiện nào khiến con số đo nhỏ hơn?
-7. Thiết kế phép đo steady-state với arrival rate lần lượt 50, 100 và 200 msg/s; tính p95 end-to-end latency từ timestamp nào?
-8. Tại sao `messages_unacknowledged=250` khi prefetch=250 không nhất thiết là một sự cố?
-9. Publisher-created batch có thể khiến `prefetch=1` tương ứng với nhiều logical messages như thế nào?
-10. Một item trong physical batch bị reject: rủi ro với những item cùng batch ra sao?
-11. Nếu tăng concurrency từ 4 lên 8 khiến ack rate giảm và DB pool pending tăng, bạn sẽ thay đổi tham số nào trước?
-12. Khi nào nên dùng bulk insert thật thay cho chỉ bật consumer-side batching?
-13. Vì sao `LabMeter.completed=N` chưa chứng minh message đã được RabbitMQ ACK?
-14. Lập kịch bản Testcontainers để kill worker khi đang giữ 20 Unacked và xác nhận redelivery idempotent.
-15. Hãy đề xuất một cấu hình “tốt nhất” dựa trên **số đo của chính bạn** và trình bày trade-off throughput, p95, memory, DB saturation và retry.
+1. Explain in words why `prefetch=50` with `concurrency=1` does not mean 50 Java handlers run concurrently.
+2. With `concurrency=4,prefetch=10`, roughly how high can Unacked climb when backlog exists and no ACKs have returned yet?
+3. Why does comparing `prefetch=1,batchSize=1` against `prefetch=1,batchSize=20` fail to isolate batching's effect?
+4. How do `batchSize=20` with `consumerBatchEnabled=false` vs. `true` differ in `@RabbitListener` method signatures?
+5. If a batch listener receives 4 messages when `batchSize=10`, what causes partial batches?
+6. Under W2 with 20 ms sleep, roughly how many jobs/sec can 4 consumers complete ideally? What causes measured throughput to fall short?
+7. Design a steady-state test at arrival rates of 50, 100, and 200 msg/s; which timestamps define p95 end-to-end latency?
+8. Why is `messages_unacknowledged=250` at `prefetch=250` not automatically an incident?
+9. How does a producer-created batch make `prefetch=1` correspond to many logical messages?
+10. One item inside a physical batch is rejected: what is the risk to sibling items in that batch?
+11. If raising concurrency from 4 to 8 lowers ack rate and spikes DB pool pending waits, which parameter would you adjust first?
+12. When should you implement true bulk inserts instead of merely enabling consumer-side batching?
+13. Why does `LabMeter.completed=N` not prove RabbitMQ received every ACK?
+14. Outline a Testcontainers scenario killing a worker holding 20 Unacked deliveries and verifying idempotent redelivery.
+15. Propose a "best" configuration backed by **your own measurements** and explain trade-offs across throughput, p95, memory, DB saturation, and retries.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, `batchSize`, `consumerBatchEnabled`, `batchReceiveTimeout`, ACK và transaction.
-- [Spring AMQP — @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): `setBatchListener`, `List<?>`, partial batch và `consumerBatchEnabled`.
-- [Spring AMQP — Batched Messages / De-batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/de-batching.html): producer-created batch, `springBatchFormat`, xử lý lỗi cả batch.
-- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): SMLC và DMLC, concurrency và khả năng batching.
-- [Spring AMQP — Sending Messages / Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, buffer và timeout.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): ý nghĩa confirms/returns và giới hạn của việc “đã publish”.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos`, per-consumer prefetch và tác động của giá trị 0.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): sliding window Unacked và ack/redelivery.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue metrics, delivery/ack rate, ready/unacked.
-- [Spring Boot — RabbitMQ & AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starter, connection factory và cấu hình listener.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, `batchSize`, `consumerBatchEnabled`, `batchReceiveTimeout`, ACKs, and transactions.
+- [Spring AMQP — @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): `setBatchListener`, `List<?>`, partial batches, and `consumerBatchEnabled`.
+- [Spring AMQP — Batched Messages / De-batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/de-batching.html): producer-created batches, `springBatchFormat`, and whole-batch error handling.
+- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): SMLC vs. DMLC, concurrency, and batching support.
+- [Spring AMQP — Sending Messages / Batching](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `BatchingRabbitTemplate`, `SimpleBatchingStrategy`, buffers, and timeouts.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): meaning of confirms/returns and limits of "published".
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos`, per-consumer prefetch, and effect of value 0.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): sliding Unacked window and ack/redelivery.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue metrics, delivery/ack rates, ready/unacked.
+- [Spring Boot — RabbitMQ & AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starters, connection factories, and listener configuration.
 
-**Ghi nhớ:** Prefetch điều chỉnh **số delivery đang giữ**, concurrency điều chỉnh **số consumer xử lý song song**, còn batching có thể chỉ **gom ACK**, **gom message vào một callback**, hoặc **gộp physical messages ở producer**. Muốn tối ưu hệ thống Spring AMQP, hãy đo riêng từng cơ chế trên một queue/broker cô lập, đếm **logical job hoàn tất**, quan sát latency và Unacked, rồi kiểm lại retry/idempotency sau lỗi. **Cấu hình tốt nhất là cấu hình đạt SLO với headroom và không làm suy giảm độ tin cậy — không phải cấu hình có prefetch hoặc batchSize lớn nhất.**
+**Key Takeaway:** Prefetch controls **outstanding deliveries held per consumer**, concurrency controls **parallel consumer threads**, and batching either **groups ACKs**, **packs deliveries into one callback**, or **packs logical messages into one physical publish**. To tune Spring AMQP effectively, isolate one variable at a time on a clean queue/broker, count **completed logical jobs**, inspect latency and Unacked depth, and verify retry/idempotency under failure. **The best configuration meets SLOs with headroom without eroding reliability—not the one with the largest prefetch or `batchSize`.**

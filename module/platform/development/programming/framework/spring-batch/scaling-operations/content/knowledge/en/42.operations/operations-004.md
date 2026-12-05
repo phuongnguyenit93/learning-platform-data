@@ -1,64 +1,64 @@
-# Xem worker đang lỗi khi vận hành Spring Batch mở rộng
+# Inspecting Failing Workers When Operating Scaled Spring Batch
 
-Khi một Spring Batch job được mở rộng bằng nhiều thread, nhiều step, partition hoặc worker chạy trên các tiến trình khác nhau, thông báo “job chạy chậm” hoặc “một worker bị lỗi” chưa đủ để xác định nguyên nhân. Người vận hành cần biết **job execution nào bị ảnh hưởng, step/partition nào không tiến triển, worker đang chạy ở đâu và bằng chứng lỗi xuất hiện ở lớp nào**.
+When a Spring Batch job scales across multiple threads, multiple steps, partitions, or workers running in separate processes, alerts saying "job is slow" or "a worker failed" are not enough to pinpoint the cause. Operators need to know **which job execution is affected, which step/partition is failing to progress, where the worker is running, and at which layer the error evidence appears**.
 
-Bài này tập trung vào cách tìm worker lỗi trong hệ thống Spring Batch xử lý dữ liệu lớn: đọc trạng thái từ `JobRepository`, đối chiếu log và metric, kiểm tra tiến trình/container và hàng đợi, sau đó quyết định có thể retry/restart hay phải cô lập lỗi. Mục tiêu là **xác định đúng điểm hỏng, tránh chạy trùng dữ liệu và giữ khả năng khôi phục**.
+This lesson focuses on identifying failing workers in high-volume Spring Batch systems: reading state from `JobRepository`, correlating logs and metrics, inspecting processes/containers and queues, and deciding whether to retry/restart or isolate the failure. The goal is to **pinpoint the exact failure point, prevent duplicate data processing, and preserve recoverability**.
 
-## 1. Trước tiên, xác định “worker” trong kiến trúc hiện tại
+## 1. First, Define "Worker" in Your Current Architecture
 
-Từ “worker” có thể chỉ một thread, một step, một partition hoặc một tiến trình độc lập. Cách xem lỗi khác nhau theo mô hình:
+The term "worker" can refer to a thread, a step, a partition, or an independent process. How you inspect failures depends on the scaling model:
 
-| Mô hình mở rộng | Đơn vị thực thi cần theo dõi | Dấu vết lỗi nên tìm |
+| Scaling model | Execution unit to monitor | Error traces to look for |
 | --- | --- | --- |
-| **Multi-threaded step** | Các thread cùng xử lý một step/chunk trong một JVM | Log có tên thread, lỗi reader/processor/writer, trạng thái `StepExecution` dùng chung, tình trạng `TaskExecutor` |
-| **Parallel steps** | Nhiều `StepExecution` chạy đồng thời, có thể trong cùng JVM | Trạng thái từng step, exception của step lỗi, thread pool, quan hệ luồng job |
-| **Local partitioning** | Mỗi partition có `StepExecution` riêng, thường được thực thi bởi thread pool | Tên step có hậu tố partition, `StepExecutionId`, dải dữ liệu, log thread |
-| **Remote partitioning** | Manager chia partition; worker JVM/container chạy worker step | Trạng thái từng partition trong `JobRepository`, log worker, trạng thái pod/process, kết nối tới middleware |
-| **Remote chunking** | Manager đọc và phát chunk; worker nhận, xử lý rồi gửi kết quả | Log consumer, yêu cầu/đáp ứng qua broker, queue lag, retry/DLQ, trạng thái chunk step ở manager |
+| **Multi-threaded step** | Threads concurrently processing a step/chunk inside one JVM | Logs with thread names, reader/processor/writer exceptions, shared `StepExecution` status, `TaskExecutor` health |
+| **Parallel steps** | Multiple `StepExecution` instances running concurrently, typically in one JVM | Per-step statuses, failing step's exception, thread pool state, job flow relationships |
+| **Local partitioning** | Each partition has its own `StepExecution`, usually executed by a thread pool | Step names with partition suffixes, `StepExecutionId`, data ranges, thread logs |
+| **Remote partitioning** | Manager splits partitions; worker JVMs/containers run the worker step | Per-partition status in `JobRepository`, worker logs, pod/process state, middleware connectivity |
+| **Remote chunking** | Manager reads and dispatches chunks; workers receive, process, and return results | Consumer logs, broker request/reply flow, queue lag, retries/DLQ, manager chunk step status |
 
-**Giới hạn quan sát quan trọng:** `JobRepository` phản ánh trạng thái batch do framework ghi nhận; nó **không phải danh sách process/thread đang sống**. Một worker bị hệ điều hành kill đột ngột có thể không kịp ghi `FAILED`. Ngược lại, một pod đang `Running` vẫn có thể không xử lý được bất kỳ dữ liệu nào.
+**Critical observability limitation:** `JobRepository` reflects batch state recorded by the framework; it is **not a live process/thread registry**. A worker killed abruptly by the OS may not have time to record `FAILED`. Conversely, a `Running` pod might still be processing zero data.
 
-## 2. Những dấu hiệu worker đang lỗi
+## 2. Signs That a Worker Is Failing
 
-Không kết luận chỉ từ một tín hiệu. Ghép các nguồn sau theo cùng khoảng thời gian:
+Never conclude from a single signal alone. Correlate the following sources across the same time window:
 
-| Nguồn | Tín hiệu cần xem | Cách diễn giải |
+| Source | Signals to inspect | How to interpret |
 | --- | --- | --- |
-| `JobRepository` | `JobExecution`/`StepExecution` có `FAILED`, `UNKNOWN`, `STOPPED` hoặc còn `STARTED` quá lâu | Xác định phần công việc chưa hoàn tất; `STARTED` kéo dài **chỉ là dấu hiệu nghi ngờ**, không đủ kết luận worker chết |
-| Log ứng dụng | Stack trace, lỗi I/O, DB, broker, `OutOfMemoryError`, tên step/partition, mã execution | Giúp tìm nguyên nhân trực tiếp và dữ liệu gây lỗi |
-| Runtime/container | Restart count tăng, `OOMKilled`, `CrashLoopBackOff`, container terminated, node mất kết nối | Chứng minh worker process gặp sự cố; đối chiếu thời điểm với batch |
-| Metrics xử lý | `readCount`, `writeCount`, commit/rollback, throughput, thời gian xử lý, pool utilization | Phân biệt xử lý chậm, bị block, retry liên tục và ngừng tiến triển |
-| Broker (remote) | Queue depth/lag tăng, message redelivery, DLQ, consumer count bằng 0, timeout | Tìm worker mất kết nối, quá tải hoặc bản tin lỗi lặp lại |
-| Hạ tầng phụ thuộc | DB connection pool cạn, lock kéo dài, CPU/memory, lỗi mạng, giới hạn tài nguyên | Xác định nguyên nhân gốc nằm ngoài logic xử lý |
+| `JobRepository` | `JobExecution`/`StepExecution` in `FAILED`, `UNKNOWN`, `STOPPED`, or `STARTED` for too long | Identifies incomplete work; prolonged `STARTED` is **only a suspect indicator**, not proof the worker is dead |
+| Application logs | Stack traces, I/O, DB, or broker errors, `OutOfMemoryError`, step/partition names, execution IDs | Helps locate direct root cause and offending data |
+| Runtime/container | Increasing restart count, `OOMKilled`, `CrashLoopBackOff`, terminated container, disconnected node | Proves the worker process crashed; correlate timestamps with the batch run |
+| Processing metrics | `readCount`, `writeCount`, commits/rollbacks, throughput, processing latency, pool utilization | Distinguishes slow processing, blocking, continuous retries, and stalled progress |
+| Broker (remote) | Rising queue depth/lag, message redeliveries, DLQ, consumer count at 0, timeouts | Spots disconnected workers, overload, or poison-pill messages |
+| Dependent infrastructure | Exhausted DB connection pool, long locks, CPU/memory pressure, network errors, resource limits | Identifies root causes outside application logic |
 
-Các trạng thái cần hiểu:
+Key statuses to understand:
 
-- `FAILED`: framework đã đánh dấu step/job thất bại. Đọc `EXIT_MESSAGE` và log để biết nguyên nhân.
-- `STARTING`/`STARTED`: đang khởi động/đang chạy theo metadata; nếu process chết bất ngờ, trạng thái có thể còn tồn tại. Phải xác nhận bằng runtime và log.
-- `STOPPING`/`STOPPED`: có yêu cầu dừng hoặc đã dừng; không mặc định coi là lỗi.
-- `UNKNOWN`: trạng thái không xác định; cần điều tra trước khi tiếp tục.
-- `COMPLETED`: phần batch đã hoàn tất theo framework, nhưng vẫn cần kiểm tra tính đúng đắn của dữ liệu đầu ra nếu có dấu hiệu bất thường.
+- `FAILED`: the framework marked the step/job as failed. Read `EXIT_MESSAGE` and logs for the cause.
+- `STARTING`/`STARTED`: starting/running according to metadata; if a process dies abruptly, this status may linger. Must be confirmed via runtime and logs.
+- `STOPPING`/`STOPPED`: a stop was requested or completed; do not assume it is an error by default.
+- `UNKNOWN`: indeterminate status; investigate before taking action.
+- `COMPLETED`: the batch portion finished according to the framework, though output correctness should still be verified if anomalies were observed.
 
-`BatchStatus` và `ExitStatus` khác nhau: `BatchStatus` biểu diễn vòng đời thực thi, còn `ExitStatus` có thể mang mã nghiệp vụ tùy biến. Khi đánh giá kết quả, kiểm tra cả `STATUS`, `EXIT_CODE` và `EXIT_MESSAGE`.
+`BatchStatus` and `ExitStatus` differ: `BatchStatus` represents the execution lifecycle, while `ExitStatus` can carry custom business exit codes. When evaluating outcomes, inspect `STATUS`, `EXIT_CODE`, and `EXIT_MESSAGE`.
 
-## 3. Quy trình xác định worker lỗi
+## 3. Workflow to Identify a Failing Worker
 
-Thực hiện lần lượt từ phạm vi rộng đến chính xác, giữ lại bằng chứng trước khi restart.
+Work systematically from broad scope down to the exact fault, preserving evidence before restarting.
 
-1. **Khoanh vùng một lần chạy:** lấy `jobName`, `jobExecutionId`, thời điểm bắt đầu, môi trường, job parameters phù hợp và triệu chứng đang báo động. Không trộn dữ liệu của hai lần chạy có cùng `jobName`.
-2. **Tìm step/partition bất thường:** truy vấn `JobRepository`; so sánh `STATUS`, số lần commit/rollback, read/write count và thời điểm cập nhật. Với partitioning, tìm partition khác biệt hẳn các partition cùng job.
-3. **Định vị đơn vị thực thi:** từ `stepExecutionId`, tên partition, request/message ID hoặc khóa tương quan trong log, truy ra thread, worker process, pod/container. Nếu không có trường tương quan, dùng thêm thời gian và phạm vi dữ liệu, ghi rõ mức độ chắc chắn.
-4. **Đối chiếu runtime:** kiểm tra pod/process có bị restart, kill, mất mạng hoặc còn sống nhưng chờ DB/broker. Với remote chunking, xem consumer và queue; với local multi-thread, xem thread pool/stack trace.
-5. **Xác định nguyên nhân và ảnh hưởng:** dữ liệu đầu vào lỗi, bug xử lý, contention, thiếu connection, cạn memory, broker timeout hay sự cố triển khai? Xác định các chunk đã commit, chunk đang xử lý và nguy cơ tạo tác dụng phụ trùng lặp.
-6. **Chọn hành động phục hồi có kiểm soát:** xử lý nguyên nhân, bảo đảm không còn worker cũ ghi dữ liệu, sau đó mới retry/restart theo chính sách job. Quan sát các chỉ số tiến triển sau phục hồi.
+1. **Isolate a single run:** capture `jobName`, `jobExecutionId`, start time, environment, relevant job parameters, and the triggering alert symptom. Do not mix data across two runs with the same `jobName`.
+2. **Locate abnormal steps/partitions:** query `JobRepository`; compare `STATUS`, commit/rollback counts, read/write counts, and last update timestamps. With partitioning, spot partitions behaving drastically differently from siblings in the same job.
+3. **Trace to the execution unit:** using `stepExecutionId`, partition name, request/message IDs, or correlation keys in logs, trace to the specific thread, worker process, or pod/container. If correlation fields are absent, use timestamps and data ranges, noting confidence level.
+4. **Cross-check runtime:** check whether the pod/process restarted, was killed, lost networking, or is alive but blocked waiting on DB/broker. For remote chunking, inspect consumers and queues; for local multi-threaded steps, inspect thread pools and stack traces.
+5. **Determine root cause and blast radius:** bad input data, processing bug, contention, connection starvation, memory exhaustion, broker timeout, or deployment issue? Determine which chunks committed, which are in flight, and any risk of duplicate side effects.
+6. **Choose controlled remediation:** fix the root cause, verify no old worker is still writing data, and only then retry/restart per job policy. Monitor progress metrics after recovery.
 
-Một thông báo sự cố có ích thường ghi: `jobExecutionId`, `stepExecutionId`, tên partition, pod/thread tương ứng, thời điểm cuối có tiến triển, exception gốc, số bản ghi/chunk ảnh hưởng và hành động đang thực hiện.
+A useful incident note typically captures: `jobExecutionId`, `stepExecutionId`, partition name, corresponding pod/thread, timestamp of last progress, root exception, affected record/chunk counts, and current remediation action.
 
-## 4. Xem trạng thái từ JobRepository
+## 4. Inspecting State from JobRepository
 
-Spring Batch sử dụng các bảng metadata như `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION` và `BATCH_STEP_EXECUTION`. Với ứng dụng dùng `JobRepository` chuẩn trên cơ sở dữ liệu quan hệ, có thể dùng truy vấn chỉ đọc sau.
+Spring Batch uses metadata tables such as `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, and `BATCH_STEP_EXECUTION`. When applications use a standard relational `JobRepository`, you can run the following read-only queries.
 
-### 4.1. Xác định lần chạy cụ thể
+### 4.1. Identify the specific run
 
 ```sql
 SELECT
@@ -76,9 +76,9 @@ WHERE ji.JOB_NAME = ?
 ORDER BY je.JOB_EXECUTION_ID DESC;
 ```
 
-Dấu `?` là tham số cho prepared statement; dùng tên bảng/schema/prefix thực tế của môi trường. Chọn đúng `JOB_EXECUTION_ID` trước khi đào sâu.
+The `?` is a prepared-statement parameter; use your environment's actual table names, schema, and prefix. Pick the exact `JOB_EXECUTION_ID` before drilling deeper.
 
-### 4.2. Tìm step hoặc partition có vấn đề
+### 4.2. Find problematic steps or partitions
 
 ```sql
 SELECT
@@ -103,65 +103,65 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Chẳng hạn, kết quả dưới đây là **dữ liệu minh họa** cho một remote partitioning job:
+For example, the table below shows **illustrative data** for a remote partitioning job:
 
-| `STEP_NAME` | `STATUS` | `READ_COUNT` | `WRITE_COUNT` | `ROLLBACK_COUNT` | Nhận xét |
+| `STEP_NAME` | `STATUS` | `READ_COUNT` | `WRITE_COUNT` | `ROLLBACK_COUNT` | Notes |
 | --- | --- | ---: | ---: | ---: | --- |
-| `workerStep:partition0` | `COMPLETED` | 10.000 | 10.000 | 0 | Đã xong |
-| `workerStep:partition1` | `COMPLETED` | 10.000 | 10.000 | 0 | Đã xong |
-| `workerStep:partition2` | `FAILED` | 4.200 | 4.000 | 6 | Ưu tiên tra lỗi |
-| `workerStep:partition3` | `STARTED` | 3.000 | 3.000 | 0 | Cần xác minh còn xử lý hay bị kẹt |
+| `workerStep:partition0` | `COMPLETED` | 10,000 | 10,000 | 0 | Completed |
+| `workerStep:partition1` | `COMPLETED` | 10,000 | 10,000 | 0 | Completed |
+| `workerStep:partition2` | `FAILED` | 4,200 | 4,000 | 6 | Prioritize error inspection |
+| `workerStep:partition3` | `STARTED` | 3,000 | 3,000 | 0 | Verify whether active or stuck |
 
-Tên hậu tố partition phụ thuộc cách đặt tên của `Partitioner`/`PartitionHandler`; không nên viết công cụ giám sát phụ thuộc cứng vào `partition0`. Các số đếm thể hiện tiến độ framework ghi nhận, **không thay thế** kiểm tra dữ liệu đích hoặc giao dịch bên ngoài.
+Partition suffix names depend on `Partitioner`/`PartitionHandler` naming; do not hardcode monitoring tools to expect `partition0`. Counters represent framework-recorded progress and **do not replace** verifying target data or external transactions.
 
-**Lưu ý về thời gian:** `LAST_UPDATED` là thời điểm metadata được cập nhật, không phải heartbeat liên tục của worker. Không gắn nhãn worker “đã chết” chỉ vì trường này đứng yên. Hãy kiểm tra cùng log, throughput, trạng thái thread/process và một heartbeat riêng nếu hệ thống đã triển khai.
+**Note on timestamps:** `LAST_UPDATED` is when metadata was persisted, not a continuous worker heartbeat. Do not label a worker "dead" solely because this field has not changed. Cross-check logs, throughput, thread/process state, and a dedicated heartbeat if implemented.
 
-**Phân biệt theo mô hình:**
+**Distinguish by model:**
 
-- **Local/remote partitioning:** các partition thường có `StepExecution` riêng, nên bảng step giúp chỉ ra partition bị lỗi.
-- **Multi-threaded step:** nhiều thread có thể chia sẻ một `StepExecution`; bản ghi `FAILED` không tự chỉ ra thread nào phát sinh lỗi. Phải tìm trong log/thread dump.
-- **Remote chunking:** không giả định mỗi consumer hoặc mỗi message đều tạo một `StepExecution` riêng. Trạng thái step ở manager cần được ghép với broker và log worker.
+- **Local/remote partitioning:** partitions usually have separate `StepExecution` records, so the step table points directly to the failing partition.
+- **Multi-threaded step:** multiple threads share a single `StepExecution`; a `FAILED` record alone does not tell you which thread threw the error. Inspect logs and thread dumps.
+- **Remote chunking:** do not assume every consumer or message gets its own `StepExecution`. Manager step status must be correlated with broker state and worker logs.
 
-Có thể dùng `JobExplorer`/`JobOperator` qua ứng dụng để quan sát metadata thay cho SQL trực tiếp. Chỉ đọc khi chẩn đoán; **không tự sửa trạng thái bằng câu lệnh `UPDATE`** để “mở khóa” job.
+You can use `JobExplorer`/`JobOperator` from the application to inspect metadata instead of direct SQL. Use read-only access when diagnosing; **never manually edit status with an `UPDATE` statement** to "unlock" a job.
 
-## 5. Xem worker chạy trên Kubernetes
+## 5. Inspecting Workers Running on Kubernetes
 
-Với remote partitioning/remote chunking triển khai bằng container, một quy trình phổ biến là:
+For containerized remote partitioning/remote chunking deployments, a common workflow is:
 
 ```bash
-# Tìm worker pods theo label đã cấu hình trong hệ thống.
+# Find worker pods using configured labels.
 kubectl get pods -n data-jobs -l app=batch-worker -o wide
 
-# Đọc điều kiện container, restart count, lý do terminated và các event.
+# Inspect container conditions, restart count, termination reason, and events.
 kubectl describe pod -n data-jobs <worker-pod>
 
-# Tìm lỗi gần đây, dùng timestamps để đối chiếu JobRepository.
+# Search recent errors using timestamps to correlate with JobRepository.
 kubectl logs -n data-jobs <worker-pod> --since=30m --timestamps
 
-# Nếu container vừa restart, xem log instance trước (nếu còn).
+# If the container recently restarted, inspect the previous instance logs (if available).
 kubectl logs -n data-jobs <worker-pod> --previous --timestamps
 
-# Đọc các event và tài nguyên hiện tại nếu cluster hỗ trợ metrics-server.
+# Check events and current resource usage if the cluster runs metrics-server.
 kubectl get events -n data-jobs --sort-by=.lastTimestamp
 kubectl top pod -n data-jobs <worker-pod>
 ```
 
-`data-jobs`, `app=batch-worker` và `<worker-pod>` là ví dụ; thay bằng namespace, label, pod name thật. Nếu pod có nhiều container, chỉ định `-c <container-name>` cho `kubectl logs`.
+`data-jobs`, `app=batch-worker`, and `<worker-pod>` are examples; replace them with your actual namespace, label, and pod name. If a pod has multiple containers, pass `-c <container-name>` to `kubectl logs`.
 
-Cách đọc một số tín hiệu:
+How to interpret common signals:
 
-- `OOMKilled`: tiến trình vượt giới hạn memory. Đối chiếu memory graph, chunk size, số partition đồng thời, số object giữ trong RAM, GC và giới hạn pod.
-- `CrashLoopBackOff`: container khởi động rồi thoát lặp lại. Xem `--previous`, entrypoint, cấu hình, dependency và lỗi khi boot; tên trạng thái này chưa nói rõ nguyên nhân.
-- `Running` nhưng dữ liệu không tiến triển: xem CPU, pool/connection, lock, thread dump, queue consumption, các lệnh gọi mạng đang chờ và logic retry.
-- Pod biến mất hoặc node mất kết nối: đối chiếu sự kiện cluster, scheduler và thời điểm broker redelivery/metadata ngừng cập nhật.
+- `OOMKilled`: the process exceeded its memory limit. Check memory graphs, chunk size, concurrent partition count, objects retained in RAM, GC, and pod limits.
+- `CrashLoopBackOff`: the container repeatedly starts and exits. Check `--previous`, entrypoint, configuration, dependencies, and startup errors; the status name itself does not explain the cause.
+- `Running` with zero data progress: inspect CPU, connection pools, locks, thread dumps, queue consumption, blocked network calls, and retry logic.
+- Pod vanished or node disconnected: correlate cluster events, scheduler logs, and the timestamp when broker redeliveries or metadata updates stopped.
 
-Nếu worker chạy trên VM, hệ thống process hoặc máy chủ ứng dụng thay cho Kubernetes, áp dụng cùng nguyên tắc: tìm instance, tiến trình, exit code, log và resource metric tương ứng.
+If workers run on VMs, bare processes, or application servers instead of Kubernetes, apply the same principle: locate the corresponding instance, process, exit code, logs, and resource metrics.
 
-## 6. Ghép log và metric để tìm đúng nguyên nhân
+## 6. Correlating Logs and Metrics to Find the Root Cause
 
-### 6.1. Thiết kế log để truy được worker
+### 6.1. Structuring logs to trace workers
 
-Một log có ích nên chứa tối thiểu:
+A helpful log entry should contain at minimum:
 
 ```text
 timestamp=2026-11-26T03:40:12Z
@@ -176,82 +176,81 @@ errorType=SQLTransientConnectionException
 message="Timeout acquiring database connection"
 ```
 
-Đây là mẫu log minh họa, không phải định dạng tự sinh sẵn của Spring Batch. `workerId` có thể là pod name/instance ID, còn `chunkId` phải do ứng dụng gắn nếu cần. Với remote messaging, bổ sung request ID, message ID, delivery attempt và partition key. Không log credential, nội dung nhạy cảm của record hoặc toàn bộ job parameters nếu chúng có thể chứa bí mật.
+This is an illustrative log sample, not a built-in Spring Batch log format. `workerId` can be a pod name/instance ID, while `chunkId` must be attached by the application if needed. For remote messaging, include request ID, message ID, delivery attempt, and partition key. Never log credentials, sensitive record payloads, or full job parameters if they may contain secrets.
 
-Ở multi-threaded step, thêm thread name và bảo đảm context được truyền đúng qua thread pool; `MDC` gắn trên thread khởi chạy **không tự động truyền** sang thread xử lý. Với remote worker, context cũng phải được đưa qua message headers/payload phù hợp rồi dựng lại tại consumer.
+In multi-threaded steps, include the thread name and ensure context propagates properly across the thread pool; `MDC` set on the launching thread **does not automatically propagate** to worker threads. For remote workers, context must also travel via message headers/payloads and be reconstructed at the consumer.
 
-### 6.2. Đọc metric theo tiến triển thực tế
+### 6.2. Reading metrics alongside actual progress
 
-Theo dõi các nhóm metric (tên cụ thể phụ thuộc cấu hình Micrometer, Spring Boot Actuator, Spring Batch và hệ thống giám sát):
+Track these metric groups (exact names depend on Micrometer, Spring Boot Actuator, Spring Batch, and your monitoring stack):
 
-- Tỷ lệ job/step thành công, thất bại, thời lượng và số lần retry/rollback.
-- Throughput đọc/ghi theo job/step/partition; số chunk commit theo thời gian, không chỉ tổng số đếm tại một thời điểm.
-- Số worker sống và worker đang xử lý, thread pool active/queue/rejected tasks.
-- CPU, heap, GC pause, memory limit, DB pool active/pending connections, query latency.
-- Với broker: consumer count, số message tồn đọng, tuổi message cũ nhất, tỷ lệ redelivery/DLQ và độ trễ phản hồi.
+- Job/step success and failure rates, durations, and retry/rollback counts.
+- Read/write throughput by job/step/partition; chunk commits over time, not just cumulative totals at a single instant.
+- Live workers and active workers, thread pool active/queue/rejected tasks.
+- CPU, heap, GC pauses, memory limits, DB pool active/pending connections, query latency.
+- For brokers: consumer count, backlog depth, oldest message age, redelivery/DLQ rates, and reply latency.
 
-Ví dụ: nếu backlog tăng trong khi consumer count bằng 0 và không có log worker nhận message, hướng điều tra đầu tiên là worker deployment, kết nối hoặc subscription. Nếu consumer vẫn nhận message nhưng `ROLLBACK_COUNT` tăng liên tục với cùng một business key, cần kiểm tra dữ liệu lỗi và chính sách retry.
+For example: if backlog grows while consumer count is 0 and worker logs show no incoming messages, investigate worker deployment, connectivity, or subscriptions first. If consumers are receiving messages yet `ROLLBACK_COUNT` keeps climbing on the same business key, inspect bad data and retry policies.
 
-Không đặt cảnh báo cứng như “5 phút không commit = worker chết” cho mọi job: partition lớn, một giao dịch dài hay bước gọi API chậm có thể làm commit thưa. Ngưỡng nên dựa vào thời gian xử lý bình thường, SLA, kích thước chunk và loại step. Nếu cần kiểm tra liveness độc lập với commit, xuất heartbeat hoặc metric tiến độ riêng.
+Avoid rigid alerts like "5 minutes without a commit = dead worker" across all jobs: large partitions, long transactions, or slow API calls can naturally space commits apart. Thresholds should reflect normal processing times, SLAs, chunk sizes, and step types. If you need liveness checks independent of commits, emit dedicated heartbeats or progress metrics.
 
-## 7. Tình huống minh họa: một partition lỗi giữa chừng
+## 7. Illustrative Scenario: A Partition Fails Mid-Run
 
-Giả sử job import đơn hàng chia thành 16 partition; manager báo 14 partition `COMPLETED`, một partition `FAILED`, một partition còn `STARTED`. Đội vận hành thấy job chưa kết thúc.
+Suppose an order-import job splits into 16 partitions; the manager reports 14 partitions `COMPLETED`, one `FAILED`, and one still `STARTED`. The operations team sees the job has not finished.
 
-**Bước 1 — Xác nhận metadata:** truy vấn bằng `JOB_EXECUTION_ID`; partition `workerStep:partition2` có `STEP_EXECUTION_ID=890`, `EXIT_CODE=FAILED`, `ROLLBACK_COUNT` tăng. Không suy ra partition `STARTED` còn lại đã chết.
+**Step 1 — Verify metadata:** query by `JOB_EXECUTION_ID`; `workerStep:partition2` shows `STEP_EXECUTION_ID=890`, `EXIT_CODE=FAILED`, and elevated `ROLLBACK_COUNT`. Do not assume the remaining `STARTED` partition is dead.
 
-**Bước 2 — Tìm log tương quan:** log worker `batch-worker-7` có `stepExecutionId=890` và exception timeout lấy connection DB. Kiểm tra cùng lúc: số connection active đạt trần pool, số partition chạy song song và truy vấn chậm.
+**Step 2 — Locate correlated logs:** logs from `batch-worker-7` show `stepExecutionId=890` with a DB connection acquisition timeout exception. Simultaneously inspect active connections hitting the pool ceiling, concurrent partitions, and slow queries.
 
-**Bước 3 — Kiểm tra tác động:** đối chiếu bản ghi đã commit với output; xác định chunk cuối có thể bị chạy lại hay không. Nếu writer gọi hệ thống bên ngoài không tham gia transaction, cần kiểm tra idempotency theo khóa nghiệp vụ.
+**Step 3 — Assess impact:** reconcile committed records against outputs; determine whether the last chunk may be re-executed. If the writer calls external systems outside the transaction, verify idempotency by business key.
 
-**Bước 4 — Khắc phục:** giảm mức đồng thời hoặc điều chỉnh pool và timeout dựa trên năng lực DB; theo dõi worker/partition đang chạy để tránh hai lần xử lý cùng dải dữ liệu. Sau khi nguyên nhân đã được xử lý, thực hiện restart theo cấu hình và quy trình của job, rồi kiểm tra không còn rollback lặp lại.
+**Step 4 — Remediate:** reduce concurrency or tune pool sizes and timeouts within DB capacity; monitor running workers/partitions to prevent concurrent processing of the same slice. Once the root cause is resolved, execute a restart following the job's configuration and runbook, then confirm rollbacks do not recur.
 
-Nếu log thay vào đó có `NullPointerException` luôn xảy ra trên cùng bản ghi, tăng số worker hay kích thước pool sẽ không giải quyết lỗi. Cần sửa logic hoặc xử lý dữ liệu gây lỗi, rồi đánh giá chính sách retry/skip theo yêu cầu nghiệp vụ.
+If logs instead show a `NullPointerException` consistently occurring on the same record, adding workers or increasing pool size will not fix it. Fix the logic or bad input data, then evaluate retry/skip policies against business rules.
 
-## 8. Các bẫy thường gặp khi kết luận worker bị lỗi
+## 8. Common Traps When Concluding a Worker Failed
 
-| Hiện tượng | Kết luận vội cần tránh | Kiểm tra tiếp |
+| Observation | Hasty conclusion to avoid | Follow-up check |
 | --- | --- | --- |
-| `StepExecution` còn `STARTED` lâu | “Worker chắc chắn đã chết” | Process/thread còn sống? Có chunk dài, lock DB, chờ network hay retry? |
-| Pod báo `Running` | “Worker vẫn đang xử lý tốt” | Log nhận việc, metric throughput, pool, thread dump, broker |
-| `FAILED` ở manager | “Chính manager có bug” | Partition worker lỗi, timeout giao tiếp, consumer biến mất, exception nguồn |
-| `readCount` tăng, `writeCount` thấp | “Writer bị lỗi” | Có filter hợp lệ, processor bỏ qua, skip, chunk chưa commit hay không? |
-| Cùng message được xử lý nhiều lần | “Có hai worker cố ý xử lý trùng” | Broker redelivery sau timeout/crash, ack, retry, khả năng idempotent |
-| Thêm worker nhưng throughput giảm | “Cần scale tiếp” | DB pool, lock, partition skew, I/O, CPU/GC, bão retry |
+| `StepExecution` stays `STARTED` for a long time | "The worker is definitely dead" | Is the process/thread alive? Long chunk, DB lock, network wait, or retries? |
+| Pod reports `Running` | "The worker is processing fine" | Work intake logs, throughput metrics, pools, thread dumps, broker state |
+| `FAILED` on manager | "The manager itself has a bug" | Worker partition failure, communication timeout, missing consumer, source exception |
+| `readCount` increases, `writeCount` is low | "The writer is broken" | Valid filtering, processor returns null, skips, or uncommitted chunk? |
+| Same message processed multiple times | "Two workers intentionally duplicated work" | Broker redelivery after timeout/crash, ack handling, retries, idempotency |
+| Adding workers lowers throughput | "We need to scale out even more" | DB pool, locks, partition skew, I/O, CPU/GC, retry storms |
 
-**Lỗi của worker không đồng nghĩa thất bại cuối cùng của job ngay lập tức.** Tùy cấu hình retry, timeout, `PartitionHandler`, broker và chính sách stop, manager có thể còn đợi hoặc nhận phản hồi trễ. Lấy chính xác execution ID và trạng thái thực tế trước khi xử lý.
+**A worker error does not always mean immediate final job failure.** Depending on retry settings, timeouts, `PartitionHandler`, the broker, and stop policies, the manager may still wait or receive delayed replies. Capture the exact execution ID and true state before acting.
 
-## 9. Phục hồi an toàn sau khi xác định lỗi
+## 9. Safe Recovery After Identifying the Failure
 
-Điều kiện cần trước mọi restart là hiểu job đã commit gì và có còn worker cũ đang thực thi không.
+A prerequisite before any restart is knowing what the job has already committed and whether any old worker is still executing.
 
-1. **Lưu bằng chứng:** execution IDs, exception đầu tiên, log của container trước khi restart, thời điểm bắt đầu/ngừng tiến triển, số liệu commit và rollback.
-2. **Ngăn xử lý đồng thời ngoài ý muốn:** xác nhận worker lỗi đã ngừng hoặc được cách ly; đặc biệt quan trọng với partition remote và message có thể được gửi lại.
-3. **Sửa nguyên nhân gốc:** dữ liệu sai, lỗi ứng dụng, cấu hình timeout/pool, giới hạn memory, kết nối broker hoặc dịch vụ phụ thuộc.
-4. **Đánh giá khả năng phát lại:** chunk đã commit sẽ được cơ chế restart xử lý theo trạng thái/checkpoint; các thao tác gửi email, gọi API, ghi hệ thống khác có thể không rollback cùng transaction. Sử dụng khóa duy nhất, upsert/idempotency key hoặc cơ chế chống trùng thích hợp.
-5. **Restart bằng API/cơ chế vận hành của Spring Batch:** Spring Batch thường tạo `JobExecution` mới cho cùng `JobInstance` khi restart một job thất bại và đủ điều kiện restart. Tránh khởi chạy một job instance mới vô tình bằng cách thay đổi identifying parameters khi mục tiêu chỉ là tiếp tục công việc cũ.
-6. **Xác nhận kết quả:** step/partition cần chạy lại tiến triển, job kết thúc ở trạng thái mong đợi, số bản ghi và tính nhất quán đầu ra đạt tiêu chí, không xuất hiện vòng retry/rollback hay DLQ tăng.
+1. **Preserve evidence:** execution IDs, the initial exception, container logs prior to restart, start/stall timestamps, commit and rollback counts.
+2. **Prevent unintended concurrent execution:** confirm the failed worker has stopped or been isolated; especially critical for remote partitioning where messages may be redelivered.
+3. **Fix the root cause:** bad data, application bug, timeout/pool configuration, memory limits, broker connectivity, or downstream service issues.
+4. **Evaluate replayability:** committed chunks are handled by restart semantics/checkpoints; actions like sending emails, calling APIs, or writing to non-transactional systems might not roll back with the DB transaction. Use unique constraints, upserts/idempotency keys, or proper deduplication.
+5. **Restart via Spring Batch APIs/operations:** Spring Batch typically creates a new `JobExecution` under the same `JobInstance` when restarting a failed, restartable job. Avoid accidentally starting a new job instance by changing identifying parameters when the goal is simply resuming previous work.
+6. **Verify outcomes:** failed steps/partitions make progress on rerun, the job reaches the expected terminal status, output counts and consistency match criteria, and retry/rollback loops or DLQ counts do not spike.
 
-Với trạng thái `STARTED` còn sót lại sau crash, Spring Batch có thể từ chối restart vì hệ thống vẫn xem execution đang chạy. Hãy xác minh toàn bộ worker liên quan đã dừng và dùng quy trình phục hồi được hệ thống hỗ trợ; **không cập nhật thủ công `BATCH_*_EXECUTION.STATUS`** nếu chưa có quy trình kiểm soát metadata riêng.
+For a `STARTED` status left behind after a crash, Spring Batch may reject a restart because it still treats that execution as running. Verify all related workers have stopped and follow a system-supported recovery procedure; **do not manually update `BATCH_*_EXECUTION.STATUS`** without a governed metadata recovery process.
 
-Khi lỗi đến từ dữ liệu có thể skip, chỉ áp dụng skip/retry nếu quy tắc nghiệp vụ cho phép và có giới hạn rõ ràng. Khi dữ liệu tiền tệ, đơn hàng hoặc đối soát bị tác động, ưu tiên tính đúng đắn và khả năng kiểm toán hơn việc đưa job về `COMPLETED` bằng mọi giá.
+When failures come from skippable data records, apply skip/retry only if business rules allow it and within explicit limits. When financial, order, or reconciliation data is affected, prioritize correctness and auditability over forcing the job to `COMPLETED` at all costs.
 
-## 10. Checklist trực vận hành
+## 10. On-Call Operations Checklist
 
-Trước khi kết luận và bàn giao sự cố, người trực có thể điền bảng ngắn sau:
+Before closing or handing off an incident, on-call operators can fill out this short table:
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Lần chạy nào bị ảnh hưởng? | `jobName`, `jobExecutionId`, thời gian, môi trường |
-| Lỗi nằm ở đâu? | `stepExecutionId`, `stepName`, partition/worker ID; mô hình scale |
-| Trạng thái batch là gì? | `STATUS`, `EXIT_CODE`, `EXIT_MESSAGE`, count và thời gian |
-| Worker runtime có vấn đề gì? | Pod/process state, restart/exit reason, log tương quan |
-| Công việc còn tiến triển không? | Throughput, commit, queue age/lag, metric heartbeat (nếu có) |
-| Nguyên nhân đã được chứng minh chưa? | Exception gốc cùng metric/event liên quan; tránh chỉ suy đoán |
-| Có nguy cơ chạy trùng/mất dữ liệu không? | Chunk đã commit, side effect ngoài transaction, key chống trùng |
-| Phục hồi đã thành công chưa? | Job/step mới kết thúc đúng, số liệu output đối chiếu, alert trở lại bình thường |
+| Which run is affected? | `jobName`, `jobExecutionId`, timestamp, environment |
+| Where is the failure? | `stepExecutionId`, `stepName`, partition/worker ID; scaling model |
+| What is the batch status? | `STATUS`, `EXIT_CODE`, `EXIT_MESSAGE`, counts, and timestamps |
+| What happened in worker runtime? | Pod/process state, restart/exit reason, correlated logs |
+| Is work still progressing? | Throughput, commits, queue age/lag, heartbeat metric (if available) |
+| Is the root cause proven? | Root exception plus supporting metrics/events; avoid guessing |
+| Is there risk of duplicate or lost data? | Committed chunks, non-transactional side effects, deduplication keys |
+| Has recovery succeeded? | New job/step finishes cleanly, output numbers reconcile, alerts clear |
 
-**Thực hành tự kiểm tra:** nếu `workerStep:partition8` vẫn `STARTED` nhưng `LAST_UPDATED` không đổi 20 phút, trong khi pod đang `Running`, bạn cần thêm bằng chứng nào? Câu trả lời tối thiểu gồm log gần nhất của partition, thread state hoặc trạng thái consumer, độ dài chunk thông thường, throughput thực tế, DB/broker latency và thông tin worker có đang retry. Chỉ sau khi ghép các bằng chứng này mới phân biệt được worker chết, bị kẹt, chạy chậm hay đang thực hiện một chunk hợp lệ.
+**Self-check exercise:** if `workerStep:partition8` remains `STARTED` with `LAST_UPDATED` unchanged for 20 minutes while the pod is `Running`, what additional evidence do you need? At minimum: recent logs for that partition, thread state or consumer status, typical chunk duration, actual throughput, DB/broker latency, and whether the worker is retrying. Only by combining this evidence can you tell whether the worker is dead, deadlocked, throttled, or executing a valid long chunk.
 
-Kỹ năng cốt lõi của việc **xem worker đang lỗi** là liên kết `JobRepository → step/partition → worker runtime → log/metric → dữ liệu đã commit`. Chuỗi bằng chứng đó cho phép xử lý đúng điểm nghẽn trong Spring Batch mở rộng mà vẫn bảo toàn khả năng restart và tính nhất quán dữ liệu.
-
+The core skill of **inspecting failing workers** is linking `JobRepository → step/partition → worker runtime → logs/metrics → committed data`. That chain of evidence lets you resolve bottlenecks in scaled Spring Batch systems while preserving restartability and data consistency.

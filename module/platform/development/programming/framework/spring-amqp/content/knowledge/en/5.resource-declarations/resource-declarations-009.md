@@ -1,26 +1,26 @@
-# Khai báo thụ động, tài nguyên chưa tồn tại và lỗi không khớp thuộc tính
+# Passive Declarations, Missing Resources, and Property Mismatch Errors
 
-Trong chương **Khai báo tài nguyên** của **SPRING_AMQP**, việc kết nối được RabbitMQ mới là bước đầu. Ứng dụng còn phải bảo đảm các **exchange**, **queue** và **binding** thực sự tồn tại, đồng thời có các thuộc tính phù hợp với điều mà producer và consumer mong đợi.
+In the **Resource Declarations** chapter of **SPRING_AMQP**, merely connecting to RabbitMQ is only the first step. The application must also ensure that **exchanges**, **queues**, and **bindings** actually exist and possess properties matching what producers and consumers expect.
 
-Spring AMQP giúp khai báo topology qua **Queue**, **Exchange**, **Binding** và **RabbitAdmin**. Tuy nhiên, khi ứng dụng khởi động hoặc khôi phục kết nối, RabbitMQ có thể trả về lỗi nếu tài nguyên chưa được tạo hoặc đã tồn tại với cấu hình khác. Hiểu **khai báo thụ động (passive declaration)**, **khai báo chủ động (active declaration)** và cơ chế kiểm tra thuộc tính là điều cần thiết để vận hành hệ thống gửi bằng **RabbitTemplate**, nhận bằng **@RabbitListener** với hành vi có thể dự đoán.
+Spring AMQP helps declare topology via **Queue**, **Exchange**, **Binding**, and **RabbitAdmin**. However, when an application starts up or recovers a connection, RabbitMQ can return errors if resources have not been created yet or already exist with a different configuration. Understanding **passive declaration**, **active declaration**, and property equivalence checks is essential to operating a system that sends with **RabbitTemplate** and receives with **@RabbitListener** with predictable behavior.
 
-## 1. Khai báo thụ động và chủ động khác nhau ở đâu?
+## 1. How Do Passive and Active Declarations Differ?
 
-Trong AMQP 0-9-1, thao tác **queue.declare** và **exchange.declare** có thể được thực hiện với chế độ **passive** hoặc **active**.
+In AMQP 0-9-1, **queue.declare** and **exchange.declare** operations can be executed in **passive** or **active** mode.
 
-| Tiêu chí | Active declaration | Passive declaration |
+| Criterion | Active declaration | Passive declaration |
 |---|---|---|
-| Ý định | Đảm bảo tài nguyên có cấu hình được khai báo | Kiểm tra tài nguyên đã tồn tại hay chưa |
-| Khi tài nguyên chưa tồn tại | Thường tạo mới nếu có quyền | Trả lỗi **404 NOT_FOUND** và đóng channel |
-| Khi tài nguyên đã tồn tại | Broker kiểm tra tính tương đương của các thuộc tính bắt buộc | Không sửa tài nguyên; thông thường chỉ kiểm tra sự tồn tại |
-| Khi thuộc tính không tương đương | Có thể trả **406 PRECONDITION_FAILED** | Không dùng để xác nhận toàn bộ cấu hình |
-| Trường hợp sử dụng | Tự chuẩn bị topology lúc khởi động, khai báo lần đầu | Kiểm tra hệ thống đã được provisioning; kiểm tra vận hành |
+| Intent | Ensure the resource exists with the declared configuration | Check whether the resource already exists |
+| When resource does not exist | Usually creates it if permissions allow | Returns **404 NOT_FOUND** and closes the channel |
+| When resource already exists | Broker checks equivalence of required properties | Does not modify the resource; generally only checks existence |
+| When properties are inequivalent | Can return **406 PRECONDITION_FAILED** | Not used to validate the full configuration |
+| Use cases | Self-provisioning topology at startup, initial declaration | Verifying pre-provisioned infrastructure; operational checks |
 
-**Passive không có nghĩa là “khai báo nhưng bỏ qua lỗi”**. Nó là một phép kiểm tra tồn tại gửi đến broker. Nếu queue hoặc exchange không tồn tại, phép kiểm tra thất bại và broker đóng **channel** thực hiện phép kiểm tra.
+**Passive does not mean "declare while ignoring errors".** It is an existence check sent to the broker. If the queue or exchange does not exist, the check fails and the broker closes the **channel** that issued the check.
 
-Ngược lại, **active cũng không có nghĩa là “ghi đè cấu hình tài nguyên cũ”**. Broker không tùy ý đổi một queue durable thành non-durable, hay đổi loại exchange direct thành topic chỉ vì ứng dụng khai báo lại cùng tên.
+Conversely, **active does not mean "overwrite the old resource's configuration".** The broker will not arbitrarily convert a durable queue into non-durable, or change an exchange from direct to topic merely because the application redeclares the same name.
 
-### 1.1. Vị trí của exchange, queue và binding
+### 1.1. Positions of exchange, queue, and binding
 
 ~~~mermaid
 flowchart LR
@@ -33,54 +33,54 @@ flowchart LR
     V -. "passive check" .-> Q
 ~~~
 
-Exchange và queue là hai loại tài nguyên có thao tác passive declare tương ứng. **Binding không có thao tác passive declare riêng trong API AMQP 0-9-1 thông thường**. Muốn kiểm tra binding, có thể xem topology qua RabbitMQ Management UI/API hoặc công cụ quản trị; muốn kiểm tra đường đi thực tế thì thử publish và consume trên một luồng kiểm soát.
+Exchanges and queues are the two resource types that have corresponding passive declare operations. **Bindings do not have a dedicated passive declare operation in standard AMQP 0-9-1 APIs.** To inspect bindings, you can view topology via the RabbitMQ Management UI/API or admin CLI; to verify the actual route, test publishing and consuming in a controlled flow.
 
-Việc **exchange tồn tại** và **queue tồn tại** chưa tự chứng minh có binding đúng routing key giữa hai tài nguyên.
+The fact that **the exchange exists** and **the queue exists** does not by itself prove there is a binding with the right routing key between them.
 
-## 2. Vì sao RabbitMQ đóng channel khi khai báo lỗi?
+## 2. Why Does RabbitMQ Close the Channel on a Declaration Error?
 
-AMQP tổ chức hoạt động theo lớp kết nối và channel:
+AMQP structures communication into connection and channel layers:
 
-- **Connection**: kết nối TCP/AMQP giữa ứng dụng và RabbitMQ.
-- **Channel**: luồng giao thức logic nằm trong connection; publish, consume và declare thường chạy trên channel.
-- **Protocol exception**: broker báo vi phạm điều kiện của thao tác, thường bằng lỗi đóng channel.
+- **Connection**: the TCP/AMQP connection between the application and RabbitMQ.
+- **Channel**: a logical protocol session inside a connection; publish, consume, and declare normally run on a channel.
+- **Protocol exception**: the broker signals a precondition/operation violation, typically by closing the channel.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gửi declare"] --> B{"Tài nguyên tồn tại?"}
-    B -->|"Không; passive=true"| C["404 NOT_FOUND<br/>Đóng channel"]
-    B -->|"Không; active"| D["Tạo mới nếu có quyền"]
-    B -->|"Có; passive=true"| E["Xác nhận tồn tại<br/>Không sửa cấu hình"]
-    B -->|"Có; active"| F{"Thuộc tính tương đương?"}
-    F -->|"Có"| G["Khai báo lại thành công"]
-    F -->|"Không"| H["406 PRECONDITION_FAILED<br/>Đóng channel"]
+    A["Application sends declare"] --> B{"Does resource exist?"}
+    B -->|"No; passive=true"| C["404 NOT_FOUND<br/>Close channel"]
+    B -->|"No; active"| D["Create if permitted"]
+    B -->|"Yes; passive=true"| E["Confirm existence<br/>Do not alter config"]
+    B -->|"Yes; active"| F{"Are properties equivalent?"}
+    F -->|"Yes"| G["Redeclaration succeeds"]
+    F -->|"No"| H["406 PRECONDITION_FAILED<br/>Close channel"]
 ~~~
 
-Hai lỗi cốt lõi của bài:
+Two core errors of this lesson:
 
-| Mã AMQP | Tên lỗi | Nguyên nhân điển hình |
+| AMQP Code | Error Name | Typical Cause |
 |---|---|---|
-| **404** | **NOT_FOUND** | Passive declare queue/exchange chưa tồn tại trong vhost đang kết nối |
-| **406** | **PRECONDITION_FAILED** | Active declare một tài nguyên cùng tên nhưng khác thuộc tính không được phép thay đổi |
+| **404** | **NOT_FOUND** | Passive declare of a queue/exchange that does not yet exist in the connected vhost |
+| **406** | **PRECONDITION_FAILED** | Active declare of a resource with the same name but differing properties that cannot be changed |
 
-Ngoài ra còn có lỗi **ACCESS_REFUSED** nếu tài khoản thiếu quyền thao tác, và **RESOURCE_LOCKED** khi truy cập queue exclusive thuộc connection khác. Không nên quy mọi lỗi declare về 404 hoặc 406.
+There are also **ACCESS_REFUSED** errors if the account lacks operation permissions, and **RESOURCE_LOCKED** when accessing an exclusive queue belonging to another connection. Do not reduce all declare errors to 404 or 406.
 
-**Một channel bị đóng không nhất thiết kéo theo connection hoặc cả broker bị dừng.** Tuy nhiên, channel đã đóng không thể được dùng tiếp. Spring AMQP có thể cấp channel mới cho hoạt động tiếp theo, nhưng việc thử lại cùng khai báo sai sẽ lặp lại lỗi. Nếu nhiều container cùng cố khởi động, log có thể dày đặc dù RabbitMQ vẫn đang hoạt động.
+**A closed channel does not necessarily bring down the connection or the entire broker.** However, a closed channel cannot be reused. Spring AMQP can allocate a new channel for subsequent operations, yet retrying the exact same invalid declaration will repeat the error. If multiple containers try starting simultaneously, logs can fill rapidly even while RabbitMQ stays healthy.
 
-## 3. Bối cảnh thực hành: topology do hệ thống quản lý
+## 3. Practice Context: System-Managed Topology
 
-Giả sử dịch vụ xử lý công việc dùng topology sau:
+Suppose a job-processing service uses the following topology:
 
-| Thành phần | Tên | Thuộc tính dự kiến |
+| Component | Name | Expected Properties |
 |---|---|---|
 | Direct exchange | **jobs.exchange** | durable = true, autoDelete = false |
 | Queue | **jobs.work.q** | durable = true, exclusive = false, autoDelete = false |
 | Binding | **jobs.exchange → jobs.work.q** | routing key = **jobs.work** |
-| Virtual host | **app_dev** | Tất cả tài nguyên nằm trong cùng vhost |
+| Virtual host | **app_dev** | All resources reside in the same vhost |
 
-Để tập trung vào khai báo tài nguyên, giả định RabbitMQ đã chạy, và Spring Boot đã kết nối được với host/port, vhost **app_dev** cùng tài khoản có quyền phù hợp.
+To stay focused on resource declarations, assume RabbitMQ is already running and Spring Boot can connect to the host/port, vhost **app_dev**, and an account with appropriate permissions.
 
-Ví dụ thuộc tính kết nối:
+Example connection properties:
 
 ~~~yaml
 spring:
@@ -92,9 +92,9 @@ spring:
     password: dev_only_123
 ~~~
 
-Mật khẩu ở đây chỉ để minh họa môi trường local. Trong ứng dụng triển khai thực tế, cung cấp mật khẩu bằng biến môi trường hoặc secret manager.
+The password here is purely for local illustration. In real deployments, supply passwords via environment variables or a secret manager.
 
-Để sử dụng Spring AMQP trong dự án Spring Boot, cần starter:
+To use Spring AMQP in a Spring Boot project, include the starter:
 
 ~~~xml
 <dependency>
@@ -103,9 +103,9 @@ Mật khẩu ở đây chỉ để minh họa môi trường local. Trong ứng 
 </dependency>
 ~~~
 
-## 4. Active declaration với Queue, Exchange, Binding và RabbitAdmin
+## 4. Active Declaration with Queue, Exchange, Binding, and RabbitAdmin
 
-Khi ứng dụng **chịu trách nhiệm tạo topology**, cách thường dùng là khai báo các bean Spring AMQP.
+When the application **is responsible for creating the topology**, the usual approach is declaring Spring AMQP beans.
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -139,20 +139,20 @@ public class JobsTopologyConfig {
 }
 ~~~
 
-**RabbitAdmin** có thể tự gửi các active declaration tương ứng khi kết nối được tạo, nếu tính năng auto-declaration đang được bật. Trong cấu hình Spring Boot thông dụng, cơ chế này được bật theo mặc định thông qua bean **AmqpAdmin/RabbitAdmin** mà Boot tạo, khi **spring.rabbitmq.dynamic** được bật.
+**RabbitAdmin** can automatically send the corresponding active declarations when a connection is established, if auto-declaration is enabled. In standard Spring Boot setups, this mechanism is enabled by default via the **AmqpAdmin/RabbitAdmin** bean created by Boot when **spring.rabbitmq.dynamic** is enabled.
 
-Kết quả kỳ vọng lần đầu:
+Expected first-run outcome:
 
-1. Exchange **jobs.exchange** chưa có → được tạo với type **direct**, durable **true**.
-2. Queue **jobs.work.q** chưa có → được tạo với durable **true**.
-3. Binding với routing key **jobs.work** được khai báo.
-4. Producer publish qua **RabbitTemplate** và consumer nhận qua **@RabbitListener** có thể dùng cùng topology.
+1. Exchange **jobs.exchange** does not exist → created with type **direct**, durable **true**.
+2. Queue **jobs.work.q** does not exist → created with durable **true**.
+3. Binding with routing key **jobs.work** is declared.
+4. Producers publishing via **RabbitTemplate** and consumers receiving via **@RabbitListener** can use the shared topology.
 
-Trong những lần khởi động sau, **khai báo lại cùng thuộc tính** thường thành công. Đây là tính chất hữu ích của việc active declare có cấu hình tương đương.
+On subsequent restarts, **redeclaring with identical properties** usually succeeds. This is a useful property of active declaration with equivalent configuration.
 
-**Lưu ý:** việc ứng dụng khai báo bean **không tự bảo đảm** RabbitAdmin đã thực sự chạy, có quyền tạo tài nguyên hoặc không xảy ra lỗi trên channel. Hãy quan sát log khởi động và trạng thái broker.
+**Note:** declaring beans in the application **does not by itself guarantee** RabbitAdmin actually ran, had permission to create resources, or avoided channel errors. Always check startup logs and broker state.
 
-### 4.1. Đừng nhầm active declaration với publish
+### 4.1. Do not confuse active declaration with publish
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -162,18 +162,18 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Lệnh trên **publish message**; nó **không tự khai báo** exchange, queue hoặc binding. Nếu exchange không tồn tại, broker có thể đóng channel với lỗi **404 NOT_FOUND**. Nếu exchange tồn tại nhưng không có binding phù hợp, message có thể không được route đến queue; khi đó cần xem cơ chế mandatory return và publisher confirm, không kết luận từ việc publish không ném lỗi.
+The command above **publishes a message**; it **does not auto-declare** exchanges, queues, or bindings. If the exchange does not exist, the broker can close the channel with **404 NOT_FOUND**. If the exchange exists yet lacks a matching binding, the message may not be routed to any queue; in that case look into mandatory returns and publisher confirms rather than concluding success from publish not throwing an error.
 
-## 5. Passive declaration: kiểm tra mà không tạo tài nguyên
+## 5. Passive Declaration: Checking Without Creating Resources
 
-Khi đội vận hành hoặc hệ thống provisioning quản lý topology, ứng dụng có thể cần kiểm tra trước rằng những tài nguyên cần thiết **đã có sẵn**.
+When an operations team or provisioning pipeline manages topology, the application may need to verify upfront that required resources **already exist**.
 
-Java client của RabbitMQ có các phương thức:
+RabbitMQ's Java client has the methods:
 
 - **Channel.queueDeclarePassive(queueName)**
 - **Channel.exchangeDeclarePassive(exchangeName)**
 
-Spring AMQP cho phép sử dụng các phương thức đó qua **RabbitTemplate.execute(ChannelCallback)**.
+Spring AMQP lets you invoke those methods via **RabbitTemplate.execute(ChannelCallback)**.
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -213,14 +213,14 @@ public class JobsTopologyProbe {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **exchangeDeclarePassive** xác nhận tên exchange hiện có; nó **không trả về** type, durable hay các argument để so sánh.
-- **queueDeclarePassive** trả về thông tin **số message sẵn sàng giao** và **số consumer** tại thời điểm kiểm tra. Các con số này là một ảnh chụp tức thời, không thay thế metrics giám sát.
-- Hai phép kiểm tra được gọi qua **hai lần RabbitTemplate.execute riêng biệt**. Nếu phép thứ nhất gặp 404 và channel bị đóng, chương trình sẽ báo lỗi thay vì cố dùng lại channel hỏng.
-- Nếu queue hoặc exchange không tồn tại, Spring AMQP ném lỗi liên quan đến thao tác RabbitMQ. Mã 404 cụ thể có thể nằm trong nguyên nhân gốc hoặc log, tùy phiên bản thư viện và đường đi exception.
+- **exchangeDeclarePassive** confirms the named exchange exists; it **does not return** type, durability, or arguments for comparison.
+- **queueDeclarePassive** returns the **ready message count** and **consumer count** at the moment of inspection. These numbers are a point-in-time snapshot and do not replace monitoring metrics.
+- The two checks are invoked in **two separate RabbitTemplate.execute calls**. If the first check hits 404 and the channel closes, the program raises an error instead of trying to reuse a broken channel.
+- If the queue or exchange does not exist, Spring AMQP throws a RabbitMQ-related exception. The specific 404 code may appear in the root cause or logs depending on library version and exception path.
 
-Có thể gọi bộ kiểm tra trong quá trình khởi động để phát hiện sai topology sớm:
+You can call the probe during startup to catch topology mismatches early:
 
 ~~~java
 import org.springframework.boot.ApplicationRunner;
@@ -248,9 +248,9 @@ public class JobsTopologyPreflight {
 }
 ~~~
 
-**Điểm mấu chốt của thử nghiệm:** nếu **RabbitAdmin** đang tự tạo exchange và queue trong cùng ứng dụng, topology có thể đã được tạo **trước khi passive probe chạy**. Khi đó probe không còn chứng minh “tài nguyên được provisioning sẵn”.
+**Crucial point of this experiment:** if **RabbitAdmin** is auto-creating exchanges and queues in the same application, the topology may already have been created **before the passive probe runs**. In that case the probe no longer proves "resources were pre-provisioned".
 
-Để kiểm tra tồn tại một cách độc lập, dùng một ứng dụng/profile **chỉ có JobsTopologyProbe và JobsTopologyPreflight**, **không đăng ký JobsTopologyConfig**, đồng thời tắt việc tạo RabbitAdmin tự động của Spring Boot:
+To verify existence independently, use an application/profile **containing only JobsTopologyProbe and JobsTopologyPreflight**, **without registering JobsTopologyConfig**, while disabling Spring Boot's automatic RabbitAdmin creation:
 
 ~~~yaml
 spring:
@@ -258,13 +258,13 @@ spring:
     dynamic: false
 ~~~
 
-Thuộc tính **spring.rabbitmq.dynamic=false** ngăn Spring Boot tự tạo bean AmqpAdmin. Nếu dự án tự tạo RabbitAdmin hoặc listener có cơ chế khai báo/khôi phục riêng, cũng cần kiểm tra chúng để tránh việc topology bị tạo ngoài ý muốn.
+The **spring.rabbitmq.dynamic=false** property prevents Spring Boot from auto-creating an AmqpAdmin bean. If the project defines its own RabbitAdmin or listeners have their own declaration/recovery mechanisms, check those as well to prevent unintended topology creation.
 
-**Không dùng passive declaration để xác thực durable, autoDelete, queue type, DLX hoặc đầy đủ binding.** Để bảo đảm những thuộc tính đó, cần so sánh qua API quản trị/topology thực tế hoặc quản lý chủ động một định nghĩa được kiểm soát phiên bản.
+**Do not use passive declarations to verify durable, autoDelete, queue type, DLX, or complete bindings.** To guarantee those properties, compare via the management API/actual topology or actively manage a version-controlled definition.
 
-## 6. Lỗi 404 NOT_FOUND: tài nguyên chưa tồn tại
+## 6. 404 NOT_FOUND Error: Resource Does Not Exist
 
-Giả sử ứng dụng gọi:
+Suppose the application invokes:
 
 ~~~java
 rabbitTemplate.execute(channel -> {
@@ -273,7 +273,7 @@ rabbitTemplate.execute(channel -> {
 });
 ~~~
 
-Nhưng **jobs.work.q** chưa được tạo trong vhost **app_dev**. Một thông báo lỗi minh họa của RabbitMQ:
+Yet **jobs.work.q** has not been created in vhost **app_dev**. An illustrative RabbitMQ error message:
 
 ~~~text
 channel.close:
@@ -281,42 +281,42 @@ channel.close:
   reply-text=NOT_FOUND - no queue 'jobs.work.q' in vhost 'app_dev'
 ~~~
 
-Tình huống tương tự xảy ra với **exchangeDeclarePassive** khi exchange chưa tồn tại.
+A similar situation occurs with **exchangeDeclarePassive** when the exchange does not exist.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Đội provisioning chưa tạo tài nguyên.
-- Ứng dụng nối **sai virtual host**. Tài nguyên cùng tên trong **/** không đồng nghĩa tồn tại trong **app_dev**.
-- Tên queue/exchange bị sai chính tả, khác hoa/thường hoặc thay đổi theo profile.
-- Queue auto-delete/exclusive đã biến mất sau khi consumer/connection trước đó kết thúc, tùy điều kiện lifecycle.
-- Tài nguyên đã bị xóa trong quá trình vận hành hoặc triển khai.
+- The provisioning team has not created the resource yet.
+- The application connected to **the wrong virtual host**. A resource with the same name in **/** does not imply it exists in **app_dev**.
+- Queue/exchange name is misspelled, has mismatched casing, or varies by profile.
+- An auto-delete/exclusive queue disappeared after a prior consumer/connection ended, depending on lifecycle conditions.
+- The resource was deleted during operations or deployment.
 
-### Cách xử lý
+### How to resolve
 
-1. Xác nhận **host, port, vhost và username** thực sự được Spring Boot sử dụng.
-2. Kiểm tra danh sách exchange/queue trong **đúng vhost** qua Management UI hoặc RabbitMQ CLI.
-3. Xác định ai chịu trách nhiệm tạo topology: ứng dụng, hạ tầng hoặc quy trình migration.
-4. Nếu ứng dụng sở hữu topology, active declare với cấu hình chuẩn và quyền thích hợp.
-5. Nếu hạ tầng sở hữu topology, sửa bước provisioning và chỉ khởi động consumer khi tài nguyên đã sẵn sàng.
+1. Confirm the actual **host, port, vhost, and username** used by Spring Boot.
+2. Check the exchange/queue list in **the right vhost** via Management UI or RabbitMQ CLI.
+3. Identify who is responsible for creating the topology: the application, infrastructure, or a migration pipeline.
+4. If the application owns the topology, active-declare with the standard configuration and appropriate permissions.
+5. If infrastructure owns the topology, fix the provisioning step and only start consumers once resources are ready.
 
-**Không mặc định chuyển mọi passive declare sang active chỉ để 404 biến mất.** Nếu thiếu queue là lỗi triển khai, tự tạo queue mới với cấu hình thiếu DLX, TTL hoặc queue type có thể khiến dữ liệu được định tuyến vào một tài nguyên sai hợp đồng.
+**Do not blindly switch every passive declare to active just to make 404 disappear.** If a missing queue is a deployment error, auto-creating a new queue missing DLX, TTL, or queue type can route data into a resource that violates the contract.
 
-### 6.1. Khi @RabbitListener gặp queue không tồn tại
+### 6.1. When `@RabbitListener` encounters a non-existent queue
 
 ~~~java
 @RabbitListener(queues = "jobs.work.q")
 public void receive(String jobId) {
-    // Xử lý công việc
+    // Process job
 }
 ~~~
 
-Listener container phải có một queue phù hợp để bắt đầu nhận message. Khi queue chưa tồn tại, Spring AMQP có thể thử khai báo/khôi phục hoặc lặp lại việc kết nối và consume tùy loại container, cấu hình **missingQueuesFatal**, RabbitAdmin và cơ chế recovery. Không nên suy đoán nguyên nhân chỉ từ việc listener không nhận message.
+The listener container needs a valid queue to begin receiving messages. When the queue does not exist yet, Spring AMQP may try declaring/recovering or retrying connection and consumption depending on container type, **missingQueuesFatal** configuration, RabbitAdmin, and recovery mechanisms. Do not guess the cause merely from the listener not receiving messages.
 
-Kiểm tra log khởi động, vhost, tên queue, tình trạng RabbitAdmin và tài nguyên trên broker. Nếu tổ chức yêu cầu queue tồn tại từ trước, nên kiểm tra riêng ở giai đoạn deployment/preflight và bảo đảm quá trình khai báo không tình cờ tạo mới queue.
+Inspect startup logs, vhost, queue name, RabbitAdmin status, and resources on the broker. If your organization requires queues to exist beforehand, perform a separate check during deployment/preflight and ensure declaration processes do not accidentally create new queues.
 
-## 7. Lỗi 406 PRECONDITION_FAILED: cùng tên, khác thuộc tính
+## 7. 406 PRECONDITION_FAILED Error: Same Name, Different Properties
 
-Ví dụ: RabbitMQ đang có queue **jobs.work.q** với **durable=true**. Một phiên bản ứng dụng khác lại active declare cùng queue với **durable=false**:
+Example: RabbitMQ already has queue **jobs.work.q** with **durable=true**. Another application version tries to active-declare the same queue with **durable=false**:
 
 ~~~java
 @Bean
@@ -325,7 +325,7 @@ public Queue incompatibleQueue() {
 }
 ~~~
 
-Lệnh khai báo sẽ bị từ chối. Một thông báo minh họa:
+The declaration command will be rejected. An illustrative message:
 
 ~~~text
 channel.close:
@@ -335,32 +335,32 @@ channel.close:
     received 'false' but current is 'true'
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-- **Tên queue đã tồn tại**, nhưng active declaration mới không tương đương với định nghĩa hiện có.
-- RabbitMQ **không âm thầm chuyển** queue durable thành non-durable.
-- Channel thực hiện declare bị đóng; RabbitAdmin hoặc listener container có thể báo lỗi khi khởi động.
-- **Passive check có thể vẫn thành công**, vì nó chỉ kiểm tra queue tồn tại, không so sánh durable.
+- **The queue name already exists**, yet the new active declaration is not equivalent to the existing definition.
+- RabbitMQ **never silently converts** a durable queue into a non-durable one.
+- The declaring channel is closed; RabbitAdmin or the listener container may log startup errors.
+- **A passive check may still succeed**, because it only verifies queue existence without comparing durability.
 
-### 7.1. Những thuộc tính dễ xung đột
+### 7.1. Properties prone to conflict
 
-| Tài nguyên | Thuộc tính có thể gây lỗi khi khai báo lại | Ví dụ |
+| Resource | Property That Can Fail on Redeclare | Example |
 |---|---|---|
 | Queue | **durable** | Broker true, code false |
 | Queue | **autoDelete** | Broker false, code true |
-| Queue | **exclusive** | Khai báo khác cách truy cập/tính sở hữu queue |
-| Queue | **x-queue-type** | Code muốn **quorum**, queue đang là **classic** |
-| Queue | **x-max-priority**, một số **x-arguments** | Khai báo có cấu hình khác hiện tại |
+| Queue | **exclusive** | Declaration differs in access/ownership |
+| Queue | **x-queue-type** | Code wants **quorum**, existing queue is **classic** |
+| Queue | **x-max-priority**, certain **x-arguments** | Declaration config differs from current state |
 | Exchange | **type** | Broker **direct**, code **topic** |
-| Exchange | **durable**, **autoDelete**, một số argument | Broker và code khai báo không tương đương |
+| Exchange | **durable**, **autoDelete**, certain arguments | Broker and code declarations are inequivalent |
 
-Quy tắc kiểm tra tính tương đương có các chi tiết theo phiên bản RabbitMQ, queue type, chính sách và loại argument. Vì vậy, khi thấy **406**, phải đọc chính **reply-text** và so với cấu hình hiện tại, không suy ra toàn bộ khác biệt chỉ từ mã lỗi.
+Equivalence rules have details specific to RabbitMQ version, queue type, policies, and argument types. Therefore, when seeing **406**, read the exact **reply-text** and compare against current configuration rather than guessing the mismatch from the error code alone.
 
-Một số argument được cấu hình qua **policy** hoặc **operator policy** và có quy tắc ưu tiên riêng. Việc thay đổi policy có thể làm thay đổi hành vi áp dụng mà không yêu cầu ứng dụng khai báo lại queue với argument khác; nhưng không phải thuộc tính nào cũng có thể đổi bằng policy.
+Some arguments are configured via **policies** or **operator policies** and follow dedicated precedence rules. Updating a policy can alter effective behavior without requiring applications to redeclare queues with new arguments; however, not every property can be changed via policy.
 
-### 7.2. Exchange cũng có thể gặp 406
+### 7.2. Exchanges can also hit 406
 
-RabbitMQ đã có **jobs.exchange** là direct exchange. Ứng dụng đổi mã thành:
+RabbitMQ already has **jobs.exchange** as a direct exchange. The application changes code to:
 
 ~~~java
 @Bean
@@ -369,21 +369,21 @@ public TopicExchange wrongExchangeType() {
 }
 ~~~
 
-Active declare với **type=topic** đụng tài nguyên **type=direct** sẽ bị từ chối. Không thể chuyển kiểu exchange chỉ bằng cách khởi động lại Spring Boot.
+Active-declaring with **type=topic** against an existing **type=direct** resource will be rejected. You cannot convert an exchange type simply by restarting Spring Boot.
 
-### 7.3. Binding khác routing key có phải 406?
+### 7.3. Does a binding with a different routing key cause 406?
 
-Không nhất thiết. Với nhiều loại binding thông thường, khai báo thêm một binding khác routing key sẽ **tạo thêm quan hệ định tuyến**, không tự thay thế binding cũ. Ví dụ, vẫn có thể còn binding **jobs.work** trong khi ứng dụng mới thêm binding **jobs.updated**. Hệ quả là các message được route theo cả hai quy tắc nếu chúng khớp.
+Not necessarily. For many standard bindings, declaring an additional binding with a different routing key **adds another routing relationship** rather than replacing the old binding. For instance, binding **jobs.work** can remain while the application adds binding **jobs.updated**. As a result, messages are routed under both rules whenever they match.
 
-Vì vậy, ngoài việc xác nhận exchange và queue tồn tại, phải kiểm tra danh sách binding để tránh định tuyến thiếu hoặc định tuyến thừa.
+Thus, besides confirming exchanges and queues exist, inspect the binding list to prevent under-routing or over-routing.
 
-## 8. Chẩn đoán từng bước trên RabbitMQ và Spring AMQP
+## 8. Step-by-Step Diagnostics on RabbitMQ and Spring AMQP
 
-### 8.1. Tra cứu topology trong đúng vhost
+### 8.1. Look up topology in the right vhost
 
-Trong RabbitMQ Management UI, chọn vhost **app_dev**, mở danh sách **Exchanges**, **Queues and Streams** và kiểm tra tên, type, durable, autoDelete, arguments và bindings.
+In RabbitMQ Management UI, select vhost **app_dev**, open **Exchanges** and **Queues and Streams**, and inspect name, type, durable, autoDelete, arguments, and bindings.
 
-Nếu có quyền dùng RabbitMQ CLI trên node broker, những lệnh sau giúp đọc cấu hình:
+If you have RabbitMQ CLI access on the broker node, these commands inspect configuration:
 
 ~~~bash
 rabbitmqctl list_vhosts
@@ -392,117 +392,117 @@ rabbitmqctl list_exchanges -p app_dev name type durable auto_delete arguments
 rabbitmqctl list_bindings -p app_dev source_name destination_name routing_key
 ~~~
 
-Đây là các lệnh **đọc thông tin**, không khai báo mới và không xóa tài nguyên. Tùy môi trường, quản trị viên có thể dùng giao diện quản trị hoặc HTTP API thay cho CLI.
+These are **read-only inspection** commands; they neither declare nor delete resources. Depending on the environment, administrators can use the Management UI or HTTP API instead of the CLI.
 
-### 8.2. Đối chiếu định nghĩa từ hai phía
+### 8.2. Compare definitions from both sides
 
-Ví dụ bảng kiểm khi gặp lỗi 406:
+Example checklist when hitting a 406 error:
 
-| Thuộc tính | Trên broker | Trong ứng dụng | Kết quả |
+| Property | On Broker | In Application | Outcome |
 |---|---|---|---|
-| Queue name | jobs.work.q | jobs.work.q | Trùng |
-| Virtual host | app_dev | app_dev | Trùng |
-| Durable | true | false | **Không tương đương** |
-| Auto-delete | false | false | Trùng |
-| Queue type | classic | classic | Trùng |
+| Queue name | jobs.work.q | jobs.work.q | Match |
+| Virtual host | app_dev | app_dev | Match |
+| Durable | true | false | **Inequivalent** |
+| Auto-delete | false | false | Match |
+| Queue type | classic | classic | Match |
 
-Nếu queue thực tế là durable, thay lại code thành **QueueBuilder.durable("jobs.work.q")** có thể giải quyết sai khác, miễn các thuộc tính khác cũng tương đương. Ngược lại, nếu ứng dụng thực sự cần queue mới với ngữ nghĩa khác, cần **kế hoạch migration** thay vì ép broker sửa thuộc tính của queue cũ.
+If the actual queue is durable, updating code to **QueueBuilder.durable("jobs.work.q")** can resolve the mismatch, provided other properties are also equivalent. Conversely, if the application genuinely needs a new queue with different semantics, design a **migration plan** instead of forcing the broker to alter the old queue's properties.
 
-### 8.3. Phân biệt các nhóm sự cố
+### 8.3. Distinguishing incident categories
 
-| Hiện tượng | Kiểm tra trước |
+| Symptom | Check First |
 |---|---|
-| **404 khi passive queue declare** | Queue có trong đúng vhost không? |
-| **404 khi passive exchange declare** | Exchange có trong đúng vhost không? |
-| **404 khi publish vào exchange** | Exchange có tồn tại, tên exchange có đúng không? |
-| **406 khi active queue declare** | Durable, autoDelete, x-arguments, queue type |
-| **406 khi active exchange declare** | Exchange type, durable, autoDelete, arguments |
-| **ACCESS_REFUSED** | Quyền configure/read/write của user trên vhost |
-| **RESOURCE_LOCKED** | Queue exclusive thuộc connection nào? |
-| **Không nhận message dù queue tồn tại** | Binding, routing key, consumer, ACK, quyền đọc queue |
+| **404 on passive queue declare** | Is the queue in the right vhost? |
+| **404 on passive exchange declare** | Is the exchange in the right vhost? |
+| **404 when publishing to exchange** | Does the exchange exist, and is its name spelled right? |
+| **406 on active queue declare** | Durable, autoDelete, x-arguments, queue type |
+| **406 on active exchange declare** | Exchange type, durable, autoDelete, arguments |
+| **ACCESS_REFUSED** | User's configure/read/write permissions on the vhost |
+| **RESOURCE_LOCKED** | Which connection owns the exclusive queue? |
+| **No messages received despite queue existing** | Binding, routing key, consumer, ACK, queue read permissions |
 
-Lỗi **404/406** ở mức khai báo khác với việc listener xử lý message rồi **NACK**, **retry** hoặc đưa message vào **dead-letter queue**. Những cơ chế đó liên quan tới delivery và xử lý nghiệp vụ; chúng không sửa được một topology sai ngay từ đầu.
+Declaration-level **404/406** errors are distinct from a listener processing a message and then **NACKing**, **retrying**, or routing it to a **dead-letter queue**. Those mechanisms relate to delivery and business processing; they cannot fix a topology that is wrong from the start.
 
-## 9. Điều chỉnh topology an toàn khi queue đang có dữ liệu
+## 9. Safely Adjusting Topology When a Queue Already Holds Data
 
-Một queue có thể đang chứa message **Ready** và **Unacked**, đồng thời được nhiều consumer sử dụng. Xóa queue để tạo lại đúng thuộc tính có nguy cơ **mất message**, gián đoạn worker và thay đổi định tuyến.
+A queue may currently contain **Ready** and **Unacked** messages while serving multiple consumers. Deleting the queue to recreate it with the right properties risks **losing messages**, disrupting workers, and altering routing.
 
-Quy trình thận trọng khi cần thay thuộc tính không thể cập nhật trực tiếp:
+Cautious process when you must change properties that cannot be updated in-place:
 
-1. **Chụp hiện trạng**: tên vhost, queue/exchange, arguments, bindings, số message và consumer đang hoạt động.
-2. **Xác định hợp đồng mong muốn**: queue type, durability, TTL, DLX, retry, quyền và routing key nào là chính thức.
-3. **Phân loại thay đổi**: thay đổi có thể quản lý bằng policy hay buộc phải tạo tài nguyên mới?
-4. **Nếu cần tài nguyên mới**, tạo queue phiên bản mới (ví dụ **jobs.work.v2.q**) với cấu hình đúng và binding phù hợp.
-5. **Chuyển lưu lượng có kiểm soát**: điều chỉnh producer/binding và consumer theo kế hoạch, xử lý message còn lại trong queue cũ; xác định xử lý trùng và thứ tự khi có hai queue chạy song song.
-6. **Kiểm chứng và dọn dẹp sau cùng**: chỉ gỡ queue/binding cũ khi đã xác nhận không còn message cần giữ và có phương án rollback thích hợp.
+1. **Snapshot current state**: vhost name, queue/exchange names, arguments, bindings, message counts, and active consumers.
+2. **Define the target contract**: official queue type, durability, TTL, DLX, retries, permissions, and routing keys.
+3. **Classify the change**: can it be managed via policy, or does it require creating new resources?
+4. **If new resources are needed**, create a newly versioned queue (e.g., **jobs.work.v2.q**) with the proper configuration and matching bindings.
+5. **Shift traffic in a controlled manner**: adjust producers/bindings and consumers according to plan, drain remaining messages in the old queue; handle deduplication and ordering while both queues run in parallel.
+6. **Verify and clean up last**: remove old queues/bindings only after confirming no messages remain to preserve and a rollback plan is in place.
 
-### 9.1. Khi nào dùng policy?
+### 9.1. When to use policies?
 
-Các thiết lập vận hành như dead-letter exchange và một số giới hạn/TTL có thể được quản trị qua **RabbitMQ policy** tùy loại queue và phiên bản RabbitMQ. Điều này giúp đội vận hành điều chỉnh quy tắc mà không phải sửa từng ứng dụng đang khai báo queue.
+Operational settings such as dead-letter exchange and certain limits/TTLs can be managed via **RabbitMQ policies** depending on queue type and RabbitMQ version. This lets operations adjust rules without modifying every application declaring the queue.
 
-Không nên hiểu policy là cách “đổi mọi thuộc tính” của queue. Ví dụ, chuyển **classic queue** đã tồn tại thành **quorum queue** không đơn giản là đặt policy rồi declare lại cùng tên.
+Do not view policies as a way to "change any property" of a queue. For example, converting an existing **classic queue** to a **quorum queue** is not as simple as applying a policy and redeclaring the same name.
 
-### 9.2. Có nên bỏ qua lỗi khai báo của RabbitAdmin?
+### 9.2. Should RabbitAdmin declaration errors be ignored?
 
-Spring AMQP hỗ trợ các tùy chọn như **ignoreDeclarationExceptions** trong RabbitAdmin/Declarable để tiếp tục xử lý một số tình huống khai báo lỗi.
+Spring AMQP supports options like **ignoreDeclarationExceptions** on RabbitAdmin/Declarable to keep processing despite certain declaration failures.
 
-Tùy chọn này **không làm queue sai thuộc tính trở thành đúng**, cũng không bảo đảm listener sẽ chạy an toàn. Nếu ứng dụng tiếp tục khi topology không khớp, producer có thể gửi sai đường hoặc consumer không đọc được queue. Chỉ dùng cơ chế bỏ qua khi đã hiểu rõ tài nguyên nào có thể thất bại và vì sao sự thất bại đó chấp nhận được.
+This option **does not turn a misconfigured queue into a valid one**, nor does it guarantee listeners will run safely. If the application continues with a mismatched topology, producers may send down the wrong path or consumers may fail to read the queue. Only use exception ignoring when you clearly understand which resources may fail and why that failure is acceptable.
 
-## 10. Thực hành đối chiếu passive và active
+## 10. Hands-On Comparison of Passive and Active Declarations
 
-Đây là bài thực hành có thể làm trên một RabbitMQ **dành riêng cho phát triển**, không dùng queue chứa dữ liệu quan trọng.
+This hands-on exercise can be performed on a RabbitMQ instance **dedicated to development**, never on queues holding critical data.
 
-### Bài A: Kiểm tra một queue chưa tồn tại
+### Exercise A: Checking a non-existent queue
 
-1. Dùng profile kiểm tra thụ động ở mục 5, không đăng ký bean khai báo topology tự động.
-2. Chọn tên queue chưa có, ví dụ **jobs.missing.check.q**.
-3. Gọi **queueDeclarePassive** với tên queue này.
-4. Quan sát **404 NOT_FOUND** và việc channel bị đóng.
-5. Kiểm tra lại trên broker để xác nhận queue **không bị tạo mới**.
+1. Use the passive check profile from section 5 without registering auto-declared topology beans.
+2. Pick a non-existent queue name, e.g., **jobs.missing.check.q**.
+3. Call **queueDeclarePassive** with that queue name.
+4. Observe **404 NOT_FOUND** and the channel closing.
+5. Re-check on the broker to confirm the queue **was not created**.
 
-### Bài B: Tạo rồi kiểm tra thụ động
+### Exercise B: Create then passively check
 
-1. Kích hoạt **JobsTopologyConfig** ở mục 4 để active declare exchange, queue và binding.
-2. Kiểm tra ba tài nguyên trong vhost **app_dev**.
-3. Chạy lại profile passive-only của mục 5.
-4. Xác nhận **exchangeDeclarePassive** và **queueDeclarePassive** thành công.
-5. Quan sát số message và consumer mà **Queue.DeclareOk** trả về; giải thích vì sao các giá trị này có thể thay đổi giữa hai lần gọi.
+1. Enable **JobsTopologyConfig** from section 4 to active-declare the exchange, queue, and binding.
+2. Inspect the three resources in vhost **app_dev**.
+3. Run the passive-only profile from section 5 again.
+4. Confirm **exchangeDeclarePassive** and **queueDeclarePassive** succeed.
+5. Observe the message and consumer counts returned by **Queue.DeclareOk**; explain why these values can change between two calls.
 
-### Bài C: Gây lỗi 406 trong môi trường thử nghiệm
+### Exercise C: Triggering a 406 error in a test environment
 
-1. Giữ **jobs.work.q** ở trạng thái **durable=true**.
-2. Chạy một cấu hình thử nghiệm active declare cùng tên với **durable=false**.
-3. Quan sát **406 PRECONDITION_FAILED**, tìm chuỗi **inequivalent arg** trong log.
-4. Kiểm tra queue trên broker: queue cũ vẫn có thuộc tính durable ban đầu.
-5. Sửa lại định nghĩa thành **durable=true**, khởi động lại và kiểm tra declare thành công.
+1. Keep **jobs.work.q** in state **durable=true**.
+2. Run a test configuration that active-declares the same name with **durable=false**.
+3. Observe **406 PRECONDITION_FAILED** and locate the **inequivalent arg** string in the logs.
+4. Check the queue on the broker: the existing queue retains its original durable property.
+5. Fix the definition back to **durable=true**, restart, and verify declaration succeeds.
 
-**Không xóa queue để làm mất lỗi trong bước 3.** Điều cần học là RabbitMQ bảo vệ tính nhất quán của thuộc tính; ứng dụng phải khai báo đúng hợp đồng đã chọn.
+**Do not delete the queue to make the error disappear in step 3.** The lesson is that RabbitMQ enforces property consistency; the application must declare the agreed contract accurately.
 
-### Bài D: Phân biệt tồn tại và định tuyến
+### Exercise D: Distinguishing existence from routing
 
-1. Giữ nguyên exchange và queue đã khai báo.
-2. Dùng RabbitTemplate publish đến **jobs.exchange** với routing key **jobs.unknown** khi không có binding tương ứng.
-3. Xem kết quả và kiểm tra binding thực tế trên broker.
-4. Bổ sung binding thích hợp và thử lại; nếu cần phát hiện unroutable message, sử dụng **mandatory return** theo cấu hình publisher.
+1. Keep the declared exchange and queue intact.
+2. Use RabbitTemplate to publish to **jobs.exchange** with routing key **jobs.unknown** when no matching binding exists.
+3. Check the result and inspect actual bindings on the broker.
+4. Add a matching binding and retry; if you need to detect unroutable messages, use **mandatory return** per publisher configuration.
 
-Qua bài D, bạn sẽ thấy **passive declare thành công không chứng minh message đến được queue**.
+Through Exercise D, you will see that **a successful passive declare does not prove messages can reach the queue**.
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-1. Passive queue declare kiểm tra được điều gì? Nó có kiểm chứng được **durable** và **x-dead-letter-exchange** không?
-2. Vì sao passive declare trên queue chưa tồn tại có thể đóng **channel**, trong khi cả RabbitMQ broker và connection vẫn còn hoạt động?
-3. Đã có queue durable cùng tên, ứng dụng khai báo lại non-durable. RabbitMQ trả lỗi nào? Bạn nên kiểm tra thông tin gì trước khi sửa?
-4. Hai vhost khác nhau có thể cùng có queue tên **jobs.work.q** không? Passive declare trong vhost nào sẽ nhìn thấy queue đó?
-5. Nếu ứng dụng vừa bật RabbitAdmin tự tạo queue vừa chạy passive preflight, kết quả preflight có chứng minh queue đã được provisioning từ trước không?
-6. Khi yêu cầu đổi từ classic sang quorum queue nhưng queue cũ có nhiều message, vì sao cần thiết kế migration?
-7. Khi exchange và queue đều tồn tại nhưng RabbitTemplate gửi message không tới consumer, bạn kiểm tra thêm thành phần nào?
+1. What does a passive queue declare check? Can it verify **durable** and **x-dead-letter-exchange**?
+2. Why can a passive declare on a missing queue close a **channel** while both the RabbitMQ broker and connection remain healthy?
+3. A durable queue of the same name already exists, and the application redeclares it as non-durable. Which error does RabbitMQ return? What information should you check before fixing it?
+4. Can two different vhosts both have a queue named **jobs.work.q**? Which vhost's passive declare will see which queue?
+5. If an application both enables RabbitAdmin auto-creation and runs a passive preflight check, does a passing preflight prove the queue was pre-provisioned externally?
+6. When asked to switch from a classic queue to a quorum queue while the old queue holds many messages, why must you design a migration?
+7. When both the exchange and queue exist yet messages sent by RabbitTemplate never reach the consumer, what additional components will you inspect?
 
-## 12. Những điều cần nhớ
+## 12. Key Points to Remember
 
-- **Passive declaration** xác nhận queue/exchange tồn tại; không tạo mới và không bảo đảm các thuộc tính trùng với cấu hình mong muốn.
-- **Active declaration** có thể tạo tài nguyên còn thiếu; với tài nguyên đã tồn tại, broker kiểm tra tính tương đương thay vì ghi đè tùy ý.
-- **404 NOT_FOUND** thường chỉ ra tài nguyên bị thiếu trong phép kiểm tra thụ động; **406 PRECONDITION_FAILED** thường chỉ ra khai báo lại không khớp thuộc tính.
-- Lỗi giao thức có thể đóng **channel**. Không thử dùng lại channel hỏng hoặc retry vô hạn một khai báo sai.
-- **RabbitAdmin** có thể tự khai báo topology trước khi ứng dụng kiểm tra. Phải xác định rõ hệ thống nào sở hữu việc provisioning.
-- Khi topology đang mang dữ liệu, **kiểm tra và migration có kiểm soát** an toàn hơn việc xóa queue rồi tạo lại.
-- Topology đúng là nền tảng cho **RabbitTemplate**, **@RabbitListener**, ACK, retry, dead-letter và khả năng quan sát hệ thống Spring AMQP đáng tin cậy.
+- **Passive declaration** confirms a queue/exchange exists; it neither creates missing resources nor guarantees properties match expected configuration.
+- **Active declaration** can create missing resources; for existing resources, the broker verifies equivalence rather than arbitrarily overwriting them.
+- **404 NOT_FOUND** usually indicates a missing resource in a passive check; **406 PRECONDITION_FAILED** usually indicates a redeclaration with mismatched properties.
+- Protocol errors can close a **channel**. Do not try to reuse a broken channel or infinitely retry an invalid declaration.
+- **RabbitAdmin** may auto-declare topology before application checks run. Be clear on which system owns provisioning.
+- When topology already carries data, **inspection and controlled migration** are safer than deleting and recreating queues.
+- Proper topology is the foundation for **RabbitTemplate**, **@RabbitListener**, ACKs, retries, dead-lettering, and reliable Spring AMQP observability.

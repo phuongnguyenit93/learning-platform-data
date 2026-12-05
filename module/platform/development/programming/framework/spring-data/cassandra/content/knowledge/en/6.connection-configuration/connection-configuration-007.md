@@ -1,18 +1,18 @@
-# Phạm vi quét entity và kích hoạt repository
+# Entity scanning scope and repository activation
 
-Trong **Spring Data Cassandra**, cấu hình kết nối tới Apache Cassandra mới giải quyết được một nửa vấn đề: ứng dụng còn phải nhận diện đúng **entity** cần ánh xạ và **repository** cần tạo thành Spring bean. Khi mã nguồn được chia thành nhiều package hoặc module, kết nối có thể hoạt động bình thường nhưng service vẫn báo không tìm thấy repository, hoặc các entity không nằm trong phạm vi được cấu hình cho hệ thống ánh xạ.
+In **Spring Data Cassandra**, configuring connectivity to Apache Cassandra only solves half the problem: the application must also discover the right **entities** to map and **repositories** to register as Spring beans. When source code is split across multiple packages or modules, connectivity may work fine while a service still reports a missing repository, or entities fall outside the scope configured for the mapping subsystem.
 
-Vì vậy, trước khi viết `@Repository`, `@EntityScan` hay `@EnableCassandraRepositories`, cần hiểu ba cơ chế khác nhau: quét Spring component, xác định phạm vi entity và kích hoạt Spring Data repository. Mục tiêu của bài học thuộc chương **Cấu hình kết nối** là cấu hình ba cơ chế này đúng phạm vi, nhận biết khi nào Spring Boot tự làm được và chẩn đoán chính xác khi ứng dụng không khởi tạo bean như mong muốn.
+Therefore, before adding `@Repository`, `@EntityScan`, or `@EnableCassandraRepositories`, you need to understand three distinct mechanisms: Spring component scanning, entity scanning scope, and Spring Data repository activation. The goal of this lesson in the **Connection Configuration** chapter is to configure these three mechanisms with the right scope, recognize when Spring Boot handles them automatically, and diagnose accurately when the application fails to register beans as expected.
 
-## 1. Ba phạm vi quét thường bị nhầm lẫn
+## 1. Three scanning scopes that are often confused
 
-| Cơ chế | Đối tượng được tìm | Thành phần điều khiển phổ biến | Kết quả |
+| Mechanism | Target discovered | Common controller | Result |
 | --- | --- | --- | --- |
-| **Component scan** | Class mang `@Component`, `@Service`, `@Configuration` và các stereotype Spring phù hợp | `@SpringBootApplication` / `@ComponentScan` | Tạo bean Spring thông thường, ví dụ `AuditService` |
-| **Entity scan** | Kiểu dữ liệu ánh xạ Cassandra, thường mang `@Table`, cùng metadata của key và column | Quy ước package của Boot, `@EntityScan`, hoặc cấu hình mapping context | Xác định entity để `CassandraMappingContext` quản lý metadata |
-| **Repository scan** | Interface Spring Data Cassandra repository | Auto-configuration của Boot hoặc `@EnableCassandraRepositories` | Đăng ký bean repository bằng Spring Data repository factory |
+| **Component scan** | Classes annotated with `@Component`, `@Service`, `@Configuration`, and matching Spring stereotypes | `@SpringBootApplication` / `@ComponentScan` | Creates ordinary Spring beans, e.g., `AuditService` |
+| **Entity scan** | Cassandra-mapped types, typically annotated with `@Table`, along with key and column metadata | Boot package conventions, `@EntityScan`, or mapping context config | Identifies entities for `CassandraMappingContext` to manage metadata |
+| **Repository scan** | Spring Data Cassandra repository interfaces | Boot auto-configuration or `@EnableCassandraRepositories` | Registers repository beans via the Spring Data repository factory |
 
-**Ba phạm vi không thay thế cho nhau.** Đặt `@Table` lên class không biến nó thành một Spring component để inject. Thêm `@Service` vào service không tự khiến Spring Data quét được repository nằm ngoài phạm vi tìm kiếm. Và việc quét được entity không tự đăng ký bean `CassandraRepository` tương ứng.
+**These three scopes do not substitute for one another.** Putting `@Table` on a class does not turn it into an injectable Spring component. Putting `@Service` on a service does not cause Spring Data to discover a repository outside its scan scope. And discovering an entity does not automatically register its corresponding `CassandraRepository` bean.
 
 ```mermaid
 flowchart TB
@@ -30,13 +30,13 @@ flowchart TB
     SESSION --> DB[("Apache Cassandra")]
 ```
 
-Sơ đồ cho thấy repository sử dụng cấu hình mapping và kết nối có sẵn để thực thi thao tác trên entity. Với truy vấn CQL đặc thù, service cũng có thể dùng `CassandraTemplate`, `CqlTemplate` hoặc `CqlSession`, nhưng các cách này không tự khắc phục lỗi quét package của một repository mà ứng dụng đang cần.
+The diagram shows that repositories use the configured mapping and connectivity to execute entity operations. For specialized CQL queries, services can also use `CassandraTemplate`, `CqlTemplate`, or `CqlSession`, though those alternatives do not fix a package-scanning issue for a repository the application expects.
 
-## 2. Trường hợp đơn giản: Spring Boot tự cấu hình
+## 2. The simple case: Spring Boot auto-configuration
 
-Trong ứng dụng dùng Spring Boot với dependency Spring Data Cassandra thích hợp, auto-configuration thường tạo các thành phần như `CqlSession`, `CassandraTemplate` và cấu hình repository khi các điều kiện cần thiết được đáp ứng. Nếu đặt class khởi động ở **package gốc chung**, dự án thông thường không cần thêm `@EntityScan` và `@EnableCassandraRepositories` chỉ để truy cập entity/repository cùng cây package.
+In an application using Spring Boot with the appropriate Spring Data Cassandra dependency, auto-configuration normally creates components such as `CqlSession`, `CassandraTemplate`, and repository infrastructure when the required conditions are met. If the startup class sits in the **shared root package**, the project normally does not need extra `@EntityScan` or `@EnableCassandraRepositories` just to access entities and repositories under the same package tree.
 
-Ví dụ:
+Example:
 
 ```text
 com.example.audit
@@ -64,9 +64,9 @@ public class AuditApplication {
 }
 ```
 
-Với cấu trúc này, các package con như `com.example.audit.service` thuộc phạm vi component scan mặc định. Spring Boot còn biết **auto-configuration base package**, nhờ đó cấu hình dữ liệu tự động có thể xác định nơi tìm repository và entity.
+With this layout, subpackages such as `com.example.audit.service` lie within default component-scan scope. Spring Boot also tracks the **auto-configuration base package**, allowing data auto-configuration to locate repositories and entities.
 
-Một ví dụ cấu hình kết nối cho **Spring Boot 3.x**:
+An example connection configuration for **Spring Boot 3.x**:
 
 ```yaml
 spring:
@@ -77,13 +77,13 @@ spring:
     keyspace-name: audit
 ```
 
-Đây là giá trị minh họa: keyspace `audit` phải tồn tại, `local-datacenter` phải khớp data center của cluster, và địa chỉ/tài khoản phải phù hợp môi trường triển khai. Những phiên bản Spring Boot cũ hơn có thể dùng nhóm property `spring.data.cassandra.*`; luôn đối chiếu với **phiên bản thực tế** của dự án. Kết nối đúng chỉ là điều kiện cần: ứng dụng còn phải đăng ký được đúng mapping và repository.
+These are illustrative values: keyspace `audit` must exist, `local-datacenter` must match the cluster's data center, and addresses/credentials must fit the deployment environment. Older Spring Boot versions may use the `spring.data.cassandra.*` property group; always verify against **your project's actual version**. Valid connectivity is only a prerequisite: the application must also register the right mappings and repositories.
 
-**Không phải cứ dùng Spring Boot là bắt buộc tự thêm `@EnableCassandraRepositories`.** Nếu repository đã được Boot tự phát hiện, khai báo thủ công mà không có nhu cầu rõ ràng có thể làm cấu hình phức tạp hơn. Khi package nằm ngoài phạm vi mặc định hoặc dùng cấu hình riêng, khai báo tường minh mới có ích.
+**Using Spring Boot does not require manually adding `@EnableCassandraRepositories`.** If Boot already discovers the repositories automatically, adding manual declarations without a clear need can complicate configuration. Explicit declarations become useful when packages sit outside the default scope or when using custom configuration.
 
-## 3. Phân biệt entity với Spring bean
+## 3. Distinguishing an entity from a Spring bean
 
-Giả sử hệ thống đọc sự kiện theo ID. Bảng Cassandra minh họa:
+Suppose a system reads events by ID. Illustrative Cassandra table:
 
 ```sql
 CREATE TABLE audit_events_by_id (
@@ -93,7 +93,7 @@ CREATE TABLE audit_events_by_id (
 );
 ```
 
-Entity tương ứng:
+Corresponding entity:
 
 ```java
 package com.example.audit.cassandra.model;
@@ -128,7 +128,7 @@ public class AuditEvent {
 }
 ```
 
-Đây là **đối tượng dữ liệu**, không phải một bean singleton để gọi `@Autowired AuditEvent`. `@Table`, `@PrimaryKey` và `@Column` cung cấp metadata cho Spring Data Cassandra ánh xạ hàng Cassandra với Java object.
+This is a **data object**, not a singleton bean to inject with `@Autowired AuditEvent`. `@Table`, `@PrimaryKey`, and `@Column` provide metadata for Spring Data Cassandra to map Cassandra rows to Java objects.
 
 Repository:
 
@@ -144,9 +144,9 @@ public interface AuditEventRepository
 }
 ```
 
-`CassandraRepository<AuditEvent, UUID>` khai báo kiểu entity và kiểu ID đúng với `event_id uuid PRIMARY KEY`. Nếu package repository thuộc phạm vi kích hoạt, Spring Data tạo **proxy bean** thực hiện các thao tác như `save`, `findById` và `deleteById`. Không cần tự viết class `AuditEventRepositoryImpl` để có CRUD mặc định, và cũng không cần thêm `@Repository` vào interface này chỉ để factory phát hiện.
+`CassandraRepository<AuditEvent, UUID>` declares the entity type and ID type matching `event_id uuid PRIMARY KEY`. When the repository package is within activation scope, Spring Data creates a **proxy bean** implementing operations such as `save`, `findById`, and `deleteById`. You do not need to write an `AuditEventRepositoryImpl` class for default CRUD, nor do you need `@Repository` on this interface just for the factory to detect it.
 
-Service sử dụng repository thông qua constructor:
+Service using the repository via constructor injection:
 
 ```java
 package com.example.audit.service;
@@ -171,11 +171,11 @@ public class AuditService {
 }
 ```
 
-Ví dụ dùng partition key là `event_id` để tập trung vào cấu hình quét. Trong hệ thống đa tenant, service còn phải kiểm tra quyền truy cập, hoặc dùng một bảng có khóa gồm tenant phù hợp với query contract. Entity scan và repository activation **không thay thế** việc thiết kế partition key, consistency hay paging đúng với Apache Cassandra.
+The example uses `event_id` as the partition key to focus on scanning configuration. In a multi-tenant system, the service must also enforce access control, or use a table whose key includes the tenant per the query contract. Entity scanning and repository activation **do not replace** designing partition keys, consistency, and paging properly for Apache Cassandra.
 
-## 4. Khi entity và repository ở ngoài package gốc
+## 4. When entities and repositories live outside the root package
 
-Đây là tình huống thường gặp khi tách code dùng chung thành một module:
+This is common when extracting shared code into a separate module:
 
 ```text
 com.example.audit
@@ -190,9 +190,9 @@ com.example.shared.cassandra
     └── AuditEventRepository.java
 ```
 
-`AuditApplication` nằm ở `com.example.audit`; trong khi entity và repository nằm ở `com.example.shared.cassandra`, là **package anh em** chứ không phải package con của `com.example.audit`. Vì vậy không nên mặc định rằng các component và repository bên ngoài sẽ được tìm thấy.
+`AuditApplication` resides in `com.example.audit`, whereas the entity and repository reside in `com.example.shared.cassandra`, a **sibling package** rather than a subpackage of `com.example.audit`. Therefore, you cannot assume external components and repositories will be discovered automatically.
 
-Một cách cấu hình tường minh với Spring Boot:
+One explicit configuration approach with Spring Boot:
 
 ```java
 package com.example.audit;
@@ -215,18 +215,18 @@ public class AuditApplication {
 }
 ```
 
-Hai annotation giải quyết hai phạm vi độc lập:
+The two annotations address two independent scopes:
 
-- **`@EntityScan(basePackageClasses = AuditEvent.class)`** chỉ ra package chứa entity để cơ chế cấu hình ánh xạ dữ liệu của Boot tìm đến. Nó không tự tạo một instance `AuditEvent` dưới dạng Spring bean.
-- **`@EnableCassandraRepositories(basePackageClasses = AuditEventRepository.class)`** hướng repository factory quét package chứa interface và các package con. Nó tạo bean cho repository phù hợp.
+- **`@EntityScan(basePackageClasses = AuditEvent.class)`** points Boot's data mapping configuration to the package containing entities. It does not register an `AuditEvent` instance as a Spring bean.
+- **`@EnableCassandraRepositories(basePackageClasses = AuditEventRepository.class)`** directs the repository factory to scan the package containing the interface and its subpackages. It creates beans for matching repositories.
 
-`basePackageClasses` sử dụng **class làm mốc package**, nên khi refactor đổi tên package, IDE và compiler có thể giúp phát hiện vị trí tham chiếu cần cập nhật. Đây thường là lựa chọn ít lỗi hơn chuỗi ký tự trong `basePackages`.
+`basePackageClasses` uses **classes as package markers**, so when refactoring package names, the IDE and compiler help identify every reference that needs updating. This is generally less error-prone than string literals in `basePackages`.
 
-Đặc biệt, chú ý rằng ví dụ đổi package của `AuditEvent` và `AuditEventRepository` so với mục 3. Nếu sao chép ví dụ vào dự án, cần cập nhật `package` trong chính các file đó để khớp sơ đồ package mới. Cấu hình này giả định `AuditService` vẫn nằm trong cây `com.example.audit` và tiếp tục được component scan mặc định tìm thấy.
+In particular, notice that this example changes the package of `AuditEvent` and `AuditEventRepository` compared to section 3. If copying the example into a project, update the `package` declaration inside those files to match the new package layout. This configuration assumes `AuditService` still lives under `com.example.audit` and continues to be picked up by default component scanning.
 
-### Nếu có nhiều package entity hoặc repository
+### When there are multiple entity or repository packages
 
-Có thể khai báo nhiều class mốc:
+You can specify multiple marker classes:
 
 ```java
 @EntityScan(basePackageClasses = {
@@ -239,9 +239,9 @@ Có thể khai báo nhiều class mốc:
 })
 ```
 
-Trong đó `ReportingEntity` và `ReportingRepository` là các class/interface minh họa nằm ở package khác. Khi dùng nhiều module, có thể tạo **marker class/interface** riêng trong từng package để phạm vi được diễn đạt ổn định hơn, thay vì gắn vào một entity dễ bị xóa.
+Here `ReportingEntity` and `ReportingRepository` are illustrative types in other packages. In multi-module projects, you can place a dedicated **marker class/interface** in each package to express scope more stably rather than coupling to an entity that might later be deleted.
 
-Cũng có thể dùng chuỗi:
+Strings can also be used:
 
 ```java
 @EntityScan(basePackages = "com.example.shared.cassandra.model")
@@ -249,13 +249,13 @@ Cũng có thể dùng chuỗi:
         basePackages = "com.example.shared.cassandra.repository")
 ```
 
-Chuỗi package thuận tiện khi cấu hình từ quy ước kiến trúc, nhưng compiler không xác nhận package viết đúng. Quét quá rộng từ một package cha chung có thể kéo vào repository của module khác, dẫn tới khởi tạo bean không mong muốn.
+String packages are convenient for convention-based setups, though the compiler cannot verify package spelling. Scanning too broadly from a common parent package can pull in repositories from unrelated modules, causing unintended bean registration.
 
-## 5. Khi nào cần `@ComponentScan`?
+## 5. When is `@ComponentScan` needed?
 
-Trong ví dụ ở trên, `AuditService` vẫn thuộc `com.example.audit.service` nên không cần chỉnh component scan. Nếu một `@Service` hoặc `@Configuration` cũng được đặt ở `com.example.shared.service`, việc cấu hình entity và repository **không làm service đó xuất hiện**.
+In the example above, `AuditService` still belongs to `com.example.audit.service`, so component scan needs no adjustment. If a `@Service` or `@Configuration` is also placed in `com.example.shared.service`, configuring entities and repositories **will not make that service appear**.
 
-Khi thực sự cần, có thể mở rộng component scan:
+When genuinely needed, you can expand component scan:
 
 ```java
 @SpringBootApplication(scanBasePackages = {
@@ -264,42 +264,42 @@ Khi thực sự cần, có thể mở rộng component scan:
 })
 ```
 
-Tuy nhiên, thuộc tính `scanBasePackages` của `@SpringBootApplication` điều chỉnh **component scan**, không phải lối thay thế đáng tin cậy cho `@EntityScan` hay `@EnableCassandraRepositories`. Hãy cấu hình đúng cơ chế theo loại bean cần tìm.
+However, `scanBasePackages` on `@SpringBootApplication` adjusts **component scan**—it is not a reliable substitute for `@EntityScan` or `@EnableCassandraRepositories`. Always configure the exact mechanism for the kind of bean you need to discover.
 
-Không nên thêm `@Component` vào entity để “sửa” lỗi mapping. Mỗi bản ghi được ánh xạ thành object dữ liệu riêng, trong khi Spring component thường có vòng đời của bean do container quản lý.
+Do not add `@Component` to an entity to "fix" mapping errors. Each database row maps to its own data object, whereas Spring components normally have container-managed bean lifecycles.
 
-## 6. Quan hệ với `CassandraMappingContext`, template và kết nối
+## 6. Relationship with `CassandraMappingContext`, templates, and connectivity
 
-Các tầng Spring Data Cassandra hoạt động theo luồng khái quát:
+Spring Data Cassandra layers operate along this general flow:
 
-1. **Cấu hình kết nối** tạo hoặc cung cấp `CqlSession` qua Java Driver để liên hệ cluster.
-2. **Cấu hình mapping** khởi tạo `CassandraMappingContext` và converter với metadata entity, primary key, column và type conversion.
-3. **`CassandraTemplate`** cung cấp các thao tác ánh xạ entity và CQL qua `CassandraOperations`.
-4. **Repository factory** dùng các thành phần phù hợp để tạo proxy cho interface `CassandraRepository`.
-5. **Service bean** inject repository và gọi use case.
+1. **Connection configuration** creates or provides a `CqlSession` via the Java Driver to communicate with the cluster.
+2. **Mapping configuration** initializes `CassandraMappingContext` and converters with entity, primary key, column, and type conversion metadata.
+3. **`CassandraTemplate`** provides entity-mapped and CQL operations through `CassandraOperations`.
+4. **Repository factory** uses the appropriate components to generate proxies for `CassandraRepository` interfaces.
+5. **Service beans** inject repositories and invoke use cases.
 
-Điểm cần hiểu: phạm vi entity scan thường xác định **tập entity khởi tạo/được nhận diện trước** cho mapping context. Spring Data có thể phát hiện và ánh xạ một số kiểu khi chúng được sử dụng qua template; vì vậy thiếu entity scan **không đồng nghĩa mọi thao tác mapping đều chắc chắn thất bại**. Tuy nhiên, cấu hình rõ ràng rất quan trọng với metadata được đăng ký từ đầu, schema initialization và các tích hợp phụ thuộc vào tập entity đã biết.
+An important nuance: entity scan scope primarily determines **the set of entities initialized/registered upfront** for the mapping context. Spring Data can discover and map some types on demand when used via a template; hence, a missing entity scan **does not mean every mapping operation will necessarily fail**. Still, explicit configuration matters for upfront metadata registration, schema initialization, and integrations relying on known entity sets.
 
-Ngược lại, nếu repository interface **không được repository scan tìm thấy**, ứng dụng sẽ không có bean repository tương ứng để inject, dù class `@Table` có thể được ánh xạ bằng template.
+Conversely, if a repository interface **is not found by repository scanning**, the application will have no repository bean to inject—even if its `@Table` class could be mapped via a template.
 
-| Hiện tượng | Lỗi phạm vi có thể xảy ra | Bước kiểm tra đầu tiên |
+| Symptom | Possible scope issue | First check |
 | --- | --- | --- |
-| Inject `AuditEventRepository` báo không có bean | Repository package ngoài phạm vi hoặc auto-configuration repository không hoạt động | `@EnableCassandraRepositories`, package của interface, dependency và điều kiện auto-config |
-| Inject `AuditService` báo không có bean | Component scan bỏ qua package service | Vị trí `@SpringBootApplication`, `scanBasePackages`, annotation `@Service` |
-| Repository đã có, nhưng mapping/schema không như mong đợi | Entity package hoặc annotation/khóa ánh xạ chưa đúng | `@EntityScan`, `@Table`, `@PrimaryKey`, converter và cấu hình schema |
-| Repository tồn tại nhưng đọc/ghi lỗi kết nối | Cluster, session hoặc keyspace sai | Contact points, local datacenter, credentials, network, keyspace |
-| Repository có bean nhưng CQL bị từ chối | Schema/partition key/access pattern không phù hợp | CQL thực tế, partition key, clustering columns, consistency |
+| Injecting `AuditEventRepository` fails with no bean found | Repository package out of scope or repository auto-config inactive | `@EnableCassandraRepositories`, interface package, dependencies, auto-config conditions |
+| Injecting `AuditService` fails with no bean found | Component scan skips the service package | `@SpringBootApplication` location, `scanBasePackages`, `@Service` annotation |
+| Repository exists, but mapping/schema behaves unexpectedly | Wrong entity package or key/column mapping annotations | `@EntityScan`, `@Table`, `@PrimaryKey`, converters, and schema config |
+| Repository exists, but reads/writes fail with connection error | Wrong cluster, session, or keyspace | Contact points, local datacenter, credentials, network, keyspace |
+| Repository bean exists, but CQL is rejected | Incompatible schema/partition key/access pattern | Actual CQL, partition key, clustering columns, consistency |
 
-Lỗi kết nối và lỗi quét package có thể xuất hiện cùng nhau, nhưng là **những nguyên nhân độc lập**. Một thao tác `findById` vẫn có thể thất bại sau khi Spring đã tạo đúng repository bean nếu cluster không truy cập được hoặc bảng không tồn tại.
+Connection errors and package-scanning errors can occur simultaneously, yet they are **independent root causes**. A `findById` call can still fail after Spring creates the right repository bean if the cluster is unreachable or the table does not exist.
 
-## 7. Khác biệt giữa repository đồng bộ và reactive
+## 7. Differences between synchronous and reactive repositories
 
-Spring Data Cassandra có hai kiểu API:
+Spring Data Cassandra offers two API styles:
 
-- **Đồng bộ/imperative:** interface kế thừa `CassandraRepository<Entity, Id>` và có thể được kích hoạt bằng `@EnableCassandraRepositories`.
-- **Reactive:** interface kế thừa `ReactiveCassandraRepository<Entity, Id>`, sử dụng `Mono`/`Flux` và có thể được kích hoạt bằng `@EnableReactiveCassandraRepositories`.
+- **Synchronous/imperative:** interfaces extending `CassandraRepository<Entity, Id>`, activated with `@EnableCassandraRepositories`.
+- **Reactive:** interfaces extending `ReactiveCassandraRepository<Entity, Id>`, using `Mono`/`Flux` and activated with `@EnableReactiveCassandraRepositories`.
 
-Ví dụ repository reactive:
+Reactive repository example:
 
 ```java
 import java.util.UUID;
@@ -310,7 +310,7 @@ public interface ReactiveAuditEventRepository
 }
 ```
 
-Và cấu hình khi cần kích hoạt tường minh:
+And configuration when explicit activation is needed:
 
 ```java
 import org.springframework.data.cassandra.repository.config
@@ -320,13 +320,13 @@ import org.springframework.data.cassandra.repository.config
         basePackageClasses = ReactiveAuditEventRepository.class)
 ```
 
-Đoạn cấu hình thứ hai minh họa annotation đặt trên **class `@Configuration` hoặc class ứng dụng**, không phải chú thích trực tiếp trên interface repository. Khi sử dụng reactive, cần đủ cấu hình template/operations reactive và các dependency tương ứng. Không nhầm `@EnableCassandraRepositories` với `@EnableReactiveCassandraRepositories`: chúng kích hoạt các factory phục vụ hai kiểu repository khác nhau.
+The second snippet shows the annotation placed on **a `@Configuration` class or application class**, not directly on the repository interface. When using reactive repositories, ensure reactive template/operations configuration and matching dependencies are present. Do not confuse `@EnableCassandraRepositories` with `@EnableReactiveCassandraRepositories`: they activate factories for two distinct repository types.
 
-Để tránh khởi tạo nhầm trong một dự án có cả hai kiểu, hãy quy hoạch package repository rõ ràng và kiểm tra chế độ auto-configuration của **phiên bản Spring Boot đang dùng**. Chỉ thêm chế độ reactive khi use case và chuỗi xử lý thực sự được thiết kế theo mô hình reactive.
+To avoid accidental registration in a project containing both styles, organize repository packages clearly and verify the auto-configuration behavior of **your Spring Boot version**. Only add reactive mode when your use case and processing chain are genuinely designed around reactive execution.
 
-## 8. Tự cấu hình Spring Data Cassandra không qua Boot
+## 8. Configuring Spring Data Cassandra manually without Boot
 
-Trong dự án Spring Framework không dùng Boot auto-configuration, một cấu hình kế thừa `AbstractCassandraConfiguration` có thể định nghĩa keyspace, kết nối và phạm vi entity. Ví dụ **phần phương thức cấu hình entity** trong một class như vậy:
+In Spring Framework projects not using Boot auto-configuration, a configuration class extending `AbstractCassandraConfiguration` can define the keyspace, connection, and entity scope. Example of **the entity configuration method** in such a class:
 
 ```java
 @Override
@@ -337,22 +337,22 @@ public String[] getEntityBasePackages() {
 }
 ```
 
-Kết hợp với một `@Configuration` chứa:
+Combined with a `@Configuration` carrying:
 
 ```java
 @EnableCassandraRepositories(
         basePackages = "com.example.shared.cassandra.repository")
 ```
 
-Ở đây cần cung cấp thêm cấu hình session/keyspace và các bean hạ tầng theo phiên bản Spring Data, chứ hai đoạn code không đủ để tạo một ứng dụng chạy độc lập. Khi dùng Spring Boot, ưu tiên sử dụng auto-configuration hiện có và chỉ tự khai báo cấu hình khi cần chủ động kiểm soát những thành phần đó.
+Here you must also supply session/keyspace configuration and infrastructure beans matching your Spring Data version—these two snippets alone are not enough for a standalone runnable application. When using Spring Boot, prefer existing auto-configuration and add manual configuration only when you need direct control over those components.
 
-**Đừng nhầm `getEntityBasePackages()` với package repository.** Phương thức của `AbstractCassandraConfiguration` liên quan đến entity mapping; `@EnableCassandraRepositories` liên quan đến việc đăng ký repository proxy.
+**Do not confuse `getEntityBasePackages()` with repository packages.** The `AbstractCassandraConfiguration` method governs entity mapping; `@EnableCassandraRepositories` governs repository proxy registration.
 
-## 9. Nhiều module dữ liệu trong cùng một ứng dụng
+## 9. Multiple data modules in the same application
 
-Một ứng dụng có thể dùng Cassandra cùng JPA, MongoDB hoặc các module Spring Data khác. Khi nhiều repository factory tồn tại, việc phân biệt store và phạm vi interface càng quan trọng.
+An application may use Cassandra alongside JPA, MongoDB, or other Spring Data modules. When multiple repository factories coexist, distinguishing stores and interface scopes becomes even more critical.
 
-Ví dụ tổ chức package có chủ đích:
+Example of intentional package organization:
 
 ```text
 com.example.persistence
@@ -364,81 +364,81 @@ com.example.persistence
     └── repository
 ```
 
-Các lưu ý:
+Key considerations:
 
-1. Dùng đúng loại interface, ví dụ `CassandraRepository` cho Cassandra, `JpaRepository` cho JPA. Annotation `@Table` của Cassandra là `org.springframework.data.cassandra.core.mapping.Table`, khác hệ annotation của JPA.
-2. Giới hạn `@EnableCassandraRepositories` vào package Cassandra; nếu có JPA, cấu hình repository scan của JPA vào package tương ứng. Tránh quét chung một package lớn khi không có lý do.
-3. `@EntityScan` của Spring Boot có thể ảnh hưởng phạm vi entity của nhiều Spring Data store được Boot hỗ trợ. Khi ứng dụng có nhiều store, cần kiểm tra phạm vi entity cho **tất cả store liên quan** thay vì thêm một `@EntityScan` chỉ trỏ vào Cassandra rồi giả định các store khác không đổi.
-4. Nếu dùng nhiều kết nối/keyspace Cassandra và nhiều template, cần quyết định repository nào sử dụng bộ `CassandraOperations` nào theo cấu hình. **Quét được interface chỉ là bước đăng ký bean**; nó không tự xác định mọi repository dùng đúng cluster/keyspace.
-5. Mở rộng phạm vi quét có thể làm xuất hiện bean trùng tên hoặc nạp những repository không mong muốn. Ưu tiên phạm vi rõ ràng và kiểm tra lỗi khởi động thay vì chỉ mở rộng package cho đến khi hết lỗi.
+1. Use the right interface type—for example `CassandraRepository` for Cassandra, `JpaRepository` for JPA. Cassandra's `@Table` annotation is `org.springframework.data.cassandra.core.mapping.Table`, distinct from JPA annotations.
+2. Scope `@EnableCassandraRepositories` to the Cassandra package; if using JPA, scope JPA repository scanning to its corresponding package. Avoid scanning a single broad package without reason.
+3. Spring Boot's `@EntityScan` can affect entity scope for multiple Boot-supported Spring Data stores. In multi-store applications, verify entity scopes for **all relevant stores** rather than adding an `@EntityScan` pointing only to Cassandra and assuming other stores remain unchanged.
+4. When using multiple Cassandra connections/keyspaces and templates, decide which repositories bind to which `CassandraOperations` bean per configuration. **Scanning an interface only registers the bean**; it does not automatically ensure every repository uses the right cluster or keyspace.
+5. Overly broad scanning can trigger bean name collisions or load unintended repositories. Prefer narrow, explicit scopes and inspect startup errors rather than widening packages until errors disappear.
 
-## 10. Chẩn đoán khi khởi động
+## 10. Startup diagnostics
 
-Khi service báo thiếu bean repository, hãy kiểm tra theo một thứ tự có thể xác nhận:
+When a service reports a missing repository bean, verify in a systematic order:
 
-### Bước 1: Repository có thực sự được đăng ký?
+### Step 1: Is the repository actually registered?
 
 ```java
 import org.springframework.context.ApplicationContext;
 
-// context được Spring cung cấp tại thời điểm ứng dụng khởi động.
+// context is provided by Spring at application startup.
 boolean registered =
         context.getBeansOfType(AuditEventRepository.class).size() > 0;
 ```
 
-Đây là phép kiểm tra bean trong `ApplicationContext`, **không kiểm tra được cluster đang truy vấn thành công**. Với một repository cấu hình hợp lệ, kết quả thường là `true`. Nếu `false`, xem lại package, dependency, kiểu repository và điều kiện tự cấu hình.
+This checks bean registration in `ApplicationContext`; **it does not test whether the cluster executes queries**. For a validly configured repository, this returns `true`. If `false`, recheck packages, dependencies, repository interface type, and auto-configuration conditions.
 
-Có thể dùng một bài integration test có Spring context, ví dụ `@SpringBootTest`, để xác nhận Spring inject được repository; bài test này cần môi trường Cassandra phù hợp hoặc Cassandra thử nghiệm nếu việc khởi tạo session yêu cầu kết nối thật. Không cần viết một test chỉ phản chiếu `@EntityScan`; hãy kiểm tra luồng có ý nghĩa: tạo context, tìm được bean và đọc/ghi thử trên schema đúng.
+You can use an integration test with a Spring context, such as `@SpringBootTest`, to verify Spring injects the repository; such a test requires a suitable Cassandra environment or test instance if session startup requires a live connection. Do not write a test that merely reflects on `@EntityScan`; test a meaningful flow: build the context, resolve the bean, and perform a test read/write against the right schema.
 
-### Bước 2: Kiểm tra package gốc và vị trí annotation
+### Step 2: Check root package and annotation placement
 
-- Class có `@SpringBootApplication` nằm ở package nào?
-- Interface repository có nằm dưới package đó hoặc package được `@EnableCassandraRepositories` chỉ định không?
-- Entity có đúng `@Table`, `@PrimaryKey` và package được cấu hình không?
-- `@EnableCassandraRepositories` có đặt trên **class cấu hình thực sự được nạp** không? Annotation đặt trên một class không được Spring đưa vào context cũng không có tác dụng.
-- Nếu dùng class mốc `basePackageClasses`, class đó đã chuyển package khi refactor chưa?
+- Which package contains the `@SpringBootApplication` class?
+- Does the repository interface lie under that package or a package specified by `@EnableCassandraRepositories`?
+- Does the entity have `@Table`, `@PrimaryKey`, and belong to a configured entity package?
+- Is `@EnableCassandraRepositories` placed on a **configuration class actually loaded by Spring**? Annotations on classes excluded from the Spring context have no effect.
+- If using `basePackageClasses` marker classes, were any of those marker classes moved during refactoring?
 
-### Bước 3: Phân biệt lỗi đăng ký bean với lỗi chạy CQL
+### Step 3: Separate bean registration errors from CQL execution errors
 
-| Thời điểm và triệu chứng | Nhóm nguyên nhân thường gặp | Cách xử lý hướng tới |
+| Timing and symptom | Common cause group | Target resolution |
 | --- | --- | --- |
-| Startup: không có bean `AuditEventRepository` để inject | Sai phạm vi repository scan, thiếu dependency/auto-config | Kiểm tra `@EnableCassandraRepositories` hoặc cấu trúc package Boot |
-| Startup: không có bean service | Component scan hoặc cấu hình service chưa được nạp | Kiểm tra `@SpringBootApplication`, `@Service`, `@Import` |
-| Startup: trùng bean repository | Trùng vùng quét hoặc cấu hình tự động/thủ công chồng lấn | Thu hẹp phạm vi, xác định một nơi chịu trách nhiệm |
-| Mapping: không tìm được ID hoặc cột ánh xạ sai | Entity annotation và kiểu khóa không khớp CQL | Kiểm tra mapping, converter, schema Cassandra |
-| Runtime: không kết nối được node | `CqlSession`, data center, network, authentication | Kiểm tra cấu hình kết nối và cluster |
-| Runtime: truy vấn yêu cầu partition key khác | Thiết kế bảng và CQL không phù hợp | Sửa query contract/khóa, không tăng phạm vi scan |
+| Startup: no `AuditEventRepository` bean to inject | Wrong repository scan scope, missing dependency/auto-config | Inspect `@EnableCassandraRepositories` or Boot package layout |
+| Startup: no service bean | Component scan or service config not loaded | Inspect `@SpringBootApplication`, `@Service`, `@Import` |
+| Startup: duplicate repository beans | Overlapping scan ranges or conflicting auto/manual config | Narrow scope and designate a single source of truth |
+| Mapping: ID not found or wrong column mapped | Entity annotations and key types mismatch CQL | Check mapping, converters, and Cassandra schema |
+| Runtime: cannot connect to node | `CqlSession`, data center, network, authentication | Check connection configuration and cluster health |
+| Runtime: query requires a different partition key | Unsuitable table design and CQL | Fix the query contract/key design, not scan scope |
 
-**Không dùng cách sửa “thêm `@ComponentScan` quét toàn bộ `com.example`” cho mọi loại lỗi.** Cách đó có thể nạp thêm service/configuration nhưng vẫn không tạo đúng repository factory, thậm chí làm xuất hiện nhiều bean không mong muốn.
+**Do not use "add `@ComponentScan` across all of `com.example`" as a universal fix.** That may load extra services/configurations while still failing to activate the right repository factory—and may even introduce unwanted beans.
 
-## 11. Checklist cấu hình trước khi triển khai
+## 11. Pre-deployment configuration checklist
 
-1. **Có đường kết nối rõ ràng:** Boot starter/dependency, `CqlSession`, keyspace và data center phù hợp môi trường.
-2. **Phân loại đúng các package:** đâu là service/configuration, đâu là entity `@Table`, đâu là repository interface.
-3. **Dùng mặc định khi đủ:** nếu tất cả nằm trong package gốc của Boot và auto-configuration hoạt động, không cần thêm annotation quét một cách máy móc.
-4. **Mở rộng đúng phạm vi khi cần:** `@EntityScan` cho entity, `@EnableCassandraRepositories` cho repository, `@ComponentScan` cho component.
-5. **Ưu tiên class mốc:** `basePackageClasses` thường an toàn hơn chuỗi `basePackages` khi refactor.
-6. **Xác định imperative hay reactive:** loại repository, annotation kích hoạt và operations phải tương ứng.
-7. **Với nhiều store hoặc nhiều keyspace:** tách package, factory và template để tránh gắn nhầm.
-8. **Kiểm tra context và truy vấn thật:** có repository bean, mapping đúng schema, câu CQL phù hợp partition key, phân trang và consistency.
-9. **Theo dõi lỗi khởi động:** log liên quan đến repository discovery, mapping context và session giúp phân biệt lỗi sớm.
+1. **Clear connection path:** Boot starter/dependencies, `CqlSession`, keyspace, and data center match the environment.
+2. **Proper package separation:** distinguish services/configurations, `@Table` entities, and repository interfaces.
+3. **Use defaults when sufficient:** if everything sits under Boot's root package and auto-configuration works, avoid mechanically adding scan annotations.
+4. **Expand scope explicitly when needed:** `@EntityScan` for entities, `@EnableCassandraRepositories` for repositories, `@ComponentScan` for components.
+5. **Prefer marker classes:** `basePackageClasses` is typically safer than `basePackages` strings during refactoring.
+6. **Match imperative vs. reactive:** repository type, activation annotation, and operations must align.
+7. **For multiple stores or keyspaces:** separate packages, factories, and templates to prevent misbinding.
+8. **Verify context and real queries:** repository beans exist, mapping matches schema, and CQL uses proper partition keys, pagination, and consistency.
+9. **Monitor startup logs:** logs around repository discovery, mapping context, and session creation catch misconfigurations early.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-**Tình huống A.** `AuditApplication` ở `com.acme.app`, `AuditService` ở `com.acme.app.service`, `AuditEvent` ở `com.acme.data.model` và `AuditEventRepository` ở `com.acme.data.repo`. Service không inject được repository. Cần kiểm tra annotation nào?
+**Scenario A.** `AuditApplication` is in `com.acme.app`, `AuditService` is in `com.acme.app.service`, `AuditEvent` is in `com.acme.data.model`, and `AuditEventRepository` is in `com.acme.data.repo`. The service cannot inject the repository. Which annotations should you inspect?
 
-**Gợi ý:** `AuditService` đã thuộc component scan mặc định. Hãy kiểm tra repository discovery và thêm `@EnableCassandraRepositories(basePackageClasses = AuditEventRepository.class)` nếu đang tự cấu hình ngoài vùng quét. Đồng thời xem lại entity scan qua `@EntityScan(basePackageClasses = AuditEvent.class)`, đúng dependency và điều kiện auto-configuration.
+**Hint:** `AuditService` is already covered by default component scanning. Check repository discovery and add `@EnableCassandraRepositories(basePackageClasses = AuditEventRepository.class)` if configuring outside default scan scope. Also verify entity scanning via `@EntityScan(basePackageClasses = AuditEvent.class)`, dependencies, and auto-configuration conditions.
 
-**Tình huống B.** Một class `@Table` không inject được bằng `@Autowired`, nhưng service cần tạo một sự kiện mới để lưu. Có nên thêm `@Component` vào entity?
+**Scenario B.** A `@Table` class cannot be injected with `@Autowired`, yet a service needs to instantiate a new event to persist. Should you add `@Component` to the entity?
 
-**Gợi ý:** Không. Tạo object dữ liệu bằng constructor, rồi gọi repository `save`. `@Table` cung cấp metadata ánh xạ, không khai báo singleton bean.
+**Hint:** No. Instantiate data objects with a constructor and pass them to repository `save`. `@Table` supplies mapping metadata, not a singleton bean declaration.
 
-**Tình huống C.** Repository đã xuất hiện trong context nhưng `findByActorId(...)` không hoạt động vì truy vấn không có partition key phù hợp. Mở rộng `@EntityScan` có giải quyết được không?
+**Scenario C.** The repository is registered in the context, yet `findByActorId(...)` fails because the query lacks a valid partition key. Can widening `@EntityScan` fix this?
 
-**Gợi ý:** Không. Đã qua bước tạo bean; cần điều chỉnh schema hoặc access pattern để truy vấn CQL hợp lệ và hiệu quả trên Cassandra.
+**Hint:** No. Bean creation already succeeded; you need to adjust the schema or access pattern so the CQL query is valid and efficient on Cassandra.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Cassandra, **phạm vi quét entity** xác định metadata dữ liệu, còn **kích hoạt repository** đăng ký các proxy bean để service truy cập dữ liệu. Spring Boot có thể thực hiện phần lớn công việc theo quy ước package, nhưng khi tách module hoặc dùng nhiều store cần khai báo phạm vi rõ ràng bằng `@EntityScan`, `@EnableCassandraRepositories` và khi cần, `@ComponentScan`.
+In Spring Data Cassandra, **entity scanning scope** establishes data metadata, while **repository activation** registers proxy beans for services to access data. Spring Boot handles most of this via package conventions, but when splitting modules or combining multiple stores you must declare scopes explicitly using `@EntityScan`, `@EnableCassandraRepositories`, and—when necessary—`@ComponentScan`.
 
-Hãy kiểm tra theo thứ tự **package và bean → mapping → kết nối → CQL/partition key**. Nhờ vậy, khi ứng dụng gặp lỗi, bạn sẽ biết vấn đề nằm ở việc Spring chưa tìm thấy component, chưa tạo repository hay Cassandra đang từ chối chính câu truy vấn; mỗi nguyên nhân cần một cách sửa khác nhau.
+Check issues in order: **packages and beans → mapping → connectivity → CQL/partition keys**. Doing so tells you immediately whether Spring failed to find a component, failed to register a repository, or Cassandra rejected the query itself—each requiring a completely different fix.

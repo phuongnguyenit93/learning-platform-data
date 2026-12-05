@@ -1,24 +1,24 @@
-# Kiểm thử reader với tài liệu có cấu trúc và lỗi mã hóa
+# Testing Readers with Structured Documents and Encoding Errors
 
-Trong pipeline Retrieval-Augmented Generation (RAG), reader chuyển file nguồn thành các đối tượng `Document` để những bước tiếp theo có thể làm sạch, chia chunk, tạo embedding và lập chỉ mục. Nếu reader bỏ sót trường JSON, làm mất ranh giới trang PDF, đọc sai bảng hoặc giải mã sai tiếng Việt, lỗi sẽ lan sang toàn bộ pipeline. Embedding và retrieval không thể khôi phục những dữ kiện đã mất hoặc bị biến dạng ở bước đọc tài liệu.
+In a Retrieval-Augmented Generation (RAG) pipeline, readers convert source files into `Document` objects so subsequent steps can clean, chunk, embed, and index them. If a reader drops JSON fields, loses PDF page boundaries, misreads tables, or decodes Vietnamese text incorrectly, the error propagates throughout the entire pipeline. Embedding and retrieval cannot recover facts that were lost or corrupted during document reading.
 
-Kiểm thử reader cần xác nhận cả nội dung lẫn cấu trúc đầu ra: số lượng `Document`, text, metadata nguồn, locator, thứ tự, ranh giới và cách xử lý file lỗi. Với văn bản đa ngôn ngữ, cần kiểm thử charset được khai báo, UTF-8, BOM, ký tự nhiều byte, Unicode normalization và chuỗi byte không hợp lệ. Bài học này sử dụng các reader của Spring AI và JUnit 5 để xây dựng bộ kiểm thử ingestion có thể lặp lại.
+Reader testing must verify both content and output structure: `Document` count, text, source metadata, locators, ordering, boundaries, and malformed-file handling. For multilingual text, you must test declared charsets, UTF-8, BOM, multi-byte characters, Unicode normalization, and invalid byte sequences. This lesson uses Spring AI readers and JUnit 5 to build a repeatable ingestion test suite.
 
-## 1. Reader nằm ở đâu trong RAG ETL?
+## 1. Where Does the Reader Sit in RAG ETL?
 
-Reader là bước đầu của ETL (Extract, Transform, Load):
+The reader is the first step of ETL (Extract, Transform, Load):
 
-1. **Extract:** đọc file hoặc resource và trích xuất nội dung.
-2. **Transform:** chuẩn hóa, làm sạch, bổ sung metadata và chia nhỏ tài liệu.
-3. **Load:** tạo embedding và ghi `Document` vào vector store hoặc search index.
+1. **Extract:** read a file or resource and extract its content.
+2. **Transform:** normalize, clean, enrich metadata, and split documents.
+3. **Load:** generate embeddings and write `Document` objects into a vector store or search index.
 
 ```mermaid
 flowchart TD
-    A[File nguồn] --> B[Resource / MIME validation]
+    A[Source file] --> B[Resource / MIME validation]
     B --> C[DocumentReader]
     C --> D[List Document]
-    D --> E[Kiểm tra text và metadata]
-    E --> F[Chuẩn hóa / làm sạch]
+    D --> E[Verify text and metadata]
+    E --> F[Normalize / clean]
     F --> G[Chunking]
     G --> H[Embedding]
     H --> I[VectorStore / Search Index]
@@ -26,57 +26,57 @@ flowchart TD
     J --> E
 ```
 
-Reader test tập trung vào hợp đồng đầu ra của bước Extract. Có thể có thêm integration test kiểm tra reader kết hợp với splitter, embedding và vector store, nhưng không nên dùng một bài test end-to-end duy nhất để thay thế kiểm thử từng reader. Khi test thất bại, cần biết lỗi thuộc parser, charset, metadata mapping hay bước nạp dữ liệu.
+Reader tests focus on the output contract of the Extract step. You can add integration tests that verify the reader together with splitters, embeddings, and the vector store, but you should not rely on a single end-to-end test to replace unit tests for each reader. When a test fails, you need to know whether the fault lies in the parser, charset, metadata mapping, or data loading step.
 
-## 2. Hợp đồng DocumentReader của Spring AI
+## 2. Spring AI's DocumentReader Contract
 
-Spring AI định nghĩa `DocumentReader` trong package:
+Spring AI defines `DocumentReader` in the package:
 
 ```java
 org.springframework.ai.document.DocumentReader
 ```
 
-Interface này mở rộng `Supplier<List<Document>>`, cung cấp `get()` và phương thức `read()` mặc định. Có thể viết code ingestion dựa trên interface thay vì phụ thuộc vào một reader cụ thể:
+This interface extends `Supplier<List<Document>>`, providing `get()` and the default `read()` method. You can write ingestion code against the interface instead of depending on a concrete reader:
 
 ```java
 DocumentReader reader = createReader(resource);
 List<Document> documents = reader.read();
 ```
 
-Các reader thường gặp:
+Commonly used readers:
 
-| Reader | Nguồn | Đơn vị đầu ra thường gặp |
+| Reader | Source | Typical output unit |
 |---|---|---|
-| `TextReader` | TXT/plain text | Một `Document` cho toàn bộ file |
-| `JsonReader` | JSON | Các `Document` từ nội dung hoặc các phần tử được chọn |
-| `PagePdfDocumentReader` | PDF | Một `Document` cho mỗi trang hoặc nhóm trang |
-| `ParagraphPdfDocumentReader` | PDF | `Document` theo cấu trúc đoạn mà reader nhận diện |
-| `TikaDocumentReader` | DOC/DOCX, PPT/PPTX, PDF, HTML và định dạng Tika hỗ trợ | Text trích xuất từ tài liệu |
-| `MarkdownDocumentReader` | Markdown | Các phần nội dung theo cấu hình reader |
-| `JsoupDocumentReader` | HTML | Nội dung trích xuất từ DOM |
+| `TextReader` | TXT/plain text | One `Document` for the entire file |
+| `JsonReader` | JSON | `Document` objects from content or selected elements |
+| `PagePdfDocumentReader` | PDF | One `Document` per page or group of pages |
+| `ParagraphPdfDocumentReader` | PDF | `Document` objects based on paragraph structure detected by the reader |
+| `TikaDocumentReader` | DOC/DOCX, PPT/PPTX, PDF, HTML, and Tika-supported formats | Text extracted from the document |
+| `MarkdownDocumentReader` | Markdown | Content sections based on reader configuration |
+| `JsoupDocumentReader` | HTML | Content extracted from the DOM |
 
-Đừng giả định mọi reader tạo cùng số lượng `Document` hoặc giữ cùng loại metadata. Ví dụ, `TextReader` thường tạo một `Document` cho file text; `PagePdfDocumentReader` có thể tạo nhiều `Document` gắn với trang; `JsonReader` có thể tạo các document từ những key được chọn. Test phải phản ánh hợp đồng của reader và cấu hình đang sử dụng.
+Do not assume every reader produces the same number of `Document` objects or preserves the same metadata. For example, `TextReader` typically produces a single `Document` for a text file; `PagePdfDocumentReader` can produce multiple `Document` objects tied to pages; `JsonReader` can create documents from selected keys. Tests must reflect the contract of the specific reader and configuration in use.
 
-## 3. Xác định tiêu chí kiểm thử trước khi viết test
+## 3. Define Test Criteria Before Writing Tests
 
-Một reader có thể không ném exception nhưng vẫn tạo dữ liệu sai. Vì vậy, chỉ kiểm tra `documents` không rỗng là chưa đủ.
+A reader may not throw an exception yet still produce corrupted data. Therefore, checking that `documents` is non-empty is not enough.
 
-| Nhóm kiểm tra | Điều cần xác nhận | Ví dụ lỗi cần bắt |
+| Test category | What to verify | Example bugs to catch |
 |---|---|---|
-| Số lượng | Số `Document` đúng theo cấu trúc và cấu hình | JSON array bị đọc thành một đoạn không mong muốn |
-| Nội dung | Các trường, câu, bảng hoặc đoạn quan trọng có mặt | Reader bỏ mất field `description` |
-| Cấu trúc | Ranh giới record, trang, heading hoặc block được giữ | Hai bản ghi JSON bị dính vào nhau |
-| Metadata | Source ID, filename, page, section và loại file đúng | Chunk không còn locator trang |
-| Thứ tự | Các record hoặc trang giữ đúng trình tự | Trang 3 đứng trước trang 2 |
-| Encoding | Ký tự được giải mã đúng | Tiếng Việt thành `Tiáº¿ng Viá»‡t` hoặc ký tự thay thế |
-| Lỗi đầu vào | File hỏng được phát hiện hoặc cách ly theo policy | JSON thiếu dấu ngoặc vẫn được nạp âm thầm |
-| Giới hạn | File quá lớn hoặc có cấu trúc bất thường được kiểm soát | Tài liệu gây tăng heap đột biến |
+| Count | Number of `Document` objects matches structure and configuration | JSON array unexpectedly collapsed into a single block |
+| Content | Important fields, sentences, tables, or paragraphs are present | Reader drops the `description` field |
+| Structure | Record, page, heading, or block boundaries are preserved | Two JSON records merge together |
+| Metadata | Source ID, filename, page, section, and file type are accurate | Chunk loses its page locator |
+| Ordering | Records or pages preserve the exact sequence | Page 3 appears before page 2 |
+| Encoding | Characters are decoded accurately | Vietnamese turns into `Tiáº¿ng Viá»‡t` or replacement characters |
+| Input errors | Malformed files are detected or quarantined per policy | JSON missing a closing bracket is silently ingested |
+| Limits | Oversized or anomalously structured files are controlled | Document causes a sudden heap spike |
 
-Nên chọn một số assertion cho nội dung nghiệp vụ quan trọng thay vì so sánh toàn bộ text tuyệt đối. Parser có thể thay đổi khoảng trắng hoặc xuống dòng giữa các phiên bản thư viện. Tuy nhiên, các trường định danh, con số, phủ định, thời hạn và locator phải được kiểm tra chính xác.
+Prefer targeted assertions for critical business content rather than exact full-text comparisons. Parsers can change whitespace or line breaks between library versions. However, identifiers, numbers, negations, deadlines, and locators must be verified precisely.
 
-## 4. Tổ chức fixture cho reader test
+## 4. Organize Fixtures for Reader Tests
 
-Đặt các file mẫu trong `src/test/resources`, phân loại theo reader và mục tiêu:
+Place sample files in `src/test/resources`, organized by reader and test goal:
 
 ```text
 src/test/resources/reader-fixtures/
@@ -101,15 +101,15 @@ src/test/resources/reader-fixtures/
     └── handbook-sections.md
 ```
 
-Fixture nên nhỏ, có giấy phép sử dụng phù hợp và chứa dữ kiện đã biết trước. Không dùng tài liệu production có dữ liệu cá nhân hoặc bí mật. Với PDF, tạo một fixture có nội dung riêng ở từng trang để kiểm tra page metadata. Với JSON, tạo nhiều record có ID khác nhau và trường nested để phát hiện lỗi mapping.
+Fixtures should be small, properly licensed, and contain known facts. Do not use production documents containing personal or confidential data. For PDFs, create a fixture with distinct content on each page to verify page metadata. For JSON, include multiple records with different IDs and nested fields to catch mapping bugs.
 
-Đặt tên fixture mô tả mục tiêu test. Không dùng một file “sample.pdf” cho mọi test vì người đọc khó biết nó được tạo để kiểm tra điều gì và thay đổi fixture có thể làm nhiều test thất bại cùng lúc.
+Name fixtures after the test objective. Avoid using a single "sample.pdf" for all tests because readers cannot easily tell what it was built to verify, and editing that fixture can break multiple tests at once.
 
-## 5. Kiểm thử TextReader với UTF-8
+## 5. Testing TextReader with UTF-8
 
-`TextReader` đọc nội dung từ Spring `Resource`. Charset mặc định là UTF-8; có thể chỉ định rõ charset bằng `setCharset(Charset)`. Reader cũng thêm metadata về charset và source, đồng thời cho phép bổ sung metadata qua `getCustomMetadata()`.
+`TextReader` reads content from a Spring `Resource`. The default charset is UTF-8; you can explicitly set a charset using `setCharset(Charset)`. The reader also adds charset and source metadata and allows adding custom metadata via `getCustomMetadata()`.
 
-Ví dụ kiểm thử file UTF-8 tiếng Việt:
+Example testing a Vietnamese UTF-8 file:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -147,15 +147,15 @@ class TextReaderTest {
 }
 ```
 
-`getFirst()` yêu cầu Java 21 trở lên. Nếu dự án dùng Java thấp hơn, thay bằng `documents.get(0)`. Các chuỗi trong assertion phải thực sự xuất hiện trong fixture. Test này xác nhận reader không làm hỏng những từ tiếng Việt có dấu và metadata charset được gắn đúng.
+`getFirst()` requires Java 21 or later. If the project targets an older Java version, replace it with `documents.get(0)`. The strings in the assertions must actually exist in the fixture. This test confirms that the reader does not corrupt accented Vietnamese words and that the charset metadata is attached properly.
 
-Nên có cả test cho charset mặc định và test chỉ định charset tường minh. Nếu production luôn nhận file UTF-8, việc đặt charset rõ ràng giúp tránh phụ thuộc cấu hình máy chạy hoặc charset mặc định của JVM.
+You should include tests for both the default charset and an explicitly configured charset. If production always receives UTF-8 files, setting the charset explicitly avoids depending on host machine configuration or the JVM default charset.
 
-## 6. Kiểm thử charset legacy và dữ liệu sai encoding
+## 6. Testing Legacy Charsets and Encoding Mismatches
 
-Một file có byte hợp lệ nhưng không được mã hóa bằng charset mà reader đang dùng có thể tạo ra mojibake: văn bản nhìn thấy được nhưng ký tự sai. Đây là lỗi nguy hiểm vì pipeline vẫn có thể tạo embedding và index dữ liệu sai mà không phát hiện.
+A file with valid bytes that is not encoded in the charset the reader expects can produce mojibake: readable-looking text with wrong characters. This is a dangerous bug because the pipeline can still embed and index the corrupted data without raising an error.
 
-Ví dụ, file được tạo bằng Windows-1258 nhưng lại đọc bằng UTF-8. Ứng dụng cần biết charset từ metadata upload, manifest hoặc hợp đồng nguồn. Không nên thử nhiều charset rồi chọn kết quả “trông có vẻ đúng” mà không có quy tắc.
+For example, a file created in Windows-1258 may be read as UTF-8. The application needs to obtain the charset from upload metadata, a manifest, or the source contract. Do not guess by trying multiple charsets and picking the one that "looks right" without a deterministic rule.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -184,11 +184,11 @@ void readsLegacyTextWhenCharsetIsDeclared() {
 }
 ```
 
-Charset `windows-1258` chỉ là ví dụ cho một nguồn legacy. Chỉ chọn nó khi hệ thống nguồn xác nhận encoding đó. Không thể giải quyết các bảng mã tiếng Việt như TCVN3 hoặc VNI chỉ bằng cách đổi sang Windows-1258; có thể cần charset provider hoặc bộ chuyển mã chuyên biệt.
+The `windows-1258` charset is just an example of a legacy source. Select it only when the source system confirms that encoding. Legacy Vietnamese encodings such as TCVN3 or VNI cannot be solved simply by switching to Windows-1258; you may need a dedicated charset provider or transcoder.
 
-### 6.1. Phát hiện byte UTF-8 không hợp lệ bằng decoder strict
+### 6.1. Detecting Invalid UTF-8 Bytes with a Strict Decoder
 
-`TextReader.setCharset(...)` cho phép chọn charset, nhưng không cung cấp API cấu hình `CodingErrorAction` cho decoder. Nếu yêu cầu ingestion phải từ chối byte không hợp lệ thay vì âm thầm thay thế hoặc bỏ qua, hãy kiểm tra byte bằng decoder strict trước khi đưa resource cho reader.
+`TextReader.setCharset(...)` lets you choose the charset, but it does not expose an API to configure `CodingErrorAction` on the decoder. If ingestion requirements mandate rejecting invalid bytes rather than silently replacing or ignoring them, validate the bytes with a strict decoder before passing the resource to the reader.
 
 ```java
 import java.nio.ByteBuffer;
@@ -206,7 +206,7 @@ static String decodeUtf8Strict(byte[] bytes)
 }
 ```
 
-Test với một chuỗi byte UTF-8 bị cắt giữa ký tự nhiều byte:
+Test with a UTF-8 byte sequence truncated in the middle of a multi-byte character:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -225,23 +225,23 @@ void rejectsMalformedUtf8Bytes() {
 }
 ```
 
-`CodingErrorAction.REPORT` làm decoder báo lỗi khi gặp malformed hoặc unmappable input. Hai hành vi khác cần biết là `REPLACE` (thay bằng ký tự thay thế) và `IGNORE` (bỏ byte lỗi). Trong ingestion dữ liệu nghiệp vụ, `IGNORE` có thể làm mất số liệu hoặc ký tự phủ định mà không để lại dấu vết; nếu dùng `REPLACE`, cần phát hiện và cách ly tài liệu có ký tự `U+FFFD` theo chính sách.
+`CodingErrorAction.REPORT` causes the decoder to throw an error on malformed or unmappable input. The other two behaviors to know are `REPLACE` (substituting a replacement character) and `IGNORE` (dropping invalid bytes). In business data ingestion, `IGNORE` can silently strip numbers or negation characters without a trace; if using `REPLACE`, you must detect and quarantine documents containing `U+FFFD` according to policy.
 
-### 6.2. Không nhầm lỗi encoding với lỗi charset declaration
+### 6.2. Do Not Confuse Encoding Errors with Charset Declaration Errors
 
-Ba trường hợp cần phân biệt:
+Distinguish three cases:
 
-| Trường hợp | Mô tả | Cách xử lý |
+| Case | Description | Handling |
 |---|---|---|
-| Byte sequence malformed | Byte không hợp lệ theo charset được khai báo | Strict decoder báo lỗi; cách ly hoặc từ chối |
-| Charset mismatch | Byte hợp lệ theo một charset khác nhưng bị đọc bằng charset sai | Xác minh charset nguồn, đọc lại với charset đúng |
-| Unicode normalization khác nhau | Hai chuỗi hiển thị giống nhau nhưng code point khác nhau | Chuẩn hóa theo policy, giữ bản gốc nếu cần đối soát |
+| Malformed byte sequence | Bytes are invalid under the declared charset | Strict decoder reports an error; quarantine or reject |
+| Charset mismatch | Bytes are valid under another charset but read with the wrong charset | Verify source charset and re-read with the correct charset |
+| Different Unicode normalization | Two strings look identical visually but have different code points | Normalize per policy, keep original if needed for reconciliation |
 
-Không phải mọi chuỗi mojibake đều tạo exception. Một chuỗi byte có thể hợp lệ về mặt UTF-8 nhưng vẫn không phải encoding ban đầu của file. Do đó, strict decoding chỉ phát hiện byte sai cấu trúc, không tự phát hiện mọi trường hợp chọn nhầm charset.
+Not every mojibake string raises an exception. A byte sequence can be structurally valid UTF-8 yet still not match the file's original encoding. Therefore, strict decoding only catches structurally invalid bytes, not every case where the wrong charset was selected.
 
-## 7. Kiểm thử BOM và Unicode normalization
+## 7. Testing BOM and Unicode Normalization
 
-Một số file UTF-8 có BOM ở đầu file (`EF BB BF`). BOM có thể xuất hiện như ký tự `U+FEFF` ở đầu nội dung tùy reader/parser. Hãy xác định policy của ứng dụng: giữ nguyên, loại bỏ ở ranh giới ingestion hoặc để parser xử lý. Test cần ghi rõ policy đó thay vì giả định reader nào cũng loại BOM.
+Some UTF-8 files include a BOM at the start (`EF BB BF`). Depending on the reader or parser, the BOM may appear as a leading `U+FEFF` character in the content. Define your application's policy: keep it, strip it at the ingestion boundary, or let the parser handle it. Tests must explicitly assert that policy rather than assuming every reader strips the BOM.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -261,16 +261,16 @@ void appliesBomPolicyToTextContent() {
 
     String text = reader.read().get(0).getText();
 
-    // Ví dụ policy của ứng dụng: bỏ BOM nếu xuất hiện ở đầu nội dung.
+    // Example application policy: strip BOM if present at the start of content.
     String normalized = text.startsWith("\uFEFF")
         ? text.substring(1)
         : text;
 
-    assertThat(normalized).startsWith("Tài liệu hướng dẫn");
+    assertThat(normalized).startsWith("User guide document");
 }
 ```
 
-Unicode có thể biểu diễn cùng một ký tự nhìn thấy bằng một code point dựng sẵn hoặc một chuỗi base character cộng combining mark. Ví dụ, tiếng Việt có dấu có thể xuất hiện ở dạng NFC hoặc NFD. Nếu pipeline cần so khớp chuỗi, deduplicate hoặc exact term search, hãy thống nhất normalization form.
+Unicode can represent the same visual character either as a precomposed code point or as a base character plus combining marks. For example, accented Vietnamese characters can appear in NFC or NFD form. If the pipeline needs string matching, deduplication, or exact term search, standardize on a single normalization form.
 
 ```java
 import java.text.Normalizer;
@@ -278,11 +278,11 @@ import java.text.Normalizer;
 String nfc = Normalizer.normalize(text, Normalizer.Form.NFC);
 ```
 
-Không nên xóa dấu hoặc thay đổi text gốc chỉ để làm retrieval dễ hơn. Có thể lưu bản gốc để hiển thị/citation và một trường normalized riêng để tìm kiếm. Test nên xác nhận cả nội dung hiển thị lẫn dạng normalized theo policy.
+Do not strip diacritics or alter the original text solely to make retrieval easier. You can store the original text for display/citations and a separate normalized field for search. Tests should verify both the display content and the normalized form according to policy.
 
-## 8. Kiểm thử JsonReader với tài liệu có cấu trúc
+## 8. Testing JsonReader with Structured Documents
 
-`JsonReader` đọc JSON và chuyển thành danh sách `Document`. Có thể chỉ định các key cần dùng làm text content bằng constructor `JsonReader(Resource, String... jsonKeysToUse)`. API `get(String pointer)` hỗ trợ JSON Pointer để đọc một phần cấu trúc JSON.
+`JsonReader` reads JSON and converts it into a list of `Document` objects. You can specify which keys to use as text content via the constructor `JsonReader(Resource, String... jsonKeysToUse)`. The `get(String pointer)` API supports JSON Pointer to read a subtree of the JSON structure.
 
 Fixture `products-valid.json`:
 
@@ -290,22 +290,22 @@ Fixture `products-valid.json`:
 [
   {
     "id": "P-100",
-    "title": "Bộ điều khiển truy cập",
-    "description": "Quản lý yêu cầu cấp quyền và phê duyệt.",
-    "content": "Quản trị viên phê duyệt quyền production.",
-    "internalNote": "Không đưa trường này vào nội dung tìm kiếm."
+    "title": "Access Controller",
+    "description": "Manages permission requests and approvals.",
+    "content": "Administrators approve production permissions.",
+    "internalNote": "Do not include this field in searchable content."
   },
   {
     "id": "P-200",
-    "title": "Nhật ký kiểm toán",
-    "description": "Ghi nhận thay đổi quyền truy cập.",
-    "content": "Lưu actor, thời điểm và kết quả thao tác.",
-    "internalNote": "Chỉ dùng nội bộ."
+    "title": "Audit Log",
+    "description": "Records access permission changes.",
+    "content": "Stores actor, timestamp, and operation result.",
+    "internalNote": "Internal use only."
   }
 ]
 ```
 
-Test chỉ chọn các key nghiệp vụ cần lập chỉ mục:
+Test selecting only the business keys that should be indexed:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -328,22 +328,22 @@ void extractsSelectedJsonFieldsIntoDocuments() {
 
     assertThat(documents).hasSize(2);
     assertThat(documents.get(0).getText())
-        .contains("Bộ điều khiển truy cập")
-        .contains("Quản lý yêu cầu cấp quyền")
-        .contains("Quản trị viên phê duyệt");
+        .contains("Access Controller")
+        .contains("Manages permission requests")
+        .contains("Administrators approve");
     assertThat(documents.get(1).getText())
-        .contains("Nhật ký kiểm toán")
-        .contains("actor, thời điểm và kết quả thao tác");
+        .contains("Audit Log")
+        .contains("actor, timestamp, and operation result");
     assertThat(documents.stream().map(Document::getText).toList())
-        .noneMatch(text -> text.contains("Chỉ dùng nội bộ"));
+        .noneMatch(text -> text.contains("Internal use only"));
 }
 ```
 
-Assertion cuối kiểm tra nội dung nhạy cảm không bị đưa vào text. Nếu cần giữ `id` JSON làm metadata `sourceId` hoặc `recordId`, hãy cấu hình `JsonMetadataGenerator` phù hợp hoặc viết adapter sau reader. Không giả định `JsonReader` tự ánh xạ mọi field JSON thành metadata theo tên mong muốn.
+The final assertion checks that sensitive internal content is not leaked into the document text. If you need to preserve the JSON `id` as `sourceId` or `recordId` metadata, configure an appropriate `JsonMetadataGenerator` or write a post-reader adapter. Do not assume `JsonReader` automatically maps every JSON field into metadata under your desired key names.
 
-### 8.1. Kiểm thử JSON Pointer
+### 8.1. Testing JSON Pointer
 
-Với JSON lồng nhau, có thể kiểm tra riêng một nhánh bằng JSON Pointer:
+For nested JSON, you can test reading a specific branch using JSON Pointer:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -370,11 +370,11 @@ void readsOnlyTheRequestedJsonPointer() {
 }
 ```
 
-JSON Pointer dùng cú pháp `/` để định vị phần tử theo RFC 6901. Nếu pointer không hợp lệ hoặc không tìm thấy cấu trúc cần thiết, test cần xác nhận hành vi của phiên bản `JsonReader` đang dùng; không nên lặng lẽ chuyển sang đọc toàn bộ file vì có thể đưa dữ liệu ngoài phạm vi vào index.
+JSON Pointer uses `/` syntax to locate elements per RFC 6901. If the pointer is invalid or does not find the expected structure, tests must verify the behavior of the `JsonReader` version in use; never silently fall back to reading the entire file, as that could index out-of-scope data.
 
-### 8.2. Kiểm thử JSON sai cấu trúc
+### 8.2. Testing Malformed JSON
 
-Các fixture lỗi nên bao gồm dấu phẩy thừa, dấu ngoặc thiếu, kiểu dữ liệu sai ở vị trí bắt buộc hoặc file rỗng. Ví dụ:
+Failure fixtures should include trailing commas, missing brackets, wrong data types in required positions, or empty files. For example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -395,13 +395,13 @@ void rejectsMalformedJson() {
 }
 ```
 
-Không phụ thuộc vào lớp exception cụ thể nếu API reader không cam kết loại exception ổn định. Có thể kiểm tra nguyên nhân gốc trong test adapter của ứng dụng, đồng thời xác nhận file lỗi được ghi nhận và không được đưa vào vector store.
+Do not couple tests to a specific exception subclass if the reader API does not guarantee a stable exception type. You can inspect the root cause inside tests for your application adapter while verifying that the malformed file is logged and excluded from the vector store.
 
-## 9. Kiểm thử PDF reader và metadata trang
+## 9. Testing PDF Readers and Page Metadata
 
-`PagePdfDocumentReader` dùng PDFBox để đọc PDF và tạo `Document` theo trang hoặc nhóm trang. Cấu hình `PdfDocumentReaderConfig` cho phép chọn `pagesPerDocument`, lề trên/dưới và formatter text trích xuất.
+`PagePdfDocumentReader` uses PDFBox to read PDFs and create `Document` objects per page or group of pages. `PdfDocumentReaderConfig` lets you configure `pagesPerDocument`, top/bottom margins, and the extracted text formatter.
 
-Ví dụ cấu hình một `Document` cho mỗi trang:
+Example configuring one `Document` per page:
 
 ```java
 import java.util.List;
@@ -421,13 +421,13 @@ PagePdfDocumentReader reader = new PagePdfDocumentReader(
 List<Document> documents = reader.read();
 ```
 
-Test nên xác nhận:
+Tests should verify:
 
-- Số `Document` bằng số trang có nội dung theo fixture và cấu hình.
-- Text của trang 1 không bị trộn với marker riêng của trang 2.
-- Metadata start/end page phản ánh đúng trang nguồn.
-- Thứ tự `Document` theo thứ tự trang.
-- Ký tự tiếng Việt, ký hiệu và số liệu trong PDF được trích xuất đúng.
+- The number of `Document` objects matches the number of content pages according to the fixture and configuration.
+- Page 1 text is not mixed with markers specific to page 2.
+- Start/end page metadata accurately reflects the source pages.
+- `Document` ordering follows page order.
+- Vietnamese characters, symbols, and numbers in the PDF are extracted accurately.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -461,65 +461,65 @@ void preservesPdfPageBoundariesAndMetadata() {
 }
 ```
 
-Kiểu số trong metadata cần được xác nhận theo adapter và phiên bản thư viện. Nếu backend hoặc reader trả `Integer`/`Long` khác nhau, test có thể kiểm tra `Number.intValue()` thay vì phụ thuộc kiểu boxed cụ thể. Với `pagesPerDocument > 1`, hãy kiểm tra cả start page và end page.
+Numeric types in metadata must be verified according to the adapter and library version. If a backend or reader returns different `Integer`/`Long` types, tests can assert `Number.intValue()` rather than depending on a specific boxed type. When `pagesPerDocument > 1`, verify both start page and end page.
 
-PDF có thể chứa text layer, bảng, hình ảnh hoặc chỉ là ảnh scan. `PagePdfDocumentReader` không tự đảm bảo OCR cho mọi PDF scan. Nếu fixture scan không có text layer, kết quả rỗng có thể là hành vi dự kiến; pipeline cần phát hiện và chuyển sang OCR reader/service phù hợp. Đừng coi một danh sách `Document` không rỗng là bằng chứng PDF đã được đọc đầy đủ.
+A PDF may contain a text layer, tables, images, or only scanned images. `PagePdfDocumentReader` does not automatically provide OCR for scanned PDFs. If a scanned fixture without a text layer produces empty output, that may be expected behavior; the pipeline needs to detect it and route it to an appropriate OCR reader/service. Never treat a non-empty `Document` list as proof that the entire PDF was read completely.
 
-## 10. Kiểm thử TikaDocumentReader và giới hạn kích thước
+## 10. Testing TikaDocumentReader and Size Limits
 
-`TikaDocumentReader` dùng Apache Tika để trích xuất text từ nhiều định dạng như PDF, DOC/DOCX, PPT/PPTX và HTML. Reader này trả text trích xuất trong `Document`; nếu cần cách chia theo trang hoặc đoạn cho PDF, dùng reader PDF chuyên biệt.
+`TikaDocumentReader` uses Apache Tika to extract text from multiple formats such as PDF, DOC/DOCX, PPT/PPTX, and HTML. This reader returns extracted text in a `Document`; if you need page-level or paragraph-level splitting for PDFs, use a specialized PDF reader.
 
-Với Tika, test nên tập trung vào nội dung cần giữ và metadata nguồn, không so sánh toàn bộ text byte-for-byte. Parser có thể thay đổi khoảng trắng, thứ tự một số phần tử hoặc cách biểu diễn bảng giữa các định dạng và phiên bản.
+For Tika, tests should focus on required content and source metadata rather than byte-for-byte full-text comparisons. The parser may vary whitespace, the ordering of certain elements, or table representations across formats and versions.
 
-Các trường hợp nên có:
+Cases to include:
 
-- DOCX có heading, paragraph, bảng và hyperlink.
-- PPTX có nhiều slide, title và bullet.
-- HTML có navigation, footer và phần nội dung chính.
-- File có nội dung vượt giới hạn ký tự trích xuất.
-- File hỏng hoặc MIME không khớp extension.
+- DOCX with headings, paragraphs, tables, and hyperlinks.
+- PPTX with multiple slides, titles, and bullets.
+- HTML with navigation, footer, and main body content.
+- Files whose content exceeds the extracted character limit.
+- Corrupted files or MIME types that do not match the file extension.
 
-Tài liệu Spring AI hiện hành đặt giới hạn ký tự trích xuất mặc định cho Tika để tránh một file tạo ra lượng text quá lớn trong heap; cần kiểm tra hằng số và constructor của release train đang dùng trước khi tùy chỉnh. Giới hạn text trích xuất không thay thế giới hạn kích thước byte upload. Với file không tin cậy, cần giới hạn cả input bytes, thời gian xử lý và tài nguyên parser.
+Current Spring AI documentation sets a default extracted character limit for Tika to prevent a single file from allocating excessive text on the heap; check the constants and constructors in the release train you use before customizing it. An extracted text limit does not replace an upload byte size limit. For untrusted files, enforce limits on input bytes, processing time, and parser resources.
 
-## 11. Kiểm thử HTML và Markdown có cấu trúc
+## 11. Testing Structured HTML and Markdown
 
-Reader cho HTML/Markdown cần được kiểm thử theo cấu trúc nội dung, không chỉ theo số ký tự.
+Readers for HTML and Markdown should be tested against content structure, not just character counts.
 
-Với HTML:
+For HTML:
 
-- Kiểm tra title và nội dung chính được giữ.
-- Xác nhận navigation, cookie banner và footer không bị đưa vào context nếu selector loại chúng.
-- Kiểm tra heading, link và anchor cần cho citations.
-- Kiểm tra entity HTML, ký tự Unicode và nội dung script/style.
+- Verify that the title and main content are preserved.
+- Confirm that navigation, cookie banners, and footers are excluded from context if selectors filter them out.
+- Check headings, links, and anchors needed for citations.
+- Check HTML entities, Unicode characters, and script/style content handling.
 
-Với Markdown:
+For Markdown:
 
-- Kiểm tra heading hierarchy và section boundary.
-- Kiểm tra code block, blockquote, list và bảng.
-- Xác nhận cấu hình reader về việc giữ/bỏ code block hoặc blockquote.
-- Đảm bảo code không bị nối vào paragraph khiến nội dung mất ý nghĩa.
+- Verify heading hierarchy and section boundaries.
+- Verify code blocks, blockquotes, lists, and tables.
+- Confirm reader configuration regarding keeping or stripping code blocks or blockquotes.
+- Ensure code is not concatenated into paragraphs in a way that corrupts meaning.
 
-Nếu ứng dụng dùng `JsoupDocumentReader` hoặc `MarkdownDocumentReader`, hãy tạo fixture có cấu trúc riêng và kiểm tra đúng cấu hình constructor/builder của phiên bản Spring AI. Không giả định reader tự động bảo toàn mọi anchor hoặc định dạng gốc.
+If the application uses `JsoupDocumentReader` or `MarkdownDocumentReader`, create structured fixtures and test the exact constructor/builder configuration for your Spring AI version. Do not assume the reader automatically preserves every anchor or original formatting.
 
-## 12. Chuẩn hóa text sau reader
+## 12. Post-Reader Text Normalization
 
-Reader nên chịu trách nhiệm trích xuất. Các bước chuẩn hóa nên được tách thành transformer riêng để dễ kiểm thử và tránh thay đổi dữ liệu gốc ngoài ý muốn.
+Readers should be responsible for extraction. Normalization steps should be separated into dedicated transformers so they are easier to test and avoid unintended modifications to raw data.
 
-Một pipeline normalization có thể gồm:
+A normalization pipeline may include:
 
-1. Chuẩn hóa line ending `CRLF`/`CR` thành `LF` nếu cần.
-2. Loại BOM ở đầu nội dung theo policy.
-3. Chuẩn hóa Unicode NFC cho trường tìm kiếm nếu policy yêu cầu.
-4. Loại ký tự điều khiển không hợp lệ nhưng giữ tab/newline có ý nghĩa.
-5. Chuẩn hóa khoảng trắng liên tiếp mà không xóa ranh giới heading hoặc paragraph.
-6. Kiểm tra chuỗi replacement character `U+FFFD`.
-7. Giữ bản gốc hoặc content hash để đối soát khi có tranh chấp.
+1. Normalizing `CRLF`/`CR` line endings to `LF` if needed.
+2. Stripping a leading BOM according to policy.
+3. Applying Unicode NFC normalization to search fields if required by policy.
+4. Removing invalid control characters while keeping meaningful tabs/newlines.
+5. Collapsing consecutive whitespace without erasing heading or paragraph boundaries.
+6. Checking for `U+FFFD` replacement character sequences.
+7. Retaining the original text or a content hash for reconciliation in case of disputes.
 
-Không nên xóa mọi dấu câu hoặc xuống dòng. Trong tài liệu kỹ thuật, `.` trong version, `:` trong mã lỗi, dấu `-` trong identifier và dấu xuống dòng trong code có ý nghĩa. Với bảng, thứ tự cột và hàng cần được giữ bằng cấu trúc hoặc delimiter rõ ràng.
+Do not strip all punctuation or line breaks. In technical documentation, `.` in versions, `:` in error codes, `-` in identifiers, and newlines in code carry meaning. For tables, column and row order must be preserved with explicit structure or delimiters.
 
-## 13. Kiểm thử reader thông qua một ingestion service
+## 13. Testing Readers Through an Ingestion Service
 
-Trong ứng dụng, reader thường được chọn dựa trên loại file. Nên bọc việc chọn reader trong một service để có thể test policy MIME, charset và lỗi trước khi chạy parser.
+In applications, the reader is typically selected based on file type. Wrap reader selection in a service so you can test MIME, charset, and error policies before running the parser.
 
 ```java
 public interface ReaderFactory {
@@ -534,7 +534,7 @@ public record IngestionDescriptor(
 ) {}
 ```
 
-Test service có thể mock `ReaderFactory` để kiểm tra orchestration, đồng thời dùng reader thật trong test tích hợp:
+Service tests can mock `ReaderFactory` to verify orchestration while using real readers in integration tests:
 
 ```java
 @Test
@@ -552,43 +552,43 @@ void doesNotIndexWhenReaderFails() {
 }
 ```
 
-Đoạn test dùng Mockito để xác nhận reader lỗi thì vector store không nhận tài liệu. `DocumentIngestionException`, `IngestionService` và `ReaderFactory` là abstraction của ứng dụng, không phải API Spring AI. Trong thực tế, cần ghi trạng thái ingestion là thất bại hoặc cách ly, để job retry không tạo bản ghi một phần.
+This test uses Mockito to verify that when the reader fails, the vector store receives no documents. `DocumentIngestionException`, `IngestionService`, and `ReaderFactory` are application abstractions, not Spring AI APIs. In practice, record the ingestion state as failed or quarantined so retry jobs do not create partial records.
 
-## 14. Kiểm thử an toàn khi chọn Resource và parser
+## 14. Security Testing for Resource Selection and Parsers
 
-Spring AI readers thường nhận Spring `Resource`. Không nên tạo reader trực tiếp từ URL do người dùng gửi mà không kiểm soát. Việc đó có thể mở đường dẫn nội bộ, metadata endpoint hoặc tài nguyên ngoài dự kiến.
+Spring AI readers typically accept a Spring `Resource`. Never construct a reader directly from a user-supplied URL without validation. Doing so can expose internal paths, metadata endpoints, or unintended resources.
 
-Các kiểm thử bảo mật cần bao gồm:
+Security tests should cover:
 
-- Chỉ chấp nhận scheme và storage location đã được cho phép.
-- Không cho client tự truyền `file://`, `http://localhost` hoặc URL nội bộ để reader truy cập.
-- Chuẩn hóa và kiểm tra đường dẫn file, chống path traversal.
-- Giới hạn kích thước upload, số trang, số slide, số record và số ký tự trích xuất.
-- Giới hạn timeout và concurrency của parser.
-- Cách ly file có MIME không khớp, cấu trúc bất thường hoặc tỷ lệ giải nén quá lớn.
-- Không ghi nội dung tài liệu nhạy cảm vào log khi parser thất bại.
-- Không đưa file lỗi hoặc chỉ đọc được một phần vào vector store như thể đã ingest thành công.
+- Accepting only allowlisted schemes and storage locations.
+- Preventing clients from passing `file://`, `http://localhost`, or internal URLs for the reader to fetch.
+- Normalizing and validating file paths against path traversal.
+- Enforcing limits on upload size, page count, slide count, record count, and extracted characters.
+- Enforcing parser timeouts and concurrency limits.
+- Quarantining files with MIME mismatches, anomalous structures, or excessive decompression ratios.
+- Avoiding logging sensitive document contents when the parser fails.
+- Preventing failed or partially read files from entering the vector store as if ingestion succeeded.
 
-Reader test có thể dùng mock Resource để xác nhận service chỉ mở resource đã được kiểm tra. Integration test cần chạy với file thực để xác nhận parser xử lý nội dung đúng.
+Reader tests can use a mock `Resource` to verify that the service only opens validated resources. Integration tests should run against real files to confirm the parser handles the content properly.
 
-## 15. Ma trận kiểm thử theo loại reader
+## 15. Test Matrix by Reader Type
 
-| Reader | Positive fixtures | Negative fixtures | Assertions quan trọng |
+| Reader | Positive fixtures | Negative fixtures | Key assertions |
 |---|---|---|---|
-| `TextReader` | UTF-8 tiếng Việt, charset legacy khai báo | Byte malformed, charset sai, BOM | Text, charset metadata, source, replacement character |
-| `JsonReader` | Array, object lồng nhau, selected keys, JSON Pointer | JSON hỏng, pointer sai, file rỗng | Số Document, field text, không lộ field không được chọn |
-| `PagePdfDocumentReader` | PDF nhiều trang, có bảng và paragraph | PDF hỏng, PDF scan không text layer | Page count, start/end page, text marker, thứ tự |
-| `TikaDocumentReader` | DOCX/PPTX/HTML/PDF | MIME mismatch, file hỏng, text quá lớn | Nội dung cần thiết, metadata source, giới hạn tài nguyên |
-| `JsoupDocumentReader` | HTML có main content, headings, links | HTML rỗng, selector không khớp | Nội dung chính, loại navigation/footer, anchor cần thiết |
-| `MarkdownDocumentReader` | Heading, list, code, blockquote | Markdown rỗng hoặc cấu trúc không đóng | Section, code block, thứ tự và cấu hình reader |
+| `TextReader` | Vietnamese UTF-8, declared legacy charset | Malformed bytes, wrong charset, BOM | Text, charset metadata, source, replacement characters |
+| `JsonReader` | Arrays, nested objects, selected keys, JSON Pointer | Malformed JSON, invalid pointer, empty file | Document count, field text, no unselected fields leaked |
+| `PagePdfDocumentReader` | Multi-page PDF with tables and paragraphs | Corrupted PDF, scanned PDF without text layer | Page count, start/end page, text markers, ordering |
+| `TikaDocumentReader` | DOCX/PPTX/HTML/PDF | MIME mismatch, corrupted file, oversized text | Required content, source metadata, resource limits |
+| `JsoupDocumentReader` | HTML with main content, headings, links | Empty HTML, non-matching selector | Main content, nav/footer exclusion, required anchors |
+| `MarkdownDocumentReader` | Headings, lists, code, blockquotes | Empty Markdown or unclosed structure | Sections, code blocks, ordering, and reader configuration |
 
-Mỗi test nên có tên mô tả hành vi kỳ vọng. Tránh một test lớn gọi tất cả reader rồi chỉ assert tổng số `Document`, vì test đó khó xác định reader nào gây lỗi.
+Each test should have a name describing its expected behavior. Avoid writing one giant test that invokes every reader and only asserts the total `Document` count, because such a test makes it hard to pinpoint which reader failed.
 
-## 16. Test tính ổn định và regression
+## 16. Stability and Regression Testing
 
-Parser hoặc phiên bản dependency mới có thể thay đổi cách trích xuất. Một bộ regression nhỏ giúp phát hiện thay đổi ngoài dự kiến trước khi cập nhật production.
+A parser or dependency upgrade can change extraction behavior. A small regression suite helps detect unexpected shifts before deploying to production.
 
-Với mỗi fixture quan trọng, lưu một manifest kỳ vọng:
+For each critical fixture, store an expected manifest:
 
 ```json
 {
@@ -601,83 +601,83 @@ Với mỗi fixture quan trọng, lưu một manifest kỳ vọng:
 }
 ```
 
-Manifest trên chỉ minh họa schema test của ứng dụng; tên metadata thật cần dùng hằng số/API của reader. Không nên snapshot toàn bộ text của tài liệu dài nếu một thay đổi whitespace nhỏ làm test thất bại mà không ảnh hưởng nội dung. Thay vào đó, kiểm tra marker, field quan trọng, cấu trúc, metadata và một số đoạn chuẩn hóa.
+The manifest above only illustrates an application test schema; real metadata names should use the reader's constants/APIs. Avoid snapshotting the entire text of long documents if minor whitespace changes would fail tests without affecting meaning. Instead, verify markers, critical fields, structure, metadata, and selected normalized passages.
 
-Khi nâng phiên bản Spring AI, Tika, PDFBox hoặc Jackson:
+When upgrading Spring AI, Tika, PDFBox, or Jackson:
 
-1. Chạy lại bộ fixture chuẩn trên phiên bản cũ và mới.
-2. So sánh số lượng Document, nội dung marker, metadata và locator.
-3. Xem xét khác biệt whitespace/formatting riêng biệt với khác biệt dữ kiện.
-4. Kiểm tra encoding và parser exception behavior.
-5. Chỉ cập nhật baseline sau khi xác minh khác biệt là chấp nhận được.
+1. Re-run the standard fixture suite against the old and new versions.
+2. Compare `Document` counts, marker content, metadata, and locators.
+3. Review whitespace/formatting differences separately from factual differences.
+4. Check encoding and parser exception behavior.
+5. Update the baseline only after confirming the differences are acceptable.
 
-## 17. Đo lường chất lượng reader
+## 17. Measuring Reader Quality
 
-Ngoài pass/fail của unit test, ingestion pipeline có thể theo dõi:
+Beyond unit test pass/fail results, the ingestion pipeline can track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `reader_success_rate` | Tỷ lệ file đọc thành công |
-| `reader_empty_output_rate` | Tỷ lệ file hợp lệ nhưng không có text output |
-| `reader_document_count` | Số Document tạo ra trên mỗi file |
-| `reader_extracted_chars` | Số ký tự được trích xuất |
-| `reader_replacement_char_count` | Số ký tự `U+FFFD` trong output |
-| `reader_parse_latency` | Thời gian parse theo loại file và kích thước |
-| `reader_failure_by_reason` | Lỗi theo encoding, malformed structure, timeout, unsupported type |
-| `reader_metadata_coverage` | Tỷ lệ Document có source/page/section metadata cần thiết |
-| `reader_content_marker_coverage` | Tỷ lệ fixture hoặc tài liệu có các marker quan trọng sau parse |
+| `reader_success_rate` | Proportion of files read successfully |
+| `reader_empty_output_rate` | Proportion of valid files producing no text output |
+| `reader_document_count` | Number of `Document` objects produced per file |
+| `reader_extracted_chars` | Number of characters extracted |
+| `reader_replacement_char_count` | Number of `U+FFFD` characters in the output |
+| `reader_parse_latency` | Parse duration by file type and size |
+| `reader_failure_by_reason` | Failures broken down by encoding, malformed structure, timeout, unsupported type |
+| `reader_metadata_coverage` | Proportion of `Document` objects having required source/page/section metadata |
+| `reader_content_marker_coverage` | Proportion of fixtures or documents retaining key markers after parsing |
 
-Không ghi toàn bộ text vào telemetry. Có thể log hash, source ID, MIME, byte size, parser version, charset được khai báo, số ký tự và mã lỗi. Với tài liệu nhạy cảm, cần kiểm soát quyền truy cập log và retention.
+Do not log full document text in telemetry. You can log the hash, source ID, MIME type, byte size, parser version, declared charset, character count, and error code. For sensitive documents, enforce log access controls and retention limits.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Issues and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Tiếng Việt thành mojibake | Đọc bằng charset không đúng | Lấy charset từ nguồn, đặt `TextReader.setCharset`, kiểm thử fixture encoding |
-| Xuất hiện `�` trong nội dung | Decoder thay byte lỗi bằng replacement character | Strict decode trước ingestion hoặc cách ly output có `U+FFFD` |
-| Text rỗng từ PDF | PDF scan không có text layer hoặc parser không trích được | Phát hiện empty output và chuyển sang OCR phù hợp |
-| JSON tạo ít Document hơn dự kiến | Cấu trúc JSON hoặc key selection không đúng | Kiểm tra fixture, `jsonKeysToUse` và JSON Pointer |
-| Trường nhạy cảm xuất hiện trong Document | Reader lấy quá nhiều key hoặc mapping chưa lọc | Chọn key rõ ràng, lọc field trước khi index |
-| Mất số trang sau PDF reader | Metadata bị bỏ khi tạo Document mới hoặc adapter không giữ metadata | Kiểm tra metadata ngay sau reader và qua từng bước transform |
-| Kết quả thay đổi sau nâng parser | Version parser/analyzer thay đổi | Chạy regression fixtures và phân loại khác biệt |
-| File lớn gây OOM | Không giới hạn byte input hoặc extracted characters | Đặt giới hạn upload, parser output, timeout và concurrency |
-| URL ngoài được reader truy cập | Dùng trực tiếp URL do client cung cấp | Resolve resource từ storage nội bộ đã kiểm tra |
-| File lỗi vẫn vào vector store | Exception bị nuốt hoặc ingestion không có trạng thái giao dịch | Fail pipeline, quarantine và chỉ commit khi toàn bộ bước đọc thành công |
+| Vietnamese turns into mojibake | Read using the wrong charset | Obtain charset from source, set `TextReader.setCharset`, test encoding fixtures |
+| `�` appears in content | Decoder replaced invalid bytes with replacement character | Strict decode before ingestion or quarantine output containing `U+FFFD` |
+| Empty text from PDF | Scanned PDF has no text layer or parser failed to extract | Detect empty output and route to appropriate OCR |
+| JSON yields fewer Documents than expected | Incorrect JSON structure or key selection | Inspect fixture, `jsonKeysToUse`, and JSON Pointer |
+| Sensitive fields appear in Document | Reader selects too many keys or mapping does not filter | Specify keys explicitly and filter fields before indexing |
+| Page numbers lost after PDF reader | Metadata dropped when creating new Documents or adapter fails to copy metadata | Verify metadata immediately after reader and through each transform step |
+| Output changes after parser upgrade | Parser/analyzer version behavior changed | Run regression fixtures and classify differences |
+| Large file causes OOM | Missing input byte or extracted character limits | Enforce limits on upload size, parser output, timeouts, and concurrency |
+| External URL accessed by reader | Directly using client-supplied URL | Resolve resources from validated internal storage |
+| Malformed file enters vector store | Exception swallowed or ingestion lacks transactional state | Fail the pipeline, quarantine, and commit only when all read steps succeed |
 
-## 19. Quy trình triển khai bộ kiểm thử reader
+## 19. Workflow for Building a Reader Test Suite
 
-1. Liệt kê các loại nguồn và reader đang dùng trong ingestion.
-2. Xác định đơn vị đầu ra, metadata và locator mong đợi của từng reader.
-3. Tạo fixture nhỏ có cấu trúc và dữ kiện đã biết trước.
-4. Viết positive test cho nội dung, số Document, thứ tự và metadata.
-5. Viết negative test cho file hỏng, cấu trúc sai, charset sai và byte malformed.
-6. Dùng decoder strict nếu policy yêu cầu từ chối malformed input; không phụ thuộc vào hành vi thay thế mặc định.
-7. Kiểm thử Unicode BOM, NFC/NFD và ký tự tiếng Việt nhiều byte.
-8. Kiểm tra ranh giới trang PDF, JSON record, heading HTML/Markdown và field được phép index.
-9. Kiểm thử orchestration: reader lỗi thì không ghi dữ liệu một phần vào vector store.
-10. Giới hạn kích thước, thời gian parse và resource location cho file không tin cậy.
-11. Lưu baseline regression và chạy lại khi nâng Spring AI/parser dependency.
-12. Theo dõi parse success, empty output, replacement character, metadata coverage và latency.
+1. List all source types and readers used in ingestion.
+2. Define expected output units, metadata, and locators for each reader.
+3. Create small structured fixtures containing known facts.
+4. Write positive tests for content, `Document` count, ordering, and metadata.
+5. Write negative tests for corrupted files, malformed structure, wrong charsets, and malformed bytes.
+6. Use a strict decoder if policy requires rejecting malformed input; do not rely on default replacement behavior.
+7. Test Unicode BOM, NFC/NFD, and multi-byte Vietnamese characters.
+8. Verify PDF page boundaries, JSON records, HTML/Markdown headings, and indexable fields.
+9. Test orchestration: if the reader fails, no partial data is written to the vector store.
+10. Enforce limits on size, parse duration, and resource location for untrusted files.
+11. Save a regression baseline and re-run it when upgrading Spring AI or parser dependencies.
+12. Monitor parse success, empty output, replacement characters, metadata coverage, and latency.
 
-## 20. Checklist trước khi đưa reader vào production
+## 20. Pre-Production Checklist for Readers
 
-- [ ] Có fixture đại diện cho từng loại file được hỗ trợ.
-- [ ] Có test nội dung tiếng Việt UTF-8 và charset legacy nếu nguồn thực tế dùng.
-- [ ] Có test byte malformed và policy reject/replace/quarantine rõ ràng.
-- [ ] Có test BOM và Unicode normalization.
-- [ ] Có test JSON lồng nhau, selected keys và malformed JSON.
-- [ ] Có test PDF nhiều trang, metadata trang và PDF scan.
-- [ ] Có test DOCX/PPTX/HTML/Markdown nếu hệ thống nhận các loại đó.
-- [ ] Có test metadata source, page, section và locator sau reader.
-- [ ] Có test reader failure không ghi một phần vào vector store.
-- [ ] Có giới hạn byte input, text output, timeout và concurrency.
-- [ ] Không cho phép resource URL tùy ý từ người dùng.
-- [ ] Có regression test khi nâng Spring AI và parser dependency.
-- [ ] Có telemetry không làm lộ nội dung tài liệu nhạy cảm.
+- [ ] Representative fixtures exist for every supported file type.
+- [ ] Tests cover Vietnamese UTF-8 content and legacy charsets if real sources use them.
+- [ ] Tests cover malformed bytes and enforce a clear reject/replace/quarantine policy.
+- [ ] Tests cover BOM and Unicode normalization.
+- [ ] Tests cover nested JSON, selected keys, and malformed JSON.
+- [ ] Tests cover multi-page PDFs, page metadata, and scanned PDFs.
+- [ ] Tests cover DOCX/PPTX/HTML/Markdown if the system accepts those formats.
+- [ ] Tests verify source, page, section, and locator metadata after the reader.
+- [ ] Tests confirm reader failure writes no partial data to the vector store.
+- [ ] Limits are enforced for input bytes, text output, timeouts, and concurrency.
+- [ ] Arbitrary user-supplied resource URLs are disallowed.
+- [ ] Regression tests run when upgrading Spring AI and parser dependencies.
+- [ ] Telemetry avoids leaking sensitive document content.
 
-Kiểm thử reader là bước bảo vệ chất lượng dữ liệu đầu vào của RAG. Với Spring AI, `DocumentReader` tạo điểm tích hợp chung, còn `TextReader`, `JsonReader`, PDF readers và `TikaDocumentReader` có cách tạo `Document` và metadata riêng. Một bộ fixture có cấu trúc, test encoding strict, kiểm tra locator và negative test cho file lỗi giúp phát hiện dữ liệu bị mất hoặc biến dạng trước khi embedding và indexing. Khi reader chỉ đưa dữ liệu đã được xác minh vào pipeline, chất lượng retrieval và citations ở các bước sau mới có nền tảng đáng tin cậy.
+Reader testing safeguards the input data quality of a RAG system. With Spring AI, `DocumentReader` provides a common integration point, while `TextReader`, `JsonReader`, PDF readers, and `TikaDocumentReader` each have distinct ways of constructing `Document` objects and metadata. A structured fixture suite, strict encoding tests, locator checks, and negative tests for malformed files catch lost or corrupted data before embedding and indexing. When readers feed only verified data into the pipeline, downstream retrieval and citations rest on a reliable foundation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Document Readers](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [Spring AI 2.1.0 — JSON and Text Document Readers](https://docs.spring.io/spring-ai/reference/integrations/document-readers/json-text.html)

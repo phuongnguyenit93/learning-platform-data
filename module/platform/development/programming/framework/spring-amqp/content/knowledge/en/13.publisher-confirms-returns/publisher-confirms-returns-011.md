@@ -1,36 +1,36 @@
-# Giới hạn số publish chưa được xác nhận và lưu trạng thái chờ
+# Bounding Unconfirmed Publishes and Persisting Pending State
 
-## 1. Bài toán: producer gửi nhanh hơn broker xác nhận
+## 1. The Problem: Producers Publish Faster Than the Broker Confirms
 
-Trong một hệ thống **Spring AMQP** tích hợp RabbitMQ, producer sử dụng `RabbitTemplate` gửi message tới exchange, broker định tuyến qua binding vào queue, rồi `@RabbitListener` xử lý. Để theo dõi kết quả gửi, producer bật **publisher confirms** và **publisher returns**.
+In a **Spring AMQP** system integrated with RabbitMQ, a producer uses `RabbitTemplate` to send messages to an exchange, the broker routes them via bindings into queues, and `@RabbitListener` processes them. To track send outcomes, the producer enables **publisher confirms** and **publisher returns**.
 
-Giả sử ứng dụng phát 2.000 sự kiện mỗi giây. Producer gọi `convertAndSend(...)` rất nhanh, nhưng broker cần thời gian ghi message, đồng bộ quorum queue hoặc xử lý áp lực đĩa. Nếu mỗi lệnh publish đều tạo một `CorrelationData` và một callback mà không kiểm soát số lượng đang đợi, ứng dụng có thể tích lũy rất nhiều:
+Suppose the application emits 2,000 events per second. The producer calls `convertAndSend(...)` very quickly, whereas the broker needs time to persist messages, replicate quorum queues, or handle disk pressure. If every publish creates a `CorrelationData` and a callback without bounding how many are awaiting confirmation, the application can accumulate massive amounts of:
 
-- `CorrelationData` và các future chưa hoàn thành;
-- metadata như `eventId`, exchange, routing key, thời điểm gửi;
-- bản sao payload để retry nếu ứng dụng giữ chúng trong RAM;
-- các thao tác chờ, hàng đợi công việc và trách nhiệm đối soát khi mất kết nối.
+- `CorrelationData` instances and uncompleted futures;
+- metadata such as `eventId`, exchange, routing key, and send timestamp;
+- payload copies for retries if the application keeps them in RAM;
+- pending operations, work queues, and reconciliation obligations after a disconnect.
 
-**Giới hạn số publish chưa được xác nhận (bounded in-flight confirms)** là kỹ thuật đặt trần cho số lần gửi đang ở trạng thái **đã phát nhưng chưa có kết quả cuối cùng đủ tin cậy**. Song song với đó, **lưu trạng thái chờ** giúp ứng dụng biết phải làm gì với từng sự kiện khi nhận ACK, NACK, return, timeout hoặc sau khi tiến trình khởi động lại.
+**Bounding unconfirmed publishes (bounded in-flight confirms)** puts a ceiling on the number of sends currently in the **"emitted but lacking a reliable final outcome"** state. Alongside it, **persisting pending state** lets the application know what to do with each event upon receiving ACK, NACK, return, timeout, or after a process restart.
 
-Đây là **hai trách nhiệm khác nhau**:
+These are **two distinct responsibilities**:
 
-1. **Điều tiết tốc độ và tài nguyên:** không cấp vô hạn lượt gửi khi những lượt trước chưa được xác nhận.
-2. **Bảo toàn công việc chưa hoàn tất:** trạng thái của sự kiện vẫn được truy xuất sau lỗi mạng hoặc crash; không chỉ nằm trong một `ConcurrentHashMap`.
+1. **Throttling rate and resources:** never issue unbounded sends while prior ones remain unconfirmed.
+2. **Preserving unfinished work:** event state remains recoverable after network failures or crashes, rather than living solely in a `ConcurrentHashMap`.
 
-Bài thuộc chương **Confirm và return** này hướng dẫn thiết kế đầy đủ từ cửa sổ in-flight, cấu hình Spring AMQP, bảng trạng thái, ví dụ Java, transactional outbox cho đến cách kiểm thử lỗi và quan sát production.
+This lesson in the **Confirms and Returns** chapter walks through the full design—from in-flight windows, Spring AMQP configuration, state tables, Java examples, and transactional outboxes to failure testing and production observability.
 
-## 2. Publisher confirm và return xác nhận điều gì?
+## 2. What Do Publisher Confirms and Returns Confirm?
 
-### 2.1. Ba kết quả dễ bị hiểu nhầm
+### 2.1. Three Commonly Misinterpreted Signals
 
-| Tín hiệu | Ngữ nghĩa | Kết luận **không được** suy ra |
+| Signal | Semantics | Conclusion you **must not** draw |
 | --- | --- | --- |
-| Publisher confirm **ACK** | Broker đã xử lý publish theo mức bảo đảm tương ứng của exchange và các queue đích. | `@RabbitListener` đã xử lý xong; message chắc chắn đến đúng queue nghiệp vụ chỉ từ ACK. |
-| Publisher confirm **NACK** | Broker không thể xử lý publish thành công. | Consumer đã gọi `basicNack`; đây là hai giai đoạn độc lập. |
-| `basic.return` (với `mandatory=true`) | Message không được định tuyến đến queue phù hợp trong điều kiện return. | Broker NACK; một message **returned** vẫn có thể có confirm **ACK**. |
+| Publisher confirm **ACK** | The broker processed the publish under the guarantees of the exchange and target queues. | That `@RabbitListener` finished processing; that the message definitely reached the right business queue from ACK alone. |
+| Publisher confirm **NACK** | The broker could not successfully process the publish. | That the consumer called `basicNack`; these are two independent stages. |
+| `basic.return` (with `mandatory=true`) | The message could not be routed to a matching queue under return rules. | Broker NACK; a **returned** message can still receive a confirm **ACK**. |
 
-Với message **mandatory** không có queue đích, RabbitMQ gửi `basic.return` **trước** publisher confirm. Spring AMQP tương quan returned message với `CorrelationData`, cho phép kiểm tra `getReturned()` khi future confirm hoàn thành trong điều kiện callback được xử lý đúng thời hạn theo tài liệu.
+For **mandatory** messages without a destination queue, RabbitMQ sends `basic.return` **before** the publisher confirm. Spring AMQP correlates the returned message with `CorrelationData`, allowing `getReturned()` to be checked when the confirm future completes provided callbacks finish within documented timing bounds.
 
 ~~~mermaid
 sequenceDiagram
@@ -39,28 +39,28 @@ sequenceDiagram
     participant B as RabbitMQ
     participant Q as Queue
     P->>B: publish(eventId, attemptId)
-    alt Định tuyến thành công
+    alt Routed successfully
         B->>Q: Enqueue message
         B-->>P: Publisher confirm ACK
-    else Không có route, mandatory=true
+    else No route, mandatory=true
         B-->>P: basic.return / NO_ROUTE
         B-->>P: Publisher confirm ACK
-    else Broker không hoàn thành publish
+    else Broker could not complete publish
         B-->>P: Publisher confirm NACK
-    else Mạng mất trước khi confirm tới producer
-        Note over P,B: Outcome không xác định
+    else Network lost before confirm reaches producer
+        Note over P,B: Outcome unknown
     end
 ~~~
 
-Publisher confirm ACK **không thay thế consumer acknowledgment**. Khi listener commit database nhưng mất ACK, RabbitMQ có thể giao lại message. Cơ chế **idempotency** ở consumer vẫn cần thiết ngay cả khi producer đã nhận confirm.
+A publisher confirm ACK **does not replace consumer acknowledgment**. When a listener commits to the database but loses its ACK, RabbitMQ may redeliver the message. Consumer-side **idempotency** remains essential even when the producer received a confirm.
 
-### 2.2. CorrelationData và hai loại ID
+### 2.2. CorrelationData and Two Types of IDs
 
-Spring AMQP cung cấp `org.springframework.amqp.rabbit.connection.CorrelationData` để liên kết **một lần thử publish** với confirm và return:
+Spring AMQP provides `org.springframework.amqp.rabbit.connection.CorrelationData` to tie **one publish attempt** to its confirm and return:
 
 ~~~java
-String eventId = "evt-1001";                      // Logical event, giữ nguyên khi retry
-String attemptId = java.util.UUID.randomUUID().toString(); // Mỗi lần publish một ID mới
+String eventId = "evt-1001";                      // Logical event, kept constant on retry
+String attemptId = java.util.UUID.randomUUID().toString(); // New ID per publish attempt
 
 CorrelationData correlation = new CorrelationData(attemptId);
 rabbitTemplate.convertAndSend(
@@ -73,17 +73,17 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Phân biệt:
+Distinguish them:
 
-- **`eventId/messageId`:** nhận diện *sự kiện nghiệp vụ*. Giữ nguyên khi gửi lại cùng event.
-- **`attemptId` trong `CorrelationData`:** nhận diện *một lần cố gắng gửi*. Thay đổi sau mỗi lần retry để không gán nhầm confirm muộn cho attempt mới.
-- **`correlationId` trên message properties:** có thể nhận diện workflow/request; không tự động là `CorrelationData` của publisher.
+- **`eventId/messageId`:** identifies the *business event*. Stays unchanged when resending the same event.
+- **`attemptId` in `CorrelationData`:** identifies *one send attempt*. Changes on every retry so late confirms cannot be misattributed to a newer attempt.
+- **`correlationId` on message properties:** can identify a workflow/request; not automatically the publisher's `CorrelationData`.
 
-Nếu một message được retry ba lần vì producer mất confirm, có thể có **ba attempt ID** nhưng chỉ **một event ID**. Đây là cơ sở để phân biệt *attempt-level monitoring* và *event-level deduplication*.
+If a message is retried three times because the producer missed confirms, there will be **three attempt IDs** yet only **one event ID**. This separates *attempt-level monitoring* from *event-level deduplication*.
 
-## 3. Thế nào là một publish đang “in-flight”?
+## 3. What Does an "In-Flight" Publish Mean?
 
-Với người gửi, một publish **in-flight** là lượt gửi đã được chấp nhận vào quy trình phát nhưng **chưa hoàn tất quyết định xử lý** theo chính sách của ứng dụng.
+To the sender, an **in-flight** publish is a send admitted into the publish pipeline that **has not yet reached a terminal handling decision** under application policy.
 
 ~~~text
 READY -> ACQUIRE_SLOT -> REGISTER_PENDING -> SEND
@@ -99,120 +99,120 @@ READY -> ACQUIRE_SLOT -> REGISTER_PENDING -> SEND
              RELEASE_SLOT
 ~~~
 
-Một cách đếm cửa sổ gửi:
+One way to count the send window:
 
 \[
-\text{inFlight} = \text{attempt đã nhận slot} - \text{attempt đã kết thúc quản lý slot}
+\text{inFlight} = \text{attempts that acquired a slot} - \text{attempts that released their slot}
 \]
 
-Nếu giới hạn là `maxInFlight=200`, tại một thời điểm phải có **tối đa 200 attempt được nhận slot**, không phải tối đa 200 message tổng cộng trong RabbitMQ. Cơ chế giới hạn này **nằm ở producer**, khác hoàn toàn với:
+If the limit is `maxInFlight=200`, at most **200 attempts may hold slots** at once—not 200 total messages inside RabbitMQ. This cap **lives in the producer** and is completely distinct from:
 
-| Cấu hình | Chức năng |
+| Setting | Function |
 | --- | --- |
-| `maxInFlight` của ứng dụng | Giới hạn số publish attempt producer theo dõi cùng lúc. **Tự triển khai** bằng semaphore/queue/worker pool. |
-| `spring.rabbitmq.cache.channel.size` | Số channel idle được cache; có thể thành channel limit khi bật checkout timeout. **Không tự là giới hạn số event chưa confirm của ứng dụng.** |
-| RabbitMQ `channel_max` | Số AMQP channel tối đa có thể mở trên một connection theo thương lượng. |
-| `spring.rabbitmq.listener.simple.prefetch` | Số delivery chưa ACK bên **consumer** theo cơ chế QoS; không giới hạn publisher confirms. |
-| `RabbitTemplate.replyTimeout` | Timeout request/reply RPC; **không phải** deadline của publisher confirm cho từng event. |
-| `CorrelationData.getFuture()` | Future cho kết quả một attempt; **không tự tạo một bounded window**. |
+| Application `maxInFlight` | Limits how many publish attempts the producer tracks concurrently. **Self-implemented** via semaphore/queue/worker pool. |
+| `spring.rabbitmq.cache.channel.size` | Number of idle channels cached; can act as a channel limit when checkout timeout is enabled. **Not automatically the app's unconfirmed-event cap.** |
+| RabbitMQ `channel_max` | Maximum AMQP channels negotiated per connection. |
+| `spring.rabbitmq.listener.simple.prefetch` | Unacked deliveries on the **consumer** via QoS; does not cap publisher confirms. |
+| `RabbitTemplate.replyTimeout` | Request/reply RPC timeout; **not** a per-event publisher confirm deadline. |
+| `CorrelationData.getFuture()` | Future for one attempt's outcome; **does not create a bounded window itself**. |
 
-**Lưu ý phạm vi:** trong Spring AMQP, các thao tác `RabbitTemplate` thường dùng channel từ `CachingConnectionFactory`; việc channel được giữ hoặc cache trong lúc đợi confirm là chi tiết khác với **trần số công việc producer cho phép song song**. Không sử dụng con số channel để thay thế đồng hồ đo `inFlight`.
+**Scope note:** in Spring AMQP, `RabbitTemplate` operations usually borrow channels from `CachingConnectionFactory`; holding or caching channels while awaiting confirms is separate from **the ceiling on concurrent producer work**. Never use channel counts as a substitute for an `inFlight` gauge.
 
-## 4. Vì sao phải giới hạn số attempt chưa được xác nhận?
+## 4. Why Must Unconfirmed Attempts Be Bounded?
 
-### 4.1. Nếu không có giới hạn
+### 4.1. Without a Cap
 
 ~~~text
 Publisher                  RabbitMQ
   send 1  -------------------->
   send 2  -------------------->
-  send 3  -------------------->   Broker xử lý chậm
+  send 3  -------------------->   Broker processing slowly
   ...                                 |
   send 100_000  ---------------->      |
 
-Producer giữ rất nhiều future/pending entries
--> heap pressure -> GC -> timeout -> reconnect -> retry hàng loạt
+Producer holds massive numbers of futures/pending entries
+-> heap pressure -> GC -> timeouts -> reconnects -> retry storm
 ~~~
 
-Việc bất đồng bộ hóa callback **không tự tạo backpressure**. Một producer có thể tiếp tục phát message và giữ thêm state trong RAM nhanh hơn tốc độ xác nhận; lỗi có thể xuất hiện rất lâu sau khi từng lời gọi `convertAndSend` đã trả về.
+Making callbacks asynchronous **does not create backpressure automatically**. A producer can keep emitting messages and accumulating RAM state faster than confirmations return; failures may surface long after individual `convertAndSend` calls returned.
 
-### 4.2. Cửa sổ in-flight có giới hạn
+### 4.2. Bounded In-Flight Window
 
 ~~~mermaid
 flowchart LR
     SRC["Outbox / event stream"]
-    SLOT{"Còn slot trong<br/>cửa sổ in-flight?"}
+    SLOT{"Slot available in<br/>in-flight window?"}
     SEND["RabbitTemplate<br/>publish"]
     WAIT["Pending map<br/>attemptId → metadata"]
-    RESULT["Confirm / Return<br/>hoặc deadline"]
+    RESULT["Confirm / Return<br/>or deadline"]
     NEXT["Release / reconcile"]
-    PAUSE["Đợi/backpressure<br/>không tạo thêm attempt"]
+    PAUSE["Wait / backpressure<br/>stop creating new attempts"]
     SRC --> SLOT
-    SLOT -- Có --> SEND --> WAIT --> RESULT --> NEXT --> SLOT
-    SLOT -- Không --> PAUSE --> SLOT
+    SLOT -- Yes --> SEND --> WAIT --> RESULT --> NEXT --> SLOT
+    SLOT -- No --> PAUSE --> SLOT
 ~~~
 
-Khi đạt trần, producer phải **giảm hoặc dừng nhận công việc mới**, thay vì tạo thêm future rồi cho chúng chờ trong một queue RAM vô hạn. Một số chiến lược:
+At capacity, the producer must **slow down or pause accepting new work**, instead of minting more futures and piling them into an unbounded RAM queue. Strategies include:
 
-- **Backpressure từ nguồn:** worker chỉ đọc thêm outbox records khi còn slot.
-- **Fail fast:** API hoặc tác vụ nền nhận trạng thái `BUSY` để thử lại sau, không chứa payload trong RAM.
-- **Bounded queue:** đặt cả trần số item chờ lấy slot, policy khi đầy và metrics.
-- **Circuit breaker:** tạm ngừng publish mới khi confirm bị treo hàng loạt, broker bị chặn hoặc connection không ổn định.
+- **Source-driven backpressure:** workers only read more outbox records when slots are available.
+- **Fail fast:** APIs or background jobs return `BUSY` to retry later without buffering payloads in RAM.
+- **Bounded queues:** cap waiting items, define full-queue policies, and export metrics.
+- **Circuit breaker:** pause new publishes when confirms stall en masse, the broker raises alarms, or connections destabilize.
 
-**Không dùng callback confirm để chờ semaphore** hoặc thực hiện I/O database lâu. Callback phải nhẹ và nhanh; việc cập nhật DB, retry và điều tra nên giao cho worker/executor có giới hạn.
+**Never block a confirm callback waiting on a semaphore** or performing slow DB I/O. Callbacks must stay lightweight and fast; delegate DB updates, retries, and investigation to bounded workers/executors.
 
-### 4.3. Chọn mức trần ban đầu
+### 4.3. Choosing an Initial Ceiling
 
-Một ước lượng theo *Little's Law*:
+An estimate via *Little's Law*:
 
 \[
-\text{inFlight trung bình} \approx
-\text{tốc độ publish/giây} \times
-\text{thời gian chờ confirm trung bình (giây)}
+\text{average inFlight} \approx
+\text{publish rate/sec} \times
+\text{average confirm wait time (sec)}
 \]
 
-Ví dụ producer muốn phát khoảng **400 message/giây**, độ trễ confirm bình quân **0,2 giây** thì đã cần khoảng **80 attempt** cùng chờ ở trạng thái ổn định. Có thể thử một mức trần có headroom, chẳng hạn **160–320**, rồi đo thực tế; đây **không phải con số được RabbitMQ bảo đảm** cho mọi workload.
+For example, if a producer targets **400 messages/sec** and average confirm latency is **0.2 seconds**, steady state already needs roughly **80 attempts** in flight. You might try a ceiling with headroom such as **160–320** and measure in practice; these are **not RabbitMQ-guaranteed numbers** for every workload.
 
-Không chọn giới hạn chỉ từ throughput trung bình. Cần đo thêm:
+Do not pick a cap from average throughput alone. Also measure:
 
-- `p95/p99` confirm latency, đặc biệt khi queue ghi đĩa hoặc quorum replication chậm;
-- kích thước payload và lượng state giữ trên mỗi attempt;
-- số application instances, số connection và tổng tải của broker;
-- thời gian hồi phục khi broker tạm dừng xác nhận;
-- chính sách chờ, retry và sức chứa outbox khi broker không sẵn sàng.
+- `p95/p99` confirm latency, especially when disk writes or quorum replication slow down;
+- payload size and state retained per attempt;
+- application instance count, connection count, and total broker load;
+- recovery time after the broker temporarily pauses confirmations;
+- wait/retry policies and outbox capacity when the broker is unavailable.
 
-Nếu một attempt giữ payload lớn trong RAM, 1.000 pending entries có thể rất tốn bộ nhớ. Nếu chỉ giữ `eventId/attemptId` và tham chiếu tới bản ghi outbox, mức tiêu thụ sẽ khác nhiều. **Dùng queue bền vững làm nguồn**, không sao chép toàn bộ payload vào nhiều future chỉ để tiện retry.
+If each attempt retains large payloads in RAM, 1,000 pending entries can consume significant memory. If you only hold `eventId/attemptId` and references to outbox records, memory usage is much lower. **Use durable storage as the source of truth** instead of cloning full payloads into in-memory futures solely for retry convenience.
 
-## 5. Lưu trạng thái chờ: map RAM và outbox bền vững khác nhau
+## 5. Persisting Pending State: RAM Map vs. Durable Outbox
 
-### 5.1. Hai lớp trạng thái
+### 5.1. Two Layers of State
 
-| Lớp | Ví dụ | Mất khi process crash? | Mục đích |
+| Layer | Example | Lost on process crash? | Purpose |
 | --- | --- | --- | --- |
-| **In-memory pending** | `ConcurrentHashMap<attemptId, Pending>`, `Semaphore`, future | **Có** | Tương quan callback, giữ cửa sổ gửi, đo latency trong vòng đời hiện tại. |
-| **Durable pending/outbox** | Bảng `outbox_events` và `publish_attempts` | **Không**, nếu database và transaction bền vững | Khôi phục event chưa có kết luận khi ứng dụng khởi động lại. |
+| **In-memory pending** | `ConcurrentHashMap<attemptId, Pending>`, `Semaphore`, futures | **Yes** | Correlating callbacks, enforcing the send window, measuring latency in the current process lifetime. |
+| **Durable pending/outbox** | `outbox_events` and `publish_attempts` tables | **No**, if database and transactions are durable | Recovering unresolved events when the application restarts. |
 
-Chỉ dùng `ConcurrentHashMap` để “lưu message chờ” **không đảm bảo không mất sự kiện** khi JVM bị kill hoặc container bị thay thế. Với message nghiệp vụ quan trọng, phải lưu event vào một hệ thống bền vững **trước** khi coi việc phát là trách nhiệm đã được nhận.
+Using only `ConcurrentHashMap` to "hold pending messages" **cannot prevent event loss** when the JVM is killed or a container is replaced. For critical business events, persist the event into durable storage **before** taking responsibility for emitting it.
 
-### 5.2. Đề xuất trạng thái của logical event
+### 5.2. Suggested States for a Logical Event
 
-| Trạng thái | Ý nghĩa | Hành động tiếp theo |
+| State | Meaning | Next action |
 | --- | --- | --- |
-| `PENDING` | Event đã nằm trong outbox, chưa được worker lấy phát. | Chờ slot và lấy việc. |
-| `CLAIMED` | Worker đã nhận quyền xử lý record, có lease/owner. | Ghi nhận attempt và publish. |
-| `WAITING_CONFIRM` | Đã bắt đầu gửi, đang chờ ACK/NACK/return. | Theo dõi callback và deadline. |
-| `CONFIRMED` | Broker confirm ACK, không quan sát thấy return theo contract. | Đánh dấu giai đoạn publish hoàn thành. |
-| `UNROUTABLE` | Broker return message vì không định tuyến được. | Kiểm tra exchange, routing key, queue, binding, vhost. |
-| `NACKED` | Broker NACK hoặc client có kết quả tiêu cực được phân loại. | Điều tra nguyên nhân, retry khi hợp lý. |
-| `UNKNOWN` | Mất confirm, mất connection, quá deadline hoặc worker crash khi đang gửi. | Đối soát và retry cùng event ID, chấp nhận khả năng trùng. |
-| `FAILED_PERMANENT` | Lỗi không thể tự khắc phục hoặc vượt số lần thử theo policy. | Alert/quarantine/manual repair; **không xóa event im lặng**. |
+| `PENDING` | Event sits in outbox, not yet claimed by a worker. | Wait for a slot and claim work. |
+| `CLAIMED` | A worker claimed the record with a lease/owner. | Record attempt and publish. |
+| `WAITING_CONFIRM` | Send started, awaiting ACK/NACK/return. | Monitor callback and deadline. |
+| `CONFIRMED` | Broker confirm ACK received, no return observed per contract. | Mark the publish stage complete. |
+| `UNROUTABLE` | Broker returned the message as unroutable. | Inspect exchange, routing key, queue, binding, vhost. |
+| `NACKED` | Broker NACK or categorized negative outcome. | Investigate cause and retry when appropriate. |
+| `UNKNOWN` | Lost confirm, disconnect, deadline exceeded, or worker crash mid-send. | Reconcile and retry with same event ID, accepting duplicate possibility. |
+| `FAILED_PERMANENT` | Unrecoverable error or max attempts exceeded per policy. | Alert/quarantine/manual repair; **never silently delete the event**. |
 
-`UNROUTABLE` không mặc nhiên là `NACKED`: một return thường đi kèm publisher **ACK**. `UNKNOWN` cũng không được tự đổi thành `NACKED`; nó có nghĩa **không biết chắc**.
+`UNROUTABLE` is not automatically `NACKED`: a return usually accompanies a publisher **ACK**. Likewise, `UNKNOWN` must never be silently converted to `NACKED`; it means **uncertain**.
 
-### 5.3. Mô hình dữ liệu gợi ý
+### 5.3. Suggested Data Model
 
 ~~~sql
--- Ví dụ logic cho PostgreSQL; có thể điều chỉnh theo hệ CSDL thực tế.
+-- Logical example for PostgreSQL; adapt to your actual RDBMS.
 CREATE TABLE outbox_events (
     event_id          VARCHAR(100) PRIMARY KEY,
     aggregate_id      VARCHAR(100) NOT NULL,
@@ -245,29 +245,29 @@ CREATE TABLE publish_attempts (
 );
 ~~~
 
-Đây là **schema tham khảo**, chưa phải hệ thống migration hoàn chỉnh. Trong môi trường có nhiều publisher worker, cần transaction/row locking, lease, index và cách chuyển state **atomic**. Có thể dùng PostgreSQL `FOR UPDATE SKIP LOCKED` hoặc cơ chế tương đương để nhiều worker không cùng claim một event.
+This is a **reference schema**, not a complete migration suite. With multiple publisher workers, use transactions/row locking, leases, indexes, and **atomic** state transitions. PostgreSQL `FOR UPDATE SKIP LOCKED` or an equivalent mechanism prevents multiple workers from claiming the same event simultaneously.
 
-**Bất biến quan trọng:** `event_id` ổn định qua các retry, còn `attempt_id` duy nhất cho **mỗi lượt gửi**. Khi callback muộn đến, nó chỉ được cập nhật attempt tương ứng, không tự ghi đè trạng thái của một attempt mới đang xử lý event đó.
+**Crucial invariant:** `event_id` remains stable across retries, while `attempt_id` is unique per **send attempt**. When a late callback arrives, it updates only its matching attempt without overwriting a newer attempt's state for that event.
 
-### 5.4. Tại sao cần ghi cả attempt?
+### 5.4. Why Record Every Attempt?
 
-Ví dụ:
+Example:
 
 ~~~text
 Event evt-1001
 
-Attempt A1: gửi lúc 10:00:00; timeout -> UNKNOWN
-Attempt A2: retry lúc 10:00:10; broker ACK -> CONFIRMED
-Attempt A1: confirm muộn đến lúc 10:00:12
+Attempt A1: sent at 10:00:00; timed out -> UNKNOWN
+Attempt A2: retried at 10:00:10; broker ACK -> CONFIRMED
+Attempt A1: late confirm arrives at 10:00:12
 ~~~
 
-Nếu chỉ lưu `Map<eventId, Future>` và thay future khi retry, kết quả muộn của **A1** có thể bị gán nhầm cho **A2**. Với `attemptId` riêng và cập nhật có điều kiện theo version/lease, hệ thống lưu được lịch sử đúng mà không làm rối state hiện tại.
+If you only kept `Map<eventId, Future>` and replaced the future on retry, **A1**'s late result could be misattributed to **A2**. With a distinct `attemptId` and conditional updates by version/lease, the system keeps accurate history without corrupting current state.
 
-## 6. Cấu hình Spring AMQP: confirm và return có tương quan
+## 6. Spring AMQP Configuration: Correlated Confirms and Returns
 
-### 6.1. Dependency và application.yml
+### 6.1. Dependencies and `application.yml`
 
-Ví dụ dùng **Spring Boot 3.x / Spring AMQP 3.x**, RabbitMQ AMQP 0-9-1:
+Example for **Spring Boot 3.x / Spring AMQP 3.x**, RabbitMQ AMQP 0-9-1:
 
 ~~~groovy
 dependencies {
@@ -291,17 +291,17 @@ spring:
         size: 30
 ~~~
 
-Ba thuộc tính đầu tiên cho cơ chế theo dõi:
+The first three settings drive tracking:
 
-1. `publisher-confirm-type: correlated`: cho phép liên kết ACK/NACK với `CorrelationData`.
-2. `publisher-returns: true`: cho phép xử lý returned messages.
-3. `template.mandatory: true`: yêu cầu broker return message không định tuyến được trong điều kiện tương ứng.
+1. `publisher-confirm-type: correlated`: correlates ACK/NACK with `CorrelationData`.
+2. `publisher-returns: true`: enables handling returned messages.
+3. `template.mandatory: true`: requests the broker to return unroutable messages under matching rules.
 
-`cache.channel.size=30` là cỡ cache channel dùng để tái sử dụng; **không phải `maxInFlight`**. Giá trị 30 chỉ minh họa. Trong ứng dụng thật, kiểm tra channel churn, publisher connection, listener concurrency và số connection trước khi điều chỉnh.
+`cache.channel.size=30` sets the cached channel pool size for reuse; **it is not `maxInFlight`**. The value 30 is illustrative. In production, inspect channel churn, dedicated publisher connections, listener concurrency, and connection counts before tuning.
 
-Tài khoản `guest` chỉ dành cho RabbitMQ demo cục bộ, thường bị giới hạn kết nối loopback. Production cần user/vhost/permissions riêng và bảo vệ secrets.
+The `guest` account is only for local RabbitMQ demos, typically restricted to loopback connections. Production needs dedicated users/vhosts/permissions and secret protection.
 
-### 6.2. Khai báo exchange, queue, binding đúng trước khi gửi
+### 6.2. Declaring Exchange, Queue, and Binding Before Sending
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -337,21 +337,21 @@ public class OrderTopology {
 }
 ~~~
 
-Spring `RabbitAdmin` có thể khai báo topology từ bean nếu được cấu hình phù hợp. Nếu producer gửi vào exchange chưa tồn tại, broker có thể đóng channel vì `NOT_FOUND` thay vì trả message kiểu `NO_ROUTE`. Việc có confirm ACK và không có return cũng **không thay thế** kiểm tra topology đã được khai báo đúng.
+Spring `RabbitAdmin` declares topology from these beans when appropriately configured. Publishing to a non-existent exchange can make the broker close the channel with `NOT_FOUND` instead of returning a `NO_ROUTE` message. Receiving a confirm ACK with no return also **does not replace** verifying that topology is declared properly.
 
-## 7. Ví dụ publisher có cửa sổ in-flight giới hạn
+## 7. Example Publisher with a Bounded In-Flight Window
 
-Để minh họa giới hạn, ví dụ sau dùng:
+To illustrate bounding, this example uses:
 
-- `Semaphore` để cấp tối đa **100 slot** trên **một instance publisher**.
-- `ConcurrentHashMap` để theo dõi **attempt còn chờ** và đối chiếu callback.
-- `CorrelationData.getFuture()` để nhận publisher confirm ACK/NACK.
-- `CorrelationData.getReturned()` để phát hiện return đi kèm ACK.
-- Deadline và **fail-closed**: nếu confirm bị mất/quá hạn, tạm ngừng gửi mới để tránh tiếp tục bơm vô hạn khi trạng thái broker không chắc chắn.
+- `Semaphore` granting at most **100 slots** per **publisher instance**.
+- `ConcurrentHashMap` tracking **pending attempts** and matching callbacks.
+- `CorrelationData.getFuture()` to receive publisher confirm ACK/NACK.
+- `CorrelationData.getReturned()` to detect returns accompanying an ACK.
+- Deadlines and **fail-closed** behavior: if confirms go missing or expire, stop admitting new sends so the system doesn't keep pumping indefinitely while broker status is uncertain.
 
-**Đây là mẫu điều tiết trong một JVM, không phải durable outbox.** Khi ứng dụng crash, những entry RAM biến mất; production phải lưu event/state ở database theo mục 5 và 8.
+**This is a single-JVM throttling pattern, not a durable outbox.** If the app crashes, RAM entries disappear; production must persist events/state in a database as in sections 5 and 8.
 
-### 7.1. Service Java
+### 7.1. Java Service
 
 ~~~java
 import jakarta.annotation.PreDestroy;
@@ -407,7 +407,7 @@ public class BoundedConfirmPublisher {
     }
 
     public CompletableFuture<Outcome> publish(String eventId, String body) {
-        // Fail fast: không tạo một queue RAM không giới hạn khi hết slot.
+        // Fail fast: never build an unbounded RAM queue when slots are exhausted.
         if (!accepting.get() || !slots.tryAcquire()) {
             return CompletableFuture.completedFuture(
                     new Outcome(eventId, null, State.REJECTED, "Publisher busy/paused"));
@@ -424,8 +424,8 @@ public class BoundedConfirmPublisher {
         pending.put(attemptId, entry);
 
         entry.timer = deadlines.schedule(() -> {
-            // Timeout KHÔNG có nghĩa broker đã NACK hay chưa nhận message.
-            accepting.set(false); // dừng cấp attempt mới đến khi đối soát/reset
+            // Timeout does NOT mean the broker NACKed or never received the message.
+            accepting.set(false); // stop issuing new attempts until reconciled/reset
             finish(attemptId, entry, State.UNKNOWN, "Confirm deadline exceeded");
         }, CONFIRM_DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
 
@@ -457,7 +457,7 @@ public class BoundedConfirmPublisher {
                     correlation
             );
         } catch (AmqpException sendError) {
-            // Có thể broker đã nhận bytes trước khi lỗi được phát hiện.
+            // Broker may have received bytes before the error was detected.
             accepting.set(false);
             finish(attemptId, entry, State.UNKNOWN, sendError.toString());
         }
@@ -468,7 +468,7 @@ public class BoundedConfirmPublisher {
     private void finish(
             String attemptId, Pending entry, State state, String detail) {
         if (!entry.completed.compareAndSet(false, true)) {
-            // Có thể có confirm muộn sau timeout: cần gửi vào audit/reconciler.
+            // Late confirms after timeout may arrive: route to audit/reconciler.
             return;
         }
         if (entry.timer != null) {
@@ -495,36 +495,36 @@ public class BoundedConfirmPublisher {
 }
 ~~~
 
-**Đọc kỹ phạm vi của ví dụ:**
+**Read the scope of this example carefully:**
 
-1. `MAX_IN_FLIGHT=100` là giới hạn **per application instance**, không phải giới hạn toàn cluster publisher. Nếu có 10 instances, tổng window có thể lớn hơn 100.
-2. `tryAcquire()` từ chối ngay khi hết slot. Worker đọc outbox nên đợi/giảm tốc ở **nguồn**, không loop liên tục gọi lại method khi nhận `REJECTED`.
-3. Future callback trả kết quả vào `entry.outcome`; **không thực hiện DB transaction blocking bên trong callback**. Consumer của outcome nên giao cập nhật state bền vững cho một worker/executor thích hợp.
-4. Khi deadline trôi qua, code chuyển sang **`UNKNOWN` và dừng nhận publish mới**. Nó giải phóng slot RAM nhưng **không giả định broker đã hủy attempt trên wire**. Muốn tiếp tục gửi sau UNKNOWN phải có quy trình đối soát/fence hoặc khởi tạo connection/publisher an toàn; không đơn giản bật lại `accepting=true`.
-5. Khi callback confirm đến **muộn** sau timeout, ví dụ bỏ qua kết quả ở RAM. Production phải **audit kết quả muộn theo attempt ID**, và cập nhật outbox bằng compare-and-set/versioning để không ghi đè state của lần retry khác.
-6. Nếu ứng dụng dừng đột ngột, các `Pending` mất hết. Đó là lý do cần durable outbox; code trên là **minh họa bounded pending**, không phải đầy đủ giải pháp phát sự kiện không mất.
-7. Ví dụ sử dụng một scheduled thread chỉ để mô tả deadline. Production nên dùng scheduler/executor do ứng dụng quản lý, có giám sát và shutdown chuẩn; callback không nên giữ hoặc chặn thread quan trọng của RabbitMQ.
+1. `MAX_IN_FLIGHT=100` is a **per-application-instance** cap, not a cluster-wide publisher cap. Across 10 instances, total in-flight can exceed 100.
+2. `tryAcquire()` rejects immediately when slots are full. Outbox workers should pause/throttle at the **source**, rather than busy-looping on `REJECTED`.
+3. Future callbacks complete `entry.outcome`; **never run blocking DB transactions inside callbacks**. Consumers of `outcome` should delegate durable state updates to an appropriate worker/executor.
+4. When a deadline expires, the code transitions to **`UNKNOWN` and pauses new publishes**. It releases the RAM slot, yet **does not assume the broker cancelled the attempt on the wire**. Resuming after `UNKNOWN` requires a reconciliation/fencing step or safe connection/publisher reset—not blindly flipping `accepting=true`.
+5. When a confirm callback arrives **late** after timeout, this snippet skips the RAM entry. Production must **audit late outcomes by attempt ID** and update the outbox via compare-and-set/versioning so it never overwrites another retry's state.
+6. If the app terminates abruptly, `Pending` entries vanish. That is why a durable outbox is required; the code above **illustrates bounded pending tracking**, not a complete zero-loss event pipeline.
+7. This example uses one scheduled thread solely to demonstrate deadlines. Production should use application-managed schedulers/executors with monitoring and clean shutdown; callbacks must never hold or block critical RabbitMQ threads.
 
-### 7.2. Vì sao không chỉ dùng `Semaphore` rồi chờ từng ACK?
+### 7.2. Why Not Just Use a `Semaphore` and Wait for Each ACK?
 
-Code kiểu sau đơn giản nhưng **tuần tự hóa toàn bộ việc gửi**:
+Code like the following is simple yet **serializes all sending**:
 
 ~~~java
-// Dễ hiểu nhưng kém throughput nếu dùng trong một loop tuần tự:
+// Easy to read, but poor throughput in a sequential loop:
 CorrelationData data = new CorrelationData(attemptId);
 rabbitTemplate.convertAndSend("orders.events", "order.created", body, data);
 var confirm = data.getFuture().get(15, TimeUnit.SECONDS);
 ~~~
 
-Với một thread chỉ gửi event kế tiếp sau khi đợi ACK của event trước, tại thời điểm bất kỳ chỉ có một publish chờ xác nhận. Có thể dùng cho tác vụ rất ít message, nhưng thường không phù hợp khi throughput cao hoặc confirm latency lớn.
+With a thread waiting for the previous event's ACK before sending the next, only one publish awaits confirmation at a time. That works for very low-volume tasks, but is usually unsuitable for high throughput or elevated confirm latency.
 
-**Cửa sổ in-flight** cho phép phát nhiều message **đồng thời** rồi nhận xác nhận bất đồng bộ. Ngược lại, **không giới hạn cửa sổ** có thể tăng throughput ngắn hạn nhưng dẫn đến pending state quá lớn khi broker chậm.
+An **in-flight window** allows sending many messages **concurrently** and receiving confirmations asynchronously. Conversely, an **unbounded window** can boost short-term throughput yet build massive pending state when the broker slows down.
 
-RabbitMQ cũng hỗ trợ chiến lược **batch publish và chờ batch confirms**. Cách đó đơn giản hơn nhưng có thể phải gửi lại cả batch khi một phần kết quả chưa rõ; với event nghiệp vụ quan trọng, giữ attempt-level ID và trạng thái từng event giúp đối soát chính xác hơn.
+RabbitMQ also supports **batch publishing and waiting for batch confirms**. That approach is simpler, yet may require resending an entire batch when partial outcomes are unclear; for critical business events, keeping attempt-level IDs and per-event state makes reconciliation much more accurate.
 
-## 8. Luồng production: transactional outbox + bounded worker
+## 8. Production Flow: Transactional Outbox + Bounded Worker
 
-### 8.1. Quy trình bền vững đề xuất
+### 8.1. Recommended Durable Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -535,32 +535,32 @@ sequenceDiagram
     participant MQ as RabbitMQ
     participant C as Idempotent @RabbitListener
     A->>DB: Transaction: order + eventId PENDING
-    W->>DB: Claim tối đa số slot còn trống
+    W->>DB: Claim up to available slots
     DB-->>W: Event + attemptId + lease
     W->>MQ: publish messageId=eventId
-    alt ACK không return
+    alt ACK without return
         MQ-->>W: confirm ACK
         W->>DB: attempt ACK, event CONFIRMED
     else basic.return
         MQ-->>W: return + confirm
-        W->>DB: UNROUTABLE, cần sửa topology
+        W->>DB: UNROUTABLE, fix topology
     else NACK
         MQ-->>W: confirm NACK
-        W->>DB: NACKED, chọn retry
-    else Mất confirm hoặc worker crash
-        Note over W,DB: Lease quá hạn, trạng thái UNKNOWN
-        W->>DB: Recovery/đối soát, lên lịch retry
+        W->>DB: NACKED, schedule retry
+    else Lost confirm or worker crash
+        Note over W,DB: Lease expired, state UNKNOWN
+        W->>DB: Recover/reconcile, schedule retry
     end
     MQ->>C: Delivery
-    C->>C: processed_event(eventId) chống trùng
-    C-->>MQ: Consumer ACK sau commit
+    C->>C: processed_event(eventId) deduplication
+    C-->>MQ: Consumer ACK after commit
 ~~~
 
-Đây là quy trình **at-least-once có kiểm soát**, không phải exactly-once delivery. Event được persist trước khi phát; retry có thể tạo thêm bản sao; consumer dùng `eventId` và transaction DB để không lặp side effect nghiệp vụ.
+This is a **controlled at-least-once** flow, not exactly-once delivery. Events are persisted before emitting; retries can produce duplicate deliveries; consumers use `eventId` and DB transactions to avoid repeating business side effects.
 
-### 8.2. Claim theo cửa sổ còn trống
+### 8.2. Claiming Up to Available Window Slots
 
-Ví dụ giả mã cho worker:
+Pseudocode for a worker:
 
 ~~~text
 LOOP:
@@ -594,57 +594,57 @@ LOOP:
       mark UNKNOWN; pause/fence session; reconcile before resuming
 ~~~
 
-Với nhiều worker chạy đồng thời, một event phải được claim bằng lease/transaction và cập nhật có điều kiện, ví dụ `WHERE event_id=? AND current_attempt=?`. Nếu callback của attempt cũ đến muộn, không được ghi đè kết quả attempt mới.
+With multiple concurrent workers, each event must be claimed with a lease/transaction and updated conditionally, e.g., `WHERE event_id=? AND current_attempt=?`. When a stale attempt's callback arrives late, it must never overwrite a newer attempt's outcome.
 
-### 8.3. Khi nào xóa record khỏi outbox?
+### 8.3. When Should Outbox Records Be Deleted?
 
-Không nên xóa event **ngay sau lời gọi `convertAndSend`**. Cần có chính sách retention:
+Never delete an event **right after calling `convertAndSend`**. Define an explicit retention policy:
 
-- Event `CONFIRMED` có thể được archive/xóa sau thời gian đối soát theo yêu cầu nghiệp vụ.
-- Event `UNKNOWN` vẫn cần được giữ, dù worker đã timeout hoặc container restart.
-- Event `UNROUTABLE/NACKED` cần thông tin nguyên nhân và route để sửa lỗi.
-- Event quá số lần retry không nên bị silently dropped; chuyển `FAILED_PERMANENT` và alert.
+- `CONFIRMED` events may be archived/purged after a business-defined reconciliation window.
+- `UNKNOWN` events must be retained even across worker timeouts or container restarts.
+- `UNROUTABLE`/`NACKED` events need root-cause and routing metadata preserved for remediation.
+- Events exceeding max retries must not be silently dropped; transition to `FAILED_PERMANENT` and alert.
 
-Nếu producer gửi vào nhiều queue hoặc alternate exchange, việc đánh dấu `CONFIRMED` phải được định nghĩa theo contract: ACK + không return không tự nói rằng *mỗi* consumer đích đã xử lý.
+When publishing to multiple queues or an alternate exchange, define `CONFIRMED` strictly by contract: ACK + no return never implies that *every* downstream consumer has finished processing.
 
-## 9. Timeout và sự khác biệt giữa “quá hạn” với “thất bại”
+## 9. Timeouts and the Difference Between "Expired" and "Failed"
 
-### 9.1. Confirm không có SLA cố định do broker cam kết
+### 9.1. Confirms Have No Broker-Guaranteed Fixed SLA
 
-RabbitMQ gửi confirms bất đồng bộ; thời gian ACK phụ thuộc queue type, ghi đĩa, quorum replication, tải hệ thống, network và broker resource alarms. Với persistent message trên durable queue, việc ghi đĩa có thể tạo độ trễ; với quorum queue, broker cần đa số replica xác nhận theo ngữ nghĩa quorum.
+RabbitMQ emits confirms asynchronously; ACK latency depends on queue type, disk flush, quorum replication, system load, network, and broker resource alarms. With persistent messages on durable queues, disk writes add latency; with quorum queues, a majority of replicas must accept per quorum rules.
 
-`confirmDeadline=15s` trong ví dụ là **deadline của ứng dụng**, không phải lời hứa từ RabbitMQ rằng sau 15 giây broker đã bỏ publish. Khi quá hạn:
+`confirmDeadline=15s` in the example is an **application deadline**, not a promise from RabbitMQ that it abandoned the publish after 15 seconds. Upon expiry:
 
-1. Ghi `UNKNOWN`, không mặc định `NACKED` hay `NOT_SENT`.
-2. Giới hạn hoặc dừng việc phát thêm để tránh chất đống attempt.
-3. Kiểm tra connection/channel shutdown, broker logs, publisher latency và outstanding events.
-4. Khi khôi phục, retry với **cùng event ID** sau khi thiết lập chính sách chống trùng.
+1. Record `UNKNOWN`, never defaulting to `NACKED` or `NOT_SENT`.
+2. Throttle or stop emitting more to prevent attempt pileups.
+3. Inspect connection/channel shutdowns, broker logs, publisher latency, and outstanding events.
+4. On recovery, retry with the **same event ID** once deduplication safeguards are confirmed.
 
-### 9.2. Vì sao giải phóng slot trên timeout cần thận trọng?
+### 9.2. Why Must Releasing Slots on Timeout Be Handled Carefully?
 
-Giải phóng semaphore slot chỉ làm giảm số **attempt được theo dõi trong tiến trình**. Nó **không hủy publish đã được gửi** hoặc rút message khỏi RabbitMQ.
+Releasing a semaphore slot only reduces the count of **attempts tracked in-process**. It **does not cancel an already-sent publish** or pull a message out of RabbitMQ.
 
-Nếu cứ “timeout → giải phóng slot → gửi ngay message khác” khi broker không có confirm, số publish thực tế chưa được xử lý có thể tăng không giới hạn **dù `pending.size() <= maxInFlight`**. Do đó muốn có **giới hạn thực sự về hoạt động đang diễn ra**, cần:
+If you naively do "timeout → release slot → immediately send another message" while the broker stops confirming, the actual number of unprocessed publishes can grow without bound **even while `pending.size() <= maxInFlight`**. Therefore, to maintain a **true bound on in-flight work**:
 
-- dừng cấp thêm attempt khi hàng loạt confirm timeout;
-- thiết lập lại/fence producer session hoặc connection theo quy trình;
-- lưu durable pending và đối soát các attempt UNKNOWN;
-- chỉ resume khi đã xác nhận cơ chế recovery và giới hạn tổng tải.
+- pause issuing new attempts when confirms time out en masse;
+- reset/fence the producer session or connection per policy;
+- keep durable pending records and reconcile `UNKNOWN` attempts;
+- resume only after confirming recovery and overall load limits.
 
-Ví dụ Java ở mục 7 dùng `accepting=false` khi xảy ra UNKNOWN nhằm minh họa **fail-closed**. Một hệ thống production có thể chọn circuit breaker theo tỷ lệ lỗi và thời gian, nhưng không nên tiếp tục phát vô hạn trong lúc mất khả năng xác nhận.
+The Java example in section 7 sets `accepting=false` on `UNKNOWN` to illustrate **fail-closed** behavior. Production systems may use error-rate and duration-based circuit breakers, yet should never keep publishing endlessly when confirmation capability is lost.
 
-### 9.3. Confirm đến muộn sau retry
+### 9.3. Late Confirms After Retry
 
-Nếu attempt A1 timeout, A2 được gửi lại cùng event và được ACK, rồi A1 cũng ACK:
+If Attempt A1 times out, A2 resends the same event and gets ACKed, and then A1 also ACKs:
 
-- Không được tự xem hai lần ACK là hai sự kiện khác nhau.
-- Cập nhật bảng attempt theo **A1, A2**, còn bảng event chỉ phản ánh logical event `evt-1001`.
-- Consumer vẫn cần kiểm tra `eventId` để tránh side effect trùng.
-- Các late confirms nên được ghi audit để điều chỉnh chính sách timeout và phân tích broker latency.
+- Never treat the two ACKs as two separate business events.
+- Update the attempts table per **A1, A2**, while the events table tracks the single logical event `evt-1001`.
+- Consumers must still check `eventId` to prevent duplicate side effects.
+- Audit late confirms to tune timeout thresholds and analyze broker latency.
 
-## 10. ReturnsCallback, CorrelationData và vấn đề đồng thời
+## 10. ReturnsCallback, CorrelationData, and Concurrency Concerns
 
-`RabbitTemplate` có thể dùng:
+`RabbitTemplate` can use:
 
 ~~~java
 template.setReturnsCallback(returned -> {
@@ -665,69 +665,69 @@ template.setConfirmCallback((correlation, ack, cause) -> {
 });
 ~~~
 
-Các dòng trên minh họa **trong một method có biến `RabbitTemplate template`**, không phải một class độc lập. Chỉ có **một callback loại này trên mỗi `RabbitTemplate`**; đừng để các service khác nhau tùy tiện ghi đè nhau.
+These lines are illustrative **inside a method holding `RabbitTemplate template`**, not a standalone class. Only **one callback of each type exists per `RabbitTemplate`**; never let different services overwrite each other.
 
-Khi cần quản lý từng attempt, dùng `CorrelationData.getFuture()` là cách đơn giản để ghép result. Nếu cả confirms và returns được bật đúng, Spring AMQP đảm bảo returned message được gắn vào `CorrelationData` trước khi future hoàn thành ACK trong điều kiện return callback không chặn quá thời gian đảm bảo của framework.
+When managing individual attempts, `CorrelationData.getFuture()` cleanly pairs outcomes. When confirms and returns are both properly enabled, Spring AMQP populates the returned message on `CorrelationData` before completing the future with ACK, provided the return callback does not block beyond the framework's wait bound.
 
-**Không để callback chặn lâu.** Khi cần gọi database, gửi lại message hoặc chạy logic nặng, đặt một sự kiện trạng thái vào **bounded executor/queue** được giám sát, hoặc để outbox worker thực hiện. Ngay cả khi Spring AMQP hiện đại chạy callback trên executor thay vì raw connection I/O thread, công việc quá lâu vẫn có thể gây backlog, chậm xác nhận và khó hồi phục.
+**Do not block callbacks for long.** When DB calls, resends, or heavy logic are needed, push a status event onto a monitored **bounded executor/queue**, or let an outbox worker handle it. Even though modern Spring AMQP invokes callbacks on an executor rather than the raw connection I/O thread, slow work still causes backlogs, delayed confirmations, and slow recovery.
 
-### 10.1. Nếu future hoàn thành nhưng không có return
+### 10.1. If the Future Completes with No Return
 
-Điều kiện `confirm ACK && returned == null` nói rằng producer **không quan sát thấy basic.return** theo cơ chế cấu hình. Nó không có nghĩa consumer đã xử lý xong.
+The condition `confirm ACK && returned == null` means the producer **observed no `basic.return`** under configured settings. It does not mean the consumer finished processing.
 
-Nếu ứng dụng không bật `mandatory` hoặc không xử lý publisher returns, việc không thấy return không có nhiều giá trị để khẳng định message được định tuyến. Vì vậy cần bảo đảm **cả ba**: correlated confirms, publisher returns, mandatory flag và topology đúng.
+If `mandatory` or publisher returns are disabled, seeing no return proves little about routing. Ensure **all four** are in place: correlated confirms, publisher returns, mandatory flag, and correct topology.
 
-### 10.2. Nếu broker đóng channel vì exchange không tồn tại
+### 10.2. If the Broker Closes the Channel Due to a Non-Existent Exchange
 
-Publish đến exchange không tồn tại có thể khiến broker đóng channel với `404 NOT_FOUND`. Đây **không phải** một basic.return `NO_ROUTE` thông thường. Spring có thể hoàn thành confirm với NACK có reason khi framework phát hiện shutdown, hoặc callback/log thể hiện channel failure. Nếu kết quả đến không đầy đủ, phân loại `UNKNOWN` thay vì đoán.
+Publishing to a missing exchange can cause the broker to close the channel with `404 NOT_FOUND`. This is **not** a standard `NO_ROUTE` `basic.return`. Spring may complete confirms with a reasoned NACK upon detecting shutdown, or callbacks/logs will surface channel failures. When outcomes arrive incomplete, classify as `UNKNOWN` rather than guessing.
 
-## 11. Quan sát production và chọn chỉ số
+## 11. Production Observability and Metric Selection
 
-| Metric | Cách hiểu | Tín hiệu cần báo động |
+| Metric | Interpretation | Alert signal |
 | --- | --- | --- |
-| `publisher_inflight_attempts` | Số attempt hiện đang giữ slot trong instance. | Duy trì gần max lâu, không giảm sau khi broker phục hồi. |
-| `publisher_window_utilization` | `inFlight/maxInFlight`. | Luôn cao kèm confirm latency tăng. |
-| `publisher_confirm_latency_seconds` (p50/p95/p99) | Thời gian từ publish attempt tới confirm. | p99 tăng đột biến so với baseline. |
-| `publisher_confirm_ack_total` | Số ACK từ broker. | Giảm mạnh so với publish attempts. |
-| `publisher_confirm_nack_total` | Số NACK. | Bất kỳ sự gia tăng bất thường nào. |
-| `publisher_return_total` | Số basic.return / unroutable. | Tăng theo route/key/vhost mới triển khai. |
-| `publisher_unknown_total` | Số attempt không có kết quả chắc chắn trước deadline. | Tăng đột biến hoặc kéo dài. |
-| `publisher_backpressure_rejected_total` | Số lượt bị từ chối vì hết slot. | Nguồn cần giảm tốc / outbox backlog tăng. |
-| `outbox_oldest_pending_age_seconds` | Tuổi bản ghi chờ lâu nhất. | Vượt SLA xử lý event. |
-| `outbox_pending_count` | Số event chưa phát xong bền vững. | Tăng liên tục, báo hiệu producer chậm hơn nguồn sinh event. |
-| `publisher_connection_errors_total` | Lỗi connection/channel. | Correlate với broker restart, network, disk/memory alarms. |
+| `publisher_inflight_attempts` | Attempts currently holding slots on an instance. | Stuck near max without draining after broker recovery. |
+| `publisher_window_utilization` | `inFlight/maxInFlight`. | Sustained high utilization paired with rising confirm latency. |
+| `publisher_confirm_latency_seconds` (p50/p95/p99) | Time from publish attempt to confirm. | p99 spikes sharply over baseline. |
+| `publisher_confirm_ack_total` | Broker ACK count. | Drops sharply relative to publish attempts. |
+| `publisher_confirm_nack_total` | NACK count. | Any abnormal increase. |
+| `publisher_return_total` | `basic.return` / unroutable count. | Rises after new route/key/vhost deployments. |
+| `publisher_unknown_total` | Attempts lacking a definitive outcome before deadline. | Sudden spike or sustained elevation. |
+| `publisher_backpressure_rejected_total` | Rejections due to exhausted slots. | Source needs throttling / outbox backlog growing. |
+| `outbox_oldest_pending_age_seconds` | Age of oldest unconfirmed record. | Exceeds event processing SLA. |
+| `outbox_pending_count` | Events not yet durably confirmed. | Climbing steadily, meaning producer lags event generation. |
+| `publisher_connection_errors_total` | Connection/channel failures. | Correlates with broker restarts, network issues, disk/memory alarms. |
 
-Nên bổ sung tracing/log với `eventId`, `attemptId`, exchange, routing key, vhost, queue, confirm result và trạng thái outbox. **Không log toàn bộ payload nhạy cảm** chỉ để tiện tìm lỗi.
+Supplement with traces/logs containing `eventId`, `attemptId`, exchange, routing key, vhost, queue, confirm outcome, and outbox status. **Never log entire sensitive payloads** just for debugging convenience.
 
-### 11.1. Bộ câu hỏi chẩn đoán
+### 11.1. Diagnostic Checklist
 
-1. `inFlight` tăng vì tốc độ publish lớn, hay vì confirm latency kéo dài?
-2. `publisher_confirm_ack_total` vẫn tăng nhưng `publisher_return_total` cũng tăng? Nếu vậy, có thể là **unroutable**, không phải thiếu confirm.
-3. `inFlight` giảm sau timeout nhưng `outbox_pending_count` vẫn tăng? Đây có thể là producer bị tạm dừng để đối soát, đúng với chính sách fail-closed.
-4. Broker có channel bị mở/đóng liên tục, blocked connection hoặc disk alarm không?
-5. Producer chạy nhiều instance: tổng in-flight và tổng backlog có vượt ngân sách của RabbitMQ không?
-6. Message đã CONFIRMED nhưng consumer không xử lý: queue ready/unacknowledged, listener concurrency, ack mode, retry và DLQ có vấn đề gì?
+1. Is `inFlight` climbing because of high publish rate, or prolonged confirm latency?
+2. Is `publisher_confirm_ack_total` rising alongside `publisher_return_total`? If so, the issue is likely **unroutable** messages, not missing confirms.
+3. Did `inFlight` drop after timeouts while `outbox_pending_count` keeps growing? The producer may have paused for reconciliation per fail-closed policy.
+4. Is the broker churning channels, blocking connections, or hitting disk alarms?
+5. Across multiple producer instances, does aggregate in-flight plus backlog exceed RabbitMQ capacity?
+6. Message is `CONFIRMED`, yet consumers aren't processing: check queue `Ready`/`Unacked`, listener concurrency, ack mode, retries, and DLQs.
 
-**Không dùng tỷ lệ ACK của publisher để đo trực tiếp tỷ lệ thành công nghiệp vụ.** Một event có thể được broker chấp nhận nhưng listener thất bại, retry rồi vào DLQ. Hai giai đoạn cần dashboard riêng nhưng có chung event ID để đối chiếu.
+**Never use publisher ACK rate to measure business completion rate.** An event can be broker-accepted while the listener fails, retries, and lands in a DLQ. Both stages need separate dashboards linked by a shared event ID.
 
-## 12. Bài thực hành
+## 12. Hands-On Lab
 
-Thử trên RabbitMQ cục bộ có Management UI và Spring Boot với topology ở mục 6. Không thử phá kết nối hoặc làm tràn pending trên môi trường production.
+Test against local RabbitMQ with Management UI and Spring Boot using section 6's topology. Never disrupt connections or flood pending state in production.
 
-| Bước | Hành động | Kết quả quan sát |
+| Step | Action | Expected observation |
 | --- | --- | --- |
-| 1 | Bật correlated publisher confirms, returns và mandatory. | Có thể nhận ACK/NACK/return theo từng `CorrelationData`. |
-| 2 | Dùng `BoundedConfirmPublisher` với `MAX_IN_FLIGHT=100`, gửi một số event có ID riêng. | `inFlight` tăng khi nhận slot, giảm khi attempt kết thúc. |
-| 3 | Thay limit thành `2` trong môi trường thử nghiệm, phát ít nhất ba request gần nhau khi hai attempt đầu còn chờ. | Request không có slot được trả `REJECTED`, không tự chen thêm future vào bộ nhớ. |
-| 4 | Gửi routing key không có binding tới exchange hợp lệ, với `mandatory=true`. | Returned message có reply code/reason; confirm có thể vẫn ACK, kết quả cuối là `UNROUTABLE`. |
-| 5 | Gửi vào exchange không tồn tại (chỉ trong test). | Channel có thể đóng `NOT_FOUND`; xử lý theo NACK hoặc UNKNOWN tùy tín hiệu thực nhận. |
-| 6 | Dừng RabbitMQ giữa đợt publish. | Có thể có attempt `UNKNOWN`/timeout; producer fail-closed và không tiếp tục phát vô hạn. |
-| 7 | Khởi động lại broker và ứng dụng. | Pending map RAM đã mất; những record `PENDING/UNKNOWN` trong outbox còn để recovery. |
-| 8 | Retry một logical event bằng **cùng eventId** nhưng attemptId mới. | Lịch sử attempt phân biệt được; consumer idempotent không làm side effect trùng. |
-| 9 | Tạm dừng consumer, giữ queue tồn tại, rồi publish. | Publisher vẫn có thể nhận confirm ACK; queue có thể chứa message ready, chưa có consumer ACK. |
-| 10 | Thử payload/schema lỗi phía consumer và cấu hình DLQ. | Đây là lỗi tiêu thụ **sau publish**, không biến publisher ACK thành NACK. |
+| 1 | Enable correlated publisher confirms, returns, and mandatory. | Can receive ACK/NACK/return per `CorrelationData`. |
+| 2 | Use `BoundedConfirmPublisher` with `MAX_IN_FLIGHT=100` and send events with distinct IDs. | `inFlight` rises on slot acquisition and drops when attempts finish. |
+| 3 | Lower limit to `2` in test and fire at least three concurrent requests while the first two wait. | Overflow requests immediately return `REJECTED` without piling futures into memory. |
+| 4 | Send an unbound routing key to a valid exchange with `mandatory=true`. | Returned message carries reply code/reason; confirm may still ACK, final state is `UNROUTABLE`. |
+| 5 | Send to a non-existent exchange (test only). | Channel closes with `NOT_FOUND`; handled as NACK or `UNKNOWN` per received signals. |
+| 6 | Stop RabbitMQ mid-publish batch. | `UNKNOWN`/timeout attempts occur; producer fails closed and stops emitting endlessly. |
+| 7 | Restart broker and application. | In-memory pending map is gone; `PENDING`/`UNKNOWN` outbox records remain for recovery. |
+| 8 | Retry one logical event with the **same `eventId`** and a new `attemptId`. | Attempt history stays distinct; idempotent consumer avoids duplicate side effects. |
+| 9 | Stop consumer, keep queue intact, and publish. | Publisher still gets confirm ACK; queue holds `Ready` messages without consumer ACK. |
+| 10 | Send an invalid payload/schema to the consumer with DLQ configured. | Consumer-side failure **after publish**; does not flip publisher ACK into NACK. |
 
-### Phiếu ghi kết quả
+### Lab Observation Sheet
 
 ~~~text
 RabbitMQ / Spring AMQP version:
@@ -746,69 +746,69 @@ late confirm detected?:
 consumer redelivery / idempotency result:
 ~~~
 
-Một bài test đúng nên tạo **tải đủ dài** để thấy cửa sổ in-flight, chứ không chỉ gửi từng message rồi đợi confirm đồng bộ. Đồng thời phải đo **tuổi backlog trong outbox**: việc producer luôn giữ đúng trần 100 không có nghĩa event được giao đúng hạn nếu tốc độ sinh sự kiện cao hơn tốc độ broker xác nhận.
+A proper test must generate **sustained load long enough** to exercise the in-flight window, rather than synchronously sending and waiting one message at a time. Also measure **outbox backlog age**: holding a steady cap of 100 does not mean events ship on time if event creation outpaces broker confirmation throughput.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-**“`CorrelationData` tự giới hạn số message chưa confirm.”** Không. Nó liên kết kết quả với attempt; giới hạn window cần được ứng dụng thiết kế, chẳng hạn semaphore cộng backpressure.
+**"`CorrelationData` automatically caps unconfirmed messages."** No. It correlates results to attempts; window bounds must be implemented by the app, e.g., semaphore plus backpressure.
 
-**“`channelCacheSize=100` nghĩa là producer chỉ giữ được 100 publish in-flight.”** Không. Kích thước cache channel và số logical event chờ confirm là hai khái niệm khác nhau.
+**"`channelCacheSize=100` means the producer holds at most 100 in-flight publishes."** No. Channel cache size and logical unconfirmed events are two different concepts.
 
-**“Khi future timeout, message chắc chắn thất bại và có thể tạo event ID mới.”** Không. Outcome là `UNKNOWN`; message có thể đã được broker chấp nhận. Retry cùng logical event ID.
+**"When a future times out, the message definitely failed so we can mint a new event ID."** No. Outcome is `UNKNOWN`; the broker may have accepted it. Retry with the same logical event ID.
 
-**“Xóa record pending ngay sau `convertAndSend` để tránh tốn DB.”** Sai với event quan trọng. Phải đợi đủ tín hiệu để kết luận giai đoạn publish hoặc lưu trạng thái cần đối soát.
+**"Delete pending records right after `convertAndSend` to save DB space."** Wrong for critical events. Wait for definitive publish signals or retain state for reconciliation.
 
-**“ACK nghĩa là được định tuyến và consumer đã xử lý.”** Sai. ACK publisher có thể đi cùng basic.return, và consumer ACK là tín hiệu riêng.
+**"ACK means routed and processed by the consumer."** Wrong. A publisher ACK can accompany `basic.return`, and consumer ACK is a separate signal.
 
-**“Gắn `messageId` vào payload thì broker tự deduplicate.”** Sai. RabbitMQ AMQP 0-9-1 không mặc nhiên bỏ thông điệp trùng ID; consumer cần idempotency.
+**"Setting `messageId` on the payload makes the broker deduplicate automatically."** Wrong. RabbitMQ AMQP 0-9-1 does not drop duplicate IDs by default; consumers require idempotency.
 
-**“Dùng `ConcurrentHashMap` là lưu được trạng thái chờ sau crash.”** Sai. Map chỉ nằm trong heap; cần outbox/database bền vững nếu nghiệp vụ không được mất event.
+**"Using `ConcurrentHashMap` preserves pending state across crashes."** Wrong. An in-memory map lives on the heap; use a durable outbox/database when events must not be lost.
 
-**“Khi deadline hết, giải phóng slot và gửi tiếp vô hạn vẫn giữ được giới hạn.”** Sai. Chỉ giới hạn số **entry RAM** còn thấy; broker có thể còn xử lý những attempt đã timeout. Cần fail-closed/fence và reconcile.
+**"When a deadline expires, releasing the slot and sending endlessly still enforces the cap."** Wrong. It only caps **visible RAM entries**; the broker may still be processing timed-out attempts. Fail-closed/fencing and reconciliation are needed.
 
-**“Retry ngay trong callback NACK sẽ tốt hơn.”** Không hẳn. Callback có thể chạy trên executor của connection factory; blocking I/O hoặc retry không giới hạn sẽ gây nghẽn xử lý confirms. Đưa retry vào worker có backoff và giới hạn.
+**"Retrying right inside the NACK callback is better."** Not always. Callbacks can run on the connection factory executor; blocking I/O or unbounded retries stall confirm handling. Offload retries to workers with backoff and caps.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Vì sao producer cần giới hạn số attempt chưa confirm, dù `convertAndSend` thường trả về nhanh?
+**Question 1.** Why must a producer bound unconfirmed attempts even though `convertAndSend` usually returns quickly?
 
-**Trả lời:** Vì confirms bất đồng bộ. Nếu broker chậm, mỗi attempt chưa kết thúc giữ future/state; không giới hạn sẽ tạo áp lực heap, callback và backlog.
+**Answer:** Because confirms are asynchronous. When the broker slows down, every unfinished attempt retains futures/state; without a bound, heap pressure, callbacks, and backlogs grow uncontrollably.
 
-**Câu 2.** `maxInFlight=50` của publisher và `prefetch=50` của listener có cùng ý nghĩa không?
+**Question 2.** Do publisher `maxInFlight=50` and listener `prefetch=50` mean the same thing?
 
-**Trả lời:** Không. `maxInFlight` giới hạn lượt publish đang theo dõi ở **producer**; `prefetch` giới hạn delivery chưa ACK ở **consumer**.
+**Answer:** No. `maxInFlight` caps tracked publish attempts on the **producer**; `prefetch` caps unacked deliveries on the **consumer**.
 
-**Câu 3.** Có confirm ACK nhưng `CorrelationData.getReturned()` chứa `NO_ROUTE`. Event nên có trạng thái gì?
+**Question 3.** Confirm is ACK, yet `CorrelationData.getReturned()` holds `NO_ROUTE`. What state should the event enter?
 
-**Trả lời:** `UNROUTABLE`; ACK không tự chứng minh message đã tới queue nghiệp vụ. Cần sửa topology/routing.
+**Answer:** `UNROUTABLE`; an ACK does not prove the message reached a business queue. Fix topology/routing.
 
-**Câu 4.** Event `evt-1001` bị timeout rồi retry. Giữ ID nào và đổi ID nào?
+**Question 4.** Event `evt-1001` timed out and is retried. Which ID stays constant and which changes?
 
-**Trả lời:** Giữ `eventId/messageId=evt-1001`, tạo **attemptId mới** cho lượt publish mới. Consumer dùng event ID để chống trùng.
+**Answer:** Keep `eventId/messageId=evt-1001`, and generate a **new `attemptId`** for the new publish attempt. Consumers use the event ID to deduplicate.
 
-**Câu 5.** Khi hết slot, có nên tiếp tục xếp mọi event vào một `LinkedBlockingQueue` không giới hạn trong RAM?
+**Question 5.** When slots are full, should you keep queueing all events into an unbounded `LinkedBlockingQueue` in RAM?
 
-**Trả lời:** Không. Cần backpressure hoặc queue có giới hạn, ưu tiên giữ backlog trong outbox bền vững và chỉ claim thêm khi còn slot.
+**Answer:** No. Apply backpressure or bounded queues, preferring durable outbox storage for backlogs and claiming work only when slots are free.
 
-**Câu 6.** Vì sao timeout không được coi là broker NACK?
+**Question 6.** Why must timeouts not be treated as broker NACKs?
 
-**Trả lời:** Timeout chỉ nói producer **không nhận được kết quả trong thời hạn**; broker có thể đã chấp nhận message. NACK là phản hồi tiêu cực thực sự.
+**Answer:** A timeout only says the producer **received no result within the deadline**; the broker may have accepted the message. A NACK is an explicit negative confirmation.
 
-**Câu 7.** Tại sao outbox cần lưu `attemptId` riêng với `eventId`?
+**Question 7.** Why must an outbox store `attemptId` separately from `eventId`?
 
-**Trả lời:** Để audit từng lượt gửi, gắn đúng confirm muộn và bảo vệ state hiện tại khỏi callback của attempt đã hết hạn.
+**Answer:** To audit each send attempt, attribute late confirms accurately, and protect current state from stale callbacks belonging to expired attempts.
 
-**Câu 8.** Khi đã có durable outbox và publisher confirms, còn cần idempotent `@RabbitListener` không?
+**Question 8.** With a durable outbox and publisher confirms in place, do you still need an idempotent `@RabbitListener`?
 
-**Trả lời:** Vẫn cần. Retry sau UNKNOWN hoặc consumer redelivery do mất ACK có thể gây giao trùng; outbox không tạo exactly-once side effect.
+**Answer:** Yes. Retries after `UNKNOWN` or consumer redeliveries from lost ACKs can still produce duplicates; an outbox does not create exactly-once side effects.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring AMQP — AmqpTemplate: Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData.getFuture()`, returned message, callback và giới hạn của xác nhận.
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, confirms/returns và channel cache.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ngữ nghĩa ACK/NACK, confirm latency, queue persistence và quorum confirmations.
-- [RabbitMQ — Reliable Publishing with Publisher Confirms, Java](https://www.rabbitmq.com/tutorials/tutorial-seven-java): so sánh xác nhận từng message, theo batch và xử lý bất đồng bộ.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): xác nhận, xử lý unroutable, connection blocking và các cơ chế độ tin cậy phía publisher.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, listener acknowledgment và xử lý lỗi trong hệ sinh thái Spring.
+- [Spring AMQP — AmqpTemplate: Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, `CorrelationData.getFuture()`, returned messages, callbacks, and confirm limits.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, confirms/returns, and channel cache.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK semantics, confirm latency, queue persistence, and quorum confirmations.
+- [RabbitMQ — Reliable Publishing with Publisher Confirms, Java](https://www.rabbitmq.com/tutorials/tutorial-seven-java): per-message, batch, and asynchronous confirm handling compared.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): confirmations, unroutable handling, connection blocking, and publisher reliability mechanisms.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, listener acknowledgments, and error handling in the Spring ecosystem.
 
-**Ghi nhớ:** **Publisher confirms bất đồng bộ cần một cửa sổ in-flight có giới hạn** để tránh tích lũy future và trạng thái chờ vô hạn. `Semaphore` hoặc bounded worker pool chỉ giải quyết **điều tiết trong RAM**; với sự kiện nghiệp vụ quan trọng, phải có **outbox bền vững** lưu event ID, attempt ID và trạng thái `PENDING/WAITING_CONFIRM/CONFIRMED/UNROUTABLE/NACKED/UNKNOWN`. Khi confirm mất hoặc quá hạn, **không đoán message chưa gửi**: tạm dừng, đối soát và retry cùng event ID, kết hợp publisher returns, định tuyến đúng, `@RabbitListener` idempotent, consumer ACK, retry/dead-letter và quan sát hệ thống để xử lý bất đồng bộ đáng tin cậy.
+**Key Takeaway:** **Asynchronous publisher confirms require a bounded in-flight window** to prevent unbounded accumulation of futures and pending state. A `Semaphore` or bounded worker pool only solves **in-RAM throttling**; for critical business events, pair it with a **durable outbox** storing `eventId`, `attemptId`, and states `PENDING/WAITING_CONFIRM/CONFIRMED/UNROUTABLE/NACKED/UNKNOWN`. When confirms are lost or expire, **never guess the message wasn't sent**: pause, reconcile, and retry with the same `eventId`, combining publisher returns, accurate routing, idempotent `@RabbitListener`s, consumer ACKs, retry/dead-lettering, and system observability for reliable asynchronous processing.

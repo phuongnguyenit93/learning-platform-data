@@ -1,35 +1,35 @@
-# JDBC backend: mô hình khóa theo application, profile và label
+# JDBC Backend: Key Model by Application, Profile, and Label
 
-Spring Cloud Config Server thường lấy cấu hình từ Git, nhưng trong một số hệ thống tổ chức muốn lưu cấu hình trong cơ sở dữ liệu quan hệ. JDBC backend cho phép Config Server truy vấn các property theo thông tin application, profile và label mà client yêu cầu. Mỗi property được biểu diễn thành một dòng dữ liệu, nhờ đó có thể quản lý cấu hình bằng schema, SQL, quyền truy cập và quy trình vận hành của database.
+Spring Cloud Config Server usually fetches configuration from Git, but in some systems organizations prefer to store configuration in a relational database. The JDBC backend allows Config Server to query properties based on the application, profile, and label requested by the client. Each property is represented as a row of data, making it possible to manage configuration using database schemas, SQL, access permissions, and database operational workflows.
 
-Điểm quan trọng khi thiết kế là xác định đúng khóa của một property. Một key như `orders.timeout` có thể có giá trị khác nhau giữa `order-service` và `payment-service`, giữa `dev` và `prod`, hoặc giữa hai phiên bản cấu hình. Vì vậy, chỉ dùng tên property làm khóa là không đủ. Mô hình cần phân biệt application, profile, label và key; đồng thời phải quy định cách cập nhật, truy vết và rollback dữ liệu.
+A critical design point is identifying the key of a property properly. A key such as `orders.timeout` can have different values between `order-service` and `payment-service`, between `dev` and `prod`, or between two configuration versions. Therefore, using only the property name as the key is insufficient. The model must distinguish application, profile, label, and key, while also defining how data is updated, traced, and rolled back.
 
-## 1. JDBC backend phù hợp khi nào?
+## 1. When Is the JDBC Backend Suitable?
 
-JDBC backend phù hợp khi tổ chức đã có nền tảng database và cần lưu cấu hình theo mô hình dữ liệu quan hệ, ví dụ:
+The JDBC backend is suitable when an organization already operates a database platform and needs to store configuration in a relational data model, for example:
 
-- Một nhóm vận hành muốn quản lý cấu hình qua quy trình database migration và phân quyền SQL.
-- Cấu hình được tạo hoặc cập nhật bởi một hệ thống quản trị nội bộ đã làm việc với database.
-- Cần truy vấn, báo cáo hoặc kiểm toán các thay đổi cấu hình bằng công cụ database hiện có.
-- Hạ tầng yêu cầu cấu hình được lưu trong database có backup, replication và quy trình khôi phục riêng.
+- An operations team wants to manage configuration through database migration workflows and SQL permissions.
+- Configuration is generated or updated by an internal administration system that already works with a database.
+- Configuration changes need to be queried, reported on, or audited using existing database tooling.
+- Infrastructure requires configuration to reside in a database with its own backups, replication, and recovery procedures.
 
-Git thường thuận tiện hơn khi cần review theo diff, branch, tag và lịch sử commit. JDBC phù hợp khi database là nguồn dữ liệu được quản trị chính thức và tổ chức đã có quy trình kiểm soát thay đổi tương ứng. Việc chuyển từ Git sang JDBC không tự động mang theo lịch sử commit, mô hình pull request hoặc quy tắc merge; cần thiết kế các cơ chế tương đương nếu chúng vẫn cần thiết.
+Git is generally more convenient when diff-based reviews, branches, tags, and commit history are needed. JDBC fits when a database is the officially governed data source and the organization already has corresponding change-control workflows. Switching from Git to JDBC does not automatically carry over commit history, pull request workflows, or merge rules; equivalent mechanisms must be designed if they are still required.
 
-## 2. Mô hình một dòng cho một property
+## 2. The One-Row-Per-Property Model
 
-JDBC backend tiêu chuẩn sử dụng truy vấn trả về hai cột `KEY` và `VALUE`. Các tham số truy vấn lần lượt xác định `APPLICATION`, `PROFILE` và `LABEL`.
+The standard JDBC backend uses a query that returns two columns: `KEY` and `VALUE`. Query parameters sequentially specify `APPLICATION`, `PROFILE`, and `LABEL`.
 
-Mô hình dữ liệu cơ bản:
+Basic data model:
 
-| Cột | Ý nghĩa | Ví dụ |
+| Column | Meaning | Example |
 |---|---|---|
-| `APPLICATION` | Tên ứng dụng yêu cầu cấu hình | `order-service` |
-| `PROFILE` | Profile đang được phân giải | `prod` |
-| `LABEL` | Nhãn phiên bản cấu hình | `release-2026.11` |
-| `KEY` | Tên property trong Spring | `orders.timeout` |
-| `VALUE` | Giá trị của property | `5s` |
+| `APPLICATION` | Name of the application requesting configuration | `order-service` |
+| `PROFILE` | Profile being resolved | `prod` |
+| `LABEL` | Configuration version label | `release-2026.11` |
+| `KEY` | Property name in Spring | `orders.timeout` |
+| `VALUE` | Property value | `5s` |
 
-Một dòng dữ liệu hoàn chỉnh có thể đọc như sau:
+A complete row of data can be read as follows:
 
 ```text
 APPLICATION    = order-service
@@ -39,9 +39,9 @@ KEY            = orders.timeout
 VALUE          = 5s
 ```
 
-Như vậy, cùng một `KEY` có thể xuất hiện nhiều lần nếu application, profile hoặc label khác nhau. Khóa duy nhất nên bao gồm cả bốn thành phần `APPLICATION`, `PROFILE`, `LABEL` và `KEY`.
+Thus, the same `KEY` can appear multiple times if the application, profile, or label differs. The unique key should include all four components: `APPLICATION`, `PROFILE`, `LABEL`, and `KEY`.
 
-Ví dụ dữ liệu cho cùng một property ở hai môi trường và hai label:
+Example data for the same property across two environments and two labels:
 
 | APPLICATION | PROFILE | LABEL | KEY | VALUE |
 |---|---|---|---|---|
@@ -50,11 +50,11 @@ Ví dụ dữ liệu cho cùng một property ở hai môi trường và hai lab
 | `order-service` | `prod` | `release-2026.11` | `orders.timeout` | `5s` |
 | `payment-service` | `prod` | `release-2026.11` | `orders.timeout` | `8s` |
 
-Mỗi bộ application/profile/label tạo thành một không gian tên riêng. Vì thế, `orders.timeout` của `payment-service` không ghi đè property cùng tên của `order-service`.
+Each application/profile/label tuple forms a distinct namespace. Consequently, `orders.timeout` for `payment-service` does not override the property of the same name for `order-service`.
 
-## 3. Thiết kế bảng và khóa chính
+## 3. Table and Primary Key Design
 
-Một schema minh họa cho PostgreSQL:
+An illustrative schema for PostgreSQL:
 
 ```sql
 CREATE TABLE config_properties (
@@ -70,7 +70,7 @@ CREATE INDEX idx_config_properties_lookup
     ON config_properties (application, profile, label);
 ```
 
-Tên `property_key` và `property_value` tránh phụ thuộc vào việc database có coi `KEY` hoặc `VALUE` là từ khóa đặc biệt hay không. Truy vấn JDBC có thể đặt alias để trả về đúng tên cột mà Config Server mong đợi:
+Naming the columns `property_key` and `property_value` avoids depending on whether a database treats `KEY` or `VALUE` as reserved keywords. The JDBC query can use aliases to return the exact column names expected by Config Server:
 
 ```sql
 SELECT
@@ -82,9 +82,9 @@ WHERE application = ?
   AND label = ?
 ```
 
-Ví dụ dùng alias có dấu nháy kép theo cú pháp PostgreSQL. Với MySQL, SQL Server, Oracle hoặc database khác, hãy điều chỉnh cách quote identifier và alias theo dialect. Điều kiện quan trọng là kết quả truy vấn phải cung cấp hai cột có nhãn `KEY` và `VALUE` theo cách JDBC driver trả về.
+This example uses double-quoted aliases following PostgreSQL syntax. For MySQL, SQL Server, Oracle, or other databases, adjust identifier quoting and aliasing according to the dialect. The essential requirement is that the query result provides two columns labeled `KEY` and `VALUE` as returned by the JDBC driver.
 
-Nếu dùng đúng schema mặc định với tên bảng `PROPERTIES` và cột `APPLICATION`, `PROFILE`, `LABEL`, `KEY`, `VALUE`, truy vấn thường có dạng:
+If using the default schema with table name `PROPERTIES` and columns `APPLICATION`, `PROFILE`, `LABEL`, `KEY`, `VALUE`, the query typically takes the form:
 
 ```sql
 SELECT KEY, VALUE
@@ -94,13 +94,13 @@ WHERE APPLICATION = ?
   AND LABEL = ?
 ```
 
-`KEY` có thể là từ khóa hoặc tên cần quote ở một số database. Khi gặp lỗi cú pháp, dùng tên cột riêng như `PROPERTY_KEY` và `PROPERTY_VALUE`, sau đó cấu hình SQL tùy chỉnh cùng alias phù hợp với database.
+`KEY` may be a reserved keyword or require quoting in some databases. When encountering syntax errors, use separate column names such as `PROPERTY_KEY` and `PROPERTY_VALUE`, then configure custom SQL with aliases appropriate for the database.
 
-Khóa chính tổng hợp ngăn hai dòng có cùng application/profile/label/key tồn tại đồng thời. Index theo ba cột đầu hỗ trợ truy vấn theo bộ định tuyến cấu hình. Với bảng lớn, kiểm tra execution plan và số dòng trả về; tránh truy vấn toàn bảng rồi lọc trong Java.
+The composite primary key prevents two rows with the same application/profile/label/key from existing simultaneously. The index on the first three columns supports lookups by the configuration routing key. For large tables, inspect execution plans and returned row counts; avoid full table scans followed by filtering in Java.
 
-## 4. Cấu hình Config Server kết nối JDBC
+## 4. Configuring Config Server for a JDBC Connection
 
-Config Server cần dependency cho JDBC và driver của database. Với Maven, các dependency cốt lõi có thể gồm:
+Config Server requires the JDBC dependency and the database driver. With Maven, the core dependencies may include:
 
 ```xml
 <dependencies>
@@ -122,9 +122,9 @@ Config Server cần dependency cho JDBC và driver của database. Với Maven, 
 </dependencies>
 ```
 
-Quản lý phiên bản Spring Boot và Spring Cloud bằng các BOM tương thích với nhau. Nếu dùng MySQL, Oracle hoặc SQL Server, thay driver PostgreSQL bằng driver phù hợp.
+Manage Spring Boot and Spring Cloud versions using mutually compatible BOMs. If using MySQL, Oracle, or SQL Server, replace the PostgreSQL driver with the appropriate driver.
 
-Ví dụ `application.yml` của Config Server:
+Example Config Server `application.yml`:
 
 ```yaml
 spring:
@@ -152,21 +152,21 @@ spring:
               AND label = ?
 ```
 
-Profile `jdbc` kích hoạt JDBC environment repository. Nếu Config Server cần chạy thêm profile khác, hãy khai báo các active profile theo cú pháp Spring Boot tương ứng và xác nhận JDBC repository vẫn được kích hoạt. `spring.datasource` cung cấp kết nối database cho repository.
+The `jdbc` profile activates the JDBC environment repository. If Config Server needs to run additional profiles, declare the active profiles using the corresponding Spring Boot syntax and verify that the JDBC repository remains enabled. `spring.datasource` supplies the database connection for the repository.
 
-Các placeholder `${CONFIG_DB_USERNAME}` và `${CONFIG_DB_PASSWORD}` cần được cấp từ secret manager hoặc môi trường triển khai. Không ghi username/password thật vào repository cấu hình hoặc commit trong source code.
+Placeholders `${CONFIG_DB_USERNAME}` and `${CONFIG_DB_PASSWORD}` must be supplied by a secret manager or deployment environment. Do not write real usernames/passwords into configuration repositories or commit them in source code.
 
-Thuộc tính `spring.cloud.config.server.jdbc.sql` cho phép thay đổi truy vấn. Truy vấn nhận ba tham số theo thứ tự application, profile và label; giữ placeholder `?` để JDBC bind tham số. Không nối trực tiếp giá trị từ URL request vào chuỗi SQL.
+The `spring.cloud.config.server.jdbc.sql` property allows customizing the query. The query takes three parameters in the order application, profile, and label; keep the `?` placeholders so JDBC binds parameters safely. Do not concatenate values from request URLs directly into SQL strings.
 
-## 5. Client chọn application, profile và label
+## 5. Client Selection of Application, Profile, and Label
 
-Config Client vẫn yêu cầu cấu hình theo endpoint Environment quen thuộc:
+Config Clients still request configuration via the familiar Environment endpoint:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ví dụ client khai báo:
+Example client declaration:
 
 ```yaml
 spring:
@@ -181,7 +181,7 @@ spring:
       label: release-2026.11
 ```
 
-Khi khởi động, client yêu cầu cấu hình với:
+At startup, the client requests configuration with:
 
 ```text
 application = order-service
@@ -189,13 +189,13 @@ profile     = prod
 label       = release-2026.11
 ```
 
-JDBC backend dùng ba thông tin này trong truy vấn để lấy các dòng property tương ứng. Nếu client thay profile thành `dev`, server truy vấn tập dòng `order-service/dev/release-2026.11`. Nếu đổi label, server truy vấn partition label khác trong cùng database.
+The JDBC backend uses these three values in the query to fetch matching property rows. If the client changes the profile to `dev`, the server queries the row set `order-service/dev/release-2026.11`. If the label changes, the server queries a different label partition within the same database.
 
-Trong JDBC backend, label là giá trị định danh phiên bản do hệ thống quy ước. Nó không tự động là Git branch hoặc Git tag vì không có Git repository tham gia vào backend này. Có thể dùng các tên như `main`, `release-2026.11` hoặc `config-v42`, miễn là client và dữ liệu database thống nhất cùng quy ước.
+In the JDBC backend, a label is a version identifier defined by system convention. It is not automatically a Git branch or Git tag because no Git repository is involved in this backend. Names such as `main`, `release-2026.11`, or `config-v42` can be used as long as clients and database data follow the same convention.
 
-## 6. Ví dụ ghi và truy vấn dữ liệu
+## 6. Example Data Insertion and Queries
 
-Thêm các property cho `order-service`:
+Insert properties for `order-service`:
 
 ```sql
 INSERT INTO config_properties
@@ -206,7 +206,7 @@ VALUES
     ('order-service', 'prod', 'release-2026.11', 'feature.bulk-import-enabled', 'false');
 ```
 
-Truy vấn trực tiếp để xác nhận dữ liệu:
+Query directly to verify the data:
 
 ```sql
 SELECT property_key, property_value
@@ -217,7 +217,7 @@ WHERE application = 'order-service'
 ORDER BY property_key;
 ```
 
-Config Server chạy SQL đã cấu hình với các tham số request và chuyển kết quả thành property source. Response Environment có thể chứa các key như:
+Config Server executes the configured SQL with the request parameters and transforms the result into a property source. The Environment response can contain keys such as:
 
 ```json
 {
@@ -237,35 +237,35 @@ Config Server chạy SQL đã cấu hình với các tham số request và chuy�
 }
 ```
 
-Response thực tế có thể khác về tên property source và cách trình bày; `jdbc` ở đây là tên minh họa. Hãy xác minh các key trong `source` của property source thay vì dựa vào tên nguồn ở ví dụ.
+The actual response may differ in property source name and formatting; `jdbc` here is an illustrative name. Verify the keys inside the property source's `source` rather than relying on the example source name.
 
-## 7. Quy ước cấu hình dùng chung và kế thừa
+## 7. Shared Configuration and Inheritance Conventions
 
-Git backend có quy ước tệp như `application.yml`, `application-prod.yml`, `order-service.yml` và `order-service-prod.yml`. JDBC backend lưu các dòng theo khóa application/profile/label/key, vì vậy không nên giả định rằng một hàng có `APPLICATION='application'` sẽ tự động được ghép vào cấu hình riêng của mọi dịch vụ giống hệt `application.yml` của Git.
+The Git backend has file conventions such as `application.yml`, `application-prod.yml`, `order-service.yml`, and `order-service-prod.yml`. The JDBC backend stores rows keyed by application/profile/label/key, so do not assume that a row with `APPLICATION='application'` will automatically be merged into every service's specific configuration identically to Git's `application.yml`.
 
-Nếu cần cấu hình dùng chung, hãy chọn và tài liệu hóa một cơ chế rõ ràng:
+If shared configuration is needed, choose and document an explicit mechanism:
 
-- Lưu bản sao các baseline nhỏ trong từng application khi số lượng dịch vụ ít và cần đơn giản.
-- Dùng database view hoặc truy vấn tùy chỉnh để kết hợp scope dùng chung và scope riêng, đồng thời quy định rõ key trùng nhau được ưu tiên thế nào.
-- Triển khai `EnvironmentRepository` tùy chỉnh nếu cần nhiều lớp cấu hình, nhiều nguồn hoặc quy tắc hợp nhất phức tạp.
-- Dùng composite repository nếu muốn kết hợp nhiều backend theo cơ chế mà Spring Cloud Config hỗ trợ.
+- Store copies of small baselines per application when the number of services is small and simplicity is preferred.
+- Use a database view or custom query to combine shared and specific scopes, while clearly specifying how duplicate keys take precedence.
+- Implement a custom `EnvironmentRepository` if multiple configuration layers, multiple sources, or complex merging rules are required.
+- Use a composite repository if you want to combine multiple backends through the mechanism supported by Spring Cloud Config.
 
-Với truy vấn trả về các key trùng tên từ nhiều scope, cần xác định thứ tự và cách tạo property source một cách tường minh. Không phụ thuộc vào thứ tự dòng ngẫu nhiên của database. Kiểm tra response Environment để xác nhận nguồn nào thắng và thử với key trùng giữa baseline và application-specific config.
+For queries returning duplicate keys from multiple scopes, define ordering and property source creation explicitly. Do not rely on arbitrary database row ordering. Inspect the Environment response to verify which source wins and test duplicate keys between baseline and application-specific config.
 
-## 8. Kiểu dữ liệu và chuyển đổi ở Config Client
+## 8. Data Types and Conversion on the Config Client
 
-Trong bảng JDBC, `VALUE` thường được lưu dưới dạng chuỗi. Config Server trả property source cho client; Spring Boot chuyển đổi giá trị khi bind vào kiểu Java tương ứng.
+In the JDBC table, `VALUE` is typically stored as a string. Config Server returns property sources to the client; Spring Boot converts values when binding them to the corresponding Java types.
 
-Ví dụ dữ liệu:
+Example data:
 
-| KEY | VALUE | Kiểu Java phía client |
+| KEY | VALUE | Client-Side Java Type |
 |---|---|---|
 | `orders.timeout` | `5s` | `java.time.Duration` |
 | `orders.max-items` | `20` | `int` |
 | `feature.bulk-import-enabled` | `false` | `boolean` |
 | `upload.max-size` | `10MB` | `org.springframework.util.unit.DataSize` |
 
-Bean cấu hình có thể dùng `@ConfigurationProperties`:
+Configuration beans can use `@ConfigurationProperties`:
 
 ```java
 import java.time.Duration;
@@ -279,21 +279,21 @@ public record OrderProperties(
 }
 ```
 
-Nếu `VALUE` chứa chuỗi không thể chuyển đổi, ví dụ `five seconds` cho một `Duration`, client có thể lỗi khi bind hoặc dùng logic xử lý không như mong đợi. Nên kiểm tra kiểu và miền giá trị trước khi cập nhật database; không đợi đến lúc nhiều client khởi động mới phát hiện lỗi.
+If `VALUE` contains an unconvertible string, such as `five seconds` for a `Duration`, the client may fail binding or apply unexpected processing logic. Validate types and value ranges before updating the database; do not wait until multiple clients start up to discover errors.
 
-## 9. Quản lý label và phiên bản cấu hình trong database
+## 9. Managing Labels and Configuration Versions in the Database
 
-Vì JDBC backend không có branch/tag như Git, tổ chức cần quy ước label và quy trình phát hành riêng. Một cách làm là tạo label bất biến cho từng bản phát hành:
+Because the JDBC backend does not have branches/tags like Git, the organization needs its own label convention and release workflow. One approach is creating immutable labels for each release:
 
 ```text
-dev                 -> dữ liệu thử nghiệm đang phát triển
-release-2026.11     -> bộ cấu hình đã duyệt cho một đợt phát hành
-release-2026.12     -> bộ cấu hình của đợt tiếp theo
+dev                 -> test data under development
+release-2026.11     -> approved configuration set for a release
+release-2026.12     -> configuration set for the next release
 ```
 
-Không sửa trực tiếp dữ liệu của label production đã phát hành nếu cần khả năng tái lập. Thay đổi tạo label mới, kiểm tra bằng HTTP request và sau đó cập nhật client hoặc deployment để sử dụng label mới.
+Do not edit data of an already released production label in place if reproducibility is required. Instead, create a new label, verify it with an HTTP request, and then update clients or deployments to use the new label.
 
-Có thể thêm bảng audit để ghi lại ai thay đổi, lúc nào, key nào, giá trị cũ/mới và lý do:
+You can add an audit table to record who changed what, when, which key, old/new values, and the reason:
 
 ```sql
 CREATE TABLE config_property_audit (
@@ -310,87 +310,87 @@ CREATE TABLE config_property_audit (
 );
 ```
 
-Bảng audit này là ví dụ thiết kế riêng, không được Spring Cloud Config tự tạo. Hệ thống ghi cấu hình cần ghi audit trong cùng transaction với thay đổi dữ liệu hoặc dùng cơ chế outbox phù hợp để tránh trường hợp dữ liệu đã đổi nhưng không có dấu vết.
+This audit table is a custom design example and is not created automatically by Spring Cloud Config. The system writing configuration should record audit entries within the same transaction as data changes or use an appropriate outbox mechanism to prevent data changing without an audit trail.
 
-## 10. Bảo mật và vận hành database
+## 10. Database Security and Operations
 
-Config Server trở thành client có quyền đọc dữ liệu cấu hình. Tài khoản database nên chỉ có quyền `SELECT` trên bảng cần thiết. Một dịch vụ quản trị riêng có thể được cấp quyền ghi thông qua quy trình đã kiểm soát; không cấp quyền `UPDATE` hoặc `DELETE` rộng cho mọi ứng dụng.
+Config Server becomes a client with permission to read configuration data. The database account should have only `SELECT` privileges on the required tables. A separate administrative service can be granted write privileges through a controlled workflow; do not grant broad `UPDATE` or `DELETE` permissions to every application.
 
-Các điểm cần bảo vệ:
+Areas to protect:
 
-- Dùng TLS khi kết nối database qua mạng và xác minh chứng chỉ theo chính sách của nền tảng.
-- Lưu database credentials trong secret manager; luân chuyển định kỳ và giới hạn quyền.
-- Phân quyền theo schema hoặc view nếu các nhóm ứng dụng không được đọc cấu hình của nhau.
-- Không lưu secret dạng rõ nếu database hoặc người vận hành không được phép xem chúng; ưu tiên secret manager chuyên dụng.
-- Hạn chế log SQL bind values vì chúng có thể chứa cấu hình nhạy cảm.
-- Backup database, kiểm tra khả năng restore và giám sát connection pool, latency, lỗi truy vấn.
-- Dùng migration có phiên bản để tạo bảng, index và thay đổi schema; tránh sửa trực tiếp production mà không có lịch sử.
+- Use TLS when connecting to the database over the network and verify certificates per platform policy.
+- Store database credentials in a secret manager; rotate them periodically and restrict privileges.
+- Enforce permissions by schema or view if application teams must not read each other's configuration.
+- Do not store plaintext secrets if the database or operators are not permitted to view them; prefer a dedicated secret manager.
+- Limit logging of SQL bind values because they may contain sensitive configuration.
+- Back up the database, test restore capabilities, and monitor connection pools, latency, and query errors.
+- Use versioned migrations to create tables, indexes, and schema changes; avoid direct production edits without history.
 
-Nếu mọi client đều truy cập cùng Config Server, phân quyền đọc tại database thường áp dụng cho tài khoản của Config Server. Muốn giới hạn từng client chỉ thấy cấu hình của chính nó, cần bổ sung xác thực/phân quyền ở Config Server hoặc thiết kế lớp phân phối phù hợp; quyền đọc database của Config Server không tự động trở thành quyền theo từng application request.
+If all clients access the same Config Server, read permissions at the database typically apply to Config Server's account. To restrict each client to seeing only its own configuration, add authentication/authorization at Config Server or design an appropriate distribution layer; Config Server's database read permission does not automatically translate into per-application request authorization.
 
-## 11. Cập nhật cấu hình và ảnh hưởng đến client đang chạy
+## 11. Configuration Updates and Impact on Running Clients
 
-Khi một dòng trong database được thay đổi, JDBC backend có thể đọc giá trị mới trong những request tiếp theo theo cách triển khai và transaction visibility của database. Điều đó không có nghĩa các ứng dụng đang chạy tự động nhận giá trị mới.
+When a row in the database is updated, the JDBC backend can read the new value in subsequent requests according to the implementation and database transaction visibility. That does not mean running applications automatically receive the new value.
 
-Thông thường cần phân biệt:
+Generally, distinguish between:
 
-1. **Cập nhật database:** transaction ghi property mới được commit.
-2. **Đọc lại từ Config Server:** client gọi lại Config Server hoặc nhận một cơ chế refresh để yêu cầu đọc cấu hình.
-3. **Áp dụng tại client:** `Environment` cập nhật; bean phải hỗ trợ rebind hoặc refresh nếu muốn giá trị thay đổi trong tiến trình hiện tại.
+1. **Database update:** the transaction writing the new property commits.
+2. **Re-reading from Config Server:** the client calls Config Server again or receives a refresh trigger requesting a configuration reload.
+3. **Applying on the client:** the `Environment` updates; beans must support rebinding or refresh if values are to change in the running process.
 
-Nếu ứng dụng chỉ đọc property khi khởi động, cần restart ứng dụng để nạp giá trị mới. Với nhiều instance, có thể phối hợp Spring Cloud Bus để phát sự kiện refresh; Bus chỉ phân phối tín hiệu, còn client vẫn cần đọc lại cấu hình và bean phải hỗ trợ cập nhật.
+If an application only reads properties at startup, it must be restarted to load new values. With multiple instances, you can coordinate with Spring Cloud Bus to broadcast refresh events; the Bus only distributes the signal, while clients still need to re-fetch configuration and beans must support updates.
 
-## 12. Kiểm thử JDBC backend qua HTTP
+## 12. Testing the JDBC Backend over HTTP
 
-Sau khi cấu hình datasource và chèn dữ liệu, gọi endpoint Environment:
+After configuring the datasource and inserting data, call the Environment endpoint:
 
 ```bash
 curl -i "http://localhost:8888/order-service/prod/release-2026.11"
 ```
 
-Kiểm tra:
+Verify:
 
-1. HTTP status cho biết request có được xử lý thành công không.
-2. `name`, `profiles` và `label` có khớp với bộ khóa trong database không.
-3. `propertySources` có chứa các key đã chèn không.
-4. Giá trị có được client bind thành kiểu mong muốn không.
-5. Khi đổi application, profile hoặc label, server có trả đúng bộ dữ liệu khác không.
+1. Does the HTTP status indicate the request was processed successfully?
+2. Do `name`, `profiles`, and `label` match the key tuple in the database?
+3. Do `propertySources` contain the inserted keys?
+4. Are values bound to the expected types on the client?
+5. When changing application, profile, or label, does the server return the corresponding different dataset?
 
-Nên có kiểm thử tự động cho các trường hợp:
+Automated tests should cover these cases:
 
-- Cùng key nhưng application khác nhau.
-- Cùng application nhưng profile khác nhau.
-- Cùng application/profile nhưng label khác nhau.
-- Key không tồn tại.
-- Giá trị sai kiểu hoặc vượt giới hạn nghiệp vụ.
-- Database tạm thời không truy cập được.
-- Query không trả dòng trùng ngoài dự kiến.
+- Same key across different applications.
+- Same application across different profiles.
+- Same application/profile across different labels.
+- Non-existent key.
+- Wrong value type or out-of-range business value.
+- Temporarily unreachable database.
+- Query not returning unexpected duplicate rows.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Config Server không khởi động với JDBC profile | Thiếu JDBC starter/driver hoặc datasource chưa cấu hình | Kiểm tra dependency, active profile và log DataSource |
-| Lỗi cú pháp SQL | Tên `KEY`/`VALUE` là từ khóa hoặc alias không đúng dialect | Chạy query trực tiếp trên database và xác nhận tên cột trả về |
-| Response không có property | Không có dòng khớp đủ application/profile/label | Query trực tiếp với đúng ba giá trị từ request |
-| Nhận nhầm phiên bản cấu hình | Client gửi label khác hoặc dữ liệu được ghi sai label | Kiểm tra request URL và các dòng theo label |
-| Hai lần ghi tạo dữ liệu trùng | Thiếu khóa chính/unique constraint | Dùng composite primary key `(application, profile, label, key)` |
-| Giá trị trong client khác database | Remote sources khác, local override hoặc bean giữ giá trị cũ | Kiểm tra Environment phía client và thời điểm refresh |
-| Config Server truy vấn chậm | Thiếu index hoặc query trả quá nhiều dòng | Xem execution plan, index và connection pool |
-| Lộ thông tin nhạy cảm | Credential hoặc secret được lưu/log dạng rõ | Rà soát grants, logs, secret manager và quyền truy cập endpoint |
+| Config Server fails to start with the JDBC profile | Missing JDBC starter/driver or unconfigured datasource | Check dependencies, active profiles, and DataSource logs |
+| SQL syntax error | `KEY`/`VALUE` treated as keywords or dialect mismatch in aliases | Run the query directly on the database and check returned column names |
+| Response has no properties | No rows match all three of application/profile/label | Query directly with the exact three values from the request |
+| Wrong configuration version received | Client sent a different label or data was written under the wrong label | Check the request URL and rows by label |
+| Two writes create duplicate data | Missing primary key/unique constraint | Use composite primary key `(application, profile, label, key)` |
+| Client value differs from database | Different remote source, local override, or bean holding old value | Check client `Environment` and refresh timing |
+| Config Server queries are slow | Missing index or query returning too many rows | Inspect execution plan, indexes, and connection pool |
+| Sensitive information exposed | Credentials or secrets stored/logged in plaintext | Audit grants, logs, secret manager, and endpoint access controls |
 
-## 14. Checklist thiết kế
+## 14. Design Checklist
 
-Trước khi dùng JDBC backend trong môi trường chung, hãy xác nhận:
+Before using the JDBC backend in a shared environment, confirm:
 
-- Schema có khóa duy nhất theo application, profile, label và key.
-- Query dùng placeholder và trả về đúng hai cột `KEY`, `VALUE`.
-- Tên cột và cách quote tương thích với database cụ thể.
-- Có index phù hợp với điều kiện tìm kiếm.
-- Quy ước label, profile và cách chia sẻ cấu hình được tài liệu hóa.
-- Cơ chế audit, migration, backup và rollback đã được xác định.
-- Config Server có quyền đọc tối thiểu; credential và secret được bảo vệ.
-- Đã kiểm thử HTTP response và giá trị bind thực tế ở client.
-- Đã xác định cách refresh hoặc restart client sau khi cập nhật database.
+- Schema has a unique key on application, profile, label, and key.
+- Query uses placeholders and returns exactly two columns: `KEY` and `VALUE`.
+- Column names and quoting are compatible with the specific database.
+- Appropriate indexes exist for lookup conditions.
+- Conventions for labels, profiles, and configuration sharing are documented.
+- Mechanisms for auditing, migrations, backups, and rollback are defined.
+- Config Server has minimal read permissions; credentials and secrets are protected.
+- HTTP responses and actual client-side bound values have been tested.
+- Client refresh or restart procedures after database updates are defined.
 
-JDBC backend biến cấu hình thành dữ liệu có khóa theo application, profile, label và property key. Khi schema, truy vấn và quy ước label được thiết kế rõ ràng, Config Server có thể lấy đúng bộ property cho từng client. Database cung cấp khả năng quản trị dữ liệu và phân quyền, còn quy trình migration, audit, bảo mật và refresh cần được tổ chức chủ động để cấu hình có thể truy vết và vận hành an toàn.
+The JDBC backend turns configuration into data keyed by application, profile, label, and property key. When the schema, queries, and label conventions are clearly designed, Config Server can retrieve the right property set for each client. The database provides data governance and access control, while migrations, auditing, security, and refresh workflows must be actively structured so configuration remains traceable and safe to operate.

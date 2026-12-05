@@ -1,59 +1,59 @@
-# CreateServiceInstanceRouteBindingResponse và route_service_url
+# CreateServiceInstanceRouteBindingResponse and route_service_url
 
-Một số dịch vụ không cấp username/password cho ứng dụng mà đứng giữa luồng HTTP từ client tới ứng dụng để thực hiện xử lý như xác thực, giới hạn tốc độ, lọc request, cache hoặc ghi nhận lưu lượng. Trong Cloud Foundry, loại dịch vụ này được gọi là **route service**. Platform gắn một route của ứng dụng với service instance; router chuyển request qua route service trước khi tới ứng dụng.
+Some services do not issue a username/password to an application, but instead sit in the HTTP path between clients and the application to perform processing such as authentication, rate limiting, request filtering, caching, or traffic logging. In Cloud Foundry, this type of service is called a **route service**. The platform binds an application route to a service instance; the router forwards requests through the route service before reaching the application.
 
-Khi broker hỗ trợ kiểu binding này, request binding mang địa chỉ ứng dụng trong `bind_resource.route`. Nếu broker quản lý đường đi của traffic theo mô hình route service được broker điều phối, response cần cung cấp `route_service_url` để platform biết proxy request tới đâu. Spring Cloud Open Service Broker biểu diễn response đó bằng `CreateServiceInstanceRouteBindingResponse`.
+When a broker supports this binding type, the binding request carries the application address in `bind_resource.route`. If the broker manages traffic routing under a brokered route service model, the response must provide `route_service_url` so the platform knows where to proxy requests. Spring Cloud Open Service Broker represents that response with `CreateServiceInstanceRouteBindingResponse`.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, bài học này tập trung vào ý nghĩa và cách dùng response model cùng `route_service_url`, sự khác nhau giữa địa chỉ route của ứng dụng và địa chỉ route service, các điều kiện khai báo trong catalog, cũng như cách tạo response an toàn bằng Spring.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, this lesson focuses on the meaning and usage of the response model together with `route_service_url`, the difference between the application route address and the route service address, catalog declaration requirements, and how to construct responses safely with Spring.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích route service và khác biệt giữa route binding với application/credentials binding.
-- Xác định vai trò của `bind_resource.route` trong request và `route_service_url` trong response.
-- Khai báo `requires: ["route_forwarding"]` và khả năng bind trong catalog.
-- Biết khi nào broker phải trả và khi nào không được trả `route_service_url`.
-- Sử dụng `CreateServiceInstanceRouteBindingResponse` và builder trong Spring Cloud Open Service Broker.
-- Xử lý response đồng bộ, bất đồng bộ và request binding lặp theo hợp đồng OSB API.
-- Kiểm tra URL, bảo vệ luồng proxy và kiểm thử route binding.
+- Explain route services and the difference between route binding and application/credentials binding.
+- Identify the role of `bind_resource.route` in requests and `route_service_url` in responses.
+- Declare `requires: ["route_forwarding"]` and bind capability in the catalog.
+- Know when the broker must return `route_service_url` and when it must not.
+- Use `CreateServiceInstanceRouteBindingResponse` and its builder in Spring Cloud Open Service Broker.
+- Handle synchronous, asynchronous, and duplicate binding requests according to the OSB API contract.
+- Validate URLs, protect proxy traffic flows, and test route bindings.
 
-## 1. Route service giải quyết bài toán gì?
+## 1. What problem does a route service solve?
 
-Một ứng dụng web thường nhận request trực tiếp từ người dùng hoặc từ hệ thống khác. Có những yêu cầu cần xử lý request trước khi ứng dụng nhận được, ví dụ:
+A web application typically receives requests directly from users or from other systems. There are requirements to process requests before the application receives them, for example:
 
-- Xác thực hoặc kiểm tra quyền truy cập ở một lớp trung gian.
-- Giới hạn số request theo IP, user hoặc API key.
-- Chặn request đáng ngờ, áp dụng chính sách bảo mật hoặc lọc nội dung.
-- Cache response để giảm tải ứng dụng.
-- Ghi nhận metric, log hoặc thông tin truy vết cho traffic.
+- Authenticating or checking access permissions in an intermediary layer.
+- Rate limiting requests by IP, user, or API key.
+- Blocking suspicious requests, enforcing security policies, or filtering content.
+- Caching responses to reduce load on the application.
+- Recording metrics, logs, or tracing information for traffic.
 
-Route service là một service offering có thể trung gian hóa request tới ứng dụng. Thay vì nhúng toàn bộ chức năng đó vào từng ứng dụng, platform chuyển request qua route service đã được bind với route của ứng dụng.
+A route service is a service offering that can mediate requests sent to an application. Instead of embedding all of that functionality into every application, the platform routes requests through a route service bound to the application's route.
 
-Ví dụ, một ứng dụng bán hàng có route `https://orders.example.com`. Nhóm vận hành tạo service instance `rate-limiter`, rồi bind route của ứng dụng vào instance đó. Router chuyển traffic tới route service; route service kiểm tra giới hạn request và sau đó chuyển tiếp request hợp lệ tới ứng dụng orders.
+For example, a retail application has the route `https://orders.example.com`. The operations team creates a `rate-limiter` service instance and binds the application's route to that instance. The router forwards traffic to the route service; the route service checks request limits and then forwards valid requests to the orders application.
 
 ```mermaid
 flowchart LR
     C[Client] --> R[Platform router]
-    R -->|Route đã được bind| S[Route service]
-    S -->|Request hợp lệ| A[Ứng dụng orders]
+    R -->|Bound route| S[Route service]
+    S -->|Valid request| A[Orders application]
     A --> S
     S --> R
     R --> C
 ```
 
-Route service thường xử lý lưu lượng HTTP/HTTPS ở tầng mạng ứng dụng. Nó khác với credentials binding: application binding thường trả credentials hoặc endpoint để ứng dụng tự kết nối tới dịch vụ; route binding cung cấp cấu hình để platform định tuyến traffic qua một thành phần trung gian.
+A route service typically handles HTTP/HTTPS traffic at the application network layer. It differs from credentials binding: application binding usually returns credentials or an endpoint for the app to connect to a service itself; route binding provides configuration for the platform to route traffic through an intermediary component.
 
-## 2. Phân biệt `bind_resource.route` và `route_service_url`
+## 2. Distinguishing `bind_resource.route` and `route_service_url`
 
-Hai trường này cùng là URL nhưng biểu diễn hai đích khác nhau:
+Both fields are URLs, yet they represent two different targets:
 
-| Trường | Nằm ở đâu? | Ý nghĩa |
+| Field | Where it appears | Meaning |
 |---|---|---|
-| `bind_resource.route` | Request binding gửi từ platform tới broker | Route/địa chỉ của ứng dụng mà người dùng muốn áp dụng route service. |
-| `route_service_url` | Response binding do broker trả về | Địa chỉ route service mà platform/router cần proxy request tới. |
+| `bind_resource.route` | Binding request sent from platform to broker | Application route/address to which the user wants to apply the route service. |
+| `route_service_url` | Binding response returned by the broker | Route service address to which the platform/router must proxy requests. |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -63,9 +63,9 @@ Ví dụ:
 }
 ```
 
-Đây là route của ứng dụng. Broker nhận biết ứng dụng nào sẽ được trung gian hóa và có thể dùng thông tin này để cấu hình route service hoặc tạo cấu hình riêng cho binding.
+This is the application's route. The broker identifies which application will be mediated and can use this information to configure the route service or create per-binding settings.
 
-Response có thể chứa:
+The response can contain:
 
 ```json
 {
@@ -73,53 +73,53 @@ Response có thể chứa:
 }
 ```
 
-Đây là endpoint của route service. Platform sử dụng URL này làm đích proxy cho traffic tới route đã gửi trong request. Không trả lại `https://orders.example.com` trong `route_service_url`, vì làm như vậy router sẽ proxy request quay về chính ứng dụng thay vì đi qua middleware.
+This is the route service endpoint. The platform uses this URL as the proxy target for traffic bound for the route sent in the request. Do not return `https://orders.example.com` in `route_service_url`, as doing so would make the router proxy requests right back to the application itself instead of passing through the middleware.
 
-`route_service_url` cũng không phải URL của service broker API. Platform không gọi endpoint provision/bind của broker cho từng request ứng dụng; router chuyển traffic tới route service đã được provision.
+`route_service_url` is also not the URL of the service broker API. The platform does not call the broker's provision/bind endpoints for each application request; the router forwards traffic to the provisioned route service.
 
-## 3. Khai báo khả năng route service trong catalog
+## 3. Declaring route service capability in the catalog
 
-Để platform biết service hỗ trợ route forwarding, broker phải khai báo capability trong catalog.
+So that the platform knows a service supports route forwarding, the broker must declare the capability in the catalog.
 
-Ví dụ một service definition:
+Example service definition:
 
 ```json
 {
   "id": "rate-limiter-service",
   "name": "rate-limiter",
-  "description": "Route service giới hạn tốc độ request",
+  "description": "Request rate-limiting route service",
   "bindable": true,
   "requires": ["route_forwarding"],
   "plans": [
     {
       "id": "standard-plan",
       "name": "standard",
-      "description": "Giới hạn request cho ứng dụng"
+      "description": "Request rate limiting for applications"
     }
   ]
 }
 ```
 
-Hai thuộc tính có ý nghĩa riêng:
+These two properties have distinct meanings:
 
-- `bindable: true` cho biết service instance của service/plan có thể được binding. Platform không nên gửi yêu cầu bind cho một service/plan không bindable.
-- `requires: ["route_forwarding"]` khai báo permission route forwarding mà service cần. Với Cloud Foundry, nếu thiếu capability này trong catalog thì platform không cho phép người dùng bind service instance vào route.
+- `bindable: true` indicates that service instances of the service/plan can be bound. The platform should not send bind requests for a non-bindable service/plan.
+- `requires: ["route_forwarding"]` declares the route forwarding permission required by the service. In Cloud Foundry, if this capability is missing from the catalog, the platform does not allow users to bind a service instance to a route.
 
-Nếu chỉ một số plan hỗ trợ binding, broker cần khai báo khả năng bind phù hợp ở cấp plan theo OSB API. Catalog phải phản ánh đúng khả năng của handler và hạ tầng: không công bố route forwarding nếu broker không thể cấu hình hoặc vận hành đường đi traffic tương ứng.
+If only certain plans support binding, the broker must declare appropriate bindability at the plan level per the OSB API. The catalog must accurately reflect handler and infrastructure capabilities: do not advertise route forwarding if the broker cannot configure or operate the corresponding traffic path.
 
-`route_forwarding` là capability của catalog, không phải một parameter trong request bind và cũng không phải giá trị URL. Platform dùng nó để xác định service có thể tham gia vào route binding.
+`route_forwarding` is a catalog capability, not a parameter in the bind request and not a URL value. The platform uses it to determine whether the service can participate in route bindings.
 
-## 4. Request route binding theo OSB API
+## 4. Route binding request per OSB API
 
-Platform tạo binding bằng endpoint:
+The platform creates a binding using the endpoint:
 
 ```http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}
 ```
 
-`instance_id` xác định service instance đã provision. `binding_id` là định danh duy nhất của binding trong phạm vi platform và được dùng tiếp trong thao tác unbind hoặc truy xuất binding.
+`instance_id` identifies the provisioned service instance. `binding_id` is the unique identifier of the binding within the platform's scope and is reused in unbind operations or binding retrieval.
 
-Request minh họa:
+Illustrative request:
 
 ```http
 PUT /v2/service_instances/instance-123/service_bindings/route-binding-456?accepts_incomplete=true HTTP/1.1
@@ -144,37 +144,37 @@ Authorization: Basic <credentials>
 }
 ```
 
-Các trường cần chú ý:
+Fields to note:
 
-- `service_id` và `plan_id` phải khớp với catalog và instance đã tồn tại.
-- `bind_resource.route` chứa route của ứng dụng cần được trung gian hóa. Với route service binding, platform phải gửi địa chỉ routable này.
-- `parameters` có thể chứa cấu hình riêng của binding, ví dụ hạn mức request. Broker phải validate theo schema và chính sách của plan.
-- `context` mô tả platform và môi trường liên quan. Không xem GUID trong context là bằng chứng xác thực hoặc quyền sở hữu.
-- `accepts_incomplete=true` cho biết platform chấp nhận xử lý binding bất đồng bộ nếu broker cần chạy lâu.
+- `service_id` and `plan_id` must match the catalog and existing instance.
+- `bind_resource.route` contains the application route to be mediated. For route service bindings, the platform must send this routable address.
+- `parameters` may contain binding-specific configuration, such as a request quota. The broker must validate against the schema and plan policy.
+- `context` describes the platform and related environment. Do not treat GUIDs in `context` as proof of authentication or ownership.
+- `accepts_incomplete=true` indicates the platform accepts asynchronous binding processing if the broker takes longer to run.
 
-Trong OSB API, `bind_resource` nói chung có thể vắng mặt nếu platform chưa có thông tin liên quan. Tuy nhiên, đối với route service binding, platform phải gửi `bind_resource.route` để broker biết route cần được cấu hình. `app_guid` là dữ liệu dành cho application/credentials binding và đã được chuyển sang `bind_resource.app_guid`; không dùng nó thay cho `route`.
+In the OSB API, `bind_resource` in general may be absent if the platform has no relevant information. However, for a route service binding, the platform must send `bind_resource.route` so the broker knows which route needs configuring. `app_guid` is data for application/credentials bindings and has moved to `bind_resource.app_guid`; do not use it in place of `route`.
 
-## 5. `CreateServiceInstanceRouteBindingResponse` là gì?
+## 5. What is `CreateServiceInstanceRouteBindingResponse`?
 
-Trong Spring Cloud Open Service Broker, `CreateServiceInstanceRouteBindingResponse` là model response cho yêu cầu tạo binding gắn với một route. Lớp này kế thừa `CreateServiceInstanceBindingResponse`, vì vậy nó dùng chung các thông tin binding và xử lý bất đồng bộ, đồng thời bổ sung URL route service.
+In Spring Cloud Open Service Broker, `CreateServiceInstanceRouteBindingResponse` is the response model for a binding creation request attached to a route. This class extends `CreateServiceInstanceBindingResponse`, so it shares binding and asynchronous handling fields while adding the route service URL.
 
-Các thông tin quan trọng của response model:
+Important properties of the response model:
 
-| Thuộc tính/builder | Vai trò |
+| Property/builder | Role |
 |---|---|
-| `routeServiceUrl` | URL mà platform sẽ proxy request tới; được serialize thành field JSON `route_service_url`. |
-| `bindingExisted` | Cho biết binding có sẵn với cùng parameters hay vừa được tạo mới; ảnh hưởng HTTP status đồng bộ. |
-| `metadata` | Metadata quản lý binding, ví dụ thời điểm hết hạn hoặc thời điểm nên gia hạn nếu broker hỗ trợ. |
-| `async` | Cho biết thao tác binding đang được xử lý bất đồng bộ. |
-| `operation` | Mã nhận diện operation để platform gửi lại khi polling trạng thái binding. |
+| `routeServiceUrl` | URL to which the platform will proxy requests; serialized to the JSON field `route_service_url`. |
+| `bindingExisted` | Indicates whether the binding already existed with the same parameters or was just created; affects synchronous HTTP status. |
+| `metadata` | Binding management metadata, such as expiration time or renewal time if supported by the broker. |
+| `async` | Indicates that the binding operation is being processed asynchronously. |
+| `operation` | Operation identifier for the platform to send back when polling binding status. |
 
-Lớp này là subtype của `CreateServiceInstanceBindingResponse`. Trong Spring Cloud Open Service Broker, interface `ServiceInstanceBindingService` nhận `CreateServiceInstanceBindingRequest` và trả về `Mono<CreateServiceInstanceBindingResponse>`. Vì vậy, handler có thể trả một `CreateServiceInstanceRouteBindingResponse` qua kiểu response cha.
+This class is a subtype of `CreateServiceInstanceBindingResponse`. In Spring Cloud Open Service Broker, the `ServiceInstanceBindingService` interface accepts `CreateServiceInstanceBindingRequest` and returns `Mono<CreateServiceInstanceBindingResponse>`. Therefore, the handler can return a `CreateServiceInstanceRouteBindingResponse` via the parent response type.
 
-Đây là model route binding. Nếu nghiệp vụ tạo application binding để trả credentials cho ứng dụng, hãy sử dụng subtype dành cho application binding như `CreateServiceInstanceAppBindingResponse` và cung cấp dữ liệu phù hợp.
+This is the route binding model. If the business logic creates an application binding to return credentials to an application, use the application binding subtype such as `CreateServiceInstanceAppBindingResponse` and provide the appropriate data.
 
-## 6. Tạo response đồng bộ bằng builder
+## 6. Building a synchronous response with the builder
 
-Giả sử broker đã cấu hình route service ở endpoint `https://rate-limiter.example.net` và tạo thành công binding mới. Có thể xây dựng response như sau:
+Suppose the broker has configured the route service at endpoint `https://rate-limiter.example.net` and successfully created a new binding. The response can be built as follows:
 
 ```java
 import org.springframework.cloud.servicebroker.model.binding.CreateServiceInstanceBindingResponse;
@@ -187,9 +187,9 @@ CreateServiceInstanceBindingResponse response =
                 .build();
 ```
 
-`routeServiceUrl(...)` đặt giá trị cho `route_service_url` trong JSON response. `bindingExisted(false)` cho biết broker vừa tạo binding; Spring Cloud Open Service Broker dùng thông tin này để trả `201 Created` trong trường hợp đồng bộ.
+`routeServiceUrl(...)` sets the value for `route_service_url` in the JSON response. `bindingExisted(false)` indicates that the broker just created the binding; Spring Cloud Open Service Broker uses this to return `201 Created` in the synchronous case.
 
-Nếu binding đã tồn tại với cùng ID và cùng parameters, broker không nên tạo tài nguyên hoặc cấu hình route lần thứ hai. Khi đó có thể trả response mô tả binding hiện có:
+If the binding already exists with the same ID and same parameters, the broker must not create resources or configure the route a second time. In that case, return a response describing the existing binding:
 
 ```java
 CreateServiceInstanceBindingResponse response =
@@ -199,9 +199,9 @@ CreateServiceInstanceBindingResponse response =
                 .build();
 ```
 
-`bindingExisted(true)` cho biết binding đã tồn tại và không tạo tài nguyên mới; framework dùng thông tin này để trả `200 OK` trong response đồng bộ. Nếu cùng `binding_id` được gửi lại với route hoặc parameters khác, broker phải báo xung đột thay vì ghi đè binding đang tồn tại.
+`bindingExisted(true)` indicates that the binding already existed and no new resource was created; the framework uses this to return `200 OK` in the synchronous response. If the same `binding_id` is resent with a different route or parameters, the broker must report a conflict instead of overwriting the existing binding.
 
-Response đồng bộ mẫu trên dây:
+Sample synchronous response on the wire:
 
 ```http
 HTTP/1.1 201 Created
@@ -212,15 +212,15 @@ Content-Type: application/json
 }
 ```
 
-`metadata` có thể được thêm khi cần quản lý vòng đời binding. Không đưa thông tin bí mật hoặc dữ liệu không cần thiết vào metadata.
+`metadata` can be added when binding lifecycle management requires it. Do not put secret information or unnecessary data into `metadata`.
 
-## 7. Khi nào trả `route_service_url` và khi nào không?
+## 7. When to return `route_service_url` and when not to?
 
-Đây là quyết định phụ thuộc kiến trúc mạng mà route service sử dụng.
+This decision depends on the network architecture used by the route service.
 
-### 7.1. Broker điều phối proxy theo mô hình fully brokered
+### 7.1. Broker orchestrates proxying under a fully brokered model
 
-Trong mô hình fully brokered, platform router nhận request và chuyển traffic tới route service dựa trên URL broker trả về. Nếu dịch vụ được triển khai theo cách này, broker phải trả `route_service_url` trong response tạo binding để platform biết nơi proxy request.
+In the fully brokered model, the platform router receives requests and forwards traffic to the route service based on the URL returned by the broker. If the service is deployed this way, the broker must return `route_service_url` in the bind creation response so the platform knows where to proxy requests.
 
 ```mermaid
 sequenceDiagram
@@ -231,87 +231,87 @@ sequenceDiagram
     participant App as Application
 
     Broker->>Route: Provision/configure route service
-    Client->>Router: Request tới orders.example.com
-    Router->>Route: Proxy theo route_service_url
-    Route->>Route: Xác thực / rate limit / xử lý
-    Route->>Router: Forward request hợp lệ
-    Router->>App: Chuyển tới application route
+    Client->>Router: Request to orders.example.com
+    Router->>Route: Proxy via route_service_url
+    Route->>Route: Authenticate / rate limit / process
+    Route->>Router: Forward valid request
+    Router->>App: Route to application route
     App-->>Router: Response
     Router-->>Route: Response
-    Route-->>Router: Response cuối
+    Route-->>Router: Final response
     Router-->>Client: Response
 ```
 
-### 7.2. Network proxy được cấu hình out-of-band
+### 7.2. Network proxy configured out-of-band
 
-Một số kiến trúc sử dụng proxy hoặc thiết bị mạng đã nằm sẵn trên đường đi traffic. Broker cập nhật cấu hình của thành phần đó thông qua API quản trị hoặc một kênh riêng. Platform router không cần thay đổi route target dựa trên response binding.
+Some architectures use a proxy or network appliance already sitting in the traffic path. The broker updates that component's configuration via an administrative API or a separate channel. The platform router does not need to alter the route target based on the binding response.
 
-Trong trường hợp network configuration để proxy request được quản lý out-of-band, broker không được trả `route_service_url`. Nếu trả URL, platform có thể tạo thêm một bước proxy không thuộc kiến trúc dự kiến, gây vòng lặp hoặc định tuyến sai.
+When network configuration for proxying requests is managed out-of-band, the broker must not return `route_service_url`. Returning a URL may cause the platform to insert an extra proxy hop outside the intended architecture, causing loops or misrouting.
 
-| Kiến trúc | Cách platform đưa traffic qua route service | Xử lý `route_service_url` |
+| Architecture | How the platform sends traffic through the route service | Handling `route_service_url` |
 |---|---|---|
-| Fully brokered | Router proxy trực tiếp tới route service được khai báo trong response. | Broker phải trả URL. |
-| Static/out-of-band | Hạ tầng mạng đã cấu hình để xử lý route; broker cập nhật cấu hình qua kênh quản trị. | Broker không được trả URL. |
+| Fully brokered | Router proxies directly to the route service declared in the response. | Broker must return the URL. |
+| Static/out-of-band | Network infrastructure is already configured to handle the route; broker updates config out-of-band. | Broker must not return the URL. |
 
-Cloud Foundry mô tả route service URL là optional ở góc nhìn chung vì cả hai mô hình đều có thể tồn tại. Tính bắt buộc phụ thuộc cách triển khai cụ thể: dùng URL để router proxy thì phải trả; cấu hình proxy ngoài luồng thì không trả.
+Cloud Foundry describes the route service URL as optional in general because both models can exist. Whether it is required depends on the specific implementation: if the router uses the URL to proxy, return it; if the proxy is configured out-of-band, do not return it.
 
-## 8. Yêu cầu URL và lưu ý riêng của Cloud Foundry
+## 8. URL requirements and Cloud Foundry-specific notes
 
-`route_service_url` phải trỏ tới endpoint route service có thể tiếp nhận traffic từ platform router. Đối với Cloud Foundry, Cloud Controller yêu cầu URL này sử dụng scheme `https`; nếu không, binding bị từ chối.
+`route_service_url` must point to a route service endpoint capable of receiving traffic from the platform router. For Cloud Foundry, Cloud Controller requires this URL to use the `https` scheme; otherwise, the binding is rejected.
 
-Broker nên kiểm tra trước khi trả URL:
+The broker should verify before returning the URL:
 
-- URL là absolute URI và có scheme được platform hỗ trợ.
-- Hostname và port trỏ tới endpoint route service thực tế, không phải host của ứng dụng đích.
-- Endpoint có thể được router truy cập từ network của platform.
-- TLS certificate hợp lệ theo trust configuration của môi trường.
-- URL không được tạo bằng cách nối chuỗi trực tiếp từ `bind_resource.route` hoặc một giá trị người dùng không tin cậy.
-- Nếu URL chứa token hoặc thành phần nhạy cảm, cần giới hạn quyền đọc, tránh ghi log và có kế hoạch thay thế/thu hồi.
+- The URL is an absolute URI and uses a scheme supported by the platform.
+- Hostname and port point to the actual route service endpoint, not the target application's host.
+- The endpoint is reachable by the router from the platform's network.
+- The TLS certificate is valid according to the environment's trust configuration.
+- The URL is not built by directly concatenating `bind_resource.route` or an untrusted user-supplied value.
+- If the URL contains a token or sensitive component, restrict read permissions, avoid logging it, and plan for rotation/revocation.
 
-Không trả `localhost`, địa chỉ loopback hoặc địa chỉ chỉ có thể truy cập từ container broker nếu platform router không thể truy cập chúng. Với môi trường nhiều tenant, không cho phép người dùng điều khiển tùy ý host của `route_service_url`; điều đó có thể khiến router gửi traffic tới một endpoint không được kiểm soát.
+Do not return `localhost`, loopback addresses, or addresses reachable only from inside the broker container if the platform router cannot reach them. In multi-tenant environments, do not let users arbitrarily control the host of `route_service_url`; doing so could cause the router to send traffic to an uncontrolled endpoint.
 
-### 8.1. Các header khi route service chuyển tiếp request
+### 8.1. Headers when the route service forwards requests
 
-Trong Cloud Foundry, Gorouter bổ sung một số header cho request gửi tới route service:
+In Cloud Foundry, Gorouter adds several headers to requests sent to the route service:
 
-- `X-CF-Forwarded-Url`: URL ban đầu mà client yêu cầu.
-- `X-CF-Proxy-Signature`: chữ ký/token để Gorouter xác minh request được route service chuyển tiếp.
-- `X-CF-Proxy-Metadata`: metadata hỗ trợ việc xác minh chữ ký.
+- `X-CF-Forwarded-Url`: the original URL requested by the client.
+- `X-CF-Proxy-Signature`: signature/token for Gorouter to verify that the request was forwarded by the route service.
+- `X-CF-Proxy-Metadata`: metadata supporting signature verification.
 
-Route service phải giữ các header này khi chuyển tiếp request về đúng URL gốc để Gorouter nhận biết request đã đi qua route service. Nếu chuyển tiếp tới một địa chỉ khác, route service phải loại bỏ các header chữ ký này theo hướng dẫn Cloud Foundry. `X-CF-Proxy-Signature` là thông tin nhạy cảm; không chia sẻ hoặc ghi log giá trị này.
+The route service must preserve these headers when forwarding the request back to the exact original URL so Gorouter recognizes that the request has already passed through the route service. If forwarding to a different address, the route service must strip these signature headers per Cloud Foundry guidance. `X-CF-Proxy-Signature` is sensitive information; do not share or log its value.
 
-Các header trên thuộc trách nhiệm vận hành của route service, không phải field mà broker đặt trong `CreateServiceInstanceRouteBindingResponse`. Broker cần cung cấp endpoint đúng và bảo đảm route service được cấu hình theo giao thức của platform.
+These headers are an operational responsibility of the route service, not fields that the broker sets in `CreateServiceInstanceRouteBindingResponse`. The broker must provide the right endpoint and ensure the route service is configured according to the platform's protocol.
 
-## 9. Xử lý binding lặp và xung đột
+## 9. Handling duplicate bindings and conflicts
 
-`binding_id` là định danh do platform cung cấp. Broker cần lưu quan hệ giữa instance, binding ID, route, parameters và URL route service đã cấp.
+`binding_id` is a platform-supplied identifier. The broker must store the relationship between instance, binding ID, route, parameters, and the issued route service URL.
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 |---|---|
-| Binding ID chưa tồn tại | Tạo cấu hình route service và trả `201 Created` cùng `route_service_url`. |
-| Binding ID đã tồn tại với cùng route/parameters | Không tạo tài nguyên mới; trả binding hiện có với `200 OK` nếu xử lý đồng bộ. |
-| Binding ID tồn tại nhưng route/parameters khác | Trả `409 Conflict`; không ghi đè binding cũ. |
-| Cùng binding đang được tạo bất đồng bộ | Trả `202 Accepted` nhất quán với operation đang chạy, không tạo operation thứ hai. |
-| Binding đã bị unbind | Áp dụng chính sách vòng đời và idempotency của broker; không trả một URL đã bị thu hồi như thể binding còn hoạt động. |
+| Binding ID does not exist | Create route service configuration and return `201 Created` with `route_service_url`. |
+| Binding ID already exists with same route/parameters | Do not create new resources; return existing binding with `200 OK` if handled synchronously. |
+| Binding ID exists but route/parameters differ | Return `409 Conflict`; do not overwrite the old binding. |
+| Same binding is being created asynchronously | Return `202 Accepted` consistent with the running operation; do not create a second operation. |
+| Binding has already been unbound | Apply broker lifecycle and idempotency policy; do not return a revoked URL as if the binding were active. |
 
-Khi tạo binding, có thể lưu:
+When creating a binding, you can store:
 
-- `instance_id` và `binding_id`.
-- Route ứng dụng từ `bind_resource.route`.
-- Parameters đã validate.
-- Route service endpoint đã cấp.
-- Trạng thái binding và provider resource ID.
-- Thời điểm tạo, cập nhật và thông tin cần thiết để unbind.
+- `instance_id` and `binding_id`.
+- Application route from `bind_resource.route`.
+- Validated parameters.
+- Issued route service endpoint.
+- Binding state and provider resource ID.
+- Creation/update timestamps and information needed for unbind.
 
-Không nhất thiết phải lưu nguyên request body. Chỉ lưu dữ liệu cần để tái tạo response, xử lý idempotency, thu hồi cấu hình và kiểm toán; loại bỏ hoặc mã hóa dữ liệu nhạy cảm.
+It is not necessary to store the raw request body. Store only the data needed to reconstruct the response, handle idempotency, revoke configuration, and audit; strip or encrypt sensitive data.
 
-## 10. Binding bất đồng bộ
+## 10. Asynchronous binding
 
-Nếu broker cần thời gian để tạo route configuration hoặc đăng ký endpoint ở hạ tầng mạng, thao tác có thể chạy bất đồng bộ khi request có `accepts_incomplete=true`.
+If the broker needs time to create route configurations or register endpoints in network infrastructure, the operation can run asynchronously when the request includes `accepts_incomplete=true`.
 
-Response `202 Accepted` chỉ xác nhận operation đã được tiếp nhận. Body chứa `operation` nếu broker cung cấp mã theo dõi; không trả thông tin binding như `route_service_url` trước khi binding hoàn tất.
+A `202 Accepted` response only confirms that the operation has been accepted. The body contains `operation` if the broker provides a tracking code; do not return binding details such as `route_service_url` before the binding is complete.
 
-Ví dụ builder cho operation bất đồng bộ:
+Example builder for an asynchronous operation:
 
 ```java
 CreateServiceInstanceBindingResponse response =
@@ -321,15 +321,15 @@ CreateServiceInstanceBindingResponse response =
                 .build();
 ```
 
-Sau `202`, platform polling endpoint `last_operation` dành cho service binding. Khi operation thành công, platform có thể lấy thông tin binding qua endpoint fetch nếu broker công bố `bindings_retrievable: true` trong catalog. Broker cần giữ binding record và response data đủ lâu để platform đọc được sau khi operation kết thúc.
+After `202`, the platform polls the `last_operation` endpoint for service bindings. Once the operation succeeds, the platform can retrieve binding details via the fetch endpoint if the broker advertises `bindings_retrievable: true` in the catalog. The broker must retain the binding record and response data long enough for the platform to read it after the operation finishes.
 
-Nếu broker chỉ hỗ trợ async nhưng request không có `accepts_incomplete=true`, broker phải từ chối bằng `422 Unprocessable Entity` với mã lỗi `AsyncRequired`. Không tạo một binding nền mà platform không thể theo dõi.
+If the broker only supports async but the request lacks `accepts_incomplete=true`, the broker must reject with `422 Unprocessable Entity` and error code `AsyncRequired`. Do not start a background binding that the platform cannot track.
 
-## 11. Tích hợp trong Spring Cloud Open Service Broker
+## 11. Integration in Spring Cloud Open Service Broker
 
-Ứng dụng Spring thường triển khai `ServiceInstanceBindingService`. Phương thức `createServiceInstanceBinding` nhận `CreateServiceInstanceBindingRequest` và trả `Mono<CreateServiceInstanceBindingResponse>`. Khi request là route binding, broker trả subtype `CreateServiceInstanceRouteBindingResponse`.
+Spring applications typically implement `ServiceInstanceBindingService`. The `createServiceInstanceBinding` method accepts `CreateServiceInstanceBindingRequest` and returns `Mono<CreateServiceInstanceBindingResponse>`. When the request is a route binding, the broker returns the `CreateServiceInstanceRouteBindingResponse` subtype.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ```java
 import org.springframework.cloud.servicebroker.model.binding.CreateServiceInstanceBindingRequest;
@@ -362,98 +362,98 @@ public class RouteBindingService implements ServiceInstanceBindingService {
 }
 ```
 
-`RouteBindingManager` là service nghiệp vụ do ứng dụng định nghĩa. Nó có trách nhiệm kiểm tra instance, service/plan, quyền sở hữu, route và parameters; tạo hoặc tìm binding hiện có; cấu hình backing route service; lưu kết quả; và trả về endpoint đã xác minh. Code minh họa dùng `Mono` để biểu diễn xử lý reactive, còn model response được tạo bởi builder của Spring Cloud Open Service Broker.
+`RouteBindingManager` is an application-defined business service. It is responsible for validating the instance, service/plan, ownership, route, and parameters; creating or locating an existing binding; configuring the backing route service; persisting the result; and returning the verified endpoint. The illustrative code uses `Mono` to represent reactive processing, while the response model is built using the Spring Cloud Open Service Broker builder.
 
-### 11.1. Các bước nghiệp vụ nên tách riêng
+### 11.1. Business steps that should be separated
 
-1. **Validate request:** kiểm tra `instance_id`, `binding_id`, service/plan, `bind_resource.route` và parameters.
-2. **Authorize:** xác minh caller và tenant có quyền bind instance/route này.
-3. **Check idempotency:** tìm binding ID hiện có; so sánh route và parameters đã chuẩn hóa.
-4. **Provision route configuration:** đăng ký route ở proxy/router hoặc cấu hình hạ tầng theo kiến trúc.
-5. **Persist binding:** lưu endpoint, trạng thái và dữ liệu cần cho unbind.
-6. **Build response:** trả `CreateServiceInstanceRouteBindingResponse` với URL phù hợp khi đồng bộ.
+1. **Validate request:** check `instance_id`, `binding_id`, service/plan, `bind_resource.route`, and parameters.
+2. **Authorize:** verify that the caller and tenant have permission to bind this instance/route.
+3. **Check idempotency:** look up an existing binding ID; compare normalized route and parameters.
+4. **Provision route configuration:** register the route at the proxy/router or configure infrastructure per the architecture.
+5. **Persist binding:** save endpoint, state, and data needed for unbind.
+6. **Build response:** return `CreateServiceInstanceRouteBindingResponse` with the appropriate URL when synchronous.
 
-Không để controller hoặc provider adapter tự suy luận URL từ dữ liệu không tin cậy. Hãy giữ logic xác thực, định tuyến và lưu trạng thái trong service nghiệp vụ có thể kiểm thử độc lập.
+Do not let controllers or provider adapters infer URLs from untrusted data. Keep validation, routing, and state persistence logic inside an independently testable business service.
 
-### 11.2. Unbind phải thu hồi cấu hình tương ứng
+### 11.2. Unbind must revoke the corresponding configuration
 
-Khi platform gọi DELETE binding, broker phải gỡ route association hoặc cấu hình đã tạo, sau đó đánh dấu binding đã thu hồi. Nếu `route_service_url` là URL dùng chung cho nhiều binding, không dừng route service chỉ vì một binding bị xóa. Chỉ gỡ liên kết của route tương ứng và giải phóng tài nguyên riêng của binding.
+When the platform calls `DELETE` binding, the broker must remove the route association or created configuration, then mark the binding as revoked. If `route_service_url` is a shared URL across multiple bindings, do not stop the route service just because one binding was deleted. Remove only the corresponding route association and release resources specific to that binding.
 
-Nếu unbind bất đồng bộ, lưu operation và cho platform polling trạng thái binding. Việc retry unbind không được làm hỏng các route hoặc binding khác.
+If unbind is asynchronous, persist an operation and let the platform poll binding status. Retrying unbind must not break other routes or bindings.
 
-## 12. Bảo mật và độ tin cậy
+## 12. Security and reliability
 
-Route service nằm trên đường đi của request nên có thể quan sát hoặc thay đổi traffic. Một URL sai hoặc endpoint bị chiếm quyền có thể chuyển request của ứng dụng qua một thành phần không mong muốn.
+A route service sits in the request path, so it can observe or modify traffic. A wrong URL or hijacked endpoint can divert application requests through an unwanted component.
 
-Các nguyên tắc cần áp dụng:
+Principles to follow:
 
-- Chỉ trả endpoint route service do broker hoặc nhà cung cấp tin cậy kiểm soát.
-- Dùng HTTPS trong Cloud Foundry và cấu hình TLS đúng cho các môi trường khác.
-- Không lấy hostname của `route_service_url` trực tiếp từ `bind_resource.route`.
-- Xác thực và phân quyền request bind; không tin context hoặc route chỉ vì platform gửi.
-- Giới hạn quyền truy cập vào thông tin binding và route endpoint nếu URL có chứa token.
-- Không ghi log `X-CF-Proxy-Signature`, credentials hoặc secret trong URL.
-- Kiểm tra khả năng truy cập và health của route service trước khi xác nhận binding thành công.
-- Có timeout, retry có giới hạn và reconciliation nếu việc cấu hình proxy bị timeout.
-- Dùng operation ID/correlation ID để truy vết, nhưng không coi chúng là cơ chế xác thực.
+- Return only route service endpoints controlled by the broker or a trusted provider.
+- Use HTTPS in Cloud Foundry and configure TLS properly in other environments.
+- Do not derive the hostname of `route_service_url` directly from `bind_resource.route`.
+- Authenticate and authorize bind requests; do not trust context or routes merely because the platform sent them.
+- Restrict access to binding details and route endpoints if the URL contains a token.
+- Do not log `X-CF-Proxy-Signature`, credentials, or secrets inside URLs.
+- Verify reachability and health of the route service before confirming binding success.
+- Use timeouts, bounded retries, and reconciliation if proxy configuration times out.
+- Use operation ID/correlation ID for tracing, but do not treat them as authentication mechanisms.
 
-Với Cloud Foundry, route service cần tuân thủ quy tắc chuyển tiếp các header xác minh của Gorouter. Nếu route service chuyển request tới URL gốc nhưng làm mất chữ ký, Gorouter có thể từ chối request. Nếu chuyển tiếp sang địa chỉ khác, các header chữ ký phải được loại bỏ theo tài liệu platform.
+With Cloud Foundry, the route service must obey Gorouter's rules for forwarding verification headers. If the route service forwards the request to the original URL while stripping the signature, Gorouter may reject the request. If forwarding to a different address, the signature headers must be removed per platform documentation.
 
-## 13. Kiểm thử route binding
+## 13. Testing route bindings
 
-Nên kiểm thử response model và cả hành vi định tuyến thực tế. Một số trường hợp quan trọng:
+Both the response model and actual routing behavior should be tested. Key scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Catalog có `route_forwarding` và service bindable | Platform cho phép route binding. |
-| Catalog thiếu `route_forwarding` | Platform không coi service là route service có thể bind route. |
-| Request có `bind_resource.route` hợp lệ | Broker cấu hình binding và trả đúng route service endpoint nếu mô hình yêu cầu. |
-| `route_service_url` không dùng HTTPS trong Cloud Foundry | Binding bị từ chối bởi Cloud Controller; test phải phát hiện trước khi triển khai. |
-| Cùng binding ID và cùng route/parameters | Response idempotent, không tạo cấu hình trùng. |
-| Cùng binding ID nhưng route khác | `409 Conflict`. |
-| Binding cần async nhưng thiếu `accepts_incomplete=true` | `422` với `AsyncRequired`. |
-| Async binding hoàn tất | `last_operation` trả terminal state; thông tin binding có thể được fetch theo catalog capability. |
-| Unbind một route | Chỉ gỡ association của binding đó; route service dùng chung vẫn hoạt động nếu còn binding khác. |
-| Route service endpoint không healthy | Không đánh dấu binding thành công; lưu lỗi và xử lý retry/reconciliation. |
+| Catalog has `route_forwarding` and service is bindable | Platform allows route binding. |
+| Catalog lacks `route_forwarding` | Platform does not treat the service as a route-bindable route service. |
+| Request has valid `bind_resource.route` | Broker configures the binding and returns the exact route service endpoint if required by the model. |
+| `route_service_url` does not use HTTPS in Cloud Foundry | Binding rejected by Cloud Controller; tests must catch this before deployment. |
+| Same binding ID and same route/parameters | Idempotent response, no duplicate configuration created. |
+| Same binding ID but different route | `409 Conflict`. |
+| Binding requires async but lacks `accepts_incomplete=true` | `422` with `AsyncRequired`. |
+| Async binding completes | `last_operation` returns a terminal state; binding details can be fetched per catalog capability. |
+| Unbind a route | Removes only that binding's association; shared route service keeps working if other bindings remain. |
+| Route service endpoint unhealthy | Do not mark binding successful; persist error and handle retry/reconciliation. |
 
-Ngoài unit test cho builder và validator, nên có integration test xác nhận JSON response thực tế có field `route_service_url`, response status đúng với `bindingExisted`/`async`, và platform router có thể kết nối endpoint. Trong môi trường Cloud Foundry thử nghiệm, kiểm tra cả luồng request đi qua route service rồi tới ứng dụng đích.
+Beyond unit tests for builders and validators, add integration tests confirming that the actual JSON response contains `route_service_url`, response status matches `bindingExisted`/`async`, and the platform router can connect to the endpoint. In a test Cloud Foundry environment, verify the full request flow passing through the route service and reaching the target application.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-- **Đặt route ứng dụng vào `route_service_url`:** khiến platform proxy sai đích; route ứng dụng thuộc `bind_resource.route`.
-- **Quên `requires: ["route_forwarding"]`:** platform có thể không cho phép bind route dù handler đã được viết.
-- **Trả URL trong mọi kiến trúc:** với proxy được cấu hình out-of-band, broker không được trả `route_service_url`.
-- **Dùng HTTP trong Cloud Foundry:** Cloud Controller yêu cầu HTTPS cho route service URL.
-- **Trả URL chưa sẵn sàng:** platform chuyển traffic tới endpoint chưa hoạt động và request người dùng thất bại.
-- **Coi route binding giống credentials binding:** hai loại binding có request resource và response model khác nhau.
-- **Trả thông tin binding trong response 202:** response async chỉ cung cấp operation để platform theo dõi; binding data chỉ được cung cấp khi thao tác hoàn tất.
-- **Không xử lý binding lặp:** có thể tạo nhiều route association hoặc trả URL khác nhau cho cùng binding ID.
-- **Không thu hồi association khi unbind:** traffic tiếp tục bị chuyển qua route service dù binding đã bị xóa.
+- **Putting the application route into `route_service_url`:** causes the platform to proxy to the wrong target; the application route belongs in `bind_resource.route`.
+- **Forgetting `requires: ["route_forwarding"]`:** the platform may disallow route binding even if the handler is already written.
+- **Returning a URL in every architecture:** when the proxy is configured out-of-band, the broker must not return `route_service_url`.
+- **Using HTTP in Cloud Foundry:** Cloud Controller requires HTTPS for route service URLs.
+- **Returning a URL before it is ready:** the platform sends traffic to a non-operational endpoint and user requests fail.
+- **Treating route binding identically to credentials binding:** the two binding types have different request resources and response models.
+- **Returning binding details in a 202 response:** the async response only provides an operation for the platform to track; binding data is provided only once the operation finishes.
+- **Not handling duplicate bindings:** can create multiple route associations or return different URLs for the same binding ID.
+- **Not revoking the association on unbind:** traffic continues to be routed through the route service even after the binding is deleted.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-- [ ] Service được công bố với `bindable: true` ở đúng cấp service/plan.
-- [ ] Catalog khai báo `requires: ["route_forwarding"]`.
-- [ ] Handler nhận và validate `bind_resource.route`.
-- [ ] `route_service_url` trỏ tới route service endpoint, không phải route ứng dụng.
-- [ ] Broker chỉ trả URL khi kiến trúc mạng yêu cầu platform proxy qua URL đó.
-- [ ] Không trả URL nếu proxy được cấu hình out-of-band.
-- [ ] Cloud Foundry route service URL dùng HTTPS và router truy cập được.
-- [ ] Builder sử dụng đúng `CreateServiceInstanceRouteBindingResponse`.
-- [ ] `bindingExisted` và `async` phản ánh đúng kết quả để framework trả HTTP status phù hợp.
-- [ ] Async response có operation ID ổn định và không công bố binding data trước khi hoàn tất.
-- [ ] Binding ID, route và parameters được lưu để hỗ trợ idempotency/unbind.
-- [ ] Unbind chỉ thu hồi association của binding tương ứng.
-- [ ] Endpoint, header proxy và secret được bảo vệ; log không chứa token nhạy cảm.
-- [ ] Có kiểm thử response JSON, status code, retry, unbind và luồng proxy thực tế.
+- [ ] Service is advertised with `bindable: true` at the proper service/plan level.
+- [ ] Catalog declares `requires: ["route_forwarding"]`.
+- [ ] Handler accepts and validates `bind_resource.route`.
+- [ ] `route_service_url` points to the route service endpoint, not the application route.
+- [ ] Broker returns the URL only when the network architecture requires the platform to proxy via that URL.
+- [ ] No URL is returned if the proxy is configured out-of-band.
+- [ ] Cloud Foundry route service URL uses HTTPS and is reachable by the router.
+- [ ] Builder uses `CreateServiceInstanceRouteBindingResponse` properly.
+- [ ] `bindingExisted` and `async` accurately reflect the outcome so the framework returns the right HTTP status.
+- [ ] Async responses carry a stable operation ID and do not expose binding data before completion.
+- [ ] Binding ID, route, and parameters are persisted to support idempotency/unbind.
+- [ ] Unbind revokes only the association for the corresponding binding.
+- [ ] Endpoints, proxy headers, and secrets are protected; logs contain no sensitive tokens.
+- [ ] Tests cover JSON responses, status codes, retries, unbinds, and actual proxy flows.
 
-## Kết luận
+## Conclusion
 
-`CreateServiceInstanceRouteBindingResponse` là response model Spring Cloud dành cho binding gắn với route. `route_service_url` cho platform biết endpoint route service để proxy traffic của route được gửi trong `bind_resource.route`. Broker phải khai báo capability `route_forwarding`, xác định đúng kiến trúc mạng trước khi quyết định có trả URL hay không, và bảo đảm endpoint an toàn, có thể truy cập. Kết hợp builder Spring, xử lý idempotent, operation tracking và quy trình unbind đúng giúp route binding hoạt động nhất quán trong Cloud Foundry và các platform hỗ trợ route forwarding.
+`CreateServiceInstanceRouteBindingResponse` is the Spring Cloud response model for route-attached bindings. `route_service_url` tells the platform the route service endpoint to proxy traffic for the route sent in `bind_resource.route`. The broker must declare the `route_forwarding` capability, identify the network architecture accurately before deciding whether to return the URL, and ensure the endpoint is secure and reachable. Combining the Spring builder, idempotent handling, operation tracking, and a proper unbind workflow ensures route binding works consistently across Cloud Foundry and platforms supporting route forwarding.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API specification — Binding và Route Services](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md#binding)
+- [Open Service Broker API specification — Binding and Route Services](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md#binding)
 - [Spring Cloud Open Service Broker — CreateServiceInstanceRouteBindingResponse](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/binding/CreateServiceInstanceRouteBindingResponse.html)
 - [Spring Cloud Open Service Broker — CreateServiceInstanceRouteBindingResponseBuilder](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/binding/CreateServiceInstanceRouteBindingResponse.CreateServiceInstanceRouteBindingResponseBuilder.html)
 - [Spring Cloud Open Service Broker — ServiceInstanceBindingService](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceBindingService.html)

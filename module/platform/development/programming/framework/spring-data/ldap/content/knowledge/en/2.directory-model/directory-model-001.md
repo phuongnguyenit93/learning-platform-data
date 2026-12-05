@@ -1,26 +1,26 @@
-# Entry và attribute trong một bản ghi LDAP
+# Entries and attributes in an LDAP record
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện một **entry** trong cây thư mục LDAP, đọc được tên phân biệt (**DN**) và các **attribute** của entry.
-- Phân biệt **attribute type**, **attribute value**, thuộc tính đơn trị/đa trị và thuộc tính vận hành.
-- Giải thích vai trò của `objectClass` và schema đối với dữ liệu được phép lưu.
-- Ánh xạ một entry LDAP thành đối tượng Java bằng **Spring Data LDAP**, biết khi nào dùng repository và `LdapTemplate`.
+- Identify an **entry** in an LDAP directory tree, and read an entry's distinguished name (**DN**) and **attributes**.
+- Distinguish **attribute types**, **attribute values**, single-valued/multi-valued attributes, and operational attributes.
+- Explain the role of `objectClass` and the schema in determining what data can be stored.
+- Map an LDAP entry to a Java object using **Spring Data LDAP**, and know when to use a repository versus `LdapTemplate`.
 
-Đây là nền tảng để thực hiện tìm kiếm, cập nhật và quản lý người dùng/nhóm trong ứng dụng Java kết nối dịch vụ thư mục.
+This provides the foundation for searching, updating, and managing users/groups in Java applications connected to a directory service.
 
-## 1. Entry là gì?
+## 1. What is an entry?
 
-**LDAP (Lightweight Directory Access Protocol)** tổ chức dữ liệu thành các **entry** trong **Directory Information Tree (DIT)**. Mỗi entry đại diện cho một đối tượng có tên trong thư mục, chẳng hạn người dùng, phòng ban, nhóm hoặc thiết bị.
+**LDAP (Lightweight Directory Access Protocol)** organizes data into **entries** within a **Directory Information Tree (DIT)**. Each entry represents a named object in the directory, such as a user, department, group, or device.
 
-Một entry có hai thành phần cần phân biệt:
+An entry has two distinct components:
 
-1. **DN (Distinguished Name)**: tên định danh vị trí của entry trong DIT.
-2. **Tập hợp attribute**: những thông tin được lưu cho entry, ví dụ tên, email, số điện thoại và các lớp đối tượng.
+1. **DN (Distinguished Name)**: a name identifying the entry's location in the DIT.
+2. **A set of attributes**: the information stored for the entry, such as name, email, phone number, and object classes.
 
-Ví dụ cây thư mục:
+Example directory tree:
 
 ```text
 dc=example,dc=org
@@ -29,19 +29,19 @@ dc=example,dc=org
     └── uid=lan.tran
 ```
 
-Entry `uid=an.nguyen` nằm dưới `ou=people`. DN đầy đủ của nó là:
+The entry `uid=an.nguyen` is located under `ou=people`. Its full DN is:
 
 ```text
 uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Trong đó, `uid=an.nguyen` là **Relative Distinguished Name (RDN)**, tức phần tên phân biệt entry với các entry cùng cấp. `ou=people` và `dc=example,dc=org` cho biết các cấp cha. DN xác định entry trong cây; giá trị của một attribute riêng lẻ như `uid` hoặc `mail` không mặc nhiên là định danh duy nhất toàn thư mục.
+Here, `uid=an.nguyen` is the **Relative Distinguished Name (RDN)**, which is the naming part that distinguishes the entry from its siblings. `ou=people` and `dc=example,dc=org` indicate the parent levels. The DN identifies the entry in the tree; the value of an individual attribute such as `uid` or `mail` is not implicitly a directory-wide unique identifier.
 
-> **Lưu ý:** LDAP không phải cơ sở dữ liệu quan hệ. Entry không tương đương một hàng trong bảng theo nghĩa có khóa chính số nguyên, cột cố định cho mọi bản ghi và quan hệ JOIN. Mô hình dữ liệu tuân theo DIT, các attribute được định nghĩa bởi schema và các quy tắc của dịch vụ thư mục.
+> **Note:** LDAP is not a relational database. An entry is not equivalent to a table row in the sense of having an integer primary key, fixed columns for every record, and JOIN relationships. The data model follows the DIT, attributes defined by the schema, and the rules of the directory service.
 
-## 2. Đọc một entry ở định dạng LDIF
+## 2. Reading an entry in LDIF format
 
-**LDIF (LDAP Data Interchange Format)** là định dạng văn bản thường dùng để biểu diễn, trao đổi hoặc nhập/xuất dữ liệu LDAP. Một entry nhân viên mẫu:
+**LDIF (LDAP Data Interchange Format)** is a text format commonly used to represent, exchange, or import/export LDAP data. A sample employee entry:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -56,30 +56,30 @@ givenName: An
 mail: an.nguyen@example.org
 mail: an.work@example.org
 telephoneNumber: +842812345678
-description: Tai khoan nhan su minh hoa
+description: Sample employee account
 ```
 
-Đọc ví dụ từ trên xuống:
+Reading the example from top to bottom:
 
-| Dòng LDIF | Ý nghĩa |
+| LDIF line | Meaning |
 | --- | --- |
-| `dn` | Tên của **entry**, không phải một attribute dữ liệu thông thường của entry. |
-| `objectClass` | Một **attribute đa trị** thể hiện các lớp đối tượng mà entry thuộc về. |
-| `uid` | Mã đăng nhập hoặc định danh ứng dụng; trong ví dụ, đây còn là attribute dùng để đặt RDN. |
-| `cn` | `commonName`, tên thường dùng; có thể là đa trị nếu schema cho phép. |
-| `sn` | `surname`, họ hoặc tên gia đình theo schema của lớp `person`. |
-| `givenName` | Tên gọi. |
-| `mail` | Có hai giá trị email; hai dòng vẫn thuộc **một loại attribute**. |
-| `telephoneNumber` | Số điện thoại; cách kiểm tra/so khớp phụ thuộc syntax và matching rule. |
-| `description` | Thông tin mô tả. |
+| `dn` | The name of the **entry**, not a regular data attribute of the entry. |
+| `objectClass` | A **multi-valued attribute** representing the object classes to which the entry belongs. |
+| `uid` | Login ID or application identifier; in this example, it is also the attribute used to form the RDN. |
+| `cn` | `commonName`, the common name; can be multi-valued if the schema allows. |
+| `sn` | `surname`, family name as required by the `person` class schema. |
+| `givenName` | Given name. |
+| `mail` | Has two email values; both lines still belong to **one attribute type**. |
+| `telephoneNumber` | Phone number; validation/matching depends on the syntax and matching rule. |
+| `description` | Descriptive information. |
 
-Đừng nhầm số dòng trong LDIF với số attribute. `mail` xuất hiện hai dòng vì một attribute có hai giá trị; `objectClass` xuất hiện bốn dòng vì cùng lý do. Thứ tự các giá trị của attribute đa trị **không được bảo đảm**; ứng dụng không nên dùng “email đầu tiên” nếu chưa có quy ước riêng.
+Do not confuse the number of lines in LDIF with the number of attributes. `mail` appears on two lines because one attribute has two values; `objectClass` appears on four lines for the same reason. The order of values in a multi-valued attribute is **not guaranteed**; applications should not rely on the "first email" unless an explicit convention exists.
 
-**RDN và attribute có quan hệ nhưng không đồng nhất.** Ở ví dụ này, RDN là `uid=an.nguyen` và entry cũng có `uid: an.nguyen`. Theo quy tắc đặt tên thông thường của LDAP, giá trị dùng trong RDN phải tương ứng với giá trị attribute của entry. Tuy nhiên, DN là tên trong DIT, còn `uid` vẫn là dữ liệu có thể được truy vấn; thay đổi thành phần tên có thể cần thao tác **rename/ModifyDN** chứ không chỉ thay giá trị attribute.
+**The RDN and the attribute are related, not identical.** In this example, the RDN is `uid=an.nguyen` and the entry also has `uid: an.nguyen`. Under standard LDAP naming rules, the value used in the RDN must correspond to an attribute value of the entry. However, the DN is the name in the DIT, while `uid` remains queryable data; changing the naming component may require a **rename/ModifyDN** operation rather than merely changing the attribute value.
 
-## 3. Cấu trúc của một attribute
+## 3. Structure of an attribute
 
-Một attribute trong LDAP gồm **mô tả attribute** (*attribute description*) và **một hoặc nhiều giá trị** (*values*).
+An attribute in LDAP consists of an **attribute description** and **one or more values**.
 
 ```text
 mail: an.nguyen@example.org
@@ -87,47 +87,47 @@ mail: an.nguyen@example.org
 └──────── attribute description (type: mail)
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần | Giải thích | Ví dụ |
+| Component | Explanation | Example |
 | --- | --- | --- |
-| **Attribute type** | Tên hoặc OID định nghĩa thuộc tính. | `cn`, `uid`, `mail`, `2.5.4.3` |
-| **Attribute option** | Phần tùy chọn bổ sung trong mô tả attribute, nếu schema/server hỗ trợ. | `cn;lang-vi` |
-| **Value** | Dữ liệu thực tế, phải phù hợp cú pháp của type. | `An Nguyen` |
-| **Syntax** | Kiểu dữ liệu LDAP ở mức schema, có thể là chuỗi, số, DN, dữ liệu nhị phân... | Directory String, DN |
-| **Matching rule** | Quy tắc so sánh khi tìm kiếm, kiểm tra bằng nhau hoặc sắp xếp nếu được hỗ trợ. | `caseIgnoreMatch` |
+| **Attribute type** | Name or OID defining the attribute. | `cn`, `uid`, `mail`, `2.5.4.3` |
+| **Attribute option** | Additional option in the attribute description, if supported by the schema/server. | `cn;lang-vi` |
+| **Value** | Actual data, which must conform to the type's syntax. | `An Nguyen` |
+| **Syntax** | Schema-level LDAP data type, such as string, integer, DN, binary data, etc. | Directory String, DN |
+| **Matching rule** | Comparison rule used when searching, checking equality, or sorting if supported. | `caseIgnoreMatch` |
 
-### 3.1. Đơn trị và đa trị
+### 3.1. Single-valued and multi-valued
 
-- **Single-valued attribute**: schema chỉ cho phép tối đa một giá trị hiện diện trong entry.
-- **Multi-valued attribute**: schema cho phép nhiều giá trị cùng loại, ví dụ `mail` trong mẫu hoặc `member` trong nhiều mô hình nhóm.
-- **Thiếu attribute** khác với **attribute có chuỗi rỗng**: một attribute không hiện diện không có giá trị; giá trị rỗng có hợp lệ hay không phụ thuộc syntax/schema và máy chủ.
+- **Single-valued attribute**: the schema allows at most one value to be present in the entry.
+- **Multi-valued attribute**: the schema allows multiple values of the same type, such as `mail` in the sample or `member` in many group models.
+- **A missing attribute** is different from **an attribute with an empty string**: an absent attribute has no value; whether an empty value is valid depends on the syntax/schema and the server.
 
-Không thể suy ra “đơn trị” chỉ vì một entry hiện có đúng một dòng `cn`. Hãy tra định nghĩa schema, đặc biệt cờ `SINGLE-VALUE`, trước khi quyết định dùng `String` hay `Set<String>` trong Java.
+You cannot infer "single-valued" just because an entry currently has a single `cn` line. Check the schema definition, especially the `SINGLE-VALUE` flag, before deciding whether to use `String` or `Set<String>` in Java.
 
-### 3.2. Tên attribute, chữ hoa/thường và so khớp
+### 3.2. Attribute names, case sensitivity, and matching
 
-Tên attribute như `cn` và `CN` được diễn giải không phân biệt chữ hoa/thường theo mô hình LDAP. Nhưng việc **so sánh giá trị** phụ thuộc matching rule được định nghĩa trong schema: không phải mọi attribute đều so sánh chuỗi theo cùng một cách.
+Attribute names such as `cn` and `CN` are interpreted case-insensitively in the LDAP model. However, **value comparison** depends on the matching rule defined in the schema: not all attributes compare strings in the same way.
 
-Một type cũng có thể có tên thay thế hoặc OID; ví dụ `cn` thường được định nghĩa bởi OID `2.5.4.3`. Ứng dụng nên dùng tên attribute đã thống nhất với schema, tránh tự đổi chữ hoa/thường hay cắt khoảng trắng của giá trị trước khi biết quy tắc tương ứng.
+A type can also have alternative names or an OID; for example, `cn` is commonly defined by the OID `2.5.4.3`. Applications should use attribute names consistent with the schema and avoid arbitrarily changing case or trimming whitespace from values before knowing the corresponding rules.
 
-### 3.3. Chuỗi, DN và dữ liệu nhị phân
+### 3.3. Strings, DNs, and binary data
 
-Không phải giá trị attribute nào cũng là chuỗi văn bản. Một số thuộc tính như `jpegPhoto` lưu dữ liệu nhị phân; nhiều thuộc tính tham chiếu thành viên nhóm lưu **DN** của entry khác.
+Not every attribute value is a text string. Some attributes like `jpegPhoto` store binary data; many attributes referencing group members store the **DN** of another entry.
 
-Trong LDIF, dữ liệu cần mã hóa có thể xuất hiện với dấu `::` để biểu thị **Base64**:
+In LDIF, data requiring encoding may appear with `::` to denote **Base64**:
 
 ```text
 description:: QW4gTmd1eWVu
 ```
 
-Đây là cách biểu diễn giá trị trên file LDIF, **không phải** dấu hiệu tạo attribute `description:` khác. Khi ánh xạ sang Java, kiểu `String`, `byte[]`, `Name` hoặc một tập hợp phải phù hợp type, thư viện và cấu hình của LDAP provider.
+This is a way of representing a value in an LDIF file, **not** a sign of creating a different `description:` attribute. When mapping to Java, the type `String`, `byte[]`, `Name`, or a collection must match the attribute type, the library, and the LDAP provider configuration.
 
-## 4. Vì sao `objectClass` và schema quan trọng?
+## 4. Why do `objectClass` and schema matter?
 
-Schema quy định attribute nào được phép, attribute nào bắt buộc, cú pháp, cách so khớp và quan hệ kế thừa giữa các object class. Mọi entry LDAP theo mô hình chuẩn có attribute `objectClass`.
+The schema defines which attributes are allowed, which are required, their syntax, matching rules, and inheritance relationships between object classes. Every standard LDAP entry has the `objectClass` attribute.
 
-Entry mẫu thuộc chuỗi kế thừa:
+The sample entry belongs to the inheritance chain:
 
 ```text
 top (ABSTRACT)
@@ -136,33 +136,33 @@ top (ABSTRACT)
             └── inetOrgPerson (STRUCTURAL)
 ```
 
-Với `inetOrgPerson`, các attribute **bắt buộc** kế thừa từ `person` bao gồm `cn` và `sn`; các attribute như `uid`, `mail` và `givenName` là những lựa chọn được cho phép theo schema chuẩn. Vì vậy:
+With `inetOrgPerson`, the **required** attributes inherited from `person` include `cn` and `sn`; attributes such as `uid`, `mail`, and `givenName` are permitted optional attributes under the standard schema. Therefore:
 
-- Không thể tạo entry `inetOrgPerson` hợp lệ mà bỏ `cn` hoặc `sn` chỉ vì ứng dụng không dùng đến chúng.
-- Có thể không có `mail`; `mail` là thuộc tính tùy chọn, không phải điều kiện để entry tồn tại.
-- `uid` được dùng làm RDN trong ví dụ, nhưng schema `inetOrgPerson` **không bắt buộc mọi người dùng phải được đặt tên bằng `uid`**. DN có thể dùng attribute đặt tên khác, tùy quy tắc của directory.
-- Máy chủ có thể tự bổ sung các superclass `objectClass` và áp dụng thêm quy tắc schema/quy tắc đặt tên riêng.
+- You cannot create a valid `inetOrgPerson` entry while omitting `cn` or `sn` just because the application does not use them.
+- `mail` can be omitted; `mail` is an optional attribute, not a condition for the entry to exist.
+- `uid` is used as the RDN in the example, but the `inetOrgPerson` schema **does not require every user to be named by `uid`**. The DN may use another naming attribute, depending on directory rules.
+- The server may automatically add `objectClass` superclasses and enforce additional schema or naming rules.
 
-Ba loại object class phổ biến là **ABSTRACT** (cơ sở kế thừa), **STRUCTURAL** (loại đối tượng chính) và **AUXILIARY** (bổ sung khả năng/attribute khi được cho phép). Một entry có thể khai báo nhiều giá trị `objectClass` nhưng các lớp structural trong chuỗi kế thừa **không đồng nghĩa** với nhiều loại đối tượng độc lập.
+The three common kinds of object classes are **ABSTRACT** (inheritance base), **STRUCTURAL** (primary object type), and **AUXILIARY** (adds capabilities/attributes when permitted). An entry can declare multiple `objectClass` values, yet structural classes in an inheritance chain do **not** mean multiple independent object types.
 
-Khi thao tác CRUD qua Spring Data LDAP, lỗi kiểu “object class violation” thường xuất hiện vì thiếu attribute bắt buộc, dùng attribute không được schema chấp nhận hoặc kết hợp object class không hợp lệ. Nên kiểm tra schema trước khi cho rằng đây là lỗi của repository.
+When performing CRUD operations through Spring Data LDAP, "object class violation" errors often occur due to missing required attributes, using attributes not permitted by the schema, or an invalid combination of object classes. Check the schema before assuming it is a repository bug.
 
-## 5. User attribute và operational attribute
+## 5. User attributes and operational attributes
 
-Trong LDAP có hai nhóm thông tin thường gặp:
+Two common groups of information exist in LDAP:
 
-| Nhóm | Ví dụ | Đặc điểm |
+| Group | Examples | Characteristics |
 | --- | --- | --- |
-| **User attribute** | `cn`, `sn`, `uid`, `mail` | Mô tả đối tượng; thường được trả về khi tìm kiếm các attribute thông thường và khi tài khoản có quyền đọc. |
-| **Operational attribute** | `createTimestamp`, `modifyTimestamp`, `creatorsName`, `modifiersName` | Phản ánh hoạt động/quản trị thư mục; thường **không được trả về mặc định**, có thể cần yêu cầu đích danh và cần quyền tương ứng. |
+| **User attribute** | `cn`, `sn`, `uid`, `mail` | Describes the object; usually returned when searching for regular attributes and when the account has read permission. |
+| **Operational attribute** | `createTimestamp`, `modifyTimestamp`, `creatorsName`, `modifiersName` | Reflects directory operations/administration; usually **not returned by default**, may need to be requested explicitly by name, and requires appropriate permissions. |
 
-Các attribute như `memberOf` còn phụ thuộc đặc điểm máy chủ, overlay hoặc cơ chế đồng bộ; không nên mặc định mọi LDAP server đều cung cấp hoặc có thể ghi trực tiếp. Khi chỉ thấy vài attribute trong kết quả truy vấn, chưa thể kết luận các attribute còn lại không tồn tại: nguyên nhân có thể là phạm vi thuộc tính yêu cầu, quyền truy cập (ACL) hoặc cơ chế vận hành của server.
+Attributes such as `memberOf` also depend on server specifics, overlays, or synchronization mechanisms; you should not assume every LDAP server provides them or allows writing them directly. Seeing only a few attributes in a query result does not mean the remaining attributes do not exist: the cause may be the requested attribute scope, access control (ACL), or server operational behavior.
 
-## 6. Ánh xạ entry sang Java với Spring Data LDAP
+## 6. Mapping entries to Java with Spring Data LDAP
 
-Spring Data LDAP cung cấp repository dựa trên **Object-Directory Mapping (ODM)** của Spring LDAP. `@Entry` chỉ định object class và base DN tương đối; `@Id` ánh xạ DN; `@Attribute` ánh xạ tên attribute; `@Transient` bỏ qua trường chỉ dùng trong ứng dụng.
+Spring Data LDAP provides repositories built on Spring LDAP's **Object-Directory Mapping (ODM)**. `@Entry` specifies the object classes and relative base DN; `@Id` maps the DN; `@Attribute` maps the attribute name; `@Transient` ignores application-only fields.
 
-Ví dụ một entity tương ứng với entry LDIF bên trên:
+Example of an entity corresponding to the LDIF entry above:
 
 ```java
 import java.util.Set;
@@ -206,42 +206,42 @@ public class PersonEntry {
     public String getFullName() { return fullName; }
     public Set<String> getEmails() { return emails; }
 
-    // Bổ sung constructor/getter/setter cần thiết cho ứng dụng.
+    // Add constructors/getters/setters needed for the application.
 }
 ```
 
-Giải thích các quyết định ánh xạ:
+Explanation of the mapping choices:
 
-- **`@Entry`** khai báo chuỗi object class mà entity quản lý; `base = "ou=people"` là vùng tìm kiếm/tạo entry liên quan, **tương đối với base DN của `ContextSource`** đã cấu hình.
-- **`@Id Name dn`** biểu diễn DN qua `javax.naming.Name`. Đây không phải trường `long id` của JPA; cách hiểu DN tương đối/đầy đủ phụ thuộc cấu hình `ContextSource` và thao tác cụ thể.
-- **`@Attribute(name = "uid")`** cho phép tên trường Java là `username` dù attribute LDAP tên `uid`.
-- **`Set<String> emails`** biểu diễn các giá trị của `mail` không giả định thứ tự; chọn kiểu collection phù hợp với nhu cầu và khả năng mapping thực tế.
-- **`@Transient`** ngăn Spring LDAP cố ghi trường `labelForUi` như một LDAP attribute chưa được schema định nghĩa.
+- **`@Entry`** declares the chain of object classes managed by the entity; `base = "ou=people"` is the relevant search/creation scope, **relative to the configured `ContextSource` base DN**.
+- **`@Id Name dn`** represents the DN via `javax.naming.Name`. This is not a JPA `long id` field; whether the DN is interpreted as relative or full depends on the `ContextSource` configuration and the specific operation.
+- **`@Attribute(name = "uid")`** allows the Java field name to be `username` even though the LDAP attribute is named `uid`.
+- **`Set<String> emails`** represents `mail` values without assuming order; choose a collection type that fits both requirements and actual mapping behavior.
+- **`@Transient`** prevents Spring LDAP from attempting to write the `labelForUi` field as an LDAP attribute not defined in the schema.
 
-Không phải lúc nào cũng cần `@Attribute`: nếu tên trường Java trùng đúng với tên attribute LDAP, ODM có thể ánh xạ theo tên trường. Tuy nhiên, khai báo rõ tên giúp người đọc đối chiếu Java với schema và giảm nhầm lẫn khi đặt tên theo quy ước khác.
+`@Attribute` is not always required: if the Java field name matches the LDAP attribute name exactly, ODM can map by field name. However, declaring the name explicitly helps readers align Java fields with the schema and reduces confusion when following different naming conventions.
 
-### 6.1. Repository truy cập các entry đã ánh xạ
+### 6.1. Repository for accessing mapped entries
 
 ```java
 import org.springframework.data.ldap.repository.LdapRepository;
 
 public interface PersonRepository extends LdapRepository<PersonEntry> {
-    // Kế thừa các thao tác repository với khóa định danh là DN (Name).
+    // Inherits repository operations with the identifier key as DN (Name).
 }
 ```
 
-`LdapRepository<PersonEntry>` giúp ứng dụng làm việc với entity LDAP. Khóa định danh của repository là `javax.naming.Name`, thay vì kiểu ID số của JPA. Việc đọc/ghi thành công còn phụ thuộc schema, base DN, quyền của tài khoản bind và trạng thái thực tế của directory.
+`LdapRepository<PersonEntry>` enables the application to work with LDAP entities. The repository's identifier key is `javax.naming.Name`, rather than a numeric JPA ID type. Successful reads/writes still depend on the schema, base DN, bind account permissions, and the actual state of the directory.
 
-### 6.2. Truy vấn theo attribute bằng `LdapTemplate`
+### 6.2. Querying by attribute with `LdapTemplate`
 
-Với truy vấn có điều kiện, Spring LDAP cung cấp `LdapTemplate` và `LdapQueryBuilder`:
+For conditional queries, Spring LDAP provides `LdapTemplate` and `LdapQueryBuilder`:
 
 ```java
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.ldap.query.LdapQuery;
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
-// ldapTemplate được Spring cấu hình từ ContextSource.
+// ldapTemplate is configured by Spring from ContextSource.
 public PersonEntry findPerson(LdapTemplate ldapTemplate, String username) {
     LdapQuery ldapQuery = query()
         .base("ou=people")
@@ -251,13 +251,13 @@ public PersonEntry findPerson(LdapTemplate ldapTemplate, String username) {
 }
 ```
 
-Ở đây, `where("uid").is(username)` tìm **entry** dựa trên **giá trị attribute** `uid`; `PersonEntry.class` cho biết kiểu Java được ODM ánh xạ. Phương thức có thể trả về `null` khi không có kết quả; tình huống nhiều kết quả cần xử lý theo hợp đồng API cụ thể.
+Here, `where("uid").is(username)` searches for an **entry** based on the **attribute value** `uid`; `PersonEntry.class` specifies the Java type mapped by ODM. The method may return `null` when there is no match; multiple-result scenarios should be handled according to the specific API contract.
 
-**Bảo mật:** Hãy dùng query builder hoặc cơ chế tham số hóa của Spring LDAP cho dữ liệu từ bên ngoài. Tránh ghép chuỗi như `"(uid=" + username + ")"` thành LDAP filter, vì ký tự đặc biệt có thể làm thay đổi ý nghĩa truy vấn. Hạn chế base tìm kiếm, quyền tài khoản bind và thuộc tính trả về theo nhu cầu.
+**Security:** Use the query builder or Spring LDAP's parameterization mechanism for external input. Avoid concatenating strings like `"(uid=" + username + ")"` into an LDAP filter, because special characters can alter the query semantics. Restrict the search base, bind account permissions, and returned attributes as needed.
 
-## 7. Quan sát entry trực tiếp từ directory
+## 7. Inspecting entries directly from the directory
 
-Nếu có một LDAP server minh họa, bạn có thể thử truy vấn chỉ các attribute cần đọc bằng công cụ `ldapsearch` (cú pháp phổ biến trên OpenLDAP client):
+If you have a sample LDAP server, you can try querying only the needed attributes using the `ldapsearch` tool (common OpenLDAP client syntax):
 
 ```bash
 ldapsearch -LLL -x \
@@ -267,30 +267,30 @@ ldapsearch -LLL -x \
   "(uid=an.nguyen)" dn objectClass cn sn uid mail
 ```
 
-- `-H` chọn máy chủ và kết nối LDAPS; cần chứng chỉ TLS đáng tin cậy.
-- `-D` và `-W` lần lượt chọn bind DN và yêu cầu nhập mật khẩu qua prompt.
-- `-b` xác định base DN để tìm kiếm.
-- Chuỗi `"(uid=an.nguyen)"` là **LDAP filter**, còn các tên sau cùng giới hạn danh sách attribute cần trả về.
-- `dn` trong kết quả là tên entry; `objectClass`, `cn`, `mail`... là các attribute.
+- `-H` selects the server and LDAPS connection; requires a trusted TLS certificate.
+- `-D` and `-W` specify the bind DN and prompt for the password, respectively.
+- `-b` sets the base DN for the search.
+- The string `"(uid=an.nguyen)"` is the **LDAP filter**, and the trailing names restrict the list of attributes to return.
+- `dn` in the result is the entry name; `objectClass`, `cn`, `mail`, etc., are the attributes.
 
-Đường dẫn, tài khoản và dữ liệu trên chỉ là **ví dụ**, không phải dịch vụ đang hoạt động. Khi quan sát kết quả thực tế, lưu ý server có thể ẩn attribute vì ACL hoặc yêu cầu thêm attribute vận hành theo tên cụ thể.
+The URLs, accounts, and data above are **examples** only, not a live service. When observing real results, note that the server may hide attributes due to ACLs or require operational attributes to be requested explicitly by name.
 
-## 8. Những lỗi mô hình dữ liệu thường gặp
+## 8. Common data modeling mistakes
 
-| Nhầm lẫn | Hệ quả | Cách xử lý |
+| Misconception | Consequence | How to handle |
 | --- | --- | --- |
-| Cho rằng `dn` là attribute có thể cập nhật như `mail` | Cập nhật tên không đúng hoặc thất bại | Phân biệt định danh entry với attribute; dùng thao tác đổi DN/rename khi cần. |
-| Cho rằng `uid` luôn duy nhất trên toàn hệ thống | Tìm kiếm trùng hoặc ánh xạ sai người dùng | Xác định chính sách uniqueness và phạm vi base DN; dùng DN để định danh entry trong directory. |
-| Chỉ lưu một `mail` trong khi LDAP chứa nhiều giá trị | Mất thông tin khi đọc/ghi | Dùng collection khi cần bảo toàn giá trị đa trị; hiểu semantics của thao tác replace. |
-| Thiếu `cn` hoặc `sn` cho `inetOrgPerson` | Server từ chối tạo/sửa entry | Tôn trọng các attribute `MUST` kế thừa trong schema. |
-| Tự thêm attribute Java tùy ý vào entity | Lỗi schema khi ghi | Ánh xạ attribute được schema cho phép; dùng `@Transient` cho dữ liệu chỉ thuộc ứng dụng. |
-| Dựa vào thứ tự các giá trị đa trị | Logic không ổn định | Dùng tiêu chí rõ ràng, không chọn phần tử theo vị trí ngẫu nhiên. |
-| Tự ghép LDAP filter từ input | Sai cú pháp hoặc LDAP injection | Dùng `LdapQueryBuilder` với phép so sánh có escaping. |
-| Tưởng không thấy `modifyTimestamp` nghĩa là entry không có thông tin sửa đổi | Chẩn đoán sai | Kiểm tra cách yêu cầu operational attribute và ACL của tài khoản đọc. |
+| Assuming `dn` is an attribute that can be updated like `mail` | Incorrect rename or failed update | Distinguish entry identity from attributes; use a DN rename operation when needed. |
+| Assuming `uid` is always unique across the entire system | Duplicate matches or wrong user mapping | Clarify uniqueness policies and base DN scope; use the DN to identify an entry in the directory. |
+| Storing only a single `mail` when LDAP contains multiple values | Data loss on read/write | Use a collection when preserving multi-valued attributes; understand replace semantics. |
+| Omitting `cn` or `sn` for `inetOrgPerson` | Server rejects entry creation/modification | Respect inherited `MUST` attributes in the schema. |
+| Adding arbitrary Java attributes to an entity | Schema error on write | Map attributes permitted by the schema; use `@Transient` for application-only data. |
+| Relying on the order of multi-valued attributes | Unstable logic | Use explicit criteria instead of selecting elements by arbitrary position. |
+| Concatenating LDAP filters directly from input | Invalid syntax or LDAP injection | Use `LdapQueryBuilder` with escaped comparisons. |
+| Assuming missing `modifyTimestamp` means the entry has no modification metadata | Misdiagnosis | Check how operational attributes are requested and the ACLs of the reading account. |
 
-## 9. Tình huống kiểm tra hiểu bài
+## 9. Knowledge check scenario
 
-Giả sử nhận được entry:
+Suppose you receive the following entry:
 
 ```ldif
 dn: uid=lan.tran,ou=people,dc=example,dc=org
@@ -305,25 +305,25 @@ mail: lan@example.org
 mail: lan.work@example.org
 ```
 
-**Câu hỏi A.** Entry này có bao nhiêu giá trị `mail`? Có bao nhiêu loại attribute `mail`?
+**Question A.** How many `mail` values does this entry have? How many `mail` attribute types are there?
 
-**Câu hỏi B.** Nếu xóa dòng `sn` rồi gửi thao tác tạo entry, điều gì có khả năng xảy ra?
+**Question B.** If you remove the `sn` line and send a create-entry operation, what is likely to happen?
 
-**Câu hỏi C.** Nếu đổi RDN từ `uid=lan.tran` thành `uid=lan.nguyen`, có thể chỉ sửa một trường `username` trong Java rồi coi như đã đổi DN không?
+**Question C.** If you change the RDN from `uid=lan.tran` to `uid=lan.nguyen`, can you simply update the `username` field in Java and treat that as renaming the DN?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- **A:** Hai giá trị thuộc **một** attribute type `mail`.
-- **B:** Schema chuẩn của `inetOrgPerson` kế thừa yêu cầu bắt buộc `sn`; server kiểm tra schema thường từ chối entry thiếu giá trị này.
-- **C:** Không thể mặc định như vậy. RDN thuộc tên entry; việc đổi tên cần xử lý bằng thao tác đổi DN phù hợp với LDAP và xem xét cập nhật attribute liên quan.
+- **A:** Two values belonging to **one** `mail` attribute type.
+- **B:** The standard `inetOrgPerson` schema inherits the mandatory requirement for `sn`; a schema-enforcing server will typically reject an entry missing this value.
+- **C:** You cannot assume that. The RDN is part of the entry's name; renaming requires an appropriate LDAP DN-rename operation and considering updates to the related attribute.
 
-## Ghi nhớ cốt lõi
+## Key takeaways
 
-**Entry** là đơn vị dữ liệu có tên trong DIT; **DN** định vị entry; **attribute** chứa các giá trị; **schema/objectClass** quy định những attribute hợp lệ. Đối với Spring Data LDAP, `@Entry` mô tả lớp và base, `@Id` biểu diễn DN, `@Attribute` biểu diễn dữ liệu và `LdapRepository`/`LdapTemplate` thực hiện truy cập. Hiểu rõ ranh giới này giúp tránh các lỗi phổ biến khi tạo, đọc và cập nhật entry.
+An **entry** is the named unit of data in the DIT; the **DN** locates the entry; **attributes** hold values; and the **schema/objectClass** defines valid attributes. In Spring Data LDAP, `@Entry` describes the classes and base, `@Id` represents the DN, `@Attribute` represents data, and `LdapRepository`/`LdapTemplate` perform access. Understanding this boundary helps avoid common errors when creating, reading, and updating entries.
 
-## Tài liệu tham khảo
+## References
 
-1. [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html), đặc biệt mục 2.2, 2.5, 3.3, 3.4.
+1. [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html), especially sections 2.2, 2.5, 3.3, and 3.4.
 2. [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798.html).
 3. [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html).
 4. [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html).

@@ -1,14 +1,14 @@
-# Giới hạn độ sâu
+# Depth Limiting
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể xác định độ sâu nhúng tài nguyên trong một response hypermedia, giới hạn số tầng `_embedded` để tránh representation quá lớn hoặc lặp vòng, xây dựng HAL lồng nhau bằng `HalModelBuilder`, giữ link đến tài nguyên ở tầng không nhúng và kiểm thử giới hạn đã áp dụng.
+After this lesson, you will be able to determine resource embedding depth in a hypermedia response, limit the number of `_embedded` layers to avoid oversized or cyclic representations, build nested HAL using `HalModelBuilder`, preserve links to resources at non-embedded levels, and test the enforced limits.
 
-## 1. Vì sao cần giới hạn độ sâu?
+## 1. Why Is Depth Limiting Necessary?
 
-Một tài nguyên thường liên kết đến nhiều tài nguyên khác. Ví dụ, đơn hàng có khách hàng, khách hàng có địa chỉ, địa chỉ thuộc khu vực, khu vực có danh sách đơn vị hành chính cấp dưới. Nếu API nhúng toàn bộ quan hệ theo cách đệ quy, một response có thể chứa rất nhiều tầng dữ liệu.
+A resource often links to many other resources. For example, an order has a customer, the customer has an address, the address belongs to a region, and the region has a list of administrative subdivisions. If an API embeds every relationship recursively, a single response can contain many layers of data.
 
-Một đồ thị tài nguyên đơn giản:
+A simple resource graph:
 
 ```mermaid
 flowchart TD
@@ -19,33 +19,33 @@ flowchart TD
     D --> W[Ward]
 ```
 
-Nếu client chỉ cần thông tin đơn hàng, khách hàng và địa chỉ, việc nhúng thêm khu vực, quận và phường có thể làm response lớn hơn mức cần thiết. Trong các mô hình có quan hệ hai chiều, ví dụ khách hàng có đơn hàng và mỗi đơn hàng lại chứa khách hàng, việc nhúng đệ quy còn có thể lặp lại cùng một tài nguyên nhiều lần.
+If a client only needs order, customer, and address information, embedding region, district, and ward makes the response larger than necessary. In models with bidirectional relationships—for instance, a customer has orders and each order contains the customer—recursive embedding can even repeat the same resource multiple times.
 
-Giới hạn độ sâu nhúng xác định số tầng tài nguyên con được đưa trực tiếp vào `_embedded`. Khi chạm giới hạn, API vẫn có thể cung cấp link đến tài nguyên tiếp theo để client tải riêng khi cần.
+Embedding depth limiting defines how many levels of child resources are placed directly inside `_embedded`. Once the limit is reached, the API can still provide links to the next resources so clients can fetch them separately when needed.
 
-Lợi ích chính:
+Key benefits:
 
-- Giữ response gọn và giảm lượng dữ liệu truyền qua mạng.
-- Tránh tạo representation có cấu trúc lặp vòng hoặc quá sâu.
-- Giảm chi phí ánh xạ và tuần tự hóa các quan hệ không cần thiết.
-- Cho client quyền chọn tải thêm tài nguyên theo nhu cầu.
-- Giúp hợp đồng API có quy tắc nhất quán về mức dữ liệu được nhúng.
+- Keeps responses compact and reduces data transferred over the network.
+- Prevents generating cyclic or excessively deep representations.
+- Reduces mapping and serialization cost for unnecessary relationships.
+- Gives clients control over fetching additional resources on demand.
+- Gives the API contract consistent rules on how much data is embedded.
 
-## 2. Độ sâu được tính như thế nào?
+## 2. How Is Depth Calculated?
 
-Một quy ước dễ hiểu là tính tài nguyên gốc ở độ sâu 0. Mỗi lần đi theo một quan hệ và nhúng tài nguyên con, độ sâu tăng thêm 1.
+An intuitive convention treats the root resource as depth 0. Each time a relationship is traversed and a child resource is embedded, depth increases by 1.
 
-Ví dụ với giới hạn `maxDepth = 2`:
+Example with a limit of `maxDepth = 2`:
 
-| Độ sâu | Tài nguyên | Cách biểu diễn |
+| Depth | Resource | Representation |
 |---:|---|---|
-| 0 | Đơn hàng gốc | Payload chính |
-| 1 | Khách hàng | Được nhúng |
-| 2 | Địa chỉ khách hàng | Được nhúng |
-| 3 | Khu vực của địa chỉ | Chỉ cung cấp link |
-| 4 | Quận/huyện | Không được mở rộng trong response này |
+| 0 | Root order | Primary payload |
+| 1 | Customer | Embedded |
+| 2 | Customer address | Embedded |
+| 3 | Address region | Link only |
+| 4 | District | Not expanded in this response |
 
-Minh họa cấu trúc HAL:
+Illustrative HAL structure:
 
 ```json
 {
@@ -81,17 +81,17 @@ Minh họa cấu trúc HAL:
 }
 ```
 
-Trong ví dụ, khu vực không xuất hiện trong `_embedded` vì đã đạt giới hạn. Link `region` vẫn cho phép client tải tài nguyên đó bằng request riêng.
+In this example, the region does not appear in `_embedded` because the limit has been reached. The `region` link still allows the client to load that resource in a separate request.
 
-Quy ước độ sâu phải được định nghĩa rõ trong API. Một số hệ thống tính root là 1 thay vì 0; điều quan trọng là tài liệu, code và test sử dụng cùng một quy ước.
+The depth convention must be clearly defined in the API. Some systems count the root as 1 instead of 0; what matters is that documentation, code, and tests share the same convention.
 
-## 3. Spring HATEOAS kiểm soát việc nhúng như thế nào?
+## 3. How Does Spring HATEOAS Control Embedding?
 
-Spring HATEOAS cung cấp các representation model như `EntityModel`, `CollectionModel` và API xây dựng HAL chuyên biệt là `HalModelBuilder`. Với `HalModelBuilder`, ứng dụng chỉ định tường minh tài nguyên nào được nhúng thông qua `embed(...)`. Builder cũng có thể nhúng một HAL representation khác, cho phép tạo cấu trúc `_embedded` lồng nhau.
+Spring HATEOAS provides representation models such as `EntityModel` and `CollectionModel`, along with the dedicated HAL builder API `HalModelBuilder`. With `HalModelBuilder`, the application explicitly specifies which resources are embedded via `embed(...)`. The builder can also embed another HAL representation, enabling nested `_embedded` structures.
 
-Điều này có nghĩa là chính assembler hoặc thành phần tạo representation quyết định nhúng quan hệ nào và dừng ở tầng nào. `HalModelBuilder` không nhận một tham số `maxDepth` chung để tự động duyệt toàn bộ object graph. Hãy đưa chính sách độ sâu vào logic xây dựng model.
+This means the assembler or representation-building component decides which relationships to embed and at which level to stop. `HalModelBuilder` does not take a global `maxDepth` parameter to automatically traverse an entire object graph. Place the depth policy inside your model-building logic.
 
-Ví dụ, builder tạo một representation HAL từ payload chính và thêm tài nguyên con:
+For example, the builder creates a HAL representation from a primary payload and adds a child resource:
 
 ```java
 RepresentationModel<?> model = HalModelBuilder
@@ -101,20 +101,20 @@ RepresentationModel<?> model = HalModelBuilder
         .build();
 ```
 
-Trong đó:
+Where:
 
-- `halModelOf(...)` đặt payload chính của representation.
-- `link(...)` thêm link ở cấp representation hiện tại.
-- `embed(..., LinkRelation.of("customer"))` nhúng representation khách hàng dưới relation `customer`.
-- `build()` tạo representation để Spring HATEOAS tuần tự hóa thành HAL.
+- `halModelOf(...)` sets the primary payload of the representation.
+- `link(...)` adds a link at the current representation level.
+- `embed(..., LinkRelation.of("customer"))` embeds the customer representation under the `customer` relation.
+- `build()` builds the representation for Spring HATEOAS to serialize as HAL.
 
-Tài nguyên con có thể là một đối tượng dữ liệu đơn giản hoặc một HAL representation khác chứa link và các tài nguyên nhúng sâu hơn. Chính khả năng lồng HAL representation này cho phép ứng dụng kiểm soát từng tầng.
+The child resource can be a plain data object or another HAL representation containing its own links and deeper embedded resources. This ability to nest HAL representations is what lets the application control each layer.
 
-## 4. Xây dựng HAL representation có giới hạn độ sâu
+## 4. Building Depth-Limited HAL Representations
 
-Giả sử hệ thống quản lý danh mục phân cấp. Mỗi danh mục có thể có danh mục cha. API muốn nhúng chuỗi danh mục cha tối đa hai tầng; sau đó chỉ công bố link đến danh mục cha tiếp theo.
+Suppose a system manages hierarchical categories. Each category may have a parent category. The API wants to embed the parent category chain up to two levels; beyond that, it exposes only a link to the next parent category.
 
-Tạo DTO gọn cho dữ liệu được công bố:
+Create a compact DTO for the exposed data:
 
 ```java
 public record CategorySummary(
@@ -124,7 +124,7 @@ public record CategorySummary(
 }
 ```
 
-Assembler dùng `HalModelBuilder` để xây representation đệ quy:
+The assembler uses `HalModelBuilder` to build the representation recursively:
 
 ```java
 import java.util.UUID;
@@ -169,7 +169,7 @@ public class CategoryHalAssembler {
                     .getCategory(parent.getId(), childDepth))
                     .withRel("parent");
 
-            // Luôn công bố link; chỉ nhúng payload khi còn ngân sách độ sâu.
+            // Always expose the link; embed the payload only while depth budget remains.
             builder.link(parentLink);
 
             if (depth < maxDepth) {
@@ -185,7 +185,7 @@ public class CategoryHalAssembler {
 }
 ```
 
-Controller nhận độ sâu nhúng mà client yêu cầu, sau đó giới hạn theo chính sách tối đa của server:
+The controller receives the client's requested embed depth and clamps it to the server's maximum policy:
 
 ```java
 @RestController
@@ -220,7 +220,7 @@ public class CategoryController {
 }
 ```
 
-Trong ví dụ, assembler có thể cung cấp overload nhận độ sâu đã được kiểm tra:
+In this example, the assembler can provide an overload accepting the validated depth:
 
 ```java
 public RepresentationModel<?> toModel(Category category, int maxDepth) {
@@ -228,21 +228,21 @@ public RepresentationModel<?> toModel(Category category, int maxDepth) {
 }
 ```
 
-Các phương thức `getCategory(id, remainingDepth)` trong link builder giữ lại mức nhúng còn lại khi client theo link đến tài nguyên con. Nếu không muốn công bố khả năng điều chỉnh độ sâu qua query parameter, có thể bỏ `embedDepth` khỏi controller và giữ một hằng số chính sách trong assembler.
+The `getCategory(id, remainingDepth)` calls in the link builder preserve the remaining embed depth when clients follow links to child resources. If you do not want to expose depth control via a query parameter, omit `embedDepth` from the controller and keep a policy constant inside the assembler.
 
-Cách hoạt động:
+How it works:
 
-1. Root bắt đầu ở độ sâu 0.
-2. Nếu tài nguyên có quan hệ cha, assembler luôn tạo link `parent`.
-3. Khi `depth < maxDepth`, assembler tạo representation của cha và nhúng nó theo relation `parent`.
-4. Khi đã đạt giới hạn, assembler không gọi đệ quy nữa; link `parent` vẫn còn để client tải riêng.
-5. Mỗi representation có self link phản ánh URI của tài nguyên tương ứng.
+1. The root starts at depth 0.
+2. If the resource has a parent relationship, the assembler always creates a `parent` link.
+3. While `depth < maxDepth`, the assembler builds the parent representation and embeds it under the `parent` relation.
+4. Once the limit is reached, the assembler stops recursing; the `parent` link remains so the client can load it separately.
+5. Each representation has a self link reflecting the corresponding resource's URI.
 
-Đoạn code giả định `Category` có `getId()`, `getName()`, `getParent()`; service và mapping controller được triển khai tương ứng. Nếu dùng một quan hệ khác như customer, address hoặc order items, thay phần lấy tài nguyên con và relation cho phù hợp.
+The snippet assumes `Category` has `getId()`, `getName()`, and `getParent()`, with corresponding service and controller mappings implemented. For another relationship such as customer, address, or order items, adapt the child resource lookup and relation accordingly.
 
-## 5. Giới hạn giá trị do client gửi
+## 5. Clamping Client-Supplied Values
 
-Nếu API cho phép client chọn `embedDepth`, server vẫn phải áp dụng ngưỡng tối đa. Không nên tin giá trị request một cách trực tiếp:
+If the API allows clients to specify `embedDepth`, the server must still enforce a maximum threshold. Never trust request values directly:
 
 ```java
 int effectiveDepth = Math.min(
@@ -251,24 +251,24 @@ int effectiveDepth = Math.min(
 );
 ```
 
-Quy tắc:
+Rules:
 
-- Giá trị âm được đưa về 0, nghĩa là không nhúng tài nguyên con.
-- Giá trị trong khoảng cho phép được sử dụng.
-- Giá trị lớn hơn giới hạn server được hạ xuống mức tối đa.
-- Nếu tham số không hợp lệ về kiểu dữ liệu, Spring MVC có thể trả lỗi binding; hãy thống nhất cách xử lý lỗi với hợp đồng API.
+- Negative values are clamped to 0, meaning no child resources are embedded.
+- Values within the allowed range are used as-is.
+- Values greater than the server limit are capped at the maximum.
+- If the parameter has an invalid data type, Spring MVC may return a binding error; align error handling with the API contract.
 
-Giới hạn server bảo vệ cả chi phí xử lý lẫn kích thước response. Nếu chỉ để client tự chọn độ sâu không giới hạn, một request có thể kích hoạt việc tải và tuần tự hóa một đồ thị tài nguyên rất lớn.
+Server-side limits protect both processing cost and response size. Letting clients request arbitrary unbounded depth allows a single request to trigger loading and serializing a massive resource graph.
 
-Không nhất thiết phải cung cấp tham số độ sâu cho mọi API. Nếu client không có nhu cầu thực tế, một mức cố định theo endpoint thường dễ tài liệu hóa và kiểm thử hơn.
+You do not need to offer a depth parameter on every API. If clients have no practical need for it, a fixed per-endpoint depth is usually easier to document and test.
 
-## 6. Xử lý quan hệ vòng và tài nguyên lặp
+## 6. Handling Cyclic Relationships and Repeated Resources
 
-Độ sâu tối đa giúp đệ quy dừng sau một số tầng hữu hạn, kể cả khi dữ liệu có chu trình. Tuy nhiên, nó không ngăn một tài nguyên xuất hiện lặp lại trong nhiều nhánh của cùng representation.
+Maximum depth guarantees recursion stops after a finite number of levels, even when data contains cycles. However, it does not prevent the same resource from appearing repeatedly across multiple branches of the same representation.
 
-Ví dụ, hai đơn hàng có thể cùng nhúng một khách hàng; hoặc hai danh mục có thể cùng trỏ đến một danh mục cha chung. Khi đồ thị quan hệ phức tạp, nên cân nhắc thêm tập ID đã đi qua trên nhánh hiện tại.
+For example, two orders might embed the same customer, or two categories might point to a shared parent category. When the relationship graph is complex, consider tracking a set of visited IDs along the current branch.
 
-Ý tưởng:
+Approach:
 
 ```java
 if (depth >= maxDepth || visitedIds.contains(resource.getId())) {
@@ -281,28 +281,28 @@ if (depth >= maxDepth || visitedIds.contains(resource.getId())) {
 }
 ```
 
-Tập `visitedIds` ở đây đại diện cho các tài nguyên đang có mặt trên nhánh đệ quy hiện tại. Khi quay lui khỏi một nhánh, loại ID khỏi tập để một nhánh khác vẫn có thể nhúng cùng tài nguyên nếu hợp đồng cho phép.
+Here, `visitedIds` represents resources present along the current recursion branch. When backtracking from a branch, remove the ID from the set so another branch can still embed the same resource if the contract allows it.
 
-Nếu muốn loại bỏ mọi tài nguyên đã xuất hiện ở bất kỳ nhánh nào, dùng tập ID toàn cục cho cả quá trình xây representation. Hai chính sách có ý nghĩa khác nhau:
+If you want to eliminate every resource that has already appeared in any branch, use a global ID set across the entire representation build. The two policies have different semantics:
 
-- **Theo nhánh:** ngăn chu trình trên đường đi hiện tại nhưng cho phép cùng tài nguyên xuất hiện ở hai nhánh khác nhau.
-- **Toàn cục:** chỉ nhúng một lần trong toàn bộ response, các lần sau chỉ công bố link.
+- **Per-branch:** prevents cycles along the current path while allowing the same resource to appear in two different branches.
+- **Global:** embeds each resource only once in the entire response; subsequent occurrences expose only a link.
 
-Chọn chính sách phù hợp với semantics của dữ liệu. Không nên loại bỏ tài nguyên chỉ vì ID lặp nếu client cần thấy cùng một tài nguyên trong nhiều ngữ cảnh khác nhau.
+Choose the policy that matches the data's semantics. Do not suppress a resource merely because its ID repeats if clients need to see that same resource in multiple contexts.
 
-## 7. Độ sâu khác với số lượng phần tử
+## 7. Depth Differs from Element Count
 
-Giới hạn độ sâu chỉ kiểm soát số tầng lồng nhau. Nó không giới hạn số phần tử ở mỗi tầng.
+Depth limiting controls only the number of nesting levels. It does not limit the number of elements at each level.
 
-Ví dụ một đơn hàng nhúng danh sách 10.000 dòng hàng. Dù `maxDepth = 1`, response vẫn có thể rất lớn. Với collection lớn, cần kết hợp:
+For example, an order might embed a list of 10,000 line items. Even with `maxDepth = 1`, the response can still be huge. For large collections, combine depth limiting with:
 
-- Phân trang hoặc giới hạn số phần tử.
-- Link đến endpoint collection riêng.
-- Chỉ nhúng một phần tử hoặc trường tóm tắt khi phù hợp.
-- Giới hạn kích thước response và thời gian xử lý.
-- Tách dữ liệu chi tiết khỏi representation tổng quan.
+- Pagination or item count limits.
+- Linking to a separate collection endpoint.
+- Embedding only a subset of elements or summary fields when appropriate.
+- Bounding response size and processing time.
+- Separating detailed data from the overview representation.
 
-Ví dụ HAL chỉ nhúng một phần tóm tắt và cung cấp link đến collection đầy đủ:
+HAL example embedding only a summary subset while providing a link to the full collection:
 
 ```json
 {
@@ -330,27 +330,27 @@ Ví dụ HAL chỉ nhúng một phần tóm tắt và cung cấp link đến col
 }
 ```
 
-Relation `recentItems` chỉ biểu diễn phần tóm tắt mà endpoint cam kết. Link `items` dẫn đến collection đầy đủ, có thể hỗ trợ phân trang. Nếu client cần dữ liệu sâu hoặc nhiều phần tử, nó tải riêng qua link đó.
+The `recentItems` relation represents only the summary subset committed to by the endpoint. The `items` link leads to the full collection, which can support pagination. If clients need deeper data or more items, they fetch them separately via that link.
 
-## 8. Không để entity persistence quyết định độ sâu response
+## 8. Do Not Let Persistence Entities Dictate Response Depth
 
-Một lỗi thường gặp là trả trực tiếp entity JPA có quan hệ hai chiều và để Jackson tuần tự hóa toàn bộ object graph. Cách này khiến cấu trúc response phụ thuộc vào mapping persistence, có thể gặp:
+A common mistake is returning a JPA entity with bidirectional relationships directly and letting Jackson serialize the entire object graph. That makes the response structure depend on persistence mapping, leading to:
 
-- Vòng tham chiếu giữa hai entity.
-- Lazy loading phát sinh truy vấn ngoài dự kiến.
-- Nhiều dữ liệu nội bộ bị công bố.
-- Payload thay đổi khi quan hệ database thay đổi.
-- Khó xác định chính xác giới hạn độ sâu của hypermedia.
+- Reference cycles between two entities.
+- Lazy loading triggering unexpected queries.
+- Internal data being exposed.
+- Payloads changing whenever database relationships change.
+- Difficulty defining exact hypermedia depth limits.
 
-Hãy dùng DTO hoặc representation model để quyết định rõ trường dữ liệu và quan hệ nào được nhúng. Service có thể tải đúng dữ liệu cần thiết; assembler hoặc `HalModelBuilder` tạo representation theo độ sâu được phép.
+Use DTOs or representation models to explicitly decide which fields and relationships are embedded. The service can load just the data needed; the assembler or `HalModelBuilder` builds the representation up to the permitted depth.
 
-`@JsonIgnore`, `@JsonManagedReference` hoặc `@JsonBackReference` có thể hỗ trợ serialization trong một số mô hình Jackson, nhưng không thay thế chính sách nhúng hypermedia. Những annotation đó điều khiển serialization của thuộc tính, không diễn đạt đầy đủ quan hệ điều hướng mà API muốn công bố.
+`@JsonIgnore`, `@JsonManagedReference`, or `@JsonBackReference` can assist serialization in some Jackson models, but they do not replace a hypermedia embedding policy. Those annotations control property serialization rather than expressing the navigation relationships the API intends to publish.
 
-Cũng cần lưu ý rằng giới hạn độ sâu representation không tự động giới hạn độ sâu truy vấn database. Nếu service đã tải cả đồ thị lớn trước khi assembler dừng nhúng, chi phí truy vấn vẫn có thể cao. Hãy kết hợp giới hạn representation với projection, fetch plan hoặc truy vấn phù hợp.
+Also note that limiting representation depth does not automatically limit database query depth. If the service loads a huge graph before the assembler stops embedding, query costs remain high. Pair representation limits with appropriate projections, fetch plans, or queries.
 
-## 9. Kiểm thử giới hạn độ sâu
+## 9. Testing Depth Limits
 
-Kiểm thử nên xác nhận cả cấu trúc `_embedded` và link còn lại ở tầng bị giới hạn. Với HAL, có thể dùng MockMvc:
+Tests should verify both the `_embedded` structure and the remaining links at the cutoff level. With HAL, you can use MockMvc:
 
 ```java
 mockMvc.perform(get("/categories/{id}", rootId)
@@ -364,7 +364,7 @@ mockMvc.perform(get("/categories/{id}", rootId)
             .exists());
 ```
 
-Với `embedDepth=0`, response không nhúng tài nguyên cha nhưng vẫn có link:
+With `embedDepth=0`, the response does not embed the parent resource but still includes the link:
 
 ```java
 mockMvc.perform(get("/categories/{id}", rootId)
@@ -375,7 +375,7 @@ mockMvc.perform(get("/categories/{id}", rootId)
     .andExpect(jsonPath("$._links.parent.href").exists());
 ```
 
-Kiểm tra giá trị vượt ngưỡng để bảo đảm server áp dụng giới hạn:
+Test values exceeding the threshold to verify that the server enforces the limit:
 
 ```java
 mockMvc.perform(get("/categories/{id}", rootId)
@@ -389,51 +389,50 @@ mockMvc.perform(get("/categories/{id}", rootId)
             .doesNotExist());
 ```
 
-Ngoài ra, nên kiểm thử:
+In addition, test that:
 
-1. Tài nguyên không có quan hệ con không tạo `_embedded` rỗng ngoài ý muốn.
-2. Độ sâu 0 chỉ trả payload gốc và link liên quan.
-3. Độ sâu tối đa trả đúng số tầng nhúng đã quy định.
-4. Quan hệ vòng không làm đệ quy vô hạn.
-5. Link ở tầng bị giới hạn vẫn trỏ đến endpoint hợp lệ.
-6. Collection lớn được phân trang hoặc giới hạn số phần tử độc lập với độ sâu.
-7. Link self giữ lại tham số độ sâu nếu tham số đó là một phần của representation.
+1. A resource with no child relationships does not produce an unintended empty `_embedded`.
+2. Depth 0 returns only the root payload and related links.
+3. Maximum depth returns the exact configured number of embedded layers.
+4. Cyclic relationships do not cause infinite recursion.
+5. Links at the cutoff level still point to valid endpoints.
+6. Large collections are paginated or item-bounded independently of depth.
+7. The self link preserves the depth parameter if that parameter is part of the representation.
 
-Khi kiểm tra JSONPath, cần dùng đúng tên relation do `LinkRelation` hoặc `@Relation` công bố. Tên relation trong `_embedded` là một phần hợp đồng mà client sử dụng.
+When asserting JSONPaths, use the exact relation names exposed by `LinkRelation` or `@Relation`. Relation names in `_embedded` are part of the contract clients rely on.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-**Nhầm giới hạn độ sâu với giới hạn số lượng.** Một tầng có thể chứa hàng nghìn phần tử. Hãy phân trang hoặc giới hạn số item riêng.
+**Confusing depth limits with element count limits.** A single level can contain thousands of items. Paginate or limit item counts separately.
 
-**Chỉ bỏ embedded mà không cung cấp link.** Client mất khả năng khám phá tài nguyên ở tầng tiếp theo. Khi không nhúng, hãy giữ relation link nếu tài nguyên vẫn có thể truy cập.
+**Omitting embedded data without providing a link.** Clients lose the ability to discover resources at the next level. When not embedding, keep the relation link if the resource remains accessible.
 
-**Để client yêu cầu độ sâu tùy ý.** Giá trị lớn có thể tạo response rất nặng. Luôn áp dụng giới hạn tối đa phía server.
+**Letting clients request arbitrary depth.** Large values can produce massive responses. Always enforce a server-side maximum.
 
-**Để Jackson tự tuần tự hóa entity graph.** Cấu trúc persistence không phải hợp đồng hypermedia. Dùng DTO, assembler và `HalModelBuilder` để quyết định nội dung được nhúng.
+**Letting Jackson auto-serialize the entity graph.** Persistence structure is not a hypermedia contract. Use DTOs, assemblers, and `HalModelBuilder` to control what is embedded.
 
-**Chỉ giới hạn serialization mà không giới hạn truy vấn.** Response có thể ngắn nhưng service vẫn tải cả đồ thị. Thiết kế fetch plan theo dữ liệu thực sự cần dùng.
+**Limiting serialization without limiting queries.** The response may be short while the service still loads the entire graph. Design fetch plans around the data actually needed.
 
-**Không kiểm tra chu trình.** Giới hạn độ sâu bảo đảm dừng, nhưng đồ thị có thể lặp cùng tài nguyên nhiều lần. Cân nhắc tập ID theo nhánh hoặc toàn cục.
+**Failing to check for cycles.** Depth limits guarantee termination, yet the graph can repeat the same resource multiple times. Consider per-branch or global visited ID sets.
 
-**Self link không phản ánh tham số depth.** Nếu độ sâu làm thay đổi representation và được điều khiển qua query parameter, link self nên giữ lại giá trị hiệu lực để client có thể tải lại cùng dạng representation.
+**Self link not reflecting the depth parameter.** If depth changes the representation and is controlled via a query parameter, the self link should preserve the effective value so clients can reload the same representation.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design Principles
 
-- Xác định rõ root ở độ sâu 0 hay 1 và ghi quy ước trong hợp đồng.
-- Đặt một giới hạn tối đa ở server; chỉ cho client chọn trong phạm vi được phép khi có nhu cầu.
-- Chỉ gọi `embed(...)` khi còn ngân sách độ sâu.
-- Khi dừng nhúng, vẫn công bố link đến tài nguyên liên quan.
-- Dùng DTO hoặc HAL representation thay vì để entity persistence tự quyết định cấu trúc.
-- Theo dõi ID đã đi qua nếu đồ thị có chu trình hoặc nhiều nhánh dùng chung tài nguyên.
-- Giới hạn số phần tử và phân trang collection độc lập với giới hạn độ sâu.
-- Kiểm thử cả tầng nhúng cuối cùng và link thay thế.
+- Define clearly whether the root is depth 0 or 1 and document the convention in the contract.
+- Set a server-side maximum limit; allow client selection within permitted bounds only when needed.
+- Call `embed(...)` only while depth budget remains.
+- When stopping embedding, continue exposing links to related resources.
+- Use DTOs or HAL representations instead of letting persistence entities dictate structure.
+- Track visited IDs if the graph has cycles or shared resources across branches.
+- Limit item counts and paginate collections independently of depth limits.
+- Test both the final embedded layer and the fallback links.
 
-## Kết luận
+## Summary
 
-Giới hạn độ sâu giúp Spring HATEOAS tạo response HAL có cấu trúc vừa đủ cho nhu cầu của client. `HalModelBuilder` cho phép nhúng tường minh cả đối tượng dữ liệu lẫn HAL representation lồng nhau; assembler có thể dùng bộ đếm độ sâu để dừng nhúng và giữ lại link đến tài nguyên tiếp theo. Hãy kết hợp giới hạn tầng với giới hạn số phần tử, xử lý chu trình, DTO và fetch plan phù hợp, rồi kiểm thử JSON HAL để bảo vệ hợp đồng API.
+Depth limiting helps Spring HATEOAS produce HAL responses structured just right for client needs. `HalModelBuilder` lets you explicitly embed both plain data objects and nested HAL representations; assemblers can use a depth counter to stop embedding while keeping links to the next resources. Combine layer limits with element count limits, cycle handling, DTOs, and proper fetch plans, and test the HAL JSON to protect the API contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Building HAL representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)
 - [HalModelBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/HalModelBuilder.html)
-

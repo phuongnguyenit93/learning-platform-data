@@ -1,70 +1,70 @@
-# Đo throughput database trong Spring Batch: từ item/s đến commit/s và giới hạn mở rộng
+# Measuring Database Throughput in Spring Batch: From Items/s to Commits/s and Scaling Limits
 
-Một Spring Batch job xử lý 5 triệu đơn hàng đang chạy ở mức 8.000 item/s. Bạn tăng số worker từ 8 lên 16, CPU ứng dụng vẫn còn dư, nhưng tổng thời gian chạy gần như không giảm. Có phải cần thêm thread, tăng kích thước chunk, mở rộng connection pool hay tối ưu SQL?
+A Spring Batch job processing 5 million orders runs at 8,000 items/s. You double workers from 8 to 16; application CPU still has headroom, yet total runtime barely budges. Do you need more threads, larger chunks, a bigger connection pool, or SQL tuning?
 
-Không thể trả lời chỉ bằng `StepExecution.getWriteCount()` hoặc số request/s gửi vào database. Với workload dữ liệu lớn, **throughput database** phải được đo trên **công việc thực sự được hoàn tất**, kèm latency, contention, transaction, rollback và tính đúng đắn dữ liệu. Số item reader trả ra, số item writer nhận, số lần SQL thực thi và số bản ghi nghiệp vụ mới được commit có thể khác nhau rất nhiều.
+You cannot answer using `StepExecution.getWriteCount()` or database request/s alone. On large data workloads, **database throughput** must be measured in **actual completed business work**, paired with latency, contention, transactions, rollbacks, and data correctness. The counts returned by a reader, received by a writer, executed as SQL statements, and newly committed as valid business records can differ sharply.
 
-Bài **“Đo throughput database”** thuộc chương **Database scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module học cách mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán, đo nút thắt, bảo đảm thread safety, retry/restart và chọn kiến trúc theo tài nguyên thực tế.
+This lesson, **"Measuring Database Throughput,"** sits in the **Database scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module teaches how to scale Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed processing models while profiling bottlenecks, ensuring thread safety, managing retries/restarts, and matching architecture to physical resources.
 
-**Mục tiêu của bài:**
+**Lesson objectives:**
 
-- Định nghĩa chính xác **items/s, rows/s, statements/s, transactions/s, commits/s và bytes/s**.
-- Phân biệt số đếm `StepExecution` với database counters và **business outcomes đã commit**.
-- Thiết kế benchmark có baseline, warm-up, observation window và dữ liệu đầu vào ổn định.
-- Dùng PostgreSQL `pg_stat_database`, `pg_stat_statements`, `pg_stat_activity`, `pg_locks` và chỉ số pool như HikariCP để tìm bottleneck.
-- Instrument JDBC writer/Chunk listener bằng Micrometer mà không nhầm **writer invocation** với **successful DB commit**.
-- Đánh giá chunk size, JDBC batching, concurrency, partitioning, connection pool và JobRepository overhead.
-- Kiểm chứng retry/restart, transaction bất đồng nhất và idempotent writer bằng SQL reconciliation.
-- Xây dashboard, cảnh báo, ma trận fault injection và quy trình tối ưu an toàn.
+- Define **items/s, rows/s, statements/s, transactions/s, commits/s, and bytes/s** precisely.
+- Separate `StepExecution` counters from database counters and **committed business outcomes**.
+- Design reproducible benchmarks with baselines, warm-ups, observation windows, and frozen inputs.
+- Use PostgreSQL `pg_stat_database`, `pg_stat_statements`, `pg_stat_activity`, `pg_locks`, and pool metrics like HikariCP to pinpoint bottlenecks.
+- Instrument JDBC writers and chunk listeners with Micrometer without confusing **writer invocations** with **successful DB commits**.
+- Evaluate chunk sizes, JDBC batching, concurrency, partitioning, connection pools, and `JobRepository` overhead.
+- Verify retries/restarts, heterogeneous transactions, and idempotent writers using SQL reconciliation.
+- Build dashboards, alerts, fault-injection matrices, and safe optimization workflows.
 
-## 1. Đừng nói “database throughput” nếu chưa nêu đơn vị
+## 1. Never Say "Database Throughput" Without Stating the Unit
 
-Tùy kiến trúc, một chunk có thể:
+Depending on architecture, one chunk may:
 
-1. Đọc 200 dòng từ database nguồn.
-2. Lọc 20 dòng trong `ItemProcessor`.
-3. Gửi 180 item đến `ItemWriter`.
-4. Thực thi một số JDBC batch statements.
-5. Gặp unique constraints hoặc `ON CONFLICT`.
-6. Commit một transaction, hoặc rollback/retry.
-7. Cập nhật `JobRepository` ở một database có thể khác.
+1. Read 200 rows from a source database.
+2. Filter 20 rows in `ItemProcessor`.
+3. Hand 180 items to `ItemWriter`.
+4. Execute one or more JDBC batch statements.
+5. Hit unique constraints or `ON CONFLICT`.
+6. Commit a transaction—or roll back and retry.
+7. Update `JobRepository` in a potentially separate database.
 
-Đây là **nhiều loại throughput**, không phải một số duy nhất.
+This involves **multiple distinct throughputs**, not one single number.
 
-| Chỉ số | Đơn vị | Nó trả lời điều gì? | Dễ bị hiểu nhầm |
+| Metric | Unit | What it answers | Common misconception |
 | --- | --- | --- | --- |
-| **Input read throughput** | logical items/s | Reader trả ra bao nhiêu item? | Không phải DB rows/s nếu reader lọc/join/aggregate |
-| **Writer invocation throughput** | items passed to writer/s | Writer nhận bao nhiêu item qua các callback? | Có thể gồm attempts sẽ rollback |
-| **DB statement throughput** | SQL statements/s | DB thực thi bao nhiêu lệnh? | Một statement có thể tác động 0, 1 hoặc nhiều rows |
-| **DB transaction throughput (TPS)** | commits/s, rollbacks/s | DB hoàn tất bao nhiêu transactions? | Có cả app khác, metadata và transaction không liên quan |
-| **Rows affected throughput** | rows inserted/updated/deleted/s | DB đã tác động bao nhiêu rows? | Update cùng row nhiều lần ≠ số business IDs unique |
-| **Business committed throughput** | successful business operations/s | Có bao nhiêu đơn hàng hợp lệ đã có output đúng? | Phải có contract và đối soát độc lập |
-| **Storage/network throughput** | bytes/s, IOPS | Hạ tầng DB tiêu thụ bao nhiêu tài nguyên? | Không nói trực tiếp số business rows đúng |
+| **Input read throughput** | logical items/s | How many items does the reader emit? | Not raw DB rows/s if the query filters, joins, or aggregates |
+| **Writer invocation throughput** | items passed to writer/s | How many items enter writer callbacks? | Includes attempts that later roll back |
+| **DB statement throughput** | SQL statements/s | How many SQL commands does the DB execute? | One statement can touch 0, 1, or many rows |
+| **DB transaction throughput (TPS)** | commits/s, rollbacks/s | How many transactions complete in the DB? | Includes other apps, metadata, and unrelated transactions |
+| **Rows affected throughput** | rows inserted/updated/deleted/s | How many row operations did the DB run? | Updating the same row repeatedly ≠ distinct business IDs |
+| **Business committed throughput** | successful business operations/s | How many valid orders produced accurate output? | Requires an explicit contract and independent reconciliation |
+| **Storage / network throughput** | bytes/s, IOPS | How much infra bandwidth is consumed? | Does not directly measure valid business output |
 
-**Hãy chọn KPI chính là một kết quả nghiệp vụ đã commit**, chẳng hạn *unique valid orders hoàn tất mỗi giây*, và sử dụng các metrics còn lại để giải thích vì sao KPI tăng hoặc giảm.
+**Make your primary KPI a committed business outcome**—such as *unique valid orders completed per second*—and use the other metrics to explain why that KPI rises or falls.
 
-### Một ví dụ ngay từ đầu
+### An Upfront Example
 
 ```text
-Input reader:                  20.000 items/s
-Processor filter:              2.000 items/s
-Writer receives:              18.000 items/s
-DB SQL INSERT attempts:       18.000 rows/s
-ON CONFLICT DO NOTHING:        6.000 rows/s trùng đã tồn tại
-New committed business rows:  12.000 rows/s
+Input reader:                  20,000 items/s
+Processor filter:              2,000 items/s
+Writer receives:               18,000 items/s
+DB SQL INSERT attempts:        18,000 rows/s
+ON CONFLICT DO NOTHING:        6,000 duplicate rows/s already present
+New committed business rows:   12,000 rows/s
 ```
 
-Đây là số liệu **giả định**. Nếu dashboard hiển thị 18.000 write items/s nhưng thực tế chỉ có 12.000 rows/s mới được commit, không nhất thiết hệ thống sai: cần xem **ngữ nghĩa của UPSERT/dedup** và mục tiêu đo.
+These numbers are **hypothetical**. If a dashboard displays 18,000 write items/s while only 12,000 new rows/s commit, the system isn't necessarily broken: inspect **UPSERT/deduplication semantics** and what you intend to measure.
 
-## 2. Ba lớp đo phải đồng thời tồn tại
+## 2. Three Measurement Layers Must Coexist
 
 ```mermaid
 flowchart LR
-    SRC[("Database nguồn\nDB read stats")] --> R["Spring Batch\nItemReader"]
+    SRC[("Source DB\nDB read stats")] --> R["Spring Batch\nItemReader"]
     R --> P["ItemProcessor\nfilter/transform"]
     P --> W["ItemWriter\nattempts"]
     W --> T["Chunk transaction\ncommit/rollback"]
-    T --> DEST[("Database đích\nrow/tx stats")]
+    T --> DEST[("Target DB\nrow/tx stats")]
     W --> MET["Writer latency\nmetrics"]
     T --> JR[("JobRepository\nStepExecution")]
     DEST --> CHECK["Business reconciliation\nunique keys / totals"]
@@ -73,146 +73,146 @@ flowchart LR
     CHECK --> REPORT
 ```
 
-Ba lớp:
+Three layers:
 
 - **Application layer:** `readCount`, `writeCount`, `commitCount`, chunk latency, worker concurrency.
 - **Database layer:** query execution times, transactions, row operations, pool waits, locks, WAL/I/O.
-- **Business outcome layer:** records đúng/thiếu/trùng, số tiền/tổng hợp/checksum, external side effects.
+- **Business outcome layer:** accurate/missing/duplicate records, monetary sums/checksums, external side effects.
 
-Một dashboard đủ dùng cho **quyết định scale** cần cả ba. Nếu chỉ có application metrics, bạn không biết đang bão hòa DB. Nếu chỉ có database TPS, bạn không biết job nào tạo workload. Nếu chỉ có business row count sau khi chạy xong, bạn chưa biết bottleneck xuất hiện khi nào.
+A dashboard fit for **scaling decisions** requires all three. Application metrics alone hide DB saturation; database TPS alone hides which job drove the load; post-run business row counts alone hide when and where bottlenecks appeared.
 
-## 3. Công thức cơ bản để đo throughput
+## 3. Basic Formulas for Throughput
 
-Trong một khoảng đo từ \(t_0\) tới \(t_1\):
+Over an observation window from \(t_0\) to \(t_1\):
 
 \[
 T=\frac{N(t_1)-N(t_0)}{t_1-t_0}
 \]
 
-Trong đó \(N\) là **cumulative counter** tương ứng với loại công việc đang đo, và thời gian tính bằng giây.
+Where \(N\) is the **cumulative counter** for the work unit measured, and time is in seconds.
 
-Ví dụ có 180.000 business rows mới được commit trong 60 giây:
+For example, if 180,000 new business rows commit over 60 seconds:
 
 \[
 T_{\text{business}} = \frac{180\,000}{60}
                     = 3\,000\text{ rows/s}
 \]
 
-Nếu trong cùng 60 giây database ghi nhận 3.600 committed transactions:
+If during those same 60 seconds the database records 3,600 committed transactions:
 
 \[
 T_{\text{DB transactions}} = \frac{3\,600}{60}
                             = 60\text{ commits/s}
 \]
 
-**Không thể suy rằng một transaction chỉ commit 50 rows** nếu có nhiều ứng dụng, repository metadata, DDL, housekeeping, read-only transactions hoặc UPSERT cùng chạy. Chỉ khi đã cô lập đúng workload và có thông tin statement/row phù hợp mới có thể diễn giải mối quan hệ.
+**Never deduce "each transaction committed 50 rows"** when other applications, repository metadata, DDL, housekeeping, read-only transactions, or UPSERTs share the database. Only once you isolate the workload and examine statement/row metrics can you relate them.
 
-### Dùng đồng hồ nào?
+### Which Clock Should You Use?
 
-- Đo duration trong Java bằng **monotonic clock** như `System.nanoTime()`.
-- Dùng wall-clock timestamps cho tương quan log/metric theo thời gian, không dùng đồng hồ hệ thống nhảy giờ làm thước đo interval chính xác.
-- Đọc database cumulative counters tại **hai snapshot** có timestamp tương ứng.
-- Đừng tính rate từ các counters vừa được reset hoặc DB restart mà không phát hiện **reset epoch**.
+- Measure durations in Java with a **monotonic clock** such as `System.nanoTime()`.
+- Use wall-clock timestamps to correlate logs and metrics over time, never as an exact elapsed-interval clock susceptible to NTP jumps.
+- Sample database cumulative counters at **two snapshots** with matching timestamps.
+- Never compute rates across a stats reset or DB restart without detecting the **reset epoch**.
 
-### Throughput tổng và theo partition
+### Aggregate vs. Per-Partition Throughput
 
-Với \(P\) worker partitions xử lý **các tập dữ liệu không chồng lấn**, throughput tổng có thể gần:
+Across \(P\) worker partitions processing **non-overlapping datasets**, total throughput approximates:
 
 \[
 T_{\text{total}} \approx \sum_{p=1}^{P} T_p
 \]
 
-Điều kiện quan trọng: mỗi \(T_p\) đo **cùng đơn vị và cùng khoảng thời gian**, không double count manager aggregate và worker counters, không cộng unique business keys thuộc nhiều partition nếu phạm vi chồng lấn.
+Key condition: every \(T_p\) measures the **same unit over the same window**, without double-counting manager aggregates alongside workers or summing overlapping business keys.
 
-## 4. Throughput khác latency, concurrency và backlog
+## 4. Throughput Is Not Latency, Concurrency, or Backlog
 
-- **Throughput:** hoàn tất được bao nhiêu công việc/giây.
-- **Latency:** một chunk/SQL statement/transaction mất bao lâu.
-- **Concurrency:** có bao nhiêu worker/connection/transaction hoạt động cùng lúc.
-- **Backlog:** bao nhiêu chunk/record đang chờ.
+- **Throughput:** work completed per second.
+- **Latency:** time taken by one chunk, SQL statement, or transaction.
+- **Concurrency:** simultaneously active workers, connections, or transactions.
+- **Backlog:** queued chunks or records waiting to run.
 
-Ví dụ hai cấu hình:
+Compare two configurations:
 
-| Cấu hình | Worker concurrency | Committed rows/s | p95 DB commit latency | Queue wait |
+| Configuration | Worker concurrency | Committed rows/s | p95 DB commit latency | Queue wait |
 | --- | ---: | ---: | ---: | ---: |
-| A | 4 | 4.000 | 90 ms | 15 ms |
-| B | 16 | 4.100 | 700 ms | 350 ms |
+| A | 4 | 4,000 | 90 ms | 15 ms |
+| B | 16 | 4,100 | 700 ms | 350 ms |
 
-Số liệu **minh họa**, không phải benchmark đo thật. B có thêm 12 workers nhưng chỉ tăng 2,5% throughput; độ trễ tăng mạnh. Đây có thể là dấu hiệu **database saturation hoặc lock contention**.
+These figures are **illustrative**, not real benchmark data. Config B adds 12 workers for a 2.5% throughput bump while latency skyrockets—a classic sign of **database saturation or lock contention**.
 
 ### Little's Law
 
-Trong trạng thái ổn định:
+In steady state:
 
 \[
 L=\lambda W
 \]
 
-- \(L\): số logical operations trung bình ở trong vùng đo.
-- \(\lambda\): số operations/s hoàn tất.
-- \(W\): thời gian trung bình trong vùng đo.
+- \(L\): average logical operations inside the measured boundary.
+- \(\lambda\): completion rate (operations/s).
+- \(W\): average residence time inside the boundary.
 
-Nếu mục tiêu là 20 chunks/s với thời gian **admission → commit** trung bình 0,4 s, lượng in-flight trung bình xấp xỉ 8 chunks. Nhưng **Little's Law không bảo đảm** đặt 8 workers sẽ đạt throughput đó; DB pool/CPU/locks và độ lệch chunk có thể tạo giới hạn khác.
+If your target is 20 chunks/s with an average **admission → commit** time of 0.4 s, average in-flight work is roughly 8 chunks. Still, **Little's Law does not guarantee** that launching 8 workers achieves that throughput; DB pools, CPU, locks, and chunk skew impose other ceilings.
 
-**Không lấy p95 latency thay cho average trong phương trình rồi coi kết quả là định luật chính xác.** p95/p99 được đo riêng để đánh giá tail latency và rủi ro timeout.
+**Never plug p95 latency into Little's Law in place of the mean** and treat the result as exact. Track p95/p99 separately to assess tail latency and timeout risk.
 
-## 5. Những bộ đếm Spring Batch bạn thực sự có
+## 5. Which Spring Batch Counters Do You Actually Have?
 
-`StepExecution` cung cấp:
+`StepExecution` exposes:
 
-| API | Nó đo gì? | Không bảo đảm điều gì? |
+| API | What it measures | What it does NOT guarantee |
 | --- | --- | --- |
-| `getReadCount()` | Items được framework ghi nhận đọc theo Step lifecycle | Không phải số physical SQL rows fetched |
-| `getWriteCount()` | Items writer ghi nhận theo framework/contribution | Không phải số rows mới đã commit trong DB |
-| `getFilterCount()` | Items processor trả `null` theo logic lọc | Không phải lỗi |
-| `getReadSkipCount()` | Skip lỗi read | Không phải số SQL retries |
-| `getProcessSkipCount()` | Skip lỗi process | Không phải số item có lỗi transient |
-| `getWriteSkipCount()` | Skip lỗi write | Không phải mọi DB statement failure |
-| `getSkipCount()` | Tổng các nhóm skip | Không phải unique business IDs qua mọi restart |
-| `getCommitCount()` | Commit count Step ghi nhận | Không phải tổng database xact_commit |
-| `getRollbackCount()` | Rollback count Step ghi nhận | Không phải retryCount hoặc số DB deadlocks |
-| `getStatus()` | Trạng thái StepExecution | `COMPLETED` không chứng minh dữ liệu đúng |
+| `getReadCount()` | Items recorded as read by Step lifecycle | Not physical SQL rows fetched |
+| `getWriteCount()` | Items recorded as written per framework/contribution | Not newly committed DB rows |
+| `getFilterCount()` | Items where `ItemProcessor` returned `null` | Not errors |
+| `getReadSkipCount()` | Read-error skips | Not SQL retries |
+| `getProcessSkipCount()` | Process-error skips | Not transient-error items |
+| `getWriteSkipCount()` | Write-error skips | Not all DB statement failures |
+| `getSkipCount()` | Total skips across phases | Not distinct business IDs across restarts |
+| `getCommitCount()` | Chunk commits recorded by the Step | Not database-wide `xact_commit` |
+| `getRollbackCount()` | Rollbacks recorded by the Step | Not `retryCount` or DB deadlocks |
+| `getStatus()` | `StepExecution` status | `COMPLETED` does not prove data accuracy |
 
-**Đặc biệt:** `readCount` và `writeCount` có thể khác do filter, skip hoặc một processor/writer với semantics riêng. Khi retry/rollback, các callback có thể được gọi lại; đừng lấy một callback counter trong RAM làm số rows đã commit.
+**Specifically:** `readCount` and `writeCount` diverge due to filters, skips, or custom processor/writer semantics. During retries or rollbacks, callbacks can execute multiple times; never treat an in-memory callback counter as committed DB rows.
 
-### StepExecution có phải nguồn số đo realtime không?
+### Is `StepExecution` a Real-Time Telemetry Source?
 
-`StepExecution` là nguồn metadata hữu ích, nhưng update/persist gắn với lifecycle checkpoint. Đối tượng đang chạy trong RAM và bản ghi trong `JobRepository` có thể khác nhau tạm thời. Nếu muốn throughput gần realtime, hãy dùng **Micrometer timers/counters** có semantics rõ; sau job phải **đối soát với repository và business output**.
+`StepExecution` holds useful metadata, yet updates persist on checkpoint boundaries. In-memory counts and `JobRepository` rows can lag slightly mid-chunk. For near-real-time throughput, use **Micrometer timers and counters** with well-defined semantics, then **reconcile against the repository and business outputs** post-run.
 
-## 6. Xây chỉ số throughput theo contract nghiệp vụ
+## 6. Defining Throughput Around a Business Contract
 
-Giả sử mỗi input `staging_orders(batch_id,id,amount)` phải tạo đúng một row `processed_orders(batch_id,order_id,normalized_amount)`, với `batch_id` là snapshot bất biến.
+Suppose every valid input row `staging_orders(batch_id, id, amount)` must produce one `processed_orders(batch_id, order_id, normalized_amount)` row under an immutable `batch_id` snapshot.
 
 **Contract:**
 
-- Mỗi `(batch_id, id)` hợp lệ sinh đúng một `processed_orders`.
-- `(batch_id,order_id)` có unique constraint.
-- Processor có thể filter/skip theo policy, được audit độc lập.
-- Không có người ghi ngoài workload này vào cùng `batch_id`.
-- Output values phải chính xác theo rule version.
+- Each valid `(batch_id, id)` yields exactly one `processed_orders` row.
+- `(batch_id, order_id)` has a unique constraint.
+- Processors may filter/skip per audited policy.
+- No external writer mutates the same `batch_id`.
+- Output values match the pinned rule version.
 
-KPI cuối job:
+End-of-job KPI:
 
 \[
 T_{\text{unique committed}} =
-\frac{\text{số output keys hợp lệ được commit}}
+\frac{\text{valid committed output keys}}
 {\text{elapsed processing seconds}}
 \]
 
-Nếu phải đo **giá trị mới được commit trong một khoảng**, cần có nguồn count/timestamp **phản ánh commit thực**. `created_at` trên row có thể được set trước khi transaction commit, nên chỉ dùng để xấp xỉ theo bucket nếu độ trễ transaction chấp nhận được; không xem timestamp đó là commit timestamp đáng tin ở mọi DB.
+If you must measure **newly committed values over an interval**, use counts or timestamps reflecting **actual commits**. A row's `created_at` default is often evaluated at transaction start rather than commit time, so use it only for coarse bucketing if transaction duration is negligible—never assume it represents exact commit order across all engines.
 
-### Khi dùng UPSERT
+### When Using UPSERT
 
-`ON CONFLICT DO NOTHING` có thể khiến writer nhận 200 item nhưng không tạo row mới vì chúng đã tồn tại. `ON CONFLICT DO UPDATE` có thể cập nhật lại cùng row nhiều lần; database row operation counters tăng nhưng unique record count không tăng. Cần đo riêng:
+With `ON CONFLICT DO NOTHING`, a writer may receive 200 items yet insert zero new rows if they already exist. With `ON CONFLICT DO UPDATE`, repeated runs update existing rows; DB row-operation counters climb while unique record count stays flat. Measure separately:
 
-- Item attempts được chuyển tới writer.
-- Rows inserted vs updated vs unchanged (nếu API/SQL trả được).
-- Unique business keys có trạng thái cuối đúng.
-- Transaction commits và retries.
+- Item attempts passed to the writer.
+- Rows inserted vs. updated vs. unchanged (if API/SQL exposes them).
+- Unique business keys reaching valid final state.
+- Transaction commits and retries.
 
-## 7. Ví dụ schema nguồn và đích để benchmark
+## 7. Example Source and Target Schema for Benchmarking
 
-PostgreSQL minh họa:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE staging_orders (
@@ -230,11 +230,11 @@ CREATE TABLE processed_orders (
     PRIMARY KEY (batch_id, order_id)
 );
 
--- Khóa chính staging_orders hỗ trợ truy vấn theo batch_id, id.
--- Tránh tạo chỉ mục dư thừa khi chưa đo execution plan.
+-- Primary key on staging_orders supports queries by batch_id, id.
+-- Avoid creating extra indexes before checking execution plans.
 ```
 
-Nếu job chia partition theo ID, các khoảng phải **nửa mở** và không chồng lấn, ví dụ `[1,250001)`, `[250001,500001)`. Query:
+When partitioning by ID, use non-overlapping **half-open** intervals such as `[1, 250001)`, `[250001, 500001)`:
 
 ```sql
 SELECT id, amount
@@ -245,51 +245,51 @@ WHERE batch_id = :batchId
 ORDER BY id;
 ```
 
-**Không benchmark bằng cách bỏ `ORDER BY` rồi vẫn tuyên bố reader restart được**. Với JDBC paging, sort key phải xác định/duy nhất và nguồn dữ liệu ổn định; nếu input thay đổi giữa các page hoặc restart, offset/key checkpoint có thể sai.
+**Never benchmark by dropping `ORDER BY` while claiming the reader remains restartable.** For JDBC paging, sort keys must be deterministic and unique over stable inputs; mutating inputs mid-scan breaks offset/key checkpoints.
 
-### Tại sao dữ liệu test phải giống production?
+### Why Test Data Must Resemble Production
 
-- Dải ID phân bố lệch → một số partition chậm hơn.
-- Row kích thước lớn → I/O/serialization/heap tăng.
-- Index selectivity thấp → query scan nặng.
-- Writer UPSERT trên keys đã tồn tại → khác insert mới.
-- Constraint/trigger/foreign key/indexes tạo overhead thực tế.
-- Autovacuum/checkpoint/WAL flush gây tail latency.
+- Skewed ID distributions → straggler partitions.
+- Large row widths → higher I/O, serialization, and heap pressure.
+- Low-selectivity indexes → heavy scans.
+- Writer UPSERTs hitting existing keys → very different cost from fresh inserts.
+- Constraints, triggers, foreign keys, and secondary indexes → real write overhead.
+- Autovacuum, checkpoints, and WAL flushes → tail latency spikes.
 
-Benchmark 100.000 rows trong DB sạch có thể khác hoàn toàn 100 triệu rows với nhiều index và transaction cạnh tranh.
+A benchmark on 100,000 rows in a clean DB looks completely different from 100 million rows with multiple indexes and concurrent traffic.
 
-## 8. Đo throughput từ output DB: chuẩn và giới hạn
+## 8. Measuring Throughput from the Output DB: Baseline and Limits
 
-Đối với test run độc lập, phép đo dễ kiểm nhất:
+For an isolated test run, the simplest check is:
 
 ```sql
--- Lấy số output row của đúng batch sau khi run hoàn tất.
+-- Fetch output row count for the exact batch after the run finishes.
 SELECT COUNT(*) AS committed_output_rows
 FROM processed_orders
 WHERE batch_id = :batchId;
 
--- Kiểm tra tổng giá trị nghiệp vụ.
+-- Verify business total value.
 SELECT SUM(normalized_amount) AS total_amount
 FROM processed_orders
 WHERE batch_id = :batchId;
 ```
 
-Chụp count trước/sau một khoảng hoặc trước/sau run, tính delta và elapsed seconds.
+Capture counts before/after an interval or run, then divide the delta by elapsed seconds.
 
-**Giới hạn quan trọng:**
+**Crucial caveats:**
 
-1. `COUNT(*)` trên bảng lớn có thể đắt; **không chạy liên tục mỗi giây** trên production để tạo metric.
-2. Nếu writer update các rows đã có, count không tăng dù DB tốn nhiều công.
-3. Nếu nhiều job ghi cùng `batchId`, delta không còn là throughput riêng job.
-4. Nếu transaction còn mở, read từ session khác có thể chưa thấy rows uncommitted.
-5. Nếu query trên read replica, replication lag làm rate lệch so với primary.
-6. Nếu processor filter/skip, expected output phải loại đúng các business keys đó.
+1. `COUNT(*)` on huge tables is expensive; **never poll it every second** in production for live metrics.
+2. When writers update existing rows, row counts stay flat despite heavy DB work.
+3. If multiple jobs share `batchId`, the delta mixes their work.
+4. Open uncommitted transactions are invisible to other sessions.
+5. Reading from a replica introduces replication lag into the measurement.
+6. When processors filter or skip rows, expected counts must exclude those keys.
 
-**Cách dùng:** kiểm tra trước/sau benchmark và ở các điểm audit ít tốn kém; để theo dõi realtime, dùng counters/event log được thiết kế theo transaction hoặc telemetry.
+**Best practice:** run count checks before/after benchmarks and at low-cost audit checkpoints; for live monitoring, use transaction-aligned counters, ledgers, or telemetry pipelines.
 
-## 9. Đo committed outcomes bằng ledger trong cùng transaction
+## 9. Measuring Committed Outcomes with an In-Transaction Ledger
 
-Với nghiệp vụ cần measurement bền vững ở mức operation, có thể dùng **business ledger** hoặc trạng thái xử lý mỗi item được viết cùng transaction output:
+When strict operation-level measurement is required, write a **business ledger** record inside the exact same transaction as the output write:
 
 ```sql
 CREATE TABLE batch_commit_ledger (
@@ -302,7 +302,7 @@ CREATE TABLE batch_commit_ledger (
 );
 ```
 
-Ví dụ logic trong **cùng transaction database**:
+Logical flow inside **one DB transaction**:
 
 ```text
 BEGIN
@@ -312,21 +312,21 @@ BEGIN
 COMMIT
 ```
 
-Khi output và ledger **thực sự cùng DB transaction**, record `SUCCESS` trong ledger giúp audit kết quả đã commit; crash trước commit rollback cả hai. Với DB khác resource hoặc API ngoài transaction, cần outbox/dedup/compensation.
+When output and ledger share **the exact same DB transaction**, a `SUCCESS` ledger row audits committed work; pre-commit crashes roll back both. Across separate DBs or external APIs, use outboxes, deduplication, or compensating actions.
 
-**Lưu ý:**
+**Notes:**
 
-- `operation_id` là **business operation key ổn định qua retry/restart**, không đơn thuần là `JobExecutionId`.
-- Ledger row timestamp `CURRENT_TIMESTAMP` không phải commit timestamp chính xác của PostgreSQL; mặc định nó gắn với transaction start time. Muốn vẽ throughput **theo giây commit**, cần phù hợp granularity/timing hoặc phát event **sau commit** với pipeline telemetry.
-- Một operation có thể được update/compensate; phải định nghĩa “SUCCESS” có nghĩa gì.
-- Ledger thêm writes/index/WAL; **đo overhead** trước khi bắt buộc sử dụng.
-- Không ghi cả input payload lớn, credential hay serialized domain object vào ledger.
+- `operation_id` must be a **stable business operation key across retries/restarts**, not merely `JobExecutionId`.
+- Ledger `CURRENT_TIMESTAMP` in PostgreSQL defaults to transaction start time, not exact commit time. To plot throughput **by commit second**, pick appropriate granularity or emit telemetry **post-commit**.
+- Operations may be updated or compensated later; define precisely what `SUCCESS` represents.
+- Ledgers add writes, index updates, and WAL; **measure overhead** before mandating them everywhere.
+- Never store huge raw payloads, credentials, or serialized domain objects inside the ledger.
 
-Đây là công cụ correctness/audit, **không phải yêu cầu bắt buộc cho mọi job Spring Batch**.
+This is an audit/correctness tool, **not mandatory for every Spring Batch job**.
 
-## 10. Thực nghiệm phải cô lập database nguồn, đích và JobRepository
+## 10. Benchmarks Must Isolate Source, Target, and `JobRepository` DBs
 
-Một job có thể dùng ba datasource:
+A single job can touch three datasources:
 
 ```mermaid
 flowchart TB
@@ -338,19 +338,19 @@ flowchart TB
     JR --> OBS3["Metadata commits/locks/latency"]
 ```
 
-Đôi khi cả ba dùng **một database cluster**, đôi khi khác cluster hoặc thậm chí khác công nghệ. Cách đo phải bám **sơ đồ tài nguyên thực tế**.
+Sometimes all three share **one database cluster**; other times they span distinct clusters or technologies. Measurements must match your **actual resource topology**:
 
-- Nếu source/target/JobRepository cùng cluster, PostgreSQL `pg_stat_database.xact_commit` thường chứa transaction của **cả business DML lẫn metadata**, không thể gán hết cho writer.
-- Nếu source là API/object storage, `readCount` không đại diện DB read throughput.
-- Nếu target là Kafka hoặc HTTP, “writer database throughput” có thể không tồn tại; đo sink-specific metric.
-- Nếu read replica đang lag, reader throughput có thể cao nhưng input không đúng snapshot/độ mới.
-- Nếu nhiều batch jobs chung pool, cần biết DB-wide measurements là **cộng dồn của toàn bộ workloads**.
+- When source, target, and `JobRepository` share a cluster, PostgreSQL `pg_stat_database.xact_commit` blends **business DML and metadata transactions**.
+- When the source is an API or object store, `readCount` does not represent DB read throughput.
+- When the target is Kafka or HTTP, "target DB write throughput" doesn't exist—measure sink-specific metrics.
+- When reading from a lagging replica, reader throughput may look high while reading stale data.
+- When multiple batch jobs share pools, DB-wide numbers reflect **all combined workloads**.
 
-Nên ghi ra một bảng tài nguyên trước benchmark: DB endpoint, schema, datasource pool, cluster size, số job/threads, chunk size, partition plan và trách nhiệm transaction.
+Document a resource inventory before benchmarking: DB endpoints, schemas, datasource pools, cluster sizing, worker/thread counts, chunk sizes, partition plans, and transaction boundaries.
 
-## 11. PostgreSQL: đo database-wide TPS và row operations
+## 11. PostgreSQL: Measuring Database-Wide TPS and Row Operations
 
-Với PostgreSQL, `pg_stat_database` có các cumulative counters theo database.
+In PostgreSQL, `pg_stat_database` tracks cumulative per-database counters:
 
 ```sql
 SELECT
@@ -371,31 +371,31 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-Chạy truy vấn tại \(t_0\), chờ một khoảng đo hợp lý rồi chạy tại \(t_1\) trên **snapshot mới**, tính:
+Sample at \(t_0\), wait a clean interval, and sample at \(t_1\) in a **fresh transaction/snapshot**, then compute:
 
 ```text
-commit_tps       = delta(xact_commit)    / elapsed_seconds
-rollback_tps     = delta(xact_rollback)  / elapsed_seconds
-insert_rows_per_s= delta(tup_inserted)   / elapsed_seconds
-update_rows_per_s= delta(tup_updated)    / elapsed_seconds
-delete_rows_per_s= delta(tup_deleted)    / elapsed_seconds
-deadlocks_per_s  = delta(deadlocks)      / elapsed_seconds
+commit_tps        = delta(xact_commit)    / elapsed_seconds
+rollback_tps      = delta(xact_rollback)  / elapsed_seconds
+insert_rows_per_s = delta(tup_inserted)   / elapsed_seconds
+update_rows_per_s = delta(tup_updated)    / elapsed_seconds
+delete_rows_per_s = delta(tup_deleted)    / elapsed_seconds
+deadlocks_per_s   = delta(deadlocks)      / elapsed_seconds
 ```
 
-### Cách diễn giải đúng
+### Interpreting Correctly
 
-- `xact_commit` gồm transactions của **cả ứng dụng khác** cùng database.
-- `tup_inserted`, `tup_updated` và `tup_deleted` là **row operations thống kê**, không phải unique business records đã commit theo batch. Chỉ số có thể chịu ảnh hưởng hoạt động khác và khác với kết quả cuối sau rollback.
-- `tup_returned` và `tup_fetched` không đồng nghĩa “Spring Batch ItemReader đọc bao nhiêu rows”.
-- `blks_hit` và `blks_read` giúp quan sát cache vs block reads; không suy thẳng ra “đọc disk 1 block = 8 KB thực” cho mọi tình huống I/O/cache.
-- Counters có thể reset do thao tác quản trị, restart/version hoặc stats reset; nếu delta âm, phải xác định reset epoch thay vì tính rate âm.
-- Các số thống kê có thể được snapshot/cache trong transaction đọc; thu thập ở **các phiên/transaction mới** hoặc dùng cơ chế làm mới snapshot khi cần, tránh đọc cùng snapshot cũ.
+- `xact_commit` includes transactions from **all applications** sharing that database.
+- `tup_inserted`, `tup_updated`, and `tup_deleted` are **tuple-operation counters**, not unique batch-committed business rows; other activity and rolled-back work affect them.
+- `tup_returned` and `tup_fetched` do not equal "rows returned by Spring Batch `ItemReader`."
+- `blks_hit` and `blks_read` reflect buffer cache hits vs. OS/disk reads; never convert `blks_read` linearly into physical disk bytes across OS page caches.
+- Counters reset on admin resets, crashes, or restarts; detect negative deltas as reset epochs rather than emitting negative rates.
+- Stats views can cache snapshots inside a repeating transaction; sample from **fresh sessions/transactions** or clear stat snapshots as required.
 
-**Đừng reset thống kê production** chỉ để đo một bài batch. `pg_stat_reset()` có thể ảnh hưởng hệ thống quan sát chung; dùng delta và nguồn metrics đã triển khai.
+**Never reset production statistics** just to benchmark one job. `pg_stat_reset()` disrupts shared observability; compute deltas from existing metrics instead.
 
-## 12. PostgreSQL: tìm SQL nào tiêu tốn thời gian
+## 12. PostgreSQL: Finding Which SQL Consumes Time
 
-Nếu môi trường đã bật extension `pg_stat_statements` và được cấp quyền đọc phù hợp:
+Where `pg_stat_statements` is enabled with read privileges:
 
 ```sql
 SELECT
@@ -413,29 +413,29 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-Đây là ví dụ **điều tra**; không phải luôn có extension hoặc đủ quyền. Text query có thể đã được normalize, và pattern tìm kiếm có thể không khớp nếu statement được chuẩn hóa/đổi SQL.
+This is an **investigative example**; availability and privileges vary. Query texts are normalized, so literal search patterns may miss depending on normalization.
 
-`pg_stat_statements` giúp xác định:
+`pg_stat_statements` highlights:
 
-- SQL nào được gọi nhiều lần (`calls`).
-- Tổng thời gian thực thi (`total_exec_time`).
-- Latency trung bình (`mean_exec_time`).
-- Rows processed theo thống kê query (`rows`).
-- Buffer hits/reads ở mức câu SQL.
+- Most frequently called SQL (`calls`).
+- Cumulative execution time (`total_exec_time`).
+- Mean latency (`mean_exec_time`).
+- Statement-level rows processed (`rows`).
+- Per-statement buffer hits/reads.
 
-### Những giới hạn cần nhớ
+### Limitations to Keep in Mind
 
-- `calls` không nhất thiết bằng số business items; một JDBC batch có thể tương tác với driver/database theo cách khác với 1 item = 1 statement.
-- `rows` là row count theo thống kê thực thi SQL, không phải unique business outputs của batch.
-- SQL có thể được dùng bởi nhiều jobs; query normalized không tự gắn chính xác JobExecutionId.
-- Một câu query có tổng thời gian lớn vì chạy rất nhiều lần nhưng latency mỗi lần thấp; cần xem **calls và mean/p95**.
-- `pg_stat_statements` có đặc tính phiên bản/cấu hình (extension, query ID, track settings); chỉ so sánh khi các điều kiện đã xác nhận.
+- `calls` does not necessarily equal business items; JDBC batching interacts with drivers/servers differently from 1 item = 1 statement.
+- `rows` counts SQL-level rows, not unique batch business outputs.
+- Multiple jobs may share identical normalized SQL; `queryid` does not tag `JobExecutionId`.
+- A query can top `total_exec_time` simply via huge `calls` with low mean latency; inspect **both `calls` and mean/p95**.
+- `pg_stat_statements` columns and behavior vary by PostgreSQL/extension version and tracking settings; verify environment specifics.
 
-Khi muốn biết statement có dùng index tốt không, chạy `EXPLAIN (ANALYZE, BUFFERS)` trên **query đại diện ở môi trường an toàn**. `ANALYZE` thực thi câu SQL; với DML có side effects, **không chạy trực tiếp trên production như một phép thử vô hại**.
+To inspect index usage, run `EXPLAIN (ANALYZE, BUFFERS)` on **representative queries in a safe environment**. `ANALYZE` actually executes the statement; **never run DML with side effects blindly in production**.
 
-## 13. PostgreSQL: điều tra lock waits và sessions đang nghẽn
+## 13. PostgreSQL: Investigating Lock Waits and Blocked Sessions
 
-`pg_stat_activity` cho trạng thái session và wait event tại thời điểm quan sát:
+`pg_stat_activity` shows live session states and wait events:
 
 ```sql
 SELECT
@@ -451,62 +451,62 @@ GROUP BY application_name, state,
 ORDER BY sessions DESC;
 ```
 
-**Tại sao hữu ích?**
+**Why this helps:**
 
-- Nhiều sessions có `wait_event_type='Lock'` → contention/transaction kéo dài.
-- Nhiều sessions active chờ I/O → có thể I/O-bound, nhưng cần đối chiếu `wait_event`/I/O metrics.
-- Nhiều sessions idle in transaction → kiểm tra code giữ transaction/connection quá lâu.
-- Database có 40 active sessions nhưng chỉ 8 CPU cores không mặc định sai; đánh giá throughput/latency trước khi giảm kết nối.
+- Many sessions with `wait_event_type = 'Lock'` → contention or long-held transactions.
+- Many active sessions waiting on I/O → likely I/O-bound; correlate `wait_event` with disk stats.
+- Many `idle in transaction` sessions → code holding transactions/connections open unnecessarily.
+- 40 active sessions on 8 DB CPU cores is not automatically broken; inspect throughput and latency before cutting connections.
 
-### Đặt application_name
+### Setting `application_name`
 
-JDBC PostgreSQL có khả năng dùng `ApplicationName`/`application_name` để giúp phân biệt pool/ứng dụng trong `pg_stat_activity`. Hãy cấu hình một **tên ổn định của service/job type**, không nhét `JobExecutionId` hoặc credential vào connection URL.
+PostgreSQL JDBC supports `ApplicationName` / `application_name` to distinguish pools and services in `pg_stat_activity`. Use a **stable service/job-type name**; never embed `JobExecutionId` or credentials in connection URLs.
 
-**Nhưng:** `application_name` là metadata do client đặt, không phải bộ lọc bảo mật và không tạo per-job cumulative counters trong `pg_stat_database`. Nó giúp tra cứu sessions và wait states, **không tự tách được row throughput theo JobExecution**.
+**Caveat:** `application_name` is client-supplied metadata—not a security boundary—and does not create per-job counters in `pg_stat_database`. It locates sessions and waits, **not per-`JobExecution` row throughput**.
 
-### Lock view
+### Lock Views
 
-`pg_locks` và `pg_stat_activity` có thể hỗ trợ tìm transaction/blocker, nhưng phân tích blocker/blockee cần join logic đúng phiên bản và đủ quyền; tránh kết luận từ một snapshot duy nhất. Theo dõi **xu hướng lock wait**, thời gian transaction và deadlock rate khi tăng concurrency.
+`pg_locks` and `pg_stat_activity` pinpoint blockers/waiters, though joining them accurately depends on PostgreSQL version and permissions; avoid jumping to conclusions from a single snapshot. Track **lock-wait trends**, transaction durations, and deadlock rates as concurrency climbs.
 
-## 14. PostgreSQL: theo dõi WAL, disk và DB resource
+## 14. PostgreSQL: Monitoring WAL, Disk, and DB Resources
 
-Throughput cao có thể bị giới hạn ở:
+High throughput can hit ceilings in:
 
-- CPU do SQL/JSON/conversion/index maintenance.
-- Disk read/write IOPS hoặc throughput.
-- WAL generation/flush, replication.
-- Shared buffer cache, checkpoint pressure.
-- Lock waits/row conflicts.
-- Temp files do sort/hash spill.
-- Autovacuum/dead tuples sau update/upsert.
+- CPU from SQL, JSON, type conversions, or index maintenance.
+- Disk read/write IOPS or bandwidth.
+- WAL generation, flushing, and replication.
+- Shared buffer cache and checkpoint pressure.
+- Lock waits and row conflicts.
+- Temp files from sort/hash spills.
+- Autovacuum and dead tuple cleanup after updates/upserts.
 
-Một số nguồn đo:
+Key telemetry sources:
 
-| Nguồn | Dữ liệu | Điều cần cẩn trọng |
+| Source | Data provided | Caveat |
 | --- | --- | --- |
-| `pg_stat_database` | Commits, rollbacks, row ops, cache hits/reads, temp bytes | Theo database, không theo Job |
-| `pg_stat_statements` | Query calls/time/rows/buffers | Cần extension và query grouping |
-| `pg_stat_activity` | Sessions và wait events | Ảnh chụp thời điểm; lấy mẫu |
-| `pg_locks` | Lock trạng thái hiện tại | Không tự chỉ ra business impact |
-| `pg_stat_wal` (khi version hỗ trợ) | WAL counters ở mức cluster | Không tách đúng một job |
-| `pg_stat_io` (PostgreSQL version hỗ trợ) | I/O theo backend/object/context | Cần kiểm tra version/ý nghĩa cột |
-| OS/cloud monitoring | CPU, disk latency, network, IOPS | Có thể gồm jobs khác cùng host |
+| `pg_stat_database` | Commits, rollbacks, row ops, cache hits/reads, temp bytes | Database-wide, not per-job |
+| `pg_stat_statements` | Query calls, times, rows, buffers | Requires extension and query grouping |
+| `pg_stat_activity` | Active sessions and wait events | Point-in-time snapshot; sample periodically |
+| `pg_locks` | Current lock state | Does not directly quantify business impact |
+| `pg_stat_wal` (supported versions) | Cluster-wide WAL counters | Not isolated to one job |
+| `pg_stat_io` (supported PostgreSQL versions) | I/O by backend, object, context | Verify version and column definitions |
+| OS / cloud monitoring | CPU, disk latency, network, IOPS | Shared across co-located workloads |
 
-Không nên đưa một SQL cố định cho `pg_stat_io` mà khẳng định chạy được trên mọi PostgreSQL version. Kiểm tra **phiên bản DB và permissions** trước khi xây collector.
+Never assume a single `pg_stat_io` query runs identically across every PostgreSQL release. Check **DB version and permissions** before building collectors.
 
-## 15. Connection pool: throughput thường bị giới hạn trước khi CPU đầy
+## 15. Connection Pools: Throughput Often Plateaus Before CPU Saturates
 
-HikariCP (thường dùng với Spring Boot) có các chỉ số như:
+HikariCP (default in Spring Boot) exposes metrics such as:
 
-- `hikaricp.connections.active`: connections đang mượn.
-- `hikaricp.connections.idle`: connections rảnh.
-- `hikaricp.connections.pending`: threads đang chờ connection.
-- `hikaricp.connections.max`: giới hạn pool.
-- Timers cho thời gian acquire connection khi instrumentation đã bật.
+- `hikaricp.connections.active`: borrowed connections.
+- `hikaricp.connections.idle`: available idle connections.
+- `hikaricp.connections.pending`: threads awaiting a connection.
+- `hikaricp.connections.max`: pool ceiling.
+- Connection acquisition timers when instrumentation is active.
 
-**Tên metrics/tag cụ thể** tùy Micrometer binder, Spring Boot version và registry. Trước khi tạo alert, xác minh endpoint metrics/Prometheus thực.
+**Exact metric/tag names** depend on Micrometer binders, Spring Boot versions, and registries. Inspect `/actuator/prometheus` before authoring alerts.
 
-### Ví dụ chẩn đoán
+### Diagnostic Example
 
 ```text
 Worker threads:         32
@@ -514,40 +514,40 @@ Target DataSource pool:  8 connections
 Pool active:             8
 Pool pending:           24
 DB CPU utilization:     45%
-Committed rows/s:       không tăng khi 16 -> 32 workers
+Committed rows/s:       did not rise when going 16 -> 32 workers
 ```
 
-Dữ liệu minh họa gợi ý **pool có thể đang giới hạn concurrency**, nhưng **không có nghĩa tăng pool lên 32 là đúng**: DB còn lock, I/O, connection memory và các ứng dụng khác. Thử thay đổi có kiểm soát và đo throughput/latency cùng nguồn DB metrics.
+This illustrative profile suggests **the pool is capping concurrency**, yet **blindly raising the pool to 32 is not automatically right**: DB locks, I/O, backend memory, and other apps share the DB. Adjust methodically while watching throughput and DB telemetry.
 
-### Không tăng pool theo số worker một cách máy móc
+### Never Size Pools Mechanically by Worker Count
 
-Giả sử 4 Spring Batch pods, mỗi pod 32 connections: tổng khả năng lên đến 128 connections vào database. Cộng thêm application traffic và JobRepository pools. Một database nhỏ có thể bị quá tải hoặc dành nhiều memory cho backend connections. **Ngân sách connections là cấp cluster**, không chỉ cấu hình của một JVM.
+Four Spring Batch pods each configured with 32 connections create 128 potential connections, plus application traffic and `JobRepository` pools. A modest DB can saturate or waste RAM on backend processes. **Connection budgeting is cluster-wide**, not per-JVM.
 
-## 16. Cách đánh giá JDBC batching và chunk size
+## 16. Evaluating JDBC Batching and Chunk Size
 
-Chunk size và JDBC batch size là hai khái niệm liên quan nhưng **không đồng nghĩa tuyệt đối**:
+Chunk size and JDBC batch size are related yet **not strictly identical**:
 
-- `chunk(200)`: Spring Batch gom tối đa khoảng 200 items cho một giao dịch chunk theo lifecycle.
-- `JdbcBatchItemWriter`: gửi batch update cho items khi được gọi, phụ thuộc driver/database.
-- PostgreSQL JDBC driver có thể có tùy chọn tối ưu batching (chẳng hạn rewrite batched inserts trong một số cấu hình), nhưng hiệu quả phụ thuộc SQL, prepared statements, version/driver; **cần đo bằng traffic/SQL stats thực**.
-- DB có thể xử lý JDBC batch khác nhau tùy constraints, `RETURNING`, UPSERT, trigger.
+- `chunk(200)`: Spring Batch accumulates up to ~200 items per chunk transaction lifecycle.
+- `JdbcBatchItemWriter`: executes JDBC batches when invoked, governed by driver and DB behavior.
+- PostgreSQL JDBC offers batch optimizations (like `reWriteBatchedInserts` in certain configurations), yet actual gains depend on SQL, prepared statements, and driver versions—**verify via real traffic and SQL stats**.
+- Databases process JDBC batches differently depending on constraints, `RETURNING`, `UPSERT`, and triggers.
 
-### Tại sao batching thường giúp?
+### Why Batching Usually Helps
 
-Gửi nhiều row trong một batch có thể giảm số round trips và chi phí protocol/statement setup. Nhưng chunk quá lớn làm transaction giữ locks lâu hơn, tăng WAL burst, memory và số work cần replay sau lỗi.
+Batching multiple rows cuts network round trips and per-statement protocol overhead. Yet oversized chunks hold locks longer, spike WAL, consume heap, and inflate replay cost on failures.
 
-| Chunk size | Lợi ích tiềm năng | Rủi ro |
+| Chunk size | Potential benefit | Risk |
 | --- | --- | --- |
-| 1–20 | Transaction nhỏ, lỗi dễ cô lập | Nhiều round trips/commit overhead |
-| 100–500 | Cân bằng thường gặp để thử nghiệm | Cần đủ memory/DB pool |
-| 1.000–5.000 | Có thể giảm overhead khi insert thuận lợi | Transaction dài, lock/GC/rollback cost |
-| Rất lớn | Ít commits, có thể đẩy batching | Một lỗi có thể rollback lượng work lớn; restart chậm |
+| 1–20 | Tiny transactions, narrow failure isolation | High round-trip and commit overhead |
+| 100–500 | Common balanced starting range for testing | Requires adequate memory and DB pool |
+| 1,000–5,000 | Lowers overhead for smooth inserts | Long transactions, lock/GC/rollback cost |
+| Very large | Minimal commits, heavy batching | One failure rolls back huge work; slow restarts |
 
-Các khoảng trên là **gợi ý cho ma trận thử**, không phải mức tối ưu chuẩn của Spring Batch.
+These ranges are **candidates for test matrices**, not universal Spring Batch defaults.
 
-## 17. Ví dụ JdbcBatchItemWriter với unique business key
+## 17. Example `JdbcBatchItemWriter` with a Unique Business Key
 
-Giả sử writer cần idempotent upsert theo `(batch_id,order_id)`. Mẫu Java 17+, Spring Batch 5.x:
+Suppose a writer performs idempotent upserts keyed by `(batch_id, order_id)`. Java 17+, Spring Batch 5.x:
 
 ```java
 import java.math.BigDecimal;
@@ -593,21 +593,21 @@ public JdbcBatchItemWriter<NormalizedOrder> normalizedOrderWriter(
 }
 ```
 
-**Đây là các snippets đặt trong cấu hình Spring; `NormalizedOrder` phải ở source file/class hợp lệ riêng.** Sử dụng record với explicit SQL parameter provider để không lệ thuộc JavaBean getter mapping của record.
+**These snippets belong inside a Spring `@Configuration` class; `NormalizedOrder` must live in its own valid source file/class.** Using an explicit `ItemSqlParameterSourceProvider` with records avoids relying on JavaBean getter conventions.
 
-### Đọc throughput từ ví dụ này như thế nào?
+### How to Read Throughput from This Example
 
-- `writeCount` cho biết số item framework đã đưa qua writer/contribution.
-- Database có thể ghi một **INSERT** hoặc **UPDATE** tùy xung đột.
-- Nếu gọi lại với cùng dữ liệu, row có thể vẫn được UPDATE; unique output row count không tăng, nhưng WAL/lock/CPU vẫn tăng.
-- Một lỗi xảy ra sau khi đã chạy một số statements trong transaction có thể dẫn đến rollback/retry.
-- Không sử dụng `COUNT(processed_orders)` delta để đo tổng **DB work** của UPSERT.
+- `writeCount` reflects items passed through the writer/contribution.
+- The database executes either an **`INSERT`** or an **`UPDATE`** depending on key conflicts.
+- Re-running identical data still updates rows; unique target row count stays flat while WAL, locks, and CPU climb.
+- A failure mid-transaction rolls back and triggers retries.
+- Never use `COUNT(processed_orders)` deltas to measure total **DB work** under UPSERTs.
 
-**Idempotency:** mẫu upsert thích hợp với *trạng thái hiện tại* khi cùng operation/version phải sinh cùng giá trị và không có side effect khác. Với append-only ledger hoặc event, dùng operation ID/dedupe và transaction/outbox phù hợp.
+**Idempotency:** this upsert pattern works for *current-state* projections where identical operations/versions yield identical values without external side effects. For append-only ledgers or events, use operation-ID deduplication with proper transactions/outboxes.
 
-## 18. Đo writer latency bằng Micrometer nhưng đặt đúng tên
+## 18. Measuring Writer Latency with Micrometer—and Naming It Honestly
 
-Một wrapper `ItemWriter` có thể đo thời gian **gọi writer**, không phải thời gian DB commit của chunk:
+An `ItemWriter` wrapper measures **writer invocation duration**, not chunk DB commit time:
 
 ```java
 import java.util.Objects;
@@ -657,16 +657,16 @@ public final class MeasuredItemWriter<T> implements ItemWriter<T> {
 }
 ```
 
-**Semantics bắt buộc ghi rõ:**
+**Mandatory semantics to document:**
 
-- `itemsAttempted` đếm **items được chuyển tới một invocation**; retry/recovery có thể đếm cùng business item nhiều lần.
-- `callLatency` đo callback writer từ vào tới ra (gồm thời gian chờ bên trong), **không nhất thiết gồm transaction commit sau callback**.
-- Một invocation có thể ném exception và rollback; counter đã tăng, nhưng output không commit.
-- Nếu delegate là `ItemStream` hoặc `StepListener` cần đăng ký delegate đúng lifecycle bằng `.stream(delegate)` / listener cần thiết; bọc thành `ItemWriter` có thể làm framework không tự nhận diện interface bổ sung.
-- Nếu nhiều threads cùng gọi writer, **delegate phải thread-safe**; Metric registry không biến writer stateful thành thread-safe.
-- Dùng tags có cardinality thấp, không thêm item ID, raw SQL hoặc token.
+- `itemsAttempted` counts **items passed to each invocation**; retries/recoveries count the same business item multiple times.
+- `callLatency` times the writer callback entry-to-exit, **excluding transaction commit time afterward**.
+- An invocation may throw and roll back; the counter incremented even though zero output committed.
+- If the delegate implements `ItemStream` or `StepListener`, register the delegate explicitly via `.stream(delegate)` / listener registration—wrapping it as `ItemWriter` hides extra interfaces from Spring Batch auto-detection.
+- In multi-threaded steps, **the delegate must remain thread-safe**; Micrometer does not make stateful writers thread-safe.
+- Keep tags low-cardinality; never tag item IDs, raw SQL, or tokens.
 
-### Gắn wrapper vào Step
+### Wiring the Wrapper into a Step
 
 ```java
 @Bean
@@ -689,11 +689,11 @@ public Step writeOrdersStep(
 }
 ```
 
-`ItemReader` có thể cần `ItemStream` registration như thông thường, và bean config phải tuân version Step builder đang dùng. Đây là mẫu tối thiểu tập trung vào writer metric, không thiết lập toàn bộ pipeline ingestion.
+Register `ItemReader` as an `ItemStream` if needed, and match Step builder APIs to your Spring Batch version. This minimal snippet highlights writer metrics rather than a full ingestion pipeline.
 
-## 19. Đo successful chunk completion với ChunkListener
+## 19. Measuring Successful Chunk Completions with `ChunkListener`
 
-Nếu muốn thấy tốc độ chunks **hoàn tất ở Spring Batch Step** thay vì writer callbacks, có thể dùng `ChunkListener.afterChunk`:
+To measure **chunks completing at the Spring Batch Step layer** rather than writer calls, use `ChunkListener.afterChunk`:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -724,54 +724,54 @@ public final class ChunkCompletionReporter
 }
 ```
 
-Gắn vào Step builder bằng `.listener(chunkCompletionReporter)`.
+Attach via `.listener(chunkCompletionReporter)` on the Step builder.
 
-### Chỉ số này là gì và không phải gì?
+### What This Metric Is—and Is Not
 
-- `afterChunk` được gọi sau một chunk transaction thành công trong lifecycle chunk chuẩn; nó hữu ích như **observed successful chunk events**.
-- Không phải một counter database authoritative, và không bảo đảm job-specific **rows committed**.
-- Nếu JVM crash sau DB commit nhưng trước callback/export, counter có thể thấp hơn số DB commits.
-- Nếu JobRepository và writer ở hai DB khác, việc framework gọi callback không có nghĩa đã có một **transaction nguyên tử xuyên resource**.
-- Khi retry/restart nhiều execution, muốn gộp theo JobInstance phải tránh đếm trùng event.
-- `afterChunkError` có thể giúp quan sát lỗi chunk, nhưng không được suy rằng mỗi callback = một DB rollback nếu chưa kiểm chứng transaction path.
+- `afterChunk` fires after a successful chunk transaction in the standard chunk lifecycle, serving as **observed successful chunk events**.
+- It is not an authoritative database counter and does not guarantee exact job-specific **committed rows**.
+- If the JVM crashes post-DB commit before callback/metric export, the counter under-reports DB commits.
+- When `JobRepository` and the writer use separate DBs, the callback does not imply a **cross-resource atomic transaction**.
+- Across retries/restarts of multiple executions, avoid double-counting when aggregating per `JobInstance`.
+- `afterChunkError` helps observe failed chunks, though do not assume every callback equals one DB rollback without checking the transaction path.
 
-**Đừng lấy `afterChunk` × `chunkSize` làm exact committed row count.** Chunk cuối có thể nhỏ, processor có thể filter/skip và writer có thể UPSERT.
+**Never multiply `afterChunk × chunkSize` and call it exact committed rows.** Trailing chunks can be short, processors filter/skip, and writers UPSERT.
 
-## 20. Đo transaction commit latency đúng hơn
+## 20. Measuring Transaction Commit Latency More Accurately
 
-Writer callback chỉ là một phần của chunk transaction. Muốn đo latency từ **bắt đầu chunk đến sau commit**, cần instrument ở ranh giới lifecycle phù hợp, ví dụ `ChunkListener.beforeChunk` và `afterChunk` cùng correlation theo thread/chunk.
+Writer callbacks are only one slice of a chunk transaction. To measure **chunk start through post-commit**, instrument lifecycle boundaries such as `ChunkListener.beforeChunk` and `afterChunk` correlated per thread/chunk.
 
-Nhưng với multi-threaded Step:
+In multi-threaded steps, watch out:
 
-- Listener có thể được gọi đồng thời; **không lưu một `long startNanos` field singleton**.
-- `ThreadLocal` có thể hữu ích nếu `beforeChunk`/`afterChunk` chạy cùng thread theo contract đang dùng; phải cleanup trong success/error path và test đúng framework/version.
-- Không dùng timestamp trong `ExecutionContext` để đo từng chunk: context là metadata bền vững, không phải per-thread timer cache.
-- Thời gian chờ executor queue **không nằm trong** chunk execution nếu timer bắt đầu ở `beforeChunk`; muốn latency end-to-end, đo từ admission.
-- Một lỗi commit có thể diễn ra sau writer callback; metric phải phân biệt success/error.
+- Listeners execute concurrently; **never store a singleton `long startNanos` field**.
+- `ThreadLocal` works only when `beforeChunk`/`afterChunk` execute on the same thread per your contract—clean up on both success and error paths and verify against your framework version.
+- Never stash per-chunk timers in `ExecutionContext`—that is persisted metadata, not a thread timer cache.
+- Executor queue wait **is excluded** if the timer starts in `beforeChunk`; for end-to-end latency, start timing at admission.
+- Commit errors can occur after writer callbacks; tag `result=success` vs. `result=error`.
 
-### Mẫu logic khái niệm
+### Conceptual Pattern
 
 ```text
 on beforeChunk:
-    start monotonic timer cho chunk execution context
+    start monotonic timer for chunk execution context
 
 on afterChunk:
-    record elapsed duration với result=success
+    record elapsed duration with result=success
     cleanup local timer state
 
 on afterChunkError:
-    record elapsed duration với result=error
+    record elapsed duration with result=error
     cleanup local timer state
 
-Định nghĩa: chunk execution latency theo listener lifecycle;
-không tự coi là độc lập với mọi database commit/ack.
+Definition: chunk execution latency per listener lifecycle;
+do not treat as independent of every database commit/ack.
 ```
 
-**Không cần tự instrument mọi giao dịch** nếu hệ thống đã có JDBC tracing/metrics chính xác; instrumentation chồng nhiều lớp có thể làm tăng overhead và gây nhầm đơn vị.
+**Do not duplicate instrumentation everywhere** if JDBC tracing/metrics already capture transactions accurately; redundant wrappers add overhead and unit confusion.
 
-## 21. Đọc StepExecution qua JobExplorer sau run
+## 21. Inspecting `StepExecution` via `JobExplorer` Post-Run
 
-`JobExplorer` có thể đọc counts từ repository để làm report cuối:
+`JobExplorer` reads persisted counts from the repository for post-run reporting:
 
 ```java
 import org.springframework.batch.core.JobExecution;
@@ -809,21 +809,21 @@ public final class StepThroughputInspector {
 }
 ```
 
-Đây là **metadata report**, không tính elapsed runtime và không tự tạo DB throughput chính xác. Có thể tính elapsed với `startTime/endTime` nếu có và semantics phù hợp; cần phân biệt thời gian Step active, queue wait, pause/restart và thời gian toàn Job.
+This is a **metadata report**—it does not compute elapsed runtime or exact DB throughput. When calculating elapsed times from `startTime`/`endTime`, separate active step execution, queue waits, pauses/restarts, and overall job runtime.
 
-### Tại sao cần phân biệt JobInstance và JobExecution?
+### Why Distinguish `JobInstance` from `JobExecution`?
 
-Một JobInstance restart có **JobExecution mới**. Nếu mỗi execution có `writeCount=1000`, cộng thành 2000 không chắc là 2000 **unique committed business records**. Item có thể bị xử lý lại do rollback/restart.
+Restarting a `JobInstance` creates a **new `JobExecution`**. If each execution reports `writeCount = 1000`, summing them to 2000 does not prove 2000 **unique committed business records**—items may have replayed across rollbacks/restarts.
 
-Report nên có ba cấp:
+Reports belong at three tiers:
 
-1. **StepExecution-level:** counters/framework result của từng lần thực thi.
-2. **JobInstance-level:** toàn bộ lịch sử restart, không cộng mù các counters.
-3. **Business batch-level:** unique committed keys/expected output theo `batchId/snapshot`.
+1. **`StepExecution`-level:** framework counters and outcome per execution attempt.
+2. **`JobInstance`-level:** full restart history without blindly summing raw counters.
+3. **Business batch-level:** unique committed keys vs. expected outputs for `batchId`/snapshot.
 
-## 22. Phân biệt database TPS và Spring Batch commit count
+## 22. Distinguishing Database TPS from Spring Batch Commit Count
 
-Ví dụ:
+Example:
 
 ```text
 Chunk size = 200 items
@@ -831,178 +831,178 @@ Step reports commitCount = 100
 PostgreSQL pg_stat_database xact_commit delta = 650
 ```
 
-Không thể suy “Spring Batch đã commit 650 chunks”. Một chunk có thể đi qua:
+You cannot conclude "Spring Batch committed 650 chunks." One chunk touches:
 
-- Một transaction writer.
-- Transaction metadata của `JobRepository` (cùng hoặc khác resource).
-- Những transaction đọc/điều phối khác.
-- Các SQL/transactions của health checks, service khác cùng database.
+- One writer transaction.
+- `JobRepository` metadata transactions (same or separate resource).
+- Other read/coordination transactions.
+- Health checks and co-located services sharing the DB.
 
-Ngược lại, PostgreSQL xact_commit tăng thấp hơn số chunk events trong một khoảng có thể do bạn đang đọc **nhầm DB** hoặc window không đồng bộ, metrics lag, hoặc các transaction/resources không cùng nơi.
+Conversely, if PostgreSQL `xact_commit` grows slower than chunk events, you may be querying **the wrong DB**, facing misaligned windows, metric scrape lag, or split resources.
 
-**Đặt mục tiêu đo rõ ràng:**
+**Keep measurement goals crisp:**
 
-- `StepExecution.commitCount`: theo dõi chunk execution/lifecycle.
-- `pg_stat_database.xact_commit/s`: theo dõi **database-wide transaction load**.
-- Ledger/business outcomes: theo dõi **giá trị thực đã được commit**.
-- Query/connection metrics: giải thích bottleneck.
+- `StepExecution.commitCount`: tracks chunk execution lifecycle.
+- `pg_stat_database.xact_commit/s`: tracks **database-wide transaction load**.
+- Ledger / business outcomes: tracks **actual committed business value**.
+- Query / connection metrics: diagnoses bottlenecks.
 
-## 23. Tối ưu theo benchmark: thay một biến mỗi lượt
+## 23. Benchmark-Driven Tuning: Change One Variable at a Time
 
-Một benchmark có nhiều biến:
+Benchmarks involve many variables:
 
 - `chunkSize`.
-- Number of worker threads/partitions.
-- Executor queue capacity và in-flight window.
+- Worker threads / partition count.
+- Executor queue capacity and in-flight window.
 - JDBC batch/driver options.
 - Pool `maximumPoolSize`.
-- Reader pageSize/fetchSize.
-- Query indexes, sorting, predicate.
-- Output unique constraints/UPSERT strategy.
-- Database hardware/IOPS, shared workload.
-- JobRepository DB location/transaction settings.
+- Reader `pageSize` / `fetchSize`.
+- Query indexes, sort order, predicates.
+- Target unique constraints / UPSERT strategy.
+- DB hardware/IOPS and co-located workloads.
+- `JobRepository` DB placement and transaction settings.
 
-**Nếu cùng lúc tăng threads, tăng chunk size và thêm index, bạn không biết yếu tố nào tạo improvement.**
+**If you increase threads, double chunk size, and add an index simultaneously, you cannot tell which change drove the result.**
 
-Ma trận thử gợi ý:
+Suggested test matrix:
 
-| Run | chunkSize | Worker concurrency | Pool cap | Trọng tâm |
+| Run | `chunkSize` | Worker concurrency | Pool cap | Focus |
 | --- | ---: | ---: | ---: | --- |
-| A | 100 | 1 | 4 | Baseline tuần tự |
-| B | 100 | 4 | 8 | Hiệu ứng concurrency |
-| C | 100 | 8 | 12 | Tìm knee of saturation |
-| D | 200 | 8 | 12 | Ảnh hưởng chunk size |
-| E | 500 | 8 | 12 | Throughput vs transaction latency |
-| F | 200 | 16 | 20 | Kiểm tra scale thêm có lợi không |
+| A | 100 | 1 | 4 | Sequential baseline |
+| B | 100 | 4 | 8 | Concurrency effect |
+| C | 100 | 8 | 12 | Locate knee of saturation |
+| D | 200 | 8 | 12 | Chunk-size impact |
+| E | 500 | 8 | 12 | Throughput vs. transaction latency |
+| F | 200 | 16 | 20 | Verify whether further scaling helps |
 
-**Các con số chỉ là thí dụ kế hoạch test**, không phải cấu hình production nên dùng. Trong thực tế, nếu database shared, phải xét tổng pool capacity của tất cả ứng dụng; tăng pool cap 20 trên mỗi pod không nhất thiết an toàn.
+**These numbers are an illustrative test plan**, not production recommendations. On shared DBs, budget total pool capacity across all apps; setting pool cap 20 per pod is not automatically safe.
 
-### Đo warm-up và steady state
+### Separating Warm-Up and Steady State
 
-- Tách thời gian khởi động Spring container/JobRepository/partition initialization.
-- Cache JIT, connection pool, DB buffer cache và JDBC prepared statements có thể khác sau warm-up.
-- Nếu job ngắn không có steady state, hãy báo **end-to-end throughput** thay vì giả một steady-state không tồn tại.
-- Chạy nhiều lần trên snapshot tương đương; có kế hoạch cleanup output tránh lần sau thành UPSERT toàn bộ.
-- Ghi cả p50/p95/p99 và error/retry rate để nhận diện trường hợp throughput cao nhờ bỏ dữ liệu.
+- Exclude Spring container startup, `JobRepository` initialization, and partition planning.
+- JIT compilation, pools, DB buffer caches, and prepared statements behave differently post-warm-up.
+- If a job is too short to reach steady state, report **end-to-end throughput** instead of inventing a steady state.
+- Repeat runs on equivalent snapshots, cleaning outputs beforehand so subsequent runs don't turn into 100% UPSERT updates.
+- Track p50/p95/p99 and error/retry rates to spot "high throughput" caused by skipped or dropped data.
 
-## 24. Tìm điểm bão hòa khi tăng số workers
+## 24. Finding the Saturation Knee as Workers Scale
 
 ```mermaid
 flowchart TD
-    W["Tăng worker concurrency"] --> T{"Committed rows/s tăng?"}
-    T -- "Có" --> L{"p95/p99 latency, lock waits\npool pending còn ổn?"}
-    L -- "Có" --> TRY["Có thể benchmark mức tiếp theo"]
-    L -- "Không" --> KNEE["Gần giới hạn, giảm hoặc tối ưu bottleneck"]
-    T -- "Không" --> M["Đo CPU/I/O/locks/pool/SQL/JobRepository"]
-    M --> F["Khắc phục nút thắt trước khi tăng workers"]
+    W["Increase worker concurrency"] --> T{"Does committed rows/s rise?"}
+    T -- "Yes" --> L{"Are p95/p99 latency, lock waits,\nand pool pending healthy?"}
+    L -- "Yes" --> TRY["Can benchmark next tier"]
+    L -- "No" --> KNEE["Near limit; throttle or fix bottleneck"]
+    T -- "No" --> M["Measure CPU/I/O/locks/pool/SQL/JobRepository"]
+    M --> F["Fix bottleneck before adding workers"]
 ```
 
-### Throughput scaling efficiency
+### Throughput Scaling Efficiency
 
-Nếu \(T_1\) là throughput với 1 worker, \(T_n\) với n workers:
+Let \(T_1\) be 1-worker throughput and \(T_n\) be n-worker throughput:
 
 \[
 E(n)=\frac{T_n}{nT_1}
 \]
 
-Ví dụ:
+Example:
 
 ```text
-T1 = 1.000 committed rows/s
-T4 = 3.200 rows/s -> E(4) = 0,80
-T8 = 4.000 rows/s -> E(8) = 0,50
-T16= 4.200 rows/s -> E(16)= 0,2625
+T1 = 1,000 committed rows/s
+T4 = 3,200 rows/s -> E(4) = 0.80
+T8 = 4,000 rows/s -> E(8) = 0.50
+T16= 4,200 rows/s -> E(16)= 0.2625
 ```
 
-Đây là ví dụ giả định. Khi tăng từ 8 lên 16 chỉ thêm 200 rows/s, nên xem xét **DB contention** hoặc bottleneck khác thay vì mặc định mở thêm worker.
+These are hypothetical numbers. When doubling from 8 to 16 adds only 200 rows/s, investigate **DB contention** or other bottlenecks instead of spinning up more workers.
 
-**Một nuance:** scaling efficiency thấp không tự kết luận database là nút thắt. Reader, broker, serialization, CPU processor hoặc uneven partitions cũng có thể giới hạn throughput. Phải so sánh metrics từ mọi stage.
+**Nuance:** low scaling efficiency does not automatically indict the database. Readers, brokers, serialization, processor CPU, or skewed partitions can bottleneck first. Compare telemetry across every stage.
 
-## 25. Đo data skew theo partition
+## 25. Measuring Per-Partition Data Skew
 
-Trong partitioning, tổng throughput có thể thấp vì **một partition chậm**:
+In partitioning, overall throughput can plummet due to **one slow partition**:
 
 ```text
-Partition A: 200.000 rows, 45 s
-Partition B: 200.000 rows, 48 s
-Partition C: 200.000 rows, 47 s
-Partition D: 200.000 rows, 180 s  <-- straggler
+Partition A: 200,000 rows, 45 s
+Partition B: 200,000 rows, 48 s
+Partition C: 200,000 rows, 47 s
+Partition D: 200,000 rows, 180 s  <-- straggler
 ```
 
-Các worker khác hoàn tất sớm nhưng manager vẫn phải chờ D. Thêm workers có thể **không giúp D** nếu nó bị nhiều rows/SQL plan/lock khác biệt.
+Other workers finish early while the manager waits on D. Adding workers **cannot speed up D** if D carries heavier rows, worse SQL plans, or unique locks.
 
-### Số đo per-partition
+### Per-Partition Measurements
 
-- Input logical rows/partition.
-- Processing duration, completed committed rows/s.
-- Reader SQL latency/fetch-size/cache behavior.
-- Writer batches/s, transaction latency.
-- Lock wait và DB pool wait.
-- Retry/rollback/skip count.
-- Data range, `snapshotId` và partition plan version.
+- Logical input rows per partition.
+- Processing duration and committed rows/s.
+- Reader SQL latency, fetch size, and cache hits.
+- Writer batches/s and transaction latency.
+- Lock waits and DB pool waits.
+- Retry, rollback, and skip counts.
+- Data range, `snapshotId`, and partition plan version.
 
-Nếu muốn biết đúng partition nào chậm, dùng **structured logs/StepExecution metadata** theo `stepExecutionId/partitionName`. Với Micrometer, đừng tạo unbounded time-series cardinality theo hàng nghìn partition IDs.
+To pinpoint slow partitions, use **structured logs and `StepExecution` metadata** keyed by `stepExecutionId`/`partitionName`. In Micrometer, avoid unbounded time-series cardinality across thousands of partition IDs.
 
-### Giữ mapping ổn định qua restart
+### Keep Mappings Stable Across Restarts
 
-Không tự thay `bucketCount`, range hay hash function giữa chừng để sửa skew khi có các `StepExecution` đã `COMPLETED`. Restart phải nhận lại **cùng logical work**; thay partition plan ở JobInstance mới hoặc qua migration/reconciliation có chứng minh.
+Never change `bucketCount`, ranges, or hash functions mid-instance to fix skew once any `StepExecution` has `COMPLETED`. Restarts must resume **the exact same logical slice**; apply improved plans only on a new `JobInstance` or via audited migrations/reconciliation.
 
-## 26. Parallel steps và database contention
+## 26. Parallel Steps and Database Contention
 
-Hai Steps chạy song song có thể cạnh tranh cùng tài nguyên:
+Two steps running in parallel can collide on shared resources:
 
-- `loadCustomersStep` và `loadOrdersStep` đều ghi một bảng/index.
-- Một Step đọc replica, Step khác ghi primary nhưng replication lag tăng.
-- Nhiều job cùng cập nhật `JobRepository`, tạo metadata contention.
-- Một Step đọc bảng mà Step khác update liên tục, phá source snapshot assumptions.
-- Parallel Steps làm tăng tổng JDBC connections; pool cap riêng từng Step không bảo đảm toàn JVM/cluster cap.
+- `loadCustomersStep` and `loadOrdersStep` write to the same table or indexes.
+- One step reads a replica while another writes heavily to primary, spiking replication lag.
+- Concurrent steps hammer `JobRepository`, creating metadata contention.
+- One step reads a table continuously mutated by another step, breaking snapshot assumptions.
+- Parallel steps multiply total JDBC connections; per-step pool caps don't protect the JVM/cluster cap.
 
-**Đo throughput tổng và theo Step** để tránh tối ưu cục bộ. Một Step tăng từ 4.000 lên 7.000 rows/s nhưng làm Step khác giảm 5.000 xuống 1.000 rows/s thì tổng tiến độ giảm.
+**Measure both total throughput and per-step throughput** to avoid local optimization traps. Boosting one step from 4,000 to 7,000 rows/s while starving another from 5,000 down to 1,000 rows/s lowers net progress.
 
-## 27. Multi-threaded Step: thread safety và checkpoint quan trọng hơn raw rows/s
+## 27. Multi-Threaded Steps: Thread Safety and Checkpoints Outrank Raw Rows/s
 
-Dùng `TaskExecutor` trong chunk Step có thể tăng concurrent writes, nhưng Spring Batch **không bảo đảm mọi ItemReader stateful hỗ trợ concurrent access**. `@StepScope` là scope theo `StepExecution`, không phải mỗi thread.
+Adding a `TaskExecutor` to a chunk step increases concurrent writes, yet Spring Batch **does not make stateful `ItemReader`s thread-safe automatically**. `@StepScope` scopes per `StepExecution`, not per thread.
 
 ```text
-Chunk A đọc ID 1..100 và còn xử lý.
-Chunk B đọc ID 101..200, commit trước.
-Reader lưu checkpoint sau ID 200.
-Chunk A rollback rồi JVM crash.
-Restart từ 201 có thể bỏ sót ID 1..100.
+Chunk A reads IDs 1..100 and is still processing.
+Chunk B reads IDs 101..200 and commits first.
+Reader persists checkpoint past ID 200.
+Chunk A rolls back, then JVM crashes.
+Restart from 201 may permanently miss IDs 1..100.
 ```
 
-Tăng database throughput mà gây **mất bản ghi khi restart** là tối ưu thất bại.
+Boosting DB throughput at the cost of **losing records on restart** is a failed optimization.
 
-Phương án cần xem xét:
+Safe design practices:
 
-- Reader thread-safe đúng contract.
-- Tránh checkpoint một pointer đơn khi commit order có thể đảo.
-- Nếu cần restart mạnh, chia partition theo snapshot/range để mỗi worker StepExecution có reader/context riêng.
-- Writer idempotent theo unique business key.
-- Test kill JVM sau **commit đảo thứ tự** rồi đối soát toàn bộ output.
+- Verify readers satisfy thread-safety contracts.
+- Never rely on a single sequential pointer checkpoint when commit order can invert.
+- Where strong restartability is needed, partition by snapshot/range so each worker `StepExecution` owns its reader and context.
+- Make writers idempotent by unique business key.
+- Test killing the JVM after **out-of-order commits** and reconcile full outputs.
 
-**Benchmark throughput phải chạy cùng fault-injection tests** khi đổi concurrency model.
+**Always pair throughput benchmarks with fault-injection tests** whenever changing concurrency models.
 
-## 28. Remote partitioning và database throughput
+## 28. Remote Partitioning and Database Throughput
 
-Trong remote partitioning, mỗi worker JVM xử lý một worker `StepExecution`; nhiều JVM có thể cùng truy cập source/target DB.
+In remote partitioning, separate worker JVMs execute worker `StepExecution`s, hitting source/target DBs concurrently.
 
-Cần đo ít nhất:
+Measure at least:
 
-- Throughput per worker JVM và tổng committed business throughput.
-- Partition skew theo logical ranges.
-- Tổng DB connections **của tất cả workers**, không chỉ một process.
-- JobRepository metadata writes và worker StepExecutionContext overhead.
-- Broker dispatch queue/lag nếu có.
-- Retry/restart của worker đã fail.
+- Per-worker-JVM throughput and total committed business throughput.
+- Partition skew across logical slices.
+- **Combined DB connections across all workers**, not just one process.
+- `JobRepository` metadata writes and `StepExecutionContext` overhead.
+- Broker dispatch queues/lag if applicable.
+- Retries and restarts of failed workers.
 
-**Giới hạn ở cấp cluster** quan trọng hơn cấu hình từng pod. Ví dụ 6 pods × 12 JDBC connections = 72 connection slots tiềm năng. Database cũng phải phục vụ ứng dụng khác; số thực dùng cần đo.
+**Cluster-wide ceilings** matter far more than per-pod configs: 6 pods × 12 JDBC connections = 72 potential slots, alongside other apps sharing the DB. Measure actual peak connections.
 
-Nếu remote workers có quyền riêng, các metrics/tables phải phân biệt resource roles mà không lưu credential trong context hay log.
+Where remote workers run under distinct DB roles, separate resource metrics cleanly without embedding credentials in contexts or logs.
 
-## 29. Remote chunking: manager throughput khác worker DB throughput
+## 29. Remote Chunking: Manager Throughput Differs from Worker DB Throughput
 
-Remote chunking thông thường có **manager đọc và gửi `ChunkRequest`**, worker process/write và gửi `ChunkResponse`.
+In remote chunking, the **manager reads and dispatches `ChunkRequest`s**, while workers process/write and return `ChunkResponse`s.
 
 ```mermaid
 flowchart LR
@@ -1014,63 +1014,63 @@ flowchart LR
     M --> JR[("JobRepository\nmanager checkpoint")]
 ```
 
-Các chỉ số có thể không khớp:
+Several distinct rates can diverge:
 
-- **Request publish rate** ở manager.
-- **Request receive/execute rate** ở worker.
-- **DB transaction/rows affected rate** ở target.
-- **Reply accepted/completion rate** ở manager.
-- **Unique committed business rows/s** ở target.
+- **Request publish rate** at manager.
+- **Request receive/execute rate** at workers.
+- **DB transaction / rows affected rate** at target.
+- **Reply accepted / completion rate** at manager.
+- **Unique committed business rows/s** at target.
 
-Nếu worker DB đã commit nhưng reply bị mất, manager có thể chờ/timeout rồi retry. Throughput publish cao có thể chỉ là **nhiều request attempts**, không phải nhiều business rows mới. Cần message identity/correlation, in-flight window có giới hạn, idempotent writer và reconciliation.
+If a worker commits to DB before a reply is lost, the manager times out and retries. High publish throughput may merely reflect **retried request attempts** rather than new committed business rows. Enforce message correlation IDs, bounded in-flight windows, idempotent writers, and reconciliation.
 
-**Đừng lấy số messages consumed/s × chunkSize làm exact rows/s.** Chunk có thể nhỏ hơn, filter/skip, retry hoặc duplicate delivery.
+**Never multiply messages consumed/s × `chunkSize` and claim it equals rows/s.** Trailing chunks, filters/skips, retries, and duplicate deliveries all skew that estimate.
 
-## 30. Retry, rollback và commit không chắc chắn
+## 30. Retries, Rollbacks, and Uncertain Commits
 
-### Retry tăng DB work nhưng không nhất thiết tăng output
+### Retries Increase DB Work Without Increasing Committed Output
 
-Giả sử một logical chunk gồm 200 items:
-
-```text
-Attempt 1: SQL chạy, transaction rollback do deadlock.
-Attempt 2: SQL chạy lại, transaction commit.
-Business rows mới được commit: 200
-DB attempts xử lý: có thể ~400 row operations ở writer path
-Spring Batch write callbacks: có thể chạy lại do retry/recovery
-```
-
-Đây là mô hình đơn giản để giải thích: thống kê row operations của database, JDBC batch behavior và Step counts phụ thuộc implementation cụ thể. Điều chắc chắn là **throughput ở tầng attempts khác throughput ở tầng committed outcomes**.
-
-### Cửa sổ lỗi khi resource khác nhau
-
-JobRepository ở DB-A, writer ở DB-B:
+Suppose a logical chunk holds 200 items:
 
 ```text
-T1: DB-B commit output thành công.
-T2: DB-A chưa persist checkpoint.
-T3: Worker/JVM crash.
-T4: Restart từ checkpoint cũ.
-T5: Writer xử lý lại một phần output đã có.
+Attempt 1: SQL runs, transaction rolls back from deadlock.
+Attempt 2: SQL reruns, transaction commits.
+New business rows committed: 200
+DB attempts processed: possibly ~400 row operations on writer path
+Spring Batch write callbacks: may rerun due to retry/recovery
 ```
 
-Không có một local JDBC transaction tự động commit nguyên tử cả hai DB. Đo output đúng phải xét **unique business keys và side effects**, không chỉ số Step commits. Upsert/dedup làm dữ liệu cuối có thể đúng nhưng database throughput bị tiêu tốn bởi replay.
+In this simplified illustration, exact DB row stats, JDBC batching, and Step counts depend on implementation—yet **attempt-layer throughput always differs from committed-outcome throughput**.
 
-### Khi skip/filter tồn tại
+### Failure Windows Across Separate Resources
 
-Một Step `COMPLETED` có skip count > 0 vẫn có thể hợp lệ nếu nghiệp vụ cho phép, nhưng **committed rows/s** thấp hơn **input items/s**. Nếu skip rate tăng bất thường sau deploy, không coi đó là “database chậm”: phải điều tra data quality và policy.
+When `JobRepository` sits in DB-A and the writer targets DB-B:
 
-## 31. Xác định nút thắt bằng phân rã thời gian
+```text
+T1: DB-B commits output successfully.
+T2: DB-A has not yet persisted checkpoint.
+T3: Worker/JVM crashes.
+T4: Restarts from old checkpoint.
+T5: Writer reprocesses part of already-written output.
+```
 
-Một chunk có thể tiêu tốn thời gian ở:
+Local JDBC transactions do not atomically commit across two separate DBs. Accurate output measurement requires **unique business keys and side-effect auditing**, not Step commit counts. Upserts/dedup keep final data accurate while replays still consume DB throughput.
 
-1. **Reader SQL:** thời gian acquire connection, query, fetch.
-2. **Processor:** CPU/memory/remote calls.
-3. **Writer SQL:** statement execution/JDBC batching.
-4. **Commit:** WAL flush/locks/transaction completion.
-5. **JobRepository:** StepExecution/context updates.
-6. **Queue/admission:** chờ executor slot/broker/consumer.
-7. **Retry/recovery:** thực hiện lại work sau lỗi.
+### When Skips or Filters Exist
+
+A `COMPLETED` Step with `skipCount > 0` may be valid under business policy, yet **committed rows/s** will trail **input items/s**. If skip rates spike after a release, never dismiss it as "a slow DB"—investigate data quality and policy rules.
+
+## 31. Pinpointing Bottlenecks via Time Breakdown
+
+A chunk spends time across seven stages:
+
+1. **Reader SQL:** connection acquisition, query execution, fetch.
+2. **Processor:** CPU, memory, external calls.
+3. **Writer SQL:** statement execution and JDBC batching.
+4. **Commit:** WAL flush, locks, transaction completion.
+5. **`JobRepository`:** `StepExecution`/context updates.
+6. **Queue / admission:** waiting for executor slots, brokers, or consumers.
+7. **Retry / recovery:** re-executing failed work.
 
 ```mermaid
 flowchart TB
@@ -1083,56 +1083,56 @@ flowchart TB
     ALL --> RET["Retry / rollback overhead"]
 ```
 
-Không nên cộng các histogram p95 riêng rồi coi là p95 tổng; các phase có thể chồng lấn và percentiles **không cộng được** theo cách đó. Dùng traces/monotonic timers theo scope với correlation và đo end-to-end latency trực tiếp.
+Never sum individual p95 histograms and call it total p95; stages can overlap and percentiles **do not add linearly**. Use correlated traces/monotonic timers per scope and measure end-to-end latency directly.
 
-### Câu hỏi điều tra thường gặp
+### Common Diagnostic Patterns
 
-| Dấu hiệu | Khả năng | Kiểm tra tiếp |
+| Symptom | Likely cause | Check next |
 | --- | --- | --- |
-| Writer latency cao, DB lock waits cao | Contention/transaction kéo dài | Lock blockers, SQL/index, chunk size |
-| Pool pending cao, DB CPU thấp | Pool cap/connection leak/wait khác | Hikari active/pending, transaction duration |
-| DB CPU cao, query total_exec_time cao | SQL/index/CPU-bound | pg_stat_statements, EXPLAIN |
-| WAL/disk latency cao khi tăng chunk | Write amplification/checkpoint pressure | WAL/IO metrics, index count |
-| Commit count cao, rows/transaction rất thấp | Chunk quá nhỏ/overhead commit | Benchmark chunk size |
-| Read rate thấp, writer nhàn | Reader/query/input bottleneck | SQL read plan, I/O, snapshot |
-| Worker CPU cao, DB nhàn | Processor CPU-bound | CPU profile, allocation/GC |
-| Manager queue lag cao | Backpressure/consumer limit | In-flight window, broker stats |
-| Repository DB chậm | Metadata contention | JobRepository update latency, row locks |
-| Retry/rollback tăng | Over-concurrency/DB deadlock | DB locks, connection pool, retry policy |
+| High writer latency, high DB lock waits | Contention / long transactions | Lock blockers, SQL/indexes, chunk size |
+| High pool `pending`, low DB CPU | Pool cap, leak, or external waits | Hikari active/pending, transaction durations |
+| High DB CPU, high `total_exec_time` | SQL / index / CPU-bound queries | `pg_stat_statements`, `EXPLAIN` |
+| High WAL/disk latency as chunk grows | Write amplification / checkpoint pressure | WAL/I/O metrics, secondary index count |
+| High commit count, tiny rows/tx | Chunks too small / commit overhead | Benchmark larger chunk sizes |
+| Low read rate, idle writer | Reader / query / source bottleneck | Source SQL plan, I/O, snapshot |
+| High worker CPU, idle DB | CPU-bound processor | CPU profiling, allocations/GC |
+| High manager queue lag | Backpressure / consumer cap | In-flight window, broker telemetry |
+| Slow `JobRepository` DB | Metadata contention | Repository update latency, row locks |
+| Rising retries/rollbacks | Over-concurrency / DB deadlocks | DB locks, pools, retry policy |
 
-## 32. Observability: thiết kế metrics có đơn vị rõ
+## 32. Observability: Designing Metrics with Unambiguous Units
 
-Một bộ tên tự định nghĩa (không phải built-in bảo đảm của Spring Batch):
+Custom metric names (not guaranteed built-ins in Spring Batch):
 
-| Metric | Type | Đơn vị/semantics |
+| Metric | Type | Unit / semantics |
 | --- | --- | --- |
-| `batch_db_writer_call_seconds` | Timer/histogram | Duration mỗi writer callback |
-| `batch_db_writer_item_attempt_total` | Counter | Tổng item passed vào writer invocation |
-| `batch_chunk_completed_total` | Counter | Successful `afterChunk` callbacks quan sát được |
-| `batch_chunk_failed_event_total` | Counter | Failed chunk callbacks quan sát được |
-| `batch_business_committed_total` | Counter hoặc durable ledger | Business ops thành công, cần định nghĩa exactly-once/dedup |
-| `batch_db_query_seconds` | Timer | Latency query cụ thể nếu instrument |
-| `batch_db_commit_seconds` | Timer | Latency commit tại ranh giới được đo |
+| `batch_db_writer_call_seconds` | Timer / histogram | Duration per writer callback |
+| `batch_db_writer_item_attempt_total` | Counter | Items passed into writer invocations |
+| `batch_chunk_completed_total` | Counter | Observed successful `afterChunk` callbacks |
+| `batch_chunk_failed_event_total` | Counter | Observed failed chunk callbacks |
+| `batch_business_committed_total` | Counter or durable ledger | Successful business ops requiring clear dedup semantics |
+| `batch_db_query_seconds` | Timer | Query latency where instrumented |
+| `batch_db_commit_seconds` | Timer | Commit latency at measured boundary |
 | `batch_db_pool_pending` | Gauge | Connection acquisition waiters |
-| `batch_chunk_inflight` | Gauge | Chunk tasks admitted chưa hoàn tất |
-| `batch_db_retry_attempt_total` | Counter | Attempts bổ sung thực sự, không phải mỗi exception |
-| `batch_db_rollback_total` | Counter | Rollbacks theo event/source xác định |
-| `batch_reconciliation_missing_total` | Gauge/counter theo batch | Business keys bị thiếu |
+| `batch_chunk_inflight` | Gauge | Admitted in-flight chunks |
+| `batch_db_retry_attempt_total` | Counter | Actual extra retry attempts, not raw exceptions |
+| `batch_db_rollback_total` | Counter | Rollbacks by verified event/source |
+| `batch_reconciliation_missing_total` | Gauge / counter per batch | Missing business keys |
 
-**Tránh dùng `batch_business_committed_total` tăng đơn giản trong `afterWrite` rồi tuyên bố exactly-once.** Callback có thể chạy trước commit và metrics không có transaction chung với database. Nếu business count là chỉ số audit bắt buộc, lấy từ ledger/DB trạng thái có idempotency và đối soát.
+**Never increment `batch_business_committed_total` inside `afterWrite` and claim exactly-once.** Callbacks can run pre-commit, and metric counters don't share transactions with databases. For mandatory audit counts, query a ledger or idempotent target DB.
 
-### Tránh high-cardinality tags
+### Avoid High-Cardinality Tags
 
-Nên tag `job_name`, `logical_step`, `db_role=source/target/repository`, `result` và `worker_pool` nếu tập hữu hạn. Tránh `JobExecutionId`, `StepExecutionId`, `orderId`, `chunkSequence`, raw SQL values và credentials làm labels của mọi time-series.
+Tag `job_name`, `logical_step`, `db_role=source/target/repository`, `result`, and bounded `worker_pool`. Never attach `JobExecutionId`, `StepExecutionId`, `orderId`, `chunkSequence`, raw SQL literals, or credentials as time-series labels.
 
-IDs chi tiết phù hợp trong structured logs/traces với retention/ACL. Không log nguyên record payload/`ExecutionContext`/DB connection URL có password.
+Keep granular IDs in structured logs/traces with retention and ACLs. Never log full payloads, `ExecutionContext` dumps, or JDBC URLs containing passwords.
 
-## 33. PromQL minh họa throughput và saturation
+## 33. Sample PromQL for Throughput and Saturation
 
-Nếu các metric tùy chỉnh và exporters được cấu hình như sau, có thể xây dashboard:
+Assuming custom metrics and exporters are configured:
 
 ```promql
-# Item writer attempts/s, không phải committed rows/s.
+# Item writer attempts/s, not committed rows/s.
 sum by (step) (
   rate(batch_db_writer_item_attempt_total[5m])
 )
@@ -1146,7 +1146,7 @@ sum by (step) (
 ```
 
 ```promql
-# p95 writer invocation latency khi histogram bật.
+# p95 writer invocation latency when histograms are enabled.
 histogram_quantile(
   0.95,
   sum by (le, step) (
@@ -1156,28 +1156,28 @@ histogram_quantile(
 ```
 
 ```promql
-# Hikari pool pending threads, tên metric do exporter mapping quyết định.
+# Hikari pool pending threads; exact metric name depends on exporter mapping.
 max by (pool) (
   hikaricp_connections_pending
 )
 ```
 
-**Đọc đúng ý nghĩa của query:** một số Micrometer metrics ở Java có dấu chấm và timer tự đổi tên/đơn vị khi export sang Prometheus. `_bucket` chỉ tồn tại khi histogram được bật; tên tags có thể khác `step`/`pool`. Kiểm tra `/actuator/prometheus` hoặc registry thực trước khi kết luận dashboard bị thiếu dữ liệu.
+**Read queries carefully:** Micrometer dot-separated names and timers convert units/suffixes when exported to Prometheus. `_bucket` series exist only when histograms are enabled, and tag names (`step`, `pool`) depend on registry configuration. Inspect `/actuator/prometheus` before assuming data is missing.
 
-### Database-wide committed transactions/s
+### Database-Wide Committed Transactions/s
 
-Với PostgreSQL exporter có metric phù hợp, tính `rate()` của counter `xact_commit` trên cùng database, nhưng **không gắn là throughput của một Spring Batch job riêng** nếu database shared.
+With a PostgreSQL exporter, `rate()` on `xact_commit` gives cluster-level commit rate per database—**never label it as one Spring Batch job's exclusive throughput** on a shared database.
 
-## 34. Benchmark end-to-end cần đảm bảo reproducibility
+## 34. End-to-End Benchmarks Must Guarantee Reproducibility
 
-Một kết quả benchmark tối thiểu nên ghi:
+Minimum metadata to capture per benchmark run:
 
 ```text
 Job name:             importOrders
 Business batchId:     B2026-11
 Input snapshot:       orders-2026-11-v3 (immutable)
 Spring Batch version: pinned 5.x in test environment
-JDK/driver:           version pin của lần test
+JDK/driver:           pinned version for this test
 Source DB:            PostgreSQL cluster A
 Target DB:            PostgreSQL cluster B
 JobRepository:        PostgreSQL cluster C
@@ -1192,183 +1192,183 @@ Error rate:           documented skip/retry/rollback
 Output reconciliation: PASS/FAIL
 ```
 
-**Không benchmark trên production bằng test tạo write amplification lớn** nếu chưa có kế hoạch tác động hạ tầng và dữ liệu. Đặc biệt tránh `TRUNCATE` bảng dùng chung hoặc reset DB statistics trên production.
+**Never run write-amplifying benchmarks on production** without formal impact and data plans. Especially avoid `TRUNCATE` on shared tables or resetting stats in production.
 
-### Báo cáo trước/sau tối ưu
+### Before/After Optimization Report
 
-| Chỉ số | Baseline | Candidate | Ý nghĩa |
+| Metric | Baseline | Candidate | Notes |
 | --- | ---: | ---: | --- |
-| Committed business rows/s | 3.200 | 4.400 | +37,5% |
-| Input items/s | 3.400 | 4.700 | Đã theo kịp nguồn |
-| Writer call p95 | 75 ms | 85 ms | Tăng nhẹ |
-| Chunk commit p95 | 120 ms | 145 ms | Cần xem lock/WAL |
-| DB lock wait p95 | 20 ms | 35 ms | Có xu hướng tăng |
-| Pool pending | 0–2 | 2–4 | Chưa bão hòa? |
-| Rollback/retry rate | 0,1% | 0,2% | Cần đánh giá |
+| Committed business rows/s | 3,200 | 4,400 | +37.5% |
+| Input items/s | 3,400 | 4,700 | Keeps pace with source |
+| Writer call p95 | 75 ms | 85 ms | Slight rise |
+| Chunk commit p95 | 120 ms | 145 ms | Watch locks/WAL |
+| DB lock wait p95 | 20 ms | 35 ms | Trending upward |
+| Pool `pending` | 0–2 | 2–4 | Not saturated yet? |
+| Rollback/retry rate | 0.1% | 0.2% | Evaluate |
 | Missing/duplicate business keys | 0 | 0 | Correctness gate |
 
-Số liệu **được đặt ra để minh họa cách report**, không phải kết quả đo thực. Một candidate chỉ “tốt hơn” khi đạt mục tiêu throughput, latency/SLO và correctness, không chỉ khi rows/s tăng.
+Numbers here are **fabricated to illustrate report structure**, not real measurements. A candidate only "wins" when it meets throughput, latency/SLO, and correctness gates—not merely raw rows/s.
 
-## 35. Kiểm thử rollback: writer attempt không phải commit
+## 35. Testing Rollbacks: Writer Attempts Are Not Commits
 
-Bài test đơn giản nhưng quan trọng:
+A simple yet essential test:
 
 ```text
-Input 1.000 orders.
+Input 1,000 orders.
 Chunk size 100.
-Writer đo item attempts bằng Micrometer.
-Inject lỗi ở cuối chunk 3 sau khi đã chạy DML.
-Transaction DB target rollback chunk 3.
+Writer tracks item attempts via Micrometer.
+Inject error at end of chunk 3 after DML ran.
+Target DB transaction rolls back chunk 3.
 
-Kỳ vọng trong thiết kế tuần tự, cùng transaction:
-  Output mới đã commit: 200 orders.
-  Writer attempts observed: có thể 300 hoặc hơn,
-     tùy thời điểm lỗi và retry/recovery.
-  Database commit count: phụ thuộc cả DB transactions khác.
-  StepExecution writeCount: theo lifecycle, không coi là
-     300 rows đã commit.
+Expected in sequential design, single transaction:
+  New output committed: 200 orders.
+  Writer attempts observed: possibly 300 or more,
+     depending on failure timing and retry/recovery.
+  Database commit count: includes other DB transactions too.
+  StepExecution writeCount: follows lifecycle; never treat as
+     300 committed rows.
 ```
 
-Test phải xác nhận **transaction manager thực sự quản lý target DB**. Nếu writer gọi API bên ngoài hoặc dùng `REQUIRES_NEW` ở một chỗ, rollback Step không tự rollback những side effects đó.
+Confirm the **transaction manager actually governs the target DB**. If a writer invokes external APIs or opens `REQUIRES_NEW`, Step rollbacks will not undo those side effects.
 
-### Vì sao test lỗi cần đi cùng benchmark?
+### Why Fault Tests Belong Inside Benchmarks
 
-Một cấu hình với chunk size 5.000 có thể nhanh trên dữ liệu sạch, nhưng nếu cứ mỗi 20.000 items có một lỗi writer thì số item phải replay và thời gian phục hồi lớn. KPI **expected goodput** dưới lỗi thực tế có thể thấp hơn cấu hình chunk nhỏ hơn.
+Chunk size 5,000 may fly on pristine data, yet if one writer error occurs every 20,000 items, replaying 5,000 items erases gains. **Effective goodput** under realistic faults can favor smaller chunks.
 
-## 36. Kiểm thử restart: throughput phải phản ánh unique outcome
+## 36. Testing Restarts: Throughput Must Reflect Unique Outcomes
 
-Một kịch bản:
+Test scenario:
 
-1. Chuẩn bị input snapshot cố định 10.000 orders.
-2. Chạy với chunk size 200, 4 worker partitions không chồng lấn.
-3. Inject lỗi vào một partition khi nó đã commit một phần.
-4. Lưu `JobInstanceId`, `JobExecutionId`, `StepExecutionId` và StepExecutionContext của worker lỗi.
-5. Restart **cùng JobInstance** bằng identifying JobParameters giống nhau.
-6. Verify partition completed bị skip theo policy và partition lỗi khôi phục đúng range/checkpoint.
-7. Thu metrics attempts/rows/s riêng lần đầu và lần restart.
-8. Đối soát output có đúng 10.000 **unique keys** (trừ filter/skip hợp lệ), giá trị đúng, không side effects lặp.
-9. Báo cáo cả **retry/replay overhead** và **goodput** của toàn lifecycle.
+1. Prepare a fixed 10,000-order snapshot.
+2. Run with chunk size 200 and 4 non-overlapping worker partitions.
+3. Inject a failure in one partition after partial commits.
+4. Capture `JobInstanceId`, `JobExecutionId`, `StepExecutionId`, and the failed worker's `StepExecutionContext`.
+5. Restart **the exact same `JobInstance`** with identical identifying `JobParameters`.
+6. Verify completed partitions skip per policy while the failed partition resumes its exact range and checkpoint.
+7. Record attempt/row/s metrics separately for initial run and restart.
+8. Reconcile output for exact 10,000 **unique keys** (net of valid filters/skips), accurate values, and zero duplicate side effects.
+9. Report both **retry/replay overhead** and lifecycle **goodput**.
 
-**Không cộng mọi `writeCount` của các StepExecutions cũ/mới rồi gọi là unique committed rows**. Restart và retry có thể xử lý lại item mà DB unique constraint ngăn trùng.
+**Never sum `writeCount` across old and new `StepExecution`s and call it unique committed rows.** Restarts and retries reprocess items while unique constraints absorb duplicates.
 
-### Kiểm thử khi chunk commit đảo thứ tự
+### Testing Out-of-Order Chunk Commits
 
-Nếu dùng multi-threaded Step với reader stateful chung, hãy cố ý cho chunk B commit trước A rồi kill JVM. Đo throughput của lần chạy đầu có thể rất cao nhưng nếu restart bỏ sót A thì **không đạt correctness gate**. Chỉ dùng kết quả benchmark cho kiến trúc đã chứng minh an toàn.
+In a multi-threaded step with a shared stateful reader, force Chunk B to commit ahead of Chunk A and kill the JVM. Initial run throughput may look dazzling, yet if restart drops Chunk A, **it fails the correctness gate**. Only benchmark architectures proven safe under crashes.
 
-## 37. Kiểm thử tải và failure matrix
+## 37. Load and Failure Test Matrix
 
-| Kịch bản | Can thiệp | Các chỉ số/bằng chứng cần có |
+| Scenario | Injection | Metrics / evidence required |
 | --- | --- | --- |
-| Baseline tuần tự | 1 worker, chunk 100 | Goodput, reader/writer latency, DB TPS |
-| Tăng concurrency | 2→4→8→16 workers | Throughput knee, pool pending, locks |
-| Thay chunk size | 50→200→1000 | Commits/s, WAL/latency/rollback cost |
-| Nguồn chậm | Delay reader query/fetch | Source DB wait và manager idle |
-| Đích chậm | Delay writer SQL | Pool pending, target lock waits |
-| Missing index | Query scan trên fixture lớn | pg_stat_statements/EXPLAIN, I/O |
-| Unique conflict lớn | UPSERT dữ liệu đã tồn tại | Attempts ≠ new committed rows |
-| DB deadlock | Hai transaction tranh lock | Rollback/retry tăng, goodput giảm |
-| DB connection pool cap nhỏ | 16 workers, pool 4 | Pending wait, throughput plateau |
-| JobRepository slow | Delay metadata writes | Chunk throughput và metadata latency |
-| Crash trước commit | Kill JVM giữa chunk | Không ghi nửa chunk khi cùng transaction |
-| Crash sau target commit | Chặn repository update/kill | Replay an toàn/idempotency |
-| Partition skew | Một range chứa nhiều rows | Tail partition duration |
-| Remote worker mất reply | Worker commit rồi drop reply | Attempts/replies/unique committed rows tách biệt |
-| Rollback deployment | Chạy binary trước đó | Metadata schema/reader compatibility |
-| Input snapshot đổi | Sửa source giữa run | Chặn resume sai hoặc có policy rõ |
-| External side effect | Mock API ack mơ hồ | Idempotency/outbox/reconciliation |
-| Concurrent workloads | Chạy thêm ứng dụng cạnh tranh DB | Fair-share throughput và latency |
+| Sequential baseline | 1 worker, chunk 100 | Goodput, reader/writer latency, DB TPS |
+| Concurrency ramp | 2→4→8→16 workers | Throughput knee, pool `pending`, locks |
+| Chunk-size sweep | 50→200→1000 | Commits/s, WAL/latency/rollback cost |
+| Slow source | Throttle reader query/fetch | Source DB waits and manager idle time |
+| Slow target | Throttle writer SQL | Pool `pending`, target lock waits |
+| Missing index | Table scan on large fixture | `pg_stat_statements`/`EXPLAIN`, I/O |
+| Heavy unique conflicts | UPSERT already-present data | Attempts ≠ new committed rows |
+| DB deadlock | Two contending transactions | Rising rollbacks/retries, falling goodput |
+| Tight DB pool cap | 16 workers, pool max 4 | Pending waits, throughput plateau |
+| Slow `JobRepository` | Throttle metadata writes | Chunk throughput and metadata latency |
+| Pre-commit crash | Kill JVM mid-chunk | Zero partial chunks when transactional |
+| Post-target-commit crash | Block repository update/kill | Safe replay / idempotency |
+| Partition skew | One slice holds far more rows | Tail partition duration |
+| Lost remote worker reply | Worker commits then drops reply | Attempts, replies, and unique committed rows separated |
+| Deployment rollback | Run previous binary | Metadata schema and reader compatibility |
+| Mutated input snapshot | Edit source mid-run | Blocks unsafe resume or enforces policy |
+| External side effect | Ambiguous mock API ACK | Idempotency / outbox / reconciliation |
+| Co-located workloads | Competing apps hitting DB | Fair-share throughput and latency |
 
-**Mục tiêu của fault injection không phải chỉ là Step `COMPLETED`.** Cần đo output đúng sau khi phục hồi và chi phí retries/replays.
+**The goal of fault injection is never merely `Step COMPLETED`.** Measure post-recovery data accuracy and retry/replay cost.
 
-## 38. Runbook khi tăng worker mà throughput database không tăng
+## 38. Runbook: Adding Workers Fails to Boost Database Throughput
 
-1. **Định nghĩa throughput đang xem:** input/s, writer attempts/s, DB transaction/s hay unique committed business rows/s?
-2. **Kiểm business outcome:** có filter/skip/UPSERT conflicts làm chênh lệch không? Input snapshot có bất biến không?
-3. **Chốt thời gian đo:** warm-up, steady-state, time window, counters có reset/lag không?
-4. **Xem StepExecution metrics:** read/write/commit/rollback/skip; phân biệt JobExecution sau restart.
-5. **Xem database-wide stats:** `pg_stat_database` commit/rollback, row ops, blocks/temp/deadlocks; đừng gán hết cho job.
-6. **Xem SQL:** `pg_stat_statements` top total_exec_time/calls/rows/buffers, kế hoạch query/indices.
-7. **Xem pool và waits:** Hikari active/pending/max, `pg_stat_activity` wait_event_type, lock waits.
-8. **Xem I/O/WAL:** disk latency, WAL/replication/checkpoint, CPU/GC.
-9. **Xem pipeline:** reader, processor, broker queue, in-flight window, partition skew, metadata DB.
-10. **Điều chỉnh một biến:** chunk size, worker count, pool, index/query, batching hoặc throttle.
-11. **Chạy lại benchmark trên snapshot tương đương**, so sánh committed goodput và p95/p99 latency.
-12. **Kiểm rollback/restart/idempotency**, không chọn cấu hình sai dữ liệu dù nhanh.
-13. **Đặt alerts sau tối ưu** để phát hiện sớm thay đổi bottleneck khi workload tăng.
+1. **Name the throughput metric:** input/s, writer attempts/s, DB transactions/s, or unique committed business rows/s?
+2. **Verify business outcomes:** are filters, skips, or UPSERT conflicts skewing numbers? Is the input snapshot immutable?
+3. **Lock measurement windows:** warm-up, steady state, exact duration, counter resets/lag?
+4. **Inspect `StepExecution` metrics:** read/write/commit/rollback/skip; separate restarted `JobExecution`s.
+5. **Inspect DB-wide stats:** `pg_stat_database` commits/rollbacks, row ops, blocks/temp/deadlocks without misattributing shared load.
+6. **Inspect SQL:** `pg_stat_statements` top `total_exec_time`/calls/rows/buffers, plans, and indexes.
+7. **Inspect pools and waits:** Hikari active/pending/max, `pg_stat_activity` `wait_event_type`, lock waits.
+8. **Inspect I/O and WAL:** disk latency, WAL/replication/checkpoints, CPU/GC.
+9. **Inspect the pipeline:** readers, processors, broker queues, in-flight windows, partition skew, metadata DB.
+10. **Adjust one variable:** chunk size, worker count, pool size, indexes/queries, batching, or throttling.
+11. **Re-benchmark on an equivalent snapshot**, comparing committed goodput and p95/p99 latencies.
+12. **Verify rollbacks, restarts, and idempotency**—never ship fast yet corrupt configs.
+13. **Set post-tuning alerts** to detect bottleneck shifts as data grows.
 
-### Khi nào nên giảm concurrency?
+### When Should You Lower Concurrency?
 
-Nếu thêm workers làm **transaction latency tăng, lock waits/rollbacks tăng**, còn committed business rows/s gần như không đổi, hãy ưu tiên giảm concurrency hoặc tối ưu DB trước. Một số benchmark sẽ cho thấy **knee** — điểm sau đó tăng worker chủ yếu tăng độ trễ.
+If adding workers raises **transaction latency, lock waits, and rollbacks** while committed business rows/s stagnates, reduce concurrency or tune the DB first. Benchmarks typically reveal a **knee** beyond which extra workers mostly add latency.
 
-### Khi nào cần tăng concurrency?
+### When Should You Increase Concurrency?
 
-Nếu DB CPU/I/O/pool còn dư, writer latency ổn, queue đợi worker lớn và mỗi chunk độc lập, có thể thử tăng concurrency vừa phải. Nhưng đừng bỏ qua reader thread safety, StepExecutionContext và partition restart invariants.
+If DB CPU/I/O/pools still have headroom, writer latency is steady, worker queues build up, and chunks are independent, try modest concurrency bumps—while preserving reader thread safety, `StepExecutionContext`, and partition restart invariants.
 
-## 39. Checklist production: đo throughput database đúng
+## 39. Production Checklist: Measuring Database Throughput Accurately
 
-- [ ] KPI chính có tên/đơn vị rõ và đại diện **business outcomes đã commit**.
-- [ ] Đã phân biệt `readCount`, `writeCount`, item attempts và DB rows/s.
-- [ ] Không dùng `StepExecution.commitCount` thay cho database `xact_commit`.
-- [ ] Có baseline throughput/latency/rollback/skip ở cùng input snapshot.
-- [ ] Dữ liệu benchmark đại diện production về kích thước, index, conflicts và skew.
-- [ ] Có observation window, warm-up policy và monotonic duration.
-- [ ] Cumulative DB counters được tính delta đúng, nhận biết stats reset.
-- [ ] PostgreSQL `pg_stat_database` được hiểu là **database-wide**, không per-job.
-- [ ] Đã kiểm tra `pg_stat_statements` availability/permission/version.
-- [ ] SQL query hot spots được đo, có kế hoạch EXPLAIN an toàn.
-- [ ] Hikari active/idle/pending/max được quan sát theo **pool và toàn cluster**.
-- [ ] Có DB CPU, I/O, WAL, lock waits/deadlocks và commit latency.
-- [ ] Chunk size/JDBC batching được benchmark riêng với concurrency.
-- [ ] Có chỉ số rows inserted/updated/unchanged nếu writer UPSERT.
-- [ ] Có mục tiêu throughput và latency tail p95/p99, không chỉ average.
-- [ ] Partition skew và StepExecution per worker được theo dõi.
-- [ ] Multi-threaded Step được audit reader/writer thread safety.
-- [ ] Checkpoint đúng khi commit đảo thứ tự hoặc dùng partitioning an toàn.
-- [ ] Remote chunking tách publish, processed, reply và committed outcomes.
-- [ ] Retry/rollback/redelivery không được đếm thành unique business rows mới.
-- [ ] JobRepository overhead được đo riêng khi có thể.
-- [ ] Metrics tags có cardinality thấp và không chứa secret/PII.
-- [ ] Không dùng continuous `COUNT(*)` scan bảng lớn làm realtime metric.
-- [ ] Có fault injection cho DB deadlock, pool saturation và crash/restart.
-- [ ] Có transaction/idempotency contract cho writer và external side effects.
-- [ ] Có SQL đối soát missing/extra keys, tổng/giá trị nghiệp vụ.
-- [ ] Sau tối ưu, chỉ publish dữ liệu khi correctness gate đạt.
+- [ ] Primary KPI has an explicit name/unit representing **committed business outcomes**.
+- [ ] Separated `readCount`, `writeCount`, item attempts, and DB rows/s.
+- [ ] Never equated `StepExecution.commitCount` with database `xact_commit`.
+- [ ] Baseline throughput, latency, rollbacks, and skips measured on the same input snapshot.
+- [ ] Benchmark data matches production scale, indexes, conflicts, and skew.
+- [ ] Defined observation windows, warm-up rules, and monotonic duration timers.
+- [ ] Cumulative DB counters compute deltas cleanly and detect stats resets.
+- [ ] PostgreSQL `pg_stat_database` understood as **database-wide**, not per-job.
+- [ ] Verified `pg_stat_statements` availability, permissions, and version specifics.
+- [ ] Hot SQL queries profiled with safe `EXPLAIN` plans.
+- [ ] Hikari active/idle/pending/max monitored per **pool and cluster-wide**.
+- [ ] Tracking DB CPU, I/O, WAL, lock waits/deadlocks, and commit latency.
+- [ ] Chunk size and JDBC batching benchmarked independently of concurrency.
+- [ ] Inserted vs. updated vs. unchanged counts tracked when writers UPSERT.
+- [ ] SLAs target both throughput and p95/p99 tail latency, not averages alone.
+- [ ] Partition skew and per-worker `StepExecution` telemetry tracked.
+- [ ] Multi-threaded steps audited for reader/writer thread safety.
+- [ ] Checkpoints remain intact across out-of-order commits or safe partitioning.
+- [ ] Remote chunking separates published, processed, replied, and committed outcomes.
+- [ ] Retries, rollbacks, and redeliveries excluded from newly committed unique rows.
+- [ ] `JobRepository` overhead measured separately wherever feasible.
+- [ ] Metric tags stay low-cardinality and free of secrets/PII.
+- [ ] Avoided continuous `COUNT(*)` full-table polling in production metrics.
+- [ ] Fault-injection tests cover DB deadlocks, pool saturation, and crash/restart.
+- [ ] Writer and external side effects carry explicit transaction/idempotency contracts.
+- [ ] SQL reconciliation verifies missing/extra keys and business totals.
+- [ ] Post-optimization outputs publish only after passing correctness gates.
 
-## 40. Bài tập và câu hỏi tự đánh giá
+## 40. Exercises and Self-Evaluation Questions
 
-1. Phân biệt **input items/s**, **writer invocation items/s** và **unique committed rows/s**.
-2. Một writer nhận 20.000 items/s nhưng 5.000 items/s bị `ON CONFLICT DO NOTHING`. Throughput insert mới là bao nhiêu?
-3. `StepExecution.getCommitCount()` có bằng PostgreSQL `xact_commit` tăng trong cùng thời gian không? Vì sao?
-4. Khi đo 120.000 rows sau 40 giây, throughput trung bình là bao nhiêu rows/s?
-5. Trong Little’s Law, dùng average hay p95 latency để tính số in-flight trung bình?
-6. Nếu database-wide TPS tăng nhưng business goodput không tăng, những nguyên nhân nào có thể giải thích?
-7. `pg_stat_statements.calls` có tương đương số Java items mà writer nhận không?
-8. Một JDBC batch với 200 items có thể gây bao nhiêu round trips/SQL calls? Điều gì quyết định?
-9. Vì sao `COUNT(*)` theo batch trước/sau phù hợp audit nhưng không phải metric realtime rẻ?
-10. Nếu UPSERT cùng key 3 lần, output unique count và database update work có thể khác thế nào?
-11. Nêu ba dấu hiệu database đã bão hòa khi tăng workers.
-12. Tại sao tăng Hikari maximumPoolSize từ 8 lên 64 không chắc làm throughput tăng?
-13. Nếu 4 pods có pool max 20, cluster có thể có bao nhiêu connections từ ứng dụng này?
-14. `readCount` có thể lớn hơn `writeCount` trong những trường hợp nào?
-15. Tại sao đo writer callback latency không đủ đo transaction commit latency?
-16. Nếu dùng `ItemWriteListener.afterWrite` hoặc writer wrapper, có thể khẳng định item đã commit không?
-17. Vì sao `afterChunk` metric không phải nguồn exactly-once business commits?
-18. Một partition có 5 lần latency so với các partition khác, bạn đo gì để xác định skew hay DB contention?
-19. Một JobInstance restart, làm sao tránh double count các StepExecution cũ và mới?
-20. Trong remote chunking, request publish rate khác worker committed DB rows/s ở đâu?
-21. Khi worker commit nhưng reply bị mất, database throughput và manager completion metrics lệch như thế nào?
-22. Nêu cách thiết kế business ledger để audit kết quả commit mà không dựa vào exporter metrics.
-23. Vì sao `CURRENT_TIMESTAMP` trong PostgreSQL không mặc định là transaction commit timestamp?
-24. Tạo ma trận benchmark 1, 4, 8, 16 workers, chunkSize 100/500 với dữ liệu cố định; chọn KPI và stop condition.
-25. Thiết kế một fault-injection test xảy ra DB deadlock, rollback/retry rồi restart; chứng minh output đúng.
-26. Khi tăng concurrency làm throughput plateau và p99 latency tăng, bạn sẽ ưu tiên chỉnh những yếu tố nào?
-27. Vì sao measurement từ read replica có thể gây hiểu nhầm về committed throughput của primary?
-28. Nếu `pg_stat_database.tup_inserted` tăng 1 triệu, có thể kết luận job đã commit thêm 1 triệu unique orders không?
-29. Khi nguồn SQL dùng pagination mà order không duy nhất, đo throughput cao có nguy cơ che giấu lỗi gì?
-30. Những dữ liệu nào bắt buộc ghi vào benchmark report để lần chạy sau so sánh có ý nghĩa?
+1. Distinguish **input items/s**, **writer invocation items/s**, and **unique committed rows/s**.
+2. A writer receives 20,000 items/s while 5,000 items/s hit `ON CONFLICT DO NOTHING`. What is the net new insert throughput?
+3. Does `StepExecution.getCommitCount()` equal PostgreSQL's `xact_commit` delta over the same window? Why or why not?
+4. Measuring 120,000 rows over 40 seconds yields what average throughput in rows/s?
+5. In Little's Law, should you use average or p95 latency to estimate average in-flight items?
+6. If database-wide TPS climbs while business goodput stagnates, what causes could explain it?
+7. Does `pg_stat_statements.calls` equal the number of Java items passed to the writer?
+8. How many network round trips/SQL calls can one 200-item JDBC batch generate, and what governs it?
+9. Why does `COUNT(*)` before/after a batch fit auditing yet make a poor high-frequency real-time metric?
+10. If an UPSERT hits the same key 3 times, how do unique output count and DB update work diverge?
+11. Name three signs the database has saturated as worker count rises.
+12. Why doesn't raising Hikari `maximumPoolSize` from 8 to 64 guarantee higher throughput?
+13. With 4 pods each configured with pool max 20, how many potential connections can this app open?
+14. Under what scenarios can `readCount` exceed `writeCount`?
+15. Why is timing the writer callback insufficient for measuring transaction commit latency?
+16. If `ItemWriteListener.afterWrite` or a writer wrapper executes, can you guarantee items committed?
+17. Why isn't an `afterChunk` counter an authoritative source of exactly-once business commits?
+18. One partition takes 5x longer than peers; what do you measure to distinguish data skew from DB contention?
+19. When a `JobInstance` restarts, how do you avoid double-counting old and new `StepExecution`s?
+20. In remote chunking, how does request publish rate differ from worker committed DB rows/s?
+21. When a worker commits before losing the reply, how do DB throughput and manager completion metrics diverge?
+22. Describe how to design a business ledger to audit commits without relying on exporter metrics.
+23. Why isn't PostgreSQL `CURRENT_TIMESTAMP` automatically the transaction commit timestamp?
+24. Build a benchmark matrix for 1, 4, 8, and 16 workers and chunk sizes 100/500 on fixed data; define KPIs and stop conditions.
+25. Design a fault-injection test triggering a DB deadlock, rollback/retry, and restart; prove output accuracy.
+26. When higher concurrency plateaus throughput and spikes p99 latency, which levers do you tune first?
+27. Why can measurements from a read replica mislead you about primary committed throughput?
+28. If `pg_stat_database.tup_inserted` rises by 1 million, can you conclude the job committed 1 million new unique orders?
+29. When source SQL pages without a unique sort order, what silent bug can high throughput hide?
+30. What metadata must every benchmark report record so future runs are meaningfully comparable?
 
-## Kết luận
+## Conclusion
 
-**Đo throughput database cho Spring Batch không chỉ là đọc một số rows/s từ dashboard.** Cần phân biệt **input items**, **writer attempts**, **SQL/transaction activity** và **unique business outcomes đã commit**. `StepExecution` cho biết tiến độ framework; PostgreSQL statistics và HikariCP cho biết mức tải hạ tầng; ledger/quarantine và SQL reconciliation chứng minh dữ liệu cuối có đủ, đúng và không trùng.
+**Measuring database throughput in Spring Batch is never as simple as reading one rows/s chart.** Distinguish **input items**, **writer attempts**, **SQL/transaction activity**, and **committed unique business outcomes**. `StepExecution` tracks framework progress; PostgreSQL statistics and HikariCP reveal infrastructure load; ledgers, quarantines, and SQL reconciliation prove outputs are complete, accurate, and duplicate-free.
 
-Khi scale qua multi-threaded steps, parallel steps, partitioning hoặc remote chunking, hãy benchmark với **cùng input snapshot**, đo latency/locks/pool/I/O cùng throughput, kiểm soát retry/rollback và đảm bảo thread safety/restart. Một cấu hình chỉ thực sự cải thiện hệ thống khi **committed goodput tăng trong giới hạn tài nguyên, độ trễ và correctness**, không phải khi nó thực hiện nhiều SQL attempts hơn.
+When scaling via multi-threaded steps, parallel steps, partitioning, or remote chunking, benchmark against **identical input snapshots**, measure latency, locks, pools, and I/O alongside throughput, govern retries/rollbacks, and enforce thread safety and restart invariants. A configuration truly improves the system only when **committed goodput rises within resource, latency, and correctness bounds**—not merely when it fires more SQL attempts.

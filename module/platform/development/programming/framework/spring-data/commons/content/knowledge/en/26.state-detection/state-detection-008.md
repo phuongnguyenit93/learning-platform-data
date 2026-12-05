@@ -1,49 +1,49 @@
-# PersistentEntity, IsNewStrategy và triển khai đặc thù store
+# PersistentEntity, IsNewStrategy, and Store-Specific Implementations
 
-Trong chương **Phát hiện trạng thái** của **SPRING_DATA_COMMONS**, bài này giải thích các thành phần hạ tầng phối hợp để trả lời câu hỏi: một đối tượng có được xem là mới hay không?
+In the **State Detection** chapter of **SPRING_DATA_COMMONS**, this article explains how infrastructure components coordinate to answer the question: should an object be treated as new?
 
-Trọng tâm không chỉ là kiểm tra ID null. Ta cần biết metadata đến từ đâu, chiến lược nào được chọn, thành phần repository nào sử dụng kết quả và module lưu trữ chuyển quyết định đó thành thao tác gì. Hiểu đường đi này giúp chẩn đoán các trường hợp ID đã được gán nhưng đối tượng vẫn mới, version làm thay đổi kết quả hoặc một tùy biến không có hiệu lực.
+The focus goes beyond checking for a null ID. We need to know where metadata comes from, which strategy is selected, which repository component consumes the result, and what operation the storage module translates that decision into. Understanding this path helps diagnose cases where an ID is already assigned yet the object is still new, where a version alters the result, or where a customization has no effect.
 
-## 1. Ba lớp trách nhiệm cần phân biệt
+## 1. Three Layers of Responsibility to Distinguish
 
-| Lớp trách nhiệm | Thành phần tiêu biểu | Câu hỏi được trả lời |
+| Responsibility Layer | Typical Components | Question Answered |
 | --- | --- | --- |
-| Mô tả mô hình persistence | MappingContext, PersistentEntity, PersistentProperty | Kiểu miền có những thuộc tính nào, ID và version ở đâu? |
-| Quyết định trạng thái | IsNewStrategy, Persistable hoặc logic của EntityInformation | Với instance hiện tại, nên phân loại mới hay không mới? |
-| Thực hiện lưu | Repository, template, JPA provider hoặc driver | Dùng kết quả đó để thực hiện thao tác lưu nào? |
+| Persistence model description | `MappingContext`, `PersistentEntity`, `PersistentProperty` | Which properties does the domain type have, and where are the ID and version? |
+| State decision | `IsNewStrategy`, `Persistable`, or `EntityInformation` logic | For the current instance, should it be classified as new or not new? |
+| Persistence execution | Repository, template, JPA provider, or driver | Using that result, which persistence operation should be executed? |
 
-`PersistentEntity` là metadata của một kiểu miền, không phải bản ghi đang nằm trong cơ sở dữ liệu. Một metadata có thể được dùng để đánh giá nhiều instance của cùng kiểu.
+`PersistentEntity` is metadata for a domain type, not a record sitting in the database. One metadata instance can be used to evaluate many instances of the same type.
 
-`IsNewStrategy` là hợp đồng cho một phép đánh giá. Kết quả của nó không phải bằng chứng rằng hệ thống vừa truy vấn kho và xác nhận bản ghi chưa tồn tại.
+`IsNewStrategy` is a contract for an evaluation. Its result is not proof that the system just queried the store and confirmed the record does not yet exist.
 
-`EntityInformation` là abstraction phục vụ repository. Tùy module, nó có thể dựa trên `PersistentEntity` hoặc một nguồn metadata khác, chẳng hạn JPA metamodel.
+`EntityInformation` is an abstraction serving repositories. Depending on the module, it may rely on `PersistentEntity` or another metadata source, such as the JPA metamodel.
 
-Không mặc định mọi repository đi qua cùng một chuỗi class nội bộ chỉ vì cùng kế thừa `CrudRepository`.
+Do not assume every repository passes through the same chain of internal classes just because they all extend `CrudRepository`.
 
-## 2. PersistentEntity cung cấp những thông tin gì?
+## 2. What Information Does PersistentEntity Provide?
 
-Các API hữu ích cho việc đọc trạng thái gồm:
+Useful APIs for reading state include:
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `getType()` | Kiểu miền mà metadata mô tả |
-| `hasIdProperty()`, `getIdProperty()` | Xác định thuộc tính định danh |
-| `hasVersionProperty()`, `getVersionProperty()` | Xác định thuộc tính version |
-| `getIdentifierAccessor(bean)` | Đọc định danh của instance |
-| `getPropertyAccessor(bean)` | Truy cập giá trị thuộc tính theo mô hình mapping |
-| `isNew(bean)` | Đánh giá trạng thái mới theo metadata và implementation tương ứng |
+| `getType()` | The domain type that the metadata describes |
+| `hasIdProperty()`, `getIdProperty()` | Identifies the identifier property |
+| `hasVersionProperty()`, `getVersionProperty()` | Identifies the version property |
+| `getIdentifierAccessor(bean)` | Reads the instance's identifier |
+| `getPropertyAccessor(bean)` | Accesses property values per the mapping model |
+| `isNew(bean)` | Evaluates new state per metadata and the corresponding implementation |
 
-Các hợp đồng này được mô tả tại [PersistentEntity API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentEntity.html).
+These contracts are described in the [PersistentEntity API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentEntity.html).
 
-Metadata và dữ liệu instance phải phù hợp với nhau. Không lấy metadata của `Customer` để đánh giá một `Order`, dù cả hai đều có field tên `id`.
+Metadata and instance data must match each other. Do not take metadata for `Customer` to evaluate an `Order`, even though both have a field named `id`.
 
-Cũng không nên tự viết reflection chỉ tìm field tên `id`. Metadata của module có thể nhận diện định danh qua annotation, getter, quy ước riêng hoặc một dạng ánh xạ đặc thù.
+Also do not write your own reflection that merely looks for a field named `id`. A module's metadata may identify the identifier via annotations, getters, custom conventions, or a specialized mapping form.
 
-Một component generic nên nhận kiểu miền rõ ràng hoặc sử dụng context đã xác định đúng kiểu miền. Chỉ gọi `candidate.getClass()` có thể không phù hợp khi đối tượng là proxy hoặc một kiểu con được tạo lúc chạy.
+A generic component should receive an explicit domain type or use a context that has already resolved the right domain type. Simply calling `candidate.getClass()` can be unsuitable when the object is a proxy or a runtime-generated subclass.
 
-## 3. IsNewStrategy là hợp đồng đánh giá, không phải cơ chế đăng ký toàn cục
+## 3. IsNewStrategy Is an Evaluation Contract, Not a Global Registration Mechanism
 
-API cốt lõi có dạng:
+The core API looks like this:
 
 ~~~java
 package org.springframework.data.support;
@@ -54,22 +54,22 @@ public interface IsNewStrategy {
 }
 ~~~
 
-Đối tượng đầu vào phải khác null. Hợp đồng này được mô tả tại [IsNewStrategy API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/IsNewStrategy.html).
+The input object must be non-null. This contract is described in the [IsNewStrategy API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/IsNewStrategy.html).
 
-Interface không tự quy định:
+The interface does not itself specify:
 
-- Cách chọn một strategy từ application context.
-- Thứ tự ưu tiên giữa mọi bean cùng kiểu.
-- Cách sinh ID.
-- Cách thực hiện insert, update hoặc upsert.
-- Cách kiểm tra bản ghi có tồn tại.
+- How a strategy is picked from the application context.
+- Precedence among beans of the same type.
+- How IDs are generated.
+- How inserts, updates, or upserts are executed.
+- How to check whether a record exists.
 
-Vì vậy, một bean có kiểu `IsNewStrategy` chỉ là một bean cho đến khi thành phần có trách nhiệm thực sự sử dụng nó.
+Therefore, a bean of type `IsNewStrategy` is just a bean until the responsible component actually uses it.
 
-Ví dụ ý tưởng cấu hình:
+Conceptual configuration example:
 
 ~~~java
-// Chỉ khai báo một bean không chứng minh repository sẽ dùng nó:
+// Declaring a bean alone does not prove the repository will use it:
 //
 // @Bean
 // IsNewStrategy customRule() {
@@ -77,77 +77,77 @@ Ví dụ ý tưởng cấu hình:
 // }
 ~~~
 
-Ngoài việc thiếu điểm tích hợp, quy tắc luôn trả true còn có thể làm đối tượng đã lưu tiếp tục bị xử lý như mới. Một tùy biến phải giải quyết cả việc gắn vào đường thực thi và vòng đời giá trị trạng thái.
+Beyond lacking an integration point, a rule that always returns `true` can cause already-persisted objects to keep being processed as new. Any customization must address both wiring into the execution path and the lifecycle of state values.
 
-Strategy nên đánh giá dựa trên đầu vào và cấu hình đã xác định. Không lưu kết quả của instance trước vào một field rồi dùng lại cho instance sau.
+A strategy should evaluate based on the input and determined configuration. Do not store the previous instance's result in a field and reuse it for the next instance.
 
-## 4. Đường lựa chọn trong BasicPersistentEntity
+## 4. The Selection Path in BasicPersistentEntity
 
-`BasicPersistentEntity` là một implementation nền tảng cho metadata. Nó cung cấp điểm mở rộng protected `getFallbackIsNewStrategy()`. Xem [BasicPersistentEntity API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/BasicPersistentEntity.html).
+`BasicPersistentEntity` is a foundational metadata implementation. It provides the protected extension point `getFallbackIsNewStrategy()`. See the [BasicPersistentEntity API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/BasicPersistentEntity.html).
 
-Đối chiếu mã nguồn Commons **4.1.0**, đường lựa chọn có thể diễn giải:
+Cross-referencing Commons **4.1.0** source code, the selection path can be interpreted as:
 
 ~~~text
 PersistentEntity.isNew(candidate)
-  → kiểm tra candidate phù hợp
-  → lấy strategy của metadata
-      → nếu kiểu miền triển khai Persistable:
-            delegate tới Persistable.isNew()
-      → nếu không:
-            dùng fallback strategy
-  → đánh giá candidate hiện tại
+  → verify candidate is suitable
+  → obtain metadata's strategy
+      → if domain type implements Persistable:
+            delegate to Persistable.isNew()
+      → otherwise:
+            use fallback strategy
+  → evaluate current candidate
 ~~~
 
-Implementation chọn strategy theo kiểu miền và giữ strategy đó để tái sử dụng; nó không giữ một boolean chung đại diện cho mọi instance. Có thể xem tại [mã nguồn BasicPersistentEntity 4.1.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.1.0/src/main/java/org/springframework/data/mapping/model/BasicPersistentEntity.java).
+The implementation selects the strategy per domain type and retains that strategy for reuse; it does not retain a single shared boolean representing every instance. See the [BasicPersistentEntity 4.1.0 source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.1.0/src/main/java/org/springframework/data/mapping/model/BasicPersistentEntity.java).
 
-Điều này giải thích hai tình huống:
+This explains two situations:
 
-- Hai instance cùng kiểu có thể dùng chung một strategy nhưng nhận kết quả khác nhau.
-- Override fallback không có nghĩa sẽ thay thế nhánh đã giao cho `Persistable`.
+- Two instances of the same type can share one strategy yet receive different results.
+- Overriding the fallback does not mean replacing the branch already delegated to `Persistable`.
 
-Ví dụ, cùng kiểu `Delivery`, instance A có version null còn instance B có version đã được gán. Việc metadata được tái sử dụng không làm B kế thừa kết quả mới của A.
+For example, for the same `Delivery` type, instance A has a null version while instance B has an assigned version. Reusing metadata does not cause B to inherit A's new result.
 
-Không thay đổi cấu trúc metadata đang được nhiều lời gọi sử dụng chỉ để tác động tới một lần lưu. Metadata nên được xây dựng qua cơ chế cấu hình của module trước khi phục vụ các thao tác bình thường.
+Do not mutate metadata structures shared across many calls just to influence a single save. Metadata should be built through the module's configuration mechanism before serving normal operations.
 
-## 5. Fallback dựa trên thuộc tính: chọn version hoặc ID
+## 5. Property-Based Fallback: Selecting Version or ID
 
-Trong implementation mặc định của Commons được đối chiếu ở trên, fallback ưu tiên thuộc tính version nếu có; nếu không có version thì dùng định danh.
+In the default Commons implementation cross-referenced above, the fallback prioritizes the version property if present; if there is no version, it uses the identifier.
 
-Cần hiểu đúng chữ “fallback”:
+Be sure to understand the word "fallback" accurately:
 
 ~~~text
-Có thuộc tính version?
-  Có   → dùng version làm nguồn giá trị đánh giá
-  Không → dùng ID làm nguồn giá trị đánh giá
+Has a version property?
+  Yes → use version as the evaluation value source
+  No  → use ID as the evaluation value source
 ~~~
 
-Đây không phải quy tắc “version null thì thử thêm ID để xem có nên đổi kết quả hay không”. Khi version đã là nguồn được chọn, giá trị của nó quyết định trạng thái theo quy tắc của strategy đó.
+This is not a rule of "if version is null, try checking the ID too to see whether to change the result." Once version is the chosen source, its value determines the state under that strategy's rules.
 
-Ví dụ cho nhánh metadata mặc định, không triển khai `Persistable`:
+Examples for the default metadata branch, not implementing `Persistable`:
 
-| Metadata và dữ liệu | Kết quả dự kiến |
+| Metadata and Data | Expected Result |
 | --- | --- |
-| Không version, ID Long null | Mới |
-| Không version, ID Long 0L | Không mới |
-| Không version, ID primitive long 0 | Mới |
-| Có version Long null, ID đã được gán | Mới |
-| Có version Long 0L, ID đã được gán | Không mới |
-| Có version primitive long 0, ID đã được gán | Mới |
-| Có version Long 3L, ID null | Không mới theo version; chưa chứng minh dữ liệu hợp lệ |
+| No version, `Long` ID `null` | New |
+| No version, `Long` ID `0L` | Not new |
+| No version, primitive `long` ID `0` | New |
+| `Long` version `null`, ID already assigned | New |
+| `Long` version `0L`, ID already assigned | Not new |
+| Primitive `long` version `0`, ID already assigned | New |
+| `Long` version `3L`, ID `null` | Not new by version; does not prove data is valid |
 
-Dòng cuối là một tình huống chẩn đoán có chủ đích. Một instance có ID null và version khác null có thể không hợp lệ để lưu, nhưng kết quả state detection không phải validation toàn bộ entity.
+The last row is an intentional diagnostic case. An instance with a null ID and non-null version may be invalid to save, yet state detection output is not full entity validation.
 
-`PersistentEntityIsNewStrategy` là tên implementation nội bộ liên quan đến nhánh này trong mã Commons 4.1.0. Class có phạm vi package, vì vậy không viết mã ứng dụng import trực tiếp nó hoặc coi các factory nội bộ là API public. Xem [mã nguồn PersistentEntityIsNewStrategy 4.1.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.1.0/src/main/java/org/springframework/data/mapping/model/PersistentEntityIsNewStrategy.java).
+`PersistentEntityIsNewStrategy` is the internal implementation class name associated with this branch in Commons 4.1.0. The class is package-scoped, so do not write application code that imports it directly or treats internal factories as public API. See the [PersistentEntityIsNewStrategy 4.1.0 source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.1.0/src/main/java/org/springframework/data/mapping/model/PersistentEntityIsNewStrategy.java).
 
-Phần giải thích nội bộ được gắn phiên bản để không nhầm chi tiết class với hợp đồng mở rộng ổn định của mọi phiên bản Spring Data.
+Internal explanations are tagged with the version so class details are not confused with a stable extension contract across all Spring Data versions.
 
-## 6. Nhánh Persistable: metadata giao quyết định cho đối tượng
+## 6. The Persistable Branch: Metadata Delegates the Decision to the Object
 
-Nếu kiểu miền triển khai `Persistable<ID>`, trạng thái có thể được lấy từ `isNew()` của chính đối tượng.
+If the domain type implements `Persistable<ID>`, state can be obtained from `isNew()` on the object itself.
 
-`PersistableIsNewStrategy` thực hiện việc delegate này. API cung cấp instance dùng chung `PersistableIsNewStrategy.INSTANCE`. Xem [PersistableIsNewStrategy API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/PersistableIsNewStrategy.html).
+`PersistableIsNewStrategy` performs this delegation. The API provides the shared instance `PersistableIsNewStrategy.INSTANCE`. See the [PersistableIsNewStrategy API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/PersistableIsNewStrategy.html).
 
-Ví dụ ở mức hợp đồng:
+Contract-level example:
 
 ~~~java
 import org.springframework.data.domain.Persistable;
@@ -158,52 +158,52 @@ boolean inspectPersistable(Persistable<?> candidate) {
 }
 ~~~
 
-Đoạn này không truy cập version để phủ quyết kết quả `candidate.isNew()`. Vì vậy, một đối tượng có ID khác null vẫn có thể trả true nếu nó chủ động quản lý trạng thái mới.
+This snippet does not inspect version to veto the result of `candidate.isNew()`. Therefore, an object with a non-null ID can still return `true` if it actively manages its new state.
 
-Trách nhiệm chuyển trạng thái phải được thiết kế đầy đủ:
+State-transition responsibilities must be designed completely:
 
-| Mốc vòng đời | Điều cần xác định |
+| Lifecycle Milestone | What to Determine |
 | --- | --- |
-| Tạo đối tượng mới với ID gán trước | Vì sao isNew trả true? |
-| Lưu thành công | Đối tượng dùng tiếp có còn bị xem là mới không? |
-| Đọc lại từ kho | Trạng thái được phục hồi như thế nào? |
-| Lưu thất bại hoặc transaction rollback | Có làm đối tượng trong bộ nhớ mang trạng thái sai không? |
-| Sao chép đối tượng immutable | Bản sao giữ hay thay đổi trạng thái mới theo mục đích nào? |
+| Creating a new object with pre-assigned ID | Why does `isNew` return `true`? |
+| Save succeeds | Is the object used afterward still treated as new? |
+| Reloading from store | How is state restored? |
+| Save fails or transaction rolls back | Does it leave the in-memory object with the wrong state? |
+| Copying an immutable object | Should the copy preserve or change new state, and for what purpose? |
 
-Không mặc định annotation callback của JPA hoạt động với MongoDB hoặc JDBC. Đường chuyển trạng thái phải phù hợp module đang thực hiện lưu.
+Do not assume JPA callback annotations work with MongoDB or JDBC. The state-transition path must match the module executing the save.
 
-Không dùng `isNew()` để gửi thông báo, tăng số lần lưu hoặc thay đổi trạng thái mỗi lần được hỏi. Hạ tầng có thể đánh giá nhiều lần; một phép kiểm tra nên có kết quả nhất quán khi dữ liệu chưa thay đổi.
+Do not use `isNew()` to send notifications, increment save counts, or mutate state every time it is queried. Infrastructure may evaluate it multiple times; a check should yield consistent results when data has not changed.
 
-## 7. EntityInformation là cầu nối ở một số đường repository
+## 7. EntityInformation Is the Bridge on Some Repository Paths
 
-`PersistentEntityInformation<T, ID>` sử dụng `PersistentEntity` để cung cấp thông tin cho repository. Trong mã Commons 4.1.0, phương thức `isNew(entity)` chuyển tiếp tới `persistentEntity.isNew(entity)`. Xem [mã nguồn PersistentEntityInformation](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.1.0/src/main/java/org/springframework/data/repository/core/support/PersistentEntityInformation.java).
+`PersistentEntityInformation<T, ID>` uses `PersistentEntity` to supply information to repositories. In Commons 4.1.0 code, its `isNew(entity)` method forwards to `persistentEntity.isNew(entity)`. See the [PersistentEntityInformation source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.1.0/src/main/java/org/springframework/data/repository/core/support/PersistentEntityInformation.java).
 
-Một đường có thể hình dung:
+A path you can visualize:
 
 ~~~text
 Repository
   → EntityInformation.isNew(instance)
   → PersistentEntity.isNew(instance)
-  → strategy của metadata
+  → metadata's strategy
 ~~~
 
-Đường này có thật trong các adapter dùng metadata chung, nhưng không phải bắt buộc đối với mọi repository implementation.
+This path is real in adapters that use shared metadata, though it is not mandatory for every repository implementation.
 
-Ví dụ MongoDB có `MappingMongoEntityInformation` kế thừa `PersistentEntityInformation`, đồng thời bổ sung thông tin collection và version. Xem [MappingMongoEntityInformation API](https://docs.spring.io/spring-data/mongodb/reference/api/java/org/springframework/data/mongodb/repository/support/MappingMongoEntityInformation.html).
+For example, MongoDB has `MappingMongoEntityInformation`, which extends `PersistentEntityInformation` while adding collection and version information. See the [MappingMongoEntityInformation API](https://docs.spring.io/spring-data/mongodb/reference/api/java/org/springframework/data/mongodb/repository/support/MappingMongoEntityInformation.html).
 
-Sự phân chia có ích khi debug:
+This separation is helpful when debugging:
 
-- Kết quả sai ngay tại metadata: xem thuộc tính và strategy.
-- Metadata cho kết quả đúng nhưng đường repository khác: xem adapter thực tế.
-- Adapter cho kết quả đúng nhưng thao tác ghi thất bại: xem converter, transaction, version và ràng buộc của kho.
+- Wrong result right at metadata: inspect properties and strategy.
+- Metadata gives the right result yet the repository takes a different path: inspect the actual adapter.
+- Adapter gives the right result yet the write operation fails: inspect converters, transactions, version, and store constraints.
 
-Không sửa policy ở tầng trên chỉ để che một ID hoặc version bị mapper truyền sai.
+Do not alter upper-layer policies just to mask an ID or version passed incorrectly by a mapper.
 
-## 8. Ví dụ đọc metadata thực tế với MongoDB
+## 8. Practical Metadata Inspection Example with MongoDB
 
-Ví dụ sau dùng API public và Java record để trả kết quả chẩn đoán. Cần JDK hỗ trợ records và ứng dụng đã cấu hình Spring Data MongoDB.
+The following example uses public APIs and a Java record to return diagnostic results. It requires a JDK supporting records and an application with Spring Data MongoDB configured.
 
-### 8.1. Kiểu miền có ID được gán trước và version nullable
+### 8.1. Domain Type with Pre-Assigned ID and Nullable Version
 
 ~~~java
 package com.acme.shipping;
@@ -246,11 +246,11 @@ public final class Delivery {
 }
 ~~~
 
-Class không triển khai `Persistable`. Vì vậy ví dụ có thể quan sát ảnh hưởng của version qua metadata mặc định.
+The class does not implement `Persistable`. Thus, the example lets us observe the effect of version via default metadata.
 
-Constructor cần metadata tên tham số phù hợp để phục hồi đối tượng, chẳng hạn được biên dịch với `-parameters`. Annotation và kiểu thuộc tính phải đúng với mô hình thực sự được converter sử dụng.
+The constructor needs appropriate parameter name metadata to hydrate objects, such as being compiled with `-parameters`. Annotations and property types must match the model actually used by the converter.
 
-### 8.2. Bộ đọc chẩn đoán dùng abstraction Commons
+### 8.2. Diagnostic Reader Using Commons Abstractions
 
 ~~~java
 package com.acme.shipping;
@@ -321,13 +321,13 @@ public final class StateProbe {
 }
 ~~~
 
-Probe cố ý gọi `getRequiredIdProperty()`: nó phục vụ aggregate có định danh được metadata nhận diện. Không diễn giải lỗi thiếu ID như một kết quả mặc định “entity mới”.
+The probe intentionally calls `getRequiredIdProperty()`: it serves aggregates with an identifier recognized by metadata. Do not interpret a missing-ID error as a default "new entity" result.
 
-Bộ đọc trả cả tên thuộc tính và kiểu khai báo. Điều này giúp phân biệt `Long` với `long`, cũng như phát hiện việc ứng dụng đang kiểm tra nhầm metadata.
+The reader returns both property names and declared types. This helps distinguish `Long` from `long`, as well as catch cases where the application is inspecting the wrong metadata.
 
-`newEntity` lấy từ `metadata.isNew(candidate)`; probe không tự viết lại công thức `id == null` rồi bỏ qua version hoặc `Persistable`.
+`newEntity` comes from `metadata.isNew(candidate)`; the probe does not rewrite an `id == null` formula itself and ignore version or `Persistable`.
 
-### 8.3. Lấy metadata từ mapping context đang được cấu hình
+### 8.3. Obtaining Metadata from the Configured Mapping Context
 
 ~~~java
 package com.acme.shipping;
@@ -353,102 +353,102 @@ public class MongoStateInspector {
 }
 ~~~
 
-`MongoMappingContext` là mapping context của MongoDB, mặc định xây dựng metadata bằng các abstraction Mongo-specific. Xem [MongoMappingContext API](https://docs.spring.io/spring-data/mongodb/reference/api/java/org/springframework/data/mongodb/core/mapping/MongoMappingContext.html).
+`MongoMappingContext` is MongoDB's mapping context, building metadata by default with Mongo-specific abstractions. See the [MongoMappingContext API](https://docs.spring.io/spring-data/mongodb/reference/api/java/org/springframework/data/mongodb/core/mapping/MongoMappingContext.html).
 
-Trong ứng dụng có nhiều cấu hình MongoDB, cần chọn đúng context mà converter và repository mục tiêu sử dụng. Nếu có nhiều bean cùng kiểu, cấu hình qualifier thích hợp.
+In an application with multiple MongoDB configurations, select the exact context used by the target converter and repository. If there are multiple beans of the same type, configure an appropriate qualifier.
 
-Không tạo một `new MongoMappingContext()` riêng trong service rồi mặc định nó có đầy đủ custom conversions, quy tắc đặt tên và cấu hình giống đường lưu thật.
+Do not instantiate a separate `new MongoMappingContext()` inside a service and assume it has all the custom conversions, naming rules, and configuration of the real save path.
 
-### 8.4. Những trường hợp quan sát được
+### 8.4. Observable Cases
 
 ~~~java
-Delivery first = new Delivery("D-101", null, "Hà Nội");
-Delivery stored = new Delivery("D-101", 2L, "Hà Nội");
+Delivery first = new Delivery("D-101", null, "Hanoi");
+Delivery stored = new Delivery("D-101", 2L, "Hanoi");
 
 StateProbe.StateView firstView = inspector.inspect(first);
 StateProbe.StateView storedView = inspector.inspect(stored);
 ~~~
 
-Với metadata mặc định của ví dụ:
+With the example's default metadata:
 
-| Đối tượng | ID | Version Long | newEntity dự kiến |
+| Object | ID | `Long` Version | Expected `newEntity` |
 | --- | --- | --- | --- |
-| first | D-101 | null | true |
-| stored | D-101 | 2 | false |
-| Một instance khác | D-101 | 0 | false |
+| `first` | `D-101` | `null` | `true` |
+| `stored` | `D-101` | `2` | `false` |
+| Another instance | `D-101` | `0` | `false` |
 
-Đây là các kỳ vọng từ hợp đồng và thiết kế, không phải kết quả chạy thử kèm bài.
+These are expectations from the contract and design, not test results included with the article.
 
-Probe chỉ đọc metadata và trạng thái trong bộ nhớ. Nó chưa xác nhận document có tồn tại, chưa thực hiện insert và chưa chứng minh một lần save sẽ thành công.
+The probe only reads metadata and in-memory state. It has not confirmed the document exists, has not performed an insert, and has not proved a save will succeed.
 
-## 9. Store bổ sung metadata và diễn giải kết quả theo cách riêng
+## 9. Stores Add Metadata and Interpret Results in Their Own Way
 
 ### 9.1. MongoDB
 
-`BasicMongoPersistentEntity` mở rộng `BasicPersistentEntity` và bổ sung metadata MongoDB như collection. Xem [BasicMongoPersistentEntity API](https://docs.spring.io/spring-data/mongodb/reference/api/java/org/springframework/data/mongodb/core/mapping/BasicMongoPersistentEntity.html).
+`BasicMongoPersistentEntity` extends `BasicPersistentEntity` and adds MongoDB metadata such as the collection. See the [BasicMongoPersistentEntity API](https://docs.spring.io/spring-data/mongodb/reference/api/java/org/springframework/data/mongodb/core/mapping/BasicMongoPersistentEntity.html).
 
-Khi repository dùng `MappingMongoEntityInformation`, thông tin trạng thái được nối với metadata qua adapter đã trình bày.
+When a repository uses `MappingMongoEntityInformation`, state information is connected to metadata via the adapter presented above.
 
-Sau quyết định trạng thái, thao tác MongoDB vẫn phải tuân theo ngữ nghĩa của API lưu, ID mapping, version và optimistic locking. Không suy rằng mọi kết quả không mới đều tương đương một lệnh update chắc chắn tác động một document đang tồn tại.
+After the state decision, the MongoDB operation still follows the semantics of the save API, ID mapping, version, and optimistic locking. Do not infer that every not-new result equals an update command guaranteed to affect an existing document.
 
 ### 9.2. Spring Data JDBC
 
-JDBC sử dụng metadata relational của aggregate để quyết định đường lưu. Aggregate mới đi theo đường insert; aggregate không mới đi theo đường cập nhật theo mô hình persistence của JDBC. Xem [Persisting Entities của Spring Data JDBC](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html).
+JDBC uses the aggregate's relational metadata to decide the save path. A new aggregate takes the insert path; a not-new aggregate takes the update path according to JDBC's persistence model. See [Spring Data JDBC Persisting Entities](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html).
 
-Không cần ép đường JDBC phải đi qua `MappingMongoEntityInformation` hoặc một adapter giống MongoDB mới được coi là dùng abstraction Commons.
+You do not need to force JDBC paths through `MappingMongoEntityInformation` or a MongoDB-like adapter for them to count as using Commons abstractions.
 
-Các thao tác tường minh như insert và update của template có thể thể hiện ý định khác với save tự phân loại. Nếu đang debug đường insert tường minh, đừng mặc định thay đổi strategy sẽ đổi ý định của thao tác ấy.
+Explicit template operations like `insert` and `update` may express a different intent than self-classifying `save`. If debugging an explicit insert path, do not assume changing the strategy will alter that operation's intent.
 
 ### 9.3. Spring Data JPA
 
-JPA có `JpaMetamodelEntityInformation` dựa trên JPA metamodel. Đây là một triển khai `EntityInformation` riêng, không phải yêu cầu mọi quyết định của JPA phải được thực hiện qua một `BasicPersistentEntity` do ứng dụng tự dựng. Xem [JpaMetamodelEntityInformation API](https://docs.spring.io/spring-data/jpa/reference/api/java/org/springframework/data/jpa/repository/support/JpaMetamodelEntityInformation.html).
+JPA has `JpaMetamodelEntityInformation` based on the JPA metamodel. This is a separate `EntityInformation` implementation, not a requirement that every JPA decision go through a `BasicPersistentEntity` built by the application itself. See the [JpaMetamodelEntityInformation API](https://docs.spring.io/spring-data/jpa/reference/api/java/org/springframework/data/jpa/repository/support/JpaMetamodelEntityInformation.html).
 
-Một khác biệt quan trọng là version primitive: JPA không dùng nó để phát hiện mới theo cùng cách version primitive bằng không ở nhánh Commons nêu trên, vì số không có thể là version đầu tiên sau insert.
+An important difference is primitive versions: JPA does not use them to detect newness the same way primitive version zero works in the Commons branch mentioned above, because zero can be the first version after insert.
 
-Spring Data JPA mô tả chiến lược version/ID, `Persistable` và lựa chọn `persist` hoặc `merge` tại [Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html).
+Spring Data JPA describes its version/ID strategy, `Persistable`, and choosing `persist` or `merge` in [Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html).
 
-Do đó, không dùng kết quả probe lấy từ MongoMappingContext để chứng minh repository JPA sẽ ra cùng quyết định.
+Therefore, do not use probe results obtained from `MongoMappingContext` to prove a JPA repository will make the same decision.
 
-## 10. Mở rộng strategy: phải chọn đúng điểm tích hợp
+## 10. Extending Strategies: Must Choose the Right Integration Point
 
-Trước khi viết hạ tầng tùy biến, cần xác định nhu cầu thật sự:
+Before writing custom infrastructure, determine the real need:
 
-| Nhu cầu | Hướng cần đánh giá |
+| Need | Direction to Evaluate |
 | --- | --- |
-| ID được gán trước nhưng cần biết vòng đời mới | Persistable với cơ chế chuyển trạng thái phù hợp |
-| Cần optimistic locking | Version cùng quy tắc vòng đời của module |
-| Một use case luôn là insert | API insert tường minh nếu module hỗ trợ |
-| Cần chính sách trạng thái cho một nhóm kiểu đặc biệt | Extension point của metadata hoặc repository factory |
-| Chỉ cần hiểu vì sao kết quả hiện tại sai | Đọc metadata và đầu vào bằng probe |
+| Pre-assigned ID requiring new-lifecycle tracking | `Persistable` with an appropriate state-transition mechanism |
+| Optimistic locking needed | Version plus the module's lifecycle rules |
+| A use case is always an insert | Explicit insert API if the module supports it |
+| Need a state policy for a special group of types | Extension point of metadata or repository factory |
+| Just need to understand why current result is wrong | Read metadata and inputs using a probe |
 
-Nếu mở rộng tuyến metadata kế thừa `BasicPersistentEntity`, điểm fallback là một phần cần xem xét. Tuy nhiên, một triển khai đầy đủ còn phải làm rõ:
+If extending a metadata line inheriting from `BasicPersistentEntity`, the fallback point is one part to consider. However, a complete implementation must also clarify:
 
-1. Metadata tùy biến kế thừa đúng loại metadata của store để giữ collection, bảng và các thông tin đặc thù.
-2. Mapping context thật tạo ra loại metadata tùy biến ấy.
-3. Converter, template và repository thực sự dùng context được cấu hình.
-4. Strategy giữ đúng ưu tiên của Persistable hoặc chủ động ghi rõ thay đổi mong muốn.
-5. Chính sách được kiểm chứng cho cả tạo mới, đọc lại, cập nhật và rollback.
+1. Custom metadata inherits from the right store metadata type to preserve collection, table, and store-specific details.
+2. The real mapping context creates that custom metadata type.
+3. Converters, templates, and repositories actually use the configured context.
+4. The strategy preserves `Persistable`'s precedence or explicitly documents the intended change.
+5. The policy is verified for creation, reloading, updating, and rollback.
 
-Đó là chuỗi tích hợp, không chỉ là một annotation `@Component`.
+That is an integration chain, not just a `@Component` annotation.
 
-Với một store context có factory tạo metadata như `createPersistentEntity(...)`, cần đối chiếu chữ ký và cơ chế cấu hình của phiên bản đang sử dụng. Không sao chép một subclass từ module khác rồi bỏ qua kiểu persistent property và các cấu hình converter.
+With a store context having a metadata-creation factory such as `createPersistentEntity(...)`, check the signature and configuration mechanism of the version in use. Do not copy a subclass from another module while overlooking persistent property types and converter settings.
 
-Với JPA, tài liệu mô tả hướng tùy biến `EntityInformation` thông qua repository factory. Override fallback của một metadata Commons độc lập không tự thay thế đường này.
+With JPA, the documentation describes customizing `EntityInformation` through the repository factory. Overriding the fallback of a standalone Commons metadata class does not automatically replace this path.
 
-## 11. Các lỗi dễ tạo khi tùy biến
+## 11. Easy Mistakes When Customizing
 
-### 11.1. Delegate vòng trở lại chính metadata
+### 11.1. Delegating in a Loop Back to the Same Metadata
 
-Nếu fallback strategy của metadata lại gọi:
+If a metadata fallback strategy calls back to:
 
 ~~~java
-// Minh họa thiết kế có thể gây đệ quy nếu được cài làm
-// fallback của chính metadata đó:
+// Illustrates a design that can cause recursion if installed as
+// the fallback of that same metadata:
 //
 // candidate -> metadata.isNew(candidate)
 ~~~
 
-thì đường gọi có thể trở thành:
+then the call path can become:
 
 ~~~text
 metadata.isNew
@@ -458,94 +458,94 @@ metadata.isNew
   → ...
 ~~~
 
-Strategy fallback phải thực hiện quy tắc cần thiết hoặc delegate tới một strategy độc lập hợp lệ. Không gọi ngược vào chính điểm phân phối đã chọn nó.
+The fallback strategy must execute the required rule or delegate to an independent valid strategy. Do not call back into the exact dispatch point that selected it.
 
-### 11.2. Cache kết quả thay vì cache cách đánh giá
+### 11.2. Caching Results Instead of Caching How to Evaluate
 
-Một field dùng chung như `lastWasNew` không thể đại diện cho các instance khác nhau được xử lý đồng thời.
+A shared field such as `lastWasNew` cannot represent different instances processed concurrently.
 
-Metadata có thể tái sử dụng thông tin về thuộc tính nào cần đọc. Giá trị của thuộc tính vẫn phải được đọc từ candidate hiện tại.
+Metadata can reuse information about which property to read. The property's value must still be read from the current candidate.
 
-### 11.3. Tự truy vấn tồn tại trong mỗi lần isNew
+### 11.3. Querying Existence Inside Every isNew Call
 
-Một strategy có thể được viết để gọi `existsById`, nhưng điều đó thêm I/O vào phép đánh giá trạng thái và không loại bỏ cạnh tranh giữa thời điểm kiểm tra với thời điểm ghi.
+A strategy could be written to call `existsById`, yet that adds I/O to state evaluation and does not eliminate races between check time and write time.
 
-Nếu hai luồng cùng thấy ID chưa tồn tại, cả hai vẫn có thể chọn insert. Ràng buộc khóa và chính sách xử lý lỗi vẫn cần thiết.
+If two threads both see that the ID does not exist yet, both can still pick insert. Key constraints and error-handling policies are still required.
 
-Một câu hỏi nghiệp vụ “cho phép tạo không?” có thể cần truy vấn, nhưng không vì vậy mà mọi phép đánh giá metadata nên âm thầm thực hiện truy vấn đó.
+A business question like "is creation allowed?" may need a query, yet that does not mean every metadata evaluation should silently execute that query.
 
-### 11.4. Gán nghĩa mới cho mọi kho bằng một boolean
+### 11.4. Assigning Universal Store Semantics to a Boolean
 
-`isNew = false` không bảo đảm bản ghi tồn tại và không có nghĩa chung “thực hiện đúng một câu UPDATE”.
+`isNew = false` does not guarantee the record exists and does not universally mean "execute exactly one UPDATE statement."
 
-Tương tự, `isNew = true` không bỏ qua khóa trùng, converter, validation hoặc transaction.
+Similarly, `isNew = true` does not bypass duplicate keys, converters, validation, or transactions.
 
-Nếu cần upsert, phải chọn API và khả năng hỗ trợ tương ứng, thay vì đổi strategy rồi coi upsert đã được cài đặt.
+If upsert is needed, select the corresponding API and store capability instead of changing the strategy and assuming upsert is now implemented.
 
-## 12. Metadata phải thống nhất với vòng đời của đối tượng
+## 12. Metadata Must Align with the Object's Lifecycle
 
-Một quyết định trạng thái có thể ảnh hưởng tới những hành vi khác ngoài nhánh ghi, chẳng hạn cách hạ tầng auditing phân biệt đối tượng tạo mới và đối tượng cập nhật.
+A state decision can affect behaviors beyond the write branch, such as how auditing infrastructure distinguishes newly created objects from updated objects.
 
-Vì vậy, khi thay đổi policy cần xét:
+Therefore, when changing policies, consider:
 
-- Instance trước lần lưu đầu.
-- Instance trả về sau lưu.
-- Instance được phục hồi khi đọc lại.
-- Bản sao được tạo từ một instance đã lưu.
-- Trường hợp một lần ghi thất bại hoặc transaction bị rollback.
+- The instance before the first save.
+- The instance returned after saving.
+- The instance reconstructed on reload.
+- A copy created from an already-persisted instance.
+- The case where a write fails or the transaction rolls back.
 
-Với immutable, không mặc định instance đầu vào đã được cập nhật ID hoặc version tại chỗ. Hãy dùng instance trả về từ API lưu và giữ thông tin trạng thái khi tạo bản sao theo mục đích nghiệp vụ.
+With immutable objects, do not assume the input instance was updated in place with an ID or version. Use the instance returned from the save API and preserve state information when creating copies according to business intent.
 
-Với một flag new do ứng dụng quản lý, không đặt flag về false chỉ vì phép đánh giá `isNew` vừa được gọi. Việc hỏi trạng thái không phải sự kiện lưu thành công.
+With an application-managed new flag, do not set the flag to `false` merely because `isNew` was just evaluated. Querying state is not a successful save event.
 
-Metadata đúng cũng không thay thế creator hoặc converter đúng. Nếu mapper bỏ mất version khi phục hồi, strategy có thể trả true theo đúng quy tắc nhưng trên dữ liệu instance sai.
+Correct metadata also does not replace a correct creator or converter. If a mapper drops the version during hydration, the strategy may return `true` strictly by the rules yet on wrong instance data.
 
-Đây là lý do một lỗi “lưu lại thành tạo mới” cần được kiểm tra cả mapping lẫn state detection.
+This is why a "re-save turns into create-new" bug must be checked in both mapping and state detection.
 
-## 13. Chẩn đoán theo đường thực thi
+## 13. Diagnosing Along the Execution Path
 
-Một lần điều tra nên trả lời lần lượt:
+An investigation should answer in sequence:
 
-1. Repository hoặc template nào thực hiện thao tác?
-2. Adapter EntityInformation nào có mặt, nếu đường đó sử dụng adapter?
-3. Metadata đến từ mapping context nào?
-4. Tên implementation metadata thực tế là gì?
-5. ID và version được metadata nhận diện là những thuộc tính nào?
-6. Kiểu miền có triển khai Persistable không?
-7. Giá trị tại thời điểm đánh giá là gì?
-8. Kết quả phân loại được module chuyển thành thao tác nào?
+1. Which repository or template executes the operation?
+2. Which `EntityInformation` adapter is present, if that path uses an adapter?
+3. Which mapping context does metadata come from?
+4. What is the actual metadata implementation class name?
+5. Which properties does metadata recognize as ID and version?
+6. Does the domain type implement `Persistable`?
+7. What are the values at evaluation time?
+8. Into which operation does the module translate the classification result?
 
-Không chỉ nhìn class miền trong source rồi suy rằng runtime dùng đúng annotation, đúng getter và đúng context.
+Do not look only at the domain class in source code and assume runtime uses the exact annotation, getter, and context.
 
-Trong ứng dụng có nhiều kho, cần gắn mỗi phép quan sát với repository và context cụ thể. Một probe chạy đúng nhưng dùng context khác vẫn có thể tạo kết luận sai.
+In an application with multiple stores, tie every observation to the specific repository and context. A probe that runs cleanly yet uses a different context can still yield wrong conclusions.
 
-Việc truy vấn bằng derived query, Query by Example, phân trang hoặc projection không tự thay thế policy nhận diện mới. Tuy nhiên, nếu kết quả ánh xạ thiếu ID hoặc version cần thiết, instance nhận được có thể không phù hợp để lưu lại như một aggregate đầy đủ.
+Querying via derived queries, Query by Example, pagination, or projections does not itself replace the new-state detection policy. However, if mapped results lack a needed ID or version, the received instance may not be suitable to save back as a complete aggregate.
 
-Một DTO cho hiển thị ít trường không nên được mặc định dùng như bản sao hoàn chỉnh của entity để đưa trở lại save.
+A sparse display DTO should not be assumed to serve as a complete entity copy to feed back into `save`.
 
-## 14. Kế hoạch kiểm chứng và bài thực hành
+## 14. Verification Plan and Hands-On Exercise
 
-Các tình huống dưới đây là kế hoạch cho người học, chưa phải kết quả chạy thử kèm bài:
+The scenarios below are a plan for learners, not test results included with the article:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Confirm |
 | --- | --- |
-| Cùng kiểu có version null và version đã gán | Dùng chung metadata nhưng kết quả theo từng instance |
-| Có ID nhưng version null | Metadata mặc định chọn version như dự kiến |
-| Có version primitive bằng không | Phân biệt quy tắc module với JPA |
-| Kiểu triển khai Persistable | Quyết định được delegate đúng nhánh |
-| Thêm một bean IsNewStrategy độc lập | Không nhầm việc có bean với việc đã tích hợp |
-| Đổi fallback trong metadata tùy biến | Đường repository thật sử dụng metadata đó |
-| Đọc lại sau lưu | ID, version và trạng thái mới được phục hồi đúng |
-| Đối tượng immutable được lưu | Tiếp tục sử dụng instance sau cùng |
-| Đánh giá nhiều instance đồng thời | Không lẫn trạng thái qua field của strategy |
-| Bản ghi bị xóa ngoài luồng | Không nhầm trạng thái trong bộ nhớ với tồn tại trong kho |
+| Same type with null version and assigned version | Shares metadata yet results vary per instance |
+| Has ID but null version | Default metadata picks version as expected |
+| Has primitive version equal to zero | Distinguishes module rules from JPA |
+| Type implementing `Persistable` | Decision is delegated to the right branch |
+| Adding a standalone `IsNewStrategy` bean | Do not confuse having a bean with being integrated |
+| Changing fallback in custom metadata | Real repository path uses that metadata |
+| Reloading after save | ID, version, and new state are restored properly |
+| Immutable object saved | Subsequent code uses the latest returned instance |
+| Evaluating multiple instances concurrently | No state bleed via fields on the strategy |
+| Record deleted out-of-band | Do not confuse in-memory state with store existence |
 
-Một kiểm tra đơn vị của strategy chỉ chứng minh quy tắc của strategy. Kiểm tra qua mapping context chứng minh thêm việc nhận diện thuộc tính. Kiểm tra tích hợp qua repository mới xác nhận chuỗi wiring và hành vi module.
+A unit test of the strategy only proves the strategy's rule. Testing through the mapping context additionally proves property recognition. Only integration testing through the repository confirms the wiring chain and module behavior.
 
-Bài thực hành là dựng một báo cáo trạng thái cho ba trường hợp:
+The hands-on exercise is to build a state report for three cases:
 
-1. Một aggregate MongoDB có ID tự gán và version Long nullable.
-2. Một aggregate JDBC dùng ID Long được kho cấp.
-3. Một entity JPA có version primitive để quan sát điểm khác biệt của module.
+1. A MongoDB aggregate with a self-assigned ID and nullable `Long` version.
+2. A JDBC aggregate using a store-assigned `Long` ID.
+3. A JPA entity with a primitive version to observe the module difference.
 
-Với từng trường hợp, ghi lại nguồn metadata, ID/version trước và sau lưu, kết quả nhận diện và thao tác persistence thực tế. Nếu cần tùy biến, chỉ rõ thành phần nào chọn strategy và cách chứng minh repository đang sử dụng policy đó.
+For each case, record the metadata source, before/after-save ID/version, detection result, and actual persistence operation. If customization is needed, specify which component selects the strategy and how to prove the repository is using that policy.

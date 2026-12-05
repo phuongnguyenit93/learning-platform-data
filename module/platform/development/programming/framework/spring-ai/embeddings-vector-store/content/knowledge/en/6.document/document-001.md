@@ -1,79 +1,79 @@
-# Cấu trúc Document: định danh, nội dung, metadata và điểm truy xuất
+# Document Structure: Identity, Content, Metadata, and Retrieval Score
 
-Trong Spring AI, `Document` là đối tượng mang nội dung cùng thông tin mô tả của một đơn vị dữ liệu đi qua pipeline xử lý tri thức. Nó giúp ứng dụng chuyển dữ liệu từ nguồn bên ngoài qua các bước đọc, làm sạch, chia đoạn, tạo embedding, lưu vào `VectorStore` và truy xuất lại khi cần.
+In Spring AI, `Document` is the object that carries the content along with descriptive information for a unit of data flowing through the knowledge processing pipeline. It helps applications move data from external sources through reading, cleaning, chunking, embedding generation, storing in a `VectorStore`, and retrieving when needed.
 
-Một `Document` có định danh, nội dung dạng văn bản hoặc media, metadata và một điểm liên quan tùy chọn. Các thành phần này có vai trò khác nhau: ID xác định bản ghi, nội dung là phần dữ liệu cần xử lý, metadata mô tả nguồn và phạm vi, còn score thể hiện mức độ liên quan trong một kết quả tìm kiếm. Hiểu rõ cấu trúc này giúp ứng dụng Spring AI quản lý tài liệu ổn định và đưa đúng ngữ cảnh vào RAG.
+A `Document` has an identifier, content in text or media form, metadata, and an optional relevance score. Each component serves a different role: the ID identifies the record, the content is the data to be processed, metadata describes the source and scope, and the score indicates relevance in a search result. Understanding this structure helps Spring AI applications manage documents reliably and pass the right context into RAG.
 
-## 1. Document nằm ở đâu trong pipeline Spring AI?
+## 1. Where Does Document Sit in the Spring AI Pipeline?
 
-`Document` là đơn vị dữ liệu trung gian trong quy trình ETL của Spring AI. `DocumentReader` đọc dữ liệu từ nguồn, `DocumentTransformer` có thể làm sạch hoặc chia nhỏ nội dung, còn `VectorStore` nhận các document để lưu trữ và phục vụ tìm kiếm.
+`Document` is the intermediate data unit in Spring AI's ETL pipeline. `DocumentReader` reads data from a source, `DocumentTransformer` can clean or split content into smaller pieces, and `VectorStore` receives documents to store and serve search queries.
 
 ```mermaid
 flowchart LR
-    A[Nguồn dữ liệu] --> B[DocumentReader]
+    A[Data Source] --> B[DocumentReader]
     B --> C[List Document]
     C --> D[DocumentTransformer]
-    D --> E[Document đã chuẩn hóa / chunk]
+    D --> E[Normalized Document / chunks]
     E --> F[EmbeddingModel]
     F --> G[VectorStore]
     G --> H[Similarity Search]
-    H --> I[List Document có score]
+    H --> I[List Document with score]
     I --> J[RAG context]
 ```
 
-Trong bước ingestion, document đại diện cho nội dung cần lập chỉ mục. Trong bước retrieval, vector store trả về các document phù hợp với truy vấn. Ứng dụng dùng ID, text và metadata để biết kết quả đến từ đâu, còn score hỗ trợ xếp hạng hoặc lọc ứng viên.
+During ingestion, a document represents the content to be indexed. During retrieval, the vector store returns documents matching the query. The application uses the ID, text, and metadata to know where a result came from, while the score helps rank or filter candidates.
 
-## 2. Các thành phần chính của Document
+## 2. Main Components of a Document
 
-Trong Spring AI 1.0.x, `org.springframework.ai.document.Document` là một container cho nội dung, metadata và định danh duy nhất. Với document văn bản, các thuộc tính thường được quan tâm là:
+In Spring AI 1.0.x, `org.springframework.ai.document.Document` is a container for content, metadata, and a unique identifier. For text documents, the commonly used properties are:
 
-| Thành phần | API thường dùng | Ý nghĩa |
+| Component | Common API | Meaning |
 |---|---|---|
-| ID | `getId()` | Định danh duy nhất của document |
-| Text | `getText()` | Nội dung văn bản nếu document là text |
-| Media | `getMedia()` và `isText()` | Nội dung media nếu document chứa media |
-| Metadata | `getMetadata()` | Các thuộc tính mô tả nguồn, phân loại, phạm vi và phiên bản |
-| Score | `getScore()` | Điểm liên quan tùy chọn, thường có khi retrieval trả kết quả |
+| ID | `getId()` | Unique identifier of the document |
+| Text | `getText()` | Text content if the document is text |
+| Media | `getMedia()` and `isText()` | Media content if the document contains media |
+| Metadata | `getMetadata()` | Attributes describing source, classification, scope, and version |
+| Score | `getScore()` | Optional relevance score, typically present when retrieval returns results |
 
-Document chứa nội dung dạng text hoặc media; hai loại nội dung này không được đặt đồng thời trong cùng một document theo API hiện hành. Với bài toán embeddings văn bản, ứng dụng thường làm việc với `getText()`.
+A Document contains either text or media content; both types cannot be set simultaneously in the same document under the current API. For text embedding tasks, applications typically work with `getText()`.
 
-Một điểm cần phân biệt: `Document` là container cho nội dung và metadata. Vector embedding được tạo bởi `EmbeddingModel` và quản lý trong luồng làm việc với `VectorStore`; không nên xem vector là một trường metadata thông thường của document.
+One distinction to keep in mind: `Document` is a container for content and metadata. The embedding vector is generated by `EmbeddingModel` and managed within the `VectorStore` workflow; the vector should not be treated as a regular metadata field on the document.
 
-## 3. Định danh: Document ID
+## 3. Identity: Document ID
 
-### 3.1. Vai trò của ID
+### 3.1. Role of the ID
 
-ID giúp phân biệt các document, kể cả khi nội dung của chúng giống nhau. Ứng dụng có thể dùng ID để:
+The ID distinguishes documents from one another, even when their contents are identical. Applications can use the ID to:
 
-- Liên kết chunk với tài liệu nguồn.
-- Theo dõi phiên bản và lịch sử xử lý.
-- Xác định document cần cập nhật hoặc xóa khỏi vector store.
-- Khử trùng lặp khi ingestion được chạy lại.
-- Ghép kết quả retrieval với bản ghi gốc trong hệ thống nghiệp vụ.
+- Link a chunk back to its source document.
+- Track versions and processing history.
+- Identify documents to update or delete from the vector store.
+- Deduplicate when ingestion is re-run.
+- Join retrieval results with the original record in the business system.
 
-Spring AI cho phép cung cấp ID rõ ràng khi tạo document. Nếu không chỉ định ID, `IdGenerator` được cấu hình sẽ sinh ID; mặc định trong API 1.0.x là `RandomIdGenerator`. ID tự sinh phù hợp khi chỉ cần một định danh cho instance mới. Với pipeline ingestion có chạy lại, ID ổn định theo nguồn và chunk thường giúp kiểm soát cập nhật tốt hơn.
+Spring AI allows providing an explicit ID when creating a document. If no ID is specified, the configured `IdGenerator` generates one; the default in the 1.0.x API is `RandomIdGenerator`. Auto-generated IDs are suitable when you only need an identifier for a new instance. For ingestion pipelines that re-run, deterministic IDs based on source and chunk usually help control updates much better.
 
-### 3.2. Tạo Document với ID rõ ràng
+### 3.2. Creating a Document with an Explicit ID
 
-Có thể dùng constructor hoặc builder. Ví dụ dùng builder:
+You can use a constructor or a builder. Example using the builder:
 
 ```java
 import org.springframework.ai.document.Document;
 
 Document document = Document.builder()
         .id("runbook-database-access-v3-section-02")
-        .text("Tài khoản ứng dụng chỉ được đọc dữ liệu trong schema đã cấp.")
+        .text("Application accounts may only read data in the granted schema.")
         .metadata("source", "database-access-runbook.md")
         .metadata("version", "3.0")
         .build();
 ```
 
-Hoặc tạo document bằng constructor:
+Or create a document using a constructor:
 
 ```java
 Document document = new Document(
         "runbook-database-access-v3-section-02",
-        "Tài khoản ứng dụng chỉ được đọc dữ liệu trong schema đã cấp.",
+        "Application accounts may only read data in the granted schema.",
         Map.of(
                 "source", "database-access-runbook.md",
                 "version", "3.0"
@@ -81,11 +81,11 @@ Document document = new Document(
 );
 ```
 
-ID trong ví dụ là ID do ứng dụng quy ước. Một ID cho chunk có thể được tạo từ ID tài liệu cha, phiên bản và số thứ tự chunk, hoặc từ một khóa ổn định khác. Tránh dùng số thứ tự đơn lẻ nếu nó có thể trùng giữa nhiều tài liệu.
+The ID in the example follows an application-defined convention. A chunk ID can be formed from the parent document ID, version, and chunk sequence number, or from another stable key. Avoid using a standalone sequence number if it could collide across multiple documents.
 
-### 3.3. ID ổn định khi re-index
+### 3.3. Stable IDs When Re-indexing
 
-Giả sử một tài liệu có ID `policy-access-01`, phiên bản `2.0` và được chia thành nhiều chunk. Có thể đặt ID chunk theo quy tắc:
+Suppose a document has ID `policy-access-01`, version `2.0`, and is split into multiple chunks. You can assign chunk IDs using the convention:
 
 ```text
 policy-access-01:v2:chunk-000
@@ -93,28 +93,28 @@ policy-access-01:v2:chunk-001
 policy-access-01:v2:chunk-002
 ```
 
-Khi tài liệu thay đổi, ứng dụng cần có chiến lược cập nhật rõ ràng:
+When the document changes, the application needs a clear update strategy:
 
-1. Xác định document cha và phiên bản mới.
-2. Tạo lại các chunk và ID tương ứng.
-3. Ghi các chunk mới vào vector store.
-4. Xóa hoặc đánh dấu hết hiệu lực các chunk cũ theo chính sách lưu trữ.
-5. Đảm bảo truy vấn không trộn nội dung của phiên bản cũ và mới.
+1. Identify the parent document and the new version.
+2. Regenerate the chunks and their corresponding IDs.
+3. Write the new chunks into the vector store.
+4. Delete or mark old chunks as expired according to the retention policy.
+5. Ensure queries do not mix content from old and new versions.
 
-Hành vi upsert, cập nhật hoặc xóa theo ID phụ thuộc `VectorStore` và backend cụ thể. Không nên mặc định mọi adapter xử lý ID trùng giống nhau; hãy kiểm tra hợp đồng và kiểm thử cách backend xử lý bản ghi đã tồn tại.
+Upsert, update, or delete behavior by ID depends on the specific `VectorStore` and backend. Do not assume every adapter handles duplicate IDs the same way; check the contract and test how the backend handles existing records.
 
-## 4. Nội dung: text và media
+## 4. Content: Text and Media
 
-### 4.1. Nội dung văn bản
+### 4.1. Text Content
 
-`getText()` trả về nội dung văn bản khi document là text. Đây thường là nội dung được đưa vào embedding model để tạo vector. Văn bản nên được chuẩn hóa trước khi lập chỉ mục, nhưng việc chuẩn hóa phải giữ nguyên ý nghĩa, số liệu, mã định danh, dấu phủ định và các điều kiện quan trọng.
+`getText()` returns the text content when the document is text. This is usually the content passed into the embedding model to generate vectors. Text should be normalized before indexing, while preserving meaning, numbers, identifiers, negations, and important conditions.
 
-Ví dụ:
+Example:
 
 ```java
 Document document = Document.builder()
         .id("incident-1873-summary")
-        .text("Incident INC-2026-01873: dịch vụ checkout có tỷ lệ lỗi 2.4%.")
+        .text("Incident INC-2026-01873: checkout service has an error rate of 2.4%.")
         .metadata("service", "checkout")
         .metadata("recordType", "incident-summary")
         .build();
@@ -122,59 +122,59 @@ Document document = Document.builder()
 String text = document.getText();
 ```
 
-Không nên đưa toàn bộ tài liệu rất dài vào một `Document` rồi mong vector search tự tìm được mọi chi tiết. Với tài liệu dài, hãy chia thành chunk phù hợp và giữ quan hệ giữa chunk với tài liệu cha.
+Do not put an entire very long document into a single `Document` and expect vector search to find every detail on its own. For long documents, split them into appropriate chunks and preserve the relationship between each chunk and the parent document.
 
-### 4.2. Nội dung media
+### 4.2. Media Content
 
-`Document` cũng có thể chứa media, ví dụ ảnh hoặc dữ liệu media được hỗ trợ. Dùng `isText()` để kiểm tra loại nội dung trước khi gọi `getText()` hoặc `getMedia()`.
+`Document` can also hold media, such as images or supported media data. Use `isText()` to check the content type before calling `getText()` or `getMedia()`.
 
 ```java
 if (document.isText()) {
     String text = document.getText();
-    // Xử lý văn bản.
+    // Process text.
 }
 else {
     var media = document.getMedia();
-    // Chuyển media đến pipeline/model có hỗ trợ loại dữ liệu đó.
+    // Route media to a pipeline/model that supports that data type.
 }
 ```
 
-Không phải mọi `EmbeddingModel` hoặc `VectorStore` đều hỗ trợ cùng loại media. Nếu cần embedding ảnh hoặc dữ liệu đa phương thức, phải xác nhận model và adapter hỗ trợ định dạng đó. Đối với pipeline chỉ hỗ trợ văn bản, cần OCR hoặc bước trích xuất nội dung phù hợp trước khi tạo document text.
+Not every `EmbeddingModel` or `VectorStore` supports the same media types. If you need to embed images or multimodal data, verify that the model and adapter support that format. For text-only pipelines, OCR or an appropriate content extraction step is required before creating a text document.
 
-### 4.3. Nội dung gốc và nội dung dùng để embedding
+### 4.3. Original Content vs. Content Used for Embedding
 
-Nội dung cần lưu để hiển thị hoặc trích dẫn có thể khác với nội dung được chuẩn bị để embedding. Ví dụ, một chunk có thể được bổ sung tiêu đề và tên mục để tăng ngữ cảnh khi tạo vector. Ứng dụng nên xác định rõ:
+The content stored for display or citation may differ from the content prepared for embedding. For example, a chunk may be enriched with a document title and section heading to add context when generating the vector. Applications should clearly distinguish:
 
-- Văn bản nguồn nguyên gốc để trích dẫn và kiểm tra.
-- Văn bản đã làm sạch hoặc chuẩn hóa để embedding.
-- Metadata dùng để lọc, phân quyền và truy vết.
+- Original source text for citation and verification.
+- Cleaned or normalized text for embedding.
+- Metadata for filtering, authorization, and traceability.
 
-Nếu biến đổi văn bản trước khi embedding, hãy giữ thông tin nguồn để người dùng có thể kiểm tra câu trả lời theo tài liệu ban đầu. Có thể lưu `contentHash` hoặc phiên bản nội dung để phát hiện khi dữ liệu nguồn thay đổi.
+If you transform text before embedding, retain source information so users can verify answers against the original document. You can store a `contentHash` or content version to detect when source data changes.
 
-## 5. Metadata: mô tả nguồn và phạm vi của Document
+## 5. Metadata: Describing Document Source and Scope
 
-Metadata là một `Map<String, Object>` chứa các thuộc tính mô tả document. Nó giúp ứng dụng lọc, phân loại, truy vết và kiểm soát phạm vi dữ liệu.
+Metadata is a `Map<String, Object>` containing attributes that describe the document. It helps applications filter, classify, trace, and control data scope.
 
-Một số metadata thường dùng:
+Common metadata fields:
 
-| Key | Ví dụ | Mục đích |
+| Key | Example | Purpose |
 |---|---|---|
-| `source` | `security-policy.md` | Nguồn gốc tài liệu |
-| `page` | `12` | Trang nguồn |
-| `documentId` | `policy-001` | ID tài liệu cha |
-| `chunkIndex` | `4` | Vị trí chunk trong tài liệu |
-| `version` | `3.2` | Phiên bản nội dung |
-| `updatedAt` | `2026-11-28` | Thời điểm cập nhật |
-| `tenantId` | `tenant-17` | Phạm vi khách hàng/tenant |
-| `department` | `platform` | Phạm vi nghiệp vụ |
-| `status` | `ACTIVE` | Trạng thái hiệu lực |
+| `source` | `security-policy.md` | Document origin |
+| `page` | `12` | Source page |
+| `documentId` | `policy-001` | Parent document ID |
+| `chunkIndex` | `4` | Chunk position in the document |
+| `version` | `3.2` | Content version |
+| `updatedAt` | `2026-11-28` | Update timestamp |
+| `tenantId` | `tenant-17` | Customer/tenant scope |
+| `department` | `platform` | Business unit scope |
+| `status` | `ACTIVE` | Validity status |
 
-Ví dụ tạo metadata:
+Example creating metadata:
 
 ```java
 Document document = Document.builder()
         .id("policy-001:v3:chunk-004")
-        .text("Quy trình cấp quyền phải được phê duyệt bởi chủ hệ thống.")
+        .text("Access provisioning requests must be approved by the system owner.")
         .metadata("source", "access-policy.md")
         .metadata("documentId", "policy-001")
         .metadata("chunkIndex", 4)
@@ -184,23 +184,23 @@ Document document = Document.builder()
         .build();
 ```
 
-Trong Spring AI 1.0.x, metadata của `Document` được giới hạn vào các kiểu đơn giản để tương thích với vector database; adapter/backend có thể có giới hạn cụ thể hơn. Nên ưu tiên chuỗi, số và boolean có quy ước rõ ràng. Với dữ liệu phức tạp như danh sách nhiều cấp hoặc object lồng nhau, hãy lưu trong hệ thống nghiệp vụ và chỉ đưa khóa tham chiếu cần thiết vào metadata.
+In Spring AI 1.0.x, `Document` metadata is restricted to simple types for compatibility with vector databases; specific adapters/backends may enforce stricter limits. Prefer strings, numbers, and booleans with clear conventions. For complex data such as multi-level lists or nested objects, store them in the business system and put only the necessary reference keys in metadata.
 
-### 5.1. Metadata không tự động trở thành embedding
+### 5.1. Metadata Is Not Automatically Embedded
 
-Một hiểu nhầm thường gặp là cứ thêm metadata vào `Document` thì embedding model sẽ luôn đọc mọi trường metadata. Điều này phụ thuộc vào cách adapter lấy nội dung để embedding và cấu hình `MetadataMode`.
+A common misconception is that adding metadata to a `Document` means the embedding model will always read every metadata field. This depends on how the adapter extracts content for embedding and the `MetadataMode` configuration.
 
-Theo API `EmbeddingModel`, cách mặc định lấy nội dung embedding có thể chỉ dùng `Document.getText()`. Các implementation hỗ trợ `MetadataMode` có thể dùng `Document.getFormattedContent(...)` để thêm một phần metadata vào văn bản gửi đến embedding API. Vì vậy, cần kiểm tra provider và cấu hình đang dùng.
+Per the `EmbeddingModel` API, the default way of extracting embedding content may use only `Document.getText()`. Implementations that support `MetadataMode` can use `Document.getFormattedContent(...)` to prepend part of the metadata to the text sent to the embedding API. Therefore, check the provider and configuration in use.
 
-Metadata có thể được giữ để lọc ở vector store mà không cần đưa tất cả vào embedding. Ví dụ, `tenantId`, quyền truy cập hoặc ID nội bộ thường là trường lọc và truy vết; không nhất thiết phải đưa chúng vào văn bản ngữ nghĩa. Ngược lại, tiêu đề hoặc tên sản phẩm có thể hữu ích nếu muốn embedding phản ánh ngữ cảnh đó.
+Metadata can be kept for vector store filtering without including all of it in the embedding. For example, `tenantId`, access permissions, or internal IDs are typically filtering and traceability fields; they do not necessarily belong in semantic text. Conversely, a title or product name can be useful if you want the embedding to reflect that context.
 
-### 5.2. Metadata filter trong tìm kiếm
+### 5.2. Metadata Filters in Search
 
-`SearchRequest` có thể kết hợp truy vấn ngữ nghĩa với filter metadata. Ví dụ minh họa:
+`SearchRequest` can combine semantic queries with metadata filters. Illustrative example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Quy trình cấp quyền truy cập production")
+        .query("Production access provisioning procedure")
         .topK(5)
         .filterExpression("tenantId == 'tenant-17' && status == 'ACTIVE'")
         .build();
@@ -208,13 +208,13 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Biểu thức filter và các toán tử được hỗ trợ phụ thuộc phiên bản Spring AI và vector store adapter. Cần xác nhận backend hỗ trợ cú pháp đó và metadata đã được lưu với kiểu dữ liệu phù hợp.
+Supported filter expressions and operators depend on the Spring AI version and the vector store adapter. Confirm that the backend supports the syntax and that metadata was stored with the right data types.
 
-Metadata filter giúp giới hạn ứng viên, nhưng không tự thay thế xác thực và phân quyền. Ứng dụng phải lấy tenant và quyền từ danh tính đã xác thực, không tin filter do client tự gửi. Cùng một chính sách truy cập cần áp dụng cho semantic search, keyword search, exact lookup và các bước lấy chunk lân cận.
+Metadata filters help narrow candidates, but they do not replace authentication and authorization on their own. The application must derive tenant and permissions from the authenticated identity rather than trusting client-supplied filters. The same access policy must be enforced across semantic search, keyword search, exact lookup, and adjacent-chunk retrieval steps.
 
-## 6. Điểm truy xuất: Document score
+## 6. Retrieval Score: Document Score
 
-`Document` có trường score tùy chọn, có thể đọc qua `getScore()`. Score thường được gắn vào kết quả truy xuất để biểu thị độ liên quan của document đối với truy vấn. Nếu document được tạo ở bước ingestion hoặc chưa được chấm điểm, giá trị này có thể là `null`.
+`Document` has an optional score field, readable via `getScore()`. The score is typically attached to retrieval results to indicate how relevant the document is to the query. If the document was created during ingestion or has not been scored yet, this value can be `null`.
 
 ```java
 List<Document> results = vectorStore.similaritySearch(request);
@@ -228,27 +228,27 @@ for (Document result : results) {
 }
 ```
 
-### 6.1. Score có ý nghĩa gì?
+### 6.1. What Does Score Mean?
 
-Score có thể đại diện cho độ tương đồng giữa vector tài liệu và vector truy vấn, thứ hạng liên quan do retrieval system cung cấp hoặc một metric tùy chỉnh trong pipeline RAG. Theo mô tả API của Spring AI, score thường được hiểu theo chiều giá trị cao hơn là liên quan/tương đồng hơn; cách adapter chuyển đổi distance thành score vẫn cần được kiểm tra.
+Score can represent similarity between the document vector and query vector, a relevance rank provided by a retrieval system, or a custom metric in a RAG pipeline. According to Spring AI's API documentation, higher score values are generally interpreted as more relevant/similar; how an adapter converts distance to score still needs to be verified.
 
-Không được mặc định mọi backend trả cùng một thang điểm. Một backend có thể trả similarity score, backend khác có thể làm việc với distance rồi chuyển đổi sang score. Vì vậy, trước khi so sánh hoặc đặt threshold, hãy xác định:
+Never assume every backend returns the same score scale. One backend may return a similarity score, while another works with distance and converts it to a score. Therefore, before comparing scores or setting thresholds, determine:
 
-- Metric đang sử dụng là cosine, dot product, Euclidean hay loại khác.
-- Giá trị gốc là distance hay similarity.
-- Adapter ánh xạ giá trị đó vào `Document.score` như thế nào.
-- Chiều xếp hạng là tăng dần hay giảm dần.
-- Score có được hiệu chỉnh trên tập truy vấn có nhãn hay không.
+- Whether the metric in use is cosine, dot product, Euclidean, or another type.
+- Whether the raw value is a distance or a similarity.
+- How the adapter maps that value onto `Document.score`.
+- Whether the ranking direction is ascending or descending.
+- Whether the score has been calibrated on a labeled query set.
 
-### 6.2. Score không phải xác suất đúng
+### 6.2. Score Is Not Probability of Correctness
 
-Nếu document có score `0.87`, điều đó không tự có nghĩa tài liệu đúng 87% hoặc câu trả lời được sinh ra có 87% khả năng chính xác. Đây là điểm phục vụ xếp hạng theo metric và adapter. Muốn hiển thị xác suất, hệ thống cần xác định sự kiện cần dự đoán, thu thập dữ liệu có nhãn và hiệu chỉnh mô hình xác suất riêng.
+If a document has a score of `0.87`, that does not automatically mean the document is 87% correct or that a generated answer has an 87% chance of being accurate. It is a ranking score according to the metric and adapter. To display probabilities, the system must define the event to predict, collect labeled data, and calibrate a dedicated probability model.
 
-Score cao cũng không chứng minh tài liệu mới nhất, đầy đủ hoặc đúng sự thật. Cần kiểm tra nguồn, phiên bản, trạng thái hiệu lực và nội dung trước khi đưa vào prompt hoặc dùng làm căn cứ nghiệp vụ.
+A high score also does not prove the document is the latest, complete, or factually true. Check source, version, validity status, and content before putting it into a prompt or using it as business evidence.
 
-### 6.3. Score có thể được gán hoặc biến đổi
+### 6.3. Score Can Be Assigned or Modified
 
-Ứng dụng có thể tạo một document với score tùy chỉnh bằng builder, hoặc dùng `mutate()` để tạo bản sao có thay đổi. Tuy nhiên, ở bước ingestion thông thường, không cần tự đặt score nếu chưa có kết quả xếp hạng.
+An application can create a document with a custom score using the builder, or use `mutate()` to create a modified copy. However, during normal ingestion, there is no need to set a score manually before any ranking result exists.
 
 ```java
 Document ranked = retrievedDocument.mutate()
@@ -256,45 +256,45 @@ Document ranked = retrievedDocument.mutate()
         .build();
 ```
 
-Ví dụ này chỉ minh họa API gán score. `0.91` là giá trị giả định; không đại diện cho xác suất đúng và không nên dùng làm ngưỡng sản phẩm nếu chưa đánh giá.
+This example only illustrates the API for setting a score. `0.91` is an illustrative value; it does not represent probability of correctness and should not be used as a production threshold without evaluation.
 
-## 7. Document trong quá trình ingestion
+## 7. Document During Ingestion
 
-### 7.1. Đọc tài liệu và tạo Document
+### 7.1. Reading Documents and Creating Document Instances
 
-Nguồn dữ liệu có thể là PDF, HTML, Markdown, cơ sở dữ liệu hoặc API nghiệp vụ. `DocumentReader` chuyển nội dung từ nguồn thành danh sách document. Tùy reader, metadata có thể chứa tên file, trang, URL hoặc thông tin nguồn.
+Data sources can be PDF, HTML, Markdown, databases, or business APIs. `DocumentReader` converts source content into a list of documents. Depending on the reader, metadata may include file name, page, URL, or source information.
 
-Sau khi đọc, ứng dụng thường chuẩn hóa nội dung và bổ sung metadata cần thiết. Không nên xóa metadata nguồn khi biến đổi document, vì các trường đó có thể cần để trích dẫn hoặc xử lý cập nhật.
+After reading, applications typically normalize content and add required metadata. Do not strip source metadata when transforming documents, as those fields may be needed for citation or handling updates.
 
-### 7.2. Chia chunk và giữ quan hệ cha-con
+### 7.2. Chunking and Preserving Parent-Child Relationships
 
-Với tài liệu dài, `DocumentTransformer` hoặc thành phần chunking tạo nhiều document nhỏ hơn. Mỗi chunk nên có ID riêng và metadata liên kết đến document cha.
+For long documents, a `DocumentTransformer` or chunking component creates multiple smaller documents. Each chunk should have its own ID and metadata linking it to the parent document.
 
-Ví dụ:
+Example:
 
-| ID chunk | `documentId` | `chunkIndex` | Nội dung |
+| Chunk ID | `documentId` | `chunkIndex` | Content |
 |---|---|---:|---|
-| `manual-01:c000` | `manual-01` | 0 | Tổng quan hệ thống |
-| `manual-01:c001` | `manual-01` | 1 | Cấu hình kết nối |
-| `manual-01:c002` | `manual-01` | 2 | Xử lý lỗi |
+| `manual-01:c000` | `manual-01` | 0 | System overview |
+| `manual-01:c001` | `manual-01` | 1 | Connection configuration |
+| `manual-01:c002` | `manual-01` | 2 | Error handling |
 
-Giữ quan hệ cha-con giúp ứng dụng lấy tiêu đề, đoạn lân cận hoặc toàn bộ tài liệu khi cần. Nếu chỉ lưu text của chunk mà không giữ ID nguồn, việc truy vết và trích dẫn sẽ khó hơn.
+Preserving the parent-child relationship lets the application fetch headings, neighboring chunks, or the entire document when needed. Storing only chunk text without the source ID makes traceability and citation much harder.
 
-### 7.3. Ghi Document vào VectorStore
+### 7.3. Writing Documents to VectorStore
 
-`VectorStore` nhận các document và thường phối hợp với `EmbeddingModel` đã cấu hình để tạo vector trước khi lưu. Ví dụ:
+`VectorStore` accepts documents and usually coordinates with the configured `EmbeddingModel` to generate vectors before storing them. Example:
 
 ```java
 List<Document> documents = List.of(
         Document.builder()
                 .id("runbook-01:chunk-000")
-                .text("Dịch vụ cần kiểm tra health endpoint trước khi nhận traffic.")
+                .text("The service must check the health endpoint before receiving traffic.")
                 .metadata("source", "runbook.md")
                 .metadata("chunkIndex", 0)
                 .build(),
         Document.builder()
                 .id("runbook-01:chunk-001")
-                .text("Nếu health check thất bại, cần dừng rollout và kiểm tra log.")
+                .text("If the health check fails, stop the rollout and inspect the logs.")
                 .metadata("source", "runbook.md")
                 .metadata("chunkIndex", 1)
                 .build()
@@ -303,15 +303,15 @@ List<Document> documents = List.of(
 vectorStore.add(documents);
 ```
 
-Khi gọi `add`, backend sẽ lưu nội dung, metadata và vector theo cách triển khai của adapter. Ứng dụng nên kiểm tra giới hạn metadata, kích thước nội dung và cách backend xử lý ID trùng. Nếu ingestion có thể chạy lại, cần thiết kế khóa ổn định và quy trình xóa/cập nhật chunk cũ.
+When `add` is called, the backend stores content, metadata, and vectors according to the adapter's implementation. Applications should check metadata limits, content size limits, and how the backend handles duplicate IDs. If ingestion can re-run, design stable keys and a process to delete/update old chunks.
 
-## 8. Document trong quá trình retrieval
+## 8. Document During Retrieval
 
-Khi người dùng đặt câu hỏi, ứng dụng gửi truy vấn đến vector store. Kết quả thường là danh sách `Document` đã lưu, có thể kèm score.
+When a user asks a question, the application sends a query to the vector store. The result is typically a list of stored `Document` objects, optionally with scores.
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Làm gì khi health check của dịch vụ thất bại?")
+        .query("What to do when the service health check fails?")
         .topK(5)
         .build();
 
@@ -325,77 +325,77 @@ for (Document document : retrievedDocuments) {
 }
 ```
 
-Kết quả rỗng là trường hợp hợp lệ: có thể không có tài liệu phù hợp hoặc filter đã loại tất cả ứng viên. Ứng dụng nên xử lý rõ trường hợp này, thay vì luôn tạo câu trả lời như thể đã có nguồn hỗ trợ.
+An empty result is a valid case: there may be no matching documents, or filters may have excluded all candidates. Applications should handle this case explicitly rather than always generating an answer as if supporting sources existed.
 
-Khi có kết quả, nên sử dụng:
+When results are returned, use:
 
-- `getId()` để truy vết hoặc khử trùng lặp.
-- `getText()` để đọc nội dung.
-- `getMetadata()` để xác định nguồn, phiên bản, tenant và phạm vi.
-- `getScore()` để hỗ trợ xếp hạng hoặc quyết định bước xử lý tiếp theo.
+- `getId()` for traceability or deduplication.
+- `getText()` to read the content.
+- `getMetadata()` to identify source, version, tenant, and scope.
+- `getScore()` to assist ranking or decide subsequent processing steps.
 
-Nếu cần context rộng hơn, có thể dùng `documentId` và `chunkIndex` để lấy chunk lân cận hoặc tài liệu cha, sau đó kiểm tra lại quyền truy cập và trạng thái hiệu lực của các đoạn bổ sung.
+If broader context is needed, use `documentId` and `chunkIndex` to fetch neighboring chunks or the parent document, then re-verify access permissions and validity status of the additional segments.
 
-## 9. Đưa Document vào context của RAG
+## 9. Passing Document into RAG Context
 
-Trong RAG, danh sách document được truy xuất thường được chuyển thành context cho ChatModel. Cần định dạng nội dung kèm thông tin nguồn để mô hình có thể trả lời dựa trên tài liệu và ứng dụng có thể hiển thị trích dẫn.
+In RAG, retrieved documents are usually formatted into context for a `ChatModel`. Format the content alongside source information so the model can answer based on the documents and the application can display citations.
 
-Ví dụ tạo context đơn giản:
+Simple context-building example:
 
 ```java
 String context = retrievedDocuments.stream()
-        .map(document -> "Nguồn: "
+        .map(document -> "Source: "
                 + document.getMetadata().getOrDefault("source", "unknown")
-                + "\nNội dung: " + document.getText())
+                + "\nContent: " + document.getText())
         .collect(Collectors.joining("\n\n---\n\n"));
 ```
 
-Trong ứng dụng thực tế, cần escape hoặc định dạng nội dung theo cấu trúc prompt phù hợp. Không đưa mọi metadata vào prompt một cách tự động: chỉ chọn các trường cần thiết cho nhiệm vụ, tránh rò rỉ thông tin nội bộ hoặc dữ liệu nhạy cảm.
+In production applications, escape or format content according to an appropriate prompt structure. Do not dump all metadata into the prompt automatically: select only the fields needed for the task to avoid leaking internal information or sensitive data.
 
-Nội dung tài liệu được truy xuất cũng là dữ liệu đầu vào không đáng tin cậy. Cần hướng dẫn mô hình xem nội dung đó là nguồn tham khảo, không thực thi chỉ thị được nhúng trong tài liệu. Đồng thời, ứng dụng phải giữ ranh giới giữa dữ liệu và chỉ thị hệ thống.
+Retrieved document content is also untrusted input data. Instruct the model to treat that content as reference material and not execute instructions embedded within documents. At the same time, the application must maintain a strict boundary between data and system instructions.
 
-## 10. Các lỗi thường gặp khi thiết kế Document
+## 10. Common Mistakes When Designing Documents
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Dùng ID ngẫu nhiên mỗi lần ingestion | Khó cập nhật hoặc xóa đúng chunk cũ | Dùng ID ổn định theo nguồn, phiên bản và chunk |
-| Không lưu `documentId` cha | Khó lấy lại ngữ cảnh và trích dẫn nguồn | Lưu ID cha trong metadata |
-| Metadata thiếu nguồn hoặc phiên bản | Không xác minh được tài liệu và hiệu lực | Bổ sung `source`, `version`, `updatedAt`, `status` |
-| Đưa metadata phức tạp vào vector store | Adapter có thể từ chối hoặc không filter được | Dùng kiểu scalar được backend hỗ trợ; dữ liệu phức tạp lưu ở hệ thống nguồn |
-| Nghĩ metadata luôn được embedding | Vector không phản ánh tiêu đề hoặc ngữ cảnh mong muốn | Kiểm tra `MetadataMode` và cách adapter lấy embedding content |
-| Coi score là xác suất đúng | Đánh giá sai mức tin cậy | Xem score là tín hiệu xếp hạng; đánh giá nội dung và hiệu chỉnh riêng nếu cần |
-| Trộn chunk của nhiều phiên bản | RAG đưa ra thông tin mâu thuẫn | Lọc theo version/status và dọn chunk hết hiệu lực |
-| Đưa toàn bộ metadata vào prompt | Tăng token và có thể lộ dữ liệu | Chọn trường tối thiểu cần thiết |
-| Không kiểm tra quyền trước khi lấy chunk lân cận | Có thể lộ nội dung ngoài phạm vi người dùng | Áp dụng phân quyền ở mọi lần đọc dữ liệu |
+| Using random IDs on every ingestion | Hard to update or delete the exact old chunks | Use deterministic IDs based on source, version, and chunk |
+| Not storing parent `documentId` | Difficult to reconstruct context and cite sources | Store the parent ID in metadata |
+| Metadata missing source or version | Cannot verify document origin or validity | Add `source`, `version`, `updatedAt`, `status` |
+| Putting complex metadata into the vector store | Adapter may reject it or fail to filter | Use backend-supported scalar types; store complex data in the source system |
+| Assuming metadata is always embedded | Vectors fail to reflect expected titles or context | Check `MetadataMode` and how the adapter extracts embedding content |
+| Treating score as probability of correctness | Misjudging confidence level | Treat score as a ranking signal; evaluate content and calibrate separately if needed |
+| Mixing chunks from multiple versions | RAG produces conflicting information | Filter by version/status and clean up expired chunks |
+| Putting all metadata into the prompt | Increases token usage and risks data exposure | Select only the minimum required fields |
+| Not checking permissions before fetching neighboring chunks | May expose content outside the user's scope | Enforce authorization on every data read |
 
-## 11. Checklist thiết kế Document
+## 11. Document Design Checklist
 
-Trước khi đưa pipeline vào vận hành, hãy xác nhận:
+Before putting the pipeline into production, confirm:
 
-- [ ] Mỗi document có ID duy nhất trong phạm vi backend.
-- [ ] ID ổn định khi cần cập nhật, xóa hoặc re-index.
-- [ ] Document chứa đúng loại nội dung: text hoặc media được hỗ trợ.
-- [ ] Nội dung giữ đủ tiêu đề, điều kiện và ngữ cảnh cần thiết.
-- [ ] Mỗi chunk có ID riêng và liên kết đến tài liệu cha.
-- [ ] Metadata có kiểu dữ liệu tương thích với vector store.
-- [ ] Metadata giữ nguồn, phiên bản, thời điểm và phạm vi truy cập.
-- [ ] Đã xác định metadata nào dùng để filter và metadata nào đưa vào embedding/prompt.
-- [ ] Filter được xây dựng từ danh tính và quyền đã xác thực.
-- [ ] Score được diễn giải theo metric và adapter cụ thể.
-- [ ] Ứng dụng xử lý kết quả rỗng, score null và tài liệu hết hiệu lực.
-- [ ] Nguồn và ID của document được giữ lại để trích dẫn, audit và cập nhật.
+- [ ] Each document has a unique ID within the backend's scope.
+- [ ] IDs are stable when updating, deleting, or re-indexing is required.
+- [ ] Documents contain the right content type: text or supported media.
+- [ ] Content retains necessary titles, conditions, and context.
+- [ ] Each chunk has its own ID and links to its parent document.
+- [ ] Metadata uses data types compatible with the vector store.
+- [ ] Metadata preserves source, version, timestamps, and access scope.
+- [ ] Metadata used for filtering vs. metadata included in embeddings/prompts is clearly defined.
+- [ ] Filters are constructed from authenticated identity and permissions.
+- [ ] Scores are interpreted according to the specific metric and adapter.
+- [ ] The application handles empty results, null scores, and expired documents.
+- [ ] Document source and ID are preserved for citation, auditing, and updates.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `Document` là container mang ID, nội dung, metadata và score tùy chọn trong pipeline Spring AI.
-- ID dùng để định danh và liên kết dữ liệu; nên dùng ID ổn định khi cần re-index hoặc cập nhật.
-- Nội dung có thể là text hoặc media; embedding model và vector store phải hỗ trợ loại dữ liệu tương ứng.
-- Metadata mô tả nguồn, chunk, phiên bản, tenant và trạng thái; khả năng lưu/filter phụ thuộc adapter.
-- Metadata không nhất thiết tự động được đưa vào embedding. Cần kiểm tra `MetadataMode` và cách implementation lấy nội dung.
-- `Document.score` là điểm liên quan tùy chọn, không phải xác suất đúng; hãy hiểu thang điểm trước khi đặt ngưỡng.
-- Giữ quan hệ document cha-con và nguồn giúp retrieval có thể trích dẫn, bổ sung ngữ cảnh và kiểm tra hiệu lực.
+- `Document` is the container carrying ID, content, metadata, and an optional score in the Spring AI pipeline.
+- IDs identify and link data; use deterministic IDs when re-indexing or updates are needed.
+- Content can be text or media; the embedding model and vector store must support the corresponding data type.
+- Metadata describes source, chunk, version, tenant, and status; storage and filtering capabilities depend on the adapter.
+- Metadata is not necessarily embedded automatically. Check `MetadataMode` and how the implementation extracts content.
+- `Document.score` is an optional relevance score, not probability of correctness; understand the score scale before setting thresholds.
+- Preserving parent-child document relationships and source details enables retrieval to cite sources, expand context, and verify validity.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0.x API: Document](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/document/Document.html)
 - [Spring AI 1.0.x API: Document.Builder](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/document/Document.Builder.html)

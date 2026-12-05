@@ -1,67 +1,67 @@
-# Khai báo lại exchange, queue và binding khi cần
+# Re-Declaring Exchanges, Queues, and Bindings When Needed
 
-## 1. Tình huống: ứng dụng đã kết nối lại nhưng vẫn không nhận được message
+## 1. Scenario: The Application Reconnected, Yet Still Receives No Messages
 
-Trong hệ thống dùng **Spring AMQP** và **RabbitMQ**, `RabbitTemplate` gửi message tới exchange; exchange dựa trên binding để định tuyến tới queue; `@RabbitListener` nhận và xử lý delivery từ queue. Khi broker khởi động lại hoặc kết nối mạng bị gián đoạn, ứng dụng có thể kết nối lại thành công nhưng vẫn gặp tình trạng:
+In a system using **Spring AMQP** and **RabbitMQ**, `RabbitTemplate` sends messages to an exchange; the exchange uses bindings to route to queues; and `@RabbitListener` receives and processes deliveries from a queue. After a broker restart or network outage, an application can reconnect successfully yet still run into issues:
 
-- `@RabbitListener` liên tục báo **queue không tồn tại**.
-- `RabbitTemplate` báo exchange không tồn tại, hoặc publish thành công nhưng message **không vào queue** do thiếu binding.
-- Một queue tạm thời `exclusive`/`auto-delete` biến mất sau khi connection bị ngắt.
-- Broker trả `PRECONDITION_FAILED` vì ứng dụng khai báo queue cùng tên nhưng thay đổi kiểu queue hoặc thuộc tính `x-message-ttl`.
+- `@RabbitListener` repeatedly reports **the queue does not exist**.
+- `RabbitTemplate` reports a missing exchange, or publishing succeeds yet messages **never reach the queue** because of a missing binding.
+- A temporary `exclusive`/`auto-delete` queue disappeared when the connection dropped.
+- The broker returns `PRECONDITION_FAILED` because the application declared a queue with the same name but changed its queue type or `x-message-ttl`.
 
-Để phục hồi đúng, cần tách hai việc: **khôi phục kết nối/channel** và **khôi phục topology** (exchange, queue, binding). Trong Spring AMQP, `CachingConnectionFactory` hỗ trợ vòng đời kết nối; `RabbitAdmin` giúp khai báo các đối tượng hạ tầng phù hợp khi kết nối được thiết lập. Tuy nhiên, auto-declare chỉ áp dụng trong các điều kiện cụ thể và **không bảo đảm những message đã mất sẽ xuất hiện lại**.
+To recover properly, separate two tasks: **restoring connections/channels** and **restoring topology** (exchanges, queues, bindings). In Spring AMQP, `CachingConnectionFactory` handles the connection lifecycle, while `RabbitAdmin` declares matching infrastructure objects when a connection is established. However, auto-declaration only applies under specific conditions and **does not guarantee lost messages will reappear**.
 
-Bài này thuộc chương **Phục hồi kết nối** của module `SPRING_AMQP`. Nội dung tập trung vào **khi nào cần khai báo lại exchange, queue và binding; cách Spring AMQP làm việc đó; trường hợp cần thao tác thủ công; và cách tránh thay đổi topology ngoài ý muốn khi hệ thống đang chạy**.
+This lesson belongs to the **Connection Recovery** chapter of the `SPRING_AMQP` module. It focuses on **when exchanges, queues, and bindings need re-declaring; how Spring AMQP performs it; when manual intervention is required; and how to avoid unintended topology changes on a running system**.
 
-## 2. Định nghĩa topology và độ bền của từng thành phần
+## 2. Topology Definitions and Component Durability
 
-Một đường truyền tối thiểu:
+A minimal pipeline:
 
 ```mermaid
 flowchart LR
     P["Producer / RabbitTemplate"] -->|"publish<br/>routing key: jobs.run"| X["Direct exchange<br/>jobs.work.x"]
     X -->|"binding: jobs.run"| Q["Queue<br/>jobs.work.q"]
     Q -->|"delivery"| C["@RabbitListener"]
-    C -->|"ACK khi hoàn tất"| Q
+    C -->|"ACK on completion"| Q
 ```
 
-Ba đối tượng cần khai báo có vai trò riêng:
+Each of the three declarable objects has a distinct role:
 
-| Đối tượng | Vai trò | Khi thiếu |
+| Object | Role | When Missing |
 | --- | --- | --- |
-| **Exchange** | Nhận publish và định tuyến theo loại exchange cùng routing key | Publish tới exchange chưa tồn tại thường bị broker từ chối và đóng channel |
-| **Queue** | Lưu trữ message đã route cho tới khi được tiêu thụ/loại bỏ | Consumer không thể consume từ queue chưa tồn tại |
-| **Binding** | Quy tắc nối exchange với queue hoặc exchange khác | Exchange tồn tại, queue tồn tại nhưng message không tới queue theo routing key mong muốn |
+| **Exchange** | Accepts publishes and routes by exchange type and routing key | Publishing to a non-existent exchange is rejected by the broker and closes the channel |
+| **Queue** | Stores routed messages until consumed or discarded | Consumers cannot consume from a non-existent queue |
+| **Binding** | Rule connecting an exchange to a queue or another exchange | Exchange and queue both exist, yet messages never reach the queue for the intended routing key |
 
-**Durable** là thuộc tính của exchange/queue: đối tượng được cấu hình để tồn tại qua broker restart. **Persistent** là thuộc tính delivery mode của message: hỗ trợ lưu message bền vững khi đi vào queue phù hợp. Chúng không thay thế nhau.
+**Durable** is an exchange/queue attribute: the object is configured to survive a broker restart. **Persistent** is a message delivery mode attribute: helps persist messages safely when routed to a suitable queue. They do not substitute for one another.
 
-| Kiểu queue/exchange | Sau broker restart | Sau connection của client bị mất |
+| Queue/Exchange Type | After Broker Restart | After Client Connection Loss |
 | --- | --- | --- |
-| Durable exchange | Thông thường vẫn tồn tại | Vẫn tồn tại; không nhất thiết phải tạo lại |
-| Durable, non-exclusive, non-auto-delete queue | Thông thường vẫn tồn tại | Vẫn tồn tại |
-| Non-durable queue | Có thể bị xóa khi broker restart | Không tự biến mất chỉ vì một client ngắt nếu không có điều kiện khác |
-| `exclusive=true` queue | Không dùng làm queue bền vững | Bị xóa khi **connection sở hữu** đóng hoặc mất |
-| `auto-delete=true` queue | Không phải cơ chế bảo toàn lâu dài | Bị xóa sau khi đã có consumer và **consumer cuối** bị hủy; kết nối mất có thể kích hoạt |
-| Binding | Phụ thuộc sự tồn tại của các đối tượng liên quan và trạng thái broker | Mất khi một endpoint bị xóa; cần tạo lại cùng queue/exchange |
+| Durable exchange | Typically still exists | Still exists; does not necessarily need recreation |
+| Durable, non-exclusive, non-auto-delete queue | Typically still exists | Still exists |
+| Non-durable queue | May be deleted on broker restart | Does not disappear solely from one client disconnect unless other conditions apply |
+| `exclusive=true` queue | Not for durable storage | Deleted when the **owning connection** closes or drops |
+| `auto-delete=true` queue | Not a long-term preservation mechanism | Deleted once it has had a consumer and the **last consumer** cancels; connection loss can trigger this |
+| Binding | Depends on existence of linked objects and broker state | Lost when either endpoint is deleted; must be recreated alongside queue/exchange |
 
-Đặc biệt, **exchange và queue đều có thể tồn tại nhưng binding bị thiếu**. Không được kết luận topology đã phục hồi chỉ dựa vào kiểm tra queue có mặt trong Management UI.
+In particular, **both the exchange and queue can exist while the binding is missing**. Never conclude topology is healthy solely by checking that a queue appears in the Management UI.
 
-### Khôi phục topology khác khôi phục message
+### Topology Recovery vs. Message Recovery
 
-Khai báo một queue cùng tên có thể tạo lại **đối tượng queue trống**; nó không mang những message từng nằm trong queue đã bị xóa trở về. Khi queue tạm thời bị xóa, các message còn lại trong queue đó thường cũng biến mất. Khi consumer mất kết nối trong lúc giữ delivery chưa ACK, broker có thể requeue message **nếu queue vẫn tồn tại**. Publisher confirm, consumer ACK, retry và idempotency vẫn cần được thiết kế riêng.
+Declaring a queue with the same name recreates an **empty queue object**; it does not bring back messages that were inside a deleted queue. When a temporary queue is deleted, any remaining messages in it are usually lost too. When a consumer disconnects while holding unacked deliveries, the broker can requeue those messages **if the queue still exists**. Publisher confirms, consumer ACKs, retries, and idempotency must still be designed separately.
 
-## 3. `RabbitAdmin` tự khai báo lại khi connection được thiết lập
+## 3. `RabbitAdmin` Automatically Re-Declares on Connection Establishment
 
-Spring AMQP sử dụng `RabbitAdmin` (triển khai `AmqpAdmin`) để khai báo `Exchange`, `Queue`, `Binding` và các `Declarables` trong Spring `ApplicationContext`.
+Spring AMQP uses `RabbitAdmin` (implementing `AmqpAdmin`) to declare `Exchange`, `Queue`, `Binding`, and `Declarables` beans inside the Spring `ApplicationContext`.
 
-Với `CachingConnectionFactory` ở chế độ cache **`CHANNEL`** (mặc định), `RabbitAdmin`:
+With `CachingConnectionFactory` in **`CHANNEL`** cache mode (the default), `RabbitAdmin`:
 
-1. Đăng ký listener theo dõi việc tạo connection.
-2. Khi connection đầu tiên tới broker được mở, tìm các hạ tầng cần khai báo trong context.
-3. Gửi lệnh khai báo exchange, queue và binding tới broker.
-4. Khi connection hỏng rồi được thiết lập lại, thực hiện việc khai báo lại những tài nguyên được quản lý phù hợp.
+1. Registers a listener watching connection creation.
+2. When the first connection to the broker opens, locates declarable infrastructure beans in the context.
+3. Sends exchange, queue, and binding declarations to the broker.
+4. When a broken connection is re-established, re-declares the managed resources accordingly.
 
-Quá trình này là **lazy**: bean `RabbitAdmin` tồn tại không có nghĩa lệnh khai báo đã được gửi khi broker vẫn chưa có kết nối. Trong Spring Boot có `spring-boot-starter-amqp`, cấu hình `spring.rabbitmq.dynamic=true` (mặc định) cho phép Boot tạo bean `AmqpAdmin` nếu phù hợp và chưa có bean do ứng dụng cung cấp.
+This process is **lazy**: having a `RabbitAdmin` bean does not mean declaration commands have been sent if no broker connection has opened yet. In Spring Boot with `spring-boot-starter-amqp`, `spring.rabbitmq.dynamic=true` (the default) lets Boot auto-create an `AmqpAdmin` bean when appropriate and none is supplied by the app.
 
 ```yaml
 spring:
@@ -75,28 +75,28 @@ spring:
         acknowledge-mode: auto
 ```
 
-> **Điều kiện quan trọng:** Spring AMQP tự khai báo theo cơ chế connection listener khi `CachingConnectionFactory` dùng `cacheMode=CHANNEL`. Nếu đổi sang cache mode `CONNECTION`, **không mặc nhiên kỳ vọng cơ chế auto-declare giống ví dụ này**. Cần xác minh cách quản lý topology cho cấu hình đó.
+> **Important condition:** Spring AMQP's connection-listener auto-declaration works when `CachingConnectionFactory` uses `cacheMode=CHANNEL`. If you switch to `CONNECTION` cache mode, **do not assume the same auto-declare behavior as shown here**. Verify how topology is managed for that setup.
 
-Spring AMQP đã có logic khôi phục connection/channel của mình. Không nên tự bật thêm cơ chế **automatic topology recovery của RabbitMQ Java client** chỉ để “chắc ăn”, vì hai cơ chế có thể chồng chéo. Với Spring Boot thông thường, hãy dùng `CachingConnectionFactory`, listener container và `RabbitAdmin` theo cơ chế do Spring quản lý.
+Spring AMQP already handles its own connection/channel recovery. Do not additionally enable **RabbitMQ Java client automatic topology recovery** "just to be safe," because the two mechanisms can overlap. For standard Spring Boot apps, rely on `CachingConnectionFactory`, listener containers, and `RabbitAdmin` as managed by Spring.
 
-### Khi RabbitAdmin **không** biết cần tạo gì?
+### When Does `RabbitAdmin` **Not** Know What to Create?
 
 ```java
 @RabbitListener(queues = "jobs.work.q")
 public void receive(String jobId) {
-    // Xử lý công việc
+    // Process job
 }
 ```
 
-`@RabbitListener(queues = "...")` như trên chỉ **tham chiếu tên queue** để subscribe. Tên này **không tự tạo** các bean exchange, queue và binding trong context. Nếu broker chưa có queue hoặc chưa có binding, chỉ đặt tên queue trong annotation là chưa đủ.
+`@RabbitListener(queues = "...")` above only **references the queue name** to subscribe. That string **does not automatically create** exchange, queue, and binding beans in the context. If the broker lacks the queue or its binding, specifying the queue name in the annotation alone is insufficient.
 
-Để `RabbitAdmin` chủ động quản lý topology, hãy **khai báo các bean hạ tầng** (hoặc dùng `@QueueBinding`/`queuesToDeclare` trong annotation khi phù hợp).
+For `RabbitAdmin` to actively manage topology, **declare the infrastructure beans** (or use `@QueueBinding`/`queuesToDeclare` on the annotation where appropriate).
 
-## 4. Ví dụ đầy đủ: một topology durable có thể khai báo lại
+## 4. Full Example: A Redeclarable Durable Topology
 
-Giả sử hệ thống nhận yêu cầu tạo báo cáo. Producer dùng `jobs.work.x` với routing key `jobs.run`; listener đọc queue `jobs.work.q`. Khi message không thể xử lý và bị reject với `requeue=false`, nó có thể được dead-letter tới `jobs.dead.q`.
+Suppose the system accepts report-generation requests. Producers send to `jobs.work.x` with routing key `jobs.run`; listeners read from `jobs.work.q`. When a message cannot be processed and is rejected with `requeue=false`, it dead-letters to `jobs.dead.q`.
 
-### 4.1. Khai báo bằng `Declarables`
+### 4.1. Declaring with `Declarables`
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -138,22 +138,22 @@ public class JobsTopology {
 }
 ```
 
-`Declarables` cho phép đăng ký nhiều đối tượng AMQP trong một bean. Khi `RabbitAdmin` quét context, nó xử lý các đối tượng này và khai báo vào broker. Các exchange và queue trong ví dụ đều **durable**; khai báo lại cùng tên và cùng thuộc tính là thao tác an toàn về mặt khai báo topology.
+`Declarables` registers multiple AMQP objects inside a single bean. When `RabbitAdmin` scans the context, it processes these objects and declares them on the broker. The exchanges and queues here are all **durable**; re-declaring with the same names and attributes is safe and idempotent.
 
-Lộ trình:
+Flow:
 
 ```mermaid
 flowchart TD
     TX["jobs.work.x"] -->|"jobs.run"| WQ["jobs.work.q (durable)"]
     WQ --> L["@RabbitListener"]
-    L -->|"ACK"| OK["Hoàn tất"]
+    L -->|"ACK"| OK["Completed"]
     L -->|"reject(false)"| DX["jobs.dead.x"]
     DX -->|"jobs.failed"| DQ["jobs.dead.q (durable)"]
 ```
 
-Nếu đổi queue đang tồn tại từ **không có DLX** sang có `x-dead-letter-exchange`, RabbitMQ có thể báo lỗi không tương đương arguments. Đây là **thay đổi schema topology**, không phải một bước phục hồi kết nối thông thường. Nên cân nhắc RabbitMQ policies và kế hoạch migration thay vì ghi đè định nghĩa cũ một cách đột ngột.
+If an existing queue changes from **no DLX** to having `x-dead-letter-exchange`, RabbitMQ may reject it for inequivalent arguments. That is a **topology schema change**, not routine connection recovery. Prefer RabbitMQ policies and a migration plan instead of abruptly overwriting existing definitions.
 
-### 4.2. Listener và producer
+### 4.2. Listener and Producer
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -164,8 +164,8 @@ public class JobsListener {
 
     @RabbitListener(queues = "jobs.work.q")
     public void handle(String jobId) {
-        // Minh họa; triển khai thực tế cần lưu trạng thái nghiệp vụ
-        // và có chiến lược idempotency theo jobId.
+        // Illustrative; production code must persist business state
+        // and enforce idempotency by jobId.
         System.out.println("Processing " + jobId);
     }
 }
@@ -190,49 +190,49 @@ public class JobsPublisher {
 }
 ```
 
-Khi ứng dụng khởi động, connection được mở và `RabbitAdmin` có cơ hội khai báo topology trước/đồng thời với việc listener bắt đầu tiêu thụ. Nếu broker đang offline, ứng dụng có thể gặp lỗi khởi tạo listener hoặc publish; khi broker trở lại, cơ chế recovery/khai báo phụ thuộc trạng thái lifecycle và cấu hình container.
+When the application starts, a connection opens and `RabbitAdmin` gets a chance to declare topology before or as listeners start consuming. If the broker is offline, the app may hit listener startup or publish errors; when the broker returns, recovery and declaration follow container lifecycle and settings.
 
-**Đừng hiểu thành bảo đảm gửi thành công:** Lệnh `convertAndSend(...)` trong ví dụ chỉ minh họa đường đi. Trong luồng quan trọng, cần cấu hình **publisher confirms**, `mandatory=true` và returned messages, xử lý kết quả publish không chắc chắn, đồng thời đặt `deliveryMode=PERSISTENT` cho message. Việc exchange/queue được khai báo lại **không gửi lại message mà producer chưa publish thành công**.
+**Do not mistake this for a delivery guarantee:** `convertAndSend(...)` here only shows the happy path. Critical flows need **publisher confirms**, `mandatory=true` with returned messages, uncertain-outcome handling, and `deliveryMode=PERSISTENT`. Re-declaring exchanges/queues **does not resend messages a producer failed to publish**.
 
-## 5. Ba kịch bản phục hồi khác nhau
+## 5. Three Distinct Recovery Scenarios
 
-### 5.1. Broker restart nhưng durable topology vẫn còn
+### 5.1. Broker Restarts While Durable Topology Remains Intact
 
-Nếu broker restart bình thường và durable exchange/queue/binding vẫn được khôi phục từ metadata của broker, `RabbitAdmin` có thể gửi lại lệnh khai báo tương đương khi connection được lập lại. Broker thấy cùng tên/cùng thuộc tính và chấp nhận như thao tác idempotent.
+If the broker restarts cleanly and durable exchanges/queues/bindings are restored from broker metadata, `RabbitAdmin` can send equivalent declarations when the connection reopens. Seeing identical names and attributes, the broker accepts them idempotently.
 
 ```text
-Trước restart:
+Before restart:
   jobs.work.x ──jobs.run──> jobs.work.q
 
 Broker restart:
-  Kết nối cũ bị đóng; consumer tạm ngừng.
+  Old connection closes; consumers pause.
 
-Sau restart:
-  Broker nạp lại durable topology.
-  CachingConnectionFactory tạo connection mới.
-  RabbitAdmin khai báo topology đã định nghĩa trong Spring context.
-  Listener container khôi phục consumer khi sẵn sàng.
+After restart:
+  Broker reloads durable topology.
+  CachingConnectionFactory creates a new connection.
+  RabbitAdmin declares topology defined in the Spring context.
+  Listener container restores consumers when ready.
 ```
 
-Trong trường hợp này, **không cần xóa queue rồi tạo mới**. Xóa queue để “sửa lỗi” có thể xóa dữ liệu đang chờ.
+In this case, **never delete and recreate queues**. Deleting a queue to "fix errors" can wipe queued messages.
 
-### 5.2. Queue `exclusive`/`auto-delete` bị xóa
+### 5.2. `exclusive`/`auto-delete` Queue Gets Deleted
 
-Giả sử một instance tạo queue nhận tín hiệu tạm thời, queue thuộc connection của nó. Khi connection mất, broker xóa queue và các binding đi kèm. Sau khi reconnect, chỉ khôi phục connection là **không đủ**: queue cần được tạo lại và binding phải có lại.
+Suppose an instance creates a temporary queue for signals, tied to its connection. When the connection drops, the broker deletes the queue and its bindings. After reconnecting, restoring the connection alone is **not enough**: the queue must be recreated and its binding restored.
 
-`RabbitAdmin` có thể làm việc này nếu queue và binding nằm trong các bean `Declarable` thuộc context. Với queue tạm thời, **`AnonymousQueue`** thường thuận tiện vì Spring đặt tên duy nhất tại thời điểm tạo bean và giữ tên đó trong vòng đời ứng dụng, giúp khôi phục sau reconnect mà không phải cập nhật mọi tham chiếu.
+`RabbitAdmin` handles this if the queue and binding are Spring context `Declarable` beans. For temporary queues, **`AnonymousQueue`** is often convenient because Spring generates a unique name at bean creation and retains that name throughout the application context's lifetime, aiding recovery after reconnect without updating references.
 
-### 5.3. Queue bị xóa trong khi connection vẫn còn
+### 5.3. Queue Deleted While the Connection Remains Alive
 
-Không phải lần nào queue biến mất cũng có một **connection mới**. Một quản trị viên có thể xóa queue bằng Management UI hoặc script trong khi ứng dụng vẫn kết nối.
+Not every disappearing queue coincides with a **new connection**. An administrator might delete a queue via the Management UI or a script while the application stays connected.
 
-`RabbitAdmin` không phải bộ giám sát liên tục mọi queue trên broker. Nếu không có sự kiện tạo connection mới, đừng kỳ vọng nó tự phát hiện và khôi phục ngay mọi topology vừa bị xóa. Listener container có một số cơ chế kiểm tra queue thiếu và khai báo lại khi khởi tạo/khôi phục consumer, nhưng điều đó phụ thuộc cấu hình, `RabbitAdmin` được chọn và trạng thái queue.
+`RabbitAdmin` does not continuously poll every queue on the broker. Without a new connection event, do not expect it to immediately notice and recreate arbitrary deleted topology. Listener containers have mechanisms to detect missing queues and re-declare via `RabbitAdmin` during consumer startup/recovery, depending on container configuration, selected `RabbitAdmin`, and queue state.
 
-Khi cần can thiệp chủ động, có thể gọi `RabbitAdmin.initialize()` để khai báo lại những bean được admin quản lý (xem mục 7). Trước đó phải xác định **tại sao topology bị xóa**: nếu do deploy thay đổi hạ tầng có chủ đích, việc tự tạo lại có thể trái với kế hoạch migration.
+When active intervention is required, you can invoke `RabbitAdmin.initialize()` to re-declare admin-managed beans (see section 7). First determine **why the topology was deleted**: if an intentional deployment removed it, recreating it automatically could conflict with a migration plan.
 
-## 6. Ví dụ queue tạm thời: `AnonymousQueue` và binding
+## 6. Temporary Queue Example: `AnonymousQueue` and Binding
 
-Một instance cần nhận broadcast thông báo cấu hình nội bộ. Mỗi instance muốn một queue riêng và không yêu cầu giữ message khi instance đã ngừng.
+An instance needs to receive internal configuration broadcasts. Each instance wants its own private queue and does not need messages retained once the instance stops.
 
 ```java
 import org.springframework.amqp.core.AnonymousQueue;
@@ -265,9 +265,9 @@ public class InstanceSignalTopology {
 }
 ```
 
-`AnonymousQueue` mặc định **non-durable, exclusive, auto-delete**, với tên được Spring tạo ra dạng `spring.gen-...`. Nếu application context vẫn sống và kết nối được thiết lập lại, `RabbitAdmin` có thể khai báo queue cùng tên cùng binding. Nếu application context **được tạo mới sau restart process**, một tên queue mới thường được sinh ra; đây là điều phù hợp cho hàng đợi tạm thời.
+`AnonymousQueue` defaults to **non-durable, exclusive, auto-delete**, with a Spring-generated name like `spring.gen-...`. If the application context remains alive and the connection reopens, `RabbitAdmin` can re-declare the same queue name and binding. If the application context **is recreated after a process restart**, a new queue name is typically generated—which fits ephemeral queues well.
 
-Nếu muốn listener tham chiếu bean này thay vì hard-code tên:
+To have the listener reference this bean rather than hardcoding a name:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -282,19 +282,19 @@ public class InstanceSignalListener {
 }
 ```
 
-Spring Expression Language lấy tên thực tế từ bean `instanceSignalQueue`. Đây là cách giúp listener sử dụng cùng tên queue mà `RabbitAdmin` khai báo. Đừng dùng queue `exclusive` để làm **work queue chung** cho nhiều instance: connection khác có thể bị từ chối truy cập với lỗi `RESOURCE_LOCKED`, và dữ liệu trong queue sẽ không được giữ khi connection sở hữu bị mất.
+Spring Expression Language reads the actual name from the `instanceSignalQueue` bean, keeping the listener aligned with what `RabbitAdmin` declares. Never use an `exclusive` queue as a **shared work queue** across instances: other connections will be rejected with `RESOURCE_LOCKED`, and queued messages will vanish when the owning connection drops.
 
-### `auto-delete` và `x-expires` không phải một
+### `auto-delete` vs. `x-expires`
 
-- `auto-delete=true`: queue thường bị xóa khi **consumer cuối rời đi** sau khi queue đã có ít nhất một consumer.
-- `x-expires`: queue có thời gian hết hạn theo trạng thái **không sử dụng**, thường dùng để thu dọn các queue tạm.
-- `x-message-ttl`: giới hạn thời gian sống của **message** nằm trong queue, không tự động xóa queue.
+- `auto-delete=true`: the queue is generally deleted when the **last consumer disconnects** after the queue has had at least one consumer.
+- `x-expires`: expires the queue after a period of **inactivity**, often used to garbage-collect temporary queues.
+- `x-message-ttl`: bounds the lifetime of **messages** inside the queue; does not automatically delete the queue itself.
 
-Đổi tùy tiện các argument của queue đã tồn tại có thể dẫn tới lỗi declare mismatch. Với topology động, nên thống nhất ai sở hữu tài nguyên và thời điểm xóa chúng.
+Changing arguments arbitrarily on an existing queue triggers declaration mismatches. For dynamic topology, establish clear ownership and cleanup rules.
 
-## 7. Khi nào gọi `RabbitAdmin` thủ công?
+## 7. When to Invoke `RabbitAdmin` Manually?
 
-Khai báo bean trong Spring context phù hợp với topology tương đối ổn định. Một số hệ thống phải khai báo queue ở runtime, ví dụ tạo queue tạm riêng cho một tenant. Lúc đó `AmqpAdmin` cung cấp các API trực tiếp:
+Spring context beans fit relatively static topology. Some systems must declare queues dynamically at runtime, such as creating a dedicated queue per tenant. In those cases, `AmqpAdmin` exposes direct APIs:
 
 ```java
 import org.springframework.amqp.core.AmqpAdmin;
@@ -313,7 +313,7 @@ public class TenantTopologyService {
     }
 
     public void declareTenantQueue(String tenantId) {
-        // Chỉ chấp nhận các tenantId đã được xác thực và chuẩn hóa.
+        // Accept only validated, normalized tenantIds.
         if (!tenantId.matches("[a-zA-Z0-9_-]{1,32}")) {
             throw new IllegalArgumentException("Invalid tenantId");
         }
@@ -334,9 +334,9 @@ public class TenantTopologyService {
 }
 ```
 
-Đoạn mã trên **tạo hạ tầng ngay trên broker tại thời điểm gọi**. Nếu ứng dụng chỉ tạo một lần bằng các lệnh `admin.declare...` rồi sau đó connection bị ngắt, **mặc định `RabbitAdmin` chỉ khai báo lại các đối tượng có bean trong Spring context**; tài nguyên chỉ được khai báo thủ công thường **không tự được đăng ký để recover**.
+The code above **creates infrastructure immediately on the broker when called**. If the application only calls `admin.declare...` once and later loses its connection, **by default `RabbitAdmin` only re-declares Spring context beans**; manually declared resources are **not automatically registered for recovery**.
 
-Kể từ Spring AMQP 2.4, `RabbitAdmin` cung cấp tùy chọn:
+Since Spring AMQP 2.4, `RabbitAdmin` provides an option:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -356,13 +356,13 @@ public class RabbitAdminConfiguration {
 }
 ```
 
-Khi `setRedeclareManualDeclarations(true)`, admin **theo dõi thêm các `Declarable` đã khai báo bằng API của chính admin đó** để khai báo lại khi connection được khôi phục. Phải dùng **cùng RabbitAdmin bean** cho các lệnh manual. Nếu ứng dụng đã có `RabbitAdmin` khác, cần xác định rõ bean nào được injection, tránh nhiều admin cùng quản lý hạ tầng ngoài ý muốn.
+With `setRedeclareManualDeclarations(true)`, that admin **also tracks `Declarable` instances declared via its API** so they are re-declared on connection recovery. You must invoke manual commands on the **same `RabbitAdmin` bean**. If the app defines multiple `RabbitAdmin` beans, make injection explicit so multiple admins do not manage infrastructure unpredictably.
 
-> **Đừng lạm dụng:** Lưu tất cả queue động trong bộ nhớ admin qua nhiều năm có thể khiến danh sách declarations tăng lớn. Queue tenant dài hạn thường hợp lý hơn khi quản lý bằng một registry/database hoặc hạ tầng provisioning riêng. Cần xóa declaration khỏi cơ chế khôi phục khi hạ tầng đã được hủy có chủ đích.
+> **Do not overuse:** keeping every dynamic queue in admin memory over years can bloat the declaration list. Long-lived tenant queues are often better managed via a registry/database or external provisioning. Remove declarations from recovery tracking once infrastructure is intentionally decommissioned.
 
-### Gọi lại các khai báo của bean bằng `initialize()`
+### Re-Running Bean Declarations via `initialize()`
 
-Nếu cần khởi tạo lại topology từ danh sách bean đã cấu hình, có thể dùng:
+If you need to re-initialize topology from configured beans, you can use:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
@@ -382,77 +382,77 @@ public class TopologyRepairService {
 }
 ```
 
-`initialize()` gửi lại các declaration mà admin quản lý tại thời điểm đó; nó không tự tạo lại message đã bị xóa, không bỏ qua kiểm tra sự tương đương thuộc tính của broker và không sửa được lỗi thiếu quyền. Chỉ nên gọi sau khi hiểu lý do topology bị mất; không gọi vô hạn trong một loop tạo tải lên broker.
+`initialize()` resends declarations managed by that admin at that moment; it does not restore deleted messages, bypass broker attribute equivalence checks, or fix permission errors. Call it only after understanding why topology went missing; never call it in an infinite loop hammering the broker.
 
-Trong trường hợp có **nhiều connection factory**, **nhiều virtual host** hoặc **nhiều RabbitAdmin**, cần khai báo rõ admin nào có quyền quản lý đối tượng nào. Các đối tượng `Declarable` cho phép chỉ định admin được phép declare (`setAdminsThatShouldDeclare(...)`) hoặc tắt declaration tự động (`setShouldDeclare(false)`). Admin cũng có `explicitDeclarationsOnly` để chỉ quản lý những bean đã được chỉ định rõ. Đây là vấn đề sở hữu topology, không phải cơ chế retry message.
+When using **multiple connection factories**, **multiple virtual hosts**, or **multiple `RabbitAdmin` beans**, specify clearly which admin owns which objects. `Declarable` objects let you set permitted admins (`setAdminsThatShouldDeclare(...)`) or disable auto-declaration (`setShouldDeclare(false)`). `RabbitAdmin` also offers `explicitDeclarationsOnly` to manage only explicitly assigned beans. This is a topology ownership concern, not a message retry mechanism.
 
-## 8. Thay đổi topology không phải phục hồi kết nối
+## 8. Topology Changes Are Not Connection Recovery
 
-Khai báo `queue.declare` hoặc `exchange.declare` với tên đã tồn tại **không có nghĩa broker ghi đè cấu hình cũ**. RabbitMQ kiểm tra sự tương đương thuộc tính:
+Calling `queue.declare` or `exchange.declare` with an existing name **does not make the broker overwrite the old config**. RabbitMQ enforces attribute equivalence:
 
 ```text
-Lần deploy trước:
+Previous deploy:
   queue jobs.work.q
   durable=true
-  x-message-ttl: (không có)
+  x-message-ttl: (none)
 
-Deploy mới:
+New deploy:
   queue jobs.work.q
   durable=true
   x-message-ttl=60000
 
-Kết quả có thể:
+Possible result:
   channel error 406 PRECONDITION_FAILED
   inequivalent arg 'x-message-ttl' for queue 'jobs.work.q'
 ```
 
-Một số thuộc tính dễ gây sai khác:
+Common attributes that trigger mismatches:
 
-| Thuộc tính | Ví dụ thay đổi | Cách xử lý |
+| Attribute | Example Change | How to Handle |
 | --- | --- | --- |
-| `durable`, `autoDelete`, `exclusive` | Từ queue durable sang exclusive cùng tên | Tạo tài nguyên mới hoặc migration có kiểm soát |
-| `x-queue-type` | Từ classic sang quorum | Lập kế hoạch chuyển queue; không coi là restart repair |
-| `x-message-ttl` hoặc `x-max-length` | Thêm/chỉnh giới hạn lưu message | Ưu tiên RabbitMQ policy nơi phù hợp; kiểm tra equivalence |
-| DLX/routing key | Thêm `x-dead-letter-exchange` | Dùng policy hoặc migration, kiểm tra tác động tới message đang chờ |
-| Exchange `type`/durability | Đổi direct sang topic cùng tên | Thay exchange với kế hoạch chuyển đổi phù hợp |
-| Virtual host/permissions | Ứng dụng trỏ sang vhost khác | Khai báo đúng vhost và quyền; không xóa nhầm tài nguyên cũ |
+| `durable`, `autoDelete`, `exclusive` | Changing a durable queue to exclusive under the same name | Create a new resource or run a controlled migration |
+| `x-queue-type` | Classic to quorum | Plan a queue migration; do not treat as restart repair |
+| `x-message-ttl` or `x-max-length` | Adding or editing message limits | Prefer RabbitMQ policies where appropriate; verify equivalence |
+| DLX/routing key | Adding `x-dead-letter-exchange` | Use policies or migration; check impact on queued messages |
+| Exchange `type`/durability | Switching direct to topic with the same name | Replace exchange via a proper cutover plan |
+| Virtual host/permissions | App points to a different vhost | Configure the right vhost and permissions; avoid deleting old resources by mistake |
 
-Nếu `RabbitAdmin` gặp lỗi khai báo, mặc định nó có thể **ngừng phần khai báo tiếp theo**, khiến những queue phía sau cũng chưa được tạo. `RabbitAdmin#setIgnoreDeclarationExceptions(true)` hoặc tùy chọn tương ứng trên `Declarable` cho phép ghi log và tiếp tục, nhưng **không giải quyết mismatch**. Trong môi trường cần bảo đảm topology nhất quán, nên **để lỗi rõ ràng** và sửa cấu hình/hạ tầng thay vì bật ignore toàn cục để che sự cố.
+If `RabbitAdmin` encounters a declaration error, by default it may **abort remaining declarations**, leaving subsequent queues undeclared as well. `RabbitAdmin#setIgnoreDeclarationExceptions(true)` (or the per-`Declarable` option) logs and continues, yet **does not resolve the mismatch**. In environments requiring strict topology consistency, **surface the error clearly** and fix config/infrastructure instead of masking issues globally.
 
-Spring AMQP còn phát `DeclarationExceptionEvent` khi khai báo thất bại. Có thể dùng event này để ghi metric, cảnh báo và đối chiếu lỗi, nhưng không nên để ứng dụng tự xóa queue ngay khi thấy exception.
+Spring AMQP also emits `DeclarationExceptionEvent` when a declaration fails. Use this event for metrics, alerting, and diagnostics—never have the application automatically delete a queue upon receiving the exception.
 
-## 9. Không phải mọi “missing queue” đều do RabbitMQ chưa chạy
+## 9. Not Every "Missing Queue" Means RabbitMQ Is Down
 
-Khi listener không tìm thấy queue, hãy phân loại nguyên nhân trước:
+When a listener reports a missing queue, classify the cause first:
 
-| Triệu chứng | Khả năng | Xác minh |
+| Symptom | Likely Cause | Verification |
 | --- | --- | --- |
-| `NOT_FOUND - no queue` | Chưa tạo queue; tạo trên sai virtual host; queue bị xóa | Kiểm tra vhost, danh sách queues và khai báo bean |
-| `NOT_FOUND - no exchange` khi publish | Exchange chưa khai báo hoặc sai tên/vhost | Kiểm tra exchange và đường publish |
-| Message không đến queue dù publish có thể được confirm | Sai/mất binding hoặc routing key | Kiểm tra exchange type, binding và `mandatory`/returns |
-| `PRECONDITION_FAILED - inequivalent arg` | Queue/exchange hiện hữu có thuộc tính khác | So sánh định nghĩa trước/sau; chuẩn bị migration |
-| `RESOURCE_LOCKED` | Một connection khác đang sở hữu exclusive queue | Kiểm tra `exclusive`, owner connection và tên queue |
-| `ACCESS_REFUSED` / `403` | User RabbitMQ không có quyền configure/read/write hoặc vhost không đúng | Kiểm tra permissions của user và vhost |
-| Reconnect lặp lại nhưng không có declarations | Không có `RabbitAdmin`, `dynamic=false`, bean không thuộc context, hoặc cache mode khác | Kiểm tra `AmqpAdmin` bean, cache mode và ownership |
-| Queue tạo bằng `admin.declareQueue(...)` không phục hồi | Manual declaration không được theo dõi mặc định | Đưa vào bean managed hoặc cấu hình `redeclareManualDeclarations` |
-| Queue đã trở lại nhưng message cũ không có | Queue tạm đã bị xóa hoặc message chưa được publish bền vững | Đối chiếu tuổi thọ queue, confirm và journal/log producer |
+| `NOT_FOUND - no queue` | Queue not created; created on wrong vhost; queue deleted | Check vhost, queue list, and bean declarations |
+| `NOT_FOUND - no exchange` on publish | Exchange undeclared or wrong name/vhost | Inspect exchange and publish target |
+| Messages never arrive even if publish confirms | Wrong or missing binding or routing key | Check exchange type, bindings, and `mandatory`/returns |
+| `PRECONDITION_FAILED - inequivalent arg` | Existing queue/exchange has different attributes | Compare old vs. new definitions; prepare migration |
+| `RESOURCE_LOCKED` | Another connection owns the exclusive queue | Check `exclusive`, owning connection, and queue name |
+| `ACCESS_REFUSED` / `403` | RabbitMQ user lacks configure/read/write permissions or wrong vhost | Check user permissions and vhost |
+| Repeated reconnects with no declarations | Missing `RabbitAdmin`, `dynamic=false`, non-context bean, or different cache mode | Check `AmqpAdmin` bean, cache mode, and ownership |
+| Queue created via `admin.declareQueue(...)` does not recover | Manual declarations are not tracked by default | Register as managed beans or enable `redeclareManualDeclarations` |
+| Queue returned, but old messages are gone | Ephemeral queue was deleted or messages were not durably published | Audit queue lifetime, confirms, and producer logs/journal |
 
-### Thứ tự kiểm tra khi điều tra
+### Investigation Order
 
-1. Xác nhận ứng dụng đang kết nối đúng **host, port, virtual host và RabbitMQ user**.
-2. Kiểm tra `jobs.work.x`, `jobs.work.q` và binding `jobs.run` đều tồn tại **trong cùng vhost**.
-3. Kiểm tra cấu hình thuộc tính queue/exchange với các bean đang deploy.
-4. Xác nhận ứng dụng có `RabbitAdmin`, dùng `CachingConnectionFactory` phù hợp và có connection mới sau sự cố.
-5. Kiểm tra log/event `DeclarationExceptionEvent`, lỗi `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `406 PRECONDITION_FAILED`.
-6. Chỉ khi rõ nguyên nhân mới chủ động `initialize()` hoặc khởi động lại listener; không xóa queue để thử ngẫu nhiên.
+1. Confirm the app connects to the right **host, port, virtual host, and RabbitMQ user**.
+2. Verify `jobs.work.x`, `jobs.work.q`, and binding `jobs.run` all exist **inside the same vhost**.
+3. Compare queue/exchange attributes against deployed beans.
+4. Confirm the app has a `RabbitAdmin`, uses an appropriate `CachingConnectionFactory`, and opened a fresh connection after the outage.
+5. Check logs/`DeclarationExceptionEvent`, plus `404 NOT_FOUND`, `403 ACCESS_REFUSED`, and `406 PRECONDITION_FAILED` errors.
+6. Only after identifying the root cause should you run `initialize()` or restart listeners; never delete queues blindly to test.
 
-Nếu queue được quản lý bằng **IaC** (Terraform/operator/Helm/definitions import), hãy xác định nguồn cấu hình có thẩm quyền. Việc để Spring AMQP và công cụ IaC khai báo cùng một tên với thuộc tính khác nhau sẽ tạo ra lỗi tái diễn mỗi lần reconnect.
+If queues are managed via **IaC** (Terraform/operator/Helm/definitions import), establish a single source of truth. Letting both Spring AMQP and an IaC tool declare the same name with conflicting attributes causes recurring failures on every reconnect.
 
-## 10. Listener container và việc khôi phục queue thiếu
+## 10. Listener Containers and Recovering Missing Queues
 
-Spring AMQP listener container có thể thử khởi tạo lại consumer khi kết nối bị mất. Ngoài ra, với một số queue tạm hoặc `auto-delete`, container có thể dùng `RabbitAdmin` khi **container khởi động** để khai báo lại queue thiếu. Cơ chế này khác với callback khai báo khi tạo connection.
+Spring AMQP listener containers attempt to recreate consumers when connections drop. Additionally, for certain temporary or `auto-delete` queues, the container can use `RabbitAdmin` during **container startup** to re-declare missing queues. This differs from the connection-creation declaration callback.
 
-Ví dụ cấu hình dành cho hệ thống có broker có thể khởi động chậm:
+Example configuration for environments where the broker starts slowly:
 
 ```yaml
 spring:
@@ -462,59 +462,59 @@ spring:
         missing-queues-fatal: false
 ```
 
-Đặt `missing-queues-fatal=false` cho phép listener container **tiếp tục thử phục hồi** trong các tình huống queue chưa sẵn sàng thay vì coi queue thiếu là lỗi fatal ngay. Đây không phải chức năng tạo hạ tầng hoàn chỉnh: nếu **không có định nghĩa queue/binding** hoặc broker từ chối do permissions/mismatch, việc thử mãi chỉ lặp lại lỗi.
+Setting `missing-queues-fatal=false` lets the listener container **keep attempting recovery** when queues are not yet ready instead of treating a missing queue as immediately fatal. This is not a full provisioning engine: if **no queue/binding definition exists** or the broker rejects it for permissions/mismatches, retrying indefinitely just repeats the error.
 
-Trong cấu hình phức tạp có nhiều RabbitAdmin, listener container có thể cần **chỉ định admin đúng** để thực hiện khai báo lại queue tạm. Cần xem `autoDeclare`, `missingQueuesFatal` và các thuộc tính backoff/retry declaration của loại container đang dùng (`SimpleRabbitListenerContainer` hay `DirectMessageListenerContainer`) theo phiên bản Spring AMQP.
+In complex setups with multiple `RabbitAdmin` beans, the listener container may need the **right admin explicitly assigned** to re-declare temporary queues. Check `autoDeclare`, `missingQueuesFatal`, and declaration retry/backoff properties for your container type (`SimpleMessageListenerContainer` vs. `DirectMessageListenerContainer`) and Spring AMQP version.
 
-### Khi nào nên để hệ thống tự phục hồi?
+### When Should the System Self-Recover?
 
-**Hợp lý** khi broker tạm offline, kết nối được khôi phục, topology do ứng dụng quản lý và khai báo lại là tương đương.
+**Appropriate** when the broker was temporarily offline, connectivity returns, the application owns the topology, and redeclaration is attribute-equivalent.
 
-**Cần can thiệp vận hành** khi queue đang có lỗi cấu hình, thiếu quyền, khác loại queue, thay đổi routing có chủ đích hoặc hệ thống đổi nguồn quản lý topology. Tự retry không thể biến một declaration sai thành hợp lệ.
+**Requires operational intervention** when a queue has misconfigured arguments, missing permissions, a changed queue type, intentional routing changes, or a shift in topology ownership. Retrying cannot make an invalid declaration valid.
 
-## 11. Bài thực hành: quan sát khai báo lại sau sự cố
+## 11. Hands-On Lab: Observing Re-Declaration After Failures
 
-Chuẩn bị RabbitMQ (có management plugin nếu muốn quan sát UI), ứng dụng Spring Boot với `spring-boot-starter-amqp`, `JobsTopology`, `JobsListener`, `JobsPublisher` và các quyền RabbitMQ đủ để khai báo exchange, queue và binding.
+Prepare RabbitMQ (with the management plugin if inspecting via UI) and a Spring Boot app with `spring-boot-starter-amqp`, `JobsTopology`, `JobsListener`, `JobsPublisher`, and RabbitMQ permissions to declare exchanges, queues, and bindings.
 
-**Bài A — Khởi chạy lần đầu**
+**Exercise A — Initial Startup**
 
-1. Khởi động broker rồi ứng dụng.
-2. Đợi ứng dụng mở connection. Mở Management UI, tìm `jobs.work.x`, `jobs.work.q`, `jobs.dead.x`, `jobs.dead.q`.
-3. Xác nhận binding `jobs.work.x --jobs.run--> jobs.work.q` và `jobs.dead.x --jobs.failed--> jobs.dead.q`.
-4. Gọi `jobsPublisher.submit("job-42")`; quan sát listener nhận và ACK.
+1. Start the broker, then the application.
+2. Wait for the app to open a connection. Open Management UI and locate `jobs.work.x`, `jobs.work.q`, `jobs.dead.x`, and `jobs.dead.q`.
+3. Verify bindings `jobs.work.x --jobs.run--> jobs.work.q` and `jobs.dead.x --jobs.failed--> jobs.dead.q`.
+4. Call `jobsPublisher.submit("job-42")`; observe the listener receiving and ACKing it.
 
-**Bài B — Broker restart**
+**Exercise B — Broker Restart**
 
-1. Giữ ứng dụng đang chạy, restart broker.
-2. Quan sát log connection fail/reconnect và việc listener khôi phục consumer.
-3. Kiểm tra durable topology còn đúng sau restart; gửi thêm `job-43`.
-4. Nếu publish trong lúc mất kết nối, xử lý exception và kiểm tra kết quả publish trước khi retry, vì việc gọi lại có thể tạo duplicate khi xác nhận bị thất lạc.
+1. Keep the application running and restart the broker.
+2. Observe connection failure/reconnect logs and listener consumer recovery.
+3. Verify durable topology remains intact after restart; publish `job-43`.
+4. If publishing during the outage, handle exceptions and verify publish outcomes before retrying, since resending after a lost confirmation can create duplicates.
 
-**Bài C — Queue tạm bị xóa**
+**Exercise C — Temporary Queue Deleted**
 
-1. Bổ sung cấu hình `InstanceSignalTopology` cùng listener, khởi chạy ứng dụng.
-2. Ghi lại tên `spring.gen-...` của queue tạm và binding.
-3. Ngắt connection đang sở hữu queue rồi để Spring tạo connection mới.
-4. Xác nhận queue tạm cùng tên được khai báo lại **khi application context vẫn còn sống**; kiểm tra binding `instances.signals.x` trở lại.
-5. Restart hẳn process: một `AnonymousQueue` mới thường có tên khác, và không mang theo message cũ.
+1. Add `InstanceSignalTopology` and its listener, then start the app.
+2. Record the generated `spring.gen-...` queue name and its binding.
+3. Close the connection owning the queue and let Spring open a new connection.
+4. Confirm the temporary queue is re-declared with the same name **while the application context stays alive**; check the `instances.signals.x` binding returns.
+5. Restart the entire process: a new `AnonymousQueue` typically gets a new name and carries no old messages.
 
-**Bài D — Queue bị xóa khi connection còn sống**
+**Exercise D — Queue Deleted While Connection Is Alive**
 
-1. Trên môi trường thử nghiệm riêng, tạm dừng consumer rồi xóa **queue thử nghiệm không có dữ liệu cần giữ**.
-2. Quan sát việc listener kiểm tra queue thiếu và khả năng khai báo lại khi container restart.
-3. Nếu cần, dùng `TopologyRepairService.repairManagedTopology()` để gọi `RabbitAdmin.initialize()`, sau đó kiểm tra lại cả **queue và binding**.
-4. Gửi một message mới và xác nhận đi đúng tuyến. Việc tạo lại queue không phục hồi các message đã bị xóa cùng queue.
+1. In an isolated test environment, pause consumers and delete a **test queue with no data worth keeping**.
+2. Observe how the listener checks for missing queues and whether container restart re-declares it.
+3. If needed, invoke `TopologyRepairService.repairManagedTopology()` to call `RabbitAdmin.initialize()`, then re-verify both the **queue and binding**.
+4. Send a new message and confirm proper routing. Recreating the queue does not bring back messages lost with the deleted queue.
 
-**Bài E — Mismatch để hiểu `PRECONDITION_FAILED`**
+**Exercise E — Mismatch to Understand `PRECONDITION_FAILED`**
 
-1. Tạo `jobs.work.q` với TTL khác trong môi trường thử nghiệm.
-2. Triển khai cấu hình Spring định nghĩa cùng tên nhưng giá trị TTL không tương đương.
-3. Quan sát broker từ chối declaration và channel bị đóng.
-4. Khôi phục **định nghĩa đúng hoặc dùng quy trình migration**, không xóa queue có dữ liệu chỉ để hết lỗi.
+1. Create `jobs.work.q` with a different TTL in a test environment.
+2. Deploy a Spring config defining the same name with a non-equivalent TTL.
+3. Observe the broker rejecting the declaration and closing the channel.
+4. Restore **the matching definition or follow a migration process**—never delete a queue holding data just to clear the error.
 
-### Kiểm tra bằng CLI trên môi trường thử nghiệm
+### Checking via CLI in a Test Environment
 
-Nếu có quyền dùng RabbitMQ CLI trong container/broker:
+If you have access to RabbitMQ CLI tools inside the container/broker:
 
 ```bash
 rabbitmqctl list_queues -p / name durable auto_delete exclusive messages consumers
@@ -522,58 +522,58 @@ rabbitmqctl list_exchanges -p / name type durable auto_delete
 rabbitmqctl list_bindings -p / source_name destination_name routing_key
 ```
 
-Các lệnh này **đọc trạng thái broker**; chúng không tạo hoặc xóa queue. Với broker chạy trong Docker, cần thực hiện trong container RabbitMQ hoặc dùng giao diện quản trị tương ứng.
+These commands **read broker state**; they neither create nor delete queues. For Dockerized brokers, run them inside the RabbitMQ container or use the management UI/API.
 
-Theo dõi thêm số connection/channel, số consumer, `messages_ready`, `messages_unacknowledged`, log khai báo thất bại và tỷ lệ publisher return. Một topology được khai báo đủ vẫn có thể không hoạt động nếu không có consumer hoặc ứng dụng publish sai routing key.
+Also track connection/channel counts, consumer counts, `messages_ready`, `messages_unacknowledged`, declaration failure logs, and publisher return rates. Even a completely declared topology will not process traffic if no consumers are attached or producers publish with the wrong routing key.
 
-## 12. Checklist khi đưa vào môi trường thật
+## 12. Production Readiness Checklist
 
-| Quyết định | Kiểm tra cần làm |
+| Decision | Verification Required |
 | --- | --- |
-| Ai sở hữu topology? | Chọn Spring `RabbitAdmin`, broker definitions hoặc IaC làm nguồn sự thật; tránh các định nghĩa mâu thuẫn |
-| Queue có cần giữ dữ liệu khi restart? | Dùng durable queue/exchange; đặt message persistent và quản lý publisher confirm phù hợp |
-| Queue có gắn với một instance không? | Cân nhắc `AnonymousQueue` nếu cần queue tạm; không áp dụng cho work queue chia sẻ |
-| Có nhiều application instance không? | Thống nhất cùng định nghĩa queue; không dùng cùng tên exclusive queue giữa các connection |
-| Có nhiều broker/vhost không? | Chọn đúng connection factory/admin và quyền quản lý từng nhóm `Declarable` |
-| Có manual declarations không? | Bảo đảm re-declare bằng config hoặc bật `redeclareManualDeclarations` trên **cùng admin** |
-| Có thay đổi TTL, DLX, queue type không? | Thiết kế migration/policy; không dựa vào tự khai báo lại để sửa mismatch |
-| Có thể mất connection khi publish không? | Bắt exception, publisher confirm/return, retry có backoff và idempotency |
-| Consumer có thể mất ACK không? | Kiểm tra duplicate/redelivery, ACK sau commit nghiệp vụ, DLQ khi hết retry |
-| Phục hồi có được giám sát không? | Metric, log và cảnh báo cho declaration failure, topology thiếu, reconnect kéo dài |
+| Who owns topology? | Choose Spring `RabbitAdmin`, broker definitions, or IaC as the single source of truth; avoid conflicting definitions |
+| Must queues survive restarts? | Use durable queues/exchanges; set persistent delivery and configure publisher confirms properly |
+| Is the queue tied to one instance? | Consider `AnonymousQueue` for ephemeral queues; never use it for shared work queues |
+| Are there multiple app instances? | Align queue definitions across replicas; never share an exclusive queue name across connections |
+| Are there multiple brokers/vhosts? | Wire each `Declarable` group to the right connection factory/admin and permissions |
+| Are there manual declarations? | Declare via config beans or enable `redeclareManualDeclarations` on the **same admin** |
+| Are TTL, DLX, or queue types changing? | Design migrations/policies; never rely on auto-redeclaration to fix mismatches |
+| Could connections drop while publishing? | Catch exceptions, enable publisher confirms/returns, use backed-off retries and idempotency |
+| Could consumers lose an ACK? | Account for duplicates/redeliveries, ACK after business commit, route exhausted retries to DLQ |
+| Is recovery monitored? | Add metrics, logs, and alerts for declaration failures, missing topology, and prolonged reconnects |
 
-## 13. Các hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-1. **“Kết nối lại thành công nghĩa là exchange, queue và binding đã tồn tại.”** Không chắc: topology có thể đã bị xóa hoặc thiếu một binding.
-2. **“Durable queue phải luôn được tạo mới sau broker restart.”** Không: durable queue thường tồn tại qua restart; khai báo lại tương đương nhằm đối chiếu topology, không phải yêu cầu xóa rồi tạo.
-3. **“`@RabbitListener(queues = "...")` tự tạo queue.”** Không: annotation chỉ tham chiếu queue; muốn tự tạo phải có bean/`@QueueBinding`/`queuesToDeclare` hoặc cơ chế provisioning.
-4. **“Mọi đối tượng tạo bằng `admin.declare...` đều được phục hồi mặc định.”** Không: manual declarations cần cơ chế theo dõi riêng hoặc được khai báo như bean.
-5. **“Queue tạm được khôi phục thì message cũ cũng khôi phục.”** Không: queue bị xóa là mất nội dung của chính nó.
-6. **“Cứ bật `ignoreDeclarationExceptions` thì RabbitMQ sẽ nhận cấu hình mới.”** Không: mismatch vẫn tồn tại và có thể bị che bởi log.
-7. **“Không có binding thì publisher luôn báo lỗi.”** Không: một publish có thể được broker confirm dù không có queue nhận; cần `mandatory` và returned message khi muốn phát hiện unroutable.
-8. **“`RabbitAdmin.initialize()` sửa được cả lỗi permissions và queue type.”** Không: nó gửi lệnh khai báo; broker vẫn kiểm tra quyền và sự tương đương thuộc tính.
-9. **“Bật thêm auto-recovery của RabbitMQ Java client chắc chắn tốt hơn.”** Không: Spring đã có cơ chế recovery riêng; cấu hình trùng cần được đánh giá cẩn thận.
-10. **“Khai báo lại exchange/queue là cách đảm bảo exactly-once.”** Không: xử lý delivery còn cần ACK, retry, DLQ và idempotency ở tầng nghiệp vụ.
+1. **"Reconnecting successfully guarantees exchanges, queues, and bindings exist."** Not necessarily: topology may have been deleted or lack a binding.
+2. **"Durable queues must always be recreated after a broker restart."** No: durable queues generally persist across restarts; equivalent re-declarations simply verify topology rather than deleting and recreating.
+3. **"`@RabbitListener(queues = "...")` creates the queue automatically."** No: the annotation only references a queue name; creation requires beans/`@QueueBinding`/`queuesToDeclare` or external provisioning.
+4. **"Everything created with `admin.declare...` recovers by default."** No: manual declarations require explicit tracking or declaration as Spring beans.
+5. **"Recovering a temporary queue brings back its old messages."** No: deleting a queue deletes its contents.
+6. **"Enabling `ignoreDeclarationExceptions` makes RabbitMQ apply the new config."** No: the mismatch remains and may simply be hidden in logs.
+7. **"Without a binding, publishers always get an error."** No: a publish can still receive a broker confirm with no target queue; enable `mandatory` and returned messages to catch unroutable publishes.
+8. **"`RabbitAdmin.initialize()` fixes permission errors and queue-type mismatches."** No: it sends declarations; the broker still enforces permissions and attribute equivalence.
+9. **"Turning on RabbitMQ Java client auto-recovery as well is definitely safer."** No: Spring already manages recovery; overlapping configurations must be evaluated carefully.
+10. **"Re-declaring exchanges/queues guarantees exactly-once delivery."** No: reliable delivery also requires ACKs, retries, DLQs, and business-layer idempotency.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Hãy phân biệt **khôi phục connection** và **khôi phục topology** sau khi RabbitMQ restart. `CachingConnectionFactory` và `RabbitAdmin` có vai trò gì?
-2. Một durable queue có thể tồn tại qua broker restart nhưng consumer vẫn báo lỗi. Bạn cần kiểm tra những thành phần nào ngoài queue?
-3. Vì sao `@RabbitListener(queues = "jobs.work.q")` không đủ để tạo exchange, queue và binding?
-4. `RabbitAdmin` tự khai báo bean vào thời điểm nào? Cache mode nào của `CachingConnectionFactory` hỗ trợ cơ chế lazy auto-declaration này?
-5. Khi mất connection, `AnonymousQueue` khác durable queue về vòng đời và dữ liệu như thế nào?
-6. Một queue được tạo ở runtime qua `AmqpAdmin.declareQueue(...)` cần điều kiện gì để được `RabbitAdmin` khai báo lại sau reconnect?
-7. Trong tình huống queue còn tồn tại nhưng binding bị thiếu, publisher confirm có đủ để khẳng định consumer sẽ nhận message không?
-8. Vì sao thay `x-message-ttl` trong code có thể khiến broker báo `PRECONDITION_FAILED`? Nên sửa bằng migration hoặc policy ra sao?
-9. Khi queue bị xóa trong lúc connection vẫn hoạt động, vì sao không thể chắc rằng `RabbitAdmin` lập tức khôi phục nó? Khi nào cân nhắc gọi `initialize()`?
-10. Hãy lập kế hoạch kiểm thử lần lượt: mất broker, mất connection của queue tạm, thiếu binding, mismatch arguments và thiếu quyền configure.
+1. Distinguish **connection recovery** from **topology recovery** after a RabbitMQ restart. What roles do `CachingConnectionFactory` and `RabbitAdmin` play?
+2. A durable queue can survive a broker restart yet consumers still fail. What components besides the queue must you inspect?
+3. Why is `@RabbitListener(queues = "jobs.work.q")` not enough to create the exchange, queue, and binding?
+4. When does `RabbitAdmin` auto-declare beans? Which `CachingConnectionFactory` cache mode supports this lazy auto-declaration?
+5. Upon connection loss, how does `AnonymousQueue` differ from a durable queue in lifecycle and data retention?
+6. What does a queue created at runtime via `AmqpAdmin.declareQueue(...)` need in order to be re-declared by `RabbitAdmin` after reconnect?
+7. When a queue exists but its binding is missing, is a publisher confirm enough to guarantee the consumer will receive the message?
+8. Why can changing `x-message-ttl` in code trigger `PRECONDITION_FAILED` from the broker? How should migrations or policies handle this?
+9. When a queue is deleted while the connection stays alive, why isn't `RabbitAdmin` guaranteed to recreate it immediately? When would you consider calling `initialize()`?
+10. Plan sequential tests for: broker loss, temporary-queue connection loss, missing binding, argument mismatch, and missing `configure` permissions.
 
-**Ghi nhớ:** Khai báo lại exchange, queue và binding là **khôi phục topology**, không phải phục hồi message hay đảm bảo transaction. Với Spring AMQP, cách thuận tiện nhất là để `RabbitAdmin` quản lý các bean `Declarable` và khai báo lại khi kết nối được tái lập. Cần đặc biệt chú ý queue tạm, declaration tạo thủ công, sự tương đương thuộc tính, quyền RabbitMQ và việc kiểm tra **đầy đủ exchange → binding → queue** sau sự cố.
+**Key takeaway:** Re-declaring exchanges, queues, and bindings is **topology recovery**, not message recovery or transaction safety. With Spring AMQP, the cleanest approach is having `RabbitAdmin` manage `Declarable` beans and re-declare them when connectivity returns. Pay close attention to ephemeral queues, manual declarations, attribute equivalence, RabbitMQ permissions, and verifying the **full exchange → binding → queue path** after an outage.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): kết nối lại và auto-declaration.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, `Declarables`, manual declaration, conditional declaration, mismatch và `redeclareManualDeclarations`.
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): quan hệ giữa `CachingConnectionFactory` và recovery của Java client.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): xử lý queue thiếu và `auto-delete` khi listener container khởi động.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable, exclusive, auto-delete, arguments và `PRECONDITION_FAILED`.
-- [RabbitMQ — AMQP Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts): exchange, queue, binding và quy tắc khai báo.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): reconnecting and auto-declaration.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, `Declarables`, manual declarations, conditional declarations, mismatches, and `redeclareManualDeclarations`.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): relationship between `CachingConnectionFactory` and Java client recovery.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): handling missing queues and `auto-delete` during listener container startup.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable, exclusive, auto-delete, arguments, and `PRECONDITION_FAILED`.
+- [RabbitMQ — AMQP Concepts](https://www.rabbitmq.com/tutorials/amqp-concepts): exchanges, queues, bindings, and declaration rules.

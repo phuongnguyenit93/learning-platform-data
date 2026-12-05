@@ -1,63 +1,63 @@
-# Đọc HTML bằng selector để loại menu và nội dung không liên quan
+# Reading HTML with Selectors to Exclude Menus and Irrelevant Content
 
-## Vì sao cần lọc HTML trước khi đưa vào RAG?
+## Why Filter HTML Before Feeding It into RAG?
 
-Trang HTML thường chứa nhiều nội dung ngoài phần người đọc cần: thanh điều hướng, menu, breadcrumb, sidebar, quảng cáo, lời mời đăng ký, khối bài viết liên quan, nút chia sẻ và footer. Nếu đưa toàn bộ văn bản trang vào pipeline RAG, những phần này có thể chiếm nhiều token, làm loãng embedding và khiến retriever trả về các đoạn không trả lời câu hỏi.
+HTML pages typically contain substantial content outside what a reader needs: navigation bars, menus, breadcrumbs, sidebars, ads, newsletter prompts, related-articles blocks, share buttons, and footers. If you feed the entire page text into a RAG pipeline, these sections consume extra tokens, dilute embeddings, and cause the retriever to return passages that fail to answer the question.
 
-Ví dụ, người dùng hỏi “Quy trình cấp lại API key gồm những bước nào?”. Trang tài liệu có thể chứa phần hướng dẫn chính, menu liệt kê hàng chục chủ đề, khối “bài viết mới nhất” và footer. Nếu các phần đó được nạp cùng nội dung chính, mô hình embedding có thể biểu diễn cả trang bằng nhiều chủ đề không liên quan. Khi chia chunk, menu hoặc footer còn có thể lặp lại ở nhiều đoạn và xuất hiện thường xuyên trong kết quả tìm kiếm.
+For example, suppose a user asks "What are the steps to reissue an API key?". The documentation page may contain the main guide, a menu listing dozens of topics, a "latest articles" block, and a footer. If those parts are ingested alongside the main content, the embedding model may represent the whole page across many unrelated topics. When chunked, menus or footers can also repeat across multiple segments and appear frequently in search results.
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), bước đọc HTML cần xác định đúng vùng nội dung, loại các thành phần giao diện và chuyển phần còn lại thành văn bản có thể truy nguyên. Spring AI sử dụng Document để mang nội dung cùng metadata qua các bước chia nhỏ, embedding và lưu vào vector store. Vì vậy, lọc HTML tốt ngay từ đầu giúp tăng chất lượng dữ liệu cho toàn bộ pipeline.
+In Retrieval-Augmented Generation (RAG) applications, the HTML reading step must pinpoint the right content area, strip UI boilerplate, and convert the remainder into traceable text. Spring AI uses `Document` to carry content along with metadata through chunking, embedding, and vector store persistence. Consequently, filtering HTML cleanly upfront improves data quality across the entire pipeline.
 
-Bài học này thuộc module **SPRING_AI_RAG**, tập trung xây dựng ứng dụng RAG bằng Spring AI, từ nạp và chia nhỏ tài liệu đến truy xuất, bổ sung ngữ cảnh, đánh giá câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **SPRING_AI_RAG** module, which focuses on building RAG applications with Spring AI—from document loading and splitting to retrieval, context augmentation, answer evaluation, source citation, data protection, pipeline observability, and cost optimization.
 
-## Luồng xử lý HTML trong pipeline RAG
+## HTML Processing Flow in a RAG Pipeline
 
-Có thể tách việc thu thập và phân tích HTML thành các bước có trách nhiệm rõ ràng:
+HTML collection and parsing can be separated into steps with clear responsibilities:
 
-1. **Thu thập trang:** tải HTML từ nguồn được phép, kiểm tra URL, giới hạn thời gian và kích thước phản hồi.
-2. **Phân tích cấu trúc:** dùng HTML parser để tạo cây DOM có thể truy vấn bằng CSS selector.
-3. **Chọn vùng nội dung:** xác định phần tử gốc như main article, article hoặc một selector riêng cho website.
-4. **Loại nội dung không liên quan:** xóa menu, header toàn cục, footer, sidebar, quảng cáo, nội dung liên quan và các phần tử không cần thiết.
-5. **Trích xuất và chuẩn hóa:** chuyển nội dung đã làm sạch thành văn bản; xử lý riêng bảng, liên kết, mã nguồn và cấu trúc heading nếu cần.
-6. **Tạo Document:** gắn tiêu đề, URI nguồn, vị trí mục và metadata khác.
-7. **Chia nhỏ và lập chỉ mục:** chia Document thành chunk, tạo embedding rồi lưu vào vector store.
+1. **Fetch the page:** download HTML from an allowed source, validate the URL, and enforce timeouts and response size limits.
+2. **Parse structure:** use an HTML parser to build a DOM tree queryable via CSS selectors.
+3. **Select content region:** locate a root element such as main article, article, or a website-specific selector.
+4. **Remove irrelevant content:** strip menus, global headers, footers, sidebars, ads, related links, and unnecessary elements.
+5. **Extract and normalize:** convert cleaned content into text; handle tables, links, source code, and heading structure separately when needed.
+6. **Create Document:** attach title, source URI, section location, and other metadata.
+7. **Chunk and index:** split Documents into chunks, generate embeddings, and store them in the vector store.
 
 ~~~mermaid
 flowchart TD
-    A[URL nguồn được cho phép] --> B[Tải HTML có giới hạn]
-    B --> C[Jsoup phân tích DOM]
-    C --> D[Chọn content root bằng selector]
-    D --> E[Loại menu, sidebar, quảng cáo và boilerplate]
-    E --> F[Trích xuất văn bản và cấu trúc]
-    F --> G[Tạo Spring AI Document và metadata]
-    G --> H[Chia thành chunk]
+    A[Allowed source URL] --> B[Fetch HTML with limits]
+    B --> C[Jsoup parses DOM]
+    C --> D[Select content root by selector]
+    D --> E[Remove menus, sidebars, ads, and boilerplate]
+    E --> F[Extract text and structure]
+    F --> G[Create Spring AI Document and metadata]
+    G --> H[Split into chunks]
     H --> I[Embedding]
     I --> J[(VectorStore)]
 ~~~
 
-HTML parser xử lý cấu trúc tài liệu, không tự quyết định phần nào có giá trị nghiệp vụ. Bộ selector và quy tắc làm sạch phải được thiết kế theo loại nguồn. Một selector đúng cho trang hướng dẫn kỹ thuật có thể không đúng với trang blog hoặc cổng tài liệu khác.
+An HTML parser processes document structure; it does not decide on its own which parts hold business value. Selectors and cleaning rules must be tailored to each source type. A selector that works for a technical documentation site may fail for a blog or another documentation portal.
 
-## CSS selector dùng để chọn và loại phần tử
+## CSS Selectors for Selecting and Excluding Elements
 
-CSS selector cho phép tìm phần tử theo tên thẻ, class, ID, thuộc tính và quan hệ giữa các phần tử. Một số mẫu thường dùng:
+CSS selectors locate elements by tag name, class, ID, attributes, and relationships between elements. Common patterns include:
 
-| Selector | Ý nghĩa |
+| Selector | Meaning |
 |---|---|
-| `main` | Phần tử main |
-| `article` | Phần tử article |
-| `main article` | Article nằm bên trong main |
-| `#content` | Phần tử có ID content |
-| `.article-body` | Phần tử có class article-body |
-| `nav, footer, aside` | Các phần tử khớp một trong các selector |
-| `[aria-hidden=true]` | Phần tử có thuộc tính aria-hidden bằng true |
-| `a[href]` | Liên kết có thuộc tính href |
-| `div.related-posts` | Div có class related-posts |
+| `main` | The main element |
+| `article` | The article element |
+| `main article` | Article located inside main |
+| `#content` | Element with ID content |
+| `.article-body` | Element with class article-body |
+| `nav, footer, aside` | Elements matching any of the selectors |
+| `[aria-hidden=true]` | Elements with attribute aria-hidden equal to true |
+| `a[href]` | Links having an href attribute |
+| `div.related-posts` | Div with class related-posts |
 
-Nên ưu tiên chọn vùng nội dung chính bằng selector hẹp và có ý nghĩa. Ví dụ, selector main article thường an toàn hơn selector body vì body chứa gần như toàn bộ giao diện. Với website có cấu trúc riêng, có thể dùng ID hoặc class ổn định như #documentation-content hay .manual-article.
+Prefer selecting the main content region with narrow, meaningful selectors. For instance, `main article` is generally safer than `body`, because `body` encompasses nearly the entire UI. For websites with custom layouts, use stable IDs or classes such as `#documentation-content` or `.manual-article`.
 
-Cũng cần phân biệt selector chọn vùng nội dung và selector loại phần tử. Selector thứ nhất xác định phần nào được giữ lại; selector thứ hai xác định phần nào phải xóa bên trong vùng đã chọn.
+Also distinguish between content-root selectors and exclusion selectors. The first defines what to keep; the second defines what to remove inside the selected region.
 
-Ví dụ, cấu trúc trang có thể trông như sau:
+For example, a page structure might look like this:
 
 ~~~html
 <body>
@@ -67,9 +67,9 @@ Ví dụ, cấu trúc trang có thể trông như sau:
   <div class="breadcrumb">...</div>
   <main>
     <article class="documentation">
-      <h1>Quản lý API key</h1>
+      <h1>Managing API Keys</h1>
       <div class="article-body">
-        <p>Nội dung hướng dẫn chính...</p>
+        <p>Main guide content...</p>
       </div>
       <aside class="related-posts">...</aside>
     </article>
@@ -78,13 +78,13 @@ Ví dụ, cấu trúc trang có thể trông như sau:
 </body>
 ~~~
 
-Với cấu trúc này, có thể chọn main article.documentation làm vùng gốc, sau đó loại aside.related-posts cùng các phần tử không thuộc nội dung chính. Nếu chọn body rồi chỉ xóa vài thành phần, rất dễ bỏ sót menu hoặc nội dung phụ được website thêm vào sau này.
+With this structure, you can select `main article.documentation` as the root region, then exclude `aside.related-posts` and other non-content elements. Selecting `body` and deleting only a few elements makes it easy to miss new menus or widgets added to the site later.
 
-## Phân tích HTML bằng Jsoup
+## Parsing HTML with Jsoup
 
-Jsoup là thư viện Java để phân tích HTML, duyệt DOM và truy vấn phần tử bằng CSS selector. Có thể dùng Jsoup trong một bộ nạp dữ liệu tùy chỉnh, sau đó tạo Document của Spring AI để tiếp tục pipeline.
+Jsoup is a Java library for parsing HTML, traversing the DOM, and querying elements with CSS selectors. You can use Jsoup inside a custom loader and then construct Spring AI `Document` objects to continue the pipeline.
 
-Ví dụ dưới đây nhận HTML đã được tải và URI nguồn đã được xác minh. Phần thu thập mạng được tách riêng để có thể áp dụng allowlist, timeout, giới hạn kích thước và kiểm soát redirect trước khi parser nhận dữ liệu.
+The example below accepts already-downloaded HTML and a verified source URI. Network fetching is separated so allowlists, timeouts, size limits, and redirect controls can be enforced before the parser sees the data.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -107,7 +107,7 @@ public class HtmlDocumentExtractor {
         Element root = page.selectFirst(contentSelector);
         if (root == null) {
             throw new IllegalArgumentException(
-                    "Không tìm thấy vùng nội dung: " + contentSelector);
+                    "Content region not found: " + contentSelector);
         }
 
         Element content = root.clone();
@@ -119,7 +119,7 @@ public class HtmlDocumentExtractor {
         String text = content.text().trim();
         if (text.isBlank()) {
             throw new IllegalArgumentException(
-                    "Vùng nội dung sau khi làm sạch đang rỗng");
+                    "Content region is empty after cleaning");
         }
 
         Element canonical = page.selectFirst(
@@ -141,7 +141,7 @@ public class HtmlDocumentExtractor {
 }
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~java
 String contentSelector = "main article.documentation";
@@ -170,42 +170,42 @@ Document document = extractor.extract(
 );
 ~~~
 
-Trong ví dụ, phương thức clone vùng nội dung trước khi xóa phần tử để không làm thay đổi DOM gốc. Sau đó, selector loại bỏ các phần tử không cần thiết trong bản sao. Việc lấy text chỉ diễn ra sau khi làm sạch để nội dung menu hoặc quảng cáo không đi vào Document.
+In the example, the method clones the content element before removing children so the original DOM stays intact. The exclusion selector then strips unwanted elements from the clone. Text extraction occurs only after cleaning so menu or ad text never enters the Document.
 
-Tên selector trong ví dụ chỉ phù hợp với website có cấu trúc tương ứng. Không nên áp dụng một danh sách loại bỏ cố định cho mọi nguồn. Ví dụ, thẻ nav có thể là menu toàn cục ở website này nhưng lại chứa mục lục hữu ích ở website khác. Hãy cấu hình quy tắc theo nguồn và kiểm tra kết quả trích xuất thực tế.
+The selector names in the example apply only to websites with a matching structure. Do not apply one fixed exclusion list to all sources. For example, a `nav` tag might be a global menu on one website yet hold a useful table of contents on another. Configure rules per source and inspect actual extraction output.
 
-## Chọn content root đúng cách
+## Choosing the Content Root Properly
 
-Chọn sai content root là lỗi có tác động lớn nhất. Nếu selector quá rộng, nội dung phụ lọt vào. Nếu selector quá hẹp, bài viết bị mất tiêu đề, bảng, ví dụ hoặc các phần giải thích quan trọng.
+Choosing the wrong content root is the highest-impact mistake. If the selector is too broad, boilerplate slips in. If it is too narrow, articles lose headings, tables, examples, or crucial explanations.
 
-Một số chiến lược:
+Several strategies:
 
-- **Trang tài liệu có cấu trúc rõ:** ưu tiên selector như main article, .documentation-content hoặc #article-content.
-- **Trang blog:** có thể chọn article .post-content và giữ tiêu đề, ngày xuất bản, tác giả ở metadata.
-- **Trang sản phẩm:** chọn vùng mô tả và thông số kỹ thuật, đồng thời loại khối đánh giá hoặc gợi ý nếu không thuộc phạm vi dữ liệu.
-- **Trang wiki:** chọn phần nội dung dưới vùng tiêu đề, giữ cấu trúc heading và liên kết nội bộ cần thiết.
-- **Nguồn nhiều mẫu trang:** định nghĩa cấu hình selector riêng theo host hoặc loại tài liệu.
+- **Well-structured documentation pages:** prefer selectors such as `main article`, `.documentation-content`, or `#article-content`.
+- **Blog pages:** select `article .post-content` and retain title, publish date, and author in metadata.
+- **Product pages:** select description and specification sections, while excluding reviews or recommendations if out of scope.
+- **Wiki pages:** select content beneath the title area, preserving heading hierarchy and needed internal links.
+- **Multi-template sources:** define separate selector configurations per host or document type.
 
-Nếu selector không tìm thấy vùng nội dung, nên đánh dấu tài liệu thất bại để xử lý lại hoặc cập nhật cấu hình. Không nên âm thầm fallback sang toàn bộ body vì có thể nạp cả menu và nội dung giao diện vào vector store.
+If a selector finds no content region, mark the document as failed for reprocessing or rule updates. Do not silently fall back to the entire `body`, as that risks ingesting full menus and UI chrome into the vector store.
 
-Một số website có nhiều phần tử khớp selector. Nếu dùng selectFirst, ứng dụng chỉ lấy phần tử đầu tiên. Nếu trang có nhiều bài viết hoặc nhiều vùng nội dung, hãy xác định rõ có cần lấy tất cả hay chỉ một vùng chính. Khi lấy nhiều vùng, cần tạo Document riêng hoặc ghép theo quy tắc có thể truy nguyên.
+Some pages have multiple elements matching a selector. If using `selectFirst`, the application captures only the first match. If a page contains multiple articles or content blocks, decide explicitly whether to capture all of them or just one primary block. When extracting multiple regions, create separate Documents or merge them according to traceable rules.
 
-## Xây dựng quy tắc loại nội dung không liên quan
+## Building Rules to Exclude Irrelevant Content
 
-Có thể chia các phần tử cần loại thành một số nhóm:
+Elements to exclude can be grouped into several categories:
 
-| Nhóm | Ví dụ selector | Lý do loại |
+| Group | Example Selectors | Reason to Exclude |
 |---|---|---|
-| Điều hướng | nav, .global-nav, .sidebar, .breadcrumb | Lặp lại giữa nhiều trang và không thuộc nội dung bài |
-| Khung trang | .site-header, .site-footer | Chứa logo, liên kết chung và thông tin bản quyền |
-| Quảng cáo | .advertisement, .sponsored, .ad-slot | Nội dung không thuộc tài liệu nghiệp vụ |
-| Nội dung phụ | .related-posts, .recommended, .social-share | Có thể làm nhiễu chủ đề của chunk |
-| Thành phần tương tác | script, style, noscript, template | Không phải văn bản hướng dẫn cần embedding |
-| Nội dung ẩn | [hidden], [aria-hidden=true] | Thường không hiển thị trong nội dung chính |
+| Navigation | `nav`, `.global-nav`, `.sidebar`, `.breadcrumb` | Repeats across many pages and is not part of article content |
+| Page chrome | `.site-header`, `.site-footer` | Contains logos, global links, and copyright notices |
+| Advertisements | `.advertisement`, `.sponsored`, `.ad-slot` | Content outside business documentation |
+| Secondary widgets | `.related-posts`, `.recommended`, `.social-share` | Can dilute chunk topic focus |
+| Interactive/non-text | `script`, `style`, `noscript`, `template` | Not instructional prose for embedding |
+| Hidden content | `[hidden]`, `[aria-hidden=true]` | Usually not rendered as visible main content |
 
-Không nên loại mọi phần tử có tên class chung chung như .content, .header hoặc .footer mà không kiểm tra cấu trúc thực tế. Một số bài viết có header bên trong article chứa tiêu đề và thông tin tác giả có giá trị. Nếu loại tất cả thẻ header, phần này có thể bị mất. Hãy ưu tiên class dành riêng cho khung trang như .site-header.
+Avoid excluding generic class names like `.content`, `.header`, or `.footer` without inspecting the actual DOM. Some articles place a `<header>` inside `<article>` containing the title and valuable author info. Excluding all `header` tags would strip that section. Prefer classes dedicated to page chrome such as `.site-header`.
 
-Các selector loại bỏ có thể được quản lý trong cấu hình theo nguồn:
+Exclusion selectors can be managed in per-source configuration:
 
 ~~~yaml
 app:
@@ -223,92 +223,92 @@ app:
             - ".advertisement"
 ~~~
 
-Đây là cấu hình riêng của ứng dụng, không phải thuộc tính Spring AI mặc định. Lớp cấu hình cần ánh xạ danh sách nguồn, kiểm tra host và selector hợp lệ, rồi truyền quy tắc đã được phê duyệt cho extractor.
+This is custom application configuration, not default Spring AI properties. A configuration class should map the source list, validate hosts and selectors, and pass approved rules to the extractor.
 
-## Giữ lại cấu trúc hữu ích của nội dung
+## Preserving Useful Content Structure
 
-Làm sạch HTML không có nghĩa là xóa mọi thứ ngoài đoạn văn thuần. Một trang tài liệu kỹ thuật có thể chứa tiêu đề, danh sách, bảng, đoạn mã và liên kết tham khảo. Các cấu trúc này có thể mang thông tin quan trọng cho RAG.
+Cleaning HTML does not mean stripping everything except plain paragraphs. A technical documentation page can contain headings, lists, tables, code blocks, and reference links. These structures often carry vital information for RAG.
 
-Với heading, có thể giữ tiêu đề và thứ tự phân cấp để chunk có ngữ cảnh. Ví dụ, đoạn “Thiết lập token” nên giữ tên mục cha “Xác thực API” nếu không thì người đọc có thể không hiểu đoạn trích đang nói đến loại token nào.
+For headings, preserve titles and hierarchical order so chunks retain context. For example, a paragraph on "Configuring tokens" should keep the parent section name "API Authentication"; otherwise a reader may not know which token type the excerpt refers to.
 
-Với bảng, gọi text() có thể nối nội dung các ô thành một chuỗi, làm mất quan hệ giữa tiêu đề cột và giá trị. Nên duyệt table, tr, th và td để chuyển bảng sang dạng Markdown hoặc văn bản có nhãn cột trước khi đưa vào Document. Với mã nguồn, giữ nguyên khoảng trắng và dấu xuống dòng; không dùng một bước chuẩn hóa làm hỏng cấu trúc code.
+For tables, calling `text()` can concatenate cell contents into one string, losing row/column associations. Traverse `table`, `tr`, `th`, and `td` to convert tables into Markdown or column-labeled text before putting them into a Document. For source code, preserve whitespace and newlines; avoid normalization steps that corrupt code formatting.
 
-Liên kết cũng cần cân nhắc. Nếu anchor chứa nội dung có ích, giữ phần text. Nếu URL đích là nguồn cần dẫn, lưu URL đã chuẩn hóa vào metadata hoặc tạo một bản ghi liên kết riêng. Không đưa query string chứa token hoặc thông tin xác thực vào văn bản trích xuất.
+Links also require care. If anchor text carries useful meaning, keep the text. If the target URL is a source needing citation, store the normalized URL in metadata or record it separately. Do not include query strings containing tokens or credentials in extracted text.
 
-Jsoup phân tích HTML tĩnh và không chạy JavaScript như trình duyệt. Với trang ứng dụng đơn trang (SPA) mà nội dung chỉ được tải sau khi thực thi JavaScript, HTML ban đầu có thể chỉ chứa một shell rỗng. Khi đó cần dùng API dữ liệu chính thức của website, một nguồn export được phép hoặc cơ chế render có kiểm soát để lấy DOM đã hiển thị. Không nên giả định Jsoup sẽ tự tải dữ liệu được tạo bởi JavaScript.
+Jsoup parses static HTML and does not execute JavaScript like a browser. For Single-Page Applications (SPAs) where content loads only after JavaScript execution, initial HTML may contain only an empty shell. In those cases, use the site's official data API, an approved export source, or a controlled rendering mechanism to obtain the rendered DOM. Do not assume Jsoup will load JavaScript-generated data.
 
-## Thu thập HTML an toàn trước khi parse
+## Fetching HTML Safely Before Parsing
 
-Parser chỉ xử lý chuỗi HTML được cung cấp. Nếu ứng dụng tự tải URL do người dùng gửi, bước thu thập phải kiểm soát độc lập để tránh SSRF và tải nội dung ngoài dự kiến.
+The parser only processes the provided HTML string. If the application fetches user-submitted URLs, the fetch step must enforce independent controls to prevent SSRF and unintended downloads.
 
-Một quy trình thu thập an toàn nên:
+A safe fetching workflow should:
 
-- Chỉ chấp nhận host hoặc domain nằm trong allowlist do ứng dụng quản lý.
-- Chỉ cho phép scheme phù hợp, thường là HTTPS; từ chối scheme không cần thiết.
-- Kiểm tra DNS và địa chỉ IP đích, chặn loopback, link-local, private network hoặc địa chỉ metadata của nền tảng khi không được phép.
-- Kiểm tra lại đích sau redirect và giới hạn số lần redirect.
-- Đặt connect timeout, read timeout và giới hạn kích thước response.
-- Chỉ chấp nhận content type phù hợp như text/html và xử lý charset rõ ràng.
-- Giới hạn tốc độ tải, số trang và độ sâu crawl để tránh gây tải cho nguồn.
-- Không chuyển cookie, Authorization header hoặc thông tin xác thực nội bộ sang domain khác khi redirect.
+- Accept only hosts or domains on an application-managed allowlist.
+- Allow only appropriate schemes, typically HTTPS; reject unnecessary schemes.
+- Validate DNS and target IP addresses, blocking loopback, link-local, private networks, or cloud metadata addresses unless permitted.
+- Re-validate destinations after redirects and cap redirect hops.
+- Set connect timeouts, read timeouts, and maximum response sizes.
+- Accept only appropriate content types such as `text/html` and handle charsets explicitly.
+- Enforce rate limits, page counts, and crawl depth to avoid overloading sources.
+- Never forward cookies, `Authorization` headers, or internal credentials to a different domain on redirect.
 
-Nếu nguồn tài liệu được cấu hình sẵn bởi quản trị viên, vẫn cần kiểm tra URL và quyền truy cập trước khi tải. Không lấy selector, host hoặc URL đích từ nội dung HTML vừa tải rồi dùng chúng để mở kết nối tùy ý.
+Even when document sources are pre-configured by administrators, still validate URLs and access permissions before downloading. Never extract selectors, hosts, or target URLs from downloaded HTML and use them to open arbitrary outbound connections.
 
-## Tạo nhiều Document và chia chunk
+## Creating Multiple Documents and Chunking
 
-Một trang có thể chứa nhiều phần nội dung độc lập. Ví dụ, một trang hướng dẫn có thể có mục “Cấu hình”, “Xử lý lỗi” và “Giới hạn”. Tùy mục tiêu truy xuất, ứng dụng có thể tạo một Document cho toàn bài rồi chia nhỏ, hoặc tạo Document riêng cho từng mục để metadata section rõ ràng hơn.
+One page may contain several independent sections. For example, a guide page might have sections for "Configuration", "Error Handling", and "Rate Limits". Depending on retrieval needs, the application can create one Document for the whole article and split it, or create a separate Document per section for cleaner section metadata.
 
-Khi tạo Document, nên gắn metadata như title, source URI, section path và document version. Sau khi chia nhỏ, mỗi chunk phải giữ các trường nguồn để có thể dẫn citation. Nếu một chunk thuộc nhiều mục hoặc trải qua nhiều trang, metadata cần phản ánh phạm vi thực tế.
+When creating Documents, attach metadata such as title, source URI, section path, and document version. After chunking, every chunk must retain source fields so citations can be generated. If a chunk spans multiple sections or pages, metadata must reflect the actual span.
 
 ~~~mermaid
 flowchart LR
-    A[HTML đã lọc] --> B[Document theo bài hoặc mục]
-    B --> C[Metadata nguồn và vị trí]
+    A[Filtered HTML] --> B[Documents per article or section]
+    B --> C[Source and location metadata]
     C --> D[TextSplitter]
-    D --> E[Chunk có metadata]
+    D --> E[Chunks with metadata]
     E --> F[Embedding]
     F --> G[(VectorStore)]
 ~~~
 
-Việc chia chunk nên diễn ra sau khi loại boilerplate. Nếu chia trước rồi mới lọc, menu hoặc footer có thể đã bị nhân bản trong nhiều chunk và làm tốn công xử lý. Sau khi ingest, nên kiểm tra một số chunk đại diện để xác nhận chúng có nội dung đầy đủ, không còn menu lặp lại và metadata nguồn không bị mất.
+Chunking should happen after removing boilerplate. Splitting first and filtering later duplicates menus or footers across many chunks and wastes processing. After ingestion, inspect representative chunks to verify they contain complete content, no repeated menus, and intact source metadata.
 
-## Đánh giá chất lượng bộ lọc HTML
+## Evaluating HTML Filter Quality
 
-Không nên đánh giá extractor chỉ bằng việc nó chạy không lỗi. Cần kiểm tra nội dung đầu ra so với trang nguồn và đo tác động lên chất lượng truy xuất.
+Do not judge an extractor solely by whether it runs without throwing exceptions. Compare output content against the source page and measure its impact on retrieval quality.
 
-Có thể xây dựng bộ kiểm tra cho từng mẫu website:
+You can build checks per site template:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Outcome |
 |---|---|
-| Content root | Tìm thấy đúng một vùng nội dung hoặc đúng số vùng được cấu hình |
-| Tiêu đề | Giữ lại tiêu đề bài viết và metadata title |
-| Boilerplate | Không còn menu, sidebar, footer hoặc quảng cáo không liên quan |
-| Nội dung chính | Không mất đoạn văn, danh sách, heading và ví dụ cần thiết |
-| Bảng và code | Giữ quan hệ hàng/cột và định dạng có ý nghĩa |
-| URI nguồn | Trỏ đến nguồn chuẩn, không chứa credential |
-| Nội dung rỗng | Được phát hiện và ghi nhận là lỗi ingest |
-| Metadata | Được bảo toàn sau khi tạo Document và chia chunk |
+| Content root | Found exactly one content region or the configured count |
+| Title | Retained article title and title metadata |
+| Boilerplate | No remaining menus, sidebars, footers, or irrelevant ads |
+| Main content | No lost paragraphs, lists, headings, or essential examples |
+| Tables and code | Retained row/column relationships and meaningful formatting |
+| Source URI | Points to canonical source without credentials |
+| Empty content | Detected and logged as an ingest error |
+| Metadata | Preserved after Document creation and chunking |
 
-Nên lưu một số trang HTML mẫu đã được phép sử dụng cùng kết quả trích xuất mong đợi để phát hiện khi website thay đổi DOM. Khi selector không còn khớp, hệ thống nên đưa tài liệu vào hàng đợi lỗi hoặc cảnh báo, thay vì lặng lẽ nạp toàn bộ trang.
+Save a few permitted sample HTML pages alongside their expected extraction outputs to detect when a website changes its DOM. When a selector stops matching, route the document to an error queue or alert rather than silently ingesting the entire page.
 
-Ở cấp RAG, so sánh chất lượng truy xuất trước và sau khi làm sạch: tỷ lệ chunk có liên quan trong top K, độ chính xác của nguồn được dẫn và tỷ lệ câu trả lời bị nhiễu bởi nội dung giao diện. Theo dõi số ký tự hoặc token giảm sau khi loại boilerplate cũng giúp nhận ra selector quá rộng hoặc quá hẹp, nhưng chỉ số nhỏ hơn không tự chứng minh chất lượng tốt hơn.
+At the RAG level, compare retrieval quality before and after cleaning: relevant chunk ratio in top K, citation accuracy, and rate of answers polluted by UI text. Tracking character or token reduction after boilerplate removal also helps spot overly broad or overly narrow selectors, though smaller volume alone does not prove higher quality.
 
-## Quan sát và xử lý lỗi ingest
+## Observability and Ingest Error Handling
 
-Nên ghi nhận trạng thái theo từng URL hoặc tài liệu: thời điểm tải, HTTP status, content type, content length, selector được dùng, số phần tử bị loại, độ dài văn bản sau lọc, số chunk tạo ra và lỗi nếu có. Những chỉ số này giúp phát hiện website thay đổi cấu trúc, selector sai hoặc nội dung trả về bất thường.
+Record status per URL or document: fetch timestamp, HTTP status, content type, content length, selector used, number of removed elements, post-filter text length, chunk count, and any errors. These metrics help spot website layout changes, broken selectors, or anomalous responses.
 
-Không ghi toàn bộ HTML hay nội dung nhạy cảm vào log mặc định. Có thể ghi source ID, host đã chuẩn hóa, selector ID, số lượng phần tử và mã lỗi. Nếu cần lưu HTML để điều tra, hãy áp dụng giới hạn lưu trữ, quyền truy cập và chính sách xóa.
+Do not write full HTML or sensitive content to default logs. Log source ID, normalized host, selector ID, element counts, and error codes. If storing raw HTML for debugging, enforce retention limits, access controls, and deletion policies.
 
-Các lỗi thường gặp:
+Common errors:
 
-- **Không tìm thấy content root:** selector đã lỗi thời hoặc website thay đổi DOM. Đưa URL vào trạng thái lỗi để cập nhật quy tắc.
-- **Văn bản sau lọc rỗng:** selector loại bỏ quá nhiều phần tử hoặc vùng nội dung không có trong HTML ban đầu.
-- **Menu vẫn xuất hiện:** selector loại bỏ chưa bao phủ class mới hoặc menu nằm bên trong content root.
-- **Mất tiêu đề bài:** chọn vùng quá hẹp hoặc selector loại bỏ trùng với header nội dung.
-- **Bảng bị dính chữ:** cần chuyển đổi cấu trúc bảng trước khi gọi text().
-- **Thiếu nội dung của SPA:** HTML ban đầu không chứa nội dung được render bằng JavaScript.
-- **Trang bị tải quá lớn hoặc quá lâu:** cần giới hạn kích thước, timeout, redirect và tốc độ thu thập.
+- **Content root not found:** selector is outdated or the site changed its DOM. Mark the URL as failed to update rules.
+- **Text empty after filtering:** exclusion selector removed too many elements or content was missing from initial HTML.
+- **Menus still appearing:** exclusion selector missed new classes or the menu sits inside the content root.
+- **Missing article title:** selected region is too narrow or exclusion selector matched the content header.
+- **Table cells mashed together:** convert table structure before calling `text()`.
+- **Missing SPA content:** initial HTML lacks JavaScript-rendered content.
+- **Pages too large or slow to fetch:** enforce size limits, timeouts, redirect caps, and crawl rate limits.
 
-## Ghi nhớ
+## Key Takeaways
 
-Đọc HTML cho RAG cần chọn đúng vùng nội dung bằng CSS selector, loại các thành phần giao diện không liên quan rồi mới chuyển phần văn bản còn lại thành Spring AI Document. Hãy cấu hình selector theo từng nguồn, giữ lại heading, bảng, code và metadata có giá trị, đồng thời kiểm soát an toàn ở bước tải trang. Chất lượng ingest cần được xác minh bằng mẫu HTML và kết quả chunk thực tế; nếu bộ lọc sai, embedding và truy xuất phía sau sẽ kế thừa nhiễu hoặc phần nội dung bị mất.
+Reading HTML for RAG requires selecting the right content region with CSS selectors, stripping irrelevant UI elements, and only then turning the remaining text into Spring AI `Document` objects. Configure selectors per source, preserve valuable headings, tables, code, and metadata, and enforce safety controls during fetching. Ingestion quality must be verified with sample HTML and real chunk outputs; if the filter is wrong, downstream embeddings and retrieval inherit the noise or missing content.

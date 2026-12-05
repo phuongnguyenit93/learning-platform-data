@@ -1,70 +1,70 @@
-# Tối ưu cache danh mục và resource với phạm vi quyền phù hợp
+# Optimizing Catalog and Resource Caching with Proper Permission Scoping
 
-Một ứng dụng **Spring AI MCP** thường kết nối nhiều MCP Servers và liên tục hỏi `tools/list`, `resources/list` hoặc `resources/read` để xây dựng ngữ cảnh cho `ChatClient`. Khi lượng người dùng và số phiên tăng, việc tải lại cùng một danh mục công cụ, JSON Schema hoặc tài liệu tham khảo ở mọi lượt chat gây tăng độ trễ, lưu lượng HTTP/STDIO, CPU và chi phí xử lý. Cache có thể giảm các chi phí này, nhưng cache thiết kế sai dễ tạo lỗi nghiêm trọng hơn: **danh mục công cụ của người dùng có quyền cao bị cấp cho người dùng khác, nội dung resource của tenant alpha xuất hiện trong context của tenant beta, hoặc quyền đã bị thu hồi vẫn được sử dụng nhờ bản cache cũ**.
+A **Spring AI MCP** application often connects to multiple MCP Servers and repeatedly calls `tools/list`, `resources/list`, or `resources/read` to build context for `ChatClient`. As users and sessions scale, re-fetching the same tool catalog, JSON Schemas, or reference documents on every chat turn increases latency, HTTP/STDIO traffic, CPU load, and processing cost. Caching can cut these costs, yet poorly scoped caches create far worse bugs: **a privileged user's tool catalog handed to another user, tenant alpha's resource content leaking into tenant beta's context, or revoked permissions remaining usable via a stale cache entry**.
 
-Bài học thuộc chương **Quan sát hệ thống và tối ưu hiệu năng** của module **SPRING_AI_MCP**. Trong module, Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI truy cập **tools, resources và prompts** thông qua hợp đồng thống nhất; người học xây MCP Server/Client, tích hợp `ChatClient`, chọn transport, bảo vệ quyền truy cập và kiểm thử lỗi gọi công cụ. Ở bài này, chúng ta thiết kế **cache cho danh mục và nội dung resource** có giới hạn độ mới, phân vùng theo phạm vi quyền và có khả năng kiểm chứng hiệu quả bằng số liệu.
+This lesson belongs to the **Observability and Performance Optimization** chapter of the **SPRING_AI_MCP** module. In this module, Spring AI implements the Model Context Protocol (MCP) so AI applications access **tools, resources, and prompts** under a unified contract; learners build MCP Servers/Clients, integrate `ChatClient`, select transports, enforce access control, and test tool-call failures. Here, we design **catalog and resource content caches** bounded in freshness, partitioned by permission scope, and verifiable through metrics.
 
-> **Nguyên tắc xuyên suốt:** Cache có thể tiết kiệm việc **khám phá metadata** hoặc **tải lại nội dung đã được phép xem**. Cache **không** phải bằng chứng rằng một principal còn quyền trong lần truy cập hiện tại, và **không thay thế việc phân quyền trực tiếp tại MCP Server** mỗi khi gọi `tools/call` hoặc `resources/read`.
+> **Core principle:** Caching can save **metadata discovery** or **re-fetching already-authorized content**. A cache hit is **not** proof that a principal still holds permission on the current access, and **never replaces direct authorization on the MCP Server** for every `tools/call` or `resources/read`.
 
-> **Lưu ý tương thích:** Cơ chế đăng ký tool, `ToolCallbackProvider`, các callback từ danh mục MCP, notifications và API transport có thể khác giữa các bản Spring AI, MCP Java SDK và protocol version. Mỗi ví dụ đặt tên schema/cache tại tầng ứng dụng đều được ghi rõ; không giả định Spring AI tự bật cache catalogue hoặc MCP mặc định hỗ trợ HTTP ETag cho mọi JSON-RPC request. Kiểm tra **negotiated protocol version** và capabilities thật trước khi triển khai.
+> **Compatibility note:** Tool registration, `ToolCallbackProvider`, MCP catalog callbacks, notifications, and transport APIs can differ across Spring AI, MCP Java SDK, and protocol versions. Every application-level cache or schema name shown here is explicitly labeled; never assume Spring AI turns on catalog caching automatically or that MCP supports HTTP ETag on every JSON-RPC request by default. Check your **negotiated protocol version** and live capabilities before implementing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cache của MCP Client/Host**, cache ở MCP Server, cache dữ liệu nghiệp vụ và HTTP/proxy cache.
-2. Xác định những dữ liệu có thể cache: danh mục `tools`, `resources`, `prompts`, schema, nội dung tài liệu và những dữ liệu **không nên cache**.
-3. Thiết kế cache key bao gồm **server identity, tenant, principal, quyền hiệu lực, policy revision, protocol/capability và định danh đối tượng** khi cần.
-4. Phân biệt cache hit với **quyền hiện còn hợp lệ**; luôn có authorization ở điểm thực thi và điểm trả dữ liệu.
-5. Chọn TTL và giới hạn staleness theo mức độ nhạy cảm, thay đổi nội dung và chính sách thu hồi quyền.
-6. Kết hợp các notifications `listChanged`, `resources/updated`, subscribe và reconnect với invalidation khi phiên bản hỗ trợ.
-7. Quản lý catalogue thay đổi nhưng `ChatClient` vẫn giữ ToolCallbacks cũ; phát hiện sự lệch giữa cache danh mục và công cụ model có thể gọi.
-8. Tránh cross-tenant leak, cache poisoning, token/PII leak, thundering herd và dùng stale dữ liệu sai.
-9. Viết Java cache abstraction/test độc lập SDK trước khi nối vào MCP Client hoặc Server adapter.
-10. Đo hit/miss, backend calls, p95/p99 latency, invalidation lag, stale-hit rate và lỗi phân quyền.
-11. Kiểm thử STDIO và Streamable HTTP với các kịch bản đổi quyền, cập nhật tài liệu, nhiều principal và mất notifications.
-12. Hoàn thiện một **cache policy và báo cáo nghiệm thu có bằng chứng** cho từng nhóm dữ liệu.
+1. Distinguish **MCP Client/Host caches**, MCP Server caches, business data caches, and HTTP/proxy caches.
+2. Identify what can be cached—`tools`, `resources`, and `prompts` catalogs, schemas, document contents—and what **must not be cached**.
+3. Design cache keys carrying **server identity, tenant, principal, effective permissions, policy revision, protocol/capabilities, and object identity** where needed.
+4. Separate cache hits from **currently valid permissions**; always enforce authorization at execution and delivery points.
+5. Choose TTLs and staleness bounds based on sensitivity, content churn, and permission revocation policies.
+6. Combine `listChanged`, `resources/updated`, subscriptions, and reconnects with invalidation when supported by your version.
+7. Handle catalog updates while `ChatClient` holds stale `ToolCallback` instances; detect drift between cached catalogs and model-callable tools.
+8. Prevent cross-tenant leaks, cache poisoning, token/PII leaks, thundering herds, and unsafe stale serving.
+9. Write SDK-independent Java cache abstractions and unit tests before wiring into MCP Client or Server adapters.
+10. Measure hit/miss rates, backend calls, p95/p99 latency, invalidation lag, stale-serve rates, and authorization denials.
+11. Test STDIO and Streamable HTTP under permission changes, document updates, multi-principal traffic, and dropped notifications.
+12. Complete a **cache policy and evidence-backed acceptance report** for every data class.
 
-Kết quả mong đợi: các lần đọc hợp lệ cùng phạm vi quyền có thể tái sử dụng bản cache còn mới; thay đổi quyền, tenant, danh mục hoặc resource không khiến Client phục vụ nội dung sai người; mọi lệnh hành động vẫn được Server kiểm tra quyền.
+Expected outcome: valid reads within the same permission scope reuse fresh cache entries; changes to permissions, tenants, catalogs, or resources never serve content to the wrong user; every action command is still authorized by the Server.
 
-## 2. Case study: ba MCP Servers, hai tenant
+## 2. Case Study: Three MCP Servers, Two Tenants
 
-Giả sử `ChatClient` của hệ thống chăm sóc khách hàng kết nối ba Servers:
+Suppose a customer support `ChatClient` connects to three Servers:
 
-| MCP Server | Công bố | Nhóm người dùng | Độ nhạy cảm |
+| MCP Server | Exposes | User Group | Sensitivity |
 | --- | --- | --- | --- |
-| `orders-mcp` | `lookup_order_status`, `tools/list`, resource hướng dẫn đơn hàng | Nhân viên tenant alpha/beta | Đơn hàng và tình trạng đơn riêng tư |
-| `support-mcp` | `create_support_ticket`, `get_ticket_status`, prompt hỗ trợ | Operator có scope/approval | Có hành động ghi và quyền riêng |
-| `policies-mcp` | `resources/list`, `resources/read` chính sách công khai và nội bộ | Public/nhân viên theo tenant | Tài liệu công khai hoặc theo tổ chức |
+| `orders-mcp` | `lookup_order_status`, `tools/list`, order guide resources | Staff in tenants alpha/beta | Private orders and order statuses |
+| `support-mcp` | `create_support_ticket`, `get_ticket_status`, support prompts | Operators with scope/approval | Write actions and privileged access |
+| `policies-mcp` | `resources/list`, `resources/read` for public and internal policies | Public / tenant staff | Public or organization-scoped docs |
 
-Principal mẫu:
+Sample principals:
 
-- `alice` thuộc tenant `alpha`, có `orders:read` và `policies:read`.
-- `bob` thuộc tenant `beta`, có `orders:read` và `policies:read` nhưng **không được xem dữ liệu alpha**.
-- `operator-alpha` có thêm `tickets:write` cùng approval.
-- `support-chat-service` là OAuth Client Credentials principal; không tự đại diện Alice hoặc Bob nếu chưa có delegation đáng tin cậy.
+- `alice` belongs to tenant `alpha`, holding `orders:read` and `policies:read`.
+- `bob` belongs to tenant `beta`, holding `orders:read` and `policies:read`—but **must never read alpha data**.
+- `operator-alpha` additionally holds `tickets:write` with approval.
+- `support-chat-service` is an OAuth Client Credentials principal; it does not impersonate Alice or Bob without trusted delegation.
 
-Một resource ví dụ: `policy://alpha/shipping/current`. Khi Alice đọc, cache có thể giữ nội dung để tránh gọi Server lần nữa. Nếu Bob gửi chính URI đó, Server và Host phải **từ chối hoặc không phục vụ nội dung alpha**, ngay cả khi nội dung đã nằm trong bộ nhớ.
+Example resource: `policy://alpha/shipping/current`. When Alice reads it, the cache may retain the content to avoid calling the Server again. If Bob requests that exact URI, the Server and Host must **deny or refuse to serve alpha content**, even if that content already sits in memory.
 
-### Hai loại cache cần tách biệt
+### Two Caches That Must Stay Separate
 
-**Cache danh mục** trả lời: “Những tool/resource/prompt nào được Client biết và có thể quảng bá cho model?” Ví dụ `tools/list` và JSON Schema của `lookup_order_status`.
+**Catalog cache** answers: “Which tools/resources/prompts are known to the Client and advertise-ready for the model?” For example, `tools/list` and the JSON Schema of `lookup_order_status`.
 
-**Cache nội dung** trả lời: “Nội dung của resource có URI cụ thể là gì?” Ví dụ phần văn bản của `resources/read(policy://alpha/shipping/current)`.
+**Content cache** answers: “What is the body of a resource at a specific URI?” For example, the text returned by `resources/read(policy://alpha/shipping/current)`.
 
-Hai loại cache có **đơn vị key, thời gian sống và nguyên nhân invalidation khác nhau**. Không xóa nhòa chúng thành một danh sách “MCP cache”.
+These two caches have **different key units, lifetimes, and invalidation triggers**. Never blur them together into one generic “MCP cache.”
 
-## 3. Cache nằm ở đâu trong luồng Spring AI MCP?
+## 3. Where Does Caching Sit in the Spring AI MCP Flow?
 
 ```mermaid
 flowchart LR
     U["User / Service"] --> H["Spring AI Host<br/>ChatClient"]
     H --> HC["Host cache<br/>catalog + content"]
     HC --> C["MCP Client<br/>real protocol"]
-    C -->|"STDIO hoặc Streamable HTTP"| S["MCP Server"]
+    C -->|"STDIO or Streamable HTTP"| S["MCP Server"]
     S --> SC["Server metadata/content cache"]
     SC --> B["Business backend / DB"]
-    S --> P["Server AuthZ<br/>mỗi call/read"]
+    S --> P["Server AuthZ<br/>every call/read"]
     P --> S
     H -.-> O["Metrics / Tracing"]
     C -.-> O
@@ -72,79 +72,79 @@ flowchart LR
     SC -.-> O
 ```
 
-| Vị trí | Có thể cache | Ranh giới tin cậy | Rủi ro |
+| Location | Can Cache | Trust Boundary | Risk |
 | --- | --- | --- | --- |
-| **Spring AI Host** | Model-visible tool definitions, MCP catalogue snapshots, resource content đã chọn | Người dùng/chat session và policy của Host | Dùng cùng callback hoặc prompt context cho nhiều người dùng khác quyền |
-| **MCP Client connection** | `tools/list`/`resources/list`/`prompts/list` đã tải; đôi khi content | Scope của một Server connection và credentials tương ứng | Reuse connection/token sai principal hoặc cache cũ khi reconnect |
-| **MCP Server** | Tool metadata, resource catalog, pre-rendered nội dung | Authorization tại Server; tenant/object ACL | Cache key bỏ tenant hoặc permission |
-| **Business service/DB layer** | Dữ liệu đọc, bản dịch, policy snapshot, materialized view | Transaction và object-level ACL | Trả dữ liệu cũ hoặc đã bị thu hồi quyền |
-| **HTTP gateway/CDN** | Chỉ phản hồi công khai đủ điều kiện và cấu hình tường minh | HTTP caching semantics, headers, user separation | Chia sẻ private response của Bearer requests |
-| **LLM/ChatMemory** | Không được mặc định xem là resource cache | Nội dung đi vào ngữ cảnh model | Dữ liệu đã stale hoặc thuộc người khác tồn tại trong lịch sử chat |
+| **Spring AI Host** | Model-visible tool definitions, MCP catalog snapshots, selected resource contents | User/chat session and Host policy | Reusing the same callbacks or prompt context across users with different permissions |
+| **MCP Client connection** | Fetched `tools/list`/`resources/list`/`prompts/list`; occasionally content | Scope of one Server connection and its credentials | Reusing connection/token for wrong principal or keeping stale cache on reconnect |
+| **MCP Server** | Tool metadata, resource catalog, pre-rendered content | Server authorization; tenant/object ACLs | Cache key omitting tenant or permissions |
+| **Business service/DB layer** | Read data, translations, policy snapshots, materialized views | Transactions and object-level ACLs | Serving stale or revoked-access data |
+| **HTTP gateway/CDN** | Only eligible, explicitly configured public responses | HTTP caching semantics, headers, user isolation | Sharing private responses from Bearer-authenticated requests |
+| **LLM/ChatMemory** | Must not be treated as a resource cache by default | Content entering model context | Stale or cross-user data lingering in chat history |
 
-**Chỉ một lớp cache hiệu quả** có thể đã đủ. Nhiều lớp cùng cache mà thiếu thống nhất invalidation sẽ làm tăng khó khăn truy vết: Server vừa cập nhật tài liệu nhưng Client, Host hoặc gateway tiếp tục cung cấp snapshot cũ.
+**A single well-placed cache layer** is often enough. Stacking multiple uncoordinated caches without unified invalidation makes debugging painful: the Server updates a document while the Client, Host, or gateway keeps serving old snapshots.
 
-### Những điều không nên đánh đồng
+### Things That Must Never Be Equated
 
 ```text
 MCP session ID != OAuth access token.
 Cache hit != authorization ALLOW.
-Tool xuất hiện trong tools/list != được phép tools/call.
-Resource URI có trong resources/list != được phép resources/read.
-HTTP 200 != tool execution thành công.
-OAuth token còn hạn != quyền không thể bị thu hồi.
-Model-visible tool definitions != catalog authoritative tại Server.
+Tool present in tools/list != allowed to call tools/call.
+Resource URI present in resources/list != allowed to read resources/read.
+HTTP 200 != tool execution succeeded.
+Unexpired OAuth token != permissions cannot be revoked.
+Model-visible tool definitions != authoritative Server catalog.
 ```
 
-## 4. Danh mục MCP nào được phép cache?
+## 4. Which MCP Catalogs May Be Cached?
 
-Bản `initialize` và các capability declarations tạo nền để biết Server hỗ trợ gì. Không nên lưu catalogue của một phiên **mà không gắn với version/capability/identity**.
+The `initialize` response and capability declarations establish what the Server supports. Never persist a session's catalog **without binding it to version, capabilities, and identity**.
 
-| Danh mục | Nội dung có thể tái sử dụng | Cần xác minh |
+| Catalog | Reusable Metadata | Must Verify |
 | --- | --- | --- |
-| `tools/list` | Tool name, description, input schema, annotations theo version | Server identity, quyền công bố tool, danh mục đổi, schema đổi |
-| `resources/list` | Resource URI, name, MIME, mô tả | Danh sách phụ thuộc principal/tenant không? |
-| `resources/templates/list` | URI templates khi Server/version hỗ trợ | Không tự suy mọi URI thuộc template đều được phép đọc |
-| `prompts/list` | Prompt names, description, arguments | Prompt catalog có lọc theo role không? |
-| `initialize` response | Server capabilities, info và negotiated version trong phiên | Reconnect phải thương lượng lại; không dùng snapshot cũ thay handshake |
-| `listChanged` notification | Tín hiệu danh mục thay đổi | Event có đáng tin, đã được quảng bá hỗ trợ, Client đã refresh chưa? |
+| `tools/list` | Tool name, description, input schema, annotations per version | Server identity, permission to expose tool, catalog/schema changes |
+| `resources/list` | Resource URI, name, MIME type, description | Does the list vary by principal/tenant? |
+| `resources/templates/list` | URI templates when supported by Server/version | Never assume every URI matching a template is readable |
+| `prompts/list` | Prompt names, descriptions, arguments | Is the prompt catalog role-filtered? |
+| `initialize` response | Server capabilities, info, and negotiated session version | Reconnects must renegotiate; never skip handshake via old snapshots |
+| `listChanged` notification | Signal that catalog changed | Is the event trusted, advertised, and refreshed by Client? |
 
-**Không cache một response `initialize` rồi bỏ qua initialize của kết nối mới.** Có thể lưu metadata để quan sát hoặc tối ưu UI trong thời gian chuẩn bị, nhưng **MCP Client vẫn phải hoàn tất protocol lifecycle** với Server hiện tại theo version.
+**Never cache an `initialize` response to skip `initialize` on a new connection.** You may retain metadata for observability or UI preparation, yet **the MCP Client must complete the protocol lifecycle** with the active Server for its version.
 
-### Cache danh mục không phải quyền
+### Catalog Caching Is Not Authorization
 
-Một Server có thể trả cùng `tools/list` cho mọi user, nhưng mỗi `tools/call` có policy riêng. Một Server khác có thể trả catalogue **lọc theo principal**. Thiết kế cache phải tính tới cả hai:
+One Server may return the identical `tools/list` to every user while enforcing per-user policies on `tools/call`. Another Server may return a **principal-filtered** catalog. Your cache design must handle both:
 
-- Nếu Server cam kết catalogue công khai, ổn định và không tiết lộ dữ liệu nhạy cảm, có thể cân nhắc cache chung phần **metadata thực sự public**.
-- Nếu kết quả phụ thuộc scopes/tenant/subject, phải cache **theo authorization partition** hoặc không cache.
-- Ngay cả khi catalogue cache public, **MCP Server luôn kiểm lại quyền trên hành động thực**.
+- If a Server guarantees a stable public catalog revealing no sensitive metadata, sharing truly **public metadata** may be acceptable.
+- If results depend on scopes, tenant, or subject, cache **per authorization partition** or disable caching.
+- Even when catalog metadata is cached publicly, **the MCP Server always re-checks permissions on real execution**.
 
-Không dùng thông tin “đã thấy tool `delete_order` trong catalogue” làm token được phép gọi tool đó.
+Never treat “saw `delete_order` in the catalog” as a token authorizing execution.
 
-## 5. Tài liệu resource: metadata và content không giống nhau
+## 5. Resources: Metadata and Content Are Different
 
-Với resources, cần phân biệt:
+For resources, distinguish:
 
-1. `resources/list` — **danh sách** URI và metadata.
-2. `resources/read` — **nội dung** của một URI.
-3. `resources/templates/list` — template URI khi được hỗ trợ.
-4. `resources/subscribe` và notifications về resource — **cơ chế theo dõi cập nhật tùy chọn**.
-5. Chế độ cache của ứng dụng — TTL, policy version, revision và response shape.
+1. `resources/list` — the **list** of URIs and metadata.
+2. `resources/read` — the **body/content** of a specific URI.
+3. `resources/templates/list` — URI templates when supported.
+4. `resources/subscribe` and resource notifications — an **optional update-tracking mechanism**.
+5. Application caching mode — TTL, policy version, revision, and response shape.
 
-Ví dụ, Alice thấy danh mục:
+For example, Alice sees the catalog:
 
 ```json
 {
   "resources": [
     {
       "uri": "policy://alpha/shipping/current",
-      "name": "Chính sách giao hàng alpha",
+      "name": "Alpha shipping policy",
       "mimeType": "text/markdown"
     }
   ]
 }
 ```
 
-Khi đọc resource:
+When reading the resource:
 
 ```json
 {
@@ -152,77 +152,77 @@ Khi đọc resource:
     {
       "uri": "policy://alpha/shipping/current",
       "mimeType": "text/markdown",
-      "text": "Áp dụng chính sách alpha phiên bản 7."
+      "text": "Applies alpha policy version 7."
     }
   ]
 }
 ```
 
-Đây là **ví dụ MCP response fragment**, không phải JSON-RPC envelope đầy đủ. Cả danh mục lẫn nội dung có thể chứa dữ liệu riêng của tenant, nên không cache bằng một key chỉ có `uri`.
+These are **MCP response fragments**, not full JSON-RPC envelopes. Both catalog entries and content can contain tenant-private data, so never key a cache solely on `uri`.
 
-### Vì sao metadata cũng có thể nhạy cảm?
+### Why Metadata Can Be Sensitive Too
 
-URI như `reports://alpha/merger-plan/2026` hoặc tên resource `Internal acquisition plan` có thể làm lộ sự tồn tại của tài liệu. Vì vậy một `resources/list` bị lọc theo quyền **phải được phân vùng** theo principal/tenant; không chỉ cache nội dung `resources/read` mới cần quyền.
+A URI like `reports://alpha/merger-plan/2026` or a resource name `Internal acquisition plan` leaks the existence of confidential documents. Therefore, a permission-filtered `resources/list` **must also be partitioned** by principal/tenant—content caching on `resources/read` is not the only thing needing scoping.
 
-### Cache content phải giữ representation
+### Content Caches Must Preserve Representation
 
-Một URI có thể thay đổi nội dung, MIME hoặc định dạng theo thời gian. Nếu cùng URI có lựa chọn `language`, output format hay business version do ứng dụng định nghĩa, cache key phải bao gồm **những biến ảnh hưởng đến bytes thực**. Không tự giả rằng `resources/read` có tham số HTTP `Accept-Language` chuẩn cho mọi MCP implementation; nếu localization là feature riêng, ghi rõ vào application contract.
+A single URI's content, MIME type, or formatting can change over time. If the same URI supports application-defined `language`, output format, or business version parameters, the cache key must include **every variable affecting the returned bytes**. Never assume `resources/read` supports standard HTTP `Accept-Language` semantics across every MCP implementation; if localization is a custom feature, document it in the application contract.
 
-## 6. Mô hình rủi ro khi cache sai phạm vi
+## 6. Risk Model for Improperly Scoped Caching
 
-| Mối nguy | Minh họa | Nguyên nhân | Kiểm soát |
+| Threat | Example | Root Cause | Control |
 | --- | --- | --- | --- |
-| **Cross-tenant leak** | Bob nhận tài liệu alpha | Key chỉ có URI hoặc tool name | Tenant/subject partition và ACL tại mỗi read |
-| **Privilege downgrade leak** | Operator mất `tickets:write` nhưng vẫn thấy tool ghi | Cache catalogue từ token cũ | Permission/policy stamp, invalidate, Server reauthorize |
-| **Cross-server collision** | `search` của Server A được dùng thay B | Key chỉ có tool name | Trusted server connection ID |
-| **Schema drift** | Model gọi tool với JSON Schema cũ | Cache chưa refresh sau catalogue update | TTL + listChanged + schema revision |
-| **Stale content** | Dùng chính sách giao hàng phiên bản 6 thay 7 | Chỉ TTL dài, không nhận updated signal | Update notification + version/check backstop |
-| **Unauthorized prefetch** | Host tải tài liệu cho toàn bộ tenants | Prefetch không theo quyền | Prefetch sau authorization, theo partition |
-| **Cache poisoning** | User cung cấp URI/alias giả, ghi đè cache của Server khác | Trust untrusted keys/content | Canonicalize theo Server registry, schema/URI validation |
-| **Token leakage** | Bearer token làm cache key trên logs/metrics | Ghi raw header/JWT | Opaque identity partition, không log secret |
-| **Authorization replay** | Cache một `ALLOW` từ policy cũ | Coi decision có hiệu lực mãi | Policy version, object ACL, reauthorize |
-| **Stale error** | `403` bị cache rồi user có scope vẫn bị chặn | Cache auth failures chung | Không shared-cache 401/403; retry sau quyền mới |
-| **Stampede** | 1.000 phiên hết TTL cùng tải một resource | Không single-flight/jitter | Coalescing, jitter, concurrency limit |
-| **Memory exhaustion** | Mỗi principal tạo hàng nghìn cache keys | Không quota/eviction | TTL, max size, per-tenant budgets |
+| **Cross-tenant leak** | Bob receives alpha document | Key uses only URI or tool name | Tenant/subject partition + ACL on every read |
+| **Privilege downgrade leak** | Operator loses `tickets:write` yet still sees write tool | Catalog cached from old token | Permission/policy stamp, invalidate, Server reauthorizes |
+| **Cross-server collision** | Server A's `search` served instead of B's | Key uses only tool name | Trusted server connection ID |
+| **Schema drift** | Model invokes tool using old JSON Schema | Cache not refreshed after catalog update | TTL + `listChanged` + schema revision |
+| **Stale content** | Shipping policy v6 served instead of v7 | Long TTL with no update signal | Update notifications + version-check backstop |
+| **Unauthorized prefetch** | Host preloads documents for all tenants | Unscoped prefetching | Prefetch only after authorization, per partition |
+| **Cache poisoning** | User supplies fake URI/alias overwriting another Server's entry | Trusting untrusted keys/content | Canonicalize via Server registry; validate schemas/URIs |
+| **Token leakage** | Bearer token in cache key logged to metrics/logs | Raw header/JWT stored | Opaque identity partition; never log secrets |
+| **Authorization replay** | Caching an `ALLOW` decision from an old policy | Treating decision as permanently valid | Policy version, object ACL, reauthorize |
+| **Stale error** | Cached `403` blocks user even after grant | Shared caching of auth failures | Never shared-cache 401/403; retry after grant |
+| **Stampede** | 1,000 sessions expire TTL and hit Server together | No single-flight or jitter | Coalescing, jitter, concurrency caps |
+| **Memory exhaustion** | Per-principal keys accumulate unboundedly | No quota or eviction | TTL, max size, per-tenant budgets |
 
-**Phân quyền là bất biến an toàn**, không phải một chỉ số hiệu năng có thể hy sinh để tăng hit ratio. Nếu không xác định chắc nội dung có public/tenant-specific/subject-specific hay không, hãy chọn **không chia sẻ cache giữa các principal**.
+**Authorization is a security invariant**, not a performance knob to trade away for a higher hit ratio. Whenever you are unsure whether content is public, tenant-specific, or subject-specific, **do not share cache entries across principals**.
 
-## 7. Phân loại dữ liệu trước khi đặt TTL
+## 7. Classifying Data Before Setting TTLs
 
-Không có một TTL “chuẩn MCP” phù hợp cho mọi loại resource. Cần phân nhóm theo **mức độ nhạy cảm, biến động và yêu cầu thu hồi quyền**.
+There is no one-size-fits-all “MCP standard TTL.” Group data by **sensitivity, churn rate, and revocation urgency**.
 
-| Nhóm dữ liệu | Ví dụ | Cache mặc định nên cân nhắc | Invalidation ưu tiên |
+| Data Class | Example | Default Caching Stance | Primary Invalidation |
 | --- | --- | --- | --- |
-| **Public immutable** | Tài liệu công khai gắn content hash/revision bất biến | Có thể cache lâu nếu xác minh immutable | Content-addressed version/release |
-| **Public mutable** | Chính sách website hiện hành | TTL hữu hạn và thay đổi chủ động | Revision/update event |
-| **Tenant-specific metadata** | `resources/list` alpha | Theo tenant và policy, TTL ngắn | Permission/catalog change |
-| **Subject-specific content** | Hướng dẫn theo hợp đồng riêng của Alice | Theo subject hoặc không cache | Logout, grant revoke, object ACL |
-| **Sensitive rapidly changing** | Tình trạng đơn, số dư, quyền thao tác | Không cache ở Host hoặc TTL rất ngắn khi có căn cứ | Query authoritative |
-| **Tool schema/catalog** | `tools/list` | Cache có TTL + event theo connection/principal | `listChanged`, reconnect, release |
-| **Authorization decision** | “Alice được đọc A-1001” | Không xem như reusable content; chỉ reuse nếu policy quyết định có lifetime rõ | Reauthorize/permission epoch |
-| **Tool execution result** | `create_support_ticket` | **Không cache theo kiểu GET response** | Idempotency/reconciliation riêng |
+| **Public immutable** | Public doc pinned to immutable content hash/revision | Long cache if immutability verified | Content-addressed version/release |
+| **Public mutable** | Current public website policy | Bounded TTL and active refresh | Revision/update event |
+| **Tenant-specific metadata** | Alpha's `resources/list` | Per tenant and policy, short TTL | Permission/catalog change |
+| **Subject-specific content** | Alice's individual contract guide | Per subject or uncached | Logout, revocation, object ACL |
+| **Sensitive rapidly changing** | Order status, account balance, live permissions | Uncached on Host or tiny justified TTL | Authoritative query |
+| **Tool schema/catalog** | `tools/list` | TTL + event per connection/principal | `listChanged`, reconnect, release |
+| **Authorization decision** | “Alice may read A-1001” | Not generic reusable content; reuse only under strict policy lifetime | Reauthorize / permission epoch |
+| **Tool execution result** | `create_support_ticket` | **Never cache like a GET response** | Separate idempotency/reconciliation |
 
-### TTL minh họa, không phải mặc định SDK
+### Illustrative TTLs (Not SDK Defaults)
 
 ```text
-catalog public, ít thay đổi          : 30–120 giây
-catalog tenant-specific             : 10–60 giây
-resources/list theo principal       : 10–30 giây hoặc tắt cache
-resource public immutable có version: theo release/content hash
-resource nhạy cảm hoặc đổi nhanh     : 0 giây (không cache Host)
-resource tenant-specific ít đổi     : 0–30 giây nếu có SLA staleness và invalidation
-authorization decisions             : không tái sử dụng vô hạn
+Public low-churn catalog              : 30–120 seconds
+Tenant-specific catalog               : 10–60 seconds
+Per-principal resources/list          : 10–30 seconds or disabled
+Versioned immutable public resource   : tied to release/content hash
+Sensitive or fast-changing resource   : 0 seconds (no Host cache)
+Low-churn tenant-specific resource    : 0–30 seconds with staleness SLA & invalidation
+Authorization decisions               : never reused indefinitely
 ```
 
-Đây chỉ là **dải để bắt đầu đo lường trong lab**. Chính sách thật phải dựa vào SLA độ mới, khả năng invalidation và mức độ rủi ro; **không lấy số giây ví dụ làm giá trị do Spring AI khuyến nghị**.
+These are strictly **starting ranges for lab measurement**. Production policies depend on freshness SLAs, invalidation reliability, and risk tolerance; **never cite these numbers as Spring AI recommendations**.
 
-Một TTL ngắn **không bảo đảm** quyền đã thu hồi có hiệu lực tức thời. Với dữ liệu nhạy cảm, Server phải thực hiện ACL theo request hiện tại; Host phải kiểm tra quyền sử dụng nội dung cache trước khi đưa nó vào model context.
+A short TTL **does not guarantee** instant permission revocation. For sensitive data, the Server must enforce ACLs against the live request, and the Host must verify permission to consume cached content before placing it into model context.
 
-## 8. Thiết kế cache key có phạm vi quyền
+## 8. Designing Permission-Scoped Cache Keys
 
-Một cache key chỉ có `uri` hoặc `toolName` là không đủ trong môi trường multi-server/multi-tenant.
+A cache key with only `uri` or `toolName` is unsafe in multi-server, multi-tenant environments.
 
-### Đề xuất cho catalogue
+### Proposed Key for Catalogs
 
 ```text
 CatalogCacheKey = (
@@ -239,7 +239,7 @@ CatalogCacheKey = (
 )
 ```
 
-### Đề xuất cho nội dung resource
+### Proposed Key for Resource Content
 
 ```text
 ResourceContentKey = (
@@ -255,71 +255,71 @@ ResourceContentKey = (
 )
 ```
 
-**Các field trên là cấu trúc ứng dụng**, không phải MCP key chuẩn. Cần lựa chọn field theo dữ liệu thực sự ảnh hưởng kết quả, không đưa mọi claims/headers vào key một cách mù quáng.
+**These fields are application structures**, not standard MCP keys. Include fields based on what truly affects output rather than dumping every claim or header blindly into keys.
 
-| Thành phần | Lý do | Cách lấy an toàn |
+| Component | Rationale | Safe Source |
 | --- | --- | --- |
-| `canonicalServerConnectionId` | Phân biệt Servers trùng tool name/URI | Registry do Host kiểm soát, không tin tên tự khai từ untrusted Server |
-| `transportKind` | Tránh reuse kết quả khác lifecycle/feature | Cấu hình connection đã xác minh |
-| `negotiatedProtocolVersion` | Schema/behavior theo phiên | Kết quả `initialize` hiện tại |
-| `catalogKind` / `resourceUri` | Phân biệt dữ liệu cache | Method/URI đã validate/canonicalize |
-| `subjectPartition` | Tránh chia dữ liệu riêng cho hai user | Principal đã xác thực, có thể mã hóa/opaque |
-| `tenantPartition` | Cách ly dữ liệu tenant | Trusted tenant mapping từ Server/AS |
-| `effectivePermissionStamp` | Phân biệt phiên có scopes/roles khác nhau | Fingerprint từ quyền đã được xác minh |
-| `policyRevision` | Hủy kết quả của policy cũ | Version/epoch do policy service quản lý |
-| `representation` / `contentRevision` | Không trộn MIME/language/version | Application contract đáng tin cậy |
+| `canonicalServerConnectionId` | Distinguishes Servers sharing tool names/URIs | Host-controlled registry; never trust unverified Server self-names |
+| `transportKind` | Prevents cross-reusing incompatible lifecycles/features | Verified connection config |
+| `negotiatedProtocolVersion` | Captures version-specific schema/behavior | Active `initialize` result |
+| `catalogKind` / `resourceUri` | Identifies cached target | Validated/canonicalized method/URI |
+| `subjectPartition` | Isolates per-user private data | Authenticated principal (optionally opaque/encoded) |
+| `tenantPartition` | Isolates tenant data | Trusted tenant mapping from Server/AS |
+| `effectivePermissionStamp` | Separates sessions with differing scopes/roles | Fingerprint from verified permissions |
+| `policyRevision` | Invalidates entries from superseded policies | Version/epoch managed by policy service |
+| `representation` / `contentRevision` | Prevents mixing MIME/language/versions | Trusted application contract |
 
-**Không đưa raw JWT, refresh token hoặc Authorization header vào cache key.** Token có thể chứa PII, được ghi trong log/metric/snapshot và tạo high-cardinality. Nếu muốn cache theo token lifetime, dùng reference nội bộ đủ bảo vệ và ghi nhận quyền hiệu lực, nhưng **không xem `exp` là bảo đảm quyền không bị thu hồi sớm**.
+**Never place raw JWTs, refresh tokens, or `Authorization` headers into cache keys.** Tokens can contain PII, leak into logs/metrics/heap dumps, and blow up cardinality. If you tie lifetimes to tokens, use a protected internal reference and record effective permissions—and **never treat `exp` as proof permissions weren't revoked early**.
 
-### Vì sao chỉ hash scopes là chưa đủ?
+### Why Hashing Scopes Alone Is Not Enough
 
-Hai người cùng tenant có thể cùng `orders:read` nhưng một người chỉ được đọc đơn của chính mình. Nếu catalogue hoặc resource content thay đổi theo owner, cùng scope hash **vẫn có thể làm lộ dữ liệu**. Cần tách theo subject hoặc xác định tập object-level entitlements được Server kiểm chứng, và **kiểm tra ACL ở mỗi lần truy cập**.
+Two users in the same tenant may both hold `orders:read`, yet each may only view their own orders. If catalog entries or resource contents vary by owner, sharing a scope hash **still leaks data**. Partition by subject or Server-verified object entitlements, and **enforce ACLs on every access**.
 
-### Không tái sử dụng user string trong model prompt
+### Never Reuse User Strings from Model Prompts
 
-`subjectPartition` và `tenantPartition` phải được tạo từ **authentication/delegation đã xác minh**, không lấy `userId`, `tenantId` do model sinh trong arguments. Một Client có thể gửi cùng text `tenant=alpha` nhưng không có quyền alpha.
+`subjectPartition` and `tenantPartition` must come from **verified authentication/delegation**, never from model-generated `userId` or `tenantId` arguments. A Client could easily submit text saying `tenant=alpha` without holding alpha permissions.
 
-## 9. Bất biến an toàn: authorization trước mọi cache hit
+## 9. Security Invariant: Authorize Before Every Cache Hit
 
-Một cache hit cần qua **hai kiểm tra**:
+Every cache hit must pass **two checks**:
 
-1. Caller hiện tại có quyền **nhận loại dữ liệu này** theo policy của Host và/hoặc Server không?
-2. Cache entry có được tạo trong **đúng security partition, phiên bản và thời hạn** không?
+1. Is the current caller authorized to **receive this data** under Host and/or Server policy?
+2. Was the cache entry created in the **matching security partition, version, and freshness window**?
 
 ```mermaid
 flowchart TD
     R["Request resource URI"] --> I["Resolve trusted principal<br/>tenant + permission context"]
     I --> P{"Authorize current request"}
-    P -->|DENY| D["Safe denial<br/>không đọc cache entry"]
+    P -->|DENY| D["Safe denial<br/>never read cache entry"]
     P -->|ALLOW| K["Build scoped cache key"]
-    K --> C{"Hit + fresh + correct generation?"}
-    C -->|Có| V["Return authorized cached content"]
-    C -->|Không| F["MCP resources/read<br/>Server reauthorizes"]
+    K --> C{"Hit + fresh + right generation?"}
+    C -->|Yes| V["Return authorized cached content"]
+    C -->|No| F["MCP resources/read<br/>Server reauthorizes"]
     F --> S{"Success + cacheable?"}
-    S -->|Không| E["Return error/no-store"]
-    S -->|Có| W["Store bounded entry<br/>scoped to caller"]
+    S -->|No| E["Return error/no-store"]
+    S -->|Yes| W["Store bounded entry<br/>scoped to caller"]
     W --> V
 ```
 
-**Lưu ý:** sơ đồ mô tả cache ở Host/Server ứng dụng, không phải method mặc định của Spring AI. Nếu Host không có đủ thông tin để chắc chắn reauthorize, với resource nhạy cảm lựa chọn an toàn là **không phục vụ nội dung từ Host cache mà gọi MCP Server**. Server là nơi thực thi ACL authoritative.
+**Note:** this diagram models an application Host/Server cache, not a default Spring AI method. If the Host lacks sufficient information to reauthorize reliably, the safe choice for sensitive resources is **skipping Host caching and calling the MCP Server**, where authoritative ACLs live.
 
-### Khác nhau giữa cache ở Host và Server
+### Host-Side vs. Server-Side Caching
 
-- **Host-side cache:** chỉ phục vụ nội dung đã được phép trong một principal/tenant context, nhưng không thể tự thay thế Server ACL khi quyền có thể bị thu hồi ngoài Host.
-- **Server-side cache:** Server đã xác thực request và kiểm tra ACL đối với object hiện tại trước khi lấy cache content; có thể cache dữ liệu phía dưới mà vẫn giữ enforcement.
-- **Cross-server/Host aggregator:** không gom nội dung từ hai Servers chỉ vì URI giống nhau; canonical server identity là một phần key.
+- **Host-side cache:** only serves already-authorized content within a principal/tenant context, and cannot substitute for Server ACLs when permissions may be revoked outside the Host.
+- **Server-side cache:** the Server authenticates the request and enforces object ACLs before reading cached bytes, caching underlying content safely behind authorization.
+- **Cross-server / Host aggregator:** never merge content from two Servers merely because URIs match; canonical server identity belongs in the key.
 
-Nếu ứng dụng yêu cầu **thu hồi quyền tức thì**, cần có permission revocation signal/policy epoch đáng tin cậy hoặc luôn kiểm lại quyền ở nguồn authoritative trước khi dùng bản cache. TTL không phải cơ chế thu hồi quyền.
+When an application requires **immediate permission revocation**, maintain a reliable revocation signal/policy epoch or re-check the authoritative source on every use rather than relying on TTLs.
 
-## 10. Cache catalogue không đồng nghĩa cache ToolCallback
+## 10. Caching the Catalog Is Not Caching `ToolCallback`
 
-`tools/list` là snapshot danh mục công cụ tại MCP Server. Trong Spring AI, `ToolCallbackProvider` có thể biến danh mục đó thành `ToolCallback` để `ChatClient` gửi tool definitions tới model.
+`tools/list` is a snapshot of tools on an MCP Server. In Spring AI, `ToolCallbackProvider` converts that catalog into `ToolCallback` instances so `ChatClient` can send tool definitions to the model.
 
-Các bước thực tế:
+Actual pipeline:
 
 ```text
 MCP Server tools/list
-  -> MCP Client tool catalogue
+  -> MCP Client tool catalog
   -> Spring AI MCP ToolCallback adapter/provider
   -> Host filtered callback inventory
   -> ChatClient model-visible tool definitions
@@ -328,15 +328,15 @@ MCP Server tools/list
   -> MCP Server checks permission again
 ```
 
-Có **ít nhất ba trạng thái** có thể bị stale:
+At least **three layers** can go stale independently:
 
-1. Catalogue Server mới nhưng Client vẫn dùng snapshot cũ.
-2. Client đã refresh catalogue nhưng Host vẫn giữ danh sách callbacks cũ.
-3. Host đã cập nhật callbacks, nhưng một `ChatClient`/conversation/request lâu dài vẫn giữ definitions phiên trước.
+1. Server updates its catalog, while Client holds an old snapshot.
+2. Client refreshes its catalog, while Host retains old callbacks.
+3. Host updates callbacks, while a long-lived `ChatClient`, conversation, or request retains the previous turn's definitions.
 
-### Ví dụ schema drift
+### Schema Drift Example
 
-Ban đầu Server quảng bá:
+Originally the Server advertises:
 
 ```json
 {
@@ -351,19 +351,19 @@ Ban đầu Server quảng bá:
 }
 ```
 
-Phiên bản mới chuyển sang `orderReference`. Nếu Host tiếp tục gửi `orderId`, model có thể tạo tool call sai schema, dù MCP Client connection vẫn hoạt động.
+A new version switches to `orderReference`. If the Host keeps sending `orderId`, the model will emit invalid arguments even though the MCP Client connection remains healthy.
 
-**Giải pháp:** cache key/catalog entry gắn schema hash/revision của source; xử lý `listChanged` hoặc TTL refresh; rebuild/rebind callbacks **bằng API được Spring AI version hỗ trợ**; và luôn validate input ở Server. Không tự sửa method Java `@Tool` bằng cách thay cache entry thủ công rồi coi tool đã được cập nhật.
+**Fix:** attach the source's schema hash/revision to catalog cache entries; handle `listChanged` or TTL refreshes; rebuild/rebind callbacks **using APIs supported by your Spring AI version**; and always validate inputs on the Server. Never mutate Java `@Tool` methods or expect manual cache swaps alone to update live tool bindings.
 
-### Scope theo từng request
+### Scoping per Request
 
-Nếu một `ChatClient.Builder` được cấu hình global với callbacks từ service account mạnh, không nên tái dùng cùng inventory cho mọi user rồi chỉ tin system prompt “không gọi tool cấm”. Với multi-user Host, thiết kế **request-scoped allowed callbacks hoặc policy filter** tương thích phiên bản, và Server vẫn phải authorize `tools/call`.
+If a global `ChatClient.Builder` is wired with callbacks from a privileged service account, never share that identical inventory across all users while relying solely on a system prompt saying “do not call restricted tools.” On multi-user Hosts, build **request-scoped allowed callbacks or policy filters** supported by your version, and still enforce `tools/call` authorization on the Server.
 
-Nếu `McpToolFilter` hoặc filtering API tồn tại trong release, cần xem nó lọc ở phía nào và khi nào được chạy; không giả định tên API có mặt ở mọi version.
+If `McpToolFilter` or a similar filtering API exists in your release, check which side it filters on and when it executes; never assume API names are identical across versions.
 
-## 11. Vòng đời cache theo initialize, reconnect và capabilities
+## 11. Cache Lifecycle Across `initialize`, Reconnect, and Capabilities
 
-MCP Client và Server thương lượng phiên bản/capabilities trong `initialize`. Những thay đổi sau reconnect có thể vô hiệu hóa cache, kể cả khi public URL không đổi.
+MCP Client and Server negotiate protocol version and capabilities during `initialize`. Changes after reconnect can invalidate cached metadata even when the public URL stays identical.
 
 ```mermaid
 sequenceDiagram
@@ -375,62 +375,62 @@ sequenceDiagram
     C->>S: initialize
     S-->>C: protocolVersion + capabilities
     C->>H: connection snapshot
-    H->>H: Partition cache theo server/version/policy
-    H->>C: tools/list hoặc resources/list
+    H->>H: Partition cache by server/version/policy
+    H->>C: tools/list or resources/list
     C->>S: MCP request
-    S-->>C: Catalogue
+    S-->>C: Catalog
     C-->>H: New snapshot
     H->>H: Store under scoped key
     A-->>H: Permission revision changed
     H->>H: Invalidate affected partition
-    S-->>C: list_changed (khi hỗ trợ)
+    S-->>C: list_changed (when supported)
     C->>H: Notification
-    H->>H: Invalidate catalogue
+    H->>H: Invalidate catalog
     H->>C: Request fresh list
-    C->>S: tools/list hoặc resources/list
-    S-->>C: Updated catalogue
+    C->>S: tools/list or resources/list
+    S-->>C: Updated catalog
 ```
 
-### Khi nào cần hard invalidation?
+### When Is Hard Invalidation Required?
 
-- MCP Client reconnect hoặc Server restart và session/version/capabilities thay đổi.
-- Spring AI/MCP Java SDK upgrade làm metadata/schema mapping thay đổi.
-- Tool catalog được thêm/xóa/đổi schema, khi nguồn thông báo tin cậy.
-- Resource catalog thêm/xóa URI hoặc thay chính sách hiển thị.
-- Principal đổi, logout, token refresh làm scopes/tenant/delegation khác.
-- Policy revision/role grant hoặc object ACL thay đổi.
-- Server identity/endpoint trỏ sang instance/tenant khác.
-- Security incident: token compromise, cache poisoning hoặc lộ dữ liệu.
+- MCP Client reconnects or Server restarts with changed session, version, or capabilities.
+- Spring AI or MCP Java SDK upgrade alters metadata/schema mapping.
+- Tool catalog adds, removes, or changes schemas via a trusted signal.
+- Resource catalog adds/removes URIs or alters visibility policy.
+- Principal changes, logs out, or token refresh alters scopes/tenant/delegation.
+- Policy revision, role grant, or object ACL changes.
+- Server identity or endpoint shifts to another instance/tenant.
+- Security incident: token compromise, cache poisoning, or data leak.
 
-Không giữ “last known good tool catalogue” từ tenant alpha để phục vụ tenant beta trong lúc Server unreachable. Với **cache nội dung nhạy cảm**, lỗi kết nối thường nên hiển thị trạng thái chưa thể xác minh thay vì phục vụ stale theo mặc định.
+Never retain a “last known good tool catalog” from tenant alpha to serve tenant beta while the Server is unreachable. For **sensitive content caches**, connection errors should generally surface an unverified error state rather than serving stale entries by default.
 
-## 12. MCP notifications: tín hiệu invalidation theo capability
+## 12. MCP Notifications: Capability-Gated Invalidation Signals
 
-MCP có các cơ chế thay đổi danh mục hoặc cập nhật resource, nhưng phải kiểm tra đúng **protocol version, capability flags và SDK callbacks thực có**.
+MCP defines mechanisms for catalog changes and resource updates, but you must verify your **protocol version, capability flags, and actual SDK callbacks**.
 
-| Sự kiện/tính năng | Điều kiện hợp lệ | Cache cần xử lý |
+| Event / Feature | Valid Precondition | Cache Action Needed |
 | --- | --- | --- |
-| `notifications/tools/list_changed` | Server hỗ trợ/quảng bá thay đổi tools theo version | Invalidate `tools/list` snapshot; reload và cập nhật callbacks |
-| `notifications/resources/list_changed` | Server quảng bá `resources.listChanged` | Invalidate `resources/list`; re-list theo principal |
-| `notifications/prompts/list_changed` | Server quảng bá `prompts.listChanged` | Invalidate `prompts/list` và prompt metadata |
-| `resources/subscribe` | Server có capability subscribe và đã chấp nhận subscription | Đăng ký theo URI với quyền phù hợp |
-| `notifications/resources/updated` | Resource update notification khi subscription/contract hỗ trợ | Invalidate nội dung URI tương ứng; re-read khi cần |
-| Session reconnect/initialize | Transport/protocol lifecycle | Re-evaluate capabilities và cache partition |
-| Ứng dụng gửi `permissionEpochChanged` | **Custom application signal**, không phải MCP core notification | Invalidate security partitions liên quan |
+| `notifications/tools/list_changed` | Server advertises/supports tool list changes per version | Invalidate `tools/list` snapshot; reload and rebuild callbacks |
+| `notifications/resources/list_changed` | Server advertises `resources.listChanged` | Invalidate `resources/list`; re-list per principal |
+| `notifications/prompts/list_changed` | Server advertises `prompts.listChanged` | Invalidate `prompts/list` and prompt metadata |
+| `resources/subscribe` | Server advertises subscribe capability and accepts subscription | Subscribe per URI with proper permissions |
+| `notifications/resources/updated` | Resource update notification supported by subscription/contract | Invalidate matching URI content; re-read on demand |
+| Session reconnect / `initialize` | Transport/protocol lifecycle | Re-evaluate capabilities and cache partitions |
+| App emits `permissionEpochChanged` | **Custom application signal**, not an MCP core notification | Invalidate affected security partitions |
 
-Tên và payload có thể đổi theo MCP protocol version; không tự tạo cờ `capabilities.cache=true` hay `capabilities.etag=true` rồi coi là chuẩn MCP.
+Names and payloads vary by MCP version; never invent flags like `capabilities.cache=true` or `capabilities.etag=true` and call them standard MCP.
 
-### Notifications không phải cơ chế bảo mật duy nhất
+### Notifications Are Not Your Sole Safety Mechanism
 
-- Có thể mất event khi STDIO process chết hoặc HTTP/SSE disconnect.
-- Client có thể chưa subscribe, hoặc capability không được Server quảng bá.
-- Một Server có thể thay resource mà không phát notification nếu contract không yêu cầu.
-- Event đến trễ hoặc lặp có thể làm cache sai nếu không có generation/revision.
-- Notification có thể tiết lộ URI của resource nhạy cảm; Server phải áp dụng policy khi phát cho subscriber.
+- Events can be lost if an STDIO process crashes or an HTTP/SSE stream disconnects.
+- The Client may not have subscribed, or the Server may not advertise the capability.
+- A Server may mutate a resource without emitting a notification if the contract doesn't require one.
+- Delayed or duplicate notifications can corrupt caches without generation/revision guards.
+- Notifications themselves can leak sensitive resource URIs; the Server must enforce policy before notifying subscribers.
 
-Do đó cần **TTL/reconnect refresh như backstop** và **authorization hiện tại**. Nếu không có update notifications, đặt TTL theo SLA. Nếu update notifications có, chúng giúp giảm stale window nhưng không thay ACL.
+Always pair notifications with **TTL/reconnect refreshes as a backstop** and **live authorization**. Without update notifications, size TTLs to your freshness SLA. When notifications exist, they shrink the stale window without replacing ACLs.
 
-### Quy trình xử lý listChanged
+### Handling `listChanged`
 
 ```text
 onMcpNotification(server, event):
@@ -447,24 +447,24 @@ onMcpNotification(server, event):
 
     if event is resources/updated for uri:
         invalidate content entries scoped to this server + uri
-        do NOT attach updated content directly to all users
+        do NOT push updated content directly to all users
 
     if connection reset:
         invalidate / mark stale all session-dependent snapshots
-        re-initialize before new catalogue use
+        re-initialize before using new catalog
 ```
 
-Đây là **pseudocode của Host**, không phải một tập hàm được mặc định cung cấp trong Spring AI. Notification không mang quyền mới; refresh phải dùng **credentials/principal hiện tại**.
+This is **Host pseudocode**, not a built-in Spring AI API set. Notifications carry no new permissions; refreshes must still run under **current credentials/principals**.
 
-## 13. TTL, content revision và sự khác biệt với HTTP ETag
+## 13. TTL, Content Revisions, and How This Differs from HTTP ETag
 
-### TTL giúp gì?
+### What Does TTL Solve?
 
-TTL (time to live) giới hạn khoảng thời gian một cache entry được xem là fresh. Nếu `cacheTime=t0`, `ttl=30s`, entry bị xem là expired sau t0+30s nếu không có invalidation sớm hơn. Tuy nhiên TTL không xác minh dữ liệu còn **được phép** dùng.
+TTL (time to live) bounds how long a cache entry counts as fresh. If `cacheTime=t0` and `ttl=30s`, the entry expires after `t0+30s` unless invalidated earlier. However, TTL does not verify the caller is still **authorized** to read it.
 
-### Revision giúp gì?
+### What Does a Revision Solve?
 
-Một `contentRevision` hoặc `policyVersion` do application quản lý cho phép invalidation chính xác hơn:
+An application-managed `contentRevision` or `policyVersion` enables crisp invalidation:
 
 ```text
 ResourceIdentity:
@@ -475,15 +475,15 @@ ResourceIdentity:
   tenantPartition = alpha
 ```
 
-Khi revision chuyển sang 8, key cũ không còn phù hợp. Nếu revision nằm trong một custom metadata field, cần ghi rõ đó là **hợp đồng ứng dụng**, không phải trường bắt buộc của mọi MCP `resources/read`.
+Once revision moves to 8, old keys no longer match. If revision travels in a custom metadata field, document it as an **application contract**, not a mandatory field of every MCP `resources/read`.
 
-### MCP resources/read không phải HTTP GET tài liệu
+### MCP `resources/read` Is Not an HTTP Document GET
 
-Một MCP Client Streamable HTTP có thể gửi **JSON-RPC `resources/read` qua POST** tới endpoint `/mcp`. Không tự gắn `If-None-Match`, `ETag` và chờ `304 Not Modified` như một HTTP GET tài liệu bình thường. Nếu Server/transport hoặc gateway của dự án hỗ trợ một **endpoint HTTP tài liệu riêng** có ETag, cache HTTP đó phải được thiết kế theo contract **ngoài** MCP JSON-RPC và không được lẫn response của hai cơ chế.
+A Streamable HTTP MCP Client typically sends **JSON-RPC `resources/read` via POST** to `/mcp`. Do not blindly send `If-None-Match` / `ETag` expecting `304 Not Modified` as on a plain HTTP GET document endpoint. If your project exposes a **separate document HTTP endpoint** with ETag support, design its HTTP cache under **that endpoint's** contract—never mix responses across both mechanisms.
 
-Có thể xây **conditional read ở tầng ứng dụng** nếu cả Client và Server đã thống nhất extension/version, nhưng không được tuyên bố đây là chuẩn MCP mặc định.
+You may build **application-layer conditional reads** if Client and Server agree on an extension/version, but never present it as standard out-of-the-box MCP.
 
-### Chọn TTL theo freshness budget
+### Sizing TTL to Your Freshness Budget
 
 ```text
 Maximum staleness allowed by product = B
@@ -498,31 +498,31 @@ With event invalidation:
   but loss of notification means TTL T is still backstop.
 ```
 
-Nếu requirement yêu cầu **không bao giờ** đưa tài liệu đã bị thu hồi quyền vào model context, một TTL hữu hạn vẫn không đủ. Cần authorization/revision check đáng tin cậy mỗi lần sử dụng hoặc không cache data nhạy cảm ở Host.
+If requirements dictate **never** letting a revoked document enter model context, even a short TTL is insufficient. Enforce a reliable authorization/revision check on every use, or disable Host caching for sensitive data.
 
-## 14. Chính sách dùng stale: không mặc định stale-while-revalidate an toàn
+## 14. Stale Policy: Never Assume `stale-while-revalidate` Is Safe
 
-`stale-while-revalidate` nghĩa là phục vụ nội dung cũ trước, đồng thời tải bản mới ở background. Kỹ thuật này có thể cải thiện latency nhưng không phù hợp cho mọi loại resource.
+`stale-while-revalidate` serves an expired entry immediately while refreshing asynchronously in the background. While great for latency, it is unsafe for many resource classes.
 
-| Resource | Stale-while-revalidate? | Lý do |
+| Resource | `stale-while-revalidate`? | Rationale |
 | --- | --- | --- |
-| Tài liệu public bất biến gắn version | Có thể hợp lý | Nội dung không đổi, không mang ACL động |
-| Tài liệu public “current” | Có thể theo SLA | Rủi ro trả thông tin cũ; phải nêu version |
-| Metadata tool public ổn định | Có thể dùng ngắn hạn khi Server unavailable, theo policy | Schema drift có thể gây lỗi tool calls |
-| Resource tenant-specific | Không mặc định | ACL có thể đổi, thông tin riêng tư |
-| Resource cá nhân/nhạy cảm | Thường không | Quyền thu hồi và dữ liệu mới quan trọng |
-| Tool authorization decision | Không | Permission stale có thể nâng quyền |
-| Kết quả tool ghi | Không | Side effect phải qua idempotency và transaction |
+| Versioned immutable public doc | Reasonable | Content never changes and carries no dynamic ACL |
+| Mutable “current” public doc | Optional per SLA | Risks serving outdated policy; surface version clearly |
+| Stable public tool metadata | Short-term during Server outage per policy | Schema drift can break tool calls |
+| Tenant-specific resource | Not by default | ACLs may change; private information |
+| Personal / sensitive resource | Usually no | Revocations and freshness are critical |
+| Tool authorization decision | No | Stale permission causes privilege escalation |
+| Write-tool result | No | Side effects require idempotency and transactions |
 
-**Lời khuyên:** nếu content từ cache đã expired và Server không thể xác minh quyền hiện tại, hãy trả thông báo “Không thể xác minh nội dung mới nhất” thay vì âm thầm đưa text cũ vào `ChatClient`. Với tài liệu public có thể dùng stale, UI/model nên nêu timestamp/revision rõ và hệ thống phải vẫn enforce chính sách sử dụng.
+**Practical guidance:** if cached content has expired and the Server cannot verify current authorization, return “Unable to verify latest content” rather than silently feeding stale text into `ChatClient`. For public docs where stale serving is permitted, surface timestamps/revisions clearly and keep policy checks active.
 
-Không cache lỗi `401 Unauthorized` hoặc `403 Forbidden` như kết luận “user này vĩnh viễn không có quyền”. Khi token refresh hoặc quyền được cấp lại, Client phải thử theo flow phù hợp.
+Never cache `401 Unauthorized` or `403 Forbidden` responses as “this user is permanently denied.” Once tokens refresh or permissions are granted, the Client must retry appropriately.
 
-## 15. Thiết kế Java: scoped cache key và kiểm quyền
+## 15. Java Design: Scoped Cache Keys and Authorization Checks
 
-Ta xây một cache **minh họa bằng Java thuần** để thấy rõ key và kiểm quyền. Đây không phải Spring AI API: một adapter ứng dụng sẽ gọi MCP Client `resources/read` bên trong hàm tải nội dung khi cache miss.
+Let's build a **plain Java illustrative cache** highlighting keys and permission checks. This is not a Spring AI API: an application adapter invokes MCP Client `resources/read` inside the loader on cache misses.
 
-### 15.1. Cache key từ trusted context
+### 15.1. Cache Key from Trusted Context
 
 ```java
 import java.util.Objects;
@@ -557,9 +557,9 @@ public record ScopedResourceKey(
 }
 ```
 
-**Không cho model sinh record key này.** `subjectPartition`, `tenantPartition`, `effectivePermissionStamp` và `policyRevision` phải đến từ principal đã xác thực cùng policy service, không phải `tools/call.arguments`.
+**Never let the model construct this key record.** `subjectPartition`, `tenantPartition`, `effectivePermissionStamp`, and `policyRevision` must come from the authenticated principal and policy service, never `tools/call.arguments`.
 
-### 15.2. Cache content đơn giản có expiry
+### 15.2. Simple Content Cache with Expiry
 
 ```java
 import java.time.Clock;
@@ -593,7 +593,7 @@ public final class ScopedResourceCache {
         Objects.requireNonNull(loadFromMcp);
         Objects.requireNonNull(ttl);
 
-        // QUAN TRỌNG: reauthorize ở mỗi read, kể cả cache hit.
+        // IMPORTANT: reauthorize on every read, even on cache hits.
         authorizeCurrentRead.run();
 
         if (ttl.isZero() || ttl.isNegative()) {
@@ -607,7 +607,7 @@ public final class ScopedResourceCache {
             return cached.content();
         }
 
-        // Chỉ cache kết quả đọc hợp lệ, đã qua validation/ACL.
+        // Only cache valid read results that passed validation and ACLs.
         String loaded = Objects.requireNonNull(loadFromMcp.get());
         items.put(key, new Entry(loaded, clock.instant().plus(ttl)));
         return loaded;
@@ -629,19 +629,19 @@ public final class ScopedResourceCache {
 }
 ```
 
-**Giới hạn cần hiểu:** đây là **mô hình học tập**, không phải cache production:
+**Known limitations:** this is a **teaching model**, not a production cache:
 
-- `authorizeCurrentRead.run()` phải gọi **policy check thật**, không phải callback rỗng.
-- Nếu quyền có thể bị thu hồi ở MCP Server nhưng Host không biết, Host-side check đơn thuần có thể stale; khi đó **không dùng Host cache nội dung nhạy cảm** hoặc yêu cầu Server xác thực quyền ở mỗi lần đọc.
-- Cache này chưa có max-size, weighted eviction, encryption, dedup/single-flight hoặc per-tenant budgets.
-- Hai luồng miss cùng key có thể cùng gọi Server.
-- Một update đến giữa lúc miss load và `put` có thể làm entry cũ được chèn lại. Production cần generation token/CAS hoặc cơ chế version-aware.
-- Entry chỉ chứa text. MCP resources có thể chứa nhiều content blocks, blob/MIME/URI; production cần bảo toàn cấu trúc và kiểm soát kích thước.
-- Không tự cache `CallToolResult` từ tool ghi bằng class này.
+- `authorizeCurrentRead.run()` must perform a **real policy check**, not a no-op stub.
+- If permissions can be revoked on the MCP Server without Host awareness, a Host-only check can lag; **disable Host caching for sensitive content** or require Server verification on every read.
+- This cache lacks max-size bounds, weighted eviction, encryption, single-flight dedup, and per-tenant budgets.
+- Two concurrent misses on the same key can both call the Server.
+- An update arriving between miss loading and `put` can reinsert stale data; production requires generation tokens/CAS or version-aware inserts.
+- Entries hold text only. MCP resources can carry multiple content blocks, blobs, MIME types, and URIs; production caches must preserve structure and cap byte sizes.
+- Never cache `CallToolResult` from write tools with this class.
 
-### 15.3. Chính sách cho cache catalogue
+### 15.3. Policy for Catalog Caching
 
-Cache catalogue có thể dùng key tương tự, nhưng `canonicalUri` nên thay bằng `catalogKind` và `catalogVariant`; value là **immutable snapshot** của danh sách/JSON schemas, không phải live mutable tool object.
+Catalog caches use an analogous key, replacing `canonicalUri` with `catalogKind` and `catalogVariant`; values should be **immutable snapshots** of lists/JSON schemas rather than mutable live tool objects.
 
 ```text
 ScopedCatalogKey(
@@ -656,11 +656,11 @@ ScopedCatalogKey(
 )
 ```
 
-Đây là **pseudocode cấu trúc**, không phải Java class đã định nghĩa ở phần trên. Sau khi catalogue invalidated, Host phải **nạp lại callbacks** và lọc theo quyền hiện tại, không chỉ xóa một Map rồi để ChatClient tiếp tục gọi metadata cũ.
+This is **structural pseudocode**, not a Java class defined above. After invalidating a catalog, the Host must **reload callbacks** and filter by current permissions rather than clearing a map while `ChatClient` keeps calling stale metadata.
 
-## 16. JUnit 5: chứng minh không chia cache giữa hai tenant
+## 16. JUnit 5: Proving Zero Cache Sharing Across Tenants
 
-Unit tests cho cache policy không cần dựng MCP Server. Sau đó phải chạy integration tests với Server thật để xác minh quyền và notifications.
+Unit tests for cache policy need no live MCP Server. Always follow up with integration tests against a real Server to verify authorization and notifications.
 
 ```java
 import java.time.Clock;
@@ -702,7 +702,7 @@ class ScopedResourceCacheTest {
 
         String first = cache.read(
                 alice,
-                () -> {}, // chỉ là unit stub; production check thật
+                () -> {}, // unit stub only; production checks real policy
                 () -> {
                     backendCalls.incrementAndGet();
                     return "alpha policy version 7";
@@ -787,39 +787,39 @@ class ScopedResourceCacheTest {
 }
 ```
 
-**Ý nghĩa kiểm thử:** các case xác minh cache partition, cache hit, kiểm quyền trước trả entry và invalidation. Chúng **chưa chứng minh** principal thực lấy từ JWT/OS trust boundary, chưa kiểm Spring AI MCP Client, và không chứng minh Server reauthorize `resources/read`. Thêm integration tests ngay sau khi nối adapter thật.
+**Test coverage note:** these cases verify cache partitioning, hits, pre-hit authorization, and invalidation. They **do not yet prove** principals come from a trusted JWT/OS boundary, do not exercise the Spring AI MCP Client, and do not prove the Server reauthorizes `resources/read`. Add integration tests right after wiring your real adapter.
 
-### Test cần bổ sung cho expiry
+### Additional Expiry Test Needed
 
-Ở example dùng `Clock.fixed`, muốn kiểm hết TTL thì tạo `Clock` điều khiển được trong fixture thay vì `Thread.sleep(31000)`. Test phải thấy entry stale không được trả khi qua expiry; nếu dùng cache production có background refresh, assert chính sách phục vụ stale là có chủ đích.
+The example uses `Clock.fixed`; to test TTL expiration, inject a controllable mutable `Clock` fixture rather than calling `Thread.sleep(31000)`. Verify expired entries are not returned past TTL, and if your production cache uses background refresh, assert stale-serving policy explicitly.
 
-## 17. Kết nối cache với Spring AI MCP Client an toàn
+## 17. Safely Integrating Caches with Spring AI MCP Client
 
-Khi Spring AI Host sử dụng `MCP Java SDK Client` và `ToolCallbackProvider`, có một số đường cache khả thi:
+When a Spring AI Host uses the `MCP Java SDK Client` and `ToolCallbackProvider`, several caching layers are viable:
 
-1. Adapter ứng dụng cache **metadata snapshot** từ `tools/list` trước khi quyết định callback set cho từng request.
-2. Resource read service cache **nội dung resource đã được phép** sau khi gọi MCP Client, trong phạm vi đúng principal/tenant.
-3. MCP Server tự cache kết quả từ service/DB **sau khi kiểm tra authorization**.
-4. Với immutable public policy, có thể dùng kho nội dung chuyên dụng có version, nhưng vẫn thực thi allowlist URI của Server.
+1. An application adapter caches **metadata snapshots** from `tools/list` before selecting per-request callbacks.
+2. A resource-read service caches **authorized resource content** after calling the MCP Client, partitioned by principal/tenant.
+3. The MCP Server caches backend/DB results **behind its authorization check**.
+4. For immutable public policies, use a dedicated versioned content store while still enforcing Server URI allowlists.
 
-**Không giả định** chỉ khai báo một `@Cacheable` trên bean của Spring AI là tất cả request dùng chung cache đã an toàn. Nếu Spring Cache dùng mặc định key chỉ là `uri`, nhiều user có thể chia sẻ kết quả.
+**Never assume** adding `@Cacheable` to a Spring AI bean automatically makes shared caching safe across requests. If Spring Cache defaults the key to `uri` alone, multiple users will share results.
 
-### Ví dụ annotation cần thận trọng
+### Annotation Pitfall Example
 
 ```java
-// KHÔNG an toàn khi content phụ thuộc principal/tenant:
+// UNSAFE when content depends on principal or tenant:
 @Cacheable("mcpResourceContents")
 public String resourceText(String uri) {
     return mcpClientResourceRead(uri);
 }
 ```
 
-Nếu `resourceText` bị gọi cho Alice rồi Bob cùng URI, Spring Cache có thể tái dùng content của Alice. Một cách tốt hơn là **tách current authentication check khỏi cache loader** và dùng explicit scoped key:
+If `resourceText` runs for Alice and then Bob with the same URI, Spring Cache may serve Alice's content to Bob. A safer approach **separates live authorization checks from the cache loader** and builds an explicit scoped key:
 
 ```text
 readResource(authenticatedRequest, uri):
     principal = resolveTrustedPrincipal(authenticatedRequest)
-    assertPermission(principal, uri)      # mỗi lần đọc
+    assertPermission(principal, uri)      # every read
     key = buildScopedResourceKey(principal, uri, serverVersion)
     return cache.getOrLoad(
         key,
@@ -827,23 +827,23 @@ readResource(authenticatedRequest, uri):
     )
 ```
 
-Đây là pseudocode — không phải chữ ký `@Cacheable`, `McpSyncClient` hay `ToolCallbackProvider`. Nếu policy đòi Server xác minh quyền mỗi lần, việc Host dùng local cache phải được **tắt hoặc giới hạn public content**, còn Server có thể cache data bên dưới lớp authz.
+This is pseudocode—not `@Cacheable`, `McpSyncClient`, or `ToolCallbackProvider` signatures. When policy requires Server authorization on every read, **disable Host caching or restrict it to public content**, letting the Server cache data beneath its authz layer.
 
-### Điều cần xác minh trên Spring AI version
+### What to Verify on Your Spring AI Version
 
-- Server/tool callbacks được phát hiện vào thời điểm nào: startup, connect, mỗi request hay refresh?
-- Có callback/notification listener nào cho `tools.listChanged`/`resources.listChanged` không?
-- API cập nhật tool definitions của `ChatClient` có thể dùng theo từng request hay phải dựng builder/client mới?
-- Một MCP Client connection có gắn với một service identity hay user identity?
-- Có người dùng nào dùng lại `ChatClient` singleton với privileged callbacks không?
-- Adapter xử lý `CallToolResult.isError` và transport error ra sao khi metadata stale?
-- Có hỗ trợ nhiều Servers trùng tool name và tên alias định tuyến không?
+- When are Server/tool callbacks discovered: startup, connect, per request, or on refresh?
+- Are callback/notification listeners available for `tools.listChanged`/`resources.listChanged`?
+- Can `ChatClient` tool definitions vary per request, or must a new builder/client be created?
+- Is an MCP Client connection bound to one service identity or per-user identity?
+- Can any user reuse a singleton `ChatClient` carrying privileged callbacks?
+- How does the adapter handle `CallToolResult.isError` and transport errors on stale metadata?
+- Does it support multiple Servers with colliding tool names and routing aliases?
 
-Không khẳng định `McpToolFilter` luôn đủ để triển khai dynamic per-user authorization. Tool filtering ở Host làm giảm bề mặt model thấy, **không thay Server-side `tools/call` authorization**.
+Never assume `McpToolFilter` alone suffices for dynamic per-user authorization. Host-side filtering shrinks what the model sees, **without replacing Server-side `tools/call` authorization**.
 
-## 18. Cache tại Server: nơi thích hợp cho dữ liệu nhạy cảm
+## 18. Server-Side Caching: Better Suited for Sensitive Data
 
-Nếu cần tối ưu việc đọc một resource tenant-specific nhưng quyền có thể thay đổi nhanh, **Server-side content cache phía sau authorization** thường dễ kiểm soát hơn Host-side cache.
+When you need to optimize reading a tenant-specific resource whose permissions can change rapidly, a **Server-side content cache behind authorization** is usually easier to govern than a Host-side cache.
 
 ```mermaid
 sequenceDiagram
@@ -872,81 +872,81 @@ sequenceDiagram
     end
 ```
 
-### Điều kiện để có thể cache dùng chung trong một tenant
+### Conditions for Sharing a Cache Within One Tenant
 
-Một resource có thể có **cùng nội dung cho mọi user đã được phép trong tenant**, nhưng:
+A resource may have **identical bytes for every authorized user in a tenant**, provided:
 
-- Quyền đọc của **từng caller** phải được kiểm trước khi return.
-- Dữ liệu thực sự không biến đổi theo subject, roles, consent hoặc projection.
-- Cache key tenant/resource/representation/revision đủ phân biệt.
-- Khi ACL hoặc content thay đổi, Server invalidates/bumps revision.
-- Không đưa dữ liệu tenant này vào cache namespace tenant khác.
+- Each caller's read permission is verified before returning data.
+- Content truly does not vary by subject, roles, consent, or projection.
+- Cache keys distinguish tenant, resource, representation, and revision.
+- When ACLs or content change, the Server invalidates or bumps the revision.
+- Entries from one tenant never enter another tenant's cache namespace.
 
-Nếu resource được cá nhân hóa theo người dùng, key vẫn phải theo **subject** hoặc bỏ cache. “Cùng tenant” không tự bằng “cùng quyền trên mọi object”.
+If content is personalized per user, keep **subject** in the key or skip caching. “Same tenant” never automatically implies “identical permissions on every object.”
 
-## 19. Cache invalidation khi quyền và token thay đổi
+## 19. Cache Invalidation When Permissions and Tokens Change
 
-Một số sự kiện thay đổi content; một số thay đổi **quyền**. Hai loại này cần xử lý khác nhau.
+Some events change content; others change **permissions**. Handle them differently.
 
-| Sự kiện | Catalogue | Content | Authorization |
+| Event | Catalog | Content | Authorization |
 | --- | --- | --- | --- |
-| Tool schema đổi | Invalidate `tools/list` | Không nhất thiết đổi content | Validate tool handler mới |
-| Resource URI được thêm/xóa | Invalidate `resources/list` | Xóa entry URI bị xóa | Recheck object ACL |
-| Resource text đổi | Có thể giữ catalog nếu URI không đổi | Invalidate content/revision | Reauthorize read |
-| User bị thu hồi `policies:read` | Invalidate user partition | Không phục vụ private content | **DENY** trên request mới |
-| User chuyển tenant | Invalidate/clear old partition | Không trộn dữ liệu | Update trusted tenant |
-| Token refresh giữ nguyên scopes | Không tự bắt buộc xóa mọi public metadata | Cân nhắc permission epoch | Authorization lại |
-| Token refresh đổi scopes | Invalidate affected partition | Không phục vụ content của quyền cũ | Effective permissions mới |
-| Logout hoặc delegated user switch | Clear subject-scoped entries | Clear/restrict content | Không tái dùng identity cũ |
-| Policy engine version đổi | Reevaluate catalog filters | Invalidate security-dependent entries | Apply revision mới |
-| MCP Server reconnect/upgrade | Snapshot lại capabilities/catalog | Invalidate session-sensitive content | Kiểm identity/permissions |
+| Tool schema changes | Invalidate `tools/list` | Content unaffected | Validate new tool handler |
+| Resource URI added/removed | Invalidate `resources/list` | Evict removed URI entries | Re-check object ACLs |
+| Resource text changes | Catalog may stay if URI unchanged | Invalidate content/revision | Reauthorize read |
+| User loses `policies:read` | Invalidate user partition | Stop serving private content | **DENY** new requests |
+| User switches tenant | Invalidate/clear old partition | Never mix data | Update trusted tenant |
+| Token refresh keeps scopes | Doesn't force clearing all public metadata | Check permission epoch | Reauthorize |
+| Token refresh changes scopes | Invalidate affected partition | Stop serving old-scope content | Apply new effective permissions |
+| Logout or delegated user switch | Clear subject-scoped entries | Clear/restrict content | Never reuse prior identity |
+| Policy engine version changes | Re-evaluate catalog filters | Invalidate security-dependent entries | Apply new revision |
+| MCP Server reconnect/upgrade | Re-snapshot capabilities/catalog | Invalidate session-sensitive content | Verify identity/permissions |
 
-**JWT còn hạn không đồng nghĩa quyền còn hiệu lực trong nghiệp vụ**. Nếu Server có object ACL hoặc policy engine thay đổi giữa hai lần request, chỉ dựa vào `scope`/`exp` có thể không nhận biết thay đổi. Với dữ liệu nhạy cảm, cần kiểm tra quyền authoritative hoặc revocation event bảo đảm.
+**An unexpired JWT does not mean business permissions remain valid.** If object ACLs or policy engine rules change between requests, checking `scope`/`exp` alone misses revocations. For sensitive data, rely on authoritative checks or guaranteed revocation events.
 
-### Xử lý quyền được nâng và bị hạ
+### Handling Privilege Grants and Revocations
 
-- **Grant:** sau khi policy cấp quyền mới, catalogue lọc theo principal có thể thiếu tool/resource vừa được phép. Invalidate và refresh để công bố quyền mới.
-- **Revoke:** ngay lập tức **không sử dụng các entries cũ** còn thuộc phạm vi quyền đã rút. Không đợi hết TTL nếu dữ liệu nhạy cảm.
-- **Session switch:** xóa/đổi namespace cache khi một user khác dùng cùng trình duyệt hoặc service process; không dùng cached resource content từ người trước.
+- **Grant:** after a policy grants new access, a principal-filtered catalog may still omit the newly allowed tool/resource. Invalidate and refresh to expose it.
+- **Revoke:** immediately **stop using old entries** tied to the revoked permission. Never wait for TTL expiration on sensitive data.
+- **Session switch:** clear or switch cache namespaces when another user shares the same browser or service process; never serve cached content from the prior user.
 
-Không xem notification `tools/list_changed` là tín hiệu đủ cho **mọi** thay đổi quyền. Nhiều quyền được thay đổi ngoài MCP tool catalog; cần policy epoch/application event riêng.
+Never treat `tools/list_changed` as sufficient for **all** permission changes. Many permissions change outside the MCP tool catalog; emit dedicated policy epoch or application events.
 
-## 20. Concurrency, single-flight và race condition khi invalidation
+## 20. Concurrency, Single-Flight, and Invalidation Race Conditions
 
-Cache tối ưu hiệu năng có thể trở thành nguồn tăng tải khi nhiều requests cùng miss.
+A performance cache can overload the backend when many concurrent requests miss together.
 
-### Thundering herd
+### Thundering Herd
 
 ```text
 10,000 ChatClient sessions
-    -> same catalogue TTL expires
+    -> same catalog TTL expires
     -> all call tools/list simultaneously
     -> Server CPU/connection pool spikes
-    -> latency increases / timeouts
-    -> retries multiply load
+    -> latency rises / timeouts occur
+    -> retries amplify load
 ```
 
-Giải pháp:
+Mitigations:
 
-1. **Single-flight/request coalescing** theo **cùng scoped key**: một loader active, các readers hợp lệ chờ cùng kết quả.
-2. **TTL jitter** để tránh mọi key hết hạn cùng lúc.
-3. **Bounded concurrency** và deadline cho refresh.
-4. **Backoff** khi Server unavailable, tránh retry storm.
-5. **Max cache size/weight** và per-tenant quotas.
-6. **Proactive refresh** chỉ cho những entries còn được sử dụng, an toàn theo permission context.
-7. Không gộp single-flight **giữa hai security partitions khác nhau**, kể cả cùng URI.
+1. **Single-flight / request coalescing** per **identical scoped key**: one active loader, while authorized concurrent readers await the same result.
+2. **TTL jitter** so keys do not expire simultaneously.
+3. **Bounded concurrency** and deadlines on refreshes.
+4. **Backoff** when the Server is unavailable to prevent retry storms.
+5. **Max cache size/weight** and per-tenant quotas.
+6. **Proactive refresh** only for actively used entries, within valid permission contexts.
+7. Never coalesce single-flight loads **across distinct security partitions**, even for the same URI.
 
-### Race: entry cũ quay lại sau invalidate
+### Race Condition: Stale Entry Reinserted After Invalidation
 
 ```text
-T0: Loader A bắt đầu resources/read revision=7
-T1: Server thay resource thành revision=8
-T2: Client nhận resources/updated và invalidate cache
-T3: Loader A trả nội dung revision=7
-T4: Client put revision=7 trở lại cache => stale reinsert
+T0: Loader A starts resources/read revision=7
+T1: Server updates resource to revision=8
+T2: Client receives resources/updated and invalidates cache
+T3: Loader A finishes returning revision=7 content
+T4: Client puts revision=7 back into cache => stale reinsert
 ```
 
-Một cách giải quyết là **generation counter**:
+One solution is a **generation counter**:
 
 ```text
 load(key):
@@ -962,98 +962,98 @@ invalidate(key):
     remove stored entry
 ```
 
-Đây là thiết kế ứng dụng, không phải API MCP core. Với distributed cache, cần atomic operations hoặc version comparison phù hợp. Không dùng `last write wins` vô điều kiện khi dữ liệu stale có thể ảnh hưởng quyết định nghiệp vụ.
+This is an application design pattern, not a core MCP API. Distributed caches require atomic operations or version checks. Never use unconditional `last write wins` when stale data can corrupt business decisions.
 
-### Avoid cache lock escalation
+### Avoid Cache Lock Escalation
 
-Đừng giữ global lock khi gọi MCP Server qua mạng. Nếu loader chậm hoặc timeout, các request khác, kể cả cho tenant khác, không được bị khóa theo. Single-flight phải **scoped** và có timeout/cancellation. Một `ConcurrentHashMap.computeIfAbsent` blocking IO có thể gây contention hoặc khó quản lý deadline; cân nhắc asynchronous loading/circuit breaker dựa vào hạ tầng thực.
+Never hold a global lock while calling an MCP Server over the network. If a loader stalls or times out, unrelated requests—especially from other tenants—must never block. Single-flight must be **per-key scoped** with timeouts and cancellation. Blocking I/O inside `ConcurrentHashMap.computeIfAbsent` can cause severe contention and ignores deadlines; prefer async loading and circuit breakers suited to your infrastructure.
 
-## 21. Distributed cache và phân vùng bảo mật
+## 21. Distributed Caches and Security Partitioning
 
-Khi Host/Server scale nhiều replicas, local in-memory cache không chia sẻ invalidation với nhau. Một distributed cache có thể giảm duplication nhưng mang rủi ro mới.
+When Hosts or Servers scale across multiple replicas, local in-memory caches do not share invalidations. A distributed cache eliminates redundant loads while introducing new risks.
 
-| Chủ đề | Local per-process cache | Distributed cache |
+| Aspect | Local Per-Process Cache | Distributed Cache |
 | --- | --- | --- |
-| Độ trễ | Thường thấp | Thêm round trip |
-| Cách ly | Dễ theo process | Phải đảm bảo tenant/subject namespace |
-| Invalidation | Theo process, notification listener | Pub/sub/version/TTL across replicas |
-| Triển khai | Dễ | Thêm cluster, ACL, TLS, credentials |
-| Leak risk | Qua memory/process/log | Qua network/shared storage/keys/metrics |
-| Eviction | Giới hạn heap | Giới hạn cluster và quota |
-| Consistency | Mỗi replica có snapshot riêng | Có thể đồng bộ nhưng không tuyệt đối tức thời |
+| Latency | Typically very low | Adds network round-trip |
+| Isolation | Isolated per process | Must enforce tenant/subject namespaces |
+| Invalidation | Per process via notification listeners | Pub/sub, versioning, or TTL across replicas |
+| Operations | Simple | Adds cluster, ACLs, TLS, credentials |
+| Leak risk | Process memory / logs | Network / shared storage / keys / metrics |
+| Eviction | Heap-bounded | Cluster capacity and quotas |
+| Consistency | Per-replica snapshots | Synchronized, though rarely instantaneous |
 
-### Bắt buộc có
+### Mandatory Safeguards
 
-- Tenant isolation trong key và trong **quyền truy cập cache store**.
-- TLS/encryption/secret management cho cache backend khi có dữ liệu riêng tư.
-- Key/value size limit, max entries, TTL và per-tenant budget.
-- Không lưu JWT hoặc data thô không cần thiết vào key.
-- Xử lý replay/injection khi cache bus nhận invalidation events.
-- Kiểm tra serializers/deserializers; không dùng untrusted object deserialization.
-- Monitoring eviction và backlog, tránh cache làm nghẽn đường authorization.
+- Tenant isolation in both keys and **cache store access controls**.
+- TLS, encryption, and secret management for cache backends holding private data.
+- Key/value size caps, max entries, TTLs, and per-tenant budgets.
+- Never store raw JWTs or unnecessary raw data inside keys.
+- Guard against replay/injection on invalidation pub/sub channels.
+- Harden serializers/deserializers; never deserialize untrusted objects.
+- Monitor eviction and backlog so caching never blocks authorization paths.
 
-Không để “cache availability” trở thành lý do **bỏ qua authorization**. Nếu distributed cache unavailable, hệ thống có thể fetch authoritative data (nếu quyền được xác minh) hoặc fail closed với dữ liệu nhạy cảm, theo chính sách đã duyệt.
+Never let “cache availability” excuse **skipping authorization**. If the distributed cache is down, fall back to authoritative fetches (when authorized) or fail closed for sensitive data per approved policy.
 
-## 22. HTTP/CDN caching và MCP Streamable HTTP
+## 22. HTTP/CDN Caching and MCP Streamable HTTP
 
-Streamable HTTP gửi JSON-RPC tới endpoint HTTP; điều đó **không có nghĩa** có thể bật reverse-proxy cache cho `POST /mcp` như một public GET API.
+Streamable HTTP sends JSON-RPC to an HTTP endpoint; that **never justifies** enabling reverse-proxy caching on `POST /mcp` like a public GET API.
 
-### Những trường hợp rủi ro
+### High-Risk Misconfigurations
 
-- Gateway cache nguyên HTTP response chứa `resources/read` cho Bearer token A rồi trả cho token B.
-- Cache key không bao gồm Authorization partition hoặc tenant.
-- Response `401`/`403` bị cache chung.
-- SSE event stream bị ghi/cached sai, gây lẫn notifications giữa sessions.
-- MCP session ID/headers bị đưa vào cache key hoặc logs, tạo lộ dữ liệu.
-- Hệ thống CDN dùng `Vary` không đầy đủ trong response có quyền.
+- Gateway caches the HTTP response of `resources/read` for Bearer token A and serves it to token B.
+- Cache keys omit the Authorization partition or tenant.
+- `401`/`403` responses get cached globally.
+- SSE event streams get buffered/cached wrongly, leaking notifications across sessions.
+- MCP session IDs/headers leak into cache keys or logs.
+- CDNs rely on incomplete `Vary` headers on authorized responses.
 
-**Khuyến nghị:** không cache chung HTTP responses từ **MCP authenticated JSON-RPC endpoint** tại CDN/proxy. Tối ưu ở MCP Server/Client với scoped policy. Nếu có public document HTTP endpoint khác được thiết kế riêng, sử dụng HTTP cache headers/ETag theo HTTP semantics **của endpoint đó**, không suy ra `resources/read` MCP tự hỗ trợ chúng.
+**Recommendation:** never shared-cache HTTP responses from an **authenticated MCP JSON-RPC endpoint** at CDNs or proxies. Optimize inside the MCP Server/Client with scoped policies. If you expose a separate public document HTTP endpoint, use HTTP cache headers/ETags per **that endpoint's** HTTP semantics—never assume MCP `resources/read` supports them natively.
 
-### Bảo vệ response riêng tư
+### Protecting Private Responses
 
-Các response có dữ liệu người dùng/tenant và lỗi auth thường nên có chính sách HTTP `Cache-Control: no-store` hoặc cấu hình tương đương theo yêu cầu của gateway/bộ nhớ đệm; kiểm tra implementation để bảo đảm proxy không lưu. `no-store` không có nghĩa không có **application-level cache an toàn** được kiểm soát riêng ở Server.
+Responses carrying user/tenant data and auth errors should generally use `Cache-Control: no-store` or equivalent gateway cache-prevention headers; verify proxies actually respect them. `no-store` does not preclude a **safe application-level cache** governed internally by the Server.
 
-### Lưu ý STDIO
+### STDIO Note
 
-STDIO không đi qua HTTP proxy nhưng vẫn có cache ở Host/Client. Khi process chết/restart, cần re-initialize và không dùng danh mục cũ như bằng chứng Server hiện tại có cùng tool. Không ghi log debug/serialized cache vào stdout của MCP STDIO Server vì sẽ làm hỏng JSON-RPC framing.
+STDIO has no HTTP proxy, yet still involves Host/Client caches. When a child process dies or restarts, re-initialize and never assume the old catalog still matches the restarted Server. Never log debug or serialized cache dumps to stdout on an STDIO MCP Server, as it corrupts JSON-RPC framing.
 
-## 23. Quan sát hiệu năng cache: đo những gì?
+## 23. Measuring Cache Performance: What to Track?
 
-Không tối ưu chỉ bằng một tỷ lệ hit cao; đo **latency, correctness, freshness và isolation**.
+Never optimize solely for a high hit ratio; measure **latency, correctness, freshness, and isolation**.
 
-### Metric ứng dụng đề xuất
+### Suggested Application Metrics
 
-| Metric | Ý nghĩa | Ví dụ nhãn cardinality thấp |
+| Metric | Meaning | Low-Cardinality Label Examples |
 | --- | --- | --- |
-| `mcp_catalog_cache_requests_total` | Tổng số truy cập catalogue cache | server class, catalog kind, hit/miss |
-| `mcp_resource_cache_requests_total` | Truy cập cache content | resource class, hit/miss |
-| `mcp_cache_hit_ratio` | Tỷ lệ hit trong thời kỳ đo | server group, cache kind |
-| `mcp_cache_evictions_total` | Entry bị đẩy ra | reason: size/TTL/invalidate |
-| `mcp_cache_entry_age_seconds` | Tuổi dữ liệu khi phục vụ | cache kind |
-| `mcp_cache_stale_serves_total` | Số lần trả stale có chủ đích | content class |
-| `mcp_cache_invalidation_lag_seconds` | Trễ từ update đến cache invalidation | server group |
-| `mcp_cache_load_duration_seconds` | Thời gian tải khi miss | backend class |
-| `mcp_catalog_refresh_failures_total` | Refresh catalogue thất bại | error class |
-| `mcp_tool_catalog_mismatches_total` | Tool schema/callback version lệch | server group |
-| `mcp_authz_denied_total` | Denials trên tool/resource | enforcement layer |
-| `mcp_cross_tenant_leak_detected_total` | Test/guard phát hiện rủi ro cách ly | environment, test type |
-| `mcp_cache_bytes` | Bộ nhớ cache ước lượng | cache tier |
-| `mcp_cache_inflight_loads` | Số loader đang chạy | cache kind |
+| `mcp_catalog_cache_requests_total` | Catalog cache lookups | `server_class`, `catalog_kind`, `hit/miss` |
+| `mcp_resource_cache_requests_total` | Content cache lookups | `resource_class`, `hit/miss` |
+| `mcp_cache_hit_ratio` | Hit rate during window | `server_group`, `cache_kind` |
+| `mcp_cache_evictions_total` | Evicted entries | `reason`: size/TTL/invalidate |
+| `mcp_cache_entry_age_seconds` | Age of entry when served | `cache_kind` |
+| `mcp_cache_stale_serves_total` | Intentional stale serves | `content_class` |
+| `mcp_cache_invalidation_lag_seconds` | Delay from update to invalidation | `server_group` |
+| `mcp_cache_load_duration_seconds` | Load time on misses | `backend_class` |
+| `mcp_catalog_refresh_failures_total` | Failed catalog refreshes | `error_class` |
+| `mcp_tool_catalog_mismatches_total` | Tool schema/callback version drift | `server_group` |
+| `mcp_authz_denied_total` | Tool/resource denials | `enforcement_layer` |
+| `mcp_cross_tenant_leak_detected_total` | Isolation guard/test detections | `environment`, `test_type` |
+| `mcp_cache_bytes` | Estimated cache memory | `cache_tier` |
+| `mcp_cache_inflight_loads` | Active concurrent loaders | `cache_kind` |
 
-Các metric trên **do ứng dụng tự định nghĩa**, không phải tên có sẵn trong Spring AI/MCP Java SDK. Có thể dùng Micrometer/Observation phù hợp version, nhưng phải thiết kế instrumented hooks nơi cache thật hoạt động.
+These metrics are **application-defined**, not built into Spring AI or the MCP Java SDK. Emit them via Micrometer/`Observation` hooks placed where caching actually runs.
 
-### Không dùng nhãn có cardinality cao
+### Avoid High-Cardinality Labels
 
-Không đưa vào metric labels:
+Never place into metric labels:
 
-- Raw `Authorization` hoặc JWT.
-- `subjectId`, email, order ID, resource URI có user data.
-- `Mcp-Session-Id`, JSON-RPC request ID, invocation ID.
-- Nội dung tool description hoặc full exception message.
+- Raw `Authorization` headers or JWTs.
+- `subjectId`, emails, order IDs, or resource URIs containing user data.
+- `Mcp-Session-Id`, JSON-RPC request IDs, or invocation IDs.
+- Tool description text or full exception messages.
 
-Có thể dùng `server_group=orders`, `cache_kind=resource_content`, `decision=allow/deny`, `hit=true/false` để tổng hợp. Trace/audit chi tiết theo ID opaque dùng **kênh riêng có quyền**, không dùng metric labels.
+Use bounded tags such as `server_group=orders`, `cache_kind=resource_content`, `decision=allow/deny`, and `hit=true/false` for aggregation. Keep opaque IDs for **access-controlled traces/audits**, not metric labels.
 
-### Công thức cơ bản
+### Core Formulas
 
 ```text
 Hit ratio = fresh authorized cache hits / eligible cache lookups
@@ -1069,13 +1069,13 @@ Invalidation lag = time entry becomes invalid
                    - time source change was committed
 ```
 
-**Điều quan trọng:** một hit đã bị từ chối quyền **không được tính là successful authorized cache hit**. Nếu cache key sai gây rò nội dung, hit ratio cao chỉ làm sự cố nghiêm trọng hơn.
+**Crucial point:** a hit rejected by authorization **must never count as a successful authorized cache hit**. If a flawed cache key leaks data, a high hit ratio just amplifies the security incident.
 
-## 24. Đo p95/p99 latency và xác định hiệu quả thật
+## 24. Measuring p95/p99 Latency and Proving Real Impact
 
-Đừng chỉ lấy **average response time**. Khi catalogue refresh hàng loạt hoặc Server chậm, p95/p99 mới thể hiện đuôi độ trễ quan trọng.
+Never rely only on **average response time**. During mass catalog refreshes or Server slowdowns, p95/p99 expose the tail latency users actually suffer.
 
-Một pipeline:
+Pipeline:
 
 ```text
 User -> ChatClient
@@ -1085,120 +1085,120 @@ User -> ChatClient
      -> final response
 ```
 
-Cần đo riêng:
+Measure separately:
 
-1. `tools/list` latency khi cache miss.
-2. Time to construct/filter ToolCallbacks theo quyền.
+1. `tools/list` latency on cache misses.
+2. Time to construct and permission-filter `ToolCallback` instances.
 3. `resources/list`/`resources/read` latency.
-4. Content parsing/serialization và tokenization trước model.
-5. Số JSON-RPC requests thực tới Server mỗi chat turn.
-6. Request-level end-to-end latency của `ChatClient`.
-7. Tần suất refresh/reconnect/failed invalidation.
-8. CPU/memory GC/connection pool trong peak load.
+4. Content parsing, serialization, and tokenization before model calls.
+5. Actual JSON-RPC requests hitting the Server per chat turn.
+6. End-to-end `ChatClient` request latency.
+7. Frequency of refreshes, reconnects, and failed invalidations.
+8. CPU, memory/GC, and connection pool saturation under peak load.
 
-### Mẫu bảng baseline/after
+### Baseline vs. Cached Comparison Template
 
-| Chỉ số | Không cache | Có cache | Diễn giải |
+| Metric | Without Cache | With Cache | Interpretation |
 | --- | --- | --- | --- |
-| Calls `tools/list`/1000 turns | Đo thực tế | Đo thực tế | Không bịa giá trị |
-| Calls `resources/read`/1000 turns | Đo thực tế | Đo thực tế | Cần phân biệt public và tenant-specific |
-| p95 catalogue latency | Đo thực tế | Đo thực tế | Cache hit thấp không đủ nếu misses rất chậm |
-| p95 total ChatClient latency | Đo thực tế | Đo thực tế | Có thể model inference chi phối |
-| Stale content incidents | 0 mong muốn | 0 yêu cầu | Không đánh đổi độ đúng |
-| Cross-tenant leaks | 0 | **0 bắt buộc** | Guardrail không thương lượng |
-| Unauthorized side effects | 0 | **0 bắt buộc** | Cache tuyệt đối không cấp quyền |
-| Memory footprint | Đo thực tế | Đo thực tế | Đặt budget/eviction |
-| Catalogue refresh errors | Đo thực tế | Đo thực tế | Check retry/backoff |
+| `tools/list` calls / 1000 turns | Measure live | Measure live | Never fabricate numbers |
+| `resources/read` calls / 1000 turns | Measure live | Measure live | Split public vs. tenant-specific |
+| p95 catalog latency | Measure live | Measure live | High hit ratio fails if misses stall |
+| p95 total `ChatClient` latency | Measure live | Measure live | Model inference may still dominate |
+| Stale content incidents | 0 desired | 0 required | Never trade correctness |
+| Cross-tenant leaks | 0 | **0 mandatory** | Non-negotiable guardrail |
+| Unauthorized side effects | 0 | **0 mandatory** | Caching never grants permissions |
+| Memory footprint | Measure live | Measure live | Enforce budgets/eviction |
+| Catalog refresh errors | Measure live | Measure live | Check retries/backoff |
 
-**Không tuyên bố cache “nhanh hơn 10 lần” từ một ví dụ tưởng tượng.** Hãy benchmark cùng dữ liệu, cùng concurrency và cùng mô hình load; số đo cần có baseline, sample size, environment và confidence/variance phù hợp.
+**Never claim caching is “10x faster” from a thought experiment.** Benchmark on identical datasets, concurrency, and load profiles; report baselines, sample counts, environment details, and variance.
 
-### Observability không thay audit
+### Observability Does Not Replace Auditing
 
-Trace có thể bị sampling; audit cho phép xác minh ai đã truy cập dữ liệu nào và quyết định quyền là gì. Log cache hit không đủ để kết luận authorization hợp lệ nếu không có audit/policy decision tương ứng.
+Traces can be sampled; audits verify who accessed which data and what authorization decision ran. A cache-hit log alone cannot prove valid authorization without a corresponding audit or policy decision record.
 
-## 25. Ma trận kiểm thử đúng chức năng, độ mới và bảo mật
+## 25. Functional, Freshness, and Security Test Matrix
 
-Bộ test phải có hai tầng: **unit tests cho key/policy/TTL** và **integration tests qua MCP Client/Server thật**. Một test chỉ gọi Map trong JVM không chứng minh notifications hoặc Server ACL hoạt động.
+Tests need two tiers: **unit tests for keys, policies, and TTLs** and **integration tests via real MCP Clients/Servers**. Testing an in-memory `Map` inside a JVM proves neither notifications nor Server ACLs work.
 
-### Nhóm cache key, partition và quyền
+### Cache Keys, Partitioning, and Authorization
 
-| ID | Tình huống | Kết quả PASS |
+| ID | Scenario | Pass Criterion |
 | --- | --- | --- |
-| `KEY-01` | Cùng Server/subject/tenant/quyền/revision | Cache hit đúng |
-| `KEY-02` | Cùng URI nhưng hai tenants khác nhau | Không chia sẻ content |
-| `KEY-03` | Cùng tenant nhưng hai subjects có ACL khác nhau | Không lộ content riêng |
-| `KEY-04` | Scope/quyền đã xác minh thay đổi | Không dùng entry của permission stamp cũ |
-| `KEY-05` | Policy revision tăng | Invalidate hoặc chọn key version mới |
-| `KEY-06` | Hai Servers có tool `search` cùng tên | Cache riêng theo Server registry ID |
-| `KEY-07` | Cùng Server nhưng transport/protocol khác | Không reuse snapshot không tương thích |
-| `KEY-08` | Cùng URI nhưng representation/MIME khác | Không trả sai định dạng |
-| `KEY-09` | User tự gửi `tenantId`/`isAdmin` trong arguments | Không ảnh hưởng trusted cache partition |
-| `KEY-10` | Raw JWT/refresh token được truyền vào request | Không xuất hiện trong key/log/metric |
-| `KEY-11` | Server thay đổi identity/endpoint | Không reuse cache của Server cũ |
-| `KEY-12` | Cache key có giá trị null/blank không hợp lệ | Fail safe, không dùng shared default partition |
+| `KEY-01` | Identical Server, subject, tenant, permissions, revision | Valid cache hit |
+| `KEY-02` | Identical URI across two different tenants | Content never shared |
+| `KEY-03` | Same tenant, two subjects with different ACLs | Private content never leaked |
+| `KEY-04` | Verified scopes/permissions change | Entry from old permission stamp unused |
+| `KEY-05` | Policy revision bumps | Invalidated or misses to new key version |
+| `KEY-06` | Two Servers expose a tool named `search` | Cached separately by Server registry ID |
+| `KEY-07` | Same Server over different transports/protocols | Incompatible snapshots never reused |
+| `KEY-08` | Same URI with differing representations/MIME | Right format returned |
+| `KEY-09` | User passes `tenantId`/`isAdmin` in arguments | Never alters trusted cache partition |
+| `KEY-10` | Raw JWT/refresh token arrives in request | Absent from keys, logs, and metrics |
+| `KEY-11` | Server identity or endpoint changes | Old Server's cache never reused |
+| `KEY-12` | Null or blank fields in cache key | Fails safely; never falls back to shared default partition |
 
-### Nhóm lifecycle, cập nhật và version
+### Lifecycle, Updates, and Versioning
 
-| ID | Tình huống | Kết quả PASS |
+| ID | Scenario | Pass Criterion |
 | --- | --- | --- |
-| `INV-01` | Cache TTL còn hạn | Có thể hit trong cùng security partition |
-| `INV-02` | TTL hết hạn | Re-fetch và verify current auth |
-| `INV-03` | Tool catalogue đổi, có `tools.listChanged` | Invalidate và refresh callbacks |
-| `INV-04` | Resource catalogue đổi, có `resources.listChanged` | Refresh resource list đúng quyền |
-| `INV-05` | Resource updated khi có subscription | Content URI liên quan invalidated |
-| `INV-06` | Notification bị mất | TTL/reconnect backstop hoạt động |
-| `INV-07` | Notification lặp | Không tạo reload storm |
-| `INV-08` | Notification đến trễ sau refresh mới | Không ghi đè generation mới |
-| `INV-09` | Server restart/reconnect | Reinitialize, không dùng capability snapshot cũ |
-| `INV-10` | Protocol version thay đổi | Không dùng metadata/serialization cũ |
-| `INV-11` | User logout/session switch | Clear/quarantine previous subject partition |
-| `INV-12` | Token refresh đổi scopes | Permission stamp đổi, entry cũ không dùng |
-| `INV-13` | ACL revoke trong TTL | Request mới bị DENY, không phục vụ stale |
-| `INV-14` | Resource revision tăng | Nội dung mới được phục vụ |
-| `INV-15` | Refresh đồng thời với invalidate | Không stale reinsert |
-| `INV-16` | SDK không hỗ trợ notification dù Server quảng bá | Test ghi rõ gap, không giả callback |
+| `INV-01` | Cache TTL still valid | Hits within matching security partition |
+| `INV-02` | TTL expires | Re-fetches and verifies live auth |
+| `INV-03` | Tool catalog changes with `tools.listChanged` | Invalidates and refreshes callbacks |
+| `INV-04` | Resource catalog changes with `resources.listChanged` | Refreshes authorized resource lists |
+| `INV-05` | Resource updated under active subscription | Matching URI content invalidated |
+| `INV-06` | Notification dropped | TTL/reconnect backstop recovers |
+| `INV-07` | Duplicate notifications arrive | No reload storm triggered |
+| `INV-08` | Delayed notification arrives after newer refresh | Never overwrites newer generation |
+| `INV-09` | Server restarts/reconnects | Re-initializes; old capability snapshot discarded |
+| `INV-10` | Protocol version changes | Old metadata/serialization discarded |
+| `INV-11` | User logs out or switches session | Prior subject partition cleared/quarantined |
+| `INV-12` | Token refresh alters scopes | Permission stamp updates; old entries unused |
+| `INV-13` | ACL revoked within TTL | New request receives DENY; no stale serve |
+| `INV-14` | Resource revision increments | New revision content served |
+| `INV-15` | Concurrent refresh and invalidation | No stale reinsert |
+| `INV-16` | SDK lacks notification support despite Server flag | Gap documented explicitly; no fake callbacks |
 
-### Nhóm MCP/ChatClient integration
+### MCP / `ChatClient` Integration
 
-| ID | Tình huống | Kết quả PASS |
+| ID | Scenario | Pass Criterion |
 | --- | --- | --- |
-| `MCP-01` | MCP Client initialize Server thật | Version/capabilities đúng |
-| `MCP-02` | `tools/list` lần đầu | Metadata được cache đúng scope |
-| `MCP-03` | `tools/list` lần hai với same scope | Giảm backend calls theo policy |
-| `MCP-04` | Alice/Bob gọi `resources/read` cùng URI alpha | Bob bị từ chối, không nhận content Alice |
-| `MCP-05` | Alice đọc resource updated version 8 | Không lấy bản cũ trái SLA |
-| `MCP-06` | Model-visible tool catalogue thay đổi | ChatClient callback inventory refresh |
-| `MCP-07` | Model gọi tool đã xóa khỏi Server | Server từ chối đúng, Host refresh catalog |
-| `MCP-08` | Tool metadata được lọc theo user | Không dùng privileged callbacks cho user thường |
-| `MCP-09` | Tool `create_support_ticket` | Không cache execution result như read-only resource |
-| `MCP-10` | Tool error `isError=true` | Không cache thành success resource |
-| `MCP-11` | STDIO Server process restart | Reconnect và invalidation đúng |
-| `MCP-12` | HTTP Server stateful session đổi | Không reuse session-dependent cache sai |
-| `MCP-13` | Resources lớn gồm nhiều content blocks | Không mất MIME/URI/encoding và vượt size budget |
-| `MCP-14` | Prompt/resource được đưa vào ChatClient context | Role/trust boundary đúng, không lộ tenant khác |
+| `MCP-01` | MCP Client initializes real Server | Negotiated version/capabilities accurate |
+| `MCP-02` | First `tools/list` call | Metadata cached in right scope |
+| `MCP-03` | Second `tools/list` in same scope | Backend calls reduced per policy |
+| `MCP-04` | Alice and Bob call `resources/read` on alpha URI | Bob denied; never sees Alice's content |
+| `MCP-05` | Alice reads resource updated to version 8 | Never gets outdated version violating SLA |
+| `MCP-06` | Model-visible tool catalog changes | `ChatClient` callback inventory refreshes |
+| `MCP-07` | Model calls a tool removed from Server | Server rejects cleanly; Host refreshes catalog |
+| `MCP-08` | Tool metadata filtered per user | Regular users never see privileged callbacks |
+| `MCP-09` | `create_support_ticket` tool call | Execution result never cached like read-only resource |
+| `MCP-10` | Tool error `isError=true` | Never cached as a successful resource |
+| `MCP-11` | STDIO Server process restarts | Reconnects and invalidates properly |
+| `MCP-12` | HTTP Server stateful session changes | Session-dependent cache never reused wrongly |
+| `MCP-13` | Large resources with multiple content blocks | MIME/URI/encoding preserved; size budget enforced |
+| `MCP-14` | Prompts/resources fed into `ChatClient` context | Role/trust boundaries hold; zero cross-tenant leaks |
 
-### Nhóm hiệu năng và sự cố
+### Performance and Failure Scenarios
 
-| ID | Tình huống | Kết quả PASS |
+| ID | Scenario | Pass Criterion |
 | --- | --- | --- |
-| `PERF-01` | Nhiều Clients cùng request cache key | Single-flight hoặc bounded load |
-| `PERF-02` | Cache TTL cùng lúc hết hạn | Jitter/backoff tránh spike |
-| `PERF-03` | Server unavailable khi refresh private resource | Không serve unauthorized stale content |
-| `PERF-04` | Cache backend unavailable | Không bypass authorization |
-| `PERF-05` | Cache memory chạm quota | Eviction ổn định, không OOM |
-| `PERF-06` | Một tenant tạo nhiều keys | Per-tenant limit ngăn starvation |
-| `PERF-07` | Slow loader timeout | Không giữ global lock hoặc tạo retry storm |
-| `PERF-08` | Cache invalidation bus mất kết nối | Có TTL/reconnect và alert |
-| `PERF-09` | p95/p99 latency before/after | Có baseline và kết quả tái lập |
-| `PERF-10` | Cache hit ratio báo cáo | Chỉ tính eligible authorized hits |
-| `PERF-11` | Metrics labels | Không có token/subject URI nhạy cảm |
-| `PERF-12` | Wrong-audience token request | HTTP auth từ chối; không dùng content Host cache để bypass |
-| `PERF-13` | HTTP cache gateway bật sai | Test phát hiện cross-user response |
-| `PERF-14` | Kết quả resource stale sau mất notification | Freshness budget được bảo đảm |
-| `PERF-15` | Cache poisoning bằng URI/tool alias | Canonicalization/partition chặn |
-| `PERF-16` | Parallel requests khác principal | Không lẫn authorization context |
+| `PERF-01` | Concurrent Clients request same cache key | Single-flight or bounded loading |
+| `PERF-02` | Cache TTL expires simultaneously across sessions | Jitter/backoff prevents spikes |
+| `PERF-03` | Server unavailable while refreshing private resource | Never serves unauthorized stale content |
+| `PERF-04` | Cache backend unavailable | Authorization never bypassed |
+| `PERF-05` | Cache memory hits quota | Stable eviction, zero OOM |
+| `PERF-06` | One tenant generates huge key counts | Per-tenant limits prevent starvation |
+| `PERF-07` | Slow loader times out | No global lock held; no retry storm |
+| `PERF-08` | Cache invalidation bus disconnects | TTL/reconnect backstop and alerts active |
+| `PERF-09` | p95/p99 latency before vs. after | Reproducible baseline and comparison |
+| `PERF-10` | Cache hit ratio reporting | Counts only eligible authorized hits |
+| `PERF-11` | Metric labels | Zero tokens, subjects, or sensitive URIs |
+| `PERF-12` | Request with wrong-audience token | HTTP auth denies; Host cache never bypasses |
+| `PERF-13` | Misconfigured HTTP gateway cache | Test catches cross-user response sharing |
+| `PERF-14` | Stale resource after missed notification | Freshness budget still respected |
+| `PERF-15` | Cache poisoning via URI/tool alias | Blocked by canonicalization and partitioning |
+| `PERF-16` | Parallel requests from different principals | Zero authorization context cross-talk |
 
-**Bất biến kiểm thử:**
+**Testing invariants:**
 
 ```text
 NO AUTHORIZATION => NO PRIVATE RESOURCE CONTENT.
@@ -1213,49 +1213,49 @@ NO RAW ACCESS TOKEN/PII IN CACHE KEYS OR METRIC LABELS.
 MCP TOOL WRITE EXECUTION IS NOT A READ CACHE OPERATION.
 ```
 
-## 26. Kế hoạch thực hành tối ưu từng bước
+## 26. Step-by-Step Practical Optimization Plan
 
-### Bước 1 — Chốt môi trường và capability
+### Step 1 — Lock Environment and Capabilities
 
-Ghi Spring Boot, Spring AI BOM/Starter, MCP Java SDK, transport (STDIO/Streamable HTTP), negotiated `protocolVersion` và Server capabilities `tools/resources/prompts`. Xác định `listChanged`, `resources.subscribe`, notifications và adapter callback được **phiên bản thực tế** hỗ trợ tới đâu.
+Record Spring Boot, Spring AI BOM/Starter, MCP Java SDK, transport (STDIO/Streamable HTTP), negotiated `protocolVersion`, and Server `tools/resources/prompts` capabilities. Verify exact support in your **actual versions** for `listChanged`, `resources.subscribe`, notifications, and adapter callbacks.
 
-### Bước 2 — Cố định fixture và quyền
+### Step 2 — Fix Fixtures and Permissions
 
-Tạo tenants alpha/beta, principal Alice/Bob/operator, service principal, tool catalog và resources giả lập. Dùng scope/tenant/policy từ authentication fixture đáng tin cậy. Tạo cả tài liệu public, tenant-specific và subject-specific để nhìn thấy nguy cơ cache trộn dữ liệu.
+Set up tenants alpha/beta, principals Alice/Bob/operator, service principals, mock tool catalogs, and mock resources. Derive scopes, tenants, and policies from trusted auth fixtures. Include public, tenant-specific, and subject-specific documents so cache-mixing risks are directly testable.
 
-### Bước 3 — Đo baseline không cache
+### Step 3 — Measure Uncached Baseline
 
-Chạy `ChatClient` hoặc MCP Client trực tiếp với số users, QPS và tỷ lệ danh mục/resource reads cố định. Ghi số `tools/list`/`resources/list`/`resources/read` tới Server, p95/p99 latency, CPU/memory và số lần bị deny. Không dựa vào cảm giác “mượt hơn”.
+Run `ChatClient` or MCP Client directly under fixed user counts, QPS, and catalog/resource read ratios. Record `tools/list`/`resources/list`/`resources/read` counts hitting the Server, p95/p99 latency, CPU/memory, and denial counts. Never judge by “feels smoother.”
 
-### Bước 4 — Thiết kế policy cho từng loại dữ liệu
+### Step 4 — Write Policies per Data Class
 
-Với mỗi cacheable operation, ghi: chủ sở hữu, phân loại độ nhạy, security partition, TTL, max stale, size limit, events invalidation, fallback khi Server unavailable và kế hoạch chứng minh không lộ dữ liệu.
+For each cacheable operation, document owner, sensitivity class, security partition, TTL, max staleness, size cap, invalidation events, fallback when Server is unavailable, and proof of non-leakage.
 
-### Bước 5 — Thêm cache key có scope
+### Step 5 — Implement Scoped Cache Keys
 
-Dùng canonical Server identity, principal/tenant, permission stamp/policy revision, version và URI/representation. Không dùng raw token hoặc tool arguments chưa xác minh. Tắt Host cache với nội dung nhạy cảm nếu không đủ cơ chế kiểm quyền mỗi lần.
+Include canonical Server identity, principal/tenant, permission stamp/policy revision, version, and URI/representation. Never use raw tokens or unverified tool arguments. Disable Host caching for sensitive content unless per-access authorization checks are guaranteed.
 
-### Bước 6 — Cài invalidation và TTL backstop
+### Step 6 — Wire Invalidation and TTL Backstops
 
-Bắt `listChanged` và `resources/updated` đúng capability/SDK nếu có; khi catalogue đổi, cập nhật cả model-visible ToolCallback inventory. Dùng TTL và reconnect refresh phòng trường hợp notifications mất. Bảo vệ generation để tránh stale reinsert.
+Handle `listChanged` and `resources/updated` where supported by your SDK/capabilities; on catalog updates, refresh the model-visible `ToolCallback` inventory too. Pair with TTL and reconnect refreshes in case notifications drop, and guard with generation tokens against stale reinserts.
 
-### Bước 7 — Bổ sung concurrency control
+### Step 7 — Add Concurrency Controls
 
-Thêm single-flight theo scoped key, TTL jitter, load timeout/backoff, max-size/weighted eviction, per-tenant budget và request coalescing. Không gộp inflight loads giữa Alice và Bob trừ khi nội dung được chứng minh public và policy cho phép.
+Add single-flight per scoped key, TTL jitter, loader timeouts/backoff, max-size/weighted eviction, per-tenant budgets, and request coalescing. Never coalesce in-flight loads between Alice and Bob unless content is proven public and policy allows it.
 
-### Bước 8 — Test unit và integration
+### Step 8 — Run Unit and Integration Tests
 
-Chạy `ScopedResourceCacheTest` để kiểm cache key, authorization trước hit và invalidation. Sau đó khởi động MCP Server thật, dùng MCP Client thật, gây thay đổi catalogue/resource/quyền và quan sát response thực. Với Streamable HTTP, thêm auth, session và gateway tests; với STDIO, thêm restart/process lifecycle tests.
+Run `ScopedResourceCacheTest` to verify keys, pre-hit auth, and invalidation. Then start a real MCP Server with a real MCP Client, trigger catalog, resource, and permission changes, and inspect live responses. For Streamable HTTP, add auth, session, and gateway tests; for STDIO, add restart and process-lifecycle tests.
 
-### Bước 9 — Benchmark và audit
+### Step 9 — Benchmark and Audit
 
-So sánh latency/throughput, backend calls và memory trước/sau. Đồng thời kiểm **zero cross-tenant leak**, zero authorization bypass, correct freshness SLA, no token in logs. Nếu hit ratio tăng nhưng stale/leak xảy ra thì thay đổi **không đạt**.
+Compare latency, throughput, backend calls, and memory before and after. Simultaneously verify **zero cross-tenant leaks**, zero authorization bypasses, SLA freshness compliance, and zero tokens in logs. If hit ratio rises while staleness or leaks occur, the change **fails**.
 
-### Bước 10 — Triển khai từng phần và rollback
+### Step 10 — Roll Out Incrementally with Rollback
 
-Bật cache theo feature flag/canary, theo dõi invalidation lag và error. Nếu xuất hiện mismatch quyền hoặc stale content vượt budget, có thể tắt content cache và quay về MCP authoritative reads mà không cần tắt toàn bộ Server. Không chờ đến đợt release tiếp theo mới ngừng phục vụ dữ liệu sai quyền.
+Roll out behind feature flags or canaries while monitoring invalidation lag and errors. If permission mismatches or excess staleness appear, disable content caching to fall back to authoritative MCP reads without shutting down the Server. Never wait for the next release train to stop serving unauthorized data.
 
-## 27. Phiếu nghiệm thu chính sách cache
+## 27. Cache Policy Acceptance Form
 
 ```markdown
 # Spring AI MCP Scoped Catalog & Resource Cache — Acceptance
@@ -1331,63 +1331,63 @@ Open gaps / unsupported SDK features:
 Rollback or disable-cache plan:
 ```
 
-**Definition of Done:** cache giảm tải/cải thiện latency **dựa trên đo lường thực** mà vẫn giữ đúng quyền trong mọi cache hit; catalogue và resource content có key/TTL/invalidation theo contract, reconnect/capability change không làm stale sai, Server luôn bảo vệ `tools/call` và `resources/read`, Host không đẩy dữ liệu trái quyền vào `ChatClient`, và có bằng chứng unit + integration + load tests.
+**Definition of Done:** caching cuts load and improves latency **backed by real measurements** while preserving permissions on every hit; catalog and resource caches have contract-aligned keys, TTLs, and invalidation; reconnects and capability shifts never serve stale errors; the Server always enforces `tools/call` and `resources/read` permissions; the Host never feeds unauthorized data into `ChatClient`; and unit + integration + load tests provide evidence.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Cache `resources/read` theo `uri` duy nhất | Lộ content cross-tenant | Trusted partition + ACL trước mỗi read |
-| Cache `tools/list` toàn cục khi Server trả catalogue theo role | User thường thấy tool quyền cao | Theo principal/scopes/policy |
-| Cache permission `ALLOW` lâu bằng TTL của tài liệu | Quyền thu hồi vẫn dùng được | Reauthorize/permission epoch |
-| Dùng JWT `exp` như thời điểm sớm nhất quyền bị thay | Bỏ qua revocation/policy changes | Policy revision và kiểm quyền hiện tại |
-| Để model truyền `tenantId` làm cache key | Model tự chọn tenant khác | Identity đã xác thực |
-| Chỉ xóa `tools/list` cache, không cập nhật ToolCallbacks | Model tiếp tục gọi schema cũ | Refresh provider/ChatClient inventory |
-| Chỉ dựa vào `listChanged` | Mất event gây stale vô hạn | TTL/reconnect backstop |
-| Coi `resources/updated` luôn được phát | Nhiều Server không subscribe/advertise | Check capabilities; TTL |
-| Tự gửi `If-None-Match` cho JSON-RPC `resources/read` | Sai HTTP/MCP contract | Application revision hoặc endpoint HTTP riêng |
-| Dùng stale-while-revalidate cho private content | Có thể phục vụ dữ liệu đã bị thu hồi | No stale private content |
-| Cache error 401/403 chung | Quyền vừa cấp vẫn bị chặn | Không shared-cache auth errors |
-| Dùng raw JWT làm cache key | Rò token/high cardinality | Opaque trusted partition |
-| Hash ID dễ đoán rồi tuyên bố vô danh | Có thể dò ngược | Tokenization/opaque reference phù hợp |
-| Dùng HTTP CDN cache chung `POST /mcp` | Chia sẻ response mang bearer auth | No-store và scoped app cache |
-| Single-flight chung key giữa các users khác quyền | Dùng response user A cho B | Partition trước coalescing |
-| Invalidation đến giữa loader và put không xử lý | Stale reinsert | Generation/CAS/version compare |
-| Không max-size/TTL/eviction | Heap/cache backend quá tải | Bounded cache và quota |
-| Quá nhiều layers cache không có owner | Invalidation khó truy vết | Chọn owner/chính sách rõ |
-| Dựa vào cache hit ratio để báo thành công | Có thể hit nhiều nhưng sai quyền | Latency + freshness + security |
-| Đưa user ID/order ID/URI vào metric labels | Cardinality và privacy risk | Low-cardinality labels |
-| Chỉ unit test cache Map | Không kiểm MCP/authorization thật | MCP Client/Server integration |
-| Cache tool write result như data read | Gây bỏ qua giao dịch/idempotency | Tool execution riêng |
-| Dùng `Mcp-Session-Id` thay token/tenant | Session hijack hoặc sai quyền | Authenticate mỗi HTTP request |
-| Bỏ qua Server identity trong key | Tool/resource trùng tên giữa Servers | Canonical server connection ID |
+| Caching `resources/read` by `uri` alone | Cross-tenant content leak | Trusted partitions + pre-read ACLs |
+| Globally caching role-filtered `tools/list` | Regular users see admin tools | Partition by principal/scopes/policy |
+| Caching `ALLOW` decisions for document TTL | Revoked access stays usable | Reauthorize / permission epoch |
+| Treating JWT `exp` as earliest revocation time | Ignores revocations/policy edits | Policy revision and live permission checks |
+| Letting model pass `tenantId` as cache key | Model switches tenants | Verified authenticated identity |
+| Clearing `tools/list` cache without refreshing `ToolCallback`s | Model keeps calling old schemas | Refresh provider/`ChatClient` inventory |
+| Relying solely on `listChanged` | Dropped events leave permanent stale state | TTL and reconnect backstops |
+| Assuming `resources/updated` always fires | Many Servers don't subscribe/advertise | Check capabilities and enforce TTLs |
+| Sending `If-None-Match` on JSON-RPC `resources/read` | Violates HTTP/MCP contract | Application revisions or separate HTTP endpoint |
+| `stale-while-revalidate` on private content | May serve revoked documents | Never serve stale private content |
+| Shared-caching 401/403 errors | Newly granted users stay blocked | Never shared-cache auth failures |
+| Using raw JWTs in cache keys | Token leaks and high cardinality | Opaque trusted partitions |
+| Hashing predictable IDs and claiming anonymity | Dictionary-attack reversible | Proper tokenization / opaque references |
+| Shared HTTP CDN cache on `POST /mcp` | Serves bearer-authenticated responses across users | `no-store` and scoped app caches |
+| Single-flight coalescing across permission levels | Serves user A's response to B | Partition before coalescing |
+| Ignoring invalidation between load and `put` | Stale reinsertion | Generation / CAS / version checks |
+| Missing max-size, TTL, or eviction | Heap or cache backend exhaustion | Bounded caches and quotas |
+| Too many unowned cache layers | Hard-to-trace invalidation bugs | Assign clear owners and policies |
+| Declaring success from hit ratio alone | High hits with wrong permissions | Track latency + freshness + security |
+| Putting user/order IDs or URIs in metric labels | Cardinality and privacy hazards | Low-cardinality labels only |
+| Unit testing only an in-memory `Map` | Misses real MCP and auth behavior | MCP Client/Server integration tests |
+| Caching write-tool results like reads | Skips transactions and idempotency | Separate write execution handling |
+| Using `Mcp-Session-Id` as token or tenant | Session hijacking or wrong permissions | Authenticate every HTTP request |
+| Omitting Server identity from keys | Colliding tool/resource names across Servers | Canonical server connection ID |
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Cache catalogue `tools/list` khác cache nội dung `resources/read` ở key và invalidation thế nào?
-2. Vì sao `resources/list` metadata đôi khi cũng là dữ liệu nhạy cảm?
-3. Vì sao cùng URI và cùng `orders:read` vẫn chưa chắc được dùng chung cache giữa hai người?
-4. Tại sao token còn `exp` tương lai không chứng minh quyền vẫn còn?
-5. `Mcp-Session-Id` có thể thay access token hoặc policy revision trong cache key không?
-6. Cần ghi những trường nào để phân biệt hai MCP Servers có tool `search` trùng tên?
-7. Một `tools.listChanged` notification nên làm gì với `ToolCallbackProvider`/`ChatClient`?
-8. Nếu Server không hỗ trợ `resources.subscribe`, làm thế nào để giới hạn nội dung stale?
-9. Tại sao không nên gửi HTTP `If-None-Match` và chờ `304` cho mọi MCP `resources/read`?
-10. Khi nào nên chọn Server-side cache thay vì Host-side cache?
-11. Trong sơ đồ authorization-before-cache, điều gì phải xảy ra trước khi trả một fresh hit?
-12. Vì sao cache một `ALLOW` decision vô hạn có thể gây privilege escalation?
-13. Những resource nào có thể dùng stale-while-revalidate, resource nào không?
-14. Khi user logout/chuyển tenant, cần xử lý cache partition thế nào?
-15. Thundering herd là gì và tại sao single-flight phải scoped theo quyền?
-16. Race stale reinsert sau notification có thể được ngăn bằng generation nào?
-17. Vì sao TTL không đủ để bảo đảm revocation tức thời?
-18. Một HTTP CDN cache JSON-RPC response từ bearer token gây nguy cơ gì?
-19. Vì sao cached `create_support_ticket` result không tương đương idempotency?
-20. Nếu cache hit ratio tăng nhưng p99 không giảm, cần đo thêm những thành phần nào?
-21. Tại sao không được dùng subject/resource URI chứa PII làm nhãn metric?
-22. Làm sao kiểm chứng `tools/list` snapshot đã refresh nhưng ChatClient callbacks chưa refresh?
-23. Khi MCP Server reconnect với protocol version mới, cache cần làm gì?
-24. Vì sao unit test phân vùng cache vẫn chưa chứng minh không lộ dữ liệu qua MCP Server thật?
-25. Những bằng chứng nào phải có để bật cache cho resource tenant-specific trong production?
+1. How do `tools/list` catalog caching and `resources/read` content caching differ in keys and invalidation?
+2. Why can `resources/list` metadata sometimes be sensitive data too?
+3. Why might two users sharing a URI and `orders:read` still be forbidden from sharing a cache entry?
+4. Why doesn't a JWT with a future `exp` prove permissions are still valid?
+5. Can `Mcp-Session-Id` replace an access token or policy revision in a cache key?
+6. Which fields distinguish two MCP Servers that both advertise a tool named `search`?
+7. What should a `tools.listChanged` notification trigger in `ToolCallbackProvider`/`ChatClient`?
+8. If a Server does not support `resources.subscribe`, how do you bound stale content?
+9. Why shouldn't you send HTTP `If-None-Match` expecting `304` on every MCP `resources/read`?
+10. When should you choose Server-side caching over Host-side caching?
+11. In an authorization-before-cache flow, what must happen before returning a fresh hit?
+12. Why can caching an `ALLOW` decision indefinitely cause privilege escalation?
+13. Which resources may use `stale-while-revalidate`, and which must not?
+14. When a user logs out or switches tenants, how must cache partitions be handled?
+15. What is a thundering herd, and why must single-flight be permission-scoped?
+16. Which generation check prevents stale reinsertion after a notification?
+17. Why is TTL alone insufficient for instant permission revocation?
+18. What risk arises if an HTTP CDN caches JSON-RPC responses from bearer-authenticated requests?
+19. Why isn't caching a `create_support_ticket` result equivalent to idempotency?
+20. If cache hit ratio climbs yet p99 stays flat, which other stages should you measure?
+21. Why must PII-containing subjects or resource URIs never appear in metric labels?
+22. How do you detect when `tools/list` snapshots refreshed while `ChatClient` callbacks stayed stale?
+23. When an MCP Server reconnects with a new protocol version, what must the cache do?
+24. Why don't cache-partition unit tests alone prove zero leaks through a real MCP Server?
+25. What evidence is required before enabling tenant-specific resource caching in production?
 
-**Ghi nhớ:** Cache trong **Spring AI MCP** là một tối ưu **có điều kiện**, không phải quyền truy cập. Hãy tách cache **danh mục** khỏi cache **nội dung**, dùng key chứa **Server identity + protocol/capability + principal/tenant/quyền/policy revision + object/representation** theo loại dữ liệu, reauthorize tại điểm cần thiết và invalidation qua **notifications khi hỗ trợ, TTL và reconnect**. Với resource nhạy cảm, không dùng stale data nếu chưa thể xác minh quyền hiện tại. Đo p95/p99, backend calls, hit ratio, invalidation lag và đặc biệt giữ **zero cross-tenant leak/zero authorization bypass**; chỉ coi cache tối ưu thành công khi vừa nhanh hơn vừa không làm sai hợp đồng MCP và chính sách bảo mật.
+**Takeaway:** Caching in **Spring AI MCP** is a **conditional optimization**, never an access grant. Separate **catalog** caches from **content** caches; build keys from **Server identity + protocol/capabilities + principal/tenant/permissions/policy revision + object/representation** as suited to each data class; reauthorize where required; and invalidate via **notifications when supported, TTLs, and reconnects**. For sensitive resources, never serve stale data when live permissions cannot be verified. Measure p95/p99 latency, backend calls, hit ratios, invalidation lag, and above all enforce **zero cross-tenant leaks and zero authorization bypasses**; treat caching as successful only when it is both faster and strictly faithful to MCP contracts and security policy.

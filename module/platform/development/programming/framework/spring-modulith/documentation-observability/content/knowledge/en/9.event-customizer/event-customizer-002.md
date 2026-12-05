@@ -1,149 +1,149 @@
-# Khi nào cần thêm tag theo nội dung event
+# When to Add Tags Based on Event Content
 
-> **Chương:** Event customizer  
-> **Module học tập:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
-> **Định hướng:** Dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Học module graph, Actuator, event metrics, tracing và context propagation để kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.
+> **Chapter:** Event customizer  
+> **Learning Module:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
+> **Direction:** Use Spring Modulith to generate documentation for application module boundaries and observe interactions between parts of a Spring Boot application. Learn the module graph, Actuator, event metrics, tracing, and context propagation to verify modular architecture in production.
 >
-> **Câu hỏi trọng tâm:** Khi đo một domain event bằng Spring Modulith, lúc nào nên lấy một phần nội dung event làm **metric tag**, lúc nào nên để dữ liệu đó ở **log/trace** hoặc một phép đo nghiệp vụ riêng?
+> **Core Question:** When measuring a domain event with Spring Modulith, when should you extract part of the event content as a **metric tag**, and when should that data stay in **logs/traces** or a dedicated business metric?
 
-## 1. Tình huống mở đầu: cùng một event, nhiều nhóm kinh doanh
+## 1. Opening Scenario: Same Event, Multiple Business Segments
 
-Giả sử hệ thống bán hàng có application module `order` phát ra `OrderCompleted`. Sự kiện mang thông tin: đơn hàng được tạo từ kênh `WEB`, `MOBILE` hay `PARTNER`, loại giao nhận `SHIP` hay `PICKUP`, mã đơn hàng, số tiền và thời điểm hoàn tất.
+Suppose a sales system has an application module `order` that publishes `OrderCompleted`. The event carries information: whether the order was created from `WEB`, `MOBILE`, or `PARTNER`, the fulfillment type `SHIP` or `PICKUP`, the order ID, the amount, and the completion timestamp.
 
-Spring Modulith đã có thể ghi nhận số lần phát sự kiện `OrderCompleted`. Nhưng nhóm vận hành muốn trả lời câu hỏi: **“Trong 15 phút qua, tốc độ phát sự kiện hoàn tất đơn hàng từ kênh PARTNER có giảm khác thường không?”**
+Spring Modulith can already record how many times `OrderCompleted` is published. However, the operations team wants to answer: **"Over the past 15 minutes, has the publication rate of completed order events from the PARTNER channel dropped unusually?"**
 
-Nếu chỉ có tổng số event của `order`, dashboard khó phân biệt từng kênh. Gắn một tag `sales.channel=WEB|MOBILE|PARTNER` vào **counter riêng của `OrderCompleted`** có thể giúp nhóm kiểm tra chính xác giả thuyết đó.
+With only the total event count for `order`, dashboards struggle to distinguish each channel. Attaching a tag `sales.channel=WEB|MOBILE|PARTNER` to the **individual counter for `OrderCompleted`** helps the team test that exact hypothesis.
 
-Ngược lại, nếu cần trả lời **“Đơn hàng có ID 8c41… đi qua listener nào và thất bại ở đâu?”**, không nên thêm `orderId` vào metric tag. Mã đơn gần như duy nhất cho mỗi sự kiện, tạo nhiều time series. Hãy dùng **trace, log có correlation ID và dữ liệu xử lý sự kiện**.
+Conversely, if you need to answer **"Which listeners did order ID 8c41… go through and where did it fail?"**, you should not add `orderId` as a metric tag. Order IDs are nearly unique per event, creating excessive time series. Use **traces, logs with a correlation ID, and event processing records** instead.
 
-Sự khác nhau nằm ở mục đích:
+The difference lies in the purpose:
 
-- **Metric tag:** phân nhóm lượng lớn event theo một số ít giá trị có ý nghĩa để so xu hướng, tỷ lệ và cảnh báo.
-- **Trace/log:** điều tra một event, đơn hàng hoặc luồng thực thi cụ thể.
-- **Event Publication Registry:** theo dõi tình trạng publication đến transactional listener trong phạm vi được cấu hình.
-- **Kiểm tra dữ liệu nghiệp vụ:** xác nhận tác động cuối cùng đã đúng, ví dụ kho đã trừ hoặc hóa đơn đã phát hành.
+- **Metric tag:** groups large volumes of events by a small set of meaningful values to compare trends, rates, and alerts.
+- **Trace/log:** investigates a specific event, order, or execution flow.
+- **Event Publication Registry:** tracks publication status to transactional listeners within the configured scope.
+- **Business data verification:** confirms the final effect is correct, such as inventory deducted or an invoice issued.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Quyết định **có cần** tag lấy từ payload của domain event hay không, dựa trên câu hỏi vận hành cụ thể.
-2. Phân biệt tag low cardinality với định danh/giá trị high cardinality và ước tính chi phí số time series.
-3. Dùng `ModulithEventMetricsCustomizer` để thêm tag vào counter riêng cho một loại event.
-4. Đọc giá trị metric sau tùy biến bằng Spring Boot Actuator, theo đúng tên metric/tag được đăng ký.
-5. Tránh nhầm **event published** với **listener processed**, **business outcome** hoặc **transaction committed**.
-6. Xây dựng quy trình review, thử nghiệm và kiểm soát thay đổi tag trong hệ thống Spring Boot dùng Spring Modulith.
+1. Decide **whether** a tag derived from a domain event's payload is needed, based on a concrete operational question.
+2. Distinguish low-cardinality tags from high-cardinality identifiers/values and estimate time-series cost.
+3. Use `ModulithEventMetricsCustomizer` to add tags to the individual counter for an event type.
+4. Read customized metric values using Spring Boot Actuator by the exact registered metric/tag names.
+5. Avoid confusing **event published** with **listener processed**, **business outcome**, or **transaction committed**.
+6. Establish a workflow for reviewing, testing, and governing tag changes in a Spring Boot system using Spring Modulith.
 
-## 2. Những metric sẵn có trước khi tùy biến
+## 2. Metrics Available Out of the Box Before Customization
 
-Trong phần hỗ trợ observability, Spring Modulith công bố hai loại **Micrometer Counter** cho domain event publication được instrument:
+As part of its observability support, Spring Modulith publishes two types of **Micrometer Counters** for instrumented domain event publications:
 
-| Meter name (dạng logic) | Tác dụng | Tag mặc định được tài liệu mô tả |
+| Meter Name (Logical Form) | Purpose | Default Tags Described in Documentation |
 |---|---|---|
-| `module.events.published` | Counter tổng hợp các lần phát domain event | `module.event.type`, `module.identifier`, `module.name` |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter riêng cho một event type của một module | `module.identifier`, `module.name`; có thể thêm tag nghiệp vụ |
+| `module.events.published` | Aggregate counter for domain event publications | `module.event.type`, `module.identifier`, `module.name` |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Individual counter for a single event type of a module | `module.identifier`, `module.name`; business tags can be added |
 
-Ví dụ nếu module identifier là `order` và kiểu event là `OrderCompleted`:
+For example, if the module identifier is `order` and the event type is `OrderCompleted`:
 
 ```text
 module.events.published
 module.events.published.order.OrderCompleted
 ```
 
-**Không cộng hai counter với nhau** để tính tổng số lần publish. Chúng biểu diễn cùng loại hoạt động ở hai mức phân loại khác nhau. Giá trị `COUNT` là số lần tăng được ghi nhận trong phạm vi registry/process và thời gian quan sát.
+**Do not add these two counters together** to compute the total publication count. They represent the same activity at two different levels of granularity. The `COUNT` value is the number of increments recorded within the registry/process scope and observation window.
 
-Spring Modulith dành cơ chế `ModulithEventMetricsCustomizer` cho việc **tùy biến counter riêng của từng event type**. Vì vậy, trước khi thêm tag, hãy kiểm tra liệu metric/tags mặc định đã trả lời câu hỏi của bạn chưa. Nếu chỉ cần biết module nào phát event nào thì `module.identifier` và `module.event.type` thường đã đủ.
+Spring Modulith provides the `ModulithEventMetricsCustomizer` mechanism to **customize the individual counter for each event type**. Therefore, before adding a tag, check whether the default metrics/tags already answer your question. If you only need to know which module published which event, `module.identifier` and `module.event.type` are usually enough.
 
-### Ranh giới giữa cấu trúc và runtime
+### Boundary Between Structure and Runtime
 
-`ApplicationModules`, `Documenter` và `/actuator/modulith` giúp đọc **kiến trúc module** và quan hệ phụ thuộc đã nhận diện; metric trên cho thấy **lượt công bố sự kiện được quan sát**. Một cạnh `inventory → order` trong module graph có thể do consumer tham chiếu kiểu `OrderCompleted` của publisher; counter `OrderCompleted` tăng cho thấy publish được instrument, nhưng vẫn chưa chứng minh listener inventory đã hoàn tất.
+`ApplicationModules`, `Documenter`, and `/actuator/modulith` expose the **module architecture** and recognized dependency relationships; the metrics above show **observed event publications**. An edge `inventory → order` in the module graph may exist because the consumer references the publisher's `OrderCompleted` type; an increment in the `OrderCompleted` counter indicates an instrumented publication, yet still does not prove that the inventory listener completed.
 
-## 3. Quy tắc quyết định: khi nào đáng thêm tag?
+## 3. Decision Rules: When Is It Worth Adding a Tag?
 
-Một tag từ nội dung event chỉ thực sự hữu ích khi thỏa mãn **đồng thời** các điều kiện:
+A tag derived from event content is only genuinely useful when it satisfies **all** of the following conditions:
 
-1. **Có câu hỏi vận hành cụ thể.** Ví dụ muốn so tốc độ `OrderCompleted` giữa `WEB` và `PARTNER`, dùng số liệu này để phát hiện lỗi hoặc đánh giá vận hành.
-2. **Giá trị lấy từ event là một nhóm hữu hạn, ổn định.** Ví dụ enum có ba kênh bán hàng; số nhóm phải đủ ít để metric backend xử lý được.
-3. **Giá trị tồn tại và có ý nghĩa ngay tại thời điểm publish.** Không dùng tag `consumer.success=true` nếu thành công listener chỉ được biết sau này.
-4. **Không lặp lại phân loại đã có.** Nếu đã lọc được `module.identifier=order` thì chưa cần thêm tag thứ hai `source.module=order`.
-5. **Chi phí series chấp nhận được** khi kết hợp với những tag đang có và labels ở backend (instance, environment, cluster...).
-6. **Không chứa dữ liệu nhạy cảm hoặc định danh cá thể.** Tránh đưa thông tin khách hàng hoặc nội dung tự do lên metric label.
-7. **Có người sở hữu và chính sách sử dụng.** Tên tag, các giá trị được phép, dashboard và alert cần được ghi nhận để tránh đổi âm thầm.
+1. **There is a concrete operational question.** For example, comparing `OrderCompleted` rates between `WEB` and `PARTNER` to detect faults or evaluate operations.
+2. **Values extracted from the event belong to a bounded, stable set.** For example, an enum with three sales channels; the number of groups must be small enough for the metrics backend to handle.
+3. **The value exists and is meaningful at publication time.** Do not use a tag like `consumer.success=true` if listener success is only known later.
+4. **It does not duplicate existing dimensions.** If you can already filter by `module.identifier=order`, you do not need a second tag `source.module=order`.
+5. **The series cost is acceptable** when combined with existing tags and backend labels (instance, environment, cluster, etc.).
+6. **It contains no sensitive data or individual identifiers.** Avoid placing customer information or free-form content into metric labels.
+7. **There is an owner and a usage policy.** Tag names, allowed values, dashboards, and alerts should be documented to prevent silent changes.
 
-Nếu thiếu mục đích sử dụng rõ ràng, đừng thêm tag chỉ vì event có sẵn trường đó.
+Without a clear operational purpose, do not add a tag simply because the event happens to carry that field.
 
-### Sơ đồ ra quyết định
+### Decision Flow
 
 ```mermaid
 flowchart TD
-    Q["Cần trả lời câu hỏi gì?"] --> I{"Theo dõi một event / ID cụ thể?"}
-    I -- "Có" --> L["Dùng trace, log, registry và dữ liệu nghiệp vụ"]
-    I -- "Không" --> G{"Cần phân nhóm số lượng / tốc độ publish?"}
-    G -- "Không" --> K["Giữ metric mặc định"]
-    G -- "Có" --> D{"Tag mặc định đã đủ?"}
-    D -- "Có" --> K
-    D -- "Không" --> B{"Payload có nhóm hữu hạn, ổn định và an toàn?"}
-    B -- "Không" --> O["Phân nhóm lại hoặc chọn phương tiện quan sát khác"]
-    B -- "Có" --> P{"Số series dự kiến và ý nghĩa thời điểm publish hợp lý?"}
-    P -- "Không" --> O
-    P -- "Có" --> T["Thêm tag bằng ModulithEventMetricsCustomizer"]
-    T --> V["Kiểm tra metric / dashboard / nghiệp vụ"]
+    Q["What question needs answering?"] --> I{"Tracking a specific event / ID?"}
+    I -- "Yes" --> L["Use traces, logs, registry, and business data"]
+    I -- "No" --> G{"Need to group publication counts / rates?"}
+    G -- "No" --> K["Keep default metrics"]
+    G -- "Yes" --> D{"Are default tags sufficient?"}
+    D -- "Yes" --> K
+    D -- "No" --> B{"Does payload have a bounded, stable, safe group?"}
+    B -- "No" --> O["Regroup or choose another observability signal"]
+    B -- "Yes" --> P{"Are expected series count and publish-time semantics sound?"}
+    P -- "No" --> O
+    P -- "Yes" --> T["Add tag with ModulithEventMetricsCustomizer"]
+    T --> V["Verify metrics / dashboards / business impact"]
 ```
 
-### Những tình huống nên và không nên
+### Do and Don't Scenarios
 
-| Dữ liệu từ event | Thêm metric tag? | Giải thích |
+| Data from Event | Add Metric Tag? | Explanation |
 |---|---|---|
-| `channel=WEB/MOBILE/PARTNER` | **Có thể nên** | Nhóm ít, ổn định, phù hợp dashboard vận hành theo kênh |
-| `fulfillment=SHIP/PICKUP` | **Có thể nên** | Nhóm hữu hạn, giúp tìm vấn đề theo loại giao nhận |
-| `region=APAC/EMEA/AMER` | **Tùy nhu cầu** | Hữu ích nếu dashboard cần phân biệt vùng; không thêm nếu đã có tag vùng đáng tin cậy |
-| `orderId` (UUID) | **Không** | Mỗi đơn tạo giá trị riêng, khiến series tăng theo số đơn |
-| `customerId`, email, số điện thoại | **Không** | Cardinality cao và liên quan đến quyền riêng tư |
-| `orderAmount=109.95` | **Không dùng giá trị thô** | Có vô số giá trị; cân nhắc bucket cố định nếu thật sự có câu hỏi về dải giá |
-| `productSku` hàng triệu loại | **Thường không** | Số nhóm lớn, thay đổi theo catalog |
-| `errorMessage` hoặc URL tự do | **Không** | Giá trị không giới hạn và có thể chứa dữ liệu nhạy cảm |
-| `eventType=OrderCompleted` | **Thường không cần** | Tên counter riêng đã chứa event type; counter tổng hợp có tag loại event |
-| `listenerStatus=SUCCESS` tại thời điểm publish | **Không** | Trạng thái listener chưa được biết khi event vừa phát |
-| `paymentMethod=CARD/CASH/BANK_TRANSFER` | **Có thể** | Chỉ khi event chứa loại thanh toán đã được xác định và dashboard thực sự cần |
+| `channel=WEB/MOBILE/PARTNER` | **Likely yes** | Small, stable set; fits channel-based operational dashboards |
+| `fulfillment=SHIP/PICKUP` | **Likely yes** | Bounded set; helps isolate issues by fulfillment type |
+| `region=APAC/EMEA/AMER` | **Depends on need** | Useful if dashboards must distinguish regions; omit if a reliable region tag already exists |
+| `orderId` (UUID) | **No** | Each order creates a unique value, growing series linearly with orders |
+| `customerId`, email, phone number | **No** | High cardinality and privacy concerns |
+| `orderAmount=109.95` | **Do not use raw values** | Unbounded values; consider fixed buckets if price-band questions truly exist |
+| `productSku` with millions of items | **Usually no** | Large set that changes with the catalog |
+| `errorMessage` or free-form URL | **No** | Unbounded values and may contain sensitive data |
+| `eventType=OrderCompleted` | **Usually unnecessary** | The individual counter name already includes the event type; the aggregate counter has the event type tag |
+| `listenerStatus=SUCCESS` at publish time | **No** | Listener status is not yet known when the event is published |
+| `paymentMethod=CARD/CASH/BANK_TRANSFER` | **Possibly** | Only when the event already carries a determined payment type and dashboards genuinely need it |
 
-**Điều kiện cốt lõi:** giá trị tag phải thể hiện *thuộc tính của event tại thời điểm nó được ghi nhận*, với một tập giá trị được kiểm soát. Nó không nên mạo nhận kết quả của bước xử lý phía sau.
+**Core condition:** the tag value must represent *an attribute of the event at the time it is recorded*, from a controlled set of values. It must never pretend to report the outcome of a downstream processing step.
 
-## 4. Cardinality: lý do phải tiết chế số tag
+## 4. Cardinality: Why You Must Limit Tags
 
-Micrometer xác định một meter bằng **tên + tập tag**. Hai counter cùng tên nhưng có tag khác nhau là hai chuỗi đo có định danh khác nhau. Khi dữ liệu được xuất sang Prometheus hoặc hệ thống tương tự, mỗi tổ hợp labels tạo thêm một time series.
+Micrometer identifies a meter by **name + tag set**. Two counters with the same name but different tags are two distinct measurement series. When exported to Prometheus or a similar system, each label combination creates an additional time series.
 
-Giả sử muốn gắn ba thuộc tính lên `OrderCompleted`:
+Suppose you want to attach three attributes to `OrderCompleted`:
 
-| Tag | Số giá trị hợp lệ |
+| Tag | Valid Values |
 |---|---:|
 | `sales.channel` | 3 |
 | `sales.fulfillment` | 2 |
 | `sales.region` | 5 |
-| **Tổ hợp tối đa cho một meter/event type** | **3 × 2 × 5 = 30** |
+| **Maximum combinations for one meter/event type** | **3 × 2 × 5 = 30** |
 
-Con số **30** là *giới hạn kết hợp lý thuyết* nếu mọi tổ hợp đều xuất hiện. Trong thực tế có thể ít hơn. Tuy nhiên, backend còn gắn nhãn instance/pod, job, environment...; ví dụ cùng 30 tổ hợp trên **8 instance** tạo tối đa khoảng **240 series** cho một metric ở cùng phạm vi thu thập, trước khi tính các label khác.
+The number **30** is the *theoretical combinatorial limit* if every combination occurs. In practice, it may be lower. However, backends also attach labels such as instance/pod, job, and environment; for example, those same 30 combinations across **8 instances** create up to around **240 series** for a single metric within the same scrape scope, before counting any other labels.
 
-Nếu tiếp tục thêm `orderId` có khoảng 200.000 giá trị, số tổ hợp tiềm năng tăng đột biến. Hệ thống có thể gặp:
+If you also add `orderId` with roughly 200,000 values, potential combinations skyrocket. The system can suffer from:
 
-- Bộ nhớ/CPU và số meter trong ứng dụng tăng.
-- Chi phí lưu trữ, mạng và truy vấn backend tăng.
-- Dashboard chậm hoặc query trả quá nhiều series.
-- Khó xây alert ổn định khi nhãn thay đổi liên tục.
+- Higher memory/CPU usage and meter count in the application.
+- Higher storage, network, and query costs in the backend.
+- Slow dashboards or queries returning too many series.
+- Difficulty writing stable alerts when labels constantly churn.
 
-**Cardinality không chỉ là số giá trị của từng tag riêng lẻ.** Cần xem **tích số tổ hợp** với toàn bộ tag hiện có và nhãn gắn ở hệ thống giám sát.
+**Cardinality is not just the value count of each individual tag.** You must consider the **Cartesian product** across all existing tags and monitoring-system labels.
 
-### Chuẩn hóa thay vì dùng giá trị thô
+### Normalizing Instead of Using Raw Values
 
-Nếu nghiệp vụ cần xem các mức giá trị đơn hàng, dùng bucket cố định, có ý nghĩa:
+If the business needs to view order value tiers, use fixed, meaningful buckets:
 
 ```text
-Dữ liệu gốc: 17.50, 85.00, 356.00, 928.00, ...
-Tag cân nhắc: amount.band=LOW|MID|HIGH
+Raw data: 17.50, 85.00, 356.00, 928.00, ...
+Candidate tag: amount.band=LOW|MID|HIGH
 ```
 
-Đặt ranh giới bucket theo nhu cầu nghiệp vụ, phiên bản và đơn vị tiền tệ rõ ràng. Một bucket tự tạo có thể làm mất chi tiết; nếu mục tiêu là **phân bố giá trị**, hãy cân nhắc `DistributionSummary` hoặc histogram đúng ngữ nghĩa hơn thay vì chỉ đếm số event theo bucket.
+Define bucket boundaries according to business needs, versioning, and explicit currency units. Custom buckets lose granularity; if your goal is **value distribution**, consider `DistributionSummary` or a semantically appropriate histogram rather than merely counting events per bucket.
 
-Với dữ liệu không thuộc enum, bắt buộc có lớp chuẩn hóa:
+For data that does not come from an enum, a normalization layer is mandatory:
 
 ```java
 static String normalizeChannel(String raw) {
@@ -160,11 +160,11 @@ static String normalizeChannel(String raw) {
 }
 ```
 
-Hàm trên giới hạn tag tối đa ở năm giá trị, bao gồm `UNKNOWN` và `OTHER`. **Không** dùng mặc định `raw` khi gặp giá trị lạ vì sẽ phá ràng buộc cardinality.
+This function caps the tag at a maximum of five values, including `UNKNOWN` and `OTHER`. **Never** fall back to `raw` on unexpected input, because that breaks the cardinality constraint.
 
-## 5. Ví dụ event: mô hình hóa thuộc tính có thể phân nhóm
+## 5. Event Example: Modeling Groupable Attributes
 
-Ví dụ trong application module `order`, sự kiện `OrderCompleted` có ID phục vụ correlation, kênh bán hàng và loại giao nhận:
+For example, in the `order` application module, the `OrderCompleted` event carries an ID for correlation, a sales channel, and a fulfillment type:
 
 ```java
 // src/main/java/com/acme/shop/order/OrderCompleted.java
@@ -194,9 +194,9 @@ public record OrderCompleted(
 }
 ```
 
-Hai trường `channel` và `fulfillment` là enum ít giá trị và được gắn vào sự kiện ngay khi phát. `orderId` vẫn có trong event để giải quyết nghiệp vụ/correlation, nhưng không được chuyển thành metric tag.
+The two fields `channel` and `fulfillment` are low-cardinality enums attached to the event at publication time. `orderId` remains on the event for business logic and correlation, but is not converted into a metric tag.
 
-Ví dụ publisher:
+Example publisher:
 
 ```java
 // src/main/java/com/acme/shop/order/OrderManagement.java
@@ -221,36 +221,36 @@ public class OrderManagement {
             OrderCompleted.Channel channel,
             OrderCompleted.Fulfillment fulfillment) {
 
-        // Trong ứng dụng thật: kiểm tra và ghi trạng thái đơn hàng.
+        // In a real application: validate and persist the order state.
         publisher.publishEvent(new OrderCompleted(
                 orderId, channel, fulfillment));
     }
 }
 ```
 
-Đoạn mã là **minh họa tối thiểu**. Cơ chế transactional event publication, database commit và xử lý đơn hàng thật cần được thiết kế riêng. Số metric publish không chứng minh đã có giao dịch thành công hoặc listener hoàn tất.
+This snippet is a **minimal illustration**. Transactional event publication, database commits, and real order handling must be designed separately. The publication metric count does not prove that a transaction succeeded or that listeners finished.
 
-## 6. Triển khai `ModulithEventMetricsCustomizer` đúng phạm vi
+## 6. Implementing `ModulithEventMetricsCustomizer` Within Scope
 
-### 6.1. Dependency cần có
+### 6.1. Required Dependencies
 
-Giả sử dự án đã quản lý phiên bản Spring Modulith bằng BOM tương thích với Spring Boot, Gradle có thể cấu hình:
+Assuming the project manages Spring Modulith versions using a BOM compatible with Spring Boot, Gradle can be configured as follows:
 
 ```groovy
 dependencies {
-    // Actuator + observability cho ứng dụng khi chạy.
+    // Actuator + observability for the application at runtime.
     runtimeOnly "org.springframework.modulith:spring-modulith-starter-insight"
 
-    // Cần để mã Java ứng dụng biên dịch được Customizer SPI.
+    // Required so application Java code can compile against the Customizer SPI.
     implementation "org.springframework.modulith:spring-modulith-observability-api"
 }
 ```
 
-`spring-modulith-starter-insight` đưa hỗ trợ observability vào runtime classpath. `spring-modulith-observability-api` cần ở compile classpath **nếu mã nguồn trực tiếp import** `ModulithEventMetricsCustomizer`. Nếu dự án khai báo dependency theo cách khác, hãy xác nhận phiên bản và các thư viện thực sự được resolve.
+`spring-modulith-starter-insight` places observability support on the runtime classpath. `spring-modulith-observability-api` is required on the compile classpath **if your source code directly imports** `ModulithEventMetricsCustomizer`. If your project declares dependencies differently, verify the exact versions and resolved artifacts.
 
-Không phải mọi phiên bản Spring Modulith đều có cùng cách tách artifact. API này được Javadoc hiện hành ghi nhận từ dòng **1.4**; hướng dẫn code dưới đây đối chiếu Javadoc dòng **2.2.0**. Nếu dùng version khác, cần xem tài liệu của đúng phiên bản.
+Not every Spring Modulith version splits artifacts identically. The current Javadoc documents this API since the **1.4** line; the code guidance below aligns with the **2.2.0** Javadoc line. If using a different version, consult the documentation for that specific version.
 
-### 6.2. Đăng ký bean cấu hình
+### 6.2. Registering the Configuration Bean
 
 ```java
 // src/main/java/com/acme/shop/config/EventMetricConfiguration.java
@@ -283,22 +283,22 @@ class EventMetricConfiguration {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@Bean` đưa customizer vào Spring ApplicationContext để Spring Modulith lấy cấu hình khi khởi tạo metric instrumentation.
-- `metrics.customize(OrderCompleted.class, ...)` chỉ nhắm **counter riêng cho loại event** `OrderCompleted`.
-- Hàm nhận event thật và `io.micrometer.core.instrument.Counter.Builder`; nó thêm tags vào builder trước khi metric được ghi nhận.
-- `event.channel().name()` chỉ sinh một trong ba giá trị `WEB`, `MOBILE`, `PARTNER`.
-- `event.fulfillment().name()` chỉ sinh một trong hai giá trị `SHIP`, `PICKUP`.
-- Kết hợp hai tags tạo nhiều nhất **3 × 2 = 6** phân nhóm cho counter event này, chưa tính các nhãn khác.
+- `@Bean` registers the customizer into the Spring ApplicationContext so Spring Modulith picks up the configuration when initializing metric instrumentation.
+- `metrics.customize(OrderCompleted.class, ...)` targets only the **individual counter for the event type** `OrderCompleted`.
+- The lambda receives the actual event and `io.micrometer.core.instrument.Counter.Builder`; it appends tags to the builder before the metric is recorded.
+- `event.channel().name()` produces only one of three values: `WEB`, `MOBILE`, `PARTNER`.
+- `event.fulfillment().name()` produces only one of two values: `SHIP`, `PICKUP`.
+- Combining both tags creates at most **3 × 2 = 6** groups for this event counter, before other labels.
 
-**Giữ hàm tùy biến nhẹ, thuần và dễ dự đoán:** lấy giá trị đã có trên event, không gọi database, REST API hay phép tính nặng để tạo tag. Việc thu thập telemetry phải tránh gây tác dụng phụ và lỗi cho đường xử lý nghiệp vụ.
+**Keep the customization function lightweight, pure, and predictable:** read values already present on the event; do not call databases, REST APIs, or heavy computations to build tags. Telemetry collection must avoid side effects and failures on the business execution path.
 
-### 6.3. Vì sao customizer chọn event class thay vì tên metric?
+### 6.3. Why Does the Customizer Target an Event Class Instead of a Metric Name?
 
-API `ModulithEventMetricsCustomizer` nhận một đối tượng `ModulithEventMetrics`; từ đó `customize(Class<T>, BiConsumer<T, Counter.Builder>)` gắn cấu hình theo **loại event Java**. Nhờ vậy, đoạn code mô tả rõ logic phân nhóm từ chính payload của sự kiện đó, không tự dựng lại tên counter thủ công.
+The `ModulithEventMetricsCustomizer` API accepts a `ModulithEventMetrics` instance; from there, `customize(Class<T>, BiConsumer<T, Counter.Builder>)` binds configuration to a **Java event type**. As a result, the code clearly expresses grouping logic directly from that event's payload without manually reconstructing counter names.
 
-Javadoc cũng định nghĩa overload:
+The Javadoc also defines an overload:
 
 ```java
 <T> ModulithEventMetrics customize(
@@ -307,26 +307,26 @@ Javadoc cũng định nghĩa overload:
                 T, io.micrometer.core.instrument.Counter.Builder> factory);
 ```
 
-Overload `Function` cho phép tùy chỉnh cách **tạo Counter.Builder**; overload `BiConsumer` chỉnh builder đã được tạo. Nếu yêu cầu chỉ là **thêm tags**, dùng `BiConsumer` là đủ và đơn giản hơn. Không cần tự xây `Counter` riêng với cùng tên hoặc thay thế bộ instrument hiện tại.
+The `Function` overload lets you customize how the **`Counter.Builder` is created**; the `BiConsumer` overload modifies an already-created builder. If you only need to **add tags**, `BiConsumer` is sufficient and simpler. There is no need to manually build a separate `Counter` with the same name or replace the existing instrumentation.
 
-### 6.4. Không nhầm với `ModulithObservationConvention`
+### 6.4. Do Not Confuse with `ModulithObservationConvention`
 
-`ModulithObservationConvention` là extension point của **observation cho module invocation**, ví dụ mô tả tên/context của lời gọi vào ranh giới module. Nó có mục đích khác `ModulithEventMetricsCustomizer`.
+`ModulithObservationConvention` is the extension point for **module invocation observations**, such as describing the name/context of a call crossing a module boundary. It serves a different purpose from `ModulithEventMetricsCustomizer`.
 
-| Cần làm gì? | Công cụ phù hợp |
+| What You Need to Do | Appropriate Tool |
 |---|---|
-| Thêm `sales.channel` từ payload `OrderCompleted` vào event counter riêng | `ModulithEventMetricsCustomizer` |
-| Tùy biến cách mô tả observation khi đi vào application module | `ModulithObservationConvention` |
-| Đếm business outcome sau khi listener cập nhật kho thành công | Một phép đo tại điểm **hoàn tất xử lý** hoặc dữ liệu registry thích hợp |
-| Theo dõi event ID cụ thể | Log/trace có correlation và giới hạn dữ liệu |
+| Add `sales.channel` from `OrderCompleted` payload to the individual event counter | `ModulithEventMetricsCustomizer` |
+| Customize how observations are described when entering an application module | `ModulithObservationConvention` |
+| Count business outcomes after a listener successfully updates inventory | A measurement at **processing completion** or appropriate registry data |
+| Track a specific event ID | Logs/traces with correlation and controlled data scope |
 
-Đặc biệt, customizer cho event metrics **không tạo span riêng cho từng event**; nó cấu hình counter. Không dùng nó để thay thế tracing hoặc context propagation.
+In particular, the event metrics customizer **does not create individual spans per event**; it configures counters. Do not use it as a substitute for tracing or context propagation.
 
-## 7. Đọc metric sau khi thêm tag bằng Actuator
+## 7. Reading Metrics After Tagging via Actuator
 
-### 7.1. Expose endpoint trong môi trường thử nghiệm
+### 7.1. Exposing the Endpoint in a Test Environment
 
-Trong ứng dụng Spring Boot web đã có hỗ trợ Actuator, đặt cấu hình phù hợp:
+In a Spring Boot web application with Actuator enabled, configure exposure appropriately:
 
 ```yaml
 management:
@@ -336,15 +336,15 @@ management:
         include: "health,info,metrics,modulith"
 ```
 
-Theo mặc định, nhiều phiên bản Spring Boot chỉ expose `health` qua HTTP. Muốn xem `metrics` cần cấu hình exposure, đồng thời đáp ứng điều kiện endpoint hoạt động, quyền truy cập, web server và đúng management port/base path.
+By default, many Spring Boot versions only expose `health` over HTTP. To view `metrics`, you must configure exposure while ensuring the endpoint is enabled, access permissions are allowed, the web server is running, and the management port/base path is correct.
 
-Gọi:
+Invoke:
 
 ```bash
 curl -i http://localhost:8080/actuator/metrics
 ```
 
-Nếu counter riêng đã được đăng ký từ event thực tế và module identifier là `order`, danh sách `names` có thể chứa:
+If the individual counter has been registered from an actual event and the module identifier is `order`, the `names` list may contain:
 
 ```json
 {
@@ -355,15 +355,15 @@ Nếu counter riêng đã được đăng ký từ event thực tế và module 
 }
 ```
 
-Đây là **payload minh họa rút gọn**; ứng dụng thực tế còn nhiều meter khác. Khi mới khởi động mà chưa có event được instrument, counter có thể chưa xuất hiện.
+This is an **abbreviated illustrative payload**; a real application contains many other meters. Immediately after startup before any instrumented event occurs, the counter may not appear yet.
 
-### 7.2. Xem counter theo event type
+### 7.2. Inspecting the Counter by Event Type
 
 ```bash
 curl -s http://localhost:8080/actuator/metrics/module.events.published.order.OrderCompleted
 ```
 
-Ví dụ sau khi chạy một số event:
+Example after firing several events:
 
 ```json
 {
@@ -388,11 +388,11 @@ Ví dụ sau khi chạy một số event:
 }
 ```
 
-**Không coi ví dụ này là schema bắt buộc của mọi version.** Những field như `description`, `baseUnit`, `module.name` có thể có thêm; giá trị COUNT và availableTags phản ánh những series thực sự đã được ghi nhận.
+**Do not treat this example as a mandatory schema across all versions.** Fields such as `description`, `baseUnit`, and `module.name` may also appear; `COUNT` and `availableTags` reflect the series actually recorded.
 
-### 7.3. Lọc theo tag
+### 7.3. Filtering by Tag
 
-Ví dụ xem riêng event của kênh `PARTNER`:
+For example, to inspect only events from the `PARTNER` channel:
 
 ```bash
 curl -G \
@@ -400,7 +400,7 @@ curl -G \
   "http://localhost:8080/actuator/metrics/module.events.published.order.OrderCompleted"
 ```
 
-Lọc hai tag đồng thời:
+Filtering by two tags simultaneously:
 
 ```bash
 curl -G \
@@ -409,240 +409,239 @@ curl -G \
   "http://localhost:8080/actuator/metrics/module.events.published.order.OrderCompleted"
 ```
 
-Endpoint Actuator nhận các tham số `tag=key:value`, có thể nhiều lần; giá trị trả về là kết quả tổng hợp trên những meter khớp điều kiện lọc. Nếu query trả rỗng, hãy kiểm tra **tên metric, availableTags, giá trị tag, event đã được phát hay chưa và endpoint có cho phép truy cập**.
+The Actuator endpoint accepts `tag=key:value` parameters, which may be repeated; the returned value is the aggregated result across matching meters. If the query returns empty, check the **metric name, availableTags, tag values, whether the event has been published, and endpoint access permissions**.
 
-**Đừng tự thay tên meter thành Prometheus naming convention** khi gọi `/actuator/metrics`; API này dùng tên meter logic của Micrometer. Cách chuyển dấu chấm sang dấu gạch dưới và hậu tố như `_total` chỉ áp dụng ở exporter/backend tương ứng.
+**Do not convert meter names into Prometheus naming conventions** when querying `/actuator/metrics`; this API uses Micrometer's logical meter names. Converting dots to underscores and adding suffixes such as `_total` applies only in the corresponding exporter/backend.
 
-## 8. Thực nghiệm: chứng minh tag đáp ứng câu hỏi ban đầu
+## 8. Experiment: Proving the Tag Answers the Original Question
 
-Giả sử trong một môi trường thử nghiệm ít traffic, nhóm phát 10 sự kiện `OrderCompleted`:
+Suppose in a low-traffic test environment, the team publishes 10 `OrderCompleted` events:
 
-| Kênh | SHIP | PICKUP | Tổng |
+| Channel | SHIP | PICKUP | Total |
 |---|---:|---:|---:|
 | WEB | 3 | 2 | 5 |
 | MOBILE | 1 | 2 | 3 |
 | PARTNER | 2 | 0 | 2 |
-| **Tổng** | **6** | **4** | **10** |
+| **Total** | **6** | **4** | **10** |
 
-Trong trường hợp **tất cả 10 sự kiện đều được instrumentation ghi nhận, không có publish khác và không restart ứng dụng**, giá trị chênh lệch của counter riêng theo từng tag nên phản ánh phân bố trên.
+Provided **all 10 events are recorded by instrumentation, no other publications occur, and the application does not restart**, the deltas of the individual counter per tag should reflect the distribution above.
 
-Các bước thực hiện:
+Execution steps:
 
-1. Chạy ứng dụng với dependency observability, bean customizer, endpoint `metrics` và cấu hình quyền truy cập phù hợp.
-2. Ghi baseline `module.events.published.order.OrderCompleted` trước khi phát loạt event; nếu meter chưa có, xem đó là baseline 0 của thử nghiệm.
-3. Phát event có dữ liệu thử riêng: 5 WEB, 3 MOBILE, 2 PARTNER; ghi lại chính xác các cặp `channel/fulfillment`.
-4. Gọi metric tổng, sau đó lọc `sales.channel` và tổ hợp `sales.channel + sales.fulfillment`.
-5. Đối chiếu **độ tăng**, không chỉ số tuyệt đối, vì registry có thể chứa dữ liệu của các lượt trước.
-6. Gây lỗi có kiểm soát trong listener; xác nhận counter publish vẫn chỉ mô tả lượt phát, không phải trạng thái thành công của consumer.
-7. Khi có nhiều instance, ghi rõ instance và khoảng thời gian; nếu dùng backend chung, kiểm tra query có cộng các series nhiều pod đúng hay không.
+1. Start the application with the observability dependency, customizer bean, `metrics` endpoint, and appropriate access configuration.
+2. Record the baseline of `module.events.published.order.OrderCompleted` before publishing the batch; if the meter does not exist yet, treat the test baseline as 0.
+3. Publish events with controlled test data: 5 WEB, 3 MOBILE, 2 PARTNER; record the exact `channel/fulfillment` pairs.
+4. Query the total metric, then filter by `sales.channel` and the combination `sales.channel + sales.fulfillment`.
+5. Compare the **deltas**, not just absolute numbers, because the registry may hold data from earlier runs.
+6. Trigger a controlled error inside a listener; confirm the publish counter still reflects only publications, not consumer success status.
+7. When multiple instances exist, note the specific instance and time window; if using a shared backend, check whether queries sum multi-pod series properly.
 
-### Cần chứng minh điều gì?
+### What Must Be Demonstrated?
 
-- **Đúng ngữ nghĩa:** 10 lượt publish được instrument thì phân nhóm cộng lại thành 10 theo phạm vi thử nghiệm; không tự tăng theo số listener.
-- **Đúng số tag:** với hai enum, số tổ hợp tiềm năng bị giới hạn ở 6.
-- **Đúng hành vi:** event vẫn được phát và listener vẫn hoạt động như trước khi thêm telemetry.
-- **Đúng yêu cầu vận hành:** có thể trả lời câu hỏi “tốc độ OrderCompleted từ PARTNER là bao nhiêu?” mà không cần tạo một series cho mỗi order ID.
+- **Correct semantics:** 10 instrumented publications sum to 10 across groups within the test scope; they do not multiply by listener count.
+- **Correct tag count:** with two enums, potential combinations are bounded at 6.
+- **Correct behavior:** events are still published and listeners still operate just as they did before adding telemetry.
+- **Meets operational need:** answers "what is the `OrderCompleted` rate from PARTNER?" without creating a separate series per order ID.
 
-## 9. Tag event không cho biết consumer thành công
+## 9. Event Tags Do Not Indicate Consumer Success
 
-Xét một `OrderCompleted(channel=PARTNER, fulfillment=SHIP)` được module `order` phát. Có hai listener: `inventory` và `notification`.
+Consider an `OrderCompleted(channel=PARTNER, fulfillment=SHIP)` published by the `order` module. There are two listeners: `inventory` and `notification`.
 
 ```mermaid
 flowchart LR
     O["order: publish OrderCompleted"] --> C["Counter published\\nsales.channel=PARTNER"]
     O --> I["inventory listener"]
     O --> N["notification listener"]
-    I --> S["Cập nhật kho"]
-    N --> M["Gửi thông báo"]
+    I --> S["Update inventory"]
+    N --> M["Send notification"]
 ```
 
-Một lượt publish có thể làm tăng counter riêng theo `PARTNER` một lần, trong khi:
+A single publication may increment the individual counter for `PARTNER` once, while:
 
-- Listener `inventory` chạy thành công.
-- Listener `notification` có thể chạy sau, lỗi hoặc retry.
-- Event publication đến listener có thể được Event Publication Registry theo dõi **nếu backend registry và listener phù hợp đã được cấu hình**.
-- Kết quả cuối cùng như “kho đã được cập nhật” cần dữ liệu nghiệp vụ để xác minh.
+- The `inventory` listener runs successfully.
+- The `notification` listener may run later, fail, or retry.
+- Event publication to listeners can be tracked by the Event Publication Registry **if a backing registry and appropriate listeners are configured**.
+- Final outcomes such as "inventory was updated" require business data to verify.
 
-**Không thêm tag `processed=SUCCESS` vào counter `published` dựa trên suy đoán.** Trạng thái thành công có thể chỉ được xác định **sau** khi event được xử lý; đặt nó lên publish metric là sai thời điểm và dễ gây diễn giải sai.
+**Do not add a `processed=SUCCESS` tag to the `published` counter by assumption.** Success status can only be determined **after** the event is processed; putting it on the publish metric is the wrong point in time and invites misinterpretation.
 
-Nếu yêu cầu là **“Bao nhiêu listener xử lý thành công theo channel?”**, cần đo ở điểm listener thực sự hoàn thành, dùng registry hoặc metric nghiệp vụ riêng. Khi đó cũng phải phân biệt completion của listener với tác động cuối cùng lên hệ thống bên ngoài.
+If the requirement is **"How many listeners processed successfully per channel?"**, measure it where the listener actually completes, using the registry or a dedicated business metric. Even then, distinguish listener completion from final side effects on external systems.
 
-### Retry và nhiều listener
+### Retries and Multiple Listeners
 
-| Sự kiện runtime | Counter publish được instrument | Điều cần xem thêm |
+| Runtime Event | Instrumented Publish Counter | What Else to Check |
 |---|---|---|
-| Một event, ba listener | Có thể tăng một lượt publish | Cả ba listener đã chạy/hoàn tất? |
-| Listener thất bại rồi retry, không publish lại | Không mặc nhiên tăng thêm do retry | Publication state, retry log |
-| Request nghiệp vụ bị gọi lại và phát event mới | Có thể tăng theo lượt publish mới | Idempotency, correlation, transaction |
-| Transaction rollback sau khi gọi publish | Counter publish không đủ để khẳng định commit | Trạng thái DB, transaction log |
-| Một event khác loại được phát | Counter riêng `OrderCompleted` không đại diện event đó | Tên meter và loại event đúng |
+| One event, three listeners | May increment for one publication | Did all three listeners run/complete? |
+| Listener fails then retries without republishing | Does not inherently increment again on retry | Publication state, retry logs |
+| Business request is retried and publishes a new event | May increment for the new publication | Idempotency, correlation, transaction |
+| Transaction rolls back after calling publish | Publish counter alone cannot confirm commit | DB state, transaction logs |
+| An event of a different type is published | The `OrderCompleted` individual counter does not represent it | Correct meter name and event type |
 
-Cấu hình observability và phạm vi domain event có thể thay đổi giữa các phiên bản, nên hãy gắn kết luận với build/instance/khung thời gian thực tế.
+Observability configuration and domain event scope can vary across versions, so always tie conclusions to the actual build, instance, and time window.
 
-## 10. Khi nào chọn giải pháp khác thay vì thêm tag?
+## 10. When to Choose Another Solution Instead of Adding a Tag?
 
-### 10.1. Cần xem một đơn hàng hoặc người dùng cụ thể
+### 10.1. Need to Inspect a Specific Order or User
 
-Dùng correlation ID trong trace/log (có kiểm soát quyền truy cập) và tra cứu trạng thái dữ liệu/registry. Không tạo metric series theo `orderId`, `customerId` hoặc email.
+Use a correlation ID in traces/logs (with access controls) and look up database/registry state. Do not create metric series by `orderId`, `customerId`, or email.
 
-### 10.2. Cần biết dải giá trị số tiền, thời gian xử lý hoặc phân vị
+### 10.2. Need Amount Ranges, Processing Duration, or Percentiles
 
-Counter kèm tag thích hợp để **đếm** theo một vài loại, không đo phân phối liên tục. Nếu muốn xem p95 thời gian thanh toán, dùng `Timer`; nếu cần phân bố giá trị, cân nhắc `DistributionSummary`/histogram. Tránh dùng tag `latencyMs=... ` cho từng request.
+Counters with tags are suited for **counting** across a few categories, not measuring continuous distributions. If you want p95 checkout latency, use a `Timer`; if you need value distributions, consider a `DistributionSummary`/histogram. Avoid adding a `latencyMs=...` tag per request.
 
-### 10.3. Cần kết quả sau một bước bất đồng bộ
+### 10.3. Need Outcomes After an Asynchronous Step
 
-Thực hiện phép đo ở **listener completion**, publication registry hoặc bước nghiệp vụ quyết định kết quả. Không thể lấy giá trị `listenerStatus` chưa tồn tại để gắn lên event lúc publish.
+Take measurements at **listener completion**, in the publication registry, or at the business step that determines the outcome. You cannot attach a nonexistent `listenerStatus` to an event at publication time.
 
-### 10.4. Cần chỉ biết event type/module
+### 10.4. Only Need Event Type or Module
 
-Dùng metric tổng hợp và tag mặc định hoặc counter riêng đã có. Tránh nhân bản `module`, `eventType` bằng tên tag custom mới.
+Use the aggregate metric with default tags or the existing individual counter. Avoid duplicating `module` or `eventType` under new custom tag names.
 
-### 10.5. Cần phân loại nhưng trường event chứa vô số giá trị
+### 10.5. Need Categorization When an Event Field Has Unbounded Values
 
-Áp dụng bucket/enum quy chuẩn, bỏ giá trị chi tiết hoặc dùng log/trace. Chỉ thêm tag sau khi có quy tắc chuẩn hóa và kiểm thử.
+Apply standardized buckets/enums, drop fine-grained values, or use logs/traces. Add tags only after normalization rules and tests are in place.
 
-### 10.6. Cần thay đổi tên, mô tả hoặc tags của module invocation span
+### 10.6. Need to Change Names, Descriptions, or Tags of Module Invocation Spans
 
-Đó là phạm vi của observation convention, không phải customizer event counter. Hai cơ chế giải quyết hai vấn đề khác nhau.
+That falls under observation conventions, not the event counter customizer. Those two mechanisms solve different problems.
 
-## 11. Nguyên tắc thiết kế tag bền vững
+## 11. Principles for Sustainable Tag Design
 
-### 11.1. Tên phải mô tả đúng nghĩa
+### 11.1. Names Must Reflect True Meaning
 
-`sales.channel` là kênh bán hàng tại thời điểm `OrderCompleted` được công bố. Đừng đặt `source=ok` hay `result=success` nếu không nói rõ *thành công ở giai đoạn nào*. Nếu tên mơ hồ, người viết dashboard dễ dùng sai.
+`sales.channel` is the sales channel when `OrderCompleted` is published. Do not name a tag `source=ok` or `result=success` without specifying *success at which stage*. Ambiguous names lead dashboard authors to misuse them.
 
-### 11.2. Giá trị phải ổn định qua các phiên bản
+### 11.2. Values Must Stay Stable Across Versions
 
-Nếu `WEB` đổi thành `ONLINE` ở phiên bản mới, dashboard lọc `WEB` sẽ mất dữ liệu dù hành vi nghiệp vụ không đổi. Nên có hợp đồng tên tag và tập giá trị được hỗ trợ; khi thay đổi, cập nhật query/alert đồng thời và lưu ý dữ liệu lịch sử.
+If `WEB` changes to `ONLINE` in a new version, dashboards filtering on `WEB` lose data even though business behavior has not changed. Maintain a contract for tag names and supported values; when changing them, update queries/alerts together and account for historical data.
 
-### 11.3. Sử dụng enum hoặc mapping hữu hạn
+### 11.3. Use Enums or Bounded Mappings
 
-Nếu payload lấy trực tiếp từ request bên ngoài, các giá trị `web`, `Web`, `WEB` và chuỗi rác có thể bị xem là nhiều nhãn khác nhau. Chuẩn hóa trước khi ghi metric; giữ các nhóm `UNKNOWN` và `OTHER` với quy tắc nhất quán.
+If payload values come directly from external requests, `web`, `Web`, `WEB`, and junk strings may become separate labels. Normalize before recording metrics; handle `UNKNOWN` and `OTHER` with consistent rules.
 
-### 11.4. Tránh thông tin cá nhân hoặc bí mật
+### 11.4. Avoid Personal Information or Secrets
 
-Ngay cả tag ít cardinality cũng có thể nhạy cảm nếu mô tả một thuộc tính cá nhân không cần cho giám sát. Chỉ đưa dữ liệu tối thiểu cần thiết cho mục tiêu vận hành vào hệ thống metrics, xem xét quyền truy cập và thời gian lưu giữ.
+Even a low-cardinality tag can be sensitive if it exposes a personal attribute unnecessary for monitoring. Only send the minimum data required for operational goals to metrics systems, and review access permissions and retention.
 
-### 11.5. Hạn chế số tag trên một meter
+### 11.5. Limit the Number of Tags per Meter
 
-Thêm một tag hữu hạn vẫn nhân số tổ hợp với các tags khác. Khi review, yêu cầu báo rõ **cardinality tối đa**, số instance và dashboard nào sẽ dùng nhãn.
+Adding even one bounded tag multiplies combinations with all other tags. During code review, require stating the **maximum cardinality**, instance count, and which dashboards will use the label.
 
-### 11.6. Giữ thống nhất semantic publish
+### 11.6. Keep Publish Semantics Consistent
 
-Nếu event có `sales.channel=PARTNER`, counter chỉ cho biết số lượt publish được instrument theo kênh đó. Đừng đổi tên thành “đơn PARTNER xử lý thành công” trong dashboard khi chưa có phép đo completion tương ứng.
+If an event has `sales.channel=PARTNER`, the counter only tells you how many instrumented publications occurred for that channel. Do not relabel it as "PARTNER orders processed successfully" on a dashboard without a corresponding completion measurement.
 
-### 11.7. Không tạo observation trùng
+### 11.7. Do Not Create Duplicate Observations
 
-Nếu Spring Modulith đã instrument việc publish, không tự tăng thêm một counter có tên/tags đồng nghĩa ở cùng dòng code chỉ để thêm chiều `sales.channel`. Dùng đúng SPI customizer, rồi kiểm tra số lần metric tăng.
+When Spring Modulith already instruments publication, do not manually increment another counter with equivalent name/tags at the same call site just to add `sales.channel`. Use the customizer SPI properly, then verify increment counts.
 
-## 12. Kiểm soát nguy cơ tăng series
+## 12. Controlling Series Explosion Risk
 
-Có thể sử dụng một số cơ chế của Micrometer để phát hiện/bảo vệ khi tag vô tình bùng nổ:
+Several Micrometer mechanisms can help detect or guard against accidental tag explosion:
 
-- **Theo dõi số lượng meter/series** theo tên và nhóm metric quan trọng; kiểm tra sau deploy.
-- **`HighCardinalityTagsDetector`** có thể giúp phát hiện meter name có quá nhiều tổ hợp tag. Nó phát hiện dấu hiệu high cardinality qua số meter; không chứng minh tag nào gây ra hay phát hiện mọi trường hợp như random suffix trong **tên metric**.
-- **`MeterFilter.replaceTagValues`** có thể nhóm giá trị về một tập hữu hạn nếu không thể sửa ngay nơi instrument.
-- **`MeterFilter.maximumAllowableTags`** có thể đặt giới hạn phòng vệ khi chưa sửa được nguồn phát.
+- **Monitor meter/series counts** by critical metric names and groups; check after deployments.
+- **`HighCardinalityTagsDetector`** can help detect meter names with too many tag combinations. It spots high-cardinality symptoms via meter counts; it does not prove which tag caused it or catch every case such as random suffixes inside **metric names**.
+- **`MeterFilter.replaceTagValues`** can collapse values into a bounded set when the instrumentation site cannot be fixed immediately.
+- **`MeterFilter.maximumAllowableTags`** can enforce a defensive cap until the emitting source is fixed.
 
-Những biện pháp này là **lớp bảo vệ bổ sung**, không thay thế thiết kế tag đúng ngay từ event/customizer. Ví dụ rủi ro nhất là thêm tag `orderId`, sau đó hy vọng filter cứu chi phí backend; việc đo theo ID từ đầu đã không phù hợp với metrics.
+These measures are **additional safeguards**, not a replacement for proper tag design in the event/customizer. For instance, the riskiest pattern is adding an `orderId` tag and hoping a filter rescues backend costs; measuring by ID is fundamentally unsuitable for metrics.
 
-### Đánh giá thay đổi tag trước khi merge
+### Reviewing Tag Changes Before Merge
 
-| Câu hỏi review | Ví dụ câu trả lời đạt |
+| Review Question | Example Passing Answer |
 |---|---|
-| Dashboard nào cần tag mới? | Tốc độ OrderCompleted theo kênh bán hàng |
-| Giá trị tag đến từ đâu? | Enum `OrderCompleted.Channel` đã có khi publish |
-| Có bao nhiêu giá trị? | 3 giá trị cố định |
-| Kết hợp với tag khác tăng bao nhiêu series? | Tối đa 3 × 2 nhóm trên mỗi event counter, trước labels backend |
-| Có chứa ID/cá nhân/bí mật không? | Không |
-| Có làm sai semantic published không? | Không; chỉ nhóm lượt publish |
-| Có kế hoạch kiểm thử và theo dõi sau deploy không? | Có; so baseline/delta theo từng nhóm |
-| Nhóm nào sở hữu tag và query? | Nhóm phụ trách observability/đơn hàng |
+| Which dashboard needs the new tag? | `OrderCompleted` rate by sales channel |
+| Where does the tag value come from? | `OrderCompleted.Channel` enum already present at publish time |
+| How many values exist? | 3 fixed values |
+| How many series does combining with other tags add? | At most 3 × 2 groups per event counter, before backend labels |
+| Does it contain IDs, personal data, or secrets? | No |
+| Does it distort published semantics? | No; only groups publications |
+| Is there a test and post-deploy monitoring plan? | Yes; compare baseline/deltas per group |
+| Which team owns the tag and queries? | Observability / orders team |
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| `/actuator/metrics` trả 404 | Chưa expose metrics, thiếu Actuator, sai port/base path | Kiểm tra dependency, exposure, management access |
-| Không thấy `module.events.published.order.OrderCompleted` | Event chưa được instrument hoặc module identifier khác ví dụ | Phát event có kiểm soát, đọc `/actuator/metrics`, xem module detection |
-| Counter có nhưng không có `sales.channel` | Customizer bean không được quét, thiếu API/observability runtime, event type không khớp | Xem startup config, bean và counter riêng đúng |
-| `sales.channel` có `web` và `WEB` | Payload/normalizer không ổn định | Chuẩn hóa enum/mapping trước khi ghi |
-| Quá nhiều series | Tag chứa ID hoặc nhiều giá trị tự do, hoặc kết hợp quá nhiều tags | Loại ID, bucket hóa và xem toàn bộ label dimensions |
-| Giá trị COUNT không bằng số request | Request có thể phát 0, 1 hoặc nhiều events; counter tích lũy | Log publish, baseline/delta và lọc đúng event |
-| Metric reset sau deploy | Counter nằm ở process mới | Dùng rate/increase ở backend với thông tin instance |
-| Trace không thấy listener dù metric có giá trị | Sampling, exporter, instrumentation, context propagation hoặc listener thực sự chưa chạy | Đối chiếu log, registry và cấu hình tracing |
-| Counter publish tăng nhưng kho chưa đổi | Publication ≠ xử lý thành công | Xem Event Publication Registry, listener log, DB |
-| Alert không chạy sau khi đổi giá trị enum | Dashboard/query đang lọc label cũ | Cập nhật hợp đồng tags và điều chỉnh alert |
-| Metric tên khác trong Prometheus | Exporter chuẩn hóa meter name/tag names | Đọc output Prometheus thật và phân biệt tên Actuator |
-| Thêm customizer nhưng compile lỗi | `spring-modulith-observability-api` không có trên compile classpath hoặc khác API version | Kiểm tra dependency và API Javadoc đúng version |
+| `/actuator/metrics` returns 404 | Metrics not exposed, Actuator missing, wrong port/base path | Check dependencies, exposure, management access |
+| `module.events.published.order.OrderCompleted` missing | Event not instrumented or module identifier differs from example | Publish a controlled event, read `/actuator/metrics`, check module detection |
+| Counter exists but `sales.channel` is missing | Customizer bean not scanned, missing API/observability runtime, event type mismatch | Check startup config, bean, and the exact individual counter |
+| `sales.channel` has both `web` and `WEB` | Unstable payload/normalizer | Normalize enum/mapping before recording |
+| Too many series | Tag contains IDs or unbounded values, or too many tags combined | Remove IDs, bucket values, and review all label dimensions |
+| `COUNT` does not match request count | A request may publish 0, 1, or multiple events; counter is cumulative | Publish logs, baseline/delta, and proper event filtering |
+| Metric resets after deployment | Counter lives in a new process | Use `rate`/`increase` in the backend with instance labels |
+| Trace misses listener while metric increments | Sampling, exporter, instrumentation, context propagation, or listener never actually ran | Cross-check logs, registry, and tracing config |
+| Publish counter increments while inventory is unchanged | Publication ≠ successful processing | Check Event Publication Registry, listener logs, DB |
+| Alert stops firing after enum value change | Dashboard/query still filters on old label | Update tag contract and adjust alerts |
+| Metric has a different name in Prometheus | Exporter normalizes meter/tag names | Inspect actual Prometheus output and distinguish from Actuator names |
+| Compilation error after adding customizer | `spring-modulith-observability-api` missing on compile classpath or wrong API version | Check dependencies and Javadoc for the matching version |
 
-Một endpoint hoạt động vẫn không chứng minh luồng nghiệp vụ đúng; mọi phép chẩn đoán cần gắn với build, thời gian, kịch bản và phạm vi quan sát cụ thể.
+A working endpoint still does not prove the business flow is right; every diagnosis must be tied to a specific build, time window, scenario, and observation scope.
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercises
 
-**Bài A — Chọn tag phù hợp.** Module `payment` phát `PaymentCaptured` chứa `paymentId`, `provider` (`BANK_A`, `BANK_B`, `OTHER`), `amount`, `customerEmail`. Nhóm muốn theo dõi lỗi giảm lượng thanh toán ở `BANK_B`.
+**Exercise A — Choosing an appropriate tag.** The `payment` module publishes `PaymentCaptured` containing `paymentId`, `provider` (`BANK_A`, `BANK_B`, `OTHER`), `amount`, and `customerEmail`. The team wants to track drops in payments through `BANK_B`.
 
-*Gợi ý:* `provider` có thể là tag phù hợp **nếu** counter đo đúng sự kiện cần theo dõi. Không dùng `paymentId`, email hoặc amount thô. Nếu nhóm hỏi “số thanh toán được xử lý thành công”, phải bảo đảm `PaymentCaptured` thực sự mang nghĩa captured, chứ không dùng metric của event trước khi xử lý.
+*Hint:* `provider` can be a suitable tag **if** the counter measures the exact event you want to track. Do not use `paymentId`, email, or raw amount. If the team asks for "successfully processed payments", make sure `PaymentCaptured` genuinely means captured rather than measuring a pre-processing event.
 
-**Bài B — Dự toán cardinality.** Một event counter đang có `channel` 4 giá trị và `region` 6 giá trị, muốn thêm `tier` 5 giá trị. Có thể có tối đa bao nhiêu tổ hợp?
+**Exercise B — Estimating cardinality.** An event counter already has `channel` with 4 values and `region` with 6 values, and you want to add `tier` with 5 values. What is the maximum number of combinations?
 
-*Gợi ý:* `4 × 6 × 5 = 120` tổ hợp event tags cho một metric name nếu tất cả xuất hiện. Tiếp tục tính labels instance/env của backend để ước lượng tổng chuỗi.
+*Hint:* `4 × 6 × 5 = 120` event-tag combinations for one metric name if all occur. Next, factor in backend instance/env labels to estimate total series.
 
-**Bài C — Phân tích sai semantics.** Event `OrderCompleted` phát lúc 10:00, listener cập nhật tồn kho lúc 10:01. Nhóm muốn gắn `stock.updated=true` vào metric publish tại 10:00.
+**Exercise C — Analyzing semantic mismatch.** `OrderCompleted` is published at 10:00, and the listener updates inventory at 10:01. The team wants to attach `stock.updated=true` to the publish metric at 10:00.
 
-*Gợi ý:* Không thể ghi nhận một kết quả chưa xảy ra ở thời điểm publish. Tạo phép đo/quan sát tại listener completion hoặc xem registry/dữ liệu tương ứng.
+*Hint:* You cannot record an outcome that has not happened yet at publication time. Measure/observe at listener completion or inspect the registry/corresponding data.
 
-**Bài D — Đọc Actuator.** Sau khi customizer thêm `sales.channel`, `GET /actuator/metrics/module.events.published.order.OrderCompleted` trả `COUNT=30` và `availableTags.sales.channel=[WEB,MOBILE,PARTNER]`. Query lọc `tag=sales.channel:PARTNER` trả `COUNT=8`.
+**Exercise D — Reading Actuator.** After a customizer adds `sales.channel`, `GET /actuator/metrics/module.events.published.order.OrderCompleted` returns `COUNT=30` and `availableTags.sales.channel=[WEB,MOBILE,PARTNER]`. Querying with `tag=sales.channel:PARTNER` returns `COUNT=8`.
 
-*Gợi ý:* Trong phạm vi registry và thời gian quan sát đó, 8 lượt publish được instrument có nhãn PARTNER. Không suy ra có 8 đơn hàng commit hoặc 8 listener hoàn thành.
+*Hint:* Within that registry and observation window, 8 instrumented publications carried the PARTNER label. Do not infer that 8 orders were committed or 8 listeners completed.
 
-**Bài E — Review yêu cầu.** Có đề xuất thêm `productSku` với 80.000 giá trị vì muốn biết SKU nào bị hoàn tiền nhiều nhất.
+**Exercise E — Reviewing a request.** Someone proposes adding `productSku` with 80,000 values to see which SKU gets refunded most often.
 
-*Gợi ý:* Với nhu cầu phân tích từng SKU, metrics tag thường không hợp lý. Xem báo cáo nghiệp vụ/OLAP hoặc phân nhóm nhóm hàng hữu hạn; giữ trace/log cho điều tra từng giao dịch.
+*Hint:* For per-SKU analysis, a metric tag is usually inappropriate. Use business reports/OLAP or finite product-category buckets; keep traces/logs for investigating individual transactions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1.** Khi đã có `module.identifier` và `module.event.type`, có nên thêm `eventClass` cùng nội dung?
+**1.** When `module.identifier` and `module.event.type` are already present, should you add `eventClass` with the same information?
 
-**Đáp án:** Thường không; tag trùng nghĩa làm tăng độ phức tạp và có thể tăng series mà không bổ sung khả năng phân tích.
+**Answer:** Usually no; redundant tags increase complexity and can multiply series without adding analytical value.
 
-**2.** `ModulithEventMetricsCustomizer` có chỉnh `module.events.published` tổng hợp theo cùng cách với counter riêng không?
+**2.** Does `ModulithEventMetricsCustomizer` modify the aggregate `module.events.published` counter in the same way as individual counters?
 
-**Đáp án:** Tài liệu Spring Modulith mô tả nó là SPI để bổ sung tags cho **individual event metrics**. Không giả định bean đó tùy biến cả counter tổng hợp.
+**Answer:** Spring Modulith documentation describes it as an SPI for adding tags to **individual event metrics**. Do not assume that bean customizes the aggregate counter as well.
 
-**3.** Vì sao tag `channel` là phương án tốt hơn `orderId`?
+**3.** Why is a `channel` tag better than `orderId`?
 
-**Đáp án:** Channel có vài giá trị ổn định và hỗ trợ phân tích xu hướng; orderId gần như duy nhất cho từng đơn, có cardinality cao và phù hợp correlation hơn.
+**Answer:** Channel has a few stable values and supports trend analysis; `orderId` is nearly unique per order, has high cardinality, and is better suited for correlation.
 
-**4.** Nếu một event được phát nhưng listener thất bại, counter có tag `sales.channel=PARTNER` có được tăng không?
+**4.** If an event is published but the listener fails, does the counter with `sales.channel=PARTNER` still increment?
 
-**Đáp án:** Có thể tăng nếu publish đã được instrument. Trạng thái listener là một giai đoạn khác và không được phản ánh bởi metric published.
+**Answer:** It can increment if the publication was instrumented. Listener status belongs to a later stage and is not reflected by the published metric.
 
-**5.** Tại sao một tag enum ít giá trị vẫn cần review?
+**5.** Why does a low-cardinality enum tag still need review?
 
-**Đáp án:** Khi kết hợp với nhiều tag khác và instance labels, số tổ hợp nhân lên; ngoài ra cần kiểm tra semantic, tính ổn định, quyền riêng tư và giá trị vận hành.
+**Answer:** When combined with other tags and instance labels, combinations multiply; you also need to verify semantics, stability, privacy, and operational value.
 
-## 15. Tóm tắt thực hành
+## 15. Practical Summary
 
-**Chỉ lấy nội dung event làm metric tag khi muốn phân nhóm số lượt publish bằng những nhãn hữu hạn, ổn định, an toàn và thực sự phục vụ quyết định vận hành.**
+**Only extract event content into metric tags when you want to group publication counts using bounded, stable, safe labels that genuinely inform operational decisions.**
 
-Trong Spring Modulith:
+In Spring Modulith:
 
-- Counter tổng hợp đã có thông tin module và event type; counter riêng có thể bổ sung tags qua `ModulithEventMetricsCustomizer`.
-- Dùng `customize(OrderCompleted.class, (event, builder) -> { ... })` với enum/normalizer để tránh uncontrolled values.
-- Giữ `orderId`, `customerId` và dữ liệu chi tiết ở những nguồn correlation phù hợp; không cho vào meter tags.
-- Tính cardinality theo **tổ hợp** tag và labels backend, không chỉ từng tag riêng lẻ.
-- Phân biệt **published**, **listener completed**, **transaction committed** và **business outcome correct**.
-- Đọc `/actuator/metrics` trước/sau một kịch bản thử nghiệm có kiểm soát; so delta và availableTags để xác nhận tag đang hoạt động.
+- The aggregate counter already includes module and event type; individual counters can be enriched with tags via `ModulithEventMetricsCustomizer`.
+- Use `customize(OrderCompleted.class, (event, builder) -> { ... })` with enums/normalizers to avoid uncontrolled values.
+- Keep `orderId`, `customerId`, and fine-grained details in appropriate correlation tools; never put them in meter tags.
+- Calculate cardinality using the **product** of tags and backend labels, not each tag in isolation.
+- Distinguish **published**, **listener completed**, **transaction committed**, and **business outcome correct**.
+- Read `/actuator/metrics` before and after a controlled test scenario; compare deltas and `availableTags` to verify the tag works.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Modulith Reference — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Hai event counters, tags mặc định và ví dụ `ModulithEventMetricsCustomizer`.
-2. [Spring Modulith Javadoc — ModulithEventMetricsCustomizer](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html) — SPI dành cho tùy biến metrics.
-3. [Spring Modulith Javadoc — ModulithEventMetrics](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html) — Hai overload `customize(Class<T>, ...)`.
-4. [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — Micrometer và `/actuator/metrics`.
-5. [Micrometer — High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html) — Rủi ro và công cụ phát hiện nhãn nhiều giá trị.
-6. [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — Normalize/giới hạn tags ở MeterRegistry.
-7. [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — Ý nghĩa Counter và cách xem tốc độ thay vì số tuyệt đối.
-8. [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — Event publication, listener, Event Publication Registry.
-
+1. [Spring Modulith Reference — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Two event counters, default tags, and `ModulithEventMetricsCustomizer` example.
+2. [Spring Modulith Javadoc — ModulithEventMetricsCustomizer](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html) — SPI for metrics customization.
+3. [Spring Modulith Javadoc — ModulithEventMetrics](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html) — Two `customize(Class<T>, ...)` overloads.
+4. [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) — Micrometer and `/actuator/metrics`.
+5. [Micrometer — High Cardinality Tags Detector](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html) — Risks and tool for detecting high-cardinality labels.
+6. [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html) — Normalizing/limiting tags in MeterRegistry.
+7. [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html) — Counter semantics and viewing rates instead of absolute totals.
+8. [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — Event publication, listeners, Event Publication Registry.

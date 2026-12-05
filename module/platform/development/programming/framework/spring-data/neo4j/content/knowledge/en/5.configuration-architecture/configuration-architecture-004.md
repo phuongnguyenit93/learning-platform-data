@@ -1,58 +1,58 @@
-# Cấu hình thủ công bằng AbstractNeo4jConfig
+# Manual Configuration with AbstractNeo4jConfig
 
-Spring Data Neo4j (SDN) cần một số thành phần hạ tầng để kết nối Neo4j, ánh xạ node và relationship thành đối tượng Java, thực thi repository và tham gia transaction của Spring. Khi dùng Spring Boot, phần lớn các bean này được tự động cấu hình từ dependency và thuộc tính kết nối. Trong một ứng dụng Spring Framework không dùng Spring Boot, bạn có thể tự khai báo cấu hình Java bằng cách kế thừa **AbstractNeo4jConfig**.
+Spring Data Neo4j (SDN) requires several infrastructure components to connect to Neo4j, map nodes and relationships to Java objects, execute repositories, and participate in Spring transactions. When using Spring Boot, most of these beans are auto-configured from dependencies and connection properties. In a Spring Framework application without Spring Boot, you can declare Java configuration manually by extending **AbstractNeo4jConfig**.
 
-**AbstractNeo4jConfig** là lớp cấu hình nền cho **imperative SDN**. Nó cung cấp các bean hạ tầng mặc định và yêu cầu ứng dụng cung cấp Neo4j Java **Driver**. Cách làm này giữ cho cấu hình tập trung ở một nơi: thông tin kết nối, phạm vi quét entity, phạm vi quét repository và lựa chọn database đều có thể được kiểm soát rõ ràng.
+**AbstractNeo4jConfig** is the base configuration class for **imperative SDN**. It provides default infrastructure beans and requires the application to supply a Neo4j Java **Driver**. This keeps configuration centralized in one place: connection details, entity scanning scope, repository scanning scope, and database selection can all be controlled explicitly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **AbstractNeo4jConfig** trong một Spring context không dùng Spring Boot.
-- Khai báo **Driver** và các annotation cần thiết để bật repository, transaction.
-- Cấu hình package chứa node entity và repository.
-- Chọn database mặc định và mở rộng cấu hình khi ứng dụng có yêu cầu riêng.
-- Kiểm tra các lỗi thường gặp khi Spring context khởi tạo hoặc khi ứng dụng kết nối Neo4j.
+- Explain the role of **AbstractNeo4jConfig** in a non-Boot Spring context.
+- Declare a **Driver** and the annotations needed to enable repositories and transactions.
+- Configure packages containing node entities and repositories.
+- Select a default database and extend the configuration when the application has custom requirements.
+- Troubleshoot common errors when the Spring context initializes or when the application connects to Neo4j.
 
-## 1. Khi nào nên dùng AbstractNeo4jConfig?
+## 1. When Should You Use AbstractNeo4jConfig?
 
-Bạn có thể dùng SDN mà không cần Spring Boot. Trong Spring context thông thường, ứng dụng cần tự đăng ký các thành phần kết nối và tích hợp SDN với Spring. **AbstractNeo4jConfig** hỗ trợ trường hợp này bằng cách cung cấp một cấu hình nền có sẵn.
+You can use SDN without Spring Boot. In a plain Spring context, the application must register SDN's connection and Spring integration components itself. **AbstractNeo4jConfig** supports this scenario by providing a pre-built base configuration.
 
-Lớp này phù hợp khi:
+This class is appropriate when:
 
-- Ứng dụng dùng Spring Framework nhưng không dùng Spring Boot.
-- Ứng dụng cần tự quyết định cách tạo Neo4j Java Driver.
-- Cấu trúc package hoặc lựa chọn database cần được khai báo rõ ràng.
-- Nhóm phát triển muốn kiểm soát các bean hạ tầng thay vì dựa vào auto-configuration.
+- The application uses Spring Framework without Spring Boot.
+- The application needs full control over how the Neo4j Java Driver is created.
+- Package layouts or database selection must be declared explicitly.
+- The team wants explicit control over infrastructure beans instead of relying on auto-configuration.
 
-Nếu ứng dụng đã dùng Spring Boot, starter **spring-boot-starter-data-neo4j** thường là lựa chọn đơn giản hơn. Spring Boot có thể tự cấu hình Driver và các thành phần SDN từ cấu hình môi trường. Không nên đồng thời tạo các bean thủ công trùng với bean mà auto-configuration đã cung cấp, vì điều đó có thể gây xung đột hoặc khiến ứng dụng dùng nhầm cấu hình.
+If the application already uses Spring Boot, the **spring-boot-starter-data-neo4j** starter is usually the simpler choice. Spring Boot can auto-configure the Driver and SDN components from environment properties. Avoid manually creating duplicate beans alongside those already provided by auto-configuration, as doing so can cause conflicts or cause the application to pick up the wrong configuration.
 
-**AbstractNeo4jConfig** phục vụ mô hình imperative, trong đó repository và service thường trả về đối tượng hoặc collection thông thường. Nếu ứng dụng dùng reactive repositories và reactive transaction, hãy tìm hiểu **AbstractReactiveNeo4jConfig** cùng **@EnableReactiveNeo4jRepositories**; không trộn hai mô hình truy cập trong cùng một luồng xử lý.
+**AbstractNeo4jConfig** serves the imperative model, where repositories and services return regular objects or collections. If the application uses reactive repositories and reactive transactions, look at **AbstractReactiveNeo4jConfig** along with **@EnableReactiveNeo4jRepositories**; do not mix both access models within the same execution flow.
 
-## 2. Các thành phần hạ tầng mà lớp cấu hình cung cấp
+## 2. Infrastructure Components Provided by the Configuration Class
 
-SDN xây dựng nhiều mức truy cập trên Neo4j Java Driver:
+SDN builds multiple access layers on top of the Neo4j Java Driver:
 
-1. **Driver** quản lý kết nối và connection pool đến máy chủ Neo4j.
-2. **Neo4jClient** cung cấp API mức thấp hơn để chạy Cypher và làm việc với kết quả.
-3. **Neo4jTemplate** hiểu metadata entity, hỗ trợ thao tác với đối tượng miền.
-4. Repository cung cấp API lưu và truy vấn theo từng interface của miền nghiệp vụ.
+1. **Driver** manages connections and the connection pool to the Neo4j server.
+2. **Neo4jClient** provides a lower-level API for running Cypher and working with results.
+3. **Neo4jTemplate** understands entity metadata and supports operations on domain objects.
+4. Repositories provide persistence and query APIs tailored to each business domain interface.
 
-Khi kế thừa **AbstractNeo4jConfig**, bạn cung cấp **Driver**; lớp cấu hình nền tạo các thành phần SDN cần thiết, trong đó có **Neo4jClient**, **Neo4jTemplate**, **Neo4jMappingContext**, **PlatformTransactionManager** và **Neo4jBookmarkManager**. Nó cũng có các điểm mở rộng như **DatabaseSelectionProvider**, **Neo4jConversions** và cấu hình Cypher-DSL.
+When extending **AbstractNeo4jConfig**, you supply the **Driver**; the base configuration class creates the required SDN components, including **Neo4jClient**, **Neo4jTemplate**, **Neo4jMappingContext**, **PlatformTransactionManager**, and **Neo4jBookmarkManager**. It also exposes extension points such as **DatabaseSelectionProvider**, **Neo4jConversions**, and Cypher-DSL configuration.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Driver** | Kết nối đến Neo4j, quản lý pool và tạo session |
-| **Neo4jClient** | Chạy Cypher trực tiếp, phù hợp với truy vấn tùy chỉnh mức thấp |
-| **Neo4jTemplate** | Thao tác với dữ liệu đã được SDN ánh xạ |
-| **Neo4jMappingContext** | Lưu metadata về node entity và cách ánh xạ property |
-| **PlatformTransactionManager** | Đồng bộ transaction Neo4j với cơ chế transaction của Spring |
-| **Neo4jBookmarkManager** | Quản lý bookmark để điều phối tính nhất quán khi làm việc với Neo4j |
-| **DatabaseSelectionProvider** | Xác định database mà một thao tác sẽ sử dụng |
+| **Driver** | Connects to Neo4j, manages the pool, and creates sessions |
+| **Neo4jClient** | Executes Cypher directly; suited for low-level custom queries |
+| **Neo4jTemplate** | Operates on SDN-mapped data |
+| **Neo4jMappingContext** | Stores metadata about node entities and property mapping |
+| **PlatformTransactionManager** | Synchronizes Neo4j transactions with Spring's transaction mechanism |
+| **Neo4jBookmarkManager** | Manages bookmarks to coordinate causal consistency when working with Neo4j |
+| **DatabaseSelectionProvider** | Determines which database an operation targets |
 
-Bạn không cần tự khai báo lại toàn bộ các bean trên trong cấu hình thông thường. Hãy để lớp nền tạo các bean mặc định và chỉ override điểm mở rộng khi có yêu cầu cụ thể. Phương thức **driver()** là phần bắt buộc phải triển khai.
+You do not need to re-declare all of these beans in a typical configuration. Let the base class create the default beans and override extension points only when you have a specific requirement. The **driver()** method is the only mandatory method to implement.
 
-## 3. Khai báo cấu hình Java
+## 3. Declaring the Java Configuration
 
-Giả sử ứng dụng có các package:
+Suppose the application has the following packages:
 
 ~~~text
 com.acme.graph
@@ -67,7 +67,7 @@ com.acme.graph
     └── CustomerService.java
 ~~~
 
-Lớp cấu hình có thể được viết như sau:
+The configuration class can be written as follows:
 
 ~~~java
 package com.acme.graph.config;
@@ -133,7 +133,7 @@ public class Neo4jManualConfiguration extends AbstractNeo4jConfig {
 }
 ~~~
 
-Ví dụ này dùng **Environment** để đọc thuộc tính, nhờ đó không phải gắn username hoặc password trực tiếp vào mã nguồn. **@PropertySource** nạp file thuộc tính trên classpath. Nội dung file **neo4j.properties** có thể là:
+This example uses **Environment** to read properties, avoiding hardcoding usernames or passwords in source code. **@PropertySource** loads a properties file from the classpath. The contents of **neo4j.properties** might look like:
 
 ~~~properties
 app.neo4j.uri=bolt://localhost:7687
@@ -141,27 +141,27 @@ app.neo4j.username=neo4j
 app.neo4j.database=neo4j
 ~~~
 
-Mật khẩu được đọc từ thuộc tính **app.neo4j.password**. Có thể cung cấp thuộc tính này từ biến môi trường **APP_NEO4J_PASSWORD** hoặc một secret manager được tích hợp vào Spring Environment. Trong môi trường triển khai, không commit mật khẩu vào repository. Giá trị URI local ở ví dụ chỉ dành cho phát triển; nếu Neo4j yêu cầu TLS hoặc dùng cơ chế routing, chọn URI scheme tương ứng với hạ tầng, chẳng hạn scheme bảo mật hoặc scheme routing mà máy chủ hỗ trợ.
+The password is read from the **app.neo4j.password** property. You can supply this property via the **APP_NEO4J_PASSWORD** environment variable or a secret manager integrated into the Spring Environment. In deployment environments, never commit passwords to the repository. The local URI value in the example is for development only; if Neo4j requires TLS or uses routing, choose the URI scheme matching your infrastructure—such as a secure or routing scheme supported by the server.
 
-### 3.1. Vì sao cần từng annotation?
+### 3.1. Why Is Each Annotation Needed?
 
-- **@Configuration** đăng ký lớp này như một nguồn định nghĩa bean của Spring.
-- **@PropertySource** đưa cấu hình kết nối từ file thuộc tính vào **Environment**.
-- **@EnableNeo4jRepositories** kích hoạt việc quét và tạo implementation cho repository interface trong package đã chỉ định.
-- **@EnableTransactionManagement** bật cơ chế proxy để các lời gọi **@Transactional** được quản lý bởi transaction manager.
-- **@Bean** đăng ký Driver vào Spring container. **destroyMethod = "close"** yêu cầu Spring đóng Driver khi context dừng.
+- **@Configuration** registers this class as a Spring bean definition source.
+- **@PropertySource** loads connection properties from the properties file into **Environment**.
+- **@EnableNeo4jRepositories** enables scanning and proxy generation for repository interfaces in the specified packages.
+- **@EnableTransactionManagement** enables proxying so **@Transactional** calls are managed by the transaction manager.
+- **@Bean** registers the Driver in the Spring container. **destroyMethod = "close"** instructs Spring to close the Driver when the context shuts down.
 
-**Driver** là đối tượng dùng chung cho ứng dụng và có connection pool nội bộ. Không tạo một Driver mới cho mỗi request hoặc mỗi repository method. Session được tạo cho từng đơn vị thao tác và cần được đóng sau khi dùng; hãy để các API SDN quản lý vòng đời session khi làm việc qua repository, template hoặc client.
+**Driver** is an application-wide shared object with an internal connection pool. Do not create a new Driver per request or per repository method. Sessions are created per unit of work and must be closed after use; let SDN APIs manage session lifecycles when working through repositories, the template, or the client.
 
-## 4. Khai báo phạm vi quét entity và repository
+## 4. Declaring Entity and Repository Scan Scopes
 
-Hai phạm vi quét có mục đích khác nhau:
+The two scan scopes serve different purposes:
 
-**Repository scanning** do **@EnableNeo4jRepositories** điều khiển. **basePackages** trỏ đến package chứa các interface như **CustomerRepository**. Nếu repository nằm ngoài package đã khai báo, Spring sẽ không tạo bean cho interface đó và ứng dụng có thể báo lỗi không tìm thấy bean khi inject.
+**Repository scanning** is controlled by **@EnableNeo4jRepositories**. **basePackages** points to packages containing interfaces such as **CustomerRepository**. If a repository resides outside the declared packages, Spring will not create a bean for that interface and the application may fail with a missing bean error on injection.
 
-**Entity scanning** do **getMappingBasePackages()** điều khiển. **AbstractNeo4jConfig** dùng các package này để tìm lớp được đánh dấu **@Node** và xây dựng metadata trong **Neo4jMappingContext**. Mặc định, lớp nền dựa vào package của lớp cấu hình cụ thể. Khi entity nằm trong package khác, hãy override phương thức như ví dụ để khai báo đúng vị trí.
+**Entity scanning** is controlled by **getMappingBasePackages()**. **AbstractNeo4jConfig** uses these packages to locate classes annotated with **@Node** and build metadata in **Neo4jMappingContext**. By default, the base class falls back to the package of the concrete configuration class. When entities live in other packages, override this method as shown in the example to declare their location accurately.
 
-Ví dụ, repository có thể được khai báo:
+For example, a repository can be declared as:
 
 ~~~java
 package com.acme.graph.repository;
@@ -175,7 +175,7 @@ public interface CustomerRepository
 }
 ~~~
 
-Nếu entity nằm trong nhiều package, trả về tất cả các package cần quét:
+If entities span multiple packages, return all packages to scan:
 
 ~~~java
 @Override
@@ -187,27 +187,27 @@ protected Collection<String> getMappingBasePackages() {
 }
 ~~~
 
-Đừng nhầm package quét repository với package quét entity. Repository là các interface truy cập dữ liệu; entity là các lớp mô tả node trong đồ thị. Cả hai phải được Spring Data Neo4j nhận diện đúng thì ứng dụng mới tạo được repository và ánh xạ được dữ liệu trả về.
+Do not confuse the repository scan package with the entity scan package. Repositories are data-access interfaces; entities are classes describing nodes in the graph. Both must be properly discovered by Spring Data Neo4j for the application to create repositories and map returned data.
 
-## 5. Chọn database cho ứng dụng
+## 5. Selecting the Database for the Application
 
-Neo4j có thể có nhiều database trong cùng một DBMS. Nếu không chỉ định, SDN sử dụng database mặc định theo cấu hình của hệ thống Neo4j. **DatabaseSelectionProvider** cho phép chỉ định database mà các thao tác SDN sẽ sử dụng.
+Neo4j can host multiple databases within a single DBMS. If unspecified, SDN uses the default database configured on the Neo4j server. **DatabaseSelectionProvider** lets you specify which database SDN operations target.
 
-Trong ví dụ cấu hình, provider được tạo bằng:
+In the configuration example, the provider is created with:
 
 ~~~java
 DatabaseSelectionProvider.createStaticDatabaseSelectionProvider("neo4j")
 ~~~
 
-Đây là lựa chọn tĩnh: mọi thao tác sử dụng provider này sẽ nhắm đến database đã chỉ định. Nếu ứng dụng chỉ dùng database mặc định, có thể giữ provider mặc định mà **AbstractNeo4jConfig** cung cấp và bỏ phương thức override.
+This is a static selection: every operation using this provider targets the specified database. If the application only uses the default database, you can keep the default provider supplied by **AbstractNeo4jConfig** and omit the override method.
 
-Với ứng dụng cần chọn database theo tenant hoặc theo ngữ cảnh request, không nên thay tên database bằng cách ghép chuỗi tùy tiện vào Cypher. Hãy thiết kế một **DatabaseSelectionProvider** phù hợp, xác định rõ nguồn dữ liệu tenant, kiểm tra quyền truy cập và bảo đảm database được chọn nhất quán trong toàn bộ transaction. Cơ chế chọn database động cần được thiết kế riêng; ví dụ provider tĩnh ở trên không thực hiện việc định tuyến theo tenant.
+For applications that select a database per tenant or per request context, do not swap database names via ad-hoc string concatenation in Cypher. Design an appropriate **DatabaseSelectionProvider**, clearly identify the tenant data source, enforce access permissions, and ensure the selected database stays consistent throughout the entire transaction. Dynamic database selection must be designed specifically; the static provider example above does not perform tenant-based routing.
 
-## 6. Transaction trong cấu hình thủ công
+## 6. Transactions in Manual Configuration
 
-**AbstractNeo4jConfig** cung cấp **PlatformTransactionManager** dựa trên Driver mà bạn khai báo. Khi bật **@EnableTransactionManagement**, Spring có thể áp dụng transaction cho service method được đánh dấu **@Transactional**.
+**AbstractNeo4jConfig** provides a **PlatformTransactionManager** backed by the Driver you declare. With **@EnableTransactionManagement** enabled, Spring can apply transactions to service methods annotated with **@Transactional**.
 
-Ví dụ, một nghiệp vụ tạo liên kết mua hàng có thể đặt thao tác lưu object graph vào ranh giới transaction ở service:
+For example, a business operation recording a purchase can wrap saving the object graph in a service-level transaction boundary:
 
 ~~~java
 package com.acme.graph.service;
@@ -232,74 +232,74 @@ public class CustomerService {
     public Customer registerPurchase(
             Customer customer,
             Product product) {
-        // Giả sử customer.addPurchase cập nhật relationship
-        // PURCHASED trong object graph của Customer.
+        // Assume customer.addPurchase updates the PURCHASED
+        // relationship in Customer's object graph.
         customer.addPurchase(product, 1);
         return customerRepository.save(customer);
     }
 }
 ~~~
 
-Ví dụ giả định entity **Customer** có phương thức miền **addPurchase** để thêm relationship **PURCHASED** vào object graph trước khi lưu. Repository lưu graph theo mapping đã khai báo. Trong nghiệp vụ có nhiều thao tác lưu hoặc đọc liên quan, hãy đặt ranh giới transaction ở service để các thao tác cùng tham gia một đơn vị công việc. Nếu một thao tác trong transaction thất bại và exception được truyền ra ngoài theo quy tắc rollback của Spring, các thay đổi thuộc transaction đó sẽ được rollback. Điều này giúp tránh trạng thái nghiệp vụ chỉ được ghi một nửa.
+This example assumes the **Customer** entity has a domain method **addPurchase** to add a **PURCHASED** relationship to the object graph before saving. The repository persists the graph according to the declared mapping. For business operations involving multiple related reads or writes, place the transaction boundary in the service so operations participate in a single unit of work. If an operation inside the transaction fails and an exception propagates according to Spring's rollback rules, changes within that transaction are rolled back. This prevents partially written business state.
 
-Không phải mọi thao tác dùng Driver trực tiếp đều tự động tham gia transaction Spring đang mở. Nếu lấy **Driver** và tự tạo session/transaction, bạn phải hiểu rõ cách quản lý transaction của Neo4j Java Driver và cách đồng bộ với transaction hiện tại. Khi cần tích hợp transaction Spring, ưu tiên repository, **Neo4jTemplate** hoặc **Neo4jClient** được cấu hình bởi SDN.
+Not every direct Driver operation automatically joins an active Spring transaction. If you obtain the **Driver** and manually create sessions/transactions, you must understand Neo4j Java Driver transaction management and how to synchronize with the active transaction. When Spring transaction integration is required, prefer repositories, **Neo4jTemplate**, or **Neo4jClient** configured by SDN.
 
-## 7. Các điểm mở rộng của AbstractNeo4jConfig
+## 7. Extension Points of AbstractNeo4jConfig
 
-Ngoài **driver()** và **getMappingBasePackages()**, lớp cấu hình nền còn cung cấp một số phương thức để điều chỉnh hành vi khi cần:
+In addition to **driver()** and **getMappingBasePackages()**, the base configuration class provides several methods to customize behavior when needed:
 
-| Phương thức | Khi nào cần override |
+| Method | When to Override |
 |---|---|
-| **databaseSelectionProvider()** | Chọn database khác mặc định hoặc xây dựng chính sách chọn database |
-| **neo4jConversions()** | Đăng ký converter cho kiểu dữ liệu miền cần chuyển đổi riêng |
-| **cypherDslConfiguration()** | Chọn cấu hình hoặc dialect cho Cypher-DSL khi ứng dụng dùng thư viện này |
-| **getMappingBasePackages()** | Entity nằm ngoài package mặc định của lớp cấu hình |
+| **databaseSelectionProvider()** | Select a non-default database or implement a database selection policy |
+| **neo4jConversions()** | Register converters for domain types requiring custom conversion |
+| **cypherDslConfiguration()** | Choose a configuration or dialect for Cypher-DSL when the application uses this library |
+| **getMappingBasePackages()** | Entities live outside the configuration class's default package |
 
-Chỉ override khi có yêu cầu cụ thể. Chẳng hạn, nếu một kiểu thuộc tính miền không được SDN ánh xạ theo cách mong muốn, hãy tìm hiểu custom conversion trước khi tự thay thế toàn bộ **Neo4jMappingContext**. Nếu chỉ cần đổi database, override **DatabaseSelectionProvider**; không cần tự viết lại **Neo4jClient** hay **Neo4jTemplate**.
+Override only when there is a specific requirement. For example, if a domain property type is not mapped as desired by SDN, explore custom conversions before replacing the entire **Neo4jMappingContext**. If you only need to change the database, override **DatabaseSelectionProvider**; there is no need to rewrite **Neo4jClient** or **Neo4jTemplate**.
 
-Khi cần cấu hình driver nâng cao, Neo4j Java Driver cho phép truyền **Config** vào **GraphDatabase.driver(...)** để điều chỉnh connection pool, timeout và các tùy chọn kết nối khác. Hãy chọn giá trị theo tải thực tế và giới hạn tài nguyên của Neo4j server. Không nên tăng connection pool tùy tiện vì số kết nối đồng thời còn phụ thuộc vào năng lực máy chủ và số instance ứng dụng.
+When advanced driver tuning is needed, the Neo4j Java Driver lets you pass a **Config** object to **GraphDatabase.driver(...)** to adjust the connection pool, timeouts, and other connection options. Choose values based on actual workload and the Neo4j server's resource limits. Do not arbitrarily inflate the connection pool, because concurrent connections also depend on server capacity and the number of application instances.
 
-## 8. Kiểm tra cấu hình và xử lý lỗi
+## 8. Verifying Configuration and Handling Errors
 
-Sau khi tạo Spring context, hãy kiểm tra theo thứ tự từ hạ tầng đến tầng truy cập dữ liệu:
+After building the Spring context, verify from infrastructure up to the data access layer:
 
-1. Xác nhận file thuộc tính đã được nạp và URI, username, password có giá trị.
-2. Xác nhận Driver tạo được kết nối đến đúng máy chủ Neo4j.
-3. Kiểm tra database được chọn có tồn tại và tài khoản có quyền truy cập.
-4. Kiểm tra package entity được quét, các lớp **@Node** có metadata hợp lệ.
-5. Kiểm tra repository interface nằm trong package đã khai báo ở **@EnableNeo4jRepositories**.
-6. Thực hiện một truy vấn đọc đơn giản qua **Neo4jClient** hoặc repository để xác nhận toàn bộ chuỗi cấu hình.
+1. Confirm the properties file is loaded and URI, username, and password have values.
+2. Confirm the Driver can establish a connection to the right Neo4j server.
+3. Verify the selected database exists and the account has access rights.
+4. Verify entity packages are scanned and **@Node** classes have valid metadata.
+5. Verify repository interfaces reside in the packages declared in **@EnableNeo4jRepositories**.
+6. Run a simple read query through **Neo4jClient** or a repository to confirm the entire configuration chain.
 
-Một truy vấn kiểm tra kết nối ở mức Cypher có thể là:
+A Cypher-level connectivity check query can be:
 
 ~~~cypher
 RETURN 1 AS connectivityCheck
 ~~~
 
-Các lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| Lỗi xác thực khi khởi tạo kết nối | Username/password sai, secret chưa được nạp hoặc tài khoản bị giới hạn |
-| Không thể kết nối máy chủ | URI, cổng, DNS, firewall, TLS hoặc trạng thái Neo4j server |
-| Không tìm thấy repository bean | Sai **basePackages** hoặc chưa bật **@EnableNeo4jRepositories** |
-| Entity không được nhận diện | Package trong **getMappingBasePackages()** không chứa lớp **@Node** |
-| Không dùng được **@Transactional** | Thiếu **@EnableTransactionManagement**, service không đi qua Spring proxy hoặc transaction manager không được đăng ký |
-| Truy vấn chạy trên database khác dự kiến | Kiểm tra database mặc định và **DatabaseSelectionProvider** |
+| Authentication error during connection setup | Wrong username/password, secret not loaded, or restricted account |
+| Cannot connect to server | URI, port, DNS, firewall, TLS, or Neo4j server status |
+| Repository bean not found | Wrong **basePackages** or **@EnableNeo4jRepositories** not enabled |
+| Entity not recognized | Package in **getMappingBasePackages()** does not contain **@Node** classes |
+| **@Transactional** does not take effect | Missing **@EnableTransactionManagement**, service call bypassing Spring proxy, or transaction manager not registered |
+| Queries run against unexpected database | Check default database and **DatabaseSelectionProvider** |
 
-Với ứng dụng chạy lâu dài, nên có kiểm tra sức khỏe kết nối và log lỗi đủ ngữ cảnh nhưng không ghi password, token hoặc dữ liệu nhạy cảm. Khi đóng Spring context, Driver phải được đóng để giải phóng pool và tài nguyên kết nối.
+For long-running applications, include connectivity health checks and error logs with enough context while avoiding logging passwords, tokens, or sensitive data. When the Spring context closes, the Driver must be closed to release the pool and connection resources.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Vì sao **AbstractNeo4jConfig** yêu cầu ứng dụng triển khai **driver()**?
-2. **@EnableNeo4jRepositories** và **getMappingBasePackages()** kiểm soát hai phạm vi quét nào?
-3. Lớp cấu hình nền tạo những thành phần nào để SDN làm việc với repository và transaction?
-4. Khi ứng dụng dùng database khác database mặc định, vai trò của **DatabaseSelectionProvider** là gì?
-5. Vì sao không nên tạo một Neo4j **Driver** mới cho mỗi request?
+1. Why does **AbstractNeo4jConfig** require the application to implement **driver()**?
+2. Which two scanning scopes do **@EnableNeo4jRepositories** and **getMappingBasePackages()** control?
+3. Which components does the base configuration class create so SDN can work with repositories and transactions?
+4. When an application uses a database other than the default, what is the role of **DatabaseSelectionProvider**?
+5. Why should you not create a new Neo4j **Driver** for each request?
 
-**Bài tập thực hành:** Tạo một Spring context không dùng Spring Boot cho ứng dụng quản lý thư viện đồ thị. Viết lớp **LibraryNeo4jConfig** kế thừa **AbstractNeo4jConfig**, đọc URI và thông tin xác thực từ file thuộc tính hoặc biến môi trường, bật repository scanning, chỉ định package chứa các lớp **@Node**, và cấu hình database **library**. Tạo một service có phương thức **@Transactional** lưu một thực thể cùng relationship liên quan. Cuối cùng, khởi tạo Spring context, chạy truy vấn **RETURN 1 AS connectivityCheck** và gọi một repository method để xác nhận cấu hình hoạt động.
+**Practice Exercise:** Create a non-Boot Spring context for a library graph management application. Write a **LibraryNeo4jConfig** class extending **AbstractNeo4jConfig** that reads the URI and credentials from a properties file or environment variables, enables repository scanning, specifies the package containing **@Node** classes, and configures the **library** database. Create a service with a **@Transactional** method that saves an entity along with a related relationship. Finally, start the Spring context, run the query **RETURN 1 AS connectivityCheck**, and call a repository method to verify that the configuration works.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j Reference Documentation — Using Spring Data Neo4j without Spring Boot](https://docs.spring.io/spring-data/data-graph/docs/7.1.x/reference/html/)
 - [Spring Data Neo4j API — AbstractNeo4jConfig](https://docs.spring.io/spring-data/data-neo4j/docs/current/api/org/springframework/data/neo4j/config/AbstractNeo4jConfig.html)

@@ -1,64 +1,64 @@
-# Kiểm chứng cú pháp trên Windows, Bash hoặc môi trường đích thực tế
+# Verifying Syntax on Windows, Bash, and Real Target Environments
 
-Một command Spring Shell có thể chạy đúng trong bài kiểm thử nhưng gặp lỗi khi người dùng nhập từ PowerShell, Command Prompt, Bash, terminal từ xa hoặc một script triển khai. Nguyên nhân thường nằm ở một trong ba lớp: shell của hệ điều hành biến đổi dòng lệnh trước khi khởi chạy Java, parser của Spring Shell tách command thành tên/option/argument, hoặc môi trường chạy xử lý đường dẫn, encoding, quyền truy cập và tài nguyên theo cách khác.
+A Spring Shell command can pass in tests yet fail when a user enters it from PowerShell, Command Prompt, Bash, a remote terminal, or a deployment script. The root cause usually lies in one of three layers: the operating system shell transforms the command line before launching Java, the Spring Shell parser splits the command into name/options/arguments, or the runtime environment handles paths, encoding, permissions, and resources differently.
 
-Vì vậy, kiểm chứng cú pháp cần được thực hiện ở đúng nơi người dùng sẽ nhập lệnh. Bài học này trình bày cách phân biệt các lớp phân tích, cách kiểm tra cú pháp Spring Shell 4.x, cách chạy ứng dụng từ PowerShell, Command Prompt và Bash, cách kiểm thử file script và cách lập ma trận xác minh trên môi trường triển khai.
+Therefore, syntax verification must be performed in the exact environment where users will enter commands. This lesson explains how to distinguish the parsing layers, how to verify Spring Shell 4.x syntax, how to run the application from PowerShell, Command Prompt, and Bash, how to test script files, and how to build a verification matrix across deployment environments.
 
-Nội dung thuộc phạm vi **SPRING_SHELL**: xây dựng ứng dụng CLI bằng khai báo command, xử lý đối số, validation, trợ giúp và tự hoàn thành; đồng thời bảo đảm command hoạt động ổn định khi người dùng chạy tương tác hoặc tự động hóa bằng script.
+This content falls under the **SPRING_SHELL** scope: building CLI applications with command declarations, argument handling, validation, help, and autocompletion, while ensuring commands work reliably whether users run them interactively or automate them with scripts.
 
-## 1. Vì sao cần kiểm chứng trên môi trường thật?
+## 1. Why verify on a real environment?
 
-Một dòng lệnh không phải lúc nào cũng được xử lý trực tiếp bởi Spring Shell. Trước khi ứng dụng nhận được dữ liệu, văn bản có thể đi qua terminal và shell của hệ điều hành.
+A command line is not always processed directly by Spring Shell. Before the application receives data, the text may pass through the terminal and the operating system shell.
 
-Ví dụ, khi người dùng mở PowerShell và chạy:
+For example, when a user opens PowerShell and runs:
 
 ~~~powershell
 java -jar "C:\Apps\Customer CLI\customer-cli.jar"
 ~~~
 
-PowerShell phân tích lệnh gọi Java, xử lý dấu nháy và truyền các đối số khởi động cho tiến trình. Sau khi ứng dụng Spring Shell mở prompt, người dùng nhập:
+PowerShell parses the Java invocation, handles quotes, and passes startup arguments to the process. Once the Spring Shell application opens its prompt, the user enters:
 
 ~~~text
 shell:> report export --file "C:\Data Reports\monthly report.csv" --format json
 ~~~
 
-Dòng lệnh này được Spring Shell phân tích. PowerShell không tiếp tục phân tích nội dung người dùng gõ bên trong prompt của Spring Shell.
+This command line is parsed by Spring Shell. PowerShell does not continue parsing content the user types inside the Spring Shell prompt.
 
-Điểm phân biệt này rất quan trọng. Quy tắc dấu nháy, biến môi trường và ký tự đặc biệt của PowerShell hoặc Bash áp dụng khi shell hệ điều hành đang xử lý một lệnh gọi tiến trình. Khi người dùng đã ở trong prompt của Spring Shell, parser của Spring Shell chịu trách nhiệm xử lý command line.
+This distinction is critical. PowerShell or Bash quoting rules, environment variables, and special characters apply when the OS shell is processing a process invocation. Once the user is inside the Spring Shell prompt, Spring Shell's parser is responsible for processing the command line.
 
-Có thể hình dung các lớp như sau:
+You can visualize the layers as follows:
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / script"] --> H["Shell hệ điều hành<br/>PowerShell, cmd.exe, Bash"]
-    H --> P["Tiến trình Java<br/>Spring Boot"]
+    U["User / script"] --> H["Operating system shell<br/>PowerShell, cmd.exe, Bash"]
+    H --> P["Java process<br/>Spring Boot"]
     P --> T["Terminal / JLine"]
     T --> S["Spring Shell CommandParser"]
-    S --> B["Binding option và argument"]
-    B --> V["Validation và chuyển đổi kiểu"]
+    S --> B["Option and argument binding"]
+    B --> V["Validation and type conversion"]
     V --> C["Command method / service"]
-    C --> O["Output và mã thoát"]
+    C --> O["Output and exit code"]
 ~~~
 
-Nếu lỗi xảy ra trước khi Java khởi động, cần kiểm tra shell hệ điều hành. Nếu ứng dụng nhận được dòng nhập nhưng báo thiếu option hoặc sai cú pháp, cần kiểm tra parser và metadata command. Nếu command đã chạy nhưng không mở được file, cần kiểm tra đường dẫn, quyền và working directory.
+If an error occurs before Java starts, inspect the OS shell. If the application receives the input line but reports a missing option or invalid syntax, inspect the parser and command metadata. If the command runs yet fails to open a file, inspect the path, permissions, and working directory.
 
-## 2. Ba lớp cần kiểm tra riêng
+## 2. Three layers to test separately
 
-| Lớp | Thành phần xử lý | Ví dụ lỗi | Cách kiểm tra |
+| Layer | Handling component | Error example | How to verify |
 |---|---|---|---|
-| Gọi tiến trình | PowerShell, cmd.exe, Bash, script wrapper | Không tìm thấy file JAR; đường dẫn có khoảng trắng bị tách | Kiểm tra lệnh khởi động và đối số tiến trình |
-| Phân tích command | Spring Shell CommandParser | Command không nhận đúng option hoặc argument | Gửi raw command vào parser hoặc ShellTestClient |
-| Môi trường thực thi | JVM, hệ điều hành, filesystem, terminal | Không đọc được file, sai encoding, thiếu quyền | Chạy thử trên môi trường đích với dữ liệu đại diện |
+| Process invocation | PowerShell, cmd.exe, Bash, wrapper script | JAR file not found; path with spaces gets split | Check startup command and process arguments |
+| Command parsing | Spring Shell CommandParser | Command fails to receive the right option or argument | Send raw command to parser or ShellTestClient |
+| Execution environment | JVM, OS, filesystem, terminal | Cannot read file, wrong encoding, missing permissions | Run on the target environment with representative data |
 
-Không nên dùng một kết quả kiểm thử ở lớp này để kết luận hai lớp còn lại đã đúng. Ví dụ, ShellTestClient có thể xác nhận Spring Shell hiểu đúng chuỗi report export --file "Monthly Report.csv", nhưng nó không kiểm tra PowerShell có truyền đúng đường dẫn tới file JAR khi khởi động tiến trình hay không.
+Do not use a passing test at one layer to conclude that the other two layers are correct. For example, ShellTestClient can verify that Spring Shell properly understands `report export --file "Monthly Report.csv"`, but it does not verify whether PowerShell passed the JAR path accurately when launching the process.
 
-Ngược lại, lệnh java -jar chạy thành công chỉ xác nhận ứng dụng khởi động được. Nó chưa chứng minh command report export nhận đúng đối số hoặc xử lý file theo yêu cầu.
+Conversely, a successful `java -jar` launch only confirms the application starts. It does not prove the `report export` command receives the right arguments or handles files as required.
 
-## 3. Xác định cú pháp mà Spring Shell đang sử dụng
+## 3. Identifying the syntax Spring Shell uses
 
-Trước khi kiểm thử, cần xác định phiên bản Spring Shell mà ứng dụng thực sự đóng gói. Các thế hệ API có thể khác nhau về annotation, parser và cách đăng ký command.
+Before testing, determine the exact Spring Shell version packaged in the application. API generations can differ in annotations, parsers, and command registration.
 
-Với Spring Shell 4.0.3, tài liệu cú pháp mô tả command path gồm tên command, các từ subcommand, option và argument. Option có thể dùng dạng dài hoặc ngắn:
+For Spring Shell 4.0.3, the syntax documentation describes a command path consisting of the command name, subcommand words, options, and arguments. Options can use long or short forms:
 
 ~~~text
 --key=value
@@ -67,7 +67,7 @@ Với Spring Shell 4.0.3, tài liệu cú pháp mô tả command path gồm tên
 -k value
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 report export --format=json --file "Monthly Report.csv"
@@ -76,26 +76,26 @@ report export -f=json --file "Monthly Report.csv"
 report export -f json --file "Monthly Report.csv"
 ~~~
 
-Các option và argument có thể xuất hiện theo thứ tự khác nhau. Argument vị trí được đánh chỉ số từ 0 trong nhóm argument. Khi có subcommand hoặc nhiều tham số, nên ưu tiên option có tên để lời gọi dễ đọc và ít nhập nhằng.
+Options and arguments can appear in different orders. Positional arguments are indexed starting from 0 within the argument group. When there are subcommands or many parameters, prefer named options so invocations are readable and unambiguous.
 
-Có hai điểm cần kiểm tra theo tài liệu Spring Shell 4.0.3:
+Two points to verify per Spring Shell 4.0.3 documentation:
 
-- Khi một option được chỉ định, option luôn cần có giá trị, kể cả option kiểu boolean. Ví dụ --dry-run true, không nên mặc định rằng chỉ viết --dry-run là đủ.
-- Các short option không hỗ trợ gộp thành nhóm như -abc. Hãy dùng từng option riêng, ví dụ -a true -b value -c 3.
+- Whenever an option is specified, it always requires a value, including boolean options. For example, `--dry-run true`; do not assume writing `--dry-run` alone is sufficient.
+- Short options do not support bundling into groups like `-abc`. Use each option separately, such as `-a true -b value -c 3`.
 
-Cấu trúc khái quát:
+General structure:
 
 ~~~text
 CommandSyntax ::= CommandName [SubCommandName]* [Option | Argument]*
 ~~~
 
-Trong Spring Shell 4.x, CommandParser là API có thể thay thế để tùy chỉnh cách phân tích nếu quy tắc mặc định không đáp ứng yêu cầu. Nếu ứng dụng có parser tùy chỉnh, các ca kiểm thử phải dùng parser thực tế được đăng ký trong ApplicationContext, không chỉ kiểm tra giả định theo parser mặc định.
+In Spring Shell 4.x, CommandParser is a replaceable API for customizing parsing if default rules do not meet requirements. If the application has a custom parser, tests must run against the actual parser registered in the ApplicationContext, rather than testing assumptions based on the default parser alone.
 
-## 4. Tạo command đại diện để kiểm chứng
+## 4. Creating a representative command for verification
 
-Một command kiểm tra cú pháp nên có đủ loại dữ liệu thường gây lỗi: đường dẫn có khoảng trắng, option có tên, giá trị Unicode, giá trị có dấu gạch ngang và argument vị trí.
+A syntax verification command should cover data types that commonly cause errors: paths with spaces, named options, Unicode values, values containing hyphens, and positional arguments.
 
-Ví dụ với Spring Shell 4.x:
+Example with Spring Shell 4.x:
 
 ~~~java
 package com.example.customercli.command;
@@ -123,7 +123,7 @@ public class ReportCommands {
 }
 ~~~
 
-Một số ví dụ đầu vào:
+Some sample inputs:
 
 ~~~text
 report export --file "Monthly Reports/sales.csv" --format json --dry-run true
@@ -131,117 +131,117 @@ report export monthly --format=csv --file "Monthly Reports/sales.csv"
 report export --file "Báo cáo tháng 11.csv" --format json --dry-run false
 ~~~
 
-Đầu ra giúp kiểm tra giá trị đã được binding:
+Output helps inspect bound values:
 
 ~~~text
 file=Monthly Reports/sales.csv; format=json; dryRun=true; reportType=monthly
 ~~~
 
-Đây là command minh họa để kiểm chứng cú pháp. Trong ứng dụng thực tế, command nên chuyển đường dẫn sang Path hoặc một kiểu dữ liệu phù hợp và giao việc xuất báo cáo cho service.
+This is an illustrative command for syntax verification. In a real application, the command should convert the path to `Path` or an appropriate data type and delegate report export to a service.
 
-## 5. Kiểm tra từ PowerShell trên Windows
+## 5. Testing from PowerShell on Windows
 
-PowerShell có quy tắc phân tích riêng. Khi gọi một chương trình bên ngoài, PowerShell xử lý token, chuỗi, biến và ký tự đặc biệt trước khi truyền đối số cho tiến trình.
+PowerShell has its own parsing rules. When invoking an external program, PowerShell processes tokens, strings, variables, and special characters before passing arguments to the process.
 
-### 5.1. Khởi động JAR có đường dẫn chứa khoảng trắng
+### 5.1. Launching a JAR whose path contains spaces
 
-Có thể dùng toán tử gọi & khi đường dẫn tới executable có khoảng trắng:
+You can use the call operator `&` when the executable path contains spaces:
 
 ~~~powershell
 & 'C:\Program Files\Java\bin\java.exe' -jar 'C:\Apps\Customer CLI\customer-cli.jar'
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
-- Chuỗi nháy đơn giữ nguyên nội dung bên trong.
-- Chuỗi nháy kép có thể nội suy biến như $env:USERPROFILE.
-- Dấu backtick là ký tự escape của PowerShell.
-- Dấu gạch chéo ngược \ không phải ký tự escape của PowerShell.
+- Single-quoted strings preserve inner content literally.
+- Double-quoted strings can interpolate variables such as `$env:USERPROFILE`.
+- The backtick is PowerShell's escape character.
+- The backslash `\` is not PowerShell's escape character.
 
-Ví dụ:
+Example:
 
 ~~~powershell
 $jar = 'C:\Apps\Customer CLI\customer-cli.jar'
 & java -jar $jar
 ~~~
 
-Nếu đường dẫn chứa khoảng trắng, hãy giữ nó thành một giá trị chuỗi duy nhất. Không tự thêm dấu nháy vào giá trị biến nếu mục tiêu chỉ là truyền đường dẫn cho chương trình.
+If a path contains spaces, keep it as a single string value. Do not manually embed quotes inside a variable's value if the goal is simply to pass a path to a program.
 
-### 5.2. Nhập command bên trong Spring Shell
+### 5.2. Entering commands inside Spring Shell
 
-Sau khi prompt Spring Shell xuất hiện, nhập command theo cú pháp Spring Shell:
+Once the Spring Shell prompt appears, enter commands using Spring Shell syntax:
 
 ~~~text
 shell:> report export --file 'C:\Data Reports\monthly report.csv' --format json
 ~~~
 
-Dấu nháy trong ví dụ này được parser Spring Shell xử lý. PowerShell không nội suy biến hoặc diễn giải dấu nháy trong dòng lệnh đang được nhập bên trong REPL.
+The quotes in this example are processed by Spring Shell's parser. PowerShell does not interpolate variables or interpret quotes in command lines entered inside the REPL.
 
-Nếu ứng dụng hỗ trợ đường dẫn Windows có dấu gạch chéo ngược, hãy kiểm tra cách parser của phiên bản đang dùng xử lý giá trị đó. Có thể dùng đường dẫn có dấu gạch chéo xuôi nếu API và filesystem đích hỗ trợ:
+If the application supports Windows paths with backslashes, verify how the active version's parser handles those values. You can use forward-slash paths if the target API and filesystem support them:
 
 ~~~text
 shell:> report export --file "C:/Data Reports/monthly report.csv" --format json
 ~~~
 
-Không suy luận rằng quy tắc escape của PowerShell và quy tắc escape của Spring Shell giống nhau.
+Do not assume PowerShell's escape rules and Spring Shell's escape rules are the same.
 
-### 5.3. Biến môi trường và ký tự đặc biệt
+### 5.3. Environment variables and special characters
 
-PowerShell truy cập biến môi trường bằng cú pháp $env:NAME:
+PowerShell accesses environment variables using `$env:NAME`:
 
 ~~~powershell
 $env:REPORT_DIR = 'C:\Data Reports'
 & java -jar 'C:\Apps\customer-cli.jar'
 ~~~
 
-Ứng dụng Java có thể đọc biến môi trường bằng System.getenv("REPORT_DIR"). Nhưng nếu người dùng gõ chuỗi $env:REPORT_DIR trong prompt Spring Shell, parser Spring Shell không tự động áp dụng cú pháp biến môi trường PowerShell.
+A Java application can read the environment variable via `System.getenv("REPORT_DIR")`. However, if a user types `$env:REPORT_DIR` at the Spring Shell prompt, the Spring Shell parser does not automatically apply PowerShell's environment variable syntax.
 
-Nếu command cần sử dụng biến môi trường, hãy đọc giá trị trong ứng dụng hoặc truyền giá trị đã được PowerShell mở rộng trước khi khởi chạy tiến trình.
+If a command needs an environment variable, read its value inside the application or pass the value expanded by PowerShell before launching the process.
 
-Một số ký tự như &, |, < và > có ý nghĩa đặc biệt trong PowerShell hoặc Command Prompt. Khi truyền chúng trong lệnh khởi chạy tiến trình, cần dùng quoting/escaping theo đúng shell. Khi nhập bên trong Spring Shell, hãy kiểm tra quy tắc parser của ứng dụng.
+Characters such as `&`, `|`, `<`, and `>` have special meaning in PowerShell or Command Prompt. When passing them in a process launch command, quote or escape according to the shell. When entering them inside Spring Shell, check the application's parser rules.
 
-### 5.4. Khác biệt PowerShell 5.1 và PowerShell 7.x
+### 5.4. Differences between PowerShell 5.1 and PowerShell 7.x
 
-PowerShell 7.3 thay đổi cách truyền đối số cho chương trình native so với Windows PowerShell 5.1. Điều này có thể ảnh hưởng đến script cũ có nhiều dấu nháy lồng nhau hoặc truyền chuỗi rỗng.
+PowerShell 7.3 changed how arguments are passed to native programs compared to Windows PowerShell 5.1. This can affect legacy scripts with nested quotes or empty string arguments.
 
-Nếu ứng dụng được gọi từ automation PowerShell, hãy kiểm tra phiên bản PowerShell thực tế:
+If the application is invoked from PowerShell automation, check the actual PowerShell version:
 
 ~~~powershell
 $PSVersionTable.PSVersion
 ~~~
 
-Khi cần truyền nhiều đối số phức tạp, nên dùng các API hoặc cấu trúc argument list thay vì nối một chuỗi command dài rồi tự xử lý dấu nháy. Tài liệu PowerShell mô tả các chế độ truyền đối số native và các trường hợp khác nhau giữa phiên bản.
+When passing multiple complex arguments, use argument-list APIs or structures rather than concatenating a long command string and manually juggling quotes. PowerShell documentation describes native argument-passing modes and differences across versions.
 
-## 6. Kiểm tra từ Command Prompt (cmd.exe)
+## 6. Testing from Command Prompt (cmd.exe)
 
-Command Prompt có quy tắc riêng và không dùng cú pháp biến môi trường của PowerShell.
+Command Prompt has its own rules and does not use PowerShell's environment variable syntax.
 
-### 6.1. Khởi động ứng dụng
+### 6.1. Launching the application
 
 ~~~bat
 set "APP_JAR=C:\Apps\Customer CLI\customer-cli.jar"
 java -jar "%APP_JAR%"
 ~~~
 
-Dạng set "NAME=value" giúp tránh đưa dấu cách ở cuối vào giá trị biến. Khi thay biến, dùng cú pháp %APP_JAR%.
+The `set "NAME=value"` form avoids including trailing spaces in the variable value. When expanding the variable, use `%APP_JAR%`.
 
-Đường dẫn có khoảng trắng cần được đặt trong dấu nháy kép khi truyền cho chương trình:
+Paths with spaces must be enclosed in double quotes when passed to a program:
 
 ~~~bat
 java -jar "C:\Apps\Customer CLI\customer-cli.jar"
 ~~~
 
-### 6.2. Ký tự điều khiển của cmd.exe
+### 6.2. Control characters in cmd.exe
 
-Trong Command Prompt, các ký tự như &, |, <, > và ^ có ý nghĩa đặc biệt. Nếu cần truyền chúng như dữ liệu, phải quote hoặc escape đúng quy tắc cmd.exe.
+In Command Prompt, characters such as `&`, `|`, `<`, `>`, and `^` have special meaning. If they must be passed as data, quote or escape them according to `cmd.exe` rules.
 
-Ví dụ, & có thể dùng để nối hai lệnh. Nếu nó nằm trong giá trị cần truyền cho chương trình, không được để cmd.exe hiểu nhầm là dấu phân cách lệnh.
+For example, `&` can chain two commands. If it appears inside a value passed to a program, do not let `cmd.exe` mistake it for a command separator.
 
-### 6.3. Đừng nhầm biến của cmd với dữ liệu command
+### 6.3. Do not confuse cmd variables with command data
 
-Trong batch file, %REPORT_DIR% được cmd.exe thay thế trước khi gọi tiến trình. Khi người dùng nhập chuỗi này tại prompt Spring Shell, nó không tự được thay bằng giá trị biến của cmd.exe.
+In a batch file, `%REPORT_DIR%` is substituted by `cmd.exe` before invoking the process. When a user types this string at the Spring Shell prompt, it is not automatically replaced with the `cmd.exe` variable value.
 
-Nếu cần kiểm tra giá trị sau khi khởi chạy, có thể để command hiển thị giá trị cấu hình đã được Java đọc từ environment:
+If you need to inspect values after startup, let a command display the configuration value Java read from the environment:
 
 ~~~java
 @Command(name = "config show-report-dir")
@@ -250,109 +250,109 @@ public String showReportDirectory() {
 }
 ~~~
 
-## 7. Kiểm tra từ Bash trên Linux hoặc macOS
+## 7. Testing from Bash on Linux or macOS
 
-Bash cũng xử lý lệnh trước khi khởi chạy Java, nhưng cách quote và mở rộng biến khác PowerShell và cmd.exe.
+Bash also processes commands before launching Java, but its quoting and variable expansion differ from PowerShell and `cmd.exe`.
 
-### 7.1. Khởi động JAR có đường dẫn chứa khoảng trắng
+### 7.1. Launching a JAR whose path contains spaces
 
 ~~~bash
 APP_JAR='/opt/customer cli/customer-cli.jar'
 java -jar "$APP_JAR"
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 java -jar "/opt/customer cli/customer-cli.jar"
 ~~~
 
-Trong Bash:
+In Bash:
 
-- Nháy đơn giữ nguyên mọi ký tự bên trong.
-- Nháy kép vẫn cho phép mở rộng biến và command substitution.
-- Backslash không nằm trong dấu nháy có thể escape ký tự tiếp theo.
-- Giá trị biến không được quote có thể bị word splitting và pathname expansion.
+- Single quotes preserve every character literally.
+- Double quotes still allow variable expansion and command substitution.
+- An unquoted backslash can escape the following character.
+- Unquoted variable values are subject to word splitting and pathname expansion.
 
-Vì vậy, khi truyền biến làm một đối số, hãy quote biến:
+Therefore, when passing a variable as a single argument, quote the variable:
 
 ~~~bash
 REPORT_FILE='/data/Monthly Reports/sales.csv'
 printf '%s\n' "$REPORT_FILE"
 ~~~
 
-Dùng "$REPORT_FILE" để giữ toàn bộ giá trị thành một đối số.
+Use `"$REPORT_FILE"` to keep the entire value as one argument.
 
-### 7.2. Nhập command bên trong Spring Shell
+### 7.2. Entering commands inside Spring Shell
 
-Sau khi Java mở prompt, nhập command theo cú pháp Spring Shell:
+Once Java opens the prompt, enter commands in Spring Shell syntax:
 
 ~~~text
 shell:> report export --file '/data/Monthly Reports/sales.csv' --format json
 ~~~
 
-Dấu nháy đơn ở đây được xử lý bởi parser Spring Shell. Bash không mở rộng $HOME, $(...) hay wildcard trong dòng người dùng nhập bên trong prompt Spring Shell.
+The single quotes here are processed by Spring Shell's parser. Bash does not expand `$HOME`, `$(...)`, or wildcards in lines entered inside the Spring Shell prompt.
 
-Nếu muốn sử dụng thư mục home, hãy truyền giá trị thực hoặc để ứng dụng tự phân giải home directory bằng Java:
+If you want to use the home directory, pass the actual path or let the application resolve the home directory in Java:
 
 ~~~java
 Path home = Path.of(System.getProperty("user.home"));
 ~~~
 
-Không nên dựa vào việc chuỗi ~/reports sẽ luôn được shell Spring mở rộng như Bash. Tilde expansion là hành vi của shell hệ điều hành, không phải quy tắc mặc định của mọi parser CLI.
+Do not rely on `~/reports` always being expanded by Spring Shell the way Bash does. Tilde expansion is an OS shell behavior, not a default rule of every CLI parser.
 
-### 7.3. Wildcard và command substitution
+### 7.3. Wildcards and command substitution
 
-Trong Bash, wildcard như *.csv có thể được mở rộng thành danh sách file trước khi chương trình nhận đối số. Biểu thức $(...) có thể thực thi command substitution. Điều này chỉ xảy ra khi Bash đang xử lý dòng lệnh.
+In Bash, wildcards like `*.csv` can be expanded into a list of files before the program receives arguments. Expressions like `$(...)` can execute command substitution. This only occurs when Bash is processing the command line.
 
-Nếu cần truyền wildcard nguyên dạng cho ứng dụng từ Bash, hãy quote nó:
+If you need to pass a literal wildcard to the application from Bash, quote it:
 
 ~~~bash
 java -jar customer-cli.jar
 ~~~
 
-Sau khi prompt xuất hiện, nếu command của ứng dụng nhận pattern, hãy nhập pattern có quote:
+Once the prompt appears, if an application command accepts a pattern, enter the quoted pattern:
 
 ~~~text
 shell:> report list --pattern '*.csv'
 ~~~
 
-Còn khi nhập bên trong Spring Shell, hãy kiểm tra parser và command của ứng dụng có hỗ trợ pattern hay không. Không giả định rằng Spring Shell sẽ tự tìm tất cả file khớp wildcard.
+When entering inside Spring Shell, check whether your application's parser and command support patterns. Do not assume Spring Shell will automatically resolve all files matching a wildcard.
 
-## 8. So sánh nhanh các shell hệ điều hành
+## 8. Quick comparison of OS shells
 
-| Nhu cầu | PowerShell | cmd.exe | Bash |
+| Need | PowerShell | cmd.exe | Bash |
 |---|---|---|---|
-| Chuỗi giữ nguyên | Nháy đơn | Nháy kép | Nháy đơn |
-| Chuỗi có mở rộng biến | Nháy kép | %NAME% được thay | Nháy kép cho phép $NAME |
-| Cú pháp biến môi trường | $env:NAME | %NAME% | $NAME |
-| Escape phổ biến | Backtick | Caret ^ | Backslash \ |
-| Ký tự pipe | \| là pipeline | \| là pipeline | \| là pipeline |
-| Wildcard | Phụ thuộc ngữ cảnh và command | Tùy chương trình xử lý | Bash có pathname expansion |
-| Thư mục home | $HOME hoặc $env:USERPROFILE | %USERPROFILE% | $HOME hoặc ~ |
+| Literal string | Single quotes | Double quotes | Single quotes |
+| String with variable expansion | Double quotes | `%NAME%` is expanded | Double quotes allow `$NAME` |
+| Environment variable syntax | `$env:NAME` | `%NAME%` | `$NAME` |
+| Common escape | Backtick | Caret `^` | Backslash `\` |
+| Pipe character | `\|` is pipeline | `\|` is pipeline | `\|` is pipeline |
+| Wildcards | Depends on context and command | Handled per program | Bash performs pathname expansion |
+| Home directory | `$HOME` or `$env:USERPROFILE` | `%USERPROFILE%` | `$HOME` or `~` |
 
-Bảng này mô tả shell hệ điều hành. Khi người dùng đã ở prompt Spring Shell, cú pháp biến, wildcard và escape phải theo parser và logic của ứng dụng.
+This table describes OS shells. Once the user is at the Spring Shell prompt, variable, wildcard, and escape syntax must follow the application's parser and logic.
 
-## 9. Kiểm tra đường dẫn và filesystem trên môi trường đích
+## 9. Verifying paths and filesystem on the target environment
 
-Một command có thể parse đúng nhưng vẫn thất bại khi mở file. Các khác biệt thường gặp giữa Windows và Linux gồm:
+A command can parse cleanly yet still fail when opening a file. Common differences between Windows and Linux include:
 
-- Dấu phân cách thư mục: Windows thường dùng \, Linux/macOS dùng /.
-- Quy tắc phân biệt chữ hoa/chữ thường: filesystem Windows thường không phân biệt case theo mặc định, còn filesystem Linux thường phân biệt.
-- Quyền truy cập: tài khoản chạy service hoặc container có thể không có quyền đọc/ghi thư mục.
-- Working directory: đường dẫn tương đối được tính từ thư mục làm việc của tiến trình, không nhất thiết là thư mục chứa JAR.
-- Đường dẫn mạng: ổ đĩa mapped trên Windows có thể không tồn tại trong phiên chạy service hoặc tài khoản khác.
-- Symlink và mount: đường dẫn hợp lệ trên máy phát triển có thể không tồn tại trong container hoặc máy đích.
+- Directory separators: Windows commonly uses `\`, Linux/macOS use `/`.
+- Case sensitivity rules: Windows filesystems are typically case-insensitive by default, while Linux filesystems are typically case-sensitive.
+- Permissions: the service or container account may lack read/write permissions for the directory.
+- Working directory: relative paths are resolved from the process working directory, not necessarily the directory containing the JAR.
+- Network paths: mapped drives on Windows may not exist in a service session or under another account.
+- Symlinks and mounts: paths valid on a development machine may not exist inside a container or target host.
 
-### 9.1. Dùng Path thay vì nối chuỗi đường dẫn
+### 9.1. Using Path instead of concatenating path strings
 
-Trong Java, nên dùng Path và Files để làm việc với filesystem:
+In Java, use `Path` and `Files` when working with the filesystem:
 
 ~~~java
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// Giả sử fileArgument là giá trị đã được binding từ option --file.
+// Assume fileArgument is the value bound from the --file option.
 Path outputPath = Path.of(fileArgument).toAbsolutePath().normalize();
 
 if (outputPath.getParent() == null || !Files.isDirectory(outputPath.getParent())) {
@@ -361,11 +361,11 @@ if (outputPath.getParent() == null || !Files.isDirectory(outputPath.getParent())
 }
 ~~~
 
-Không tự nối đường dẫn bằng cách ghép chuỗi với dấu / hoặc \. API Path và Paths giúp xử lý đường dẫn theo filesystem của hệ điều hành hiện tại.
+Do not build paths manually by concatenating strings with `/` or `\`. The `Path` and `Paths` APIs handle paths according to the current OS filesystem.
 
-### 9.2. Kiểm tra working directory
+### 9.2. Checking the working directory
 
-Có thể hiển thị thư mục làm việc trong một command chẩn đoán:
+You can display the working directory in a diagnostic command:
 
 ~~~java
 @Command(name = "environment show-working-directory")
@@ -374,11 +374,11 @@ public String showWorkingDirectory() {
 }
 ~~~
 
-Nếu command nhận đường dẫn tương đối, hãy ghi rõ đường dẫn được tính từ working directory. Khi triển khai service, container hoặc scheduled task, cần đặt working directory rõ ràng.
+If a command accepts relative paths, document clearly that paths are resolved from the working directory. When deploying services, containers, or scheduled tasks, set the working directory explicitly.
 
-### 9.3. Kiểm tra file có khoảng trắng và Unicode
+### 9.3. Testing files with spaces and Unicode
 
-Tạo các file kiểm thử có tên đại diện:
+Create test files with representative names:
 
 ~~~text
 report.csv
@@ -388,28 +388,28 @@ data (final).csv
 sales & tax.csv
 ~~~
 
-Thử từng file trên môi trường đích. Các tên có khoảng trắng, dấu tiếng Việt, ngoặc hoặc ký tự đặc biệt giúp phát hiện lỗi parsing và encoding mà tên file đơn giản không bộc lộ.
+Test each file in the target environment. Names with spaces, Vietnamese diacritics, parentheses, or special characters help uncover parsing and encoding bugs that simple filenames do not expose.
 
-## 10. Kiểm tra encoding, terminal và đầu ra
+## 10. Verifying encoding, terminal, and output
 
-Cú pháp có thể đúng nhưng output hiển thị sai nếu terminal và tiến trình không dùng cùng cách mã hóa hoặc font không có ký tự cần thiết.
+Syntax can be valid while output displays incorrectly if the terminal and process do not share the same encoding or the font lacks required characters.
 
-Cần kiểm tra:
+Verify:
 
-- JVM sử dụng encoding nào khi đọc/ghi file.
-- File script được lưu bằng UTF-8 hay encoding khác.
-- Terminal hỗ trợ và hiển thị tiếng Việt ra sao.
-- Log và output có giữ nguyên dấu tiếng Việt không.
-- Khi redirect output ra file, file có thể được đọc lại đúng không.
-- Màu ANSI và ký tự điều khiển có được terminal hỗ trợ không.
+- Which encoding the JVM uses when reading/writing files.
+- Whether script files are saved in UTF-8 or another encoding.
+- How the terminal supports and displays Vietnamese characters.
+- Whether logs and output preserve Vietnamese diacritics.
+- When redirecting output to a file, whether the file can be read back properly.
+- Whether ANSI colors and control characters are supported by the terminal.
 
-Ví dụ, command có thể trả về:
+For example, a command may return:
 
 ~~~text
-Đã xuất báo cáo thành công: Báo cáo tháng 11.csv
+Report exported successfully: Báo cáo tháng 11.csv
 ~~~
 
-Hãy kiểm tra kết quả trong terminal thực tế, đồng thời redirect output nếu quy trình triển khai có sử dụng:
+Test the output in a real terminal, and also test output redirection if your deployment workflow uses it:
 
 ~~~powershell
 java -jar 'C:\Apps\customer-cli.jar' *> .\run-output.txt
@@ -419,13 +419,13 @@ java -jar 'C:\Apps\customer-cli.jar' *> .\run-output.txt
 java -jar ./customer-cli.jar > ./run-output.txt 2>&1
 ~~~
 
-Cú pháp redirect khác nhau giữa các shell. Hãy đọc lại file output bằng encoding phù hợp để xác nhận nội dung thực sự được ghi đúng.
+Redirection syntax differs across shells. Read back the output file with the appropriate encoding to confirm the contents were actually written properly.
 
-## 11. Kiểm tra file script của Spring Shell
+## 11. Verifying Spring Shell script files
 
-Spring Shell có command tích hợp script để thực thi nhiều command từ một file. Theo tài liệu Spring Shell 4.0.3, file script chứa một command trên mỗi dòng và các dòng được thực thi theo thứ tự. Dòng bắt đầu bằng // được dùng làm comment.
+Spring Shell includes the built-in `script` command to execute multiple commands from a file. According to Spring Shell 4.0.3 documentation, a script file contains one command per line and lines are executed sequentially. Lines starting with `//` serve as comments.
 
-Ví dụ file setup-shell.txt:
+Example `setup-shell.txt`:
 
 ~~~text
 // Prepare the working session
@@ -434,48 +434,48 @@ config set --key output-format --value json
 report export --file "reports/monthly report.csv"
 ~~~
 
-Trong prompt Spring Shell, gọi script:
+At the Spring Shell prompt, invoke the script:
 
 ~~~text
 shell:> script --file "C:/Apps/Customer CLI/scripts/setup-shell.txt"
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~text
 shell:> script --file "/opt/customer-cli/scripts/setup-shell.txt"
 ~~~
 
-Cần phân biệt file script Spring Shell với file script của hệ điều hành:
+Distinguish Spring Shell script files from operating system script files:
 
-| Loại file | Được xử lý bởi | Nội dung |
+| File type | Processed by | Contents |
 |---|---|---|
-| Spring Shell script, ví dụ .txt | Command script của Spring Shell | Mỗi dòng là một command Spring Shell |
-| PowerShell script, .ps1 | PowerShell | Lệnh khởi chạy Java, đặt biến và điều phối tiến trình |
-| Batch file, .bat hoặc .cmd | cmd.exe | Lệnh dành cho Windows Command Processor |
-| Shell script, .sh | Bash hoặc shell tương thích | Lệnh khởi chạy Java và xử lý môi trường Unix |
+| Spring Shell script, e.g. `.txt` | Spring Shell `script` command | Each line is a Spring Shell command |
+| PowerShell script, `.ps1` | PowerShell | Java launch commands, variable setup, and process orchestration |
+| Batch file, `.bat` or `.cmd` | `cmd.exe` | Commands for Windows Command Processor |
+| Shell script, `.sh` | Bash or compatible shell | Java launch commands and Unix environment handling |
 
-Các file .ps1, .cmd và .sh có cú pháp riêng. Không thể lấy nguyên cú pháp của file script Spring Shell rồi chạy trực tiếp trong Bash hoặc PowerShell.
+`.ps1`, `.cmd`, and `.sh` files have their own syntax. You cannot take the syntax of a Spring Shell script file and run it directly in Bash or PowerShell.
 
-### 11.1. Kiểm tra line ending và encoding của script
+### 11.1. Checking script line endings and encoding
 
-Khi chạy script trên nhiều hệ điều hành, hãy xác minh:
+When running scripts across multiple operating systems, verify:
 
-- File được lưu bằng UTF-8.
-- Mỗi command nằm trên dòng riêng.
-- Không có dấu nháy chưa đóng.
-- Không có ký tự điều khiển thừa ở cuối dòng.
-- Đường dẫn trong script tồn tại trên máy đích.
-- Thứ tự command phù hợp với trạng thái ứng dụng.
-- Script không phụ thuộc vào thư mục làm việc ngầm định.
+- The file is saved as UTF-8.
+- Each command is on its own line.
+- There are no unclosed quotes.
+- There are no stray control characters at the end of lines.
+- Paths inside the script exist on the target machine.
+- Command order matches application state.
+- The script does not rely on an implicit working directory.
 
-Với shell script hệ điều hành trên Linux, file .sh thường cần line ending LF và quyền thực thi phù hợp. Đây là yêu cầu của shell hệ điều hành; không nên áp dụng máy móc cho file script Spring Shell.
+For OS shell scripts on Linux, `.sh` files usually require LF line endings and appropriate execute permissions. This is an OS shell requirement; do not apply it mechanically to Spring Shell script files.
 
-## 12. Kiểm thử parser bằng ShellTestClient
+## 12. Testing the parser with ShellTestClient
 
-Spring Shell 4.0.3 cung cấp ShellTestClient, ShellScreen và ShellAssertions để mô phỏng người dùng gửi command và kiểm tra output.
+Spring Shell 4.0.3 provides `ShellTestClient`, `ShellScreen`, and `ShellAssertions` to simulate a user sending commands and assert output.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellTest
@@ -509,13 +509,13 @@ class ReportCommandSyntaxTests {
 }
 ~~~
 
-Test client gửi chuỗi trực tiếp vào shell parser và thu lại output. Nó kiểm tra cách Spring Shell hiểu dòng lệnh, binding option/argument và thực thi command.
+The test client sends strings directly into the shell parser and captures output. It verifies how Spring Shell interprets the command line, binds options/arguments, and executes the command.
 
-Test này không khởi chạy PowerShell, cmd.exe hoặc Bash. Vì vậy, nó không xác nhận các shell hệ điều hành truyền đối số đúng khi khởi động tiến trình.
+This test does not launch PowerShell, `cmd.exe`, or Bash. Therefore, it does not verify that OS shells pass arguments accurately when starting the process.
 
-### 12.1. Kiểm thử command không hợp lệ
+### 12.1. Testing invalid commands
 
-Bổ sung trường hợp thiếu option hoặc nhập sai kiểu:
+Add cases for missing options or wrong types:
 
 ~~~java
 @Test
@@ -525,17 +525,17 @@ void shouldRejectUnknownCommand() {
 }
 ~~~
 
-Các lỗi validation và chuyển đổi kiểu nên được kiểm tra riêng. Ví dụ, truyền chuỗi vào option yêu cầu số nguyên, bỏ thiếu option bắt buộc hoặc truyền giá trị không nằm trong miền hợp lệ.
+Validation and type conversion errors should be tested separately. For instance, passing a string to an option requiring an integer, omitting a required option, or passing an out-of-range value.
 
-### 12.2. Kiểm thử parser tùy chỉnh
+### 12.2. Testing a custom parser
 
-Nếu ứng dụng thay thế CommandParser, test cần xác minh parser bean thực tế được sử dụng. API CommandParser.parse(String) nhận raw input và trả ParsedInput. Có thể viết unit test cho quy tắc tùy chỉnh, sau đó dùng ShellTestClient để kiểm tra tích hợp từ input tới command output.
+If the application replaces `CommandParser`, tests must verify that the actual parser bean is used. The `CommandParser.parse(String)` API receives raw input and returns `ParsedInput`. You can write unit tests for custom rules, then use `ShellTestClient` for integration testing from input to command output.
 
-## 13. Kiểm tra cách khởi chạy tiến trình Java
+## 13. Verifying how the Java process is launched
 
-Nếu một chương trình khác gọi Spring Shell, nên kiểm tra cách chương trình đó truyền đối số.
+If another program invokes Spring Shell, check how that program passes arguments.
 
-Khi dùng Java ProcessBuilder, truyền mỗi đối số như một phần tử riêng:
+When using Java `ProcessBuilder`, pass each argument as a separate element:
 
 ~~~java
 ProcessBuilder processBuilder = new ProcessBuilder(
@@ -548,55 +548,55 @@ processBuilder.directory(new File("C:/Apps/Customer CLI"));
 Process process = processBuilder.start();
 ~~~
 
-Không cần tự thêm dấu nháy vào từng phần tử của danh sách đối số. ProcessBuilder nhận các đối số riêng lẻ và chịu trách nhiệm tạo lời gọi tiến trình phù hợp với nền tảng.
+You do not need to manually add quotes around individual elements of the argument list. `ProcessBuilder` takes individual arguments and handles creating a platform-appropriate process invocation.
 
-Nếu chủ động gọi qua một shell như cmd.exe /c hoặc bash -lc, lúc đó shell trung gian sẽ phân tích một chuỗi lệnh. Cần quote theo đúng shell được chọn. Hãy hạn chế thêm shell trung gian nếu không cần expansion, pipe hoặc redirect.
+If intentionally invoking via a shell such as `cmd.exe /c` or `bash -lc`, the intermediate shell parses a single command string. Quote according to the chosen shell. Avoid adding an intermediate shell unless you actually need expansion, pipes, or redirection.
 
-## 14. Ma trận kiểm chứng theo môi trường
+## 14. Environment verification matrix
 
-Không phải dự án nào cũng cần kiểm tra mọi tổ hợp terminal. Hãy chọn ma trận theo hệ điều hành và cách người dùng thực sự chạy ứng dụng.
+Not every project needs to test every terminal combination. Choose a matrix matching the operating systems and how users actually run the application.
 
-| Môi trường | Cách khởi động | Ca kiểm tra quan trọng |
+| Environment | How it is launched | Key test cases |
 |---|---|---|
-| Windows PowerShell 5.1 | java -jar ... từ PowerShell | Đường dẫn có khoảng trắng, biến môi trường, dấu nháy lồng |
-| PowerShell 7.x | java -jar ... từ pwsh | Truyền đối số native, chuỗi rỗng, ký tự quote |
-| Windows cmd.exe | java -jar ... từ Command Prompt | %VAR%, ký tự &/pipe, đường dẫn có khoảng trắng |
-| Linux Bash | java -jar ... từ Bash | Quote biến, wildcard, command substitution, path Unix |
-| macOS terminal | java -jar ... từ zsh hoặc Bash | Path, quyền file, encoding và phiên bản Java |
-| Container/SSH | Lệnh entrypoint hoặc remote shell | Working directory, environment, mount, quyền và terminal không tương tác |
+| Windows PowerShell 5.1 | `java -jar ...` from PowerShell | Paths with spaces, environment variables, nested quotes |
+| PowerShell 7.x | `java -jar ...` from pwsh | Native argument passing, empty strings, quote characters |
+| Windows cmd.exe | `java -jar ...` from Command Prompt | `%VAR%`, `&`/pipe characters, paths with spaces |
+| Linux Bash | `java -jar ...` from Bash | Variable quoting, wildcards, command substitution, Unix paths |
+| macOS terminal | `java -jar ...` from zsh or Bash | Paths, file permissions, encoding, and Java version |
+| Container/SSH | Entrypoint command or remote shell | Working directory, environment, mounts, permissions, and non-interactive terminal |
 
-Với mỗi môi trường, nên kiểm tra ít nhất:
+For each environment, verify at least:
 
-1. Ứng dụng khởi động và hiển thị prompt.
-2. Command cơ bản chạy được.
-3. Command có nhiều option chạy được ở cả hai dạng --key=value và --key value.
-4. Giá trị có khoảng trắng được giữ nguyên.
-5. Đường dẫn file có khoảng trắng và Unicode được mở đúng.
-6. Giá trị boolean và giá trị mặc định được binding đúng.
-7. Lỗi cú pháp hiển thị thông báo có thể hiểu được.
-8. Command trợ giúp và completion hoạt động trong terminal tương tác.
-9. Script Spring Shell chạy theo đúng thứ tự.
-10. Output và mã thoát phù hợp với cách ứng dụng được gọi.
+1. The application starts and displays the prompt.
+2. Basic commands execute.
+3. Multi-option commands work in both `--key=value` and `--key value` forms.
+4. Values containing spaces remain intact.
+5. File paths with spaces and Unicode open properly.
+6. Boolean values and default values bind accurately.
+7. Syntax errors display understandable messages.
+8. Help commands and completion work in interactive terminals.
+9. Spring Shell scripts execute in order.
+10. Output and exit codes match how the application is invoked.
 
-## 15. Quy trình chẩn đoán khi cú pháp hoạt động khác nhau
+## 15. Diagnostic workflow when syntax behaves differently
 
-Khi cùng một command chạy trên máy này nhưng lỗi trên máy khác, hãy thu thập thông tin trước khi sửa parser.
+When the same command works on one machine yet fails on another, gather information before modifying the parser.
 
-### Bước 1: Ghi nhận môi trường
+### Step 1: Record the environment
 
-Ghi lại:
+Note:
 
-- Hệ điều hành và phiên bản.
-- Shell đang dùng: PowerShell, cmd.exe, Bash, zsh hoặc shell khác.
-- Phiên bản PowerShell nếu chạy Windows.
-- Phiên bản Java.
-- Phiên bản Spring Shell thực tế trong dependency/package.
-- Terminal tương tác, SSH, container hay tiến trình không có terminal.
-- Working directory và tài khoản chạy ứng dụng.
+- Operating system and version.
+- Shell in use: PowerShell, `cmd.exe`, Bash, zsh, or another shell.
+- PowerShell version if on Windows.
+- Java version.
+- Actual Spring Shell version in dependencies/package.
+- Interactive terminal, SSH, container, or non-terminal process.
+- Working directory and account running the application.
 
-### Bước 2: Xác nhận ứng dụng nhận được gì
+### Step 2: Confirm what the application receives
 
-Nếu command nhận sai giá trị, tạo một command chẩn đoán tạm thời hoặc log giá trị đã binding. Nên hiển thị từng giá trị dưới dạng có dấu phân cách để nhận ra khoảng trắng đầu/cuối:
+If a command receives wrong values, create a temporary diagnostic command or log bound values. Display each value with delimiters so leading/trailing spaces are visible:
 
 ~~~java
 @Command(name = "debug show-arguments")
@@ -606,17 +606,17 @@ public String showArguments(
 }
 ~~~
 
-Ví dụ output:
+Example output:
 
 ~~~text
 value=[Monthly Reports/sales.csv], length=25
 ~~~
 
-Nếu giá trị đã sai trước khi vào command, hãy xác định lỗi ở shell hệ điều hành hay Spring Shell parser.
+If the value is already wrong before reaching the command, determine whether the bug lies in the OS shell or the Spring Shell parser.
 
-### Bước 3: Tách ca kiểm thử nhỏ
+### Step 3: Isolate small test cases
 
-Thử lần lượt:
+Try sequentially:
 
 ~~~text
 report export --file report.csv
@@ -626,69 +626,69 @@ report export --format=json --file report.csv
 report export --file report.csv --format json
 ~~~
 
-Bắt đầu từ chuỗi đơn giản, sau đó thêm khoảng trắng, Unicode, option và đường dẫn. Không thay nhiều yếu tố trong cùng một lần thử vì sẽ khó xác định nguyên nhân.
+Start with simple strings, then add spaces, Unicode, options, and paths. Do not change multiple factors in a single test run, as that makes isolating the cause difficult.
 
-### Bước 4: Kiểm tra filesystem và quyền
+### Step 4: Inspect filesystem and permissions
 
-Nếu command nhận đúng đường dẫn nhưng không mở được file, kiểm tra:
+If the command receives the right path yet cannot open the file, check:
 
-- File có tồn tại trên máy đích không?
-- Đường dẫn tương đối được tính từ thư mục nào?
-- Tài khoản chạy ứng dụng có quyền đọc/ghi không?
-- Thư mục cha có tồn tại không?
-- File có đang bị tiến trình khác khóa không?
-- Container hoặc service có mount đúng volume không?
+- Does the file exist on the target machine?
+- Which directory are relative paths resolved against?
+- Does the application account have read/write permissions?
+- Does the parent directory exist?
+- Is the file locked by another process?
+- Has the container or service mounted the right volume?
 
-### Bước 5: So sánh parser và cấu hình
+### Step 5: Compare parser and configuration
 
-Nếu chỉ một phiên bản Spring Shell gặp lỗi, kiểm tra:
+If only one Spring Shell version fails, check:
 
-- Dependency có đúng phiên bản mong muốn không?
-- Có CommandParser tùy chỉnh không?
-- Có parser hoặc converter khác nhau theo profile không?
-- Có thay đổi metadata option/argument không?
-- Có khác biệt giữa test classpath và runtime package không?
+- Is the dependency the expected version?
+- Is a custom `CommandParser` registered?
+- Are different parsers or converters active per profile?
+- Did option/argument metadata change?
+- Is there a difference between the test classpath and the runtime package?
 
-Không nên thêm xử lý đặc biệt cho Windows hoặc Bash trước khi xác định lớp nào thực sự làm thay đổi input.
+Do not add special-case handling for Windows or Bash before identifying which layer actually altered the input.
 
-## 16. Các lỗi thường gặp và cách xử lý
+## 16. Common errors and solutions
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution direction |
 |---|---|---|
-| Java không tìm thấy JAR | Shell hệ điều hành tách đường dẫn có khoảng trắng | Quote đường dẫn trong lệnh khởi động |
-| Giá trị option bị chia thành nhiều phần | Thiếu quote ở nơi parser đang xử lý | Quote giá trị theo parser của lớp tương ứng |
-| Biến môi trường không được thay | Gõ cú pháp biến của OS shell trong prompt Spring Shell | Đọc biến trong Java hoặc truyền giá trị thực |
-| Bash truyền nhiều file thay vì một wildcard | Pathname expansion diễn ra trước khi gọi tiến trình | Quote wildcard nếu cần truyền nguyên dạng |
-| PowerShell truyền dấu nháy khác dự kiến | Khác biệt native argument passing giữa phiên bản | Kiểm tra PowerShell 5.1/7.x và cách gọi native |
-| cmd.exe thực thi phần sau dấu & | Ký tự điều khiển bị hiểu là toán tử | Quote hoặc escape theo cmd.exe |
-| File không mở được trên Linux | Khác biệt chữ hoa/thường hoặc quyền | Kiểm tra tên file chính xác và permission |
-| Đường dẫn tương đối không đúng | Working directory khác | Dùng đường dẫn tuyệt đối hoặc đặt working directory rõ ràng |
-| Tiếng Việt hiển thị lỗi | Encoding, code page hoặc font terminal | Kiểm tra encoding đầu vào/đầu ra và terminal |
-| Script dừng giữa chừng | Một command lỗi hoặc trạng thái trước đó chưa sẵn sàng | Kiểm tra từng dòng và thứ tự thực thi |
-| Test parser pass nhưng môi trường thật fail | Test không chạy qua shell hệ điều hành | Bổ sung smoke test trên OS/terminal đích |
+| Java cannot find the JAR | OS shell split a path containing spaces | Quote the path in the launch command |
+| Option value is split into multiple parts | Missing quotes where the active parser handles input | Quote the value per that layer's parser |
+| Environment variable is not expanded | OS shell variable syntax typed inside the Spring Shell prompt | Read the variable in Java or pass the literal value |
+| Bash passes multiple files instead of one wildcard | Pathname expansion ran before launching the process | Quote the wildcard if it must be passed literally |
+| PowerShell passes quotes unexpectedly | Native argument-passing differences across versions | Check PowerShell 5.1/7.x and native invocation |
+| cmd.exe executes the part after `&` | Control character was interpreted as an operator | Quote or escape per `cmd.exe` rules |
+| File cannot be opened on Linux | Case difference or permissions | Verify exact filename and permissions |
+| Relative path is wrong | Different working directory | Use absolute paths or set the working directory explicitly |
+| Vietnamese text renders garbled | Encoding, code page, or terminal font | Check input/output encodings and terminal |
+| Script stops partway through | One command failed or prior state was not ready | Check each line and execution order |
+| Parser tests pass yet real environment fails | Tests do not run through the OS shell | Add smoke tests on the target OS/terminal |
 
-## 17. Bài thực hành: kiểm chứng command export trên Windows và Bash
+## 17. Hands-on exercise: verifying an export command on Windows and Bash
 
-Xây dựng command report export nhận ba option:
+Build a `report export` command accepting three options:
 
-- --file: đường dẫn file đầu ra.
-- --format: định dạng csv hoặc json.
-- --dry-run: giá trị boolean cho chế độ chạy thử.
+- `--file`: output file path.
+- `--format`: `csv` or `json` format.
+- `--dry-run`: boolean value for dry-run mode.
 
-Thực hiện các nhiệm vụ:
+Complete these tasks:
 
-1. Kiểm thử parser bằng ShellTestClient với đường dẫn đơn giản.
-2. Kiểm thử đường dẫn có khoảng trắng.
-3. Kiểm thử tên file chứa tiếng Việt.
-4. Kiểm thử cả --format=json và --format json.
-5. Khởi động ứng dụng từ PowerShell và nhập command trong prompt.
-6. Khởi động ứng dụng từ cmd.exe và lặp lại ca kiểm tra.
-7. Khởi động ứng dụng từ Bash và lặp lại ca kiểm tra.
-8. Chạy một file script Spring Shell có nhiều command.
-9. Chạy trên một môi trường triển khai thực tế hoặc container.
-10. So sánh giá trị đã binding, file đầu ra và thông báo lỗi giữa các môi trường.
+1. Test the parser using `ShellTestClient` with a simple path.
+2. Test a path containing spaces.
+3. Test a filename containing Vietnamese characters.
+4. Test both `--format=json` and `--format json`.
+5. Launch the application from PowerShell and enter the command at the prompt.
+6. Launch the application from `cmd.exe` and repeat the test cases.
+7. Launch the application from Bash and repeat the test cases.
+8. Run a Spring Shell script file containing multiple commands.
+9. Run in a real deployment environment or container.
+10. Compare bound values, output files, and error messages across environments.
 
-Kịch bản mẫu:
+Sample scenario:
 
 ~~~text
 report export --file "Monthly Reports/sales.csv" --format csv --dry-run false
@@ -696,33 +696,33 @@ report export --file "Báo cáo tháng 11.csv" --format json --dry-run true
 report export --format=json --file report.json --dry-run false
 ~~~
 
-Ghi lại hệ điều hành, terminal, phiên bản Java, phiên bản Spring Shell, input, output và kết quả. Nếu một ca chỉ lỗi trong một môi trường, xác định lớp xử lý khác nhau trước khi thay đổi code.
+Record the operating system, terminal, Java version, Spring Shell version, input, output, and results. If a case fails in only one environment, pinpoint which processing layer differs before changing code.
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-release checklist
 
-- [ ] Đã xác định phiên bản Spring Shell và parser đang sử dụng.
-- [ ] Đã kiểm tra cú pháp option dài, option ngắn và thứ tự option.
-- [ ] Đã kiểm tra option boolean có giá trị theo quy tắc phiên bản.
-- [ ] Đã kiểm tra argument vị trí và named option.
-- [ ] Đã kiểm tra giá trị có khoảng trắng, dấu nháy và Unicode.
-- [ ] Đã kiểm tra đường dẫn Windows và POSIX trên đúng filesystem.
-- [ ] Đã kiểm tra biến môi trường ở lớp OS shell và lớp ứng dụng.
-- [ ] Đã kiểm tra ký tự đặc biệt trong PowerShell, cmd.exe hoặc Bash.
-- [ ] Đã kiểm tra script Spring Shell và script wrapper của hệ điều hành riêng biệt.
-- [ ] Đã kiểm tra line ending và encoding của file script.
-- [ ] Đã kiểm tra working directory, quyền truy cập và volume mount.
-- [ ] Đã chạy ShellTestClient để xác minh parser và output.
-- [ ] Đã chạy smoke test trên các OS/terminal được hỗ trợ.
-- [ ] Đã xác minh output, log và mã thoát trong môi trường đích.
-- [ ] Đã ghi lại môi trường và các lệnh tái hiện lỗi.
+- [ ] Identified the active Spring Shell version and parser.
+- [ ] Tested long option syntax, short option syntax, and option ordering.
+- [ ] Tested boolean options with explicit values per version rules.
+- [ ] Tested positional arguments and named options.
+- [ ] Tested values containing spaces, quotes, and Unicode.
+- [ ] Tested Windows and POSIX paths on the actual filesystems.
+- [ ] Verified environment variables at both the OS shell layer and application layer.
+- [ ] Tested special characters in PowerShell, `cmd.exe`, or Bash.
+- [ ] Tested Spring Shell scripts and OS wrapper scripts separately.
+- [ ] Checked line endings and encoding of script files.
+- [ ] Verified working directory, access permissions, and volume mounts.
+- [ ] Ran `ShellTestClient` to verify parser and output.
+- [ ] Ran smoke tests on supported OSes/terminals.
+- [ ] Verified output, logs, and exit codes in the target environment.
+- [ ] Documented the environment and reproduction commands for errors.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Kiểm chứng cú pháp Spring Shell trên Windows, Bash và môi trường triển khai cần phân biệt rõ shell hệ điều hành, parser của Spring Shell và môi trường thực thi Java. PowerShell, cmd.exe và Bash có cách quote, mở rộng biến và xử lý ký tự đặc biệt khác nhau. Khi người dùng đã ở prompt Spring Shell, parser của ứng dụng mới là thành phần xử lý dòng command.
+Verifying Spring Shell syntax on Windows, Bash, and deployment environments requires clearly distinguishing the operating system shell, the Spring Shell parser, and the Java execution environment. PowerShell, `cmd.exe`, and Bash differ in quoting, variable expansion, and special-character handling. Once the user is at the Spring Shell prompt, the application's parser handles the command line.
 
-Hãy kiểm thử parser bằng ShellTestClient, kiểm tra cách khởi động tiến trình trên từng hệ điều hành, sau đó chạy smoke test với đường dẫn, encoding, quyền truy cập và script thực tế. Cách tiếp cận theo từng lớp giúp tìm đúng nguyên nhân và bảo đảm command hoạt động ổn định ở nơi người dùng sẽ sử dụng.
+Test the parser with `ShellTestClient`, verify process startup on each operating system, and then run smoke tests with real paths, encodings, permissions, and scripts. A layered approach locates the true root cause and ensures commands operate reliably wherever users run them.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 Reference: Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell 4.0.3 Reference: Testing](https://docs.spring.io/spring-shell/reference/testing.html)
@@ -733,4 +733,3 @@ Hãy kiểm thử parser bằng ShellTestClient, kiểm tra cách khởi động
 - [Microsoft Learn: cmd command](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd)
 - [GNU Bash Reference Manual: Quoting](https://www.gnu.org/software/bash/manual/html_node/Quoting.html)
 - [GNU Bash Reference Manual: Shell Expansions](https://www.gnu.org/software/bash/manual/html_node/Shell-Expansions.html)
-

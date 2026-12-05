@@ -1,32 +1,32 @@
-# Quản lý cấu hình theo môi trường và profile của Spring
+# Managing Configuration by Environment and Spring Profiles
 
-Một ứng dụng Spring Data KeyValue thường cần nhiều cấu hình cho máy phát triển, môi trường kiểm thử và môi trường triển khai. Ở máy cá nhân, ứng dụng có thể dùng `MapKeyValueAdapter` để thử nghiệm entity và repository. Trong kiểm thử, nhóm phát triển có thể muốn một kho dữ liệu mới theo từng ApplicationContext. Khi triển khai, ứng dụng có thể cần kết nối đến một hệ thống lưu trữ dùng adapter hoặc module tích hợp riêng.
+A Spring Data KeyValue application typically needs multiple configurations for a developer's machine, a testing environment, and a deployment environment. On a local machine, the application can use `MapKeyValueAdapter` to experiment with entities and repositories. In tests, the team may want a fresh data store per ApplicationContext. When deployed, the application may need to connect to a storage system using a dedicated adapter or integration module.
 
-Spring profile giúp lựa chọn nhóm bean phù hợp với môi trường. Spring Boot configuration files và biến môi trường giúp cung cấp giá trị cấu hình tương ứng. Hai cơ chế này phối hợp với nhau: profile quyết định cấu hình nào được kích hoạt; các nguồn thuộc tính cung cấp giá trị mà bean sử dụng.
+Spring profiles select the group of beans suited to each environment. Spring Boot configuration files and environment variables supply the corresponding configuration values. These two mechanisms work together: profiles decide which configurations are activated; property sources supply the values that beans consume.
 
-Với Spring Data KeyValue, cần nhớ rằng cấu hình profile không làm thay đổi bản chất của adapter. Nếu profile local dùng Map adapter, dữ liệu vẫn nằm trong bộ nhớ của JVM và mất khi tiến trình kết thúc. Đặt tên profile là `production` không biến Map thành một database bền vững.
+With Spring Data KeyValue, remember that profile configuration does not change an adapter's fundamental nature. If the local profile uses the Map adapter, data still lives in JVM memory and is lost when the process exits. Naming a profile `production` does not turn a Map into a durable database.
 
-## 1. Phân biệt profile, property và bean cấu hình
+## 1. Distinguishing Profiles, Properties, and Configuration Beans
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng có trách nhiệm riêng:
+Three concepts often appear together but have distinct responsibilities:
 
-- **Property** là một giá trị cấu hình, ví dụ tên keyspace, tên backend hoặc giới hạn kết nối.
-- **Profile** là nhãn môi trường như `local`, `test`, `staging` hoặc `prod`. Profile có thể kích hoạt một nhóm cấu hình và bean.
-- **Configuration bean** là thành phần Spring tạo ra adapter, template, repository hoặc các dịch vụ phụ thuộc vào cấu hình.
+- **Property** is a configuration value, such as a keyspace name, backend name, or connection limit.
+- **Profile** is an environment label such as `local`, `test`, `staging`, or `prod`. A profile can activate a group of configurations and beans.
+- **Configuration bean** is a Spring component that creates the adapter, template, repositories, or services that depend on configuration.
 
-Ví dụ, thuộc tính `app.keyvalue.provider=map` chỉ là một giá trị do ứng dụng định nghĩa. Spring Data KeyValue không tự hiểu tên thuộc tính này và tự tạo Map adapter. Ứng dụng phải bind thuộc tính và viết cấu hình có điều kiện để chọn bean phù hợp.
+For example, the property `app.keyvalue.provider=map` is simply an application-defined value. Spring Data KeyValue does not automatically interpret this property name or instantiate a Map adapter on its own. The application must bind the property and write conditional configuration to choose the appropriate beans.
 
-Có thể hình dung luồng cấu hình như sau:
+The configuration flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Nguồn cấu hình: application.yml, application-local.yml, biến môi trường"]
+    A["Configuration sources: application.yml, application-local.yml, environment variables"]
     B["Spring Environment"]
-    C["Profile đang hoạt động"]
-    D["Điều kiện tạo bean: @Profile / @ConditionalOnProperty"]
-    E["Cấu hình lưu trữ theo môi trường"]
-    F["MapKeyValueAdapter cho local/test"]
-    G["Adapter hoặc tích hợp cụ thể cho môi trường triển khai"]
+    C["Active profile"]
+    D["Bean creation conditions: @Profile / @ConditionalOnProperty"]
+    E["Environment-specific storage configuration"]
+    F["MapKeyValueAdapter for local/test"]
+    G["Specific adapter or integration for deployment environment"]
     H["Repository / KeyValueTemplate"]
 
     A --> B
@@ -40,13 +40,13 @@ flowchart TD
     G --> H
 ```
 
-Cấu hình lưu trữ cần được thiết kế sao cho chỉ có một hạ tầng phù hợp được kích hoạt trong một ApplicationContext. Nếu hai cấu hình cùng tạo bean có vai trò tương đương, ứng dụng có thể gặp lỗi bean trùng hoặc inject nhầm thành phần.
+Storage configuration should be designed so that only one appropriate infrastructure setup is activated within a given ApplicationContext. If two configurations both create beans serving equivalent roles, the application may encounter duplicate bean errors or inject the wrong component.
 
-## 2. Tổ chức file cấu hình theo môi trường
+## 2. Organizing Configuration Files by Environment
 
-Spring Boot tự động đọc file cấu hình chung `application.yml` và file dành cho profile đang hoạt động như `application-local.yml`, `application-test.yml` hoặc `application-prod.yml`.
+Spring Boot automatically reads the shared configuration file `application.yml` and files for active profiles such as `application-local.yml`, `application-test.yml`, or `application-prod.yml`.
 
-Một cấu trúc đơn giản:
+A simple layout:
 
 ```text
 src/main/resources/
@@ -56,7 +56,7 @@ src/main/resources/
 └── application-prod.yml
 ```
 
-File `application.yml` chứa các giá trị dùng chung và profile mặc định:
+The `application.yml` file contains shared values and the default profile:
 
 ```yaml
 spring:
@@ -70,7 +70,7 @@ app:
     keyspace: customers
 ```
 
-Ở đây, `spring.profiles.default: local` có nghĩa Spring Boot sử dụng profile `local` nếu không có profile nào được kích hoạt rõ ràng. Khi môi trường triển khai đặt `SPRING_PROFILES_ACTIVE=prod`, profile `prod` được chọn và profile mặc định không còn được dùng.
+Here, `spring.profiles.default: local` means Spring Boot uses the `local` profile if no profile is explicitly activated. When the deployment environment sets `SPRING_PROFILES_ACTIVE=prod`, the `prod` profile is selected and the default profile is no longer used.
 
 File `application-local.yml`:
 
@@ -101,45 +101,45 @@ app:
     keyspace: customers
 ```
 
-Các thuộc tính dưới `app.keyvalue` trong ví dụ là thuộc tính do ứng dụng tự định nghĩa. Chúng không phải một bộ thuộc tính chuẩn mà Spring Data KeyValue tự động cung cấp. Muốn dùng các giá trị này trong mã Java, cần bind chúng vào một lớp cấu hình và triển khai logic lựa chọn adapter tương ứng.
+The properties under `app.keyvalue` in the example are application-defined properties. They are not a standard set of properties automatically provided by Spring Data KeyValue. To use these values in Java code, bind them to a configuration class and implement the corresponding adapter selection logic.
 
-Thuộc tính `clear-on-startup` cũng là ví dụ về cấu hình riêng của ứng dụng. Spring không tự xóa dữ liệu chỉ vì thuộc tính này xuất hiện; ứng dụng phải viết logic rõ ràng nếu thực sự cần thao tác dọn dữ liệu.
+The `clear-on-startup` property is also an example of application-specific configuration. Spring does not automatically delete data just because this property is present; the application must write explicit logic if data cleanup is actually needed.
 
-## 3. Kích hoạt profile
+## 3. Activating a Profile
 
-Có một số cách thường dùng để chọn profile.
+There are several common ways to choose a profile.
 
-### 3.1. Chọn profile bằng biến môi trường
+### 3.1. Selecting a Profile via Environment Variable
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=local
 java -jar app.jar
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
 java -jar app.jar
 ```
 
-Để chạy môi trường production, đặt giá trị thành `prod` trong cấu hình triển khai. Không nên commit một giá trị active profile cố định vào file cấu hình chung nếu cùng một artifact cần được triển khai ở nhiều môi trường.
+To run in production, set the value to `prod` in the deployment configuration. Avoid committing a fixed active profile value into the shared configuration file if the same artifact must be deployed across multiple environments.
 
-### 3.2. Chọn profile qua tham số dòng lệnh
+### 3.2. Selecting a Profile via Command-Line Argument
 
-Spring Boot hỗ trợ tham số:
+Spring Boot supports the argument:
 
 ```bash
 java -jar app.jar --spring.profiles.active=local
 ```
 
-Tham số dòng lệnh hữu ích khi chạy thủ công hoặc trong một job đặc biệt. Trong môi trường triển khai tự động, biến môi trường hoặc cấu hình của nền tảng chạy ứng dụng thường dễ quản lý hơn.
+Command-line arguments are useful for manual runs or ad-hoc jobs. In automated deployment environments, environment variables or platform configuration are usually easier to manage.
 
-### 3.3. Chọn profile trong kiểm thử
+### 3.3. Selecting a Profile in Tests
 
-Một bài kiểm thử tích hợp có thể chỉ định profile bằng `@ActiveProfiles`:
+An integration test can specify a profile using `@ActiveProfiles`:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -148,25 +148,25 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest
 @ActiveProfiles("test")
 class CustomerRepositoryIntegrationTest {
-    // Các kiểm tra repository sử dụng cấu hình của profile test.
+    // Repository tests using the test profile configuration.
 }
 ```
 
-Khi test khởi tạo ApplicationContext, Spring sẽ đọc cấu hình phù hợp với profile `test` và tạo các bean được đánh dấu tương ứng. Điều này giúp kiểm thử có cấu hình riêng mà không cần sửa file cấu hình dành cho local hoặc production.
+When the test initializes the ApplicationContext, Spring reads configuration matching the `test` profile and creates the beans annotated accordingly. This gives tests their own configuration without modifying files meant for local or production.
 
-Không nên để kiểm thử vô tình kết nối đến kho dữ liệu production. Hãy kiểm tra profile đang hoạt động và các thuộc tính kết nối trước khi chạy test tích hợp.
+Do not let tests accidentally connect to a production data store. Verify the active profile and connection properties before running integration tests.
 
-### 3.4. Không đặt active profile trong file cấu hình riêng của profile
+### 3.4. Do Not Set Active Profiles Inside Profile-Specific Files
 
-Các thuộc tính `spring.profiles.active` và `spring.profiles.default` phải được khai báo ở tài liệu cấu hình không gắn profile. Không đặt chúng bên trong `application-prod.yml` hoặc một tài liệu chỉ được kích hoạt bởi profile khác. Profile-specific configuration được dùng sau khi profile đã được chọn.
+The `spring.profiles.active` and `spring.profiles.default` properties must be declared in profile-independent configuration documents. Do not place them inside `application-prod.yml` or a document that is only activated by another profile. Profile-specific configuration is applied after the profile has already been selected.
 
-Nếu cần kích hoạt một tài liệu YAML theo điều kiện profile trong cùng một file, Spring Boot hỗ trợ `spring.config.activate.on-profile`. Với dự án thông thường, các file `application-{profile}.yml` dễ đọc và dễ bảo trì hơn.
+If you need to activate a YAML document conditionally by profile within the same file, Spring Boot supports `spring.config.activate.on-profile`. For typical projects, separate `application-{profile}.yml` files are easier to read and maintain.
 
-## 4. Bind thuộc tính riêng của ứng dụng
+## 4. Binding Application-Specific Properties
 
-Để truy cập `app.keyvalue.provider`, `app.keyvalue.keyspace` và các thuộc tính liên quan trong Java, có thể dùng `@ConfigurationProperties`.
+To access `app.keyvalue.provider`, `app.keyvalue.keyspace`, and related properties in Java, you can use `@ConfigurationProperties`.
 
-Ví dụ với Java record:
+Example with a Java record:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -180,7 +180,7 @@ public record KeyValueStorageProperties(
 }
 ```
 
-Bật quét cấu hình trong lớp ứng dụng:
+Enable configuration properties scanning on the application class:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -197,15 +197,15 @@ public class KeyValueApplication {
 }
 ```
 
-Spring Boot sẽ bind các thuộc tính có tiền tố `app.keyvalue` vào record. Ví dụ profile local tạo giá trị `provider=map`, còn profile prod tạo giá trị `provider=external`.
+Spring Boot binds properties with the `app.keyvalue` prefix into the record. For example, the local profile produces `provider=map`, while the prod profile produces `provider=external`.
 
-Nên dùng một namespace riêng như `app.keyvalue` cho thuộc tính do ứng dụng sở hữu. Tránh đặt tên tùy ý dưới namespace `spring.data` vì namespace đó dành cho cấu hình thuộc hệ sinh thái Spring.
+Use a dedicated namespace such as `app.keyvalue` for application-owned properties. Avoid placing arbitrary names under the `spring.data` namespace, because that namespace is reserved for Spring ecosystem configuration.
 
-Khi thuộc tính ảnh hưởng đến việc chọn backend, nên kiểm tra giá trị hợp lệ lúc khởi động. Nếu ứng dụng chỉ hỗ trợ `map` và `external`, giá trị sai như `mapp` nên làm cấu hình thất bại với thông báo rõ ràng thay vì âm thầm chọn một adapter mặc định.
+When a property governs backend selection, validate its value at startup. If the application only supports `map` and `external`, an invalid value such as `mapp` should cause configuration to fail with a clear message rather than silently falling back to a default adapter.
 
-## 5. Kích hoạt Map repositories cho local và test
+## 5. Enabling Map Repositories for Local and Test
 
-Với môi trường học tập hoặc kiểm thử cần lưu trữ trong bộ nhớ, có thể đặt cấu hình Map repositories trong một lớp chỉ hoạt động ở profile `local` và `test`:
+For learning or testing environments that need in-memory storage, you can place the Map repository configuration in a class active only under the `local` and `test` profiles:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -219,7 +219,7 @@ public class InMemoryKeyValueConfiguration {
 }
 ```
 
-Khi profile `local` hoặc `test` hoạt động, Spring bật Map repositories cho package đã chỉ định. Các repository trong package này có thể kế thừa `KeyValueRepository`:
+When the `local` or `test` profile is active, Spring enables Map repositories for the specified package. Repositories in this package can extend `KeyValueRepository`:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -229,7 +229,7 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ entity có keyspace:
+Example entity with a keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -261,15 +261,15 @@ public class Customer {
 }
 ```
 
-Cấu hình trên minh họa việc tách Map repositories theo profile. Khi dùng `@EnableMapRepositories`, hạ tầng Map repository được cấu hình cho ứng dụng. Không nên đồng thời tự tạo một bộ adapter/template thứ hai nếu không có lý do và hiểu rõ cách Spring đăng ký bean, vì có thể gây trùng lặp hạ tầng.
+The configuration above illustrates separating Map repositories by profile. When using `@EnableMapRepositories`, the Map repository infrastructure is configured for the application. Do not also manually create a second set of adapter/template beans without a clear reason and understanding of how Spring registers beans, as this can cause duplicate infrastructure.
 
-Nếu một ứng dụng chỉ dùng `KeyValueTemplate` mà không cần repository, có thể đăng ký template như một bean và inject vào lớp truy cập dữ liệu. Khi tự tạo template, cần bảo đảm adapter được tạo và quản lý trong cùng ApplicationContext.
+If an application uses only `KeyValueTemplate` without repositories, you can register the template as a bean and inject it into the data access layer. When creating the template manually, ensure the adapter is created and managed within the same ApplicationContext.
 
-## 6. Cấu hình adapter cho môi trường triển khai
+## 6. Configuring an Adapter for the Deployment Environment
 
-Profile `prod` thường cần một backend có vòng đời độc lập với tiến trình ứng dụng. Tuy nhiên, Spring Data KeyValue không tự cung cấp một thuộc tính chung kiểu `provider=external` để kết nối đến mọi database key–value. Cần chọn một module tích hợp cụ thể hoặc tự triển khai adapter phù hợp với hệ thống lưu trữ.
+The `prod` profile typically requires a backend whose lifecycle is independent of the application process. However, Spring Data KeyValue does not provide a generic property such as `provider=external` to connect to any key–value database. You must choose a specific integration module or implement an adapter suited to the storage system.
 
-Nếu dự án đã cung cấp một bean `KeyValueAdapter` tương thích, có thể tạo `KeyValueTemplate` dựa trên adapter đó:
+If the project already provides a compatible `KeyValueAdapter` bean, you can create a `KeyValueTemplate` backed by that adapter:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -290,26 +290,26 @@ public class ExternalKeyValueTemplateConfiguration {
 }
 ```
 
-Đoạn cấu hình này chỉ hoạt động khi một cấu hình khác đã đăng ký bean `KeyValueAdapter` thích hợp. Bản thân đoạn code không tạo kết nối mạng, không cung cấp persistence và cũng không biến một adapter Map thành adapter bên ngoài.
+This configuration only works when another configuration has already registered an appropriate `KeyValueAdapter` bean. By itself, this code does not open network connections, provide persistence, or turn a Map adapter into an external adapter.
 
-Nếu dùng Redis, hãy xem xét tích hợp Spring Data Redis và cấu hình repository/template theo module Redis. Redis có API, kiểu dữ liệu và hạ tầng riêng; không nên giả định `@EnableMapRepositories` sẽ tự chuyển sang Redis khi profile thay đổi.
+If using Redis, look into integrating Spring Data Redis and configuring repositories/templates according to the Redis module. Redis has its own APIs, data types, and infrastructure; do not assume `@EnableMapRepositories` will automatically switch to Redis when the profile changes.
 
-Một quy tắc thiết kế hữu ích là mỗi profile chỉ bật đúng cấu hình lưu trữ mà môi trường đó cần:
+A helpful design rule is that each profile enables only the storage configuration that environment needs:
 
-| Profile | Cấu hình điển hình | Mục đích |
+| Profile | Typical Configuration | Purpose |
 |---|---|---|
-| `local` | Map repositories | Phát triển và thử nghiệm nhanh trên máy cá nhân |
-| `test` | Map repositories hoặc backend test cô lập | Kiểm thử tự động, dữ liệu dễ tái tạo |
-| `staging` | Adapter/backend gần với production | Kiểm thử tích hợp trước khi phát hành |
-| `prod` | Adapter hoặc module tích hợp của backend triển khai | Lưu trữ dữ liệu theo yêu cầu vận hành thực tế |
+| `local` | Map repositories | Fast development and experimentation on a local machine |
+| `test` | Map repositories or an isolated test backend | Automated testing with easily regenerable data |
+| `staging` | Adapter/backend close to production | Pre-release integration testing |
+| `prod` | Deployment backend's adapter or integration module | Data storage meeting production operational requirements |
 
-Bảng trên là cách tổ chức tham khảo. Backend cụ thể, cách triển khai và yêu cầu độ bền sẽ quyết định cấu hình thực tế.
+The table above is a reference layout. Your actual backend, deployment model, and durability requirements determine the real configuration.
 
-## 7. Thứ tự ưu tiên của các nguồn cấu hình
+## 7. Precedence of Configuration Sources
 
-Spring Boot có thể nhận thuộc tính từ nhiều nguồn: file cấu hình, biến môi trường, Java system properties, tham số dòng lệnh và các nguồn được tích hợp thêm. Khi cùng một thuộc tính xuất hiện ở nhiều nguồn, nguồn có độ ưu tiên cao hơn sẽ ghi đè giá trị ở nguồn thấp hơn.
+Spring Boot can accept properties from many sources: configuration files, environment variables, Java system properties, command-line arguments, and additional integrated sources. When the same property appears in multiple sources, the higher-precedence source overrides values from lower-precedence sources.
 
-Ví dụ, file `application-local.yml` có:
+For example, `application-local.yml` contains:
 
 ```yaml
 app:
@@ -317,23 +317,23 @@ app:
     keyspace: local-customers
 ```
 
-Khi chạy ứng dụng với biến môi trường:
+When running the application with the environment variable:
 
 ```bash
 APP_KEYVALUE_KEYSPACE=customers-v2
 ```
 
-giá trị từ biến môi trường sẽ được ưu tiên hơn giá trị trong file cấu hình. Quy tắc relaxed binding của Spring Boot ánh xạ tên biến môi trường dạng chữ hoa và dấu gạch dưới về thuộc tính dạng dấu chấm.
+the value from the environment variable takes precedence over the value in the configuration file. Spring Boot's relaxed binding rules map uppercase, underscore-separated environment variable names to dot-separated property names.
 
-Cơ chế ghi đè này hữu ích khi cùng một artifact chạy ở nhiều môi trường. File cấu hình có thể chứa giá trị mặc định không nhạy cảm, còn môi trường triển khai cung cấp giá trị riêng mà không cần sửa file hoặc đóng gói lại ứng dụng.
+This override mechanism is useful when the same artifact runs across multiple environments. Configuration files can hold non-sensitive defaults, while the deployment environment supplies environment-specific values without editing files or repackaging the application.
 
-Không nên lưu mật khẩu, token hoặc thông tin xác thực nhạy cảm trực tiếp trong file YAML được commit vào Git. Hãy đưa chúng vào biến môi trường, secret store hoặc cơ chế quản lý bí mật của nền tảng triển khai. Profile chỉ chọn nhóm cấu hình; profile không phải một kho bí mật.
+Do not store passwords, tokens, or sensitive credentials directly in YAML files committed to Git. Put them in environment variables, a secret store, or your deployment platform's secret management mechanism. Profiles only select configuration groups; a profile is not a secret store.
 
-## 8. Kiểm tra cấu hình đang hoạt động
+## 8. Inspecting the Active Configuration
 
-Khi ứng dụng chạy sai backend hoặc không tìm thấy repository, trước tiên cần xác minh profile và các thuộc tính thực tế.
+When an application uses the wrong backend or fails to find a repository, first verify the active profiles and effective property values.
 
-Có thể ghi log profile đang hoạt động trong lúc khởi động:
+You can log active profiles at startup:
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -355,65 +355,65 @@ public class EnvironmentDiagnostics {
 }
 ```
 
-Trong hệ thống thực tế, nên dùng logger thay vì `System.out.println` và tránh ghi giá trị nhạy cảm vào log. Nếu không có profile active, kiểm tra `spring.profiles.default` và cách ứng dụng được khởi chạy.
+In real systems, use a logger instead of `System.out.println` and avoid writing sensitive values to logs. If no profile is active, check `spring.profiles.default` and how the application is launched.
 
-Có thể kiểm tra các điểm sau:
+Check the following points:
 
-1. Biến `SPRING_PROFILES_ACTIVE` có được truyền vào đúng tiến trình ứng dụng không?
-2. File `application-{profile}.yml` có nằm trong classpath hoặc vị trí cấu hình được Spring Boot đọc không?
-3. Giá trị property có bị biến môi trường, system property hoặc tham số dòng lệnh ghi đè không?
-4. Lớp cấu hình có `@Profile` đúng với profile hiện tại không?
-5. Package khai báo trong `@EnableMapRepositories` có chứa repository interface không?
-6. Có nhiều cấu hình cùng tạo adapter, template hoặc repository bean không?
-7. Backend được chọn có cung cấp adapter và dependency tương ứng không?
+1. Is `SPRING_PROFILES_ACTIVE` passed to the right application process?
+2. Is `application-{profile}.yml` on the classpath or in a config location read by Spring Boot?
+3. Is the property value overridden by an environment variable, system property, or command-line argument?
+4. Does the configuration class have a `@Profile` matching the active profile?
+5. Does the package declared in `@EnableMapRepositories` contain the repository interfaces?
+6. Are multiple configurations registering adapter, template, or repository beans at the same time?
+7. Does the chosen backend provide the corresponding adapter and dependencies?
 
-Nếu ứng dụng bật Spring Boot Actuator, endpoint `env` và `configprops` có thể hỗ trợ chẩn đoán property đã bind. Các endpoint này có thể tiết lộ cấu hình nội bộ; chỉ bật và phân quyền chúng theo chính sách vận hành của hệ thống.
+If the application enables Spring Boot Actuator, the `env` and `configprops` endpoints can help diagnose bound properties. These endpoints can expose internal configuration; only enable and secure them according to your system's operational policy.
 
-## 9. Vòng đời dữ liệu theo profile
+## 9. Data Lifecycle by Profile
 
-Profile có thể thay đổi adapter được tạo, nhưng vòng đời dữ liệu do adapter và backend quyết định.
+Profiles can change which adapter is created, but data lifecycle is determined by the adapter and backend.
 
-Với Map adapter:
+With the Map adapter:
 
-- Dữ liệu nằm trong bộ nhớ của tiến trình JVM.
-- Khởi động lại ứng dụng tạo một vùng Map mới.
-- Mỗi instance chạy riêng có vùng dữ liệu riêng nếu không có cơ chế chia sẻ bổ sung.
-- Dữ liệu có thể biến mất khi tiến trình dừng hoặc bị thay thế.
-- Một ApplicationContext mới thường tạo hạ tầng lưu trữ mới theo cấu hình của context đó.
+- Data resides in JVM process memory.
+- Restarting the application creates a new Map region.
+- Each separate running instance has its own data region unless an additional sharing mechanism is present.
+- Data can disappear when the process stops or is replaced.
+- A new ApplicationContext typically creates new storage infrastructure according to that context's configuration.
 
-Do đó, Map adapter phù hợp cho profile `local` hoặc `test` khi dữ liệu có thể tạo lại. Nếu dùng nó trong profile `prod`, ứng dụng vẫn không có độ bền dữ liệu sau khi JVM dừng. Profile không thay đổi đặc tính này.
+Therefore, the Map adapter fits `local` or `test` profiles when data can be regenerated. If used in the `prod` profile, the application still has no data durability once the JVM stops. Profiles do not change this property.
 
-Đối với backend bên ngoài, hãy xác định rõ persistence, backup, replication, TTL, chính sách phục hồi, phân quyền và hành vi khi mất kết nối. Profile chỉ giúp chọn cấu hình kết nối; các đặc tính lưu trữ phải được xác minh ở backend thực tế.
+For external backends, explicitly clarify persistence, backups, replication, TTL, recovery policies, access permissions, and behavior during connection loss. Profiles only select the connection configuration; storage characteristics must be verified against the real backend.
 
-Nếu cần dọn dữ liệu trong test, nên thực hiện bằng thao tác có phạm vi rõ ràng trong fixture hoặc trước mỗi bài test. Không nên tạo logic xóa dữ liệu chung chạy mỗi khi ứng dụng khởi động, vì cấu hình nhầm profile có thể gây mất dữ liệu ngoài ý muốn.
+If tests need data cleanup, perform it with an explicitly scoped operation in the test fixture or before each test. Avoid creating generic data-wipe logic that runs on every application startup, as a misconfigured profile can cause unintended data loss.
 
-## 10. Những lỗi cấu hình thường gặp
+## 10. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Luôn dùng profile local | Không truyền profile active; ứng dụng đang dùng profile mặc định | Kiểm tra `SPRING_PROFILES_ACTIVE`, tham số dòng lệnh và log profile |
-| Không đọc file `application-prod.yml` | Tên file sai hoặc profile `prod` chưa được kích hoạt | Kiểm tra classpath, tên file và active profile |
-| Không tìm thấy repository bean | Cấu hình Map repositories không được kích hoạt hoặc package scan sai | Kiểm tra `@Profile`, `@EnableMapRepositories` và package |
-| Có nhiều bean cùng loại | Nhiều cấu hình cùng đăng ký adapter/template | Chỉ kích hoạt cấu hình phù hợp hoặc đặt tên/qualifier rõ ràng khi thực sự cần nhiều bean |
-| Giá trị cấu hình không đúng như YAML | Nguồn có ưu tiên cao hơn đã ghi đè property | Kiểm tra biến môi trường, system properties và tham số dòng lệnh |
-| Production mất dữ liệu sau khi restart | Đang dùng Map adapter hoặc backend chưa bật persistence | Xác minh adapter thực tế và cấu hình độ bền của backend |
-| Thuộc tính `app.keyvalue.*` không được dùng | Chưa khai báo `@ConfigurationProperties` hoặc chưa bật scan | Đăng ký properties class và kiểm tra prefix |
+| Always uses the local profile | No active profile passed; application uses the default profile | Check `SPRING_PROFILES_ACTIVE`, command-line arguments, and profile logs |
+| `application-prod.yml` is not read | Wrong file name or `prod` profile is not active | Check classpath, file name, and active profiles |
+| Repository bean not found | Map repository configuration not activated or wrong scan package | Check `@Profile`, `@EnableMapRepositories`, and packages |
+| Multiple beans of the same type | Multiple configurations register adapters/templates simultaneously | Activate only the appropriate configuration, or use clear names/qualifiers when multiple beans are genuinely needed |
+| Property value differs from YAML | A higher-precedence source overrode the property | Check environment variables, system properties, and command-line arguments |
+| Production loses data after restart | Using Map adapter or persistence not enabled on backend | Verify the active adapter and the backend's durability configuration |
+| `app.keyvalue.*` properties are unused | `@ConfigurationProperties` not declared or scanning not enabled | Register the properties class and check the prefix |
 
-Khi điều tra, hãy đọc nguyên nhân gốc trong log và xác định bean nào được tạo. Đừng chỉ dựa vào tên file cấu hình hoặc tên profile để kết luận backend đang hoạt động.
+When investigating, read the root cause in the logs and identify which beans were actually created. Do not rely solely on config file names or profile names to conclude which backend is running.
 
-## 11. Quy trình triển khai cấu hình có kiểm soát
+## 11. Controlled Configuration Rollout Process
 
-Khi thêm một môi trường mới, có thể thực hiện theo trình tự sau:
+When adding a new environment, follow this sequence:
 
-1. Xác định backend và yêu cầu vòng đời dữ liệu của môi trường.
-2. Tạo hoặc cập nhật file `application-{profile}.yml` với các thuộc tính không nhạy cảm.
-3. Khai báo lớp `@ConfigurationProperties` cho namespace riêng của ứng dụng.
-4. Tạo lớp cấu hình bean có `@Profile` hoặc điều kiện property rõ ràng.
-5. Đăng ký đúng adapter, template hoặc repository infrastructure của backend.
-6. Đặt profile active trong môi trường chạy thông qua biến môi trường hoặc cơ chế triển khai.
-7. Kiểm tra log profile, property đã bind và bean được tạo.
-8. Chạy kiểm thử lưu/đọc/xóa dữ liệu với backend tương ứng.
-9. Xác minh dữ liệu có tồn tại sau khi restart nếu môi trường yêu cầu độ bền.
-10. Kiểm tra secret, quyền truy cập và log trước khi đưa cấu hình vào vận hành.
+1. Identify the backend and data lifecycle requirements for the environment.
+2. Create or update `application-{profile}.yml` with non-sensitive properties.
+3. Declare a `@ConfigurationProperties` class for the application's own namespace.
+4. Create bean configuration classes with explicit `@Profile` or property conditions.
+5. Register the appropriate adapter, template, or repository infrastructure for the backend.
+6. Set the active profile in the runtime environment via environment variables or the deployment mechanism.
+7. Inspect profile logs, bound properties, and created beans.
+8. Run save/read/delete tests against the corresponding backend.
+9. Verify whether data persists across restarts if the environment requires durability.
+10. Review secrets, access permissions, and logs before promoting the configuration to production.
 
-Quản lý profile tốt giúp cùng một mã nguồn chạy được trong nhiều môi trường với hạ tầng phù hợp. Với Spring Data KeyValue, điều quan trọng là luôn lần theo cấu hình từ profile đến bean adapter rồi đến nơi dữ liệu thực sự được lưu. Khi biết chính xác adapter nào đang hoạt động, ta mới đánh giá đúng được khả năng truy vấn, chia sẻ dữ liệu và độ bền của ứng dụng.
+Good profile management enables the same codebase to run across multiple environments with appropriate infrastructure. With Spring Data KeyValue, the key is always to trace configuration from the profile to the adapter bean and down to where data is actually stored. Only when you know precisely which adapter is active can you accurately evaluate the application's query capabilities, data sharing, and durability.

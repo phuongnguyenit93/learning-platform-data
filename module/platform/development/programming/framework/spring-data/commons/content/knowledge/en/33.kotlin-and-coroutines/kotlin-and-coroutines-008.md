@@ -1,87 +1,87 @@
-# Dependency tùy chọn và giới hạn tính năng theo mô-đun
+# Optional Dependencies and Module-Specific Feature Limits
 
-Viết repository bằng Kotlin không đồng nghĩa ứng dụng đã hỗ trợ coroutine. Thêm thư viện coroutine cũng không làm một repository blocking trở thành truy cập dữ liệu non-blocking. Một tính năng chỉ hoạt động khi ngôn ngữ, dependency, hạ tầng Spring, mô-đun lưu trữ và driver cùng hỗ trợ đường thực thi đó.
+Writing a repository in Kotlin does not mean the application supports coroutines. Adding a coroutines library likewise does not turn a blocking repository into non-blocking data access. A feature only works when the language, dependencies, Spring infrastructure, storage module, and driver all support that execution path together.
 
-Trong Spring Data Commons, nhiều abstraction được thiết kế để dùng chung giữa các kho dữ liệu. Tuy nhiên, Commons không cung cấp thay mọi store một bộ máy truy vấn, driver hay transaction manager. Các dependency tùy chọn giúp thư viện phục vụ nhiều kiểu ứng dụng mà không bắt mọi người dùng tải toàn bộ hệ sinh thái Kotlin và coroutine.
+In Spring Data Commons, many abstractions are designed for reuse across data stores. However, Commons does not supply a query engine, driver, or transaction manager on behalf of every store. Optional dependencies allow the library to serve many application types without forcing every user to pull in the entire Kotlin and coroutine ecosystem.
 
-Bài học thuộc chương **Kotlin và coroutine**, module **SPRING_DATA_COMMONS**. Nội dung hướng tới việc chọn đúng abstraction Repository, CRUD, truy vấn và metadata cho Kotlin, đồng thời nhận biết giới hạn khi dùng phân trang, projection, auditing hoặc mở rộng repository trên từng store.
+This lesson belongs to the **Kotlin and Coroutines** chapter, module **SPRING_DATA_COMMONS**. It focuses on selecting the right Repository, CRUD, query, and metadata abstractions for Kotlin, while recognizing limits when using pagination, projections, auditing, or repository extensions across individual stores.
 
-## 1. Đọc đúng khái niệm dependency tùy chọn
+## 1. Reading the Concept of Optional Dependencies Correctly
 
-### 1.1. Tùy chọn đối với thư viện, bắt buộc đối với tính năng
+### 1.1. Optional to the Library, Required for the Feature
 
-Một ứng dụng Java chỉ dùng repository thông thường không nhất thiết cần runtime coroutine. Vì vậy, một thư viện dùng chung có thể không kéo toàn bộ dependency coroutine một cách bắt buộc cho mọi ứng dụng.
+A Java application using standard repositories does not necessarily need the coroutine runtime. Therefore, a shared library may avoid pulling in all coroutine dependencies as mandatory for every application.
 
-Nhưng khi ứng dụng chủ động sử dụng `suspend`, `Flow` và coroutine repository, những dependency cần cho đường tích hợp đó trở thành yêu cầu của ứng dụng.
+However, when an application actively uses `suspend`, `Flow`, and coroutine repositories, the dependencies needed for that integration path become requirements of the application.
 
-Có thể diễn đạt:
-
-```text
-Không dùng tính năng Kotlin/coroutine
-    -> Có thể không cần các dependency dành riêng cho tính năng đó
-
-Có dùng tính năng Kotlin/coroutine
-    -> Phải có đủ dependency, phiên bản và store hỗ trợ tương ứng
-```
-
-Không nên hiểu từ “optional” thành “có hoặc không cũng cho cùng một hành vi”. Thiếu thư viện có thể làm một tích hợp không được kích hoạt, hoặc làm lỗi xuất hiện khi Spring tạo repository, đọc metadata hay gọi một phương thức cụ thể.
-
-### 1.2. Dependency của producer khác dependency của consumer
-
-Trong Maven, khi thư viện A khai báo dependency B là optional, ứng dụng C phụ thuộc A thường không tự nhận B theo đường bắc cầu đó. Nếu C cần tính năng dựa trên B, C phải bảo đảm B có mặt bằng khai báo hoặc một đường dependency phù hợp khác.
+This can be expressed as:
 
 ```text
-Ứng dụng C --> Thư viện A -- optional --> Thư viện B
+Not using Kotlin/coroutine features
+    -> May not need dependencies dedicated to those features
 
-C không nên mặc định rằng B đã có mặt để sử dụng tính năng của A dựa trên B.
+Using Kotlin/coroutine features
+    -> Must have sufficient dependencies, compatible versions, and supporting store
 ```
 
-Đặt `<optional>true</optional>` trong dependency của một ứng dụng cũng không phải công tắc bật/tắt runtime feature cho chính ứng dụng đó. Ý nghĩa chính liên quan đến cách dependency được truyền cho bên phụ thuộc vào artifact này.
+Do not interpret "optional" as "same behavior with or without it." Missing libraries can prevent an integration from activating, or cause errors when Spring creates repositories, reads metadata, or invokes a specific method.
 
-Tương tự, một dependency chỉ có trong test hoặc không được đóng gói cho runtime có thể làm bài kiểm tra chạy được nhưng ứng dụng triển khai lại thiếu class.
+### 1.2. Producer Dependencies Differ from Consumer Dependencies
 
-### 1.3. Thấy class chưa đủ chứng minh tính năng hoàn chỉnh
-
-Có interface `CoroutineCrudRepository` trên classpath chưa chứng minh rằng repository factory của store đang dùng sẽ tạo được một implementation phù hợp.
-
-Có class `Flow` cũng chưa chứng minh rằng truy vấn trả `Flow<Entity>` được module cụ thể hỗ trợ theo mọi dạng query.
-
-Cần kiểm tra toàn bộ chuỗi:
+In Maven, when library A declares dependency B as optional, application C depending on A generally does not receive B transitively through that link. If C needs features relying on B, C must ensure B is present via its own declaration or another valid dependency path.
 
 ```text
-Mã Kotlin và compiler phù hợp
-              |
-              v
-Runtime Kotlin, metadata và reflection khi cần
-              |
-              v
-Coroutine runtime và các cầu nối cần thiết
-              |
-              v
-Tích hợp của Spring Framework và Spring Data Commons
-              |
-              v
-Store module, repository factory và query engine
-              |
-              v
-Driver và khả năng thực tế của kho dữ liệu
+Application C --> Library A -- optional --> Library B
+
+C should not assume B is already present to use features of A that rely on B.
 ```
 
-## 2. Những nhóm dependency cần phân biệt
+Putting `<optional>true</optional>` on a dependency inside an application is also not a runtime feature toggle for that application itself. Its primary meaning governs how that dependency propagates to consumers of the artifact.
 
-### 2.1. Kotlin standard library
+Similarly, a dependency present only in test scope or omitted from runtime packaging can allow tests to pass while the deployed application misses classes.
 
-Artifact thường gặp:
+### 1.3. Seeing a Class Is Not Proof of Full Feature Support
+
+Having the `CoroutineCrudRepository` interface on the classpath does not prove the repository factory of the store in use will create a suitable implementation.
+
+Having the `Flow` class likewise does not prove a query returning `Flow<Entity>` is supported by a specific module across all query forms.
+
+Verify the entire chain:
+
+```text
+Compatible Kotlin code and compiler
+              |
+              v
+Kotlin runtime, metadata, and reflection when needed
+              |
+              v
+Coroutine runtime and required bridges
+              |
+              v
+Spring Framework and Spring Data Commons integration
+              |
+              v
+Store module, repository factory, and query engine
+              |
+              v
+Driver and actual capabilities of the data store
+```
+
+## 2. Dependency Groups to Distinguish
+
+### 2.1. Kotlin Standard Library
+
+Common artifact:
 
 ```text
 org.jetbrains.kotlin:kotlin-stdlib
 ```
 
-Standard library cung cấp các thành phần runtime và API nền tảng của Kotlin. Nó không phải bộ máy coroutine và không chứa toàn bộ khả năng reflection cấp cao.
+The standard library provides Kotlin's core runtime components and foundational APIs. It is not the coroutine engine and does not contain full high-level reflection capabilities.
 
-Một dự án viết Kotlin cần một cấu hình compiler/build phù hợp ngoài dependency runtime. Thêm `kotlin-stdlib` vào một dự án chỉ đang biên dịch Java không tự tạo ra bước biên dịch các file Kotlin.
+A project written in Kotlin needs suitable compiler/build configuration in addition to runtime dependencies. Adding `kotlin-stdlib` to a project compiling only Java does not automatically create a Kotlin compilation step.
 
-### 2.2. Kotlin reflection
+### 2.2. Kotlin Reflection
 
 Artifact:
 
@@ -89,13 +89,13 @@ Artifact:
 org.jetbrains.kotlin:kotlin-reflect
 ```
 
-Spring và Spring Data có thể cần thông tin đặc thù của Kotlin để xử lý constructor, tham số, property và nullability theo các tích hợp được hỗ trợ.
+Spring and Spring Data may require Kotlin-specific information to handle constructors, parameters, properties, and nullability in supported integrations.
 
-`kotlin-reflect` là một dependency runtime liên quan đến những khả năng đó. Nó không phải compiler plugin và không tự biến class Kotlin thành class có thể kế thừa.
+`kotlin-reflect` is a runtime dependency tied to those capabilities. It is not a compiler plugin and does not automatically make Kotlin classes inheritable.
 
-Không mặc định Java reflection thuần cung cấp đầy đủ cùng một ngữ nghĩa metadata Kotlin. Khi dùng Kotlin với Spring Data, cần đưa reflection vào cấu hình theo yêu cầu của bộ phiên bản và tính năng đang sử dụng.
+Do not assume pure Java reflection supplies the exact same Kotlin metadata semantics. When using Kotlin with Spring Data, include reflection in your configuration per the requirements of the version set and features in use.
 
-### 2.3. Coroutine core
+### 2.3. Coroutines Core
 
 Artifact:
 
@@ -103,11 +103,11 @@ Artifact:
 org.jetbrains.kotlinx:kotlinx-coroutines-core
 ```
 
-Thư viện này cung cấp mô hình coroutine, scope, cancellation và Kotlin `Flow` cùng nhiều primitive liên quan.
+This library provides the coroutine model, scopes, cancellation, and Kotlin `Flow` along with many related primitives.
 
-Tuy nhiên, chỉ có coroutine core chưa đồng nghĩa đã có toàn bộ adapter từ Reactive Streams hoặc Reactor sang coroutine.
+However, having coroutines core alone does not mean all adapters from Reactive Streams or Reactor to coroutines are present.
 
-### 2.4. Cầu nối Reactive Streams
+### 2.4. Reactive Streams Bridge
 
 Artifact:
 
@@ -115,11 +115,11 @@ Artifact:
 org.jetbrains.kotlinx:kotlinx-coroutines-reactive
 ```
 
-Nhóm tích hợp này phục vụ việc chuyển đổi giữa coroutine/Flow và các publisher theo Reactive Streams trong các API được cung cấp.
+This integration module supports converting between coroutines/Flow and Reactive Streams publishers via the provided APIs.
 
-Nó không phải reactive driver cho MongoDB, R2DBC hay một store khác. Cầu nối ngôn ngữ không thay thế tầng truy cập dữ liệu.
+It is not a reactive driver for MongoDB, R2DBC, or any other store. A language bridge does not replace the data access layer.
 
-### 2.5. Cầu nối Reactor
+### 2.5. Reactor Bridge
 
 Artifact:
 
@@ -127,26 +127,26 @@ Artifact:
 org.jetbrains.kotlinx:kotlinx-coroutines-reactor
 ```
 
-Thư viện này cung cấp tích hợp chuyên biệt với Reactor, chẳng hạn các extension chờ kết quả của `Mono` và builder coroutine cho các kiểu Reactor, theo API của phiên bản sử dụng.
+This library provides dedicated Reactor integration, such as extensions for awaiting `Mono` results and coroutine builders for Reactor types, per the APIs of the version in use.
 
-Với đường tích hợp coroutine repository của Spring Data dựa trên hạ tầng reactive/Reactor, cần bảo đảm bộ dependency coroutine core, reactive và reactor đầy đủ theo yêu cầu của phiên bản. Không suy ra rằng chỉ thêm core là đủ vì compiler đã nhận ra `Flow`.
+For Spring Data's coroutine repository integration path built on reactive/Reactor infrastructure, ensure the full set of coroutines core, reactive, and reactor dependencies required by the version. Do not assume core alone is sufficient just because the compiler recognizes `Flow`.
 
-### 2.6. Bảng trách nhiệm
+### 2.6. Responsibility Matrix
 
-| Thành phần | Cung cấp | Không tự cung cấp |
+| Component | Provides | Does Not Automatically Provide |
 | --- | --- | --- |
-| Kotlin compiler/build plugin | Biên dịch mã Kotlin | Store implementation |
-| `kotlin-stdlib` | Runtime và API nền tảng Kotlin | Reactive driver |
-| `kotlin-reflect` | Reflection đặc thù Kotlin | Mở class final hoặc tạo transaction |
-| `kotlinx-coroutines-core` | Coroutine và Flow | Mọi adapter Spring/Reactor |
-| `kotlinx-coroutines-reactive` | Tích hợp Reactive Streams | Query engine của store |
-| `kotlinx-coroutines-reactor` | Tích hợp Reactor/coroutine | Chuyển JPA blocking thành non-blocking |
-| Spring Data Commons | Abstraction repository và tích hợp dùng chung | Khả năng giống nhau cho mọi kho dữ liệu |
-| Store module và driver | Thực thi mapping, truy vấn và I/O tương ứng | Tự bổ sung mọi tính năng ngoài hợp đồng của module |
+| Kotlin compiler/build plugin | Compiles Kotlin code | Store implementations |
+| `kotlin-stdlib` | Core Kotlin runtime and APIs | Reactive drivers |
+| `kotlin-reflect` | Kotlin-specific reflection | Opening final classes or creating transactions |
+| `kotlinx-coroutines-core` | Coroutines and Flow | All Spring/Reactor adapters |
+| `kotlinx-coroutines-reactive` | Reactive Streams integration | Store query engine |
+| `kotlinx-coroutines-reactor` | Reactor/coroutine integration | Turning blocking JPA into non-blocking |
+| Spring Data Commons | Shared repository abstractions and integrations | Identical capabilities across every data store |
+| Store module and driver | Corresponding mapping, query execution, and I/O | Features outside the module's contract |
 
-## 3. Một cấu hình dependency cần thể hiện giả định rõ ràng
+## 3. A Dependency Configuration Must Make Its Assumptions Explicit
 
-Ví dụ dưới đây chọn **Spring Data MongoDB reactive** làm store và dùng Kotlin coroutine. Đây là một cấu hình minh họa theo hướng Spring Boot, không phải danh sách bắt buộc cho mọi module.
+The example below chooses **Spring Data MongoDB reactive** as the store and uses Kotlin coroutines. This is an illustrative Spring Boot-style configuration, not a mandatory list for every module.
 
 ```xml
 <dependencies>
@@ -182,15 +182,15 @@ Ví dụ dưới đây chọn **Spring Data MongoDB reactive** làm store và d�
 </dependencies>
 ```
 
-Giả định của đoạn XML:
+Assumptions of this XML snippet:
 
-1. Dự án đã dùng parent/BOM hoặc cơ chế dependency management quản lý được các phiên bản tương thích trong ví dụ.
-2. Kotlin compiler và bước biên dịch đã được cấu hình riêng.
-3. Ứng dụng đã có cấu hình kết nối MongoDB và phát hiện repository phù hợp.
-4. Không có override hoặc exclusion làm mất một thành phần cần thiết.
+1. The project uses a parent/BOM or dependency management mechanism governing compatible versions in the example.
+2. The Kotlin compiler and compilation step are configured separately.
+3. The application already configures MongoDB connectivity and appropriate repository discovery.
+4. No override or exclusion strips a required component.
 
-Đây không phải một `pom.xml` hoàn chỉnh. Nếu không có dependency management phù hợp, không được bỏ version rồi kỳ vọng công cụ build tự chọn đúng bộ thư viện.
+This is not a complete `pom.xml`. Without proper dependency management, never omit versions expecting the build tool to automatically select the right library set.
 
-Starter có thể kéo nhiều thành phần bắc cầu. Việc liệt kê rõ các dependency tính năng trong ví dụ giúp công bố nhu cầu của ứng dụng; không có nghĩa mọi ứng dụng luôn phải lặp lại toàn bộ dependency mà starter đã quản lý.
+Starters may pull in multiple transitive components. Explicitly listing feature dependencies in the example declares the application's needs; it does not mean every application must repeat all dependencies already managed by a starter.
 
-Với R2DBC, cần chọn starter/module R2DBC và driver R2DBC của cơ sở dữ liệu tương ứng. Driver JDBC không tự thay thế driver R2DBC. Với JPA hoặc Spring Data JDBC thông thường, phải đánh giá đường blocking của chúng thay vì thay tên starter rồi giữ nguyên mọi giả định coroutine reactive.
+For R2DBC, select the R2DBC starter/module and the corresponding database's R2DBC driver. A JDBC driver does not automatically substitute for an R2DBC driver. With standard JPA or Spring Data JDBC, evaluate their blocking paths rather than swapping the starter name while keeping all reactive coroutine assumptions intact.

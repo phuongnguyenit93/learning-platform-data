@@ -1,70 +1,70 @@
-# Thiết lập
+# Setup
 
-## Kiểm tra dependency và tự động cấu hình khi khởi động thất bại
+## Inspecting Dependencies and Auto-Configuration on Startup Failure
 
-Khi ứng dụng Spring Boot tích hợp Spring AI không khởi động được, nguyên nhân thường nằm ở một trong các lớp: dependency không được resolve đúng, các thư viện không tương thích, auto-configuration không được kích hoạt, cấu hình provider thiếu hoặc sai, hay các bean bị thiếu hoặc trùng. Đọc đúng dấu hiệu lỗi và kiểm tra theo từng lớp giúp tìm ra nguyên nhân gốc nhanh hơn.
+When a Spring Boot application integrating Spring AI fails to start, the root cause usually lies in one of these layers: dependencies failing to resolve properly, incompatible libraries, inactive auto-configuration, missing or invalid provider properties, or missing/duplicate beans. Reading error signals accurately and inspecting layer by layer helps locate the root cause faster.
 
-Spring AI cung cấp các abstraction như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`. Các provider starter đưa phần tích hợp cụ thể vào classpath và thường kết hợp với Spring Boot auto-configuration để tạo bean cần thiết. Vì vậy, một ứng dụng có thể biên dịch thành công nhưng vẫn thất bại khi khởi động nếu starter không có trong runtime classpath, điều kiện cấu hình không thỏa mãn hoặc provider không nhận được cấu hình hợp lệ.
+Spring AI provides abstractions such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`. Provider starters bring the concrete integration onto the classpath and typically combine with Spring Boot auto-configuration to register required beans. Consequently, an application can compile cleanly yet fail at startup if the starter is missing from the runtime classpath, configuration conditions are not met, or the provider lacks valid configuration.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng khởi động thất bại] --> B[Đọc toàn bộ exception và deepest cause]
-    B --> C{Nhóm lỗi nào?}
-    C -->|Resolve hoặc linkage| D[Kiểm tra BOM và dependency graph]
-    C -->|Thiếu hoặc trùng bean| E[Kiểm tra auto-configuration và component scan]
-    C -->|Bind hoặc thiếu property| F[Kiểm tra cấu hình provider và profile]
-    C -->|Kết nối provider| G[Kiểm tra endpoint, credential, network]
-    D --> H[Đối chiếu condition evaluation report]
+    A[Application fails to start] --> B[Read full exception and deepest cause]
+    B --> C{Which error category?}
+    C -->|Resolution or linkage| D[Check BOM and dependency graph]
+    C -->|Missing or duplicate bean| E[Check auto-configuration and component scan]
+    C -->|Property binding or missing property| F[Check provider configuration and profile]
+    C -->|Provider connectivity| G[Check endpoint, credentials, network]
+    D --> H[Review condition evaluation report]
     E --> H
     F --> H
     G --> H
-    H --> I[Điều chỉnh một nguyên nhân có bằng chứng]
-    I --> J[Build, kiểm tra context và khởi động lại]
-    J --> K{Ứng dụng hoạt động?}
-    K -->|Không| B
-    K -->|Có| L[Ghi lại cấu hình và kết quả đã xác minh]
+    H --> I[Fix one evidence-backed root cause]
+    I --> J[Build, verify context, and restart]
+    J --> K{Does the application work?}
+    K -->|No| B
+    K -->|Yes| L[Record verified configuration and outcome]
 ```
 
-### 1. Đọc lỗi khởi động theo thứ tự
+### 1. Read Startup Errors in Order
 
-Spring Boot thường bọc lỗi phát sinh sâu bên trong bằng các exception tổng quát như `ApplicationContextException`, `BeanCreationException` hoặc `UnsatisfiedDependencyException`. Dòng đầu tiên trong log có thể chỉ cho biết quá trình khởi động thất bại; nguyên nhân cụ thể thường nằm trong các đoạn `Caused by` phía sau.
+Spring Boot often wraps deep underlying errors inside generic exceptions such as `ApplicationContextException`, `BeanCreationException`, or `UnsatisfiedDependencyException`. The first line in the log may only state that startup failed; the concrete cause typically sits further down in the `Caused by` chain.
 
-Khi nhận log, hãy:
+When examining logs:
 
-1. Lấy toàn bộ stack trace từ lần khởi động thất bại, bao gồm các đoạn `Caused by`.
-2. Tìm nguyên nhân sâu nhất có ý nghĩa (deepest cause), sau đó đọc ngược lên exception bao quanh để biết bean hoặc cấu hình nào dẫn đến lỗi.
-3. Xác định thời điểm lỗi: lúc resolve dependency, tạo application context, tạo bean, bind property hay khi gọi mạng đến provider.
-4. Ghi lại tên bean, class, property hoặc artifact được nhắc đến trong lỗi.
-5. Chỉ thay đổi một nguyên nhân có bằng chứng rồi chạy lại để xác nhận.
+1. Capture the complete stack trace from the failed startup, including all `Caused by` blocks.
+2. Locate the deepest meaningful cause, then read backward up through the wrapping exceptions to see which bean or configuration triggered the failure.
+3. Identify the failure stage: dependency resolution, application context creation, bean creation, property binding, or network call to the provider.
+4. Note the bean name, class, property, or artifact mentioned in the error.
+5. Change only one evidence-backed cause at a time and re-run to confirm.
 
-Không nên kết luận rằng provider bị lỗi chỉ vì exception cuối cùng có chữ “AI”. Ví dụ, `NoSuchMethodError` thường gợi ý các phiên bản thư viện không đồng bộ; `NoSuchBeanDefinitionException` cho biết Spring không tìm thấy bean phù hợp; lỗi kết nối chỉ xuất hiện khi ứng dụng thực sự tạo kết nối hoặc gửi request đến provider.
+Do not assume a provider failed simply because the outer exception contains the word "AI". For example, `NoSuchMethodError` usually points to mismatched library versions; `NoSuchBeanDefinitionException` indicates Spring could not find a matching bean; connectivity errors only appear when the application actually opens a connection or sends a request to the provider.
 
-### 2. Phân loại nhóm lỗi thường gặp
+### 2. Classify Common Error Categories
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra trước |
+| Symptom | Root cause to check first |
 | --- | --- |
-| `Could not resolve ...` hoặc artifact không tìm thấy | Sai group/artifact/version, BOM chưa được import, repository hoặc mạng không truy cập được |
-| `NoClassDefFoundError` hoặc `ClassNotFoundException` | Thiếu dependency ở runtime, exclusion ngoài ý muốn hoặc artifact không nằm trên classpath |
-| `NoSuchMethodError`, `NoSuchFieldError`, `AbstractMethodError` | Các module được biên dịch với phiên bản API khác nhau, dependency bị ghi đè hoặc trộn release train |
-| `NoSuchBeanDefinitionException` | Bean không được tạo, auto-configuration không match, thiếu starter hoặc component nằm ngoài phạm vi scan |
-| `NoUniqueBeanDefinitionException` | Có nhiều bean cùng kiểu, thường gặp khi đăng ký nhiều provider hoặc tự khai báo bean trùng |
-| `UnsatisfiedDependencyException` | Bean cần inject không tồn tại hoặc một dependency của bean đó tạo thất bại; cần đọc nguyên nhân lồng bên trong |
-| `ConfigurationPropertiesBindException` hoặc lỗi bind | Property sai tên, sai kiểu, sai cấu trúc hoặc cấu hình không tương thích với phiên bản |
-| HTTP 401/403 khi gọi model | API key, quyền truy cập, project/organization hoặc thông tin xác thực không phù hợp |
-| HTTP 404 hoặc model không tồn tại | Sai endpoint, model identifier hoặc model không được provider cho phép |
-| Timeout, DNS hoặc connection refused | Endpoint, proxy, DNS, firewall, TLS, giới hạn mạng hoặc trạng thái dịch vụ provider |
+| `Could not resolve ...` or artifact not found | Wrong group/artifact/version, missing BOM import, or unreachable repository/network |
+| `NoClassDefFoundError` or `ClassNotFoundException` | Missing runtime dependency, unintended exclusion, or artifact absent from the classpath |
+| `NoSuchMethodError`, `NoSuchFieldError`, `AbstractMethodError` | Modules compiled against different API versions, overridden dependencies, or mixed release trains |
+| `NoSuchBeanDefinitionException` | Bean not created, auto-configuration condition did not match, missing starter, or component outside scan scope |
+| `NoUniqueBeanDefinitionException` | Multiple beans of the same type, common when registering multiple providers or declaring duplicate beans manually |
+| `UnsatisfiedDependencyException` | Required injection bean does not exist or one of its dependencies failed to instantiate; inspect nested cause |
+| `ConfigurationPropertiesBindException` or bind failure | Wrong property name, wrong type, wrong structure, or configuration incompatible with the version |
+| HTTP 401/403 when calling the model | Invalid API key, missing permissions, wrong project/organization, or unsuitable credentials |
+| HTTP 404 or model does not exist | Wrong endpoint, model identifier, or model not authorized by the provider |
+| Timeout, DNS, or connection refused | Endpoint, proxy, DNS, firewall, TLS, network restriction, or provider service status |
 
-Một lỗi có thể kéo theo lỗi khác. Ví dụ thiếu provider starter khiến `ChatModel` không được tạo, sau đó bean service inject `ChatClient` thất bại. Hãy xử lý lỗi gốc đầu tiên thay vì thêm bean thủ công để che lỗi phía trước.
+One error can cascade into others. For example, a missing provider starter prevents `ChatModel` from being created, causing a service bean injecting `ChatClient` to fail. Fix the earliest root error first rather than adding manual beans to mask upstream failures.
 
-### 3. Kiểm tra dependency graph của Maven
+### 3. Inspect the Maven Dependency Graph
 
-Trước tiên, xác nhận Maven Wrapper đang chạy bằng JDK dự kiến:
+First, confirm the Maven Wrapper runs on the intended JDK:
 
 ```bash
 ./mvnw -version
 ```
 
-Sau đó xem dependency tree và effective POM:
+Then inspect the dependency tree and effective POM:
 
 ```bash
 ./mvnw help:effective-pom
@@ -72,21 +72,21 @@ Sau đó xem dependency tree và effective POM:
 ./mvnw dependency:tree -Dscope=runtime -Dverbose -Dincludes=org.springframework:*,io.projectreactor:*
 ```
 
-Trên Windows, dùng `mvnw.cmd` thay cho `./mvnw`.
+On Windows, use `mvnw.cmd` instead of `./mvnw`.
 
-Khi đọc kết quả, kiểm tra các điểm sau:
+When reviewing the output, check:
 
-- BOM Spring AI có được import trong `dependencyManagement` và có đúng release train dự kiến không.
-- Provider starter có xuất hiện trên runtime classpath không; chỉ khai báo ở `test` hoặc `provided` có thể khiến ứng dụng đóng gói thiếu dependency.
-- Các module Spring AI có bị kéo về những version khác nhau không.
-- Có dependency nào bị đánh dấu `omitted for conflict`, bị exclude hoặc bị ghi đè bởi parent/BOM khác không.
-- Có khai báo version trực tiếp cho Spring Framework, Reactor hoặc thư viện mà Spring Boot quản lý làm lệch dependency set không.
+- Whether the Spring AI BOM is imported under `dependencyManagement` with the intended release train.
+- Whether the provider starter appears on the runtime classpath; declaring it only in `test` or `provided` scope can omit the dependency from packaged artifacts.
+- Whether Spring AI modules are pulled at mismatched versions.
+- Whether any dependency is marked `omitted for conflict`, excluded, or overridden by another parent/BOM.
+- Whether direct version declarations for Spring Framework, Reactor, or Spring Boot-managed libraries skew the dependency set.
 
-`help:effective-pom` cho biết cấu hình Maven sau khi kế thừa parent và áp dụng profile. Điều này hữu ích khi version thực tế khác với version nhìn thấy trong `pom.xml`. Nếu dependency không resolve, kiểm tra chính xác tọa độ artifact và repository trước khi thử làm mới cache.
+`help:effective-pom` shows the resolved Maven configuration after parent inheritance and profile activation. This helps when actual versions differ from what is visible in `pom.xml`. If a dependency fails to resolve, verify exact artifact coordinates and repositories before clearing caches.
 
-### 4. Kiểm tra dependency graph của Gradle
+### 4. Inspect the Gradle Dependency Graph
 
-Xác nhận JVM của Gradle và xem các dependency runtime:
+Verify Gradle's JVM and inspect runtime dependencies:
 
 ```bash
 ./gradlew -version
@@ -95,11 +95,11 @@ Xác nhận JVM của Gradle và xem các dependency runtime:
 ./gradlew dependencyInsight --dependency spring-boot --configuration runtimeClasspath
 ```
 
-Trên Windows, dùng `gradlew.bat`.
+On Windows, use `gradlew.bat`.
 
-`dependencies` cho biết cây dependency tổng thể; `dependencyInsight` giải thích vì sao một module được chọn ở phiên bản hiện tại và dependency nào yêu cầu phiên bản đó. Nếu một phiên bản Spring AI bị nâng hoặc hạ ngoài dự kiến, xem các constraint, resolution strategy, platform/BOM và dependency bắc cầu đã đưa nó vào.
+`dependencies` shows the overall dependency tree; `dependencyInsight` explains why a module resolved to its current version and which dependency requested it. If a Spring AI version is unexpectedly upgraded or downgraded, examine the constraints, resolution strategies, platforms/BOMs, and transitive dependencies that introduced it.
 
-Với Gradle Kotlin DSL, import BOM qua `platform(...)` là cách thông dụng để quản lý một nhóm artifact Spring AI:
+With Gradle Kotlin DSL, importing the BOM via `platform(...)` is the standard way to manage a suite of Spring AI artifacts:
 
 ```kotlin
 dependencies {
@@ -108,25 +108,25 @@ dependencies {
 }
 ```
 
-`SPRING_AI_PROVIDER_STARTER` là chỗ giữ chỗ, không phải tên artifact có thể copy nguyên trạng. Hãy thay bằng starter được công bố trong release train đang dùng. Cách đặt tên starter thay đổi giữa các thế hệ Spring AI; đối chiếu tài liệu của đúng phiên bản thay vì sao chép dependency từ một bài hướng dẫn cũ.
+`SPRING_AI_PROVIDER_STARTER` is a placeholder, not an artifact name to copy verbatim. Replace it with the starter published in your release train. Starter naming conventions change across Spring AI generations; consult the documentation for your exact version rather than copying dependencies from an outdated guide.
 
-### 5. Bật condition evaluation report
+### 5. Enable the Condition Evaluation Report
 
-Spring Boot auto-configuration dựa trên các điều kiện như class có mặt trên classpath, property có giá trị, bean đã tồn tại hay chưa và loại ứng dụng. Khi bật chế độ debug, Spring Boot có thể in **Condition Evaluation Report**, cho biết auto-configuration nào được áp dụng (positive matches) và điều kiện nào không thỏa (negative matches).
+Spring Boot auto-configuration relies on conditions such as classpath classes, property values, existing beans, and application type. When debug mode is enabled, Spring Boot prints the **Condition Evaluation Report**, showing which auto-configurations matched (positive matches) and which conditions failed (negative matches).
 
-Có thể chạy ứng dụng với cờ debug:
+You can run the application with the debug flag:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.arguments=--debug
 ```
 
-Hoặc với JAR đã đóng gói:
+Or with a packaged JAR:
 
 ```bash
 java -jar app.jar --debug
 ```
 
-Trong IDE, thêm `--debug` vào program arguments. Có thể bật log chi tiết cho auto-configuration bằng cấu hình logging trong môi trường phát triển:
+In an IDE, add `--debug` to program arguments. You can also enable verbose logging for auto-configuration in development:
 
 ```yaml
 logging:
@@ -134,20 +134,20 @@ logging:
     org.springframework.boot.autoconfigure: DEBUG
 ```
 
-Tên và nội dung các condition thay đổi theo phiên bản Spring Boot và Spring AI. Hãy tìm phần report nhắc đến cấu hình model/provider hoặc class đang thiếu, sau đó đọc lý do cụ thể: class không có trên classpath, property không có, bean đã tồn tại hoặc điều kiện khác không đạt.
+Condition names and details vary by Spring Boot and Spring AI version. Search the report for sections mentioning the model/provider configuration or the missing class, then read the specific reason: missing class on classpath, unset property, existing bean, or another unmet condition.
 
-Ví dụ cách diễn giải:
+Examples of how to interpret it:
 
-- Nếu auto-configuration của provider bị bỏ qua vì class không có, kiểm tra starter và runtime dependency.
-- Nếu bị bỏ qua vì property không được thiết lập, kiểm tra tên property, profile đang chạy và nguồn cấu hình.
-- Nếu bị bỏ qua vì đã có bean cùng loại, kiểm tra bean tự khai báo và điều kiện `@ConditionalOnMissingBean` của cấu hình liên quan.
-- Nếu auto-configuration match nhưng bean vẫn không tạo được, đọc exception của factory method hoặc cấu hình properties được bind.
+- If provider auto-configuration was skipped due to a missing class, check the starter and runtime dependencies.
+- If it was skipped because a property was not set, check property names, active profiles, and configuration sources.
+- If it was skipped because a bean of the same type already exists, inspect custom-declared beans and the `@ConditionalOnMissingBean` condition on the relevant configuration.
+- If auto-configuration matched yet bean creation still failed, inspect the factory method exception or bound configuration properties.
 
-Không cần bật DEBUG toàn bộ ứng dụng trong môi trường production để chẩn đoán thường xuyên. Log quá chi tiết có thể tạo nhiều dữ liệu và vô tình làm lộ thông tin cấu hình.
+Avoid enabling global DEBUG logging in production for routine diagnostics. Excessive logging increases volume and risks accidentally exposing configuration details.
 
-### 6. Kiểm tra endpoint conditions của Actuator
+### 6. Inspect the Actuator Conditions Endpoint
 
-Nếu dự án đã dùng Spring Boot Actuator, endpoint `conditions` có thể hiển thị kết quả điều kiện auto-configuration qua HTTP. Trong môi trường phát triển, có thể cấu hình exposure như sau:
+If the project already includes Spring Boot Actuator, the `conditions` endpoint exposes auto-configuration evaluation results over HTTP. In development, you can configure exposure as follows:
 
 ```yaml
 management:
@@ -157,47 +157,47 @@ management:
         include: health,info,conditions
 ```
 
-Khi endpoint được bật và ứng dụng đã khởi động đủ để phục vụ Actuator, có thể xem `/actuator/conditions`. Endpoint này giúp kiểm tra positive/negative matches mà không cần đọc toàn bộ log khởi động.
+When enabled and the application starts far enough to serve Actuator, you can inspect `/actuator/conditions`. This endpoint lets you inspect positive and negative matches without reading full startup logs.
 
-Chỉ expose endpoint chẩn đoán ở môi trường phù hợp và bảo vệ bằng xác thực, phân quyền hoặc giới hạn mạng. Không công khai thông tin điều kiện cấu hình, bean và môi trường nội bộ ra Internet. Nếu ứng dụng chết trước khi web server và Actuator hoạt động, dùng `--debug` và log khởi động thay thế.
+Expose diagnostic endpoints only in appropriate environments and protect them with authentication, authorization, or network restrictions. Never expose internal configuration conditions, beans, or environment details to the public Internet. If the application crashes before the web server and Actuator start, use `--debug` and startup logs instead.
 
-### 7. Kiểm tra vì sao ChatModel hoặc ChatClient không được tạo
+### 7. Diagnose Why ChatModel or ChatClient Was Not Created
 
-`ChatClient` là API cấp cao được xây dựng dựa trên `ChatModel`. Trong cấu hình Spring AI được hỗ trợ, provider starter cùng các property cần thiết cho phép auto-configuration đăng ký model và các bean liên quan. Nếu injection thất bại, kiểm tra theo thứ tự:
+`ChatClient` is a high-level API built on top of `ChatModel`. In supported Spring AI configurations, the provider starter and required properties allow auto-configuration to register the model and related beans. If injection fails, check in order:
 
-1. Provider starter đúng release có nằm trong runtime classpath không?
-2. Artifact có bị exclude, khai báo sai scope hoặc bị version conflict không?
-3. Auto-configuration tương ứng có xuất hiện trong condition report không?
-4. Điều kiện classpath, property và bean hiện có có thỏa mãn không?
-5. Property có được nạp từ đúng profile hoặc nguồn cấu hình không?
-6. Có exception khi tạo bean provider trước khi tạo `ChatClient` không?
+1. Is the provider starter for the right release on the runtime classpath?
+2. Is the artifact excluded, given the wrong scope, or involved in a version conflict?
+3. Does the corresponding auto-configuration appear in the condition report?
+4. Are classpath, property, and existing-bean conditions satisfied?
+5. Are properties loaded from the active profile or intended config source?
+6. Did an exception occur while instantiating a provider bean before `ChatClient` was created?
 
-Một vài trường hợp điển hình:
+A few typical cases:
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Không tìm thấy `ChatModel` | Kiểm tra provider starter, auto-configuration match và property bắt buộc |
-| Không tìm thấy `ChatClient.Builder` | Xác minh cấu hình Spring AI có tạo được `ChatModel` và auto-configuration của client có được kích hoạt trong release đang dùng |
-| Có nhiều bean `ChatModel` | Xác định provider nào cần dùng; dùng cấu hình bean rõ ràng hoặc qualifier khi inject |
-| Bean tự khai báo làm auto-configuration không chạy | Kiểm tra kiểu bean và điều kiện missing-bean; xác nhận bean tùy chỉnh có cấu hình đầy đủ |
-| Ứng dụng khởi động nhưng gọi model lỗi | Kiểm tra property, credential, endpoint, model identifier và kết nối; đây có thể là lỗi runtime thay vì lỗi tạo bean |
+| `ChatModel` not found | Check provider starter, auto-configuration match, and required properties |
+| `ChatClient.Builder` not found | Verify Spring AI configuration creates `ChatModel` and client auto-configuration is active in the current release |
+| Multiple `ChatModel` beans exist | Determine which provider to use; configure explicit beans or qualifiers at injection points |
+| Custom bean disables auto-configuration | Check bean types and missing-bean conditions; confirm the custom bean is fully configured |
+| App starts but model calls fail | Check properties, credentials, endpoint, model identifier, and connectivity; this is likely a runtime error rather than a bean creation error |
 
-Không nên thêm `@Bean ChatModel` rỗng hoặc tạo `ChatClient` thủ công chỉ để làm biến mất `NoSuchBeanDefinitionException`. Trước hết phải hiểu vì sao provider configuration không match. Nếu thật sự cần nhiều provider hoặc cấu hình tùy chỉnh, hãy tạo bean có định danh rõ ràng và chọn bean tương ứng trong service.
+Do not add an empty `@Bean ChatModel` or construct `ChatClient` manually just to silence `NoSuchBeanDefinitionException`. Understand why the provider configuration failed to match first. If you genuinely need multiple providers or custom configuration, define clearly named beans and select the appropriate bean in your service.
 
-### 8. Kiểm tra property, profile và thông tin xác thực
+### 8. Check Properties, Profiles, and Credentials
 
-Spring Boot có thể nhận cấu hình từ file YAML/properties, biến môi trường, tham số dòng lệnh, profile hoặc secret store. Một giá trị có trong `application.yml` chưa chắc là giá trị đang được sử dụng nếu profile khác ghi đè hoặc nguồn cấu hình có độ ưu tiên cao hơn.
+Spring Boot can load configuration from YAML/properties files, environment variables, command-line arguments, profiles, or secret stores. A value visible in `application.yml` is not guaranteed to be the effective value if another profile overrides it or a higher-priority config source takes precedence.
 
-Khi kiểm tra cấu hình provider:
+When verifying provider configuration:
 
-- Xác nhận đúng profile đang chạy, ví dụ `dev`, `test` hoặc `prod`.
-- Đối chiếu chính xác prefix và tên property với tài liệu của phiên bản provider starter.
-- Kiểm tra property bắt buộc có thực sự được bind và có giá trị hay không.
-- Kiểm tra URL/endpoint, model identifier, timeout và các tùy chọn được provider hỗ trợ.
-- Đảm bảo credential có mặt trong runtime process, container hoặc secret store; kiểm tra tên biến môi trường và quyền đọc secret.
-- Không in API key, access token hoặc toàn bộ environment vào log hay chia sẻ trong stack trace.
+- Confirm the active profile, such as `dev`, `test`, or `prod`.
+- Match exact prefixes and property names against the documentation for your provider starter version.
+- Verify required properties actually bind and hold non-empty values.
+- Verify URL/endpoint, model identifier, timeouts, and options supported by the provider.
+- Ensure credentials exist in the runtime process, container, or secret store; check environment variable names and secret read permissions.
+- Never print API keys, access tokens, or full environment dumps in logs or stack traces.
 
-Ví dụ minh họa cách tham chiếu biến môi trường trong `application.yml`:
+Example illustrating environment variable references in `application.yml`:
 
 ```yaml
 spring:
@@ -206,70 +206,70 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Đặt biến môi trường trước khi chạy ứng dụng (PowerShell):
+Set the environment variable before running the application (PowerShell):
 
 ```powershell
 $env:OPENAI_API_KEY = "<API_KEY>"
 ./mvnw spring-boot:run
 ```
 
-Ứng dụng lấy giá trị bí mật từ `OPENAI_API_KEY` rồi gán vào property provider. Hãy xác nhận prefix và property chính xác trong tài liệu của release đang dùng; không giả định mọi provider dùng cùng tên. Trong môi trường triển khai, ưu tiên secret store hoặc cơ chế quản lý secret của nền tảng thay vì ghi key vào file cấu hình được commit.
+The application reads the secret value from `OPENAI_API_KEY` and binds it to the provider property. Verify the exact prefix and property name in your release's documentation; do not assume all providers share the same naming. In deployment environments, prefer a secret store or the platform's secret management mechanism over committing keys in config files.
 
-Nếu property bị thiếu, auto-configuration có thể không tạo model, hoặc model được tạo nhưng request bị provider từ chối khi gọi. Phân biệt hai trường hợp qua condition report và exception: lỗi tạo bean thường xảy ra lúc startup; lỗi xác thực HTTP thường xảy ra lúc gửi request.
+If a property is missing, auto-configuration may skip creating the model, or the model may be created only for requests to be rejected by the provider when called. Distinguish the two cases using the condition report and exception: bean creation failures typically occur at startup; HTTP authentication failures typically occur when dispatching a request.
 
-### 9. Phân biệt lỗi cấu hình với lỗi kết nối provider
+### 9. Distinguish Configuration Errors from Provider Connection Errors
 
-Một số ứng dụng khởi động thành công dù provider endpoint chưa truy cập được vì kết nối mạng chỉ được tạo khi gửi request đầu tiên. Khi đó, việc context start thành công không chứng minh tích hợp AI đã hoạt động.
+Some applications start up cleanly even when the provider endpoint is unreachable because network connections are only opened when the first request is sent. In that case, a clean context startup does not prove the AI integration works.
 
-Thực hiện smoke test trong môi trường kiểm thử:
+Run a smoke test in a test environment:
 
-1. Xác nhận bean model/client được tạo.
-2. Kiểm tra endpoint và credential bằng một request nhỏ tới model được phép sử dụng.
-3. Đặt timeout hợp lý và ghi nhận status code, request correlation ID nếu provider hỗ trợ.
-4. Phân biệt lỗi xác thực, quota/rate limit, model không khả dụng, timeout và lỗi mạng.
-5. Không retry vô hạn; retry có giới hạn chỉ cho lỗi tạm thời phù hợp.
+1. Confirm model/client beans are created.
+2. Verify endpoint and credentials with a small request to an authorized model.
+3. Configure reasonable timeouts and capture status codes and request correlation IDs if supported by the provider.
+4. Distinguish authentication errors, quota/rate limits, unavailable models, timeouts, and network errors.
+5. Never retry indefinitely; apply bounded retries only for appropriate transient errors.
 
-Không đưa nội dung nhạy cảm của prompt hoặc credential vào log. Nếu cần kiểm tra mạng, dùng hostname và endpoint đã cấu hình, xác nhận DNS/TLS/proxy/firewall từ đúng môi trường chạy ứng dụng. Máy phát triển truy cập được provider không có nghĩa container hoặc CI cũng truy cập được.
+Never log sensitive prompt contents or credentials. When testing network reachability, use the configured hostname and endpoint, verifying DNS/TLS/proxy/firewall from the exact environment running the application. Reachability from a developer machine does not guarantee reachability from a container or CI runner.
 
-### 10. Các nguyên nhân dễ bị bỏ sót
+### 10. Commonly Overlooked Causes
 
-**Component scan không bao phủ package ứng dụng.** `@SpringBootApplication` thường xác định package gốc để component scan. Nếu service hoặc cấu hình nằm ngoài package tree đó, bean có thể không được phát hiện. Đặt class main ở package gốc hợp lý hoặc khai báo phạm vi scan có chủ đích.
+**Component scan misses application packages.** `@SpringBootApplication` defines the default root package for component scanning. If a service or configuration resides outside that package tree, beans may go undetected. Place the main class in an appropriate root package or explicitly declare scan packages.
 
-**Profile khác nhau giữa local và CI.** Máy cá nhân có file cấu hình hoặc biến môi trường mà CI không có. Ghi nhận profile hoạt động và kiểm tra cấu hình bắt buộc ở từng môi trường.
+**Different profiles between local and CI.** A local workstation may have config files or environment variables that CI lacks. Record the active profile and validate required properties in each environment.
 
-**Nhiều provider trên cùng classpath.** Nhiều starter có thể tạo nhiều bean model. Khi đó, injection theo kiểu đơn lẻ có thể mơ hồ. Chọn provider cụ thể qua bean configuration hoặc qualifier và đặt tên rõ ràng.
+**Multiple providers on the classpath.** Multiple starters can create multiple model beans. Single-type injection then becomes ambiguous. Select a specific provider via explicit bean configuration or qualifiers with clear names.
 
-**Bean tùy chỉnh làm thay đổi điều kiện.** Auto-configuration thường lùi lại khi đã có bean phù hợp. Một bean tùy chỉnh thiếu property hoặc được tạo sớm có thể khiến cấu hình mặc định không chạy như mong đợi. So sánh condition report trước và sau khi thêm bean tùy chỉnh.
+**Custom beans alter conditions.** Auto-configuration typically backs off when a matching bean already exists. A custom bean missing properties or registered prematurely can prevent default configuration from running as expected. Compare the condition report before and after adding custom beans.
 
-**Lệch Java giữa build và runtime.** Build thành công bằng JDK mới nhưng container dùng runtime cũ có thể tạo lỗi class version hoặc thiếu API. Kiểm tra `java -version`, Maven/Gradle JVM và base image.
+**Java version mismatch between build and runtime.** Building with a newer JDK while running in an older container runtime can trigger class version errors or missing API failures. Check `java -version`, Maven/Gradle JVMs, and base images.
 
-**Artifact name thay đổi giữa các release.** Tên starter và property prefix có thể thay đổi qua các thế hệ Spring AI. Dùng ví dụ dependency từ tài liệu không cùng release là nguyên nhân phổ biến gây sai tọa độ hoặc cấu hình.
+**Artifact names change across releases.** Starter names and property prefixes can evolve across Spring AI generations. Using dependency snippets from documentation for a different release is a frequent cause of invalid coordinates or broken configuration.
 
-### 11. Quy trình chẩn đoán thực tế
+### 11. Practical Diagnostic Workflow
 
-Khi nhận một lỗi startup mới, có thể đi theo checklist sau:
+When encountering a new startup failure, follow this checklist:
 
-1. **Thu thập bằng chứng:** lưu stack trace đầy đủ, JDK, profile, lệnh chạy và thời điểm lỗi; che credential và dữ liệu nhạy cảm.
-2. **Xác định lớp lỗi:** dependency resolution, linkage, bean creation, property binding hay kết nối provider.
-3. **Kiểm tra dependency:** xem Maven effective POM/tree hoặc Gradle dependency insight; xác nhận BOM, starter và runtime scope.
-4. **Bật report:** chạy với `--debug` hoặc xem Actuator conditions nếu endpoint an toàn và khả dụng.
-5. **Đối chiếu điều kiện:** tìm lý do auto-configuration bị bỏ qua hoặc bean factory thất bại.
-6. **Kiểm tra cấu hình:** xác nhận profile, property prefix, credential, endpoint và model identifier.
-7. **Sửa nguyên nhân nhỏ nhất:** thay đúng dependency, property hoặc bean configuration có vấn đề.
-8. **Xác minh:** chạy build, test context, khởi động ứng dụng và smoke test một lời gọi AI.
-9. **Ghi lại kết quả:** lưu bộ version, cấu hình không bí mật và lệnh tái hiện để nhóm có thể xử lý lần sau.
+1. **Gather evidence:** save the full stack trace, JDK version, active profile, launch command, and failure stage; mask credentials and sensitive data.
+2. **Identify the failure layer:** dependency resolution, linkage, bean creation, property binding, or provider connectivity.
+3. **Inspect dependencies:** review Maven effective POM/tree or Gradle dependency insight; verify the BOM, starter, and runtime scope.
+4. **Enable the report:** run with `--debug` or inspect Actuator `conditions` if the endpoint is safe and available.
+5. **Cross-check conditions:** find why auto-configuration was skipped or why a bean factory method failed.
+6. **Verify configuration:** confirm active profile, property prefixes, credentials, endpoint, and model identifier.
+7. **Apply the smallest fix:** adjust the specific problematic dependency, property, or bean configuration.
+8. **Verify:** run the build, context tests, application startup, and a single AI smoke test call.
+9. **Document the outcome:** record the verified version set, non-secret configuration, and reproduction command for future reference.
 
-Nếu lỗi vẫn còn, tạo một reproducer tối thiểu chỉ gồm Spring Boot, Spring AI BOM, một provider starter và cấu hình cần thiết. Loại bỏ dependency hoặc cấu hình không liên quan từng bước để xác định thành phần gây xung đột. Không cần xóa toàn bộ cache hay thay nhiều phiên bản cùng lúc khi chưa có dấu hiệu cho thấy cache hoặc nhiều dependency đang là nguyên nhân.
+If the error persists, build a minimal reproducer containing only Spring Boot, the Spring AI BOM, one provider starter, and minimal configuration. Remove unrelated dependencies or config step by step to isolate the conflicting component. Do not wipe all caches or change multiple versions at once without evidence pointing to caching or multiple dependencies.
 
-### Tóm tắt dấu hiệu và hành động
+### Summary of Symptoms and Actions
 
-| Lớp kiểm tra | Công cụ hoặc bằng chứng | Mục tiêu |
+| Inspection layer | Tool or evidence | Goal |
 | --- | --- | --- |
-| Dependency | Maven `effective-pom`, `dependency:tree`; Gradle `dependencies`, `dependencyInsight` | Xác nhận đúng artifact, version và runtime scope |
-| Auto-configuration | `--debug`, Condition Evaluation Report, Actuator `conditions` | Biết cấu hình nào match và vì sao cấu hình khác bị bỏ qua |
-| Bean | Stack trace, bean name/type, component scan, qualifier | Tìm bean thiếu, trùng hoặc tạo thất bại |
-| Property | Active profile, cấu hình đã bind, biến môi trường và secret store | Xác nhận đúng giá trị mà ứng dụng thực sự nhận |
-| Provider runtime | HTTP status, endpoint, timeout, DNS/TLS và quota | Phân biệt lỗi cấu hình với lỗi dịch vụ hoặc mạng |
-| Xác minh | Build, context test, startup và smoke test | Đảm bảo sửa lỗi không chỉ che triệu chứng |
+| Dependency | Maven `effective-pom`, `dependency:tree`; Gradle `dependencies`, `dependencyInsight` | Confirm exact artifacts, versions, and runtime scope |
+| Auto-configuration | `--debug`, Condition Evaluation Report, Actuator `conditions` | See which configurations matched and why others were skipped |
+| Bean | Stack trace, bean name/type, component scan, qualifiers | Identify missing, duplicate, or failing beans |
+| Property | Active profile, bound configuration, environment variables, secret store | Confirm the exact values the application actually receives |
+| Provider runtime | HTTP status, endpoint, timeout, DNS/TLS, and quota | Separate configuration errors from service or network errors |
+| Verification | Build, context tests, startup, and smoke test | Ensure the fix resolves the root cause rather than hiding symptoms |
 
-Khi tích hợp Spring AI vào Spring Boot, dependency graph quyết định những lớp và auto-configuration nào có mặt; condition evaluation report giải thích vì sao bean được hoặc không được tạo; còn cấu hình provider quyết định khả năng gửi request thực tế. Kết hợp ba nguồn bằng chứng này sẽ giúp chẩn đoán có hệ thống, khôi phục ứng dụng và giữ bộ dependency có thể tái lập.
+When integrating Spring AI into Spring Boot, the dependency graph determines which classes and auto-configurations are present; the condition evaluation report explains why beans were or were not created; and provider configuration determines whether real requests can be sent. Combining these three sources of evidence enables systematic diagnosis, application recovery, and reproducible dependency sets.

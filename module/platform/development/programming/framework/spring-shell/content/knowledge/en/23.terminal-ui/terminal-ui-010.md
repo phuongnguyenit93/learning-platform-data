@@ -1,30 +1,30 @@
-# Vẽ lại, kích thước terminal và cập nhật dữ liệu view
+# Redrawing, Terminal Size, and Updating View Data
 
-Terminal UI của Spring Shell 3.x hiển thị giao diện qua TerminalUI, View và Screen. Khi dữ liệu thay đổi hoặc cửa sổ terminal được thay đổi kích thước, ứng dụng cần yêu cầu giao diện vẽ lại để nội dung và bố cục phản ánh trạng thái mới.
+Spring Shell 3.x's Terminal UI renders interfaces through TerminalUI, View, and Screen. When data changes or the terminal window is resized, the application must request a UI redraw so content and layout reflect the new state.
 
-Ba việc cần phối hợp:
+Three actions must be coordinated:
 
-- **Cập nhật model:** lưu trạng thái mới mà view sẽ hiển thị.
-- **Đo kích thước terminal:** đọc số cột và số hàng hiện tại để tính vùng hiển thị.
-- **Yêu cầu redraw:** gửi yêu cầu cho event loop để vẽ lại màn hình theo model và kích thước mới.
+- **Updating the model:** storing the new state that the view will display.
+- **Measuring terminal dimensions:** reading the current column and row counts to compute display bounds.
+- **Requesting a redraw:** notifying the event loop to repaint the screen using the updated model and dimensions.
 
-Bài học dùng API Terminal UI của Spring Shell 3.2.x/3.3.x. Ví dụ dùng TerminalUIBuilder, BoxView, Screen và JLine Terminal.
+This lesson uses the Spring Shell 3.2.x/3.3.x Terminal UI API. Examples use TerminalUIBuilder, BoxView, Screen, and JLine Terminal.
 
-## 1. Vai trò của TerminalUI, View và Screen
+## 1. Roles of TerminalUI, View, and Screen
 
-TerminalUI điều phối terminal, event loop, sự kiện bàn phím/chuột và cây view. View là phần tử hiển thị có thể tự vẽ và chứa các view con. Screen là vùng hiển thị trung gian giữa view và terminal cấp thấp.
+TerminalUI coordinates the terminal, event loop, keyboard/mouse events, and view tree. A View is a visual element that can draw itself and contain child views. Screen is the intermediate virtual display surface between views and the low-level terminal.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| TerminalUI | Khởi tạo root view, quản lý event loop, focus và yêu cầu vẽ lại |
-| TerminalUIBuilder | Tạo TerminalUI đã được cấu hình với các dịch vụ cần thiết |
-| View | Mô tả một vùng giao diện có thể hiển thị |
-| BoxView | View cơ sở có thể vẽ tiêu đề, nền và đường viền |
-| Screen | Cung cấp vùng vẽ và Writer để ghi nội dung |
-| EventLoop | Nhận và điều phối message, key, mouse, signal và yêu cầu redraw |
-| Terminal | Cung cấp kích thước cửa sổ terminal và tín hiệu hệ thống |
+| TerminalUI | Initializes the root view, manages the event loop, focus, and redraw requests |
+| TerminalUIBuilder | Creates a TerminalUI configured with required services |
+| View | Represents a renderable UI region |
+| BoxView | Base view that can draw a title, background, and border |
+| Screen | Provides the drawing surface and Writer for rendering content |
+| EventLoop | Receives and dispatches messages, key, mouse, signal, and redraw requests |
+| Terminal | Provides terminal window dimensions and system signals |
 
-Luồng khởi tạo cơ bản:
+Basic initialization flow:
 
 ~~~text
 TerminalUIBuilder
@@ -49,11 +49,11 @@ TerminalUI
     Terminal
 ~~~
 
-TerminalUI.run() chạy vòng lặp giao diện và chặn cho đến khi vòng lặp kết thúc. Hãy cấu hình view và đặt root trước khi gọi run().
+TerminalUI.run() runs the UI loop and blocks until the loop terminates. Configure views and attach the root before calling run().
 
-## 2. Tạo TerminalUI bằng TerminalUIBuilder
+## 2. Creating TerminalUI with TerminalUIBuilder
 
-Spring Shell Boot cung cấp TerminalUIBuilder đã được cấu hình. Có thể inject builder qua constructor:
+Spring Shell Boot provides an auto-configured TerminalUIBuilder. You can inject the builder via constructor:
 
 ~~~java
 import org.springframework.shell.component.view.TerminalUI;
@@ -81,13 +81,13 @@ public class DashboardScreen {
 }
 ~~~
 
-build() tạo một TerminalUI mới và áp dụng cấu hình từ builder. configure(view) gắn các dịch vụ cần thiết vào view, gồm event loop, theme resolver, theme name và view service.
+build() creates a new TerminalUI and applies configuration from the builder. configure(view) attaches required services to the view, including the event loop, theme resolver, theme name, and view service.
 
-Không cần tự tạo event loop hoặc theme resolver khi dùng builder do Spring Shell Boot cấu hình. Nếu khởi tạo TerminalUI thủ công bằng constructor nhận Terminal, ứng dụng phải tự bảo đảm các dịch vụ và cấu hình view cần thiết.
+You do not need to create an event loop or theme resolver manually when using the Spring Shell Boot-configured builder. If constructing TerminalUI manually via the Terminal constructor, the application must ensure all required services and view configurations are supplied.
 
-## 3. Vẽ nội dung bằng BoxView và Screen.Writer
+## 3. Drawing Content with BoxView and Screen.Writer
 
-BoxView là một view cơ sở có thể hiển thị tiêu đề và đường viền. setDrawFunction(...) nhận callback được gọi sau khi view đã vẽ phần khung. Callback nhận Screen và Rectangle giới hạn vùng vẽ, sau đó trả về rectangle.
+BoxView is a base view capable of showing a title and border. setDrawFunction(...) accepts a callback invoked after the view has drawn its frame. The callback receives Screen and the bounding Rectangle, then returns the rectangle.
 
 ~~~java
 import org.springframework.shell.component.view.TerminalUI;
@@ -108,12 +108,12 @@ public class DashboardScreen {
     public void show() {
         TerminalUI ui = terminalUIBuilder.build();
         BoxView root = new BoxView();
-        root.setTitle("Trạng thái dịch vụ");
+        root.setTitle("Service status");
 
         root.setDrawFunction((screen, rect) -> {
             Screen.Writer writer = screen.writerBuilder().build();
-            writer.text("Dịch vụ đang hoạt động", rect.x() + 1, rect.y() + 1);
-            writer.text("Nhấn Ctrl+C để thoát", rect.x() + 1, rect.y() + 2);
+            writer.text("Service is running", rect.x() + 1, rect.y() + 1);
+            writer.text("Press Ctrl+C to exit", rect.x() + 1, rect.y() + 2);
             return rect;
         });
 
@@ -130,7 +130,7 @@ public class DashboardScreen {
 }
 ~~~
 
-Screen.Writer có thể ghi chuỗi tại tọa độ (x, y) hoặc căn chuỗi trong một Rectangle. Ví dụ căn giữa:
+Screen.Writer can write a string at coordinates (x, y) or align text within a Rectangle. Centering example:
 
 ~~~java
 import org.springframework.shell.component.view.screen.HorizontalAlign;
@@ -143,22 +143,22 @@ writer.text(
         VerticalAlign.CENTER);
 ~~~
 
-Tọa độ và kích thước được tính theo ô ký tự của terminal. Khi vẽ nhiều dòng, hãy dựa vào rect.x(), rect.y(), rect.width() và rect.height() để không ghi ra ngoài vùng được cấp.
+Coordinates and dimensions are measured in terminal character cells. When drawing multiple lines, rely on rect.x(), rect.y(), rect.width(), and rect.height() so you never write outside the assigned bounds.
 
-Callback vẽ nên làm việc ngắn gọn: đọc một snapshot dữ liệu, định dạng và ghi nội dung. Không gọi database, HTTP hoặc thao tác I/O chặn trong callback vì nó chạy trong quá trình render và có thể làm giao diện ngừng phản hồi.
+Draw callbacks should stay concise: read a data snapshot, format it, and write content. Do not call databases, HTTP endpoints, or blocking I/O inside the callback because it runs during rendering and can freeze the interface.
 
-## 4. Yêu cầu vẽ lại toàn màn hình
+## 4. Requesting a Full-Screen Redraw
 
-Sau khi dữ liệu thay đổi, gọi TerminalUI.redraw():
+After data changes, call TerminalUI.redraw():
 
 ~~~java
 state.set(latestState);
 ui.redraw();
 ~~~
 
-redraw() yêu cầu vẽ lại toàn bộ màn hình. API này gửi một message vào event loop; message được xử lý khi event loop có thể thực hiện. Vì vậy, redraw() là yêu cầu cập nhật giao diện, không phải lời gọi đồng bộ để vẽ ngay tại dòng code hiện tại.
+redraw() requests repainting the entire screen. This API posts a message into the event loop; the message is processed when the event loop is ready. Thus, redraw() is an asynchronous UI refresh request, not a synchronous call that paints immediately at that line of code.
 
-Có thể gửi message redraw trực tiếp qua event loop:
+You can also dispatch a redraw message directly via the event loop:
 
 ~~~java
 import org.springframework.shell.component.message.ShellMessageBuilder;
@@ -166,13 +166,13 @@ import org.springframework.shell.component.message.ShellMessageBuilder;
 ui.getEventLoop().dispatch(ShellMessageBuilder.ofRedraw());
 ~~~
 
-Đây là message cùng loại mà TerminalUI.redraw() sử dụng. Trong code ứng dụng thông thường, gọi ui.redraw() dễ đọc hơn; dispatch trực tiếp hữu ích khi đang làm việc với các message khác của event loop.
+This is the same message type used internally by TerminalUI.redraw(). In regular application code, calling ui.redraw() is clearer; direct dispatch is useful when already working with other event loop messages.
 
-Không gọi view.draw(screen) trực tiếp để cập nhật giao diện. TerminalUI cần điều phối việc render, layer, view bounds và event loop; hãy cập nhật model rồi gửi yêu cầu redraw.
+Never call view.draw(screen) directly to refresh the UI. TerminalUI must coordinate rendering, layers, view bounds, and the event loop; update the model and request a redraw instead.
 
-## 5. Cập nhật dữ liệu view sau khi service trả kết quả
+## 5. Updating View Data After a Service Returns Results
 
-View nên đọc dữ liệu từ một model hoặc snapshot. Khi dữ liệu mới đến, thay snapshot rồi yêu cầu redraw. Cách này tránh việc callback vẽ phải truy vấn service mỗi lần màn hình render.
+Views should read data from a model or snapshot. When new data arrives, swap the snapshot and request a redraw. This keeps the draw callback from querying services on every render pass.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -190,7 +190,7 @@ public class DashboardScreen {
     }
 
     private final AtomicReference<DashboardState> state =
-            new AtomicReference<>(new DashboardState(0, "Đang khởi tạo"));
+            new AtomicReference<>(new DashboardState(0, "Initializing"));
 
     private volatile TerminalUI ui;
     private final TerminalUIBuilder terminalUIBuilder;
@@ -202,7 +202,7 @@ public class DashboardScreen {
     public void show() {
         ui = terminalUIBuilder.build();
         BoxView root = new BoxView();
-        root.setTitle("Tiến trình xử lý");
+        root.setTitle("Processing progress");
 
         root.setDrawFunction((screen, rect) -> {
             DashboardState snapshot = state.get();
@@ -210,13 +210,13 @@ public class DashboardScreen {
 
             if (rect.width() > 4 && rect.height() > 1) {
                 writer.text(
-                        "Đã xử lý: " + snapshot.completed(),
+                        "Processed: " + snapshot.completed(),
                         rect.x() + 1,
                         rect.y() + 1);
             }
             if (rect.width() > 4 && rect.height() > 2) {
                 writer.text(
-                        "Trạng thái: " + snapshot.status(),
+                        "Status: " + snapshot.status(),
                         rect.x() + 1,
                         rect.y() + 2);
             }
@@ -238,18 +238,18 @@ public class DashboardScreen {
 }
 ~~~
 
-Trong ví dụ, AtomicReference cho phép callback vẽ đọc snapshot nhất quán khi dữ liệu được cập nhật từ luồng khác. onProgress(...) cập nhật trạng thái rồi gửi yêu cầu redraw. Khi event loop vẽ lại, callback đọc snapshot mới nhất.
+In this example, AtomicReference lets the draw callback read a consistent snapshot when data is updated from another thread. onProgress(...) updates the state and requests a redraw. When the event loop repaints, the callback reads the latest snapshot.
 
-Với ứng dụng có nhiều dữ liệu, nên tạo một immutable view model gồm những trường cần hiển thị. Không đưa entity JPA hoặc đối tượng service phức tạp trực tiếp vào callback vẽ.
+For applications with richer data, create an immutable view model holding only the fields needed for display. Do not pass JPA entities or complex service objects directly into draw callbacks.
 
-## 6. Lấy kích thước terminal hiện tại
+## 6. Getting the Current Terminal Size
 
-JLine Terminal.getSize() trả về kích thước cửa sổ terminal đang hiển thị. Size cung cấp:
+JLine Terminal.getSize() returns the dimensions of the currently displayed terminal window. Size provides:
 
-- getColumns(): số ô ký tự theo chiều ngang.
-- getRows(): số hàng theo chiều dọc.
+- getColumns(): number of character cells horizontally.
+- getRows(): number of rows vertically.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.jline.terminal.Size;
@@ -260,15 +260,15 @@ int columns = size.getColumns();
 int rows = size.getRows();
 ~~~
 
-Kích thước terminal được tính bằng ô ký tự, không phải pixel. Đừng dùng chiều rộng pixel của cửa sổ desktop để tính layout terminal.
+Terminal dimensions are measured in character cells, not pixels. Do not use desktop window pixel widths to compute terminal layouts.
 
-Hãy đọc kích thước mới khi cần tính lại bố cục. Không lưu cứng các giá trị như 80 x 24 làm kích thước thật của người dùng; chúng chỉ phù hợp làm kích thước giả lập trong một số bài test.
+Read the current size whenever recalculating layout. Do not hardcode dimensions such as 80 x 24 as the user's real terminal size; they are only suitable as simulated dimensions in certain tests.
 
-## 7. Điều chỉnh vùng hiển thị theo kích thước terminal
+## 7. Adjusting Display Bounds to Terminal Size
 
-TerminalUI.setRoot(view, fullScreen) xác định root view có yêu cầu toàn màn hình hay không. Khi fullScreen là true, mặc định vùng của root view bằng kích thước terminal. Có thể thay đổi phép tính vùng bằng setFullScreenViewRect(...).
+TerminalUI.setRoot(view, fullScreen) specifies whether the root view requests full-screen mode. When fullScreen is true, the root view's default bounds match the terminal size. You can customize that calculation via setFullScreenViewRect(...).
 
-Ví dụ chừa lề một ô ở mỗi cạnh:
+Example leaving a one-cell margin on every edge:
 
 ~~~java
 import org.jline.terminal.Size;
@@ -282,9 +282,9 @@ ui.setFullScreenViewRect((terminal, view) -> {
 });
 ~~~
 
-Callback nhận Terminal và View, vì vậy có thể tính rectangle theo kích thước hiện tại thay vì giữ một rectangle cố định.
+The callback receives Terminal and View, allowing it to calculate a rectangle from current dimensions rather than keeping a fixed rectangle.
 
-Với view không chiếm toàn màn hình, dùng setNonfullScreenViewRect(...):
+For views that do not occupy the full screen, use setNonfullScreenViewRect(...):
 
 ~~~java
 ui.setNonfullScreenViewRect((terminal, view) -> {
@@ -295,13 +295,13 @@ ui.setNonfullScreenViewRect((terminal, view) -> {
 ui.setRoot(root, false);
 ~~~
 
-Mặc định, vùng non-full-screen dùng rectangle đã gán cho root view nếu rectangle đó không rỗng. Nếu chưa có, Spring Shell dùng vùng bắt đầu từ (0, 0), rộng bằng số cột terminal và cao 5 hàng.
+By default, the non-full-screen region uses the rectangle already assigned to the root view if that rectangle is non-empty. Otherwise, Spring Shell defaults to a region starting at (0, 0), spanning the terminal's columns and 5 rows high.
 
-Hãy dùng Math.max hoặc Math.min khi tính kích thước để không tạo rectangle có chiều rộng hoặc chiều cao bằng số âm khi terminal quá nhỏ.
+Use Math.max or Math.min when calculating dimensions so you never construct a rectangle with negative width or height when the terminal is very small.
 
-## 8. Phản ứng khi người dùng thay đổi kích thước cửa sổ
+## 8. Reacting When the User Resizes the Window
 
-Trên terminal hỗ trợ tín hiệu resize, JLine có Terminal.Signal.WINCH. Ứng dụng có thể đăng ký signal handler để đọc kích thước mới và yêu cầu vẽ lại:
+On terminals supporting resize signals, JLine provides Terminal.Signal.WINCH. The application can register a signal handler to read the new size and request a redraw:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -319,20 +319,20 @@ finally {
 }
 ~~~
 
-Khi nhận WINCH, có thể đọc terminal.getSize() để lấy kích thước hiệu lực rồi gọi redraw(). Nếu rectangle được tính bằng setFullScreenViewRect hoặc setNonfullScreenViewRect, callback sẽ nhận terminal hiện tại trong lần render tiếp theo và có thể tính lại vùng view.
+Upon receiving WINCH, you can read terminal.getSize() to obtain the effective dimensions and call redraw(). If the rectangle is computed via setFullScreenViewRect or setNonfullScreenViewRect, the callback receives the current terminal on the next render pass and can recalculate the view bounds.
 
-Việc hỗ trợ và phát signal phụ thuộc terminal, hệ điều hành và cách chạy ứng dụng. Nếu môi trường không phát WINCH, vẫn có thể yêu cầu redraw sau một sự kiện khác làm thay đổi bố cục, ví dụ thay đổi panel, thay đổi nội dung hoặc thao tác điều hướng.
+Signal support and delivery depend on the terminal, operating system, and execution environment. If the environment does not emit WINCH, you can still trigger a redraw after another layout-affecting event such as switching panels, updating content, or navigating.
 
-Không gọi Screen.resize(...) để thay đổi kích thước terminal vật lý. Screen là vùng vẽ ảo; kích thước cửa sổ thật được JLine cung cấp qua Terminal.
+Do not call Screen.resize(...) to resize the physical terminal. Screen is a virtual drawing surface; actual window dimensions are provided by JLine via Terminal.
 
-## 9. Kết hợp cập nhật dữ liệu và thay đổi kích thước
+## 9. Combining Data Updates and Size Changes
 
-Một view có thể nhận hai loại thay đổi:
+A view can experience two kinds of changes:
 
-1. **Dữ liệu thay đổi:** số liệu, trạng thái công việc hoặc nội dung danh sách mới.
-2. **Kích thước thay đổi:** số cột hoặc số hàng của terminal đổi.
+1. **Data changes:** metrics, task status, or updated list items.
+2. **Size changes:** terminal columns or rows change.
 
-Cả hai đều có thể dẫn tới ui.redraw(). Trong callback vẽ, hãy đọc snapshot mới nhất và dùng rectangle hiện tại để quyết định hiển thị bao nhiêu nội dung.
+Both can lead to ui.redraw(). Inside the draw callback, read the latest snapshot and use the current rectangle to decide how much content to display.
 
 ~~~java
 root.setDrawFunction((screen, rect) -> {
@@ -344,13 +344,13 @@ root.setDrawFunction((screen, rect) -> {
 
     if (contentHeight >= 1 && contentWidth >= 12) {
         writer.text(
-                shorten("Trạng thái: " + snapshot.status(), contentWidth),
+                shorten("Status: " + snapshot.status(), contentWidth),
                 rect.x() + 1,
                 rect.y() + 1);
     }
     if (contentHeight >= 2 && contentWidth >= 12) {
         writer.text(
-                "Đã xử lý: " + snapshot.completed(),
+                "Processed: " + snapshot.completed(),
                 rect.x() + 1,
                 rect.y() + 2);
     }
@@ -358,38 +358,38 @@ root.setDrawFunction((screen, rect) -> {
 });
 ~~~
 
-Hàm shorten(...) trong ví dụ là hàm tiện ích của ứng dụng, cắt chuỗi theo độ rộng hiển thị. Với tiếng Việt hoặc ký tự Unicode có độ rộng terminal khác nhau, nên dùng API đo độ rộng ký tự theo terminal thay vì chỉ dựa vào String.length().
+The shorten(...) helper in the example is an application utility that truncates text by display width. For Vietnamese or Unicode characters that have varying terminal cell widths, use a terminal character-width measurement API rather than relying solely on String.length().
 
-Ở terminal hẹp, có thể ẩn các cột phụ hoặc chỉ hiển thị thông tin quan trọng. Ở terminal cao hơn, view có thể hiển thị thêm lịch sử hoặc chi tiết. Bố cục nên dựa trên rect.width() và rect.height() để thích ứng với vùng thực tế được cấp.
+On narrow terminals, hide secondary columns or show only essential metrics. On taller terminals, the view can display extra history or details. Layouts should adapt based on rect.width() and rect.height() to fit the actual allocated bounds.
 
-## 10. Dùng EventLoop để gửi redraw
+## 10. Using EventLoop to Send Redraws
 
-EventLoop là nơi điều phối message trong vòng đời của giao diện. Nó cung cấp dispatch(...) để gửi message, keyEvents() và mouseEvents() để nhận sự kiện đầu vào, cùng các luồng sự kiện hệ thống và view.
+EventLoop coordinates messages across the UI lifecycle. It provides dispatch(...) to send messages, keyEvents() and mouseEvents() to receive input events, along with system and view event streams.
 
-Hai cách yêu cầu redraw:
+Two ways to request a redraw:
 
 ~~~java
-// Cách thông thường
+// Standard approach
 ui.redraw();
 
-// Gửi message redraw trực tiếp vào event loop
+// Dispatch redraw message directly into the event loop
 ui.getEventLoop().dispatch(ShellMessageBuilder.ofRedraw());
 ~~~
 
-ShellMessageBuilder.ofRedraw() tạo message redraw. TerminalUI.redraw() đã thực hiện việc dispatch này, nên không cần gọi cả hai cách cho cùng một thay đổi.
+ShellMessageBuilder.ofRedraw() creates a redraw message. TerminalUI.redraw() already performs this dispatch, so there is no need to call both for the same update.
 
-Nếu một thao tác nền tạo ra nhiều cập nhật liên tiếp, hãy gộp hoặc giới hạn tần suất redraw. Vẽ lại toàn màn hình cho mỗi byte hoặc mỗi bản ghi có thể làm event loop bận và khiến tương tác bàn phím/chuột chậm đi.
+If a background operation generates many rapid updates, batch or throttle redraw frequency. Repainting the whole screen on every byte or every record can saturate the event loop and make keyboard/mouse interaction sluggish.
 
-## 11. Vòng đời của view và dọn dẹp
+## 11. View Lifecycle and Cleanup
 
-TerminalUI.run() là thao tác chặn. Khi vòng lặp kết thúc, hãy dọn dẹp tài nguyên mà ứng dụng tự đăng ký:
+TerminalUI.run() is blocking. When the loop terminates, clean up any resources registered by the application:
 
-- Khôi phục signal handler đã thay thế.
-- Hủy subscription hoặc task nền không còn cần thiết.
-- Gọi destroy() trên custom view khi view không còn được sử dụng.
-- Không đóng Terminal do Spring quản lý nếu ứng dụng không sở hữu terminal đó.
+- Restore replaced signal handlers.
+- Cancel subscriptions or background tasks no longer needed.
+- Call destroy() on custom views when no longer used.
+- Do not close a Spring-managed Terminal if the application does not own that terminal.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -401,66 +401,66 @@ finally {
 }
 ~~~
 
-Nếu có task nền cập nhật model, hãy hủy task hoặc subscription khi giao diện kết thúc để nó không tiếp tục gọi redraw() trên một UI đã ngừng hoạt động.
+If background tasks update the model, cancel those tasks or subscriptions when the UI exits so they do not keep calling redraw() on a stopped UI.
 
-## 12. Những lỗi thường gặp
+## 12. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Dữ liệu model đã đổi nhưng màn hình vẫn cũ | Chưa yêu cầu redraw | Cập nhật model rồi gọi ui.redraw() |
-| Màn hình nhấp nháy hoặc vẽ quá nhiều | Gọi redraw liên tục trong vòng lặp nhanh | Gộp cập nhật và giới hạn tần suất redraw |
-| Nội dung bị cắt khi terminal hẹp | View dùng tọa độ hoặc kích thước cố định | Dựa vào rect.width() và rect.height() |
-| View không mở rộng khi terminal rộng hơn | Root view dùng rectangle cố định | Dùng setFullScreenViewRect hoặc setNonfullScreenViewRect theo terminal.getSize() |
-| Sau khi resize, nội dung cũ còn sót | Chưa yêu cầu redraw hoặc callback không vẽ lại toàn vùng | Gửi redraw và bảo đảm callback vẽ trạng thái đầy đủ |
-| Chữ bị ghi ra ngoài khung | Không tính phần padding và giới hạn rectangle | Dùng vùng nội dung bên trong rectangle |
-| UI ngừng phản hồi khi cập nhật dữ liệu | Callback vẽ gọi service hoặc I/O chặn | Nạp dữ liệu bên ngoài callback; callback chỉ đọc snapshot |
-| Giao diện hỏng sau khi in log | Ghi trực tiếp vào terminal writer khi full-screen UI đang chạy | Ghi log qua logger; cập nhật thông báo trong view rồi redraw |
-| Resize không làm đổi bố cục | Terminal không phát signal hoặc handler chưa đăng ký | Kiểm tra WINCH, đọc lại Terminal.getSize() và yêu cầu redraw từ sự kiện phù hợp |
-| Handler resize còn tác động sau khi UI đóng | Không khôi phục handler cũ | Khôi phục handler trong finally |
+| Model data changed but screen looks stale | Redraw was not requested | Update the model and call ui.redraw() |
+| Screen flickers or repaints excessively | Calling redraw continuously in a tight loop | Batch updates and throttle redraw frequency |
+| Content is clipped on narrow terminals | View uses hardcoded coordinates or sizes | Compute layout from rect.width() and rect.height() |
+| View does not expand when terminal widens | Root view uses a fixed rectangle | Use setFullScreenViewRect or setNonfullScreenViewRect based on terminal.getSize() |
+| Stale artifacts remain after resize | Missing redraw or callback does not paint the full region | Dispatch redraw and ensure the callback paints complete state |
+| Text overflows outside the frame | Forgot padding and rectangle bounds | Write within the inner content region of the rectangle |
+| UI freezes while updating data | Draw callback invokes a service or blocking I/O | Load data outside the callback; callback only reads a snapshot |
+| UI corrupts after printing logs | Writing directly to terminal writer while full-screen UI runs | Log through a logger; update notices in a view and redraw |
+| Resize does not change layout | Terminal does not emit signal or handler not registered | Check WINCH, re-read Terminal.getSize(), and request redraw from appropriate events |
+| Resize handler still fires after UI closes | Failed to restore the previous handler | Restore the handler inside finally |
 
-## 13. Kiểm thử redraw và resize
+## 13. Testing Redraws and Resizing
 
-Nên kiểm tra view ở nhiều kích thước và nhiều trạng thái dữ liệu:
+Test views across multiple terminal sizes and data states:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Khởi động với terminal 80 x 24 | Root view chiếm đúng vùng được cấu hình |
-| Thu nhỏ còn 40 x 12 | Nội dung không vượt rectangle, các trường phụ được ẩn hoặc rút gọn |
-| Mở rộng terminal | View sử dụng thêm không gian khi phù hợp |
-| Thay đổi snapshot dữ liệu | Lần redraw tiếp theo hiển thị dữ liệu mới |
-| Cập nhật từ luồng nền | UI nhận redraw mà không truy vấn service trong callback vẽ |
-| Thoát UI | Signal handler và subscription được dọn dẹp |
-| Terminal không phát resize signal | Sự kiện cập nhật khác vẫn có thể yêu cầu redraw |
+| Startup on 80 x 24 terminal | Root view occupies the configured region |
+| Shrink to 40 x 12 | Content stays within rectangle; secondary fields are hidden or shortened |
+| Expand terminal | View utilizes additional space appropriately |
+| Change data snapshot | Subsequent redraw displays updated data |
+| Updates from background thread | UI redraws without querying services in the draw callback |
+| Exit UI | Signal handlers and subscriptions are cleaned up |
+| Terminal does not emit resize signals | Other update events can still trigger redraws |
 
-Có thể kiểm thử logic tính rectangle bằng các kích thước giả lập. Để xác nhận tín hiệu resize và thao tác vẽ trên terminal thật, nên chạy integration test với pseudo-terminal hoặc kiểm tra thủ công trong terminal emulator.
+You can unit test rectangle calculations using simulated dimensions. To verify resize signals and rendering on real terminals, run integration tests with a pseudo-terminal or test manually in a terminal emulator.
 
-## 14. Quy trình triển khai
+## 14. Implementation Workflow
 
-1. Tạo TerminalUI bằng TerminalUIBuilder.
-2. Tạo root view, ví dụ BoxView, và cấu hình callback vẽ.
-3. Gọi ui.configure(view) rồi ui.setRoot(view, fullScreen).
-4. Nếu cần bố cục riêng, cấu hình setFullScreenViewRect hoặc setNonfullScreenViewRect.
-5. Đọc kích thước hiện tại bằng terminal.getSize().
-6. Đăng ký xử lý WINCH nếu ứng dụng cần phản ứng trực tiếp với resize.
-7. Khi dữ liệu thay đổi, cập nhật snapshot và gọi ui.redraw().
-8. Gọi ui.run() để bắt đầu vòng lặp giao diện.
-9. Trong finally, khôi phục signal handler và dọn dẹp view/task.
-10. Kiểm thử với terminal hẹp, rộng, ít hàng và nhiều hàng.
+1. Create TerminalUI using TerminalUIBuilder.
+2. Create the root view, such as BoxView, and configure its draw callback.
+3. Call ui.configure(view) followed by ui.setRoot(view, fullScreen).
+4. If custom bounds are needed, configure setFullScreenViewRect or setNonfullScreenViewRect.
+5. Read current dimensions using terminal.getSize().
+6. Register a WINCH handler if the application needs to react directly to resizes.
+7. When data changes, update the snapshot and call ui.redraw().
+8. Call ui.run() to start the UI loop.
+9. In finally, restore signal handlers and clean up views/tasks.
+10. Test with narrow, wide, short, and tall terminals.
 
-## 15. Tổng kết
+## 15. Summary
 
-TerminalUI quản lý vòng lặp giao diện và cung cấp redraw() để gửi yêu cầu vẽ lại vào event loop. View nên đọc dữ liệu từ một snapshot, vẽ qua Screen.Writer và dùng rectangle được cấp để giới hạn nội dung. Khi model thay đổi, cập nhật snapshot rồi gọi redraw(); không vẽ trực tiếp ra terminal trong lúc full-screen UI đang hoạt động.
+TerminalUI manages the UI loop and provides redraw() to submit repaint requests to the event loop. Views should read data from a snapshot, render via Screen.Writer, and use the provided rectangle to bound content. When the model changes, update the snapshot and call redraw(); never write directly to the terminal while a full-screen UI is active.
 
-JLine Terminal.getSize() cung cấp số cột và số hàng hiện tại. Dùng kích thước này trong setFullScreenViewRect hoặc setNonfullScreenViewRect để bố cục thay đổi theo terminal. Khi cần phản ứng với resize, có thể lắng nghe Terminal.Signal.WINCH, đọc kích thước mới và yêu cầu redraw. Kiểm thử ở nhiều kích thước giúp phát hiện nội dung bị cắt, vùng vẽ vượt giới hạn và redraw quá thường xuyên.
+JLine Terminal.getSize() provides the current column and row counts. Use these dimensions in setFullScreenViewRect or setNonfullScreenViewRect so layouts adapt to the terminal. To react to resizing, listen for Terminal.Signal.WINCH, read the new size, and request a redraw. Testing across multiple dimensions helps catch clipped text, out-of-bounds drawing, and excessive redraws.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.2.8 — Terminal UI Introduction](https://docs.spring.io/spring-shell/reference/3.2/tui/intro/index.html) — khởi tạo TerminalUIBuilder, cấu hình BoxView, đặt root view và chạy event loop.
-- [Spring Shell 3.3.0 TerminalUI API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html) — configure, setRoot, run, redraw, setFullScreenViewRect và setNonfullScreenViewRect.
-- [Spring Shell 3.3.0 TerminalUIBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html) — tạo và cấu hình TerminalUI.
-- [Spring Shell 3.3.0 AbstractView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/AbstractView.html) — setDrawFunction, draw và quản lý event loop của view.
-- [Spring Shell 3.3.0 BoxView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/BoxView.html) — view có tiêu đề, đường viền, padding và draw callback.
-- [Spring Shell 3.3.0 Screen API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/screen/Screen.html) — vùng vẽ ảo, writer builder và resize screen.
-- [Spring Shell 3.3.0 EventLoop API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html) — dispatch message, key event, mouse event và system event.
-- [Spring Shell 3.3.0 ShellMessageBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/message/ShellMessageBuilder.html) — tạo message redraw và các message giao diện.
-- [JLine Terminal Handling](https://jline.github.io/docs/terminal/) — lấy kích thước terminal, kiểm tra chế độ tương tác và xử lý tín hiệu resize.
+- [Spring Shell 3.2.8 — Terminal UI Introduction](https://docs.spring.io/spring-shell/reference/3.2/tui/intro/index.html) — initializing TerminalUIBuilder, configuring BoxView, setting root view, and running the event loop.
+- [Spring Shell 3.3.0 TerminalUI API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html) — configure, setRoot, run, redraw, setFullScreenViewRect, and setNonfullScreenViewRect.
+- [Spring Shell 3.3.0 TerminalUIBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html) — creating and configuring TerminalUI.
+- [Spring Shell 3.3.0 AbstractView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/AbstractView.html) — setDrawFunction, draw, and view event loop management.
+- [Spring Shell 3.3.0 BoxView API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/BoxView.html) — view with title, border, padding, and draw callback.
+- [Spring Shell 3.3.0 Screen API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/screen/Screen.html) — virtual drawing surface, writer builder, and screen resize.
+- [Spring Shell 3.3.0 EventLoop API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html) — dispatching messages, key events, mouse events, and system events.
+- [Spring Shell 3.3.0 ShellMessageBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/message/ShellMessageBuilder.html) — creating redraw and UI messages.
+- [JLine Terminal Handling](https://jline.github.io/docs/terminal/) — obtaining terminal size, checking interactive mode, and handling resize signals.

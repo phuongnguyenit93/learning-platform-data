@@ -1,53 +1,53 @@
-# Tránh chờ prompt tương tác trong chế độ tự động
+# Avoiding Interactive Prompt Waits in Automated Mode
 
-Một CLI chạy trong CI/CD, cron job hoặc script hệ điều hành cần nhận đủ dữ liệu từ đối số, cấu hình hoặc biến môi trường rồi thực thi và kết thúc. Nếu ứng dụng vẫn khởi động vòng lặp nhập lệnh hoặc chờ câu trả lời từ terminal, job tự động có thể bị treo, hết thời gian chờ hoặc không hoàn thành.
+A CLI running in CI/CD, a cron job, or an OS script needs to receive all required data from arguments, configuration, or environment variables, execute, and exit. If the application still launches an interactive command loop or waits for terminal input, the automated job can hang, time out, or fail to complete.
 
-Trong Spring Shell, cần cấu hình runner phù hợp và thiết kế command để không yêu cầu nhập tương tác khi chạy tự động. Từ Spring Shell 3.3, `InteractiveShellRunner` bị tắt mặc định, còn `NonInteractiveShellRunner` được bật mặc định. Tuy nhiên, nên đặt property tường minh theo môi trường để hành vi không phụ thuộc vào cấu hình mặc định của phiên bản hoặc profile khác.
+In Spring Shell, you must configure the appropriate runner and design commands so they do not require interactive input during automated runs. Starting in Spring Shell 3.3, `InteractiveShellRunner` is disabled by default while `NonInteractiveShellRunner` is enabled by default. However, you should set properties explicitly per environment so behavior does not depend on version defaults or other profiles.
 
-Bài học tập trung vào cách ngăn REPL và prompt chặn tiến trình automation, cách cung cấp đủ đầu vào cho command, cấu hình riêng cho CI và kiểm thử ứng dụng khi không có terminal tương tác.
+This lesson focuses on preventing the REPL and prompts from blocking automation processes, supplying complete inputs to commands, separating CI configuration, and testing the application without an interactive terminal.
 
-## 1. Vì sao tiến trình tự động có thể bị chờ?
+## 1. Why Can an Automated Process Hang Waiting?
 
-Trong một phiên terminal trực tiếp, prompt là cách giao tiếp tự nhiên: ứng dụng hỏi thông tin còn thiếu và người dùng trả lời. Trong CI/CD hoặc cron job, thường không có người ngồi trước terminal để trả lời.
+In a live terminal session, prompting is natural communication: the application asks for missing information and the user replies. In CI/CD or cron jobs, there is usually no person sitting at a terminal to respond.
 
-Các tình huống có thể làm tiến trình chờ:
+Situations that can cause a process to wait:
 
-- `InteractiveShellRunner` được bật và mở REPL khi ứng dụng không nhận command một lần.
-- Command gọi API đọc dòng từ terminal hoặc hiển thị prompt để hỏi giá trị còn thiếu.
-- Luồng nghiệp vụ chờ xác nhận như “Bạn có chắc muốn xóa?”.
-- Script chạy command cần thông tin mà command không nhận qua option hoặc cấu hình.
-- Test khởi động shell tương tác trong môi trường không có terminal.
+- `InteractiveShellRunner` is enabled and opens the REPL when the application does not run a one-shot command.
+- A command calls an API that reads lines from the terminal or displays a prompt to ask for missing values.
+- A business flow waits for confirmation such as "Are you sure you want to delete?".
+- A script runs a command that needs information the command does not accept via options or configuration.
+- Tests start the interactive shell in an environment without a terminal.
 
-Điều cần xử lý ở đây có hai lớp:
+Two layers need to be addressed here:
 
-1. **Chế độ chạy của ứng dụng:** chọn runner không tương tác và tắt runner tương tác trong môi trường tự động.
-2. **Thiết kế command:** không yêu cầu nhập liệu hoặc xác nhận trực tiếp từ terminal; mọi dữ liệu cần thiết phải được cung cấp trước khi command chạy.
+1. **Application execution mode:** select the non-interactive runner and disable the interactive runner in automated environments.
+2. **Command design:** do not request terminal input or direct confirmation; all required data must be supplied before the command executes.
 
-Chỉ tắt interactive runner chưa đủ nếu chính code nghiệp vụ vẫn gọi prompt hoặc đọc stdin.
+Disabling the interactive runner alone is not enough if the business code itself still invokes prompts or reads stdin.
 
-## 2. Cấu hình runner không tương tác
+## 2. Configuring the Non-Interactive Runner
 
-Spring Shell cung cấp ba property điều khiển runner:
+Spring Shell provides three properties that control runners:
 
-| Property | Runner | Mục đích |
+| Property | Runner | Purpose |
 |---|---|---|
-| `spring.shell.interactive.enabled` | `InteractiveShellRunner` | Bật/tắt REPL |
-| `spring.shell.noninteractive.enabled` | `NonInteractiveShellRunner` | Bật/tắt thực thi command từ đối số khởi chạy |
-| `spring.shell.script.enabled` | `ScriptShellRunner` | Bật/tắt thực thi file script có tiền tố `@` |
+| `spring.shell.interactive.enabled` | `InteractiveShellRunner` | Enable/disable the REPL |
+| `spring.shell.noninteractive.enabled` | `NonInteractiveShellRunner` | Enable/disable executing commands from startup arguments |
+| `spring.shell.script.enabled` | `ScriptShellRunner` | Enable/disable executing `@`-prefixed script files |
 
-Với Spring Shell 3.3.x, giá trị mặc định là:
+In Spring Shell 3.3.x, the defaults are:
 
-| Runner | Mặc định |
+| Runner | Default |
 |---|---:|
 | Interactive | `false` |
 | Non-interactive | `true` |
 | Script | `false` |
 
-Ở các phiên bản đến 3.2.x, cả ba runner được bật mặc định. Vì vậy, cấu hình explicit đặc biệt hữu ích khi ứng dụng cần hỗ trợ nhiều phiên bản hoặc đang nâng cấp.
+In versions up to 3.2.x, all three runners were enabled by default. Therefore, explicit configuration is especially useful when an application supports multiple versions or is being upgraded.
 
-### 2.1. Cấu hình cho command chạy một lần
+### 2.1. Configuration for One-Shot Command Execution
 
-Trong môi trường automation chỉ gọi command qua tham số khởi chạy, có thể dùng:
+In an automation environment that only invokes commands via startup arguments, you can use:
 
 ```yaml
 # application-ci.yml
@@ -61,25 +61,25 @@ spring:
       enabled: false
 ```
 
-Cấu hình này thể hiện rõ:
+This configuration states clearly:
 
-- Không mở REPL.
-- Cho phép nhận command từ đối số tiến trình.
-- Không bật script runner nếu job không chạy file script.
+- Do not open the REPL.
+- Allow receiving commands from process arguments.
+- Do not enable the script runner if the job does not run script files.
 
-Ví dụ gọi một command:
+Example invoking a single command:
 
 ```bash
 java -jar project-cli.jar report export --format=json --output=report.json
 ```
 
-Ứng dụng nhận command, thực thi rồi kết thúc. Không có bước hỏi người dùng tiếp theo.
+The application accepts the command, executes it, and exits. There is no step asking the user for further input.
 
-Nếu ứng dụng dùng file script, đặt `spring.shell.script.enabled=true` thay vì tắt script runner.
+If the application uses script files, set `spring.shell.script.enabled=true` instead of disabling the script runner.
 
-### 2.2. Cấu hình bằng application.properties
+### 2.2. Configuration via application.properties
 
-Có thể dùng dạng key-value tương ứng:
+You can use the corresponding key-value syntax:
 
 ```properties
 spring.shell.interactive.enabled=false
@@ -87,13 +87,13 @@ spring.shell.noninteractive.enabled=true
 spring.shell.script.enabled=false
 ```
 
-Nên giữ cấu hình automation trong profile riêng, ví dụ `ci`, `batch` hoặc `production-cli`, để tránh vô tình bật prompt trong job chạy nền.
+Keep automation settings in a dedicated profile, such as `ci`, `batch`, or `production-cli`, to avoid accidentally enabling prompts in background jobs.
 
-## 3. Tách cấu hình theo môi trường
+## 3. Separating Configuration by Environment
 
-Một ứng dụng có thể cần prompt khi kỹ sư chạy local nhưng phải chạy không tương tác trong CI. Hãy dùng profile để thể hiện rõ mục đích của từng môi trường.
+An application may need prompts when engineers run it locally while requiring non-interactive execution in CI. Use profiles to make each environment's intent explicit.
 
-Cấu hình mặc định cho local có thể bật interactive:
+Default local configuration may enable interactive mode:
 
 ```yaml
 # application.yml
@@ -107,7 +107,7 @@ spring:
       enabled: false
 ```
 
-Cấu hình CI ghi đè interactive:
+CI configuration overrides interactive mode:
 
 ```yaml
 # application-ci.yml
@@ -121,31 +121,31 @@ spring:
       enabled: false
 ```
 
-Khi kích hoạt profile `ci`, các property trong profile này ghi đè cấu hình tương ứng:
+When activating the `ci` profile, properties in that profile override the corresponding settings:
 
 ```bash
 java -jar project-cli.jar --spring.profiles.active=ci report export --format=json
 ```
 
-Với pipeline, có thể đặt profile bằng biến môi trường:
+In a pipeline, you can set the profile via an environment variable:
 
 ```bash
 SPRING_PROFILES_ACTIVE=ci java -jar project-cli.jar report export --format=json
 ```
 
-Nếu pipeline gọi ứng dụng qua một wrapper script, hãy đặt profile và property ở một vị trí thống nhất để mọi job dùng cùng quy tắc.
+If the pipeline invokes the application through a wrapper script, set the profile and properties in one consistent place so every job follows the same rules.
 
-## 4. Ghi đè bằng biến môi trường
+## 4. Overriding with Environment Variables
 
-Spring Boot hỗ trợ relaxed binding cho property. Dạng biến môi trường của ba thuộc tính runner là:
+Spring Boot supports relaxed binding for properties. The environment variable forms of the three runner properties are:
 
-| Property | Biến môi trường |
+| Property | Environment variable |
 |---|---|
 | `spring.shell.interactive.enabled` | `SPRING_SHELL_INTERACTIVE_ENABLED` |
 | `spring.shell.noninteractive.enabled` | `SPRING_SHELL_NONINTERACTIVE_ENABLED` |
 | `spring.shell.script.enabled` | `SPRING_SHELL_SCRIPT_ENABLED` |
 
-Ví dụ trên Linux hoặc macOS:
+Example on Linux or macOS:
 
 ```bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
@@ -154,7 +154,7 @@ SPRING_SHELL_SCRIPT_ENABLED=false \
 java -jar project-cli.jar report export --format=json
 ```
 
-Ví dụ trên Windows PowerShell:
+Example on Windows PowerShell:
 
 ```powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
@@ -164,13 +164,13 @@ $env:SPRING_SHELL_SCRIPT_ENABLED = "false"
 java -jar .\project-cli.jar report export --format=json
 ```
 
-Biến môi trường phù hợp khi hệ thống CI quản lý cấu hình qua secret, variable hoặc job environment. Các giá trị này cần được đặt trong đúng job hoặc container chạy CLI; không giả định biến đã được truyền sang tiến trình con nếu runner CI không cấu hình điều đó.
+Environment variables fit well when the CI system manages configuration through secrets, variables, or job environments. These values must be set inside the exact job or container running the CLI; do not assume variables are forwarded to child processes if the CI runner does not configure that.
 
-## 5. Cung cấp đủ dữ liệu qua option và argument
+## 5. Supplying Complete Data via Options and Arguments
 
-Một command tự động nên nhận mọi dữ liệu bắt buộc từ option hoặc argument. Không nên đợi đến lúc thực thi mới hỏi người dùng nhập giá trị còn thiếu.
+An automated command should accept all required data from options or arguments. It should not wait until execution time to ask the user for missing values.
 
-Ví dụ command xuất báo cáo:
+Example report export command:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -182,7 +182,7 @@ public class ReportCommands {
 
     @Command(
         command = "report export",
-        description = "Xuất báo cáo theo định dạng được chọn"
+        description = "Export report in the selected format"
     )
     public String export(
             @Option(longName = "format", required = true)
@@ -190,46 +190,46 @@ public class ReportCommands {
             @Option(longName = "output", required = true)
             String output) {
 
-        // Gọi application service để tạo file báo cáo.
+        // Call the application service to generate the report file.
         return "Exported " + format + " report to " + output;
     }
 }
 ```
 
-Lệnh gọi trong automation:
+Automated invocation:
 
 ```bash
 java -jar project-cli.jar report export --format=json --output=report.json
 ```
 
-Nếu thiếu option bắt buộc, parser hoặc binding có thể trả lỗi trước khi phương thức được gọi. Đây là hành vi phù hợp cho automation: job nhận lỗi rõ ràng và có thể dừng thay vì chờ người dùng nhập dữ liệu.
+If a required option is missing, the parser or binder can return an error before the method is invoked. This is the right behavior for automation: the job gets a clear error and can stop instead of waiting for user input.
 
-Với giá trị có thể có mặc định an toàn, khai báo default value rõ ràng. Với giá trị cần quyết định theo từng lần chạy, đánh dấu required và buộc caller cung cấp.
+For values that can have a safe default, declare an explicit default value. For values that must be decided per run, mark them required and force the caller to supply them.
 
-Không dùng một giá trị mặc định tùy tiện cho dữ liệu quan trọng như môi trường triển khai, mã tài khoản hoặc đường dẫn đích. Mặc định sai có thể khiến job thực hiện thao tác trên nhầm tài nguyên.
+Do not assign arbitrary default values to critical data such as deployment environment, account ID, or target path. A wrong default can cause a job to operate on the wrong resource.
 
-## 6. Tránh prompt và đọc terminal bên trong command
+## 6. Avoiding Prompts and Terminal Reads Inside Commands
 
-Tắt `InteractiveShellRunner` chỉ ngăn shell mở REPL. Nó không tự động vô hiệu hóa mọi đoạn code có thể đọc input.
+Disabling `InteractiveShellRunner` only prevents the shell from opening the REPL. It does not automatically disable arbitrary code that reads input.
 
-Ví dụ cần tránh trong command được dùng bởi automation:
+Example to avoid in commands used by automation:
 
 ```java
 public void deleteProject(String projectId) {
-    System.out.print("Bạn có chắc muốn xóa? (y/n): ");
-    // Đọc câu trả lời từ terminal...
+    System.out.print("Are you sure you want to delete? (y/n): ");
+    // Read the answer from the terminal...
 }
 ```
 
-Trong CI, không có người dùng trả lời câu hỏi này. Tiến trình có thể chờ mãi, nhận EOF hoặc thất bại tùy cách đọc input và môi trường.
+In CI, there is no user to answer this question. The process may hang indefinitely, hit EOF, or fail depending on how input is read and the environment.
 
-Thay vào đó, đưa quyết định vào option tường minh:
+Instead, move the decision into an explicit option:
 
 ```text
 project delete --id=42 --confirm
 ```
 
-Command có thể yêu cầu `--confirm` đối với thao tác phá hủy dữ liệu. Nếu thiếu cờ xác nhận, trả lỗi và kết thúc:
+A command can require `--confirm` for destructive operations. If the confirmation flag is missing, fail and exit:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -242,31 +242,31 @@ public String delete(
 
     if (!confirm) {
         throw new IllegalArgumentException(
-            "Thao tác xóa yêu cầu cung cấp --confirm"
+            "Delete operation requires --confirm"
         );
     }
 
-    // Gọi service xóa project.
+    // Call the service to delete the project.
     return "Deleted project " + id;
 }
 ```
 
-Ở phiên terminal trực tiếp, có thể cung cấp một command tương tác riêng để hỏi xác nhận. Với automation, caller phải truyền `--confirm` rõ ràng. Cách này giúp log và script thể hiện chính xác quyết định đã được đưa ra.
+In a live terminal session, you can provide a separate interactive command to ask for confirmation. For automation, the caller must pass `--confirm` explicitly. This ensures logs and scripts show the exact decision that was made.
 
-Không nên tự động coi việc không có stdin là đồng ý. Nếu thiếu xác nhận, hãy dừng thao tác.
+Never treat the absence of stdin as automatic confirmation. If confirmation is missing, abort the operation.
 
-## 7. Không dùng prompt nhiều bước trong luồng tự động
+## 7. Do Not Use Multi-Step Prompts in Automated Flows
 
-Một số CLI có wizard nhiều bước để thu thập thông tin, chọn cấu hình hoặc xác nhận thao tác. Wizard hữu ích cho người dùng mới nhưng khó phù hợp với automation.
+Some CLIs include multi-step wizards to collect information, select configurations, or confirm actions. Wizards help new users, but are poorly suited for automation.
 
-Ví dụ một luồng tương tác có thể hỏi:
+For example, an interactive flow might ask:
 
-1. Chọn môi trường.
-2. Chọn project.
-3. Chọn định dạng.
-4. Xác nhận ghi đè file.
+1. Choose environment.
+2. Choose project.
+3. Choose format.
+4. Confirm file overwrite.
 
-Đối với job tự động, chuyển các câu trả lời thành option tường minh:
+For an automated job, turn those answers into explicit options:
 
 ```bash
 java -jar project-cli.jar deploy \
@@ -276,21 +276,21 @@ java -jar project-cli.jar deploy \
   --overwrite=false
 ```
 
-Các option có tên giúp người đọc script hiểu job sẽ làm gì. Khi thêm một trường bắt buộc mới, command nên báo lỗi nếu caller chưa cung cấp thay vì tự chuyển sang wizard.
+Named options make it clear to anyone reading the script what the job will do. When adding a new required field, the command should fail if the caller has not supplied it rather than falling back to a wizard.
 
-Nếu cần hỗ trợ cả wizard và automation, hãy tách phần thu thập dữ liệu khỏi phần nghiệp vụ:
+If you need to support both a wizard and automation, separate input collection from business execution:
 
-- Luồng interactive hỏi người dùng và tạo một request có cấu trúc.
-- Luồng non-interactive nhận request từ option, argument hoặc file cấu hình.
-- Cả hai gọi cùng application service để thực hiện nghiệp vụ.
+- The interactive flow prompts the user and builds a structured request.
+- The non-interactive flow builds the request from options, arguments, or a configuration file.
+- Both call the same application service to perform the business logic.
 
-Nhờ vậy, logic deploy hoặc export không phụ thuộc vào terminal.
+This keeps deployment or export logic independent of the terminal.
 
-## 8. Chạy file script mà không mở prompt
+## 8. Running Script Files Without Opening a Prompt
 
-Nếu cần chạy nhiều command theo thứ tự, có thể dùng `ScriptShellRunner`. Script runner nhận đối số có tiền tố `@` và đọc command từ file.
+When you need to execute multiple commands sequentially, you can use `ScriptShellRunner`. The script runner accepts arguments prefixed with `@` and reads commands from the file.
 
-Ví dụ file `release.shell`:
+Example `release.shell` file:
 
 ```text
 project validate --id=42
@@ -298,7 +298,7 @@ project export --id=42 --format=json --output=project-42.json
 project publish --id=42 --confirm
 ```
 
-Bật script runner và giữ interactive tắt:
+Enable the script runner while keeping interactive mode disabled:
 
 ```yaml
 spring:
@@ -311,38 +311,38 @@ spring:
       enabled: true
 ```
 
-Chạy script:
+Run the script:
 
 ```bash
 java -jar project-cli.jar @release.shell
 ```
 
-Mỗi dòng script cần chứa đủ option và argument để command chạy mà không hỏi thêm dữ liệu. Nếu một command trong script yêu cầu prompt, toàn bộ tiến trình vẫn có thể bị chặn dù interactive runner đã tắt.
+Each line in the script must contain all required options and arguments so the command runs without asking for additional input. If any command in the script triggers a prompt, the entire process can still block even though the interactive runner is disabled.
 
-Khi dùng script trong pipeline, hãy kiểm tra hành vi của phiên bản Spring Shell đang triển khai đối với lỗi giữa chừng, thứ tự thực thi và mã thoát. Nếu job cần dừng ngay khi một bước thất bại, hãy xác nhận chính sách đó bằng kiểm thử tích hợp hoặc điều phối các command riêng trong script CI.
+When using scripts in a pipeline, verify how your deployed Spring Shell version handles mid-script errors, execution order, and exit codes. If a job must stop immediately when one step fails, verify that policy with integration tests or orchestrate individual commands in the CI script.
 
-## 9. Phân biệt runner với InteractionMode
+## 9. Distinguishing Runners from InteractionMode
 
-`spring.shell.interactive.enabled` bật hoặc tắt runner mở REPL. `InteractionMode` là một cơ chế ở cấp command trong mô hình annotation legacy, quyết định command đó được phép chạy trong chế độ nào.
+`spring.shell.interactive.enabled` enables or disables the runner that opens the REPL. `InteractionMode` is a command-level mechanism in the legacy annotation model that governs which modes a command is allowed to run in.
 
-| Cơ chế | Phạm vi | Vai trò |
+| Mechanism | Scope | Role |
 |---|---|---|
-| `spring.shell.interactive.enabled` | Toàn ứng dụng | Bật/tắt interactive runner |
-| `spring.shell.noninteractive.enabled` | Toàn ứng dụng | Bật/tắt runner xử lý command một lần |
-| `@ShellMethod(interactionMode = ...)` | Một command legacy | Giới hạn command theo chế độ tương tác |
-| Prompt hoặc đọc stdin trong code | Phần triển khai command | Có thể chờ input bất kể runner nào đã mở shell |
+| `spring.shell.interactive.enabled` | Application-wide | Enable/disable the interactive runner |
+| `spring.shell.noninteractive.enabled` | Application-wide | Enable/disable the runner for single-shot command execution |
+| `@ShellMethod(interactionMode = ...)` | Single legacy command | Restrict a command by interaction mode |
+| Prompts or stdin reads in code | Command implementation | Can wait for input regardless of which runner launched the shell |
 
-Không dùng `InteractionMode` để thay thế property runner. Cũng không giả định rằng command được đánh dấu non-interactive sẽ tự động không gọi prompt; phần triển khai command vẫn phải tuân theo hợp đồng không tương tác.
+Do not use `InteractionMode` as a replacement for runner properties. Also do not assume that a command marked non-interactive automatically avoids prompting; the command implementation itself must still honor the non-interactive contract.
 
-Khi dùng annotation declarative mới, kiểm tra API của đúng phiên bản Spring Shell trước khi áp dụng annotation hoặc thuộc tính lấy từ mô hình legacy.
+When using the newer declarative annotations, check the API for your exact Spring Shell version before applying annotations or attributes carried over from the legacy model.
 
-## 10. Kiểm thử để phát hiện prompt ngoài ý muốn
+## 10. Testing to Catch Unintended Prompts
 
-Nên kiểm tra command theo cả hai điều kiện: có terminal tương tác và không có terminal tương tác.
+Commands should be tested under both conditions: with an interactive terminal and without an interactive terminal.
 
-### 10.1. Kiểm thử ApplicationContext với interactive bị tắt
+### 10.1. Testing ApplicationContext with Interactive Disabled
 
-Trong test không cần REPL, đặt property tường minh:
+In tests that do not need a REPL, set the properties explicitly:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -353,78 +353,77 @@ import org.springframework.boot.test.context.SpringBootTest;
     "spring.shell.script.enabled=false"
 })
 class ReportCommandsTests {
-    // Kiểm thử service hoặc command theo test fixture của dự án.
+    // Test services or commands using the project's test fixtures.
 }
 ```
 
-Mục tiêu là bảo đảm test context không khởi chạy vòng lặp terminal ngoài ý muốn. Nếu test cần kiểm tra prompt thật, hãy dùng một test chuyên biệt có input giả lập và giới hạn thời gian rõ ràng.
+The goal is to ensure the test context does not launch an unintended terminal input loop. If a test needs to verify real prompts, use a dedicated test with simulated input and an explicit timeout.
 
-### 10.2. Kiểm thử tiến trình trong môi trường không có TTY
+### 10.2. Testing the Process in a No-TTY Environment
 
-Một kiểm thử tích hợp có thể chạy JAR như tiến trình con với stdin đóng hoặc không nối terminal. Kiểm tra các điểm:
+An integration test can launch the JAR as a child process with stdin closed or detached from a terminal. Verify the following points:
 
-- Command có đủ option thì hoàn thành.
-- Thiếu option bắt buộc thì trả lỗi rõ ràng.
-- Không xuất hiện prompt xác nhận hoặc wizard.
-- Tiến trình kết thúc trong thời gian giới hạn.
-- Exit code phản ánh kết quả thành công hoặc thất bại.
-- Output và error output có thể được CI lưu lại.
+- A command with complete options finishes cleanly.
+- Missing required options return a clear error.
+- No confirmation or wizard prompts appear.
+- The process exits within a bounded timeout.
+- The exit code reflects success or failure.
+- Output and error output can be captured by CI.
 
-Không chỉ kiểm tra rằng ứng dụng không in chuỗi `shell:>`; một command vẫn có thể chờ đọc stdin mà không hiển thị prompt. Hãy đặt timeout cho bài kiểm thử để phát hiện tiến trình bị treo.
+Do not check only that the application does not print `shell:>`; a command can still block reading stdin without printing a prompt. Set a timeout on tests to catch hanging processes.
 
-### 10.3. Kiểm tra script và command trực tiếp riêng biệt
+### 10.3. Testing Scripts and Direct Commands Separately
 
-Nếu ứng dụng hỗ trợ cả non-interactive và script runner, kiểm thử hai đường chạy riêng:
+If the application supports both non-interactive and script runners, test both execution paths separately:
 
 ```bash
 java -jar project-cli.jar project list
 java -jar project-cli.jar @smoke-test.shell
 ```
 
-Không suy luận rằng command chạy được trực tiếp thì script cũng chắc chắn chạy được. Script có thêm bước đọc file, phân tích từng dòng và xử lý lỗi trong quá trình thực thi.
+Do not infer that because a command works directly, a script will necessarily work too. Scripts add file reading, line-by-line parsing, and error handling during execution.
 
-## 11. Checklist trước khi đưa CLI vào CI/CD
+## 11. Checklist Before Putting a CLI into CI/CD
 
-- [ ] Tắt `spring.shell.interactive.enabled` trong profile automation.
-- [ ] Bật `spring.shell.noninteractive.enabled` nếu chạy command qua đối số.
-- [ ] Chỉ bật `spring.shell.script.enabled` khi job thực sự dùng file script.
-- [ ] Kiểm tra giá trị mặc định nếu ứng dụng hỗ trợ Spring Shell trước 3.3.
-- [ ] Cung cấp mọi option và argument bắt buộc ngay trong lệnh gọi.
-- [ ] Không gọi prompt, wizard hoặc đọc stdin trong command tự động.
-- [ ] Dùng option xác nhận tường minh cho thao tác có tác động lớn.
-- [ ] Không tự coi thiếu input là đồng ý.
-- [ ] Tách logic nghiệp vụ khỏi giao diện nhập liệu.
-- [ ] Kiểm tra tiến trình trong môi trường không có TTY.
-- [ ] Đặt timeout cho job và bài kiểm thử tích hợp.
-- [ ] Xác minh output, error output và exit code.
-- [ ] Kiểm thử riêng command trực tiếp và file script.
-- [ ] Ghi cấu hình runner vào profile hoặc biến môi trường được quản lý.
+- [ ] Disable `spring.shell.interactive.enabled` in the automation profile.
+- [ ] Enable `spring.shell.noninteractive.enabled` if running commands via arguments.
+- [ ] Enable `spring.shell.script.enabled` only when the job actually uses script files.
+- [ ] Check default values if the application targets Spring Shell prior to 3.3.
+- [ ] Provide all required options and arguments directly in the invocation.
+- [ ] Do not call prompts, wizards, or read stdin in automated commands.
+- [ ] Use explicit confirmation options for high-impact operations.
+- [ ] Never treat missing input as confirmation.
+- [ ] Separate business logic from input collection UI.
+- [ ] Test the process in a no-TTY environment.
+- [ ] Configure timeouts on jobs and integration tests.
+- [ ] Verify stdout, stderr, and exit codes.
+- [ ] Test direct commands and script files separately.
+- [ ] Store runner configuration in managed profiles or environment variables.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-**Chỉ dựa vào mặc định của Spring Shell 3.3.** Môi trường cũ hoặc profile khác có thể bật interactive. Đặt property tường minh trong cấu hình CI.
+**Relying solely on Spring Shell 3.3 defaults.** Older environments or other profiles may enable interactive mode. Set properties explicitly in CI configuration.
 
-**Tắt interactive nhưng command vẫn hỏi dữ liệu.** Runner không mở REPL nhưng code command vẫn có thể đọc stdin hoặc gọi prompt. Chuyển dữ liệu thành option, argument hoặc cấu hình.
+**Disabling interactive mode while commands still ask for input.** The runner does not open a REPL, yet command code may still read stdin or invoke prompts. Move inputs to options, arguments, or configuration.
 
-**Thiếu option rồi tự chuyển sang wizard.** Automation không thể trả lời wizard. Báo lỗi đầu vào và kết thúc command.
+**Falling back to a wizard when an option is missing.** Automation cannot answer a wizard. Report an input error and terminate the command.
 
-**Bật script runner nhưng script gọi command tương tác.** `ScriptShellRunner` không biến command có prompt thành command không tương tác. Sửa command hoặc cung cấp một đường chạy phù hợp cho automation.
+**Enabling the script runner when scripts call interactive commands.** `ScriptShellRunner` does not turn a prompting command into a non-interactive one. Fix the command or provide an automation-friendly execution path.
 
-**Dùng một cấu hình cho cả local và CI mà không phân biệt profile.** Người dùng local có thể cần prompt trong khi pipeline cần chạy một lần. Tách profile để tránh cấu hình vô tình ghi đè.
+**Using a single configuration for both local and CI without separating profiles.** Local users may want prompts while pipelines need one-shot runs. Separate profiles to prevent accidental overrides.
 
-**Không đặt timeout.** Nếu command bị chờ ở một API nhập liệu hoặc tác vụ bên ngoài, job có thể treo vô hạn. Đặt timeout ở cấp job và trong các thao tác I/O có thể chờ.
+**Omitting timeouts.** If a command blocks on an input API or external call, the job can hang indefinitely. Set timeouts at the job level and on blocking I/O operations.
 
-**Coi việc không có stdin là xác nhận.** EOF không phải sự đồng ý. Với thao tác cần xác nhận, yêu cầu option xác nhận rõ ràng.
+**Treating missing stdin as confirmation.** EOF is not consent. For operations requiring confirmation, require an explicit confirmation option.
 
-**Chỉ kiểm tra output mà bỏ qua exit code.** Job CI cần biết command thành công hay thất bại. Kiểm thử và cấu hình cách ánh xạ lỗi sang exit code phù hợp.
+**Checking only output and ignoring exit codes.** CI jobs need to know whether the command succeeded or failed. Test and configure error-to-exit-code mapping appropriately.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): ba runner, thuộc tính bật/tắt và thay đổi mặc định từ 3.3.
-- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): bật/tắt interactive runner và chạy command không tương tác.
-- [Spring Shell 3.3.0 API — ShellRunner](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/ShellRunner.html): hợp đồng chạy của runner.
-- [Spring Shell 3.3.0 API — ScriptShellRunner](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/jline/ScriptShellRunner.html): nhận diện file script qua đối số bắt đầu bằng `@`.
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): cấu hình qua file, profile, biến môi trường và tham số dòng lệnh.
+- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): the three runners, enable/disable properties, and default changes starting in 3.3.
+- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): enabling/disabling the interactive runner and non-interactive command execution.
+- [Spring Shell 3.3.0 API — ShellRunner](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/ShellRunner.html): runner execution contract.
+- [Spring Shell 3.3.0 API — ScriptShellRunner](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/jline/ScriptShellRunner.html): detecting script files via `@`-prefixed arguments.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): configuration via files, profiles, environment variables, and command-line arguments.
 
-Để CLI chạy ổn định trong automation, hãy tắt interactive runner theo profile, bật runner xử lý command phù hợp và cung cấp toàn bộ dữ liệu qua option hoặc argument. Đồng thời loại bỏ prompt khỏi đường thực thi tự động, kiểm tra exit code và đặt timeout để job không bị chờ vô hạn.
-
+For a CLI to run reliably in automation, disable the interactive runner via profiles, enable the appropriate command-handling runner, and supply all data via options or arguments. At the same time, remove prompts from automated execution paths, verify exit codes, and set timeouts so jobs never hang indefinitely.

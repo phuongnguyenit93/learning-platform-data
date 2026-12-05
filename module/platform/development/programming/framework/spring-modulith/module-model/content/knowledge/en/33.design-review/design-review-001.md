@@ -1,150 +1,150 @@
-# Xác định module boundary từ trách nhiệm nghiệp vụ
+# Determining Module Boundaries from Business Responsibilities
 
-Một module tốt gom những quy tắc nghiệp vụ và dữ liệu thường thay đổi cùng nhau, đồng thời giới hạn cách các phần khác của ứng dụng sử dụng chúng. Khi review thiết kế, hãy bắt đầu từ trách nhiệm nghiệp vụ, quyền sở hữu invariant và các quyết định mà một nhóm code phải bảo vệ. Sau đó mới ánh xạ các trách nhiệm ấy thành package, public API và dependency rule của Spring Modulith.
+A good module groups business rules and data that typically change together, while limiting how other parts of the application use them. During a design review, start from business responsibilities, invariant ownership, and the decisions a group of code must protect. Only after that should you map those responsibilities to Spring Modulith packages, public APIs, and dependency rules.
 
-Nếu bắt đầu từ controller, service, repository hoặc entity, nhóm rất dễ tạo ra module theo tầng kỹ thuật. Những package như web, service và persistence có thể giúp tổ chức code bên trong một module, nhưng chúng thường không đại diện cho capability mà doanh nghiệp nhận diện được. Mục tiêu của review là tìm ra các ranh giới có ý nghĩa với nghiệp vụ và có thể được kiểm chứng trong code.
+If you start from controllers, services, repositories, or entities, the team can easily end up creating modules organized by technical layers. Packages such as web, service, and persistence can help organize code inside a module, but they usually do not represent capabilities the business recognizes. The goal of a review is to find boundaries that are meaningful to the business and can be verified in code.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân tích capability và trách nhiệm nghiệp vụ để tìm module candidate.
-- Xác định module sở hữu dữ liệu, invariant và vòng đời của từng khái niệm.
-- Đánh giá cohesion, coupling và lý do thay đổi giữa các nhóm code.
-- Phân biệt module nghiệp vụ với package kỹ thuật, shared utility và deployment service.
-- Chọn public API, named interface và event contract phù hợp.
-- Đọc dependency graph và nhận diện nguy cơ phụ thuộc vòng.
-- Sử dụng Spring Modulith để biến quyết định thiết kế thành quy tắc có thể kiểm tra.
-- Viết kết luận review gồm ranh giới, lý do, rủi ro và các quyết định còn mở.
+- Analyze capabilities and business responsibilities to identify module candidates.
+- Determine which module owns the data, invariants, and lifecycle of each concept.
+- Evaluate cohesion, coupling, and reasons for change across groups of code.
+- Distinguish business modules from technical packages, shared utilities, and deployment services.
+- Choose appropriate public APIs, named interfaces, and event contracts.
+- Read dependency graphs and identify risks of cyclic dependencies.
+- Use Spring Modulith to turn design decisions into verifiable rules.
+- Write a review conclusion covering boundaries, rationale, risks, and open decisions.
 
-## 1. Bắt đầu từ trách nhiệm và kết quả nghiệp vụ
+## 1. Start from Business Responsibilities and Outcomes
 
-Một module candidate nên mô tả được bằng một câu nói về trách nhiệm. Câu đó phải diễn đạt một kết quả hoặc một nhóm quy tắc nghiệp vụ mà hệ thống cần bảo vệ.
+A module candidate should be describable in a single sentence about its responsibility. That sentence should express an outcome or a group of business rules that the system must protect.
 
-Ví dụ:
+For example:
 
-| Mô tả trách nhiệm | Module candidate |
+| Responsibility Description | Module Candidate |
 |---|---|
-| Quản lý thông tin sản phẩm được phép bán và giá niêm yết | catalog |
-| Quản lý hồ sơ khách hàng và thông tin liên hệ | customer |
-| Tiếp nhận đơn, tính tổng tiền và quản lý vòng đời đơn hàng | orders |
-| Theo dõi số lượng có thể bán và giữ hàng cho đơn | inventory |
-| Khởi tạo, xác nhận và hoàn tiền giao dịch | payment |
+| Manage sellable product information and listed prices | catalog |
+| Manage customer profiles and contact information | customer |
+| Accept orders, calculate totals, and manage order lifecycle | orders |
+| Track sellable quantities and reserve stock for orders | inventory |
+| Initiate, confirm, and refund payment transactions | payment |
 
-Các mô tả sau chưa đủ để xác định module:
+The following descriptions are not enough to define a module:
 
-- Xử lý HTTP request.
-- Gọi database.
-- Chứa các lớp service.
-- Chuyển đổi JSON.
-- Dùng chung một thư viện.
+- Handle HTTP requests.
+- Call the database.
+- Contain service classes.
+- Convert JSON.
+- Share a common library.
 
-Đó là trách nhiệm kỹ thuật. Chúng có thể xuất hiện ở nhiều module và thường nên nằm bên trong module nghiệp vụ tương ứng.
+Those are technical responsibilities. They can appear across multiple modules and should usually live inside the corresponding business module.
 
-Hãy hỏi: nếu capability này thay đổi quy tắc, ai chịu trách nhiệm sửa? Ai quyết định dữ liệu nào hợp lệ? Ai bảo vệ invariant khi dữ liệu được tạo hoặc cập nhật? Những câu trả lời này thường chỉ ra nơi nên đặt module boundary.
+Ask: if this capability's rules change, who is responsible for modifying it? Who decides which data is valid? Who protects invariants when data is created or updated? These answers usually point to where the module boundary should be placed.
 
-## 2. Thu thập bằng chứng trước khi vẽ package
+## 2. Gather Evidence Before Drawing Packages
 
-Một design review đáng tin cậy cần bằng chứng từ cách doanh nghiệp vận hành và cách code hiện tại được thay đổi. Đừng kết luận ranh giới chỉ từ tên class hoặc số lượng file.
+A reliable design review needs evidence from how the business operates and how the current code is modified. Do not conclude boundaries solely from class names or file counts.
 
-### Bằng chứng từ nghiệp vụ
+### Evidence from the Business
 
-Thu thập:
+Gather:
 
-- Quy trình từ lúc bắt đầu đến khi hoàn thành một nghiệp vụ.
-- Các quyết định nghiệp vụ và điều kiện hợp lệ.
-- Các thuật ngữ được người dùng, chuyên gia nghiệp vụ và đội phát triển sử dụng.
-- Các trường hợp ngoại lệ, hủy, sửa, hoàn tiền hoặc xử lý lại.
-- Những thay đổi thường được yêu cầu cùng nhau.
+- End-to-end workflows from start to completion of a business process.
+- Business decisions and validity conditions.
+- Terms used by users, domain experts, and the development team.
+- Exception cases, cancellations, edits, refunds, or reprocessing.
+- Changes that are frequently requested together.
 
-Ví dụ, việc đặt hàng có thể cần tra cứu sản phẩm, kiểm tra khách hàng, tạo đơn, giữ hàng và thanh toán. Đây là một quy trình xuyên qua nhiều capability. Việc cùng xuất hiện trong một quy trình không có nghĩa tất cả phải nằm trong một module. Hãy xem mỗi capability có quy tắc và dữ liệu riêng hay không.
+For example, placing an order might require looking up a product, checking a customer, creating an order, reserving stock, and processing payment. This is a workflow that spans multiple capabilities. Appearing together in one workflow does not mean everything must live in one module. Check whether each capability has its own rules and data.
 
-### Bằng chứng từ code và lịch sử thay đổi
+### Evidence from Code and Change History
 
-Quan sát:
+Observe:
 
-- Các lớp thường được sửa trong cùng một thay đổi.
-- Các test thường thất bại cùng nhau sau một thay đổi.
-- Những package được import trực tiếp từ nhiều khu vực.
-- Các repository hoặc entity được nhiều nhóm code cùng ghi.
-- Các service chứa nhiều nhánh điều kiện cho nhiều nghiệp vụ khác nhau.
-- Những thay đổi nhỏ phải sửa nhiều package hoặc nhiều bảng không liên quan.
+- Classes frequently modified in the same change.
+- Tests that often fail together after a change.
+- Packages imported directly from many areas.
+- Repositories or entities written to by multiple groups of code.
+- Services containing many conditional branches for different business operations.
+- Small changes requiring edits across multiple unrelated packages or tables.
 
-Lịch sử commit và pull request có thể cho biết code nào thay đổi cùng nhau. Tuy nhiên, tương quan trong lịch sử không tự chứng minh hai phần phải ở cùng module; có thể chúng đang bị ghép chặt do thiết kế hiện tại. Hãy kết hợp bằng chứng lịch sử với invariant và quyền sở hữu dữ liệu.
+Commit and pull request history can show which code changes together. However, correlation in history does not by itself prove two parts belong in the same module; they may simply be tightly coupled due to the current design. Combine historical evidence with invariants and data ownership.
 
-### Bằng chứng từ vận hành
+### Evidence from Operations
 
-Tìm hiểu:
+Investigate:
 
-- Các thao tác nào cần cùng một transaction để bảo vệ invariant?
-- Các bước nào có thể hoàn tất bất đồng bộ?
-- Khi một bước thất bại, hệ thống cần retry, bù trừ hay yêu cầu người vận hành xử lý?
-- Dữ liệu nào cần có vòng đời, retention hoặc quyền truy cập riêng?
-- Những thay đổi nào cần được triển khai hoặc kiểm soát độc lập?
+- Which operations require the same transaction to protect an invariant?
+- Which steps can complete asynchronously?
+- When a step fails, does the system need to retry, compensate, or require operator intervention?
+- Which data needs its own lifecycle, retention, or access permissions?
+- Which changes need to be deployed or controlled independently?
 
-Các câu trả lời này không quyết định module boundary một cách máy móc, nhưng giúp đánh giá liệu một ranh giới có phù hợp với consistency và ownership hay không.
+These answers do not determine module boundaries mechanically, but they help assess whether a boundary aligns with consistency and ownership.
 
-## 3. Tìm module candidate bằng capability và invariant
+## 3. Identify Module Candidates by Capability and Invariant
 
-Capability là khả năng nghiệp vụ mà hệ thống cung cấp. Một capability có thể được thực hiện bởi nhiều use case và nhiều loại adapter. Module thường là nơi gom các quy tắc và dữ liệu cần thiết để thực hiện một capability hoặc một phần capability có ownership rõ ràng.
+A capability is a business ability that the system provides. A capability can be fulfilled by multiple use cases and multiple types of adapters. A module is typically where the rules and data needed to fulfill a capability—or part of a capability with clear ownership—are grouped together.
 
-Invariant là điều kiện phải luôn đúng đối với trạng thái nghiệp vụ. Ví dụ:
+An invariant is a condition that must always hold true for business state. For example:
 
-- Một đơn hàng đã xác nhận phải có ít nhất một dòng hàng.
-- Tổng tiền đơn hàng phải được tính từ các dòng hàng và quy tắc giá đã áp dụng.
-- Một reservation không được giữ nhiều hàng hơn số lượng có thể bán.
-- Một payment attempt đã captured không được captured lần thứ hai.
-- Một khách hàng đã bị khóa không được dùng cho một giao dịch mới nếu chính sách yêu cầu chặn.
+- A confirmed order must have at least one order line.
+- The order total must be calculated from the order lines and applied pricing rules.
+- A reservation must not hold more stock than the sellable quantity.
+- A payment attempt that has already been captured must not be captured a second time.
+- A blocked customer must not be used for a new transaction if policy requires blocking it.
 
-Hãy gán mỗi invariant cho nơi có đủ thông tin và quyền kiểm soát để bảo vệ nó. Nếu nhiều module cùng ghi một trạng thái mà không có chủ sở hữu rõ ràng, ranh giới đang có vấn đề.
+Assign each invariant to the place with enough information and control to protect it. If multiple modules write to the same state without a clear owner, the boundary is problematic.
 
-Ví dụ:
+For example:
 
-| Invariant | Chủ sở hữu phù hợp | Lý do |
+| Invariant | Appropriate Owner | Reason |
 |---|---|---|
-| Giá niêm yết và trạng thái sản phẩm hợp lệ | catalog | Catalog quản lý vòng đời sản phẩm |
-| Tổng tiền và trạng thái đơn hàng nhất quán | orders | Orders sở hữu Order và các dòng hàng |
-| Không giữ vượt quá tồn kho khả dụng | inventory | Inventory sở hữu stock và reservation |
-| Một giao dịch thanh toán không bị ghi nhận thành công hai lần | payment | Payment sở hữu payment attempt và trạng thái giao dịch |
-| Email và trạng thái hồ sơ khách hàng hợp lệ | customer | Customer sở hữu hồ sơ và quy tắc cập nhật |
+| Valid listed price and product status | catalog | Catalog manages the product lifecycle |
+| Consistent order total and order status | orders | Orders owns Order and its order lines |
+| Do not reserve more than available stock | inventory | Inventory owns stock and reservations |
+| A payment transaction is not recorded as successful twice | payment | Payment owns payment attempts and transaction status |
+| Valid customer email and profile status | customer | Customer owns profiles and update rules |
 
-Nếu một quy tắc đòi hỏi hai module cùng ghi dữ liệu trong một transaction thường xuyên, hãy xem lại ownership. Có thể ranh giới đang chia một invariant thành hai phần. Cũng có thể quy trình thực sự trải qua nhiều capability và cần một workflow với consistency model rõ ràng. Hai trường hợp này cần cách thiết kế khác nhau.
+If a rule frequently requires two modules to write data in the same transaction, re-examine ownership. The boundary may be splitting a single invariant into two parts. Or the process may genuinely span multiple capabilities and need a workflow with an explicit consistency model. These two cases require different design approaches.
 
-## 4. Đánh giá cohesion và lý do thay đổi
+## 4. Evaluate Cohesion and Reasons for Change
 
-Cohesion mô tả mức độ các phần tử trong module cùng phục vụ một trách nhiệm. Một module có cohesion tốt thường có:
+Cohesion describes how closely the elements inside a module serve a single responsibility. A module with good cohesion typically has:
 
-- Một nhóm thuật ngữ nghiệp vụ nhất quán.
-- Một tập invariant có chủ sở hữu rõ ràng.
-- Dữ liệu được tạo, cập nhật và kiểm soát bởi cùng capability.
-- Các use case thay đổi vì những lý do nghiệp vụ liên quan.
-- Một public API tương đối nhỏ so với implementation bên trong.
+- A consistent set of business terms.
+- A set of invariants with a clear owner.
+- Data created, updated, and controlled by the same capability.
+- Use cases that change for related business reasons.
+- A relatively small public API compared to its internal implementation.
 
-Hãy thử viết một câu trách nhiệm cho module candidate. Nếu câu đó phải dùng nhiều từ “và” để nối những việc không liên quan, module có thể đang quá rộng.
+Try writing a single responsibility sentence for the module candidate. If that sentence has to use multiple "and" conjunctions to connect unrelated tasks, the module may be too broad.
 
-Ví dụ, câu “quản lý sản phẩm, đơn hàng, khách hàng, thanh toán và tồn kho” không mô tả một capability có cohesion tốt. Đó là nhiều ownership khác nhau được gom vào một nơi.
+For example, the sentence "manage products, orders, customers, payments, and inventory" does not describe a cohesive capability. That is multiple distinct ownerships lumped into one place.
 
-Ngược lại, không nên tách module chỉ vì một nhóm có vài class. Một module nhỏ vẫn có thể là ranh giới đúng nếu nó sở hữu một khái niệm nghiệp vụ độc lập, có invariant và public contract rõ ràng. Số lượng class không phải tiêu chí quyết định.
+Conversely, do not split out a module just because a group only has a few classes. A small module can still be the right boundary if it owns an independent business concept with clear invariants and a clear public contract. The number of classes is not the deciding criterion.
 
-## 5. Đánh giá coupling và dependency direction
+## 5. Evaluate Coupling and Dependency Direction
 
-Coupling thể hiện mức độ một phần phải biết hoặc phụ thuộc vào phần khác. Một dependency có thể chấp nhận được nếu nó đi qua hợp đồng ổn định và phản ánh quan hệ nghiệp vụ có chủ đích.
+Coupling reflects how much one part must know about or depend on another. A dependency is acceptable if it goes through a stable contract and reflects an intentional business relationship.
 
-Hãy kiểm tra:
+Check:
 
-1. Module consumer cần một kết quả nghiệp vụ hay cần biết implementation của module provider?
-2. Consumer có truy cập repository, entity hoặc service nội bộ của provider không?
-3. Provider có phải thay đổi mỗi khi consumer đổi giao diện hoặc use case không?
-4. Có dependency ngược làm hai module không thể thay đổi độc lập không?
-5. Một module có phụ thuộc quá nhiều module khác để hoàn thành trách nhiệm của chính nó không?
+1. Does the consumer module need a business outcome, or does it need to know the provider module's implementation?
+2. Does the consumer access the provider's internal repositories, entities, or services?
+3. Does the provider have to change whenever the consumer changes its UI or use case?
+4. Is there a reverse dependency preventing the two modules from changing independently?
+5. Does one module depend on too many other modules to fulfill its own responsibility?
 
-Một dependency tốt thường có hướng từ consumer đến contract do module sở hữu capability cung cấp. Consumer biết hợp đồng; provider giữ quyền thay đổi implementation.
+A good dependency typically points from the consumer to the contract exposed by the module that owns the capability. The consumer knows the contract; the provider retains the freedom to change its implementation.
 
-Ví dụ, orders cần thông tin sản phẩm để tạo snapshot trong OrderLine. Orders có thể gọi ProductCatalog API. Nó không cần biết catalog dùng JPA, MongoDB hay một dịch vụ ngoài để lưu sản phẩm.
+For example, `orders` needs product information to create a snapshot in `OrderLine`. `orders` can call the `ProductCatalog` API. It does not need to know whether `catalog` uses JPA, MongoDB, or an external service to store products.
 
-Nếu orders import ProductRepository hoặc ProductEntity của catalog, consumer đang phụ thuộc vào chi tiết persistence. Điều đó làm thay đổi schema hoặc cách lưu trữ của catalog lan sang orders.
+If `orders` imports `catalog`'s `ProductRepository` or `ProductEntity`, the consumer depends on persistence details. That causes changes to `catalog`'s schema or storage mechanism to leak into `orders`.
 
-## 6. Worked example: phân ranh giới cho ứng dụng bán hàng
+## 6. Worked Example: Defining Boundaries for a Sales Application
 
-Giả sử ứng dụng hiện có một package theo tầng:
+Suppose the application currently has packages organized by technical layer:
 
 ~~~text
 com.acme.shop
@@ -173,9 +173,9 @@ com.acme.shop
     └── PaymentEntity.java
 ~~~
 
-Từ cấu trúc này, Spring Modulith có thể phát hiện các package controller, service, repository và entity theo default direct-subpackages strategy. Nhưng đó là module theo tầng kỹ thuật, không phải module theo capability.
+From this structure, Spring Modulith would detect `controller`, `service`, `repository`, and `entity` as packages under the default direct-subpackages strategy. However, those are modules by technical layer, not by capability.
 
-Sau khi xem use case, invariant và ownership, đề xuất package cấp module:
+After reviewing use cases, invariants, and ownership, propose module-level packages:
 
 ~~~text
 com.acme.shop
@@ -187,40 +187,40 @@ com.acme.shop
 └── payment
 ~~~
 
-Các package con như web, application, domain, persistence, api, events và internal được tổ chức bên trong từng module khi cần. Không bắt buộc mọi module phải có đủ tất cả package con.
+Subpackages such as `web`, `application`, `domain`, `persistence`, `api`, `events`, and `internal` are organized inside each module as needed. Not every module is required to have all subpackages.
 
-### Bản đồ trách nhiệm
+### Responsibility Map
 
-| Module | Trách nhiệm chính | Dữ liệu và invariant sở hữu |
+| Module | Primary Responsibility | Owned Data and Invariants |
 |---|---|---|
-| catalog | Quản lý sản phẩm được bán, mô tả và giá niêm yết | Product, ProductStatus, PublishedPrice |
-| customer | Quản lý hồ sơ, liên hệ và trạng thái khách hàng | Customer, CustomerAddress, CustomerStatus |
-| orders | Tiếp nhận đơn, xác định dòng hàng, tổng tiền và vòng đời đơn | Order, OrderLine, OrderStatus, giá snapshot |
-| inventory | Theo dõi hàng có thể bán và reservation | StockItem, Reservation, AvailableQuantity |
-| payment | Quản lý yêu cầu thanh toán và kết quả giao dịch | PaymentAttempt, PaymentStatus, ProviderReference |
+| catalog | Manage sellable products, descriptions, and listed prices | Product, ProductStatus, PublishedPrice |
+| customer | Manage customer profiles, contacts, and status | Customer, CustomerAddress, CustomerStatus |
+| orders | Accept orders, determine order lines, totals, and order lifecycle | Order, OrderLine, OrderStatus, snapshot prices |
+| inventory | Track sellable stock and reservations | StockItem, Reservation, AvailableQuantity |
+| payment | Manage payment requests and transaction outcomes | PaymentAttempt, PaymentStatus, ProviderReference |
 
-### Vì sao các trách nhiệm được tách?
+### Why Are These Responsibilities Separated?
 
-Catalog và orders có thể cùng nói về sản phẩm, nhưng chúng bảo vệ những quyết định khác nhau. Catalog quản lý thông tin hiện tại của sản phẩm. Orders cần lưu snapshot tên, mã và giá tại thời điểm đặt để lịch sử đơn không đổi khi catalog cập nhật sản phẩm sau đó.
+`catalog` and `orders` may both talk about products, but they protect different decisions. `catalog` manages the current product information. `orders` needs to store a snapshot of the name, code, and price at the time of ordering so order history does not change when `catalog` updates the product later.
 
-Customer sở hữu hồ sơ hiện tại. Orders chỉ cần customerId và các thông tin cần thiết được snapshot theo chính sách tại thời điểm đặt hàng, ví dụ địa chỉ giao hàng đã xác nhận. Orders không nên cập nhật trực tiếp CustomerEntity.
+`customer` owns the current profile. `orders` only needs `customerId` and the necessary details snapshotted per policy at order placement time, such as the confirmed shipping address. `orders` should not update `CustomerEntity` directly.
 
-Inventory sở hữu số lượng và reservation. Orders có thể yêu cầu quy trình giữ hàng, nhưng không nên cập nhật StockEntity trực tiếp. Khi quy trình phức tạp, inventory có thể cung cấp một command API hoặc nhận event theo hợp đồng đã thống nhất.
+`inventory` owns stock quantities and reservations. `orders` can request a reservation process, but should not update `StockEntity` directly. When the process is complex, `inventory` can expose a command API or listen to events according to an agreed contract.
 
-Payment sở hữu trạng thái giao dịch với nhà cung cấp thanh toán. Orders có thể biết trạng thái đơn cần cập nhật khi thanh toán thành công, nhưng không nên trực tiếp sửa PaymentAttempt.
+`payment` owns the transaction state with the payment provider. `orders` may need to know that order status should update when payment succeeds, but should not directly modify `PaymentAttempt`.
 
-### Quan hệ giữa các module
+### Relationships Between Modules
 
-Một thiết kế có thể bắt đầu với các hợp đồng sau:
+A design can start with the following contracts:
 
-| Consumer | Provider | Hợp đồng | Lý do |
+| Consumer | Provider | Contract | Reason |
 |---|---|---|---|
-| orders | catalog | catalog::api | Tra cứu thông tin sản phẩm và giá để tạo snapshot |
-| orders | customer | customer::api | Kiểm tra khách hàng và lấy thông tin cần thiết cho đơn |
-| inventory | orders | orders::events | Nhận sự kiện OrderPlaced để tạo reservation |
-| payment | orders | orders::events | Nhận yêu cầu nghiệp vụ bắt đầu quy trình thanh toán |
+| orders | catalog | catalog::api | Look up product info and price to create a snapshot |
+| orders | customer | customer::api | Verify customer and fetch details needed for the order |
+| inventory | orders | orders::events | Receive OrderPlaced event to create a reservation |
+| payment | orders | orders::events | Receive business event to start the payment process |
 
-Dependency graph theo hướng code:
+Code-level dependency graph:
 
 ~~~mermaid
 flowchart LR
@@ -230,93 +230,93 @@ flowchart LR
     orders -->|"customer::api"| customer["customer"]
 ~~~
 
-Đây là dependency graph, không phải sơ đồ thứ tự xử lý. Khi orders phát OrderPlaced, inventory và payment có thể nhận event. Việc consumer phụ thuộc vào event type của orders tạo cạnh code từ consumer đến orders.
+This is a dependency graph, not a processing sequence diagram. When `orders` publishes `OrderPlaced`, `inventory` and `payment` can receive the event. Consumers depending on `orders`'s event type create a code edge from the consumer to `orders`.
 
-Đồ thị không có chu trình. Catalog và customer không cần biết orders, inventory hoặc payment. Orders sử dụng public API của catalog và customer; các module downstream sử dụng event contract của orders.
+The graph has no cycles. `catalog` and `customer` do not need to know about `orders`, `inventory`, or `payment`. `orders` uses the public APIs of `catalog` and `customer`; downstream modules use `orders`'s event contract.
 
-## 7. Quyết định module boundary ở đâu?
+## 7. Where to Place the Module Boundary?
 
-Ranh giới nên đặt nơi trách nhiệm, dữ liệu và invariant có thể được sở hữu nhất quán. Có một số tình huống cần review kỹ.
+Boundaries should be placed where responsibilities, data, and invariants can be owned consistently. Several situations require careful review.
 
-### Khi một quy trình nghiệp vụ đi qua nhiều capability
+### When a Business Process Spans Multiple Capabilities
 
-Đặt hàng có thể bao gồm:
+Placing an order might include:
 
-1. Xác thực khách hàng.
-2. Tra cứu sản phẩm.
-3. Tạo đơn hàng.
-4. Giữ hàng.
-5. Thu tiền.
+1. Validating the customer.
+2. Looking up the product.
+3. Creating the order.
+4. Reserving stock.
+5. Collecting payment.
 
-Đây là một workflow, không nhất thiết là một module. Customer, catalog, orders, inventory và payment có thể vẫn là các module riêng vì chúng sở hữu dữ liệu và quy tắc khác nhau.
+This is a workflow, not necessarily a single module. `customer`, `catalog`, `orders`, `inventory`, and `payment` can remain separate modules because they own different data and rules.
 
-Orders có thể điều phối phần tạo đơn, nhưng không vì thế mà sở hữu toàn bộ quy tắc tồn kho và thanh toán. Khi quy trình cần nhiều bước, retry hoặc bù trừ, cân nhắc một application workflow/process manager. Workflow điều phối các capability; nó không chiếm quyền sở hữu dữ liệu của chúng.
+`orders` may orchestrate order creation, but that does not mean it owns all inventory and payment rules. When a process requires multiple steps, retries, or compensation, consider an application workflow/process manager. A workflow coordinates capabilities; it does not take over ownership of their data.
 
-### Khi hai capability luôn thay đổi cùng nhau
+### When Two Capabilities Always Change Together
 
-Nếu hai nhóm quy tắc thường xuyên được sửa cùng nhau vì cùng bảo vệ một invariant, hãy cân nhắc đặt chúng trong một module. Ví dụ, nếu giá và eligibility của sản phẩm chỉ có ý nghĩa cùng một chính sách catalog, có thể giữ chúng trong catalog.
+If two groups of rules are frequently modified together because they protect the same invariant, consider placing them in one module. For example, if product pricing and eligibility only make sense together under one catalog policy, they can stay in `catalog`.
 
-Nếu giá có chính sách độc lập, nhiều nguồn giá, thời gian hiệu lực và quy trình phê duyệt riêng, pricing có thể trở thành capability riêng. Khi đó catalog sử dụng hợp đồng pricing để hiển thị giá, hoặc orders gọi pricing theo chính sách đã xác định.
+If pricing has independent policies, multiple price sources, effective date ranges, and a separate approval process, `pricing` can become its own capability. In that case, `catalog` uses the `pricing` contract to display prices, or `orders` calls `pricing` according to the defined policy.
 
-Không tách module chỉ để đạt số lượng module lớn hơn. Mỗi module mới tạo thêm hợp đồng và dependency cần quản lý.
+Do not split modules just to get a larger module count. Every new module adds contracts and dependencies to manage.
 
-### Khi nhiều module cùng dùng một khái niệm
+### When Multiple Modules Share a Concept
 
-Một khái niệm được nhiều module tham chiếu không có nghĩa tất cả phải cùng sở hữu nó. Hãy chọn một owner và công khai representation phù hợp.
+A concept referenced by multiple modules does not mean all of them must own it together. Choose one owner and expose an appropriate representation.
 
-Ví dụ, ProductDetails có thể là DTO trong catalog::api. Orders lưu snapshot của các trường cần thiết vào OrderLine. Inventory chỉ cần productId để giữ hàng. Không module nào cần chia sẻ ProductEntity hoặc ProductRepository.
+For example, `ProductDetails` can be a DTO in `catalog::api`. `orders` stores a snapshot of the required fields in `OrderLine`. `inventory` only needs `productId` to reserve stock. No module needs to share `ProductEntity` or `ProductRepository`.
 
-### Khi có package common hoặc shared
+### When There Is a Common or Shared Package
 
-Không gom logic nghiệp vụ vào common chỉ vì nhiều module cần dùng. Hãy phân biệt:
+Do not put business logic into `common` just because multiple modules need it. Distinguish between:
 
-- Shared utility: hàm kỹ thuật thuần, không chứa khái niệm nghiệp vụ hoặc invariant.
-- Shared contract: DTO hoặc interface nhỏ được công khai có chủ đích.
-- Shared kernel: một tập mô hình nghiệp vụ được các bên đồng sở hữu và thay đổi theo quy trình phối hợp rõ ràng.
+- Shared utility: pure technical functions containing no business concepts or invariants.
+- Shared contract: small DTOs or interfaces intentionally made public.
+- Shared kernel: a set of domain models co-owned by parties and changed under a clear coordination process.
 
-Shared kernel làm tăng coupling tổ chức và kỹ thuật. Chỉ dùng khi có lý do thực tế, owner chung và quy trình kiểm soát thay đổi. Nếu không, một module nên sở hữu khái niệm và các module khác sử dụng contract.
+A shared kernel increases organizational and technical coupling. Use it only when there is a real reason, shared ownership, and a change-control process. Otherwise, one module should own the concept and other modules should use its contract.
 
-## 8. Chọn public API, named interface hay event
+## 8. Choosing Public API, Named Interface, or Event
 
-Sau khi xác định boundary, hãy quyết định module khác cần tương tác theo cách nào.
+After defining boundaries, decide how other modules should interact.
 
-### Public API cho truy vấn hoặc lệnh cần kết quả ngay
+### Public API for Queries or Commands Needing Immediate Results
 
-Dùng API khi consumer cần câu trả lời trong cùng luồng xử lý hoặc cần yêu cầu provider thực hiện một thao tác có kết quả rõ ràng.
+Use an API when the consumer needs an answer within the same processing flow or needs to ask the provider to perform an operation with a clear result.
 
-Ví dụ:
+For example:
 
-- orders gọi catalog để tìm thông tin sản phẩm.
-- orders gọi customer để xác minh khách hàng được phép đặt hàng.
+- `orders` calls `catalog` to look up product information.
+- `orders` calls `customer` to verify the customer is allowed to place an order.
 
-API nên thể hiện ngôn ngữ nghiệp vụ, không để lộ repository hoặc persistence model.
+The API should express domain language, without exposing repositories or persistence models.
 
-### Event khi một sự kiện nghiệp vụ đã xảy ra
+### Event When a Business Fact Has Occurred
 
-Dùng event khi provider công bố một sự kiện có ý nghĩa và các consumer có thể phản ứng độc lập.
+Use an event when the provider publishes a meaningful fact and consumers can react independently.
 
-Ví dụ:
+For example:
 
-- orders phát OrderPlaced.
-- inventory tạo reservation.
-- payment bắt đầu quy trình thanh toán.
+- `orders` publishes `OrderPlaced`.
+- `inventory` creates a reservation.
+- `payment` starts the payment process.
 
-Event nên diễn đạt điều đã xảy ra, có dữ liệu đủ để consumer xử lý theo hợp đồng. Tránh event mang các object mutable hoặc reference tới service/repository nội bộ.
+An event should state what happened, carrying enough data for consumers to process according to the contract. Avoid events carrying mutable objects or references to internal services/repositories.
 
-Event không tự động làm một workflow trở nên eventual consistent đúng cách. Review phải xác định consumer xử lý đồng bộ hay bất đồng bộ, retry ra sao, event có thể bị phát lặp không và khi nào nghiệp vụ được xem là hoàn tất.
+Events do not automatically make a workflow properly eventually consistent. The review must determine whether consumers run synchronously or asynchronously, how retries work, whether events can be published multiple times, and when the business operation is considered complete.
 
-### Named interface để giới hạn package được công khai
+### Named Interface to Restrict Exposed Packages
 
-Trong Spring Modulith, package gốc của module là unnamed interface mặc định. Package con có thể được công khai như named interface bằng @NamedInterface. Điều này cho phép module công khai một số nhóm API mà vẫn giữ package nội bộ.
+In Spring Modulith, a module's root package is the default unnamed interface. Subpackages can be exposed as named interfaces using `@NamedInterface`. This lets a module expose specific API groups while keeping other packages internal.
 
-Ví dụ:
+For example:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.catalog.api;
 ~~~
 
-Module orders có thể giới hạn dependency đến catalog::api:
+The `orders` module can restrict its dependency to `catalog::api`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -325,7 +325,7 @@ Module orders có thể giới hạn dependency đến catalog::api:
 package com.acme.shop.orders;
 ~~~
 
-Nếu module có nhiều dependency hợp lệ, khai báo rõ từng dependency:
+If a module has multiple valid dependencies, declare each one explicitly:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -337,13 +337,13 @@ Nếu module có nhiều dependency hợp lệ, khai báo rõ từng dependency:
 package com.acme.shop.orders;
 ~~~
 
-Named interface không phải một module mới. Nó là một hợp đồng package được công khai bên trong module sở hữu nó.
+A named interface is not a new module. It is an exposed package contract inside the module that owns it.
 
-## 9. Giữ dependency graph không có chu trình
+## 9. Keep the Dependency Graph Acyclic
 
-Một dependency cycle thường là dấu hiệu hai module đã chia sẻ trách nhiệm hoặc hợp đồng chưa đúng.
+A dependency cycle is usually a sign that two modules are sharing responsibilities or have an improper contract.
 
-Ví dụ:
+For example:
 
 ~~~mermaid
 flowchart LR
@@ -351,42 +351,42 @@ flowchart LR
     inventory --> orders
 ~~~
 
-Nếu orders gọi InventoryService và inventory tham chiếu OrderEntity để cập nhật đơn, hai module bị phụ thuộc lẫn nhau. Khi một thay đổi ảnh hưởng cả hai phía, ranh giới khó kiểm soát.
+If `orders` calls `InventoryService` and `inventory` references `OrderEntity` to update the order, the two modules depend on each other. When a change affects both sides, the boundary becomes hard to control.
 
-Hãy truy nguyên từng cạnh:
+Trace each edge back to its root cause:
 
-- Orders cần câu trả lời nào từ inventory?
-- Inventory cần dữ liệu nào từ orders?
-- Có thể dùng command API một chiều hoặc event contract để tách phụ thuộc không?
-- Module nào thực sự sở hữu trạng thái và invariant đang bị cả hai cập nhật?
-- Có workflow nào nên điều phối hai module thay vì để chúng gọi ngược nhau?
+- What answer does `orders` need from `inventory`?
+- What data does `inventory` need from `orders`?
+- Can a one-way command API or event contract decouple the dependency?
+- Which module actually owns the state and invariant being updated by both?
+- Is there a workflow that should coordinate the two modules instead of having them call each other back and forth?
 
-Ví dụ, nếu inventory chỉ cần biết một đơn đã được tạo, orders phát OrderPlaced và inventory phụ thuộc vào orders::events. Orders không import InventoryService. Nếu orders cần biết reservation đã thành công trước khi xác nhận đơn, hãy thiết kế một hợp đồng trả kết quả hoặc quy trình nhiều bước với trạng thái rõ ràng; không che giấu một lời gọi đồng bộ bên trong event không có phản hồi.
+For example, if `inventory` only needs to know an order was created, `orders` publishes `OrderPlaced` and `inventory` depends on `orders::events`. `orders` does not import `InventoryService`. If `orders` must know that reservation succeeded before confirming the order, design a contract that returns a result or a multi-step process with explicit state; do not disguise a synchronous call inside a fire-and-forget event.
 
-## 10. Phân biệt module boundary với transaction boundary
+## 10. Distinguish Module Boundaries from Transaction Boundaries
 
-Hai khái niệm thường liên quan nhưng không đồng nhất:
+The two concepts are often related but not identical:
 
-- Module boundary xác định ownership, API và dependency trong code.
-- Transaction boundary xác định nhóm thay đổi trạng thái cần được commit hoặc rollback cùng nhau.
+- Module boundaries define ownership, APIs, and code dependencies.
+- Transaction boundaries define the group of state changes that must be committed or rolled back together.
 
-Một module thường nên tự bảo vệ invariant của mình trong transaction. Khi một nghiệp vụ đi qua nhiều module, đừng mặc định một transaction database lớn là cách duy nhất để bảo đảm đúng.
+A module should usually protect its own invariants within a transaction. When a business operation spans multiple modules, do not assume a single large database transaction is the only way to ensure correctness.
 
-Hãy xác định consistency requirement:
+Identify the consistency requirement:
 
-| Nhu cầu nghiệp vụ | Hướng thiết kế cần xem xét |
+| Business Need | Design Direction to Consider |
 |---|---|
-| Một invariant thuộc một aggregate/module | Thực hiện và commit trong module owner |
-| Consumer chỉ cần biết một fact sau khi provider hoàn tất | Domain event và xử lý downstream |
-| Nhiều bước có thể retry độc lập | Workflow/process manager với trạng thái tiến trình |
-| Bước sau thất bại cần hoàn tác nghiệp vụ trước | Compensating action hoặc saga |
-| Event không được mất khi process dừng | Transactional publication, outbox hoặc cơ chế registry phù hợp |
+| An invariant belongs to one aggregate/module | Execute and commit within the owner module |
+| Consumer only needs to know a fact after provider finishes | Domain event and downstream processing |
+| Multiple steps can be retried independently | Workflow/process manager with progress state |
+| Failure in a later step requires undoing an earlier business action | Compensating action or saga |
+| Events must not be lost if the process stops | Transactional publication, outbox, or an appropriate registry mechanism |
 
-Nếu một thiết kế chỉ chạy đúng khi hai module cùng cập nhật bảng của nhau trong một transaction, đó là dấu hiệu cần review ownership. Có thể hai phần nên ở cùng module, hoặc cần một workflow với consistency model được công bố rõ.
+If a design only works correctly when two modules update each other's tables in a single transaction, that is a sign to review ownership. Either the two parts belong in the same module, or a workflow with an explicitly documented consistency model is needed.
 
-## 11. Chuyển quyết định thiết kế thành package Spring Modulith
+## 11. Turn Design Decisions into Spring Modulith Packages
 
-Sau khi review trách nhiệm và dependency, ánh xạ module candidate vào package con trực tiếp của application root:
+After reviewing responsibilities and dependencies, map module candidates to direct subpackages of the application root:
 
 ~~~text
 com.acme.shop
@@ -406,9 +406,9 @@ com.acme.shop
     └── internal
 ~~~
 
-Với detection strategy mặc định direct-subpackages, Spring Modulith nhận diện catalog, customer, orders, inventory và payment thành application module. Package con được tổ chức theo API và implementation của từng module.
+With the default direct-subpackages detection strategy, Spring Modulith recognizes `catalog`, `customer`, `orders`, `inventory`, and `payment` as application modules. Subpackages are organized according to each module's API and implementation.
 
-Ví dụ, package metadata của orders:
+For example, package metadata for `orders`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -420,14 +420,14 @@ Ví dụ, package metadata của orders:
 package com.acme.shop.orders;
 ~~~
 
-Định nghĩa event contract:
+Defining the event contract:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ~~~
 
-Module inventory có thể chỉ cho phép phụ thuộc event contract của orders:
+The `inventory` module can restrict itself to only depend on `orders`'s event contract:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -436,7 +436,7 @@ Module inventory có thể chỉ cho phép phụ thuộc event contract của or
 package com.acme.shop.inventory;
 ~~~
 
-Module payment có thể dùng cùng event contract nếu nghiệp vụ xác định nó bắt đầu xử lý khi đơn được tạo:
+The `payment` module can use the same event contract if the business determines it begins processing when an order is created:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -445,11 +445,11 @@ Module payment có thể dùng cùng event contract nếu nghiệp vụ xác đ�
 package com.acme.shop.payment;
 ~~~
 
-Hãy nhớ rằng allowedDependencies giới hạn dependency đi ra của module được khai báo. Nó không khóa các module khác phụ thuộc vào API của module đó. Public API vẫn cần được thiết kế và review theo hướng ownership.
+Remember that `allowedDependencies` restricts the outgoing dependencies of the declared module. It does not block other modules from depending on that module's API. Public APIs still need to be designed and reviewed from an ownership perspective.
 
-## 12. Kiểm chứng thiết kế bằng ApplicationModules
+## 12. Verify the Design with ApplicationModules
 
-Sau khi package và metadata đã được tạo, dùng ApplicationModules để kiểm tra module model:
+Once packages and metadata are in place, use `ApplicationModules` to verify the module model:
 
 ~~~java
 package com.acme.shop;
@@ -466,15 +466,15 @@ class ApplicationModuleArchitectureTests {
 }
 ~~~
 
-Verification kiểm tra dependency graph và các quy tắc module như:
+Verification checks the dependency graph and module rules such as:
 
-- Không có dependency cycle.
-- Module đóng chỉ được truy cập API được công khai của module khác.
-- Dependency tuân thủ allowedDependencies nếu module đã khai báo allowlist.
+- No dependency cycles.
+- Closed modules only access exposed APIs of other modules.
+- Dependencies conform to `allowedDependencies` if the module declared an allowlist.
 
-Nếu verification thất bại, đừng chỉ thêm dependency vào allowlist. Hãy xác định xem dependency đó có phản ánh một quan hệ nghiệp vụ cần thiết hay consumer đang truy cập nhầm implementation. Mỗi lần mở thêm một API nên có lý do và owner rõ ràng.
+If verification fails, do not simply add the dependency to the allowlist. Determine whether that dependency reflects a necessary business relationship or whether the consumer is accidentally accessing internal implementation. Every newly exposed API should have a clear reason and owner.
 
-Module integration test có thể kiểm tra module độc lập với dependency được mock hoặc bootstrap theo nhu cầu:
+Module integration tests can test a module independently with dependencies mocked or bootstrapped as needed:
 
 ~~~java
 package com.acme.shop.orders;
@@ -487,70 +487,70 @@ class OrdersModuleTests {
 
     @Test
     void startsOrdersModuleInIsolation() {
-        // Thêm assertion cho use case của orders.
+        // Add assertions for orders use cases.
     }
 }
 ~~~
 
-Architecture test kiểm tra cấu trúc. Module integration test kiểm tra hành vi của capability. Cả hai cùng bảo vệ quyết định boundary sau khi review.
+Architecture tests verify structure. Module integration tests verify capability behavior. Both protect boundary decisions after the review.
 
-## 13. Dấu hiệu ranh giới cần xem lại
+## 13. Signs a Boundary Needs Re-evaluation
 
-| Dấu hiệu | Vấn đề có thể có | Câu hỏi review |
+| Sign | Possible Issue | Review Question |
 |---|---|---|
-| Một module có controller, service và repository của nhiều capability | Module được chia theo tầng kỹ thuật | Mỗi capability sở hữu invariant nào? |
-| Nhiều module ghi cùng một entity hoặc bảng | Ownership không rõ | Ai là owner duy nhất của trạng thái? |
-| Consumer import repository hoặc persistence entity của provider | Coupling vào implementation | Consumer cần contract nghiệp vụ nào? |
-| Hai module phụ thuộc lẫn nhau | Dependency cycle | Có thể xác định một owner và chuyển giao tiếp thành một chiều không? |
-| Một module có nhiều public class không liên quan | API quá rộng hoặc module quá lớn | Những class nào thật sự là hợp đồng cho consumer? |
-| Module có nhiều dependency để hoàn tất một use case đơn giản | Capability bị chia quá vụn hoặc orchestration chưa rõ | Những phần nào cùng bảo vệ một invariant? |
-| Package common chứa quy tắc giá, đơn hàng hoặc tồn kho | Business ownership bị che khuất | Quy tắc đó thuộc capability nào? |
-| Mọi module đều dùng chung một entity graph | Shared model gây coupling | Có thể dùng ID, DTO hoặc event contract không? |
-| Một module OPEN kéo dài mà không có kế hoạch đóng | Boundary chưa được siết | Consumer nào còn cần package nội bộ và vì sao? |
-| Test của một module cần khởi động hầu hết ứng dụng | Module có nhiều phụ thuộc hoặc test chưa cô lập | Dependency nào có thể thay bằng contract hoặc test double? |
+| One module contains controllers, services, and repositories for multiple capabilities | Module is split by technical layer | Which invariant does each capability own? |
+| Multiple modules write to the same entity or table | Unclear ownership | Who is the single owner of the state? |
+| Consumer imports provider's repository or persistence entity | Coupling to implementation | Which business contract does the consumer need? |
+| Two modules depend on each other | Dependency cycle | Can one owner be identified and communication made one-way? |
+| One module has many unrelated public classes | API too broad or module too large | Which classes are truly contracts for consumers? |
+| A module has many dependencies to complete a simple use case | Capability split too finely or unclear orchestration | Which parts protect the same invariant together? |
+| A `common` package contains pricing, order, or inventory rules | Business ownership obscured | Which capability does that rule belong to? |
+| Every module shares a single entity graph | Shared model causes coupling | Can IDs, DTOs, or event contracts be used instead? |
+| A module remains `OPEN` long-term without a plan to close | Boundary not yet tightened | Which consumers still need internal packages and why? |
+| Tests for one module require booting almost the entire application | Module has too many dependencies or tests are not isolated | Which dependencies can be replaced by contracts or test doubles? |
 
-Không phải dấu hiệu nào cũng đồng nghĩa phải tách module. Một module lớn có thể hợp lý nếu nó sở hữu một capability rộng và các invariant liên quan. Mục tiêu là giải thích được quyết định bằng trách nhiệm, ownership và thay đổi thực tế.
+Not every sign means you must split a module. A large module can be reasonable if it owns a broad capability and related invariants. The goal is to explain the decision through responsibilities, ownership, and actual changes.
 
-## 14. Review một đề xuất boundary theo cấu trúc
+## 14. Review a Boundary Proposal Systematically
 
-Khi nhận một bản thiết kế, hãy review theo thứ tự sau:
+When receiving a design proposal, review it in the following order:
 
-### Trách nhiệm
+### Responsibilities
 
-- Mỗi module có một mô tả trách nhiệm rõ ràng không?
-- Mô tả có dùng ngôn ngữ nghiệp vụ không?
-- Có module nào chỉ được định nghĩa bằng công nghệ hoặc tầng kỹ thuật không?
+- Does each module have a clear responsibility statement?
+- Does the description use business language?
+- Is any module defined solely by technology or technical layer?
 
 ### Ownership
 
-- Mỗi aggregate, entity và invariant có owner không?
-- Module khác có cập nhật dữ liệu của owner trực tiếp không?
-- Có snapshot hoặc contract phù hợp khi dữ liệu cần được dùng ở nơi khác không?
+- Does every aggregate, entity, and invariant have an owner?
+- Do other modules update the owner's data directly?
+- Are snapshots or appropriate contracts used when data is needed elsewhere?
 
-### API và dependency
+### APIs and Dependencies
 
-- Mỗi dependency có mục đích nghiệp vụ rõ không?
-- Consumer có dùng public API/named interface thay vì implementation không?
-- Dependency direction có nhất quán và không có cycle không?
-- Allowlist có phản ánh dependency thực sự cần thiết không?
+- Does every dependency have a clear business purpose?
+- Do consumers use public APIs/named interfaces instead of implementation?
+- Is the dependency direction consistent and cycle-free?
+- Does the allowlist reflect truly necessary dependencies?
 
-### Consistency và vận hành
+### Consistency and Operations
 
-- Transaction boundary có bảo vệ đúng invariant không?
-- Event có thể bị phát lặp hoặc consumer xử lý chậm không?
-- Retry, idempotency và compensating action đã được xác định khi cần chưa?
-- Có yêu cầu không được mất event hoặc cần audit trail không?
+- Do transaction boundaries properly protect invariants?
+- Can events be published multiple times or processed slowly by consumers?
+- Have retries, idempotency, and compensating actions been defined where needed?
+- Are there requirements not to lose events or to maintain an audit trail?
 
-### Kiểm chứng
+### Verification
 
-- Module model có được tạo từ đúng application root không?
-- ApplicationModules.verify() có chạy trong test không?
-- Có module integration test cho các capability quan trọng không?
-- Tên package, named interface và allowedDependencies có khớp bản thiết kế không?
+- Is the module model built from the correct application root?
+- Does `ApplicationModules.verify()` run in tests?
+- Are there module integration tests for critical capabilities?
+- Do package names, named interfaces, and `allowedDependencies` match the design?
 
-## 15. Ví dụ review: service đặt hàng đang làm quá nhiều việc
+## 15. Review Example: An Ordering Service Doing Too Much
 
-Giả sử OrderService hiện tại:
+Suppose the current `OrderService` looks like this:
 
 ~~~java
 public class OrderService {
@@ -575,25 +575,25 @@ public class OrderService {
 }
 ~~~
 
-Vấn đề thiết kế:
+Design issues:
 
-- OrderService đọc trực tiếp repository của customer và catalog.
-- Orders cập nhật tồn kho do inventory sở hữu.
-- Orders tạo payment record do payment sở hữu.
-- Một service điều phối nhiều invariant và nhiều persistence model.
-- Test cho orders phải biết schema hoặc repository của nhiều capability.
+- `OrderService` directly reads repositories from `customer` and `catalog`.
+- `orders` updates inventory owned by `inventory`.
+- `orders` creates a payment record owned by `payment`.
+- One service coordinates multiple invariants and multiple persistence models.
+- Tests for `orders` must know the schemas or repositories of multiple capabilities.
 
-Đề xuất sau review:
+Post-review proposal:
 
-1. Customer công khai CustomerCheckoutProfile qua customer::api.
-2. Catalog công khai ProductOffering qua catalog::api.
-3. Orders dùng hai API để xác minh đầu vào và lưu snapshot vào Order.
-4. Orders phát OrderPlaced sau khi đơn được tạo.
-5. Inventory nhận OrderPlaced và quản lý reservation.
-6. Payment nhận OrderPlaced và quản lý payment attempt.
-7. Một workflow theo dõi kết quả inventory/payment nếu nghiệp vụ chỉ xác nhận đơn sau khi các bước này hoàn tất.
+1. `customer` exposes `CustomerCheckoutProfile` via `customer::api`.
+2. `catalog` exposes `ProductOffering` via `catalog::api`.
+3. `orders` uses both APIs to validate input and store snapshots in `Order`.
+4. `orders` publishes `OrderPlaced` after the order is created.
+5. `inventory` receives `OrderPlaced` and manages reservations.
+6. `payment` receives `OrderPlaced` and manages payment attempts.
+7. A workflow tracks inventory/payment outcomes if the business only confirms the order after these steps complete.
 
-OrderService sau khi chỉnh sửa có thể tập trung vào ownership của đơn:
+After refactoring, `OrderService` can focus on order ownership:
 
 ~~~java
 public class OrderService {
@@ -631,44 +631,44 @@ public class OrderService {
 }
 ~~~
 
-Đây là minh họa cấu trúc trách nhiệm, không phải implementation hoàn chỉnh. Khi dùng event, cần xác định rõ lúc nào OrderPlaced được phát so với transaction commit và cách bảo đảm publication. Nếu order chỉ được xem là hợp lệ sau khi inventory giữ hàng và payment thành công, workflow cần theo dõi các kết quả đó trước khi chuyển trạng thái cuối cùng.
+This illustrates responsibility structure, not a complete implementation. When using events, clearly determine when `OrderPlaced` is published relative to transaction commit and how publication is guaranteed. If an order is only considered valid after `inventory` reserves stock and `payment` succeeds, a workflow must track those results before transitioning to the final status.
 
-## 16. Ghi lại quyết định boundary để nhóm có thể duy trì
+## 16. Record Boundary Decisions for the Team to Maintain
 
-Một review tốt nên tạo ra một quyết định có thể đọc lại khi hệ thống thay đổi. Có thể ghi theo mẫu:
+A good review should produce a decision record that can be revisited as the system evolves. You can record it using this template:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Module candidate | Tên module và capability |
-| Responsibility | Một hoặc hai câu mô tả trách nhiệm |
-| Owned concepts | Aggregate, entity, dữ liệu và invariant thuộc module |
-| Public contracts | API, named interface hoặc event được công khai |
-| Allowed dependencies | Các module/interface mà module được phép sử dụng |
-| Consumers | Những module sử dụng hợp đồng |
-| Consistency | Transaction, event timing, retry và eventual consistency |
-| Alternatives | Các cách chia khác đã cân nhắc |
-| Consequences | Trade-off, rủi ro và hướng tiến hóa |
-| Verification | Architecture test và module test cần có |
+| Module candidate | Module name and capability |
+| Responsibility | One or two sentences describing responsibility |
+| Owned concepts | Aggregates, entities, data, and invariants belonging to the module |
+| Public contracts | Exposed APIs, named interfaces, or events |
+| Allowed dependencies | Modules/interfaces the module is permitted to use |
+| Consumers | Modules that use the contracts |
+| Consistency | Transactions, event timing, retries, and eventual consistency |
+| Alternatives | Other partitioning options considered |
+| Consequences | Trade-offs, risks, and evolution direction |
+| Verification | Required architecture tests and module tests |
 
-Ví dụ quyết định ngắn:
+Short decision example:
 
 ~~~text
 Module: inventory
-Responsibility: Quản lý lượng hàng có thể bán và reservation.
+Responsibility: Manage sellable stock quantities and reservations.
 Owned concepts: StockItem, Reservation, AvailableQuantity.
-Public contracts: InventoryAvailability API nếu consumer cần truy vấn đồng bộ.
+Public contracts: InventoryAvailability API if consumers need synchronous queries.
 Incoming contracts: orders::events / OrderPlaced.
 Outgoing dependencies: orders::events.
-Consistency: Reservation được xử lý sau khi OrderPlaced được công bố;
-consumer cần idempotency theo orderId.
-Verification: inventory không truy cập orders ngoài named interface events.
+Consistency: Reservations are processed after OrderPlaced is published;
+consumers need idempotency by orderId.
+Verification: inventory does not access orders outside the events named interface.
 ~~~
 
-Ghi lại cả quyết định chưa hoàn tất. Nếu nhóm chưa biết một quy tắc thuộc catalog hay pricing, hãy ghi rõ bằng chứng còn thiếu và người chịu trách nhiệm xác minh. Đừng biến giả định thành ranh giới cứng khi chưa hiểu nghiệp vụ.
+Record incomplete decisions as well. If the team does not yet know whether a rule belongs to `catalog` or `pricing`, note the missing evidence and who is responsible for verifying it. Do not turn assumptions into rigid boundaries before understanding the business.
 
-## 17. Bài tập design review
+## 17. Design Review Exercise
 
-Một hệ thống đặt vé hiện có các package:
+A ticket booking system currently has these packages:
 
 ~~~text
 com.acme.booking
@@ -679,60 +679,60 @@ com.acme.booking
 └── integration
 ~~~
 
-Các chức năng hiện tại:
+Current features:
 
-- Quản lý sự kiện, địa điểm, sơ đồ ghế và giá vé.
-- Quản lý hồ sơ người mua.
-- Giữ ghế trong một khoảng thời gian.
-- Tạo booking và tính tổng tiền.
-- Thu tiền và hoàn tiền.
-- Gửi vé điện tử sau khi booking được xác nhận.
+- Manage events, venues, seat maps, and ticket prices.
+- Manage buyer profiles.
+- Hold seats for a period of time.
+- Create bookings and calculate totals.
+- Collect payments and issue refunds.
+- Send e-tickets after a booking is confirmed.
 
-Hãy thực hiện review:
+Perform a review:
 
-1. Viết trách nhiệm nghiệp vụ cho từng capability candidate.
-2. Gán owner cho Event, Seat, SeatHold, Booking, Payment và Ticket.
-3. Liệt kê invariant quan trọng của từng owner.
-4. Xác định API cần trả lời đồng bộ và event có thể công bố sau khi một fact xảy ra.
-5. Vẽ dependency graph theo hướng code và kiểm tra cycle.
-6. Đề xuất package tree Spring Modulith.
-7. Viết allowedDependencies cho các module có dependency đi ra.
-8. Liệt kê các test architecture và module cần có.
+1. Write the business responsibility for each capability candidate.
+2. Assign owners for `Event`, `Seat`, `SeatHold`, `Booking`, `Payment`, and `Ticket`.
+3. List the key invariants for each owner.
+4. Identify APIs requiring synchronous responses and events that can be published after a fact occurs.
+5. Draw the code-level dependency graph and check for cycles.
+6. Propose the Spring Modulith package tree.
+7. Write `allowedDependencies` for modules with outgoing dependencies.
+8. List the necessary architecture and module tests.
 
-Một hướng phân ranh giới có thể là:
+One possible boundary direction could be:
 
 | Module | Ownership |
 |---|---|
-| eventcatalog | Event, venue, seat map và chính sách giá |
-| customers | Hồ sơ người mua |
-| bookings | Booking, trạng thái booking và snapshot giá |
-| seating | Seat hold, thời hạn giữ và trạng thái ghế |
-| payments | Payment attempt, capture và refund |
-| ticketing | Ticket được phát hành sau khi booking đủ điều kiện |
+| eventcatalog | Event, venue, seat map, and pricing policy |
+| customers | Buyer profiles |
+| bookings | Booking, booking status, and price snapshot |
+| seating | Seat hold, hold expiration, and seat status |
+| payments | Payment attempt, capture, and refund |
+| ticketing | Ticket issued after booking meets conditions |
 
-Đây chỉ là giả thuyết. Module eventcatalog quản lý các sự kiện được mở bán; domain event như BookingConfirmed là một thông điệp tích hợp do module sở hữu nghiệp vụ phát ra. Nếu SeatHold và Booking phải bảo vệ một invariant đồng bộ trong cùng transaction, hãy cân nhắc đặt chúng gần nhau hơn hoặc thiết kế một quy trình giữ chỗ có trạng thái rõ ràng. Nếu ticketing chỉ tạo vé từ sự kiện BookingConfirmed, nó có thể là consumer riêng. Hãy giải thích bằng ownership và consistency thay vì chỉ dựa trên tên.
+This is only a hypothesis. The `eventcatalog` module manages events open for sale; domain events like `BookingConfirmed` are integration messages emitted by the module owning the business process. If `SeatHold` and `Booking` must protect a synchronous invariant within the same transaction, consider placing them closer together or designing a reservation process with explicit state. If `ticketing` only creates tickets from the `BookingConfirmed` event, it can be a separate consumer. Explain using ownership and consistency rather than relying solely on names.
 
-## 18. Checklist kết thúc design review
+## 18. Design Review Completion Checklist
 
-- [ ] Mỗi module có một capability và responsibility statement rõ ràng.
-- [ ] Không có module nào chỉ được định nghĩa bằng controller, service hoặc repository.
-- [ ] Mỗi aggregate, dữ liệu và invariant có owner cụ thể.
-- [ ] Các module không cập nhật trực tiếp persistence model của nhau.
-- [ ] Consumer chỉ dùng public API hoặc named interface cần thiết.
-- [ ] Event contract có owner, ý nghĩa nghiệp vụ và dữ liệu đủ dùng.
-- [ ] Dependency graph không có cycle hoặc có lý do được ghi nhận cho ngoại lệ.
-- [ ] allowedDependencies phản ánh đúng các dependency đi ra.
-- [ ] Transaction và consistency model phù hợp với invariant.
-- [ ] Workflow liên module có retry, idempotency hoặc bù trừ khi cần.
-- [ ] Module package được phát hiện đúng từ application root.
-- [ ] ApplicationModules.verify() được thực thi trong architecture test.
-- [ ] Các quyết định, trade-off và câu hỏi chưa giải quyết được ghi lại.
+- [ ] Each module has a clear capability and responsibility statement.
+- [ ] No module is defined solely by controller, service, or repository.
+- [ ] Every aggregate, piece of data, and invariant has a specific owner.
+- [ ] Modules do not directly update each other's persistence models.
+- [ ] Consumers only use the public APIs or named interfaces they need.
+- [ ] Event contracts have an owner, business meaning, and sufficient data.
+- [ ] The dependency graph is acyclic or has documented rationale for exceptions.
+- [ ] `allowedDependencies` accurately reflects outgoing dependencies.
+- [ ] Transaction and consistency models align with invariants.
+- [ ] Cross-module workflows have retries, idempotency, or compensation where needed.
+- [ ] Module packages are properly detected from the application root.
+- [ ] `ApplicationModules.verify()` is executed in architecture tests.
+- [ ] Decisions, trade-offs, and unresolved questions are documented.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Hãy xác định module boundary từ trách nhiệm nghiệp vụ, invariant và quyền sở hữu dữ liệu. Một module nên gom những phần có cohesion cao và công khai hợp đồng nhỏ cho consumer. Quy trình nghiệp vụ có thể đi qua nhiều module; workflow điều phối chúng mà không lấy quyền sở hữu dữ liệu của từng capability. Trong Spring Modulith, package cấp module thể hiện boundary, named interface công khai các API con, allowedDependencies giới hạn dependency đi ra và ApplicationModules.verify() kiểm tra dependency graph. Design review chỉ hoàn tất khi nhóm giải thích được vì sao mỗi module tồn tại, dữ liệu nào thuộc về nó, ai được phép phụ thuộc vào nó và consistency được bảo đảm như thế nào.
+Define module boundaries from business responsibilities, invariants, and data ownership. A module should group cohesive parts and expose a small contract to consumers. Business processes can span multiple modules; workflows coordinate them without taking over data ownership of each capability. In Spring Modulith, module-level packages represent boundaries, named interfaces expose sub-APIs, `allowedDependencies` restricts outgoing dependencies, and `ApplicationModules.verify()` validates the dependency graph. A design review is only complete when the team can explain why each module exists, what data belongs to it, who is allowed to depend on it, and how consistency is guaranteed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals and Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

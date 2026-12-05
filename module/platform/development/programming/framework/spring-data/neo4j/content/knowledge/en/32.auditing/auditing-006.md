@@ -1,50 +1,50 @@
-# Lấy người thao tác từ ngữ cảnh bảo mật đồng bộ hoặc reactive
+# Retrieving the Actor from Synchronous or Reactive Security Context
 
-Spring Data Neo4j (SDN) có thể tự điền người tạo và người sửa entity thông qua `@CreatedBy` và `@LastModifiedBy`. Để biết ai đang thao tác, auditing cần một nguồn cung cấp auditor. Trong ứng dụng dùng Spring Security, nguồn đó thường đọc `Authentication` từ `SecurityContextHolder` ở luồng đồng bộ hoặc từ `ReactiveSecurityContextHolder` trong luồng reactive.
+Spring Data Neo4j (SDN) can automatically populate the entity creator and modifier through `@CreatedBy` and `@LastModifiedBy`. To know who is performing the operation, auditing needs an auditor provider. In applications using Spring Security, that provider typically reads `Authentication` from `SecurityContextHolder` in synchronous flows or from `ReactiveSecurityContextHolder` in reactive flows.
 
-Hai mô hình lấy ngữ cảnh này có cách hoạt động khác nhau. Ứng dụng imperative dùng `AuditorAware<T>` trả `Optional<T>`; ứng dụng reactive dùng `ReactiveAuditorAware<T>` trả `Mono<T>`. Chọn đúng SPI giúp SDN ghi nhận danh tính người dùng trong lúc lưu node hoặc relationship đã được mapping, mà không phải truyền tên người thao tác qua từng phương thức repository.
+These two context retrieval models work differently. Imperative applications use `AuditorAware<T>` returning `Optional<T>`; reactive applications use `ReactiveAuditorAware<T>` returning `Mono<T>`. Choosing the right SPI lets SDN record the user's identity while saving mapped nodes or relationships, without having to pass the actor's name through every repository method.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ví dụ dùng entity `Document` để ghi nhận người tạo, người sửa và thời điểm thay đổi, sau đó triển khai auditor cho cả Spring MVC và WebFlux.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer via node entities, relationships, repositories, and Cypher. Examples use a `Document` entity to record creator, modifier, and change timestamps, then implement auditors for both Spring MVC and WebFlux.
 
-## 1. Auditor trong Spring Data Auditing là gì?
+## 1. What Is an Auditor in Spring Data Auditing?
 
-Auditor là người dùng hoặc tiến trình đang thực hiện thao tác ghi. Spring Data định nghĩa hai SPI để ứng dụng cung cấp danh tính đó:
+An auditor is the user or process performing a write operation. Spring Data defines two SPIs for applications to supply that identity:
 
-| Hạ tầng | SPI | Giá trị trả về | Nguồn ngữ cảnh Spring Security |
+| Infrastructure | SPI | Return Type | Spring Security Context Source |
 |---|---|---|---|
-| Đồng bộ (imperative) | `AuditorAware<T>` | `Optional<T>` | `SecurityContextHolder` |
+| Synchronous (imperative) | `AuditorAware<T>` | `Optional<T>` | `SecurityContextHolder` |
 | Reactive | `ReactiveAuditorAware<T>` | `Mono<T>` | `ReactiveSecurityContextHolder` |
 
-Kiểu `T` phải tương thích với kiểu của property được đánh dấu `@CreatedBy` và `@LastModifiedBy`. Ví dụ, nếu entity lưu ID người dùng dưới dạng `String`, hãy khai báo `AuditorAware<String>` hoặc `ReactiveAuditorAware<String>`.
+The type `T` must be compatible with the type of properties annotated with `@CreatedBy` and `@LastModifiedBy`. For example, if the entity stores user IDs as `String`, declare `AuditorAware<String>` or `ReactiveAuditorAware<String>`.
 
-Luồng xử lý tổng quát:
+General processing flow:
 
 ```mermaid
 flowchart TD
-    A[Request được Spring Security xác thực] --> B[Authentication]
-    B --> C{Loại ứng dụng}
+    A[Request authenticated by Spring Security] --> B[Authentication]
+    B --> C{Application type}
     C -->|Imperative| D[SecurityContextHolder]
     C -->|Reactive| E[ReactiveSecurityContextHolder]
     D --> F[AuditorAware]
     E --> G[ReactiveAuditorAware]
-    F --> H[Auditing callback của SDN]
+    F --> H[SDN auditing callback]
     G --> H
-    H --> I[Điền CreatedBy / LastModifiedBy]
-    I --> J[Persist entity vào Neo4j]
+    H --> I[Populate CreatedBy / LastModifiedBy]
+    I --> J[Persist entity to Neo4j]
 ```
 
-Auditing ghi nhận ai đã thực hiện thao tác. Nó không quyết định người đó có quyền sửa entity hay không; authorization vẫn phải được kiểm tra ở tầng bảo mật và nghiệp vụ.
+Auditing records who performed an operation. It does not decide whether that user has permission to modify the entity; authorization must still be enforced at the security and business layers.
 
-## 2. Khai báo trường audit trên entity
+## 2. Declaring Audit Fields on Entities
 
-Các annotation auditing thuộc Spring Data Commons:
+Auditing annotations belong to Spring Data Commons:
 
-- `@CreatedBy`: người tạo entity.
-- `@LastModifiedBy`: người sửa gần nhất.
-- `@CreatedDate`: thời điểm tạo.
-- `@LastModifiedDate`: thời điểm sửa gần nhất.
+- `@CreatedBy`: entity creator.
+- `@LastModifiedBy`: most recent modifier.
+- `@CreatedDate`: creation timestamp.
+- `@LastModifiedDate`: most recent modification timestamp.
 
-Ví dụ node `Document`:
+Example `Document` node:
 
 ```java
 import java.time.Instant;
@@ -82,19 +82,19 @@ public class Document {
         this.title = title;
     }
 
-    // Getter và setter được lược bỏ.
+    // Getters and setters omitted.
 }
 ```
 
-Ở đây auditor được lưu bằng chuỗi định danh, ví dụ `user-1042` hoặc subject của JWT. Không nên lưu toàn bộ object `Authentication`, token truy cập hay mật khẩu vào property Neo4j. Lưu ID ổn định giúp dữ liệu audit gọn và ít phụ thuộc vào cấu trúc Spring Security.
+Here, the auditor is stored as an identifier string, such as `user-1042` or a JWT subject. Avoid storing the entire `Authentication` object, access tokens, or passwords in Neo4j properties. Storing a stable ID keeps audit data compact and decoupled from Spring Security internals.
 
-Các trường audit là dữ liệu do server quản lý. Không bind `createdBy`, `lastModifiedBy`, `createdAt` hoặc `lastModifiedAt` trực tiếp từ request DTO; nếu client có thể tự gửi các trường này, họ có thể giả mạo lịch sử thay đổi.
+Audit fields are server-managed data. Do not bind `createdBy`, `lastModifiedBy`, `createdAt`, or `lastModifiedAt` directly from request DTOs; if clients can submit these fields themselves, they could spoof change history.
 
-Nếu chỉ cần lưu người tạo/sửa, có thể chỉ dùng hai annotation `@CreatedBy` và `@LastModifiedBy`. Nếu chỉ theo dõi thời gian, không cần cung cấp `AuditorAware`; SDN dùng `DateTimeProvider` mặc định để điền các trường ngày giờ.
+If you only need to store creator/modifier, you can use just `@CreatedBy` and `@LastModifiedBy`. If you only track timestamps, no `AuditorAware` is required; SDN uses the default `DateTimeProvider` to populate date-time fields.
 
-## 3. Bật auditing cho ứng dụng đồng bộ
+## 3. Enabling Auditing for Synchronous Applications
 
-Trong cấu hình Spring, bật `@EnableNeo4jAuditing` và chỉ rõ bean `AuditorAware` bằng `auditorAwareRef`:
+In Spring configuration, enable `@EnableNeo4jAuditing` and specify the `AuditorAware` bean using `auditorAwareRef`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -106,11 +106,11 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Bean có tên `auditorProvider` phải tồn tại trong application context và triển khai `AuditorAware<T>`. Nếu không chỉ định `auditorAwareRef`, Spring Data sẽ tìm bean auditor theo quy tắc mặc định; khai báo tên tường minh giúp tránh nhầm lẫn khi ứng dụng có nhiều nguồn auditor.
+A bean named `auditorProvider` must exist in the application context and implement `AuditorAware<T>`. If `auditorAwareRef` is not specified, Spring Data looks up an auditor bean using default rules; specifying the name explicitly avoids ambiguity when an application has multiple auditor sources.
 
-## 4. Đọc người dùng từ SecurityContextHolder
+## 4. Reading the User from SecurityContextHolder
 
-Trong ứng dụng imperative, Spring Security lưu `SecurityContext` trong `SecurityContextHolder`. `Authentication` cung cấp thông tin về principal hiện tại.
+In imperative applications, Spring Security stores the `SecurityContext` in `SecurityContextHolder`. `Authentication` provides details about the current principal.
 
 ```java
 import java.util.Optional;
@@ -143,30 +143,30 @@ public class SecurityAuditorAware implements AuditorAware<String> {
 }
 ```
 
-`Authentication.getName()` trả về tên định danh của principal. Với `UserDetails` thông thường, giá trị này thường là username; với `JwtAuthenticationToken`, nó thường là claim `sub`. Nếu hệ thống có ID người dùng bất biến riêng, hãy lấy ID đó từ custom principal thay cho username có thể thay đổi.
+`Authentication.getName()` returns the identifier name of the principal. For standard `UserDetails`, this value is usually the username; for `JwtAuthenticationToken`, it is usually the `sub` claim. If the system has its own immutable user ID, extract that ID from the custom principal instead of a mutable username.
 
-### 4.1. Vì sao phải loại AnonymousAuthenticationToken?
+### 4.1. Why Exclude AnonymousAuthenticationToken?
 
-Không nên chỉ kiểm tra `Authentication.isAuthenticated()`. `AnonymousAuthenticationToken` có thể báo `isAuthenticated() == true` dù request chưa đăng nhập bằng tài khoản thực. Nếu không loại anonymous token, audit có thể ghi một tên giả như `anonymousUser` thay vì người thao tác thực.
+Do not check only `Authentication.isAuthenticated()`. `AnonymousAuthenticationToken` can report `isAuthenticated() == true` even when the request has not logged in with a real account. Without excluding anonymous tokens, auditing could record a placeholder name like `anonymousUser` instead of a real actor.
 
-Nếu ứng dụng không bật anonymous authentication, điều kiện kiểm tra vẫn hữu ích vì nó làm rõ auditor chỉ đại diện cho principal đã được xác thực.
+Even if the application disables anonymous authentication, this check remains helpful because it explicitly states that the auditor represents an authenticated principal only.
 
-### 4.2. Khi không có SecurityContext
+### 4.2. When There Is No SecurityContext
 
-`Optional.empty()` có nghĩa auditor hiện tại không xác định. Trong trường hợp đó, auditing không có giá trị để ghi vào các trường `@CreatedBy` hoặc `@LastModifiedBy`; các trường này có thể giữ `null` hoặc giá trị hiện tại tùy trạng thái entity.
+`Optional.empty()` means the current auditor is undetermined. In that case, auditing has no value to write to `@CreatedBy` or `@LastModifiedBy`; those fields may remain `null` or keep their current values depending on entity state.
 
-Đừng tự động thay mọi trường hợp thiếu SecurityContext bằng một username chung như `admin`. Điều đó có thể làm mất dấu khác biệt giữa request chưa xác thực, job nền và thao tác do hệ thống thực hiện. Hãy chọn quy tắc theo nghiệp vụ:
+Do not automatically replace every missing `SecurityContext` with a generic username like `admin`. That can obscure the distinction between unauthenticated requests, background jobs, and system-initiated actions. Choose a rule based on business requirements:
 
-- Request cần đăng nhập: cấu hình security để chặn request trước khi gọi service ghi.
-- Job nền: dùng một auditor hệ thống có tên rõ như `system:nightly-import`.
-- Không chấp nhận thiếu auditor: fail fast bằng exception hoặc kiểm tra ở service trước khi persist.
-- Chấp nhận không có người thao tác: để `Optional.empty()` và cho phép trường audit rỗng.
+- Requests requiring login: configure security to reject requests before reaching the write service.
+- Background jobs: use a clearly named system auditor such as `system:nightly-import`.
+- Missing auditor unacceptable: fail fast with an exception or validate in the service before persisting.
+- Missing actor acceptable: return `Optional.empty()` and allow audit fields to remain empty.
 
-Nếu cần một fallback cụ thể cho tác vụ batch, có thể tạo bean auditor riêng hoặc đặt danh tính service trong security context của job. Không nên dùng fallback hệ thống chung cho mọi request web.
+If a specific fallback is needed for batch tasks, you can create a dedicated auditor bean or establish a service identity in the job's security context. Avoid using a global system fallback for all web requests.
 
-## 5. Bật auditing cho ứng dụng reactive
+## 5. Enabling Auditing for Reactive Applications
 
-Với WebFlux và reactive repositories/template, dùng `@EnableReactiveNeo4jAuditing`:
+For WebFlux and reactive repositories/template, use `@EnableReactiveNeo4jAuditing`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -178,11 +178,11 @@ public class ReactiveNeo4jAuditingConfiguration {
 }
 ```
 
-Bean được tham chiếu phải triển khai `ReactiveAuditorAware<T>`. SPI này trả về `Mono<T>` để việc lấy auditor là một phần của reactive pipeline, thay vì đọc trạng thái từ thread-local.
+The referenced bean must implement `ReactiveAuditorAware<T>`. This SPI returns `Mono<T>` so retrieving the auditor is part of the reactive pipeline rather than reading thread-local state.
 
-## 6. Đọc người dùng từ ReactiveSecurityContextHolder
+## 6. Reading the User from ReactiveSecurityContextHolder
 
-Trong ứng dụng reactive, Spring Security lưu `SecurityContext` trong Reactor Context. Dùng `ReactiveSecurityContextHolder.getContext()` để truy xuất nó:
+In reactive applications, Spring Security stores the `SecurityContext` in the Reactor Context. Use `ReactiveSecurityContextHolder.getContext()` to access it:
 
 ```java
 import org.springframework.data.domain.ReactiveAuditorAware;
@@ -215,33 +215,33 @@ public class ReactiveSecurityAuditorAware
 }
 ```
 
-Khi không có security context hoặc principal không hợp lệ, publisher hoàn tất rỗng. Khi có người dùng hợp lệ, publisher phát ra một ID auditor. SDN gọi SPI này trong quá trình reactive auditing trước khi entity được ghi.
+When there is no security context or the principal is invalid, the publisher completes empty. When a valid user is present, the publisher emits an auditor ID. SDN invokes this SPI during reactive auditing before the entity is written.
 
-Không dùng `SecurityContextHolder.getContext()` trong ứng dụng reactive. `SecurityContextHolder` dựa trên chiến lược lưu context theo thread; reactive pipeline có thể đổi thread trong lúc xử lý. `ReactiveSecurityContextHolder` đọc context từ Reactor Context nên phù hợp với WebFlux và các toán tử Reactor.
+Do not use `SecurityContextHolder.getContext()` in reactive applications. `SecurityContextHolder` relies on a thread-bound storage strategy; reactive pipelines can switch threads during execution. `ReactiveSecurityContextHolder` reads the context from the Reactor Context, making it compatible with WebFlux and Reactor operators.
 
-## 7. Phân biệt hai cách lấy auditor
+## 7. Distinguishing the Two Auditor Approaches
 
-| Tiêu chí | Imperative | Reactive |
+| Criterion | Imperative | Reactive |
 |---|---|---|
 | SPI | `AuditorAware<String>` | `ReactiveAuditorAware<String>` |
-| Phương thức | `getCurrentAuditor()` | `getCurrentAuditor()` |
-| Kiểu trả về | `Optional<String>` | `Mono<String>` |
-| Nguồn security context | `SecurityContextHolder` | `ReactiveSecurityContextHolder` |
-| Ngữ cảnh | Thread-bound | Reactor Context |
-| Dùng với | `Neo4jRepository`, `Neo4jTemplate` | `ReactiveNeo4jRepository`, `ReactiveNeo4jTemplate` |
+| Method | `getCurrentAuditor()` | `getCurrentAuditor()` |
+| Return type | `Optional<String>` | `Mono<String>` |
+| Security context source | `SecurityContextHolder` | `ReactiveSecurityContextHolder` |
+| Context scope | Thread-bound | Reactor Context |
+| Used with | `Neo4jRepository`, `Neo4jTemplate` | `ReactiveNeo4jRepository`, `ReactiveNeo4jTemplate` |
 
-Chọn SPI theo stack persistence của use case. Không gọi API imperative trong callback reactive rồi kỳ vọng danh tính được truyền tự động qua các thread.
+Choose the SPI matching your persistence stack for the use case. Do not call imperative APIs inside reactive callbacks expecting identity to propagate automatically across threads.
 
-## 8. Principal có thể là UserDetails, JWT hoặc kiểu riêng
+## 8. Principal Can Be UserDetails, JWT, or a Custom Type
 
-`Authentication` không bắt buộc phải chứa một loại principal duy nhất. Principal có thể là:
+`Authentication` is not restricted to a single principal type. The principal can be:
 
-- `UserDetails` do `UserDetailsService` tạo.
-- `Jwt` hoặc `JwtAuthenticationToken` trong OAuth2 Resource Server.
-- Một custom principal do ứng dụng định nghĩa.
-- Một chuỗi hoặc kiểu principal khác do authentication provider cung cấp.
+- `UserDetails` created by `UserDetailsService`.
+- `Jwt` or `JwtAuthenticationToken` in an OAuth2 Resource Server.
+- A custom principal defined by the application.
+- A string or another principal type provided by the authentication provider.
 
-`Authentication.getName()` là cách tổng quát để lấy tên định danh. Nếu audit cần một ID nội bộ ổn định, hãy chuẩn hóa việc trích xuất principal trong một hàm riêng:
+`Authentication.getName()` is a general way to get an identifier name. If auditing requires a stable internal ID, standardize principal extraction in a dedicated helper method:
 
 ```java
 private String resolveAuditorId(Authentication authentication) {
@@ -255,41 +255,41 @@ private String resolveAuditorId(Authentication authentication) {
 }
 ```
 
-`AppUserPrincipal` ở đây là kiểu principal của ứng dụng, cần thay bằng class thực tế. Cách làm này tránh ép mọi principal thành `UserDetails` hoặc cast không an toàn khi ứng dụng hỗ trợ nhiều phương thức xác thực.
+Here, `AppUserPrincipal` is the application's principal type and should be replaced with your actual class. This approach avoids forcing every principal to be `UserDetails` or performing unsafe casts when the application supports multiple authentication mechanisms.
 
-Nếu cần tra cứu ID người dùng từ một dịch vụ khác, hãy cân nhắc chi phí và tính reactive của việc tra cứu. Trong `ReactiveAuditorAware`, truy vấn tra cứu phải trả `Mono<T>` và được nối trong pipeline; không gọi `.block()`.
+If you need to look up a user ID from another service, consider the lookup cost and reactivity. In `ReactiveAuditorAware`, the lookup query must return `Mono<T>` and be chained in the pipeline; do not call `.block()`.
 
-## 9. Ngữ cảnh bảo mật khi chạy tác vụ nền
+## 9. Security Context in Background Tasks
 
-Security context của request không tự động xuất hiện trong mọi tác vụ nền.
+A request's security context does not automatically appear in every background task.
 
-Với ứng dụng imperative:
+For imperative applications:
 
-- `SecurityContextHolder` thường dùng thread-local.
-- Khi chuyển công việc sang executor hoặc `@Async`, thread mới có thể không có context của request.
-- Nếu thực sự cần truyền security context, dùng cơ chế Spring Security như `DelegatingSecurityContextExecutor` hoặc cấu hình executor tương ứng.
-- Với scheduled job, nên định nghĩa actor hệ thống riêng thay vì giả lập người dùng web.
+- `SecurityContextHolder` normally uses thread-local storage.
+- When offloading work to an executor or `@Async`, the new thread may lack the request's context.
+- If you genuinely need to propagate the security context, use Spring Security utilities such as `DelegatingSecurityContextExecutor` or configure the executor accordingly.
+- For scheduled jobs, define a dedicated system actor instead of simulating a web user.
 
-Với ứng dụng reactive:
+For reactive applications:
 
-- Reactor Context đi cùng subscription qua các toán tử Reactor.
-- Không tự tạo subscription mới trong service chỉ để giữ security context.
-- Nếu tạo một publisher độc lập ngoài request flow, context của request có thể không có mặt.
-- Tác vụ nền nên gắn actor hệ thống tường minh trong context của chính tác vụ hoặc dùng một cơ chế auditor riêng.
+- Reactor Context travels with the subscription across Reactor operators.
+- Do not manually create a new subscription inside a service expecting the security context to carry over.
+- If creating an independent publisher outside the request flow, the request context may not be present.
+- Background tasks should attach an explicit system actor within their own task context or use a separate auditor mechanism.
 
-Nếu auditor trả rỗng trong một job nhưng không trong request web, hãy kiểm tra cách job được khởi chạy và nơi security context được thiết lập trước khi sửa entity mapping.
+If the auditor returns empty in a job while working in web requests, inspect how the job is launched and where the security context is established before changing entity mapping.
 
-## 10. Auditor được ghi ở thời điểm nào?
+## 10. When Is the Auditor Recorded?
 
-SDN sử dụng auditing callback trước khi entity được bind và persist. Khi lưu qua `Neo4jRepository` hoặc `Neo4jTemplate`, callback auditing có thể đọc auditor rồi cập nhật các property được đánh dấu:
+SDN uses auditing callbacks before the entity is bound and persisted. When saving via `Neo4jRepository` or `Neo4jTemplate`, the auditing callback reads the auditor and updates the annotated properties:
 
-| Thao tác | Trường thường được cập nhật |
+| Operation | Fields Typically Updated |
 |---|---|
-| Tạo entity mới | `@CreatedBy`, `@CreatedDate` |
-| Sửa entity đã tồn tại | `@LastModifiedBy`, `@LastModifiedDate` |
-| Tạo mới với `modifyOnCreate = true` | Có thể đồng thời điền trường last-modified |
+| Creating a new entity | `@CreatedBy`, `@CreatedDate` |
+| Modifying an existing entity | `@LastModifiedBy`, `@LastModifiedDate` |
+| Creating with `modifyOnCreate = true` | May also populate last-modified fields simultaneously |
 
-`modifyOnCreate` của `@EnableNeo4jAuditing` và `@EnableReactiveNeo4jAuditing` mặc định là `true`. Nếu không muốn điền `@LastModifiedBy` và `@LastModifiedDate` khi tạo mới, cấu hình `modifyOnCreate = false`:
+`modifyOnCreate` on `@EnableNeo4jAuditing` and `@EnableReactiveNeo4jAuditing` defaults to `true`. If you do not want `@LastModifiedBy` and `@LastModifiedDate` populated on creation, configure `modifyOnCreate = false`:
 
 ```java
 @Configuration
@@ -301,13 +301,13 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Các annotation ngày giờ có thể dùng kiểu như `Instant`, `LocalDateTime`, `long`, `Long`, `Date` hoặc `Calendar` theo hỗ trợ của Spring Data. Mặc định thời gian được lấy từ `CurrentDateTimeProvider`; có thể cấu hình `dateTimeProviderRef` nếu cần một nguồn thời gian riêng.
+Date-time annotations can use types such as `Instant`, `LocalDateTime`, `long`, `Long`, `Date`, or `Calendar` as supported by Spring Data. By default, timestamps come from `CurrentDateTimeProvider`; you can configure `dateTimeProviderRef` if a custom time source is needed.
 
-## 11. Raw Cypher không tự chạy entity auditing callback
+## 11. Raw Cypher Does Not Automatically Run Entity Auditing Callbacks
 
-Auditing callback gắn với vòng đời persist entity được SDN mapping. Nếu dùng `Neo4jClient` hoặc Neo4j Java Driver để tự viết Cypher `CREATE`, `MERGE` hoặc `SET`, không nên kỳ vọng `@CreatedBy` hay `@LastModifiedBy` tự được điền.
+Auditing callbacks are tied to the SDN-mapped entity persistence lifecycle. If you use `Neo4jClient` or the Neo4j Java Driver to manually write Cypher `CREATE`, `MERGE`, or `SET` statements, do not expect `@CreatedBy` or `@LastModifiedBy` to be populated automatically.
 
-Ví dụ với raw Cypher, hãy truyền auditor như một tham số rõ ràng:
+For example, with raw Cypher, pass the auditor as an explicit parameter:
 
 ```java
 neo4jClient.query("""
@@ -325,13 +325,13 @@ neo4jClient.query("""
     .run();
 ```
 
-`actorId` phải được lấy từ cùng một nguồn đáng tin cậy như `AuditorAware`/`ReactiveAuditorAware`, hoặc truyền từ một service đã xác định actor. Không nhận trực tiếp `actorId` tùy ý từ request body vì client có thể giả mạo người tạo/sửa.
+`actorId` must be obtained from the same trusted source as `AuditorAware`/`ReactiveAuditorAware`, or passed from a service that has resolved the actor. Do not accept an arbitrary `actorId` directly from a request body, as clients could spoof the creator or modifier.
 
-Nếu use case thường xuyên dùng raw Cypher để ghi entity, hãy đóng gói việc lấy auditor và bind tham số trong một service hoặc helper dùng chung để tránh các câu query quên trường audit.
+If a use case frequently uses raw Cypher to write entities, encapsulate auditor retrieval and parameter binding in a shared service or helper to prevent queries from omitting audit fields.
 
-## 12. Kiểm thử auditor đồng bộ
+## 12. Testing Synchronous Auditors
 
-Trong test imperative, đặt `Authentication` vào `SecurityContextHolder`, gọi repository save rồi đọc lại entity để kiểm tra audit fields:
+In imperative tests, set `Authentication` in `SecurityContextHolder`, invoke repository save, and reload the entity to verify audit fields:
 
 ```java
 import java.util.List;
@@ -368,11 +368,11 @@ void shouldStoreCurrentUserAsCreator() {
 }
 ```
 
-Đặt method trong test class có field `documentRepository` được inject và cấu hình Neo4j test. Luôn gọi `SecurityContextHolder.clearContext()` trong `finally` để không làm rò context sang test khác.
+Place the method in a test class with an injected `documentRepository` field and Neo4j test configuration. Always call `SecurityContextHolder.clearContext()` in `finally` to avoid leaking context to other tests.
 
-## 13. Kiểm thử auditor reactive
+## 13. Testing Reactive Auditors
 
-Trong reactive test, đưa authentication vào Reactor Context bằng `ReactiveSecurityContextHolder.withAuthentication(...)`:
+In reactive tests, attach the authentication to the Reactor Context using `ReactiveSecurityContextHolder.withAuthentication(...)`:
 
 ```java
 import java.util.List;
@@ -412,63 +412,63 @@ void shouldStoreCurrentUserAsCreator() {
 }
 ```
 
-Đặt method trong test class có reactive `documentRepository` được inject cùng reactive Neo4j test infrastructure và fixture database. `contextWrite(...)` gắn security context vào subscription; không đặt context vào `SecurityContextHolder` imperative rồi mong reactive auditing đọc được.
+Place the method in a test class with an injected reactive `documentRepository` alongside reactive Neo4j test infrastructure and a database fixture. `contextWrite(...)` attaches the security context to the subscription; do not set the context in imperative `SecurityContextHolder` expecting reactive auditing to read it.
 
-Nên kiểm thử thêm các trường hợp:
+Additional cases to test:
 
-- Không có authentication: auditor trả `Optional.empty()` hoặc `Mono.empty()`.
-- Authentication là anonymous: không ghi `anonymousUser` làm actor.
-- Principal có ID nội bộ: audit lưu ID đó thay cho display name.
-- Job nền: audit lưu actor hệ thống theo quy ước đã chọn.
-- Cập nhật entity: `@LastModifiedBy` đổi theo auditor hiện tại, còn `@CreatedBy` được giữ nguyên.
+- Missing authentication: auditor returns `Optional.empty()` or `Mono.empty()`.
+- Anonymous authentication: `anonymousUser` is not recorded as the actor.
+- Principal with internal ID: audit stores that ID instead of the display name.
+- Background job: audit stores the system actor per the chosen convention.
+- Updating an entity: `@LastModifiedBy` changes to the current auditor, while `@CreatedBy` stays unchanged.
 
-## 14. Lỗi thường gặp
+## 14. Common Issues
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Resolution |
 |---|---|---|
-| Quên bật `@EnableNeo4jAuditing` | Auditing infrastructure chưa được đăng ký | Thêm annotation vào configuration imperative |
-| Dùng `@EnableNeo4jAuditing` cho reactive stack | Đăng ký auditing infrastructure không phù hợp | Dùng `@EnableReactiveNeo4jAuditing` |
-| `auditorAwareRef` không khớp tên bean | Spring không tìm thấy auditor provider | Đồng bộ bean name và annotation reference |
-| Dùng `SecurityContextHolder` trong WebFlux | Context có thể không nằm trên thread hiện tại | Dùng `ReactiveSecurityContextHolder` |
-| Chỉ kiểm tra `isAuthenticated()` | Anonymous token có thể vẫn trả true | Loại `AnonymousAuthenticationToken` |
-| Principal không phải `UserDetails` | Cast principal sang kiểu cố định gây lỗi | Dùng `Authentication.getName()` hoặc resolver hỗ trợ nhiều principal |
-| Auditor rỗng trong `@Async` hoặc scheduled job | Context không được truyền sang tác vụ nền | Dùng security-context-aware executor hoặc actor hệ thống |
-| Ghi bằng `Neo4jClient` nhưng mong auditing tự chạy | Raw Cypher bỏ qua entity auditing callback | Bind actor và trường audit trực tiếp |
-| Lưu username có thể thay đổi | Audit cũ mất tính nhất quán định danh | Lưu immutable user ID hoặc JWT subject |
-| Dùng auditor như cơ chế phân quyền | Ghi nhận người thao tác không ngăn thao tác trái phép | Kiểm tra authorization riêng trước khi ghi |
+| Forgot to enable `@EnableNeo4jAuditing` | Auditing infrastructure not registered | Add annotation to imperative configuration |
+| Using `@EnableNeo4jAuditing` for reactive stack | Registers incompatible auditing infrastructure | Use `@EnableReactiveNeo4jAuditing` |
+| `auditorAwareRef` does not match bean name | Spring cannot find the auditor provider | Align bean name and annotation reference |
+| Using `SecurityContextHolder` in WebFlux | Context may not exist on the current thread | Use `ReactiveSecurityContextHolder` |
+| Checking only `isAuthenticated()` | Anonymous token can still return true | Exclude `AnonymousAuthenticationToken` |
+| Principal is not `UserDetails` | Casting principal to a fixed type throws an error | Use `Authentication.getName()` or a resolver supporting multiple principals |
+| Auditor empty in `@Async` or scheduled jobs | Context not propagated to background tasks | Use a security-context-aware executor or a system actor |
+| Writing with `Neo4jClient` expecting automatic auditing | Raw Cypher bypasses entity auditing callbacks | Bind actor and audit fields directly |
+| Storing mutable usernames | Historical audits lose identity consistency | Store immutable user ID or JWT subject |
+| Using auditor as an authorization mechanism | Recording the actor does not block unauthorized writes | Check authorization separately before writing |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- Entity có property đúng kiểu cho `@CreatedBy` và `@LastModifiedBy`.
-- Chọn `AuditorAware<T>` cho imperative hoặc `ReactiveAuditorAware<T>` cho reactive.
-- Bật `@EnableNeo4jAuditing` hoặc `@EnableReactiveNeo4jAuditing` tương ứng.
-- Khai báo `auditorAwareRef` khớp tên bean.
-- Đọc đúng nguồn context: `SecurityContextHolder` hoặc `ReactiveSecurityContextHolder`.
-- Loại anonymous và authentication không hợp lệ.
-- Lưu ID người dùng ổn định, không lưu token hoặc toàn bộ principal object.
-- Quy định rõ hành vi khi không có SecurityContext.
-- Gán actor hệ thống riêng cho job nền.
-- Không kỳ vọng raw Cypher tự kích hoạt auditing callback.
-- Kiểm thử tạo mới, cập nhật, anonymous, thiếu context và tác vụ nền.
-- Giữ authorization tách biệt với auditing.
+- Entity has properly typed properties for `@CreatedBy` and `@LastModifiedBy`.
+- Choose `AuditorAware<T>` for imperative or `ReactiveAuditorAware<T>` for reactive.
+- Enable `@EnableNeo4jAuditing` or `@EnableReactiveNeo4jAuditing` accordingly.
+- Declare `auditorAwareRef` matching the bean name.
+- Read from the proper context source: `SecurityContextHolder` or `ReactiveSecurityContextHolder`.
+- Exclude anonymous and unauthenticated authentications.
+- Store stable user IDs, not tokens or entire principal objects.
+- Explicitly define behavior when no `SecurityContext` is present.
+- Assign a dedicated system actor for background jobs.
+- Do not expect raw Cypher to automatically trigger auditing callbacks.
+- Test creation, update, anonymous, missing context, and background tasks.
+- Keep authorization separate from auditing.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. Thêm `@CreatedBy` và `@LastModifiedBy` vào entity `Document` với kiểu `String`.
-2. Viết `SecurityAuditorAware` lấy `Authentication.getName()` từ `SecurityContextHolder`.
-3. Bật `@EnableNeo4jAuditing` và cấu hình đúng `auditorAwareRef`.
-4. Viết test imperative đặt authentication, lưu document và kiểm tra `createdBy`.
-5. Tạo một anonymous authentication và xác nhận auditor trả rỗng.
-6. Viết `ReactiveSecurityAuditorAware` dùng `ReactiveSecurityContextHolder` và trả `Mono<String>`.
-7. Bật `@EnableReactiveNeo4jAuditing` và kiểm thử bằng `StepVerifier` cùng `contextWrite`.
-8. Tạo custom principal có `userId`; sửa resolver để lưu ID nội bộ thay cho username.
-9. Tạo scheduled job và xác định actor hệ thống cần ghi vào audit.
-10. Ghi một `AuditEvent` bằng `Neo4jClient`; bind `actorId` tường minh và giải thích vì sao callback auditing không tự chạy.
-11. Cập nhật một document bằng hai người dùng khác nhau; xác nhận `createdBy` giữ nguyên và `lastModifiedBy` đổi theo người sửa cuối.
+1. Add `@CreatedBy` and `@LastModifiedBy` of type `String` to a `Document` entity.
+2. Write `SecurityAuditorAware` reading `Authentication.getName()` from `SecurityContextHolder`.
+3. Enable `@EnableNeo4jAuditing` and configure `auditorAwareRef` properly.
+4. Write an imperative test setting authentication, saving a document, and checking `createdBy`.
+5. Create an anonymous authentication and verify the auditor returns empty.
+6. Write `ReactiveSecurityAuditorAware` using `ReactiveSecurityContextHolder` returning `Mono<String>`.
+7. Enable `@EnableReactiveNeo4jAuditing` and test using `StepVerifier` with `contextWrite`.
+8. Create a custom principal with `userId`; update the resolver to store the internal ID instead of the username.
+9. Create a scheduled job and determine the system actor to record in audits.
+10. Write an `AuditEvent` using `Neo4jClient`; bind `actorId` explicitly and explain why auditing callbacks do not run automatically.
+11. Update a document using two different users; verify `createdBy` remains unchanged and `lastModifiedBy` updates to the last modifier.
 
-Khi hoàn thành, bạn cần biết lấy danh tính từ security context đúng với mô hình đồng bộ hoặc reactive, cấu hình auditor cho SDN và kiểm tra trường hợp không có principal. Cần nhớ rằng auditing ghi nhận actor trong quá trình SDN persist entity; các câu Cypher tự viết phải chủ động truyền và ghi thông tin audit.
+Upon completion, you should know how to extract identity from the security context matching either the synchronous or reactive model, configure the auditor for SDN, and handle cases without a principal. Remember that auditing records the actor during SDN entity persistence; manually written Cypher queries must explicitly pass and record audit information.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — FAQ: How do I audit entities?](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — Auditing](https://docs.spring.io/spring-data/neo4j/reference/auditing.html)

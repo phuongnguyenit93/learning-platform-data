@@ -1,92 +1,92 @@
-# Kiểm thử các nhánh điều hướng mà vẫn giữ CSRF hoạt động
+# Testing Navigation Branches While Keeping CSRF Active
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security bảo vệ các request HTTP và trình duyệt bằng CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và quản lý phiên. Một form có thể dẫn người dùng đi qua nhiều nhánh: **mở trang, nhập sai, xem trước, xác nhận, chuyển sang trang thành công, đăng nhập lại, đăng xuất, quay lại hoặc mở nhiều tab**. Những nhánh này tạo ra nhiều HTTP request độc lập, mỗi request cần được xử lý đúng theo **method, cookie, authentication, authorization và CSRF token**.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security protects HTTP and browser requests using CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session management. A form can take a user through many navigation branches: **opening the page, validation failures, previewing, confirming, redirecting to a success page, re-logging in, logging out, navigating back, or opening multiple tabs**. Each branch produces independent HTTP requests, and every request must be handled accurately according to **method, cookies, authentication, authorization, and CSRF token**.
 
-Bài thuộc chương **CSRF và biểu mẫu**, tập trung cách **kiểm thử các nhánh điều hướng** chứ không chỉ kiểm thử “form POST thành công”. Mục tiêu là khẳng định đồng thời hai điều:
+This lesson belongs to the **CSRF and Forms** chapter and focuses on how to **test navigation branches** rather than only testing a "successful POST form." The goal is to prove two things simultaneously:
 
-1. **Request ghi dữ liệu không hợp lệ vẫn bị chặn**, dù người dùng tới endpoint qua redirect, từ một trang cũ hoặc từ một nhánh sau login.
-2. **Người dùng có request hợp lệ vẫn đi tiếp đúng luồng**, không bị mất CSRF token vì render sai form, chuyển session hoặc hiểu nhầm HTTP 302/303.
+1. **Invalid write requests are still blocked**, whether the user arrives at the endpoint via a redirect, from an old page, or from a post-login branch.
+2. **Legitimate requests still proceed smoothly through the flow**, without losing the CSRF token due to broken form rendering, session changes, or misinterpreting HTTP 302/303.
 
-Phần chính dùng **Spring MVC/Servlet + MockMvc**. Cuối bài có ví dụ **Spring WebFlux/Reactive + WebTestClient**, cùng kịch bản kiểm tra bằng trình duyệt. Các đoạn mã dùng phong cách Spring Boot 3.x, Spring Security 6.x, Java 17+; những khác biệt theo version và cấu hình tùy chỉnh cần được kiểm chứng trong dự án thật.
+The main section uses **Spring MVC/Servlet + MockMvc**. Toward the end, there is a **Spring WebFlux/Reactive + WebTestClient** example along with a browser verification scenario. Code snippets follow Spring Boot 3.x, Spring Security 6.x, and Java 17+ conventions; version differences and custom configurations must be verified in your actual project.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Vẽ được sơ đồ điều hướng **GET form → POST preview → POST confirm → 303 GET thành công** và chỉ ra request nào cần CSRF.
-- Phân biệt **302 Found, 303 See Other, 307 Temporary Redirect, 308 Permanent Redirect** cùng ảnh hưởng của chúng lên method/body ở request kế tiếp.
-- Kiểm thử nhánh **validation lỗi trả lại cùng view**, bảo đảm view mới vẫn có CSRF token cho lần POST tiếp theo.
-- Kiểm thử **redirect đến login**, đăng nhập bằng POST có CSRF, token sau authentication và sự khác nhau giữa redirect GET với việc phát lại POST.
-- Xác minh **logout bằng POST có CSRF** và form cũ từ tab khác không được tiếp tục dùng như thể session vẫn hợp lệ.
-- Dùng MockMvc kiểm tra **thiếu token, token sai, token đúng, role thiếu, method sai và side effect không xảy ra**.
-- Hiểu test `csrf()` chỉ hỗ trợ request, chưa chứng minh template HTML chứa token; kết hợp view tests, session tests và browser tests.
-- Áp dụng ý tưởng tương tự trong WebFlux bằng `SecurityMockServerConfigurers.csrf()` và WebTestClient.
+- Diagram the navigation flow **GET form → POST preview → POST confirm → 303 GET success** and identify which requests require CSRF.
+- Distinguish **302 Found, 303 See Other, 307 Temporary Redirect, and 308 Permanent Redirect** along with their impact on the next request's method and body.
+- Test the branch where **validation errors return the same view**, ensuring the re-rendered view still carries a CSRF token for the next POST.
+- Test **redirect to login**, POST login with CSRF, post-authentication tokens, and the difference between a GET redirect and replaying a POST.
+- Verify **POST logout with CSRF** and ensure an old form from another tab cannot continue working as if the session were still valid.
+- Use MockMvc to test **missing token, invalid token, valid token, insufficient role, wrong method, and zero unintended side effects**.
+- Understand that test `csrf()` only populates the request without proving the HTML template contains the token; combine view tests, session tests, and browser tests.
+- Apply the same principles in WebFlux using `SecurityMockServerConfigurers.csrf()` and `WebTestClient`.
 
-## 2. Mỗi nhánh điều hướng tạo ra request riêng
+## 2. Each Navigation Branch Creates a Distinct Request
 
-Giả sử người dùng cập nhật một bản tóm tắt hồ sơ:
+Suppose a user updates a profile summary:
 
 ```mermaid
 flowchart TD
-    A["GET /forms/edit"] --> B["HTML nhập dữ liệu + CSRF token"]
+    A["GET /forms/edit"] --> B["HTML input form + CSRF token"]
     B --> C["POST /forms/preview + token"]
-    C -->|Dữ liệu trống| D["200 forms/edit: báo lỗi, render CSRF"]
+    C -->|Empty input| D["200 forms/edit: show error, render CSRF"]
     D --> C
-    C -->|Dữ liệu hợp lệ| E["200 forms/preview: nút xác nhận + token"]
+    C -->|Valid input| E["200 forms/preview: confirm button + token"]
     E --> F["POST /forms/commit + token"]
-    F -->|Hợp lệ và có quyền| G["303 See Other → /forms/done"]
+    F -->|Valid and authorized| G["303 See Other → /forms/done"]
     G --> H["GET /forms/done: 200"]
-    F -->|Thiếu/sai token| I["403 CSRF, không lưu"]
-    F -->|Thiếu quyền| J["403 authorization, không lưu"]
-    A -->|Chưa authenticated| K["302 → GET /login"]
+    F -->|Missing/invalid token| I["403 CSRF, not saved"]
+    F -->|Insufficient role| J["403 authorization, not saved"]
+    A -->|Unauthenticated| K["302 → GET /login"]
     K --> L["POST /login + token"]
     L --> A
 ```
 
-Điều quan trọng: **CSRF không phải một bước đã làm một lần rồi được bỏ qua cho mọi bước sau**. Mỗi request thay đổi trạng thái cần token hợp lệ theo security chain, ngay cả khi nó được gửi từ một trang do ứng dụng vừa render.
+Crucially: **CSRF is not a one-time gate passed once and skipped for all subsequent steps**. Every state-changing request requires a valid token through the security chain, even when submitted from a page just rendered by the application.
 
-### 2.1. Ma trận request/method/token
+### 2.1. Request / Method / Token Matrix
 
-| Nhánh | Request thực | CSRF mặc định? | Kỳ vọng |
+| Branch | Actual Request | CSRF by Default? | Expectation |
 | --- | --- | --- | --- |
-| Xem trang nhập liệu | GET `/forms/edit` | Không yêu cầu token trong request GET | 200 nếu authenticated; HTML trả về có token cho các POST. |
-| Xem form login | GET `/login` | GET không yêu cầu token | Trang login render form POST có token. |
-| Gửi thông tin đăng nhập | POST `/login` | **Có** | Token hợp lệ: xác thực; token thiếu/sai: thông thường 403. |
-| Xem trước | POST `/forms/preview` | **Có** | Validation lỗi: 200 cùng form; hợp lệ: 200 trang preview. |
-| Xác nhận lưu | POST `/forms/commit` | **Có** | Token, quyền và dữ liệu đúng: lưu rồi 303. |
-| Đến trang thành công | GET `/forms/done` sau 303 | Không yêu cầu token ở GET | 200; không thực hiện thao tác lưu lần hai. |
-| Quay lại để sửa | GET `/forms/edit` | Không yêu cầu token ở GET | 200; tải lại dữ liệu/bản nháp và render token hiện hành. |
-| Đăng xuất | POST `/logout` | **Có** khi CSRF bật theo cấu hình thường dùng | Xóa trạng thái phiên và redirect theo logout success handler. |
-| Gửi form cũ từ tab khác | POST + token của ngữ cảnh cũ | **Có** | Có thể 403 hoặc luồng session/authentication riêng; không tự động lưu. |
-| Gửi DELETE thật qua JavaScript | DELETE `/api/...` | **Có** | CSRF + authorization vẫn được kiểm tra. |
+| View input page | GET `/forms/edit` | Not required on GET request | 200 if authenticated; returned HTML includes token for POSTs. |
+| View login form | GET `/login` | GET does not require token | Login page renders a POST form with a token. |
+| Submit login credentials | POST `/login` | **Yes** | Valid token: authenticates; missing/wrong token: normally 403. |
+| Preview | POST `/forms/preview` | **Yes** | Validation failure: 200 same form; valid: 200 preview page. |
+| Confirm save | POST `/forms/commit` | **Yes** | Valid token, role, and data: saves then 303. |
+| Reach success page | GET `/forms/done` after 303 | Not required on GET | 200; does not perform the save operation a second time. |
+| Go back to edit | GET `/forms/edit` | Not required on GET | 200; reloads data/draft and renders current token. |
+| Log out | POST `/logout` | **Yes** when CSRF is enabled per standard config | Clears session state and redirects per logout success handler. |
+| Submit old form from another tab | POST + old-context token | **Yes** | May return 403 or trigger session/auth handling; does not auto-save. |
+| Send native DELETE via JavaScript | DELETE `/api/...` | **Yes** | Both CSRF and authorization are checked. |
 
-**Không dùng GET làm đường vòng để lưu/xóa dữ liệu.** Spring Security thường không yêu cầu CSRF cho GET vì ứng dụng phải giữ GET có tính chất đọc. Chuyển POST sang GET chỉ để tránh 403 sẽ phá vỡ giả định bảo mật này.
+**Never use GET as a workaround to save or delete data.** Spring Security generally skips CSRF checks on GET because applications must keep GET read-only. Switching POST to GET just to avoid 403 breaks that security assumption.
 
-### 2.2. Token không tự đi theo redirect
+### 2.2. Tokens Do Not Automatically Travel Across Redirects
 
-Response 303 hoặc 302 chỉ hướng trình duyệt thực hiện một request tiếp theo. **CSRF token không phải một “vé” được chuyển tự động từ POST trước sang mọi POST tương lai**. Browser vẫn gửi session cookie theo quy tắc cookie; form ở trang mới cần được render với token của ngữ cảnh hiện tại.
+A 303 or 302 response merely instructs the browser to make a follow-up request. **A CSRF token is not a "pass" automatically forwarded from an earlier POST to all future POSTs**. The browser still sends session cookies per cookie rules; forms on the newly loaded page must be rendered with a token for the current context.
 
-Nếu redirect dẫn đến GET view mới, Spring Security có thể expose token qua request/view để Thymeleaf chèn hidden input cho form tiếp theo. Nếu redirect đi qua login/logout hoặc phiên mới, token kỳ vọng có thể đã thay đổi; không dùng lại hidden token từ HTML cũ.
+When a redirect leads to a new GET view, Spring Security exposes the token to the request/view so Thymeleaf inserts the hidden input for the next form. If the redirect passes through login/logout or a new session, the expected token may have changed; never reuse a hidden token from old HTML.
 
-## 3. Redirect, forward và Post/Redirect/Get (PRG)
+## 3. Redirect, Forward, and Post/Redirect/Get (PRG)
 
-### 3.1. Những mã chuyển hướng cần phân biệt
+### 3.1. Redirect Status Codes to Distinguish
 
-| Status | Tên | Ảnh hưởng khi response của POST | Phù hợp cho form lưu xong? |
+| Status | Name | Effect When Returned from a POST | Suitable After Saving a Form? |
 | --- | --- | --- | --- |
-| **302** | Found | Trình duyệt thường chuyển POST sang GET theo hành vi phổ biến, nhưng semantics lịch sử có khác biệt | Có thể gặp trong Spring MVC; nếu cần ràng buộc GET rõ ràng, ưu tiên 303. |
-| **303** | See Other | Client theo redirect bằng GET đối với POST | **Phù hợp PRG** khi muốn mở trang kết quả. |
-| **307** | Temporary Redirect | Client phải giữ method/body khi theo redirect | Thường **không** dùng để đưa POST thành GET kết quả. |
-| **308** | Permanent Redirect | Giữ method/body; còn mang nghĩa redirect lâu dài | Không phù hợp cho PRG thông thường. |
+| **302** | Found | Browsers commonly switch POST to GET in practice, though historical semantics differ | Seen in Spring MVC; prefer 303 when explicitly requiring GET. |
+| **303** | See Other | Client follows the redirect with GET after a POST | **Ideal for PRG** when opening a result page. |
+| **307** | Temporary Redirect | Client must preserve method and body across redirect | Generally **not** used to turn a POST into a result GET. |
+| **308** | Permanent Redirect | Preserves method and body; also implies permanent redirect | Not suitable for normal PRG. |
 
-Ví dụ luồng mong muốn:
+Example of the desired flow:
 
 ```http
 POST /forms/commit HTTP/1.1
 Content-Type: application/x-www-form-urlencoded
 Cookie: JSESSIONID=<session>
     
-summary=Nội+dung&_csrf=<token>
+summary=Content&_csrf=<token>
 
 HTTP/1.1 303 See Other
 Location: /forms/done
@@ -98,41 +98,41 @@ HTTP/1.1 200 OK
 Content-Type: text/html
 ```
 
-POST đầu **phải vượt qua CSRF và authorization** trước khi server lưu. GET theo sau chỉ hiển thị trạng thái; nó không gửi lại cùng lệnh lưu. Khi refresh trang kết quả, người dùng refresh GET, không vô ý lặp POST.
+The first POST **must pass CSRF and authorization** before the server saves anything. The subsequent GET merely displays status; it does not resend the save command. Refreshing the result page only refreshes the GET without accidentally repeating the POST.
 
-### 3.2. Vì sao không dùng 307/308 cho nhánh thành công?
+### 3.2. Why Not Use 307/308 for the Success Branch?
 
-Nếu response của POST là `307 Location: /forms/done`, client tuân thủ chuẩn có thể gửi **POST /forms/done** với cùng body. Điều này vừa không khớp `@GetMapping("/forms/done")`, vừa có thể làm rò nội dung body tới endpoint không dự kiến nếu Location bị cấu hình sai. Với redirect sang origin khác, vấn đề còn nghiêm trọng hơn.
+If a POST responds with `307 Location: /forms/done`, a standards-compliant client may send **POST /forms/done** with the same body. That both mismatches `@GetMapping("/forms/done")` and risks leaking the request body to an unintended endpoint if `Location` is misconfigured. With cross-origin redirects, the issue is even more serious.
 
-Vì vậy:
+Therefore:
 
-- **Sau POST ghi dữ liệu thành công:** thường dùng 303 tới URL GET an toàn.
-- **Nếu cần trả lỗi validation:** có thể trả lại view với 200/422 tùy kiến trúc, nhưng view phải có token cho thao tác tiếp theo.
-- **Nếu request CSRF sai:** trả lỗi 403 hoặc xử lý lỗi tương ứng; không tự thực hiện nghiệp vụ trước khi redirect.
-- **Nếu chưa đăng nhập:** chuyển qua trang login, sau đó điều hướng đến URL GET an toàn; không tự động phát lại một POST cũ.
+- **After a successful write POST:** typically return 303 to a safe GET URL.
+- **When returning validation errors:** return the view with 200/422 per architecture, ensuring the view includes a fresh token for the next action.
+- **When CSRF fails:** return 403 or configured error handling; never execute business logic before redirecting.
+- **When unauthenticated:** redirect to login, then navigate to a safe GET URL; never automatically replay an old POST.
 
-### 3.3. Forward không phải redirect
+### 3.3. Forward Is Not a Redirect
 
-Spring MVC có thể trả `forward:/path` để chuyển xử lý **bên trong server**, không phát sinh request GET mới từ trình duyệt. Request gốc vẫn có method/body, và hành vi security đối với dispatcher type `FORWARD` phụ thuộc filter registration/configuration.
+Spring MVC can return `forward:/path` to transfer processing **internally on the server** without triggering a new browser GET request. The original request retains its method/body, and security behavior for the `FORWARD` dispatcher type depends on filter registration and configuration.
 
-Đừng xem forward là cách “bỏ qua lỗi CSRF”: request POST ban đầu vẫn phải được bảo vệ. Với form muốn đổi trang sau thành công, PRG rõ ràng hơn, còn forward nên được kiểm thử riêng khi thực sự cần.
+Never treat forward as a way to "bypass CSRF errors": the initial POST request must still be protected. For forms that transition to a new page upon success, PRG is clearer, while forward should be tested separately when genuinely required.
 
-### 3.4. Open redirect và dữ liệu nhạy cảm
+### 3.4. Open Redirects and Sensitive Data
 
-Không xây `Location` bằng tham số `next` do client tùy ý cung cấp:
+Never build `Location` directly from an arbitrary client-supplied `next` parameter:
 
 ```java
-// KHÔNG dùng: next do client điều khiển có thể trỏ ra ngoài ứng dụng.
+// DO NOT use: client-controlled next parameter may point outside the application.
 // return "redirect:" + request.getParameter("next");
 ```
 
-Với ứng dụng thật, chỉ redirect tới URL **được allowlist** hoặc route server xác định. Không đưa `_csrf`, session ID, password, nội dung textarea nhạy cảm vào query string của Location. HTTPS và `Referrer-Policy` là các lớp bổ sung, không làm query token trở nên an toàn để phát tán.
+In real applications, redirect only to **allowlisted URLs** or server-defined routes. Never place `_csrf`, session IDs, passwords, or sensitive textarea contents in the `Location` query string. HTTPS and `Referrer-Policy` are complementary layers and do not make URL query tokens safe to broadcast.
 
-## 4. Ứng dụng MVC mẫu có ba nhánh POST
+## 4. Sample MVC App with Three POST Branches
 
-Để kiểm thử được side effect, bài dùng một service đếm số lần thực sự lưu. Service này chỉ minh họa kiểm thử, không thay thế persistence, transaction hoặc kiểm tra quyền truy cập thật.
+To test side effects, this lesson uses a service counting actual saves. This service only illustrates testing and does not replace real persistence, transactions, or access control.
 
-Dependency cho Spring Boot Servlet:
+Dependencies for Spring Boot Servlet:
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-web'
@@ -143,7 +143,7 @@ testImplementation 'org.springframework.boot:spring-boot-starter-test'
 testImplementation 'org.springframework.security:spring-security-test'
 ```
 
-### 4.1. SecurityFilterChain giữ CSRF bật
+### 4.1. SecurityFilterChain Keeping CSRF Enabled
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -176,7 +176,7 @@ public class FormSecurityConfig {
                 .build();
     }
 
-    // Tài khoản thử nghiệm duy nhất, không dùng secret này ở production.
+    // Single test account; never use this secret in production.
     @Bean
     UserDetailsService users(PasswordEncoder passwordEncoder) {
         return new InMemoryUserDetailsManager(
@@ -193,16 +193,16 @@ public class FormSecurityConfig {
 }
 ```
 
-Quy tắc quan trọng:
+Key rules:
 
-- POST `/forms/commit` yêu cầu `ROLE_EDITOR`, dù CSRF token đã hợp lệ.
-- Nhóm `/forms/**` yêu cầu authenticated user để xem/preview.
-- Form login và logout vẫn được Spring Security quản lý; CSRF mặc định áp dụng cho POST `/login` và POST `/logout`.
-- Không gọi `csrf.disable()` và không dùng `permitAll()` cho mọi endpoint chỉ để test redirect chạy.
+- `POST /forms/commit` requires `ROLE_EDITOR`, even with a valid CSRF token.
+- `/forms/**` requires an authenticated user to view/preview.
+- Form login and logout remain managed by Spring Security; default CSRF applies to `POST /login` and `POST /logout`.
+- Never call `csrf.disable()` or use `permitAll()` on every endpoint just to make redirect tests pass.
 
-Tài khoản `editor/demo-pass` chỉ phục vụ học tập. Ứng dụng thật phải dùng cơ chế identity và secret management phù hợp. Trong các test tập trung CSRF, ta có thể dùng `spring-security-test` tạo mock principal thay vì đăng nhập thật ở từng test.
+The `editor/demo-pass` account is strictly for learning. Real applications must use proper identity and secret management. In CSRF-focused tests, use `spring-security-test` mock principals instead of performing a real login in every test.
 
-### 4.2. Service ghi nhận side effect
+### 4.2. Service Recording Side Effects
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -213,8 +213,8 @@ public class DemoSubmissionStore {
     private final AtomicInteger committed = new AtomicInteger();
 
     public void save(String summary) {
-        // Demo đếm lần xử lý; production phải validate/authorize
-        // và ghi vào database bằng transaction.
+        // Demo counts processing calls; production must validate/authorize
+        // and write to a database inside a transaction.
         committed.incrementAndGet();
     }
 
@@ -224,9 +224,9 @@ public class DemoSubmissionStore {
 }
 ```
 
-Khi một POST bị CSRF hoặc authorization từ chối, controller **không được gọi**, số đếm không được tăng. Đây là assertion tốt hơn việc chỉ kiểm tra response 403 mà không nhìn side effect.
+When a POST is rejected by CSRF or authorization, the controller **must not execute** and the counter must not increment. This is a stronger assertion than merely checking a 403 status without inspecting side effects.
 
-### 4.3. Controller: nhập lại, xem trước, xác nhận rồi redirect
+### 4.3. Controller: Re-Edit, Preview, Confirm, and Redirect
 
 ```java
 import java.net.URI;
@@ -262,7 +262,7 @@ public class FormFlowController {
         model.addAttribute("summary", summary);
 
         if (summary.isBlank()) {
-            model.addAttribute("error", "Vui lòng nhập nội dung.");
+            model.addAttribute("error", "Please enter content.");
             return "forms/edit";
         }
 
@@ -273,12 +273,12 @@ public class FormFlowController {
     ResponseEntity<Void> commit(@RequestParam String summary) {
         if (summary.isBlank()) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Nội dung không được để trống");
+                    HttpStatus.BAD_REQUEST, "Content must not be blank");
         }
 
         store.save(summary);
 
-        // Explicit PRG: POST thành công -> 303 -> GET trang kết quả.
+        // Explicit PRG: successful POST -> 303 -> GET result page.
         return ResponseEntity.status(HttpStatus.SEE_OTHER)
                 .location(URI.create("/forms/done"))
                 .build();
@@ -291,134 +291,134 @@ public class FormFlowController {
 }
 ```
 
-Các method POST xử lý như sau:
+How each handler behaves:
 
-- `/forms/preview` kiểm tra dữ liệu, không lưu bền vững. Tuy vậy, vì HTTP method là **POST**, CSRF mặc định vẫn yêu cầu token.
-- `/forms/commit` mới có side effect trong service và chỉ chạy nếu qua CSRF và phân quyền.
-- `/forms/done` là **GET thuần**, không thực hiện lưu lần hai.
-- Khi dữ liệu sai, controller render lại form có lỗi; phải tiếp tục có hidden CSRF input để người dùng sửa và gửi lại.
+- `/forms/preview` validates input without durable saving. Still, because the HTTP method is **POST**, default CSRF requires a token.
+- `/forms/commit` actually triggers the service side effect and runs only after passing CSRF and authorization.
+- `/forms/done` is a **pure GET** and never saves a second time.
+- When input is invalid, the controller re-renders the form with an error; it must still include a hidden CSRF input so the user can fix and resubmit.
 
-Ứng dụng thật cần validation sâu hơn, ownership, chống double submit, version/idempotency và lưu bản nháp khi form dài. Demo không đại diện một hệ thống có transaction thật.
+Real applications need deeper validation, ownership checks, double-submit protection, versioning/idempotency, and server-side drafts for long forms. This demo does not represent a full transactional system.
 
-### 4.4. Template GET form và form lỗi validation
+### 4.4. Templates for GET Form and Validation Error Form
 
-Tạo `src/main/resources/templates/forms/edit.html`:
+Create `src/main/resources/templates/forms/edit.html`:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Nhập nội dung</title>
+    <title>Enter Content</title>
 </head>
 <body>
-    <h1>Nhập nội dung</h1>
+    <h1>Enter Content</h1>
     <p th:if="${error}" th:text="${error}" role="alert"></p>
 
     <form th:action="@{/forms/preview}" method="post">
-        <label for="summary">Tóm tắt</label>
+        <label for="summary">Summary</label>
         <textarea id="summary" name="summary"
                   required th:text="${summary}"></textarea>
-        <button type="submit">Xem trước</button>
+        <button type="submit">Preview</button>
     </form>
 
     <form th:action="@{/logout}" method="post">
-        <button type="submit">Đăng xuất</button>
+        <button type="submit">Log Out</button>
     </form>
 </body>
 </html>
 ```
 
-Với Thymeleaf tích hợp Spring MVC/Spring Security, `th:action` trên POST form sẽ phối hợp với `CsrfRequestDataValueProcessor` để render **hidden CSRF input**. Vì trang có hai form POST, cần kiểm tra **cả form preview và form logout** đều có token, không chỉ kiểm tra một chuỗi `name="_csrf"` ở bất kỳ đâu trong HTML.
+With Thymeleaf integrated with Spring MVC/Spring Security, `th:action` on POST forms works with `CsrfRequestDataValueProcessor` to render the **hidden CSRF input**. Because this page has two POST forms, verify that **both the preview form and the logout form** contain a token—do not merely check for a single `name="_csrf"` occurrence anywhere in the HTML.
 
-Mã template không chứa token hardcode. Ở Spring Security 6, biểu diễn token được mask để giảm nguy cơ BREACH; token đã render có thể đổi chuỗi giữa hai lần GET ngay cả khi token kỳ vọng vẫn gắn với cùng session.
+Template source never hardcodes tokens. In Spring Security 6, the token representation is masked for BREACH mitigation; the rendered token string can change across two GETs even while the expected token remains bound to the same session.
 
-### 4.5. Template preview có form POST mới
+### 4.5. Preview Template with a Second POST Form
 
-Tạo `src/main/resources/templates/forms/preview.html`:
+Create `src/main/resources/templates/forms/preview.html`:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Xem trước</title>
+    <title>Preview</title>
 </head>
 <body>
-    <h1>Xem trước trước khi lưu</h1>
+    <h1>Preview Before Saving</h1>
     <p th:text="${summary}"></p>
 
     <form th:action="@{/forms/commit}" method="post">
         <input type="hidden" name="summary" th:value="${summary}">
-        <button type="submit">Xác nhận lưu</button>
+        <button type="submit">Confirm Save</button>
     </form>
 
-    <a th:href="@{/forms/edit}">Quay lại trang nhập</a>
+    <a th:href="@{/forms/edit}">Back to Edit Page</a>
 </body>
 </html>
 ```
 
-Đây là **request POST mới**, không phải phần tiếp tục của token đã được kiểm tra ở bước preview. Form xác nhận cần token hợp lệ độc lập.
+This is a **new POST request**, not a continuation of the token checked during the preview step. The confirmation form independently requires a valid token.
 
-`th:value` và `th:text` của Thymeleaf escape giá trị theo ngữ cảnh. Dù nội dung đã xuất hiện trong preview, backend vẫn phải kiểm tra lại dữ liệu ở bước commit; input hidden `summary` có thể bị sửa bởi client và không phải nguồn tin cậy.
+Thymeleaf's `th:value` and `th:text` escape values by context. Even though the content appeared in the preview, the backend must still revalidate data at commit time; the hidden `summary` input can be modified by the client and is not a trusted source.
 
-Link “Quay lại” chỉ GET trang edit. **Trong demo, GET edit đặt nội dung rỗng**; do đó link này không tự giữ text cũ. Với sản phẩm thật, cần bản nháp phía server hoặc giải pháp lưu tạm đã được cho phép để khôi phục dữ liệu và quản lý version. Không cho rằng browser Back hoặc history luôn giữ nội dung khi session đã thay đổi.
+The "Back" link only issues a GET to the edit page. **In this demo, GET edit sets empty content**; therefore that link does not retain old text automatically. In production, use server-side drafts or permitted temporary storage to restore content and manage versions. Never assume browser Back or history always preserves content when sessions change.
 
-### 4.6. Trang kết quả sau PRG
+### 4.6. Result Page After PRG
 
-Tạo `src/main/resources/templates/forms/done.html`:
+Create `src/main/resources/templates/forms/done.html`:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Hoàn tất</title>
+    <title>Completed</title>
 </head>
 <body>
-    <h1>Đã xử lý yêu cầu</h1>
-    <p>Trang này chỉ hiển thị kết quả, không thực hiện lệnh lưu.</p>
-    <a th:href="@{/forms/edit}">Nhập nội dung khác</a>
+    <h1>Request Processed</h1>
+    <p>This page only displays the result and performs no save operation.</p>
+    <a th:href="@{/forms/edit}">Enter Different Content</a>
 </body>
 </html>
 ```
 
-**Lưu ý:** Demo trả lời “đã xử lý” sau khi bộ đếm tăng. Ứng dụng thật nên hiển thị mã giao dịch/trạng thái đã xác nhận từ persistence, nhất là khi POST có thể gặp lỗi mạng hoặc được xử lý bất đồng bộ.
+**Note:** This demo prints "Processed" after incrementing the counter. Real applications should display a transaction ID/status confirmed from persistence, especially when POSTs can experience network drops or asynchronous processing.
 
-## 5. Các ranh giới bảo mật phải giữ nguyên khi điều hướng
+## 5. Security Boundaries That Must Hold Across Navigation
 
-### 5.1. Một POST hợp lệ không “ủy quyền” cho POST khác
+### 5.1. One Valid POST Does Not "Authorize" Another POST
 
-Khi POST `/forms/preview` thành công, không có nghĩa POST `/forms/commit` được bỏ qua CSRF. Đó là hai request khác nhau với hai hành động khác nhau. Spring Security sẽ đánh giá lại request mới bằng method, token, principal và quyền tương ứng.
+When `POST /forms/preview` succeeds, that does not exempt `POST /forms/commit` from CSRF. Those are two distinct requests for two different actions. Spring Security re-evaluates the new request using its method, token, principal, and permissions.
 
-### 5.2. Redirect qua login không phát lại POST
+### 5.2. Redirect Through Login Does Not Replay a POST
 
-Khi user chưa authenticated truy cập GET trang được bảo vệ, form login có thể lưu **SavedRequest** và sau login điều hướng về URL người dùng muốn mở. Đây là **điều hướng tới một URL**, không phải lời hứa Spring Security sẽ lặp lại body của một POST trước đó.
+When an unauthenticated user accesses a protected GET page, form login can store a **`SavedRequest`** and navigate back to the requested URL after login. That is **navigating to a GET URL**, not a promise that Spring Security will replay the body of an earlier POST.
 
-Ngay cả khi request cache có dữ liệu về request ban đầu, hãy thiết kế hành động an toàn: sau xác thực tải GET form/token mới, cho user kiểm tra dữ liệu, **không tự động replay thao tác ghi**. Với luồng có bản nháp, khôi phục theo user/owner và version.
+Even if a request cache holds metadata about the original request, design safe behavior: after authentication, load a fresh GET form/token, let the user review the data, and **never automatically replay write operations**. For workflows with drafts, restore by user/owner and version.
 
-### 5.3. Logout bằng POST và session cũ
+### 5.3. POST Logout and Stale Sessions
 
-`POST /logout` mặc định trong cấu hình Spring Security có CSRF protection. `CsrfLogoutHandler` có thể xóa token, còn logout/session invalidation có thể xóa authentication và session.
+`POST /logout` in default Spring Security configurations has CSRF protection. `CsrfLogoutHandler` clears the token, while logout/session invalidation clears authentication and the session.
 
-Một tab khác vẫn hiển thị HTML cũ không chứng minh token cũ còn hợp lệ. Sau logout/login, trang mới cần nhận token của ngữ cảnh mới, không gửi một POST cũ có token trước logout mà kỳ vọng luôn thành công.
+Another tab still displaying old HTML does not mean the old token remains valid. After logout/login, new pages must obtain tokens for the new context; never submit an old POST carrying a pre-logout token expecting it to succeed.
 
-### 5.4. CSRF 403 khác role 403
+### 5.4. CSRF 403 Differs from Role 403
 
-CSRF token đúng chỉ xác minh một lớp chống request giả mạo. Nó **không cấp quyền** lưu. Trong ví dụ này, user ROLE_VIEWER có thể vượt CSRF nhưng vẫn bị `HttpMethod.POST /forms/commit` từ chối vì yêu cầu ROLE_EDITOR.
+A valid CSRF token only satisfies one anti-forgery check. It **grants no permission** to save. In this example, a `ROLE_VIEWER` user can pass CSRF and still be rejected at `POST /forms/commit` because `ROLE_EDITOR` is required.
 
-Không thiết kế handler lỗi để tự lấy token mới rồi retry mọi request 403. Phải phân biệt exception/response của CSRF với authorization, và tránh phát lại giao dịch không rõ kết quả.
+Never write a frontend error handler that fetches a new token and retries every 403 response; that creates useless loops or masks authorization failures. Distinguish CSRF exceptions/responses from authorization denials, and avoid replaying transactions with uncertain outcomes.
 
-### 5.5. GET kết quả phải không có side effect
+### 5.5. Result GETs Must Have Zero Side Effects
 
-PRG chỉ an toàn về mặt tránh submit lại nếu GET `/forms/done` **không lưu/xóa**. Không chuyển việc lưu từ POST sang GET chỉ để làm redirect dễ hơn. Thao tác ghi phải đi qua đúng method không an toàn và các kiểm tra CSRF/authorization tương ứng.
+PRG prevents duplicate submission only if `GET /forms/done` **neither saves nor deletes**. Never move saving from POST to GET just to make redirects easier. Write operations must go through proper unsafe methods with matching CSRF and authorization checks.
 
 
-## 6. MockMvc: kiểm thử từng nhánh thay vì chỉ một happy path
+## 6. MockMvc: Testing Every Branch Instead of Only One Happy Path
 
-Thêm `spring-security-test` để dùng `csrf()`, `csrf().useInvalidToken()` và `user(...)`. Các ví dụ tiếp theo giả định `FormSecurityConfig`, `FormFlowController`, `DemoSubmissionStore` và ba Thymeleaf templates ở mục 4 đã có trong application context.
+Add `spring-security-test` to use `csrf()`, `csrf().useInvalidToken()`, and `user(...)`. The examples below assume `FormSecurityConfig`, `FormFlowController`, `DemoSubmissionStore`, and the three Thymeleaf templates from Section 4 exist in the application context.
 
-### 6.1. Bộ kiểm thử form, validation và PRG
+### 6.1. Form, Validation, and PRG Test Suite
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -468,7 +468,7 @@ class FormNavigationCsrfTests {
                 .andExpect(status().isOk())
                 .andExpect(view().name("forms/edit"))
                 .andExpect(content().string(
-                        containsString("Vui lòng nhập nội dung")))
+                        containsString("Please enter content")))
                 .andExpect(content().string(
                         containsString("name=\"_csrf\"")));
 
@@ -482,7 +482,7 @@ class FormNavigationCsrfTests {
         mvc.perform(post("/forms/preview")
                         .with(user("editor").roles("EDITOR"))
                         .with(csrf())
-                        .param("summary", "Ghi chú hợp lệ"))
+                        .param("summary", "Valid note"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("forms/preview"))
                 .andExpect(content().string(
@@ -490,7 +490,7 @@ class FormNavigationCsrfTests {
                 .andExpect(content().string(
                         containsString("name=\"_csrf\"")));
 
-        // Xem trước chưa ghi dữ liệu.
+        // Preview does not persist data.
         assertEquals(before, store.count());
     }
 
@@ -501,7 +501,7 @@ class FormNavigationCsrfTests {
         mvc.perform(post("/forms/commit")
                         .with(user("editor").roles("EDITOR"))
                         .with(csrf())
-                        .param("summary", "Nội dung hợp lệ"))
+                        .param("summary", "Valid content"))
                 .andExpect(status().isSeeOther())
                 .andExpect(header().string("Location", "/forms/done"));
 
@@ -512,31 +512,31 @@ class FormNavigationCsrfTests {
                 .andExpect(status().isOk())
                 .andExpect(view().name("forms/done"));
 
-        // GET sau 303 không được kích hoạt lưu thêm lần nữa.
+        // GET after 303 must not trigger another save.
         assertEquals(before + 1, store.count());
     }
 }
 ```
 
-Test đầu xác nhận **HTML render** có field CSRF. Test preview và nhánh validation xác nhận form được tạo ở request tiếp theo vẫn có token. Test confirm kiểm tra chính xác **303 + Location** và đo side effect, sau đó gọi **GET độc lập** để chứng minh PRG không lưu hai lần.
+The first test verifies **rendered HTML** includes the CSRF field. The preview and validation-error tests confirm the form rendered in the next step still carries a token. The confirm test checks **303 + Location** and measures side effects, then executes an **independent GET** to prove PRG does not save twice.
 
-Điều cần lưu ý:
+Points to note:
 
-- MockMvc **không tự theo 303 thành GET**. Ta phải tạo thêm `mvc.perform(get(...))` nếu muốn kiểm tra request tiếp theo.
-- `csrf()` trong Spring Security Test đưa token hợp lệ vào request kiểm thử; nó **không xác minh form thật đã render token**. Do đó cần các assertion HTML riêng.
-- `DemoSubmissionStore` là bean singleton và có thể giữ số đếm giữa các tests; so sánh **before/after** thay vì giả định count luôn bằng 0. Nếu test suite chạy song song, cần cô lập state hoặc dùng spy/mock service theo chuẩn dự án.
-- Test preview có `summary` được escape bởi Thymeleaf; service vẫn phải validate lại ở bước commit vì hidden input có thể bị sửa.
+- MockMvc **does not automatically follow 303 to GET**. Explicitly issue `mvc.perform(get(...))` to test the follow-up request.
+- `csrf()` in Spring Security Test injects a valid token into the test request; it **does not verify that the real form rendered the token**. Separate HTML assertions are necessary.
+- `DemoSubmissionStore` is a singleton bean and retains its count across tests; compare **before/after** rather than assuming the count starts at 0. If tests run in parallel, isolate state or use project-standard service mocks/spies.
+- Preview tests check Thymeleaf escaping of `summary`; the service must still revalidate at commit time since hidden inputs can be altered.
 
-### 6.2. Nhánh lỗi CSRF: không vào controller và không lưu
+### 6.2. CSRF Failure Branches: Never Reach Controller, Never Save
 
-Bổ sung các method sau vào class `FormNavigationCsrfTests`:
+Add the following methods to `FormNavigationCsrfTests`:
 
 ```java
 @Test
 void previewWithoutCsrfIsForbidden() throws Exception {
     mvc.perform(post("/forms/preview")
                     .with(user("editor").roles("EDITOR"))
-                    .param("summary", "Nội dung"))
+                    .param("summary", "Content"))
             .andExpect(status().isForbidden());
 }
 
@@ -546,7 +546,7 @@ void confirmWithoutCsrfCannotSave() throws Exception {
 
     mvc.perform(post("/forms/commit")
                     .with(user("editor").roles("EDITOR"))
-                    .param("summary", "Nội dung"))
+                    .param("summary", "Content"))
             .andExpect(status().isForbidden());
 
     assertEquals(before, store.count());
@@ -559,18 +559,18 @@ void confirmWithInvalidCsrfCannotSave() throws Exception {
     mvc.perform(post("/forms/commit")
                     .with(user("editor").roles("EDITOR"))
                     .with(csrf().useInvalidToken())
-                    .param("summary", "Nội dung"))
+                    .param("summary", "Content"))
             .andExpect(status().isForbidden());
 
     assertEquals(before, store.count());
 }
 ```
 
-Với cấu hình mặc định, thiếu/sai CSRF token bị từ chối 403. Nếu ứng dụng có `AccessDeniedHandler`, `InvalidSessionStrategy` hoặc nhiều filter chains được tùy biến, body/redirect có thể khác; vẫn phải bảo đảm request bị từ chối **không tạo side effect**.
+With default settings, missing/invalid CSRF tokens are rejected with 403. If the app customizes `AccessDeniedHandler`, `InvalidSessionStrategy`, or multiple filter chains, body/redirects may differ; still verify rejected requests **produce no side effects**.
 
-Không dùng `csrf().useInvalidToken()` như một cách “mô phỏng session hết hạn hoàn toàn”; nó chỉ kiểm tra đường token sai. Để kiểm tra session thật, cần test khác về session/authentication, token repository và cookie.
+Never use `csrf().useInvalidToken()` to "fully simulate session expiration"; it only exercises the invalid-token branch. Real session testing requires separate tests for sessions/authentication, token repositories, and cookies.
 
-### 6.3. Nhánh 403 do thiếu quyền, dù CSRF hợp lệ
+### 6.3. 403 Due to Missing Role Despite Valid CSRF
 
 ```java
 @Test
@@ -580,21 +580,21 @@ void viewerHasValidCsrfButCannotCommit() throws Exception {
     mvc.perform(post("/forms/commit")
                     .with(user("viewer").roles("VIEWER"))
                     .with(csrf())
-                    .param("summary", "Không được phép lưu"))
+                    .param("summary", "Not permitted to save"))
             .andExpect(status().isForbidden());
 
     assertEquals(before, store.count());
 }
 ```
 
-Test này giúp phân biệt:
+This test separates:
 
-- **CSRF 403:** token sai hoặc không có token.
-- **Authorization 403:** token hợp lệ nhưng principal không đủ role.
+- **CSRF 403:** invalid or missing token.
+- **Authorization 403:** valid token, yet principal lacks the required role.
 
-Đừng viết giao diện tự lấy token mới và retry khi mọi response 403; điều đó có thể tạo vòng lặp vô ích hoặc che lỗi phân quyền.
+Never write UI code that fetches a new token and retries on every 403; that causes pointless loops or hides authorization bugs.
 
-### 6.4. Nhánh method sai: GET không được chạy lệnh ghi
+### 6.4. Wrong Method Branch: GET Must Not Run Write Logic
 
 ```java
 @Test
@@ -609,50 +609,50 @@ void commitDoesNotHaveGetHandler() throws Exception {
 }
 ```
 
-Test này xác minh application chỉ có `@PostMapping("/commit")` và không chấp nhận GET để tạo side effect. Dựa vào cấu hình MVC cụ thể, method mismatch thông thường trả **405 Method Not Allowed**; trong một số ứng dụng, security hoặc route khác có thể từ chối sớm hơn. Đừng biến lệnh POST thành GET chỉ để tránh CSRF.
+This test verifies the app only exposes `@PostMapping("/commit")` and rejects GET attempts to trigger side effects. Depending on MVC config, a method mismatch normally returns **405 Method Not Allowed**; in some apps, security or another route may reject earlier. Never turn a POST command into GET just to dodge CSRF.
 
-### 6.5. Ma trận coverage MockMvc
+### 6.5. MockMvc Coverage Matrix
 
-| Nhánh | Dữ liệu / principal | Assertion tối thiểu | Assertion side effect |
+| Branch | Data / Principal | Minimum Assertions | Side-Effect Assertion |
 | --- | --- | --- | --- |
-| GET edit | EDITOR | 200, template edit, có token | Không lưu |
-| POST preview hợp lệ | EDITOR + CSRF | 200, template preview, có form commit + token | Không lưu |
-| POST preview dữ liệu rỗng | EDITOR + CSRF | 200, template edit + lỗi + token | Không lưu |
-| POST preview thiếu token | EDITOR, không CSRF | 403 | Không lưu |
-| POST commit thiếu token | EDITOR, không CSRF | 403 | Không lưu |
-| POST commit sai token | EDITOR + invalid CSRF | 403 | Không lưu |
-| POST commit thiếu role | VIEWER + CSRF đúng | 403 | Không lưu |
-| POST commit hợp lệ | EDITOR + CSRF đúng | 303, Location GET | Tăng đúng một |
-| GET done sau 303 | EDITOR | 200 | Không tăng thêm |
-| GET commit | EDITOR | 405 trong ví dụ | Không lưu |
+| GET edit | EDITOR | 200, edit template, has token | No save |
+| Valid POST preview | EDITOR + CSRF | 200, preview template, has commit form + token | No save |
+| Empty POST preview | EDITOR + CSRF | 200, edit template + error + token | No save |
+| POST preview missing token | EDITOR, no CSRF | 403 | No save |
+| POST commit missing token | EDITOR, no CSRF | 403 | No save |
+| POST commit wrong token | EDITOR + invalid CSRF | 403 | No save |
+| POST commit missing role | VIEWER + valid CSRF | 403 | No save |
+| Valid POST commit | EDITOR + valid CSRF | 303, GET Location | Increments by exactly 1 |
+| GET done after 303 | EDITOR | 200 | Does not increment further |
+| GET commit | EDITOR | 405 in this example | No save |
 
-Kiểm thử chỉ status mà không kiểm tra side effect có thể bỏ sót lỗi trong service hoặc filter chain tùy chỉnh. Với persistence thật, nên xác minh số dòng được tạo/sửa hoặc thông qua service mock được kiểm soát; không trông chờ bộ đếm in-memory như một cơ chế nghiệp vụ.
+Tests checking status alone without checking side effects can miss bugs in services or custom filter chains. With real persistence, verify created/updated row counts or controlled service mocks; never rely on an in-memory counter as business logic.
 
-## 7. Kiểm thử điều hướng qua login và SavedRequest
+## 7. Testing Navigation Through Login and SavedRequest
 
-### 7.1. Người dùng chưa đăng nhập mở GET được bảo vệ
+### 7.1. Unauthenticated User Opening a Protected GET
 
-Trên cấu hình form login mặc định:
+Under default form-login configuration:
 
 ```text
 GET /forms/edit
-    └── chưa authenticated
+    └── unauthenticated
          → 302 Location: /login
 
 GET /login
-    └── Spring Security render form login với CSRF token
+    └── Spring Security renders login form with CSRF token
 
 POST /login (username + password + CSRF token)
-    └── xác thực hợp lệ
-         → 302 tới URL GET đã yêu cầu trước đó (nếu SavedRequest phù hợp)
+    └── valid authentication
+         → 302 to previously requested GET URL (if SavedRequest applies)
 
 GET /forms/edit
-    └── HTML mới có CSRF token của ngữ cảnh đã authenticated
+    └── fresh HTML contains CSRF token for authenticated context
 ```
 
-Điểm cần kiểm tra: request POST login **cũng là unsafe method**, nên CSRF phải được kiểm tra. Spring Security có `CsrfAuthenticationStrategy` có thể xóa token cũ trong khi xác thực; sau login, form được GET lại và lấy token phù hợp.
+Key check: `POST /login` is **also an unsafe method**, so CSRF must be checked. Spring Security's `CsrfAuthenticationStrategy` may clear the old token during authentication; after login, the form is re-fetched via GET and receives an appropriate token.
 
-### 7.2. MockMvc test login thiếu token và login đúng
+### 7.2. MockMvc Tests for Login Missing Token and Valid Login
 
 ```java
 @Test
@@ -673,11 +673,11 @@ void validLoginWithCsrfRedirects() throws Exception {
 }
 ```
 
-Vì ví dụ ở mục 4 cấu hình user `editor/demo-pass`, test login có thể xác thực với `UserDetailsService` thực của demo. **Không sử dụng demo password trong sản phẩm thật** và không ghi password thật vào kết quả kiểm thử.
+Because Section 4 configures `editor/demo-pass`, login tests authenticate against the demo's actual `UserDetailsService`. **Never use demo passwords in production**, and never print real passwords in test outputs.
 
-### 7.3. Kiểm thử redirect tới SavedRequest GET với cùng session
+### 7.3. Testing Redirect to SavedRequest GET with the Same Session
 
-Khi muốn xác minh trọn luồng, phải giữ cùng `MockHttpSession` từ GET chưa authenticated tới POST login:
+To verify the full flow, keep the same `MockHttpSession` from the unauthenticated GET through the POST login:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -701,7 +701,7 @@ void loginReturnsToOriginallyRequestedGet() throws Exception {
             .andExpect(header().string(
                     "Location", containsString("/forms/edit")));
 
-    // Session sau login cần được bảo toàn để vào form.
+    // Post-login session must be preserved to access the form.
     mvc.perform(get("/forms/edit").session(session))
             .andExpect(status().isOk())
             .andExpect(content().string(
@@ -709,29 +709,29 @@ void loginReturnsToOriginallyRequestedGet() throws Exception {
 }
 ```
 
-Đoạn này giả định **SavedRequestAwareAuthenticationSuccessHandler** mặc định và không cấu hình `alwaysUseDefaultTargetUrl=true`. `Location` có thể là URL tuyệt đối hoặc tương đối tùy redirect strategy; vì vậy test dùng `containsString` để kiểm tra đích thay vì hardcode schema/host.
+This assumes the default `SavedRequestAwareAuthenticationSuccessHandler` without `alwaysUseDefaultTargetUrl=true`. `Location` may be absolute or relative depending on redirect strategy, so the test uses `containsString` rather than hardcoding scheme/host.
 
-Bài test cho phép kiểm tra **điều hướng trở lại GET sau login**, không có nghĩa Spring Security tự gửi lại body của một POST chưa đăng nhập. Với quy trình yêu cầu viết dữ liệu dài, nên dùng bản nháp an toàn và yêu cầu xác nhận gửi lại, không phát lại request cũ mà người dùng không biết.
+This test verifies **redirecting back to GET after login**, not that Spring Security automatically resends the body of an unauthenticated POST. For workflows with long user input, use safe drafts and ask for confirmation rather than silently replaying old requests.
 
-### 7.4. Request cache, session và các giả định dễ sai
+### 7.4. Request Cache, Sessions, and Fragile Assumptions
 
-Những thay đổi sau có thể làm test saved-request thất bại dù CSRF vẫn hoạt động:
+The following changes can make saved-request tests fail even while CSRF works fine:
 
-- Application đặt `defaultSuccessUrl(..., true)` nên luôn redirect về một đường cố định.
-- Ứng dụng dùng authentication success handler tùy chỉnh.
-- `RequestCache` được vô hiệu hóa hoặc đặt matcher khác.
-- Session cookie bị mất, session timeout hoặc domain/path không khớp sau reverse proxy.
-- Endpoint bị chuyển sang authentication bằng API 401 thay vì form login 302.
+- The app configures `defaultSuccessUrl(..., true)`, always redirecting to a fixed path.
+- The app uses a custom authentication success handler.
+- `RequestCache` is disabled or uses a different matcher.
+- The session cookie is dropped, the session times out, or domain/path mismatches behind a reverse proxy.
+- The endpoint switches to API 401 authentication instead of 302 form login.
 
-Vì vậy, phải kiểm tra **hợp đồng điều hướng mà ứng dụng thực sự chọn** chứ không áp một URL mặc định cho mọi dự án.
+Therefore, test **the navigation contract your application actually chose** instead of assuming one default URL across every project.
 
-## 8. Kiểm thử logout và thay đổi session
+## 8. Testing Logout and Session Changes
 
-### 8.1. Logout mặc định phải dùng POST khi CSRF bật
+### 8.1. Default Logout Requires POST When CSRF Is Enabled
 
-Form logout ở template edit dùng `method="post"` và `th:action="@{/logout}"`. Không thay nó bằng link GET `/logout` để “đơn giản hóa” việc logout khi đang giữ CSRF mặc định; GET có thể chỉ hiển thị trang xác nhận hoặc có hành vi khác theo cấu hình.
+The logout form in the edit template uses `method="post"` and `th:action="@{/logout}"`. Never replace it with a `GET /logout` link to "simplify" logout while keeping default CSRF; GET may only show a confirmation page or behave differently per configuration.
 
-Test:
+Tests:
 
 ```java
 @Test
@@ -752,11 +752,11 @@ void logoutWithCsrfRedirectsToLogin() throws Exception {
 }
 ```
 
-Với cấu hình mặc định, Spring Security thường redirect tới `/login?logout` sau logout thành công. Nếu ứng dụng tùy chỉnh `logoutSuccessUrl` hoặc trả 204/JSON, cần sửa assertion theo hợp đồng thực tế; **CSRF cho logout vẫn phải được kiểm tra khi chính sách yêu cầu**.
+With default settings, Spring Security normally redirects to `/login?logout` after logout succeeds. If the app customizes `logoutSuccessUrl` or returns 204/JSON, update assertions to match the real contract; **CSRF on logout must still be tested whenever policy requires it**.
 
-### 8.2. Token từ session cũ phải bị từ chối trong session mới
+### 8.2. Tokens from an Old Session Must Be Rejected in a New Session
 
-Bài kiểm thử dưới đây mô phỏng **đổi session**, không cần chờ đồng hồ 15 phút:
+The following test simulates a **session change** without waiting 15 minutes on a clock:
 
 ```java
 import org.springframework.mock.web.MockHttpSession;
@@ -782,91 +782,91 @@ void oldSessionTokenCannotBeUsedForCommitInNewSession()
                     .session(new MockHttpSession())
                     .with(user("editor").roles("EDITOR"))
                     .param(old.getParameterName(), old.getToken())
-                    .param("summary", "Dữ liệu cũ"))
+                    .param("summary", "Old data"))
             .andExpect(status().isForbidden());
 
     assertEquals(before, store.count());
 }
 ```
 
-Test này áp dụng cho repository CSRF **gắn với HttpSession mặc định**. `.with(user(...))` cố tình tạo principal hợp lệ trong request mới để cô lập **CSRF** khỏi lỗi thiếu authentication. Nếu ứng dụng dùng `CookieCsrfTokenRepository` hoặc cơ chế tùy chỉnh, hành vi cần kiểm tra theo đúng repository và request handler.
+This test applies to the **default `HttpSession`-backed CSRF repository**. `.with(user(...))` intentionally supplies a valid principal on the new request to isolate **CSRF** from unauthenticated errors. If the app uses `CookieCsrfTokenRepository` or a custom setup, adjust verification to match that repository and request handler.
 
-Nó **không mô phỏng đầy đủ** idle timeout của servlet container, session ID rotation khi login, logout filter hay browser bfcache. Để kiểm tra các nhánh đó, dùng integration tests với cookie/session thực.
+It **does not fully simulate** servlet container idle timeouts, session ID rotation on login, logout filter cleanup, or browser bfcache. To test those paths, use integration tests with real cookies/sessions.
 
-### 8.3. Lỗi do session và lỗi do CSRF có thể trả response khác nhau
+### 8.3. Session Errors and CSRF Errors Can Return Different Responses
 
-Với POST từ tab cũ, có thể gặp:
+When submitting from an old tab, you may encounter:
 
-| Hiện tượng | Giả thuyết ưu tiên | Điều cần xác minh |
+| Symptom | Primary Hypothesis | What to Verify |
 | --- | --- | --- |
-| 403 | Token sai/thiếu, hoặc authorization | Xem loại exception/log filter; không khẳng định timeout chỉ từ status. |
-| 302 tới login | Authentication không còn; entry point redirect | Cookie/session, request cache và đường login. |
-| 302 tới trang session-expired | Có `InvalidSessionStrategy` tùy biến | Cấu hình session handling và cookie ID cũ. |
-| 401 JSON | Ứng dụng định hướng API thay vì form login | Response contract, không tự replay POST. |
-| 409 | Bản nháp/business version khác | Xử lý optimistic locking; token mới không sửa được version. |
+| 403 | Invalid/missing token, or authorization | Check exception type/filter logs; never claim timeout from status alone. |
+| 302 to login | Authentication expired; entry point redirects | Cookies/session, request cache, and login route. |
+| 302 to session-expired page | Custom `InvalidSessionStrategy` active | Session handling config and old cookie ID. |
+| 401 JSON | API-oriented app instead of form login | Response contract; never auto-replay POST. |
+| 409 | Draft/business version changed | Handle optimistic locking; a new token does not fix stale versions. |
 
-**Không tắt CSRF** chỉ để các POST từ tab cũ được nhận. Hướng đúng là đưa người dùng về form mới/token phù hợp, khôi phục dữ liệu theo policy, xác nhận lại trước khi gửi lệnh ghi.
+**Never disable CSRF** just to accept POSTs from old tabs. The right approach is bringing users to a fresh form/token, restoring data per policy, and having them confirm before sending write commands.
 
-## 9. Kiểm thử trên trình duyệt và cookie thật
+## 9. Testing in a Browser with Real Cookies
 
-MockMvc là công cụ hiệu quả cho logic controller/filter, nhưng không hoàn toàn mô phỏng lịch sử trình duyệt, bfcache, cookie policy, proxy, CORS và các quyết định redirect của browser. Cần ít nhất một đợt kiểm thử end-to-end bằng DevTools/HTTP client.
+MockMvc is effective for controller/filter logic, yet does not fully replicate browser history, bfcache, cookie policies, proxies, CORS, or browser redirect handling. Run at least one end-to-end verification pass using DevTools or an HTTP client.
 
-### 9.1. Kịch bản kiểm tra bằng Network
+### 9.1. Network Verification Script
 
-1. Mở DevTools Network, bật Preserve log nếu cần; đăng nhập vào ứng dụng thử nghiệm.
-2. GET `/forms/edit`, kiểm tra HTML đã render có hidden CSRF ở **cả form preview và form logout**.
-3. POST `/forms/preview` với nội dung hợp lệ: response 200, HTML preview có **form xác nhận và token**.
-4. POST `/forms/preview` với nội dung trống bằng HTTP client/test: response chứa lỗi validation và token (browser `required` có thể chặn gửi form trống trước khi request tới server).
-5. POST `/forms/commit`: response 303 + Location `/forms/done`; browser tiếp tục GET, refresh trang done không tạo thêm bản ghi.
-6. Thử thiếu token hoặc thay token sai: nhận 403, số bản ghi lưu không tăng.
-7. Đăng xuất trong tab B, thử gửi form từ tab A: quan sát 403/redirect theo cấu hình; đăng nhập lại rồi GET form mới.
-8. Dùng user không đủ role nhưng token hợp lệ: 403 authorization, không ghi dữ liệu.
-9. Thử HTTP GET `/forms/commit`: không có hành động lưu, kết quả routing phù hợp.
-10. Nếu có frontend JavaScript, kiểm tra response sau redirect login không bị hiểu nhầm là lưu thành công.
+1. Open DevTools Network, enable Preserve log if helpful, and log into the test app.
+2. `GET /forms/edit`; verify rendered HTML has hidden CSRF inputs in **both the preview form and the logout form**.
+3. `POST /forms/preview` with valid text: response 200, preview HTML includes **the confirmation form and token**.
+4. `POST /forms/preview` with empty text via HTTP client/test: response includes validation error and token (browser `required` may block empty form submission before hitting the server).
+5. `POST /forms/commit`: response 303 + `Location: /forms/done`; browser follows with GET, and refreshing the done page does not create another record.
+6. Omit the token or supply a wrong token: receive 403 and saved count does not increase.
+7. Log out in tab B, then submit from tab A: observe 403/redirect per configuration; log back in and GET a fresh form.
+8. Test with an insufficient-role user holding a valid token: 403 authorization, no data saved.
+9. Send `GET /forms/commit`: no save action runs, appropriate routing response returned.
+10. If using a JavaScript frontend, verify a post-redirect login page is never mistaken for a successful save.
 
-### 9.2. Giữ dữ liệu khi navigation thất bại
+### 9.2. Preserving Data When Navigation Fails
 
-Với form dài hoặc wizard nhiều bước, **redirect có thể làm mất dữ liệu người dùng đã nhập** nếu không có cơ chế dự phòng. Các lựa chọn phù hợp:
+For long forms or multi-step wizards, **redirects can wipe typed user input** if there is no backup plan. Suitable options:
 
-- **Bản nháp lưu ở server** theo user/draft ID, có owner, version và TTL; sau login tải lại qua GET.
-- Dữ liệu không nhạy cảm có thể được lưu tạm trong `sessionStorage` nếu policy cho phép; XSS có thể đọc Web Storage, nên không lưu password, token hay dữ liệu nhạy cảm.
-- Validation trả cùng view với dữ liệu đã nhập, kèm token được framework render cho request hiện tại.
-- Khi bấm Back, kiểm tra token/session trước khi phát lệnh POST mới; bfcache giữ HTML không bảo đảm session còn sống.
+- **Server-side drafts** keyed by user/draft ID with ownership, versioning, and TTL; reload via GET after login.
+- Non-sensitive input can be temporarily backed up in `sessionStorage` if policy permits; XSS can read Web Storage, so never store passwords, tokens, or sensitive data.
+- Validation failures return the same view with previously entered values plus a framework-rendered token for the current request.
+- When pressing Back, verify token/session before issuing a new POST; bfcache holding HTML does not prove the session is alive.
 
-Đừng đưa toàn bộ textarea, password hoặc CSRF token lên query string chỉ để redirect giữ dữ liệu. Với request có tác động quan trọng, còn phải kiểm tra **idempotency** trước khi retry sau lỗi mạng, vì response mất không chứng minh server chưa xử lý.
+Never put full textareas, passwords, or CSRF tokens into query strings just to preserve data across redirects. For high-impact requests, also verify **idempotency** before retrying after a network error, because a lost response does not prove the server never processed the request.
 
 
-## 10. JavaScript fetch: redirect có thể làm UI hiểu nhầm thành công
+## 10. JavaScript fetch: Redirects Can Mislead the UI into Thinking It Succeeded
 
-Với HTML form truyền thống, browser thường xử lý 303 bằng cách điều hướng sang GET kết quả. Nhưng khi JavaScript dùng `fetch`, mặc định browser **theo redirect bên trong fetch** rồi trả cho JavaScript response cuối cùng.
+With traditional HTML forms, browsers handle 303 by navigating to the result GET. With JavaScript `fetch`, browsers **follow redirects internally inside `fetch`** by default and hand JavaScript only the final response.
 
-Ví dụ một POST bị redirect sang login vì người dùng không còn authenticated:
+Example of a POST redirected to login because the user is no longer authenticated:
 
 ```text
 fetch POST /api/forms/commit
     → 302 Location: /login
-    → fetch tự GET /login
-    → response cuối: HTTP 200, Content-Type: text/html
+    → fetch automatically GETs /login
+    → final response: HTTP 200, Content-Type: text/html
 
-Nếu code chỉ xét response.ok:
-    "200" → nhầm là đã lưu thành công.
+If code only checks response.ok:
+    "200" → mistakenly assumed save succeeded.
 ```
 
-Đây là một lỗi UX và logic nghiêm trọng. Không được coi 200 HTML login sau redirect là xác nhận backend đã ghi dữ liệu.
+This is a severe UX and logic bug. Never treat a 200 login HTML response after redirect as confirmation that the backend persisted data.
 
-### 10.1. Với API, ưu tiên phản hồi rõ ràng
+### 10.1. For APIs, Prefer Explicit Responses
 
-Một API dành riêng cho frontend nên trả:
+A frontend-facing API should return:
 
-- **2xx JSON/204** khi nghiệp vụ đã thành công (kèm ID/trạng thái nếu cần).
-- **401 JSON** khi authentication đã hết, nếu API sử dụng entry point riêng.
-- **403 JSON** khi CSRF/authorization từ chối, với mã lỗi riêng nếu có thể phân biệt.
-- **409** khi version của bản nháp đã bị thay đổi.
-- **5xx/network error** khi trạng thái không chắc chắn; phải kiểm tra idempotency trước retry.
+- **2xx JSON / 204** when business logic succeeded (with ID/status if needed).
+- **401 JSON** when authentication expired, if the API uses a dedicated entry point.
+- **403 JSON** when CSRF/authorization denies the request, with a distinct error code where distinguishable.
+- **409** when a draft version changed.
+- **5xx / network error** when outcome is uncertain; check idempotency before retrying.
 
-Đối với endpoint HTML theo PRG ở mục 4, vẫn có thể dùng `fetch` nhưng phải quan sát redirect và URL đích, không coi response cuối 200 là kết quả POST.
+Against PRG HTML endpoints from Section 4, `fetch` can still be used, provided it checks redirects and target URLs rather than treating a final 200 as the POST result.
 
-### 10.2. Mẫu phát hiện redirect an toàn hơn
+### 10.2. Safer Redirect Detection Pattern
 
 ```javascript
 async function submitWithFetch(form) {
@@ -885,59 +885,59 @@ async function submitWithFetch(form) {
 
             if (!trusted) {
                 statusNode.textContent =
-                    "Chuyển hướng tới nguồn không mong đợi; chưa xác nhận lưu.";
+                    "Redirected to an unexpected origin; save not confirmed.";
                 return;
             }
 
             if (finalUrl.pathname === "/login") {
                 statusNode.textContent =
-                    "Bạn cần đăng nhập lại trước khi gửi.";
+                    "Please log in again before submitting.";
                 return;
             }
 
             if (finalUrl.pathname === "/forms/done") {
-                // Chỉ điều hướng khi đã nhận biết đúng luồng app.
+                // Only navigate when the expected app flow is recognized.
                 location.assign(finalUrl.href);
                 return;
             }
 
             statusNode.textContent =
-                "Chuyển hướng ngoài dự kiến; hãy kiểm tra trạng thái.";
+                "Unexpected redirect; please verify status.";
             return;
         }
 
         if (response.status === 401 || response.status === 403) {
             statusNode.textContent =
-                "Chưa thể lưu. Hãy kiểm tra phiên và quyền.";
+                "Could not save. Check your session and permissions.";
             return;
         }
 
         if (!response.ok) {
             statusNode.textContent =
-                "Không thể hoàn tất thao tác: HTTP " + response.status;
+                "Unable to complete operation: HTTP " + response.status;
             return;
         }
 
         statusNode.textContent =
-            "Server đã phản hồi; kiểm tra định dạng/trạng thái nghiệp vụ.";
+            "Server responded; verify format and business status.";
     } catch {
         statusNode.textContent =
-            "Mất kết nối. Chưa rõ yêu cầu đã được xử lý hay chưa.";
+            "Connection lost. Unknown whether the request was processed.";
     }
 }
 ```
 
-Đây là **minh họa xử lý redirect cho cùng origin**, không tự đủ để xác minh nghiệp vụ lưu thành công. Trong API thực tế, nên trả ID/trạng thái đã xác nhận; với request có thể có side effect, chỉ dựa trên URL cuối sau redirect là chưa đủ cho mọi kiến trúc.
+This illustrates **same-origin redirect handling** and is not sufficient by itself to prove business persistence succeeded. Real APIs should return confirmed IDs/statuses; for side-effecting requests, relying solely on the final URL after a redirect is insufficient in many architectures.
 
-`FormData(form)` phải chứa CSRF hidden input do Thymeleaf render. Không tắt CSRF vì `fetch` bị 403; giải quyết đúng token/session. **Không tự set `Content-Type` cho FormData multipart** nếu form có file.
+`FormData(form)` must contain the Thymeleaf-rendered hidden CSRF input. Never disable CSRF because `fetch` gets 403; fix the token/session flow properly. **Never manually set `Content-Type` for multipart `FormData`** if the form contains files.
 
-## 11. Phương án WebFlux/Reactive
+## 11. WebFlux/Reactive Approach
 
-Spring WebFlux không dùng Servlet `CsrfFilter` hay `HttpSessionCsrfTokenRepository`. Spring Security Reactive sử dụng `CsrfWebFilter`, repository mặc định theo `WebSession` và thường expose `Mono<CsrfToken>` trong `ServerWebExchange`. Nhưng **điều hướng GET/POST/303 và yêu cầu bảo vệ unsafe methods không thay đổi về nguyên tắc**.
+Spring WebFlux does not use Servlet's `CsrfFilter` or `HttpSessionCsrfTokenRepository`. Spring Security Reactive uses `CsrfWebFilter`, a `WebSession`-backed default repository, and typically exposes `Mono<CsrfToken>` on `ServerWebExchange`. Still, **GET/POST/303 navigation and protecting unsafe methods remain unchanged in principle**.
 
-### 11.1. Cấu hình bảo vệ nhánh commit ở WebFlux
+### 11.1. Protecting the Commit Branch in WebFlux
 
-Ví dụ ứng dụng WebFlux riêng, dùng `spring-boot-starter-webflux`, `spring-boot-starter-security` và `spring-security-test`:
+Separate WebFlux application example using `spring-boot-starter-webflux`, `spring-boot-starter-security`, and `spring-security-test`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -965,9 +965,9 @@ public class ReactiveFlowSecurityConfig {
 }
 ```
 
-Đây là **cấu hình thay thế cho ứng dụng WebFlux**, không đặt chung với `FormSecurityConfig` của Servlet trong một bài chạy mẫu.
+This is a **replacement configuration for a WebFlux application**; do not place it alongside Servlet's `FormSecurityConfig` in one runnable sample.
 
-### 11.2. Controller trả 303 sau khi hoàn tất Publisher
+### 11.2. Controller Returning 303 After the Publisher Completes
 
 ```java
 import java.net.URI;
@@ -1007,14 +1007,14 @@ public class ReactiveFlowController {
 
     @GetMapping("/edit")
     Mono<String> edit() {
-        return Mono.just("Trang nhập liệu (demo)");
+        return Mono.just("Input page (demo)");
     }
 
     @PostMapping("/commit")
     Mono<ResponseEntity<Void>> commit(@RequestBody SubmitBody input) {
         if (input.summary() == null || input.summary().isBlank()) {
             return Mono.error(new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Thiếu nội dung"));
+                    HttpStatus.BAD_REQUEST, "Missing content"));
         }
 
         ResponseEntity<Void> redirect = ResponseEntity
@@ -1027,18 +1027,18 @@ public class ReactiveFlowController {
 
     @GetMapping("/done")
     Mono<String> done() {
-        return Mono.just("Đã xử lý (demo)");
+        return Mono.just("Processed (demo)");
     }
 }
 ```
 
-Service chỉ đếm số lần để quan sát side effect, không lưu dữ liệu thật. `Mono.fromRunnable` được dùng để tạo một tác vụ đồng bộ rất nhỏ khi Publisher được subscribe; ứng dụng thật phải sử dụng database/storage theo đúng mô hình I/O và transaction, không thực hiện blocking I/O trong Reactor event loop.
+The service only counts calls to observe side effects, without storing real data. `Mono.fromRunnable` creates a tiny synchronous task upon subscription; real apps must use reactive I/O and transactions against databases/storage without blocking the Reactor event loop.
 
-`thenReturn(...)` chỉ trả 303 sau khi `save` hoàn tất. Đây là điểm quan trọng của **Reactive**: không tạo response “thành công” trước khi Publisher đại diện cho thao tác nghiệp vụ đã hoàn thành.
+`thenReturn(...)` returns 303 only after `save` completes. This is a critical **Reactive** point: never emit a "success" response before the publisher representing the business operation finishes.
 
-### 11.3. WebTestClient cho nhánh thành công và CSRF lỗi
+### 11.3. WebTestClient for Success and CSRF Failure Branches
 
-Giả sử `webTestClient` đã được gắn vào application context WebFlux với Spring Security:
+Assuming `webTestClient` is bound to the WebFlux application context with Spring Security:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1049,38 +1049,38 @@ import static org.springframework.security.test.web.reactive.server
 
 import org.springframework.http.MediaType;
 
-// Thiếu token: phải từ chối và không chạy store.
+// Missing token: must reject and avoid invoking store.
 int before = store.count();
 
 webTestClient.mutateWith(mockUser("editor").roles("EDITOR"))
         .post()
         .uri("/flow/commit")
         .contentType(MediaType.APPLICATION_JSON)
-        .bodyValue(new ReactiveFlowController.SubmitBody("Nội dung"))
+        .bodyValue(new ReactiveFlowController.SubmitBody("Content"))
         .exchange()
         .expectStatus().isForbidden();
 
 assertEquals(before, store.count());
 
-// Có token nhưng thiếu role: vẫn bị từ chối authorization.
+// Valid token but insufficient role: still rejected by authorization.
 webTestClient.mutateWith(mockUser("viewer").roles("VIEWER"))
         .mutateWith(csrf())
         .post()
         .uri("/flow/commit")
         .contentType(MediaType.APPLICATION_JSON)
-        .bodyValue(new ReactiveFlowController.SubmitBody("Nội dung"))
+        .bodyValue(new ReactiveFlowController.SubmitBody("Content"))
         .exchange()
         .expectStatus().isForbidden();
 
 assertEquals(before, store.count());
 
-// Token + role hợp lệ: commit rồi redirect 303.
+// Valid token + role: commit and redirect 303.
 webTestClient.mutateWith(mockUser("editor").roles("EDITOR"))
         .mutateWith(csrf())
         .post()
         .uri("/flow/commit")
         .contentType(MediaType.APPLICATION_JSON)
-        .bodyValue(new ReactiveFlowController.SubmitBody("Nội dung"))
+        .bodyValue(new ReactiveFlowController.SubmitBody("Content"))
         .exchange()
         .expectStatus().isSeeOther()
         .expectHeader().valueEquals("Location", "/flow/done");
@@ -1088,82 +1088,82 @@ webTestClient.mutateWith(mockUser("editor").roles("EDITOR"))
 assertEquals(before + 1, store.count());
 ```
 
-Đây là **đoạn test method minh họa**: trong test class cần khai báo/inject `webTestClient` và `store`, thêm JUnit annotation, và bảo đảm client đã tích hợp WebFlux Spring Security (ví dụ test cấu hình `springSecurity()` hoặc Boot auto-configuration phù hợp).
+This is an **illustrative test method snippet**: in a real test class, declare/inject `webTestClient` and `store`, add JUnit annotations, and ensure the client is wired with WebFlux Spring Security (such as `springSecurity()` setup or appropriate Boot auto-configuration).
 
-### 11.4. Bổ sung trường hợp Reactive khác
+### 11.4. Additional Reactive Cases to Cover
 
-Bộ test WebFlux thực tế cần bao phủ:
+A real WebFlux test suite should cover:
 
-- GET `/flow/edit` với user đã authenticated: 200.
-- POST commit không có token: 403; không có side effect.
-- POST có CSRF token sai: 403; không có side effect.
-- POST có token đúng nhưng user không có role: 403; không có side effect.
-- POST hợp lệ: 303 + Location; GET `/flow/done` là request khác và không tạo thêm side effect.
-- POST sau logout/WebSession timeout: kiểm tra token/session theo repository và entry point thực.
-- Form HTML Reactive nếu có: kiểm tra **token thực sự được render** từ `Mono<CsrfToken>`; mutator `csrf()` không tự chứng minh template đúng.
+- `GET /flow/edit` with an authenticated user: 200.
+- `POST` commit without a token: 403; no side effects.
+- `POST` with an invalid CSRF token: 403; no side effects.
+- `POST` with a valid token but missing role: 403; no side effects.
+- Valid `POST`: 303 + Location; `GET /flow/done` is a separate request causing no extra side effects.
+- `POST` after logout/`WebSession` timeout: verify token/session per actual repository and entry point.
+- Reactive HTML forms if present: verify **the token is actually rendered** from `Mono<CsrfToken>`; the `csrf()` mutator alone does not prove the template works.
 
-Không cast `Mono<CsrfToken>` thành `CsrfToken` hay gọi `block()` trong handler; cần resolve publisher bất đồng bộ theo view/rendering pipeline của ứng dụng.
+Never cast `Mono<CsrfToken>` to `CsrfToken` or call `block()` in handlers; resolve the publisher asynchronously along the application's view/rendering pipeline.
 
-## 12. Bảng chẩn đoán nhánh điều hướng
+## 12. Navigation Branch Diagnostic Table
 
-| Hiện tượng | Lý do đáng kiểm tra | Cách khắc phục / kiểm thử |
+| Symptom | Reason Worth Checking | Fix / Test |
 | --- | --- | --- |
-| POST preview thành công nhưng POST confirm 403 | Form preview thiếu hidden CSRF token, token cũ, cookie khác phiên | Kiểm tra HTML preview sau POST, xác nhận form commit chứa token đúng. |
-| Validation lỗi rồi người dùng sửa nhưng lần gửi sau 403 | Controller trả lại view lỗi nhưng token không được render | Kiểm tra `th:action`, CSRF request attribute và HTML đã render. |
-| POST commit bị 403 mặc dù có token | User thiếu ROLE_EDITOR hoặc CSRF thực sự sai | Phân biệt exception CSRF và authorization, đo side effect. |
-| Login thành công nhưng không trở lại GET ban đầu | RequestCache hoặc success handler đã tùy biến | Test SavedRequest và cấu hình `defaultSuccessUrl` thực tế. |
-| POST login thiếu CSRF trả 403 | Đúng chính sách CSRF mặc định | Render form login token và gửi đúng POST, không ignore route vô cớ. |
-| POST logout thiếu CSRF trả 403 | Logout là unsafe request | Render token cho form POST logout; kiểm thử logout token sai. |
-| GET trang done làm lưu thêm một lần | Side effect nằm sai ở GET hoặc controller redirect thiết kế sai | Chuyển side effect sang POST; GET chỉ đọc. |
-| Refresh sau 307 phát lại POST | 307 giữ method/body | Dùng 303 cho PRG nếu muốn GET sau POST. |
-| `fetch` báo 200 nhưng trang login hiện trong response | Fetch đã theo redirect 302 | Kiểm tra `response.redirected`, URL, Content-Type; API nên trả 401 JSON. |
-| User gửi form sau timeout bị 403 | Session/token cũ hoặc authentication mất | Đăng nhập lại, GET form/token mới, khôi phục bản nháp an toàn. |
-| MockMvc `with(csrf())` pass nhưng browser form thất bại | View không chèn hidden token | Viết test GET/HTML, không chỉ test mutator. |
-| Role VIEWER vẫn commit được | Authorization matcher sai/bao quá rộng | Test token hợp lệ + role VIEWER, kiểm tra side effect. |
-| POST → redirect sang website lạ | Location xây từ input không tin cậy | Allowlist redirect target, tránh open redirect và lộ dữ liệu. |
-| Test MockMvc chạy nhưng browser khác | Cookie SameSite/Secure, proxy, CORS, bfcache, redirect | Integration/browser test với cookie và môi trường thật. |
+| POST preview succeeds, yet POST confirm returns 403 | Preview form lacks hidden CSRF token, stale token, or mismatched session cookie | Inspect preview HTML after POST; confirm the commit form has the right token. |
+| Validation error re-renders form, next submit gets 403 | Controller returned error view without rendering the token | Check `th:action`, CSRF request attribute, and rendered HTML. |
+| POST commit returns 403 despite having a token | User lacks `ROLE_EDITOR` or CSRF is actually invalid | Distinguish CSRF vs. authorization exceptions and measure side effects. |
+| Login succeeds, yet does not return to initial GET | Customized `RequestCache` or success handler | Test `SavedRequest` and actual `defaultSuccessUrl` config. |
+| POST login missing CSRF returns 403 | Expected default CSRF policy | Render the login form token and send proper POST; never ignore the route carelessly. |
+| POST logout missing CSRF returns 403 | Logout is an unsafe request | Render a token for the POST logout form; test logout with invalid token. |
+| GET done page triggers a second save | Side effect placed wrongly in GET or broken controller redirect | Move side effects to POST; keep GET read-only. |
+| Refreshing after 307 replays the POST | 307 preserves method and body | Use 303 for PRG when wanting GET after POST. |
+| `fetch` reports 200, yet response contains login HTML | `fetch` followed a 302 redirect | Check `response.redirected`, URL, `Content-Type`; APIs should return 401 JSON. |
+| User submits form after timeout and gets 403 | Stale session/token or lost authentication | Log back in, GET fresh form/token, and safely restore draft. |
+| MockMvc `with(csrf())` passes, yet browser form fails | View did not insert the hidden token | Write GET/HTML tests, not just mutator tests. |
+| `VIEWER` role still manages to commit | Wrong/overly broad authorization matcher | Test valid token + `VIEWER` role and verify side effects. |
+| POST redirects to an external website | `Location` built from untrusted input | Allowlist redirect targets to prevent open redirects and data leaks. |
+| MockMvc passes, yet browser behaves differently | `SameSite`/`Secure` cookies, proxy, CORS, bfcache, redirects | Run integration/browser tests with real cookies and environment. |
 
-### 12.1. Khi nào cần thêm test hơn mức cơ bản?
+### 12.1. When Are More Than Basic Tests Needed?
 
-- **Wizard nhiều bước:** mỗi POST điều hướng sang GET bước kế tiếp, form bước mới có CSRF token, bản nháp/version vẫn nhất quán.
-- **Hai tab:** một tab logout/login hoặc sửa bản nháp; tab kia POST không được vô tình dùng lại trạng thái cũ.
-- **Multipart upload:** token có thể nằm trong body hoặc header; thứ tự multipart parsing và security filter phải được kiểm tra bằng server thật.
-- **Method override:** HTML form POST có `_method=DELETE`; test security nhìn effective DELETE và CSRF vẫn bảo vệ.
-- **Phần mềm SPA:** test network redirects và phản hồi API, không coi HTML login 200 là thành công.
-- **Reverse proxy:** kiểm tra scheme/host/context path trong Location, cookie và HTTPS/HSTS để tránh redirect loop hoặc mất session.
+- **Multi-step wizards:** every POST navigates to the next step's GET, each new step form carries a CSRF token, and drafts/versions stay consistent.
+- **Two tabs:** one tab logs out/in or edits the draft; the other tab's POST must not silently reuse stale state.
+- **Multipart uploads:** tokens may be in the body or a header; multipart parsing and security filter ordering must be tested on a real server.
+- **Method override:** HTML form POST with `_method=DELETE`; test that security sees effective DELETE and CSRF still protects it.
+- **SPAs:** test network redirects and API responses, never treating 200 login HTML as success.
+- **Reverse proxies:** verify scheme/host/context path in `Location`, cookies, and HTTPS/HSTS to prevent redirect loops or lost sessions.
 
-Đây là phần mở rộng phù hợp phạm vi tổng thể `SPRING_SECURITY_HTTP_PROTECTION`: CORS, headers, CSP/HSTS, HTTP firewall và session có thể tác động đến đường đi của request, nhưng **không thay thế** việc kiểm thử CSRF trên mỗi unsafe method.
+These extensions fit the overall scope of `SPRING_SECURITY_HTTP_PROTECTION`: CORS, headers, CSP/HSTS, HTTP firewall, and sessions can all affect a request's path, yet **never replace** testing CSRF on every unsafe method.
 
-## 13. Bài thực hành cuối bài
+## 13. End-of-Lesson Exercise
 
-**Tình huống:** Ứng dụng có form nhiều bước. Người dùng có thể xem trước, sửa nội dung, xác nhận lưu, đăng nhập lại giữa chừng hoặc logout ở tab khác. Security yêu cầu ROLE_EDITOR để commit và CSRF mặc định cho các request thay đổi trạng thái.
+**Scenario:** An app has a multi-step form. Users can preview, edit, confirm save, re-log in mid-flow, or log out in another tab. Security requires `ROLE_EDITOR` to commit and default CSRF on state-changing requests.
 
-Hãy thực hiện:
+Carry out:
 
-1. Dựng luồng `GET /forms/edit → POST /forms/preview → POST /forms/commit → 303 GET /forms/done`.
-2. Tạo test GET edit và POST preview hợp lệ, kiểm tra HTML render **đúng form** chứa CSRF token.
-3. Tạo nhánh preview validation lỗi và xác nhận form render lại vẫn có token để người dùng sửa/submit.
-4. Test POST commit thiếu/sai CSRF, test có token nhưng ROLE_VIEWER và xác nhận **số lần lưu không tăng**.
-5. Test commit hợp lệ tăng số lưu đúng một lần, trả 303 + Location. GET done sau redirect không tăng số lưu.
-6. Test GET commit không gọi controller ghi dữ liệu.
-7. Test GET bảo vệ chưa authenticated redirect login; POST login thiếu token bị từ chối; login với token hợp lệ redirect về SavedRequest GET theo cấu hình.
-8. Test POST logout thiếu/sai token và POST logout hợp lệ theo logout success handler thực tế.
-9. Mô phỏng token của session cũ dùng trong session mới, xác nhận không lưu; phân biệt test này với idle timeout thật của container.
-10. Dùng DevTools xem 302/303 và cookie; kiểm tra `fetch` không hiểu nhầm trang login HTML sau redirect là lưu thành công.
-11. Bổ sung test role/owner, session timeout, bfcache, multipart upload hoặc `_method=DELETE` nếu ứng dụng có những nhánh đó.
-12. Với ứng dụng WebFlux, viết `WebTestClient` test cho GET/POST/303 và `SecurityMockServerConfigurers.csrf()`.
+1. Build the flow `GET /forms/edit → POST /forms/preview → POST /forms/commit → 303 GET /forms/done`.
+2. Write tests for GET edit and valid POST preview, checking rendered HTML to confirm **each form** contains a CSRF token.
+3. Add a preview validation-error branch and confirm the re-rendered form still contains a token so the user can edit and resubmit.
+4. Test POST commit with missing/invalid CSRF and with a valid token + `ROLE_VIEWER`, verifying **the save count does not increase**.
+5. Test a valid commit incrementing the save count by exactly one and returning 303 + Location. Verify GET done after redirect does not increment the count.
+6. Test that GET commit does not invoke the write controller.
+7. Test unauthenticated protected GET redirecting to login; POST login missing token being rejected; and valid-token login redirecting to the configured GET `SavedRequest`.
+8. Test POST logout with missing/invalid token and valid POST logout per your actual logout success handler.
+9. Simulate an old-session token sent in a new session, confirming no save occurs; distinguish this test from a real container idle timeout.
+10. Use DevTools to inspect 302/303 and cookies; verify `fetch` never mistakes a redirected login HTML page for a successful save.
+11. Add tests for role/ownership, session timeout, bfcache, multipart upload, or `_method=DELETE` if your app includes those branches.
+12. For WebFlux, write `WebTestClient` tests for GET/POST/303 and `SecurityMockServerConfigurers.csrf()`.
 
-**Tiêu chí hoàn thành:** Tất cả nhánh ghi dữ liệu chỉ được chạy khi request có authentication, authorization và CSRF hợp lệ; mọi nhánh bị từ chối không gây side effect; redirect sau POST mở **GET kết quả**; form render ở nhánh lỗi hoặc nhánh mới vẫn có CSRF token phù hợp.
+**Completion criteria:** All write branches execute only when the request has valid authentication, authorization, and CSRF; every rejected branch causes zero side effects; post-POST redirects open a **result GET**; and forms rendered on error or follow-up branches always carry an appropriate CSRF token.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): request handler, token repository, login/logout và vòng đời CSRF.
+- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): request handlers, token repositories, login/logout, and CSRF lifecycle.
 - [Spring Security Reference — MockMvc CSRF Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): `csrf()`, `useInvalidToken()`.
-- [Spring Security Reference — MockMvc Form Login](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): kiểm thử authentication.
-- [Spring Security Reference — Servlet Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): session timeout và invalid session.
-- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`, `WebSession` và token trong Reactive.
+- [Spring Security Reference — MockMvc Form Login](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): testing authentication.
+- [Spring Security Reference — Servlet Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): session timeouts and invalid sessions.
+- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter`, `WebSession`, and tokens in Reactive.
 - [Spring Security Reference — WebFlux CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html): `WebTestClient` + `SecurityMockServerConfigurers.csrf()`.
-- [Spring Framework Reference — Redirect Attributes](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/redirecting-passing-data.html): điều hướng sau controller, redirect attributes và flash attributes.
-- [MDN — HTTP 303 See Other](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/303): chuyển POST sang GET sau kết quả.
-- [MDN — HTTP 307 Temporary Redirect](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/307): giữ method/body qua redirect.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): đồng bộ token, unsafe methods và kiểm soát luồng trình duyệt.
+- [Spring Framework Reference — Redirect Attributes](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/redirecting-passing-data.html): post-controller navigation, redirect attributes, and flash attributes.
+- [MDN — HTTP 303 See Other](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/303): switching POST to GET for results.
+- [MDN — HTTP 307 Temporary Redirect](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/307): preserving method and body across redirects.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): synchronizer tokens, unsafe methods, and browser flow controls.

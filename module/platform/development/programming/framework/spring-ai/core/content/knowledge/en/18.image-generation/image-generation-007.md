@@ -1,44 +1,44 @@
-# Xử lý lỗi, nội dung bị từ chối và giới hạn tính di động
+# Error Handling, Content Refusals, and Portability Limits
 
-Sinh ảnh bằng AI có thể thất bại ở nhiều tầng: ứng dụng gửi prompt sai, tham số không được model hỗ trợ, provider từ chối nội dung, quota bị vượt, mạng bị gián đoạn hoặc response không chứa ảnh như mong đợi. Khi tích hợp bằng Spring AI, ứng dụng cần phân biệt những tình huống này để chọn cách phản hồi, retry và chuyển provider phù hợp.
+AI image generation can fail at multiple layers: the application sends an invalid prompt, parameters are unsupported by the model, the provider refuses the content, quota is exceeded, the network drops, or the response does not contain the expected image. When integrating with Spring AI, the application must distinguish these scenarios to choose the right response, retry strategy, and provider switching behavior.
 
-Spring AI cung cấp abstraction `ImageModel`, `ImagePrompt`, `ImageResponse` và `ImageOptions` để chuẩn hóa lời gọi giữa các provider. Tuy nhiên, chính sách an toàn, mã lỗi, tham số nâng cao, định dạng ảnh và giới hạn model vẫn phụ thuộc integration cụ thể. Bài này tập trung vào xử lý lỗi, nội dung bị từ chối và thiết kế ứng dụng có thể thay provider mà không làm sai lệch hành vi.
+Spring AI provides the `ImageModel`, `ImagePrompt`, `ImageResponse`, and `ImageOptions` abstractions to standardize calls across providers. However, safety policies, error codes, advanced parameters, image formats, and model limits still depend on the specific integration. This lesson focuses on error handling, content refusals, and designing applications that can switch providers without breaking behavior.
 
-Các ví dụ tham chiếu Spring AI 2.1.0. Tên model, giới hạn API và property có thể thay đổi theo release train và dịch vụ đang dùng.
+Examples reference Spring AI 2.1.0. Model names, API limits, and properties may vary depending on the release train and service in use.
 
-## 1. Luồng sinh ảnh và các điểm có thể lỗi
+## 1. Image Generation Flow and Failure Points
 
-`ImageModel` là interface chuyên biệt cho tác vụ sinh ảnh, nhận `ImagePrompt` và trả `ImageResponse`. Prompt có thể chứa một hoặc nhiều `ImageMessage`; options có thể là các tùy chọn chung của `ImageOptions` hoặc lớp chuyên biệt của provider.
+`ImageModel` is the dedicated interface for image generation tasks, accepting an `ImagePrompt` and returning an `ImageResponse`. The prompt can contain one or more `ImageMessage` items; options can be common `ImageOptions` properties or a provider-specific class.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng nhận yêu cầu] --> B[Kiểm tra input và quyền]
+    A[Application receives request] --> B[Validate input and permissions]
     B --> C[ImagePrompt + ImageOptions]
     C --> D[ImageModel.call]
     D --> E[Provider API]
-    E --> F{Provider xử lý}
-    F -->|Tạo ảnh| G[ImageResponse]
-    F -->|Từ chối nội dung| H[Policy refusal / safety block]
-    F -->|Lỗi kỹ thuật| I[Provider exception]
-    G --> J{Có generation và image?}
-    J -->|Có| K[Kiểm tra, lưu và trả asset]
-    J -->|Không| L[Empty / incomplete result]
-    H --> M[Thông báo an toàn]
-    I --> N[Phân loại retryable / permanent]
-    L --> O[Failure có kiểm soát]
+    E --> F{Provider processing}
+    F -->|Generates image| G[ImageResponse]
+    F -->|Refuses content| H[Policy refusal / safety block]
+    F -->|Technical error| I[Provider exception]
+    G --> J{Has generation and image?}
+    J -->|Yes| K[Validate, store, and return asset]
+    J -->|No| L[Empty / incomplete result]
+    H --> M[Safety notification]
+    I --> N[Classify retryable / permanent]
+    L --> O[Controlled failure]
 ```
 
-Cần kiểm tra cả exception lẫn response. Một request có thể không ném exception nhưng vẫn không có generation hoặc image output; ngược lại, provider có thể trả lỗi HTTP ngay khi từ chối prompt.
+Both exceptions and responses must be checked. A request might not throw an exception yet still have no generation or image output; conversely, a provider might immediately return an HTTP error when rejecting a prompt.
 
-## 2. Hiểu cấu trúc ImageResponse trước khi xử lý
+## 2. Understanding ImageResponse Structure Before Processing
 
-`ImageResponse` triển khai `ModelResponse<ImageGeneration>` và cung cấp:
+`ImageResponse` implements `ModelResponse<ImageGeneration>` and provides:
 
-- `getResult()`: generation đầu tiên, có thể không có kết quả.
-- `getResults()`: danh sách các generation được trả về.
-- `getMetadata()`: metadata chung của response.
+- `getResult()`: the first generation, which may have no result.
+- `getResults()`: the list of returned generations.
+- `getMetadata()`: overall response metadata.
 
-Mỗi `ImageGeneration` chứa output kiểu `Image` và `ImageGenerationMetadata`. Đối tượng `Image` có thể cung cấp URL hoặc dữ liệu base64 thông qua `getUrl()` và `getB64Json()`.
+Each `ImageGeneration` contains an `Image` output and `ImageGenerationMetadata`. The `Image` object can provide a URL or Base64 data via `getUrl()` and `getB64Json()`.
 
 ```java
 import org.springframework.ai.image.Image;
@@ -51,7 +51,7 @@ ImageResponse response = imageModel.call(new ImagePrompt(
 
 ImageGeneration generation = response.getResult();
 if (generation == null || generation.getOutput() == null) {
-    throw new IllegalStateException("Provider không trả về ảnh");
+    throw new IllegalStateException("Provider returned no image");
 }
 
 Image image = generation.getOutput();
@@ -59,11 +59,11 @@ String imageUrl = image.getUrl();
 String base64 = image.getB64Json();
 ```
 
-Không giả định mọi provider trả cùng kiểu dữ liệu. Một integration có thể trả URL, một integration có thể trả base64 hoặc dữ liệu ảnh theo cách riêng. Hãy kiểm tra giá trị thực tế trước khi sử dụng.
+Do not assume every provider returns the same data type. One integration may return a URL, while another returns Base64 or image data in its own format. Check which values are actually present before using them.
 
-### 2.1. Kiểm tra nhiều kết quả
+### 2.1. Checking Multiple Results
 
-Nếu request yêu cầu nhiều ảnh, đừng chỉ đọc `getResult()` rồi bỏ các generation còn lại:
+If the request asks for multiple images, do not just read `getResult()` and discard the remaining generations:
 
 ```java
 for (ImageGeneration item : response.getResults()) {
@@ -73,64 +73,64 @@ for (ImageGeneration item : response.getResults()) {
     }
 
     if (output.getUrl() != null) {
-        // Lưu hoặc chuyển tiếp URL theo chính sách của ứng dụng.
+        // Store or forward the URL according to application policy.
     }
     else if (output.getB64Json() != null) {
-        // Decode base64, xác thực bytes rồi lưu asset.
+        // Decode Base64, validate bytes, and store the asset.
     }
 }
 ```
 
-Nếu danh sách rỗng hoặc không có ảnh dùng được, hãy biểu diễn đây là kết quả không hoàn chỉnh. Không trả HTTP 200 với danh sách rỗng như thể model đã tạo thành công nếu nghiệp vụ yêu cầu phải có ảnh.
+If the list is empty or contains no usable images, represent this as an incomplete result. Do not return HTTP 200 with an empty list as if the model succeeded when business logic requires an image.
 
-## 3. Phân loại lỗi theo nguyên nhân
+## 3. Classifying Errors by Root Cause
 
-Không phải mọi lỗi đều cần retry. Trước khi quyết định, hãy phân loại theo nguyên nhân và khả năng khắc phục:
+Not every error should be retried. Before deciding, classify by cause and recoverability:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Examples | Remediation |
 |---|---|---|
-| Input không hợp lệ | Prompt rỗng, `n` ngoài giới hạn, kích thước không hỗ trợ | Trả lỗi validation; sửa tham số |
-| Xác thực/quyền | API key sai, thiếu quyền model/project | Kiểm tra secret và quyền; không retry lặp |
-| Model/capability | Model không hỗ trợ style, size hoặc response format | Chọn model hoặc options tương thích |
-| Policy refusal | Prompt bị safety/content filter chặn | Thông báo từ chối và hướng dẫn điều chỉnh hợp lệ |
-| Quota/rate limit | Hết quota hoặc gửi quá nhanh | Phân biệt rate limit tạm thời với quota cạn; backoff hoặc chờ chu kỳ mới |
-| Lỗi tạm thời | Timeout, mất kết nối, HTTP 5xx | Retry có giới hạn nếu request còn phù hợp |
-| Response không đầy đủ | Không có generation, image URL/base64 rỗng | Ghi nhận lỗi output; không coi là thành công |
-| Lỗi lưu ảnh | URL hết hạn, decode base64 lỗi, object storage không sẵn sàng | Giữ trạng thái job và xử lý lưu trữ riêng |
+| Invalid input | Blank prompt, out-of-range `n`, unsupported dimensions | Return validation error; fix parameters |
+| Authentication/authorization | Wrong API key, missing model/project permissions | Check secrets and permissions; do not loop retries |
+| Model/capability | Model does not support style, size, or response format | Select a compatible model or options |
+| Policy refusal | Prompt blocked by safety/content filter | Report refusal and guide valid adjustments |
+| Quota/rate limit | Quota exhausted or sending too fast | Distinguish transient rate limits from exhausted quotas; back off or wait for next cycle |
+| Transient error | Timeout, dropped connection, HTTP 5xx | Bounded retry if request is still valid |
+| Incomplete response | No generations, empty image URL/Base64 | Record output error; do not treat as success |
+| Storage error | Expired URL, Base64 decode error, object storage unavailable | Preserve job state and handle storage separately |
 
-Spring AI có hai nhóm exception chung đáng chú ý:
+Spring AI has two notable general exception categories:
 
-- `TransientAiException`: lỗi truy cập model được xem là tạm thời; retry có thể thành công mà không cần sửa request.
-- `NonTransientAiException`: lỗi được xem là không tạm thời; gửi lại cùng request thường vẫn thất bại cho tới khi nguyên nhân được sửa.
+- `TransientAiException`: model access errors considered temporary; a retry may succeed without modifying the request.
+- `NonTransientAiException`: errors considered non-temporary; resending the same request will generally keep failing until the underlying cause is fixed.
 
-Hai lớp này giúp phân biệt retryable và non-retryable ở mức tổng quát. Tuy nhiên, mã lỗi chi tiết và nội dung policy refusal có thể nằm trong exception cause hoặc metadata riêng của provider. Không nên kết luận mọi `NonTransientAiException` đều là từ chối nội dung.
+These two classes help distinguish retryable from non-retryable failures at a high level. However, detailed error codes and policy refusal details may reside in the exception cause or provider-specific metadata. Do not conclude that every `NonTransientAiException` is a content refusal.
 
-## 4. Phân biệt từ chối nội dung với lỗi kỹ thuật
+## 4. Distinguishing Content Refusals from Technical Errors
 
-Policy refusal xảy ra khi provider hoặc model xác định prompt không thể được xử lý theo chính sách an toàn. Đây là kết quả về chính sách nội dung, không phải sự cố mạng.
+A policy refusal occurs when the provider or model determines a prompt cannot be processed under safety policies. This is a content policy outcome, not a network failure.
 
-Một số dấu hiệu thường gặp:
+Common signs include:
 
-- Provider trả lỗi có mã hoặc nội dung liên quan đến content policy, safety hoặc prohibited content.
-- Safety filter của model chặn prompt hoặc kết quả sinh.
-- Provider trả response không có ảnh và kèm thông tin safety/refusal trong metadata hoặc phần lỗi.
-- Một số integration biểu diễn trường hợp này bằng exception thay vì một `ImageResponse` có trạng thái refusal chuẩn hóa.
+- The provider returns an error with a code or message related to content policy, safety, or prohibited content.
+- The model's safety filter blocks the prompt or the generated result.
+- The provider returns a response with no image alongside safety/refusal details in metadata or an error section.
+- Some integrations represent this case via an exception rather than an `ImageResponse` with a standardized refusal status.
 
-Spring AI `ImageResponse` không định nghĩa một trường refusal chung cho mọi provider. Vì vậy, ứng dụng cần phân loại theo exception, response metadata và hợp đồng của provider đang sử dụng. Không dựa vào việc danh sách ảnh rỗng để tự kết luận đó là refusal; có thể là lỗi khác hoặc response không đầy đủ.
+Spring AI's `ImageResponse` does not define a universal refusal field across all providers. Therefore, the application needs to classify based on exceptions, response metadata, and the contract of the provider in use. Do not rely on an empty image list alone to assume a refusal; it could be another error or an incomplete response.
 
-### 4.1. Ví dụ khác biệt giữa provider
+### 4.1. Examples of Differences Across Providers
 
-| Provider | Cơ chế cần quan tâm |
+| Provider | Mechanisms to Watch |
 |---|---|
-| OpenAI Image | API có thể từ chối request theo content policy và trả lỗi phía client; cần đọc mã lỗi/cause của OpenAI SDK |
-| Google GenAI Image | Có các mức safety filter như `BLOCK_LOW_AND_ABOVE`, `BLOCK_MEDIUM_AND_ABOVE`, `BLOCK_ONLY_HIGH`; chính sách tạo người cũng có các mức riêng |
-| Stability AI | Có các quy tắc và kiểm soát nội dung của dịch vụ; cần đọc lỗi/response theo API và phiên bản model đang dùng |
+| OpenAI Image | The API may reject requests per content policy and return a client error; inspect the OpenAI SDK error code/cause |
+| Google GenAI Image | Offers safety filter levels such as `BLOCK_LOW_AND_ABOVE`, `BLOCK_MEDIUM_AND_ABOVE`, `BLOCK_ONLY_HIGH`; person generation also has dedicated policy levels |
+| Stability AI | Enforces service content rules and controls; inspect errors/responses per the API and model version in use |
 
-Các provider có thể đưa ra quyết định khác nhau với cùng prompt. Một prompt được chấp nhận ở model này không đảm bảo model khác cũng chấp nhận. Chính sách còn có thể thay đổi theo model version, vùng triển khai và cấu hình safety.
+Providers can make different decisions for the same prompt. A prompt accepted by one model is not guaranteed to be accepted by another. Policies can also change across model versions, deployment regions, and safety configurations.
 
-### 4.2. Xử lý refusal ở tầng ứng dụng
+### 4.2. Handling Refusals at the Application Layer
 
-Nên ánh xạ refusal thành một trạng thái nghiệp vụ riêng, ví dụ `CONTENT_REJECTED`, thay vì hiển thị nguyên văn lỗi SDK:
+Map refusals to a dedicated business status, such as `CONTENT_REJECTED`, instead of surfacing raw SDK errors verbatim:
 
 ```java
 public enum ImageJobStatus {
@@ -142,25 +142,25 @@ public enum ImageJobStatus {
 }
 ```
 
-API có thể trả thông báo trung tính như: “Yêu cầu tạo ảnh chưa thể được xử lý. Hãy điều chỉnh mô tả để phù hợp với chính sách nội dung.” Không gửi stack trace, thông tin nội bộ của provider hoặc nội dung nhạy cảm trong lỗi ra client.
+The API can return a neutral message such as: "The image generation request could not be processed. Please adjust the description to comply with content policies." Never expose stack traces, internal provider details, or sensitive error content to clients.
 
-Nếu muốn gợi ý prompt khác, hãy giúp người dùng làm rõ mục đích hợp lệ, thay đổi bối cảnh hoặc loại bỏ chi tiết không phù hợp. Không tự động biến đổi prompt liên tục nhằm né tránh safety filter, cũng không tự chuyển request bị từ chối sang provider khác để vượt qua chính sách.
+If offering prompt suggestions, help users clarify legitimate intent, adjust context, or remove unsuitable details. Do not automatically mutate prompts repeatedly to evade safety filters, nor silently route rejected requests to another provider to bypass policies.
 
-## 5. Không retry mù quáng
+## 5. Do Not Retry Blindly
 
-Retry phù hợp với lỗi có khả năng tạm thời, ví dụ timeout, kết nối bị ngắt hoặc dịch vụ trả HTTP 5xx. Retry thường không giải quyết được:
+Retries are appropriate for potentially transient errors, such as timeouts, dropped connections, or HTTP 5xx responses. Retries generally cannot resolve:
 
-- Prompt bị policy từ chối.
-- API key sai hoặc thiếu quyền.
-- Model không tồn tại hoặc không được bật.
-- Tham số sai định dạng hoặc vượt giới hạn.
-- Quota đã cạn và cần chờ chu kỳ mới hoặc thay đổi gói.
+- Prompts rejected by policy.
+- Invalid API keys or insufficient permissions.
+- Non-existent or disabled models.
+- Malformed or out-of-bounds parameters.
+- Exhausted quotas requiring waiting for a new cycle or upgrading plans.
 
-Sinh ảnh cũng có chi phí và tạo ra kết quả mới ở mỗi lần gọi. Nếu client timeout sau khi provider đã xử lý request, retry có thể tạo ảnh thứ hai và phát sinh thêm chi phí. Vì vậy, hãy giới hạn retry và lưu trạng thái job để tránh gửi lặp ngoài ý muốn.
+Image generation also incurs cost and creates a new result on each call. If a client times out after the provider already processed the request, retrying can generate a second image and incur extra charges. Therefore, bound retries and persist job states to avoid unintended duplicate submissions.
 
-### 5.1. Cấu hình retry
+### 5.1. Configuring Retries
 
-Spring AI có nhóm property retry chung. Ví dụ cấu hình giới hạn số lần thử và không retry lỗi client 4xx:
+Spring AI provides a common retry property group. Example configuring a max attempt cap and disabling retries on 4xx client errors:
 
 ```yaml
 spring:
@@ -174,13 +174,13 @@ spring:
         max-interval: 10s
 ```
 
-Các giá trị trên là ví dụ để minh họa một chính sách retry thận trọng; hãy đối chiếu property của phiên bản Spring AI đang dùng. Provider client còn có thể có retry riêng. Ví dụ OpenAI có `spring.ai.openai.max-retries`; nếu cả tầng SDK và tầng Spring AI cùng retry, số lần request thực tế có thể tăng lên. Hãy tính tổng số lần thử ở tất cả các lớp.
+The values above illustrate a conservative retry policy; verify properties for your exact Spring AI version. Provider clients may also have their own retry settings. For example, OpenAI has `spring.ai.openai.max-retries`; if both the SDK layer and the Spring AI layer retry, the actual number of requests multiplies. Account for total attempts across all layers.
 
-Nếu provider trả `Retry-After`, hãy tôn trọng thời gian chờ đó. Đặt deadline tổng thể cho một job để request không bị retry quá lâu.
+If the provider returns `Retry-After`, respect that wait duration. Set an overall deadline per job so requests are not retried for too long.
 
-### 5.2. Phân loại lỗi trong service
+### 5.2. Classifying Errors in the Service
 
-Có thể bắt các exception chung để chuyển thành trạng thái nội bộ:
+You can catch the general exceptions and translate them into internal states:
 
 ```java
 import org.springframework.ai.retry.NonTransientAiException;
@@ -192,97 +192,97 @@ public ImageResponse generate(ImagePrompt prompt) {
     }
     catch (TransientAiException ex) {
         throw new ImageGenerationUnavailableException(
-            "Dịch vụ tạo ảnh đang tạm thời không khả dụng", ex);
+            "Image generation service is temporarily unavailable", ex);
     }
     catch (NonTransientAiException ex) {
-        // Phân tích cause/provider error code để phân biệt
-        // input, authentication, quota và policy refusal.
+        // Inspect cause/provider error code to distinguish
+        // input, authentication, quota, and policy refusal.
         throw new ImageGenerationRequestException(
-            "Provider không chấp nhận yêu cầu tạo ảnh", ex);
+            "Provider rejected the image generation request", ex);
     }
 }
 ```
 
-`ImageGenerationUnavailableException` và `ImageGenerationRequestException` là exception do ứng dụng định nghĩa. Trong hệ thống thực tế, nên có một adapter riêng để đọc mã lỗi của provider và ánh xạ sang các trạng thái domain như `CONTENT_REJECTED`, `INVALID_REQUEST` hoặc `AUTHENTICATION_FAILED`.
+`ImageGenerationUnavailableException` and `ImageGenerationRequestException` are application-defined exceptions. In production systems, use a dedicated adapter to inspect provider error codes and map them to domain states like `CONTENT_REJECTED`, `INVALID_REQUEST`, or `AUTHENTICATION_FAILED`.
 
-Không đưa mọi lỗi `NonTransientAiException` vào trạng thái refusal. Ví dụ, lỗi 401 là lỗi xác thực; lỗi 400 có thể là tham số sai hoặc policy refusal. Cần dựa vào mã lỗi và nội dung có cấu trúc của provider.
+Do not map every `NonTransientAiException` to a refusal state. For example, a 401 error is an authentication failure; a 400 error could be an invalid parameter or a policy refusal. Rely on structured provider error codes and payloads.
 
-## 6. Kiểm tra ImageResponse và dữ liệu ảnh
+## 6. Validating ImageResponse and Image Data
 
-Ngay cả khi không có exception, ứng dụng vẫn phải xác minh response:
+Even when no exception is thrown, the application must still verify the response:
 
-1. Response có tồn tại không?
-2. `getResults()` có generation không?
-3. Mỗi generation có `Image` output không?
-4. Output có URL hoặc base64 không?
-5. Nếu dùng URL, ứng dụng có thể truy cập trong thời hạn hợp lệ không?
-6. Nếu dùng base64, dữ liệu có decode được và có kích thước/định dạng hợp lệ không?
+1. Does the response exist?
+2. Does `getResults()` contain generations?
+3. Does each generation have an `Image` output?
+4. Does the output have a URL or Base64?
+5. If using a URL, can the application fetch it within its validity window?
+6. If using Base64, is the data decodable with valid size and format?
 
-Ví dụ kiểm tra một generation:
+Example validating a single generation:
 
 ```java
 ImageGeneration generation = response.getResult();
 if (generation == null) {
-    throw new ImageGenerationException("Không có ảnh được sinh");
+    throw new ImageGenerationException("No image was generated");
 }
 
 Image image = generation.getOutput();
 if (image == null) {
-    throw new ImageGenerationException("Generation không chứa image output");
+    throw new ImageGenerationException("Generation contains no image output");
 }
 
 boolean hasUrl = image.getUrl() != null && !image.getUrl().isBlank();
 boolean hasBase64 = image.getB64Json() != null && !image.getB64Json().isBlank();
 if (!hasUrl && !hasBase64) {
-    throw new ImageGenerationException("Image output không có URL hoặc base64");
+    throw new ImageGenerationException("Image output contains neither URL nor base64");
 }
 ```
 
-`ImageGenerationException` là exception nghiệp vụ minh họa. Có thể bổ sung kiểm tra MIME type, kích thước và chữ ký file sau khi tải hoặc decode dữ liệu.
+`ImageGenerationException` is an illustrative business exception. You can add checks for MIME type, size, and file signature after downloading or decoding the data.
 
-### 6.1. URL và base64 có vòng đời khác nhau
+### 6.1. URL and Base64 Have Different Lifecycles
 
-| Dạng output | Ưu điểm | Điểm cần xử lý |
+| Output Form | Advantages | Considerations |
 |---|---|---|
-| URL | Trả metadata nhỏ, thuận tiện cho tải ảnh | URL có thể hết hạn; cần tải và lưu asset kịp thời |
-| Base64 | Dữ liệu ảnh nằm ngay trong response | Payload lớn; cần decode, kiểm tra và lưu dạng binary |
+| URL | Small metadata response, convenient for downloading images | URL may expire; download and store the asset promptly |
+| Base64 | Image data is embedded right in the response | Large payload; must decode, validate, and store as binary |
 
-Nếu provider trả URL tạm thời, đừng lưu URL đó như địa chỉ asset lâu dài. Hãy tải ảnh ngay bằng HTTP client có giới hạn kích thước, xác minh response rồi lưu vào object storage của ứng dụng. Nếu provider trả base64, decode và kiểm tra dữ liệu trước khi lưu; tránh đưa chuỗi base64 lớn vào database hoặc log nếu không có lý do.
+If the provider returns a temporary URL, do not store that URL as a permanent asset address. Download the image immediately using a size-bounded HTTP client, verify the response, and save it to application object storage. If the provider returns Base64, decode and validate the data before storing; avoid putting large Base64 strings in the database or logs without reason.
 
-## 7. Giới hạn tính di động của ImageOptions
+## 7. Portability Limits of ImageOptions
 
-Spring AI định nghĩa `ImageOptions` để cung cấp một nhóm thuộc tính chung, chẳng hạn model, số lượng ảnh, chiều rộng, chiều cao và response format. Nhờ vậy, mã ứng dụng có thể phụ thuộc vào `ImageModel` và `ImagePrompt` thay vì một SDK cụ thể.
+Spring AI defines `ImageOptions` to provide a common set of properties, such as model, image count, width, height, and response format. This lets application code depend on `ImageModel` and `ImagePrompt` rather than a specific SDK.
 
-Tuy nhiên, hợp đồng chung không thể làm cho mọi provider có cùng khả năng. Tên model, kích thước hợp lệ, định dạng output, seed, style, safety filter và số ảnh tối đa vẫn khác nhau.
+However, a common contract cannot give every provider identical capabilities. Model names, valid dimensions, output formats, seeds, styles, safety filters, and maximum image counts still differ.
 
-| Tùy chọn | Khả năng dùng chung | Khác biệt thường gặp |
+| Option | Portability | Common Differences |
 |---|---|---|
-| `model` | Có trường chung | Tên model và phiên bản không thể chuyển nguyên giữa provider |
-| `n` | Có trường chung | Giới hạn số ảnh khác nhau theo model |
-| `width`, `height` | Có trường chung | Provider có thể yêu cầu kích thước cố định, bội số hoặc aspect ratio |
-| `responseFormat` | Có trường chung | Giá trị có thể là URL/base64, JSON hoặc dữ liệu ảnh nhị phân |
-| `style`, `quality` | Một số integration hỗ trợ | Tên, enum và ý nghĩa khác nhau; có thể chỉ có trong options riêng |
-| `seed` | Không phải provider nào cũng hỗ trợ | Có thể bị giới hạn bởi watermark hoặc model version |
-| `safetyFilter` | Provider-specific | Mức lọc và chính sách khác nhau |
+| `model` | Common field | Model names and versions cannot be transferred verbatim across providers |
+| `n` | Common field | Maximum image limits vary by model |
+| `width`, `height` | Common field | Providers may require fixed sizes, multiples, or aspect ratios |
+| `responseFormat` | Common field | Values may be URL/base64, JSON, or binary image data |
+| `style`, `quality` | Supported by some integrations | Names, enums, and semantics vary; may only exist in provider-specific options |
+| `seed` | Not supported by all providers | May be restricted by watermarks or model versions |
+| `safetyFilter` | Provider-specific | Filter levels and policies vary |
 
-Vì thế, `ImageOptions` là lớp trừu tượng cho phần giao nhau, không phải cam kết mọi provider hỗ trợ mọi option.
+Therefore, `ImageOptions` is an abstraction over the intersection, not a guarantee that every provider supports every option.
 
-## 8. So sánh giới hạn của các provider
+## 8. Comparing Limits Across Providers
 
-Tài liệu Spring AI 2.1.0 thể hiện rõ các khác biệt sau:
+Spring AI 2.1.0 documentation highlights the following differences:
 
-| Khía cạnh | OpenAI Image | Stability AI | Google GenAI Image |
+| Aspect | OpenAI Image | Stability AI | Google GenAI Image |
 |---|---|---|---|
-| Số ảnh | 1–10 theo model; DALL·E 3 chỉ hỗ trợ `n=1` | 1–10 | 1–4 |
-| Kích thước | Một số model yêu cầu kích thước rời rạc | Width/height theo engine, thường là bội số 64 | Chọn aspect ratio; một số model có image size 1K/2K |
-| Style/quality | Có options như quality/style nhưng chỉ một số model hỗ trợ | Có style preset và sampler | Có options riêng theo model |
-| Seed | Tùy model/API | Có seed; `0` hoặc bỏ qua dùng ngẫu nhiên theo tài liệu | Có seed; không khả dụng khi bật watermark |
-| Safety | Chính sách và từ chối theo API OpenAI | Chính sách dịch vụ Stability AI | Có safety filter level và person-generation policy |
-| Output format | `URL` hoặc `b64_json` theo API/model | JSON hoặc `image/png` theo cấu hình | Có output MIME type |
+| Image count | 1–10 depending on model; DALL·E 3 only supports `n=1` | 1–10 | 1–4 |
+| Dimensions | Some models require discrete sizes | Width/height per engine, typically multiples of 64 | Select aspect ratio; some models offer 1K/2K image size |
+| Style/quality | Options like quality/style exist, supported by only some models | Has style presets and sampler | Model-specific options |
+| Seed | Depends on model/API | Has seed; `0` or omitted uses random per docs | Has seed; unavailable when watermarking is enabled |
+| Safety | Policies and refusals per OpenAI API | Stability AI service policies | Has safety filter levels and person-generation policy |
+| Output format | `URL` or `b64_json` per API/model | JSON or `image/png` depending on configuration | Has output MIME type |
 
-Không nên sao chép một cấu hình options từ provider này sang provider khác rồi kỳ vọng kết quả tương đương. Khi chuyển provider, hãy xem lại từng trường, model được chọn và giới hạn thực tế.
+Do not copy an options configuration from one provider to another expecting equivalent results. When switching providers, review every field, the selected model, and actual limits.
 
-### 8.1. Ví dụ options riêng của OpenAI
+### 8.1. OpenAI-Specific Options Example
 
 ```java
 import org.springframework.ai.openai.OpenAiImageOptions;
@@ -301,9 +301,9 @@ ImageResponse response = imageModel.call(
 );
 ```
 
-Các tham số `quality`, `style`, `n` và kích thước phụ thuộc model. Ví dụ trên minh họa API options của OpenAI; không truyền `OpenAiImageOptions` sang `StabilityAiImageModel` hoặc `GoogleGenAiImageModel`.
+Parameters `quality`, `style`, `n`, and dimensions depend on the model. The example above illustrates the OpenAI options API; do not pass `OpenAiImageOptions` to `StabilityAiImageModel` or `GoogleGenAiImageModel`.
 
-### 8.2. Ví dụ options riêng của Stability AI
+### 8.2. Stability AI-Specific Options Example
 
 ```java
 import org.springframework.ai.stabilityai.api.StabilityAiImageOptions;
@@ -317,19 +317,19 @@ StabilityAiImageOptions options = StabilityAiImageOptions.builder()
     .build();
 ```
 
-Stability AI có options riêng như `stylePreset`, sampler, `cfgScale`, `steps` và seed. Kích thước cần đáp ứng quy tắc engine; tài liệu hiện hành nêu width và height theo bước chia hết cho 64.
+Stability AI provides dedicated options such as `stylePreset`, sampler, `cfgScale`, `steps`, and seed. Dimensions must satisfy engine rules; current documentation notes width and height must be divisible by 64.
 
-### 8.3. Ví dụ safety options của Google GenAI Image
+### 8.3. Google GenAI Image Safety Options Example
 
-Google GenAI Image có options như `safetyFilterLevel`, `personGeneration`, aspect ratio, output MIME type và image size. Các mức safety filter gồm `BLOCK_LOW_AND_ABOVE`, `BLOCK_MEDIUM_AND_ABOVE`, `BLOCK_ONLY_HIGH` và `BLOCK_NONE` theo API.
+Google GenAI Image has options such as `safetyFilterLevel`, `personGeneration`, aspect ratio, output MIME type, and image size. Safety filter levels include `BLOCK_LOW_AND_ABOVE`, `BLOCK_MEDIUM_AND_ABOVE`, `BLOCK_ONLY_HIGH`, and `BLOCK_NONE` per the API.
 
-Không tự động chọn mức lọc yếu hơn chỉ vì một request bị chặn. Cấu hình safety cần tuân theo chính sách ứng dụng và điều khoản provider; quyết định từ chối phải được tôn trọng.
+Do not automatically choose a weaker filter level just because a request was blocked. Safety configuration must comply with application policies and provider terms; refusal decisions must be respected.
 
-## 9. Thiết kế adapter để giữ tính di động
+## 9. Designing Adapters to Preserve Portability
 
-Nếu nghiệp vụ cần đổi provider, hãy để controller và service nghiệp vụ phụ thuộc vào một interface của ứng dụng. Một adapter riêng sẽ chuyển yêu cầu chung thành `ImagePrompt` và options cụ thể của provider.
+If business needs require swapping providers, make controllers and business services depend on an application-owned interface. A dedicated adapter translates generic requests into `ImagePrompt` and provider-specific options.
 
-Ví dụ hợp đồng ở tầng ứng dụng:
+Application-layer contract example:
 
 ```java
 public record ImageRequest(
@@ -351,130 +351,130 @@ public interface ImageGenerationService {
 }
 ```
 
-Implementation dùng `ImageModel` cụ thể sẽ:
+An implementation using a specific `ImageModel` will:
 
-1. Kiểm tra request theo capability của provider.
-2. Tạo `ImagePrompt` và options tương ứng.
-3. Gọi model.
-4. Phân loại exception và response thiếu ảnh.
-5. Chuẩn hóa URL/base64 thành asset do ứng dụng quản lý.
-6. Trả DTO không phụ thuộc `ImageResponse` hoặc lớp options của SDK.
+1. Validate the request against provider capabilities.
+2. Build `ImagePrompt` and the corresponding options.
+3. Call the model.
+4. Classify exceptions and missing-image responses.
+5. Normalize URLs/Base64 into application-managed assets.
+6. Return DTOs decoupled from `ImageResponse` or SDK options classes.
 
-Không nên để `OpenAiImageOptions`, `StabilityAiImageOptions` hoặc `GoogleGenAiImageOptions` lọt vào controller hay domain model. Giữ chúng trong adapter giúp phần còn lại của ứng dụng không phụ thuộc nhà cung cấp.
+Do not let `OpenAiImageOptions`, `StabilityAiImageOptions`, or `GoogleGenAiImageOptions` leak into controllers or domain models. Keeping them inside the adapter keeps the rest of the application provider-independent.
 
-### 9.1. Capability thay vì giả định
+### 9.1. Capabilities Instead of Assumptions
 
-Nếu một tính năng không có ở tất cả provider, hãy biểu diễn capability rõ ràng. Ví dụ, một adapter có thể hỗ trợ seed, reference image hoặc một số aspect ratio nhất định; adapter khác có thể không hỗ trợ.
+If a feature is not available across all providers, model its capability explicitly. For example, one adapter may support seeds, reference images, or certain aspect ratios; another adapter may not.
 
-Có thể kiểm tra capability trước khi gửi request và trả lỗi `UNSUPPORTED_OPTION` nếu người dùng yêu cầu tính năng không khả dụng. Không nên âm thầm bỏ qua option quan trọng vì điều đó làm thay đổi ý nghĩa yêu cầu mà người dùng đã gửi.
+Validate capabilities before sending the request and return an `UNSUPPORTED_OPTION` error if the user requests an unavailable feature. Never silently drop an important option because doing so alters the intent of the user's request.
 
-Nếu ứng dụng có fallback provider, hãy xác định những options nào được chuyển đổi an toàn. Ví dụ, `width` và `height` có thể cần chuyển thành aspect ratio; `style=natural` không nhất thiết tương đương một style preset cùng tên ở provider khác.
+If the application has a fallback provider, define which options translate safely. For example, `width` and `height` may need to map to an aspect ratio; `style=natural` is not necessarily equivalent to a style preset with the same name on another provider.
 
-## 10. Xử lý nội dung bị từ chối mà vẫn giữ trải nghiệm tốt
+## 10. Handling Content Refusals While Maintaining a Good Experience
 
-Một luồng nghiệp vụ có thể lưu trạng thái job thay vì chỉ trả exception. Ví dụ:
+A business workflow can persist job statuses instead of only throwing exceptions. For example:
 
-| Trạng thái job | Ý nghĩa | Hành động phía client |
+| Job Status | Meaning | Client Action |
 |---|---|---|
-| `COMPLETED` | Đã tạo và lưu ảnh | Hiển thị asset |
-| `CONTENT_REJECTED` | Provider từ chối nội dung | Hiển thị thông báo và cho phép người dùng chỉnh prompt |
-| `INVALID_REQUEST` | Prompt/options không hợp lệ | Yêu cầu sửa dữ liệu |
-| `RETRYABLE_FAILURE` | Sự cố tạm thời | Cho phép thử lại sau thời gian chờ |
-| `FAILED` | Lỗi không thể tự khắc phục | Cung cấp mã tham chiếu hỗ trợ |
+| `COMPLETED` | Image generated and stored | Display asset |
+| `CONTENT_REJECTED` | Provider refused content | Display message and allow user to edit prompt |
+| `INVALID_REQUEST` | Invalid prompt/options | Request input correction |
+| `RETRYABLE_FAILURE` | Transient failure | Allow retry after wait period |
+| `FAILED` | Unrecoverable error | Provide support reference code |
 
-Khi trả thông báo refusal, nên:
+When returning a refusal message:
 
-- Dùng câu chữ trung tính, không phán xét người dùng.
-- Không tiết lộ bộ lọc nội bộ, prompt hệ thống hoặc chi tiết triển khai provider.
-- Nêu ngắn gọn rằng yêu cầu cần được điều chỉnh theo chính sách nội dung.
-- Giữ mã lỗi nội bộ và provider request ID trong log có kiểm soát.
-- Không tự động thay prompt hoặc gửi lại sang provider khác để né quyết định safety.
+- Use neutral phrasing without judging the user.
+- Do not disclose internal filters, system prompts, or provider implementation details.
+- Briefly state that the request must be adjusted to align with content policies.
+- Keep internal error codes and provider request IDs in controlled logs.
+- Never automatically rewrite prompts or resend to another provider to bypass safety decisions.
 
-## 11. Quan sát và lưu vết lỗi
+## 11. Observability and Error Traceability
 
-Để điều tra lỗi tạo ảnh, nên ghi nhận metadata vận hành tối thiểu:
+To investigate image generation failures, record minimal operational metadata:
 
-- Mã job của ứng dụng và provider request ID nếu có.
-- Tên provider, model và phiên bản cấu hình.
-- Thời điểm bắt đầu/kết thúc, latency và số lần retry.
-- Kích thước, aspect ratio, số ảnh và response format được yêu cầu.
-- Loại lỗi chuẩn hóa và HTTP status/provider error code khi có.
-- Số ảnh trả về và cách lưu output thành công hay thất bại.
+- Application job ID and provider request ID if available.
+- Provider name, model, and configuration version.
+- Start/end timestamps, latency, and retry count.
+- Requested dimensions, aspect ratio, image count, and response format.
+- Normalized error category and HTTP status/provider error code when available.
+- Number of images returned and whether output storage succeeded or failed.
 
-Không log API key, toàn bộ prompt nhạy cảm, base64 ảnh hoặc URL có token truy cập. Nếu cần lưu prompt để điều tra, áp dụng che dữ liệu, quyền truy cập và thời hạn lưu theo chính sách tổ chức.
+Never log API keys, full sensitive prompts, image Base64 data, or URLs containing access tokens. If prompts must be retained for investigation, apply masking, access controls, and retention limits per organizational policy.
 
-Có thể dùng metrics để theo dõi tỷ lệ hoàn thành, refusal, lỗi tạm thời, timeout, retry và chi phí. Tránh dùng prompt hoặc user ID làm nhãn metric vì cardinality cao và có thể chứa dữ liệu cá nhân.
+Metrics can track completion rates, refusals, transient errors, timeouts, retries, and costs. Avoid using prompts or user IDs as metric labels due to high cardinality and potential personal data exposure.
 
-## 12. Kiểm thử lỗi, refusal và portability
+## 12. Testing Errors, Refusals, and Portability
 
-Không cần gọi provider thật cho mọi unit test. Hãy kiểm tra adapter và domain service bằng mock `ImageModel`, sau đó bổ sung integration test có chọn lọc.
+Calling a real provider is unnecessary for every unit test. Test adapters and domain services with a mock `ImageModel`, then supplement with selective integration tests.
 
-### 12.1. Unit test
+### 12.1. Unit Tests
 
-Các trường hợp cần có:
+Cases to include:
 
-- Response có một ảnh URL.
-- Response có ảnh base64.
-- `getResult()` là null hoặc `getResults()` rỗng.
-- Generation tồn tại nhưng output không có URL/base64.
-- Provider ném `TransientAiException`.
-- Provider ném `NonTransientAiException`.
-- Adapter nhận diện provider error code là content refusal.
-- Request có options không được provider hỗ trợ.
-- Retry không vượt số lần và deadline đã cấu hình.
-- Lưu ảnh thất bại sau khi provider đã tạo ảnh.
+- Response with a single URL image.
+- Response with a Base64 image.
+- `getResult()` is null or `getResults()` is empty.
+- Generation exists but output has neither URL nor Base64.
+- Provider throws `TransientAiException`.
+- Provider throws `NonTransientAiException`.
+- Adapter identifies a provider error code as a content refusal.
+- Request includes options unsupported by the provider.
+- Retries do not exceed configured attempts and deadlines.
+- Image storage fails after the provider already generated an image.
 
-### 12.2. Contract test giữa các provider
+### 12.2. Cross-Provider Contract Tests
 
-Dùng cùng một bộ request trung tính để kiểm tra mỗi adapter:
+Use the same neutral request suite to verify each adapter:
 
-- Có tạo được `ImagePrompt` hợp lệ không?
-- Những options chung nào được ánh xạ?
-- Kích thước, count và output format có đáp ứng giới hạn không?
-- Response URL/base64 được chuyển thành asset thế nào?
-- Safety refusal được ánh xạ về trạng thái domain ra sao?
-- Metadata provider-specific có được giữ ở lớp adapter khi cần không?
+- Does it produce a valid `ImagePrompt`?
+- Which common options are mapped?
+- Do dimensions, count, and output format satisfy limits?
+- How are URL/Base64 responses turned into assets?
+- How are safety refusals mapped to domain statuses?
+- Is provider-specific metadata preserved at the adapter layer when needed?
 
-Contract test không yêu cầu hình ảnh giống hệt nhau giữa các provider. Mục tiêu là xác minh hợp đồng ứng dụng, giới hạn được công bố và các trạng thái lỗi được chuẩn hóa.
+Contract tests do not require identical images across providers. Their goal is to verify the application contract, declared limits, and normalized error states.
 
-### 12.3. Integration test
+### 12.3. Integration Tests
 
-Chạy test thật trong môi trường riêng với credentials và budget giới hạn. Dùng prompt an toàn, kích thước nhỏ và số lượng ảnh thấp. Lưu model version, options và request ID để có thể điều tra khi kết quả thay đổi.
+Run real tests in an isolated environment with bounded credentials and budget. Use safe prompts, small dimensions, and low image counts. Record model version, options, and request ID to investigate when results change.
 
-Không đưa prompt bị từ chối hoặc dữ liệu nhạy cảm vào test công khai. Với refusal, có thể dùng mock provider error hoặc fixture đã làm sạch để kiểm tra cách ứng dụng ánh xạ trạng thái.
+Do not include rejected prompts or sensitive data in public tests. For refusals, use mocked provider errors or sanitized fixtures to test how the application maps statuses.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `ImageResponse` không có generation | Provider trả response rỗng hoặc kết quả bị chặn | Kiểm tra metadata/cause và chuyển sang trạng thái không thành công phù hợp |
-| `Image.getUrl()` là null | Provider trả base64 hoặc định dạng khác | Kiểm tra `getB64Json()` và output format |
-| URL ảnh không còn truy cập được | URL tạm thời đã hết hạn | Tải và lưu asset ngay sau khi tạo |
-| Retry không giúp request thành công | Prompt bị từ chối, tham số sai hoặc thiếu quyền | Phân loại lỗi và sửa nguyên nhân thay vì retry |
-| Tạo nhiều ảnh ngoài dự kiến | Retry lặp sau timeout hoặc client gửi trùng job | Quản lý job ID, retry budget và trạng thái request |
-| Provider mới từ chối width/height | Kích thước không thuộc tập hỗ trợ | Chuyển đổi theo capability hoặc báo `UNSUPPORTED_OPTION` |
-| Style/quality không có tác dụng | Option chỉ có ở model khác | Dùng provider-specific options và kiểm thử model cụ thể |
-| Refusal bị xem như lỗi server | Chưa phân biệt policy với sự cố kỹ thuật | Ánh xạ refusal thành trạng thái domain riêng |
-| Chuyển provider làm thay đổi kết quả | Khác model, safety, prompt interpretation và options | Đánh giá lại bằng contract/evaluation test |
+| `ImageResponse` has no generations | Provider returned empty response or output was blocked | Check metadata/cause and transition to appropriate failure status |
+| `Image.getUrl()` is null | Provider returned Base64 or another format | Check `getB64Json()` and output format |
+| Image URL is no longer accessible | Temporary URL expired | Download and store asset immediately after creation |
+| Retries fail to make request succeed | Prompt refused, invalid parameters, or missing permissions | Classify error and fix root cause instead of retrying |
+| More images generated than expected | Repeated retries after timeout or duplicate client jobs | Manage job IDs, retry budgets, and request states |
+| New provider rejects width/height | Dimensions not in supported set | Translate based on capabilities or report `UNSUPPORTED_OPTION` |
+| Style/quality has no effect | Option only exists on another model | Use provider-specific options and test the specific model |
+| Refusal treated as server error | Policy not distinguished from technical failure | Map refusals to a dedicated domain status |
+| Switching providers alters outputs | Different models, safety, prompt interpretation, and options | Re-evaluate using contract/evaluation tests |
 
-## 14. Tự kiểm tra kiến thức
+## 14. Self-Check Questions
 
-1. `ImageModel`, `ImagePrompt` và `ImageResponse` đảm nhiệm những vai trò nào?
-2. Vì sao phải kiểm tra `getResult()` và output trước khi trả ảnh cho client?
-3. Phân biệt `TransientAiException` và `NonTransientAiException`.
-4. Vì sao policy refusal không nên được retry như lỗi mạng?
-5. Spring AI có một trường refusal chung cho tất cả ImageModel không? Ứng dụng nên xử lý thế nào?
-6. Vì sao `ImageOptions` không bảo đảm tính tương đương giữa các provider?
-7. So sánh giới hạn `n`, kích thước và safety options của OpenAI, Stability AI và Google GenAI.
-8. Vì sao nên lưu ảnh từ URL tạm thời vào storage của ứng dụng?
-9. Adapter và capability check giúp việc thay provider an toàn hơn như thế nào?
-10. Nên kiểm thử những gì bằng mock và những gì cần integration test thật?
+1. What roles do `ImageModel`, `ImagePrompt`, and `ImageResponse` perform?
+2. Why must `getResult()` and outputs be validated before returning images to clients?
+3. Distinguish `TransientAiException` and `NonTransientAiException`.
+4. Why should policy refusals not be retried like network errors?
+5. Does Spring AI have a universal refusal field across all `ImageModel` implementations? How should applications handle it?
+6. Why does `ImageOptions` not guarantee parity across providers?
+7. Compare limits on `n`, dimensions, and safety options across OpenAI, Stability AI, and Google GenAI.
+8. Why should images from temporary URLs be saved into application storage?
+9. How do adapters and capability checks make switching providers safer?
+10. What should be tested with mocks versus real integration tests?
 
-## Kết luận
+## Conclusion
 
-Xử lý sinh ảnh đáng tin cậy cần phân biệt lỗi đầu vào, lỗi kỹ thuật, policy refusal và response không đầy đủ. Dùng `ImageResponse` để kiểm tra generation/output, phân loại exception trước khi retry, và ánh xạ refusal thành trạng thái nghiệp vụ rõ ràng. `ImageOptions` giúp dùng chung một phần cấu hình, nhưng model, kích thước, số lượng, output format và safety vẫn khác nhau giữa provider. Giữ options riêng trong adapter, kiểm tra capability, lưu ảnh vào storage do ứng dụng quản lý và kiểm thử hợp đồng khi chuyển provider sẽ giúp hệ thống ổn định hơn.
+Reliable image generation handling requires distinguishing input errors, technical failures, policy refusals, and incomplete responses. Use `ImageResponse` to validate generations/outputs, classify exceptions before retrying, and map refusals to clear business states. `ImageOptions` enables sharing part of the configuration, but models, dimensions, counts, output formats, and safety controls still vary across providers. Keeping provider-specific options inside adapters, validating capabilities, saving images into application-managed storage, and running contract tests when switching providers will keep the system stable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Image Model API](https://docs.spring.io/spring-ai/reference/api/imageclient.html)
 - [Spring AI 2.1.0 – OpenAI Image Generation](https://docs.spring.io/spring-ai/reference/api/image/openai-image.html)

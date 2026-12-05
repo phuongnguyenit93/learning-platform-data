@@ -1,35 +1,35 @@
-# Cập nhật nguyên tử bằng Cypher thay cho đọc–sửa–ghi thiếu kiểm soát
+# Atomic Updates with Cypher Instead of Uncontrolled Read–Modify–Write
 
-Khi nhiều request cùng cập nhật một node, cách đọc entity về Java, sửa giá trị trong bộ nhớ rồi lưu lại có thể làm mất thay đổi của request khác. Đây là lỗi *lost update*. Với các phép cập nhật đơn giản như tăng bộ đếm hoặc cộng số dư, hãy để Cypher đọc và thay đổi property trong cùng một biểu thức `SET`. Neo4j có thể tự lấy write lock trước khi đọc property được cập nhật, nhờ đó các phép tăng đồng thời được tuần tự hóa và không ghi đè kết quả của nhau.
+When multiple requests update the same node concurrently, reading the entity into Java, modifying the value in memory, and saving it back can lose another request's change. This is a *lost update* bug. For simple updates such as incrementing a counter or adding to a balance, let Cypher read and modify the property in the same `SET` expression. Neo4j can automatically acquire a write lock before reading the property being updated, serializing concurrent increments so they do not overwrite each other's results.
 
-Trong module `SPRING_DATA_NEO4J`, bài này nối mô hình node entity và relationship với repository, truy vấn Cypher và transaction để kiểm soát các cập nhật graph đồng thời. Cập nhật nguyên tử bằng Cypher phù hợp với những thao tác cần tính toán trực tiếp từ giá trị hiện tại trong graph. Khi nghiệp vụ cần đọc nhiều property, kiểm tra điều kiện phức tạp hoặc thay đổi entity qua repository, có thể dùng explicit locking hoặc optimistic locking với `@Version`. Điều quan trọng là nhận biết trường hợp nào được Cypher bảo vệ tự động và trường hợp nào vẫn có thể dùng dữ liệu cũ.
+In the `SPRING_DATA_NEO4J` module, this lesson connects the node entity and relationship model with repositories, Cypher queries, and transactions to control concurrent graph updates. Atomic updates in Cypher suit operations that compute directly from the current value in the graph. When business logic needs to read multiple properties, check complex conditions, or modify entities via repositories, you can use explicit locking or optimistic locking with `@Version`. The key is recognizing which cases are automatically protected by Cypher and which cases can still operate on stale data.
 
-## 1. Vấn đề đọc–sửa–ghi khi có nhiều request
+## 1. The Read–Modify–Write Problem Under Multiple Requests
 
-Giả sử tài khoản có `balanceMinor = 10000`. Hai request cùng muốn cộng thêm `500`:
+Suppose an account has `balanceMinor = 10000`. Two requests both want to add `500`:
 
-1. Transaction A đọc số dư `10000`.
-2. Transaction B cũng đọc số dư `10000`.
-3. A cộng `500` trong Java và lưu `10500`.
-4. B cộng `500` từ giá trị đã đọc trước đó và cũng lưu `10500`.
+1. Transaction A reads balance `10000`.
+2. Transaction B also reads balance `10000`.
+3. A adds `500` in Java and saves `10500`.
+4. B adds `500` to the value read earlier and also saves `10500`.
 
-Kết quả cuối cùng là `10500`, trong khi kết quả đúng phải là `11000`. Phép cộng của B đã ghi đè thay đổi của A.
+The final result is `10500`, whereas the correct result should be `11000`. B's addition overwrote A's change.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as Neo4j
-    A->>DB: Đọc balance = 10000
-    B->>DB: Đọc balance = 10000
-    A->>A: Tính 10000 + 500
-    B->>B: Tính 10000 + 500
-    A->>DB: Ghi balance = 10500
-    B->>DB: Ghi balance = 10500
-    Note over DB: Lost update: 500 bị mất
+    A->>DB: Read balance = 10000
+    B->>DB: Read balance = 10000
+    A->>A: Compute 10000 + 500
+    B->>B: Compute 10000 + 500
+    A->>DB: Write balance = 10500
+    B->>DB: Write balance = 10500
+    Note over DB: Lost update: 500 is lost
 ```
 
-Đoạn code dễ mắc lỗi:
+Error-prone code:
 
 ```java
 @Transactional
@@ -42,11 +42,11 @@ public void deposit(String accountId, long amountMinor) {
 }
 ```
 
-`@Transactional` bảo đảm các thao tác trong cùng transaction được commit hoặc rollback cùng nhau. Tuy nhiên, transaction mặc định của Neo4j dùng isolation `READ_COMMITTED`; việc đọc node không ngăn transaction khác cập nhật node đó trước khi transaction hiện tại ghi. Vì vậy, chỉ thêm `@Transactional` không tự sửa lỗi lost update của quy trình đọc–sửa–ghi trên.
+`@Transactional` ensures operations in the same transaction commit or roll back together. However, Neo4j's default transaction uses `READ_COMMITTED` isolation; reading a node does not prevent another transaction from updating that node before the current transaction writes. Therefore, simply adding `@Transactional` does not automatically fix the lost update bug in the read–modify–write flow above.
 
-## 2. Cập nhật trực tiếp bằng một biểu thức SET
+## 2. Direct Updates with a Single SET Expression
 
-Với phép tăng số dư, hãy viết thao tác đọc giá trị hiện tại và cộng thêm delta ngay trong cùng câu Cypher:
+For balance increments, write the read of the current value and the delta addition in the same Cypher statement:
 
 ```cypher
 MATCH (a:Account {id: $accountId})
@@ -54,11 +54,11 @@ SET a.balanceMinor = a.balanceMinor + $delta
 RETURN a.balanceMinor AS balanceMinor;
 ```
 
-Điểm quan trọng nằm ở vế phải của `SET`: biểu thức `a.balanceMinor + $delta` phụ thuộc trực tiếp vào property đang được cập nhật. Trong trường hợp này, Cypher tự lấy write lock trên node `a` trước khi đọc `a.balanceMinor`. Lock được giữ đến khi transaction kết thúc. Một transaction khác muốn cập nhật cùng node phải đợi, sau đó đọc giá trị mới nhất và thực hiện phép cộng tiếp theo.
+The key lies on the right-hand side of `SET`: the expression `a.balanceMinor + $delta` directly depends on the property being updated. In this case, Cypher automatically acquires a write lock on node `a` before reading `a.balanceMinor`. The lock is held until the transaction ends. Another transaction wanting to update the same node must wait, then read the latest value and perform the next addition.
 
-Property `balanceMinor` cần được khởi tạo bằng giá trị số trước khi dùng phép cộng. Nếu property chưa tồn tại, biểu thức số học có thể cho kết quả `null`; gán `null` trong Cypher sẽ gỡ property thay vì tạo số dư mong muốn. Hãy khởi tạo giá trị khi tạo tài khoản và xác thực delta theo quy tắc domain.
+The `balanceMinor` property must be initialized to a numeric value before using addition. If the property does not exist yet, arithmetic expressions can evaluate to `null`; setting `null` in Cypher removes the property instead of producing the desired balance. Initialize the value when creating the account and validate the delta according to domain rules.
 
-Với hai request cộng `500`, các lần cập nhật sẽ diễn ra tuần tự:
+With two requests adding `500`, the updates execute sequentially:
 
 ```mermaid
 sequenceDiagram
@@ -66,19 +66,19 @@ sequenceDiagram
     participant B as Request B
     participant DB as Neo4j
     A->>DB: MATCH Account
-    A->>DB: Lock node, đọc 10000, SET 10500
-    B->>DB: MATCH Account, chờ write lock
-    A->>DB: Commit, nhả lock
-    B->>DB: Nhận lock, đọc 10500, SET 11000
-    B->>DB: Commit, nhả lock
-    Note over DB: Kết quả cuối = 11000
+    A->>DB: Lock node, read 10000, SET 10500
+    B->>DB: MATCH Account, wait for write lock
+    A->>DB: Commit, release lock
+    B->>DB: Acquire lock, read 10500, SET 11000
+    B->>DB: Commit, release lock
+    Note over DB: Final result = 11000
 ```
 
-Không cần tải `Account` về Java chỉ để cộng một giá trị. Neo4j thực hiện phép tính trên giá trị hiện tại trong transaction ghi.
+There is no need to load `Account` into Java just to add a value. Neo4j performs the calculation on the current value inside the write transaction.
 
-### Gọi Cypher qua Neo4jClient
+### Calling Cypher via Neo4jClient
 
-`Neo4jClient` cho phép bind tham số và lấy giá trị sau cập nhật:
+`Neo4jClient` lets you bind parameters and retrieve the post-update value:
 
 ```java
 import java.util.Optional;
@@ -112,23 +112,23 @@ public class AccountBalanceService {
 }
 ```
 
-Nếu `MATCH` không tìm thấy tài khoản, query không trả record và phương thức trả `Optional.empty()`. Nếu tìm thấy, giá trị trả về là số dư sau cập nhật. Tham số `$delta` được bind riêng, không nối chuỗi đầu vào vào Cypher.
+If `MATCH` does not find the account, the query returns no records and the method returns `Optional.empty()`. If found, the returned value is the updated balance. The `$delta` parameter is bound separately rather than concatenating input strings into Cypher.
 
-Đoạn code chỉ minh họa một thao tác ghi. Nếu nó là một phần của use case gồm nhiều thay đổi cần commit cùng nhau, hãy đặt transaction ở service:
+This snippet only illustrates a single write operation. If it is part of a use case with multiple changes that must commit together, place the transaction on the service:
 
 ```java
 @Transactional
 public void placeOrder(PlaceOrderCommand command) {
-    // Cập nhật số dư/tồn kho và ghi các node, relationship liên quan.
-    // Các thao tác dữ liệu tham gia cùng transaction do Spring quản lý.
+    // Update balance/inventory and write related nodes and relationships.
+    // Data operations participate in the same Spring-managed transaction.
 }
 ```
 
-## 3. Vì sao không nên tách giá trị cũ qua WITH?
+## 3. Why Should You Not Separate the Old Value Using WITH?
 
-Write lock tự động chỉ được lấy trước khi đọc property khi vế phải của `SET` có phụ thuộc trực tiếp vào property được cập nhật. Nếu đọc property ở một mệnh đề trước, giữ nó trong biến rồi dùng biến đó để ghi, Cypher không còn thấy dependency trực tiếp trong biểu thức `SET`.
+An automatic write lock is only acquired before reading the property when the right-hand side of `SET` has a direct dependency on the property being updated. If you read the property in an earlier clause, store it in a variable, and then use that variable to write, Cypher no longer sees a direct dependency in the `SET` expression.
 
-Ví dụ có nguy cơ lost update:
+Example with lost update risk:
 
 ```cypher
 MATCH (a:Account {id: $accountId})
@@ -137,21 +137,21 @@ SET a.balanceMinor = oldBalance + $delta
 RETURN a.balanceMinor AS balanceMinor;
 ```
 
-`oldBalance` được đọc trước khi write lock được lấy. Hai transaction có thể cùng đọc một giá trị, rồi lần lượt ghi kết quả được tính từ giá trị cũ đó. Việc `SET` cuối cùng có lấy lock để ghi node không làm cho lần đọc trước đó trở nên mới hơn.
+`oldBalance` is read before the write lock is acquired. Two transactions can both read the same value, then sequentially write results computed from that stale value. The fact that the final `SET` acquires a lock to write the node does not make the earlier read any fresher.
 
-So sánh hai cách:
+Comparing the two approaches:
 
-| Cách viết | Giá trị dùng để tính | Write lock trước khi đọc property? | Rủi ro lost update |
+| Style | Value Used for Calculation | Write Lock Before Reading Property? | Lost Update Risk |
 |---|---|---|---|
-| `SET a.balanceMinor = a.balanceMinor + $delta` | Property hiện tại trong biểu thức `SET` | Có, vì có dependency trực tiếp | Tránh được lost update cho phép tăng này |
-| `WITH a.balanceMinor AS oldBalance ... SET a.balanceMinor = oldBalance + $delta` | Giá trị đã materialize trước đó | Không tự động theo dependency này | Có |
-| Đọc entity về Java rồi `save()` | Snapshot entity đã đọc | Không bảo đảm khóa trước lần đọc | Có nếu không có cơ chế concurrency khác |
+| `SET a.balanceMinor = a.balanceMinor + $delta` | Current property inside the `SET` expression | Yes, due to direct dependency | Avoids lost updates for this increment |
+| `WITH a.balanceMinor AS oldBalance ... SET a.balanceMinor = oldBalance + $delta` | Previously materialized value | Not automatically via this dependency | Yes |
+| Read entity into Java then `save()` | Previously read entity snapshot | No lock guaranteed before read | Yes, without another concurrency mechanism |
 
-Quy tắc thực hành: giữ phép đọc property cần cập nhật ngay trong biểu thức ghi nếu muốn tận dụng cơ chế lấy lock tự động của Cypher.
+Practical rule: keep the read of the property being updated right inside the write expression if you want to leverage Cypher's automatic locking mechanism.
 
-## 4. Cập nhật nhiều property phụ thuộc vào giá trị hiện tại
+## 4. Updating Multiple Properties Dependent on Current Values
 
-Cypher cũng có thể dùng map literal khi property ở vế phải phụ thuộc trực tiếp vào property được cập nhật:
+Cypher can also use a map literal when the property on the right-hand side directly depends on the property being updated:
 
 ```cypher
 MATCH (a:Account {id: $accountId})
@@ -162,15 +162,15 @@ SET a += {
 RETURN a.balanceMinor AS balanceMinor, a.updatedAt AS updatedAt;
 ```
 
-Với `balanceMinor`, biểu thức đọc property nằm trực tiếp trong map literal của `SET`, nên Neo4j lấy write lock trước khi đọc property đó. `updatedAt` được đặt trong cùng câu lệnh. Cần nhớ `SET a += {...}` chỉ cập nhật các key trong map; property khác của node không bị xóa.
+For `balanceMinor`, the property-reading expression sits directly inside the `SET` map literal, so Neo4j acquires a write lock before reading that property. `updatedAt` is set in the same statement. Remember that `SET a += {...}` only updates the keys in the map; other properties on the node are not deleted.
 
-Nếu một biểu thức phụ thuộc vào kết quả đã tính ở một `WITH` trước đó, đừng giả định nó được bảo vệ giống biểu thức trực tiếp. Với logic nhiều bước, hãy dùng chiến lược locking tường minh hoặc optimistic locking phù hợp.
+If an expression depends on a result computed in an earlier `WITH`, do not assume it is protected like a direct expression. For multi-step logic, use an explicit locking strategy or appropriate optimistic locking.
 
-## 5. Cập nhật có điều kiện: kiểm tra tồn kho trước khi trừ
+## 5. Conditional Updates: Checking Stock Before Deducting
 
-Một tình huống phổ biến là trừ số lượng hàng khi đặt chỗ. Điều kiện nghiệp vụ là không cho tồn kho xuống âm.
+A common scenario is deducting item quantities when placing a reservation. The business rule is never to let stock drop below zero.
 
-Một cách viết dễ thấy nhưng chưa đủ an toàn dưới cạnh tranh là:
+An obvious-looking way that is not safe enough under contention is:
 
 ```cypher
 MATCH (p:Product {id: $productId})
@@ -179,11 +179,11 @@ SET p.stock = p.stock - $quantity
 RETURN p.stock AS remainingStock;
 ```
 
-Điều kiện `WHERE` có thể được đánh giá trước khi thao tác `SET` lấy write lock. Hai transaction có thể cùng vượt qua điều kiện dựa trên một giá trị tồn kho cũ. Vì vậy, không nên coi riêng cặp `WHERE` rồi `SET` này là bảo đảm nguyên tử cho quy tắc không âm.
+The `WHERE` condition can be evaluated before the `SET` operation acquires a write lock. Two transactions can both pass the condition based on a stale stock value. Therefore, do not rely on this `WHERE`-then-`SET` pair alone as an atomic guarantee for the non-negative rule.
 
-### Lấy lock trước khi kiểm tra điều kiện phức tạp
+### Acquiring a Lock Before Checking Complex Conditions
 
-Neo4j chưa cung cấp cú pháp Cypher tổng quát `SELECT ... FOR UPDATE`. Tài liệu Neo4j mô tả một cách lấy write lock tường minh: ghi rồi xóa ngay một property tạm trên node. Lock được giữ đến khi transaction kết thúc, dù property tạm đã được gỡ.
+Neo4j does not provide a general `SELECT ... FOR UPDATE` Cypher syntax. Neo4j documentation describes a way to acquire an explicit write lock: write and immediately remove a temporary property on the node. The lock is held until the transaction ends, even though the temporary property has been removed.
 
 ```cypher
 MATCH (p:Product {id: $productId})
@@ -196,16 +196,16 @@ RETURN currentStock AS previousStock,
        p.stock AS remainingStock;
 ```
 
-Trình tự ở đây có chủ đích:
+The sequence here is intentional:
 
-1. `MATCH` tìm đúng sản phẩm.
-2. `SET p._lock` lấy write lock trên node; `REMOVE` dọn property tạm ngay sau đó.
-3. Lock vẫn được giữ đến hết transaction.
-4. `WITH` đọc `p.stock` sau khi đã có lock.
-5. `WHERE` kiểm tra số lượng trên giá trị đã đọc trong lúc không transaction khác có thể cập nhật node đó.
-6. Nếu đủ hàng, `SET` trừ tồn kho và trả số lượng trước/sau cập nhật. Nếu không đủ, query không trả record và không trừ hàng.
+1. `MATCH` finds the target product.
+2. `SET p._lock` acquires a write lock on the node; `REMOVE` cleans up the temporary property right afterward.
+3. The lock remains held until the end of the transaction.
+4. `WITH` reads `p.stock` after the lock is already held.
+5. `WHERE` checks the quantity against the value read while no other transaction can update that node.
+6. If stock is sufficient, `SET` deducts the stock and returns the before/after quantities. If insufficient, the query returns no records and deducts nothing.
 
-Ví dụ gọi từ `Neo4jClient`:
+Example calling from `Neo4jClient`:
 
 ```java
 public record StockChange(long previousStock, long remainingStock) {
@@ -217,7 +217,7 @@ import java.util.Optional;
 
 import org.springframework.data.neo4j.core.Neo4jClient;
 
-// Phương thức nằm trong service đã inject Neo4jClient.
+// Method inside a service with Neo4jClient injected.
 Optional<StockChange> reserveStock(String productId, long quantity) {
     if (quantity <= 0) {
         throw new IllegalArgumentException("Quantity must be positive");
@@ -244,13 +244,13 @@ Optional<StockChange> reserveStock(String productId, long quantity) {
 }
 ```
 
-Kết quả `Optional.empty()` có thể có nghĩa là không tìm thấy sản phẩm hoặc tồn kho không đủ; nếu nghiệp vụ cần phân biệt hai trường hợp, hãy truy vấn/biểu diễn trạng thái rõ ràng trong cùng một chiến lược khóa. Không đọc lại tồn kho ngoài transaction rồi dùng kết quả đó để quyết định ghi.
+An `Optional.empty()` result can mean either the product was not found or stock was insufficient; if business logic needs to distinguish the two cases, query/represent the state explicitly within the same locking strategy. Do not re-read stock outside the transaction and use that result to decide whether to write.
 
-Property `_lock` chỉ là ví dụ về property tạm. Hãy chọn một tên được quy ước và chắc chắn không đụng property nghiệp vụ. Kỹ thuật này làm phát sinh thao tác ghi bổ sung và tăng lock contention; chỉ dùng khi không thể diễn đạt logic thành một biểu thức cập nhật có dependency trực tiếp.
+The `_lock` property is only an example of a temporary property. Choose a standardized name that is guaranteed not to collide with business properties. This technique incurs extra write operations and increases lock contention; use it only when the logic cannot be expressed as an update with a direct dependency.
 
-## 6. Khi nên dùng @Version thay cho cập nhật Cypher trực tiếp
+## 6. When to Use @Version Instead of Direct Cypher Updates
 
-Không phải mọi thay đổi đều là phép cộng đơn giản. Nếu nghiệp vụ cần tải một entity, kiểm tra nhiều quy tắc trong Java, thay đổi nhiều field rồi lưu qua repository, Spring Data Neo4j hỗ trợ optimistic locking bằng `@Version` trên field kiểu `Long`.
+Not every change is a simple addition. If business logic must load an entity, check multiple rules in Java, update several fields, and save through a repository, Spring Data Neo4j supports optimistic locking via `@Version` on a `Long` field.
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -277,12 +277,12 @@ public class Account {
 }
 ```
 
-Spring Data Neo4j tự quản lý và tăng `version` khi cập nhật. Nếu hai transaction cùng tải entity ở version `x`, transaction đầu tiên lưu thành công và tăng version lên `x + 1`. Transaction còn lại đang giữ version cũ sẽ thất bại với `OptimisticLockingFailureException` thay vì âm thầm ghi đè dữ liệu mới.
+Spring Data Neo4j automatically manages and increments `version` upon updates. If two transactions load the entity at version `x`, the first transaction saves successfully and increments the version to `x + 1`. The remaining transaction holding the stale version fails with `OptimisticLockingFailureException` instead of silently overwriting the newer data.
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
 
-// Phương thức nằm trong service đã inject AccountRepository.
+// Method inside a service with AccountRepository injected.
 @Transactional
 public void depositWithVersion(String accountId, long amountMinor) {
     Account account = accountRepository.findById(accountId)
@@ -293,90 +293,90 @@ public void depositWithVersion(String accountId, long amountMinor) {
 }
 ```
 
-Khi gặp optimistic locking failure, hãy tải lại entity với version mới và đánh giá lại quy tắc nghiệp vụ trước khi thử lại. Không lặp lại thao tác save với cùng snapshot cũ vì version đó vẫn lỗi thời.
+When encountering an optimistic locking failure, reload the entity with the new version and re-evaluate business rules before retrying. Do not repeat the save operation with the same stale snapshot because that version is still outdated.
 
-`@Version` phù hợp khi muốn phát hiện xung đột trên entity được quản lý qua Spring Data Neo4j. Nó không tự bảo vệ mọi câu Cypher viết tay. Nếu trộn custom Cypher và repository trên cùng entity, cần bảo đảm câu Cypher cũng duy trì version theo một quy ước nhất quán, hoặc chọn một đường ghi duy nhất.
+`@Version` is suitable when you want conflict detection on entities managed through Spring Data Neo4j. It does not automatically protect arbitrary hand-written Cypher statements. If mixing custom Cypher and repositories on the same entity, ensure the Cypher statements also maintain the version under a consistent convention, or choose a single write path.
 
-## 7. Một câu lệnh nguyên tử và transaction nhiều bước
+## 7. A Single Atomic Statement vs. a Multi-Step Transaction
 
-Mỗi câu Cypher được thực thi trong transaction của Neo4j; nếu không có transaction tường minh bao ngoài, driver có thể chạy query bằng auto-commit transaction. Dùng một câu lệnh để cập nhật property phụ thuộc vào giá trị hiện tại giúp phép tính đó diễn ra trong cùng thao tác ghi.
+Each Cypher statement executes inside a Neo4j transaction; without an explicit outer transaction, the driver may execute the query in an auto-commit transaction. Using a single statement to update a property depending on its current value keeps that calculation within the same write operation.
 
-Nếu use case gồm nhiều câu lệnh, chẳng hạn:
+If a use case consists of multiple statements, such as:
 
-- Trừ tồn kho sản phẩm.
-- Tạo node `Order`.
-- Tạo relationship `CONTAINS`.
-- Ghi nhận sự kiện thanh toán.
+- Deducting product inventory.
+- Creating an `Order` node.
+- Creating a `CONTAINS` relationship.
+- Recording a payment event.
 
-thì cần transaction bao ngoài để tất cả cùng commit hoặc cùng rollback. Trong Spring, có thể đặt `@Transactional` ở service và thực hiện các lời gọi `Neo4jClient` hoặc repository trong cùng transaction manager.
+then an outer transaction is required so all steps commit or roll back together. In Spring, you can place `@Transactional` on the service and execute `Neo4jClient` or repository calls under the same transaction manager.
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
 
-// Phương thức nằm trong service điều phối đơn hàng.
+// Method inside an order-orchestrating service.
 @Transactional
 public void placeOrder(PlaceOrderCommand command) {
-    // 1. Cập nhật tồn kho bằng query có khóa và kiểm tra điều kiện.
-    // 2. Tạo Order và relationship tới Product.
-    // 3. Trả kết quả sau khi các thao tác trong transaction hoàn tất.
+    // 1. Update inventory using a locking query with condition checks.
+    // 2. Create Order and relationship to Product.
+    // 3. Return result after operations in the transaction complete.
 }
 ```
 
-Không nhầm hai khái niệm:
+Do not confuse the two concepts:
 
-| Khái niệm | Bảo đảm |
+| Concept | Guarantee |
 |---|---|
-| Atomic property update | Một phép cập nhật property dựa trên giá trị hiện tại không bị mất do hai transaction cùng đọc rồi ghi đè |
-| Transaction | Nhóm nhiều thao tác dữ liệu thành một đơn vị commit/rollback |
-| `@Version` | Phát hiện entity đã thay đổi kể từ lúc được đọc |
-| Write lock tường minh | Giữ node/relationship không bị transaction khác ghi trong khi thực hiện logic nhiều bước |
+| Atomic property update | A property update based on its current value is not lost due to two transactions reading and overwriting each other |
+| Transaction | Groups multiple data operations into one commit/rollback unit |
+| `@Version` | Detects that an entity changed since it was read |
+| Explicit write lock | Prevents other transactions from writing to a node/relationship while executing multi-step logic |
 
-Một câu `SET n.counter = n.counter + 1` không tự làm cho những thao tác khác trong service trở thành một transaction nghiệp vụ lớn hơn. Ngược lại, một transaction nhiều câu lệnh cũng không tự loại bỏ lost update nếu logic đọc–sửa–ghi không có cơ chế concurrency phù hợp.
+A `SET n.counter = n.counter + 1` statement does not automatically turn other service operations into a larger business transaction. Conversely, a multi-statement transaction does not automatically eliminate lost updates if read–modify–write logic lacks an appropriate concurrency mechanism.
 
-## 8. Lock contention và deadlock
+## 8. Lock Contention and Deadlocks
 
-Write lock bảo vệ tính nhất quán nhưng có thể làm transaction phải chờ khi nhiều request cập nhật cùng node. Đây là lock contention. Với bộ đếm hoặc tài khoản có tần suất cập nhật cao, node đó có thể trở thành điểm nóng và giới hạn thông lượng ghi.
+Write locks protect consistency but can make transactions wait when many requests update the same node. This is lock contention. For high-frequency counters or accounts, that node can become a hotspot and limit write throughput.
 
-Deadlock có thể xảy ra khi hai transaction giữ các lock khác nhau rồi chờ lock mà transaction còn lại đang giữ. Ví dụ, transaction A cập nhật node X rồi Y, trong khi transaction B cập nhật Y rồi X.
+A deadlock can happen when two transactions hold different locks and wait for locks held by the other transaction. For example, transaction A updates node X then Y, while transaction B updates Y then X.
 
-Một số cách giảm rủi ro:
+Some ways to reduce risk:
 
-1. Cập nhật nhiều node theo thứ tự ổn định, chẳng hạn sắp xếp theo ID trước khi ghi.
-2. Giữ transaction ngắn và tránh chờ network hoặc gọi dịch vụ ngoài khi đang giữ lock.
-3. Chỉ cập nhật những node/relationship cần thiết.
-4. Hạn chế nhiều request ghi cùng một node nếu domain cho phép phân vùng hoặc chia nhỏ counter.
-5. Với lỗi deadlock hoặc transient error, chỉ retry có giới hạn và thực hiện lại toàn bộ transaction theo cách an toàn.
+1. Update multiple nodes in a stable order, such as sorting by ID before writing.
+2. Keep transactions short and avoid network waits or external service calls while holding locks.
+3. Update only the necessary nodes and relationships.
+4. Limit having many requests write to the same node if the domain allows partitioning or sharding counters.
+5. For deadlock or transient errors, perform only bounded retries and re-execute the entire transaction safely.
 
-Nếu retry một lệnh cộng tiền sau khi client mất kết nối và không biết transaction đã commit hay chưa, có nguy cơ cộng hai lần. Với thao tác không idempotent, hãy gắn idempotency key hoặc mã giao dịch duy nhất để một request được nhận diện và xử lý đúng một lần theo quy tắc ứng dụng.
+If retrying a credit operation after a client disconnects and does not know whether the transaction committed, there is a risk of crediting twice. For non-idempotent operations, attach an idempotency key or unique transaction identifier so a request is recognized and processed exactly once according to application rules.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Bộ đếm tăng thiếu sau nhiều request | Đọc property về Java rồi ghi giá trị tính từ snapshot cũ | Dùng `SET n.counter = n.counter + $delta` |
-| Đã dùng `@Transactional` nhưng vẫn lost update | READ_COMMITTED không ngăn transaction khác ghi sau khi đọc | Dùng atomic Cypher, explicit lock hoặc `@Version` |
-| Cypher có `WITH n.value AS oldValue` rồi `SET` vẫn mất cập nhật | Property đã được đọc trước khi write lock được lấy | Giữ dependency trực tiếp trong `SET` hoặc lấy lock tường minh trước khi đọc |
-| Tồn kho âm dù có `WHERE stock >= quantity` | Điều kiện được đánh giá trước khi thao tác ghi lấy lock | Lấy lock trước khi đọc và kiểm tra, hoặc thiết kế update có dependency trực tiếp được bảo vệ |
-| `Optional.empty()` sau khi cập nhật | `MATCH` không tìm thấy node hoặc điều kiện không thỏa | Phân biệt hai trường hợp nếu nghiệp vụ cần thông báo riêng |
-| `OptimisticLockingFailureException` | Entity được lưu với version cũ | Reload entity, đánh giá lại nghiệp vụ và retry có giới hạn |
-| Custom Cypher bỏ qua kiểm soát version | Câu query ghi không duy trì `@Version` | Đồng bộ version hoặc không trộn hai đường ghi trên cùng entity |
-| Deadlock khi cập nhật nhiều node | Các transaction lấy lock theo thứ tự khác nhau | Sắp xếp thao tác theo thứ tự ổn định và retry transient failure |
-| Request retry làm tăng số dư hai lần | Client không biết lần ghi trước đã commit hay chưa | Dùng idempotency key hoặc transaction identifier duy nhất |
+| Counter increments fall short after multiple requests | Reading property into Java and writing a value computed from a stale snapshot | Use `SET n.counter = n.counter + $delta` |
+| Already using `@Transactional` but lost updates still occur | READ_COMMITTED does not prevent other transactions from writing after a read | Use atomic Cypher, explicit locks, or `@Version` |
+| Cypher with `WITH n.value AS oldValue` then `SET` still loses updates | Property was read before the write lock was acquired | Keep a direct dependency inside `SET` or acquire an explicit lock before reading |
+| Negative stock despite `WHERE stock >= quantity` | Condition was evaluated before the write operation acquired a lock | Acquire a lock before reading and checking, or design a protected update with a direct dependency |
+| `Optional.empty()` after update | `MATCH` did not find the node or the condition was not satisfied | Distinguish both cases if business logic requires separate messages |
+| `OptimisticLockingFailureException` | Entity was saved with a stale version | Reload the entity, re-evaluate business logic, and perform bounded retries |
+| Custom Cypher bypasses version control | Write query does not maintain `@Version` | Synchronize versioning or avoid mixing two write paths on the same entity |
+| Deadlock when updating multiple nodes | Transactions acquire locks in different orders | Sort operations in a stable order and retry transient failures |
+| Request retry credits balance twice | Client does not know whether the previous write committed | Use an idempotency key or unique transaction identifier |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Lost update xảy ra như thế nào khi hai request cùng đọc một giá trị rồi ghi kết quả tính toán?
-2. Vì sao `@Transactional` không tự ngăn lost update trong isolation `READ_COMMITTED`?
-3. Vì sao `SET a.balanceMinor = a.balanceMinor + $delta` có thể lấy write lock trước khi đọc property?
-4. Điều gì thay đổi khi chuyển `a.balanceMinor` thành biến `oldBalance` qua `WITH` trước khi `SET`?
-5. Vì sao kiểm tra tồn kho trong `WHERE` rồi mới `SET` có thể không đủ an toàn khi có request đồng thời?
-6. Kỹ thuật property tạm giúp lấy write lock trước khi đọc như thế nào?
-7. `@Version` phát hiện xung đột bằng cách nào và ứng dụng cần làm gì sau `OptimisticLockingFailureException`?
-8. Vì sao retry một phép cộng sau khi mất kết nối cần idempotency key?
+1. How does a lost update happen when two requests both read a value and write back computed results?
+2. Why doesn't `@Transactional` automatically prevent lost updates under `READ_COMMITTED` isolation?
+3. Why can `SET a.balanceMinor = a.balanceMinor + $delta` acquire a write lock before reading the property?
+4. What changes when moving `a.balanceMinor` into an `oldBalance` variable via `WITH` before `SET`?
+5. Why might checking stock in `WHERE` and then `SET` not be safe enough under concurrent requests?
+6. How does the temporary property technique help acquire a write lock before reading?
+7. How does `@Version` detect conflicts and what must the application do after `OptimisticLockingFailureException`?
+8. Why does retrying an addition after losing a connection require an idempotency key?
 
-Với phép cập nhật đơn giản dựa trên giá trị hiện tại, hãy để Cypher thực hiện phép đọc và ghi trong cùng biểu thức `SET` có dependency trực tiếp. Khi logic cần nhiều bước, hãy lấy lock trước khi đọc hoặc dùng optimistic locking `@Version` cho entity workflow. Đặt transaction theo ranh giới nghiệp vụ, giữ transaction ngắn và thiết kế retry/idempotency để các cập nhật graph vẫn đúng khi nhiều request chạy đồng thời.
+For simple updates based on the current value, let Cypher perform the read and write in the same `SET` expression with a direct dependency. When logic requires multiple steps, acquire a lock before reading or use `@Version` optimistic locking for entity workflows. Place transactions along business boundaries, keep transactions short, and design retries and idempotency so graph updates remain accurate under concurrent requests.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Operations Manual — Concurrent data access, lost updates and locks](https://neo4j.com/docs/operations-manual/current/database-internals/concurrent-data-access/)
 - [Spring Data Neo4j — Optimistic locking with `@Version`](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

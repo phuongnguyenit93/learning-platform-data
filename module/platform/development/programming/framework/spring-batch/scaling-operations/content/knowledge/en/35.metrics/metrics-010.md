@@ -1,41 +1,41 @@
-# Micrometer metrics cho Spring Batch: đo throughput, latency và lỗi khi mở rộng workload
+# Micrometer Metrics for Spring Batch: Measuring Throughput, Latency, and Errors When Scaling Workloads
 
-Một Spring Batch job đọc hàng triệu bản ghi có thể báo `COMPLETED` nhưng mất nhiều thời gian vì database connection pool nghẽn. Một job khác có thể đạt `writeCount=500000`, trong khi writer đã gọi external API nhiều lần vì retry và dữ liệu đích bị duplicate. Khi tăng worker từ 4 lên 16, CPU ứng dụng thấp hơn mong đợi nhưng transaction latency và queue wait tăng. **Cần đo những đại lượng nào để biết công việc thực sự nhanh hơn, ổn định hơn và đúng hơn?**
+A Spring Batch job reading millions of records can report `COMPLETED` while taking far too long because a database connection pool is choked. Another job might record `writeCount=500000` while its writer called an external API multiple times due to retries, duplicating target data. When scaling workers from 4 to 16, application CPU stays lower than expected while transaction latency and queue wait rise. **Which metrics must you measure to know whether work is actually faster, more stable, and accurate?**
 
-**Micrometer** cung cấp mô hình instrument độc lập backend như `Counter`, `Timer`, `Gauge` và `DistributionSummary`; Spring Boot Actuator có thể xuất metrics qua Prometheus hoặc hệ thống monitoring khác. Spring Batch cũng có các metrics/observations về Job, Step, chunk và item ở những phiên bản/cấu hình hỗ trợ. Nhưng **không phải counter nào cũng là số item đã commit**, và tên metric/tags xuất ra không giống nhau ở tất cả các phiên bản Spring Batch, Boot, Micrometer hay registry.
+**Micrometer** provides a backend-agnostic instrumentation facade—`Counter`, `Timer`, `Gauge`, and `DistributionSummary`—while Spring Boot Actuator can export metrics to Prometheus or other monitoring backends. Spring Batch also provides built-in Job, Step, chunk, and item metrics/observations in supported versions and configurations. However, **not every counter equals committed items**, and exported metric names and tags vary across Spring Batch, Boot, Micrometer, and registry versions.
 
-Bài thuộc chương **Metrics**, module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu module là mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế.
+This lesson belongs to the **Metrics** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims to scale Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing models, while measuring bottlenecks, ensuring thread safety, handling retries/restarts, operating jobs, and choosing architectures matched to real resources.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt counters của `StepExecution` với Micrometer meters, observation/tracing và business reconciliation.
-- Cấu hình Spring Batch + Spring Boot Actuator + Micrometer/Prometheus theo môi trường chạy.
-- Hiểu `Counter`, `Timer`, `LongTaskTimer`, `Gauge` và histogram/percentile.
-- Instrument reader, processor, writer, chunk và Step mà không đổi transaction/lifecycle.
-- Định nghĩa tags cardinality thấp, tách metrics cho source DB, target DB, JobRepository, broker và worker.
-- Tạo PromQL/dashboard về throughput, latency, error/retry/skip, backpressure và scaling efficiency.
-- Giải thích vì sao metrics có thể sai lệch sau crash, retry, restart hoặc message redelivery.
-- Viết unit/integration tests và một runbook điều tra bottleneck thực tế.
+- Distinguish `StepExecution` counters from Micrometer meters, observations/tracing, and business reconciliation.
+- Configure Spring Batch + Spring Boot Actuator + Micrometer/Prometheus for your runtime environment.
+- Understand `Counter`, `Timer`, `LongTaskTimer`, `Gauge`, and histograms/percentiles.
+- Instrument readers, processors, writers, chunks, and Steps without altering transactions or lifecycle behavior.
+- Define low-cardinality tags and separate metrics for source DB, target DB, `JobRepository`, brokers, and workers.
+- Build PromQL queries and dashboards for throughput, latency, errors/retries/skips, backpressure, and scaling efficiency.
+- Explain why metrics can diverge after crashes, retries, restarts, or message redeliveries.
+- Write unit/integration tests and a practical bottleneck-investigation runbook.
 
-**Nguyên tắc then chốt:** *Metrics giúp quan sát cách hệ thống thực thi; dữ liệu nghiệp vụ đã commit và đối soát độc lập mới xác nhận công việc đúng.*
+**Core principle:** *Metrics show how the system executes; committed business data and independent reconciliation are what confirm the work is right.*
 
-## 1. Ba cấp độ đo phải tách bạch
+## 1. Three Measurement Layers to Keep Separate
 
-| Lớp | Nguồn đo | Câu hỏi | Không nên suy ra |
+| Layer | Measurement source | Question | What you must NOT infer |
 | --- | --- | --- | --- |
-| **Framework execution** | `JobExecution`, `StepExecution`, JobRepository | Job/Step đọc, ghi, filter, skip, commit/rollback bao nhiêu theo lifecycle? | Tất cả side effects đã commit đúng ở mọi resource |
-| **Runtime telemetry** | Micrometer, traces, app logs, pools, broker | Code chạy mất bao lâu, có bao nhiêu callback, threads/queue đang bận? | Một callback thành công đồng nghĩa transaction đã commit |
-| **Business correctness** | Output DB, ledger, unique keys, audit, downstream state | Bao nhiêu business operations hợp lệ đã hoàn tất, thiếu/trùng/sai giá trị không? | Chỉ cần job `COMPLETED` là đạt |
+| **Framework execution** | `JobExecution`, `StepExecution`, `JobRepository` | How many items did the Job/Step read, write, filter, skip, commit, or roll back per lifecycle? | Every side effect committed accurately across all resources |
+| **Runtime telemetry** | Micrometer, traces, app logs, pools, broker | How long did code run, how many callbacks fired, and are threads/queues busy? | One successful callback means the transaction committed |
+| **Business correctness** | Output DB, ledger, unique keys, audit, downstream state | How many valid business operations finished, with zero missing/duplicate/corrupt values? | Merely seeing job `COMPLETED` means success |
 
-Sơ đồ điển hình:
+Typical diagram:
 
 ```mermaid
 flowchart LR
-    SRC[("DB / file / API nguồn")] --> RD["ItemReader"]
+    SRC[("Source DB / file / API")] --> RD["ItemReader"]
     RD --> PR["ItemProcessor"]
     PR --> WR["ItemWriter"]
     WR --> TX["Chunk transaction"]
-    TX --> DST[("DB/API đích")]
+    TX --> DST[("Target DB/API")]
     RD --> OBS["Micrometer / observations"]
     PR --> OBS
     WR --> OBS
@@ -48,64 +48,64 @@ flowchart LR
     REC --> DASH
 ```
 
-Ví dụ Step ghi 10.000 item:
+Example of a Step writing 10,000 items:
 
-- `StepExecution.writeCount` ghi nhận tiến độ theo framework.
-- Writer wrapper có thể quan sát **12.000 item attempts** do rollback/retry.
-- Target database có thể chỉ có 9.800 unique rows mới vì 200 conflicts.
-- Downstream API có thể có một số tác dụng lặp nếu thiếu idempotency.
+- `StepExecution.writeCount` records framework-level progress.
+- A writer wrapper may observe **12,000 item attempts** due to rollbacks/retries.
+- The target database may gain only 9,800 new unique rows because of 200 conflicts.
+- A downstream API may receive duplicate side effects if idempotency is missing.
 
-Bốn con số trên **không nhất thiết mâu thuẫn**. Chúng đo bốn ranh giới khác nhau.
+These four numbers **do not necessarily contradict one another**. They measure four different boundaries.
 
-## 2. Micrometer là gì và nó không làm gì?
+## 2. What Is Micrometer and What Does It NOT Do?
 
-Micrometer cung cấp một *facade* đo đạc giúp ứng dụng không buộc chặt vào một backend duy nhất. Ví dụ cùng một `Counter`/`Timer` có thể được xuất sang Prometheus, OTLP hay backend khác tùy registry được cấu hình.
+Micrometer provides an instrumentation *facade* so applications are not locked into one monitoring backend. For example, the same `Counter`/`Timer` can export to Prometheus, OTLP, or another backend depending on the configured registry.
 
-Các thành phần quan trọng:
+Key components:
 
-- **`MeterRegistry`:** nơi đăng ký, lấy và xuất meters.
-- **`Counter`:** đếm sự kiện tích lũy đơn điệu trong vòng đời meter/process.
-- **`Timer`:** số lần quan sát và phân bố thời gian thực hiện.
-- **`LongTaskTimer`:** theo dõi các task *đang tiếp diễn* lâu; phù hợp Job/Step đang chạy khi có cấu hình hỗ trợ.
-- **`Gauge`:** đọc một giá trị hiện tại, ví dụ queue depth hoặc active connections.
-- **`DistributionSummary`:** phân bố các giá trị không phải duration, ví dụ payload bytes hoặc items/chunk.
-- **`ObservationRegistry`:** điểm tích hợp Micrometer Observation để tạo context quan sát; có thể nối metrics và tracing, tùy handlers/auto-configuration.
+- **`MeterRegistry`:** where meters are registered, retrieved, and exported.
+- **`Counter`:** monotonically counts cumulative events within the meter/process lifetime.
+- **`Timer`:** counts observations and measures execution duration distributions.
+- **`LongTaskTimer`:** tracks long *in-flight* tasks; suited to active Jobs/Steps when configured.
+- **`Gauge`:** samples a current instantaneous value, such as queue depth or active connections.
+- **`DistributionSummary`:** tracks distributions of non-time values, such as payload bytes or items/chunk.
+- **`ObservationRegistry`:** Micrometer Observation integration point creating observation contexts; can bridge metrics and tracing depending on handlers/auto-configuration.
 
-**Micrometer không tự:**
+**Micrometer does NOT automatically:**
 
-1. Biết transaction business của bạn đã commit ở DB-A/DB-B hay chưa.
-2. Dedupe messages sau broker redelivery.
-3. Tạo checkpoint cho `ItemReader`.
-4. Làm `ItemWriter` thread-safe.
-5. Bảo đảm phép tăng Counter được commit nguyên tử với JobRepository.
-6. Giữ memory counters cũ sau khi JVM bị kill nếu backend chưa scrape/nhận dữ liệu.
+1. Know whether your business transaction committed in DB-A or DB-B.
+2. Deduplicate messages after broker redelivery.
+3. Checkpoint `ItemReader` state.
+4. Make an `ItemWriter` thread-safe.
+5. Atomically commit a `Counter` increment alongside `JobRepository`.
+6. Preserve old in-memory counters after a JVM kill if the backend has not scraped/received them.
 
-Nên phân biệt **telemetry near real-time** với **metadata bền vững** và **business ledger**.
+Separate **near-real-time telemetry** from **durable metadata** and **business ledgers**.
 
-## 3. Chọn loại meter theo câu hỏi vận hành
+## 3. Choosing Meter Types by Operational Question
 
-| Câu hỏi | Meter phù hợp | Đơn vị | Cạm bẫy |
+| Question | Suitable meter | Unit | Pitfall |
 | --- | --- | --- | --- |
-| Mỗi giây writer được gọi bao nhiêu lần? | `Counter` | callbacks | Callback có thể retry/rollback |
-| Độ trễ của `ItemWriter.write`? | `Timer` | seconds | Không nhất thiết bao gồm chunk commit |
-| Bao nhiêu threads đang xử lý? | `Gauge` | threads | Không phải số requests pending |
-| Executor backlog hiện tại? | `Gauge` | tasks | Queue ở broker/adapter có thể khác |
-| Job đang chạy bao lâu? | `LongTaskTimer`/active duration | seconds | Cần lifecycle/cancel đúng |
-| Payload per chunk lớn thế nào? | `DistributionSummary` | bytes/items | Không chứng minh output commit |
-| Retry lỗi tạm thời xảy ra bao lần? | `Counter` với event rõ | attempts/events | `onError` không nhất thiết là retry đã diễn ra |
-| Business outcome unique thành công? | Durable ledger + report/metrics | business operations | Không lấy đơn giản từ `afterWrite` |
+| How many times per second is the writer called? | `Counter` | callbacks | Callbacks may retry or roll back |
+| Latency of `ItemWriter.write`? | `Timer` | seconds | Does not necessarily include chunk commit |
+| How many threads are actively processing? | `Gauge` | threads | Not the number of pending requests |
+| Current executor backlog? | `Gauge` | tasks | Broker/adapter queues may differ |
+| How long has the Job been running? | `LongTaskTimer`/active duration | seconds | Needs proper lifecycle/cancel handling |
+| How large is payload per chunk? | `DistributionSummary` | bytes/items | Does not prove output committed |
+| How often did transient-error retries happen? | `Counter` with clear event | attempts/events | `onError` does not always mean a retry ran |
+| Unique successful business outcomes? | Durable ledger + report/metrics | business operations | Never take naively from `afterWrite` |
 
-**Tên metric phải nói đúng đơn vị.** `batch.writer.items.attempted` phản ánh callback attempts. Chỉ dùng tên `business.committed` nếu có một contract xác nhận dữ liệu đã commit hoặc cơ chế audit và dedup phù hợp.
+**Metric names must state the true unit.** `batch.writer.items.attempted` reflects callback attempts. Only name something `business.committed` when backed by a commit confirmation contract or proper audit and deduplication.
 
-## 4. Điều kiện môi trường: Spring Batch 5.x và Spring Boot
+## 4. Environment Prerequisites: Spring Batch 5.x and Spring Boot
 
-Bài dùng Spring Batch **5.x** và cách tích hợp Spring Boot/Micrometer thường gặp để minh họa. Với các phiên bản Spring Batch 6.x hoặc Spring Boot/Micrometer mới hơn, phải đối chiếu API/cấu hình và **tên exported metrics thực tế**.
+This lesson uses Spring Batch **5.x** and common Spring Boot/Micrometer integration for illustration. For Spring Batch 6.x or newer Spring Boot/Micrometer versions, verify APIs, configuration, and **actual exported metric names**.
 
-Một project Spring Boot có thể cần các dependencies:
+A Spring Boot project may need these dependencies:
 
 ```xml
-<!-- Dependency versions phải được quản lý qua Spring Boot BOM
-     tương thích với phiên bản Spring Batch đã pin. -->
+<!-- Dependency versions must be managed via the Spring Boot BOM
+     compatible with the pinned Spring Batch version. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-batch</artifactId>
@@ -120,29 +120,29 @@ Một project Spring Boot có thể cần các dependencies:
 </dependency>
 ```
 
-- `spring-boot-starter-batch` giúp tích hợp Spring Batch vào ứng dụng Boot.
-- `spring-boot-starter-actuator` cung cấp các endpoints quản trị/monitoring khi kích hoạt.
-- `micrometer-registry-prometheus` hỗ trợ Prometheus scrape qua registry tương ứng.
-- Nếu có tracing, có thể dùng Micrometer Tracing bridge/exporter phù hợp; **tracing không tự xuất hiện chỉ vì có Prometheus registry**.
+- `spring-boot-starter-batch` integrates Spring Batch into a Boot application.
+- `spring-boot-starter-actuator` exposes management/monitoring endpoints when enabled.
+- `micrometer-registry-prometheus` enables Prometheus scraping via its registry.
+- For tracing, add the appropriate Micrometer Tracing bridge/exporter; **tracing does not appear automatically just by adding the Prometheus registry**.
 
-**Không tự thêm các phiên bản rời rạc của `micrometer-core` và `spring-batch-core` không tương thích với BOM.** Sự lệch version có thể gây thiếu API, thay đổi tên meter hoặc instrumentation không hoạt động.
+**Never mix loose `micrometer-core` and `spring-batch-core` versions incompatible with the BOM.** Version mismatches can cause missing APIs, renamed meters, or broken instrumentation.
 
-### Không nhầm “có dependencies” và “có dữ liệu”
+### Do Not Confuse "Dependencies Present" with "Data Present"
 
-Cần xác minh:
+Verify:
 
-1. Ứng dụng đã cấu hình `MeterRegistry` chưa?
-2. Job/Step có observations built-in được bật và nối tới registry không?
-3. Endpoint Actuator được expose và bảo vệ phù hợp chưa?
-4. Prometheus thực sự scrape instance cần giám sát chưa?
-5. Có một Job/Step/Chunk thực chạy trong thời gian đo chưa?
-6. Registry/exposition có lọc hoặc rename meter names không?
+1. Does the application have a `MeterRegistry` configured?
+2. Are built-in Job/Step observations enabled and wired to the registry?
+3. Are Actuator endpoints exposed and appropriately secured?
+4. Is Prometheus actually scraping the target instance?
+5. Has a Job/Step/Chunk actually run during the measurement window?
+6. Does the registry/exporter filter or rename meter names?
 
-Meter chỉ xuất hiện sau khi code/observation thực sự ghi nhận dữ liệu; không thấy tên ở endpoint **chưa chắc** là framework không hỗ trợ.
+Meters appear only after code/observations record data; not seeing a name on the endpoint **does not automatically mean** the framework lacks support.
 
-## 5. Cấu hình Actuator và Prometheus mẫu
+## 5. Sample Actuator and Prometheus Configuration
 
-Ví dụ `application.yml` cho môi trường nội bộ:
+Example `application.yml` for an internal environment:
 
 ```yaml
 management:
@@ -162,23 +162,23 @@ management:
         "batch.chunk.execution": true
 ```
 
-Các meter names `batch.writer.call` và `batch.chunk.execution` ở đây là **metrics tùy chỉnh của ví dụ trong bài**, không phải defaults của Spring Batch. Việc bật percentile histogram tăng số time series và chi phí quan sát.
+`batch.writer.call` and `batch.chunk.execution` here are **custom example metrics from this lesson**, not Spring Batch defaults. Enabling percentile histograms increases time-series count and observability cost.
 
-### Bảo vệ endpoint
+### Securing Endpoints
 
-**Không mở `/actuator/prometheus`, `/actuator/metrics` hoặc các endpoint nhạy cảm ra Internet công khai chỉ để tiện debug.** Cần:
+**Never expose `/actuator/prometheus`, `/actuator/metrics`, or sensitive endpoints to the public Internet just for quick debugging.** Ensure:
 
-- Internal network/private scrape hoặc endpoint security.
-- Authentication/authorization phù hợp cho môi trường.
-- TLS, giới hạn IP/ingress, audit access nếu yêu cầu.
-- Không expose `env`, config props, thread/heap dumps bừa bãi.
-- Không đưa credentials, headers hay raw `ExecutionContext` vào metrics.
+- Internal network / private scraping or endpoint security.
+- Authentication/authorization appropriate for the environment.
+- TLS, IP/ingress restrictions, and access auditing where required.
+- Never expose `env`, config properties, or thread/heap dumps indiscriminately.
+- Never put credentials, headers, or raw `ExecutionContext` into metrics.
 
-Trong môi trường cần nhiều deployment instances, Prometheus thường scrape **từng instance**, rồi các query tổng hợp theo `job`/`step`/pool. **Không dùng process-local Counter làm nguồn báo cáo bền vững duy nhất** khi pods có thể bị thay thế.
+In multi-instance deployments, Prometheus usually scrapes **each instance**, and queries aggregate by `job`/`step`/pool. **Never rely on a process-local `Counter` as the sole durable reporting source** when pods can be replaced.
 
-## 6. Tìm các metric đã thực sự có
+## 6. Discovering Which Metrics Actually Exist
 
-Khi ứng dụng chạy và được cấp quyền, các endpoint có thể hỗ trợ:
+When the app is running and authorized, endpoints may support:
 
 ```text
 GET /actuator/metrics
@@ -186,61 +186,61 @@ GET /actuator/metrics/spring.batch.job
 GET /actuator/prometheus
 ```
 
-Tên `spring.batch.job` phía trên chỉ là **ví dụ cần xác minh**: danh sách metric built-in có thể phụ thuộc phiên bản framework, ObservationRegistry, Boot actuator và cách rename của exporter.
+`spring.batch.job` above is only an **example to verify**: built-in metric lists depend on framework version, `ObservationRegistry`, Boot Actuator, and exporter renaming rules.
 
-Quy trình kiểm tra:
+Inspection workflow:
 
-1. Gọi `/actuator/metrics` để xem các meter names đã xuất hiện.
-2. Chạy Job test có reader/writer và ít nhất một chunk.
-3. Tìm prefix liên quan Job/Step/item/chunk trong danh sách.
-4. Mở từng metric để xem measurements, tags và loại meter.
-5. Đối chiếu `/actuator/prometheus` để biết tên series thật được export.
-6. Ghi lại **framework version + registry version + metric schema** trong dashboard contract.
+1. Call `/actuator/metrics` to list registered meter names.
+2. Run a test Job with a reader, writer, and at least one chunk.
+3. Search the list for Job/Step/item/chunk prefixes.
+4. Inspect each metric to see its measurements, tags, and meter type.
+5. Check `/actuator/prometheus` to see the exact exported series names.
+6. Document **framework version + registry version + metric schema** in your dashboard contract.
 
-Ví dụ trong nhiều tài liệu Spring Batch 5.x có các meter/observations với tên khái niệm như `spring.batch.job`, `spring.batch.step`, `spring.batch.item.read`, `spring.batch.item.process`, `spring.batch.chunk.write` và `spring.batch.chunk`. **Không coi danh sách, tags, loại timer và sự sẵn có của tất cả những tên đó là cam kết tương thích cho mọi bản 5.x.**
+In Spring Batch 5.x documentation, conceptual meters/observations include `spring.batch.job`, `spring.batch.step`, `spring.batch.item.read`, `spring.batch.item.process`, `spring.batch.chunk.write`, and `spring.batch.chunk`. **Do not treat that list, its tags, timer types, or availability as a guaranteed contract across every 5.x release.**
 
-### Lỗi thường gặp: một query PromQL “không có dữ liệu”
+### Common Pitfall: A PromQL Query Returns "No Data"
 
-Nguyên nhân có thể là:
+Possible reasons:
 
-- Chưa chạy Job/Step tương ứng.
-- Observation handler hoặc registry không nối.
-- Actuator/Prometheus endpoint chưa expose.
-- Meter name bị transform, thêm suffix `_seconds`/`_total`.
-- Một tag key khác dự kiến.
-- Meter bị `MeterFilter` loại hoặc high-cardinality cap.
-- Prometheus scrape nhầm pod/namespace/port.
-- Pod kết thúc trước khi được scrape.
+- The corresponding Job/Step has not run yet.
+- The observation handler or registry is not wired.
+- The Actuator/Prometheus endpoint is not exposed.
+- The meter name was transformed with `_seconds`/`_total` suffixes.
+- A tag key differs from expectations.
+- A `MeterFilter` dropped the meter or hit a high-cardinality cap.
+- Prometheus is scraping the wrong pod/namespace/port.
+- The pod exited before being scraped.
 
-**Đừng vội gắn thêm instrumentation song song** trước khi xác minh built-in metrics có thể đáp ứng nhu cầu.
+**Do not rush to add parallel custom instrumentation** before verifying whether built-in metrics already cover your needs.
 
-## 7. Built-in observations và custom metrics khác nhau thế nào?
+## 7. How Do Built-In Observations Differ from Custom Metrics?
 
-Spring Batch hỗ trợ instrumentation có sẵn trên nhiều lifecycle points. Sử dụng chúng để lấy baseline là hợp lý, nhưng custom metrics vẫn cần khi ứng dụng muốn theo dõi bottleneck/semantics riêng.
+Spring Batch provides built-in instrumentation at many lifecycle points. Using them for a baseline makes sense, while custom metrics are still needed to track application-specific bottlenecks or semantics.
 
-| Cấp độ | Built-in có thể hỗ trợ khi cấu hình đúng | Metric tự xây thường cần |
+| Level | Built-in support when properly configured | Custom metrics often needed |
 | --- | --- | --- |
-| Job | Duration/status, active execution | SLA theo business batch, result quality |
-| Step | Duration/status, active execution | Partition skew, worker pool, custom failure code |
+| Job | Duration/status, active execution | Business-batch SLA, result quality |
+| Step | Duration/status, active execution | Partition skew, worker pool, custom failure codes |
 | Item read | Read operation duration/status | Source query/page latency, bytes/item, input lag |
-| Item process | Process duration/status | Validation reasons, downstream API call |
-| Chunk/write | Chunk/write duration/status | JDBC batch size, DB lock wait, committed outcome |
-| JobRepository | Không nên giả định có mọi DAO timer | Metadata write latency, serialization bytes |
-| TaskExecutor | Phụ thuộc Spring/Boot binders | Active/queued/outstanding, admission wait |
-| Broker | Phụ thuộc middleware integration | Queue age, redelivery, request/reply lag |
-| Business DB | Phụ thuộc JDBC/db exporter | Unique committed rows, deadlocks, WAL/IO |
+| Item process | Process duration/status | Validation reasons, downstream API calls |
+| Chunk/write | Chunk/write duration/status | JDBC batch size, DB lock waits, committed outcomes |
+| `JobRepository` | Do not assume all DAO timers exist | Metadata write latency, serialization bytes |
+| `TaskExecutor` | Depends on Spring/Boot binders | Active/queued/outstanding, admission wait |
+| Broker | Depends on middleware integration | Queue age, redeliveries, request/reply lag |
+| Business DB | Depends on JDBC/DB exporters | Unique committed rows, deadlocks, WAL/IO |
 
-**Không tạo custom Counter đo “job completed” nếu nó đã được đo giống hệt bằng built-in mà không có nhu cầu cụ thể.** Trùng metric gây dashboard khó hiểu; nếu cần một KPI mới, hãy ghi rõ semantics của nó.
+**Never add a custom "job completed" `Counter` if it measures the exact same thing as a built-in metric without a clear reason.** Duplicate metrics clutter dashboards; if introducing a new KPI, document its exact semantics.
 
-### Observation và metrics/tracing
+### Observations and Metrics/Tracing
 
-`ObservationRegistry` là điểm kết nối giúp instrumentation sinh observation events; tùy handlers, chúng có thể được chuyển thành timers/metrics hoặc tracing spans. Một observation không bảo đảm **một SQL commit đã thành công**, trừ khi chính instrumentation đặt outcome tại commit boundary phù hợp.
+`ObservationRegistry` emits observation events; depending on registered handlers, they become timers/metrics or tracing spans. An observation does not guarantee **a SQL commit succeeded**, unless the instrumentation places the outcome at the proper commit boundary.
 
-Trong code Spring Batch config thủ công, các API để truyền registry vào Job/Step builders và auto-configuration phụ thuộc version. **Ưu tiên cấu hình theo đúng dependency pin**, tránh tự đăng ký đồng thời observations built-in và listener timers trùng scope.
+In manual Spring Batch Java config, APIs passing registries to Job/Step builders and auto-configuration vary by version. **Configure according to your pinned dependencies**, avoiding registering both built-in observations and duplicate listener timers over the exact same scope.
 
-## 8. Counter và Timer trong Spring Batch: ví dụ tối thiểu
+## 8. Counter and Timer in Spring Batch: Minimal Example
 
-Ví dụ một component có Counter đếm sự kiện request đã được chấp nhận và Timer đo thời gian xử lý:
+Example component with a `Counter` counting accepted handler invocations and a `Timer` measuring execution time:
 
 ```java
 package example.batch.metrics;
@@ -275,48 +275,48 @@ public final class ImportTelemetry {
 }
 ```
 
-**Ý nghĩa:** mỗi lần `measure` được gọi sẽ tăng 1 attempt, Timer ghi thời gian thực thi callback. Nếu `action.run()` ném exception, `Timer.record(...)` vẫn đo duration, và exception được truyền tiếp. Đây **không phải** metric item/transaction commit của Spring Batch.
+**Meaning:** each call to `measure` increments attempts by 1, and `Timer` records callback duration. If `action.run()` throws an exception, `Timer.record(...)` still records duration and rethrows the exception. This is **not** Spring Batch's item or transaction commit metric.
 
-### Không gắn “count” trùng ý nghĩa một cách vô ích
+### Avoid Redundant "Count" Meters
 
-`Timer` đã có số lần quan sát và tổng thời gian. Nếu chỉ cần **số handler executions và latency**, một Timer có thể đủ; thêm Counter chỉ khi muốn đếm một loại event khác như **rejected requests** hoặc xây contract riêng.
+A `Timer` already tracks observation count and total time. If you only need **handler execution count and latency**, a single `Timer` may suffice; add a separate `Counter` only when counting a distinct event—such as **rejected requests**—or honoring a separate contract.
 
-**Không gọi `record` quanh một vòng lặp chứa cả job nhiều giờ nếu chỉ muốn item processing latency**; sẽ mất phân giải từng item/chunk và khó xác định bottleneck.
+**Never wrap `record` around a multi-hour job loop if you want item processing latency**; you lose per-item/per-chunk resolution and cannot isolate bottlenecks.
 
-## 9. Timer: count, totalTime, max và histogram
+## 9. Timer: Count, totalTime, Max, and Histograms
 
-Một `Timer` cung cấp các measurements như:
+A `Timer` exposes measurements such as:
 
-- **`count`:** số lần quan sát duration.
-- **`totalTime`:** tổng thời gian của các samples.
-- **`max`:** cực đại theo semantics/time window của meter implementation.
-- **Percentiles/histogram:** chỉ có khi được cấu hình hỗ trợ.
+- **`count`:** number of duration observations.
+- **`totalTime`:** sum of all recorded sample durations.
+- **`max`:** maximum duration per the meter implementation's semantics/time window.
+- **Percentiles/histograms:** present only when explicitly configured.
 
-Trong Prometheus, timer có thể tạo các series như `..._seconds_count`, `..._seconds_sum` và `..._seconds_bucket` (nếu histogram buckets bật).
+In Prometheus, a timer typically generates series like `..._seconds_count`, `..._seconds_sum`, and `..._seconds_bucket` (when histogram buckets are enabled).
 
-### Vì sao không lấy average làm tiêu chuẩn duy nhất?
+### Why Never Use Average as the Sole Standard?
 
-Ví dụ hai nhóm chunk có cùng latency trung bình 100 ms:
+Suppose two chunk groups share the same 100 ms average latency:
 
 ```text
 A: 100,100,100,100,100 ms
 B:   5,  5,  5,  5,480 ms
 ```
 
-Nhóm B có tail latency lớn; nếu worker timeout sau 300 ms, một số chunk có thể retry và làm backlog tăng dù average giống A.
+Group B has severe tail latency; if a worker times out at 300 ms, chunks in B will retry and build backlog even though its average matches A.
 
-Cần quan sát:
+Observe:
 
-- p50/p95/p99 khi có đủ samples và histogram phù hợp.
-- Queue wait, DB connection acquisition, transaction commit.
-- Số chunk attempted/completed và error/retry rate.
-- Sample count để tránh tin một p99 tính từ 3 observations.
+- P50/P95/P99 when enough samples and appropriate histograms exist.
+- Queue wait, DB connection acquisition, and transaction commits.
+- Attempted/completed chunk counts and error/retry rates.
+- Sample count so you never trust a P99 computed from 3 observations.
 
-**Không cộng p95 của reader + p95 processor + p95 writer rồi coi là p95 chunk tổng.** Percentiles không cộng tuyến tính; hơn nữa các stages có thể chồng lấn hoặc có nested timing.
+**Never sum reader P95 + processor P95 + writer P95 and call it total chunk P95.** Percentiles do not add linearly, and stages may overlap or involve nested timing.
 
-## 10. Gauge: giá trị hiện tại, không phải event count
+## 10. Gauge: Current Value, Not Event Count
 
-Ví dụ đo `ThreadPoolTaskExecutor`:
+Example measuring `ThreadPoolTaskExecutor`:
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -343,9 +343,9 @@ public final class ExecutorMeters {
 }
 ```
 
-**Điều kiện:** bean executor phải được `initialize()` trước khi lấy `getThreadPoolExecutor()`; quản lý vòng đời dài hơn registry/meter. Với một số Micrometer gauge overloads, object được giữ yếu; nếu target object bị GC, series có thể mất/ra `NaN`. Giữ reference bean rõ ràng, không tạo một anonymous object chỉ để register.
+**Preconditions:** the executor bean must be `initialize()`d before calling `getThreadPoolExecutor()`, and outlive the registry/meter. With certain Micrometer gauge overloads, targets are held weakly; if garbage-collected, the series vanishes or emits `NaN`. Hold a clear bean reference rather than registering against ephemeral objects.
 
-### Đừng lẫn active, queued và in-flight
+### Do Not Confuse Active, Queued, and In-Flight
 
 ```text
 Active workers = 8
@@ -354,11 +354,11 @@ Accepted-but-not-completed tasks = 20
 Remote requests awaiting reply = 30
 ```
 
-Các số không thể luôn được cộng lại vì có thể đo trên các phạm vi chồng lấn. Một **manager in-flight window** phải có metric riêng với identity/request lifecycle rõ. Gauge pool chỉ cho biết **tải tại một tầng**, không phải business operations còn dang dở trên toàn cluster.
+These numbers cannot always be summed because scopes may overlap. A **manager in-flight window** needs its own metric with clear request lifecycle identity. Pool gauges show **load at one layer**, not unfinished business operations across the cluster.
 
-## 11. DistributionSummary: payload/chunk size
+## 11. DistributionSummary: Payload and Chunk Sizes
 
-Một số chunk có 200 item nhưng byte size rất khác nhau. `DistributionSummary` có thể đo kích thước payload để giải thích heap/GC, broker latency và writer throughput.
+Chunks of 200 items can vary wildly in byte size. `DistributionSummary` measures payload sizes to explain heap/GC behavior, broker latency, and writer throughput.
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -392,17 +392,17 @@ public final class ChunkSizeTelemetry {
 }
 ```
 
-**Giới hạn:** tự tính kích thước payload bằng `collection.size()` không phải byte size. Nếu có serialized message, dùng byte length thật tại adapter; với object graph trong RAM, cần profiling/heap sizing thay vì coi chuỗi UTF-8 là kích thước heap.
+**Limitations:** calling `collection.size()` is not byte size. With serialized messages, capture actual byte length at the adapter; for in-RAM object graphs, profile heap sizing rather than assuming UTF-8 string length equals heap footprint.
 
-Không lưu toàn bộ payload/serialization dump vào metrics; chỉ số lượng/bytes là đủ để điều tra capacity.
+Never dump full payloads or serialized strings into metrics; counts and byte sizes suffice for capacity analysis.
 
-## 12. LongTaskTimer: Job/Step chạy nhiều giờ
+## 12. LongTaskTimer: Multi-Hour Jobs and Steps
 
-`Timer` ghi duration **khi operation kết thúc**; nếu một Job mất 6 giờ, không có sample hoàn tất trước giờ thứ sáu. `LongTaskTimer` hữu ích để biết:
+A `Timer` records duration **when an operation finishes**; if a Job takes 6 hours, zero completed samples exist before hour six. `LongTaskTimer` helps reveal:
 
-- Bao nhiêu long-running tasks đang active.
-- Tổng hoặc tối đa active duration tùy meter.
-- Job/Step nào có nguy cơ vượt SLO.
+- How many long-running tasks are currently active.
+- Total or maximum active duration depending on meter semantics.
+- Which Job/Step is at risk of breaching its SLO.
 
 ```java
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -426,40 +426,40 @@ public final class LongJobOperation implements AutoCloseable {
 }
 ```
 
-Ví dụ `LongJobOperation` là helper ứng dụng, không gắn tự động vào Spring Batch Job. Phải dùng `try-with-resources` hoặc lifecycle hook chính xác để bảo đảm `sample.stop()` cả khi lỗi.
+`LongJobOperation` is an application helper, not automatically attached to a Spring Batch Job. Use `try-with-resources` or proper lifecycle hooks to ensure `sample.stop()` runs even on failure.
 
-**Nếu JVM crash** trước cleanup, dữ liệu in-process bị mất cùng process. Backend scrape/retention quyết định những gì còn được thấy; không dùng LongTaskTimer thay cho `JobRepository` để kết luận job còn chạy hoặc đã hoàn tất. Spring Batch versions có thể đã có observations về active Jobs/Steps; kiểm tra trước khi thêm custom LongTaskTimer trùng.
+**If the JVM crashes** before cleanup, in-process timer state dies with the process. Backend scraping/retention governs what remains visible; never replace `JobRepository` with a `LongTaskTimer` to decide whether a job is still running or completed. Spring Batch versions may already expose active Job/Step observations—check before adding a redundant custom `LongTaskTimer`.
 
-## 13. Các bộ đếm bền vững trong StepExecution
+## 13. Durable Counters in StepExecution
 
-`StepExecution` có một số số đếm do framework quản lý:
+`StepExecution` holds several framework-managed counters:
 
-| Trường/API | Ngữ nghĩa điển hình | Không nên dùng thay |
+| Field/API | Typical semantics | Should NOT replace |
 | --- | --- | --- |
-| `getReadCount()` | Items reader đọc thành công theo lifecycle | SQL rows fetched / committed output |
-| `getWriteCount()` | Items writer ghi nhận theo contribution/commit lifecycle | Unique business outputs trên hệ thống ngoài |
-| `getFilterCount()` | Items processor trả `null` | Process skips |
-| `getReadSkipCount()` | Read skips theo policy | Retry attempts |
-| `getProcessSkipCount()` | Process skips theo policy | Validation failures chưa được skip |
-| `getWriteSkipCount()` | Write skips theo policy | DB rows lỗi vĩnh viễn |
-| `getSkipCount()` | Tổng ba nhóm skip | Unique records bị loại qua mọi restart |
-| `getCommitCount()` | Chunk commit count theo Step lifecycle | Database-wide transactions |
+| `getReadCount()` | Items successfully read per lifecycle | SQL rows fetched / committed output |
+| `getWriteCount()` | Items recorded by writer per contribution/commit lifecycle | Unique business outputs in external systems |
+| `getFilterCount()` | Items where processor returned `null` | Process skips |
+| `getReadSkipCount()` | Read skips per policy | Retry attempts |
+| `getProcessSkipCount()` | Process skips per policy | Unskipped validation failures |
+| `getWriteSkipCount()` | Write skips per policy | Permanently failed DB rows |
+| `getSkipCount()` | Sum of all three skip categories | Unique records excluded across all restarts |
+| `getCommitCount()` | Chunk commit count per Step lifecycle | Database-wide transactions |
 | `getRollbackCount()` | Chunk rollback count | Retry count |
-| `getReadSkipCount()+...` | Tổng theo execution | Global error budget trên mọi partitions |
+| `getReadSkipCount()+...` | Execution-scoped sum | Global error budget across all partitions |
 
-Spring Batch giữ metadata trong `JobRepository` theo các transaction/checkpoint. Nó hữu ích cho audit sau khi process dừng, nhưng **không tự là nguồn near-real-time từng item**.
+Spring Batch persists metadata in `JobRepository` at transaction/checkpoint boundaries. It is valuable for post-mortem audits, **not as a near-real-time per-item stream**.
 
-**Trạng thái khác counters:** `StepExecution.getStatus()` trả `BatchStatus` (ví dụ `COMPLETED`, `FAILED`, `STOPPED`), còn `getExitStatus()` cung cấp `ExitStatus` chi tiết phục vụ điều phối luồng job. Hai giá trị này không thay thế kiểm tra dữ liệu đích. `BatchStatus.COMPLETED` có thể đi kèm skip hợp lệ hoặc external side effects cần đối soát.
+**Status differs from counters:** `StepExecution.getStatus()` returns `BatchStatus` (e.g., `COMPLETED`, `FAILED`, `STOPPED`), while `getExitStatus()` supplies detailed `ExitStatus` for job flow control. Neither replaces target-data verification. `BatchStatus.COMPLETED` can accompany valid skips or external side effects needing reconciliation.
 
-### Không có “retryCount mặc định bền vững” tương đương
+### No Equivalent Built-In Durable `retryCount`
 
-`StepExecution` không cung cấp `getRetryCount()` chuẩn tương ứng với `getSkipCount()`. Nếu cần số retry attempts, instrument đúng retry engine và chỉ rõ đơn vị: **item, chunk, HTTP request, SQL transaction hay broker message**.
+`StepExecution` provides no standard `getRetryCount()` alongside `getSkipCount()`. If you need retry counts, instrument the actual retry engine and specify the unit: **item, chunk, HTTP request, SQL transaction, or broker message**.
 
-`RetryListener.onError(...)` có thể đếm **failed attempts**, nhưng một lỗi terminal có thể xảy ra mà không có lần retry tiếp theo. Đừng đặt nhãn `actual_retry_total` chỉ bằng cách tăng Counter trong `onError`.
+`RetryListener.onError(...)` counts **failed attempts**, yet a terminal failure can occur without any subsequent retry. Never label a Counter incremented in `onError` as `actual_retry_total`.
 
-## 14. Lấy StepExecution counters bằng JobExplorer
+## 14. Reading StepExecution Counters with JobExplorer
 
-`JobExplorer` là API **read-only** để xem Job/Step executions từ repository. Ví dụ:
+`JobExplorer` is a **read-only** API for querying Job/Step executions from the repository. Example:
 
 ```java
 import java.util.Comparator;
@@ -500,19 +500,19 @@ public final class PersistedStepMetricsInspector {
 }
 ```
 
-Các IDs giúp phân biệt các `StepExecution` có cùng tên qua restart. Với partitioning, một manager Step có thể **aggregate** counts từ workers. **Không cộng cả manager aggregate và worker counts rồi coi là hai loại công việc khác nhau**.
+IDs distinguish `StepExecution`s sharing the same name across restarts. In partitioning, a manager Step may **aggregate** worker counts. **Never add manager aggregates and worker counts together as if they were two separate sets of work.**
 
-### Cần phân biệt ba cấp report
+### Distinguish Three Report Levels
 
-1. **StepExecution:** counts của một execution cụ thể.
-2. **JobInstance:** lịch sử nhiều JobExecutions khi restart; có thể có replay.
-3. **Business batch/snapshot:** unique committed operations sau dedup/reconciliation.
+1. **`StepExecution`:** counts for one specific execution.
+2. **`JobInstance`:** history of multiple `JobExecution`s across restarts; may include replays.
+3. **Business batch/snapshot:** unique committed operations after deduplication/reconciliation.
 
-Không cộng mù `writeCount` của mọi StepExecutions cũ/mới rồi coi là số đơn hàng unique đã hoàn tất.
+Never blindly sum `writeCount` across all old and new `StepExecution`s and call it unique completed orders.
 
-## 15. Đo ItemReader callback latency bằng wrapper
+## 15. Measuring ItemReader Callback Latency with a Wrapper
 
-Để đo reader cụ thể (như JDBC query, file read, API call), có thể bọc `ItemStreamReader<T>`. Decorator sau đo **call duration và outcome**, không thay payload:
+To time a specific reader (JDBC query, file read, API call), wrap `ItemStreamReader<T>`. This decorator measures **call duration and outcome** without altering payloads:
 
 ```java
 package example.batch.metrics;
@@ -580,29 +580,29 @@ public final class MeasuredReader<T>
 }
 ```
 
-**Ngữ nghĩa:**
+**Semantics:**
 
-- `result=item` khi `read()` trả một item.
-- `result=eof` khi `read()` trả `null`; không đếm null như một item.
-- `result=error` khi `read()` ném exception, metric ghi attempt lỗi.
-- Timer bao quanh `read()` callback; **không nhất thiết bao gồm toàn bộ transaction hoặc SQL networking ở những tầng khác**.
-- `open/update/close` được delegate để bảo toàn `ItemStream` state/restart. Nếu muốn đo chúng, dùng meters riêng, tránh thay thứ tự/lifecycle.
+- `result=item` when `read()` returns an item.
+- `result=eof` when `read()` returns `null`; do not count `null` as an item.
+- `result=error` when `read()` throws an exception; records the failed attempt.
+- The `Timer` wraps the `read()` callback; **it does not necessarily cover whole transactions or SQL networking in other layers**.
+- `open/update/close` delegate directly to preserve `ItemStream` state/restarts. To measure them, use separate meters without altering ordering or lifecycle.
 
-**Quan trọng:** nếu reader gốc không thread-safe, decorator không làm nó thread-safe. Khi dùng multi-threaded Step, kiểm tra sharing, read synchronization và **commit order**; `@StepScope` không tự tạo reader cho từng thread.
+**Important:** if the underlying reader is not thread-safe, the decorator does not make it thread-safe. In multi-threaded Steps, verify sharing, read synchronization, and **commit order**; `@StepScope` does not create one reader per thread.
 
-### Khi reader là delegate của composite
+### When the Reader Wraps a Composite Delegate
 
-Đảm bảo Step nhận bean/decorator thực tế có interface `ItemStream`, hoặc dùng `.stream(...)` để đăng ký delegate phù hợp. Không đăng ký cùng một stream hai lần gây `open/update/close` lặp không mong muốn.
+Ensure the Step receives a bean/decorator exposing `ItemStream`, or use `.stream(...)` to register the underlying stream properly. Never register the same stream twice and trigger duplicate `open/update/close` calls.
 
-## 16. Đo ItemProcessor: filter khác failure
+## 16. Measuring ItemProcessor: Filter Differs from Failure
 
-Một `ItemProcessor<I,O>` có thể:
+An `ItemProcessor<I,O>` can:
 
-- Trả output bình thường.
-- Trả `null` để filter.
-- Ném exception được retry/skip/fail theo policy.
+- Return a normal output item.
+- Return `null` to filter.
+- Throw an exception handled by retry/skip/fail policies.
 
-Ví dụ decorator đo callback duration và outcome:
+Decorator example measuring callback duration and outcome:
 
 ```java
 package example.batch.metrics;
@@ -656,11 +656,11 @@ public final class MeasuredProcessor<I, O>
 }
 ```
 
-**Không gọi `processor.return null` là skip.** Filter là một kết quả logic bình thường; `StepExecution.filterCount` khác `processSkipCount`. Ngoài ra, retry/rollback có thể làm processor chạy lại cùng item; timer/callback counts **không tương đương unique items**.
+**Never call `processor` returning `null` a skip.** Filtering is a normal logical outcome; `StepExecution.filterCount` is separate from `processSkipCount`. Moreover, retries/rollbacks can re-run the processor on the same item; timer/callback counts **do not equal unique items**.
 
-## 17. Đo ItemWriter: attempts khác committed rows
+## 17. Measuring ItemWriter: Attempts Differ from Committed Rows
 
-Đo thời gian writer callback và số item được chuyển vào writer:
+Time writer callbacks and count items passed into the writer:
 
 ```java
 package example.batch.metrics;
@@ -720,20 +720,20 @@ public final class MeasuredWriter<T> implements ItemWriter<T> {
 }
 ```
 
-### Chính xác wrapper đo gì?
+### What Exactly Does This Wrapper Measure?
 
-- `itemsAttempted` tăng khi writer callback được gọi, **ngay cả nếu delegate thất bại**.
-- `result=returned` nghĩa là callback trả về bình thường, **không bảo đảm transaction đã commit**.
-- `Timer` đo writer callback duration, có thể chưa bao gồm transaction commit, JobRepository metadata update hoặc broker reply.
-- Một chunk rollback rồi retry có thể làm cùng business item bị ghi nhận attempt nhiều lần.
-- Với JDBC UPSERT, row conflict/update count và số output unique còn khác nhau.
-- Nếu delegate còn implement `ItemStream`/`StepListener`, wrapper thuần `ItemWriter` không tự delegate lifecycle bổ sung; cần đăng ký delegate tương ứng khi dựng Step hoặc dùng decorator giữ đủ interfaces.
+- `itemsAttempted` increments when the writer callback is invoked, **even if the delegate fails**.
+- `result=returned` means the callback returned normally—**it does not guarantee the transaction committed**.
+- `Timer` measures writer callback duration, which may exclude transaction commit, `JobRepository` metadata updates, or broker replies.
+- A chunk rollback followed by retry increments attempts for the same business item multiple times.
+- With JDBC UPSERTs, row conflict/update counts still differ from unique outputs.
+- If the delegate also implements `ItemStream` or `StepListener`, a plain `ItemWriter` wrapper does not forward those extra lifecycle interfaces automatically; register the delegate appropriately when building the Step or keep all interfaces in the decorator.
 
-**Không đặt tên meter `business.committed.rows` cho các counts của wrapper này.**
+**Never name this wrapper's counts `business.committed.rows`.**
 
-## 18. ChunkListener: quan sát chunk completion và thời gian
+## 18. ChunkListener: Observing Chunk Completion and Duration
 
-`ChunkListener` cung cấp callback `beforeChunk`, `afterChunk` và `afterChunkError`. Có thể đo duration theo lifecycle chunk:
+`ChunkListener` offers `beforeChunk`, `afterChunk`, and `afterChunkError`. You can time chunks across their lifecycle:
 
 ```java
 package example.batch.metrics;
@@ -775,8 +775,8 @@ public final class ChunkMetricsListener implements ChunkListener {
 
     @Override
     public void beforeChunk(ChunkContext context) {
-        // Context thuộc lifecycle chunk, không dùng field singleton
-        // mutable vì Step có thể chạy trên nhiều threads.
+        // Context belongs to the chunk lifecycle; avoid mutable singleton
+        // fields since the Step may execute across multiple threads.
         context.setAttribute(TIMER_START, Timer.start(registry));
     }
 
@@ -801,22 +801,22 @@ public final class ChunkMetricsListener implements ChunkListener {
 }
 ```
 
-Mẫu này giả định `ChunkContext` và lifecycle callbacks được dùng như ở Spring Batch 5.x; cần kiểm thử với phiên bản pin. `removeAttribute` tránh giữ sample sau callback. Nếu context/callback bị hủy bởi hard crash, sample không được ghi; đó là giới hạn in-process metrics.
+This pattern assumes Spring Batch 5.x `ChunkContext` and lifecycle callbacks; test against your pinned version. `removeAttribute` avoids retaining samples past the callback. If a hard crash destroys the context/callback, no sample is recorded—an inherent limit of in-process metrics.
 
-### Không đồng nhất chunk callback với DB commit
+### Do Not Equate Chunk Callbacks with DB Commits
 
-- `afterChunk` theo lifecycle thông thường được gọi sau chunk transaction thành công.
-- Một transaction ở DB khác hoặc external API side effect **không tự tham gia chung atomic commit**.
-- Metrics backend không transactionally atomic với DB hoặc JobRepository.
-- `afterChunkError` không có nghĩa cứ một callback là một row DB rollback.
-- Nếu JVM crash sau database commit nhưng trước callback/export, metric có thể thấp hơn thực tế.
-- Nếu rollback/retry trong cùng logical chunk, error/success events có thể nhiều hơn số logical input chunks.
+- `afterChunk` normally runs after a successful chunk transaction.
+- Another database's transaction or external API side effect **does not automatically join an atomic commit**.
+- The metrics backend is not transactionally atomic with the DB or `JobRepository`.
+- `afterChunkError` does not mean one callback equals one DB row rolled back.
+- If the JVM crashes after DB commit but before the callback/export, metrics underreport reality.
+- During rollbacks/retries on the same logical chunk, error/success events can exceed logical input chunks.
 
-Đo throughput **business committed rows** bằng durable output state/ledger và đối soát độc lập, không chỉ `Counter` trong `afterChunk`.
+Measure **committed business row** throughput via durable output state/ledgers and independent reconciliation—not solely via a `Counter` in `afterChunk`.
 
-## 19. Gắn custom listeners và decorators vào Step
+## 19. Wiring Custom Listeners and Decorators into a Step
 
-Ví dụ config Java Spring Batch 5.x dùng `JobRepository`, `PlatformTransactionManager` và beans nghiệp vụ đã có:
+Spring Batch 5.x Java config example using existing `JobRepository`, `PlatformTransactionManager`, and business beans:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -855,21 +855,21 @@ public Step measuredOrdersStep(
 }
 ```
 
-`RawOrder`, `NormalizedOrder` và các beans reader/processor/writer là model/bean ứng dụng cần định nghĩa riêng. Đây là snippet tập trung vào instrumentation, **chưa phải project chạy độc lập**.
+`RawOrder`, `NormalizedOrder`, and the reader/processor/writer beans are application models/beans you define separately. This snippet focuses on instrumentation and is **not a standalone runnable project**.
 
-### Những điều cần kiểm tra trước khi deploy
+### Pre-Deployment Checks
 
-1. `MeasuredReader` giữ nguyên `ItemStream.open/update/close`; không làm mất checkpoint.
-2. Writer delegate có interface `ItemStream` hay listener khác không? Nếu có, đăng ký phù hợp để không mất lifecycle.
-3. Không instrument cả built-in và custom timers cùng metric name/tag nếu semantics khác.
-4. Processor/writer/reader có thực sự thread-safe theo concurrency model không?
-5. `Timer.record`/`Counter.increment` không được thay đổi exception propagation.
-6. Không log raw input/order, SQL params hay credentials làm meter tags.
-7. Meter name + label schema phải ổn định khi nâng cấp deployment.
+1. `MeasuredReader` preserves `ItemStream.open/update/close` so checkpoints are never lost.
+2. Does the writer delegate implement `ItemStream` or other listeners? If so, register it properly so lifecycle hooks are not dropped.
+3. Never emit both built-in and custom timers under the same metric name/tags with differing semantics.
+4. Are processor, writer, and reader genuinely thread-safe under your concurrency model?
+5. `Timer.record`/`Counter.increment` must never alter exception propagation.
+6. Never put raw inputs/orders, SQL params, or credentials into meter tags.
+7. Keep meter names and label schemas backward-compatible across deployments.
 
-## 20. Job/Step kết thúc: báo cáo counters theo execution
+## 20. End of Job/Step: Reporting Per-Execution Counters
 
-Một Step listener có thể ghi summary sau execution:
+A Step listener can log a summary when execution finishes:
 
 ```java
 import org.slf4j.Logger;
@@ -906,21 +906,21 @@ public final class SafeStepSummaryListener
 }
 ```
 
-`return null` nghĩa là listener không thay đổi `ExitStatus` đã có. **Không ghi `ExecutionContext`, `JobParameters` hoặc raw exception message vào log** nếu chưa phân loại thông tin nhạy cảm.
+`return null` means the listener leaves the existing `ExitStatus` untouched. **Never dump `ExecutionContext`, `JobParameters`, or raw exception messages to logs** without classifying sensitive data first.
 
-Một callback `afterStep` **có thể không chạy khi JVM hard crash**. Để làm báo cáo cuối đáng tin cậy, job monitor cần truy lại `JobRepository` bằng `JobExplorer` sau khi trạng thái đã được reconcile.
+An `afterStep` callback **may never execute on a hard JVM crash**. For reliable final reports, job monitors should query `JobRepository` via `JobExplorer` once state is reconciled.
 
-### Vì sao không chuyển ngay counters này thành Gauge có tag stepExecutionId?
+### Why Not Export These Counters Directly as a `Gauge` Tagged with `stepExecutionId`?
 
-Mỗi StepExecution mới tạo một time series và có thể tồn tại hàng dài trong backend. `Gauge` còn là snapshot process state, không bền khi pod mất. Thay vào đó:
+Every new `StepExecution` creates a new time series that can linger in the backend. A `Gauge` is also transient process state that disappears when a pod dies. Instead:
 
-- Tạo summary theo execution trong logs/DB audit được phân quyền.
-- Metrics tổng hợp theo **logical step type/status** với cardinality thấp.
-- Dashboard drill-down từ log/JobRepository theo execution ID khi cần.
+- Log/store per-execution summaries in access-controlled logs or audit DBs.
+- Emit aggregated metrics by **logical step type/status** with low cardinality.
+- Drill down by execution ID via logs/`JobRepository` when investigating.
 
-## 21. Skip metrics: đọc metadata và theo dõi event riêng
+## 21. Skip Metrics: Reading Metadata and Tracking Events Separately
 
-Trong Step fault-tolerant, `SkipListener` cung cấp `onSkipInRead(Throwable)`, `onSkipInProcess(I,Throwable)` và `onSkipInWrite(O,Throwable)`. Chúng thích hợp cho telemetry gần realtime; `StepExecution.getReadSkipCount()`, `getProcessSkipCount()` và `getWriteSkipCount()` là **counters framework** được giữ trong `JobRepository` theo lifecycle execution.
+In a fault-tolerant Step, `SkipListener` exposes `onSkipInRead(Throwable)`, `onSkipInProcess(I, Throwable)`, and `onSkipInWrite(O, Throwable)`. They work well for near-real-time telemetry, while `StepExecution.getReadSkipCount()`, `getProcessSkipCount()`, and `getWriteSkipCount()` are **framework counters** persisted in `JobRepository` per execution lifecycle.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -964,49 +964,49 @@ public final class SkipEventMeters<I, O> implements SkipListener<I, O> {
 }
 ```
 
-**Không cộng số `SkipListener` callback và `StepExecution.skipCount`** rồi gọi là số lỗi unique. Một callback có thể được quan sát rồi process chết trước khi telemetry được scrape; replay/restart có thể tạo thêm event. Với item parse lỗi, có thể không tồn tại item object để trích business key. `processor.return null` là **filter**, không phải skip.
+**Never sum `SkipListener` callbacks and `StepExecution.skipCount`** and call that unique errors. A callback can fire right before the process dies unscraped, and replays/restarts can fire extra events. For read parse errors, no item object exists to extract a business key. `processor` returning `null` is a **filter**, not a skip.
 
-Nếu cần thống kê **business records bị bỏ qua chính xác một lần**, dùng quarantine/audit table có unique key, snapshot và quy tắc dedupe; không chỉ tăng Counter trong listener.
+If you need **exactly-once counts of skipped business records**, use a quarantine/audit table with unique keys, snapshot IDs, and deduplication rules—not just a listener `Counter`.
 
-## 22. Retry metrics: failed attempts khác actual retries
+## 22. Retry Metrics: Failed Attempts Differ from Actual Retries
 
-Trong Spring Retry, `RetryListener.onError` thường quan sát mỗi attempt bị lỗi; điều đó **không chứng minh một retry tiếp theo thực sự đã bắt đầu**.
+In Spring Retry, `RetryListener.onError` normally observes every failing attempt; it **does not prove a follow-up retry actually started**.
 
-| Retry operation | Failed attempts | Attempts bổ sung sau lần đầu | Skips |
+| Retry operation | Failed attempts | Additional attempts after initial try | Skips |
 | --- | ---: | ---: | --- |
-| Thành công lần 1 | 0 | 0 | 0 |
-| Lỗi lần 1, thành công lần 2 | 1 | 1 | 0 |
-| Lỗi hai lần, thành công lần 3 | 2 | 2 | 0 |
-| Lỗi cả ba attempts, hết budget | 3 | 2 | Tùy SkipPolicy |
-| Nonretryable lỗi lần đầu | 1 | 0 | Tùy SkipPolicy |
+| Succeeds on try 1 | 0 | 0 | 0 |
+| Fails try 1, succeeds try 2 | 1 | 1 | 0 |
+| Fails twice, succeeds try 3 | 2 | 2 | 0 |
+| Fails all 3 attempts, budget exhausted | 3 | 2 | Depends on `SkipPolicy` |
+| Non-retryable fails on try 1 | 1 | 0 | Depends on `SkipPolicy` |
 
-Nên tách bốn metrics tự định nghĩa:
+Separate four custom-defined metrics:
 
-- `attempt_failure_total`: một attempt bị lỗi.
-- `retry_attempt_started_total`: một attempt bổ sung thực sự bắt đầu.
-- `retry_exhausted_total`: một retry operation hết budget.
-- `retry_recovered_total`: một operation từng lỗi rồi thành công.
+- `attempt_failure_total`: an attempt threw an error.
+- `retry_attempt_started_total`: an additional attempt actually began.
+- `retry_exhausted_total`: a retry operation exhausted its budget.
+- `retry_recovered_total`: an operation failed at least once and then succeeded.
 
-**Không dùng `StepExecution.rollbackCount` thay retry count**. Một rollback có thể do write skip recovery, transaction timeout, terminal failure; retry cũng có thể xảy ra tại HTTP client/broker ngoài Spring Batch.
+**Never use `StepExecution.rollbackCount` as retry count**. Rollbacks can come from write-skip recovery, transaction timeouts, or terminal failures; retries can also occur in HTTP clients or brokers outside Spring Batch.
 
-Với nhiều tầng retry, ghi rõ `retry_layer=batch/http/db/broker` trong metric catalog và không đếm broker redelivery thành item-level retry nếu đơn vị không trùng nhau.
+With layered retries, label `retry_layer=batch/http/db/broker` in your metric catalog and never count broker redeliveries as item-level retries unless units align.
 
-## 23. Cạm bẫy transaction: Counter có thể tăng nhưng DB rollback
+## 23. Transaction Trap: Counters Increment Even When the DB Rolls Back
 
 ```text
-Writer nhận 200 items và Counter += 200.
-Writer thực thi DML trong transaction.
-DML cuối phát sinh deadlock hoặc constraint error.
-Transaction rollback.
-Micrometer Counter vẫn tăng.
-Output DB không có 200 rows được commit từ lần attempt này.
+Writer receives 200 items and Counter += 200.
+Writer runs DML inside the transaction.
+Final DML hits a deadlock or constraint error.
+Transaction rolls back.
+Micrometer Counter still incremented.
+Output DB has zero committed rows from this attempt.
 ```
 
-Đây **không phải lỗi Micrometer**. Metric increment ở process không cùng transaction với business database.
+This is **not a Micrometer bug**. An in-process metric increment does not share a transaction with the business database.
 
-### Sự kiện afterCommit có tốt hơn?
+### Is `afterCommit` Better?
 
-Spring Framework cho phép đăng ký `TransactionSynchronization.afterCommit` với transaction manager đang hoạt động:
+Spring Framework allows registering `TransactionSynchronization.afterCommit` with the active transaction manager:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -1039,80 +1039,80 @@ public final class PostCommitSignal {
 }
 ```
 
-**Cần hiểu giới hạn trước khi dùng:**
+**Understand the limits before using this:**
 
-1. `registerOncePerChunk` phải thực sự được gọi **một lần cho mỗi transaction chunk cần đo**; không gọi trong vòng lặp từng item.
-2. `afterCommit` quan sát transaction mà Spring đang quản lý; không bảo đảm external API hoặc DB khác đã commit cùng lúc.
-3. Nếu process crash giữa DB commit và callback/export, metric vẫn có thể thiếu.
-4. Nếu network connection mất đúng khi commit, outcome có thể không chắc chắn; cần query durable state/ledger.
-5. Không làm công việc chậm, gửi network request hay ném exception chỉ để tăng metric trong callback.
+1. `registerOncePerChunk` must be called **once per chunk transaction**, never inside an item loop.
+2. `afterCommit` observes the Spring-managed transaction; it does not prove external APIs or other DBs committed simultaneously.
+3. If the process crashes between DB commit and callback/export, the metric is still missed.
+4. If the network drops right during commit, outcome may be uncertain; query durable state/ledgers.
+5. Never run slow work, make network calls, or throw exceptions inside this callback just to increment a metric.
 
-Do đó dùng `afterCommit` cải thiện timing nhưng **không mang lại exactly-once durable business counter**. Với yêu cầu audit, dùng output/ledger/outbox cùng transaction DB và đối soát business keys.
+Using `afterCommit` improves timing, yet **still does not deliver an exactly-once durable business counter**. For auditing, write to output/ledger/outbox tables in the DB transaction and reconcile business keys.
 
-## 24. Metric catalog: định nghĩa rõ contract và đơn vị
+## 24. Metric Catalog: Define Clear Contracts and Units
 
-Một contract nên ghi:
+A metric contract should specify:
 
-| Trường | Ví dụ | Tại sao cần |
+| Field | Example | Why it is needed |
 | --- | --- | --- |
-| Name | `batch.writer.items.attempted` | Định danh |
-| Meter type | Counter | Biết nên dùng `rate`/`increase` |
-| Unit | items | Không lẫn item/chunk/message |
-| Increment boundary | Khi `ItemWriter.write` được gọi | Biết retries/rollbacks |
-| Scope | JVM và logical Step | Tổng hợp qua pods |
-| Labels | `step`, `result` | Cardinality |
-| Reset semantics | Khi pod/process restart | Tránh query sai |
-| Reliability | Best effort, không transaction | Không dùng làm business ledger |
-| Owner/version | Batch team / v1 | Quản trị compatibility |
+| Name | `batch.writer.items.attempted` | Identity |
+| Meter type | Counter | Tells whether to use `rate`/`increase` |
+| Unit | items | Prevents mixing items, chunks, and messages |
+| Increment boundary | When `ItemWriter.write` is called | Exposes retries/rollbacks |
+| Scope | JVM and logical Step | Cross-pod aggregation |
+| Labels | `step`, `result` | Cardinality control |
+| Reset semantics | On pod/process restart | Prevents broken queries |
+| Reliability | Best-effort, non-transactional | Prevents misuse as a business ledger |
+| Owner/version | Batch team / v1 | Compatibility governance |
 
-Tên tự định nghĩa trong bài:
+Custom names defined in this lesson:
 
-| Metric | Kiểu | Ngữ nghĩa |
+| Metric | Type | Semantics |
 | --- | --- | --- |
 | `batch.reader.call` | Timer | Reader callback duration/outcome |
 | `batch.processor.call` | Timer | Processor callback duration/filter/error |
-| `batch.writer.call` | Timer | Writer callback duration, chưa chắc commit |
-| `batch.writer.items.attempted` | Counter | Items đã đi qua writer attempts |
+| `batch.writer.call` | Timer | Writer callback duration, not guaranteed committed |
+| `batch.writer.items.attempted` | Counter | Items passed through writer attempts |
 | `batch.chunk.execution` | Timer | Chunk callback duration |
 | `batch.chunk.event` | Counter | Observed chunk success/error callbacks |
 | `batch.item.skip.callback` | Counter | Observed skip callbacks |
-| `batch.worker.active` | Gauge | Executor tasks đang chạy |
-| `batch.worker.queued` | Gauge | Executor tasks đang xếp hàng |
+| `batch.worker.active` | Gauge | Active executor tasks |
+| `batch.worker.queued` | Gauge | Queued executor tasks |
 
-**Không tạo hai meters có cùng name/tags nhưng khác loại/đơn vị**, ví dụ vừa Timer vừa Counter tên `batch.chunk.execution`. Metric name phải ổn định theo schema; việc đổi từ attempt sang committed semantics cần tên khác hoặc migration dashboard.
+**Never register two meters with the same name/tags but different types or units**—such as both a `Timer` and a `Counter` named `batch.chunk.execution`. Keep metric names stable by schema; switching from attempt semantics to committed semantics requires a new name or dashboard migration.
 
-## 25. Tag cardinality: điểm dễ làm monitoring quá tải
+## 25. Tag Cardinality: Where Monitoring Easily Overloads
 
-Mỗi tổ hợp label values có thể tạo một time series riêng. Với 20 jobs × 12 steps × 3 results × 5 error groups × 4 pools, có tới **14.400 tổ hợp lý thuyết**, chưa tính các instance và histogram buckets.
+Every unique label-value combination creates a distinct time series. With 20 jobs × 12 steps × 3 results × 5 error groups × 4 pools, there are **14,400 theoretical combinations** before multiplying by instances and histogram buckets.
 
-| Dimension | Khuyến nghị | Vì sao |
+| Dimension | Recommendation | Why |
 | --- | --- | --- |
-| `application` | Có | Phân biệt service |
-| `job_name` | Có, nếu tập nhỏ | Nhóm workflow |
-| `logical_step` | Có, nếu chuẩn hóa | So sánh stages |
-| `result`/`phase` | Có | Tập hữu hạn |
-| `error_group` | Có khi dùng allowlist | validation/transient/io/other |
-| `db_role` | Có | source/target/repository |
-| `worker_pool` | Có điều kiện | Tập hữu hạn |
-| `partition_name` | Tránh nếu có rất nhiều | Tăng series |
-| `jobExecutionId`/`stepExecutionId` | Không | Tăng theo lần chạy |
-| `itemId`/`chunkId`/`correlationId` | Không | Cardinality rất cao |
-| `tenantId` | Thận trọng | Tăng series, có thể nhạy cảm |
-| Exception message, raw SQL | Không | Cardinality và leak |
-| Password, token, Authorization | **Tuyệt đối không** | Credential leakage |
+| `application` | Yes | Identifies service |
+| `job_name` | Yes, if small set | Groups workflow |
+| `logical_step` | Yes, if normalized | Compares stages |
+| `result`/`phase` | Yes | Bounded set |
+| `error_group` | Yes with allowlist | validation/transient/io/other |
+| `db_role` | Yes | source/target/repository |
+| `worker_pool` | Conditionally | Bounded set |
+| `partition_name` | Avoid if very numerous | Multiplies series |
+| `jobExecutionId`/`stepExecutionId` | No | Grows with every run |
+| `itemId`/`chunkId`/`correlationId` | No | Extremely high cardinality |
+| `tenantId` | Caution | Multiplies series; may be sensitive |
+| Exception message, raw SQL | No | Cardinality and data leakage |
+| Passwords, tokens, Authorization | **Absolutely never** | Credential leakage |
 
-Để điều tra từng execution/partition/item, dùng **structured logs/traces có phân quyền**, không gắn ID vào labels của mọi time series.
+To investigate individual executions, partitions, or items, use **access-controlled structured logs/traces** rather than attaching IDs to time-series labels.
 
-### Không tag exception message
+### Never Tag Raw Exception Messages
 
 ```java
-// Sai: exception message có thể chứa SQL/PII/credential.
+// Wrong: exception messages can contain SQL/PII/credentials.
 Counter.builder("batch.error")
         .tag("error", exception.getMessage())
         .register(registry).increment();
 ```
 
-Dùng classifier hữu hạn:
+Use a bounded classifier:
 
 ```java
 public enum ErrorGroup {
@@ -1129,11 +1129,11 @@ public ErrorGroup classify(Throwable error) {
 }
 ```
 
-Đây là ví dụ, production cần phân loại đúng domain exception và root cause, không được biến mọi lỗi thành `skippable` để job không fail.
+This is illustrative; production code should classify domain exceptions and root causes accurately without turning all errors into `skippable` just to keep jobs green.
 
-## 26. HikariCP, database và JobRepository: ba nguồn nút thắt
+## 26. HikariCP, Database, and JobRepository: Three Bottleneck Sources
 
-Một job có thể dùng các datasource khác nhau:
+A job may talk to distinct datasources:
 
 ```mermaid
 flowchart LR
@@ -1148,29 +1148,29 @@ flowchart LR
     DBM --> DASH
 ```
 
-Theo dõi cả ba vai trò:
+Monitor all three roles:
 
-- **Source:** SQL query/fetch latency, buffer cache, IO, connection acquisition.
+- **Source:** SQL query/fetch latency, buffer cache, I/O, connection acquisition.
 - **Target:** writer/commit latency, lock waits, WAL/IO, UPSERT conflicts, pool pending.
-- **JobRepository:** StepExecution/context serialization/update latency, metadata locks, transaction throughput.
+- **`JobRepository`:** `StepExecution`/context serialization and update latency, metadata locks, transaction throughput.
 
-HikariCP thường được Spring Boot/Micrometer instrument cho active/idle/pending/max connections khi cấu hình hỗ trợ. **Xác minh tên và tags thật ở endpoint**, thay vì khẳng định mọi deployment đều có một tên `hikaricp_connections_pending` cụ thể.
+HikariCP is typically instrumented by Spring Boot/Micrometer for active/idle/pending/max connections when configured. **Verify actual names and tags on the endpoint** instead of assuming every deployment emits one exact `hikaricp_connections_pending` name.
 
-### Triệu chứng
+### Symptoms
 
-| Tín hiệu | Có thể là | Cần kiểm tra tiếp |
+| Signal | Possible cause | Check next |
 | --- | --- | --- |
-| Hikari pending cao | Pool cap hoặc connections giữ lâu | Transactions/locks, pool budget |
-| Writer p95 tăng, DB lock waits tăng | Contention | SQL/index/chunk size |
-| Reader latency tăng, writer nhàn | Source bottleneck | Query plan/fetch size |
-| JobRepository latency cao | Metadata bottleneck | Context size, repository locks |
-| CPU app cao, DB nhàn | Processor CPU-bound | CPU profile/GC |
-| DB CPU/I/O cao, goodput plateau | DB saturation | SQL/IO/WAL, retry load |
-| Broker lag cao | Consumers/reply slow | Remote worker/broker metrics |
+| High Hikari pending | Pool cap or long-held connections | Transactions/locks, pool budget |
+| Writer P95 rises, DB lock waits rise | Contention | SQL/indexes/chunk size |
+| Reader latency rises, writer idle | Source bottleneck | Query plans/fetch size |
+| High `JobRepository` latency | Metadata bottleneck | Context size, repository locks |
+| High app CPU, idle DB | CPU-bound processor | CPU profiles/GC |
+| High DB CPU/I/O, plateaued goodput | DB saturation | SQL/IO/WAL, retry load |
+| High broker lag | Slow consumers/replies | Remote worker/broker metrics |
 
-### Database-wide counters không phải per-job counters
+### Database-Wide Counters Are Not Per-Job Counters
 
-PostgreSQL `pg_stat_database.xact_commit`, `xact_rollback` và `tup_inserted` đo hoạt động ở cấp database, có thể bao gồm JobRepository và các ứng dụng khác. **Không gán toàn bộ database TPS cho một JobExecution** khi database shared.
+PostgreSQL `pg_stat_database.xact_commit`, `xact_rollback`, and `tup_inserted` measure database-wide activity, including `JobRepository` and other applications. **Never attribute total database TPS to one `JobExecution`** on a shared database.
 
 ```sql
 SELECT clock_timestamp() AS observed_at,
@@ -1181,36 +1181,36 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-Lấy delta trong hai snapshot/transactions phù hợp, không reset thống kê production chỉ để benchmark. `pg_stat_statements` và `pg_stat_activity` (khi có permission/extension phù hợp) giúp phân tích hot SQL và waits.
+Take deltas across two snapshots/transactions rather than resetting production stats for benchmarks. `pg_stat_statements` and `pg_stat_activity` (with proper permissions/extensions) help pinpoint hot SQL and waits.
 
-## 27. Backpressure: executor queue khác in-flight requests
+## 27. Backpressure: Executor Queues Differ from In-Flight Requests
 
-Đối với multi-threaded Step/partitioning/remote chunking, cần tách:
+Across multi-threaded Steps, partitioning, and remote chunking, separate:
 
-- `active_workers`: workers đang chạy.
-- `executor_queued_tasks`: tasks đã nhận nhưng đang đợi.
-- `admission_wait_seconds`: producer bị chặn khi thiếu slot.
-- `inflight_chunks`: logical chunks được tiếp nhận nhưng chưa terminal theo contract.
+- `active_workers`: currently running workers.
+- `executor_queued_tasks`: accepted tasks waiting in the executor.
+- `admission_wait_seconds`: producer blocked waiting for a slot.
+- `inflight_chunks`: logical chunks accepted and not yet terminal per contract.
 - `broker_queue_age`: oldest pending message.
-- `remote_reply_wait_seconds`: thời gian manager chờ reply.
+- `remote_reply_wait_seconds`: time manager waits for replies.
 
 ```text
-8 worker threads đang chạy
-12 tasks xếp hàng executor
-20 remote requests chưa xác nhận terminal
+8 worker threads running
+12 tasks queued in executor
+20 remote requests without terminal confirmation
 ```
 
-Không cộng mù ba con số vì có thể **chồng lấn phạm vi**. Một Step local có outstanding=20 và active=8; một remote manager còn có 20 requests chờ replies. Tăng worker concurrency không bảo đảm throughput tăng nếu DB đã lock contention.
+Never blindly sum all three because **scopes overlap**. A local Step has outstanding=20 with active=8; a remote manager also has 20 requests awaiting replies. Raising worker concurrency will not raise throughput if the DB is already lock-contended.
 
-**Bảo vệ bằng bounded queue/window**, không chỉ metrics. Khi queue saturation, alerts giúp điều tra; admission control mới là thứ thực sự giảm producer pressure.
+**Protect systems with bounded queues/windows**, not metrics alone. When queues saturate, alerts aid diagnosis; admission control is what actually curbs producer pressure.
 
-## 28. Partitioning: metric theo worker và tránh double count
+## 28. Partitioning: Per-Worker Metrics Without Double-Counting
 
-Trong local/remote partitioning:
+In local/remote partitioning:
 
-- Manager điều phối nhiều worker `StepExecution`.
-- Mỗi worker có read/write/skip/rollback counts và context riêng.
-- Manager `PartitionStep` có thể tổng hợp counters từ workers.
+- The manager coordinates multiple worker `StepExecution`s.
+- Each worker maintains its own read/write/skip/rollback counts and context.
+- The manager `PartitionStep` can aggregate counters from workers.
 
 ```mermaid
 flowchart TB
@@ -1226,23 +1226,23 @@ flowchart TB
     W3 --> OUT
 ```
 
-**Cạm bẫy:** cộng `writeCount` của manager đã aggregate với `writeCount` của workers sẽ đếm cùng công việc hai lần.
+**Pitfall:** summing the manager's aggregated `writeCount` together with the workers' `writeCount` counts the exact same work twice.
 
-Để tổng hợp:
+To aggregate cleanly:
 
-1. Chọn **một nguồn canonical** cho Step counters: manager aggregate **hoặc** tập workers đã đối chiếu.
-2. Dùng logical Step name trong low-cardinality metrics.
-3. Dùng StepExecutionId/partition name ở logs/JobRepository cho drill-down, không dùng làm metric labels vô hạn.
-4. Phân biệt StepExecutions cũ và mới khi restart.
-5. Đo straggler/partition skew bằng duration và business throughput theo partition qua audit/log phù hợp.
+1. Pick **one canonical source** for Step counters: manager aggregate **or** the verified worker set.
+2. Use the logical Step name in low-cardinality metrics.
+3. Put `StepExecutionId`/partition name in logs/`JobRepository` for drill-down, never in unbounded metric labels.
+4. Separate old and new `StepExecution`s across restarts.
+5. Measure stragglers/partition skew via per-partition duration and business throughput in audits/logs.
 
-### Tài nguyên là cấp cluster
+### Resources Are Cluster-Wide
 
-10 pods × 12 JDBC connections/pod = 120 connections tiềm năng từ workload đó, chưa tính services khác. **Không đánh giá DB capacity chỉ qua một pool rảnh trên một worker**.
+10 pods × 12 JDBC connections/pod = 120 potential connections from that workload alone, excluding other services. **Never judge DB capacity from one idle pool on a single worker.**
 
-## 29. Remote chunking: request throughput không phải business goodput
+## 29. Remote Chunking: Request Throughput Is Not Business Goodput
 
-Trong remote chunking:
+In remote chunking:
 
 ```mermaid
 sequenceDiagram
@@ -1256,68 +1256,68 @@ sequenceDiagram
     W->>DB: Process/write/commit
     W->>R: ChunkResponse
     R->>M: Reply accepted
-    Note over M,DB: Metrics của mỗi stage khác đơn vị
+    Note over M,DB: Metrics at each stage have different units
 ```
 
-Các số đo phải tách:
+Keep measurements separate:
 
-| Metric | Nó đo gì |
+| Metric | What it measures |
 | --- | --- |
 | Published requests/s | Manager dispatch attempts |
-| Received requests/s | Worker deliveries, gồm redelivery |
+| Received requests/s | Worker deliveries, including redeliveries |
 | Worker write attempts/s | Writer invocations |
-| Worker target DB commit/s | Transactions trên DB đích |
-| Replies accepted/s | Manager thấy terminal outcomes theo protocol |
-| Unique business rows/s | Output đã commit/đối soát |
+| Worker target DB commits/s | Transactions on target DB |
+| Replies accepted/s | Terminal outcomes seen by manager per protocol |
+| Unique business rows/s | Committed/reconciled output |
 
-Một worker có thể commit DB rồi mất reply; manager timeout/retry làm publish và attempts tăng nhưng unique outcomes không tăng. **Message ACK/reply và DB commit không tự atomic với nhau**.
+A worker may commit to the DB and then lose its reply; manager timeouts/retries boost publishes and attempts while unique outcomes stay flat. **Message ACK/reply and DB commit are not atomic with each other.**
 
-Broker message ID/`ChunkRequest.sequence` dùng transport correlation theo protocol, không phải business idempotency key ổn định xuyên mọi JobExecution restart.
+Broker message IDs / `ChunkRequest.sequence` handle transport correlation per protocol—they are not stable business idempotency keys across `JobExecution` restarts.
 
-## 30. Restart: in-process counters reset, JobRepository còn metadata
+## 30. Restarts: In-Process Counters Reset While JobRepository Keeps Metadata
 
 ```text
 09:00 pod A starts, Counter = 0
 09:10 pod A Counter = 5000
-09:11 pod A crashes, một số events chưa được scrape
+09:11 pod A crashes, some events unscraped
 09:12 pod B starts, Counter = 0
 09:20 pod B Counter = 3000
 ```
 
-`rate()`/`increase()` của Prometheus có thể xử lý counter reset với dữ liệu scrape đã có; **không thể khôi phục events chưa từng được scrape/đẩy**.
+Prometheus `rate()`/`increase()` handle counter resets across scraped samples, yet **cannot recover events that were never scraped or pushed**.
 
-Khi JobInstance restart:
+When a `JobInstance` restarts:
 
-- Một `JobExecution` mới được tạo; StepExecution cũng có thể mới.
-- Step completed có thể bị skip, trừ khi cấu hình rerun.
-- Writer có thể xử lý lại business item theo checkpoint/transaction semantics.
-- `StepExecution` và `JobRepository` giúp truy lịch sử đã persist, nhưng counts không tự bằng business IDs unique.
-- Metrics backend có retention/downsampling, không phải kho audit vĩnh viễn.
+- A new `JobExecution` is created; new `StepExecution`s may also be created.
+- Already-completed Steps may be skipped unless configured to rerun.
+- Writers may reprocess business items depending on checkpoint/transaction semantics.
+- `StepExecution` and `JobRepository` preserve persisted history, yet counts do not automatically equal unique business IDs.
+- Metrics backends apply retention/downsampling and are not permanent audit ledgers.
 
-**Đừng tính unique completed orders bằng tổng `increase(batch_writer_items_attempted_total)` qua nhiều pods/restarts**. Đối soát output bằng stable keys, input snapshot và idempotency contract.
+**Never compute unique completed orders by summing `increase(batch_writer_items_attempted_total)` across pods and restarts.** Reconcile outputs using stable keys, input snapshots, and idempotency contracts.
 
-## 31. Tracing: correlation ở logs/spans, không phải metric labels
+## 31. Tracing: Correlation Belongs in Logs/Spans, Not Metric Labels
 
-Micrometer Observation/Tracing có thể tạo spans cho Job/Step, HTTP/JDBC call hoặc message processing tùy instrumentation đã bật.
+Micrometer Observation/Tracing can emit spans for Jobs/Steps, HTTP/JDBC calls, or message processing when enabled.
 
-| ID | Mục đích |
+| ID | Purpose |
 | --- | --- |
-| `traceId`/`spanId` | Correlation giữa các services |
-| `JobInstanceId` | Một batch công việc logic |
-| `JobExecutionId` | Lần thực thi Job |
-| `StepExecutionId` | Lần thực thi Step |
-| `chunkSequence` | Correlation transport trong phạm vi protocol |
-| `businessOperationId` | Dedupe/đối soát nghiệp vụ |
+| `traceId`/`spanId` | Cross-service correlation |
+| `JobInstanceId` | Logical batch job |
+| `JobExecutionId` | Specific Job execution |
+| `StepExecutionId` | Specific Step execution |
+| `chunkSequence` | Protocol-scoped transport correlation |
+| `businessOperationId` | Business deduplication/reconciliation |
 
-Tracing có thể bị sampling hoặc thiếu spans khi crash; **traceId không phải idempotency key**. Không đưa secrets, raw SQL parameters, Authorization headers, `ExecutionContext` nguyên bản hay PII vào span attributes.
+Tracing may be sampled or lose spans on crashes; **`traceId` is not an idempotency key**. Never put secrets, raw SQL parameters, `Authorization` headers, raw `ExecutionContext`, or PII into span attributes.
 
-Khi điều tra remote worker, structured log gắn execution/correlation ID (trong phạm vi được phép) giúp truy dấu, nhưng time-series metrics chỉ nên có tags hữu hạn.
+When debugging remote workers, structured logs carrying execution/correlation IDs (within authorization policies) enable tracing without polluting time-series metrics with high-cardinality tags.
 
-## 32. PromQL: tốc độ item attempts và chunk completions
+## 32. PromQL: Item Attempt Rates and Chunk Completions
 
-Giả sử ứng dụng export các custom meters trong bài qua Prometheus. Tên series bên dưới là **ví dụ**, phải kiểm tra `/actuator/prometheus` để biết conversion và tag keys chính xác.
+Suppose the application exports the custom meters from this lesson to Prometheus. Series names below are **examples**—check `/actuator/prometheus` for exact conversions and tag keys.
 
-### Writer attempts/s
+### Writer Attempts/s
 
 ```promql
 sum by (step) (
@@ -1325,9 +1325,9 @@ sum by (step) (
 )
 ```
 
-**Không đọc là committed business rows/s.** Writer có thể bị gọi lại khi retry, và `ON CONFLICT` có thể làm output unique không tăng.
+**Do not read this as committed business rows/s.** Retries call the writer again, and `ON CONFLICT` can keep unique outputs unchanged.
 
-### Chunk callback success events/s
+### Chunk Callback Success Events/s
 
 ```promql
 sum by (step) (
@@ -1335,9 +1335,9 @@ sum by (step) (
 )
 ```
 
-`afterChunk` diễn ra theo chunk lifecycle; nó không chứng minh mọi resource khác database đã commit.
+`afterChunk` follows chunk lifecycle; it does not prove resources outside the DB committed.
 
-### Skip callback events/s
+### Skip Callback Events/s
 
 ```promql
 sum by (step, phase) (
@@ -1345,9 +1345,9 @@ sum by (step, phase) (
 )
 ```
 
-Nếu `phase=read` tăng mạnh, ưu tiên kiểm tra input/parser; `phase=write` tăng thì kiểm target constraints, transaction và policy cho phép skip.
+If `phase=read` spikes, inspect input/parsers first; if `phase=write` spikes, inspect target constraints, transactions, and skip policies.
 
-### Writer callback error rate
+### Writer Callback Error Rate
 
 ```promql
 sum by (step) (
@@ -1362,11 +1362,11 @@ clamp_min(
 )
 ```
 
-Tỷ lệ này có mẫu số là **writer callback invocations**, không phải logical business items. Khi retry nhiều lần, cùng item có thể đóng góp nhiều samples.
+This ratio's denominator is **writer callback invocations**, not logical business items. Under heavy retries, one item can contribute many samples.
 
-## 33. PromQL: p95 latency và queue saturation
+## 33. PromQL: P95 Latency and Queue Saturation
 
-Nếu đã bật histogram cho `batch.writer.call` và exporter tạo classic bucket series:
+When histograms are enabled on `batch.writer.call` and the exporter emits classic bucket series:
 
 ```promql
 histogram_quantile(
@@ -1377,14 +1377,14 @@ histogram_quantile(
 )
 ```
 
-Lưu ý:
+Notes:
 
-- Nếu không bật histogram, series `_bucket` có thể không tồn tại.
-- Cần đủ sample count để p95 có ý nghĩa; một p95 từ vài samples không phản ánh SLO.
-- Percentiles của các phase không thể cộng rồi coi là p95 end-to-end.
-- Một số backend/native histogram modes có cách query khác, cần đối chiếu exporter/Prometheus version.
+- Without histograms enabled, `_bucket` series may not exist.
+- Sufficient sample count is required for P95 to be meaningful; a P95 over a handful of samples does not reflect SLOs.
+- Phase percentiles cannot be summed to produce end-to-end P95.
+- Native histogram backends use different query syntax; verify against your exporter/Prometheus version.
 
-### Active và queued workers
+### Active and Queued Workers
 
 ```promql
 sum by (pool) (batch_worker_active)
@@ -1394,101 +1394,101 @@ sum by (pool) (batch_worker_active)
 sum by (pool) (batch_worker_queued)
 ```
 
-Nếu active thường xuyên chạm cap và queued tăng, có thể pool/downstream đang nghẽn. Nếu active thấp nhưng queue lớn, cần xem scheduling hoặc blocked tasks. **Không suy rằng queue của executor bằng queue của broker**.
+If `active` routinely hits its cap while `queued` grows, the pool or downstream may be congested. If `active` stays low while `queued` grows, check scheduling or blocked tasks. **Never assume executor queues equal broker queues.**
 
-### Counter reset sau process restart
+### Counter Resets After Process Restarts
 
-Dùng `rate`/`increase` với cumulative counters thay vì lấy hai raw samples từ pods có thể đổi tên/restart rồi trừ bừa. Nhưng **Prometheus không thể tái tạo những events chưa bao giờ được scrape**.
+Use `rate`/`increase` on cumulative counters instead of subtracting raw samples across pods that may rename or restart. Still, **Prometheus cannot reconstruct events that were never scraped**.
 
-## 34. Dashboard nên trả lời được các quyết định thực tế
+## 34. Dashboards Must Support Concrete Operational Decisions
 
-Một dashboard cho scaling thường có năm khu vực:
+A scaling dashboard typically has five areas:
 
-| Khu vực | KPIs | Quyết định hỗ trợ |
+| Area | KPIs | Decision supported |
 | --- | --- | --- |
-| **Business result** | Unique committed goodput, missing/duplicate keys, Job status | Có thể publish downstream chưa? |
-| **Throughput** | Read items/s, writer attempts/s, chunks/s, worker completion rate | Stage nào nghẽn? |
-| **Latency** | Reader/processor/writer/chunk p50/p95/p99, Job duration | SLO nào đang bị vi phạm? |
-| **Resilience** | Retry failed attempts, actual retry starts, skips, rollback, redelivery | Hệ thống đang sống nhờ retry không? |
-| **Capacity** | Active/queued/inflight, Hikari pending, DB locks, broker lag, heap/GC | Nên tăng workers hay sửa bottleneck? |
+| **Business result** | Unique committed goodput, missing/duplicate keys, Job status | Is it safe to publish downstream? |
+| **Throughput** | Read items/s, writer attempts/s, chunks/s, worker completion rate | Which stage is the bottleneck? |
+| **Latency** | Reader/processor/writer/chunk P50/P95/P99, Job duration | Which SLO is at risk? |
+| **Resilience** | Retry failed attempts, actual retry starts, skips, rollbacks, redeliveries | Is the system surviving on retries? |
+| **Capacity** | Active/queued/in-flight, Hikari pending, DB locks, broker lag, heap/GC | Add workers or fix a bottleneck? |
 
-### Diễn giải một ví dụ
+### Interpreting an Example
 
 ```text
-Window = 5 phút
-Input read rate             = 7.000 items/s
-Writer attempted rate       = 6.800 items/s
-Committed business goodput  = 4.200 items/s
-Writer p95                  = 600 ms (baseline 100 ms)
+Window = 5 minutes
+Input read rate             = 7,000 items/s
+Writer attempted rate       = 6,800 items/s
+Committed business goodput  = 4,200 items/s
+Writer P95                  = 600 ms (baseline 100 ms)
 DB pool pending             = 18 (baseline 0)
-DB lock waits               = tăng
-Rollback/retry events       = tăng
+DB lock waits               = rising
+Rollback/retry events       = rising
 ```
 
-Số liệu giả định. Ở đây **không nên vội tăng threads**. Pool và lock contention có thể đã là nút thắt; attempts nhiều hơn goodput có thể do replay/UPSERT/conflicts, còn filter/skip cũng phải được kiểm.
+Hypothetical numbers. Here you **must not rush to add threads**. Pool and lock contention are likely already bottlenecked; attempts exceeding goodput can stem from replays/UPSERTs/conflicts, and filters/skips must also be checked.
 
-**So sánh throughput với lỗi và chi phí tài nguyên** thay vì tối ưu một biểu đồ duy nhất.
+**Compare throughput alongside errors and resource costs** rather than optimizing a single chart.
 
-## 35. Alerting: phát hiện vấn đề trước khi Job thất bại
+## 35. Alerting: Catching Problems Before the Job Fails
 
-Các alert phải liên hệ được với hành động:
+Every alert should map to a concrete action:
 
-| Điều kiện | Nguồn quan sát | Hành động |
+| Condition | Observation source | Action |
 | --- | --- | --- |
-| Job/Step chạy vượt SLA | Active duration + JobRepository | Kiểm reader/DB/broker/worker |
-| Writer p95 tăng và committed goodput giảm | Timers + output ledger | Tìm SQL/lock/pool bottleneck |
-| Hikari pending cao liên tục | Pool gauge | Đánh giá connection budget/transactions |
-| Retry exhausted > 0 | Custom retry telemetry | Kiểm transient vs permanent, stop/recover |
-| Skip vượt error budget | StepExecution + quarantine | Chặn publish, điều tra chất lượng dữ liệu |
-| Remote reply timeout/redelivery tăng | Broker/manager metrics | Kiểm idempotency, reply/ack |
-| Metrics exporter mất scrape | Prometheus target health | Kiểm pod/endpoint/security |
-| Job COMPLETED nhưng reconciliation fail | Business DB/audit | Block downstream, phục hồi dữ liệu |
+| Job/Step running past SLA | Active duration + `JobRepository` | Check reader/DB/broker/workers |
+| Writer P95 rising while committed goodput drops | Timers + output ledger | Find SQL/lock/pool bottleneck |
+| Sustained high Hikari pending | Pool gauge | Review connection budgets/transactions |
+| Retry exhausted > 0 | Custom retry telemetry | Check transient vs. permanent, stop/recover |
+| Skips exceed error budget | `StepExecution` + quarantine | Block publish, investigate data quality |
+| Remote reply timeouts/redeliveries rising | Broker/manager metrics | Check idempotency, replies/ACKs |
+| Metrics exporter scrape failing | Prometheus target health | Check pod/endpoint/security |
+| Job `COMPLETED` yet reconciliation fails | Business DB/audit | Block downstream, repair data |
 
-**Các ngưỡng phải dựa trên SLO/baseline cụ thể**, không suy rằng “p95=1s luôn xấu” hoặc “1% skip luôn chấp nhận được” cho mọi pipeline.
+**Thresholds must reflect specific SLOs and baselines**—never assume "P95 = 1s is always bad" or "1% skips is always fine" across every pipeline.
 
-### Alert khác runtime policy
+### Alerts Differ from Runtime Policies
 
-- Alert có thể trễ vài phút bởi scrape/window.
-- `skipLimit`, `retryLimit` và transaction controls quyết định hành vi Step ngay lúc chạy.
-- Bounded queue/backpressure giới hạn tải khi producer nhanh hơn consumer.
-- Business quality gate quyết định dữ liệu có thể được sử dụng hay không.
+- Alerts can lag by minutes due to scrape/aggregation windows.
+- `skipLimit`, `retryLimit`, and transaction controls govern Step behavior in real time.
+- Bounded queues/backpressure limit load when producers outpace consumers.
+- Business quality gates decide whether data may be released.
 
-Monitoring không thay thế logic đảm bảo dữ liệu đúng.
+Monitoring never replaces runtime correctness guards.
 
-## 36. Scaling efficiency và Little’s Law
+## 36. Scaling Efficiency and Little's Law
 
-Giả sử committed goodput với một worker là \(T_1\), với \(n\) workers là \(T_n\):
+Let committed goodput with 1 worker be \(T_1\), and with \(n\) workers be \(T_n\):
 
 \[
 E(n) = \frac{T_n}{nT_1}
 \]
 
-Một benchmark giả định:
+A hypothetical benchmark:
 
-| Workers | Committed goodput (rows/s) | Efficiency | Writer p95 |
+| Workers | Committed goodput (rows/s) | Efficiency | Writer P95 |
 | ---: | ---: | ---: | ---: |
-| 1 | 1.000 | 1,00 | 60 ms |
-| 4 | 3.200 | 0,80 | 75 ms |
-| 8 | 4.100 | 0,51 | 140 ms |
-| 16 | 4.300 | 0,27 | 410 ms |
+| 1 | 1,000 | 1.00 | 60 ms |
+| 4 | 3,200 | 0.80 | 75 ms |
+| 8 | 4,100 | 0.51 | 140 ms |
+| 16 | 4,300 | 0.27 | 410 ms |
 
-Tăng 8→16 workers chỉ thêm 200 rows/s trong khi latency tăng mạnh: có thể đã đến **knee of saturation**. Hãy kiểm database/pool/CPU/broker và partition skew trước khi tiếp tục tăng concurrency.
+Scaling 8→16 workers adds only 200 rows/s while latency surges: you have likely hit the **knee of saturation**. Inspect database/pools/CPU/broker and partition skew before adding more concurrency.
 
-**Little’s Law** ở trạng thái ổn định:
+**Little's Law** in steady state:
 
 \[
 L = \lambda W
 \]
 
-Nếu throughput chunk hoàn tất trung bình 20 chunks/s và latency **admit→completion** trung bình 0,4 s, số in-flight trung bình khoảng 8. Công thức này **không bảo đảm** chọn 8 worker threads sẽ đạt throughput mong muốn; phải đo queueing và tài nguyên. Dùng average latency đúng phạm vi, không thay bằng p95 một cách máy móc.
+If chunk completion throughput averages 20 chunks/s and average **admit→completion** latency is 0.4 s, average in-flight chunks are around 8. This formula **does not guarantee** 8 worker threads will achieve target throughput—you must measure queuing and resources. Use average latency over the matching scope rather than plugging in P95 mechanically.
 
-### Cái bẫy goodput và attempts
+### The Goodput vs. Attempts Trap
 
-Một hệ thống có thể tăng `batch.writer.items.attempted` từ 10.000 lên 15.000/s bằng cách retry nhiều hơn, nhưng unique committed output vẫn 8.000/s. Nếu KPI được đặt ở attempts, dashboard đang **khuyến khích lỗi**.
+A system can push `batch.writer.items.attempted` from 10,000 to 15,000/s simply by retrying more often while unique committed output stays stuck at 8,000/s. If KPIs track attempts, dashboards **reward failures**.
 
-## 37. Unit test: SimpleMeterRegistry kiểm tra semantic của writer
+## 37. Unit Testing: Verifying Writer Semantics with SimpleMeterRegistry
 
-`SimpleMeterRegistry` rất hữu ích để test custom instrumentation mà không cần Prometheus hoặc mạng.
+`SimpleMeterRegistry` makes it easy to test custom instrumentation without Prometheus or networking.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1560,40 +1560,40 @@ class MeasuredWriterTest {
 }
 ```
 
-**Các tests này kiểm tra meter semantics trong RAM**, không chứng minh Spring Batch transaction đã commit, `ItemStream` checkpoint đúng, registry Prometheus đã scrape hay worker thread-safe.
+**These tests verify in-memory meter semantics only**—they do not prove Spring Batch transactions committed, `ItemStream` checkpoints saved, Prometheus scraped, or workers are thread-safe.
 
-### Test reader và processor cũng cần
+### Reader and Processor Tests Are Needed Too
 
-- Reader trả item: timer `result=item` tăng.
-- Reader trả `null`: timer `result=eof` tăng; không coi EOF là business item.
-- Reader ném lỗi: timer `result=error` tăng; exception vẫn truyền ra.
-- Processor trả `null`: timer `filtered` tăng, không tự tăng skip.
-- Processor ném exception: timer `error` tăng; fault tolerance policy vẫn quyết định retry/skip.
-- Không tạo new Timer series theo item ID hoặc raw exception message.
+- Reader returns item: `result=item` timer increments.
+- Reader returns `null`: `result=eof` timer increments; EOF is not counted as a business item.
+- Reader throws error: `result=error` timer increments; exception propagates cleanly.
+- Processor returns `null`: `filtered` timer increments without incrementing skips.
+- Processor throws exception: `error` timer increments; fault-tolerance policy decides retry/skip.
+- Zero new `Timer` series created per item ID or raw exception message.
 
-## 38. Integration test cần JobRepository và output DB thật
+## 38. Integration Tests Need a Real JobRepository and Output DB
 
-Một test hoàn chỉnh nên dùng môi trường đại diện như Spring Batch test context, một JDBC JobRepository, một output DB và registry cho test.
+A thorough test uses a representative setup: Spring Batch test context, JDBC `JobRepository`, real output DB, and test registry.
 
-### Kịch bản
+### Scenario
 
-1. Tạo input snapshot 1.000 records với stable business keys.
-2. Cấu hình Step chunk size=100, reader/processor/writer đã được instrument.
-3. Chạy baseline để xác nhận metrics timer/counter có sample.
-4. Inject writer failure ở chunk thứ ba; yêu cầu rollback theo transaction manager thật.
-5. Kiểm `itemsAttempted` có thể tăng dù output của chunk lỗi chưa commit.
-6. Đọc `StepExecution` sau failure bằng `JobExplorer`, so read/write/rollback/skip counts.
-7. Restart **cùng JobInstance** bằng identifying JobParameters không đổi.
-8. Đối soát output database: đủ business keys, đúng giá trị, không side effects trùng.
-9. Kiểm process/pod restart làm registry reset, nhưng JobRepository và output DB vẫn phản ánh thực tế.
-10. Nếu chạy distributed, giả lập message redelivery/lost reply và đối soát worker output.
+1. Seed a 1,000-record input snapshot with stable business keys.
+2. Configure a Step with chunk size 100 and instrumented reader/processor/writer.
+3. Run a baseline to confirm timer/counter metrics emit samples.
+4. Inject a writer failure on the third chunk, forcing a real transaction manager rollback.
+5. Verify `itemsAttempted` rose even though the failed chunk's output did not commit.
+6. Query `StepExecution` after failure via `JobExplorer`, comparing read/write/rollback/skip counts.
+7. Restart the **same `JobInstance`** with unchanged identifying `JobParameters`.
+8. Reconcile the output DB: complete business keys, accurate values, zero duplicate side effects.
+9. Verify a process/pod restart resets the registry while `JobRepository` and output DB retain truth.
+10. If distributed, simulate message redelivery/lost replies and reconcile worker outputs.
 
-**Không test chỉ bằng `assertEquals(COMPLETED, status)`**. Kết quả đúng còn đòi hỏi checksum, missing/extra business keys và transaction semantics.
+**Never test with `assertEquals(COMPLETED, status)` alone.** Correctness also requires checksums, missing/extra key checks, and transaction semantics verification.
 
-### SQL đối soát minh họa
+### Illustrative Reconciliation SQL
 
 ```sql
--- Input batch -> output đúng một row với cùng business key.
+-- Input batch -> exactly one output row per business key.
 SELECT i.id
 FROM staging_orders i
 LEFT JOIN processed_orders o
@@ -1602,7 +1602,7 @@ LEFT JOIN processed_orders o
 WHERE i.batch_id = :batchId
   AND o.order_id IS NULL;
 
--- Output không thuộc snapshot input.
+-- Outputs not belonging to the input snapshot.
 SELECT o.order_id
 FROM processed_orders o
 LEFT JOIN staging_orders i
@@ -1611,139 +1611,139 @@ LEFT JOIN staging_orders i
 WHERE o.batch_id = :batchId
   AND i.id IS NULL;
 
--- Kiểm tra tổng row/giá trị.
+-- Check total rows and amount.
 SELECT COUNT(*) AS count_rows,
        SUM(normalized_amount) AS sum_amount
 FROM processed_orders
 WHERE batch_id = :batchId;
 ```
 
-Nếu processor filter/skip hoặc một input sinh nhiều output, phép kiểm `1:1` phải được thay bằng expected-output contract đúng nghiệp vụ. Nếu writer gọi HTTP/email, cần kiểm side effects tại downstream hoặc outbox.
+If the processor filters/skips or one input fans out to multiple outputs, replace the `1:1` check with your business expected-output contract. If the writer calls HTTP/email, verify downstream side effects or outbox tables.
 
-## 39. Fault injection matrix cho Micrometer metrics
+## 39. Fault Injection Matrix for Micrometer Metrics
 
-| Kịch bản | Lỗi chủ động | Điều phải kiểm |
+| Scenario | Injected fault | What to verify |
 | --- | --- | --- |
-| Writer rollback | Throw sau DML trong chunk | Attempt metric tăng, DB output rollback |
-| Retry thành công | Fail transient 2 lần, lần 3 success | Failed attempts vs actual retries đúng |
-| Retry exhausted | Lỗi mãi đến hết budget | Error events và Step FAILED/skip policy |
-| Processor filter | Trả `null` | Filter metric tăng, skip không tăng |
-| Read parse error | Reader ném skippable error | Read skip callback và Step count phù hợp |
-| Step crash trước exporter scrape | Kill JVM | Metrics có thể mất, JobRepository giúp điều tra |
-| Crash sau DB commit trước callback | Kill đúng commit window | Business output không mất, metric có thể thiếu |
-| Pod restart | Thay instance | Counter reset được xử lý, no fake negative rate |
-| Manager Step aggregate partitions | Nhiều worker Step counts | Không double count manager + workers |
-| Remote reply timeout | Worker commit nhưng drop reply | Requests/s khác goodput, idempotency đúng |
-| Broker redelivery | Gửi cùng chunk lại | Attempts tăng, business effect không nhân đôi |
-| Concurrency tăng | 2→4→8→16 workers | Throughput, p95/p99, DB pool, GC/locks |
-| Connection pool limit | Workers > pool cap | Pending wait metric phản ánh bottleneck |
-| Huge chunk | Tăng chunk/payload bytes | GC/latency và memory budget được đo |
-| Label explosion | Tạo nhiều execution IDs | MeterFilter/cấu hình chặn high cardinality |
-| Prometheus scrape lỗi | Chặn endpoint nội bộ trong test | Alert scrape health, không suy job FAILED |
-| Observation built-in + custom | Cùng lifecycle được instrument hai lần | Dashboard không cộng metric trùng |
-| Reader checkpoint đổi | Rename/serializer khác giữa restart | Không đánh đổi data correctness lấy đẹp metrics |
+| Writer rollback | Throw after DML in chunk | Attempt metric rises, DB output rolls back |
+| Retry succeeds | Fail transiently 2×, succeed 3rd | Failed attempts vs. actual retries accurate |
+| Retry exhausted | Fail until budget exhausted | Error events and Step `FAILED`/skip policy |
+| Processor filter | Return `null` | Filter metric increments, skip does not |
+| Read parse error | Reader throws skippable error | Read skip callback and Step count match |
+| Step crash pre-scrape | Kill JVM | Metrics may be lost; `JobRepository` aids audit |
+| Crash post-DB-commit pre-callback | Kill right at commit window | Business output intact, metric may lag |
+| Pod restart | Replace instance | Counter reset handled, no fake negative rates |
+| Manager aggregates partitions | Multiple worker Step counts | Zero double-counting of manager + workers |
+| Remote reply timeout | Worker commits then drops reply | Requests/s differs from goodput, idempotency holds |
+| Broker redelivery | Re-deliver same chunk | Attempts rise, business effect never doubles |
+| Concurrency increase | 2→4→8→16 workers | Throughput, P95/P99, DB pool, GC/locks |
+| Connection pool limit | Workers > pool cap | Pending wait metric reflects bottleneck |
+| Huge chunk | Grow chunk/payload bytes | GC/latency and memory budget measured |
+| Label explosion | Emit many execution IDs | `MeterFilter`/config blocks high cardinality |
+| Prometheus scrape failure | Block internal endpoint in test | Scrape health alerts; don't mark job `FAILED` |
+| Built-in + custom observations | Same lifecycle instrumented twice | Dashboard does not double-count |
+| Reader checkpoint changed | Rename/serializer swap mid-restart | Never trade data correctness for prettier metrics |
 
-Tiêu chí PASS không chỉ là có metric; **metric phải mang đúng ngữ nghĩa, không gây tải lớn và không che các lỗi dữ liệu**.
+PASS criteria go beyond having metrics: **metrics must carry accurate semantics, impose low overhead, and never mask data errors**.
 
-## 40. Runbook: không thấy Spring Batch metrics trên dashboard
+## 40. Runbook: Spring Batch Metrics Missing from Dashboard
 
-1. **Kiểm Job có thực chạy không**: `JobRepository`/`JobExplorer`, Job/Step status và timeframe.
-2. **Xác minh dependencies và versions**: Batch 5.x, Boot Actuator, Micrometer registry; không trộn version.
-3. **Mở `/actuator/metrics` có quyền**: xác định names hiện có sau khi Job chạy.
-4. **Mở `/actuator/prometheus` có quyền**: xác định exported names, suffix, labels và histogram buckets.
-5. **Kiểm ObservationRegistry/built-in wiring** nếu đang dựa vào built-in observations.
-6. **Kiểm network/auth/TLS và Prometheus target scrape health**: có scrape nhầm pod/port/namespace không?
-7. **Kiểm MeterFilter**: meter có bị deny hoặc đổi tag/name không?
-8. **Kiểm endpoint security**: không tắt authentication và expose public để debug nhanh.
-9. **Kiểm Counter resets/retention**: pod có restart trước khi scrape không?
-10. **Kiểm query PromQL**: timer `_seconds_count` hay Counter `_total`, tags có tồn tại không?
-11. **Kiểm instrumentation duplicate**: metrics built-in và custom có cùng nghĩa không?
-12. **Chạy test có kiểm soát**, sau đó xác minh cả metadata/outcome, không chỉ dashboard.
+1. **Check whether the Job actually ran:** `JobRepository`/`JobExplorer`, Job/Step status, and timeframe.
+2. **Verify dependencies and versions:** Batch 5.x, Boot Actuator, Micrometer registry; no mismatched versions.
+3. **Call `/actuator/metrics` with auth:** confirm registered names after a Job runs.
+4. **Call `/actuator/prometheus` with auth:** confirm exported names, suffixes, labels, and histogram buckets.
+5. **Check `ObservationRegistry`/built-in wiring** if relying on built-in observations.
+6. **Check network/auth/TLS and Prometheus target health:** scraping the right pod/port/namespace?
+7. **Check `MeterFilter`s:** was the meter denied or renamed/retagged?
+8. **Maintain endpoint security:** never disable auth and expose publicly just to debug fast.
+9. **Check counter resets/retention:** did the pod restart before scraping?
+10. **Check PromQL queries:** timer `_seconds_count` vs. Counter `_total`, and do those tags exist?
+11. **Check duplicate instrumentation:** do built-in and custom metrics overlap semantically?
+12. **Run a controlled test**, then verify both metadata and outcomes—not just the dashboard.
 
-**Đừng hardcode một danh sách tên metrics mà không nhìn version/exporter thực**. Không thấy `_bucket` thường đơn giản là histogram chưa bật.
+**Never hardcode a list of metric names without checking the live version and exporter.** Missing `_bucket` series usually simply means histograms are not enabled.
 
-## 41. Runbook: throughput giảm khi tăng worker
+## 41. Runbook: Throughput Drops When Adding Workers
 
-1. Xác định **committed goodput** theo business output, không lấy writer attempts.
-2. So sánh input read/s, writer attempts/s, chunk completion/s và missing/duplicate keys.
-3. Xem writer/reader/chunk p50/p95/p99 latency và sample counts.
-4. Xem Hikari active/pending/max cho source, target và JobRepository.
-5. Xem DB locks, slow SQL, WAL/IO, CPU, transaction duration và deadlocks.
-6. Xem pool/queue/inflight/backpressure: active workers có chạm cap không?
-7. Nếu distributed, xem broker redelivery, reply wait, DLQ và partition skew.
-8. Xem retry/skip/rollback; có một deploy gần đây thay SkipPolicy/SQL/schema không?
-9. Giảm concurrency tạm thời **nếu tăng worker gây lock contention/retry storm**, không tăng vô hạn retryLimit.
-10. Chạy benchmark thay từng biến: chunk size, workers, pool, index/query/batching.
-11. Inject crash/restart và đối soát output dưới cấu hình đề xuất.
-12. Chốt SLO/alerts và cập nhật runbook theo bottleneck đã xác nhận.
+1. Measure **committed goodput** from business outputs, not writer attempts.
+2. Compare input read/s, writer attempts/s, chunk completion/s, and missing/duplicate keys.
+3. Inspect writer/reader/chunk P50/P95/P99 latency and sample counts.
+4. Inspect Hikari active/pending/max across source, target, and `JobRepository`.
+5. Inspect DB locks, slow SQL, WAL/IO, CPU, transaction duration, and deadlocks.
+6. Inspect pool/queue/in-flight/backpressure: are active workers hitting caps?
+7. If distributed, inspect broker redeliveries, reply waits, DLQs, and partition skew.
+8. Inspect retries/skips/rollbacks; did a recent deploy alter `SkipPolicy`, SQL, or schema?
+9. Temporarily lower concurrency **if adding workers fuels lock contention or retry storms**, rather than raising `retryLimit` indefinitely.
+10. Benchmark one variable at a time: chunk size, workers, pools, indexes/queries/batching.
+11. Inject crashes/restarts and reconcile outputs under the proposed configuration.
+12. Lock in SLOs/alerts and update runbooks for the confirmed bottleneck.
 
-**Không dùng CPU application thấp làm lý do duy nhất để tăng threads**. Worker có thể đang chờ DB lock, connection hoặc broker reply.
+**Never use low application CPU as the sole justification to add threads.** Workers may be waiting on DB locks, connections, or broker replies.
 
-## 42. Checklist production: Micrometer metrics cho Spring Batch
+## 42. Production Checklist: Micrometer Metrics for Spring Batch
 
-- [ ] Đã pin phiên bản Spring Batch/Boot/Micrometer/registry và xác minh built-in metric names thực.
-- [ ] Có MeterRegistry được kết nối, Actuator endpoint được bảo vệ và scrape hoạt động.
-- [ ] Dùng built-in observations khi phù hợp; custom metrics không double-count semantics.
-- [ ] Meter catalog ghi type, unit, increment boundary, scope, tags và reset behavior.
-- [ ] Counters, timers, gauges và long-task metrics được chọn theo đúng câu hỏi.
-- [ ] Đã đo reader, processor, writer, chunk duration với success/error outcomes.
-- [ ] Reader `ItemStream.open/update/close` và checkpoint không bị decorator làm sai.
-- [ ] Processor `return null` được đo là filter, không phải skip.
-- [ ] Writer items attempted không bị gọi sai là rows committed.
-- [ ] Chunk `afterChunk` callbacks không bị coi là exactly-once durable output.
-- [ ] `StepExecution` read/write/filter/skip/rollback/commit counts có đường tra qua JobExplorer.
-- [ ] Retry metrics phân biệt failed attempts và actual retry attempts; không lấy rollbackCount làm retryCount.
-- [ ] Không đưa `JobExecutionId`/`StepExecutionId`/itemId/correlationId vào high-cardinality metric labels.
-- [ ] Không log credential, exception message nhạy cảm, SQL params hay raw ExecutionContext vào metrics/traces.
-- [ ] Histograms/percentile buckets chỉ bật cho meters cần thiết, kiểm overhead/series.
-- [ ] HikariCP pool metrics được phân biệt source/target/repository.
-- [ ] Có DB SQL/transaction/locks/WAL/IO metrics để tìm bottleneck thực.
-- [ ] Có queue/active/inflight/backpressure metrics cho local/distributed processing.
-- [ ] Partition report không cộng manager aggregate và worker counters lần hai.
-- [ ] Remote chunking tách manager requests, worker attempts, replies và committed outcomes.
-- [ ] Pod crash/reset và missing scrapes được hiểu khi dùng rate/increase.
-- [ ] Có business ledger/SQL reconciliation cho unique committed output và quality gate.
-- [ ] Có benchmark chunk size/concurrency và tracking p95/p99 + scaling efficiency.
-- [ ] Có alert theo baseline/SLO, retry exhaustion, skip budget, pool saturation và scrape health.
-- [ ] Có tests cho lỗi, rollback, restart, redelivery, duplicate metric và concurrency.
-- [ ] Có runbook khi metrics trống hoặc throughput giảm; không tăng resources mù.
+- [ ] Pinned Spring Batch/Boot/Micrometer/registry versions and verified actual built-in metric names.
+- [ ] `MeterRegistry` wired, Actuator endpoints secured, and scraping working.
+- [ ] Used built-in observations where fitting; custom metrics never double-count semantics.
+- [ ] Metric catalog documents type, unit, increment boundary, scope, tags, and reset behavior.
+- [ ] Counters, timers, gauges, and long-task metrics match their operational questions.
+- [ ] Measured reader, processor, writer, and chunk durations with success/error outcomes.
+- [ ] Wrappers preserve reader `ItemStream.open/update/close` and checkpoints cleanly.
+- [ ] Processor returning `null` is recorded as filter, not skip.
+- [ ] Writer attempted items are never mislabeled as committed rows.
+- [ ] Chunk `afterChunk` callbacks are never treated as exactly-once durable output.
+- [ ] `StepExecution` read/write/filter/skip/rollback/commit counts remain inspectable via `JobExplorer`.
+- [ ] Retry metrics separate failed attempts from actual retries; `rollbackCount` is never used as `retryCount`.
+- [ ] Excluded `JobExecutionId`/`StepExecutionId`/`itemId`/`correlationId` from high-cardinality metric labels.
+- [ ] Never log/tag credentials, sensitive exception messages, SQL params, or raw `ExecutionContext`.
+- [ ] Histograms/percentile buckets enabled only on needed meters, checking series overhead.
+- [ ] HikariCP pool metrics separated across source, target, and repository.
+- [ ] DB SQL/transaction/lock/WAL/IO metrics available to pinpoint real bottlenecks.
+- [ ] Queue/active/in-flight/backpressure metrics cover local and distributed processing.
+- [ ] Partition reports never double-count manager aggregates and worker counters.
+- [ ] Remote chunking separates manager requests, worker attempts, replies, and committed outcomes.
+- [ ] Pod crashes/resets and missed scrapes accounted for when reading `rate`/`increase`.
+- [ ] Business ledger/SQL reconciliation verifies unique committed output and quality gates.
+- [ ] Benchmarked chunk sizes/concurrency tracking P95/P99 and scaling efficiency.
+- [ ] Alerts cover baseline/SLO breaches, retry exhaustion, skip budgets, pool saturation, and scrape health.
+- [ ] Tests cover errors, rollbacks, restarts, redeliveries, duplicate metrics, and concurrency.
+- [ ] Runbooks exist for empty metrics and dropping throughput—never scale resources blindly.
 
-## 43. Câu hỏi và bài tập tự đánh giá
+## 43. Self-Check Questions and Exercises
 
-1. Micrometer `MeterRegistry` dùng để làm gì? Nó có thay thế JobRepository không?
-2. Khi nào dùng `Counter`, `Timer`, `Gauge`, `LongTaskTimer`, `DistributionSummary`?
-3. Vì sao `ItemWriter.write` trả về bình thường không chứng minh database đã commit?
-4. Một writer nhận 200 items, transaction rollback: `itemsAttempted` và committed rows có thể là bao nhiêu?
-5. `StepExecution.getWriteCount()` khác `batch.writer.items.attempted` như thế nào?
-6. Spring Batch có `StepExecution.getRetryCount()` chuẩn bền vững tương đương `getSkipCount()` không?
-7. Vì sao `RetryListener.onError` không nhất thiết đếm actual retries?
-8. Một processor trả `null`: nên ghi metric `filtered` hay `processSkip`?
-9. Tại sao sau Pod crash, `Counter` in memory có thể reset? `rate()` khắc phục phần nào và không khắc phục phần nào?
-10. Khi nào dùng `LongTaskTimer` thay vì ordinary Timer?
-11. Vì sao bật histogram cho mọi item/StepExecution tags có thể gây cardinality explosion?
-12. Hãy tính số tổ hợp lý thuyết nếu có 10 jobs × 5 steps × 4 results × 6 pools.
-13. Tại sao không được đặt token/API key hay raw exception message vào tags?
-14. Một Step manager đã aggregate `writeCount=1000` và workers tổng cũng 1000. Dashboard có nên cộng thành 2000 không?
-15. Remote worker đã commit DB rồi mất `ChunkResponse`. Những metrics nào có thể tăng mà unique output không tăng?
-16. Vì sao `pg_stat_database.xact_commit` khác `StepExecution.commitCount`?
-17. Hikari pending=0 có chắc database không nghẽn không? Xem thêm chỉ số gì?
-18. Một writer timer p95 tăng nhưng CPU app thấp, hãy liệt kê ba bottleneck có thể xảy ra.
-19. Vì sao không cộng p95 reader và p95 writer để tạo p95 chunk?
-20. `afterCommit` synchronization có giải quyết exactly-once durable metric hoàn toàn không?
-21. Thiết kế PromQL cho writer callback error ratio dựa trên hai timer result tags.
-22. Hãy nêu cách kiểm `/actuator/prometheus` được bảo vệ mà vẫn để monitoring scrape.
-23. Một registry histogram không xuất `_bucket`, bạn cần kiểm những gì?
-24. Khi JobInstance restart, vì sao không cộng mù writeCounts của mọi StepExecutions để tính unique results?
-25. Nếu tăng 8 lên 16 workers mà committed goodput tăng ít nhưng p95 tăng mạnh, nên làm gì?
-26. Thiết kế JUnit SimpleMeterRegistry test chứng minh writer exception vẫn đếm attempts.
-27. Thiết kế integration test có rollback và business reconciliation, xác định khác biệt giữa metric và output.
-28. Khi Step `COMPLETED` nhưng skipCount tăng mạnh, dashboard và quality gate nên xử lý thế nào?
-29. Với remote chunking, phân biệt publish throughput, worker attempt throughput, reply throughput và business goodput.
-30. Hãy viết metric catalog tối thiểu cho một job đọc PostgreSQL, ghi PostgreSQL và dùng remote partitioning.
+1. What is Micrometer `MeterRegistry` used for? Does it replace `JobRepository`?
+2. When do you use `Counter`, `Timer`, `Gauge`, `LongTaskTimer`, and `DistributionSummary`?
+3. Why doesn't `ItemWriter.write` returning normally prove the database committed?
+4. A writer receives 200 items and the transaction rolls back: what can `itemsAttempted` and committed rows be?
+5. How does `StepExecution.getWriteCount()` differ from `batch.writer.items.attempted`?
+6. Does Spring Batch have a standard durable `StepExecution.getRetryCount()` equivalent to `getSkipCount()`?
+7. Why doesn't `RetryListener.onError` necessarily count actual retries?
+8. A processor returns `null`: should you record `filtered` or `processSkip`?
+9. Why can an in-memory `Counter` reset after a Pod crash? What does `rate()` fix and what can it not fix?
+10. When do you use `LongTaskTimer` instead of a regular `Timer`?
+11. Why can enabling histograms across item/`StepExecution` tags trigger a cardinality explosion?
+12. Compute the theoretical tag combinations for 10 jobs × 5 steps × 4 results × 6 pools.
+13. Why must you never put tokens, API keys, or raw exception messages into tags?
+14. A manager Step aggregates `writeCount=1000` and workers also sum to 1000. Should a dashboard sum them to 2000?
+15. A remote worker commits to the DB and loses its `ChunkResponse`. Which metrics can rise while unique output stays flat?
+16. Why does `pg_stat_database.xact_commit` differ from `StepExecution.commitCount`?
+17. Does Hikari `pending=0` guarantee the database isn't bottlenecked? What else should you check?
+18. A writer timer P95 climbs while app CPU is low—list three possible bottlenecks.
+19. Why shouldn't you sum reader P95 and writer P95 to get chunk P95?
+20. Does `afterCommit` synchronization completely solve exactly-once durable metrics?
+21. Write a PromQL expression for writer callback error ratio using two timer result tags.
+22. How do you keep `/actuator/prometheus` secured while still letting monitoring scrape it?
+23. A registry histogram does not export `_bucket`—what should you check?
+24. When a `JobInstance` restarts, why shouldn't you blindly sum `writeCount` across all `StepExecution`s to count unique results?
+25. Scaling 8 to 16 workers barely raises committed goodput while P95 jumps—what should you do?
+26. Design a JUnit `SimpleMeterRegistry` test proving writer exceptions still count attempts.
+27. Design an integration test with rollbacks and business reconciliation, highlighting differences between metrics and output.
+28. When a Step finishes `COMPLETED` yet `skipCount` spiked, how should dashboards and quality gates respond?
+29. In remote chunking, distinguish publish throughput, worker attempt throughput, reply throughput, and business goodput.
+30. Write a minimal metric catalog for a job reading PostgreSQL, writing PostgreSQL, and using remote partitioning.
 
-## 44. Tài liệu tham khảo và lưu ý phiên bản
+## 44. References and Version Notes
 
-Các nguồn chính thức nên đối chiếu khi triển khai:
+Official sources to consult during implementation:
 
 - [Spring Batch Reference — Monitoring and metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html)
 - [Spring Batch Reference — Scaling and parallel processing](https://docs.spring.io/spring-batch/reference/scalability.html)
@@ -1752,10 +1752,10 @@ Các nguồn chính thức nên đối chiếu khi triển khai:
 - [Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
 - [Spring Framework — TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html)
 
-**Ghi chú:** Tài liệu này dùng API Spring Batch 5.x và ví dụ Micrometer/Boot thường gặp. Tên meters built-in, tag keys, exported Prometheus series, ObservationRegistry wiring và class signatures phải được kiểm tra trên **dependency versions thực tế**; snippets `MeasuredReader`, `MeasuredProcessor`, `MeasuredWriter` và `ChunkMetricsListener` là **components ví dụ**, không phải Spring Batch built-in classes.
+**Note:** This document uses Spring Batch 5.x APIs and common Micrometer/Boot examples. Built-in meter names, tag keys, exported Prometheus series, `ObservationRegistry` wiring, and class signatures must be verified against your **actual dependency versions**; `MeasuredReader`, `MeasuredProcessor`, `MeasuredWriter`, and `ChunkMetricsListener` are **illustrative example components**, not Spring Batch built-in classes.
 
-## Kết luận
+## Conclusion
 
-**Micrometer metrics cho Spring Batch là lớp quan sát hiệu năng và sức khỏe workload, không phải nguồn xác nhận duy nhất của kết quả giao dịch.** Spring Batch cung cấp metadata bền vững về Job/Step/skip/commit/rollback trong `JobRepository`, trong khi Micrometer ghi nhận thời gian callback, sự kiện, gauges và mức độ bão hòa tài nguyên. Hai lớp bổ sung nhau nhưng có transaction và vòng đời khác nhau.
+**Micrometer metrics for Spring Batch form an observability layer for performance and workload health—not the sole proof of transactional outcomes.** Spring Batch persists durable Job/Step/skip/commit/rollback metadata in `JobRepository`, while Micrometer records callback timings, events, gauges, and resource saturation. Both layers complement each other with distinct transaction and lifecycle boundaries.
 
-Để mở rộng Spring Batch an toàn qua multi-threaded steps, parallel steps, partitioning và remote chunking, hãy **định nghĩa đơn vị và ranh giới đo trước**, tránh tags cardinality cao, dùng đúng Timer/Counter/Gauge, giám sát DB/pool/queue/retries, so sánh committed goodput với p95/p99 và đối soát business output sau crash/restart. Một dashboard tốt không chỉ cho biết “job nhanh bao nhiêu”, mà còn giúp quyết định **vì sao nó chậm, có nên tăng concurrency hay không, và dữ liệu cuối có thực sự đúng không**.
+To scale Spring Batch safely across multi-threaded steps, parallel steps, partitioning, and remote chunking, **define measurement units and boundaries upfront**, avoid high-cardinality tags, pick the right `Timer`/`Counter`/`Gauge`, watch DB/pools/queues/retries, compare committed goodput against P95/P99, and reconcile business outputs after crashes and restarts. A good dashboard tells you not only "how fast is the job," but also **why it is slow, whether concurrency should change, and whether the final data is truly right**.

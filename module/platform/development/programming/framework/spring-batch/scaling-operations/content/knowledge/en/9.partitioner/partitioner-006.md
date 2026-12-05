@@ -1,44 +1,44 @@
-# Chia theo dòng dữ liệu
+# Row / Record Partitioning
 
-**Chia theo dòng dữ liệu (row/record partitioning)** là chiến lược phân phối các **bản ghi logic** của một tập đầu vào thành những phần việc độc lập để nhiều worker Spring Batch xử lý đồng thời. Thay vì chia theo khoảng khóa chính hoặc giao nguyên một file cho một worker, ta chia theo **số thứ tự bản ghi, nhóm dòng hoặc nhóm record đã được xác định**. Ví dụ, một snapshot có 10.000 bản ghi được chia thành các khoảng số thứ tự `[1, 2501)`, `[2501, 5001)`, `[5001, 7501)` và `[7501, 10001)`.
+**Row/record partitioning** is a strategy that distributes **logical records** of an input dataset into independent units of work so multiple Spring Batch workers can process them concurrently. Instead of splitting by primary-key range or assigning an entire file to one worker, we split by **record sequence number, row group, or pre-identified record range**. For instance, a snapshot of 10,000 records is split into ordinal intervals `[1, 2501)`, `[2501, 5001)`, `[5001, 7501)`, and `[7501, 10001)`.
 
-Bài học thuộc chương **Partitioner** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn thông qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế. Chủ đề ở đây tập trung vào **tính đúng đắn của ranh giới dòng, cách tạo bản chụp dữ liệu ổn định, cách đọc đúng vùng được giao và bảo đảm khôi phục khi worker gặp lỗi**.
+This lesson belongs to the **Partitioner** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims to scale Spring Batch for large-data workloads via multi-threaded steps, parallel steps, partitioning, and distributed models, while measuring bottlenecks, preserving thread safety, designing retries/restarts, operating jobs, and choosing resource-aligned architectures. The focus here is on **row-boundary correctness, building a stable data snapshot, reading the exact assigned slice, and guaranteeing recovery when workers fail**.
 
-> **Quy ước của bài:** “dòng dữ liệu” là một **record nghiệp vụ** được parser/reader trả về; nó không nhất thiết tương ứng một hàng văn bản trên đĩa. Một bản ghi CSV có trường được đặt trong dấu ngoặc kép chứa ký tự xuống dòng có thể chiếm nhiều dòng vật lý.
+> **Lesson convention:** a "row" refers to a **logical business record** returned by a parser/reader; it does not necessarily map 1:1 to a physical text line on disk. A CSV record whose quoted field contains a newline can span multiple physical lines.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt **row/record partitioning**, **phân vùng theo khóa chính**, **phân vùng theo file** và **multi-threaded step**.
-2. Định nghĩa ranh giới nửa mở `[startInclusive, endExclusive)` để không giao trùng hoặc bỏ sót số thứ tự bản ghi.
-3. Tạo một tập bản ghi có số thứ tự **ổn định** bằng bảng staging hoặc manifest/snapshot, rồi xây `Partitioner` cung cấp vùng dữ liệu cho worker.
-4. Cấu hình worker `@StepScope` với `JdbcPagingItemReader`, `ItemProcessor` và `ItemWriter` trong Spring Batch 5.x.
-5. Giải thích vì sao `ROW_NUMBER()` tính lại trên bảng đang thay đổi, `OFFSET` lớn hoặc chia trực tiếp theo ký tự xuống dòng có thể gây sai dữ liệu hay giảm hiệu năng.
-6. Kiểm thử độ phủ, thứ tự, dữ liệu thiếu/trùng, rollback, restart và tác động nghiệp vụ idempotent.
-7. Chọn số partition và số thread theo khối lượng công việc thực, độ lệch chi phí mỗi record, CPU, I/O và khả năng của JobRepository/DB.
+1. Distinguish **row/record partitioning**, **primary-key partitioning**, **file partitioning**, and **multi-threaded steps**.
+2. Define half-open boundaries `[startInclusive, endExclusive)` so record ordinals neither overlap nor have gaps.
+3. Materialize a dataset with **stable** sequence numbers using a staging table or manifest/snapshot, then build a `Partitioner` delivering slices to workers.
+4. Configure a `@StepScope` worker with `JdbcPagingItemReader`, `ItemProcessor`, and `ItemWriter` in Spring Batch 5.x.
+5. Explain why recomputing `ROW_NUMBER()` over a mutating table, large `OFFSET`s, or splitting directly on newline characters can corrupt data or degrade performance.
+6. Test coverage, ordering, missing/duplicate data, rollbacks, restarts, and idempotent business effects.
+7. Choose partition and thread counts based on real workload, per-record cost skew, CPU, I/O, and `JobRepository`/DB capacity.
 
-**Tình huống xuyên suốt:** một hệ thống cần xử lý khoảng 1,2 triệu giao dịch bán hàng mỗi đêm. Khóa nghiệp vụ có thể thưa hoặc không liên tiếp, dữ liệu đến từ nhiều tệp và bảng nguồn; mỗi giao dịch cần chuẩn hóa giá trị và ghi vào bảng đích. Mục tiêu là tạo một snapshot gồm đúng N bản ghi rồi phân công các **khoảng ordinal** cho những worker độc lập.
+**Running scenario:** a system processes roughly 1.2 million sales transactions every night. Business keys may be sparse or non-contiguous, and inputs come from multiple files and source tables; each transaction must be normalized and written to a target table. The goal is to build a snapshot of exactly N records and assign **ordinal ranges** to independent workers.
 
-## 2. “Dòng dữ liệu” có những cách hiểu nào?
+## 2. What Can "Row" Mean?
 
-| Nguồn dữ liệu | “Dòng” có thể là | Cách chia phù hợp | Điều cần tránh |
+| Data Source | What a "Row" Can Be | Suitable Splitting Approach | What to Avoid |
 | --- | --- | --- | --- |
-| Bảng quan hệ | Một hàng theo điều kiện truy vấn và snapshot | Gán `row_no` ổn định trong staging rồi chia khoảng | Tính `ROW_NUMBER()` lại độc lập ở mỗi worker trên nguồn động |
-| CSV đơn giản | Một record trên một dòng văn bản | Chia theo record index hoặc tạo nhiều shard bất biến | Mỗi worker tự bỏ qua hàng triệu dòng từ đầu file |
-| CSV chuẩn có quoted newline | Một record có thể chiếm nhiều dòng vật lý | Parser đúng chuẩn tạo record index/manifest | Cắt file ở mỗi ký tự `\n` |
-| JSON Lines / NDJSON | Thường một JSON object/record trên một dòng | Chia theo ranh giới dòng, khi hợp đồng format bảo đảm | Cắt byte offset giữa ký tự UTF-8 hoặc JSON object |
-| Log/sự kiện | Một sự kiện với ID hoặc offset | Chia theo segment, source offset hoặc snapshot của stream | Coi offset chưa commit như dữ liệu đã xử lý xong |
+| Relational table | One row matching query criteria and snapshot | Assign stable `row_no` in staging, then split ranges | Having each worker recompute `ROW_NUMBER()` on a live source |
+| Simple CSV | One record per text line | Split by record index or create immutable shards | Each worker skipping millions of lines from file start |
+| Standard CSV with quoted newlines | One record may span multiple physical lines | Format-aware parser building a record index/manifest | Splitting the file at every `\n` character |
+| JSON Lines / NDJSON | Usually one JSON object/record per line | Split on line boundaries when format contract holds | Splitting byte offsets mid-UTF-8 character or JSON object |
+| Logs / events | One event with an ID or offset | Split by segment, source offset, or stream snapshot | Treating uncommitted offsets as fully processed |
 
-Trong bài, phần triển khai chính dùng **row ordinal của bảng staging** vì có thể minh họa đầy đủ một `Partitioner`, reader, transaction và restart. Cuối bài có phần riêng dành cho file/CSV và những ranh giới của record trên storage.
+In this lesson, the primary implementation uses **staging table row ordinals** because it cleanly demonstrates a full `Partitioner`, reader, transactions, and restarts. Later in the lesson, a dedicated section covers files/CSVs and storage-level record boundaries.
 
-## 3. Luồng thực thi của một row Partitioner
+## 3. Execution Flow of a Row Partitioner
 
-`Partitioner.partition(gridSize)` tạo `Map<String, ExecutionContext>`. Mỗi entry chứa ranh giới bản ghi, sau đó một `PartitionHandler` điều phối `StepExecution` của worker. Worker nhận `ExecutionContext`, đọc đúng khoảng được giao, xử lý theo chunk và commit kết quả.
+`Partitioner.partition(gridSize)` returns `Map<String, ExecutionContext>`. Each entry carries record boundaries, after which a `PartitionHandler` orchestrates worker `StepExecution`s. Each worker receives its `ExecutionContext`, reads only its assigned interval, processes in chunks, and commits outputs.
 
 ~~~mermaid
 flowchart TD
-    S["Snapshot đã chốt: N record"] --> M["Manager Step"]
+    S["Finalized snapshot: N records"] --> M["Manager Step"]
     M --> P["RowOrdinalPartitioner"]
     P --> A["partition0: row [1, 2501)"]
     P --> B["partition1: row [2501, 5001)"]
@@ -48,24 +48,24 @@ flowchart TD
     B --> WB["Worker StepExecution B"]
     C --> WC["Worker StepExecution C"]
     D --> WD["Worker StepExecution D"]
-    WA --> DB[("Bảng kết quả")]
+    WA --> DB[("Target table")]
     WB --> DB
     WC --> DB
     WD --> DB
 ~~~
 
-Sơ đồ dùng N = 10.000 để dễ nhìn. **Local partitioning** thực thi worker trên thread pool của cùng JVM; **remote partitioning** có thể phân phối worker sang tiến trình hoặc máy khác. Cách tính ranh giới vẫn hữu ích ở cả hai, nhưng remote partitioning cần thêm middleware, cơ chế phản hồi, metadata chung và quản lý mất kết nối.
+The diagram uses N = 10,000 for clarity. **Local partitioning** runs workers on a thread pool inside the same JVM; **remote partitioning** can distribute workers to other processes or machines. The boundary calculation works in both cases, though remote partitioning additionally requires middleware, reply handling, shared metadata, and disconnect management.
 
-**Không nhầm lẫn:**
+**Do not confuse:**
 
-- `gridSize` là số vùng công việc mà manager đề nghị; Partitioner quyết định số entry thực trả về.
-- Số partition không đồng nghĩa số worker chạy đồng thời; executor/handler giới hạn concurrency.
-- Chunk size là số item được xử lý trong một transaction của **mỗi worker**; nó khác độ rộng partition.
-- Trong partitioning, mỗi vùng có **StepExecution riêng**, thuận lợi cho thống kê và restart; multi-threaded step sử dụng nhiều thread trong **một StepExecution**.
+- `gridSize` is the number of slices suggested by the manager; `Partitioner` decides the actual number of returned entries.
+- Partition count does not equal concurrent worker count; the executor/handler caps concurrency.
+- Chunk size is the number of items processed per transaction in **each worker**; it is distinct from partition width.
+- In partitioning, each slice has its **own `StepExecution`**, aiding metrics and restarts; a multi-threaded step uses multiple threads within **one `StepExecution`**.
 
-## 4. Quy ước khoảng dòng nửa mở
+## 4. Half-Open Row Interval Convention
 
-Giả sử snapshot có N bản ghi và được đánh số **1, 2, ..., N** theo một quy tắc duy nhất. Ta dùng:
+Suppose a snapshot has N records numbered **1, 2, ..., N** by a single deterministic rule. We use:
 
 ~~~text
 [fromRowInclusive, toRowExclusive)
@@ -74,38 +74,38 @@ WHERE row_no >= :fromRowInclusive
   AND row_no <  :toRowExclusive
 ~~~
 
-Ví dụ N = 10 và `gridSize = 3`:
+Example with N = 10 and `gridSize = 3`:
 
-| Partition | Khoảng | Ordinal được xử lý |
+| Partition | Interval | Ordinals Processed |
 | --- | --- | --- |
 | `partition0` | `[1, 5)` | 1, 2, 3, 4 |
 | `partition1` | `[5, 9)` | 5, 6, 7, 8 |
 | `partition2` | `[9, 11)` | 9, 10 |
 
-Ba **bất biến (invariants)** bắt buộc:
+Three mandatory **invariants**:
 
-1. **Đủ miền:** khoảng đầu bắt đầu ở 1, khoảng cuối kết thúc ở N + 1.
-2. **Không chồng lấn:** `toRowExclusive(i) == fromRowInclusive(i + 1)`, với các partition sắp theo thứ tự.
-3. **Không rỗng/đảo:** `fromRowInclusive < toRowExclusive` trong mỗi partition được tạo.
+1. **Full domain:** the first interval begins at 1, and the last ends at N + 1.
+2. **No overlap:** `toRowExclusive(i) == fromRowInclusive(i + 1)`, for ordered partitions.
+3. **Non-empty / non-inverted:** `fromRowInclusive < toRowExclusive` for every created partition.
 
-Nhờ điều kiện SQL `row_no >= from AND row_no < to`, một ordinal nằm ở điểm giáp ranh chỉ thuộc **partition phía sau**. Nếu một worker dùng `<= to` trong khi worker khác dùng `>= from`, ordinal biên có thể bị đọc hai lần.
+Thanks to `row_no >= from AND row_no < to`, an ordinal sitting on a boundary belongs strictly to the **following partition**. If one worker uses `<= to` while another uses `>= from`, boundary ordinals get read twice.
 
-### Công thức chia đều theo số dòng
+### Equal Row-Count Splitting Formula
 
-Với `N > 0` và `gridSize > 0`, độ rộng mỗi partition:
+With `N > 0` and `gridSize > 0`, the width of each partition is:
 
 ~~~text
 width = ceil(N / gridSize)
       = N / gridSize + (N % gridSize == 0 ? 0 : 1)
 ~~~
 
-Lần lượt lấy tối đa `width` ordinal từ 1 đến N, cắt khoảng cuối ở `N + 1`. Dùng công thức với phép chia và số dư thay vì `(N + gridSize - 1) / gridSize` để tránh tràn số trong biểu thức cộng.
+Successively take up to `width` ordinals from 1 to N, capping the final interval at `N + 1`. Use the division-and-remainder formula instead of `(N + gridSize - 1) / gridSize` to prevent integer overflow in the addition.
 
-Nếu `N < gridSize`, tạo tối đa N partition hữu ích, mỗi partition một dòng. Nếu `N = 0`, ứng dụng nên định nghĩa nhánh **không có công việc** trước khi gọi manager partitioning; không giả lập dòng dữ liệu không tồn tại.
+If `N < gridSize`, create at most N useful partitions, one row each. If `N = 0`, the application should define a **no-work** branch before invoking manager partitioning; never fabricate non-existent rows.
 
-## 5. Tại sao phải chốt thứ tự trước khi chia dòng?
+## 5. Why Must Ordering Be Fixed Before Splitting Rows?
 
-Câu truy vấn sau **không** định nghĩa thứ tự ổn định:
+The following query does **not** define a stable order:
 
 ~~~sql
 SELECT *
@@ -113,12 +113,12 @@ FROM inbound_order
 WHERE business_date = :business_date;
 ~~~
 
-Nếu một worker gọi câu này rồi tính “dòng thứ 1..1000”, còn worker khác làm như vậy lúc dữ liệu hoặc query plan đã thay đổi, họ có thể đánh số bản ghi khác nhau. Ngay cả `ORDER BY id` cũng chưa đủ nếu **bảng nguồn đang được sửa/chèn/xóa** giữa các worker và restart.
+If one worker runs this query and takes "rows 1..1000", while another runs it later after data or query plans change, they can number records differently. Even `ORDER BY id` is insufficient if the **source table is being updated/inserted/deleted** between workers and restarts.
 
-Một mẫu cần tránh:
+An anti-pattern to avoid:
 
 ~~~sql
--- Mỗi worker tự đánh số trên bảng nguồn đang thay đổi.
+-- Each worker numbers rows independently over a mutating source table.
 SELECT *
 FROM (
     SELECT ROW_NUMBER() OVER (ORDER BY created_at) AS row_no,
@@ -129,18 +129,18 @@ WHERE row_no >= :from
   AND row_no <  :to;
 ~~~
 
-Vấn đề:
+Problems:
 
-- `created_at` có thể không duy nhất; hai bản ghi cùng timestamp không có thứ tự xác định nếu thiếu tie-break.
-- Bảng live có thể thay đổi giữa các truy vấn; row_no của bản ghi cũ có thể dịch chuyển.
-- `ROW_NUMBER()` phải tính trên một tập đủ lớn mỗi lần chạy; nhiều worker có thể lặp cùng chi phí sort/window.
-- Nếu điều kiện lọc hoặc source cutoff thay đổi trong lần restart, vùng `row_no` cũ không còn tương ứng tập đầu vào ban đầu.
+- `created_at` may not be unique; two records with identical timestamps have undefined relative order without a tie-breaker.
+- A live table can mutate between queries; an existing record's `row_no` can shift.
+- `ROW_NUMBER()` must scan and rank a large set on every execution; multiple workers repeat the same sort/window work.
+- If filter conditions or source cutoffs change on restart, old `row_no` ranges no longer correspond to the original input set.
 
-**Thiết kế an toàn hơn:** làm một bước **materialize snapshot/manifest** trước, ghi từng record với `row_no` duy nhất và bất biến vào staging; tất cả worker đọc chung staging snapshot đó. Thứ tự gán ordinal phải có tie-break là khóa duy nhất, chẳng hạn `ORDER BY event_time, id`.
+**Safer design:** run a **materialize snapshot/manifest** step first, writing each record with a unique, immutable `row_no` into staging; all workers read from that shared staging snapshot. Ordinal assignment must break ties with a unique key, such as `ORDER BY event_time, id`.
 
-## 6. Tạo bảng staging chứa row ordinal bất biến
+## 6. Building a Staging Table with Immutable Row Ordinals
 
-Ví dụ PostgreSQL. Bảng nguồn chứa giao dịch; bảng staging chứa **bản chụp dữ liệu cần xử lý của một batch logic**, cả ID lẫn giá trị nghiệp vụ:
+PostgreSQL example. The source table holds transactions; the staging table holds a **snapshot of data to process for one logical batch**, including both IDs and business values:
 
 ~~~sql
 CREATE TABLE inbound_order (
@@ -166,7 +166,7 @@ CREATE TABLE normalized_order (
 );
 ~~~
 
-Một lần **chuẩn bị input** độc lập chụp tập hàng vào staging:
+An independent **input preparation** step captures the row set into staging:
 
 ~~~sql
 INSERT INTO staged_order(batch_key, row_no, source_id, gross_total)
@@ -178,15 +178,15 @@ FROM inbound_order
 WHERE business_date = :business_date;
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- `id` là **primary key**, nên `ORDER BY id` xác định thứ tự duy nhất cho snapshot này.
-- Trong PostgreSQL, câu `INSERT ... SELECT` chạy với một snapshot MVCC nhất quán trong phạm vi statement. Dữ liệu đã được sao chép vào `staged_order` thì không phụ thuộc những update sau đó ở `inbound_order`, miễn là **không sửa staging của batch đang chạy**.
-- Không chạy lại câu `INSERT` trên cùng `batch_key` khi restart; unique constraints có thể bắt lỗi, nhưng quan trọng hơn là **tập snapshot phải giữ nguyên**.
-- Nếu dữ liệu có nhiều cột cần xử lý, hãy copy những cột đó hoặc lưu một **source version/snapshot ID** được bảo đảm bất biến. Chỉ lưu `source_id` rồi worker đọc lại giá trị biến động từ bảng live có thể phá tính nhất quán.
-- Khối lượng dữ liệu staging có chi phí lưu trữ/ghi/index. Đây là **đổi không gian lấy tính tái lập và khả năng chia đồng đều theo record count**.
+- `id` is the **primary key**, so `ORDER BY id` defines a unique order for this snapshot.
+- In PostgreSQL, `INSERT ... SELECT` executes under a single statement-consistent MVCC snapshot. Once copied into `staged_order`, the data is unaffected by subsequent updates to `inbound_order`, provided **nothing alters staging for the active batch**.
+- Do not re-run the `INSERT` for the same `batch_key` on restart; unique constraints may catch the error, but more importantly the **snapshot set must remain untouched**.
+- If records have multiple columns to process, copy those columns too or record a **source version/snapshot ID** guaranteed immutable. Storing only `source_id` and having workers re-read mutable columns from the live table breaks consistency.
+- Staging data carries storage/write/index cost. This is a **space trade-off for reproducibility and even splitting by record count**.
 
-Đếm số row **sau khi staging đã commit**:
+Count rows **after staging has committed**:
 
 ~~~sql
 SELECT COUNT(*) AS total_rows
@@ -194,15 +194,15 @@ FROM staged_order
 WHERE batch_key = :batch_key;
 ~~~
 
-Lưu `batchKey`, `totalRows` và phiên bản/cách tạo snapshot trong manifest/job parameters bền vững. Với job này, lấy `totalRows` lúc khởi chạy và **giữ cố định** trên các lần restart của cùng JobInstance. Đừng để mỗi worker tự tính lại COUNT trên nguồn đang thay đổi.
+Persist `batchKey`, `totalRows`, and snapshot version/metadata in a durable manifest or job parameters. For this job, capture `totalRows` at launch and **keep it fixed** across restarts of the same `JobInstance`. Never let workers recompute `COUNT` on a mutating source.
 
-### Trường hợp số dòng quá lớn
+### When Row Counts Are Very Large
 
-`ROW_NUMBER()` trên PostgreSQL trả `bigint`. Thuật toán mẫu ở phần sau sử dụng `long`, yêu cầu `1 <= totalRows < Long.MAX_VALUE` để có thể tạo cận `totalRows + 1`. Tập dữ liệu quá lớn hoặc cần mô tả cận tối đa bằng `Long.MAX_VALUE` phải chọn kiểu số/ràng buộc khác. Không âm thầm tràn `long` tại cận cuối.
+`ROW_NUMBER()` in PostgreSQL returns `bigint`. The sample algorithm below uses `long`, requiring `1 <= totalRows < Long.MAX_VALUE` so the bound `totalRows + 1` can be formed. Datasets exceeding that or needing `Long.MAX_VALUE` as an upper bound must choose a different numeric type or boundary representation. Never silently overflow `long` at the upper bound.
 
-## 7. RowOrdinalPartitioner cho Spring Batch 5.x
+## 7. RowOrdinalPartitioner for Spring Batch 5.x
 
-Một `Partitioner` nên chỉ phân chia **metadata đã chốt**, không tự quét bảng nguồn live trong mỗi lần worker khởi chạy. Lớp sau dùng Java 17+, nhận `totalRows` từ snapshot và sinh map `partitionName -> ExecutionContext`:
+A `Partitioner` should only split **finalized metadata**, never scan a live source table whenever workers start. The class below targets Java 17+, accepts `totalRows` from the snapshot, and produces `partitionName -> ExecutionContext`:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -251,7 +251,7 @@ public final class RowOrdinalPartitioner implements Partitioner {
 }
 ~~~
 
-**Ví dụ kết quả** với `totalRows = 10` và `gridSize = 3`:
+**Example output** for `totalRows = 10` and `gridSize = 3`:
 
 ~~~text
 partition0: fromRowInclusive=1, toRowExclusive=5
@@ -259,13 +259,13 @@ partition1: fromRowInclusive=5, toRowExclusive=9
 partition2: fromRowInclusive=9, toRowExclusive=11
 ~~~
 
-`LinkedHashMap` giúp tên partition được tạo có thứ tự dễ kiểm tra; runtime **không bảo đảm thứ tự các worker hoàn thành**. Tên `partition0`, `partition1` gắn với vùng ordinal cố định, nên phải giữ `totalRows`, `gridSize`, thuật toán và các tham số định danh ổn định trong một JobInstance, đặc biệt qua restart.
+`LinkedHashMap` keeps partition names in an easily inspected order; runtime **does not guarantee worker completion order**. Names `partition0`, `partition1` map to fixed ordinal slices, so keep `totalRows`, `gridSize`, algorithm, and identifying parameters stable within a `JobInstance`, especially across restarts.
 
-Với N = 1 và gridSize = 8, Partitioner trả một vùng `[1,2)`, không tạo bảy StepExecution rỗng. Với số partition nhiều hơn thread pool, worker được xếp lịch theo khả năng executor; số entry trong map **không phải** số thread chạy cùng lúc.
+With N = 1 and `gridSize = 8`, `Partitioner` returns one slice `[1,2)` instead of creating seven empty `StepExecution`s. When partitions outnumber pool threads, workers are scheduled according to executor capacity; map entry count **is not** the number of concurrent threads.
 
-## 8. Reader theo ordinal cho từng worker
+## 8. Ordinal Reader for Each Worker
 
-Worker chỉ được đọc những record có `row_no` nằm trong khoảng đã giao. Ví dụ dùng `JdbcPagingItemReader` của Spring Batch 5.x. Đường truy vấn có index/primary key `(batch_key, row_no)` và sắp theo một khóa **duy nhất trong batch**.
+Workers must read only records whose `row_no` falls inside the assigned interval. Example using Spring Batch 5.x `JdbcPagingItemReader`. The query path leverages primary key `(batch_key, row_no)` and sorts by a **batch-unique** key.
 
 ~~~java
 record StagedOrder(long rowNo, long sourceId, BigDecimal grossTotal) {}
@@ -304,18 +304,18 @@ JdbcPagingItemReader<StagedOrder> stagedOrderReader(
 }
 ~~~
 
-**Vì sao paging thay vì OFFSET theo worker?**
+**Why paging instead of per-worker OFFSET?**
 
-- Reader dùng khóa sắp xếp `row_no` và điều kiện vùng, thuận lợi cho cơ chế phân trang dựa trên sort key.
-- Truy vấn `WHERE batch_key = ? AND row_no BETWEEN ...` tận dụng index tương ứng, tránh bỏ qua lượng lớn dòng trước vùng được giao.
-- Trong mỗi partition, `row_no` ổn định và duy nhất, giúp reader có cơ sở phục hồi vị trí theo metadata.
-- Cấu hình `saveState(true)` có ý nghĩa khi input bất biến, tên ItemStream ổn định và JobRepository được lưu bền vững; nó **không tự cứu** một snapshot bị chỉnh sửa.
+- The reader uses sort key `row_no` and range predicates, aligning well with sort-key-based pagination.
+- `WHERE batch_key = ? AND row_no BETWEEN ...` uses the corresponding index, avoiding skipping huge numbers of preceding rows.
+- Within each partition, `row_no` is stable and unique, giving the reader a solid basis to restore position from metadata.
+- `saveState(true)` is meaningful when inputs are immutable, `ItemStream` names are stable, and `JobRepository` is durable; it **cannot rescue** a mutated snapshot.
 
-`@StepScope` tạo reader riêng theo **StepExecution**, không phải theo từng thread. Nhờ local partitioning có StepExecution riêng cho mỗi partition, các reader không chia sẻ cùng một state cursor. Nếu bật thêm multi-threaded step bên trong worker, phải đánh giá lại tính thread-safe và restart của chính reader.
+`@StepScope` creates a dedicated reader per **`StepExecution`**, not per thread. Because local partitioning gives each partition its own `StepExecution`, readers do not share state cursors. If you also enable multi-threaded steps inside a worker, re-evaluate thread safety and restartability of the reader itself.
 
-### Vì sao không dùng LIMIT/OFFSET trực tiếp?
+### Why Not Use LIMIT/OFFSET Directly?
 
-Một cách tưởng đơn giản là:
+A deceptively simple approach looks like:
 
 ~~~sql
 SELECT id, gross_total
@@ -324,11 +324,11 @@ ORDER BY id
 LIMIT :limit OFFSET :offset;
 ~~~
 
-Ở những offset rất lớn, nhiều hệ quản trị phải duyệt/bỏ qua số lượng hàng đáng kể trước khi trả dữ liệu, làm các worker phía sau chậm hơn. Nếu nguồn live chèn/xóa row, cùng `OFFSET` có thể trả record khác trong lần truy vấn hoặc restart. Ngay cả khi đã có snapshot, `OFFSET` lớn vẫn có thể gây chi phí lặp; dùng **ordinal được index** hoặc **keyset/range** phù hợp thường dễ kiểm soát hơn.
+At very large offsets, many database engines must scan and discard a substantial number of rows before returning results, slowing down later partitions. If the live source inserts/deletes rows, the same `OFFSET` can return different records across queries or restarts. Even on a snapshot, large `OFFSET`s still incur repeated scanning overhead; using **indexed ordinals** or **keyset/range** queries is usually easier to control.
 
-## 9. Processor và writer: output phải ghi lặp an toàn
+## 9. Processor and Writer: Outputs Must Be Replay-Safe
 
-Processor mẫu là **stateless**: cùng một `StagedOrder` hợp lệ cho cùng một kết quả, không sửa state chia sẻ hoặc gửi side effect ngoài transaction:
+The sample processor is **stateless**: the same valid `StagedOrder` yields the same result without mutating shared state or triggering out-of-band side effects:
 
 ~~~java
 @Bean
@@ -347,7 +347,7 @@ ItemProcessor<StagedOrder, NormalizedOrder> normalizeOrder() {
 }
 ~~~
 
-Writer dùng `(batch_key, source_id)` làm **khóa duy nhất**, vì row ordinal chỉ là vị trí trong snapshot, không phải khóa nghiệp vụ có thể sử dụng xuyên nhiều batch:
+The writer uses `(batch_key, source_id)` as its **unique key**, because row ordinal is merely a position inside a snapshot, not a business key reusable across batches:
 
 ~~~java
 @Bean
@@ -373,13 +373,13 @@ JdbcBatchItemWriter<NormalizedOrder> normalizedOrderWriter(
 }
 ~~~
 
-UPSERT cho phép cùng một record được xử lý lại mà không tạo thêm dòng kết quả. Tuy nhiên, **nếu input hoặc công thức thay đổi, UPSERT có thể ghi đè giá trị khác**. Do đó cần giữ snapshot và phiên bản quy tắc xử lý ổn định; khi có yêu cầu phát hiện conflict, lưu input version/hash hoặc dùng chính sách từ chối thay đổi ngoài dự kiến.
+UPSERT allows the same record to be re-processed without adding extra rows. However, **if the input or formula changes, UPSERT can overwrite with a different value**. Therefore keep snapshots and processing-rule versions stable; when conflict detection is required, store input versions/hashes or apply a policy rejecting unexpected changes.
 
-Nếu nghiệp vụ cần trừ tiền, gửi email hay publish event ngoài DB, không thể xem UPSERT ở bảng kết quả là đủ. Hãy dùng **idempotency key** tại hệ thống nhận hoặc **transactional outbox** để quản lý side effect không cùng transaction với kết quả.
+If business logic must debit funds, send emails, or publish external events, target-table UPSERT alone is not enough. Use **idempotency keys** at the receiving system or a **transactional outbox** to guard side effects outside the target transaction.
 
-## 10. Ghép vào local partitioning Step
+## 10. Wiring Into a Local Partitioning Step
 
-Worker xử lý theo chunk 200 item; manager tạo các StepExecution và điều phối qua `ThreadPoolTaskExecutor`. Ví dụ dùng Spring Batch 5.x/Java 17+ và giả định JobRepository, DataSource, PlatformTransactionManager đã được cấu hình:
+Workers process in chunks of 200 items; the manager creates `StepExecution`s and schedules them via `ThreadPoolTaskExecutor`. Example uses Spring Batch 5.x / Java 17+ and assumes `JobRepository`, `DataSource`, and `PlatformTransactionManager` are configured:
 
 ~~~java
 @Bean
@@ -442,73 +442,73 @@ Job rowJob(JobRepository jobRepository,
 }
 ~~~
 
-**Các giả định cần được thỏa trước khi chạy:**
+**Preconditions that must hold before running:**
 
-- Batch staging đã được tạo và **commit xong** trước khi `rowJob` bắt đầu.
-- JobParameters `batchKey` (String) và `totalRows` (Long) lấy từ chính batch staging đó, không thay đổi giữa các lần restart.
-- `totalRows > 0`; trường hợp đầu vào rỗng phải được xử lý bằng bước điều phối/no-op do ứng dụng định nghĩa.
-- Các bean reader, writer và Partitioner trong ví dụ là proxy `@StepScope`, nhận đúng ExecutionContext tại runtime.
-- `gridSize=4` yêu cầu tối đa bốn vùng hữu ích từ Partitioner; số worker đồng thời còn phụ thuộc thread pool và tài nguyên.
+- Staging batch has been created and **fully committed** before `rowJob` begins.
+- `JobParameters` `batchKey` (String) and `totalRows` (Long) come from that exact staging batch and do not change across restarts.
+- `totalRows > 0`; empty input must be handled by an application-defined orchestration/no-op branch.
+- Reader, writer, and `Partitioner` beans in the example are `@StepScope` proxies receiving the right `ExecutionContext` at runtime.
+- `gridSize=4` asks `Partitioner` for at most four useful slices; concurrent worker count still depends on the thread pool and resources.
 
-Các import đã được lược bớt để tập trung vào thiết kế; mã cần được ghép vào cấu hình Spring Boot/Spring Batch tương thích. Trong ứng dụng thực, job tạo snapshot có thể là một job chuẩn bị riêng, hoặc một bước bền vững **trước** manager; quan trọng là restart không tự tính lại ordinal cho cùng JobInstance.
+Imports are omitted to focus on design; integrate this code into compatible Spring Boot/Spring Batch configuration. In real applications, snapshot creation can be a separate preparation job or a durable step **preceding** the manager; crucially, restarts must never recompute ordinals for the same `JobInstance`.
 
-## 11. Chia theo dòng trong file: bẫy vật lý và logic
+## 11. Splitting Rows in Files: Physical and Logical Traps
 
-Với file text, cần phân biệt:
+For text files, distinguish:
 
 ~~~text
-Dòng vật lý trên đĩa: phân cách bằng LF hoặc CRLF
-Record logic: một phần tử mà parser trả về cho nghiệp vụ
-Ordinal: vị trí record sau khi tập input đã được chốt
-Byte offset: vị trí byte trong file; không đồng nghĩa record index
+Physical line on disk: delimited by LF or CRLF
+Logical record: an element returned by the parser for business logic
+Ordinal: record position after the input set is finalized
+Byte offset: byte position in the file; not synonymous with record index
 ~~~
 
-Ví dụ CSV hợp lệ có một record chiếm nhiều dòng vật lý:
+Valid CSV example where one record spans multiple physical lines:
 
 ~~~csv
 order_id,customer_note,amount
-O-1,"giao sau 18:00",100.00
-O-2,"khách dặn:
-gọi điện trước",200.00
-O-3,"giao bình thường",300.00
+O-1,"deliver after 18:00",100.00
+O-2,"customer note:
+call ahead",200.00
+O-3,"standard delivery",300.00
 ~~~
 
-File có **năm dòng vật lý** nhưng chỉ có **ba record dữ liệu** sau header. Nếu chia file bằng cách đếm ký tự xuống dòng rồi đưa từ dòng vật lý 3 sang worker khác, worker đó có thể nhận phần giữa của record O-2 và parse sai.
+The file has **five physical lines** yet only **three data records** after the header. If you split the file by counting newline characters and hand physical line 3 onward to another worker, that worker receives the middle of record O-2 and fails to parse.
 
-Đối với **NDJSON** hoặc CSV đơn giản được hợp đồng dữ liệu bảo đảm mỗi record trên một dòng, có thể tạo manifest theo line index/byte offset; nhưng vẫn cần xét:
+For **NDJSON** or simple CSVs whose data contract guarantees one record per line, you can build a manifest by line index/byte offset, while still checking:
 
-- UTF-8 ký tự nhiều byte, BOM, CRLF/LF và file nén (gzip stream không dễ random seek).
-- Dòng cuối không có newline, file rỗng hoặc chỉ có header.
-- Dòng comment/blank có được coi là record không; parser bỏ qua thế nào.
-- File bất biến từ lúc xây index đến lúc worker đọc/restart.
-- Worker phải **dừng đúng cuối vùng**, không tự đọc qua các record được giao cho worker khác.
+- Multi-byte UTF-8 characters, BOM, CRLF/LF, and compressed files (gzip streams do not support easy random seeking).
+- Missing trailing newline, empty files, or header-only files.
+- Whether comment/blank lines count as records and how the parser skips them.
+- File immutability from index creation through worker reads/restarts.
+- Workers must **stop strictly at the end of their slice**, never reading past into records assigned to another worker.
 
-### Hai chiến lược thực tế cho file lớn
+### Two Practical Strategies for Large Files
 
-**A. Tách file thành các shard bất biến:** một bước chuẩn bị đọc file bằng parser đúng định dạng, ghi các file con theo **record boundary**, tạo manifest với `fileId`, `recordCount`, checksum/version. Sau đó dùng một file/partition. Cách này tốn I/O và disk staging nhưng đơn giản, dễ restart và dễ test.
+**A. Split the file into immutable shards:** a preparation step reads the file with a format-aware parser, writes child files aligned on **record boundaries**, and creates a manifest with `fileId`, `recordCount`, and checksum/version. Then run one file per partition. This costs extra I/O and staging disk space, but is simple, easy to restart, and easy to test.
 
-**B. Tạo record-offset index:** bước chuẩn bị dùng parser biết chính xác điểm bắt đầu/kết thúc record, lưu offset phù hợp; worker có custom reader seek tới vị trí đã định rồi dừng ở cuối vùng. Cần kiểm thử kỹ encoding, file codec, restart, cùng chi phí lưu index. Không thể dùng `RandomAccessFile.seek()` theo số thứ tự dòng nếu chưa có offset.
+**B. Build a record-offset index:** a preparation step uses a parser that tracks exact record start/end positions and stores offsets; workers use a custom reader that seeks to the starting offset and stops at the slice end. Thoroughly test encoding, codecs, restarts, and index storage cost. You cannot call `RandomAccessFile.seek()` by line ordinal without precomputed offsets.
 
-### Tại sao chỉ dùng FlatFileItemReader.linesToSkip không đủ?
+### Why FlatFileItemReader.linesToSkip Alone Is Not Enough
 
-`linesToSkip(n)` thường phục vụ **bỏ header hoặc dòng đầu của một tài nguyên**; nó không tự đảm bảo giới hạn “chỉ đọc tới record K rồi dừng”, cũng không giải quyết chuẩn CSV có embedded newline. Mỗi worker dùng cùng một file và bỏ qua N dòng đầu còn có thể tốn I/O tỷ lệ với phần cần bỏ qua. Nếu phải chia nội file, hãy thiết kế reader theo **record index/bounds** hoặc tiền xử lý thành shard rồi kiểm thử toàn vẹn.
+`linesToSkip(n)` is intended for **skipping headers or leading lines of a resource**; it does not enforce "read only up to record K and stop", nor does it handle standard CSVs with embedded newlines. Having every worker open the same file and skip the first N lines also wastes I/O proportional to the skipped prefix. If you must split inside a file, design a reader around **record index/bounds** or pre-shard the file and test end-to-end integrity.
 
-## 12. Khi nào chia theo ordinal tốt hơn theo khóa chính?
+## 12. When Is Ordinal Partitioning Better Than Primary-Key Partitioning?
 
-| Tình huống | Ordinal row partitioning | PK range partitioning |
+| Scenario | Ordinal Row Partitioning | PK Range Partitioning |
 | --- | --- | --- |
-| PK thưa, ID có khoảng trống lớn | Có thể cân bằng **số record** khi staging dày từ 1..N | Chia độ rộng ID có thể tạo nhiều vùng gần rỗng |
-| PK tuần tự, index tốt, nguồn đã chốt | Cần thêm chi phí gán/staging ordinal | Có thể đọc trực tiếp theo range tiết kiệm chuẩn bị |
-| Nguồn kết hợp nhiều bảng/file | Manifest/ordinal chung dễ quản lý vùng record | Không phải nguồn nào cũng có PK cùng kiểu |
-| Worker xử lý không đều theo record | Cân đều số record nhưng vẫn có skew **chi phí** | Cũng có thể lệch do dữ liệu/chi phí |
-| Dữ liệu nguồn thường xuyên thay đổi | Cần snapshot bất biến hoặc staging | Cũng cần snapshot/cutoff hợp lệ |
-| Yêu cầu restart chính xác | Ordinal ổn định giúp xác định vùng và kiểm thử độ phủ | PK range ổn định cũng hỗ trợ nếu nguồn phù hợp |
+| Sparse PKs, large ID gaps | Balances **record count** when staging is dense 1..N | Equal ID width can leave many near-empty slices |
+| Sequential PK, good index, pinned source | Adds staging/ordinal assignment cost | Can read directly by range, skipping preparation |
+| Input combines multiple tables/files | Unified manifest/ordinal simplifies record slicing | Not all sources share compatible PK types |
+| Uneven per-record worker cost | Balances record count, still suffers **cost skew** | Also prone to data/cost skew |
+| Frequently mutating source data | Requires immutable snapshot or staging | Also requires valid snapshot/cutoff |
+| Strict restart requirements | Stable ordinals help identify slices and test coverage | Stable PK ranges also work if source permits |
 
-Ordinal hữu ích nhất khi muốn chia **số lượng record gần đều**, đặc biệt khi khóa tự nhiên thưa hoặc không phù hợp để tính khoảng. Nhưng để làm được vậy, ta phải trả chi phí tạo và lưu bản snapshot/ordinal. Nếu có sẵn nguồn ổn định với PK tốt, chia khoảng PK có thể nhanh hơn vì tránh bước staging.
+Ordinals shine when you want to split **roughly equal record counts**, especially when natural keys are sparse or unsuitable for numeric intervals. In exchange, you pay the cost of creating and storing the snapshot/ordinals. When you already have a stable source with a good PK, PK-range partitioning can be faster because it avoids staging.
 
-### Chiến lược round-robin bằng modulo
+### Modulo Round-Robin Strategy
 
-Một biến thể dùng `MOD(row_no - 1, P) = partitionIndex` để phân bổ record xen kẽ:
+A variant uses `MOD(row_no - 1, P) = partitionIndex` to interleave records:
 
 ~~~text
 P = 3
@@ -517,86 +517,86 @@ worker 1: row 2, 5, 8, ...
 worker 2: row 3, 6, 9, ...
 ~~~
 
-Modulo có thể phân tán chi phí nếu record nặng tập trung liền nhau, nhưng đổi lại:
+Modulo can spread out clusters of expensive records, at a price:
 
-- SQL modulo có thể không tận dụng range scan/index như `[from, to)`, tùy DB và thiết kế dữ liệu.
-- `P` và quy tắc phân bổ phải ổn định khi restart; đổi P sẽ thay owner của rất nhiều record.
-- Mỗi worker có thể quét nhiều vùng dữ liệu hoặc gây random I/O.
-- Nếu processor cần thứ tự liên tục theo một khóa nghiệp vụ, round-robin có thể phá ràng buộc đó.
+- SQL modulo may not use range scans/indexes as effectively as `[from, to)`, depending on DB and schema.
+- `P` and the assignment rule must stay fixed on restart; changing `P` reassigns huge numbers of records.
+- Each worker may scan across the entire dataset or induce random I/O.
+- If the processor expects contiguous ordering by a business key, round-robin breaks that locality.
 
-Không lựa chọn modulo chỉ vì trông phân bố đều; cần đo truy vấn và chi phí thực.
+Never pick modulo just because it looks evenly distributed; benchmark queries and actual runtime cost.
 
-## 13. Cân bằng theo số bản ghi chưa chắc cân bằng thời gian
+## 13. Balancing Record Count Does Not Guarantee Balanced Time
 
-Cho hai partition đều có 100.000 record:
+Suppose two partitions both contain 100,000 records:
 
-- Vùng A gồm giao dịch đơn giản, mỗi item cần 1 ms.
-- Vùng B gồm giao dịch phải gọi service ngoài, mỗi item cần 50 ms.
+- Slice A has simple transactions taking 1 ms each.
+- Slice B has transactions calling an external service taking 50 ms each.
 
-Hai vùng có row count bằng nhau nhưng thời gian xử lý có thể chênh lệch rất lớn. Tổng thời gian job thường bị chi phối bởi **worker/partition chậm nhất**, cộng overhead và tranh chấp tài nguyên.
+Both slices have equal row counts, yet their runtimes differ drastically. Total job duration is usually dictated by the **slowest worker/partition**, plus overhead and resource contention.
 
-Các chiến lược giảm skew:
+Skew-reduction strategies:
 
-1. **Tạo nhiều partition nhỏ hơn số thread:** ví dụ 32 vùng cho pool 4 thread. Khi một worker hoàn thành vùng ngắn, nó có thể xử lý vùng còn lại.
-2. **Chia theo ước lượng chi phí:** manifest của mỗi record/nhóm lưu loại nghiệp vụ, số field, size hoặc thời gian xử lý lịch sử; cân bằng **expected work** thay vì chỉ COUNT(*).
-3. **Nhóm theo business key:** khi record cùng tài khoản phải xử lý tuần tự, phân nhóm theo account/tenant thay vì cắt ngẫu nhiên theo ordinal.
-4. **Dùng loại nguồn phù hợp:** dữ liệu có key ổn định và query range nhanh có thể dùng PK range; file lớn có thể tiền-shard; sự kiện liên tục cần cơ chế streaming/claim riêng.
+1. **Create more small partitions than threads:** e.g., 32 slices for a 4-thread pool. When a worker finishes a short slice, it picks up remaining work.
+2. **Split by estimated cost:** store transaction type, field count, byte size, or historical runtime per record/group in the manifest; balance **expected work** instead of raw `COUNT(*)`.
+3. **Group by business key:** when records for the same account must be processed sequentially, partition by account/tenant instead of cutting arbitrarily by ordinal.
+4. **Match strategy to source type:** stable keys with fast range queries suit PK ranges; huge files suit pre-sharding; continuous streams need dedicated streaming/claim mechanisms.
 
-Tăng concurrency vô hạn không xử lý được skew hoặc database lock. Cần đo thời gian từng partition, CPU, heap, DB connection pool, I/O và lock wait.
+Adding threads endlessly does not solve skew or database locks. Measure per-partition runtime, CPU, heap, DB connection pool, I/O, and lock waits.
 
-## 14. Thread safety, transaction và StepExecution
+## 14. Thread Safety, Transactions, and StepExecution
 
-Row partitioning thường cho mỗi worker một **StepExecution** và một reader riêng qua `@StepScope`. Tuy vậy, processor/writer singleton hoặc service dùng chung vẫn có thể bị nhiều worker gọi đồng thời.
+Row partitioning normally gives each worker its own **`StepExecution`** and its own reader via `@StepScope`. Even so, singleton processors/writers or shared services can still be called concurrently by multiple workers.
 
-| Thành phần | Nguyên tắc | Rủi ro cần thử |
+| Component | Principle | Risk to Test |
 | --- | --- | --- |
-| Partitioner | Tính bounds từ `totalRows` bất biến, không cập nhật dữ liệu nguồn | Tên/biên thay đổi giữa các lần restart |
-| Reader | `@StepScope`, sắp xếp ổn định, đọc đúng range | State cursor/paging bị chia sẻ hoặc đọc quá biên |
-| Processor | Stateless, deterministic hoặc dependency thread-safe | Shared counter/cache, gọi API ngoài transaction |
-| Writer | Transactional, unique business key, idempotency | Ghi trùng khi retry, update cạnh tranh |
-| JobRepository | Bền vững, StepExecution và ExecutionContext riêng | Metadata sai/mất khi worker fail |
-| DB pool | Dự phòng connection cho worker, metadata và tác vụ khác | Connection starvation/timeout |
-| Snapshot | Bất biến, version/tổng số row đã chốt | Record dịch ordinal, checkpoint không còn phù hợp |
+| `Partitioner` | Computes bounds from immutable `totalRows`; never mutates source data | Names/bounds shifting across restarts |
+| Reader | `@StepScope`, deterministic ordering, reads exact range | Shared cursor/paging state or reading past bounds |
+| Processor | Stateless, deterministic, or thread-safe dependencies | Shared counters/caches, external API calls outside transactions |
+| Writer | Transactional, unique business keys, idempotency | Duplicate writes on retry, concurrent update conflicts |
+| `JobRepository` | Durable, isolated `StepExecution` and `ExecutionContext` | Lost/corrupted metadata on worker failure |
+| DB pool | Headroom for workers, metadata, and concurrent workloads | Connection starvation/timeouts |
+| Snapshot | Immutable, pinned version/row count | Shifted ordinals invalidating checkpoints |
 
-**Không đồng nhất “một record được đọc đúng một lần trong kế hoạch” với “processor chỉ được gọi một lần”.** Spring Batch có thể gọi lại processor sau lỗi/rollback/retry; job restart có thể đọc lại một phần công việc. Tính đúng đắn nằm ở **tác động cuối cùng của hệ thống**, không phải số lời gọi Java.
+**Do not equate "each record is read once in the plan" with "processor is called only once".** Spring Batch may invoke the processor again after errors/rollbacks/retries; job restarts may re-read part of the slice. Correctness lives in the **final system state**, not the Java invocation count.
 
-Nếu một worker có chunk size 200, 50.000 record trong partition tương ứng khoảng 250 chunk thành công lý tưởng; commitCount thực tế có thể khác do metadata, rollback, skip, retry và chunk cuối. Không gán trực tiếp “một partition = một transaction”.
+If a worker uses chunk size 200, 50,000 records in a partition correspond to roughly 250 successful chunks in the ideal case; actual `commitCount` may vary due to metadata, rollbacks, skips, retries, and trailing partial chunks. Never equate "one partition = one transaction".
 
-## 15. Restart và rủi ro khi ordinal thay đổi
+## 15. Restarts and the Risk of Shifting Ordinals
 
-Khi job thất bại, Spring Batch dùng `JobRepository` để đánh giá `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`. Với partitioning, các partition đã COMPLETED thường không cần chạy lại theo hợp đồng step/restart; phần chưa hoàn tất tiếp tục dựa trên metadata và trạng thái reader tương ứng.
+When a job fails, Spring Batch consults `JobRepository` to evaluate `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext`. With partitioning, `COMPLETED` partitions are typically skipped per step/restart rules, while incomplete ones resume based on metadata and reader state.
 
-Để restart có ý nghĩa:
+For restarts to be sound:
 
-1. **Giữ JobParameters định danh** (`batchKey`, `totalRows`, snapshot/version) và tên partition.
-2. **Giữ nguyên bảng staging** cùng tất cả row_no đã gán; không tính lại `ROW_NUMBER` trên nguồn live.
-3. **Không đổi gridSize/thuật toán phân vùng** giữa các lần restart nếu điều đó đổi ánh xạ tên partition → khoảng row.
-4. **Reader state** phải dùng đúng tên và input bất biến để checkpoint có thể áp dụng lại.
-5. **Writer idempotent**, hoặc có đối soát và cơ chế bù; đừng phụ thuộc vào giả định “mỗi item đúng một lần” qua mọi hệ thống.
+1. **Keep identifying `JobParameters`** (`batchKey`, `totalRows`, snapshot/version) and partition names unchanged.
+2. **Keep the staging table intact** with all assigned `row_no` values; never recompute `ROW_NUMBER` over a live source.
+3. **Never alter `gridSize`/splitting logic** across restarts if it changes the partition name → row range mapping.
+4. **Reader state** must use the same stream name and immutable input so checkpoints remain valid.
+5. **Idempotent writers**, or reconciliation plus compensation; never rely on an "exactly-once item execution" assumption across external systems.
 
-### Ví dụ lỗi sau commit một phần
+### Example of Failure After Partial Commits
 
 ~~~text
 partition1: [2501, 5001), chunk size 200
 
-chunk 1..8: đã commit 1.600 item
-chunk 9: lỗi DB, transaction rollback
+chunk 1..8: 1,600 items committed
+chunk 9: DB error, transaction rolled back
 StepExecution partition1: FAILED
 
-Restart cùng JobInstance:
-- dùng lại row_no và bounds của partition1
-- tiếp tục theo reader checkpoint đã lưu, hoặc replay phần cần thiết
-- writer không nhân đôi kết quả có cùng (batch_key, source_id)
-- đối soát đủ row_no 2501..5000 và business value
+Restart with the same JobInstance:
+- reuse row_no and bounds of partition1
+- resume from saved reader checkpoint, or replay the required portion
+- writer does not duplicate outputs with the same (batch_key, source_id)
+- reconcile all row_no 2501..5000 and business values
 ~~~
 
-Đây là ví dụ khái niệm, không hứa rằng mọi implementation luôn resume ở đúng item thứ 1.601. Vị trí thực tế phụ thuộc reader, transaction, cách lưu ExecutionContext và trạng thái từng chunk. Kiểm chứng bằng test failure injection trên đúng DB/reader của ứng dụng.
+This is a conceptual illustration, not a guarantee that every implementation always resumes at exact item 1,601. The exact resume point depends on the reader, transactions, `ExecutionContext` persistence, and chunk states. Verify via failure-injection tests against your application's actual DB and reader.
 
-Nếu một partition báo STARTED nhưng worker không còn sống sau sự cố, cần xác định trạng thái thực tế trước khi kích hoạt lại; không sửa trực tiếp bảng metadata của Spring Batch để ép COMPLETED nếu chưa đối soát.
+If a partition reports `STARTED` while its worker is dead after a crash, determine its real state before re-triggering; never manually edit Spring Batch metadata tables to force `COMPLETED` without reconciliation.
 
-## 16. Unit test toán học cho Partitioner
+## 16. Mathematical Unit Tests for Partitioner
 
-Vì `RowOrdinalPartitioner` không phụ thuộc Spring context và DB, có thể kiểm thử trực tiếp JUnit 5:
+Because `RowOrdinalPartitioner` has no Spring context or DB dependencies, it can be unit-tested directly with JUnit 5:
 
 ~~~java
 @Test
@@ -643,7 +643,7 @@ void rejectsInvalidDomain() {
 }
 ~~~
 
-**Property-based testing** có thể tạo nhiều bộ `(N, gridSize)` ngẫu nhiên nhỏ và kiểm tra: mọi `row_no` từ 1 đến N thuộc đúng một khoảng, không khoảng rỗng, điểm đầu/cuối đúng và số partition không vượt `min(N, gridSize)`. Với N nhỏ, có thể đếm trực tiếp mỗi ordinal được bao nhiêu khoảng chứa:
+**Property-based testing** can generate many small random `(N, gridSize)` pairs and verify: every `row_no` from 1 to N belongs to exactly one interval, no interval is empty, start/end endpoints match, and partition count never exceeds `min(N, gridSize)`. For small N, directly count how many intervals contain each ordinal:
 
 ~~~java
 for (long rowNo = 1; rowNo <= totalRows; rowNo++) {
@@ -656,30 +656,30 @@ for (long rowNo = 1; rowNo <= totalRows; rowNo++) {
 }
 ~~~
 
-Đoạn property này chỉ nên chạy trên **miền nhỏ** trong unit test, không phải lặp tới hàng tỷ row. Nó xác minh thuật toán chia; dữ liệu đầu ra đúng hay không vẫn cần integration test.
+Run this property check only on **small domains** in unit tests, not across billions of rows. It verifies the splitting algorithm; verifying real output data still requires integration tests.
 
-## 17. Integration test: dữ liệu thưa, đồng thời và đối soát
+## 17. Integration Tests: Sparse Data, Concurrency, and Reconciliation
 
-Hãy dùng database thử nghiệm tương đương production (ví dụ PostgreSQL qua Testcontainers), tạo nguồn có ID thưa:
+Use a production-equivalent test database (such as PostgreSQL via Testcontainers) and load a source with sparse IDs:
 
 ~~~text
 source_id:  3, 9, 17, 100, 101, 7000, 9000, 20000, 20002, 55000
 row_no:    1, 2,  3,   4,   5,    6,    7,     8,     9,    10
 ~~~
 
-Lần thử:
+Test run:
 
-1. Materialize đúng 10 record vào staging theo `ORDER BY source_id`, xác nhận ordinal 1..10 liên tiếp.
-2. Khởi chạy `rowJob` với `totalRows=10`, `gridSize=3`, pool ít nhất hai thread; log `partitionName`, `StepExecutionId`, `from/to`.
-3. Kiểm tra các worker đọc đúng ba khoảng `[1,5)`, `[5,9)`, `[9,11)`; nếu không có filter/skip, kết quả có **đúng 10 source_id** với giá trị chuẩn hóa kỳ vọng.
-4. Inject lỗi tạm thời ở writer khi một số chunk đã commit; xác minh rollback/restart không nhân đôi khóa và tất cả dữ liệu cuối đúng.
-5. Cố sửa staging cùng `batchKey` trong môi trường test; quy trình bảo vệ snapshot phải phát hiện vi phạm thay vì âm thầm tiếp tục.
-6. Thử `gridSize=1, 3, 16`; đầu ra phải giống nhau, dù số partition và thời gian thực thi khác.
+1. Materialize exactly 10 records into staging ordered by `source_id`, verifying contiguous ordinals 1..10.
+2. Launch `rowJob` with `totalRows=10`, `gridSize=3`, and a pool of at least two threads; log `partitionName`, `StepExecutionId`, and `from/to`.
+3. Verify workers read the exact three intervals `[1,5)`, `[5,9)`, `[9,11)`; assuming no filters/skips, outputs contain **all 10 `source_id`s** with expected normalized values.
+4. Inject a transient writer error after some chunks commit; verify rollback/restart creates no duplicate keys and all final outputs are accurate.
+5. Attempt to mutate staging under the same `batchKey` in a test; snapshot protection must catch the violation rather than silently proceeding.
+6. Test `gridSize=1, 3, 16`; outputs must be identical even though partition counts and runtimes differ.
 
-Ví dụ truy vấn đối soát từ staging sang kết quả:
+Example SQL queries reconciling staging to target:
 
 ~~~sql
--- Những row nguồn được kỳ vọng nhưng chưa có output.
+-- Source rows expected but missing from output.
 SELECT s.row_no, s.source_id
 FROM staged_order AS s
 LEFT JOIN normalized_order AS n
@@ -688,7 +688,7 @@ LEFT JOIN normalized_order AS n
 WHERE s.batch_key = :batch_key
   AND n.source_id IS NULL;
 
--- Output không có record nguồn tương ứng.
+-- Output rows without a corresponding source record.
 SELECT n.source_id
 FROM normalized_order AS n
 LEFT JOIN staged_order AS s
@@ -698,72 +698,72 @@ WHERE n.batch_key = :batch_key
   AND s.source_id IS NULL;
 ~~~
 
-Ngoài so sánh tập khóa, hãy so sánh `net_total` với công thức nghiệp vụ, thống kê **readCount/writeCount/filterCount/skipCount/rollbackCount**, và các side effect nếu có. Khi nghiệp vụ cho phép filter/skip, cần xây tập output **kỳ vọng** theo chính sách ấy; không thể mặc định tổng row đích luôn bằng row nguồn.
+In addition to key sets, verify `net_total` against business formulas, check **`readCount`/`writeCount`/`filterCount`/`skipCount`/`rollbackCount`**, and inspect any external side effects. When business rules allow filtering/skipping, build the **expected** output set under that policy; never assume target row count always equals source row count.
 
-## 18. Đo nút thắt và chọn kích thước partition
+## 18. Measuring Bottlenecks and Choosing Partition Size
 
-Chia theo ordinal cân đều **số record được giao**, nhưng không tự động chia đều tải CPU, kích thước dữ liệu hay số lần I/O. Một thí nghiệm nên giữ cùng snapshot và thay đổi số partition, số worker cùng chunk size một cách có kiểm soát:
+Ordinal splitting balances **assigned record count**, yet does not automatically balance CPU load, byte size, or I/O count. A benchmark should hold the same snapshot fixed while varying partition count, worker count, and chunk size systematically:
 
-| Thử nghiệm | `gridSize` | Worker pool | Chunk size | Điều cần đo |
+| Experiment | `gridSize` | Worker Pool | Chunk Size | What to Measure |
 | --- | --- | --- | --- | --- |
 | A | 1 | 1 | 200 | Baseline throughput, commit latency |
-| B | 4 | 2 | 200 | Có đạt overlap thực, DB pool có chờ? |
-| C | 4 | 4 | 200 | CPU, I/O, DB lock và throughput |
-| D | 16 | 4 | 200 | Partition nhỏ có giảm skew hay thêm overhead? |
-| E | 16 | 8 | 200 | Giới hạn DB/JobRepository và GC |
-| F | 16 | 4 | 500 | Commit overhead so với rollback/memory |
+| B | 4 | 2 | 200 | Real overlap achieved, DB pool contention |
+| C | 4 | 4 | 200 | CPU, I/O, DB locks, and throughput |
+| D | 16 | 4 | 200 | Do smaller partitions cut skew or add overhead? |
+| E | 16 | 8 | 200 | DB/`JobRepository` limits and GC |
+| F | 16 | 4 | 500 | Commit overhead vs. rollback/memory |
 
-Theo dõi:
+Monitor:
 
-- **Per partition:** số dòng được giao, read/write/filter/skip, commit/rollback, duration và tốc độ item/giây.
-- **Per executor:** active threads, queue depth, rejection, thời gian chờ lịch.
+- **Per partition:** assigned rows, read/write/filter/skip, commit/rollback, duration, and items/sec.
+- **Per executor:** active threads, queue depth, rejections, scheduling wait time.
 - **Per DB:** query plan/index scan, page latency, connection wait, lock wait, transaction duration.
-- **Per JVM:** CPU, heap, allocation, GC pause, thread contention.
-- **Snapshot stage:** thời gian tạo và dung lượng staging, chi phí dọn dữ liệu khi job hoàn tất/qua retention.
+- **Per JVM:** CPU, heap, allocation, GC pauses, thread contention.
+- **Snapshot stage:** build duration and staging storage footprint, plus cleanup cost once the job finishes or expires retention.
 
-**Chi phí chuẩn bị snapshot phải được tính vào tổng thời gian pipeline.** Nếu việc materialize ordinal mất 20 phút nhưng tiết kiệm chỉ 5 phút xử lý, chia theo ordinal không mang lại lợi ích tổng thể. Trong một workload đã có PK index tốt, chia theo khoảng khóa có thể ít overhead hơn. Nếu một DB khác cần đọc snapshot của PostgreSQL, chi phí vận chuyển dữ liệu staging cũng có thể đáng kể.
+**Snapshot preparation cost must be included in total pipeline time.** If materializing ordinals takes 20 minutes only to save 5 minutes of processing, ordinal partitioning yields no net win. In a workload with a solid PK index, PK-range partitioning may have lower overhead. If another database must read a PostgreSQL snapshot, transferring staging data can also carry significant cost.
 
-Với workload có 1,2 triệu record, `chunk(200)` tương đương khoảng 6.000 chunk dữ liệu thành công lý tưởng trên toàn job (nếu không filter/skip); số commit thật có thể khác bởi chunk cuối, retry, rollback và metadata. Tăng số worker làm chi phí đồng thời lên DB cao hơn; cần dành connection cho các tác vụ khác.
+With 1.2 million records and `chunk(200)`, there are roughly 6,000 ideal data chunks across the job (barring filters/skips); actual commits differ due to partial trailing chunks, retries, rollbacks, and metadata. Raising worker count increases concurrent DB load; reserve connection headroom for other workloads.
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Record ở ranh giới xuất hiện hai lần | Worker dùng `<= to` thay vì `< to` | Thống nhất `[from,to)`, test off-by-one |
-| Thiếu record đầu/cuối | Row index bắt đầu 0 nhưng Partitioner bắt đầu 1, hoặc cận cuối tính sai | Chốt 1-based ordinal, kiểm tra N+1 |
-| Cùng một source_id có hai ordinal | Snapshot truy vấn bị lặp do join nhiều-một | Unique constraint `(batch_key,source_id)`, xác định record logic |
-| Restart sau khi source thêm hàng bị thiếu/trùng | Row number được tính lại trên nguồn live | Stage snapshot bất biến và reuse khi restart |
-| Worker vùng cuối chậm khi dùng OFFSET | DB phải bỏ qua lượng lớn hàng | Dùng ordinal có index hoặc PK/keyset range |
-| Chia đều row nhưng một partition rất chậm | Cost/item khác nhau hoặc lock/I/O tập trung | Tăng số vùng nhỏ hoặc cân bằng theo estimated cost |
-| File CSV bị cắt giữa record | Nhầm newline vật lý với record boundary | Pre-shard bằng parser hoặc xây record-offset index |
-| Reader restart sai vị trí | Input bị đổi, sort key không duy nhất, state name thay đổi | Snapshot ổn định, khóa sắp xếp duy nhất, kiểm thử recovery |
-| Tăng thread nhưng throughput giảm | DB pool thiếu, nhiều lock, GC/I/O saturation | Đo bottleneck rồi giảm/tối ưu concurrency |
-| Job báo COMPLETED nhưng số liệu sai | Processor/writer race hoặc skip/filter ngoài dự kiến | Đối soát record ID và business value |
-| `totalRows=0` gây lỗi | Job chưa định nghĩa nhánh empty input | Preflight COUNT và no-op rõ ràng |
-| Overflow khi `N + 1` | Không validate miền `long` | Giới hạn N, `Math.addExact` hoặc dùng representation khác |
+| Boundary record appears twice | Worker uses `<= to` instead of `< to` | Standardize on `[from,to)` and test off-by-one |
+| First or last record missing | 0-based row index vs. 1-based `Partitioner`, or wrong upper bound | Lock in 1-based ordinals and verify N+1 |
+| Same `source_id` gets two ordinals | Snapshot query duplicated rows via many-to-one join | Enforce unique `(batch_key,source_id)` and define logical records |
+| Restart after source inserts misses/duplicates rows | `ROW_NUMBER` recomputed over live source | Stage an immutable snapshot and reuse it on restart |
+| Tail worker slows down under `OFFSET` | DB scans and discards huge row prefixes | Use indexed ordinals or PK/keyset ranges |
+| Equal row counts yet one partition drags | Heterogeneous item cost or concentrated lock/I/O | Use more smaller slices or balance by estimated cost |
+| CSV file split mid-record | Confused physical newlines with record boundaries | Pre-shard with a parser or build a record-offset index |
+| Reader restarts at wrong position | Input changed, non-unique sort key, or stream name shifted | Pin snapshot, use unique sort key, test recovery |
+| Adding threads reduces throughput | Exhausted DB pool, locks, or GC/I/O saturation | Measure bottleneck, then reduce or tune concurrency |
+| Job reports `COMPLETED` with wrong numbers | Processor/writer race or unexpected skips/filters | Reconcile record IDs and business values |
+| `totalRows=0` throws error | Job lacks an empty-input branch | Preflight `COUNT` and handle explicit no-op |
+| Overflow on `N + 1` | Unvalidated `long` domain | Bound N, use `Math.addExact`, or switch representation |
 
-## 20. Bài thực hành cuối bài và checklist
+## 20. End-of-Lesson Lab and Checklist
 
-**Bài thực hành:** chuẩn bị snapshot gồm 100.000 bản ghi có source ID thưa, 10% bản ghi nặng gấp nhiều lần số còn lại. Cấu hình `RowOrdinalPartitioner`, `JdbcPagingItemReader` và writer idempotent; chạy thử trên cùng staging với `gridSize=1,4,16` và pool `1,2,4`.
+**Practice lab:** prepare a snapshot of 100,000 records with sparse source IDs where 10% of records are many times heavier than the rest. Configure `RowOrdinalPartitioner`, `JdbcPagingItemReader`, and an idempotent writer; run on the same staging table with `gridSize=1,4,16` and pool sizes `1,2,4`.
 
-Đầu ra yêu cầu:
+Required deliverables:
 
-1. Chứng minh bằng unit test mọi ordinal thuộc đúng một partition, kể cả khi `gridSize > N` hoặc `N` không chia hết.
-2. Chứng minh bằng integration test mọi business key hợp lệ có kết quả đúng, không bị bỏ sót hay nhân đôi.
-3. Tạo lỗi writer sau một số chunk đã commit; restart cùng JobInstance và đối soát đầu ra.
-4. Thử một phiên bản sai có `ROW_NUMBER()` tính lại trên nguồn thay đổi và giải thích rủi ro mà snapshot tránh được.
-5. Ghi số liệu per partition, CPU, DB wait, throughput và tổng chi phí snapshot để quyết định chia theo ordinal hay theo PK.
+1. Prove via unit tests that every ordinal belongs to exactly one partition, even when `gridSize > N` or `N` is indivisible.
+2. Prove via integration tests that every valid business key produces the right result with zero omissions or duplicates.
+3. Inject a writer failure after several chunks commit; restart the same `JobInstance` and reconcile outputs.
+4. Test a buggy variant that recomputes `ROW_NUMBER()` over a mutating source and explain the risks prevented by snapshots.
+5. Record per-partition metrics, CPU, DB wait, throughput, and total snapshot cost to decide between ordinal and PK partitioning.
 
-Checklist trước khi vận hành:
+Pre-operations checklist:
 
-- [ ] Định nghĩa rõ **record logic**; không dùng số dòng vật lý tùy tiện với CSV có quoted newline.
-- [ ] Có snapshot/manifest bất biến, sort key duy nhất, `row_no` liên tiếp từ 1 tới N.
-- [ ] Chốt `batchKey`, `totalRows`, tên partition, `gridSize` và chính sách restart.
-- [ ] Dùng ranh giới `[fromRowInclusive, toRowExclusive)` đồng nhất ở Partitioner và reader.
-- [ ] Reader thuộc `@StepScope`, phân trang theo sort key ổn định; các dependency dùng chung thread-safe.
-- [ ] Writer có transaction và idempotency theo business key; mọi side effect ngoài DB được bảo vệ.
-- [ ] Có test dữ liệu thưa, trường hợp N nhỏ, biên cuối, rollback, restart và thay đổi snapshot bị cấm.
-- [ ] Có metric per partition, executor queue, DB pool, I/O, thời gian chuẩn bị snapshot và worker chậm nhất.
-- [ ] Chọn số partition, chunk size và thread pool từ dữ liệu thực; không mặc định nhiều thread luôn nhanh hơn.
+- [ ] Clearly define **logical records**; never split arbitrarily by physical line count on CSVs with quoted newlines.
+- [ ] Maintain an immutable snapshot/manifest, unique sort key, and contiguous `row_no` from 1 to N.
+- [ ] Pin `batchKey`, `totalRows`, partition names, `gridSize`, and restart policy.
+- [ ] Use `[fromRowInclusive, toRowExclusive)` uniformly across `Partitioner` and readers.
+- [ ] Keep readers `@StepScope`, paging by a stable sort key; shared dependencies must be thread-safe.
+- [ ] Use transactional writers with business-key idempotency; guard all non-DB side effects.
+- [ ] Test sparse data, small N, trailing boundaries, rollbacks, restarts, and forbidden snapshot mutations.
+- [ ] Collect per-partition metrics, executor queue depth, DB pool, I/O, snapshot build time, and slowest worker duration.
+- [ ] Choose partition count, chunk size, and thread pool from real data; never assume more threads is always faster.
 
-**Ghi nhớ:** chia theo dòng dữ liệu chỉ an toàn khi mỗi “dòng” là **một record logic có định danh và thứ tự ổn định**, được giao vào **đúng một khoảng**. Partitioner quyết định ranh giới; `@StepScope` giúp worker đọc đúng vùng; checkpoint, nguồn bất biến và writer idempotent giữ kết quả đúng sau retry/restart. Hiệu quả mở rộng phụ thuộc tổng chi phí tạo snapshot, độ lệch công việc và tài nguyên DB/CPU/I/O, chứ không chỉ số row hay số worker.
+**Remember:** row/record partitioning is safe only when each "row" is a **logical record with a stable identity and order**, assigned to **exactly one interval**. `Partitioner` sets the boundaries; `@StepScope` keeps workers reading their own slice; checkpoints, immutable inputs, and idempotent writers preserve accuracy across retries and restarts. Scaling efficiency depends on total snapshot cost, workload skew, and DB/CPU/I/O headroom—not merely row count or worker count.

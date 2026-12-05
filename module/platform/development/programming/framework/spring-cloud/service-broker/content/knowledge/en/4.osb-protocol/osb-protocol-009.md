@@ -1,44 +1,44 @@
-# Hợp đồng phản hồi đồng bộ, bất đồng bộ và lỗi giao thức
+# Synchronous Responses, Asynchronous Responses, and Protocol Errors
 
-Một service broker giao tiếp với nền tảng qua Open Service Broker API (OSB API). Hợp đồng này không chỉ quy định URL và HTTP method mà còn quy định broker phải phản hồi thế nào khi thao tác hoàn tất ngay, khi thao tác cần thêm thời gian và khi có lỗi. Nền tảng dựa vào status code, response body và header để quyết định có thể tiếp tục, cần polling hay phải dừng và báo lỗi cho người dùng.
+A service broker communicates with a platform via the Open Service Broker API (OSB API). This contract specifies not only URLs and HTTP methods, but also how the broker must respond when an operation finishes immediately, when it needs more time, and when errors occur. The platform relies on the status code, response body, and headers to decide whether to proceed, poll, or stop and report an error to the user.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, các handler được xây dựng bằng Spring Cloud Open Service Broker cần tuân thủ hợp đồng phản hồi của OSB API. Việc trả đúng HTTP response giúp Cloud Foundry hoặc một nền tảng tương thích hiểu được kết quả provision, update, deprovision, bind và unbind. Nó cũng là cơ sở để broker quản lý operation, retry an toàn và cung cấp thông tin lỗi có thể vận hành mà không làm lộ dữ liệu nhạy cảm.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, handlers built with Spring Cloud Open Service Broker must comply with the OSB API response contract. Returning accurate HTTP responses enables Cloud Foundry or another compatible platform to understand the outcomes of provision, update, deprovision, bind, and unbind. It also serves as the basis for the broker to manage operations, handle retries safely, and provide actionable error details without leaking sensitive data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phản hồi đồng bộ và bất đồng bộ ở cấp độ OSB API.
-- Chọn đúng ý nghĩa của các status code thành công như `200`, `201`, `202` và `204` theo loại thao tác.
-- Giải thích cách `accepts_incomplete`, `operation` và endpoint `last_operation` phối hợp để theo dõi một thao tác dài.
-- Nhận biết các trạng thái `in progress`, `succeeded` và `failed`, cùng vai trò của `Retry-After`.
-- Thiết kế error response theo định dạng OSB API và ánh xạ lỗi nghiệp vụ sang HTTP phù hợp.
-- Xử lý retry, request lặp và lỗi xảy ra sau khi broker đã tiếp nhận thao tác.
-- Phân biệt bất đồng bộ của giao thức OSB với reactive pipeline của Reactor.
+- Distinguish synchronous and asynchronous responses at the OSB API level.
+- Choose the proper meaning of success status codes such as `200`, `201`, `202`, and `204` by operation type.
+- Explain how `accepts_incomplete`, `operation`, and the `last_operation` endpoint coordinate to track a long-running operation.
+- Recognize the `in progress`, `succeeded`, and `failed` states, as well as the role of `Retry-After`.
+- Design error responses in OSB API format and map business errors to appropriate HTTP responses.
+- Handle retries, repeated requests, and failures occurring after the broker has accepted an operation.
+- Distinguish OSB protocol-level asynchrony from Reactor reactive pipelines.
 
-## 1. Response là một phần của hợp đồng OSB API
+## 1. Responses Are Part of the OSB API Contract
 
-Một request chỉ được xem là xử lý đúng khi broker thực hiện hành vi được yêu cầu và trả response phù hợp với hợp đồng. Ví dụ, `PUT` provision có thể tạo instance ngay hoặc tiếp nhận một operation chạy nền. Hai trường hợp này có kết quả HTTP khác nhau để nền tảng biết phải làm gì tiếp theo.
+A request is considered properly handled only when the broker performs the requested behavior and returns a contract-compliant response. For example, a `PUT` provision may create an instance immediately or accept a background operation. These two cases produce different HTTP outcomes so the platform knows what to do next.
 
-Response HTTP có ba phần cần đọc cùng nhau:
+An HTTP response has three parts to read together:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Status code | Cho biết request đã thành công, được tiếp nhận để xử lý hay thất bại. |
-| Header | Mang metadata như content type và thời điểm nên polling tiếp. |
-| Body | Chứa dữ liệu nghiệp vụ như catalog, credentials, operation ID hoặc thông tin lỗi. |
+| Status code | Indicates whether the request succeeded, was accepted for processing, or failed. |
+| Headers | Carry metadata such as content type and when to poll next. |
+| Body | Contains business data such as catalog, credentials, operation ID, or error details. |
 
-OSB API sử dụng header `X-Broker-API-Version` để hai bên thống nhất phiên bản giao thức. Với response có JSON body, broker cần trả `Content-Type: application/json`. Một response có status code đúng nhưng body sai cấu trúc vẫn có thể khiến platform không thể tiếp tục quy trình.
+The OSB API uses the `X-Broker-API-Version` header so both sides agree on the protocol version. For responses with a JSON body, the broker must return `Content-Type: application/json`. A response with the right status code but a malformed body can still prevent the platform from continuing its workflow.
 
-Không nên dùng một status code thành công duy nhất cho mọi tình huống. `201 Created` thể hiện tài nguyên vừa được tạo; `202 Accepted` thể hiện broker đã tiếp nhận công việc nhưng chưa hoàn tất; `204 No Content` thể hiện thành công mà không cần body. Ý nghĩa chính xác còn phụ thuộc endpoint.
+Do not use a single success status code for every situation. `201 Created` indicates a resource was just created; `202 Accepted` indicates the broker accepted the work but has not yet finished; `204 No Content` indicates success without a body. Exact semantics also depend on the endpoint.
 
-## 2. Phản hồi đồng bộ
+## 2. Synchronous Responses
 
-Một thao tác là đồng bộ ở cấp giao thức khi broker hoàn tất công việc cần thiết trước khi trả response cuối cùng. Nền tảng nhận được kết quả và có thể chuyển sang bước kế tiếp mà không cần gọi endpoint polling.
+An operation is synchronous at the protocol level when the broker completes the necessary work before returning the final response. The platform receives the result and can move to the next step without calling a polling endpoint.
 
-Ví dụ, broker có thể đọc catalog từ cấu hình đã nạp trong bộ nhớ và trả ngay danh sách service, hoặc tạo một binding nhanh chóng khi backing service đáp ứng trong thời gian cho phép.
+For example, the broker may read the catalog from in-memory configuration and immediately return the service list, or create a binding rapidly when the backing service responds within acceptable latency.
 
-### 2.1. Đọc catalog
+### 2.1. Reading the Catalog
 
 Request:
 
@@ -50,7 +50,7 @@ Accept: application/json
 Authorization: Basic <credentials>
 ```
 
-Khi thành công, broker trả `200 OK` và một JSON object chứa danh sách `services` cùng các plan mà broker công bố. Ví dụ rút gọn:
+On success, the broker returns `200 OK` and a JSON object containing the `services` list and plans advertised by the broker. Minimal example:
 
 ```http
 HTTP/1.1 200 OK
@@ -75,11 +75,11 @@ Content-Type: application/json
 }
 ```
 
-Catalog không phải là response của một operation dài. Platform có thể lưu hoặc làm mới catalog theo quy trình riêng. Broker nên giữ các ID service và plan ổn định vì platform sẽ gửi lại các ID đó trong những request vòng đời.
+The catalog is not the response of a long-running operation. The platform may cache or refresh the catalog according to its own schedule. The broker should keep service and plan IDs stable because the platform sends those IDs back in lifecycle requests.
 
-### 2.2. Provision hoàn tất đồng bộ
+### 2.2. Provision Completing Synchronously
 
-Platform yêu cầu tạo service instance bằng `PUT`:
+The platform requests service instance creation using `PUT`:
 
 ```http
 PUT /v2/service_instances/instance-123 HTTP/1.1
@@ -98,25 +98,25 @@ Authorization: Basic <credentials>
 }
 ```
 
-Nếu broker tạo xong instance ngay, response thành công thông thường là `201 Created`. Theo hợp đồng provision, response body có thể rỗng; platform hiểu rằng instance đã được provision thành công dựa trên status code. Broker không cần trả credentials của ứng dụng trong response provision, vì credentials thường được cấp ở bước bind.
+If the broker finishes creating the instance immediately, the standard success response is `201 Created`. Per the provision contract, the response body may be empty; the platform infers from the status code that the instance was provisioned successfully. The broker does not return application credentials in the provision response, as credentials are normally issued at the bind step.
 
-Nếu cùng `instance_id` được gửi lại sau khi instance đã được tạo với cùng cấu hình, broker trả `200 OK` để thể hiện request lặp đã được đáp ứng; broker không tạo thêm tài nguyên. Nếu định danh đó đang đại diện cho cấu hình không tương thích, broker trả `409 Conflict` thay vì ghi đè âm thầm. Nếu operation đầu tiên vẫn đang chạy, broker cần phản hồi nhất quán với operation hiện có, không khởi chạy một lần provision thứ hai.
+If the same `instance_id` is resent after the instance was already created with the same configuration, the broker returns `200 OK` to indicate the repeated request is satisfied; the broker does not create another resource. If that identifier currently represents an incompatible configuration, the broker returns `409 Conflict` instead of silently overwriting. If the first operation is still running, the broker must respond consistently with the existing operation rather than starting a second provision.
 
-### 2.3. Update hoàn tất đồng bộ
+### 2.3. Update Completing Synchronously
 
-Platform dùng `PATCH /v2/service_instances/{instance_id}` để yêu cầu thay đổi plan hoặc tham số được dịch vụ hỗ trợ. Khi thay đổi hoàn tất ngay, broker trả `200 OK`. Response body không cần chứa toàn bộ instance; platform biết yêu cầu cập nhật đã thành công qua status code.
+The platform uses `PATCH /v2/service_instances/{instance_id}` to request a plan change or parameter updates supported by the service. When the change finishes immediately, the broker returns `200 OK`. The response body does not need to contain the entire instance; the platform learns the update succeeded from the status code.
 
-Broker cần xác minh instance tồn tại, service/plan hợp lệ, plan mới có thể cập nhật và trạng thái hiện tại cho phép thay đổi. Nếu thao tác update không được hỗ trợ hoặc yêu cầu vi phạm chính sách, broker trả error response theo hợp đồng thay vì giả vờ cập nhật thành công.
+The broker must verify that the instance exists, service/plan are valid, the new plan is updatable, and the current state permits the change. If the update operation is unsupported or violates policy, the broker returns a contract error response instead of pretending the update succeeded.
 
-### 2.4. Deprovision hoàn tất đồng bộ
+### 2.4. Deprovision Completing Synchronously
 
-Platform yêu cầu xóa instance qua `DELETE /v2/service_instances/{instance_id}` cùng các query parameter nhận diện service và plan theo hợp đồng. Khi tài nguyên đã được thu hồi thành công, broker trả `200 OK`. Một số lỗi trạng thái, chẳng hạn instance đã không còn tồn tại, được biểu diễn theo response code dành cho endpoint deprovision, thường là `410 Gone`.
+The platform requests instance deletion via `DELETE /v2/service_instances/{instance_id}` with query parameters identifying the service and plan per the contract. Once resources are reclaimed successfully, the broker returns `200 OK`. Certain state errors, such as the instance no longer existing, are represented by the deprovision endpoint's designated status code, typically `410 Gone`.
 
-Deprovision có thể gồm nhiều bước: ngừng quyền truy cập, xóa database, giải phóng địa chỉ và cập nhật kho trạng thái. Chỉ trả thành công sau khi broker đã đạt điều kiện hoàn tất mà nó cam kết với platform. Nếu còn công việc dài chưa hoàn tất, broker cần dùng cơ chế bất đồng bộ khi platform cho phép.
+Deprovisioning can involve multiple steps: revoking access, deleting databases, releasing addresses, and updating the state store. Return success only after the broker reaches the completion condition committed to the platform. If long-running work remains incomplete, the broker must use asynchronous processing when permitted by the platform.
 
-### 2.5. Bind và unbind
+### 2.5. Bind and Unbind
 
-Bind tạo một quan hệ truy cập giữa consumer và service instance. Khi tạo binding thành công, broker trả `201 Created` cùng response JSON có thể chứa object `credentials` và các thông tin kết nối mà dịch vụ hỗ trợ.
+Bind establishes an access relationship between a consumer and a service instance. When binding creation succeeds, the broker returns `201 Created` along with a JSON response that may contain a `credentials` object and connection details supported by the service.
 
 ```http
 HTTP/1.1 201 Created
@@ -132,21 +132,21 @@ Content-Type: application/json
 }
 ```
 
-Nếu binding đã tồn tại với cùng thông tin yêu cầu, broker trả `200 OK` cùng kết quả binding hiện có, bao gồm credentials cần thiết theo hợp đồng; không tạo thêm user hoặc secret. Nếu cùng `binding_id` được dùng với dữ liệu không tương thích, broker trả `409 Conflict`. Credentials phải được bảo vệ trong toàn bộ quá trình tạo, lưu và trả về.
+If the binding already exists with identical request details, the broker returns `200 OK` with the existing binding result, including required credentials per the contract; do not create extra users or secrets. If the same `binding_id` is used with incompatible data, the broker returns `409 Conflict`. Credentials must be protected throughout generation, storage, and return.
 
-Unbind thu hồi quyền truy cập đã cấp cho binding. Khi hoàn tất đồng bộ, broker trả `200 OK`; nếu binding không tồn tại, response cần phản ánh trạng thái đó theo hợp đồng unbind, thường là `410 Gone`. Unbind không tự động có nghĩa là deprovision instance: một instance có thể tiếp tục tồn tại sau khi một binding bị thu hồi.
+Unbind revokes access permissions granted to a binding. When completed synchronously, the broker returns `200 OK`; if the binding does not exist, the response must reflect that state per the unbind contract, typically `410 Gone`. Unbinding does not automatically mean deprovisioning the instance: an instance can continue existing after one binding is revoked.
 
-Các thao tác binding/unbinding được xử lý như request đồng bộ trong luồng OSB API thông dụng; endpoint `last_operation` dành cho các thao tác vòng đời instance như provision, update và deprovision, không phải cơ chế polling chung cho mọi request HTTP.
+Binding/unbinding operations are handled as synchronous requests in standard OSB API flows; the `last_operation` endpoint is intended for instance lifecycle operations such as provision, update, and deprovision, rather than serving as a generic polling mechanism for every HTTP request.
 
-## 3. Phản hồi bất đồng bộ
+## 3. Asynchronous Responses
 
-Tạo một database lớn, mở rộng cụm hoặc xóa một tài nguyên có thể mất nhiều thời gian. Nếu broker giữ kết nối HTTP cho đến khi mọi việc kết thúc, request dễ timeout. Platform có thể không biết thao tác đã chạy đến đâu và có thể gửi lại yêu cầu, làm tăng nguy cơ tài nguyên trùng lặp.
+Creating a large database, scaling a cluster, or deleting a resource can take substantial time. If the broker holds the HTTP connection open until everything finishes, the request risks timing out. The platform would not know how far the operation progressed and might resend the request, increasing the risk of duplicate resources.
 
-OSB API cung cấp cơ chế bất đồng bộ cho các thao tác instance có thể mất thời gian. Platform cho biết nó chấp nhận xử lý bất đồng bộ bằng query parameter `accepts_incomplete=true`. Broker chỉ nên trả trạng thái tiếp nhận bất đồng bộ khi request cho phép và broker thực sự có thể theo dõi operation đến trạng thái cuối.
+The OSB API provides an asynchronous mechanism for instance operations that may take time. The platform signals it accepts asynchronous processing via the `accepts_incomplete=true` query parameter. The broker should only return an async-accepted response when the request allows it and the broker can genuinely track the operation to a terminal state.
 
-### 3.1. Thương lượng khả năng bất đồng bộ
+### 3.1. Negotiating Asynchronous Capability
 
-Ví dụ request provision cho phép xử lý bất đồng bộ:
+Example provision request permitting asynchronous processing:
 
 ```http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true HTTP/1.1
@@ -162,13 +162,13 @@ Authorization: Basic <credentials>
 }
 ```
 
-Nếu broker có thể hoàn tất ngay, nó vẫn có thể trả response đồng bộ. Nếu cần chạy nền, broker tiếp nhận yêu cầu, lưu operation và trả `202 Accepted`. Nếu thao tác bắt buộc phải chạy bất đồng bộ nhưng request không cho phép, broker phải từ chối theo hợp đồng, thường bằng `422 Unprocessable Entity`, thay vì giữ request mở vô thời hạn hoặc báo thành công giả.
+If the broker can finish immediately, it may still return a synchronous response. If background execution is needed, the broker accepts the request, persists the operation, and returns `202 Accepted`. If the operation must run asynchronously while the request does not permit it, the broker must reject per the contract, typically with `422 Unprocessable Entity`, instead of holding the request open indefinitely or reporting fake success.
 
-`accepts_incomplete` là cơ chế thương lượng ở tầng giao thức. Nó không tự tạo worker, queue hoặc kho trạng thái; ứng dụng broker phải cung cấp các thành phần đó.
+`accepts_incomplete` is a protocol-level negotiation mechanism. It does not automatically create workers, queues, or a state store; the broker application must supply those components.
 
-### 3.2. Response `202 Accepted` và operation ID
+### 3.2. `202 Accepted` Response and Operation ID
 
-Ví dụ response khi broker đã nhận việc:
+Example response when the broker has accepted the job:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -180,13 +180,13 @@ Retry-After: 5
 }
 ```
 
-`202 Accepted` có nghĩa broker đã tiếp nhận yêu cầu; nó không có nghĩa database đã sẵn sàng. `operation` là mã do broker tạo để phân biệt công việc đang chạy. Platform giữ mã này và gửi lại trong request polling tiếp theo. Header `Retry-After` gợi ý khoảng thời gian chờ trước lần polling kế tiếp; broker nên cung cấp giá trị hợp lý để tránh platform hỏi quá dày.
+`202 Accepted` means the broker has accepted the request; it does not mean the database is ready. `operation` is a broker-generated identifier distinguishing the running job. The platform retains this identifier and sends it back in subsequent polling requests. The `Retry-After` header suggests how long to wait before the next poll; the broker should provide a reasonable value to prevent the platform from polling too aggressively.
 
-Trường `operation` có thể được bỏ qua theo quy tắc của OSB API. Khi broker không trả operation ID, broker phải bảo đảm chỉ có một operation đang hoạt động cho một service instance tại một thời điểm, để endpoint `last_operation` có thể xác định duy nhất công việc cần trả lời. Trong thực tế, trả một operation ID ổn định thường giúp quản lý nhiều lần cập nhật và đối soát rõ ràng hơn.
+The `operation` field may be omitted under OSB API rules. When the broker does not return an operation ID, it must ensure only one operation is active for a given service instance at a time so the `last_operation` endpoint can uniquely identify which job to report. In practice, returning a stable operation ID makes managing multiple updates and reconciliation much clearer.
 
-### 3.3. Platform polling `last_operation`
+### 3.3. Platform Polling `last_operation`
 
-Sau khi nhận `202 Accepted`, platform gọi endpoint `last_operation` để kiểm tra trạng thái. Request có thể mang `service_id`, `plan_id` và `operation` trong query string:
+After receiving `202 Accepted`, the platform calls the `last_operation` endpoint to check status. The request may carry `service_id`, `plan_id`, and `operation` in the query string:
 
 ```http
 GET /v2/service_instances/instance-123/last_operation?service_id=postgres-service&plan_id=large-plan&operation=provision-2026-000123 HTTP/1.1
@@ -194,7 +194,7 @@ X-Broker-API-Version: 2.17
 Authorization: Basic <credentials>
 ```
 
-Khi operation vẫn đang chạy, broker trả `200 OK` với trạng thái `in progress`:
+While the operation is still running, the broker returns `200 OK` with state `in progress`:
 
 ```http
 HTTP/1.1 200 OK
@@ -203,11 +203,11 @@ Retry-After: 5
 
 {
   "state": "in progress",
-  "description": "Đang tạo database và cấu hình quyền truy cập"
+  "description": "Creating database and configuring access permissions"
 }
 ```
 
-Khi hoàn tất thành công:
+When completed successfully:
 
 ```http
 HTTP/1.1 200 OK
@@ -215,11 +215,11 @@ Content-Type: application/json
 
 {
   "state": "succeeded",
-  "description": "Database đã sẵn sàng"
+  "description": "Database is ready"
 }
 ```
 
-Khi thao tác thất bại:
+When the operation fails:
 
 ```http
 HTTP/1.1 200 OK
@@ -227,25 +227,25 @@ Content-Type: application/json
 
 {
   "state": "failed",
-  "description": "Không thể cấp phát tài nguyên theo cấu hình yêu cầu"
+  "description": "Unable to provision resource with the requested configuration"
 }
 ```
 
-Ba giá trị trạng thái mà platform cần hiểu là:
+The three state values the platform must understand are:
 
-| `state` | Ý nghĩa | Hành vi tiếp theo của platform |
+| `state` | Meaning | Next Platform Behavior |
 |---|---|---|
-| `in progress` | Broker vẫn đang thực hiện operation. | Chờ theo `Retry-After` hoặc chính sách polling rồi hỏi lại. |
-| `succeeded` | Operation đã hoàn tất thành công. | Dừng polling và tiếp tục vòng đời dịch vụ. |
-| `failed` | Operation đã kết thúc nhưng không thành công. | Dừng polling và xử lý lỗi theo trạng thái cuối. |
+| `in progress` | The broker is still executing the operation. | Wait per `Retry-After` or polling policy, then ask again. |
+| `succeeded` | The operation completed successfully. | Stop polling and continue the service lifecycle. |
+| `failed` | The operation ended unsuccessfully. | Stop polling and handle the failure per terminal state. |
 
-`description` là trường mô tả tùy chọn, hữu ích cho vận hành và hiển thị trạng thái. Không đưa password, token, URL nội bộ nhạy cảm hoặc stack trace vào trường này. Với một operation đã ở trạng thái cuối, broker phải giữ kết quả đủ ổn định để các lần polling lặp lại không làm thay đổi ý nghĩa lịch sử của operation.
+`description` is an optional descriptive field, helpful for operations and status display. Never put passwords, tokens, sensitive internal URLs, or stack traces in this field. Once an operation reaches a terminal state, the broker must keep the result stable enough that repeated polling calls do not alter the historical meaning of the operation.
 
-### 3.4. Operation type và vòng đời trạng thái
+### 3.4. Operation Type and State Lifecycle
 
-Endpoint `last_operation` được dùng để theo dõi thao tác instance tương ứng. Ở phía broker, cần lưu loại thao tác đang thực hiện, chẳng hạn `create`, `update` hoặc `delete`. Platform gửi `service_id`, `plan_id` và giá trị `operation` mà broker đã trả trước đó; broker dùng instance ID cùng các giá trị này để tra cứu đúng operation. `operation` là mã opaque do broker định nghĩa, không phải một enum cố định mà platform tự suy ra.
+The `last_operation` endpoint is used to track the corresponding instance operation. On the broker side, persist the type of operation being executed, such as `create`, `update`, or `delete`. The platform sends `service_id`, `plan_id`, and the `operation` value previously returned by the broker; the broker uses the instance ID along with these values to look up the right operation. `operation` is an opaque broker-defined token, not a fixed enum inferred by the platform.
 
-Một mô hình trạng thái nội bộ có thể như sau:
+An internal state model might look like this:
 
 ```mermaid
 stateDiagram-v2
@@ -253,24 +253,24 @@ stateDiagram-v2
     Queued --> InProgress
     InProgress --> Succeeded
     InProgress --> Failed
-    Failed --> Reconciling: Có quy trình khắc phục
+    Failed --> Reconciling: Remediation workflow exists
     Reconciling --> Succeeded
     Reconciling --> Failed
     Succeeded --> [*]
     Failed --> [*]
 ```
 
-`Queued`, `InProgress` và `Reconciling` là ví dụ trạng thái nội bộ. Khi trả qua OSB API, broker ánh xạ chúng về `in progress` cho đến khi operation đạt trạng thái cuối `succeeded` hoặc `failed`. Không trả một trạng thái nội bộ tùy ý như `waiting_for_provider` trong field `state` của giao thức.
+`Queued`, `InProgress`, and `Reconciling` are illustrative internal states. When returning over the OSB API, the broker maps them to `in progress` until the operation reaches a terminal `succeeded` or `failed` state. Never return an arbitrary internal state such as `waiting_for_provider` in the protocol `state` field.
 
-Broker nên lưu operation bền vững cùng instance ID, loại thao tác, operation ID, thời điểm bắt đầu, lần cập nhật gần nhất và kết quả. Nếu broker có nhiều replica, mọi replica phải đọc được cùng trạng thái. Không dựa vào biến trong bộ nhớ của một tiến trình để trả lời polling.
+The broker should durably persist operations alongside instance ID, operation type, operation ID, start timestamp, last updated timestamp, and outcome. If the broker runs multiple replicas, every replica must be able to read the same state. Never rely on an in-memory variable in a single process to answer polls.
 
-## 4. Hợp đồng lỗi giao thức
+## 4. Protocol Error Contract
 
-Không phải request nào cũng có thể thực hiện. Broker có thể nhận request sai cấu trúc, thiếu thông tin xác thực, không tìm thấy service/plan, gặp xung đột trạng thái hoặc không kết nối được nhà cung cấp. OSB API yêu cầu broker thể hiện lỗi bằng HTTP status phù hợp và error response có cấu trúc.
+Not every request can be executed. A broker may receive malformed requests, missing credentials, unknown services/plans, state conflicts, or provider connectivity failures. The OSB API requires brokers to express errors using appropriate HTTP statuses and structured error responses.
 
-### 4.1. Cấu trúc error response
+### 4.1. Error Response Structure
 
-Một error response OSB API thường có JSON object với trường `error` và có thể có `description`:
+An OSB API error response typically contains a JSON object with an `error` field and optionally a `description`:
 
 ```http
 HTTP/1.1 422 Unprocessable Entity
@@ -278,108 +278,108 @@ Content-Type: application/json
 
 {
   "error": "AsyncRequired",
-  "description": "Thao tác cần xử lý bất đồng bộ nhưng request không cho phép accepts_incomplete"
+  "description": "Operation requires asynchronous processing but the request did not allow accepts_incomplete"
 }
 ```
 
-- `error` là mã lỗi dạng chuỗi để client hoặc hệ thống vận hành phân loại tình huống.
-- `description` là mô tả dễ hiểu, có thể hỗ trợ người vận hành tìm nguyên nhân.
-- Status code vẫn là tín hiệu chính để phân biệt nhóm lỗi ở cấp HTTP; không nên yêu cầu client phân tích văn bản description để quyết định retry.
+- `error` is a string error code enabling clients or operations systems to classify the condition.
+- `description` is a human-readable explanation that can help operators diagnose the cause.
+- The status code remains the primary signal distinguishing error categories at the HTTP level; do not require clients to parse description text to decide whether to retry.
 
-Tên `AsyncRequired` trong ví dụ là mã minh họa do broker định nghĩa, không phải một giá trị bắt buộc chung của OSB API. Các mã lỗi tùy chỉnh nên ổn định, có tài liệu và không chứa dữ liệu nhạy cảm.
+The `AsyncRequired` name in the example is an illustrative broker-defined code, not a single universal mandatory OSB API value. Custom error codes should be stable, documented, and free of sensitive data.
 
-### 4.2. Các nhóm status code lỗi
+### 4.2. Error Status Code Groups
 
-| Status | Ý nghĩa thường gặp | Ví dụ trong broker |
+| Status | Common Meaning | Example in the Broker |
 |---|---|---|
-| `400 Bad Request` | Request không hợp lệ về cú pháp hoặc cấu trúc. | JSON không parse được, thiếu field bắt buộc hoặc query parameter sai định dạng. |
-| `401 Unauthorized` | Xác thực thất bại. | Thiếu hoặc sai thông tin Basic Authentication. |
-| `403 Forbidden` | Client không được phép thực hiện thao tác. | Danh tính đã xác thực nhưng không có quyền trên phạm vi tài nguyên. |
-| `404 Not Found` | Không tìm thấy endpoint hoặc đối tượng theo ngữ cảnh API. | Service/plan hoặc instance không được tìm thấy theo quy tắc endpoint. |
-| `409 Conflict` | Request xung đột với tài nguyên hoặc trạng thái hiện tại. | Instance ID đã gắn với cấu hình khác hoặc thao tác xung đột. |
-| `410 Gone` | Tài nguyên đã không còn tồn tại trong một số thao tác thu hồi. | Instance khi deprovision hoặc binding khi unbind đã biến mất. |
-| `422 Unprocessable Entity` | Request có thể đọc được nhưng không thể xử lý theo điều kiện nghiệp vụ/hợp đồng. | Async cần thiết nhưng platform không cho phép, hoặc tham số không được hỗ trợ. |
-| `5xx` | Lỗi phía broker hoặc dependency. | Lỗi không dự kiến, provider không khả dụng hoặc lỗi lưu trạng thái. |
+| `400 Bad Request` | Request is syntactically or structurally invalid. | Unparseable JSON, missing required field, or malformed query parameter. |
+| `401 Unauthorized` | Authentication failed. | Missing or invalid Basic Authentication credentials. |
+| `403 Forbidden` | Client is not permitted to perform the operation. | Authenticated identity lacks permission on the resource scope. |
+| `404 Not Found` | Endpoint or entity not found within API context. | Service/plan or instance not found per endpoint rules. |
+| `409 Conflict` | Request conflicts with existing resource or state. | Instance ID already bound to a different configuration or conflicting operation. |
+| `410 Gone` | Resource no longer exists during certain reclamation operations. | Instance during deprovision or binding during unbind is already gone. |
+| `422 Unprocessable Entity` | Request is readable but cannot be processed under business/contract rules. | Async is required but disallowed by platform, or parameter unsupported. |
+| `5xx` | Error on broker or dependency side. | Unexpected failure, provider unavailable, or state persistence failure. |
 
-Đây là bảng định hướng đọc lỗi. Status code chính xác được phép cho từng endpoint phải theo phiên bản OSB API đang triển khai. Ví dụ, `410 Gone` có ý nghĩa đặc biệt ở deprovision/unbind; không nên dùng nó thay cho mọi trường hợp “không tìm thấy”. Tương tự, `409 Conflict` nên dành cho xung đột trạng thái hoặc định danh, không dùng để báo mọi lỗi nghiệp vụ.
+This table guides error reading. The exact status codes allowed per endpoint must follow the OSB API version being implemented. For example, `410 Gone` has specific meaning in deprovision/unbind; do not use it as a substitute for every "not found" case. Likewise, `409 Conflict` should be reserved for state or identifier conflicts, not for reporting arbitrary business validation errors.
 
-### 4.3. Ánh xạ lỗi nội bộ sang lỗi giao thức
+### 4.3. Mapping Internal Errors to Protocol Errors
 
-Broker thường có nhiều loại exception nội bộ, nhưng không nên để exception Java tự động quyết định response API. Hãy có một lớp ánh xạ lỗi có chủ đích:
+Brokers typically have many internal exception types, yet Java exceptions should not automatically dictate API responses. Implement an intentional error-mapping layer:
 
-| Lỗi nội bộ | Phản hồi giao thức có thể phù hợp | Lưu ý |
+| Internal Error | Potentially Appropriate Protocol Response | Notes |
 |---|---|---|
-| JSON không hợp lệ | `400 Bad Request` | Không cần gọi provider. |
-| Client chưa xác thực | `401 Unauthorized` | Không tiết lộ credential đúng/sai trong description. |
-| Không có quyền | `403 Forbidden` | Ghi audit theo chính sách. |
-| ID không tồn tại | `404` hoặc status riêng của endpoint | Phải xét endpoint và quy tắc OSB API. |
-| ID tồn tại nhưng cấu hình xung đột | `409 Conflict` | Không ghi đè tài nguyên đang có. |
-| Yêu cầu async không được chấp nhận | `422 Unprocessable Entity` | Không để thao tác nền chạy ngoài hợp đồng. |
-| Provider timeout hoặc không khả dụng | `5xx` hoặc trạng thái operation `failed` | Phụ thuộc thời điểm lỗi xảy ra và thao tác đã được tiếp nhận hay chưa. |
-| Lỗi lập trình không dự kiến | `500 Internal Server Error` | Log chi tiết nội bộ có kiểm soát; response không chứa stack trace. |
+| Invalid JSON | `400 Bad Request` | No need to call provider. |
+| Unauthenticated client | `401 Unauthorized` | Do not disclose valid/invalid credential details in description. |
+| Insufficient permissions | `403 Forbidden` | Record audit log per policy. |
+| Non-existent ID | `404` or endpoint-specific status | Must follow the endpoint and OSB API rules. |
+| Existing ID with conflicting config | `409 Conflict` | Do not overwrite existing resource. |
+| Async required but disallowed | `422 Unprocessable Entity` | Do not run background work outside the contract. |
+| Provider timeout or unavailable | `5xx` or operation state `failed` | Depends on when the failure occurs and whether the operation was already accepted. |
+| Unexpected programming bug | `500 Internal Server Error` | Log controlled internal details; response contains no stack trace. |
 
-Nếu lỗi xảy ra trước khi broker tiếp nhận operation, broker trả error response HTTP tương ứng. Nếu broker đã trả `202 Accepted` và lỗi xuất hiện trong quá trình chạy nền, platform cần nhận trạng thái `failed` từ `last_operation`. Không thể thay response `202` đã gửi trước đó bằng một HTTP status mới trên kết nối cũ.
+If an error occurs before the broker accepts the operation, the broker returns the corresponding HTTP error response. If the broker already returned `202 Accepted` and the error occurs during background execution, the platform must receive `failed` from `last_operation`. You cannot replace a previously sent `202` HTTP response with a new HTTP status over the old connection.
 
-### 4.4. Không để lộ thông tin nội bộ
+### 4.4. Preventing Exposure of Internal Information
 
-Một error response tốt giúp người gọi biết điều gì cần sửa mà không tiết lộ thông tin có thể bị khai thác. Không trả stack trace, SQL statement chứa dữ liệu, password, access token, địa chỉ nội bộ hoặc nội dung exception thô cho platform.
+A good error response tells callers what needs fixing without exposing exploitable details. Never return stack traces, SQL statements containing data, passwords, access tokens, internal addresses, or raw exception messages to the platform.
 
-Broker có thể ghi log chi tiết hơn ở phía server, nhưng phải loại bỏ secret và dữ liệu nhạy cảm. Nên gắn correlation ID hoặc operation ID vào log để đội vận hành tìm được request tương ứng. `description` nên ngắn, ổn định và hướng tới hành động tiếp theo, ví dụ “plan không hỗ trợ cập nhật” hoặc “provider tạm thời không khả dụng”.
+The broker can write richer details to server-side logs, but must strip secrets and sensitive data. Attach a correlation ID or operation ID to logs so operators can locate the matching request. `description` should be concise, stable, and actionable, such as "plan does not support updates" or "provider temporarily unavailable."
 
-## 5. Retry, idempotency và lỗi xảy ra giữa chừng
+## 5. Retries, Idempotency, and Mid-Flight Failures
 
-Trong hệ thống phân tán, platform có thể mất kết nối sau khi gửi request nhưng trước khi nhận response. Khi đó platform không biết broker đã thực hiện thao tác hay chưa. Một broker đáng tin cậy phải thiết kế response và trạng thái sao cho request lặp không làm hỏng vòng đời tài nguyên.
+In distributed systems, a platform may lose connectivity after sending a request but before receiving the response. When that happens, the platform does not know whether the broker executed the operation. A reliable broker must design responses and state so repeated requests do not corrupt resource lifecycles.
 
-### 5.1. Không đồng nhất timeout với thất bại
+### 5.1. Do Not Equate Timeouts with Failure
 
-Giả sử broker nhận provision, provider tạo xong database nhưng response từ provider bị timeout. Broker chưa thể kết luận database chưa tồn tại. Nếu gọi lại lệnh tạo mới ngay, có thể phát sinh database thứ hai hoặc lỗi trùng tên.
+Suppose the broker accepts a provision request, the provider creates the database, and then the provider's response times out. The broker cannot yet conclude the database does not exist. Immediately issuing a fresh creation command risks creating a second database or hitting a duplicate-name error.
 
-Một quy trình an toàn hơn:
+A safer workflow:
 
-1. Dùng `instance_id` làm định danh ổn định cho yêu cầu provision.
-2. Ghi nhận operation và trạng thái trước khi gọi provider.
-3. Truyền idempotency key hoặc resource name ổn định tới provider nếu API của provider hỗ trợ.
-4. Nếu kết quả không rõ ràng, tra cứu resource theo định danh đã lưu trước khi tạo lại.
-5. Cập nhật operation khi đã xác định được trạng thái cuối.
+1. Use `instance_id` as the stable identifier for the provision request.
+2. Record the operation and state before calling the provider.
+3. Pass an idempotency key or stable resource name to the provider if the provider's API supports it.
+4. If the outcome is ambiguous, look up the resource by its stored identifier before recreating it.
+5. Update the operation once the terminal state is confirmed.
 
-### 5.2. Request lặp và xung đột
+### 5.2. Repeated Requests and Conflicts
 
-| Tình huống | Cách xử lý mong đợi |
+| Scenario | Expected Handling |
 |---|---|
-| Provision lặp cùng `instance_id`, cùng cấu hình và operation đã thành công | Trả kết quả idempotent theo endpoint; không tạo tài nguyên thứ hai. |
-| Provision lặp cùng ID trong khi operation đang chạy | Trả trạng thái/response nhất quán với operation hiện có; không khởi chạy bản sao. |
-| Provision cùng ID nhưng service/plan/parameters không tương thích | Báo xung đột theo hợp đồng. |
-| Bind lặp cùng `binding_id` và cùng yêu cầu | Trả lại kết quả binding hiện có theo quy tắc idempotent; không tạo user mới ngoài ý muốn. |
-| Unbind hoặc deprovision được gửi lại | Đối chiếu trạng thái đã lưu và trả response đúng quy tắc endpoint. |
+| Repeated provision with same `instance_id`, same config, and succeeded operation | Return idempotent result per endpoint; do not create a second resource. |
+| Repeated provision with same ID while operation is in progress | Return status/response consistent with the existing operation; do not launch a duplicate. |
+| Provision with same ID but incompatible service/plan/parameters | Report conflict per the contract. |
+| Repeated bind with same `binding_id` and identical request | Return existing binding result per idempotency rules; do not create unintended new users. |
+| Resent unbind or deprovision | Check persisted state and return response matching endpoint rules. |
 
-Idempotency phải được bảo vệ bằng kho trạng thái dùng chung, unique constraint hoặc cơ chế đồng bộ phù hợp. Chỉ kiểm tra một biến trong bộ nhớ không đủ khi broker chạy nhiều replica.
+Idempotency must be protected by a shared state store, unique constraints, or appropriate synchronization mechanisms. Checking only an in-memory variable is insufficient when the broker runs multiple replicas.
 
-### 5.3. Operation đã tiếp nhận nhưng thất bại
+### 5.3. Accepted Operation That Fails
 
-Sau khi trả `202 Accepted`, broker có trách nhiệm tiếp tục cập nhật trạng thái operation. Nếu provider từ chối tạo database, broker chuyển operation sang `failed` và lưu nguyên nhân nội bộ. Khi platform polling, broker trả `200 OK` với `state: failed` và mô tả phù hợp.
+After returning `202 Accepted`, the broker remains responsible for updating operation status. If the provider rejects database creation, the broker transitions the operation to `failed` and stores the internal cause. When the platform polls, the broker returns `200 OK` with `state: failed` and an appropriate description.
 
-Nếu provider đã tạo một phần tài nguyên trước khi lỗi, broker cần có chiến lược bù trừ hoặc đối soát. Ví dụ, database đã tạo nhưng không tạo được user thì broker có thể thử lại bước tạo user, hoặc xóa database dở dang nếu chính sách cho phép. Kết quả cuối cùng phải phản ánh đúng trạng thái tài nguyên thực tế; không trả `succeeded` chỉ vì một bước trong chuỗi đã thành công.
+If the provider partially created resources before failing, the broker needs a compensation or reconciliation strategy. For example, if a database was created but user creation failed, the broker can retry user creation or delete the partial database if policy permits. The final outcome must accurately reflect actual resource state; never return `succeeded` simply because one step in a chain succeeded.
 
-### 5.4. Polling có kiểm soát
+### 5.4. Controlled Polling
 
-Platform không nên gọi `last_operation` liên tục với tần suất quá cao. Broker có thể trả `Retry-After` để gợi ý thời điểm polling. Với operation lâu, nên có giới hạn tần suất, theo dõi thời gian chạy và chính sách xử lý operation bị treo. Broker cần bảo đảm các replica cùng trả một trạng thái nhất quán cho cùng operation ID.
+The platform should not hammer `last_operation` at an excessive frequency. The broker can return `Retry-After` to suggest a polling interval. For long-running operations, enforce rate limits, track elapsed duration, and establish policies for stuck operations. The broker must ensure all replicas return consistent state for the same operation ID.
 
-## 6. Bất đồng bộ của OSB API và reactive của Reactor
+## 6. OSB API Asynchrony vs. Reactor Reactivity
 
-Hai khái niệm này có liên quan nhưng nằm ở hai tầng khác nhau:
+These two concepts are related yet live at different layers:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Reactive với Reactor | Ứng dụng tổ chức việc chờ và kết hợp các lời gọi I/O trong tiến trình như thế nào? | Handler trả `Mono<ProvisionResponse>` và nối lời gọi provider bằng `flatMap`. |
-| Async operation của OSB API | Platform biết request đã hoàn tất hay vẫn đang chạy bằng hợp đồng HTTP nào? | Broker trả `202 Accepted`, operation ID và hỗ trợ `last_operation`. |
+| Reactive with Reactor | How does the application structure waiting and composing I/O calls inside the process? | Handler returns `Mono<ProvisionResponse>` and chains provider calls via `flatMap`. |
+| OSB API async operation | Over what HTTP contract does the platform learn whether a request finished or is still running? | Broker returns `202 Accepted`, an operation ID, and supports `last_operation`. |
 
-Một handler có thể dùng Reactor nhưng vẫn hoàn tất đồng bộ ở cấp OSB API: pipeline kết thúc trước khi handler trả response `201 Created`. Ngược lại, broker có thể tiếp nhận operation nền và trả `202 Accepted`; worker nội bộ có thể dùng Reactor hoặc cơ chế queue/thread khác để thực thi. `Mono` không tự động biến response thành `202`, và `202` cũng không bắt buộc broker phải dùng `Flux`.
+A handler can use Reactor and still finish synchronously at the OSB API level: the pipeline finishes before the handler returns `201 Created`. Conversely, a broker can accept a background operation and return `202 Accepted`; the internal worker can use Reactor or another queue/thread mechanism to execute. `Mono` does not automatically turn a response into `202`, nor does `202` force the broker to use `Flux`.
 
-Khi triển khai Spring Cloud Open Service Broker, cần tách rõ kiểu trả về của handler theo thư viện, cách framework chuyển kết quả thành HTTP response và cơ chế lưu/truy vấn trạng thái operation. Hãy dùng extension point của phiên bản thư viện đã chọn và kiểm tra response thực tế bằng integration test.
+When implementing with Spring Cloud Open Service Broker, keep clear separation between the library's handler return types, how the framework serializes outcomes into HTTP responses, and the operation state storage/query mechanism. Use the extension points of your chosen library version and verify actual HTTP responses via integration tests.
 
-## 7. Ví dụ tổng hợp: provision database bất đồng bộ
+## 7. End-to-End Example: Asynchronous Database Provisioning
 
-Giả sử platform yêu cầu tạo PostgreSQL instance cỡ lớn. Broker không thể hoàn tất trong thời gian request thông thường nên cần async.
+Suppose the platform requests creation of a large PostgreSQL instance. The broker cannot finish within a normal HTTP request window, so async processing is required.
 
 ```mermaid
 sequenceDiagram
@@ -391,59 +391,59 @@ sequenceDiagram
     participant Provider as PostgreSQL provider
 
     Platform->>Broker: PUT instance?accepts_incomplete=true
-    Broker->>Store: Lưu instance + operation (queued)
-    Store-->>Broker: Đã lưu
+    Broker->>Store: Save instance + operation (queued)
+    Store-->>Broker: Saved
     Broker-->>Platform: 202 Accepted + operation ID
-    Broker->>Worker: Giao công việc
-    Worker->>Store: Đánh dấu in progress
-    Worker->>Provider: Tạo database
-    Provider-->>Worker: Kết quả
-    Worker->>Store: Lưu succeeded hoặc failed
+    Broker->>Worker: Dispatch job
+    Worker->>Store: Mark in progress
+    Worker->>Provider: Create database
+    Provider-->>Worker: Result
+    Worker->>Store: Save succeeded or failed
     Platform->>Broker: GET last_operation?operation=...
-    Broker->>Store: Đọc trạng thái operation
-    Store-->>Broker: Trạng thái hiện tại
+    Broker->>Store: Read operation state
+    Store-->>Broker: Current state
     Broker-->>Platform: 200 + state
 ```
 
-Trình tự xử lý cần bảo đảm operation được lưu bền vững trước khi broker trả `202`. Nếu broker trả `202` nhưng chưa lưu được operation, platform sẽ polling một mã không tồn tại. Worker phải cập nhật trạng thái sau khi gọi provider và ghi nhận kết quả đủ để platform có thể polling từ bất kỳ replica nào.
+The processing order must guarantee the operation is durably persisted before the broker returns `202`. If the broker returns `202` before saving the operation, the platform will poll a non-existent operation ID. The worker must update state after calling the provider and record outcomes such that the platform can poll from any replica.
 
-Nếu platform gửi lại request do mất response, broker tra cứu `instance_id` và operation hiện tại. Nếu operation đã tồn tại, broker trả lời nhất quán thay vì tạo công việc mới. Nếu cùng ID nhưng dữ liệu request khác, broker phản hồi xung đột.
+If the platform resends the request due to a lost response, the broker looks up `instance_id` and the active operation. If the operation already exists, the broker replies consistently instead of creating a new job. If the same ID arrives with differing request data, the broker responds with conflict.
 
-## 8. Checklist kiểm tra response contract
+## 8. Response Contract Verification Checklist
 
-Trước khi hoàn thành một handler OSB API, hãy kiểm tra:
+Before completing an OSB API handler, verify:
 
-- [ ] Status code phản ánh đúng việc đã hoàn tất, được tiếp nhận hay thất bại.
-- [ ] Response body đúng schema của endpoint; không thêm dữ liệu nội bộ không thuộc hợp đồng.
-- [ ] Response JSON có `Content-Type` phù hợp.
-- [ ] Request async chỉ được chấp nhận khi platform cho phép bằng `accepts_incomplete=true`.
-- [ ] `202 Accepted` có operation tracking phù hợp; operation ID ổn định nếu được trả về.
-- [ ] `last_operation` trả đúng `in progress`, `succeeded` hoặc `failed`.
-- [ ] `Retry-After` được dùng hợp lý để điều tiết polling.
-- [ ] Error response có mã lỗi ổn định và mô tả an toàn.
-- [ ] Lỗi sau khi đã trả `202` được thể hiện qua trạng thái operation.
-- [ ] Retry cùng định danh không tạo instance hoặc binding trùng lặp.
-- [ ] Các endpoint bind/unbind được xử lý theo hợp đồng đồng bộ và vòng đời binding riêng.
-- [ ] Không có secret, stack trace hoặc thông tin nội bộ nhạy cảm trong response/log.
+- [ ] Status codes accurately reflect completion, acceptance, or failure.
+- [ ] Response bodies match the endpoint schema; no out-of-contract internal data is added.
+- [ ] JSON responses carry an appropriate `Content-Type`.
+- [ ] Async requests are accepted only when the platform permits them via `accepts_incomplete=true`.
+- [ ] `202 Accepted` includes proper operation tracking; the operation ID is stable if returned.
+- [ ] `last_operation` returns accurate `in progress`, `succeeded`, or `failed` states.
+- [ ] `Retry-After` is used sensibly to pace polling.
+- [ ] Error responses include stable error codes and safe descriptions.
+- [ ] Failures after returning `202` are surfaced through operation state.
+- [ ] Retries with the same identifiers never create duplicate instances or bindings.
+- [ ] Bind/unbind endpoints adhere to the synchronous contract and separate binding lifecycle.
+- [ ] No secrets, stack traces, or sensitive internal data appear in responses or logs.
 
-## 9. Bài tập tự luyện
+## 9. Practice Exercises
 
-### Bài tập 1: Chọn response phù hợp
+### Exercise 1: Choosing the Appropriate Response
 
-Một request provision mất khoảng hai phút. Platform gửi `accepts_incomplete=true`. Broker đã ghi operation vào kho trạng thái và giao worker thực hiện. Hãy xác định status code, response body và header nào giúp platform biết cần polling.
+A provision request takes roughly two minutes. The platform sends `accepts_incomplete=true`. The broker has persisted the operation in the state store and dispatched a worker. Identify which status code, response body, and header tell the platform that polling is required.
 
-### Bài tập 2: Phân biệt lỗi HTTP và lỗi operation
+### Exercise 2: Distinguishing HTTP Errors from Operation Errors
 
-Broker trả `202 Accepted` cho request provision. Sau đó provider từ chối tạo database vì quota đã hết. Hãy mô tả response mà platform nhận được ở lần polling tiếp theo. Vì sao broker không thể đổi response HTTP `202` đã gửi thành `422`?
+The broker returns `202 Accepted` for a provision request. Afterward, the provider refuses to create the database because quota is exhausted. Describe the response the platform receives on the next poll. Why cannot the broker change the already-sent `202` HTTP response into `422`?
 
-### Bài tập 3: Xử lý request lặp
+### Exercise 3: Handling Repeated Requests
 
-Platform gửi hai lần provision với cùng `instance_id`. Lần đầu provider đã tạo database nhưng broker mất response do timeout. Hãy đề xuất cách broker kiểm tra tài nguyên hiện có, tránh tạo database thứ hai và cập nhật operation.
+The platform sends two provision requests with the same `instance_id`. On the first attempt, the provider created the database, but the broker lost the response due to a timeout. Propose how the broker inspects existing resources, avoids creating a second database, and updates the operation.
 
-### Bài tập 4: Thiết kế error object
+### Exercise 4: Designing an Error Object
 
-Một client đã xác thực nhưng không có quyền xóa instance thuộc tenant khác. Hãy chọn nhóm status code phù hợp, viết JSON error response ngắn và liệt kê dữ liệu nào không được đưa vào `description`.
+An authenticated client lacks permission to delete an instance belonging to another tenant. Select the appropriate status code group, write a short JSON error response, and list what data must not be placed in `description`.
 
-## Kết luận
+## Conclusion
 
-Hợp đồng response OSB API cho nền tảng biết thao tác đã hoàn tất, đang được xử lý hay thất bại. Thao tác đồng bộ trả status thành công phù hợp với endpoint; thao tác dài được thương lượng bằng `accepts_incomplete=true`, tiếp nhận bằng `202 Accepted` và theo dõi qua `last_operation`. Khi lỗi xảy ra, broker phải ánh xạ đúng HTTP status và error object; nếu lỗi xuất hiện sau khi operation đã được tiếp nhận, trạng thái cuối `failed` là nơi platform nhận kết quả. Kết hợp response contract với operation store bền vững, polling có kiểm soát và idempotency giúp broker Spring Cloud vận hành đáng tin cậy trước timeout, retry và lỗi từ backing service.
+The OSB API response contract tells the platform whether an operation completed, is still processing, or failed. Synchronous operations return endpoint-appropriate success statuses; long-running operations are negotiated via `accepts_incomplete=true`, accepted with `202 Accepted`, and tracked via `last_operation`. When errors occur, the broker must map HTTP statuses and error objects accurately; if failures happen after an operation has been accepted, the terminal `failed` state is how the platform receives the outcome. Combining the response contract with a durable operation store, controlled polling, and idempotency enables a Spring Cloud broker to run reliably despite timeouts, retries, and backing-service failures.

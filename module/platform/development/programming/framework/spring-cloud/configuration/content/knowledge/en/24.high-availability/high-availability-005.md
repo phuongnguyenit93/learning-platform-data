@@ -1,12 +1,12 @@
-# Sự cố kho Git, Vault hoặc broker và ảnh hưởng tới từng luồng
+# Git, Vault, or Broker Outages and Their Impact on Each Flow
 
-Spring Cloud Config thường phụ thuộc nhiều hệ thống bên ngoài: Git lưu cấu hình ứng dụng, Vault cung cấp bí mật, còn RabbitMQ hoặc Kafka chuyển sự kiện refresh qua Spring Cloud Bus. Khi một dependency gặp sự cố, mức độ ảnh hưởng không giống nhau. Git có thể ngừng truy cập nhưng Config Server vẫn phục vụ bản clone cục bộ; Vault bị seal có thể khiến request chứa secret thất bại; broker ngừng hoạt động có thể làm mất luồng refresh phân tán trong khi API lấy cấu hình trực tiếp vẫn chạy.
+Spring Cloud Config often depends on multiple external systems: Git stores application configuration, Vault supplies secrets, and RabbitMQ or Kafka delivers refresh events over Spring Cloud Bus. When one dependency fails, the impact is not uniform. Git may become unreachable while Config Server still serves from its local clone; a sealed Vault can cause requests containing secrets to fail; a broker outage can disrupt distributed refresh flows while the direct configuration API keeps running.
 
-Muốn thiết kế độ sẵn sàng đúng, cần phân biệt từng luồng: ứng dụng lấy cấu hình lúc khởi động, ứng dụng refresh trực tiếp, Config Server phát sự kiện refresh qua Bus, và Config Server đọc bí mật từ Vault. Cần biết dependency nào nằm trên đường đi của từng luồng, dữ liệu nào còn được cache, lúc nào hệ thống fail fast và cách xác minh sau khi dependency phục hồi.
+To design availability properly, you must separate each flow: applications fetching configuration at startup, applications refreshing directly, Config Server publishing refresh events via Bus, and Config Server reading secrets from Vault. You need to know which dependencies sit on each flow's path, what data remains cached, when the system fails fast, and how to verify convergence after a dependency recovers.
 
-## 1. Bản đồ các luồng và dependency
+## 1. Map of Flows and Dependencies
 
-Một triển khai thường có kiến trúc khái quát:
+A typical deployment follows this conceptual architecture:
 
 ```text
                          +------------------+
@@ -27,23 +27,23 @@ Một triển khai thường có kiến trúc khái quát:
                           +--------------------+
 ```
 
-| Luồng | Thành phần bắt buộc trên đường đi | Dependency nào không trực tiếp tham gia |
+| Flow | Required Components on Path | Dependencies Not Directly Involved |
 |---|---|---|
-| Startup Config Data | Config Client → Config Server → Environment Repository | Broker không cần thiết nếu chỉ lấy cấu hình HTTP |
-| Refresh trực tiếp | Client refresh endpoint → Config Server → repository | Broker không cần thiết |
-| Refresh phân tán | Git webhook hoặc thao tác vận hành → Config Server → broker → các client | Broker là chặng bắt buộc để fan-out qua Bus |
-| Đọc secret | Config Server → Vault, hoặc client đọc Vault theo kiến trúc riêng | Git có thể không liên quan nếu secret nằm hoàn toàn trong Vault |
-| Health/diagnostics | Health indicator, repository probe, broker/Vault/Git metrics | Một health check tổng quát không thay thế kiểm tra từng luồng |
+| Startup Config Data | Config Client → Config Server → Environment Repository | Broker is not needed if only fetching configuration over HTTP |
+| Direct refresh | Client refresh endpoint → Config Server → repository | Broker is not needed |
+| Distributed refresh | Git webhook or operator action → Config Server → broker → clients | Broker is a mandatory hop for Bus fan-out |
+| Secret reads | Config Server → Vault, or client reading Vault per separate architecture | Git may be uninvolved if secrets reside entirely in Vault |
+| Health/diagnostics | Health indicator, repository probe, broker/Vault/Git metrics | A single overall health check does not replace checking each flow |
 
-Không nên gộp mọi dependency thành một trạng thái “Config Server UP/DOWN”. Cần đo riêng khả năng phục vụ cấu hình đã cache, khả năng lấy revision mới, khả năng đọc secret và khả năng phát sự kiện đến tất cả client.
+Do not collapse every dependency into a single "Config Server UP/DOWN" state. Separately measure the ability to serve cached configuration, fetch new revisions, read secrets, and broadcast events to all clients.
 
-## 2. Khi kho Git không truy cập được
+## 2. When the Git Repository Becomes Unreachable
 
-### Git hỏng trước khi Config Server clone lần đầu
+### Git fails before Config Server's initial clone
 
-Config Server dùng Git backend thường clone repository theo yêu cầu đầu tiên (lazy clone). Vì vậy, Config Server có thể khởi động thành công dù URI sai, credential hết hạn hoặc Git host đang down. Lỗi chỉ xuất hiện khi có client yêu cầu cấu hình thuộc repository đó.
+A Config Server using a Git backend normally clones the repository on the first request (lazy clone). Consequently, Config Server can start up successfully even with an invalid URI, expired credentials, or a downed Git host. The error surfaces only when a client requests configuration from that repository.
 
-Nếu muốn phát hiện lỗi trước khi nhận traffic, bật `clone-on-start`:
+If you want to detect errors before accepting traffic, enable `clone-on-start`:
 
 ```yaml
 spring:
@@ -55,15 +55,15 @@ spring:
           clone-on-start: true
 ```
 
-Khi bật, Config Server clone repository lúc khởi động và có thể fail fast nếu Git không truy cập được. Cách này làm startup phụ thuộc Git nhiều hơn, nhưng giúp readiness phản ánh sớm lỗi cấu hình backend.
+When enabled, Config Server clones the repository at startup and can fail fast if Git is unreachable. This increases startup dependence on Git, while ensuring readiness reflects backend configuration errors early.
 
-### Git hỏng sau khi Config Server đã clone thành công
+### Git fails after Config Server has successfully cloned
 
-Sau khi clone, Config Server giữ một working copy cục bộ. Nếu Git server mất kết nối, Config Server vẫn có thể phục vụ các application/profile/label có trong working copy đó. Đây là cơ chế cache quan trọng để giữ khả năng đọc cấu hình khi Git outage.
+After cloning, Config Server keeps a local working copy. If the Git server loses connectivity, Config Server can still serve the applications/profiles/labels present in that working copy. This is an important caching mechanism to preserve configuration read availability during a Git outage.
 
-Hệ quả là hệ thống có thể tiếp tục hoạt động với cấu hình cũ. Một lần refresh của client không đồng nghĩa với việc lấy được commit mới: nếu fetch từ xa thất bại, Config Server vẫn có thể trả bản clone cuối cùng mà nó có. Cần quan sát revision/commit được trả về và hiển thị trạng thái stale, tránh báo “refresh mới nhất thành công” chỉ vì endpoint trả HTTP 200.
+The consequence is that the system may continue operating with stale configuration. A client refresh does not automatically guarantee fetching a new commit: if the remote fetch fails, Config Server may still return the latest clone it holds. Monitor the returned revision/commit and surface stale status, avoiding reporting "latest refresh succeeded" solely because the endpoint returned HTTP 200.
 
-Các thuộc tính liên quan:
+Related properties:
 
 ```yaml
 spring:
@@ -77,39 +77,39 @@ spring:
           force-pull: true
 ```
 
-- `refresh-rate` tính bằng giây. Mặc định `0` nghĩa là Config Server thử fetch Git mỗi lần có request; giá trị dương giới hạn tần suất fetch; giá trị âm tắt việc refresh repository.
-- `force-pull` mặc định `false`. Khi bật, server bỏ các thay đổi cục bộ trong working copy và ép nó theo remote. Chỉ bật khi working copy không được dùng để chỉnh sửa thủ công; tránh làm mất dữ liệu local có chủ đích.
-- `clone-on-start` giúp phát hiện lỗi sớm, nhưng không tự bảo đảm clone còn mới sau khi Git mất kết nối.
+- `refresh-rate` is measured in seconds. The default `0` means Config Server attempts to fetch from Git on every request; positive values throttle fetch frequency; negative values disable repository refresh.
+- `force-pull` defaults to `false`. When enabled, the server discards local changes in the working copy and forces it to match the remote. Only enable when the working copy is not used for manual edits; avoid losing intentional local changes.
+- `clone-on-start` helps catch errors early, but does not guarantee the clone stays fresh after Git loses connectivity.
 
-Nếu Git outage kéo dài, Config Server tiếp tục phục vụ revision cuối cùng có sẵn. Khi Git phục hồi, lần fetch tiếp theo mới cập nhật working copy. Nếu đặt `refresh-rate` quá lớn, thời gian từ lúc Git phục hồi đến lúc cấu hình mới được nhìn thấy cũng có thể kéo dài.
+If a Git outage persists, Config Server continues serving the last available revision. Once Git recovers, the next fetch updates the working copy. If `refresh-rate` is set too high, the delay from Git recovery until new configuration becomes visible can also stretch out.
 
-### Config Server restart trong lúc Git vẫn down
+### Config Server restarts while Git is still down
 
-Đây là tình huống khác với Git outage sau khi clone. Nếu server khởi động lại và working copy cục bộ không còn (ví dụ container mới, pod mới hoặc thư mục tạm bị xóa), lazy clone không thể lấy repository. Request đầu tiên sẽ lỗi; nếu bật `clone-on-start`, chính Config Server có thể không khởi động được.
+This differs from a Git outage occurring after a clone. If the server restarts and the local working copy is gone (such as a new container, new Pod, or cleared temporary directory), lazy clone cannot retrieve the repository. The first request will fail; if `clone-on-start` is enabled, Config Server itself may fail to start.
 
-Vì vậy, không giả định cache Git tồn tại qua mọi lần restart. Với container/Kubernetes, hãy quyết định rõ working directory có persistent volume hay không. Thường nên coi local clone là cache có thể tái tạo từ remote, đồng thời bảo đảm Git đủ sẵn sàng để dựng lại cache. Nếu cần phục vụ stale config qua một lần restart khi Git down, phải có chiến lược lưu working copy bền vững và kiểm thử khả năng phục hồi của nó.
+Therefore, do not assume the Git cache survives across every restart. With containers/Kubernetes, explicitly decide whether the working directory uses a persistent volume. Typically you should treat the local clone as a disposable cache rebuildable from the remote, while keeping Git sufficiently available to rebuild caches. If you must serve stale configuration across a restart while Git is down, implement a persistent working-copy strategy and test its recovery.
 
-### Nhiều Config Server instance và working copy không đồng nhất
+### Multiple Config Server instances and divergent working copies
 
-Mỗi Config Server instance có thể có local clone riêng. Nếu Git bị down sau khi các instance đã clone ở những thời điểm khác nhau, instance A có thể giữ commit mới hơn instance B. Load balancer có thể khiến cùng một client nhận hai phiên bản cấu hình khác nhau tùy request được gửi tới instance nào.
+Each Config Server instance may have its own local clone. If Git goes down after instances cloned at different times, instance A may hold a newer commit than instance B. A load balancer can cause the same client to receive two different configuration versions depending on which instance handles the request.
 
-Để giảm rủi ro:
+To reduce this risk:
 
-- Cho tất cả instance dùng cùng Git URI, branch/label và credential.
-- Đồng bộ chu kỳ fetch và theo dõi commit SHA của từng instance.
-- Dùng readiness check để loại instance không có repository hoặc label cần thiết.
-- Không chỉnh sửa working copy cục bộ bằng tay.
-- Nếu dùng `file:` URI trỏ thẳng vào local repository, mọi instance phải thấy cùng filesystem; với triển khai HA, tài liệu Spring khuyến nghị dùng remote Git qua SSH/HTTPS để mỗi server có local clone riêng thay vì cùng thao tác trên một repository local.
+- Configure all instances with the same Git URI, branch/label, and credentials.
+- Align fetch intervals and monitor the commit SHA on each instance.
+- Use readiness checks to exclude instances lacking the required repository or label.
+- Do not manually edit local working copies.
+- If using a `file:` URI pointing directly to a local repository, all instances must see the same filesystem; for HA deployments, Spring documentation recommends using a remote Git repository over SSH/HTTPS so each server maintains its own local clone instead of concurrently operating on a single local repository.
 
-## 3. Khi Vault không truy cập được
+## 3. When Vault Becomes Unreachable
 
-Vault thường chứa password, API key, certificate hoặc các giá trị có quyền truy cập hạn chế. Config Server có thể dùng Vault làm Environment Repository, hoặc resolve một số property thông qua cú pháp `{vault}`. Hai trường hợp có cùng dependency nhưng cách lỗi hiển thị khác nhau.
+Vault typically stores passwords, API keys, certificates, or restricted-access values. Config Server can use Vault as an Environment Repository, or resolve certain properties via `{vault}` syntax. Both approaches share the dependency, though failures manifest differently.
 
-### Vault backend là nguồn cấu hình
+### Vault backend as the configuration source
 
-Khi Config Server chạy với Vault profile, server kết nối Vault để đọc path và key tương ứng với application/profile. Nếu Vault không sẵn sàng, bị seal, token hết hạn, ACL từ chối hoặc request timeout, Config Server không thể lấy các giá trị đó.
+When Config Server runs with the Vault profile, the server connects to Vault to read paths and keys matching the application/profile. If Vault is unavailable, sealed, the token expires, ACLs deny access, or requests time out, Config Server cannot retrieve those values.
 
-Ví dụ cấu hình Vault backend:
+Example Vault backend configuration:
 
 ```yaml
 spring:
@@ -130,34 +130,34 @@ spring:
           timeout: 5
 ```
 
-Token phải được cấp từ một cơ chế xác thực được quản lý; không lưu token trong chính Vault path mà nó cần đọc. Spring Cloud Config hỗ trợ token auth mặc định và các cơ chế khác như AppRole, LDAP, JWT, Kubernetes Auth khi có Spring Vault Core phù hợp.
+Tokens must be issued via a managed authentication mechanism; never store a token inside the very Vault path it needs to read. Spring Cloud Config supports token auth by default and other methods such as AppRole, LDAP, JWT, and Kubernetes Auth when the appropriate Spring Vault Core support is present.
 
-Nếu token bị revoke, hết TTL hoặc policy bị thay đổi, lỗi thường biểu hiện như lỗi xác thực/phân quyền chứ không phải lỗi mạng. Retry không thể sửa một token sai hoặc policy thiếu quyền. Cần phân biệt `401/403` với timeout, `5xx`, trạng thái sealed và lỗi path.
+If a token is revoked, its TTL expires, or a policy changes, errors typically surface as authentication/authorization failures rather than network errors. Retrying cannot fix an invalid token or a policy missing permissions. Distinguish `401/403` from timeouts, `5xx`, sealed status, and path errors.
 
-### Vault HA: active, standby và load balancer
+### Vault HA: active, standby, and load balancers
 
-Vault HA thường có một node active và các node standby. Standby có thể forward request đến active hoặc redirect client tùy cấu hình và trạng thái cluster. Nếu active hỏng, một standby đủ điều kiện có thể được bầu/promote thành active.
+Vault HA typically has one active node and standby nodes. Standbys can forward requests to active or redirect clients depending on configuration and cluster state. If active fails, an eligible standby can be elected/promoted to active.
 
-Endpoint `/v1/sys/health` trả các mã mặc định quan trọng:
+The `/v1/sys/health` endpoint returns important default codes:
 
-| HTTP status | Trạng thái Vault | Ý nghĩa vận hành |
+| HTTP status | Vault State | Operational Meaning |
 |---:|---|---|
-| `200` | Initialized, unsealed, active | Node active đang phục vụ |
-| `429` | Unsealed standby | Node standby; không nên coi đây là lỗi toàn cluster nếu forwarding hoạt động |
-| `473` | Performance standby | Có thể phục vụ một số request đọc trong Vault Enterprise; cần kiểm tra cấu hình và khả năng của client/LB |
-| `474` | Standby không kết nối được active | Node không còn hoạt động đúng trong HA cluster; cần cảnh báo |
-| `501` | Chưa initialized | Vault chưa được khởi tạo |
-| `503` | Sealed | Node sealed không phục vụ secret |
+| `200` | Initialized, unsealed, active | Active node serving traffic |
+| `429` | Unsealed standby | Standby node; should not be treated as cluster-wide failure if forwarding works |
+| `473` | Performance standby | Can serve some read requests in Vault Enterprise; verify configuration and client/LB capabilities |
+| `474` | Standby cannot reach active | Node is no longer operating properly in the HA cluster; alert required |
+| `501` | Not initialized | Vault has not been initialized |
+| `503` | Sealed | Sealed node cannot serve secrets |
 
-Không cấu hình load balancer chỉ dựa trên quy tắc “mọi mã khác 200 là node chết”. `429` có thể là standby bình thường; `473` có thể là performance standby hợp lệ. Ngược lại, nếu Config Server hoặc health checker không theo redirect/forwarding như dự kiến, nó có thể báo Vault DOWN dù cluster vẫn khỏe. Dùng endpoint/LB policy phù hợp với mô hình active/standby, kiểm tra thực tế request đọc secret qua đường đi mà Config Server sử dụng.
+Do not configure a load balancer with a naive rule like "any code other than 200 means dead node." `429` can be a healthy standby; `473` can be a valid performance standby. Conversely, if Config Server or a health checker does not follow redirects/forwarding as expected, it may report Vault DOWN even when the cluster is healthy. Use endpoint/LB policies suited to the active/standby model, and test actual secret read requests along the exact path Config Server uses.
 
-Một lựa chọn phổ biến là đặt load balancer trước Vault và định tuyến request đến active node. Nếu cho phép performance standby phục vụ read-only traffic, chỉ đưa `473` vào trạng thái healthy sau khi xác minh phiên bản Vault, license, policy và client hỗ trợ. Không đánh dấu `474` hoặc `503` là healthy để làm cho dashboard xanh.
+A common option is placing a load balancer in front of Vault that routes requests to the active node. If allowing performance standbys to serve read-only traffic, mark `473` as healthy only after verifying Vault version, license, policy, and client support. Never mark `474` or `503` as healthy just to keep dashboards green.
 
-### Vault lỗi khi Config Server dùng composite repository
+### Vault failure when Config Server uses a composite repository
 
-Nếu Environment Repository là composite gồm Git và Vault, mặc định bất kỳ lỗi nào khi lấy dữ liệu từ một repository cũng làm toàn bộ request composite thất bại. Đây là hành vi fail-closed: Config Client không nhận một Environment thiếu nguồn mà hệ thống kỳ vọng.
+If the Environment Repository is a composite combining Git and Vault, by default any error fetching data from one repository fails the entire composite request. This is fail-closed behavior: Config Client does not receive an Environment missing an expected source.
 
-Có thể đặt:
+You can set:
 
 ```yaml
 spring:
@@ -167,78 +167,78 @@ spring:
         fail-on-composite-error: false
 ```
 
-Khi tắt fail-on-composite-error, composite có thể tiếp tục trả các repository còn hoạt động. Điều này hữu ích nếu một nguồn thực sự tùy chọn, nhưng đặc biệt nguy hiểm khi Vault chứa password hoặc token bắt buộc. Ứng dụng có thể khởi động với secret bị thiếu, rơi về default hoặc nhận một phần cấu hình không nhất quán.
+When `fail-on-composite-error` is disabled, the composite can continue returning working repositories. This helps if one source is truly optional, yet is especially dangerous when Vault holds mandatory passwords or tokens. Applications could start with missing secrets, fall back to defaults, or receive an inconsistent partial configuration.
 
-Không đặt `false` chỉ để giữ HTTP endpoint hoạt động. Nếu dùng partial response, phải xác định repository nào là optional, property nào phụ thuộc vào nó, validation nào ngăn ứng dụng chạy thiếu secret và cảnh báo nào báo trạng thái degraded. Với secret thiết yếu, ưu tiên fail rõ ràng.
+Do not set `false` simply to keep HTTP endpoints returning responses. If using partial responses, identify which repositories are optional, which properties depend on them, what validation prevents applications from running without secrets, and what alerts flag the degraded state. For critical secrets, prefer failing explicitly.
 
-### `{vault}` placeholder và lỗi resolve secret
+### `{vault}` placeholders and secret resolution failures
 
-Config Server cũng có thể resolve một property bằng placeholder `{vault}:path/to/secret#key`. Nếu path không tồn tại, thiếu quyền hoặc Vault không truy cập được, tài liệu Spring Cloud Config mô tả property bị đánh dấu `invalid.` và giá trị là `<n/a>`. Ứng dụng cần validation để phát hiện trường hợp này ngay khi bind cấu hình; không để chuỗi `<n/a>` lọt vào kết nối database hoặc header xác thực.
+Config Server can also resolve a property using the `{vault}:path/to/secret#key` placeholder. If the path does not exist, permissions are missing, or Vault is unreachable, Spring Cloud Config documentation notes the property is marked `invalid.` with value `<n/a>`. Applications need validation to catch this immediately during configuration binding; never let the `<n/a>` string slip into database connections or authorization headers.
 
-### KV secret và dynamic lease không giống nhau
+### KV secrets and dynamic leases are not the same
 
-Vault KV thường trả một giá trị tĩnh theo version; việc đọc lại sẽ lấy giá trị hiện tại của path. Dynamic secrets như credential database có TTL/lease và có thể bị revoke khi hết hạn. Spring Cloud Config Vault backend chủ yếu là một backend đọc cấu hình/secret; không nên mặc định rằng nó cung cấp đầy đủ vòng đời renewal/rotation cho credential dynamic đã trả về các ứng dụng.
+Vault KV typically returns a static value by version; re-reading fetches the current value at that path. Dynamic secrets such as database credentials have a TTL/lease and can be revoked upon expiration. The Spring Cloud Config Vault backend is primarily a backend for reading configuration/secrets; do not assume it provides full renewal/rotation lifecycle management for dynamic credentials already returned to applications.
 
-Nếu ứng dụng cần tự gia hạn lease và thay credential khi Vault phát secret mới, dùng cơ chế lease lifecycle của Spring Vault/Spring Cloud Vault hoặc Vault Agent phù hợp với kiến trúc. Kiểm tra riêng thời điểm token hết hạn, lease của secret, thời gian refresh cấu hình và khả năng pool/database thay credential. Một lần Config refresh không tự chứng minh lease cũ đã được gia hạn hoặc connection pool đã đổi credential.
+If applications must renew leases themselves and swap credentials when Vault issues new secrets, use Spring Vault/Spring Cloud Vault lease lifecycle mechanisms or Vault Agent as suited to your architecture. Independently verify token expiration times, secret leases, configuration refresh intervals, and connection pool/database credential rotation capability. A single Config refresh does not prove an old lease was renewed or that a connection pool rotated its credentials.
 
-## 4. Khi broker RabbitMQ hoặc Kafka gặp sự cố
+## 4. When the RabbitMQ or Kafka Broker Fails
 
-Spring Cloud Bus dùng Spring Cloud Stream để phát các event như `RefreshRemoteApplicationEvent` qua broker. Config Server và các Config Client tham gia Bus cần cấu hình binder và kết nối đến broker phù hợp.
+Spring Cloud Bus uses Spring Cloud Stream to publish events such as `RefreshRemoteApplicationEvent` through a broker. Config Server and participating Config Clients need the binder configured and connectivity to the appropriate broker.
 
-### Broker lỗi lúc ứng dụng khởi động
+### Broker fails at application startup
 
-Việc Config Client lấy cấu hình trực tiếp qua HTTP và việc Bus kết nối broker là hai bước khác nhau. Client có thể lấy Config Data từ Config Server thành công nhưng vẫn gặp lỗi khi Bus binder cố tạo binding.
+Config Client fetching configuration directly over HTTP and Bus connecting to the broker are two separate steps. A client can retrieve Config Data from Config Server successfully and still encounter an error when the Bus binder tries to create bindings.
 
-Hành vi startup phụ thuộc binder và cấu hình retry/late binding. Spring Cloud Stream có thuộc tính `spring.cloud.stream.bindingRetryInterval`, mặc định 30 giây; đặt bằng `0` có thể khiến ứng dụng fail khi binder không hỗ trợ late binding và broker chưa sẵn sàng. Không giả định tất cả binder Rabbit/Kafka xử lý startup giống hệt nhau. Hãy kiểm tra log binding và tài liệu binder đang dùng.
+Startup behavior depends on the binder and retry/late-binding configuration. Spring Cloud Stream provides `spring.cloud.stream.bindingRetryInterval`, defaulting to 30 seconds; setting it to `0` can cause the application to fail if the binder does not support late binding and the broker is not ready. Do not assume all Rabbit/Kafka binders handle startup identically. Inspect binding logs and documentation for the binder in use.
 
-Nếu Bus không phải dependency bắt buộc để phục vụ request nghiệp vụ, cân nhắc tách readiness của chức năng Bus khỏi readiness của API chính. Nếu chính sách yêu cầu mọi instance phải nhận refresh phân tán trước khi nhận traffic, giữ startup/readiness ở trạng thái chưa sẵn sàng cho đến khi binding thành công.
+If Bus is not a mandatory dependency for serving business requests, consider separating Bus readiness from core API readiness. If policy requires every instance to receive distributed refreshes before accepting traffic, keep startup/readiness unready until binding succeeds.
 
-### Broker lỗi sau khi ứng dụng đã chạy
+### Broker fails after applications are running
 
-Khi broker mất kết nối:
+When the broker loses connectivity:
 
-- API Config Server vẫn có thể trả Environment qua HTTP nếu Git/Vault backend còn hoạt động.
-- Một client vẫn có thể refresh trực tiếp qua endpoint `/actuator/refresh` nếu client gọi được Config Server.
-- `/actuator/busrefresh` cần publish event qua broker; việc fan-out có thể thất bại hoặc bị trì hoãn.
-- Webhook Git gọi Config Server `/monitor` có thể được nhận nhưng bước phát event Bus không hoàn tất. Phải kiểm tra response và log, sau đó redeliver hoặc phát lại refresh khi broker phục hồi.
-- Các client chưa nhận event tiếp tục dùng giá trị đang có trong Environment/bean; cấu hình mới trong Git/Vault không tự xuất hiện trong bean chỉ vì backend đã được cập nhật.
+- The Config Server API can still return Environments over HTTP if Git/Vault backends remain healthy.
+- A client can still refresh directly via `/actuator/refresh` if it can call Config Server.
+- `/actuator/busrefresh` needs to publish events through the broker; fan-out may fail or be delayed.
+- A Git webhook calling Config Server `/monitor` may be received, while the Bus event publish step fails to complete. Check responses and logs, then redeliver or re-trigger refresh once the broker recovers.
+- Clients that have not received the event keep using values currently in their Environment/beans; new configuration in Git/Vault does not appear in beans merely because the backend was updated.
 
-Không coi broker là nguồn dữ liệu cấu hình. Git/Vault mới là nguồn sự thật; Bus chỉ truyền tín hiệu để các client đọc lại nguồn đó. Sau khi broker phục hồi, cần có thao tác phát lại sự kiện hoặc refresh có kiểm soát và xác nhận từng instance đã hội tụ. Đừng giả định mọi event thất bại trong thời gian broker outage sẽ tự được phát lại.
+Do not treat the broker as a configuration data source. Git/Vault is the source of truth; Bus merely delivers signals for clients to re-read that source. After broker recovery, perform controlled event replay or direct refreshes and verify every instance has converged. Never assume all events lost during a broker outage will automatically replay.
 
-### Thiết kế broker HA
+### Designing broker HA
 
-Broker cũng cần được triển khai theo mô hình HA của chính nó:
+The broker itself must also be deployed in its own HA topology:
 
-- Với RabbitMQ, dùng cluster có quorum queue/replication và cấu hình publisher confirms, consumer acknowledgement, TLS và credential theo hướng dẫn của RabbitMQ binder.
-- Với Kafka, cấu hình replication factor, `min.insync.replicas`, producer acknowledgement và số broker đủ để chịu lỗi theo topology; dùng binder Kafka tương thích.
-- Đặt broker gần các workload, kiểm soát DNS/load balancer và giới hạn kết nối.
-- Theo dõi queue/lag, consumer, connection churn, publish failures và thời gian event tới client.
-- Kiểm thử mất một node, mất leader, partition mạng và khôi phục broker trong môi trường staging.
+- For RabbitMQ, use a cluster with quorum queues/replication and configure publisher confirms, consumer acknowledgements, TLS, and credentials per RabbitMQ binder guidance.
+- For Kafka, configure replication factor, `min.insync.replicas`, producer acknowledgements, and enough brokers to tolerate failures per topology; use a compatible Kafka binder.
+- Place brokers close to workloads, manage DNS/load balancers, and enforce connection limits.
+- Monitor queue depth/lag, consumers, connection churn, publish failures, and event delivery latency to clients.
+- Test single-node loss, leader loss, network partitions, and broker recovery in staging.
 
-Đây là cấu hình của middleware/binder; chỉ thêm `spring-cloud-starter-bus-amqp` hoặc `spring-cloud-starter-bus-kafka` không tự tạo ra broker cluster HA.
+These are middleware/binder configurations; merely adding `spring-cloud-starter-bus-amqp` or `spring-cloud-starter-bus-kafka` does not create an HA broker cluster.
 
-## 5. Bảng ảnh hưởng khi từng dependency hỏng
+## 5. Impact Table When Each Dependency Fails
 
-| Sự cố | Startup Config Client | Refresh trực tiếp | Refresh qua Bus | Dữ liệu có thể tiếp tục dùng |
+| Outage | Config Client Startup | Direct Refresh | Refresh via Bus | Data Still Usable |
 |---|---|---|---|---|
-| Git down sau khi Config Server đã clone | Có thể khởi động với local clone | Có thể trả cấu hình cũ từ clone | Event vẫn có thể phát; client đọc lại bản cũ | Revision Git cuối cùng trong working copy |
-| Git down trước clone đầu tiên | Request cấu hình lỗi; fail-fast có thể làm client dừng | Không lấy được cấu hình | Bus không sửa được lỗi Git | Chỉ có default/local config nếu chính sách cho phép |
-| Git down và Config Server restart mất clone | Backend không thể dựng lại; request lỗi | Không có local copy để phục vụ | Event không thể lấy cấu hình mới | Không có cache nếu cache đã mất |
-| Vault down hoặc sealed | Request cần Vault thất bại | Refresh secret thất bại | Bus có thể phát event nhưng client không lấy được secret mới | Secret/bean đang giữ trong process có thể còn dùng tạm; không đảm bảo sau restart |
-| Vault token hết hạn hoặc ACL bị thu hồi | Lỗi xác thực/phân quyền | Lỗi đọc secret | Event không khắc phục credential | Không nên dùng retry vô hạn; cần cấp token/policy đúng |
-| Composite Git + Vault, Vault down | Toàn bộ request thất bại theo mặc định | Refresh thất bại | Event có thể tới nhưng fetch thất bại | Client giữ cấu hình cũ nếu process còn sống |
-| Broker down trước startup | Config HTTP có thể thành công; Bus binding có thể retry hoặc làm startup lỗi tùy binder | Refresh trực tiếp vẫn có thể hoạt động | Không thể fan-out qua Bus | Environment hiện có và backend HTTP |
-| Broker down khi runtime | Không ảnh hưởng lần đọc Config HTTP nếu broker không nằm trong startup gate | Vẫn refresh từng client trực tiếp | Không phân phối event | Client giữ giá trị hiện tại cho đến khi được refresh |
-| Config Server instance down | Client cần instance khác hoặc fail startup | Client cần server còn sống | Bus có thể vẫn truyền event nhưng client không lấy được Config Server | Config Data đang giữ trong process |
-| Một Config Server replica có Git clone cũ | Client có thể nhận cấu hình khác tùy instance | Refresh có thể tạo kết quả không đồng nhất | Bus phát đến tất cả nhưng mỗi client có thể fetch từ replica khác | Local clone của từng replica |
+| Git down after Config Server already cloned | Can start using local clone | May return stale configuration from clone | Event may still publish; clients re-read stale copy | Last Git revision in working copy |
+| Git down before initial clone | Configuration request fails; fail-fast may halt client | Cannot fetch configuration | Bus cannot fix Git failure | Only default/local config if policy allows |
+| Git down and Config Server restarts losing clone | Backend cannot be rebuilt; requests fail | No local copy available to serve | Events cannot fetch new configuration | No cache if cache was lost |
+| Vault down or sealed | Requests needing Vault fail | Secret refresh fails | Bus may publish event but clients cannot retrieve new secrets | Secrets/beans already in process may keep working temporarily; not guaranteed across restarts |
+| Vault token expired or ACL revoked | Authentication/authorization error | Secret read error | Events do not fix credentials | Avoid infinite retries; issue valid token/policy |
+| Composite Git + Vault, Vault down | Entire request fails by default | Refresh fails | Event may arrive but fetch fails | Client keeps old configuration while process stays alive |
+| Broker down before startup | Config HTTP may succeed; Bus binding may retry or fail startup depending on binder | Direct refresh can still work | Cannot fan out via Bus | Existing Environment and HTTP backend |
+| Broker down at runtime | Does not affect HTTP Config reads if broker is not in startup gate | Can still refresh each client directly | Cannot distribute events | Clients retain current values until refreshed |
+| Config Server instance down | Client needs another instance or fails startup | Client needs a living server | Bus may still deliver events but client cannot reach Config Server | Config Data held in process |
+| One Config Server replica has stale Git clone | Clients may get different config depending on instance | Refresh may produce inconsistent results | Bus broadcasts to all, yet each client may fetch from a different replica | Each replica's local clone |
 
-Bảng này mô tả hành vi thường gặp, không phải cam kết cho mọi cấu hình. Kết quả thực tế phụ thuộc `fail-fast`, `optional`, retry, local clone, composite policy, Vault auth, binder và topology.
+This table describes typical behavior, not a guarantee for every setup. Actual results depend on `fail-fast`, `optional`, retries, local clones, composite policy, Vault auth, binder, and topology.
 
-## 6. Thiết kế fail-fast, retry và fallback
+## 6. Designing Fail-Fast, Retries, and Fallback
 
-### Config Client không kết nối được Config Server
+### Config Client cannot connect to Config Server
 
-Với Config Data import, bỏ tiền tố `optional:` để coi Config Server là dependency bắt buộc. Nếu cho phép thiếu cấu hình, dùng `optional:configserver:` và bảo đảm default an toàn. Có thể bật retry khi server thỉnh thoảng không sẵn sàng:
+With Config Data import, omit the `optional:` prefix to treat Config Server as a mandatory dependency. If missing configuration is acceptable, use `optional:configserver:` and ensure safe defaults. Retries can be enabled when the server is intermittently unavailable:
 
 ```yaml
 spring:
@@ -253,11 +253,11 @@ spring:
         multiplier: 1.5
 ```
 
-Với Config Data import, retry parameters cũng có thể được truyền trên URI import theo cú pháp phiên bản đang dùng, đặc biệt khi import nằm trong profile-specific file. Kiểm tra tài liệu Config Client của release train; đừng sao chép cú pháp bootstrap cũ một cách máy móc.
+With Config Data import, retry parameters can also be passed on the import URI per your version's syntax, especially when imports reside in profile-specific files. Check your release train's Config Client documentation; do not copy legacy bootstrap syntax blindly.
 
-### Nhiều Config Server URL
+### Multiple Config Server URLs
 
-Config Client có thể dùng nhiều URL để dự phòng instance Config Server:
+Config Client can use multiple URLs for Config Server instance redundancy:
 
 ```yaml
 spring:
@@ -267,27 +267,27 @@ spring:
       multiple-uri-strategy: always
 ```
 
-Với `spring.cloud.config.uri`, các URL được thử theo thứ tự. `multiple-uri-strategy: always` cho phép thử URL tiếp theo khi lần gọi trước không thành công; `connection-timeout-only` giới hạn fallback cho trường hợp server không chạy hoặc connection timeout. Ví dụ lỗi 401/500 thường không được coi là lý do thử server khác khi dùng chiến lược connection-timeout-only.
+With `spring.cloud.config.uri`, URLs are tried in order. `multiple-uri-strategy: always` allows trying the next URL when the prior call fails; `connection-timeout-only` restricts fallback to cases where the server is down or connection timeouts occur. For instance, 401/500 errors normally do not trigger trying another server under `connection-timeout-only`.
 
-Với Config Data API, có thể khai báo nhiều `configserver:` import locations. Cách xử lý khác với `spring.cloud.config.uri`: các import được xử lý theo thứ tự và import sau có thể có precedence cao hơn; `spring.cloud.config.multiple-uri-strategy` không áp dụng cho danh sách `spring.config.import`. Theo tài liệu hiện hành, `fail-fast=true` có thể làm client dừng ngay khi location đầu tiên thất bại; khi `false`, client có thể tiếp tục thử các URL. Hãy kiểm thử chính xác hành vi trên phiên bản Spring Cloud Config của dự án.
+With the Config Data API, multiple `configserver:` import locations can be declared. Handling differs from `spring.cloud.config.uri`: imports are processed in order and later imports can take higher precedence; `spring.cloud.config.multiple-uri-strategy` does not apply to the `spring.config.import` list. Per current documentation, `fail-fast=true` may cause the client to fail immediately when the first location fails; when `false`, the client may continue trying URLs. Test exact behavior on your project's Spring Cloud Config version.
 
-### Retry không thay thế circuit breaker và validation
+### Retry does not replace circuit breakers and validation
 
-Retry phù hợp với lỗi mạng ngắn hạn. Retry không sửa được:
+Retries fit transient network failures. Retries cannot fix:
 
-- Git credential sai hoặc branch/label không tồn tại.
-- Vault token hết hạn, policy thiếu quyền hoặc secret path bị xóa.
-- Broker credential sai hoặc cấu hình TLS không khớp.
-- YAML/properties sai cú pháp hoặc giá trị không vượt qua validation.
-- Một backend trả dữ liệu không tương thích với schema của ứng dụng.
+- Invalid Git credentials or non-existent branch/label.
+- Expired Vault token, policy missing permissions, or deleted secret path.
+- Invalid broker credentials or mismatched TLS configuration.
+- YAML/properties syntax errors or values failing validation.
+- A backend returning data incompatible with the application's schema.
 
-Đặt timeout hữu hạn, backoff tăng dần và giới hạn số lần thử. Tránh retry đồng loạt không có jitter khi nhiều client khởi động cùng lúc vì có thể tạo retry storm lên Git, Vault hoặc broker.
+Set finite timeouts, exponential backoff, and attempt caps. Avoid synchronized retries without jitter when many clients start simultaneously, as this can create a retry storm against Git, Vault, or the broker.
 
-## 7. Health check phải kiểm tra đúng luồng
+## 7. Health Checks Must Validate the Right Flow
 
-Config Server có Health Indicator kiểm tra `EnvironmentRepository`. Mặc định indicator yêu cầu application `app`, profile `default` và default label của repository. Điều này có thể chưa đủ nếu production chỉ dùng application/profile/label cụ thể.
+Config Server provides a Health Indicator that checks `EnvironmentRepository`. By default, the indicator queries application `app`, profile `default`, and the repository's default label. This may be insufficient if production uses only specific applications/profiles/labels.
 
-Có thể khai báo repository cần kiểm tra:
+You can explicitly declare repositories to check:
 
 ```yaml
 spring:
@@ -306,36 +306,36 @@ spring:
               label: release
 ```
 
-Health check nên kiểm tra những tổ hợp đại diện và thiết yếu, không quét tất cả repository ở mỗi lần probe. Với composite repository, health có thể DOWN nếu một backend lỗi theo chính sách fail-on-composite-error. Nếu cho phép partial response, phải có metric riêng để biết backend nào đang thiếu.
+Health checks should verify representative, critical combinations rather than scanning every repository on every probe. With a composite repository, health can go DOWN if one backend fails under `fail-on-composite-error`. If partial responses are allowed, expose dedicated metrics showing which backend is missing.
 
-Ở phía Config Client, Config Health Indicator thử tải cấu hình từ Config Server và cache kết quả theo TTL mặc định; không coi một health result cũ là bằng chứng dependency vẫn khỏe tại thời điểm hiện tại. Điều chỉnh TTL theo nhu cầu giám sát và chi phí gọi server.
+On the Config Client side, the Config Health Indicator attempts to load configuration from Config Server and caches the result for a default TTL; do not treat a cached health result as proof that the dependency is healthy right now. Tune the TTL according to monitoring needs and server call overhead.
 
-Không dùng cùng một health endpoint để trả lời mọi câu hỏi. Nên tách:
+Do not use a single health endpoint to answer every question. Separate:
 
-- **Liveness:** tiến trình có còn hoạt động và có thể tự phục hồi không; không nên restart toàn bộ pod chỉ vì Git/Vault tạm thời down.
-- **Readiness:** instance có thể phục vụ nghiệp vụ với cấu hình hiện có và dependency bắt buộc không.
-- **Dependency health:** Git fetch có thành công, Vault đọc được secret, broker publish/consume được và Config Server trả đúng revision.
+- **Liveness:** whether the process is alive and can self-recover; do not restart all Pods merely because Git/Vault is temporarily down.
+- **Readiness:** whether the instance can serve business traffic with its current configuration and required dependencies.
+- **Dependency health:** whether Git fetch succeeds, Vault reads secrets, broker publishes/consumes, and Config Server returns the expected revision.
 
-Nếu liveness phụ thuộc trực tiếp vào Git/Vault, một outage bên ngoài có thể khiến mọi pod đồng loạt restart, làm mất local cache và khiến sự cố lan rộng hơn.
+If liveness depends directly on Git/Vault, an external outage can trigger mass Pod restarts, wiping local caches and amplifying the incident.
 
-## 8. Theo dõi trạng thái stale và sự hội tụ sau phục hồi
+## 8. Tracking Stale State and Post-Recovery Convergence
 
-Trong thời gian dependency lỗi, điều quan trọng không chỉ là endpoint có trả lời hay không mà còn là phiên bản cấu hình nào đang được sử dụng.
+During a dependency outage, what matters is not only whether endpoints respond, but also which configuration version is actively in use.
 
-Nên theo dõi:
+Track these signals:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Git commit SHA / label đang phục vụ | Xác định revision thực tế mà Config Server trả về |
-| Thời điểm fetch Git thành công gần nhất | Phát hiện local clone đã stale bao lâu |
-| Vault `/sys/health` status | Phân biệt active, standby, performance standby, sealed và node rời cluster |
-| Vault authentication/permission errors | Phát hiện token hết hạn, bị revoke hoặc policy sai |
-| Broker connection và publish failure | Biết event refresh có thể phát đi hay không |
-| Bus event trace và acknowledgement | Xác nhận event được gửi và instance nào phản hồi |
-| Refresh timestamp theo instance | Phát hiện client nào chưa hội tụ |
-| Config Environment version trên client | So sánh cấu hình đang dùng với revision mong muốn |
+| Git commit SHA / label being served | Identifies the actual revision Config Server returns |
+| Timestamp of last successful Git fetch | Detects how stale the local clone has become |
+| Vault `/sys/health` status | Distinguishes active, standby, performance standby, sealed, and detached nodes |
+| Vault authentication/permission errors | Detects expired tokens, revoked access, or broken policies |
+| Broker connection and publish failures | Shows whether refresh events can be dispatched |
+| Bus event trace and acknowledgement | Confirms events were sent and which instances responded |
+| Per-instance refresh timestamp | Identifies clients that have not converged |
+| Config Environment version on clients | Compares active configuration against the target revision |
 
-Spring Cloud Bus có thể bật trace:
+Spring Cloud Bus can enable tracing:
 
 ```yaml
 spring:
@@ -345,125 +345,125 @@ spring:
         enabled: true
 ```
 
-Sau đó kiểm tra `/actuator/bustrace` nếu endpoint đã được expose và bảo vệ. Trace mặc định có thể dùng in-memory repository; nếu cần audit lâu dài, tích hợp TraceRepository bền vững hoặc ghi sự kiện vào hệ thống quan sát tập trung. Không expose trace công khai vì nó có thể tiết lộ topology và danh tính instance.
+Then inspect `/actuator/bustrace` if the endpoint is exposed and secured. Default tracing may use an in-memory repository; for long-term auditing, integrate a persistent TraceRepository or ship events to centralized observability. Never expose trace endpoints publicly, as they can leak topology and instance identities.
 
-Sau khi Git/Vault/broker phục hồi:
+After Git/Vault/broker recovers:
 
-1. Xác nhận dependency thực sự khỏe bằng một request đọc thử có danh tính/policy giống ứng dụng.
-2. Xác nhận Config Server đang đọc đúng commit/secret version.
-3. Gửi lại webhook hoặc refresh event nếu notification trước đó có thể đã thất bại.
-4. Kiểm tra Bus publish và acknowledgement hoặc gọi refresh trực tiếp cho từng instance.
-5. Xác minh Environment và bean cấu hình trên client.
-6. Chỉ kết thúc incident khi tất cả instance quan trọng đã hội tụ hoặc đã được restart/rollout theo kế hoạch.
+1. Confirm the dependency is genuinely healthy via a test read request using the same identity/policy as the application.
+2. Confirm Config Server is reading the expected commit/secret version.
+3. Re-send webhooks or refresh events if prior notifications may have failed.
+4. Check Bus publish and acknowledgements, or trigger direct refreshes on individual instances.
+5. Verify Environment and configuration beans on clients.
+6. Close the incident only once all critical instances have converged or been restarted/rolled out as planned.
 
-## 9. Quy trình xử lý sự cố theo từng dependency
+## 9. Incident Response Runbooks by Dependency
 
 ### Git repository
 
-1. Kiểm tra DNS, network, TLS certificate, SSH host key và credential từ chính Config Server pod/host.
-2. Kiểm tra Git URI, branch/label, quyền đọc và trạng thái remote.
-3. Xem log fetch/clone, commit SHA và working directory của từng Config Server instance.
-4. Nếu local clone còn hợp lệ, xác định có thể tạm phục vụ stale config trong thời gian cho phép hay không.
-5. Nếu clone mất hoặc hỏng, phục hồi Git trước khi restart các instance phụ thuộc.
-6. Sau khi Git lên lại, fetch/reload và xác minh revision giống nhau trên tất cả replica.
+1. Check DNS, network, TLS certificates, SSH host keys, and credentials directly from the Config Server Pod/host.
+2. Check Git URI, branch/label, read permissions, and remote status.
+3. Inspect fetch/clone logs, commit SHA, and working directory on each Config Server instance.
+4. If local clones remain valid, decide whether serving stale configuration is acceptable within the allowed window.
+5. If clones are missing or corrupted, restore Git before restarting dependent instances.
+6. Once Git is back up, fetch/reload and verify identical revisions across all replicas.
 
 ### Vault
 
-1. Gọi `/v1/sys/health` và phân biệt mã standby với sealed/HA unhealthy.
-2. Kiểm tra active node, forwarding/redirect, load balancer và cluster address.
-3. Kiểm tra token, auth method, TTL, namespace, KV engine version, path và policy.
-4. Đọc thử một secret kiểm soát bằng đúng credential mà Config Server sử dụng.
-5. Nếu dùng composite, xác định fail-on-composite-error và quyết định có cho phép partial response hay không.
-6. Sau phục hồi, đọc lại secret version và kiểm tra ứng dụng không còn dùng credential hết hạn.
+1. Call `/v1/sys/health` and distinguish standby codes from sealed/unhealthy HA states.
+2. Check active node, forwarding/redirects, load balancer, and cluster address.
+3. Check token, auth method, TTL, namespace, KV engine version, path, and policy.
+4. Perform a test read of a controlled secret using the exact credentials Config Server uses.
+5. If using composite repositories, check `fail-on-composite-error` and decide whether partial responses are permitted.
+6. After recovery, re-read secret versions and verify applications are no longer using expired credentials.
 
 ### RabbitMQ/Kafka broker
 
-1. Kiểm tra DNS, TLS, credential, network route và broker cluster quorum/leader.
-2. Kiểm tra Spring Cloud Stream binder đã tạo binding chưa; đọc `bindingRetryInterval` và log reconnect.
-3. Kiểm tra publish failure, queue/consumer lag, partition ISR hoặc Rabbit quorum state.
-4. Xác nhận Config Server và từng client đang cùng destination/topic và Bus ID hợp lệ.
-5. Khi broker phục hồi, phát lại refresh event hoặc dùng endpoint refresh trực tiếp.
-6. Kiểm tra trace/ack và revision trên từng instance; không chỉ dựa vào HTTP response của endpoint gửi event.
+1. Check DNS, TLS, credentials, network routes, and broker cluster quorum/leader status.
+2. Check whether the Spring Cloud Stream binder created bindings; inspect `bindingRetryInterval` and reconnect logs.
+3. Check publish failures, queue/consumer lag, partition ISR, or RabbitMQ quorum health.
+4. Confirm Config Server and every client share the same destination/topic and valid Bus IDs.
+5. When the broker recovers, replay refresh events or use direct refresh endpoints.
+6. Inspect traces/acks and revisions on every instance; do not rely solely on the HTTP response of the event-triggering endpoint.
 
-## 10. Kịch bản kiểm thử chịu lỗi
+## 10. Fault-Tolerance Testing Scenarios
 
-Không nên đợi production mới biết cache Git hoặc Bus hoạt động ra sao. Tạo các bài kiểm thử fault injection trong staging:
+Do not wait until production to learn how Git caching or Bus behaves. Create fault-injection tests in staging:
 
-| Kịch bản | Cách tạo lỗi | Kết quả cần quan sát |
+| Scenario | How to Inject Fault | Outcome to Observe |
 |---|---|---|
-| Git down sau clone | Chặn outbound tới Git host | Config Server tiếp tục phục vụ local clone; revision không tăng |
-| Git down trước clone | Xóa clone thử nghiệm và chặn Git | `clone-on-start` fail khi startup hoặc lazy clone fail ở request đầu |
-| Restart Config Server khi Git down | Xóa pod/cache rồi restart | Xác minh server không có clone sẽ không phục vụ được repository |
-| Replica Git cache lệch | Tạm chặn fetch ở một replica | Health/metrics phát hiện revision lệch; không để LB che giấu sai khác |
-| Vault standby | Đưa request qua standby | Xác minh forwarding/redirect hoặc LB định tuyến đúng |
-| Vault sealed | Seal node trong môi trường thử nghiệm | Secret request thất bại rõ; không trả secret giả/default không an toàn |
-| Vault token revoke | Revoke token test | Config Server báo auth error; cảnh báo và quy trình cấp token mới hoạt động |
-| Broker down lúc startup | Tắt broker trước khi start client | Xác minh binding retry/fatal behavior theo binder và readiness policy |
-| Broker down lúc runtime | Chặn kết nối broker | HTTP Config fetch/direct refresh còn hoạt động; Bus fan-out thất bại hoặc chậm |
-| Broker leader/node failover | Dừng một broker node | Cluster phục hồi trong RTO; Bus event sau phục hồi tới đủ client |
-| Composite Vault failure | Chặn Vault khi Git còn hoạt động | Theo default, toàn bộ composite request thất bại; nếu partial được bật, kiểm tra validation chặn thiếu secret |
+| Git down after clone | Block outbound traffic to Git host | Config Server keeps serving local clone; revision does not advance |
+| Git down before clone | Clear test clone and block Git | `clone-on-start` fails at startup or lazy clone fails on first request |
+| Restart Config Server while Git down | Delete Pod/cache then restart | Verify server without a clone cannot serve the repository |
+| Divergent replica Git caches | Temporarily block fetch on one replica | Health/metrics detect revision skew; LB does not mask divergence |
+| Vault standby | Route request through standby | Verify forwarding/redirect or LB routes correctly |
+| Vault sealed | Seal node in test environment | Secret requests fail explicitly; no unsafe dummy/default secrets returned |
+| Vault token revoked | Revoke test token | Config Server reports auth error; alerts and token re-issuance workflow work |
+| Broker down at startup | Stop broker before starting client | Verify binding retry/fatal behavior per binder and readiness policy |
+| Broker down at runtime | Block broker connectivity | HTTP Config fetch/direct refresh keep working; Bus fan-out fails or delays |
+| Broker leader/node failover | Stop one broker node | Cluster recovers within RTO; post-recovery Bus events reach all clients |
+| Composite Vault failure | Block Vault while Git stays up | By default entire composite request fails; if partial is enabled, verify validation blocks missing secrets |
 
-Mỗi kịch bản cần ghi RTO (thời gian phục hồi), RPO (mức mất/cũ dữ liệu chấp nhận được), revision đang dùng, hành động thủ công cần thiết và tiêu chí kết thúc incident.
+For each scenario, record RTO (recovery time), RPO (acceptable data loss/staleness), active revision, required manual actions, and incident exit criteria.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Pitfalls
 
-| Thiết kế | Rủi ro | Điều chỉnh |
+| Design | Risk | Adjustment |
 |---|---|---|
-| Chỉ kiểm tra Config Server process còn sống | Server có thể không đọc được Git/Vault | Health probe theo application/profile/label thiết yếu và dependency metrics |
-| Bật `clone-on-start` nhưng không có chiến lược Git HA | Git outage ngăn Config Server khởi động | Cân nhắc local clone bền vững, remote Git HA và readiness phù hợp |
-| Dùng local clone như nguồn sự thật | Replica trả revision khác nhau hoặc mất cache khi pod thay thế | Git remote là nguồn sự thật; theo dõi commit và tái tạo clone có kiểm soát |
-| Cho composite tiếp tục khi Vault down mà không validation | Client nhận Environment thiếu secret | Giữ fail-closed cho secret bắt buộc hoặc validation chặn startup |
-| Coi Vault standby `429` là cluster DOWN | LB loại hết node dù forwarding có thể hoạt động | Dùng Vault health semantics và kiểm thử active/standby routing |
-| Cho mọi client dùng một Vault token dài hạn | Blast radius lớn, khó rotate và audit | Token riêng theo service, policy tối thiểu, auth method và rotation |
-| Chỉ thêm Bus starter rồi coi hệ thống HA | Một broker duy nhất vẫn là single point of failure | Thiết kế cluster/replication theo RabbitMQ hoặc Kafka |
-| Coi `/busrefresh` thành công là mọi client đã cập nhật | Event có thể chưa tới hoặc client fetch thất bại | Kiểm tra trace/ack và revision trên từng instance |
-| Dùng retry vô hạn | Retry storm và kéo dài outage | Timeout, backoff, giới hạn lần thử, jitter và cảnh báo |
-| Liveness phụ thuộc Git/Vault/Broker | Outage làm pod restart hàng loạt, mất cache | Tách liveness, readiness và dependency health |
+| Checking only that Config Server process is alive | Server may be unable to read Git/Vault | Probe critical application/profile/label combos and dependency metrics |
+| Enabling `clone-on-start` without a Git HA strategy | Git outage prevents Config Server from starting | Consider persistent local clones, HA Git remotes, and appropriate readiness |
+| Treating local clones as source of truth | Replicas serve differing revisions or lose cache on Pod replacement | Remote Git is source of truth; track commits and rebuild clones cleanly |
+| Letting composite continue when Vault is down without validation | Clients receive Environments missing secrets | Keep fail-closed for mandatory secrets or validate to block startup |
+| Treating Vault standby `429` as cluster DOWN | LB evicts all nodes even when forwarding works | Use Vault health semantics and test active/standby routing |
+| Sharing one long-lived Vault token across all clients | Large blast radius, hard to rotate and audit | Per-service tokens, least-privilege policies, auth methods, and rotation |
+| Adding only the Bus starter and assuming HA | A single broker remains a single point of failure | Design RabbitMQ or Kafka clustering/replication |
+| Treating `/busrefresh` 200 as proof all clients updated | Events may not arrive or client fetches may fail | Verify traces/acks and per-instance revisions |
+| Using infinite retries | Retry storms and prolonged outages | Timeouts, backoff, attempt limits, jitter, and alerts |
+| Liveness depending on Git/Vault/Broker | Outage triggers mass Pod restarts, wiping caches | Separate liveness, readiness, and dependency health |
 
-## 12. Checklist độ sẵn sàng production
+## 12. Production Readiness Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Criteria |
 |---|---|
-| Git backend | Remote HA, credential read-only, clone-on-start được chọn có chủ đích, cache và refreshRate được hiểu rõ |
-| Git consistency | Mỗi Config Server replica có revision được quan sát; không chỉnh sửa working copy thủ công |
-| Vault HA | Active/standby, storage/quorum, unseal, forwarding và load balancer đã được kiểm thử |
-| Vault auth | Token/role có TTL và policy rõ; có rotation/revocation runbook |
-| Secret failure | Composite policy và validation không cho ứng dụng chạy thiếu secret bắt buộc |
-| Broker HA | RabbitMQ/Kafka cluster có replication/quorum và binder reconnect được kiểm thử |
-| Bus fan-out | Có trace/ack hoặc cơ chế quan sát tương đương; có cách phát lại sau outage |
-| Config Server HA | Nhiều replica có cấu hình, backend access và encryption key đồng nhất |
-| Client failover | Có nhiều Config Server URI/discovery hoặc LB; đã kiểm tra semantics fallback của version |
-| Startup policy | Fail-fast/optional/retry phù hợp từng loại cấu hình bắt buộc và tùy chọn |
-| Health | Tách liveness, readiness, backend health và freshness/revision |
-| Observability | Có Git fetch age, Vault status/auth errors, broker publish/lag, refresh age theo instance |
-| Recovery | Có runbook cho Git, Vault, broker và kiểm tra hội tụ sau phục hồi |
-| Fault testing | Đã thử Git outage, Vault standby/seal, broker outage và replica failover trong staging |
+| Git backend | Remote HA, read-only credentials, deliberate `clone-on-start` choice, understood cache and `refreshRate` |
+| Git consistency | Revision observed on every Config Server replica; no manual working copy edits |
+| Vault HA | Active/standby, storage/quorum, unsealing, forwarding, and load balancer tested |
+| Vault auth | Tokens/roles have explicit TTL and policies; rotation/revocation runbooks exist |
+| Secret failure | Composite policy and validation prevent applications from running without required secrets |
+| Broker HA | RabbitMQ/Kafka cluster has replication/quorum and binder reconnection tested |
+| Bus fan-out | Trace/ack or equivalent observability in place; replay process exists after outages |
+| Config Server HA | Multiple replicas with uniform configuration, backend access, and encryption keys |
+| Client failover | Multiple Config Server URIs/discovery or LB; version fallback semantics verified |
+| Startup policy | Fail-fast/optional/retry tailored to mandatory vs. optional configuration |
+| Health | Liveness, readiness, backend health, and freshness/revision separated |
+| Observability | Git fetch age, Vault status/auth errors, broker publish/lag, per-instance refresh age |
+| Recovery | Runbooks for Git, Vault, and broker plus post-recovery convergence checks |
+| Fault testing | Tested Git outage, Vault standby/seal, broker outage, and replica failover in staging |
 
-## 13. Nguyên tắc cần ghi nhớ
+## 13. Principles to Remember
 
-- Git outage sau khi clone không nhất thiết làm Config Server ngừng phục vụ; server có thể trả bản clone cũ. Git outage trước clone hoặc sau khi mất local cache làm request cấu hình thất bại.
-- `clone-on-start` phát hiện lỗi Git sớm; `refresh-rate` điều khiển tần suất fetch; working copy của nhiều replica có thể lệch revision.
-- Vault outage ảnh hưởng trực tiếp đến luồng đọc secret. Token hết hạn, ACL sai, node sealed và path thiếu là các loại lỗi khác nhau, không giải quyết bằng retry giống nhau.
-- Vault standby `429` không nhất thiết là cluster hỏng; `473` có thể là performance standby; `474` và `503` cần được xử lý như tín hiệu nghiêm trọng.
-- Composite repository mặc định fail khi một backend lỗi; tắt fail-on-composite-error có thể tạo Environment thiếu secret và phải có validation/giám sát.
-- Spring Cloud Bus cần broker để fan-out refresh event; broker down không tự làm hỏng Config Server HTTP API hoặc refresh trực tiếp từng client.
-- Bus event là tín hiệu, Git/Vault mới là nguồn dữ liệu; sau outage phải phát lại/refresh và xác minh từng instance đã hội tụ.
-- Broker HA cần được thiết kế ở tầng RabbitMQ/Kafka; starter Bus không tự tạo replication hoặc quorum.
-- Health check phải kiểm tra đúng application/profile/label và dependency thiết yếu; liveness không nên phụ thuộc mọi backend bên ngoài.
-- Theo dõi revision, secret version, Bus acknowledgement và thời gian refresh để phân biệt “đang phục vụ” với “đang phục vụ dữ liệu mới nhất”.
+- A Git outage after cloning does not necessarily stop Config Server from serving; the server may return its stale clone. A Git outage before cloning or after losing the local cache causes configuration requests to fail.
+- `clone-on-start` detects Git errors early; `refresh-rate` controls fetch frequency; working copies across multiple replicas can diverge in revision.
+- A Vault outage directly impacts secret retrieval flows. Expired tokens, wrong ACLs, sealed nodes, and missing paths are distinct failure types that cannot all be solved by the same retry logic.
+- Vault standby `429` does not necessarily mean a broken cluster; `473` can be a performance standby; `474` and `503` must be treated as serious signals.
+- Composite repositories fail by default when one backend fails; disabling `fail-on-composite-error` can produce Environments missing secrets and requires validation and monitoring.
+- Spring Cloud Bus requires a broker to fan out refresh events; a downed broker does not by itself break the Config Server HTTP API or direct per-client refreshes.
+- Bus events are signals while Git/Vault remain the data sources; after an outage you must replay/refresh and verify convergence on every instance.
+- Broker HA must be engineered at the RabbitMQ/Kafka layer; the Bus starter does not create replication or quorum on its own.
+- Health checks must test the right application/profile/label and critical dependencies; liveness should not depend on all external backends.
+- Track revisions, secret versions, Bus acknowledgements, and refresh timestamps to distinguish "serving traffic" from "serving the latest data."
 
-Sự cố Git, Vault và broker tác động vào những đoạn khác nhau của hệ thống cấu hình. Git thường quyết định tính mới của cấu hình và có thể được giảm tác động nhờ local clone; Vault quyết định khả năng lấy secret và cần fail-closed khi dữ liệu nhạy cảm không có; broker quyết định khả năng phân phối refresh event nhưng không thay thế API lấy cấu hình trực tiếp. Khi phân tách rõ các luồng, thiết kế HA theo từng dependency và kiểm tra sự hội tụ sau phục hồi, nhóm có thể giữ dịch vụ hoạt động an toàn mà vẫn biết chính xác ứng dụng đang dùng revision và secret nào.
+Git, Vault, and broker outages affect different segments of the configuration pipeline. Git generally governs configuration freshness and can be cushioned by local clones; Vault governs secret availability and must fail closed when sensitive data is missing; the broker governs refresh event distribution without replacing the direct configuration API. By separating flows clearly, engineering HA per dependency, and verifying post-recovery convergence, teams can keep services operating safely while knowing exactly which revision and secrets every application is running.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config — Git Backend và local working copy](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
+- [Spring Cloud Config — Git Backend and Local Working Copy](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config — Vault Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/vault-backend.html)
 - [Spring Cloud Config — Composite Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/composite-repositories.html)
 - [Spring Cloud Config — Health Indicator](https://docs.spring.io/spring-cloud-config/reference/server/health-indicator.html)
-- [Spring Cloud Config Client — Fail Fast, Retry và multiple URLs](https://docs.spring.io/spring-cloud-config/reference/client.html)
+- [Spring Cloud Config Client — Fail Fast, Retry and Multiple URLs](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Cloud Bus — Quickstart](https://docs.spring.io/spring-cloud-bus/reference/quickstart.html)
 - [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html)
-- [Spring Cloud Stream — Binding retry interval](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/binding-service-properties.html)
+- [Spring Cloud Stream — Binding Retry Interval](https://docs.spring.io/spring-cloud-stream/reference/spring-cloud-stream/binding-service-properties.html)
 - [HashiCorp Vault — High Availability](https://developer.hashicorp.com/vault/docs/concepts/ha)
 - [HashiCorp Vault — `/sys/health` API](https://developer.hashicorp.com/vault/api-docs/system/health)
-- [Spring Vault — Credential Rotation và Lease Lifecycle](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
+- [Spring Vault — Credential Rotation and Lease Lifecycle](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)

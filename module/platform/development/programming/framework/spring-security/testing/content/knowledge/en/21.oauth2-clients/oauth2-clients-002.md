@@ -1,31 +1,31 @@
-# registrationId, principalName và client registration
+# registrationId, principalName, and Client Registration
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong mô-đun **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Chương **Ứng dụng khách OAuth2** tập trung vào cách định danh một OAuth2 client trong Spring Security: `registrationId` xác định cấu hình client nào, `principalName` xác định authorized client gắn với chủ thể nào, và `ClientRegistration` chứa những thông tin gì để Spring thực hiện OAuth2 flow.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` in Servlet and Reactive applications. The **OAuth2 Clients** chapter focuses on how an OAuth2 client is identified in Spring Security: `registrationId` specifies which client configuration to use, `principalName` specifies which principal the authorized client is associated with, and what information `ClientRegistration` holds so Spring can execute the OAuth2 flow.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `registrationId`, `clientId` và provider id.
-2. Đọc một `ClientRegistration` từ cấu hình Spring Boot và từ Java builder.
-3. Giải thích vì sao `OAuth2AuthorizedClient` cần cả registration và principal name.
-4. Hiểu khóa tra cứu của `OAuth2AuthorizedClientService` và vai trò của `OAuth2AuthorizedClientRepository`.
-5. Viết MockMvc test với registration id và principal name tường minh.
-6. Phát hiện lỗi sai registration id, sai principal name và nhầm danh tính service với end user.
+1. Distinguish `registrationId`, `clientId`, and provider id.
+2. Read a `ClientRegistration` from Spring Boot configuration and from the Java builder.
+3. Explain why `OAuth2AuthorizedClient` requires both a registration and a principal name.
+4. Understand the lookup key of `OAuth2AuthorizedClientService` and the role of `OAuth2AuthorizedClientRepository`.
+5. Write MockMvc tests with an explicit registration id and principal name.
+6. Spot errors involving a wrong registration id, wrong principal name, or confusing a service identity with an end user.
 
-## 1. Ba tên định danh không có cùng ý nghĩa
+## 1. Three Identifiers That Do Not Mean the Same Thing
 
-Một cấu hình OAuth2 Client thường có ba tên dễ bị nhầm:
+An OAuth2 Client configuration typically has three names that are easy to confuse:
 
-| Tên | Ví dụ | Ý nghĩa |
+| Name | Example | Meaning |
 | --- | --- | --- |
-| `registrationId` | `reports-client` | Khóa định danh cục bộ của cấu hình client trong ứng dụng Spring |
-| `clientId` | `reporting-web-42` | Định danh client do authorization server cấp |
-| Provider id | `company-idp` | Tên cấu hình provider dùng để tham chiếu endpoint và metadata của authorization server |
+| `registrationId` | `reports-client` | Local identifier key for the client configuration in the Spring application |
+| `clientId` | `reporting-web-42` | Client identifier issued by the authorization server |
+| Provider id | `company-idp` | Provider configuration name used to reference the authorization server's endpoints and metadata |
 
-`registrationId` không phải một trường giao thức OAuth2 gửi tới authorization server. Nó là khóa nội bộ để ứng dụng tìm `ClientRegistration`. `clientId` mới là giá trị client identifier được gửi trong các bước protocol phù hợp, ví dụ authorization request hoặc token request.
+`registrationId` is not an OAuth2 protocol field sent to the authorization server. It is an internal key used by the application to find `ClientRegistration`. `clientId` is the client identifier sent in the relevant protocol steps, such as an authorization request or token request.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -46,46 +46,46 @@ spring:
             token-uri: https://identity.example.test/oauth2/token
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Registration id là `reports-client` vì nó là khóa dưới `registration`.
-- Provider id là `company-idp` vì registration tham chiếu provider này.
-- Client id là `reporting-web-42` vì đây là giá trị `client-id`.
-- Token URI đến từ cấu hình provider, không phải registration id.
+- The registration id is `reports-client` because it is the key under `registration`.
+- The provider id is `company-idp` because the registration references this provider.
+- The client id is `reporting-web-42` because that is the `client-id` value.
+- The token URI comes from the provider configuration, not the registration id.
 
-Trong Java, tìm registration bằng khóa cục bộ:
+In Java, look up the registration by its local key:
 
 ~~~java
 ClientRegistration registration =
     clientRegistrationRepository.findByRegistrationId("reports-client");
 ~~~
 
-Không truyền `reporting-web-42` vào `findByRegistrationId` chỉ vì đó là client id. Repository tìm theo registration id.
+Do not pass `reporting-web-42` to `findByRegistrationId` just because it is the client id. The repository looks up by registration id.
 
-## 2. ClientRegistration mô tả cấu hình client
+## 2. ClientRegistration Describes the Client Configuration
 
-`ClientRegistration` là mô tả cấu hình của một OAuth2 client. Nó chứa thông tin cần để Spring Security tạo authorization request hoặc token request theo grant type được chọn.
+`ClientRegistration` is the configuration description of an OAuth2 client. It contains the information Spring Security needs to build an authorization request or token request according to the chosen grant type.
 
-Các nhóm thuộc tính chính:
+Main property groups:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 | --- | --- |
-| `registrationId` | Khóa nội bộ của registration |
-| `clientId`, `clientSecret` | Credentials/định danh client do authorization server cấp |
-| `clientAuthenticationMethod` | Cách client xác thực tại token endpoint |
-| `authorizationGrantType` | Grant type, ví dụ `authorization_code` hoặc `client_credentials` |
-| `redirectUri` | URI callback cho authorization code flow |
-| `scopes` | Scope ứng dụng yêu cầu |
+| `registrationId` | Internal key of the registration |
+| `clientId`, `clientSecret` | Client credentials/identifier issued by the authorization server |
+| `clientAuthenticationMethod` | How the client authenticates at the token endpoint |
+| `authorizationGrantType` | Grant type, such as `authorization_code` or `client_credentials` |
+| `redirectUri` | Callback URI for the authorization code flow |
+| `scopes` | Scopes requested by the application |
 | `authorizationUri` | Authorization endpoint |
 | `tokenUri` | Token endpoint |
-| `userInfoUri` | UserInfo endpoint nếu dùng |
-| `userNameAttributeName` | Tên thuộc tính định danh user từ UserInfo response |
-| `jwkSetUri` / issuer metadata | Thông tin khóa/issuer phục vụ OIDC hoặc kiểm tra token tùy flow |
-| `clientName` | Tên hiển thị của client |
+| `userInfoUri` | UserInfo endpoint if used |
+| `userNameAttributeName` | Attribute name identifying the user from the UserInfo response |
+| `jwkSetUri` / issuer metadata | Key/issuer information used for OIDC or token verification depending on the flow |
+| `clientName` | Display name of the client |
 
-Một registration không đồng nghĩa với một lần đăng nhập hay một access token. Cùng một registration có thể được dùng cho nhiều người dùng hoặc nhiều lần cấp token.
+A registration is not equivalent to a login session or an access token. The same registration can be used for multiple users or multiple token issuances.
 
-### 2.1. Tạo registration bằng Java
+### 2.1. Creating a registration in Java
 
 ~~~java
 ClientRegistration reportsClient =
@@ -100,7 +100,7 @@ ClientRegistration reportsClient =
         .build();
 ~~~
 
-Các import chính:
+Key imports:
 
 ~~~java
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -108,11 +108,11 @@ import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 ~~~
 
-`withRegistrationId("reports-client")` đặt khóa nội bộ. `clientId("reporting-web-42")` đặt client identifier mà authorization server cấp. Hai giá trị độc lập và không cần giống nhau.
+`withRegistrationId("reports-client")` sets the internal key. `clientId("reporting-web-42")` sets the client identifier issued by the authorization server. These two values are independent and do not need to be identical.
 
-### 2.2. Registration cho authorization code
+### 2.2. Registration for authorization code
 
-Với một client dùng authorization code flow, cấu hình có thêm authorization endpoint, redirect URI và scope phù hợp:
+For a client using the authorization code flow, the configuration also includes the authorization endpoint, redirect URI, and appropriate scopes:
 
 ~~~java
 ClientRegistration webLogin =
@@ -132,58 +132,58 @@ ClientRegistration webLogin =
         .build();
 ~~~
 
-Với OIDC, scope `openid` báo hiệu OpenID Connect; thông tin issuer và JWK Set thường được lấy từ provider metadata hoặc cấu hình tương ứng. Chỉ đặt các endpoint phù hợp với authorization server thực tế. Không dùng một registration client credentials để thay cho cấu hình authorization code login.
+For OIDC, the `openid` scope signals OpenID Connect; issuer and JWK Set information are typically obtained from provider metadata or the corresponding configuration. Only configure endpoints that match the actual authorization server. Do not use a client credentials registration in place of an authorization code login configuration.
 
-## 3. OAuth2AuthorizedClient gắn registration với principal
+## 3. OAuth2AuthorizedClient Associates a Registration with a Principal
 
-`OAuth2AuthorizedClient` biểu diễn một client đã được ủy quyền. Nó chứa:
+`OAuth2AuthorizedClient` represents an authorized client. It holds:
 
-- `ClientRegistration` mà token được cấp cho.
-- `principalName` dùng để liên kết authorized client với principal trong ứng dụng.
-- `OAuth2AccessToken`.
-- `OAuth2RefreshToken` nếu có.
+- The `ClientRegistration` for which the token was issued.
+- The `principalName` used to associate the authorized client with a principal in the application.
+- The `OAuth2AccessToken`.
+- The `OAuth2RefreshToken`, if present.
 
-Mối quan hệ:
+Relationship:
 
 ~~~mermaid
 flowchart TB
     A["ClientRegistration<br/>registrationId = reports-client"] --> C["OAuth2AuthorizedClient"]
     B["Principal<br/>principalName = alice"] --> C
     D["OAuth2AccessToken<br/>scope = reports.read"] --> C
-    E["OAuth2RefreshToken<br/>(nếu có)"] --> C
+    E["OAuth2RefreshToken<br/>(if present)"] --> C
     C --> F["Repository / Service"]
 ~~~
 
-Registration mô tả **ứng dụng client được cấu hình thế nào**. Authorized client biểu diễn **token nào đã được cấp cho registration đó và gắn với principal nào**.
+The registration describes **how the client application is configured**. The authorized client represents **which token was issued for that registration and which principal it is associated with**.
 
-`principalName` không phải `clientId` và cũng không nhất thiết là claim `sub` trong access token. Nó là tên principal mà Spring dùng để liên kết authorized client trong ứng dụng. Với user login, giá trị này thường khớp `Authentication.getName()`. Với client credentials, principal name có thể đại diện cho một service account hoặc danh tính ứng dụng do hệ thống chọn.
+`principalName` is not `clientId`, nor is it necessarily the `sub` claim in the access token. It is the principal name Spring uses to associate the authorized client within the application. For user login, this value usually matches `Authentication.getName()`. For client credentials, the principal name may represent a service account or application identity chosen by the system.
 
-### 3.1. Cùng registration, nhiều principal
+### 3.1. Same registration, multiple principals
 
-Một registration `reports-client` có thể có authorized client riêng cho `alice` và `bob`:
+One `reports-client` registration can have separate authorized clients for `alice` and `bob`:
 
-| registrationId | principalName | Ý nghĩa |
+| registrationId | principalName | Meaning |
 | --- | --- | --- |
-| `reports-client` | `alice` | Token được lưu gắn với người dùng Alice |
-| `reports-client` | `bob` | Token được lưu gắn với người dùng Bob |
+| `reports-client` | `alice` | Token stored associated with user Alice |
+| `reports-client` | `bob` | Token stored associated with user Bob |
 
-Hai authorized client này có thể có access token, scope hoặc thời hạn khác nhau dù dùng cùng cấu hình registration.
+These two authorized clients can have different access tokens, scopes, or expiration times even though they use the same registration configuration.
 
-### 3.2. Cùng principal, nhiều registration
+### 3.2. Same principal, multiple registrations
 
-Một principal `alice` có thể dùng nhiều OAuth2 client:
+One principal `alice` can use multiple OAuth2 clients:
 
-| registrationId | principalName | Ví dụ mục đích |
+| registrationId | principalName | Example purpose |
 | --- | --- | --- |
-| `reports-client` | `alice` | Gọi API báo cáo |
-| `calendar-client` | `alice` | Gọi API lịch |
-| `company-login` | `alice` | Client dùng cho đăng nhập OIDC |
+| `reports-client` | `alice` | Call the reports API |
+| `calendar-client` | `alice` | Call the calendar API |
+| `company-login` | `alice` | Client used for OIDC login |
 
-Do đó, registration id và principal name cùng góp phần phân biệt authorized client. Chỉ biết tên user hoặc chỉ biết client id là chưa đủ để xác định một authorized client cụ thể.
+Therefore, both registration id and principal name work together to distinguish an authorized client. Knowing only the username or only the client id is not enough to identify a specific authorized client.
 
-## 4. principalName và khóa lưu trữ
+## 4. principalName and Storage Keys
 
-`OAuth2AuthorizedClientService` cung cấp API tải và lưu authorized client theo hai giá trị:
+`OAuth2AuthorizedClientService` provides an API to load and save authorized clients using two values:
 
 ~~~java
 OAuth2AuthorizedClient authorizedClient =
@@ -193,46 +193,46 @@ OAuth2AuthorizedClient authorizedClient =
     );
 ~~~
 
-Đối với service implementation theo hợp đồng Spring, cặp khóa tra cứu là:
+For service implementations following Spring's contract, the lookup key pair is:
 
 ~~~text
 (clientRegistrationId, principalName)
 ~~~
 
-`clientRegistrationId` chọn registration; `principalName` chọn chủ thể gắn với authorized client. Khi lưu client:
+`clientRegistrationId` selects the registration; `principalName` selects the subject associated with the authorized client. When saving a client:
 
 ~~~java
 authorizedClientService.saveAuthorizedClient(authorizedClient, authentication);
 ~~~
 
-service dùng registration id của authorized client và danh tính trong tham số `Authentication` để xác định khóa lưu. Vì vậy, `authentication.getName()` nên nhất quán với `authorizedClient.getPrincipalName()`. Khi tải hoặc xóa, truyền đúng cặp registration id và principal name đã dùng lúc lưu.
+the service uses the authorized client's registration id and the identity in the `Authentication` parameter to determine the storage key. Thus, `authentication.getName()` should be consistent with `authorizedClient.getPrincipalName()`. When loading or removing, pass the exact registration id and principal name pair used when saving.
 
-`OAuth2AuthorizedClientRepository` có vai trò ở tầng web request: nó nhận request/response và `Authentication` để tải hoặc lưu authorized client cho request hiện tại. Repository mặc định có thể dùng session; repository được cấu hình khác có thể ủy quyền việc lưu trữ cho `OAuth2AuthorizedClientService`. Vì vậy, không nên giả định mọi repository đều dùng cùng một cơ chế vật lý hoặc cùng cấu trúc session.
+`OAuth2AuthorizedClientRepository` operates at the web request layer: it accepts the request/response and `Authentication` to load or save the authorized client for the current request. The default repository may use the session; another configured repository may delegate storage to `OAuth2AuthorizedClientService`. Therefore, you should not assume every repository uses the same physical mechanism or session structure.
 
-Điều cần giữ nhất quán là:
+What must remain consistent is:
 
-1. Request đang mang principal nào?
-2. Authorized client được lưu với principal name nào?
-3. Registration id mà controller yêu cầu có đúng registration đã lưu không?
+1. Which principal is the request carrying?
+2. Under which principal name was the authorized client stored?
+3. Does the registration id requested by the controller match the stored registration?
 
-## 5. Registration id được dùng ở đâu?
+## 5. Where Is the Registration Id Used?
 
-Một registration id có thể xuất hiện ở nhiều điểm:
+A registration id can appear in multiple places:
 
-| Vị trí | Ví dụ | Ý nghĩa |
+| Location | Example | Meaning |
 | --- | --- | --- |
-| YAML configuration | `registration.reports-client` | Khóa của registration trong cấu hình |
-| `ClientRegistrationRepository` | `findByRegistrationId("reports-client")` | Tải cấu hình theo khóa |
-| Controller argument | `@RegisteredOAuth2AuthorizedClient("reports-client")` | Yêu cầu authorized client của registration đó |
-| MockMvc test | `oauth2Client("reports-client")` | Tạo authorized client giả lập cho request |
-| Authorized client service | `loadAuthorizedClient("reports-client", "alice")` | Tải token đã lưu theo registration và principal |
-| OAuth2 login URL | `/oauth2/authorization/company-login` | Registration id chọn client để bắt đầu login |
+| YAML configuration | `registration.reports-client` | Key of the registration in configuration |
+| `ClientRegistrationRepository` | `findByRegistrationId("reports-client")` | Load configuration by key |
+| Controller argument | `@RegisteredOAuth2AuthorizedClient("reports-client")` | Request the authorized client for that registration |
+| MockMvc test | `oauth2Client("reports-client")` | Create a mock authorized client for the request |
+| Authorized client service | `loadAuthorizedClient("reports-client", "alice")` | Load the stored token by registration and principal |
+| OAuth2 login URL | `/oauth2/authorization/company-login` | Registration id selects the client to start login |
 
-Registration id cần được thống nhất xuyên suốt. Đổi registration id trong cấu hình mà quên sửa annotation hoặc test sẽ khiến Spring tìm sai registration.
+The registration id must be consistent end-to-end. Changing the registration id in configuration while forgetting to update annotations or tests will cause Spring to look up the wrong registration.
 
-## 6. Kiểm thử registrationId và principalName với MockMvc
+## 6. Testing registrationId and principalName with MockMvc
 
-Ta tạo endpoint trả về metadata không nhạy cảm của authorized client để thấy hai giá trị được resolve chính xác. Trong ứng dụng thật, không trả access token hoặc client secret ra response.
+Let's create an endpoint that returns non-sensitive metadata of the authorized client to verify that both values are resolved accurately. In a real application, never return an access token or client secret in a response.
 
 ### 6.1. Controller
 
@@ -257,7 +257,7 @@ public class ClientInfoController {
 }
 ~~~
 
-Để ví dụ dùng cùng cơ chế OAuth2 Client trong ứng dụng, security configuration cần bật OAuth2 Client support và yêu cầu Authentication:
+For this example to use the same OAuth2 Client mechanism in the application, the security configuration needs to enable OAuth2 Client support and require Authentication:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -280,9 +280,9 @@ class ClientSecurityConfiguration {
 }
 ~~~
 
-Registration `reports-client` được tạo từ cấu hình OAuth2 Client ở mục 1. Khi chạy test trong application context, bảo đảm class cấu hình này và registration repository được nạp.
+The `reports-client` registration is created from the OAuth2 Client configuration in section 1. When running tests in an application context, ensure this configuration class and the registration repository are loaded.
 
-### 6.2. Test với registration và principal tường minh
+### 6.2. Test with explicit registration and principal
 
 ~~~java
 package example;
@@ -337,15 +337,15 @@ class ClientRegistrationIdentityTest {
 }
 ~~~
 
-Ví dụ giả định registration `reports-client` tồn tại với client id `reporting-web-42` và endpoint yêu cầu người dùng đã xác thực. `@WithMockUser` thiết lập Authentication; `oauth2Client(...)` cung cấp authorized client; `principalName(...)` xác định tên principal gắn với authorized client.
+This example assumes the `reports-client` registration exists with client id `reporting-web-42` and the endpoint requires an authenticated user. `@WithMockUser` sets up Authentication; `oauth2Client(...)` supplies the authorized client; `principalName(...)` specifies the principal name associated with the authorized client.
 
-Đặt principal name tường minh giúp test thể hiện quan hệ cần kiểm tra. Với authorized client dành cho người dùng, thường nên khớp nó với `Authentication.getName()` để tránh tạo dữ liệu test mâu thuẫn với cách ứng dụng lưu và tải client.
+Setting an explicit principal name helps the test express the relationship being verified. For user-scoped authorized clients, it should generally match `Authentication.getName()` to avoid creating test data that contradicts how the application saves and loads clients.
 
-## 7. Client credentials và principalName của service
+## 7. Client Credentials and Service principalName
 
-Client credentials grant đại diện cho ứng dụng/service gọi API bằng quyền của chính client. Nó không có end user tham gia trực tiếp vào grant. Tuy vậy, `OAuth2AuthorizedClient` vẫn cần `principalName` để hệ thống lưu trữ và phân biệt authorized client.
+The client credentials grant represents an application or service calling an API with the client's own permissions. No end user participates directly in the grant. Even so, `OAuth2AuthorizedClient` still needs a `principalName` so the system can store and distinguish authorized clients.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Instant;
@@ -369,54 +369,54 @@ OAuth2AuthorizedClient serviceClient =
     );
 ~~~
 
-`batch-report-worker` là principal name do ứng dụng chọn để nhận diện workload. Nó không phải client id và cũng không phải subject do authorization server tự động suy ra từ token.
+`batch-report-worker` is a principal name chosen by the application to identify the workload. It is not the client id, nor is it a subject automatically inferred by the authorization server from the token.
 
-Nếu có hai worker dùng cùng registration:
+If two workers share the same registration:
 
-| registrationId | principalName | Ý nghĩa |
+| registrationId | principalName | Meaning |
 | --- | --- | --- |
-| `reports-client` | `nightly-report-worker` | Authorized client của job chạy ban đêm |
-| `reports-client` | `reconciliation-worker` | Authorized client của job đối soát |
+| `reports-client` | `nightly-report-worker` | Authorized client for the nightly job |
+| `reports-client` | `reconciliation-worker` | Authorized client for the reconciliation job |
 
-Hệ thống có thể lưu riêng trạng thái token cho từng workload. Trong triển khai client credentials, cần chọn principal name ổn định, dễ truy vết và phù hợp vòng đời của authorized client. Không tùy tiện dùng một tên chung nếu nhiều service identity cần được quản lý độc lập.
+The system can store token state separately for each workload. In client credentials deployments, choose a principal name that is stable, traceable, and fits the lifecycle of the authorized client. Do not arbitrarily share a single name if multiple service identities need to be managed independently.
 
-## 8. Các lỗi thường gặp
+## 8. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Không tìm thấy registration | Dùng client id hoặc provider id thay cho registration id | Kiểm tra khóa dưới `registration` và dùng đúng giá trị |
-| Controller không resolve được authorized client | Registration id trong annotation khác request | Đồng bộ `@RegisteredOAuth2AuthorizedClient` và `oauth2Client(...)` |
-| Authorized client không được tìm thấy | Principal name khi lưu khác principal name khi tải | So sánh `Authentication.getName()` với `principalName` |
-| Alice nhận token của workload khác | Dùng chung principal name cho nhiều loại client identity | Chọn principal name ổn định và phân biệt từng chủ thể |
-| Registration có token nhưng không biết thuộc ai | Chỉ log registration id | Ghi nhận cả principal name theo chính sách log an toàn |
-| Client credentials bị hiểu là user login | Nhầm service principal với OAuth2 end-user principal | Tách client authentication khỏi user authentication |
-| Đổi client id làm test tìm registration thất bại | Nhầm `clientId` với `registrationId` trong repository lookup | Dùng `findByRegistrationId`, kiểm tra `getClientId()` riêng |
-| Nhiều registration cùng gọi một provider | Cho rằng provider id là registration id | Mỗi client registration có id riêng dù cùng provider |
+| Registration not found | Used client id or provider id instead of registration id | Check the key under `registration` and use that exact value |
+| Controller fails to resolve authorized client | Registration id in annotation differs from request | Align `@RegisteredOAuth2AuthorizedClient` and `oauth2Client(...)` |
+| Authorized client not found | Principal name used when saving differs from principal name when loading | Compare `Authentication.getName()` with `principalName` |
+| Alice receives another workload's token | Shared the same principal name across multiple client identities | Choose stable, distinct principal names for each subject |
+| Registration has a token but owner is unknown | Only logged the registration id | Record the principal name as well under a safe logging policy |
+| Client credentials treated as user login | Confused service principal with OAuth2 end-user principal | Separate client authentication from user authentication |
+| Changing client id breaks registration lookup test | Confused `clientId` with `registrationId` in repository lookup | Use `findByRegistrationId`, check `getClientId()` separately |
+| Multiple registrations call the same provider | Assumed provider id is the registration id | Each client registration has its own id even when sharing a provider |
 
-### Checklist khi debug
+### Debugging checklist
 
-1. Khóa dưới `spring.security.oauth2.client.registration` là gì?
-2. `ClientRegistration.getRegistrationId()` trả về giá trị nào?
-3. `ClientRegistration.getClientId()` có đúng credentials của authorization server không?
-4. Provider id đang tham chiếu endpoint nào?
-5. Annotation và request post-processor có cùng registration id không?
-6. Principal name của authorized client có khớp danh tính mà ứng dụng dùng để lưu/tải không?
-7. Flow là authorization code hay client credentials; principal name đang đại diện user hay service?
+1. What is the key under `spring.security.oauth2.client.registration`?
+2. What value does `ClientRegistration.getRegistrationId()` return?
+3. Does `ClientRegistration.getClientId()` match the authorization server credentials?
+4. Which endpoints is the provider id referencing?
+5. Do the annotation and request post-processor share the same registration id?
+6. Does the authorized client's principal name match the identity the application uses to save/load it?
+7. Is the flow authorization code or client credentials; does the principal name represent a user or a service?
 
-## 9. Bài tập thực hành
+## 9. Hands-on Exercises
 
-**Bài 1 — Phân biệt ba id.** Tạo registration có id `billing-portal`, client id `billing-web-9` và provider id `corp-idp`. Viết test xác nhận mỗi API trả về đúng giá trị của nó.
+**Exercise 1 — Distinguishing the three ids.** Create a registration with id `billing-portal`, client id `billing-web-9`, and provider id `corp-idp`. Write a test confirming each API returns its respective value.
 
-**Bài 2 — Hai user, một registration.** Dùng cùng `billing-portal` nhưng principal name lần lượt `alice` và `bob`. Kiểm tra controller nhận đúng principal name trong từng request.
+**Exercise 2 — Two users, one registration.** Use the same `billing-portal` with principal names `alice` and `bob` respectively. Verify that the controller receives the expected principal name in each request.
 
-**Bài 3 — Sai registration id.** Đổi `oauth2Client("billing-portal")` thành client id `billing-web-9` trong test. Quan sát lỗi resolve, rồi sửa bằng registration id chính xác.
+**Exercise 3 — Wrong registration id.** Change `oauth2Client("billing-portal")` to the client id `billing-web-9` in a test. Observe the resolution error, then fix it with the correct registration id.
 
-**Bài 4 — Client credentials.** Tạo authorized client với principal name `nightly-billing-worker`. Giải thích vì sao giá trị này đại diện workload và không phải client id hay end-user subject.
+**Exercise 4 — Client credentials.** Create an authorized client with principal name `nightly-billing-worker`. Explain why this value represents the workload and is neither a client id nor an end-user subject.
 
-**Bài 5 — Lưu và tải.** Dùng `OAuth2AuthorizedClientService` để lưu client với registration `billing-portal` và principal `alice`; tải lại bằng cùng cặp khóa, sau đó thử thay một trong hai giá trị và quan sát kết quả.
+**Exercise 5 — Save and load.** Use `OAuth2AuthorizedClientService` to save a client with registration `billing-portal` and principal `alice`; load it back with the same key pair, then try changing one of the two values and observe the result.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-**`registrationId` chọn cấu hình OAuth2 Client trong ứng dụng; `clientId` định danh client tại authorization server; `principalName` cho biết authorized client được gắn với chủ thể nào.** Ba giá trị này có vai trò khác nhau và không thể thay thế cho nhau.
+**`registrationId` selects the OAuth2 Client configuration in the application; `clientId` identifies the client at the authorization server; `principalName` indicates which subject the authorized client is associated with.** These three values serve different roles and are not interchangeable.
 
-`ClientRegistration` mô tả cấu hình client. `OAuth2AuthorizedClient` kết hợp registration, principal name và token. Khi kiểm thử hoặc chẩn đoán, hãy dùng đúng registration id ở repository, annotation và MockMvc post-processor; đồng thời giữ principal name nhất quán với danh tính user hoặc service mà ứng dụng dùng để lưu/tải authorized client.
+`ClientRegistration` describes the client configuration. `OAuth2AuthorizedClient` combines the registration, principal name, and tokens. When testing or troubleshooting, use the correct registration id in the repository, annotation, and MockMvc post-processor, and keep the principal name consistent with the user or service identity the application uses to save and load the authorized client.

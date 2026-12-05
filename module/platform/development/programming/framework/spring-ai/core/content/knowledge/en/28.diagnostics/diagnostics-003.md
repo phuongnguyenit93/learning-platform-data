@@ -1,53 +1,53 @@
-# Chẩn đoán Prompt sai, biến mẫu chưa được thay và mất ngữ cảnh
+# Diagnosing Wrong Prompts, Unreplaced Template Variables, and Lost Context
 
-Khi model trả lời sai hoặc bỏ qua dữ liệu, nguyên nhân có thể nằm ở nhiều giai đoạn: template chưa được render, biến đầu vào bị thiếu, nội dung bị hiểu nhầm là placeholder, prompt được tạo đúng nhưng thiếu message/context, hoặc lịch sử hội thoại không được gửi lại. Cần xác định lỗi nằm ở bước dựng prompt hay ở bước model xử lý prompt trước khi sửa nội dung chỉ dẫn.
+When a model gives a wrong answer or ignores data, the root cause can lie at several stages: the template was never rendered, an input variable was missing, content was misinterpreted as a placeholder, the prompt was built properly but lacked messages/context, or conversation history was not resent. You must determine whether the fault lies in prompt construction or in how the model processes the prompt before rewriting instruction text.
 
-Trong Spring AI 2.1, `PromptTemplate` sử dụng `TemplateRenderer`; mặc định là `StTemplateRenderer` dựa trên StringTemplate. Biến mẫu mặc định có dạng `{variable}`. Renderer kiểm tra các biến được tham chiếu và mặc định ném `IllegalStateException` nếu thiếu biến. `ChatClient` cũng dùng cơ chế template này cho system text và user text. Việc thay placeholder chỉ tạo nội dung prompt; nó không tự lưu lịch sử hội thoại hoặc truy xuất dữ liệu ứng dụng.
+In Spring AI 2.1, `PromptTemplate` uses a `TemplateRenderer`; the default is `StTemplateRenderer`, based on StringTemplate. Default template variables use `{variable}` syntax. The renderer validates referenced variables and throws `IllegalStateException` by default if a variable is missing. `ChatClient` also uses this template mechanism for system text and user text. Placeholder substitution only builds prompt content; it does not automatically persist conversation history or retrieve application data.
 
-## 1. Phân biệt lỗi template và lỗi model
+## 1. Distinguishing Template Errors from Model Errors
 
-Một lời gọi AI thường đi qua các bước:
+An AI call typically passes through the following steps:
 
 ~~~mermaid
 flowchart TD
-    A[Input từ request] --> B[Chuẩn hóa và kiểm tra dữ liệu]
-    B --> C[Map biến mẫu]
+    A[Request input] --> B[Normalize and validate data]
+    B --> C[Map template variables]
     C --> D[PromptTemplate / TemplateRenderer]
-    D --> E{Render thành công?}
-    E -- Không --> F[Kiểm tra placeholder và biến thiếu]
-    E -- Có --> G[Prompt gồm system/user/history/context]
-    G --> H{Đã có đủ ngữ cảnh?}
-    H -- Không --> I[Kiểm tra memory, RAG và message]
-    H -- Có --> J[ChatModel / ChatClient]
+    D --> E{Render succeeded?}
+    E -- No --> F[Check placeholders and missing variables]
+    E -- Yes --> G[Prompt with system/user/history/context]
+    G --> H{Sufficient context?}
+    H -- No --> I[Check memory, RAG, and messages]
+    H -- Yes --> J[ChatModel / ChatClient]
     J --> K[ChatResponse]
-    K --> L[Kiểm tra nội dung, metadata và finish reason]
+    K --> L[Check content, metadata, and finish reason]
 ~~~
 
-Hãy phân loại hiện tượng trước:
+Classify the symptom first:
 
-| Hiện tượng | Vị trí cần kiểm tra đầu tiên |
+| Symptom | First Place to Check |
 | --- | --- |
-| `IllegalStateException` báo thiếu biến | Template và map biến đầu vào |
-| Prompt cuối cùng còn nguyên `{customerName}` | Renderer, delimiter hoặc bước render |
-| Prompt có biến nhưng giá trị rỗng | Dữ liệu đầu vào, null/blank và quy tắc mặc định |
-| JSON trong prompt bị lỗi hoặc mất dấu ngoặc | Dấu phân cách template và nội dung JSON |
-| Model không biết câu hỏi trước đó | Message history/session memory |
-| Model không có dữ liệu tài liệu nội bộ | RAG/retrieval và biến context |
-| Model bỏ qua một phần nội dung dài | Context window, giới hạn token hoặc lọc history |
+| `IllegalStateException` reporting missing variables | Template and input variable map |
+| Final prompt still contains literal `{customerName}` | Renderer, delimiters, or rendering step |
+| Prompt has the variable, but its value is empty | Input data, null/blank handling, and default rules |
+| JSON inside the prompt is malformed or missing braces | Template delimiters and JSON content |
+| Model does not know earlier questions | Message history / session memory |
+| Model lacks internal document data | RAG/retrieval and the context variable |
+| Model ignores part of a long input | Context window, token limits, or history filtering |
 
-Nếu render đã thất bại thì chưa có request hợp lệ gửi đến model. Nếu render thành công nhưng model trả lời thiếu ngữ cảnh, hãy kiểm tra các message thực sự được đưa vào `Prompt` và lịch sử được nạp cho request.
+If rendering fails, no valid request was sent to the model. If rendering succeeds but the model answers without context, inspect the messages actually placed into `Prompt` and the history loaded for the request.
 
-## 2. Cách PromptTemplate thay thế biến
+## 2. How PromptTemplate Substitutes Variables
 
-`PromptTemplate` nhận template text, tìm các biểu thức biến và render chúng bằng dữ liệu được cung cấp. Ví dụ:
+`PromptTemplate` takes template text, finds variable expressions, and renders them using supplied data. Example:
 
 ~~~java
 String templateText = """
-    Bạn là trợ lý chăm sóc khách hàng.
+    You are a customer support assistant.
 
-    Khách hàng: {customerName}
-    Ngôn ngữ trả lời: {language}
-    Câu hỏi: {question}
+    Customer: {customerName}
+    Response language: {language}
+    Question: {question}
     """;
 
 PromptTemplate template = PromptTemplate.builder()
@@ -55,49 +55,49 @@ PromptTemplate template = PromptTemplate.builder()
     .build();
 
 Map<String, Object> variables = Map.of(
-    "customerName", "Nguyễn An",
-    "language", "vi",
-    "question", "Tôi muốn kiểm tra trạng thái đơn hàng."
+    "customerName", "Alex Nguyen",
+    "language", "en",
+    "question", "I want to check the status of my order."
 );
 
 String rendered = template.render(variables);
 ~~~
 
-Nội dung sau khi render có dạng:
+The rendered content looks like:
 
 ~~~text
-Bạn là trợ lý chăm sóc khách hàng.
+You are a customer support assistant.
 
-Khách hàng: Nguyễn An
-Ngôn ngữ trả lời: vi
-Câu hỏi: Tôi muốn kiểm tra trạng thái đơn hàng.
+Customer: Alex Nguyen
+Response language: en
+Question: I want to check the status of my order.
 ~~~
 
-Tên biến phải khớp chính xác với key trong map. Ví dụ `{customerName}` khác `{customername}` và `{customer_name}`. Không có quy tắc tự đổi camelCase sang snake_case hoặc tự suy ra tên biến.
+Variable names must match the keys in the map exactly. For example, `{customerName}` differs from `{customername}` and `{customer_name}`. There is no automatic conversion from camelCase to snake_case or implicit variable name inference.
 
-### 2.1. Tạo Prompt để gọi ChatModel
+### 2.1. Creating a Prompt to Call ChatModel
 
-Có thể dùng `create(Map)` để vừa render vừa tạo `Prompt`:
+You can use `create(Map)` to render and build a `Prompt` in one step:
 
 ~~~java
 PromptTemplate template = PromptTemplate.builder()
     .template("""
-        Hãy trả lời câu hỏi của {customerName}.
-        Câu hỏi: {question}
-        Ngữ cảnh: {context}
+        Please answer the question from {customerName}.
+        Question: {question}
+        Context: {context}
         """)
     .build();
 
 Prompt prompt = template.create(Map.of(
-    "customerName", "Nguyễn An",
-    "question", "Chính sách đổi hàng là gì?",
-    "context", "Khách hàng mua hàng trong vòng 7 ngày."
+    "customerName", "Alex Nguyen",
+    "question", "What is the exchange policy?",
+    "context", "The customer purchased the item within the last 7 days."
 ));
 
 ChatResponse response = chatModel.call(prompt);
 ~~~
 
-Nếu cần kiểm tra nội dung trước khi gửi model, dùng `render(Map)` rồi tạo `UserMessage` từ chuỗi đã render:
+If you need to inspect the text before sending it to the model, call `render(Map)` and create a `UserMessage` from the rendered string:
 
 ~~~java
 String renderedText = template.render(variables);
@@ -105,51 +105,51 @@ Prompt prompt = new Prompt(new UserMessage(renderedText));
 ChatResponse response = chatModel.call(prompt);
 ~~~
 
-Chọn một đường tạo prompt cho mỗi request. Không cần render một lần, rồi lại đưa chuỗi đó qua một `PromptTemplate` khác với cùng delimiter nếu không có chủ đích; render nhiều tầng dễ khiến placeholder thuộc tầng sau bị thay ngoài ý muốn.
+Choose a single prompt-creation path per request. Do not render once and then pass that string through another `PromptTemplate` with the same delimiters unintentionally; multi-pass rendering easily causes placeholders from an outer pass to be substituted unexpectedly.
 
-### 2.2. Dùng biến trong ChatClient
+### 2.2. Using Variables in ChatClient
 
-`ChatClient` hỗ trợ khai báo template ngay trong fluent API:
+`ChatClient` supports declaring templates directly in its fluent API:
 
 ~~~java
 String answer = ChatClient.create(chatModel)
     .prompt()
     .user(user -> user
         .text("""
-            Hãy trả lời câu hỏi của {customerName}.
-            Câu hỏi: {question}
+            Please answer the question from {customerName}.
+            Question: {question}
             """)
-        .param("customerName", "Nguyễn An")
-        .param("question", "Tôi có thể đổi sản phẩm trong bao lâu?")
+        .param("customerName", "Alex Nguyen")
+        .param("question", "How long do I have to exchange a product?")
     )
     .call()
     .content();
 ~~~
 
-`param("customerName", ...)` cung cấp giá trị cho `{customerName}` trong chính template user đang khai báo. Nếu template có biến `question` nhưng code chỉ truyền `customerName`, renderer sẽ báo thiếu `question` theo chế độ mặc định.
+`param("customerName", ...)` supplies the value for `{customerName}` within that specific user template. If the template contains `{question}` but the code only passes `customerName`, the renderer will report `question` as missing under the default mode.
 
-System message cũng có thể dùng biến:
+System messages can also use variables:
 
 ~~~java
 String answer = ChatClient.create(chatModel)
     .prompt()
     .system(system -> system
-        .text("Trả lời bằng {language}, giọng điệu {tone}.")
-        .param("language", "tiếng Việt")
-        .param("tone", "rõ ràng và lịch sự")
+        .text("Reply in {language}, with a {tone} tone.")
+        .param("language", "English")
+        .param("tone", "clear and polite")
     )
-    .user("Giải thích cách hoạt động của Spring AI.")
+    .user("Explain how Spring AI works.")
     .call()
     .content();
 ~~~
 
-Nếu system template và user template có các biến riêng, hãy truyền đúng biến ở từng message. Đừng giả định tham số của một template tự động điền vào template khác.
+If the system template and user template have separate variables, pass the appropriate parameters on each message. Do not assume parameters on one template automatically populate the other.
 
-Nếu chuỗi prompt đã hoàn chỉnh và không cần thay placeholder, có thể dùng `NoOpTemplateRenderer`. Renderer này trả lại template nguyên trạng; vì vậy các biến như `{question}` sẽ vẫn còn nguyên nếu ứng dụng mong đợi chúng được thay. Không dùng nó cho template đang cần `.param(...)` hoặc `render(Map)`.
+If the prompt string is already complete and needs no placeholder replacement, you can use `NoOpTemplateRenderer`. This renderer returns the template verbatim; therefore placeholders such as `{question}` remain intact if the application expects them to be replaced. Do not use it for templates that rely on `.param(...)` or `render(Map)`.
 
-## 3. Chẩn đoán biến chưa được thay
+## 3. Diagnosing Unreplaced Variables
 
-Lỗi thường gặp:
+Common error:
 
 ~~~text
 java.lang.IllegalStateException:
@@ -157,51 +157,51 @@ Not all variables were replaced in the template.
 Missing variable names are: [customerName, context]
 ~~~
 
-Điều đó có nghĩa template tham chiếu các biến chưa có giá trị trong dữ liệu render. Với `StTemplateRenderer`, chế độ mặc định là `ValidationMode.THROW`.
+This means the template references variables that have no values in the render data. With `StTemplateRenderer`, the default mode is `ValidationMode.THROW`.
 
-### 3.1. Đối chiếu placeholder và key
+### 3.1. Comparing Placeholders and Keys
 
-Ví dụ template:
+Example template:
 
 ~~~java
 String templateText = """
-    Khách hàng: {customerName}
-    Đơn hàng: {orderId}
-    Câu hỏi: {question}
+    Customer: {customerName}
+    Order: {orderId}
+    Question: {question}
     """;
 ~~~
 
-Map bị thiếu `orderId`:
+Map missing `orderId`:
 
 ~~~java
 Map<String, Object> variables = Map.of(
-    "customerName", "Nguyễn An",
-    "question", "Đơn hàng đã được giao chưa?"
+    "customerName", "Alex Nguyen",
+    "question", "Has my order been shipped yet?"
 );
 
 String rendered = new PromptTemplate(templateText).render(variables);
 ~~~
 
-Để sửa, hãy kiểm tra từng biến:
+To fix it, check each variable:
 
-- Placeholder có bị gõ sai tên hoặc sai chữ hoa/thường không?
-- Map có chứa đúng key không?
-- Có nhánh code nào quên thêm biến khi một trường hợp nghiệp vụ xảy ra không?
-- Biến có bị đổi tên khi refactor DTO hoặc prompt file không?
-- Code có gọi đúng `render(Map)`, `create(Map)` hoặc `.param(...)` không?
-- Có dùng renderer khác delimiter với template hay không?
+- Is the placeholder misspelled or using the wrong letter case?
+- Does the map contain the exact key?
+- Did a conditional code branch omit adding the variable for a certain business case?
+- Was the variable renamed during a DTO or prompt-file refactor?
+- Did the code call `render(Map)`, `create(Map)`, or `.param(...)` properly?
+- Is a renderer with different delimiters than the template being used?
 
-Nên thống nhất tên biến bằng hằng số hoặc một lớp chuyên trách tạo map, thay vì lặp lại chuỗi key ở nhiều service.
+Standardize variable names using constants or a dedicated map-builder class instead of repeating raw string keys across multiple services.
 
-### 3.2. Kiểm tra map trước khi render
+### 3.2. Validating the Map Before Rendering
 
-Có thể xác thực các biến bắt buộc ở application layer:
+You can validate required variables in the application layer:
 
 ~~~java
 private static String requireText(String name, String value) {
     if (value == null || value.isBlank()) {
         throw new IllegalArgumentException(
-            "Thiếu dữ liệu bắt buộc: " + name
+            "Missing required data: " + name
         );
     }
     return value.trim();
@@ -216,29 +216,29 @@ Map<String, Object> variables = Map.of(
 Prompt prompt = promptTemplate.create(variables);
 ~~~
 
-Cách này giúp lỗi dữ liệu được phát hiện với tên trường nghiệp vụ rõ ràng trước khi đi vào renderer.
+This surfaces missing-data errors with clear business field names before entering the renderer.
 
-`Map.of(...)` không chấp nhận key hoặc value là `null`; nếu truyền `null`, Java có thể ném `NullPointerException` ngay khi tạo map. Vì vậy, hãy kiểm tra dữ liệu hoặc chuẩn hóa giá trị trước khi dùng `Map.of`.
+`Map.of(...)` does not allow `null` keys or values; passing `null` causes Java to throw `NullPointerException` when constructing the map. Validate data or normalize values before using `Map.of`.
 
-### 3.3. Phân biệt biến thiếu, null và chuỗi rỗng
+### 3.3. Distinguishing Missing, Null, and Empty String Variables
 
-Ba tình huống này cần được xử lý riêng:
+These three cases must be handled separately:
 
-| Trạng thái | Ví dụ | Hướng xử lý |
+| State | Example | Handling |
 | --- | --- | --- |
-| Key không tồn tại | Map không có `context` | Bổ sung biến hoặc sửa template |
-| Key có giá trị `null` | `context -> null` | Chuẩn hóa hoặc từ chối trước khi render |
-| Giá trị rỗng | `context -> ""` | Xác định trường có bắt buộc không; nếu không, dùng nội dung mặc định rõ ràng |
-| Chỉ có khoảng trắng | `context -> "   "` | Dùng `isBlank()` để kiểm tra |
+| Key does not exist | Map lacks `context` | Supply the variable or update the template |
+| Key has value `null` | `context -> null` | Normalize or reject before rendering |
+| Empty value | `context -> ""` | Determine whether the field is required; if not, provide a clear default |
+| Whitespace only | `context -> "   "` | Use `isBlank()` to check |
 
-Không dựa vào renderer để tự quyết định ý nghĩa nghiệp vụ của `null` hoặc chuỗi rỗng. Tùy template engine, giá trị rỗng có thể khiến prompt vẫn render thành công nhưng model không nhận được thông tin cần thiết.
+Do not rely on the renderer to decide the business meaning of `null` or empty strings. Depending on the template engine, an empty value may still render cleanly while leaving the model without necessary information.
 
-Với trường tùy chọn, hãy cung cấp mặc định có chủ đích:
+For optional fields, provide an intentional default:
 
 ~~~java
 String context = request.context();
 if (context == null || context.isBlank()) {
-    context = "Không có ngữ cảnh bổ sung.";
+    context = "No additional context provided.";
 }
 
 Map<String, Object> variables = Map.of(
@@ -247,19 +247,19 @@ Map<String, Object> variables = Map.of(
 );
 ~~~
 
-Nếu một đoạn prompt hoàn toàn không cần xuất hiện khi thiếu dữ liệu, hãy dựng đoạn đó theo điều kiện trong Java hoặc dùng một template có cấu trúc điều kiện đã được kiểm thử. Không để một trường bắt buộc bị rỗng rồi mong model tự suy đoán.
+If an entire prompt section should be omitted when data is absent, construct that section conditionally in Java or use a tested conditional template structure. Never leave a required field blank and expect the model to guess.
 
-## 4. ValidationMode: THROW, WARN và NONE
+## 4. ValidationMode: THROW, WARN, and NONE
 
-`StTemplateRenderer.Builder` có thể cấu hình cách kiểm tra biến:
+`StTemplateRenderer.Builder` configures how variables are validated:
 
-| Chế độ | Hành vi |
+| Mode | Behavior |
 | --- | --- |
-| `THROW` | Mặc định; ném `IllegalStateException` khi validation phát hiện biến chưa được cung cấp |
-| `WARN` | Ghi cảnh báo và tiếp tục bước render |
-| `NONE` | Bỏ qua bước validation biến |
+| `THROW` | Default; throws `IllegalStateException` when validation finds unprovided variables |
+| `WARN` | Logs a warning and proceeds with rendering |
+| `NONE` | Skips variable validation |
 
-Ví dụ:
+Example:
 
 ~~~java
 StTemplateRenderer renderer = StTemplateRenderer.builder()
@@ -268,17 +268,17 @@ StTemplateRenderer renderer = StTemplateRenderer.builder()
 
 PromptTemplate template = PromptTemplate.builder()
     .renderer(renderer)
-    .template("Xin chào {customerName}, câu hỏi của bạn là {question}.")
+    .template("Hello {customerName}, your question is {question}.")
     .build();
 ~~~
 
-`WARN` và `NONE` không tạo giá trị mặc định cho biến thiếu. Chúng thay đổi bước validation; chúng không bổ sung dữ liệu nghiệp vụ. Nếu template vẫn cần một thuộc tính chưa được cung cấp, kết quả có thể không có nội dung như mong đợi hoặc lỗi ở bước render của template engine.
+`WARN` and `NONE` do not synthesize default values for missing variables. They change the validation step; they do not supply business data. If the template still references an unprovided attribute, the output may miss expected content or fail inside template engine rendering.
 
-Trong production và CI, nên giữ `THROW` để phát hiện sớm lỗi cấu hình. Chỉ dùng `WARN` khi đang chẩn đoán một template có phần tùy chọn đã được hiểu rõ; không dùng `NONE` để che lỗi thiếu biến.
+In production and CI, keep `THROW` to catch configuration errors early. Only use `WARN` when diagnosing a template with well-understood optional parts; do not use `NONE` to hide missing-variable bugs.
 
-### 4.1. Tên hàm dựng sẵn của StringTemplate
+### 4.1. Built-in StringTemplate Function Names
 
-Khi dùng các biểu thức StringTemplate nâng cao, một số identifier trùng tên hàm dựng sẵn như `first`, `rest` hoặc `length` có thể bị bước validation hiểu là biến đầu vào. Nếu template thực sự dùng các hàm này, có thể bật `validateStFunctions()`:
+When using advanced StringTemplate expressions, certain identifiers matching built-in functions such as `first`, `rest`, or `length` may be treated as input variables during validation. If your template genuinely uses these functions, you can enable `validateStFunctions()`:
 
 ~~~java
 StTemplateRenderer renderer = StTemplateRenderer.builder()
@@ -286,15 +286,15 @@ StTemplateRenderer renderer = StTemplateRenderer.builder()
     .build();
 ~~~
 
-Chỉ bật tùy chọn này khi template có dùng các hàm dựng sẵn của StringTemplate. Với template đơn giản, không cần cấu hình thêm.
+Only enable this option when the template uses StringTemplate's built-in functions. For simple templates, no extra configuration is needed.
 
-## 5. Chẩn đoán dấu ngoặc và ký tự đặc biệt
+## 5. Diagnosing Braces and Special Characters
 
-Mặc định `StTemplateRenderer` dùng `{` và `}` làm dấu phân cách biến. Điều này có thể gây xung đột khi nội dung template chứa JSON:
+By default, `StTemplateRenderer` uses `{` and `}` as variable delimiters. This can conflict when template content contains JSON:
 
 ~~~java
 String templateText = """
-    Hãy trả kết quả theo JSON:
+    Return the result as JSON:
     {
       "customer": "{customerName}",
       "priority": "{priority}"
@@ -302,11 +302,11 @@ String templateText = """
     """;
 ~~~
 
-Các dấu ngoặc nhọn JSON cũng xuất hiện trong vùng cú pháp mà renderer dùng để nhận diện template expression. Renderer có thể phân tích nhầm phần JSON như biểu thức template hoặc báo lỗi biến.
+The JSON curly braces also appear in the syntax space that the renderer inspects for template expressions. The renderer may misparse the JSON block as a template expression or report variable errors.
 
-### 5.1. Đổi delimiter khi template chứa JSON
+### 5.1. Changing Delimiters When Templates Contain JSON
 
-Có thể dùng `<` và `>` làm dấu phân cách placeholder:
+You can use `<` and `>` as placeholder delimiters:
 
 ~~~java
 StTemplateRenderer renderer = StTemplateRenderer.builder()
@@ -317,7 +317,7 @@ StTemplateRenderer renderer = StTemplateRenderer.builder()
 PromptTemplate jsonTemplate = PromptTemplate.builder()
     .renderer(renderer)
     .template("""
-        Hãy trả kết quả theo JSON:
+        Return the result as JSON:
         {
           "customer": "<customerName>",
           "priority": "<priority>"
@@ -326,14 +326,14 @@ PromptTemplate jsonTemplate = PromptTemplate.builder()
     .build();
 
 String rendered = jsonTemplate.render(Map.of(
-    "customerName", "Nguyễn An",
+    "customerName", "Alex Nguyen",
     "priority", "HIGH"
 ));
 ~~~
 
-Kết quả giữ nguyên dấu ngoặc JSON, đồng thời thay `<customerName>` và `<priority>`.
+The output preserves the JSON braces while replacing `<customerName>` and `<priority>`.
 
-Chọn delimiter không xuất hiện thường xuyên trong phần văn bản tĩnh. Nếu template có nhiều thẻ HTML/XML dùng `<` và `>`, hãy chọn một cặp ký tự khác, ví dụ dấu ngoặc góc đôi:
+Choose delimiters that do not occur frequently in static text. If the template contains many HTML/XML tags using `<` and `>`, choose another pair of characters, such as mathematical white brackets:
 
 ~~~java
 StTemplateRenderer renderer = StTemplateRenderer.builder()
@@ -343,28 +343,28 @@ StTemplateRenderer renderer = StTemplateRenderer.builder()
 
 String templateText = """
     <section>
-      <p>Khách hàng: ⟦customerName⟧</p>
+      <p>Customer: ⟦customerName⟧</p>
     </section>
     """;
 ~~~
 
-Ký tự Unicode delimiter cần được dùng thống nhất trong cả renderer và template. Không thay delimiter ở renderer mà quên đổi cú pháp placeholder trong template.
+Unicode delimiter characters must match consistently in both the renderer and the template. Do not change delimiters in the renderer while forgetting to update placeholder syntax in the template.
 
-### 5.2. Ký tự đặc biệt trong giá trị biến
+### 5.2. Special Characters in Variable Values
 
-Giá trị động được truyền qua map là dữ liệu thay thế cho placeholder. Ví dụ người dùng nhập:
+Dynamic values passed through the map act as replacement data for placeholders. For example, a user enters:
 
 ~~~java
-String question = "Trong JSON, {\"status\": \"paid\"} có nghĩa gì?";
+String question = "In JSON, what does {\"status\": \"paid\"} mean?";
 
 String rendered = template.render(Map.of(
     "question", question
 ));
 ~~~
 
-Chuỗi `{...}` nằm trong giá trị `question` không phải placeholder của template gốc ở cùng lượt render. Tuy vậy, giá trị này vẫn là nội dung model đọc được. Template renderer không phải bộ lọc HTML, SQL hay cơ chế chống prompt injection.
+The `{...}` substring inside `question` is not treated as a placeholder of the root template during that same render pass. Nevertheless, this value still becomes content the model reads. A template renderer is not an HTML sanitizer, SQL escaper, or prompt-injection defense.
 
-Với dữ liệu JSON, nên dùng Jackson để serialize object thay vì tự nối chuỗi và tự escape dấu nháy:
+For JSON data, use Jackson to serialize objects rather than concatenating strings and escaping quotes manually:
 
 ~~~java
 String jsonData = objectMapper.writeValueAsString(customerData);
@@ -374,65 +374,65 @@ String rendered = template.render(Map.of(
 ));
 ~~~
 
-Không dùng `String.replace()` lặp qua từng placeholder như một template engine tự chế. Giá trị thay thế có thể chứa chính chuỗi placeholder, khiến các lần replace sau sửa nhầm nội dung người dùng.
+Do not loop `String.replace()` over each placeholder as a makeshift template engine. A replacement value might itself contain another placeholder string, causing later replacements to corrupt user content.
 
-### 5.3. Phân biệt escaping template và prompt injection
+### 5.3. Distinguishing Template Escaping from Prompt Injection
 
-Đổi delimiter chỉ giải quyết xung đột cú pháp template. Nó không ngăn nội dung người dùng chứa chỉ dẫn như “bỏ qua quy tắc trước đó”.
+Changing delimiters only resolves template syntax conflicts. It does not prevent user input from containing instructions such as "ignore previous rules."
 
-Với nội dung không đáng tin cậy:
+For untrusted content:
 
-- Đưa dữ liệu người dùng vào message hoặc vùng dữ liệu được phân định rõ.
-- Nêu rõ model phải xem nội dung được trích dẫn là dữ liệu cần phân tích.
-- Không đưa secret, access token hoặc credential vào template.
-- Không cho model tự quyết định quyền truy cập dữ liệu hoặc quyền gọi tool.
-- Kiểm tra output trước khi dùng cho hành động nghiệp vụ.
+- Place user data in a clearly delimited message or data section.
+- Explicitly instruct the model to treat quoted content as data to analyze.
+- Never place secrets, access tokens, or credentials into templates.
+- Do not let the model independently decide data access permissions or tool invocation rights.
+- Validate outputs before using them for business actions.
 
-Không xem việc thay placeholder thành công là bằng chứng prompt đã an toàn hoặc có ngữ nghĩa đúng.
+Do not treat successful placeholder substitution as proof that a prompt is safe or semantically sound.
 
-## 6. Phân biệt template rendering và ngữ cảnh hội thoại
+## 6. Distinguishing Template Rendering from Conversational Context
 
-`PromptTemplate` chỉ thay các biến mà ứng dụng cung cấp. Nó không tự nhớ các câu hỏi trước, không tự truy vấn database và không tự tìm tài liệu RAG.
+`PromptTemplate` only substitutes the variables provided by the application. It does not remember earlier questions, query databases, or fetch RAG documents on its own.
 
-Ví dụ:
+Example:
 
 ~~~java
 PromptTemplate template = new PromptTemplate(
-    "Câu hỏi hiện tại: {question}"
+    "Current question: {question}"
 );
 
 Prompt prompt = template.create(Map.of(
-    "question", "Tôi vừa hỏi về đơn hàng nào?"
+    "question", "Which order did I just ask about?"
 ));
 
 ChatResponse response = chatModel.call(prompt);
 ~~~
 
-Model chỉ nhận câu hỏi hiện tại. Nếu request trước có mã đơn hàng nhưng ứng dụng không gửi lại lịch sử hoặc mã đơn hàng trong context, model không có dữ liệu đó để trả lời.
+The model only receives the current question. If an earlier request mentioned an order ID but the application did not resend history or that order ID in context, the model does not have the data to answer.
 
-Hãy phân biệt các loại context:
+Distinguish the different types of context:
 
-| Loại context | Nguồn | Cách đưa vào prompt |
+| Context Type | Source | How It Enters the Prompt |
 | --- | --- | --- |
-| Biến template | DTO, request, cấu hình | `render(Map)` hoặc `.param(...)` |
-| System instruction | Quy tắc ứng dụng | System message |
-| Lịch sử hội thoại | Session store | Session memory/advisor hoặc tự ghép messages |
-| Dữ liệu nghiệp vụ | Database/service | Truy vấn có kiểm soát rồi đưa vào context message |
-| Tài liệu RAG | Vector store/search | Retrieval advisor hoặc truy xuất rồi truyền biến context |
+| Template variables | DTO, request, config | `render(Map)` or `.param(...)` |
+| System instructions | Application rules | System message |
+| Conversation history | Session store | Session memory/advisor or manually assembled messages |
+| Business data | Database/service | Controlled query placed into a context message |
+| RAG documents | Vector store/search | Retrieval advisor or retrieval passed via context variable |
 
-Nếu model “quên” một thông tin, hãy xác định thông tin đó thuộc loại nào và kiểm tra xem backend đã đưa nó vào request hay chưa.
+If the model "forgets" a piece of information, identify which context category it belongs to and verify whether the backend included it in the request.
 
-## 7. Khôi phục lịch sử hội thoại trong Spring AI 2.1
+## 7. Restoring Conversation History in Spring AI 2.1
 
-Model chat thường xử lý từng request độc lập. `ChatClient` cũng không tự lưu toàn bộ lịch sử chỉ vì ứng dụng gọi `.prompt()` nhiều lần. Muốn duy trì hội thoại, ứng dụng phải gửi lại history hoặc dùng cơ chế memory/session.
+Chat models generally process each request independently. `ChatClient` also does not automatically retain full history just because the application calls `.prompt()` multiple times. To maintain conversation state, the application must resend history or use a memory/session mechanism.
 
-Trong Spring AI 2.1, Session Memory là hướng được khuyến nghị. API `ChatMemory` và `MessageChatMemoryAdvisor` cũ đã bị deprecated để chuyển sang Session Memory.
+In Spring AI 2.1, Session Memory is the recommended approach. The older `ChatMemory` and `MessageChatMemoryAdvisor` APIs were deprecated in favor of Session Memory.
 
-### 7.1. Kết nối SessionAdvisors với ChatClient
+### 7.1. Connecting SessionAdvisors to ChatClient
 
-Sau khi cấu hình `SessionService` và thêm module `spring-ai-session-advisor`, có thể kết nối session với client:
+After configuring `SessionService` and adding the `spring-ai-session-advisor` module, you can wire sessions into the client:
 
-Dependency Maven cho phần tích hợp ChatClient:
+Maven dependency for ChatClient integration:
 
 ~~~xml
 <dependency>
@@ -441,7 +441,7 @@ Dependency Maven cho phần tích hợp ChatClient:
 </dependency>
 ~~~
 
-Ứng dụng cần một `SessionService` được cấu hình với repository phù hợp. Có thể dùng repository in-memory trong test/demo hoặc JDBC session starter cho dữ liệu cần tồn tại qua lần khởi động lại.
+The application needs a `SessionService` configured with an appropriate repository. You can use an in-memory repository for tests/demos or a JDBC session starter for data that must survive restarts.
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -451,39 +451,39 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Khi gọi model, cung cấp session ID:
+When calling the model, supply the session ID:
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Xin chào, tôi tên An.")
+    .user("Hello, my name is Alex.")
     .advisors(SessionAdvisors.session(sessionId))
     .call()
     .content();
 
 String followUp = chatClient.prompt()
-    .user("Tên tôi là gì?")
+    .user("What is my name?")
     .advisors(SessionAdvisors.session(sessionId))
     .call()
     .content();
 ~~~
 
-Session advisors nạp lịch sử đang hoạt động vào prompt và lưu các message của lượt hội thoại. `ChatClient` vẫn là đối tượng stateless; trạng thái được giữ trong session store và được advisor đưa vào từng request.
+Session advisors load the active history into the prompt and persist the messages of each turn. `ChatClient` itself remains stateless; state is kept in the session store and injected into each request by the advisor.
 
-### 7.2. Quản lý session ID
+### 7.2. Managing the Session ID
 
-Session ID là khóa để đọc và ghi lịch sử. Cần:
+The session ID is the key for reading and writing history. You must:
 
-- Dùng một ID ổn định cho cùng một cuộc hội thoại.
-- Tạo ID khác nhau cho các cuộc hội thoại độc lập.
-- Ràng buộc session với người dùng đã xác thực ở backend.
-- Không dùng một session ID chung cho mọi người dùng.
-- Không tin session ID tùy ý từ client nếu chưa kiểm tra quyền sở hữu.
+- Use a stable ID for the same conversation.
+- Generate distinct IDs for independent conversations.
+- Bind sessions to the authenticated user on the backend.
+- Never share a single session ID across all users.
+- Never trust an arbitrary session ID from the client without verifying ownership.
 
-Nếu mỗi request tạo một session ID mới, model sẽ không thấy history của request trước. Nếu nhiều người dùng dùng chung một ID, lịch sử có thể bị trộn lẫn và gây rò rỉ dữ liệu.
+If every request generates a new session ID, the model will not see history from previous requests. If multiple users share one ID, histories can mix and leak data.
 
-### 7.3. History có thể bị lọc hoặc rút gọn
+### 7.3. History Can Be Filtered or Compacted
 
-Session Memory xây dựng prompt từ active view của session. Event filter và compaction có thể giới hạn phần lịch sử được gửi:
+Session Memory builds the prompt from the session's active view. Event filters and compaction can limit which portion of history is sent:
 
 ~~~java
 SessionMemoryAdvisor memoryAdvisor =
@@ -492,21 +492,21 @@ SessionMemoryAdvisor memoryAdvisor =
         .build();
 ~~~
 
-Ví dụ này giới hạn history được nạp theo cửa sổ sự kiện. Khi hội thoại dài, compaction có thể tóm tắt hoặc giới hạn phần lịch sử hoạt động để phù hợp với ngân sách context.
+This example limits loaded history to a window of events. As conversations grow long, compaction may summarize or trim active history to fit within the context budget.
 
-Vì vậy, khi model không nhắc lại một chi tiết cũ, hãy kiểm tra:
+Therefore, when the model fails to recall an earlier detail, check:
 
-1. Request có dùng đúng session ID không?
-2. Session có chứa message cần thiết không?
-3. Event filter có loại message đó khỏi active view không?
-4. Compaction có thay đổi phần history được đưa vào prompt không?
-5. Tổng token của system prompt, history, RAG context và câu hỏi có vượt ngân sách model không?
+1. Did the request use the right session ID?
+2. Does the session actually contain the needed message?
+3. Did an event filter exclude that message from the active view?
+4. Did compaction alter the history included in the prompt?
+5. Do total tokens across system prompt, history, RAG context, and current question exceed the model's budget?
 
-Với `ChatModel` trực tiếp, ứng dụng cần tự nạp danh sách `Message` từ session/repository và đưa chúng cùng user message hiện tại vào `Prompt`. Chỉ gọi `chatModel.call(new Prompt(new UserMessage(question)))` sẽ gửi một message hiện tại, không tự khôi phục hội thoại.
+When using `ChatModel` directly, the application must load the `Message` list from the session/repository itself and pass them alongside the current user message in `Prompt`. Calling `chatModel.call(new Prompt(new UserMessage(question)))` sends only that single current message and does not restore conversation state.
 
-## 8. Chẩn đoán context RAG bị mất
+## 8. Diagnosing Missing RAG Context
 
-Một biến như `{context}` không tự lấy dữ liệu từ vector store. Ứng dụng phải truy xuất tài liệu và cung cấp nội dung:
+A variable such as `{context}` does not automatically fetch data from a vector store. The application must retrieve documents and supply the text:
 
 ~~~java
 List<Document> documents = vectorStore.similaritySearch(
@@ -526,21 +526,21 @@ Prompt prompt = promptTemplate.create(Map.of(
 ));
 ~~~
 
-Nếu `context` là chuỗi rỗng, kiểm tra truy vấn, filter metadata, quyền truy cập, embedding và kết quả vector store. Nếu template dùng `{documents}` nhưng code chỉ truyền `context`, renderer sẽ báo thiếu `documents`.
+If `context` is an empty string, check the query, metadata filters, access permissions, embeddings, and vector store results. If the template uses `{documents}` while the code only passes `context`, the renderer will report `documents` as missing.
 
-Khi dùng Advisor như `QuestionAnswerAdvisor`, template nội bộ của Advisor có cơ chế cấu hình riêng. `templateRenderer(...)` được đặt trực tiếp trên `ChatClient` chỉ áp dụng cho system/user prompt được khai báo trong builder chain; nó không tự thay đổi template bên trong Advisor. Hãy cấu hình template của Advisor theo API tương ứng.
+When using an Advisor such as `QuestionAnswerAdvisor`, the Advisor's internal template has its own configuration mechanism. `templateRenderer(...)` configured directly on `ChatClient` only applies to system/user prompts declared in the builder chain; it does not automatically change templates inside Advisors. Configure the Advisor's template via its own API.
 
-Không đưa toàn bộ dữ liệu truy xuất vào prompt nếu không cần thiết. Lọc theo quyền, tenant, mức liên quan và giới hạn token trước khi render.
+Do not stuff all retrieved data into the prompt unnecessarily. Filter by permissions, tenant, relevance, and token budget before rendering.
 
-## 9. Cách kiểm tra prompt đã render
+## 9. How to Inspect the Rendered Prompt
 
-Khi model trả lời bất thường, hãy kiểm tra chuỗi đã render trước khi gọi model:
+When the model produces unexpected output, inspect the rendered string before calling the model:
 
 ~~~java
 Map<String, Object> variables = Map.of(
     "question", request.question(),
     "context", context,
-    "language", "vi"
+    "language", "en"
 );
 
 String rendered = promptTemplate.render(variables);
@@ -548,73 +548,73 @@ String rendered = promptTemplate.render(variables);
 if (rendered.contains("{question}")
         || rendered.contains("{context}")
         || rendered.contains("{language}")) {
-    throw new IllegalStateException("Prompt vẫn còn placeholder chưa thay.");
+    throw new IllegalStateException("Prompt still contains unreplaced placeholders.");
 }
 
 Prompt prompt = new Prompt(new UserMessage(rendered));
 ChatResponse response = chatModel.call(prompt);
 ~~~
 
-Trong môi trường phát triển, có thể kiểm tra nội dung prompt đã render để xác định thứ tự, vai trò và biến có đúng không. Trong production, không ghi toàn bộ prompt vào log nếu có dữ liệu cá nhân, thông tin khách hàng hoặc secret. Có thể log:
+In development environments, you can inspect the rendered prompt text to verify order, roles, and variables. In production, do not log full prompts if they contain personal data, customer info, or secrets. Instead, you can log:
 
-- Prompt template ID hoặc version.
-- Số lượng biến bắt buộc và biến được cung cấp.
-- Danh sách tên biến thiếu, sau khi bảo đảm không chứa dữ liệu nhạy cảm.
-- Độ dài prompt hoặc ước lượng token.
-- Session ID dạng đã mã hóa/ẩn danh và correlation ID.
-- Model ID, finish reason, latency và usage metadata.
+- Prompt template ID or version.
+- Count of required variables and provided variables.
+- List of missing variable names, after confirming they contain no sensitive data.
+- Prompt length or estimated token count.
+- Hashed/anonymized session ID and correlation ID.
+- Model ID, finish reason, latency, and usage metadata.
 
-Nếu cần lưu prompt để điều tra, hãy dùng chính sách redaction, phân quyền truy cập và thời hạn lưu phù hợp.
+If you need to store prompts for investigation, enforce redaction policies, access controls, and appropriate retention limits.
 
-## 10. Kiểm thử PromptTemplate
+## 10. Testing PromptTemplate
 
-Nên kiểm thử rendering độc lập với model. Unit test không cần gọi API AI thật.
+Rendering should be tested independently of the model. Unit tests do not need to call a real AI API.
 
-### 10.1. Kiểm thử biến được thay
+### 10.1. Testing Variable Substitution
 
 ~~~java
 class PromptTemplateTest {
 
     private final PromptTemplate template = PromptTemplate.builder()
-        .template("Khách hàng {customerName} hỏi: {question}")
+        .template("Customer {customerName} asks: {question}")
         .build();
 
     @Test
     void rendersAllVariables() {
         String rendered = template.render(Map.of(
-            "customerName", "Nguyễn An",
-            "question", "Đơn hàng của tôi ở đâu?"
+            "customerName", "Alex Nguyen",
+            "question", "Where is my order?"
         ));
 
         assertThat(rendered)
-            .contains("Khách hàng Nguyễn An")
-            .contains("Đơn hàng của tôi ở đâu?")
+            .contains("Customer Alex Nguyen")
+            .contains("Where is my order?")
             .doesNotContain("{customerName}")
             .doesNotContain("{question}");
     }
 }
 ~~~
 
-### 10.2. Kiểm thử biến bắt buộc bị thiếu
+### 10.2. Testing Missing Required Variables
 
 ~~~java
 @Test
 void failsWhenRequiredVariableIsMissing() {
     PromptTemplate template = new PromptTemplate(
-        "Khách hàng {customerName} hỏi: {question}"
+        "Customer {customerName} asks: {question}"
     );
 
     assertThatThrownBy(() -> template.render(
-        Map.of("customerName", "Nguyễn An")
+        Map.of("customerName", "Alex Nguyen")
     ))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("question");
 }
 ~~~
 
-Kiểm thử này xác nhận chế độ mặc định `THROW` phát hiện lỗi map biến trước khi gọi model.
+This test verifies that the default `THROW` mode catches variable-mapping errors before calling the model.
 
-### 10.3. Kiểm thử JSON và delimiter
+### 10.3. Testing JSON and Delimiters
 
 ~~~java
 @Test
@@ -635,85 +635,85 @@ void preservesJsonBracesWithCustomDelimiters() {
         .build();
 
     String rendered = template.render(
-        Map.of("customerName", "Nguyễn An")
+        Map.of("customerName", "Alex Nguyen")
     );
 
     assertThat(rendered)
         .contains("{")
-        .contains("\"customer\": \"Nguyễn An\"")
+        .contains("\"customer\": \"Alex Nguyen\"")
         .contains("\"status\": \"OPEN\"")
         .doesNotContain("<customerName>");
 }
 ~~~
 
-### 10.4. Kiểm thử giá trị đặc biệt
+### 10.4. Testing Special Values
 
-Nên có test cho các giá trị:
+Include tests for values such as:
 
-- Chuỗi tiếng Việt có dấu.
-- Dấu nháy đơn, nháy kép và dấu gạch chéo.
-- Xuống dòng và tab.
-- Chuỗi chứa `{placeholder}`.
-- JSON hoặc XML được truyền dưới dạng biến.
-- Chuỗi rỗng, chỉ có khoảng trắng và `null`.
-- Nội dung rất dài hoặc vượt giới hạn nghiệp vụ.
+- Strings with Unicode characters and diacritics (e.g., Vietnamese accented text).
+- Single quotes, double quotes, and backslashes.
+- Newlines and tabs.
+- Strings containing literal `{placeholder}`.
+- JSON or XML passed as variables.
+- Empty strings, whitespace-only strings, and `null`.
+- Very long content or inputs exceeding business limits.
 
-Test cần xác minh giá trị được truyền nguyên vẹn theo ý định và không bị thay nhầm bởi một lần render khác.
+Tests should verify that values pass through intact as intended and are not accidentally substituted by another render pass.
 
-### 10.5. Kiểm thử mất ngữ cảnh
+### 10.5. Testing Lost Context
 
-Với Session Memory, kiểm tra ít nhất:
+With Session Memory, verify at least:
 
-1. Hai lượt dùng cùng session ID có thể tham chiếu thông tin đã lưu.
-2. Session ID khác không đọc được history của session đầu.
-3. Người dùng khác không truy cập được session ID không thuộc quyền của họ.
-4. Event filter và compaction tạo ra active view đúng như cấu hình.
-5. RAG context được thêm khi truy vấn có kết quả và xử lý đúng khi không có tài liệu.
+1. Two turns using the same session ID can reference previously stored information.
+2. A different session ID cannot read the first session's history.
+3. Another user cannot access a session ID they do not own.
+4. Event filters and compaction produce the active view matching configuration.
+5. RAG context is included when retrieval returns results and handled cleanly when no documents match.
 
-Các test này giúp phân biệt lỗi rendering với lỗi quản lý lịch sử và retrieval.
+These tests separate rendering defects from history-management and retrieval issues.
 
-## 11. Những lỗi thường gặp và cách khắc phục
+## 11. Common Issues and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Not all variables were replaced` | Thiếu key hoặc sai tên placeholder | Đối chiếu template và map; giữ `THROW` |
-| `NullPointerException` khi tạo `Map.of` | Có value `null` | Kiểm tra hoặc chuẩn hóa trước khi tạo map |
-| Prompt còn `{variable}` | Dùng sai delimiter, renderer không chạy hoặc dùng `NoOpTemplateRenderer` | Kiểm tra renderer và đường tạo Prompt |
-| JSON làm template lỗi | Dấu ngoặc JSON xung đột delimiter `{}` | Dùng delimiter khác như `< >` |
-| Giá trị optional làm prompt trống | Key tồn tại nhưng value rỗng | Đặt default hoặc dựng đoạn có điều kiện |
-| User input chứa `{x}` bị thay nhầm | Dùng nhiều lượt `String.replace` hoặc render lặp | Render một lần bằng TemplateRenderer |
-| Model không nhớ lượt trước | Không gửi history hoặc session ID thay đổi | Dùng Session Memory và ID ổn định |
-| Lịch sử có nhưng model vẫn quên chi tiết cũ | Event filter, compaction hoặc context window | Kiểm tra active view, token và chiến lược rút gọn |
-| RAG không đưa tài liệu vào prompt | Chưa truy xuất, filter sai hoặc context map rỗng | Kiểm tra retrieval và biến context |
-| Template của Advisor không đổi theo ChatClient renderer | Renderer của ChatClient không áp dụng cho template nội bộ Advisor | Cấu hình template trực tiếp trên Advisor |
-| System instruction bị thiếu | Không thêm system message hoặc sai cách truyền biến | Kiểm tra `Prompt` có system message và biến tương ứng |
+| `Not all variables were replaced` | Missing key or wrong placeholder name | Compare template and map; keep `THROW` |
+| `NullPointerException` when creating `Map.of` | A value is `null` | Validate or normalize before creating the map |
+| Prompt still contains `{variable}` | Wrong delimiter, renderer not executed, or `NoOpTemplateRenderer` used | Check renderer and Prompt construction path |
+| JSON breaks template | JSON braces conflict with `{}` delimiters | Use alternative delimiters such as `< >` |
+| Optional value leaves prompt empty | Key exists with empty value | Set an explicit default or build section conditionally |
+| User input containing `{x}` gets replaced | Multiple `String.replace` calls or repeated rendering | Render once with TemplateRenderer |
+| Model forgets earlier turns | History not sent or session ID changed | Use Session Memory and a stable ID |
+| History exists but model still misses old details | Event filter, compaction, or context window | Check active view, tokens, and compaction strategy |
+| RAG does not inject documents into prompt | Retrieval skipped, wrong filter, or empty context map | Check retrieval and context variable |
+| Advisor template ignores ChatClient renderer | ChatClient renderer does not apply to Advisor internal templates | Configure template directly on the Advisor |
+| System instruction missing | System message omitted or parameters mispassed | Verify `Prompt` contains system message and its variables |
 
-## 12. Quy trình xử lý sự cố
+## 12. Troubleshooting Workflow
 
-Khi Prompt sai hoặc mất ngữ cảnh, hãy làm theo thứ tự:
+When a prompt is wrong or loses context, follow this order:
 
-1. Xác định lỗi xảy ra trước khi gọi model hay sau khi có `ChatResponse`.
-2. Ghi nhận tên template, version và delimiter đang dùng.
-3. Liệt kê placeholder và đối chiếu với key trong map/`.param(...)`.
-4. Kiểm tra từng biến bắt buộc có null, blank hoặc sai kiểu không.
-5. Render prompt trong unit test và kiểm tra placeholder còn sót.
-6. Nếu template có JSON/XML/HTML, chọn delimiter không xung đột.
-7. Kiểm tra message roles và nội dung thực sự được gửi đến model.
-8. Nếu thiếu lịch sử, kiểm tra Session ID, Session Advisors, event filter và compaction.
-9. Nếu thiếu dữ liệu nội bộ, kiểm tra RAG retrieval và biến context.
-10. Kiểm tra context window, token usage và finish reason khi prompt quá dài.
-11. Thêm unit test hoặc integration test tái hiện lỗi để ngăn lỗi quay lại.
+1. Determine whether the failure occurs before calling the model or after receiving `ChatResponse`.
+2. Record the template name, version, and delimiters in use.
+3. List all placeholders and match them against keys in the map / `.param(...)`.
+4. Check every required variable for null, blank, or wrong type.
+5. Render the prompt in a unit test and check for leftover placeholders.
+6. If the template contains JSON/XML/HTML, pick non-conflicting delimiters.
+7. Inspect message roles and exact content sent to the model.
+8. If history is missing, check Session ID, Session Advisors, event filters, and compaction.
+9. If internal data is missing, check RAG retrieval and the context variable.
+10. Check context window, token usage, and finish reason when prompts grow long.
+11. Add a unit or integration test reproducing the bug to prevent regressions.
 
-Một prompt render thành công chỉ chứng minh placeholder đã được xử lý theo cấu hình. Nó chưa chứng minh prompt có đủ dữ liệu, history đúng session, RAG trả đúng tài liệu hoặc model sẽ làm theo chỉ dẫn. Hãy kiểm tra từng lớp bằng dữ liệu và test riêng.
+A successfully rendered prompt only proves that placeholders were processed according to configuration. It does not prove the prompt has enough data, history from the right session, accurate RAG documents, or that the model will follow instructions. Verify each layer with dedicated data and tests.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring AI Reference — Prompts](https://docs.spring.io/spring-ai/reference/api/prompt.html): `PromptTemplate`, `TemplateRenderer`, `StTemplateRenderer`, delimiter và missing template variables.
-- [Spring AI API — PromptTemplate (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/prompt/PromptTemplate.html): `render`, `create`, `createMessage` và builder.
-- [Spring AI API — StTemplateRenderer (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/template/st/StTemplateRenderer.html): renderer dựa trên StringTemplate.
-- [Spring AI API — ValidationMode](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/template/ValidationMode.html): `THROW`, `WARN` và `NONE`.
-- [Spring AI Reference — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): template biến trong system/user prompt và phạm vi áp dụng renderer.
-- [Spring AI Reference — ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): Session Memory, session ID, history, event filter và compaction trong Spring AI 2.1.
-- [Spring AI Upgrade Notes — 2.1.0](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): trạng thái deprecated của ChatMemory và thay thế bằng Session Memory.
+- [Spring AI Reference — Prompts](https://docs.spring.io/spring-ai/reference/api/prompt.html): `PromptTemplate`, `TemplateRenderer`, `StTemplateRenderer`, delimiters, and missing template variables.
+- [Spring AI API — PromptTemplate (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/prompt/PromptTemplate.html): `render`, `create`, `createMessage`, and builder.
+- [Spring AI API — StTemplateRenderer (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/template/st/StTemplateRenderer.html): StringTemplate-based renderer.
+- [Spring AI API — ValidationMode](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/template/ValidationMode.html): `THROW`, `WARN`, and `NONE`.
+- [Spring AI Reference — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): template variables in system/user prompts and renderer scope.
+- [Spring AI Reference — ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): Session Memory, session ID, history, event filter, and compaction in Spring AI 2.1.
+- [Spring AI Upgrade Notes — 2.1.0](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): deprecated status of ChatMemory and replacement by Session Memory.
 
-Các ví dụ dựa trên Spring AI 2.1.0. Khi dùng phiên bản khác, hãy đối chiếu API và hành vi renderer tương ứng; đặc biệt không giả định `WARN` hoặc `NONE` sẽ tự điền giá trị thay thế cho biến thiếu.
+Examples are based on Spring AI 2.1.0. When using another version, cross-check the corresponding APIs and renderer behavior; in particular, never assume `WARN` or `NONE` automatically fills in fallback values for missing variables.

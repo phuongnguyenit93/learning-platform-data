@@ -1,56 +1,56 @@
-# Pod khởi động lại liên tục vì probe hoặc cấu hình lỗi
+# Pod Restarts Repeatedly Due to Probe or Configuration Errors
 
-Trong chương **Chẩn đoán sự cố** của module Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`), bài học này giải thích cách tìm nguyên nhân ứng dụng Spring bị khởi động lại khi chạy trên Kubernetes. Trọng tâm là probe, cấu hình từ ConfigMap/Secret và quyền truy cập Kubernetes API; đồng thời làm rõ ảnh hưởng tới DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher.
+In the **Troubleshooting** chapter of the Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`) module, this lesson explains how to find why a Spring application keeps restarting on Kubernetes. The focus is on probes, ConfigMap/Secret configuration, and Kubernetes API permissions, while clarifying impacts on `DiscoveryClient`, Spring Cloud LoadBalancer, and Configuration Watcher.
 
-Tình huống xuyên suốt là dịch vụ `orders` trong namespace `sck-lab`. Các lệnh minh họa dùng PowerShell và giả định bạn có quyền quan sát workload trong namespace này. Những đoạn cấu hình cần ghép vào ứng dụng, Deployment tương ứng; chúng không phải một bộ dự án hay image ứng dụng dựng sẵn.
+The running scenario is the `orders` service in the `sck-lab` namespace. Illustrative commands use PowerShell and assume you have read permissions for workloads in this namespace. Configuration snippets are meant to be merged into your corresponding application and Deployment; they are not a complete project or prebuilt application image.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Xác định container bị kubelet dừng vì probe hay tiến trình Spring tự thoát.
-- Đọc Events, trạng thái kết thúc và log của lần chạy trước để tìm bằng chứng.
-- Sửa đúng đường dẫn probe, ngân sách khởi động, nguồn cấu hình hoặc RBAC.
-- Xác minh ứng dụng ổn định, nhận traffic và không còn phát sinh restart sau thay đổi.
+- Determine whether the container was stopped by kubelet due to a probe or exited on its own inside the Spring process.
+- Read Events, termination status, and logs from the previous run to gather evidence.
+- Fix the right probe path, startup budget, config source, or RBAC.
+- Verify the application is stable, serves traffic, and stops accumulating restarts after changes.
 
-## 1. Hiểu đúng hiện tượng trước khi sửa
+## 1. Understand the Symptom Correctly Before Fixing
 
-Người vận hành thường nói “Pod restart”, nhưng kubelet thường khởi động lại **container bên trong cùng một Pod**. Pod vẫn có UID cũ và `restartCount` của container tăng. Khi Deployment tạo Pod thay thế, Pod mới có UID khác; bộ đếm của Pod mới không nối tiếp bộ đếm cũ. `CrashLoopBackOff` mô tả khoảng chờ giữa những lần thử chạy lại, không chỉ ra lỗi gốc và không phải một Pod phase riêng. [Pod Lifecycle — Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
+Operators often say "Pod restart", whereas kubelet typically restarts the **container inside the same Pod**. The Pod keeps its old UID and the container's `restartCount` increments. When a Deployment creates a replacement Pod, the new Pod gets a new UID; the new Pod's counter does not continue from the old counter. `CrashLoopBackOff` describes the backoff delay between restart attempts; it neither names the root cause nor represents a separate Pod phase. [Pod Lifecycle — Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
 
-Phân loại từ bằng chứng:
+Classify from evidence:
 
-| Dấu hiệu | Hướng điều tra đầu tiên |
+| Symptom | First investigation direction |
 | --- | --- |
-| Events có `Liveness probe failed`, tiếp theo là thông báo container bị dừng | Đường dẫn, port, timeout và nội dung liveness |
-| Events có `Startup probe failed` lặp lại rồi container bị dừng | Endpoint startup hoặc thời gian khởi động thực tế |
-| `Readiness probe failed`, Pod không Ready nhưng restart không tăng | Khả năng phục vụ traffic; tìm nguyên nhân restart khác nếu có |
-| Log kết thúc bằng lỗi bind thuộc tính, thiếu placeholder, lỗi tạo bean | Cấu hình mà Spring thực sự nhận |
-| `CreateContainerConfigError`, thông báo thiếu Secret/key | Kubernetes chưa tạo được container, chưa tới giai đoạn Spring chạy |
-| `FailedMount` | Volume, ConfigMap/Secret được tham chiếu hoặc cơ chế mount |
-| `lastState.terminated.reason=OOMKilled` | Bộ nhớ; không quy ngay về probe |
-| Pod cũ biến mất, UID mới xuất hiện | Rollout, eviction hoặc controller tạo Pod mới |
+| Events show `Liveness probe failed`, followed by container killed | Liveness path, port, timeout, and response content |
+| Events show repeated `Startup probe failed` then container killed | Startup endpoint or actual startup duration |
+| `Readiness probe failed`, Pod NotReady, yet restarts do not increase | Traffic-serving readiness; look elsewhere for any restarts |
+| Log ends with property binding error, missing placeholder, or bean creation failure | Configuration Spring actually received |
+| `CreateContainerConfigError`, missing Secret/key message | Kubernetes has not created the container yet; Spring hasn't run |
+| `FailedMount` | Volume, referenced ConfigMap/Secret, or mount mechanism |
+| `lastState.terminated.reason=OOMKilled` | Memory; do not immediately blame probes |
+| Old Pod disappears, new UID appears | Rollout, eviction, or controller creating a new Pod |
 
-Một container có thể gặp nhiều lỗi nối tiếp. Ví dụ, sửa thiếu Secret giúp Java bắt đầu chạy, sau đó liveness sai port mới lộ ra. Luôn xác nhận lại nguyên nhân hiện tại sau mỗi thay đổi.
+A container can hit consecutive errors. For example, fixing a missing Secret lets Java start, after which a wrong-port liveness probe surfaces. Always re-confirm the current cause after each change.
 
-## 2. Ba probe trả lời ba câu hỏi khác nhau
+## 2. Three Probes Answer Three Different Questions
 
-| Probe | Câu hỏi cần trả lời | Khi thất bại đủ ngưỡng |
+| Probe | Question to answer | When failing past threshold |
 | --- | --- | --- |
-| `startupProbe` | Ứng dụng đã vượt qua giai đoạn khởi động ban đầu chưa? | Container bị dừng; việc chạy lại theo restart policy |
-| `livenessProbe` | Tiến trình có đang trong trạng thái cần khởi động lại không? | Container bị dừng; việc chạy lại theo restart policy |
-| `readinessProbe` | Instance hiện tại có sẵn sàng nhận request không? | Instance bị đánh dấu không sẵn sàng; container vẫn chạy |
+| `startupProbe` | Has the application completed initial startup? | Container is killed; restarted per restart policy |
+| `livenessProbe` | Is the process stuck in a state needing a restart? | Container is killed; restarted per restart policy |
+| `readinessProbe` | Is this instance ready to receive requests? | Instance marked unready; container keeps running |
 
-Khi có startup probe, kubelet chưa thực thi liveness và readiness cho đến khi startup probe thành công. Readiness thất bại **không trực tiếp làm container restart**, cũng không trì hoãn liveness nếu bạn không cấu hình startup probe. [Liveness, Readiness, and Startup Probes — Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
+When a startup probe is present, kubelet holds off executing liveness and readiness probes until the startup probe succeeds. Readiness failure **does not directly restart the container**, nor does it delay liveness if you have not configured a startup probe. [Liveness, Readiness, and Startup Probes — Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 
-Ví dụ suy luận:
+Example reasoning:
 
-- `orders` cần khoảng 70 giây để mở HTTP server; liveness bắt đầu quá sớm và giết tiến trình trước mốc đó: xem xét startup probe.
-- Spring dừng ngay sau 4 giây vì `server.port=eighty`: tăng thời gian chờ probe không sửa được lỗi.
-- Ứng dụng vẫn chạy nhưng một điều kiện phục vụ chưa đạt: readiness phù hợp hơn việc bắt tất cả instance khởi động lại.
+- `orders` needs about 70 seconds to open its HTTP server; liveness starts too early and kills the process before that mark: consider a startup probe.
+- Spring exits after 4 seconds because `server.port=eighty`: increasing probe delays will not fix that bug.
+- The app keeps running, yet one serving condition is unmet: readiness is more appropriate than forcing every instance to restart.
 
-## 3. Thu thập bằng chứng trước khi thay đổi workload
+## 3. Collect Evidence Before Modifying the Workload
 
-### 3.1. Chọn đúng Pod và container
+### 3.1. Pick the Right Pod and Container
 
-Kiểm tra context hiện tại, sau đó lấy tên Pod thực tế:
+Check the current context, then fetch the actual Pod name:
 
 ```powershell
 kubectl config current-context
@@ -58,7 +58,7 @@ kubectl config current-context
 $ns = 'sck-lab'
 kubectl -n $ns get pods -l app=orders -o wide
 
-# Thay bằng tên Pod vừa quan sát được.
+# Replace with the Pod name observed above.
 $podName = 'orders-7c9b6b5d8f-abcde'
 $containerName = 'orders'
 
@@ -68,9 +68,9 @@ $podSnapshot.status.containerStatuses |
     Select-Object name, restartCount, state, lastState
 ```
 
-Đọc `state` cùng `lastState.terminated`, đặc biệt là `reason`, `exitCode`, `startedAt` và `finishedAt`. Với Pod nhiều container, đừng lấy restart của sidecar để kết luận về ứng dụng. Nếu ứng dụng chưa được tạo, kiểm tra thêm trạng thái init container trong `status.initContainerStatuses`.
+Read `state` alongside `lastState.terminated`, especially `reason`, `exitCode`, `startedAt`, and `finishedAt`. In multi-container Pods, do not mistake a sidecar's restarts for the application container. If the app container has not been created yet, also check init containers in `status.initContainerStatuses`.
 
-### 3.2. Đối chiếu Events với log hiện tại và log trước đó
+### 3.2. Correlate Events with Current and Previous Logs
 
 ```powershell
 kubectl -n $ns describe pod $podName
@@ -80,33 +80,33 @@ kubectl -n $ns logs $podName -c $containerName --timestamps --tail=200
 kubectl -n $ns logs $podName -c $containerName --previous --timestamps --tail=200
 ```
 
-`--previous` lấy log của lần chạy container trước trong Pod đó. Nó hữu ích khi log hiện tại chỉ có banner Spring vì container vừa chạy lại. Nếu chưa có lần chạy trước, lệnh có thể báo không có log tương ứng. Pod đã bị thay thế cần tra hệ thống log tập trung theo UID/thời gian cũ. [Debug Running Pods — Kubernetes](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/)
+`--previous` fetches logs from the prior container run inside that Pod. It is helpful when current logs show only the Spring banner because the container just restarted. If no prior run exists, the command may report no previous container logs. Replacement Pods require querying centralized logs by old UID/time range. [Debug Running Pods — Kubernetes](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/)
 
-Một bản ghi điều tra có thể ngắn như sau:
+An investigation note can be as concise as:
 
 ```text
 Pod UID: 9d...; container: orders
-restartCount: 6 -> 7, cùng UID
-09:10:12: HTTP server bắt đầu khởi tạo
+restartCount: 6 -> 7, same UID
+09:10:12: HTTP server starts initializing
 09:10:20: Liveness probe failed: connection refused
 09:10:40: Container orders failed liveness probe, will be restarted
-Log lần trước: chưa có lỗi bind cấu hình; chưa hoàn tất startup
-Giả thuyết: liveness cắt ngang quá trình khởi động
+Previous log: no config binding errors; startup not yet finished
+Hypothesis: liveness cut off startup prematurely
 ```
 
-Đây là dữ liệu minh họa. Kết luận cần dựa trên thứ tự thời gian thực tế; một dòng `Unhealthy` riêng lẻ chưa chứng minh probe đã gây restart.
+This is illustrative data. Conclusions must rest on real chronological order; a single isolated `Unhealthy` line does not prove a probe caused restarts.
 
-### 3.3. Không dùng exit code như lời giải duy nhất
+### 3.3. Do Not Treat Exit Code as the Sole Answer
 
-`exitCode=1` chỉ cho biết tiến trình kết thúc lỗi. `137` thường liên quan đến SIGKILL nhưng không tự chứng minh OOM. Hãy ghép exit code với termination reason, Events và log; một tiến trình cũng có thể bị kill sau khi hết thời gian chờ dừng.
+`exitCode=1` only means the process exited with an error. `137` usually correlates with SIGKILL, yet does not prove OOM on its own. Combine exit codes with termination reasons, Events, and logs; a process can also be killed after exceeding its shutdown grace period.
 
-Nếu reason là `OOMKilled`, chuyển sang điều tra bộ nhớ: heap Java, metaspace, direct buffer, thread stack và giới hạn container. CPU bị throttling có thể làm startup hoặc probe chậm hơn. Tăng timeout không xử lý được thiếu bộ nhớ. [Resource Management for Pods and Containers — Kubernetes](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+If the reason is `OOMKilled`, shift to investigating memory: Java heap, metaspace, direct buffers, thread stacks, and container limits. CPU throttling can slow down startup or probes. Raising timeouts cannot cure insufficient memory. [Resource Management for Pods and Containers — Kubernetes](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
 
-## 4. Nhánh A: kubelet khởi động lại container vì probe
+## 4. Branch A: Kubelet Restarts the Container Due to a Probe
 
-### 4.1. Kiểm tra đúng endpoint, đúng port và đúng giao thức
+### 4.1. Check the Exact Endpoint, Port, and Protocol
 
-Với HTTP probe, hãy đọc cấu hình đang nằm trên **Pod gặp lỗi**, vì Deployment có thể đã được cập nhật sau khi Pod đó được tạo:
+For HTTP probes, inspect the configuration on the **failing Pod**, because the Deployment may have been updated after that Pod was created:
 
 ```powershell
 $containerSpec = $podSnapshot.spec.containers |
@@ -116,36 +116,36 @@ $containerSpec.readinessProbe | ConvertTo-Json -Depth 8
 $containerSpec.startupProbe | ConvertTo-Json -Depth 8
 ```
 
-Kubelet thường gọi HTTP probe tới IP của Pod, không đi qua Ingress hay Service. Vì vậy, Ingress hoạt động không chứng minh probe đúng. Khai báo `containerPort: 8080` cũng không khiến Spring tự lắng nghe cổng 8080. HTTP probe coi mã từ 200 đến dưới 400 là thành công; tránh endpoint chuyển hướng đăng nhập vì nó có thể che khuất vấn đề. [Configure Probes — Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
+Kubelet normally sends HTTP probes to the Pod IP directly, bypassing Ingress and Services. Thus, a working Ingress does not prove probes are right. Declaring `containerPort: 8080` also does not make Spring listen on 8080. HTTP probes treat status codes from 200 up to below 400 as success; avoid login redirects because they can mask problems. [Configure Probes — Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 
-| Kết quả probe | Kiểm tra tiếp |
+| Probe result | What to check next |
 | --- | --- |
-| `connection refused` | Server chưa mở cổng, sai port hoặc chỉ bind vào loopback |
-| HTTP 404 | Sai path, context path, health group chưa tồn tại hoặc thiếu Actuator |
-| HTTP 401/403 | Security filter đang chặn health endpoint |
-| HTTP 503 | Health group báo trạng thái không khỏe; đọc indicator tương ứng |
-| Timeout | CPU, GC, luồng xử lý, mạng hoặc phép kiểm tra phụ thuộc chậm |
-| Lỗi TLS | `scheme`, cấu hình TLS và cổng thực tế không khớp |
+| `connection refused` | Server hasn't opened the port, wrong port, or bound only to loopback |
+| HTTP 404 | Wrong path, context path, uncreated health group, or missing Actuator |
+| HTTP 401/403 | Security filter blocking health endpoints |
+| HTTP 503 | Health group reports unhealthy; inspect the matching indicator |
+| Timeout | CPU, GC, thread starvation, networking, or slow dependency checks |
+| TLS error | `scheme`, TLS config, and actual port mismatch |
 
-Để xem phản hồi trực tiếp khi container còn chạy:
+To inspect live responses while the container is still running:
 
 ```powershell
-# Giữ lệnh này ở terminal thứ nhất.
+# Keep this command running in the first terminal.
 kubectl -n $ns port-forward pod/$podName 18080:8080
 ```
 
-Ở terminal thứ hai:
+In a second terminal:
 
 ```powershell
 curl.exe -i --max-time 3 http://127.0.0.1:18080/livez
 curl.exe -i --max-time 3 http://127.0.0.1:18080/readyz
 ```
 
-Port-forward giúp kiểm tra nội dung HTTP và path. Nó không tái hiện đầy đủ đường mạng kubelet đến Pod; nếu phép thử thành công nhưng probe vẫn timeout, tiếp tục kiểm tra bind address, CNI, policy và sidecar theo bằng chứng. Image tối giản không cần có sẵn `curl` để dùng cách này.
+Port-forward helps verify HTTP content and paths. It does not reproduce the full kubelet-to-Pod network path; if this test succeeds while probes still time out, check bind addresses, CNI, policies, and sidecars per evidence. Minimal images do not need `curl` installed to use this method.
 
-### 4.2. Tách health group của Spring Boot
+### 4.2. Separate Spring Boot Health Groups
 
-Ứng dụng cần có Spring Boot Web và Actuator. Ví dụ cấu hình cho ứng dụng hỗ trợ Kubernetes health groups:
+The application needs Spring Boot Web and Actuator. Example configuration for an app supporting Kubernetes health groups:
 
 ```yaml
 server:
@@ -169,15 +169,15 @@ management:
           include: readinessState
 ```
 
-`add-additional-paths` tạo `/livez` và `/readyz` trên cổng ứng dụng. Điều này đặc biệt hữu ích khi management server dùng cổng riêng: health trên management port có thể trả lời dù cổng phục vụ request bị lỗi. Cần cho phép kubelet truy cập đúng hai đường dẫn trong security chain; không mở toàn bộ Actuator để chữa lỗi 401/403. [Kubernetes Probes — Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
+`add-additional-paths` exposes `/livez` and `/readyz` on the main application port. This is especially useful when the management server runs on a separate port: health on the management port could still respond even if the request-serving port fails. Permit kubelet access to just those two paths in your security chain; never open all Actuator endpoints to fix 401/403 errors. [Kubernetes Probes — Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
 
-Không trỏ liveness vào health tổng hợp chỉ vì `/actuator/health` dễ nhớ. Health tổng hợp có thể bao gồm database, Redis hoặc discovery. Một lần Kubernetes API hay database gián đoạn không nên khiến mọi instance bị khởi động lại.
+Do not point liveness at aggregate health just because `/actuator/health` is easy to remember. Aggregate health may include databases, Redis, or discovery. A transient Kubernetes API or database outage should not restart every instance.
 
-Liveness nên phản ánh khả năng sống của instance. Chỉ bổ sung phụ thuộc vào readiness khi việc loại instance khỏi luồng traffic thực sự có ích; nếu mọi replica cùng phụ thuộc một database, đánh dấu tất cả không Ready có thể làm mất toàn bộ khả năng phục vụ. [Checking External State With Kubernetes Probes — Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state)
+Liveness should reflect instance liveness. Add external dependencies to readiness only when pulling instances out of traffic genuinely helps; if every replica depends on the same database, marking all of them NotReady can take down all serving capacity. [Checking External State With Kubernetes Probes — Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state)
 
-### 4.3. Dành ngân sách riêng cho startup
+### 4.3. Allocate a Dedicated Budget for Startup
 
-Đoạn sau nằm trong `spec.template.spec.containers[]` của Deployment:
+The snippet below goes inside `spec.template.spec.containers[]` of the Deployment:
 
 ```yaml
 name: orders
@@ -208,42 +208,42 @@ readinessProbe:
   successThreshold: 1
 ```
 
-Trong ví dụ, `36 × 5 = 180` giây là ngân sách startup xấp xỉ để lập kế hoạch, không phải cam kết container luôn bị dừng chính xác ở giây 180. Chọn ngưỡng từ thời gian khởi động chậm quan sát được cộng khoảng đệm. Startup thành công chỉ bàn giao việc giám sát cho liveness/readiness; ứng dụng vẫn có thể chưa sẵn sàng nhận request. [Configure Probes — Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
+In this example, `36 × 5 = 180` seconds is an approximate planning startup budget, not a guarantee the container is always killed at exactly second 180. Choose thresholds from observed slow startup times plus margin. A passing startup probe simply hands monitoring over to liveness/readiness; the app might still not be ready for traffic yet. [Configure Probes — Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 
-Đây là bộ số minh họa. Nếu ứng dụng thường khởi động 20 giây nhưng đột ngột mất 5 phút, cần tìm nguyên nhân của thay đổi đó trước khi tiếp tục tăng ngưỡng. Probe cũng không có khả năng giữ một JVM đã tự thoát vì lỗi cấu hình.
+These numbers are illustrative. If an app normally starts in 20 seconds and suddenly takes 5 minutes, investigate why that changed rather than endlessly raising thresholds. Probes also cannot keep alive a JVM that already exited due to a configuration error.
 
-## 5. Nhánh B: cấu hình làm ứng dụng không chạy được
+## 5. Branch B: Configuration Prevents the Application from Starting
 
-### 5.1. Xác định lỗi xảy ra trước hay sau khi Java chạy
+### 5.1. Determine Whether Failure Occurs Before or After Java Starts
 
-| Thời điểm | Ví dụ | Nơi tìm bằng chứng |
+| Timing | Example | Where to find evidence |
 | --- | --- | --- |
-| Trước khi tạo container | `secretKeyRef` trỏ tới key bắt buộc không tồn tại | Pod Events, waiting reason |
-| Khi chuẩn bị volume | Tên ConfigMap sai hoặc không mount được | Events có `FailedMount` |
-| Khi Spring đọc cấu hình | YAML không hợp lệ, import file không tồn tại | Log Java |
-| Khi bind thuộc tính | `server.port=eighty`, kiểu dữ liệu không hợp lệ | Lỗi bind và tên property trong log |
-| Khi tạo bean | Placeholder bắt buộc thiếu, URL sai, xác thực thất bại | Exception gốc và chuỗi `Caused by` |
-| Khi đọc Kubernetes API | 403, namespace sai hoặc API timeout | Log client Kubernetes, tên resource và thao tác |
+| Before container creation | `secretKeyRef` points to nonexistent mandatory key | Pod Events, waiting reason |
+| During volume prep | Wrong ConfigMap name or mount failure | Events containing `FailedMount` |
+| When Spring reads config | Invalid YAML, missing imported file | Java logs |
+| During property binding | `server.port=eighty`, invalid data type | Binding error and property name in logs |
+| During bean creation | Missing required placeholder, bad URL, auth failure | Root exception and `Caused by` chain |
+| When reading Kubernetes API | 403, wrong namespace, or API timeout | Kubernetes client logs, resource name, and operation |
 
-Thiếu Secret bắt buộc có thể ngăn container được tạo; trong trường hợp này chưa có log Spring để đọc. Đừng ép mọi lỗi thiếu cấu hình vào nhãn `CrashLoopBackOff`. [Secrets — Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/)
+A missing mandatory Secret can prevent the container from ever being created; in that case there are no Spring logs to read yet. Do not lump every missing-config error under the `CrashLoopBackOff` label. [Secrets — Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/)
 
-### 5.2. Lập bản đồ nguồn cấu hình
+### 5.2. Map Configuration Sources
 
-Trước khi sửa một giá trị, ghi lại nó đến từ đâu:
+Before editing a value, record where it comes from:
 
-| Cách cung cấp | Ai lấy dữ liệu? | Hướng kiểm tra |
+| Delivery method | Who fetches the data? | Investigation direction |
 | --- | --- | --- |
-| `env`, `envFrom` | Kubernetes chuẩn bị môi trường container | Tham chiếu, key và Pod được tạo lúc nào |
-| Volume ConfigMap/Secret | Kubelet mount dữ liệu | Tên volume, mountPath, đường dẫn import |
-| Spring Cloud Kubernetes PropertySource | Client của ứng dụng gọi API | Import, tên nguồn, namespace và ServiceAccount |
-| Tham số Java/biến môi trường riêng | Spring Boot đọc khi startup | Nguồn ghi đè và kiểu dữ liệu |
+| `env`, `envFrom` | Kubernetes prepares container environment | References, keys, and when Pod was created |
+| ConfigMap/Secret volume | Kubelet mounts data | Volume name, `mountPath`, import path |
+| Spring Cloud Kubernetes PropertySource | Application client calls API | Import, source name, namespace, ServiceAccount |
+| JVM flags/custom env vars | Spring Boot reads at startup | Overriding sources and data types |
 
-Đừng giả định sửa ConfigMap sẽ thắng một biến môi trường cùng thuộc tính. Spring Boot có thứ tự ưu tiên nguồn cấu hình; đối chiếu cả profile đang bật, command-line arguments và biến môi trường. File YAML đầy đủ cần được import như file cấu hình, còn thư mục chứa mỗi property trong một file là mô hình `configtree:`. [Externalized Configuration — Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html)
+Do not assume editing a ConfigMap will beat an environment variable for the same property. Spring Boot has a configuration source precedence order; check active profiles, command-line arguments, and environment variables. Full YAML files should be imported as config files, whereas directories containing one property per file use the `configtree:` model. [Externalized Configuration — Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 
-Ví dụ mount một ConfigMap chứa file:
+Example mounting a ConfigMap containing a file:
 
 ```yaml
-# Phần ConfigMap.
+# ConfigMap section.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -257,7 +257,7 @@ data:
       retry-limit: 3
 ```
 
-Các phần tương ứng trong Pod template:
+Corresponding snippets in the Pod template:
 
 ```yaml
 spec:
@@ -276,11 +276,11 @@ spec:
         name: orders-config
 ```
 
-Đây là đường đọc file mount bằng Spring Boot. Nó không yêu cầu ứng dụng tự gọi API để lấy ConfigMap. Thư mục additional location bổ sung vào các vị trí mặc định; dấu `/` cuối đường dẫn có ý nghĩa khi chỉ định thư mục. Ví dụ cố ý coi cấu hình này là bắt buộc, nên không thêm `optional:`.
+This is a Spring Boot file-mount reading path. It does not require the app to call the Kubernetes API for the ConfigMap. Additional locations supplement default locations; the trailing `/` matters when specifying a directory. The example intentionally treats this config as mandatory, so `optional:` is omitted.
 
-### 5.3. Nếu dùng Spring Cloud Kubernetes để đọc API
+### 5.3. If Using Spring Cloud Kubernetes to Read the API
 
-Với cơ chế Config Data được phiên bản thư viện hỗ trợ, cấu hình nhận diện nguồn có thể như sau:
+With the Config Data mechanism supported by your library version, source discovery config can look like:
 
 ```yaml
 spring:
@@ -296,13 +296,13 @@ spring:
         fail-fast: true
 ```
 
-Đặt cấu hình định vị nguồn trong cấu hình sẵn có của ứng dụng hoặc môi trường khởi động, không chỉ đặt bên trong chính ConfigMap chưa đọc được. Chọn starter Config phù hợp với Kubernetes Java Client hoặc Fabric8 và BOM đang dùng. Không chép đồng thời cơ chế legacy bootstrap và Config Data import vào cùng ứng dụng. [Kubernetes PropertySource Implementations — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html)
+Place source-locator settings in existing application config or startup environment, not solely inside the unreadable ConfigMap itself. Pick the Config starter matching Kubernetes Java Client or Fabric8 and your active BOM. Never mix legacy bootstrap and Config Data imports in the same application. [Kubernetes PropertySource Implementations — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html)
 
-`fail-fast=true` cho phép việc đọc cấu hình thất bại làm startup thất bại. Nếu có retry, kiểm tra điều kiện kích hoạt và dependency theo phiên bản; tính cả thời gian retry vào ngân sách khởi động. Retry có giới hạn hữu ích với gián đoạn tạm thời, còn lỗi 403 hoặc sai tên nguồn phải được sửa nguyên nhân. Tắt fail-fast không chứng minh ứng dụng đã có đủ cấu hình bắt buộc. [ConfigMap PropertySource — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html)
+`fail-fast=true` lets config-loading failures fail startup. If retries are enabled, check activation conditions and dependencies for your version; include retry duration in the startup budget. Bounded retries help transient outages, whereas 403 errors or wrong source names must have their root cause fixed. Disabling fail-fast does not prove the app has all mandatory configuration. [ConfigMap PropertySource — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html)
 
-## 6. Nhánh C: ServiceAccount hoặc RBAC không khớp
+## 6. Branch C: ServiceAccount or RBAC Mismatch
 
-Việc bạn dùng tài khoản quản trị để `kubectl get configmap` thành công không chứng minh ứng dụng cũng đọc được dữ liệu. Trước tiên lấy ServiceAccount của **Pod gặp lỗi**:
+Your admin account succeeding with `kubectl get configmap` does not prove the application can read the data. First retrieve the ServiceAccount of the **failing Pod**:
 
 ```powershell
 $saName = $podSnapshot.spec.serviceAccountName
@@ -313,53 +313,53 @@ kubectl auth can-i get configmaps/orders-config -n $ns --as=$saIdentity
 kubectl auth can-i list configmaps -n $ns --as=$saIdentity
 ```
 
-`--as` yêu cầu người thực hiện có quyền impersonation. Nếu bị từ chối impersonate, kết quả đó chưa trả lời quyền của ServiceAccount; nhờ người có quyền thực hiện phép kiểm tra thay vì kết luận ứng dụng thiếu quyền đọc. [kubectl auth can-i — Kubernetes](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
+`--as` requires the caller to have impersonation rights. If impersonation is denied, the output does not answer what the ServiceAccount is allowed to do; ask an authorized operator to run the check rather than concluding the app lacks read permissions. [kubectl auth can-i — Kubernetes](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
 
-Đọc lỗi API để biết verb/resource/namespace thực tế, rồi đối chiếu Role và RoleBinding. Với client đang liệt kê ConfigMap trong namespace, một Role chỉ có `get` theo tên có thể chưa đủ. Quyền `watch` liên quan tới thành phần đang theo dõi thay đổi; ServiceAccount của watcher có thể khác ServiceAccount ứng dụng.
+Read the API error for the actual verb/resource/namespace, then check Roles and RoleBindings. For a client listing ConfigMaps in a namespace, a Role granting only named `get` is insufficient. `watch` permissions apply to whichever component watches changes; Watcher's ServiceAccount may differ from the application's ServiceAccount.
 
-Đối với Secret, không mở quyền đọc qua API chỉ để thử hết lỗi: xác định ứng dụng dùng volume hay Secret PropertySource. Spring Cloud Kubernetes có cấu hình riêng cho việc đọc Secret qua API; quyền list Secret có thể cho phép đọc dữ liệu của nhiều Secret trong namespace. [Secrets PropertySource — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html)
+For Secrets, do not open API read permissions just to silence errors: determine whether the app uses volumes or Secret PropertySource. Spring Cloud Kubernetes has separate settings for reading Secrets via API; `list` on Secrets can allow reading data across many Secrets in the namespace. [Secrets PropertySource — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html)
 
-Hướng sửa phải khớp tính năng thực sự dùng:
+Fixes must match the feature actually used:
 
-- Cấu hình qua file mount: sửa volume/import; ứng dụng không cần quyền API chỉ để đọc file đó.
-- ConfigMap PropertySource qua API: cấp verb đọc cần thiết trong đúng namespace.
-- DiscoveryClient: đối chiếu tài nguyên discovery mà loại client/phiên bản đang truy vấn.
-- Configuration Watcher: kiểm tra identity và quyền theo dõi của controller riêng.
+- Config via mounted files: fix volume/import; the app needs no API permissions just to read those files.
+- ConfigMap PropertySource via API: grant needed read verbs in the right namespace.
+- `DiscoveryClient`: check discovery resources queried by your client type/version.
+- Configuration Watcher: check the separate controller's identity and watch permissions.
 
-Không cấp `cluster-admin` cho ứng dụng để giải quyết lỗi đọc cấu hình. Sau khi sửa RoleBinding, xác minh lại chính thao tác trước đó bị 403 và lần startup tiếp theo.
+Never grant `cluster-admin` to the app to solve config-reading failures. After fixing a RoleBinding, verify both the previously 403 operation and the next startup.
 
-## 7. Cấu hình thay đổi, refresh và restart là những việc khác nhau
+## 7. Config Changes, Refresh, and Restart Are Different Actions
 
-ConfigMap dùng làm biến môi trường không tự thay đổi môi trường của tiến trình đang chạy. Volume ConfigMap được cập nhật theo cơ chế đồng bộ của Kubernetes; mount bằng `subPath` không nhận các cập nhật theo cách đó. File đã đổi cũng chưa chứng minh bean của Spring đã nhận giá trị mới. [ConfigMaps — Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/)
+ConfigMaps exposed as environment variables do not automatically update a running process's environment. ConfigMap volumes update via Kubernetes sync mechanisms; `subPath` mounts do not receive updates that way. Changed files on disk also do not prove Spring beans picked up the new values. [ConfigMaps — Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/)
 
-Configuration Watcher có thể phát thông báo refresh khi ConfigMap/Secret phù hợp thay đổi. Với cách gọi HTTP, kiểm tra controller tìm đúng instance, gọi được endpoint refresh và ứng dụng hỗ trợ refresh giá trị cần đổi. Với file mount, cần tính tới độ trễ dữ liệu được chiếu xuống volume. Một refresh thành công không có nghĩa mọi tài nguyên như HTTP connector hay pool kết nối đã được dựng lại theo cấu hình mới. [Configuration Watcher — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html)
+Configuration Watcher can emit refresh notifications when matching ConfigMaps/Secrets change. With HTTP notifications, verify the controller finds the right instances, calls the refresh endpoint, and the app supports refreshing the target values. With file mounts, account for projection lag onto the volume. A successful refresh does not mean every resource such as HTTP connectors or connection pools rebuilt against the new config. [Configuration Watcher — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html)
 
-Khi điều tra vòng restart ngay sau cập nhật cấu hình, lập bảng thời gian:
+When investigating restart loops right after a config update, build a timeline table:
 
-| Mốc | Cần ghi lại |
+| Milestone | What to record |
 | --- | --- |
-| Cấu hình thay đổi | Tên resource, namespace, resourceVersion hoặc phiên bản cấu hình nội bộ |
-| Watcher xử lý | Instance đích, thời điểm, mã phản hồi; không ghi giá trị Secret |
-| Ứng dụng nhận thay đổi | Thông báo refresh/rebind hoặc lỗi tạo lại bean |
-| Probe thất bại | Loại probe và thời điểm |
-| Tiến trình dừng | Lý do, exit code, UID và restartCount |
+| Config changed | Resource name, namespace, `resourceVersion`, or internal config revision |
+| Watcher processed | Target instance, timestamp, response code; never record Secret values |
+| App received change | Refresh/rebind logs or bean recreation failures |
+| Probe failed | Probe type and timestamp |
+| Process stopped | Reason, exit code, UID, and `restartCount` |
 
-Không kết luận “watcher làm Pod restart” chỉ vì hai sự kiện gần nhau. Có thể ứng dụng lỗi sau refresh; cũng có thể công cụ triển khai đã thay Pod template và tạo rollout.
+Do not conclude "Watcher restarted the Pod" simply because two events occurred close together. The app may have failed after refresh, or a deployment tool may have updated the Pod template and triggered a rollout.
 
-Nếu thuộc tính cần chạy lại tiến trình, dùng rollout có kiểm soát sau khi sửa nguồn:
+When a property requires restarting the process, run a controlled rollout after fixing the source:
 
 ```powershell
 kubectl -n $ns rollout restart deployment/orders
 kubectl -n $ns rollout status deployment/orders --timeout=240s
 ```
 
-`rollout undo` phục hồi Pod template theo revision, không tự phục hồi nội dung một ConfigMap/Secret mutable đang được tham chiếu. Muốn quay lui đầy đủ phải khôi phục đúng phiên bản cấu hình hoặc dùng resource có tên theo phiên bản. [Deployments — Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+`rollout undo` restores the Pod template to an earlier revision; it does not automatically roll back contents of a referenced mutable ConfigMap/Secret. Full rollback requires restoring the right config revision or using versioned resource names. [Deployments — Kubernetes](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 
-## 8. Ảnh hưởng tới DiscoveryClient và Spring Cloud LoadBalancer
+## 8. Impact on DiscoveryClient and Spring Cloud LoadBalancer
 
-Trong đường đi qua Kubernetes Service thông thường, readiness giúp xác định endpoint sẵn sàng nhận traffic. Readiness không phải tường lửa chặn mọi request tới Pod IP.
+In standard Kubernetes Service routing, readiness determines which endpoints are ready to receive traffic. Readiness is not a firewall blocking every request to a Pod IP.
 
-Khi bên gọi báo “không có instance” hoặc LoadBalancer không chọn được đích, quan sát readiness và dữ liệu discovery trước khi chỉnh retry phía client:
+When callers report "no instances" or LoadBalancer finds no target, check readiness and discovery data before tuning client-side retries:
 
 ```powershell
 kubectl -n $ns get pods -l app=orders
@@ -367,74 +367,74 @@ kubectl -n $ns get service orders
 kubectl -n $ns get endpointslices -l kubernetes.io/service-name=orders -o yaml
 ```
 
-Đối chiếu selector Service với label Pod, cổng đích, địa chỉ endpoint và `conditions.ready`. Cách truy vấn/lọc instance còn phụ thuộc loại DiscoveryClient, tùy chọn đưa địa chỉ chưa Ready vào discovery và cache phía client. Không bật tùy chọn nhận instance chưa Ready để che lỗi khởi động. [DiscoveryClient for Kubernetes — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
+Cross-check the Service selector against Pod labels, target port, endpoint addresses, and `conditions.ready`. Instance querying/filtering also depends on `DiscoveryClient` type, unready-address options, and client-side caching. Never enable including unready instances just to hide startup failures. [DiscoveryClient for Kubernetes — Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
 
-Spring Cloud Kubernetes không phải điều kiện bắt buộc để kubelet chạy probe; Spring Boot Actuator và Pod spec cung cấp phần đó. Chỉ đưa Config PropertySource, DiscoveryClient, LoadBalancer hoặc Watcher vào thiết kế khi ứng dụng cần chức năng tương ứng. Việc dùng Kubernetes Service DNS và cấu hình qua volume có thể đã đáp ứng một triển khai đơn giản.
+Spring Cloud Kubernetes is not required for kubelet to run probes; Spring Boot Actuator and Pod specs handle that. Include Config PropertySource, `DiscoveryClient`, LoadBalancer, or Watcher in your design only when the application needs those respective features. Kubernetes Service DNS and volume configuration may already satisfy a simple deployment.
 
-## 9. Thực hành phân biệt ba tình huống
+## 9. Practice Distinguishing Three Scenarios
 
-Dùng namespace lab và Deployment `orders` đã hoạt động với Actuator cùng bộ probe ở phần 4. Sau mỗi thay đổi Pod template, lấy tên và UID Pod mới trước khi so sánh restart. Chỉ thay một yếu tố trong mỗi lần thử.
+Use a lab namespace and a working `orders` Deployment with Actuator and the probes from section 4. After each Pod template change, fetch the new Pod name and UID before comparing restarts. Change only one factor per trial.
 
-### Tình huống 1: liveness sai đường dẫn
+### Scenario 1: Liveness Uses Wrong Path
 
-Chạy:
+Run:
 
 ```powershell
 kubectl -n $ns edit deployment/orders
 ```
 
-Chỉ đổi `livenessProbe.httpGet.path` từ `/livez` sang `/livez-does-not-exist`; giữ startup probe đúng.
+Change only `livenessProbe.httpGet.path` from `/livez` to `/livez-does-not-exist`; keep the startup probe right.
 
-Quan sát Pod mới:
+Observe the new Pod:
 
-1. Startup probe thành công.
-2. Liveness nhận 404, Events ghi nhận các lần thất bại.
-3. Đủ ngưỡng, kubelet dừng container; restartCount tăng trong cùng UID.
+1. Startup probe passes.
+2. Liveness receives 404; Events record repeated failures.
+3. Past threshold, kubelet kills the container; `restartCount` increments under the same UID.
 
-Khôi phục path về `/livez`, theo dõi rollout và kiểm tra Pod mới ổn định. Lỗi thuộc hợp đồng probe; không cần đổi ConfigMap hoặc RBAC.
+Restore the path to `/livez`, watch the rollout, and verify the new Pod stabilizes. The bug belonged to the probe contract; neither ConfigMap nor RBAC needed changes.
 
-### Tình huống 2: Spring tự thoát vì sai kiểu cấu hình
+### Scenario 2: Spring Exits Due to Invalid Config Type
 
-Đặt biến môi trường ghi đè port:
+Set an environment variable overriding the port:
 
 ```powershell
 kubectl -n $ns set env deployment/orders SERVER_PORT=eighty
 ```
 
-Lấy log và `--previous` của Pod mới. Dấu hiệu mong đợi là lỗi bind `server.port` sang số nguyên; tiến trình có thể thoát trước khi health endpoint xuất hiện. Đừng tăng startup budget để chữa lỗi này.
+Inspect logs and `--previous` of the new Pod. Expected clue is a failure binding `server.port` to an integer; the process may exit before health endpoints ever appear. Do not raise the startup budget to treat this error.
 
-Khôi phục:
+Recover:
 
 ```powershell
 kubectl -n $ns set env deployment/orders SERVER_PORT=8080
 kubectl -n $ns rollout status deployment/orders --timeout=240s
 ```
 
-Nếu Deployment ban đầu không có biến `SERVER_PORT`, có thể xóa biến để trả quyền quyết định về nguồn cấu hình ban đầu:
+If the Deployment originally lacked `SERVER_PORT`, remove the variable to hand control back to the original config source:
 
 ```powershell
 kubectl -n $ns set env deployment/orders SERVER_PORT-
 ```
 
-### Tình huống 3: chỉ readiness thất bại
+### Scenario 3: Only Readiness Fails
 
-Dùng `kubectl edit deployment/orders` đổi riêng `readinessProbe.httpGet.path` sang `/readyz-does-not-exist`. Giữ liveness và startup đúng.
+Use `kubectl edit deployment/orders` to change only `readinessProbe.httpGet.path` to `/readyz-does-not-exist`. Keep liveness and startup right.
 
-Sau khi startup hoàn tất, Pod mới không Ready nhưng container tiếp tục chạy. Trong điều kiện không có lỗi khác, restartCount không tăng vì readiness. Kiểm tra EndpointSlice và gọi trực tiếp health endpoint qua port-forward để thấy sự khác nhau giữa tiến trình sống và khả năng nhận traffic qua Service.
+After startup finishes, the new Pod is NotReady while the container keeps running. With no other faults present, `restartCount` does not increase because of readiness. Inspect the EndpointSlice and call the health endpoint directly via port-forward to see the difference between a live process and Service traffic eligibility.
 
-Khôi phục readiness path về `/readyz`. Nếu restart vẫn tăng trong bài thử này, quay lại log/Events để tìm nguyên nhân độc lập; đó không phải hành vi restart do readiness.
+Restore the readiness path to `/readyz`. If restarts still increase during this test, return to logs/Events for an independent cause; readiness does not trigger container restarts.
 
-## 10. Tiêu chí xác minh sau sửa
+## 10. Post-Fix Verification Criteria
 
-Một lần trả HTTP 200 chưa đủ xác nhận xử lý xong. Cần kiểm tra cả workload lẫn chức năng phục vụ:
+A single HTTP 200 is not enough to confirm resolution. Verify both the workload and serving behavior:
 
-- Ghi UID và restartCount ban đầu của từng container ứng dụng sau rollout; quan sát qua thời gian dài hơn một chu kỳ thất bại đầy đủ của probe và cả tác vụ gây lỗi trước đó.
-- Xác nhận replica mong muốn Ready, rollout hoàn tất và Events không còn phát sinh lỗi liên quan.
-- Kiểm tra `/livez`, `/readyz` trên đúng port; gọi thêm request nghiệp vụ qua Service.
-- Xác nhận nguồn cấu hình thực sự có hiệu lực bằng thông tin không nhạy cảm, chẳng hạn mã phiên bản cấu hình; không công khai Secret qua log hoặc Actuator.
-- Nếu có refresh, xác minh tất cả instance cần thiết đã nhận thay đổi. Nếu có rollout, xác minh chúng chạy cùng phiên bản cấu hình dự kiến.
+- Record each application container's UID and initial `restartCount` after rollout; observe longer than one full probe failure cycle plus the previously failing operation.
+- Confirm desired replicas are Ready, rollout completed, and Events show no related errors.
+- Check `/livez` and `/readyz` on the right port; send business requests through the Service too.
+- Confirm the intended config source is effective using non-sensitive data such as a config revision code; never expose Secrets via logs or Actuator.
+- If refresh was used, confirm every required instance received the change. If rolled out, confirm all run the expected config revision.
 
-Các lệnh quan sát bổ sung:
+Additional observation commands:
 
 ```powershell
 kubectl -n $ns get pods -l app=orders -w
@@ -442,17 +442,17 @@ kubectl -n $ns rollout status deployment/orders --timeout=240s
 kubectl -n $ns get endpointslices -l kubernetes.io/service-name=orders
 ```
 
-Kết thúc theo dõi `-w` bằng Ctrl+C sau khi đủ cửa sổ quan sát. Nếu có Pod thay thế, ghi nhận UID mới; bộ đếm trở về 0 trên Pod mới không tự chứng minh nguyên nhân đã được sửa.
+Stop watching with `-w` via Ctrl+C after an adequate window. If a replacement Pod appeared, note the new UID; a counter resetting to 0 on a new Pod does not by itself prove the root cause was fixed.
 
-## 11. Những cách chữa làm mất dấu nguyên nhân
+## 11. Workarounds That Hide the Root Cause
 
-| Cách xử lý vội | Vấn đề | Hướng xử lý có căn cứ |
+| Hasty workaround | Problem | Evidence-based approach |
 | --- | --- | --- |
-| Tăng mọi timeout | Che lỗi bind/403; phát hiện lỗi thật chậm hơn | Đo startup, phân biệt lỗi tạm thời với lỗi cố định |
-| Xóa Pod ngay | Mất log và trạng thái cần điều tra | Thu bằng chứng trước, sửa nguyên nhân rồi rollout |
-| Cho liveness kiểm tra mọi phụ thuộc | Lỗi dùng chung có thể làm cả cụm instance restart | Dùng health group có mục đích rõ ràng |
-| Tắt fail-fast để ứng dụng chạy | Có thể đưa instance thiếu cấu hình vào phục vụ | Xác định cấu hình bắt buộc, kiểm tra nguồn và kiểu |
-| Cấp quyền quản trị toàn cluster | Vượt quá nhu cầu đọc cấu hình | Cấp quyền theo namespace, resource và verb thực tế |
-| Thấy file ConfigMap đổi là coi refresh xong | Spring có thể vẫn dùng giá trị cũ | Xác minh giá trị có hiệu lực và cơ chế cập nhật |
+| Increase all timeouts | Masks binding/403 bugs; slows detection of real failures | Measure startup; separate transient from permanent errors |
+| Delete the Pod immediately | Destroys logs and state needed for diagnosis | Gather evidence first, fix root cause, then roll out |
+| Make liveness check all dependencies | Shared outage can restart the whole fleet | Use purpose-built health groups |
+| Disable fail-fast so app starts | Can put misconfigured instances into traffic | Identify mandatory config; check source and types |
+| Grant cluster-wide admin permissions | Exceeds config-reading requirements | Scope permissions by actual namespace, resource, and verb |
+| Assume ConfigMap file change means refresh finished | Spring may still use stale values | Verify effective values and the update mechanism |
 
-Một chẩn đoán tốt cần nối được ba điều: **bằng chứng khiến container dừng**, **thay đổi sửa đúng nguyên nhân**, và **khoảng quan sát cho thấy ứng dụng phục vụ ổn định**. Probe, cấu hình và discovery liên quan tới nhau, nhưng mỗi cơ chế phải được kiểm tra bằng tín hiệu của chính nó.
+A good diagnosis connects three things: **evidence showing why the container stopped**, **the change fixing that exact cause**, and **an observation window showing the app serves stably**. Probes, configuration, and discovery interact, yet each mechanism must be verified using its own signals.

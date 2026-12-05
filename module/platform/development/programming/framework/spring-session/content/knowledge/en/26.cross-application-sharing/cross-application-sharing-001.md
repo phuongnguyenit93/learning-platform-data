@@ -1,53 +1,53 @@
-# Chung kho lưu trữ không tự đồng nghĩa chung phiên hoặc chung đăng nhập
+# Shared Datastore Does Not Automatically Mean Shared Session or Shared Login
 
-Hai ứng dụng Spring có thể cùng kết nối một Redis server, cùng dùng một cụm JDBC hoặc thậm chí cùng một database/schema mà vẫn không chia sẻ session và không tự động đăng nhập người dùng cho nhau. Việc dùng chung hạ tầng chỉ nói rằng hai ứng dụng có thể truy cập cùng một dịch vụ lưu trữ. Để thực sự đọc cùng một session, chúng còn phải thống nhất vùng key/table, session ID mà trình duyệt gửi, cookie name/domain/path, định dạng dữ liệu và cách diễn giải session. Để cùng nhận diện người dùng đã xác thực, Spring Security ở mỗi ứng dụng còn phải khôi phục và tin cậy cùng một hợp đồng `SecurityContext`/principal.
+Two Spring applications can connect to the same Redis server, use the same JDBC cluster, or even share the same database/schema while still not sharing sessions and not automatically logging users in across each other. Sharing infrastructure only means that the two applications can access the same storage service. To actually read the same session, they must also agree on the key/table scope, the session ID sent by the browser, the cookie name/domain/path, the data format, and how the session is interpreted. To mutually recognize an authenticated user, Spring Security in each application must also restore and trust the same `SecurityContext`/principal contract.
 
-Đây là các lớp độc lập: datastore, session repository, HTTP session cookie, session object và trạng thái xác thực. Cùng Redis không làm cookie của hai host tự chia sẻ; cùng cookie name không làm hai repository tìm thấy cùng key; cùng session ID cũng không bảo đảm ứng dụng thứ hai hiểu được dữ liệu xác thực đã serialize. Ngược lại, nếu cố ý dùng chung toàn bộ các lớp này, session ID trở thành credential dùng được ở nhiều ứng dụng và phạm vi ảnh hưởng của một lỗi bảo mật sẽ lớn hơn.
+These are independent layers: datastore, session repository, HTTP session cookie, session object, and authentication state. Sharing Redis does not automatically share cookies across two hosts; sharing a cookie name does not make two repositories look up the same key; and sharing a session ID does not guarantee that the second application understands the serialized authentication data. Conversely, if you intentionally share all of these layers, the session ID becomes a credential usable across multiple applications, widening the blast radius of a security vulnerability.
 
-Trong `SPRING_SESSION`, bài học này giúp phân biệt chia sẻ hạ tầng với chia sẻ session và SSO, nhận biết những điều kiện kỹ thuật cần thiết khi chủ động chia sẻ session, đồng thời lựa chọn cách tích hợp phù hợp cho nhiều ứng dụng độc lập.
+In `SPRING_SESSION`, this lesson helps distinguish infrastructure sharing from session sharing and SSO, identify the technical prerequisites when intentionally sharing sessions, and choose the right integration approach for multiple independent applications.
 
-## 1. Năm lớp cần phân biệt
+## 1. Five Layers to Distinguish
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 |---|---|---|
-| Datastore | Các ứng dụng có kết nối cùng dịch vụ lưu trữ không? | Cùng Redis cluster hoặc cùng PostgreSQL server |
-| Repository/keyspace | Chúng có đọc và ghi cùng vùng dữ liệu session không? | Cùng Redis namespace/key prefix hoặc cùng JDBC session tables/schema |
-| Browser cookie | Trình duyệt có gửi cùng session ID tới cả hai ứng dụng không? | Cùng cookie name, domain, path và chính sách SameSite phù hợp |
-| Session contract | Hai ứng dụng có deserialize và hiểu cùng session attributes không? | Cùng serializer, kiểu dữ liệu, version và tên attribute |
-| Authentication contract | Ứng dụng thứ hai có khôi phục và chấp nhận cùng danh tính không? | `SecurityContextRepository`, principal và authorities tương thích |
+| Datastore | Do the applications connect to the same storage service? | Same Redis cluster or same PostgreSQL server |
+| Repository/keyspace | Do they read and write the same session data region? | Same Redis namespace/key prefix or same JDBC session tables/schema |
+| Browser cookie | Does the browser send the same session ID to both applications? | Matching cookie name, domain, path, and SameSite policy |
+| Session contract | Do both applications deserialize and understand the same session attributes? | Same serializer, data types, version, and attribute names |
+| Authentication contract | Does the second application restore and accept the same identity? | Compatible `SecurityContextRepository`, principal, and authorities |
 
-Chia sẻ ở một lớp không tự động kéo theo chia sẻ ở lớp tiếp theo. Có thể hình dung:
+Sharing at one layer does not automatically imply sharing at the next layer. You can visualize this as follows:
 
 ```mermaid
 flowchart TD
-    A[Hai ứng dụng dùng cùng Redis/JDBC] --> B{Cùng repository và key/table scope?}
-    B -- Không --> X[Session độc lập]
-    B -- Có --> C{Browser gửi cùng session cookie?}
-    C -- Không --> Y[Không tìm được cùng session qua browser]
-    C -- Có --> D{Serializer và session contract tương thích?}
-    D -- Không --> Z[Lỗi đọc/giải mã hoặc khác semantics]
-    D -- Có --> E{SecurityContext và authentication contract tương thích?}
-    E -- Không --> F[Có thể đọc session nhưng không chung trạng thái đăng nhập]
-    E -- Có --> G[Có thể chia sẻ session và authentication state]
+    A[Two applications use the same Redis/JDBC] --> B{Same repository and key/table scope?}
+    B -- No --> X[Independent sessions]
+    B -- Yes --> C{Does the browser send the same session cookie?}
+    C -- No --> Y[Cannot look up the same session via browser]
+    C -- Yes --> D{Are serializer and session contract compatible?}
+    D -- No --> Z[Read/deserialization error or differing semantics]
+    D -- Yes --> E{Are SecurityContext and authentication contract compatible?}
+    E -- No --> F[Can read session but do not share login state]
+    E -- Yes --> G[Can share session and authentication state]
 ```
 
-Sơ đồ mô tả các điều kiện khái quát. Ứng dụng vẫn phải kiểm tra authorization riêng cho từng tài nguyên; việc khôi phục cùng `Authentication` không cấp quyền truy cập mọi endpoint của mọi ứng dụng.
+The diagram outlines the general conditions. Each application must still enforce authorization per resource; restoring the same `Authentication` does not grant access to every endpoint of every application.
 
-## 2. Cùng Redis server nhưng namespace khác nhau
+## 2. Same Redis Server but Different Namespaces
 
-Redis có thể phục vụ nhiều ứng dụng và nhiều loại dữ liệu. Spring Session Redis dùng namespace để tạo vùng key riêng cho session. Ví dụ:
+Redis can serve multiple applications and multiple kinds of data. Spring Session Redis uses a namespace to create a separate key region for sessions. For example:
 
-| Ứng dụng | Redis endpoint | Namespace |
+| Application | Redis endpoint | Namespace |
 |---|---|---|
 | `orders.example.com` | `redis.internal:6379` | `orders:session` |
 | `billing.example.com` | `redis.internal:6379` | `billing:session` |
 
-Hai ứng dụng cùng host/cluster Redis nhưng repository tìm các key có prefix khác nhau. Session do ứng dụng Orders tạo sẽ không được Billing tìm thấy qua repository của Billing.
+The two applications share the same Redis host/cluster, but their repositories look up keys with different prefixes. A session created by the Orders application will not be found by Billing through Billing's repository.
 
-Ví dụ cấu hình riêng cho hai ứng dụng:
+Example of separate configurations for the two applications:
 
 ```java
-// Trong ứng dụng Orders
+// In the Orders application
 @Configuration
 @EnableRedisHttpSession(
         redisNamespace = "orders:session",
@@ -57,7 +57,7 @@ class OrdersSessionConfiguration {
 ```
 
 ```java
-// Trong ứng dụng Billing
+// In the Billing application
 @Configuration
 @EnableRedisHttpSession(
         redisNamespace = "billing:session",
@@ -66,15 +66,15 @@ class BillingSessionConfiguration {
 }
 ```
 
-Hai namespace khác nhau là một cách cô lập dữ liệu hợp lý. Cả hai ứng dụng vẫn có thể dùng chung Redis cluster, ACL infrastructure và quy trình vận hành mà không chia sẻ session.
+Two distinct namespaces are a sound way to isolate data. Both applications can still share the Redis cluster, ACL infrastructure, and operational procedures without sharing sessions.
 
-Nếu chủ động muốn cùng session, hai ứng dụng phải dùng cùng namespace và cùng repository contract. Chỉ đổi namespace thành một chuỗi giống nhau vẫn chưa đủ: cookie, session ID, serializer và authentication state cũng phải tương thích.
+If you intentionally want them to share sessions, both applications must use the same namespace and the same repository contract. Simply changing the namespace to an identical string is not enough: the cookie, session ID, serializer, and authentication state must also be compatible.
 
-Không nên dùng chung namespace một cách tình cờ chỉ vì cả hai ứng dụng giữ giá trị mặc định. Hãy cấu hình namespace tường minh, đặt tên theo application/session domain và kiểm tra cấu hình thực tế của từng môi trường.
+Do not share a namespace accidentally just because both applications keep the default value. Configure the namespace explicitly, name it after the application/session domain, and verify the actual configuration of each environment.
 
-## 3. Cùng JDBC database nhưng không nhất thiết cùng session tables
+## 3. Same JDBC Database Does Not Necessarily Mean Same Session Tables
 
-Hai ứng dụng có thể cùng kết nối một PostgreSQL/MySQL database nhưng dùng schema hoặc table khác nhau:
+Two applications can connect to the same PostgreSQL/MySQL database while using different schemas or tables:
 
 ```text
 database: platform
@@ -86,38 +86,38 @@ database: platform
     SPRING_SESSION_ATTRIBUTES
 ```
 
-Trong ví dụ này, hai repository đọc/ghi các bảng thuộc schema khác nhau nên session độc lập. Cùng JDBC URL hoặc cùng database name không có nghĩa chúng dùng chung dữ liệu session.
+In this example, the two repositories read/write tables in different schemas, so their sessions remain independent. Having the same JDBC URL or the same database name does not mean they share session data.
 
-Với `JdbcIndexedSessionRepository`, cần kiểm tra schema/table được cấu hình thực tế, quyền truy cập, primary key, index và serializer. Nếu hai ứng dụng cố ý dùng cùng các session tables và cùng session ID, chúng có thể đọc cùng bản ghi nếu cấu trúc, kiểu dữ liệu và cách ánh xạ tương thích. Nhưng việc dùng chung bảng không tự tạo ra một quy trình xác thực dùng chung.
+With `JdbcIndexedSessionRepository`, you need to verify the actual configured schema/table, access permissions, primary key, indexes, and serializer. If two applications intentionally use the same session tables and the same session ID, they can read the same records provided the structure, data types, and mappings are compatible. However, sharing tables does not automatically create a shared authentication flow.
 
-Không sửa trực tiếp schema Spring Session để thêm tenant/application partition một cách tùy tiện. Nếu cần tách dữ liệu, dùng database/schema/table riêng hoặc cơ chế repository được hỗ trợ và kiểm thử. Nếu cần chia sẻ, phải có hợp đồng vận hành và migration rõ ràng cho cả hai ứng dụng.
+Do not arbitrarily modify the Spring Session schema directly to add tenant/application partitions. If you need to separate data, use a separate database/schema/table or a supported, tested repository mechanism. If you need sharing, there must be a clear operational and migration contract for both applications.
 
-## 4. Cookie quyết định trình duyệt gửi session ID tới đâu
+## 4. Cookies Determine Where the Browser Sends the Session ID
 
-Session cookie thường chứa session ID. Cookie được trình duyệt gửi theo các thuộc tính của nó, đặc biệt:
+A session cookie typically holds the session ID. Cookies are sent by the browser according to their attributes, specifically:
 
-- **Name:** tên cookie, ví dụ `SESSION` hoặc `JSESSIONID`.
-- **Domain:** host nào được nhận cookie. Cookie host-only chỉ gửi tới host đã đặt cookie; cookie có `Domain=example.com` có thể được gửi tới các subdomain phù hợp.
-- **Path:** đường dẫn request phải khớp, ví dụ `/orders` hoặc `/`.
-- **Secure:** chỉ gửi qua HTTPS khi được bật.
-- **HttpOnly:** JavaScript không đọc trực tiếp được cookie.
-- **SameSite:** kiểm soát việc gửi cookie trong ngữ cảnh cross-site.
-- **Max-Age/Expires:** thời hạn cookie ở browser; khác với TTL session ở repository.
+- **Name:** the cookie name, for example `SESSION` or `JSESSIONID`.
+- **Domain:** which hosts may receive the cookie. A host-only cookie is sent only to the host that set it; a cookie with `Domain=example.com` can be sent to matching subdomains.
+- **Path:** the request path must match, for example `/orders` or `/`.
+- **Secure:** sent only over HTTPS when enabled.
+- **HttpOnly:** JavaScript cannot read the cookie directly.
+- **SameSite:** controls cookie transmission in cross-site contexts.
+- **Max-Age/Expires:** cookie lifetime in the browser; distinct from the session TTL in the repository.
 
-Ví dụ hai ứng dụng:
+Example of two applications:
 
 ```text
 https://orders.example.com/
 https://billing.example.com/
 ```
 
-Cookie host-only được tạo bởi `orders.example.com` không tự gửi tới `billing.example.com`, dù hai host có cùng parent domain. Muốn một cookie được gửi tới cả hai host, cookie cần domain scope phù hợp, chẳng hạn `example.com`, và path phù hợp như `/`. Điều này mở rộng phạm vi nhận credential tới các subdomain trong domain đó, nên chỉ làm khi các subdomain thuộc cùng ranh giới tin cậy.
+A host-only cookie created by `orders.example.com` is not automatically sent to `billing.example.com`, even though both hosts share a parent domain. For a cookie to be sent to both hosts, it needs an appropriate domain scope, such as `example.com`, and an appropriate path such as `/`. This widens the credential reception scope to subdomains under that domain, so only do this when those subdomains belong to the same trust boundary.
 
-Hai ứng dụng có cookie name giống nhau nhưng domain/path khác nhau vẫn có thể nhận các cookie khác nhau. Ngược lại, hai cookie cùng name/domain/path có thể xung đột hoặc ghi đè nhau nếu hai ứng dụng độc lập phát hành session ID riêng. Không dùng cookie name trùng nhau như một cách chia sẻ session.
+Two applications with the same cookie name but different domains/paths can still receive different cookies. Conversely, two cookies with the same name/domain/path can collide or overwrite each other if two independent applications issue their own session IDs. Do not use matching cookie names as a way to share sessions.
 
-## 5. Cấu hình cookie chung khi thực sự muốn chia sẻ Servlet session
+## 5. Shared Cookie Configuration When You Truly Want to Share Servlet Sessions
 
-Trong Servlet stack, Spring Session có thể cấu hình cookie thông qua `DefaultCookieSerializer`. Ví dụ minh họa cho một session domain có chủ đích dùng chung giữa các ứng dụng cùng trust boundary:
+In the Servlet stack, Spring Session can configure cookies via `DefaultCookieSerializer`. Illustrative example for a session domain intentionally shared across applications within the same trust boundary:
 
 ```java
 @Bean(name = "springSessionDefaultCookieSerializer")
@@ -133,74 +133,74 @@ DefaultCookieSerializer springSessionCookieSerializer() {
 }
 ```
 
-Các ứng dụng tham gia chia sẻ phải thống nhất cookie name, domain, path và các thuộc tính có liên quan. `Secure=true` yêu cầu triển khai HTTPS. `SameSite=Lax` thường phù hợp cho các ứng dụng cùng site trên subdomain; nếu thực sự cần cookie trong ngữ cảnh cross-site, `SameSite=None` đòi hỏi `Secure=true` và vẫn chịu chính sách chặn third-party cookies của browser.
+Participating applications must agree on the cookie name, domain, path, and related attributes. `Secure=true` requires an HTTPS deployment. `SameSite=Lax` is usually appropriate for same-site applications across subdomains; if a cookie is truly needed in a cross-site context, `SameSite=None` requires `Secure=true` and is still subject to browser third-party cookie blocking policies.
 
-Đây là ví dụ cấu hình cho Servlet session cookie. Tên bean và API cần khớp Spring Session version của dự án. Với WebFlux, dùng cookie/session integration tương ứng của reactive stack; không mặc định rằng bean Servlet serializer điều khiển cookie của WebFlux.
+This is a configuration example for Servlet session cookies. The bean name and API must match the project's Spring Session version. With WebFlux, use the corresponding cookie/session integration of the reactive stack; do not assume a Servlet serializer bean controls WebFlux cookies.
 
-### 5.1. Cùng site không đồng nghĩa cùng origin
+### 5.1. Same-Site Does Not Mean Same-Origin
 
-Hai subdomain `orders.example.com` và `billing.example.com` khác origin vì hostname khác nhau, nhưng thường cùng site theo quy tắc schemeful same-site khi cùng scheme và registrable domain. Điều đó ảnh hưởng SameSite cookie, nhưng không bỏ qua CORS khi JavaScript gọi API cross-origin.
+The two subdomains `orders.example.com` and `billing.example.com` are different origins because their hostnames differ, but they are typically same-site under schemeful same-site rules when they share the same scheme and registrable domain. That affects SameSite cookies, but does not bypass CORS when JavaScript makes cross-origin API calls.
 
-Nếu frontend ở `orders.example.com` gọi API ở `billing.example.com` bằng `fetch`, client có thể cần `credentials: "include"`; server phải cho phép origin cụ thể và bật credential support trong CORS. Không thể dùng `Access-Control-Allow-Origin: *` cùng credentialed requests. CORS điều khiển quyền đọc response từ JavaScript, không phải cơ chế xác thực và không thay thế CSRF protection.
+If the frontend at `orders.example.com` calls an API at `billing.example.com` using `fetch`, the client may need `credentials: "include"`; the server must allow the specific origin and enable credential support in CORS. You cannot use `Access-Control-Allow-Origin: *` with credentialed requests. CORS controls permission for JavaScript to read the response; it is not an authentication mechanism and does not replace CSRF protection.
 
-### 5.2. Cookie domain rộng làm tăng phạm vi rủi ro
+### 5.2. A Broad Cookie Domain Increases Risk Exposure
 
-Cookie `Domain=example.com` được gửi tới các subdomain phù hợp. Nếu một subdomain bị chiếm quyền, cấu hình sai hoặc do bên thứ ba vận hành, request từ host đó có thể mang session cookie. `HttpOnly` ngăn JavaScript đọc cookie nhưng không ngăn server của subdomain nhận cookie trong HTTP request.
+A cookie with `Domain=example.com` is sent to all matching subdomains. If one subdomain is compromised, misconfigured, or operated by a third party, requests to that host can carry the session cookie. `HttpOnly` prevents JavaScript from reading the cookie, but does not prevent the subdomain's server from receiving the cookie in HTTP requests.
 
-Chỉ dùng domain-wide session cookie khi tất cả subdomain nhận cookie thuộc cùng ranh giới tin cậy, được quản trị và bảo vệ tương đương. Nếu các ứng dụng có chủ sở hữu hoặc mức độ tin cậy khác nhau, ưu tiên host-only cookies và SSO qua identity provider.
+Only use a domain-wide session cookie when all subdomains receiving the cookie belong to the same trust boundary and are governed and protected to an equivalent standard. If applications have different owners or trust levels, prefer host-only cookies and SSO via an identity provider.
 
-Cookie prefix `__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain`, vì vậy nó không thể được chia sẻ giữa các subdomain. Đây là lựa chọn tốt cho cookie host-only khi cần ràng buộc chặt với một host; nó không phù hợp với mô hình domain-wide shared cookie.
+The `__Host-` cookie prefix requires `Secure`, `Path=/`, and no `Domain`, so it cannot be shared across subdomains. This is a good choice for host-only cookies when strict binding to a single host is needed; it is incompatible with a domain-wide shared cookie model.
 
-## 6. Cùng cookie vẫn chưa đủ để cùng session
+## 6. Sharing a Cookie Is Still Not Enough to Share a Session
 
-Giả sử browser gửi cùng cookie `PLATFORM_SESSION=abc...` tới hai ứng dụng. Mỗi ứng dụng lấy giá trị cookie rồi hỏi repository của mình. Nếu repository khác namespace hoặc khác JDBC tables, chúng sẽ tìm hai vùng dữ liệu khác nhau và không tìm thấy cùng session.
+Suppose the browser sends the same cookie `PLATFORM_SESSION=abc...` to two applications. Each application extracts the cookie value and queries its own repository. If the repositories use different namespaces or different JDBC tables, they will look in two different data regions and will not find the same session.
 
-Để cùng đọc một session, ít nhất cần:
+To read the same session, you need at minimum:
 
-1. Cùng session ID được browser gửi tới cả hai ứng dụng.
-2. Cùng Redis namespace hoặc cùng JDBC session tables/schema theo repository contract.
-3. Cùng loại repository và tương thích cách tạo/đọc session.
-4. Cùng serializer và các kiểu dữ liệu attribute tương thích.
-5. Cùng quy tắc timeout, expiration và session lifecycle.
-6. Cùng chính sách về session fixation, đổi session ID và logout.
+1. The same session ID sent by the browser to both applications.
+2. The same Redis namespace or the same JDBC session tables/schema per the repository contract.
+3. The same repository type and compatible session creation/reading behavior.
+4. The same serializer and compatible attribute data types.
+5. The same timeout, expiration, and session lifecycle rules.
+6. The same policy for session fixation, session ID rotation, and logout.
 
-Nếu một ứng dụng dùng Redis còn ứng dụng kia dùng JDBC, cùng cookie name không giúp chúng tìm thấy cùng session. Muốn dùng hai backend khác nhau mà vẫn chia sẻ phiên, cần một lớp đồng bộ/chuyển đổi session được thiết kế riêng; Spring Session không tự đồng bộ hai repository độc lập.
+If one application uses Redis and the other uses JDBC, having the same cookie name will not help them find the same session. To use two different backends while sharing sessions, you need a custom-designed session synchronization/translation layer; Spring Session does not automatically synchronize two independent repositories.
 
-## 7. Cùng session chưa chắc cùng đăng nhập
+## 7. Sharing a Session Does Not Guarantee Sharing a Login
 
-Một session object có thể chỉ chứa dữ liệu giao diện, giỏ hàng hoặc saved request. Đăng nhập dựa trên session còn cần trạng thái xác thực mà Spring Security có thể khôi phục.
+A session object might contain only UI state, a shopping cart, or a saved request. Session-based login also requires authentication state that Spring Security can restore.
 
-Trong Servlet stack, `SecurityContext` thường được lưu qua `SecurityContextRepository` vào `HttpSession` khi ứng dụng dùng session-based authentication. Để ứng dụng B khôi phục cùng trạng thái đăng nhập, B cần:
+In the Servlet stack, `SecurityContext` is typically persisted via `SecurityContextRepository` into `HttpSession` when an application uses session-based authentication. For application B to restore the same login state, B needs:
 
-- Dùng session repository đọc cùng session.
-- Có serializer đọc được kiểu `SecurityContext`, `Authentication`, principal và authorities.
-- Dùng Spring Security configuration có thể nạp context từ session.
-- Hiểu cùng principal contract, issuer/tenant và cách diễn giải authorities.
-- Không cấu hình security stateless hoặc repository không lưu context nếu mong muốn session-based login.
-- Có chính sách session fixation, logout và context invalidation tương thích.
+- A session repository that reads the same session.
+- A serializer capable of reading the `SecurityContext`, `Authentication`, principal, and authorities types.
+- A Spring Security configuration that loads the context from the session.
+- Understanding of the same principal contract, issuer/tenant, and authority interpretation.
+- Not configuring stateless security or a non-persisting context repository if session-based login is expected.
+- Compatible session fixation, logout, and context invalidation policies.
 
-Ví dụ, ứng dụng A lưu một `SecurityContext` có principal kiểu `com.example.orders.UserPrincipal`, còn ứng dụng B không có class đó hoặc dùng phiên bản class khác. B có thể gặp lỗi deserialize, class incompatibility hoặc không thể diễn giải authorities. Nếu cả hai đọc được object nhưng dùng role mapping khác nhau, authorization vẫn có thể khác.
+For example, application A stores a `SecurityContext` whose principal is `com.example.orders.UserPrincipal`, while application B lacks that class or has a different version of it. B may encounter deserialization errors, class incompatibility, or an inability to interpret authorities. Even if both read the object, differing role mappings can still result in different authorization outcomes.
 
-Không nên serialize các implementation principal phức tạp, chứa entity Hibernate, lazy proxy, password hoặc dependency nội bộ của một ứng dụng rồi kỳ vọng ứng dụng khác hiểu được. Nếu thật sự chia sẻ authentication state, định nghĩa principal contract nhỏ, ổn định và không chứa bí mật không cần thiết; version hóa thay đổi và kiểm thử rolling deployment.
+Do not serialize complex principal implementations containing Hibernate entities, lazy proxies, passwords, or internal dependencies of one application and expect another application to understand them. If you genuinely share authentication state, define a small, stable principal contract without unnecessary secrets; version changes and test rolling deployments.
 
-## 8. SessionCreationPolicy có thể ngăn ứng dụng dùng session để lưu đăng nhập
+## 8. SessionCreationPolicy Can Prevent an Application from Using Sessions for Login
 
-Spring Security có `SessionCreationPolicy` để điều khiển việc sử dụng `HttpSession`:
+Spring Security provides `SessionCreationPolicy` to control `HttpSession` usage:
 
-| Policy | Ý nghĩa khái quát |
+| Policy | General meaning |
 |---|---|
-| `ALWAYS` | Luôn tạo session nếu chưa có |
-| `IF_REQUIRED` | Tạo session khi security cần; thường dùng cho web application session-based |
-| `NEVER` | Không tự tạo session nhưng vẫn có thể dùng session đã tồn tại |
-| `STATELESS` | Security không dùng `HttpSession` để lưu/khôi phục SecurityContext |
+| `ALWAYS` | Always create a session if one does not exist |
+| `IF_REQUIRED` | Create a session when security needs it; commonly used for session-based web applications |
+| `NEVER` | Do not create a session proactively, though an existing session may still be used |
+| `STATELESS` | Security does not use `HttpSession` to store/restore `SecurityContext` |
 
-Nếu ứng dụng A dùng `IF_REQUIRED` và lưu `SecurityContext` vào session nhưng ứng dụng B dùng `STATELESS`, B có thể đọc một số session attributes qua code khác nhưng Spring Security không khôi phục đăng nhập từ session. Vì vậy, “cùng repository” không đồng nghĩa “cùng authentication behavior”.
+If application A uses `IF_REQUIRED` and stores `SecurityContext` in the session, while application B uses `STATELESS`, B may still read some session attributes through other code, but Spring Security will not restore the login from the session. Therefore, "same repository" does not mean "same authentication behavior".
 
-Với API bearer token, `STATELESS` thường là lựa chọn có chủ đích. Với web app dùng form login và session cookie, `IF_REQUIRED` cùng `SecurityContextRepository` session-based phù hợp hơn. Không thay đổi policy chỉ để ép hai ứng dụng chia sẻ đăng nhập nếu kiến trúc xác thực không được thiết kế cho việc đó.
+For bearer token APIs, `STATELESS` is usually an intentional choice. For web apps using form login and session cookies, `IF_REQUIRED` with a session-based `SecurityContextRepository` is more appropriate. Do not change the policy just to force two applications to share login if the authentication architecture was not designed for it.
 
-## 9. Ba mô hình kiến trúc thường gặp
+## 9. Three Common Architectural Patterns
 
-### 9.1. Cùng hạ tầng, session riêng
+### 9.1. Shared Infrastructure, Separate Sessions
 
 ```mermaid
 flowchart LR
@@ -210,22 +210,22 @@ flowchart LR
     B -. namespace billing:session .-> R
 ```
 
-Hai ứng dụng cùng Redis nhưng namespace khác nhau và cookie host-only riêng. Đây thường là lựa chọn tốt khi ứng dụng độc lập, release riêng và có ranh giới bảo mật khác nhau.
+Both applications share Redis, but use different namespaces and separate host-only cookies. This is usually a strong choice when applications are independent, released separately, and have different security boundaries.
 
-Ưu điểm:
+Advantages:
 
-- Tách vòng đời session và quyền truy cập.
-- Logout ở ứng dụng này không vô tình xóa session của ứng dụng kia.
-- Có thể nâng cấp serializer hoặc session attributes độc lập.
-- Dễ giới hạn blast radius khi một ứng dụng bị compromise.
+- Isolates session lifecycles and access permissions.
+- Logging out of one application does not accidentally delete the other application's session.
+- Serializers or session attributes can be upgraded independently.
+- Limits blast radius if one application is compromised.
 
-Người dùng vẫn có thể có trải nghiệm đăng nhập một lần thông qua SSO ở identity provider; mỗi ứng dụng tạo session local riêng sau khi xác thực.
+Users can still have a single sign-on experience through SSO at an identity provider; each application creates its own local session after authentication.
 
-### 9.2. Cùng session domain có chủ đích
+### 9.2. Intentional Shared Session Domain
 
 ```mermaid
 flowchart TD
-    Browser[Browser với shared session cookie] --> A[Orders application]
+    Browser[Browser with shared session cookie] --> A[Orders application]
     Browser --> B[Billing application]
     A --> R[(Shared Spring Session repository)]
     B --> R
@@ -233,11 +233,11 @@ flowchart TD
     B --> S
 ```
 
-Hai ứng dụng được thiết kế như các phần của một trust boundary, dùng cùng cookie, repository/keyspace, serializer và authentication contract. Đây là chia sẻ session thực sự. Cần phối hợp deploy, session fixation, logout, timeout, schema và compatibility; một thay đổi ở một ứng dụng có thể làm session của ứng dụng kia không đọc được.
+The two applications are designed as parts of a single trust boundary, sharing the cookie, repository/keyspace, serializer, and authentication contract. This is true session sharing. Deployments, session fixation, logout, timeouts, schemas, and compatibility must be coordinated; a change in one application can render sessions unreadable by the other.
 
-Mô hình này phù hợp trong một số hệ thống legacy hoặc các web module được quản trị như một sản phẩm thống nhất. Nó tạo coupling lớn hơn và yêu cầu kiểm soát chặt các subdomain nhận cookie.
+This model fits certain legacy systems or web modules governed as a unified product. It introduces tighter coupling and requires strict control over the subdomains receiving the cookie.
 
-### 9.3. SSO qua identity provider, session local từng ứng dụng
+### 9.3. SSO via Identity Provider, Local Session per Application
 
 ```mermaid
 sequenceDiagram
@@ -245,137 +245,137 @@ sequenceDiagram
     participant A as Orders application
     participant B as Billing application
     participant I as Identity Provider
-    U->>A: Truy cập Orders
+    U->>A: Access Orders
     A->>I: OIDC Authorization Request
-    I-->>U: Xác thực người dùng
+    I-->>U: Authenticate user
     U->>A: Authorization response
-    A->>A: Tạo local session A
-    U->>B: Truy cập Billing
+    A->>A: Create local session A
+    U->>B: Access Billing
     B->>I: OIDC Authorization Request
-    I-->>B: SSO session còn hiệu lực
+    I-->>B: SSO session still valid
     I-->>B: Authorization response
-    B->>B: Tạo local session B
+    B->>B: Create local session B
 ```
 
-Mỗi ứng dụng giữ session riêng, nhưng identity provider xác thực người dùng chung. Khi người dùng đã có phiên đăng nhập ở IdP, lần truy cập ứng dụng khác có thể hoàn tất mà không yêu cầu nhập lại mật khẩu, tùy chính sách IdP và flow.
+Each application maintains its own session, while the identity provider authenticates the user centrally. Once the user has an active login session at the IdP, accessing another application can complete without re-entering a password, depending on IdP policy and flow.
 
-Đây thường là cách tách biệt tốt hơn giữa identity và session runtime của từng ứng dụng. Logout local, logout tại IdP và token revocation là các khái niệm khác nhau; phải thiết kế logout propagation theo OIDC/provider hỗ trợ.
+This generally provides cleaner separation between identity and each application's session runtime. Local logout, IdP logout, and token revocation are distinct concepts; logout propagation must be designed according to OIDC/provider support.
 
-## 10. Vì sao SSO không cần dùng chung Spring Session repository?
+## 10. Why Does SSO Not Require Sharing a Spring Session Repository?
 
-SSO chia sẻ kết quả xác thực hoặc danh tính qua một giao thức identity, thường là OpenID Connect/OAuth 2.0. Mỗi ứng dụng có thể:
+SSO shares authentication results or identity via an identity protocol, typically OpenID Connect/OAuth 2.0. Each application can:
 
-1. Chuyển browser tới identity provider.
-2. Nhận authorization response theo flow được bảo vệ.
-3. Xác minh issuer, audience, signature, state, nonce và các điều kiện liên quan.
-4. Tạo local `Authentication` theo mapping của ứng dụng.
-5. Tạo session local trong Spring Session repository riêng.
+1. Redirect the browser to the identity provider.
+2. Receive the authorization response over a protected flow.
+3. Verify the issuer, audience, signature, state, nonce, and related conditions.
+4. Create a local `Authentication` according to the application's mapping.
+5. Create a local session in its own Spring Session repository.
 
-Vì vậy, người dùng có thể đăng nhập một lần ở cấp IdP nhưng Orders và Billing vẫn có session ID và session data riêng. Nếu session của Orders bị xóa, session Billing không nhất thiết bị xóa; ứng dụng có thể yêu cầu xác thực lại với IdP và nhận SSO response nếu phiên IdP vẫn hợp lệ.
+Thus, a user can sign in once at the IdP level while Orders and Billing keep separate session IDs and session data. If the Orders session is deleted, the Billing session is not necessarily deleted; the application can re-authenticate with the IdP and obtain an SSO response if the IdP session remains valid.
 
-Không chia sẻ session ID hoặc `SecurityContext` giữa các ứng dụng chỉ để đạt trải nghiệm SSO. Dùng giao thức identity chuẩn giúp mỗi ứng dụng kiểm soát quyền và session lifetime độc lập.
+Do not share session IDs or `SecurityContext` across applications just to achieve an SSO experience. Using a standard identity protocol allows each application to control permissions and session lifetimes independently.
 
-## 11. Logout khi session riêng và khi session dùng chung
+## 11. Logout with Separate Sessions vs. Shared Sessions
 
-Hai mô hình có hành vi khác nhau:
+The two models behave differently:
 
-| Hành động | Session riêng + SSO | Shared Spring Session |
+| Action | Separate sessions + SSO | Shared Spring Session |
 |---|---|---|
-| Logout khỏi Orders | Xóa local session Orders | Có thể xóa session dùng chung, khiến Billing cũng mất session |
-| Logout khỏi Billing | Xóa local session Billing | Có thể làm mất session mà Orders đang dùng |
-| Logout tại IdP | Có thể ảnh hưởng lần xác thực tiếp theo; propagation tùy OIDC/provider | Không tự xóa mọi shared session nếu chưa tích hợp logout propagation |
-| Thu hồi một session ID | Chỉ ảnh hưởng ứng dụng sở hữu session đó | Ảnh hưởng mọi ứng dụng cùng đọc session ID đó |
-| Thay đổi session schema | Có thể nâng cấp từng ứng dụng | Cần tương thích giữa tất cả consumer cùng lúc |
+| Logout from Orders | Deletes local Orders session | May delete the shared session, causing Billing to lose its session too |
+| Logout from Billing | Deletes local Billing session | May invalidate the session that Orders is using |
+| Logout at IdP | May affect subsequent authentication; propagation depends on OIDC/provider | Does not automatically delete all shared sessions unless logout propagation is integrated |
+| Revoking a session ID | Affects only the application owning that session | Affects every application reading that session ID |
+| Changing session schema | Can upgrade applications individually | Requires compatibility across all consumers simultaneously |
 
-Trong shared session model, logout ở một ứng dụng có thể invalidate session mà ứng dụng khác đang sử dụng. Nếu đây là hành vi mong muốn, phải xác định rõ và kiểm thử. Nếu không, hãy dùng session domain riêng và SSO.
+In the shared session model, logging out of one application can invalidate the session another application is actively using. If this is the desired behavior, it must be explicitly specified and tested. Otherwise, use separate session domains and SSO.
 
-Trong SSO model, logout khỏi một ứng dụng thường chỉ xóa local session. Để logout khỏi tất cả ứng dụng, cần front-channel/back-channel logout hoặc cơ chế revocation mà IdP và các ứng dụng cùng hỗ trợ. Không tuyên bố “logout everywhere” chỉ vì local session đã bị invalidate.
+In the SSO model, logging out of one application usually deletes only the local session. To log out of all applications, you need front-channel/back-channel logout or a revocation mechanism supported by both the IdP and the applications. Do not claim "logout everywhere" merely because a local session was invalidated.
 
-## 12. Session fixation, cookie rotation và session ID
+## 12. Session Fixation, Cookie Rotation, and Session ID
 
-Spring Security có session fixation protection để đổi session ID hoặc tạo session mới sau khi xác thực thành công. Nếu nhiều ứng dụng chia sẻ cùng session domain, chúng cần hiểu hành vi đổi ID và cách browser nhận cookie mới.
+Spring Security includes session fixation protection to change the session ID or create a new session after successful authentication. If multiple applications share the same session domain, they must understand ID rotation behavior and how the browser receives the new cookie.
 
-Các tình huống cần xử lý:
+Scenarios to handle:
 
-- Người dùng đăng nhập qua ứng dụng A và session ID được rotate.
-- Browser gửi cookie mới tới A và B theo domain/path.
-- Ứng dụng B không được tiếp tục dùng ID cũ nếu session cũ đã bị invalidate.
-- Nếu ứng dụng B đang có request chạy, request đó có thể giữ snapshot session cũ.
-- Logout từ A có thể xóa session dùng chung; B phải xử lý request tiếp theo như unauthenticated.
+- The user logs in via application A and the session ID is rotated.
+- The browser sends the new cookie to A and B according to domain/path.
+- Application B must not continue using the old ID if the old session has been invalidated.
+- If application B has an in-flight request, that request may hold an old session snapshot.
+- Logging out from A may delete the shared session; B must treat subsequent requests as unauthenticated.
 
-Session ID là bearer credential. Không đưa nó vào URL, JSON, analytics hoặc log. Dùng HTTPS, `Secure`, `HttpOnly`, `SameSite` phù hợp và giới hạn domain cookie. Không dùng một session ID như token tích hợp giữa backend services; service-to-service authentication cần cơ chế riêng.
+A session ID is a bearer credential. Do not put it in URLs, JSON, analytics, or logs. Use HTTPS, appropriate `Secure`, `HttpOnly`, `SameSite`, and restrict the cookie domain. Do not use a session ID as an integration token between backend services; service-to-service authentication requires its own mechanism.
 
-## 13. Serializer và session attribute contract
+## 13. Serializer and Session Attribute Contract
 
-Nếu nhiều ứng dụng đọc cùng session, serializer là một phần của hợp đồng tích hợp. Cần thống nhất:
+If multiple applications read the same session, the serializer is part of the integration contract. You must agree on:
 
-- Kiểu serializer (Java serialization, JSON hoặc serializer khác).
-- Cách biểu diễn principal, authorities và session attributes.
-- Tên attribute và version của schema.
-- Cách xử lý class không còn tồn tại hoặc field thay đổi.
-- Charset, date/time format, enum representation và null semantics.
-- Kích thước tối đa và loại dữ liệu được phép lưu.
+- Serializer type (Java serialization, JSON, or another serializer).
+- Representation of the principal, authorities, and session attributes.
+- Attribute names and schema version.
+- Handling missing classes or changed fields.
+- Charset, date/time format, enum representation, and null semantics.
+- Maximum size and permitted data types.
 
-Không lưu trực tiếp toàn bộ entity, Hibernate proxy, request object, servlet object hoặc service object trong session. Những kiểu này gắn chặt với implementation một ứng dụng và thường không an toàn để serialize/chia sẻ.
+Do not store full entities, Hibernate proxies, request objects, servlet objects, or service objects directly in the session. Those types are tightly coupled to one application's implementation and are generally unsafe to serialize/share.
 
-Nếu phải chia sẻ session, ưu tiên DTO nhỏ, ổn định và có version. Tuy nhiên, `SecurityContext` của Spring Security vẫn là object có contract riêng; không thể chỉ chuyển sang JSON tùy ý rồi giả định Spring Security tự khôi phục đúng. Cần cấu hình serializer/repository và context contract tương thích, đồng thời kiểm thử login ở A và restore ở B.
+If you must share sessions, prefer small, stable, versioned DTOs. However, Spring Security's `SecurityContext` remains an object with its own contract; you cannot arbitrarily switch to JSON and assume Spring Security will restore it properly. You must configure compatible serializers/repositories and context contracts, and test logging in at A and restoring at B.
 
-### 13.1. Rolling deployment và tương thích phiên bản
+### 13.1. Rolling Deployment and Version Compatibility
 
-Khi ứng dụng A deploy phiên bản mới trước B, session có thể được ghi bằng schema mới mà B chưa đọc được. Ngược lại, B có thể ghi field cũ mà A đã bỏ.
+When application A deploys a new version before B, sessions may be written with a new schema that B cannot yet read. Conversely, B may write an old field that A has removed.
 
-Chiến lược triển khai nên gồm:
+The rollout strategy should include:
 
-1. Thay đổi theo hướng tương thích ngược trước: consumer mới đọc được dữ liệu cũ.
-2. Nếu cần, hỗ trợ đọc hai version trong giai đoạn chuyển tiếp.
-3. Tránh đổi serializer và class principal cùng lúc nếu chưa có migration.
-4. Giữ thời gian hỗ trợ ít nhất bằng session TTL tối đa hoặc có kế hoạch invalidate session.
-5. Kiểm thử old app/new app cùng đọc và ghi trong rolling deployment.
+1. Making backward-compatible changes first: new consumers can read old data.
+2. If needed, supporting reading both versions during the transition period.
+3. Avoiding changing the serializer and principal class simultaneously without a migration plan.
+4. Keeping compatibility for at least the maximum session TTL or having a plan to invalidate sessions.
+5. Testing old app/new app concurrent reads and writes during a rolling deployment.
 
-Nếu không thể duy trì tương thích, có thể chủ động kết thúc các session cũ và yêu cầu người dùng đăng nhập lại. Điều này thường an toàn hơn để một ứng dụng đọc sai dữ liệu xác thực.
+If compatibility cannot be maintained, you can proactively terminate old sessions and require users to log in again. This is usually safer than letting an application misread authentication data.
 
-## 14. Authorization vẫn thuộc từng ứng dụng
+## 14. Authorization Still Belongs to Each Application
 
-Ngay cả khi hai ứng dụng khôi phục cùng principal, mỗi ứng dụng vẫn cần quyết định quyền truy cập tài nguyên của mình.
+Even when two applications restore the same principal, each application still needs to make its own resource access decisions.
 
-Ví dụ, principal có authority `ROLE_USER` trong hệ thống identity. Ứng dụng Orders có thể cho phép xem đơn hàng của chính user; Billing có thể yêu cầu thêm quyền `BILLING_VIEW`. Không suy ra quyền Billing từ việc user đã đăng nhập vào Orders.
+For example, a principal has authority `ROLE_USER` in the identity system. The Orders application may allow viewing the user's own orders; Billing may require an additional `BILLING_VIEW` permission. Do not infer Billing permissions from the fact that the user logged into Orders.
 
-Các nguyên tắc:
+Principles:
 
-- Xác minh principal/tenant ở mỗi ứng dụng.
-- Mapping authority theo policy của ứng dụng đích.
-- Không tin role hoặc user ID do client gửi trong header/body.
-- Kiểm tra ownership của từng resource (IDOR/BOLA prevention).
-- Nếu dùng token từ IdP, xác minh issuer/audience/scope và không dùng token dành cho API A ở API B nếu audience không phù hợp.
-- Không dùng session sharing như cơ chế ủy quyền service-to-service.
+- Verify the principal/tenant in each application.
+- Map authorities according to the target application's policy.
+- Do not trust roles or user IDs sent by the client in headers/body.
+- Check ownership of each resource (IDOR/BOLA prevention).
+- If using tokens from an IdP, verify issuer/audience/scope and do not accept a token intended for API A at API B if the audience does not match.
+- Do not use session sharing as a service-to-service delegation mechanism.
 
-Authentication trả lời “người gọi là ai”; authorization trả lời “người đó được làm gì ở ứng dụng này”. Hai ứng dụng có thể chia sẻ authentication state nhưng vẫn có policy authorization khác nhau.
+Authentication answers "who is the caller"; authorization answers "what is that caller allowed to do in this application." Two applications can share authentication state while maintaining different authorization policies.
 
-## 15. Rủi ro bảo mật khi chia sẻ session giữa subdomain
+## 15. Security Risks When Sharing Sessions Across Subdomains
 
-Chia sẻ cookie trên parent domain làm tăng số host nhận session credential. Cần xem xét:
+Sharing cookies across a parent domain increases the number of hosts receiving the session credential. Consider:
 
-- Subdomain takeover hoặc DNS/configuration lỗi.
-- Một ứng dụng yếu hơn trở thành đường truy cập tới session của ứng dụng nhạy cảm hơn.
-- XSS ở một ứng dụng có thể thực hiện request cùng origin và khai thác session, dù cookie `HttpOnly` ngăn đọc trực tiếp giá trị.
-- CSRF trên bất kỳ ứng dụng nào dùng cookie tự động gửi.
-- Cookie tossing/cookie shadowing do nhiều host phát cookie cùng tên với domain/path khác nhau.
-- Logout/rotation ở một app ảnh hưởng các app khác.
-- Quyền truy cập Redis/JDBC quá rộng làm lộ session của nhiều sản phẩm.
+- Subdomain takeover or DNS/configuration errors.
+- A weaker application becoming an entry point to the session of a more sensitive application.
+- XSS in one application can make same-origin requests and exploit the session, even though an `HttpOnly` cookie prevents direct value reading.
+- CSRF on any application using automatically sent cookies.
+- Cookie tossing/cookie shadowing caused by multiple hosts issuing cookies with the same name under different domains/paths.
+- Logout/rotation in one app affecting other apps.
+- Overly broad Redis/JDBC permissions exposing sessions of multiple products.
 
-Biện pháp giảm rủi ro:
+Mitigation measures:
 
-1. Chỉ chia sẻ cookie khi các ứng dụng có cùng trust boundary và chủ sở hữu vận hành.
-2. Giới hạn domain/path cookie ở mức nhỏ nhất đáp ứng kiến trúc.
-3. Bật HTTPS, `Secure`, `HttpOnly`, SameSite phù hợp và CSRF protection.
-4. Dùng ACL/database/schema riêng và quyền datastore tối thiểu.
-5. Tách session namespace theo ứng dụng nếu không có nhu cầu share thực sự.
-6. Không trả session ID hoặc serialized session ra API.
-7. Kiểm thử logout, session fixation và revocation trên tất cả consumer.
+1. Only share cookies when applications share the same trust boundary and operational owner.
+2. Restrict the cookie domain/path to the minimum needed by the architecture.
+3. Enable HTTPS, `Secure`, `HttpOnly`, appropriate SameSite, and CSRF protection.
+4. Use separate ACLs/databases/schemas and least-privilege datastore permissions.
+5. Separate session namespaces per application if there is no genuine need to share.
+6. Never return session IDs or serialized sessions in APIs.
+7. Test logout, session fixation, and revocation across all consumers.
 
-## 16. Cấu hình hai ứng dụng session riêng nhưng dùng chung Redis
+## 16. Configuring Two Applications with Separate Sessions Using Shared Redis
 
-Đây là mẫu thường dùng khi muốn tiết kiệm hạ tầng nhưng giữ ranh giới session. Cả hai ứng dụng kết nối cùng Redis endpoint, nhưng namespace và cookie name riêng.
+This is a common pattern when you want to save on infrastructure while preserving session boundaries. Both applications connect to the same Redis endpoint, but use separate namespaces and cookie names.
 
 ```java
 // Orders
@@ -393,10 +393,10 @@ class BillingSessionConfiguration {
 }
 ```
 
-Cookie serializer cũng có thể dùng tên khác nhau:
+Cookie serializers can also use different names:
 
 ```java
-// Trong Orders
+// In Orders
 serializer.setCookieName("ORDERS_SESSION");
 serializer.setCookiePath("/");
 serializer.setUseHttpOnlyCookie(true);
@@ -404,74 +404,74 @@ serializer.setUseSecureCookie(true);
 ```
 
 ```java
-// Trong Billing
+// In Billing
 serializer.setCookieName("BILLING_SESSION");
 serializer.setCookiePath("/");
 serializer.setUseHttpOnlyCookie(true);
 serializer.setUseSecureCookie(true);
 ```
 
-Đặt cookie host-only bằng cách không cấu hình `Domain` nếu không cần chia sẻ qua subdomain. Hai ứng dụng vẫn có thể dùng cùng Redis cluster, nhưng session ID và session data độc lập. Ví dụ chỉ minh họa các thuộc tính chính; cấu hình thực tế cần khớp Spring Boot/Spring Session version và cách ứng dụng đăng ký bean.
+Make cookies host-only by omitting `Domain` configuration if subdomain sharing is not required. The two applications can still share the Redis cluster, while session IDs and session data remain independent. The examples only illustrate key properties; actual configuration must match your Spring Boot/Spring Session version and how the application registers beans.
 
-## 17. Kiểm thử: chứng minh điều gì được chia sẻ?
+## 17. Testing: Proving What Is Shared?
 
-Không nên chỉ kiểm tra hai ứng dụng có cùng Redis host. Hãy tạo integration test theo từng lớp:
+Do not merely verify that two applications point to the same Redis host. Write layer-by-layer integration tests:
 
-| Kiểm thử | Cách thực hiện | Kết quả mong đợi khi session riêng |
+| Test | How to run | Expected result when sessions are separate |
 |---|---|---|
-| Cùng datastore | Cả A và B kết nối cùng Redis endpoint | Cùng hạ tầng nhưng chưa kết luận session chung |
-| Namespace khác nhau | A tạo session; B tìm cùng ID trong namespace riêng | B không tìm thấy session A |
-| Cookie khác nhau | Browser giữ cookie riêng cho A và B | Mỗi app nhận session ID riêng |
-| Cookie host-only | A ở subdomain khác B | Cookie A không được gửi tới B |
-| JDBC schema khác nhau | A/B dùng schema hoặc tables khác | Session tách biệt dù cùng database server |
-| Logout local | Logout ở A | Session B vẫn còn nếu repository/cookie riêng |
+| Same datastore | Both A and B connect to the same Redis endpoint | Shared infrastructure, but not proof of shared sessions |
+| Different namespaces | A creates a session; B looks up the same ID in its own namespace | B does not find A's session |
+| Different cookies | Browser keeps separate cookies for A and B | Each app receives its own session ID |
+| Host-only cookie | A is on a different subdomain from B | A's cookie is not sent to B |
+| Different JDBC schemas | A/B use different schemas or tables | Sessions remain isolated despite sharing the database server |
+| Local logout | Logout at A | B's session remains intact if repositories/cookies are separate |
 
-Nếu chủ động xây shared session, kiểm thử bổ sung:
+If you intentionally build shared sessions, test additionally:
 
-| Kiểm thử | Cách thực hiện | Kết quả cần xác minh |
+| Test | How to run | Result to verify |
 |---|---|---|
-| Shared repository | A tạo session, B đọc cùng session ID trong cùng namespace/table | B đọc đúng session attributes |
-| Shared cookie | Browser gửi cookie phù hợp tới A và B | Cả hai nhận cùng ID; không có cookie collision |
-| Serializer compatibility | A ghi, B deserialize; sau đó B ghi và A đọc | Hai chiều tương thích với schema/version |
-| Shared authentication | Login ở A, gọi endpoint yêu cầu auth ở B | B khôi phục principal theo contract đã định nghĩa |
-| Authorization isolation | Cùng principal gọi endpoint A và B | Mỗi app vẫn áp dụng policy riêng |
-| Session fixation | Login/rotate ID ở A rồi request B | B dùng ID mới theo cookie và không chấp nhận session cũ |
-| Logout | Logout ở A rồi gọi B | B xử lý session đã invalidate theo chính sách |
-| Concurrent requests | A và B cùng cập nhật session | Xác định semantics và xử lý lost update |
-| Rolling deploy | App A/B chạy hai phiên bản khác nhau | Session schema tương thích trong thời gian chuyển tiếp |
-| Cookie security | Kiểm tra Domain, Path, Secure, HttpOnly, SameSite | Browser gửi cookie đúng host/site và bảo vệ theo policy |
+| Shared repository | A creates a session, B reads the same session ID in the same namespace/table | B reads the exact session attributes |
+| Shared cookie | Browser sends the matching cookie to A and B | Both receive the same ID; no cookie collision |
+| Serializer compatibility | A writes, B deserializes; then B writes and A reads | Bidirectional compatibility with schema/version |
+| Shared authentication | Log in at A, call auth-required endpoint at B | B restores the principal per the defined contract |
+| Authorization isolation | Same principal calls endpoints at A and B | Each app still enforces its own policy |
+| Session fixation | Log in/rotate ID at A then request B | B uses the new ID from the cookie and rejects the old session |
+| Logout | Log out at A then call B | B handles the invalidated session according to policy |
+| Concurrent requests | A and B update the session concurrently | Define semantics and handle lost updates |
+| Rolling deploy | App A/B run two different versions | Session schema remains compatible during transition |
+| Cookie security | Inspect Domain, Path, Secure, HttpOnly, SameSite | Browser sends cookie to intended hosts/sites and protects per policy |
 
-Dùng browser automation hoặc HTTP client có cookie jar để kiểm tra cookie thực tế; dùng Redis/JDBC integration test để xác minh repository. Unit test mock `HttpSession` không chứng minh browser gửi cookie hoặc hai app deserialize cùng dữ liệu.
+Use browser automation or an HTTP client with a cookie jar to verify actual cookie behavior; use Redis/JDBC integration tests to verify the repository. Unit tests mocking `HttpSession` do not prove that the browser sends cookies or that two apps deserialize the same data.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Hai app cùng Redis nhưng không thấy session của nhau | Namespace hoặc JDBC tables/schema khác | Kiểm tra key prefix, repository và schema/table thực tế |
-| Cookie name giống nhau nhưng session vẫn riêng | Cookie domain/path khác hoặc repository khác | Kiểm tra browser cookie jar và repository scope |
-| App B nhận cookie nhưng không tìm thấy session | Cookie ID không có trong keyspace/table của B | Đồng bộ repository chỉ khi chủ đích share; nếu không, giữ cookie riêng |
-| App B tìm thấy session nhưng deserialize lỗi | Serializer hoặc class principal/attribute không tương thích | Chuẩn hóa schema/serializer, migration hoặc tách session |
-| App B đọc session nhưng vẫn anonymous | `SecurityContext` không được lưu/khôi phục hoặc policy stateless | Kiểm tra `SecurityContextRepository`, `SessionCreationPolicy` và authentication flow |
-| Login ở A làm B logout | A rotate/invalidate session hoặc cookie collision | Xác định session domain, cookie name/path và chiến lược rotation |
-| Logout A không logout B dù mong muốn | Session repository/cookie tách biệt hoặc logout propagation thiếu | Nếu cần global logout, thiết kế IdP logout/revocation hoặc shared-session contract rõ ràng |
-| Cookie gửi tới subdomain không mong muốn | Domain scope quá rộng | Dùng host-only cookie hoặc thu hẹp domain/path |
-| CORS request không mang cookie | Client không gửi credentials hoặc CORS response sai | Dùng `credentials: include`, allow origin cụ thể và allow credentials |
-| Cross-site cookie bị browser bỏ | SameSite/third-party cookie policy | Đánh giá site boundary, `SameSite=None; Secure` và browser restrictions |
-| Hai app ghi đè session attributes | Cùng session được cập nhật đồng thời hoặc schema khác nhau | Giảm chia sẻ state, dùng versioning và kiểm thử concurrency |
+| Two apps share Redis but do not see each other's sessions | Different namespaces or JDBC tables/schemas | Check key prefixes, repositories, and actual schemas/tables |
+| Same cookie name, yet sessions remain separate | Different cookie domain/path or different repositories | Inspect browser cookie jar and repository scope |
+| App B receives cookie but cannot find session | Cookie ID does not exist in B's keyspace/table | Align repositories only if sharing is intended; otherwise keep cookies separate |
+| App B finds session but fails to deserialize | Incompatible serializer or principal/attribute classes | Standardize schema/serializer, migrate, or separate sessions |
+| App B reads session but remains anonymous | `SecurityContext` not saved/restored or stateless policy | Check `SecurityContextRepository`, `SessionCreationPolicy`, and authentication flow |
+| Login at A logs out B | A rotates/invalidates session or cookie collision | Clarify session domain, cookie name/path, and rotation strategy |
+| Logout at A does not log out B as expected | Separate session repositories/cookies or missing logout propagation | If global logout is needed, design IdP logout/revocation or an explicit shared-session contract |
+| Cookie sent to unintended subdomain | Domain scope too broad | Use host-only cookies or narrow domain/path |
+| CORS request does not include cookie | Client does not send credentials or invalid CORS response | Use `credentials: include`, allow specific origin, and allow credentials |
+| Cross-site cookie dropped by browser | SameSite/third-party cookie policy | Evaluate site boundaries, `SameSite=None; Secure`, and browser restrictions |
+| Two apps overwrite session attributes | Same session updated concurrently or differing schemas | Minimize shared state, use versioning, and test concurrency |
 
-## 19. Quy trình chọn kiến trúc
+## 19. Architecture Selection Process
 
-Trước khi chia sẻ session giữa nhiều ứng dụng, hãy trả lời theo thứ tự:
+Before sharing sessions across multiple applications, answer in order:
 
-1. Mục tiêu là dùng chung Redis/JDBC để tiết kiệm hạ tầng, hay thật sự cần cùng session ID và trạng thái đăng nhập?
-2. Các ứng dụng có cùng chủ sở hữu, trust boundary, chính sách bảo mật và vòng đời deploy không?
-3. Có thể dùng SSO qua OIDC/identity provider để mỗi ứng dụng giữ local session riêng không?
-4. Nếu bắt buộc share session, repository/keyspace/table, cookie, serializer, principal và `SecurityContext` có thể thống nhất không?
-5. Logout, session fixation, timeout, concurrent updates và rolling deployment sẽ hoạt động ra sao?
-6. Cookie domain/path có mở rộng credential tới các host không đáng tin cậy không?
-7. Có thể thu hồi session và xử lý lỗi một ứng dụng mà không ảnh hưởng các ứng dụng còn lại không?
-8. Đã có integration test từ browser qua cả hai ứng dụng và datastore thật chưa?
+1. Is the goal to share Redis/JDBC to save on infrastructure, or do we truly need the same session ID and login state?
+2. Do the applications share the same owner, trust boundary, security policy, and deployment lifecycle?
+3. Can we use SSO via OIDC/identity provider so each application keeps its own local session?
+4. If session sharing is mandatory, can repository/keyspace/table, cookie, serializer, principal, and `SecurityContext` be unified?
+5. How will logout, session fixation, timeout, concurrent updates, and rolling deployments work?
+6. Does the cookie domain/path expose credentials to untrusted hosts?
+7. Can we revoke sessions and handle failures in one application without affecting the remaining applications?
+8. Do we have end-to-end integration tests from the browser through both applications and the real datastore?
 
-Nếu chỉ cần dùng chung hạ tầng, dùng chung Redis/JDBC nhưng tách namespace/schema và cookie. Nếu cần trải nghiệm đăng nhập một lần giữa các ứng dụng độc lập, ưu tiên identity provider và SSO để mỗi ứng dụng có session local. Chỉ chia sẻ trực tiếp Spring Session khi các ứng dụng được thiết kế như một session domain thống nhất, cùng trust boundary và chấp nhận coupling về cookie, serialization, security context, logout và deploy.
+If you only need shared infrastructure, share Redis/JDBC while separating namespaces/schemas and cookies. If you need a single sign-on experience across independent applications, prefer an identity provider and SSO so each application maintains a local session. Only share Spring Session directly when the applications are designed as a unified session domain within the same trust boundary and accept coupling across cookies, serialization, security context, logout, and deployment.
 
-Chung kho lưu trữ là quyết định hạ tầng; chung session là quyết định về repository, cookie và dữ liệu; chung đăng nhập là quyết định về identity và authentication contract. Giữ ba quyết định này tách bạch giúp tránh nhầm lẫn rằng hai ứng dụng cùng Redis hoặc JDBC sẽ tự nhận phiên của nhau. Với phần lớn hệ thống gồm nhiều ứng dụng độc lập, SSO qua identity provider kết hợp session local riêng thường tạo ranh giới bảo mật và khả năng triển khai rõ ràng hơn so với chia sẻ trực tiếp session ID và `SecurityContext`.
+Sharing a datastore is an infrastructure decision; sharing a session is a repository, cookie, and data decision; sharing a login is an identity and authentication contract decision. Keeping these three decisions distinct helps avoid the misconception that two applications using the same Redis or JDBC will automatically share each other's sessions. For most systems composed of multiple independent applications, SSO via an identity provider combined with separate local sessions typically provides clearer security boundaries and deployment independence than directly sharing session IDs and `SecurityContext`.

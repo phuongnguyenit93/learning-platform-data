@@ -1,43 +1,43 @@
-# Bảo toàn metadata cần thiết cho chẩn đoán và tính chi phí
+# Preserving Essential Metadata for Diagnostics and Cost Calculation
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot tích hợp mô hình AI qua các API như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`. Khi một lần gọi mô hình hoàn tất, ứng dụng thường quan tâm đến phần nội dung để trả lời người dùng. Tuy nhiên, `ChatResponse` còn mang metadata như mã phản hồi, tên model, mức sử dụng token và thông tin kết thúc generation nếu provider cung cấp.
+In the **SPRING_AI_CORE** module, Spring Boot applications integrate AI models through APIs such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`. When a model call completes, the application usually focuses on the content needed to answer the user. However, `ChatResponse` also carries metadata such as response ID, model name, token usage, and generation termination details when supplied by the provider.
 
-Metadata giúp đội phát triển trả lời những câu hỏi vận hành quan trọng: request nào đã gọi provider, model nào xử lý, mất bao lâu, đã dùng bao nhiêu token, vì sao generation kết thúc và chi phí ước tính là bao nhiêu. Nếu chuyển `ChatResponse` thành một chuỗi quá sớm rồi loại bỏ metadata, ứng dụng sẽ mất nhiều dữ kiện hữu ích cho chẩn đoán, tối ưu ngân sách và theo dõi chất lượng.
+Metadata helps development teams answer critical operational questions: which request called the provider, which model handled it, how long it took, how many tokens were consumed, why the generation stopped, and what the estimated cost is. If `ChatResponse` is reduced to a string too early and its metadata is discarded, the application loses valuable data for diagnostics, budget optimization, and quality monitoring.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt nội dung phản hồi với metadata cấp response và cấp generation.
-- Giữ `ChatResponse` đủ lâu để trích xuất dữ liệu vận hành cần thiết.
-- Ghi nhận token usage, model, response ID, finish reason và thời gian xử lý.
-- Ước tính chi phí theo bảng giá của provider mà không nhầm số token với số tiền thực tế.
-- Thiết kế log, metric và trace có correlation ID, bảo vệ dữ liệu nhạy cảm.
-- Xử lý trường hợp metadata thiếu, streaming, retry và nhiều vòng tool calling.
+- Distinguish response content from response-level and generation-level metadata.
+- Retain `ChatResponse` long enough to extract essential operational data.
+- Record token usage, model, response ID, finish reason, and processing duration.
+- Estimate cost according to provider pricing without confusing token counts with actual currency charges.
+- Design logs, metrics, and traces with correlation IDs while protecting sensitive data.
+- Handle missing metadata, streaming, retries, and multi-round tool calling.
 
-## 1. Vì sao cần bảo toàn metadata?
+## 1. Why Preserve Metadata?
 
-Một câu trả lời như `"Đơn hàng đang được vận chuyển"` không cho biết request đã sử dụng model nào, có bị giới hạn token hay không, hoặc đã tiêu tốn bao nhiêu tài nguyên. Nếu chỉ lưu chuỗi đó, đội vận hành khó phân tích các vấn đề như:
+An answer like `"The order is currently being shipped"` does not tell you which model handled the request, whether it hit a token limit, or how many resources it consumed. If only that string is saved, operations teams struggle to analyze questions such as:
 
-- Một model mới có làm tăng token đầu ra hoặc độ trễ không?
-- Một tính năng đang tiêu thụ bao nhiêu token đầu vào và đầu ra?
-- Vì sao một số phản hồi bị cắt giữa câu hoặc JSON không hoàn chỉnh?
-- Request nào gặp lỗi, retry bao nhiêu lần và lần gọi provider nào phát sinh chi phí?
-- Chi phí theo người dùng, tính năng hoặc môi trường đang thay đổi như thế nào?
+- Did a new model increase output tokens or latency?
+- How many input and output tokens is a feature consuming?
+- Why were some responses cut off mid-sentence or producing incomplete JSON?
+- Which requests failed, how many times were they retried, and which provider calls incurred cost?
+- How are costs changing by user, feature, or environment?
 
-Metadata không tự chứng minh nội dung AI là đúng. Nó cung cấp thông tin về quá trình gọi và cách provider báo cáo kết quả. Để đánh giá chất lượng, ứng dụng vẫn cần validator, nguồn dữ liệu có thẩm quyền và bộ kiểm thử/evaluation.
+Metadata alone does not prove AI content is correct. It provides visibility into the call execution and how the provider reported the result. To evaluate quality, the application still needs validators, authoritative data sources, and test/evaluation suites.
 
-## 2. Phân biệt response, generation và nội dung assistant
+## 2. Distinguishing Response, Generation, and Assistant Content
 
-Spring AI biểu diễn phản hồi chat theo nhiều lớp:
+Spring AI models chat responses across multiple layers:
 
-| Thành phần | Chứa thông tin gì? | Ví dụ |
+| Component | What Information It Holds | Examples |
 |---|---|---|
-| `ChatResponse` | Phản hồi tổng thể của một lần gọi, gồm danh sách generation và metadata cấp response. | Response ID, model, usage token nếu provider cung cấp. |
-| `Generation` | Một phương án kết quả được tạo ra. | Nội dung assistant và metadata của lần sinh đó. |
-| `AssistantMessage` | Nội dung message do assistant tạo. | Văn bản trả lời hoặc thông tin tool call. |
-| `ChatResponseMetadata` | Metadata tổng thể gắn với response. | ID, model, usage và dữ liệu provider hỗ trợ. |
-| `ChatGenerationMetadata` | Metadata gắn với một generation. | Finish reason hoặc thông tin kết thúc riêng của generation. |
+| `ChatResponse` | Overall response of one call, containing the generation list and response-level metadata. | Response ID, model, token usage if provided by the provider. |
+| `Generation` | One generated result candidate. | Assistant content and metadata for that generation. |
+| `AssistantMessage` | Message content created by the assistant. | Answer text or tool call info. |
+| `ChatResponseMetadata` | Overall metadata attached to the response. | ID, model, usage, and provider-supported details. |
+| `ChatGenerationMetadata` | Metadata attached to one generation. | Finish reason or generation-specific termination info. |
 
-Một `ChatResponse` có thể chứa một hoặc nhiều `Generation`. Metadata cấp response thường phù hợp để ghi nhận usage tổng thể của lần gọi; metadata generation giúp hiểu từng phương án đã kết thúc như thế nào. Không nên nhầm metadata của generation với nội dung assistant, hoặc giả định mọi trường đều có ở mọi provider.
+A `ChatResponse` can contain one or more `Generation` objects. Response-level metadata is typically suited for recording overall call usage; generation metadata helps understand how each candidate ended. Do not confuse generation metadata with assistant content, or assume every field is present across all providers.
 
 ```mermaid
 flowchart TD
@@ -51,9 +51,9 @@ flowchart TD
     H --> I[Finish reason / provider details]
 ```
 
-## 3. Không làm mất metadata khi đọc kết quả
+## 3. Do Not Lose Metadata When Reading Results
 
-Với `ChatClient`, lời gọi `.content()` thuận tiện khi tầng nghiệp vụ chỉ cần văn bản:
+With `ChatClient`, `.content()` is convenient when the business layer only needs text:
 
 ```java
 String answer = chatClient.prompt()
@@ -62,7 +62,7 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Nhưng nếu ứng dụng cần usage, response ID, model hoặc finish reason, hãy lấy `ChatResponse`:
+However, if the application needs usage, response ID, model, or finish reason, retrieve `ChatResponse`:
 
 ```java
 import org.springframework.ai.chat.model.ChatResponse;
@@ -73,17 +73,17 @@ ChatResponse response = chatClient.prompt()
     .chatResponse();
 ```
 
-Hoặc khi gọi trực tiếp `ChatModel`:
+Or when calling `ChatModel` directly:
 
 ```java
 ChatResponse response = chatModel.call(prompt);
 ```
 
-Giữ `ChatResponse` ở tầng tích hợp hoặc tầng ứng dụng chịu trách nhiệm quan sát. Sau khi đã trích xuất metadata cần thiết, có thể chuyển nội dung và dữ liệu chẩn đoán sang DTO riêng để các tầng phía trên không phải phụ thuộc sâu vào API provider. Tránh chỉ trả về `String` từ tầng gọi model nếu những tầng vận hành phía sau cần dữ liệu usage hoặc trạng thái.
+Keep `ChatResponse` at the integration layer or the application layer responsible for observability. Once required metadata has been extracted, transfer the content and diagnostic data into a dedicated DTO so upper layers do not depend deeply on provider APIs. Avoid returning only a `String` from the model-calling layer if downstream operational layers need usage or status data.
 
-## 4. Đọc metadata cấp ChatResponse
+## 4. Reading ChatResponse-Level Metadata
 
-`ChatResponse.getMetadata()` trả về metadata tổng thể của phản hồi. Các trường phổ biến có thể gồm ID của response, tên model và usage. Ví dụ:
+`ChatResponse.getMetadata()` returns overall response metadata. Common fields may include the response ID, model name, and usage. Example:
 
 ```java
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
@@ -102,15 +102,15 @@ Integer generationTokens = usage != null ? usage.getGenerationTokens() : null;
 Integer totalTokens = usage != null ? usage.getTotalTokens() : null;
 ```
 
-Các giá trị token có thể không có nếu provider không trả usage, request chưa hoàn tất hoặc implementation không hỗ trợ trường tương ứng. Giữ trạng thái `null`/không xác định khi thiếu dữ liệu; không tự đổi thành `0`, vì số 0 có nghĩa là provider đã báo không sử dụng token, còn `null` có nghĩa là ứng dụng chưa biết.
+Token values may be absent if the provider does not return usage, the request did not complete, or the implementation does not support the corresponding field. Keep missing data as `null`/unknown; never convert it to `0`, because 0 means the provider explicitly reported zero tokens used, whereas `null` means the application does not know.
 
-`modelName` là tên model được metadata báo lại nếu có. Ứng dụng vẫn nên ghi nhận provider theo cấu hình của mình, bởi `ChatResponseMetadata` không nhất thiết chứa tên nhà cung cấp dưới dạng một trường chuẩn hóa. Nếu dùng nhiều provider, hãy lưu cả provider key do ứng dụng quản lý và model name do response báo lại.
+`modelName` is the model name reported back by metadata if available. The application should still record the provider from its own configuration, as `ChatResponseMetadata` does not necessarily include the provider name as a standardized field. When using multiple providers, store both the application-managed provider key and the model name reported by the response.
 
-Tên getter và chi tiết metadata có thể khác theo phiên bản Spring AI hoặc provider starter. Khi nâng cấp dependency, hãy đối chiếu API của phiên bản thực tế và xử lý trường không được hỗ trợ một cách an toàn.
+Getter names and metadata details may vary across Spring AI versions or provider starters. When upgrading dependencies, check the actual version's API and handle unsupported fields safely.
 
-## 5. Đọc metadata cấp Generation
+## 5. Reading Generation-Level Metadata
 
-`Generation` chứa output message và metadata của phương án sinh tương ứng. Finish reason cho biết vì sao model kết thúc generation, nếu provider cung cấp. Một số lý do thường gặp là kết thúc tự nhiên, chạm giới hạn token, yêu cầu gọi công cụ hoặc bị bộ lọc nội dung chặn. Tên và tập giá trị cụ thể phụ thuộc provider.
+`Generation` holds the output message and metadata for the corresponding generation candidate. Finish reason indicates why the model ended the generation, if supplied by the provider. Common reasons include natural completion, hitting a token limit, requesting a tool call, or being blocked by a content filter. Exact names and value sets depend on the provider.
 
 ```java
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
@@ -129,13 +129,13 @@ if (generation != null) {
 }
 ```
 
-Nếu cần xử lý nhiều generation, duyệt `response.getResults()` và ghi nhận trạng thái từng phương án. Không giả định danh sách luôn có phần tử hoặc mọi output đều là văn bản. Với tool calling, assistant message có thể chứa thông tin lời gọi công cụ; backend phải kiểm tra tham số và quyền trước khi thực thi.
+If multiple generations need handling, iterate over `response.getResults()` and record each candidate's status. Do not assume the list always has elements or every output is text. With tool calling, the assistant message may contain tool invocation details; the backend must validate parameters and permissions before execution.
 
-Finish reason là tín hiệu chẩn đoán, không phải phép kiểm tra nội dung. Ví dụ, generation kết thúc bình thường vẫn có thể chứa thông tin sai; ngược lại, kết thúc do giới hạn token có thể khiến câu trả lời chưa đầy đủ dù phần văn bản đã nhận nghe có vẻ hợp lý.
+Finish reason is a diagnostic signal, not a content validation check. For example, a generation that ends normally can still contain incorrect facts; conversely, ending due to a token limit can leave an answer incomplete even if the received text looks plausible.
 
-## 6. Thiết kế DTO chẩn đoán độc lập với provider
+## 6. Designing a Provider-Independent Diagnostics DTO
 
-Không nên truyền toàn bộ object response xuyên qua mọi tầng ứng dụng. Hãy chuyển những trường cần theo dõi sang một DTO nhỏ, ổn định theo nhu cầu sản phẩm:
+Avoid passing the entire response object through every application layer. Transfer the fields you want to track into a small, stable DTO aligned with product needs:
 
 ```java
 public record AiCallDiagnostics(
@@ -152,9 +152,9 @@ public record AiCallDiagnostics(
 ) {}
 ```
 
-DTO có thể chứa `null` cho trường provider không cung cấp. `traceId` do ứng dụng tạo để nối log và trace của cùng một tác vụ; `responseId` là ID do provider trả về nếu có. Hai ID có mục đích khác nhau: trace ID giúp liên kết các bước nội bộ, còn response ID giúp tra cứu lần gọi ở phía provider khi dịch vụ hỗ trợ.
+The DTO may contain `null` for fields the provider did not supply. `traceId` is generated by the application to connect logs and traces of the same task; `responseId` is the ID returned by the provider if available. Both IDs serve different purposes: trace ID links internal steps, while response ID helps look up the call on the provider side when supported by the service.
 
-Ví dụ ánh xạ từ `ChatResponse`:
+Example mapping from `ChatResponse`:
 
 ```java
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
@@ -196,11 +196,11 @@ AiCallDiagnostics toDiagnostics(
 }
 ```
 
-Đây là ví dụ ánh xạ cho một generation mặc định. Nếu request có nhiều generation, cần ghi nhận thêm số lượng và trạng thái của từng generation hoặc lưu metadata cần thiết theo từng phần tử. DTO cũng có thể bổ sung phiên bản prompt, loại tính năng, môi trường và số lần thử. Không đưa nội dung prompt/response vào DTO chẩn đoán nếu không thực sự cần.
+This example maps a single default generation. If a request has multiple generations, record the count and status of each generation or store required metadata per element. The DTO can also include prompt version, feature type, environment, and attempt count. Do not put prompt/response content inside the diagnostics DTO unless truly necessary.
 
-## 7. Đo thời gian và ghi nhận cả lỗi
+## 7. Measuring Duration and Recording Failures Too
 
-Thời gian nên được đo ở tầng ứng dụng bằng đồng hồ đơn điệu như `System.nanoTime()`, không lấy timestamp wall-clock trừ nhau để tính duration. Cần ghi nhận cả request thành công lẫn thất bại; nếu chỉ log response thành công, dashboard sẽ bỏ qua những lần gọi lỗi.
+Duration should be measured at the application layer using a monotonic clock such as `System.nanoTime()`, rather than subtracting wall-clock timestamps. Record both successful and failed requests; if only successful responses are logged, dashboards will miss failing calls.
 
 ```java
 long started = System.nanoTime();
@@ -227,15 +227,15 @@ catch (RuntimeException exception) {
 }
 ```
 
-`diagnosticsSink` và `classify(...)` đại diện cho thành phần ghi nhận do ứng dụng định nghĩa. Phân loại lỗi nên giữ mã lỗi/nhóm lỗi hữu ích như timeout, rate limit, authentication, invalid request hoặc provider unavailable, đồng thời loại bỏ header, credential và payload nhạy cảm khỏi thông tin ghi log.
+`diagnosticsSink` and `classify(...)` represent application-defined recording components. Error classification should preserve useful error codes/categories such as timeout, rate limit, authentication, invalid request, or provider unavailable, while stripping headers, credentials, and sensitive payloads from logged details.
 
-Nên ghi nhận một logical request ID ở cấp tính năng và một attempt ID cho từng lần gọi provider. Nếu ứng dụng retry, mỗi attempt có thể tiêu thụ token và phát sinh chi phí riêng. Việc lưu số lần thử và trạng thái cuối giúp phân biệt một yêu cầu nghiệp vụ với nhiều lần gọi API.
+Record a logical request ID at the feature level and an attempt ID for each provider call. If the application retries, each attempt can consume tokens and incur its own cost. Recording attempt count and final status helps distinguish one business request from multiple API calls.
 
-## 8. Dùng usage để ước tính chi phí
+## 8. Using Usage to Estimate Cost
 
-Token usage là đầu vào để ước tính chi phí, nhưng không phải chi phí trực tiếp. Provider thường có mức giá riêng cho token đầu vào và đầu ra; một số model còn có giá riêng cho cached input, reasoning token, batch, media hoặc các đơn vị sử dụng khác. Giá còn thay đổi theo model, khu vực, hợp đồng và thời điểm.
+Token usage is an input for estimating cost, not the direct cost itself. Providers typically charge separate rates for input and output tokens; some models also charge separately for cached input, reasoning tokens, batches, media, or other usage units. Prices also vary by model, region, contract, and time.
 
-Một công thức đơn giản cho model chỉ tính giá theo token đầu vào và đầu ra là:
+A simple formula for a model priced solely by input and output tokens is:
 
 \[
 \text{EstimatedCost} =
@@ -243,7 +243,7 @@ Một công thức đơn giản cho model chỉ tính giá theo token đầu và
 + \text{GenerationTokens} \times \text{OutputRatePerMillion}}{1,000,000}
 \]
 
-Ví dụ Java dùng `BigDecimal` để tránh sai số số thực:
+Java example using `BigDecimal` to avoid floating-point rounding errors:
 
 ```java
 import java.math.BigDecimal;
@@ -256,7 +256,7 @@ BigDecimal estimateCost(
         BigDecimal outputRatePerMillion) {
 
     if (promptTokens == null || generationTokens == null) {
-        return null; // Usage chưa đầy đủ nên chưa thể ước tính.
+        return null; // Usage is incomplete, so cost cannot be estimated yet.
     }
 
     BigDecimal inputCost = BigDecimal.valueOf(promptTokens)
@@ -269,27 +269,27 @@ BigDecimal estimateCost(
 }
 ```
 
-Trong ví dụ, `inputRatePerMillion` và `outputRatePerMillion` là mức giá cho một triệu token, cùng đơn vị tiền tệ. `generationTokens` là tên usage tổng quát của Spring AI cho token được sinh; khi tính giá, nó tương ứng với nhóm token đầu ra mà provider tính phí. Giá phải được lấy từ bảng giá được quản lý riêng, gắn với model và thời điểm hiệu lực. Hàm này chỉ là ước tính đơn giản; nếu provider tính riêng cached token, reasoning token, hình ảnh, âm thanh hoặc phí công cụ, cần mở rộng mô hình giá tương ứng.
+In this example, `inputRatePerMillion` and `outputRatePerMillion` are rates per one million tokens in the same currency. `generationTokens` is Spring AI's general usage term for generated tokens; when calculating cost, it corresponds to the output token group billed by the provider. Rates must come from a separately managed pricing table tied to the model and effective date. This function is only a simple estimate; if the provider bills cached tokens, reasoning tokens, images, audio, or tool fees separately, extend the pricing model accordingly.
 
-Không nhân `totalTokens` với một mức giá duy nhất nếu provider có giá đầu vào và đầu ra khác nhau. Cũng không giả định `totalTokens` luôn bằng phép cộng hai trường trong mọi API, vì provider có thể phân loại token hoặc usage theo cách riêng. Khi có nhiều loại usage, dùng dữ liệu chi tiết mà provider cung cấp và giữ rõ nguồn tính toán.
+Do not multiply `totalTokens` by a single rate if the provider has different input and output prices. Nor assume `totalTokens` always equals the sum of those two fields across every API, because providers may categorize tokens or usage in their own ways. When multiple usage categories exist, use the detailed breakdown provided by the provider and keep calculation sources explicit.
 
-## 9. Theo dõi nhiều vòng gọi, retry và tool calling
+## 9. Tracking Multi-Round Calls, Retries, and Tool Calling
 
-Một tác vụ nghiệp vụ có thể tạo ra nhiều lần gọi model:
+One business task can generate multiple model calls:
 
-- Ứng dụng gọi model lần đầu để phân tích câu hỏi.
-- Model đề xuất gọi công cụ; backend xác thực rồi thực thi.
-- Ứng dụng gửi kết quả công cụ trở lại model.
-- Model tạo câu trả lời cuối.
-- Nếu có lỗi tạm thời, ứng dụng có thể retry một hoặc nhiều attempt.
+- The application calls the model initially to analyze the question.
+- The model proposes a tool call; the backend validates and executes it.
+- The application sends the tool result back to the model.
+- The model generates the final answer.
+- If transient errors occur, the application may retry one or more attempts.
 
-Mỗi lần gọi provider nên có một bản ghi usage/diagnostics riêng. Ở cấp logical request, có thể tổng hợp token và chi phí của tất cả attempt đã thực sự gửi đến provider. Không tính một lần gọi tool nội bộ như thể nó không có chi phí model; đồng thời không tính response tool từ hệ thống của ứng dụng thành token model nếu provider không tính nó theo cách đó.
+Each provider call should have its own usage/diagnostics record. At the logical request level, you can aggregate tokens and cost across all attempts actually sent to the provider. Do not treat an internal tool execution as having zero model cost impact; conversely, do not count a tool response from your application as model tokens unless the provider accounts for it that way.
 
-Với nhiều generation trong cùng một `ChatResponse`, hãy dùng usage cấp response theo hợp đồng của provider nếu đó là usage tổng hợp. Không tự cộng usage cấp response với usage của từng generation nếu chúng mô tả cùng một lần gọi, vì có thể đếm trùng. Khi provider không giải thích rõ phạm vi usage, lưu dữ liệu thô và đánh dấu cách tổng hợp là chưa xác định.
+With multiple generations in the same `ChatResponse`, use response-level usage according to the provider's contract if it represents aggregated usage. Do not add response-level usage together with per-generation usage if they describe the same call, as that risks double-counting. When a provider does not clearly document usage scope, store raw values and mark the aggregation rule as unspecified.
 
-## 10. Metadata trong streaming
+## 10. Metadata in Streaming
 
-Với streaming, ứng dụng nhận nhiều chunk thay vì một `ChatResponse` hoàn chỉnh duy nhất. Chunk đầu có thể chứa nội dung nhưng chưa có usage cuối cùng; metadata usage có thể chỉ xuất hiện ở sự kiện cuối hoặc không được provider gửi trong chế độ streaming.
+With streaming, the application receives multiple chunks instead of a single complete `ChatResponse`. Early chunks may contain content without final usage; usage metadata may appear only on the final event or not be sent by the provider in streaming mode.
 
 ```java
 Flux<ChatResponse> responseStream = chatClient.prompt()
@@ -298,86 +298,86 @@ Flux<ChatResponse> responseStream = chatClient.prompt()
     .chatResponse();
 ```
 
-Khi xử lý luồng:
+When processing streams:
 
-- Phân biệt metadata của chunk với usage tổng hợp của toàn request.
-- Không cộng token usage của từng chunk nếu provider lặp lại giá trị tích lũy ở mỗi chunk.
-- Chỉ chốt usage khi luồng hoàn tất bình thường và provider đã cung cấp metadata cuối cùng.
-- Nếu stream bị hủy hoặc lỗi, ghi trạng thái chưa hoàn tất; usage thực tế có thể thiếu hoặc chỉ được provider báo sau.
-- Nếu không có usage streaming, đánh dấu chi phí là chưa xác định hoặc dùng ước tính riêng có ghi rõ phương pháp.
+- Distinguish chunk metadata from aggregated usage for the whole request.
+- Do not sum token usage from every chunk if the provider repeats cumulative values on each chunk.
+- Finalize usage only when the stream completes normally and the provider has supplied the final metadata.
+- If the stream is canceled or fails, record an incomplete status; actual usage may be missing or reported later by the provider.
+- If streaming usage is unavailable, mark cost as unknown or use a separate estimate with its methodology clearly labeled.
 
-Streaming có thể cải thiện trải nghiệm hiển thị, nhưng làm phức tạp việc đo lường. Cần kiểm tra hành vi cụ thể của provider, đặc biệt là cách bật usage trong sự kiện cuối và cách biểu diễn finish reason.
+Streaming can improve display responsiveness, but complicates measurement. Verify exact provider behavior, especially how to enable usage on the final event and how finish reasons are represented.
 
-## 11. Log, metric và trace
+## 11. Logs, Metrics, and Traces
 
-Ba loại dữ liệu quan sát có mục đích khác nhau:
+The three observability data types serve distinct purposes:
 
-| Loại | Dùng để làm gì? | Trường phù hợp |
+| Type | What Is It Used For? | Appropriate Fields |
 |---|---|---|
-| Log sự kiện | Điều tra một request hoặc lỗi cụ thể. | Trace ID, attempt ID, provider, model, response ID, finish reason, outcome. |
-| Metric | Theo dõi xu hướng và cảnh báo ở quy mô hệ thống. | Số request, tỷ lệ lỗi, độ trễ, prompt/completion token, chi phí ước tính. |
-| Trace | Xem các bước và thời gian của một luồng xử lý xuyên nhiều service. | Span gọi model, truy xuất dữ liệu, tool call, retry và thời gian từng bước. |
+| Event logs | Investigating a specific request or failure. | Trace ID, attempt ID, provider, model, response ID, finish reason, outcome. |
+| Metrics | Tracking trends and alerting at system scale. | Request count, error rate, latency, prompt/completion tokens, estimated cost. |
+| Traces | Viewing steps and timings of a flow spanning multiple services. | Model call span, data retrieval, tool calls, retries, and per-step duration. |
 
-Spring AI có thể tích hợp với cơ chế observation của hệ sinh thái Micrometer để quan sát lời gọi client/model khi được cấu hình. Metric, tag và mức metadata được ghi nhận phụ thuộc phiên bản, provider và cấu hình instrumentation. Không giả định mọi trường đều tự động xuất hiện; hãy kiểm tra observation thực tế trong môi trường chạy.
+Spring AI can integrate with the Micrometer ecosystem's observation mechanism to observe client/model calls when configured. Captured metrics, tags, and metadata depth depend on the version, provider, and instrumentation setup. Do not assume every field appears automatically; verify actual observations in your runtime environment.
 
-Nên dùng tag có số lượng giá trị hữu hạn như provider, model, môi trường và tên tính năng. Không dùng user ID, email, prompt text hoặc response text làm tag metric vì sẽ tạo cardinality cao và có thể làm lộ dữ liệu. Các định danh chi tiết nên nằm trong log/tracing có kiểm soát quyền truy cập.
+Use tags with bounded cardinality such as provider, model, environment, and feature name. Do not use user ID, email, prompt text, or response text as metric tags, as that creates high cardinality and risks data exposure. Detailed identifiers belong in access-controlled logs or traces.
 
-## 12. Bảo vệ dữ liệu khi ghi metadata
+## 12. Protecting Data When Recording Metadata
 
-Metadata thường ít nhạy cảm hơn nội dung prompt, nhưng không phải lúc nào cũng vô hại. Response ID, model, tenant, correlation ID hoặc tool name có thể tiết lộ thông tin vận hành. Prompt và response thường có thể chứa thông tin cá nhân, dữ liệu khách hàng, mã đơn hàng hoặc bí mật nội bộ.
+Metadata is generally less sensitive than prompt content, though not always harmless. Response ID, model, tenant, correlation ID, or tool name can reveal operational details. Prompts and responses frequently contain personal information, customer data, order IDs, or internal secrets.
 
-Thực hành phù hợp:
+Recommended practices:
 
-- Ưu tiên ghi metadata cần thiết thay vì toàn bộ request/response.
-- Không ghi API key, Authorization header, cookie, token phiên hoặc credential vào log.
-- Che hoặc loại bỏ PII và dữ liệu nghiệp vụ nhạy cảm khỏi log.
-- Giới hạn quyền đọc log, trace và dashboard theo vai trò.
-- Đặt thời hạn lưu trữ và chính sách xóa theo nhu cầu vận hành.
-- Không dùng prompt hoặc response thô làm metric label.
-- Nếu cần lưu mẫu nội dung để đánh giá chất lượng, dùng dữ liệu đã ẩn danh và quy trình được phê duyệt.
+- Prefer recording essential metadata instead of full requests/responses.
+- Never log API keys, Authorization headers, cookies, session tokens, or credentials.
+- Mask or strip PII and sensitive business data from logs.
+- Restrict read permissions for logs, traces, and dashboards by role.
+- Set retention limits and deletion policies according to operational needs.
+- Do not use raw prompts or responses as metric labels.
+- If sample content must be saved for quality evaluation, use anonymized data and an approved workflow.
 
-Không cần ghi lại toàn bộ system prompt để chứng minh phiên bản đã dùng. Có thể ghi prompt key, prompt version hoặc hash của mẫu cùng request ID. Nếu cần tái tạo request để điều tra, hãy lưu các tham chiếu dữ liệu và phiên bản cấu hình ở nơi có kiểm soát, không sao chép bí mật vào log phổ thông.
+You do not need to log the entire system prompt to prove which version was used. You can log a prompt key, prompt version, or template hash alongside the request ID. If a request must be reproduced for investigation, store data references and configuration versions in a controlled store rather than copying secrets into general logs.
 
-## 13. Kiểm thử việc bảo toàn metadata
+## 13. Testing Metadata Preservation
 
-Unit test có thể dùng `ChatModel` giả hoặc mock để trả `ChatResponse` có metadata đã định trước. Kiểm thử nên xác minh ứng dụng:
+Unit tests can use a fake or mock `ChatModel` to return a `ChatResponse` with predetermined metadata. Tests should verify that the application:
 
-- Trích xuất đúng response ID, model, usage và finish reason khi có.
-- Chấp nhận metadata hoặc usage vắng mặt mà không biến chúng thành số 0 giả.
-- Ghi nhận lỗi provider mà không làm lộ credential.
-- Tính chi phí bằng đúng bảng giá, đúng model và đúng đơn vị token.
-- Không đếm trùng usage khi có nhiều generation hoặc streaming chunk.
-- Gắn cùng trace ID cho các bước trong một logical request và ID riêng cho mỗi attempt.
+- Accurately extracts response ID, model, usage, and finish reason when present.
+- Accepts absent metadata or usage without turning them into fake zeros.
+- Records provider failures without exposing credentials.
+- Calculates cost using the right pricing table, model, and token units.
+- Does not double-count usage across multiple generations or streaming chunks.
+- Attaches the same trace ID across steps in one logical request and distinct IDs per attempt.
 
-Integration test với provider thật giúp kiểm tra metadata mà provider thực sự trả về. Test này nên dùng credential riêng, giới hạn chi phí và không mặc định chạy trong mọi vòng build nếu phụ thuộc dịch vụ bên ngoài. Vì metadata có thể khác theo model/provider, cần có bộ test đại diện cho từng integration đang hỗ trợ.
+Integration tests with real providers verify the metadata actually returned by the provider. These tests should use dedicated credentials, enforce spending caps, and not run by default on every build if they depend on external services. Because metadata can vary by model/provider, maintain representative test suites for each supported integration.
 
-## 14. Các lỗi thường gặp
+## 14. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Dashboard không có token usage | Service chỉ lấy `.content()` hoặc provider không trả usage. | Giữ `ChatResponse`, kiểm tra `getMetadata().getUsage()` và ghi nhận trường thiếu. |
-| Token usage bằng 0 dù request đã chạy | Ứng dụng đổi giá trị null thành 0 hoặc provider chưa báo usage. | Phân biệt unknown với zero và kiểm tra response cuối. |
-| Không biết model nào xử lý request | Chỉ ghi provider cấu hình mà không ghi model response. | Ghi cả provider key của ứng dụng và model name trong response metadata nếu có. |
-| Không xác định được vì sao output bị cắt | Không lưu generation metadata hoặc finish reason. | Trích xuất metadata của generation và giữ nguyên giá trị provider trả về. |
-| Chi phí ước tính sai | Dùng một mức giá cho mọi token, model hoặc provider. | Áp dụng bảng giá theo model, loại token và thời điểm hiệu lực. |
-| Chi phí bị đếm hai lần | Cộng usage response-level với usage của generation/chunk vốn đã nằm trong tổng. | Xác định phạm vi mỗi trường usage và chỉ tổng hợp một lần. |
-| Thiếu dữ liệu khi streaming | Usage chỉ có ở sự kiện cuối hoặc không được bật. | Xử lý metadata cuối luồng và đánh dấu chi phí chưa xác định khi thiếu. |
-| Log làm lộ dữ liệu | Ghi prompt, response hoặc header xác thực đầy đủ. | Chỉ ghi metadata tối thiểu, che dữ liệu và giới hạn quyền truy cập. |
+| Dashboard has no token usage | Service only retrieves `.content()` or provider omits usage. | Retain `ChatResponse`, inspect `getMetadata().getUsage()`, and record missing fields. |
+| Token usage is 0 despite request running | Application converted null to 0 or provider has not reported usage yet. | Distinguish unknown from zero and inspect the final response. |
+| Unknown which model handled the request | Recorded configured provider without recording response model. | Record both the application's provider key and the model name in response metadata if present. |
+| Cannot determine why output was truncated | Generation metadata or finish reason was not saved. | Extract generation metadata and preserve the provider-returned value. |
+| Cost estimate is wrong | Used one rate across all tokens, models, or providers. | Apply pricing tables by model, token type, and effective date. |
+| Cost double-counted | Summed response-level usage with per-generation/chunk usage already included in totals. | Identify the scope of each usage field and aggregate only once. |
+| Missing data when streaming | Usage only appears on the final event or was not enabled. | Handle end-of-stream metadata and mark cost unknown when missing. |
+| Logs leak data | Full prompts, responses, or auth headers logged. | Log minimal metadata, mask data, and restrict access. |
 
-## 15. Checklist bảo toàn metadata
+## 15. Metadata Preservation Checklist
 
-- [ ] Tầng gọi model giữ `ChatResponse` khi cần chẩn đoán hoặc tính chi phí.
-- [ ] Metadata cấp response và cấp generation được phân biệt.
-- [ ] Response ID, provider, model và trace ID được ghi nhận khi có.
-- [ ] Prompt, generation và total token được lưu riêng; trường thiếu vẫn là unknown.
-- [ ] Finish reason được ghi nhận nếu provider hỗ trợ.
-- [ ] Đo duration và trạng thái cho cả thành công lẫn thất bại.
-- [ ] Retry và tool round có attempt/call record riêng để tổng hợp đúng.
-- [ ] Streaming chỉ chốt usage khi có metadata cuối và luồng hoàn tất.
-- [ ] Ước tính chi phí dùng bảng giá theo model, loại token, tiền tệ và thời điểm.
-- [ ] Không cộng trùng usage giữa response, generation và chunk.
-- [ ] Log không chứa secret hoặc nội dung nhạy cảm không cần thiết.
-- [ ] Metric tag có cardinality thấp; dữ liệu chi tiết nằm trong log/trace được bảo vệ.
-- [ ] Unit test bao phủ trường hợp metadata thiếu, lỗi provider và tính chi phí.
+- [ ] Model-calling layer retains `ChatResponse` when diagnostics or cost calculation are required.
+- [ ] Response-level metadata and generation-level metadata are kept distinct.
+- [ ] Response ID, provider, model, and trace ID are recorded when available.
+- [ ] Prompt, generation, and total tokens are stored separately; missing fields remain unknown.
+- [ ] Finish reason is recorded if supported by the provider.
+- [ ] Duration and status are measured for both successes and failures.
+- [ ] Retries and tool rounds have separate attempt/call records for accurate aggregation.
+- [ ] Streaming finalizes usage only when trailing metadata arrives and the stream completes.
+- [ ] Cost estimation uses pricing tables by model, token type, currency, and effective date.
+- [ ] No double-counting of usage across responses, generations, and chunks.
+- [ ] Logs contain no secrets or unnecessary sensitive content.
+- [ ] Metric tags have low cardinality; detailed identifiers live in protected logs/traces.
+- [ ] Unit tests cover missing metadata, provider errors, and cost calculations.
 
-Bảo toàn metadata giúp ứng dụng Spring AI hiểu được quá trình gọi mô hình thay vì chỉ giữ phần văn bản trả lời. Khi lưu response ID, model, usage, finish reason, duration và trạng thái một cách có kiểm soát, đội phát triển có thể chẩn đoán lỗi, theo dõi chất lượng và ước tính chi phí đáng tin cậy hơn mà vẫn bảo vệ dữ liệu người dùng.
+Preserving metadata helps a Spring AI application understand how model calls behave instead of retaining only the answer text. By storing response ID, model, usage, finish reason, duration, and status under clear controls, development teams can diagnose failures, monitor quality, and estimate costs reliably while protecting user data.

@@ -1,58 +1,58 @@
-# Điều kiện để component API được instrument
+# Conditions for an API Component to Be Instrumented
 
-## 1. Bài học đặt trong bối cảnh nào?
+## 1. Where Does This Lesson Fit?
 
-Trong chương **Bật quan sát**, ta tìm hiểu cách Spring Modulith tạo dữ liệu quan sát cho tương tác giữa các **application module** của ứng dụng Spring Boot. Spring Modulith hỗ trợ sinh tài liệu ranh giới module, công bố module graph qua Actuator, ghi nhận event metrics và bổ sung module entry span cho tracing. Muốn sử dụng những tín hiệu đó để kiểm chứng kiến trúc khi hệ thống vận hành, cần hiểu **chính xác những Spring component nào được instrument** và **khi nào lời gọi của chúng thực sự xuất hiện trong trace**.
+In the **Enable Observability** chapter, we learn how Spring Modulith produces observability data for interactions between **application modules** in a Spring Boot application. Spring Modulith supports generating module boundary documentation, exposing the module graph via Actuator, recording event metrics, and adding module entry spans for tracing. To use those signals to validate architecture while the system runs, you need to know **which exact Spring components are instrumented** and **when calls to them actually show up in traces**.
 
-Tài liệu Spring Modulith mô tả nguyên tắc trung tâm:
+Spring Modulith documentation states the core principle:
 
-> Khi kích hoạt observability, các **Spring component thuộc API của application module** được trang trí bằng một aspect để chặn lời gọi và tạo module entry observation/span.
+> When observability is enabled, **Spring components belonging to an application module's API** are decorated with an aspect to intercept invocations and create module entry observations/spans.
 
-Vì thế, không thể suy luận rằng *mọi* `@Service` hay `@Component` trong ứng dụng đều có module span. Cũng không thể suy luận rằng một lớp `public` hoặc một tên xuất hiện trong module graph chắc chắn đã được instrument.
+Therefore, you cannot assume that *every* `@Service` or `@Component` in the application receives a module span. Nor can you assume that a `public` class or a name appearing in the module graph is necessarily instrumented.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-1. Xác định một component có thuộc **API được công bố** của application module hay không.
-2. Nhận biết điều kiện để Spring Modulith thực sự instrument một Spring bean.
-3. Phân biệt **được instrument**, **được gọi** và **thấy span trong trace backend**.
-4. Phân tích các tình huống không có span vì bean nội bộ, lời gọi không qua proxy, cấu hình tracing hoặc async.
-5. Tự kiểm tra một luồng nghiệp vụ bằng module graph, span metadata, event metrics và tracing.
+1. Determine whether a component belongs to an application module's **exposed API**.
+2. Identify the conditions required for Spring Modulith to actually instrument a Spring bean.
+3. Distinguish between **being instrumented**, **being invoked**, and **seeing a span in the trace backend**.
+4. Diagnose cases where spans are missing due to internal beans, calls bypassing proxies, tracing configuration, or async execution.
+5. Self-verify a business flow using the module graph, span metadata, event metrics, and tracing.
 
-## 2. Phân biệt API module với implementation nội bộ
+## 2. Distinguishing Module API from Internal Implementation
 
-Spring Modulith phát hiện các application module từ cấu trúc package của ứng dụng Spring Boot. Theo cách phát hiện mặc định, các package trực tiếp dưới package chứa `@SpringBootApplication` là các module. Ví dụ:
+Spring Modulith detects application modules from the package structure of a Spring Boot application. Under default detection, direct subpackages below the package containing `@SpringBootApplication` are treated as modules. Example:
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
 ├── checkout
-│   ├── CheckoutService.java                  # Spring bean công khai của checkout
+│   ├── CheckoutService.java                  # Public Spring bean of checkout
 │   └── internal
-│       └── CheckoutRepository.java          # Implementation nội bộ
+│       └── CheckoutRepository.java          # Internal implementation
 ├── payment
-│   ├── PaymentOperations.java                # Spring bean API của payment
-│   ├── PaymentReceipt.java                   # Kiểu dữ liệu API, không phải bean
+│   ├── PaymentOperations.java                # API Spring bean of payment
+│   ├── PaymentReceipt.java                   # API data type, not a bean
 │   └── internal
-│       ├── PaymentGatewayAdapter.java        # Spring bean nội bộ
-│       └── PaymentRepository.java            # Spring bean nội bộ
+│       ├── PaymentGatewayAdapter.java        # Internal Spring bean
+│       └── PaymentRepository.java            # Internal Spring bean
 └── inventory
     ├── InventoryService.java
     └── internal
         └── InventoryRepository.java
 ```
 
-Trong mô hình này:
+In this model:
 
-- `payment.PaymentOperations` nằm ở **package gốc** của module `payment` và là một Spring bean. Đây là ví dụ điển hình cho **component API được instrument**.
-- `payment.PaymentReceipt` cũng là kiểu API công khai, nhưng là `record` dữ liệu, **không phải Spring bean**; không tự được instrument như một component.
-- `payment.internal.PaymentGatewayAdapter` có thể mang `@Service` và được Spring quản lý, nhưng nằm trong implementation nội bộ. Theo mặc định, nó **không phải bean thuộc API được module công bố**.
-- `checkout.CheckoutService` là component API của module `checkout`. Khi bên ngoài đi vào component này qua proxy phù hợp, Spring Modulith có thể tạo span cho điểm vào module `checkout`.
+- `payment.PaymentOperations` lives in the **root package** of the `payment` module and is a Spring bean. This is the canonical example of an **instrumented API component**.
+- `payment.PaymentReceipt` is also a public API type, but it is a data `record`, **not a Spring bean**; it is not automatically instrumented as a component.
+- `payment.internal.PaymentGatewayAdapter` may carry `@Service` and be managed by Spring, yet it lives in the internal implementation. By default, it is **not a bean belonging to the module's exposed API**.
+- `checkout.CheckoutService` is an API component of the `checkout` module. When external callers enter this component through an appropriate proxy, Spring Modulith can create a span for entering the `checkout` module.
 
-**Lưu ý về Java `public`:** Một lớp `public` trong `payment.internal` vẫn có thể được Java import từ module khác nếu không có các biện pháp đóng gói bổ sung. Tuy nhiên, theo ranh giới Spring Modulith, việc đó không tự biến lớp này thành API hợp lệ hoặc thành component API được quan sát.
+**Note on Java `public`:** A `public` class inside `payment.internal` can still be imported in Java from another module if no additional encapsulation measures are enforced. However, under Spring Modulith boundaries, doing so does not turn it into a valid API or an observed API component.
 
-### API được công bố có thể nằm trong named interface
+### Exposed APIs Can Live in a Named Interface
 
-Mặc định package gốc của module là API công khai. Khi cần công bố thêm một subpackage, có thể khai báo **named interface**:
+By default, a module's root package is its public API. When you need to expose an additional subpackage, you can declare a **named interface**:
 
 ```java
 // src/main/java/com/acme/shop/payment/api/package-info.java
@@ -60,9 +60,9 @@ Mặc định package gốc của module là API công khai. Khi cần công b�
 package com.acme.shop.payment.api;
 ```
 
-Giả sử `payment.api.PaymentOperations` là Spring bean nằm trong named interface này, nó thuộc API được công bố của `payment`. Modulith có thể nhận diện điểm vào API đó để instrument theo cơ chế observability. Đây cũng là cách tách hợp đồng công khai khỏi phần hiện thực bên trong.
+Suppose `payment.api.PaymentOperations` is a Spring bean inside this named interface; it belongs to `payment`'s exposed API. Modulith can recognize that API entry point for instrumentation under its observability mechanism. This is also how you separate the public contract from internal implementation.
 
-Nếu module `checkout` muốn giới hạn quyền phụ thuộc vào nhóm API này:
+If the `checkout` module wants to restrict dependency access to this API group:
 
 ```java
 // src/main/java/com/acme/shop/checkout/package-info.java
@@ -72,50 +72,50 @@ Nếu module `checkout` muốn giới hạn quyền phụ thuộc vào nhóm API
 package com.acme.shop.checkout;
 ```
 
-Khái niệm **được phép phụ thuộc vào API** và **được instrument** có liên hệ, nhưng không hoàn toàn trùng nhau. `allowedDependencies` mô tả chính sách kiến trúc; aspect observability phải được kích hoạt riêng và chỉ áp dụng lên các Spring component phù hợp.
+The concepts of **allowed to depend on an API** and **being instrumented** are related, yet not identical. `allowedDependencies` expresses an architectural policy; the observability aspect must be enabled separately and applies only to qualifying Spring components.
 
-## 3. Các điều kiện cần kiểm tra
+## 3. Conditions to Check
 
-Hãy xem xét **hai lớp điều kiện**: điều kiện lựa chọn bean để instrument và điều kiện để observation trở thành trace nhìn thấy được.
+Consider **two layers of conditions**: conditions for selecting a bean to instrument, and conditions for an observation to become a visible trace.
 
-| Điều kiện | Vai trò | Nếu không thỏa mãn |
+| Condition | Role | If Not Satisfied |
 | --- | --- | --- |
-| **1. Application module được phát hiện** | Spring Modulith nhận diện module sở hữu component | Không thể xác định API module tương ứng để gắn metadata |
-| **2. Component thuộc API được module công bố** | Chọn đúng bean ở package API gốc hoặc named interface | Component nội bộ thường không được chọn để tạo module entry span |
-| **3. Đối tượng là Spring bean phù hợp** | Cho phép BeanPostProcessor/aspect tham gia vòng đời bean | `new PaymentOperations()` thủ công không đi qua cơ chế Spring |
-| **4. Runtime có Spring Modulith observability** | Đăng ký hạ tầng instrument | Không có aspect module observability dù package được tổ chức đúng |
-| **5. Lời gọi đi qua điểm chặn của Spring AOP** | Interceptor nhận biết module entry/exit | Self-invocation, phương thức không được proxy chặn có thể không tạo observation riêng |
-| **6. Có Micrometer observation/tracing phù hợp** | Từ lời gọi tạo observation và có thể chuyển thành span | Có code chạy nhưng không có trace được xuất |
-| **7. Đường gọi thực sự chạy và trace được lấy mẫu/xuất** | Cho phép xuất hiện trên backend | Không thấy span trong một request chưa đi qua API hoặc bị loại bởi sampling/exporter |
+| **1. Application module is detected** | Spring Modulith identifies the module owning the component | Cannot determine the corresponding module API to attach metadata |
+| **2. Component belongs to the module's exposed API** | Selects beans in the root API package or a named interface | Internal components are generally not selected to create module entry spans |
+| **3. Instance is a qualifying Spring bean** | Allows the BeanPostProcessor/aspect to participate in bean lifecycle | Manual `new PaymentOperations()` bypasses Spring mechanisms |
+| **4. Runtime includes Spring Modulith observability** | Registers instrumentation infrastructure | No module observability aspect exists even if packages are structured properly |
+| **5. Call passes through the Spring AOP interception point** | Interceptor recognizes module entry/exit | Self-invocation or unproxyable methods may not produce separate observations |
+| **6. Suitable Micrometer observation/tracing is present** | Turns calls into observations and potentially spans | Code executes, but no traces are exported |
+| **7. Call path actually runs and trace is sampled/exported** | Allows appearance in backend | No span seen in a request that never crossed the API or was dropped by sampling/exporter |
 
-Các điều kiện 1–5 chủ yếu trả lời **“component/method có được instrument và intercept không?”**. Điều kiện 6–7 trả lời **“có thấy được span không?”**. Chẩn đoán hiệu quả cần kiểm tra theo thứ tự này.
+Conditions 1–5 mainly answer **"is the component/method instrumented and intercepted?"**. Conditions 6–7 answer **"is the span visible?"**. Effective troubleshooting checks them in this order.
 
-### 3.1. BeanPostProcessor và aspect hoạt động ra sao?
+### 3.1. How Do the BeanPostProcessor and Aspect Work?
 
-Spring Modulith cung cấp `ModuleObservabilityBeanPostProcessor`. Thành phần này làm việc với Spring bean, nhận biết bean được ứng dụng module công bố và gắn interceptor theo cơ chế Spring AOP.
+Spring Modulith provides `ModuleObservabilityBeanPostProcessor`. This component operates on Spring beans, identifies beans exposed by application modules, and attaches an interceptor via Spring AOP.
 
 ```mermaid
 flowchart LR
     A["ApplicationModules<br/>module + API"] --> B["ModuleObservability<br/>BeanPostProcessor"]
-    C["Spring Bean<br/>thuộc API module"] --> B
-    B --> D["Bean / proxy có advisor quan sát"]
-    E["Caller"] -->|"Gọi qua proxy"| D
+    C["Spring Bean<br/>in module API"] --> B
+    B --> D["Bean / proxy with observation advisor"]
+    E["Caller"] -->|"Call via proxy"| D
     D --> F["Module entry<br/>Micrometer Observation"]
     F --> G["Micrometer Tracing"]
     G --> H["Span → tracing backend"]
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Spring Modulith không đòi hỏi bạn đặt `@Observed` thủ công lên **từng phương thức API** để tạo module entry observation khi đã kích hoạt instrumentation phù hợp.
-- Việc dùng Spring AOP có những hạn chế của proxy: một lời gọi trực tiếp từ `this` sang phương thức khác trong cùng object thường không đi qua proxy; `private`, `final` hoặc phương thức không proxy được cũng có thể không được intercept tùy kiểu proxy.
-- Không nên dựa vào việc một class được quét thấy bởi `@ComponentScan` để kết luận có module span. **Component scanning** và **module API detection** là hai cơ chế khác nhau.
+- Spring Modulith does not require you to place `@Observed` manually on **every API method** to create module entry observations once the appropriate instrumentation is enabled.
+- Relying on Spring AOP carries proxy limitations: a direct call via `this` to another method on the same object normally bypasses the proxy; `private`, `final`, or non-proxyable methods may also not be intercepted depending on the proxy type.
+- Do not infer that a class will have module spans simply because `@ComponentScan` discovers it. **Component scanning** and **module API detection** are two different mechanisms.
 
-## 4. Kích hoạt instrumentation trong Spring Boot
+## 4. Enabling Instrumentation in Spring Boot
 
-### 4.1. Dùng starter dành cho quan sát module
+### 4.1. Using the Module Observability Starter
 
-Với Spring Modulith **2.2.x** và dòng Spring Boot tương thích, có thể dùng starter gom Actuator + observability:
+With Spring Modulith **2.2.x** and a compatible Spring Boot line, you can use the starter bundling Actuator + observability:
 
 ```groovy
 // build.gradle (Groovy DSL)
@@ -124,21 +124,21 @@ dependencies {
 
     implementation 'org.springframework.modulith:spring-modulith-starter-core'
 
-    // Đưa Modulith Actuator và observability vào runtime.
+    // Bring Modulith Actuator and observability into runtime.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Ví dụ sử dụng OpenTelemetry/OTLP với Spring Boot 4.x.
+    // Example using OpenTelemetry/OTLP with Spring Boot 4.x.
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'
 }
 ```
 
-`spring-modulith-starter-insight` bao gồm phần hỗ trợ Actuator và observability. Nhờ đó, khi ứng dụng khởi động, các component API phù hợp có thể được gắn module entry interceptor. Starter này **không tự tạo ra một trace backend**: để xem trace, cần thêm tracer/exporter và dịch vụ lưu, hiển thị trace.
+`spring-modulith-starter-insight` includes Actuator and observability support. As a result, when the application starts, qualifying API components can be wrapped with the module entry interceptor. This starter **does not create a trace backend by itself**: to view traces, you also need a tracer/exporter and a service to store and display them.
 
-> **Về phiên bản:** Ví dụ dùng BOM `2.2.0` đã phát hành tháng 11/2026. Nếu dự án dùng Spring Boot 3.x hoặc phiên bản Spring Modulith khác, hãy chọn bộ dependency và phiên bản tương thích theo tài liệu của dự án; tên artifact hỗ trợ observability đã thay đổi giữa các dòng Modulith.
+> **About versions:** The example uses BOM `2.2.0`, released in November 2026. If your project uses Spring Boot 3.x or another Spring Modulith version, choose compatible dependencies and versions per your project's documentation; observability artifact names changed across Modulith release lines.
 
-### 4.2. Chỉ dùng observability, không cần Modulith Actuator
+### 4.2. Using Observability Only, Without Modulith Actuator
 
-Nếu chỉ cần instrumentation cho interaction giữa module mà không expose `/actuator/modulith`, có thể khai báo dependency runtime trực tiếp:
+If you only need instrumentation for cross-module interactions without exposing `/actuator/modulith`, declare the runtime dependency directly:
 
 ```groovy
 dependencies {
@@ -149,16 +149,16 @@ dependencies {
 }
 ```
 
-`spring-modulith-observability-core` cung cấp phần instrument. Để tùy biến convention hoặc event metrics qua API public của Modulith, có thể bổ sung `spring-modulith-observability-api` ở compile scope. Khi dùng `starter-insight` thì không cần khai báo lặp các dependency mà starter đã kéo theo.
+`spring-modulith-observability-core` supplies the instrumentation. To customize conventions or event metrics via Modulith's public API, add `spring-modulith-observability-api` on the compile scope. When using `starter-insight`, there is no need to redeclare dependencies the starter already brings in.
 
-Trong các phiên bản Spring Modulith **1.x** và đầu **2.x**, artifact có tên `spring-modulith-observability`. Không sao chép tên dependency từ các bài viết dành cho phiên bản khác mà không đối chiếu BOM.
+In Spring Modulith **1.x** and early **2.x** releases, the artifact was named `spring-modulith-observability`. Do not copy dependency names from articles written for other versions without checking your BOM.
 
-### 4.3. Cấu hình tracing exporter cho môi trường thử nghiệm
+### 4.3. Configuring a Tracing Exporter for Testing Environments
 
-Ví dụ Spring Boot 4.x dùng OTLP HTTP:
+Spring Boot 4.x example using OTLP HTTP:
 
 ```yaml
-# application.yml (môi trường local/dev)
+# application.yml (local/dev environment)
 management:
   tracing:
     sampling:
@@ -170,14 +170,14 @@ management:
           endpoint: "http://localhost:4318/v1/traces"
 ```
 
-- `sampling.probability: 1.0` giúp tránh bỏ sót trace do lấy mẫu trong thử nghiệm. Môi trường production thường đặt tỷ lệ thấp hơn theo tải và chi phí.
-- Endpoint OTLP phải trỏ tới **OpenTelemetry Collector hoặc tracing backend thực sự hoạt động**. Cấu hình endpoint đơn độc không tạo hệ thống nhận traces.
-- Nếu Spring Boot không có tracer/exporter phù hợp, bạn có thể không thấy span trên Zipkin/Tempo/Jaeger dù Modulith đã instrument component API.
-- Không cần expose HTTP endpoint `/actuator/modulith` để Spring Modulith tạo module entry observation; Actuator module graph và instrumentation là hai khả năng liên quan nhưng được kích hoạt riêng.
+- `sampling.probability: 1.0` helps avoid missing traces due to sampling during testing. Production environments typically set a lower rate based on load and cost.
+- The OTLP endpoint must point to a **running OpenTelemetry Collector or tracing backend**. Configuring the endpoint alone does not launch a trace receiver.
+- Without a compatible Spring Boot tracer/exporter, you may see no spans in Zipkin/Tempo/Jaeger even when Modulith has instrumented the API components.
+- Exposing the `/actuator/modulith` HTTP endpoint is not required for Spring Modulith to create module entry observations; the Actuator module graph and instrumentation are related capabilities enabled independently.
 
-## 5. Ví dụ xuyên suốt: bean API được instrument
+## 5. End-to-End Example: Instrumented API Bean
 
-Giả sử module `checkout` gửi yêu cầu thanh toán cho module `payment`. Đặt bean API ở package gốc `com.acme.shop.payment`:
+Suppose the `checkout` module sends a payment request to the `payment` module. Place the API bean in the root package `com.acme.shop.payment`:
 
 ```java
 // com/acme/shop/payment/PaymentOperations.java
@@ -202,7 +202,7 @@ public class PaymentOperations {
 }
 ```
 
-Ở đây `PaymentGateway` cần một định nghĩa. Ta sử dụng interface nội bộ và adapter nội bộ, vì phần này không cần lộ ra API module:
+Here `PaymentGateway` needs a definition. We use an internal interface and internal adapter, since this piece does not need to be exposed in the module API:
 
 ```java
 // com/acme/shop/payment/internal/PaymentGateway.java
@@ -216,7 +216,7 @@ public interface PaymentGateway {
 }
 ```
 
-Định nghĩa adapter:
+Define the adapter:
 
 ```java
 // com/acme/shop/payment/internal/PaymentGatewayAdapter.java
@@ -230,13 +230,13 @@ import org.springframework.stereotype.Component;
 class PaymentGatewayAdapter implements PaymentGateway {
     @Override
     public PaymentReceipt charge(UUID orderId) {
-        // Minh họa: ở hệ thống thật cần tích hợp cổng thanh toán.
+        // Illustrative: a real system needs payment gateway integration.
         return new PaymentReceipt(orderId, true);
     }
 }
 ```
 
-Kiểu kết quả công khai:
+Public result type:
 
 ```java
 // com/acme/shop/payment/PaymentReceipt.java
@@ -247,7 +247,7 @@ import java.util.UUID;
 public record PaymentReceipt(UUID orderId, boolean successful) {}
 ```
 
-Caller ở module khác:
+Caller in another module:
 
 ```java
 // com/acme/shop/checkout/CheckoutService.java
@@ -273,37 +273,37 @@ public class CheckoutService {
 }
 ```
 
-Khi một controller gọi `CheckoutService.checkout(orderId)` qua Spring-managed bean, quan hệ từ `checkout` đến `payment` đi qua API `PaymentOperations`. Với instrumentation và tracing đúng, bạn có thể thấy module entry span ở hai module.
+When a controller invokes `CheckoutService.checkout(orderId)` through a Spring-managed bean, the call from `checkout` to `payment` crosses the `PaymentOperations` API. With proper instrumentation and tracing, you can see module entry spans for both modules.
 
 ```text
 HTTP POST /checkout/{orderId}
 └── checkout: CheckoutService.checkout(...)
     └── payment: PaymentOperations.charge(...)
-        └── PaymentGatewayAdapter.charge(...) (internal; không tự có module entry span)
+        └── PaymentGatewayAdapter.charge(...) (internal; no automatic module entry span)
 ```
 
-**Diễn giải:** `PaymentOperations.charge()` là điểm vào được instrument ở biên `payment`. `PaymentGatewayAdapter` là Spring component nội bộ; dù tham gia xử lý, nó không tự có **module entry span riêng** theo chính sách instrument API module mặc định. Bạn vẫn có thể quan sát code nội bộ bằng instrumentation khác, ví dụ `@Observed` hoặc span thủ công, nếu thật sự cần đo chi tiết.
+**Interpretation:** `PaymentOperations.charge()` is the instrumented entry point at the `payment` boundary. `PaymentGatewayAdapter` is an internal Spring component; although it participates in execution, it does not automatically get its **own module entry span** under the default module API instrumentation policy. You can still observe internal code with other instrumentation, such as `@Observed` or manual spans, if fine-grained measurement is genuinely needed.
 
-> Ví dụ chỉ tập trung vào quan sát ranh giới. Logic nghiệp vụ đã lược bỏ exception, transaction, retry, idempotency và xử lý thanh toán thực tế.
+> The example focuses solely on boundary observation. Business logic omits exceptions, transactions, retries, idempotency, and real payment processing.
 
-## 6. Những component nào được instrument, component nào không?
+## 6. Which Components Are Instrumented, and Which Are Not?
 
-| Thành phần trong module `payment` | Có được chọn để instrument theo mặc định? | Lý do |
+| Component in module `payment` | Selected for instrumentation by default? | Reason |
 | --- | --- | --- |
-| `@Service public class PaymentOperations` ở package gốc `payment` | **Có khả năng được chọn** | Là Spring bean trong API module |
-| `@Component public class PaymentFacade` trong named interface `payment.api` | **Có khả năng được chọn** | Named interface đã công bố package chứa component |
-| `record PaymentReceipt(...)` ở package gốc | **Không phải component API để instrument** | Kiểu dữ liệu, không phải Spring bean |
-| `@Service class PaymentGatewayAdapter` trong `payment.internal` | **Không theo quy tắc API mặc định** | Spring bean nhưng thuộc implementation nội bộ |
-| `@Service public class InternalService` trong `payment.internal` | **Không theo quy tắc API mặc định** | Java `public` không đồng nghĩa API của Modulith |
-| `new PaymentOperations(...)` được tạo thủ công | **Không qua Spring instrumentation** | Không được quản lý bằng Spring bean/proxy |
-| Class dùng `@Bean` factory, trả về component API | **Phụ thuộc cách bean được đăng ký và kiểu bean được nhận diện** | Cần xác minh actual bean type, vị trí API và khả năng proxy |
-| Event listener trong module | **Có cơ chế observability dành cho event listener** | Cần xem riêng luồng event, không đồng nhất với mọi method của bean |
+| `@Service public class PaymentOperations` in root package `payment` | **Likely selected** | It is a Spring bean in the module API |
+| `@Component public class PaymentFacade` in named interface `payment.api` | **Likely selected** | Named interface exposes the package containing the component |
+| `record PaymentReceipt(...)` in root package | **Not an API component to instrument** | Data type, not a Spring bean |
+| `@Service class PaymentGatewayAdapter` in `payment.internal` | **Not under default API rules** | Spring bean, but belongs to internal implementation |
+| `@Service public class InternalService` in `payment.internal` | **Not under default API rules** | Java `public` does not equal Modulith API |
+| Manually instantiated `new PaymentOperations(...)` | **Bypasses Spring instrumentation** | Not managed as a Spring bean/proxy |
+| `@Bean` factory method returning an API component | **Depends on how the bean is registered and what bean type is recognized** | Must verify actual bean type, API location, and proxyability |
+| Event listener in a module | **Has dedicated event listener observability** | Inspect the event flow separately; not identical to arbitrary bean methods |
 
-Không nên dùng bảng này như quy tắc cứng cho mọi phiên bản hoặc mọi cách cấu hình AOP. Đây là **mô hình chẩn đoán** dựa trên nguyên tắc công bố component API của Spring Modulith. Khi dùng module `OPEN`, named interface, custom detection hay proxy tùy biến, phạm vi component có thể khác so với module đóng mặc định.
+Do not treat this table as an immutable rule across every version or AOP configuration. It is a **diagnostic model** based on Spring Modulith's module API exposure principles. When using `OPEN` modules, named interfaces, custom detection, or custom proxies, component coverage can differ from the default closed module.
 
-## 7. Vì sao `@Service` hoặc `public` chưa đủ?
+## 7. Why `@Service` or `public` Is Not Enough
 
-### Trường hợp A — Spring bean nằm trong package nội bộ
+### Case A — Spring Bean Inside an Internal Package
 
 ```java
 package com.acme.shop.payment.internal;
@@ -318,11 +318,11 @@ public class FraudScreeningService {
 }
 ```
 
-Bean này được Spring quản lý nhưng thuộc `payment.internal`. Trong mô hình **closed module**, package nội bộ không phải API mặc định. Khi `PaymentOperations` gọi `FraudScreeningService`, không nên đòi hỏi một module entry span mới chỉ vì nó là `@Service`.
+This bean is managed by Spring, yet it resides in `payment.internal`. In the **closed module** model, internal packages are not part of the default API. When `PaymentOperations` calls `FraudScreeningService`, you should not expect a new module entry span merely because it carries `@Service`.
 
-Giải pháp khi muốn caller module khác dùng khả năng kiểm tra gian lận: định nghĩa một API ở `payment` hoặc named interface, rồi để lớp nội bộ hiện thực. Không expose toàn bộ `payment.internal` chỉ để có thêm span.
+Solution when callers in other modules need fraud screening: define an API in `payment` or a named interface, and let the internal class implement it. Do not expose all of `payment.internal` just to get more spans.
 
-### Trường hợp B — DTO public ở API
+### Case B — Public DTO in the API
 
 ```java
 package com.acme.shop.payment;
@@ -330,16 +330,16 @@ package com.acme.shop.payment;
 public record PaymentRequest(String paymentReference) {}
 ```
 
-Đây là **public API type** hữu ích cho giao tiếp giữa module, nhưng không có vòng đời Spring bean. Spring Modulith không gắn aspect module entry cho mọi lần gọi constructor của record. Việc module khác tham chiếu `PaymentRequest` có thể tạo một dependency tĩnh `DEFAULT` trên module graph; nó **không chứng minh có lời gọi component API tại runtime**.
+This is a **public API type** useful for cross-module communication, but it has no Spring bean lifecycle. Spring Modulith does not attach a module entry aspect to every record constructor call. Referencing `PaymentRequest` from another module can create a static `DEFAULT` dependency in the module graph; it **does not prove an API component call occurred at runtime**.
 
-### Trường hợp C — Self-invocation làm bỏ qua proxy
+### Case C — Self-Invocation Bypassing the Proxy
 
 ```java
 @Service
 public class PaymentOperations {
 
     public void charge() {
-        verifyRisk(); // this.verifyRisk(), không đi qua proxy riêng.
+        verifyRisk(); // this.verifyRisk(), does not go through a separate proxy.
     }
 
     public void verifyRisk() {
@@ -348,58 +348,58 @@ public class PaymentOperations {
 }
 ```
 
-Khi một caller bên ngoài gọi `charge()` qua proxy, interceptor có thể đo `charge()`. Nhưng lời gọi `verifyRisk()` trực tiếp trên `this` thường không đi qua Spring AOP proxy, nên không mặc nhiên có span thứ hai. Điều đó **không có nghĩa** logic `verifyRisk()` không chạy.
+When an external caller invokes `charge()` via the proxy, the interceptor can measure `charge()`. However, the direct call to `verifyRisk()` on `this` normally bypasses the Spring AOP proxy, so no second span is created by default. That **does not mean** `verifyRisk()` logic failed to run.
 
-Nếu cần quan sát chi tiết bên trong, cân nhắc instrument có chủ đích bằng Micrometer Observation hoặc tách một Spring bean phù hợp khi ranh giới nghiệp vụ thực sự cần tách. Không nên tạo thêm module chỉ để tăng số span.
+If you need granular visibility inside, consider intentional instrumentation via Micrometer Observation or extracting a dedicated Spring bean when the business boundary genuinely warrants separation. Do not create extra modules just to increase span counts.
 
-### Trường hợp D — Phương thức không thể được proxy
+### Case D — Unproxyable Methods
 
-Với proxy dựa trên class, `final` class hoặc `final` method có thể không thể bị CGLIB intercept; `private` methods cũng không phải điểm chặn AOP thông thường. Với JDK dynamic proxy, chỉ các lời gọi thông qua interface proxy có ý nghĩa. Vì thế cần xét **kiểu proxy** và **phương thức thực sự được gọi qua proxy** trước khi kết luận công cụ quan sát bị lỗi.
+With class-based proxies, `final` classes or `final` methods may not be interceptable by CGLIB; `private` methods are likewise not standard AOP interception points. With JDK dynamic proxies, only calls routed through the interface proxy count. Check both the **proxy type** and **whether the method is actually invoked through the proxy** before concluding that observability is broken.
 
-### Trường hợp E — Thêm observability nhưng không thấy gì ở dashboard
+### Case E — Added Observability, Yet Nothing Appears on the Dashboard
 
-Khi chưa bật tracing exporter, chưa chạy backend hoặc sampling bỏ request, Modulith có thể đã tạo observation mà bạn vẫn không thấy span trong dashboard. Một trace trống cũng có thể đơn giản là request thử nghiệm chưa đi qua component API.
+When no tracing exporter is enabled, the backend is not running, or sampling drops the request, Modulith may have created observations even though you see no spans in the dashboard. An empty trace can also simply mean the test request never crossed an API component.
 
-## 8. Phân biệt cấu trúc tĩnh với dấu vết runtime
+## 8. Distinguishing Static Structure from Runtime Traces
 
-Một ứng dụng có hai cơ chế suy luận riêng:
+An application has two separate planes of reasoning:
 
 ```mermaid
 flowchart TB
     Code["Java source / bytecode"] --> Model["ApplicationModules"]
     Model --> Graph["Module graph: DEFAULT / USES_COMPONENT / EVENT_LISTENER"]
-    Model --> Public["Danh sách API module"]
-    Public --> Instrument["Instrumentation bean API"]
-    Runtime["Lời gọi thực tế qua bean"] --> Instrument
+    Model --> Public["Module API list"]
+    Public --> Instrument["API bean instrumentation"]
+    Runtime["Actual call via bean"] --> Instrument
     Instrument --> Observations["Micrometer Observation"]
     Observations --> Traces["Traces / module spans"]
 ```
 
-Nếu `checkout` inject `PaymentOperations`, module graph có thể biểu diễn dependency `checkout → payment` dưới loại `USES_COMPONENT`. Đây là **quan hệ tĩnh**, tồn tại ngay cả khi không có request checkout nào được gọi.
+If `checkout` injects `PaymentOperations`, the module graph can represent the `checkout → payment` dependency under type `USES_COMPONENT`. This is a **static relationship**, existing even when no checkout request is ever invoked.
 
-Khi request thực sự vào `PaymentOperations.charge()` qua proxy đã instrument, Micrometer Observation mới có dữ liệu từ một lần chạy cụ thể; tracer có thể tạo span và exporter có thể gửi ra backend.
+Only when a request actually enters `PaymentOperations.charge()` through the instrumented proxy does Micrometer Observation capture data from a specific execution; the tracer can then create a span and the exporter can send it to the backend.
 
-| Công cụ/tín hiệu | Câu hỏi trả lời | Không thể kết luận |
+| Tool / Signal | Question Answered | Cannot Conclude |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | API/module dependency có đúng quy tắc không? | Không trả lời latency hay số lần gọi |
-| `/actuator/modulith` | Có module nào, quan hệ dependency nào? | Không chứng minh API đã được gọi |
-| `ModuleObservabilityBeanPostProcessor` | Spring bean API nào có thể được instrument? | Không đảm bảo một trace sẽ được xuất |
-| Module entry span | Method API nào đã thực thi trong trace được ghi? | Không bao phủ mọi phương thức Java |
-| Event metrics | Bao nhiêu event được publish? | Không chứng minh listener xử lý thành công |
-| Event Publication Registry/log | Theo dõi trạng thái và lỗi xử lý event (nếu cấu hình) | Không tự suy ra toàn bộ graph |
+| `ApplicationModules.verify()` | Do API/module dependencies follow the rules? | Does not tell latency or call counts |
+| `/actuator/modulith` | Which modules exist, and which dependency edges exist? | Does not prove an API was invoked |
+| `ModuleObservabilityBeanPostProcessor` | Which Spring API beans can be instrumented? | Does not guarantee a trace will be exported |
+| Module entry span | Which API methods executed in a recorded trace? | Does not cover every Java method |
+| Event metrics | How many events were published? | Does not prove listeners succeeded |
+| Event Publication Registry / logs | Tracks event handling status and errors (if configured) | Does not automatically infer the entire graph |
 
-## 9. Module entry span chứa thông tin gì?
+## 9. What Information Does a Module Entry Span Contain?
 
-Spring Modulith bổ sung những key cho **module entry observation/span**:
+Spring Modulith adds the following keys to **module entry observations/spans**:
 
-| Key | Mô tả |
+| Key | Description |
 | --- | --- |
-| `module.identifier` | Định danh kỹ thuật của application module |
-| `module.name` | Tên hiển thị của module |
-| `module.method` | Phương thức tại điểm vào module |
-| `module.invocation-type` | Loại lời gọi, ví dụ `bean` hoặc `event listener` |
+| `module.identifier` | Technical identifier of the application module |
+| `module.name` | Display name of the module |
+| `module.method` | Method at the module entry point |
+| `module.invocation-type` | Invocation type, e.g., `bean` or `event listener` |
 
-Ví dụ minh họa một module entry span:
+Illustrative example of a module entry span:
 
 ```text
 name: payment
@@ -410,11 +410,11 @@ attributes:
   module.invocation-type: bean
 ```
 
-Đây là ví dụ về **ý nghĩa các thuộc tính**, không phải JSON export cố định. Tên span, mức chi tiết của `module.method` và cấu trúc metadata có thể thay đổi theo convention và phiên bản Spring Modulith. Nên kiểm tra chính xác key/value trong trace của ứng dụng đang chạy.
+This illustrates the **meaning of the attributes**, not a fixed JSON export format. Span names, `module.method` granularity, and metadata structure can vary by convention and Spring Modulith version. Inspect the exact keys/values in traces from your running application.
 
-### Context propagation với lời gọi bất đồng bộ
+### Context Propagation for Asynchronous Calls
 
-Nếu `checkout` phát event và listener ở `inventory` xử lý trong executor khác, module entry của listener có thể được instrument nhưng không xuất hiện như một **child span** của request gốc nếu trace context không được truyền hoặc đã hết vòng đời.
+If `checkout` publishes an event and a listener in `inventory` processes it on another executor, the listener's module entry may be instrumented yet fail to appear as a **child span** of the original request if trace context is not propagated or its lifecycle has ended.
 
 ```mermaid
 sequenceDiagram
@@ -424,39 +424,39 @@ sequenceDiagram
     Checkout->>Payment: PaymentOperations.charge()
     Payment-->>Checkout: PaymentReceipt
     Checkout-->>Inventory: publish OrderPaid event
-    Note over Checkout,Inventory: Async listener có thể thực thi sau khi transaction gốc kết thúc
+    Note over Checkout,Inventory: Async listener may execute after the original transaction completes
     Inventory->>Inventory: on(OrderPaid)
 ```
 
-**Phân biệt ba điều:** listener có được instrument không; listener có chạy thành công không; span của listener có cùng trace với request không. Để nối trace qua chuyển thread có thể cần Micrometer Context Propagation và executor được trang trí phù hợp. Với xử lý event bền vững/retry sau restart, thường cần correlation ID nghiệp vụ để liên hệ các trace riêng.
+**Distinguish three things:** whether the listener is instrumented; whether the listener executes successfully; and whether the listener's span shares the request's trace. Connecting traces across thread handoffs may require Micrometer Context Propagation and an appropriately decorated executor. For durable event handling/retries after restarts, business correlation IDs are typically needed to link separate traces.
 
-## 10. Quy trình kiểm chứng thực tế
+## 10. Practical Verification Workflow
 
-Thực hiện trong một ứng dụng thử nghiệm:
+Execute in a test application:
 
-1. **Xác định module:** Dùng mô hình `ApplicationModules` hoặc `/actuator/modulith` để kiểm tra `checkout` và `payment` có được phát hiện đúng không.
-2. **Xác định component API:** Kiểm tra `PaymentOperations` là Spring bean nằm ở package API công khai, không nằm trong `payment.internal` chưa được expose.
-3. **Kiểm tra dependency runtime:** Đảm bảo có `spring-modulith-observability-core` hoặc `spring-modulith-starter-insight` tương thích, và Spring Boot đã cấu hình observation/tracing.
-4. **Tạo lời gọi thật:** Gửi request có đường đi qua `CheckoutService.checkout()` và `PaymentOperations.charge()`. Gọi trực tiếp một `new PaymentOperations(...)` trong test không tương đương gọi Spring-managed bean.
-5. **Bật sampling phục vụ thử nghiệm:** Cấu hình `management.tracing.sampling.probability=1.0` tại local, chạy collector/backend thích hợp.
-6. **Xem trace:** Tìm span có `module.identifier=payment`, `module.invocation-type=bean` và phương thức tương ứng.
-7. **Thử thay đổi có chủ đích:** Chuyển implementation sang internal package, gọi một method qua `this`, hoặc dừng backend và quan sát điểm khác biệt giữa lựa chọn API bean và khả năng hiển thị trace.
+1. **Identify modules:** Use the `ApplicationModules` model or `/actuator/modulith` to verify `checkout` and `payment` are detected properly.
+2. **Identify API components:** Verify `PaymentOperations` is a Spring bean in a public API package, not inside an unexposed `payment.internal` package.
+3. **Check runtime dependencies:** Ensure compatible `spring-modulith-observability-core` or `spring-modulith-starter-insight` is present, and Spring Boot observation/tracing is configured.
+4. **Make a real call:** Send a request traversing `CheckoutService.checkout()` and `PaymentOperations.charge()`. Directly calling `new PaymentOperations(...)` in a test is not equivalent to invoking a Spring-managed bean.
+5. **Enable testing sampling:** Configure `management.tracing.sampling.probability=1.0` locally and run an appropriate collector/backend.
+6. **Inspect traces:** Look for a span with `module.identifier=payment`, `module.invocation-type=bean`, and the corresponding method.
+7. **Experiment intentionally:** Move the implementation to an internal package, call a method via `this`, or stop the backend and observe the difference between API bean selection and trace visibility.
 
-### Bảng chẩn đoán nhanh
+### Quick Diagnostic Table
 
-| Triệu chứng | Khả năng cần kiểm tra | Hành động |
+| Symptom | Possibilities to Check | Action |
 | --- | --- | --- |
-| Không thấy module `payment` | Module detection sai package hoặc cấu hình runtime khác test | Kiểm tra package gốc, detection strategy và cấu hình ở production source |
-| Bean `PaymentOperations` tồn tại nhưng không có module span | Bean không thuộc exposed API, thiếu observability dependency, proxy không chặn | Kiểm tra package, named interface, dependency và đường lời gọi |
-| Có span `PaymentOperations.charge` nhưng không có `PaymentGatewayAdapter.charge` | Adapter nội bộ không phải component API | Đây là kết quả bình thường; bổ sung span riêng nếu có nhu cầu chi tiết |
-| Không có span cho `this.verifyRisk()` | Self-invocation đi qua `this` | Hiểu phạm vi interceptor; dùng instrumentation phù hợp nếu cần |
-| Ứng dụng xử lý tốt nhưng trace backend trống | Exporter/tracer/backend/sampling thiếu hoặc sai | Kiểm tra starter tracing, endpoint OTLP, logs, sampling và backend |
-| Event listener chạy nhưng trace tách rời | Thiếu async context propagation hoặc xử lý lại sau restart | Cấu hình propagation/correlation ID; xem cả trạng thái event |
-| Trace hiển thị nhưng không thấy cạnh trên module graph như dự đoán | Hai công cụ nhìn những khía cạnh khác nhau, hoặc module detection lệch | Đối chiếu API/package, mã nguồn, `verify()` và phiên bản ứng dụng |
+| Module `payment` is missing | Wrong root package for module detection or runtime config differs from tests | Check base package, detection strategy, and production source config |
+| `PaymentOperations` bean exists, but no module span | Bean not in exposed API, missing observability dependency, proxy not intercepting | Check package, named interface, dependencies, and call path |
+| Span exists for `PaymentOperations.charge`, none for `PaymentGatewayAdapter.charge` | Internal adapter is not an API component | Expected behavior; add separate instrumentation if fine-grained detail is needed |
+| No span for `this.verifyRisk()` | Self-invocation through `this` | Understand interceptor scope; use explicit instrumentation if needed |
+| Application handles requests fine, but trace backend is empty | Missing or misconfigured exporter/tracer/backend/sampling | Check tracing starter, OTLP endpoint, logs, sampling, and backend |
+| Event listener runs, but trace is detached | Missing async context propagation or reprocessed after restart | Configure propagation/correlation ID; inspect event status as well |
+| Trace appears, but expected edge is missing from module graph | The two tools inspect different aspects, or module detection diverges | Compare API/packages, source code, `verify()`, and application version |
 
-## 11. Bài tập thực hành: dự đoán component được instrument
+## 11. Practice Exercise: Predicting Instrumented Components
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the following structure:
 
 ```text
 com.acme.ticket
@@ -476,33 +476,33 @@ com.acme.ticket
     └── AnalyticsService.java           # @Service, public
 ```
 
-Trả lời các câu hỏi:
+Answer these questions:
 
-1. `BookingFacade`, `BookingResult`, `BookingValidator`, `NotificationOperations`, `EmailSender` và `AnalyticsService` có phải là component API có thể được instrument theo mặc định không?
-2. Nếu `BookingFacade` inject `NotificationOperations` và gọi qua Spring proxy, điều kiện nào cần thỏa mãn để thấy span `notification`?
-3. Nếu `NotificationOperations` tự gọi `this.sendEmail()`, có nên mặc nhiên thấy hai module entry span khác nhau cho hai method không?
-4. Nếu span `notification` không xuất hiện trong backend nhưng request có phản hồi đúng, nên kiểm tra những yếu tố nào trước?
-5. Việc tham chiếu `BookingResult` từ module `analytics` có tự tạo module entry span ở `booking` không?
+1. Are `BookingFacade`, `BookingResult`, `BookingValidator`, `NotificationOperations`, `EmailSender`, and `AnalyticsService` API components eligible for instrumentation by default?
+2. If `BookingFacade` injects `NotificationOperations` and calls it via the Spring proxy, what conditions must hold to see a `notification` span?
+3. If `NotificationOperations` calls `this.sendEmail()`, should you expect two separate module entry spans for the two methods by default?
+4. If the `notification` span does not appear in the backend yet the request returns the right response, which factors should you check first?
+5. Does referencing `BookingResult` from the `analytics` module automatically create a module entry span in `booking`?
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-- `BookingFacade` và `AnalyticsService` là Spring bean trong root API module; `NotificationOperations` là Spring bean trong named interface đã công bố nên có thể được instrument. `BookingResult` chỉ là kiểu dữ liệu. `BookingValidator` và `EmailSender` thuộc package internal, không phải API mặc định.
-- Muốn thấy span `notification`, cần instrumentation runtime, Spring-managed bean/proxy, lời gọi thực tế và tracer/exporter/backend lấy mẫu phù hợp.
-- Self-invocation thường không qua Spring AOP proxy, nên không mặc nhiên có module span riêng cho method tự gọi.
-- Kiểm tra package API, dependency observability, loại proxy/đường đi, sampler, exporter và backend.
-- Tham chiếu `BookingResult` là dependency kiểu dữ liệu, có thể xuất hiện `DEFAULT` trong module graph; bản thân nó không tạo module entry span.
+- `BookingFacade` and `AnalyticsService` are Spring beans in root module APIs; `NotificationOperations` is a Spring bean in an exposed named interface, so they can be instrumented. `BookingResult` is only a data type. `BookingValidator` and `EmailSender` belong to internal packages and are not part of the default API.
+- To see the `notification` span, you need runtime instrumentation, a Spring-managed bean/proxy, an actual invocation, and a properly configured/sampling tracer/exporter/backend.
+- Self-invocation normally bypasses the Spring AOP proxy, so no separate module span is created for the self-invoked method by default.
+- Check the API package, observability dependency, proxy type/call path, sampler, exporter, and backend.
+- Referencing `BookingResult` is a data-type dependency that may appear as `DEFAULT` in the module graph; by itself it does not create a module entry span.
 
-## 12. Tóm tắt kiến thức
+## 12. Summary
 
-Quy tắc cần nhớ là: **Spring Modulith instrument các Spring component thuộc API được application module công bố**, thông qua hạ tầng runtime và cơ chế interception phù hợp. Một bean nội bộ, một DTO công khai hoặc một lời gọi đi vòng qua proxy có thể không có module entry span. Ngay cả khi bean đã instrument, một trace chỉ xuất hiện trên dashboard khi method thực thi và hệ thống tracing/exporter/sampling hoạt động.
+The rule to remember is: **Spring Modulith instruments Spring components belonging to an application module's exposed API**, via its runtime infrastructure and appropriate interception mechanisms. An internal bean, a public DTO, or a call bypassing proxies may have no module entry span. Even when a bean is instrumented, a trace only appears on a dashboard when the method executes and the tracing/exporter/sampling pipeline is working.
 
-Vì vậy, khi muốn kiểm chứng kiến trúc mô-đun trong vận hành, hãy đọc **module graph** để hiểu quan hệ tĩnh, dùng **module entry spans** để thấy lời gọi đã xảy ra, **event metrics** để thấy hoạt động phát sự kiện và **context propagation** để duy trì hoặc liên hệ traces trong xử lý bất đồng bộ.
+Therefore, when verifying modular architecture in production, read the **module graph** to understand static relationships, use **module entry spans** to confirm calls occurred, **event metrics** to track event publication activity, and **context propagation** to maintain or correlate traces across asynchronous processing.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Modulith – Production-ready Features, Observing Application Modules](https://docs.spring.io/spring-modulith/reference/production-ready.html): điều kiện instrument Spring component thuộc API module, dependency observability và module entry tags.
-2. [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module API, package nội bộ, named interface, `@ApplicationModule` và phát hiện module.
-3. [Spring Modulith – `ModuleObservabilityBeanPostProcessor` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/support/ModuleObservabilityBeanPostProcessor.html): BeanPostProcessor trang trí component API bằng interceptor.
-4. [Spring Modulith – `ObservedModule` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ObservedModule.html): `exposes(...)`, `getObservedModuleType(...)` và nhận diện event listener invocation.
-5. [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, cấu hình exporter, sampling.
-6. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation và context propagation.
+1. [Spring Modulith – Production-ready Features, Observing Application Modules](https://docs.spring.io/spring-modulith/reference/production-ready.html): conditions for instrumenting module API Spring components, observability dependencies, and module entry tags.
+2. [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module APIs, internal packages, named interfaces, `@ApplicationModule`, and module detection.
+3. [Spring Modulith – `ModuleObservabilityBeanPostProcessor` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/support/ModuleObservabilityBeanPostProcessor.html): BeanPostProcessor that decorates API components with an interceptor.
+4. [Spring Modulith – `ObservedModule` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ObservedModule.html): `exposes(...)`, `getObservedModuleType(...)`, and identifying event listener invocations.
+5. [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, exporter configuration, sampling.
+6. [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation and context propagation.

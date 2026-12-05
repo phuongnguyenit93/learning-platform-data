@@ -1,67 +1,67 @@
-# Tạo scope, collection, chỉ mục và dữ liệu thử có thể tái lập trong Spring Data Couchbase
+# Creating Reproducible Scopes, Collections, Indexes, and Test Data in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **môi trường kiểm thử tái lập**, **schema tài nguyên tái lập** và **dữ liệu thử tái lập**.
-2. Khởi tạo Couchbase Server cô lập bằng Testcontainers, sau đó tạo đúng bucket, scope, collection và secondary index.
-3. Dùng `Bucket.collections()`, `CollectionSpec` và `QueryIndexManager` của Couchbase Java SDK để provision tài nguyên.
-4. Thiết kế **setup idempotent** mà không che lỗi quyền, lỗi kết nối hay sai định nghĩa index.
-5. Seed dữ liệu theo logical ID cố định và physical document key có namespace riêng; dùng `insert`, `upsert` hoặc repository `save` đúng mục đích.
-6. Chờ cluster, collection và index thực sự sẵn sàng, đồng thời giải quyết SQL++ scan consistency khi test read-after-write.
-7. Kiểm thử JSON mapping, CAS, TTL, dữ liệu legacy, cleanup và thực thi song song trong CI.
+1. Distinguish between a **reproducible test environment**, **reproducible resource schema**, and **reproducible test data**.
+2. Start an isolated Couchbase Server with Testcontainers, then provision the right bucket, scope, collection, and secondary indexes.
+3. Use `Bucket.collections()`, `CollectionSpec`, and `QueryIndexManager` from the Couchbase Java SDK to provision resources.
+4. Design **idempotent setup** without masking permission errors, connection errors, or incorrect index definitions.
+5. Seed data using fixed logical IDs and namespaced physical document keys; pick `insert`, `upsert`, or repository `save` appropriately.
+6. Wait until the cluster, collections, and indexes are genuinely ready, while handling SQL++ scan consistency for read-after-write tests.
+7. Test JSON mapping, CAS, TTL, legacy data, cleanup, and parallel execution in CI.
 
-Bài nằm trong chương **Kiểm thử** của module **SPRING_DATA_COUCHBASE**. Module hướng dẫn xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; thiết kế bucket/scope/collection, index, TTL, CAS, giao dịch và lựa chọn reactive API. Trong môi trường ấy, **tạo được một container chưa đủ để chứng minh tầng dữ liệu đã được chuẩn bị đúng**.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_COUCHBASE** module, which covers building a Couchbase data access layer with Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries, alongside bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs. In such a system, **merely starting a container is not enough to prove the data layer is properly prepared**.
 
-> **Nguyên tắc:** Bộ kiểm thử tái lập không phụ thuộc dữ liệu còn sót lại, không phụ thuộc thứ tự chạy JUnit, không truy cập cluster production và không giả định index sẵn sàng chỉ vì câu lệnh CREATE INDEX hoàn thành.
+> **Principle:** A reproducible test suite does not depend on leftover data, does not depend on JUnit execution order, never accesses a production cluster, and never assumes an index is ready merely because a `CREATE INDEX` command completed.
 
-## 1. Ba mức tái lập cần quản lý độc lập
+## 1. Three Reproducibility Levels to Manage Independently
 
-Một test có thể chạy PASS trên máy cá nhân nhưng FAIL ở CI vì:
+A test can pass on a personal laptop yet fail in CI because:
 
-- Máy cá nhân đã có scope/collection/index từ lần chạy trước.
-- CI dùng bucket mới nhưng script chưa tạo named collection.
-- Docker ánh xạ port khác, test hardcode `localhost`.
-- Secondary index đang build nên SQL++ chưa thấy document mới.
-- Một test khác đã sửa document fixture có key dùng chung.
-- Dữ liệu seed dùng `Instant.now()` khiến khoảng thời gian, phân trang hoặc thứ tự khác nhau.
+- The personal laptop still has a scope/collection/index from a previous run.
+- CI uses a fresh bucket, and the script never created the named collection.
+- Docker maps different ports, while the test hardcoded `localhost`.
+- A secondary index is still building, so SQL++ misses newly written documents.
+- Another test modified a shared fixture document key.
+- Seed data uses `Instant.now()`, causing ranges, pagination, or ordering to shift.
 
-Ba loại đầu vào phải được mô tả rõ:
+Three categories of inputs must be explicitly defined:
 
-| Lớp | Cần tái lập điều gì? | Ví dụ |
+| Layer | What Must Be Reproducible? | Example |
 | --- | --- | --- |
-| **Runtime** | Version Couchbase Server, KV/Query/Index Services, connection details, tài nguyên CI | `CouchbaseContainer` với image cố định |
-| **Schema** | Bucket, scope, collection, index keys, index condition, TTL settings nếu có | `shop_it.sales.orders` và `ix_orders_customer_status` |
-| **Dataset** | Document keys, JSON body, timestamps, status, expected result, cleanup | `draft-a`, `draft-b`, `confirmed-c` |
+| **Runtime** | Couchbase Server version, KV/Query/Index Services, connection details, CI resources | `CouchbaseContainer` with pinned image |
+| **Schema** | Bucket, scope, collection, index keys, index condition, TTL settings if any | `shop_it.sales.orders` and `ix_orders_customer_status` |
+| **Dataset** | Document keys, JSON bodies, timestamps, status, expected results, cleanup | `draft-a`, `draft-b`, `confirmed-c` |
 
 ~~~mermaid
 flowchart TB
     A["CouchbaseContainer + bucket"] --> B["SDK bootstrap"]
-    B --> C["Tạo scope và collection"]
-    C --> D["Tạo secondary index"]
-    D --> E["Chờ collection/index ready"]
-    E --> F["Seed dữ liệu theo fixture"]
+    B --> C["Create scope and collection"]
+    C --> D["Create secondary index"]
+    D --> E["Wait for collection/index ready"]
+    E --> F["Seed data from fixture"]
     F --> G["Repository / Template / SQL++ / CAS tests"]
-    G --> H["Cleanup theo key có chủ sở hữu"]
+    G --> H["Owned-key cleanup"]
 ~~~
 
-Thứ tự ở đây thể hiện **các điều kiện trước khi chạy assertion**. SDK bootstrap, Query Service và Index Service có thể khởi động bất đồng bộ; vì vậy phải đợi *điều kiện thực*, không chỉ ngủ một thời gian cố định.
+The ordering here represents **preconditions before assertions run**. SDK bootstrap, Query Service, and Index Service can start asynchronously; therefore wait for *actual readiness conditions*, not arbitrary fixed sleeps.
 
-### 1.1. Tái lập khác với tạo cùng một ID vật lý
+### 1.1. Reproducibility Is Different from Reusing the Same Physical ID
 
-Nếu hai CI jobs cùng chạy và đều seed document key `order::1` vào collection chung, chúng có thể ghi đè nhau. Vì thế:
+If two CI jobs run concurrently and both seed document key `order::1` into a shared collection, they can overwrite each other. Therefore:
 
-- **Logical fixture ID** như `draft-a` được giữ ổn định để dễ hiểu testcase.
-- **Physical document key** được ghép một `runId` duy nhất, ví dụ `it::<runId>::order::draft-a`.
-- Expected status/amount/timestamp vẫn cố định.
-- Cleanup chỉ xóa key của test/run đó.
+- Keep **logical fixture IDs** like `draft-a` stable so test cases stay easy to understand.
+- Prefix **physical document keys** with a unique `runId`, e.g., `it::<runId>::order::draft-a`.
+- Keep expected status/amounts/timestamps fixed.
+- Clean up only keys owned by that test/run.
 
-UUID **dùng làm namespace** không làm kết quả nghiệp vụ ngẫu nhiên. Ngược lại, ngẫu nhiên hóa status/price/date mà không lưu seed có thể khiến testcase khó tái hiện.
+Using a UUID **as a namespace** does not make business outcomes random. By contrast, randomizing status/price/dates without recording a seed makes test failures hard to reproduce.
 
-## 2. Mô hình tài nguyên xuyên suốt bài
+## 2. Resource Model Used Throughout the Lesson
 
-Ta dùng môi trường kiểm thử đơn hàng:
+We use an order testing environment:
 
 ~~~text
 Bucket:        shop_it
@@ -69,13 +69,13 @@ Scope:         sales
 Collection:    orders
 Index:         ix_orders_customer_status
 Index fields:  customer_id, status, created_at
-Document key:  it::<runId>::order::draft-a
+Document keys: it::<runId>::order::draft-a
                it::<runId>::order::draft-b
                it::<runId>::order::confirmed-c
                it::<runId>::order::other-d
 ~~~
 
-Dữ liệu body của Order ví dụ:
+Example Order body:
 
 ~~~json
 {
@@ -86,9 +86,9 @@ Dữ liệu body của Order ví dụ:
 }
 ~~~
 
-Một Spring Data document còn có thể lưu type hint `_class`. **Couchbase document key và CAS nằm ở metadata**, không mặc định thành body field `id` hoặc `version`.
+A Spring Data document may also store a `_class` type hint. **Couchbase document keys and CAS live in metadata**, not automatically as body fields `id` or `version`.
 
-### 2.1. Bộ fixture nghiệp vụ cố định
+### 2.1. Fixed Business Fixture Set
 
 | Logical ID | customer_id | status | amount_vnd | created_at |
 | --- | --- | --- | ---: | --- |
@@ -97,31 +97,31 @@ Một Spring Data document còn có thể lưu type hint `_class`. **Couchbase d
 | `confirmed-c` | `customer::u100` | CONFIRMED | 400000 | 2026-01-15T10:00:00Z |
 | `other-d` | `customer::u200` | DRAFT | 100000 | 2026-01-15T11:00:00Z |
 
-Nhờ đó, khi **chỉ xét đúng dataset thuộc test hiện tại**:
+Thus, when **scoped strictly to the current test's dataset**:
 
-- customer u100/status DRAFT có đúng hai Order.
-- customer u100/status CONFIRMED có một Order.
-- customer u200/status DRAFT có một Order.
-- `created_at` tăng từ `draft-a` tới `other-d`.
+- customer u100 / status DRAFT has exactly two Orders.
+- customer u100 / status CONFIRMED has one Order.
+- customer u200 / status DRAFT has one Order.
+- `created_at` increases from `draft-a` to `other-d`.
 
-Không assert `COUNT(*) = 4` cho toàn collection nếu nhiều suite cùng sử dụng tài nguyên. Phải lọc theo namespace, tạo collection riêng hoặc so sánh chính tập key đã seed.
+Do not assert `COUNT(*) = 4` across the entire collection if multiple suites share the resource. Filter by namespace, use a dedicated collection, or verify the exact seeded key set.
 
-## 3. Phiên bản dependency và Testcontainers
+## 3. Dependency Versions and Testcontainers
 
-Ví dụ Java dưới đây chủ yếu dành cho **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x, Couchbase Java SDK 3.x**. Khi dùng phiên bản mới hơn, đối chiếu đúng tọa độ dependency và API.
+Java examples below primarily target **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x, and Couchbase Java SDK 3.x**. For newer versions, check the matching dependency coordinates and APIs.
 
-| Thành phần | Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
+| Component | Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
 | --- | --- | --- |
-| Data starter | `spring-boot-starter-data-couchbase` | Starter tương ứng |
-| Boot test | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` hoặc module test tương ứng |
+| Data starter | `spring-boot-starter-data-couchbase` | Corresponding starter |
+| Boot test | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` or matching test module |
 | Boot Testcontainers | `spring-boot-testcontainers` | `spring-boot-testcontainers` |
 | Couchbase container | `org.testcontainers:couchbase` | `org.testcontainers:testcontainers-couchbase` |
 | JUnit integration | `org.testcontainers:junit-jupiter` | `org.testcontainers:testcontainers-junit-jupiter` |
 | `@DataCouchbaseTest` import | `org.springframework.boot.test.autoconfigure.data.couchbase.DataCouchbaseTest` | `org.springframework.boot.data.couchbase.test.autoconfigure.DataCouchbaseTest` |
 
 ~~~groovy
-// Gradle cho Boot 3.x / Testcontainers 1.x.
-// Sử dụng BOM và các phiên bản được dự án kiểm chứng.
+// Gradle for Boot 3.x / Testcontainers 1.x.
+// Use a BOM and versions verified by your project.
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-couchbase'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -132,9 +132,9 @@ dependencies {
 }
 ~~~
 
-**Không trộn modules Testcontainers 1.x/2.x.** Đừng dùng image `latest` cho bộ kiểm thử hồi quy quan trọng: image có thể đổi phiên bản giữa hai lần chạy.
+**Do not mix Testcontainers 1.x and 2.x modules.** Never use the `latest` image tag for critical regression suites: the underlying image can change between runs.
 
-### 3.1. Cấu hình một CouchbaseContainer có đủ KV/Query/Index
+### 3.1. Configuring a CouchbaseContainer with KV/Query/Index
 
 ~~~java
 import org.testcontainers.couchbase.BucketDefinition;
@@ -151,19 +151,19 @@ CouchbaseContainer couchbase = new CouchbaseContainer(
     .withBucket(new BucketDefinition("shop_it"));
 ~~~
 
-Tag Server `community-7.2.5` chỉ là **phiên bản minh họa được pin**; môi trường thực cần chọn image nằm trong ma trận hỗ trợ SDK/Server.
+The Server tag `community-7.2.5` is simply a **pinned illustrative version**; real projects should pick an image within the SDK/Server support matrix.
 
-| Service | Nhiệm vụ |
+| Service | Responsibility |
 | --- | --- |
 | **KV** | `get`, `insert`, `replace`, repository `findById` / `save` |
-| **QUERY** | SQL++ và các derived queries |
-| **INDEX** | Secondary index cho query theo field |
+| **QUERY** | SQL++ and derived queries |
+| **INDEX** | Secondary indexes for attribute queries |
 
-`withBucket` tạo bucket `shop_it`. Nó **không** tạo scope `sales`, collection `orders`, index hay dữ liệu thử. Một container đơn node đủ cho nhiều phép kiểm tra KV/CAS/index, nhưng không phải bằng chứng failover hoặc quorum durability của cluster nhiều node.
+`withBucket` creates bucket `shop_it`. It **does not** create scope `sales`, collection `orders`, indexes, or test data. A single-node container suffices for many KV/CAS/index checks, but is not proof of multi-node failover or quorum durability.
 
-## 4. Tách vòng đời hạ tầng, schema và dữ liệu
+## 4. Separating Infrastructure, Schema, and Data Lifecycles
 
-Gợi ý cấu trúc logic:
+Suggested logical layering:
 
 ~~~text
 CouchbaseContainerFixture
@@ -178,19 +178,19 @@ OrderDataFixture
 OrderRepositoryIT / OrderQueryIT / OrderCasIT
 ~~~
 
-| Công việc | Thời điểm thích hợp | Chủ sở hữu |
+| Task | Appropriate Timing | Owner |
 | --- | --- | --- |
-| Start container | Một lần/class hoặc suite | Testcontainers/JUnit |
-| Create bucket | Một lần/container | `BucketDefinition` |
-| Create scope/collection | Một lần/keyspace | Resource fixture |
-| Create index / wait ONLINE | Một lần/index definition | Resource fixture |
-| Seed document | Theo từng test hoặc suite cô lập | Data fixture |
-| Cleanup document | Sau test sở hữu | Data fixture |
-| Drop scope/index | Sau cùng, chỉ với tài nguyên độc quyền | Resource fixture |
+| Start container | Once per class or suite | Testcontainers/JUnit |
+| Create bucket | Once per container | `BucketDefinition` |
+| Create scope/collection | Once per keyspace | Resource fixture |
+| Create index / wait ONLINE | Once per index definition | Resource fixture |
+| Seed documents | Per test or isolated suite | Data fixture |
+| Clean up documents | After owning test finishes | Data fixture |
+| Drop scope/index | At the end, only for exclusive resources | Resource fixture |
 
-Không dùng `CREATE INDEX` ở mọi `@BeforeEach` nếu index không thay đổi. Ngược lại, đừng seed một Order dùng chung rồi để nhiều test đồng thời chỉnh sửa trạng thái của nó.
+Avoid running `CREATE INDEX` in every `@BeforeEach` if the index definition does not change. Conversely, never seed a shared Order and let multiple tests mutate its state concurrently.
 
-### 4.1. Spring Boot connection details không tạo schema
+### 4.1. Spring Boot Connection Details Do Not Create Schemas
 
 ~~~java
 import org.springframework.boot.test.autoconfigure.data.couchbase.DataCouchbaseTest;
@@ -218,9 +218,9 @@ class OrderRepositoryIT {
 }
 ~~~
 
-`@DataCouchbaseTest` là test slice; **nó không tự chạy Couchbase Server**. `@ServiceConnection` cấp endpoint/credentials từ container cho auto-configuration, không tự tạo schema/index. Bucket name phải được chọn tường minh.
+`@DataCouchbaseTest` is a test slice; **it does not start Couchbase Server itself**. `@ServiceConnection` passes container endpoints/credentials to auto-configuration without creating schemas or indexes. The bucket name must be set explicitly.
 
-Nếu ứng dụng dùng kết nối tự quản lý, thay `@ServiceConnection` bằng `@DynamicPropertySource`:
+If the application uses self-managed properties, replace `@ServiceConnection` with `@DynamicPropertySource`:
 
 ~~~java
 import org.springframework.test.context.DynamicPropertySource;
@@ -239,11 +239,11 @@ static void connection(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Đây là **hai cách thay thế**, không cần khai báo trùng cả hai cho cùng connection string. Không hardcode `localhost:8091` vì Testcontainers map cổng động và 8091 không phải cấu hình SDK tương đương `getConnectionString()`.
+These are **two alternatives**, so never declare both redundantly for the same connection string. Never hardcode `localhost:8091` because Testcontainers assigns dynamic mapped ports and 8091 is not an SDK connection string equivalent to `getConnectionString()`.
 
-## 5. Tạo scope và collection bằng Couchbase Java SDK
+## 5. Creating Scopes and Collections with the Couchbase Java SDK
 
-Lấy manager từ đúng bucket:
+Obtain the manager from the target bucket:
 
 ~~~java
 import com.couchbase.client.core.error.ScopeExistsException;
@@ -256,7 +256,7 @@ var manager = bucket.collections();
 try {
     manager.createScope("sales");
 } catch (ScopeExistsException alreadyExists) {
-    // Setup có thể gọi lại.
+    // Setup can safely be called again.
 }
 
 CollectionSpec spec = CollectionSpec.create("orders", "sales");
@@ -264,50 +264,50 @@ CollectionSpec spec = CollectionSpec.create("orders", "sales");
 try {
     manager.createCollection(spec);
 } catch (CollectionExistsException alreadyExists) {
-    // Collection đã tồn tại.
+    // Collection already exists.
 }
 ~~~
 
-`CollectionSpec.create(collectionName, scopeName)` là cách được tài liệu Java SDK 3.x mô tả; phiên bản SDK mới có thể hỗ trợ overload nhận tên trực tiếp. Hãy sử dụng API có trong dependency thực tế.
+`CollectionSpec.create(collectionName, scopeName)` is documented in the Java SDK 3.x guide; newer SDK versions may also support overloads taking names directly. Use the API provided by your actual dependency.
 
-### 5.1. Vì sao chỉ bắt lỗi AlreadyExists?
+### 5.1. Why Catch Only AlreadyExists Exceptions?
 
-Đây là anti-pattern:
+This is an anti-pattern:
 
 ~~~java
 try {
     manager.createScope("sales");
     manager.createCollection(spec);
 } catch (RuntimeException ignored) {
-    // SAI: nuốt mất lỗi credentials, network, quota, wrong bucket.
+    // WRONG: swallows credential, network, quota, and wrong-bucket errors.
 }
 ~~~
 
-Chỉ những lỗi `ScopeExistsException` và `CollectionExistsException` đã dự kiến mới được xử lý như “idempotent”. Nếu bucket sai, thiếu quyền `Manage Scopes` hoặc timeout, setup phải báo lỗi **đúng tầng**, không tiếp tục để test query báo `No index available` mơ hồ.
+Only expected `ScopeExistsException` and `CollectionExistsException` should be treated as “idempotent”. If the bucket is wrong, `Manage Scopes` permission is missing, or a timeout occurs, setup must fail **at the right layer** rather than letting downstream query tests fail vaguely with `No index available`.
 
-### 5.2. Idempotent chưa chứng minh cấu hình đúng
+### 5.2. Idempotency Does Not Prove Configuration Matches
 
-Scope cùng tên có thể chứa collection với retention/maxTTL khác dự kiến. Nếu test dựa vào expiry, phải kiểm tra **collection settings** chứ không chỉ sự tồn tại.
+An existing scope with the same name may contain a collection with a different retention or `maxTTL` than expected. If tests rely on expiry, inspect **collection settings**, not just existence.
 
-Tương tự, index `ix_orders_customer_status` cùng tên nhưng đã đổi field keys là **schema drift**. Không vì `ignoreIfExists(true)` mà bỏ qua định nghĩa hiện hữu.
+Similarly, an index named `ix_orders_customer_status` whose key fields have changed is **schema drift**. Do not let `ignoreIfExists(true)` mask an outdated definition.
 
-### 5.3. Những tài nguyên không nên tạo lại mỗi test
+### 5.3. Resources Not Worth Recreating Per Test
 
-| Tài nguyên | Có thể chia sẻ giữa methods? | Điều kiện |
+| Resource | Shareable Across Methods? | Condition |
 | --- | --- | --- |
-| Bucket/scope/collection | Có | Không drop khi test khác đang chạy |
-| Secondary index | Có | Định nghĩa được xác nhận, không thay đổi khi test |
-| Immutable seed dataset | Có điều kiện | Không có test nào sửa/xóa |
-| Order mutable, TTL document | Không nên | Mỗi test một key riêng |
-| Cluster context | Có | Container lifecycle tương thích Spring context cache |
+| Bucket/scope/collection | Yes | Never drop while another test is running |
+| Secondary indexes | Yes | Definition verified and unchanged during tests |
+| Immutable seed dataset | Conditionally | No test modifies or deletes it |
+| Mutable Orders, TTL documents | No | Dedicated key per test |
+| Cluster context | Yes | Container lifecycle aligns with Spring context cache |
 
-Tránh tạo một scope cho mỗi method nếu chỉ cần vài document: DDL/index build rất tốn tài nguyên so với giá trị isolation đạt được.
+Avoid creating a brand-new scope per test method when only a few documents are needed: DDL and index builds are expensive relative to the isolation gained.
 
-## 6. Thời điểm provision so với @BeforeAll
+## 6. Provisioning Timing vs @BeforeAll
 
-Các bean Spring Data có thể được tạo khi test context load. `@BeforeAll` trong JUnit **không luôn diễn ra trước toàn bộ quá trình Spring bean initialization**.
+Spring Data beans may initialize when the test context loads. JUnit's `@BeforeAll` **does not always execute before all Spring bean initialization**.
 
-Nếu context chỉ khởi tạo repository/template và không chạy query trong startup, thường có thể:
+If the context only creates repositories/templates without running queries during startup, you can typically write:
 
 ~~~java
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -326,13 +326,13 @@ class OrderRepositoryIT {
 }
 ~~~
 
-Nhưng nếu app có `@PostConstruct`, startup validator hoặc configuration bean dùng collection ngay khi khởi tạo, `@BeforeAll` là **quá muộn**. Khi đó cần fixture/initializer chạy **trước bean có I/O**, hoặc khởi động container, provision schema rồi mới tạo application context theo kiến trúc test thích hợp.
+However, if the app has `@PostConstruct` hooks, startup validators, or config beans touching collections during initialization, `@BeforeAll` runs **too late**. In that case, run provisioning in a fixture/initializer **before I/O-performing beans start**, or bootstrap the container and schema before creating the application context under your test architecture.
 
-Không sửa test bằng cách thêm `Thread.sleep(10000)` vào `@BeforeAll` mà vẫn không provision tài nguyên đúng.
+Never fix startup timing by adding `Thread.sleep(10000)` to `@BeforeAll` while still failing to provision resources properly.
 
-## 7. Chờ collection usable bằng KV probe có deadline
+## 7. Waiting Until a Collection Is Usable via Deadline-Bounded KV Probe
 
-`cluster.waitUntilReady` và `bucket.waitUntilReady` bảo đảm mức bootstrap được SDK kiểm tra, **không bảo đảm named collection vừa tạo đã được mọi thành phần nhìn thấy**. Sau `createCollection`, hãy kiểm tra đường KV thực.
+`cluster.waitUntilReady` and `bucket.waitUntilReady` check SDK-level bootstrap, **not that a newly created named collection is visible everywhere**. After `createCollection`, probe a real KV operation:
 
 ~~~java
 import java.time.Duration;
@@ -347,43 +347,43 @@ Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
 
 while (true) {
     try {
-        // Key probe không cần tồn tại: request tới collection phải hợp lệ.
+        // Probe key does not need to exist: the request to the collection must succeed.
         collection.exists("it::readiness::never-created");
         break;
     } catch (CollectionNotFoundException notReady) {
         if (Instant.now().isAfter(deadline)) {
             throw new IllegalStateException(
-                "Collection sales.orders chưa usable", notReady);
+                "Collection sales.orders is not usable yet", notReady);
         }
         try {
             Thread.sleep(200);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
-                "Bị ngắt trong khi đợi collection", interrupted);
+                "Interrupted while waiting for collection", interrupted);
         }
     }
 }
 ~~~
 
-`Thread.sleep(200)` ở đây chỉ là **khoảng cách giữa hai lần thử có điều kiện**, không phải một lần sleep cứng rồi coi tài nguyên đã sẵn sàng. Nếu nhận authentication failure, thiếu quyền, bucket không tồn tại hoặc network cấu hình sai, không retry vô hạn như với lỗi collection manifest chưa lan truyền.
+`Thread.sleep(200)` here is merely the **backoff interval between conditional probes**, not a blind sleep assuming readiness. On authentication failures, missing permissions, non-existent buckets, or network misconfigurations, do not retry like transient manifest propagation.
 
-### 7.1. Mỗi bước readiness có timeout riêng
+### 7.1. Give Each Readiness Step Its Own Timeout
 
-| Bước | Ví dụ timeout | Điều kiện dừng |
+| Step | Sample Timeout | Stop Condition |
 | --- | --- | --- |
-| Container start | Theo image/CI | Module startup hoàn thành |
-| Cluster wait | 60 giây | SDK service readiness |
-| Bucket wait | 60 giây | Bucket/KV sockets |
-| Collection probe | 30 giây | Request KV tới named collection thành công |
-| Index watch | 90 giây | Secondary index ONLINE |
-| Query operation | Theo test SLO | SQL++ trả về theo consistency yêu cầu |
+| Container start | Per image/CI | Module startup completes |
+| Cluster wait | 60 seconds | SDK service readiness |
+| Bucket wait | 60 seconds | Bucket/KV sockets ready |
+| Collection probe | 30 seconds | KV request to named collection succeeds |
+| Index watch | 90 seconds | Secondary index ONLINE |
+| Query operation | Per test SLO | SQL++ returns under requested consistency |
 
-Các thời gian trên là **giá trị minh họa**, không phải SLA mặc định của Couchbase. Hãy log bước nào timeout và nguyên nhân thực, thay vì chỉ báo `Couchbase unavailable`.
+These durations are **illustrative values**, not default Couchbase SLAs. Log which step timed out and the underlying cause instead of reporting a generic `Couchbase unavailable`.
 
-## 8. Tạo secondary index theo truy vấn sẽ kiểm thử
+## 8. Creating Secondary Indexes Matching the Tested Queries
 
-Ví dụ truy vấn theo `customer_id` và `status`:
+Example query filtering on `customer_id` and `status`:
 
 ~~~sql
 SELECT META(o).id AS orderKey,
@@ -396,7 +396,7 @@ WHERE o.customer_id = $customerId
 ORDER BY o.created_at, META(o).id;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_status
@@ -407,9 +407,9 @@ ON `shop_it`.`sales`.`orders`(
 );
 ~~~
 
-Index composite này phù hợp phần filter, có thể giúp sort theo thời gian. **Hãy chạy `EXPLAIN`** để xác minh Query Service chọn index phù hợp, đặc biệt nếu query Spring Data có thêm predicate `_class` hoặc sort theo `META(o).id`.
+This composite index aligns with the filter and can assist time ordering. **Run `EXPLAIN`** to verify Query Service picks the right index, especially if Spring Data queries add a `_class` predicate or sort by `META(o).id`.
 
-### 8.1. Tạo secondary index bằng Java SDK
+### 8.1. Creating Secondary Indexes with the Java SDK
 
 ~~~java
 import java.util.List;
@@ -428,11 +428,11 @@ indexes.createIndex(
 );
 ~~~
 
-Tài liệu Java SDK 3.x mô tả API trên; trong SDK mới hơn, `scopeName` và `collectionName` thuộc cluster-level `QueryIndexManager` có thể được đánh dấu deprecated vì đã có `collection.queryIndexes()`. Hãy ưu tiên API theo collection khi dependency hiện tại hỗ trợ, không kết hợp tùy tiện hai API khác thế hệ.
+Java SDK 3.x documentation shows this API; in newer SDKs, `scopeName` and `collectionName` on cluster-level `QueryIndexManager` may be deprecated in favor of `collection.queryIndexes()`. Prefer the collection-level API when supported by your dependency, without mixing incompatible generations.
 
-**`ignoreIfExists(true)` chỉ xử lý trùng tên.** Nếu index cùng tên nhưng keys khác, lệnh vẫn có thể bỏ qua mà test query/optimizer sai. Với fixture trên cluster chia sẻ, cần kiểm tra metadata definition và fail nếu index drift.
+**`ignoreIfExists(true)` only handles name collisions.** If an index has the same name but different keys, the call can silently skip while queries/optimizer behave wrongly. In fixtures against shared clusters, inspect metadata definitions and fail on index drift.
 
-### 8.2. Chờ index ONLINE
+### 8.2. Waiting for Index ONLINE
 
 ~~~java
 import java.time.Duration;
@@ -449,21 +449,21 @@ indexes.watchIndexes(
 );
 ~~~
 
-`watchIndexes` **không tự tạo index**, nó đợi index đã được tạo ONLINE hoặc timeout. Nếu setup có `deferred(true)`, phải gọi `buildDeferredIndexes` đúng keyspace trước khi đợi.
+`watchIndexes` **does not create indexes**; it waits until already-created indexes are ONLINE or times out. If setup uses `deferred(true)`, invoke `buildDeferredIndexes` on that keyspace before waiting.
 
-### 8.3. Kiểm tra schema drift
+### 8.3. Detecting Schema Drift
 
-| Điều kiện | `ignoreIfExists` có kiểm chứng? | Kiểm tra riêng cần có |
+| Condition | Checked by `ignoreIfExists`? | Explicit Check Needed |
 | --- | --- | --- |
-| Index có tên đúng | Có thể | Tên và keyspace |
-| Đúng index keys | Không | `getAllIndexes` hoặc `system:indexes` |
-| Đúng thứ tự keys | Không | Compare normalized expressions |
-| Đúng filter/condition | Không | Partial index condition |
-| Đúng scope/collection | Không đầy đủ | Bucket/scope/keyspace metadata |
-| Index ONLINE | Không | `watchIndexes` |
-| Query dùng index | Không | `EXPLAIN` và test SQL++ thực |
+| Index has right name | Potentially | Name and keyspace |
+| Right index keys | No | `getAllIndexes` or `system:indexes` |
+| Right key order | No | Compare normalized expressions |
+| Right filter/condition | No | Partial index condition |
+| Right scope/collection | Partially | Bucket/scope/keyspace metadata |
+| Index ONLINE | No | `watchIndexes` |
+| Query uses the index | No | `EXPLAIN` and real SQL++ tests |
 
-SQL++ kiểm kê minh họa:
+Illustrative inventory SQL++ query:
 
 ~~~sql
 SELECT name, bucket_id, scope_id, keyspace_id,
@@ -474,22 +474,22 @@ WHERE bucket_id = "shop_it"
   AND keyspace_id = "orders";
 ~~~
 
-Tên/trường metadata của `system:indexes` có thể thay đổi theo Server version. Nếu so sánh `index_key`, cần chuẩn hóa biểu thức; Server có thể đưa thêm dấu ngoặc hoặc backticks mà semantics không đổi.
+`system:indexes` metadata fields can vary across Server versions. When comparing `index_key`, normalize expressions because the Server may add parentheses or backticks without changing semantics.
 
-Không tạo primary index `#primary` chỉ để cho query chạy: điều đó dễ che lỗi thiếu secondary index production, đồng thời có thể gây scan lớn.
+Never create a `#primary` index just to make tests pass: doing so hides missing production secondary indexes and risks full scans.
 
-## 9. Fixture dữ liệu: logical ID ổn định, physical key riêng
+## 9. Data Fixtures: Stable Logical IDs, Isolated Physical Keys
 
-Bộ dữ liệu kỳ vọng:
+Expected dataset:
 
-| ID logic | Customer | Status | Amount | created_at |
+| Logical ID | Customer | Status | Amount | created_at |
 | --- | --- | --- | ---: | --- |
 | `draft-a` | u100 | DRAFT | 150000 | 2026-01-15T08:00:00Z |
 | `draft-b` | u100 | DRAFT | 250000 | 2026-01-15T09:00:00Z |
 | `confirmed-c` | u100 | CONFIRMED | 400000 | 2026-01-15T10:00:00Z |
 | `other-d` | u200 | DRAFT | 100000 | 2026-01-15T11:00:00Z |
 
-Các giá trị trên được **cố định**. Chỉ namespace ID dùng UUID để tránh va chạm:
+These values are **fixed**. Only the namespace ID uses a UUID to avoid collisions:
 
 ~~~java
 String runId = java.util.UUID.randomUUID().toString();
@@ -497,11 +497,11 @@ String prefix = "it::" + runId + "::order::";
 String key = prefix + "draft-a";
 ~~~
 
-Có thể thêm `created_at` cố định dưới dạng chuỗi ISO-8601 UTC để test sort không phụ thuộc timezone hệ điều hành. Khi production dùng `Instant`, kiểm thử riêng converter thời gian.
+You can store fixed `created_at` values as ISO-8601 UTC strings so sorting tests do not depend on OS timezones. When production uses `Instant`, test the time converter separately.
 
-**Không dùng `Instant.now()` để tạo fixture nếu assertion giả định ranh giới thời gian cố định.** Clock giả hữu ích cho business-time unit tests nhưng không tua nhanh TTL trên Couchbase Server.
+**Never use `Instant.now()` in fixtures when assertions assume fixed time boundaries.** Fake clocks help business-time unit tests, not speeding up Couchbase Server TTL.
 
-## 10. Entity mẫu: Spring Data mapping và named collection
+## 10. Sample Entity: Spring Data Mapping and Named Collection
 
 ~~~java
 package com.example.shop.sales;
@@ -545,7 +545,7 @@ public class OrderDocument {
                 || status == null || status.isBlank()
                 || amountVnd < 0
                 || createdAt == null || createdAt.isBlank()) {
-            throw new IllegalArgumentException("Order không hợp lệ");
+            throw new IllegalArgumentException("Invalid Order");
         }
         this.id = id;
         this.customerId = customerId;
@@ -563,14 +563,14 @@ public class OrderDocument {
 
     public void confirm() {
         if (!"DRAFT".equals(status)) {
-            throw new IllegalStateException("Chỉ xác nhận đơn DRAFT");
+            throw new IllegalStateException("Can only confirm DRAFT orders");
         }
         status = "CONFIRMED";
     }
 }
 ~~~
 
-`@Id` sử dụng document key Couchbase; `@Version` dùng CAS metadata; `@Field` mô tả tên field JSON. **Không nhầm CAS với schema version** và không suy rằng body phải có `id` hay `cas`.
+`@Id` binds to the Couchbase document key; `@Version` uses CAS metadata; `@Field` specifies JSON field names. **Never confuse CAS with schema version**, and never assume the body must contain `id` or `cas`.
 
 Repository:
 
@@ -588,11 +588,11 @@ public interface OrderRepository
 }
 ~~~
 
-`findById` thường dùng KV, không cần secondary index. `findByCustomerIdAndStatus` thường phát SQL++ theo mapping metadata và cần index.
+`findById` normally uses KV without a secondary index. `findByCustomerIdAndStatus` typically emits SQL++ using mapping metadata and needs an index.
 
-## 11. Seed bằng Spring Data repository
+## 11. Seeding via Spring Data Repository
 
-Một factory tạo dataset từ namespace của **test hiện tại**:
+A factory generating the dataset under the **current test's** namespace:
 
 ~~~java
 import java.util.List;
@@ -618,7 +618,7 @@ public static List<OrderDocument> sampleOrders(String prefix) {
 }
 ~~~
 
-Seed có kiểm soát:
+Controlled seeding:
 
 ~~~java
 String prefix = "it::" + UUID.randomUUID() + "::order::";
@@ -628,37 +628,37 @@ List<OrderDocument> fixtures = sampleOrders(prefix);
 fixtures.forEach(repository::save);
 ~~~
 
-Dùng repository ghi fixture có ưu điểm: type hints/converter do Spring Data cung cấp **giống đường ghi production**, nên derived query của repository có cơ sở đọc được. Tuy nhiên, nó **không phải bằng chứng độc lập** rằng JSON field name đúng. Nếu cả writer và reader đều ánh xạ `amount_vnd` sai thành `amount_vd`, round-trip có thể vẫn PASS; cần SDK đọc raw JSON.
+Seeding through the repository has an advantage: Spring Data supplies type hints and converters **matching the production write path**, so repository derived queries can materialize documents. However, it is **not independent proof** that JSON field names are accurate. If both writer and reader mis-map `amount_vnd` to `amount_vd`, round-trips still PASS; inspect raw JSON with the SDK.
 
-### 11.1. Type hint khi seeding qua SDK
+### 11.1. Type Hints When Seeding via SDK
 
-Spring Data Couchbase có thể ghi `_class` hoặc type alias. Một repository query generated có thể bổ sung predicate theo type metadata.
+Spring Data Couchbase may write `_class` or a type alias. Generated repository queries may append a type-metadata predicate.
 
-Nếu seed SDK raw JSON không có `_class`:
+If the SDK seeds raw JSON without `_class`:
 
 ~~~json
 {"customer_id":"customer::u100","status":"DRAFT","amount_vnd":150000}
 ~~~
 
-thì **SQL++ query thuần theo body** có thể trả document, nhưng derived query của Spring Data có thể không trả, tùy mapping/type filter. Đó là lý do phải chọn fixture theo **đường code thực sự cần xác minh**:
+then a **raw body SQL++ query** may return the document while a Spring Data derived query might not, depending on mapping/type filters. Match your fixture to the **exact code path under verification**:
 
-- Repository query → seed bằng repository hoặc raw JSON có type metadata hợp lệ.
-- Legacy reader → seed raw JSON theo schema cũ, kiểm tra mapping compatibility riêng.
-- SQL++ đọc body → có thể seed raw JSON không có type hint, nếu đó là hợp đồng cần test.
+- Repository queries → seed via repository or raw JSON carrying valid type metadata.
+- Legacy readers → seed raw JSON under the old schema and test mapping compatibility separately.
+- Body-level SQL++ → raw JSON without type hints is fine if that matches the contract under test.
 
-### 11.2. Insert-only so với upsert
+### 11.2. Insert-Only vs Upsert
 
-| Thao tác | Semantics | Khi dùng trong fixture |
+| Operation | Semantics | When to Use in Fixtures |
 | --- | --- | --- |
-| SDK `insert` | Chỉ tạo mới; lỗi nếu key đã tồn tại | Test duplicate, seeding per-test key |
-| SDK `upsert` | Tạo hoặc thay toàn body | Reset state trong collection sở hữu độc quyền |
-| SDK `replace` | Thay document phải tồn tại, có thể dùng CAS | Kiểm thử update/conflict |
-| Repository `save` | Theo semantics Spring Data entity/version | Test mapping/repository workflow |
-| SDK `remove` | Xóa theo key, có thể có CAS | Cleanup key đã theo dõi |
+| SDK `insert` | Create only; errors if key already exists | Testing duplicates, seeding per-test keys |
+| SDK `upsert` | Create or replace entire body | Resetting state in an exclusively owned collection |
+| SDK `replace` | Replace an existing document; supports CAS | Testing updates/conflicts |
+| Repository `save` | Follows Spring Data entity/version semantics | Testing mapping/repository workflows |
+| SDK `remove` | Delete by key; supports CAS | Cleaning up tracked keys |
 
-Nếu `upsert` một key dùng chung mỗi test, việc ghi đè có thể **che dữ liệu sót**, thay CAS và TTL. Với namespace riêng, `insert` thường giúp phát hiện key collision rõ hơn. Nếu test yêu cầu seed lại **cùng physical key**, quy tắc reset phải được công bố và dataset phải độc quyền.
+Using `upsert` on a shared key across tests can **mask leftover data**, altering CAS and TTL. With isolated namespaces, `insert` surfaces key collisions clearly. If a test truly requires re-seeding the **same physical key**, document the reset rule and ensure exclusive dataset ownership.
 
-## 12. Seed SDK raw JSON để kiểm tra reader legacy
+## 12. Seeding Raw JSON via SDK to Test Legacy Readers
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -678,7 +678,7 @@ collection.insert(key,
         .put("created_at", "2026-01-15T07:00:00Z"));
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 OrderDocument loaded = repository.findById(key).orElseThrow();
@@ -687,11 +687,11 @@ assertEquals("customer::u100", loaded.getCustomerId());
 assertEquals(50000L, loaded.getAmountVnd());
 ~~~
 
-Ví dụ này chỉ áp dụng khi mapping config thực tế chấp nhận raw JSON không có type hint. Với polymorphic entity hoặc resolver phụ thuộc `_class`, phải chuẩn bị fixture theo hợp đồng (hoặc assert lỗi có chủ đích).
+This example applies only when the active mapping config accepts raw JSON without a type hint. For polymorphic entities or resolvers depending on `_class`, supply contract-compliant fixtures (or assert the intentional error).
 
-### 12.1. Kiểm thử MISSING, NULL và giá trị zero
+### 12.1. Testing MISSING, NULL, and Zero
 
-Ba body dưới đây không tương đương trong SQL++:
+These three JSON bodies are not equivalent in SQL++:
 
 ~~~json
 {}
@@ -705,17 +705,17 @@ Ba body dưới đây không tương đương trong SQL++:
 {"discount": 0}
 ~~~
 
-| SQL++ predicate | MISSING | NULL | 0 |
+| SQL++ Predicate | MISSING | NULL | 0 |
 | --- | :---: | :---: | :---: |
 | `discount IS MISSING` | TRUE | FALSE | FALSE |
 | `discount IS NULL` | FALSE | TRUE | FALSE |
 | `discount IS VALUED` | FALSE | FALSE | TRUE |
 
-Nếu domain phân biệt “chưa có” với “có nhưng null”, cần seed cả hai dạng và kiểm chứng qua SDK raw JSON hoặc mapper/converter giữ field presence. Java `Long discount` nullable thường **không giữ đủ** thông tin khác nhau giữa hai trạng thái ấy.
+If the domain distinguishes “absent” from “present and null”, seed both forms and verify via raw SDK JSON or a mapper/converter preserving field presence. A nullable Java `Long discount` generally **cannot preserve** the distinction between those two states.
 
-## 13. Đối chiếu Spring Data với SDK raw JSON
+## 13. Verifying Spring Data Writes Against SDK Raw JSON
 
-Sau khi repository lưu entity:
+After the repository saves an entity:
 
 ~~~java
 OrderDocument saved = repository.save(
@@ -739,11 +739,11 @@ assertFalse(body.containsKey("id"));
 assertNotEquals(0L, result.cas());
 ~~~
 
-Kiểm tra này bắt lỗi `@Field` dù cả writer và reader Spring Data đều dùng cùng một tên sai. `id` và CAS đến từ metadata, **không phải JSON body**. Nếu dự án có custom converter chủ động ghi ID vào body, điều kiện `containsKey("id")` phải đổi theo hợp đồng thật.
+This catches `@Field` bugs even when both writer and reader in Spring Data share the same wrong name. `id` and CAS come from metadata, **not the JSON body**. If your project uses a custom converter that intentionally writes `id` into the body, update `containsKey("id")` to match that contract.
 
-### 13.1. Test CouchbaseTemplate đúng đường production
+### 13.1. Test CouchbaseTemplate Along the Production Path
 
-Nếu production code dùng `CouchbaseTemplate`, test repository không thay thế được:
+If production code uses `CouchbaseTemplate`, repository tests cannot substitute for it:
 
 ~~~java
 @Autowired CouchbaseTemplate template;
@@ -754,13 +754,13 @@ OrderDocument loaded =
 assertEquals("customer::u100", loaded.getCustomerId());
 ~~~
 
-Tùy phiên bản Spring Data, fluent API có thể thay đổi. Nếu code sản phẩm override `scope/collection` trên template, test cần dùng chính override đó; không dùng default collection rồi kết luận đã kiểm tra `sales.orders`.
+Fluent API details may vary across Spring Data versions. If production overrides `scope/collection` on the template, test that exact override rather than using the default collection and claiming `sales.orders` was verified.
 
-## 14. Query test phải xác minh đúng dataset và consistency
+## 14. Query Tests Must Verify the Right Dataset and Consistency
 
-SQL++ truy vấn theo field thường dùng secondary index, có thể chưa thấy ngay mutation vừa ghi ở chế độ scan consistency mặc định. **Index ONLINE khác với index đã bắt kịp dữ liệu của request hiện tại.**
+SQL++ queries by fields normally rely on secondary indexes, which may not immediately reflect newly written mutations under default scan consistency. **An ONLINE index is different from an index that has caught up with the current request's writes.**
 
-Ví dụ Java SDK dùng `REQUEST_PLUS`:
+Java SDK example using `REQUEST_PLUS`:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -787,27 +787,27 @@ var result = cluster.query(
 var rows = result.rowsAsObject();
 ~~~
 
-`REQUEST_PLUS` giúp query chờ index theo consistency yêu cầu và có thể tăng latency. Nó **không tự tạo index**, không sửa JSON field bị gõ sai và không thay trách nhiệm setup Query/Index Services.
+`REQUEST_PLUS` makes the query wait for the index per the requested consistency level and can increase latency. It **does not create missing indexes**, fix misspelled JSON fields, or replace Query/Index Service provisioning.
 
-### 14.1. Không assert COUNT trên tập dữ liệu dùng chung
+### 14.1. Never Assert COUNT on a Shared Dataset
 
-Đoạn sau chỉ đúng khi collection chứa đúng dataset của test:
+The following assertion holds only when the collection contains exclusively this test's dataset:
 
 ~~~java
 assertEquals(2, rows.size());
 ~~~
 
-Nếu test A và test B cùng seed `customer::u100` trong collection chung, query có thể trả về dữ liệu của cả hai, dù mọi document đều đúng.
+If Test A and Test B both seed `customer::u100` in a shared collection, the query can return documents from both even when every document is valid.
 
-Ba lựa chọn an toàn hơn:
+Three safer options:
 
-1. **Collection riêng cho suite** với quyền sở hữu rõ và không chạy test khác chung keyspace.
-2. **Customer ID riêng cho mỗi test**, ví dụ `customer::it::<runId>::u100`; query theo customer ID ấy.
-3. **Test-run field** như `test_run_id` trong JSON nếu hợp đồng dữ liệu cho phép, rồi lọc query theo field này và index phù hợp.
+1. **Suite-dedicated collection** with clear ownership and no other tests sharing the keyspace.
+2. **Per-test customer ID**, e.g. `customer::it::<runId>::u100`, querying on that customer ID.
+3. **Test-run field** such as `test_run_id` in JSON if the data contract allows it, filtering with a matching index.
 
-Trong khi đó, chỉ kiểm tra `rows` chứa các keys cần tìm không chứng minh **không có kết quả dư**. Muốn assert số lượng chính xác, phải có dữ liệu đầu vào được cô lập.
+Meanwhile, checking only that `rows` contains expected keys does not prove **no extra documents leaked in**. To assert exact counts, the input dataset must be isolated.
 
-### 14.2. Ví dụ fixture dùng customer riêng theo runId
+### 14.2. Fixture Example Using Per-runId Customer IDs
 
 ~~~java
 String runId = UUID.randomUUID().toString();
@@ -833,23 +833,23 @@ List<OrderDocument> fixtures = List.of(
 fixtures.forEach(repository::save);
 ~~~
 
-Query theo `customerU100` và `status = "DRAFT"` có hai kết quả thuộc dataset riêng; query theo `customerU200` có một kết quả. Tên logical fixtures và thứ tự timestamp vẫn bất biến; chỉ **identity của môi trường test** thay đổi.
+Querying `customerU100` and `status = "DRAFT"` returns exactly two results in this isolated dataset; querying `customerU200` returns one. Logical fixture names and timestamp ordering remain invariant; only the **test-environment identity** varies.
 
-Với test index/query, cần gọi **chính method repository** nếu muốn chứng minh derived query hoạt động, không chỉ chạy SQL++ SDK. Spring Data có thể thêm `_class`/projection metadata, nên query SDK thuần và repository query không tương đương hoàn toàn.
+When testing indexes/queries, call the **actual repository method** to prove derived queries work rather than running only SDK SQL++. Spring Data may add `_class` or projection metadata, so raw SDK queries and repository queries are not identical.
 
-### 14.3. Pagination và ORDER BY
+### 14.3. Pagination and ORDER BY
 
-Không dựa vào thứ tự mặc định của kết quả Couchbase:
+Do not rely on Couchbase's default result ordering:
 
 ~~~sql
 ORDER BY o.created_at, META(o).id
 ~~~
 
-`META(o).id` làm tie-break khi hai document có `created_at` giống nhau. Test nên có ít nhất một cặp timestamp trùng nếu muốn xác minh phân trang ổn định.
+`META(o).id` acts as a tie-breaker when two documents share the same `created_at`. Include at least one tied timestamp pair when verifying deterministic pagination.
 
-### 14.4. Kiểm tra EXPLAIN theo đường truy cập
+### 14.4. Inspecting EXPLAIN for Access Paths
 
-Khi hiệu năng quan trọng:
+When performance matters:
 
 ~~~sql
 EXPLAIN
@@ -859,40 +859,40 @@ WHERE o.customer_id = "customer::u100"
   AND o.status = "DRAFT";
 ~~~
 
-Mục tiêu là kiểm chứng index dự kiến phù hợp với predicate thực. **Không** suy từ tên index rằng optimizer bắt buộc dùng index ấy; `EXPLAIN`, thống kê/index definition và Server version mới quyết định.
+The goal is verifying the intended index fits the actual predicates. **Never** infer from an index's name alone that the optimizer will pick it; `EXPLAIN`, statistics/index definitions, and Server version decide.
 
-## 15. Idempotent resource setup không đồng nghĩa upsert dữ liệu tùy tiện
+## 15. Idempotent Resource Setup Does Not Mean Arbitrary Data Upserts
 
-Giả sử gọi fixture setup hai lần vào cùng container.
+Suppose fixture setup runs twice against the same container.
 
-| Thành phần | Lần đầu | Lần thứ hai | Khi cấu hình drift |
+| Component | First Run | Second Run | On Config Drift |
 | --- | --- | --- | --- |
-| Bucket | `withBucket` tạo | Giữ resource | Fail nếu bucket khác kỳ vọng |
-| Scope `sales` | Create | Bắt ScopeExists | Không tự drop dữ liệu |
-| Collection `orders` | Create | Bắt CollectionExists | So retention/TTL nếu test dùng |
-| Secondary index | Create + wait | Đối chiếu definition + wait | Fail, không ignore |
-| Seed per-test | Tạo key có runId riêng | Tạo runId khác | Không chồng lên fixture cũ |
-| Seed shared immutable | Tạo một lần | Verify state giống contract | Không âm thầm overwrite |
-| Cleanup | Xóa owned keys | Not-found được xử lý có chủ đích | Không xóa resource của suite khác |
+| Bucket | `withBucket` creates | Keeps resource | Fail if bucket mismatches expectation |
+| Scope `sales` | Create | Catch `ScopeExists` | Never drop existing data |
+| Collection `orders` | Create | Catch `CollectionExists` | Check retention/TTL if tests depend on it |
+| Secondary index | Create + wait | Verify definition + wait | Fail rather than ignore |
+| Per-test seed | Create keys with unique `runId` | Use a new `runId` | Never overwrite old fixtures |
+| Shared immutable seed | Create once | Verify state matches contract | Never silently overwrite |
+| Cleanup | Delete owned keys | Handle not-found intentionally | Never delete another suite's resources |
 
-Resource setup idempotent có nghĩa là **gọi lại không phá state**, không có nghĩa “nuốt mọi RuntimeException”. Với index, `ignoreIfExists(true)` chỉ tránh lỗi trùng tên; cần metadata/`EXPLAIN` để phát hiện drift.
+Idempotent resource setup means **re-running does not corrupt state**, not “swallowing every `RuntimeException`”. For indexes, `ignoreIfExists(true)` only avoids name collisions; metadata/`EXPLAIN` is needed to catch drift.
 
-### 15.1. Kiểm tra độ bao phủ của seed
+### 15.1. Verifying Seed Coverage
 
-Sau khi seed, hãy kiểm tra **trước assertion nghiệp vụ**:
+After seeding, check **before running business assertions**:
 
-- Tất cả keys dự kiến tồn tại bằng KV.
-- Body JSON có các field bắt buộc, đúng kiểu và giá trị.
-- Các keys đều thuộc đúng scope/collection.
-- Type hint `_class`/alias phù hợp nếu Spring Data query cần.
-- CAS/expiry metadata có trạng thái mong muốn.
-- Không có key trùng hoặc document bị upsert từ lần chạy trước.
+- All expected keys exist via KV.
+- JSON bodies contain required fields with expected types and values.
+- Keys reside in the right scope/collection.
+- `_class`/alias type hints match if Spring Data queries need them.
+- CAS/expiry metadata has the expected state.
+- No duplicate keys or stale documents left over from prior runs exist.
 
-Một kiểm tra seed quá đơn giản (chỉ `repository.count() > 0`) có thể PASS nhờ dữ liệu sót của suite khác. Khi collection chia sẻ, đếm theo ownership/physical keys đã seed.
+A naive seed check (`repository.count() > 0`) can PASS off leftover data from another suite. On shared collections, verify counts by owned/physical seeded keys.
 
-### 15.2. Khi seed hỏng giữa chừng
+### 15.2. When Seeding Fails Mid-Way
 
-Nếu seed được ba trong bốn Order rồi thất bại, **không bỏ lại ba document**:
+If three out of four Orders are seeded and the fourth fails, **do not leave three orphaned documents behind**:
 
 ~~~java
 List<String> createdKeys = new ArrayList<>();
@@ -910,17 +910,17 @@ try {
 }
 ~~~
 
-Đoạn trên minh họa quản lý ownership, nhưng có khoảng trống nếu mutation **đã thành công ở server** rồi client nhận timeout **trước khi thêm key vào createdKeys**. Với fixture, có thể **đăng ký key dự kiến trước khi gọi insert/save** và cleanup xử lý not-found. Để không tạo lỗi giả từ cleanup, hãy phân biệt DocumentNotFound với lỗi quyền/kết nối.
+This illustrates ownership tracking, though a gap remains if a mutation **succeeded on the server** and the client timed out **before adding the key to `createdKeys`**. For fixtures, you can **register planned keys before calling insert/save** and have cleanup handle not-found cleanly. Distinguish `DocumentNotFound` from permission/connection errors so cleanup never masks real bugs.
 
-### 15.3. Không reset một collection dùng chung bằng deleteAll
+### 15.3. Never Wipe a Shared Collection with deleteAll
 
-`repository.deleteAll()` trong `@AfterEach` có thể xóa fixture của test song song. Tương tự, `dropScope("sales")` hoặc `dropCollection("orders")` chỉ được thực hiện khi fixture **sở hữu độc quyền** resource và chắc chắn không còn suite nào sử dụng.
+`repository.deleteAll()` in `@AfterEach` can wipe fixtures of parallel tests. Likewise, `dropScope("sales")` or `dropCollection("orders")` is only safe when the fixture **exclusively owns** the resource and no other suite is running against it.
 
-Nếu mỗi test sở hữu keys, cleanup theo key là lựa chọn an toàn hơn; với shared CI cluster, tài nguyên cần namespace và thời hạn cleanup phù hợp.
+When each test owns its keys, key-scoped cleanup is safer; on shared CI clusters, resources need proper namespaces and cleanup SLAs.
 
-## 16. Kiểm thử CAS, TTL và dữ liệu lỗi trên cùng fixture
+## 16. Testing CAS, TTL, and Negative Data on the Same Fixtures
 
-### 16.1. CAS cần hai snapshot độc lập
+### 16.1. CAS Needs Two Independent Snapshots
 
 ~~~java
 String key = "it::" + UUID.randomUUID() + "::order::cas";
@@ -948,9 +948,9 @@ try {
 }
 ~~~
 
-`@Version` là CAS của **cùng một document**, không phải JSON body field hay version schema. CAS là token opaque: không assert nó tăng đúng 1. Để kiểm tra lost update, phải đọc lại state cuối.
+`@Version` tracks the CAS of **that specific document**, not a JSON body field or schema version. CAS is an opaque token: never assert it increments by 1. To verify no lost updates occurred, re-read the final state.
 
-### 16.2. TTL thuộc server, không thuộc đồng hồ giả
+### 16.2. TTL Belongs to the Server, Not a Fake Clock
 
 ~~~java
 import java.time.Duration;
@@ -963,13 +963,13 @@ collection.insert(key,
     insertOptions().expiry(Duration.ofSeconds(4)));
 ~~~
 
-Dùng Awaitility hoặc polling có deadline để chờ `collection.exists(key).exists()` thành false. Đừng chờ chính xác 4.000 ms bằng sleep cứng; bucket/collection maxTTL, server clock và touch/update options có thể ảnh hưởng expiry.
+Use Awaitility or deadline-bounded polling to wait until `collection.exists(key).exists()` becomes false. Never expect exact 4,000 ms expiration with a fixed sleep; bucket/collection `maxTTL`, server clock, and touch/update options all affect expiry.
 
-**Không dùng `Clock.fixed` hoặc Reactor virtual time để tua nhanh Couchbase TTL.** Đồng hồ giả chỉ hữu ích cho business time và reactive scheduler do ứng dụng kiểm soát.
+**Never use `Clock.fixed` or Reactor virtual time to fast-forward Couchbase TTL.** Fake clocks are only useful for application-controlled business time and reactive schedulers.
 
-### 16.3. Dữ liệu âm tính cần độc lập
+### 16.3. Negative Data Must Be Independent
 
-Một số JSON fixtures nên seed bằng SDK:
+Seed negative JSON fixtures directly via the SDK:
 
 ~~~json
 {"customer_id":"customer::u100","status":null,"amount_vnd":100000}
@@ -983,9 +983,9 @@ Một số JSON fixtures nên seed bằng SDK:
 {"customer_id":"customer::u100","amount_vnd":100000}
 ~~~
 
-Test cần phát hiện NULL, sai kiểu string và MISSING theo **chính sách reader**. Đừng bắt chung `RuntimeException` rồi coi PASS: exception do index không tồn tại có thể làm test âm tính giả xanh.
+Tests should detect NULL, wrong string types, and MISSING per **reader policy**. Never catch a broad `RuntimeException` and treat it as PASS: an exception from a missing index could produce a false-green negative test.
 
-### 16.4. Reactive fixture phải được subscribe
+### 16.4. Reactive Fixtures Must Be Subscribed
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -998,11 +998,11 @@ StepVerifier.create(reactiveRepository.deleteById(order.getId()))
     .verifyComplete();
 ~~~
 
-Chỉ tạo `Mono` hoặc `Flux` không bảo đảm I/O đã diễn ra. Cleanup reactive phải subscribe, và test transaction đa document cần kiểm tra atomic commit/rollback trên Couchbase thật — không suy ra từ việc server/container đã ready.
+Creating a `Mono` or `Flux` alone does not guarantee I/O ran. Reactive cleanup must also subscribe, and multi-document transaction tests must verify atomic commit/rollback on real Couchbase—never infer it merely from server/container readiness.
 
-## 17. Cleanup đáng tin và quyền sở hữu tài nguyên
+## 17. Reliable Cleanup and Resource Ownership
 
-Một cleanup SDK theo key có thể xử lý trường hợp document đã tự hết hạn:
+Key-scoped SDK cleanup can tolerate documents that already expired:
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -1011,35 +1011,35 @@ for (String key : ownedKeys) {
     try {
         collection.remove(key);
     } catch (DocumentNotFoundException alreadyGone) {
-        // TTL hoặc cleanup trước đó đã xóa đúng key.
+        // TTL or earlier cleanup already deleted this key.
     }
 }
 ~~~
 
-**Đừng nuốt mọi exception** khi cleanup: permission failure, timeout và bucket sai đều cần được ghi nhận. Nếu test dùng repository `deleteById` thì cần hiểu ngữ nghĩa khi key không tồn tại ở phiên bản Spring Data đang chạy.
+**Do not swallow all exceptions** during cleanup: permission failures, timeouts, and wrong buckets must surface. If using repository `deleteById`, verify how your Spring Data version handles non-existent keys.
 
-| Mô hình môi trường | Cách cleanup hợp lý |
+| Environment Model | Appropriate Cleanup |
 | --- | --- |
-| Container riêng một test class | Xóa owned keys; container teardown dọn toàn bộ về sau |
-| Bucket chung cho nhiều test classes | Chỉ xóa keys thuộc từng test |
-| Named collection riêng một suite | Có thể drop collection sau khi không còn test dùng |
-| Shared CI cluster | Namespace per pipeline, cleanup có owner và quyền |
-| Test TTL | Cho expiry tự làm việc, cleanup còn lại và chấp nhận not-found |
-| Migration test | Giữ fixtures đến khi reconciliation/rollback assertions hoàn tất |
+| Dedicated container per test class | Delete owned keys; container teardown cleans everything later |
+| Shared bucket across test classes | Delete only keys owned by each test |
+| Named collection exclusive to one suite | Can drop collection once no test remains active |
+| Shared CI cluster | Per-pipeline namespace, owned cleanup, scoped permissions |
+| TTL test | Let expiry work, clean up leftovers, accept not-found |
+| Migration test | Retain fixtures until reconciliation/rollback assertions complete |
 
-Khi test có thông tin cá nhân giả lập, không log toàn bộ raw JSON trong CI; chỉ log synthetic key, schema/version và lỗi đã được làm sạch.
+When tests use synthetic personal info, never log full raw JSON in CI; log only synthetic keys, schema/version, and sanitized errors.
 
-## 18. Chạy song song và Spring context cache
+## 18. Parallel Execution and Spring Context Cache
 
-JUnit có thể chạy test methods/classes song song. Tránh:
+JUnit can execute test methods/classes in parallel. Avoid:
 
 ~~~text
-Test A seed order::1 = DRAFT
-Test B update order::1 = CONFIRMED
-Test C vẫn kỳ vọng order::1 = DRAFT
+Test A seeds order::1 = DRAFT
+Test B updates order::1 = CONFIRMED
+Test C still expects order::1 = DRAFT
 ~~~
 
-Thay bằng:
+Instead use:
 
 ~~~text
 Test A: it::runA::order::draft-a
@@ -1047,15 +1047,15 @@ Test B: it::runB::order::draft-a
 Test C: it::runC::order::draft-a
 ~~~
 
-**Logical ID `draft-a` giống nhau**, physical keys khác nhau. Nếu test query đếm theo customer ID, cũng cần cô lập customer hoặc collection như mục 14.
+**Logical ID `draft-a` stays identical** while physical keys differ. If queries filter/count by customer ID, isolate customer IDs or collections as shown in Section 14.
 
-Một rủi ro khác: Spring TestContext cache `ApplicationContext`, trong khi JUnit Testcontainers extension có thể stop `static @Container` sau mỗi class. Nếu context được reuse với connection details của container đã dừng, test class kế tiếp sẽ dùng **stale port/credentials**.
+Another risk: Spring TestContext caches `ApplicationContext` instances, while JUnit's Testcontainers extension may stop `static @Container` after each class. If a cached context is reused with connection details for a stopped container, the next test class hits **stale ports/credentials**.
 
-Giải pháp là giữ vòng đời context và container tương thích, hoặc tách contexts khi container là resource riêng. Dùng `@DirtiesContext` có chủ đích nếu cần; không bật reusable containers trên CI mặc định rồi để dữ liệu cũ tồn tại không kiểm soát.
+Align context and container lifecycles, or keep contexts separate when containers are per-class. Use `@DirtiesContext` deliberately when needed; never enable reusable containers by default on CI and allow stale data to linger.
 
-## 19. CI và phân loại lỗi provisioning
+## 19. CI and Provisioning Error Classification
 
-Một pipeline đáng tin:
+A reliable pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -1067,30 +1067,30 @@ flowchart LR
     F --> G["Cleanup + report"]
 ~~~
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Docker unavailable | Container runtime/permission | Fail integration job rõ ràng |
-| Cluster timeout | Service bootstrap, RAM/CPU | Kiểm tra log/image/resource quota |
-| Bucket not found | `BucketDefinition`/Spring property mismatch | Đồng nhất tên bucket |
-| Scope/collection not found | Chưa provision hoặc manifest chưa usable | Create và KV probe có deadline |
-| `No index available` | Thiếu index hoặc keys không phù hợp | Create index đúng, `EXPLAIN` |
-| `watchIndexes` timeout | Index build/Index Service lỗi | Xem state/quota, không sleep vô hạn |
-| KV thấy document, SQL++ không thấy | Index lag/scan consistency | `REQUEST_PLUS` hoặc policy phù hợp |
-| COUNT khác khi chạy toàn suite | Fixture dùng chung, không cô lập query | Namespace customer/keyspace |
-| CAS conflict không xuất hiện | Hai snapshots không độc lập, thiếu `@Version` | Đọc hai lần và kiểm tra state |
-| Test TTL flaky | Sleep cứng hoặc expiry bị touch | Poll tới trạng thái mong đợi |
-| Lỗi chỉ ở test class thứ hai | Context cache giữ container cũ | Đồng bộ lifecycle |
-| Cleanup xóa lẫn nhau | `deleteAll`/trùng keys | Track owned keys |
+| Docker unavailable | Container runtime/permissions | Fail integration job explicitly |
+| Cluster timeout | Service bootstrap, RAM/CPU | Check logs/image/resource quotas |
+| Bucket not found | `BucketDefinition` vs Spring property mismatch | Align bucket names |
+| Scope/collection not found | Not provisioned or manifest not usable | Create and deadline-bound KV probe |
+| `No index available` | Missing index or mismatched keys | Create right index, run `EXPLAIN` |
+| `watchIndexes` timeout | Index build / Index Service failure | Inspect state/quotas; avoid blind sleeps |
+| KV sees document, SQL++ misses it | Index lag / scan consistency | `REQUEST_PLUS` or matching policy |
+| COUNT differs in full suite run | Shared fixture without query isolation | Namespace customer/keyspace |
+| CAS conflict does not trigger | Non-independent snapshots or missing `@Version` | Load twice and check final state |
+| TTL test flaky | Fixed sleep or touched expiry | Poll until desired state |
+| Fails only in second test class | Context cache holds old container | Synchronize lifecycles |
+| Cleanup deletes another test's data | `deleteAll` / key collision | Track owned keys |
 
-Không xem một job integration **bị skip vì thiếu Docker** là PASS. CI phải phân biệt setup failure, test failure và skipped/no evidence.
+Never treat an integration job **skipped due to missing Docker** as PASS. CI must distinguish setup failures, test failures, and skipped/missing evidence.
 
-## 20. Bài thực hành: Product và Review trong hai collections
+## 20. Practice Exercise: Product and Review Across Two Collections
 
-**Bối cảnh:** ứng dụng dùng bucket `shop_it`, scope `catalog`, collections `products` và `reviews`. Product lưu thông tin danh mục; Review lưu `product_key` tham chiếu document key của Product.
+**Context:** an app uses bucket `shop_it`, scope `catalog`, collections `products` and `reviews`. Product stores catalog metadata; Review stores `product_key` referencing the Product's document key.
 
 ~~~json
 {
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "category": "COFFEE",
   "price_vnd": 150000,
   "active": true
@@ -1106,20 +1106,20 @@ Không xem một job integration **bị skip vì thiếu Docker** là PASS. CI p
 }
 ~~~
 
-### 20.1. Yêu cầu
+### 20.1. Requirements
 
-1. Tạo `catalog.products` và `catalog.reviews` có thể gọi lại an toàn.
-2. Tạo `ix_reviews_product_status_time` trên `(product_key, status, created_at)` và đợi ONLINE.
-3. Seed hai Product cùng bốn Review có logical IDs cố định và physical keys theo runId.
-4. Dùng SDK raw JSON kiểm tra tên field do Spring Data repository ghi.
-5. Query Review theo Product và status PUBLISHED; dùng consistency thích hợp và ORDER BY tường minh.
-6. Test Review thiếu `status` như một fixture legacy, không coi đây là dữ liệu chuẩn.
-7. Test CAS của một Product và TTL của một Review nháp trong các cases riêng.
-8. Dọn keys đã tạo, không dùng `deleteAll()`/`dropCollection` trên tài nguyên dùng chung.
+1. Create `catalog.products` and `catalog.reviews` idempotently.
+2. Create `ix_reviews_product_status_time` on `(product_key, status, created_at)` and wait until ONLINE.
+3. Seed two Products and four Reviews with fixed logical IDs and `runId`-namespaced physical keys.
+4. Inspect field names written by the Spring Data repository via SDK raw JSON.
+5. Query Reviews by Product and `PUBLISHED` status with appropriate consistency and explicit `ORDER BY`.
+6. Test a Review missing `status` as a legacy fixture, rather than treating it as normal data.
+7. Test CAS on a Product and TTL on a draft Review in separate cases.
+8. Clean up created keys; never call `deleteAll()`/`dropCollection` on shared resources.
 
-### 20.2. Dataset đề xuất
+### 20.2. Suggested Dataset
 
-| Fixture | Loại | Thuộc Product | status | rating | Thời gian |
+| Fixture | Type | Belongs to Product | status | rating | Time |
 | --- | --- | --- | --- | ---: | --- |
 | `coffee250` | Product | — | — | — | — |
 | `tea100` | Product | — | — | — | — |
@@ -1128,7 +1128,7 @@ Không xem một job integration **bị skip vì thiếu Docker** là PASS. CI p
 | `r3` | Review | coffee250 | HIDDEN | 2 | 10:00 |
 | `r4` | Review | tea100 | PUBLISHED | 5 | 11:00 |
 
-Query `coffee250 + PUBLISHED` trả đúng **hai Review** theo namespace của test: `r1`, rồi `r2`. Không assert tổng Review toàn collection nếu có suite khác.
+Querying `coffee250 + PUBLISHED` returns exactly **two Reviews** within the test's namespace: `r1`, then `r2`. Never assert total Review count across the whole collection if other suites share it.
 
 ~~~mermaid
 flowchart TB
@@ -1136,73 +1136,71 @@ flowchart TB
     B --> C["Collections products + reviews"]
     C --> D["Index reviews(product_key,status,created_at)"]
     D --> E["watchIndexes ONLINE"]
-    E --> F["Seed Product + Review theo runId"]
+    E --> F["Seed Product + Review by runId"]
     F --> G["SDK raw JSON + SQL++ REQUEST_PLUS"]
     G --> H["CAS / legacy / TTL cases"]
-    H --> I["Cleanup owned keys"]
+    H --> I["Clean up owned keys"]
 ~~~
 
-Couchbase không tự tạo ràng buộc foreign key giữa Review và Product. Nếu Product bị xóa, application phải có chính sách cho Review mồ côi, và test riêng cho chính sách đó.
+Couchbase does not enforce foreign-key constraints between Review and Product. If a Product is deleted, the application must define a policy for orphaned Reviews and test that policy explicitly.
 
-### 20.3. Câu hỏi tự kiểm tra
+### 20.3. Self-Check Questions
 
-1. **`withBucket` có tự tạo named scope/collection không?** Không.
-2. **Khi scope đã tồn tại, có thể xử lý exception nào?** `ScopeExistsException`.
-3. **Có được bắt mọi RuntimeException ở resource setup không?** Không.
-4. **`ignoreIfExists` có xác minh đúng index keys không?** Không.
-5. **`watchIndexes` có tạo index không?** Không, nó chờ index đã tạo.
-6. **Vì sao logical IDs cố định nhưng physical keys có runId?** Để giữ expected result mà tránh collision.
-7. **Vì sao seed bằng repository hữu ích?** Đi qua mapping/type metadata thật.
-8. **Vì sao vẫn cần SDK raw JSON assertion?** Hai chiều Spring Data có thể cùng sai tên field.
-9. **Vì sao raw SDK document thiếu `_class` có thể vắng ở derived query?** Spring Data có thể dùng type predicate.
-10. **`upsert` có thể che dữ liệu cũ không?** Có, nếu ghi đè physical key không cô lập.
-11. **`findById` có cần secondary index không?** Thường không, đó là KV.
-12. **Query sau save không thấy data ngay nghĩa là save lỗi?** Không nhất thiết; có thể do index consistency.
-13. **Vì sao phải ORDER BY có tie-breaker?** SQL++ không bảo đảm thứ tự mặc định.
-14. **TTL có thể tua nhanh bằng `Clock.fixed` không?** Không.
-15. **Có nên drop scope khi suite khác còn chạy?** Không.
-16. **Một container đơn node có chứng minh multi-node durability không?** Không.
+1. **Does `withBucket` create named scopes/collections automatically?** No.
+2. **When a scope already exists, which exception can be handled?** `ScopeExistsException`.
+3. **Should you catch every `RuntimeException` in resource setup?** No.
+4. **Does `ignoreIfExists` verify index keys match?** No.
+5. **Does `watchIndexes` create indexes?** No, it waits for already-created indexes.
+6. **Why keep logical IDs fixed while prefixing physical keys with `runId`?** To keep expected outcomes stable while avoiding collisions.
+7. **Why is repository seeding useful?** It exercises real mapping/type metadata.
+8. **Why are SDK raw JSON assertions still needed?** Both Spring Data write and read paths could share the same wrong field name.
+9. **Why might a raw SDK document without `_class` be missed by derived queries?** Spring Data may apply a type predicate.
+10. **Can `upsert` mask stale data?** Yes, if overwriting non-isolated physical keys.
+11. **Does `findById` need a secondary index?** Usually no; it uses KV.
+12. **If a query right after save returns no data, did save fail?** Not necessarily; it can be index consistency lag.
+13. **Why must `ORDER BY` include a tie-breaker?** SQL++ guarantees no default ordering.
+14. **Can TTL be fast-forwarded using `Clock.fixed`?** No.
+15. **Should you drop a scope while another suite is still running?** No.
+16. **Does a single-node container prove multi-node durability?** No.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-- [ ] Bucket/test cluster độc lập production và image Server được pin.
-- [ ] Testcontainers bật KV/QUERY/INDEX theo workload.
-- [ ] Connection details đến từ container, bucket name được khai báo tường minh.
-- [ ] Resource fixture tạo đúng scope và collection.
-- [ ] Chỉ xử lý expected AlreadyExists; không nuốt quyền/network error.
-- [ ] Khi tài nguyên tồn tại, kiểm tra cấu hình quan trọng và index definition.
-- [ ] Đợi cluster/bucket, collection manifest và index ONLINE với deadline.
-- [ ] Không dùng primary index để che secondary index thiếu.
-- [ ] Có dataset với logical IDs/expected outputs cố định.
-- [ ] Key và customer identity được namespace khi cần query isolation.
-- [ ] Timestamp, status, amount cố định; random business data có seed/replay.
-- [ ] `insert`, `upsert`, `save` được chọn theo semantics cần kiểm tra.
-- [ ] Test Spring Data ghi → SDK raw JSON và SDK ghi → Spring Data đọc.
-- [ ] Có fixture MISSING, NULL, sai kiểu, legacy/type alias khi cần.
-- [ ] SQL++ query dùng consistency rõ và ORDER BY ổn định.
-- [ ] Assertion COUNT chỉ trên dataset thuộc test.
-- [ ] CAS test dùng hai snapshots độc lập và kiểm tra state cuối.
-- [ ] TTL test dùng server expiry và polling, không ngủ cố định.
-- [ ] Cleanup tracked keys ngay cả khi seed lỗi giữa chừng.
-- [ ] Không xóa collection/bucket thuộc quyền dùng chung.
-- [ ] Test parallel và Spring context cache không dùng stale container.
-- [ ] CI báo rõ provisioning/index/timeout hoặc test bị skip.
-- [ ] Không log secrets hoặc dữ liệu khách hàng thật.
+- [ ] Isolate test bucket/cluster from production and pin the Server image.
+- [ ] Enable `KV`/`QUERY`/`INDEX` in Testcontainers matching workload needs.
+- [ ] Pull connection details from the container and declare bucket name explicitly.
+- [ ] Provision exact scopes and collections in the resource fixture.
+- [ ] Handle only expected `AlreadyExists` exceptions; never swallow permission/network errors.
+- [ ] When resources already exist, verify critical settings and index definitions.
+- [ ] Wait for cluster/bucket, collection manifest, and index ONLINE with deadlines.
+- [ ] Avoid primary indexes masking missing secondary indexes.
+- [ ] Maintain datasets with fixed logical IDs and expected outputs.
+- [ ] Namespace keys and customer identities when query isolation is needed.
+- [ ] Keep timestamps, statuses, and amounts deterministic; seed/record any randomized business inputs.
+- [ ] Pick `insert`, `upsert`, or `save` according to the semantics under test.
+- [ ] Test both Spring Data writes → SDK raw JSON and SDK writes → Spring Data reads.
+- [ ] Include fixtures for MISSING, NULL, wrong types, and legacy/type aliases when needed.
+- [ ] Use explicit consistency and deterministic `ORDER BY` in SQL++ queries.
+- [ ] Assert `COUNT` strictly over the test's own dataset.
+- [ ] Test CAS with two independent snapshots and inspect final state.
+- [ ] Test TTL via server expiry and polling, not fixed sleeps.
+- [ ] Clean up tracked keys even if seeding fails mid-way.
+- [ ] Never delete shared collections or buckets.
+- [ ] Ensure parallel tests and Spring context cache never hit stale containers.
+- [ ] Report provisioning/index/timeout failures and skipped tests clearly in CI.
+- [ ] Never log secrets or real customer data.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): CollectionManager, CollectionSpec và QueryIndexManager.
-- [Couchbase Java SDK — QueryIndexManager API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/manager/query/QueryIndexManager.html): tạo, liệt kê và chờ index.
-- [Couchbase Java SDK — CreateQueryIndexOptions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/manager/query/CreateQueryIndexOptions.html): scope/collection, ignoreIfExists, deferred.
-- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): secondary index và key expressions.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): insert/upsert/replace/remove và CAS.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): query parameters và scan consistency.
-- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): Cluster/Bucket.waitUntilReady.
-- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): CouchbaseContainer, BucketDefinition.
+- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): `CollectionManager`, `CollectionSpec`, and `QueryIndexManager`.
+- [Couchbase Java SDK — QueryIndexManager API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/manager/query/QueryIndexManager.html): creating, listing, and watching indexes.
+- [Couchbase Java SDK — CreateQueryIndexOptions API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/manager/query/CreateQueryIndexOptions.html): scope/collection, `ignoreIfExists`, `deferred`.
+- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): secondary indexes and key expressions.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `insert`/`upsert`/`replace`/`remove` and CAS.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): query parameters and scan consistency.
+- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): `Cluster`/`Bucket.waitUntilReady`.
+- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, `BucketDefinition`.
 - [Testcontainers Java — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): container lifecycle.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): ServiceConnection và connection details.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): DataCouchbaseTest slice.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): Id, Field, Version và type metadata.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD và derived query methods.
-
-
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `ServiceConnection` and connection details.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `DataCouchbaseTest` slice.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `Id`, `Field`, `Version`, and type metadata.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD and derived query methods.

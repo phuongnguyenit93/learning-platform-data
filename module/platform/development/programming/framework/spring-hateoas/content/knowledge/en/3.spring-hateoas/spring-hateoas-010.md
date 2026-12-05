@@ -1,24 +1,24 @@
-# Lộ trình học thư viện Spring HATEOAS
+# Spring HATEOAS Learning Roadmap
 
-Spring HATEOAS là thư viện giúp ứng dụng Spring tạo và xuất bản biểu diễn tài nguyên có hypermedia. Thư viện cung cấp mô hình tài nguyên, kiểu liên kết, công cụ dựng URI từ controller, assembler để chuyển đổi dữ liệu thành representation và hỗ trợ các định dạng như HAL. Khi học theo đúng thứ tự, bạn có thể đi từ một endpoint trả JSON đơn giản đến API mà client khám phá được tài nguyên và bước tiếp theo thông qua các liên kết.
+Spring HATEOAS is a library that helps Spring applications build and publish hypermedia-enabled resource representations. The library provides resource models, link types, tools for building URIs from controllers, assemblers to convert data into representations, and support for formats such as HAL. When learned in the right sequence, you can progress from a simple endpoint returning JSON to an API where clients discover resources and next steps through links.
 
-Lộ trình này đi theo một dự án xuyên suốt: API quản lý đơn hàng. Ta sẽ xây dựng representation cho một đơn hàng, thêm liên kết theo trạng thái, xuất dữ liệu bằng HAL, rồi kiểm thử cách client điều hướng. Mục tiêu không phải ghi nhớ mọi lớp trong thư viện, mà hiểu mỗi thành phần giải quyết phần nào của bài toán và biết chọn chúng khi xây dựng API thực tế.
+This roadmap follows one end-to-end project: an order management API. You will build representations for an order, add state-based links, expose data using HAL, and test how clients navigate. The goal is not to memorize every class in the library, but to understand which part of the problem each component solves and know how to choose them when building real APIs.
 
-## 1. Chuẩn bị kiến thức và môi trường
+## 1. Preparing Knowledge and Environment
 
-Trước khi thêm Spring HATEOAS, bạn nên quen với những nội dung sau:
+Before adding Spring HATEOAS, you should be familiar with the following:
 
-- **HTTP và REST:** request method, status code, header, URI, tài nguyên và biểu diễn tài nguyên.
-- **Spring Boot và Spring MVC:** `@RestController`, `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PathVariable`, dependency injection và cách controller trả response.
-- **Java và mô hình dữ liệu:** class, interface, generic, DTO, collection và cách tách domain model khỏi dữ liệu công khai của API.
-- **JSON và Jackson:** cách object Java được tuần tự hóa thành JSON, tên thuộc tính và cấu trúc dữ liệu lồng nhau.
-- **Kiểm thử HTTP:** đọc status code, content type, response body và kiểm tra JSON bằng MockMvc hoặc công cụ tương đương.
+- **HTTP and REST:** request methods, status codes, headers, URIs, resources, and resource representations.
+- **Spring Boot and Spring MVC:** `@RestController`, `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PathVariable`, dependency injection, and how controllers return responses.
+- **Java and data modeling:** classes, interfaces, generics, DTOs, collections, and separating domain models from public API data.
+- **JSON and Jackson:** how Java objects are serialized into JSON, property names, and nested data structures.
+- **HTTP testing:** inspecting status codes, content types, response bodies, and asserting JSON with MockMvc or an equivalent tool.
 
-Bạn cũng nên biết một API có thể trả nhiều media type. `application/json` thường biểu diễn dữ liệu thuần; `application/hal+json` là media type HAL, trong đó liên kết được biểu diễn theo quy ước hypermedia.
+You should also understand that an API can return multiple media types. `application/json` typically represents plain data; `application/hal+json` is the HAL media type, where links are expressed according to hypermedia conventions.
 
-### Thêm thư viện vào dự án
+### Adding the Library to a Project
 
-Nếu dự án dùng Spring Boot, có thể thêm starter HATEOAS và để dependency management của Spring Boot quản lý phiên bản tương thích:
+If the project uses Spring Boot, you can add the HATEOAS starter and let Spring Boot's dependency management handle compatible versions:
 
 ```kotlin
 dependencies {
@@ -26,103 +26,103 @@ dependencies {
 }
 ```
 
-Với Maven, khai báo dependency `org.springframework.boot:spring-boot-starter-hateoas` trong `pom.xml`. Nếu không dùng Spring Boot, có thể khai báo trực tiếp `org.springframework.hateoas:spring-hateoas` và tự bảo đảm phiên bản tương thích với nền tảng Spring đang dùng.
+With Maven, declare the `org.springframework.boot:spring-boot-starter-hateoas` dependency in `pom.xml`. If not using Spring Boot, declare `org.springframework.hateoas:spring-hateoas` directly and ensure version compatibility with the Spring platform in use.
 
-Sau khi thêm dependency, chạy ứng dụng và gọi một endpoint hiện có. Xác nhận dự án khởi động bình thường trước khi thay đổi cấu trúc response. Trong ứng dụng Spring Boot, cấu hình hypermedia thường được tự động thiết lập bởi auto-configuration tương ứng; nếu dùng cấu hình Spring MVC thủ công, hãy tìm hiểu `@EnableHypermediaSupport` và loại hypermedia cần bật.
+After adding the dependency, run the application and call an existing endpoint. Confirm the project starts cleanly before modifying response structures. In Spring Boot applications, hypermedia configuration is typically set up automatically by auto-configuration; if using manual Spring MVC configuration, learn about `@EnableHypermediaSupport` and the hypermedia type to enable.
 
-## 2. Học mô hình tài nguyên trước khi học cách dựng link
+## 2. Learn Resource Models Before Building Links
 
-Đây là nhóm kiểu dữ liệu cốt lõi của Spring HATEOAS:
+Here is the core set of data types in Spring HATEOAS:
 
-| Kiểu | Vai trò | Khi nên dùng |
+| Type | Role | When to Use |
 | --- | --- | --- |
-| `RepresentationModel<T>` | Lớp cơ sở cho representation có thể chứa các liên kết. | Khi muốn tạo kiểu representation riêng và kiểm soát cấu trúc dữ liệu. |
-| `EntityModel<T>` | Bọc một đối tượng dữ liệu cùng các liên kết. | Khi một tài nguyên có DTO hoặc view model riêng. |
-| `CollectionModel<T>` | Biểu diễn một tập hợp các model, có thể kèm liên kết ở cấp collection. | Khi trả danh sách tài nguyên. |
-| `PagedModel<T>` | Biểu diễn kết quả phân trang cùng thông tin và liên kết điều hướng trang. | Khi endpoint trả dữ liệu theo trang. |
-| `Link` | Mô tả một liên kết có URI và quan hệ. | Khi thêm liên kết `self`, `next` hoặc quan hệ nghiệp vụ. |
+| `RepresentationModel<T>` | Base class for representations that can carry links. | When you want a dedicated representation type and full control over data structure. |
+| `EntityModel<T>` | Wraps a data object together with links. | When a resource already has its own DTO or view model. |
+| `CollectionModel<T>` | Represents a collection of models, optionally with collection-level links. | When returning a list of resources. |
+| `PagedModel<T>` | Represents paginated results along with page info and navigation links. | When an endpoint returns paginated data. |
+| `Link` | Describes a link with a URI and a relation. | When adding `self`, `next`, or business relations. |
 
-Không nên xem các kiểu này là entity của cơ sở dữ liệu. Domain entity mô tả dữ liệu và quy tắc nghiệp vụ bên trong ứng dụng; representation model mô tả nội dung mà API muốn công bố cho client. Một DTO có thể được bọc bằng `EntityModel` mà không làm lộ các trường nội bộ của entity.
+Do not treat these types as database entities. Domain entities describe data and business rules inside the application; representation models describe content the API exposes to clients. A DTO can be wrapped with `EntityModel` without exposing internal entity fields.
 
-Ví dụ, DTO của đơn hàng có thể chỉ công bố mã đơn, trạng thái và tổng tiền:
+For example, an order DTO might expose only the order ID, status, and total amount:
 
 ```java
 public record OrderView(UUID id, String status, BigDecimal total) {}
 ```
 
-Để bắt đầu, hãy tạo `EntityModel<OrderView>` từ DTO:
+To begin, create an `EntityModel<OrderView>` from the DTO:
 
 ```java
 OrderView view = new OrderView(order.getId(), order.getStatus().name(), order.getTotal());
 EntityModel<OrderView> model = EntityModel.of(view);
 ```
 
-Ở thời điểm này, model đã bọc dữ liệu nhưng chưa có liên kết. Bước tiếp theo sẽ bổ sung liên kết để client có thể khám phá tài nguyên.
+At this point, the model wraps the data but has no links yet. The next step adds links so clients can discover resources.
 
-## 3. Nắm vững Link và quan hệ (relation)
+## 3. Master Link and Relations
 
-Một liên kết trong hypermedia có hai thành phần quan trọng:
+A hypermedia link has two essential parts:
 
-- **URI đích (`href`):** nơi client có thể điều hướng hoặc gửi request tiếp theo.
-- **Quan hệ (`rel`):** ý nghĩa của liên kết đối với tài nguyên hiện tại.
+- **Target URI (`href`):** where the client can navigate or send the next request.
+- **Relation (`rel`):** the meaning of the link relative to the current resource.
 
-`self` thường chỉ chính tài nguyên đang được biểu diễn. `next` và `prev` thường dùng cho điều hướng phân trang. Quan hệ nghiệp vụ như `cancel`, `approve` hoặc `shipment` cần được nhóm API định nghĩa và duy trì ý nghĩa nhất quán.
+`self` typically refers to the resource currently being represented. `next` and `prev` are commonly used for pagination navigation. Business relations such as `cancel`, `approve`, or `shipment` must be defined by the API team with consistent semantics.
 
-Spring HATEOAS biểu diễn liên kết bằng `Link`. Bạn có thể thêm liên kết vào model bằng `add`:
+Spring HATEOAS represents links with `Link`. You can add links to a model using `add`:
 
 ```java
 model.add(Link.of("/orders/42", "self"));
 model.add(Link.of("/orders/42/cancel", "cancel"));
 ```
 
-Đây là ví dụ minh họa cấu trúc. Trong controller Spring MVC, nên ưu tiên dựng URI từ mapping của controller thay vì nối chuỗi đường dẫn bằng tay. Điều này giảm nguy cơ URI bị sai khi đổi mapping hoặc thêm tham số.
+This is a structural example. In Spring MVC controllers, prefer building URIs from controller mappings instead of concatenating path strings by hand. That reduces the risk of broken URIs when mappings change or parameters are added.
 
-Khi dùng relation, hãy phân biệt quan hệ chuẩn và quan hệ riêng. Spring HATEOAS có `IanaLinkRelations` cho các quan hệ chuẩn được thư viện hỗ trợ, chẳng hạn `SELF` và `NEXT`. Với quan hệ riêng, thống nhất tên, định nghĩa ý nghĩa và ghi vào tài liệu hợp đồng API. Client cần biết relation nào nó phải tìm và hành vi tương ứng với relation đó.
+When using relations, distinguish between standard relations and custom ones. Spring HATEOAS provides `IanaLinkRelations` for standard relations supported by the library, such as `SELF` and `NEXT`. For custom relations, agree on names, define their meanings, and document them in the API contract. Clients need to know which relations to look for and the behavior associated with each relation.
 
-## 4. Dựng URI từ controller với WebMvcLinkBuilder
+## 4. Build URIs from Controllers with WebMvcLinkBuilder
 
-`WebMvcLinkBuilder` cung cấp các hàm giúp tạo liên kết dựa trên mapping của Spring MVC. Hai hàm thường dùng là:
+`WebMvcLinkBuilder` provides helper methods for creating links from Spring MVC mappings. Two commonly used methods are:
 
-- `linkTo(...)`: xác định đường dẫn từ controller hoặc method.
-- `methodOn(...)`: tạo tham chiếu method để Spring HATEOAS suy ra mapping mà không cần gọi method controller thật.
+- `linkTo(...)`: resolves a path from a controller or method.
+- `methodOn(...)`: creates a method reference so Spring HATEOAS can infer the mapping without actually invoking the controller method.
 
-Ví dụ, controller có endpoint đọc đơn hàng theo mã:
+For example, a controller has an endpoint to read an order by ID:
 
 ```java
 @GetMapping("/{id}")
 EntityModel<OrderView> one(@PathVariable UUID id) {
-    // Lấy đơn hàng và tạo representation.
+    // Fetch the order and build the representation.
 }
 ```
 
-Liên kết `self` có thể được tạo như sau:
+A `self` link can be created like this:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(id)).withSelfRel();
 model.add(self);
 ```
 
-Một liên kết nghiệp vụ có thể được tạo bằng `withRel`:
+A business link can be created with `withRel`:
 
 ```java
 Link cancel = linkTo(methodOn(OrderController.class).cancel(id)).withRel("cancel");
 model.add(cancel);
 ```
 
-Các ví dụ trên giả định `id` là giá trị cần truyền vào method controller. `methodOn` chỉ hỗ trợ Spring HATEOAS phân tích mapping; không dùng nó để thực thi nghiệp vụ. Với ứng dụng đặt sau reverse proxy hoặc có context path, cần cấu hình và kiểm thử cách ứng dụng nhận diện thông tin request bên ngoài để URI được tạo ra đúng với địa chỉ client có thể truy cập.
+The examples above assume `id` is the value passed to the controller method. `methodOn` only helps Spring HATEOAS inspect the mapping; do not use it to execute business logic. For applications behind a reverse proxy or running under a context path, configure and test how the application resolves external request details so generated URIs match addresses reachable by clients.
 
-Thực hành ở giai đoạn này:
+Practice at this stage:
 
-1. Tạo liên kết `self` cho endpoint chi tiết đơn hàng.
-2. Tạo liên kết quay về collection đơn hàng.
-3. Tạo liên kết tới một tài nguyên liên quan, ví dụ khách hàng của đơn hàng.
-4. Đổi mapping của controller và xác nhận liên kết vẫn phản ánh mapping mới.
+1. Build a `self` link for the order detail endpoint.
+2. Build a link back to the order collection.
+3. Build a link to a related resource, such as the order's customer.
+4. Change a controller mapping and verify links still reflect the updated mapping.
 
-## 5. Tổ chức chuyển đổi bằng RepresentationModelAssembler
+## 5. Organize Conversions with RepresentationModelAssembler
 
-Nếu mỗi controller tự chuyển entity thành DTO rồi thêm nhiều liên kết, logic tạo representation dễ bị lặp. `RepresentationModelAssembler<T, D>` cung cấp một điểm mở rộng để chuyển một domain object thành representation model. Interface có phương thức `toModel` và hỗ trợ tạo collection model từ nhiều entity.
+If every controller converts entities into DTOs and adds multiple links itself, representation-building logic gets duplicated easily. `RepresentationModelAssembler<T, D>` provides an extension point to convert a domain object into a representation model. The interface includes `toModel` and supports creating collection models from multiple entities.
 
-Ví dụ assembler cho đơn hàng:
+Example assembler for orders:
 
 ```java
 @Component
@@ -153,9 +153,9 @@ class OrderModelAssembler
 }
 ```
 
-Đây là ví dụ minh họa; các kiểu `Order`, `OrderView`, `OrderController` và quy tắc `canBeCancelled()` thuộc ứng dụng. Assembler chịu trách nhiệm tạo representation và các liên kết được công bố. Quyết định một đơn hàng có được phép hủy hay không vẫn nên xuất phát từ quy tắc nghiệp vụ của domain hoặc service.
+This is an illustrative example; the `Order`, `OrderView`, `OrderController` types and the `canBeCancelled()` rule belong to the application. The assembler is responsible for creating the representation and published links. Deciding whether an order is eligible for cancellation should still come from domain or service business rules.
 
-Controller sau đó tập trung vào nhận request, gọi service và trả representation:
+The controller then focuses on receiving requests, invoking the service, and returning representations:
 
 ```java
 @RestController
@@ -188,24 +188,24 @@ class OrderController {
 }
 ```
 
-Khi học assembler, hãy chú ý kiểu generic đầu vào và đầu ra. `Order` là đối tượng domain; `EntityModel<OrderView>` là representation được trả về. Cách tách này giúp thay đổi cấu trúc API mà ít ảnh hưởng tới mô hình lưu trữ và logic nghiệp vụ.
+When learning assemblers, pay attention to the input and output generic types. `Order` is the domain object; `EntityModel<OrderView>` is the returned representation. This separation makes it possible to evolve the API structure with minimal impact on storage models and business logic.
 
-## 6. Tổ chức collection, tài nguyên nhúng và quan hệ
+## 6. Organizing Collections, Embedded Resources, and Relations
 
-Sau khi làm được tài nguyên đơn, hãy học cách biểu diễn collection và quan hệ giữa các tài nguyên.
+Once you can build single resources, learn how to represent collections and relationships between resources.
 
-- Dùng `CollectionModel` để trả danh sách model. Collection có thể có liên kết ở cấp danh sách như `self`, `next` hoặc liên kết tạo mới nếu hợp đồng API công bố khả năng đó.
-- Dùng tài nguyên nhúng khi client thường cần một đối tượng liên quan ngay trong representation hiện tại. Cần cân nhắc kích thước response và mức độ phụ thuộc giữa các tài nguyên.
-- Dùng liên kết giữa các tài nguyên khi muốn client điều hướng từ đơn hàng tới khách hàng, mặt hàng hoặc thông tin giao hàng.
-- Xác định tên relation cho từng loại tài nguyên và collection. Có thể dùng `@Relation` để tùy chỉnh tên relation khi cần kiểm soát cách tên tài nguyên được biểu diễn trong HAL.
+- Use `CollectionModel` to return a list of models. A collection can carry list-level links such as `self`, `next`, or a creation link if the API contract exposes that capability.
+- Use embedded resources when clients frequently need a related object immediately within the current representation. Weigh response size and coupling between resources.
+- Use links between resources when you want clients to navigate from an order to a customer, line items, or shipping details.
+- Define relation names for each resource type and collection. You can use `@Relation` to customize relation names when you need control over how resource names appear in HAL.
 
-Không phải quan hệ nào trong mô hình dữ liệu cũng nên trở thành dữ liệu nhúng. Hãy dựa trên hành vi client: nếu client cần điều hướng độc lập hoặc dữ liệu có vòng đời riêng, liên kết thường phù hợp; nếu dữ liệu nhỏ, luôn cần cùng tài nguyên cha và ít thay đổi độc lập, nhúng có thể thuận tiện hơn.
+Not every relationship in a data model should become embedded data. Base the choice on client behavior: if clients navigate independently or the data has its own lifecycle, links usually fit; if the data is small, always needed alongside the parent resource, and rarely changes independently, embedding can be more convenient.
 
-Khi chuyển sang dữ liệu phân trang, hãy tìm hiểu `PagedModel` và cách tích hợp với Spring Data. Mục tiêu là để client nhận được thông tin trang hiện tại, tổng số phần tử khi có thể cung cấp, cùng các liên kết điều hướng như `first`, `prev`, `self`, `next` và `last` phù hợp với kết quả. Đừng tự ghép query string phân trang trong nhiều controller; dùng cơ chế phân trang nhất quán và kiểm thử các liên kết được sinh ra.
+When moving to paginated data, study `PagedModel` and its integration with Spring Data. The goal is for clients to receive current page details, total elements when available, and navigation links such as `first`, `prev`, `self`, `next`, and `last` matching the results. Do not concatenate pagination query strings manually across controllers; use a consistent pagination mechanism and test the generated links.
 
-## 7. Xuất representation bằng HAL
+## 7. Exposing Representations with HAL
 
-HAL (Hypertext Application Language) là một định dạng biểu diễn hypermedia phổ biến. Trong HAL JSON, liên kết thường nằm dưới `_links`; tài nguyên nhúng nằm dưới `_embedded`. Một response đơn hàng có thể trông như sau:
+HAL (Hypertext Application Language) is a popular hypermedia representation format. In HAL JSON, links typically appear under `_links`, and embedded resources appear under `_embedded`. An order response might look like this:
 
 ```json
 {
@@ -223,37 +223,37 @@ HAL (Hypertext Application Language) là một định dạng biểu diễn hype
 }
 ```
 
-Đây là cấu trúc minh họa. Khi controller trả về `EntityModel` hoặc `CollectionModel`, bộ chuyển đổi hypermedia của Spring HATEOAS đảm nhiệm việc tuần tự hóa theo media type đã cấu hình. Client có thể yêu cầu HAL bằng header `Accept: application/hal+json`.
+This is an illustrative structure. When a controller returns `EntityModel` or `CollectionModel`, Spring HATEOAS's hypermedia converter handles serialization according to the configured media type. Clients can request HAL using the `Accept: application/hal+json` header.
 
-Hãy kiểm tra cả header và body. Một response có JSON hợp lệ chưa đủ để kết luận HAL đã hoạt động đúng: cần xác nhận content type tương thích với HAL và các liên kết được xuất ra theo cấu trúc `_links`. Với collection, kiểm tra cả tên relation của collection và các tài nguyên nhúng nếu API có dùng `_embedded`.
+Verify both headers and body. Receiving valid JSON is not enough to conclude HAL works properly: confirm a HAL-compatible content type and verify links are emitted under `_links`. For collections, check both the collection relation name and embedded resources if the API uses `_embedded`.
 
-Sau khi nắm HAL cơ bản, có thể học thêm:
+After mastering basic HAL, you can explore further:
 
-- **HAL-FORMS:** mở rộng biểu diễn để mô tả biểu mẫu và các thao tác mà client có thể thực hiện.
-- **Affordances:** mô tả các khả năng tương tác gắn với một liên kết, chẳng hạn thông tin về thao tác cập nhật.
-- **Media type và profile:** công bố quy ước biểu diễn để client hiểu cấu trúc và ngữ nghĩa của API.
+- **HAL-FORMS:** extends representations to describe forms and operations clients can execute.
+- **Affordances:** describe interactive capabilities attached to a link, such as details for an update operation.
+- **Media types and profiles:** publish representation conventions so clients understand the API's structure and semantics.
 
-Đây là phần nâng cao. Trước khi học, cần hiểu rõ `Link`, relation, `EntityModel` và HAL cơ bản. Không phải client nào cũng hỗ trợ HAL-FORMS hoặc affordance; hãy chọn định dạng theo khả năng của client và hợp đồng mà hệ thống cần công bố.
+These are advanced topics. Before diving into them, make sure you thoroughly understand `Link`, relations, `EntityModel`, and basic HAL. Not every client supports HAL-FORMS or affordances; choose a format aligned with client capabilities and the contract the system needs to expose.
 
-## 8. Tích hợp với controller và luồng xử lý nghiệp vụ
+## 8. Integrating with Controllers and Business Workflows
 
-Một controller HATEOAS thường thực hiện ba việc: nhận request, gọi lớp nghiệp vụ và trả representation. Việc tạo liên kết có thể nằm trong assembler hoặc một thành phần chuyên trách để nhiều endpoint dùng chung quy tắc.
+A HATEOAS controller typically performs three tasks: receiving requests, calling the business layer, and returning representations. Link creation can live inside an assembler or a dedicated component so multiple endpoints share the same rules.
 
-Với liên kết phụ thuộc trạng thái, quy trình nên diễn ra như sau:
+For state-dependent links, the workflow should look like this:
 
-1. Controller nhận request đọc tài nguyên.
-2. Service tải tài nguyên và áp dụng quy tắc nghiệp vụ cần thiết.
-3. Assembler chuyển dữ liệu thành model và thêm những liên kết phù hợp với trạng thái hiện tại.
-4. Spring HATEOAS tuần tự hóa model theo media type được chọn.
-5. Client đọc relation và quyết định bước tiếp theo.
+1. The controller receives a request to read a resource.
+2. The service loads the resource and applies required business rules.
+3. The assembler converts data into a model and adds links appropriate for the current state.
+4. Spring HATEOAS serializes the model in the selected media type.
+5. The client reads relations and decides the next step.
 
-Ví dụ, đơn hàng `PENDING` có thể được công bố liên kết `cancel`; đơn hàng `SHIPPED` thì không. Việc không xuất liên kết giúp client biết thao tác hủy hiện không được công bố. Tuy nhiên endpoint `POST /orders/{id}/cancel` vẫn phải kiểm tra quyền và trạng thái khi request đến, vì trạng thái có thể đổi sau lúc client đọc representation.
+For instance, a `PENDING` order can advertise a `cancel` link; a `SHIPPED` order does not. Omitting the link signals to clients that cancellation is not currently advertised. However, the `POST /orders/{id}/cancel` endpoint must still check permissions and state when a request arrives, because state can change after the client reads a representation.
 
-Nếu ứng dụng dùng Spring Data REST, hãy học phần tích hợp riêng sau khi đã hiểu cách controller và assembler hoạt động. Spring Data REST có cơ chế xuất bản repository và liên kết riêng; không nên nhầm nó với việc tự thiết kế controller bằng Spring HATEOAS.
+If the application uses Spring Data REST, study that integration separately after understanding how controllers and assemblers work. Spring Data REST has its own mechanism for exporting repositories and links; do not confuse it with designing custom controllers using Spring HATEOAS.
 
-## 9. Kiểm thử representation và khả năng điều hướng
+## 9. Testing Representations and Navigation
 
-Kiểm thử HATEOAS cần xác nhận nhiều hơn status code. Với Spring MVC, MockMvc có thể gửi request và kiểm tra response. Ví dụ dưới đây minh họa kiểm tra media type, liên kết `self` và liên kết `cancel`:
+HATEOAS tests need to verify more than status codes. With Spring MVC, MockMvc can send requests and inspect responses. The example below illustrates checking the media type, `self` link, and `cancel` link:
 
 ```java
 mockMvc.perform(get("/orders/{id}", id)
@@ -264,7 +264,7 @@ mockMvc.perform(get("/orders/{id}", id)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Với một đơn hàng không thể hủy, hãy kiểm tra relation `cancel` không xuất hiện:
+For an order that cannot be cancelled, verify that the `cancel` relation does not appear:
 
 ```java
 mockMvc.perform(get("/orders/{id}", shippedOrderId)
@@ -274,70 +274,70 @@ mockMvc.perform(get("/orders/{id}", shippedOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Tên field và cấu trúc nhúng có thể thay đổi theo cấu hình relation của ứng dụng, vì vậy hãy viết assertion dựa trên hợp đồng đã chọn. Tránh phụ thuộc vào thứ tự các liên kết trong JSON.
+Field names and embedded structures can vary with the application's relation configuration, so write assertions based on the chosen contract. Avoid depending on link ordering in JSON.
 
-Một bộ kiểm thử hữu ích nên bao gồm:
+A useful test suite should cover:
 
-- Liên kết `self` trỏ tới đúng tài nguyên.
-- Các relation nghiệp vụ xuất hiện khi điều kiện cho phép và biến mất khi điều kiện không còn đúng.
-- Collection có liên kết điều hướng và phân trang chính xác.
-- Response trả đúng media type khi client gửi `Accept` tương ứng.
-- Endpoint thao tác vẫn từ chối request không có quyền hoặc trạng thái không hợp lệ, kể cả khi client tự gửi request mà không dựa vào liên kết.
-- Client mẫu có thể bắt đầu từ URI gốc, đọc relation và đi theo `href` mà không tự ghép URI chi tiết.
+- The `self` link points to the correct resource.
+- Business relations appear when conditions permit and disappear when conditions no longer hold.
+- Collections have accurate navigation and pagination links.
+- Responses return the right media type when clients send a matching `Accept` header.
+- Action endpoints still reject unauthorized or invalid-state requests, even if a client sends a request directly without relying on links.
+- A sample client can start at the root URI, read relations, and follow `href` values without constructing detail URIs manually.
 
-Với ứng dụng WebFlux, tìm hiểu cách kiểm thử bằng `WebTestClient` và các tích hợp hypermedia tương ứng. Chọn công cụ kiểm thử phù hợp với stack web thực tế của dự án.
+For WebFlux applications, learn how to test with `WebTestClient` and the corresponding hypermedia integrations. Pick testing tools that match the project's actual web stack.
 
-## 10. Kiểm thử khả năng tiến hóa hợp đồng API
+## 10. Testing API Contract Evolvability
 
-Một mục tiêu quan trọng của HATEOAS là giảm sự phụ thuộc của client vào URI cụ thể. Để kiểm chứng mục tiêu này, hãy tạo một bài kiểm thử client nhỏ: client bắt đầu từ một entry point đã biết, đọc liên kết `orders` hoặc `self`, rồi tiếp tục theo relation nhận được. Khi đổi mapping đích của một endpoint, client vẫn hoạt động nếu relation và ý nghĩa hợp đồng được giữ ổn định.
+An important goal of HATEOAS is reducing client coupling to specific URIs. To verify this goal, write a small client test: the client starts from a known entry point, reads the `orders` or `self` link, and continues following received relations. When an endpoint's target mapping changes, the client continues working as long as relations and contract semantics stay stable.
 
-Tuy nhiên, hypermedia không tự làm mọi thay đổi trở nên tương thích. Các yếu tố sau vẫn là một phần của hợp đồng:
+However, hypermedia does not make every change backward-compatible automatically. The following elements remain part of the contract:
 
-- Tên và ý nghĩa của relation.
-- Media type và cấu trúc representation.
-- Tên, kiểu và ý nghĩa của các trường dữ liệu.
-- Cách thực hiện thao tác, điều kiện tiền đề và lỗi có thể trả về.
+- Relation names and meanings.
+- Media types and representation structure.
+- Field names, types, and meanings.
+- How operations are invoked, preconditions, and possible error responses.
 
-Khi thay đổi API, cần xác định client đang phụ thuộc vào relation, field và media type nào. Nếu đổi relation, hãy có kế hoạch chuyển tiếp hoặc công bố quan hệ mới. Nếu thay đổi schema dữ liệu, kiểm tra client đang dùng trường đó. Kiểm thử hợp đồng nên tập trung vào khả năng client khám phá và hiểu đúng các bước, không chỉ so sánh nguyên văn toàn bộ JSON.
+When changing an API, identify which relations, fields, and media types clients depend on. If renaming a relation, plan a transition or publish a new relation. If changing the data schema, check clients using that field. Contract tests should focus on the client's ability to discover and interpret steps correctly rather than comparing raw full JSON verbatim.
 
-## 11. Dự án thực hành theo từng chặng
+## 11. Staged Practice Project
 
-Hãy hoàn thiện một API quản lý đơn hàng qua các chặng sau. Mỗi chặng tạo ra một kết quả có thể chạy và kiểm thử trước khi chuyển tiếp.
+Complete an order management API through the following stages. Each stage produces a runnable, testable outcome before moving on.
 
-| Chặng | Việc cần làm | Kết quả cần đạt |
+| Stage | Tasks | Expected Outcome |
 | --- | --- | --- |
-| 1. Khởi tạo | Thêm dependency, chạy ứng dụng và xác nhận cấu hình hypermedia. | Dự án khởi động ổn định. |
-| 2. Model | Tạo DTO và bọc bằng `EntityModel`. | Endpoint chi tiết trả representation có dữ liệu đơn hàng. |
-| 3. Link | Thêm `self`, liên kết collection và liên kết tới tài nguyên liên quan bằng `WebMvcLinkBuilder`. | URI được tạo từ mapping của controller. |
-| 4. Assembler | Tách logic chuyển entity thành model vào `RepresentationModelAssembler`. | Controller gọn và nhiều endpoint dùng chung cách tạo representation. |
-| 5. Trạng thái | Chỉ công bố `cancel` khi đơn hàng có thể hủy. | Liên kết phản ánh trạng thái nghiệp vụ. |
-| 6. HAL | Trả response theo `application/hal+json`; kiểm tra `_links` và `_embedded` nếu có. | Client đọc được cấu trúc HAL. |
-| 7. Collection và phân trang | Trả danh sách, thêm liên kết điều hướng trang. | Client duyệt collection mà không tự ghép query string. |
-| 8. Kiểm thử | Viết kiểm thử cho relation, media type, trạng thái và quyền. | Các hành vi quan trọng có kiểm thử tự động. |
-| 9. Tiến hóa | Đổi URI một endpoint và cập nhật client mẫu để duyệt link. | Client vẫn hoạt động khi relation và hợp đồng được giữ ổn định. |
+| 1. Setup | Add dependency, run the app, and verify hypermedia configuration. | The project starts cleanly. |
+| 2. Model | Create a DTO and wrap it with `EntityModel`. | Detail endpoint returns a representation with order data. |
+| 3. Links | Add `self`, collection link, and links to related resources using `WebMvcLinkBuilder`. | URIs are built from controller mappings. |
+| 4. Assembler | Extract entity-to-model conversion into `RepresentationModelAssembler`. | Controller is concise and multiple endpoints share representation logic. |
+| 5. State | Advertise `cancel` only when the order can be cancelled. | Links reflect business state. |
+| 6. HAL | Return responses as `application/hal+json`; check `_links` and `_embedded` if present. | Clients can read HAL structure. |
+| 7. Collections & Pagination | Return lists and add page navigation links. | Clients browse collections without building query strings. |
+| 8. Testing | Write tests for relations, media types, state, and permissions. | Key behaviors have automated tests. |
+| 9. Evolution | Change one endpoint's URI and update the sample client to follow links. | Clients continue working when relations and contract remain stable. |
 
-Khi hoàn thành dự án, hãy thử thêm một luồng phê duyệt. Đơn hàng có thể được duyệt khi ở trạng thái chờ duyệt; representation chỉ công bố relation `approve` khi phù hợp. Bổ sung kiểm thử cho cả trường hợp thành công, trạng thái không hợp lệ và người dùng không đủ quyền.
+Once the project is complete, try adding an approval workflow. An order can be approved when in pending-approval state; the representation advertises the `approve` relation only when appropriate. Add tests for success, invalid state, and insufficient user permissions.
 
-## 12. Kế hoạch ôn tập và tiêu chí hoàn thành
+## 12. Study Plan and Completion Criteria
 
-Có thể chia việc học thành các buổi ngắn, mỗi buổi tập trung vào một năng lực:
+You can split your learning into short sessions, each focusing on one capability:
 
-1. Buổi đầu: cài đặt thư viện, hiểu media type và các model cơ bản.
-2. Buổi hai: tạo `Link`, relation và URI bằng `WebMvcLinkBuilder`.
-3. Buổi ba: xây assembler, collection và quan hệ giữa tài nguyên.
-4. Buổi bốn: cấu hình HAL, tài nguyên nhúng và phân trang.
-5. Buổi năm: tích hợp controller, liên kết theo trạng thái và kiểm thử.
-6. Buổi sáu: kiểm thử client traversal, affordance và khả năng tiến hóa hợp đồng.
+1. Session 1: install the library, understand media types, and learn basic models.
+2. Session 2: build `Link`, relations, and URIs with `WebMvcLinkBuilder`.
+3. Session 3: build assemblers, collections, and inter-resource relationships.
+4. Session 4: configure HAL, embedded resources, and pagination.
+5. Session 5: integrate controllers, state-based links, and tests.
+6. Session 6: test client traversal, affordances, and contract evolvability.
 
-Bạn đã nắm được nền tảng Spring HATEOAS khi có thể tự thực hiện các việc sau:
+You have mastered the fundamentals of Spring HATEOAS when you can independently do the following:
 
-- Giải thích vai trò của `RepresentationModel`, `EntityModel`, `CollectionModel` và `Link`.
-- Chuyển một domain object thành representation mà không để lộ cấu trúc lưu trữ nội bộ.
-- Tạo liên kết từ mapping controller và giải thích ý nghĩa của relation.
-- Tổ chức logic tạo representation bằng assembler.
-- Xuất và đọc response HAL, bao gồm liên kết và tài nguyên nhúng khi cần.
-- Công bố liên kết theo trạng thái nghiệp vụ, đồng thời bảo vệ endpoint ở phía server.
-- Kiểm thử media type, URI, relation và khả năng client đi theo liên kết.
-- Đánh giá tác động của thay đổi relation, media type và dữ liệu đối với client.
+- Explain the roles of `RepresentationModel`, `EntityModel`, `CollectionModel`, and `Link`.
+- Convert a domain object into a representation without exposing internal storage structures.
+- Build links from controller mappings and explain the meaning of relations.
+- Organize representation-building logic using assemblers.
+- Emit and read HAL responses, including links and embedded resources when needed.
+- Advertise links based on business state while still protecting endpoints on the server side.
+- Test media types, URIs, relations, and a client's ability to follow links.
+- Assess the impact of relation, media type, and data changes on clients.
 
-Sau khi hoàn thành các năng lực này, hãy chọn một phần nâng cao theo nhu cầu dự án: HAL-FORMS và affordance cho client cần mô tả thao tác; tích hợp Spring Data REST cho ứng dụng xuất bản repository; hoặc các kiểu liên kết, URI template, pagination và relation tùy chỉnh cho API lớn. Học theo nhu cầu giúp bạn hiểu sâu phần thư viện đang sử dụng và giữ được một lộ trình có thể áp dụng vào sản phẩm thực tế.
+After completing these core competencies, choose an advanced area matching your project's needs: HAL-FORMS and affordances for clients requiring operation metadata; Spring Data REST integration for applications exposing repositories; or link types, URI templates, pagination, and custom relations for large APIs. Learning driven by real needs helps you master the parts of the library you actually use and maintain a roadmap applicable to production systems.

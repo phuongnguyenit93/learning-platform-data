@@ -1,75 +1,75 @@
-# Gọi controller qua MockMvc hoặc WebTestClient
+# Calling Controllers via MockMvc or WebTestClient
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `MockMvc` hoặc `WebTestClient` theo **Spring MVC**, **Spring WebFlux** và kiểu môi trường kiểm thử đang dùng.
-2. Thực hiện HTTP request tới controller trong một `@ApplicationModuleTest` mà không phải khởi động toàn bộ hệ thống.
-3. Viết assertion cho status code, header, JSON body, validation, lỗi nghiệp vụ và lời gọi qua API module khác.
-4. Dùng `MockMvcWebTestClient` để kiểm thử Spring MVC bằng giao diện `WebTestClient` mà vẫn không mở HTTP server.
-5. Phân biệt `WebTestClient.bindToApplicationContext(...)`, `MockMvcWebTestClient.bindTo(...)` và `WebTestClient.bindToServer()`.
-6. Chẩn đoán sự cố bootstrap, security, reactive/Servlet stack, test bất đồng bộ và dữ liệu phụ thuộc.
-7. Kết hợp kiểm thử HTTP với `ApplicationModules.verify()`, kiểm thử sự kiện, cơ sở dữ liệu và quality gate CI để ngăn phụ thuộc sai và hồi quy.
+1. Choose `MockMvc` or `WebTestClient` based on **Spring MVC**, **Spring WebFlux**, and the test environment in use.
+2. Execute HTTP requests to a controller inside an `@ApplicationModuleTest` without starting the entire system.
+3. Write assertions for status codes, headers, JSON bodies, validation, business errors, and calls across another module's API.
+4. Use `MockMvcWebTestClient` to test Spring MVC with the `WebTestClient` interface without opening an HTTP server.
+5. Distinguish `WebTestClient.bindToApplicationContext(...)`, `MockMvcWebTestClient.bindTo(...)`, and `WebTestClient.bindToServer()`.
+6. Diagnose bootstrap, security, reactive/Servlet stack, asynchronous test, and dependency data issues.
+7. Combine HTTP testing with `ApplicationModules.verify()`, event tests, database tests, and CI quality gates to prevent invalid dependencies and regressions.
 
-Bài này thuộc chương **Web module testing** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là **gọi controller qua một HTTP test client** và đọc đúng ý nghĩa từng assertion: request có thực sự đi qua các thành phần Spring Web mong đợi hay không, module bên ngoài có được cô lập đúng không, và kết quả HTTP chứng minh điều gì. Kiểm thử kiến trúc tĩnh, kiểm thử module và kiểm thử tích hợp runtime hỗ trợ nhau nhưng không thay thế nhau.
+This lesson belongs to the **Web module testing** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. The focus is on **calling controllers via an HTTP test client** and accurately interpreting each assertion: whether the request genuinely passes through the expected Spring Web components, whether external modules are properly isolated, and what the HTTP result actually proves. Static architecture verification, module tests, and runtime integration tests support each other but do not replace one another.
 
-> **Phiên bản ví dụ:** Các import Java dưới đây ưu tiên **Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Java 17+ và JUnit 5**. Spring Boot 4 có thay đổi về starter và package annotation kiểm thử: hãy kiểm tra Javadoc đúng phiên bản khi áp dụng. Với Spring Boot 3.4+, `@MockitoBean` nằm trong `org.springframework.test.context.bean.override.mockito`.
+> **Example version:** The Java imports below prioritize **Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Java 17+, and JUnit 5**. Spring Boot 4 has changes to starters and test annotation packages: check the Javadoc for your exact version when applying. For Spring Boot 3.4+, `@MockitoBean` resides in `org.springframework.test.context.bean.override.mockito`.
 
-## 1. Chọn công cụ trước khi viết test
+## 1. Choosing the Tool Before Writing Tests
 
-`MockMvc` và `WebTestClient` đều có thể gửi yêu cầu theo cách giống HTTP và kiểm tra response. Nhưng cơ chế thực thi bên dưới có sự khác biệt quan trọng.
+`MockMvc` and `WebTestClient` can both send HTTP-like requests and verify responses. However, the underlying execution mechanisms differ in important ways.
 
-| Tiêu chí | `MockMvc` | `WebTestClient` |
+| Criterion | `MockMvc` | `WebTestClient` |
 | --- | --- | --- |
-| Môi trường tự nhiên | Spring **MVC** dựa trên Servlet | Spring **WebFlux**, HTTP live server, hoặc adapter MVC |
-| Kiểu API | `perform(...).andExpect(...)` | `get()/post()...exchange().expectStatus()...` |
-| Chạy không mở cổng mạng | Có | Có, khi bind tới controller/context mock |
-| Chạy qua server HTTP thật | Không trực tiếp; dùng HTTP client riêng | Có với `bindToServer()` |
-| Kiểm tra MVC `DispatcherServlet`, filter và validation | Có theo cấu hình `MockMvc` | Có khi dùng **`MockMvcWebTestClient`** |
-| Kiểm tra reactive WebFlux handler | Không phải lựa chọn tự nhiên | Có với `WebTestClient.bindToApplicationContext(...)` |
-| Streaming và reactive response | Có một số cơ chế MVC async; giới hạn khi không có server thật | API phù hợp hơn với reactive/streaming; dùng live server cho đặc tính mạng thật |
+| Native environment | Servlet-based Spring **MVC** | Spring **WebFlux**, live HTTP server, or MVC adapter |
+| API style | `perform(...).andExpect(...)` | `get()/post()...exchange().expectStatus()...` |
+| Runs without opening network port | Yes | Yes, when bound to mock controller/context |
+| Runs against real HTTP server | Not directly; use a separate HTTP client | Yes, with `bindToServer()` |
+| Tests MVC `DispatcherServlet`, filters, and validation | Yes, per `MockMvc` configuration | Yes, when using **`MockMvcWebTestClient`** |
+| Tests reactive WebFlux handlers | Not a natural fit | Yes, with `WebTestClient.bindToApplicationContext(...)` |
+| Streaming and reactive responses | Has some MVC async support; limited without a real server | Better suited API for reactive/streaming; use live server for real network characteristics |
 
-Ba lựa chọn thường dùng trong một ứng dụng Spring Modulith:
+Three common options in a Spring Modulith application:
 
 ```mermaid
 flowchart TD
-    A["Cần gọi controller trong test"] --> B{"Ứng dụng dùng stack nào?"}
-    B -->|"Spring MVC / Servlet"| C{"Cần HTTP server thật?"}
-    C -->|"Không"| D["MockMvc<br/>hoặc MockMvcWebTestClient"]
-    C -->|"Có"| E["WebTestClient.bindToServer()<br/>với RANDOM_PORT"]
-    B -->|"Spring WebFlux"| F{"Cần HTTP server thật?"}
-    F -->|"Không"| G["WebTestClient<br/>bindToApplicationContext"]
-    F -->|"Có"| E
+    A["Need to call controller in test"] --> B{"Which stack does the app use?"}
+    B -->|"Spring MVC / Servlet"| C{"Need a real HTTP server?"}
+    C -->|"No"| D["MockMvc<br/>or MockMvcWebTestClient"]
+    C -->|"Yes"| E["WebTestClient.bindToServer()<br/>with RANDOM_PORT"]
+    B -->|"Spring WebFlux"| F{"Need a real HTTP server?"}
+    F -->|"No"| G["WebTestClient<br/>bindToApplicationContext"]
+    F -->|"Yes"| E
 ```
 
-**Không dùng trực tiếp `WebTestClient.bindToApplicationContext(...)` để thay cho `MockMvc` của Spring MVC.** Phương thức đó thiết lập chuỗi xử lý WebFlux. Nếu ứng dụng là Spring MVC, cần `MockMvcWebTestClient` hoặc khởi động server rồi dùng `WebTestClient.bindToServer()`.
+**Do not directly use `WebTestClient.bindToApplicationContext(...)` as a replacement for Spring MVC's `MockMvc`.** That method sets up a WebFlux processing chain. If the application is Spring MVC, use `MockMvcWebTestClient` or start a server and use `WebTestClient.bindToServer()`.
 
-**Ranh giới kiểm thử:** `@ApplicationModuleTest` quyết định **module nào được bootstrap**; `MockMvc` hoặc `WebTestClient` quyết định **cách gửi yêu cầu tới web adapter**. Hai lựa chọn này độc lập về mục đích.
+**Test boundary:** `@ApplicationModuleTest` decides **which modules are bootstrapped**; `MockMvc` or `WebTestClient` decides **how requests are sent to the web adapter**. These two choices are independent in purpose.
 
-## 2. Cấu trúc ví dụ Spring MVC: module orders
+## 2. Spring MVC Example Structure: The `orders` Module
 
-Ta bắt đầu từ ứng dụng `com.acme.bookstore`:
+We start from the `com.acme.bookstore` application:
 
 ```text
 src/main/java/com/acme/bookstore/
 ├── BookstoreApplication.java
 ├── catalog/
-│   └── BookCatalog.java                 <- API module catalog
+│   └── BookCatalog.java                 <- catalog module API
 └── orders/
-    ├── OrderPlacement.java             <- API module orders
+    ├── OrderPlacement.java             <- orders module API
     ├── internal/
-    │   ├── OrderPlacementService.java  <- service thật thuộc orders
+    │   ├── OrderPlacementService.java  <- real service in orders
     │   └── BookUnavailableException.java
     └── web/
-        ├── OrderController.java        <- controller được test
-        └── OrderErrorHandler.java      <- ánh xạ lỗi HTTP
+        ├── OrderController.java        <- controller under test
+        └── OrderErrorHandler.java      <- HTTP error mapping
 
 src/test/java/com/acme/bookstore/orders/
 └── OrdersMvcHttpTests.java
 ```
 
-Trong cấu trúc mặc định, `catalog` và `orders` là hai application module ngang hàng. `orders.web` và `orders.internal` là package con thuộc **cùng module orders**, không tự động là những module riêng.
+In the default structure, `catalog` and `orders` are two sibling application modules. `orders.web` and `orders.internal` are subpackages belonging to **the same `orders` module**, not automatically separate modules.
 
 ```mermaid
 flowchart LR
@@ -78,7 +78,7 @@ flowchart LR
     S -->|"BookCatalog"| K["module catalog"]
 ```
 
-Đặt lớp Spring Boot ở package root:
+Place the Spring Boot class in the root package:
 
 ```java
 // src/main/java/com/acme/bookstore/BookstoreApplication.java
@@ -96,7 +96,7 @@ public class BookstoreApplication {
 }
 ```
 
-Khai báo API của module `catalog`:
+Declare the `catalog` module API:
 
 ```java
 // src/main/java/com/acme/bookstore/catalog/BookCatalog.java
@@ -107,7 +107,7 @@ public interface BookCatalog {
 }
 ```
 
-Khai báo API của `orders`:
+Declare the `orders` API:
 
 ```java
 // src/main/java/com/acme/bookstore/orders/OrderPlacement.java
@@ -118,7 +118,7 @@ public interface OrderPlacement {
 }
 ```
 
-Triển khai nghiệp vụ trong module `orders`:
+Implement the business logic inside the `orders` module:
 
 ```java
 // src/main/java/com/acme/bookstore/orders/internal/BookUnavailableException.java
@@ -155,15 +155,15 @@ class OrderPlacementService implements OrderPlacement {
             throw new BookUnavailableException(isbn);
         }
 
-        // ID cố định nhằm minh họa HTTP test, không dùng cho production.
+        // Fixed ID to illustrate HTTP testing, not for production use.
         return "order-" + isbn;
     }
 }
 ```
 
-Vì `OrderPlacementService` tham chiếu `BookCatalog`, mô hình tĩnh có dependency **`orders → catalog`**. Trong test module `orders` ở chế độ `STANDALONE`, implementation thật của `catalog` không được bootstrap. Ta sẽ thay cổng `BookCatalog` bằng mock.
+Because `OrderPlacementService` references `BookCatalog`, the static model has the dependency **`orders → catalog`**. In the `orders` module test in `STANDALONE` mode, `catalog`'s real implementation is not bootstrapped. We will replace the `BookCatalog` port with a mock.
 
-## 3. Controller HTTP và hợp đồng request/response
+## 3. HTTP Controller and Request/Response Contract
 
 ```java
 // src/main/java/com/acme/bookstore/orders/web/OrderController.java
@@ -203,9 +203,9 @@ public class OrderController {
 }
 ```
 
-Các lớp record là DTO cho web adapter; `@NotBlank` và `@Valid` mô tả điều kiện đầu vào. Muốn HTTP 400 cho `isbn` trống, dự án phải có Bean Validation provider (với Boot 3 thường là `spring-boot-starter-validation`).
+The record classes are DTOs for the web adapter; `@NotBlank` and `@Valid` describe input constraints. To get HTTP 400 for a blank `isbn`, the project must have a Bean Validation provider (with Boot 3, typically `spring-boot-starter-validation`).
 
-Ánh xạ một lỗi nghiệp vụ có chủ đích:
+Map a business error intentionally:
 
 ```java
 // src/main/java/com/acme/bookstore/orders/web/OrderErrorHandler.java
@@ -231,20 +231,20 @@ public class OrderErrorHandler {
 }
 ```
 
-**Hợp đồng HTTP dự kiến:**
+**Expected HTTP contract:**
 
-| Request | Điều kiện | Response |
+| Request | Condition | Response |
 | --- | --- | --- |
-| `POST /orders`, JSON `{"isbn":"isbn-7"}` | Catalog trả `true` | 201, JSON `{"id":"order-isbn-7"}` |
-| `POST /orders`, JSON `{"isbn":""}` | Không vượt qua validation | 400 |
-| `POST /orders`, JSON `{"isbn":"missing"}` | Catalog trả `false` | 409, JSON có `code=BOOK_UNAVAILABLE` |
-| `POST /orders`, `text/plain` | Controller chỉ nhận dữ liệu gắn vào `@RequestBody CreateOrder` | Thường 415 nếu không có converter phù hợp |
+| `POST /orders`, JSON `{"isbn":"isbn-7"}` | Catalog returns `true` | 201, JSON `{"id":"order-isbn-7"}` |
+| `POST /orders`, JSON `{"isbn":""}` | Fails validation | 400 |
+| `POST /orders`, JSON `{"isbn":"missing"}` | Catalog returns `false` | 409, JSON containing `code=BOOK_UNAVAILABLE` |
+| `POST /orders`, `text/plain` | Controller only accepts data bound to `@RequestBody CreateOrder` | Typically 415 without a matching converter |
 
-Bài test không nên chỉ khẳng định status thành công; nó cần bảo vệ cả **dữ liệu trả về** và **đường đi thực sự qua service bên trong module**.
+Tests should not only assert a success status; they must protect both **the returned payload** and **the actual path through the service inside the module**.
 
-## 4. Cấu hình để gọi controller bằng MockMvc
+## 4. Configuring Controller Calls with MockMvc
 
-Thêm dependency của Spring MVC, validation và test starter tương ứng với Spring Boot/Spring Modulith. Ví dụ Gradle Groovy DSL với BOM Spring Modulith đã được cấu hình ở dự án:
+Add the Spring MVC, validation, and test starter dependencies matching your Spring Boot/Spring Modulith version. Gradle Groovy DSL example with the Spring Modulith BOM already configured in the project:
 
 ```groovy
 dependencies {
@@ -257,7 +257,7 @@ dependencies {
 }
 ```
 
-Đặt test **bên dưới package module `orders`**:
+Place the test **under the `orders` module package**:
 
 ```java
 // src/test/java/com/acme/bookstore/orders/OrdersMvcHttpTests.java
@@ -281,22 +281,22 @@ class OrdersMvcHttpTests {
     @MockitoBean
     BookCatalog catalog;
 
-    // Các phương thức @Test đặt ở đây.
+    // @Test methods go here.
 }
 ```
 
-Giải thích cấu hình:
+Configuration breakdown:
 
-- `@ApplicationModuleTest`: bootstrap module chứa test (`orders`), mặc định dùng `STANDALONE` và `webEnvironment = MOCK`.
-- `@AutoConfigureMockMvc`: cung cấp `MockMvc` dựa trên Spring MVC `WebApplicationContext`. Chỉ `webEnvironment = MOCK` **không bảo đảm tự có bean MockMvc**.
-- `@MockitoBean BookCatalog`: cung cấp dependency mock cho service `OrderPlacementService` khi module `catalog` không chạy thật.
-- `@Autowired MockMvc`: điểm gửi HTTP request giả lập qua MVC stack, không qua cổng TCP.
+- `@ApplicationModuleTest`: bootstraps the module containing the test (`orders`), defaulting to `STANDALONE` and `webEnvironment = MOCK`.
+- `@AutoConfigureMockMvc`: provides `MockMvc` backed by the Spring MVC `WebApplicationContext`. Just `webEnvironment = MOCK` **does not guarantee a MockMvc bean is automatically present**.
+- `@MockitoBean BookCatalog`: supplies a mock dependency for `OrderPlacementService` while the `catalog` module does not run for real.
+- `@Autowired MockMvc`: entry point for sending simulated HTTP requests through the MVC stack without a TCP port.
 
-Vì `@ApplicationModuleTest` xây dựng trên `@SpringBootTest`, **không gắn thêm `@SpringBootTest`** lên cùng lớp như một cấu hình thứ hai. Nếu cần chỉ rõ web environment, có thể khai báo `@ApplicationModuleTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)` nhưng đó vốn là mặc định.
+Because `@ApplicationModuleTest` builds on `@SpringBootTest`, **do not also annotate the same class with `@SpringBootTest`** as a second configuration. If you want to state the web environment explicitly, you can declare `@ApplicationModuleTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)`, though that is already the default.
 
-## 5. Gọi POST bằng MockMvc và kiểm tra phản hồi
+## 5. Calling POST with MockMvc and Verifying the Response
 
-Trong `OrdersMvcHttpTests`, thêm các import tĩnh:
+In `OrdersMvcHttpTests`, add static imports:
 
 ```java
 import static org.mockito.BDDMockito.given;
@@ -307,7 +307,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ```
 
-Sau đó thêm test:
+Then add the test:
 
 ```java
 @Test
@@ -329,30 +329,30 @@ void placesOrderThroughMvc() throws Exception {
 }
 ```
 
-Test này xác minh **nhiều tầng cùng lúc**:
+This test verifies **multiple layers simultaneously**:
 
-1. MVC routing tìm được `POST /orders`.
-2. JSON request body được deserialize thành `CreateOrder`.
-3. Controller gọi `OrderPlacement` thật trong module `orders`.
-4. Service đi qua `BookCatalog` mock tại ranh giới module.
-5. HTTP response có status 201 và JSON đúng hợp đồng.
+1. MVC routing locates `POST /orders`.
+2. The JSON request body is deserialized into `CreateOrder`.
+3. The controller calls the real `OrderPlacement` inside the `orders` module.
+4. The service crosses the mocked `BookCatalog` at the module boundary.
+5. The HTTP response has status 201 and JSON matching the contract.
 
-Ở ví dụ, dùng chuỗi `"application/json"` cho ngắn; có thể dùng `MediaType.APPLICATION_JSON` để tránh lặp literal. `contentTypeCompatibleWith` cho phép content type tương thích với JSON thay vì buộc mọi tham số `charset` phải giống hệt.
+In the example, the string `"application/json"` is used for brevity; you can use `MediaType.APPLICATION_JSON` to avoid literal repetition. `contentTypeCompatibleWith` allows JSON-compatible content types rather than forcing exact `charset` parameter matches.
 
-### Kiểm tra cả header
+### Checking Headers Too
 
-Nếu controller cam kết trả header nhất định (ví dụ `Location`), hãy triển khai ở controller rồi kiểm tra:
+If a controller promises to return a specific header (e.g., `Location`), implement it in the controller and then assert it:
 
 ```java
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
-// Chỉ áp dụng khi controller thật sự đặt header Location.
+// Only apply when the controller actually sets the Location header.
 // .andExpect(header().string("Location", "/orders/order-isbn-7"));
 ```
 
-Không viết assertion đòi `Location` nếu controller chưa tạo header đó. HTTP 201 không bắt buộc đồng nghĩa response có URL tài nguyên cụ thể.
+Do not write an assertion requiring `Location` if the controller does not produce that header yet. HTTP 201 does not automatically mean the response includes a specific resource URL.
 
-### Khi cần xem kết quả để chẩn đoán
+### Inspecting Output for Diagnostics
 
 ```java
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
@@ -365,11 +365,11 @@ mvc.perform(post("/orders")
         .andDo(print());
 ```
 
-Đây là cách in request/response của `MockMvc` khi điều tra. Không nên phụ thuộc nội dung log để viết assertion; dùng matcher để kiểm tra có cấu trúc.
+This prints `MockMvc`'s request/response during investigation. Do not rely on log text for assertions; use structured matchers.
 
-## 6. Gọi những ca lỗi quan trọng bằng MockMvc
+## 6. Testing Key Error Cases with MockMvc
 
-Hai ca lỗi phổ biến là input không hợp lệ và nghiệp vụ từ chối thao tác. Đặt các test sau trong cùng `OrdersMvcHttpTests`.
+Two common failure cases are invalid input and business rejection. Place the following tests in the same `OrdersMvcHttpTests` class.
 
 ### Validation: HTTP 400
 
@@ -387,9 +387,9 @@ void rejectsBlankIsbn() throws Exception {
 }
 ```
 
-`@Valid` và `@NotBlank` khiến request bị từ chối **trước khi service được gọi**. Assertion Mockito giúp chứng minh test thực sự kiểm tra biên đầu vào thay vì cho phép một đường gọi nghiệp vụ không cần thiết. Nếu không có Bean Validation provider, kết quả 400 có thể không đúng như mong đợi.
+`@Valid` and `@NotBlank` reject the request **before the service is called**. The Mockito assertion proves the test actually enforces the input boundary rather than allowing an unnecessary business call. Without a Bean Validation provider, the 400 outcome might not behave as expected.
 
-### Lỗi nghiệp vụ: HTTP 409
+### Business Error: HTTP 409
 
 ```java
 @Test
@@ -408,21 +408,21 @@ void convertsBusinessErrorToConflict() throws Exception {
 }
 ```
 
-Sự khác biệt:
+The difference:
 
-| Test | Điều cần bảo vệ | Loại lỗi |
+| Test | What It Guards | Failure Kind |
 | --- | --- | --- |
-| ISBN rỗng | Tính hợp lệ của dữ liệu ở web boundary | 400, không gọi service |
-| Sách không có | Chính sách nghiệp vụ và ánh xạ exception | 409, có gọi service |
-| Controller không được tìm thấy | Package scan/mapping sai | 404 |
-| Chưa xác thực hoặc không đủ quyền | Security filter chain | 401 hoặc 403 |
-| Trục trặc không được xử lý | Lỗi trong handler/service/configuration | 5xx hoặc exception test |
+| Blank ISBN | Data validity at the web boundary | 400, service not called |
+| Unavailable book | Business policy and exception mapping | 409, service called |
+| Controller not found | Wrong package scan/mapping | 404 |
+| Unauthenticated or insufficient role | Security filter chain | 401 or 403 |
+| Unhandled malfunction | Bug in handler/service/configuration | 5xx or test exception |
 
-Đừng chỉ đổi `status().isCreated()` thành `isConflict()` mà không thay mock setup. Đường thực thi phải tạo ra **điều kiện nghiệp vụ cụ thể** mà assertion mô tả.
+Do not simply change `status().isCreated()` to `isConflict()` without changing the mock setup. The execution path must create the **specific business condition** described by the assertion.
 
-### Khác biệt giữa lỗi JSON và lỗi nghiệp vụ
+### Difference Between JSON Errors and Business Errors
 
-Ví dụ JSON sai cú pháp có thể bị MVC từ chối trước khi gọi controller, trong khi JSON hợp lệ nhưng không đạt validation đi qua bước binding rồi không gọi service. Khi cần chẩn đoán nguyên nhân HTTP 400, có thể xem loại exception:
+For example, malformed JSON may be rejected by MVC before invoking the controller, whereas syntactically valid JSON that fails validation goes through binding and stops before calling the service. When diagnosing the cause of an HTTP 400, you can inspect the exception type:
 
 ```java
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -433,13 +433,13 @@ mvc.perform(post("/orders")
         .andExpect(status().isBadRequest());
 ```
 
-Nếu ứng dụng có `@RestControllerAdvice` xử lý lỗi binding/validation theo contract riêng, hãy kiểm tra **error body của chính ứng dụng** thay vì mặc định rằng mọi ứng dụng trả cùng một JSON lỗi.
+If the application has a `@RestControllerAdvice` handling binding/validation errors under a custom contract, assert **your application's own error body** rather than assuming every app returns the same error JSON.
 
-## 7. WebTestClient cho Spring MVC: `MockMvcWebTestClient`
+## 7. WebTestClient for Spring MVC: `MockMvcWebTestClient`
 
-Một số nhóm muốn dùng cú pháp `WebTestClient` thống nhất để mô tả HTTP contract, nhưng ứng dụng thực tế vẫn là **Spring MVC/Servlet**. Spring Framework hỗ trợ bridge `MockMvcWebTestClient`.
+Some teams want a unified `WebTestClient` syntax to express HTTP contracts while their actual application remains **Spring MVC/Servlet**. Spring Framework provides the `MockMvcWebTestClient` bridge.
 
-Trong bài test MVC đã có `@Autowired MockMvc mvc`, có thể tạo client:
+In an MVC test that already has `@Autowired MockMvc mvc`, you can create the client:
 
 ```java
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -448,7 +448,7 @@ import org.springframework.test.web.servlet.client.MockMvcWebTestClient;
 WebTestClient client = MockMvcWebTestClient.bindTo(mvc).build();
 ```
 
-Ví dụ phương thức test **bổ sung trong `OrdersMvcHttpTests`**:
+Example **additional test method in `OrdersMvcHttpTests`**:
 
 ```java
 @Test
@@ -471,9 +471,9 @@ void placesOrderWithWebTestClientFacade() {
 }
 ```
 
-**Điều quan trọng:** Client ở đây **không chuyển ứng dụng sang Spring WebFlux** và không mở một HTTP server. Nó chuyển yêu cầu từ API `WebTestClient` thành lời gọi qua `MockMvc`, nên vẫn kiểm tra Spring MVC controller, message converter, advice và các filter đã cấu hình trên `mvc`.
+**Important:** This client **does not switch the application to Spring WebFlux** and does not open an HTTP server. It translates requests from the `WebTestClient` API into calls through `MockMvc`, so it still exercises the Spring MVC controller, message converters, advice, and filters configured on `mvc`.
 
-Để sử dụng bridge này, test classpath phải có `WebTestClient` và các lớp client WebFlux cần thiết. Với Boot 3.4–3.5 dự án Spring MVC, một cách bổ sung là:
+To use this bridge, the test classpath must contain `WebTestClient` and the required WebFlux client classes. For a Boot 3.4–3.5 Spring MVC project, one way to add them is:
 
 ```groovy
 dependencies {
@@ -481,9 +481,9 @@ dependencies {
 }
 ```
 
-`spring-webflux` ở **test scope** cung cấp API client cần thiết; nó không yêu cầu đổi ứng dụng production sang reactive. Khi có cả MVC và WebFlux trên classpath, Spring Boot thường ưu tiên kiểu ứng dụng Servlet nếu không cấu hình khác.
+`spring-webflux` in **test scope** supplies the necessary client API; it does not require changing the production application to reactive. When both MVC and WebFlux are on the classpath, Spring Boot normally defaults to the Servlet application type unless configured otherwise.
 
-### Cách bind khác: từ WebApplicationContext
+### Alternative Binding: From WebApplicationContext
 
 ```java
 import org.springframework.test.web.servlet.client.MockMvcWebTestClient;
@@ -493,17 +493,17 @@ WebTestClient client =
         MockMvcWebTestClient.bindToApplicationContext(webContext).build();
 ```
 
-`webContext` là một `WebApplicationContext` có controller và Spring MVC infrastructure. **Lưu ý security/filters:** Nếu ứng dụng đang dùng Spring Security hoặc MockMvc có custom filter, bind trực tiếp vào `MockMvc` đã được `@AutoConfigureMockMvc` cấu hình thường rõ ràng hơn. Không giả định cấu hình filter của hai cách bind giống hệt nhau mà không kiểm tra.
+`webContext` is a `WebApplicationContext` holding controllers and Spring MVC infrastructure. **Security/filters note:** If the application uses Spring Security or `MockMvc` has custom filters, binding directly to the `MockMvc` configured by `@AutoConfigureMockMvc` is usually clearer. Do not assume the filter configuration of the two binding approaches is identical without checking.
 
-### Có nên chuyển toàn bộ test MVC sang WebTestClient?
+### Should You Migrate All MVC Tests to WebTestClient?
 
-Không bắt buộc. `MockMvc` thường thuận tiện hơn khi cần kiểm tra chi tiết Servlet như `HandlerMethod`, `ModelAndView`, async dispatch, request attributes hoặc filter cụ thể. `WebTestClient` thuận tiện khi nhóm muốn dùng một cách viết HTTP assertion thống nhất giữa mock MVC, WebFlux và live server.
+Not necessarily. `MockMvc` is often more convenient when inspecting Servlet details such as `HandlerMethod`, `ModelAndView`, async dispatch, request attributes, or specific filters. `WebTestClient` is convenient when the team wants a consistent HTTP assertion style across mock MVC, WebFlux, and live servers.
 
-## 8. Ví dụ khác: kiểm thử module Spring WebFlux
+## 8. Another Example: Testing a Spring WebFlux Module
 
-**Đây là một biến thể ứng dụng độc lập, không thêm các controller sau vào project Spring MVC ở mục 2–7.** Một dự án WebFlux nên dùng stack reactive nhất quán; chỉ thêm `spring-boot-starter-webflux` vào project đang dùng MVC không tự biến controller MVC thành reactive controller.
+**This is an independent application variant; do not add the following controllers to the Spring MVC project from sections 2–7.** A WebFlux project should use a consistent reactive stack; merely adding `spring-boot-starter-webflux` to an MVC project does not automatically turn MVC controllers into reactive controllers.
 
-Giả sử module `offers` trong ứng dụng `com.acme.bookstore` có API truy vấn ưu đãi:
+Suppose the `offers` module in `com.acme.bookstore` exposes an offer query API:
 
 ```text
 src/main/java/com/acme/bookstore/
@@ -518,9 +518,9 @@ src/test/java/com/acme/bookstore/offers/
 └── OffersReactiveHttpTests.java
 ```
 
-Khác biệt ở đây là **controller và service dùng Reactor `Mono`/`Flux`**, còn test gửi request bằng WebTestClient trong WebFlux mock environment.
+The difference here is that **the controller and service use Reactor `Mono`/`Flux`**, and the test sends requests with `WebTestClient` in a WebFlux mock environment.
 
-Phụ thuộc chính cho biến thể WebFlux:
+Key dependencies for the WebFlux variant:
 
 ```groovy
 dependencies {
@@ -532,7 +532,7 @@ dependencies {
 }
 ```
 
-Kiểu dữ liệu và hợp đồng truy vấn của module:
+Module data type and query contract:
 
 ```java
 // src/main/java/com/acme/bookstore/offers/OfferView.java
@@ -554,7 +554,7 @@ public interface OfferQuery {
 }
 ```
 
-Để bài test độc lập với database, triển khai một danh sách có sẵn:
+To keep the test independent of a database, implement an in-memory list:
 
 ```java
 // src/main/java/com/acme/bookstore/offers/internal/OfferQueryService.java
@@ -589,7 +589,7 @@ class OfferQueryService implements OfferQuery {
 }
 ```
 
-Controller WebFlux:
+WebFlux controller:
 
 ```java
 // src/main/java/com/acme/bookstore/offers/web/OfferController.java
@@ -631,11 +631,11 @@ public class OfferController {
 }
 ```
 
-Ở endpoint `GET /offers/{id}`, `Mono.empty()` được ánh xạ thành HTTP 404; có dữ liệu thì trả HTTP 200 và JSON. Endpoint `GET /offers` trả về danh sách từ `Flux`; trong ví dụ hữu hạn này, client có thể thu toàn bộ body thành list.
+On `GET /offers/{id}`, `Mono.empty()` maps to HTTP 404; when data exists, it returns HTTP 200 and JSON. The `GET /offers` endpoint returns a list from `Flux`; in this finite example, the client can collect the entire body into a list.
 
-## 9. Gọi WebFlux controller bằng WebTestClient
+## 9. Calling a WebFlux Controller with WebTestClient
 
-Spring Boot 3.4–3.5 hỗ trợ tự cấu hình `WebTestClient` trong môi trường WebFlux mock qua `@AutoConfigureWebTestClient`.
+Spring Boot 3.4–3.5 supports auto-configuring `WebTestClient` in a WebFlux mock environment via `@AutoConfigureWebTestClient`.
 
 ```java
 // src/test/java/com/acme/bookstore/offers/OffersReactiveHttpTests.java
@@ -685,13 +685,13 @@ class OffersReactiveHttpTests {
 }
 ```
 
-Ở đây test vẫn chỉ bootstrap module `offers` theo `@ApplicationModuleTest`; `WebTestClient` được bind vào WebFlux context ở chế độ mock, **không mở HTTP port**. Test đi qua WebFlux handler, decoder/encoder và service thuộc module đã khởi tạo.
+Here the test still bootstraps only the `offers` module via `@ApplicationModuleTest`; `WebTestClient` is bound to the WebFlux context in mock mode, **without opening an HTTP port**. The test exercises the WebFlux handler, decoder/encoder, and service within the initialized module.
 
-**Lưu ý cho Spring Boot 3.4:** `@AutoConfigureWebTestClient` trong môi trường **mock** chỉ hỗ trợ WebFlux, không tự bind `WebTestClient` vào Spring MVC. Nếu thử `@AutoConfigureWebTestClient` trong một Servlet MVC `@ApplicationModuleTest(webEnvironment = MOCK)` rồi inject `WebTestClient`, bạn có thể gặp lỗi thiếu bean. Với MVC, dùng `@AutoConfigureMockMvc` và nếu muốn dùng giao diện client fluently thì chuyển qua `MockMvcWebTestClient.bindTo(mvc)`.
+**Note for Spring Boot 3.4:** `@AutoConfigureWebTestClient` in **mock** mode only supports WebFlux; it does not automatically bind `WebTestClient` to Spring MVC. If you try `@AutoConfigureWebTestClient` in a Servlet MVC `@ApplicationModuleTest(webEnvironment = MOCK)` and inject `WebTestClient`, you may hit a missing-bean error. For MVC, use `@AutoConfigureMockMvc`, and if you want the fluent client interface, switch to `MockMvcWebTestClient.bindTo(mvc)`.
 
-### Bind thủ công vào WebFlux ApplicationContext
+### Manually Binding to a WebFlux ApplicationContext
 
-Khi cần tự tạo client, có thể dùng:
+When you need to create the client manually, you can use:
 
 ```java
 import org.springframework.context.ApplicationContext;
@@ -702,14 +702,14 @@ WebTestClient client =
                 .build();
 ```
 
-`applicationContext` phải là **WebFlux application context có WebFlux handler configuration thích hợp**. Cách này vẫn không chạy server mạng. Khi muốn dùng auto-config và các customizer của Spring Boot, ưu tiên `@AutoConfigureWebTestClient`.
+`applicationContext` must be a **WebFlux application context with proper WebFlux handler configuration**. This still runs without a network server. When you want Spring Boot's auto-configuration and customizers, prefer `@AutoConfigureWebTestClient`.
 
-### Trường hợp có luồng dữ liệu không kết thúc
+### When Handling Non-Terminating Data Streams
 
-`expectBodyList(...)` phù hợp với `Flux` hữu hạn. Với **server-sent events** hoặc response streaming vô hạn, không thể kỳ vọng client thu hết body rồi trả về. Khi đó kiểm thử số phần tử/điều kiện kết thúc phù hợp qua `returnResult(...)` và `StepVerifier`, hoặc chạy một test với server thật nếu cần xác minh cách truyền dữ liệu qua network.
+`expectBodyList(...)` suits a finite `Flux`. With **server-sent events** or infinite streaming responses, you cannot expect the client to collect the entire body and return. Instead, verify element counts or termination conditions via `returnResult(...)` and `StepVerifier`, or run a test against a real server if you need to verify network-level streaming behavior.
 
 ```java
-// Minh họa hướng kiểm thử một response stream hữu hạn:
+// Illustrating how to test a finite response stream:
 var result = client.get()
         .uri("/offers")
         .exchange()
@@ -721,13 +721,13 @@ reactor.test.StepVerifier.create(result.getResponseBody())
         .verifyComplete();
 ```
 
-Đoạn minh họa trên có thể dùng làm **phương thức test riêng** trong `OffersReactiveHttpTests` sau khi thêm `reactor-test` vào test classpath. Nó áp dụng cho endpoint `/offers` hữu hạn của ví dụ, không phải công thức để kiểm thử mọi stream vô hạn. Với SSE, cần xử lý media type `text/event-stream` và giới hạn chờ/phần tử để tránh test treo.
+The snippet above can be used as a **separate test method** in `OffersReactiveHttpTests` after adding `reactor-test` to the test classpath. It applies to the example's finite `/offers` endpoint, not as a recipe for testing every infinite stream. For SSE, handle the `text/event-stream` media type and limit wait times/items to prevent hanging tests.
 
-## 10. Dùng WebTestClient gọi một HTTP server thật
+## 10. Using WebTestClient Against a Real HTTP Server
 
-Muốn kiểm tra lớp mạng, Servlet/Netty container hoặc behavior khác biệt giữa môi trường mock và server, có thể dùng `RANDOM_PORT`.
+To verify the network layer, Servlet/Netty container, or behavioral differences between mock and server environments, you can use `RANDOM_PORT`.
 
-Ví dụ **trong biến thể Spring MVC ở mục 2–7**, đặt một test độc lập dưới `com.acme.bookstore.orders`:
+Example **in the Spring MVC variant from sections 2–7**, placing a standalone test under `com.acme.bookstore.orders`:
 
 ```java
 package com.acme.bookstore.orders;
@@ -780,26 +780,26 @@ class OrdersLiveHttpTests {
 }
 ```
 
-Đây là test dùng **server thật ở cổng ngẫu nhiên**, nhưng `@ApplicationModuleTest` vẫn kiểm soát **phạm vi module**. Nó không tự bootstrap mọi module trong ứng dụng, không cung cấp database và không biến test thành end-to-end của mọi hệ thống ngoài.
+This test runs a **real server on a random port**, yet `@ApplicationModuleTest` still controls **module scope**. It does not automatically bootstrap every module in the application, provide a database, or turn the test into an end-to-end test across all external systems.
 
-Thư viện `WebTestClient`/WebClient vẫn phải có trong test classpath. Trong dự án MVC ở Spring Boot 3, bạn có thể thêm `testImplementation 'org.springframework:spring-webflux'`; việc này không yêu cầu đưa WebFlux vào runtime production.
+The `WebTestClient`/WebClient library must still be on the test classpath. In a Spring Boot 3 MVC project, you can add `testImplementation 'org.springframework:spring-webflux'`; doing so does not require bringing WebFlux into the production runtime.
 
-### So sánh ba cách dùng client
+### Comparing Three Client Approaches
 
-| Test | Server HTTP thật? | Framework xử lý request | Phạm vi module |
+| Test | Real HTTP Server? | Request-Handling Framework | Module Scope |
 | --- | --- | --- | --- |
-| `MockMvc` + `@ApplicationModuleTest` | Không | Spring MVC qua Servlet mocks | Theo `@ApplicationModuleTest` |
-| `MockMvcWebTestClient.bindTo(mvc)` | Không | Cùng Spring MVC qua `MockMvc` | Theo `MockMvc` đã tạo từ module context |
-| WebFlux `WebTestClient` bind to context | Không | Spring WebFlux handler chain | Theo `@ApplicationModuleTest` |
-| `WebTestClient.bindToServer()` + `RANDOM_PORT` | Có | Server/container thật của ứng dụng test | Theo `@ApplicationModuleTest` |
+| `MockMvc` + `@ApplicationModuleTest` | No | Spring MVC via Servlet mocks | Per `@ApplicationModuleTest` |
+| `MockMvcWebTestClient.bindTo(mvc)` | No | Same Spring MVC via `MockMvc` | Per `MockMvc` created from module context |
+| WebFlux `WebTestClient` bound to context | No | Spring WebFlux handler chain | Per `@ApplicationModuleTest` |
+| `WebTestClient.bindToServer()` + `RANDOM_PORT` | Yes | Real server/container of test app | Per `@ApplicationModuleTest` |
 
-**Khi nào cần live server?** Khi cần kiểm tra cấu hình container, filter hoạt động ở mức mạng, cookie/redirect/encoding qua HTTP thật, hoặc một số đặc tính streaming. Với phần lớn kiểm thử mapping/JSON/validation của một module MVC, `MockMvc` sẽ ngắn và ít tốn tài nguyên hơn.
+**When is a live server needed?** When testing container configuration, network-level filters, cookies/redirects/encoding over real HTTP, or certain streaming behaviors. For most mapping/JSON/validation tests of an MVC module, `MockMvc` is shorter and less resource-intensive.
 
-## 11. Test security và xử lý bất đồng bộ
+## 11. Testing Security and Asynchronous Handling
 
-### Bảo vệ request có xác thực
+### Protecting Authenticated Requests
 
-Khi Spring Security có mặt trong ứng dụng, MockMvc có thể chạy qua Security filter chain đã được cấu hình. Nếu endpoint yêu cầu xác thực và CSRF, test `POST` cần chuẩn bị thông tin tương ứng:
+When Spring Security is present in the application, `MockMvc` can pass through the configured Security filter chain. If an endpoint requires authentication and CSRF, a `POST` test must supply corresponding credentials:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -817,23 +817,23 @@ mvc.perform(post("/orders")
         .andExpect(status().isCreated());
 ```
 
-Ví dụ này giả định endpoint cho phép role `CUSTOMER`, application context có security filter tương ứng và mock `catalog.available("isbn-7")` đã được cấu hình trả true. Cần `spring-security-test` trong test classpath. **Không xóa mọi filter hoặc cấu hình `addFilters = false` chỉ để test từ 403 chuyển thành 201**, trừ khi mục tiêu rõ ràng là test controller không có security và đã có bài security test riêng.
+This example assumes the endpoint permits the `CUSTOMER` role, the application context has the corresponding security filters, and the `catalog.available("isbn-7")` mock is stubbed to return true. `spring-security-test` is required on the test classpath. **Do not remove all filters or set `addFilters = false` just to turn a test from 403 into 201**, unless the explicit goal is testing the controller without security and dedicated security tests exist separately.
 
-Với WebFlux, security tích hợp theo `SecurityWebFilterChain`, cách mô phỏng người dùng/CSRF khác Servlet `MockMvc`; xem `SecurityMockServerConfigurers` trong Spring Security Test. Đừng áp các `MockMvcRequestPostProcessors` của Servlet vào WebFlux client.
+With WebFlux, security integrates via `SecurityWebFilterChain`, where simulating users/CSRF differs from Servlet `MockMvc`; see `SecurityMockServerConfigurers` in Spring Security Test. Do not apply Servlet `MockMvcRequestPostProcessors` to a WebFlux client.
 
-### Spring MVC controller trả kết quả bất đồng bộ
+### Asynchronous Spring MVC Controllers
 
-Nếu controller trả `Callable` hoặc `DeferredResult`, MockMvc có thể cần **async dispatch**:
+If a controller returns `Callable` or `DeferredResult`, `MockMvc` may require **async dispatch**:
 
 ```java
-// Ví dụ một endpoint riêng trong Spring MVC controller:
+// Example standalone endpoint in a Spring MVC controller:
 @GetMapping("/health-async")
 public java.util.concurrent.Callable<String> healthAsync() {
     return () -> "ready";
 }
 ```
 
-Test (trong lớp có `MockMvc mvc`):
+Test (in a class with `MockMvc mvc`):
 
 ```java
 import static org.springframework.test.web.servlet.request
@@ -852,45 +852,45 @@ mvc.perform(asyncDispatch(result))
         .andExpect(content().string("ready"));
 ```
 
-Đoạn controller trên chỉ minh họa hành vi MVC async; **không cần thêm vào ứng dụng nếu bài thực hành không có endpoint bất đồng bộ**. Khi dùng `MockMvcWebTestClient`, Spring test framework xử lý phần async dispatch tương ứng phía adapter để kiểm tra phản hồi.
+The controller snippet above only illustrates MVC async behavior; **do not add it to the application if the exercise has no async endpoint**. When using `MockMvcWebTestClient`, Spring's test framework handles the corresponding async dispatch behind the adapter to verify the response.
 
-## 12. Chẩn đoán khi HTTP test không đạt
+## 12. Diagnosing Failing HTTP Tests
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Không inject được `MockMvc` | Thiếu `@AutoConfigureMockMvc`, test không chạy Servlet mock context | Kiểm tra Spring MVC starter, annotation, `webEnvironment=MOCK` |
-| Không inject được `WebTestClient` trong MVC MOCK | Boot 3.4 `@AutoConfigureWebTestClient` dành cho WebFlux mock | Dùng `MockMvcWebTestClient.bindTo(mvc)` hoặc client live-server |
-| `WebTestClient.bindToApplicationContext` không xử lý MVC controller | Đã dùng WebFlux binding trên Servlet MVC context | Dùng `MockMvcWebTestClient.bindToApplicationContext` hoặc bind vào `MockMvc` |
-| POST trả 404 | Sai route, controller không được bootstrap, test nằm sai package module | Kiểm tra request mapping, module owner và package lớp test |
-| POST trả 400 dù JSON có vẻ đúng | Validation thất bại, JSON binding lỗi, field không khớp | Xem request/response và exception; kiểm tra DTO và converter |
-| POST trả 415 | `Content-Type` không được hỗ trợ | Dùng `application/json`, kiểm tra message converters |
-| POST trả 401/403 | Security hoặc CSRF | Thiết lập người dùng/test principal và CSRF phù hợp |
-| POST trả 500 thay vì 409 | Advice không được quét hoặc exception khác dự kiến | Kiểm tra `@RestControllerAdvice`, stack trace, mapping |
-| `NoSuchBeanDefinitionException` cho API catalog | Bootstrap `STANDALONE` không tạo module ngoài | Dùng `@MockitoBean` hoặc mở rộng mode có chủ đích |
-| WebFlux test treo/chờ lâu | Body stream vô hạn, subscription không kết thúc, timeout quá thấp | Giới hạn stream hoặc dùng StepVerifier và timeout có chủ đích |
-| `WebTestClient` thiếu class lúc runtime test | Chưa thêm WebFlux/client dependencies vào test classpath | Khai báo test dependencies tương ứng, không lẫn stack |
-| Controller test xanh nhưng lỗi database | Test HTTP dùng mock và không thực thi persistence | Thêm `@ApplicationModuleTest` với persistence thật/Testcontainers và integration test |
+| Cannot inject `MockMvc` | Missing `@AutoConfigureMockMvc`, test not running a Servlet mock context | Check Spring MVC starter, annotation, `webEnvironment=MOCK` |
+| Cannot inject `WebTestClient` in MVC MOCK | Boot 3.4 `@AutoConfigureWebTestClient` targets WebFlux mock | Use `MockMvcWebTestClient.bindTo(mvc)` or live-server client |
+| `WebTestClient.bindToApplicationContext` does not handle MVC controller | Used WebFlux binding on Servlet MVC context | Use `MockMvcWebTestClient.bindToApplicationContext` or bind to `MockMvc` |
+| POST returns 404 | Wrong route, controller not bootstrapped, test in wrong module package | Check request mapping, owning module, and test class package |
+| POST returns 400 despite seemingly valid JSON | Validation failed, JSON binding error, mismatched fields | Inspect request/response and exception; check DTO and converters |
+| POST returns 415 | Unsupported `Content-Type` | Use `application/json`, check message converters |
+| POST returns 401/403 | Security or CSRF | Set up test user/principal and CSRF appropriately |
+| POST returns 500 instead of 409 | Advice not scanned or exception differs from expected | Check `@RestControllerAdvice`, stack trace, mapping |
+| `NoSuchBeanDefinitionException` for catalog API | `STANDALONE` bootstrap does not create external modules | Use `@MockitoBean` or deliberately expand mode |
+| WebFlux test hangs/waits too long | Infinite body stream, uncompleted subscription, timeout too low | Bound the stream or use StepVerifier and deliberate timeouts |
+| `WebTestClient` class missing at test runtime | WebFlux/client dependencies missing from test classpath | Declare matching test dependencies without mixing stacks |
+| Controller test passes, yet database fails | HTTP test uses mocks and skips persistence | Add `@ApplicationModuleTest` with real persistence/Testcontainers and integration tests |
 
-### Quy trình gỡ lỗi nhanh
+### Quick Debugging Workflow
 
-1. **Xác định web stack:** Spring MVC/Servlet hay WebFlux? Có vô tình đưa cả hai starter vào và làm Boot chọn stack khác không?
-2. **Kiểm tra phạm vi module:** Test nằm dưới package nào? `@ApplicationModuleTest` đang bootstrap `STANDALONE`, `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES`?
-3. **Kiểm tra HTTP client:** `MockMvc`, WebFlux `WebTestClient`, adapter `MockMvcWebTestClient` hay live server?
-4. **Đọc lỗi theo tầng:** 404 là routing, 400 là binding/validation, 401/403 là security, 409 là nghiệp vụ, 5xx là hệ thống/exception chưa xử lý.
-5. **Đối chiếu API ngoài module:** Mock có đúng kiểu không? Module dependency đã được quét chưa? Có tham chiếu vào `internal` trái ranh giới không?
-6. **Chạy kiến trúc và runtime test riêng:** `verify()` kiểm tra dependency tĩnh; HTTP test kiểm tra adapter, integration test kiểm tra database/sự kiện.
+1. **Identify the web stack:** Spring MVC/Servlet or WebFlux? Did you accidentally include both starters and cause Boot to pick a different stack?
+2. **Check module scope:** Which package is the test under? Is `@ApplicationModuleTest` bootstrapping `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES`?
+3. **Check the HTTP client:** `MockMvc`, WebFlux `WebTestClient`, `MockMvcWebTestClient` adapter, or live server?
+4. **Read errors by layer:** 404 is routing, 400 is binding/validation, 401/403 is security, 409 is business logic, 5xx is system/unhandled exception.
+5. **Check cross-module APIs:** Does the mock match the type? Was the module dependency scanned? Is there a boundary-violating reference into `internal`?
+6. **Run architecture and runtime tests separately:** `verify()` checks static dependencies; HTTP tests check adapters; integration tests check database/events.
 
-Khi nghi ngờ bootstrap không đúng, bật log:
+When suspecting an incorrect bootstrap, enable logging:
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Log này giúp hiểu những module nào được bao gồm trong lần chạy test. Không suy ra “context đúng” chỉ vì HTTP status thành công: cần nhìn module được bootstrap và kiểm tra đúng đường đi của lời gọi.
+This log shows which modules are included in the test run. Do not conclude "the context is right" solely because the HTTP status succeeded: inspect which modules were bootstrapped and verify the actual call path.
 
-## 13. Kết hợp quality gate kiến trúc và kiểm thử runtime
+## 13. Combining Architecture Quality Gates and Runtime Testing
 
-Một endpoint có thể trả 201 nhưng module vẫn phụ thuộc trái phép vào chi tiết nội bộ của module khác. Vì vậy, giữ một bài kiểm chứng tĩnh độc lập:
+An endpoint might return 201 while the module still illegally depends on internal details of another module. Therefore, maintain an independent static verification test:
 
 ```java
 // src/test/java/com/acme/bookstore/ModuleArchitectureTests.java
@@ -908,81 +908,81 @@ class ModuleArchitectureTests {
 }
 ```
 
-Quality gate nên có nhiều lớp bổ sung:
+Quality gates should have complementary layers:
 
-| Bài kiểm thử | Điều chứng minh được | Điều chưa chứng minh |
+| Test | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Ranh giới và dependency tĩnh thỏa các quy tắc được kiểm chứng | JSON binding hoặc hành vi HTTP |
-| `MockMvc` trong module test | Spring MVC routing, validation, status/JSON, service nội bộ | Server HTTP thật, database nếu đang mock |
-| WebFlux `WebTestClient` trong module test | Reactive handler, codec và body publisher phù hợp | Hành vi mạng thật nếu bind mock |
-| `WebTestClient.bindToServer()` | HTTP trao đổi qua server thật của phạm vi test | Các module/hệ thống ngoài không được bootstrap |
-| Test sự kiện | Publisher và listener xử lý sự kiện đúng trong phạm vi kiểm thử | Không mặc nhiên thay thế end-to-end |
-| Test database/integration | Repository, transaction và kết nối thực tế theo cấu hình test | Không tự bảo vệ mọi quy tắc module |
+| `ApplicationModules.verify()` | Boundaries and static dependencies satisfy verified rules | JSON binding or HTTP behavior |
+| `MockMvc` in module test | Spring MVC routing, validation, status/JSON, internal service | Real HTTP server, database when mocked |
+| WebFlux `WebTestClient` in module test | Reactive handlers, codecs, and matching body publishers | Real network behavior if bound to mock |
+| `WebTestClient.bindToServer()` | HTTP exchange over a real server for the test scope | Modules/external systems not bootstrapped |
+| Event tests | Publishers and listeners handle events properly in test scope | Does not automatically replace end-to-end |
+| Database/integration tests | Repositories, transactions, and real connectivity per test config | Does not automatically enforce all module rules |
 
-Với Maven/Gradle đã cấu hình JUnit 5:
+With Maven/Gradle configured for JUnit 5:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./mvnw test
 ```
 
-Nếu dự án tách test HTTP integration sang task/source set riêng, CI phải chạy **cả bài kiến trúc và nhóm tích hợp bắt buộc**, không chỉ chọn một. Đặc biệt, test dùng database thật, Testcontainers hoặc broker có thể cần môi trường CI tương thích.
+If the project separates HTTP integration tests into a distinct task/source set, CI must run **both the architecture test and required integration groups**, not just one. In particular, tests using real databases, Testcontainers, or brokers may require a compatible CI environment.
 
-Một HTTP response đúng không chứng minh `OrderPlaced` đã được phát và nhận, cũng không xác nhận transaction ghi đơn hàng đã commit. Những điều đó phải có assertion của module test sự kiện và database/integration test tương ứng.
+A passing HTTP response does not prove `OrderPlaced` was published and received, nor does it confirm the order-writing transaction committed. Those guarantees require assertions from corresponding event module tests and database/integration tests.
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-**Bối cảnh:** Ứng dụng Bookstore có module `orders` với HTTP adapter và module `catalog` chứa API kiểm tra tồn kho. Nhóm muốn kiểm tra endpoint tạo đơn mà không bootstrap toàn bộ hệ thống, đồng thời học cách chọn client cho hai web stack.
+**Scenario:** The Bookstore application has an `orders` module with an HTTP adapter and a `catalog` module containing an inventory-check API. The team wants to test the order-creation endpoint without bootstrapping the entire system, while learning how to pick clients for both web stacks.
 
-**Phần A — Spring MVC và MockMvc:**
+**Part A — Spring MVC and MockMvc:**
 
-1. Tạo cấu trúc MVC ở mục 2–3, thêm `spring-boot-starter-web`, validation và test dependencies phù hợp.
-2. Tạo `OrdersMvcHttpTests` trong package `com.acme.bookstore.orders`, gắn `@ApplicationModuleTest` và `@AutoConfigureMockMvc`.
-3. Dùng `@MockitoBean BookCatalog`, gửi POST JSON với `MockMvc`, kiểm tra HTTP 201 và `$.id`.
-4. Bổ sung HTTP 400 cho ISBN trống và HTTP 409 cho sách không sẵn có; xác minh ca 400 không gọi catalog.
-5. Dùng `MockMvcWebTestClient.bindTo(mvc)` để kiểm tra cùng hợp đồng 201 với cú pháp `WebTestClient`. Giải thích vì sao lúc này ứng dụng vẫn là MVC.
-6. Nếu có Security, bổ sung request đã xác thực và CSRF vào test theo chính sách thực của ứng dụng.
+1. Create the MVC structure from sections 2–3, adding `spring-boot-starter-web`, validation, and appropriate test dependencies.
+2. Create `OrdersMvcHttpTests` in package `com.acme.bookstore.orders`, annotated with `@ApplicationModuleTest` and `@AutoConfigureMockMvc`.
+3. Use `@MockitoBean BookCatalog`, send a JSON POST with `MockMvc`, and assert HTTP 201 and `$.id`.
+4. Add HTTP 400 for a blank ISBN and HTTP 409 for an unavailable book; verify the 400 case does not invoke catalog.
+5. Use `MockMvcWebTestClient.bindTo(mvc)` to verify the same 201 contract with `WebTestClient` syntax. Explain why the app is still MVC here.
+6. If Security is enabled, add authenticated requests and CSRF to the tests per the app's real policy.
 
-**Phần B — Spring WebFlux (làm trong một biến thể project riêng):**
+**Part B — Spring WebFlux (in a separate project variant):**
 
-7. Dùng WebFlux starter và tạo module `offers`, `OfferQuery`, `OfferQueryService`, `OfferController` theo mục 8.
-8. Gắn `@ApplicationModuleTest` và `@AutoConfigureWebTestClient`; gọi `GET /offers/promo-a`, `GET /offers/unknown` và `GET /offers`.
-9. Kiểm tra HTTP 200/404, JSONPath và số phần tử qua `expectBodyList`. Thử `returnResult` với `StepVerifier` nếu đã thêm reactor-test.
+7. Use the WebFlux starter and create module `offers`, `OfferQuery`, `OfferQueryService`, and `OfferController` per section 8.
+8. Annotate with `@ApplicationModuleTest` and `@AutoConfigureWebTestClient`; call `GET /offers/promo-a`, `GET /offers/unknown`, and `GET /offers`.
+9. Verify HTTP 200/404, JSONPath, and element count via `expectBodyList`. Try `returnResult` with `StepVerifier` if `reactor-test` is added.
 
-**Phần C — phạm vi và quality gate:**
+**Part C — Scope and quality gates:**
 
-10. Chạy `ApplicationModules.of(BookstoreApplication.class).verify()`; cố ý thêm một tham chiếu từ `orders` vào `catalog.internal` trong nhánh thử nghiệm, quan sát vi phạm rồi khôi phục.
-11. So sánh kết quả/tài nguyên của `MockMvc` trong `STANDALONE` với `WebTestClient.bindToServer()` ở `RANDOM_PORT`.
-12. Bổ sung test sự kiện/database riêng nếu bài toán sản xuất dùng repository và phát sự kiện.
+10. Run `ApplicationModules.of(BookstoreApplication.class).verify()`; intentionally add a reference from `orders` into `catalog.internal` on a test branch, observe the violation, then revert it.
+11. Compare results/resources between `MockMvc` in `STANDALONE` and `WebTestClient.bindToServer()` with `RANDOM_PORT`.
+12. Add separate event/database tests if the production scenario uses repositories and publishes events.
 
-**Tiêu chí hoàn thành:** Bạn gửi được HTTP request qua công cụ phù hợp, kiểm tra cả status và body, phân biệt MVC bridge với WebFlux, giải thích được mock context so với live server, biết dùng mock ở ranh giới module và đặt được các bài test vào CI.
+**Completion criteria:** You can send HTTP requests via the right tool, verify both status and body, distinguish the MVC bridge from WebFlux, explain mock context vs. live server, use mocks at module boundaries, and integrate the tests into CI.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. `MockMvc` dùng cơ chế nào để gọi Spring MVC controller mà không mở cổng TCP?
-2. Với Spring MVC `@ApplicationModuleTest(webEnvironment = MOCK)`, vì sao thường cần thêm `@AutoConfigureMockMvc`?
-3. Tại sao trong Spring Boot 3.4 không nên giả định `@AutoConfigureWebTestClient` tự tạo client cho MVC mock context?
-4. Khác biệt giữa `MockMvcWebTestClient.bindTo(mvc)` và `WebTestClient.bindToApplicationContext(context)` là gì?
-5. `WebTestClient.bindToServer()` với `RANDOM_PORT` kiểm tra điều gì mà mock client không trực tiếp kiểm tra?
-6. Vì sao test POST trả 400 nên khẳng định mock `BookCatalog` không được gọi?
-7. Nếu POST trả 403 trong ứng dụng có Spring Security, bạn kiểm tra những điều gì trước khi thay đổi controller?
-8. Khi nào `expectBodyList(OfferView.class)` không phù hợp với endpoint WebFlux?
-9. Nếu kiểm thử HTTP qua `MockMvc` xanh nhưng `verify()` báo phụ thuộc sai, bạn nên tin kết quả nào và sửa điều gì?
-10. HTTP 201 có đủ để khẳng định sự kiện đã được xử lý và transaction database đã commit chưa?
+1. What mechanism does `MockMvc` use to call Spring MVC controllers without opening a TCP port?
+2. For Spring MVC `@ApplicationModuleTest(webEnvironment = MOCK)`, why is `@AutoConfigureMockMvc` usually also needed?
+3. Why shouldn't you assume `@AutoConfigureWebTestClient` automatically creates a client for an MVC mock context in Spring Boot 3.4?
+4. What is the difference between `MockMvcWebTestClient.bindTo(mvc)` and `WebTestClient.bindToApplicationContext(context)`?
+5. What does `WebTestClient.bindToServer()` with `RANDOM_PORT` verify that a mock client does not directly verify?
+6. Why should a POST test returning 400 assert that the `BookCatalog` mock was never invoked?
+7. If POST returns 403 in an app with Spring Security, what should you check before modifying the controller?
+8. When is `expectBodyList(OfferView.class)` unsuitable for a WebFlux endpoint?
+9. If HTTP tests via `MockMvc` pass while `verify()` reports an invalid dependency, which result should you trust and what should you fix?
+10. Is HTTP 201 enough to confirm events were handled and the database transaction committed?
 
-## Tổng kết
+## Summary
 
-Để **gọi controller trong web module test**, trước hết chọn đúng web stack và phạm vi `@ApplicationModuleTest`. Với **Spring MVC**, dùng `@AutoConfigureMockMvc` và `MockMvc.perform(...)` để kiểm tra route, JSON, validation và lỗi nghiệp vụ; nếu muốn cú pháp `WebTestClient` trên MVC mock context, dùng **`MockMvcWebTestClient`**. Với **Spring WebFlux**, dùng `@AutoConfigureWebTestClient` hoặc bind `WebTestClient` vào WebFlux context để kiểm tra reactive controller; khi cần kiểm tra HTTP server thật, chuyển sang `RANDOM_PORT` và `bindToServer()`. Giữ các phụ thuộc module ngoài được mock hoặc bootstrap có chủ đích. Trong CI, kết hợp test HTTP với **`ApplicationModules.verify()`**, `@ApplicationModuleTest`, kiểm thử sự kiện và database để bảo vệ cả **ranh giới kiến trúc** lẫn **hành vi runtime**.
+To **call controllers in web module tests**, first choose the right web stack and `@ApplicationModuleTest` scope. For **Spring MVC**, use `@AutoConfigureMockMvc` and `MockMvc.perform(...)` to test routing, JSON, validation, and business errors; if you want `WebTestClient` syntax on an MVC mock context, use **`MockMvcWebTestClient`**. For **Spring WebFlux**, use `@AutoConfigureWebTestClient` or bind `WebTestClient` to the WebFlux context to test reactive controllers; when you need to test a real HTTP server, switch to `RANDOM_PORT` and `bindToServer()`. Keep cross-module dependencies mocked or intentionally bootstrapped. In CI, combine HTTP tests with **`ApplicationModules.verify()`**, `@ApplicationModuleTest`, event tests, and database tests to protect both **architectural boundaries** and **runtime behavior**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html)
-- [Spring Framework — WebTestClient (MVC và WebFlux)](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html)
+- [Spring Framework — WebTestClient (MVC and WebFlux)](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html)
 - [Spring Framework — MockMvcWebTestClient API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/test/web/servlet/client/MockMvcWebTestClient.html)
 - [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
 - [Spring Boot 3.4 — AutoConfigureWebTestClient API](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/test/autoconfigure/web/reactive/AutoConfigureWebTestClient.html)

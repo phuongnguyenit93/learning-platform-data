@@ -1,125 +1,125 @@
-# Rolling deployment không làm mất job trong Spring Batch
+# Rolling Deployment Without Losing Jobs in Spring Batch
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and goals
 
-**Rolling deployment** đưa phiên bản ứng dụng mới vào hoạt động theo từng nhóm instance, đồng thời loại bỏ dần phiên bản cũ. Với API không giữ trạng thái, thường chỉ cần kiểm soát readiness, số replica và thời gian xử lý request. Với **Spring Batch**, một lần thực thi có thể chạy hàng giờ, ghi hàng triệu bản ghi, chứa nhiều chunk đang xử lý hoặc phân tán công việc sang nhiều worker. Nếu hệ thống tắt pod giữa chừng mà không có chiến lược, một phần dữ liệu có thể bị xử lý trùng, một yêu cầu chạy job có thể bị bỏ quên hoặc metadata có thể ghi rằng job vẫn đang chạy dù process đã chết.
+**Rolling deployment** brings a new application version online in batches of instances while gradually draining out the old version. For stateless APIs, managing readiness, replica counts, and request timeouts is usually enough. With **Spring Batch**, a single execution can run for hours, write millions of records, hold multiple active chunks, or fan out work across remote workers. Shutting down a pod mid-flight without a strategy can duplicate parts of the dataset, drop an accepted job request, or leave metadata claiming a job is still running after its process died.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS** (mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán), triển khai an toàn phải xét cả **vòng đời job, transaction, checkpoint, restart, tính an toàn đa luồng và tài nguyên hạ tầng**. Rolling deployment thành công không đơn thuần là tất cả pod mới đạt trạng thái Ready; cần chứng minh các lần chạy đã được tiếp nhận đều có kết quả cuối cùng hoặc có quy trình khôi phục rõ ràng.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module (scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing), safe deployment must account for **job lifecycles, transactions, checkpoints, restarts, thread safety, and infrastructure resources**. A successful rolling deployment is not just all new pods reaching `Ready`; you must prove every accepted run reaches a final outcome or has an explicit recovery path.
 
-Xét hệ thống đối soát 15 triệu giao dịch mỗi đêm. Job gồm `read -> transform -> write`, commit mỗi 1.000 bản ghi và chia 16 partition. Lúc triển khai phiên bản mới, 10 partition đã hoàn thành, 5 partition đang chạy, 1 partition chờ worker. Nếu hạ worker cũ ngay, cần trả lời được:
+Consider a nightly system reconciling 15 million transactions. The job runs `read -> transform -> write`, commits every 1,000 records, and splits into 16 partitions. When deploying a new release, 10 partitions have finished, 5 are running, and 1 is waiting for a worker. Before shutting down old workers, you must answer:
 
-- Yêu cầu đối soát có còn được lưu bền vững để chạy tiếp không?
-- Chunk đã commit có bị ghi lại khi job/partition được restart không?
-- Ai chứng minh worker cũ đã dừng trước khi worker mới nhận cùng partition?
-- Phiên bản mới có đọc được `ExecutionContext` và dữ liệu trung gian của phiên bản cũ không?
-- Nếu không thể restart ngay, hệ thống phát hiện và xử lý lần chạy mắc kẹt như thế nào?
+- Is the reconciliation request durably persisted so it can continue?
+- Will already-committed chunks be re-written if the job/partition restarts?
+- Who proves the old worker has stopped before a new worker claims the same partition?
+- Can the new version read the old version's `ExecutionContext` and intermediate data?
+- If an immediate restart isn't possible, how does the system detect and handle stuck executions?
 
-**Tiêu chí thành công**: không mất *yêu cầu thực thi* đã được chấp nhận; trạng thái job có thể quan sát và đối soát; dữ liệu đầu ra không thiếu, không phát sinh tác dụng phụ trùng lặp ngoài chính sách nghiệp vụ; mọi lần chạy bị gián đoạn đều có đường phục hồi được kiểm chứng. Spring Batch không tự bảo đảm *exactly-once* cho mọi hệ thống ngoài database, vì vậy cần thiết kế idempotency ở ranh giới ghi dữ liệu.
+**Success criteria**: no accepted *execution request* is lost; job status is observable and reconcilable; output data has no gaps and no unintended duplicate side effects outside business policy; and every interrupted run has a verified recovery path. Spring Batch does not automatically guarantee *exactly-once* across systems outside the database, so idempotency must be designed at write boundaries.
 
-## 2. Phân biệt ba lớp trạng thái
+## 2. Distinguishing three state layers
 
-| Lớp | Thành phần | Điều được bảo đảm | Điều **không** được bảo đảm |
+| Layer | Components | Guaranteed | **Not** guaranteed |
 | --- | --- | --- | --- |
-| Điều phối Kubernetes | `Deployment`, `Pod`, `Job`, `CronJob`, readiness, termination | Tạo/hủy pod theo cấu hình và theo dõi trạng thái container | Không biết chunk đã commit hay job có thể restart an toàn |
-| Điều phối Spring Batch | `JobRepository`, `JobExecution`, `StepExecution`, `ExecutionContext` | Lưu metadata, trạng thái và checkpoint khi được cấu hình với kho lưu trữ bền vững | Không tự khởi chạy lại mọi execution khi pod bị kill |
-| Nghiệp vụ và tích hợp | Request ledger, hàng đợi, transaction, idempotency key, dữ liệu đích | Theo thiết kế có thể chống mất yêu cầu và chống ghi trùng | Không có bảo đảm nếu chỉ dựa vào trạng thái pod hoặc ACK in-memory |
+| Kubernetes orchestration | `Deployment`, `Pod`, `Job`, `CronJob`, readiness, termination | Creates/deletes pods per spec and tracks container status | Does not know whether chunks committed or jobs can restart safely |
+| Spring Batch orchestration | `JobRepository`, `JobExecution`, `StepExecution`, `ExecutionContext` | Persists metadata, status, and checkpoints when backed by durable storage | Does not automatically relaunch every execution when a pod is killed |
+| Business & integration | Request ledger, queues, transactions, idempotency keys, target data | By design can prevent lost requests and duplicate writes | No guarantees if relying solely on pod status or in-memory ACKs |
 
-Ví dụ, Kubernetes báo pod `Terminated` không có nghĩa `JobExecution` đã thành `STOPPED`. Khi process chết đột ngột, bản ghi Spring Batch có thể còn `STARTED` hoặc `STOPPING`. Ngược lại, pod `Ready` cũng không bảo đảm nó đã ngừng lấy việc mới trong lúc drain.
+For example, Kubernetes reporting a pod `Terminated` does not mean `JobExecution` transitioned to `STOPPED`. After an abrupt process crash, Spring Batch records may stay `STARTED` or `STOPPING`. Conversely, a `Ready` pod does not guarantee it stopped pulling new work while draining.
 
-Trong Spring Batch:
+In Spring Batch:
 
-- **`JobInstance`** được định danh bởi tên job và tập **identifying `JobParameters`**. Gửi lại cùng định danh là yêu cầu xử lý lại/restart *cùng logical run*, tùy trạng thái và khả năng restart.
-- **`JobExecution`** là một lần thử thực thi của `JobInstance`. Một instance có thể có nhiều execution do restart.
-- **`StepExecution`** lưu tiến độ và trạng thái của step; **`ExecutionContext`** lưu checkpoint như vị trí đọc hoặc khóa partition, nếu reader/writer hỗ trợ và đã cấu hình lưu trạng thái.
-- **`COMPLETED`** thường không được chạy lại với cùng identifying parameters; **`FAILED`/`STOPPED`** có thể restart khi job và step cho phép. **`ABANDONED`** không nên được xem là trạng thái chờ tự chạy lại.
+- **`JobInstance`** is identified by job name and the set of **identifying `JobParameters`**. Submitting the same identity requests re-processing/restarting *the same logical run*, depending on status and restartability.
+- **`JobExecution`** is one execution attempt of a `JobInstance`. One instance may have multiple executions across restarts.
+- **`StepExecution`** records step progress and status; **`ExecutionContext`** holds checkpoints such as read positions or partition keys if the reader/writer supports and enables state persistence.
+- **`COMPLETED`** normally cannot re-run with the same identifying parameters; **`FAILED`/`STOPPED`** can restart when job and steps permit. **`ABANDONED`** should not be treated as awaiting automatic rerun.
 
-Do đó, “không mất job” phải được kiểm tra ở mức **request → JobInstance → JobExecution → đầu ra**, không chỉ ở mức Deployment.
+Therefore, "zero lost jobs" must be verified end-to-end across **request → `JobInstance` → `JobExecution` → output**, not merely at the Deployment level.
 
-## 3. Chọn mô hình triển khai theo tuổi thọ job
+## 3. Choosing a deployment model by job lifetime
 
-| Mô hình | Phù hợp với | Cách rolling deployment an toàn |
+| Model | Best suited for | Safe rolling deployment strategy |
 | --- | --- | --- |
-| **Một Kubernetes `Job` cho mỗi lần chạy Spring Batch** | Job dài, tài nguyên lớn, có thời điểm bắt đầu/kết thúc | Launcher/controller triển khai phiên bản mới cho **lần chạy mới**; pod của những Kubernetes Job đang chạy giữ phiên bản đã khởi tạo cho đến khi kết thúc. Lưu `requestId`, image version/digest và metadata thực thi. |
-| **Deployment của worker tiêu thụ hàng đợi** | Remote chunking, remote partitioning, worker nhận task liên tục | Worker cũ **ngừng nhận công việc mới**, drain các task đang xử lý, sau đó mới bị loại. Task chưa ACK cần được giao lại an toàn, có khóa sở hữu và idempotency. |
-| **Ứng dụng vừa phục vụ API vừa trực tiếp chạy job** | Job ngắn, ít instance | Có cơ chế admission/drain riêng cho batch, giới hạn thời gian dừng đủ dài và khôi phục sau sự cố. Với job dài, nên tách launcher/API và execution khỏi vòng đời replica API. |
+| **One Kubernetes `Job` per Spring Batch run** | Long-running, resource-heavy jobs with clear start/end boundaries | Launcher/controller rolls out the new version for **new runs**; pods of already-running Kubernetes Jobs retain their launch image until completion. Store `requestId`, image version/digest, and execution metadata. |
+| **Queue-consuming worker `Deployment`** | Remote chunking, remote partitioning, continuous task workers | Old workers **stop taking new work**, drain in-flight tasks, and only then terminate. Un-ACKed tasks are safely re-dispatched with ownership locks and idempotency. |
+| **App serving APIs and running jobs inline** | Short jobs, small instance counts | Needs dedicated batch admission/draining, ample termination grace periods, and crash recovery. For long jobs, decouple launcher/API and execution from API replica lifecycles. |
 
-Mô hình thường dễ kiểm soát nhất với job kéo dài hàng giờ là **tách control plane khỏi execution plane**: service/controller nhận yêu cầu và lưu bền vững; mỗi job chạy trong một Kubernetes Job độc lập; phiên bản service mới không làm dừng Kubernetes Job cũ.
+For multi-hour jobs, the easiest model to control is **separating the control plane from the execution plane**: a service/controller accepts and durably persists requests; each job runs inside an independent Kubernetes Job; rolling the service version never terminates existing Kubernetes Jobs.
 
 ```mermaid
 flowchart LR
-    A["Scheduler / API"] --> B["Request ledger<br/>requestId duy nhất"]
+    A["Scheduler / API"] --> B["Request ledger<br/>unique requestId"]
     B --> C["Launcher / Reconciler"]
-    C --> D["Kubernetes Job<br/>image phiên bản cố định"]
-    D --> E["Spring Batch JobRepository<br/>DB bền vững"]
-    D --> F["Nguồn dữ liệu / đầu ra"]
+    C --> D["Kubernetes Job<br/>pinned image version"]
+    D --> E["Spring Batch JobRepository<br/>durable DB"]
+    D --> F["Data sources / sinks"]
     C --> E
-    C --> G["Giám sát và phục hồi<br/>FAILED / STOPPED / stale"]
+    C --> G["Monitoring & recovery<br/>FAILED / STOPPED / stale"]
     G --> B
 ```
 
-Với kiến trúc này, rolling update chỉ thay các replica của **launcher/reconciler**; các Kubernetes Job đã tạo tiếp tục chạy. Cần giữ lại job pod, quyền truy cập JobRepository, secret, cấu hình và phiên bản schema mà chúng đang dùng. Không xóa pod đang chạy bằng cơ chế cleanup của phiên bản mới.
+With this architecture, rolling updates only replace **launcher/reconciler** replicas; already-created Kubernetes Jobs keep running. Keep the job pods, `JobRepository` access, secrets, configs, and schema versions they rely on intact. Never let cleanup hooks in the new version delete active job pods.
 
-## 4. Bảo toàn danh tính job và yêu cầu khởi chạy
+## 4. Preserving job identity and launch requests
 
-Một yêu cầu đến từ API, scheduler hay message consumer cần một **`requestId` ổn định**. Lưu request đó trong database/hàng đợi bền vững trước khi xác nhận đã tiếp nhận. Request ledger có thể có các trạng thái `ACCEPTED`, `CLAIMED`, `RUNNING`, `RETRY_REQUIRED`, `COMPLETED`, `FAILED_PERMANENTLY`; các chuyển trạng thái phải có cách kiểm soát cạnh tranh và audit.
+Requests arriving from APIs, schedulers, or message consumers need a **stable `requestId`**. Persist the request in a durable database/queue before acknowledging acceptance. A request ledger might track `ACCEPTED`, `CLAIMED`, `RUNNING`, `RETRY_REQUIRED`, `COMPLETED`, `FAILED_PERMANENTLY`; state transitions require concurrency control and auditing.
 
-Không tạo `run.id` mới mỗi lần launcher nhận lại cùng request khi retry: cách đó có thể sinh `JobInstance` mới và xử lý lại toàn bộ dữ liệu. Ví dụ tạo `JobParameters` cho một request:
+Never generate a new `run.id` each time the launcher retries the same request: doing so creates a new `JobInstance` and can reprocess the entire dataset. Example `JobParameters` construction for a request:
 
 ```java
 JobParameters parameters = new JobParametersBuilder()
-    .addString("requestId", requestId, true)      // identifying, giữ nguyên khi retry
-    .addString("sourceUri", sourceUri, false)      // không tham gia định danh
+    .addString("requestId", requestId, true)      // identifying, kept constant across retries
+    .addString("sourceUri", sourceUri, false)      // non-identifying
     .toJobParameters();
 
 JobExecution execution = jobLauncher.run(reconciliationJob, parameters);
 ```
 
-Đoạn mã minh họa bước launch; cấu hình `JobLauncher`, `JobRepository` và khai báo job phải được thiết lập ở ứng dụng thực tế. `sourceUri` và dữ liệu nguồn cần được đóng băng theo request hoặc kiểm tra bất biến qua mọi lần retry; đặt tham số ở dạng non-identifying **không** làm dữ liệu nguồn tự bất biến.
+This snippet illustrates launching; `JobLauncher`, `JobRepository`, and job bean wiring belong in the real app. `sourceUri` and source data must be frozen per request or verified immutable across retries; marking a parameter non-identifying **does not** make source data immutable automatically.
 
-`JobLauncher.run(...)` không phải cơ chế loại trừ trùng lặp cho toàn bộ nghiệp vụ. Tùy trạng thái, cùng bộ identifying parameters có thể nhận lỗi instance đã hoàn tất, execution đang chạy, hoặc tạo execution mới để restart. Caller cần xử lý các trường hợp đó bằng cách tra `JobExplorer`/`JobRepository`, kiểm soát hai launcher cạnh tranh và đối chiếu request ledger. Không tự động biến mọi ngoại lệ thành yêu cầu chạy với ID khác.
+`JobLauncher.run(...)` is not a complete business deduplication mechanism. Depending on state, reusing identifying parameters can throw instance-already-complete, execution-already-running, or launch a restart execution. Callers must handle those cases by inspecting `JobExplorer`/`JobRepository`, preventing competing launchers, and reconciling the request ledger. Never blindly convert every exception into a retry with a brand-new ID.
 
-Các quy tắc tối thiểu:
+Minimum rules:
 
-1. `requestId` có **unique constraint** ở kho nhận yêu cầu; tiêu thụ lặp một message vẫn quy về một logical run.
-2. Lưu `jobName`, identifying parameters, image version/digest, thời điểm nhận, execution ID và trạng thái cuối để truy vết.
-3. Không ACK một message chỉ vì đã đọc vào RAM. ACK sau điểm chuyển giao bền vững được thiết kế rõ ràng; reconciler phải có thể tiếp tục nếu launcher chết ngay sau khi tạo Kubernetes Job.
-4. Sử dụng **shared persistent JobRepository** (database được bảo vệ và backup) cho các tiến trình có tham gia điều phối cùng một job; không dùng repository in-memory cho bài toán cần restart.
-5. Với job ghi sang hệ thống ngoài transaction của Spring Batch, dùng khóa nghiệp vụ duy nhất, UPSERT, deduplication key hoặc outbox để các lần thử lại không gây tác dụng phụ trùng.
+1. Enforce a **unique constraint** on `requestId` in the intake store; duplicate message consumption maps back to one logical run.
+2. Persist `jobName`, identifying parameters, image version/digest, intake timestamp, execution ID, and final status for traceability.
+3. Never ACK a message solely because it was read into RAM. ACK only after a well-defined durable handoff point; the reconciler must be able to recover if the launcher crashes immediately after creating a Kubernetes Job.
+4. Use a **shared persistent `JobRepository`** (backed-up, protected database) across all processes coordinating a job; never use an in-memory repository when restarts are required.
+5. For jobs writing outside Spring Batch's transaction, use unique business keys, UPSERTs, deduplication keys, or outboxes so retries cause no duplicate side effects.
 
-Ví dụ nghiệp vụ: mỗi giao dịch kết quả có khóa `(reconciliation_date, transaction_id)`. Writer thực hiện UPSERT theo khóa này, hoặc bảo đảm quy tắc phát hiện trùng phù hợp. Nếu worker chết **sau khi hệ thống đích đã nhận ghi nhưng trước khi checkpoint được lưu**, cùng item có thể xuất hiện lại ở lần restart. Việc lưu `readCount` hay `writeCount` trong Batch metadata không tự giải quyết trường hợp này.
+Business example: each output transaction carries key `(reconciliation_date, transaction_id)`. The writer performs an UPSERT on this key or enforces duplicate detection rules. If a worker dies **after the target system accepted the write but before the checkpoint persisted**, the same item can reappear on restart. Tracking `readCount` or `writeCount` in Batch metadata does not solve this by itself.
 
-## 5. Drain đúng cách trước khi thay replica
+## 5. Draining cleanly before replacing replicas
 
-Với worker trong Kubernetes `Deployment`, lifecycle mong muốn là:
+For workers in a Kubernetes `Deployment`, the desired lifecycle is:
 
 ```mermaid
 sequenceDiagram
     participant K as Kubernetes
-    participant O as Worker cũ
+    participant O as Old Worker
     participant Q as Queue / Manager
     participant R as JobRepository
-    participant N as Worker mới
-    K->>N: Tạo pod phiên bản mới
-    N-->>K: Ready khi thực sự nhận việc được
-    K->>O: Bắt đầu terminate (preStop, grace period)
-    O->>O: Đánh dấu draining, readiness = false
-    O->>Q: Ngừng polling / nhận partition mới
-    O->>R: Hoàn tất chunk hiện tại và checkpoint
-    O->>Q: ACK hoặc trả task chưa hoàn tất về cơ chế retry
-    O-->>K: Đã hết in-flight task
-    K->>O: SIGTERM / kết thúc pod
+    participant N as New Worker
+    K->>N: Create new version pod
+    N-->>K: Ready once truly able to accept work
+    K->>O: Begin termination (preStop, grace period)
+    O->>O: Mark draining, readiness = false
+    O->>Q: Stop polling / claiming new partitions
+    O->>R: Finish current chunk and checkpoint
+    O->>Q: ACK or release unfinished task for retry
+    O-->>K: Zero in-flight tasks left
+    K->>O: SIGTERM / terminate pod
 ```
 
-Các bước này cần được **cài đặt ở ứng dụng**; Kubernetes không tự hiểu JobExecution đang chạy. Một endpoint readiness chỉ cho biết pod có được đưa vào đường đi của traffic/service hay không, còn consumer lấy message trực tiếp từ queue có thể vẫn tiếp tục nhận task khi readiness đã false.
+These steps must be **implemented in application code**; Kubernetes does not natively understand active `JobExecution`s. A readiness endpoint only controls whether the pod sits in service/traffic routing, whereas queue-consuming workers can keep pulling tasks even after readiness turns false.
 
-Một triển khai drain nên làm theo thứ tự:
+A clean drain sequence executes in order:
 
-1. **Đóng cửa nhận mới**: đặt cờ `draining` trong ứng dụng; từ chối request launch mới, dừng listener/poller/partition dispatcher nhận công việc mới và trả readiness `false`.
-2. **Xử lý việc đang giữ**: ưu tiên hoàn tất chunk rồi commit và cập nhật checkpoint. Với job dài không thể chờ đến hết job, có thể chủ động yêu cầu dừng có kiểm soát và để hệ thống phục hồi sau đó.
-3. **Giữ quyền sở hữu tới khi an toàn**: task có lease/claim phải được gia hạn khi thực sự đang chạy, rồi ACK sau commit hoặc release/requeue theo protocol. Không để worker cũ và worker mới đồng thời ghi cùng partition vì timeout lease quá ngắn.
-4. **Đóng ứng dụng**: chỉ kết thúc process khi không còn tác vụ in-flight hoặc đã ghi trạng thái phục hồi an toàn. Khi hết termination grace period, kubelet vẫn có thể cưỡng bức kill; vì vậy luôn cần phương án crash recovery.
+1. **Close intake**: set an application `draining` flag; reject new launch requests, stop listeners/pollers/partition dispatchers from accepting new work, and flip readiness to `false`.
+2. **Settle in-flight work**: prefer finishing the active chunk, committing, and updating checkpoints. For multi-hour jobs that cannot finish within grace limits, trigger a controlled stop and rely on recovery afterward.
+3. **Hold ownership until safe**: tasks with leases/claims must renew while genuinely running, then ACK post-commit or release/requeue per protocol. Never allow an old worker and new worker to write the same partition concurrently due to overly short lease timeouts.
+4. **Exit application**: terminate the process only once no in-flight work remains or safe recovery state is persisted. Once termination grace expires, kubelet can still force-kill; crash recovery is always mandatory.
 
-Ví dụ một phần manifest dành cho **worker có sẵn cơ chế drain**:
+Partial manifest example for a **worker with built-in drain support**:
 
 ```yaml
 apiVersion: apps/v1
@@ -156,13 +156,13 @@ spec:
                 command: ["/app/drain-and-wait"]
 ```
 
-`/internal/ready` và `/app/drain-and-wait` là **thành phần phải tự hiện thực**, không phải endpoint/script có sẵn của Spring Batch. Script cần yêu cầu ứng dụng ngừng nhận mới, chờ việc in-flight đến điểm an toàn rồi thoát; được đóng gói sẵn trong image. `preStop` chạy **trong** ngân sách `terminationGracePeriodSeconds`, nên phải chừa thời gian cho tiến trình nhận SIGTERM và đóng tài nguyên. Chọn 900 giây ở ví dụ không có nghĩa phù hợp cho mọi job; cần dựa trên thời gian chunk/task thực tế và mục tiêu vận hành.
+`/internal/ready` and `/app/drain-and-wait` must be **implemented by your application**, not built-in Spring Batch endpoints/scripts. The script must instruct the app to halt new intake, wait until in-flight tasks reach a safe boundary, and exit; it is baked into the image. `preStop` executes **within** the `terminationGracePeriodSeconds` budget, so leave room for `SIGTERM` handling and resource cleanup. Choosing 900 seconds here does not fit every job; base it on actual chunk/task durations and operational targets.
 
-`maxUnavailable: 0` giúp duy trì số replica sẵn sàng trong quá trình rollout, nhưng **không bảo đảm** chunk hay toàn bộ batch job không bị cắt ngang. `server.shutdown=graceful` của Spring Boot chủ yếu xử lý vòng đời web server; không thay thế logic dừng nhận task và checkpoint của batch. Không dùng một lệnh `sleep` cố định như bằng chứng rằng job đã drain xong.
+`maxUnavailable: 0` keeps ready replica count intact during rollouts, but **does not guarantee** chunks or whole batch jobs won't be interrupted. Spring Boot's `server.shutdown=graceful` mainly manages the web server lifecycle; it does not replace batch intake pausing and checkpointing. Never treat a fixed `sleep` command as proof that a job drained.
 
-## 6. Với job dài: cố định phiên bản cho từng Kubernetes Job
+## 6. For long jobs: pin versions per Kubernetes Job
 
-Thay vì để một `Deployment` thường xuyên thay pod đang tính toán vài giờ, launcher có thể tạo Kubernetes `Job` riêng cho mỗi logical run:
+Instead of letting a `Deployment` cycle pods mid-way through multi-hour computations, the launcher can spawn a dedicated Kubernetes `Job` per logical run:
 
 ```yaml
 apiVersion: batch/v1
@@ -188,29 +188,29 @@ spec:
               value: "2026-11-26"
 ```
 
-Ứng dụng runner cần đọc biến môi trường, tạo identifying `JobParameters` ổn định và chạy đúng Spring Batch job. `backoffLimit: 0` là **lựa chọn minh họa khi retry được quản lý bởi reconciler**; nếu không có reconciler thì cấu hình này chỉ khiến Kubernetes Job lỗi kết thúc mà không tự phục hồi. Có thể chọn retry pod của Kubernetes khi đã chứng minh được khả năng xử lý stale execution, loại trừ chạy song song và idempotency; không mặc định Kubernetes retry tương đương Spring Batch restart.
+The runner app reads environment variables, builds stable identifying `JobParameters`, and executes the right Spring Batch job. `backoffLimit: 0` is an **illustrative choice when retries are managed by a reconciler**; without a reconciler, this leaves failed Kubernetes Jobs terminated with no automatic recovery. Kubernetes pod retries can be used once stale-execution handling, concurrency exclusion, and idempotency are proven; never equate Kubernetes retries with Spring Batch restarts.
 
-Khi triển khai launcher phiên bản 1.9.0, job `reconcile-20261126-r42` đang chạy bằng image 1.8.0 **không bị thay thế bởi rolling update của launcher**. Launcher mới chỉ tạo image 1.9.0 cho request mới. Trên production nên lưu và ưu tiên **image digest** để xác định chính xác binary; version tag có thể bị ghi đè trong registry.
+When rolling out launcher version 1.9.0, the running job `reconcile-20261126-r42` on image 1.8.0 **is untouched by the launcher's rolling update**. The new launcher only spawns image 1.9.0 for new requests. In production, store and prefer **image digests** to pin exact binaries, since version tags can be overwritten in registries.
 
-Đừng nhầm hai loại `Job`: **Kubernetes Job** quản lý pod hoàn tất một nhiệm vụ; **Spring Batch Job** quản lý nghiệp vụ, step, execution và checkpoint. Kubernetes Job ở trạng thái `Failed` vẫn cần đối chiếu với Spring Batch JobRepository, và ngược lại.
+Never confuse the two `Job` types: a **Kubernetes Job** manages pods completing a compute task; a **Spring Batch Job** manages business logic, steps, executions, and checkpoints. A Kubernetes Job marked `Failed` still must be reconciled against the Spring Batch `JobRepository`, and vice versa.
 
-Nếu dùng Kubernetes `CronJob`, `concurrencyPolicy: Forbid` chỉ tránh overlap những Kubernetes Job thuộc **cùng CronJob**. Khi lần trước chưa kết thúc, lịch tiếp theo có thể bị bỏ qua; cấu hình đó không phải hàng đợi bền vững cho mọi lượt lịch, cũng không chặn nguồn launch khác. Lịch chạy quan trọng nên ghi mỗi lượt dự kiến vào request ledger để reconciler tìm và xử lý lịch còn thiếu.
+With Kubernetes `CronJob`, `concurrencyPolicy: Forbid` only prevents overlaps within **that same CronJob**. If a prior run hasn't finished, the next scheduled run may be skipped; it is neither a durable queue for missed ticks nor a lock against external launchers. Critical schedules should record each expected run in the request ledger so the reconciler detects and backfills missed schedules.
 
-## 7. Stop, restart và xử lý execution mắc kẹt
+## 7. Stopping, restarting, and handling stuck executions
 
-Spring Batch có khái niệm **dừng có kiểm soát** khác với kill process:
+Spring Batch distinguishes a **controlled stop** from killing a process:
 
-| Tình huống | Diễn biến thường gặp | Phản ứng hợp lý |
+| Scenario | Typical progression | Appropriate response |
 | --- | --- | --- |
-| Operator yêu cầu dừng qua `JobOperator.stop(executionId)` | Tín hiệu dừng được ghi nhận; execution có thể chuyển `STOPPING` rồi `STOPPED` khi job/step kiểm tra và đi đến điểm dừng | Chờ/quan sát trạng thái cuối; restart **cùng JobInstance** nếu tương thích |
-| Pod bị `SIGKILL`, node mất hoặc process crash | Không có cơ hội hoàn tất lifecycle; metadata có thể vẫn `STARTED`/`STOPPING` | Xác nhận không còn process/partition owner sống, đối chiếu output, reconcile stale execution, sau đó mới restart |
-| Job báo `FAILED` sau khi transaction rollback | Chunk chưa commit thường có thể được thử lại từ checkpoint trước đó, tùy reader/writer | Kiểm tra khả năng restart và idempotency trước khi gửi yêu cầu retry |
-| Job báo `COMPLETED` nhưng caller mất phản hồi | Caller có thể gửi lại cùng `requestId` | Trả kết quả đã lưu; không tạo `run.id` mới để thực thi lại |
-| Execution `UNKNOWN` hoặc trạng thái không khớp dữ liệu thực tế | Metadata không đủ để xác định an toàn | Cách ly để điều tra và đối soát; không tự động chạy chồng lên execution cũ |
+| Operator requests stop via `JobOperator.stop(executionId)` | Stop signal recorded; execution may move `STOPPING` then `STOPPED` as job/step checks and hits a stop point | Wait/observe terminal state; restart **same `JobInstance`** if compatible |
+| Pod receives `SIGKILL`, node dies, or process crashes | No lifecycle cleanup; metadata may remain `STARTED`/`STOPPING` | Confirm no live process/partition owner remains, reconcile outputs, resolve stale execution, then restart |
+| Job ends `FAILED` after transaction rollback | Uncommitted chunk can usually retry from last checkpoint, depending on reader/writer | Verify restartability and idempotency before triggering retry |
+| Job ends `COMPLETED` but caller lost response | Caller may resubmit the same `requestId` | Return saved outcome; never invent a new `run.id` to rerun |
+| Execution is `UNKNOWN` or status mismatches actual data | Metadata insufficient to determine safety | Quarantine for investigation and reconciliation; never overlap a new execution on top |
 
-`JobOperator.stop(...)` là **yêu cầu dừng**, không đồng nghĩa ngắt tức thì mọi I/O. Việc kiểm tra tín hiệu dừng phụ thuộc step implementation, và code blocking hoặc task executor không hỗ trợ dừng có thể kéo dài thời gian. `JobOperator.restart(executionId)` chỉ thực hiện được khi điều kiện restart thỏa mãn; không nên gọi mù quáng trên một execution còn `STARTED`. Với job đang chạy ở pod khác, cần xác minh cơ chế điều khiển có thể truyền tới execution thực tế; thao tác metadata không tự tiêu diệt process từ xa.
+`JobOperator.stop(...)` is a **stop request**, not instant interruption of blocking I/O. Checking the stop flag depends on step implementation, and blocking calls or non-cooperative task executors can delay stopping. `JobOperator.restart(executionId)` only works when restart preconditions hold; never invoke it blindly on an execution still marked `STARTED`. For jobs running on another pod, ensure control signals actually reach the running execution; mutating metadata alone does not kill remote processes.
 
-Reconciler phục hồi nên thực hiện theo thứ tự logic:
+A recovery reconciler should follow this logical order:
 
 ```text
 for each accepted request not yet terminal:
@@ -229,100 +229,100 @@ for each accepted request not yet terminal:
         alert an operator for manual reconciliation
 ```
 
-**Không cập nhật trực tiếp bảng `BATCH_JOB_EXECUTION` để chuyển `STARTED` thành `FAILED` như một “mẹo” phổ quát.** Việc sửa metadata sai có thể khiến cùng một logical run chạy đồng thời hoặc checkpoint lệch với dữ liệu. Quy trình sửa stale execution phải dựa trên phiên bản Spring Batch, API/công cụ vận hành được hỗ trợ, tình trạng thực tế của worker và dấu vết audit.
+**Never directly update `BATCH_JOB_EXECUTION` from `STARTED` to `FAILED` as a universal "trick."** Wrong metadata edits can cause the same logical run to execute concurrently or misalign checkpoints with committed data. Stale-execution recovery must follow your Spring Batch version, supported APIs/ops tooling, verified worker status, and an audit trail.
 
-Một `JobInstance` chỉ restart đúng khi các step được thiết kế restartable: reader lưu state chuẩn xác, xử lý dữ liệu đầu vào ổn định, writer idempotent, transaction boundary rõ ràng; không dùng dữ liệu cache in-memory làm checkpoint duy nhất.
+A `JobInstance` restarts cleanly only when steps are built restartable: accurate reader state persistence, stable inputs, idempotent writers, clear transaction boundaries; never rely solely on in-memory caches as checkpoints.
 
-## 8. Tương thích khi hai phiên bản cùng chạy
+## 8. Compatibility while two versions run side by side
 
-Trong một cửa sổ rolling deployment, phiên bản cũ và mới có thể cùng đọc/ghi JobRepository, dữ liệu nguồn, hàng đợi và kết quả. Vì vậy cần:
+During a rolling deployment window, old and new versions may simultaneously read/write `JobRepository`, source data, queues, and outputs. Therefore maintain:
 
-- **Schema theo hướng expand → migrate → contract**: thêm cấu trúc tương thích trước, triển khai code đọc được cả hai dạng, chuyển dữ liệu có kiểm soát rồi mới bỏ field/cột cũ sau khi không còn execution phụ thuộc.
-- **ExecutionContext ổn định**: giữ key, kiểu dữ liệu và cơ chế serialization mà một execution đang chạy hoặc cần restart có thể đọc. Đổi tên key lưu checkpoint hay đổi DTO serialized trong lúc còn job cũ có thể làm restart thất bại.
-- **Thông điệp có version**: remote worker phải hiểu message do manager cũ gửi, hoặc router/queue tách theo protocol version. Không triển khai manager chỉ biết version mới khi còn task cũ chưa xử lý.
-- **Cấu hình step và partition có kiểm soát**: thay `gridSize`, chiến lược phân chia key, câu truy vấn phân trang hay mapping partition giữa chừng có thể làm chồng lấn hoặc bỏ sót dữ liệu. Giữ bộ partition/restart strategy tương thích cho JobInstance cũ.
-- **Giữ image cũ đủ lâu**: nếu restart bằng binary mới không chứng minh được tương thích, chạy lại bằng image/digest cũ hoặc hoàn tất các job cũ trước khi chuyển.
-- **Rollback tương thích**: ứng dụng cũ phải đọc được schema và message còn tồn tại sau rollout; không rollback code rồi kỳ vọng rollback database phá hủy dữ liệu là an toàn.
+- **Expand → migrate → contract schemas**: add backward-compatible structures first, deploy code able to read both formats, migrate data carefully, and drop legacy fields/columns only after zero dependent executions remain.
+- **Stable `ExecutionContext`**: keep keys, data types, and serialization formats readable by any running or restartable execution. Renaming checkpoint keys or breaking serialized DTOs while old jobs remain breaks restarts.
+- **Versioned messages**: remote workers must parse messages from old managers, or separate queues/routers by protocol version. Never deploy a manager that only emits new messages while old tasks remain queued.
+- **Controlled step and partition configs**: changing `gridSize`, key-splitting logic, paging SQL, or partition mappings mid-run can overlap or skip records. Keep partition/restart strategies compatible for older `JobInstance`s.
+- **Retain old images long enough**: if restarting under the new binary isn't proven compatible, restart with the old image/digest or drain old jobs before switching.
+- **Rollback compatibility**: the older binary must still read schemas and queued messages left after rollout; never roll back application code while expecting destructive DB rollbacks to be safe.
 
-Đặc biệt, **JobRepository schema migration** phải tương thích với các process Spring Batch đang hoạt động. Không chạy DDL breaking change hoặc nâng version framework với metadata không tương thích trong khi còn job cũ chạy.
+In particular, **`JobRepository` schema migrations** must stay compatible with active Spring Batch processes. Never run breaking DDL or incompatible framework metadata upgrades while older jobs are running.
 
-## 9. Lưu ý riêng cho các kiểu scaling
+## 9. Scaling-specific considerations
 
-### Multi-threaded step và parallel steps
+### Multi-threaded steps and parallel steps
 
-`ItemReader`/`ItemWriter` dùng chung có thể không thread-safe. Khi drain, phải ngừng submit thêm task rồi chờ các task đã nhận hoàn tất hoặc checkpoint đúng cách. Không được tự kết luận rằng executor đã ngừng nhận mới tức là tất cả transaction đã commit. Kiểm tra isolation, transaction scope và trường hợp callback ghi dữ liệu ngoài transaction.
+Shared `ItemReader`/`ItemWriter` beans may not be thread-safe. While draining, halt new task submissions and wait for active tasks to finish or checkpoint cleanly. Never assume stopping executor intake means all transactions have committed. Audit isolation levels, transaction scopes, and callbacks writing outside transactions.
 
 ### Local/remote partitioning
 
-Manager và worker cần thống nhất **partition identity**, trạng thái `StepExecution` và ownership. Một partition chết giữa chừng có thể được chạy lại; writer phải chịu được retry từ checkpoint. Đừng phân công lại partition chỉ dựa trên heartbeat mất một nhịp: worker cũ có thể vẫn đang ghi dữ liệu. Dùng lease/fencing token hoặc cơ chế khóa bền vững; chỉ giao lại khi owner cũ bị loại trừ chắc chắn.
+Manager and workers must agree on **partition identity**, `StepExecution` state, and ownership. A partition dying mid-run can be retried; writers must handle checkpoint replays. Never reassign a partition after one missed heartbeat: the old worker may still be writing. Enforce leases/fencing tokens or durable locks; reassign only once the prior owner is conclusively fenced out.
 
 ### Remote chunking
 
-Đối với yêu cầu chunk gửi qua broker, cần xác định khi nào message được ACK, khi nào kết quả được lưu và giao thức xử lý reply trùng/muộn. Durable queue giúp message tồn tại sau khi consumer chết, nhưng không tự tạo exactly-once cho hệ thống đích. Khi thay worker, bảo đảm manager không coi chunk đã hoàn tất chỉ vì gửi message thành công; phải có xác nhận xử lý và đối chiếu metadata theo giao thức. Có thể phải giữ version cũ của serializer/routing cho đến khi hàng đợi cũ đã được xử lý hết.
+For broker-sent chunk requests, define exact message ACK timing, result persistence, and duplicate/late-reply protocols. Durable queues preserve messages across consumer deaths without automatically creating target exactly-once semantics. When cycling workers, ensure the manager never marks a chunk complete merely because sending the request succeeded; require explicit processing confirmation and metadata reconciliation per protocol. Older serializer/routing versions may be required until legacy queues drain.
 
-### Shared resource và giới hạn tải
+### Shared resources and load caps
 
-`maxSurge: 1` có thể làm tổng số worker tăng tạm thời. Khi nhiều worker cũ và mới đồng thời hoạt động, tổng connection pool, thread pool và số partition thực thi có thể vượt khả năng DB hoặc broker. Cần tính **đỉnh kết nối trong rollout** và giới hạn concurrency ở manager/queue, thay vì chỉ nhìn số replica mong muốn.
+`maxSurge: 1` temporarily raises total worker count. When old and new workers run together, aggregate connection pools, thread pools, and active partitions can overwhelm the DB or broker. Calculate **peak rollout connections** and bound concurrency at the manager/queue level rather than looking only at desired replicas.
 
-## 10. Kịch bản rollout thực tế
+## 10. Real-world rollout scenario
 
-Giả sử đang có 4 job đối soát, mỗi job gồm 16 partition, thời gian chạy 2 giờ. Muốn triển khai phiên bản 1.9.0, có thể dùng quy trình:
+Suppose 4 reconciliation jobs are running, each with 16 partitions and a 2-hour runtime. To roll out version 1.9.0, follow this sequence:
 
-1. **Trước rollout**: chốt danh sách `requestId`, `JobInstance`, execution đang chạy, partition owner, phiên bản image và checkpoint; kiểm tra còn đủ dung lượng JobRepository, DB pool và queue. Xác nhận schema/message của 1.8.0 và 1.9.0 có thể cùng tồn tại.
-2. **Đưa vào phiên bản mới cho lần chạy mới**: cập nhật launcher/reconciler theo rolling update; vẫn giữ các Kubernetes Job 1.8.0. Nếu worker hoạt động trong Deployment, đưa replica cũ sang chế độ drain từng đợt.
-3. **Theo dõi trong lúc giao thoa**: không chuyển giao partition còn owner sống; đo số task in-flight, execution `STARTED`/`STOPPING`, queue lag, lỗi writer và timeout. Nếu cần, giảm rate launch để tránh DB pool quá tải.
-4. **Sau rollout**: đối chiếu mỗi request với một kết quả cuối hoặc trạng thái retry có owner; kiểm tra đủ 16 partition, số bản ghi theo nghiệp vụ và khóa trùng. Reconciler tìm request chưa terminal nhưng không còn process để khôi phục có kiểm soát.
-5. **Dọn dẹp sau khi an toàn**: chỉ loại bỏ image/protocol/schema cũ sau khi không còn job cần restart bằng phiên bản đó và đã hết message tồn đọng.
+1. **Pre-rollout**: snapshot active `requestId`s, `JobInstance`s, running executions, partition owners, image versions, and checkpoints; verify `JobRepository`, DB pool, and queue headroom. Confirm 1.8.0 and 1.9.0 schemas/messages coexist safely.
+2. **Introduce the new version for new runs**: roll the launcher/reconciler via rolling update while keeping existing 1.8.0 Kubernetes Jobs intact. If workers run in a Deployment, drain old replicas in waves.
+3. **Monitor the overlap window**: never reassign partitions with live owners; track in-flight tasks, `STARTED`/`STOPPING` executions, queue lag, writer errors, and timeouts. Throttle new launches if needed to protect the DB pool.
+4. **Post-rollout**: reconcile every request to a terminal outcome or owned retry state; verify all 16 partitions, business record counts, and uniqueness keys. The reconciler picks up any non-terminal requests lacking live processes for controlled recovery.
+5. **Clean up once safe**: retire old images/protocols/schemas only after no jobs need restarting on them and legacy queues are empty.
 
-Nếu 1 partition vẫn chạy dưới 1.8.0 mà nhà vận hành định xóa toàn bộ job pod cũ cho “sạch rollout”, quy trình phải **dừng**: pod đó thuộc execution đang hoạt động, không thuộc vòng đời Deployment launcher mới.
+If 1 partition is still running under 1.8.0 and an operator tries to purge all old job pods to "tidy up the rollout," the runbook must **stop them**: that pod belongs to an active execution, not the launcher Deployment's lifecycle.
 
-## 11. Kiểm chứng bằng fault injection và tiêu chí chấp nhận
+## 11. Verification via fault injection and acceptance criteria
 
-Mọi chiến lược rolling deployment cần được thử trong staging với khối lượng và độ trễ tương tự production. Các test có giá trị cao:
+Test every rolling deployment strategy in staging under production-like volume and latency. High-value tests:
 
-| Thử nghiệm | Hành động | Điều phải xác nhận |
+| Experiment | Action | Must verify |
 | --- | --- | --- |
-| Drain tại ranh giới chunk | Rollout lúc writer đang commit | Không nhận task mới sau drain; chunk hoàn thành hoặc rollback; restart không tạo bản ghi trùng |
-| Pod chết đột ngột | Kill một pod đang chạy, không cho preStop hoàn tất | Request vẫn tồn tại; stale execution được phát hiện; không có hai owner cùng ghi |
-| Partition owner mất kết nối | Ngắt worker khỏi manager/broker trong lúc ghi | Lease/fencing chặn overlap; partition được phục hồi mà không thiếu item |
-| Mất ACK / reply trễ | Giữ message hoặc reply qua thời điểm rollout | Không ACK sớm làm mất chunk; nhận lại message/reply không nhân đôi kết quả |
-| Launch lặp | Gửi cùng `requestId` nhiều lần vào hai replica launcher | Chỉ một logical JobInstance và một chủ thể thực thi được quyền chạy |
-| Đổi phiên bản giữa job | Chạy job cũ rồi cập nhật code/schema/serializer | Các execution cũ hoàn tất hoặc restart với phiên bản tương thích |
-| Tài nguyên căng | Rollout với worker cũ + worker mới cùng tiêu thụ | DB connection, heap, thread, queue lag và timeout vẫn nằm trong ngưỡng đã đặt |
+| Drain at chunk boundary | Roll out while writer commits | No new tasks after drain starts; chunk finishes or rolls back; restart adds zero duplicates |
+| Sudden pod death | Kill a running pod without letting `preStop` finish | Request persists; stale execution detected; never two simultaneous owners |
+| Partition owner disconnects | Sever worker from manager/broker mid-write | Lease/fencing blocks overlap; partition recovers with zero missing items |
+| Lost ACK / late reply | Delay messages or replies across rollout | No premature ACK losing chunks; duplicate messages/replies do not double outputs |
+| Duplicate launch | Send same `requestId` repeatedly to two launcher replicas | Exactly one logical `JobInstance` and one authorized execution owner |
+| Mid-job version change | Start old job, then roll out code/schema/serializer updates | Existing executions complete or restart under compatible versions |
+| Resource contention | Roll out with old + new workers consuming simultaneously | DB connections, heap, threads, queue lag, and timeouts remain within bounds |
 
-Các **invariant** nên được kiểm tra tự động bằng dữ liệu nghiệp vụ và metadata:
+Automated **invariants** checked against business data and metadata:
 
-- Mọi `requestId` đã được ACK là `ACCEPTED` đều tra được một bản ghi bền vững và cuối cùng có trạng thái terminal hoặc cảnh báo/phương án retry.
-- Không có hai owner đang hợp lệ cùng xử lý một partition không cho phép song song.
-- Số item đầu ra duy nhất bằng kỳ vọng nghiệp vụ; không có gap hay side effect trùng ngoài mức cho phép.
-- Không tồn tại execution `STARTED`/`STOPPING` quá ngưỡng mà không có pod/worker tương ứng **và** không có cảnh báo/reconciliation.
-- Sau khi rollout kết thúc, không còn request bị kẹt trong trạng thái chỉ tồn tại ở bộ nhớ launcher.
+- Every `requestId` ACKed as `ACCEPTED` maps to a durable record that ultimately reaches a terminal state or triggers an alert/retry plan.
+- No two active owners concurrently process a partition that forbids parallel execution.
+- Unique output item count matches business expectations with zero gaps or unapproved duplicate side effects.
+- Zero `STARTED`/`STOPPING` executions linger past threshold without a matching pod/worker **and** without alerting/reconciliation.
+- Once rollout completes, zero requests remain trapped purely in launcher memory.
 
-Theo dõi các metric hữu ích: số request được nhận nhưng chưa launch, số execution theo `BatchStatus`, thời gian `STOPPING`, số stale execution, restart attempt, queue lag, partition in-flight, chunk retry/rollback, duplicate-key rejection, tốc độ xử lý và số kết nối DB. Thiết lập ngưỡng dựa trên baseline thực tế, không dùng một timeout cố định cho mọi job.
+Track useful metrics: accepted-but-unlaunched requests, executions by `BatchStatus`, `STOPPING` duration, stale execution counts, restart attempts, queue lag, in-flight partitions, chunk retries/rollbacks, duplicate-key rejections, processing rate, and DB connections. Set thresholds from real baselines instead of one fixed timeout for every job.
 
-## 12. Những lỗi thiết kế dễ gặp
+## 12. Common design pitfalls
 
-| Cách làm | Vì sao nguy hiểm | Điều chỉnh |
+| Practice | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Chỉ đặt `maxUnavailable: 0` | Duy trì số pod Ready nhưng Kubernetes vẫn terminate pod cũ đang chạy job | Bổ sung drain, checkpoint và crash recovery, hoặc tách từng job thành Kubernetes Job riêng |
-| Chỉ bật graceful shutdown của web server | Không tự dừng consumer, partition executor và tác vụ batch | Đóng admission của batch và chờ in-flight riêng |
-| Tự tăng `run.id` khi nhận lại request | Sinh JobInstance mới, có thể xử lý lặp toàn bộ dữ liệu | Dùng identifying parameters ổn định cho logical request |
-| Trả ACK queue ngay khi bắt đầu xử lý | Worker chết sau ACK có thể khiến việc không còn dấu vết | ACK sau chuyển giao bền vững/commit theo giao thức, có reconciler |
-| Tự sửa metadata `STARTED` thành `FAILED` rồi chạy lại | Process cũ có thể vẫn sống hoặc checkpoint không phản ánh đầu ra | Fencing owner, đối soát và thao tác recovery có audit |
-| Deploy code làm thay đổi ExecutionContext đột ngột | Execution cũ không thể restart bằng code mới | Version hóa và giữ backward compatibility hoặc pin binary |
-| Chỉ test rollout khi queue trống | Bỏ sót rủi ro chính ở chunk, partition và retry | Fault injection khi đang xử lý dữ liệu thật của staging |
+| Setting only `maxUnavailable: 0` | Preserves Ready pod count while Kubernetes still terminates old job pods | Add draining, checkpoints, and crash recovery, or isolate each run as a Kubernetes Job |
+| Enabling only web-server graceful shutdown | Does not pause consumers, partition executors, or batch tasks | Close batch intake and wait on in-flight work separately |
+| Incrementing `run.id` on request retry | Creates a new `JobInstance`, risking full data reprocessing | Pass stable identifying parameters per logical request |
+| ACKing queue messages immediately on receipt | Worker crash after ACK leaves no trace of the work | ACK only after durable handoff/commit per protocol, backed by a reconciler |
+| Manually flipping `STARTED` to `FAILED` and rerunning | Old process may still be live or checkpoints may lag behind writes | Fence old owner, reconcile outputs, and perform audited recovery |
+| Deploying abrupt `ExecutionContext` breaking changes | Existing executions fail to restart on new code | Version and preserve backward compatibility, or pin binaries |
+| Testing rollouts only on an empty queue | Misses core risks around chunks, partitions, and retries | Inject faults in staging under real active data load |
 
-## 13. Checklist trước khi cho phép rolling deployment
+## 13. Pre-rollout checklist for rolling deployments
 
-- [ ] Mỗi yêu cầu chạy job có `requestId` ổn định, lưu bền vững và có deduplication.
-- [ ] JobRepository nằm trên storage bền vững, có backup và quan sát được execution.
-- [ ] Reader/writer, partitioning và tác dụng phụ ngoài DB đã được kiểm tra restart/idempotency.
-- [ ] Đã chọn rõ mô hình: job pod cố định theo lần chạy hoặc worker Deployment có admission/drain.
-- [ ] Thời gian `terminationGracePeriodSeconds` được tính từ chunk/task thực tế; còn kế hoạch cho SIGKILL/node crash.
-- [ ] Có cơ chế ngăn hai execution/owner đồng thời xử lý cùng logical work khi recovery.
-- [ ] Schema, `ExecutionContext`, serializer, message protocol và image rollback tương thích xuyên phiên bản.
-- [ ] Đã thử launch trùng, kill pod, mất ACK, worker timeout và rolling update khi tải cao.
-- [ ] Có dashboard/cảnh báo cho request chưa hoàn tất, stale execution, duplicate, queue lag và sức tải DB.
-- [ ] Có runbook ghi rõ người hoặc controller nào xác minh, dừng, restart và đối soát dữ liệu sau sự cố.
+- [ ] Every job request has a stable `requestId`, durable persistence, and deduplication.
+- [ ] `JobRepository` sits on durable, backed-up storage with full execution visibility.
+- [ ] Readers/writers, partitioning, and external side effects have been tested for restartability and idempotency.
+- [ ] Clear model chosen: per-run pinned job pods or worker Deployment with admission/draining.
+- [ ] `terminationGracePeriodSeconds` sized from real chunk/task timings, plus a plan for `SIGKILL`/node crashes.
+- [ ] Mechanism prevents two executions/owners from concurrently running the same logical work during recovery.
+- [ ] Schemas, `ExecutionContext`, serializers, message protocols, and image rollbacks are cross-version compatible.
+- [ ] Tested duplicate launches, pod kills, lost ACKs, worker timeouts, and rolling updates under load.
+- [ ] Dashboards/alerts cover unfinished requests, stale executions, duplicates, queue lag, and DB load.
+- [ ] Runbook specifies which person or controller verifies, stops, restarts, and reconciles data after incidents.
 
-**Kết luận thực hành:** rolling deployment an toàn cho Spring Batch là bài toán giữ bền vững *yêu cầu*, *quyền sở hữu công việc* và *khả năng phục hồi từ checkpoint*. Kubernetes quản lý vòng đời pod; Spring Batch quản lý execution; tính đầy đủ và duy nhất của dữ liệu phải được kiểm chứng bằng các ràng buộc nghiệp vụ. Khi ba lớp này được phối hợp, triển khai phiên bản mới có thể diễn ra trong lúc job dài vẫn chạy mà không làm biến mất logical run hay tạo ra tác dụng phụ không kiểm soát.
+**Practical takeaway:** safe rolling deployments for Spring Batch are about preserving *requests*, *work ownership*, and *checkpoint recoverability*. Kubernetes manages pod lifecycles; Spring Batch manages executions; data completeness and uniqueness must be enforced by business constraints. When those three layers align, new releases can roll out while long jobs run without dropping logical runs or causing uncontrolled side effects.

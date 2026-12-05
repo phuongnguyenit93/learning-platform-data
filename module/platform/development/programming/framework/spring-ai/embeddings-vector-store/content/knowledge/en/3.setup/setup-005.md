@@ -1,34 +1,34 @@
-# Tự động cấu hình và khai báo bean thủ công trong Spring Boot
+# Auto-Configuration and Manual Bean Declaration in Spring Boot
 
-Spring AI tích hợp với Spring Boot thông qua các starter và cơ chế auto-configuration. Khi thêm đúng starter của nhà cung cấp embedding hoặc vector store, Spring Boot có thể tự tạo các bean cần thiết để ứng dụng inject qua constructor. Khi cần kiểm soát cách khởi tạo, thay đổi tùy chọn riêng hoặc tích hợp một thành phần chưa được auto-configure, ta có thể khai báo bean bằng `@Configuration` và `@Bean`.
+Spring AI integrates with Spring Boot through starters and the auto-configuration mechanism. When you add the right embedding provider or vector store starter, Spring Boot can automatically create the required beans for constructor injection in your application. When you need control over initialization, custom options, or integration with a component that is not auto-configured, you can declare beans manually using `@Configuration` and `@Bean`.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, hai bean quan trọng là:
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, two key beans are:
 
-- `EmbeddingModel`: gọi mô hình embedding để chuyển văn bản thành vector.
-- `VectorStore`: lưu tài liệu cùng vector và cung cấp API tìm kiếm tương đồng. Khi thêm tài liệu hoặc tìm kiếm, triển khai vector store thường sử dụng `EmbeddingModel` được inject để tạo vector.
+- `EmbeddingModel`: calls the embedding model to convert text into vectors.
+- `VectorStore`: stores documents along with vectors and provides a similarity search API. When adding documents or searching, the vector store implementation typically uses the injected `EmbeddingModel` to generate vectors.
 
-Ví dụ dưới đây dùng OpenAI làm nhà cung cấp embedding và PGvector làm nơi lưu vector. Có thể thay hai tích hợp này bằng provider và vector store khác được Spring AI hỗ trợ; nguyên tắc cấu hình bean trong Spring Boot vẫn tương tự.
+The examples below use OpenAI as the embedding provider and PGvector as the vector store. You can swap these two integrations for another provider and vector store supported by Spring AI; the bean configuration principles in Spring Boot remain the same.
 
-## 1. Spring Boot auto-configuration hoạt động như thế nào?
+## 1. How Does Spring Boot Auto-Configuration Work?
 
-Auto-configuration là cơ chế Spring Boot phát hiện thư viện có trên classpath, đọc cấu hình và đăng ký các bean phù hợp vào `ApplicationContext`. Các lớp auto-configuration được nạp từ thư viện starter. Chúng thường dùng các điều kiện như:
+Auto-configuration is the mechanism by which Spring Boot detects libraries on the classpath, reads configuration, and registers matching beans in the `ApplicationContext`. Auto-configuration classes are loaded from starter libraries. They commonly use conditions such as:
 
-- `@ConditionalOnClass`: chỉ áp dụng khi class hoặc thư viện cần thiết có trên classpath.
-- `@ConditionalOnProperty`: chỉ áp dụng khi một property có giá trị phù hợp.
-- `@ConditionalOnBean`: chỉ áp dụng khi một bean phụ thuộc đã tồn tại.
-- `@ConditionalOnMissingBean`: tạo bean mặc định khi ứng dụng chưa cung cấp bean tương ứng.
+- `@ConditionalOnClass`: applies only when the required class or library is on the classpath.
+- `@ConditionalOnProperty`: applies only when a property has a matching value.
+- `@ConditionalOnBean`: applies only when a dependent bean already exists.
+- `@ConditionalOnMissingBean`: creates a default bean when the application has not already provided one.
 
-Nhờ các điều kiện này, starter có thể cung cấp cấu hình mặc định mà vẫn cho phép ứng dụng tùy chỉnh. Khi thêm starter OpenAI, Spring AI có thể tạo `EmbeddingModel` và cấu hình nó từ `spring.ai.openai.*`. Khi thêm starter PGvector, Spring AI có thể tạo `VectorStore` dựa trên `DataSource`, `JdbcTemplate`, `EmbeddingModel` và các property `spring.ai.vectorstore.pgvector.*`.
+Thanks to these conditions, a starter can supply default configuration while still allowing application customization. When you add the OpenAI starter, Spring AI can create `EmbeddingModel` and configure it from `spring.ai.openai.*`. When you add the PGvector starter, Spring AI can create `VectorStore` based on `DataSource`, `JdbcTemplate`, `EmbeddingModel`, and the `spring.ai.vectorstore.pgvector.*` properties.
 
-Auto-configuration không có nghĩa là mọi dịch vụ bên ngoài tự xuất hiện. Ứng dụng vẫn cần dependency đúng, thông tin kết nối hợp lệ, API key nếu provider yêu cầu và một PostgreSQL có cài extension PGvector. Bean chỉ được tạo khi các điều kiện cần thiết được thỏa mãn.
+Auto-configuration does not mean external services appear automatically. The application still needs the right dependencies, valid connection details, an API key if required by the provider, and a PostgreSQL instance with the PGvector extension installed. Beans are only created when the necessary conditions are satisfied.
 
-Một ứng dụng Spring Boot thông thường không cần tự gọi `@EnableAutoConfiguration` riêng nếu lớp khởi động đã dùng `@SpringBootApplication`, vì annotation này đã bao gồm cơ chế auto-configuration.
+A typical Spring Boot application does not need to add `@EnableAutoConfiguration` separately if the main class already uses `@SpringBootApplication`, because this annotation already includes auto-configuration.
 
-## 2. Chuẩn bị dependency và phiên bản
+## 2. Prepare Dependencies and Versions
 
-Spring AI cung cấp BOM để quản lý đồng bộ phiên bản các module và starter. Nên import BOM rồi khai báo dependency mà không ghi phiên bản riêng cho từng starter.
+Spring AI provides a BOM to manage module and starter versions in sync. You should import the BOM and then declare dependencies without specifying individual versions for each starter.
 
-Ví dụ Maven cho OpenAI EmbeddingModel và PGvector VectorStore:
+Maven example for OpenAI EmbeddingModel and PGvector VectorStore:
 
 ```xml
 <properties>
@@ -71,9 +71,9 @@ Ví dụ Maven cho OpenAI EmbeddingModel và PGvector VectorStore:
 </dependencies>
 ```
 
-Đây là ví dụ theo dòng Spring AI 2.1.x; dòng này yêu cầu Spring Boot 4.2.x và Java 17 trở lên. Nếu ứng dụng đang dùng Spring Boot 3.x, hãy chọn dòng Spring AI tương thích với phiên bản Boot hiện có và kiểm tra lại tên artifact trong tài liệu nâng cấp. Không trộn các starter thuộc những dòng Spring AI khác nhau trong cùng ứng dụng.
+This example follows the Spring AI 2.1.x line; this line requires Spring Boot 4.2.x and Java 17 or later. If your application uses Spring Boot 3.x, pick a Spring AI line compatible with your Boot version and verify artifact names in the upgrade guide. Do not mix starters from different Spring AI lines in the same application.
 
-Nếu dùng Gradle, khai báo BOM và starter tương ứng:
+If using Gradle, declare the corresponding BOM and starters:
 
 ```groovy
 dependencies {
@@ -85,11 +85,11 @@ dependencies {
 }
 ```
 
-Trong ứng dụng đã có JDBC thông qua một starter dữ liệu khác, hãy kiểm tra dependency tree trước khi thêm lại. Với vector store khác, thay starter PGvector bằng starter của đúng hệ lưu trữ đó. Nếu ứng dụng cần sinh câu trả lời RAG, bổ sung starter của `ChatModel`; riêng thao tác embedding và truy xuất vector không bắt buộc phải có chat model.
+In an application that already has JDBC via another data starter, inspect the dependency tree before adding it again. For a different vector store, replace the PGvector starter with the starter for that storage backend. If the application needs RAG answer generation, add a `ChatModel` starter; embedding and vector retrieval operations alone do not require a chat model.
 
-## 3. Cấu hình tự động cho EmbeddingModel và PGvector
+## 3. Auto-Configuration for EmbeddingModel and PGvector
 
-Khi đã thêm hai starter, cấu hình thông tin nhà cung cấp embedding và kết nối PostgreSQL trong `application.yml`.
+Once the two starters are added, configure embedding provider credentials and PostgreSQL connection details in `application.yml`.
 
 ```yaml
 spring:
@@ -111,20 +111,20 @@ spring:
     password: ${DB_PASSWORD}
 ```
 
-Các giá trị trên có ý nghĩa:
+Meaning of the values above:
 
-- `spring.ai.openai.api-key`: API key để Spring AI gọi dịch vụ embedding. Có thể dùng `spring.ai.openai.embedding.api-key` nếu cần key riêng cho embedding.
-- `spring.ai.openai.embedding.model`: chọn model embedding. `text-embedding-3-small` có thể tạo vector 1.536 chiều theo cấu hình mặc định trong ví dụ này.
-- `spring.datasource.*`: thông tin kết nối JDBC đến PostgreSQL. Có thể dùng biến môi trường hoặc secret manager của môi trường triển khai.
-- `dimensions`: số chiều của vector trong bảng PGvector. Giá trị phải khớp với vector do model tạo ra.
-- `distance-type`: phép đo khoảng cách dùng để xếp hạng kết quả; cosine là lựa chọn phổ biến cho embedding văn bản.
-- `index-type`: loại chỉ mục tìm kiếm gần nhất. HNSW thường phù hợp cho truy vấn gần đúng có độ trễ thấp; lựa chọn cụ thể cần được đánh giá theo kích thước dữ liệu, tài nguyên và yêu cầu recall.
-- `initialize-schema`: cho phép PGvector khởi tạo extension và bảng cần thiết khi ứng dụng khởi động. Thuộc tính này mặc định là `false` trong các dòng Spring AI hiện hành.
-- `max-document-batch-size`: giới hạn số tài liệu xử lý trong một lô khi thêm dữ liệu.
+- `spring.ai.openai.api-key`: API key for Spring AI to call the embedding service. You can use `spring.ai.openai.embedding.api-key` if you need a separate key for embeddings.
+- `spring.ai.openai.embedding.model`: selects the embedding model. `text-embedding-3-small` can produce 1,536-dimensional vectors under the default configuration in this example.
+- `spring.datasource.*`: JDBC connection details for PostgreSQL. You can use environment variables or your deployment environment's secret manager.
+- `dimensions`: number of dimensions for vectors in the PGvector table. The value must match the vectors generated by the model.
+- `distance-type`: distance metric used to rank results; cosine is a common choice for text embeddings.
+- `index-type`: nearest-neighbor index type. HNSW is often suitable for low-latency approximate queries; the exact choice should be evaluated against dataset size, resources, and recall requirements.
+- `initialize-schema`: allows PGvector to initialize the required extensions and table on startup. This property defaults to `false` in current Spring AI lines.
+- `max-document-batch-size`: limits the number of documents processed per batch when adding data.
 
-Trong ví dụ, `initialize-schema: true` thuận tiện cho môi trường phát triển. Ở môi trường production, thường nên tạo extension, bảng và index bằng quy trình migration có kiểm soát, sau đó để `initialize-schema: false`. Tài khoản ứng dụng có thể không được cấp quyền cài extension hoặc thay đổi cấu trúc database.
+In the example, `initialize-schema: true` is convenient for development environments. In production environments, it is usually better to create extensions, tables, and indexes through a controlled migration process, then set `initialize-schema: false`. The application account might not have privileges to install extensions or alter database structures.
 
-PGvector yêu cầu PostgreSQL có extension `vector`; cấu hình tiêu chuẩn của Spring AI cũng sử dụng `hstore` và `uuid-ossp`. Nếu database chưa có các extension này, quản trị viên có thể cài đặt trước:
+PGvector requires PostgreSQL to have the `vector` extension; Spring AI's standard configuration also uses `hstore` and `uuid-ossp`. If the database does not yet have these extensions, an administrator can pre-install them:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -132,11 +132,11 @@ CREATE EXTENSION IF NOT EXISTS hstore;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 ```
 
-Khi schema được khởi tạo tự động, PGvector có thể tạo bảng `vector_store` và index cần thiết. Nếu tự quản lý schema, hãy bảo đảm kiểu vector và số chiều của cột phù hợp với embedding model. Thay đổi số chiều thường đòi hỏi tạo lại cấu trúc bảng và lập chỉ mục lại dữ liệu.
+When schema initialization runs automatically, PGvector can create the `vector_store` table and required indexes. If managing the schema manually, ensure the vector type and column dimensions match the embedding model. Changing dimensions typically requires recreating the table structure and re-indexing the data.
 
-## 4. Inject các bean được tự động cấu hình
+## 4. Inject Auto-Configured Beans
 
-Sau khi ứng dụng khởi động thành công, có thể inject `EmbeddingModel` và `VectorStore` bằng constructor injection. Không cần tự tạo đối tượng hoặc tìm bean theo tên.
+After the application starts successfully, you can inject `EmbeddingModel` and `VectorStore` via constructor injection. There is no need to instantiate objects manually or look up beans by name.
 
 ```java
 import java.util.List;
@@ -184,21 +184,21 @@ public class KnowledgeSearchService {
 }
 ```
 
-`VectorStore.add()` nhận tài liệu và triển khai PGvector dùng embedding model đã cấu hình để tạo vector rồi lưu dữ liệu. `similaritySearch()` cũng cần embedding model để chuyển câu hỏi thành vector truy vấn trước khi tìm kiếm. Vì vậy, trong luồng làm việc thông thường, ứng dụng có thể chỉ inject `VectorStore`; inject riêng `EmbeddingModel` khi cần tạo vector trực tiếp, kiểm tra model hoặc thực hiện xử lý embedding tùy chỉnh.
+`VectorStore.add()` takes documents, and the PGvector implementation uses the configured embedding model to compute vectors and store the data. `similaritySearch()` also needs the embedding model to turn the question into a query vector before searching. Therefore, in typical workflows, the application may inject only `VectorStore`; inject `EmbeddingModel` separately when you need to generate vectors directly, test the model, or implement custom embedding logic.
 
-## 5. Khi nào nên khai báo bean thủ công?
+## 5. When Should You Declare Beans Manually?
 
-Khai báo thủ công phù hợp trong các trường hợp sau:
+Manual declaration is appropriate in the following cases:
 
-- Cần chọn builder option mà auto-configuration không bộc lộ qua property.
-- Muốn dùng một cấu hình `VectorStore` riêng, chẳng hạn schema, tên bảng hoặc kích thước lô đặc biệt.
-- Đang tích hợp provider hoặc vector database chưa có Spring Boot starter phù hợp.
-- Muốn đăng ký nhiều bean cùng loại cho các nguồn dữ liệu hoặc model khác nhau.
-- Cần kiểm soát vòng đời và các phụ thuộc khởi tạo của client bên thứ ba.
+- You need builder options that auto-configuration does not expose as properties.
+- You want a custom `VectorStore` setup, such as a specific schema, table name, or batch size.
+- You are integrating a provider or vector database that lacks a suitable Spring Boot starter.
+- You want to register multiple beans of the same type for different data sources or models.
+- You need control over lifecycle and initialization dependencies of third-party clients.
 
-Với PGvector, có thể dùng module thư viện trực tiếp và tự tạo bean `VectorStore`. Khi chuyển sang cấu hình thủ công, dependency thường dùng là `spring-ai-pgvector-store`, `spring-boot-starter-jdbc` và driver PostgreSQL. Không cần thêm starter PGvector nếu đã chủ động cấu hình implementation này bằng module thư viện.
+With PGvector, you can use the library module directly and build the `VectorStore` bean yourself. When switching to manual configuration, the usual dependencies are `spring-ai-pgvector-store`, `spring-boot-starter-jdbc`, and the PostgreSQL driver. You do not need to add the PGvector starter if you are intentionally configuring this implementation via the library module.
 
-Ví dụ dependency Maven cho phần vector store được cấu hình thủ công:
+Maven dependency example for manually configuring the vector store:
 
 ```xml
 <dependency>
@@ -216,7 +216,7 @@ Ví dụ dependency Maven cho phần vector store được cấu hình thủ cô
 </dependency>
 ```
 
-Ví dụ khai báo bean PGvector:
+Example of declaring a PGvector bean:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -241,15 +241,15 @@ public class VectorStoreConfiguration {
 }
 ```
 
-Spring quản lý `JdbcTemplate` dựa trên `DataSource` và truyền cả `JdbcTemplate` lẫn `EmbeddingModel` vào phương thức `@Bean`. Bean trả về được đăng ký trong `ApplicationContext`, sau đó các service có thể inject qua interface `VectorStore`. Trong môi trường production, cân nhắc để schema do migration quản lý và chuyển `initializeSchema` thành `false`.
+Spring manages `JdbcTemplate` based on `DataSource` and passes both `JdbcTemplate` and `EmbeddingModel` into the `@Bean` method. The returned bean is registered in the `ApplicationContext`, and services can then inject it via the `VectorStore` interface. In production environments, consider letting migrations manage the schema and setting `initializeSchema` to `false`.
 
-### Tự tạo EmbeddingModel
+### Creating EmbeddingModel Manually
 
-Nếu muốn kiểm soát việc tạo model bằng Java, có thể khai báo bean từ implementation cụ thể của provider. Ví dụ sau minh họa API builder của OpenAI trong Spring AI 2.1.x:
+If you want to control model creation in Java, you can declare a bean from the provider's concrete implementation. The following example illustrates the OpenAI builder API in Spring AI 2.1.x:
 
-Khi dùng module `spring-ai-openai` thay cho model starter, ứng dụng cần tự tạo bean như bên dưới. Nếu vẫn giữ starter OpenAI trong classpath nhưng muốn tắt auto-configuration embedding tương ứng, Spring AI 2.1.x có property `spring.ai.model.embedding=none`; hãy xác nhận property này theo dòng phiên bản đang dùng.
+When using the `spring-ai-openai` module instead of the model starter, the application needs to create the bean manually as shown below. If you keep the OpenAI starter on the classpath but want to disable embedding auto-configuration, Spring AI 2.1.x provides the property `spring.ai.model.embedding=none`; confirm this property against the version line you are using.
 
-Dependency cho implementation OpenAI khi tự tạo bean:
+Dependency for the OpenAI implementation when creating the bean manually:
 
 ```xml
 <dependency>
@@ -282,15 +282,15 @@ public class EmbeddingModelConfiguration {
 }
 ```
 
-Khi tạo bean model theo cách này, cần có module `spring-ai-openai` và cấu hình client theo API của đúng phiên bản Spring AI đang dùng. Nếu ứng dụng đồng thời bật auto-configuration của cùng provider, hãy kiểm tra điều kiện tạo bean để tránh đăng ký hai `EmbeddingModel` ngoài ý muốn. Không đặt API key trực tiếp trong mã nguồn; lấy giá trị từ biến môi trường hoặc một nguồn secret an toàn.
+When creating a model bean this way, you need the `spring-ai-openai` module and must configure the client according to the API of your exact Spring AI version. If the application also has auto-configuration enabled for the same provider, check bean creation conditions to avoid unintentionally registering two `EmbeddingModel` beans. Never hardcode API keys in source code; read values from environment variables or a secure secret source.
 
-## 6. Kết hợp auto-configuration và bean tùy chỉnh
+## 6. Combine Auto-Configuration and Custom Beans
 
-Không nhất thiết phải tự cấu hình toàn bộ hệ thống khi chỉ cần thay đổi một thành phần. Có thể để starter tạo `EmbeddingModel`, `DataSource` và `JdbcTemplate`, sau đó khai báo một `VectorStore` bean riêng. Đây là cách kết hợp phổ biến vì phần kết nối model vẫn dùng cấu hình chuẩn, còn phần lưu trữ được tùy chỉnh theo yêu cầu ứng dụng.
+You do not have to manually configure the entire system when you only need to customize one component. You can let starters create `EmbeddingModel`, `DataSource`, and `JdbcTemplate`, and then declare a custom `VectorStore` bean. This is a common combination because model connectivity stays on standard configuration while storage is customized to application needs.
 
-Khi cung cấp bean cùng kiểu với bean mặc định, kết quả phụ thuộc vào điều kiện mà auto-configuration của module đó sử dụng. Spring Boot thường dùng `@ConditionalOnMissingBean` để chỉ tạo bean mặc định nếu chưa có bean do ứng dụng khai báo. Hãy kiểm tra điều kiện của đúng starter và báo cáo điều kiện auto-configuration khi có xung đột; đừng mặc định rằng mọi starter đều có cùng chính sách back-off.
+When you provide a bean of the same type as a default bean, the outcome depends on the condition used by that module's auto-configuration. Spring Boot typically uses `@ConditionalOnMissingBean` so it only creates the default bean if the application has not already declared one. Check the conditions of your specific starter and inspect the auto-configuration conditions report when conflicts arise; do not assume every starter has the exact same back-off policy.
 
-Nếu ứng dụng có nhiều model hoặc nhiều vector store, cần đặt tên bean rõ ràng và chọn bằng `@Qualifier`:
+If the application has multiple models or multiple vector stores, give beans clear names and select them with `@Qualifier`:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -309,11 +309,11 @@ public class MultiStoreSearchService {
 }
 ```
 
-Đoạn ví dụ trên cần import `org.springframework.beans.factory.annotation.Qualifier`. Khi dùng `@Primary`, import annotation tương ứng từ `org.springframework.context.annotation.Primary`.
+The snippet above requires importing `org.springframework.beans.factory.annotation.Qualifier`. When using `@Primary`, import the corresponding annotation from `org.springframework.context.annotation.Primary`.
 
-Có thể dùng `@Primary` để chọn một bean mặc định khi inject theo kiểu. Tuy nhiên, `@Qualifier` thường rõ ràng hơn khi một service cần một store cụ thể. Với nhiều embedding model, cần bảo đảm mỗi vector store sử dụng đúng model và không gian vector đã dùng khi lập chỉ mục dữ liệu của nó.
+You can use `@Primary` to mark a default bean for injection by type. However, `@Qualifier` is usually clearer when a service needs a specific store. With multiple embedding models, ensure each vector store uses the exact model and vector space used when indexing its data.
 
-Một cấu hình tùy chọn cũng có thể chỉ được bật trong một profile:
+Custom configuration can also be enabled only under a specific profile:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -322,19 +322,19 @@ import org.springframework.context.annotation.Profile;
 @Configuration(proxyBeanMethods = false)
 @Profile("pgvector")
 public class PgVectorConfiguration {
-    // Khai báo các bean chỉ dùng trong profile pgvector.
+    // Declare beans used only in the pgvector profile.
 }
 ```
 
-Import `org.springframework.context.annotation.Profile` để dùng annotation này.
+Import `org.springframework.context.annotation.Profile` to use this annotation.
 
-Khi chạy với profile tương ứng, Spring mới nạp cấu hình này. Profile hữu ích khi cần tách cấu hình local, test và production hoặc chọn một loại vector store theo môi trường.
+Spring loads this configuration only when running with the matching profile. Profiles are useful for separating local, test, and production configuration or selecting a vector store type per environment.
 
-## 7. Kiểm tra bean và xử lý lỗi khởi tạo
+## 7. Verify Beans and Troubleshoot Initialization Errors
 
-Sau khi cấu hình, nên xác nhận bean đã được tạo và thực hiện một thao tác embedding cùng một lượt ghi/đọc thử trên database kiểm thử.
+After configuration, verify that beans are created and perform a test embedding call along with a write/read test against a test database.
 
-Ví dụ kiểm tra dependency injection bằng Spring Boot Test:
+Example verifying dependency injection with Spring Boot Test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -358,47 +358,47 @@ class EmbeddingVectorStoreContextTest {
     void shouldCreateEmbeddingAndVectorStoreBeans() {
         assertThat(embeddingModel).isNotNull();
         assertThat(vectorStore).isNotNull();
-        assertThat(embeddingModel.embed("Kiểm tra embedding tiếng Việt"))
+        assertThat(embeddingModel.embed("Test embedding generation"))
             .isNotEmpty();
     }
 }
 ```
 
-Test này kiểm tra context và gọi model thật, vì vậy cần API key và kết nối mạng phù hợp. Kiểm thử tích hợp với PGvector nên dùng database riêng cho test, ví dụ Testcontainers có image hỗ trợ extension PGvector. Không chạy test ghi dữ liệu trên database production.
+This test checks the application context and calls the real model, so it requires a valid API key and network connectivity. Integration tests with PGvector should use a dedicated test database, such as Testcontainers with a PGvector-enabled image. Never run write tests against a production database.
 
-Các lỗi thường gặp và hướng kiểm tra:
+Common errors and how to investigate them:
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không có bean `EmbeddingModel` | Thiếu model starter, sai property bật model hoặc cấu hình provider chưa hợp lệ | Kiểm tra dependency, API key, property model và condition report |
-| Không có bean `VectorStore` | Thiếu vector-store starter hoặc thiếu `EmbeddingModel`/`DataSource` cần thiết | Kiểm tra starter, datasource và điều kiện auto-configuration |
-| Có nhiều bean cùng kiểu | Đã khai báo bean thủ công trong khi auto-configuration hoặc cấu hình khác cũng tạo bean | Dùng `@Qualifier`, `@Primary` và xem danh sách bean trong context |
-| Không kết nối được PostgreSQL | Sai URL, thông tin đăng nhập, mạng hoặc database chưa sẵn sàng | Kiểm tra JDBC URL, quyền truy cập và log kết nối |
-| Không tạo được extension hoặc bảng | Thiếu quyền DDL hoặc `initialize-schema` chưa bật | Cài extension và chạy migration bằng tài khoản phù hợp; kiểm tra property |
-| Lỗi sai số chiều vector | Số chiều cột PGvector không khớp embedding model | Kiểm tra cấu hình model, `dimensions` và schema hiện có |
-| Dependency không phân giải hoặc lỗi class | Trộn phiên bản Spring AI, Spring Boot hoặc artifact cũ/mới | Import đúng BOM và đối chiếu hướng dẫn nâng cấp |
+| No `EmbeddingModel` bean | Missing model starter, wrong model-enabling property, or invalid provider config | Check dependencies, API key, model properties, and condition report |
+| No `VectorStore` bean | Missing vector-store starter or missing required `EmbeddingModel`/`DataSource` | Check starter, datasource, and auto-configuration conditions |
+| Multiple beans of the same type | Manual bean declared while auto-configuration or another config also creates a bean | Use `@Qualifier`, `@Primary`, and inspect beans registered in context |
+| Cannot connect to PostgreSQL | Wrong URL, credentials, network issue, or database not ready | Check JDBC URL, access permissions, and connection logs |
+| Cannot create extension or table | Missing DDL privileges or `initialize-schema` not enabled | Install extension and run migrations with proper account; check property |
+| Vector dimension mismatch error | PGvector column dimensions do not match embedding model | Check model configuration, `dimensions`, and existing schema |
+| Dependency resolution or class errors | Mixing Spring AI, Spring Boot, or old/new artifact versions | Import the right BOM and check the upgrade guide |
 
-Để xem vì sao một cấu hình được bật hoặc bỏ qua, có thể bật debug condition report khi chạy ứng dụng bằng `--debug`. Báo cáo này giúp nhận biết auto-configuration nào khớp điều kiện, thiếu class, thiếu bean hoặc bị property tắt. Có thể kết hợp Actuator condition endpoint trong môi trường phát triển được bảo vệ phù hợp.
+To see why a configuration was enabled or skipped, enable the debug condition report when starting the application with `--debug`. This report helps identify which auto-configurations matched, lacked classes, lacked beans, or were disabled by properties. You can also use the Actuator conditions endpoint in a properly secured development environment.
 
-Không bật thuộc tính `remove-existing-vector-store-table` trên môi trường có dữ liệu cần giữ. Thuộc tính này có thể xóa bảng vector hiện có khi ứng dụng khởi động. Luôn kiểm tra cấu hình profile và quyền database trước khi bật các thao tác khởi tạo có tác động đến dữ liệu.
+Do not enable the `remove-existing-vector-store-table` property in an environment with data you want to keep. This property can drop the existing vector table on application startup. Always check active profiles and database privileges before enabling initialization operations that modify data.
 
-## 8. Quy trình chọn cách cấu hình
+## 8. Workflow for Choosing a Configuration Approach
 
-Có thể áp dụng quy trình sau cho một ứng dụng Spring AI mới:
+You can apply the following workflow for a new Spring AI application:
 
-1. Chọn phiên bản Spring Boot và dòng Spring AI tương thích; import BOM để quản lý đồng bộ dependency.
-2. Chọn provider embedding và vector database. Thêm đúng model starter và vector-store starter.
-3. Cấu hình API key, `DataSource`, model, số chiều vector và các thuộc tính của vector store.
-4. Để auto-configuration tạo các bean mặc định, inject `EmbeddingModel` và `VectorStore` qua constructor.
-5. Chỉ khai báo bean thủ công khi cần tùy chỉnh cách khởi tạo hoặc tích hợp riêng; tránh đăng ký trùng bean cùng vai trò.
-6. Kiểm tra condition report, thực hiện embedding thử và kiểm thử ghi/đọc trên database dùng riêng cho test.
-7. Tách cấu hình theo profile, quản lý secret bên ngoài mã nguồn và quản lý schema production bằng migration.
+1. Choose compatible Spring Boot and Spring AI lines; import the BOM to manage dependencies consistently.
+2. Choose an embedding provider and vector database. Add the right model starter and vector-store starter.
+3. Configure the API key, `DataSource`, model, vector dimensions, and vector store properties.
+4. Let auto-configuration create the default beans, and inject `EmbeddingModel` and `VectorStore` via constructor injection.
+5. Declare beans manually only when you need custom initialization or integration; avoid registering duplicate beans with the same role.
+6. Inspect the condition report, run a test embedding, and run write/read tests on a dedicated test database.
+7. Separate configuration by profile, manage secrets outside source code, and manage production schemas with migrations.
 
-Với phần lớn ứng dụng ban đầu, starter giúp giảm lượng cấu hình và giữ cách tích hợp nhất quán. Khi có yêu cầu cụ thể về builder, nhiều model hoặc nhiều vector store, `@Configuration` và `@Bean` cho phép mở rộng từng phần mà vẫn tận dụng các bean hạ tầng do Spring Boot quản lý.
+For most initial applications, starters reduce configuration boilerplate and keep integrations consistent. When specific requirements call for custom builders, multiple models, or multiple vector stores, `@Configuration` and `@Bean` let you extend individual parts while still leveraging infrastructure beans managed by Spring Boot.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Getting Started và Dependency Management](https://docs.spring.io/spring-ai/reference/getting-started.html)
+- [Spring AI – Getting Started and Dependency Management](https://docs.spring.io/spring-ai/reference/getting-started.html)
 - [Spring AI – OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html)
-- [Spring AI – PGvector, Auto-Configuration và Manual Configuration](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
-- [Spring Boot – Auto-configuration và điều kiện tạo bean](https://docs.spring.io/spring-boot/reference/features/developing-auto-configuration.html)
+- [Spring AI – PGvector, Auto-Configuration and Manual Configuration](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
+- [Spring Boot – Auto-configuration and bean creation conditions](https://docs.spring.io/spring-boot/reference/features/developing-auto-configuration.html)

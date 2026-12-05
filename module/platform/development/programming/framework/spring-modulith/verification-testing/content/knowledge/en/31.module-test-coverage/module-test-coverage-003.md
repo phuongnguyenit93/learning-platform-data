@@ -1,8 +1,8 @@
-# Đo event nào có scenario tương ứng
+# Measuring Which Events Have Corresponding Scenarios
 
-Một ứng dụng có thể công bố hai event và có hai test `PublishedEvents`, nhưng vẫn bỏ sót những tình huống quan trọng: **không được phát event khi input sai**, **consumer chưa nhận**, **delivery lặp**, **transaction rollback** hoặc **message đã gửi nhưng side effect không commit**. Chỉ đếm số event types được một test nhắc đến không đủ để nói event coverage đã đạt.
+An application may publish two events and have two `PublishedEvents` tests, yet still miss critical scenarios: **no event published on invalid input**, **consumer not receiving the event**, **duplicate delivery**, **transaction rollback**, or **message sent while the side effect failed to commit**. Counting how many event types are mentioned in a test is not enough to claim event coverage is complete.
 
-Để trả lời câu hỏi **“Đo event nào có scenario tương ứng”**, hãy quản lý **event–scenario ledger**: kiểm kê event contract độc lập với test; xác định producer, consumer và nghĩa vụ theo điều kiện; ánh xạ từng **cặp (event, scenario ID)** đến JUnit test; rồi kiểm chứng test đó thực sự chạy và đạt trong CI hiện tại.
+To answer **“Measuring which events have corresponding scenarios”**, maintain an **event–scenario ledger**: inventory event contracts independently from tests; identify producers, consumers, and conditional obligations; map each **(event, scenario ID) pair** to a JUnit test; and verify that test actually ran and passed in the current CI run.
 
 ```text
 Production event inventory + ApplicationModules
@@ -13,35 +13,35 @@ Production event inventory + ApplicationModules
    -> Gap report / CI quality gate
 ```
 
-Bài thuộc chương **Coverage theo module** của **SPRING_MODULITH_VERIFICATION_TESTING**, nơi ranh giới kiến trúc được kiểm bằng `ApplicationModules`, hành vi module được kiểm bằng `@ApplicationModuleTest`, cùng sự kiện, database/tích hợp và quality gate trong CI. Nội dung đi thẳng vào cách đo **event scenario coverage**, với ví dụ Java 17+, Spring Boot, Spring Modulith Test và JUnit 5. Mã ví dụ cần được đối chiếu phiên bản dependency của dự án trước khi sử dụng.
+This lesson belongs to the **Module Coverage** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, where architectural boundaries are verified with `ApplicationModules`, module behavior is tested with `@ApplicationModuleTest`, alongside events, database/integration checks, and CI quality gates. The content focuses directly on measuring **event scenario coverage**, with Java 17+, Spring Boot, Spring Modulith Test, and JUnit 5 examples. Example code should be checked against the project's dependency versions before use.
 
-## 1. Đo theo cặp event–scenario, không chỉ theo event type
+## 1. Measure by Event–Scenario Pair, Not Just by Event Type
 
-### 1.1. Tách event presence và scenario coverage
+### 1.1. Separate Event Presence from Scenario Coverage
 
-Một `OrderSubmitted` có thể cần các scenario sau:
+An `OrderSubmitted` event may require the following scenarios:
 
-1. **Producer success:** đơn hợp lệ phát đúng một `OrderSubmitted`, payload đúng.
-2. **Producer rejection:** dữ liệu đầu vào sai hoặc sản phẩm không có thì không phát.
-3. **Consumer handling:** shipping nhận event và cập nhật kết quả quan sát được.
-4. **Duplicate delivery:** cùng order được gửi lại không tạo side effect trùng.
-5. **After-commit:** nếu contract yêu cầu, listener chỉ chạy sau commit.
-6. **Recovery:** nếu contract cần, publication chưa hoàn tất được khôi phục/retry.
+1. **Producer success:** a valid order publishes exactly one `OrderSubmitted` with the right payload.
+2. **Producer rejection:** invalid input or a missing product publishes no event.
+3. **Consumer handling:** `shipping` receives the event and updates observable results.
+4. **Duplicate delivery:** re-delivering the same order does not create duplicate side effects.
+5. **After-commit:** if required by contract, the listener runs only after commit.
+6. **Recovery:** if required by contract, incomplete publications are recovered/retried.
 
-Một test happy path có thể chứng minh trường hợp 1, nhưng không mặc nhiên chứng minh năm trường hợp còn lại. Cũng không nên áp cả sáu vào mọi event: event nội bộ đồng bộ không có broker có thể không cần externalization/retry scenarios.
+A single happy-path test can prove case 1, but does not automatically prove the remaining five cases. Nor should all six be forced onto every event: a synchronous internal event without a broker may not need externalization/retry scenarios.
 
-### 1.2. Công thức có mẫu số rõ
+### 1.2. Formulas with Clear Denominators
 
-Đặt:
+Let:
 
-- `E`: tập event types đủ điều kiện theo chính sách.
-- `R`: tập required `(event type, scenario ID)` pairs.
-- `M`: tập pairs đã map vào JUnit test hợp lệ.
-- `X`: tập pairs có test thực sự executed ở CI run hiện tại.
-- `P`: tập pairs có required tests đạt.
-- `Q`: tập pairs có đủ assertions/integration evidence theo review.
+- `E`: set of eligible event types per policy.
+- `R`: set of required `(event type, scenario ID)` pairs.
+- `M`: set of pairs mapped to valid JUnit tests.
+- `X`: set of pairs whose tests actually executed in the current CI run.
+- `P`: set of pairs whose required tests passed.
+- `Q`: set of pairs with sufficient assertions/integration evidence per review.
 
-Hai loại tỷ lệ khác nhau:
+Two distinct ratios:
 
 \[
 \operatorname{EventPresence} =
@@ -53,27 +53,27 @@ Hai loại tỷ lệ khác nhau:
 \frac{|R\cap P|}{|R|}\times100\%
 \]
 
-Nếu mẫu số bằng 0, báo **N/A**, không hiển thị 100%.
+If the denominator is 0, report **N/A**, do not display 100%.
 
-**EventPresence = 100%** chỉ nghĩa mỗi event có ít nhất một mapping. **ScenarioPassed = 100%** mới cho biết mọi scenario bắt buộc đã có test chạy đạt; điều đó vẫn chưa tự chứng minh assertion đủ sâu.
+**EventPresence = 100%** only means each event has at least one mapping. **ScenarioPassed = 100%** shows every required scenario has a passing test; even that does not prove assertions are deep enough.
 
-### 1.3. Trạng thái cho từng pair
+### 1.3. Status per Pair
 
-| Trạng thái | Điều đã xác minh | Có tính là hoàn thành? |
+| Status | What Is Verified | Counts as Complete? |
 |---|---|---|
-| UNMAPPED | Required scenario chưa có test mapping | Không |
-| MAPPED | Có test class/method được khai báo | Chưa |
-| NOT_EXECUTED | Test không có execution evidence ở run hiện tại | Không |
-| SKIPPED | Test `@Disabled` hoặc bị skip | Không |
-| FAILED | Test đã chạy nhưng failure/error | Không |
-| PASSED | Test đã chạy đạt theo JUnit | Có bằng chứng thực thi |
-| QUALIFIED | Assertion đúng nghĩa contract và môi trường đủ phù hợp | Đạt mức bằng chứng cần thiết |
+| UNMAPPED | Required scenario lacks a test mapping | No |
+| MAPPED | Has a declared test class/method | Not yet |
+| NOT_EXECUTED | Test lacks execution evidence in the current run | No |
+| SKIPPED | Test is `@Disabled` or skipped | No |
+| FAILED | Test ran but failed or errored | No |
+| PASSED | Test ran and passed according to JUnit | Has execution evidence |
+| QUALIFIED | Assertions match contract semantics and environment is appropriate | Meets required evidence level |
 
-**Một JUnit method có thể phục vụ hai scenario pairs**, nhưng mỗi pair phải được liên kết và có assertion riêng. Ngược lại, nhiều tests cùng gọi happy path không tự bao phủ negative path.
+**A single JUnit method can serve two scenario pairs**, provided each pair is explicitly linked and asserted. Conversely, multiple tests calling the same happy path do not cover negative paths.
 
-### 1.4. Khi một event có nhiều consumers
+### 1.4. When an Event Has Multiple Consumers
 
-Ví dụ `OrderSubmitted` được shipping và notifications cùng tiêu thụ:
+For example, `OrderSubmitted` is consumed by both `shipping` and `notifications`:
 
 ```text
 OrderSubmitted / producer / valid order published
@@ -84,28 +84,28 @@ OrderSubmitted / notifications / handling
 OrderSubmitted / notifications / transient failure/retry
 ```
 
-Nếu chỉ có shipping test, không đánh dấu notifications covered. Scenario ID phải biểu đạt **vai trò, actor và điều kiện**, không chỉ tên event.
+If only a `shipping` test exists, do not mark `notifications` as covered. Scenario IDs must express **role, actor, and condition**, not just the event name.
 
-## 2. Lập event inventory độc lập với test source
+## 2. Build the Event Inventory Independently of Test Source
 
-### 2.1. Vì sao không thể suy mẫu số từ @Test?
+### 2.1. Why Can't the Denominator Be Inferred from @Test?
 
-Nếu bạn chỉ tìm `PublishedEvents.ofType(...)` và event type được nhắc tới trong các tests, event **chưa có test** sẽ biến mất khỏi danh sách và tạo tỷ lệ xanh giả.
+If you only search for `PublishedEvents.ofType(...)` and event types mentioned in tests, **untested events** vanish from the list and produce false-green coverage.
 
-Hãy kiểm kê từ **production contract và luồng thực tế**:
+Inventory from **production contracts and real flows**:
 
-- Public event records/classes trong named interfaces.
-- Domain events nội bộ được publish/consume có rủi ro đáng kiểm.
-- Các type trong `@EventListener` và `@TransactionalEventListener`, các listener của Spring Modulith.
-- Event được externalize tới broker nếu có.
-- Event mới được thêm, event/schema đã đổi giữa hai revisions.
-- Consumer mới cho event hiện hữu, dù event type không đổi.
+- Public event records/classes in named interfaces.
+- Internal domain events published/consumed that carry testing risk.
+- Types referenced in `@EventListener` and `@TransactionalEventListener`, and Spring Modulith listeners.
+- Events externalized to a broker if any.
+- Newly added events, and events/schemas modified between two revisions.
+- New consumers for an existing event, even when the event type is unchanged.
 
-Không tự tính mọi `ContextRefreshedEvent`, lifecycle/framework events vào domain event coverage; cần policy cho eligibility.
+Do not automatically count every `ContextRefreshedEvent` or lifecycle/framework event toward domain event coverage; define an eligibility policy.
 
-### 2.2. Spring Modulith discovery bảo vệ phạm vi module
+### 2.2. Spring Modulith Discovery Guards Module Scope
 
-Trong app mẫu có `catalog`, `orders`, `shipping`, test kiểm danh sách module:
+In the sample app containing `catalog`, `orders`, and `shipping`, a test verifying the module list:
 
 ```java
 package com.acme.shop;
@@ -129,9 +129,9 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Đây là **module-scope guard**, chưa phải bộ tìm tất cả event types. `ApplicationModules.verify()` xác minh dependency rules, **không** tự xác nhận rằng event đã có đủ producer/consumer scenarios.
+This is a **module-scope guard**, not a finder for all event types. `ApplicationModules.verify()` validates dependency rules; it does **not** verify that events have sufficient producer/consumer scenarios.
 
-### 2.3. Public event contract và module owner
+### 2.3. Public Event Contracts and Module Owners
 
 File `orders/events/package-info.java`:
 
@@ -156,27 +156,27 @@ File `shipping/events/package-info.java`:
 package com.acme.shop.shipping.events;
 ```
 
-`shipping` chỉ được phép phụ thuộc giao diện event do orders công bố trong mô hình này. Test shipping nên dùng `orders.events.OrderSubmitted` thay vì `orders.internal.DefaultPlaceOrder`. Java `public` modifier của type internal không tự biến nó thành public module API.
+`shipping` is only allowed to depend on the event interface exposed by `orders` in this model. Shipping tests should use `orders.events.OrderSubmitted` rather than `orders.internal.DefaultPlaceOrder`. A Java `public` modifier on an internal type does not automatically make it a public module API.
 
-### 2.4. Inventory mẫu và trách nhiệm
+### 2.4. Sample Inventory and Responsibilities
 
-| Event | Owner | Producer | Consumer quan trọng | Surface |
+| Event | Owner | Producer | Critical Consumer | Surface |
 |---|---|---|---|---|
 | `OrderSubmitted` | orders | `DefaultPlaceOrder` | shipping | `orders::events` |
-| `ShipmentRequested` | shipping | `OnOrderSubmitted` | Chưa có trong demo | `shipping::events` |
-| `OrderCancelled` | orders | Chưa triển khai; chỉ là ví dụ thay đổi tương lai | Tùy hệ thống | Chưa thuộc app mẫu |
+| `ShipmentRequested` | shipping | `OnOrderSubmitted` | None yet in demo | `shipping::events` |
+| `OrderCancelled` | orders | Not implemented; example of future change | System-dependent | Not in sample app |
 
-Event thứ ba là **ví dụ về một event mới có thể phát sinh**, không phải class đã có trong mã bài này. Khi một type mới xuất hiện, inventory phải đổi trước khi báo cáo đầy đủ.
+The third event is an **example of a new event that could emerge**, not a class present in this lesson's code. When a new type appears, the inventory must change before reporting full coverage.
 
-### 2.5. Đừng tin một phép quét là đã toàn diện
+### 2.5. Do Not Trust a Single Scan as Comprehensive
 
-Static search `publishEvent` có thể bỏ qua các publisher wrapper hoặc event được phát qua broker. Scan package `events` có thể bỏ qua internal domain events hoặc lẫn utility classes. Test report chỉ thấy các paths đã chạy.
+A static search for `publishEvent` can miss publisher wrappers or broker-published events. Scanning an `events` package can miss internal domain events or pick up utility classes. Test reports only observe paths that ran.
 
-Do đó nên kết hợp **review diff mã production**, module/named interface inventory, listeners và quy tắc yêu cầu producer–consumer scenarios. Một gate tự động chỉ có giá trị trong **phạm vi nó thật sự quan sát**.
+Therefore, combine **production code diff reviews**, module/named interface inventories, listeners, and rules requiring producer–consumer scenarios. An automated gate is only as valuable as **what it actually observes**.
 
-## 3. Event–scenario ledger và điều kiện đạt
+## 3. Event–Scenario Ledger and Passing Criteria
 
-### 3.1. Luồng thực hành
+### 3.1. Practical Flow
 
 ```mermaid
 flowchart LR
@@ -186,23 +186,23 @@ flowchart LR
     O -->|"public ProductLookup"| C["catalog"]
 ```
 
-Sơ đồ là **event flow/runtime**, không phải đồ thị phụ thuộc module. Về static type dependencies, `orders → catalog` và `shipping → orders::events`; orders không cần import shipping.
+The diagram shows **event flow/runtime**, not the module dependency graph. In static type dependencies, `orders → catalog` and `shipping → orders::events`; `orders` never imports `shipping`.
 
-### 3.2. Bảy pairs bắt buộc của demo
+### 3.2. Seven Required Pairs in the Demo
 
-| Scenario ID | Event | Vai trò/điều kiện | Assertion tối thiểu |
+| Scenario ID | Event | Role/Condition | Minimum Assertion |
 |---|---|---|---|
-| OS-PUB-VALID | OrderSubmitted | Producer nhận input hợp lệ | Một event, ID/payload đúng |
-| OS-NO-PUB-PRODUCT | OrderSubmitted | Product không tồn tại | Không event; thông báo lỗi |
-| OS-NO-PUB-QTY | OrderSubmitted | Quantity bằng 0 | Không event; không gọi catalog |
-| OS-CONSUME-SHIPPING | OrderSubmitted | Shipping nhận event | Shipping status được cập nhật |
-| OS-REPLAY-SHIPPING | OrderSubmitted | Shipping nhận event lặp | Không tạo shipping request thứ hai |
-| SR-PUB-HANDLED | ShipmentRequested | Consumer xử lý thành công | Một output event, order ID đúng |
-| SR-NO-DUP | ShipmentRequested | Shipping xử lý lại cùng order | Chỉ một event output trong demo |
+| OS-PUB-VALID | OrderSubmitted | Producer receives valid input | One event, matching ID/payload |
+| OS-NO-PUB-PRODUCT | OrderSubmitted | Product does not exist | No event; error thrown |
+| OS-NO-PUB-QTY | OrderSubmitted | Quantity equals 0 | No event; catalog not called |
+| OS-CONSUME-SHIPPING | OrderSubmitted | Shipping receives event | Shipping status updated |
+| OS-REPLAY-SHIPPING | OrderSubmitted | Shipping receives duplicate event | No second shipping request created |
+| SR-PUB-HANDLED | ShipmentRequested | Consumer processes successfully | One output event, matching order ID |
+| SR-NO-DUP | ShipmentRequested | Shipping re-processes same order | Only one output event in demo |
 
-Hai event types nhưng **bảy obligations**. Đếm theo type sẽ bỏ lỡ các negative và replay branches.
+Two event types, yet **seven obligations**. Counting by type misses negative and replay branches.
 
-### 3.3. Cấu trúc ledger dễ truy vết
+### 3.3. Traceable Ledger Structure
 
 ```text
 eventType: com.acme.shop.orders.events.OrderSubmitted
@@ -217,23 +217,23 @@ testMethod: handlesSubmittedAndRequestsShipment
 assertions: shipping.received(orderId) and ShipmentRequested.orderId
 ```
 
-Đây là **định dạng minh họa**, không phải file metadata cần ghi cho tác vụ hiện tại.
+This is an **illustrative format**, not a metadata file that needs to be written for the current task.
 
-### 3.4. Scenario policy phải phụ thuộc rủi ro
+### 3.4. Scenario Policy Must Be Risk-Driven
 
-- Event phát trong module nhưng chưa có consumer: có thể cần **producer contract** mà chưa có consumer case.
-- Event được nhiều consumer xử lý: cần **consumer-specific** scenarios.
-- Event gửi qua broker: thêm schema compatibility và delivery/retry scenarios.
-- Event sau commit: thêm commit/rollback/async scenarios.
-- Event có business side effect: thêm duplicate/idempotency nếu có at-least-once delivery.
+- Event published inside a module with no consumer yet: may need a **producer contract** without a consumer case yet.
+- Event handled by multiple consumers: requires **consumer-specific** scenarios.
+- Event sent via broker: add schema compatibility and delivery/retry scenarios.
+- Event fired after commit: add commit/rollback/async scenarios.
+- Event causing business side effects: add duplicate/idempotency scenarios when at-least-once delivery is possible.
 
-Không thêm những test “cho đủ số lượng” nếu contract không yêu cầu. Nhưng ngoại lệ cần có lý do và owner thay vì âm thầm làm denominator nhỏ lại.
+Do not add “padding” tests if the contract does not require them. However, exceptions need a reason and owner instead of silently shrinking the denominator.
 
-## 4. Mã production mẫu: từ OrderSubmitted đến ShipmentRequested
+## 4. Sample Production Code: From OrderSubmitted to ShipmentRequested
 
-Ví dụ dùng Java 17+ và `@EventListener` **đồng bộ mặc định**. `ShippingProjection` chỉ lưu state trong JVM; không dùng mẫu này để tuyên bố đã kiểm commit database.
+The example uses Java 17+ and the **default synchronous** `@EventListener`. `ShippingProjection` stores state only in the JVM; do not use this sample to claim database commits were tested.
 
-### 4.1. Cấu trúc module
+### 4.1. Module Structure
 
 ```text
 com.acme.shop
@@ -259,7 +259,7 @@ com.acme.shop
         └── OnOrderSubmitted.java
 ```
 
-### 4.2. Ứng dụng và catalog contract
+### 4.2. Application and Catalog Contract
 
 File `ShopApplication.java`:
 
@@ -313,9 +313,9 @@ class DemoProductLookup implements ProductLookup {
 }
 ```
 
-Đây là provider **in-memory của ứng dụng demo**, không phải persistence integration.
+This is an **in-memory demo provider**, not persistence integration.
 
-### 4.3. Orders API, event payload và producer
+### 4.3. Orders API, Event Payload, and Producer
 
 File `orders/package-info.java`:
 
@@ -396,9 +396,9 @@ class DefaultPlaceOrder implements PlaceOrder {
 }
 ```
 
-Nhánh thất bại **không** publish event. Sự kiện chỉ chứng minh yêu cầu được xử lý qua validation của demo; chưa chứng minh order đã lưu hoặc commit.
+The failure branches publish **no** event. The event only proves the request passed demo validation; it does not prove the order was persisted or committed.
 
-### 4.4. Shipping query và event đầu ra
+### 4.4. Shipping Query and Output Event
 
 File `shipping/ShippingStatus.java`:
 
@@ -489,11 +489,11 @@ class OnOrderSubmitted {
 }
 ```
 
-**Giới hạn:** `ConcurrentHashMap.newKeySet()` ngăn duplicate **trong cùng JVM/state**. Nếu JVM restart hoặc crash giữa `recordIfAbsent` và `publishEvent`, chưa có cơ chế đảm bảo publication bền vững. Cần test riêng với DB constraint/outbox/event publication registry và recovery khi hệ thống thật yêu cầu.
+**Limitation:** `ConcurrentHashMap.newKeySet()` prevents duplicates **within the same JVM/state**. If the JVM restarts or crashes between `recordIfAbsent` and `publishEvent`, there is no durable publication guarantee. Dedicated tests with DB constraints/outbox/event publication registry and recovery are needed when the real system requires them.
 
-## 5. Producer module tests: kiểm cả phát và không phát event
+## 5. Producer Module Tests: Verify Both Publishing and Non-Publishing
 
-Dùng `@ApplicationModuleTest` của module `orders`, với `ProductLookup` ngoài module được mock bằng public interface. Test producer không cần load shipping.
+Use `@ApplicationModuleTest` on module `orders`, with external `ProductLookup` mocked via its public interface. Producer tests do not need to load `shipping`.
 
 File `src/test/java/com/acme/shop/orders/OrdersModuleTests.java`:
 
@@ -566,29 +566,29 @@ class OrdersModuleTests {
 }
 ```
 
-### 5.1. Mapping đến ledger
+### 5.1. Mapping to the Ledger
 
-| Scenario ID | JUnit method | Bằng chứng |
+| Scenario ID | JUnit Method | Evidence |
 |---|---|---|
-| OS-PUB-VALID | `publishesSubmittedOnValidInput` | Event type, số lượng và bốn payload fields |
-| OS-NO-PUB-PRODUCT | `doesNotPublishWhenProductMissing` | Exception và không phát event |
-| OS-NO-PUB-QTY | `doesNotPublishWhenQuantityInvalid` | Exception, không gọi catalog và không phát event |
+| OS-PUB-VALID | `publishesSubmittedOnValidInput` | Event type, count, and all four payload fields |
+| OS-NO-PUB-PRODUCT | `doesNotPublishWhenProductMissing` | Exception and no event published |
+| OS-NO-PUB-QTY | `doesNotPublishWhenQuantityInvalid` | Exception, catalog not called, and no event published |
 
-### 5.2. Kiểm đúng mức bằng chứng
+### 5.2. Verify the Right Level of Evidence
 
-`PublishedEvents` quan sát event được publish trong Spring module test context. Nó **không** tự chứng minh consumer shipping chạy, data đã commit hay broker nhận event.
+`PublishedEvents` observes events published inside the Spring module test context. It does **not** prove the `shipping` consumer ran, data committed, or a broker received the event.
 
-`@MockitoBean` thuộc Spring Framework 6.2+. Dự án Spring Boot/Framework cũ có thể cần `@MockBean`. `@Mock` thuần Mockito không tự trở thành Spring bean cho constructor injection của `DefaultPlaceOrder`.
+`@MockitoBean` belongs to Spring Framework 6.2+. Older Spring Boot/Framework projects may need `@MockBean`. Plain Mockito `@Mock` does not become a Spring bean for constructor injection into `DefaultPlaceOrder`.
 
-Mock catalog là hợp lệ vì mục tiêu ở đây là **orders producer behavior**, không phải integration với catalog implementation thật.
+Mocking `catalog` is valid because the goal here is **orders producer behavior**, not integration with the real `catalog` implementation.
 
-### 5.3. Không làm xanh giả bằng cách mock chính subject
+### 5.3. Avoid False Greens by Mocking the Subject Itself
 
-Nếu thay `@Autowired PlaceOrder` bằng `@MockitoBean PlaceOrder` rồi stub response, test có thể chỉ khẳng định điều chính nó đã lập trình cho mock. Để tính producer scenario **QUALIFIED**, subject production của orders phải thực sự được gọi theo phạm vi test đang tuyên bố.
+If `@Autowired PlaceOrder` is replaced by `@MockitoBean PlaceOrder` with a stubbed response, the test only confirms what it programmed into the mock. To mark a producer scenario **QUALIFIED**, the production subject of `orders` must actually be invoked within the test's declared scope.
 
-## 6. Consumer tests: cùng một method có thể bảo vệ hai event contracts
+## 6. Consumer Tests: One Method Can Protect Two Event Contracts
 
-Module `shipping` dùng public `OrderSubmitted` từ `orders::events`. Test của shipping không cần khởi động orders producer và cũng không được đi vòng qua `orders.internal` để dựng một aggregate.
+The `shipping` module consumes public `OrderSubmitted` from `orders::events`. Shipping tests must not boot the `orders` producer or bypass `orders.internal` to construct an aggregate.
 
 File `src/test/java/com/acme/shop/shipping/ShippingModuleTests.java`:
 
@@ -654,52 +654,52 @@ class ShippingModuleTests {
 }
 ```
 
-### 6.1. Đọc đúng bốn scenario pairs
+### 6.1. Reading All Four Scenario Pairs Correctly
 
-| Event | Scenario ID | Method | Assertion quyết định |
+| Event | Scenario ID | Method | Decisive Assertion |
 |---|---|---|---|
-| `OrderSubmitted` | OS-CONSUME-SHIPPING | `handlesSubmittedAndRequestsShipment` | Shipping status trở thành true |
-| `ShipmentRequested` | SR-PUB-HANDLED | `handlesSubmittedAndRequestsShipment` | Một output event, request ID/order ID đúng |
-| `OrderSubmitted` | OS-REPLAY-SHIPPING | `repeatedDeliveryDoesNotRequestShipmentTwice` | Gửi cùng input hai lần nhưng không phát lần hai |
-| `ShipmentRequested` | SR-NO-DUP | `repeatedDeliveryDoesNotRequestShipmentTwice` | Chỉ một output event được publish |
+| `OrderSubmitted` | OS-CONSUME-SHIPPING | `handlesSubmittedAndRequestsShipment` | Shipping status becomes true |
+| `ShipmentRequested` | SR-PUB-HANDLED | `handlesSubmittedAndRequestsShipment` | One output event, matching request ID/order ID |
+| `OrderSubmitted` | OS-REPLAY-SHIPPING | `repeatedDeliveryDoesNotRequestShipmentTwice` | Same input sent twice without triggering a second emit |
+| `ShipmentRequested` | SR-NO-DUP | `repeatedDeliveryDoesNotRequestShipmentTwice` | Only one output event published |
 
-**Một JUnit method có thể được map tới nhiều pairs**, nhưng báo cáo số method thực chạy không được tự nhân theo số pairs. Scenario coverage đo **nghĩa vụ hợp đồng**, test count đo **số method/invocations**.
+**One JUnit method can be mapped to multiple pairs**, but the reported count of executed methods must not be multiplied by the number of pairs. Scenario coverage measures **contract obligations**; test count measures **methods/invocations**.
 
-### 6.2. Điều kiện để các assertion đồng bộ hợp lệ
+### 6.2. Conditions Under Which Synchronous Assertions Are Valid
 
-Trong code demo, `@EventListener` dùng Spring event multicaster đồng bộ mặc định. Vì thế `publishEvent(...)` có thể kích hoạt listener ngay trong call chain; sau lệnh publish, test quan sát state và output event được.
+In the demo code, `@EventListener` uses the default synchronous Spring event multicaster. Thus `publishEvent(...)` triggers the listener within the call chain; right after publishing, the test can observe state and output events.
 
-Nếu cấu hình event multicaster async, listener đổi sang `@ApplicationModuleListener` hoặc `@TransactionalEventListener(AFTER_COMMIT)`, cần **thay cách trigger transaction và chờ kết quả**. Không giữ test đồng bộ rồi kết luận event bị lỗi hoặc đã xử lý.
+If an async event multicaster is configured, or the listener changes to `@ApplicationModuleListener` or `@TransactionalEventListener(AFTER_COMMIT)`, **the transaction trigger and waiting mechanism must change**. Do not keep a synchronous test and conclude the event failed or succeeded.
 
-### 6.3. Đừng gọi duplicate test này là exactly-once bền vững
+### 6.3. Do Not Call This Duplicate Test Durable Exactly-Once
 
-`ShippingProjection` dùng set in-memory. Hai lần publish cùng order trong cùng JVM chỉ tạo một output event, nhưng:
+`ShippingProjection` uses an in-memory set. Publishing the same order twice within one JVM creates only one output event, but:
 
-- Restart có thể xóa state.
-- Hai process có thể có hai set khác nhau.
-- Crash sau cập nhật set và trước publish output có thể làm mất event.
-- Không có database constraint hoặc transaction atomically bảo vệ shipment.
-- Chưa kiểm concurrent delivery ở nhiều worker.
+- A restart wipes the state.
+- Two processes maintain two separate sets.
+- A crash after updating the set and before publishing the output loses the event.
+- No database constraint or atomic transaction protects the shipment.
+- Concurrent delivery across multiple workers is untested.
 
-Do đó scenario `OS-REPLAY-SHIPPING` và `SR-NO-DUP` của demo chỉ đạt ở **mức in-memory/synchronous**. Nếu business contract yêu cầu idempotency bền vững, phải khai báo thêm một **scenario DB/transaction** và test riêng.
+Hence, `OS-REPLAY-SHIPPING` and `SR-NO-DUP` in the demo only pass at the **in-memory/synchronous level**. If the business contract requires durable idempotency, declare an additional **DB/transaction scenario** and test it separately.
 
-### 6.4. Producer và consumer scenarios không thay thế integration xuyên module
+### 6.4. Producer and Consumer Scenarios Do Not Replace Cross-Module Integration
 
-`OrdersModuleTests` dùng mock `ProductLookup` và không load shipping. `ShippingModuleTests` publish public event trực tiếp và không chạy orders use case. Hai bài giúp xác định lỗi rõ theo owner module, nhưng không chứng minh **full application wiring**, broker hoặc giao dịch thật. Khi đó cần một integration test khác và ledger scenario riêng, thay vì gắn “end-to-end passed” vào hai bài test cô lập.
+`OrdersModuleTests` mocks `ProductLookup` and does not load `shipping`. `ShippingModuleTests` publishes the public event directly and does not run the `orders` use case. Together they localize failures cleanly by owner module, but do not prove **full application wiring**, broker behavior, or real transactions. Those require a separate integration test and dedicated ledger scenarios, rather than labeling two isolated tests “end-to-end passed.”
 
-## 7. JUnit registry gate: kiểm mọi required pair có test method thật
+## 7. JUnit Registry Gate: Verify Every Required Pair Has a Real Test Method
 
-Một bảng ledger chỉ tồn tại trong tài liệu có thể bị quên cập nhật. Ta có thể dùng **JUnit inventory test** để:
+A ledger kept only in documentation can be forgotten. A **JUnit inventory test** can be used to:
 
-1. Xác nhận event types đã được đăng ký và có owner module.
-2. So sánh **required scenario IDs** với mappings hiện có.
-3. Kiểm test class tồn tại, đặt ở package owner của module đang kiểm.
-4. Kiểm class có `@ApplicationModuleTest` và method có `@Test`.
-5. Phát hiện test method đổi tên hoặc mất khỏi mã.
+1. Confirm event types are registered with an owner module.
+2. Compare **required scenario IDs** against existing mappings.
+3. Verify the test class exists and resides in the owner package of the module under test.
+4. Verify the class has `@ApplicationModuleTest` and the method has `@Test`.
+5. Catch renamed or deleted test methods.
 
-Đây là **MAPPED gate**, chưa phải execution gate. Nó cũng không tự phát hiện một event type mới nằm ngoài manifest; cần production event inventory/diff độc lập.
+This is a **MAPPED gate**, not an execution gate. Nor does it automatically discover a new event type outside the manifest; an independent production event inventory/diff is required.
 
-### 7.1. EventScenarioInventoryTests dùng JUnit 5 và reflection
+### 7.1. EventScenarioInventoryTests Using JUnit 5 and Reflection
 
 File `src/test/java/com/acme/shop/EventScenarioInventoryTests.java`:
 
@@ -858,34 +858,34 @@ class EventScenarioInventoryTests {
 }
 ```
 
-### 7.2. Vì sao dùng chữ ký method (PublishedEvents)?
+### 7.2. Why Use the Method Signature (PublishedEvents)?
 
-Trong ví dụ, toàn bộ các test methods được mapping nhận một tham số `PublishedEvents` do Spring Modulith Test/JUnit resolver cung cấp. Vì vậy `getDeclaredMethod(name, PublishedEvents.class)` là một phép kiểm **cụ thể**.
+In the example, all mapped test methods accept a `PublishedEvents` parameter provided by Spring Modulith Test/JUnit resolver. Thus `getDeclaredMethod(name, PublishedEvents.class)` is a **specific** check.
 
-Khi dự án dùng `@ParameterizedTest`, `@TestFactory`, nested tests hoặc composed annotations, cần mở rộng quy tắc phát hiện và cách đọc JUnit Platform results. Không coi một method hợp lệ nhưng khác signature là “không có scenario” chỉ vì manifest chưa hỗ trợ.
+When a project uses `@ParameterizedTest`, `@TestFactory`, nested tests, or composed annotations, extend the detection rules and JUnit Platform result parsing. Never treat a valid method with a different signature as “missing a scenario” just because the manifest does not support it yet.
 
-### 7.3. Gate này sẽ đỏ trong trường hợp nào?
+### 7.3. Under What Changes Does This Gate Turn Red?
 
-| Thay đổi | Kết quả |
+| Change | Result |
 |---|---|
-| Bỏ `OS-NO-PUB-QTY` khỏi `MAPPINGS` | Missing required pair |
-| Đổi tên `handlesSubmittedAndRequestsShipment` | Reflection không tìm thấy method |
-| Chuyển shipping test sang package ngoài shipping | Package check thất bại |
-| Bỏ `@Test` trên method được map | Annotation check thất bại |
-| Mất module `shipping` do module detection | Module discovery check thất bại |
-| Đổi event record thành class không theo quy ước demo | Record/type check thất bại |
+| Remove `OS-NO-PUB-QTY` from `MAPPINGS` | Missing required pair |
+| Rename `handlesSubmittedAndRequestsShipment` | Reflection cannot find method |
+| Move shipping test outside the `shipping` package | Package check fails |
+| Remove `@Test` on mapped method | Annotation check fails |
+| Lose `shipping` module in module detection | Module discovery check fails |
+| Change event record to a class violating demo convention | Record/type check fails |
 
-Nhưng gate **không** đọc hiểu nội dung assertions. Một method `@Test` rỗng vẫn có thể qua reflection. Nó cũng không tự phát hiện `OrderCancelled` mới khi event ấy chưa xuất hiện trong inventory/`REQUIRED`. Cần test execution, assertion review và event inventory diff.
+However, the gate does **not** inspect assertion bodies. An empty `@Test` method still passes reflection. Nor does it automatically detect a new `OrderCancelled` event before it enters inventory/`REQUIRED`. Test execution, assertion review, and event inventory diffs are still required.
 
-### 7.4. Không dùng reflection để bypass module boundary
+### 7.4. Do Not Use Reflection to Bypass Module Boundaries
 
-Reflection trong `EventScenarioInventoryTests` chỉ để kiểm **metadata của public event types và test classes**. Nó không gọi constructor/repository internal của module khác. Không biến tiện ích kiểm kê thành công cụ truy cập `orders.internal.*` từ shipping test.
+Reflection in `EventScenarioInventoryTests` only inspects **metadata of public event types and test classes**. It does not invoke internal constructors or repositories of other modules. Never turn inventory utilities into a tool to access `orders.internal.*` from `shipping` tests.
 
-## 8. JUnit XML: MAPPED khác EXECUTED và PASSED
+## 8. JUnit XML: MAPPED Differs from EXECUTED and PASSED
 
-Một mapping có tên class/method mới là bằng chứng **khai báo**. Với mỗi pair, hệ thống cần nối mapping ấy tới một JUnit testcase của **CI run trên đúng commit**.
+A mapping containing class/method names is only **declarative** evidence. For each pair, the system must link that mapping to a JUnit testcase from the **CI run on the exact commit**.
 
-### 8.1. Nguồn báo cáo và khóa đối chiếu
+### 8.1. Report Sources and Join Keys
 
 ```text
 (eventType, scenarioId)
@@ -895,7 +895,7 @@ Một mapping có tên class/method mới là bằng chứng **khai báo**. Vớ
   -> qualification: assertions + environment + risk
 ```
 
-Một JUnit XML rút gọn:
+An abbreviated JUnit XML:
 
 ```xml
 <testsuite tests="3" failures="0" errors="0" skipped="0">
@@ -911,19 +911,19 @@ Một JUnit XML rút gọn:
 </testsuite>
 ```
 
-Report paths thường gặp:
+Common report paths:
 
 ```text
 Maven Surefire: target/surefire-reports/TEST-*.xml
 Maven Failsafe: target/failsafe-reports/TEST-*.xml
 Gradle test:    build/test-results/test/TEST-*.xml
-Gradle integrationTest (nếu có):
+Gradle integrationTest (if present):
                 build/test-results/integrationTest/TEST-*.xml
 ```
 
-Đây chỉ là **quy ước phổ biến**; dự án có thể thay output path theo build task. Không tái sử dụng báo cáo từ lần chạy trước.
+These are **common conventions**; projects can alter output paths per build task. Do not reuse reports from a previous run.
 
-### 8.2. Thuật toán đối chiếu cần có trong CI
+### 8.2. Correlation Algorithm Needed in CI
 
 ```text
 eligibleEvents = production event inventory
@@ -953,11 +953,11 @@ for each pair in requiredPairs:
 fail CI for a required pair without acceptable evidence
 ```
 
-Đây là **pseudocode**, không phải script đã chạy. Với dynamic/parameterized tests, testcase names có thể chứa display name/invocation index. Phải xác minh khóa đối chiếu theo JUnit engine/report thật, không match tên gần giống rồi âm thầm nâng coverage.
+This is **pseudocode**, not an executed script. With dynamic/parameterized tests, testcase names may contain display names or invocation indices. Verify the join key against real JUnit engine reports instead of fuzzy-matching names to inflate coverage.
 
-### 8.3. Công thức cho scenario pairs
+### 8.3. Formulas for Scenario Pairs
 
-Gọi `R` là tập required pairs:
+Let `R` be the set of required pairs:
 
 \[
 \operatorname{MappedPairs} =
@@ -974,70 +974,70 @@ Gọi `R` là tập required pairs:
 \frac{|R\cap P|}{|R|}\times100\%
 \]
 
-**Event complete** là một chỉ số khác: event chỉ hoàn thành khi **toàn bộ required pairs của event** có bằng chứng đạt theo policy, không phải khi có một test bất kỳ.
+**Event complete** is a separate metric: an event is complete only when **all required pairs of that event** have passing evidence per policy, not merely when any single test exists.
 
-### 8.4. Ví dụ hai event có test nhưng thiếu replay
+### 8.4. Example: Two Events Have Tests, Yet Replay Is Missing
 
-Giả sử ba producer tests và `handlesSubmittedAndRequestsShipment` chạy pass, còn `repeatedDeliveryDoesNotRequestShipmentTwice` bị filter:
+Suppose three producer tests and `handlesSubmittedAndRequestsShipment` pass, while `repeatedDeliveryDoesNotRequestShipmentTwice` is filtered out:
 
-| Event | Required pairs | Mapped | Passed | Chưa chạy |
+| Event | Required Pairs | Mapped | Passed | Not Run |
 |---|---:|---:|---:|---|
 | OrderSubmitted | 5 | 5 | 4 | OS-REPLAY-SHIPPING |
 | ShipmentRequested | 2 | 2 | 1 | SR-NO-DUP |
-| **Tổng** | **7** | **7** | **5** | **2** |
+| **Total** | **7** | **7** | **5** | **2** |
 
-Vì vậy:
+Thus:
 
 - **Event presence**: 2/2 = 100%.
 - **Mapped pairs**: 7/7 = 100%.
-- **Passed pairs**: 5/7 ≈ 71,4%.
-- **Event complete**: 0/2 theo policy đòi đủ mọi required pair.
+- **Passed pairs**: 5/7 ≈ 71.4%.
+- **Event complete**: 0/2 under a policy requiring all required pairs.
 
-Hai scenario bị thiếu do **một JUnit method không chạy**, không phải hai tests đã fail. Cần báo **NOT_EXECUTED**, tránh gọi nhầm thành **FAILED**.
+Two scenarios are missing because **one JUnit method did not run**, not because two tests failed. Report **NOT_EXECUTED**, avoiding mislabeling them **FAILED**.
 
-### 8.5. Điều kiện tối thiểu để không có coverage xanh giả
+### 8.5. Minimum Conditions to Prevent False-Green Coverage
 
-- Runner thực sự discover những tests cần thiết.
-- Không bị `@Disabled` hoặc filtering làm mất class/method.
-- JUnit XML thuộc đúng build revision.
-- Scenario mapping không tự biến mất khi không có test.
-- Event inventory không lấy denominator từ test classes.
-- Test asserts đúng outcome, không chỉ `contextLoads()` hoặc mock subject.
-- Integration obligation không bị đánh dấu pass chỉ bằng một publisher test.
+- The runner actually discovers the required tests.
+- No `@Disabled` or filtering drops the class/method.
+- JUnit XML belongs to the exact build revision.
+- Scenario mappings do not disappear when tests are absent.
+- Event inventory does not pull its denominator from test classes.
+- Tests assert real outcomes, not just `contextLoads()` or mocked subjects.
+- Integration obligations are not marked passed by a publisher test alone.
 
-## 9. Event sau commit, async, retry và database phải có scenario riêng
+## 9. After-Commit, Async, Retry, and Database Events Need Separate Scenarios
 
-### 9.1. Tách bốn tầng bằng chứng
+### 9.1. Separate Four Evidence Tiers
 
-| Bằng chứng | Scenario điển hình | Không tự chứng minh |
+| Evidence | Typical Scenario | Does Not Automatically Prove |
 |---|---|---|
-| **Published** | Producer publish đúng payload | Consumer đã xử lý |
-| **Handled** | Consumer xử lý input và tạo outcome | Kết quả đã commit |
-| **Committed** | DB/transaction integration sau commit | Event replay/recovery đúng |
-| **Recovered/Externalized** | Retry/pub registry/broker contract | Downstream success nếu chưa có consumer evidence |
+| **Published** | Producer publishes the right payload | Consumer processed it |
+| **Handled** | Consumer processes input and produces outcome | Result was committed |
+| **Committed** | DB/transaction integration after commit | Event replay/recovery works |
+| **Recovered/Externalized** | Retry/pub registry/broker contract | Downstream success without consumer evidence |
 
-Trong demo, `OrderSubmitted` được publish trong method không có transaction persistence; `OnOrderSubmitted` dùng `@EventListener` đồng bộ; projection lưu state trong JVM. Các bài test mục 5–6 vì vậy **không được tính** là after-commit, durable DB hoặc broker recovery scenarios.
+In the demo, `OrderSubmitted` is published inside a method without persistence transactions; `OnOrderSubmitted` uses synchronous `@EventListener`; the projection stores state in the JVM. The tests in sections 5–6 must therefore **not** be counted as after-commit, durable DB, or broker recovery scenarios.
 
-### 9.2. Khi chuyển sang @ApplicationModuleListener
+### 9.2. When Switching to @ApplicationModuleListener
 
-`@ApplicationModuleListener` hỗ trợ mô hình xử lý sự kiện theo ngữ nghĩa transaction/asynchronous tương ứng với phiên bản và cấu hình Spring Modulith. Nếu chuyển từ `@EventListener`:
+`@ApplicationModuleListener` supports transactional/asynchronous event processing semantics depending on the Spring Modulith version and configuration. When migrating from `@EventListener`:
 
-1. Producer có transaction phù hợp chưa?
-2. Test có cho transaction **commit thật** hay đang rollback ở cuối?
-3. Listener chạy lúc nào và có cần chờ async không?
-4. Data assertion có đọc sau commit từ một transaction/context thích hợp không?
-5. Publication registry có được cấu hình nếu muốn durable delivery/recovery không?
-6. Lỗi listener/retry có tạo side effect trùng không?
+1. Does the producer have an appropriate transaction?
+2. Does the test allow the transaction to **actually commit**, or is it rolling back at the end?
+3. When does the listener run, and is async waiting needed?
+4. Do data assertions read post-commit from an appropriate transaction/context?
+5. Is the publication registry configured if durable delivery/recovery is desired?
+6. Can listener errors/retries cause duplicate side effects?
 
-Một `@Transactional` test trong Spring Test thường rollback cuối test. Listener `@TransactionalEventListener(AFTER_COMMIT)` không mặc nhiên chạy khi test chưa qua commit.
+A `@Transactional` test in Spring Test normally rolls back at the end of the test. A `@TransactionalEventListener(AFTER_COMMIT)` listener does not automatically fire if the test never commits.
 
-### 9.3. Scenario API chỉ có nghĩa với thiết lập đúng
+### 9.3. Scenario API Only Makes Sense with the Right Setup
 
-Spring Modulith Test có `Scenario` để kích hoạt hành động rồi chờ event hoặc trạng thái quan sát được. Fragment định hướng:
+Spring Modulith Test provides `Scenario` to trigger an action and wait for an event or observable state. Illustrative fragment:
 
 ```java
-// Fragment minh họa, không phải class test độc lập có thể copy chạy.
-// Cần cấu hình transaction, listener và API/version tương ứng.
+// Illustrative fragment, not a standalone test class you can copy and run.
+// Requires matching transaction, listener, and API/version configuration.
 @Autowired Scenario scenario;
 @Autowired ApplicationEventPublisher publisher;
 
@@ -1057,11 +1057,11 @@ void waitsForShipmentRequested() {
 }
 ```
 
-Nếu listener chạy sau commit, phải thiết lập **commit semantics phù hợp**, không chỉ thêm `Scenario` vào một test đồng bộ. Tránh `Thread.sleep(...)` cố định vì nó tạo false pass/failure tùy tốc độ CI.
+If the listener runs after commit, configure **proper commit semantics**, rather than just adding `Scenario` to a synchronous test. Avoid fixed `Thread.sleep(...)` calls, which cause false passes/failures depending on CI speed.
 
-### 9.4. Testcontainers giúp kiểm persistence, không thay assertion
+### 9.4. Testcontainers Helps Verify Persistence, Not Replace Assertions
 
-Với một shipping request bền vững, có thể có schema:
+For a durable shipping request, a schema might look like:
 
 ```sql
 CREATE TABLE shipping_request (
@@ -1072,31 +1072,31 @@ CREATE TABLE shipping_request (
 );
 ```
 
-Đây là schema minh họa cho domain **một request trên mỗi order**. Nếu domain có nhiều shipment/parcel, key phải khác.
+This is an illustrative schema for a **one request per order** domain. If the domain allows multiple shipments/parcels, the key must differ.
 
-Một scenario idempotency bền vững cần:
+A durable idempotency scenario needs to:
 
-- Publish/replay cùng input trong môi trường DB thực phù hợp.
-- Cho các transaction commit/rollback theo hợp đồng.
-- Chờ kết quả sau khi listener hoàn tất nếu async.
-- Đọc lại state qua transaction/context khác nếu cần.
-- Assert số record/business effects, không chỉ boolean received.
-- Thử concurrent deliveries nếu nhiều worker.
-- Nếu có failure giữa commit và publish event output, xác minh recovery/outbox theo cấu hình thật.
+- Publish/replay the same input against an appropriate real DB environment.
+- Allow transactions to commit/rollback per contract.
+- Await results after listener completion if async.
+- Re-read state through a separate transaction/context if needed.
+- Assert record counts/business effects, not only a boolean `received`.
+- Test concurrent deliveries if multiple workers exist.
+- If a failure occurs between commit and publishing the output event, verify recovery/outbox per real configuration.
 
-`Testcontainers` cung cấp môi trường database phù hợp, nhưng **container start PASS không phải scenario PASS**.
+`Testcontainers` provides an authentic database environment, but **container startup PASS is not scenario PASS**.
 
-### 9.5. Publication registry và broker cần scenario theo contract
+### 9.5. Publication Registry and Brokers Need Contract-Specific Scenarios
 
-Nếu dùng event publication registry, có thể cần scenarios về incomplete publication, retry/republication, completion và reprocessing. Nếu dùng broker, bổ sung serialization/schema compatibility, publishing acknowledgement, duplicate delivery và consumer result.
+When using the event publication registry, scenarios may be needed for incomplete publications, retry/republication, completion, and reprocessing. When using a broker, add serialization/schema compatibility, publishing acknowledgements, duplicate delivery, and consumer outcome.
 
-Không xem `PublishedEvents` hoặc registry row là bằng chứng downstream đã xử lý nếu chưa có outcome assertion tương ứng. Mỗi nghĩa vụ nên có **scenario ID có owner**, được map tới test/integration report riêng.
+Do not treat `PublishedEvents` or a registry row as proof of downstream processing without corresponding outcome assertions. Each obligation should have an **owned scenario ID** mapped to its own test/integration report.
 
-## 10. CI quality gate, red–green và checklist
+## 10. CI Quality Gate, Red–Green Testing, and Checklist
 
-Mục tiêu cuối không phải một dashboard nhiều màu, mà là **một thay đổi event/consumer thiếu scenario có thể làm required check đỏ**.
+The end goal is not a colorful dashboard, but **ensuring an event/consumer change missing a scenario turns a required check red**.
 
-### 10.1. Bốn gate độc lập
+### 10.1. Four Independent Gates
 
 ```mermaid
 flowchart TD
@@ -1105,21 +1105,21 @@ flowchart TD
     ARCH --> MAP["EventScenarioInventoryTests"]
     INV --> MAP
     MAP --> M{"Required pairs MAPPED?"}
-    M -->|No| FIX["Chặn merge và bổ sung scenario/test"]
-    M -->|Yes| RUN["JUnit module tests + integration khi cần"]
-    RUN --> XML["JUnit XML của run hiện tại"]
-    XML --> JOIN["Join (event,scenario) với testcase"]
+    M -->|No| FIX["Block merge and add scenario/test"]
+    M -->|Yes| RUN["JUnit module tests + integration when needed"]
+    RUN --> XML["JUnit XML of current run"]
+    XML --> JOIN["Join (event,scenario) with testcase"]
     JOIN --> PASS{"Executed, passed, qualified?"}
     PASS -->|No| FIX
-    PASS -->|Yes| REVIEW["Có thể review/merge"]
+    PASS -->|Yes| REVIEW["Ready for review/merge"]
 ```
 
-- **Architecture gate:** `ApplicationModules.verify()`, kiểm `@NamedInterface`/`allowedDependencies` và dependency graph.
-- **Inventory gate:** sự hiện diện của mọi event, producer/consumer và required scenario IDs.
-- **Mapping/execution gate:** test class/method có thật và JUnit result thuộc CI run hiện tại.
-- **Behavior/integration gate:** payload, negative paths, consumer outcome, commit, idempotency và recovery khi có yêu cầu.
+- **Architecture gate:** `ApplicationModules.verify()`, validating `@NamedInterface`/`allowedDependencies` and the dependency graph.
+- **Inventory gate:** presence of all events, producers/consumers, and required scenario IDs.
+- **Mapping/execution gate:** real test classes/methods and JUnit results from the current CI run.
+- **Behavior/integration gate:** payloads, negative paths, consumer outcomes, commits, idempotency, and recovery when required.
 
-### 10.2. Architecture test tách riêng với coverage
+### 10.2. Architecture Test Separate from Coverage
 
 ```java
 package com.acme.shop;
@@ -1136,103 +1136,103 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` xanh không có nghĩa tất cả event scenarios đã được kiểm. Ngược lại, event tests xanh không thay `verify()` khi một production class khác tham chiếu type nội bộ của module khác.
+A green `verify()` does not mean all event scenarios were tested. Conversely, green event tests do not replace `verify()` if another production class references an internal type of another module.
 
-### 10.3. Lệnh CI minh họa
+### 10.3. Illustrative CI Commands
 
 ```bash
-# Maven: cần cấu hình Surefire/Failsafe/profiles phù hợp.
+# Maven: requires appropriate Surefire/Failsafe/profiles configuration.
 ./mvnw -B clean verify
 
-# Gradle: nếu có integrationTest task, phải gọi thêm theo cấu hình.
+# Gradle: if an integrationTest task exists, invoke it per configuration.
 ./gradlew clean test
 ```
 
-Đây là lệnh tham khảo, **không phải công việc đã được chạy**. CI phải xác nhận số tests executed/skipped, các tasks bắt buộc và commit SHA của JUnit report. Một dòng `BUILD SUCCESS` không đủ để chứng minh tất cả required scenarios chạy.
+These are reference commands, **not executed runs**. CI must verify executed/skipped counts, required tasks, and the commit SHA of JUnit reports. A single `BUILD SUCCESS` line does not prove all required scenarios ran.
 
-### 10.4. Thử âm tính theo từng loại lỗi
+### 10.4. Negative Testing by Fault Category
 
-| Lỗi tạo trên nhánh tạm | Gate cần đỏ | Vì sao |
+| Fault Introduced on Temp Branch | Gate That Must Turn Red | Why |
 |---|---|---|
-| Xóa `OS-NO-PUB-QTY` khỏi MAPPINGS | Mapping gate | Required pair mất mapping |
-| Đổi tên method `publishesSubmittedOnValidInput` | JUnit reflection gate | Evidence không còn tồn tại |
-| `@Disabled` `ShippingModuleTests` | Execution gate | JUnit không có kết quả chạy thành công |
-| Filter bỏ test replay | JUnit XML gate | OS-REPLAY và SR-NO-DUP thiếu execution |
-| Đổi `OrderSubmitted.quantity` sai | Producer module test | Payload assertion thất bại |
-| Bỏ `OnOrderSubmitted` listener | Consumer module test | Shipping state/output event sai |
-| Bỏ điều kiện `recordIfAbsent` | Replay scenario test | Hai output events trong JVM |
-| Thêm `OrderCancelled` nhưng không cập nhật inventory | Event inventory diff gate | Event mới chưa được tính |
-| Thêm notifications consumer mà không thêm scenario | Consumer inventory review | Một actor chưa có evidence |
-| Cho shipping import `orders.internal` | `ApplicationModules.verify()` | Vượt public module API |
-| Với DB thật, tạo hai shipping rows | DB/idempotency integration | Business effect bị lặp |
+| Delete `OS-NO-PUB-QTY` from MAPPINGS | Mapping gate | Required pair loses mapping |
+| Rename `publishesSubmittedOnValidInput` | JUnit reflection gate | Evidence no longer exists |
+| `@Disabled` on `ShippingModuleTests` | Execution gate | JUnit lacks passing execution result |
+| Filter out replay test | JUnit XML gate | OS-REPLAY and SR-NO-DUP lack execution |
+| Corrupt `OrderSubmitted.quantity` | Producer module test | Payload assertion fails |
+| Remove `OnOrderSubmitted` listener | Consumer module test | Shipping state/output event wrong |
+| Remove `recordIfAbsent` guard | Replay scenario test | Two output events in JVM |
+| Add `OrderCancelled` without updating inventory | Event inventory diff gate | New event unaccounted for |
+| Add notifications consumer without scenario | Consumer inventory review | One actor lacks evidence |
+| Let shipping import `orders.internal` | `ApplicationModules.verify()` | Crosses public module API |
+| With real DB, create two shipping rows | DB/idempotency integration | Duplicated business effect |
 
-Sau khi xác minh từng gate có thể đỏ, **khôi phục mã hợp lệ** và chạy toàn bộ required checks trên commit định merge. Không duy trì những vi phạm cố ý trên main branch.
+After verifying each gate can turn red, **restore valid code** and run all required checks on the commit intended for merge. Do not keep intentional violations on the main branch.
 
-### 10.5. Checklist kiểm chứng trước khi báo event coverage
+### 10.5. Verification Checklist Before Reporting Event Coverage
 
-| # | Câu hỏi | Bằng chứng |
+| # | Question | Evidence |
 |---|---|---|
-| 1 | Event inventory có độc lập với test source? | Danh sách production event types |
-| 2 | Mỗi event có owner và API surface? | Module metadata và package |
-| 3 | Đã chỉ ra producer của event? | Use case/publisher |
-| 4 | Có đầy đủ critical consumers? | Listener/subscriber map |
-| 5 | Required scenarios có ID rõ ràng? | Event–scenario ledger |
-| 6 | Producer success có assert type/count/payload? | `PublishedEvents` |
-| 7 | Có negative/no-event scenario khi hợp đồng cần? | Exception/absence assertion |
-| 8 | Mỗi consumer quan trọng có behavior test? | State/output assertions |
-| 9 | Replay/duplicate có được xét nếu delivery có thể lặp? | Idempotency scenario |
-| 10 | After-commit/rollback có nghĩa vụ riêng không? | Transaction test nếu áp dụng |
-| 11 | Externalization/schema/recovery đã được phân loại? | Integration contract |
-| 12 | Mọi required pair có test class/method hợp lệ? | Inventory JUnit gate |
-| 13 | Test có chạy trên commit hiện tại? | JUnit XML và CI metadata |
-| 14 | Skipped, failed và not executed được phân biệt? | Per-pair status |
-| 15 | Test có assert outcome thật, không chỉ contextLoads? | Source review |
-| 16 | Có event/consumer mới bị bỏ qua trong mẫu số không? | Production diff review |
-| 17 | Architecture verify chạy độc lập? | Module verification report |
-| 18 | Quality gate đã qua thử âm tính? | Red–green evidence |
+| 1 | Is the event inventory independent of test source? | List of production event types |
+| 2 | Does each event have an owner and API surface? | Module metadata and package |
+| 3 | Is the event's producer identified? | Use case/publisher |
+| 4 | Are all critical consumers captured? | Listener/subscriber map |
+| 5 | Do required scenarios have clear IDs? | Event–scenario ledger |
+| 6 | Does producer success assert type/count/payload? | `PublishedEvents` |
+| 7 | Are negative/no-event scenarios present where contracted? | Exception/absence assertions |
+| 8 | Does each critical consumer have a behavior test? | State/output assertions |
+| 9 | Are replay/duplicates considered when delivery can repeat? | Idempotency scenario |
+| 10 | Are after-commit/rollback obligations captured? | Transaction test if applicable |
+| 11 | Are externalization/schema/recovery categorized? | Integration contract |
+| 12 | Does every required pair have a valid test class/method? | Inventory JUnit gate |
+| 13 | Did the test run on the current commit? | JUnit XML and CI metadata |
+| 14 | Are skipped, failed, and not executed distinguished? | Per-pair status |
+| 15 | Do tests assert real outcomes, not just contextLoads? | Source review |
+| 16 | Were any new events/consumers omitted from the denominator? | Production diff review |
+| 17 | Does architecture verification run independently? | Module verification report |
+| 18 | Has the quality gate passed negative testing? | Red–green evidence |
 
-### 10.6. Bài tập thực hành
+### 10.6. Hands-On Exercise
 
-**Bối cảnh:** nhóm có `OrderSubmitted` và `ShipmentRequested`, từng event có ít nhất một test nhưng chưa có báo cáo scenario-level.
+**Context:** the team has `OrderSubmitted` and `ShipmentRequested`; each event has at least one test, but there is no scenario-level report yet.
 
-**Vòng A — Kiểm kê.** Xác định hai event contracts, owner modules, producers và consumer. Xác nhận named interfaces và dependency direction đúng.
+**Round A — Inventory.** Identify both event contracts, owner modules, producers, and consumers. Confirm named interfaces and dependency direction are valid.
 
-**Vòng B — Lập ledger.** Tạo bảy pairs mục 3; xác định rõ producer positive/negative, consumer handling và duplicate behavior. Nếu event có consumer khác, thêm scenario riêng.
+**Round B — Build the ledger.** Create the seven pairs from section 3; specify producer positive/negative, consumer handling, and duplicate behavior. If an event gains another consumer, add dedicated scenarios.
 
-**Vòng C — Viết tests.** Dùng `OrdersModuleTests` với `PublishedEvents` và `@MockitoBean ProductLookup`; dùng `ShippingModuleTests` với input event công khai, output event và replay assertion.
+**Round C — Write tests.** Use `OrdersModuleTests` with `PublishedEvents` and `@MockitoBean ProductLookup`; use `ShippingModuleTests` with the public input event, output event, and replay assertion.
 
-**Vòng D — Kiểm registry.** Viết `EventScenarioInventoryTests` để xác nhận required pairs và mapping tới JUnit methods. Bổ sung quy trình detect event/consumer mới ngoài registry.
+**Round D — Verify registry.** Write `EventScenarioInventoryTests` to check required pairs and mappings to JUnit methods. Add a process to detect new events/consumers outside the registry.
 
-**Vòng E — Đối chiếu execution.** Chạy suite, đọc JUnit XML, map từng pair theo method. Disable test replay, ghi kết quả **5/7 passed, 2/7 NOT_EXECUTED** chứ không tuyên bố 2/2 event types là đủ.
+**Round E — Correlate execution.** Run the suite, read JUnit XML, map each pair by method. Disable the replay test and report **5/7 passed, 2/7 NOT_EXECUTED** rather than claiming 2/2 event types are sufficient.
 
-**Vòng F — Tăng độ sâu theo risk.** Nếu production listener chuyển after-commit/async hoặc lưu DB, bổ sung scenarios về commit, rollback, duplicate, retry/recovery, dùng integration evidence thực sự.
+**Round F — Deepen by risk.** If the production listener moves to after-commit/async or DB persistence, add commit, rollback, duplicate, and retry/recovery scenarios backed by real integration evidence.
 
-**Vòng G — Red–green.** Làm payload sai, bỏ listener hoặc bỏ mapping để chứng minh đúng gate báo đỏ; khôi phục, chạy required checks và xuất báo cáo kèm commit.
+**Round G — Red–green.** Corrupt a payload, remove a listener, or drop a mapping to prove the right gate turns red; restore, run required checks, and emit the report with the commit SHA.
 
-### 10.7. Câu hỏi ôn tập
+### 10.7. Review Questions
 
-**1. Hai event types đều được một bài test nhắc tới, có đủ để báo scenario coverage 100% không?** Không. Mỗi event có thể có nhiều required pairs.
+**1. Both event types are mentioned in a test—is that enough to report 100% scenario coverage?** No. Each event may have multiple required pairs.
 
-**2. Tại sao inventory không được lấy chỉ từ PublishedEvents trong test?** Vì event chưa có test sẽ biến mất khỏi mẫu số.
+**2. Why must the inventory not come solely from `PublishedEvents` in tests?** Because untested events disappear from the denominator.
 
-**3. Một test shipping có thể map tới cả OrderSubmitted và ShipmentRequested không?** Có, nếu nó assert cả consumer state và output event.
+**3. Can one shipping test map to both `OrderSubmitted` and `ShipmentRequested`?** Yes, if it asserts both consumer state and the output event.
 
-**4. Registry reflection test có tự chứng minh JUnit test đã chạy không?** Không. Nó chỉ kiểm sự tồn tại của mapping; cần JUnit execution report.
+**4. Does a reflection registry test prove the JUnit test ran?** No. It only proves the mapping exists; a JUnit execution report is needed.
 
-**5. @Disabled hoặc tag-filtered test được tính PASSED không?** Không. Phải báo SKIPPED/NOT_EXECUTED theo kết quả thực.
+**5. Do `@Disabled` or tag-filtered tests count as PASSED?** No. Report SKIPPED/NOT_EXECUTED per actual results.
 
-**6. Test duplicate với in-memory set có chứng minh sau restart vẫn idempotent không?** Không. Cần DB/transaction/recovery scenarios.
+**6. Does a duplicate test with an in-memory set prove idempotency across restarts?** No. DB/transaction/recovery scenarios are needed.
 
-**7. PublishedEvents pass có chứng minh after-commit consumer xử lý không?** Không. Publication, handling và commit là các bằng chứng khác nhau.
+**7. Does passing `PublishedEvents` prove an after-commit consumer processed the event?** No. Publication, handling, and commit are distinct pieces of evidence.
 
-**8. Thêm một consumer mới cho event cũ có thay đổi event presence không?** Có thể không; nhưng required scenario ledger phải bổ sung consumer mới.
+**8. Does adding a new consumer for an old event change event presence?** Perhaps not; however, the required scenario ledger must add the new consumer.
 
-**9. ApplicationModules.verify() kiểm gì?** Module dependency boundaries theo model, không kiểm mọi event scenario đã chạy.
+**9. What does `ApplicationModules.verify()` check?** Module dependency boundaries according to the model, not whether every event scenario ran.
 
-**10. Có cần biến mọi event internal thành named interface để kiểm test?** Không. Public/named interface chỉ dành cho hợp đồng được công bố; internal event có thể được test trong module owner.
+**10. Do all internal events need to become named interfaces to be tested?** No. Public/named interfaces are only for exposed contracts; internal events can be tested within the owner module.
 
-## Kết luận
+## Conclusion
 
-Để **đo event nào có scenario tương ứng**, cần lấy **event inventory từ production**, xác định producer, consumer và những **cặp event–scenario bắt buộc**, rồi nối mỗi cặp tới **JUnit method, assertions và execution result trên đúng CI run**. Một event xuất hiện trong test mới chứng minh **presence**, không chứng minh mọi nghĩa vụ của nó đã được kiểm.
+To **measure which events have corresponding scenarios**, derive the **event inventory from production**, identify producers, consumers, and **required event–scenario pairs**, and connect each pair to a **JUnit method, assertions, and execution result from the right CI run**. An event appearing in a test only proves **presence**, not that all of its obligations have been verified.
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, `ApplicationModules.verify()` bảo vệ dependency boundary và named interfaces; `@ApplicationModuleTest` cùng `PublishedEvents` bảo vệ producer/consumer behavior; `Scenario`, database/transaction integration và test recovery bảo vệ các nghĩa vụ async, after-commit, replay khi ứng dụng yêu cầu. Khi **event inventory diff**, **scenario mapping**, **JUnit XML** và **CI quality gate** được duy trì độc lập, event mới thiếu test, consumer mới thiếu scenario, replay test bị skip hay payload sai sẽ hiện thành **gap có tên và có bằng chứng**, thay vì bị che bởi tỷ lệ “event coverage 100%”.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, `ApplicationModules.verify()` guards dependency boundaries and named interfaces; `@ApplicationModuleTest` with `PublishedEvents` verifies producer/consumer behavior; `Scenario`, database/transaction integration, and recovery tests protect async, after-commit, and replay obligations when the application requires them. When **event inventory diffs**, **scenario mappings**, **JUnit XML**, and **CI quality gates** are maintained independently, an untested new event, an unverified new consumer, a skipped replay test, or a bad payload surfaces as a **named, evidenced gap**, instead of being masked by an “event coverage 100%” metric.

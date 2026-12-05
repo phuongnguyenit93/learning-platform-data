@@ -1,46 +1,46 @@
-# Phân biệt test chậm với production behavior chậm
+# Distinguishing Slow Tests from Slow Production Behavior
 
-Một bài kiểm thử Spring Modulith mất 18 giây để PASS, trong khi endpoint tạo đơn ở môi trường production thường trả lời trong 120 ms. Có phải hệ thống sản xuất đang chậm không? Ngược lại, một test module hoàn tất trong 40 ms có chứng minh người dùng production sẽ không phải chờ vài giây? **Cả hai kết luận đều không có đủ cơ sở.**
+A Spring Modulith test takes 18 seconds to PASS, while the order-creation endpoint in production typically responds in 120 ms. Is the production system running slowly? Conversely, does a module test finishing in 40 ms prove production users will never wait several seconds? **Neither conclusion has a sound basis.**
 
-Trong một lần chạy test, thời gian có thể nằm ở **biên dịch, khởi động JVM, dựng Spring ApplicationContext, khởi tạo Testcontainers, migration database, tạo dữ liệu thử, transaction, thực thi nghiệp vụ, xử lý sự kiện, polling của Awaitility hoặc dọn dẹp môi trường**. Ở production, độ trễ còn chịu ảnh hưởng của tải đồng thời, contention, connection pool, network, dữ liệu thật, cache, phân phối request và hàng đợi bất đồng bộ. Hai môi trường dùng chung code nhưng **không nhất thiết đo cùng đại lượng**.
+During a test run, time can go into **compilation, JVM startup, building the Spring ApplicationContext, starting Testcontainers, database migrations, test data setup, transactions, business execution, event handling, Awaitility polling, or environment cleanup**. In production, latency is also shaped by concurrent load, contention, connection pools, networks, real data volumes, caches, request distribution, and async queues. Both environments share code, yet **do not necessarily measure the same quantity**.
 
-Bài thuộc chương **Observability tests** trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta học cách phân tích thời gian test thay vì chỉ nhìn `BUILD SUCCESSFUL`; đo riêng bootstrap, stimulus, event và side effect; dùng `@ApplicationModuleTest`, `Scenario`, `ApplicationEvents`, database/integration test; đối chiếu log, metrics và tracing khi có dấu hiệu production chậm. Đồng thời, **`ApplicationModules.verify()`** vẫn giữ vai trò quality gate riêng để ngăn phụ thuộc module sai và hồi quy kiến trúc.
+This lesson belongs to the **Observability tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. We learn how to break down test duration instead of staring solely at `BUILD SUCCESSFUL`; time bootstrap, stimulus, event, and side effects separately; use `@ApplicationModuleTest`, `Scenario`, `ApplicationEvents`, and database/integration tests; and cross-check logs, metrics, and traces when production looks slow. Meanwhile, **`ApplicationModules.verify()`** keeps its distinct role as a quality gate preventing invalid module dependencies and architectural regressions.
 
-> **Quy tắc quan trọng:** *Test chạy lâu* là thông tin về **thời gian một phép kiểm tra hoàn tất**. *Production behavior chậm* là nhận định về **độ trễ của một hành vi được xác định dưới điều kiện vận hành được xác định**. Chỉ so sánh khi biết chính xác **điểm bắt đầu/kết thúc, tải, dữ liệu, môi trường và cách lấy mẫu**.
+> **Key rule:** *A long-running test* tells you **how long a verification check took to finish**. *Slow production behavior* is a statement about **the latency of a defined behavior under defined operating conditions**. Compare them only when you know the exact **start/end points, load, data, environment, and sampling**.
 
-## 1. Ba câu hỏi cần trả lời trước khi tối ưu
+## 1. Three Questions to Answer Before Optimizing
 
-Hãy xem xét ba tình huống:
+Consider three situations:
 
-| Tình huống | Điều đã quan sát | Điều **chưa thể** kết luận |
+| Situation | What was observed | What **cannot** yet be concluded |
 | --- | --- | --- |
-| Gradle chạy toàn bộ test trong 2 phút | Thời gian build/test suite của môi trường phát triển hoặc CI | API production mất 2 phút |
-| `@ApplicationModuleTest` cần 9 giây để chạy một assertion | Có thể mất phần lớn thời gian khởi tạo context, container hoặc database | Method nghiệp vụ mất 9 giây |
-| Awaitility chờ hóa đơn 3 giây mới thấy dữ liệu | Test quan sát side effect sau 3 giây, gồm cả polling và thời gian xử lý thực | HTTP request cũng mất 3 giây; listener thực sự chạy 3 giây |
+| Gradle runs the entire test suite in 2 minutes | Build/test suite duration in dev or CI environment | Production API takes 2 minutes |
+| `@ApplicationModuleTest` needs 9 seconds to run one assertion | Most of the time may be context, container, or database initialization | Business method takes 9 seconds |
+| Awaitility waits 3 seconds before seeing the invoice | Test observed the side effect after 3 seconds, including polling and real execution | HTTP request also takes 3 seconds; listener actually ran for 3 seconds |
 
-Trước khi kết luận, luôn làm rõ:
+Before jumping to conclusions, always clarify:
 
-1. **Đang đo cái gì?** Build, test class, Spring context, lời gọi service, thời gian tới event, hay thời gian tới bản ghi database?
-2. **Môi trường và khối lượng nào?** Local/CI/staging/production, cold/warm, test dữ liệu ít hay dữ liệu thật, có bao nhiêu request và listener đồng thời?
-3. **Bằng chứng nào đủ để quyết định?** Log phân đoạn, JUnit report, Spring Boot/Micrometer metrics, distributed trace, SQL diagnostics, số lần chạy và phân phối latency?
+1. **What is being measured?** Build, test class, Spring context, service call, time to event, or time to database row?
+2. **Which environment and workload?** Local/CI/staging/production, cold/warm, tiny test data vs. real data, how many concurrent requests and listeners?
+3. **Which evidence suffices to decide?** Segmented logs, JUnit reports, Spring Boot/Micrometer metrics, distributed traces, SQL diagnostics, sample size, and latency distribution?
 
-Nếu chưa trả lời được ba câu hỏi, “test chậm vì production chậm” chỉ là giả thuyết, không phải phát hiện.
+Until you can answer all three, "the test is slow because production is slow" is merely a hypothesis, not a finding.
 
-## 2. Phân rã thời gian một lần chạy test
+## 2. Breaking Down the Time of a Test Run
 
-Với một test Spring Boot có `@ApplicationModuleTest`, hãy hình dung:
+For a Spring Boot test using `@ApplicationModuleTest`, picture the timeline:
 
 ```mermaid
 flowchart LR
-    B["Build / compile"] --> J["Khởi động JVM test"]
+    B["Build / compile"] --> J["JVM test startup"]
     J --> C["Spring context + auto-config"]
     C --> F["Fixture / schema / seed data"]
-    F --> S["Stimulus: gọi service"]
-    S --> W["Chờ event / listener / DB"]
+    F --> S["Stimulus: call service"]
+    S --> W["Await event / listener / DB"]
     W --> A["Assertions + cleanup"]
 ```
 
-Tổng thời gian quan sát từ CI thường có thể phân rã **một cách khái niệm** như sau:
+Total time observed from CI can often be decomposed **conceptually** as:
 
 \[
 T_{\mathrm{CI}} \approx T_{\mathrm{build}} + T_{\mathrm{JVM}}
@@ -48,23 +48,23 @@ T_{\mathrm{CI}} \approx T_{\mathrm{build}} + T_{\mathrm{JVM}}
 + T_{\mathrm{stimulus}} + T_{\mathrm{wait}} + T_{\mathrm{assert/cleanup}}
 \]
 
-Đây là **mô hình phân tích**, không phải công thức đo chính xác trong mọi pipeline: các bước có thể chồng lấn, task chạy song song, context được cache, container dùng chung và số liệu từ log có thể khác phạm vi đo. Không cộng các duration ghi từ những đồng hồ hoặc khoảng thời gian chồng lấn mà không làm rõ.
+This is an **analytical model**, not an exact measurement formula across every pipeline: steps can overlap, tasks run in parallel, contexts get cached, containers are shared, and log numbers may span different scopes. Never add durations recorded from different clocks or overlapping intervals without clarifying their boundaries.
 
-| Thành phần | Dấu hiệu thường gặp | Để kiểm chứng |
+| Component | Common signs | How to verify |
 | --- | --- | --- |
-| Biên dịch / dependency resolution | Lần đầu tải dependency lâu, dù test method rất ngắn | Build log, Gradle/Maven task timing |
-| JVM/class loading/JIT | Lần chạy đầu chậm hơn các lần sau | So sánh cold vs warm có ghi rõ điều kiện |
-| Spring context bootstrap | Test method chưa bắt đầu; `@SpringBootTest` rộng | Startup logs, test context cache và bootstrap mode |
-| Testcontainers / migration | Container startup hoặc schema migration chiếm nhiều giây | Container logs, migration timing, fixture timing |
-| Stimulus | Thời gian thực thi lời gọi qua Spring proxy | Đo ngay quanh lời gọi, không gồm setup |
-| Event/side-effect wait | Awaitility poll đến khi listener hoàn tất | Timestamp publish/commit/listener và polling interval |
-| Assertion / cleanup | Query xác nhận chậm; dọn DB hoặc container mất thời gian | Ghi log quanh từng pha |
+| Compilation / dependency resolution | First run downloading dependencies is slow despite tiny test methods | Build logs, Gradle/Maven task timing |
+| JVM/class loading/JIT | First run slower than subsequent runs | Controlled cold vs. warm comparison |
+| Spring context bootstrap | Test method hasn't started; broad `@SpringBootTest` | Startup logs, test context cache, and bootstrap mode |
+| Testcontainers / migrations | Container startup or schema migrations take several seconds | Container logs, migration timing, fixture timing |
+| Stimulus | Execution time of the call through Spring proxy | Measure tightly around the call, excluding setup |
+| Event/side-effect wait | Awaitility polls until listener finishes | Publish/commit/listener timestamps and polling interval |
+| Assertion / cleanup | Verification query is slow; DB/container teardown takes time | Log around each phase |
 
-**Ví dụ có chủ đích:** nếu một lớp test cần 12 giây để context khởi tạo nhưng `orders.placeOrder(...)` chỉ mất 25 ms, nhận định đúng là **“module test có startup overhead cao”**. Nó chưa chỉ ra endpoint production đang chậm.
+**Intentional example:** if a test class needs 12 seconds to start its context while `orders.placeOrder(...)` takes only 25 ms, the accurate conclusion is **"the module test has high startup overhead."** It does not indicate the production endpoint is slow.
 
-## 3. Đừng đo sai loại thời gian
+## 3. Do Not Measure the Wrong Kind of Time
 
-Trong Java, hãy phân biệt **thời điểm** và **khoảng thời gian**:
+In Java, distinguish **points in time** from **elapsed intervals**:
 
 ```java
 long startNanos = System.nanoTime();
@@ -76,40 +76,40 @@ java.time.Duration elapsed =
         java.time.Duration.ofNanos(elapsedNanos);
 ```
 
-`System.nanoTime()` phù hợp đo elapsed giữa hai mốc trong cùng JVM: nó có **điểm gốc tùy ý**, không phải timestamp UTC. Để gắn thời điểm nghiệp vụ cho event, dùng `Instant` và cân nhắc inject `Clock` để kiểm thử logic thời hạn có thể lặp lại.
+`System.nanoTime()` fits measuring elapsed time between two points in the same JVM: it has an **arbitrary origin**, not a UTC timestamp. To attach business timestamps to events, use `Instant` and consider injecting `Clock` for repeatable deadline testing.
 
 ```java
 java.time.Instant occurredAt =
-        java.time.Instant.now(clock); // Clock được inject vào service
+        java.time.Instant.now(clock); // Clock injected into service
 ```
 
-| Nhu cầu | Công cụ phù hợp | Cảnh báo |
+| Need | Suitable tool | Warning |
 | --- | --- | --- |
-| Đo thời gian lời gọi trong JVM | `System.nanoTime()`, `Duration` | Không so sánh hai giá trị nanoTime giữa các JVM |
-| Kiểm tra timestamp của event | `Instant`, `Clock` | Clock cố định không dùng để benchmark |
-| Đo phân phối nhiều lời gọi | Micrometer `Timer` hoặc công cụ đo tải | Cần đủ mẫu và định nghĩa điểm đo |
-| Đo hành trình qua nhiều thành phần | Distributed tracing + logs/metrics tương quan | Phụ thuộc instrumentation, sampling và context propagation |
-| Kiểm tra đúng deadline nghiệp vụ | `Clock.fixed(...)` trong test deterministic | Không bắt test ngủ thật vài phút |
-| Chặn bài test đợi vô hạn | Awaitility/Scenario timeout | Timeout không phải SLO production |
+| Measure call duration inside JVM | `System.nanoTime()`, `Duration` | Never compare two `nanoTime` readings across JVMs |
+| Check event timestamp | `Instant`, `Clock` | Fixed clock must not be used for benchmarking |
+| Measure distribution across many calls | Micrometer `Timer` or load-testing tools | Needs sufficient samples and defined measurement points |
+| Measure journey across components | Distributed tracing + correlated logs/metrics | Depends on instrumentation, sampling, and context propagation |
+| Verify business deadline logic | `Clock.fixed(...)` in deterministic tests | Do not make tests sleep for real minutes |
+| Stop tests from waiting forever | Awaitility/`Scenario` timeout | Timeout is not a production SLO |
 
-Không viết:
+Never write:
 
 ```java
-// SAI: epoch và đơn vị không tương thích.
+// WRONG: incompatible epochs and units.
 long latency = System.nanoTime()
         - event.occurredAt().toEpochMilli();
 ```
 
-Một số liệu chỉ có ý nghĩa khi **hai mốc dùng cùng loại đồng hồ, cùng đơn vị và cùng định nghĩa sự kiện**.
+A number is meaningful only when **both points use the same clock type, same units, and same event definition**.
 
-## 4. Ví dụ: `order` phát sự kiện, `billing` tạo hóa đơn
+## 4. Example: `order` Emits Event, `billing` Creates Invoice
 
-Để quan sát được cả độ trễ đồng bộ và bất đồng bộ, dùng một ứng dụng bán hàng gồm hai application module:
+To observe both synchronous and asynchronous latency, use a sales app with two application modules:
 
 ```text
 com.example.store
 ├── StoreApplication.java                    ← @SpringBootApplication
-├── order/                                   ← application module order
+├── order/                                   ← order application module
 │   ├── OrderPlacementService.java
 │   ├── events/
 │   │   ├── package-info.java               ← @NamedInterface("events")
@@ -117,7 +117,7 @@ com.example.store
 │   └── internal/
 │       ├── OrderEntity.java
 │       └── OrderRepository.java
-└── billing/                                 ← application module billing
+└── billing/                                 ← billing application module
     ├── package-info.java                   ← allowedDependencies=order::events
     └── internal/
         ├── OrderPlacedListener.java
@@ -125,7 +125,7 @@ com.example.store
         └── InvoiceRepository.java
 ```
 
-Trong ví dụ, `order` công bố **event contract**; `billing` phụ thuộc vào kiểu event của `order` nhưng không phụ thuộc repository nội bộ của `order`.
+In this example, `order` exposes **the event contract**; `billing` depends on `order`'s event type without depending on `order`'s internal repository.
 
 ```mermaid
 flowchart LR
@@ -144,18 +144,18 @@ flowchart LR
     LISTENER -->|"Java dependency: order::events"| EVENT
 ```
 
-Chiều **dòng nghiệp vụ** là `order → billing`; chiều **phụ thuộc Java** là `billing → order`, vì listener phải import `OrderPlaced`. Đây không phải chu trình nếu `order` không import ngược kiểu của `billing`.
+The **business flow** direction is `order → billing`; the **Java dependency** direction is `billing → order`, because the listener must import `OrderPlaced`. This is not a cycle as long as `order` does not import types back from `billing`.
 
-### 4.1. Công bố kiểu sự kiện qua named interface
+### 4.1. Exposing the Event Type via a Named Interface
 
 File `src/main/java/com/example/store/order/events/package-info.java`:
 
 ```java
 /**
- * Sự kiện order mà các application module khác được phép nhận.
+ * Order events that other application modules are allowed to receive.
  *
- * <p>correlationId gắn kết lời gọi tạo đơn, event và hóa đơn.
- * occurredAt là timestamp nghiệp vụ, không phải handler duration.
+ * <p>correlationId links the order-placement call, event, and invoice.
+ * occurredAt is the business timestamp, not handler duration.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.example.store.order.events;
@@ -194,11 +194,11 @@ File `src/main/java/com/example/store/billing/package-info.java`:
 package com.example.store.billing;
 ```
 
-`eventId` định danh một event, `orderId` định danh một đơn và `correlationId` định danh một luồng nghiệp vụ. Dùng cùng correlation ID qua các mốc giúp test biết mình đang đo đúng thao tác, không nhận nhầm event hoặc dữ liệu của test khác.
+`eventId` identifies an event, `orderId` identifies an order, and `correlationId` identifies a business flow. Carrying the same correlation ID across milestones tells tests they are measuring the right operation instead of confusing events or rows from other tests.
 
-### 4.2. Service phát event sau khi lưu đơn trong transaction
+### 4.2. Service Emits Event After Saving Order in Transaction
 
-Giả sử `OrderRepository` là Spring Data JPA repository của entity nội bộ `OrderEntity` (có `UUID id`). Một service minh họa:
+Assume `OrderRepository` is a Spring Data JPA repository for internal entity `OrderEntity` (having `UUID id`). Illustrative service:
 
 ```java
 // src/main/java/com/example/store/order/OrderPlacementService.java
@@ -250,13 +250,13 @@ public class OrderPlacementService {
 }
 ```
 
-**Giả định để chạy ví dụ:** project phải cung cấp bean `Clock`, entity/repository đúng chữ ký, JPA/transaction manager, schema và database test. Đây là skeleton minh họa cách đo, không phải toàn bộ ứng dụng đã chạy. Trong hệ thống thật còn cần validation, idempotency, chính sách retry và bảo vệ dữ liệu.
+**Assumptions to run the example:** the project must supply a `Clock` bean, matching entity/repository signatures, JPA/transaction manager, schema, and test database. This is a skeleton demonstrating measurement, not a complete runnable application. Production systems also need validation, idempotency, retry policies, and data protection.
 
-Lời gọi `publisher.publishEvent(...)` diễn ra **bên trong transaction**; việc một test nhìn thấy event không chứng minh listener sau commit đã chạy. Nếu lời gọi `placeOrder` được thực hiện qua proxy Spring và không có transaction bên ngoài bao bọc, thời điểm method trả về thành công thường đã qua bước hoàn tất transaction đồng bộ của proxy.
+`publisher.publishEvent(...)` executes **inside the transaction**; a test seeing the event does not prove an after-commit listener ran. When `placeOrder` is invoked through a Spring proxy without an outer enclosing transaction, successful method return normally occurs past the proxy's synchronous transaction completion.
 
-## 5. Xác định bốn mốc đo khác nhau trong cùng luồng
+## 5. Defining Four Distinct Measurement Points in the Same Flow
 
-Đừng đặt tên chung là “thời gian tạo đơn” cho mọi phép đo. Hãy ghi rõ phạm vi:
+Never lump every measurement under "order creation time." State the exact scope:
 
 ```mermaid
 sequenceDiagram
@@ -265,27 +265,27 @@ sequenceDiagram
     participant Pub as EventPublisher
     participant Billing as billing listener
     participant DB as Billing database
-    Test->>Order: T0 gọi placeOrder(correlationId)
+    Test->>Order: T0 call placeOrder(correlationId)
     Order->>Pub: publish OrderPlaced (Tpub)
-    Order-->>Test: T1 trả orderId
-    Pub-->>Billing: dispatch theo cấu hình
-    Billing->>DB: lưu invoice
-    DB-->>Test: T3 thấy invoice trong lần polling
-    Note over Test,DB: Thời điểm publication completed là T4 nếu được quan sát riêng
+    Order-->>Test: T1 return orderId
+    Pub-->>Billing: dispatch per config
+    Billing->>DB: save invoice
+    DB-->>Test: T3 observe invoice on poll
+    Note over Test,DB: Publication completed timestamp is T4 if observed separately
 ```
 
-| Đại lượng | Điểm đầu và kết thúc | Thực sự phản ánh |
+| Metric | Start and end points | What it actually reflects |
 | --- | --- | --- |
-| **`placeOrderCallMs`** | Ngay trước/sau lời gọi `orders.placeOrder` | Thời gian caller đợi lời gọi qua Spring proxy |
-| **`eventObservedMs`** | Từ stimulus đến callback/recorder thấy event | Tốc độ test quan sát publication, không phải listener hoàn tất |
-| **`handlerBodyMs`** | Bắt đầu/kết thúc phần thân handler | Thời gian chạy logic handler được đo; không nhất thiết gồm scheduling/transaction commit |
-| **`invoiceVisibleMs`** | Từ stimulus tới lần test thấy invoice | End-to-end *được test quan sát*, gồm cả độ trễ polling |
-| **`publicationCompletedMs`** | Từ stimulus tới registry báo completed | Cần test riêng với Event Publication Registry/backend |
-| **`testMethodMs`** | Đầu/cuối phương thức JUnit | Gồm setup trong method, stimulus, assertions, chờ và cleanup |
+| **`placeOrderCallMs`** | Right before/after `orders.placeOrder` call | Time the caller waited on the call through the Spring proxy |
+| **`eventObservedMs`** | From stimulus until callback/recorder sees event | Speed at which the test observes publication, not listener completion |
+| **`handlerBodyMs`** | Start/end of handler body | Execution time of measured handler logic; excludes scheduling/transaction commit |
+| **`invoiceVisibleMs`** | From stimulus until test sees invoice | End-to-end *as observed by the test*, including polling lag |
+| **`publicationCompletedMs`** | From stimulus until registry marks completed | Requires dedicated test with Event Publication Registry/backend |
+| **`testMethodMs`** | Start/end of JUnit method | Includes in-method setup, stimulus, assertions, wait, and cleanup |
 
-**Một mốc event có thể xảy ra trước khi lời gọi service trả về.** Nếu event được publish trong transaction, recorder có thể nhận được `OrderPlaced` trước T1. Vì vậy không giả định thứ tự T0–T1–Tpub tuyệt đối chỉ dựa trên tên.
+**An event milestone can occur before the service call returns.** Because the event is published inside the transaction, a recorder can see `OrderPlaced` before T1. Never assume a rigid T0–T1–Tpub order purely from names.
 
-## 6. Đo lời gọi nghiệp vụ, không tính Spring context vào duration
+## 6. Measuring the Business Call Without Counting Spring Context Time
 
 ```java
 // src/test/java/com/example/store/order/OrderCallTimingTest.java
@@ -325,27 +325,27 @@ class OrderCallTimingTest {
 }
 ```
 
-**Đọc đúng:** `callDuration` đo **lời gọi bên trong test method**, không gồm phần Spring context đã bootstrap trước khi method chạy. Nó có thể gồm các bước đồng bộ của Spring proxy và transaction manager. Với ví dụ JPA, nó còn có thể chịu ảnh hưởng của SQL, dữ liệu và connection pool của test.
+**Proper reading:** `callDuration` measures **the call inside the test method**, excluding Spring context bootstrap completed before the method ran. It may include synchronous Spring proxy and transaction manager steps. In the JPA example, it can also be affected by test SQL, data, and connection pool overhead.
 
-**Không nên đưa assertion như `callDuration.toMillis() < 50` vào mọi PR** khi runner CI chia sẻ CPU và database test có độ biến thiên lớn. Một lần chậm không đồng nghĩa SLO production vi phạm; hãy ghi số liệu để điều tra và dùng một performance suite riêng nếu cần ngân sách latency.
+**Avoid putting assertions like `callDuration.toMillis() < 50` on every PR** when CI runners share CPUs and test databases vary widely. A single slow reading does not mean a production SLO was breached; log numbers for diagnostics and use a dedicated performance suite if latency budgets are enforced.
 
-### Cần biết những gì về test này?
+### What Should You Know About This Test?
 
-- `@ApplicationModuleTest` nạp **phạm vi module được chọn**, không mặc định nạp mọi module của hệ thống.
-- Mặc định thông thường là `BootstrapMode.STANDALONE`, phù hợp test module `order` độc lập.
-- Nếu `OrderPlacementService` phụ thuộc datasource/JPA, module test vẫn có thể cần hạ tầng database cho phần Spring Boot auto-configuration.
-- Nếu cần cả consumer `billing` để kiểm tra side effect, test riêng của `order` **chưa đủ**.
-- Thời gian log từ method không mô tả thời gian **khởi động ứng dụng production** hoặc HTTP round-trip.
+- `@ApplicationModuleTest` loads **the selected module scope**, not every module in the system by default.
+- The usual default is `BootstrapMode.STANDALONE`, suited for testing `order` independently.
+- If `OrderPlacementService` depends on a datasource/JPA, the module test may still need database infrastructure for Spring Boot auto-configuration.
+- If you also need the `billing` consumer to verify side effects, an `order`-only test **is insufficient**.
+- Method-level timing logs do not describe **production application startup** or HTTP round-trips.
 
-### Ba chế độ bootstrap và tác động lên tốc độ test
+### Three Bootstrap Modes and Their Impact on Test Speed
 
-| Chế độ | Ý nghĩa ứng dụng | Có thể ảnh hưởng thời gian thế nào? |
+| Mode | Application meaning | How it can affect duration |
 | --- | --- | --- |
-| `STANDALONE` | Module đích | Context thường hẹp hơn; có thể cần test doubles |
-| `DIRECT_DEPENDENCIES` | Module đích + những module nó phụ thuộc trực tiếp | Có thể thêm bean/hạ tầng của dependency |
-| `ALL_DEPENDENCIES` | Module đích + phụ thuộc bắc cầu | Context có thể rộng hơn nữa |
+| `STANDALONE` | Target module | Narrower context; may need test doubles |
+| `DIRECT_DEPENDENCIES` | Target module + direct dependencies | May bring in dependencies' beans/infrastructure |
+| `ALL_DEPENDENCIES` | Target module + transitive dependencies | Context can grow broader still |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -357,13 +357,13 @@ class OrderOnlyTest {
 }
 ```
 
-**`ALL_DEPENDENCIES` không có nghĩa “mọi module trong ứng dụng”.** Nó chỉ mở rộng theo đồ thị phụ thuộc. Mở scope để hết lỗi thiếu bean có thể làm test chậm hơn và giảm tính cô lập; phải chọn mode theo **mục tiêu kiểm thử**, không phải theo mong muốn “test xanh”.
+**`ALL_DEPENDENCIES` does not mean "every module in the application."** It only expands along the dependency graph. Broadening scope just to silence missing-bean errors slows tests and reduces isolation; choose modes by **testing objective**, not to force tests green.
 
-## 7. So sánh thời gian test class với thời gian method
+## 7. Comparing Test Class Duration with Method Duration
 
-Một báo cáo JUnit thường hiển thị duration của test/test class theo cách mà test runner đo. Nhưng thời gian thực tế để chạy một test class Spring có thể bao gồm bootstrap/test extension và sự tái sử dụng context.
+A JUnit report normally prints test/test-class duration as measured by the test runner. Yet actual wall time to execute a Spring test class includes bootstrap/test extensions and context reuse.
 
-Ví dụ minh họa, **không phải log đã chạy**:
+Illustrative example, **not an executed log**:
 
 ```text
 Gradle test task:                         24.4 s
@@ -372,38 +372,38 @@ Gradle test task:                         24.4 s
   assertions / teardown / overhead:       1.6 s
 ```
 
-Trong tình huống đó, tối ưu `OrderPlacementService` chưa chắc làm CI nhanh hơn đáng kể. Cần xem khởi tạo context, migration, container, các tập dữ liệu và caching.
+In that situation, optimizing `OrderPlacementService` will barely speed up CI. Inspect context initialization, migrations, containers, datasets, and caching instead.
 
-### Spring Test context cache có thể làm kết quả rất khác
+### Spring Test Context Caching Can Skew Comparisons
 
-Các test cùng cấu hình context phù hợp có thể được Spring Test **cache và tái sử dụng** trong cùng JVM test, giảm chi phí bootstrap cho lớp sau. Nhưng thay đổi `@ActiveProfiles`, test properties, `@MockBean`/`@MockitoBean`, `@DirtiesContext`, module bootstrap mode hoặc các customizers khác có thể khiến một context mới được dựng.
+Tests sharing matching context configurations can be **cached and reused** by Spring Test within the same test JVM, amortizing bootstrap costs across later classes. However, changing `@ActiveProfiles`, test properties, `@MockBean`/`@MockitoBean`, `@DirtiesContext`, module bootstrap modes, or customizers forces a fresh context.
 
-| Dấu hiệu | Giả thuyết cần xác minh |
+| Sign | Hypothesis to verify |
 | --- | --- |
-| Lớp test đầu tiên chậm, các lớp sau nhanh | Cold startup và context caching |
-| Nhiều test class giống nhau đều startup lâu | Context cache miss, key khác nhau hoặc JVM workers riêng |
-| Thời gian tăng sau khi thêm test property riêng | Context cache bị phân mảnh |
-| Dùng `@DirtiesContext` khắp nơi | Context bị đánh dấu bẩn và phải dựng lại |
-| `@SpringBootTest` rất rộng để test một service nhỏ | Đang trả startup cost của nhiều bean/hạ tầng |
-| Mỗi test tạo mới Testcontainers | Container startup/teardown lặp lại |
+| First test class slow, subsequent classes fast | Cold startup and context caching |
+| Many similar test classes all start up slowly | Context cache misses, differing keys, or separate JVM workers |
+| Time jumps after adding custom test properties | Context cache fragmented |
+| `@DirtiesContext` used everywhere | Contexts dirtied and rebuilt |
+| Broad `@SpringBootTest` to test one small service | Paying startup costs for unneeded beans/infrastructure |
+| Every test starts fresh Testcontainers | Repeated container startup/teardown |
 
-Đây là **giả thuyết**, chưa phải kết luận. Đo log context startup, cấu hình cache và số lần khởi động thật trước khi sửa. Đừng bỏ `@DirtiesContext` nếu một test thực sự làm bẩn shared state; phải sửa tính cô lập và cleanup trước.
+These are **hypotheses**, not conclusions. Measure context startup logs, cache config, and actual boot counts before changing code. Never strip `@DirtiesContext` if a test genuinely mutates shared state; fix isolation and cleanup first.
 
-### Cold vs warm phải được ghi chú
+### Always Note Cold vs. Warm Conditions
 
-Khi so sánh hai commit, hãy kiểm soát:
+When comparing two commits, control for:
 
-- Có tải dependency/build cache ở lần chạy đầu hay không.
-- Context đã được cache hay đang tạo mới.
-- Container/database có sẵn hay phải startup lại.
-- JVM đã warm JIT và cache dữ liệu hay chưa.
-- Runner CI có đang chia sẻ CPU với job khác không.
+- Whether dependencies/build caches were downloaded on the first run.
+- Whether the context was cached or newly constructed.
+- Whether containers/databases were reused or started fresh.
+- Whether the JVM had warmed JIT and data caches.
+- Whether the CI runner shared CPU with concurrent jobs.
 
-Không lấy một lượt cold của commit A so với lượt warm của commit B rồi kết luận thuật toán B nhanh gấp đôi.
+Never compare a cold run of commit A against a warm run of commit B and conclude B's algorithm is twice as fast.
 
-## 8. Test event đã publish: nhanh không có nghĩa consumer nhanh
+## 8. Event Publish Tests: Fast Publisher Does Not Mean Fast Consumer
 
-Một producer test sử dụng `@RecordApplicationEvents`:
+A producer test using `@RecordApplicationEvents`:
 
 ```java
 // src/test/java/com/example/store/order/OrderEventContractTest.java
@@ -447,22 +447,22 @@ class OrderEventContractTest {
 }
 ```
 
-Test này xác nhận **E1: event được publish vào Spring ApplicationContext** với đúng `correlationId` và `orderId`. Nó không chứng minh:
+This test confirms **E1: the event was published to the Spring ApplicationContext** with matching `correlationId` and `orderId`. It does not prove:
 
-- Transaction đã commit hoặc dữ liệu order được lưu bền vững.
-- Listener `billing` đã được bootstrap.
-- Listener đã ghi invoice hoặc xử lý trong bao lâu.
-- Publication trong registry đã hoàn tất.
-- Production xử lý event nhanh dưới tải thực.
+- That the transaction committed or order data persisted durably.
+- That the `billing` listener was bootstrapped.
+- Whether or how fast the listener wrote the invoice.
+- That the publication in the registry completed.
+- That production processes events quickly under real load.
 
-Một producer test chạy trong 30 ms có thể hoàn toàn hợp lý dù consumer đang chậm ở production. **Producer duration và consumer latency là hai đại lượng khác nhau.**
+A producer test running in 30 ms is completely normal even if the consumer is slow in production. **Producer duration and consumer latency are two distinct quantities.**
 
-## 9. `Scenario` chờ event: timeout không phải độ trễ production
+## 9. `Scenario` Event Waiting: Timeout Is Not Production Latency
 
-Spring Modulith có test DSL `Scenario` để mô tả stimulus → điều kiện chờ:
+Spring Modulith provides the `Scenario` test DSL to express stimulus → wait condition:
 
 ```java
-// Trong test @ApplicationModuleTest của module order.
+// Inside @ApplicationModuleTest for the order module.
 @Test
 void waitsForMatchingEvent(Scenario scenario) {
     UUID correlationId = UUID.randomUUID();
@@ -480,16 +480,16 @@ void waitsForMatchingEvent(Scenario scenario) {
 }
 ```
 
-Đoạn trích giả định test class đã inject `orders`, import `Scenario` từ `org.springframework.modulith.test`, `OrderPlaced`, `UUID` và AssertJ. Các tùy chọn timeout cụ thể của DSL cần đối chiếu với phiên bản Spring Modulith đang dùng.
+This snippet assumes the test class injects `orders`, imports `Scenario` from `org.springframework.modulith.test`, `OrderPlaced`, `UUID`, and AssertJ. Specific DSL timeout options must match your Spring Modulith version.
 
-**Phải phân biệt hai khái niệm:**
+**Distinguish two concepts:**
 
-- `Scenario` chờ đúng event được quan sát. Đây là kết quả của **hạ tầng test và publisher**.
-- Listener `billing` thực sự xử lý và ghi hóa đơn. Đây là **hành vi tích hợp**, có thể xảy ra sau commit và bất đồng bộ.
+- `Scenario` waits for the right event to be observed. This reflects **test infrastructure and the publisher**.
+- The `billing` listener actually processes and writes an invoice. This is **integration behavior**, potentially happening post-commit and asynchronously.
 
-Một test `Scenario` chậm có thể do predicate đang tìm sai correlation ID hoặc đang chờ event không bao giờ được phát, chứ không phải service production đang xử lý chậm.
+A slow `Scenario` test may stem from a predicate filtering the wrong correlation ID or waiting for an event that is never emitted, rather than slow processing in a production service.
 
-### Một phép đo Scenario có thể bị tính sai phạm vi
+### A `Scenario` Measurement Can Measure the Wrong Scope
 
 ```java
 long started = System.nanoTime();
@@ -507,13 +507,13 @@ Duration observed = Duration.ofNanos(
 );
 ```
 
-Duration ở đây bao gồm **stimulus, chờ của Scenario, callback assertion và overhead test DSL**. Nó **không phải** thời gian chạy nội bộ của listener. Nếu muốn đo chính xác hơn mốc quan sát event, có thể đặt timestamp trong callback nhưng vẫn phải ghi nhãn là **test-observed event**.
+Here `observed` includes **stimulus, `Scenario` wait, assertion callback, and test DSL overhead**. It is **not** the internal execution time of the listener. To capture event observation more precisely, timestamp inside the callback while still labeling it **test-observed event**.
 
-Khi event publish được quan sát đồng bộ, duration rất ngắn; khi listener chạy bất đồng bộ, sự kiện được ghi nhận có thể sớm hơn tác dụng phụ nhiều giây. Đây là lý do cần một test E3 khác.
+When event publication is observed synchronously, the duration is tiny; when listeners run asynchronously, event observation can precede side effects by several seconds. That is why a separate E3 test is needed.
 
-## 10. Đo side effect bằng integration test mà không nhầm với HTTP latency
+## 10. Measuring Side Effects in Integration Tests Without Confusing Them with HTTP Latency
 
-Để chẩn đoán consumer, dùng `@SpringBootTest` nạp hai module, một datasource phù hợp và chờ hóa đơn theo đúng ID. Giả sử listener `billing` dùng `@ApplicationModuleListener` và ghi bảng `billing_invoices(order_id, correlation_id, status)`.
+To diagnose the consumer, use `@SpringBootTest` loading both modules, an appropriate datasource, and await the invoice by matching IDs. Assume `billing`'s listener uses `@ApplicationModuleListener` and writes to `billing_invoices(order_id, correlation_id, status)`.
 
 ```java
 // src/test/java/com/example/store/OrderBillingIntegrationTest.java
@@ -577,55 +577,55 @@ class OrderBillingIntegrationTest {
 }
 ```
 
-**Các điều kiện cần có để chạy thực tế:** entity/repository, listener, `InvoiceService` idempotent, migration và datasource cho hai bảng, dependency Awaitility, transaction manager và Spring Boot Test. Test không gắn `@Transactional` bao ngoài nên service transaction có thể commit thật trước khi listener `AFTER_COMMIT` chạy.
+**Requirements to run in practice:** entity/repository, listener, idempotent `InvoiceService`, migrations and datasource for both tables, Awaitility dependency, transaction manager, and Spring Boot Test. The test has no outer `@Transactional`, allowing the service transaction to actually commit before the `AFTER_COMMIT` listener runs.
 
-### Cách đọc hai con số
+### Reading Both Numbers Correctly
 
-Nếu log minh họa cho thấy `callMs=65` và `invoiceVisibleMs=850`:
+If an illustrative log shows `callMs=65` and `invoiceVisibleMs=850`:
 
-- Caller chỉ đợi khoảng **65 ms** để service trả kết quả.
-- Test mất khoảng **850 ms** từ trước lời gọi tới lần polling thấy invoice.
-- **Không được** kết luận “HTTP request mất 850 ms” nếu endpoint không đợi hóa đơn.
-- **Không được** kết luận “listener chạy đúng 785 ms”: khoảng chênh còn gồm scheduling, chờ sau commit, polling interval, transaction, JDBC và test overhead.
+- The caller only waited around **65 ms** for the service to return.
+- The test took around **850 ms** from before the call until the polling tick saw the invoice.
+- **Do not** conclude "the HTTP request takes 850 ms" if the endpoint does not wait for invoicing.
+- **Do not** conclude "the listener ran for exactly 785 ms": the difference includes scheduling, post-commit wait, polling interval, transaction, JDBC, and test overhead.
 
-Một test E3 thành công **chứng minh side effect xuất hiện trước timeout**, không phải chứng minh production SLO. Production có thể có tải, dữ liệu, executor và hạ tầng khác.
+A passing E3 test **proves the side effect appeared before timeout**, not a production SLO. Production may have different load, data, executors, and infrastructure.
 
-### Tại sao Awaitility làm tăng độ trễ quan sát?
+### Why Does Awaitility Inflate Observed Latency?
 
-Awaitility kiểm tra điều kiện theo các lần polling. Nếu invoice commit ngay sau một lần polling, test chỉ nhìn thấy nó ở lần tiếp theo. Với `pollInterval(100 ms)`, sai lệch quan sát do polling có thể đáng kể so với một handler chỉ chạy vài millisecond.
+Awaitility checks the condition on polling ticks. If the invoice commits right after one tick, the test only notices it on the next tick. With `pollInterval(100 ms)`, polling quantization error can dwarf a handler that runs in just a few milliseconds.
 
-Nếu cần đo thời điểm commit chính xác, nên dùng telemetry ở **bên ghi dữ liệu** hoặc sự kiện hoàn tất có instrumentation phù hợp. Không thể trừ thẳng `invoiceVisibleMs - callMs` rồi coi là handler duration.
+To measure exact commit time, use telemetry on the **writer side** or completion events with proper instrumentation. Never subtract `invoiceVisibleMs - callMs` directly and call it handler duration.
 
-### Không dùng transaction rollback của test để đo after-commit
+### Never Use a Rolling-Back Test Transaction to Time After-Commit
 
-Một test có `@Transactional` cấp class thường được Spring Test rollback khi kết thúc. Nếu service tham gia transaction đó, listener `AFTER_COMMIT` **có thể không chạy trước timeout**. Khi thấy Awaitility chờ 8 giây, nguyên nhân có thể là **test transaction không commit**, không phải listener production chậm.
+A class-level `@Transactional` test is usually rolled back by Spring Test when finished. If the service joins that transaction, an `AFTER_COMMIT` listener **may never fire before timeout**. Seeing Awaitility wait 8 seconds may mean **the test transaction never committed**, not that the production listener is slow.
 
-Hãy thực hiện một lời gọi service transactional qua Spring proxy với commit thật hoặc chủ động dùng `TestTransaction`/`TransactionTemplate` khi cần kiểm soát transaction trong test.
+Call a transactional service via its Spring proxy with real commits, or explicitly control transactions via `TestTransaction`/`TransactionTemplate` when needed in tests.
 
-## 11. Production chậm có nghĩa là chậm ở bước nào?
+## 11. When Production Is Slow, Which Step Is Slow?
 
-Với endpoint nhận đơn và một listener bất đồng bộ, cần đặt tên từng ngân sách latency:
+With an order-intake endpoint and an asynchronous listener, name each latency budget separately:
 
-| Production metric | Điểm đo | Câu hỏi |
+| Production metric | Measurement point | Question |
 | --- | --- | --- |
-| **HTTP request latency** | Khi request đến ứng dụng → khi response rời server (theo instrumentation) | Người gọi chờ bao lâu? |
-| **Service call latency** | Trước/sau gọi `OrderPlacementService` qua proxy | Logic và giao dịch đồng bộ mất bao lâu? |
-| **Database query latency** | Truy vấn/tác vụ SQL cụ thể | DB có bị chậm, lock, hoặc thiếu index không? |
-| **Event enqueue/dispatch delay** | Từ publish/commit đến khi listener bắt đầu | Worker/executor có bị backlog không? |
-| **Listener handling duration** | Bắt đầu/kết thúc handler | Mã xử lý invoice mất bao lâu? |
-| **Time to business completion** | Bắt đầu yêu cầu → invoice đã commit | Luồng bất đồng bộ hoàn thành sau bao lâu? |
-| **Publication completion delay** | Bắt đầu publication → registry completed | Registry/retry có làm kéo dài trạng thái chưa hoàn tất không? |
+| **HTTP request latency** | Request enters app → response leaves server (per instrumentation) | How long does the caller wait? |
+| **Service call latency** | Before/after calling `OrderPlacementService` through proxy | How long do synchronous logic and transaction take? |
+| **Database query latency** | Specific SQL query/operation | Is the DB slow, locked, or missing an index? |
+| **Event enqueue/dispatch delay** | Publish/commit until listener begins | Is the worker/executor backed up? |
+| **Listener handling duration** | Handler start/end | How long does invoice processing code take? |
+| **Time to business completion** | Request start → invoice committed | How long until the async flow completes? |
+| **Publication completion delay** | Publication start → registry completed | Are registry/retries prolonging incomplete state? |
 
-Nếu HTTP API trả lời sớm, listener chậm **không nhất thiết làm HTTP chậm**, nhưng có thể làm quy trình phát hành hóa đơn chậm và gây vi phạm một SLO nghiệp vụ khác.
+If the HTTP API returns early, a slow listener **does not necessarily slow down HTTP**, yet it slows down invoicing and can breach a separate business SLO.
 
-Nếu listener xử lý đồng bộ trong cùng lời gọi, hoặc ứng dụng **chủ động đợi** kết quả của consumer trước khi trả response, độ trễ listener có thể tác động trực tiếp lên request. Phải xác nhận cấu hình thật thay vì giả định `@ApplicationModuleListener` luôn hoạt động giống một lời gọi đồng bộ.
+If the listener executes synchronously within the same call—or the app **actively awaits** consumer completion before responding—listener latency directly impacts the request. Verify your actual configuration rather than assuming `@ApplicationModuleListener` always behaves like a synchronous call.
 
-## 12. Micrometer: đo hành vi production mà không trộn startup cost của test
+## 12. Micrometer: Measuring Production Behavior Without Test Startup Costs
 
-Trong ứng dụng Spring Boot có cấu hình Micrometer phù hợp, có thể dùng `Timer` để đo các lời gọi nhiều lần. Ví dụ một adapter bên ngoài service gọi `placeOrder`:
+In a Spring Boot application configured with Micrometer, use `Timer` to measure calls across many invocations. For example, an adapter outside the service calling `placeOrder`:
 
 ```java
-// Ví dụ đo duration của lời gọi service qua Spring proxy.
+// Example measuring duration of a service call through the Spring proxy.
 package com.example.store.web;
 
 import com.example.store.order.OrderPlacementService;
@@ -662,37 +662,37 @@ public class TimedOrderCommand {
 }
 ```
 
-**Định nghĩa:** metric `shop.order.place` đo duration của **lời gọi service proxy từ adapter**, không bao gồm toàn bộ HTTP stack, không gồm chi phí khởi tạo Spring context, và **không chờ** listener `billing` hoàn tất nếu luồng bất đồng bộ.
+**Definition:** the `shop.order.place` metric measures the duration of **the service proxy call from the adapter**, excluding the full HTTP stack, excluding Spring context initialization costs, and **without waiting** for the `billing` listener to finish if the flow is asynchronous.
 
-Đây là instrumentation minh họa; trong ứng dụng thật có thể sử dụng Spring/Micrometer Observation, auto-instrumentation hoặc AOP để tránh bọc từng method thủ công. Cần kiểm tra instrumentation hiện có để không đo trùng hoặc sinh nhiều metric có cùng ý nghĩa khác nhau.
+This is illustrative instrumentation; real applications can use Spring/Micrometer Observation, auto-instrumentation, or AOP to avoid wrapping methods manually. Check existing instrumentation to avoid double-counting or emitting conflicting metrics.
 
-### High cardinality là một lỗi observability
+### High Cardinality Is an Observability Bug
 
-**Không dùng** `correlationId`, `orderId`, `eventId` hoặc email khách hàng làm tag Micrometer Timer:
+**Never use** `correlationId`, `orderId`, `eventId`, or customer emails as Micrometer `Timer` tags:
 
 ```java
-// KHÔNG NÊN: mỗi request tạo một time series mới.
+// DO NOT DO THIS: every request creates a new time series.
 Timer.builder("shop.order.place")
         .tag("correlationId", correlationId.toString());
 ```
 
-Hãy dùng tag thuộc tập giá trị nhỏ, ví dụ `operation=place_order`, `outcome=success/failure` hoặc `component=publisher/listener`; để correlation ID trong **structured log/tracing** khi cần truy vết một lần chạy.
+Use tags from small bounded sets such as `operation=place_order`, `outcome=success/failure`, or `component=publisher/listener`; keep correlation IDs in **structured logs/traces** when tracing individual executions.
 
-### So sánh p50, p95 và p99 đúng cách
+### Comparing p50, p95, and p99 Properly
 
-Một số đo test `42 ms` là **một mẫu**, không phải p95. Percentile biểu diễn phân phối nhiều quan sát trong một khoảng thời gian và dưới tải nhất định:
+A test measurement of `42 ms` is **one sample**, not a p95. Percentiles summarize a distribution of many observations over a time window and load profile:
 
-- **p50:** khoảng một nửa mẫu có độ trễ không vượt ngưỡng này.
-- **p95:** khoảng 95% mẫu không vượt ngưỡng này theo cách thống kê/histogram đang dùng.
-- **p99:** nhấn mạnh phần đuôi latency; nhạy với tải và nghẽn hiếm gặp.
+- **p50:** roughly half of samples have latency at or below this threshold.
+- **p95:** roughly 95% of samples fall at or below this threshold per the chosen histogram/statistic.
+- **p99:** highlights the latency tail; sensitive to load spikes and rare bottlenecks.
 
-Khi so sánh production trước/sau thay đổi, phải xác định **cùng endpoint/operation, cùng tập traffic, thời gian cửa sổ, tỷ lệ lỗi, mức tải, region và cách tổng hợp**. Một p95 giảm vì chỉ còn request nhẹ không chứng minh code được tối ưu.
+When comparing production before and after a change, hold constant **the same endpoint/operation, traffic mix, time window, error rate, load level, region, and aggregation method**. A drop in p95 simply because traffic shifted to lighter requests does not prove code got faster.
 
-Nếu metrics dùng histogram hoặc percentile được cấu hình, cần biết độ chính xác và cách tổng hợp của backend. Một `SimpleMeterRegistry` trong test với một mẫu đơn lẻ không đại diện cho phân phối production.
+When metrics use histograms or configured percentiles, understand your backend's accuracy and aggregation rules. A `SimpleMeterRegistry` in a test with one sample does not represent a production distribution.
 
-## 13. Tracing: tìm xem độ trễ nằm ở service, DB hay listener
+## 13. Tracing: Finding Whether Latency Lives in Service, DB, or Listener
 
-Giả sử production cho thấy độ trễ tạo hóa đơn tăng. Một trace có thể gồm:
+Suppose production shows rising invoice-creation latency. A trace might look like:
 
 ```text
 Trace / correlationId: C1
@@ -700,7 +700,7 @@ Trace / correlationId: C1
     OrderPlacementService            80 ms
       INSERT shop_orders             35 ms
     publish OrderPlaced               3 ms
-  [request hoàn tất]
+  [request completed]
   Event delivery / billing flow     1.7 s
     queue/scheduling                 900 ms
     InvoiceService                   600 ms
@@ -708,20 +708,20 @@ Trace / correlationId: C1
     completion/other                 200 ms
 ```
 
-**Đây là ví dụ minh họa cách phân rã**, không phải trace đã đo. Các span có thể chồng lấn và không nên cộng đơn giản thành một tổng nếu mốc thời gian không nối tiếp.
+**This is an illustrative breakdown**, not a measured trace. Spans can overlap and should not be summed naively if intervals are non-sequential.
 
-Tracing giúp trả lời **“thành phần nào chậm?”**, nhưng cần cấu hình instrumentation phù hợp, context propagation qua event/executor và sampling. Spring in-process event và transaction boundary không mặc nhiên bảo đảm một trace phân tán liên tục trong mọi phiên bản/cấu hình.
+Tracing helps answer **"which component is slow?"**, but requires proper instrumentation, context propagation across events/executors, and sampling setup. Spring in-process events and transaction boundaries do not automatically guarantee a continuous distributed trace across every version and setup.
 
-### Correlation ID và trace ID không phải một
+### Correlation ID and Trace ID Are Not Identical
 
-- `correlationId` là ID nghiệp vụ giúp nối stimulus → event → side effect, có thể được lưu cùng event.
-- `traceId` là ID của hệ thống distributed tracing; trace có thể chia thành nhiều span, chịu sampling và ranh giới context propagation.
-- `orderId` là ID aggregate và thường hữu ích để kiểm tra dữ liệu.
+- `correlationId` is a business ID linking stimulus → event → side effects, and can be persisted with events.
+- `traceId` is a distributed tracing system ID; traces split into spans, undergo sampling, and follow context-propagation boundaries.
+- `orderId` is the aggregate ID and is typically useful for inspecting data.
 
-**Khi listener bất đồng bộ**, MDC thường gắn với thread. Nếu cần log cùng correlation ID, listener nên lấy từ `event.correlationId()` và đặt MDC trong phạm vi xử lý, sau đó dọn đi; không giả định MDC ở publisher tự động xuất hiện ở thread listener.
+**When listeners are async**, MDC is usually thread-bound. To log the same correlation ID, the listener should read `event.correlationId()`, put it in MDC for the handling scope, and clean it up afterward; never assume the publisher's MDC automatically appears on the listener thread.
 
 ```java
-// Trích đoạn bên trong listener, đã có event và InvoiceService invoices.
+// Snippet inside the listener, assuming event and InvoiceService invoices exist.
 try (org.slf4j.MDC.MDCCloseable ignored =
         org.slf4j.MDC.putCloseable(
             "correlationId",
@@ -734,133 +734,133 @@ try (org.slf4j.MDC.MDCCloseable ignored =
 }
 ```
 
-`InvoiceService.createOnce` ở đây phải được cài đặt idempotent và kiểm thử riêng; đoạn trên chỉ minh họa **truyền ngữ cảnh log**, không giải quyết vấn đề retry, durable publication hoặc transaction.
+Here `InvoiceService.createOnce` must be implemented idempotently and tested separately; the snippet only demonstrates **log context propagation**, without addressing retries, durable publication, or transactions.
 
-## 14. Những nguyên nhân làm test chậm nhưng production vẫn bình thường
+## 14. Causes That Make Tests Slow While Production Remains Normal
 
-### 14.1. Startup cost, context caching và auto-configuration
+### 14.1. Startup Costs, Context Caching, and Auto-Configuration
 
-Test đầu tiên phải tạo ApplicationContext, đọc bean definitions và auto-configure hạ tầng. Nếu mỗi test class thay đổi profile hoặc context customizer, Spring Test có thể không tái sử dụng cache.
+The first test must construct an `ApplicationContext`, parse bean definitions, and auto-configure infrastructure. If each test class alters profiles or context customizers, Spring Test cannot reuse the cache.
 
-**Kiểm tra:** log context startup/cache, số context thực sự được khởi tạo, test properties, `@DirtiesContext` và khác biệt giữa `@ApplicationModuleTest` với `@SpringBootTest`.
+**Check:** context startup/cache logs, actual number of contexts built, test properties, `@DirtiesContext`, and differences between `@ApplicationModuleTest` and `@SpringBootTest`.
 
-**Hướng xử lý:** thu hẹp scope đúng mục tiêu; chuẩn hóa test configuration; giảm biến thể context khi hợp lý; sửa cleanup để tái sử dụng context an toàn. Không hy sinh độ chính xác của test chỉ để có con số thời gian thấp.
+**Action:** narrow scope to fit the goal; standardize test configuration; reduce context variants where sensible; fix cleanup so contexts can be safely reused. Never sacrifice test accuracy just for smaller timing numbers.
 
-### 14.2. Testcontainers, schema migration và seed data
+### 14.2. Testcontainers, Schema Migrations, and Seed Data
 
-Một test JPA có thể cần tạo database container và chạy migration. Đây là việc thường **không xảy ra trước mỗi request production**, nên không thể lấy startup cost của container làm API latency.
+A JPA test may start a database container and execute migrations. This work normally **does not happen before every production request**, so container startup cost must never be mistaken for API latency.
 
-**Kiểm tra:** log container startup, migration duration, số lần tạo/dừng container, dữ liệu seed và trạng thái cache image.
+**Check:** container startup logs, migration duration, container start/stop counts, seed volume, and image cache state.
 
-**Hướng xử lý:** dùng fixture nhỏ và tái lập được; chia sẻ hạ tầng test đúng mức; chạy container theo lifecycle có kiểm soát. Đừng thay test DB bằng mock ở tất cả nơi nếu mục tiêu còn là kiểm chứng transaction, query và mapping.
+**Action:** keep fixtures small and reproducible; share test infrastructure appropriately; manage container lifecycles cleanly. Do not replace test DBs with mocks everywhere if your goal still includes testing transactions, queries, and mappings.
 
-### 14.3. CI runner bị tranh chấp CPU/I/O
+### 14.3. CI Runners Contending for CPU/I/O
 
-Runner dùng chung có thể chậm không ổn định. Một bài test vừa PASS trong 2 giây vừa FAIL timeout ở 8 giây là dấu hiệu phải kiểm tra môi trường, scheduling, GC, CPU throttling và database container.
+Shared runners can fluctuate in speed. A test passing in 2 seconds one run and timing out at 8 seconds the next points to environment, scheduling, GC, CPU throttling, and database container contention.
 
-**Kiểm tra:** nhiều lần chạy có điều kiện giống nhau, CPU/memory/GC, runner type và log hạ tầng.
+**Check:** multiple runs under identical conditions, CPU/memory/GC, runner specs, and infrastructure logs.
 
-**Hướng xử lý:** cải thiện isolation, giảm parallelism khi gây contention, dùng timeout hợp lý cho test chức năng. Không khẳng định production chậm nếu chỉ một runner bận.
+**Action:** improve isolation, reduce contention-inducing parallelism, and pick sensible functional test timeouts. Never claim production is slow just because one CI runner was busy.
 
-### 14.4. Polling interval và test setup sai
+### 14.4. Polling Interval and Misconfigured Test Setup
 
-Awaitility có thể thấy điều kiện trễ hơn lúc thực sự được thỏa. Một predicate lọc sai correlation ID còn khiến test chờ đến timeout mặc dù listener đã xử lý xong.
+Awaitility may observe conditions later than they were actually satisfied. A predicate filtering the wrong correlation ID can even force the test to wait until timeout even though the listener finished.
 
-**Kiểm tra:** event payload, `orderId`, `correlationId`, dữ liệu DB thật, `pollInterval`, `atMost` và transaction boundary.
+**Check:** event payload, `orderId`, `correlationId`, real DB rows, `pollInterval`, `atMost`, and transaction boundaries.
 
-**Hướng xử lý:** chờ điều kiện có ý nghĩa; không dùng `Thread.sleep` cố định hoặc đếm dữ liệu cũ. Giảm polling interval chỉ khi cần và đã cân nhắc tải truy vấn.
+**Action:** await meaningful conditions; avoid fixed `Thread.sleep` or counting stale rows. Tighten polling intervals only when needed and after considering query load.
 
-### 14.5. Test transaction không commit
+### 14.5. Test Transaction Never Commits
 
-`@Transactional` cấp test thường rollback khi test kết thúc. Với `@ApplicationModuleListener` hoặc `@TransactionalEventListener(phase = AFTER_COMMIT)`, listener **không được gọi theo ngữ nghĩa sau commit** nếu test đang giữ một transaction chưa commit.
+Test-level `@Transactional` typically rolls back at test end. With `@ApplicationModuleListener` or `@TransactionalEventListener(phase = AFTER_COMMIT)`, the listener **is not invoked under post-commit semantics** while the test holds an uncommitted transaction.
 
-**Kiểm tra:** log transaction, vị trí annotation, test runner rollback và lúc listener được kỳ vọng chạy.
+**Check:** transaction logs, annotation placement, test runner rollback behavior, and expected listener firing time.
 
-**Hướng xử lý:** thiết kế test E3 có commit thật hoặc điều khiển transaction bằng `TestTransaction`; không nới timeout vô hạn cho một event sẽ không đến.
+**Action:** design E3 tests with real commits or control transactions with `TestTransaction`; never stretch timeouts indefinitely waiting for an event that will never fire.
 
-## 15. Những nguyên nhân production chậm nhưng test module vẫn nhanh
+## 15. Causes That Make Production Slow While Module Tests Stay Fast
 
-| Hiện tượng production | Vì sao test có thể không thấy? | Bằng chứng phù hợp |
+| Production symptom | Why tests may miss it | Appropriate evidence |
 | --- | --- | --- |
-| SQL chậm khi bảng lớn | Test DB có vài dòng, cache nóng | Query plan, dữ liệu có phân phối đại diện |
-| Connection pool cạn | Test chạy tuần tự, ít kết nối | Pool active/idle/pending, thời gian acquire |
-| Lock contention khi nhiều order | Test không chạy cạnh tranh | Transaction/lock wait, concurrency test |
-| Listener backlog | Test có một event; production hàng nghìn event | Queue depth, active workers, time-to-handle |
-| Network latency tới dịch vụ ngoài | Test dùng stub/in-process handler | Dependency metrics, trace, timeout/error rate |
-| Cấu hình resource khác | CI có CPU và memory khác production | Capacity, GC, CPU throttling, I/O |
-| Cache miss hoặc cold data | Test chỉ truy vấn một SKU quen thuộc | Hit ratio, nhiều key/data shape |
-| Retry và publication pending | Test chỉ happy path, không lỗi listener | Registry state, retry count, idempotency test |
-| Lỗi theo tải hoặc giờ cao điểm | Test không mô phỏng arrival rate và burst | Load test + production histogram |
-| HTTP chậm ở edge/network | Test gọi Java service trực tiếp, bỏ HTTP stack | Server/client timing, ingress/load balancer trace |
+| Slow SQL on large tables | Test DB has a few rows, warm cache | Query plans, representative data distributions |
+| Connection pool exhaustion | Tests run sequentially with few connections | Pool active/idle/pending counts, acquisition time |
+| Lock contention across concurrent orders | Tests lack concurrency | Transaction/lock waits, concurrency tests |
+| Listener backlog | Test emits one event; production emits thousands | Queue depth, active workers, time-to-handle |
+| Network latency to external services | Tests use stubs/in-process handlers | Dependency metrics, traces, timeout/error rates |
+| Different resource limits | CI has different CPU and memory from production | Capacity, GC, CPU throttling, I/O |
+| Cache misses or cold data | Test queries only one familiar SKU | Hit ratios, varied keys/data shapes |
+| Retries and pending publications | Tests cover only happy paths without listener errors | Registry state, retry counts, idempotency tests |
+| Load- or peak-hour degradation | Tests do not simulate arrival rates and bursts | Load tests + production histograms |
+| HTTP slowness at edge/network | Test calls Java service directly, skipping HTTP stack | Server/client timings, ingress/load balancer traces |
 
-Một `@ApplicationModuleTest` nhanh là bằng chứng có ích rằng **hành vi cục bộ trong điều kiện test** tương đối nhanh; nó không chứng minh throughput, tail latency hoặc năng lực chịu tải của production.
+A fast `@ApplicationModuleTest` is useful evidence that **local behavior under test conditions** is quick; it does not prove throughput, tail latency, or production load capacity.
 
-### Cần phân biệt tải và correctness
+### Separating Load from Correctness
 
-Khi production p95 tăng, có thể bắt đầu từ quan sát thực:
+When production p95 climbs, start from live observations:
 
-1. Traffic và concurrency có tăng không?
-2. Tỷ lệ lỗi và retry có tăng không?
-3. DB connection acquisition, lock waits, query duration có khác trước không?
-4. Queue hoặc event publication pending có tăng không?
-5. Có thay đổi deployment, resource limit, feature flag hay schema không?
-6. Trace nào đại diện cho request chậm và request bình thường?
+1. Did traffic and concurrency increase?
+2. Did error and retry rates increase?
+3. Did DB connection acquisition, lock waits, or query durations shift?
+4. Did queue depth or pending event publications grow?
+5. Were there deployment, resource limit, feature flag, or schema changes?
+6. Which traces represent slow requests vs. normal ones?
 
-Sau đó mới xây dựng một **test tái hiện có kiểm soát** thay vì lấy thời gian từ một unit test làm chứng minh.
+Only then build a **controlled reproduction test** rather than treating unit-test timings as proof.
 
-## 16. Thí nghiệm phân biệt nguyên nhân: bốn ca có kết luận khác nhau
+## 16. Experiments Distinguishing Causes: Four Cases with Different Conclusions
 
-### Thí nghiệm A — Context lạnh, logic nhanh
+### Experiment A — Cold Context, Fast Logic
 
-**Thiết lập:** chạy một `@ApplicationModuleTest` mới với datasource/container lạnh; ghi tổng thời gian task và duration quanh `placeOrder`.
+**Setup:** run a fresh `@ApplicationModuleTest` with cold datasource/container; record total task duration and duration tightly around `placeOrder`.
 
-**Kỳ vọng:** task có thể chậm nhiều giây, trong khi lời gọi method chỉ mất hàng chục millisecond. Nếu lần chạy warm nhanh hơn, kiểm tra startup/caching trước khi tối ưu nghiệp vụ.
+**Expected:** the task may take many seconds while the method call takes tens of milliseconds. If warm runs are much faster, optimize startup/caching before touching business logic.
 
-**Không kết luận:** production API chậm bằng thời gian build.
+**Do not conclude:** the production API is as slow as the build time.
 
-### Thí nghiệm B — Test chờ event không đúng ID
+### Experiment B — Test Awaits Event with Wrong ID
 
-**Thiết lập:** tạo hai stimulus với correlation ID khác nhau, cố tình đặt predicate Awaitility/Scenario chỉ tìm ID không được publish.
+**Setup:** fire two stimuli with different correlation IDs, deliberately setting the Awaitility/`Scenario` predicate to look only for an unpublished ID.
 
-**Kỳ vọng:** test chờ tới timeout, dù event đúng của stimulus kia đã được phát và listener có thể chạy bình thường.
+**Expected:** the test waits until timeout even though the other stimulus's valid event was published and the listener can run normally.
 
-**Cách sửa:** lọc đúng ID, assert sự tồn tại của event và tác dụng phụ tương ứng. Không tăng timeout chỉ để test chạy lâu hơn.
+**Fix:** filter by the right ID, asserting both event presence and matching side effects. Never increase timeouts just to let the test run longer.
 
-### Thí nghiệm C — Listener bị block trong database
+### Experiment C — Listener Blocked in Database
 
-**Thiết lập:** dùng test DB/transaction riêng với một rào cản đồng thời hoặc lock được điều phối có kiểm soát để listener phải chờ. Ghi mốc publish, listener start và invoice visible; thu database/connection-pool diagnostics.
+**Setup:** use a dedicated test DB/transaction with a concurrency barrier or controlled lock so the listener must wait. Record publish, listener start, and invoice visibility timestamps; capture DB/connection-pool diagnostics.
 
-**Kỳ vọng:** producer call có thể trả sớm, nhưng time-to-invoice tăng hoặc timeout. Nếu listener chờ lock/connection, sửa contention, transaction hoặc query mới giải quyết nguyên nhân.
+**Expected:** the producer call returns promptly while time-to-invoice climbs or times out. When listeners stall on locks/connections, fixing contention, transactions, or queries addresses the root cause.
 
-**Không kết luận:** `@ApplicationModuleTest` producer nhanh đồng nghĩa listener production ổn.
+**Do not conclude:** a fast producer `@ApplicationModuleTest` means production listeners are healthy.
 
-### Thí nghiệm D — Production queue nghẽn nhưng test integration tuần tự PASS
+### Experiment D — Production Queue Backed Up While Sequential Integration Tests PASS
 
-**Thiết lập:** chạy một performance/integration suite riêng với tải và arrival rate được thiết kế, quan sát executor queue, active workers, duration và error rates; không dùng hàng loạt lệnh `Thread.sleep` giả lập tải thiếu kiểm soát.
+**Setup:** run a separate performance/integration suite with designed load and arrival rates, monitoring executor queue depth, active workers, durations, and error rates; avoid flooding uncontrolled `Thread.sleep` calls to fake load.
 
-**Kỳ vọng:** có thể thấy p95 time-to-invoice tăng theo tải trong khi một test E1 đơn lẻ vẫn PASS.
+**Expected:** p95 time-to-invoice may climb under load while a single E1 test still PASSES.
 
-**Cách xử lý:** xác định bottleneck bằng metric/trace, kiểm tra parallelism/backpressure, transaction/DB, retry; hiệu chỉnh năng lực theo SLO thực tế. Test chức năng và performance test cần hai loại tiêu chí độc lập.
+**Fix:** locate bottlenecks via metrics/traces, inspect parallelism/backpressure, transactions/DB, and retries; tune capacity to real SLOs. Functional tests and performance tests need two independent sets of criteria.
 
-## 17. Một bảng quyết định khi nhóm báo “test chậm”
+## 17. A Decision Table When the Team Reports "Slow Tests"
 
-| Điều nhìn thấy | Bước đo/đọc tiếp | Ưu tiên xử lý |
+| What you see | Next measurement/inspection | Fix priority |
 | --- | --- | --- |
-| Toàn build lâu, test method nhanh | Build task duration, dependency/cache, JVM startup | Build/test infrastructure |
-| Chỉ lớp đầu tiên chậm | Context startup, Testcontainers, cache warm/cold | Test setup và chia sẻ context |
-| Test module độc lập nhanh, `@SpringBootTest` chậm | Scope, auto-config, external dependencies | Thu hẹp test theo mục tiêu |
-| `Scenario` chờ event tới timeout | `ApplicationEvents`, event type, correlation ID | Publisher/predicate/transaction |
-| Event đã phát nhưng invoice không có | Listener bootstrap, after-commit, queue, DB | Consumer/integration |
-| Chỉ CI thất bại ngẫu nhiên | Runner contention, timeout, test order, shared state | Flaky test và isolation |
-| Production p95 cao, test vẫn xanh | Metrics theo traffic, traces, dependency bottleneck | Phân tích production |
-| Test kết quả sai nhưng rất nhanh | Assertions/contract và logic nghiệp vụ | Sửa correctness trước latency |
-| Có lỗi dependency module | `ApplicationModules.verify()` | Sửa kiến trúc, không chữa bằng tăng timeout |
+| Whole build slow, test methods fast | Build task durations, dependency/cache, JVM startup | Build/test infrastructure |
+| Only first test class slow | Context startup, Testcontainers, warm/cold cache | Test setup and context sharing |
+| Standalone module test fast, `@SpringBootTest` slow | Scope, auto-config, external dependencies | Narrow test scope to goal |
+| `Scenario` times out awaiting event | `ApplicationEvents`, event type, correlation ID | Publisher/predicate/transaction |
+| Event emitted yet invoice missing | Listener bootstrap, after-commit, queue, DB | Consumer/integration |
+| Random failures only in CI | Runner contention, timeouts, test order, shared state | Flaky tests and isolation |
+| Production p95 high while tests stay green | Traffic-sliced metrics, traces, dependency bottlenecks | Production analysis |
+| Test fails correctness very quickly | Assertions/contracts and business logic | Fix correctness before latency |
+| Module dependency violation present | `ApplicationModules.verify()` | Fix architecture; never cure with larger timeouts |
 
-**Thứ tự hợp lý:** xác nhận correctness và phạm vi đo → định vị pha chậm → xây dựng giả thuyết → thu bằng chứng → sửa → đo lại trong điều kiện so sánh được.
+**Sensible order:** confirm correctness and measurement scope → isolate the slow phase → form a hypothesis → gather evidence → fix → re-measure under comparable conditions.
 
-## 18. `ApplicationModules.verify()` bảo vệ điều gì khi test đang chậm?
+## 18. What Does `ApplicationModules.verify()` Protect When Tests Are Slow?
 
-Một test hành vi có thể PASS rất nhanh dù mã phá ranh giới: `billing` nhập trực tiếp `order.internal.OrderRepository`. Đây là vấn đề khác hẳn performance nhưng vẫn phải được kiểm tra.
+A behavior test can PASS very quickly even when code breaks boundaries: `billing` directly imports `order.internal.OrderRepository`. This is an altogether different problem from performance, yet still must be caught.
 
 ```java
 // src/test/java/com/example/store/ModulithArchitectureTest.java
@@ -878,51 +878,51 @@ class ModulithArchitectureTest {
 }
 ```
 
-`verify()` phân tích những quy tắc kiến trúc trọng yếu, như **chu trình phụ thuộc**, **tham chiếu phần không công bố của closed module** và **`allowedDependencies`**. Nó thường không cần khởi tạo toàn bộ Spring ApplicationContext hay database chỉ để phân tích ranh giới.
+`verify()` checks essential architectural rules, such as **dependency cycles**, **referencing unexposed parts of closed modules**, and **`allowedDependencies`**. It typically does not need to start a full Spring `ApplicationContext` or database just to analyze boundaries.
 
-| Tình huống | `verify()` | Test hành vi | Test thời gian |
+| Situation | `verify()` | Behavior tests | Timing tests |
 | --- | --- | --- | --- |
-| `billing` chỉ dùng `order::events` | PASS nếu mô hình hợp lệ | Phải kiểm tra publish và side effect | Ghi duration theo mốc |
-| `billing` dùng `order.internal` public | **FAIL** theo ranh giới | Có thể vẫn PASS | Không liên quan |
-| `order` phụ thuộc ngược vào `billing` tạo vòng | **FAIL** | Có thể vẫn PASS | Không liên quan |
-| Listener không được nạp trong test | Có thể PASS | **FAIL/timeout** | Có thể lâu do chờ |
-| Database query chậm dưới tải | Có thể PASS | Có thể PASS hoặc timeout | Cần metrics/load test |
-| Context test khởi động chậm | Có thể PASS | Có thể PASS | Test suite chậm, không tự suy ra production |
-| API công bố repository quá rộng | Có thể PASS theo quy tắc hiện tại | Cần review API | Không phải vấn đề timing |
+| `billing` uses only `order::events` | PASS if model is valid | Must test publish and side effects | Record durations per milestone |
+| `billing` uses public `order.internal` | **FAIL** on boundary | May still PASS | Unrelated |
+| `order` depends back on `billing`, forming cycle | **FAIL** | May still PASS | Unrelated |
+| Listener not loaded in test | May PASS | **FAIL/timeout** | May appear slow due to waiting |
+| Database query slow under load | May PASS | May PASS or timeout | Needs metrics/load tests |
+| Test context starts slowly | May PASS | May PASS | Test suite slow; does not imply production |
+| API exposes repository too broadly | May PASS under current rules | Needs API review | Not a timing issue |
 
-Nếu một kiểu nội bộ là package-private, Java có thể chặn sử dụng từ module khác ngay lúc compile. Muốn thử riêng lỗi Spring Modulith, dùng kiểu `public` giả lập trong package nội bộ và tạo **phụ thuộc thực sự** qua field/chữ ký/lời gọi; không chỉ thêm import thừa. Khôi phục mã sau thử nghiệm.
+If an internal type is package-private, Java blocks cross-module access at compile time. To isolate Spring Modulith's own error, place a dummy `public` type in an internal package and create a **real dependency** via field/signature/call; do not merely add an unused import. Revert code after experimenting.
 
-**Đừng nới `allowedDependencies`, đổi module thành open hoặc đưa repository ra API để “làm test nhanh/đỡ lỗi”.** Các thay đổi ấy tác động tới kiến trúc, không giải quyết nguyên nhân timing.
+**Never relax `allowedDependencies`, make modules open, or expose repositories in APIs to "make tests faster or stop errors."** Those changes alter architecture without solving timing causes.
 
-## 19. Quality gate CI: tốc độ test và hiệu năng production cần tiêu chí riêng
+## 19. CI Quality Gates: Test Speed and Production Performance Need Separate Criteria
 
-Một pipeline đáng tin cần kiểm chứng **cả cấu trúc lẫn hành vi**, nhưng không dùng một ngưỡng latency tùy ý làm điều kiện duy nhất.
+A trustworthy pipeline verifies **both structure and behavior**, without relying on an arbitrary latency threshold as its sole criterion.
 
-| Nhóm gate | Điều kiện PASS/FAIL | Có cần đo timing? |
+| Gate group | PASS/FAIL condition | Need timing measurement? |
 | --- | --- | --- |
-| **Compile** | Type và chữ ký Java hợp lệ | Thời gian task chỉ để tối ưu build |
-| **Architecture** | `ApplicationModules.verify()` không vi phạm | Có thể đo thời gian test, không coi là performance SLO |
-| **Module contract** | `@ApplicationModuleTest` trả kết quả đúng | Log duration giúp điều tra |
-| **Event contract** | `ApplicationEvents`/`Scenario` bắt đúng payload | Timeout hữu hạn, correlation ID rõ |
-| **DB/integration** | Side effect đúng sau commit | Awaitility có timeout để tránh treo |
-| **Publication lifecycle** | Registry pending/completed/recovery đúng khi được dùng | Có thể đo time-to-completion riêng |
-| **Performance gate** | Budget có baseline, đủ mẫu, môi trường và tải được định nghĩa | Là phép kiểm tra latency/throughput chuyên biệt |
+| **Compile** | Valid Java types and signatures | Task timing only for build optimization |
+| **Architecture** | `ApplicationModules.verify()` has zero violations | Can time test; do not treat as performance SLO |
+| **Module contract** | `@ApplicationModuleTest` returns right results | Log durations to aid diagnostics |
+| **Event contract** | `ApplicationEvents`/`Scenario` captures right payload | Finite timeout, clear correlation ID |
+| **DB/integration** | Correct post-commit side effects | Awaitility with timeout to prevent hangs |
+| **Publication lifecycle** | Valid registry pending/completed/recovery when used | Can measure time-to-completion separately |
+| **Performance gate** | Budget with baseline, sufficient samples, defined environment and load | Dedicated latency/throughput check |
 
-Ví dụ Gradle:
+Gradle example:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc Maven:
+Or Maven:
 
 ```bash
 mvn -B test
 ```
 
-Nếu test DB, listener hoặc performance được tách vào task `integrationTest` hoặc plugin Maven Failsafe, CI phải gọi đúng những bước đó. Một lệnh `test` không mặc định bao phủ mọi suite.
+If DB, listener, or performance tests are isolated into `integrationTest` or the Maven Failsafe plugin, CI must invoke those exact steps. A single `test` command does not cover every suite by default.
 
-### Workflow CI minh họa
+### Illustrative CI Workflow
 
 ```yaml
 name: Modulith architecture and behavior gates
@@ -963,13 +963,13 @@ jobs:
           if-no-files-found: warn
 ```
 
-**Đây là YAML minh họa**, không phải pipeline đã chạy. Nó chỉ dùng được khi repository có Gradle wrapper, Java phù hợp, một task `integrationTest` thực sự được định nghĩa và môi trường database/container hỗ trợ.
+**This is illustrative YAML**, not an executed pipeline. It works only when the repository includes the Gradle wrapper, compatible Java, a real defined `integrationTest` task, and supporting database/container environments.
 
-**Để chặn merge**, repository phải yêu cầu status check `module-checks` thành công bằng branch protection/ruleset. Upload artifact với `if: always()` giúp điều tra lỗi mà không được che hoặc đổi kết quả FAIL.
+**To block merges**, the repository must mark the `module-checks` status check required via branch protection/rulesets. Uploading artifacts with `if: always()` aids failure investigation without masking or flipping FAIL outcomes.
 
-### Nên ghi gì trong báo cáo khi test chậm?
+### What Should a Report Record When Tests Are Slow?
 
-Một báo cáo chẩn đoán có thể dùng:
+A diagnostic report can look like:
 
 ```text
 Test: OrderBillingIntegrationTest.observesInvoiceForTheSameOrder
@@ -984,66 +984,66 @@ Result: PASS
 Interpretation: producer completed before billing side effect; not HTTP p95.
 ```
 
-Tất cả số liệu trên là **minh họa cách báo cáo**, không phải benchmark được thực thi. Đối với test FAIL, lưu root cause, logs theo correlation ID, stack trace và thông tin executor/DB nếu cần, không chỉ một dòng “timeout after 8 seconds”.
+All numbers above are **reporting format illustrations**, not executed benchmarks. On FAILed tests, retain root causes, correlation-ID logs, stack traces, and executor/DB details if needed—never just a single line reading "timeout after 8 seconds."
 
-## 20. Bài thực hành: chẩn đoán “test chậm” trước khi tối ưu production
+## 20. Exercise: Diagnosing "Slow Tests" Before Optimizing Production
 
-### Bối cảnh
+### Context
 
-Nhóm phát triển nhận báo cáo: “`OrderBillingIntegrationTest` mất 15 giây, có lẽ service tạo đơn ở production quá chậm”. Bạn phải đưa ra kết luận dựa trên phép đo, không dựa trên thời gian test suite đơn lẻ.
+The team gets a report: "`OrderBillingIntegrationTest` takes 15 seconds; maybe our production order service is too slow." You must reach an evidence-based conclusion using targeted measurements rather than single test-suite wall time.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Xác định kiến trúc:** tạo hai module `order` và `billing`; công bố `order::events`, cho `billing` chỉ phụ thuộc API này và giữ repository nội bộ.
-2. **Tạo architecture gate:** viết JUnit test gọi `ApplicationModules.of(StoreApplication.class).verify()`.
-3. **Viết producer:** `OrderPlacementService` lưu đơn trong transaction, phát `OrderPlaced` mang `orderId` và `correlationId`.
-4. **Tạo test E1:** dùng `@ApplicationModuleTest` và `@RecordApplicationEvents` để chứng minh sự kiện của đúng stimulus được publish.
-5. **Đo method:** đọc `System.nanoTime()` quanh `orders.placeOrder(...)`; ghi `callMs` và không tính context startup.
-6. **Đo scenario:** dùng `Scenario.stimulate(...).andWaitForEventOfType(...).matching(...)`; ghi thời gian chuỗi scenario, giải thích nó bao gồm polling/overhead gì.
-7. **Đo E3:** chạy `@SpringBootTest` có listener `billing` và test database, dùng Awaitility chờ invoice đúng `orderId` và `correlationId`.
-8. **Phân rã startup:** ghi số lần context được dựng, thời gian Testcontainers/migration và test method; so sánh cold vs warm cùng điều kiện.
-9. **Tạo sai lệch test:** cố tình lọc sai correlation ID hoặc giữ `@Transactional` rollback bao ngoài test E3. Chứng minh timeout không có nghĩa production listener chậm.
-10. **Tạo chậm thật ở consumer:** dùng test double/latch hoặc dữ liệu DB được điều phối để làm listener chậm có kiểm soát; so sánh `callMs` với `invoiceVisibleMs`.
-11. **Quan sát production có kiểm soát:** trên staging hoặc môi trường được phép, so sánh service duration, queue depth, DB latency và phân phối p50/p95/p99 ở tải được ghi rõ. Không trộn test fixture với traffic thực.
-12. **Thử vi phạm kiến trúc:** cho `billing` tham chiếu kiểu public giả lập ở `order.internal`; xác nhận `verify()` FAIL, sau đó khôi phục.
-13. **Khóa CI:** yêu cầu compile, architecture, module/event và DB/integration tests; lưu JUnit reports. Nếu có performance gate, định nghĩa riêng ngân sách, số mẫu và môi trường.
+1. **Define architecture:** create `order` and `billing`; expose `order::events`, restrict `billing` to that API, and keep repositories internal.
+2. **Create architecture gate:** write a JUnit test calling `ApplicationModules.of(StoreApplication.class).verify()`.
+3. **Write producer:** `OrderPlacementService` saves the order inside a transaction and emits `OrderPlaced` carrying `orderId` and `correlationId`.
+4. **Create E1 test:** use `@ApplicationModuleTest` and `@RecordApplicationEvents` to prove the exact stimulus's event is published.
+5. **Time the method:** read `System.nanoTime()` tightly around `orders.placeOrder(...)`; log `callMs` excluding context startup.
+6. **Time the scenario:** use `Scenario.stimulate(...).andWaitForEventOfType(...).matching(...)`; record scenario chain duration and explain what polling/overhead it includes.
+7. **Time E3:** run `@SpringBootTest` with the `billing` listener and test database, using Awaitility to await the invoice matching `orderId` and `correlationId`.
+8. **Break down startup:** record context creation counts, Testcontainers/migration durations, and test method duration; compare cold vs. warm under identical conditions.
+9. **Create test skew:** deliberately filter by the wrong correlation ID or leave a rolling-back `@Transactional` around the E3 test. Show that the timeout does not mean the production listener is slow.
+10. **Simulate real consumer slowdown:** use a test double/latch or coordinated DB data to slow the listener deliberately; compare `callMs` against `invoiceVisibleMs`.
+11. **Observe production safely:** in staging or an authorized environment, compare service duration, queue depth, DB latency, and p50/p95/p99 distributions at documented load. Never mix test fixtures with real traffic.
+12. **Test architectural violation:** make `billing` reference a dummy public type in `order.internal`; confirm `verify()` FAILS, then revert.
+13. **Lock CI:** require compile, architecture, module/event, and DB/integration tests; preserve JUnit reports. If adding a performance gate, define budgets, sample counts, and environments separately.
 
-### Ma trận nghiệm thu
+### Acceptance Matrix
 
-| Tình huống | Test suite | `callMs` | `invoiceVisibleMs` | Kết luận chính |
+| Scenario | Test suite | `callMs` | `invoiceVisibleMs` | Primary conclusion |
 | --- | --- | --- | --- | --- |
-| Cold context chậm, nghiệp vụ nhanh | Lâu | Có thể thấp | Có thể thấp | Tối ưu setup/cache trước |
-| Predicate chờ sai event | Chạm timeout | Có thể thấp | Không đo được bằng predicate sai | Sửa test, không suy ra production |
-| Listener DB chậm | Có thể lâu | Có thể thấp | Cao hoặc timeout | Điều tra listener/DB |
-| API đồng bộ bị lock DB | Có thể lâu | Cao | Có thể cao/chưa tới | Điều tra transaction/SQL |
-| Production queue nghẽn, test 1 event nhanh | Test có thể nhanh | Thấp | Thấp trong test | Cần metrics/load test đại diện |
-| `billing` import `order.internal` | Có thể chạy nhanh | Không quyết định | Không quyết định | **Architecture gate FAIL** |
+| Cold context slow, business logic fast | Long | May be low | May be low | Optimize setup/caching first |
+| Predicate waits for wrong event | Hits timeout | May be low | Unmeasurable with wrong predicate | Fix test; do not infer production |
+| Listener DB slow | May be long | May be low | High or times out | Investigate listener/DB |
+| Synchronous API hits DB lock | May be long | High | High or never arrives | Investigate transaction/SQL |
+| Production queue backed up, 1-event test fast | Test may be fast | Low | Low in test | Needs metrics/representative load tests |
+| `billing` imports `order.internal` | May run fast | Inconclusive | Inconclusive | **Architecture gate FAILS** |
 
-Bảng là **kỳ vọng để thí nghiệm**, không phải kết quả đo trong workspace.
+This table states **expectations for experimentation**, not live workspace measurements.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. Vì sao một `@ApplicationModuleTest` tốn 10 giây không chứng minh service mất 10 giây?** Vì thời gian đó có thể gồm startup Spring context, JPA, migration và fixture trước khi method nghiệp vụ chạy.
+**1. Why does a 10-second `@ApplicationModuleTest` not prove the service takes 10 seconds?** Because that duration can include Spring context startup, JPA, migrations, and fixtures before the business method runs.
 
-**2. Một producer test PASS trong 30 ms có chứng minh invoice luôn được tạo trong 30 ms không?** Không. Nó chỉ xác nhận publish/contract ở phạm vi test; listener sau commit và side effect có thể xảy ra muộn hơn.
+**2. Does a producer test PASSING in 30 ms prove invoices are always created in 30 ms?** No. It only verifies test-scoped publication/contract; post-commit listeners and side effects can happen later.
 
-**3. Khi nào `System.nanoTime()` thích hợp hơn `Instant.now()`?** Khi đo elapsed trong cùng JVM. `Instant` phục vụ timestamp nghiệp vụ và có thể bị điều chỉnh bởi đồng hồ hệ thống.
+**3. When is `System.nanoTime()` preferred over `Instant.now()`?** When measuring elapsed time inside the same JVM. `Instant` serves business timestamps and can be adjusted by system clock sync.
 
-**4. `await().atMost(8s)` có đồng nghĩa SLO production 8 giây không?** Không. Đây là giới hạn chờ để tránh test treo; SLO cần định nghĩa đại lượng, môi trường và phân phối dữ liệu.
+**4. Does `await().atMost(8s)` mean an 8-second production SLO?** No. It is a wait bound to prevent hanging tests; SLOs require defined metrics, environments, and sample distributions.
 
-**5. Vì sao `invoiceVisibleMs` thường lớn hơn thời gian handler thực sự?** Nó gồm service call, sau commit, scheduling, chờ tài nguyên và khoảng sai lệch do polling.
+**5. Why is `invoiceVisibleMs` typically larger than actual handler duration?** It includes the service call, post-commit delay, scheduling, resource waits, and polling quantization lag.
 
-**6. Vì sao không dùng correlation ID làm tag Micrometer?** Vì giá trị gần như duy nhất trên mỗi request gây high cardinality. Hãy dùng nó trong logs/traces, không trong tập nhãn metrics kích thước nhỏ.
+**6. Why avoid using correlation ID as a Micrometer tag?** Because near-unique values per request create high cardinality. Put it in logs/traces rather than low-cardinality metric tags.
 
-**7. `verify()` có cho biết production p95 latency không?** Không. Nó bảo vệ ranh giới phụ thuộc tĩnh, không đo request, transaction hay listener.
+**7. Does `verify()` tell you production p95 latency?** No. It guards static dependency boundaries without measuring requests, transactions, or listeners.
 
-**8. Khi hai commit cho thời gian test khác nhau, cần so sánh thế nào?** Kiểm soát cùng runner, warm/cold, context cache, dữ liệu, concurrency, số lần chạy và định nghĩa phép đo trước khi quy kết nguyên nhân.
+**8. When two commits yield different test durations, how should you compare them?** Control for runner, warm/cold state, context cache, data, concurrency, run count, and measurement definitions before attributing cause.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Phân biệt test chậm với production behavior chậm bằng cách định nghĩa và đo đúng pha.** Thời gian build, Spring context, Testcontainers và fixture **không phải** latency của một lời gọi production. `@ApplicationModuleTest` và `Scenario` hỗ trợ kiểm chứng module và event; `@RecordApplicationEvents` xác nhận publication, còn integration test với Awaitility có thể quan sát side effect sau commit — nhưng thời gian polling quan sát được **không phải** thời gian handler chính xác. Dùng `System.nanoTime()` cho elapsed, `Clock`/`Instant` cho thời điểm nghiệp vụ và Micrometer/tracing để phân tích phân phối latency production. Giữ `ApplicationModules.verify()` thành **architecture gate độc lập**, kết hợp contract/event/database/integration tests và một **performance gate riêng khi có yêu cầu được định nghĩa**. Chỉ tối ưu sau khi xác định **đúng bottleneck, đúng môi trường và đúng bằng chứng**.
+**Distinguish slow tests from slow production behavior by defining and measuring the right phases.** Build time, Spring context, Testcontainers, and fixtures **are not** production call latency. `@ApplicationModuleTest` and `Scenario` help verify modules and events; `@RecordApplicationEvents` confirms publication, while integration tests with Awaitility observe post-commit side effects—yet observed polling time **is not** exact handler duration. Use `System.nanoTime()` for elapsed intervals, `Clock`/`Instant` for business points in time, and Micrometer/tracing to analyze production latency distributions. Keep `ApplicationModules.verify()` as an **independent architecture gate**, paired with contract/event/database/integration tests and a **dedicated performance gate when defined requirements exist**. Optimize only after identifying **the right bottleneck, the right environment, and the right evidence**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

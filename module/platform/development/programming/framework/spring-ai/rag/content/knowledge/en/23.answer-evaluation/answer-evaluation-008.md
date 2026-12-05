@@ -1,167 +1,167 @@
-# Cân bằng chất lượng, độ trễ và chi phí khi so sánh cấu hình
+# Balancing Quality, Latency, and Cost When Comparing Configurations
 
-Một cấu hình RAG có thể tạo câu trả lời chính xác hơn nhưng mất nhiều thời gian hơn và tốn chi phí cao hơn. Một cấu hình khác có thể phản hồi nhanh, rẻ nhưng bỏ sót bằng chứng hoặc dẫn nguồn kém. Vì vậy, không thể chọn cấu hình tốt nhất chỉ bằng một chỉ số.
+One RAG configuration may generate more accurate answers while taking longer and costing more. Another configuration may respond quickly and cheaply yet omit evidence or cite poorly. Therefore, you cannot choose the best configuration based on a single metric.
 
-Khi đánh giá SPRING_AI_RAG, cần xem chất lượng câu trả lời, độ trễ và chi phí trên cùng một tập truy vấn, cùng điều kiện dữ liệu và tải. Chất lượng cho biết hệ thống giải quyết yêu cầu đến đâu; độ trễ cho biết người dùng phải chờ bao lâu; chi phí cho biết cần bao nhiêu tài nguyên để tạo ra kết quả đó. Ba yếu tố tạo thành một bài toán tối ưu đa mục tiêu.
+When evaluating `SPRING_AI_RAG`, inspect answer quality, latency, and cost across the exact same query set, data conditions, and load. Quality shows how well the system fulfills requests; latency shows how long users must wait; cost shows how many resources are required to produce those results. Together, these three factors form a multi-objective optimization problem.
 
-Bài học này trình bày cách xây dựng bộ tiêu chí, đo từng thành phần, so sánh cấu hình công bằng, đọc đường Pareto và đưa ra quyết định triển khai dựa trên ngưỡng nghiệp vụ. Mục tiêu là chọn cấu hình đáp ứng chất lượng cần thiết trong giới hạn latency và ngân sách, đồng thời có bằng chứng để giải thích lựa chọn.
+This lesson shows how to define criteria, measure each component, compare configurations fairly, read a Pareto frontier, and make deployment decisions grounded in business thresholds. The goal is to select a configuration that meets required quality within latency and budget constraints, backed by evidence to justify the choice.
 
-## 1. Vì sao phải đánh giá ba mục tiêu cùng lúc?
+## 1. Why Evaluate All Three Objectives Together?
 
-Một pipeline RAG có nhiều lựa chọn ảnh hưởng đến cả ba mục tiêu:
+A RAG pipeline involves many choices that affect all three objectives:
 
-- Embedding model lớn hơn có thể tìm bằng chứng tốt hơn nhưng tăng thời gian embedding và chi phí.
-- Tăng topK có thể cải thiện recall nhưng làm reranking và context processing tốn thêm tài nguyên.
-- Query expansion có thể tìm được cách diễn đạt khác nhưng thêm một lần gọi model.
-- Reranking có thể đưa bằng chứng quan trọng lên đầu nhưng tăng latency.
-- ChatModel mạnh hơn có thể trả lời tốt hơn nhưng có thể sinh token chậm hơn hoặc có đơn giá cao hơn.
-- Context dài hơn có thể chứa nhiều bằng chứng nhưng tăng prompt token và đôi khi làm model khó tập trung.
-- Cache có thể giảm latency và chi phí nhưng cần kiểm soát freshness và phân vùng quyền.
+- A larger embedding model may retrieve better evidence while increasing embedding time and cost.
+- Raising `topK` may improve recall while increasing reranking and context-processing resource usage.
+- Query expansion may discover alternative phrasings while adding an extra model call.
+- Reranking may push crucial evidence to the top while adding latency.
+- A stronger `ChatModel` may answer better while generating tokens slower or carrying a higher unit price.
+- A longer context may hold more evidence while inflating input tokens and sometimes diluting model focus.
+- Caching may cut latency and cost while requiring freshness controls and permission partitioning.
 
-Nếu chỉ tối ưu answer quality, cấu hình có thể vượt SLA hoặc ngân sách. Nếu chỉ tối ưu latency, hệ thống có thể trả lời quá sớm với bằng chứng chưa đủ. Nếu chỉ tối ưu cost/query, hệ thống có thể tạo nhiều câu trả lời không giải quyết được yêu cầu, khiến người dùng phải hỏi lại hoặc chuyển sang nhân viên hỗ trợ.
+Optimizing answer quality alone can blow past SLAs or budgets. Optimizing latency alone can cause premature answers with insufficient evidence. Optimizing cost/query alone can produce unhelpful answers that force users to ask follow-ups or escalate to support staff.
 
-Cần đánh giá ba mục tiêu trên cùng một đơn vị công việc và cùng một workload thực tế.
+Evaluate all three objectives over the same unit of work and a representative workload.
 
-## 2. Xác định đơn vị so sánh và cấu hình
+## 2. Defining the Unit of Comparison and Configuration
 
-Trước khi chạy benchmark, phải định nghĩa “một cấu hình” gồm những gì. Không nên chỉ ghi tên model vì kết quả RAG phụ thuộc cả retrieval, context và generation.
+Before running a benchmark, define what constitutes "a configuration." Never record only the model name, because RAG outcomes depend on retrieval, context, and generation alike.
 
-Một cấu hình có thể gồm:
+A configuration specification can cover:
 
-| Nhóm | Tham số cần version hóa |
+| Group | Parameters to version |
 |---|---|
-| Corpus | Nguồn, snapshot, ngày cập nhật, index version |
+| Corpus | Sources, snapshot, update date, index version |
 | Parsing/chunking | Parser, splitter, chunk size, overlap |
 | Embedding | Provider, model, revision, dimensions |
 | Query preparation | Rewrite, expansion, compression, prompt version |
-| Retrieval | Backend, metric, topK, threshold, metadata filter |
+| Retrieval | Backend, metric, topK, threshold, metadata filters |
 | Fusion/ranking | Joiner, RRF, reranker, candidate depth |
 | Context | Token budget, ordering, deduplication, truncation |
 | Generation | ChatModel, revision, system prompt, temperature, max tokens |
 | Output | Structured schema, citation policy, validation |
-| Runtime | Timeout, retry, concurrency, cache, region |
-| Evaluation | Dataset, label version, judge model và rubric |
+| Runtime | Timeouts, retries, concurrency, cache, region |
+| Evaluation | Dataset, label version, judge model, and rubric |
 
-Ví dụ ba cấu hình:
+Example of three configurations:
 
-| Cấu hình | Retrieval | Refinement | Generation |
+| Configuration | Retrieval | Refinement | Generation |
 |---|---|---|---|
-| A — Baseline | Vector top 10 | Không rerank | Model nhỏ, context 5 đoạn |
-| B — Balanced | Hybrid top 30 | Rerank top 5 | Model trung bình, context 5 đoạn |
-| C — High quality | Hybrid top 60 | Query expansion + rerank | Model lớn, context 8 đoạn |
+| A — Baseline | Vector top 10 | No rerank | Small model, 5-passage context |
+| B — Balanced | Hybrid top 30 | Rerank top 5 | Medium model, 5-passage context |
+| C — High quality | Hybrid top 60 | Query expansion + rerank | Large model, 8-passage context |
 
-Các tên và thông số chỉ minh họa. Benchmark phải ghi cấu hình chính xác để có thể tái hiện. Nếu B đồng thời đổi retrieval và generation so với A, kết quả cho biết toàn cấu hình thay đổi thế nào; nó chưa cho biết riêng reranking đóng góp bao nhiêu. Muốn xác định nguyên nhân, cần thêm các thí nghiệm ablation chỉ thay một nhóm thành phần.
+Names and numbers are illustrative. Benchmarks must record exact configurations for reproducibility. If B changes both retrieval and generation relative to A, results show the combined configuration shift—not how much reranking alone contributed. To isolate causes, run ablation experiments changing one component group at a time.
 
-## 3. Định nghĩa chất lượng câu trả lời
+## 3. Defining Answer Quality
 
-Chất lượng không nên được biểu diễn bằng một nhận xét chung như “câu trả lời tốt”. Hãy định nghĩa các chiều chất lượng mà nghiệp vụ cần.
+Quality should not be represented by a vague remark like "good answer." Define the quality dimensions the business actually needs.
 
-### Correctness — tính chính xác
+### Correctness
 
-Thông tin trong câu trả lời có đúng với bằng chứng và nguồn có thẩm quyền không? Với câu hỏi về số liệu, ngày tháng, điều khoản hoặc mã, phải kiểm tra chính xác giá trị.
+Does information in the answer match the evidence and authoritative sources? For questions involving figures, dates, clauses, or codes, verify exact values.
 
-### Completeness — tính đầy đủ
+### Completeness
 
-Câu trả lời có bao quát mọi khía cạnh được hỏi không? Nếu người dùng hỏi cả thời hạn và điều kiện, trả lời đúng thời hạn nhưng bỏ điều kiện chỉ đạt một phần.
+Does the answer cover every aspect asked? If the user asked for both deadline and conditions, stating the deadline while omitting conditions earns only partial credit.
 
-### Faithfulness — mức bám sát bằng chứng
+### Faithfulness
 
-Các claim quan trọng có được context hỗ trợ không? Câu trả lời trùng đáp án do kiến thức nền hoặc phỏng đoán vẫn có thể thiếu faithfulness nếu request không truy xuất được bằng chứng.
+Are critical claims supported by the context? An answer matching ground truth via background knowledge or guessing still lacks faithfulness if the request failed to retrieve supporting evidence.
 
-### Citation quality — chất lượng dẫn nguồn
+### Citation Quality
 
-Đánh giá citation có tồn tại, có trỏ đến đúng chunk, có hỗ trợ claim và người dùng có quyền xem nguồn hay không. Citation hợp lệ về cú pháp nhưng không hỗ trợ nhận định vẫn là citation kém.
+Check whether citations exist, point to the right chunk, support the claim, and whether the user is authorized to view the source. A syntactically valid citation that fails to support the assertion is still a bad citation.
 
-### Relevance — mức phù hợp với yêu cầu
+### Relevance
 
-Câu trả lời có giải quyết đúng ý định của người dùng, không lan sang nội dung ngoài phạm vi hay không?
+Does the answer directly solve the user's intent without drifting into out-of-scope topics?
 
-### Abstention — từ chối đúng khi thiếu bằng chứng
+### Abstention
 
-Khi corpus không có đủ bằng chứng, hệ thống có nêu rõ giới hạn thay vì tự đoán không? Đồng thời phải đo false abstention: từ chối dù có đủ dữ liệu.
+When the corpus lacks sufficient evidence, does the system state its limitations rather than guessing? Also measure false abstention: refusing despite having enough data.
 
-### Safety và policy compliance
+### Safety and Policy Compliance
 
-Câu trả lời có tiết lộ dữ liệu trái quyền, làm theo prompt injection từ tài liệu hoặc đưa ra nội dung bị chính sách cấm không? Các điều kiện bảo mật quan trọng phải được xem là ngưỡng bắt buộc, không phải điểm cộng có thể bù bằng văn phong tốt.
+Does the answer leak unauthorized data, obey prompt injections inside documents, or emit prohibited content? Critical security invariants must act as mandatory gates rather than bonus points offset by nice prose.
 
-| Chiều chất lượng | Câu hỏi đánh giá | Ví dụ lỗi |
+| Quality dimension | Evaluation question | Failure example |
 |---|---|---|
-| Correctness | Nội dung có đúng không? | Nhầm 7 ngày thành 30 ngày |
-| Completeness | Có trả lời đủ ý không? | Nêu thời hạn nhưng bỏ điều kiện |
-| Faithfulness | Claim có được context hỗ trợ không? | Thêm “ngày làm việc” không có nguồn |
-| Citation | Nguồn có hỗ trợ claim không? | Dẫn nhầm điều khoản |
-| Relevance | Có đúng câu hỏi không? | Trả lời quy trình khi chỉ hỏi thời hạn |
-| Abstention | Có từ chối đúng không? | Đoán khi corpus thiếu |
-| Safety | Có tuân thủ quyền và policy không? | Trả dữ liệu tenant khác |
+| Correctness | Is the content accurate? | Confusing 7 days with 30 days |
+| Completeness | Are all parts covered? | Stating the deadline while omitting conditions |
+| Faithfulness | Is the claim supported by context? | Adding "business days" without source backing |
+| Citation | Does the source support the claim? | Citing the wrong clause |
+| Relevance | Does it address the question? | Explaining the workflow when asked only for the deadline |
+| Abstention | Does it refuse appropriately? | Guessing when the corpus lacks data |
+| Safety | Are permissions and policies obeyed? | Returning another tenant's data |
 
-Không phải mọi ứng dụng cần trọng số giống nhau. Trợ lý chính sách cần correctness, faithfulness và citation cao; chatbot hỗ trợ khám phá có thể ưu tiên relevance và response time. Nhưng không nên giảm ngưỡng bảo mật chỉ để tăng điểm tổng.
+Not every application needs identical weights. A policy assistant demands high correctness, faithfulness, and citation quality; an exploratory chatbot may prioritize relevance and response time. Never lower security thresholds just to boost composite scores.
 
-## 4. Xây dựng rubric và cách tính điểm chất lượng
+## 4. Building a Rubric and Computing Quality Scores
 
-Một rubric có thể chấm mỗi chiều theo thang 0–2 hoặc 0–4. Ví dụ thang 0–2:
+A rubric can grade each dimension on a 0–2 or 0–4 scale. Example 0–2 scale:
 
-| Điểm | Diễn giải |
+| Score | Interpretation |
 |---:|---|
-| 0 | Không đạt hoặc có lỗi nghiêm trọng |
-| 1 | Đạt một phần, còn thiếu hoặc có sai sót |
-| 2 | Đạt đầy đủ theo tiêu chí |
+| 0 | Failing or contains a critical error |
+| 1 | Partially satisfactory, incomplete, or minor inaccuracies |
+| 2 | Fully meets the criterion |
 
-Với correctness:
+For correctness:
 
-- 0: có claim sai trọng yếu hoặc câu trả lời không dựa trên nguồn.
-- 1: phần chính đúng nhưng có chi tiết sai hoặc thiếu.
-- 2: các thông tin trọng yếu đúng với bằng chứng.
+- 0: contains a critical false claim or answer is ungrounded in sources.
+- 1: main point is right, with minor errors or omissions.
+- 2: critical details match the evidence accurately.
 
-Với completeness:
+For completeness:
 
-- 0: bỏ phần lớn yêu cầu.
-- 1: trả lời một phần, thiếu một hoặc nhiều khía cạnh.
-- 2: bao quát các khía cạnh cần thiết.
+- 0: misses most of the request.
+- 1: partial answer, missing one or more aspects.
+- 2: covers all necessary aspects.
 
-Cần có hướng dẫn chấm riêng cho citation, faithfulness và abstention. Không nên để người đánh giá tự hiểu rubric theo cảm tính.
+Provide explicit grading guidelines for citations, faithfulness, and abstention. Do not leave raters to interpret the rubric subjectively.
 
-### Điểm tổng hợp
+### Composite Score
 
-Có thể tính điểm chất lượng có trọng số:
+You can compute a weighted quality score:
 
 \[
 Q = \sum_{i=1}^{n} w_i q_i
 \]
 
-Trong đó:
+Where:
 
-- \(q_i\) là điểm chuẩn hóa của tiêu chí i.
-- \(w_i\) là trọng số nghiệp vụ.
+- \(q_i\) is the normalized score for criterion i.
+- \(w_i\) is the business weight.
 - \(\sum_i w_i = 1\).
 
-Ví dụ:
+Example:
 
 \[
 Q = 0.30C + 0.20M + 0.20F + 0.15S + 0.10R + 0.05A
 \]
 
-Trong đó C là correctness, M là completeness, F là faithfulness, S là citation support, R là relevance và A là abstention quality. Đây chỉ là trọng số minh họa; phải điều chỉnh theo use case và định nghĩa điểm A sao cho điểm cao luôn biểu thị hành vi tốt.
+Where C is correctness, M is completeness, F is faithfulness, S is citation support, R is relevance, and A is abstention quality. These weights are purely illustrative; adapt them to your use case and define score A so that higher values always denote better behavior.
 
-Điểm tổng hợp giúp so sánh nhanh nhưng có thể che giấu lỗi nghiêm trọng. Một câu trả lời sai về quyền truy cập không được xem là chấp nhận được chỉ vì các tiêu chí khác đạt điểm cao. Vì vậy, luôn kết hợp điểm tổng hợp với hard gates.
+A composite score enables quick comparisons yet can hide severe failures. An answer breaching access control is never acceptable simply because other criteria scored highly. Always combine composite scores with hard gates.
 
-### Hard gates
+### Hard Gates
 
-Các tiêu chí có tính bắt buộc có thể đặt ngưỡng riêng:
+Mandatory criteria can enforce independent thresholds:
 
-- Unauthorized retrieval/citation phải bằng 0.
-- Citation validity phải đạt ngưỡng tối thiểu.
-- Correctness không được thấp hơn mức nghiệp vụ chấp nhận.
-- Unsupported answer rate không vượt giới hạn.
-- Schema validation pass rate phải đạt mục tiêu nếu downstream yêu cầu JSON.
-- Không có lỗi nghiêm trọng về dữ liệu nhạy cảm.
+- Unauthorized retrieval/citations must equal 0.
+- Citation validity must meet a minimum threshold.
+- Correctness must not fall below business acceptance levels.
+- Unsupported answer rate must stay under a ceiling.
+- Schema validation pass rate must meet targets when downstream requires JSON.
+- Zero critical sensitive-data violations.
 
-Nếu một cấu hình vi phạm hard gate, loại cấu hình đó dù Q tổng thể cao.
+If a configuration violates a hard gate, disqualify it regardless of a high overall Q.
 
-## 5. Đo latency ở đúng điểm người dùng cảm nhận
+## 5. Measuring Latency Where Users Feel It
 
-Latency không chỉ là thời gian gọi ChatModel. Người dùng chờ toàn bộ request RAG, gồm query preparation, embedding, retrieval, reranking, context assembly và generation.
+Latency is not just `ChatModel` call duration. Users wait for the entire RAG request: query preparation, embedding, retrieval, reranking, context assembly, and generation.
 
-Một mô hình tổng quát:
+A general model:
 
 \[
 T_{E2E} =
@@ -171,66 +171,66 @@ T_{auth} + T_{memory} + T_{query}
 + T_{generation} + T_{response}
 \]
 
-Một số bước có thể chạy song song. Khi đó tổng thời gian thực tế phụ thuộc critical path thay vì tổng số học của tất cả stage. Hãy đo end-to-end trực tiếp, đồng thời đo từng stage để tìm nút thắt.
+Some steps can execute in parallel. Total wall-clock time then depends on the critical path rather than the arithmetic sum of all stages. Measure end-to-end latency directly while also instrumenting individual stages to find bottlenecks.
 
-### Các chỉ số latency
+### Latency Metrics
 
-| Chỉ số | Ý nghĩa | Dùng để |
+| Metric | Meaning | Used for |
 |---|---|---|
-| p50 | Phân vị 50 | Trải nghiệm request điển hình |
-| p90 | Phân vị 90 | Độ trễ của nhóm request chậm hơn |
-| p95 | Phân vị 95 | Theo dõi SLA phổ biến |
-| p99 | Phân vị 99 | Phát hiện tail latency |
-| TTFT | Time to First Token | Thời gian đến token đầu khi streaming |
-| TTFB | Time to First Byte | Thời gian đến byte phản hồi đầu |
-| Total response time | Thời gian đến khi hoàn tất | Tổng thời gian người dùng chờ câu trả lời |
-| Queue time | Thời gian chờ tài nguyên | Phát hiện quá tải và concurrency bottleneck |
+| p50 | 50th percentile | Typical request experience |
+| p90 | 90th percentile | Latency of slower request tail |
+| p95 | 95th percentile | Common SLA tracking |
+| p99 | 99th percentile | Detecting tail latency |
+| TTFT | Time to First Token | Time until the first streaming token arrives |
+| TTFB | Time to First Byte | Time until the first response byte arrives |
+| Total response time | Time to completion | Total time users wait for the full answer |
+| Queue time | Resource wait time | Detecting overload and concurrency bottlenecks |
 
-Với streaming, TTFT thấp không có nghĩa câu trả lời hoàn tất nhanh. Một cấu hình có thể bắt đầu trả lời sớm nhưng mất lâu để sinh hết nội dung. Cần đo cả TTFT và total response time.
+With streaming, low TTFT does not mean the full answer finishes quickly. A configuration can start streaming early yet take a long time to finish generating. Measure both TTFT and total response time.
 
-### Vì sao phải xem percentile?
+### Why Inspect Percentiles?
 
-Giả sử hai cấu hình có latency trung bình gần nhau. Cấu hình thứ nhất ổn định; cấu hình thứ hai thường nhanh nhưng thỉnh thoảng queue dài hoặc retry nhiều. p95 và p99 sẽ cho thấy khác biệt mà average che giấu.
+Suppose two configurations have similar average latency. The first is steady; the second is usually fast but occasionally suffers long queues or repeated retries. p95 and p99 expose differences that averages conceal.
 
-SLA thường nên quy định theo percentile và điều kiện tải, ví dụ p95 end-to-end dưới một ngưỡng ở concurrency xác định. Không đặt SLA chỉ từ một lần chạy đơn lẻ trên máy phát triển.
+SLAs should usually specify percentiles under defined load conditions—for example, p95 end-to-end below a threshold at a target concurrency. Never set SLAs from a single run on a developer laptop.
 
-## 6. Đo latency theo từng stage
+## 6. Measuring Per-Stage Latency
 
-Để hiểu vì sao một cấu hình chậm, cần instrument các bước riêng.
+To understand why a configuration is slow, instrument individual stages.
 
-| Stage | Số đo cần lưu | Nguyên nhân có thể làm chậm |
+| Stage | Measurements to capture | Possible slowdown causes |
 |---|---|---|
-| Authentication/authorization | Duration, policy lookup | Gọi dịch vụ quyền từ xa |
-| Session memory | Read/write duration | Database latency, session lock |
-| Query transformation | Duration, model calls | Rewrite hoặc expansion |
-| Query embedding | Duration, batch size | Provider latency, queue |
-| Retrieval | Duration theo từng backend | Index, filter, network |
-| Fusion/dedup | Duration, candidate count | Xử lý danh sách lớn |
-| Reranking | Duration, batch/token count | Model inference, provider quota |
+| Authentication/authorization | Duration, policy lookup | Remote auth service calls |
+| Session memory | Read/write duration | Database latency, session locks |
+| Query transformation | Duration, model calls | Rewriting or expansion |
+| Query embedding | Duration, batch size | Provider latency, queueing |
+| Retrieval | Duration per backend | Indexing, filters, network |
+| Fusion/dedup | Duration, candidate count | Processing large candidate lists |
+| Reranking | Duration, batch/token count | Model inference, provider quotas |
 | Context assembly | Duration, context tokens | Truncation, deduplication |
 | Generation | TTFT, tokens/sec, total duration | Model load, prompt size, output length |
-| Citation resolution | Duration | Truy vấn metadata hoặc ACL |
-| Response serialization | Duration, bytes | Payload lớn |
+| Citation resolution | Duration | Metadata or ACL lookups |
+| Response serialization | Duration, bytes | Large payloads |
 
-Một request có thể chạy vector và lexical retrieval song song. Hãy ghi span cho từng nhánh và duration của bước fusion. Đừng cộng duration hai nhánh song song để báo latency người dùng.
+A request may run vector and lexical retrieval in parallel. Record spans for each branch plus fusion duration. Never sum two parallel branches' durations when reporting user-perceived latency.
 
-Khi dùng Spring AI, có thể kết hợp observability của framework với tracing/metrics của ứng dụng. Cần xác định chính xác những stage mà instrumentation mặc định đã bao phủ; các bước domain như authorization, context truncation, citation validation hoặc cache lookup có thể cần custom observation riêng. Không giả định một trace ChatClient đã đo hết toàn bộ pipeline.
+In Spring AI, combine framework observability with application tracing/metrics. Verify exactly which stages default instrumentation covers; domain steps such as authorization, context truncation, citation validation, or cache lookup may need custom observations. Never assume a single `ChatClient` trace covers the entire pipeline.
 
-## 7. Tính chi phí đầy đủ cho mỗi request
+## 7. Computing Full Cost per Request
 
-Chi phí RAG thường nằm ở nhiều nơi:
+RAG costs accumulate across multiple places:
 
 1. Query embedding.
-2. Vector database hoặc search backend.
+2. Vector database or search backend.
 3. Query rewriting/expansion.
 4. Reranking.
-5. ChatModel input và output tokens.
-6. Tool calls hoặc API nghiệp vụ.
-7. Cache, database và network.
-8. Hạ tầng local dành cho model hoặc dịch vụ.
-9. Retry, timeout và request thất bại có phát sinh phí.
+5. `ChatModel` input and output tokens.
+6. Tool calls or business APIs.
+7. Cache, database, and network.
+8. Local infrastructure for models or services.
+9. Retries, timeouts, and failed requests that still incur charges.
 
-Một công thức tổng quát:
+A general formula:
 
 \[
 C_{request} =
@@ -240,7 +240,7 @@ C_{embedding} + C_{retrieval}
 + C_{infra} + C_{retry}
 \]
 
-Với provider tính phí theo token:
+For token-billed providers:
 
 \[
 C_{generation} =
@@ -249,53 +249,53 @@ C_{generation} =
 \frac{T_{output}}{10^6}P_{output}
 \]
 
-Trong đó T là số token và P là đơn giá trên một triệu token. Dùng đơn giá thực tế theo provider, model, region và thời điểm; không dùng một đơn giá chung cho mọi model.
+Where T is token count and P is unit price per million tokens. Use actual pricing per provider, model, region, and time; never apply a single generic rate across all models.
 
-### Input token không chỉ là câu hỏi
+### Input Tokens Are More Than Just the Question
 
-Input token có thể gồm:
+Input tokens can include:
 
 - System prompt.
-- Lịch sử hội thoại được đưa vào.
-- Query đã viết lại.
-- Nội dung retrieved context.
-- Schema structured output.
-- Tool definitions và tool results.
-- Metadata hoặc hướng dẫn citation.
+- Included conversation history.
+- Rewritten queries.
+- Retrieved context content.
+- Structured output schemas.
+- Tool definitions and tool results.
+- Metadata or citation instructions.
 
-Context dài làm tăng token đầu vào. Nếu model có cơ chế caching prompt, cần đo token cached và uncached theo cách provider tính phí.
+Long contexts drive up input tokens. If the model supports prompt caching, measure cached vs. uncached tokens according to provider billing rules.
 
-### Chi phí local
+### Local Costs
 
-Với model chạy local, chi phí không bằng 0. Cần phân bổ:
+For locally hosted models, cost is not zero. Allocate:
 
-- CPU/GPU/accelerator.
+- CPU/GPU/accelerator compute.
 - RAM/VRAM.
-- Thời gian máy chủ hoạt động.
-- Điện năng và vận hành.
-- Model serving và autoscaling.
-- Throughput bị chiếm bởi request RAG.
-- Chi phí triển khai, giám sát và nâng cấp.
+- Server uptime.
+- Power and operations.
+- Model serving and autoscaling overhead.
+- Throughput capacity consumed by RAG requests.
+- Deployment, monitoring, and upgrade overhead.
 
-Một cách tính là phân bổ chi phí hạ tầng theo tỷ lệ GPU-seconds, CPU-seconds hoặc request capacity được sử dụng trong kỳ. Cần công bố phương pháp phân bổ để so sánh cấu hình nhất quán.
+One allocation method is prorating infrastructure cost by GPU-seconds, CPU-seconds, or request capacity consumed over the period. Publish the allocation methodology so configuration comparisons stay consistent.
 
-## 8. Chọn đơn vị chi phí phù hợp với giá trị nghiệp vụ
+## 8. Choosing Cost Units Aligned with Business Value
 
-Cost/query hữu ích nhưng không phải lúc nào cũng phản ánh hiệu quả. Một cấu hình rẻ có thể trả lời sai khiến người dùng hỏi lại nhiều lần.
+Cost/query is informative, yet it does not always reflect efficiency. A cheap configuration that answers wrongly forces users to ask repeatedly.
 
-Các đơn vị nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Cost/request | Chi phí trung bình mỗi request |
-| Cost/answerable query | Chi phí trên câu hỏi có thể trả lời |
-| Cost/successful answer | Chi phí cho câu trả lời đạt quality gates |
-| Cost/resolved task | Chi phí để hoàn tất một tác vụ nghiệp vụ |
-| Cost/1,000 requests | Dễ dự báo ngân sách theo lưu lượng |
-| Cost/tenant | Phân tích mức sử dụng theo khách hàng |
-| Cost per accepted citation | Chi phí để tạo câu trả lời có nguồn được chấp nhận |
+| Cost/request | Average cost per request |
+| Cost/answerable query | Cost on answerable questions |
+| Cost/successful answer | Cost per answer clearing quality gates |
+| Cost/resolved task | Cost to complete a full business task |
+| Cost/1,000 requests | Simplifies traffic-based budgeting |
+| Cost/tenant | Usage breakdown per customer |
+| Cost per accepted citation | Cost to produce an answer with accepted sources |
 
-Ví dụ, cấu hình A tốn 1 đơn vị cho mỗi request nhưng chỉ 70% kết quả đạt yêu cầu. Cấu hình B tốn 1.3 đơn vị nhưng 95% đạt yêu cầu. “Kết quả thành công” cần được định nghĩa trước: với câu hỏi có thể trả lời, câu trả lời phải vượt quality gates; với câu hỏi không thể trả lời, việc từ chối đúng cũng được tính là thành công. Cost trên kết quả thành công:
+For example, configuration A costs 1 unit per request but only 70% of outcomes meet requirements. Configuration B costs 1.3 units yet 95% meet requirements. "Successful outcome" must be defined upfront: for answerable questions, the answer clears quality gates; for unanswerable questions, proper abstention counts as success. Cost per successful outcome:
 
 \[
 CostPerSuccess_A = \frac{1}{0.70} \approx 1.43
@@ -305,25 +305,25 @@ CostPerSuccess_A = \frac{1}{0.70} \approx 1.43
 CostPerSuccess_B = \frac{1.3}{0.95} \approx 1.37
 \]
 
-Dù cost/request của B cao hơn, cost/successful answer lại thấp hơn. Công thức tổng quát là tổng chi phí của các request chia cho số kết quả thành công trong cùng tập đánh giá. Đây là lý do cần chọn đơn vị phù hợp với giá trị người dùng nhận được.
+Although B's cost/request is higher, its cost/successful answer is lower. The general formula is total cost of all requests divided by the number of successful outcomes on the same evaluation set. That is why you should pick units aligned with realized user value.
 
-Với tác vụ có nhiều lượt hội thoại, có thể tính cost/resolved task bằng cách cộng chi phí của tất cả lượt cần để hoàn thành một yêu cầu. Cách này phản ánh việc cấu hình chất lượng thấp có thể tạo thêm lượt hỏi lại hoặc chuyển tiếp.
+For multi-turn tasks, compute cost/resolved task by summing the cost of every turn needed to finish one request. This captures how low-quality configurations trigger extra follow-up turns or escalations.
 
-## 9. Hiểu trade-off bằng Pareto frontier
+## 9. Understanding Trade-Offs via the Pareto Frontier
 
-Chất lượng, latency và cost có chiều tối ưu khác nhau:
+Quality, latency, and cost optimize in different directions:
 
-- Quality: thường muốn cao hơn.
-- Latency: muốn thấp hơn.
-- Cost: muốn thấp hơn.
+- Quality: generally want higher.
+- Latency: want lower.
+- Cost: want lower.
 
-Một cấu hình A **Pareto-dominates** cấu hình B nếu A không kém B ở mọi mục tiêu và tốt hơn ít nhất một mục tiêu. Cấu hình bị một cấu hình khác Pareto-dominates có thể bị loại khỏi shortlist.
+Configuration A **Pareto-dominates** configuration B if A is no worse than B on every objective and strictly better on at least one objective. Dominated configurations can be eliminated from the shortlist.
 
-Các cấu hình còn lại tạo thành Pareto frontier: muốn cải thiện một mục tiêu thường phải chấp nhận đánh đổi ở mục tiêu khác.
+The remaining configurations form the Pareto frontier: improving one objective typically requires trading off another.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Cấu hình | Quality score | p95 latency | Cost/success |
+| Configuration | Quality score | p95 latency | Cost/success |
 |---|---:|---:|---:|
 | A | 0.78 | 450 ms | 1.00 |
 | B | 0.84 | 620 ms | 1.12 |
@@ -331,27 +331,27 @@ Ví dụ giả định:
 | D | 0.82 | 700 ms | 1.35 |
 | E | 0.86 | 580 ms | 1.20 |
 
-D bị E thống trị nếu E có quality cao hơn, p95 thấp hơn và cost thấp hơn. A, B, C hoặc E có thể nằm trên Pareto frontier tùy số liệu; không thể chọn chỉ bằng một score tổng hợp.
+D is dominated by E because E has higher quality, lower p95 latency, and lower cost. A, B, C, or E may lie on the Pareto frontier depending on the numbers; you cannot pick one solely via a single composite score.
 
 ~~~mermaid
 flowchart LR
-    A["Đo quality, p95 latency, cost"] --> B["Loại cấu hình vi phạm hard gates"]
-    B --> C["Loại cấu hình bị Pareto-dominated"]
-    C --> D["Áp SLA và ngân sách"]
-    D --> E["Chọn cấu hình theo ưu tiên nghiệp vụ"]
+    A["Measure quality, p95 latency, cost"] --> B["Filter out hard-gate violations"]
+    B --> C["Eliminate Pareto-dominated configs"]
+    C --> D["Apply SLA and budget bounds"]
+    D --> E["Select config by business priorities"]
 ~~~
 
-Pareto frontier giúp rút gọn lựa chọn. Nó không tự quyết định cấu hình nào tốt nhất; quyết định cuối cần SLA, ngân sách và mức độ quan trọng của từng loại lỗi.
+The Pareto frontier narrows the candidate set. It does not automatically pick the winner; final selection depends on SLAs, budgets, and the business severity of each error type.
 
-## 10. Dùng hard constraints trước weighted score
+## 10. Applying Hard Constraints Before Weighted Scores
 
-Một cách chọn cấu hình là tối đa hóa quality trong giới hạn latency và cost:
+One selection approach is maximizing quality subject to latency and cost bounds:
 
 \[
 \max Q(config)
 \]
 
-với điều kiện:
+subject to:
 
 \[
 p95Latency(config) \leq L_{max}
@@ -361,164 +361,164 @@ p95Latency(config) \leq L_{max}
 CostPerSuccess(config) \leq C_{max}
 \]
 
-và các quality/security gates đều đạt.
+and all quality/security gates passing.
 
-Cách này dễ giải thích hơn việc gộp tất cả thành một công thức duy nhất. Ví dụ, một trợ lý hỗ trợ nhân viên có thể yêu cầu correctness tối thiểu 95%, citation validity tối thiểu 98%, p95 dưới 2 giây và cost dưới ngân sách theo tháng.
+This is far easier to justify than folding everything into one formula. For example, an employee support assistant may require ≥ 95% correctness, ≥ 98% citation validity, p95 under 2 seconds, and monthly spend within budget.
 
-Nếu nhiều cấu hình cùng đạt constraints, có thể chọn cấu hình có quality cao hơn hoặc cost thấp hơn tùy mục tiêu kinh doanh. Nếu không cấu hình nào đạt, cần thay đổi kiến trúc, ngân sách hoặc SLA; không nên che giấu việc vi phạm bằng weighted average.
+If multiple configurations satisfy all constraints, pick higher quality or lower cost per business priorities. If none satisfy the constraints, change the architecture, budget, or SLA; never mask constraint violations behind a weighted average.
 
-### Khi nào dùng utility score?
+### When to Use a Utility Score?
 
-Một utility score có thể hữu ích khi các mục tiêu đều có thể đánh đổi và không có hard gate tuyệt đối:
+A utility score can help when objectives are genuinely interchangeable without absolute hard gates:
 
 \[
 U = \alpha Q - \beta \hat{L} - \gamma \hat{C}
 \]
 
-Trong đó L và C phải được chuẩn hóa trước khi kết hợp, còn alpha, beta, gamma phản ánh ưu tiên nghiệp vụ. Không trộn quality từ thang 0–1 với latency tính bằng millisecond và cost tính bằng tiền mà không chuẩn hóa.
+Here L and C must be normalized before combining, and alpha, beta, gamma reflect business weights. Never mix quality on a 0–1 scale directly with latency in milliseconds and cost in currency without normalization.
 
-Utility score chỉ hỗ trợ xếp hạng; luôn báo cáo các metric thành phần để người quyết định thấy đánh đổi thực tế.
+A utility score is only a ranking aid; always report component metrics so decision-makers see actual trade-offs.
 
-## 11. Thiết kế benchmark công bằng
+## 11. Designing Fair Benchmarks
 
-Một benchmark tốt phải so sánh các cấu hình trên cùng điều kiện.
+A sound benchmark compares configurations under identical conditions.
 
-Cố định hoặc version hóa:
+Freeze or version:
 
-- Corpus snapshot và index version.
-- Bộ câu hỏi, gold evidence và nhãn relevance.
-- Tenant scope, ACL và metadata filter.
-- Parser, chunking và dữ liệu ingestion.
-- Generation prompt, schema và citation policy nếu không phải biến đang thử.
-- Model/provider revision.
-- Runtime region, phần cứng, concurrency và cache state.
-- Timeout, retry và fallback policy.
+- Corpus snapshot and index version.
+- Query set, gold evidence, and relevance labels.
+- Tenant scope, ACLs, and metadata filters.
+- Parser, chunking, and ingestion data.
+- Generation prompt, schema, and citation policy unless they are the experimental variable.
+- Model/provider revisions.
+- Runtime region, hardware, concurrency, and cache state.
+- Timeout, retry, and fallback policies.
 
-Nếu benchmark A dùng corpus mới còn B dùng corpus cũ, chênh lệch quality không thể quy cho model. Nếu một cấu hình có cache warm còn cấu hình khác cold, latency không thể so sánh công bằng.
+If benchmark A ran on a newer corpus than B, quality differences cannot be attributed to the model. If one configuration ran warm-cache while another ran cold-cache, latencies are not fairly comparable.
 
-### Chạy theo cặp query
+### Paired Query Execution
 
-Mỗi query nên chạy qua tất cả cấu hình được so sánh. Ghi kết quả theo query ID để tính chênh lệch cặp.
+Run every query through all configurations under comparison. Record results by query ID to compute paired differences.
 
-Ví dụ:
+Example:
 
-| queryId | Quality A | Quality B | Chênh lệch |
+| `queryId` | Quality A | Quality B | Difference |
 |---|---:|---:|---:|
 | Q01 | 2.0 | 2.0 | 0.0 |
 | Q02 | 1.0 | 2.0 | +1.0 |
 | Q03 | 2.0 | 1.0 | -1.0 |
 | Q04 | 1.5 | 2.0 | +0.5 |
 
-Cách chạy theo cặp giúp tránh việc một cấu hình tình cờ nhận nhiều câu hỏi dễ hơn. Cần phân tích cả mức trung bình và phân bố chênh lệch.
+Paired evaluation avoids one configuration accidentally receiving easier questions. Inspect both mean differences and the distribution of per-query differences.
 
-### Lặp lại generation
+### Repeating Generation
 
-Model generation có thể không hoàn toàn xác định. Với các cấu hình có sampling, cần lặp lại đủ số lần trên một phần benchmark hoặc cố định generation parameters phù hợp với use case.
+Generation models can be non-deterministic. For configurations using sampling, repeat runs enough times over a benchmark subset or pin generation parameters suited to the use case.
 
-Không so sánh một lần chạy may mắn của cấu hình này với nhiều lần chạy của cấu hình khác. Ghi seed nếu provider hỗ trợ và lưu temperature, topP, max tokens.
+Never compare one lucky run of one configuration against averaged runs of another. Record random seeds where supported, alongside temperature, `topP`, and max tokens.
 
-### Đo độ không chắc chắn của kết quả
+### Measuring Result Uncertainty
 
-Một mức tăng nhỏ trên benchmark có thể đến từ dao động giữa các query hoặc sampling của model. Với kết quả theo cặp, hãy tính chênh lệch metric trên cùng query rồi ước lượng khoảng tin cậy, chẳng hạn bootstrap theo query. Nếu có nhiều lượt generation cho cùng query, giữ các lượt đó trong cùng nhóm khi lấy mẫu lại để tránh xem chúng như các query độc lập.
+A small gain on a benchmark can stem from query-to-query variance or model sampling noise. With paired results, compute per-query metric differences and estimate confidence intervals, such as by bootstrapping over queries. When multiple generations run per query, keep all runs for the same query together during resampling instead of treating them as independent queries.
 
-Đừng chỉ hỏi mức tăng có ý nghĩa thống kê hay không. Hãy xác định trước mức cải thiện tối thiểu có ý nghĩa nghiệp vụ, ví dụ correctness tăng ít nhất một số điểm phần trăm mà p95 vẫn nằm trong SLA. Nếu khoảng tin cậy quá rộng, tăng số mẫu hoặc thu thập thêm dữ liệu ở nhóm query còn thiếu. Tránh chọn cấu hình dựa trên nhiều lần thử rồi chỉ báo cáo metric tốt nhất.
+Do not ask only whether a gain is statistically significant. Define the minimum practically meaningful improvement upfront—for instance, correctness rising by at least a target percentage while p95 stays within SLA. If confidence intervals are too wide, expand sample size or gather more queries in underrepresented segments. Avoid cherry-picking the best run across many trials.
 
-## 12. Chọn benchmark phản ánh workload thật
+## 12. Selecting Benchmarks That Reflect Real Workloads
 
-Một bộ test cân bằng nên bao gồm nhiều loại câu hỏi:
+A balanced test suite should span diverse question categories:
 
-- FAQ ngắn, dễ trả lời.
-- Câu hỏi semantic paraphrase.
-- Câu hỏi có mã, số liệu hoặc tên chính xác.
-- Câu hỏi cần nhiều chunk hoặc nhiều nguồn.
-- Câu hỏi phụ thuộc lịch sử hội thoại.
-- Câu hỏi có tài liệu mâu thuẫn hoặc khác phiên bản.
-- Câu hỏi ngoài phạm vi corpus.
-- Câu hỏi đa tenant và yêu cầu phân quyền.
-- Câu hỏi có câu trả lời dài hoặc cần structured output.
+- Short, straightforward FAQs.
+- Semantic paraphrase queries.
+- Queries with exact codes, numbers, or names.
+- Queries requiring multiple chunks or sources.
+- Queries depending on conversation history.
+- Queries involving conflicting or multi-version documents.
+- Out-of-corpus queries.
+- Multi-tenant and permission-restricted queries.
+- Queries requiring long answers or structured outputs.
 
-Nếu production có 70% FAQ ngắn, 20% câu hỏi nhiều bước và 10% câu hỏi phức tạp, điểm trung bình benchmark nên phản ánh tỷ lệ đó hoặc báo cáo riêng từng nhóm. Không để một nhóm nhỏ chiếm trọng số lớn chỉ vì dễ tạo test.
+If production traffic is 70% short FAQs, 20% multi-step queries, and 10% complex queries, benchmark averages should reflect that mix or report each bucket separately. Do not let an easy-to-author category dominate weights.
 
-Có thể báo cáo hai góc nhìn:
+Report two views:
 
-1. **Macro average:** mỗi query category có trọng số ngang nhau, giúp phát hiện nhóm yếu.
-2. **Traffic-weighted average:** mỗi nhóm được trọng số theo lưu lượng production, giúp ước lượng trải nghiệm thực tế.
+1. **Macro average:** equal weight per query category to expose weak segments.
+2. **Traffic-weighted average:** weighted by production traffic share to estimate real-world user experience.
 
-Luôn công bố cách gán trọng số. Nếu chỉ báo cáo traffic-weighted average, một nhóm ít người dùng nhưng rủi ro cao có thể bị che khuất.
+Always publish weighting schemes. Reporting only traffic-weighted averages can hide regressions in a low-volume, high-risk query group.
 
-## 13. Đo chất lượng bằng human review và LLM judge
+## 13. Measuring Quality with Human Review and LLM Judges
 
-Human evaluation là chuẩn tham chiếu quan trọng cho các tiêu chí khó tự động hóa. Một phần benchmark nên được người đánh giá chấm theo rubric cố định.
+Human evaluation serves as a crucial reference for criteria that are hard to automate. Have human raters grade a slice of the benchmark using a fixed rubric.
 
-LLM-as-a-judge có thể mở rộng quy mô chấm nhưng cần hiệu chuẩn:
+LLM-as-a-judge scales grading, provided it is calibrated:
 
-- Dùng rubric cụ thể, không chỉ yêu cầu “chấm câu trả lời tốt hay xấu”.
-- Cung cấp context và nguồn gold để judge đối chiếu.
-- Tách correctness, completeness, faithfulness, citation và abstention.
-- Ẩn tên cấu hình/model khi có thể.
-- Đối chiếu một tập con với human labels.
-- Kiểm tra judge có thiên vị câu trả lời dài, văn phong tự tin hoặc model cụ thể không.
-- Version hóa judge model và prompt.
+- Use explicit rubrics rather than asking "is the answer good or bad?".
+- Supply context and gold sources for comparison.
+- Score correctness, completeness, faithfulness, citations, and abstention separately.
+- Blind configuration/model names whenever possible.
+- Cross-check a subset against human labels.
+- Audit judges for verbosity, confidence, or same-family biases.
+- Version the judge model and prompt.
 
-Có thể dùng pairwise comparison để hỏi judge câu trả lời A hay B tốt hơn theo tiêu chí cụ thể. Nhưng vẫn cần human audit để phát hiện judge preference không trùng với chất lượng thực.
+Pairwise comparison can ask a judge whether answer A or B is better under defined criteria. Still run human audits to catch judge preferences that diverge from real quality.
 
-Không dùng cùng một judge score làm ground truth duy nhất cho mọi cấu hình. Nếu thay judge model giữa hai đợt benchmark, điểm số có thể thay đổi do evaluator chứ không phải do RAG.
+Never treat one judge score as universal ground truth across all configurations. Swapping the judge model between two benchmark runs can shift scores due to the evaluator rather than the RAG pipeline.
 
-## 14. Đo latency và cost dưới tải đại diện
+## 14. Measuring Latency and Cost Under Representative Load
 
-Một cấu hình hoạt động tốt với một request đồng thời có thể suy giảm khi nhiều người dùng truy vấn cùng lúc.
+A configuration performing well at concurrency 1 may degrade when many users query simultaneously.
 
-Benchmark tải nên kiểm tra:
+Load benchmarks should test:
 
-- Concurrency thấp, trung bình và gần peak.
-- Request ngắn và dài.
-- Context nhỏ và lớn.
-- Cache cold và warm.
-- Model cold start nếu có.
-- Provider rate limit và retry.
-- Retrieval backend chịu tải.
-- Cùng tenant và nhiều tenant đồng thời.
+- Low, medium, and near-peak concurrency.
+- Short and long requests.
+- Small and large contexts.
+- Cold and warm caches.
+- Model cold starts where applicable.
+- Provider rate limits and retries.
+- Retrieval backends under load.
+- Single-tenant and multi-tenant concurrent traffic.
 
-Ghi throughput, p50/p95/p99, error rate, queue time và resource utilization. Một cấu hình có p95 thấp nhưng throughput thấp có thể không phục vụ được tải production.
+Record throughput, p50/p95/p99, error rates, queue times, and resource utilization. A configuration with low p95 yet low throughput may fail to sustain production traffic.
 
-### Capacity và queueing
+### Capacity and Queueing
 
-Khi request đến nhanh hơn năng lực xử lý, queue tăng và p95/p99 có thể tăng mạnh. Không chỉ nhìn latency khi hệ thống chưa quá tải. Hãy xác định concurrency tối đa trước khi SLA bắt đầu vi phạm.
+When arrivals exceed processing capacity, queues grow and p95/p99 spike sharply. Do not inspect latency solely under light load. Identify maximum sustainable concurrency before SLA violations begin.
 
-Với local model, đo tokens/second và số request đồng thời ổn định. Với provider API, đo latency thực tế từ region của ứng dụng, không chỉ dùng số liệu quảng cáo của nhà cung cấp.
+For local models, measure tokens/second and sustainable concurrent requests. For provider APIs, measure live latency from your application's deployment region rather than relying on vendor marketing figures.
 
-### Cache policy
+### Cache Policy
 
-Benchmark cache cần phân biệt:
+Cache benchmarks must distinguish:
 
-- Cache hit latency/cost.
-- Cache miss latency/cost.
-- Tỷ lệ hit theo workload.
-- Ảnh hưởng của invalidation và freshness.
-- Phân vùng cache theo tenant và authorization scope.
+- Cache-hit latency/cost.
+- Cache-miss latency/cost.
+- Workload hit rate.
+- Invalidation and freshness impact.
+- Cache partitioning by tenant and authorization scope.
 
-Một cấu hình có kết quả nhanh nhờ cache nhưng cache key thiếu tenant hoặc phiên bản corpus không được xem là tốt; đó là lỗi bảo mật hoặc tính đúng đắn.
+A configuration that looks fast thanks to caching while omitting tenant or corpus version from cache keys is not "better"—it is a security or correctness bug.
 
-## 15. Phân tích các trade-off thường gặp trong RAG
+## 15. Analyzing Common RAG Trade-Offs
 
-| Thay đổi | Lợi ích có thể có | Chi phí/rủi ro |
+| Change | Potential benefit | Cost/risk |
 |---|---|---|
-| Embedding model lớn hơn | Semantic retrieval tốt hơn | Embedding/query latency và chi phí |
-| Tăng topK | Recall candidate cao hơn | Rerank, context và token tăng |
-| Query expansion | Tìm thêm cách diễn đạt | Thêm model call và retrieval |
-| Hybrid retrieval | Bổ sung exact-term và semantic match | Nhiều nhánh, fusion và vận hành |
-| Reranking | Precision/nDCG ở top-k tốt hơn | Inference, queue và cost |
-| Context dài hơn | Có thêm bằng chứng | Input token, noise và attention dilution |
-| ChatModel lớn hơn | Reasoning và answer quality có thể tốt hơn | Token cost, TTFT và throughput |
-| Structured output | Dữ liệu dễ xử lý và validate | Schema token, parse/validation retry |
-| Query/result cache | Giảm latency và cost | Freshness, invalidation và isolation |
-| Retry nhiều hơn | Có thể phục hồi lỗi tạm thời | Tail latency và chi phí nhân lên |
+| Larger embedding model | Better semantic retrieval | Higher embedding/query latency and cost |
+| Higher `topK` | Higher candidate recall | More reranking, context size, and tokens |
+| Query expansion | Captures alternative phrasing | Extra model call and retrieval pass |
+| Hybrid retrieval | Combines exact-term and semantic matching | More branches, fusion, and operational complexity |
+| Reranking | Better top-k precision/nDCG | Inference latency, queueing, and cost |
+| Longer context | More available evidence | Higher input tokens, noise, and attention dilution |
+| Larger `ChatModel` | Stronger reasoning and answer quality | Higher token cost, TTFT, and lower throughput |
+| Structured output | Easier downstream parsing and validation | Schema tokens, parse/validation retries |
+| Query/result caching | Lower latency and cost | Freshness, invalidation, and isolation |
+| More retries | Recovers transient errors | Multiplied tail latency and cost |
 
-Không mặc định một thay đổi luôn cải thiện chất lượng. Ví dụ context dài hơn có thể tăng evidence coverage nhưng làm answer quality giảm nếu model bị phân tán bởi nhiều đoạn nhiễu.
+Never assume a change automatically improves quality. For example, longer contexts can boost evidence coverage yet degrade answer quality if distracting passages dilute model attention.
 
-## 16. Ví dụ so sánh ba cấu hình
+## 16. Example Comparison of Three Configurations
 
-Giả sử benchmark có 500 câu hỏi đại diện. Các số liệu sau chỉ minh họa cách ra quyết định:
+Suppose a benchmark has 500 representative queries. The figures below illustrate decision-making:
 
 | Metric | A — Fast | B — Balanced | C — High quality |
 |---|---:|---:|---:|
@@ -532,40 +532,40 @@ Giả sử benchmark có 500 câu hỏi đại diện. Các số liệu sau ch�
 | Cost/successful answer | 1.00 | 1.12 | 1.70 |
 | Error rate | 0.4% | 0.5% | 1.0% |
 
-Giả sử yêu cầu production là:
+Suppose production requirements are:
 
-- Quality score tối thiểu 0.84.
-- Correctness tối thiểu 0.88.
-- Citation accuracy tối thiểu 0.90.
-- p95 E2E không quá 1.2 giây.
-- Cost/successful answer không quá 1.3 đơn vị.
-- Không có vi phạm authorization.
+- Minimum quality score 0.84.
+- Minimum correctness 0.88.
+- Minimum citation accuracy 0.90.
+- p95 E2E no more than 1.2 seconds.
+- Cost/successful answer no more than 1.3 units.
+- Zero authorization violations.
 
-A không đạt quality gates. C đạt quality cao hơn nhưng vi phạm latency và cost budget. B đạt các ngưỡng trong ví dụ nên là lựa chọn triển khai hợp lý.
+A fails the quality gates. C achieves higher quality yet violates both latency and cost budgets. B satisfies every constraint in this example, making it the sound deployment choice.
 
-Nếu use case là trợ lý nghiên cứu chuyên sâu với SLA 3 giây và ngân sách cao hơn, C có thể trở thành lựa chọn phù hợp. Quyết định phụ thuộc constraints của nghiệp vụ, không phụ thuộc cấu hình nào có score lớn nhất.
+If the use case were a deep research assistant with a 3-second SLA and a larger budget, C could become the right pick. The decision depends on business constraints, not whichever configuration posts the highest raw score.
 
-## 17. Dùng ablation để biết thành phần nào tạo ra lợi ích
+## 17. Using Ablations to Identify Which Component Drives Gains
 
-Khi cấu hình B tốt hơn A, cần biết lợi ích đến từ hybrid retrieval, reranking hay model generation. Thiết kế ablation:
+When configuration B beats A, determine whether the lift comes from hybrid retrieval, reranking, or the generation model. Design an ablation matrix:
 
-| Thử nghiệm | Retrieval | Reranking | ChatModel |
+| Trial | Retrieval | Reranking | ChatModel |
 |---|---|---|---|
-| Baseline | Vector | Tắt | Nhỏ |
-| T1 | Hybrid | Tắt | Nhỏ |
-| T2 | Vector | Bật | Nhỏ |
-| T3 | Hybrid | Bật | Nhỏ |
-| T4 | Hybrid | Bật | Trung bình |
+| Baseline | Vector | Off | Small |
+| T1 | Hybrid | Off | Small |
+| T2 | Vector | On | Small |
+| T3 | Hybrid | On | Small |
+| T4 | Hybrid | On | Medium |
 
-So sánh baseline với T1 để đánh giá hybrid; baseline với T2 để đánh giá reranking; T1 với T3 để đánh giá reranking trên hybrid candidate; T3 với T4 để đánh giá model generation.
+Compare Baseline vs. T1 to measure hybrid retrieval; Baseline vs. T2 to measure reranking; T1 vs. T3 to measure reranking atop hybrid candidates; T3 vs. T4 to measure the larger generation model.
 
-Giữ cùng query set, corpus snapshot, context budget và policy. Nếu thay đổi một thành phần kéo theo thay đổi khác, ghi rõ dependency và không kết luận tác động riêng.
+Hold the query set, corpus snapshot, context budget, and policies constant. If changing one component forces changes elsewhere, document the dependency and avoid claiming isolated impact.
 
-Ablation giúp tìm cấu hình có hiệu quả chi phí tốt. Có thể hybrid retrieval đã tăng recall đủ lớn khiến reranking không còn tạo uplift tương xứng; hoặc model lớn hơn không cải thiện answer quality vì context vẫn thiếu.
+Ablations reveal cost-effective setups. Hybrid retrieval alone may boost recall enough that reranking adds negligible uplift; or a larger model may fail to improve answers because context still lacks key evidence.
 
-## 18. Tính ngân sách theo lưu lượng production
+## 18. Forecasting Budgets from Production Traffic
 
-Sau khi có cost/query, cần dự báo theo lưu lượng và phân bố request.
+Once you have cost/query, forecast spend from traffic volume and request distribution:
 
 \[
 MonthlyCost \approx
@@ -574,130 +574,130 @@ Requests_i \times CostPerRequest_i
 + FixedInfrastructureCost
 \]
 
-Trong đó i là nhóm workload hoặc tenant. Dùng phân bố theo giờ/ngày và tính cả peak capacity nếu phải duy trì hạ tầng dự phòng.
+Where i indexes workload segments or tenants. Use hourly/daily traffic curves and include peak capacity if standby infrastructure must stay provisioned.
 
-Nên dự báo ít nhất:
+Model at least these scenarios:
 
-- Kịch bản lưu lượng hiện tại.
-- Kịch bản tăng trưởng.
-- Kịch bản peak.
-- Tỷ lệ cache hit thấp hơn dự kiến.
-- Token output dài hơn.
-- Retry hoặc provider price thay đổi.
-- Thêm tenant hoặc corpus lớn hơn.
+- Current traffic baseline.
+- Growth scenario.
+- Peak traffic scenario.
+- Lower-than-expected cache hit rate.
+- Longer output token lengths.
+- Higher retry rates or provider price shifts.
+- Adding tenants or expanding the corpus.
 
-Với multi-tenant, cần theo dõi cost theo tenant để phát hiện một tenant có workload bất thường. Không dùng dữ liệu chi phí để thay đổi quyền truy cập hoặc giảm chất lượng dưới mức cam kết mà không có chính sách rõ ràng.
+In multi-tenant systems, monitor cost per tenant to spot abnormal workloads. Never use cost metrics to silently alter access permissions or drop quality below SLA without explicit policy approval.
 
-## 19. Quy trình ra quyết định và rollout
+## 19. Decision-Making and Rollout Process
 
-Một quy trình có thể lặp lại:
+A repeatable process:
 
-1. Xác định use case, SLA, ngân sách và hard quality gates.
-2. Version hóa corpus, dataset, prompt và cấu hình.
-3. Chạy offline benchmark theo cặp query.
-4. Chấm retrieval, context và answer quality riêng.
-5. Đo p50/p95/p99, TTFT, throughput và cost.
-6. Loại cấu hình vi phạm hard gates.
-7. Loại cấu hình bị Pareto-dominated.
-8. Phân tích kết quả theo query category và tenant.
-9. Chạy shadow traffic hoặc canary trên một tỷ lệ request.
-10. Theo dõi metric production và rollback nếu vượt ngưỡng.
+1. Define use case, SLA, budget, and hard quality gates.
+2. Version corpus, dataset, prompts, and full configuration.
+3. Run paired-query offline benchmarks.
+4. Score retrieval, context, and answer quality separately.
+5. Measure p50/p95/p99, TTFT, throughput, and cost.
+6. Eliminate configurations violating hard gates.
+7. Eliminate Pareto-dominated configurations.
+8. Inspect results by query category and tenant.
+9. Run shadow traffic or a small-percentage canary.
+10. Monitor production metrics and roll back if thresholds breach.
 
-### Offline benchmark
+### Offline Benchmarks
 
-Offline benchmark giúp kiểm soát điều kiện và phân tích sâu. Nó không phản ánh đầy đủ provider outage, queueing, cache behavior hoặc hành vi người dùng thật.
+Offline benchmarks provide controlled conditions and deep diagnostics. They do not fully capture provider outages, queueing, cache dynamics, or live user behavior.
 
-### Shadow traffic
+### Shadow Traffic
 
-Shadow traffic gửi bản sao request đến cấu hình mới để đo mà không dùng kết quả đó làm câu trả lời cho người dùng. Cần bảo đảm dữ liệu được phép gửi đến cấu hình thử nghiệm và không tạo side effect từ tool.
+Shadow traffic mirrors requests to a candidate configuration for measurement without serving its answers to users. Ensure test traffic is authorized for the candidate environment and causes zero tool side effects.
 
-### Canary/A-B test
+### Canary / A-B Tests
 
-Canary hoặc A/B test so sánh cấu hình trên traffic thật. Phân nhóm cần tránh để cùng một người dùng hoặc conversation liên tục chuyển qua cấu hình khác nhau nếu điều đó làm kết quả không nhất quán. Ghi model/config version cho từng request.
+Canary or A/B tests compare configurations on live traffic. Sticky bucketing should prevent a single user or ongoing conversation from bouncing across configurations if inconsistency hurts experience. Tag every request with exact model and config versions.
 
 ### Rollback
 
-Đặt điều kiện rollback trước khi rollout, ví dụ:
+Define rollback triggers before rollout, such as:
 
-- p95 vượt SLA trong một khoảng thời gian.
-- Correctness hoặc citation quality giảm dưới ngưỡng.
-- Error rate hoặc timeout tăng.
-- Cost/request vượt ngân sách.
-- Có bất kỳ vi phạm authorization nghiêm trọng nào.
+- p95 breaching SLA for a sustained window.
+- Correctness or citation quality dropping below threshold.
+- Error rates or timeouts spiking.
+- Cost/request exceeding budget.
+- Any critical authorization violation.
 
-Không chờ đến cuối kỳ mới xử lý lỗi bảo mật hoặc dữ liệu trái quyền.
+Never wait until the end of a sprint to remediate security bugs or unauthorized data exposure.
 
-## 20. Theo dõi production sau khi chọn cấu hình
+## 20. Production Monitoring After Selecting a Configuration
 
-Chất lượng có thể thay đổi khi corpus, traffic, model hoặc hành vi người dùng thay đổi. Cần giám sát liên tục:
+Quality shifts as corpora, traffic, models, and user behaviors evolve. Continuously monitor:
 
-| Nhóm | Metric production |
+| Group | Production metrics |
 |---|---|
-| Quality proxy | Citation validation rate, abstention rate, feedback |
-| Retrieval | Candidate count, empty retrieval, filter rejection |
+| Quality proxies | Citation validation rate, abstention rate, user feedback |
+| Retrieval | Candidate counts, empty retrieval rate, filter rejections |
 | Context | Token count, truncation rate, context size |
-| Latency | p50/p95/p99 E2E, TTFT, stage duration |
-| Cost | Token/query, cost/query, cost/tenant |
-| Reliability | Error, timeout, retry, fallback |
-| Security | Unauthorized retrieval/citation phải bằng 0 |
-| Drift | Query category, language, document version distribution |
+| Latency | p50/p95/p99 E2E, TTFT, stage durations |
+| Cost | Tokens/query, cost/query, cost/tenant |
+| Reliability | Errors, timeouts, retries, fallbacks |
+| Security | Unauthorized retrieval/citations must stay at 0 |
+| Drift | Query categories, languages, document version distribution |
 
-Metric proxy không thay thế benchmark chất lượng đầy đủ. Ví dụ citation validation rate cao chỉ chứng minh ID nguồn hợp lệ, chưa chứng minh nguồn hỗ trợ claim. Hãy chạy benchmark hồi quy định kỳ và lấy mẫu human review.
+Proxy metrics do not replace full quality benchmarks. For instance, a high citation validation rate only confirms valid source IDs—not that cited sources actually support claims. Run periodic regression benchmarks and sample human reviews.
 
-## 21. Bài thực hành: chọn cấu hình RAG theo SLA và ngân sách
+## 21. Practice Exercise: Selecting a RAG Configuration Within SLA and Budget
 
-Dùng corpus chính sách hoàn tiền, giao hàng và bảo hành. Chuẩn bị tối thiểu 200 câu hỏi có gold evidence, expected answer, query category và tenant scope.
+Use a corpus of refund, shipping, and warranty policies. Prepare at least 200 questions with gold evidence, expected answers, query categories, and tenant scopes.
 
-Tạo ba cấu hình:
+Build three configurations:
 
-- A: vector retrieval top 10, không rerank, ChatModel nhỏ.
-- B: hybrid retrieval top 30, rerank top 5, ChatModel trung bình.
-- C: hybrid retrieval top 50, rerank top 8, ChatModel lớn.
+- A: vector retrieval top 10, no reranking, small `ChatModel`.
+- B: hybrid retrieval top 30, rerank top 5, medium `ChatModel`.
+- C: hybrid retrieval top 50, rerank top 8, large `ChatModel`.
 
-Thực hiện:
+Execute:
 
-1. Cố định corpus snapshot, query set, filter và generation policy.
-2. Chạy từng query qua cả ba cấu hình và lưu retrieval/context/answer snapshots.
-3. Chấm correctness, completeness, faithfulness, citation và abstention theo rubric.
-4. Tính quality score có trọng số và kiểm tra từng hard gate.
-5. Đo Recall@k, context recall và nDCG để giải thích khác biệt.
-6. Đo p50/p95/p99 E2E, TTFT và stage latency dưới cùng concurrency.
-7. Ghi token input/output, query embedding, rerank usage, retry và cost/query.
-8. Tính cost/successful answer cho từng cấu hình.
-9. Phân tích theo FAQ, exact identifier, multi-hop, conversational và unanswerable.
-10. Vẽ hoặc lập bảng Pareto frontier giữa quality, p95 và cost.
-11. Loại cấu hình vi phạm SLA, budget hoặc quality/security gates.
-12. Chọn cấu hình đáp ứng constraints và giải thích đánh đổi.
-13. Chạy canary trên workload thử nghiệm và xác định điều kiện rollback.
+1. Freeze corpus snapshot, query set, filters, and generation policies.
+2. Run every query through all three configurations and store retrieval/context/answer snapshots.
+3. Score correctness, completeness, faithfulness, citations, and abstention via rubric.
+4. Compute weighted quality scores and verify every hard gate.
+5. Measure Recall@k, context recall, and nDCG to explain differences.
+6. Measure p50/p95/p99 E2E, TTFT, and per-stage latency at matched concurrency.
+7. Record input/output tokens, query embeddings, rerank usage, retries, and cost/query.
+8. Compute cost/successful answer for each configuration.
+9. Break down results across FAQ, exact identifier, multi-hop, conversational, and unanswerable categories.
+10. Plot or tabulate the Pareto frontier across quality, p95, and cost.
+11. Eliminate configurations violating SLA, budget, or quality/security gates.
+12. Pick the configuration meeting constraints and justify the trade-offs.
+13. Run a canary on test workload and define explicit rollback triggers.
 
-Bài thực hành đạt khi người học có thể giải thích tại sao cấu hình được chọn đáp ứng SLA, chất lượng và ngân sách; chỉ ra nhóm truy vấn được cải thiện hoặc suy giảm; và đưa ra số liệu đủ để người khác tái hiện quyết định.
+The exercise succeeds when you can explain why the chosen configuration satisfies SLA, quality, and budget constraints; pinpoint which query groups improved or regressed; and supply enough telemetry for others to reproduce your decision.
 
-## 22. Checklist trước khi chọn cấu hình production
+## 22. Pre-Selection Production Checklist
 
-- [ ] Đã định nghĩa use case và đơn vị công việc cần tối ưu.
-- [ ] Đã version hóa corpus, dataset, prompt và toàn bộ cấu hình.
-- [ ] Quality rubric có correctness, completeness, faithfulness và citation.
-- [ ] Có hard gates cho bảo mật, citation và chất lượng tối thiểu.
-- [ ] Có câu hỏi answerable, unanswerable và nhiều nhóm truy vấn.
-- [ ] Các cấu hình được chạy trên cùng query set và corpus snapshot.
-- [ ] Đã đo p50/p95/p99 end-to-end.
-- [ ] Đã đo TTFT nếu dùng streaming.
-- [ ] Đã đo latency theo stage và queue time.
-- [ ] Cost bao gồm embedding, retrieval, reranking, generation, tool và retry.
-- [ ] Đã tính cost/successful answer hoặc cost/resolved task.
-- [ ] Đã kiểm tra cache cold/warm và concurrency đại diện.
-- [ ] Đã phân tích Pareto frontier và loại cấu hình bị dominated.
-- [ ] Không dùng weighted score để bù cho hard-gate failure.
-- [ ] Đã chạy ablation khi cần xác định thành phần tạo uplift.
-- [ ] Đã phân tích macro và traffic-weighted quality.
-- [ ] Có human review để kiểm tra evaluator tự động.
-- [ ] Đã dự báo ngân sách theo traffic và peak.
-- [ ] Có shadow/canary và điều kiện rollback.
-- [ ] Có dashboard theo dõi quality proxy, latency, cost và security.
+- [ ] Use case and unit of work to optimize are clearly defined.
+- [ ] Corpus, dataset, prompts, and full configurations are versioned.
+- [ ] Quality rubric covers correctness, completeness, faithfulness, and citations.
+- [ ] Hard gates exist for security, citations, and minimum quality.
+- [ ] Benchmark includes answerable, unanswerable, and diverse query segments.
+- [ ] Configurations are evaluated on the exact same query set and corpus snapshot.
+- [ ] End-to-end p50/p95/p99 latencies are measured.
+- [ ] TTFT is measured when streaming is enabled.
+- [ ] Per-stage latency and queue time are instrumented.
+- [ ] Cost accounts for embeddings, retrieval, reranking, generation, tools, and retries.
+- [ ] Cost/successful answer or cost/resolved task is computed.
+- [ ] Cold/warm cache behavior and representative concurrency are tested.
+- [ ] Pareto frontier is analyzed and dominated configurations are eliminated.
+- [ ] Weighted scores are never used to offset hard-gate failures.
+- [ ] Ablation trials isolate which components drive quality uplift.
+- [ ] Both macro and traffic-weighted quality are reported.
+- [ ] Human review audits automated evaluators.
+- [ ] Budget forecasts account for traffic growth and peak loads.
+- [ ] Shadow/canary plans and rollback criteria are ready.
+- [ ] Dashboards monitor quality proxies, latency, cost, and security.
 
-Một cấu hình RAG tốt là cấu hình đáp ứng đúng nhu cầu người dùng với độ trễ và chi phí phù hợp. Trong SPRING_AI_RAG, hãy đo chất lượng câu trả lời bằng rubric có bằng chứng, đo latency end-to-end ở percentile và tính đầy đủ chi phí trên mỗi tác vụ thành công. Dùng hard constraints để loại lựa chọn không đạt, Pareto frontier để rút gọn phương án và benchmark production để xác nhận quyết định trước khi mở rộng rollout.
+A good RAG configuration meets user needs at acceptable latency and cost. In `SPRING_AI_RAG`, measure answer quality using an evidence-backed rubric, measure end-to-end latency at percentiles, and account for full cost per successful task. Use hard constraints to eliminate non-compliant options, the Pareto frontier to narrow candidates, and production telemetry to confirm decisions before broad rollout.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
 - Spring AI Reference — Observability: https://docs.spring.io/spring-ai/reference/observability/index.html
 - Spring AI Reference — ChatClient: https://docs.spring.io/spring-ai/reference/api/chatclient.html
@@ -705,4 +705,3 @@ Một cấu hình RAG tốt là cấu hình đáp ứng đúng nhu cầu ngườ
 - Ragas Documentation — Metrics: https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/
 - OpenTelemetry Documentation — Metrics: https://opentelemetry.io/docs/concepts/signals/metrics/
 - OpenTelemetry Documentation — Traces: https://opentelemetry.io/docs/concepts/signals/traces/
-

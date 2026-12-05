@@ -1,39 +1,39 @@
-# @RabbitListener tại phương thức và lớp
+# Method-Level and Class-Level @RabbitListener
 
-Trong Spring AMQP, `@RabbitListener` giúp ứng dụng đăng ký consumer để nhận message bất đồng bộ từ RabbitMQ mà không phải tự viết vòng lặp `basic.consume`. Annotation này có thể đặt **trên một phương thức** hoặc **trên một lớp**; tuy cùng tên, cách Spring chọn hàm xử lý khác nhau đáng kể. Khi đặt trên phương thức, chính phương thức đó là điểm nhận message. Khi đặt trên lớp, ta thường kết hợp `@RabbitHandler` trên các phương thức để Spring lựa chọn handler dựa vào **kiểu payload sau khi chuyển đổi**.
+In Spring AMQP, `@RabbitListener` allows an application to register a consumer to receive messages asynchronously from RabbitMQ without writing a manual `basic.consume` loop. This annotation can be placed **on a method** or **on a class**; although the annotation name is the same, the way Spring selects the handler method differs significantly. When placed on a method, that method itself is the message entry point. When placed on a class, it is typically combined with `@RabbitHandler` on methods so Spring selects the handler based on the **converted payload type**.
 
-Bài học thuộc chương **Listener khai báo** trong module **SPRING_AMQP**. Dựa trên mô hình exchange, queue, binding và `RabbitTemplate`, ta sẽ cấu hình listener cho sự kiện đơn hàng, thử nhận nhiều kiểu dữ liệu, xem cách giải mã payload, kiểm soát acknowledgement, concurrency, retry/dead-letter và quan sát hệ thống. Mục tiêu là hiểu rõ khi nào dùng method-level hoặc class-level listener, tránh đăng ký nhiều consumer ngoài ý muốn và xử lý message đáng tin cậy.
+This lesson belongs to the **Declarative Listeners** chapter in the **SPRING_AMQP** module. Building on the exchange, queue, binding, and `RabbitTemplate` model, we will configure a listener for order events, test receiving multiple data types, examine payload decoding, and control acknowledgment, concurrency, retry/dead-lettering, and system observability. The goal is to clearly understand when to use method-level vs. class-level listeners, avoid unintentionally registering multiple consumers, and handle messages reliably.
 
-## 1. Hai kiểu đặt annotation tạo ra hai mô hình xử lý
+## 1. Two Annotation Placements Create Two Processing Models
 
-| Tiêu chí | `@RabbitListener` trên **phương thức** | `@RabbitListener` trên **lớp** |
+| Criterion | `@RabbitListener` on a **method** | `@RabbitListener` on a **class** |
 |---|---|---|
-| Vị trí | Ngay trên phương thức cần nhận message | Trên class được Spring quản lý |
-| Handler được gọi | Chính phương thức có annotation | Một trong các phương thức có `@RabbitHandler` |
-| Chọn handler | Endpoint đã xác định phương thức từ đầu | Chọn handler theo **kiểu payload đã convert** |
-| Kiểu payload | Thường có thể suy luận kiểu đích từ tham số của phương thức, với converter phù hợp | Converter phải tạo ra kiểu payload đủ cụ thể **trước khi** Spring chọn `@RabbitHandler` |
-| Số consumer/container | Mỗi annotation listener tạo một endpoint/container riêng | Một endpoint từ annotation ở lớp, có thể dispatch qua nhiều handler |
-| Thích hợp | Một loại payload hoặc một hợp đồng xử lý rõ ràng trên queue | Một queue chứa nhiều loại payload mà converter phân biệt được |
-| Khả năng nhận `org.springframework.amqp.core.Message` chưa chuyển đổi | Hỗ trợ trong chữ ký phương thức | `@RabbitHandler` dành cho payload đã chuyển đổi; cần raw `Message` thì nên đặt `@RabbitListener` trên phương thức |
+| Placement | Directly on the method that receives messages | On a Spring-managed class |
+| Invoked handler | The annotated method itself | One of the methods annotated with `@RabbitHandler` |
+| Handler selection | Endpoint determines the method upfront | Selects handler based on the **converted payload type** |
+| Payload type | Target type can often be inferred from the method parameter, given an appropriate converter | Converter must produce a sufficiently specific payload type **before** Spring selects `@RabbitHandler` |
+| Number of consumers/containers | Each listener annotation creates a separate endpoint/container | One endpoint from the class annotation, able to dispatch across multiple handlers |
+| Best suited for | A single payload type or a clear processing contract on a queue | A single queue containing multiple payload types that the converter can distinguish |
+| Receiving unconverted `org.springframework.amqp.core.Message` | Supported in the method signature | `@RabbitHandler` is intended for converted payloads; if raw `Message` is needed, put `@RabbitListener` on a method |
 
 ```mermaid
 flowchart TB
     EX["Exchange<br/>learning.events"] --> Q1["Queue learning.orders.q"]
     EX --> Q2["Queue learning.mixed.q"]
-    Q1 --> L1["@RabbitListener trên method"]
+    Q1 --> L1["@RabbitListener on method"]
     L1 --> M1["onOrder(String payload)"]
-    Q2 --> L2["@RabbitListener trên class"]
-    L2 --> D{"Payload đã convert<br/>thuộc kiểu nào?"}
+    Q2 --> L2["@RabbitListener on class"]
+    L2 --> D{"What type is the<br/>converted payload?"}
     D -->|"String"| H1["@RabbitHandler onText"]
     D -->|"byte[]"| H2["@RabbitHandler onBinary"]
-    D -->|"Không khớp"| HD["@RabbitHandler(isDefault=true)"]
+    D -->|"No match"| HD["@RabbitHandler(isDefault=true)"]
 ```
 
-**Chốt phân biệt:** nhiều `@RabbitListener` trên những phương thức cùng đọc **một queue** sẽ trở thành các **competing consumers**, không phải cơ chế dispatch theo payload. Nếu muốn Spring chuyển một message trong **một endpoint** đến nhiều phương thức theo kiểu nội dung, hãy dùng `@RabbitListener` ở **lớp** kết hợp `@RabbitHandler`.
+**Key distinction:** multiple `@RabbitListener` methods reading from **the same queue** become **competing consumers**, not a payload-based dispatch mechanism. If you want Spring to dispatch a message within **one endpoint** to multiple methods based on content type, use `@RabbitListener` at the **class** level combined with `@RabbitHandler`.
 
-## 2. Chuẩn bị Spring Boot và topology ví dụ
+## 2. Preparing Spring Boot and Sample Topology
 
-Ứng dụng cần RabbitMQ đang chạy, kết nối thành công và dependency Spring RabbitMQ AMQP 0-9-1. Với **Spring Boot 3.x**, dependency thường dùng là:
+The application needs a running RabbitMQ instance, a successful connection, and the Spring RabbitMQ AMQP 0-9-1 dependency. With **Spring Boot 3.x**, the typical dependency is:
 
 ```xml
 <dependency>
@@ -42,10 +42,10 @@ flowchart TB
 </dependency>
 ```
 
-Với **Spring Boot 4.x**, dùng starter RabbitMQ AMQP 0-9-1 tương ứng (`spring-boot-starter-rabbitmq`). Không dùng nhầm starter AMQP 1.0 với bài thực hành `RabbitTemplate`/`@RabbitListener` này.
+With **Spring Boot 4.x**, use the corresponding RabbitMQ AMQP 0-9-1 starter (`spring-boot-starter-rabbitmq`). Do not mistakenly use the AMQP 1.0 starter for this `RabbitTemplate`/`@RabbitListener` practice.
 
 ```yaml
-# application.yml — minh họa môi trường phát triển cục bộ
+# application.yml — local development environment illustration
 spring:
   rabbitmq:
     host: localhost
@@ -55,9 +55,9 @@ spring:
     virtual-host: /
 ```
 
-Tài khoản `guest` mặc định thường chỉ được RabbitMQ cho kết nối qua loopback. Môi trường sản xuất nên dùng tài khoản phù hợp, secrets, quyền truy cập riêng và TLS khi cần.
+The default `guest` account is usually restricted by RabbitMQ to loopback connections only. Production environments should use dedicated accounts, secrets, least-privilege permissions, and TLS when needed.
 
-Ta khai báo **một direct exchange và hai queue riêng** để có thể chạy ví dụ method-level và class-level cùng lúc mà không tranh nhau delivery:
+We declare **one direct exchange and two separate queues** so we can run the method-level and class-level examples simultaneously without competing for deliveries:
 
 ```java
 package com.example.listeners;
@@ -108,11 +108,11 @@ public class ListenerTopology {
 }
 ```
 
-Trong ứng dụng Spring Boot có auto-configuration Spring AMQP và `RabbitAdmin` thích hợp, các bean `Exchange`, `Queue`, `Binding` có thể được khai báo lên broker khi kết nối được thiết lập. Tạo bean Java **không tự bảo đảm** topology đã có trên RabbitMQ. Nếu tài nguyên cùng tên đã tồn tại nhưng khác thuộc tính, broker có thể từ chối bằng `PRECONDITION_FAILED`.
+In a Spring Boot application with Spring AMQP auto-configuration and an appropriate `RabbitAdmin`, `Exchange`, `Queue`, and `Binding` beans can be declared on the broker once a connection is established. Creating Java beans **does not guarantee on its own** that the topology exists on RabbitMQ. If a resource with the same name already exists with different attributes, the broker may reject it with `PRECONDITION_FAILED`.
 
-## 3. Đặt @RabbitListener trên phương thức
+## 3. Placing @RabbitListener on a Method
 
-Đây là cách phổ biến nhất: định nghĩa một bean Spring và một phương thức nhận payload của queue cụ thể.
+This is the most common approach: define a Spring bean and a method that receives payloads from a specific queue.
 
 ```java
 package com.example.listeners;
@@ -134,20 +134,20 @@ public class OrderCreatedConsumer {
             @Header(AmqpHeaders.RECEIVED_ROUTING_KEY) String routingKey) {
         System.out.println("Received key=" + routingKey
                 + ", payload=" + payload);
-        // Ứng dụng thật: xác thực, xử lý idempotent và commit nghiệp vụ.
+        // Real application: validate, process idempotently, and commit business state.
     }
 }
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. `@Component` khiến class được Spring đăng ký thành bean; annotation listener chỉ hoạt động khi infrastructure xử lý `@RabbitListener` được bật.
-2. `queues` là **tên queue** để consumer đăng ký, không phải exchange. Message chỉ đến queue nếu broker có topology/binding phù hợp.
-3. `id` định danh listener endpoint để quản lý và quan sát trong `RabbitListenerEndpointRegistry`.
-4. `concurrency="1"` quy định một consumer trong container endpoint này, không khóa queue trên toàn broker. Một process khác vẫn có thể đăng ký consumer cùng queue.
-5. Tham số `String payload` nhận body sau bước chuyển đổi thông điệp. `@Header(AmqpHeaders.RECEIVED_ROUTING_KEY)` lấy routing key của delivery từ metadata Spring.
+1. `@Component` causes Spring to register the class as a bean; listener annotations only work when `@RabbitListener` processing infrastructure is enabled.
+2. `queues` is the **queue name** to subscribe to, not the exchange. Messages only reach the queue if the broker has the matching topology/binding.
+3. `id` identifies the listener endpoint for management and inspection in `RabbitListenerEndpointRegistry`.
+4. `concurrency="1"` specifies one consumer in this endpoint's container, and does not lock the queue broker-wide. Another process can still register a consumer on the same queue.
+5. The `String payload` parameter receives the body after the message conversion step. `@Header(AmqpHeaders.RECEIVED_ROUTING_KEY)` retrieves the delivery's routing key from Spring metadata.
 
-Để kiểm tra, publisher gửi:
+To test, the publisher sends:
 
 ```java
 package com.example.listeners;
@@ -172,23 +172,23 @@ public class DemoPublisher {
 }
 ```
 
-Khi exchange và binding đã tồn tại, queue `learning.orders.q` nhận message, và method `onOrderCreated` được gọi. Nếu consumer đang tắt, message có thể ở trạng thái `ready` trong queue để được xử lý sau. Khi listener hoàn thành thành công, listener container xử lý ACK theo cấu hình, thường là `AcknowledgeMode.AUTO`.
+Once the exchange and binding exist, the `learning.orders.q` queue receives the message, and `onOrderCreated` is invoked. If the consumer is stopped, messages can remain in the `ready` state in the queue for later processing. When the listener completes successfully, the listener container handles the ACK according to its configuration, typically `AcknowledgeMode.AUTO`.
 
-### 3.1. Phương thức listener nhận được những tham số nào?
+### 3.1. What Parameters Can a Listener Method Accept?
 
-Không chỉ `String`. Spring AMQP hỗ trợ một số kiểu tham số đặc biệt:
+Not just `String`. Spring AMQP supports several special parameter types:
 
-| Tham số | Dùng khi |
+| Parameter | When to Use |
 |---|---|
-| `@Payload OrderEvent event` | Nhận DTO sau conversion, validate schema hoặc dùng `@Valid` nếu có validator phù hợp. |
-| `@Header("eventId") String eventId` | Đọc một custom header; có thể chọn `required=false` nếu header tùy chọn. |
-| `@Headers Map<String,Object> headers` | Đọc nhiều header, rồi xác thực kiểu/giá trị cần thiết. |
-| `org.springframework.amqp.core.Message raw` | Cần body byte gốc và toàn bộ `MessageProperties`. |
-| `org.springframework.amqp.core.MessageProperties properties` | Cần metadata đã nhận như `receivedRoutingKey`, `deliveryTag`, `redelivered`. |
-| `com.rabbitmq.client.Channel channel` | Cần ACK/NACK thủ công đúng channel hoặc thực hiện tác vụ cấp channel. |
-| `org.springframework.messaging.Message<?> converted` | Cần message đã qua tầng chuyển đổi Spring Messaging. |
+| `@Payload OrderEvent event` | Receive a DTO after conversion, validate schema, or use `@Valid` if a suitable validator is configured. |
+| `@Header("eventId") String eventId` | Read a custom header; you can set `required=false` if the header is optional. |
+| `@Headers Map<String,Object> headers` | Read multiple headers, then validate required types/values. |
+| `org.springframework.amqp.core.Message raw` | Need the raw byte body and full `MessageProperties`. |
+| `org.springframework.amqp.core.MessageProperties properties` | Need received metadata such as `receivedRoutingKey`, `deliveryTag`, `redelivered`. |
+| `com.rabbitmq.client.Channel channel` | Need manual ACK/NACK on the exact channel or channel-level operations. |
+| `org.springframework.messaging.Message<?> converted` | Need the message after passing through the Spring Messaging conversion layer. |
 
-Ví dụ đọc payload và header tùy chọn:
+Example reading payload and an optional header:
 
 ```java
 @RabbitListener(queues = "learning.orders.q")
@@ -199,11 +199,11 @@ public void inspect(
 }
 ```
 
-**Đoạn `inspect` là lựa chọn thay thế**, không được đăng ký đồng thời với `OrderCreatedConsumer` nếu mục tiêu là để **cả hai cùng nhận mỗi message**. Khi cả hai đọc một queue, RabbitMQ phân phối delivery giữa chúng, không phát một bản sao cho từng phương thức.
+**This `inspect` snippet is an alternative**, not meant to be registered alongside `OrderCreatedConsumer` if your goal is for **both to receive every message**. When both read from the same queue, RabbitMQ distributes deliveries between them rather than broadcasting a copy to each method.
 
-### 3.2. Bật annotation-driven listeners
+### 3.2. Enabling Annotation-Driven Listeners
 
-Trong Spring Boot đã có starter Spring AMQP, cơ chế listener được auto-configure khi các điều kiện phù hợp. Nếu cấu hình Spring Framework/AMQP thủ công, có thể bật bằng:
+In Spring Boot with the Spring AMQP starter, the listener mechanism is auto-configured when conditions match. When configuring Spring Framework/AMQP manually, you can enable it with:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.EnableRabbit;
@@ -215,13 +215,13 @@ public class RabbitListenerConfig {
 }
 ```
 
-Infrastructure dùng một `RabbitListenerContainerFactory` để tạo listener container cho từng endpoint. Theo quy ước, factory mặc định thường mang tên `rabbitListenerContainerFactory`; có thể chỉ định bean khác qua thuộc tính `containerFactory` của `@RabbitListener`.
+The infrastructure uses a `RabbitListenerContainerFactory` to create a listener container for each endpoint. By convention, the default factory is named `rabbitListenerContainerFactory`; you can specify a different bean via the `containerFactory` attribute of `@RabbitListener`.
 
-## 4. Đặt @RabbitListener trên lớp với nhiều @RabbitHandler
+## 4. Placing @RabbitListener on a Class with Multiple @RabbitHandler Methods
 
-Khi một queue chứa message có **nhiều kiểu payload** và Spring có thể chuyển chúng thành các kiểu Java khác nhau, có thể đặt `@RabbitListener` **một lần trên class** rồi đặt `@RabbitHandler` lên các phương thức nhận. Spring tạo **một endpoint/listener container** cho class và chọn handler sau khi converter đã chuyển message thành payload.
+When a queue holds messages with **multiple payload types** and Spring can convert them into different Java types, you can place `@RabbitListener` **once on the class** and place `@RabbitHandler` on the receiving methods. Spring creates **one endpoint/listener container** for the class and picks the handler after the converter transforms the message into a payload.
 
-Trong ví dụ trước, queue `learning.mixed.q` chỉ dành cho class-level listener. Ta dùng hai kiểu dữ liệu mà `SimpleMessageConverter` thường phân biệt được: **text/plain → `String`** và **binary/octet-stream → `byte[]`**.
+In the earlier example, `learning.mixed.q` is reserved for the class-level listener. We use two data types that `SimpleMessageConverter` normally distinguishes: **text/plain → `String`** and **binary/octet-stream → `byte[]`**.
 
 ```java
 package com.example.listeners;
@@ -252,67 +252,67 @@ public class MixedPayloadConsumer {
 
     @RabbitHandler(isDefault = true)
     public void onOther(Object payload) {
-        // Chỉ minh họa nhánh fallback. Hệ thống thật phải có
-        // cơ chế xử lý không hợp lệ: log có kiểm soát, DLQ, alert...
+        // Fallback branch illustration only. A real system must have
+        // an invalid-message handling mechanism: controlled logging, DLQ, alerts, etc.
         System.err.println("Unsupported payload type: "
                 + payload.getClass().getName());
     }
 }
 ```
 
-**Cơ chế chọn handler:**
+**Handler selection mechanism:**
 
-1. Container của `@RabbitListener` trên class nhận message từ `learning.mixed.q`.
-2. `MessageConverter` xử lý body + content type/type headers để tạo **một payload Java**.
-3. Spring tìm một `@RabbitHandler` có tham số payload khớp **kiểu thực tế đã chuyển đổi**.
-4. Nếu không có handler khớp và có `@RabbitHandler(isDefault = true)`, handler mặc định được gọi.
-5. Nếu có nhiều handler cùng phù hợp nhưng không chọn được **một handler duy nhất**, hoặc không có handler phù hợp và cũng không có fallback, việc dispatch có thể thất bại và đi vào quy trình lỗi của listener container.
+1. The container of the class-level `@RabbitListener` receives a message from `learning.mixed.q`.
+2. `MessageConverter` processes the body + content type/type headers to produce **one Java payload**.
+3. Spring looks for a `@RabbitHandler` whose payload parameter matches the **actual converted type**.
+4. If no handler matches and `@RabbitHandler(isDefault = true)` is present, the default handler is invoked.
+5. If multiple handlers match equally without a **single unique handler** being resolvable, or if no handler matches and there is no fallback, dispatching fails and enters the listener container's error handling flow.
 
-Mỗi handler phải có **một tham số payload có thể xác định**, tức tham số không annotation hoặc có `@Payload`. Những tham số khác như `@Header` không phải tiêu chí chọn handler chính. Chỉ nên có **tối đa một handler mặc định**.
+Each handler must have **one identifiable payload parameter**, meaning an unannotated parameter or one annotated with `@Payload`. Other parameters like `@Header` are not primary criteria for handler selection. There should be **at most one default handler**.
 
-### 4.1. Publish hai kiểu payload tới cùng queue
+### 4.1. Publishing Two Payload Types to the Same Queue
 
-Thêm hai phương thức vào `DemoPublisher` hoặc dùng trực tiếp `RabbitTemplate`:
+Add two methods to `DemoPublisher` or use `RabbitTemplate` directly:
 
 ```java
-// Một String thường được SimpleMessageConverter chuyển thành text/plain.
+// A String is typically converted to text/plain by SimpleMessageConverter.
 rabbitTemplate.convertAndSend(
         ListenerTopology.EXCHANGE,
         ListenerTopology.MIXED_KEY,
         "Hello from String");
 
-// byte[] thường được giữ ở dạng bytes và content type dạng binary.
+// byte[] is typically kept as bytes with a binary content type.
 rabbitTemplate.convertAndSend(
         ListenerTopology.EXCHANGE,
         ListenerTopology.MIXED_KEY,
         new byte[] { 1, 2, 3, 4 });
 ```
 
-Cả hai publish đều dùng **exchange/routing key giống nhau**, nên đi vào **cùng queue**. Tuy nhiên, sau chuyển đổi, payload đầu tiên là `String` và payload thứ hai là `byte[]`; Spring có thể gọi `onText` hoặc `onBinary` tương ứng. **Không có việc broker gọi một method cụ thể**: RabbitMQ chỉ định tuyến đến queue, còn Spring dispatch dựa vào kiểu payload.
+Both publications use the **same exchange/routing key**, so they land in the **same queue**. However, after conversion, the first payload is a `String` and the second is a `byte[]`; Spring invokes `onText` or `onBinary` respectively. **The broker does not invoke a specific method**: RabbitMQ only routes to the queue, while Spring dispatches based on the payload type.
 
 ```mermaid
 sequenceDiagram
     participant Pub as RabbitTemplate
     participant MQ as RabbitMQ
-    participant C as @RabbitListener trên class
+    participant C as @RabbitListener on class
     participant Conv as MessageConverter
     Pub->>MQ: String "Hello" (text/plain)
     MQ->>C: delivery
-    C->>Conv: Chuyển body thành String
+    C->>Conv: Convert body to String
     Conv-->>C: String
     C->>C: @RabbitHandler onText(String)
     Pub->>MQ: byte[] (application/octet-stream)
     MQ->>C: delivery
-    C->>Conv: Giữ body thành byte[]
+    C->>Conv: Keep body as byte[]
     Conv-->>C: byte[]
     C->>C: @RabbitHandler onBinary(byte[])
 ```
 
-Trong ví dụ này, `onOther(Object)` chỉ log để dễ quan sát. Ở production, **không nên âm thầm ACK và bỏ qua message lạ** như vậy: phải xác định chính sách fallback (báo lỗi, gửi DLQ, lưu mẫu kiểm tra hoặc từ chối không requeue) để không mất dữ liệu nghiệp vụ.
+In this example, `onOther(Object)` only logs for easy observation. In production, **do not silently ACK and discard unknown messages** like this: define a fallback policy (raise an error, route to DLQ, store samples for inspection, or reject without requeue) so business data is not lost.
 
-### 4.2. Không phải cứ nhiều @RabbitHandler là định tuyến theo sự kiện
+### 4.2. Multiple `@RabbitHandler` Methods Do Not Mean Event-Based Routing
 
-Giả sử bạn viết:
+Suppose you write:
 
 ```java
 @RabbitListener(queues = "learning.mixed.q")
@@ -325,22 +325,22 @@ public class IncorrectMultiHandler {
 }
 ```
 
-**Đây là cách khai báo không hợp lệ về logic dispatch**: cả hai handler đều nhận `String` nên Spring không thể quyết định theo routing key `order.created` hay `order.cancelled`. Nó **không tự dùng tên method**, tên event trong JSON hoặc giá trị routing key để phân biệt hai `@RabbitHandler` cùng kiểu.
+**This declaration is invalid for dispatch logic**: both handlers accept `String`, so Spring cannot decide between `order.created` and `order.cancelled` based on routing key. It **does not use method names**, event names inside JSON, or routing key values to distinguish between two `@RabbitHandler` methods of the same type.
 
-Để sửa, chọn một trong hai phương án:
+To fix this, choose one of two options:
 
-- **Phương án A — một handler String:** một `@RabbitHandler` nhận payload, sau đó ứng dụng tự đọc `eventType`/routing key và chuyển tiếp cho service nghiệp vụ tương ứng.
-- **Phương án B — các DTO khác nhau:** converter tạo chính xác `OrderCreatedEvent` hoặc `OrderCancelledEvent`, rồi hai `@RabbitHandler` nhận hai lớp đó. Đây là định tuyến **theo kiểu Java**, không phải theo key.
+- **Option A — single String handler:** one `@RabbitHandler` receives the payload, and the application reads `eventType`/routing key and forwards to the corresponding business service.
+- **Option B — distinct DTOs:** the converter produces `OrderCreatedEvent` or `OrderCancelledEvent` specifically, and two `@RabbitHandler` methods accept those two classes. This is **Java type-based** dispatch, not key-based.
 
-Khi codebase có nhiều loại event hơn và logic dispatch chủ yếu dựa vào routing key, **nhiều queue với binding rõ ràng** hoặc **một listener đơn nhất đọc event envelope** thường đơn giản hơn so với cố ép class-level handler suy luận từ string payload.
+As a codebase grows to have more event types and dispatch depends heavily on routing keys, **multiple queues with explicit bindings** or **a single listener reading an event envelope** is usually simpler than forcing class-level handlers to infer intent from string payloads.
 
-## 5. Class-level listener và JSON DTO: vấn đề quan trọng của converter
+## 5. Class-Level Listeners and JSON DTOs: Key Converter Considerations
 
-Với JSON, cần đặc biệt cẩn thận. Một byte[] JSON như `{"orderId":1001}` không tự biến thành `OrderCreatedEvent` chỉ vì class có method `@RabbitHandler void created(OrderCreatedEvent event)`. Spring cần một `MessageConverter` có thể xác định kiểu Java **trước khi chọn handler**.
+With JSON, extra care is required. A JSON `byte[]` like `{"orderId":1001}` does not automatically become `OrderCreatedEvent` just because the class has a `@RabbitHandler void created(OrderCreatedEvent event)` method. Spring needs a `MessageConverter` capable of determining the Java type **before selecting the handler**.
 
-Ở method-level listener, trong nhiều trường hợp converter JSON có thể **suy luận kiểu đích từ tham số phương thức**. Ở class-level multi-method listener, điều đó không thể làm theo cùng cách vì **phương thức chưa được chọn** tại thời điểm conversion. Converter cần cách khác để nhận diện kiểu, ví dụ type metadata đáng tin, cấu hình class mapping, hoặc envelope/schema discriminator cùng converter tùy biến.
+In a method-level listener, the JSON converter can often **infer the target type from the method parameter**. In a class-level multi-method listener, that cannot work the same way because **the method has not been selected yet** at conversion time. The converter needs another way to identify the type, such as trusted type metadata, configured class mappings, or an envelope/schema discriminator paired with a custom converter.
 
-Ví dụ cấu trúc class-level chỉ dùng **sau khi đã cấu hình converter phù hợp**:
+Example class-level structure to use **only after configuring an appropriate converter**:
 
 ```java
 @Component
@@ -349,31 +349,31 @@ public class TypedOrderEventsConsumer {
 
     @RabbitHandler
     public void created(OrderCreatedEvent event) {
-        // Xử lý sự kiện tạo đơn hàng.
+        // Handle order created event.
     }
 
     @RabbitHandler
     public void cancelled(OrderCancelledEvent event) {
-        // Xử lý sự kiện hủy đơn hàng.
+        // Handle order cancelled event.
     }
 }
 ```
 
-`OrderCreatedEvent`, `OrderCancelledEvent` và queue `learning.orders.json.q` ở đây là **các kiểu/tài nguyên minh họa**: cần định nghĩa DTO, tạo queue/binding và cấu hình converter trước khi có thể chạy. Đoạn code **không tự đủ điều kiện** để nhận hai loại JSON chỉ nhờ annotation.
+`OrderCreatedEvent`, `OrderCancelledEvent`, and the `learning.orders.json.q` queue here are **illustrative types/resources**: you must define the DTOs, create the queue/binding, and configure the converter before this can run. This code **is not sufficient on its own** to receive two JSON types just via annotations.
 
-Tùy phiên bản Spring AMQP, JSON converter sử dụng Jackson được đặt tên khác nhau (ví dụ `Jackson2JsonMessageConverter` ở nhiều dự án Spring AMQP 3.x; `JacksonJsonMessageConverter` ở dòng mới hơn). Không nên mặc định copier code converter giữa các major version mà không đối chiếu API của phiên bản đang dùng.
+Depending on the Spring AMQP version, the Jackson-based JSON converter is named differently (for instance, `Jackson2JsonMessageConverter` in many Spring AMQP 3.x projects; `JacksonJsonMessageConverter` in newer lines). Do not blindly copy converter code across major versions without checking the API for your current version.
 
-**Bảo mật:** nếu converter dựa vào header kiểu dữ liệu do publisher cung cấp (ví dụ type-id), giới hạn các package/lớp được phép deserialize, không tin type header từ nguồn không đáng tin. Payload JSON cũng cần được validate schema và nội dung sau khi chuyển đổi. Một payload không rõ type, JSON sai định dạng hoặc type header sai có thể bị loại tại bước conversion **trước khi** handler của bạn được gọi.
+**Security:** if a converter relies on type headers supplied by the publisher (such as type-id), restrict the allowed packages/classes for deserialization and never trust type headers from untrusted sources. JSON payloads should also undergo schema and content validation after conversion. An unknown type, malformed JSON, or invalid type header can fail at conversion **before** your handler is ever called.
 
-### 5.1. @RabbitHandler(isDefault = true) không cứu mọi lỗi conversion
+### 5.1. `@RabbitHandler(isDefault = true)` Does Not Rescue Conversion Errors
 
-Fallback chỉ xử lý trường hợp **đã có payload Java sau conversion** nhưng không khớp các handler chính. Nếu converter ném exception ngay khi đọc bytes (JSON hỏng, sai type header, deserialize thất bại), Spring có thể xử lý lỗi ở listener container/error handler và **không đi vào fallback**. Do đó, phải quan sát conversion failures riêng và cấu hình cơ chế reject/DLQ phù hợp.
+The fallback only handles cases where **a Java payload was produced after conversion** but did not match the primary handlers. If the converter throws an exception while reading bytes (corrupt JSON, invalid type header, deserialization failure), Spring handles the error in the listener container/error handler and **does not invoke the fallback**. Therefore, monitor conversion failures separately and configure appropriate reject/DLQ policies.
 
-Đây là khác biệt căn bản so với một method-level listener nhận raw `org.springframework.amqp.core.Message`: khi nhận raw message, ứng dụng có thể chủ động kiểm tra bytes/content type trước khi thực hiện bất kỳ deserialization nào.
+This is a fundamental difference from a method-level listener accepting a raw `org.springframework.amqp.core.Message`: when receiving a raw message, the application can inspect bytes/content type before attempting any deserialization.
 
-## 6. @RabbitListener trên nhiều phương thức của cùng một lớp
+## 6. `@RabbitListener` on Multiple Methods of the Same Class
 
-Spring cũng cho phép một class có **nhiều phương thức, mỗi phương thức gắn một `@RabbitListener` riêng**, ví dụ:
+Spring also allows a single class to have **multiple methods, each with its own `@RabbitListener`**, for example:
 
 ```java
 @Component
@@ -391,31 +391,31 @@ public class TwoIndependentListeners {
 }
 ```
 
-Ở đây có **hai endpoints/listener containers độc lập**, không phải một class-level multi-method dispatcher. Queue `learning.audit.q` phải được tạo và binding thích hợp (ví dụ này chỉ minh họa cú pháp).
+Here there are **two independent endpoints/listener containers**, not a class-level multi-method dispatcher. The `learning.audit.q` queue must be created and bound appropriately (this example only illustrates syntax).
 
-Nếu hai phương thức đều đặt `queues="learning.orders.q"`, chúng có thể **cạnh tranh** lấy message từ cùng queue. Đừng dùng mô hình này khi yêu cầu “một message được cả hai phương thức xử lý”; RabbitMQ chỉ giao một delivery cho một consumer tại một thời điểm trên cùng queue. Muốn hai nhóm xử lý cùng nhận sự kiện, tạo **hai queue** với binding đến cùng exchange hoặc thiết kế fanout/topic theo yêu cầu.
+If both methods specify `queues="learning.orders.q"`, they **compete** for messages from the same queue. Do not use this pattern when you want "both methods to process every message"; RabbitMQ delivers a given message to only one consumer at a time on the same queue. To have two processing groups receive the same event, create **two queues** bound to the same exchange, or design a fanout/topic topology as needed.
 
-| Cách khai báo | Số endpoint điển hình | Cách chọn logic xử lý |
+| Declaration Style | Typical Number of Endpoints | How Processing Logic Is Selected |
 |---|---|---|
-| Hai phương thức đều có `@RabbitListener` | Hai endpoint độc lập | Broker chọn delivery đến consumer, method tương ứng endpoint đó chạy |
-| Một `@RabbitListener` trên class + hai `@RabbitHandler` | Một endpoint chung | Spring chọn handler theo kiểu payload sau conversion |
-| Một `@RabbitListener` method có `switch(eventType)` | Một endpoint | Ứng dụng chủ động dispatch theo event type/routing key |
+| Two methods each with `@RabbitListener` | Two independent endpoints | Broker routes delivery to a consumer; that endpoint's method runs |
+| One `@RabbitListener` on class + two `@RabbitHandler` | One shared endpoint | Spring selects handler by converted payload type |
+| One `@RabbitListener` method with `switch(eventType)` | One endpoint | Application explicitly dispatches by event type/routing key |
 
-Nếu muốn handler chạy khác nhau **theo routing key** mà vẫn giữ một listener container, tự đọc `AmqpHeaders.RECEIVED_ROUTING_KEY` trong một method-level listener có thể minh bạch hơn so với tạo nhiều handler nhận cùng `String`.
+If you want different handlers to run **by routing key** while keeping a single listener container, reading `AmqpHeaders.RECEIVED_ROUTING_KEY` inside a single method-level listener can be clearer than creating multiple handlers that all take `String`.
 
-## 7. Chọn queue và khai báo topology ngay trên annotation
+## 7. Selecting Queues and Declaring Topology Directly on Annotations
 
-Thuộc tính `queues` của `@RabbitListener` chỉ ra tên queue **đã có hoặc sẽ được một cơ chế khác khai báo**. Khi muốn mô tả một queue ngay cạnh listener, Spring AMQP còn hỗ trợ `queuesToDeclare` và `bindings`.
+The `queues` attribute of `@RabbitListener` specifies queue names **that already exist or will be declared by another mechanism**. When you want to describe a queue right next to the listener, Spring AMQP also supports `queuesToDeclare` and `bindings`.
 
-| Thuộc tính | Chức năng | Khi nên dùng |
+| Attribute | Function | When to Use |
 |---|---|---|
-| `queues = "learning.orders.q"` | Đăng ký nhận từ queue có tên cụ thể. | Topology quản lý bằng Spring bean hoặc provisioning riêng. |
-| `queues = {"q1", "q2"}` | Một endpoint đăng ký nhận từ nhiều queue. | Một phương thức xử lý chung cùng schema, không cần dispatch theo queue trong broker. |
-| `queuesToDeclare = @Queue(...)` | Khai báo queue được mô tả trực tiếp trên annotation. | Bài demo hoặc topology đơn giản; phải xác định queue dùng default exchange/binding thế nào. |
-| `bindings = @QueueBinding(...)` | Khai báo queue, exchange và binding đi cùng listener. | Khi muốn định nghĩa đầy đủ một tuyến ngay tại điểm tiêu thụ. |
-| `containerFactory` | Chọn listener container factory có cấu hình mong muốn. | Khi cần chọn connection factory, conversion, retry hoặc prefetch riêng. |
+| `queues = "learning.orders.q"` | Subscribe to a specifically named queue. | Topology managed via Spring beans or separate provisioning. |
+| `queues = {"q1", "q2"}` | One endpoint subscribes to multiple queues. | One method handles a shared schema without needing broker-level queue dispatch. |
+| `queuesToDeclare = @Queue(...)` | Declares a queue described directly on the annotation. | Demos or simple topologies; ensure you understand how default exchange/binding works. |
+| `bindings = @QueueBinding(...)` | Declares queue, exchange, and binding alongside the listener. | When you want a complete route defined right at the consumer site. |
+| `containerFactory` | Selects a listener container factory with desired settings. | When custom connection factory, conversion, retry, or prefetch is needed. |
 
-Ví dụ **một endpoint với topology đặt ngay trên phương thức**:
+Example of **one endpoint with topology placed directly on the method**:
 
 ```java
 package com.example.listeners;
@@ -443,9 +443,9 @@ public class DeclaredOrderConsumer {
 }
 ```
 
-**Lưu ý import:** `org.springframework.amqp.rabbit.annotation.Queue` là annotation mô tả queue, **khác** với `org.springframework.amqp.core.Queue` là Spring bean. Tương tự, `@Exchange` và `@QueueBinding` ở đây là **annotation**. Đoạn trên là một ví dụ độc lập, **không phải** lời yêu cầu thêm cùng tên queue vào topology của phần 2.
+**Import note:** `org.springframework.amqp.rabbit.annotation.Queue` is the annotation describing a queue, **distinct** from `org.springframework.amqp.core.Queue`, which is a Spring bean. Likewise, `@Exchange` and `@QueueBinding` here are **annotations**. The snippet above is a standalone example, **not** a request to add the same queue names to the topology from Section 2.
 
-Nếu chỉ cần queue và định tuyến bằng **default exchange** của RabbitMQ:
+If you only need a queue and routing via RabbitMQ's **default exchange**:
 
 ```java
 @RabbitListener(
@@ -457,18 +457,18 @@ public void consume(String payload) {
 }
 ```
 
-Khi publish bằng default exchange tên rỗng `""`, routing key là **tên queue** `learning.default.exchange.q`. Cấu hình `queuesToDeclare` không tự tạo binding với một custom exchange `learning.events`; muốn tuyến đó hãy thêm `@QueueBinding` hoặc bean binding phù hợp.
+When publishing via the empty-named default exchange `""`, the routing key is the **queue name** `learning.default.exchange.q`. Configuring `queuesToDeclare` does not automatically create a binding to a custom exchange like `learning.events`; for that route, add `@QueueBinding` or a corresponding binding bean.
 
-**Không nên trộn ngẫu nhiên nhiều nguồn khai báo cùng một tài nguyên:** Spring bean, listener annotation và cấu hình hạ tầng đều có thể gửi lệnh declare. RabbitMQ yêu cầu queue/exchange cùng tên phải có thuộc tính tương đương; khác `durable`, queue type hoặc arguments có thể gây `PRECONDITION_FAILED`. Với production, nên có cách quản trị topology thống nhất và rõ quyền truy cập.
+**Avoid randomly mixing multiple declaration sources for the same resource:** Spring beans, listener annotations, and infrastructure scripts can all issue declare commands. RabbitMQ requires queues/exchanges with the same name to have equivalent properties; differing `durable`, queue type, or arguments can trigger `PRECONDITION_FAILED`. For production, maintain a unified topology management strategy with clear permissions.
 
-## 8. Cấu hình listener container: concurrency, startup, ACK và factory
+## 8. Configuring Listener Containers: Concurrency, Startup, ACK, and Factory
 
-Annotation chỉ mô tả endpoint; listener container thực tế được tạo bởi một `RabbitListenerContainerFactory`. Trong Spring AMQP, hai kiểu container phổ biến là:
+The annotation only describes the endpoint; the actual listener container is created by a `RabbitListenerContainerFactory`. In Spring AMQP, the two common container types are:
 
-- `SimpleRabbitListenerContainerFactory` → tạo `SimpleMessageListenerContainer`.
-- `DirectRabbitListenerContainerFactory` → tạo `DirectMessageListenerContainer`.
+- `SimpleRabbitListenerContainerFactory` → creates `SimpleMessageListenerContainer`.
+- `DirectRabbitListenerContainerFactory` → creates `DirectMessageListenerContainer`.
 
-Hai loại có mô hình thread và cách diễn giải concurrency khác nhau. Nếu chỉ muốn bắt đầu với một listener, cấu hình mặc định của Spring Boot thường đủ. Khi cần prefetch, ACK mode hoặc tách các nhóm queue, hãy tạo factory chuyên dụng.
+The two types differ in threading model and how they interpret concurrency. To get started with a single listener, Spring Boot's defaults are usually enough. When you need custom prefetch, ACK modes, or isolated queue groups, create a dedicated factory.
 
 ```java
 package com.example.listeners;
@@ -498,7 +498,7 @@ public class ListenerContainerConfig {
 }
 ```
 
-Để dùng factory này ở **một endpoint**:
+To use this factory on **an endpoint**:
 
 ```java
 @RabbitListener(
@@ -507,21 +507,21 @@ public class ListenerContainerConfig {
         containerFactory = "ordersListenerFactory",
         concurrency = "2-4")
 public void process(String payload) {
-    // Xử lý và commit nghiệp vụ trước khi method hoàn tất.
+    // Process and commit business logic before the method completes.
 }
 ```
 
-`concurrency="2-4"` áp dụng với **simple container**: từ 2 đến 4 consumer theo khả năng điều chỉnh; nó **ghi đè** thiết lập concurrency tương ứng của factory cho endpoint. Với **direct container**, giá trị concurrency mang ý nghĩa số consumer **trên mỗi queue** và chỉ dùng một số nguyên, không dùng chuỗi khoảng `"2-4"`. Do đó hãy chọn giá trị theo **đúng loại container**, không sao chép máy móc. Đoạn method ở trên cũng là lựa chọn thay thế cho endpoint cùng queue, không đăng ký kèm với các ví dụ cũ nếu bạn đang kiểm thử từng handler.
+`concurrency="2-4"` applies to **simple containers**: scaling from 2 to 4 consumers dynamically; it **overrides** the factory's corresponding concurrency setting for this endpoint. With a **direct container**, the concurrency value represents the number of consumers **per queue** and only accepts a single integer, not a range string like `"2-4"`. Therefore, choose values matching the **exact container type** rather than copying blindly. The method above is also an alternative to previous endpoints on the same queue—do not register it alongside older examples if testing handlers individually.
 
-### 8.1. AUTO, MANUAL và NONE khác nhau thế nào?
+### 8.1. How Do AUTO, MANUAL, and NONE Differ?
 
-| Ack mode | Nguyên tắc | Điều cần nhớ |
+| Ack Mode | Principle | Key Things to Remember |
 |---|---|---|
-| `AUTO` | Container thường ACK khi listener xử lý thành công; khi lỗi, container áp dụng chính sách reject/requeue tương ứng. | **Không phải** RabbitMQ `autoAck=true`; broker vẫn có acknowledgement thực sự. |
-| `MANUAL` | Code handler chủ động gọi `basicAck` hoặc `basicNack`/`basicReject` trên đúng channel. | Phải xử lý mọi đường thành công/thất bại, tránh giữ message unacked vô hạn. |
-| `NONE` | Dùng no-ack/auto-ack ở cấp broker: delivery được coi như đã được xác nhận ngay khi giao. | Có nguy cơ mất message nếu consumer chết trước khi xử lý xong. |
+| `AUTO` | The container normally ACKs when the listener succeeds; on failure, the container applies the configured reject/requeue policy. | **Not** RabbitMQ `autoAck=true`; real broker acknowledgements are still used. |
+| `MANUAL` | Handler code explicitly invokes `basicAck` or `basicNack`/`basicReject` on the right channel. | Must handle every success/failure path to avoid leaving messages unacked indefinitely. |
+| `NONE` | Uses broker-level no-ack/auto-ack: deliveries are considered acknowledged as soon as they are sent. | Risks losing messages if a consumer dies before finishing processing. |
 
-Ví dụ **method-level manual acknowledgement**:
+Example of **method-level manual acknowledgement**:
 
 ```java
 package com.example.listeners;
@@ -546,21 +546,21 @@ public class ManualAckConsumer {
         try {
             processBusiness(payload);
         } catch (IllegalArgumentException invalidMessage) {
-            // Ví dụ lỗi không thể retry: yêu cầu broker không requeue.
+            // Example non-retryable error: tell broker not to requeue.
             channel.basicReject(tag, false);
             return;
         } catch (Exception transientFailure) {
-            // Cần giới hạn retry và có DLQ để tránh vòng lặp vô hạn.
+            // Must limit retries and configure a DLQ to avoid infinite loops.
             channel.basicNack(tag, false, true);
             return;
         }
-        // Chỉ ACK sau khi xử lý và commit dữ liệu nghiệp vụ thành công.
-        // Đặt riêng ngoài try/catch nghiệp vụ để không NACK khi ACK lỗi I/O.
+        // Only ACK after business processing and commit succeed.
+        // Place outside the business try/catch so ACK I/O errors do not trigger NACK.
         channel.basicAck(tag, false);
     }
 
     private void processBusiness(String payload) {
-        // Thay bằng service nghiệp vụ; minh họa không tác động DB thật.
+        // Replace with a business service; illustration without real DB impact.
         if (payload.isBlank()) {
             throw new IllegalArgumentException("Empty payload");
         }
@@ -568,25 +568,25 @@ public class ManualAckConsumer {
 }
 ```
 
-Queue `learning.manual.ack.q` trong ví dụ phải được khai báo trước khi chạy. `basicAck(tag, false)` xác nhận một delivery; `basicNack(tag, false, true)` yêu cầu requeue; `basicReject(tag, false)` từ chối không requeue (message có thể đi DLX nếu được cấu hình). `deliveryTag` có hiệu lực **trên channel nhận**, không phải ID toàn cục hoặc ID của sự kiện.
+The `learning.manual.ack.q` queue in this example must be declared before running. `basicAck(tag, false)` confirms a single delivery; `basicNack(tag, false, true)` requests a requeue; `basicReject(tag, false)` rejects without requeuing (messages can route to a DLX if configured). `deliveryTag` is valid **on the receiving channel**, not as a global ID or event ID.
 
-Đây là ví dụ mô tả ý tưởng. Trong sản phẩm thực, cần tránh bắt exception quá rộng làm mất nguyên nhân, xử lý lỗi khi chính lệnh ACK/NACK thất bại, giới hạn số lần retry, tách lỗi vĩnh viễn khỏi lỗi tạm thời và dùng idempotency. Nếu nghiệp vụ đã commit DB nhưng connection đứt trước ACK, RabbitMQ có thể giao lại message; ACK không bảo đảm exactly-once.
+This example illustrates the concept. In real production systems, avoid catching overly broad exceptions that mask root causes, handle failures when the ACK/NACK call itself fails, cap retry counts, separate permanent errors from transient ones, and enforce idempotency. If business state commits to the DB but the connection drops before ACK, RabbitMQ may redeliver the message; ACK alone does not guarantee exactly-once processing.
 
-### 8.2. Cấu hình retry và dead-letter không tự phát sinh từ annotation
+### 8.2. Retry and Dead-Letter Policies Do Not Arise Automatically from Annotations
 
-Khi listener ném exception, với `AUTO` container sẽ áp dụng error handler, requeue và retry theo cấu hình. Nếu `defaultRequeueRejected=true` (thường là mặc định) và lỗi không được xử lý, message có thể được requeue nhiều lần, tạo vòng lặp nóng. Để xây luồng đáng tin cậy cần:
+When a listener throws an exception under `AUTO`, the container applies its configured error handler, requeue, and retry behavior. If `defaultRequeueRejected=true` (often the default) and errors remain unhandled, messages can be requeued repeatedly, causing a hot loop. Building a reliable flow requires:
 
-1. Phân loại lỗi có thể thử lại và lỗi dữ liệu không thể xử lý.
-2. Giới hạn số lần retry, có backoff hợp lý.
-3. Thiết lập DLX/DLQ hoặc tuyến xử lý thất bại khi không thể phục hồi.
-4. Ghi log/metrics theo `eventId`, queue, consumer và số lần xử lý.
-5. Dùng idempotency khi xử lý có tác động DB hoặc API bên ngoài.
+1. Classifying retryable errors vs. unprocessable data errors.
+2. Capping retry attempts with reasonable backoff.
+3. Setting up a DLX/DLQ or failure route when recovery is impossible.
+4. Recording logs/metrics by `eventId`, queue, consumer, and attempt count.
+5. Applying idempotency when processing touches a database or external APIs.
 
-Class-level hay method-level `@RabbitListener` **không tự bật** các chính sách retry/DLQ đó. Các chính sách thuộc container factory, error handler và topology RabbitMQ.
+Class-level or method-level `@RabbitListener` **does not enable** these retry/DLQ policies automatically. Those policies belong to the container factory, error handler, and RabbitMQ topology.
 
-## 9. Quản lý listener endpoint và quan sát khi ứng dụng chạy
+## 9. Managing Listener Endpoints and Observing Running Applications
 
-Thông qua `id` của `@RabbitListener`, có thể tìm container tương ứng trong `RabbitListenerEndpointRegistry`. Điều này hữu ích khi cần tạm dừng một listener để bảo trì, kiểm soát khởi động theo thứ tự hoặc quan sát trạng thái container.
+Using the `id` of `@RabbitListener`, you can look up the corresponding container in `RabbitListenerEndpointRegistry`. This is useful when pausing a listener for maintenance, controlling startup order, or inspecting container status.
 
 ```java
 package com.example.listeners;
@@ -618,9 +618,9 @@ public class ListenerOperations {
 }
 ```
 
-**Lưu ý:** dừng listener chỉ **ngừng nhận delivery mới từ queue** (và cần thời gian hoàn tất/hủy các delivery đang xử lý theo cấu hình container), không xóa queue và không tự xóa những message đang chờ broker. Đây là thao tác vận hành có tác động thực tế; ứng dụng production cần phân quyền và điều phối khi pause/resume.
+**Note:** stopping a listener only **stops receiving new deliveries from the queue** (and takes time to finish/cancel in-flight deliveries per container configuration); it does not delete the queue or purge messages waiting on the broker. This is an operational action with real impact; production apps require access controls and coordination when pausing/resuming.
 
-Nếu chưa muốn endpoint chạy ngay lúc khởi động ứng dụng, có thể đặt:
+If you do not want an endpoint to start immediately at application startup, you can set:
 
 ```java
 @RabbitListener(
@@ -628,80 +628,80 @@ Nếu chưa muốn endpoint chạy ngay lúc khởi động ứng dụng, có th
         queues = "learning.orders.q",
         autoStartup = "false")
 public void handle(String payload) {
-    // Chỉ chạy sau khi container tương ứng được start.
+    // Only runs after the corresponding container is started.
 }
 ```
 
-Đây là **endpoint thay thế** cho các ví dụ đã đăng ký cùng queue. Khi gọi `registry.getListenerContainer("controlledOrderListener").start()`, container bắt đầu đăng ký consumer. Đặt `autoStartup=false` không bảo đảm **không có consumer khác** trên queue nếu ứng dụng/replica vẫn có endpoint khác hoạt động.
+This is an **alternative endpoint** to the previous examples registered on the same queue. When `registry.getListenerContainer("controlledOrderListener").start()` is called, the container begins registering its consumer. Setting `autoStartup=false` does not guarantee **no other consumers** exist on the queue if another endpoint or replica is active.
 
-### 9.1. Những thứ nên quan sát
+### 9.1. What Should Be Observed
 
-| Nhóm thông tin | Tác dụng |
+| Metric / Info Group | Purpose |
 |---|---|
-| Listener ID, tên queue, consumer tag, container state | Xác định endpoint nào đang hoạt động và đang đọc queue nào. |
-| `messages_ready`, `messages_unacknowledged`, consumer count | Phân biệt backlog, message đã giao nhưng chưa ACK và số consumer có mặt. |
-| Tốc độ deliver/ack/nack/redelivery | Phát hiện xử lý chậm, retry lặp và mất kết nối. |
-| Exceptions khi convert/dispatch | Phân biệt payload sai schema, handler không khớp hoặc lỗi nghiệp vụ. |
-| DLQ depth và số message dead-letter | Biết những message không thể xử lý đã chuyển sang tuyến thất bại hay chưa. |
-| Tracing/correlation ID hoặc `eventId` | Ghép log publisher/consumer, hỗ trợ điều tra khi message bị xử lý lại. |
+| Listener ID, queue name, consumer tag, container state | Identify which endpoint is active and which queue it is reading from. |
+| `messages_ready`, `messages_unacknowledged`, consumer count | Distinguish backlog, delivered-but-unacked messages, and active consumer count. |
+| Deliver/ack/nack/redelivery rates | Detect slow processing, retry loops, and connection drops. |
+| Conversion/dispatch exceptions | Separate malformed schemas, unmatched handlers, and business errors. |
+| DLQ depth and dead-lettered message count | Confirm whether unprocessable messages are routed to the failure path. |
+| Tracing/correlation ID or `eventId` | Correlate publisher/consumer logs and investigate redelivered messages. |
 
-Đừng log toàn bộ body, thông tin cá nhân và tất cả headers trong production. Nên log cho phép theo danh sách các trường được duyệt, che dữ liệu nhạy cảm và giữ `eventId`/queue/routing key làm thông tin đối soát.
+Do not log full message bodies, personal data, or all headers in production. Use an allowlist of approved fields, mask sensitive values, and retain `eventId`/queue/routing key for reconciliation.
 
-## 10. Những lỗi thường gặp với @RabbitListener tại phương thức và lớp
+## 10. Common Pitfalls with Method-Level and Class-Level `@RabbitListener`
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không method nào được gọi | Class không phải Spring bean, annotation infrastructure chưa bật hoặc container chưa start. | Kiểm tra `@Component`, component scan, `@EnableRabbit`/Boot auto-configuration, `autoStartup` và listener ID. |
-| Listener báo queue không tồn tại | `queues` sai tên, queue chưa được provision hoặc sai virtual host. | Kiểm tra `RabbitAdmin`, broker/vhost, tên queue và quyền tài khoản. |
-| Một message chỉ chạy một trong hai method-level listener | Hai endpoint cùng tiêu thụ một queue và trở thành **competing consumers**. | Dùng hai queue nếu cả hai nhóm cần bản sao, hoặc một method xử lý/dispatch duy nhất. |
-| Đặt `@RabbitListener` ở class nhưng `@RabbitHandler` không chạy | Converter tạo payload khác kiểu handler, class không có handler khớp, hoặc conversion đã lỗi. | Kiểm tra content type/type mapping, converter và lựa chọn `@RabbitHandler(isDefault=true)` nếu cần. |
-| Hai `@RabbitHandler` cùng nhận `String` gây lỗi dispatch | Spring không chọn theo routing key/tên method, nên nhiều handler đều khớp kiểu. | Chỉ để một handler String, hoặc chuyển thành các DTO khác kiểu và cấu hình converter đúng. |
-| JSON thành `byte[]`, không được xử lý bởi handler DTO | Chưa dùng JSON converter, hoặc class-level không có type metadata đủ để chọn DTO. | Cấu hình converter/schema mapping; không kỳ vọng Spring tự suy đoán nhiều DTO theo method. |
-| Class-level handler fallback không nhận JSON lỗi | Converter thất bại **trước khi** có payload Java. | Quan sát conversion error và cấu hình error handler/DLQ; fallback không thay thế error policy. |
-| `@RabbitListener(concurrency="2-4")` lỗi hoặc không như kỳ vọng | Đang dùng direct container, không diễn giải cú pháp khoảng như simple container. | Kiểm tra container type; với direct container dùng số nguyên theo consumer-per-queue. |
-| Message lặp vô hạn trong queue | Listener ném exception và container requeue lại mãi; chưa có giới hạn retry. | Phân loại lỗi, giới hạn retry, `defaultRequeueRejected` và DLQ phù hợp. |
-| `messages_unacknowledged` tăng liên tục | Manual ACK thiếu một đường xử lý, hoặc consumer bị chặn. | Kiểm tra ACK/NACK trên đúng channel, thời gian xử lý và connection health. |
-| Xử lý DB hai lần dù đã ACK ở lần trước | DB đã commit nhưng ACK mất khi connection lỗi; broker giao lại. | Dùng ID nghiệp vụ và idempotency transaction, không coi ACK là exactly-once. |
-| Phát message đúng exchange nhưng listener không nhận | Binding/routing key sai, message vào queue khác, hoặc consumer chưa active. | Xem bindings, queue ready/unacked, consumer count và publisher returns. |
+| No method is invoked | Class is not a Spring bean, annotation infrastructure is not enabled, or container has not started. | Check `@Component`, component scan, `@EnableRabbit`/Boot auto-configuration, `autoStartup`, and listener ID. |
+| Listener reports queue does not exist | Wrong `queues` name, queue not provisioned, or wrong virtual host. | Check `RabbitAdmin`, broker/vhost, queue name, and user permissions. |
+| A message runs only one of two method-level listeners | Two endpoints consume the same queue and act as **competing consumers**. | Use two queues if both groups need copies, or use a single processing/dispatch method. |
+| `@RabbitListener` on class, but `@RabbitHandler` does not run | Converter produced a different type than handlers expect, no matching handler, or conversion failed. | Check content type/type mapping, converter, and consider `@RabbitHandler(isDefault=true)` if appropriate. |
+| Two `@RabbitHandler` methods both take `String` causing dispatch failure | Spring does not pick by routing key/method name, so multiple handlers match the type. | Keep only one String handler, or switch to distinct DTO classes with a proper converter. |
+| JSON arrives as `byte[]` instead of reaching DTO handler | JSON converter not configured, or class-level lacks sufficient type metadata to select DTO. | Configure converter/schema mapping; do not expect Spring to guess multiple DTOs by method. |
+| Class-level fallback handler does not receive malformed JSON | Converter fails **before** producing a Java payload. | Monitor conversion errors and configure error handler/DLQ; fallback does not replace error policy. |
+| `@RabbitListener(concurrency="2-4")` fails or behaves unexpectedly | Using a direct container, which does not parse range syntax like a simple container. | Check container type; for direct containers, use an integer for consumers-per-queue. |
+| Messages loop endlessly in the queue | Listener throws exceptions and container continuously requeues without a retry limit. | Classify errors, limit retries, configure `defaultRequeueRejected`, and set up a DLQ. |
+| `messages_unacknowledged` climbs continuously | Manual ACK missed a branch, or consumer is blocked. | Verify ACK/NACK on the right channel, processing latency, and connection health. |
+| DB updated twice even though previous delivery was ACKed | DB committed, then ACK was lost on connection failure; broker redelivered. | Use business IDs and idempotent transactions; do not treat ACK as exactly-once. |
+| Message published to the right exchange, but listener does not receive it | Wrong binding/routing key, message routed elsewhere, or consumer not active. | Check bindings, queue ready/unacked counts, consumer count, and publisher returns. |
 
-Một quy tắc chẩn đoán hữu ích: trước tiên xác định **message đã vào queue chưa**, sau đó mới kiểm tra **listener container có consumer không**, cuối cùng xem **conversion/dispatch/ACK**. Nếu publisher gửi vào exchange không có binding, thay đổi `@RabbitHandler` sẽ không sửa được đường định tuyến ở broker.
+A helpful diagnostic rule: first verify **whether the message reached the queue**, then check **whether the listener container has active consumers**, and finally inspect **conversion/dispatch/ACK**. If the publisher sends to an exchange with no matching binding, changing `@RabbitHandler` will never fix broker routing.
 
-## 11. Bài thực hành
+## 11. Hands-On Practice
 
-**Bài 1 — một method-level endpoint.** Dùng `ListenerTopology` và `OrderCreatedConsumer` ở phần 2–3. Publish ba chuỗi `orderId=1001`, `orderId=1002` và `orderId=1003` với routing key `order.created`. Xác minh `onOrderCreated` nhận đủ các message, đồng thời xem `AmqpHeaders.RECEIVED_ROUTING_KEY` trong log.
+**Exercise 1 — A method-level endpoint.** Use `ListenerTopology` and `OrderCreatedConsumer` from Sections 2–3. Publish three strings `orderId=1001`, `orderId=1002`, and `orderId=1003` with routing key `order.created`. Verify `onOrderCreated` receives all messages and inspect `AmqpHeaders.RECEIVED_ROUTING_KEY` in the logs.
 
-**Bài 2 — một class-level endpoint với hai loại payload.** Dùng `MixedPayloadConsumer`, publish một `String` và một `byte[]` với cùng routing key `demo.mixed`. Dự đoán handler nào chạy. Thay content type hoặc converter ở môi trường test để quan sát ảnh hưởng đến **kiểu payload sau conversion**.
+**Exercise 2 — A class-level endpoint with two payload types.** Use `MixedPayloadConsumer`, publish a `String` and a `byte[]` using the same routing key `demo.mixed`. Predict which handler runs. Change the content type or converter in a test environment to observe the impact on the **converted payload type**.
 
-**Bài 3 — mô phỏng handler không rõ ràng.** Định nghĩa hai `@RabbitHandler` cùng nhận `String` trong một class-level listener **chỉ trên môi trường thử nghiệm**. Quan sát lỗi dispatch/khởi tạo tùy cơ chế chọn handler. Sửa bằng một handler String hoặc hai kiểu DTO khác nhau; giải thích vì sao routing key không tự quyết định handler.
+**Exercise 3 — Simulating an ambiguous handler.** Define two `@RabbitHandler` methods both accepting `String` inside a class-level listener **in a test environment only**. Observe the dispatch/initialization error depending on the handler resolution behavior. Fix it using a single String handler or two distinct DTO types; explain why the routing key does not automatically select the handler.
 
-**Bài 4 — multi-method với JSON.** Định nghĩa hai DTO `OrderCreatedEvent` và `OrderCancelledEvent`. Cấu hình converter JSON hỗ trợ type mapping đáng tin, gửi hai loại event với thông tin type đầy đủ; xác minh class-level `@RabbitHandler` gọi đúng method. Gửi một payload sai schema và so sánh lỗi **conversion** với lỗi **không có handler khớp**.
+**Exercise 4 — Multi-method with JSON.** Define two DTOs `OrderCreatedEvent` and `OrderCancelledEvent`. Configure a JSON converter supporting trusted type mapping, send both event types with complete type information, and verify the class-level `@RabbitHandler` invokes the right method. Send a schema-invalid payload and compare a **conversion** error against a **no matching handler** error.
 
-**Bài 5 — hai method-level listener cùng queue.** Đăng ký hai method riêng lắng nghe `learning.orders.q`, mỗi method ghi tên endpoint. Publish nhiều message, quan sát việc phân chia delivery. Sau đó đổi thành hai queue cùng binding để cả hai nhóm nhận sự kiện riêng. Không suy luận từ vài message đầu rằng RabbitMQ có lịch round-robin cố định trong mọi điều kiện.
+**Exercise 5 — Two method-level listeners on the same queue.** Register two separate methods listening to `learning.orders.q`, each logging its endpoint name. Publish multiple messages and observe how deliveries are split. Then switch to two queues with bindings so both groups receive their own events. Do not infer from the first few messages that RabbitMQ guarantees a fixed round-robin schedule under all conditions.
 
-**Bài 6 — inline binding.** Dùng `@QueueBinding` để khai báo queue mới `learning.declared.orders.q`, exchange `learning.declared.events` và key `order.created`. Publish một message đúng key rồi một message sai key; xác minh queue nhận theo binding, không phải do annotation đặt trên method.
+**Exercise 6 — Inline binding.** Use `@QueueBinding` to declare a new queue `learning.declared.orders.q`, exchange `learning.declared.events`, and key `order.created`. Publish one message with the matching key and one with a mismatched key; verify the queue receives according to the binding, not because the annotation sits on a method.
 
-**Bài 7 — ACK, redelivery và idempotency.** Với listener manual ACK ở phần 8, xử lý một event có `eventId` ổn định, mô phỏng consumer mất kết nối trước `basicAck`. Quan sát broker có thể giao lại delivery, rồi dùng bảng idempotency hoặc unique key trong DB test để không áp dụng nghiệp vụ hai lần.
+**Exercise 7 — ACK, redelivery, and idempotency.** Using the manual ACK listener in Section 8, process an event with a stable `eventId` and simulate a consumer disconnect before `basicAck`. Observe how the broker can redeliver the message, then use an idempotency table or unique key in a test DB so business logic is not applied twice.
 
-**Bài 8 — lifecycle và metrics.** Đặt `autoStartup=false` cho một endpoint riêng, kiểm tra trạng thái trong `RabbitListenerEndpointRegistry`, sau đó `start()` và `stop()`. Quan sát consumer count, `messages_ready` và `messages_unacknowledged` trong RabbitMQ Management UI.
+**Exercise 8 — Lifecycle and metrics.** Set `autoStartup=false` on a dedicated endpoint, inspect its state in `RabbitListenerEndpointRegistry`, then `start()` and `stop()` it. Observe consumer count, `messages_ready`, and `messages_unacknowledged` in the RabbitMQ Management UI.
 
-## 12. Tự đánh giá
+## 12. Self-Assessment
 
-1. **`@RabbitListener` trên method nghĩa là gì?** Spring tạo endpoint cho phương thức đó và gọi nó khi nhận message từ queue đã cấu hình.
-2. **`@RabbitListener` trên class có tự gọi mọi method không?** Không. Thường cần `@RabbitHandler` để dispatch theo kiểu payload sau conversion.
-3. **Hai `@RabbitHandler` nhận `String` có được Spring chọn dựa vào routing key không?** Không. Phải có một handler duy nhất cho kiểu đó hoặc tự dispatch theo event/routing key.
-4. **Ở class-level, JSON converter có thể suy luận kiểu DTO từ từng handler như method-level không?** Không theo cùng cách, vì phải convert payload trước khi chọn handler.
-5. **Fallback `@RabbitHandler(isDefault=true)` có luôn nhận được JSON lỗi không?** Không. Nếu converter lỗi trước khi tạo payload, fallback không chạy.
-6. **Hai `@RabbitListener` method cùng queue có làm cả hai nhận một bản sao message không?** Không. Chúng cạnh tranh delivery trên cùng queue.
-7. **`@RabbitListener(queues=...)` có tự tạo exchange và binding không?** Không. Muốn khai báo cùng listener có thể dùng `bindings=@QueueBinding(...)` hoặc bean topology.
-8. **`concurrency="2-4"` có cùng ý nghĩa trên simple và direct container không?** Không. Direct container dùng số nguyên consumer-per-queue.
-9. **`AcknowledgeMode.AUTO` có phải no-ack của broker không?** Không. Container thường ACK sau khi listener xử lý thành công; `NONE` mới là chế độ không yêu cầu consumer ACK.
-10. **Manual `deliveryTag` có thể ACK trên channel khác không?** Không. Delivery tag thuộc channel nhận, phải ACK/NACK trên đúng channel.
-11. **Dừng container có xóa queue không?** Không chỉ vì dừng container; queue có vòng đời theo thuộc tính broker riêng.
-12. **Listener xử lý xong có bảo đảm nghiệp vụ exactly-once không?** Không. Khi mất kết nối quanh lúc ACK vẫn có thể redelivery; cần idempotency.
+1. **What does `@RabbitListener` on a method mean?** Spring creates an endpoint for that method and invokes it when messages arrive from the configured queue.
+2. **Does `@RabbitListener` on a class automatically call every method?** No. It usually requires `@RabbitHandler` to dispatch based on the converted payload type.
+3. **If two `@RabbitHandler` methods accept `String`, will Spring choose based on the routing key?** No. There must be a single handler for that type, or you must dispatch manually by event/routing key.
+4. **At the class level, can the JSON converter infer DTO types from each handler like at the method level?** Not in the same way, because the payload must be converted before the handler is chosen.
+5. **Will `@RabbitHandler(isDefault=true)` always receive malformed JSON?** No. If the converter fails before producing a payload, the fallback does not run.
+6. **Do two `@RabbitListener` methods on the same queue make both receive a copy of each message?** No. They compete for deliveries on the same queue.
+7. **Does `@RabbitListener(queues=...)` automatically create the exchange and binding?** No. To declare them alongside the listener, use `bindings=@QueueBinding(...)` or topology beans.
+8. **Does `concurrency="2-4"` mean the same thing on simple and direct containers?** No. Direct containers use an integer for consumers-per-queue.
+9. **Is `AcknowledgeMode.AUTO` the same as broker no-ack?** No. The container normally ACKs after the listener succeeds; `NONE` is the mode that requires no consumer ACK.
+10. **Can a manual `deliveryTag` be ACKed on a different channel?** No. A delivery tag belongs to the receiving channel and must be ACKed/NACKed on that exact channel.
+11. **Does stopping a container delete the queue?** Not just from stopping the container; the queue has its own lifecycle based on broker properties.
+12. **Does a listener completing execution guarantee exactly-once business processing?** No. If a connection drops around the ACK, redelivery can still occur; idempotency is required.
 
-**Ghi nhớ:** `@RabbitListener` **trên phương thức** phù hợp cho một luồng xử lý xác định, có thể nhận raw message hoặc payload đã chuyển đổi. `@RabbitListener` **trên lớp** kết hợp `@RabbitHandler` để chọn handler theo **kiểu payload sau chuyển đổi**, không theo routing key. Với cả hai, RabbitMQ vẫn định tuyến bằng **exchange → binding → queue**, còn Spring quản lý **listener container, chuyển đổi, dispatch, ACK và vòng đời consumer**. Phân biệt đúng các tầng này là tiền đề để xây retry, DLQ và xử lý message bất đồng bộ đáng tin cậy.
+**Key takeaway:** `@RabbitListener` **on a method** suits a single defined processing flow and can accept raw messages or converted payloads. `@RabbitListener` **on a class** pairs with `@RabbitHandler` to select handlers by **converted payload type**, not routing key. In both cases, RabbitMQ still routes via **exchange → binding → queue**, while Spring manages the **listener container, conversion, dispatch, ACK, and consumer lifecycle**. Separating these layers clearly is the foundation for building retries, DLQs, and reliable asynchronous messaging.
 
-### Tài liệu tham khảo
+### References
 
 - Spring AMQP — [Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html).
 - Spring AMQP — [Multi-method Listeners](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/method-selection.html).

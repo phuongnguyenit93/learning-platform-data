@@ -1,36 +1,36 @@
-# Phản hồi redirect, lỗi, commit sớm và yêu cầu bất đồng bộ
+# Redirects, Error Responses, Early Commits, and Async Requests
 
-Trong ứng dụng Servlet dùng Spring Session, session thường được lưu khi response sắp được commit hoặc khi vòng đời xử lý request kết thúc theo cơ chế của filter/repository. Điều này trở nên đáng chú ý khi controller gửi redirect, gọi `sendError`, flush response sớm hoặc khởi chạy xử lý bất đồng bộ. Những thao tác này ảnh hưởng đến thời điểm header/cookie được gửi, thời điểm session được lưu và khả năng thay đổi response sau đó.
+In a Servlet application using Spring Session, the session is typically saved when the response is about to be committed or when request processing finishes according to the filter/repository mechanism. This becomes noticeable when a controller sends a redirect, calls `sendError`, flushes the response early, or starts asynchronous processing. These operations affect when headers/cookies are sent, when the session is saved, and whether the response can be modified afterward.
 
-Kiểm thử chỉ gọi controller method trực tiếp thường không phát hiện được lỗi vòng đời này. Cần kiểm thử request qua filter chain, quan sát `Set-Cookie`, trạng thái session trong repository và hành vi khi response đã commit. Với Servlet async, cần kiểm tra cả request ban đầu, async dispatch, completion, timeout và lỗi; đồng thời không giả định `HttpSession` an toàn khi nhiều thread cùng sửa.
+Tests that only invoke controller methods directly usually miss these lifecycle bugs. You must test requests through the filter chain, observe `Set-Cookie`, inspect session state in the repository, and check behavior once the response has committed. With Servlet async, you must test the initial request, async dispatch, completion, timeouts, and errors, while avoiding assuming `HttpSession` is safe when mutated concurrently by multiple threads.
 
-## 1. Response commit là gì?
+## 1. What is a response commit?
 
-Servlet response có status, headers và body buffer. Trước khi response được commit, ứng dụng còn có thể thay đổi status, headers và cookie. Khi response commit, status/header được gửi đi và body bắt đầu được chuyển đến client; sau thời điểm đó, ứng dụng không thể thay đổi header hoặc thay response thành redirect khác.
+A Servlet response has a status, headers, and a body buffer. Before the response is committed, the application can still change the status, headers, and cookies. Once the response commits, the status/headers are transmitted and the body begins streaming to the client; after that point, the application cannot alter headers or turn the response into a different redirect.
 
-Các thao tác thường dẫn đến commit:
+Operations that commonly lead to commit:
 
-- Gọi `flushBuffer()`.
-- Buffer đầy và container tự flush.
-- Ghi response rồi hoàn tất request theo cơ chế container.
-- Một số thao tác như `sendRedirect()` hoặc `sendError()` điều khiển response và có thể commit/hoàn tất response theo Servlet container.
-- Async request gọi `AsyncContext.complete()` hoặc hoàn tất async lifecycle.
+- Calling `flushBuffer()`.
+- Filling the buffer so the container flushes automatically.
+- Writing the response and completing the request per container mechanics.
+- Certain operations such as `sendRedirect()` or `sendError()` take over the response and may commit/complete it depending on the Servlet container.
+- An async request calling `AsyncContext.complete()` or completing its async lifecycle.
 
-Có thể kiểm tra trạng thái bằng:
+You can check the state with:
 
 ```java
 if (response.isCommitted()) {
-    // Không thể sửa status/header/cookie của response đã gửi.
+    // Cannot modify status/header/cookie of a response already sent.
 }
 ```
 
-Không nên dùng `isCommitted()` để thay thế thiết kế luồng điều khiển. Nếu response đã commit, cách xử lý phù hợp thường là ghi log/metric và kết thúc; không cố gửi thêm redirect hoặc JSON lỗi khác.
+Do not use `isCommitted()` as a substitute for proper control-flow design. If the response is already committed, the appropriate handling is typically to record logs/metrics and return, rather than trying to send another redirect or JSON error body.
 
-## 2. Spring Session lưu session quanh thời điểm response commit
+## 2. Spring Session saves the session around response commit time
 
-`SessionRepositoryFilter` bọc request/response để thay thế `HttpSession` của container bằng session được quản lý bởi Spring Session repository. Trong Servlet stack, response wrapper của Spring Session có thể lưu session trước khi response được commit. Cơ chế này giúp cookie session ID và dữ liệu session được đồng bộ trước khi response rời ứng dụng.
+`SessionRepositoryFilter` wraps the request/response to replace the container's `HttpSession` with a session managed by the Spring Session repository. In the Servlet stack, Spring Session's response wrapper can save the session before the response commits. This ensures the session ID cookie and session data are synchronized before the response leaves the application.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -39,25 +39,25 @@ sequenceDiagram
     participant A as Controller / Security filters
     participant R as SessionRepository
     C->>F: Request + session cookie
-    F->>R: Load session nếu có ID
-    R-->>F: Session hoặc không tìm thấy
+    F->>R: Load session if ID present
+    R-->>F: Session or not found
     F->>A: Wrapped request/response
-    A->>A: Thay đổi HttpSession
+    A->>A: Modify HttpSession
     A->>F: sendRedirect / sendError / flushBuffer
-    F->>R: Commit/save session trước response commit
-    R-->>F: Lưu hoàn tất hoặc lỗi
-    F-->>C: Response đã commit
+    F->>R: Commit/save session before response commit
+    R-->>F: Save complete or error
+    F-->>C: Committed response
 ```
 
-Đây là mô hình khái quát. Thời điểm save cụ thể phụ thuộc `FlushMode`, repository implementation, response wrapper và phiên bản Spring Session. Không giả định mọi thao tác setter luôn ghi ngay xuống Redis/JDBC.
+This is a high-level model. The exact save timing depends on `FlushMode`, repository implementation, response wrapper, and Spring Session version. Do not assume every setter call always writes immediately to Redis/JDBC.
 
-Với `FlushMode.ON_SAVE`, thay đổi thường được gom và lưu khi session được save trong vòng đời request/commit. Với `FlushMode.IMMEDIATE`, repository có thể đẩy thay đổi sớm hơn khi session thay đổi. Cả hai cần được kiểm thử với đúng repository thực tế.
+With `FlushMode.ON_SAVE`, changes are usually batched and written when the session is saved during the request/commit lifecycle. With `FlushMode.IMMEDIATE`, the repository may push changes earlier as the session is modified. Both must be tested against the actual repository.
 
-## 3. Redirect và session mới
+## 3. Redirects and new sessions
 
-Một luồng form login thường tạo hoặc cập nhật session rồi redirect người dùng đến trang ban đầu. Session có thể chứa `SecurityContext`, saved request, CSRF token hoặc trạng thái nghiệp vụ. Khi gửi redirect, Spring Session cần lưu session và phát cookie session ID phù hợp để request kế tiếp có thể tìm lại dữ liệu.
+A form-login flow typically creates or updates a session and then redirects the user to the original page. The session may hold `SecurityContext`, a saved request, a CSRF token, or business state. When sending a redirect, Spring Session must save the session and emit the proper session ID cookie so the next request can retrieve the data.
 
-Ví dụ controller:
+Example controller:
 
 ```java
 @PostMapping("/preferences")
@@ -67,22 +67,22 @@ String updatePreference(HttpSession session) {
 }
 ```
 
-Với Spring MVC, chuỗi `redirect:` được xử lý bởi view resolver và kết quả là response redirect. Khi dùng Servlet API trực tiếp, có thể gọi `response.sendRedirect(...)`. Trong cả hai trường hợp, cần kiểm tra response status, `Location` và cookie session.
+With Spring MVC, the `redirect:` string is handled by the view resolver and produces a redirect response. When using the Servlet API directly, code may call `response.sendRedirect(...)`. In both cases, check the response status, `Location`, and session cookie.
 
-### Những điều cần xác nhận
+### What to verify
 
-- Redirect có status phù hợp với phương thức và semantics của luồng (ví dụ 302/303 theo framework/container) hay không.
-- `Location` trỏ đúng URL, không tạo open redirect.
-- Session đã thay đổi được lưu trước khi response commit.
-- `Set-Cookie` được phát khi cần tạo hoặc thay session ID.
-- Request tiếp theo gửi cookie và đọc lại được attribute vừa lưu.
-- Nếu redirect sau logout, cookie cũ đã được hết hạn và session đã bị invalidate.
+- Whether the redirect status matches the method and flow semantics (e.g., 302/303 per framework/container).
+- `Location` points to the expected URL and does not create an open redirect.
+- Modified session state is saved before the response commits.
+- `Set-Cookie` is emitted when a session is created or the session ID rotates.
+- The next request sends the cookie and reads back the saved attribute.
+- If redirecting after logout, the old cookie is expired and the session is invalidated.
 
-Không chỉ kiểm tra status 3xx. Một response redirect đúng status nhưng session chưa lưu hoặc cookie sai scope vẫn khiến người dùng mất trạng thái ở request kế tiếp.
+Do not check only for a 3xx status. A redirect response with the right status, where the session was not saved or the cookie has the wrong scope, still causes users to lose state on the next request.
 
-## 4. Kiểm thử redirect với MockMvc
+## 4. Testing redirects with MockMvc
 
-Ví dụ kiểm tra endpoint thay đổi session rồi redirect:
+Example testing an endpoint that modifies the session and redirects:
 
 ```java
 mockMvc.perform(post("/preferences")
@@ -91,7 +91,7 @@ mockMvc.perform(post("/preferences")
     .andExpect(header().string("Location", "/profile"));
 ```
 
-Để xác nhận session được giữ qua request tiếp theo, cần dùng cùng client/session cookie hoặc `MockHttpSession` phù hợp với test setup:
+To confirm the session persists into the next request, use the same client/session cookie or a `MockHttpSession` appropriate to your test setup:
 
 ```java
 MvcResult updateResult = mockMvc.perform(post("/preferences")
@@ -106,17 +106,17 @@ mockMvc.perform(get("/profile").session(session))
     .andExpect(status().isOk());
 ```
 
-Ví dụ trên dùng `MockHttpSession` để minh họa test ở mức MockMvc. Khi kiểm tra Spring Session repository thật, cần bảo đảm test thực sự đi qua `SessionRepositoryFilter` và dùng cookie ID do filter phát hành; `MockHttpSession` thuần có thể bỏ qua repository, serializer và cookie resolver.
+The example above uses `MockHttpSession` to illustrate a MockMvc-level test. When testing a real Spring Session repository, ensure the test actually goes through `SessionRepositoryFilter` and uses the cookie ID issued by the filter; plain `MockHttpSession` can bypass the repository, serializer, and cookie resolver.
 
-### Kiểm tra cookie qua redirect
+### Checking cookies across redirects
 
-Nếu test sử dụng session mới, kiểm tra header `Set-Cookie` theo cookie name đã cấu hình. Không hardcode `JSESSIONID` nếu ứng dụng dùng `APPSESSION` hoặc tên khác. Cookie có thể không được phát lại trong mọi request nếu session ID đã tồn tại và không đổi; assertion nên dựa trên tình huống cụ thể.
+If the test creates a new session, inspect the `Set-Cookie` header for the configured cookie name. Do not hardcode `JSESSIONID` if the application uses `APPSESSION` or another name. Cookies may not be re-emitted on every request if the session ID already exists and has not changed; assertions should match the specific scenario.
 
-## 5. `sendError` và error dispatch
+## 5. `sendError` and error dispatch
 
-`HttpServletResponse.sendError(status)` yêu cầu container xử lý response như một lỗi HTTP. Container có thể thực hiện ERROR dispatch đến error page hoặc error handler được cấu hình. Hành vi cụ thể phụ thuộc Servlet container và cấu hình ứng dụng.
+`HttpServletResponse.sendError(status)` tells the container to handle the response as an HTTP error. The container may perform an `ERROR` dispatch to a configured error page or error handler. Exact behavior depends on the Servlet container and application configuration.
 
-Ví dụ:
+Example:
 
 ```java
 @GetMapping("/reports/private")
@@ -125,47 +125,47 @@ void privateReport(HttpServletResponse response) throws IOException {
 }
 ```
 
-Khác với việc chỉ đặt status và ghi body, `sendError` có semantics của container error handling. Nếu ứng dụng cần JSON lỗi ổn định cho REST API, thường nên dùng `@ExceptionHandler`, `ResponseEntity` hoặc `AuthenticationEntryPoint`/`AccessDeniedHandler` phù hợp thay vì gọi `sendError` rồi mong container tự tạo JSON.
+Unlike merely setting a status and writing a body, `sendError` triggers container error-handling semantics. If an application needs consistent error JSON for a REST API, it is usually better to use `@ExceptionHandler`, `ResponseEntity`, or an appropriate `AuthenticationEntryPoint`/`AccessDeniedHandler` rather than calling `sendError` and expecting the container to generate JSON.
 
-### Session trong error handler
+### Sessions in error handlers
 
-Error page hoặc ERROR dispatch có thể cần đọc thông tin session để hiển thị thông báo hoặc correlation data. Cần tránh tạo session mới không cần thiết chỉ để render lỗi. Nếu chỉ muốn đọc session hiện có, dùng API không tạo mới khi phù hợp (`request.getSession(false)`).
+An error page or `ERROR` dispatch may need to read session info to display a message or correlation data. Avoid unnecessarily creating a new session just to render an error. If you only want to read an existing session, use a non-creating call when appropriate (`request.getSession(false)`).
 
-Không đặt dữ liệu nhạy cảm như stack trace, access token hoặc toàn bộ SecurityContext vào session để error page đọc. Error response nên chứa thông tin tối thiểu và không tiết lộ nội bộ.
+Do not place sensitive data such as stack traces, access tokens, or the full `SecurityContext` into the session for error pages to read. Error responses should contain minimal information and never disclose internals.
 
-## 6. Kiểm thử lỗi HTTP và exception
+## 6. Testing HTTP errors and exceptions
 
-MockMvc có thể kiểm tra status/body được tạo bởi Spring MVC exception handling:
+MockMvc can verify the status/body produced by Spring MVC exception handling:
 
 ```java
 mockMvc.perform(get("/reports/private"))
     .andExpect(status().isForbidden());
 ```
 
-Nếu test cần xác nhận `sendError` kích hoạt error page thực tế, MockMvc có giới hạn vì nó không chạy đầy đủ error-page dispatch của một Servlet container thật. Dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` hoặc test với container tương đương production để xác nhận:
+If a test needs to confirm that `sendError` triggers the actual error page, MockMvc has limitations because it does not run the full error-page dispatch of a real Servlet container. Use `@SpringBootTest(webEnvironment = RANDOM_PORT)` or test against a production-equivalent container to verify:
 
-- Status cuối cùng mà client nhận.
-- ERROR dispatch có chạy hay không.
-- Error controller/page có được gọi đúng không.
-- Cookie/session có được lưu trước khi lỗi hoàn tất không.
-- Response không bị commit trước khi error handler cần thay status/header.
+- The final status received by the client.
+- Whether the `ERROR` dispatch runs.
+- Whether the right error controller/page is invoked.
+- Whether cookies/sessions are saved before the error completes.
+- That the response is not already committed before the error handler needs to alter status/headers.
 
-Phân biệt lỗi do controller chủ động trả 4xx/5xx với exception chưa được xử lý. Hai trường hợp có thể đi qua các handler khác nhau.
+Distinguish errors where a controller explicitly returns 4xx/5xx from unhandled exceptions. The two cases may flow through different handlers.
 
-## 7. `flushBuffer()` và commit sớm
+## 7. `flushBuffer()` and early commits
 
-`flushBuffer()` đẩy nội dung buffer ra client và commit response. Sau khi gọi, ứng dụng không thể đổi status hoặc thêm cookie mới. Ví dụ nguy hiểm:
+`flushBuffer()` flushes buffered content to the client and commits the response. Once called, the application cannot change the status or add new cookies. Risky example:
 
 ```java
 response.getWriter().write("processing");
 response.flushBuffer();
 
-session.setAttribute("jobId", jobId); // Quá muộn để sửa header/cookie
+session.setAttribute("jobId", jobId); // Too late to modify headers/cookies
 ```
 
-Nếu thay đổi session làm phát sinh session ID mới hoặc cookie cần cập nhật, response đã commit có thể khiến cookie không được gửi. Tùy Spring Session và `FlushMode`, session data có thể được lưu theo cơ chế riêng, nhưng không thể dựa vào đó để phát header sau commit.
+If modifying the session creates a new session ID or requires updating a cookie, an already-committed response can prevent the cookie from being sent. Depending on Spring Session and `FlushMode`, session data might still be saved via its own mechanism, but you cannot rely on emitting headers after commit.
 
-Thứ tự an toàn hơn là hoàn tất các thay đổi session cần thiết trước khi commit response:
+A safer order is to complete required session updates before committing the response:
 
 ```java
 session.setAttribute("jobId", jobId);
@@ -173,42 +173,42 @@ response.getWriter().write("processing");
 response.flushBuffer();
 ```
 
-Ngay cả khi session được lưu trước commit, không nên thực hiện nhiều thao tác ghi session sau khi response đã bắt đầu gửi. Hãy xác định rõ điểm cuối mà ứng dụng được phép thay đổi session và cookie.
+Even if the session is saved before commit, avoid performing multiple session writes after the response has started streaming. Define a clear cutoff point where the application is allowed to mutate the session and cookies.
 
-## 8. Response wrapper và các đường commit
+## 8. Response wrappers and commit paths
 
-Spring Session phải xử lý nhiều cách response được commit, không chỉ `sendRedirect`. Các đường thường cần kiểm thử:
+Spring Session must handle many ways a response can commit, not just `sendRedirect`. Paths commonly worth testing:
 
 - `sendRedirect(location)`.
-- `sendError(status)` và `sendError(status, message)`.
+- `sendError(status)` and `sendError(status, message)`.
 - `flushBuffer()`.
-- Ghi vượt giới hạn buffer khiến container tự flush.
-- Hoàn tất async response.
+- Writing beyond the buffer limit, causing the container to auto-flush.
+- Completing an async response.
 
-Nếu ứng dụng tự bọc `HttpServletResponse`, filter wrapper phải giữ đúng semantics của wrapper trước đó. Một wrapper tùy chỉnh có thể vô tình bỏ qua `flushBuffer`, không chuyển tiếp `sendRedirect`, hoặc commit response trước khi Spring Session wrapper kịp lưu session.
+If the application wraps `HttpServletResponse` itself, filter wrappers must preserve the semantics of preceding wrappers. A custom wrapper can accidentally skip `flushBuffer`, fail to forward `sendRedirect`, or commit the response before the Spring Session wrapper can save the session.
 
-Thứ tự filter quan trọng. Spring Session filter cần bọc request/response trước các thành phần sử dụng `HttpSession`, thường đặt trước Spring Security filter chain. Không đăng ký trùng filter theo nhiều cách khiến request có nhiều wrapper không nhất quán. Khi tùy chỉnh filter registration, kiểm tra thứ tự và dispatcher types.
+Filter order matters. The Spring Session filter must wrap the request/response before components that use `HttpSession`, typically before the Spring Security filter chain. Do not register the filter twice through multiple mechanisms, which leaves the request with inconsistent wrappers. When customizing filter registration, check both order and dispatcher types.
 
-## 9. Phân biệt session save với response commit
+## 9. Distinguishing session save from response commit
 
-Response commit là sự kiện của HTTP; session save là thao tác ghi trạng thái vào repository. Chúng có liên hệ qua response wrapper nhưng không phải một khái niệm.
+Response commit is an HTTP event; session save is writing state to the repository. They are coordinated via the response wrapper, but they are not the same concept.
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| Gọi `session.setAttribute` | Thay đổi object session trong request |
-| Repository `save(session)` | Yêu cầu ghi session xuống store |
-| `FlushMode.IMMEDIATE` | Có thể ghi thay đổi sớm theo repository semantics |
-| `response.flushBuffer()` | Commit response HTTP; header không còn sửa được |
-| `sendRedirect` | Thiết lập redirect và đưa response đến trạng thái hoàn tất/commit theo container |
-| Async completion | Kết thúc xử lý bất đồng bộ và hoàn tất response nếu chưa được commit trước đó |
+| Calling `session.setAttribute` | Modifies the session object within the request |
+| Repository `save(session)` | Requests writing the session to the store |
+| `FlushMode.IMMEDIATE` | May write changes eagerly per repository semantics |
+| `response.flushBuffer()` | Commits the HTTP response; headers can no longer be changed |
+| `sendRedirect` | Sets up a redirect and moves the response to a completed/committed state per container |
+| Async completion | Ends asynchronous processing and completes the response if not already committed |
 
-Không dùng `response.isCommitted()` làm bằng chứng session đã được lưu thành công. Ngược lại, việc repository save thành công không có nghĩa cookie đã được gửi nếu response header đã commit trước khi cookie được thêm.
+Do not use `response.isCommitted()` as proof that the session was saved successfully. Conversely, a successful repository save does not mean the cookie was sent if response headers already committed before the cookie was added.
 
-## 10. Servlet async request là gì?
+## 10. What is a Servlet async request?
 
-Servlet async cho phép request bắt đầu xử lý bất đồng bộ để thread container ban đầu có thể được giải phóng trong khi công việc tiếp tục. Spring MVC có thể dùng `Callable`, `DeferredResult`, `WebAsyncTask` hoặc Servlet `AsyncContext`.
+Servlet async lets a request start asynchronous processing so the initial container thread can be released while work continues. Spring MVC can use `Callable`, `DeferredResult`, `WebAsyncTask`, or Servlet `AsyncContext`.
 
-Ví dụ controller trả `Callable`:
+Example controller returning `Callable`:
 
 ```java
 @GetMapping("/async/profile")
@@ -218,21 +218,21 @@ Callable<String> asyncProfile(HttpSession session) {
 }
 ```
 
-Ở ví dụ này, session attribute được đọc trên request thread trước khi tạo `Callable`; tác vụ nền chỉ dùng giá trị đã chụp. Đây thường là cách an toàn hơn việc giữ `HttpSession` rồi sửa từ thread nền sau khi request thread đã rời filter chain.
+In this example, the session attribute is read on the request thread before constructing the `Callable`; the background task only uses the captured value. This is generally safer than holding onto `HttpSession` and mutating it from a background thread after the request thread has left the filter chain.
 
 ### Servlet `AsyncContext`
 
-API Servlet cho phép bắt đầu async:
+The Servlet API allows starting async explicitly:
 
 ```java
 AsyncContext asyncContext = request.startAsync();
 asyncContext.start(() -> {
     try {
-        // Thực hiện công việc nền
+        // Perform background work
         asyncContext.getResponse().getWriter().write("done");
     }
     catch (IOException ex) {
-        // Ghi nhận lỗi; không ghi response lần nữa nếu đã commit
+        // Record error; do not write to the response again if already committed
     }
     finally {
         asyncContext.complete();
@@ -240,27 +240,27 @@ asyncContext.start(() -> {
 });
 ```
 
-Đây là ví dụ rút gọn để minh họa lifecycle; trong ứng dụng thực tế cần xử lý timeout, lỗi, đóng writer và quyền truy cập response theo đúng Servlet API. Không giữ response để ghi sau khi async context đã complete.
+This is a condensed example to illustrate the lifecycle; real applications must handle timeouts, errors, closing writers, and response access according to the Servlet API. Do not retain the response to write to it after the async context has completed.
 
-## 11. Async dispatch và filter lifecycle
+## 11. Async dispatch and filter lifecycle
 
-Servlet async có thể gồm nhiều giai đoạn:
+Servlet async can span multiple phases:
 
-1. Request ban đầu với dispatcher type `REQUEST`.
-2. Controller/filter gọi `startAsync()` và trả quyền điều khiển cho container.
-3. Tác vụ nền hoàn tất hoặc yêu cầu `AsyncContext.dispatch()` để xử lý tiếp trong container thread.
-4. Async dispatch có dispatcher type `ASYNC`.
-5. Response được hoàn tất qua `complete()` hoặc kết thúc dispatch.
+1. Initial request with dispatcher type `REQUEST`.
+2. Controller/filter calls `startAsync()` and returns control to the container.
+3. Background task completes or calls `AsyncContext.dispatch()` to resume processing on a container thread.
+4. Async dispatch runs with dispatcher type `ASYNC`.
+5. Response is finalized via `complete()` or the end of the dispatch.
 
-Filter có thể được đăng ký cho các dispatcher type khác nhau (`REQUEST`, `ASYNC`, `ERROR`, `FORWARD`, `INCLUDE`). Một filter bỏ qua async dispatch có thể không chạy lại ở giai đoạn ASYNC; một filter chạy lại có thể cần tránh xử lý cùng logic hai lần. `OncePerRequestFilter` có quy tắc riêng cho async/error dispatch và subclass có thể thay đổi hành vi.
+Filters can be registered for different dispatcher types (`REQUEST`, `ASYNC`, `ERROR`, `FORWARD`, `INCLUDE`). A filter that skips async dispatches will not re-run during the `ASYNC` phase; a filter that does re-run may need to avoid running the same logic twice. `OncePerRequestFilter` has specific rules for async/error dispatches, and subclasses can customize that behavior.
 
-Với Spring Session, cần xác nhận `SessionRepositoryFilter` được đăng ký đúng và giữ được wrapper/session trong async lifecycle của container đang dùng. Không tự thêm một instance filter thứ hai để “chạy lại” session filter trên ASYNC nếu chưa hiểu cấu hình auto-registration.
+With Spring Session, verify that `SessionRepositoryFilter` is registered properly and preserves the wrapper/session across the async lifecycle of your container. Do not manually add a second filter instance to "re-run" the session filter on `ASYNC` without understanding auto-registration configuration.
 
-## 12. Truy cập `HttpSession` từ thread bất đồng bộ
+## 12. Accessing `HttpSession` from asynchronous threads
 
-`HttpSession` không phải một object thread-safe cho mọi chuỗi thao tác nghiệp vụ. Nhiều request hoặc async task có thể cùng đọc/sửa session. Các thao tác set/remove attribute riêng lẻ không tự tạo transaction cho một chuỗi cập nhật nhiều attribute.
+`HttpSession` is not a thread-safe object for arbitrary sequences of business operations. Multiple requests or async tasks can read/modify the same session concurrently. Individual attribute `set`/`remove` calls do not automatically form a transaction across a multi-attribute update sequence.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
 asyncContext.start(() -> {
@@ -270,56 +270,56 @@ asyncContext.start(() -> {
 });
 ```
 
-Trong lúc task này chạy, request khác có thể đọc cùng cart, thay đổi nó hoặc logout session. Một snapshot cũ có thể ghi đè thay đổi mới hoặc ghi lại session đã bị xóa.
+While this task runs, another request could read the same cart, mutate it, or log out the session. A stale snapshot can overwrite newer updates or resurrect a deleted session.
 
-Khuyến nghị:
+Recommendations:
 
-- Đọc các giá trị cần thiết trên request thread và truyền DTO/ID bất biến sang task nền.
-- Không truyền `HttpServletRequest` hoặc `HttpServletResponse` sang worker thread tùy ý.
-- Nếu phải cập nhật session, định nghĩa rõ đồng bộ hóa hoặc optimistic locking ở tầng dữ liệu.
-- Tránh giữ object mutable lớn trong session và sửa nó từ nhiều thread.
-- Kiểm tra session còn hợp lệ trước khi áp dụng kết quả tác vụ.
-- Không coi `synchronized(session)` là khóa phân tán; nó chỉ có hiệu lực trong JVM và không bảo vệ node khác.
+- Read required values on the request thread and pass immutable DTOs/IDs to the background task.
+- Do not pass `HttpServletRequest` or `HttpServletResponse` freely to worker threads.
+- If the session must be updated, define explicit synchronization or optimistic locking at the data layer.
+- Avoid keeping large mutable objects in the session and mutating them from multiple threads.
+- Verify the session is still valid before applying task results.
+- Do not treat `synchronized(session)` as a distributed lock; it only applies within a single JVM and does not protect other nodes.
 
-## 13. Async completion, timeout và error
+## 13. Async completion, timeout, and error
 
-Một async request có thể hoàn tất thành công, timeout hoặc lỗi. Mỗi nhánh cần kết thúc lifecycle đúng cách và không ghi response sau khi response đã commit/complete.
+An async request can finish successfully, time out, or error out. Each branch must close out the lifecycle properly and avoid writing to the response after it has committed/completed.
 
-Với Servlet API, `AsyncListener` cung cấp callback:
+With the Servlet API, `AsyncListener` provides callbacks:
 
 ```java
 asyncContext.addListener(new AsyncListener() {
     @Override
     public void onComplete(AsyncEvent event) {
-        // Theo dõi hoàn tất; không giả định có thể sửa response.
+        // Track completion; do not assume the response can be modified.
     }
 
     @Override
     public void onTimeout(AsyncEvent event) {
-        // Ghi nhận timeout; kiểm tra response chưa commit trước khi ghi lỗi.
+        // Record timeout; verify the response is not committed before writing an error.
     }
 
     @Override
     public void onError(AsyncEvent event) {
-        // Ghi nhận lỗi và giải phóng tài nguyên.
+        // Record error and release resources.
     }
 
     @Override
     public void onStartAsync(AsyncEvent event) {
-        // Đăng ký lại listener nếu ứng dụng bắt đầu chu kỳ async mới.
+        // Re-register the listener if the application starts a new async cycle.
     }
 });
 ```
 
-Ví dụ bỏ qua phần import và xử lý chi tiết. `onTimeout`/`onError` cần phối hợp với framework/controller để tạo response hợp lệ; không gọi `sendError` nếu response đã commit. Listener nên giải phóng tài nguyên, ghi metric và tránh thực hiện logic session hai lần.
+Imports and detailed handling are omitted. `onTimeout`/`onError` must coordinate with the framework/controller to produce a valid response; do not call `sendError` if the response is already committed. Listeners should release resources, emit metrics, and avoid running session logic twice.
 
-Nếu async task cần cập nhật session trước khi kết thúc, hãy làm trước `complete()` và bảo đảm repository có cơ hội lưu thay đổi. Nếu session đã bị invalidate trong lúc task chạy, không tự tạo lại session bằng cách gọi `getSession(true)` trừ khi đó là hành vi được thiết kế.
+If an async task must update the session before finishing, do so before `complete()` and ensure the repository gets a chance to save changes. If the session was invalidated while the task was running, do not recreate the session by calling `getSession(true)` unless that is intentional behavior.
 
-## 14. Kiểm thử async với MockMvc
+## 14. Testing async with MockMvc
 
-Spring MVC async test thường có hai bước: xác nhận request bắt đầu async, sau đó dispatch kết quả để kiểm tra response cuối.
+Spring MVC async tests typically have two steps: assert the request started async processing, then dispatch the result to inspect the final response.
 
-Ví dụ:
+Example:
 
 ```java
 MvcResult result = mockMvc.perform(get("/async/profile"))
@@ -331,71 +331,71 @@ mockMvc.perform(asyncDispatch(result))
     .andExpect(content().string("locale=vi-VN"));
 ```
 
-Trong test thực tế, cần cung cấp session hoặc cookie theo cấu hình test. Nếu controller trả `DeferredResult`, có thể hoàn tất deferred result trong test rồi gọi `asyncDispatch`. Nếu dùng `Callable`, chờ async result theo timeout hợp lý và tránh sleep cố định.
+In real tests, supply the session or cookie as configured. If the controller returns `DeferredResult`, you can complete the deferred result in the test and then call `asyncDispatch`. When using `Callable`, wait for the async result with a reasonable timeout and avoid hardcoded sleeps.
 
-### Kiểm tra session sau async completion
+### Verifying the session after async completion
 
-Không chỉ kiểm tra body. Nếu async task cập nhật session, gửi request thứ hai bằng cùng session cookie sau khi async response hoàn tất và xác nhận repository chứa thay đổi. Với Spring Session thật, cần test qua filter và store thật hoặc Testcontainers để kiểm tra serialization, flush và cookie.
+Do not check only the body. If an async task updates the session, send a second request with the same session cookie after the async response finishes and verify the repository contains the change. With real Spring Session, test through the filter and a real store or Testcontainers to verify serialization, flushing, and cookies.
 
-MockMvc async dispatch mô phỏng phần lớn Spring MVC async flow nhưng không thay thế hoàn toàn embedded Servlet container. Các vấn đề về dispatcher mapping, error page, response buffer và socket commit cần kiểm tra bằng integration test chạy trên container.
+MockMvc `asyncDispatch` simulates most of the Spring MVC async flow, but does not fully replace an embedded Servlet container. Dispatcher mappings, error pages, response buffers, and socket commits must be verified by integration tests running in a container.
 
-## 15. Kiểm thử response commit sớm
+## 15. Testing early response commits
 
-Để kiểm tra `flushBuffer()`:
+To test `flushBuffer()`:
 
-1. Tạo session mới hoặc tải session hiện có.
-2. Thay đổi attribute cần lưu.
-3. Gọi `flushBuffer()` hoặc ghi đủ dữ liệu làm buffer tự flush.
-4. Kiểm tra response đã committed.
-5. Xác nhận session được lưu theo `FlushMode` và response cookie đã được gửi trước commit nếu cần.
-6. Thử thay đổi session/cookie sau commit và xác nhận ứng dụng không dựa vào việc có thể sửa header.
-7. Gửi request tiếp theo và đọc lại session từ repository.
+1. Create a new session or load an existing session.
+2. Modify the attribute to be saved.
+3. Call `flushBuffer()` or write enough data to trigger container auto-flush.
+4. Check that the response is committed.
+5. Verify the session was saved according to `FlushMode` and the response cookie was sent before commit if needed.
+6. Attempt to alter session/cookies after commit and verify the application does not rely on modifying headers post-commit.
+7. Send a follow-up request and read back the session from the repository.
 
-Không dùng mock response đơn giản để kết luận container tự flush đúng ở kích thước buffer production. Cần một test với embedded container và response body đủ lớn để vượt buffer nếu đó là tình huống thực tế.
+Do not rely on a simple mock response to conclude the container auto-flushes correctly at production buffer sizes. Use an embedded container test with a response body large enough to exceed the buffer if that scenario occurs in practice.
 
-## 16. Kiểm thử redirect và error với Spring Session filter
+## 16. Testing redirects and errors with the Spring Session filter
 
-Một bộ integration test nên bao gồm:
+An integration test suite should cover:
 
-- Redirect sau khi tạo session mới và kiểm tra `Set-Cookie`.
-- Redirect sau khi cập nhật attribute của session hiện có.
-- Redirect sau login và xác nhận `SecurityContext` có ở request kế tiếp.
-- Logout rồi redirect, xác nhận session bị xóa và cookie hết hạn.
-- `sendError` với ERROR dispatch và error page có/không truy cập session.
-- Exception được xử lý bởi `@ControllerAdvice` và response JSON.
-- Response commit trước khi code cố thêm cookie.
-- Response wrapper tùy chỉnh không làm mất thao tác save session.
+- Redirect after creating a new session and inspecting `Set-Cookie`.
+- Redirect after updating an attribute on an existing session.
+- Redirect after login and verifying `SecurityContext` is present on the next request.
+- Logout followed by redirect, verifying the session is deleted and the cookie expires.
+- `sendError` with `ERROR` dispatch and an error page both with and without session access.
+- Exceptions handled by `@ControllerAdvice` returning a JSON response.
+- Response committed before code tries to add a cookie.
+- Custom response wrappers not dropping the session save operation.
 
-Test phải phân biệt cookie được phát do session mới với cookie được phát do session ID rotation. Không yêu cầu `Set-Cookie` trong mọi request vì một session ID ổn định có thể không cần gửi lại.
+Tests must distinguish cookies emitted for a new session from cookies emitted due to session ID rotation. Do not demand `Set-Cookie` on every request, since a stable existing session ID may not need to be re-sent.
 
-## 17. Các lỗi thường gặp
+## 17. Common pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to inspect |
 |---|---|---|
-| Redirect thành công nhưng request sau mất attribute | Session chưa được save hoặc cookie không được gửi | Kiểm tra filter, repository, `Set-Cookie` và request kế tiếp |
-| `Set-Cookie` thiếu sau `flushBuffer()` | Response đã commit trước khi cookie được thêm | Sắp xếp thay đổi session trước commit; kiểm tra wrapper |
-| Gọi `sendError` nhưng error page không chạy trong MockMvc | MockMvc không mô phỏng đầy đủ container ERROR dispatch | Dùng embedded container integration test |
-| Async response trả body nhưng session update bị mất | Session bị save trước khi async task thay đổi hoặc task không hoàn tất đúng lifecycle | Kiểm tra thời điểm save/complete và async dispatch |
-| Async timeout tạo response lỗi hai lần | Callback và framework cùng cố ghi response | Chỉ một thành phần sở hữu response; kiểm tra `isCommitted()` |
-| Session attribute bị mất ngẫu nhiên khi async | Nhiều thread ghi cùng session hoặc snapshot cũ | Dùng DTO bất biến, đồng bộ hóa/versioning phù hợp |
-| Logout rồi async task tạo lại session | Task cũ gọi `getSession(true)` hoặc save snapshot cũ | Kiểm tra session validity, cancellation và fencing/revocation |
-| Filter chạy hai lần trong async/error dispatch | Mapping dispatcher type hoặc wrapper lifecycle sai | Kiểm tra filter registration và `OncePerRequestFilter` behavior |
-| Cookie có ở response nhưng repository không có session | Save lỗi, transaction rollback hoặc flush mode khác kỳ vọng | Kiểm tra repository exception và store thực tế |
+| Redirect succeeds but next request loses attributes | Session was not saved or cookie was not sent | Check filter, repository, `Set-Cookie`, and the next request |
+| `Set-Cookie` missing after `flushBuffer()` | Response committed before cookie was added | Order session updates before commit; inspect wrappers |
+| `sendError` called but error page does not run in MockMvc | MockMvc does not fully emulate container `ERROR` dispatch | Use an embedded container integration test |
+| Async response returns body but session update is lost | Session saved before async task mutated it, or task failed to complete lifecycle cleanly | Check save/complete timing and async dispatch |
+| Async timeout writes error response twice | Both callback and framework attempt to write the response | Give one component response ownership; check `isCommitted()` |
+| Session attribute disappears randomly during async | Multiple threads writing the same session or stale snapshot | Use immutable DTOs, proper synchronization/versioning |
+| Async task recreates session after logout | Stale task calls `getSession(true)` or saves an old snapshot | Check session validity, cancellation, and fencing/revocation |
+| Filter runs twice during async/error dispatch | Incorrect dispatcher type mapping or wrapper lifecycle | Inspect filter registration and `OncePerRequestFilter` behavior |
+| Cookie present in response but session absent from repository | Save error, transaction rollback, or unexpected flush mode | Check repository exceptions and the actual store |
 
-## 18. Checklist triển khai và kiểm thử
+## 18. Implementation and testing checklist
 
-- Đăng ký `SessionRepositoryFilter` đúng thứ tự trước các filter sử dụng `HttpSession`.
-- Kiểm tra redirect, `sendError`, `flushBuffer` và response buffer tự commit.
-- Xác nhận session được save trước response commit khi cần phát cookie hoặc duy trì trạng thái.
-- Phân biệt HTTP response commit với repository save.
-- Kiểm tra `FlushMode` và repository implementation của phiên bản đang dùng.
-- Không sửa header/cookie sau khi response đã committed.
-- Kiểm thử error dispatch bằng embedded Servlet container khi cần semantics container thật.
-- Với async, kiểm tra REQUEST/ASYNC/ERROR dispatcher mapping và filter lifecycle.
-- Đọc session cần thiết trước khi chuyển sang worker thread; tránh chia sẻ mutable `HttpSession` giữa thread.
-- Xử lý async completion, timeout, error và cancellation đúng một lần.
-- Kiểm tra session không bị ghi lại sau logout bởi async task cũ.
-- Kiểm thử request tiếp theo qua cùng cookie và repository thật.
-- Quan sát lỗi save, pool timeout, response commit và async timeout bằng metric/correlation ID; không log session ID.
+- Register `SessionRepositoryFilter` in the right order before filters that use `HttpSession`.
+- Test redirects, `sendError`, `flushBuffer`, and auto-committing response buffers.
+- Verify the session is saved before response commit when issuing cookies or persisting state is required.
+- Distinguish HTTP response commit from repository save.
+- Verify `FlushMode` and repository implementation for your version.
+- Never modify headers/cookies after the response has committed.
+- Test error dispatches with an embedded Servlet container when real container semantics are needed.
+- For async, check `REQUEST`/`ASYNC`/`ERROR` dispatcher mappings and filter lifecycle.
+- Read needed session data before handing off to a worker thread; avoid sharing mutable `HttpSession` across threads.
+- Handle async completion, timeout, error, and cancellation exactly once.
+- Verify sessions are not re-written after logout by stale async tasks.
+- Test follow-up requests with the same cookie against a real repository.
+- Monitor save failures, pool timeouts, response commits, and async timeouts with metrics/correlation IDs; never log session IDs.
 
-Redirect, error response, commit sớm và async request đều làm thay đổi thời điểm response được hoàn tất và session được lưu. Spring Session tích hợp qua filter/response wrapper để lưu session quanh thời điểm commit, nhưng code ứng dụng vẫn phải thay đổi session trước khi response không còn sửa được, xử lý đúng error/async lifecycle và tránh nhiều thread ghi snapshot cũ. Kiểm thử qua filter chain, repository thật và Servlet container giúp phát hiện lỗi cookie, session save và async dispatch mà unit test controller không thể hiện.
+Redirects, error responses, early commits, and async requests all change when a response finishes and when a session is saved. Spring Session integrates via filters and response wrappers to save the session around commit time, yet application code must still perform session changes before the response becomes immutable, handle error/async lifecycles cleanly, and avoid concurrent threads overwriting stale snapshots. Testing through the filter chain, a real repository, and a Servlet container catches cookie, session-save, and async-dispatch bugs that controller unit tests do not expose.

@@ -1,18 +1,18 @@
-# Bổ sung auditing, optimistic locking và xử lý yêu cầu ghi lặp
+# Adding Auditing, Optimistic Locking, and Handling Repeated Write Requests
 
-Trong một ứng dụng đặt hàng, cùng một lệnh ghi có thể được gửi lại vì client timeout, mạng mất kết nối hoặc người dùng nhấn nút nhiều lần. Hai người vận hành cũng có thể cùng sửa một đơn hàng gần như đồng thời. Nếu chỉ dùng repository `save()` mà không có cơ chế kiểm soát, ứng dụng có thể tạo đơn trùng, ghi đè thay đổi mới hoặc không truy được ai đã sửa dữ liệu.
+In an ordering application, the same write command can be resent because of client timeouts, dropped network connections, or users clicking a button multiple times. Two operators can also modify the same order almost simultaneously. Relying solely on repository `save()` without safeguards can result in duplicate orders, overwritten updates, or no audit trail showing who changed the data.
 
-Capstone này xây dựng một luồng tạo và cập nhật đơn hàng với ba cơ chế phối hợp:
+This capstone builds an order creation and update flow with three coordinated mechanisms:
 
-- **Auditing** ghi lại ai tạo, ai sửa và thời điểm thay đổi node.
-- **Optimistic locking** dùng `@Version` để phát hiện một bản ghi đã bị transaction khác cập nhật.
-- **Idempotency key** nhận diện một yêu cầu ghi logic, giúp retry cùng yêu cầu trả lại kết quả cũ thay vì tạo dữ liệu mới.
+- **Auditing** records who created, who modified, and when a node changed.
+- **Optimistic locking** uses `@Version` to detect when a record has already been updated by another transaction.
+- **Idempotency keys** identify a logical write request so retries of the same request return the previous result instead of creating new data.
 
-Điểm quan trọng là ba cơ chế giải quyết ba vấn đề khác nhau. Auditing cung cấp dấu vết, optimistic locking bảo vệ cập nhật cạnh tranh, còn idempotency xử lý việc gửi lại cùng một command. Chúng cần được đặt trong cùng transaction với thao tác graph liên quan để dữ liệu không rơi vào trạng thái nửa hoàn tất.
+Crucially, these three mechanisms solve three distinct problems. Auditing provides a trail, optimistic locking guards concurrent updates, and idempotency handles re-submission of the same command. They must reside in the same transaction as the related graph mutation so data never enters a half-completed state.
 
-## 1. Bài toán và tiêu chí hoàn thành
+## 1. Problem Statement and Completion Criteria
 
-Xây dựng API tạo đơn hàng và xác nhận đơn hàng cho một graph thương mại:
+Build an order creation and confirmation API for a commerce graph:
 
 ```mermaid
 flowchart LR
@@ -22,28 +22,28 @@ flowchart LR
     R[(IdempotencyRequest)] -. stores result .-> O
 ```
 
-Graph có các thành phần:
+Graph components:
 
-- `Customer` là người đặt hàng.
-- `PurchaseOrder` là node đơn hàng, có trạng thái, tổng tiền, audit metadata và version.
-- `Product` là node sản phẩm.
-- `CONTAINS` là relationship có thuộc tính `quantity` và `unitPrice`.
-- `IdempotencyRequest` lưu phạm vi, key, hash payload và kết quả đã xử lý.
+- `Customer` is the customer placing the order.
+- `PurchaseOrder` is the order node, holding status, total amount, audit metadata, and version.
+- `Product` is the product node.
+- `CONTAINS` is a relationship with properties `quantity` and `unitPrice`.
+- `IdempotencyRequest` stores scope, key, payload hash, and processed result.
 
-API cần đáp ứng các tiêu chí:
+The API must satisfy these criteria:
 
-1. Khi tạo đơn, `createdAt`, `createdBy` được ghi tự động; `lastModifiedAt` và `lastModifiedBy` tuân theo chính sách auditing đã cấu hình.
-2. Khi cập nhật đơn, `lastModifiedAt` và `lastModifiedBy` thay đổi; `createdAt` và `createdBy` được giữ nguyên.
-3. `version` tăng tự động sau mỗi lần cập nhật thành công.
-4. Hai transaction cùng sửa một version chỉ có tối đa một transaction lưu thành công; transaction còn lại nhận optimistic locking failure.
-5. Gửi lại cùng idempotency key và cùng payload trả lại kết quả đã lưu, không tạo đơn thứ hai.
-6. Dùng lại key với payload khác bị từ chối.
-7. Nếu tạo đơn thất bại giữa transaction, cả đơn hàng và idempotency record đều rollback.
-8. Các side effect ngoài Neo4j được phát qua outbox hoặc cơ chế idempotent riêng, không gửi trực tiếp bên trong transaction có thể retry.
+1. When creating an order, `createdAt` and `createdBy` are recorded automatically; `lastModifiedAt` and `lastModifiedBy` follow the configured auditing policy.
+2. When updating an order, `lastModifiedAt` and `lastModifiedBy` change; `createdAt` and `createdBy` stay unchanged.
+3. `version` increments automatically after every successful update.
+4. Of two transactions editing the same version concurrently, at most one succeeds; the other receives an optimistic locking failure.
+5. Resending the same idempotency key with the same payload returns the stored result without creating a second order.
+6. Reusing a key with a different payload is rejected.
+7. If order creation fails mid-transaction, both the order and the idempotency record roll back.
+8. Side effects outside Neo4j are emitted via an outbox or separate idempotent mechanism, never sent directly inside a retryable transaction.
 
-## 2. Thiết kế schema và constraint
+## 2. Schema and Constraint Design
 
-Business key của đơn hàng và idempotency key phải được bảo vệ bằng uniqueness constraint. Không dựa vào một lần `MATCH` trước `CREATE` để bảo đảm duy nhất, vì hai transaction đồng thời có thể cùng kiểm tra thấy chưa có dữ liệu.
+Order business keys and idempotency keys must be protected by uniqueness constraints. Do not rely on a `MATCH` before `CREATE` to guarantee uniqueness, because two concurrent transactions can both check and see no existing data.
 
 ```cypher
 CREATE CONSTRAINT customer_id_unique IF NOT EXISTS
@@ -63,13 +63,13 @@ FOR (r:IdempotencyRequest)
 REQUIRE (r.scope, r.key) IS UNIQUE;
 ```
 
-`scope` định danh tenant hoặc operation/API route; `key` là giá trị client gửi trong header `Idempotency-Key`. Constraint tổng hợp bảo đảm cùng key có thể được dùng ở các scope khác nhau nhưng không trùng trong một scope. Luôn ghi cả hai property khi tạo record vì uniqueness constraint không bắt buộc node phải có đủ property như key constraint.
+`scope` identifies a tenant or operation/API route; `key` is the value sent by the client in the `Idempotency-Key` header. The composite constraint allows the same key across different scopes while preventing duplicates within one scope. Always write both properties when creating a record because uniqueness constraints do not enforce property existence the way node key constraints do.
 
-Kiểm tra dữ liệu cũ trước khi tạo constraint. Nếu đã có hai node cùng `orderNumber` hoặc cùng cặp `scope`/`key`, việc tạo constraint sẽ thất bại cho đến khi dữ liệu xung đột được xử lý.
+Inspect existing data before creating constraints. If two nodes already share the same `orderNumber` or `(scope, key)` pair, constraint creation fails until conflicting data is resolved.
 
-## 3. Mô hình entity và relationship
+## 3. Entity and Relationship Models
 
-### Customer và Product
+### Customer and Product
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -134,7 +134,7 @@ public class Product {
 }
 ```
 
-### Relationship properties của dòng hàng
+### Order Line Relationship Properties
 
 ```java
 import java.math.BigDecimal;
@@ -173,9 +173,9 @@ public class OrderLine {
 }
 ```
 
-Mỗi `OrderLine` đại diện cho một relationship `CONTAINS`; `@RelationshipId` giúp SDN nhận diện relationship khi đồng bộ aggregate. Không dùng relationship ID nội bộ làm mã nghiệp vụ.
+Each `OrderLine` represents a `CONTAINS` relationship; `@RelationshipId` lets SDN recognize the relationship when syncing the aggregate. Do not use the internal relationship ID as a business code.
 
-### PurchaseOrder có auditing và optimistic locking
+### PurchaseOrder with Auditing and Optimistic Locking
 
 ```java
 import java.math.BigDecimal;
@@ -264,11 +264,11 @@ public class PurchaseOrder {
 }
 ```
 
-`@Version` phải đặt trên field kiểu `Long` và không được tự tăng hoặc gán từ request. SDN quản lý giá trị này: version khởi đầu bằng 0 và tự tăng khi cập nhật thành công. `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy` là metadata của Spring Data Commons.
+`@Version` must be placed on a `Long` field and must never be incremented manually or assigned from a request. SDN manages this value: version starts at 0 and increments automatically upon successful updates. `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy` are Spring Data Commons metadata annotations.
 
-## 4. Bật auditing và xác định actor
+## 4. Enabling Auditing and Resolving the Actor
 
-Auditing chỉ hoạt động sau khi được bật trong Spring configuration. Nếu dùng `@CreatedBy` hoặc `@LastModifiedBy`, cần cung cấp `AuditorAware<T>` để xác định actor hiện tại. Ứng dụng dưới đây dùng imperative Spring Security; với WebFlux phải dùng `ReactiveAuditorAware` và reactive security context.
+Auditing works only after being enabled in Spring configuration. If using `@CreatedBy` or `@LastModifiedBy`, provide an `AuditorAware<T>` to resolve the current actor. The app below uses imperative Spring Security; with WebFlux, use `ReactiveAuditorAware` and the reactive security context.
 
 ```java
 import java.util.Optional;
@@ -299,13 +299,13 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Trong ví dụ, `modifyOnCreate = true` yêu cầu ghi cả metadata sửa đổi khi tạo mới; do đó `lastModifiedAt` và `lastModifiedBy` ban đầu có thể bằng giá trị tạo. Nếu muốn các field này chỉ có giá trị sau lần sửa đầu tiên, đặt `modifyOnCreate = false`.
+In this example, `modifyOnCreate = true` requests writing modification metadata on creation as well; thus `lastModifiedAt` and `lastModifiedBy` initially match the creation values. If you want these fields populated only after the first update, set `modifyOnCreate = false`.
 
-Fallback `system` phù hợp cho tác vụ nền đã được xác định actor. Trong hệ thống cần audit nghiêm ngặt, không dùng fallback chung cho request không xác thực; hãy từ chối request hoặc truyền service identity rõ ràng. Không lấy tên actor từ body request vì client có thể giả mạo.
+The `system` fallback suits background jobs with a known actor. In systems requiring strict auditing, do not fall back silently for unauthenticated requests; reject the request or pass an explicit service identity. Never take the actor name from the request body because clients can spoof it.
 
-Nếu chỉ theo dõi ngày tạo và sửa mà không cần người thực hiện, không cần khai báo `AuditorAware`.
+If tracking only creation and modification dates without the actor, you do not need to declare `AuditorAware`.
 
-## 5. Repository và transaction boundary
+## 5. Repositories and Transaction Boundaries
 
 ```java
 import java.util.Optional;
@@ -334,15 +334,15 @@ public interface ProductRepository extends Neo4jRepository<Product, Long> {
 }
 ```
 
-Đặt hai interface repository trong hai file Java riêng khi triển khai dự án.
+Place the two repository interfaces in separate Java files when implementing the project.
 
-Tạo đơn, lưu idempotency record và cập nhật trạng thái record phải nằm trong cùng một Spring transaction. `Neo4jClient` được SDN cung cấp tham gia transaction management của Spring, vì vậy có thể phối hợp Cypher reservation với repository `save()` trong một method `@Transactional`, miễn là dùng cùng cấu hình SDN/transaction manager.
+Order creation, saving the idempotency record, and updating the record state must live in the same Spring transaction. The `Neo4jClient` provided by SDN participates in Spring transaction management, so you can combine Cypher reservation with repository `save()` inside a single `@Transactional` method, provided both use the same SDN/transaction manager configuration.
 
-Không gọi `subscribe()` hoặc `block()` bên trong một service reactive. Capstone dùng imperative repository để tập trung vào transaction; nếu chuyển sang reactive stack, cần chuyển toàn bộ service, transaction manager và auditor sang reactive tương ứng.
+Never call `subscribe()` or `block()` inside a reactive service. This capstone uses imperative repositories to focus on transactions; if switching to a reactive stack, switch the entire service, transaction manager, and auditor to their reactive counterparts.
 
-## 6. Thiết kế idempotency key
+## 6. Designing the Idempotency Key
 
-Client gửi một key ổn định cho mỗi thao tác ghi logic:
+Clients send a stable key per logical write operation:
 
 ```http
 POST /orders
@@ -350,42 +350,42 @@ Idempotency-Key: 7a8e5c12-4c7d-4f8d-a0bb-...
 Content-Type: application/json
 ```
 
-Server xử lý key cùng một scope, ví dụ `tenant-42:POST:/orders`. Không dùng key đơn lẻ trên toàn hệ thống nếu nhiều tenant hoặc endpoint có thể sử dụng cùng giá trị.
+The server processes the key with a scope, such as `tenant-42:POST:/orders`. Do not use a global unscoped key if multiple tenants or endpoints can supply the same value.
 
-### Quy tắc hợp đồng
+### Contract Rules
 
-| Trường hợp | Hành vi |
+| Case | Behavior |
 |---|---|
-| Key mới + payload hợp lệ | Tạo đơn và lưu response result |
-| Key đã dùng + cùng payload hash | Trả lại kết quả đã lưu, không tạo đơn mới |
-| Key đã dùng + payload hash khác | Trả `409 Conflict`; client phải tạo key mới cho command khác |
-| Cùng key đang được transaction khác xử lý | Transaction cạnh tranh chờ unique key được giải quyết; sau đó đọc kết quả đã commit hoặc trở thành transaction tạo mới nếu transaction trước rollback |
-| Transaction tạo đơn thất bại | Rollback cả idempotency record và đơn hàng |
+| New key + valid payload | Create order and store response result |
+| Used key + matching payload hash | Return stored result; do not create a new order |
+| Used key + different payload hash | Return `409 Conflict`; client must generate a new key for a different command |
+| Same key currently processed by another transaction | Competing transaction waits for unique key resolution; then reads committed result or becomes the creator if the earlier transaction rolled back |
+| Order creation transaction fails | Roll back both the idempotency record and the order |
 
-Hash phải được tạo từ payload đã canonicalize: sắp xếp key, chuẩn hóa kiểu số/ngày và chỉ đưa các field có ý nghĩa nghiệp vụ vào. Không hash trực tiếp JSON bytes nếu thứ tự key hoặc định dạng có thể thay đổi giữa các lần retry. Dùng SHA-256 hoặc thuật toán hash phù hợp; không lưu raw payload chứa token hay dữ liệu nhạy cảm nếu không cần thiết.
+The hash must be computed from a canonicalized payload: sorted keys, normalized numeric/date formats, and only semantically meaningful fields included. Do not hash raw JSON bytes directly if key ordering or formatting can change across retries. Use SHA-256 or another suitable hash algorithm; avoid storing raw payloads containing tokens or sensitive data unnecessarily.
 
-Nếu thứ tự dòng hàng có ý nghĩa trong nghiệp vụ, giữ thứ tự đó trong dữ liệu canonical; nếu thứ tự không có ý nghĩa, có thể sắp xếp theo SKU trước khi hash. Cùng một command logic phải luôn tạo cùng một hash.
+If line item order has business significance, preserve that order in the canonical representation; if order is insignificant, sort by SKU before hashing. The same logical command must always produce the same hash.
 
-### IdempotencyRequest được lưu trong graph
+### IdempotencyRequest Stored in the Graph
 
-Node `IdempotencyRequest` có các property:
+The `IdempotencyRequest` node holds these properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
 | `scope` | Tenant/operation namespace |
-| `key` | Idempotency key từ client |
-| `payloadHash` | Hash của command đã canonicalize |
-| `state` | `PROCESSING` hoặc `COMPLETED` |
-| `attemptId` | Token tạm để nhận biết transaction nào vừa tạo reservation |
-| `orderNumber` | Business ID của kết quả đã tạo |
-| `responseStatus` | HTTP status cần replay |
-| `createdAt`, `completedAt` | Thời điểm tiếp nhận và hoàn tất |
+| `key` | Idempotency key from client |
+| `payloadHash` | Hash of the canonicalized command |
+| `state` | `PROCESSING` or `COMPLETED` |
+| `attemptId` | Temporary token identifying which transaction created the reservation |
+| `orderNumber` | Business ID of the created result |
+| `responseStatus` | HTTP status to replay |
+| `createdAt`, `completedAt` | Timestamps when accepted and completed |
 
-Record idempotency không cần trở thành entity aggregate nếu chỉ dùng trong command handler. Có thể thao tác bằng `Neo4jClient` để tránh kéo metadata persistence không cần thiết vào model đơn hàng.
+The idempotency record does not need to become an aggregate entity if used solely inside the command handler. Operating on it with `Neo4jClient` avoids pulling unnecessary persistence metadata into the order model.
 
-## 7. Reserve key bằng MERGE trong cùng transaction
+## 7. Reserving Keys with MERGE in the Same Transaction
 
-`MERGE` tạo reservation nếu chưa có và đọc lại reservation nếu key đã tồn tại. `attemptId` được tạo mới cho mỗi lần gọi transaction. Nếu `attemptId` khớp, transaction hiện tại đã tạo record và được phép thực hiện command.
+`MERGE` creates a reservation if none exists and reads the existing reservation if the key already exists. A fresh `attemptId` is generated per transaction invocation. If `attemptId` matches, the current transaction created the record and is authorized to execute the command.
 
 ```cypher
 MERGE (r:IdempotencyRequest {scope: $scope, key: $key})
@@ -401,9 +401,9 @@ RETURN coalesce(r.attemptId = $attemptId, false) AS acquired,
        r.responseStatus AS responseStatus;
 ```
 
-Constraint tổng hợp ở mục 2 là bắt buộc. `MERGE` một mình không bảo đảm node uniqueness dưới các transaction đồng thời. Constraint bảo vệ cặp `(scope, key)` và cung cấp index để tìm reservation. `attemptId` chỉ là token tạm; khi hoàn tất transaction, xóa nó khỏi node.
+The composite constraint from section 2 is mandatory. `MERGE` alone does not guarantee node uniqueness under concurrent transactions. The constraint protects the `(scope, key)` pair and supplies an index to look up reservations. `attemptId` is only a temporary token; upon completing the transaction, remove it from the node.
 
-Trong cùng transaction, sau khi `PurchaseOrderRepository.save()` thành công, đánh dấu request hoàn tất:
+In the same transaction, after `PurchaseOrderRepository.save()` succeeds, mark the request completed:
 
 ```cypher
 MATCH (r:IdempotencyRequest {scope: $scope, key: $key})
@@ -414,11 +414,11 @@ SET r.state = 'COMPLETED',
 REMOVE r.attemptId;
 ```
 
-Không commit reservation `PROCESSING` trong một transaction riêng rồi mới tạo đơn ở transaction khác. Nếu process dừng giữa hai bước, hệ thống sẽ để lại reservation mồ côi hoặc phải xây thêm lease, timeout và recovery protocol. Trong capstone, reservation, order và kết quả idempotency cùng commit hoặc cùng rollback.
+Do not commit a `PROCESSING` reservation in one transaction and create the order in a separate transaction. If the process crashes between the two steps, orphaned reservations remain, requiring leases, timeouts, and recovery protocols. In this capstone, reservation, order, and idempotency outcome either commit together or roll back together.
 
-## 8. Triển khai command handler idempotent
+## 8. Implementing the Idempotent Command Handler
 
-DTO kết quả và reservation:
+Result and reservation DTOs:
 
 ```java
 import java.util.List;
@@ -450,9 +450,9 @@ public record Reservation(
 }
 ```
 
-Trong dự án, đặt `CreateOrderCommand`, `OrderPayloadHasher`, `CreateOrderResult` và `Reservation` trong các file riêng hoặc gom thành nested type theo quy ước package.
+In a real project, place `CreateOrderCommand`, `OrderPayloadHasher`, `CreateOrderResult`, and `Reservation` in separate files or group them as nested types per package conventions.
 
-Mapper cho reservation dùng alias Cypher tường minh:
+Reservation mapper using explicit Cypher aliases:
 
 ```java
 private static final String RESERVE_REQUEST_CYPHER = """
@@ -490,7 +490,7 @@ private Reservation reserve(String scope, String key,
 }
 ```
 
-Phương thức hoàn tất reservation dùng cùng `Neo4jClient` và cùng transaction:
+The reservation completion method uses the same `Neo4jClient` and transaction:
 
 ```java
 private void completeReservation(String scope, String key, String orderNumber) {
@@ -592,19 +592,19 @@ public class CreateOrderTransaction {
 }
 ```
 
-Đây là skeleton của service; các exception và phần triển khai `OrderPayloadHasher` cần được khai báo theo domain. Giá bán được đọc từ node `Product` tại thời điểm tạo đơn, không tin giá hoặc tổng tiền do client gửi lên. Method `createOnce` là transaction boundary: `reserve`, `orders.save()` và `completeReservation` phải tham gia cùng transaction Neo4j.
+This is a service skeleton; domain exceptions and the `OrderPayloadHasher` implementation must be defined for your domain. Unit prices are read from the `Product` node at order creation time—never trust prices or totals sent by the client. The `createOnce` method is the transaction boundary: `reserve`, `orders.save()`, and `completeReservation` must participate in the same Neo4j transaction.
 
-Khi `acquired=false`, handler không ghi đơn mới. Nếu hash khớp và trạng thái đã hoàn tất, trả response đã lưu. Nếu hash khác, trả conflict. Với thiết kế transaction nguyên tử này, request `PROCESSING` không được commit riêng; trạng thái đó chỉ tồn tại bên trong transaction đang chạy. Nếu thấy record `PROCESSING` đã commit từ phiên bản cũ, cần một quy trình reconcile thay vì âm thầm tạo đơn lần nữa.
+When `acquired=false`, the handler does not write a new order. If the hash matches and the state is completed, it returns the stored response. If the hash differs, it raises a conflict. With this atomic transaction design, `PROCESSING` requests are never committed standalone; that state exists only inside the active transaction. If a committed `PROCESSING` record from an older version is ever encountered, run a reconciliation procedure instead of silently creating the order again.
 
-### Xử lý tranh chấp unique constraint
+### Handling Unique Constraint Contention
 
-Constraint là hàng rào cuối cùng chống trùng key. Trong một số race hoặc đường ghi khác dùng `CREATE`, transaction có thể nhận lỗi unique constraint. Chỉ bắt lỗi đúng constraint idempotency; không chuyển mọi `DataIntegrityViolationException` thành response replay vì lỗi constraint trên order hoặc relationship có thể là lỗi nghiệp vụ khác.
+Constraints are the last line of defense against duplicate keys. Under certain races or other write paths using `CREATE`, a transaction may receive a unique constraint violation. Catch only the specific idempotency constraint error; do not convert every `DataIntegrityViolationException` into a replay response because constraint errors on orders or relationships may represent other domain errors.
 
-Transaction đã thất bại phải rollback trước khi đọc lại reservation. Đặt phần đọc lại ở facade ngoài transaction hoặc một bean read service có transaction mới. Nếu record đã commit, so sánh payload hash và trả kết quả; nếu chưa có record, chỉ retry theo chính sách transient có giới hạn.
+A failed transaction must roll back before re-reading the reservation. Place the re-read in an outer facade outside the transaction or in a read service bean with a new transaction. If the record was committed, compare payload hashes and return the result; if no record exists, retry only according to a bounded transient retry policy.
 
-## 9. Cập nhật đơn hàng với optimistic locking
+## 9. Updating Orders with Optimistic Locking
 
-Repository load entity cùng version hiện tại. Client nên gửi version mà nó đã đọc trước đó, chẳng hạn qua `If-Match` hoặc field `expectedVersion` trong command.
+The repository loads the entity along with its current version. Clients should send the version they previously read, such as via `If-Match` or an `expectedVersion` field in the command.
 
 ```java
 @Service
@@ -631,40 +631,40 @@ public class UpdateOrderService {
 }
 ```
 
-So sánh `expectedVersion` ở tầng service giúp trả conflict sớm nếu client đã gửi version cũ. `@Version` vẫn cần thiết vì hai transaction có thể cùng đọc version mới nhất sau bước kiểm tra và cùng sửa trước khi lưu. Khi transaction đầu tiên commit, version tăng; transaction thứ hai lưu với version cũ sẽ nhận `OptimisticLockingFailureException`.
+Comparing `expectedVersion` in the service layer fails fast with a conflict if the client already sent a stale version. `@Version` is still required because two transactions can both read the latest version, pass the check, and modify the entity before saving. When the first transaction commits, the version increments; the second transaction saving with the old version receives `OptimisticLockingFailureException`.
 
-Không sửa field `version` bằng setter, không đưa version từ client vào entity rồi gán trực tiếp. Client chỉ cung cấp expected version để kiểm tra điều kiện cập nhật; SDN là thành phần quản lý version persistence.
+Never mutate the `version` field via a setter, and never take a version from the client and assign it onto the entity directly. The client only supplies the expected version to validate the update precondition; SDN manages version persistence.
 
-### Xử lý optimistic locking failure
+### Handling Optimistic Locking Failures
 
-Khi nhận `OptimisticLockingFailureException`:
+Upon receiving `OptimisticLockingFailureException`:
 
-1. Rollback transaction hiện tại.
-2. Trả `409 Conflict` hoặc `412 Precondition Failed` nếu API dùng `If-Match`.
-3. Để client tải bản mới và quyết định gửi lại command.
-4. Nếu server tự retry, phải đọc entity mới trong transaction mới rồi áp dụng lại command sau khi kiểm tra invariant nghiệp vụ.
+1. Roll back the current transaction.
+2. Return `409 Conflict` or `412 Precondition Failed` if the API uses `If-Match`.
+3. Let the client reload the fresh version and decide whether to resubmit the command.
+4. If the server retries automatically, reload the fresh entity in a new transaction and re-apply the command after re-checking domain invariants.
 
-Không retry bằng chính object stale đã thất bại. Làm vậy sẽ tiếp tục dùng version cũ và lặp lại lỗi hoặc ghi đè logic nghiệp vụ đã thay đổi.
+Never retry with the same stale object that just failed. Doing so reuses the outdated version and repeats the failure or overwrites changed domain state.
 
-## 10. Tương tác giữa idempotency và optimistic locking
+## 10. Interaction Between Idempotency and Optimistic Locking
 
-Hai cơ chế này bổ sung cho nhau:
+These two mechanisms complement each other:
 
-| Tình huống | Idempotency key | `@Version` |
+| Scenario | Idempotency key | `@Version` |
 |---|---|---|
-| Client gửi lại cùng lệnh tạo đơn | Ngăn tạo đơn thứ hai và replay response | Không thay thế được việc nhận diện request retry |
-| Hai người dùng sửa cùng đơn từ cùng version | Không giúp nếu hai command có key khác nhau | Phát hiện stale update |
-| Client gửi cùng key nhưng payload đã đổi | Phát hiện key bị tái sử dụng sai mục đích | Không phát hiện được điều này |
-| Hai command khác nhau cùng cập nhật đơn | Mỗi command có key riêng | Bảo vệ cập nhật cạnh tranh |
-| Transaction rollback trước commit | Record idempotency và đơn cùng rollback | Version không tăng vì update chưa commit |
+| Client resends the same create-order command | Prevents creating a second order and replays response | Cannot replace retry request detection |
+| Two users edit the same order from the same version | Does not help if the two commands carry different keys | Detects the stale update |
+| Client sends the same key with a changed payload | Detects improper key reuse | Cannot detect this |
+| Two different commands update an order concurrently | Each command has its own key | Protects concurrent updates |
+| Transaction rolls back before commit | Both idempotency record and order roll back | Version does not increment because update never committed |
 
-Nếu endpoint cập nhật cũng cần chống retry, áp dụng idempotency key cho command update và vẫn giữ `expectedVersion`. Idempotency trả lại kết quả của cùng command đã xử lý; optimistic locking kiểm tra command đó có dựa trên version hợp lệ hay không.
+If an update endpoint also needs retry protection, apply an idempotency key to the update command while retaining `expectedVersion`. Idempotency replays the outcome of the already-processed command; optimistic locking verifies whether that command was based on a valid version.
 
-## 11. Không để custom Cypher bỏ qua auditing và version
+## 11. Do Not Let Custom Cypher Bypass Auditing and Versioning
 
-Auditing và optimistic locking được SDN áp dụng khi entity được lưu qua repository/template. Nếu tự viết `Neo4jClient` để cập nhật trực tiếp `PurchaseOrder`, các annotation không tự động chạy trên câu Cypher đó.
+Auditing and optimistic locking are applied by SDN when entities are saved via repositories or templates. If you write direct `Neo4jClient` Cypher to update `PurchaseOrder`, those annotations do not run automatically on that Cypher query.
 
-Một custom update phải tự kiểm tra version và cập nhật audit metadata:
+A custom update must verify the version and update audit metadata explicitly:
 
 ```cypher
 MATCH (o:PurchaseOrder {orderNumber: $orderNumber})
@@ -681,15 +681,15 @@ RETURN o.orderNumber AS orderNumber,
        o.lastModifiedAt AS lastModifiedAt;
 ```
 
-Hai clause đầu ghi rồi gỡ property tạm để lấy write lock trên node trước khi đọc `version`. Lock được giữ đến khi transaction kết thúc, nhờ đó transaction cạnh tranh phải chờ; điều kiện version được đánh giá sau khi lock đã được lấy. Dành riêng tên property `_versionLock` cho mục đích này và không dùng nó trong domain model. Đây là kỹ thuật Cypher cần cân nhắc kỹ và kiểm thử trên phiên bản Neo4j đang chạy. Nếu không có record trả về, có thể order không tồn tại hoặc version đã thay đổi; query/service cần phân biệt hai trường hợp trước khi trả response. Đừng chạy custom query trên cùng entity mà không cập nhật version, vì repository save tiếp theo có thể không phát hiện được một lần ghi ngoài SDN.
+The first two clauses set and remove a temporary property to acquire a write lock on the node before reading `version`. The lock is held until the transaction finishes, forcing competing transactions to wait; the version predicate is evaluated after the lock is acquired. Reserve the `_versionLock` property name strictly for this purpose and never use it in the domain model. This Cypher technique requires careful evaluation and testing on your Neo4j version. If no record is returned, either the order does not exist or the version changed; the query/service must distinguish those cases before returning a response. Never run custom updates on the same entity without bumping `version`, or subsequent repository saves may miss an external write.
 
-Quy tắc cho capstone: dùng repository `save()` cho aggregate `PurchaseOrder`; chỉ dùng `Neo4jClient` cho reservation node idempotency. Cách phân chia này giữ auditing và version của đơn hàng trong SDN.
+Rule for this capstone: use repository `save()` for the `PurchaseOrder` aggregate; use `Neo4jClient` only for the idempotency reservation node. This separation keeps order auditing and versioning inside SDN.
 
-## 12. Kiểm thử auditing
+## 12. Testing Auditing
 
-Chạy integration test với `@DataNeo4jTest` và Neo4j Testcontainers hoặc Neo4j Test Harness phù hợp với phiên bản ứng dụng. Import `Neo4jAuditingConfiguration` và cung cấp một `AuditorAware<String>` cố định trả về `test-user` để assertion xác định. Test slice imperative thường mở transaction bao quanh test và rollback khi kết thúc; với test concurrency cần hai transaction độc lập, hãy tắt transaction test cho method đó bằng `@Transactional(propagation = Propagation.NOT_SUPPORTED)` rồi để từng service call mở transaction riêng.
+Run integration tests with `@DataNeo4jTest` and Neo4j Testcontainers or Neo4j Test Harness matching the application version. Import `Neo4jAuditingConfiguration` and supply a fixed `AuditorAware<String>` returning `test-user` for deterministic assertions. Imperative test slices typically wrap each test in a transaction that rolls back afterward; for concurrency tests requiring two independent transactions, disable the test transaction on that method with `@Transactional(propagation = Propagation.NOT_SUPPORTED)` and let each service call open its own transaction.
 
-Kiểm tra cả metadata tạo mới lẫn metadata cập nhật. Test có thể dùng `AuditorAware` cố định để kết quả xác định:
+Verify both creation metadata and update metadata. Tests can use a fixed `AuditorAware` for deterministic outcomes:
 
 ```java
 @Test
@@ -714,11 +714,11 @@ void writesAuditMetadataOnCreateAndUpdate() {
 }
 ```
 
-Test trên giả định auditing đã được bật và test context cung cấp actor `test-user`. Nếu `modifyOnCreate=false`, hai field `lastModified*` có thể chưa được điền khi tạo; điều chỉnh assertion theo chính sách đã cấu hình.
+The test above assumes auditing is enabled and the test context supplies actor `test-user`. If `modifyOnCreate=false`, `lastModified*` fields may remain unset upon creation; adjust assertions to match your configured policy.
 
-## 13. Kiểm thử optimistic locking
+## 13. Testing Optimistic Locking
 
-Đọc cùng một order thành hai object độc lập để mô phỏng hai người dùng giữ cùng version:
+Load the same order into two separate instances to simulate two users holding the same version:
 
 ```java
 @Test
@@ -741,13 +741,13 @@ void rejectsSecondSaveUsingStaleVersion() {
 }
 ```
 
-Với test concurrency thực tế, chạy hai transaction độc lập ở hai thread hoặc hai request, dùng latch để cả hai đọc cùng version trước khi lưu. Một transaction phải commit trước; transaction còn lại phải nhận optimistic locking failure.
+For real concurrency testing, execute two independent transactions across two threads or two requests, using a latch so both read the same version before saving. One transaction must commit first; the other must fail with an optimistic locking failure.
 
-Không đặt toàn bộ test concurrency trong một transaction test duy nhất rồi coi đó là hai transaction độc lập. Hãy dùng transaction boundary riêng cho mỗi worker và xác nhận dữ liệu cuối cùng sau khi cả hai hoàn tất.
+Do not place an entire concurrency test inside a single test transaction and treat it as two independent transactions. Give each worker its own transaction boundary and verify the final persisted state after both finish.
 
-## 14. Kiểm thử idempotency và rollback
+## 14. Testing Idempotency and Rollback
 
-### Gửi cùng key hai lần
+### Sending the Same Key Twice
 
 ```java
 @Test
@@ -765,7 +765,7 @@ void replaysTheOriginalResultForTheSameKeyAndPayload() {
 }
 ```
 
-### Dùng lại key với payload khác
+### Reusing a Key with a Different Payload
 
 ```java
 @Test
@@ -778,26 +778,26 @@ void rejectsReusingTheSameKeyWithDifferentPayload() {
 }
 ```
 
-### Lỗi giữa transaction phải rollback cả hai phần
+### Mid-Transaction Failure Must Roll Back Both Parts
 
-Tạo một test hook chỉ dùng trong test để ném exception sau khi order đã được save nhưng trước khi idempotency record chuyển sang `COMPLETED`. Sau khi transaction kết thúc, xác nhận không có `PurchaseOrder` và không có `IdempotencyRequest` cho key đó. Điều này chứng minh reservation và business mutation thực sự nằm trong cùng transaction.
+Create a test-only hook to throw an exception after saving the order but before transitioning the idempotency record to `COMPLETED`. After the transaction ends, verify that neither a `PurchaseOrder` nor an `IdempotencyRequest` exists for that key. This proves reservation and business mutation truly run within the same transaction.
 
-### Gửi đồng thời cùng key
+### Concurrent Requests with the Same Key
 
-Dùng hai thread hoặc hai HTTP request với cùng scope, key và payload. Cả hai cùng bắt đầu trước khi transaction đầu tiên hoàn tất. Xác nhận:
+Run two threads or two HTTP requests with the same scope, key, and payload. Start both before the first transaction finishes. Verify:
 
-- Chỉ một order được tạo.
-- Cả hai caller cuối cùng nhận cùng order number/response.
-- Không có idempotency record trùng.
-- Không có trạng thái `PROCESSING` đã commit trong thiết kế transaction nguyên tử.
+- Only one order is created.
+- Both callers ultimately receive the same order number/response.
+- No duplicate idempotency records exist.
+- No committed `PROCESSING` state exists under the atomic transaction design.
 
-Constraint tổng hợp là điều kiện cần để kiểm soát race. `MERGE` không thay thế uniqueness constraint cho node khi nhiều transaction ghi đồng thời.
+The composite constraint is essential for controlling the race. `MERGE` does not replace uniqueness constraints on nodes when multiple transactions write concurrently.
 
-## 15. Xử lý side effect ngoài Neo4j bằng outbox
+## 15. Handling Side Effects Outside Neo4j with an Outbox
 
-Transaction Neo4j không thể tự rollback email đã gửi, message đã publish hoặc khoản thanh toán đã gọi qua một dịch vụ khác. Không thực hiện side effect đó ngay trong method `@Transactional` có thể rollback hoặc được retry.
+A Neo4j transaction cannot automatically roll back an email already sent, a message already published, or a payment charged via another service. Never perform such side effects inside a `@Transactional` method that could roll back or be retried.
 
-Thay vào đó, trong cùng transaction tạo đơn, tạo thêm node outbox:
+Instead, inside the same order-creation transaction, create an outbox node:
 
 ```cypher
 CREATE (:OutboxEvent {
@@ -809,91 +809,91 @@ CREATE (:OutboxEvent {
 });
 ```
 
-Worker nền đọc event `PENDING`, gửi message và đánh dấu hoàn tất. Consumer cần deduplicate theo `eventId`, vì worker có thể gửi lại nếu process dừng sau khi publish nhưng trước khi ghi trạng thái hoàn tất. Nếu gửi thanh toán, dùng idempotency key riêng mà payment provider hỗ trợ.
+A background worker polls `PENDING` events, dispatches the message, and marks them completed. Consumers must deduplicate by `eventId`, since the worker may redeliver if the process crashes after publishing but before recording completion. For payment calls, pass a dedicated idempotency key supported by the payment provider.
 
-## 16. Chính sách lưu giữ idempotency record
+## 16. Idempotency Record Retention Policy
 
-Idempotency record cần được giữ lâu hơn khoảng thời gian client, gateway hoặc job có thể retry. Nếu xóa record quá sớm, một request cũ có thể được xem như request mới và tạo lại dữ liệu.
+Idempotency records must be retained longer than the window during which clients, gateways, or jobs may retry. Purging records too early allows stale retries to be treated as brand-new requests and create duplicate data.
 
-Chính sách vận hành nên xác định:
+Operational policy should specify:
 
-- Thời gian giữ record đã `COMPLETED`, ví dụ 24 giờ hoặc 7 ngày tùy API contract.
-- Có lưu toàn bộ response snapshot hay chỉ lưu resource ID và status.
-- Cách xử lý key hết hạn nhưng client vẫn retry.
-- Quy trình dọn record theo batch và có log/metric.
-- Không lưu raw request body hoặc thông tin thanh toán nhạy cảm trong idempotency record.
-- Không xóa record `PROCESSING` theo TTL đơn giản nếu hệ thống cho phép trạng thái đó commit; cần lease, owner và recovery protocol rõ ràng.
+- Retention period for `COMPLETED` records, such as 24 hours or 7 days depending on the API contract.
+- Whether to store a full response snapshot or only resource ID and status.
+- How to handle expired keys when a client still retries.
+- Batch cleanup jobs with logging and metrics.
+- Never storing raw request bodies or sensitive payment details inside idempotency records.
+- Never deleting `PROCESSING` records via simple TTL if the architecture permits committing that state; explicit leases, owners, and recovery protocols are required.
 
-Trong capstone này, chỉ `COMPLETED` được commit; `PROCESSING` là trạng thái tạm trong transaction. Nếu kiến trúc thay đổi sang reservation transaction riêng, cần bổ sung lease expiry và quy trình khôi phục trước khi dùng cleanup job.
+In this capstone, only `COMPLETED` is committed; `PROCESSING` is transient inside the transaction. If the architecture changes to use a separate reservation transaction, add lease expiry and a recovery workflow before introducing a cleanup job.
 
-## 17. Bảng tình huống và cách phản hồi API
+## 17. Scenario Matrix and API Responses
 
-| Tình huống | Kết quả trong database | Phản hồi gợi ý |
+| Scenario | Database outcome | Suggested response |
 |---|---|---|
-| Tạo đơn lần đầu | Order + idempotency record cùng commit | `201 Created` |
-| Retry cùng key, cùng payload | Không thay đổi graph; đọc kết quả đã lưu | Replay status/body ban đầu |
-| Cùng key, payload khác | Không tạo order mới | `409 Conflict` |
-| Hai cập nhật cùng version | Một update commit; update còn lại rollback | `409 Conflict` hoặc `412 Precondition Failed` |
-| Order không tồn tại | Không thay đổi graph | `404 Not Found` |
-| Transaction tạo đơn lỗi | Cả order và reservation rollback | `5xx` hoặc lỗi nghiệp vụ tương ứng; client có thể retry cùng key |
-| Constraint business key bị vi phạm | Không tạo dữ liệu trùng | `409 Conflict` nếu đúng là xung đột nghiệp vụ |
-| Neo4j tạm thời không khả dụng | Transaction rollback hoặc kết quả commit chưa rõ với client | Retry cùng idempotency key, không tạo key mới |
+| First-time order creation | Order + idempotency record commit together | `201 Created` |
+| Retry same key, same payload | Graph unchanged; stored result read | Replay original status/body |
+| Same key, different payload | No new order created | `409 Conflict` |
+| Two updates on the same version | One update commits; the other rolls back | `409 Conflict` or `412 Precondition Failed` |
+| Order does not exist | Graph unchanged | `404 Not Found` |
+| Order creation transaction fails | Both order and reservation roll back | `5xx` or appropriate business error; client may retry with same key |
+| Business key constraint violated | No duplicate data created | `409 Conflict` when representing a domain conflict |
+| Neo4j temporarily unavailable | Transaction rolls back or commit outcome unknown to client | Retry with the same idempotency key; do not generate a new key |
 
-Nếu client timeout sau khi server commit nhưng trước khi nhận response, lần retry cùng key sẽ lấy lại kết quả đã commit. Đây là tình huống idempotency key giải quyết tốt nhất.
+If a client times out after the server commits but before receiving the response, retrying with the same key retrieves the already-committed result. That is the exact scenario idempotency keys solve best.
 
-## 18. Những lỗi thường gặp
+## 18. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Không bật `@EnableNeo4jAuditing` | Audit annotations không được xử lý | Bật auditing trong configuration |
-| Dùng `@CreatedBy` nhưng không có `AuditorAware` | Không xác định được actor | Cung cấp `AuditorAware` hoặc bỏ field actor |
-| Lấy actor từ request body | Client có thể giả mạo người sửa | Lấy principal đã xác thực hoặc service identity |
-| Tự tăng field `@Version` | Sai lệch version và lỗi concurrency | Để SDN quản lý version |
-| Bỏ `@Version` khi cần bảo vệ cập nhật | Last write có thể ghi đè thay đổi trước | Dùng `@Version Long` và xử lý conflict |
-| Retry object stale sau optimistic lock failure | Tiếp tục dùng version cũ | Đọc lại entity trong transaction mới và kiểm tra nghiệp vụ |
-| Dùng `CREATE` cho idempotency record | Retry có thể tạo record/đơn trùng | Dùng `MERGE` cùng uniqueness constraint |
-| Chỉ dùng `MERGE`, không có constraint | Concurrent request có thể tạo node trùng | Tạo unique constraint trên `(scope, key)` |
-| Lưu reservation ở transaction riêng | Có thể để lại `PROCESSING` mồ côi | Gộp reservation, order và completion trong một transaction |
-| Ghi order bằng custom Cypher nhưng kỳ vọng auditing tự chạy | Audit fields không được cập nhật tự động | Dùng repository hoặc tự cập nhật audit/version trong Cypher |
-| Bắt mọi lỗi constraint như duplicate request | Che giấu lỗi dữ liệu khác | Chỉ xử lý đúng constraint idempotency |
-| Gửi email/message trong transaction callback | Side effect có thể lặp dù database rollback | Dùng transactional outbox và consumer idempotent |
-| Xóa idempotency record quá sớm | Retry cũ có thể tạo dữ liệu mới | Đặt retention theo retry window của API |
+| Not enabling `@EnableNeo4jAuditing` | Audit annotations are ignored | Enable auditing in configuration |
+| Using `@CreatedBy` without `AuditorAware` | Actor cannot be resolved | Provide `AuditorAware` or remove actor fields |
+| Reading actor from request body | Clients can spoof modifier identity | Resolve from authenticated principal or service identity |
+| Manually incrementing `@Version` field | Version drift and concurrency errors | Let SDN manage version values |
+| Omitting `@Version` when updates need protection | Last write silently overwrites earlier changes | Use `@Version Long` and handle conflicts |
+| Retrying stale object after optimistic lock failure | Continues using outdated version | Reload entity in a new transaction and re-check domain rules |
+| Using `CREATE` for idempotency records | Retries can create duplicate records/orders | Use `MERGE` backed by a uniqueness constraint |
+| Using `MERGE` alone without a constraint | Concurrent requests can create duplicate nodes | Create a unique constraint on `(scope, key)` |
+| Saving reservation in a separate transaction | Leaves orphaned `PROCESSING` records | Combine reservation, order, and completion in one transaction |
+| Writing orders via custom Cypher expecting automatic auditing | Audit fields are not updated automatically | Use repositories or explicitly update audit/version in Cypher |
+| Treating every constraint error as a duplicate request | Masks unrelated data integrity errors | Handle specifically the idempotency constraint |
+| Sending emails/messages inside transaction callbacks | Side effects repeat even if DB rolls back | Use a transactional outbox and idempotent consumers |
+| Deleting idempotency records too early | Late retries create duplicate data | Align retention with the API retry window |
 
-## 19. Kế hoạch triển khai capstone
+## 19. Capstone Implementation Plan
 
-1. Tạo Customer, Product, PurchaseOrder và OrderLine mapping.
-2. Tạo uniqueness constraint cho customer ID, SKU, order number và cặp scope/key.
-3. Bật auditing; xác định actor từ security principal hoặc service identity.
-4. Thêm `@Version Long` vào PurchaseOrder.
-5. Viết repository và command DTO cho tạo/cập nhật đơn.
-6. Viết payload canonicalizer và SHA-256 hasher.
-7. Viết reservation Cypher bằng `MERGE`, `ON CREATE` và attempt token.
-8. Gộp reservation, repository save và completion vào cùng `@Transactional` method.
-9. Viết update service kiểm tra expected version và xử lý `OptimisticLockingFailureException`.
-10. Viết integration test auditing, stale version, replay cùng key, key/payload mismatch, rollback và concurrent duplicate.
-11. Thêm outbox nếu tạo đơn cần phát event hoặc gọi dịch vụ ngoài.
-12. Xác định retention, metric và quy trình reconcile idempotency record.
+1. Create Customer, Product, PurchaseOrder, and OrderLine mappings.
+2. Create uniqueness constraints for customer ID, SKU, order number, and `(scope, key)` pair.
+3. Enable auditing; resolve the actor from the security principal or service identity.
+4. Add `@Version Long` to PurchaseOrder.
+5. Write repositories and command DTOs for order creation and updates.
+6. Write the payload canonicalizer and SHA-256 hasher.
+7. Write the reservation Cypher using `MERGE`, `ON CREATE`, and an attempt token.
+8. Combine reservation, repository save, and completion in one `@Transactional` method.
+9. Write the update service checking expected version and handling `OptimisticLockingFailureException`.
+10. Write integration tests for auditing, stale version, same-key replay, key/payload mismatch, rollback, and concurrent duplicates.
+11. Add an outbox if order creation must emit events or invoke external services.
+12. Define retention, metrics, and reconciliation procedures for idempotency records.
 
-## 20. Tiêu chí nghiệm thu
+## 20. Acceptance Criteria
 
-Capstone đạt yêu cầu khi tất cả điều kiện sau được chứng minh bằng integration test trên Neo4j:
+The capstone meets requirements when all of the following are proven by integration tests against Neo4j:
 
-- [ ] Tạo PurchaseOrder ghi được `createdAt`, `createdBy` và metadata sửa đổi theo cấu hình.
-- [ ] Cập nhật đơn giữ nguyên created metadata và cập nhật last-modified metadata.
-- [ ] Version tăng sau mỗi lần save thành công; client không thể tự gán version.
-- [ ] Hai bản sao cùng version không thể cùng ghi đè; bản stale nhận optimistic locking failure.
-- [ ] Cùng idempotency key và cùng payload trả cùng order number, không tạo order thứ hai.
-- [ ] Cùng key với payload khác trả conflict.
-- [ ] Lỗi sau khi save order nhưng trước completion làm rollback cả order và reservation.
-- [ ] Hai request đồng thời cùng key không tạo hai order hoặc hai reservation.
-- [ ] Custom Cypher không âm thầm bỏ qua auditing/version của PurchaseOrder.
-- [ ] Side effect ngoài database đi qua outbox hoặc API đích có idempotency riêng.
+- [ ] Creating a PurchaseOrder records `createdAt`, `createdBy`, and modification metadata per configuration.
+- [ ] Updating an order preserves creation metadata and updates last-modified metadata.
+- [ ] Version increments after each successful save; clients cannot assign versions manually.
+- [ ] Two copies with the same version cannot both overwrite; the stale copy receives an optimistic locking failure.
+- [ ] Same idempotency key and payload return the same order number without creating a second order.
+- [ ] Same key with a different payload returns a conflict.
+- [ ] An error after saving the order but before completion rolls back both the order and the reservation.
+- [ ] Two concurrent requests with the same key do not create two orders or two reservations.
+- [ ] Custom Cypher never silently bypasses auditing or versioning on PurchaseOrder.
+- [ ] Off-database side effects go through an outbox or idempotent downstream APIs.
 
-## Kết luận
+## Conclusion
 
-Auditing, optimistic locking và idempotency là ba lớp bảo vệ khác nhau trong một luồng ghi graph. Dùng `@EnableNeo4jAuditing` cùng `@Created*`/`@LastModified*` để ghi dấu vết actor và thời gian; dùng `@Version Long` để phát hiện stale update; dùng idempotency key có uniqueness constraint để nhận diện request retry. Với thao tác tạo đơn, reservation, graph mutation và response metadata cần commit trong cùng transaction. Khi có xung đột version, đọc lại entity và xác nhận nghiệp vụ trước khi retry; khi cần side effect ngoài Neo4j, dùng outbox. Bộ integration test phải chứng minh cả audit metadata, race condition, replay, payload mismatch và rollback.
+Auditing, optimistic locking, and idempotency provide three distinct layers of protection in a graph write flow. Use `@EnableNeo4jAuditing` with `@Created*`/`@LastModified*` to track actor and timestamps; use `@Version Long` to detect stale updates; use constraint-backed idempotency keys to recognize retry requests. For order creation, reservation, graph mutation, and response metadata must commit in the same transaction. When version conflicts arise, reload the entity and verify business rules before retrying; when off-Neo4j side effects are needed, use an outbox. Your integration test suite must verify audit metadata, race conditions, replays, payload mismatches, and rollbacks.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Auditing](https://docs.spring.io/spring-data/neo4j/reference/auditing.html)
 - [Spring Data Neo4j – Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

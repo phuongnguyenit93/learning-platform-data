@@ -1,95 +1,95 @@
-# Kiểm tra dữ liệu thay đổi giữa lúc đề xuất và lúc thực hiện
+# Checking for Data Changes Between Proposal and Execution
 
-Một công cụ có thể đề xuất hành động đúng tại thời điểm đọc dữ liệu, nhưng hành động đó có thể trở nên sai hoặc nguy hiểm khi được thực hiện sau vài giây hay vài phút. Giá sản phẩm có thể thay đổi, hàng tồn kho có thể bị đơn hàng khác giữ, hạn mức tài khoản có thể đã được sử dụng hoặc trạng thái đơn hàng có thể đã chuyển sang giao vận.
+A tool may propose an action that is valid when data is read, yet becomes wrong or dangerous seconds or minutes later when executed. Product prices may change, inventory may be claimed by another order, account limits may be consumed, or an order's status may have already moved to shipping.
 
-Khoảng thời gian giữa lúc kiểm tra dữ liệu và lúc ghi thay đổi được gọi là **time-of-check to time-of-use (TOCTOU)**. Trong ứng dụng Spring AI, khoảng thời gian này thường dài hơn vì mô hình cần tạo đề xuất, người dùng xem và phê duyệt, rồi ứng dụng mới chạy `ToolCallback`. Cơ chế xác nhận tool call của Spring AI giúp dừng để chờ phê duyệt, nhưng không tự khóa dữ liệu, không tự kiểm tra phiên bản mới nhất và không bảo đảm đề xuất còn hợp lệ khi resume.
+The gap between checking data and writing a change is called **time-of-check to time-of-use (TOCTOU)**. In a Spring AI application, this window is often wider because the model generates a proposal, the user reviews and approves it, and only then does the application execute `ToolCallback`. Spring AI's tool call confirmation mechanism pauses to await approval, but it does not lock data, check the latest version, or guarantee the proposal remains valid on resume.
 
-Ứng dụng phải gắn đề xuất với một snapshot có phiên bản, xác minh lại dữ liệu và quyền ngay trước khi commit, rồi dùng optimistic locking hoặc cập nhật có điều kiện để ngăn thay đổi chen vào giữa lần kiểm tra cuối và lần ghi. Nếu dữ liệu đã đổi, cần dừng hành động và tạo đề xuất mới để người dùng xem lại.
+The application must bind the proposal to a versioned snapshot, re-verify data and permissions immediately before commit, and use optimistic locking or conditional updates to prevent concurrent changes from slipping between the final check and the write. If data has changed, stop the action and create a new proposal for the user to review.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện TOCTOU trong quy trình AI đề xuất rồi thực hiện hành động.
-- Lưu snapshot, version và thời hạn của một proposal.
-- Gắn quyết định phê duyệt với đúng hành động và dữ liệu đã hiển thị.
-- Dùng `@Version`, optimistic locking, compare-and-set và HTTP `If-Match`.
-- Đọc lại, xác thực quyền và tính lại điều kiện trong transaction trước khi ghi.
-- Xử lý stale proposal, expiry, reservation và xung đột dữ liệu.
-- Kết hợp idempotency với concurrency control để tránh thực thi trùng.
-- Kiểm thử race condition giữa đề xuất, phê duyệt và commit.
+- Recognize TOCTOU in AI-proposed, application-executed workflows.
+- Store snapshots, versions, and expiration times for a proposal.
+- Bind approval decisions to the exact action and data displayed.
+- Use `@Version`, optimistic locking, compare-and-set, and HTTP `If-Match`.
+- Re-read, re-authenticate permissions, and recompute preconditions inside a transaction before writing.
+- Handle stale proposals, expiration, reservations, and data conflicts.
+- Combine idempotency with concurrency control to prevent duplicate execution.
+- Test race conditions between proposal, approval, and commit.
 
-## 1. Vấn đề: đề xuất đúng nhưng thực hiện trên dữ liệu cũ
+## 1. The Problem: Valid Proposal Executed Against Stale Data
 
-Giả sử người dùng hỏi: “Đặt mua 10 bộ bàn phím nếu tổng tiền không vượt quá 5 triệu đồng”. Công cụ đọc giá 450.000 đồng một bộ và tồn kho 12 bộ. Mô hình đề xuất đơn hàng tổng 4,5 triệu đồng. Người dùng xem và nhấn xác nhận.
+Suppose a user asks: "Order 10 keyboard sets if the total does not exceed 5 million VND." The tool reads a price of 450,000 VND per set and 12 sets in stock. The model proposes an order totaling 4.5 million VND. The user reviews and clicks confirm.
 
-Trong lúc người dùng xem đề xuất, một đơn hàng khác mua 8 bộ. Tồn kho còn 4. Giá sản phẩm cũng có thể được cập nhật lên 480.000 đồng. Nếu ứng dụng chỉ dùng kết quả đã đọc ban đầu, nó có thể tạo đơn hàng với số lượng và giá không còn hợp lệ.
+While the user is reviewing the proposal, another order purchases 8 sets. Stock drops to 4. The product price may also be updated to 480,000 VND. If the application relies only on the originally read values, it could place an order with an invalid quantity and price.
 
-| Thời điểm | Dữ liệu | Hành động |
+| Time | Data | Action |
 |---|---|---|
-| T0 | Giá 450.000; tồn kho 12; version 7 | Tool đọc dữ liệu và tạo đề xuất |
-| T1 | Đề xuất 10 bộ, tổng 4,5 triệu | Mô hình yêu cầu người dùng xác nhận |
-| T2 | Giá tăng; đơn khác lấy 8 bộ; version 8 | Dữ liệu nghiệp vụ thay đổi |
-| T3 | Người dùng chấp thuận đề xuất cũ | Ứng dụng nhận quyết định phê duyệt |
-| T4 | Callback thực hiện theo dữ liệu T0 | Có nguy cơ ghi giá cũ hoặc bán vượt tồn kho |
+| T0 | Price 450,000; stock 12; version 7 | Tool reads data and creates proposal |
+| T1 | Proposal for 10 sets, total 4.5 million | Model asks user for confirmation |
+| T2 | Price increases; another order takes 8 sets; version 8 | Business data changes |
+| T3 | User approves old proposal | Application receives approval decision |
+| T4 | Callback executes using T0 data | Risk of recording stale price or overselling inventory |
 
-Đây là TOCTOU: kết quả kiểm tra tại T0 không còn đại diện cho trạng thái tại T4.
+This is TOCTOU: the check at T0 no longer represents the state at T4.
 
-Vấn đề không chỉ xuất hiện với tiền hoặc kho hàng. Nó có thể xảy ra khi cập nhật hồ sơ, hủy đơn, chuyển tiền, đặt lịch, phân bổ tài nguyên, cấp quyền, phát hành coupon hoặc xử lý một yêu cầu hỗ trợ.
+This problem does not appear only with money or inventory. It can arise when updating profiles, canceling orders, transferring funds, scheduling appointments, allocating resources, granting permissions, issuing coupons, or handling support tickets.
 
-## 2. Quy trình đề xuất và thực hiện an toàn
+## 2. Safe Proposal and Execution Workflow
 
-Tách quy trình thành hai pha nghiệp vụ:
+Split the workflow into two business phases:
 
-1. **Đề xuất (propose):** đọc dữ liệu, kiểm tra quyền, tính toán và tạo snapshot bất biến có version cùng thời hạn.
-2. **Thực hiện (execute):** nhận proposal ID đã được phê duyệt, đọc lại dữ liệu mới nhất, kiểm tra quyền và điều kiện, so sánh snapshot rồi mới commit.
+1. **Propose:** read data, check permissions, compute totals, and build an immutable snapshot with versions and an expiration time.
+2. **Execute:** accept the approved proposal ID, reload the latest data, check permissions and preconditions, compare against the snapshot, and only then commit.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant AI as Mô hình
+    actor U as User
+    participant AI as Model
     participant T as ToolCallback
     participant P as Proposal Service
     participant DB as Database
     participant C as Confirmation
     participant E as Execution Service
 
-    U->>AI: Yêu cầu đặt 10 sản phẩm
+    U->>AI: Request to order 10 items
     AI->>T: createOrderProposal(...)
-    T->>P: Tạo đề xuất
-    P->>DB: Đọc dữ liệu + version
-    DB-->>P: Giá, tồn kho, version 7
+    T->>P: Create proposal
+    P->>DB: Read data + version
+    DB-->>P: Price, inventory, version 7
     P-->>T: Proposal ID + snapshot
-    T-->>AI: Đề xuất có thời hạn
-    AI-->>U: Hiển thị chi tiết và yêu cầu xác nhận
-    U->>C: Chấp thuận proposal
-    C->>E: Resume tool call đã lưu phía server
-    E->>DB: Đọc lại dữ liệu và version
-    DB-->>E: Dữ liệu mới, version 8
-    E->>E: So sánh snapshot + kiểm tra quyền
-    E-->>U: STALE_PROPOSAL, cần tạo đề xuất mới
+    T-->>AI: Time-limited proposal
+    AI-->>U: Display details and request confirmation
+    U->>C: Approve proposal
+    C->>E: Resume server-stored tool call
+    E->>DB: Reload data and version
+    DB-->>E: Updated data, version 8
+    E->>E: Compare snapshot + verify permissions
+    E-->>U: STALE_PROPOSAL, must create new proposal
 ```
 
-Nếu dữ liệu vẫn khớp, execution service tiếp tục kiểm tra nguyên tắc nghiệp vụ và commit bằng cơ chế concurrency control. Nếu bất kỳ dữ liệu quan trọng nào đã đổi, không âm thầm cập nhật proposal theo dữ liệu mới. Hãy trả trạng thái `STALE_PROPOSAL` và yêu cầu người dùng xem lại đề xuất mới.
+If data still matches, the execution service proceeds with business rule checks and commits using concurrency control. If any critical data changed, never silently update the proposal to match the new data. Return `STALE_PROPOSAL` and ask the user to review a fresh proposal.
 
-## 3. Phân biệt xác nhận của người dùng và kiểm tra tính mới
+## 3. Distinguishing User Confirmation from Freshness Checks
 
-Spring AI 2.1.0 hỗ trợ `ToolCallConfirmationPolicy`, `requiresConfirmation` và `ToolCallDecisions`. Khi một tool call trong response cần xác nhận, `ToolCallingManager` dừng toàn bộ batch của response trước khi bất kỳ call nào trong batch chạy. Ứng dụng lưu paused reply, hiển thị hành động cho người dùng, thu thập quyết định rồi resume bằng `executeToolCalls(prompt, reply, decisions)`.
+Spring AI 2.1.0 supports `ToolCallConfirmationPolicy`, `requiresConfirmation`, and `ToolCallDecisions`. When a tool call in a response requires confirmation, `ToolCallingManager` pauses the entire batch of that response before any call in the batch runs. The application saves the paused reply, displays the action to the user, collects decisions, and resumes via `executeToolCalls(prompt, reply, decisions)`.
 
-Confirmation trả lời câu hỏi: **người có quyền đã đồng ý cho tool call này chạy chưa?** Nó không trả lời:
+Confirmation answers: **did an authorized person agree to let this tool call run?** It does not answer:
 
-- Bản ghi còn cùng version với lúc đề xuất không?
-- Giá, phí, thuế, tỷ giá hoặc hạn mức còn như cũ không?
-- Tồn kho hoặc slot còn được giữ cho proposal không?
-- Người dùng còn quyền thực hiện hành động tại thời điểm hiện tại không?
-- Điều kiện nghiệp vụ có thay đổi sau khi màn hình xác nhận được hiển thị không?
+- Is the record still at the same version as when proposed?
+- Are prices, fees, taxes, exchange rates, or limits still the same?
+- Is the stock or slot still reserved for this proposal?
+- Does the user still hold permission to perform this action right now?
+- Did business conditions change after the confirmation screen appeared?
 
-Do đó, callback phải xác minh lại các điều kiện ngay trước khi ghi. Một quyết định `allow` chỉ mở cổng xác nhận của tool calling manager; nó không phải khóa dữ liệu và không thay thế authorization.
+Therefore, the callback must re-verify conditions immediately before writing. An `allow` decision only opens the tool calling manager's confirmation gate; it neither locks data nor replaces authorization.
 
-## 4. Snapshot của proposal cần lưu những gì?
+## 4. What Should a Proposal Snapshot Store?
 
-Không nên chỉ lưu câu mô tả do mô hình tạo. Proposal phải là dữ liệu nghiệp vụ có cấu trúc, được tạo và lưu bởi ứng dụng.
+Do not store only a prose description generated by the model. A proposal must be structured business data created and persisted by the application.
 
-Ví dụ snapshot cho đơn hàng:
+Example snapshot for an order:
 
 ```java
 public record OrderProposalSnapshot(
@@ -107,41 +107,41 @@ public record OrderProposalSnapshot(
 ) {}
 ```
 
-Một proposal record phía server nên có:
+A server-side proposal record should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `proposalId` | Định danh proposal bất biến |
-| `actorId`, `tenantId` | Chủ thể và phạm vi dữ liệu được phép |
-| `resourceId` | Đối tượng nghiệp vụ sẽ thay đổi |
-| `expectedVersion` | Phiên bản tài nguyên tại lúc tạo proposal |
-| `dependencyVersions` | Phiên bản giá, tồn kho, hạn mức hoặc dữ liệu phụ thuộc |
-| `command` | Hành động và đối số chính xác đã đề xuất |
-| `before` / `after` | Trạng thái trước và kết quả dự kiến |
-| `digest` | Dấu vân tay của command và snapshot đã chuẩn hóa |
-| `createdAt`, `expiresAt` | Thời điểm tạo và thời hạn hiệu lực |
+| `proposalId` | Immutable proposal identifier |
+| `actorId`, `tenantId` | Subject and permitted data scope |
+| `resourceId` | Target business object to modify |
+| `expectedVersion` | Resource version when the proposal was created |
+| `dependencyVersions` | Versions of pricing, stock, limits, or dependent data |
+| `command` | Exact proposed action and arguments |
+| `before` / `after` | Prior state and expected outcome |
+| `digest` | Fingerprint of the canonicalized command and snapshot |
+| `createdAt`, `expiresAt` | Creation timestamp and validity deadline |
 | `status` | `PENDING`, `APPROVED`, `EXECUTING`, `EXECUTED`, `STALE`, `EXPIRED`, `REJECTED` |
 
-Snapshot cần bao gồm tất cả dữ liệu có thể làm thay đổi kết quả hoặc quyết định có cho phép thực hiện hay không. Nếu tổng tiền phụ thuộc vào bảng giá, thuế, phí giao hàng và tỷ giá, chỉ lưu version của đơn hàng là chưa đủ.
+The snapshot must cover every piece of data that could alter the outcome or the decision to permit execution. If the total depends on price lists, taxes, shipping fees, and exchange rates, storing only the order's version is insufficient.
 
-## 5. Gắn xác nhận với đúng proposal
+## 5. Binding Confirmation to the Exact Proposal
 
-Người dùng cần xác nhận hành động cụ thể, không phải một câu “đồng ý” chung chung. Màn hình nên hiển thị:
+Users must confirm a specific action, not a vague "I agree" prompt. The UI should show:
 
-- Tài nguyên đích và chủ sở hữu.
-- Hành động sẽ thực hiện.
-- Giá trị hiện tại và giá trị dự kiến sau khi thực hiện.
-- Số lượng, đơn giá, thuế, phí và tổng tiền nếu có.
-- Các điều kiện quan trọng như tồn kho, hạn mức hoặc thời hạn.
-- Thời điểm tạo và thời điểm proposal hết hạn.
+- Target resource and owner.
+- Action to be performed.
+- Current values and expected values after execution.
+- Quantity, unit price, tax, fees, and total if applicable.
+- Critical constraints such as stock, limits, or deadlines.
+- Creation time and proposal expiration time.
 
-Ứng dụng lưu proposal ở server và chỉ gửi `proposalId` hoặc một mã tham chiếu không thể tự sửa vào tool arguments. Khi người dùng phê duyệt, lưu quyết định cùng `proposalId`, digest, tool call ID, actor và thời điểm.
+The application stores the proposal server-side and exposes only `proposalId` or an unforgeable reference in tool arguments. When the user approves, record the decision together with `proposalId`, digest, tool call ID, actor, and timestamp.
 
-Không tin giá trị `total`, `tenantId`, `expectedVersion` hoặc `approved=true` do mô hình hay browser gửi lên. Callback lấy proposal từ kho server-side, kiểm tra người phê duyệt và dùng snapshot do server tạo. Nếu digest không còn khớp với nội dung đã hiển thị, từ chối thực thi.
+Never trust `total`, `tenantId`, `expectedVersion`, or `approved=true` sent by the model or browser. The callback fetches the proposal from server-side storage, verifies the approver, and uses the server-created snapshot. If the digest no longer matches what was displayed, reject execution.
 
-## 6. Dùng `@Version` cho optimistic locking
+## 6. Using `@Version` for Optimistic Locking
 
-Với dữ liệu nằm trong JPA, `@Version` giúp phát hiện bản ghi đã bị transaction khác cập nhật sau khi ứng dụng đọc nó.
+For JPA-managed data, `@Version` detects whether a record was updated by another transaction after the application read it.
 
 ```java
 @Entity
@@ -171,9 +171,9 @@ public class PurchaseOrder {
 }
 ```
 
-Persistence provider quản lý version. Ứng dụng không tự tăng hoặc gán giá trị `version`. Khi ghi entity, provider so sánh version đã đọc với version trong database. Nếu hai giá trị khác nhau, nó ném `OptimisticLockException` và transaction phải rollback.
+The persistence provider manages `version`. The application does not increment or assign `version` manually. When writing the entity, the provider compares the read version against the database version. If they differ, it throws `OptimisticLockException` and the transaction must roll back.
 
-Ví dụ service kiểm tra proposal:
+Example service validating a proposal:
 
 ```java
 @Service
@@ -203,14 +203,14 @@ public class OrderExecutionService {
         authorization.requireCanUpdateOrder(caller, order);
 
         if (order.getVersion() != proposal.snapshot().orderVersion()) {
-            throw new StaleProposalException("Đơn hàng đã thay đổi.");
+            throw new StaleProposalException("Order has changed.");
         }
 
-        // Ví dụ này giả định pricing đọc dữ liệu đã version trong cùng database.
-        // Với pricing service bên ngoài, dùng quote token/conditional commit riêng.
+        // This example assumes pricing reads versioned data in the same database.
+        // For external pricing services, use a dedicated quote token/conditional commit.
         PriceQuote currentQuote = pricing.quote(order, proposal.snapshot().quantity());
         if (!currentQuote.digest().equals(proposal.snapshot().calculationDigest())) {
-            throw new StaleProposalException("Giá hoặc điều kiện tính tiền đã thay đổi.");
+            throw new StaleProposalException("Price or billing terms have changed.");
         }
 
         order.applyApprovedChange(
@@ -218,39 +218,39 @@ public class OrderExecutionService {
             currentQuote.total()
         );
 
-        // Buộc kiểm tra optimistic version trước khi trả kết quả cho caller.
+        // Force optimistic version check before returning result to the caller.
         entityManager.flush();
     }
 }
 ```
 
-Đoạn code minh họa cho dữ liệu phụ thuộc nằm trong cùng phạm vi transaction. `calculationDigest` đại diện cho kết quả tính toán (quantity, giá, thuế, phí và quy tắc áp dụng); `digest` tổng hợp toàn bộ proposal cùng command để gắn với nội dung đã hiển thị và phê duyệt. Không dùng hai mục đích này thay thế nhau.
+This code illustrates dependent data residing inside the same transaction boundary. `calculationDigest` represents the computed breakdown (quantity, price, tax, fees, and applied rules); `digest` summarizes the entire proposal and command to bind it to what was displayed and approved. Do not interchange these two purposes.
 
-`flush()` có thể làm lỗi optimistic lock xuất hiện sớm, nhưng transaction vẫn có thể thất bại tại commit. Hãy chuyển lỗi ở ranh giới transaction thành kết quả `STALE_PROPOSAL` hoặc conflict cho caller. Không bắt `OptimisticLockException` bên trong transaction rồi tiếp tục ghi như thể transaction vẫn an toàn.
+`flush()` can surface optimistic lock failures early, yet a transaction can still fail at commit. Translate transaction-boundary failures into `STALE_PROPOSAL` or a conflict result for the caller. Never catch `OptimisticLockException` inside the transaction and keep writing as if the transaction were still healthy.
 
-Khi phát hiện version mismatch trước khi ghi, ứng dụng có thể chuyển proposal sang `STALE` và trả kết quả nghiệp vụ bình thường trong transaction để trạng thái này được commit. Nếu optimistic conflict chỉ xuất hiện tại `flush` hoặc commit, transaction thực thi bị rollback; facade bên ngoài ranh giới transaction cần bắt lỗi và cập nhật trạng thái proposal trong một transaction riêng (ví dụ `REQUIRES_NEW`) trước khi trả `STALE_PROPOSAL`.
+When a version mismatch is detected before writing, the application can transition the proposal to `STALE` and return a normal business result inside the transaction so that status commits. If the optimistic conflict occurs only at `flush` or commit, the execution transaction rolls back; a facade outside the transaction boundary must catch the error and update the proposal status in a separate transaction (e.g., `REQUIRES_NEW`) before returning `STALE_PROPOSAL`.
 
-`@Version` trên `PurchaseOrder` chỉ bảo vệ state được quản lý bởi version của entity đó. Nếu bảng giá hoặc hạn mức là entity riêng trong cùng database, hãy đọc chúng như entity có version và yêu cầu optimistic check cho dependency đó (ví dụ `LockModeType.OPTIMISTIC`) hoặc cập nhật bằng điều kiện version. Chỉ đọc một con số version rồi không kiểm tra nó tại commit vẫn để lại race.
+`@Version` on `PurchaseOrder` protects only state governed by that entity's version. If price lists or limits are separate entities in the same database, load them as versioned entities and require optimistic checks on those dependencies (e.g., `LockModeType.OPTIMISTIC`) or update conditionally by version. Simply reading a version number without checking it at commit still leaves a race condition.
 
-## 7. So sánh version và revalidate trong cùng transaction
+## 7. Comparing Versions and Revalidating Within the Same Transaction
 
-Luồng thực thi nên theo thứ tự:
+Execution flow should follow this order:
 
-1. Tải proposal từ kho server-side bằng `proposalId`.
-2. Kiểm tra proposal thuộc đúng user/tenant và chưa hết hạn.
-3. Kiểm tra trạng thái proposal chưa được thực thi hoặc từ chối.
-4. Tải dữ liệu nghiệp vụ mới nhất.
-5. Xác thực lại quyền trên tài nguyên mới nhất.
-6. So sánh version và dependency versions với snapshot.
-7. Tính lại các giá trị nghiệp vụ quan trọng.
-8. Thực hiện update có điều kiện hoặc ghi entity có `@Version`.
-9. Ghi trạng thái proposal và kết quả thực thi theo cơ chế idempotent.
+1. Load the proposal from server-side storage by `proposalId`.
+2. Verify the proposal belongs to the right user/tenant and has not expired.
+3. Verify the proposal status is neither already executed nor rejected.
+4. Load the latest business data.
+5. Re-authenticate permissions against the latest resource.
+6. Compare entity version and dependency versions against the snapshot.
+7. Recompute critical business values.
+8. Perform a conditional update or persist `@Version` entities.
+9. Record proposal status and execution outcome idempotently.
 
-Không giữ transaction database mở trong lúc mô hình suy luận hoặc chờ người dùng xác nhận. Khoảng chờ có thể kéo dài, khiến lock và connection bị giữ không cần thiết. Mở transaction ngắn khi thực hiện, đọc lại trạng thái, kiểm tra và commit trong một đơn vị công việc.
+Never hold a database transaction open while the model reasons or while waiting for user confirmation. Wait times can be long, holding locks and connections unnecessarily. Open a short transaction during execution, reload state, validate, and commit in one unit of work.
 
-## 8. Dùng compare-and-set khi cập nhật trực tiếp
+## 8. Using Compare-and-Set for Direct Updates
 
-Với thao tác SQL trực tiếp, có thể đặt điều kiện version ngay trong câu lệnh update:
+For direct SQL updates, embed the version condition directly in the update statement:
 
 ```sql
 UPDATE purchase_order
@@ -263,23 +263,23 @@ WHERE id = :orderId
   AND status = 'PENDING';
 ```
 
-Ứng dụng kiểm tra số dòng bị ảnh hưởng:
+The application checks the affected row count:
 
-- `1`: điều kiện vẫn đúng và update đã được áp dụng.
-- `0`: tài nguyên không tồn tại trong phạm vi tenant, version đã đổi hoặc trạng thái không còn cho phép thao tác. Phân biệt chi tiết bằng một lần đọc có quyền hoặc trả conflict tổng quát theo chính sách bảo mật.
+- `1`: preconditions still held and the update applied.
+- `0`: the resource does not exist in this tenant, the version changed, or status no longer permits the action. Distinguish details with an authorized read or return a generic conflict per security policy.
 
-Đây là compare-and-set: điều kiện và thay đổi diễn ra trong cùng câu lệnh database. Nó tránh khoảng hở giữa một câu `SELECT` và một câu `UPDATE` riêng biệt. Khi dùng câu lệnh này, ứng dụng phải tự bảo đảm version được tăng đúng và mọi đường ghi khác cũng tuân theo cùng quy ước.
+This is compare-and-set: condition and mutation occur in the same database statement. It closes the gap between separate `SELECT` and `UPDATE` statements. When using this statement, the application must ensure `version` increments properly and all other write paths follow the same convention.
 
-## 9. Dùng ETag và `If-Match` ở API boundary
+## 9. Using ETag and `If-Match` at API Boundaries
 
-Nếu tool callback gọi một service REST khác, API đó có thể cung cấp version dưới dạng ETag. Khi đọc tài nguyên, client nhận:
+If the tool callback calls another REST service, that API may expose versions via `ETag`. When reading the resource, the client receives:
 
 ```http
 HTTP/1.1 200 OK
 ETag: "order-v7"
 ```
 
-Khi cập nhật, gửi điều kiện version đã đọc:
+When updating, send the previously read version condition:
 
 ```http
 PUT /orders/ORD-104
@@ -292,54 +292,54 @@ Content-Type: application/json
 }
 ```
 
-Nếu tài nguyên đã thay đổi và ETag không còn khớp, server có thể trả `412 Precondition Failed`. Ứng dụng cần tạo proposal mới từ dữ liệu mới và yêu cầu người dùng xác nhận lại.
+If the resource changed and the ETag no longer matches, the server can return `412 Precondition Failed`. The application must build a new proposal from fresh data and ask the user to confirm again.
 
-Spring MVC hỗ trợ ETag và conditional request. Với `POST`, `PUT` hoặc `DELETE`, điều kiện không còn đúng có thể được phản hồi bằng `412`. Không nhầm `304 Not Modified` của conditional GET với kết quả xung đột khi ghi.
+Spring MVC supports ETags and conditional requests. For `POST`, `PUT`, or `DELETE`, failed preconditions can return `412`. Do not confuse `304 Not Modified` from conditional GETs with write conflict responses.
 
-ETag phải đại diện cho phiên bản của dữ liệu liên quan tới hành động. Nếu nó chỉ hash phần body không bao gồm tồn kho, giá hoặc quyền truy cập, nó không bảo vệ các phụ thuộc đó.
+An ETag must reflect the version of all data relevant to the action. If it hashes only the response body while ignoring stock, price, or access permissions, it does not protect those dependencies.
 
-## 10. Dữ liệu phụ thuộc nhiều nguồn: version vector
+## 10. Multi-Source Dependencies: Version Vectors
 
-Một proposal có thể phụ thuộc vào nhiều aggregate hoặc service. Ví dụ tổng tiền đơn hàng phụ thuộc vào:
+A proposal may depend on multiple aggregates or services. For instance, an order total depends on:
 
-- `orderVersion`: số lượng và trạng thái đơn.
-- `priceListVersion`: giá bán.
-- `inventoryVersion`: tồn kho khả dụng.
-- `taxRuleVersion`: quy tắc thuế.
-- `accountLimitVersion`: hạn mức thanh toán.
-- `exchangeRateVersion`: tỷ giá nếu thanh toán khác tiền tệ.
+- `orderVersion`: order quantities and status.
+- `priceListVersion`: selling prices.
+- `inventoryVersion`: available stock.
+- `taxRuleVersion`: tax rules.
+- `accountLimitVersion`: payment limits.
+- `exchangeRateVersion`: exchange rate if paying in another currency.
 
-Snapshot cần lưu version của tất cả nguồn có thể làm thay đổi quyết định. Khi thực thi, kiểm tra từng dependency hoặc dùng một snapshot/quote do service nghiệp vụ phát hành và bảo đảm tính nhất quán của nó.
+The snapshot must capture versions of all sources that can affect the decision. At execution, validate each dependency or use a snapshot/quote issued by the business service that guarantees its consistency.
 
-Nếu các nguồn nằm ở các hệ thống khác nhau và không có transaction chung, không thể chỉ đọc từng version rồi giả định toàn bộ snapshot nhất quán. Cần một trong các cách:
+If sources live across separate systems without a shared transaction, you cannot simply read individual versions and assume the whole snapshot is consistent. Use one of these patterns:
 
-- Dùng quote/reservation có thời hạn do service sở hữu.
-- Gọi API commit có điều kiện bằng version/ETag của service đó.
-- Dùng saga với bước reserve và compensation rõ ràng.
-- Chấp nhận một mức eventual consistency đã được nghiệp vụ phê duyệt, nhưng phải hiển thị giới hạn đó cho người dùng.
+- Use a time-limited quote/reservation owned by the service.
+- Call a conditional commit API using that service's version/ETag.
+- Use a saga with explicit reserve and compensation steps.
+- Accept a business-approved level of eventual consistency while surfacing that limitation to the user.
 
-## 11. Reservation và thời hạn của đề xuất
+## 11. Reservations and Proposal Expiration
 
-Với tài nguyên khan hiếm như vé, phòng, slot lịch hoặc tồn kho, chỉ kiểm tra version có thể không đủ. Tài nguyên có thể bị người khác lấy ngay sau khi proposal được tạo.
+For scarce resources such as tickets, rooms, calendar slots, or inventory, checking versions alone may not suffice. Another user can claim the resource immediately after the proposal is created.
 
-Có thể tạo reservation/hold ngắn hạn:
+You can create a short-lived reservation/hold:
 
-1. Proposal service yêu cầu inventory service giữ số lượng hoặc slot trong một khoảng thời gian ngắn.
-2. Service trả `reservationId`, thời điểm hết hạn và version liên quan.
-3. UI hiển thị thời gian còn hiệu lực để người dùng quyết định.
-4. Khi người dùng xác nhận, execution service commit reservation bằng token/ID đó.
-5. Nếu hết hạn, reservation được giải phóng; proposal chuyển `EXPIRED` và phải tạo lại.
+1. Proposal service asks inventory service to hold the quantity or slot for a brief window.
+2. The service returns `reservationId`, expiration timestamp, and relevant version.
+3. The UI displays the remaining validity window for the user to decide.
+4. When the user confirms, execution service commits the reservation using that token/ID.
+5. On expiration, the reservation releases; the proposal transitions to `EXPIRED` and must be recreated.
 
-Không tạo hold quá lâu chỉ để chờ mô hình hoặc người dùng. Hold dài có thể làm giảm khả năng phục vụ người khác. Nếu không thể giữ tài nguyên, hãy xem proposal như một báo giá có thời hạn và chấp nhận rằng lúc thực hiện có thể phải báo stale.
+Do not hold resources too long just waiting for the model or user. Long holds degrade availability for other users. If resources cannot be held, treat the proposal as a time-limited quote and accept that execution may report stale.
 
-## 12. `requiresConfirmation` trong Spring AI 2.1.0
+## 12. `requiresConfirmation` in Spring AI 2.1.0
 
-Đánh dấu tool thực hiện hành động nhạy cảm bằng `requiresConfirmation = true`:
+Annotate sensitive execution tools with `requiresConfirmation = true`:
 
 ```java
 public class OrderTools {
 
-    @Tool(description = "Tạo đề xuất thay đổi đơn hàng")
+    @Tool(description = "Create a proposal to modify an order")
     public OrderProposalView proposeChange(
             String orderId, int quantity, ToolContext toolContext) {
         CallerContext caller = (CallerContext) toolContext.getContext().get("caller");
@@ -347,7 +347,7 @@ public class OrderTools {
     }
 
     @Tool(
-        description = "Thực hiện proposal đã được người dùng xác nhận",
+        description = "Execute a proposal already confirmed by the user",
         requiresConfirmation = true
     )
     public ExecutionResult executeApprovedProposal(
@@ -358,9 +358,9 @@ public class OrderTools {
 }
 ```
 
-Tool `executeApprovedProposal` chỉ nhận `proposalId`; số lượng, giá và version được lấy từ proposal lưu phía server. Callback vẫn phải kiểm tra actor, tenant, trạng thái, expiry và freshness.
+`executeApprovedProposal` accepts only `proposalId`; quantity, price, and version come from the server-stored proposal. The callback must still verify actor, tenant, status, expiry, and freshness.
 
-Có thể cấu hình confirmation policy cho tool hoặc điều kiện theo arguments:
+You can configure a confirmation policy per tool or based on argument conditions:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -371,13 +371,13 @@ ToolCallingManager manager = ToolCallingManager.builder()
     .build();
 ```
 
-Khi reply bị pause, dùng `ToolCallDecisions.awaitingDecision(reply)` để biết các call cần duyệt. Mỗi tool call trong reply vẫn cần một decision; quyết định phải gắn với đúng key của call. Khi resume, dùng cùng manager, prompt và reply gốc đã lưu ở server.
+When a reply pauses, use `ToolCallDecisions.awaitingDecision(reply)` to see which calls need approval. Every tool call in the reply still needs a decision; each decision must match the call's key. On resume, use the same manager, original prompt, and server-stored reply.
 
-Confirmation không tự giữ transaction hoặc khóa bản ghi trong lúc chờ. `executeApprovedProposal` phải revalidate dữ liệu và thực hiện commit có điều kiện. Nếu proposal stale, callback trả một kết quả nghiệp vụ rõ ràng như `STALE_PROPOSAL`; mô hình có thể thông báo rằng cần tạo proposal mới, nhưng không được tự áp dụng thay đổi mới mà chưa có xác nhận.
+Confirmation does not hold a transaction or lock records while waiting. `executeApprovedProposal` must revalidate data and perform a conditional commit. If the proposal is stale, the callback returns a clear business outcome like `STALE_PROPOSAL`; the model can inform the user that a new proposal is needed, without silently applying updated values without confirmation.
 
-## 13. Approval phải gắn với đúng nội dung đã hiển thị
+## 13. Binding Approval to the Exact Content Displayed
 
-Một approval record có thể có cấu trúc:
+An approval record can have this structure:
 
 ```java
 public record ProposalApproval(
@@ -390,35 +390,35 @@ public record ProposalApproval(
 ) {}
 ```
 
-Trước khi gọi manager resume hoặc callback thực thi, ứng dụng xác minh:
+Before invoking manager resume or the execution callback, the application verifies:
 
-- `proposalId` tồn tại và thuộc actor/tenant hiện tại.
-- `proposalDigest` khớp snapshot đã hiển thị.
-- `toolCallKey` thuộc paused reply được lưu ở server.
-- Người duyệt có quyền phê duyệt hành động này.
-- Quyết định chưa được dùng trước đó.
-- Proposal chưa hết hạn và chưa bị thu hồi.
+- `proposalId` exists and belongs to the current actor/tenant.
+- `proposalDigest` matches the displayed snapshot.
+- `toolCallKey` belongs to the server-stored paused reply.
+- The approver holds permission to approve this action.
+- The decision has not already been consumed.
+- The proposal has neither expired nor been revoked.
 
-Spring AI không xác thực approver và không tự chống replay. Ứng dụng phải làm các bước này. Không nhận paused `ChatResponse` hoặc arguments từ browser làm nguồn dữ liệu thực thi; client có thể sửa chúng để đổi công cụ hoặc đối số.
+Spring AI does not authenticate the approver or prevent replay automatically. The application must perform these checks. Never accept a paused `ChatResponse` or arguments from the browser as execution inputs; a client could tamper with them to swap tools or arguments.
 
-## 14. Idempotency và optimistic locking giải quyết hai vấn đề khác nhau
+## 14. Idempotency and Optimistic Locking Solve Two Different Problems
 
-Hai cơ chế này thường cần đi cùng nhau:
+These two mechanisms usually belong together:
 
-| Cơ chế | Ngăn vấn đề nào? | Ví dụ |
+| Mechanism | Which Problem Does It Prevent? | Example |
 |---|---|---|
-| Optimistic locking / version check | Thực hiện trên dữ liệu cũ hoặc ghi đè thay đổi mới | Proposal được tạo ở version 7 nhưng resource đã lên version 8 |
-| Idempotency key | Thực hiện cùng một hành động nhiều lần do retry, timeout hoặc resume lặp | Người dùng nhấn xác nhận hai lần hoặc worker retry sau khi mất response |
-| Proposal status transition | Hai worker cùng thực hiện một proposal | Chỉ một worker được chuyển `APPROVED` sang `EXECUTING` |
-| Expiry | Thực hiện proposal quá thời hạn nghiệp vụ | Báo giá hoặc reservation đã hết hiệu lực |
+| Optimistic locking / version check | Acting on stale data or overwriting newer updates | Proposal created at version 7 while resource moved to version 8 |
+| Idempotency key | Executing the same action multiple times due to retry, timeout, or duplicate resume | User clicks confirm twice or worker retries after lost response |
+| Proposal status transition | Two workers executing the same proposal concurrently | Only one worker transitions `APPROVED` to `EXECUTING` |
+| Expiry | Executing a proposal past its business validity window | Expired quote or reservation |
 
-Idempotency key nên được tạo từ ứng dụng, gắn với proposal và action, ví dụ `proposalId + actionType`. Không để mô hình tự chọn key tùy ý. Service lưu kết quả theo key và trả lại kết quả cũ nếu cùng một hành động được gửi lại.
+Idempotency keys should be generated by the application and bound to the proposal and action, e.g., `proposalId + actionType`. Never let the model pick arbitrary keys. The service stores outcomes by key and returns the saved outcome if the same action is submitted again.
 
-Idempotency không thay thế version check: một lệnh có thể được gửi đúng một lần nhưng vẫn dựa trên dữ liệu cũ. Version check cũng không thay thế idempotency: một lệnh hợp lệ có thể bị gửi hai lần và tạo hai side effect.
+Idempotency does not replace version checks: a command can be delivered exactly once yet still operate on stale data. Nor do version checks replace idempotency: a valid command can be submitted twice and trigger two side effects.
 
-## 15. Chống hai lần xác nhận đồng thời
+## 15. Preventing Two Concurrent Confirmations
 
-Proposal cần một state machine nhỏ:
+A proposal needs a small state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -438,7 +438,7 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-Chuyển trạng thái từ `APPROVED` sang `EXECUTING` bằng compare-and-set hoặc `@Version`. Ví dụ câu lệnh claim:
+Transition from `APPROVED` to `EXECUTING` using compare-and-set or `@Version`. Example claim statement:
 
 ```sql
 UPDATE order_proposal
@@ -449,27 +449,27 @@ WHERE proposal_id = :proposalId
   AND expires_at > CURRENT_TIMESTAMP;
 ```
 
-Chỉ tiếp tục nếu đúng một dòng được cập nhật. Nếu hai request cùng xác nhận, chỉ một request lấy được quyền thực thi. Request còn lại đọc trạng thái hiện tại và trả kết quả đã xử lý hoặc `ALREADY_EXECUTING`. Khi proposal và order nằm trong cùng database, claim và cập nhật order nên nằm trong cùng transaction để cùng commit hoặc rollback.
+Proceed only if exactly one row was updated. If two requests confirm concurrently, only one wins execution ownership. The other reads the current state and returns the processed result or `ALREADY_EXECUTING`. When the proposal and order reside in the same database, claiming the proposal and updating the order should share the same transaction so both commit or roll back together.
 
-Không chỉ dựa vào nút disable ở giao diện. Hai request có thể đến từ retry mạng, tab khác hoặc hai instance ứng dụng.
+Do not rely solely on disabling a UI button. Two requests can originate from network retries, another browser tab, or two application instances.
 
-## 16. Khi có nhiều hệ thống hoặc side effect ngoài database
+## 16. When Multiple Systems or Non-Database Side Effects Are Involved
 
-`@Transactional` chỉ bảo đảm transaction của resource manager tham gia transaction đó. Nó không tự rollback được email đã gửi, lệnh chuyển tiền đã xử lý ở ngân hàng hoặc reservation đã commit ở một service khác.
+`@Transactional` only guarantees transactions for resource managers enlisted in that transaction. It cannot roll back a sent email, a bank transfer already processed, or a reservation committed in another service.
 
-Với workflow nhiều hệ thống:
+For multi-system workflows:
 
-- Dùng idempotency key xuyên suốt các API downstream.
-- Ghi một execution record hoặc outbox event trong cùng transaction với thay đổi local.
-- Dùng saga để điều phối reserve, commit và compensation.
-- Khi downstream trả timeout, tra cứu trạng thái bằng operation ID trước khi gửi lại lệnh.
-- Nếu một dependency đổi version sau bước reserve, chạy compensation hoặc yêu cầu tạo proposal mới theo chính sách nghiệp vụ.
+- Pass idempotency keys across all downstream APIs.
+- Record an execution record or outbox event in the same transaction as local changes.
+- Use a saga to coordinate reservations, commits, and compensations.
+- When downstream times out, query status by operation ID before resending commands.
+- If a dependency changes version after a reserve step, run compensation or require a new proposal per business policy.
 
-Không giữ database lock trong lúc gọi mạng tới hệ thống ngoài. Thực hiện các bước ngắn, lưu trạng thái tiến trình và xử lý kết quả không chắc chắn bằng reconciliation.
+Never hold database locks across network calls to external systems. Keep steps short, persist progress state, and handle uncertain outcomes via reconciliation.
 
-## 17. Xử lý proposal stale
+## 17. Handling Stale Proposals
 
-Khi phát hiện dữ liệu đã đổi, trả kết quả có cấu trúc:
+When data changes are detected, return a structured outcome:
 
 ```java
 public record ExecutionResult(
@@ -483,7 +483,7 @@ public record ExecutionResult(
         return new ExecutionResult(
             "NOT_EXECUTED",
             "STALE_PROPOSAL",
-            "Dữ liệu đã thay đổi kể từ khi đề xuất được tạo. Cần xem và xác nhận đề xuất mới.",
+            "Data has changed since the proposal was created. Review and confirm a new proposal.",
             proposalId,
             null
         );
@@ -491,49 +491,49 @@ public record ExecutionResult(
 }
 ```
 
-Ứng dụng có thể tự tạo một proposal mới để tiết kiệm thao tác, nhưng phải hiển thị lại các giá trị thay đổi và chờ người dùng xác nhận lần nữa. Không âm thầm thay version, cập nhật tổng tiền hoặc thay đổi số lượng rồi tiếp tục commit dưới approval cũ.
+The application may automatically generate a fresh proposal to save clicks, but it must display the updated values and wait for the user to confirm again. Never silently swap versions, update totals, or adjust quantities and commit under the old approval.
 
-Thông điệp stale nên giải thích dữ liệu nào thay đổi ở mức người dùng cần biết, chẳng hạn “giá tăng từ 450.000 lên 480.000” hoặc “chỉ còn 4 sản phẩm”. Không tiết lộ dữ liệu của người dùng khác hoặc thông tin nội bộ không liên quan.
+The stale message should explain what changed at the level the user needs to know—for example, "price increased from 450,000 to 480,000" or "only 4 items remain in stock." Do not expose another user's data or unrelated internal details.
 
-## 18. Retry khi có xung đột
+## 18. Retrying on Conflict
 
-Optimistic lock conflict không giống timeout mạng. Nó cho biết giả định về trạng thái dữ liệu đã không còn đúng.
+An optimistic lock conflict is not like a network timeout. It indicates that assumptions about data state no longer hold.
 
-- **Không tự retry commit cũ:** approval gắn với snapshot cũ, nên chạy lại cùng command có thể thực hiện hành động người dùng chưa duyệt.
-- **Tạo lại proposal:** đọc dữ liệu mới, tính lại và yêu cầu xác nhận lại.
-- **Retry kỹ thuật có điều kiện:** nếu lỗi xảy ra trước side effect và dữ liệu vẫn cùng version, có thể retry bounded theo idempotency key.
-- **Không retry authorization failure:** quyền bị thu hồi phải được áp dụng ngay.
-- **Không retry sau timeout một cách mù quáng:** tra cứu operation/idempotency key để biết side effect đã hoàn tất chưa.
+- **Do not auto-retry the old commit:** approval is bound to the old snapshot, so re-running the same command could execute an action the user never approved.
+- **Recreate the proposal:** read fresh data, recompute, and request re-confirmation.
+- **Conditional technical retry:** if a failure occurred before any side effect and data remains at the same version, bounded retries with an idempotency key may be appropriate.
+- **Do not retry authorization failures:** revoked permissions must take effect immediately.
+- **Do not retry blindly after timeouts:** look up the operation/idempotency key to check whether the side effect completed.
 
-Nếu nghiệp vụ cho phép một thay đổi không phụ thuộc dữ liệu cũ, có thể thiết kế lệnh theo ý định thay vì gửi toàn bộ state cũ. Tuy nhiên, mọi trường ảnh hưởng tới giá trị hoặc quyền phải được tính và kiểm tra lại trong service.
+If business logic allows an intent-based change independent of prior state, you can design commands by intent rather than sending full old state. Even then, every field affecting value or permissions must be recomputed and re-checked inside the service.
 
-## 19. Kiểm thử TOCTOU và optimistic locking
+## 19. Testing TOCTOU and Optimistic Locking
 
-Test quan trọng nhất là tạo một khoảng dừng có kiểm soát giữa propose và execute:
+The most important test introduces a controlled pause between propose and execute:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Proposal ở version 7, dữ liệu không đổi, người dùng duyệt | Hành động được commit một lần |
-| Proposal ở version 7, resource lên version 8 trước approval | `STALE_PROPOSAL`, không có side effect |
-| Resource đổi sau lần đọc cuối nhưng trước flush | `OptimisticLockException`, transaction rollback |
-| Giá thay đổi nhưng order version không đổi | Price-list version hoặc digest phát hiện stale |
-| Tồn kho bị lấy trong lúc chờ duyệt | Reservation/conditional update từ chối commit |
-| Proposal hết hạn | Không thực thi; yêu cầu tạo proposal mới |
-| Người dùng khác tenant gửi proposal ID | Authorization từ chối |
-| Hai request resume cùng proposal | Chỉ một request claim `EXECUTING` |
-| Resume lặp sau khi đã thực thi | Idempotency trả lại kết quả cũ, không lặp side effect |
-| Người dùng duyệt nhưng command/digest đã đổi | Từ chối approval không còn khớp |
-| Downstream timeout sau khi đã commit | Tra cứu idempotency key trước khi retry |
-| Một dependency ngoài đổi version | Revalidate hoặc compensation theo chính sách |
+| Proposal at version 7, data unchanged, user approves | Action commits once |
+| Proposal at version 7, resource moves to version 8 before approval | `STALE_PROPOSAL`, zero side effects |
+| Resource changes after final read but before flush | `OptimisticLockException`, transaction rolls back |
+| Price changes while order version stays unchanged | Price-list version or digest detects stale |
+| Inventory claimed while awaiting approval | Reservation/conditional update rejects commit |
+| Proposal expired | Does not execute; requires new proposal |
+| User from another tenant submits proposal ID | Authorization rejects |
+| Two requests resume the same proposal | Only one claims `EXECUTING` |
+| Duplicate resume after execution | Idempotency returns prior result with no duplicate side effect |
+| User approved, but command/digest changed | Rejects mismatched approval |
+| Downstream times out after committing | Queries idempotency key before retrying |
+| External dependency changes version | Revalidates or compensates per policy |
 
-Ví dụ test dùng hai transaction:
+Example test using two transactions:
 
 ```java
 @Test
 void rejectsProposalWhenOrderChangesBeforeExecution() {
     OrderProposal proposal = proposalService.create("ORD-104", 10);
 
-    // Một transaction khác cập nhật đơn hàng và làm version tăng.
+    // Another transaction updates the order and increments its version.
     anotherTransaction.updateQuantity("ORD-104", 8);
 
     ExecutionResult result = executionFacade.execute(
@@ -545,52 +545,52 @@ void rejectsProposalWhenOrderChangesBeforeExecution() {
 }
 ```
 
-Fixture `anotherTransaction` cần commit thật để test nhìn thấy version mới. Với race giữa lần đọc và flush, dùng latch hoặc barrier: transaction A đọc entity, transaction B cập nhật và commit, sau đó A flush. Xác nhận A rollback và không có side effect ngoài transaction.
+The `anotherTransaction` fixture must genuinely commit so the test sees the new version. For a race between read and flush, use a latch or barrier: transaction A reads the entity, transaction B updates and commits, then A flushes. Verify A rolls back with zero external side effects.
 
-## 20. Lỗi thường gặp
+## 20. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Người dùng đã duyệt nhưng giá cũ vẫn được áp dụng | Approval không gắn với version hoặc quote snapshot | Lưu snapshot/digest và tính lại trước commit |
-| Có `requiresConfirmation` nhưng dữ liệu vẫn stale | Confirmation chỉ là approval gate | Re-read, re-authorize và conditional commit trong callback |
-| Kiểm tra version rồi vẫn có lost update | Có khoảng hở giữa SELECT và UPDATE | Dùng `@Version`, CAS hoặc `If-Match` |
-| Retry tạo hai giao dịch | Không có idempotency key | Lưu action result theo proposal/action key |
-| Giữ lock khi chờ người dùng | Transaction bao trùm thời gian model/human wait | Tách propose và execute thành hai transaction ngắn |
-| Version đơn hàng không phát hiện giá đổi | Giá thuộc aggregate/service khác | Lưu price-list version hoặc quote token |
-| Hai worker cùng xử lý proposal | Không claim trạng thái nguyên tử | CAS `APPROVED -> EXECUTING` |
-| Người dùng thấy tổng tiền mới nhưng approval cũ vẫn chạy | UI và server không ràng buộc cùng digest | Bind approval với proposal digest đã hiển thị |
+| User approved, yet old price still applied | Approval not bound to version or quote snapshot | Store snapshot/digest and recompute before commit |
+| `requiresConfirmation` set, yet data is still stale | Confirmation is only an approval gate | Re-read, re-authorize, and conditionally commit inside callback |
+| Checked version yet lost updates still occur | Gap between `SELECT` and `UPDATE` | Use `@Version`, CAS, or `If-Match` |
+| Retry creates two transactions | Missing idempotency key | Persist action outcome by proposal/action key |
+| Locks held while waiting for user | Transaction wraps model/human wait time | Split propose and execute into short transactions |
+| Order version misses price change | Price belongs to another aggregate/service | Store price-list version or quote token |
+| Two workers process the same proposal | State claim is not atomic | CAS `APPROVED -> EXECUTING` |
+| User sees new total yet old approval still runs | UI and server not bound to same digest | Bind approval to the displayed proposal digest |
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-- Proposal được lưu server-side với ID, actor, tenant, resource và command bất biến.
-- Snapshot có version của mọi dữ liệu ảnh hưởng tới kết quả.
-- Có `createdAt` và `expiresAt` theo thời hạn nghiệp vụ.
-- UI hiển thị đúng before/after, giá trị và tác động để người dùng phê duyệt.
-- Approval gắn với proposal ID, digest và tool call đã lưu phía server.
-- Callback lấy danh tính từ `ToolContext` hoặc security principal đã xác thực.
-- Re-read và re-authorize ngay trước khi thực hiện.
-- Recalculate giá, thuế, hạn mức và các điều kiện liên quan.
-- Dùng `@Version`, CAS hoặc ETag/`If-Match` để đóng race giữa check và write.
-- Xử lý `OptimisticLockException` như conflict/stale, không retry command cũ mù quáng.
-- Dùng idempotency key và state transition nguyên tử để chống replay.
-- Với tài nguyên khan hiếm, cân nhắc reservation ngắn hạn.
-- Với hệ thống ngoài, dùng idempotency, outbox/saga và reconciliation.
-- Kiểm thử thay đổi trước approval, trong lúc execute, expiry và hai request đồng thời.
+- Proposals are stored server-side with immutable ID, actor, tenant, resource, and command.
+- Snapshots capture versions of all data affecting the outcome.
+- `createdAt` and `expiresAt` match business validity windows.
+- UI shows accurate before/after values and impacts for user approval.
+- Approvals bind to server-stored proposal ID, digest, and tool call.
+- Callbacks extract identity from `ToolContext` or an authenticated security principal.
+- Re-read and re-authorize immediately before execution.
+- Recalculate prices, taxes, limits, and relevant preconditions.
+- Use `@Version`, CAS, or ETag/`If-Match` to close races between check and write.
+- Treat `OptimisticLockException` as conflict/stale rather than blindly retrying the old command.
+- Use idempotency keys and atomic state transitions to block replays.
+- For scarce resources, consider short-lived reservations.
+- For external systems, use idempotency, outbox/saga, and reconciliation.
+- Test changes before approval, mid-execution races, expiry, and concurrent requests.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- Dữ liệu đúng lúc đề xuất có thể sai lúc thực hiện; đây là TOCTOU.
-- Cơ chế xác nhận tool call của Spring AI tạo điểm pause/decision cho ứng dụng, nhưng không tự xác thực người duyệt hoặc bảo đảm dữ liệu vẫn mới.
-- Proposal cần snapshot, version, digest, actor/tenant và expiry được lưu phía server.
-- Callback phải đọc lại dữ liệu, kiểm tra quyền và tính lại điều kiện trước khi commit.
-- `@Version` phát hiện entity đã bị thay đổi; compare-and-set và `If-Match` áp dụng điều kiện ngay lúc ghi.
-- Nếu dependency nằm ngoài entity hoặc database, cần version vector, quote token hoặc reservation.
-- Idempotency ngăn side effect lặp; optimistic locking ngăn ghi trên dữ liệu stale. Hai cơ chế bổ sung cho nhau.
-- Khi proposal stale, tạo đề xuất mới và yêu cầu xác nhận lại; không âm thầm dùng approval cũ cho dữ liệu mới.
+- Data valid at proposal time may be invalid at execution time; this is TOCTOU.
+- Spring AI's tool call confirmation provides a pause/decision point for the application, but does not authenticate approvers or guarantee data freshness.
+- Proposals need server-stored snapshots, versions, digests, actor/tenant, and expiry.
+- Callbacks must reload data, check permissions, and recompute preconditions before commit.
+- `@Version` detects modified entities; compare-and-set and `If-Match` enforce preconditions at write time.
+- When dependencies live outside the entity or database, use version vectors, quote tokens, or reservations.
+- Idempotency prevents duplicate side effects; optimistic locking prevents writing over stale data. Both mechanisms complement each other.
+- When a proposal goes stale, build a new proposal and ask for confirmation again; never silently reuse old approval for new data.
 
-Trong một workflow Spring AI có tác động nghiệp vụ, hãy xem proposal như một bản cam kết về dữ liệu và hành động cụ thể tại một thời điểm. Chỉ thực hiện khi snapshot còn hợp lệ, người gọi vẫn có quyền và điều kiện commit được bảo vệ nguyên tử. Nếu trạng thái đã đổi, dừng hành động cũ và đưa ra một proposal mới để người dùng quyết định trên dữ liệu hiện tại.
+In a Spring AI workflow with business impact, treat a proposal as a commitment to specific data and a specific action at a point in time. Execute only when the snapshot remains valid, the caller remains authorized, and commit preconditions are atomically guarded. If state changed, halt the stale action and present a fresh proposal so the user decides on current data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)

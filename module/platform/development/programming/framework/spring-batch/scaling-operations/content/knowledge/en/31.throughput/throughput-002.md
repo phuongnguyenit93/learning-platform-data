@@ -1,93 +1,93 @@
-# Commit interval ảnh hưởng hiệu năng Spring Batch như thế nào?
+# How Commit Interval Affects Spring Batch Performance
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một workload Spring Batch xử lý hàng triệu bản ghi, **commit interval** là tham số quan trọng vì nó xác định lượng công việc gom vào mỗi chunk trước khi hoàn tất giao dịch (transaction). Interval quá nhỏ thường làm tăng số lần commit và overhead; interval quá lớn có thể tăng áp lực bộ nhớ, thời gian giữ tài nguyên và lượng công việc phải thực hiện lại khi có lỗi.
+In a Spring Batch workload processing millions of records, **commit interval** is a critical parameter because it determines how much work is grouped into each chunk before completing a transaction. An interval that is too small typically increases commit frequency and overhead; an interval that is too large can increase memory pressure, resource hold duration, and the amount of work that must be reprocessed on failure.
 
-Bài này thuộc chương **Thông lượng** của module **SPRING_BATCH_SCALING_OPERATIONS**, gắn với mục tiêu mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và mô hình phân tán. Giá trị commit interval phải được lựa chọn dựa trên phép đo bottleneck, thread safety, retry/restart và giới hạn CPU, database, bộ nhớ, mạng của môi trường thật.
+This lesson belongs to the **Throughput** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, aligned with scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed models. The commit interval value must be chosen based on bottleneck measurements, thread safety, retry/restart behavior, and the CPU, database, memory, and network limits of the real environment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích commit interval trong chunk-oriented step và ranh giới transaction/checkpoint.
-- Phân tích vì sao tăng chunk size ban đầu giúp cải thiện throughput nhưng sau đó có thể bị bão hòa hoặc giảm.
-- Phân biệt chunk size, JDBC fetch size, page size, JDBC batch size và số worker.
-- Nhận diện ảnh hưởng tới heap, GC, database lock, transaction duration, retry và restart.
-- Thiết kế benchmark, chọn interval dựa trên throughput **và** tính đúng dữ liệu.
-- Kết hợp điều chỉnh interval với multi-threaded step hoặc partitioning một cách có kiểm soát.
+- Explain commit interval in a chunk-oriented step and the transaction/checkpoint boundary.
+- Analyze why increasing chunk size initially improves throughput but can later plateau or decline.
+- Distinguish between chunk size, JDBC fetch size, page size, JDBC batch size, and worker count.
+- Identify impacts on heap, GC, database locks, transaction duration, retry, and restart.
+- Design benchmarks and select an interval based on both throughput **and** data correctness.
+- Combine interval tuning with multi-threaded steps or partitioning in a controlled manner.
 
-## 1. Commit interval là gì?
+## 1. What Is a Commit Interval?
 
-Trong cách xử lý **chunk-oriented**, một step thường lặp lại chu trình:
+In **chunk-oriented** processing, a step typically repeats the following cycle:
 
-1. Reader đọc item đầu vào.
-2. Processor biến đổi, xác thực hoặc lọc item (nếu được cấu hình).
-3. Framework gom các item thành chunk.
-4. Writer nhận một chunk đầu ra để ghi.
-5. Transaction được commit nếu toàn bộ thao tác liên quan thành công; framework lưu trạng thái/checkpoint theo cơ chế của step.
-6. Step chuyển sang chunk tiếp theo cho tới khi hết dữ liệu.
+1. The reader reads an input item.
+2. The processor transforms, validates, or filters the item (if configured).
+3. The framework collects items into a chunk.
+4. The writer receives an output chunk to write.
+5. The transaction is committed if all involved operations succeed; the framework persists state/checkpoints according to the step's mechanism.
+6. The step moves to the next chunk until the input is exhausted.
 
-**Commit interval** (thường được cấu hình bằng kích thước chunk) là số item đầu vào mục tiêu của mỗi chu kỳ chunk. Trong Java DSL Spring Batch, ví dụ **chunk(250, transactionManager)** đặt interval là **250**.
+**Commit interval** (usually configured via chunk size) is the target number of input items per chunk cycle. In the Spring Batch Java DSL, for example, **chunk(250, transactionManager)** sets the interval to **250**.
 
 ~~~mermaid
 flowchart LR
     R[ItemReader] --> P[ItemProcessor]
-    P --> C["Gom chunk<br/>tối đa khoảng k item đầu vào"]
+    P --> C["Collect chunk<br/>up to ~k input items"]
     C --> W[ItemWriter]
     W --> T[Commit transaction]
-    T -. "Chunk tiếp theo" .-> R
+    T -. "Next chunk" .-> R
 ~~~
 
-Cần nhớ rằng **250 item đầu vào không có nghĩa chính xác 250 item được ghi**. Processor có thể trả về null để lọc, fault-tolerant step có thể skip bản ghi lỗi, và chunk cuối thường ngắn hơn. Khi có retry/rollback, số lượt read/process/write thực tế cũng có thể khác số item duy nhất.
+Remember that **250 input items does not mean exactly 250 items are written**. The processor may return null to filter items, a fault-tolerant step may skip failing records, and the final chunk is often shorter. When retries or rollbacks occur, actual read/process/write counts may also differ from the number of unique items.
 
-Trong trường hợp đơn giản không filter, skip, retry và mọi item đều được xử lý thành công, số chunk xấp xỉ:
+In the simple case with no filtering, skipping, or retrying where every item succeeds, the approximate number of chunks is:
 
 \[
 \operatorname{chunkCount} \approx \left\lceil \frac{N}{k} \right\rceil
 \]
 
-với \(N\) là số item đầu vào và \(k\) là commit interval. Đây là **ước lượng số chunk**, không phải bộ đếm chính xác tất cả giao dịch DB. Spring Batch còn có hoạt động metadata và đường xử lý đặc biệt tùy cấu hình.
+where \(N\) is the number of input items and \(k\) is the commit interval. This is an **estimate of chunk count**, not an exact counter of all DB transactions. Spring Batch also performs metadata operations and special execution paths depending on configuration.
 
-### Ví dụ với một triệu item
+### Example with One Million Items
 
-| Commit interval | Số chunk xấp xỉ | Nhận xét ban đầu |
+| Commit interval | Approximate chunk count | Initial observation |
 | ---: | ---: | --- |
-| 1 | 1.000.000 | Rất nhiều chu kỳ transaction |
-| 10 | 100.000 | Giảm overhead so với 1 |
-| 100 | 10.000 | Mốc thử nghiệm thường dễ kiểm soát |
-| 500 | 2.000 | Ít commit hơn, chunk dài hơn |
-| 1.000 | 1.000 | Tăng lượng dữ liệu trong mỗi transaction |
-| 10.000 | 100 | Ít chunk nhưng có thể tạo áp lực tài nguyên |
+| 1 | 1,000,000 | Huge number of transaction cycles |
+| 10 | 100,000 | Lower overhead compared to 1 |
+| 100 | 10,000 | Common manageable baseline for testing |
+| 500 | 2,000 | Fewer commits, longer chunks |
+| 1,000 | 1,000 | More data per transaction |
+| 10,000 | 100 | Fewer chunks, but may create resource pressure |
 
-Bảng cho biết sự khác biệt về số chu kỳ, **không** kết luận interval 10.000 nhanh nhất.
+This table shows the difference in cycle counts; it does **not** conclude that an interval of 10,000 is the fastest.
 
-## 2. Vì sao commit interval nhỏ tạo overhead?
+## 2. Why Does a Small Commit Interval Create Overhead?
 
-Mỗi chunk có một phần chi phí tương đối cố định, ngoài công việc đọc và xử lý từng item:
+Each chunk carries a relatively fixed overhead in addition to the work of reading and processing individual items:
 
-- Commit transaction, đồng bộ transaction log và thay đổi trạng thái giao dịch ở DB.
-- Gửi lệnh/nhận phản hồi qua mạng giữa ứng dụng và DB.
-- Gọi writer, callback và cơ chế transaction/chunk của framework.
-- Lưu checkpoint và metadata của step tại các ranh giới thích hợp.
-- Với writer hỗ trợ batch, chuẩn bị và gửi nhiều đợt batch nhỏ thay vì ít đợt batch lớn.
+- Committing the transaction, syncing transaction logs, and updating transaction state in the DB.
+- Sending commands and receiving responses over the network between the application and DB.
+- Invoking the writer, callbacks, and framework transaction/chunk machinery.
+- Saving checkpoints and step metadata at the appropriate boundaries.
+- For batch-capable writers, preparing and sending many small batches instead of fewer larger ones.
 
-Với commit interval bằng 1, job thực hiện gần như một chu kỳ chunk cho mỗi item. Nếu dữ liệu lớn, overhead cố định bị lặp lại rất nhiều lần.
+With a commit interval of 1, the job performs nearly one chunk cycle per item. At high volume, that fixed overhead is repeated massively.
 
-### Mô hình ước lượng throughput
+### Throughput Estimation Model
 
-Một mô hình đơn giản cho một chunk là:
+A simple model for one chunk is:
 
 \[
 T(k) \approx k \cdot t_{\mathrm{item}} + t_{\mathrm{fixed}}
 \]
 
-Trong đó:
+Where:
 
-- \(k\) là số item/chunk.
-- \(t_{\mathrm{item}}\) là thời gian trung bình cần thiết cho phần việc biến đổi theo số item.
-- \(t_{\mathrm{fixed}}\) là overhead tương đối cố định cho một chunk, gồm chi phí transaction và tổ chức ghi.
-- \(T(k)\) là thời gian hoàn tất chunk theo mô hình.
+- \(k\) is the number of items/chunk.
+- \(t_{\mathrm{item}}\) is the average time required for work that scales per item.
+- \(t_{\mathrm{fixed}}\) is the relatively fixed overhead per chunk, including transaction and write coordination costs.
+- \(T(k)\) is the modeled completion time of the chunk.
 
-Nếu chỉ có một luồng và không có lỗi:
+With a single thread and no errors:
 
 \[
 \operatorname{throughput}(k)
@@ -95,92 +95,92 @@ Nếu chỉ có một luồng và không có lỗi:
 = \frac{1}{t_{\mathrm{item}} + t_{\mathrm{fixed}}/k}
 \]
 
-Khi tăng \(k\), overhead tính trên mỗi item giảm. Nhưng sau một mức, thành phần \(t_{\mathrm{item}}\) quyết định giới hạn tốc độ; tăng chunk tiếp sẽ có lợi rất ít.
+As \(k\) increases, per-item overhead shrinks. Beyond a certain point, however, \(t_{\mathrm{item}}\) dominates the speed limit, and raising chunk size further yields very little benefit.
 
-### Phép tính minh họa
+### Illustrative Calculation
 
-Giả sử mất **0,8 ms** để xử lý/ghi phần biến đổi theo từng item và mỗi chunk có overhead **8 ms**. Các số sau là **giả định để hiểu công thức, không phải benchmark thực tế**:
+Suppose per-item processing/writing takes **0.8 ms** and each chunk has **8 ms** of fixed overhead. The following numbers are **hypothetical to illustrate the formula, not real benchmarks**:
 
-| Interval | Thời gian/chunk ước tính | Throughput ước tính |
+| Interval | Estimated time/chunk | Estimated throughput |
 | ---: | ---: | ---: |
-| 1 | 8,8 ms | ~114 item/s |
-| 10 | 16 ms | 625 item/s |
-| 100 | 88 ms | ~1.136 item/s |
-| 500 | 408 ms | ~1.225 item/s |
-| 2.000 | 1.608 ms | ~1.244 item/s |
+| 1 | 8.8 ms | ~114 items/s |
+| 10 | 16 ms | 625 items/s |
+| 100 | 88 ms | ~1,136 items/s |
+| 500 | 408 ms | ~1,225 items/s |
+| 2,000 | 1,608 ms | ~1,244 items/s |
 
-Trong mô hình này, tốc độ tối đa về lý thuyết xấp xỉ **1.250 item/s**. Bước tăng 1 → 100 rất đáng kể, còn 500 → 2.000 đem lại cải thiện nhỏ. Trên hệ thống thật, các chi phí phụ thuộc vào kích thước batch, contention, network, DB và GC, nên đường throughput còn có thể **giảm xuống**.
+In this model, the theoretical ceiling is around **1,250 items/s**. Jumping from 1 → 100 is dramatic, whereas 500 → 2,000 gives a tiny gain. On real systems, costs depend on batch size, contention, network, DB, and GC, so the throughput curve can even **drop**.
 
-## 3. Vì sao commit interval quá lớn có thể phản tác dụng?
+## 3. Why Can an Overly Large Commit Interval Backfire?
 
-### 3.1. Transaction dài và tranh chấp database
+### 3.1. Long Transactions and Database Contention
 
-Tăng interval làm một transaction có thể tồn tại lâu hơn. Tùy database, isolation level, reader và writer, điều này có thể dẫn đến:
+Increasing the interval can keep a transaction open longer. Depending on the database, isolation level, reader, and writer, this may cause:
 
-- Connection bị chiếm lâu hơn trong mỗi chunk.
-- Khóa ghi được giữ lâu hơn, tăng lock wait hoặc deadlock khi nhiều worker ghi vào dữ liệu liên quan.
-- Transaction log, undo/MVCC và các tác vụ duy trì dữ liệu chịu áp lực lớn hơn.
-- Vượt transaction timeout hoặc giới hạn hệ thống khi chunk nặng.
-- Gây độ trễ lớn cho các giao dịch nghiệp vụ đang chia sẻ database.
+- Connections being held longer per chunk.
+- Write locks being held longer, increasing lock waits or deadlocks when multiple workers write to related data.
+- Greater pressure on transaction logs, undo/MVCC, and maintenance tasks.
+- Exceeding transaction timeouts or system limits on heavy chunks.
+- High latency for online business transactions sharing the database.
 
-Không nên suy luận rằng mọi thao tác đọc đều giữ khóa cho tới commit; hành vi cụ thể phụ thuộc DB và truy vấn. Điều cần đo là **transaction duration, lock wait và tổng tải DB**, thay vì chỉ xem số lần commit giảm.
+Do not assume every read operation holds locks until commit; exact behavior depends on the DB and query. What you must measure is **transaction duration, lock wait, and overall DB load**, rather than looking solely at reduced commit counts.
 
-### 3.2. Bộ nhớ và garbage collection
+### 3.2. Memory and Garbage Collection
 
-Ở nhiều thiết kế, framework hoặc writer cần giữ dữ liệu của chunk trong bộ nhớ tới khi xử lý và ghi xong. Reader và ORM có thể giữ thêm cursor, cache, entity hoặc buffer.
+In many designs, the framework or writer must retain chunk data in memory until processing and writing complete. Readers and ORMs may also hold cursors, caches, entities, or buffers.
 
-Một ước lượng sơ bộ:
+A rough estimate:
 
 \[
 M_{\mathrm{chunk}} \approx k \times m_{\mathrm{item}} \times c
 \]
 
-với \(m_{\mathrm{item}}\) là lượng bộ nhớ trung bình cho một item/kết quả và \(c\) là số chunk hoạt động đồng thời.
+where \(m_{\mathrm{item}}\) is the average memory per input/output item and \(c\) is the number of concurrently active chunks.
 
-Ví dụ **8 chunk × 2.000 item × 2 KiB/item = 31,25 MiB** dữ liệu thô, chưa bao gồm object overhead, dữ liệu nguồn và kết quả cùng tồn tại, collection buffer hoặc persistence context. Heap thực tế có thể cao hơn đáng kể.
+For example, **8 chunks × 2,000 items × 2 KiB/item = 31.25 MiB** of raw payload, before counting object overhead, coexisting source and output objects, collection buffers, or persistence contexts. Actual heap usage can be substantially higher.
 
-Với JPA/Hibernate, cần đặc biệt xem việc tích lũy entity trong persistence context, flush/clear và cấu hình JDBC batching. Tăng chunk size không tự biến mỗi lời gọi persist thành một batch SQL tối ưu.
+With JPA/Hibernate, pay close attention to entity accumulation in the persistence context, flush/clear behavior, and JDBC batching configuration. Increasing chunk size does not automatically turn persist calls into optimal SQL batches.
 
-### 3.3. Lượng công việc phải làm lại khi rollback
+### 3.3. Rework Volume on Rollback
 
-Nếu chunk lỗi trước commit, các thao tác nằm trong transaction của chunk thường bị rollback theo quy tắc của resource tham gia transaction. Khi retry/restart, một phần dữ liệu có thể được xử lý lại.
+If a chunk fails before commit, operations inside the chunk transaction typically roll back according to the rules of the enlisted resources. On retry or restart, part of the data may be reprocessed.
 
-Ở interval 200, một chunk gặp lỗi thường có phạm vi công việc nhỏ hơn interval 10.000. Với fault-tolerant step, framework có thể thực hiện retry, tách/scan chunk hoặc skip theo policy; vì thế không có quy tắc đơn giản “mọi lỗi luôn chạy lại đúng k item”.
+At interval 200, a failing chunk generally involves less work than at interval 10,000. In a fault-tolerant step, the framework may retry, split/scan the chunk, or skip according to policy; therefore, there is no simple rule that "every error always reruns exactly k items".
 
-Điểm mấu chốt: **throughput của lần chạy không lỗi chỉ là một nửa câu chuyện**. Trong sản xuất, rollback, retry, kiểm tra đối soát và restart cũng tiêu tốn thời gian.
+The key point: **error-free throughput is only half the story**. In production, rollbacks, retries, reconciliation checks, and restarts also consume time.
 
-### 3.4. Khoảng cách giữa các checkpoint
+### 3.4. Distance Between Checkpoints
 
-Commit interval lớn có thể làm checkpoint thưa hơn, kéo dài quãng xử lý chưa được ghi nhận hoàn thành nếu job chết đột ngột. Một chunk dài cũng có thể khiến thao tác dừng job phản hồi chậm hơn khi ứng dụng đang chờ I/O hoặc xử lý dữ liệu nặng.
+A large commit interval spaces checkpoints further apart, increasing the amount of unpersisted work if the job crashes unexpectedly. A long chunk can also make job stop requests respond more slowly while the application waits on I/O or heavy processing.
 
-## 4. Phân biệt chunk size, fetch size, page size và batch size
+## 4. Distinguishing Chunk Size, Fetch Size, Page Size, and Batch Size
 
-Các thông số này ở những tầng khác nhau và không nên dùng thay thế cho nhau.
+These parameters operate at different layers and should not be used interchangeably.
 
-| Thông số | Chức năng | Có xác định ranh giới commit? |
+| Parameter | Function | Sets Commit Boundary? |
 | --- | --- | --- |
-| **Commit interval / chunk size** | Số item mục tiêu trong một chu kỳ read/process/write | **Có**, trong chunk-oriented step |
-| **JDBC fetch size** | Gợi ý cách driver lấy hàng từ result set | Không trực tiếp |
-| **JDBC paging page size** | Số hàng reader lấy cho mỗi trang query | Không trực tiếp |
-| **JDBC batch size** | Số lệnh SQL gom khi driver/writer hỗ trợ batch | Không trực tiếp |
-| **Hibernate batch size** | Kích thước lô DML có thể gom theo cấu hình ORM | Không trực tiếp |
-| **Thread pool size** | Số thread có thể chạy song song | Không |
-| **Partition count/grid size** | Mức chia phần việc giữa các worker | Không |
+| **Commit interval / chunk size** | Target number of items in a read/process/write cycle | **Yes**, in a chunk-oriented step |
+| **JDBC fetch size** | Hint for how the driver fetches rows from a result set | Not directly |
+| **JDBC paging page size** | Number of rows the reader fetches per page query | Not directly |
+| **JDBC batch size** | Number of SQL statements grouped when driver/writer supports batching | Not directly |
+| **Hibernate batch size** | DML batch size grouped by ORM configuration | Not directly |
+| **Thread pool size** | Number of threads that can run concurrently | No |
+| **Partition count / grid size** | How work is divided across workers | No |
 
-Một step có thể sử dụng:
+A step might use:
 
 - chunk size = 500;
 - paging reader page size = 200;
 - JDBC fetch size = 100;
-- bốn worker chạy đồng thời.
+- four concurrent workers.
 
-Reader có thể cần đọc qua nhiều page/fetch để đủ một chunk 500 item; việc lấy xong một trang **không** tạo commit. Mỗi worker có chu kỳ chunk và transaction riêng.
+The reader may need to read across multiple pages/fetches to fill one 500-item chunk; finishing a page does **not** trigger a commit. Each worker has its own chunk cycle and transaction.
 
-**Đặt page size = chunk size** đôi khi tiện lợi để thử nghiệm, nhưng không phải quy tắc bắt buộc. Cần đo query plan, round trip, số dòng và cấu hình driver. Tương tự, **JdbcBatchItemWriter** có thể gửi lệnh SQL theo batch, nhưng hiệu quả thực tế còn phụ thuộc loại câu lệnh, driver, DB, index và kích thước các batch.
+**Setting page size = chunk size** is sometimes convenient for testing, but it is not a mandatory rule. Measure query plans, round trips, row counts, and driver settings. Similarly, **JdbcBatchItemWriter** can send SQL statements in batches, but real-world effectiveness depends on statement type, driver, DB, indexes, and batch sizes.
 
-## 5. Cấu hình commit interval trong Java DSL
+## 5. Configuring Commit Interval in Java DSL
 
-Ví dụ sau minh họa API Spring Batch 5.x, với reader, processor và writer đã có sẵn trong ứng dụng:
+The following example illustrates the Spring Batch 5.x API, assuming reader, processor, and writer are already available in the application:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -218,19 +218,19 @@ public class ImportOrdersConfig {
 }
 ~~~
 
-**chunk(500, transactionManager)** là điểm đặt commit interval. Ví dụ giả định các bean reader/processor/writer được cấu hình riêng, có kiểu dữ liệu tương thích và reader đủ điều kiện checkpoint/restart. Số **500** chỉ là giá trị minh họa; cần thử nhiều interval trước khi quyết định production.
+**chunk(500, transactionManager)** is where the commit interval is set. This example assumes the reader/processor/writer beans are configured separately, have compatible types, and the reader supports checkpoint/restart. **500** is merely an illustrative value; test multiple intervals before deciding for production.
 
-Một cách tổ chức thực tế là đưa interval vào cấu hình của ứng dụng để thay đổi giữa các lượt benchmark và lưu phiên bản cấu hình của lần chạy. Cấu hình interval **không** tự tạo nhiều thread, không thay đổi cách chia partition, và cũng không tự động kích hoạt JDBC batch writer.
+A practical approach is to externalize the interval in application configuration so it can be varied across benchmark runs and recorded per run. Configuring the interval does **not** automatically spawn threads, alter partitioning, or enable JDBC batch writing.
 
-### Chunk size không thay đổi bản chất của API ngoài
+### Chunk Size Does Not Change External API Semantics
 
-Nếu writer gọi HTTP API **một lần cho mỗi item**, tăng interval từ 50 lên 500 không tự biến 500 request thành một batch request. Tốc độ vẫn phụ thuộc số lần gọi, latency và rate limit. Chỉ khi writer và API hỗ trợ gửi lô thì cần nghiên cứu batch request cùng giới hạn payload và tính idempotent.
+If the writer calls an HTTP API **once per item**, raising the interval from 50 to 500 does not automatically turn 500 requests into one batch request. Speed still depends on call count, latency, and rate limits. Only when both the writer and API support batching should you evaluate batch requests along with payload limits and idempotency.
 
-Nếu processor đang bị nghẽn CPU, chunk lớn đôi khi chỉ giảm phần overhead nhỏ mà không giải quyết được bottleneck.
+If the processor is CPU-bound, larger chunks often shave off only minor overhead without resolving the bottleneck.
 
-## 6. Ranh giới transaction và checkpoint trong một chunk
+## 6. Transaction and Checkpoint Boundaries in a Chunk
 
-Mô hình thường gặp:
+Typical flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -240,33 +240,33 @@ sequenceDiagram
     participant W as ItemWriter
     participant D as Database
 
-    S->>S: Bắt đầu transaction chunk
-    loop Cho đến khi đủ chunk hoặc hết nguồn
+    S->>S: Begin chunk transaction
+    loop Until chunk is full or source exhausted
         S->>R: read()
         R-->>S: input item
         S->>P: process(input)
-        P-->>S: output hoặc null
+        P-->>S: output or null
     end
-    S->>W: write(chunk đầu ra)
-    W->>D: Ghi SQL / JDBC batch
-    S->>S: Cập nhật state và metadata theo chu kỳ
+    S->>W: write(output chunk)
+    W->>D: Execute SQL / JDBC batch
+    S->>S: Periodically update state and metadata
     S->>D: Commit transaction
 ~~~
 
-Sơ đồ giản lược, nhằm giải thích phạm vi chunk. Thời điểm ghi ExecutionContext, thứ tự callback và transaction của metadata phụ thuộc phiên bản/cấu hình Spring Batch và JobRepository. Không nên coi sơ đồ là thứ tự SQL chính xác.
+This diagram is simplified to explain chunk scope. Exact timing of `ExecutionContext` writes, callback ordering, and metadata transactions depend on the Spring Batch version/configuration and `JobRepository`. Do not treat this diagram as an exact SQL sequence.
 
-Nếu writer thất bại trước commit:
+If the writer fails before commit:
 
-- Các thay đổi DB nằm trong transaction đúng cách thường rollback.
-- Framework có thể retry, skip hoặc fail step dựa trên chính sách lỗi.
-- Reader/processor/writer có thể được gọi lại trong quá trình phục hồi.
-- State checkpoint cần phản ánh những phần đã hoàn tất theo cơ chế StepExecution và ItemStream.
+- DB changes properly enlisted in the transaction typically roll back.
+- The framework may retry, skip, or fail the step based on its error policy.
+- Reader/processor/writer may be invoked again during recovery.
+- Checkpoint state should reflect completed progress via `StepExecution` and `ItemStream` mechanisms.
 
-**Rollback DB không đồng nghĩa rollback side effect ngoài DB.** Email đã gửi, thông báo đã publish hoặc request HTTP đã thành công thường không được tự động hoàn tác bởi transactionManager của DB. Các thao tác này cần idempotency key, outbox pattern hoặc cơ chế giao dịch phù hợp.
+**A DB rollback does not undo external side effects.** Sent emails, published notifications, or successful HTTP requests are generally not rolled back by the DB `transactionManager`. Those operations require idempotency keys, the outbox pattern, or dedicated coordination mechanisms.
 
-### Ví dụ ghi lặp lại an toàn
+### Example of Safe Repeatable Writes
 
-Giả sử mỗi giao dịch chỉ có một bản ghi tổng hợp, writer có thể dùng upsert với PostgreSQL:
+Suppose each transaction has a single summary record; the writer can use an upsert in PostgreSQL:
 
 ~~~sql
 INSERT INTO payment_summary (transaction_id, total_cents)
@@ -275,49 +275,49 @@ ON CONFLICT (transaction_id)
 DO UPDATE SET total_cents = EXCLUDED.total_cents;
 ~~~
 
-Ví dụ yêu cầu khóa **UNIQUE/PRIMARY KEY** trên transaction_id và nghiệp vụ cho phép cập nhật tổng theo cùng khóa. Việc cộng dồn số dư, gửi email hoặc gọi thanh toán ngoài DB đòi hỏi chiến lược chống trùng riêng.
+This example requires a **UNIQUE/PRIMARY KEY** on `transaction_id` and business semantics that allow updating the total for that key. Accumulating balances, sending emails, or invoking external payment APIs requires separate deduplication strategies.
 
-## 7. Commit interval khi có retry, skip và restart
+## 7. Commit Interval with Retry, Skip, and Restart
 
-### 7.1. Retry và rollback
+### 7.1. Retry and Rollback
 
-Tăng chunk size có thể làm tăng chi phí cho mỗi thất bại, vì nhiều thao tác đã thực hiện trước lỗi sẽ phải được làm lại hoặc xác minh. Khi dùng fault-tolerant step:
+Increasing chunk size can raise the cost of each failure because more operations performed before the error must be redone or verified. When using a fault-tolerant step:
 
-- Chỉ retry các exception thực sự có khả năng phục hồi, ví dụ lỗi kết nối tạm thời theo chính sách phù hợp.
-- Có giới hạn số lần retry và backoff nếu cần; tránh vòng lặp lỗi liên tục gây quá tải DB.
-- Xử lý dữ liệu sai schema/constraint bằng phân loại lỗi rõ ràng thay vì retry vô hạn.
-- Theo dõi rollbackCount và độ trễ mỗi chunk trong các bài thử gây lỗi.
+- Only retry exceptions that are genuinely recoverable, such as transient connection errors under an appropriate policy.
+- Enforce retry limits and backoff if needed; avoid tight error loops that overload the DB.
+- Handle schema/constraint violations with clear error classification instead of endless retries.
+- Monitor `rollbackCount` and per-chunk latency in fault-injection tests.
 
-Trong các kịch bản lỗi ghi, framework có thể thực hiện thêm các lượt xử lý để nhận diện item có thể skip. Không dùng số item đầu vào nhân số retry làm công thức chính xác cho mọi cấu hình.
+In write-failure scenarios, the framework may execute additional passes to identify skippable items. Do not use input item count multiplied by retry count as an exact formula across all configurations.
 
-### 7.2. Skip và filter
+### 7.2. Skip and Filter
 
-Giả sử chunk có 100 item đầu vào:
+Suppose a chunk has 100 input items:
 
-- Processor lọc 10 item.
-- Có 2 item lỗi được skip hợp lệ.
-- Writer ghi 88 item còn lại.
+- The processor filters 10 items.
+- 2 failing items are validly skipped.
+- The writer writes the remaining 88 items.
 
-Kích thước chunk đầu vào vẫn được quyết định theo interval, trong khi **writeCount, filterCount và skipCount** phản ánh những chiều khác nhau. Vì vậy phép chia **writeCount / interval** không cho số commit chính xác.
+Input chunk size is still governed by the interval, while **writeCount, filterCount, and skipCount** reflect different dimensions. Thus, dividing **writeCount / interval** does not give the exact commit count.
 
-### 7.3. Restart từ trạng thái đã lưu
+### 7.3. Restart from Saved State
 
-Với reader hỗ trợ ItemStream và một nguồn dữ liệu có thứ tự ổn định, Spring Batch có thể dùng ExecutionContext để tiếp tục từ checkpoint phù hợp sau khi job thất bại. Nhưng điều đó đòi hỏi:
+With a reader supporting `ItemStream` and a stably ordered data source, Spring Batch can use `ExecutionContext` to resume from the appropriate checkpoint after a job failure. However, this requires:
 
-- Reader được thiết kế restartable và lưu state đúng.
-- Writer có tính lặp lại an toàn theo business key.
-- Query/snapshot đầu vào không âm thầm thay đổi theo hướng làm mất hoặc nhân đôi item.
-- Với partitioning, khoảng dữ liệu và định danh partition ổn định qua lần restart của cùng JobInstance.
+- A reader designed to be restartable and saving state accurately.
+- A writer that is idempotent by business key.
+- Input queries/snapshots that do not silently shift in ways that drop or duplicate items.
+- For partitioning, data ranges and partition identifiers that remain stable across restarts of the same `JobInstance`.
 
-Chunk lớn có thể khiến lượng dữ liệu đã đọc nhưng chưa commit nhiều hơn, làm tăng thời gian cần để bắt kịp sau restart. Nếu reader đọc cursor thay đổi giữa các lần chạy, chỉ tăng hay giảm interval đều không giải quyết được vấn đề nhất quán dữ liệu nguồn.
+Larger chunks can leave more data read but uncommitted, increasing catch-up time after a restart. If a reader consumes a cursor that mutates between runs, neither increasing nor decreasing the interval will fix source consistency.
 
-## 8. Khi tăng nhiều thread hoặc worker
+## 8. When Scaling Multiple Threads or Workers
 
-**Concurrency** và **commit interval** là hai biến khác nhau. Một step có thể giữ chunk size 500 và tăng từ một lên bốn thread; hoặc giữ bốn thread rồi thử chunk 100, 250 và 500.
+**Concurrency** and **commit interval** are two distinct variables. A step can keep chunk size 500 and scale from one to four threads; or keep four threads and test chunks of 100, 250, and 500.
 
-### 8.1. Multi-threaded step
+### 8.1. Multi-Threaded Step
 
-Một multi-threaded step phân phối chunk tới các thread trong cùng JVM. Concurrency do **TaskExecutor** quản lý, còn interval xác định mục tiêu chunk của các transaction.
+A multi-threaded step distributes chunks across threads within the same JVM. Concurrency is managed by **TaskExecutor**, while the interval sets the target chunk size for transactions.
 
 ~~~java
 @Bean
@@ -339,38 +339,38 @@ public Step parallelImportStep(
 }
 ~~~
 
-Mã minh họa giả định **InputOrder**, **OrderSummary**, các bean và import được định nghĩa cùng ứng dụng. Các component sử dụng đồng thời phải được xem xét **thread safety**; nhiều ItemReader có cursor/state mutable không mặc định an toàn khi chia sẻ giữa nhiều thread. Không tăng concurrency trước khi đánh giá reader/processor/writer và cơ chế checkpoint.
+This snippet assumes **InputOrder**, **OrderSummary**, beans, and imports are defined in the application. Concurrently used components must be evaluated for **thread safety**; many `ItemReader` implementations hold mutable cursors/state and are not thread-safe by default when shared across threads. Do not increase concurrency before reviewing reader/processor/writer thread safety and checkpointing.
 
-Nếu có tám chunk cùng hoạt động và interval 1.000, lượng dữ liệu chờ xử lý có thể lớn hơn đáng kể so với một chunk, và DB có thể phải phục vụ nhiều transaction đồng thời.
+With eight chunks active simultaneously and an interval of 1,000, the volume of data awaiting processing can be significantly larger than a single chunk, and the DB may have to serve multiple concurrent transactions.
 
-### 8.2. Local và remote partitioning
+### 8.2. Local and Remote Partitioning
 
-Trong **local partitioning**, manager chia dữ liệu và giao StepExecution của partition cho các worker thread trong cùng JVM. Trong **remote partitioning**, worker có thể chạy trong các JVM khác nhau. Cả hai đều có các chunk/transaction của worker step:
+In **local partitioning**, the manager splits the data and assigns partition `StepExecution`s to worker threads in the same JVM. In **remote partitioning**, workers can run in separate JVMs. Both still use chunks/transactions in the worker step:
 
-- Mỗi worker có input/ExecutionContext riêng, cần phạm vi dữ liệu không chồng lấn.
-- Commit interval được dùng trong worker step.
-- Số transaction đồng thời phụ thuộc concurrency tổng, không chỉ interval.
-- Các worker vẫn cạnh tranh CPU, database, I/O và connection pool dùng chung trên hệ thống.
-- Retry/restart và idempotency cần được kiểm tra theo từng worker StepExecution.
+- Each worker has its own input/`ExecutionContext`, requiring non-overlapping data ranges.
+- The commit interval applies inside the worker step.
+- Concurrent transaction count depends on overall concurrency, not just the interval.
+- Workers still contend for shared CPU, database, I/O, and connection pools.
+- Retry/restart and idempotency must be verified per worker `StepExecution`.
 
-Trong **remote chunking**, manager đọc và tạo chunk để gửi sang worker. Interval còn ảnh hưởng đến kích thước payload, tần suất trao đổi message và hành vi ack/retry theo giao thức điều phối. Không giả định rằng một transaction DB tự bao trùm được các JVM và broker.
+In **remote chunking**, the manager reads and builds chunks to send to workers. The interval also affects payload size, message exchange frequency, and ack/retry behavior in the messaging protocol. Do not assume a single DB transaction spans across JVMs and brokers.
 
-### 8.3. Cẩn trọng với tổng connection và bộ nhớ
+### 8.3. Watch Total Connections and Memory
 
-Giả sử bốn worker JVM, mỗi JVM có tối đa hai chunk hoạt động đồng thời. Nếu mỗi item đang chờ ghi có dữ liệu thô trung bình 2 KiB và interval 1.000:
+Suppose four worker JVMs each have up to two chunks active concurrently. If each item awaiting write averages 2 KiB of raw data and the interval is 1,000:
 
 \[
-M \approx 4 \times 2 \times 1.000 \times 2\ \mathrm{KiB}
-= 15{,}625\ \mathrm{MiB}
+M \approx 4 \times 2 \times 1,000 \times 2\ \mathrm{KiB}
+= 15.625\ \mathrm{MiB}
 \]
 
-Đây chỉ là lượng dữ liệu thô xấp xỉ, chưa tính object overhead và buffer khác. Trong thực tế cũng cần tính **tổng connection pool** của manager và mọi worker, không chỉ cấu hình pool của một instance.
+This is only approximate raw payload size, excluding object overhead and other buffers. In practice, you must also calculate the **total connection pool** across the manager and all workers, not just a single instance's pool configuration.
 
-Khi benchmark, thay **một biến tại một thời điểm**. Ví dụ: cố định số worker rồi thử interval; sau đó giữ interval ở vùng tốt và kiểm tra số worker. Thay đồng thời cả hai làm khó xác định nguyên nhân thay đổi throughput.
+When benchmarking, change **one variable at a time**. For example, fix worker count and test intervals; then keep the interval in a good range and vary worker count. Changing both simultaneously makes it hard to isolate what drove throughput changes.
 
-## 9. Đo metric nào để tối ưu?
+## 9. Which Metrics Should You Measure to Optimize?
 
-Throughput cần được định nghĩa rõ. Với job có dữ liệu lọc/skip, read throughput và write throughput không giống nhau.
+Throughput must be clearly defined. For jobs with filtering or skipping, read throughput and write throughput are not the same.
 
 \[
 \mathrm{WriteThroughput}
@@ -378,34 +378,34 @@ Throughput cần được định nghĩa rõ. Với job có dữ liệu lọc/sk
 {\mathrm{elapsedSeconds}}
 \]
 
-Cũng có thể dùng readCount để đo tốc độ quét input. Đừng so sánh hai lần chạy có khác dataset hoặc tỷ lệ filter/skip mà không giải thích khác biệt.
+You can also use `readCount` to measure input scan speed. Do not compare two runs with different datasets or filter/skip rates without explaining the difference.
 
-**StepExecution** lưu nhiều thống kê hữu ích:
+**StepExecution** stores several useful statistics:
 
-| Metric | Ý nghĩa khi tuning |
+| Metric | Meaning for Tuning |
 | --- | --- |
-| **readCount** | Số item đọc được ghi nhận |
-| **writeCount** | Số item được ghi nhận đã ghi |
-| **commitCount** | Số lần commit ở mức thống kê step |
-| **rollbackCount** | Tín hiệu các lần rollback trong quá trình chạy |
-| **filterCount** | Item bị processor loại khỏi đầu ra |
-| **readSkipCount** | Item lỗi trong đọc và được skip |
-| **processSkipCount** | Item lỗi trong xử lý và được skip |
-| **writeSkipCount** | Item lỗi ghi và được skip |
-| **startTime/endTime** | Mốc thời gian chạy step nếu có |
+| **readCount** | Recorded number of items read |
+| **writeCount** | Recorded number of items written |
+| **commitCount** | Number of commits at the step statistics level |
+| **rollbackCount** | Signal of rollbacks during execution |
+| **filterCount** | Items filtered out of output by the processor |
+| **readSkipCount** | Items that failed during read and were skipped |
+| **processSkipCount** | Items that failed during processing and were skipped |
+| **writeSkipCount** | Items that failed during write and were skipped |
+| **startTime/endTime** | Step execution timestamps if available |
 
-**commitCount không phải tổng mọi transaction tại database**. Nó là thống kê của step, có thể khác số transaction metadata, transaction của ứng dụng khác và các trường hợp rollback/retry.
+**commitCount is not the total number of database transactions.** It is a step-level statistic and may differ from metadata transactions, other application transactions, and rollback/retry cases.
 
-Cần bổ sung phép đo bên ngoài StepExecution:
+Supplement `StepExecution` with external measurements:
 
-- p50/p95/p99 **chunk duration** và transaction duration.
-- CPU utilization, heap, allocation rate, GC pause.
-- DB active connections, lock wait, deadlock, query duration, write latency và transaction log I/O.
-- Thread pool active/queue; worker idle time; broker lag nếu phân tán.
-- Số retry, exception theo loại, thời gian phục hồi sau lỗi.
-- Số business key duy nhất ở đích và số item thiếu/trùng sau restart.
+- p50/p95/p99 **chunk duration** and transaction duration.
+- CPU utilization, heap, allocation rate, GC pauses.
+- DB active connections, lock waits, deadlocks, query duration, write latency, and transaction log I/O.
+- Thread pool active/queued tasks; worker idle time; broker lag if distributed.
+- Retry counts, exceptions by type, and recovery time after failure.
+- Unique business keys at the destination and missing/duplicate counts after restart.
 
-### Ví dụ tổng hợp metric của một step
+### Example of Summarizing Step Metrics
 
 ~~~java
 import org.springframework.batch.core.ExitStatus;
@@ -446,121 +446,121 @@ public class StepRateListener implements StepExecutionListener {
 }
 ~~~
 
-Listener phải được đăng ký với step mới được gọi. Ví dụ trên chỉ phù hợp khi instance listener không bị chia sẻ giữa nhiều StepExecution đồng thời, vì **startedAtNanos** là biến mutable. Với partitioning hoặc concurrent execution, dùng listener/đối tượng đo riêng cho từng step, hoặc công cụ metric hỗ trợ concurrency và gắn StepExecution ID. Trong production nên dùng logging/metrics có cấu trúc thay System.out.
+The listener must be registered with the step to be invoked. This example is only safe when the listener instance is not shared across concurrent `StepExecution`s, because **startedAtNanos** is a mutable field. For partitioning or concurrent execution, use a dedicated listener/measurement object per step, or concurrency-safe metrics tagged with the `StepExecution` ID. In production, use structured logging/metrics rather than `System.out`.
 
-## 10. Quy trình benchmark có thể lặp lại
+## 10. A Repeatable Benchmark Process
 
-### Bước 1: Lấy baseline
+### Step 1: Establish a Baseline
 
-Chạy job trên dữ liệu đại diện, ghi tổng số item, tỷ lệ lỗi, throughput, thời gian step, p95 chunk duration, mức sử dụng heap và kết nối DB. Đo read/process/write để xác định nút thắt thực sự. Nếu API ngoài đang bị rate limit, chỉ tăng interval sẽ khó có ích.
+Run the job on representative data and record total items, error rate, throughput, step duration, p95 chunk duration, heap usage, and DB connections. Measure read/process/write separately to locate the true bottleneck. If an external API is rate-limited, simply increasing the interval will rarely help.
 
-### Bước 2: Cố định các biến khác
+### Step 2: Hold Other Variables Constant
 
-Giữ nguyên code, dữ liệu, worker count, pool size, database/index, JVM, retry policy và môi trường. Tách dữ liệu thí nghiệm khỏi nghiệp vụ thật; nếu writer có side effect, tạo cách khôi phục trạng thái giữa các lần đo.
+Keep code, data, worker count, pool size, database/indexes, JVM, retry policy, and environment unchanged. Isolate benchmark data from production business workflows; if the writer has side effects, establish a way to reset state between runs.
 
-### Bước 3: Thử các giá trị interval
+### Step 3: Sweep Interval Values
 
-Ví dụ thử **50 → 100 → 250 → 500 → 1.000 → 2.000** và lặp đủ lần để phát hiện dao động do cache, JIT hoặc tải DB. Đây chỉ là **dải tham khảo**, không phải cấu hình khuyến nghị cho mọi ứng dụng.
+For example, test **50 → 100 → 250 → 500 → 1,000 → 2,000** and repeat enough times to detect variance from caches, JIT, or DB load. This is only a **reference sweep**, not a recommended setting for every application.
 
-### Bước 4: So sánh cả throughput và rủi ro
+### Step 4: Compare Both Throughput and Risk
 
-Bảng dưới đây hoàn toàn **giả định**, dùng để học cách đọc kết quả benchmark:
+The table below is purely **hypothetical**, meant for practicing how to interpret benchmark results:
 
-| Interval | Write throughput | p95 thời gian chunk | Rollback / 100.000 item | Peak heap |
+| Interval | Write throughput | p95 chunk duration | Rollbacks / 100,000 items | Peak heap |
 | ---: | ---: | ---: | ---: | ---: |
-| 50 | 4.900 item/s | 85 ms | 1 | 1,0 GiB |
-| 100 | 7.400 item/s | 140 ms | 1 | 1,1 GiB |
-| 250 | 9.200 item/s | 350 ms | 2 | 1,3 GiB |
-| 500 | 9.600 item/s | 850 ms | 5 | 1,7 GiB |
-| 1.000 | 9.550 item/s | 2.100 ms | 11 | 2,5 GiB |
-| 2.000 | 8.400 item/s | 5.200 ms | 23 | 3,8 GiB |
+| 50 | 4,900 items/s | 85 ms | 1 | 1.0 GiB |
+| 100 | 7,400 items/s | 140 ms | 1 | 1.1 GiB |
+| 250 | 9,200 items/s | 350 ms | 2 | 1.3 GiB |
+| 500 | 9,600 items/s | 850 ms | 5 | 1.7 GiB |
+| 1,000 | 9,550 items/s | 2,100 ms | 11 | 2.5 GiB |
+| 2,000 | 8,400 items/s | 5,200 ms | 23 | 3.8 GiB |
 
-Trong bảng, interval 500 chỉ cải thiện khoảng 4,3% throughput so với 250, nhưng có p95 chunk duration cao hơn đáng kể. Interval 1.000 gần như không thêm tốc độ, trong khi heap và rollback tăng. **250 và 500** là hai ứng viên để kiểm tra tiếp về SLA và sự cố; chưa thể tuyên bố giá trị nào tốt nhất chỉ từ bảng này.
+In this table, interval 500 improves throughput by only about 4.3% over 250 while increasing p95 chunk duration noticeably. Interval 1,000 adds virtually no speed while increasing heap and rollbacks. **250 and 500** are the two candidates for further SLA and failure testing; you cannot declare a winner from this table alone.
 
-### Bước 5: Thử nghiệm lỗi/restart
+### Step 5: Test Failures and Restarts
 
-Chủ động dừng worker giữa chunk, tạo lỗi DB tạm thời, inject dữ liệu sai để kiểm tra skip/fail, rồi restart. Đối chiếu **business key**, không chỉ tổng số dòng, nhằm nhận diện trường hợp vừa trùng vừa thiếu dữ liệu.
+Deliberately stop a worker mid-chunk, inject transient DB errors, inject malformed records to test skip/fail, and then restart. Reconcile **business keys**—not just total row counts—to catch cases with simultaneous duplicates and missing records.
 
-Thời gian hoàn thành **sau một sự cố** là metric quan trọng bên cạnh thời gian hoàn thành khi không lỗi.
+Completion time **after an incident** is an essential metric alongside error-free completion time.
 
-### Bước 6: Chọn vùng gần điểm bão hòa
+### Step 6: Choose Near the Saturation Knee
 
-Chọn interval đạt throughput đủ cao nhưng còn ngân sách cho heap, transaction duration, DB connection và rollback. Lưu lại tham số, dataset, kết quả, phiên bản code, môi trường và điều kiện benchmark để người vận hành tái kiểm chứng.
+Pick an interval that achieves sufficient throughput while preserving headroom for heap, transaction duration, DB connections, and rollbacks. Record the parameters, dataset, results, code version, environment, and benchmark conditions so operators can re-verify later.
 
-## 11. Bài toán thực tế: xử lý sáu triệu giao dịch cuối ngày
+## 11. Real-World Case: Processing Six Million End-of-Day Transactions
 
-Một công ty cần tổng hợp **6.000.000 giao dịch** trong cửa sổ **10 phút** sau khi dữ liệu ngày được chốt. Mức write throughput tối thiểu theo phép chia lý tưởng:
+A company must aggregate **6,000,000 transactions** within a **10-minute** window after daily data cutoff. The minimum write throughput from an ideal division is:
 
 \[
-\frac{6.000.000}{10 \times 60}
-= 10.000\ \text{item/s}
+\frac{6,000,000}{10 \times 60}
+= 10,000\ \text{items/s}
 \]
 
-Con số này chưa tính thời gian khởi tạo, kiểm tra và dự phòng retry, nên thực tế cần throughput cao hơn mục tiêu tối thiểu.
+This figure excludes startup, verification, and retry headroom, so actual required throughput is higher than the bare minimum.
 
-**Giai đoạn A — Đo trạng thái ban đầu.** Một JVM, một step, interval 50 cho 4.000 item/s. CPU chỉ 30% nhưng DB thực hiện nhiều transaction nhỏ. Tăng interval 250 đạt 7.000 item/s; interval 1.000 đạt 7.300 item/s nhưng thời gian transaction tăng đáng kể.
+**Phase A — Measure initial state.** One JVM, one step, interval 50 yields 4,000 items/s. CPU is only 30%, but the DB executes many tiny transactions. Raising interval to 250 reaches 7,000 items/s; interval 1,000 hits 7,300 items/s, but transaction duration increases noticeably.
 
-**Giai đoạn B — Tối ưu writer.** Thay cách ghi từng bản ghi bằng writer hỗ trợ JDBC batch và tối ưu index. Với interval 250, throughput đạt 8.000 item/s; CPU và DB còn dung lượng.
+**Phase B — Optimize the writer.** Replace row-by-row writes with a JDBC batch writer and optimize indexes. At interval 250, throughput reaches 8,000 items/s, with both CPU and DB still having spare capacity.
 
-**Giai đoạn C — Mở rộng có kiểm soát.** Dùng local partitioning theo các khoảng ID không trùng, với hai worker và interval 250. Throughput đạt 11.200 item/s. Tăng lên bốn worker làm lock wait tăng, throughput giảm còn 10.500 item/s.
+**Phase C — Controlled scaling.** Apply local partitioning over non-overlapping ID ranges with two workers and interval 250. Throughput reaches 11,200 items/s. Scaling to four workers increases lock waits, dropping throughput to 10,500 items/s.
 
-**Giai đoạn D — Kiểm tra độ đúng.** Dừng một worker giữa chunk, restart và đối soát khóa giao dịch ở đích. Writer dùng khóa nghiệp vụ duy nhất/idempotent nên không tạo bản ghi trùng sau retry.
+**Phase D — Verify correctness.** Stop one worker mid-chunk, restart, and reconcile transaction keys at the destination. The writer uses unique business keys / idempotency, preventing duplicate records after retry.
 
-Tất cả số đo ở tình huống này là **giả định nhằm minh họa cách ra quyết định**, không phải benchmark của Spring Batch. Phương án hai worker với interval 250 đáp ứng SLA theo số liệu giả định, trong khi tăng thêm worker hoặc interval không mang lại lợi ích tương xứng.
+All measurements in this scenario are **hypothetical to illustrate decision-making**, not Spring Batch benchmarks. Based on these hypothetical numbers, two workers at interval 250 meets the SLA, whereas adding more workers or increasing the interval does not provide proportional gains.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Misconceptions
 
-| Nhận định | Điều cần hiểu |
+| Claim | What to Understand |
 | --- | --- |
-| “Interval càng lớn thì job luôn càng nhanh.” | Overhead giảm tới một mức, sau đó tài nguyên, lock, GC và rollback có thể làm chậm. |
-| “chunk(500) luôn ghi đúng 500 item.” | Processor có thể filter, skip và chunk cuối có thể ngắn hơn. |
-| “Page size 100 nghĩa là commit mỗi 100 item.” | Page size thuộc reader, không trực tiếp đặt transaction boundary. |
-| “Interval tăng sẽ tự tăng số thread.” | TaskExecutor và partition topology mới quyết định concurrency. |
-| “CommitCount là số commit của toàn hệ thống DB.” | Đây là thống kê StepExecution, không phải mọi transaction của toàn hệ thống. |
-| “Rollback DB sẽ hoàn tác email hoặc request HTTP.” | Side effect ngoài transaction cần cơ chế idempotency/điều phối riêng. |
-| “Tăng chunk để sửa API ngoài bị rate limit.” | Cần xử lý giới hạn của API và mô hình gọi, không chỉ chunk size. |
-| “Chỉ nhìn write throughput là đủ.” | Phải xem retry, restart, correctness, heap, lock, transaction duration và SLA. |
-| “Hai worker mỗi worker chunk 500 là một transaction 1.000 item.” | Mỗi worker có transaction riêng; chúng không tự gộp thành một transaction. |
+| "Larger intervals always make jobs faster." | Overhead drops up to a point, after which resources, locks, GC, and rollbacks can slow things down. |
+| "`chunk(500)` always writes exactly 500 items." | Processors can filter, skips can occur, and the last chunk can be shorter. |
+| "Page size 100 means committing every 100 items." | Page size belongs to the reader and does not directly set the transaction boundary. |
+| "Increasing the interval automatically increases thread count." | `TaskExecutor` and partition topology control concurrency. |
+| "`CommitCount` is the total number of commits in the DB." | It is a `StepExecution` statistic, not every transaction across the database. |
+| "DB rollback undoes sent emails or HTTP requests." | Side effects outside the transaction require separate idempotency/coordination mechanisms. |
+| "Increase chunk size to fix rate-limited external APIs." | You must address API limits and call patterns, not just chunk size. |
+| "Looking only at write throughput is enough." | You must also examine retries, restarts, correctness, heap, locks, transaction duration, and SLA. |
+| "Two workers with chunk 500 each form one 1,000-item transaction." | Each worker has its own transaction; they do not merge into a single transaction. |
 
-## 13. Checklist lựa chọn commit interval
+## 13. Commit Interval Selection Checklist
 
-- [ ] Có baseline trên workload và dữ liệu đại diện.
-- [ ] Biết bottleneck chính thuộc read, process, write, commit, CPU hay dịch vụ ngoài.
-- [ ] Phân biệt commit interval với fetch/page/batch size và concurrency.
-- [ ] Đã thử nhiều interval trong điều kiện so sánh nhất quán.
-- [ ] Đã đo throughput, p95 chunk duration, heap/GC, DB lock và connection.
-- [ ] Đã xem rollbackCount, retry và skip, không chỉ commitCount.
-- [ ] Đã đánh giá thread safety nếu kết hợp với multi-threaded step.
-- [ ] Đã kiểm soát tổng tải từ nhiều partition/worker, kể cả trên các JVM khác nhau.
-- [ ] Đã kiểm thử lỗi giữa chunk, restart và đối soát business key.
-- [ ] Có kết quả benchmark và lý do lựa chọn giá trị interval để vận hành lâu dài.
+- [ ] Have a baseline on representative workload and data.
+- [ ] Know whether the main bottleneck is read, process, write, commit, CPU, or external services.
+- [ ] Distinguish commit interval from fetch/page/batch size and concurrency.
+- [ ] Tested multiple intervals under consistent comparison conditions.
+- [ ] Measured throughput, p95 chunk duration, heap/GC, DB locks, and connections.
+- [ ] Examined `rollbackCount`, retries, and skips—not just `commitCount`.
+- [ ] Evaluated thread safety if combined with a multi-threaded step.
+- [ ] Controlled total load across partitions/workers, including across separate JVMs.
+- [ ] Tested mid-chunk failures, restarts, and business key reconciliation.
+- [ ] Documented benchmark results and rationale for long-term operations.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Tại sao interval 1 thường chậm khi xử lý một triệu item?**
+**1. Why is an interval of 1 usually slow when processing one million items?**
 
-Vì phần overhead transaction, callback và checkpoint được lặp gần như mỗi item. Tăng interval thường giảm overhead cố định trên mỗi item, cho tới khi bottleneck khác chi phối.
+Because transaction, callback, and checkpoint overhead repeats for almost every item. Increasing the interval reduces fixed per-item overhead until another bottleneck dominates.
 
-**2. Một reader dùng page size 200 và step có interval 500. Sau khi lấy 200 dòng đã commit chưa?**
+**2. A reader uses page size 200 and the step has interval 500. Has a commit occurred after fetching 200 rows?**
 
-Không thể kết luận như vậy. Reader page size quyết định lượng dữ liệu một lần truy vấn, còn interval là ranh giới chunk/commit của step.
+Not necessarily. The reader page size determines how much data one query retrieves, whereas the interval defines the step's chunk/commit boundary.
 
-**3. Với interval 100, processor lọc 30% item, writer có luôn nhận 100 item không?**
+**3. With interval 100 and a processor filtering 30% of items, does the writer always receive 100 items?**
 
-Không. Chunk có thể có khoảng 100 item đầu vào nhưng chỉ khoảng 70 item đầu ra khi tỷ lệ lọc là 30%, chưa tính skip hay chunk cuối.
+No. A chunk may take roughly 100 input items but only produce about 70 output items at a 30% filter rate, not counting skips or the final chunk.
 
-**4. Vì sao tăng interval 250 lên 1.000 đôi khi không cải thiện throughput mà còn tăng rollback?**
+**4. Why does raising interval from 250 to 1,000 sometimes fail to improve throughput while increasing rollbacks?**
 
-Vì overhead commit đã nhỏ so với chi phí mỗi item, trong khi chunk lớn hơn tăng thời gian transaction, contention, bộ nhớ và phần việc bị ảnh hưởng khi lỗi.
+Because commit overhead is already small relative to per-item cost, while larger chunks increase transaction duration, contention, memory pressure, and the scope of work affected by errors.
 
-**5. Một job chạy tám partition, mỗi partition interval 500. Tất cả có chung một transaction 4.000 item không?**
+**5. A job runs eight partitions, each with interval 500. Do they all share one 4,000-item transaction?**
 
-Không. Các worker StepExecution có chunk và transaction độc lập. Chúng có thể cùng hoạt động nhưng không tự biến thành transaction chung.
+No. Worker `StepExecution`s have independent chunks and transactions. They may run concurrently, but they do not combine into a shared transaction.
 
-**6. Vì sao phép đo sau khi restart quan trọng?**
+**6. Why are post-restart measurements important?**
 
-Một interval lớn có thể làm việc chưa commit phải xử lý lại nhiều hơn; side effect ngoài DB có thể đã xảy ra. Việc tối ưu chỉ đạt yêu cầu nếu kết quả vẫn đúng sau retry/restart và thời gian phục hồi chấp nhận được.
+A large interval can leave more uncommitted work to reprocess, and side effects outside the DB may have already occurred. Optimization is only acceptable if results remain correct after retry/restart and recovery time is within limits.
 
 ---
 
-**Ghi nhớ:** Commit interval là kích thước công việc mục tiêu của mỗi chunk trong Spring Batch. **Nhỏ quá** thường gây nhiều overhead commit; **lớn quá** dễ gây áp lực transaction, heap và rollback. Hãy chọn interval bằng phép đo thực tế, đồng thời kiểm soát concurrency, thread safety, tính đúng của writer và khả năng restart khi mở rộng workload dữ liệu lớn.
+**Takeaway:** Commit interval is the target work size per chunk in Spring Batch. **Too small** causes excessive commit overhead; **too large** creates transaction, heap, and rollback pressure. Choose the interval through empirical measurement while controlling concurrency, thread safety, writer correctness, and restartability when scaling large-data workloads.

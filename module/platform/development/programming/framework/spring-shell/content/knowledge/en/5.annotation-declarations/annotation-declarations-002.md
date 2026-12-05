@@ -1,14 +1,14 @@
-# Tên lệnh, mô tả, nhóm và tên thay thế trong mô hình legacy
+# Command Names, Descriptions, Groups, and Aliases in the Legacy Model
 
-Trong mô hình annotation legacy của Spring Shell, một phương thức Java được đánh dấu bằng `@ShellMethod` sẽ trở thành một command. Annotation này cho phép khai báo ba phần metadata quan trọng: mô tả command qua `value`, tên dùng để gọi command qua `key`, và nhóm hiển thị qua `group`.
+In Spring Shell's legacy annotation model, a Java method annotated with `@ShellMethod` becomes a command. This annotation lets you declare three key pieces of metadata: the command description via `value`, the invocation name via `key`, and the display group via `group`.
 
-Lớp chứa command thường được đánh dấu bằng `@ShellComponent` để Spring phát hiện bean và Spring Shell đăng ký các phương thức được chú thích. Tên phương thức Java có thể được dùng để suy ra tên command khi không khai báo `key`. Khi cần tên rõ ràng hoặc nhiều tên gọi tương đương, hãy khai báo `key` tường minh.
+The class containing commands is typically annotated with `@ShellComponent` so Spring detects the bean and Spring Shell registers the annotated methods. The Java method name can be used to infer the command name when `key` is omitted. When you need an explicit name or multiple equivalent names, declare `key` explicitly.
 
-Bài học này tập trung vào API legacy `@ShellMethod` và `@ShellComponent`. Các ví dụ dùng phong cách của Spring Shell 2.x; hãy kiểm tra tài liệu đúng release trước khi áp dụng vào dự án đang dùng dòng phiên bản khác.
+This lesson focuses on the legacy `@ShellMethod` and `@ShellComponent` API. The examples follow the Spring Shell 2.x style; check the documentation for your exact release before applying them to a project on a different version line.
 
-## 1. Cấu trúc khai báo command legacy
+## 1. Structure of a Legacy Command Declaration
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -17,191 +17,191 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class GreetingCommands {
 
-    @ShellMethod("Hiển thị lời chào")
+    @ShellMethod("Display a greeting")
     public String hello() {
-        return "Xin chào!";
+        return "Hello!";
     }
 }
 ```
 
-Có hai annotation với hai vai trò khác nhau:
+There are two annotations with distinct roles:
 
-- `@ShellComponent` đánh dấu lớp là nơi Spring Shell có thể tìm các command.
-- `@ShellMethod` đánh dấu phương thức là command và cung cấp metadata cho command đó.
+- `@ShellComponent` marks the class as a place where Spring Shell can look for commands.
+- `@ShellMethod` marks a method as a command and supplies metadata for that command.
 
-Trong ví dụ trên, command được suy ra từ tên phương thức `hello`. Người dùng có thể nhập `hello` trong shell. Mô tả “Hiển thị lời chào” được dùng trong phần trợ giúp.
+In the example above, the command is inferred from the method name `hello`. Users can enter `hello` in the shell. The description "Display a greeting" is used in the help output.
 
-Một phương thức được đánh dấu `@ShellMethod` vẫn là phương thức Java thông thường. Nó có thể gọi service, nhận tham số và trả kết quả. Annotation bổ sung cách Spring Shell công bố phương thức đó như một giao diện dòng lệnh.
+A method annotated with `@ShellMethod` remains a regular Java method. It can call services, accept parameters, and return results. The annotation adds the way Spring Shell exposes that method as a command-line interface.
 
-## 2. Tên command: suy ra từ tên phương thức hoặc khai báo bằng key
+## 2. Command Names: Inferred from the Method Name or Declared with key
 
-Tên command là chuỗi người dùng nhập trong shell. Với mô hình legacy, có hai cách xác định tên này.
+The command name is the string a user types in the shell. In the legacy model, there are two ways to determine this name.
 
-### 2.1. Để Spring Shell suy ra tên từ phương thức
+### 2.1. Letting Spring Shell Infer the Name from the Method
 
-Khi không khai báo `key`, Spring Shell suy ra command key từ tên phương thức. Tên camelCase thường được chuyển thành dạng kebab-case:
+When `key` is not declared, Spring Shell infers the command key from the method name. CamelCase names are typically converted to kebab-case:
 
-| Tên phương thức Java | Tên command suy ra |
+| Java Method Name | Inferred Command Name |
 |---|---|
 | `hello` | `hello` |
 | `listProjects` | `list-projects` |
 | `showProjectDetails` | `show-project-details` |
 | `createUserAccount` | `create-user-account` |
 
-Ví dụ:
+Example:
 
 ```java
 @ShellComponent
 public class ProjectCommands {
 
-    @ShellMethod("Liệt kê các project")
+    @ShellMethod("List projects")
     public String listProjects() {
-        return "Danh sách project";
+        return "Project list";
     }
 }
 ```
 
-Người dùng gọi command bằng:
+The user invokes the command with:
 
 ```text
 list-projects
 ```
 
-Cách suy ra tên phù hợp với command đơn giản và tên phương thức Java đã mô tả đúng hành động. Tuy nhiên, tên phương thức là một phần của mã nguồn; đổi tên phương thức có thể làm thay đổi tên command mà người dùng đang sử dụng. Với command đã được công bố cho người dùng hoặc script, nên cân nhắc khai báo key tường minh để giữ hợp đồng CLI ổn định.
+Name inference works well for simple commands where the Java method name already describes the action clearly. However, the method name is part of the source code; renaming the method can alter the command name users rely on. For commands exposed to users or scripts, consider declaring `key` explicitly to keep the CLI contract stable.
 
-### 2.2. Khai báo tên command bằng key
+### 2.2. Declaring the Command Name with key
 
-Thuộc tính `key` cho phép chỉ định tên command. Ví dụ:
+The `key` attribute lets you specify the command name. Example:
 
 ```java
 @ShellComponent
 public class ProjectCommands {
 
     @ShellMethod(
-        value = "Liệt kê các project",
+        value = "List projects",
         key = "project list"
     )
     public String listProjects() {
-        return "Danh sách project";
+        return "Project list";
     }
 }
 ```
 
-Người dùng gọi:
+The user invokes:
 
 ```text
 project list
 ```
 
-Tên command lúc này được xác định bởi `key`, thay vì dựa vào tên phương thức `listProjects`. Điều này giúp tên CLI thể hiện ngôn ngữ nghiệp vụ trong khi tên phương thức Java vẫn tuân theo quy ước đặt tên của Java.
+The command name is now determined by `key` rather than the `listProjects` method name. This allows the CLI name to reflect domain language while the Java method name continues to follow Java naming conventions.
 
-Trong một lớp có nhiều command, hãy chọn tên nhất quán theo hành động và đối tượng, chẳng hạn `project list`, `project show`, `project create` và `project delete`. Nhóm từ đầu giúp người dùng dễ khám phá các thao tác cùng miền.
+In a class with multiple commands, choose consistent names by action and resource, such as `project list`, `project show`, `project create`, and `project delete`. A shared leading word helps users discover operations within the same domain.
 
-## 3. Mô tả command bằng value
+## 3. Describing Commands with value
 
-Thuộc tính `value` của `@ShellMethod` là mô tả command. Mô tả được dùng trong trợ giúp để người dùng hiểu command thực hiện việc gì.
+The `value` attribute of `@ShellMethod` is the command description. The description is used in help output so users understand what the command does.
 
-Có thể viết dạng rút gọn:
+You can write the shorthand form:
 
 ```java
-@ShellMethod("Hiển thị thông tin project")
+@ShellMethod("Display project information")
 public String showProject() {
-    return "Thông tin project";
+    return "Project information";
 }
 ```
 
-Hoặc ghi rõ tên thuộc tính:
+Or specify the attribute name explicitly:
 
 ```java
 @ShellMethod(
-    value = "Hiển thị thông tin của một project",
+    value = "Display information for a project",
     key = "project show"
 )
 public String showProject() {
-    return "Thông tin project";
+    return "Project information";
 }
 ```
 
-Hai cách trên tương đương về ý nghĩa: chuỗi được truyền vào `value` là mô tả, không phải tên command. Tên command trong ví dụ thứ hai đến từ `key`.
+Both forms mean the same thing: the string passed to `value` is the description, not the command name. The command name in the second example comes from `key`.
 
-Một mô tả tốt nên trả lời ngắn gọn câu hỏi “command này làm gì?”. Ví dụ:
+A good description should briefly answer the question "what does this command do?". For example:
 
-| Mô tả chưa rõ | Mô tả hữu ích hơn |
+| Unclear Description | More Helpful Description |
 |---|---|
-| `Project` | `Liệt kê các project hiện có` |
-| `Run` | `Chạy tác vụ đồng bộ dữ liệu` |
-| `Delete data` | `Xóa project theo mã định danh` |
-| `Update` | `Cập nhật trạng thái của một project` |
+| `Project` | `List existing projects` |
+| `Run` | `Run the data synchronization job` |
+| `Delete data` | `Delete a project by identifier` |
+| `Update` | `Update the status of a project` |
 
-Mô tả nên dùng động từ cụ thể, tránh lặp lại tên command mà không giải thích hành động. Với thao tác có tác động lớn, mô tả nên giúp người dùng nhận ra tác động chính; các điều kiện và tham số chi tiết có thể được giải thích thêm trong tài liệu trợ giúp của ứng dụng.
+Descriptions should use concrete verbs and avoid repeating the command name without explaining the action. For high-impact operations, the description should help users recognize the primary effect; detailed conditions and parameters can be explained further in the application's help documentation.
 
-## 4. Tổ chức command bằng group
+## 4. Organizing Commands with group
 
-Thuộc tính `group` gán command vào một nhóm. Nhóm giúp phần trợ giúp phân loại các command theo chức năng hoặc miền nghiệp vụ, đặc biệt khi ứng dụng có nhiều command.
+The `group` attribute assigns a command to a group. Groups help the help output categorize commands by function or business domain, especially when an application has many commands.
 
-Ví dụ:
+Example:
 
 ```java
 @ShellComponent
 public class ProjectCommands {
 
     @ShellMethod(
-        value = "Liệt kê các project",
+        value = "List projects",
         key = "project list",
         group = "Project"
     )
     public String listProjects() {
-        return "Danh sách project";
+        return "Project list";
     }
 
     @ShellMethod(
-        value = "Tạo project mới",
+        value = "Create a new project",
         key = "project create",
         group = "Project"
     )
     public String createProject() {
-        return "Đã tạo project";
+        return "Project created";
     }
 }
 ```
 
-Cả hai command được gán vào nhóm `Project`. Khi người dùng xem trợ giúp tổng quát, nhóm giúp họ nhận ra những command cùng chủ đề.
+Both commands are assigned to the `Project` group. When users view the general help, groups help them recognize commands on the same topic.
 
-Có thể tổ chức nhóm theo miền nghiệp vụ:
+You can organize groups by business domain:
 
-| Nhóm | Command ví dụ |
+| Group | Example Commands |
 |---|---|
 | `Project` | `project list`, `project show`, `project create` |
 | `User` | `user list`, `user disable` |
 | `System` | `system status`, `system version` |
 | `Maintenance` | `cache clear`, `data export` |
 
-Nên dùng tên nhóm ngắn, nhất quán và đủ rộng để chứa các command liên quan. Tránh tạo một nhóm riêng cho từng command vì khi đó nhóm không còn giúp người dùng khám phá chức năng.
+Use short, consistent group names broad enough to hold related commands. Avoid creating a separate group for every single command, as groups then stop helping users discover functionality.
 
-`group` chỉ là metadata phục vụ tổ chức và trợ giúp. Nó không tạo namespace cho command, không giới hạn quyền truy cập và không thay thế cơ chế phân quyền. Nếu hai command có cùng tên, việc đặt chúng ở hai group khác nhau không nên được xem là cách giải quyết xung đột tên. Hãy thiết kế command key duy nhất và kiểm soát quyền ở lớp nghiệp vụ hoặc bảo mật phù hợp.
+`group` is purely organizational and help metadata. It does not create a namespace for commands, does not restrict access permissions, and does not replace authorization mechanisms. If two commands share the same name, placing them in different groups should not be treated as a way to resolve naming conflicts. Design unique command keys and enforce permissions in the appropriate business or security layer.
 
-## 5. Tên thay thế và nhiều command key
+## 5. Aliases and Multiple Command Keys
 
-Trong mô hình legacy, thuộc tính `key` nhận một mảng chuỗi. Vì vậy, một phương thức có thể được gọi bằng nhiều command key. Đây là cách cung cấp tên thay thế (alias) cho cùng một thao tác.
+In the legacy model, the `key` attribute accepts an array of strings. Therefore, a single method can be invoked using multiple command keys. This is how you provide aliases for the same operation.
 
-Ví dụ:
+Example:
 
 ```java
 @ShellComponent
 public class ProjectCommands {
 
     @ShellMethod(
-        value = "Liệt kê các project",
+        value = "List projects",
         key = {"project list", "projects", "pl"},
         group = "Project"
     )
     public String listProjects() {
-        return "Danh sách project";
+        return "Project list";
     }
 }
 ```
 
-Các cách gọi sau cùng thực thi một phương thức:
+The following invocations all execute the same method:
 
 ```text
 project list
@@ -209,50 +209,50 @@ projects
 pl
 ```
 
-Tất cả key trong mảng đều là tên được chấp nhận cho command. Chúng không tạo ra các phương thức hay luồng nghiệp vụ riêng. Khi người dùng gọi bất kỳ key nào, Spring Shell định tuyến đến cùng phương thức `listProjects`.
+Every key in the array is an accepted name for the command. They do not create separate methods or separate business flows. When a user invokes any of the keys, Spring Shell routes to the same `listProjects` method.
 
-### 5.1. Khi nào nên dùng alias?
+### 5.1. When Should You Use Aliases?
 
-Alias hữu ích trong một số tình huống:
+Aliases are useful in several situations:
 
-- **Tên ngắn:** cung cấp dạng rút gọn cho command thường dùng, ví dụ `pl` cho `project list`.
-- **Tên quen thuộc:** hỗ trợ người dùng đã quen với tên command cũ.
-- **Tương thích script:** giữ tên cũ trong giai đoạn chuyển đổi để script hiện hữu tiếp tục gọi được.
-- **Từ đồng nghĩa có chủ đích:** cho phép một tên khác dễ nhớ hơn mà không nhân đôi logic.
+- **Short names:** provide a shorthand form for frequently used commands, such as `pl` for `project list`.
+- **Familiar names:** support users accustomed to an older command name.
+- **Script compatibility:** keep an old name during a transition period so existing scripts continue to work.
+- **Intentional synonyms:** allow a more memorable alternative name without duplicating logic.
 
-Ví dụ giữ tương thích tên cũ:
+Example keeping compatibility with an old name:
 
 ```java
 @ShellMethod(
-    value = "Xuất dữ liệu project",
+    value = "Export project data",
     key = {"project export", "export-projects"},
     group = "Project"
 )
 public String exportProjects() {
-    return "Đã xuất dữ liệu project";
+    return "Project data exported";
 }
 ```
 
-Trong giai đoạn chuyển đổi, tài liệu có thể hướng người dùng mới sang `project export`, trong khi script cũ vẫn gọi `export-projects`. Khi muốn loại bỏ alias cũ, cần xem xét các script và người dùng còn phụ thuộc vào nó.
+During the transition period, documentation can guide new users toward `project export`, while legacy scripts still invoke `export-projects`. Before removing an old alias, check which scripts and users still depend on it.
 
-### 5.2. Quy tắc thiết kế alias
+### 5.2. Alias Design Guidelines
 
-Không nên tạo quá nhiều alias cho một command. Một danh sách dài gồm nhiều cách viết gần giống nhau làm trợ giúp khó đọc và tăng chi phí duy trì hợp đồng CLI.
+Avoid creating too many aliases for one command. A long list of nearly identical spellings makes help harder to read and increases the cost of maintaining the CLI contract.
 
-Hãy áp dụng các nguyên tắc sau:
+Follow these guidelines:
 
-1. Giữ một tên dễ hiểu làm cách gọi chính trong tài liệu.
-2. Chỉ thêm alias khi có nhu cầu sử dụng rõ ràng.
-3. Dùng alias ngắn cho command phổ biến, nhưng tránh các chữ viết tắt khó đoán.
-4. Không dùng cùng một key cho nhiều command.
-5. Khi giữ alias cũ, ghi nhận lý do và kế hoạch duy trì hoặc loại bỏ.
-6. Kiểm tra cả tên có nhiều từ và tên viết tắt trong shell thực tế.
+1. Keep one easy-to-understand name as the primary invocation in documentation.
+2. Only add an alias when there is a clear usage need.
+3. Use short aliases for popular commands, but avoid cryptic abbreviations.
+4. Never use the same key for multiple commands.
+5. When keeping a legacy alias, document the reason and the plan for maintaining or removing it.
+6. Test both multi-word names and abbreviated names in the actual shell.
 
-Một điểm cần nhớ: khi khai báo `key`, hãy liệt kê đầy đủ những tên muốn hỗ trợ. Đừng mặc định tên suy ra từ phương thức vẫn tự động tồn tại như một alias bổ sung. Nếu muốn giữ cả tên suy ra lẫn tên mới, hãy đưa cả hai vào danh sách key và xác minh hành vi trên đúng phiên bản Spring Shell đang dùng.
+One point to remember: when declaring `key`, list all the names you want to support. Do not assume the method-derived name automatically remains available as an extra alias. If you want to keep both the inferred name and a new name, include both in the key list and verify the behavior on your exact Spring Shell version.
 
-## 6. Kết hợp tên, mô tả, group và alias
+## 6. Combining Name, Description, Group, and Aliases
 
-Một khai báo đầy đủ có thể đặt cả ba thuộc tính trong `@ShellMethod`:
+A complete declaration can set all three attributes on `@ShellMethod`:
 
 ```java
 package com.example.projectcli.command;
@@ -264,119 +264,118 @@ import org.springframework.shell.standard.ShellMethod;
 public class ProjectCommands {
 
     @ShellMethod(
-        value = "Hiển thị thông tin của project",
+        value = "Display project information",
         key = {"project show", "pshow"},
         group = "Project"
     )
     public String showProject() {
-        return "Thông tin project";
+        return "Project information";
     }
 
     @ShellMethod(
-        value = "Liệt kê các project",
+        value = "List projects",
         key = {"project list", "projects", "pl"},
         group = "Project"
     )
     public String listProjects() {
-        return "Danh sách project";
+        return "Project list";
     }
 
     @ShellMethod(
-        value = "Tạo project mới",
+        value = "Create a new project",
         key = "project create",
         group = "Project"
     )
     public String createProject() {
-        return "Đã tạo project";
+        return "Project created";
     }
 }
 ```
 
-Có thể đọc metadata của từng command như sau:
+You can read each command's metadata as follows:
 
-| Phương thức Java | key được khai báo | value (mô tả) | group |
+| Java Method | Declared key | value (description) | group |
 |---|---|---|---|
-| `showProject` | `project show`, `pshow` | Hiển thị thông tin của project | `Project` |
-| `listProjects` | `project list`, `projects`, `pl` | Liệt kê các project | `Project` |
-| `createProject` | `project create` | Tạo project mới | `Project` |
+| `showProject` | `project show`, `pshow` | Display project information | `Project` |
+| `listProjects` | `project list`, `projects`, `pl` | List projects | `Project` |
+| `createProject` | `project create` | Create a new project | `Project` |
 
-Nhìn vào metadata, người phát triển có thể phân biệt rõ:
+Looking at the metadata, developers can clearly distinguish:
 
-- Tên phương thức là định danh trong mã Java.
-- `key` là tên người dùng nhập để gọi command.
-- `value` là mô tả hiển thị trong trợ giúp.
-- `group` là nhãn phân loại command trong trợ giúp.
-- Nhiều phần tử trong `key` cho phép nhiều cách gọi cùng một command.
+- The method name is the identifier in Java code.
+- `key` is the name users enter to invoke the command.
+- `value` is the description displayed in help.
+- `group` is the label categorizing the command in help.
+- Multiple elements in `key` allow multiple ways to invoke the same command.
 
-Việc tách các vai trò này giúp đổi tên nội bộ phương thức mà vẫn giữ nguyên tên CLI khi key đã được khai báo tường minh.
+Separating these roles lets you rename a method internally while preserving the CLI name whenever `key` is declared explicitly.
 
-## 7. Cách Spring Shell sử dụng metadata
+## 7. How Spring Shell Uses Metadata
 
-Khi ứng dụng khởi động, Spring phát hiện lớp `@ShellComponent`. Spring Shell đọc các phương thức được đánh dấu `@ShellMethod`, lấy metadata và đăng ký command tương ứng.
+When the application starts, Spring discovers `@ShellComponent` classes. Spring Shell inspects methods annotated with `@ShellMethod`, reads their metadata, and registers the corresponding commands.
 
-Có thể mô tả luồng xử lý như sau:
+The processing flow can be illustrated as follows:
 
 ```text
-ApplicationContext khởi động
+ApplicationContext starts
           |
           v
-Phát hiện lớp @ShellComponent
+Discover @ShellComponent classes
           |
           v
-Đọc các phương thức @ShellMethod
+Inspect @ShellMethod methods
           |
           v
-Thu thập key, value và group
+Collect key, value, and group
           |
           v
-Đăng ký command và các key được chấp nhận
+Register commands and accepted keys
           |
           v
-Hiển thị metadata trong trợ giúp
+Display metadata in help
           |
           v
-Người dùng gọi một key
+User invokes a key
           |
           v
-Spring Shell thực thi phương thức Java tương ứng
+Spring Shell executes the corresponding Java method
 ```
 
-Metadata có hai tác động chính:
+Metadata has two main effects:
 
-- **Khám phá command:** tên, mô tả và nhóm giúp người dùng biết command nào có sẵn và chúng phục vụ mục đích gì.
-- **Định tuyến command:** key giúp Spring Shell xác định phương thức cần gọi khi người dùng nhập lệnh.
+- **Command discovery:** names, descriptions, and groups help users see which commands are available and what purpose they serve.
+- **Command routing:** keys tell Spring Shell which method to invoke when a user enters a command.
 
-Mô tả và group không quyết định logic thực thi. Alias cũng không thay đổi kết quả nghiệp vụ; chúng chỉ cung cấp thêm cách định tuyến đến cùng command.
+The description and group do not dictate execution logic. Aliases also do not change business outcomes; they simply provide additional routes to the same command.
 
-## 8. Các lỗi khai báo thường gặp
+## 8. Common Declaration Mistakes
 
-**Nhầm value là tên command.** Trong `@ShellMethod`, `value` dùng cho mô tả. Nếu cần đặt tên CLI tường minh, hãy dùng `key`.
+**Confusing value with the command name.** In `@ShellMethod`, `value` is for the description. If you need to specify an explicit CLI name, use `key`.
 
-**Cho rằng tên command luôn bằng tên phương thức.** Khi có `key`, các key được khai báo quyết định cách gọi command. Khi không có key, Spring Shell mới suy ra tên từ phương thức theo quy tắc của phiên bản.
+**Assuming the command name always equals the method name.** When `key` is present, the declared keys determine how the command is invoked. Only when `key` is absent does Spring Shell infer the name from the method according to the version's rules.
 
-**Đổi tên phương thức làm thay đổi CLI ngoài dự kiến.** Nếu tên command được suy ra, đổi tên phương thức có thể làm thay đổi giao diện người dùng. Với command cần ổn định, khai báo key tường minh và kiểm thử các cách gọi.
+**Renaming a method and unintentionally changing the CLI.** If the command name is inferred, renaming the method can change the user-facing interface. For commands that must remain stable, declare `key` explicitly and test the invocations.
 
-**Dùng alias trùng nhau.** Một key nên định tuyến đến một command duy nhất. Tránh để nhiều phương thức cùng khai báo một key hoặc dùng alias quá chung như `list`, `show` khi ứng dụng có nhiều miền nghiệp vụ.
+**Using duplicate aliases.** A single key should route to a single command. Avoid declaring the same key on multiple methods or using overly generic aliases like `list` or `show` when the application spans multiple business domains.
 
-**Đặt group như thể đó là namespace.** Group chỉ hỗ trợ phân loại và hiển thị trợ giúp. Tên command vẫn cần được thiết kế rõ ràng và không xung đột.
+**Treating group as if it were a namespace.** Groups only assist categorization and help display. Command names must still be designed clearly and without collisions.
 
-**Mô tả quá chung chung.** Chuỗi như `Run command` hoặc `Project` không cho người dùng biết tác động. Dùng động từ cụ thể và mô tả đối tượng thao tác.
+**Overly generic descriptions.** Strings like `Run command` or `Project` do not tell the user the effect. Use concrete verbs and describe the target object.
 
-**Khai báo quá nhiều alias.** Alias dư thừa khiến giao diện khó học và khó duy trì. Chỉ giữ tên thay thế có người dùng hoặc hệ thống thực sự cần.
+**Declaring too many aliases.** Excess aliases make the interface harder to learn and harder to maintain. Keep only alternative names that users or external systems genuinely need.
 
-**Trộn API legacy với API của dòng mới.** `@ShellMethod` thuộc mô hình annotation legacy; các dòng Spring Shell mới có thể dùng mô hình `@Command` với thuộc tính khác. Không chuyển nguyên `value`, `key`, `group` sang annotation mới theo suy đoán. Hãy đối chiếu tài liệu và package của dependency đang dùng.
+**Mixing legacy APIs with the newer line's APIs.** `@ShellMethod` belongs to the legacy annotation model; newer Spring Shell lines may use the `@Command` model with different attributes. Do not copy `value`, `key`, and `group` verbatim onto the new annotation by guesswork. Check the documentation and packages of the dependency you are using.
 
-## 9. Checklist khi khai báo metadata command
+## 9. Checklist for Declaring Command Metadata
 
-- [ ] Lớp chứa command được đánh dấu `@ShellComponent`.
-- [ ] Mỗi phương thức command được đánh dấu `@ShellMethod`.
-- [ ] Tên command được suy ra có chủ đích hoặc được khai báo rõ bằng `key`.
-- [ ] `value` mô tả đúng hành động và tác động chính.
-- [ ] `group` được dùng nhất quán để người dùng dễ khám phá.
-- [ ] Các alias đều có mục đích sử dụng rõ ràng.
-- [ ] Không có key trùng giữa các command.
-- [ ] Các tên được tài liệu hoặc script sử dụng đều đã được kiểm tra trong shell.
-- [ ] API và package annotation khớp với phiên bản Spring Shell của dự án.
+- [ ] The command class is annotated with `@ShellComponent`.
+- [ ] Each command method is annotated with `@ShellMethod`.
+- [ ] The command name is deliberately inferred or explicitly declared with `key`.
+- [ ] `value` accurately describes the action and primary effect.
+- [ ] `group` is used consistently so users can easily discover commands.
+- [ ] Every alias has a clear usage purpose.
+- [ ] There are no duplicate keys across commands.
+- [ ] Names used in documentation or scripts have been tested in the shell.
+- [ ] Annotation APIs and packages match the project's Spring Shell version.
 
-Trong mô hình legacy, `@ShellMethod` là nơi công bố hợp đồng cơ bản của một command: người dùng gọi bằng tên nào, trợ giúp mô tả điều gì và command nằm trong nhóm nào. Hãy xem các key như giao diện công khai của CLI. Khi đặt tên ổn định, viết mô tả rõ và dùng group cùng alias có chủ đích, ứng dụng sẽ dễ học, dễ tự động hóa và dễ duy trì khi mã nguồn tiếp tục thay đổi.
-
+In the legacy model, `@ShellMethod` is where a command's basic contract is published: what name users invoke it by, what help describes, and which group it belongs to. Treat keys as the public interface of your CLI. With stable names, clear descriptions, and intentional groups and aliases, your application stays easy to learn, easy to automate, and easy to maintain as the codebase evolves.

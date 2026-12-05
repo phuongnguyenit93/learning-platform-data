@@ -1,61 +1,61 @@
-# GeoResult, GeoResults và kiểu kết quả do store hỗ trợ
+# GeoResult, GeoResults, and store-supported result types
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Truy vấn “tìm địa điểm gần đây” có thể trả về nhiều hơn một danh sách địa điểm. Mỗi kết quả có thể mang khoảng cách tới tâm truy vấn; cả tập kết quả có thể có thông tin khoảng cách trung bình hoặc phân trang.
+A "find nearby places" query can return more than just a list of places. Each result can carry its distance to the query center; the overall result set can carry average distance metadata or pagination information.
 
-Trong module **SPRING_DATA_COMMONS**, các kiểu `GeoResult`, `GeoResults` và `GeoPage` cung cấp cấu trúc dùng chung để biểu diễn những thông tin đó. Chúng không tự thêm chức năng tìm kiếm không gian cho mọi repository.
+In the **SPRING_DATA_COMMONS** module, the types `GeoResult`, `GeoResults`, and `GeoPage` provide shared structures for representing that information. They do not automatically add spatial search capabilities to every repository.
 
-Bài học thuộc chương **Kiểu dữ liệu dùng chung**. Mục tiêu là:
+This lesson belongs to the **Shared Data Types** chapter. The objectives are:
 
-1. Đọc đúng phần tử, khoảng cách và metadata của kết quả geo.
-2. Phân biệt đơn vị khoảng cách với giá trị số.
-3. Hiểu giới hạn của average, limit, thứ tự và phân trang.
-4. Chọn kiểu trả về theo module store và mô hình thực thi.
-5. Chuyển kết quả geo thành DTO mà không làm sai ngữ nghĩa.
+1. Read elements, distances, and metadata from geo results accurately.
+2. Distinguish distance units from numeric values.
+3. Understand the limits of average, limit, ordering, and pagination.
+4. Choose return types according to the store module and execution model.
+5. Transform geo results into DTOs without distorting their semantics.
 
-Các ví dụ Commons dùng Java 17 trở lên và không cần database để minh họa value object. Các ví dụ MongoDB hoặc Redis được ghi rõ phạm vi; để chạy chúng cần module, driver, dữ liệu, mapping và chỉ mục phù hợp.
+The Commons examples use Java 17 or later and require no database to illustrate value objects. The MongoDB or Redis examples have their scopes explicitly noted; running them requires the corresponding module, driver, data, mapping, and indexes.
 
-## 1. Commons biểu diễn kết quả; store thực thi truy vấn
+## 1. Commons represents results; the store executes queries
 
-Luồng truy vấn có thể nhìn như sau:
+The query flow can be viewed as:
 
 ~~~mermaid
 flowchart LR
-    A["Tâm và phạm vi tìm kiếm"] --> B["Repository hoặc template theo store"]
-    B --> C["Toán tử geo và chỉ mục"]
-    C --> D["Nội dung cùng khoảng cách"]
-    D --> E["GeoResult hoặc wrapper được hỗ trợ"]
-    E --> F["Service và DTO đầu ra"]
+    A["Center and search scope"] --> B["Store repository or template"]
+    B --> C["Geo operators and indexes"]
+    C --> D["Content with distances"]
+    D --> E["GeoResult or supported wrapper"]
+    E --> F["Service and output DTO"]
 ~~~
 
-Một interface xuất hiện trên classpath chỉ chứng minh ứng dụng có thể dùng kiểu Java đó. Nó không chứng minh:
+An interface appearing on the classpath only proves that the application can reference that Java type. It does not prove that:
 
-- Store hiểu query keyword `Near` hoặc `Within`.
-- Driver có API tương ứng.
-- Dữ liệu vị trí đã được mapping đúng.
-- Chỉ mục không gian đã tồn tại.
-- Repository hỗ trợ cùng kiểu trả về ở cả imperative và reactive.
+- The store understands the `Near` or `Within` query keywords.
+- The driver exposes a corresponding API.
+- Location data has been mapped properly.
+- The spatial index already exists.
+- The repository supports the same return types in both imperative and reactive models.
 
-Tài liệu [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html) nêu rõ kiểu geo chỉ có ở các store hỗ trợ truy vấn không gian; một số module có wrapper riêng.
+The [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html) documentation states that geo types are only available on stores that support spatial queries; some modules provide their own wrappers.
 
-Cần phân biệt hai tình huống:
+Distinguish two situations:
 
-1. Ứng dụng tự tạo một `GeoResults<T>` từ dữ liệu đã biết.
-2. Hạ tầng repository tự tạo `GeoResults<T>` khi thực thi một query.
+1. The application constructs a `GeoResults<T>` itself from known data.
+2. The repository infrastructure creates `GeoResults<T>` when executing a query.
 
-Tình huống thứ nhất chỉ cần các class Commons. Tình huống thứ hai cần khả năng thực sự của module store và loại query đó.
+The first situation only needs Commons classes. The second depends on the actual capabilities of the store module and that query mechanism.
 
-## 2. GeoResult là một phần tử cùng khoảng cách
+## 2. GeoResult is a single element paired with a distance
 
-`GeoResult<T>` chứa:
+`GeoResult<T>` contains:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `T content` | Đối tượng kết quả |
-| `Distance distance` | Khoảng cách gắn với kết quả trong ngữ cảnh truy vấn |
+| `T content` | Result object |
+| `Distance distance` | Distance attached to the result in the query context |
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.geo.Distance;
@@ -91,40 +91,40 @@ public class OneGeoResultExample {
 }
 ~~~
 
-Khoảng cách trong ví dụ được gán để minh họa cách dùng value object. Chương trình này không tính khoảng cách từ tọa độ và không chứng minh địa điểm có thật ở cách tâm 0,8 km.
+The distance in this example is assigned purely to illustrate using the value object. This program does not compute distance from coordinates and does not prove the place is actually 0.8 km from the center.
 
-`T` không bắt buộc là entity. Nó có thể là projection, DTO nội bộ hoặc một loại phần tử mà API của store trả về.
+`T` does not have to be an entity. It can be a projection, an internal DTO, or a result element type returned by a store API.
 
-Định nghĩa chính thức nằm trong [GeoResult](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/GeoResult.html). Constructor yêu cầu content và distance khác null.
+The formal definition is in [GeoResult](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/GeoResult.html). Its constructor requires non-null content and distance.
 
-### Khoảng cách gắn với một ngữ cảnh
+### Distance is tied to a specific context
 
-Một địa điểm không có “khoảng cách cố hữu” bằng 0,8 km. Nó cách **một điểm tham chiếu**, theo **một cách đo**, trong **một truy vấn**.
+A place does not have an "intrinsic distance" of 0.8 km. It is that far from **a reference point**, under **a measurement model**, within **a specific query**.
 
-Nếu cùng địa điểm được tìm từ một tâm khác, khoảng cách thay đổi. Vì vậy, không lưu hoặc cache một `GeoResult` như thể distance là thuộc tính bất biến của địa điểm.
+If the same place is queried from a different center, its distance changes. Therefore, do not store or cache a `GeoResult` as if distance were an immutable property of the place.
 
-Distance cũng không tự bao gồm:
+Distance also does not inherently include:
 
-- Tọa độ tâm.
-- Bán kính tìm kiếm ban đầu.
-- Thời điểm dữ liệu được đọc.
-- Khoảng cách di chuyển theo đường bộ.
-- Thời gian đi lại.
+- The center coordinates.
+- The original search radius.
+- The timestamp when the data was read.
+- Road-network travel distance.
+- Travel time.
 
-Nếu nghiệp vụ cần những thông tin đó, chúng phải nằm trong hợp đồng truy vấn hoặc response bổ sung.
+If the business needs those details, they must belong to the query contract or additional response fields.
 
-## 3. Distance luôn cần được đọc cùng Metric
+## 3. Distance must always be read alongside its Metric
 
-`Distance` biểu diễn một giá trị gắn với `Metric`:
+`Distance` represents a value paired with a `Metric`:
 
 ~~~java
 Distance kilometers = new Distance(1.0, Metrics.KILOMETERS);
 Distance miles = new Distance(1.0, Metrics.MILES);
 ~~~
 
-Hai giá trị cùng có `getValue() == 1.0` nhưng không biểu diễn cùng khoảng cách.
+Both values have `getValue() == 1.0`, yet they do not represent the same distance.
 
-Một phép chuyển đổi rõ ràng là:
+An explicit conversion is:
 
 ~~~java
 Distance oneMile = new Distance(1.0, Metrics.MILES);
@@ -133,47 +133,47 @@ Distance inKilometers = oneMile.in(Metrics.KILOMETERS);
 double kilometers = inKilometers.getValue();
 ~~~
 
-Không đổi đơn vị bằng cách tạo lại một Distance từ cùng số:
+Do not convert units by constructing a new Distance from the same raw number:
 
 ~~~java
-// Gán lại ý nghĩa cho số 1.0, không phải chuyển 1 mile sang km.
+// Reassigns a different meaning to 1.0, rather than converting 1 mile to km.
 Distance relabeled = new Distance(
     oneMile.getValue(),
     Metrics.KILOMETERS
 );
 ~~~
 
-Xem [Distance](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Distance.html) và [Metrics](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Metrics.html).
+See [Distance](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Distance.html) and [Metrics](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Metrics.html).
 
-### NEUTRAL không có nghĩa mặc định là mét
+### NEUTRAL does not default to meters
 
-Constructor một tham số:
+The single-parameter constructor:
 
 ~~~java
 Distance distance = new Distance(5);
 ~~~
 
-dùng metric trung tính. Không được tự hiểu đây là 5 mét hoặc 5 km.
+uses the neutral metric. Do not assume this means 5 meters or 5 km.
 
-Giá trị normalized và ý nghĩa mà store sử dụng phải được xác định theo API đang gọi. Với các truy vấn dùng mô hình cầu, dữ liệu normalized có thể mang ý nghĩa khác một số đo độ dài thông thường.
+The normalized value and the meaning used by a store must be determined from the API being called. For queries using a spherical model, normalized data may mean something different from a standard length measurement.
 
-Cũng không lấy `getNormalizedValue()` rồi đưa ra client với tên `distanceKm`. Giá trị đó là biểu diễn theo base scale của metric, không tự là đơn vị hiển thị.
+Also do not take `getNormalizedValue()` and expose it to clients under a field named `distanceKm`. That value is represented in the metric's base scale, not automatically a display unit.
 
-### Metric tùy biến cần cùng cơ sở đo
+### Custom Metrics require a compatible base scale
 
-`Metric` mô tả multiplier so với một base scale. Vì vậy, chuyển đổi chỉ có ý nghĩa khi các metric tham gia có cơ sở tương thích.
+`Metric` defines a multiplier relative to a base scale. Consequently, conversions only make sense when the participating metrics share a compatible base.
 
-Không chỉ nhìn abbreviation giống nhau rồi giả định một metric của API store có thể chuyển đổi đúng với mọi metric Commons. Adapter phải hiểu đơn vị và base scale mà nó nhận được.
+Do not look only at matching abbreviations and assume a store API metric converts properly with every Commons metric. The adapter must understand the units and base scale it receives.
 
-Trong helper ở phần sau, ví dụ chỉ chấp nhận `Metrics.KILOMETERS` và `Metrics.MILES` rồi chuẩn hóa về km. Metric trung tính hoặc metric khác phải được adapter xử lý có chủ đích.
+In the helper later in this article, the example accepts only `Metrics.KILOMETERS` and `Metrics.MILES` and normalizes them to km. Neutral or other metrics must be handled intentionally by the adapter.
 
-Hợp đồng của base scale được mô tả trong [Metric](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Metric.html).
+The base-scale contract is documented in [Metric](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Metric.html).
 
-## 4. GeoResults là danh sách các GeoResult và average
+## 4. GeoResults is a list of GeoResult elements plus an average
 
-`GeoResults<T>` triển khai `Iterable<GeoResult<T>>`. Có thể duyệt trực tiếp hoặc lấy danh sách bằng `getContent()`.
+`GeoResults<T>` implements `Iterable<GeoResult<T>>`. You can iterate over it directly or retrieve the list with `getContent()`.
 
-Ví dụ không cần store:
+Store-free example:
 
 ~~~java
 import java.util.List;
@@ -235,27 +235,27 @@ public class GeoResultsExample {
 }
 ~~~
 
-Trong fixture này, hai khoảng cách cùng đơn vị km nên trung bình là 1,5 km.
+In this fixture, both distances are in km, so the average is 1.5 km.
 
-Dữ liệu minh họa được dựng sẵn. `GeoResults` không tìm vị trí, không suy ra khoảng cách từ content và không gọi database.
+The sample data is pre-built. `GeoResults` does not look up locations, derive distances from content, or call a database.
 
-API các constructor và accessor được mô tả trong [GeoResults](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/GeoResults.html).
+The constructor and accessor APIs are documented in [GeoResults](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/GeoResults.html).
 
-### GeoResults không phải Page
+### GeoResults is not a Page
 
-`results.getContent().size()` là số phần tử trong danh sách đang có. Nó không tự là tổng số địa điểm thỏa query trên toàn store.
+`results.getContent().size()` is the number of elements in the current list. It is not automatically the total number of matching places across the entire store.
 
-Bản thân `GeoResults` không cung cấp số trang, kích thước trang hay tổng số trang. Một kết quả đã bị limit vẫn có thể được đóng gói thành GeoResults.
+`GeoResults` itself provides no page number, page size, or total page count. A result set that was capped by a limit can still be wrapped in GeoResults.
 
-Cũng không gọi `results.stream()` hoặc `results.map(...)` như thể nó là Streamable. Khi muốn dùng Stream API, bắt đầu từ:
+Also do not call `results.stream()` or `results.map(...)` as if it were Streamable. When you want to use the Stream API, start from:
 
 ~~~java
 results.getContent().stream()
 ~~~
 
-## 5. Average không tự giải quyết mọi vấn đề đơn vị và phạm vi
+## 5. Average does not automatically solve all unit and scope issues
 
-Có ba cách tạo GeoResults đáng phân biệt:
+Three ways of constructing GeoResults are worth distinguishing:
 
 ~~~java
 new GeoResults<>(hits);
@@ -268,72 +268,72 @@ new GeoResults<>(
 );
 ~~~
 
-Hai cách đầu yêu cầu tính average từ danh sách. Cách cuối nhận average do caller cung cấp.
+The first two compute the average from the list. The last accepts an average supplied by the caller.
 
-Không vì một object có `getAverageDistance()` mà kết luận average đó đã được kiểm chứng với toàn bộ tập dữ liệu của store.
+Having `getAverageDistance()` on an object does not mean that average was computed across the store's entire dataset.
 
-### Chuẩn hóa phần tử trước khi tính trung bình
+### Normalize elements before averaging
 
-Khi tự dựng kết quả, không đưa trực tiếp các giá trị khác đơn vị vào cùng phép trung bình.
+When building results yourself, do not feed values with different units directly into the same average calculation.
 
-Ví dụ:
+For example:
 
 ~~~text
-Phần tử A: 1 km
-Phần tử B: 1 mile
+Element A: 1 km
+Element B: 1 mile
 
-Trung bình các số thô: (1 + 1) / 2 = 1
-Trung bình sau đổi về km: khoảng 1,304672 km
+Average of raw numbers: (1 + 1) / 2 = 1
+Average after converting to km: approximately 1.304672 km
 ~~~
 
-Trong implementation được đối chiếu ở mã nguồn Spring Data Commons, phần tính average lấy trung bình của `Distance.getValue()`, rồi tạo Distance với metric đầu ra. Không có bước đổi từng phần tử sang metric đó trước phép trung bình.
+In the referenced Spring Data Commons source implementation, average calculation averages `Distance.getValue()` and creates a Distance with the output metric. There is no step converting each element into that metric before averaging.
 
-Vì vậy, chỉ truyền `Metrics.KILOMETERS` vào constructor không thay thế việc chuẩn hóa các distance đầu vào. Constructor chỉ nhận danh sách còn dùng metric trung tính cho average trong implementation được đối chiếu.
+Therefore, simply passing `Metrics.KILOMETERS` to the constructor does not substitute for normalizing input distances. The list-only constructor also uses the neutral metric for the average in the referenced implementation.
 
-Chi tiết có thể xem trong [mã nguồn GeoResults](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/geo/GeoResults.java). Khi làm việc với một phiên bản cụ thể, cần đối chiếu hợp đồng/implementation tương ứng; ví dụ của bài chủ động chuẩn hóa để không dựa vào giả định chuyển đổi ngầm.
+Details can be seen in the [GeoResults source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/geo/GeoResults.java). When working with a specific version, check its contract/implementation; the example in this lesson explicitly normalizes so it does not rely on implicit conversion assumptions.
 
-### Trung bình của danh sách nào?
+### Average of which list?
 
-Nếu query trả 20 kết quả gần nhất, average của 20 phần tử đó không phải average của mọi địa điểm trong bán kính.
+If a query returns the 20 nearest results, the average of those 20 elements is not the average of every place within the radius.
 
-Nếu chỉ lấy một trang, average của trang không tự là average của toàn bộ các trang.
+If only one page is fetched, the page's average is not automatically the average across all pages.
 
-Nếu sau đó lọc bớt phần tử vì nghiệp vụ, average cũ có thể không còn khớp tập được trả ra. Phải xác định metadata được tính trên tập nào và tính lại khi cần.
+If elements are filtered out later for business reasons, the old average may no longer match the returned set. You must determine which set the metadata was computed over and recompute it when needed.
 
-### Tập rỗng và giá trị zero
+### Empty sets and zero values
 
-Ở constructor tính average được đối chiếu, danh sách rỗng tạo average bằng 0 theo metric được truyền. Đó là một quy ước biểu diễn của implementation.
+In the referenced averaging constructor, an empty list produces an average of 0 in the supplied metric. That is an implementation representation convention.
 
-Ở hợp đồng nghiệp vụ, “không có địa điểm” khác “địa điểm có khoảng cách bằng 0”. DTO ví dụ ở phần sau sẽ trả `averageDistanceKm: null` khi tập rỗng và giữ `returnedCount: 0`.
+In a business contract, "no places found" differs from "places at distance 0". The example DTO later returns `averageDistanceKm: null` when the set is empty while keeping `returnedCount: 0`.
 
-### Snapshot danh sách
+### List snapshots
 
-Khi tự tạo wrapper, nên cấp một danh sách snapshot và tránh thay đổi dữ liệu nguồn sau đó. Một view không cho sửa không đồng nghĩa toàn bộ object graph đã được deep copy.
+When creating wrappers yourself, pass a snapshot list and avoid mutating the source data afterward. An unmodifiable view does not mean the entire object graph was deep-copied.
 
-Average cũng có thể đã được lưu tại thời điểm tạo wrapper. Thay đổi nội dung danh sách hoặc đối tượng nguồn sau đó có thể làm các thông tin không còn nhất quán theo thiết kế của ứng dụng.
+The average may also have been stored when the wrapper was constructed. Mutating the list contents or source objects afterward can make the metadata inconsistent with the application's design.
 
 
-## 6. GeoPage bổ sung phân trang nhưng không tự đếm dữ liệu
+## 6. GeoPage adds pagination without counting data on its own
 
-`GeoPage<T>` kế thừa `PageImpl<GeoResult<T>>`. Vì vậy, phần tử của trang là `GeoResult<T>`, không chỉ là `T`.
+`GeoPage<T>` extends `PageImpl<GeoResult<T>>`. Hence, each page element is `GeoResult<T>`, not just `T`.
 
-Ví dụ chữ ký và kiểu:
+Signature and type example:
 
 ~~~java
-GeoPage<PlaceView> geoPage = /* kết quả từ API có hỗ trợ */;
+GeoPage<PlaceView> geoPage = /* result from a supporting API */;
 Page<GeoResult<PlaceView>> page = geoPage;
 ~~~
 
-Đây là minh họa quan hệ kiểu, không phải câu lệnh khởi tạo hoàn chỉnh.
+This illustrates type compatibility, not a complete initialization statement.
 
-Khi tự dựng trang từ một danh sách đã biết và một tổng đã được xác định:
+When constructing a page manually from a known list and an already determined total:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.geo.GeoPage;
 import org.springframework.data.geo.GeoResults;
 
-GeoResults<PlaceView> currentResults = /* danh sách trang hiện tại */;
+GeoResults<PlaceView> currentResults = /* current page results */;
 
 GeoPage<PlaceView> page = new GeoPage<>(
     currentResults,
@@ -342,19 +342,19 @@ GeoPage<PlaceView> page = new GeoPage<>(
 );
 ~~~
 
-Đoạn này giả định caller thực sự có tổng phù hợp bằng 12. Constructor không tự chạy count để xác minh con số đó và cũng không tự cắt một danh sách lớn xuống đúng hai phần tử.
+This snippet assumes the caller actually has a matching total of 12. The constructor does not run a count query to verify that number, nor does it slice a larger list down to two elements.
 
-`getAverageDistance()` lấy metadata từ GeoResults dùng để dựng trang. Đừng tự hiểu đó là average của toàn bộ 12 địa điểm nếu nguồn chỉ chứa phần tử của trang hiện tại.
+`getAverageDistance()` reads metadata from the GeoResults used to build the page. Do not assume it is the average across all 12 places if the source only contains the current page's elements.
 
-Xem [GeoPage](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/GeoPage.html) và [mã nguồn GeoPage](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/geo/GeoPage.java).
+See [GeoPage](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/GeoPage.html) and [GeoPage source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/geo/GeoPage.java).
 
-### Không tạo tổng giả từ kích thước danh sách
+### Do not fabricate a total from list size
 
-Nếu truy vấn chỉ trả 20 kết quả gần nhất, `total = 20` không chứng minh chỉ có 20 địa điểm phù hợp trong store.
+If a query returns at most 20 nearest results, `total = 20` does not prove there are only 20 matching places in the store.
 
-Nếu không biết tổng, chọn hợp đồng đầu ra không hứa tổng thay vì bọc dữ liệu vào Page với một con số đoán.
+If the total is unknown, choose an output contract that does not promise a total rather than wrapping the data in a Page with a guessed number.
 
-Khi map trang sang DTO, phần tử mapper nhận được vẫn là GeoResult:
+When mapping a page to DTOs, the element received by the mapper is still GeoResult:
 
 ~~~java
 Page<PlaceView> placesOnly = geoPage.map(
@@ -362,13 +362,13 @@ Page<PlaceView> placesOnly = geoPage.map(
 );
 ~~~
 
-Phép map trên bỏ distance khỏi kiểu phần tử đầu ra. Nó có thể phù hợp nếu API không cần khoảng cách, nhưng phải là một quyết định có chủ đích.
+That mapping drops distance from the output element type. That can be appropriate if the API does not need distances, provided it is an intentional decision.
 
-Thông tin average đặc thù không nằm trong hợp đồng chung của `Page`. Nếu response cần nó, hãy đưa metadata đó vào representation đã thiết kế thay vì mặc định mọi phép map giữ nguyên mọi metadata chuyên biệt.
+Specialized average metadata is not part of the general `Page` contract. If the response needs it, put that metadata into a designed representation rather than assuming every map operation preserves all specialized metadata.
 
-## 7. MongoDB: kiểu trả về gắn với query và mô hình thực thi
+## 7. MongoDB: return types tied to queries and execution models
 
-Với Spring Data MongoDB imperative, một repository có thể có phương thức:
+With imperative Spring Data MongoDB, a repository can declare a method:
 
 ~~~java
 import org.springframework.data.geo.Distance;
@@ -386,9 +386,9 @@ public interface PlaceRepository
 }
 ~~~
 
-Trong chữ ký này, `Place` là aggregate đã được mapping cho MongoDB và có property `location` phù hợp. Đoạn repository chưa định nghĩa model hoặc cấu hình database.
+In this signature, `Place` is an aggregate mapped for MongoDB with an appropriate `location` property. The repository snippet does not define the model or database configuration.
 
-Một lời gọi có thể dùng:
+A call site might look like:
 
 ~~~java
 Point center = new Point(106.70, 10.78);
@@ -398,33 +398,33 @@ GeoResults<Place> results =
     repository.findByLocationNear(center, radius);
 ~~~
 
-Với hệ tọa độ địa lý mà ví dụ giả định, `x` là longitude và `y` là latitude. `Point` của Commons bản thân chỉ biểu diễn x/y; quy ước địa lý thuộc cách dùng với store.
+Under the geographic coordinate system assumed by the example, `x` is longitude and `y` is latitude. Commons' `Point` itself only represents x/y; the geographic convention comes from how it is used with the store.
 
-Spring Data MongoDB tài liệu hóa các geo query trả entity hoặc GeoResults, và cách metric ảnh hưởng truy vấn. Không cần sao chép trực tiếp toán tử cấp thấp của một ví dụ khác vào repository Commons. Xem [MongoDB-specific Query Methods — Geo-spatial Queries](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html#mongodb.repositories.queries.geo-spatial).
+Spring Data MongoDB documents geo queries returning entities or GeoResults, and how metrics affect queries. There is no need to copy low-level operators from another example directly into a Commons repository. See [MongoDB-specific Query Methods — Geo-spatial Queries](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html#mongodb.repositories.queries.geo-spatial).
 
-### Dữ liệu vị trí và chỉ mục phải phù hợp
+### Location data and indexes must match
 
-Cần xác định:
+Verify:
 
-- Dữ liệu là GeoJSON hay dạng tọa độ được API đó hỗ trợ.
-- Thứ tự tọa độ và hệ tọa độ.
-- Loại geo index cần cho query.
-- Khoảng cách đầu vào và đầu ra được biểu diễn theo đơn vị nào.
-- Những ràng buộc hoặc giới hạn của phiên bản server/module.
+- Whether data is stored as GeoJSON or a coordinate format supported by that API.
+- Coordinate order and coordinate system.
+- Which type of geo index the query requires.
+- Which units input and output distances are expressed in.
+- Any constraints or limits of the server/module version.
 
-Annotation như `@GeoSpatialIndexed` cung cấp metadata chỉ mục. Sự tồn tại của annotation không chứng minh database đang có chỉ mục tương ứng.
+An annotation such as `@GeoSpatialIndexed` provides index metadata. The presence of the annotation does not prove the database currently has that index.
 
-Spring Data MongoDB yêu cầu chính sách tạo chỉ mục được bật hoặc thực hiện tường minh theo cấu hình ứng dụng. Xem [MongoDB Index Creation](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/mapping-index-management.html).
+Spring Data MongoDB requires index creation policy to be enabled or executed explicitly per application configuration. See [MongoDB Index Creation](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/mapping-index-management.html).
 
-### Không ghép hai phương thức chỉ khác return type
+### Do not declare two methods differing only by return type
 
-Một query có thể có các lựa chọn kiểu kết quả khác nhau theo tài liệu store. Tuy nhiên, Java không cho khai báo hai phương thức cùng tên và cùng tham số mà chỉ khác return type.
+A query may offer different result-type choices in store documentation. However, Java does not allow declaring two methods with the same name and parameter types differing only in return type.
 
-Nếu so sánh phương án `List<Place>` với `GeoResults<Place>`, hãy coi chúng là những lựa chọn thiết kế hoặc dùng các phương thức hợp lệ khác nhau. Không đặt nguyên hai chữ ký trùng nhau vào cùng interface.
+When comparing `List<Place>` against `GeoResults<Place>`, treat them as design alternatives or use distinct valid method names. Do not put two identical signatures into the same interface.
 
-## 8. Reactive MongoDB không dùng cùng mọi wrapper imperative
+## 8. Reactive MongoDB does not use every imperative wrapper
 
-Reactive repository có thể trả:
+A reactive repository can return:
 
 ~~~java
 import org.springframework.data.geo.Distance;
@@ -444,31 +444,31 @@ public interface ReactivePlaceRepository
 }
 ~~~
 
-Tài liệu Spring Data MongoDB nêu rằng truy vấn geo reactive hỗ trợ domain type và `GeoResult<T>` bên trong reactive wrapper. `GeoResults` và `GeoPage` không được hỗ trợ như các wrapper tương ứng ở repository geo reactive vì chúng gắn với việc tính trước average.
+Spring Data MongoDB documentation states that reactive geo queries support domain types and `GeoResult<T>` inside reactive wrappers. `GeoResults` and `GeoPage` are not supported as corresponding wrappers on reactive geo repositories because they involve pre-computing an average.
 
-Có thể truyền `Pageable` cho những query được hỗ trợ để điều khiển phần kết quả, nhưng điều đó không tự tạo tổng hoặc biến Flux thành GeoPage. Giới hạn này được mô tả trong [MongoDB geo repository queries](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
+You can pass `Pageable` to supported queries to control the slice of results, though doing so does not produce a total or turn Flux into GeoPage. This limitation is described in [MongoDB geo repository queries](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
 
-### Tính average trong reactive là một quyết định xử lý
+### Computing an average in reactive code is a processing decision
 
-Nếu ứng dụng cần average trên một nguồn hữu hạn, nó phải tổng hợp các khoảng cách trong phạm vi đã chọn. Việc đó có thể cần chờ nguồn hoàn tất.
+If the application needs an average over a finite source, it must aggregate distances within the chosen scope. That may require waiting for the source to complete.
 
-Nếu dùng `collectList()` để tự tạo GeoResults, ứng dụng đã chủ động materialize danh sách. Cách làm đó không biến chữ ký `Mono<GeoResults<T>>` thành một return type tự động được mọi repository hỗ trợ.
+If you use `collectList()` to build GeoResults yourself, the application is explicitly materializing the list. Doing so does not make `Mono<GeoResults<T>>` a repository return type automatically supported by every repository.
 
-Không gọi `block()` chỉ để chuyển đường đi reactive sang dạng imperative cho tiện bọc wrapper. Hãy chọn hợp đồng đầu ra và cách xử lý phù hợp vòng đời thực thi.
+Do not call `block()` just to convert a reactive flow to imperative style for the convenience of wrapping it. Choose an output contract and processing strategy that fit the execution lifecycle.
 
-Với một nguồn lớn hoặc không hoàn tất, khái niệm “average cuối cùng của toàn bộ nguồn” cần được thiết kế lại theo phạm vi, cửa sổ hoặc giới hạn cụ thể.
+For a large or unbounded source, the notion of a "final average of the entire source" must be redesigned around a concrete scope, window, or limit.
 
-## 9. Redis: cùng GeoResults nhưng content có thể là GeoLocation
+## 9. Redis: same GeoResults, but content can be GeoLocation
 
-Spring Data Redis có API geo ở tầng template/operations. Kết quả có thể mang dạng:
+Spring Data Redis provides geo APIs at the template/operations layer. Results can take the form:
 
 ~~~java
 GeoResults<RedisGeoCommands.GeoLocation<String>>
 ~~~
 
-Trong đó, content của mỗi GeoResult là một GeoLocation chứa tên member và thông tin vị trí theo dữ liệu được yêu cầu, không phải tự động là entity `Place` của ứng dụng.
+Here, the content of each GeoResult is a GeoLocation holding the member name and requested location details, not automatically the application's `Place` entity.
 
-Ví dụ API search:
+Search API example:
 
 ~~~java
 import org.springframework.data.geo.Distance;
@@ -508,81 +508,81 @@ public final class RedisNearbyExample {
 }
 ~~~
 
-Đoạn mã giả định Redis server và driver hỗ trợ lệnh đang dùng, và key đã chứa dữ liệu geo phù hợp. Ví dụ minh họa API operations, không phải lời khẳng định mọi Redis repository derived query có cùng kiểu trả về.
+This code assumes the Redis server and driver support the command used and that the key already holds appropriate geo data. The example illustrates the operations API, not a claim that every Redis repository derived query has the same return type.
 
-Vai trò từng tùy chọn:
+Purpose of each option:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| `includeDistance()` | Yêu cầu trả khoảng cách từ tâm |
-| `includeCoordinates()` | Yêu cầu trả tọa độ |
-| `sortAscending()` | Yêu cầu thứ tự gần đến xa |
-| `limit(20)` | Giới hạn số phần tử được trả |
+| `includeDistance()` | Requests returning distance from center |
+| `includeCoordinates()` | Requests returning coordinates |
+| `sortAscending()` | Requests ordering from nearest to farthest |
+| `limit(20)` | Caps the number of returned elements |
 
-Nếu query không yêu cầu khoảng cách, không diễn giải giá trị thiếu hoặc giá trị thay thế của adapter thành một khoảng cách đã được đo bằng 0.
+If the query does not request distance, do not interpret a missing value or an adapter fallback value as a measured distance of 0.
 
-Các API được mô tả trong [GeoOperations](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/GeoOperations.html), [GeoSearchCommandArgs](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/connection/RedisGeoCommands.GeoSearchCommandArgs.html) và [GeoReference](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/domain/geo/GeoReference.html).
+These APIs are described in [GeoOperations](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/GeoOperations.html), [GeoSearchCommandArgs](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/connection/RedisGeoCommands.GeoSearchCommandArgs.html), and [GeoReference](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/domain/geo/GeoReference.html).
 
-### GeoLocation không tự là domain object
+### GeoLocation is not automatically a domain object
 
-Có thể lấy member bằng `hit.getContent().getName()`. Nếu member là ID, ứng dụng cần đọc dữ liệu chi tiết theo nhu cầu.
+You can obtain the member via `hit.getContent().getName()`. If the member is an ID, the application must fetch detailed data as needed.
 
-Không cast:
+Do not cast:
 
 ~~~java
 GeoResults<GeoLocation<String>>
 ~~~
 
-thành:
+to:
 
 ~~~java
 GeoResults<Place>
 ~~~
 
-Chúng có cấu trúc content khác nhau. Adapter cần ánh xạ tường minh, đồng thời giữ khoảng cách đi cùng đúng member.
+They have different content structures. The adapter must map explicitly while keeping each distance paired with the right member.
 
-Nếu bổ sung dữ liệu chi tiết theo lô và loại một số member không còn tồn tại, average của tập cuối cùng cần được xem xét lại. Đừng giữ metadata cũ cho một danh sách đã thay đổi mà không có quy ước rõ.
+If you batch-enrich details and discard some members that no longer exist, the final set's average needs to be reconsidered. Do not keep stale metadata for a modified list without an explicit convention.
 
-Cấu trúc member/point được mô tả trong [GeoLocation](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/connection/RedisGeoCommands.GeoLocation.html).
+The member/point structure is described in [GeoLocation](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/connection/RedisGeoCommands.GeoLocation.html).
 
-## 10. Thứ tự gần nhất là hợp đồng của query
+## 10. Nearest-first ordering is a query contract
 
-Một danh sách `GeoResults` có thể được tạo từ danh sách theo bất kỳ thứ tự nào. Wrapper không tự sắp xếp lại theo distance khi khởi tạo.
+A `GeoResults` instance can be constructed from a list in any order. The wrapper does not re-sort by distance on construction.
 
-Do đó:
+Therefore:
 
 ~~~java
 GeoResult<PlaceView> first = results.getContent().get(0);
 ~~~
 
-chỉ lấy phần tử đầu. Nó chưa chứng minh đó là địa điểm gần nhất.
+only retrieves the first element. It does not prove that element is the closest place.
 
-Muốn dùng cách đọc này, phải:
+To rely on this access pattern, you must:
 
-1. Kiểm tra danh sách không rỗng.
-2. Có hợp đồng query hoặc một bước xử lý đã bảo đảm thứ tự gần đến xa.
-3. Giữ đúng distance gắn với từng phần tử trong các bước ánh xạ.
+1. Check that the list is non-empty.
+2. Have a query contract or processing step that guarantees nearest-to-farthest order.
+3. Preserve the exact distance attached to each element across mapping steps.
 
-Nếu tự sort, phải so sánh theo các distance có ngữ nghĩa/đơn vị tương thích. Không so `getValue()` của một giá trị km với một giá trị mile như các số cùng đơn vị.
+If sorting manually, compare distances with compatible semantics/units. Do not compare `getValue()` of a km value against a mile value as if they shared the same unit.
 
-### Limit và sort phải đi cùng ý nghĩa nghiệp vụ
+### Limit and sort must align with business intent
 
-Lấy một tập bất kỳ rồi sort trong bộ nhớ không luôn tương đương lấy N kết quả gần nhất tại store.
+Fetching an arbitrary subset and sorting in memory is not always equivalent to fetching the N nearest results from the store.
 
-Khi query có option ưu tiên tìm nhanh một số kết quả mà không bảo đảm tập gần nhất toàn cục, không tự quảng bá response là “N địa điểm gần nhất” nếu hợp đồng đó chưa được đáp ứng.
+When a query uses an option that favors finding some results quickly without guaranteeing the global nearest set, do not advertise the response as "the N nearest places" unless that contract is actually satisfied.
 
-Nếu khoảng cách bằng nhau, thứ tự tiếp theo có thể cần một quy tắc bổ sung. Wrapper không tự cung cấp tie-breaker theo ID.
+If distances are tied, subsequent ordering may require an additional rule. The wrapper does not automatically provide a tie-breaker by ID.
 
 
-## 11. Chuẩn hóa kết quả trước khi sử dụng chung
+## 11. Normalizing results before shared consumption
 
-Helper sau chọn một hợp đồng hẹp:
+The following helper selects a narrow contract:
 
-- Chỉ nhận distance đo được bằng `Metrics.KILOMETERS` hoặc `Metrics.MILES`.
-- Chuyển từng phần tử về km.
-- Từ chối số không hữu hạn hoặc âm.
-- Giữ thứ tự và content của từng phần tử.
-- Tính lại average trên chính danh sách đã chuẩn hóa.
+- Accepts only distances measured in `Metrics.KILOMETERS` or `Metrics.MILES`.
+- Converts each element to km.
+- Rejects non-finite or negative numbers.
+- Preserves each element's order and content.
+- Recomputes the average over the normalized list itself.
 
 ~~~java
 import java.util.ArrayList;
@@ -651,15 +651,15 @@ public final class GeoResultNormalizer {
 }
 ~~~
 
-Đây là chính sách của helper, không phải khẳng định mọi metric khác đều sai. Nếu store trả một đơn vị hoặc biểu diễn normalized khác, adapter phải chuyển nó theo đúng hợp đồng của store trước khi đưa vào luồng dùng helper này.
+This is the helper's policy, not a claim that all other metrics are invalid. If a store returns a different unit or normalized representation, the adapter must convert it according to the store's contract before entering a flow using this helper.
 
-Không gán lại metric km cho một số chưa biết đơn vị chỉ để vượt qua kiểm tra.
+Do not relabel an unknown-unit number with the km metric just to pass validation.
 
-Helper cố ý không lấy average có sẵn của nguồn. Nó định nghĩa average đầu ra là trung bình của các phần tử sau chuẩn hóa đang được trả về. Nếu nghiệp vụ cần average trên một tập rộng hơn, phải dùng một metadata khác với phạm vi được mô tả rõ.
+The helper intentionally ignores any pre-existing average on the source. It defines the output average as the mean of the returned normalized elements. If the business needs an average over a broader set, use separate metadata with a clearly documented scope.
 
-### Giữ distance khi đổi content
+### Keeping distance when transforming content
 
-Nếu chuyển entity sang DTO, giữ khoảng cách của chính kết quả đó:
+When mapping an entity to a DTO, retain that exact result's distance:
 
 ~~~java
 GeoResult<PlaceView> mapped = new GeoResult<>(
@@ -668,13 +668,13 @@ GeoResult<PlaceView> mapped = new GeoResult<>(
 );
 ~~~
 
-Đây là đoạn minh họa, trong đó `toPlaceView` là mapper nội dung của ứng dụng. Không tính lại distance chỉ vì đổi kiểu của content, trừ khi nghiệp vụ thực sự thay đổi cách đo.
+This is an illustration where `toPlaceView` is an application content mapper. Do not recompute distance merely because the content type changed, unless the business actually changes how distance is measured.
 
-Nếu ánh xạ nhiều nguồn, phải giữ liên hệ member/ID với distance. Ghép hai danh sách bằng vị trí sau khi một danh sách đã đổi thứ tự có thể tạo khoảng cách của địa điểm khác.
+When enriching from multiple sources, preserve the association between member/ID and distance. Zipping two lists by index after one list changed order can attach another place's distance.
 
-## 12. Thiết kế cổng truy vấn theo khả năng thực tế
+## 12. Designing query ports around real store capabilities
 
-Có thể giữ service độc lập với MongoDB hoặc Redis bằng một port:
+You can keep the service independent of MongoDB or Redis through a port:
 
 ~~~java
 import org.springframework.data.geo.GeoResults;
@@ -693,7 +693,7 @@ public record PlaceView(
 }
 ~~~
 
-Một model đầu vào cho tìm kiếm tọa độ địa lý:
+An input model for geographic coordinate search:
 
 ~~~java
 import org.springframework.data.geo.Distance;
@@ -751,31 +751,31 @@ public record NearbyQuery(
 }
 ~~~
 
-Giới hạn 50 km và 100 kết quả là chính sách minh họa. Module store có thể có giới hạn tọa độ hoặc query chặt hơn và adapter phải kiểm tra thêm khi cần.
+The 50 km and 100 result limits are illustrative policies. A store module may impose stricter coordinate or query limits, and the adapter must enforce additional checks when needed.
 
-`Point` không tự trở thành một kiểu có đầy đủ thông tin CRS. Ví dụ chọn rõ quy ước tọa độ địa lý ngay ở tên field và ở port. Xem API [Point](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Point.html).
+`Point` does not automatically become a type carrying full CRS metadata. The example explicitly establishes the geographic coordinate convention right in the field names and the port. See the [Point](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/geo/Point.html) API.
 
-### Hợp đồng cần ghi rõ cho adapter
+### Contract to specify clearly for the adapter
 
-Trong ví dụ, implementation của port phải:
+In this example, the port implementation must:
 
-1. Tìm theo tâm và bán kính từ query.
-2. Áp dụng giới hạn kết quả theo khả năng store.
-3. Trả kết quả gần đến xa nếu đó là yêu cầu của chức năng.
-4. Cung cấp khoảng cách thực sự được query trả hoặc được tính theo quy tắc đã xác định.
-5. Chuyển nội dung sang `PlaceView` và distance sang các metric helper chấp nhận.
-6. Áp dụng các điều kiện phạm vi/nghiệp vụ trong truy vấn khi cần.
-7. Báo lỗi phù hợp nếu capability cần thiết không tồn tại, thay vì trả distance giả.
+1. Search by center and radius from the query.
+2. Apply the result limit according to store capabilities.
+3. Return results nearest-first if required by the feature.
+4. Provide actual distances returned by the query or calculated under defined rules.
+5. Map content to `PlaceView` and distances to metrics accepted by the helper.
+6. Apply scoping/business predicates inside the query when needed.
+7. Report an appropriate error if a required capability does not exist, rather than returning dummy distances.
 
-Đây là hợp đồng do ứng dụng thiết kế. Tạo interface không tự thực hiện bất kỳ bước nào trong số đó.
+This is an application-designed contract. Creating the interface does not implement any of these steps automatically.
 
-Nếu một store không hỗ trợ cùng thao tác repository nhưng có API template phù hợp, adapter có thể dùng API đó. Nếu cần extension spatial hoặc query riêng, phải triển khai và xác minh ở module tương ứng.
+If a store does not support the same repository operation yet provides an appropriate template API, the adapter can use that API. If spatial extensions or custom queries are needed, implement and verify them in the respective module.
 
-Không lấy việc `GeoResults` nằm trong Commons làm bằng chứng JPA/JDBC repository thông thường tự hiểu toàn bộ geo query.
+Do not cite the presence of `GeoResults` in Commons as proof that ordinary JPA/JDBC repositories understand all geo queries automatically.
 
-## 13. DTO đầu ra thể hiện khoảng cách và phạm vi average
+## 13. Output DTOs expressing distances and average scope
 
-DTO có thể tránh công khai toàn bộ cấu trúc nội bộ của Distance hoặc entity:
+A DTO can avoid exposing the internal structure of Distance or entities:
 
 ~~~java
 import java.util.List;
@@ -835,11 +835,11 @@ public record NearbyResponse(
 }
 ~~~
 
-Tên field chỉ rõ đơn vị km. `returnedCount` là số phần tử trả về; nó không được đặt tên thành `totalElements` vì port chưa hứa cung cấp tổng toàn bộ tập phù hợp.
+Field names explicitly indicate the km unit. `returnedCount` is the number of returned elements; it is not named `totalElements` because the port has not promised the total count of the entire matching set.
 
-Annotation trên Summary thể hiện lựa chọn giữ field average khi null với JSON converter Jackson phù hợp. Khi dùng converter khác hoặc cấu hình serialization riêng, cần kiểm tra representation thực tế.
+The annotation on Summary reflects a choice to keep the average field when null with a compatible Jackson JSON converter. When using another converter or custom serialization settings, verify the actual serialized output.
 
-Với fixture hai địa điểm, output mong muốn là:
+For the two-place fixture, the expected output is:
 
 ~~~json
 {
@@ -862,7 +862,7 @@ Với fixture hai địa điểm, output mong muốn là:
 }
 ~~~
 
-Khi rỗng:
+When empty:
 
 ~~~json
 {
@@ -874,7 +874,7 @@ Khi rỗng:
 }
 ~~~
 
-Service có thể sử dụng cùng representation:
+The service can use the same representation:
 
 ~~~java
 import java.util.Objects;
@@ -897,13 +897,13 @@ public final class NearbyPlaceService {
 }
 ~~~
 
-Service này vẫn cần một adapter thực thi port. Nó không tự tạo geospatial index, sửa đơn vị của dữ liệu không rõ nguồn hoặc tính đường đi giao thông.
+This service still needs an adapter implementing the port. It does not create geospatial indexes, fix units of data from unknown sources, or compute road-network routing.
 
-Không làm tròn khoảng cách quá sớm rồi dùng số đã làm tròn để lọc hoặc tính average. Nếu muốn số chữ số hiển thị cố định, hãy chọn chính sách trình bày và độ chính xác phù hợp.
+Do not round distances too early and then use the rounded numbers for filtering or averaging. If a fixed number of display digits is desired, choose an appropriate presentation policy and precision.
 
-## 14. Kiểm thử value object và kiểm thử tích hợp là hai lớp khác nhau
+## 14. Value-object tests and integration tests are two separate layers
 
-Có thể kiểm tra luồng chuẩn hóa mà chưa cần database:
+You can test the normalization flow without a database:
 
 ~~~java
 import java.util.List;
@@ -1014,77 +1014,77 @@ class GeoResultsContractTest {
 }
 ~~~
 
-Đây là mẫu kiểm thử cho người học, không phải báo cáo đã chạy trên một database cụ thể. Sai số trong kiểm tra chuyển đổi nhằm tránh so sánh số thực bằng chuỗi hoặc bằng tuyệt đối không phù hợp.
+These are sample tests for learners, not a report of execution against a specific database. Tolerances in conversion checks avoid inappropriate string comparisons or exact floating-point equality.
 
-Các test trên không chứng minh:
+The tests above do not prove that:
 
-- Store tìm đúng các địa điểm trong bán kính.
-- Tọa độ được lưu đúng thứ tự.
-- Chỉ mục geo tồn tại và được sử dụng.
-- Query thực sự trả khoảng cách theo đơn vị dự kiến.
-- Limit và sort đáp ứng yêu cầu nghiệp vụ.
-- Một reactive repository hỗ trợ wrapper đã khai báo.
+- The store finds the right places within the radius.
+- Coordinates are stored in the right order.
+- The geo index exists and is used.
+- The query actually returns distances in the expected unit.
+- Limit and sort meet business requirements.
+- A reactive repository supports the declared wrapper.
 
-Những điều đó cần kiểm thử tích hợp của adapter/store.
+Those require adapter/store integration tests.
 
-### Ma trận tích hợp nên có
+### Recommended integration matrix
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Một điểm đúng tại tâm | Khoảng cách bằng hoặc gần 0 theo độ chính xác store |
-| Một điểm ở xa đã biết | Đơn vị và phép chuyển đổi đúng trong sai số chấp nhận |
-| Đảo longitude/latitude | Dữ liệu sai được phát hiện bằng fixture rõ ràng |
-| Không có điểm phù hợp | Tập rỗng và metadata đúng hợp đồng |
-| Có nhiều điểm hơn limit | Count đầu ra không bị hiểu thành tổng |
-| Hai khoảng cách bằng nhau | Thứ tự có đáp ứng quy tắc đã chọn không? |
-| Query thiếu distance option | Adapter không công khai một distance đo được giả |
-| Thiếu geo index cần thiết | Lỗi được nhận diện ở tầng tích hợp |
-| Reactive query | Kiểu phần tử và vòng đời thực thi đúng khả năng module |
-| Làm giàu dữ liệu theo member ID | Distance vẫn gắn đúng đối tượng sau mapping |
-| Loại bớt một phần tử | Average cuối cùng có cùng phạm vi với content |
+| A point right at the center | Distance is 0 or near 0 within store precision |
+| A point at a known distance | Units and conversions are right within acceptable tolerance |
+| Swapped longitude/latitude | Bad data caught via clear fixtures |
+| No matching points | Empty set and metadata match contract |
+| More points than limit | Output count is not mistaken for total |
+| Two equal distances | Does ordering satisfy the chosen tie-breaking rule? |
+| Query missing distance option | Adapter does not expose a fake measured distance |
+| Missing required geo index | Failure is identified at the integration layer |
+| Reactive query | Element types and execution lifecycle match module capabilities |
+| Enriching data by member ID | Distances remain paired with the right objects after mapping |
+| Filtering out an element | Final average matches the scope of content |
 
-## 15. Chọn kiểu trả về theo thông tin cần có
+## 15. Choosing a return type based on required information
 
-| Nhu cầu | Kiểu có thể cân nhắc | Điều phải kiểm tra |
+| Need | Candidate type | What to verify |
 |---|---|---|
-| Chỉ cần địa điểm | `List<T>` hoặc wrapper tương ứng | Query có cần giữ distance không? |
-| Một phần tử kèm khoảng cách | `GeoResult<T>` trong API được hỗ trợ | Cardinality và ngữ cảnh điểm tham chiếu |
-| Một tập kết quả cùng distance | `GeoResults<T>` | Metric và phạm vi average |
-| Kết quả geo có thông tin trang | `GeoPage<T>` nếu API hỗ trợ | Nguồn tổng và average của tập nào |
-| Geo reactive trên MongoDB | `Flux<GeoResult<T>>` hoặc domain stream được hỗ trợ | Không giả định GeoResults/GeoPage được hỗ trợ tương tự imperative |
-| Redis GEO operations | `GeoResults<GeoLocation<M>>` theo API | Member, distance option và mapping sang domain |
-| Store có wrapper chuyên biệt | Kiểu do module định nghĩa | Không ép mọi metadata vào một wrapper khác |
+| Places only | `List<T>` or corresponding wrapper | Does the query need to keep distances? |
+| Single element with distance | `GeoResult<T>` in a supported API | Cardinality and reference-point context |
+| Result set with distances | `GeoResults<T>` | Metric and average scope |
+| Paginated geo results | `GeoPage<T>` if supported by API | Source of total and which set the average covers |
+| Reactive geo on MongoDB | `Flux<GeoResult<T>>` or supported domain stream | Do not assume GeoResults/GeoPage are supported like imperative |
+| Redis GEO operations | `GeoResults<GeoLocation<M>>` per API | Member, distance option, and mapping to domain |
+| Store with dedicated wrapper | Module-defined type | Do not force all metadata into a different wrapper |
 
-Chọn return type sau khi xác định thông tin cần giữ. Nếu chọn `List<T>` từ đầu, khoảng cách có thể không còn trong mô hình đầu ra dù store đã tính nó.
+Choose the return type after deciding which information must be kept. If you choose `List<T>` up front, distances may be lost from the output model even though the store computed them.
 
-Ngược lại, thêm `GeoResults` vào chữ ký không tạo ra distance đúng nếu query và adapter không cung cấp dữ liệu đó.
+Conversely, putting `GeoResults` into a signature does not produce accurate distances if the query and adapter do not supply them.
 
-## 16. Bài thực hành và chẩn đoán nhanh
+## 16. Practice exercises and quick troubleshooting
 
-Thực hành:
+Practice:
 
-1. Tạo hai GeoResult cùng đơn vị và đọc content/distance.
-2. Tạo GeoResults với metric tường minh, kiểm tra average của fixture.
-3. Trộn km và mile, sau đó chuẩn hóa từng phần tử trước khi tính average.
-4. Xử lý tập rỗng mà không trình bày average 0 như một số đo thực.
-5. Chọn một store được hỗ trợ và xác định API thực thi geo query.
-6. Kiểm tra mapping tọa độ, chỉ mục, đơn vị, sort và limit.
-7. Nếu dùng Redis, ánh xạ member về DTO mà vẫn giữ đúng distance.
-8. Nếu dùng reactive, chọn wrapper đúng và tránh materialize toàn bộ chỉ vì muốn tái sử dụng một DTO.
-9. Khi cần phân trang, xác định nguồn total trước khi công bố nó.
-10. Viết rõ average tính trên trang, danh sách trả về hay một tập khác.
+1. Create two GeoResult instances with the same unit and read content/distance.
+2. Create GeoResults with an explicit metric and check the fixture's average.
+3. Mix km and miles, then normalize each element before averaging.
+4. Handle an empty set without presenting an average of 0 as a real measurement.
+5. Pick a supported store and identify the API executing the geo query.
+6. Verify coordinate mapping, indexes, units, sort, and limit.
+7. If using Redis, map members to DTOs while preserving the right distances.
+8. If using reactive, pick the right wrapper and avoid materializing everything just to reuse a DTO.
+9. When pagination is needed, verify the source of total before exposing it.
+10. Document clearly whether average is computed over the page, the returned list, or another set.
 
-Chẩn đoán:
+Troubleshooting:
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Khoảng cách sai hàng nghìn lần | Đang nhầm mét, km hoặc normalized value? |
-| Average không khớp các phần tử | Có trộn metric, đổi danh sách hoặc dùng average nguồn khác phạm vi? |
-| Phần tử đầu không gần nhất | Query đã bảo đảm thứ tự chưa? |
-| Đổi return type làm repository lỗi | Module và mô hình imperative/reactive có hỗ trợ wrapper đó không? |
-| Có GeoLocation nhưng thiếu tên địa điểm | Content là member metadata, chưa phải domain object? |
-| Có annotation geo index nhưng query vẫn lỗi | Chỉ mục đã thực sự được tạo trên store chưa? |
-| Tập rỗng được hiểu thành mọi điểm ở tâm | Có đang công khai average zero như một số đo thực? |
-| Trang có “tổng” bằng đúng limit | Tổng đó có được xác định hay chỉ là kích thước danh sách? |
+| Distances off by a factor of thousands | Are meters, km, or normalized values being mixed up? |
+| Average disagrees with elements | Were metrics mixed, the list modified, or a differently scoped source average kept? |
+| First element is not the closest | Did the query guarantee ordering? |
+| Changing return type breaks repository | Does the module and imperative/reactive model support that wrapper? |
+| GeoLocation returned without place name | Is content member metadata rather than the domain object? |
+| Geo index annotation present but query fails | Has the index actually been created in the store? |
+| Empty set interpreted as all points at center | Is a zero average being exposed as a real measurement? |
+| Page "total" equals the exact limit | Was the total actually determined or just taken from list size? |
 
-Điều cần giữ rõ là: **GeoResult giữ nội dung cùng khoảng cách; GeoResults giữ danh sách và metadata; đơn vị cùng phạm vi quyết định ý nghĩa của con số; module store quyết định query và kiểu kết quả nào thực sự được hỗ trợ.**
+The key points to keep clear are: **GeoResult holds content paired with distance; GeoResults holds the list and metadata; units and scope define what the numbers mean; the store module determines which queries and result types are actually supported.**

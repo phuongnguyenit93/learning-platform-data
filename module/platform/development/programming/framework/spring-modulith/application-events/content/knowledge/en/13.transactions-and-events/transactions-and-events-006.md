@@ -1,60 +1,60 @@
-# Event sau khi rollback trong Spring Modulith
+# Events After Rollback in Spring Modulith
 
-Khi một transaction đặt hàng thất bại, dữ liệu vừa thay đổi trong database có thể được hoàn tác. Tuy nhiên, application event đã được gọi bằng `publishEvent(...)` trước thời điểm thất bại **không tự biến mất khỏi mọi listener**, và một thao tác bên ngoài như gửi email hoặc gọi API không tự được hoàn tác cùng database. Chính vì vậy, cần hiểu rõ **event sau khi rollback**: listener nào được chạy, lúc nào được chạy, nó nhìn thấy dữ liệu gì, và có thể làm gì một cách an toàn.
+When an order transaction fails, data changed in the database can be undone. However, an application event already passed to `publishEvent(...)` before the failure **does not automatically vanish from every listener**, and an external operation such as sending an email or calling an API is not rolled back alongside the database. Therefore, it is essential to understand **events after rollback**: which listeners execute, when they run, what data they see, and what they can safely do.
 
-Trong chương **Giao dịch và event** của `SPRING_MODULITH_APPLICATION_EVENTS`, chúng ta nghiên cứu cơ chế `@TransactionalEventListener(phase = AFTER_ROLLBACK)` của Spring và cách vận dụng vào các module Spring Modulith. Mục tiêu rộng hơn của module học là giao tiếp giữa các module bằng application events để giảm phụ thuộc, giữ ranh giới nghiệp vụ, đồng thời quản lý publisher, listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát việc giao sự kiện đáng tin cậy.
+In the **Transactions and Events** chapter of `SPRING_MODULITH_APPLICATION_EVENTS`, we examine Spring's `@TransactionalEventListener(phase = AFTER_ROLLBACK)` mechanism and how to apply it across Spring Modulith modules. The broader goal of this learning module is inter-module communication via application events to reduce coupling and preserve business boundaries while managing publishers, listeners, post-commit processing, the Event Publication Registry, retries, testing, and observability for reliable event delivery.
 
-> **Ý chính:** `AFTER_ROLLBACK` là **điều kiện kích hoạt callback khi transaction nguồn rollback**, không phải cơ chế tự tạo durable failure event, không phải lời hứa rằng side effect trong transaction đã được khôi phục, và cũng không tự cung cấp retry.
+> **Main takeaway:** `AFTER_ROLLBACK` is a **condition triggering a callback when the source transaction rolls back**, not a mechanism that automatically creates durable failure events, not a promise that in-transaction side effects were undone, and not automatic retry support.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả điểm khác nhau giữa `@EventListener` thường và `@TransactionalEventListener` theo pha transaction.
-2. Giải thích điều kiện để listener `AFTER_ROLLBACK` được gọi và những trường hợp nó không được gọi.
-3. Thiết kế event đủ nghĩa để phân biệt **ý định/thử thực hiện** với **sự thật nghiệp vụ đã commit**.
-4. Dùng `REQUIRES_NEW` ở một service độc lập để ghi audit/metric sau rollback nếu ứng dụng thực sự cần lưu dữ liệu đó.
-5. Phân biệt rollback của transaction nguồn với transaction mới hoặc side effect bên ngoài.
-6. Nhận diện các tình huống khó: rollback-only, checked exception, lời gọi nội bộ không qua proxy, transaction không tồn tại, `NESTED` và `REQUIRES_NEW`.
-7. Viết integration test kiểm tra callback sau rollback mà không bị cấu hình rollback của Spring Test làm sai kết quả.
-8. Đánh giá khi nào cần outbox, registry, retry hoặc workflow bền vững thay vì chỉ dựa vào callback sau rollback.
+1. Describe the differences between a standard `@EventListener` and a phase-bound `@TransactionalEventListener`.
+2. Explain the conditions under which an `AFTER_ROLLBACK` listener is invoked and when it is not.
+3. Design meaningful events that distinguish an **intent/attempt** from a **committed business fact**.
+4. Use `REQUIRES_NEW` in an independent service to record audits/metrics after rollback when the application truly needs to persist them.
+5. Distinguish rollback of the source transaction from new transactions or external side effects.
+6. Identify tricky cases: rollback-only, checked exceptions, non-proxied internal calls, missing transactions, `NESTED`, and `REQUIRES_NEW`.
+7. Write integration tests verifying post-rollback callbacks without being misled by Spring Test's default rollback behavior.
+8. Evaluate when an outbox, registry, retry, or durable workflow is needed rather than relying solely on a post-rollback callback.
 
-## 2. Bối cảnh: đơn hàng bị từ chối sau khi đã publish event
+## 2. Context: An Order Rejected After Publishing an Event
 
-Giả sử module `ordering` thực hiện luồng:
+Suppose the `ordering` module executes this flow:
 
-1. Tạo đơn hàng ở trạng thái tạm.
-2. Publish một event biểu thị **một lần thử xử lý đơn**.
-3. Kiểm tra thêm điều kiện nghiệp vụ như chống gian lận.
-4. Nếu kiểm tra thất bại, ném exception để transaction rollback.
+1. Create an order in a provisional state.
+2. Publish an event representing **an attempt to process the order**.
+3. Perform additional business checks such as fraud screening.
+4. If validation fails, throw an exception so the transaction rolls back.
 
-Module `operations` muốn tăng số lượt thử đặt hàng bị rollback, còn module `notification` chỉ được gửi email xác nhận khi đơn hàng **đã commit**. Hai consumer quan tâm đến **hai kết quả transaction khác nhau**.
+The `operations` module wants to count rolled-back order placement attempts, while `notification` must send confirmation emails only when the order **has committed**. The two consumers care about **two opposite transaction outcomes**.
 
 ~~~mermaid
 flowchart TD
-    A["ordering: mở transaction"] --> B["Lưu đơn tạm"]
+    A["ordering: open transaction"] --> B["Save provisional order"]
     B --> C["publish OrderPlacementAttempted"]
-    C --> D{"Kiểm tra nghiệp vụ"}
-    D -->|Đạt| E["Commit"]
-    D -->|Thất bại| F["Rollback"]
-    E --> G["Listener AFTER_COMMIT<br/>Thông báo đặt hàng"]
-    F --> H["Listener AFTER_ROLLBACK<br/>Theo dõi lượt thử thất bại"]
+    C --> D{"Business checks"}
+    D -->|Pass| E["Commit"]
+    D -->|Fail| F["Rollback"]
+    E --> G["AFTER_COMMIT listener<br/>Order notification"]
+    F --> H["AFTER_ROLLBACK listener<br/>Track failed attempt"]
 ~~~
 
-Trong mô hình này, event `OrderPlacementAttempted` **được publish trước khi biết kết quả transaction**. Hai listener quyết định phản ứng theo kết quả commit hoặc rollback. Không nên đặt tên event ấy là `OrderPlacementRolledBack` ngay tại thời điểm publish, vì lúc đó transaction chưa thực sự rollback.
+In this model, `OrderPlacementAttempted` **is published before knowing the transaction outcome**. The two listeners react based on commit or rollback. You should not name that event `OrderPlacementRolledBack` at publish time, because at that moment the transaction has not rolled back yet.
 
-## 3. Bảng pha transaction của listener
+## 3. Listener Transaction Phase Table
 
-`@TransactionalEventListener` của Spring cho phép method listener gắn với một pha của transaction phát event.
+Spring's `@TransactionalEventListener` lets a listener method bind to a phase of the event-publishing transaction.
 
-| Phase | Khi nào được kích hoạt? | Ứng dụng thường gặp |
+| Phase | When is it triggered? | Common use cases |
 | --- | --- | --- |
-| `BEFORE_COMMIT` | Trước khi transaction nguồn thực hiện commit theo cơ chế synchronization | Kiểm tra/bổ sung tác vụ trong giai đoạn chuẩn bị commit; không dùng cho side effect không thể hoàn tác |
-| `AFTER_COMMIT` | Sau khi transaction nguồn commit thành công | Gửi thông báo, cập nhật hệ thống đọc, phản ứng sau sự thật đã lưu |
-| `AFTER_ROLLBACK` | Sau khi transaction nguồn thực sự rollback | Thu thập tín hiệu thất bại, cleanup hoặc audit theo thiết kế |
-| `AFTER_COMPLETION` | Sau khi transaction hoàn tất, dù commit hay rollback | Giải phóng tài nguyên, đo thời gian hoàn tất không phân biệt kết quả |
+| `BEFORE_COMMIT` | Before the source transaction executes commit via synchronization | Checks/additional work during commit preparation; do not use for irreversible side effects |
+| `AFTER_COMMIT` | After the source transaction commits successfully | Sending notifications, updating read models, reacting to persisted facts |
+| `AFTER_ROLLBACK` | After the source transaction actually rolls back | Collecting failure signals, cleanup, or designed auditing |
+| `AFTER_COMPLETION` | After the transaction finishes, whether commit or rollback | Releasing resources, measuring completion time regardless of outcome |
 
-Mặc định của `@TransactionalEventListener` là `AFTER_COMMIT`. Muốn nhận callback khi rollback phải khai báo **rõ** `phase = TransactionPhase.AFTER_ROLLBACK`:
+The default for `@TransactionalEventListener` is `AFTER_COMMIT`. To receive callbacks on rollback, declare `phase = TransactionPhase.AFTER_ROLLBACK` **explicitly**:
 
 ~~~java
 import org.springframework.transaction.event.TransactionPhase;
@@ -62,28 +62,28 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 @TransactionalEventListener(phase = TransactionPhase.AFTER_ROLLBACK)
 public void afterRollback(OrderPlacementAttempted event) {
-    // Chỉ chạy sau rollback của transaction chứa publishEvent(...).
+    // Runs only after rollback of the transaction that called publishEvent(...).
 }
 ~~~
 
-Khác với callback này, một `@EventListener` đồng bộ thông thường có thể chạy **ngay khi publisher gọi `publishEvent(...)`** và do đó có thể chạy trước khi transaction commit hoặc rollback. Không được mặc định mọi listener đều biết kết quả cuối cùng của transaction.
+Unlike this callback, a regular synchronous `@EventListener` may run **right when the publisher calls `publishEvent(...)`** and thus before the transaction commits or rolls back. Never assume every listener knows the final transaction outcome.
 
-### Không có transaction thì sao?
+### What If There Is No Transaction?
 
-Theo cấu hình mặc định, `@TransactionalEventListener` **không được gọi** khi publish không nằm trong transaction đang hoạt động. Có thể bật `fallbackExecution = true` để xử lý khi không có transaction, nhưng lựa chọn này **không tạo ra một sự kiện rollback thật**. Nếu nghiệp vụ yêu cầu “chỉ khi rollback”, nên để mặc định `fallbackExecution = false` và kiểm soát transaction boundary rõ ràng.
+By default, `@TransactionalEventListener` is **not invoked** when publishing outside an active transaction. You can set `fallbackExecution = true` to handle events when no transaction exists, but that option **does not manufacture a real rollback event**. If business rules require "only on rollback," keep the default `fallbackExecution = false` and enforce explicit transaction boundaries.
 
-## 4. Những điều rollback có và không có nghĩa
+## 4. What Rollback Does and Does Not Mean
 
-Rollback của một transaction database có thể hủy các thay đổi dữ liệu tham gia vào transaction đó. Nó **không nhất thiết**:
+Rolling back a database transaction can undo data changes participating in that transaction. It **does not necessarily**:
 
-- Hủy email đã gửi từ `@EventListener` trước commit.
-- Hủy HTTP request đã gửi đến một đối tác.
-- Hủy transaction `REQUIRES_NEW` đã commit riêng.
-- Xóa log, metric hoặc dữ liệu được ghi bởi công cụ không tham gia transaction nguồn.
-- Xóa một message đã kịp gửi tới broker bên ngoài.
-- Đảm bảo mọi callback `AFTER_ROLLBACK` sẽ chạy nếu tiến trình bị dừng đột ngột.
+- Unsend an email already dispatched from a pre-commit `@EventListener`.
+- Cancel an HTTP request already sent to a partner.
+- Undo a `REQUIRES_NEW` transaction that committed separately.
+- Delete logs, metrics, or data written by tools outside the source transaction.
+- Erase a message already pushed to an external broker.
+- Guarantee every `AFTER_ROLLBACK` callback runs if the process terminates abruptly.
 
-Sự phân biệt này quan trọng trong Spring Modulith vì module phát và các module nhận thường có trách nhiệm riêng. Nếu module `notification` gửi email ngay khi `OrderPlacementAttempted` được publish, rồi đơn hàng rollback, email **không thể tự thu hồi** chỉ bằng `@Transactional` của `ordering`.
+This distinction matters in Spring Modulith because the publishing module and receiving modules have separate responsibilities. If `notification` sends an email immediately when `OrderPlacementAttempted` is published and then the order rolls back, the email **cannot be recalled automatically** merely by `@Transactional` on `ordering`.
 
 ~~~mermaid
 sequenceDiagram
@@ -93,22 +93,22 @@ sequenceDiagram
     participant E as Spring events
     participant L as AFTER_ROLLBACK listener
     C->>O: placeOrder()
-    O->>DB: INSERT tạm trong transaction
+    O->>DB: Provisional INSERT in transaction
     O->>E: publish OrderPlacementAttempted
-    Note over E,L: Đăng ký callback theo phase
+    Note over E,L: Register phase callback
     O->>O: Validation exception
     O->>DB: Rollback
-    DB-->>O: Hoàn tác dữ liệu
-    E-->>L: Callback AFTER_ROLLBACK
-    L->>L: Theo dõi / dọn dẹp nếu phù hợp
-    O-->>C: Báo thất bại
+    DB-->>O: Undo data changes
+    E-->>L: AFTER_ROLLBACK callback
+    L->>L: Track / clean up if appropriate
+    O-->>C: Report failure
 ~~~
 
-Thứ tự minh họa giả định listener rollback chạy trên luồng transaction như cấu hình thông thường. Nếu handler dùng `@Async`, nội dung handler có thể chạy muộn trên worker thread; không được suy ra callback đã hoàn thành trước khi caller nhận lỗi.
+This illustrative sequence assumes the rollback listener runs on the transaction thread as configured by default. If the handler uses `@Async`, its body may run later on a worker thread; do not assume the callback finished before the caller receives the error.
 
-## 5. Event contract cho một lần thử đặt hàng
+## 5. Event Contract for an Order Placement Attempt
 
-Để minh họa an toàn, ta dùng một event biểu thị **lần thử**, không khẳng định đơn hàng đã được commit:
+To illustrate safely, we use an event representing an **attempt**, without asserting that the order committed:
 
 ~~~java
 // com/example/shop/ordering/events/OrderPlacementAttempted.java
@@ -131,15 +131,15 @@ public record OrderPlacementAttempted(
 }
 ~~~
 
-Ba trường mang ý nghĩa:
+Meaning of the three fields:
 
-| Trường | Ý nghĩa | Lưu ý cho consumer |
+| Field | Meaning | Note for consumers |
 | --- | --- | --- |
-| `attemptId` | Định danh lần thử nghiệp vụ | Có thể dùng làm idempotency key cho việc ghi nhận lần thử |
-| `orderId` | Định danh đơn được thử tạo | Đơn này **có thể không tồn tại trong DB sau rollback** |
-| `attemptedAt` | Thời điểm ghi nhận lần thử | Không phải thời điểm commit/rollback |
+| `attemptId` | Identifier of the business attempt | Can serve as an idempotency key for recording the attempt |
+| `orderId` | Identifier of the order being attempted | This order **may not exist in the DB after rollback** |
+| `attemptedAt` | Timestamp when the attempt was recorded | Not the commit or rollback timestamp |
 
-Với cấu trúc module mặc định, package con `ordering.events` nên được công bố qua named interface để module khác dùng hợp đồng:
+With the default module layout, the `ordering.events` subpackage should be exposed via a named interface so other modules can consume the contract:
 
 ~~~java
 // com/example/shop/ordering/events/package-info.java
@@ -147,7 +147,7 @@ Với cấu trúc module mặc định, package con `ordering.events` nên đư�
 package com.example.shop.ordering.events;
 ~~~
 
-Giả sử module `operations` chỉ cần nhóm event này:
+Suppose the `operations` module only needs this event group:
 
 ~~~java
 // com/example/shop/operations/package-info.java
@@ -157,11 +157,11 @@ Giả sử module `operations` chỉ cần nhóm event này:
 package com.example.shop.operations;
 ~~~
 
-`operations` được phép dùng contract từ `ordering::events`, nhưng không cần import `ordering.internal.OrderRepository`. Ranh giới module giúp kiểm soát phụ thuộc mã nguồn; nó không tự chứng minh callback đã được phát hoặc side effect đã lưu thành công.
+`operations` is permitted to use contracts from `ordering::events`, without importing `ordering.internal.OrderRepository`. Module boundaries control source-code dependencies; they do not by themselves prove callbacks fired or side effects saved successfully.
 
-## 6. Publisher phát event khi transaction còn hoạt động
+## 6. Publisher Emitting an Event While the Transaction Is Active
 
-Một service giả định của module `ordering`:
+A hypothetical service in the `ordering` module:
 
 ~~~java
 package com.example.shop.ordering.internal;
@@ -210,21 +210,21 @@ class OrderCreationService {
 }
 ~~~
 
-**Phạm vi ví dụ:** `OrderDraft`, `OrderRepository`, bean `Clock` và các method repository là thành phần minh họa, phải được ứng dụng triển khai. Tham số `simulateFailure` dùng để làm rõ cơ chế, không phải API production nên cho caller tự quyết định kết quả kiểm tra nghiệp vụ.
+**Example scope:** `OrderDraft`, `OrderRepository`, the `Clock` bean, and repository methods are illustrative components that must be implemented by the application. The `simulateFailure` parameter clarifies the mechanism rather than representing a production API where callers dictate validation outcomes.
 
-Khi `tryPlaceOrder(...)` được gọi qua Spring-managed bean và transaction manager thích hợp:
+When `tryPlaceOrder(...)` is called through a Spring-managed bean and an appropriate transaction manager:
 
-1. Transaction bắt đầu.
-2. Event được publish **khi transaction còn hoạt động**.
-3. Listener giao dịch được đăng ký theo transaction synchronization.
-4. Nếu ném `IllegalStateException` ra khỏi phương thức transactional, Spring thường đánh dấu rollback và transaction bị rollback theo quy tắc mặc định dành cho unchecked exceptions.
-5. Listener `AFTER_ROLLBACK` có thể được kích hoạt; listener `AFTER_COMMIT` không được kích hoạt cho transaction này.
+1. The transaction begins.
+2. The event is published **while the transaction is active**.
+3. The transactional listener is registered via transaction synchronization.
+4. If `IllegalStateException` escapes the transactional method, Spring normally marks rollback and the transaction rolls back under default unchecked-exception rules.
+5. The `AFTER_ROLLBACK` listener can be triggered; the `AFTER_COMMIT` listener is not triggered for this transaction.
 
-**Giới hạn quan trọng:** nếu code ném exception **trước câu lệnh publish**, không có event được gửi vào Spring event infrastructure để listener trên nhận. Nếu transaction nguồn thật sự commit dù trước đó có một lỗi đã được bắt và nuốt, listener rollback cũng sẽ không chạy.
+**Important limitation:** if code throws an exception **before the publish statement**, no event enters Spring's event infrastructure for that listener to receive. If the source transaction actually commits despite an earlier error being caught and swallowed, the rollback listener will not run either.
 
-## 7. Listener chỉ phản ứng khi rollback
+## 7. A Listener Reacting Only on Rollback
 
-Một module vận hành có thể muốn ghi metric về các lần thử đặt hàng bị rollback:
+An operations module may want to record metrics on rolled-back order attempts:
 
 ~~~java
 package com.example.shop.operations.internal;
@@ -250,19 +250,19 @@ class OrderRollbackMetricsListener {
 }
 ~~~
 
-`OrderAttemptMetrics` là abstraction do module `operations` sở hữu, ví dụ có thể cập nhật bộ đếm trong hệ thống metrics. Với metric không giao dịch và chỉ mang mục tiêu quan sát, hãy xác định liệu việc bỏ sót một lần ghi nhận khi crash có chấp nhận được hay không.
+`OrderAttemptMetrics` is an abstraction owned by `operations`, which might increment a counter in a metrics system. For non-transactional metrics meant strictly for observability, decide whether missing a single count on a crash is acceptable.
 
-### Vì sao metric khác audit pháp lý?
+### Why Do Metrics Differ from Legal Audits?
 
-Một bộ đếm best-effort có thể chấp nhận **không hoàn toàn chính xác** nếu tiến trình bị dừng ngay sau rollback. Một bản ghi audit có yêu cầu pháp lý hoặc một event thất bại buộc hệ thống bên ngoài phải biết **không thể** dựa duy nhất vào callback `AFTER_ROLLBACK` trong bộ nhớ mà tuyên bố “không bao giờ mất”.
+A best-effort counter can tolerate **slight inaccuracy** if the process terminates right after a rollback. A legally required audit record or a failure event that external systems must learn about **cannot** rely solely on an in-memory `AFTER_ROLLBACK` callback and claim "zero loss."
 
-Để có bằng chứng bền vững, cần quyết định thời điểm ghi, transaction độc lập, cơ chế recovery, cùng khả năng khôi phục khi crash. Nếu cần chứng minh ngay cả lần thử thất bại trước khi bắt đầu transaction, phải ghi nhận ở lớp bên ngoài phù hợp, chứ không chỉ trông chờ event được publish trong transaction.
+For durable proof, decide write timing, independent transactions, recovery mechanisms, and crash resilience. If you must prove even attempts that fail before a transaction starts, record them in an appropriate outer layer rather than relying only on events published inside the transaction.
 
-## 8. Ghi audit sau rollback: phải mở transaction mới
+## 8. Writing Audit Records After Rollback: Must Open a New Transaction
 
-Một bẫy quan trọng: callback `AFTER_ROLLBACK` chạy **sau khi transaction nguồn đã kết thúc**, nhưng tài nguyên giao dịch (ví dụ kết nối/session) có thể vẫn được ràng buộc trong giai đoạn callback hoàn tất. Nếu gọi repository ghi dữ liệu mà không có một transaction mới rõ ràng, không nên mong đợi thay đổi ấy sẽ được commit.
+An important pitfall: an `AFTER_ROLLBACK` callback runs **after the source transaction has ended**, yet transaction resources (such as connections/sessions) may still remain bound while callbacks finish. If you call a repository write without an explicit new transaction, do not expect that change to commit.
 
-Giải pháp thường gặp là để listener gọi **một bean service độc lập**, phương thức ghi audit mở transaction mới:
+A common solution is for the listener to call **an independent service bean** whose audit-writing method opens a new transaction:
 
 ~~~java
 // com/example/shop/operations/internal/RollbackAuditService.java
@@ -318,50 +318,50 @@ class OrderRollbackAuditListener {
 }
 ~~~
 
-Những điểm cần hiểu:
+Points to understand:
 
-- `RollbackAuditService.record(...)` dùng `REQUIRES_NEW` để tạo transaction độc lập với transaction đặt hàng đã rollback.
-- Lời gọi từ listener đến **bean khác** đi qua Spring proxy, tránh lỗi self-invocation thường gặp với `@Transactional` trên phương thức được gọi nội bộ qua `this`.
-- `insertIfAbsent(...)` chỉ là method ví dụ. Muốn tránh ghi trùng cần unique constraint theo `attemptId` và xử lý xung đột trong transaction thích hợp.
-- Không nên để audit ghi thành công được hiểu là transaction đặt hàng cũng đã commit; hai giao dịch có kết quả độc lập.
+- `RollbackAuditService.record(...)` uses `REQUIRES_NEW` to create a transaction independent of the rolled-back order transaction.
+- Calling from the listener to **another bean** goes through the Spring proxy, avoiding the common self-invocation bug when `@Transactional` is called internally via `this`.
+- `insertIfAbsent(...)` is just an example method. Preventing duplicate inserts requires a unique constraint on `attemptId` and handling conflicts inside an appropriate transaction.
+- Do not let a successful audit write be misinterpreted as meaning the order transaction also committed; the two transactions have independent outcomes.
 
-**Đừng suy diễn mức bảo đảm:** ngay cả với `REQUIRES_NEW`, nếu process bị kill trước hoặc trong callback, record audit vẫn có thể chưa được ghi. Muốn bảo đảm chặt hơn, cần một thiết kế bền vững cho cả **lần thử** và **kết quả thất bại**, chẳng hạn ghi nhận yêu cầu ở transaction độc lập trước khi bắt đầu bước có thể rollback rồi cập nhật trạng thái qua workflow.
+**Do not overstate guarantees:** even with `REQUIRES_NEW`, if the process is killed before or during the callback, the audit record may still go unwritten. For stricter guarantees, use a durable design for both the **attempt** and **failure outcome**—such as recording the request in an independent transaction before starting the rollbackable step and updating its status through a workflow.
 
-## 9. `AFTER_ROLLBACK`, `AFTER_COMMIT` và `AFTER_COMPLETION` cùng nhận một event
+## 9. `AFTER_ROLLBACK`, `AFTER_COMMIT`, and `AFTER_COMPLETION` Receiving the Same Event
 
-Một event `OrderPlacementAttempted` có thể được nhiều listener quan tâm:
+A single `OrderPlacementAttempted` event can interest multiple listeners:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void onAccepted(OrderPlacementAttempted event) {
-    // Chỉ khi transaction chứa lần thử đã commit.
+    // Only when the attempt's transaction committed.
 }
 
 @TransactionalEventListener(phase = TransactionPhase.AFTER_ROLLBACK)
 void onRolledBack(OrderPlacementAttempted event) {
-    // Chỉ khi transaction chứa lần thử rollback.
+    // Only when the attempt's transaction rolled back.
 }
 
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
 void onCompleted(OrderPlacementAttempted event) {
-    // Khi transaction đã hoàn tất, bất kể commit hay rollback.
+    // Whenever the transaction finished, whether commit or rollback.
 }
 ~~~
 
-Các method trên là minh họa về pha, không phải ba listener phải dùng trong mọi ứng dụng. `AFTER_COMPLETION` không tự truyền vào method một biến cho biết commit hay rollback; nếu cần phân biệt kết quả, ưu tiên listener theo phase hoặc cơ chế quan sát transaction riêng được thiết kế rõ.
+These methods illustrate phases rather than prescribing three mandatory listeners in every application. `AFTER_COMPLETION` does not automatically pass a parameter indicating commit vs. rollback; if you need to distinguish outcomes, prefer phase-specific listeners or explicitly designed transaction observation hooks.
 
-| Kết quả transaction | AFTER_COMMIT | AFTER_ROLLBACK | AFTER_COMPLETION |
+| Transaction outcome | `AFTER_COMMIT` | `AFTER_ROLLBACK` | `AFTER_COMPLETION` |
 | --- | --- | --- | --- |
-| Commit thành công | Có | Không | Có |
-| Rollback thực sự | Không | Có | Có |
-| Không có transaction, fallback mặc định | Không | Không | Không |
-| Publish trước lúc lỗi nhưng exception không làm rollback và vẫn commit | Có | Không | Có |
+| Commit succeeds | Yes | No | Yes |
+| Actual rollback | No | Yes | Yes |
+| No transaction, default fallback | No | No | No |
+| Published before an error, yet exception did not roll back and it still committed | Yes | No | Yes |
 
-Điều kiện thực tế phụ thuộc transaction manager, cách transaction được tạo và event có được publish **trong transaction đang hoạt động** hay không.
+Actual conditions depend on the transaction manager, how the transaction was created, and whether the event was published **inside an active transaction**.
 
-## 10. `@ApplicationModuleListener` không phải listener rollback
+## 10. `@ApplicationModuleListener` Is Not a Rollback Listener
 
-Spring Modulith có `@ApplicationModuleListener` để tổ chức giao tiếp giữa các application modules. Annotation này hỗ trợ mô hình listener **sau commit**, chạy bất đồng bộ và dùng transaction mới theo cấu hình thực thi phù hợp.
+Spring Modulith provides `@ApplicationModuleListener` to structure communication between application modules. This annotation supports the **post-commit** listener model, running asynchronously and using a new transaction under appropriate execution configuration.
 
 ~~~java
 package com.example.shop.notification.internal;
@@ -386,23 +386,23 @@ class OrderConfirmationListener {
 }
 ~~~
 
-Trong ví dụ này, `notification` chỉ nên xác nhận đơn khi **transaction nguồn commit**. Vì vậy:
+In this example, `notification` should confirm the order only when **the source transaction commits**. Therefore:
 
-- Khi transaction đơn hàng **commit**, listener `@ApplicationModuleListener` có thể được kích hoạt và xử lý theo hạ tầng async/transaction của ứng dụng.
-- Khi transaction đơn hàng **rollback**, listener kiểu sau commit **không phải listener báo rollback** và không nên được dùng để ghi nhận thất bại.
-- Nếu cần xử lý riêng khi rollback, dùng `@TransactionalEventListener(phase = AFTER_ROLLBACK)` hoặc một workflow thất bại bền vững được thiết kế rõ.
+- When the order transaction **commits**, the `@ApplicationModuleListener` can be triggered and executed via the application's async/transaction infrastructure.
+- When the order transaction **rolls back**, a post-commit listener **is not a rollback listener** and must not be used to record failures.
+- If you need dedicated rollback handling, use `@TransactionalEventListener(phase = AFTER_ROLLBACK)` or an explicitly designed durable failure workflow.
 
-Khi dùng event contract `OrderPlacementAttempted` cho nhiều pha, nên ghi rõ ngữ nghĩa của từng handler. Trong thiết kế domain có yêu cầu mạnh, có thể chọn công bố `OrderPlaced` chỉ sau khi dữ liệu được xác nhận thành công thay vì dùng cùng event “attempt” cho mọi mục đích.
+When using an event contract like `OrderPlacementAttempted` across multiple phases, document each handler's semantics clearly. In stricter domain designs, you may prefer emitting `OrderPlaced` only after successful confirmation rather than overloading a single "attempt" event for every purpose.
 
-### Event Publication Registry có xử lý event rollback tự động không?
+### Does the Event Publication Registry Handle Rollback Events Automatically?
 
-**Không nên giả định như vậy.** Event Publication Registry của Spring Modulith tập trung theo dõi publication tới các listener/hạ tầng được hỗ trợ theo cơ chế và persistence đã cấu hình. Nếu việc ghi publication tham gia transaction nguồn và transaction đó rollback, bản ghi publication liên quan cũng có thể bị hoàn tác.
+**Do not assume so.** Spring Modulith's Event Publication Registry focuses on tracking publications to supported listeners/infrastructure according to its configured mechanism and persistence. If writing the publication participates in the source transaction and that transaction rolls back, the associated publication record may be rolled back as well.
 
-Do đó, việc thêm registry **không tự biến mọi callback AFTER_ROLLBACK thành một thông điệp thất bại bền vững**. Cần kiểm chứng đường đi thực tế theo phiên bản Spring Modulith, cách listener được đăng ký, transaction manager và storage. Với sự kiện thất bại bắt buộc được lưu/giao, hãy thiết kế transaction độc lập hoặc workflow có trạng thái bền vững thay vì chỉ dựa vào event được phát bên trong transaction sắp rollback.
+Consequently, adding the registry **does not automatically turn every `AFTER_ROLLBACK` callback into a durable failure message**. Verify the actual execution path for your Spring Modulith version, listener registration, transaction manager, and storage. For failure events that must be durably stored/delivered, design an independent transaction or stateful workflow rather than relying solely on events emitted inside a transaction about to roll back.
 
-## 11. Khi nào không nên công bố “OrderFailed” ngay trong transaction sắp rollback?
+## 11. When Should You Not Publish `"OrderFailed"` Inside a Transaction About to Roll Back?
 
-Giả sử code:
+Consider this code:
 
 ~~~java
 @Transactional
@@ -412,54 +412,54 @@ public void placeOrder(PlaceOrderRequest request) {
 }
 ~~~
 
-Cách viết này có vấn đề ngữ nghĩa và vận hành:
+This approach has semantic and operational flaws:
 
-1. Tại thời điểm publish, kết quả rollback chưa hoàn tất, nên tên `OrderFailed` có thể mô tả một sự thật **chưa được xác nhận**.
-2. `@EventListener` đồng bộ có thể nhận `OrderFailed` ngay lập tức, trước rollback.
-3. `@TransactionalEventListener(AFTER_COMMIT)` sẽ không phản ứng nếu transaction rollback.
-4. Nếu bản ghi publication được ghi trong cùng transaction, nó có thể bị rollback cùng dữ liệu.
-5. Một side effect bên ngoài được thực hiện trước rollback không tự được hoàn tác.
+1. At publish time, the rollback has not yet completed, so `OrderFailed` may describe a fact **not yet confirmed**.
+2. A synchronous `@EventListener` can receive `OrderFailed` immediately, before rollback.
+3. A `@TransactionalEventListener(AFTER_COMMIT)` will not react if the transaction rolls back.
+4. If the publication record is written in the same transaction, it may be rolled back together with the data.
+5. An external side effect performed prior to rollback is not automatically undone.
 
-Nếu nghiệp vụ cần phát sự kiện **một đơn đã thất bại và thất bại ấy phải được lưu bền**, một hướng thường rõ hơn là có **service điều phối ở ngoài transaction đặt hàng**:
+If business logic needs to emit an event stating **an order failed and that failure must be durably stored**, a clearer pattern is an **orchestrating service outside the order-placement transaction**:
 
 ~~~text
-OrderRequestCoordinator (không nằm trong transaction đặt hàng)
+OrderRequestCoordinator (outside the order-placement transaction)
     |
-    +-- gọi OrderCreationTx.placeOrder(...) qua Spring bean
+    +-- calls OrderCreationTx.placeOrder(...) via Spring bean
     |       |
-    |       +-- COMMIT -> trả orderId
-    |       +-- ROLLBACK -> ném lỗi về coordinator
+    |       +-- COMMIT -> returns orderId
+    |       +-- ROLLBACK -> throws error to coordinator
     |
-    +-- Coordinator nhận kết quả thất bại
+    +-- Coordinator receives failure outcome
             |
-            +-- gọi FailureRecordingService.record(...) bằng transaction MỚI
+            +-- calls FailureRecordingService.record(...) in a NEW transaction
                     |
-                    +-- persist failure + outbox message (nếu cần)
+                    +-- persists failure + outbox message (if needed)
 ~~~
 
-Ở đây `OrderCreationTx` là bean transaction riêng; coordinator chỉ bắt exception **sau khi transaction bên trong đã được Spring hoàn tất**. `FailureRecordingService` ghi trạng thái thất bại bằng transaction khác, có thể kết hợp outbox nếu cần externalization.
+Here `OrderCreationTx` is a separate transactional bean; the coordinator catches the exception **only after Spring has finalized the inner transaction**. `FailureRecordingService` persists the failure status in another transaction, optionally paired with an outbox if externalization is needed.
 
-Vẫn có **cửa sổ lỗi**: process có thể chết sau rollback nhưng trước khi coordinator ghi failure. Nếu cần bảo đảm mọi yêu cầu đã tiếp nhận đều được theo dõi, phải lưu **bản ghi yêu cầu/lần thử bền vững trước bước có thể thất bại**, sau đó dùng state machine/recovery để xác định kết quả cuối. Một callback trong bộ nhớ không thể thay thế cơ chế này.
+There is still a **failure window**: the process can crash after rollback and before the coordinator records the failure. If you must guarantee that every accepted request is tracked, persist a **durable request/attempt record before the failure-prone step**, then use a state machine/recovery process to establish the final outcome. An in-memory callback cannot replace this mechanism.
 
-## 12. Những trường hợp rollback dễ bị hiểu nhầm
+## 12. Rollback Edge Cases Commonly Misunderstood
 
-### 12.1. Checked exception có thể không kích hoạt rollback mặc định
+### 12.1. Checked Exceptions May Not Trigger Default Rollback
 
-Với cấu hình `@Transactional` phổ biến, Spring mặc định rollback khi ném `RuntimeException` hoặc `Error`, nhưng không nhất thiết rollback cho mọi checked exception.
+Under common `@Transactional` settings, Spring rolls back by default on `RuntimeException` or `Error`, but not necessarily on every checked exception.
 
 ~~~java
 @Transactional(rollbackFor = BusinessCheckedException.class)
 public void process() throws BusinessCheckedException {
-    // Khi checked exception này thoát ra, transaction được chỉ định rollback.
+    // When this checked exception escapes, the transaction is instructed to roll back.
     throw new BusinessCheckedException("Invalid request");
 }
 ~~~
 
-`BusinessCheckedException` là class minh họa cần được định nghĩa trong dự án thực. Nếu không cấu hình `rollbackFor` hoặc chính sách rollback tương đương, transaction có thể commit mặc dù caller nhận một checked exception. Khi đó `AFTER_ROLLBACK` **không phải** callback được chọn.
+`BusinessCheckedException` is an illustrative class to define in a real project. Without configuring `rollbackFor` or an equivalent rollback policy, the transaction may commit even though the caller receives a checked exception. In that case, `AFTER_ROLLBACK` is **not** the selected callback.
 
-Điểm cần kiểm tra luôn là **kết quả thực tế của transaction**, không chỉ việc method có ném exception hay không.
+Always check **the actual outcome of the transaction**, not merely whether the method threw an exception.
 
-### 12.2. Bắt rồi nuốt exception có thể khiến transaction commit
+### 12.2. Catching and Swallowing Exceptions Can Allow Commit
 
 ~~~java
 @Transactional
@@ -467,59 +467,59 @@ public void process() {
     try {
         callBusinessRule();
     } catch (IllegalStateException exception) {
-        // Chỉ log rồi tiếp tục mà không đánh dấu rollback.
+        // Only logs and continues without marking rollback.
     }
 }
 ~~~
 
-Nếu transaction chưa bị đánh dấu rollback-only từ tầng khác, method hoàn tất bình thường có thể commit. Muốn rollback phải thiết kế cách báo lỗi/đánh dấu rollback rõ, tránh dùng exception như tín hiệu mà transaction manager không nhìn thấy.
+If the transaction has not been marked rollback-only by another layer, the method completing normally may commit. To roll back, design explicit error propagation or rollback marking rather than treating exceptions as signals invisible to the transaction manager.
 
-### 12.3. Transaction được đánh dấu rollback-only
+### 12.3. Transactions Marked Rollback-Only
 
-Một thành phần tham gia transaction có thể gọi `setRollbackOnly()` hoặc làm transaction bị đánh dấu rollback-only. Dù phương thức bên ngoài có vẻ hoàn thành bình thường, commit cuối cùng có thể dẫn tới rollback và một exception như `UnexpectedRollbackException`.
+A participating component can call `setRollbackOnly()` or cause the transaction to be marked rollback-only. Even if the outer method appears to finish normally, the final commit can result in a rollback and an exception such as `UnexpectedRollbackException`.
 
-Khi có event đã đăng ký, `AFTER_ROLLBACK` theo kết quả **rollback thực tế** có thể được gọi; không nên dự đoán pha chỉ từ giá trị trả về của một method bên trong.
+When an event was registered, `AFTER_ROLLBACK` can fire according to the **actual rollback** outcome; do not predict the phase merely from an inner method's return value.
 
-### 12.4. Lời gọi nội bộ không qua Spring proxy
+### 12.4. Internal Calls Bypassing the Spring Proxy
 
 ~~~java
 @Service
 class OrderFacadeImpl {
 
     public void handle() {
-        createTransactional(); // Self-invocation trong cùng object.
+        createTransactional(); // Self-invocation on the same object.
     }
 
     @Transactional
     public void createTransactional() {
-        // Có thể KHÔNG mở transaction qua proxy theo cách gọi trên.
+        // May NOT open a transaction through the proxy when called as above.
     }
 }
 ~~~
 
-Khi ứng dụng dùng Spring AOP proxy mode thông thường, `this.createTransactional()` không đi qua proxy của Spring và advice `@Transactional` trên method được gọi có thể không được áp dụng. Nếu publisher phát event trong khi **không có transaction**, listener `AFTER_ROLLBACK` mặc định không chạy.
+Under standard Spring AOP proxy mode, `this.createTransactional()` does not pass through the Spring proxy and `@Transactional` advice on the target method may not execute. If the publisher emits an event **without a transaction**, `AFTER_ROLLBACK` listeners are skipped by default.
 
-Hãy bố trí ranh giới transaction ở bean public service được gọi qua Spring-managed proxy hoặc dùng một transaction boundary tường minh phù hợp.
+Place transaction boundaries on public service beans invoked through Spring-managed proxies or use an appropriate explicit transaction boundary.
 
-### 12.5. `REQUIRES_NEW` của service con
+### 12.5. `REQUIRES_NEW` in a Child Service
 
-Nếu một service con chạy transaction `REQUIRES_NEW` và **commit thành công**, sau đó transaction bên ngoài rollback:
+If a child service runs a `REQUIRES_NEW` transaction and **commits successfully**, and afterward the outer transaction rolls back:
 
-- Thay đổi của transaction con vẫn có thể đã commit.
-- Event đăng ký trong transaction con gắn với kết quả của **transaction con**, không tự động gắn với kết quả transaction bên ngoài.
-- Listener `AFTER_ROLLBACK` được đăng ký vào transaction con **không được gọi** chỉ vì transaction bên ngoài rollback sau đó.
+- The child transaction's changes may still have committed.
+- Events registered inside the child transaction bind to the **child transaction's** outcome, not automatically to the outer transaction's outcome.
+- An `AFTER_ROLLBACK` listener registered inside the child transaction **is not invoked** just because the outer transaction later rolled back.
 
-Do đó, cần xác định **transaction nào chứa lời gọi `publishEvent(...)`** thay vì chỉ nói “toàn bộ request thất bại”.
+Always determine **which transaction actually contains the `publishEvent(...)` call** instead of casually saying "the whole request failed."
 
-### 12.6. `NESTED` và rollback tới savepoint
+### 12.6. `NESTED` and Savepoint Rollbacks
 
-`Propagation.NESTED` có thể dùng savepoint trong một transaction vật lý nếu transaction manager/hạ tầng hỗ trợ. Rollback tới savepoint **không nhất thiết tương đương rollback toàn bộ transaction ngoài**. `@TransactionalEventListener(AFTER_ROLLBACK)` thường gắn với việc hoàn tất transaction được Spring quản lý, nên không được mặc định callback này sẽ được gọi ngay mỗi lần quay về savepoint.
+`Propagation.NESTED` may use savepoints within a single physical transaction when supported by the transaction manager/infrastructure. Rolling back to a savepoint **is not necessarily equivalent to rolling back the entire outer transaction**. `@TransactionalEventListener(AFTER_ROLLBACK)` normally binds to the completion of the Spring-managed transaction, so do not assume the callback fires immediately upon every savepoint rollback.
 
-Nếu ứng dụng dựa vào nested transaction, cần kiểm thử cụ thể với transaction manager và cấu trúc propagation thực tế.
+If an application relies on nested transactions, test specifically against your actual transaction manager and propagation configuration.
 
-## 13. `@Async` và rollback: hai vấn đề độc lập
+## 13. `@Async` and Rollback: Two Independent Concerns
 
-Nếu listener được gắn đồng thời:
+If a listener carries both annotations:
 
 ~~~java
 @Async("eventExecutor")
@@ -529,28 +529,28 @@ public void onRollback(OrderPlacementAttempted event) {
 }
 ~~~
 
-Ý tưởng là **sau khi transaction rollback**, Spring lên lịch công việc để xử lý bằng executor. Tuy nhiên:
+The idea is that **after the transaction rolls back**, Spring schedules the task on an executor. However:
 
-- Bất đồng bộ giúp luồng nguồn không phải chờ hết tác vụ; nó **không làm callback bền vững** khi process crash.
-- Transaction nguồn **không tự được chuyển sang** worker thread. Nếu consumer ghi DB, cần transaction riêng.
-- Queue đầy có thể làm việc lên lịch bị từ chối; exception từ worker thread không lan ngược như lời gọi đồng bộ.
-- Nếu event cần được báo cáo chắc chắn, phải có storage/recovery, không dùng `@Async` như giải pháp thay thế.
+- Asynchrony keeps the source thread from waiting for the task; it **does not make the callback durable** across process crashes.
+- The source transaction **is not carried over** to the worker thread. If the consumer writes to the DB, it needs its own transaction.
+- A full queue can reject scheduling; exceptions on the worker thread do not propagate back like synchronous calls.
+- If the event must be reliably reported, use storage/recovery rather than treating `@Async` as a substitute.
 
-Ngược lại, `@Async @EventListener` **không có phase AFTER_ROLLBACK** nên có thể bắt đầu ngay lúc publish, trước khi biết transaction rollback hay commit. Không thay `@TransactionalEventListener(AFTER_ROLLBACK)` bằng tổ hợp ấy khi cần chỉ phản ứng với rollback.
+Conversely, `@Async @EventListener` **has no `AFTER_ROLLBACK` phase**, so it can start right at publish time before knowing whether the transaction rolls back or commits. Never substitute that combination for `@TransactionalEventListener(AFTER_ROLLBACK)` when you need to react strictly to rollbacks.
 
-## 14. Kiểm thử: phải có rollback thật của transaction nguồn
+## 14. Testing: Must Exercise Real Source-Transaction Rollbacks
 
-Một unit test gọi trực tiếp:
+A unit test calling directly:
 
 ~~~java
 listener.on(event);
 ~~~
 
-chỉ chứng minh logic của method, **không chứng minh Spring kích hoạt nó ở pha rollback**. Muốn xác minh lifecycle cần integration test dùng transaction manager thật và Spring event dispatch.
+proves only the method's internal logic; **it does not prove Spring triggers it in the rollback phase**. Verifying the lifecycle requires an integration test with a real transaction manager and Spring event dispatch.
 
-### 14.1. Thiết kế probe để quan sát callback
+### 14.1. Designing a Probe to Observe the Callback
 
-Ví dụ sau dùng một probe test-only ghi lại những `orderId` đã được listener rollback nhận. Bài test chủ động dùng `TransactionTemplate` để tạo transaction rồi commit hoặc rollback. Ứng dụng test cần có một `PlatformTransactionManager` phù hợp và hạ tầng Spring Boot đã được cấu hình.
+The following example uses a test-only probe that records `orderId` values received by a rollback listener. The test explicitly uses `TransactionTemplate` to create transactions and commit or roll back. The test application needs an appropriate `PlatformTransactionManager` and configured Spring Boot infrastructure.
 
 ~~~java
 package com.example.shop.ordering.internal;
@@ -627,13 +627,13 @@ class RollbackEventIntegrationTest {
 }
 ~~~
 
-Đây là integration test dành cho ứng dụng có Spring transaction manager; test không cần dữ liệu đơn hàng vì chỉ chứng minh **sự kiện được phát trong transaction và callback chạy ở pha phù hợp**. Để chứng minh toàn bộ nghiệp vụ tạo đơn cũng rollback đúng, cần thêm test riêng gọi `OrderCreationService`, kiểm tra trạng thái database và event được publish trên nhánh thất bại.
+This is an integration test for an application with a Spring transaction manager; it requires no order data because it demonstrates only **that the event is published in a transaction and the callback runs in the matching phase**. To prove the full order-creation business logic also rolls back properly, add separate tests calling `OrderCreationService` and asserting database state plus emitted events on the failure path.
 
-Điểm quan trọng là method test **không tự bọc `@Transactional`**, vì Spring Test thường rollback transaction của test vào cuối. Nếu test đã mở transaction ngoài, kết quả rollback/commit do service tự thực hiện có thể không còn đúng như bạn tưởng; hãy kiểm soát rõ ranh giới transaction trong test.
+Crucially, the test method **does not annotate itself with `@Transactional`**, because Spring Test normally rolls back the test transaction at the end. If the test already holds an outer transaction, commits or rollbacks performed inside the service may behave differently than you expect; control transaction boundaries explicitly in tests.
 
-### 14.2. Test với `TransactionTemplate`
+### 14.2. Testing with `TransactionTemplate`
 
-Một cách khác là tạo transaction và ép rollback tường minh:
+Another approach is creating a transaction and explicitly forcing a rollback:
 
 ~~~java
 @Autowired TransactionTemplate transactionTemplate;
@@ -648,32 +648,32 @@ void onlyRunsAfterRollback() {
         status.setRollbackOnly();
     });
 
-    // Assertion trên một probe/listener AFTER_ROLLBACK đồng bộ.
+    // Assertion on a synchronous AFTER_ROLLBACK probe/listener.
     assertThat(rollbackProbe.received(event.attemptId())).isTrue();
 }
 ~~~
 
-`createAttemptEvent()` và `rollbackProbe` là test fixture giả định cần triển khai. Với callback `AFTER_ROLLBACK` **đồng bộ**, kết thúc `executeWithoutResult(...)` giúp tạo điểm quan sát rõ ràng. Nếu listener dùng `@Async`, phải chờ điều kiện kết quả có timeout thay vì assert ngay; không dùng `Thread.sleep(...)` cố định để giả lập commit/rollback.
+`createAttemptEvent()` and `rollbackProbe` are hypothetical test fixtures to implement. With a **synchronous** `AFTER_ROLLBACK` callback, exiting `executeWithoutResult(...)` gives a clean observation point. If the listener uses `@Async`, poll the outcome condition with a timeout instead of asserting immediately; do not use fixed `Thread.sleep(...)` calls to simulate commit/rollback.
 
-### 14.3. Ma trận test tối thiểu
+### 14.3. Minimum Test Matrix
 
-| Tình huống | Kỳ vọng đối với AFTER_ROLLBACK | Điều cần kiểm chứng thêm |
+| Scenario | Expectation for `AFTER_ROLLBACK` | Additional verification |
 | --- | --- | --- |
-| Commit thành công | Không gọi | AFTER_COMMIT nếu có chạy đúng |
-| Rollback sau khi publish | Gọi | Không có bản ghi đơn bị rollback còn tồn tại |
-| Lỗi phát sinh trước khi publish | Không có callback cho event chưa publish | Cơ chế theo dõi yêu cầu lỗi riêng nếu cần |
-| Publish ngoài transaction | Không gọi theo mặc định | Cách ứng dụng xử lý ngoài transaction |
-| Checked exception không cấu hình rollback và transaction vẫn commit | Không gọi | Quy tắc `rollbackFor` |
-| Transaction bị đánh dấu rollback-only | Có thể gọi khi rollback thực tế | Có/không `UnexpectedRollbackException` |
-| Listener ghi audit bằng REQUIRES_NEW | Audit có thể commit độc lập | Transaction/bảng/unique constraint |
-| Process crash trước callback | Có thể bỏ lỡ | Cơ chế durability/recovery độc lập |
-| Nhiều lần xử lý lại cùng attempt ID | Không tạo audit/side effect trùng | Idempotency và ràng buộc dữ liệu |
+| Commit succeeds | Not invoked | `AFTER_COMMIT` (if present) runs properly |
+| Rollback after publish | Invoked | No rolled-back order record remains persisted |
+| Error occurs before publish | No callback for unpublished event | Dedicated failed-request tracking if needed |
+| Publish outside transaction | Not invoked by default | How the application handles non-transactional calls |
+| Checked exception without rollback config and TX commits | Not invoked | `rollbackFor` rules |
+| Transaction marked rollback-only | Invoked on actual rollback | Presence/absence of `UnexpectedRollbackException` |
+| Listener writes audit via `REQUIRES_NEW` | Audit commits independently | Transaction/table/unique constraint |
+| Process crashes before callback | May be missed | Independent durability/recovery mechanism |
+| Reprocessing the same attempt ID | Does not create duplicate audit/side effects | Idempotency and data constraints |
 
-## 15. Kiểm tra ranh giới module khi xử lý rollback
+## 15. Checking Module Boundaries When Handling Rollbacks
 
-Một listener thuộc module vận hành hoặc giám sát có thể nhận event từ `ordering`, nhưng không nên đọc thẳng repository/entity của `ordering` để tìm “đơn đã bị rollback”: sau rollback, bản ghi đó có thể không tồn tại và việc import implementation còn phá ranh giới module.
+A listener in an operations or monitoring module can receive events from `ordering`, yet it must not directly read `ordering`'s repository or entities looking for the "rolled-back order": after rollback, that record may not exist, and importing internal implementations breaks module boundaries.
 
-Giữ API công khai:
+Keep the public API clean:
 
 ~~~text
 com.example.shop
@@ -692,7 +692,7 @@ com.example.shop
         └── RollbackAuditRepository.java
 ~~~
 
-Kết hợp bài test kiến trúc:
+Pair this with an architecture test:
 
 ~~~java
 package com.example.shop;
@@ -709,133 +709,133 @@ class ArchitectureTest {
 }
 ~~~
 
-Test xác minh phụ thuộc và named interface theo quy tắc Spring Modulith hiện hành. **Nó không chứng minh callback rollback đã chạy**, do đó cần kết hợp test transaction ở mục trước.
+The test verifies dependencies and named interfaces according to current Spring Modulith rules. **It does not prove that rollback callbacks ran**, so pair it with the transaction tests from the previous section.
 
-### Vì sao không nên coi event payload là dữ liệu đã commit?
+### Why Must Event Payloads Not Be Treated as Committed Data?
 
-`OrderPlacementAttempted` có thể chứa `orderId` vừa được cấp trong transaction sắp rollback. Consumer chỉ được hiểu rằng **một lần thử với ID đó đã xảy ra trong luồng xử lý**, không được suy rằng DB hiện có một `OrderEntity` tương ứng.
+`OrderPlacementAttempted` may contain an `orderId` generated inside a transaction about to roll back. Consumers may infer only that **an attempt with that ID occurred during execution**, never that a corresponding `OrderEntity` currently exists in the DB.
 
-Nếu một consumer cần lookup trạng thái sau rollback, hãy sử dụng một dữ liệu/trạng thái **đã được ghi độc lập, có ý nghĩa riêng** hoặc hợp đồng thất bại có thông tin cần thiết; không bắt consumer dựa vào entity đã rollback.
+If a consumer needs to look up state after rollback, use **independently persisted data/state with its own lifecycle** or a failure contract containing the necessary details; do not force consumers to depend on rolled-back entities.
 
-## 16. Reliability: thất bại nghiệp vụ không đồng nghĩa publication đã được lưu
+## 16. Reliability: Business Failure Does Not Mean the Publication Was Persisted
 
-Trong Spring Modulith, application event có thể được publish hoàn toàn trong cùng JVM. Độ tin cậy giao sự kiện cần được xem xét trên ít nhất ba lớp:
+In Spring Modulith, application events can be published entirely within the same JVM. Event delivery reliability must be evaluated across at least three layers:
 
-| Lớp | Câu hỏi | Kiểm soát tương ứng |
+| Layer | Question | Corresponding control |
 | --- | --- | --- |
-| **Transaction nguồn** | Event được publish trước/ngoài/sau commit? Transaction nào rollback? | `@Transactional`, phase listener, transaction manager |
-| **Publication và callback** | Có bản ghi công việc chưa hoàn tất để khôi phục khi crash không? | Registry/persistence/outbox theo cơ chế cấu hình |
-| **Side effect của consumer** | Gửi lại có tạo dữ liệu/email trùng không? | Idempotency, transaction riêng, API đích hỗ trợ khóa |
+| **Source transaction** | Was the event published before/outside/after commit? Which transaction rolled back? | `@Transactional`, phase listener, transaction manager |
+| **Publication and callback** | Is there a record of incomplete work to recover after a crash? | Registry/persistence/outbox per configured mechanism |
+| **Consumer side effects** | Does redelivery create duplicate data/emails? | Idempotency, separate transaction, key-aware target APIs |
 
-Khi transaction nguồn rollback, một publication **ghi trong chính transaction đó** thường không phải dấu vết bền vững để tái xử lý. Nếu nghiệp vụ thật sự cần lưu và gửi **sự kiện thất bại**, phải có nơi ghi nhận độc lập với transaction thất bại.
+When the source transaction rolls back, a publication **written inside that very transaction** is normally not a durable record for reprocessing. If the business genuinely requires persisting and emitting **failure events**, there must be a storage mechanism independent of the failing transaction.
 
-### Những lựa chọn theo yêu cầu thực tế
+### Options Based on Real Requirements
 
-| Nhu cầu | Thiết kế cân nhắc |
+| Requirement | Design to consider |
 | --- | --- |
-| Chỉ cần tăng metric best-effort khi rollback | `AFTER_ROLLBACK` listener |
-| Ghi audit có thể chấp nhận mất trong trường hợp process crash đúng cửa sổ lỗi | `AFTER_ROLLBACK` gọi service `REQUIRES_NEW`, có test/idempotency |
-| Không được mất dấu yêu cầu thất bại | Persist request/attempt **trước** bước có thể rollback trong transaction độc lập, workflow cập nhật kết quả |
-| Gửi failure event tới hệ thống ngoài | Record failure/outbox trong transaction độc lập, externalization/recovery và consumer idempotent |
-| Điều phối các bước bắt buộc khi có lỗi | Workflow/saga có state và bù trừ, không dựa đơn thuần vào callback rollback |
+| Only need best-effort metrics on rollback | `AFTER_ROLLBACK` listener |
+| Audit logging where losing records in a crash window is acceptable | `AFTER_ROLLBACK` calling a `REQUIRES_NEW` service, with tests/idempotency |
+| Never lose track of failed requests | Persist request/attempt **before** the failure-prone step in an independent transaction; workflow updates outcome |
+| Send failure events to external systems | Record failure/outbox in an independent transaction, externalization/recovery, and idempotent consumers |
+| Orchestrate mandatory steps upon failure | Stateful workflow/saga with compensation, not relying solely on rollback callbacks |
 
-**Không coi retry là giải pháp khôi phục một event chưa từng được lưu.** Retry chỉ có thể làm lại công việc mà hệ thống còn có bằng chứng hoặc trạng thái để tìm lại.
+**Do not treat retries as a way to recover an event that was never persisted.** Retries can only redo work for which the system still holds evidence or state to locate it.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `publishEvent(OrderFailed)` rồi mặc định đơn đã rollback | Event có thể được nhận trước rollback, hoặc transaction vẫn commit | Dùng event biểu thị attempt; phân biệt phase và kết quả thật |
-| Dùng `@EventListener` để gửi email trong transaction | Gửi email cho đơn rollback | Listener `AFTER_COMMIT` cho side effect chỉ khi thành công |
-| Nghĩ `@ApplicationModuleListener` tự báo rollback | Listener sau commit không phải listener rollback | Dùng `AFTER_ROLLBACK` hoặc workflow failure riêng |
-| Ghi audit trong callback rollback mà không mở transaction mới | Ghi DB có thể không commit đúng kỳ vọng | Bean `REQUIRES_NEW` với transaction rõ ràng |
-| Coi exception bất kỳ là rollback | Checked exception có thể không rollback | Xác định chính sách `rollbackFor` và kết quả thật |
-| Bắt exception rồi tiếp tục không rollback | Transaction commit, listener rollback không chạy | Quản lý lỗi và đánh dấu rollback đúng cách |
-| Mong savepoint rollback kích hoạt mọi listener AFTER_ROLLBACK | NESTED không nhất thiết là full rollback | Test theo transaction manager/propagation |
-| Dùng `@Async` rồi nghĩ callback đã bền vững | Crash có thể làm mất task | Lưu trạng thái yêu cầu/outbox/registry khi thực sự cần |
-| Dùng registry để “lưu mọi event đã bị rollback” | Publication trong tx nguồn có thể bị rollback | Thiết kế nguồn failure event độc lập |
-| Test chỉ gọi trực tiếp listener method | Không test lifecycle transaction | Integration test với transaction thật |
-| Đặt `@Transactional` lên test rồi chờ AFTER_COMMIT | Test rollback mặc định nên AFTER_COMMIT không chạy | Tạo commit thật và xác minh phase |
-| Tra `OrderRepository` sau rollback để lấy bản ghi tạm | Bản ghi có thể không còn tồn tại; vi phạm module | Dùng event contract hoặc trạng thái thất bại đã lưu riêng |
+| Calling `publishEvent(OrderFailed)` and assuming the order rolled back | Event may be received before rollback, or transaction still commits | Use an attempt event; distinguish phases from actual outcomes |
+| Using `@EventListener` to send emails inside a transaction | Sends emails for rolled-back orders | `AFTER_COMMIT` listener for success-only side effects |
+| Thinking `@ApplicationModuleListener` automatically reports rollbacks | Post-commit listeners are not rollback listeners | Use `AFTER_ROLLBACK` or a dedicated failure workflow |
+| Writing audits inside a rollback callback without opening a new transaction | DB writes may fail to commit as expected | `REQUIRES_NEW` bean with an explicit transaction |
+| Treating any exception as a rollback | Checked exceptions may not roll back | Define explicit `rollbackFor` policy and inspect actual outcome |
+| Catching exceptions and continuing without marking rollback | Transaction commits; rollback listener does not run | Handle errors properly and mark rollback |
+| Expecting savepoint rollbacks to trigger every `AFTER_ROLLBACK` listener | `NESTED` is not necessarily a full rollback | Test against your transaction manager and propagation |
+| Using `@Async` and assuming callbacks are durable | Crashes can lose tasks | Persist request/outbox/registry state when genuinely needed |
+| Using the registry to "save every rolled-back event" | Publications inside a rolled-back TX may also roll back | Design an independent source for failure events |
+| Testing only by calling the listener method directly | Does not test transaction lifecycle | Integration tests with real transactions |
+| Putting `@Transactional` on a test and waiting for `AFTER_COMMIT` | Test rolls back by default so `AFTER_COMMIT` does not run | Trigger a real commit and verify the phase |
+| Querying `OrderRepository` after rollback for provisional records | Record may no longer exist; violates module boundaries | Use event contracts or separately persisted failure state |
 
-## 18. Bài thực hành: quan sát và ghi nhận rollback
+## 18. Hands-On Exercise: Observing and Recording Rollbacks
 
-**Bối cảnh:** Ứng dụng có module `ordering` và `operations`. Một số lần tạo đơn không vượt qua kiểm tra cuối và transaction phải rollback. `operations` muốn thống kê số lần thất bại; `notification` chỉ gửi xác nhận cho đơn thực sự được commit.
+**Context:** The application has `ordering` and `operations` modules. Some order creation attempts fail final checks and must roll back. `operations` wants to count failures; `notification` sends confirmations only for orders that genuinely commit.
 
-### Phần A — Cấu trúc và event contract
+### Part A — Structure and Event Contract
 
-1. Tạo module `ordering` và `operations` theo package Spring Modulith.
-2. Công bố `OrderPlacementAttempted(UUID attemptId, UUID orderId, Instant attemptedAt)` ở `ordering.events` qua `@NamedInterface("events")`.
-3. Giới hạn `operations` phụ thuộc vào `ordering::events`; không import repository của module đặt hàng.
-4. Viết `ApplicationModules.of(ShopApplication.class).verify()` để phát hiện phụ thuộc nội bộ/vòng.
+1. Create `ordering` and `operations` modules as Spring Modulith packages.
+2. Expose `OrderPlacementAttempted(UUID attemptId, UUID orderId, Instant attemptedAt)` in `ordering.events` via `@NamedInterface("events")`.
+3. Restrict `operations` to depend on `ordering::events`; do not import the ordering module's repository.
+4. Write `ApplicationModules.of(ShopApplication.class).verify()` to catch internal/cyclic dependencies.
 
-### Phần B — Hai listener khác phase
+### Part B — Two Listeners on Different Phases
 
-1. Tạo publisher phát `OrderPlacementAttempted` trong transaction tạo đơn.
-2. Tạo listener `AFTER_ROLLBACK` ghi một metric trong `operations`.
-3. Tạo listener `AFTER_COMMIT` minh họa một phản ứng khi đơn thành công.
-4. Chạy trường hợp commit, trường hợp rollback và so sánh listener nào được gọi.
-5. Thử tạo lỗi **trước khi publish** và giải thích vì sao callback rollback cho event đó không được gọi.
+1. Create a publisher emitting `OrderPlacementAttempted` inside the order creation transaction.
+2. Create an `AFTER_ROLLBACK` listener recording a metric in `operations`.
+3. Create an `AFTER_COMMIT` listener illustrating a reaction when the order succeeds.
+4. Run both commit and rollback cases and compare which listener executes.
+5. Try throwing an error **before publishing** and explain why the rollback callback for that event does not run.
 
-### Phần C — Ghi audit vào transaction mới
+### Part C — Writing Audits in a New Transaction
 
-1. Tạo `RollbackAuditService` với `@Transactional(propagation = REQUIRES_NEW)`.
-2. Cho listener rollback gọi service và ghi `attemptId` vào bảng có unique constraint.
-3. Xác minh bản ghi đơn hàng đã rollback không tồn tại nhưng bản ghi audit độc lập có thể tồn tại.
-4. Xử lý lại cùng `attemptId` để xác nhận không tạo audit trùng.
-5. Mô tả failure window giữa rollback và lúc audit được commit. Nêu yêu cầu cần thêm nếu audit tuyệt đối không được mất.
+1. Create `RollbackAuditService` with `@Transactional(propagation = REQUIRES_NEW)`.
+2. Have the rollback listener call that service and insert `attemptId` into a table with a unique constraint.
+3. Verify the rolled-back order row does not exist while the independent audit row can exist.
+4. Reprocess the same `attemptId` to confirm no duplicate audit record is created.
+5. Describe the failure window between rollback and audit commit. List what additional measures are required if audit records must never be lost.
 
-### Phần D — Câu hỏi vận hành
+### Part D — Operational Questions
 
-- Nếu hệ thống dừng ngay sau rollback, metric/audit có chắc được ghi không?
-- Nếu publisher không mở transaction vì self-invocation, listener rollback có chạy không?
-- Nếu transaction con `REQUIRES_NEW` commit còn transaction ngoài rollback, event trong transaction con gắn với pha nào?
-- Nếu gửi failure event ra broker, bạn sẽ ghi durable outbox ở đâu để không bị rollback cùng đơn hàng?
+- If the system stops immediately after rollback, are metrics/audits guaranteed to be recorded?
+- If the publisher fails to open a transaction due to self-invocation, will the rollback listener run?
+- If a child `REQUIRES_NEW` transaction commits while the outer transaction rolls back, which phase does an event inside the child transaction bind to?
+- If publishing failure events to a broker, where would you write a durable outbox so it does not roll back together with the order?
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-| Tiêu chí | Bằng chứng mong đợi |
+| Criterion | Expected evidence |
 | --- | --- |
-| API sự kiện không lộ internal package | Spring Modulith verification PASS |
-| Rollback thật sau publish | AFTER_ROLLBACK được gọi; AFTER_COMMIT không gọi |
-| Commit thành công | AFTER_COMMIT được gọi; AFTER_ROLLBACK không gọi |
-| Listener ghi audit riêng | Bản ghi audit commit bằng transaction mới |
-| Không có dữ liệu đơn tạm sau rollback | Assertion database sau transaction |
-| Xử lý lặp an toàn | Unique constraint/kiểm tra theo attempt ID |
-| Hiểu giới hạn độ bền | Phân biệt callback in-memory và workflow/outbox bền vững |
+| Event API does not expose internal packages | Spring Modulith verification passes |
+| Real rollback after publish | `AFTER_ROLLBACK` invoked; `AFTER_COMMIT` not invoked |
+| Successful commit | `AFTER_COMMIT` invoked; `AFTER_ROLLBACK` not invoked |
+| Listener writes separate audit | Audit row commits via a new transaction |
+| No provisional order data after rollback | Database assertion after transaction |
+| Safe reprocessing | Unique constraint / check by attempt ID |
+| Understands durability limits | Distinguishes in-memory callbacks from durable workflows/outboxes |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1. `@TransactionalEventListener(AFTER_ROLLBACK)` có nghĩa event chỉ được tạo sau rollback không?**
+**Question 1. Does `@TransactionalEventListener(AFTER_ROLLBACK)` mean the event is created only after rollback?**
 
-Không. Event thường được publish **khi transaction còn hoạt động** và listener được gắn với pha rollback. Handler chỉ được kích hoạt sau khi transaction nguồn rollback thành công theo cơ chế synchronization.
+No. The event is usually published **while the transaction is active**, and the listener binds to the rollback phase. The handler is triggered only once the source transaction finishes rolling back via synchronization.
 
-**Câu 2. Nếu `publishEvent(...)` được gọi ngoài transaction thì listener rollback có chạy không?**
+**Question 2. If `publishEvent(...)` is called outside a transaction, does the rollback listener run?**
 
-Theo mặc định không, vì không có transaction để đăng ký pha rollback. Không nên bật fallback chỉ để mô phỏng một kết quả rollback không tồn tại.
+By default no, because there is no transaction to register a rollback phase on. Do not enable fallback merely to simulate a non-existent rollback outcome.
 
-**Câu 3. Nếu dùng `@ApplicationModuleListener` để nhận `OrderPlacementAttempted`, transaction rollback có làm nó chạy không?**
+**Question 3. If you use `@ApplicationModuleListener` to receive `OrderPlacementAttempted`, will a transaction rollback trigger it?**
 
-Không. `@ApplicationModuleListener` được thiết kế cho phản ứng sau commit, không phải listener thông báo rollback.
+No. `@ApplicationModuleListener` is designed for post-commit reactions, not rollback notifications.
 
-**Câu 4. Vì sao ghi database trong listener sau rollback cần `REQUIRES_NEW`?**
+**Question 4. Why does writing to the database inside a post-rollback listener require `REQUIRES_NEW`?**
 
-Vì transaction nguồn đã hoàn tất và tài nguyên có thể còn ràng buộc trong callback; cần một transaction mới thực sự được commit để lưu audit độc lập.
+Because the source transaction has ended and resources may still be bound during the callback; a new transaction that actually commits is required to save the independent audit.
 
-**Câu 5. Ném một checked exception có luôn khiến listener rollback chạy không?**
+**Question 5. Does throwing a checked exception always make a rollback listener run?**
 
-Không. Điều đó phụ thuộc quy tắc rollback của Spring và cấu hình ứng dụng. Chỉ khi transaction **thực sự rollback** thì callback `AFTER_ROLLBACK` mới phù hợp.
+No. It depends on Spring's rollback rules and application configuration. Only when the transaction **genuinely rolls back** does `AFTER_ROLLBACK` apply.
 
-**Câu 6. Registry có tự bảo đảm một failure event được publish trong transaction rollback sẽ tồn tại sau crash không?**
+**Question 6. Does the registry automatically guarantee that a failure event published inside a rolled-back transaction survives a crash?**
 
-Không. Publication ghi trong transaction bị rollback có thể cũng bị hủy. Nếu phải ghi nhận thất bại bền vững, cần transaction độc lập hoặc workflow có trạng thái được lưu theo thiết kế.
+No. A publication written inside a rolled-back transaction may also be aborted. If failures must be durably recorded, use an independent transaction or a stateful workflow persistence design.
 
-**Câu 7. Listener AFTER_ROLLBACK có thể “undo” email đã gửi trước commit không?**
+**Question 7. Can an `AFTER_ROLLBACK` listener "undo" an email sent before commit?**
 
-Không. Email là side effect bên ngoài database transaction. Cách phòng tránh là không gửi xác nhận trước khi nguồn commit; nếu đã gửi, có thể cần quy trình đính chính hoặc bù trừ.
+No. Emails are external side effects outside the database transaction. Prevent this by not sending confirmations before source commit; if already sent, you may need a correction or compensation workflow.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Event sau khi rollback** trong Spring chủ yếu là **callback được kích hoạt khi transaction chứa lời gọi publish event hoàn tất bằng rollback**, thông qua `@TransactionalEventListener(phase = TransactionPhase.AFTER_ROLLBACK)`. Nó hữu ích để đo lường, cleanup hoặc ghi nhận thất bại theo chính sách, nhưng không tự tạo một durable failure event và không đảo ngược side effect bên ngoài.
+**Events after rollback** in Spring are primarily **callbacks triggered when the transaction containing the `publishEvent` call terminates with a rollback**, via `@TransactionalEventListener(phase = TransactionPhase.AFTER_ROLLBACK)`. They are useful for metrics, cleanup, or policy-based failure recording, yet they do not automatically create durable failure events or reverse external side effects.
 
-Khi áp dụng trong Spring Modulith, hãy giữ hợp đồng ở API được công bố, đặt listener trong module sở hữu phản ứng, xác định **transaction nào chứa event**, dùng `REQUIRES_NEW` nếu callback cần ghi dữ liệu độc lập, và kiểm thử bằng rollback thật. Với yêu cầu không được mất sự kiện thất bại, cần một thiết kế lưu trạng thái hoặc outbox/workflow bền vững hơn, kèm recovery, idempotency và observability. Chỉ khi hiểu rõ khác biệt giữa **rollback callback**, **commit event** và **giao sự kiện đáng tin cậy**, các module mới có thể trao đổi bằng events mà không phá vỡ ranh giới hoặc đưa ra kết luận sai về tính nhất quán.
+When applying this in Spring Modulith, keep contracts in public APIs, place listeners inside the modules owning those reactions, identify **which transaction contains the event**, use `REQUIRES_NEW` if the callback must persist independent data, and test with real rollbacks. When failure events must never be lost, use stateful persistence or a durable outbox/workflow alongside recovery, idempotency, and observability. Only by clearly separating **rollback callbacks**, **commit events**, and **reliable event delivery** can modules communicate via events without breaking boundaries or drawing false conclusions about consistency.

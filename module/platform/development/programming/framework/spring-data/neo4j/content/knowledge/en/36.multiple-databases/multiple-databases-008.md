@@ -1,55 +1,55 @@
-# Impersonation, `UserSelectionProvider` và giới hạn theo môi trường
+# Impersonation, `UserSelectionProvider`, and Environment Limits
 
-Trong ứng dụng nhiều tenant, mỗi tenant có thể có một tài khoản Neo4j riêng với quyền đọc/ghi khác nhau. Nếu tạo một `Driver` vật lý cho từng tài khoản, ứng dụng phải quản lý nhiều connection pool và nhiều cấu hình kết nối. Neo4j hỗ trợ **user impersonation**: ứng dụng xác thực bằng một tài khoản kỹ thuật, sau đó yêu cầu Neo4j thực thi một session dưới quyền của người dùng khác. Spring Data Neo4j (SDN) tích hợp cơ chế này qua `UserSelection`, `UserSelectionProvider` và các transaction manager/client tương ứng.
+In a multi-tenant application, each tenant may have its own Neo4j account with different read/write privileges. If you create a physical `Driver` per account, the application has to manage multiple connection pools and multiple connection configurations. Neo4j supports **user impersonation**: the application authenticates with one technical account and then asks Neo4j to execute a session under the privileges of another user. Spring Data Neo4j (SDN) integrates this mechanism through `UserSelection`, `UserSelectionProvider`, and the corresponding transaction managers and clients.
 
-`UserSelectionProvider` quyết định user Neo4j nào sẽ được impersonate cho một transaction. Provider có thể lấy danh tính từ Spring Security, ánh xạ tenant hoặc dùng một user cố định. Để hoạt động đúng, provider phải được cấu hình nhất quán với `Neo4jClient` và `Neo4jTransactionManager`; với reactive application, dùng `ReactiveUserSelectionProvider`, `ReactiveNeo4jClient` và `ReactiveNeo4jTransactionManager`.
+`UserSelectionProvider` decides which Neo4j user will be impersonated for a transaction. The provider can derive the identity from Spring Security, map a tenant, or return a fixed user. To work correctly, the provider must be configured consistently across `Neo4jClient` and `Neo4jTransactionManager`; for reactive applications, use `ReactiveUserSelectionProvider`, `ReactiveNeo4jClient`, and `ReactiveNeo4jTransactionManager`.
 
-## 1. Impersonation giải quyết vấn đề gì?
+## 1. What Problem Does Impersonation Solve?
 
-Giả sử ứng dụng quản lý dữ liệu cho ba tenant: `tenant_alice`, `tenant_bob` và `tenant_carol`. Một tài khoản kỹ thuật `app_service` mở kết nối tới Neo4j. Khi request của Alice đến, ứng dụng yêu cầu Neo4j chạy query với quyền của `tenant_alice`; request của Bob dùng `tenant_bob`.
+Suppose an application manages data for three tenants: `tenant_alice`, `tenant_bob`, and `tenant_carol`. A technical account `app_service` opens the connection to Neo4j. When Alice's request arrives, the application asks Neo4j to run the query with the privileges of `tenant_alice`; Bob's request uses `tenant_bob`.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Spring] --> B[Driver dùng app_service]
+    A[Spring application] --> B[Driver using app_service]
     B --> C{UserSelectionProvider}
-    C -->|Request Alice| D[Impersonate tenant_alice]
-    C -->|Request Bob| E[Impersonate tenant_bob]
-    C -->|Request Carol| F[Impersonate tenant_carol]
-    D --> G[Neo4j authorization theo tenant_alice]
-    E --> H[Neo4j authorization theo tenant_bob]
-    F --> I[Neo4j authorization theo tenant_carol]
+    C -->|Alice's request| D[Impersonate tenant_alice]
+    C -->|Bob's request| E[Impersonate tenant_bob]
+    C -->|Carol's request| F[Impersonate tenant_carol]
+    D --> G[Neo4j authorization for tenant_alice]
+    E --> H[Neo4j authorization for tenant_bob]
+    F --> I[Neo4j authorization for tenant_carol]
 ```
 
-Các query vẫn đi qua cùng `Driver` và connection pool vật lý. Neo4j áp dụng quyền của user được impersonate cho session/query đó. Tài khoản kỹ thuật không cần biết mật khẩu của từng tenant, nhưng nó phải có quyền impersonate các user mục tiêu.
+Queries still travel over the same `Driver` and physical connection pool. Neo4j applies the impersonated user's privileges to that session/query. The technical account does not need to know each tenant's password, though it must hold permission to impersonate the target users.
 
-Impersonation không phải là đăng nhập bằng mật khẩu của user đích. Tài khoản kỹ thuật vẫn là principal đã xác thực; Neo4j áp dụng vai trò và quyền của user được chọn trong ngữ cảnh thực thi. Đây là cách giảm số Driver cần quản lý trong một số kiến trúc multi-tenant.
+Impersonation is not logging in with the target user's password. The technical account remains the authenticated principal; Neo4j applies the selected user's roles and privileges to the execution context. This reduces the number of Drivers that need to be managed in certain multi-tenant architectures.
 
-## 2. Phân biệt `UserSelectionProvider` và `DatabaseSelectionProvider`
+## 2. Distinguishing `UserSelectionProvider` and `DatabaseSelectionProvider`
 
-Hai provider giải quyết hai câu hỏi khác nhau:
+The two providers answer two different questions:
 
-| Provider | Câu hỏi | Kiểu lựa chọn |
+| Provider | Question | Selection Type |
 | --- | --- | --- |
-| `DatabaseSelectionProvider` | Query chạy trên database nào? | `DatabaseSelection` |
-| `UserSelectionProvider` | Query chạy dưới quyền Neo4j user nào? | `UserSelection` |
-| `ReactiveDatabaseSelectionProvider` | Database nào trong reactive flow? | `Mono<DatabaseSelection>` |
-| `ReactiveUserSelectionProvider` | User nào trong reactive flow? | `Mono<UserSelection>` |
+| `DatabaseSelectionProvider` | Which database does the query run against? | `DatabaseSelection` |
+| `UserSelectionProvider` | Which Neo4j user's privileges does the query run under? | `UserSelection` |
+| `ReactiveDatabaseSelectionProvider` | Which database in a reactive flow? | `Mono<DatabaseSelection>` |
+| `ReactiveUserSelectionProvider` | Which user in a reactive flow? | `Mono<UserSelection>` |
 
-Ví dụ chọn database `tenant_graph` và impersonate user `tenant_alice` là hai quyết định độc lập. User có thể có quyền trên một database nhưng không có quyền trên database khác. `UserSelectionProvider` không tự tạo database, không tự cấp quyền và không thay thế database selection.
+For example, selecting the `tenant_graph` database and impersonating user `tenant_alice` are two independent decisions. A user may have privileges on one database and none on another. `UserSelectionProvider` does not auto-create databases, auto-grant permissions, or replace database selection.
 
-Nếu session không chỉ định database tường minh, Neo4j Driver có thể khám phá home database của user được impersonate khi session được sử dụng lần đầu. Khi ứng dụng biết rõ database đích, nên cấu hình database selection rõ ràng để tránh phụ thuộc vào home database của từng user.
+If a session does not explicitly specify a database, the Neo4j Driver may resolve the impersonated user's home database when the session is first used. When the application knows the target database, configure database selection explicitly to avoid depending on each user's home database.
 
-## 3. Các API của SDN
+## 3. SDN APIs
 
-Các API impersonation được đưa vào SDN từ phiên bản 6.2:
+Impersonation APIs were introduced in SDN 6.2:
 
-- `UserSelection` là value object mô tả user sẽ được sử dụng.
-- `UserSelection.connectedUser()` yêu cầu dùng user sở hữu kết nối vật lý.
-- `UserSelection.impersonate("username")` yêu cầu impersonate user có tên tương ứng.
-- `UserSelectionProvider` là functional interface imperative; `getUserSelection()` trả về `UserSelection`.
-- `ReactiveUserSelectionProvider` là phiên bản reactive; `getUserSelection()` trả về `Mono<UserSelection>`.
+- `UserSelection` is a value object describing the user to be used.
+- `UserSelection.connectedUser()` requests using the user that owns the physical connection.
+- `UserSelection.impersonate("username")` requests impersonating the user with that name.
+- `UserSelectionProvider` is an imperative functional interface; `getUserSelection()` returns `UserSelection`.
+- `ReactiveUserSelectionProvider` is the reactive counterpart; `getUserSelection()` returns `Mono<UserSelection>`.
 
-Ví dụ provider cố định:
+Example static provider:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -67,13 +67,13 @@ public class Neo4jUserSelectionConfiguration {
 }
 ```
 
-Provider này luôn chọn `tenant_alice`, phù hợp cho một ứng dụng service-to-service cố định. Với ứng dụng nhiều tenant, cần lựa chọn động dựa trên danh tính đã xác thực.
+This provider always chooses `tenant_alice`, which fits a fixed service-to-service application. For multi-tenant applications, choose dynamically based on the authenticated identity.
 
-Nếu không cần impersonation, có thể trả về `UserSelection.connectedUser()` hoặc dùng `UserSelectionProvider.getDefaultSelectionProvider()` để giữ user đã xác thực trên Driver.
+If impersonation is not needed, you can return `UserSelection.connectedUser()` or use `UserSelectionProvider.getDefaultSelectionProvider()` to keep the Driver's authenticated user.
 
-## 4. Chọn user động từ Spring Security trong ứng dụng imperative
+## 4. Dynamically Selecting a User from Spring Security in Imperative Applications
 
-Trong ứng dụng MVC/imperative, Spring Security thường lưu `Authentication` trong `SecurityContextHolder`. Provider có thể đọc principal hiện tại và ánh xạ sang username Neo4j:
+In MVC/imperative applications, Spring Security typically stores `Authentication` in `SecurityContextHolder`. The provider can read the current principal and map it to a Neo4j username:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -113,13 +113,13 @@ public class Neo4jImpersonationConfiguration {
 }
 ```
 
-`resolveNeo4jUsername(...)` chỉ là ví dụ ánh xạ. Hệ thống thực tế nên tra cứu mapping đã được kiểm soát giữa principal ứng dụng và user Neo4j. Nếu không có ánh xạ hợp lệ, hãy từ chối request thay vì tự động dùng một user có quyền rộng.
+`resolveNeo4jUsername(...)` is only a mapping illustration. A real system should look up a controlled mapping between the application principal and the Neo4j user. If no valid mapping exists, reject the request instead of falling back to a broad-privilege user.
 
-Không lấy tên user impersonate trực tiếp từ query parameter, cookie tùy ý hoặc header do client tự đặt. Nếu client có thể gửi `X-Tenant-User: admin`, nó có thể cố impersonate một tài khoản ngoài tenant của mình. Danh tính cần đến từ token/session đã xác thực và một chính sách server-side xác định tenant mà principal được phép truy cập.
+Never take the impersonated username directly from a query parameter, arbitrary cookie, or client-supplied header. If a client can send `X-Tenant-User: admin`, it could attempt to impersonate an account outside its tenant. Identity must come from an authenticated token/session and a server-side policy determining which tenants the principal is allowed to access.
 
-## 5. Cấu hình SDN không dùng Spring Boot
+## 5. Configuring SDN Without Spring Boot
 
-Với cấu hình Spring thuần, đăng ký bean `UserSelectionProvider` trong cùng application context với hạ tầng SDN imperative:
+With plain Spring configuration, register a `UserSelectionProvider` bean in the same application context as the imperative SDN infrastructure:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -137,9 +137,9 @@ public class Neo4jUserSelectionConfig {
 }
 ```
 
-Các bean `Driver`, `Neo4jClient` và transaction manager vẫn được cấu hình theo cách SDN thuần hiện có; provider bổ sung lựa chọn user vào context. Trong ứng dụng thật, lấy credential của tài khoản kỹ thuật từ secret manager hoặc biến môi trường được bảo vệ; không commit password vào source code.
+The `Driver`, `Neo4jClient`, and transaction manager beans are configured in the standard plain SDN way; the provider adds user selection to the context. In real applications, fetch the technical account credentials from a secret manager or protected environment variables; never commit passwords to source code.
 
-Với reactive config không dùng Boot, cung cấp `ReactiveUserSelectionProvider` trong context cùng `AbstractReactiveNeo4jConfig` và `@EnableReactiveNeo4jRepositories`. Ví dụ provider cố định:
+With reactive config without Boot, provide `ReactiveUserSelectionProvider` in the context alongside `AbstractReactiveNeo4jConfig` and `@EnableReactiveNeo4jRepositories`. Example static provider:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -158,11 +158,11 @@ public class ReactiveNeo4jUserSelectionConfig {
 }
 ```
 
-Không dùng provider imperative cho reactive repositories.
+Do not use an imperative provider for reactive repositories.
 
-## 6. Cấu hình Spring Boot imperative
+## 6. Imperative Spring Boot Configuration
 
-Spring Boot có thể quản lý nhiều phiên bản SDN khác nhau. Theo hướng dẫn SDN, trong cấu hình Boot cần chủ động cấu hình `Neo4jClient` và `Neo4jTransactionManager` để cả hai cùng nhận `UserSelectionProvider`. Chỉ khai báo provider bean mà không gắn nó vào client/transaction manager có thể khiến một phần truy vấn vẫn chạy dưới user kết nối vật lý.
+Spring Boot can manage different SDN versions. Per the SDN guide, in Boot configuration you should explicitly configure `Neo4jClient` and `Neo4jTransactionManager` so both receive `UserSelectionProvider`. Declaring only the provider bean without wiring it into the client and transaction manager can leave part of your queries running under the physical connection user.
 
 ```java
 import org.neo4j.driver.Driver;
@@ -203,11 +203,11 @@ public class Neo4jImpersonationBootConfiguration {
 }
 ```
 
-Hai bean dùng cùng `Driver`, cùng `DatabaseSelectionProvider` và cùng instance `UserSelectionProvider`. Nếu ứng dụng không có database selection động, có thể dùng provider mặc định hoặc cấu hình database cố định phù hợp với kiến trúc. Khi thay thế bean mặc định của Boot, cần kiểm tra `Neo4jTemplate`, repositories và transaction annotation thực sự được nối với client/manager tùy chỉnh này.
+Both beans use the same `Driver`, the same `DatabaseSelectionProvider`, and the same `UserSelectionProvider` instance. If the application has no dynamic database selection, you can use the default provider or fixed database configuration appropriate for your architecture. When replacing Boot's default beans, verify that `Neo4jTemplate`, repositories, and transaction annotations actually wire to this custom client and manager.
 
-## 7. Reactive impersonation
+## 7. Reactive Impersonation
 
-Trong ứng dụng WebFlux, không đọc `SecurityContextHolder` theo kiểu imperative vì reactive request có thể đổi thread. Hãy lấy security context qua `ReactiveSecurityContextHolder` và trả `Mono<UserSelection>`:
+In a WebFlux application, do not read `SecurityContextHolder` imperatively because a reactive request can switch threads. Retrieve the security context via `ReactiveSecurityContextHolder` and return `Mono<UserSelection>`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -242,11 +242,11 @@ public class ReactiveNeo4jUserSelectionConfiguration {
 }
 ```
 
-Provider reactive không block để chờ security context. Nếu cần gọi một dịch vụ ánh xạ tenant bất đồng bộ, hãy compose nó thành `Mono<UserSelection>` trong provider thay vì gọi `.block()`.
+A reactive provider must not block waiting for the security context. If you need to call an asynchronous tenant-mapping service, compose it into `Mono<UserSelection>` inside the provider rather than calling `.block()`.
 
-### Cấu hình Spring Boot reactive
+### Reactive Spring Boot Configuration
 
-Tương tự imperative, hãy gắn cùng provider vào `ReactiveNeo4jClient` và `ReactiveNeo4jTransactionManager`:
+Just as in the imperative setup, pass the same provider to both `ReactiveNeo4jClient` and `ReactiveNeo4jTransactionManager`:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -287,25 +287,25 @@ public class ReactiveNeo4jImpersonationBootConfiguration {
 }
 ```
 
-Đây là cấu hình cho ứng dụng reactive. Không ghép `UserSelectionProvider` imperative với `ReactiveNeo4jClient` hoặc `ReactiveNeo4jTransactionManager`.
+This is the configuration for reactive applications. Never pair the imperative `UserSelectionProvider` with `ReactiveNeo4jClient` or `ReactiveNeo4jTransactionManager`.
 
-## 8. Bảo đảm user selection nhất quán trong một transaction
+## 8. Keeping User Selection Consistent Within a Transaction
 
-SDN yêu cầu cùng một `UserSelectionProvider` instance được dùng cho `Neo4jClient` và `Neo4jTransactionManager`. Trong lúc transaction được quản lý, SDN kiểm tra user selection của lời gọi client có khớp với user mà transaction đang sử dụng hay không.
+SDN requires the same `UserSelectionProvider` instance to be shared by `Neo4jClient` and `Neo4jTransactionManager`. During a managed transaction, SDN checks whether the client call's user selection matches the user active for the transaction.
 
-Ví dụ, transaction bắt đầu khi security context chọn `tenant_alice`. Nếu trong cùng transaction, code thay đổi security context sang `tenant_bob` rồi gọi `Neo4jClient`, user selection không còn khớp. Lời gọi có thể bị từ chối vì một transaction Neo4j không thể đổi impersonated user giữa chừng.
+For example, a transaction starts when the security context selects `tenant_alice`. If code inside that same transaction switches the security context to `tenant_bob` and calls `Neo4jClient`, the user selection no longer matches. The call may be rejected because a Neo4j transaction cannot switch the impersonated user mid-flight.
 
-Vì vậy:
+Therefore:
 
-- Chọn user một lần theo identity của request/use case trước khi bắt đầu transaction.
-- Giữ security context và tenant context ổn định trong toàn bộ transaction.
-- Không thay đổi tenant ở giữa một service method `@Transactional`.
-- Nếu cần thao tác cho hai tenant, chạy hai transaction độc lập với hai context rõ ràng.
-- Trong reactive flow, giữ tenant/user context trong Reactor Context và không tách một subscription mới ngoài pipeline.
+- Select the user once from the request/use-case identity before starting the transaction.
+- Keep the security context and tenant context stable throughout the entire transaction.
+- Never change the tenant in the middle of a `@Transactional` service method.
+- If you need to act on behalf of two tenants, run two independent transactions with two clear contexts.
+- In reactive flows, keep the tenant/user context in the Reactor Context and do not spawn an independent subscription outside the pipeline.
 
-## 9. Cấp quyền `IMPERSONATE` trong Neo4j
+## 9. Granting the `IMPERSONATE` Privilege in Neo4j
 
-Impersonation cần quyền DBMS `IMPERSONATE` cho tài khoản kỹ thuật. Quản trị viên có thể cấp quyền cho một danh sách user cụ thể thay vì cho phép impersonate mọi user:
+Impersonation requires the `IMPERSONATE` DBMS privilege on the technical account. Administrators can grant permission for a specific list of users instead of allowing impersonation of every user:
 
 ```cypher
 CREATE ROLE appImpersonator;
@@ -316,15 +316,15 @@ ON DBMS TO appImpersonator;
 GRANT ROLE appImpersonator TO app_service;
 ```
 
-Trong ví dụ, `app_service` chỉ được impersonate `tenant_alice` và `tenant_bob`. Không nên cấp `IMPERSONATE (*)` nếu ứng dụng chỉ cần một tập user giới hạn.
+In this example, `app_service` is only permitted to impersonate `tenant_alice` and `tenant_bob`. Do not grant `IMPERSONATE (*)` if the application only needs a restricted set of users.
 
-Khi impersonate thành công, các thao tác dữ liệu được kiểm tra theo roles/privileges của user mục tiêu. Hãy cấp quyền database/graph cho các tenant user theo nguyên tắc least privilege. Quyền impersonate không tự cấp quyền đọc hoặc ghi graph cho user mục tiêu.
+Once impersonation succeeds, data operations are checked against the target user's roles and privileges. Grant database/graph privileges to tenant users according to the principle of least privilege. The impersonate privilege itself does not grant graph read or write permissions to the target user.
 
-Một số lệnh quản trị DBMS có giới hạn khi chạy dưới impersonated user. Impersonation không phải cách để biến một tài khoản ứng dụng thành administrator; các thao tác quản trị cần principal và quyền quản trị phù hợp.
+Some DBMS administration commands have restrictions when executed as an impersonated user. Impersonation is not a way to turn an application account into an administrator; administrative operations require an appropriate principal and administrative privileges.
 
-## 10. Dùng Neo4j Java Driver trực tiếp
+## 10. Using the Neo4j Java Driver Directly
 
-Nếu không dùng SDN provider, Neo4j Java Driver cho phép cấu hình impersonation trên `SessionConfig`:
+Without SDN providers, the Neo4j Java Driver lets you configure impersonation on `SessionConfig`:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -349,100 +349,100 @@ public String findDocumentTitle(Driver driver, String documentId) {
 }
 ```
 
-Driver dùng credential của tài khoản kỹ thuật khi tạo session, sau đó impersonate user chỉ định. Tài khoản kỹ thuật phải có quyền impersonate user đó. Cách này hữu ích cho code Driver thuần; trong ứng dụng SDN, ưu tiên provider để repository, client và transaction manager cùng tuân thủ một chính sách user selection.
+The Driver uses the technical account's credentials when creating the session and then impersonates the specified user. The technical account must have permission to impersonate that user. This approach works for raw Driver code; in SDN applications, prefer providers so repositories, clients, and transaction managers all follow one unified user selection policy.
 
-## 11. Giới hạn theo phiên bản và môi trường
+## 11. Version and Environment Limits
 
-Impersonation phụ thuộc cả phiên bản server, driver và edition/deployment:
+Impersonation depends on server version, driver version, and edition/deployment:
 
-| Thành phần | Điều kiện |
+| Component | Requirement |
 | --- | --- |
-| Spring Data Neo4j | `UserSelection` và provider có từ SDN 6.2 |
-| Neo4j server tự quản lý | Neo4j Enterprise 4.4 trở lên |
-| Neo4j Java Driver | 4.4.0 trở lên; chọn bản tương thích với SDN/Spring Boot BOM, không hạ driver mới về 4.4 một cách máy móc |
-| Cluster | Tất cả server phải hỗ trợ Neo4j 4.4+ và giao tiếp qua Bolt 4.4+ |
-| Aura | Tài liệu hiện hành liệt kê AuraDB Business Critical và Virtual Dedicated Cloud |
-| Neo4j Community / Aura Free / Aura Professional | Không có impersonation/RBAC DBMS privilege cần thiết cho tính năng này |
+| Spring Data Neo4j | `UserSelection` and providers available since SDN 6.2 |
+| Self-managed Neo4j server | Neo4j Enterprise 4.4 or later |
+| Neo4j Java Driver | 4.4.0 or later; choose a version compatible with the SDN/Spring Boot BOM rather than mechanically downgrading a newer driver to 4.4 |
+| Cluster | All servers must support Neo4j 4.4+ and communicate over Bolt 4.4+ |
+| Aura | Current documentation lists AuraDB Business Critical and Virtual Dedicated Cloud |
+| Neo4j Community / Aura Free / Aura Professional | Lacks the impersonation/RBAC DBMS privileges required for this feature |
 
-Nếu môi trường là Neo4j Community, local developer instance hoặc Aura tier không hỗ trợ, `UserSelection.impersonate(...)` sẽ không hoạt động như mong đợi. Hãy kiểm tra edition/tier trước khi thiết kế kiến trúc phụ thuộc vào impersonation.
+If your environment is Neo4j Community, a local developer instance, or an unsupported Aura tier, `UserSelection.impersonate(...)` will not work as expected. Check your edition/tier before designing an architecture that relies on impersonation.
 
-Nếu không thể dùng impersonation:
+If impersonation cannot be used:
 
-- Dùng một Driver riêng với credential của từng user/tenant nếu số lượng nhỏ và vòng đời kết nối được quản lý tốt.
-- Dùng session-level auth token của Neo4j Driver khi tự quản lý session; `UserSelectionProvider` của SDN không thay thế cơ chế cấp auth token.
-- Dùng một database dùng chung và thiết kế tenant isolation ở tầng ứng dụng nếu đó là lựa chọn được chấp thuận, nhưng phải kiểm soát mọi truy vấn và quyền truy cập cẩn thận.
-- Cân nhắc nâng lên edition/tier hỗ trợ RBAC khi cần cách ly dữ liệu ở cấp database.
+- Use a separate Driver with each user/tenant's credentials if the count is small and connection lifecycles are well-managed.
+- Use Neo4j Driver session-level auth tokens when managing sessions directly; SDN's `UserSelectionProvider` does not replace auth token issuance.
+- Use a shared database with application-layer tenant isolation if that is an approved choice, while carefully enforcing every query and access control.
+- Consider upgrading to an edition/tier that supports RBAC when database-level data isolation is needed.
 
-## 12. Giới hạn khi kết hợp database selection và impersonation
+## 12. Constraints When Combining Database Selection and Impersonation
 
-Trong hệ thống multi-database, một transaction cần có cả hai lựa chọn nhất quán:
+In a multi-database system, a transaction needs both selections to be consistent:
 
 ```mermaid
 flowchart TD
-    A[Request đã xác thực] --> B[Resolve tenant identity]
+    A[Authenticated request] --> B[Resolve tenant identity]
     B --> C[DatabaseSelectionProvider]
     B --> D[UserSelectionProvider]
     C --> E[Neo4jTransactionManager]
     D --> E
     E --> F[Neo4jClient / Repository]
-    F --> G[Query trên database dưới quyền user đã chọn]
+    F --> G[Query on database as selected user]
 ```
 
-Ví dụ:
+For example:
 
-- `DatabaseSelectionProvider` trả `DatabaseSelection.byName("tenant_a_db")`.
-- `UserSelectionProvider` trả `UserSelection.impersonate("tenant_a_user")`.
+- `DatabaseSelectionProvider` returns `DatabaseSelection.byName("tenant_a_db")`.
+- `UserSelectionProvider` returns `UserSelection.impersonate("tenant_a_user")`.
 
-Hai provider nên dựa trên cùng một tenant context đã được xác thực. Nếu database được chọn của tenant A nhưng user là tenant B, Neo4j sẽ áp dụng quyền của B trên database A; có thể nhận lỗi access denied hoặc tạo rủi ro truy cập sai tenant nếu quyền được cấp quá rộng.
+Both providers should derive from the same authenticated tenant context. If the selected database belongs to tenant A while the user is tenant B, Neo4j applies B's privileges to database A; this can cause access-denied errors or create cross-tenant access risks if privileges are overly broad.
 
-Không suy ra tên database bằng cách nối chuỗi từ request chưa xác thực. Hãy ánh xạ tenant ID sang database và Neo4j username bằng dữ liệu server-side được kiểm soát. SDN không tự tạo database cho từng tenant; database và user phải được provisioning trước.
+Never derive database names by concatenating strings from an unauthenticated request. Map the tenant ID to both the database and the Neo4j username using controlled server-side data. SDN does not auto-create a database per tenant; databases and users must be provisioned beforehand.
 
-## 13. Kiểm thử impersonation
+## 13. Testing Impersonation
 
-Integration test nên xác minh quyền thật của user mục tiêu, không chỉ xác minh provider trả đúng string:
+Integration tests should verify the target user's actual privileges, not only that the provider returns the expected string:
 
-1. Tạo hai user Neo4j với roles khác nhau, ví dụ `tenant_reader` chỉ có quyền đọc và `tenant_writer` có quyền ghi.
-2. Cấp cho `app_service` quyền `IMPERSONATE (tenant_reader, tenant_writer)`.
-3. Gọi repository hoặc client với provider trả `UserSelection.impersonate("tenant_reader")`; xác minh query đọc thành công và query ghi bị từ chối.
-4. Chuyển context sang `tenant_writer` trong một transaction mới; xác minh thao tác ghi được phép.
-5. Kiểm tra transaction đang mở không thể đổi user selection giữa chừng.
-6. Kiểm tra database selection và user selection luôn thuộc cùng tenant.
-7. Kiểm tra anonymous/unauthenticated request bị từ chối.
+1. Create two Neo4j users with different roles, such as `tenant_reader` with read-only access and `tenant_writer` with write access.
+2. Grant `app_service` the privilege `IMPERSONATE (tenant_reader, tenant_writer)`.
+3. Call a repository or client with a provider returning `UserSelection.impersonate("tenant_reader")`; verify read queries succeed and write queries are rejected.
+4. Switch context to `tenant_writer` in a new transaction; verify write operations are permitted.
+5. Verify an open transaction cannot change user selection mid-flight.
+6. Verify database selection and user selection always belong to the same tenant.
+7. Verify anonymous/unauthenticated requests are rejected.
 
-Test trên Neo4j Community không thể chứng minh impersonation vì server edition không hỗ trợ feature. Dùng Neo4j Enterprise test environment hoặc môi trường Aura tier phù hợp cho integration test.
+Tests on Neo4j Community cannot validate impersonation because that server edition does not support the feature. Use a Neo4j Enterprise test environment or an appropriate Aura tier for integration tests.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Lỗi impersonation privilege | Tài khoản kỹ thuật thiếu `IMPERSONATE` trên DBMS | Cấp quyền cho đúng user hoặc danh sách user cần thiết |
-| Feature không được hỗ trợ | Server là Community hoặc phiên bản thấp hơn 4.4 | Dùng Enterprise 4.4+ hoặc phương án xác thực khác |
-| Provider có nhưng query vẫn dùng technical user | Chưa gắn provider vào cả client và transaction manager | Cấu hình cùng provider instance ở hai nơi |
-| Transaction báo user selection không khớp | Provider trả user khác trong cùng transaction | Giữ tenant/security context ổn định suốt transaction |
-| Repository và Neo4jClient có quyền khác nhau | Hai thành phần dùng provider hoặc manager khác nhau | Chia sẻ cùng provider và Driver |
-| Reactive request impersonate sai user | Đọc `SecurityContextHolder` trong reactive flow | Dùng `ReactiveSecurityContextHolder` và `ReactiveUserSelectionProvider` |
-| User impersonated không truy cập được database | User mục tiêu thiếu quyền trên database được chọn | Cấp quyền database phù hợp hoặc chọn đúng database |
-| Health check thất bại dù query nghiệp vụ chạy | Health indicator dùng technical account và default database | Cấu hình health check phù hợp với quyền/database hoặc custom health contributor |
-| User có quyền quá rộng | Cấp `IMPERSONATE (*)` hoặc ánh xạ principal tùy tiện | Allowlist user, least privilege và mapping server-side |
+| Impersonation privilege error | Technical account lacks `IMPERSONATE` on DBMS | Grant privilege for the required user or user list |
+| Feature unsupported | Server is Community or older than 4.4 | Use Enterprise 4.4+ or an alternative auth strategy |
+| Provider exists, yet queries still run as technical user | Provider not wired into both client and transaction manager | Configure the same provider instance in both places |
+| Transaction reports user selection mismatch | Provider returns a different user within the same transaction | Keep tenant/security context stable throughout the transaction |
+| Repository and `Neo4jClient` have different privileges | Two components use different providers or managers | Share the same provider and Driver |
+| Reactive request impersonates the wrong user | Reading `SecurityContextHolder` inside a reactive flow | Use `ReactiveSecurityContextHolder` and `ReactiveUserSelectionProvider` |
+| Impersonated user cannot access database | Target user lacks privileges on the selected database | Grant appropriate database privileges or choose the right database |
+| Health check fails even though business queries work | Health indicator uses the technical account and default database | Configure health check for appropriate permissions/database or write a custom health contributor |
+| User has overly broad access | Granted `IMPERSONATE (*)` or arbitrary principal mapping | Allowlist users, apply least privilege, and use server-side mapping |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-1. Xác nhận server edition/tier hỗ trợ impersonation.
-2. Dùng SDN 6.2+ và Neo4j Java Driver 4.4+ tương thích với server.
-3. Tạo tài khoản kỹ thuật có quyền xác thực và chỉ quyền `IMPERSONATE` cần thiết.
-4. Cấp quyền database/graph riêng cho từng user mục tiêu.
-5. Tạo `UserSelectionProvider` hoặc `ReactiveUserSelectionProvider` theo mô hình ứng dụng.
-6. Lấy danh tính từ security context đã xác thực, không từ request input tùy ý.
-7. Dùng cùng provider instance trong Neo4jClient và transaction manager.
-8. Kết hợp `DatabaseSelectionProvider` nếu cần chọn database động.
-9. Giữ user/database selection ổn định trong toàn bộ transaction.
-10. Integration test quyền đọc/ghi và trường hợp user/database không khớp.
+1. Confirm the server edition/tier supports impersonation.
+2. Use SDN 6.2+ and Neo4j Java Driver 4.4+ compatible with the server.
+3. Create a technical account with authentication rights and only the required `IMPERSONATE` privileges.
+4. Grant separate database/graph privileges to each target user.
+5. Create `UserSelectionProvider` or `ReactiveUserSelectionProvider` according to your application model.
+6. Obtain identity from the authenticated security context, never from arbitrary request input.
+7. Use the same provider instance in `Neo4jClient` and the transaction manager.
+8. Combine with `DatabaseSelectionProvider` if dynamic database selection is needed.
+9. Keep user/database selection stable throughout the entire transaction.
+10. Integration-test read/write privileges and user/database mismatch scenarios.
 
-## Kết luận
+## Conclusion
 
-`UserSelectionProvider` cho phép SDN chọn user Neo4j cần impersonate cho mỗi transaction; `UserSelectionProvider` imperative trả `UserSelection`, còn `ReactiveUserSelectionProvider` trả `Mono<UserSelection>`. Provider cần được cấu hình nhất quán với Neo4jClient và transaction manager để mọi thao tác trong cùng transaction chạy dưới một security context. `DatabaseSelectionProvider` vẫn là cơ chế riêng để chọn database. Impersonation yêu cầu Neo4j Enterprise 4.4+ và Driver 4.4+, cùng quyền DBMS `IMPERSONATE` cho tài khoản kỹ thuật; trên Aura, cần tier được hỗ trợ. Hãy ánh xạ user từ danh tính đã xác thực, giới hạn privilege theo allowlist và kiểm thử quyền thực tế trước khi triển khai multi-tenant.
+`UserSelectionProvider` allows SDN to select the Neo4j user to impersonate per transaction; the imperative `UserSelectionProvider` returns `UserSelection`, while `ReactiveUserSelectionProvider` returns `Mono<UserSelection>`. The provider must be configured consistently across `Neo4jClient` and the transaction manager so that all operations within a transaction execute under a single security context. `DatabaseSelectionProvider` remains a separate mechanism for selecting the database. Impersonation requires Neo4j Enterprise 4.4+ and Driver 4.4+, along with the `IMPERSONATE` DBMS privilege on the technical account; on Aura, a supported tier is required. Map users from authenticated identities, restrict privileges via an allowlist, and test real permissions before deploying multi-tenant workloads.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 FAQ — User impersonation](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j 8.1.2 API — `UserSelectionProvider`](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/UserSelectionProvider.html)

@@ -1,46 +1,46 @@
-# Kiểm tra event không chứa implementation detail
+# Ensuring Events Contain No Implementation Details
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Event assertions** của học phần **Spring Modulith Verification & Testing**, việc xác nhận một event đã được phát là chưa đủ. Nếu event mang theo entity JPA, repository, đối tượng của package `internal` hoặc chi tiết kỹ thuật của cơ sở dữ liệu, module tiêu thụ sẽ vô tình phụ thuộc vào cách module phát được triển khai. Khi đó, chỉ một lần refactor nội bộ cũng có thể phá vỡ hợp đồng giao tiếp giữa các module.
+In the **Event assertions** chapter of the **Spring Modulith Verification & Testing** module, confirming that an event was published is not enough. If an event carries a JPA entity, a repository, an object from an `internal` package, or database technical details, consuming modules will inadvertently depend on how the publishing module is implemented. A single internal refactor can then break the inter-module communication contract.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **business event** (thông tin nghiệp vụ công khai) với **implementation detail** (chi tiết triển khai riêng của module).
-- Thiết kế event dạng snapshot bất biến, chỉ chứa các trường mà module tiêu thụ thực sự cần.
-- Sử dụng `@ApplicationModuleTest` và `PublishedEvents` để xác minh **đúng event, đúng payload và đúng số lần**.
-- Kiểm tra cấu trúc event bằng Java Reflection, nhằm ngăn trường hoặc kiểu dữ liệu nội bộ bị bổ sung vào public contract.
-- Hiểu vai trò khác nhau của `ApplicationModules.verify()`, kiểm thử payload, kiểm thử serialization và kiểm thử listener.
-- Đưa các phép kiểm bảo vệ hợp đồng event vào quality gate của CI để ngăn hồi quy.
+- Distinguish **business events** (public domain information) from **implementation details** (module-private implementation specifics).
+- Design immutable snapshot events containing only the fields consuming modules actually need.
+- Use `@ApplicationModuleTest` and `PublishedEvents` to verify **the right event, right payload, and right count**.
+- Inspect event structure using Java Reflection to prevent internal fields or types from sneaking into the public contract.
+- Understand the distinct roles of `ApplicationModules.verify()`, payload testing, serialization testing, and listener testing.
+- Put event contract safeguards into CI quality gates to prevent regressions.
 
-## 1. Implementation detail là gì trong một event?
+## 1. What Are Implementation Details in an Event?
 
-Một application module trong Spring Modulith sở hữu mô hình domain và cách triển khai của nó. Ví dụ, module `orders` có thể dùng `OrderJpaEntity`, `OrderRepository`, `EntityManager`, cache hoặc một số bảng nội bộ. Module `billing` chỉ cần biết một đơn hàng đã được xác nhận để tạo hóa đơn; nó thường **không cần biết** bảng dữ liệu nào đã được cập nhật hoặc service nội bộ nào thực hiện thao tác đó.
+An application module in Spring Modulith owns its domain model and implementation. For example, the `orders` module might use `OrderJpaEntity`, `OrderRepository`, `EntityManager`, caches, or internal tables. The `billing` module only needs to know that an order has been confirmed to issue an invoice; it normally **does not need to know** which database table was updated or which internal service performed the work.
 
-Giả sử có event `OrderConfirmed`. Phân biệt hai nhóm dữ liệu:
+Suppose we have an `OrderConfirmed` event. Distinguish two groups of content:
 
-| Nội dung event | Đánh giá | Lý do |
+| Event content | Assessment | Reason |
 | --- | --- | --- |
-| `orderId` | Thường phù hợp | Khóa tương quan để consumer xác định đơn |
-| `customerId` | Phù hợp nếu consumer được phép dùng | Dữ liệu nghiệp vụ phục vụ hóa đơn/thông báo |
-| `totalAmount` và `currency` | Phù hợp nếu là một phần hợp đồng | Giá trị nghiệp vụ mà consumer cần |
-| `OrderJpaEntity` hoặc Hibernate proxy | Không phù hợp cho event liên module | Ràng buộc consumer vào persistence model và lazy loading |
-| `OrderRepository`, `EntityManager` | Không phù hợp | Là dependency kỹ thuật, không phải trạng thái nghiệp vụ |
-| Tên bảng, SQL, connection string | Không phù hợp | Thay đổi theo công nghệ lưu trữ, có thể tiết lộ cấu hình |
-| Tên lớp service, tên bean, stack trace | Thường không phù hợp | Phục vụ chẩn đoán nội bộ, không phải hợp đồng domain |
-| Access token, mật khẩu, thông tin thanh toán đầy đủ | Cần loại khỏi event trừ trường hợp có yêu cầu rất đặc biệt và kiểm soát rõ | Tăng rủi ro lộ dữ liệu và phạm vi truy cập |
-| `correlationId` hoặc phiên bản schema | Có thể phù hợp | Được chấp nhận nếu là metadata có chủ đích trong hợp đồng giao tiếp |
+| `orderId` | Usually appropriate | Correlation key for consumers to identify the order |
+| `customerId` | Appropriate if consumers are allowed to use it | Domain data for invoicing/notifications |
+| `totalAmount` and `currency` | Appropriate if part of the contract | Business values needed by consumers |
+| `OrderJpaEntity` or Hibernate proxy | Inappropriate for cross-module events | Couples consumers to persistence model and lazy loading |
+| `OrderRepository`, `EntityManager` | Inappropriate | Technical dependencies, not domain state |
+| Table name, SQL, connection string | Inappropriate | Varies with storage technology, can leak configuration |
+| Service class name, bean name, stack trace | Usually inappropriate | For internal diagnostics, not domain contract |
+| Access tokens, passwords, full payment details | Exclude unless strictly required and explicitly controlled | Increases data-leakage risk and access scope |
+| `correlationId` or schema version | Can be appropriate | Acceptable when intentional metadata in the communication contract |
 
-**Quy tắc thiết kế:** Một event công khai nên mô tả **điều gì vừa xảy ra trong nghiệp vụ**, với thông tin tối thiểu để consumer phản ứng; nó không cần giải thích **mã nguồn đã thực hiện điều đó như thế nào**.
+**Design rule:** A public event should describe **what just happened in the business**, with the minimal information needed for consumers to react; it does not need to explain **how the code accomplished it**.
 
-Điều này liên quan trực tiếp đến mục tiêu của Spring Modulith: giảm phụ thuộc giữa các application module, giữ ổn định public API và cho phép thay đổi cơ chế lưu trữ hoặc thuật toán mà không kéo theo sửa code ở các module khác.
+This connects directly to Spring Modulith's goals: reducing coupling between application modules, keeping public APIs stable, and enabling changes to persistence mechanisms or algorithms without forcing edits in other modules.
 
-## 2. Event “rò rỉ” implementation detail gây ra vấn đề gì?
+## 2. What Problems Do "Leaked" Implementation Details Cause?
 
-Hãy xem thiết kế cần tránh sau; `OrderJpaEntity` đại diện cho một entity nằm trong package nội bộ của module:
+Consider the design to avoid below; `OrderJpaEntity` represents an entity living inside the module's internal package:
 
 ```java
-// Ví dụ phản diện: KHÔNG nên dùng làm event công khai.
+// Anti-pattern: DO NOT use as a public event.
 package com.example.shop.orders;
 
 import com.example.shop.orders.internal.persistence.OrderJpaEntity;
@@ -52,17 +52,17 @@ public record OrderConfirmedUnsafe(
 }
 ```
 
-Nếu module `billing` đọc `event.entity().getTotal()`, nó bị ràng buộc với JPA entity của `orders`. Về sau, khi `orders` chuyển sang JDBC, đổi quan hệ lazy hoặc tách entity thành nhiều bảng, consumer có thể phải sửa dù ý nghĩa nghiệp vụ **đơn hàng đã xác nhận** không thay đổi.
+If the `billing` module reads `event.entity().getTotal()`, it becomes tied to `orders`'s JPA entity. Later, when `orders` switches to JDBC, changes lazy relationships, or splits the entity across multiple tables, the consumer may have to change even though the business meaning **order confirmed** has not changed.
 
-Các rủi ro cụ thể gồm:
+Specific risks include:
 
-1. **Phụ thuộc ngược vào package nội bộ:** consumer phải import kiểu mà kiến trúc module muốn che giấu.
-2. **Vòng đời đối tượng không rõ ràng:** JPA entity có thể là proxy hoặc bị truy cập sau khi persistence context đóng.
-3. **Payload thay đổi theo trạng thái mutable:** event giữ tham chiếu tới object; sửa object sau publish có thể làm dữ liệu consumer quan sát khác thời điểm event xuất hiện.
-4. **Khó serialize và tiến hóa schema:** serialization có thể kéo theo quan hệ entity, trường lazy, thuộc tính kỹ thuật và vòng tham chiếu.
-5. **Lộ thông tin dư thừa:** một event lưu hoặc gửi đi nhiều dữ liệu hơn nhu cầu của consumer.
+1. **Reverse dependency on internal packages:** consumers must import types that module architecture intends to hide.
+2. **Unclear object lifecycle:** JPA entities may be proxies or accessed after the persistence context closes.
+3. **Payload mutates with mutable state:** the event holds an object reference; modifying the object after publishing can make consumers observe different data than existed when the event was emitted.
+4. **Hard serialization and schema evolution:** serialization can drag in entity relationships, lazy fields, technical properties, and circular references.
+5. **Excessive data exposure:** an event stores or transmits more data than consumers need.
 
-Giải pháp là định nghĩa một **public business contract** độc lập với cơ chế triển khai:
+The solution is to define a **public business contract** independent of implementation mechanisms:
 
 ```java
 package com.example.shop.orders;
@@ -78,15 +78,15 @@ public record OrderConfirmed(
 }
 ```
 
-`OrderConfirmed` là snapshot gồm các giá trị nghiệp vụ. Nó không chứa `OrderJpaEntity`, `OrderRepository` hoặc đường dẫn kết nối database. Việc dùng `record` làm cấu trúc rõ ràng và tránh sửa tham chiếu field sau khi tạo; các kiểu `UUID`, `String` và `BigDecimal` trong ví dụ cũng là immutable.
+`OrderConfirmed` is a snapshot of domain values. It contains no `OrderJpaEntity`, `OrderRepository`, or database connection path. Using a `record` keeps the structure clear and prevents reassigning field references after creation; `UUID`, `String`, and `BigDecimal` in this example are also immutable.
 
-> `record` **không tự làm mọi object lồng nhau bất biến**. Nếu event chứa `List<LineItem>` hoặc một object mutable, cần dùng kiểu giá trị bất biến và defensive copy. Đồng thời, không có quy tắc bắt buộc mọi event phải là record; điều quan trọng là hợp đồng và dữ liệu mà nó phơi bày.
+> A `record` **does not automatically make nested objects immutable**. If an event contains a `List<LineItem>` or a mutable object, use immutable value types and defensive copies. Likewise, there is no rule requiring every event to be a record; what matters is the contract and the data it exposes.
 
-## 3. Đặt event ở đúng ranh giới module
+## 3. Placing Events at the Right Module Boundary
 
-Spring Modulith nhìn package gốc của application module như một phần của public API theo quy ước. Các subpackage như `orders.internal` thường là implementation detail và bị giới hạn truy cập liên module; có thể công khai các package được chọn qua named interfaces khi thật sự cần.
+Spring Modulith treats an application module's root package as part of its public API by convention. Subpackages such as `orders.internal` are typically implementation details restricted from cross-module access; selected packages can be exposed via named interfaces when genuinely needed.
 
-Ví dụ bố cục ý tưởng:
+Conceptual layout example:
 
 ```text
 com.example.shop
@@ -103,32 +103,32 @@ com.example.shop
     └── BillingOnOrderConfirmed.java
 ```
 
-`billing` có thể phụ thuộc vào `com.example.shop.orders.OrderConfirmed`. Nó không cần tham chiếu `orders.internal.persistence.OrderJpaEntity`. Khi cần tổ chức public event ở một subpackage riêng, hãy định nghĩa named interface tương ứng theo cơ chế Spring Modulith và kiểm chứng quy tắc exposure.
+`billing` can depend on `com.example.shop.orders.OrderConfirmed`. It does not need to reference `orders.internal.persistence.OrderJpaEntity`. When you need to organize public events in a separate subpackage, define a corresponding named interface using Spring Modulith's mechanism and verify the exposure rules.
 
 ```mermaid
 flowchart LR
-    O["orders: logic và persistence nội bộ"] -->|"publish OrderConfirmed"| E["OrderConfirmed: public snapshot"]
+    O["orders: internal logic and persistence"] -->|"publish OrderConfirmed"| E["OrderConfirmed: public snapshot"]
     E -->|"@ApplicationModuleTest + PublishedEvents"| T["Event contract assertions"]
     E -->|"@ApplicationModuleListener"| B["billing: consumer"]
-    X["OrderJpaEntity / Repository / SQL"] -.->|"không đưa vào event"| E
-    A["ApplicationModules.verify()"] -->|"kiểm tra phụ thuộc module"| O
-    A -->|"kiểm tra phụ thuộc module"| B
+    X["OrderJpaEntity / Repository / SQL"] -.->|"exclude from event"| E
+    A["ApplicationModules.verify()"] -->|"verify module dependencies"| O
+    A -->|"verify module dependencies"| B
 ```
 
-**Ranh giới cần bảo vệ gồm hai lớp:**
+**Boundaries to protect consist of two layers:**
 
-- **Kiến trúc:** module `billing` không truy cập các package nội bộ của `orders`. Việc này được kiểm chứng bằng `ApplicationModules.verify()`.
-- **Hợp đồng event:** kiểu `OrderConfirmed` chỉ công bố dữ liệu phù hợp, có payload chính xác và không bị thay đổi tùy tiện. Việc này được kiểm chứng bằng event assertions và test cấu trúc event.
+- **Architecture:** the `billing` module does not access internal packages of `orders`. This is verified by `ApplicationModules.verify()`.
+- **Event contract:** the `OrderConfirmed` type only exposes appropriate data, carries accurate payloads, and is not changed arbitrarily. This is verified by event assertions and event structure tests.
 
-Kiểm tra đồ thị phụ thuộc **không tự chứng minh** rằng event không chứa chuỗi connection string, trường dữ liệu nhạy cảm hoặc thuộc tính kỹ thuật kiểu `String`. Do đó phải kiểm tra cả cấu trúc lẫn nội dung payload.
+Dependency-graph checks **do not automatically prove** that an event lacks a connection string, sensitive field, or technical `String` property. Therefore, you must test both structure and payload content.
 
-## 4. Ví dụ phát event không phơi bày chi tiết triển khai
+## 4. Example: Publishing an Event Without Exposing Implementation Details
 
-Ví dụ dùng Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter và AssertJ. Trong hệ thống thực tế, service xác nhận đơn thường tải entity từ repository rồi tính ra dữ liệu nghiệp vụ. Để các ví dụ dưới đây ngắn gọn và tập trung vào hợp đồng event, chúng ta truyền các **giá trị đầu vào đã được xác thực** trực tiếp cho service.
+The example uses Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter, and AssertJ. In a real system, the order confirmation service typically loads the entity from a repository and computes business values. To keep the examples below concise and focused on the event contract, we pass **validated input values** directly to the service.
 
-### 4.1. Service phát snapshot
+### 4.1. Service Publishing a Snapshot
 
-Tạo `OrderConfirmationService.java` trong package `com.example.shop.orders`:
+Create `OrderConfirmationService.java` in package `com.example.shop.orders`:
 
 ```java
 package com.example.shop.orders;
@@ -177,11 +177,11 @@ public class OrderConfirmationService {
 }
 ```
 
-Khi áp dụng vào production, thay việc lấy trực tiếp `customerId`, `totalAmount` và `currency` từ phía gọi bằng việc đọc **trạng thái domain đã được kiểm chứng** trong module `orders`; tránh để caller giả mạo dữ liệu của đơn khác. Sau bước xử lý thành công, ánh xạ giá trị từ domain object sang `OrderConfirmed`. Bước ánh xạ nằm bên trong module, nên module nhận không biết chi tiết lưu trữ.
+When moving to production, replace taking `customerId`, `totalAmount`, and `currency` directly from the caller with reading **verified domain state** inside the `orders` module; prevent callers from spoofing another order's data. After processing succeeds, map values from the domain object to `OrderConfirmed`. That mapping step stays inside the module, so receiving modules know nothing about storage details.
 
-### 4.2. Kiểm tra event đã phát với PublishedEvents
+### 4.2. Verifying Published Events with PublishedEvents
 
-Đặt bài test vào package `com.example.shop.orders`. Phụ thuộc Maven cần có trong phạm vi test:
+Place the test in package `com.example.shop.orders`. Maven dependency required in test scope:
 
 ```xml
 <dependency>
@@ -191,7 +191,7 @@ Khi áp dụng vào production, thay việc lấy trực tiếp `customerId`, `t
 </dependency>
 ```
 
-Tệp `src/test/java/com/example/shop/orders/OrderConfirmedEventTests.java`:
+File `src/test/java/com/example/shop/orders/OrderConfirmedEventTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -255,30 +255,30 @@ class OrderConfirmedEventTests {
 }
 ```
 
-Test này bảo vệ **giá trị nghiệp vụ**:
+This test guards **business values**:
 
-1. `ofType(OrderConfirmed.class)` chọn event thuộc hợp đồng công khai cần thử.
-2. `matching(…)` lọc theo `orderId` để không nhầm sang event của đơn hàng khác.
-3. `hasSize(1)` bảo đảm đúng một event thuộc đơn cần kiểm chứng.
-4. `allSatisfy(…)` kiểm tra các field mà consumer được phép dựa vào.
-5. Test nhánh lỗi xác nhận service không phát `OrderConfirmed` khi tổng tiền không hợp lệ.
+1. `ofType(OrderConfirmed.class)` selects events belonging to the public contract under test.
+2. `matching(…)` filters by `orderId` so events from other orders are not mixed in.
+3. `hasSize(1)` guarantees exactly one event for the order being verified.
+4. `allSatisfy(…)` checks the fields that consumers are allowed to rely on.
+5. The error-branch test confirms the service does not publish `OrderConfirmed` when the total amount is invalid.
 
-Tuy nhiên, nếu ai đó bổ sung một trường mới `String sqlQuery` vào record mà vẫn giữ các trường cũ, bài test giá trị có thể chưa phát hiện việc mở rộng hợp đồng. Để bảo vệ **cấu trúc**, cần một assertion khác.
+However, if someone adds a new field `String sqlQuery` to the record while keeping the old fields, value tests might not catch the contract expansion. To protect **structure**, another assertion is needed.
 
-## 5. Kiểm tra cấu trúc record bằng Reflection
+## 5. Verifying Record Structure with Reflection
 
-Giả sử public contract đã thống nhất chính xác bốn field:
+Suppose the public contract has agreed on exactly four fields:
 
-| Field | Java type | Ý nghĩa |
+| Field | Java type | Meaning |
 | --- | --- | --- |
-| `orderId` | `UUID` | Định danh đơn hàng |
-| `customerId` | `UUID` | Định danh khách hàng |
-| `totalAmount` | `BigDecimal` | Số tiền theo đơn vị tiền của `currency` |
-| `currency` | `String` | Mã tiền tệ |
+| `orderId` | `UUID` | Order identifier |
+| `customerId` | `UUID` | Customer identifier |
+| `totalAmount` | `BigDecimal` | Amount in the unit of `currency` |
+| `currency` | `String` | Currency code |
 
-Ta có thể dùng Reflection để kiểm tra **danh sách field và kiểu dữ liệu**. Với Java record, `Class.getRecordComponents()` trả về các record component được khai báo công khai qua accessor.
+We can use Reflection to verify the **list of fields and data types**. For a Java record, `Class.getRecordComponents()` returns the record components publicly exposed via accessors.
 
-Tệp `src/test/java/com/example/shop/orders/OrderConfirmedContractTests.java`:
+File `src/test/java/com/example/shop/orders/OrderConfirmedContractTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -322,29 +322,29 @@ class OrderConfirmedContractTests {
 }
 ```
 
-Điều mà test cấu trúc phát hiện:
+What structural tests catch:
 
-- Bổ sung một component `OrderJpaEntity entity` → **fail** vì danh sách component khác kỳ vọng.
-- Bổ sung một component `String tableName` → **fail** dù đó chỉ là `String` và kiểm tra loại package không thể phát hiện.
-- Đổi `BigDecimal totalAmount` thành `double totalAmount` → **fail** vì đổi kiểu hợp đồng.
-- Chuyển event vào package `com.example.shop.orders.internal` → **fail** ở phép kiểm vị trí API.
+- Adding a component `OrderJpaEntity entity` → **fails** because the component list differs from expectations.
+- Adding a component `String tableName` → **fails** even though it is just a `String` that package checks cannot detect.
+- Changing `BigDecimal totalAmount` to `double totalAmount` → **fails** because the contract type changed.
+- Moving the event into `com.example.shop.orders.internal` → **fails** the API location check.
 
-Assertion dùng **allowlist** (chỉ chấp nhận field đã thỏa thuận). Nó mạnh hơn một danh sách cấm như `doesNotContain("password")`, bởi implementation detail có thể xuất hiện với tên mới (`entityManager`, `jdbcUrl`, `hibernateProxy`, v.v.). Mỗi khi cần mở rộng hợp đồng thật sự, đội phát triển chủ động rà soát, cập nhật tài liệu và điều chỉnh allowlist cùng test.
+The assertion uses an **allowlist** (accepting only agreed-upon fields). This is stronger than a blocklist like `doesNotContain("password")`, because implementation details can appear under new names (`entityManager`, `jdbcUrl`, `hibernateProxy`, etc.). Whenever the contract genuinely needs extending, the team intentionally reviews, updates documentation, and adjusts the allowlist and tests.
 
-### 5.1. Khi nào không nên đóng băng toàn bộ field?
+### 5.1. When Should You Not Freeze Every Field?
 
-Kiểm tra chính xác bốn trường phù hợp với event có **public contract ổn định** và yêu cầu review mọi thay đổi schema. Nhưng nếu sản phẩm có cơ chế mở rộng payload có kiểm soát, việc khóa toàn bộ field sẽ khiến test fail cả với thay đổi tương thích.
+Checking an exact set of four fields works well for events with a **stable public contract** requiring review for every schema change. However, if a product has a controlled payload extension mechanism, locking down every field will fail tests even on backward-compatible changes.
 
-Có thể thay bằng hai tầng kiểm thử:
+You can replace it with two test layers:
 
-- **Các field bắt buộc:** xác minh mọi field consumer phải hiểu vẫn tồn tại và đúng kiểu.
-- **Các loại dữ liệu bị cấm:** chặn class thuộc package `internal`, JPA proxy, framework persistence và các dữ liệu nhạy cảm ngoài hợp đồng.
+- **Required fields:** verify every field consumers must understand still exists with the right type.
+- **Forbidden types:** block classes in `internal` packages, JPA proxies, persistence frameworks, and sensitive non-contract data.
 
-Với hệ thống xuất event qua JSON/Avro/Protobuf, cần bổ sung cơ chế quản lý phiên bản schema và kiểm tra tương thích consumer; test Reflection chỉ xem cấu trúc Java đang biên dịch.
+For systems emitting events over JSON/Avro/Protobuf, add schema versioning and consumer compatibility testing; Reflection tests only inspect compiled Java structure.
 
-### 5.2. Kiểm tra generic và kiểu lồng nhau
+### 5.2. Checking Generics and Nested Types
 
-Chỉ đọc `RecordComponent.getType()` là **chưa đủ** nếu có generic. Ví dụ:
+Reading only `RecordComponent.getType()` is **not enough** when generics are present. For example:
 
 ```java
 public record OrderConfirmedItems(
@@ -353,9 +353,9 @@ public record OrderConfirmedItems(
 }
 ```
 
-Khi dùng `getType()` cho `lines`, kết quả chỉ là `List.class`; kiểu `InternalOrderLine` ẩn trong generic. Kiểm tra thêm `getGenericType()` hoặc sử dụng công cụ phân tích kiến trúc ở mức bytecode để xét cả generic signature.
+Calling `getType()` on `lines` only returns `List.class`; `InternalOrderLine` is hidden inside the generic parameter. Also inspect `getGenericType()` or use bytecode-level architecture analysis tools to check generic signatures.
 
-Ví dụ phát hiện tham chiếu rõ ràng tới package nội bộ trong **chữ ký component**:
+Example catching explicit references to internal packages in **component signatures**:
 
 ```java
 @Test
@@ -375,11 +375,11 @@ void doesNotReferToInternalTypesInRecordComponents() {
 }
 ```
 
-Đặt phương thức trên trong `OrderConfirmedContractTests` và tái sử dụng `import` đã có. Phép kiểm theo chuỗi chữ ký này là một **guardrail bổ sung**, không phải bộ phân tích type graph toàn diện: nó không đi sâu vào field của từng DTO lồng nhau và có thể cần điều chỉnh theo thư viện/kiến trúc dự án. Một kiểm tra kiến trúc chuyên dụng (ví dụ ArchUnit) phù hợp hơn khi cần áp dụng quy tắc đệ quy cho nhiều event.
+Place this method in `OrderConfirmedContractTests` and reuse the existing imports. This signature-string check is an **additional guardrail**, not a comprehensive type-graph analyzer: it does not recurse into fields of nested DTOs and may need adjustment for your project's libraries/architecture. A dedicated architectural check (such as ArchUnit) is better suited when applying recursive rules across many events.
 
-## 6. Ngăn lộ chi tiết trong giá trị payload
+## 6. Preventing Implementation Details Inside Payload Values
 
-Một event vẫn có thể rò rỉ implementation detail dù **kiểu field trông vô hại**. Ví dụ:
+An event can still leak implementation details even when **field types look harmless**. For example:
 
 ```java
 public record OrderConfirmedMetadata(
@@ -388,34 +388,34 @@ public record OrderConfirmedMetadata(
 }
 ```
 
-Kiểu `String` không nói `details` đang chứa gì. Một publisher có thể vô tình gán:
+The `String` type does not say what `details` contains. A publisher might accidentally assign:
 
 ```java
 String details = "Order persisted to table order_v2 by OrderJpaRepository";
 ```
 
-Một test chỉ kiểm tra kiểu `String` sẽ không phát hiện rò rỉ ngữ nghĩa đó. Cách bền vững hơn là **không đưa trường mơ hồ vào contract**, chỉ cho phép những field cụ thể với ý nghĩa nghiệp vụ đã thống nhất.
+A test checking only the `String` type will miss that semantic leak. A more durable approach is **keeping vague fields out of the contract**, allowing only specific fields with agreed domain semantics.
 
-Nếu event bắt buộc có một trường metadata mở rộng, hãy xác định:
+If an event must carry an extensible metadata field, define:
 
-1. **Ai có quyền sử dụng** trường đó và phục vụ mục đích gì?
-2. **Định dạng/giá trị hợp lệ** là gì? Có dùng enum hoặc value object thay cho chuỗi tự do được không?
-3. **Giới hạn dữ liệu**: không chứa token, mật khẩu, kết nối database, chi tiết triển khai hoặc dữ liệu cá nhân dư thừa.
-4. **Cơ chế kiểm tra**: validator, serialization test và assertion giá trị trên những tình huống có rủi ro.
+1. **Who is authorized to use** that field and for what purpose?
+2. **Valid formats/values**: can an enum or value object replace free-form strings?
+3. **Data boundaries**: no tokens, passwords, database connections, implementation details, or redundant personal data.
+4. **Verification mechanisms**: validators, serialization tests, and value assertions on risky cases.
 
-Một test payload nên kiểm tra giá trị nghiệp vụ **độc lập** với cách service tính ra giá trị. Nếu cả service và test cùng lấy kỳ vọng từ một object sai, phép so sánh có thể pass dù dữ liệu event sai nghiệp vụ. Hãy tạo fixture rõ ràng cho các giá trị được phép phát và đối chiếu với dữ liệu nguồn đã xác thực.
+A payload test should verify business values **independently** of how the service computes them. If both service and test pull expectations from a faulty object, comparisons can pass even when event data is wrong. Create explicit fixtures for allowed values and reconcile against verified source data.
 
-### 6.1. Metadata kỹ thuật có luôn bị cấm?
+### 6.1. Is Technical Metadata Always Forbidden?
 
-Không. `correlationId`, `occurredAt` hoặc `schemaVersion` có thể là một phần hợp đồng có chủ đích. Chúng giúp correlation, audit hoặc hỗ trợ tiến hóa message schema. Điều cần tránh là rò rỉ implementation detail **không được consumer cần và không được quản lý như contract**.
+No. `correlationId`, `occurredAt`, or `schemaVersion` can be intentional parts of the contract. They help with correlation, auditing, or message schema evolution. What to avoid is leaking implementation details **not needed by consumers and not governed as part of the contract**.
 
-Ví dụ, `occurredAt` là thời điểm nghiệp vụ xảy ra và có thể là dữ liệu domain hợp lệ. Trái lại, tên method Java `OrderServiceImpl.confirmInternal` không nên trở thành một field mà consumer phải hiểu.
+For example, `occurredAt` is when the business event occurred and can be valid domain data. Conversely, the Java method name `OrderServiceImpl.confirmInternal` should never become a field consumers must understand.
 
-## 7. Nếu event được serialize hoặc gửi ra bên ngoài JVM
+## 7. When Events Are Serialized or Sent Outside the JVM
 
-`PublishedEvents` quan sát đối tượng Spring application event được publish trong application context. Khi một listener chuyển event sang Kafka, RabbitMQ, HTTP hoặc outbox, cấu trúc **message cuối cùng** còn phụ thuộc bước mapping và serialization.
+`PublishedEvents` observes Spring application event objects published within the application context. When a listener forwards an event to Kafka, RabbitMQ, HTTP, or an outbox, the **final message** structure also depends on mapping and serialization steps.
 
-Đối với message JSON, có thể thêm test ở tầng chuyển đổi bằng Jackson, nếu `jackson-databind` có trên test classpath:
+For JSON messages, you can add a test at the conversion layer using Jackson if `jackson-databind` is on the test classpath:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -454,15 +454,15 @@ class OrderConfirmedJsonTests {
 }
 ```
 
-Test trên kiểm tra **JSON mà Jackson tạo từ object Java**, phù hợp cho một bước kiểm tra serialization đơn giản. Nếu production sử dụng cấu hình `ObjectMapper` riêng, custom serializer, annotation, hoặc message wrapper, hãy test bằng **cùng mapper và cùng đường chuyển đổi** mà ứng dụng thật sử dụng. Đối với payload có versioning, cần đánh giá cả tương thích ngược/tương thích tiến của schema, không chỉ số trường.
+This test checks the **JSON Jackson generates from the Java object**, which works well for a simple serialization check. If production uses a custom `ObjectMapper` configuration, custom serializers, annotations, or message wrappers, test using the **same mapper and conversion path** the real application uses. For versioned payloads, evaluate forward/backward schema compatibility as well, not just field counts.
 
-**Lưu ý:** `PublishedEvents` pass không chứng minh message đã gửi qua broker thành công, listener nhận được message, hoặc JSON đúng schema của consumer. Đây là các tầng kiểm thử tích hợp bổ sung.
+**Note:** `PublishedEvents` passing does not prove a message was sent through a broker successfully, received by a listener, or conforms to the consumer's JSON schema. Those are additional integration testing layers.
 
-## 8. Không để test phụ thuộc implementation detail của publisher
+## 8. Keep Tests Independent of the Publisher's Implementation Details
 
-Mục tiêu “không chứa implementation detail” áp dụng cả vào cách **viết test**. Test hành vi cần gọi API nghiệp vụ ổn định và quan sát event; không nên phải biết phương thức private, tên repository bean hoặc số lần gọi `save()` của một implementation cụ thể chỉ để chứng minh hợp đồng event.
+The "no implementation details" goal applies to **how tests are written** as well. Behavior tests should invoke stable business APIs and observe events; they should not need to know private methods, repository bean names, or how many times `save()` is called in a specific implementation just to prove the event contract.
 
-Ví dụ:
+For example:
 
 ```java
 confirmationService.confirm(
@@ -474,13 +474,13 @@ var eventForOrder = events.ofType(OrderConfirmed.class)
 assertThat(eventForOrder).hasSize(1);
 ```
 
-Đây là kiểm tra hợp đồng từ bên ngoài service. Một test chỉ dựa vào `verify(internalRepository, times(1)).save(…)` có thể giòn khi repository được thay bằng bulk update hoặc domain event khác, dù hợp đồng công khai vẫn đúng.
+This tests the contract from outside the service. A test relying solely on `verify(internalRepository, times(1)).save(…)` can be brittle if the repository is replaced by a bulk update or another domain mechanism, even while the public contract remains intact.
 
-Tuy nhiên, test repository hoặc integration test vẫn cần thiết nếu mục tiêu là xác minh **trạng thái đã lưu**; chỉ là nên tách mục tiêu đó khỏi phép kiểm “các field của public event có phù hợp không?”.
+Still, repository tests or integration tests remain necessary when the goal is verifying **persisted state**; simply keep that goal separate from checking "are the public event's fields clean?".
 
-## 9. Vai trò của ApplicationModules.verify()
+## 9. Role of ApplicationModules.verify()
 
-Để chống phụ thuộc vào implementation detail ở **cấp module**, Spring Modulith cung cấp `ApplicationModules.verify()`. Ví dụ minh họa trong một test kiến trúc:
+To prevent dependencies on implementation details at the **module level**, Spring Modulith provides `ApplicationModules.verify()`. Example in an architectural test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -495,75 +495,75 @@ class ModularityTests {
 }
 ```
 
-`ShopApplication` trong ví dụ là lớp ứng dụng Spring Boot gốc của dự án, cần thay bằng lớp thực tế. Kiểm tra này có thể phát hiện các vi phạm quy tắc phụ thuộc giữa module, ví dụ consumer truy cập kiểu thuộc package không được module kia công khai.
+`ShopApplication` in this example is the project's root Spring Boot application class, which should be replaced by your actual class. This check catches module dependency rule violations, such as a consumer accessing types in a package not exposed by the other module.
 
-Tuy nhiên, cần phân biệt rõ phạm vi:
+However, clearly distinguish scopes:
 
-| Câu hỏi cần xác minh | Công cụ chính | Giới hạn |
+| Question to verify | Primary tool | Limitation |
 | --- | --- | --- |
-| Module tiêu thụ có phụ thuộc vào package nội bộ của module phát không? | `ApplicationModules.verify()` | Không kiểm tra giá trị field của event |
-| `OrderConfirmed` có đúng public schema đã thỏa thuận không? | Reflection/architecture rule | Không chứng minh event có được phát khi chạy nghiệp vụ |
-| Khi xác nhận đơn, event có đúng ID, tiền và đơn vị không? | `@ApplicationModuleTest` + `PublishedEvents` | Không chứng minh listener đã xử lý xong |
-| JSON message có lộ field kỹ thuật không? | Serialization/schema test | Không bảo đảm giao message qua broker thành công |
-| Listener bất đồng bộ/`AFTER_COMMIT` có tác động mong đợi không? | `Scenario` hoặc integration test theo transaction | Không thay thế kiểm tra ranh giới module |
+| Does the consuming module depend on internal packages of the publishing module? | `ApplicationModules.verify()` | Does not inspect event field values |
+| Does `OrderConfirmed` match the agreed public schema? | Reflection/architecture rules | Does not prove the event is published at runtime |
+| On order confirmation, does the event have the right ID, amount, and currency? | `@ApplicationModuleTest` + `PublishedEvents` | Does not prove listeners finished processing |
+| Does the JSON message leak technical fields? | Serialization/schema tests | Does not guarantee broker delivery |
+| Do async/`AFTER_COMMIT` listeners produce expected side effects? | `Scenario` or transaction-aware integration tests | Does not replace module boundary checks |
 
-Vì vậy, một bài `ApplicationModules.verify()` pass không phải bằng chứng rằng mọi event đều tránh dữ liệu nhạy cảm hoặc không có một field kỹ thuật kiểu `String`. Các assertion được thiết kế theo từng tầng để bảo vệ cả kiến trúc lẫn hợp đồng runtime.
+Therefore, a passing `ApplicationModules.verify()` run is not proof that every event avoids sensitive data or lacks a technical `String` field. Assertions are layered to protect both architecture and runtime contracts.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Pitfalls and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| Consumer import `orders.internal.persistence.OrderJpaEntity` | Event phơi bày entity nội bộ | Đổi sang snapshot/value object ở public API |
-| Event mang `Repository` hoặc `EntityManager` | Trộn dependency runtime vào message | Chỉ giữ dữ liệu nghiệp vụ cần thiết |
-| Test payload pass dù thêm field `String sqlQuery` | Chỉ kiểm giá trị các field cũ | Bổ sung kiểm tra cấu trúc bằng allowlist |
-| Kiểm tra class trực tiếp pass nhưng `List<InternalType>` lọt qua | Chỉ xét kiểu raw của generic | Kiểm tra generic signature và DTO lồng nhau |
-| Serialization chứa thêm quan hệ entity | Serialize entity JPA/lazy proxy | Dùng record DTO snapshot; test mapper thật |
-| Event sai customer nhưng test vẫn pass | Lấy kỳ vọng từ cùng nguồn dữ liệu sai | Dùng fixture độc lập và đối chiếu với domain source |
-| `PublishedEvents` pass nhưng listener chưa xử lý | Listener async hoặc chạy `AFTER_COMMIT` | Dùng `Scenario`/integration test chờ side effect |
-| Một lần thay đổi schema khiến nhiều module phải sửa | Consumer phụ thuộc kiểu/field nội bộ | Công khai contract ổn định và quản lý version |
-| Test thất bại khi thêm field nghiệp vụ hợp lệ | Allowlist cố ý bảo vệ schema chính xác | Review thay đổi, cập nhật contract và test có chủ đích |
+| Consumer imports `orders.internal.persistence.OrderJpaEntity` | Event exposes internal entity | Switch to a snapshot/value object in public API |
+| Event carries `Repository` or `EntityManager` | Mixed runtime dependencies into message | Keep only necessary business data |
+| Payload test passes despite adding `String sqlQuery` | Only checked values of existing fields | Add structural checks with an allowlist |
+| Direct class check passes while `List<InternalType>` slips through | Only inspected raw type of generic | Inspect generic signatures and nested DTOs |
+| Serialization includes extra entity relationships | Serialized JPA entity / lazy proxy | Use a snapshot record DTO; test the real mapper |
+| Event has wrong customer yet test passes | Derived expectations from the same buggy source | Use independent fixtures and reconcile with domain source |
+| `PublishedEvents` passes but listener has not acted | Listener is async or runs `AFTER_COMMIT` | Use `Scenario`/integration tests waiting for side effects |
+| One schema change forces edits across many modules | Consumers depended on internal types/fields | Publish a stable contract and manage versions |
+| Test fails when adding a valid business field | Allowlist intentionally guards exact schema | Review change, update contract and tests deliberately |
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-Hãy mở rộng ví dụ `OrderConfirmed` theo từng bước:
+Extend the `OrderConfirmed` example step by step:
 
-1. **Đúng hợp đồng:** chạy bài `OrderConfirmedEventTests` và `OrderConfirmedContractTests`. Giải thích phép kiểm nào bảo vệ giá trị event, phép kiểm nào bảo vệ hình dạng schema.
-2. **Thêm implementation detail:** thêm `String repositoryBeanName` vào `OrderConfirmed` và cập nhật lời gọi constructor cho biên dịch. Kiểm tra test schema thất bại, rồi hoàn tác.
-3. **Đưa kiểu nội bộ vào event:** tạo một kiểu `OrderJpaEntity` trong `orders.internal.persistence` và thử dùng làm component event. Xác định vì sao test schema và/hoặc quy tắc kiến trúc cần phát hiện thay đổi này.
-4. **Thêm field nghiệp vụ hợp lệ:** đề xuất `Instant occurredAt`. Mô tả consumer nào cần trường này, nguồn thời gian nào đáng tin cậy và cách cập nhật contract/test sau review.
-5. **Thêm generic:** tạo biến thể event có `List<InternalOrderLine>`. Giải thích giới hạn của `getType()` và cách kiểm tra `getGenericType()`.
-6. **Serialization:** nếu dự án có Jackson, kiểm tra JSON chỉ chứa những field công khai được phê duyệt. Thử gắn entity mutable và quan sát vấn đề hoặc nguy cơ phát sinh.
-7. **Quality gate:** đưa kiểm tra kiến trúc, contract schema và event assertions vào quy trình `mvn test` hoặc `./gradlew test` trong CI.
+1. **Matching contract:** run `OrderConfirmedEventTests` and `OrderConfirmedContractTests`. Explain which check protects event values and which protects schema shape.
+2. **Add an implementation detail:** add `String repositoryBeanName` to `OrderConfirmed` and update constructor calls so it compiles. Verify the schema test fails, then revert.
+3. **Put an internal type in the event:** create an `OrderJpaEntity` type in `orders.internal.persistence` and try using it as an event component. Identify why schema tests and/or architectural rules must catch this change.
+4. **Add a valid business field:** propose `Instant occurredAt`. Describe which consumer needs it, what trustworthy time source should provide it, and how to update the contract/tests after review.
+5. **Add generics:** create an event variant with `List<InternalOrderLine>`. Explain the limitation of `getType()` and how to inspect `getGenericType()`.
+6. **Serialization:** if the project has Jackson, verify JSON contains only approved public fields. Try attaching a mutable entity and observe the resulting issues or risks.
+7. **Quality gate:** add architectural checks, schema contracts, and event assertions to `mvn test` or `./gradlew test` in CI.
 
-**Tiêu chí hoàn thành:** phép kiểm cấu trúc thất bại khi event thêm một field kỹ thuật không nằm trong public contract; phép kiểm runtime thất bại khi event sai ID, số tiền, currency hoặc số lần phát. Người học giải thích được tại sao một bài kiểm tra không thể thay thế toàn bộ các lớp kiểm chứng còn lại.
+**Completion criteria:** structural checks fail when a technical field outside the public contract is added; runtime checks fail when an event has the wrong ID, amount, currency, or publication count. Learners can explain why a single test cannot replace all remaining verification layers.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Check
 
-**Câu 1.** `OrderConfirmed` chứa một field `String sqlQuery`. Kiểm tra `ApplicationModules.verify()` có chắc phát hiện không?
+**Question 1.** `OrderConfirmed` contains a field `String sqlQuery`. Will `ApplicationModules.verify()` definitely catch it?
 
-**Trả lời:** Không. `sqlQuery` có kiểu `String` nên không nhất thiết tạo vi phạm phụ thuộc module. Cần kiểm tra public schema hoặc validator giá trị để cấm field không thuộc hợp đồng.
+**Answer:** No. `sqlQuery` has type `String`, so it does not necessarily create a module dependency violation. You need public schema checks or value validators to forbid non-contract fields.
 
-**Câu 2.** Event chứa `List<InternalOrderLine>`, nhưng Reflection chỉ thấy `List.class`. Vì sao?
+**Question 2.** An event contains `List<InternalOrderLine>`, yet Reflection only sees `List.class`. Why?
 
-**Trả lời:** `getType()` trả kiểu raw; kiểu phần tử nằm trong generic signature. Dùng `getGenericType()` hoặc phân tích bytecode để kiểm tra sâu hơn.
+**Answer:** `getType()` returns the raw type; the element type resides in the generic signature. Use `getGenericType()` or bytecode analysis for deeper inspection.
 
-**Câu 3.** Test thấy đúng một `OrderConfirmed`, payload đúng, có thể kết luận consumer bất đồng bộ đã tạo hóa đơn không?
+**Question 3.** A test sees exactly one `OrderConfirmed` with the right payload; can you conclude the asynchronous consumer already created the invoice?
 
-**Trả lời:** Không. `PublishedEvents` quan sát event ở phía publish. Xác minh hoàn tất listener cần `Scenario` hoặc integration test kiểm tra side effect.
+**Answer:** No. `PublishedEvents` observes events on the publishing side. Verifying listener completion requires `Scenario` or integration tests checking side effects.
 
-**Câu 4.** Có nên cấm mọi metadata kỹ thuật trong event không?
+**Question 4.** Should all technical metadata be forbidden in events?
 
-**Trả lời:** Không nhất thiết. `correlationId` hoặc `schemaVersion` có thể là một phần của contract nếu được quản lý và có nhu cầu rõ ràng. Cần tránh các chi tiết triển khai không ổn định hoặc dữ liệu dư thừa.
+**Answer:** Not necessarily. `correlationId` or `schemaVersion` can be part of the contract if governed and clearly justified. Avoid unstable implementation details or redundant data.
 
-**Câu 5.** Vì sao không nên đưa nguyên JPA entity vào event liên module?
+**Question 5.** Why shouldn't an entire JPA entity be put into a cross-module event?
 
-**Trả lời:** Consumer bị phụ thuộc vào persistence model và lazy loading, payload mutable khó kiểm soát, dễ gây lỗi serialization và rò rỉ thông tin. Dùng snapshot bất biến giúp bảo vệ ranh giới.
+**Answer:** Consumers become coupled to the persistence model and lazy loading, mutable payloads are hard to control, and serialization errors or data leaks become likely. Using immutable snapshots protects module boundaries.
 
-## Kết luận
+## Conclusion
 
-Một business event tốt trong Spring Modulith phải truyền đạt **thông tin nghiệp vụ cần thiết** qua một public contract ổn định. Để ngăn event chứa implementation detail, hãy thiết kế payload dạng snapshot, đặt kiểu event tại API được module công khai, dùng `PublishedEvents` xác minh event thật và dữ liệu của nó, đồng thời kiểm tra cấu trúc record bằng allowlist hoặc quy tắc kiến trúc. Khi event được serialize hoặc phân phối tới consumer bất đồng bộ, bổ sung test serialization và integration test ở tầng thích hợp. Kết hợp các phép kiểm với `ApplicationModules.verify()` trong CI giúp phát hiện cả vi phạm phụ thuộc và hồi quy hợp đồng sự kiện trước khi đưa mã lên môi trường cao hơn.
+A good business event in Spring Modulith communicates **essential business information** through a stable public contract. To keep implementation details out of events, design payloads as snapshots, place event types in the module's exposed API, use `PublishedEvents` to verify real events and their data, and validate record structure with an allowlist or architectural rules. When events are serialized or delivered to asynchronous consumers, add serialization and integration tests at the appropriate layers. Combining these checks with `ApplicationModules.verify()` in CI detects both dependency violations and event contract regressions before code moves to higher environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals: Application modules and interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

@@ -1,26 +1,26 @@
-# Phụ thuộc do gọi phương thức tĩnh
+# Dependencies from Calling Static Methods
 
-Trong Java, khi mã thuộc **module A** gọi một phương thức `static` được định nghĩa ở **module B**, A đã có **phụ thuộc mã nguồn vào B**. Lời gọi có thể chỉ là phép tính đơn giản, không tạo đối tượng, không có `@Service`, không inject bean và không dùng Spring context. Dù vậy, Java vẫn cần biết class sở hữu phương thức và bytecode có thể chứa lệnh gọi đến class đó.
+In Java, when code belonging to **module A** calls a `static` method defined in **module B**, A already has a **source-code dependency on B**. The call may be a simple calculation with no object creation, no `@Service`, no bean injection, and no Spring context. Even so, Java still needs to know the class owning the method, and the bytecode can contain an invocation instruction targeting that class.
 
-Đây là bài học trong chương **Dependency rules** của `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần hướng đến việc dùng `ApplicationModules` và quy tắc phụ thuộc để kiểm chứng ranh giới Spring Modulith, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, đồng thời đưa quality gate vào CI để ngăn phụ thuộc sai hoặc hồi quy. Bài này tập trung vào **phụ thuộc do gọi phương thức tĩnh**, cách xác định chiều phụ thuộc, nhận diện vi phạm và kiểm chứng phù hợp.
+This is a lesson in the **Dependency rules** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The course aims to use `ApplicationModules` and dependency rules to verify Spring Modulith boundaries, practice `@ApplicationModuleTest`, event testing, database testing, and integration testing, and introduce CI quality gates to prevent invalid dependencies or regressions. This lesson focuses on **dependencies caused by calling static methods**, how to determine dependency direction, identify violations, and run appropriate verification.
 
-## 1. Gọi phương thức tĩnh tạo quan hệ A → B như thế nào?
+## 1. How Does Calling a Static Method Create an A → B Relationship?
 
-Giả sử ứng dụng bán hàng có hai application module:
+Suppose an e-commerce application has two application modules:
 
-- `orders` (**A**): chuẩn bị báo giá, tạo đơn hàng.
-- `pricing` (**B**): quản lý quy tắc tính giá.
+- `orders` (**A**): prepares quotes and creates orders.
+- `pricing` (**B**): manages pricing calculation rules.
 
-Nếu `orders.OrderQuoteService` gọi `pricing.PriceRules.discountedAmount(...)`, hướng phụ thuộc là **`orders → pricing`**: mã của `orders` dùng một phương thức được khai báo ở kiểu thuộc `pricing`.
+If `orders.OrderQuoteService` calls `pricing.PriceRules.discountedAmount(...)`, the dependency direction is **`orders → pricing`**: `orders`'s code uses a method declared on a type belonging to `pricing`.
 
 ```mermaid
 flowchart LR
     A["orders (A)"] -->|"PriceRules.discountedAmount(...)"| B["pricing (B)"]
 ```
 
-**Chiều mũi tên đi từ nơi gọi đến module sở hữu kiểu được gọi.** Kết quả trả về đi từ B về A không tạo cạnh ngược. Cũng không thể kết luận `pricing` phụ thuộc vào `orders` chỉ vì `pricing` được gọi thường xuyên.
+**The arrow goes from the caller to the module owning the called type.** The return value going from B back to A does not create a reverse edge. Nor can you conclude that `pricing` depends on `orders` simply because `pricing` is called frequently.
 
-Trong Spring Modulith, ứng dụng thường nằm trong một tiến trình Spring Boot và các package con trực tiếp dưới package gốc ứng dụng là các application module theo quy ước phát hiện mặc định:
+In Spring Modulith, the application typically runs in a single Spring Boot process, and direct sub-packages beneath the application's root package are application modules under default detection conventions:
 
 ```text
 com.example.shop
@@ -36,11 +36,11 @@ com.example.shop
         └── InternalPriceRules.java
 ```
 
-Ở ví dụ này, `orders` và `pricing` là hai application module. `pricing.internal` thuộc **nội bộ của `pricing`**, không phải application module ngang hàng. Với module đóng thông thường, kiểu ở package gốc `pricing` thuộc API mặc định; kiểu ở package con phải được công bố hợp lệ mới được module khác dùng.
+In this example, `orders` and `pricing` are two application modules. `pricing.internal` belongs to **`pricing`'s internals**, not as a sibling application module. Under the standard closed-module model, types in the `pricing` root package belong to its default API; types in sub-packages must be properly exposed before other modules may use them.
 
-## 2. Ví dụ đầy đủ: gọi API tĩnh hợp lệ của module B
+## 2. Full Example: Calling a Valid Static API of Module B
 
-Module `pricing` công bố một công cụ tính giá ở package gốc:
+The `pricing` module exposes a pricing utility in its root package:
 
 ```java
 // com/example/shop/pricing/PriceRules.java
@@ -52,7 +52,7 @@ import java.util.Objects;
 public final class PriceRules {
 
     private PriceRules() {
-        // Lớp tiện ích: không tạo instance.
+        // Utility class: do not instantiate.
     }
 
     public static BigDecimal discountedAmount(
@@ -63,7 +63,7 @@ public final class PriceRules {
         if (original.signum() < 0
                 || discountRate.compareTo(BigDecimal.ZERO) < 0
                 || discountRate.compareTo(BigDecimal.ONE) > 0) {
-            throw new IllegalArgumentException("Giá hoặc tỷ lệ giảm không hợp lệ");
+            throw new IllegalArgumentException("Invalid price or discount rate");
         }
 
         return original.multiply(BigDecimal.ONE.subtract(discountRate));
@@ -71,7 +71,7 @@ public final class PriceRules {
 }
 ```
 
-Module `orders` gọi phương thức đó:
+The `orders` module calls that method:
 
 ```java
 // com/example/shop/orders/OrderQuoteService.java
@@ -88,7 +88,7 @@ public class OrderQuoteService {
                             int quantity,
                             BigDecimal discountRate) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
         BigDecimal subtotal = unitPrice.multiply(
@@ -99,15 +99,15 @@ public class OrderQuoteService {
 }
 ```
 
-Tại dòng `PriceRules.discountedAmount(subtotal, discountRate)`, mã `orders` tham chiếu đến phương thức `static` của kiểu `pricing.PriceRules`. Không có constructor injection nào dành cho `PriceRules`; nó cũng không cần là Spring bean. Tuy vậy, **`orders → pricing` đã tồn tại**.
+At the line `PriceRules.discountedAmount(subtotal, discountRate)`, `orders` code references the `static` method of `pricing.PriceRules`. There is no constructor injection for `PriceRules`; nor does it need to be a Spring bean. Nevertheless, **`orders → pricing` already exists**.
 
-Với lời gọi `quote(100, 2, 0.10)` trong ý nghĩa số thập phân `BigDecimal`, giá trước giảm là 200 và giá sau giảm là 180. Đây chỉ là ví dụ nghiệp vụ; phép tính không cần truy cập cơ sở dữ liệu để thể hiện một cạnh phụ thuộc kiến trúc.
+With a call like `quote(100, 2, 0.10)` in decimal `BigDecimal` terms, the pre-discount price is 200 and the discounted price is 180. This is purely a business example; the calculation does not need database access to represent an architectural dependency edge.
 
-**Vì sao một phụ thuộc có thể hợp lệ?** `PriceRules` nằm ở package gốc, là một phần API mặc định của `pricing`. Nếu `orders` được phép phụ thuộc `pricing` và không tạo chu trình, dùng API này phù hợp với ranh giới đã công bố.
+**Why can this dependency be valid?** `PriceRules` is in the root package, which is part of `pricing`'s default API. If `orders` is allowed to depend on `pricing` and no cycle is formed, using this API conforms to the published boundary.
 
-## 3. `import static` không làm mất phụ thuộc
+## 3. `import static` Does Not Eliminate the Dependency
 
-Thay vì gọi qua tên class, Java cho phép import một phương thức tĩnh:
+Instead of qualifying with the class name, Java allows importing a static method:
 
 ```java
 // com/example/shop/orders/OrderQuoteService.java
@@ -124,24 +124,24 @@ class OrderQuoteService {
 }
 ```
 
-Ở đây lời gọi chỉ viết `discountedAmount(...)`, nhưng kiểu sở hữu phương thức vẫn là `com.example.shop.pricing.PriceRules`. Vì thế **hướng phụ thuộc không đổi: `orders → pricing`**.
+Here the call only writes `discountedAmount(...)`, yet the type owning the method is still `com.example.shop.pricing.PriceRules`. Therefore, **the dependency direction does not change: `orders → pricing`**.
 
-Hai cách viết có tác động kiến trúc tương đương:
+The two forms have equivalent architectural impact:
 
-| Cú pháp bên trong `orders` | Module được tham chiếu | Có cạnh A → B? |
+| Syntax inside `orders` | Referenced module | Is there an A → B edge? |
 | --- | --- | --- |
-| `PriceRules.discountedAmount(amount, rate)` | `pricing` | Có |
-| `discountedAmount(amount, rate)` sau `import static pricing.PriceRules.discountedAmount` | `pricing` | Có |
-| `Math.max(x, y)` | Thư viện Java chuẩn | Không tạo cạnh đến một application module nghiệp vụ |
-| `LocalMath.round(amount)` với `LocalMath` thuộc `orders` | Chính `orders` | Không tạo cạnh xuyên application module |
+| `PriceRules.discountedAmount(amount, rate)` | `pricing` | Yes |
+| `discountedAmount(amount, rate)` after `import static pricing.PriceRules.discountedAmount` | `pricing` | Yes |
+| `Math.max(x, y)` | Standard Java library | Does not create an edge to a business application module |
+| `LocalMath.round(amount)` with `LocalMath` in `orders` | `orders` itself | Does not create a cross-application-module edge |
 
-**Lưu ý khi đọc mã:** import không phải là hành vi chạy. Một import chưa được sử dụng có thể bị trình biên dịch bỏ qua và tự nó không đủ để kết luận có lời gọi trong bytecode. Cần phân tích thực tế kiểu và lệnh gọi đã biên dịch, thay vì chỉ tìm chuỗi `import` trong source.
+**Note when reading code:** an import is not runtime behavior. An unused import may be omitted by the compiler and is not by itself sufficient to conclude there is a call in bytecode. You must analyze the actual compiled types and invocations, rather than merely grepping for `import` strings in source code.
 
-## 4. Ba tình huống dễ nhầm với gọi tĩnh
+## 4. Three Common Misconceptions Around Static Calls
 
-### 4.1. Tham chiếu đến phương thức tĩnh, chưa trực tiếp gọi
+### 4.1. Referencing a Static Method Without Directly Calling It
 
-Java hỗ trợ *method reference*:
+Java supports *method references*:
 
 ```java
 package com.example.shop.orders;
@@ -156,11 +156,11 @@ class DiscountPipeline {
 }
 ```
 
-`PriceRules::discountedAmount` là tham chiếu đến phương thức `static` thuộc `pricing`. Nó vẫn **ghép nối mã của `orders` với API `pricing`** dù chưa gọi `calculator.apply(...)`. Khi điều tra kết quả từ ArchUnit/Spring Modulith, cần lưu ý khả năng nhận diện các hình thức như method reference phụ thuộc phiên bản thư viện và dạng bytecode tạo ra. Về mặt thiết kế, không nên coi method reference là cách tránh phụ thuộc.
+`PriceRules::discountedAmount` is a reference to a `static` method belonging to `pricing`. It still **couples `orders`'s code to `pricing`'s API** even before `calculator.apply(...)` is called. When inspecting results from ArchUnit/Spring Modulith, note that detection of forms like method references depends on the library version and the generated bytecode representation. From a design standpoint, never treat method references as a way to avoid dependencies.
 
-### 4.2. Gọi phương thức `static` qua một class trung gian
+### 4.2. Calling a `static` Method Through an Intermediate Class
 
-Xét:
+Consider:
 
 ```java
 // com/example/shop/orders/OrderDiscounts.java
@@ -180,26 +180,26 @@ public final class OrderDiscounts {
 }
 ```
 
-Một class khác của `orders` chỉ gọi `OrderDiscounts.forCampaign(...)` thì lời gọi đó trực tiếp trỏ đến **kiểu của chính `orders`**. Nhưng trong `OrderDiscounts` vẫn có lời gọi đến `pricing.PriceRules`; vì thế ở **cấp toàn module**, `orders → pricing` vẫn tồn tại.
+Another class in `orders` only calls `OrderDiscounts.forCampaign(...)`, so that call directly targets **a type in `orders` itself**. However, `OrderDiscounts` still calls `pricing.PriceRules`; therefore, at the **module level**, `orders → pricing` still exists.
 
-Đặt một *wrapper* trong A có thể giúp tập trung việc đổi API B tại một chỗ, nhưng **không xóa cạnh phụ thuộc A → B**. Muốn loại bỏ cạnh, phải thay đổi module sở hữu hợp đồng hoặc cách hợp tác, chứ không đơn thuần đổi tên phương thức.
+Placing a *wrapper* inside A can centralize changes to B's API in one place, but **does not remove the A → B dependency edge**. To eliminate the edge, you must change which module owns the contract or how they collaborate, not merely rename methods.
 
-### 4.3. Tên class hoặc tên phương thức chỉ nằm trong chuỗi
+### 4.3. Class Name or Method Name Only Inside a String
 
-Ví dụ:
+Example:
 
 ```java
-// Trong một class của orders
+// In a class belonging to orders
 String targetMethod = "com.example.shop.pricing.PriceRules.discountedAmount";
 ```
 
-Chuỗi trên không phải một lời gọi phương thức Java tĩnh. Nó có thể được sử dụng sau đó bằng reflection hoặc cơ chế cấu hình khác, tạo ghép nối runtime, nhưng **không tự tạo cạnh method-call tĩnh** được xác định từ bytecode chỉ vì chuỗi giống tên class.
+The string above is not a static Java method invocation. It might later be used via reflection or another configuration mechanism, creating runtime coupling, but **it does not by itself create a static method-call edge** detected from bytecode just because the string resembles a class name.
 
-Tương tự, việc cùng ghi giá trị literal `"pricing"` trong YAML, `@Qualifier` hoặc URL không chứng minh tồn tại lời gọi tĩnh đến module `pricing`. Ngược lại, nếu mã có `PriceRules.class`, đó là tham chiếu đến **kiểu**, một dạng quan hệ cấu trúc khác với **lệnh gọi phương thức tĩnh**.
+Similarly, writing the literal `"pricing"` in YAML, `@Qualifier`, or a URL does not prove a static call exists to the `pricing` module. Conversely, if the code contains `PriceRules.class`, that is a **type** reference—a different structural relationship from a **static method invocation**.
 
-## 5. `public static` không đồng nghĩa API được phép
+## 5. `public static` Does Not Mean a Permitted API
 
-Giả sử module `pricing` có một tiện ích nội bộ:
+Suppose the `pricing` module has an internal utility:
 
 ```java
 // com/example/shop/pricing/internal/InternalPriceRules.java
@@ -216,7 +216,7 @@ public final class InternalPriceRules {
 }
 ```
 
-Module `orders` gọi:
+The `orders` module calls:
 
 ```java
 // com/example/shop/orders/internal/OrderPricingAdapter.java
@@ -232,15 +232,15 @@ class OrderPricingAdapter {
 }
 ```
 
-Đây là **`orders → pricing`**, nhưng đích lời gọi nằm trong **`pricing.internal`**. Trong mô hình module đóng, package con này không phải API được phép truy cập từ module khác, trừ khi được công bố bằng cơ chế phù hợp. Modifier `public` giúp Java cho phép gọi từ package khác trên classpath; nó **không tự công bố một kiểu thành API Spring Modulith**.
+This is **`orders → pricing`**, yet the call target resides in **`pricing.internal`**. Under the closed-module model, this sub-package is not an API permitted to other modules unless properly exposed. The `public` modifier lets Java compile calls from other packages on the classpath; it **does not automatically expose a type as a Spring Modulith API**.
 
-Vi phạm này đáng chú ý vì mã thường vẫn biên dịch và thậm chí chạy được. Rủi ro thực tế là `orders` bắt đầu biết chi tiết xử lý lưu trữ, công thức tạm hoặc quy ước nội bộ mà `pricing` có thể thay đổi tự do. Khi `pricing` refactor, `orders` vô tình phải sửa theo.
+This violation is sneaky because the code usually compiles and even runs. The real risk is that `orders` starts relying on persistence handling details, temporary formulas, or internal conventions that `pricing` ought to be free to change. When `pricing` refactors, `orders` is unintentionally forced to change as well.
 
-Cách sửa tốt là **đưa hợp đồng có ý nghĩa nghiệp vụ** ra API của `pricing`. Ví dụ, `pricing.PriceRules.discountedAmount` ở package gốc có thể đại diện cho nghiệp vụ tính giá; `InternalPriceRules` vẫn ở trong B để thực hiện chi tiết.
+The good fix is to **promote a business-meaningful contract** to `pricing`'s API. For example, `pricing.PriceRules.discountedAmount` in the root package can represent the pricing business capability, while `InternalPriceRules` stays inside B to implement the details.
 
-## 6. `allowedDependencies` kiểm soát cả lời gọi `static`
+## 6. `allowedDependencies` Controls `static` Calls Too
 
-Spring Modulith cho phép khai báo các module mà A được phép phụ thuộc:
+Spring Modulith lets you declare the modules that A is permitted to depend on:
 
 ```java
 // com/example/shop/orders/package-info.java
@@ -250,20 +250,20 @@ Spring Modulith cho phép khai báo các module mà A được phép phụ thu�
 package com.example.shop.orders;
 ```
 
-Khai báo này quy định **`orders` chỉ được phụ thuộc vào module ứng dụng `pricing` theo API được phép** (ngoài các ngoại lệ như shared module nếu ứng dụng có cấu hình). Nó không đòi hỏi phụ thuộc phải được biểu diễn bằng Spring bean, constructor injection hoặc interface.
+This declaration specifies that **`orders` may only depend on the `pricing` application module via its permitted API** (aside from exceptions such as shared modules if configured). It does not require dependencies to take the form of Spring beans, constructor injection, or interfaces.
 
-| Thao tác trong module `orders` | Đánh giá với chính sách ví dụ |
+| Action in module `orders` | Evaluation against example policy |
 | --- | --- |
-| Gọi `pricing.PriceRules.discountedAmount(...)` ở package API | Hợp lệ nếu không gây chu trình và tuân thủ các quy tắc khác |
-| Gọi `pricing.internal.InternalPriceRules.rawDatabaseDiscount(...)` | Vi phạm vì đi vào package nội bộ |
-| Gọi `payments.PaymentTools.createReceipt(...)`, với `payments` là module khác | Vi phạm danh sách `allowedDependencies` |
-| Chỉ khai báo chuỗi `allowedDependencies = "pricing"` nhưng chưa tham chiếu `pricing` trong mã | Chưa tạo cạnh phụ thuộc thực tế từ chuỗi chính sách đó |
+| Calling `pricing.PriceRules.discountedAmount(...)` in API package | Valid if it causes no cycles and satisfies other rules |
+| Calling `pricing.internal.InternalPriceRules.rawDatabaseDiscount(...)` | Violation because it enters an internal package |
+| Calling `payments.PaymentTools.createReceipt(...)`, with `payments` as another module | Violates the `allowedDependencies` list |
+| Declaring `allowedDependencies = "pricing"` without referencing `pricing` in code | Does not create an actual dependency edge from that policy string alone |
 
-Nói cách khác, **`allowedDependencies` mô tả cạnh *được phép***, còn **lời gọi phương thức tĩnh là một nguồn tạo cạnh *thực tế***.
+In other words, **`allowedDependencies` describes *permitted* edges**, whereas **a static method call is one source of an *actual* edge**.
 
-### Chỉ cho phép một named interface
+### Permitting Only a Single Named Interface
 
-Nếu `pricing` công bố các phép tính giá riêng ở package `pricing.api`:
+If `pricing` exposes its dedicated pricing calculations in `pricing.api`:
 
 ```java
 // com/example/shop/pricing/api/package-info.java
@@ -286,7 +286,7 @@ public final class PriceCalculator {
 }
 ```
 
-Module `orders` có thể giới hạn quyền phụ thuộc:
+The `orders` module can restrict its dependency permission:
 
 ```java
 // com/example/shop/orders/package-info.java
@@ -296,14 +296,14 @@ Module `orders` có thể giới hạn quyền phụ thuộc:
 package com.example.shop.orders;
 ```
 
-Khi đó lời gọi `pricing.api.PriceCalculator.withFee(...)` thuộc phần API được cho phép. Lời gọi đến `pricing.internal` vẫn bị cấm; lời gọi đến phần API khác ngoài named interface đã liệt kê cũng cần đối chiếu chính sách. Named interface **không tự tạo phụ thuộc**: cạnh chỉ xuất hiện nếu mã thực sự tham chiếu kiểu hay thành viên của module B.
+Then calling `pricing.api.PriceCalculator.withFee(...)` falls within the permitted API. Calls to `pricing.internal` remain forbidden; calls to other API parts outside the listed named interface must also be checked against the policy. A named interface **does not create a dependency by itself**: an edge only appears if code actually references a type or member of module B.
 
-## 7. Chu trình có thể hình thành chỉ qua hai lời gọi tĩnh
+## 7. Cycles Can Form Through Just Two Static Calls
 
-Giả sử:
+Suppose:
 
-1. `orders` gọi `pricing.PriceRules.discountedAmount(...)`, tạo **`orders → pricing`**.
-2. Sau đó một phương thức của `pricing` gọi `orders.OrderFlags.isVipCustomer(...)`, tạo **`pricing → orders`**.
+1. `orders` calls `pricing.PriceRules.discountedAmount(...)`, creating **`orders → pricing`**.
+2. Later, a method in `pricing` calls `orders.OrderFlags.isVipCustomer(...)`, creating **`pricing → orders`**.
 
 ```mermaid
 flowchart LR
@@ -311,7 +311,7 @@ flowchart LR
     P -->|"OrderFlags.isVipCustomer(...)"| O
 ```
 
-Một ví dụ rút gọn cho chiều ngược:
+A concise example for the reverse direction:
 
 ```java
 // com/example/shop/pricing/internal/PromotionRules.java
@@ -326,13 +326,13 @@ public class PromotionRules {
 }
 ```
 
-Ở đây giả định `orders.OrderFlags` là một kiểu API của `orders` có phương thức `static boolean isVipCustomer(String)`. Mặc dù không có vòng gọi đệ quy tại runtime, **đồ thị phụ thuộc giữa module đã có chu trình** `orders ↔ pricing`. Spring Modulith kiểm chứng kiến trúc dựa trên hướng phụ thuộc, không đợi vòng lặp vô hạn xảy ra khi chạy chương trình.
+Here, assume `orders.OrderFlags` is an API type of `orders` with a `static boolean isVipCustomer(String)` method. Even without recursive calls at runtime, **the inter-module dependency graph now has a cycle** `orders ↔ pricing`. Spring Modulith verifies architecture based on dependency direction, without waiting for an infinite loop at runtime.
 
-Hướng điều chỉnh là xác định **module sở hữu quy tắc VIP** và hợp đồng mà các module còn lại cần biết, hoặc chuyển thông tin qua một API/event thích hợp để không cần tham chiếu kiểu lẫn nhau. Không nên chỉ thay lời gọi bằng reflection hoặc tên class dạng chuỗi để che vấn đề thiết kế.
+The proper adjustment is to determine **which module owns the VIP rule** and the contract remaining modules need to know, or pass the information via an appropriate API/event so mutual type references are unnecessary. Do not merely replace the call with reflection or a class-name string to mask the design issue.
 
-## 8. Kiểm chứng cấu trúc bằng `ApplicationModules.verify()`
+## 8. Structural Verification with `ApplicationModules.verify()`
 
-Một bài test JUnit nhỏ có thể tạo mô hình các application module và kiểm chứng các quy tắc phụ thuộc:
+A small JUnit test can build the application module model and verify dependency rules:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -350,19 +350,19 @@ class ModularityTests {
 }
 ```
 
-Theo các quy tắc được áp dụng cho module, `verify()` kiểm tra:
+According to the rules applied to modules, `verify()` checks:
 
-- **Không tạo chu trình** giữa các application module.
-- **Không truy cập kiểu nội bộ** của module khác, nếu kiểu đó không được công bố qua API/named interface.
-- **Không phụ thuộc module ngoài danh sách `allowedDependencies`** khi danh sách đó được khai báo.
+- **No cycles** between application modules.
+- **No accessing internal types** of other modules unless exposed via an API/named interface.
+- **No depending on modules outside `allowedDependencies`** when that list is declared.
 
-Các quan hệ gọi phương thức nằm trong bytecode là một nguồn thông tin của bộ phân tích kiến trúc dựa trên ArchUnit. Đối với ví dụ `orders → pricing.internal` hoặc `orders → payments` ở trên, lời gọi tĩnh có thể đưa ra một vi phạm ranh giới mà Java compiler thông thường không ngăn cản.
+Method invocation relationships in bytecode are an input source for the ArchUnit-based architectural analyzer. In the `orders → pricing.internal` or `orders → payments` examples above, a static call can surface a boundary violation that the standard Java compiler would not prevent.
 
-**Giới hạn cần hiểu đúng:** Việc phát hiện từng biến thể cú pháp cụ thể, đặc biệt method reference, code do compiler sinh hoặc lời gọi thông qua reflection, còn phụ thuộc cách bytecode được tạo ra và phiên bản Spring Modulith/ArchUnit. Hãy đọc báo cáo vi phạm thực tế trong dự án; không dựa vào việc xuất hiện chuỗi chữ `pricing` trong source để khẳng định bộ kiểm chứng sẽ bắt được một cạnh.
+**Limitation to understand accurately:** Detection of specific syntactic variants—especially method references, compiler-generated code, or calls via reflection—also depends on how bytecode is emitted and the Spring Modulith/ArchUnit version. Read the actual violation report in your project; do not rely on the appearance of the text `pricing` in source files to assume the verifier will catch an edge.
 
-## 9. Kiểm thử `static` và `@ApplicationModuleTest` khác nhau ra sao?
+## 9. How Do `static` Tests and `@ApplicationModuleTest` Differ?
 
-Một hàm tĩnh thuần, không có I/O hoặc trạng thái toàn cục, có thể được kiểm thử bằng **unit test Java/JUnit**:
+A pure static function without I/O or global state can be tested with a **Java/JUnit unit test**:
 
 ```java
 // src/test/java/com/example/shop/pricing/PriceRulesTests.java
@@ -386,9 +386,9 @@ class PriceRulesTests {
 }
 ```
 
-Đây là kiểm thử **kết quả tính giá**; nó không đảm bảo `orders` chỉ dùng API hợp lệ của `pricing`. Vì vậy phải chạy cả bài test `ApplicationModules.verify()`.
+This tests **the pricing calculation result**; it does not ensure `orders` only uses valid APIs of `pricing`. Therefore, you must also run the `ApplicationModules.verify()` test.
 
-Trong trường hợp `orders` có các Spring bean, repository hoặc phát sự kiện bên cạnh lời gọi tĩnh, có thể dùng:
+If `orders` has Spring beans, repositories, or event publication alongside static calls, you can use:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTests.java
@@ -404,28 +404,28 @@ class OrdersModuleTests {
 
     @Test
     void startsModuleWithItsDirectDependencies() {
-        // Bổ sung assertions nghiệp vụ và wiring tùy mã ứng dụng.
+        // Add business and wiring assertions depending on the application code.
     }
 }
 ```
 
-`DIRECT_DEPENDENCIES` mở rộng phạm vi Spring test context sang các module phụ thuộc trực tiếp của module được kiểm thử. Tuy nhiên, **lời gọi static thuần không cần Spring inject bean** và không được “thay thế” tự động chỉ vì chạy `@ApplicationModuleTest`. Nếu `pricing` có truy cập cơ sở dữ liệu hoặc publish event, nên để hành vi đó trong bean/service phù hợp rồi kiểm thử các giao dịch và tương tác runtime tương ứng.
+`DIRECT_DEPENDENCIES` expands the Spring test context scope to the tested module's direct dependencies. However, **pure static calls do not require Spring bean injection** and are not automatically "covered" just by running `@ApplicationModuleTest`. If `pricing` accesses a database or publishes events, place that behavior in an appropriate bean/service and test the corresponding transactions and runtime interactions.
 
-Một lưu ý thực tiễn: lời gọi `static` được thực hiện trực tiếp trên class, nên không thể dựa vào cơ chế Spring AOP proxy của instance bean để tự động áp dụng các hành vi như `@Transactional` cho phương thức tĩnh. Nếu nghiệp vụ cần transaction, repository, cache, event publishing hoặc quan sát (observability) dựa trên bean, nên cân nhắc service inject qua interface công khai.
+A practical note: `static` calls execute directly on the class, so you cannot rely on Spring AOP bean instance proxies to automatically apply behaviors like `@Transactional` to static methods. If business logic needs transactions, repositories, caching, event publishing, or bean-based observability, consider a service injected via a public interface.
 
-## 10. Khi nào nên dùng `static`, khi nào nên chuyển sang hợp đồng instance?
+## 10. When to Use `static`, and When to Switch to an Instance Contract?
 
-**Phương thức tĩnh không tự nó là vi phạm kiến trúc.** Nó phù hợp với thuật toán thuần, định dạng dữ liệu, kiểm tra điều kiện đơn giản hoặc phép tính ổn định. Điều cần kiểm soát là **module nào sở hữu API** và mức ghép nối mà bên gọi chấp nhận.
+**Static methods are not architectural violations in themselves.** They fit pure algorithms, data formatting, simple condition checks, or stable calculations. What must be controlled is **which module owns the API** and the level of coupling the caller accepts.
 
-| Cách thiết kế | Điểm mạnh | Cần lưu ý |
+| Design approach | Strengths | Caveats |
 | --- | --- | --- |
-| `orders` gọi `pricing.PriceRules.discountedAmount` (API công khai) | Gọn, dễ gọi, kiểm thử unit trực tiếp | `orders → pricing` vẫn tồn tại; không có DI để thay implementation bằng bean |
-| `orders` gọi `pricing.internal.InternalPriceRules` | Có thể biên dịch trên classpath | Vượt API module B, làm A gắn chặt implementation |
-| `orders` inject `pricing.PricingCalculator` (interface công khai) | Thay implementation qua DI, thuận tiện kiểm thử tích hợp | Vẫn có `orders → pricing` do dùng kiểu interface của B |
-| `orders` gọi wrapper tĩnh của chính `orders`, wrapper lại gọi B | Tập trung điểm kết nối | Cạnh ở cấp module `orders → pricing` vẫn còn |
-| Đưa công thức dùng chung vào module hợp đồng/phép tính độc lập được thiết kế rõ | Có thể thay đổi quyền sở hữu dependency | Chỉ nên làm khi trách nhiệm nghiệp vụ thực sự phù hợp |
+| `orders` calls `pricing.PriceRules.discountedAmount` (public API) | Concise, easy to call, direct unit testing | `orders → pricing` still exists; no DI to swap implementations via beans |
+| `orders` calls `pricing.internal.InternalPriceRules` | May compile on the classpath | Crosses module B's API, tightly couples A to implementation |
+| `orders` injects `pricing.PricingCalculator` (public interface) | Swappable implementation via DI, convenient for integration testing | Still creates `orders → pricing` by using B's interface type |
+| `orders` calls `orders`'s own static wrapper, which calls B | Centralizes connection points | The module-level edge `orders → pricing` still remains |
+| Placing shared formula in a clearly designed standalone contract/calculation module | Can shift dependency ownership | Should only be done when business responsibilities genuinely fit |
 
-Một API bean thay thế cho phép tính giá có thể được mô tả như sau:
+An alternative bean-based API for pricing calculation can look like this:
 
 ```java
 // com/example/shop/pricing/PricingCalculator.java
@@ -460,68 +460,68 @@ public class OrderPricingAdapter {
 }
 ```
 
-Với thiết kế này, module `pricing` cần cung cấp một bean implement `PricingCalculator` và Spring context phải tìm thấy bean đó. Hướng phụ thuộc **vẫn là `orders → pricing`** vì A dùng kiểu của B, nhưng interface giúp thay implementation và kiểm thử wiring dễ hơn. Chỉ dùng thiết kế này khi nhu cầu thay đổi hoặc tích hợp runtime thực sự cần đến nó; không nhất thiết chuyển mọi hàm tính toán thuần thành Spring service.
+With this design, the `pricing` module must provide a bean implementing `PricingCalculator` and the Spring context must find it. The dependency direction **is still `orders → pricing`** because A uses B's type, yet the interface makes swapping implementations and testing wiring easier. Use this design only when variability or runtime integration truly requires it; there is no need to turn every pure calculation function into a Spring service.
 
-## 11. Quality gate CI cho lời gọi tĩnh xuyên module
+## 11. CI Quality Gate for Cross-Module Static Calls
 
-Một pipeline có thể kiểm tra cả kiến trúc và hành vi:
+A pipeline can verify both architecture and behavior:
 
 ```text
 Pull request
     ↓
-Compile Java và test classes
+Compile Java and test classes
     ↓
 JUnit: ModularityTests
     └── ApplicationModules.of(...).verify()
     ↓
-JUnit: kiểm thử hàm tính giá tĩnh
+JUnit: test static pricing function
     ↓
-@ApplicationModuleTest / integration test (nếu có Spring wiring, DB, event)
+@ApplicationModuleTest / integration tests (if Spring wiring, DB, or events are involved)
     ↓
-Merge khi các bước bắt buộc đều PASS
+Merge when all required steps PASS
 ```
 
-Quality gate cần chạy test kiểm chứng trên **mã biên dịch mới nhất**. Nếu job CI bỏ qua test, hoặc chỉ chạy test nghiệp vụ mà không chạy `ModularityTests`, một lời gọi `static` xuyên ranh giới có thể lọt vào main branch. Không cần viết script tự tìm chuỗi `SomeUtils.` trong source để thay thế cho `verify()`.
+The quality gate must run verification tests against the **latest compiled code**. If a CI job skips tests, or runs only business tests without `ModularityTests`, a cross-boundary `static` call can slip into the main branch. You do not need to write a custom script searching for `SomeUtils.` strings in source code to replace `verify()`.
 
-Khi test phát hiện vi phạm, cách xử lý hiệu quả:
+When a test detects a violation, an effective way to resolve it is:
 
-1. Xác định class và phương thức tĩnh được gọi từ module nào.
-2. Xác định module sở hữu class đích; class ở package gốc/API hay package nội bộ?
-3. Đối chiếu `allowedDependencies` và named interface của module gọi.
-4. Kiểm tra có cạnh phụ thuộc ngược tạo chu trình không.
-5. Chỉnh lại quyền sở hữu API hoặc điểm kết nối, rồi chạy lại test kiến trúc và test nghiệp vụ liên quan.
+1. Identify which module calls the class and static method.
+2. Identify which module owns the target class; is the class in the root/API package or an internal package?
+3. Check the calling module's `allowedDependencies` and named interfaces.
+4. Check whether a reverse dependency edge creates a cycle.
+5. Adjust API ownership or the connection point, then re-run both architectural and relevant business tests.
 
-## 12. Bài tập nhận diện phụ thuộc
+## 12. Exercise: Identifying Dependencies
 
-Giả sử `orders` chỉ được phép phụ thuộc `pricing`; `pricing` là module đóng với API mặc định ở package gốc; `payments` là một application module khác:
+Suppose `orders` is only allowed to depend on `pricing`; `pricing` is a closed module with its default API in its root package; and `payments` is another application module:
 
-| Dòng mã trong `orders` | Có phụ thuộc xuyên module? | Nhận xét |
+| Line of code in `orders` | Cross-module dependency? | Assessment |
 | --- | --- | --- |
-| `PriceRules.discountedAmount(a, b)` với `PriceRules` ở `pricing` | `orders → pricing` | Hợp lệ nếu dùng API được công bố |
-| `discountedAmount(a, b)` sau `import static pricing.PriceRules.discountedAmount` | `orders → pricing` | `import static` không đổi hướng |
-| `pricing.internal.InternalPriceRules.rawDatabaseDiscount(a)` | `orders → pricing` | Vi phạm vì truy cập phần nội bộ |
-| `PaymentTools.createReceipt(...)` với `PaymentTools` ở `payments` | `orders → payments` | Vi phạm `allowedDependencies` |
-| `Math.max(a, b)` | Không phải cạnh giữa hai application module | Thuộc Java chuẩn |
-| `"pricing.PriceRules.discountedAmount"` trong chuỗi | Không thể suy ra cạnh method-call tĩnh | Có thể tồn tại ghép nối runtime khác |
-| `OrderDiscounts.forCampaign(a)` với class ở `orders` | Không có cạnh xuyên module **từ lời gọi này** | Phải xem phần cài đặt `OrderDiscounts` |
+| `PriceRules.discountedAmount(a, b)` with `PriceRules` in `pricing` | `orders → pricing` | Valid if using an exposed API |
+| `discountedAmount(a, b)` after `import static pricing.PriceRules.discountedAmount` | `orders → pricing` | `import static` does not change direction |
+| `pricing.internal.InternalPriceRules.rawDatabaseDiscount(a)` | `orders → pricing` | Violation because it accesses internals |
+| `PaymentTools.createReceipt(...)` with `PaymentTools` in `payments` | `orders → payments` | Violates `allowedDependencies` |
+| `Math.max(a, b)` | Not an edge between two application modules | Belongs to standard Java |
+| `"pricing.PriceRules.discountedAmount"` in a string | Cannot infer a static method-call edge | Other runtime coupling may exist |
+| `OrderDiscounts.forCampaign(a)` with class in `orders` | No cross-module edge **from this call alone** | Must inspect `OrderDiscounts`'s implementation |
 
-**Câu hỏi 1.** Nếu đổi `PriceRules.discountedAmount(...)` thành `import static PriceRules.discountedAmount` rồi gọi ngắn gọn `discountedAmount(...)`, `orders → pricing` còn không?
+**Question 1.** If `PriceRules.discountedAmount(...)` is changed to `import static PriceRules.discountedAmount` and called succinctly as `discountedAmount(...)`, does `orders → pricing` remain?
 
-**Đáp án:** Còn. Cú pháp import tĩnh không thay đổi class sở hữu phương thức được gọi.
+**Answer:** Yes. Static import syntax does not change which class owns the called method.
 
-**Câu hỏi 2.** Nếu công thức giảm giá đã chạy đúng qua unit test, có thể bỏ `ApplicationModules.verify()` không?
+**Question 2.** If the discount formula already passes unit tests, can `ApplicationModules.verify()` be skipped?
 
-**Đáp án:** Không nên. Unit test chứng minh một đầu ra với dữ liệu kiểm tra, không chứng minh API được sử dụng hợp lệ, không có chu trình và tuân thủ `allowedDependencies`.
+**Answer:** No. Unit tests prove an output for test inputs; they do not prove the API is used legitimately, that there are no cycles, or that `allowedDependencies` is respected.
 
-**Câu hỏi 3.** Nếu muốn mock/đổi cách tính giá theo môi trường, chuyển lời gọi tĩnh sang interface `PricingCalculator` thuộc `pricing` có xóa cạnh `orders → pricing` không?
+**Question 3.** If you want to mock/swap pricing logic per environment, does switching the static call to a `PricingCalculator` interface owned by `pricing` remove the `orders → pricing` edge?
 
-**Đáp án:** Không. Nó thay cách cộng tác runtime và tăng khả năng thay implementation bằng DI, nhưng constructor vẫn nhận kiểu `pricing.PricingCalculator`. Muốn thay đổi **hướng** phụ thuộc, phải xem lại module sở hữu hợp đồng và thiết kế tổng thể.
+**Answer:** No. It changes runtime collaboration and enables swapping implementations via DI, yet the constructor still takes `pricing.PricingCalculator`. To change the dependency **direction**, you must reconsider contract ownership and overall design.
 
-Ghi nhớ ba ý: **(1)** một lời gọi `static` có thể tạo phụ thuộc xuyên module dù không có bean; **(2)** `public static` chỉ là quyền truy cập của Java, còn Spring Modulith quản lý API/named interface và quy tắc cho phép; **(3)** `ApplicationModules.verify()` kiểm chứng ranh giới tĩnh, còn unit test và `@ApplicationModuleTest` xác minh hành vi và tương tác runtime. Kết hợp cả ba giúp chặn hồi quy kiến trúc trong CI.
+Remember three points: **(1)** a `static` call can create a cross-module dependency even without any beans; **(2)** `public static` is merely Java visibility, while Spring Modulith governs APIs/named interfaces and allow rules; **(3)** `ApplicationModules.verify()` verifies static boundaries, whereas unit tests and `@ApplicationModuleTest` verify runtime behavior and interactions. Combining all three blocks architectural regressions in CI.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces và Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces, and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [ArchUnit User Guide — Dependencies and Architecture Rules](https://www.archunit.org/userguide/html/000_Index.html)

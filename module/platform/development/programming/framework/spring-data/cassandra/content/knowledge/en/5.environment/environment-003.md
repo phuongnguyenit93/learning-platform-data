@@ -1,62 +1,62 @@
-# Khởi tạo Cassandra bằng Docker cho môi trường học tập
+# Setting Up Cassandra with Docker for a Learning Environment
 
-## 1. Mục tiêu và phạm vi
+## 1. Goals and Scope
 
-**Apache Cassandra** là cơ sở dữ liệu NoSQL phân tán, lưu dữ liệu theo partition và nhân bản giữa nhiều node. Để thực hành **Spring Data Cassandra**, chúng ta cần một Cassandra instance có thể kết nối từ ứng dụng Java để thử entity mapping, repository, `CassandraTemplate`, CQL, paging và consistency level (CL).
+**Apache Cassandra** is a distributed NoSQL database that stores data by partition and replicates across multiple nodes. To practice **Spring Data Cassandra**, we need a Cassandra instance reachable from a Java application to test entity mapping, repositories, `CassandraTemplate`, CQL, paging, and consistency levels (CL).
 
-Sử dụng **Docker** giúp tạo môi trường thực hành có thể tái lập mà không phải tự cài Java, Cassandra Server và công cụ `cqlsh` lên hệ điều hành. Bài này thiết lập **một node Cassandra** phục vụ học tập và kiểm tra kết nối từ ứng dụng Spring Boot.
+Using **Docker** lets you create a reproducible practice environment without manually installing Java, Cassandra Server, and the `cqlsh` tool onto your operating system. This guide sets up a **single Cassandra node** for learning and verifying connections from a Spring Boot application.
 
-Sau khi hoàn thành, bạn có thể:
+After completing it, you will be able to:
 
-1. Tạo một container Cassandra bằng Docker Compose, dùng volume để giữ dữ liệu qua lần khởi động lại.
-2. Kiểm tra Cassandra đã sẵn sàng, xác định data center, cluster và trạng thái node.
-3. Tạo keyspace, bảng dữ liệu theo partition key, ghi và đọc dữ liệu bằng CQL.
-4. Cấu hình Spring Data Cassandra kết nối đúng host, port, keyspace và local data center.
-5. Nhận biết các lỗi thường gặp như Cassandra chưa sẵn sàng, thiếu bộ nhớ, trùng cổng hay đặt sai DC.
-6. Phân biệt điều có thể thực hành trên cluster một node với hành vi nhân bản, quorum và chịu lỗi cần nhiều node.
+1. Create a Cassandra container with Docker Compose, using a volume to persist data across restarts.
+2. Verify Cassandra readiness, identify the data center, cluster, and node status.
+3. Create a keyspace and table by partition key, and write and read data using CQL.
+4. Configure Spring Data Cassandra to connect to the correct host, port, keyspace, and local data center.
+5. Recognize common errors such as Cassandra not being ready yet, out-of-memory conditions, port conflicts, or a mismatched DC.
+6. Distinguish what can be practiced on a single-node cluster from replication, quorum, and fault-tolerance behaviors that require multiple nodes.
 
-> **Giới hạn của môi trường này:** Một container Cassandra thích hợp để học CQL và Spring Data, nhưng **không mô phỏng được** mất một replica trong cluster có RF = 3, quorum nhiều replica, mạng giữa các data center hoặc hiệu năng production. Không dùng cấu hình mẫu này làm cấu hình triển khai production.
+> **Limitation of this environment:** A single Cassandra container is great for learning CQL and Spring Data, but **cannot simulate** losing a replica in an RF = 3 cluster, multi-replica quorums, cross-data-center networking, or production performance. Do not use this sample setup as a production deployment configuration.
 
-## 2. Luồng kết nối và những thành phần cần biết
+## 2. Connection Flow and Key Components
 
-Khi chạy Docker trên máy cá nhân, ta có ba lớp chính:
+When running Docker on a personal machine, there are three main layers:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Spring Boot<br/>Spring Data Cassandra"] -->| "127.0.0.1:9042" | B["Cổng CQL trên máy host"]
-    B --> C["Container Cassandra<br/>node đơn lẻ, DC dc1"]
+    A["Spring Boot App<br/>Spring Data Cassandra"] -->| "127.0.0.1:9042" | B["CQL port on host machine"]
+    B --> C["Cassandra Container<br/>single node, DC dc1"]
     C --> D[("Docker named volume<br/>cassandra-data")]
-    E["Docker CLI / Compose"] -->| "Quản lý vòng đời" | C
-    F["cqlsh bên trong container"] --> C
+    E["Docker CLI / Compose"] -->| "Lifecycle management" | C
+    F["cqlsh inside container"] --> C
 ```
 
-- **Container Cassandra** chạy database server và lắng nghe CQL native transport ở cổng `9042`.
-- **Port mapping** `127.0.0.1:9042:9042` cho ứng dụng đang chạy **trực tiếp trên máy host** kết nối tới container. Địa chỉ `127.0.0.1` giới hạn cổng được công bố ở loopback host.
-- **Named volume** giữ dữ liệu ở `/var/lib/cassandra` của container ngay cả khi container được xóa và tạo lại bằng Compose.
-- **`cqlsh`** là shell thực thi CQL; có sẵn trong image Cassandra, nên ta không phải cài thêm công cụ vào host.
-- **Data center (DC)** ở đây tên `dc1`; tên này phải khớp với cấu hình `local-datacenter` trong Java Driver/Spring Data Cassandra.
-- **Keyspace** nhóm các bảng và khai báo chiến lược replication. Có thể hiểu tương tự một cấp tổ chức dữ liệu, nhưng không được coi là schema quan hệ có thể join tùy ý.
+- **Cassandra container** runs the database server and listens for CQL native transport on port `9042`.
+- **Port mapping** `127.0.0.1:9042:9042` lets applications running **directly on the host machine** connect to the container. The `127.0.0.1` address binds the published port to the host loopback interface.
+- **Named volume** persists data under `/var/lib/cassandra` inside the container even when the container is removed and recreated by Compose.
+- **`cqlsh`** is the CQL interactive shell; it comes bundled inside the Cassandra image, so we do not have to install extra tools on the host.
+- **Data center (DC)** here is named `dc1`; this name must match the `local-datacenter` setting in the Java Driver/Spring Data Cassandra.
+- **Keyspace** groups tables and declares the replication strategy. You can think of it similarly to a data organization tier, though it must not be treated as a relational schema allowing arbitrary joins.
 
-## 3. Chuẩn bị Docker
+## 3. Preparing Docker
 
-Bạn cần có **Docker Engine** đang chạy và **Docker Compose v2** (Docker Desktop cho Windows/macOS thường bao gồm Compose v2). Trên Windows, có thể dùng PowerShell; lệnh Docker bên dưới cũng dùng được với terminal macOS/Linux.
+You need a running **Docker Engine** and **Docker Compose v2** (Docker Desktop for Windows/macOS typically includes Compose v2). On Windows, you can use PowerShell; the Docker commands below also work in macOS/Linux terminals.
 
-Kiểm tra công cụ:
+Verify the tools:
 
 ```powershell
 docker version
 docker compose version
 ```
 
-`docker version` cần hiển thị cả phần **Client** và **Server**. Nếu chỉ thấy Client hoặc báo không kết nối được daemon, hãy khởi động Docker Desktop/Engine trước. `docker compose version` giúp chắc chắn đang dùng cú pháp `docker compose` (có khoảng trắng).
+`docker version` should display both **Client** and **Server** sections. If you only see Client or get an error saying it cannot connect to the daemon, start Docker Desktop/Engine first. `docker compose version` confirms you are using the `docker compose` syntax (with a space).
 
-Cassandra sử dụng JVM và cần thời gian khởi động; nên cấp đủ tài nguyên cho Docker Desktop, ví dụ **ít nhất khoảng 4 GiB RAM dành cho Docker** để có dư địa cho database và hệ điều hành/container khác. Khi máy thiếu tài nguyên, có thể cần giảm workload thử nghiệm hoặc điều chỉnh heap một cách có kiểm soát. Cũng cần vài GiB dung lượng đĩa trống và truy cập mạng để tải image lần đầu.
+Cassandra runs on the JVM and needs time to start up; allocate sufficient resources to Docker Desktop, for example **at least around 4 GiB of RAM dedicated to Docker** to leave headroom for the database and the OS/other containers. When the machine is low on resources, you may need to reduce test workloads or tune the heap carefully. You also need several GiB of free disk space and network access to pull the image the first time.
 
-Tạo một thư mục ví dụ `cassandra-lab` ở bất kỳ vị trí phù hợp trên máy và đặt tệp `compose.yaml` bên trong. Thư mục này là **tệp cấu hình mẫu do người học tự tạo**; bài giảng không yêu cầu sửa bất kỳ tệp dự án Java nào.
+Create an example directory such as `cassandra-lab` anywhere convenient on your machine and place a `compose.yaml` file inside it. This directory is a **sample config file created by the learner**; the lesson does not require modifying any Java project files.
 
-## 4. Tạo container Cassandra với Docker Compose
+## 4. Creating the Cassandra Container with Docker Compose
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 name: cassandra-learning
@@ -80,83 +80,83 @@ volumes:
   cassandra-data:
 ```
 
-Giải thích các lựa chọn:
+Explanation of options:
 
-| Thành phần | Ý nghĩa | Lưu ý |
+| Component | Meaning | Notes |
 | --- | --- | --- |
-| `image: cassandra:4.1` | Dùng nhánh Cassandra 4.1 cho ví dụ có thể tái lập ở mức phiên bản chính/phụ. | Tag này có thể được cập nhật bản vá; nếu nhóm cần kết quả byte-for-byte ổn định, pin bản phát hành cụ thể hoặc image digest. |
-| `ports` | Ánh xạ CQL 9042 từ container ra loopback của máy host. | Nếu cổng 9042 đã bị sử dụng, cần đổi cổng **bên host** và cập nhật cấu hình ứng dụng. |
-| `CASSANDRA_CLUSTER_NAME` | Đặt tên hiển thị cho cluster học tập. | Không liên quan đến địa chỉ TCP mà client sử dụng. |
-| `CASSANDRA_DC`, `CASSANDRA_RACK` | Định danh data center/rack của node. | Phải thống nhất với keyspace replication và local DC của driver. |
-| `CASSANDRA_ENDPOINT_SNITCH` | Dùng snitch nhận biết DC/rack, phù hợp để thực hành khái niệm topology. | Cluster nhiều DC/rack thực tế cần thiết kế topology riêng. |
-| `MAX_HEAP_SIZE`, `HEAP_NEWSIZE` | Giới hạn/điều chỉnh heap JVM cho môi trường học tập. | Thông số phù hợp còn tùy phiên bản Cassandra và tài nguyên máy; không sao chép giá trị này vào production. |
-| `cassandra-data` | Volume lưu dữ liệu và metadata của Cassandra. | `docker compose down` vẫn giữ volume; `down -v` xóa volume do Compose quản lý. |
+| `image: cassandra:4.1` | Uses the Cassandra 4.1 branch for a reproducible example at the major/minor level. | This tag may receive patch updates; if the team needs byte-for-byte stability, pin a specific release tag or image digest. |
+| `ports` | Maps CQL 9042 from the container to the host loopback. | If port 9042 is already in use, change the **host-side** port and update the application config. |
+| `CASSANDRA_CLUSTER_NAME` | Sets the display name for the learning cluster. | Unrelated to the TCP address used by clients. |
+| `CASSANDRA_DC`, `CASSANDRA_RACK` | Identifies the node's data center/rack. | Must align with keyspace replication and the driver's local DC. |
+| `CASSANDRA_ENDPOINT_SNITCH` | Uses a DC/rack-aware snitch, suitable for practicing topology concepts. | Real multi-DC/rack clusters need dedicated topology design. |
+| `MAX_HEAP_SIZE`, `HEAP_NEWSIZE` | Limits/tunes JVM heap for the learning environment. | Appropriate values depend on the Cassandra version and machine resources; do not copy these values to production. |
+| `cassandra-data` | Volume storing Cassandra data and metadata. | `docker compose down` preserves the volume; `down -v` deletes Compose-managed volumes. |
 
-> **Vì sao dùng `cassandra:4.1`?** Bài học chọn một nhánh phiên bản rõ ràng để người mới theo dõi dễ hơn. Khi dùng image hoặc Java Driver/Spring Boot ở phiên bản khác, hãy kiểm tra tương thích và tài liệu chính thức của các thành phần tương ứng. Không suy ra “bản mới nhất” từ ví dụ này.
+> **Why use `cassandra:4.1`?** This lesson picks an explicit version branch to make it easier for beginners to follow. When using a different image, Java Driver, or Spring Boot version, check compatibility and the official documentation of those components. Do not infer "the latest version" from this example.
 
-Trong terminal đang ở thư mục chứa `compose.yaml`, kiểm tra cấu hình:
+In a terminal located in the directory containing `compose.yaml`, validate the configuration:
 
 ```powershell
 docker compose config
 ```
 
-Lệnh hiển thị cấu hình Compose đã được xử lý và báo lỗi nếu YAML sai cú pháp. Sau đó tạo và chạy container:
+This command outputs the resolved Compose configuration and reports errors if the YAML has syntax mistakes. Then create and start the container:
 
 ```powershell
 docker compose up -d
 ```
 
-Để kiểm tra quá trình khởi động:
+To inspect startup progress:
 
 ```powershell
 docker compose ps
 docker compose logs --tail=100 cassandra
 ```
 
-Lần đầu Docker phải tải image và Cassandra khởi tạo dữ liệu hệ thống nên có thể mất một khoảng thời gian. **Trạng thái container “Up” không có nghĩa CQL đã sẵn sàng**. Không cần đoán số giây cố định: hãy dùng truy vấn kiểm tra ở phần tiếp theo.
+The first time, Docker has to pull the image and Cassandra initializes system data, so this can take some time. **Container status "Up" does not mean CQL is ready**. Do not guess a fixed number of seconds: use the readiness checks in the next section.
 
-### Có thể dùng `docker run` không?
+### Can You Use `docker run` Instead?
 
-Có, nhưng Compose thuận tiện hơn khi cần lưu cấu hình, chạy lại hoặc thêm dịch vụ ứng dụng sau này. Nếu chỉ muốn tạo một instance tạm thời, cùng ý tưởng có thể biểu diễn bằng `docker run` với tùy chọn `-p`, `-e` và `-v`; tránh chạy **cả hai** instance cùng sử dụng cổng host 9042. Các phần sau của bài dùng Compose làm quy trình chính.
+Yes, though Compose is more convenient when you want to persist config, restart, or add application services later. If you only want a temporary instance, the same idea can be expressed using `docker run` with `-p`, `-e`, and `-v` flags; avoid running **both** instances simultaneously on host port 9042. Subsequent sections use Compose as the main workflow.
 
-## 5. Xác nhận Cassandra đã sẵn sàng
+## 5. Confirming Cassandra Is Ready
 
-Kiểm tra node bằng `nodetool`:
+Check the node with `nodetool`:
 
 ```powershell
 docker compose exec cassandra nodetool status
 ```
 
-Với một node hoạt động bình thường, bảng trạng thái thường hiển thị node có mã `UN`, tương ứng **Up/Normal**. Nếu lệnh chưa chạy được vì Cassandra đang khởi động, xem lại log và thử lại sau khi các dịch vụ đã sẵn sàng.
+For a healthy node, the status table normally shows the node with code `UN`, meaning **Up/Normal**. If the command fails because Cassandra is still starting up, inspect the logs and retry once services are ready.
 
-Kiểm tra CQL và metadata của node:
+Check CQL and node metadata:
 
 ```powershell
 docker compose exec cassandra cqlsh -e "SELECT cluster_name, data_center, release_version FROM system.local;"
 ```
 
-Kết quả mong đợi có `learning-cluster`, `dc1` và phiên bản Cassandra thuộc nhánh image đã chọn. Chính giá trị `data_center` trả về ở đây là căn cứ để cấu hình `local-datacenter` cho ứng dụng Spring; không cần đoán tên DC từ địa chỉ IP.
+Expected output includes `learning-cluster`, `dc1`, and the Cassandra version from the chosen image branch. The `data_center` value returned here is the basis for configuring `local-datacenter` in the Spring application; no need to guess the DC name from an IP address.
 
-Mở shell CQL tương tác:
+Open an interactive CQL shell:
 
 ```powershell
 docker compose exec cassandra cqlsh
 ```
 
-Trong `cqlsh`, thử:
+Inside `cqlsh`, try:
 
 ```sql
 DESCRIBE KEYSPACES;
 SELECT data_center, rack FROM system.local;
 ```
 
-Lệnh `exit` thoát `cqlsh`. Khi sử dụng `docker compose exec ... cqlsh`, kết nối diễn ra **bên trong container**; vì vậy nó có thể hoạt động ngay cả khi ứng dụng host chưa kết nối được qua port mapping. Hai đường kết nối cần kiểm tra độc lập khi có sự cố.
+The `exit` command exits `cqlsh`. When using `docker compose exec ... cqlsh`, the connection happens **inside the container**; thus it can succeed even if a host application cannot yet connect via port mapping. Both connection paths must be checked independently when troubleshooting.
 
-## 6. Tạo keyspace và bảng dữ liệu thử nghiệm
+## 6. Creating a Test Keyspace and Table
 
-Để học thiết kế bảng theo truy vấn, giả sử chức năng cần lấy **các đơn hàng mới nhất của một khách hàng trong một tháng**. Ta dùng khóa partition gồm `customer_id` và `bucket_yyyymm`, sau đó sắp xếp kết quả theo thời điểm tạo đơn.
+To practice query-driven table design, suppose a feature needs to fetch **the latest orders for a customer within a month**. We use a partition key consisting of `customer_id` and `bucket_yyyymm`, then sort results by creation timestamp.
 
-Trong phiên `cqlsh`, chạy:
+In the `cqlsh` session, run:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning
@@ -178,9 +178,9 @@ CREATE TABLE IF NOT EXISTS orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-**Tại sao replication factor là 1?** Cluster thực hành chỉ có một node ở DC `dc1`, do đó `'dc1': 1` là cấu hình tương ứng. `NetworkTopologyStrategy` được dùng để làm quen khái niệm replication theo DC. Nó **không mang lại chịu lỗi** khi chỉ có một bản sao. Ở cluster production, RF và cách trải replica giữa node/rack/DC do nhóm vận hành thiết kế theo yêu cầu thực tế.
+**Why is the replication factor 1?** The practice cluster has only one node in DC `dc1`, so `'dc1': 1` is the corresponding setting. `NetworkTopologyStrategy` is used to get familiar with DC-aware replication. It **provides no fault tolerance** with only one replica. In production clusters, RF and replica placement across nodes/racks/DCs are designed by operations based on actual requirements.
 
-Ghi dữ liệu mẫu:
+Write sample data:
 
 ```sql
 INSERT INTO orders_by_customer_month (
@@ -206,7 +206,7 @@ INSERT INTO orders_by_customer_month (
 );
 ```
 
-Đọc lại theo khóa partition:
+Read back by partition key:
 
 ```sql
 SELECT customer_id, bucket_yyyymm, created_at, order_id, status, total
@@ -216,32 +216,32 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 10;
 ```
 
-Kết quả thường hiển thị dòng `2026-11-25` trước `2026-11-24` vì `created_at DESC`. Dữ liệu có cùng khóa partition được bố trí để phục vụ query theo khách hàng và bucket; `order_id` là khóa clustering bổ sung giúp xác định hàng duy nhất khi có các đơn cùng timestamp.
+Results normally display the `2026-11-25` row before `2026-11-24` due to `created_at DESC`. Rows sharing the same partition key are laid out to serve queries by customer and bucket; `order_id` is an extra clustering key ensuring unique rows when orders share the same timestamp.
 
-Một số khái niệm rút ra từ ví dụ:
+Key takeaways from this example:
 
-- **Partition key**: cặp `(customer_id, bucket_yyyymm)` quyết định partition mà coordinator cần tìm replica để đọc/ghi.
-- **Clustering columns**: `created_at` và `order_id` định nghĩa thứ tự của hàng *trong* một partition. Chúng không tạo thứ tự toàn cục giữa các partition.
-- **Thiết kế theo truy vấn**: để đọc theo trạng thái của tất cả khách hàng, không nên tự động dùng `ALLOW FILTERING` trên bảng này; cần xem lại query pattern và bảng/chỉ mục phù hợp.
-- **Bucketing**: chia dữ liệu theo tháng giảm nguy cơ một khách hàng có lịch sử vô hạn trong cùng partition, nhưng một tháng cực nhiều đơn vẫn có thể là partition lớn; phải đánh giá theo workload.
-- **Paging**: `LIMIT 10` giới hạn tối đa số hàng của query. Khi dữ liệu lớn, Java Driver dùng page size/paging state để lấy các trang; không áp dụng `OFFSET` kiểu SQL quan hệ để bỏ qua hàng tùy ý.
+- **Partition key**: the `(customer_id, bucket_yyyymm)` pair determines the partition whose replicas the coordinator locates for reads/writes.
+- **Clustering columns**: `created_at` and `order_id` define row ordering *within* a partition. They do not create a global ordering across partitions.
+- **Query-driven modeling**: to query by status across all customers, you should not automatically reach for `ALLOW FILTERING` on this table; revisit the query pattern and appropriate tables/indexes.
+- **Bucketing**: partitioning data by month reduces the risk of one customer having an unbounded history in a single partition, though a month with extreme order volume can still produce a large partition; evaluate against the workload.
+- **Paging**: `LIMIT 10` caps the maximum number of rows returned by the query. For large datasets, the Java Driver uses page size/paging state to fetch pages; do not apply relational SQL `OFFSET` to skip arbitrary rows.
 
-### Consistency level trên môi trường một node
+### Consistency Level in a Single-Node Environment
 
-Trong `cqlsh`, có thể xem và chọn mức nhất quán cho phiên tương tác:
+Inside `cqlsh`, you can view and select the consistency level for the interactive session:
 
 ```sql
 CONSISTENCY;
 CONSISTENCY LOCAL_ONE;
 ```
 
-Với RF = 1 tại DC `dc1`, `LOCAL_ONE` yêu cầu phản hồi từ một replica ở DC địa phương. Quorum của một replica cũng chỉ là một replica; vì thế, **thử `QUORUM` trên một node không giúp bạn kiểm nghiệm cách Cassandra chịu lỗi khi một replica ngừng hoạt động**. Muốn thực hành những tình huống đó cần dựng cụm nhiều node, RF phù hợp và quan sát số replica có mặt.
+With RF = 1 in DC `dc1`, `LOCAL_ONE` requires a response from one replica in the local DC. A quorum of one replica is still one replica; therefore, **testing `QUORUM` on a single node does not let you verify how Cassandra tolerates a downed replica**. To practice those scenarios, you need a multi-node cluster with an appropriate RF and observe the number of available replicas.
 
-Đừng dùng `ALL`/`QUORUM` trên ví dụ này để suy ra các bảo đảm giao nhau giữa nhiều bản sao. Trong ứng dụng thực, read CL, write CL, RF và các cạnh tranh ghi/timestamp phải được xem xét cùng nhau.
+Do not use `ALL`/`QUORUM` on this example to infer multi-replica overlap guarantees. In real applications, read CL, write CL, RF, and concurrent write/timestamp conflicts must be evaluated together.
 
-## 7. Kết nối Spring Data Cassandra từ máy host
+## 7. Connecting Spring Data Cassandra from the Host Machine
 
-Trong ứng dụng **Spring Boot 3.x** có dependency `spring-boot-starter-data-cassandra`, có thể khai báo cấu hình tương đương sau trong `application.yml` của **ứng dụng**:
+In a **Spring Boot 3.x** application with the `spring-boot-starter-data-cassandra` dependency, you can declare the equivalent configuration below in the **application's** `application.yml`:
 
 ```yaml
 spring:
@@ -253,17 +253,17 @@ spring:
     schema-action: NONE
 ```
 
-Nếu dự án dùng dòng Spring Boot khác, hãy đối chiếu prefix và thuộc tính của phiên bản đó; ví dụ một số phiên bản Spring Boot 2.x dùng nhóm thuộc tính `spring.data.cassandra.*`. Không trộn hai namespace theo suy đoán.
+If the project uses a different Spring Boot generation, check the prefix and properties for that version; for instance, some Spring Boot 2.x versions use `spring.data.cassandra.*`. Do not mix the two namespaces by guessing.
 
-| Thuộc tính | Đặt giá trị | Vì sao cần |
+| Property | Value to Set | Why It Is Needed |
 | --- | --- | --- |
-| `contact-points` | `127.0.0.1` khi ứng dụng chạy trên host | Trỏ tới cổng host Docker publish; không phải tên container. |
-| `port` | `9042` | Phải khớp cổng phía host trong `ports`. |
-| `local-datacenter` | `dc1` | Java Driver cần biết DC địa phương để định tuyến và áp dụng CL có prefix `LOCAL_`. |
-| `keyspace-name` | `learning` | Keyspace đã tạo qua `cqlsh` trước khi ứng dụng truy cập. |
-| `schema-action` | `NONE` | Không để ứng dụng tự tạo/xóa bảng ở bước học kết nối; tự chuẩn bị schema bằng CQL. |
+| `contact-points` | `127.0.0.1` when the app runs on the host | Points to the Docker-published host port; not the container name. |
+| `port` | `9042` | Must match the host-side port in `ports`. |
+| `local-datacenter` | `dc1` | The Java Driver needs the local DC for routing and applying `LOCAL_`-prefixed CLs. |
+| `keyspace-name` | `learning` | Keyspace created via `cqlsh` before the app accesses it. |
+| `schema-action` | `NONE` | Prevents the app from auto-creating/dropping tables while learning connectivity; prepare schemas explicitly with CQL. |
 
-Với Gradle (dự án Spring Boot đã được cấu hình plugin và dependency management phù hợp), dependency tương ứng là:
+With Gradle (in a Spring Boot project already configured with the appropriate plugins and dependency management), the corresponding dependency is:
 
 ```groovy
 dependencies {
@@ -271,7 +271,7 @@ dependencies {
 }
 ```
 
-Để kiểm tra kết nối mà chưa cần tạo entity, có thể dùng `CqlSession` do Spring Boot cấu hình. Ví dụ:
+To verify connectivity without writing entities yet, you can use the Spring Boot-configured `CqlSession`. Example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -291,7 +291,7 @@ class CassandraConnectionCheck {
             ).one();
 
             if (row == null) {
-                throw new IllegalStateException("Khong doc duoc system.local");
+                throw new IllegalStateException("Unable to read system.local");
             }
 
             System.out.printf("Cassandra DC=%s, version=%s%n",
@@ -302,13 +302,13 @@ class CassandraConnectionCheck {
 }
 ```
 
-Khi ứng dụng khởi chạy thành công, log in ra `DC=dc1` và phiên bản Cassandra cho biết kết nối CQL đã được thiết lập. Đây là một **smoke test**, chưa thay thế kiểm thử mapping/repository hoặc kiểm tra hiệu năng.
+When the application starts successfully, logs printing `DC=dc1` and the Cassandra version indicate that the CQL connection is established. This is a **smoke test**, not a substitute for mapping/repository tests or performance testing.
 
-Tiếp theo, khi viết entity cho `orders_by_customer_month`, cần ánh xạ đầy đủ **composite partition key** `(customer_id, bucket_yyyymm)` và **clustering columns** `(created_at, order_id)`. Có thể dùng `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@PrimaryKey`, cùng `CassandraRepository` hoặc `CassandraTemplate`. Tên cột và kiểu Java (ví dụ UUID, Instant, BigDecimal) phải tương thích kiểu CQL. Spring Data đơn giản hóa code truy cập nhưng không tự chọn partition key đúng giúp bạn.
+Next, when writing the entity for `orders_by_customer_month`, fully map the **composite partition key** `(customer_id, bucket_yyyymm)` and **clustering columns** `(created_at, order_id)`. You can use `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@PrimaryKey`, along with `CassandraRepository` or `CassandraTemplate`. Column names and Java types (e.g., UUID, Instant, BigDecimal) must be compatible with CQL types. Spring Data simplifies access code but does not choose the right partition key for you.
 
-### Nếu cả Spring Boot cũng chạy trong Docker
+### If Spring Boot Also Runs in Docker
 
-Ứng dụng ở **cùng Docker Compose network** với service Cassandra phải sử dụng địa chỉ dịch vụ Docker, ví dụ:
+An application on the **same Docker Compose network** as the Cassandra service must use the Docker service hostname, for example:
 
 ```yaml
 spring:
@@ -320,105 +320,105 @@ spring:
     schema-action: NONE
 ```
 
-Trong container ứng dụng, `localhost` là **chính container ứng dụng**, không phải container Cassandra. Vì vậy cấu hình `127.0.0.1:9042` phía trên chỉ dành cho ứng dụng chạy trên host. Nếu ứng dụng thuộc một Compose project hoặc mạng Docker khác, cần kết nối chúng vào cùng network thích hợp; chỉ đặt hostname `cassandra` chưa đủ nếu Docker DNS không nhìn thấy service đó.
+Inside the application container, `localhost` refers to the **application container itself**, not the Cassandra container. Therefore, the `127.0.0.1:9042` config above is only for applications running on the host. If the application belongs to a different Compose project or Docker network, connect them to the same appropriate network; setting the hostname `cassandra` alone is not enough if Docker DNS cannot resolve that service.
 
-Đừng nhầm **container đang chạy** với **database đã sẵn sàng**: ngay cả khi Compose khởi động hai service theo thứ tự, ứng dụng vẫn cần cơ chế chờ kết nối, readiness check hoặc retry có giới hạn tại startup khi Cassandra còn khởi động.
+Do not confuse **container running** with **database ready**: even when Compose starts two services in order, the application still needs connection wait logic, readiness checks, or bounded startup retries while Cassandra is still booting.
 
-## 8. Quản lý vòng đời, volume và làm sạch môi trường
+## 8. Lifecycle, Volume Management, and Environment Cleanup
 
-Các lệnh sau chạy từ thư mục chứa `compose.yaml`:
+The following commands run from the directory containing `compose.yaml`:
 
-| Lệnh | Tác dụng | Trạng thái dữ liệu |
+| Command | Effect | Data State |
 | --- | --- | --- |
-| `docker compose ps` | Xem container đang chạy và cổng. | Không thay đổi. |
-| `docker compose logs --tail=100 cassandra` | Xem 100 dòng log gần nhất. | Không thay đổi. |
-| `docker compose stop cassandra` | Dừng node Cassandra. | Volume vẫn còn. |
-| `docker compose start cassandra` | Chạy lại service đã dừng. | Dữ liệu trong volume vẫn còn. |
-| `docker compose down` | Xóa container/network Compose. | Named volume vẫn còn theo mặc định. |
-| `docker compose up -d` | Dựng/chạy lại từ Compose config. | Tái sử dụng named volume nếu chưa bị xóa. |
-| `docker compose down -v` | Xóa container, network và volume do Compose quản lý. | **Mất dữ liệu học tập** lưu trong volume. |
+| `docker compose ps` | View running containers and ports. | Unchanged. |
+| `docker compose logs --tail=100 cassandra` | View the last 100 log lines. | Unchanged. |
+| `docker compose stop cassandra` | Stop the Cassandra node. | Volume remains. |
+| `docker compose start cassandra` | Start the stopped service again. | Data in volume remains. |
+| `docker compose down` | Remove Compose containers/network. | Named volume remains by default. |
+| `docker compose up -d` | Recreate/start from Compose config. | Reuses named volume if not deleted. |
+| `docker compose down -v` | Remove containers, network, and Compose-managed volumes. | **Deletes learning data** stored in the volume. |
 
-Để tự kiểm tra tính bền vững của dữ liệu:
+To verify data persistence yourself:
 
-1. Chạy các lệnh `INSERT` ở phần 6.
-2. Thoát `cqlsh`, chạy `docker compose down`, sau đó `docker compose up -d`.
-3. Đợi Cassandra sẵn sàng rồi kết nối lại `cqlsh`.
-4. Chạy lại `SELECT` trên bảng trong keyspace `learning`. Hai dòng đơn hàng vẫn tồn tại vì dữ liệu được giữ ở named volume.
+1. Run the `INSERT` statements from section 6.
+2. Exit `cqlsh`, run `docker compose down`, then `docker compose up -d`.
+3. Wait for Cassandra to be ready, then reconnect `cqlsh`.
+4. Re-run the `SELECT` on the table in keyspace `learning`. Both order rows still exist because data is preserved in the named volume.
 
-Nếu muốn **xóa sạch dữ liệu để làm lại bài**, chỉ khi đã chắc chắn không cần dữ liệu cũ mới dùng:
+If you want to **wipe all data to redo the exercise**, only once you are certain you no longer need the old data, run:
 
 ```powershell
 docker compose down -v
 ```
 
-Lệnh này có tính phá hủy đối với volume của môi trường Compose; không thể dùng `up -d` để khôi phục các dòng đã xóa nếu không có bản sao lưu.
+This command is destructive to the Compose environment's volume; `up -d` cannot restore deleted rows without a backup.
 
-**Lưu ý về thay đổi cấu hình:** Các giá trị cluster/DC, metadata Cassandra và dữ liệu đã ghi có thể tồn tại trong volume. Sửa tên DC/cluster trong Compose rồi khởi động lại container **không đồng nghĩa** Cassandra sẽ tự di chuyển hoặc tái cấu hình dữ liệu như một môi trường mới. Với bài thực hành muốn đổi topology từ đầu, hãy tạo môi trường/volume riêng hoặc reset dữ liệu một cách có chủ đích.
+**Note on configuration changes:** Cluster/DC values, Cassandra metadata, and written data may persist in the volume. Changing the DC/cluster name in Compose and restarting the container **does not mean** Cassandra will automatically migrate or reconfigure existing data as a fresh environment. For exercises where you want to change topology from scratch, create a separate environment/volume or intentionally reset the data.
 
-## 9. Những lỗi thường gặp và cách khoanh vùng
+## 9. Common Errors and How to Isolate Them
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra/xử lý |
+| Symptom | Common Cause | How to Check/Fix |
 | --- | --- | --- |
-| `docker version` báo không kết nối Docker daemon | Docker Desktop/Engine chưa chạy hoặc context sai. | Mở Docker Desktop; kiểm tra `docker context ls`, chạy lại `docker version`. |
-| `docker compose up -d` báo cổng 9042 đã được sử dụng | Một Cassandra khác hoặc dịch vụ khác giữ cổng host. | Kiểm tra process/container chiếm cổng; đổi mapping thành `127.0.0.1:19042:9042` và Spring port thành `19042` nếu cần. |
-| Container có trạng thái `Up` nhưng `cqlsh` chưa kết nối | Cassandra đang khởi động, init hoặc phục hồi dữ liệu. | Xem `docker compose logs --tail=100 cassandra`; thử lại CQL khi server sẵn sàng. |
-| Container tự dừng/exit code 137 | Có thể bị OOM kill vì thiếu bộ nhớ. | Xem `docker compose ps -a`, log và tài nguyên Docker; cân đối bộ nhớ máy/heap. |
-| `nodetool status` không có node `UN` như mong đợi | Node chưa sẵn sàng hoặc có lỗi startup. | Kiểm tra log Cassandra và thông tin `nodetool`, chưa chạy workload khi node chưa normal. |
-| Driver báo `AllNodesFailedException` hoặc không kết nối được | Host/port sai, CQL chưa sẵn sàng, Docker network hoặc driver config chưa đúng. | Xác minh truy vấn `cqlsh` trong container, rồi kiểm tra cổng host và `contact-points`. |
-| Driver báo lỗi local DC hoặc không thấy node phù hợp | `local-datacenter` không khớp DC thực tế. | `SELECT data_center FROM system.local;` rồi đặt chính xác `dc1` nếu đó là giá trị trả về. |
-| `Keyspace learning does not exist` hoặc lỗi `unconfigured table` | Chưa chạy lệnh tạo keyspace/bảng, hoặc ứng dụng trỏ sang instance khác. | `DESCRIBE KEYSPACE learning;` trong `cqlsh`; kiểm tra host/port/keyspace. |
-| Truy vấn CQL phải dùng `ALLOW FILTERING` hoặc bị từ chối | Query thiếu partition key hoặc không phù hợp clustering/index. | Thiết kế bảng theo truy vấn, truyền đủ khóa partition, đừng dùng lọc rộng để che lỗi schema. |
-| Đọc/ghi chậm bất thường trên máy học | Thiếu CPU/RAM, host dùng ổ đĩa chậm, JVM warmup, query/tombstone/partition lớn. | Quan sát tài nguyên Docker và kích thước truy vấn; đừng lấy benchmark một node làm SLO production. |
-| Restart rồi thấy “mất dữ liệu” | Volume đã bị xóa, đổi Compose project/volume, hoặc kết nối nhầm cluster mới. | Xem tên volume hiện tại bằng `docker volume ls`, kiểm tra Compose project và keyspace; tránh `down -v` ngoài ý muốn. |
+| `docker version` reports unable to connect to Docker daemon | Docker Desktop/Engine not running or wrong context. | Open Docker Desktop; check `docker context ls`, re-run `docker version`. |
+| `docker compose up -d` reports port 9042 already in use | Another Cassandra or service holds the host port. | Find the process/container holding the port; change mapping to `127.0.0.1:19042:9042` and Spring port to `19042` if needed. |
+| Container status is `Up` but `cqlsh` cannot connect | Cassandra is still starting, initializing, or recovering data. | Check `docker compose logs --tail=100 cassandra`; retry CQL once server is ready. |
+| Container stops on its own / exit code 137 | Likely OOM killed due to insufficient memory. | Inspect `docker compose ps -a`, logs, and Docker resources; balance machine RAM/heap. |
+| `nodetool status` does not show node `UN` as expected | Node not ready yet or startup failure. | Check Cassandra logs and `nodetool` info; do not run workload until node is normal. |
+| Driver reports `AllNodesFailedException` or connection failure | Wrong host/port, CQL not ready, Docker network, or driver config. | Verify `cqlsh` query inside container, then check host port and `contact-points`. |
+| Driver reports local DC error or no suitable nodes | `local-datacenter` does not match actual DC. | Run `SELECT data_center FROM system.local;` and set `dc1` accurately if that is the returned value. |
+| `Keyspace learning does not exist` or `unconfigured table` | Keyspace/table creation commands were not run, or app points to another instance. | Run `DESCRIBE KEYSPACE learning;` in `cqlsh`; check host/port/keyspace. |
+| CQL query requires `ALLOW FILTERING` or is rejected | Query lacks partition key or mismatches clustering/index. | Design tables around queries, pass the full partition key, do not use broad filtering to mask schema flaws. |
+| Unusually slow reads/writes on a learning machine | Insufficient CPU/RAM, slow host disk, JVM warmup, or large query/tombstones/partition. | Monitor Docker resources and query sizes; never use single-node laptop benchmarks as production SLOs. |
+| Restart shows "lost data" | Volume was deleted, Compose project/volume changed, or connected to wrong fresh cluster. | Check existing volumes via `docker volume ls`, inspect Compose project and keyspace; avoid accidental `down -v`. |
 
-### Checklist chẩn đoán theo thứ tự
+### Ordered Diagnostic Checklist
 
 ```text
-Docker daemon hoạt động?
+Is the Docker daemon running?
   |
-  +-- Không --> Khởi động Docker Desktop/Engine
+  +-- No --> Start Docker Desktop/Engine
   |
-  +-- Có --> Container đã chạy?  (docker compose ps)
+  +-- Yes --> Is the container running?  (docker compose ps)
               |
-              +-- Không --> Xem log và tài nguyên Docker
+              +-- No --> Check logs and Docker resources
               |
-              +-- Có --> cqlsh trong container kết nối được?
+              +-- Yes --> Can cqlsh inside the container connect?
                           |
-                          +-- Không --> Chờ startup; xem log Cassandra
+                          +-- No --> Wait for startup; check Cassandra logs
                           |
-                          +-- Có --> Host port 9042/19042 kết nối được?
+                          +-- Yes --> Is host port 9042/19042 reachable?
                                       |
-                                      +-- Không --> Kiểm tra port mapping/firewall
+                                      +-- No --> Check port mapping/firewall
                                       |
-                                      +-- Có --> Đúng DC + keyspace + bảng?
+                                      +-- Yes --> Correct DC + keyspace + table?
                                                   |
-                                                  +-- Không --> Kiểm tra cấu hình Spring và CQL
+                                                  +-- No --> Check Spring config and CQL
                                                   |
-                                                  +-- Có --> Kiểm tra entity, query, paging, CL
+                                                  +-- Yes --> Check entity, query, paging, CL
 ```
 
-Sơ đồ đưa ra thứ tự khoanh vùng hợp lý. Không nên điều chỉnh CL, tăng timeout hoặc bật `ALLOW FILTERING` ngay khi thấy lỗi kết nối; những lựa chọn đó xử lý các vấn đề khác nhau và có thể che mất nguyên nhân ban đầu.
+This diagram provides a logical order of isolation. Do not immediately tweak CL, increase timeouts, or enable `ALLOW FILTERING` when encountering a connection error; those options address different problems and can mask the root cause.
 
-## 10. Mở rộng bài thực hành và giới hạn cần nhớ
+## 10. Extending the Lab and Limitations to Remember
 
-Sau khi kết nối thành công, có thể chuyển từ các lệnh CQL sang một số bài tập Spring Data Cassandra:
+Once connected successfully, you can move from CQL commands to several Spring Data Cassandra exercises:
 
-- **Entity mapping:** ánh xạ `orders_by_customer_month` với composite key và kiểm tra serialize/deserialize `UUID`, `Instant`, `BigDecimal`.
-- **Repository:** xây API lấy đơn hàng mới nhất theo `customer_id` và `bucket_yyyymm`; quan sát lý do phải cung cấp đủ partition key.
-- **`CassandraTemplate`:** tạo truy vấn với điều kiện khóa phù hợp, kiểm tra dữ liệu trả về và khác biệt giữa API mapping với thao tác `CqlSession` trực tiếp.
-- **Paging:** ghi thêm hàng và dùng page size/paging state khi truy xuất nhiều trang; phân biệt paging với `LIMIT` của CQL.
-- **Consistency:** quan sát `LOCAL_ONE` trong môi trường RF = 1; ghi lại những giả thuyết chưa thể kiểm chứng nếu không có nhiều replica.
-- **Hiệu năng:** thử số lượng dữ liệu vừa phải, quan sát log và thời gian truy vấn; tránh chuyển kết luận từ laptop một node sang cluster nhiều node.
+- **Entity mapping:** map `orders_by_customer_month` with a composite key and test serialization/deserialization of `UUID`, `Instant`, and `BigDecimal`.
+- **Repository:** build an API fetching the latest orders by `customer_id` and `bucket_yyyymm`; observe why the full partition key must be provided.
+- **`CassandraTemplate`:** construct queries with appropriate key conditions, inspect returned data, and compare mapped APIs with direct `CqlSession` calls.
+- **Paging:** insert additional rows and use page size/paging state when fetching multiple pages; distinguish paging from CQL `LIMIT`.
+- **Consistency:** observe `LOCAL_ONE` in an RF = 1 environment; note down hypotheses that cannot be verified without multiple replicas.
+- **Performance:** test moderate data volumes, observe logs and query latency; avoid extrapolating single-node laptop conclusions to multi-node clusters.
 
-Để kiểm tra replication, các lựa chọn `LOCAL_QUORUM` thực sự có ý nghĩa trên nhiều replica, hành vi coordinator khi node lỗi hoặc phân vùng mạng, cần bài lab nhiều node với RF tương ứng và tài nguyên Docker đủ lớn. Khi đó cũng cần tìm hiểu token/replica placement, repair và chiến lược consistency. **Không tăng RF lên 3 trong cluster chỉ có một node rồi coi như đã nhân bản ba bản sao độc lập.**
+To test replication, scenarios where `LOCAL_QUORUM` genuinely matters across multiple replicas, coordinator behavior during node failures, or network partitions, you need a multi-node lab with an appropriate RF and sufficient Docker resources. You will also need to study token/replica placement, repair, and consistency strategies. **Do not raise RF to 3 in a single-node cluster and treat it as three independent replicas.**
 
-### Tự kiểm tra sau khi hoàn thành
+### Self-Check After Completion
 
-1. Tại sao ứng dụng Spring Boot chạy trên host dùng `127.0.0.1`, nhưng ứng dụng trong cùng Compose network lại dùng hostname `cassandra`?
-2. Vì sao `docker compose ps` báo container đang chạy chưa đủ để kết luận Cassandra đã sẵn sàng nhận CQL?
-3. `CASSANDRA_DC`, keyspace replication và `spring.cassandra.local-datacenter` có quan hệ gì?
-4. Điều gì sẽ xảy ra với dữ liệu sau `docker compose down` so với `docker compose down -v`?
-5. Với `PRIMARY KEY ((customer_id, bucket_yyyymm), created_at, order_id)`, tại sao truy vấn theo `customer_id` **mà thiếu `bucket_yyyymm`** không phải một truy vấn partition chính xác?
-6. Với RF = 1, tại sao không thể dùng lab này để chứng minh ứng dụng vẫn hoạt động khi một replica mất kết nối?
+1. Why does a Spring Boot app running on the host use `127.0.0.1`, whereas an app on the same Compose network uses the hostname `cassandra`?
+2. Why is `docker compose ps` reporting a running container not enough to conclude Cassandra is ready to accept CQL?
+3. How are `CASSANDRA_DC`, keyspace replication, and `spring.cassandra.local-datacenter` related?
+4. What happens to data after `docker compose down` compared to `docker compose down -v`?
+5. With `PRIMARY KEY ((customer_id, bucket_yyyymm), created_at, order_id)`, why is querying by `customer_id` **without `bucket_yyyymm`** not an exact partition query?
+6. With RF = 1, why can't this lab be used to prove the application keeps working when one replica loses connectivity?
 
-**Kết quả mong đợi:** Bạn có thể khởi tạo Cassandra cục bộ, dùng `cqlsh` để tạo và đọc dữ liệu, kết nối Spring Data Cassandra tới `learning` với DC `dc1`, và phân biệt rõ kiến thức môi trường/kết nối với những đặc tính phân tán cần nhiều node để đánh giá đúng.
+**Expected outcome:** You can spin up Cassandra locally, use `cqlsh` to create and read data, connect Spring Data Cassandra to `learning` with DC `dc1`, and clearly distinguish environment/connectivity knowledge from distributed behaviors that require multiple nodes to evaluate properly.

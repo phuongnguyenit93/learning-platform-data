@@ -1,31 +1,31 @@
-# Chọn bộ phiên bản tương thích của Java, Spring Boot, Spring Data và Java SDK
+# Choosing a Compatible Set of Java, Spring Boot, Spring Data, and Java SDK Versions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi xây dựng tầng truy cập Couchbase bằng **Spring Data Couchbase**, ứng dụng dùng nhiều thành phần có vòng đời phát hành riêng. Một dự án có thể biên dịch thành công nhưng vẫn gặp lỗi khi chạy nếu tự ghép những phiên bản không tương thích. Sau bài này, bạn có thể:
+When building a Couchbase data access layer with **Spring Data Couchbase**, your application relies on multiple components with separate release lifecycles. A project can compile successfully yet fail at runtime if you manually combine incompatible versions. After this lesson, you will be able to:
 
-- Phân biệt **JDK**, **Spring Boot**, **Spring Data Couchbase** và **Couchbase Java SDK** cùng vai trò của từng lớp.
-- Chọn một bộ phiên bản nhất quán cho dự án mới hoặc dự án đang duy trì.
-- Để Spring Boot quản lý phiên bản thư viện thông qua dependency management/BOM thay vì tự điền phiên bản từng thư viện.
-- Kiểm chứng **phiên bản thực sự được resolve** trong Maven hoặc Gradle, rồi xác nhận khả năng kết nối với Couchbase Server/Capella.
-- Nhận diện những dấu hiệu do lệch phiên bản và lập kế hoạch nâng cấp có thể kiểm chứng.
+- Distinguish between **JDK**, **Spring Boot**, **Spring Data Couchbase**, and **Couchbase Java SDK**, as well as the role of each layer.
+- Choose a consistent version set for a new project or an existing maintained project.
+- Let Spring Boot manage library versions through dependency management/BOM instead of manually specifying each library's version.
+- Verify the **actually resolved versions** in Maven or Gradle, then confirm connectivity with Couchbase Server/Capella.
+- Identify symptoms caused by version mismatches and plan verifiable upgrades.
 
-> **Làm rõ thuật ngữ:** Trong bài này, **Java/JDK** là bộ công cụ để biên dịch và chạy ứng dụng Java. **Java SDK** là **Couchbase Java SDK**, thư viện client có tọa độ Maven `com.couchbase.client:java-client`. Hai thành phần này khác nhau.
+> **Terminology clarification:** In this lesson, **Java/JDK** is the toolkit used to compile and run Java applications. **Java SDK** is the **Couchbase Java SDK**, the client library with Maven coordinates `com.couchbase.client:java-client`. These two components are different.
 
-## 1. Hiểu bốn lớp trước khi chọn phiên bản
+## 1. Understand the Four Layers Before Choosing Versions
 
-| Thành phần | Vai trò trong ứng dụng | Cách xác định phiên bản |
+| Component | Role in the Application | How to Determine the Version |
 | --- | --- | --- |
-| **JDK (Java)** | Trình biên dịch, JVM và thư viện nền tảng; quyết định mức bytecode có thể chạy. | Chọn một phiên bản đáp ứng yêu cầu Java tối thiểu của Spring Boot, Spring Data, SDK và môi trường triển khai. |
-| **Spring Boot** | Khởi động ứng dụng, tự cấu hình kết nối Couchbase, cung cấp starter và quản lý phiên bản phụ thuộc. | Chọn nhánh phát hành phù hợp, ưu tiên bản vá đang được hỗ trợ và thống nhất giữa môi trường. |
-| **Spring Data Couchbase** | Ánh xạ document, repository, `CouchbaseTemplate`, cơ chế query và tích hợp với Spring. | Thông thường lấy phiên bản **do Spring Boot quản lý**. |
-| **Couchbase Java SDK** | Client thực hiện giao tiếp với Couchbase Cluster, KV, SQL++ và API đồng bộ/bất đồng bộ/reactive. | Thông thường lấy phiên bản **do Spring Boot quản lý** qua starter; kiểm tra thêm khả năng tương thích với Couchbase Server. |
+| **JDK (Java)** | Compiler, JVM, and core libraries; determines the bytecode level that can run. | Choose a version that meets the minimum Java requirement of Spring Boot, Spring Data, the SDK, and the deployment environment. |
+| **Spring Boot** | Bootstraps the application, auto-configures Couchbase connections, provides starters, and manages dependency versions. | Choose an appropriate release branch, prefer supported patch versions, and keep it consistent across environments. |
+| **Spring Data Couchbase** | Document mapping, repositories, `CouchbaseTemplate`, query mechanisms, and Spring integration. | Typically use the version **managed by Spring Boot**. |
+| **Couchbase Java SDK** | Client that communicates with the Couchbase Cluster, KV, SQL++, and sync/async/reactive APIs. | Typically use the version **managed by Spring Boot** via the starter; also check compatibility with Couchbase Server. |
 
-Sơ đồ phụ thuộc khái quát:
+High-level dependency diagram:
 
 ```mermaid
 flowchart TD
-    JDK["JDK: biên dịch và chạy JVM"]
+    JDK["JDK: compiles and runs on JVM"]
     BOOT["Spring Boot: starter + dependency management"]
     DATA["Spring Data Couchbase: mapping, repository, template"]
     SDK["Couchbase Java SDK: java-client"]
@@ -37,88 +37,88 @@ flowchart TD
     SDK --> SERVER
 ```
 
-Mũi tên biểu thị vai trò và quan hệ phụ thuộc, **không** có nghĩa mọi thành phần phải cùng số phiên bản. Ví dụ, Spring Boot 4.x không kéo theo Spring Data Couchbase 4.x hay Couchbase Java SDK 4.x. Các dự án đặt số phiên bản theo lịch phát hành riêng.
+Arrows represent roles and dependency relationships, **not** that every component must share the same version number. For example, Spring Boot 4.x does not imply Spring Data Couchbase 4.x or Couchbase Java SDK 4.x. Each project sets its version numbers according to its own release schedule.
 
-Lý do nên chọn theo thứ tự từ **Spring Boot → thư viện được Boot quản lý → xác nhận JDK và Couchbase Server**: Spring Boot cung cấp bộ dependency đã được kiểm thử cùng nhau. Tự gán một phiên bản Spring Data mới hơn vào dự án Boot cũ có thể làm lệch Spring Framework, Spring Data Commons hoặc SDK trong classpath.
+The reason to select in the order **Spring Boot → Boot-managed libraries → verify JDK and Couchbase Server** is that Spring Boot provides a set of dependencies tested together. Manually pinning a newer Spring Data version in an older Boot project can skew Spring Framework, Spring Data Commons, or the SDK on the classpath.
 
-## 2. Hai bộ phiên bản tham khảo đã đối chiếu
+## 2. Two Cross-Referenced Version Sets
 
-Bảng dưới đây là **ảnh chụp tài liệu chính thức tại ngày 25/11/2026**, để minh họa cách đọc tương thích. Đây không phải cam kết rằng những số phiên bản này sẽ luôn là mới nhất.
+The table below is an **official documentation snapshot as of November 25, 2026**, to illustrate how to read compatibility. It is not a guarantee that these version numbers will always remain the latest.
 
-| Cấu hình | JDK dùng để học/triển khai | Spring Boot | Spring Data Couchbase được Boot quản lý | Couchbase Java SDK được Boot quản lý |
+| Configuration | JDK Used for Learning/Deployment | Spring Boot | Boot-Managed Spring Data Couchbase | Boot-Managed Couchbase Java SDK |
 | --- | --- | --- | --- | --- |
-| Dự án tiếp tục trên Boot 3.5 | **Java 21** | **3.5.16** | **5.5.13** | **3.8.3** |
-| Dự án bắt đầu trên Boot 4.2 | **Java 21** | **4.2.0** | **6.2.0** | **3.13.1** |
+| Project continuing on Boot 3.5 | **Java 21** | **3.5.16** | **5.5.13** | **3.8.3** |
+| Project starting on Boot 4.2 | **Java 21** | **4.2.0** | **6.2.0** | **3.13.1** |
 
-**Vì sao cả hai ví dụ dùng JDK 21?** Spring Boot 3.5.16 yêu cầu **Java 17 trở lên** và tài liệu của nhánh này xác nhận tương thích đến Java 25. Spring Boot 4.2.0 cũng yêu cầu ít nhất **Java 17**, tương thích đến Java 27. Couchbase Java SDK 3.8 và 3.13 đều hỗ trợ Java 21 theo tài liệu tương thích tương ứng. Chọn JDK 21 là một điểm giao dễ áp dụng; dự án có thể dùng JDK khác **nếu toàn bộ chuỗi công cụ và môi trường triển khai cùng hỗ trợ**.
+**Why do both examples use JDK 21?** Spring Boot 3.5.16 requires **Java 17 or higher**, and this branch's documentation confirms compatibility up to Java 25. Spring Boot 4.2.0 also requires at least **Java 17**, with compatibility up to Java 27. Both Couchbase Java SDK 3.8 and 3.13 support Java 21 according to their respective compatibility docs. Choosing JDK 21 is a convenient intersection; a project can use a different JDK **if the entire toolchain and deployment environment support it**.
 
-Các con số Spring Data/SDK trong bảng lấy từ trang **Managed Dependency Coordinates** theo *đúng nhánh Spring Boot*. Chúng không được suy ra từ việc so sánh số major/minor và không nên chép sang một nhánh Boot khác.
+The Spring Data/SDK numbers in the table are taken from the **Managed Dependency Coordinates** page for the *exact Spring Boot branch*. They are not derived by comparing major/minor numbers and should not be copied across to another Boot branch.
 
-Nguồn kiểm chứng:
+Verification sources:
 
-- [Spring Boot 3.5 — yêu cầu hệ thống](https://docs.spring.io/spring-boot/3.5/system-requirements.html) và [danh sách dependency được quản lý](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html).
-- [Spring Boot 4.2 — yêu cầu hệ thống](https://docs.spring.io/spring-boot/system-requirements.html) và [danh sách dependency được quản lý](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html).
-- [Couchbase Java SDK — ma trận JDK, Server và SDK](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html).
+- [Spring Boot 3.5 — System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html) and [Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html).
+- [Spring Boot 4.2 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html) and [Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html).
+- [Couchbase Java SDK — JDK, Server, and SDK Matrix](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html).
 
-### Đừng nhầm "biên dịch được" với "được hỗ trợ"
+### Do Not Confuse "Compiles" with "Supported"
 
-Khả năng tương thích gồm nhiều câu hỏi độc lập:
+Compatibility consists of several independent questions:
 
-1. **JDK ↔ Boot:** Boot có chạy trên phiên bản Java và công cụ build đang dùng không?
-2. **Boot ↔ Spring Data:** Spring Data Couchbase có cùng hệ Spring Framework/Spring Data Commons mà Boot quản lý không?
-3. **Spring Data ↔ Java SDK:** Phiên bản `java-client` được giải quyết trong classpath có đúng bộ phụ thuộc đã tích hợp/kiểm thử không?
-4. **Java SDK ↔ Couchbase Server:** Phiên bản server có được SDK hỗ trợ và có các tính năng mà ứng dụng cần (scope, collection, SQL++, giao dịch, durability...) không?
-5. **Build ↔ Runtime:** JDK trên máy lập trình, CI, container và máy chủ chạy thực tế có đáp ứng bytecode được tạo ra không?
+1. **JDK ↔ Boot:** Does Boot run on the Java version and build tool you are using?
+2. **Boot ↔ Spring Data:** Does Spring Data Couchbase belong to the same Spring Framework/Spring Data Commons generation managed by Boot?
+3. **Spring Data ↔ Java SDK:** Is the resolved `java-client` version on the classpath from the integrated/tested dependency set?
+4. **Java SDK ↔ Couchbase Server:** Is the server version supported by the SDK, and does it have the features the application needs (scopes, collections, SQL++, transactions, durability, etc.)?
+5. **Build ↔ Runtime:** Do the JDKs on developer machines, CI, containers, and production hosts support the generated bytecode?
 
-Ngay cả khi SDK có khả năng chạy trên một JDK rất cũ, **giới hạn tối thiểu của Spring Boot vẫn phải được thỏa mãn**. Tương tự, kết nối được đến một bản Couchbase Server cũ không đồng nghĩa tổ hợp đó vẫn trong thời hạn hỗ trợ sản phẩm.
+Even if the SDK can run on a very old JDK, **Spring Boot's minimum requirement must still be satisfied**. Likewise, successfully connecting to an older Couchbase Server release does not mean that combination is still within its product support window.
 
-## 3. Quy trình chọn phiên bản cho một dự án thực tế
+## 3. Process for Choosing Versions in a Real Project
 
-### Bước 1 — Chọn nhánh Spring Boot theo vòng đời dự án
+### Step 1 — Choose the Spring Boot Branch Based on Project Lifecycle
 
-- **Dự án đang ổn định trên Boot 3.5:** trước hết xem xét cập nhật bản vá cùng nhánh; chỉ chuyển major khi đã đánh giá migration guide, kiểm thử và môi trường vận hành.
-- **Dự án mới:** cân nhắc nhánh Boot đang được hỗ trợ, yêu cầu tích hợp của tổ chức và mức sẵn sàng của các thư viện khác. Ví dụ tại ngày ghi tài liệu là Boot 4.2.
-- **Dự án dùng thêm Spring Cloud, Security, thư viện nội bộ:** đối chiếu cả ma trận tương thích của các thành phần đó; không chọn Boot độc lập với hệ sinh thái còn lại.
+- **Stable project on Boot 3.5:** First consider patch updates on the same branch; only upgrade major versions after reviewing the migration guide, running tests, and validating the runtime environment.
+- **New project:** Consider a currently supported Boot branch, organizational integration requirements, and readiness of other libraries. For example, as of the writing date, Boot 4.2.
+- **Project also using Spring Cloud, Security, or internal libraries:** Cross-check the compatibility matrices of those components as well; do not choose Boot in isolation from the rest of the ecosystem.
 
-Ghi rõ quyết định bằng phiên bản cụ thể trong `pom.xml`/`build.gradle` và quy tắc nâng bản vá, thay vì chỉ viết chung chung "dùng bản mới nhất".
+Record the decision as exact versions in `pom.xml`/`build.gradle` along with patch-upgrade rules, rather than vaguely writing "use the latest version".
 
-### Bước 2 — Chọn JDK dùng xuyên suốt
+### Step 2 — Choose a Consistent JDK Throughout
 
-Với hai cấu hình tham khảo, JDK 21 là lựa chọn hợp lệ và thuận tiện. Cần đồng bộ:
+For both reference configurations, JDK 21 is a valid and convenient choice. Keep these aligned:
 
-- JDK chạy Maven/Gradle trên máy phát triển và CI;
-- Java toolchain hoặc `maven.compiler.release`/`java.version` dùng khi biên dịch;
-- JVM trong image/container hoặc máy chủ triển khai.
+- The JDK running Maven/Gradle on developer machines and CI;
+- The Java toolchain or `maven.compiler.release`/`java.version` used during compilation;
+- The JVM in the image/container or deployment host.
 
-Ví dụ: biên dịch thành bytecode Java 21 rồi chạy trên JVM 17 có thể gây `UnsupportedClassVersionError`, dù phiên bản Spring Data và Couchbase SDK hoàn toàn phù hợp.
+For example: compiling to Java 21 bytecode and then running on JVM 17 can trigger `UnsupportedClassVersionError`, even when the Spring Data and Couchbase SDK versions are completely compatible.
 
-### Bước 3 — Chọn starter và để Boot giải quyết dependency
+### Step 3 — Choose the Starter and Let Boot Resolve Dependencies
 
-Với Spring Data Couchbase đồng bộ:
+For synchronous Spring Data Couchbase:
 
 - Maven/Gradle dependency: `org.springframework.boot:spring-boot-starter-data-couchbase`.
 
-Với repository hoặc template reactive:
+For reactive repositories or templates:
 
 - Maven/Gradle dependency: `org.springframework.boot:spring-boot-starter-data-couchbase-reactive`.
 
-Chọn dựa trên mô hình lập trình đồng bộ/reactive của ứng dụng. **Reactive starter không phải cách khắc phục xung đột phiên bản**. Trong đa số ứng dụng Spring Boot, không cần thêm một bản `spring-data-couchbase` hoặc `java-client` với số phiên bản tùy ý; starter và dependency management sẽ cung cấp chúng.
+Choose based on your application's synchronous/reactive programming model. **The reactive starter is not a fix for version conflicts**. In most Spring Boot applications, there is no need to add `spring-data-couchbase` or `java-client` with an arbitrary version number; the starter and dependency management provide them.
 
-### Bước 4 — Đối chiếu SDK với Couchbase Server hoặc Capella
+### Step 4 — Cross-Check the SDK Against Couchbase Server or Capella
 
-Sau khi đã biết SDK cụ thể từ dependency tree, mở **trang compatibility theo đúng dòng SDK đó**. Kiểm tra phiên bản Couchbase Server, trạng thái *supported/compatible/unsupported* và yêu cầu của tính năng đang dùng.
+Once you know the exact SDK version from the dependency tree, open the **compatibility page for that exact SDK line**. Check the Couchbase Server version, its *supported/compatible/unsupported* status, and the requirements of the features you use.
 
-Ví dụ, ứng dụng dùng scope/collection và truy vấn SQL++ phải xác nhận cả khả năng hỗ trợ API của SDK lẫn cấu hình, quyền truy cập, chỉ mục và phiên bản Couchbase Server. Với Couchbase Capella, sử dụng hướng dẫn tương thích Capella và kết nối TLS (`couchbases://`) theo tài liệu của dịch vụ.
+For example, an application using scopes/collections and SQL++ queries must confirm SDK API support as well as configuration, permissions, indexes, and the Couchbase Server version. With Couchbase Capella, follow the Capella compatibility guide and TLS connections (`couchbases://`) per the service documentation.
 
-Không tự nâng `java-client` chỉ vì Couchbase Server được nâng cấp: trước tiên xem ma trận, sau đó xem liệu Spring Data Couchbase đang dùng có tương thích với SDK mới hay không.
+Do not manually upgrade `java-client` solely because Couchbase Server was upgraded: check the compatibility matrix first, then verify whether your current Spring Data Couchbase version is compatible with the newer SDK.
 
-### Bước 5 — Xác minh dependency đã resolve và chạy smoke test
+### Step 5 — Verify Resolved Dependencies and Run a Smoke Test
 
-Ghi lại bản đã *thực sự được tải* trong dependency tree, không dừng ở phiên bản viết trong file build. Cuối cùng khởi động một ứng dụng nhỏ, thực hiện kết nối và một vòng lưu/đọc document trong môi trường thử nghiệm phù hợp.
+Record the versions *actually downloaded* in the dependency tree, rather than stopping at what is written in the build file. Finally, start a small application, establish a connection, and perform a save/read document round trip in an appropriate test environment.
 
-## 4. Ví dụ cấu hình Maven: Spring Boot 4.2.0 + JDK 21
+## 4. Maven Configuration Example: Spring Boot 4.2.0 + JDK 21
 
-Tạo một dự án Maven nhỏ với `pom.xml` sau. Các phiên bản Spring Data Couchbase và Couchbase Java SDK **cố ý không khai báo thủ công**:
+Create a small Maven project with the following `pom.xml`. The Spring Data Couchbase and Couchbase Java SDK versions are **intentionally not declared manually**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -152,14 +152,14 @@ Tạo một dự án Maven nhỏ với `pom.xml` sau. Các phiên bản Spring D
 </project>
 ```
 
-Giải thích:
+Explanation:
 
-1. Parent `spring-boot-starter-parent:4.2.0` import dependency management tương ứng với nhánh Boot đã chọn.
-2. `java.version` đặt mức Java được dùng khi biên dịch; lệnh `mvn -version` vẫn cần xác nhận Maven đang chạy trên JDK phù hợp.
-3. Starter đưa vào Spring Data Couchbase và SDK cần thiết, tránh phải ghép tay các phiên bản.
-4. Theo dependency list của Boot **4.2.0**, ta kỳ vọng thấy `spring-data-couchbase:6.2.0` và `java-client:3.13.1`.
+1. The parent `spring-boot-starter-parent:4.2.0` imports the dependency management matching the chosen Boot branch.
+2. `java.version` sets the Java level used for compilation; `mvn -version` still needs to confirm Maven is running on an appropriate JDK.
+3. The starter brings in Spring Data Couchbase and the required SDK, avoiding manual version pairing.
+4. According to the Boot **4.2.0** dependency list, we expect to see `spring-data-couchbase:6.2.0` and `java-client:3.13.1`.
 
-Tại thư mục có `pom.xml`, kiểm tra:
+In the directory containing `pom.xml`, verify:
 
 ```bash
 java -version
@@ -169,11 +169,11 @@ mvn dependency:tree -Dincludes=com.couchbase.client:java-client
 mvn -DskipTests package
 ```
 
-Đầu ra của `dependency:tree` phải cho thấy một phiên bản `spring-data-couchbase` và một phiên bản `java-client` phù hợp với BOM. Nếu project có dependency khác cùng kéo SDK, xem nhánh phụ thuộc nào đang áp đặt phiên bản; dùng `mvn help:effective-pom` khi cần kiểm tra dependency management hiệu lực. Các lệnh này xác minh **build/classpath**, chưa chứng minh kết nối Couchbase thành công.
+The output of `dependency:tree` should show a single `spring-data-couchbase` version and a single `java-client` version matching the BOM. If the project has another dependency that also pulls in the SDK, check which dependency branch is enforcing the version; use `mvn help:effective-pom` when you need to inspect effective dependency management. These commands verify **build/classpath**, and do not yet prove a successful Couchbase connection.
 
-### Nếu đang dùng Gradle
+### If You Are Using Gradle
 
-Áp dụng Spring Boot Gradle plugin và dependency management phù hợp, khai báo starter **không kèm phiên bản**; dùng Java toolchain để đồng nhất phiên bản biên dịch. Ví dụ cấu hình tương đương cho nhánh Boot 3.5:
+Apply the Spring Boot Gradle plugin and dependency management appropriately, declare the starter **without a version**, and use the Java toolchain to keep the compilation version consistent. Equivalent configuration example for the Boot 3.5 branch:
 
 ```groovy
 plugins {
@@ -200,7 +200,7 @@ dependencies {
 }
 ```
 
-Kiểm tra phiên bản thực tế qua:
+Check the actual resolved versions with:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-data-couchbase --configuration runtimeClasspath
@@ -208,72 +208,72 @@ Kiểm tra phiên bản thực tế qua:
 ./gradlew classes
 ```
 
-Trên Windows có thể dùng `gradlew.bat` thay cho `./gradlew`. Với nhánh **Boot 3.5**, tài liệu nêu Gradle 7.6.4+ trong dòng 7.x hoặc Gradle 8.4+ trong dòng 8.x. Với **Boot 4.2**, cần Gradle 8.14+ trong dòng 8.x hoặc Gradle 9.x. Vì thế nâng Boot major cũng có thể cần nâng Gradle wrapper, không chỉ thay số phiên bản plugin.
+On Windows, you can use `gradlew.bat` instead of `./gradlew`. For the **Boot 3.5** branch, the documentation specifies Gradle 7.6.4+ in the 7.x line or Gradle 8.4+ in the 8.x line. For **Boot 4.2**, Gradle 8.14+ in the 8.x line or Gradle 9.x is required. Therefore, a Boot major upgrade may also require upgrading the Gradle wrapper, not just changing the plugin version number.
 
-> Cả hai ví dụ Maven và Gradle đều chỉ minh họa **quản lý phiên bản** và chưa có lớp Java chứa `main`. Khi thêm ứng dụng `@SpringBootApplication` hoàn chỉnh, có thể bật `spring-boot-maven-plugin` và chạy quy trình package/build ứng dụng. Muốn chạy với Couchbase thật, vẫn cần cấu hình connection string, tài khoản, bucket, mạng/TLS và quyền truy cập. Không lưu mật khẩu thật trong mã nguồn hoặc file build.
+> Both Maven and Gradle examples only demonstrate **version management** and do not yet include a Java class with `main`. When adding a complete `@SpringBootApplication`, you can enable `spring-boot-maven-plugin` and run the application package/build workflow. To run against a real Couchbase instance, you still need to configure the connection string, credentials, bucket, network/TLS, and permissions. Do not store real passwords in source code or build files.
 
-## 5. Cách đọc lỗi khi phiên bản không phù hợp
+## 5. How to Read Errors Caused by Version Mismatches
 
-| Triệu chứng | Khả năng cần kiểm tra đầu tiên | Cách xác minh |
+| Symptom | First Possibility to Check | How to Verify |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` khi khởi động | Runtime JDK thấp hơn mức bytecode của ứng dụng/thư viện. | `java -version`, `mvn -version`, toolchain và JDK của container. |
-| `NoSuchMethodError`, `NoClassDefFoundError` liên quan Spring Data/Spring Framework/SDK | Classpath có jar bị ép sang phiên bản không tương thích hoặc thiếu dependency. | `dependency:tree`/`dependencyInsight`, parent/BOM, dependency exclusions. |
-| Repository/CouchbaseTemplate không khởi tạo được | Có thể thiếu starter, auto-configuration hoặc cấu hình Couchbase. | Kiểm tra starter và log nguyên nhân gốc; không vội kết luận là do lệch SDK. |
-| Lỗi khi dùng một tính năng mới của Server | SDK/Server chưa hỗ trợ đúng feature hoặc cách dùng API khác giữa các phiên bản. | Bảng feature availability, release notes, hướng dẫn migration. |
-| Timeout/kết nối thất bại | Thường cần kiểm tra DNS, TLS, firewall, credential, cluster/bucket trước. | Log kết nối, endpoint, quyền truy cập và trạng thái Couchbase Server. |
+| `UnsupportedClassVersionError` at startup | Runtime JDK is lower than the bytecode level of the application/library. | `java -version`, `mvn -version`, toolchain, and container JDK. |
+| `NoSuchMethodError`, `NoClassDefFoundError` related to Spring Data/Spring Framework/SDK | Classpath has a jar forced to an incompatible version or a missing dependency. | `dependency:tree`/`dependencyInsight`, parent/BOM, dependency exclusions. |
+| Repository/CouchbaseTemplate fails to initialize | Missing starter, auto-configuration, or Couchbase configuration. | Check the starter and root-cause logs; do not jump to assuming an SDK mismatch. |
+| Error when using a new Server feature | SDK/Server does not yet support that feature, or API usage differs across versions. | Feature availability tables, release notes, migration guides. |
+| Timeout/connection failure | Usually check DNS, TLS, firewall, credentials, and cluster/bucket first. | Connection logs, endpoints, permissions, and Couchbase Server status. |
 
-**Điểm phân biệt:** lỗi biên dịch, tải class và lỗi kết nối là những nhóm sự cố khác nhau. Một `CouchbaseTimeoutException` tự nó không chứng minh Spring Data bị sai phiên bản.
+**Key distinction:** compilation errors, class-loading errors, and connection errors are separate failure categories. A `CouchbaseTimeoutException` by itself does not prove that Spring Data has the wrong version.
 
-## 6. Khi nào mới nên ghi đè phiên bản mặc định?
+## 6. When Should You Override Default Versions?
 
-Dependency management của Spring Boot là **điểm xuất phát**, không phải quy tắc cấm mọi thay đổi. Có thể cần override vì bản vá bảo mật, lỗi SDK đã có bản sửa, tính năng mới bắt buộc hoặc yêu cầu nâng cấp hệ thống. Quy trình an toàn:
+Spring Boot dependency management is a **starting point**, not a rule forbidding any change. An override may be needed for a security patch, an SDK bug that already has a fix, a mandatory new feature, or a system upgrade requirement. Safe process:
 
-1. Ghi rõ **vấn đề cụ thể** và phiên bản hiện tại của `java-client`/Spring Data đang được resolve.
-2. Tra release notes và ma trận tương thích của **SDK**, **Spring Data Couchbase**, **Boot** và **Server** cho cặp định dùng.
-3. Ưu tiên cập nhật **Spring Boot patch** cùng nhánh nếu phiên bản đó đã quản lý bộ dependency sửa lỗi.
-4. Nếu bắt buộc override riêng SDK, kiểm tra các phụ thuộc kéo theo (ví dụ Reactor/Netty) và chạy integration test có đọc, ghi, truy vấn, timeout, transaction/reactive nếu hệ thống dùng.
-5. Ghi lại lý do override, kết quả kiểm thử và điều kiện gỡ bỏ override trong lần nâng cấp tiếp theo.
+1. Document the **specific issue** and the currently resolved versions of `java-client`/Spring Data.
+2. Check release notes and compatibility matrices for the **SDK**, **Spring Data Couchbase**, **Boot**, and **Server** for the intended pair.
+3. Prefer updating the **Spring Boot patch** within the same branch if that version already manages the fixed dependency set.
+4. If overriding the SDK alone is unavoidable, check transitive dependencies (for example Reactor/Netty) and run integration tests covering reads, writes, queries, timeouts, and transactions/reactive flows if used by the system.
+5. Record the reason for the override, test results, and the condition for removing the override in the next upgrade.
 
-Không nên:
+Avoid:
 
-- Đặt trực tiếp `spring-data-couchbase:6.x` vào Boot 3.x chỉ vì 6.x mới hơn; việc đổi major thường gắn với một thế hệ Spring Framework/Spring Data Commons khác.
-- Khai báo đồng thời nhiều phiên bản `java-client` do các thư viện phụ thuộc khác nhau rồi chỉ xem file khai báo trực tiếp.
-- Tự đồng bộ số major giữa Boot, Spring Data và SDK; chúng không dùng chung quy tắc đánh số.
-- Chọn JDK chỉ theo yêu cầu tối thiểu của SDK mà bỏ qua yêu cầu của Spring Boot và CI/runtime.
-- Dùng bản SDK/Server đã hết hỗ trợ cho production chỉ vì thử nghiệm nội bộ vẫn chạy được.
+- Putting `spring-data-couchbase:6.x` directly into Boot 3.x just because 6.x is newer; major changes usually tie to a different generation of Spring Framework/Spring Data Commons.
+- Declaring multiple `java-client` versions indirectly through different dependencies and only checking direct declarations.
+- Trying to manually align major version numbers across Boot, Spring Data, and the SDK; they do not share a common numbering scheme.
+- Picking a JDK solely based on the SDK's minimum requirement while ignoring Spring Boot and CI/runtime requirements.
+- Running an out-of-support SDK/Server version in production just because internal tests happen to pass.
 
-## 7. Bài tập quyết định phiên bản
+## 7. Version Decision Exercises
 
-**Tình huống A.** Nhóm đang dùng JDK 11 và muốn triển khai Spring Boot 3.5.16 với Spring Data Couchbase. Có nên giữ JDK 11?
+**Scenario A.** A team is using JDK 11 and wants to deploy Spring Boot 3.5.16 with Spring Data Couchbase. Should they keep JDK 11?
 
-**Đáp án:** Không. Boot 3.5.16 yêu cầu ít nhất Java 17. Nâng JDK môi trường build/CI/runtime lên phiên bản được hỗ trợ (chẳng hạn Java 21) trước khi cấu hình ứng dụng.
+**Answer:** No. Boot 3.5.16 requires at least Java 17. Upgrade the build/CI/runtime JDK to a supported version (such as Java 21) before configuring the application.
 
-**Tình huống B.** Dự án Boot 4.2.0 đã dùng starter Couchbase nhưng người phát triển thêm trực tiếp `spring-data-couchbase:5.5.13` do thấy nó từng chạy tốt ở dự án Boot 3.5.16. Cần làm gì?
+**Scenario B.** A Boot 4.2.0 project already uses the Couchbase starter, but a developer explicitly added `spring-data-couchbase:5.5.13` because it worked well in a Boot 3.5.16 project. What should be done?
 
-**Đáp án:** Bỏ version override, để Boot 4.2.0 quản lý Spring Data Couchbase 6.2.0, rồi kiểm tra dependency tree và API/migration nếu đang nâng cấp từ Boot 3.5. Không dùng kết quả chạy được ở một nhánh Boot làm bằng chứng tương thích với nhánh major khác.
+**Answer:** Remove the version override, let Boot 4.2.0 manage Spring Data Couchbase 6.2.0, and then inspect the dependency tree and API/migration notes if upgrading from Boot 3.5. Do not treat passing behavior on one Boot branch as proof of compatibility with another major branch.
 
-**Tình huống C.** Ứng dụng Boot 3.5.16 + JDK 21 + starter Couchbase build thành công nhưng không thể kết nối Couchbase Server. Có đủ cơ sở để nâng SDK lên phiên bản mới nhất không?
+**Scenario C.** A Boot 3.5.16 + JDK 21 + Couchbase starter application builds successfully but cannot connect to Couchbase Server. Is that sufficient reason to upgrade the SDK to the latest version?
 
-**Đáp án:** Chưa. Kiểm tra `java-client` thực sự được resolve (3.8.3 theo BOM Boot 3.5.16), kiểm tra phiên bản server với bảng tương thích, sau đó kiểm tra endpoint, TLS, mạng, tài khoản và quyền. Chỉ cân nhắc đổi SDK khi có bằng chứng lỗi hoặc yêu cầu tính năng cụ thể.
+**Answer:** Not yet. Check the actually resolved `java-client` (3.8.3 per the Boot 3.5.16 BOM), verify the server version against the compatibility table, and then check endpoints, TLS, network, credentials, and permissions. Only consider changing the SDK when there is concrete evidence of a bug or a specific feature requirement.
 
-## 8. Checklist trước khi chốt bộ phiên bản
+## 8. Checklist Before Finalizing the Version Set
 
-- [ ] Đã chọn nhánh và bản vá Spring Boot, kiểm tra vòng đời hỗ trợ.
-- [ ] Đã xác nhận JDK trên máy phát triển, CI và nơi chạy thực tế.
-- [ ] Đã dùng starter Couchbase đúng kiểu truy cập và để Boot quản lý dependency theo mặc định.
-- [ ] Đã đọc dependency tree để xác nhận **một** phiên bản Spring Data Couchbase và Couchbase Java SDK đúng dự kiến.
-- [ ] Đã kiểm tra Couchbase Server/Capella tương thích với SDK và các tính năng cần dùng.
-- [ ] Đã kiểm tra phiên bản Maven/Gradle wrapper phù hợp với Boot.
-- [ ] Đã build và chạy smoke test kết nối/lưu/đọc trên môi trường thử nghiệm.
-- [ ] Đã lưu lại bản build, kết quả kiểm thử và lý do nếu có override.
+- [ ] Selected the Spring Boot branch and patch version, and checked its support lifecycle.
+- [ ] Confirmed the JDK on developer machines, CI, and production runtime environments.
+- [ ] Used the Couchbase starter matching the access model and let Boot manage dependencies by default.
+- [ ] Inspected the dependency tree to confirm **one** expected version of Spring Data Couchbase and Couchbase Java SDK.
+- [ ] Verified Couchbase Server/Capella compatibility with the SDK and required features.
+- [ ] Checked that Maven/Gradle wrapper versions match the Boot version.
+- [ ] Built and ran a smoke test for connecting/saving/reading against a test environment.
+- [ ] Recorded the build versions, test results, and rationale if any override was applied.
 
-### Tài liệu chính thức để đối chiếu khi nâng cấp
+### Official Documentation to Cross-Check During Upgrades
 
 1. [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html).
-2. [Spring Boot — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html) (đổi đường dẫn theo nhánh Boot của dự án).
+2. [Spring Boot — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html) (adjust the path for your project's Boot branch).
 3. [Spring Boot — Working with NoSQL Technologies / Couchbase](https://docs.spring.io/spring-boot/reference/data/nosql.html).
 4. [Spring Data Couchbase — Installation & Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html).
-5. [Spring Data — Dependency Management và Release Train BOM](https://docs.spring.io/spring-data/couchbase/reference/data-commons/dependencies.html).
-6. [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html) và [Java SDK Release Notes](https://docs.couchbase.com/java-sdk/current/project-docs/sdk-release-notes.html).
+5. [Spring Data — Dependency Management and Release Train BOM](https://docs.spring.io/spring-data/couchbase/reference/data-commons/dependencies.html).
+6. [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html) and [Java SDK Release Notes](https://docs.couchbase.com/java-sdk/current/project-docs/sdk-release-notes.html).
 
-**Nguyên tắc mang sang các bài tiếp theo:** chọn Spring Boot làm đầu mối quản lý dependency, kiểm chứng các phiên bản *resolved*, sau đó đối chiếu Couchbase Server/Capella và thử luồng dữ liệu thật. Khi bộ phiên bản đã ổn định, mới mở rộng sang document mapping, repository, `CouchbaseTemplate`, SQL++, TTL/CAS, transaction và reactive API.
+**Principle to carry into the next lessons:** choose Spring Boot as the central coordinator for dependency management, verify the *resolved* versions, then cross-check Couchbase Server/Capella and test a real data flow. Only after the version set is stable should you move on to document mapping, repositories, `CouchbaseTemplate`, SQL++, TTL/CAS, transactions, and reactive APIs.

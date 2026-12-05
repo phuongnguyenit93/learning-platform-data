@@ -1,24 +1,24 @@
-# Kiểm thử mô hình nghiệp vụ không cần Neo4j
+# Testing the Domain Model Without Neo4j
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định quy tắc nghiệp vụ nào có thể kiểm thử trực tiếp bằng Java mà không khởi động Neo4j.
-- Kiểm thử value object, aggregate và relationship có thuộc tính bằng JUnit.
-- Kiểm tra các bất biến của mô hình graph như thành viên duy nhất, quyền sở hữu và quan hệ hợp lệ.
-- Kiểm thử application service qua repository port bằng mock, stub hoặc fake.
-- Làm cho test ổn định bằng cách kiểm soát thời gian và nguồn sinh định danh.
-- Phân biệt unit test mô hình nghiệp vụ với kiểm thử mapping SDN, Cypher và transaction.
-- Tránh biến unit test thành một bản mô phỏng database không đáng tin cậy.
+- Identify which business rules can be tested directly in Java without starting Neo4j.
+- Test value objects, aggregates, and relationships with properties using JUnit.
+- Verify graph model invariants such as unique membership, ownership, and valid relationships.
+- Test application services through repository ports using mocks, stubs, or fakes.
+- Make tests deterministic by controlling time and identifier generation.
+- Distinguish domain model unit tests from testing SDN mapping, Cypher, and transactions.
+- Avoid turning unit tests into an unreliable database simulation.
 
-## 1. Vì sao mô hình nghiệp vụ có thể được kiểm thử mà không cần Neo4j?
+## 1. Why Can the Domain Model Be Tested Without Neo4j?
 
-Spring Data Neo4j (SDN) cung cấp tầng persistence để ánh xạ domain object sang node, relationship và property. Nhưng các quy tắc như “một nhóm phải có ít nhất một owner”, “một thành viên không được tham gia hai lần” hoặc “chỉ owner mới được thêm thành viên” là quy tắc Java của ứng dụng.
+Spring Data Neo4j (SDN) provides the persistence layer for mapping domain objects to nodes, relationships, and properties. However, rules such as "a team must have at least one owner", "a member cannot join twice", or "only an owner may add members" are application Java rules.
 
-Những quy tắc này không cần database để kiểm tra. Chúng có thể chạy trong bộ nhớ với object bình thường.
+These rules do not need a database to verify. They can run in memory with plain objects.
 
-Một ứng dụng graph thường có thể chia thành các phần:
+A graph application can typically be divided into these parts:
 
 ~~~text
 Domain model
@@ -29,63 +29,63 @@ Domain model
         |
         v
 Application service
-  - Điều phối use case
-  - Gọi repository port
-  - Lấy thời gian / định danh qua dependency
+  - Orchestrates use cases
+  - Calls repository ports
+  - Obtains time / identifiers via dependencies
         |
         v
 Persistence adapter
   - Spring Data Neo4j repository
   - Neo4jTemplate / Neo4jClient
-  - Mapping và Cypher
+  - Mapping and Cypher
         |
         v
 Neo4j database
 ~~~
 
-Unit test cho domain model tập trung vào phần đầu. Test application service có thể thay persistence adapter bằng mock hoặc fake. Vì không có truy vấn Cypher hay mapping database nào được thực thi, test không cần Neo4j server, transaction manager hoặc Spring ApplicationContext.
+Domain model unit tests focus on the first part. Application service tests can replace the persistence adapter with a mock or fake. Since no Cypher queries or database mappings are executed, the tests do not need a Neo4j server, transaction manager, or Spring ApplicationContext.
 
-Điều này không có nghĩa mọi test của ứng dụng Neo4j đều có thể bỏ database. Khi cần xác nhận label, relationship type, hướng relationship, property mapping, Cypher hoặc transaction thực sự hoạt động, phải có kiểm thử tích hợp phù hợp.
+This does not mean every test in a Neo4j application can skip the database. When you need to confirm labels, relationship types, relationship directions, property mapping, Cypher, or transactions actually work, proper integration tests are required.
 
-Ngay cả khi class đang kiểm thử có annotation `@Node` hoặc `@RelationshipProperties`, bạn vẫn có thể khởi tạo nó như object Java và gọi các method nghiệp vụ mà không cần Neo4j. Tuy nhiên, unit test đó chỉ kiểm tra hành vi Java; nó không xác nhận annotation được SDN diễn giải hoặc ánh xạ đúng.
+Even if the class under test is annotated with `@Node` or `@RelationshipProperties`, you can still instantiate it as a plain Java object and invoke its business methods without Neo4j. However, such a unit test only verifies Java behavior; it does not confirm that SDN interprets or maps the annotations properly.
 
-## 2. Phân biệt các loại kiểm thử
+## 2. Distinguishing Test Types
 
-| Loại test | Đối tượng | Cần Neo4j? | Ví dụ |
+| Test Type | Target | Neo4j Needed? | Example |
 |---|---|---:|---|
-| Unit test domain | Value object, aggregate, relationship rule | Không | Không cho phép xóa owner cuối cùng |
-| Unit test application service | Use case và tương tác với repository port | Không | Thêm thành viên rồi lưu aggregate |
-| Test mapper thuần | Hàm chuyển đổi Java tự viết | Không | Chuyển Membership sang persistence model |
-| SDN mapping test | Mapping entity, relationship và property của SDN | Có | Xác nhận RelationshipProperties được lưu đúng |
-| Repository/Cypher integration test | Query, projection, custom repository method | Có | Kiểm tra Query trả kết quả đúng |
-| Transaction integration test | Commit, rollback và concurrency | Có | Hai thao tác ghi cùng tham gia transaction |
+| Domain unit test | Value objects, aggregates, relationship rules | No | Forbid removing the last owner |
+| Application service unit test | Use cases and interaction with repository ports | No | Add member and save aggregate |
+| Pure mapper test | Hand-written Java conversion functions | No | Convert Membership to persistence model |
+| SDN mapping test | SDN entity, relationship, and property mapping | Yes | Verify RelationshipProperties are saved properly |
+| Repository/Cypher integration test | Queries, projections, custom repository methods | Yes | Verify Query returns expected results |
+| Transaction integration test | Commit, rollback, and concurrency | Yes | Two write operations join the same transaction |
 
-Hãy chọn loại test theo điều cần chứng minh. Nếu quy tắc chỉ là phép tính hoặc điều kiện trên object, unit test là đủ. Nếu câu hỏi liên quan đến cách SDN giao tiếp với Neo4j, unit test không thể chứng minh điều đó.
+Choose the test type based on what needs to be proven. If the rule is purely a calculation or condition on objects, a unit test is sufficient. If the question involves how SDN communicates with Neo4j, a unit test cannot prove it.
 
-## 3. Mô hình ví dụ: Team và Membership
+## 3. Example Model: Team and Membership
 
-Giả sử ứng dụng quản lý các nhóm làm việc. Một Team là aggregate root; mỗi thành viên liên kết với nhóm thông qua một quan hệ Membership.
+Suppose the application manages working teams. A Team is an aggregate root; each member is linked to a team through a Membership relationship.
 
-Quan hệ này có thuộc tính nghiệp vụ riêng:
+This relationship has its own business properties:
 
-- memberId: định danh thành viên.
-- role: vai trò trong nhóm, chẳng hạn OWNER hoặc MEMBER.
-- joinedAt: thời điểm tham gia.
+- memberId: member identifier.
+- role: role in the team, such as OWNER or MEMBER.
+- joinedAt: timestamp of joining.
 
-Các quy tắc:
+Rules:
 
-1. Tên nhóm không được rỗng và được trim khoảng trắng đầu/cuối.
-2. Mỗi member chỉ có một Membership trong một Team.
-3. Chỉ owner mới được thêm, đổi vai trò hoặc xóa thành viên.
-4. Team phải luôn có ít nhất một owner.
-5. Không thể hạ vai trò hoặc xóa owner cuối cùng.
-6. Khi đổi vai trò, joinedAt của Membership được giữ nguyên.
+1. The team name must not be blank and is trimmed of leading/trailing whitespace.
+2. Each member has only one Membership in a Team.
+3. Only an owner may add, change roles of, or remove members.
+4. A Team must always have at least one owner.
+5. The last owner cannot be demoted or removed.
+6. When changing roles, the Membership's joinedAt is preserved.
 
-Đây là các quy tắc của mô hình nghiệp vụ. Chúng không phụ thuộc vào việc quan hệ được lưu bằng @Relationship, @RelationshipProperties hay Cypher thủ công.
+These are rules of the domain model. They do not depend on whether the relationship is stored via @Relationship, @RelationshipProperties, or manual Cypher.
 
-### Value object và relationship model
+### Value objects and relationship model
 
-TeamId và MemberId bảo vệ định dạng định danh:
+TeamId and MemberId protect identifier format:
 
 ~~~java
 public record TeamId(String value) {
@@ -113,7 +113,7 @@ public record MemberId(String value) {
 }
 ~~~
 
-Vai trò:
+Role:
 
 ~~~java
 public enum TeamRole {
@@ -122,7 +122,7 @@ public enum TeamRole {
 }
 ~~~
 
-Membership biểu diễn một quan hệ có dữ liệu riêng:
+Membership represents a relationship with its own data:
 
 ~~~java
 import java.time.Instant;
@@ -142,7 +142,7 @@ public record Membership(
 }
 ~~~
 
-Một test cho value object có thể kiểm tra dữ liệu bắt buộc và equality:
+A test for the value object can verify required fields and equality:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -182,13 +182,13 @@ class MembershipTest {
 }
 ~~~
 
-Test này chạy hoàn toàn trong JVM. Nó kiểm tra ý nghĩa và tính hợp lệ của relationship model; không kiểm tra relationship được lưu với type hoặc direction nào trong Neo4j.
+This test runs completely inside the JVM. It verifies the semantics and validity of the relationship model; it does not check which type or direction is used to store the relationship in Neo4j.
 
-## 4. Đặt bất biến trong aggregate
+## 4. Placing Invariants in the Aggregate
 
-Các quy tắc ảnh hưởng đến nhiều Membership nên được kiểm tra tại Team, thay vì để controller hoặc repository tự quyết định.
+Rules affecting multiple Memberships should be enforced on Team, rather than letting controllers or repositories decide on their own.
 
-Ví dụ aggregate:
+Aggregate example:
 
 ~~~java
 import java.time.Instant;
@@ -342,7 +342,7 @@ public final class Team {
 }
 ~~~
 
-Exception nghiệp vụ:
+Domain exception:
 
 ~~~java
 public class DomainRuleViolation extends RuntimeException {
@@ -353,11 +353,11 @@ public class DomainRuleViolation extends RuntimeException {
 }
 ~~~
 
-Aggregate này dùng Map trong bộ nhớ để tra cứu Membership theo member ID. Đây là cấu trúc của domain model; không có nghĩa database phải lưu graph theo cấu trúc map. SDN adapter có thể ánh xạ collection Membership thành relationship có properties theo thiết kế persistence.
+This aggregate uses an in-memory Map to look up Membership by member ID. That is the structure of the domain model; it does not mean the database must store the graph as a map. The SDN adapter can map the Membership collection into relationships with properties according to the persistence design.
 
-## 5. Kiểm thử các quy tắc của aggregate
+## 5. Testing Aggregate Rules
 
-Unit test nên tập trung vào hành vi quan sát được. Không cần truy cập field private, tạo Spring context hoặc mock Neo4j.
+Unit tests should focus on observable behavior. There is no need to access private fields, create a Spring context, or mock Neo4j.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -493,11 +493,11 @@ class TeamTest {
 }
 ~~~
 
-Các test trên kiểm tra cả kết quả thành công và trạng thái sau khi một quy tắc từ chối thao tác. Khi một hành động thất bại, aggregate phải giữ trạng thái hợp lệ.
+These tests verify both successful outcomes and the state after a rule rejects an operation. When an action fails, the aggregate must remain in a valid state.
 
-### Kiểm thử dữ liệu đầu vào bằng parameterized test
+### Testing input data with parameterized tests
 
-Khi nhiều giá trị phải tuân cùng một quy tắc, dùng ParameterizedTest để tránh lặp test method:
+When multiple values must obey the same rule, use ParameterizedTest to avoid duplicating test methods:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -524,11 +524,11 @@ class TeamNameTest {
 }
 ~~~
 
-Có thể viết thêm test riêng cho null, vì ValueSource không cung cấp giá trị null.
+You can write an additional separate test for null, since ValueSource does not supply null values.
 
-## 6. Kiểm thử application service qua repository port
+## 6. Testing Application Services Through Repository Ports
 
-Domain model thường không tự đọc hoặc ghi database. Application service điều phối use case và phụ thuộc vào một abstraction để lưu aggregate.
+The domain model usually does not read or write to the database itself. The application service orchestrates the use case and depends on an abstraction to persist aggregates.
 
 Repository port:
 
@@ -543,7 +543,7 @@ public interface TeamRepository {
 }
 ~~~
 
-Application service nhận Clock để thời gian có thể kiểm soát trong test:
+The application service accepts a Clock so time can be controlled in tests:
 
 ~~~java
 import java.time.Clock;
@@ -577,7 +577,7 @@ public class TeamApplicationService {
 }
 ~~~
 
-Exception cho trường hợp không tìm thấy nhóm:
+Exception for when a team is not found:
 
 ~~~java
 public class TeamNotFoundException extends RuntimeException {
@@ -588,18 +588,18 @@ public class TeamNotFoundException extends RuntimeException {
 }
 ~~~
 
-Repository port có thể được triển khai bằng Spring Data Neo4j ở persistence adapter. Trong unit test của application service, chỉ cần một mock hoặc fake triển khai interface này.
+The repository port can be implemented with Spring Data Neo4j in the persistence adapter. In unit tests of the application service, you only need a mock or fake implementing this interface.
 
-## 7. Dùng mock để kiểm tra điều phối use case
+## 7. Using Mocks to Verify Use-Case Orchestration
 
-Mock phù hợp khi muốn xác nhận application service gọi dependency đúng cách:
+Mocks are appropriate when you want to verify that the application service calls dependencies correctly:
 
-- Tìm aggregate theo ID.
-- Không lưu nếu aggregate không tồn tại.
-- Không lưu nếu quy tắc domain từ chối thao tác.
-- Lưu aggregate sau khi thay đổi hợp lệ.
+- Look up the aggregate by ID.
+- Do not save if the aggregate does not exist.
+- Do not save if a domain rule rejects the operation.
+- Save the aggregate after a valid change.
 
-Ví dụ dùng JUnit 5, Mockito và AssertJ:
+Example using JUnit 5, Mockito, and AssertJ:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -698,13 +698,13 @@ class TeamApplicationServiceTest {
 }
 ~~~
 
-Mock xác nhận hợp đồng tương tác giữa application service và repository port. Nó không chứng minh repository SDN thực sự ghi đúng node hoặc relationship. Đó là trách nhiệm của test persistence/integration.
+Mocks verify the interaction contract between the application service and the repository port. They do not prove that the SDN repository actually writes the right nodes or relationships. That is the responsibility of persistence/integration tests.
 
-Nếu test chỉ cần xác nhận kết quả nghiệp vụ, không cần kiểm tra mọi lời gọi nội bộ. Hãy ưu tiên kiểm tra trạng thái cuối hoặc kết quả use case; chỉ verify tương tác khi việc gọi hoặc không gọi dependency là một phần quan trọng của hành vi.
+If a test only needs to verify a business outcome, there is no need to assert every internal call. Prefer checking the final state or use-case result; only verify interactions when calling or not calling a dependency is a crucial part of the behavior.
 
-## 8. Khi nào dùng fake repository?
+## 8. When to Use a Fake Repository?
 
-Fake là một implementation đơn giản, chạy trong bộ nhớ và tuân theo contract của repository port. Nó hữu ích khi cần kiểm thử nhiều bước nghiệp vụ mà không muốn cấu hình nhiều stub.
+A fake is a simple, in-memory implementation that obeys the contract of the repository port. It is useful when testing multi-step business workflows without wanting to configure numerous stubs.
 
 ~~~java
 import java.util.HashMap;
@@ -732,7 +732,7 @@ public final class InMemoryTeamRepository implements TeamRepository {
 }
 ~~~
 
-Ví dụ test use case với fake:
+Example testing a use case with a fake:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -777,37 +777,37 @@ void addsMemberToExistingTeamUsingInMemoryRepository() {
 }
 ~~~
 
-Fake này chỉ mô phỏng thao tác lưu và tìm aggregate trong bộ nhớ. Không nên bổ sung Cypher parser, transaction engine hoặc cơ chế giả lập SDN vào fake. Một bản mô phỏng như vậy dễ khác hành vi database thật và tạo cảm giác an toàn sai lệch.
+This fake only simulates saving and finding aggregates in memory. Do not add a Cypher parser, transaction engine, or SDN emulation mechanism to the fake. Such a simulation easily diverges from real database behavior and creates a false sense of security.
 
-## 9. Kiểm thử relationship như một phần của mô hình graph
+## 9. Testing Relationships as Part of the Graph Model
 
-Relationship có thể mang thuộc tính nghiệp vụ, do đó cần test cả hai đầu liên kết và dữ liệu trên quan hệ.
+Relationships can carry business properties, so you need to test both ends of the link and the data on the relationship.
 
-Ví dụ với Membership:
+Example with Membership:
 
-- Có đúng memberId cần liên kết.
-- Vai trò đúng sau khi thêm hoặc thay đổi.
-- joinedAt không bị thay đổi khi chỉ đổi vai trò.
-- Không tạo hai quan hệ Membership cho cùng một member trong cùng Team.
-- Không xóa quan hệ nếu thao tác vi phạm invariant của aggregate.
+- Has the right memberId to link.
+- Role is right after adding or changing.
+- joinedAt does not change when only the role is changed.
+- Does not create two Membership relationships for the same member in the same Team.
+- Does not remove the relationship if the operation violates an aggregate invariant.
 
-Hãy xác định rõ collection có yêu cầu thứ tự hay không. Nếu thứ tự không phải quy tắc nghiệp vụ, đừng viết test phụ thuộc vào thứ tự duyệt Map, Set hoặc kết quả query.
+Specify clearly whether a collection requires ordering. If ordering is not a business rule, do not write tests that depend on the iteration order of a Map, Set, or query result.
 
-Nếu relationship có direction, type hoặc cardinality cần được SDN ánh xạ chính xác, unit test domain chỉ xác nhận ý nghĩa nghiệp vụ. Ví dụ, test Membership không thể chứng minh SDN đã lưu relationship theo hướng Team-[:HAS_MEMBER]->Member. Cần integration test cho mapping đó.
+If a relationship has a direction, type, or cardinality that SDN must map accurately, domain unit tests only confirm the business semantics. For example, testing Membership cannot prove SDN stored the relationship in the direction `Team-[:HAS_MEMBER]->Member`. You need an integration test for that mapping.
 
-## 10. Kiểm soát thời gian, UUID và dependency không xác định
+## 10. Controlling Time, UUIDs, and Non-Deterministic Dependencies
 
-Test thường không ổn định khi business code trực tiếp gọi:
+Tests often become flaky when business code directly calls:
 
 - Instant.now().
 - LocalDateTime.now().
 - UUID.randomUUID().
-- Random number generator.
-- Dịch vụ bên ngoài hoặc biến môi trường.
+- Random number generators.
+- External services or environment variables.
 
-Hãy đưa các nguồn biến động thành dependency có thể thay thế.
+Extract sources of variability into replaceable dependencies.
 
-Với thời gian, dùng Clock:
+For time, use Clock:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -816,7 +816,7 @@ Clock fixedClock = Clock.fixed(
 );
 ~~~
 
-Với định danh, có thể định nghĩa port:
+For identifiers, you can define a port:
 
 ~~~java
 public interface IdGenerator {
@@ -824,30 +824,30 @@ public interface IdGenerator {
 }
 ~~~
 
-Trong test, cung cấp implementation trả một ID cố định. Nhờ vậy, test không cần đoán giá trị ngẫu nhiên và có thể kiểm tra chính xác kết quả.
+In tests, supply an implementation that returns a fixed ID. That way, tests do not have to guess random values and can assert exact results.
 
-Đừng dùng Thread.sleep() để chờ thời gian thay đổi trong test. Hãy điều khiển clock và truyền giá trị thời gian xác định.
+Do not use `Thread.sleep()` to wait for time to pass in tests. Control the clock and pass deterministic timestamps instead.
 
-## 11. Những gì unit test không thể chứng minh
+## 11. What Unit Tests Cannot Prove
 
-Không có Neo4j nghĩa là test không chạy Neo4j query engine hoặc SDN mapping infrastructure. Vì vậy, không thể dùng unit test để kết luận các hành vi sau hoạt động đúng:
+Running without Neo4j means tests do not run the Neo4j query engine or SDN mapping infrastructure. Therefore, you cannot use unit tests to conclude that the following behaviors work properly:
 
-| Điều cần xác minh | Vì sao unit test chưa đủ |
+| What to Verify | Why Unit Tests Are Not Enough |
 |---|---|
-| @Node ánh xạ đúng label | Cần kiểm tra mapping của SDN |
-| @Relationship có đúng type và direction | Cần đọc graph sau khi ghi |
-| @RelationshipProperties lưu đúng property | Cần kiểm tra record thực tế trong Neo4j |
-| Repository query trả kết quả đúng | Cần thực thi Cypher |
-| MERGE có xử lý đúng dữ liệu trùng | Cần chạy query trên database |
-| Transaction rollback đúng | Cần quan sát trạng thái sau transaction |
-| Index/constraint được tạo và áp dụng | Cần kiểm tra schema database |
-| Locking hoặc optimistic version hoạt động | Cần test với các transaction cạnh tranh |
+| @Node maps the right label | Requires verifying SDN mapping |
+| @Relationship has the right type and direction | Requires reading the graph after writing |
+| @RelationshipProperties saves the right properties | Requires inspecting actual records in Neo4j |
+| Repository query returns the right results | Requires executing Cypher |
+| MERGE handles duplicate data properly | Requires running queries on the database |
+| Transaction rolls back properly | Requires observing state after the transaction |
+| Indexes/constraints are created and enforced | Requires checking database schema |
+| Locking or optimistic versioning works | Requires testing with concurrent transactions |
 
-Không nên thêm @DataNeo4jTest vào unit test chỉ để có thể inject repository. Test slice này nhằm kiểm thử phần tích hợp SDN và cần cấu hình kết nối Neo4j phù hợp. Tài liệu SDN cũng nêu rõ @DataNeo4jTest cung cấp transaction manager, client, template và repository infrastructure nhưng không tự cung cấp database hoặc connection setting. Có thể dùng Testcontainers hoặc Neo4j Test Harness cho loại test đó.
+Do not add `@DataNeo4jTest` to a unit test just to be able to inject a repository. That test slice is meant for testing SDN integration and requires appropriate Neo4j connection configuration. SDN documentation also notes that `@DataNeo4jTest` provides the transaction manager, client, template, and repository infrastructure, but does not supply a database or connection settings by itself. You can use Testcontainers or the Neo4j Test Harness for those tests.
 
-## 12. Cấu trúc thư mục test gợi ý
+## 12. Suggested Test Directory Structure
 
-Tổ chức test theo lớp nghiệp vụ giúp người đọc hiểu test đang bảo vệ điều gì:
+Organizing tests by application layer helps readers understand what each test protects:
 
 ~~~text
 src
@@ -875,13 +875,13 @@ src
                     └── TeamRepositoryIntegrationTest.java
 ~~~
 
-domain và application test chạy nhanh, không cần Neo4j. persistence/neo4j dành cho các test cần kiểm tra adapter, mapping hoặc query thật.
+`domain` and `application` tests run fast without Neo4j. `persistence/neo4j` is for tests that need to verify real adapters, mappings, or queries.
 
-Tên thư mục chỉ là gợi ý; hãy giữ cách tổ chức phù hợp với cấu trúc module hiện tại.
+Directory names are just suggestions; keep the organization aligned with the current module's structure.
 
-## 13. Dependency kiểm thử
+## 13. Testing Dependencies
 
-Nếu dùng Spring Boot, dependency test phổ biến là:
+If using Spring Boot, the standard test dependency is:
 
 ~~~gradle
 dependencies {
@@ -889,9 +889,9 @@ dependencies {
 }
 ~~~
 
-Starter này cung cấp các công cụ kiểm thử thường dùng như JUnit Jupiter, Mockito và AssertJ theo dependency management của Spring Boot.
+This starter provides commonly used testing tools such as JUnit Jupiter, Mockito, and AssertJ under Spring Boot's dependency management.
 
-Nếu không dùng Spring Boot, có thể khai báo riêng JUnit Jupiter, Mockito và AssertJ:
+If not using Spring Boot, you can declare JUnit Jupiter, Mockito, and AssertJ individually:
 
 ~~~gradle
 dependencies {
@@ -901,63 +901,63 @@ dependencies {
 }
 ~~~
 
-JUnit parameterized test cần module junit-jupiter-params; khi dùng Spring Boot starter test hoặc dependency aggregate phù hợp, hãy kiểm tra dependency tree để bảo đảm module này có mặt.
+JUnit parameterized tests require the `junit-jupiter-params` module; when using the Spring Boot test starter or an aggregate dependency, check the dependency tree to ensure this module is present.
 
-Không cần thêm Neo4j Driver, Testcontainers hoặc SDN test slice chỉ để chạy các unit test thuần Java ở bài này.
+There is no need to add Neo4j Driver, Testcontainers, or the SDN test slice just to run the pure Java unit tests in this lesson.
 
-## 14. Checklist thiết kế unit test nghiệp vụ
+## 14. Domain Unit Test Design Checklist
 
-Trước khi hoàn tất một nhóm test, hãy tự kiểm tra:
+Before wrapping up a group of tests, verify:
 
-- Mỗi test thể hiện một quy tắc hoặc một hành vi có ý nghĩa.
-- Có test cho đường thành công và đường bị từ chối.
-- Sau lỗi, trạng thái aggregate vẫn hợp lệ.
-- Relationship properties được kiểm tra cùng với liên kết.
-- Test không phụ thuộc thứ tự collection nếu nghiệp vụ không yêu cầu.
-- Thời gian và định danh được kiểm soát.
-- Mock chỉ kiểm tra tương tác cần thiết.
-- Fake không cố mô phỏng Neo4j hoặc Cypher.
-- Không khởi động Spring context khi test chỉ cần Java object.
-- Các hành vi mapping, query và transaction được dành cho integration test.
+- Each test expresses a meaningful rule or behavior.
+- Both success and rejection paths are tested.
+- After an error, the aggregate state remains valid.
+- Relationship properties are verified along with the link.
+- Tests do not depend on collection ordering unless required by the business logic.
+- Time and identifiers are controlled.
+- Mocks only verify necessary interactions.
+- Fakes do not attempt to emulate Neo4j or Cypher.
+- Do not start a Spring context when a test only needs Java objects.
+- Mapping, query, and transaction behaviors are reserved for integration tests.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-Mở rộng mô hình Team với quy tắc: một Team có thể có nhiều Member, nhưng chỉ Owner được đổi vai trò; Team không thể mất Owner cuối cùng.
+Extend the Team model with the rule: a Team can have multiple Members, but only an Owner may change roles; a Team cannot lose its last Owner.
 
-Thực hiện:
+Tasks:
 
-1. Viết value object TeamId và MemberId.
-2. Viết Membership có memberId, role và joinedAt.
-3. Tạo aggregate Team với ít nhất một owner.
-4. Viết test tạo Team với tên hợp lệ và từ chối tên rỗng.
-5. Viết test thêm thành viên và từ chối member trùng lặp.
-6. Viết test thành viên thường không thể quản lý membership.
-7. Viết test không thể xóa hoặc hạ vai trò owner cuối cùng.
-8. Viết test đổi vai trò nhưng giữ nguyên joinedAt.
-9. Viết TeamRepository port và TeamApplicationService.
-10. Dùng Clock.fixed để test thời điểm thêm thành viên.
-11. Viết test service bằng Mockito hoặc InMemoryTeamRepository.
-12. Liệt kê các quy tắc cần integration test khi Team và Membership được ánh xạ sang Neo4j.
+1. Implement the TeamId and MemberId value objects.
+2. Implement Membership with memberId, role, and joinedAt.
+3. Create the Team aggregate with at least one owner.
+4. Write tests creating a Team with a valid name and rejecting blank names.
+5. Write tests adding a member and rejecting duplicate members.
+6. Write tests confirming regular members cannot manage membership.
+7. Write tests confirming the last owner cannot be removed or demoted.
+8. Write tests changing a role while preserving joinedAt.
+9. Write the TeamRepository port and TeamApplicationService.
+10. Use `Clock.fixed` to test the timestamp when adding a member.
+11. Write service tests using Mockito or InMemoryTeamRepository.
+12. List the rules that will require integration tests when Team and Membership are mapped to Neo4j.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao có thể test quy tắc domain mà không cần Neo4j?
-- Một relationship có thuộc tính nên được kiểm thử như thế nào?
-- Khi nào nên dùng mock và khi nào nên dùng fake?
-- Vì sao fake repository không nên mô phỏng Cypher?
-- Clock.fixed giúp test ổn định ra sao?
-- Unit test có chứng minh được relationship direction không?
-- Khi nào cần DataNeo4jTest hoặc Testcontainers?
-- Vì sao test trạng thái sau một thao tác thất bại quan trọng?
-- Vì sao không nên kiểm tra private field trực tiếp?
+- Why can domain rules be tested without Neo4j?
+- How should a relationship with properties be tested?
+- When should you use a mock and when should you use a fake?
+- Why should a fake repository not simulate Cypher?
+- How does `Clock.fixed` keep tests deterministic?
+- Can unit tests prove relationship direction?
+- When are DataNeo4jTest or Testcontainers needed?
+- Why is testing the state after a failed operation important?
+- Why should you avoid inspecting private fields directly?
 
-## Kết luận
+## Conclusion
 
-Mô hình nghiệp vụ của ứng dụng Spring Data Neo4j vẫn là các object Java có thể kiểm thử độc lập. Value object, aggregate và relationship có thuộc tính có thể được kiểm tra bằng JUnit mà không cần khởi động Neo4j. Application service cũng có thể được kiểm thử bằng repository port với mock hoặc fake, đồng thời dùng Clock và ID generator để loại bỏ nguồn biến động.
+The domain model of a Spring Data Neo4j application still consists of Java objects that can be tested independently. Value objects, aggregates, and relationships with properties can be verified with JUnit without starting Neo4j. Application services can also be tested via repository ports using mocks or fakes, while using Clock and ID generators to eliminate sources of variability.
 
-Hãy dùng unit test để bảo vệ quy tắc nghiệp vụ và integration test để xác minh SDN mapping, Cypher, repository cùng transaction. Giữ hai phạm vi rõ ràng giúp test chạy nhanh, dễ hiểu và cho biết chính xác lỗi nằm ở mô hình nghiệp vụ hay ở tầng persistence.
+Use unit tests to protect business rules and integration tests to verify SDN mapping, Cypher, repositories, and transactions. Keeping both scopes distinct keeps tests fast, easy to understand, and immediately tells you whether a failure lies in the domain model or in the persistence layer.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j: Testing with Spring Boot and DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)
 - [Spring Boot: Testing Spring Boot applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)

@@ -1,26 +1,26 @@
-# Khả năng phục hồi sau failover và giới hạn của yêu cầu độ bền trong Couchbase
+# Post-Failover Recoverability and Limits of Durability Requirements in Couchbase
 
-> **Chương:** Độ bền ghi  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; phối hợp bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+> **Chapter:** Write Durability  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++; coordinating buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả **failover** từ góc nhìn active vBucket, replica, Data node và routing của Couchbase Java SDK.
-2. Phân biệt **hard failover**, **graceful failover**, **automatic failover**, **recovery** và **rebalance**.
-3. Giải thích vì sao mutation đã được xác nhận ở `MAJORITY` hoặc persistence level có cơ sở sống sót sau **một số sự cố**, nhưng không có bảo đảm tuyệt đối trong mọi chuỗi lỗi.
-4. Phân biệt SyncWrite đang **prepare/pending**, mutation đã **commit**, response đã tới client và trạng thái được promote/rollback khi active owner đổi.
-5. Tính majority với bucket 0/1/2 replica; biết rằng Sync Writes trên bucket 3 replicas **không được hỗ trợ** theo tài liệu Couchbase Server hiện hành.
-6. Phân tích rủi ro mất mutation mới commit khi **nhiều Data nodes cùng giữ majority bị failover** trước khi bản thứ ba bắt kịp.
-7. Hiểu `maxCount`, `failoverPreserveDurabilityMajority` và `durabilityImpossibleFallback` trong các triển khai có hỗ trợ.
-8. Thiết kế retry/idempotency, xử lý ambiguous outcome, CAS và business reconciliation cho Spring Data Couchbase.
-9. Chọn metrics, failure tests và runbook recovery theo RPO, RTO, SLO rõ ràng.
-10. Phân biệt HA/durability trong cluster với backup/restore và DR sau mất site/region.
+1. Describe **failover** from the perspectives of active vBuckets, replicas, Data nodes, and Couchbase Java SDK routing.
+2. Distinguish **hard failover**, **graceful failover**, **automatic failover**, **recovery**, and **rebalance**.
+3. Explain why a mutation acknowledged at `MAJORITY` or a persistence level has a basis to survive **certain failures**, yet carries no absolute guarantee across every fault sequence.
+4. Distinguish SyncWrites in **prepare/pending**, **committed** mutations, responses reaching the client, and states promoted/rolled back when active ownership changes.
+5. Calculate majority for 0/1/2-replica buckets; know that Sync Writes on 3-replica buckets **are not supported** per current Couchbase Server documentation.
+6. Analyze the risk of losing newly committed mutations when **multiple Data nodes holding the majority are failed over** before the third copy catches up.
+7. Understand `maxCount`, `failoverPreserveDurabilityMajority`, and `durabilityImpossibleFallback` in supported deployments.
+8. Design retries/idempotency, ambiguous outcome handling, CAS, and business reconciliation for Spring Data Couchbase.
+9. Choose metrics, failure tests, and recovery runbooks against explicit RPO, RTO, and SLOs.
+10. Distinguish intra-cluster HA/durability from backups/restores and DR after site/region loss.
 
-## 2. Tình huống: API đã báo thành công, active node bất ngờ lỗi
+## 2. Scenario: API Returned Success, Active Node Fails Unexpectedly
 
-Một hệ thống Spring Boot nhận đơn hàng tại:
+A Spring Boot system receives orders at:
 
 ~~~text
 Bucket: commerce
@@ -40,7 +40,7 @@ Key: tenant::42::checkout::checkout-abc
 }
 ~~~
 
-Ứng dụng gọi:
+The application calls:
 
 ~~~java
 orders.insert(
@@ -50,21 +50,21 @@ orders.insert(
 );
 ~~~
 
-SDK nhận success. Vài giây sau, Data node đang giữ **active vBucket** của document bị lỗi. Ta cần biết:
+The SDK receives success. Seconds later, the Data node holding the document's **active vBucket** fails. We need to know:
 
-- Mutation đã được xác nhận trên **những bản dữ liệu nào**?
-- Node nào chứa replica hợp lệ để promote thành active?
-- Có ai tiếp tục failover những node khác đang giữ mutation mới?
-- Có đủ majority cho **những mutation tiếp theo** không?
-- Các mutation in-flight có kết quả xác định hay ambiguous?
-- Sau failover, cluster đã được rebalance và khôi phục số replica mong muốn chưa?
-- Nếu mất toàn cluster, backup/DR đáp ứng RPO/RTO như thế nào?
+- On **which data copies** was the mutation acknowledged?
+- Which node holds an eligible replica to promote to active?
+- Could subsequent failovers remove other nodes holding the new mutation?
+- Is there enough majority for **subsequent mutations**?
+- Do in-flight mutations have deterministic or ambiguous outcomes?
+- After failover, has the cluster rebalanced and restored the desired replica count?
+- If the entire cluster is lost, how do backups/DR meet RPO/RTO?
 
-Đó là phạm vi bài học: **bảo vệ mutation đã xác nhận trong một failure scenario xác định**, không hứa “không bao giờ mất dữ liệu”.
+That is the lesson's scope: **protecting acknowledged mutations within a defined failure scenario**, never promising "never lose data."
 
-## 3. Vị trí thực của dữ liệu: active và replica vBucket
+## 3. Actual Data Placement: Active and Replica vBuckets
 
-Couchbase phân phối document ID vào **vBucket**. Mỗi vBucket có một bản **active** và có thể có nhiều **replica** trên các Data node khác nhau.
+Couchbase distributes document IDs into **vBuckets**. Each vBucket has one **active** copy and may have multiple **replicas** across different Data nodes.
 
 ~~~mermaid
 flowchart LR
@@ -74,56 +74,56 @@ flowchart LR
     B["Node B<br/>Replica V42"]
     C["Node C<br/>Replica V42"]
     App --> Router
-    Router -->|"Ghi KV theo ID"| A
+    Router -->|"KV write by ID"| A
     A -->|"Replication"| B
     A -->|"Replication"| C
 ~~~
 
-Các vBucket khác có thể đặt active ở B hoặc C. Vì thế:
+Other vBuckets may have their actives on B or C. Therefore:
 
-- Couchbase không có một master node duy nhất cho toàn cluster.
-- Data Service xử lý KV; Query/Index nodes **không** tính vào majority Data replicas.
-- Cấu hình nhiều Data nodes không có nghĩa mỗi document được sao chép lên toàn bộ.
-- Một replica bị missing/lagging hoặc node chưa rebalance làm actual placement khác cấu hình.
-- SDK cập nhật cluster map sau failover để định tuyến sang active owner mới.
+- Couchbase has no single cluster-wide master node.
+- The Data Service handles KV; Query/Index nodes do **not** count toward Data replica majority.
+- Configuring many Data nodes does not mean each document is copied to all of them.
+- Missing/lagging replicas or unrebalanced nodes cause actual placement to differ from configuration.
+- The SDK updates its cluster map after failover to route to the new active owner.
 
-### 3.1. Replica count và actual placement
+### 3.1. Replica count and actual placement
 
-Một bucket đặt `replicaNumber=2` mong muốn một active và hai replicas cho mỗi vBucket. Nếu thiếu Data nodes, replica chưa được đặt hoặc cluster đang rebalance, số bản thực tế có thể không như mong muốn.
+A bucket set to `replicaNumber=2` desires one active and two replicas per vBucket. If Data nodes are lacking, replicas are unplaced, or the cluster is rebalancing, actual copy counts may differ from desired counts.
 
-Không suy từ dòng “Replicas: 2” trong UI rằng một mutation hiện có ba copies. Cần kiểm tra **vBucket distribution, replica health và server groups**.
+Do not infer from "Replicas: 2" in the UI that a mutation currently has three copies. Inspect **vBucket distribution, replica health, and server groups**.
 
 ### 3.2. Failure domains
 
-Ba Data nodes cùng nằm trong một rack/nguồn điện không bảo vệ tốt trước mất rack. Các bản cần được bố trí theo failure domains độc lập ở mức topology cho phép. **Server Groups** hỗ trợ nhận biết nhóm đặt node, nhưng không thay thế DR site hoặc backup.
+Three Data nodes inside the same rack/power feed do not protect well against rack loss. Copies should be placed across independent failure domains to the extent topology allows. **Server Groups** provide node-placement awareness, yet do not replace a DR site or backups.
 
-## 4. Failover, recovery và rebalance khác nhau thế nào?
+## 4. How Do Failover, Recovery, and Rebalance Differ?
 
-| Khái niệm | Mục đích | Điều cần chú ý |
+| Concept | Purpose | What to watch out for |
 |---|---|---|
-| **Node restart** | Node tạm dừng/khởi động lại | Mất kết nối, ảnh hưởng replica, có thể giữ disk |
-| **Hard failover** | Loại node lỗi khỏi membership đang phục vụ | Promote replica, pending mutations, khả năng thiếu redundancy |
-| **Graceful failover** | Chuyển vai trò/dữ liệu có kiểm soát khi node còn phục vụ | Có thể ít gián đoạn hơn, vẫn cần theo dõi các mutation đang chạy |
-| **Automatic failover** | Cluster tự quyết định failover theo policy | Thời gian phát hiện lỗi, `maxCount`, bảo vệ majority |
-| **Recovery** | Đưa node đã failover trở lại theo cách server hỗ trợ | Dữ liệu cũ trên node không tự trở thành nguồn có thẩm quyền |
-| **Rebalance** | Phân phối lại active/replica vBuckets | Data movement, change of owner, I/O và network load |
-| **Backup/restore** | Khôi phục dữ liệu từ restore point độc lập | RPO/RTO khác với intra-cluster failover |
+| **Node restart** | Node pauses/restarts temporarily | Drops connections, affects replicas, may retain disk |
+| **Hard failover** | Removes failed node from serving membership | Promotes replicas, impacts pending mutations, leaves reduced redundancy |
+| **Graceful failover** | Controlled handoff of roles/data while node still serves | Less disruptive, yet still monitor in-flight mutations |
+| **Automatic failover** | Cluster automatically triggers failover per policy | Failure detection delay, `maxCount`, majority preservation |
+| **Recovery** | Brings a failed-over node back per server-supported mode | Stale data on that node does not become authoritative automatically |
+| **Rebalance** | Redistributes active/replica vBuckets | Data movement, ownership changes, I/O and network load |
+| **Backup/restore** | Restores data from an independent restore point | Different RPO/RTO from intra-cluster failover |
 
-### 4.1. Hard failover không phải backup
+### 4.1. Hard failover is not a backup
 
-Hard failover giúp cluster dùng replica để tiếp tục phục vụ khi node không hoạt động; nó không cung cấp bản lịch sử trước xóa nhầm hoặc mất toàn site.
+Hard failover helps the cluster use replicas to keep serving when a node goes down; it does not provide historical snapshots against accidental deletion or full-site loss.
 
-### 4.2. Graceful failover không miễn rủi ro network
+### 4.2. Graceful failover is not immune to network risk
 
-Graceful failover chuyển giao có kiểm soát khi node còn đủ điều kiện tham gia. Dù vậy, request in-flight có thể chịu routing changes, timeout, hoặc response loss. Không loại bỏ idempotency chỉ vì bảo trì có kế hoạch.
+Graceful failover hands over cleanly while the node remains healthy enough to participate. Even so, in-flight requests can experience routing shifts, timeouts, or dropped responses. Do not omit idempotency simply because maintenance is planned.
 
-### 4.3. Failover xong chưa phải khôi phục đầy đủ
+### 4.3. Completing failover is not full recovery
 
-Sau khi replica được promote thành active, cluster có thể phục vụ trở lại nhưng **đang thiếu một bản replica dự phòng**. Cần recovery/bổ sung node và rebalance để quay về độ chịu lỗi mục tiêu.
+Once a replica is promoted to active, the cluster may resume serving, yet **it is missing a redundant replica copy**. Recovery/adding nodes and rebalance are needed to return to the target fault tolerance.
 
-## 5. Sync Writes: prepare, commit, response và failure window
+## 5. Sync Writes: Prepare, Commit, Response, and Failure Windows
 
-Một mutation sử dụng synchronous durability có thể đi qua các mốc logic:
+A mutation using synchronous durability can pass through logical milestones:
 
 ~~~mermaid
 sequenceDiagram
@@ -132,298 +132,298 @@ sequenceDiagram
     participant B as Replica V42
     Client->>A: INSERT + DurabilityLevel.MAJORITY
     A->>A: Pending/prepare
-    A->>B: Replicate prepare / tiến độ
-    B-->>A: Xác nhận
-    Note over A,B: Đạt điều kiện durability
+    A->>B: Replicate prepare / progress
+    B-->>A: Acknowledge
+    Note over A,B: Durability conditions met
     A->>A: Commit
     A-->>Client: MutationResult success
 ~~~
 
-Sơ đồ chỉ mô tả **quan hệ điều kiện**, không phải thứ tự packet bất biến trong mọi version. Replication, persistence và các bước commit/cleanup có thể diễn ra đồng thời.
+The diagram shows **logical dependencies**, not an immutable packet order across all versions. Replication, persistence, and commit/cleanup steps can proceed concurrently.
 
-### 5.1. Prepare/pending chưa phải ghi đã commit
+### 5.1. Prepare/pending is not a committed write
 
-Khi SyncWrite còn pending, một người đọc có thể thấy **giá trị cũ đã commit**; mutation khác cùng key có thể gặp `SYNC_WRITE_IN_PROGRESS`. Failover hoặc timeout có thể dẫn đến commit/abort/recovery theo protocol.
+While a SyncWrite remains pending, a reader can see the **previous committed value**; another mutation on the same key can hit `SYNC_WRITE_IN_PROGRESS`. Failover or timeout can lead to commit/abort/recovery per protocol.
 
-Không nên trả “đã tạo đơn” dựa trên việc nhận thông tin request đã được active tiếp nhận mà chưa có success theo mức yêu cầu.
+Do not return "order created" just because active received the request without success at the required level.
 
-### 5.2. Commit và client response là hai mốc khác nhau
+### 5.2. Commit and client response are two different milestones
 
-Server có thể commit, nhưng response mất do failover/network. SDK báo ambiguous, dù document đã tồn tại.
+The server can commit, yet the response is lost due to failover/network. The SDK reports ambiguous even though the document exists.
 
-Ngược lại, khi SDK nhận success với level hiệu lực và không có chính sách làm yếu mức bảo đảm, application có cơ sở theo **contract của durability level**; không suy ra an toàn trước mọi sự cố tương lai.
+Conversely, when the SDK receives success at the effective level without guarantee-weakening policies, the application has grounds under the **durability level contract**—without inferring safety against every future outage.
 
-### 5.3. Sáu vị trí có thể gặp failover
+### 5.3. Six points where failover can strike
 
 ~~~text
-A. Client chưa gửi mutation.
-B. Request đã tới active nhưng chưa prepare.
-C. SyncWrite pending, đang đợi replica/disk.
-D. Mutation đủ điều kiện và đã commit.
-E. Response đã phát, client chưa nhận.
-F. Client nhận success, HTTP đã trả.
+A. Client has not sent the mutation yet.
+B. Request reached active, not prepared yet.
+C. SyncWrite pending, waiting on replica/disk.
+D. Mutation met conditions and committed.
+E. Response emitted, client has not received it yet.
+F. Client received success, HTTP returned.
 ~~~
 
-Ở C, có thể abort hoặc outcome bất định. Ở D/E, response loss có thể khiến client không biết server đã commit. Ở F, vẫn cần phân tích **những copies giữ mutation** và các node failover tiếp theo.
+At C, an abort or uncertain outcome can occur. At D/E, response loss can leave the client unaware the server committed. At F, you must still analyze **which copies hold the mutation** and subsequent node failovers.
 
-## 6. Majority với 0/1/2 replicas, giới hạn với 3
+## 6. Majority with 0/1/2 Replicas, Limit at 3
 
-Theo tài liệu Couchbase Server hiện hành, **Sync Writes hỗ trợ bucket cấu hình tối đa hai replica**. Một bucket có thể hỗ trợ ba replicas trong replication thông thường nhưng không được suy ra Sync Writes cũng áp dụng.
+Per current Couchbase Server documentation, **Sync Writes support buckets configured with at most two replicas**. A bucket can configure three replicas for standard replication, yet you must not assume Sync Writes apply there.
 
-| Replica cấu hình | Copies dự kiến | Majority cần | Giới hạn |
+| Configured replicas | Expected copies | Majority needed | Limit |
 |---|---:|---:|---|
-| **0** | 1 active | **1** | Không có replica cho failover nếu mất node duy nhất |
-| **1** | 1 active + 1 replica | **2** | Majority cần đủ hai bản trong điều kiện bình thường |
-| **2** | 1 active + 2 replicas | **2** | Hai bản đủ majority; bản thứ ba có thể chưa bắt kịp |
-| **3** | 1 active + 3 replicas | Không áp dụng | **Sync Writes không hỗ trợ** theo docs Server hiện hành |
+| **0** | 1 active | **1** | No replica for failover if the sole node is lost |
+| **1** | 1 active + 1 replica | **2** | Majority requires both copies under normal conditions |
+| **2** | 1 active + 2 replicas | **2** | Two copies satisfy majority; third copy may still lag |
+| **3** | 1 active + 3 replicas | Not applicable | **Sync Writes not supported** per current Server docs |
 
-### 6.1. Majority 1/1 không bảo vệ mất Data node
+### 6.1. 1/1 majority does not protect against Data node loss
 
-Với `replicaNumber=0`, `MAJORITY` có thể đạt majority 1/1. Nhưng node duy nhất mất hoàn toàn thì không có bản sao để promote. Không dùng kết quả này để cam kết sống sót sau một node failure.
+With `replicaNumber=0`, `MAJORITY` can reach 1/1. Yet if the sole node is completely lost, there is no replica to promote. Never use that result to promise surviving a node failure.
 
-### 6.2. Một replica: majority 2/2
+### 6.2. One replica: 2/2 majority
 
 ~~~text
 A active + B replica
-Cần 2/2.
+Needs 2/2.
 
-A/B khỏe: có thể hoàn tất.
-B offline: A còn nhưng thiếu quorum.
-A lỗi: cần phục vụ từ replica phù hợp sau failover.
+A/B healthy: can complete.
+B offline: A remains, but lacks quorum.
+A fails: must serve from eligible replica after failover.
 ~~~
 
-Một số KV read hoặc ghi không đòi sync durability có thể còn hoạt động, trong khi một mutation `MAJORITY` không thể hoàn tất đúng contract.
+Certain KV reads or writes not requiring sync durability may continue working, whereas a `MAJORITY` mutation cannot complete per contract.
 
-### 6.3. Hai replicas: majority 2/3
+### 6.3. Two replicas: 2/3 majority
 
 ~~~text
-A active, B và C replicas.
-Cần 2/3.
+A active, B and C replicas.
+Needs 2/3.
 
-Mutation M ở A+B: đạt majority dù C còn trễ.
-Mutation M ở A+C: đạt majority dù B còn trễ.
-Chỉ A có M: chưa đủ majority.
+Mutation M on A+B: reaches majority even if C lags.
+Mutation M on A+C: reaches majority even if B lags.
+Only A has M: not enough for majority.
 ~~~
 
-Thêm replica có thể cải thiện khả năng đạt quorum khi một bản không khả dụng; không có nghĩa chịu được **bất kỳ hai** node failures.
+Adding a replica can improve the ability to reach quorum when one copy is unavailable; it does not mean surviving **any two** node failures.
 
-## 7. Sau một active failover: điều gì có thể được bảo vệ?
+## 7. After One Active Failover: What Can Be Protected?
 
-Giả sử mutation M đã commit với `MAJORITY`:
+Suppose mutation M committed with `MAJORITY`:
 
 ~~~text
 V42:
-  A (active): có M
-  B (replica): có M
-  C (replica): chưa nhận M
+  A (active): has M
+  B (replica): has M
+  C (replica): has not received M yet
 
-SDK đã báo success.
+SDK reported success.
 ~~~
 
-Nếu **chỉ A** lỗi, bản B còn mutation có cơ sở để phục vụ dữ liệu sau failover khi cluster recovery protocol, promotion và membership cho phép.
+If **only A** fails, copy B holding the mutation has a basis to serve data after failover when cluster recovery protocols, promotion, and membership permit.
 
 ~~~mermaid
 flowchart LR
-    A["A active<br/>có M"]
-    B["B replica<br/>có M"]
-    C["C replica<br/>chưa có M"]
-    Loss["A lỗi"]
-    New["Active mới theo recovery protocol"]
+    A["A active<br/>has M"]
+    B["B replica<br/>has M"]
+    C["C replica<br/>lacks M"]
+    Loss["A fails"]
+    New["New active per recovery protocol"]
     A --> Loss --> New
-    B -->|"Bản đã nhận M"| New
-    C -.->|"Cần catch-up nếu trễ"| New
+    B -->|"Copy received M"| New
+    C -.->|"C needs catch-up if lagging"| New
 ~~~
 
-**Không tự lập trình chọn replica mới nhất**; server quyết định owner/trạng thái sau failover theo metadata và giao thức hỗ trợ.
+**Never write custom logic to pick the newest replica**; the server determines ownership/state after failover per supported metadata and protocols.
 
-### 7.1. Availability có thể gián đoạn dù dữ liệu còn
+### 7.1. Availability can dip even when data survives
 
-SDK có thể mất thời gian cập nhật cluster map, tìm active mới và retry phù hợp. Một HTTP 503/timeout ngay trong lúc failover **không chứng minh** mutation đã được ack trước đó biến mất.
+The SDK may take time updating its cluster map, locating the new active, and retrying appropriately. An HTTP 503/timeout during failover **does not prove** a previously acked mutation disappeared.
 
-### 7.2. Sau promotion cần khôi phục redundancy
+### 7.2. Redundancy must be restored after promotion
 
-Nếu B trở thành active, số replica dự phòng có thể giảm. Những writes tiếp theo cần được đánh giá theo actual topology và minimum durability; phục vụ được một request đọc không có nghĩa cluster đã trở lại mức HA như T0.
+If B becomes active, redundant replica count may have dropped. Subsequent writes must be evaluated against actual topology and minimum durability; serving a read does not mean the cluster has returned to its T0 HA posture.
 
-## 8. Giới hạn quan trọng: mất những node chứa toàn bộ majority
+## 8. Critical Limit: Losing the Nodes Holding the Entire Majority
 
-Giả sử bucket có hai replicas:
+Suppose a bucket has two replicas:
 
 ~~~text
-A active: có mutation M
-B replica: có mutation M
-C replica: chưa nhận M
+A active: has mutation M
+B replica: has mutation M
+C replica: has not received M yet
 
-Client đã được báo MAJORITY success nhờ A+B.
+Client received MAJORITY success thanks to A+B.
 ~~~
 
-Nếu **cả A và B** bị failover trước khi C nhận mutation, C có thể không có M. Trong trường hợp chỉ C còn phục vụ, mutation đã được báo success trước đó **có thể bị mất**.
+If **both A and B** are failed over before C receives the mutation, C may lack M. If only C remains serving, the mutation previously reported as successful **can be lost**.
 
-Đây là giới hạn then chốt:
+This is a pivotal limit:
 
-- `MAJORITY` yêu cầu **2/3**, không yêu cầu **3/3**.
-- `PERSIST_TO_MAJORITY` yêu cầu persist trên majority, **không bắt bản thứ ba đã persist**.
-- “Có hai replica” không nghĩa “chịu mất bất kỳ hai Data nodes”.
-- Failover nhiều lần có thể khác hẳn một lần failover đơn.
-- Một số cấu hình auto-failover được thiết kế nhằm tránh loại bỏ quá nhiều bản giữ durable writes.
+- `MAJORITY` requires **2/3**, not **3/3**.
+- `PERSIST_TO_MAJORITY` requires persistence on a majority, **not forcing the third copy to have persisted**.
+- "Having two replicas" does not mean "surviving any two Data node losses."
+- Multiple failovers can behave completely differently from a single failover.
+- Certain auto-failover settings are designed to avoid removing too many copies holding durable writes.
 
-### 8.1. Tại sao retry không hồi sinh được dữ liệu đã mất?
+### 8.1. Why can't retries resurrect lost data?
 
-Nếu các copies có M đều bị loại hoặc mất vĩnh viễn, client không thể chỉ retry và phục hồi **đầy đủ lịch sử, CAS, business side effects**. Cần chính sách bảo vệ majority, backup/DR, audit log và business reconciliation.
+If all copies holding M were removed or permanently lost, the client cannot simply retry and recover **full history, CAS, and business side effects**. You need majority-preservation policies, backups/DR, audit logs, and business reconciliation.
 
-### 8.2. RPO phải được viết bằng failure scenario
+### 8.2. RPO must be stated with failure scenarios
 
-“RPO=0 với một Data node loss” khác “RPO=0 khi mất hai Data nodes hoặc toàn AZ”. Độ an toàn cần gắn với **kiểu lỗi và thứ tự lỗi**, không chỉ số copies dự kiến.
+"RPO=0 for one Data node loss" differs from "RPO=0 when losing two Data nodes or an entire AZ." Safety must be tied to **failure type and failure sequence**, not just planned copy count.
 
-## 9. Bốn DurabilityLevel hỗ trợ recovery khác nhau như thế nào?
+## 9. How Do the Four DurabilityLevels Support Recovery Differently?
 
-| Mức | Điều kiện trước success | Điểm cần cân nhắc sau failover |
+| Level | Condition before success | Post-failover considerations |
 |---|---|---|
-| **`NONE`** | Không yêu cầu synchronous durability bổ sung, trừ bucket minimum | Ghi có thể được ack trước replica/persistence; dễ có cửa sổ rủi ro hơn |
-| **`MAJORITY`** | Majority xác nhận mutation | Có thêm copy khi một bản lỗi, nhưng không bắt buộc persistence hoặc full replica catch-up |
-| **`MAJORITY_AND_PERSIST_TO_ACTIVE`** | Majority + persistence ở active | Active có bản persisted nhưng có thể mất hẳn node/disk đó; replicas không bắt buộc persist |
-| **`PERSIST_TO_MAJORITY`** | Persistence trên majority | Giảm một số rủi ro khi node/process/disk lỗi, vẫn không bảo vệ mọi lỗi nhiều node/site |
+| **`NONE`** | No extra synchronous durability requested, subject to bucket minimum | Writes may ack before replication/persistence; wider risk window |
+| **`MAJORITY`** | Majority acknowledged mutation | Extra copy exists when one fails, yet does not mandate persistence or full replica catch-up |
+| **`MAJORITY_AND_PERSIST_TO_ACTIVE`** | Majority + persistence on active | Active has persisted copy yet that node/disk could be permanently lost; replicas need not persist |
+| **`PERSIST_TO_MAJORITY`** | Persistence across majority | Reduces some risk on node/process/disk failure, yet still does not cover all multi-node/site failures |
 
-### 9.1. Process restart khác disk loss
+### 9.1. Process restart vs. disk loss
 
-Nếu node restart nhưng storage còn, bản persisted có thể được khôi phục theo engine semantics. Nếu disk/máy mất vĩnh viễn, dữ liệu persisted chỉ trên thiết bị đã mất không giúp phục vụ ngay; phải có replica còn lại hoặc restore.
+If a node restarts while storage survives, persisted copies can recover per engine semantics. If the disk/host is permanently lost, data persisted only on that lost device cannot serve immediately; surviving replicas or a restore are required.
 
-### 9.2. Persistence không phải backup
+### 9.2. Persistence is not a backup
 
-Một lệnh xóa nhầm `remove` hợp lệ với mức durability cao có thể làm chính việc xóa được replicate/persist mạnh hơn. Backup/versioned restore hoặc audit là câu trả lời cho mất dữ liệu do logic, không phải tăng durability.
+A valid accidental `remove` with a high durability level can replicate/persist the deletion even more strongly. Backups/versioned restores or audits are the answer to logical data loss, not raising durability.
 
-### 9.3. Capella và self-managed đều cần kiểm chứng
+### 9.3. Both Capella and self-managed require verification
 
-Dịch vụ managed có thể tự quản lý nhiều phần failover và recovery, nhưng application vẫn phải hiểu mức ghi thực sự, replica topology/tier và RPO. Không suy rằng đổi sang Capella tự biến mọi mutation thành mức bền cao nhất.
+Managed services automate much of failover and recovery, yet applications still must understand effective write levels, replica topology/tiers, and RPO. Do not assume moving to Capella automatically turns every mutation into the highest durability level.
 
-## 10. Auto-failover: đánh đổi khôi phục sớm với bảo vệ majority
+## 10. Auto-Failover: Trading Early Recovery Against Preserving Majority
 
-Trong edition/version hỗ trợ, Couchbase có các tùy chọn:
+In supported editions/versions, Couchbase provides options:
 
-- `maxCount`: giới hạn những lần/node auto-failover liên tiếp theo policy.
-- `failoverPreserveDurabilityMajority`: nhằm tránh tự động failover Data node khi việc đó có thể loại bỏ một majority giữ mutation durable mới.
+- `maxCount`: limits consecutive auto-failovers/nodes per policy.
+- `failoverPreserveDurabilityMajority`: aims to avoid auto-failing over a Data node when doing so could remove a majority holding recent durable mutations.
 
-### 10.1. Ví dụ nguy cơ failover liên tiếp
+### 10.1. Example of sequential failover risk
 
-A+B vừa xác nhận M; C chưa có M. Nếu A lỗi, cluster đã suy giảm. Nếu tự failover B ngay khi C chưa theo kịp, có thể loại toàn bộ copies chứa M.
+A+B just acknowledged M; C does not have M yet. If A fails, the cluster is already degraded. Auto-failing over B immediately before C catches up can eliminate all copies holding M.
 
-### 10.2. Bảo vệ majority có thể làm giảm availability ngắn hạn
+### 10.2. Preserving majority can reduce short-term availability
 
-Policy giữ lại node để tránh mất dữ liệu có thể ngăn một số failover hoặc buộc admin can thiệp. Đây là đánh đổi:
+A policy retaining a node to prevent data loss can block certain failovers or require admin intervention. This is a trade-off:
 
-| Cách ưu tiên | Lợi ích | Chi phí |
+| Priority choice | Benefit | Cost |
 |---|---|---|
-| Failover nhanh, tích cực | Có thể giảm thời gian ngừng phục vụ | Có thể loại bỏ nhiều copies mang mutation mới |
-| Giới hạn auto-failover | Giữ nhiều copies hơn trong sự cố nối tiếp | Cần can thiệp thủ công sớm hơn |
-| Preserve durability majority | Ưu tiên không làm mất các durable writes đã xác nhận | Có thể trì hoãn khả năng phục vụ/failover |
-| Manual failover không kiểm tra quorum | Có thể tác động nhanh | Nguy cơ chọn sai node và tăng thiệt hại |
+| Fast, aggressive failover | Can shorten service outage | Can remove multiple copies carrying new mutations |
+| Limit auto-failover | Preserves more copies during cascading incidents | Requires manual intervention sooner |
+| Preserve durability majority | Prioritizes not losing acknowledged durable writes | Can delay service recovery/failover |
+| Manual failover without checking quorum | Can act fast | Risk of picking the wrong node and worsening loss |
 
-Không đoán giá trị mặc định hoặc ý nghĩa trên mọi edition; phải đối chiếu đúng deployment và tài liệu Server/Capella.
+Do not guess defaults or semantics across all editions; verify against your exact deployment and Server/Capella documentation.
 
-### 10.3. Runbook thao tác thủ công
+### 10.3. Manual intervention runbook
 
-Trước khi loại Data node thứ hai trong cluster đã suy giảm, DBA/SRE cần biết active/replica placement, node nào có dữ liệu mới nhất, policy preserve-majority, failure logs và RPO nghiệp vụ. Developer không tự yêu cầu hard failover production chỉ để “thử xem”.
+Before removing a second Data node in an already degraded cluster, DBA/SRE must know active/replica placement, which node holds the newest data, preserve-majority policy, failure logs, and business RPO. Developers must never request production hard failovers just to "see what happens."
 
-## 11. Hard failover và graceful failover không cùng tiền đề
+## 11. Hard Failover and Graceful Failover Have Different Premises
 
-**Hard failover:** thường xảy ra khi node không còn khả năng trao đổi dữ liệu. Những mutation chưa được replicate không thể được “gửi nốt” từ node đã chết.
+**Hard failover:** typically happens when a node can no longer communicate data. Unreplicated mutations cannot be "flushed out" from a dead node.
 
-**Graceful failover:** có thể chuyển giao vai trò theo cách được kiểm soát khi node vẫn hoạt động, phù hợp bảo trì có kế hoạch. Nhưng không miễn hoàn toàn routing changes, timeout và response loss.
+**Graceful failover:** can hand over roles in a controlled manner while the node remains operational, suited for planned maintenance. Still, it is not completely immune to routing changes, timeouts, and dropped responses.
 
-Ở cả hai tình huống, ứng dụng phải sẵn sàng cho:
+In both scenarios, applications must be ready for:
 
-- SDK cluster map cập nhật.
-- KV timeout hoặc request cancellation trong cửa sổ chuyển vai trò.
-- Mutation đã commit nhưng client nhận ambiguous.
-- CAS mismatch khi writer khác vừa cập nhật state.
-- Rebalance tạo tải và gián đoạn ngắn.
-- Business retry từ HTTP caller.
+- SDK cluster map updates.
+- KV timeouts or request cancellations during the handoff window.
+- Mutations committed on server while the client sees ambiguous.
+- CAS mismatches when another writer just updated state.
+- Rebalance adding load and brief disruptions.
+- Business retries from HTTP callers.
 
-**Không mặc định graceful failover làm cho mọi pending write không thể ambiguous.**
+**Never assume graceful failover makes pending writes incapable of turning ambiguous.**
 
-## 12. Recovery và rebalance sau failover
+## 12. Recovery and Rebalance After Failover
 
 ~~~text
-T0: Cluster A/B/C; bucket có 2 replicas.
-T1: A lỗi; replica được promote.
-T2: SDK nhận cluster map mới và phục vụ lại.
-T3: Cluster có thể còn thiếu một Data copy.
-T4: DBA/SRE recover hoặc thêm node.
-T5: Rebalance tạo lại placement mong muốn.
-T6: Xác minh active/replica vBuckets, disk/network và tests.
+T0: Cluster A/B/C; bucket has 2 replicas.
+T1: A fails; replica promoted.
+T2: SDK receives updated cluster map and resumes serving.
+T3: Cluster may still be missing a redundant Data copy.
+T4: DBA/SRE recovers or adds a node.
+T5: Rebalance restores desired placement.
+T6: Verify active/replica vBuckets, disk/network, and tests.
 ~~~
 
-Điều đúng:
+Truths:
 
-- **T2 không bằng T6**: traffic phục hồi không có nghĩa redundancy đầy đủ.
-- Trong thời gian thiếu bản, durable write mới có thể lỗi vì quorum.
-- Rebalance có thể làm routing thay đổi và tăng p95/p99; một số outcome có thể ambiguous.
-- Khôi phục node không tự coi dữ liệu cũ trên đó là nguồn có thẩm quyền hơn active mới.
-- Cần xem failure-domain placement sau rebalance, không chỉ node count.
+- **T2 is not T6**: traffic recovering does not mean full redundancy is back.
+- While copies are missing, new durable writes may fail due to quorum.
+- Rebalance can shift routing and increase p95/p99; some outcomes may be ambiguous.
+- Recovering a node does not make stale data on it more authoritative than the new active.
+- Inspect failure-domain placement after rebalance, not just node count.
 
-### 12.1. Giới hạn tải N-1
+### 12.1. N-1 load limits
 
-Cluster được thiết kế chịu một Data node lỗi cần có CPU/RAM/disk/network headroom trên node còn lại. Nếu không, failover có thể thành công về chức năng nhưng latency/timeout tăng và các ghi quan trọng không đạt SLO.
+A cluster designed to survive one Data node failure needs CPU/RAM/disk/network headroom on remaining nodes. Otherwise, failover may succeed functionally yet latency/timeouts spike and critical writes miss SLOs.
 
-### 12.2. Tạm giảm tải không đồng nghĩa giảm durability
+### 12.2. Temporarily shedding load does not mean lowering durability
 
-Có thể hạn chế cache refresh, batch jobs hoặc concurrency khi cluster suy giảm, trong khi giữ nguyên level cho order/payment. Thay level là thay đổi rủi ro dữ liệu, phải được review.
+You can throttle cache refreshes, batch jobs, or concurrency during cluster degradation while keeping order/payment levels intact. Changing levels alters data-loss risk and must be reviewed.
 
-## 13. Durability-impossible fallback và mất hợp đồng majority
+## 13. Durability-Impossible Fallback and Losing the Majority Contract
 
-Một số phiên bản/triển khai Couchbase có bucket option `durabilityImpossibleFallback` (ví dụ chế độ `fallbackToActiveAck`) để cho phép một số writes được xác nhận dựa trên active ack khi majority không khả dụng.
+Some Couchbase versions/deployments provide the bucket option `durabilityImpossibleFallback` (e.g., `fallbackToActiveAck` mode) to allow some writes to be acknowledged based on active ack when majority is unavailable.
 
-Điều này **có thể tăng write availability nhưng làm yếu bảo đảm dữ liệu**:
+This **can boost write availability while weakening data guarantees**:
 
-- Client có thể nhận success khi chưa đạt majority đã mong muốn.
-- Recovery sau mất active có thể không còn đủ copies giữ mutation đó.
-- Bật fallback không chữa mọi sự cố; nếu active owner cũng không phục vụ, nó không sinh node mới.
-- Transaction dựa trên durable writes cũng cần được xem xét về bảo đảm trong chế độ fallback.
+- Clients can receive success before the desired majority was met.
+- Recovery after active loss may lack copies holding that mutation.
+- Enabling fallback does not fix every outage; if the active owner cannot serve either, it does not conjure new nodes.
+- Transactions relying on durable writes also face degraded guarantees under fallback mode.
 
-### 13.1. Fallback không phải retry policy
+### 13.1. Fallback is not a retry policy
 
-| Biện pháp | Tác động | Điểm giới hạn |
+| Measure | Impact | Limitation |
 |---|---|---|
-| Khôi phục replica/rebalance | Xây lại điều kiện quorum | Cần thời gian và capacity |
-| Thêm Data nodes/placement | Tăng độ chịu lỗi theo topology | Không thay backup |
-| Hạ level client | Giảm điều kiện xác nhận | Thay đổi RPO |
-| Bật bucket fallback | Có thể ack trong tình trạng thiếu quorum | Không được khẳng định đã đạt majority |
-| Tăng timeout | Cho phép chờ lâu hơn | Không tự sửa thiếu replica |
-| Queue bền độc lập | Chuyển hợp đồng thành “đã tiếp nhận lệnh” | Cần một workflow mới và idempotency |
+| Restore replicas/rebalance | Rebuilds quorum conditions | Takes time and capacity |
+| Add Data nodes/placement | Increases topological fault tolerance | Does not replace backups |
+| Lower client level | Relaxes acknowledgment conditions | Alters RPO |
+| Enable bucket fallback | Can ack while lacking quorum | Cannot claim majority was achieved |
+| Increase timeout | Allows waiting longer | Does not fix missing replicas |
+| Independent durable queue | Changes contract to "command accepted" | Requires a new workflow and idempotency |
 
-Nếu buộc dùng fallback, phải có owner RPO, approval, audit, giới hạn thời gian, metrics, kế hoạch tắt và reconciliation. Không bật như biện pháp mặc định để “cho API hết timeout”.
+If fallback must be used, require an RPO owner, approval, audit trail, time limit, metrics, a disable plan, and reconciliation. Never enable it by default just to "stop API timeouts."
 
-## 14. Các câu hỏi khác nhau: durability, failover, DR và business outcome
+## 14. Different Questions: Durability, Failover, DR, and Business Outcomes
 
-| Câu hỏi | Cơ chế chính | Phạm vi |
+| Question | Primary mechanism | Scope |
 |---|---|---|
-| Mutation được ack khi đạt level nào? | `DurabilityLevel` / minimum bucket | Trước response success |
-| Sau active failure, còn copy chứa mutation không? | Replica state, promotion, failover policy | Trong cluster |
-| Sau lỗi nhiều node/site, phục hồi từ đâu? | Backup/restore, DR/XDCR khi hỗ trợ | Ngoài một cluster hoặc ngoài failure domain |
-| Response mất, business biết outcome không? | Stable ID, idempotency, reconciliation | Xuyên client, server và hệ thống ngoài |
-| Query SQL++ có thấy state mới không? | DCP/GSI và scan consistency | Query/Index Service |
-| Writer khác có ghi đè state sai không? | CAS, transaction, business rule | Tầng logic nghiệp vụ |
+| At which level was the mutation acked? | `DurabilityLevel` / bucket minimum | Before success response |
+| After active failure, does a copy still hold the mutation? | Replica state, promotion, failover policy | Intra-cluster |
+| After multi-node/site loss, where do we recover from? | Backup/restore, DR/XDCR when supported | Outside one cluster or failure domain |
+| Response lost—does business know the outcome? | Stable ID, idempotency, reconciliation | Across client, server, and external systems |
+| Do SQL++ queries see the new state? | DCP/GSI and scan consistency | Query/Index Service |
+| Could another writer overwrite state wrongly? | CAS, transactions, business rules | Business logic layer |
 
-Một mutation đã `PERSIST_TO_MAJORITY` không tự tạo DR site; `REQUEST_PLUS` không biến mutation trước thành bền hơn; CAS không thay replication.
+A `PERSIST_TO_MAJORITY` mutation does not create a DR site; `REQUEST_PLUS` does not make an earlier mutation more durable; CAS does not replace replication.
 
-## 15. Persistence levels và giới hạn khi nguồn dữ liệu hỏng
+## 15. Persistence Levels and Limits When Data Sources Fail
 
 ### 15.1. `MAJORITY_AND_PERSIST_TO_ACTIVE`
 
-Có majority acknowledgement cộng active persistence. Nếu active bị mất **cả disk**, persistence của active không còn sẵn ở node đó, dù có thể còn replica đã nhận mutation. Không mặc định các replica đã persist theo level này.
+Provides majority acknowledgment plus active persistence. If active loses **its disk as well**, active persistence is gone on that node, though replicas may still hold the mutation. Do not assume replicas persisted under this level.
 
 ### 15.2. `PERSIST_TO_MAJORITY`
 
-Yêu cầu persist trên majority; giúp mạnh hơn trước một số tình huống mất bộ nhớ/process. Nhưng bản thứ ba không bắt buộc persist, nên việc mất nhiều copies giữ mutation vẫn có thể vượt phạm vi bảo vệ.
+Requires persistence across a majority; strengthens protection against certain memory/process failures. Yet the third copy is not required to persist, so losing multiple copies holding the mutation can still exceed protection bounds.
 
-### 15.3. Xóa nhầm hoặc corruption nghiệp vụ
+### 15.3. Accidental deletion or business corruption
 
-Một mutation xóa/sửa sai có thể được replicate/persist thành công; durability không có chức năng “undo”. Backup/retention, business audit, restore point và quy trình kiểm soát thao tác mới là các lớp cần thiết.
+An erroneous delete/edit mutation can replicate/persist cleanly; durability has no "undo" button. Backups/retention, business audits, restore points, and access controls are the required layers.
 
-### 15.4. RPO phải gắn kịch bản
+### 15.4. RPO must be scenario-bound
 
-Không đặt “RPO=0 cho mọi sự cố” chỉ từ level. Cần phân loại mất một node, hai copies giữ majority, mất một rack/zone, mất site, xóa nhầm và restore từ bản sao khác.
+Never claim "RPO=0 for all incidents" from a level alone. Classify single-node loss, losing two majority copies, rack/zone loss, site loss, accidental deletion, and restoring from another copy.
 
-## 16. Timeout ambiguous khi active failover giữa chừng
+## 16. Ambiguous Timeouts When Active Fails Over Mid-Flight
 
 ~~~mermaid
 sequenceDiagram
@@ -433,49 +433,49 @@ sequenceDiagram
     participant B as Replica V42
     API->>SDK: INSERT orderId + MAJORITY
     SDK->>A: KV mutation
-    A->>B: Replicate / xác nhận
-    B-->>A: Đủ điều kiện
-    Note over A,B: Có thể đã commit
-    A--xSDK: Response mất khi A lỗi
+    A->>B: Replicate / confirm
+    B-->>A: Conditions met
+    Note over A,B: May have committed
+    A--xSDK: Response lost when A fails
     SDK-->>API: Timeout / ambiguous outcome
 ~~~
 
-**Timeout không đồng nghĩa chưa ghi**. SDK có thể không chắc server đã commit hay chưa nếu request được dispatch trước khi mất response.
+**Timeout does not mean unwritten**. The SDK cannot tell for sure whether the server committed if the request was dispatched before the response was lost.
 
-| Kết quả | Có thể kết luận | Ứng xử |
+| Outcome | What can be concluded | Action |
 |---|---|---|
-| `MutationResult` success | Operation hoàn tất theo effective durability contract | Tiếp tục workflow |
-| `AmbiguousTimeoutException` | Chưa biết side effect đã xảy ra không | Reconciliation theo ID |
-| `DurabilityAmbiguousException` | Không chắc SyncWrite outcome | Không tự khẳng định rollback |
-| `UnambiguousTimeoutException` | SDK có cơ sở xác định request này chưa gây side effect | Retry có budget và kiểm tra business |
-| `DurabilityImpossibleException` | Level không thể đạt hiện tại | Kiểm tra bucket/replicas, không hạ level tự động |
-| `DocumentExistsException` | Insert gặp ID đã tồn tại | So fingerprint của business request |
-| `CasMismatchException` | Phiên bản đã đổi | Đọc lại và tính business transition |
-| SQL++ thiếu row | Có thể GSI chưa theo kịp | KV read/query consistency, không coi là mất dữ liệu |
+| `MutationResult` success | Operation completed per effective durability contract | Continue workflow |
+| `AmbiguousTimeoutException` | Unknown whether side effect occurred | Reconcile by ID |
+| `DurabilityAmbiguousException` | Uncertain SyncWrite outcome | Do not assume rollback |
+| `UnambiguousTimeoutException` | SDK has grounds to know this request caused no side effect | Budgeted retry and business checks |
+| `DurabilityImpossibleException` | Level currently unachievable | Inspect bucket/replicas; do not auto-downgrade |
+| `DocumentExistsException` | Insert encountered an existing ID | Compare business request fingerprint |
+| `CasMismatchException` | Version changed | Re-read and compute business transition |
+| SQL++ missing row | GSI may not have caught up | KV read/query consistency; do not treat as data loss |
 
-SDK exceptions có thể được Spring Data dịch sang dạng khác; phải kiểm tra **cause chain và version** trong integration test.
+SDK exceptions may be translated by Spring Data into other forms; verify **cause chains and versions** in integration tests.
 
-### 16.1. Retry sai tạo duplicate
+### 16.1. Wrong retries create duplicates
 
 ~~~text
-Sai:
-  Lần 1 insert order::random-A -> ambiguous
-  Lần 2 insert order::random-B -> success
-  Có thể tạo hai đơn cho một checkout.
+Wrong:
+  Attempt 1 insert order::random-A -> ambiguous
+  Attempt 2 insert order::random-B -> success
+  Can create two orders for a single checkout.
 
-Đúng:
+Right:
   Document ID = tenant::42::checkout::checkout-abc
-  Retry giữ nguyên ID và request fingerprint.
-  Nếu duplicate, đọc/so khớp nghiệp vụ.
+  Retry keeps the exact same ID and request fingerprint.
+  On duplicate, read/reconcile business state.
 ~~~
 
-### 16.2. Một lần not-found không kết thúc đối soát
+### 16.2. One not-found does not finish reconciliation
 
-Khi SyncWrite vẫn pending hoặc cluster đang failover, một lần KV `get(id)` không thấy document không đủ kết luận mutation cũ sẽ không commit sau đó. Đặt deadline cho reconciliation, dùng ID cố định và không phát side effect mới từ sự thiếu chắc chắn.
+While a SyncWrite is pending or the cluster is failing over, a single KV `get(id)` not finding the document is not enough to conclude the old mutation will not commit afterward. Set a reconciliation deadline, keep a fixed ID, and emit no new side effects from uncertainty.
 
-## 17. Java SDK: yêu cầu độ bền rõ ràng trước khi kiểm thử failover
+## 17. Java SDK: Explicit Durability Requests Before Failover Testing
 
-Couchbase Java SDK 3.x cho phép đặt level và timeout theo mutation. Giả định đối tượng `orders` đã trỏ tới collection `commerce.sales.orders`.
+Couchbase Java SDK 3.x lets you set level and timeout per mutation. Assume `orders` points to collection `commerce.sales.orders`.
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -503,15 +503,15 @@ MutationResult result = orders.insert(
 );
 ~~~
 
-Mục tiêu của ví dụ:
+Purpose of the example:
 
-- `insert` là operation **create-only**, giúp phát hiện document ID trùng.
-- `MAJORITY` yêu cầu SyncWrite đạt majority; **không xác nhận cả ba replicas** trong bucket 2 replicas.
-- `timeout(8s)` là deadline SDK per-operation được chọn minh họa, **không phải lời hứa server xong trong tám giây**.
-- Khi failover trùng lúc request chạy, outcome có thể không xác định.
-- `orderId` ổn định để retry không tạo ID mới.
+- `insert` is a **create-only** operation, detecting duplicate document IDs.
+- `MAJORITY` requires SyncWrite majority; **does not confirm all three replicas** in a 2-replica bucket.
+- `timeout(8s)` is an illustrative per-operation SDK deadline, **not a promise the server finishes in eight seconds**.
+- When failover coincides with a running request, the outcome can be undetermined.
+- `orderId` is stable so retries do not generate new IDs.
 
-### 17.1. Nếu muốn persistence trên majority
+### 17.1. When majority persistence is desired
 
 ~~~java
 import static com.couchbase.client.java.kv.UpsertOptions.upsertOptions;
@@ -523,9 +523,9 @@ orders.upsert(
 );
 ~~~
 
-Code yêu cầu storage engine/bucket type, replica count, node availability và server version phù hợp. `upsert` có thể thay document đã có; dùng nó cho checkpoint nếu business logic cho phép, không dùng cho order create-once mà không kiểm soát.
+This code requires a compatible storage engine/bucket type, replica count, node availability, and server version. `upsert` can replace an existing document; use it for checkpoints if business logic allows, never unchecked for create-once orders.
 
-### 17.2. `MAJORITY_AND_PERSIST_TO_ACTIVE` và CAS
+### 17.2. `MAJORITY_AND_PERSIST_TO_ACTIVE` and CAS
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -534,7 +534,7 @@ var previous = orders.get(orderId);
 var previousBody = previous.contentAsObject();
 
 if (!"CONFIRMED".equals(previousBody.getString("status"))) {
-    throw new IllegalStateException("Không thể chuyển trạng thái");
+    throw new IllegalStateException("Cannot transition status");
 }
 
 var updated = previousBody.put("status", "FULFILLED");
@@ -548,20 +548,20 @@ var saved = orders.replace(
 );
 ~~~
 
-- CAS phát hiện document đã bị writer khác thay đổi kể từ lần đọc.
-- Durability xác nhận replication/persistence theo level.
-- Business rule quy định có được chuyển `CONFIRMED → FULFILLED` hay không.
-- Sau failover, CAS và trạng thái có thể thay đổi; cần đọc lại khi có conflict, không bỏ CAS rồi ép `upsert`.
+- CAS detects if the document was modified by another writer since reading.
+- Durability confirms replication/persistence per level.
+- Business rules govern whether `CONFIRMED → FULFILLED` is valid.
+- After failover, CAS and state may change; re-read on conflict rather than dropping CAS to force `upsert`.
 
-### 17.3. SDK tự xử lý routing, không tự xử lý mọi nghiệp vụ
+### 17.3. The SDK handles routing, not all business logic
 
-SDK có thể cập nhật cluster map và retry những request phù hợp khi owner thay đổi. Nó không biết “hai lần checkout có phải cùng một nghiệp vụ không” hoặc “payment gateway đã charge chưa”.
+The SDK updates its cluster map and retries eligible requests when owners shift. It does not know "whether two checkouts are the same business action" or "whether the payment gateway already charged."
 
 **SDK retry/reconnect ≠ business exactly-once.**
 
-## 18. Spring Data Couchbase: entity mapping với durability và CAS
+## 18. Spring Data Couchbase: Entity Mapping with Durability and CAS
 
-Với phiên bản Spring Data Couchbase hỗ trợ, đặt mức default trên entity:
+On supported Spring Data Couchbase versions, set defaults on the entity:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -589,7 +589,7 @@ public class OrderDocument {
     private Long total;
     private String requestFingerprint;
 
-    // Constructors/getters/setters được lược bỏ.
+    // Constructors/getters/setters omitted.
 }
 ~~~
 
@@ -607,29 +607,29 @@ public interface OrderRepository
 OrderDocument saved = orderRepository.save(order);
 ~~~
 
-Khi mutation đi qua mapping Spring Data, `@Document(durabilityLevel = MAJORITY)` là **mức mặc định** theo API được hỗ trợ.
+When mutations go through Spring Data mapping, `@Document(durabilityLevel = MAJORITY)` is the **default level** per supported APIs.
 
-Tuy nhiên:
+Still:
 
-- Không tạo replica, không tăng Data node, không thay bucket minimum.
-- Không bảo đảm mọi mutation bên ngoài repository cũng dùng `MAJORITY`.
-- `@Version` là CAS/optimistic locking, không phải durability.
-- Một `save` exception sau failover có thể cần phân loại outcome; không suy “không có entity trả về = chắc chắn chưa ghi”.
-- Tên SDK exception có thể bị Spring Data dịch/bọc; kiểm tra version và `cause`.
+- It does not create replicas, add Data nodes, or change bucket minimum.
+- It does not guarantee mutations outside the repository also use `MAJORITY`.
+- `@Version` is CAS/optimistic locking, not durability.
+- A `save` exception after failover may require outcome classification; never infer "no entity returned = definitely not written."
+- SDK exception names may be translated/wrapped by Spring Data; check versions and `cause`.
 
-### 18.1. Repository không cho thấy level tại lời gọi
+### 18.1. Repository does not show the level at the call site
 
 ~~~java
 OrderDocument result = orderRepository.save(order);
 ~~~
 
-Đoạn này không có parameter level. Nếu mục tiêu là review từng write quan trọng, dùng **template override** hoặc adapter SDK rõ ràng, kết hợp kiểm tra bucket minimum.
+There is no level parameter here. If you need clear code-level visibility for every critical write, use **template overrides** or explicit SDK adapters alongside bucket minimum checks.
 
-### 18.2. Tạo đơn nên có semantics create-only
+### 18.2. Order creation should use create-only semantics
 
-Nếu idempotency key bắt buộc không được tạo đơn thứ hai, `save`/upsert có thể chưa phải lựa chọn rõ nhất. Cân nhắc fluent `insertById` hoặc SDK `insert`, rồi xử lý duplicate theo fingerprint.
+When an idempotency key must forbid creating a second order, `save`/upsert may not be the clearest choice. Consider fluent `insertById` or SDK `insert`, then handle duplicates via fingerprint checks.
 
-## 19. CouchbaseTemplate: override mức cho một mutation quan trọng
+## 19. CouchbaseTemplate: Overriding Levels for a Critical Mutation
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -652,26 +652,26 @@ public final class CriticalOrderWriter {
 }
 ~~~
 
-Trong những Spring Data versions hỗ trợ fluent template, `withDurability` chọn mức **per-operation** thay vì default từ entity metadata. Bucket minimum vẫn có thể ràng buộc level hiệu lực.
+In Spring Data versions supporting fluent templates, `withDurability` picks a **per-operation** level instead of entity metadata defaults. Bucket minimum can still constrain the effective level.
 
-**Lưu ý:** `insertById` phù hợp create-only; nhưng không tự xử lý ambiguous outcome hay quyết định duplicate có thuộc cùng checkout không. Bạn vẫn cần business idempotency.
+**Note:** `insertById` fits create-only semantics, yet does not resolve ambiguous outcomes or verify whether a duplicate belongs to the same checkout. You still need business idempotency.
 
-### 19.1. Đường SDK trực tiếp không đọc annotation Spring
+### 19.1. Direct SDK paths do not read Spring annotations
 
 ~~~java
-// Dùng Collection của Couchbase Java SDK:
+// Using Couchbase Java SDK Collection:
 orders.insert(orderId, jsonBody);
 ~~~
 
-Lời gọi này không đọc `@Document(durabilityLevel = ...)` của `OrderDocument`. Nó bị chi phối bởi SDK mutation options, default behavior và bucket minimum. Nếu ứng dụng trộn repository/template với SDK trực tiếp, phải kiểm thử **cả hai đường ghi**.
+This call does not read `@Document(durabilityLevel = ...)` on `OrderDocument`. It is governed by SDK mutation options, defaults, and bucket minimum. If an application mixes repositories/templates with direct SDK calls, test **both write paths**.
 
-### 19.2. Đặt level mạnh hơn có thể giảm write availability trong failover
+### 19.2. Stronger levels can lower write availability during failover
 
-Giả sử entity default `MAJORITY` còn một endpoint chọn `PERSIST_TO_MAJORITY`. Khi disk hoặc replica bị mất trong failover, endpoint mạnh hơn có thể chậm/lỗi nhiều hơn. Đó là đánh đổi thiết kế, không phải bug Java nếu server không thể đáp ứng contract.
+Suppose an entity defaults to `MAJORITY` while one endpoint selects `PERSIST_TO_MAJORITY`. When disks or replicas degrade during failover, the stronger endpoint may slow down or fail more often. That is a design trade-off, not a Java bug when the server cannot satisfy the contract.
 
-## 20. Reactive: failover không khiến retry trở thành exactly-once
+## 20. Reactive: Failover Does Not Make Retries Exactly-Once
 
-Couchbase Java SDK reactive trả `Mono`:
+The reactive Couchbase Java SDK returns `Mono`:
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -686,9 +686,9 @@ Mono<MutationResult> write = orders.reactive().insert(
 );
 ~~~
 
-Publisher chỉ chạy khi subscribe. Nếu dùng `retryWhen`, một subscription mới có thể gửi mutation lại, kể cả mutation trước đó đã commit nhưng response thất lạc.
+A publisher runs only upon subscription. With `retryWhen`, a new subscription can re-send the mutation, even if the previous mutation committed and its response was lost.
 
-### 20.1. Ví dụ phản ví dụ với ID ngẫu nhiên trong `Mono.defer`
+### 20.1. Anti-pattern example with random IDs inside `Mono.defer`
 
 ~~~java
 Mono<?> unsafe = Mono.defer(() ->
@@ -700,9 +700,9 @@ Mono<?> unsafe = Mono.defer(() ->
 ).retryWhen(reactor.util.retry.Retry.max(3));
 ~~~
 
-Nếu có retry/resubscribe, lambda trong `Mono.defer` có thể chạy lại và sinh **ID khác**. Một HTTP checkout có thể tạo nhiều order sau timeout.
+On retry/resubscribe, the lambda inside `Mono.defer` can run again and generate a **different ID**. One HTTP checkout can create multiple orders after a timeout.
 
-### 20.2. ID ổn định và retry rất chọn lọc
+### 20.2. Stable ID and highly selective retries
 
 ~~~java
 String stableId = "tenant::42::checkout::checkout-abc";
@@ -724,17 +724,17 @@ Mono<MutationResult> controlled = orders.reactive()
         );
 ~~~
 
-Đây chỉ là **minh họa filter retry khi SDK đã xác định request này không tạo side effect**. Trong production cần deadline tổng, exception translation, monitoring và xử lý duplicate/ambiguous ở application layer.
+This only **illustrates filtering retries when the SDK determined the request caused no side effects**. Production requires overall deadlines, exception translation, monitoring, and application-layer duplicate/ambiguous handling.
 
-**Không retry vô điều kiện một `AmbiguousTimeoutException` hoặc `DurabilityAmbiguousException` bằng cách tạo request/business ID mới.**
+**Never unconditionally retry an `AmbiguousTimeoutException` or `DurabilityAmbiguousException` by generating a new request/business ID.**
 
-### 20.3. Cancellation ở WebFlux không rollback server
+### 20.3. WebFlux cancellation does not roll back the server
 
-`Mono.timeout(...)` hoặc HTTP client rời kết nối có thể hủy subscription ở caller. Nó không bảo đảm Couchbase đã rollback mutation dispatch trước đó. Vì vậy phải có idempotency key xuyên cả WebFlux, service adapter và reconciliation.
+`Mono.timeout(...)` or an HTTP client disconnecting can cancel the caller's subscription. It does not guarantee Couchbase rolled back a previously dispatched mutation. Thus an idempotency key must span WebFlux, service adapters, and reconciliation.
 
-## 21. Business idempotency sau failover: bảo vệ điều gì?
+## 21. Business Idempotency After Failover: What Does It Protect?
 
-Giả sử client gửi `POST /checkout` với:
+Suppose a client sends `POST /checkout` with:
 
 ~~~text
 Idempotency-Key: checkout-abc
@@ -744,7 +744,7 @@ Stable document ID:
 tenant::42::checkout::checkout-abc
 ~~~
 
-Bản ghi nên chứa dữ liệu đối chiếu tối thiểu:
+The record should store minimal reconciliation data:
 
 ~~~json
 {
@@ -757,107 +757,107 @@ Bản ghi nên chứa dữ liệu đối chiếu tối thiểu:
 }
 ~~~
 
-Nếu lần đầu `insert` ambiguous, lần hai vẫn dùng **cùng ID**. Nếu nhận `DocumentExistsException`:
+If the first `insert` is ambiguous, the second attempt still uses **the same ID**. On `DocumentExistsException`:
 
-1. Đọc document theo ID bằng KV.
-2. Xác minh tenant, checkout ID và request fingerprint.
-3. Nếu khớp, có thể trả kết quả của command đã xử lý theo business rule.
-4. Nếu khác fingerprint, trả conflict; không dùng một key để trộn hai commands khác nhau.
-5. Nếu không đọc được trong lúc failover, giữ trạng thái **chưa xác minh**, không tự phát payment/side effect mới.
+1. Read the document by ID via KV.
+2. Verify tenant, checkout ID, and request fingerprint.
+3. If matched, return the result of the already-processed command per business rules.
+4. If fingerprints differ, return conflict; never reuse one key for two distinct commands.
+5. If unreadable during an incident/failover, keep an **unverified** state and emit no new payments/side effects.
 
-### 21.1. Fingerprint phải canonical
+### 21.1. Fingerprints must be canonical
 
-Hash raw JSON có thể khác vì thứ tự field, formatting hoặc dạng số dù ý nghĩa request giống nhau. Hãy canonicalize những trường nghiệp vụ hoặc lưu bộ field so sánh được quy định rõ. Không đưa password/payment token hay PII vào idempotency key/log.
+Hashing raw JSON can differ due to field ordering, formatting, or number representation despite identical business meaning. Canonicalize business fields or store a clearly specified comparison field set. Never put passwords/payment tokens or PII into idempotency keys/logs.
 
-### 21.2. Thời hạn giữ idempotency record
+### 21.2. Retention of idempotency records
 
-Nếu bản idempotency record hết TTL trước khi client có thể retry muộn, cùng command có thể tạo side effect mới. Chọn retention đủ dài theo SLA/replay window, không đơn giản set TTL 5 phút cho một nghiệp vụ có reconciliation sau nhiều giờ.
+If an idempotency record's TTL expires before a client can perform a late retry, the same command can trigger a new side effect. Pick retention long enough for your SLA/replay window, rather than setting a 5-minute TTL on a flow reconciled hours later.
 
-### 21.3. Cần phân biệt application retry và external retry
+### 21.3. Distinguish application retries from external retries
 
-Gateway/mobile có thể gửi `POST` thêm lần nữa sau khi nhận 504; SDK nội bộ cũng có retry theo giao thức. Idempotency phải xuyên **cả hai vòng lặp**, không chỉ cố kiểm soát `RetryStrategy` của SDK.
+Gateways/mobile clients may re-send `POST` after receiving 504; the SDK also retries internally per protocol. Idempotency must span **both loops**, not just tweak the SDK's `RetryStrategy`.
 
-## 22. Reconciliation workflow cho mutation outcome chưa rõ
+## 22. Reconciliation Workflow for Uncertain Mutation Outcomes
 
-Một luồng hợp lý:
+A sensible flow:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request + idempotency key"]
-    B["Tính document ID ổn định và fingerprint"]
-    C["INSERT với durability đã chọn"]
-    D{"Kết quả?"}
-    S["Success rõ ràng"]
+    A["Receive request + idempotency key"]
+    B["Compute stable document ID and fingerprint"]
+    C["INSERT with selected durability"]
+    D{"Result?"}
+    S["Clear success"]
     E["Duplicate -> KV get + fingerprint"]
     U["Ambiguous -> KV verify / reconciliation"]
-    F["Durability impossible -> báo lỗi hạ tầng"]
-    Q{"Có trạng thái business khớp?"}
-    Y["Trả kết quả đã có"]
-    N["Chưa xác minh -> giữ command để đối soát"]
-    X["Fingerprint khác -> conflict"]
+    F["Durability impossible -> report infra error"]
+    Q{"Matching business state?"}
+    Y["Return existing result"]
+    N["Unverified -> retain command for reconciliation"]
+    X["Different fingerprint -> conflict"]
     A --> B --> C --> D
     D -->|"Success"| S
     D -->|"Duplicate"| E
     D -->|"Ambiguous"| U
-    D -->|"Không đạt level"| F
+    D -->|"Level unachievable"| F
     E --> Q
     U --> Q
-    Q -->|"Có"| Y
-    Q -->|"Khác"| X
-    Q -->|"Không rõ"| N
+    Q -->|"Yes"| Y
+    Q -->|"Mismatch"| X
+    Q -->|"Unclear"| N
 ~~~
 
-**KV readback không phải một thuật toán chứng minh mọi thứ**. Nếu server vẫn đang có SyncWrite pending hoặc cluster chưa ổn định, một lần `get(id)` không thấy không đủ khẳng định mutation ban đầu sẽ không bao giờ commit.
+**KV readback is not an all-proving oracle**. If the server still has a SyncWrite pending or the cluster is unstable, a single `get(id)` miss is not enough to prove the original mutation will never commit.
 
-Reconciliation có thể cần:
+Reconciliation may require:
 
-- Request ID, stable document ID và fingerprint.
-- Trạng thái business command, lần thử và thời gian cuối.
-- Thông tin mutation exception/SDK error context.
-- Gateway transaction reference hoặc source-of-truth bên ngoài.
-- Backoff, tổng deadline, ownership, alert và quy trình đóng case.
-- Nơi lưu command **đáng tin cậy** nếu muốn tiếp tục xử lý sau process crash.
+- Request ID, stable document ID, and fingerprint.
+- Business command status, attempt count, and last timestamp.
+- Mutation exception/SDK error context details.
+- Gateway transaction reference or external source of truth.
+- Backoff, total deadline, ownership, alerts, and case closure procedures.
+- A **reliable** command store if processing must resume after process crashes.
 
-### 22.1. Đừng trả `202 Accepted` khi không có nơi giữ command
+### 22.1. Do not return `202 Accepted` without somewhere to hold the command
 
-Nếu Couchbase không thể xác nhận ghi và ứng dụng không có inbox/queue bền độc lập, `202 Accepted` mang nghĩa “đã tiếp nhận để xử lý sau” có thể sai. Hãy trả contract “kết quả chưa xác minh, dùng lại cùng idempotency key” hoặc lỗi phù hợp, không giả vờ đã lưu.
+If Couchbase cannot confirm the write and the application lacks an independent durable inbox/queue, `202 Accepted` meaning "accepted for later processing" can be false. Return an "outcome unverified; reuse the same idempotency key" contract or an appropriate error—never pretend it was saved.
 
-### 22.2. Không charge lại gateway chỉ vì Couchbase timeout
+### 22.2. Do not re-charge gateways just because Couchbase timed out
 
-Payment gateway không thuộc một KV mutation Couchbase. Dùng idempotency của gateway và đối soát provider receipt/transaction ID. Durability mạnh không bảo đảm external side effect đúng một lần.
+Payment gateways are outside a Couchbase KV mutation. Use gateway idempotency and reconcile provider receipts/transaction IDs. Strong durability does not guarantee external side effects happen once.
 
-## 23. CAS sau failover: đừng dùng metadata cũ để ép ghi
+## 23. CAS After Failover: Do Not Force Writes with Stale Metadata
 
-CAS giúp phát hiện optimistic concurrency. Ví dụ:
+CAS enables optimistic concurrency detection. Example:
 
 ~~~text
 T0: order.status = CONFIRMED, CAS=V1
-T1: Request A đọc V1, chuẩn bị FULFILLED
-T2: Request B cũng đọc V1, chuẩn bị CANCELLED
-T3: A replace(CAS V1) -> server có thể commit
-T4: Response của A mất khi active failover
-T5: B hoặc A retry với CAS V1 -> có thể mismatch
+T1: Request A reads V1, prepares FULFILLED
+T2: Request B also reads V1, prepares CANCELLED
+T3: A calls replace(CAS V1) -> server may commit
+T4: A's response lost during active failover
+T5: B or A retries with CAS V1 -> may mismatch
 ~~~
 
-Nếu `CasMismatchException`:
+On `CasMismatchException`:
 
-- Không tự kết luận A đã commit hoặc đã thất bại.
-- Đọc lại state hiện có và kiểm tra business transition.
-- Nếu đã là `FULFILLED` và có đúng command reference của A, có thể xác nhận command đã đạt mục tiêu sau đối chiếu.
-- Nếu đang `CANCELLED`, phải tuân thủ state machine, không upsert `FULFILLED` mù quáng.
-- Nếu không truy cập được trong incident, tiếp tục reconciliation.
+- Do not assume A committed or failed.
+- Re-read current state and validate business transitions.
+- If already `FULFILLED` with A's exact command reference, you can confirm A achieved its goal after verification.
+- If currently `CANCELLED`, obey the state machine and never blindly upsert `FULFILLED`.
+- If unreachable during the incident, continue reconciliation.
 
-### 23.1. CAS mismatch khác durability failure
+### 23.1. CAS mismatch differs from durability failure
 
-CAS mismatch cho biết phiên bản precondition không còn đúng. Một durability error nói điều kiện ack/replication/persistence không đạt hoặc chưa rõ. Hai exception dẫn đến hai đường triage khác nhau.
+CAS mismatch indicates a stale version precondition. A durability error indicates ack/replication/persistence conditions failed or are unclear. Two exceptions lead to two triage paths.
 
-### 23.2. CAS không thay transaction
+### 23.2. CAS does not replace transactions
 
-CAS bảo vệ một document. Khi phải update order và inventory nguyên tử, cân nhắc Couchbase Transactions theo SDK/server semantics; không thay bằng “hai write đều `PERSIST_TO_MAJORITY`”.
+CAS protects one document. When orders and inventory must update atomically, consider Couchbase Transactions per SDK/server semantics; never substitute "two writes both using `PERSIST_TO_MAJORITY`."
 
-## 24. Transaction nhiều document và failover
+## 24. Multi-Document Transactions and Failover
 
-Một nghiệp vụ có thể cần:
+A business flow may require:
 
 ~~~text
 1. Insert order::1001
@@ -865,107 +865,107 @@ Một nghiệp vụ có thể cần:
 3. Insert payment-record::1001
 ~~~
 
-Ba KV mutations riêng có durability cao **không tạo atomicity**. Nếu bước 3 lỗi, bước 1/2 có thể đã commit.
+Three separate KV mutations with high durability **do not create atomicity**. If step 3 fails, steps 1/2 may already have committed.
 
-Couchbase Transactions cung cấp một boundary nhiều document khi môi trường/API hỗ trợ, nhưng:
+Couchbase Transactions provide a multi-document boundary where supported, yet:
 
-- Transaction có timeout, retry/commit semantics và durability configuration **riêng**.
-- Callback transaction có thể được chạy lại khi xung đột.
-- Failover/network loss có thể làm caller phải đối soát trạng thái transaction.
-- Không thực hiện external payment/email/Kafka không idempotent ngay trong callback có thể retry.
-- Transaction Couchbase không tự bao trùm hệ thống ngoài.
+- Transactions have their **own** timeouts, retry/commit semantics, and durability configuration.
+- Transaction callbacks can re-run on conflicts.
+- Failover/network loss can force callers to reconcile transaction status.
+- Never run non-idempotent external payments/emails/Kafka inside a retryable callback.
+- Couchbase transactions do not span external systems.
 
-**Durability bảo vệ mutation được ack; transaction bảo vệ atomicity trong phạm vi của nó; idempotency bảo vệ replay business command.**
+**Durability protects acknowledged mutations; transactions protect atomicity within their scope; idempotency protects business command replays.**
 
-## 25. Sau failover, SQL++ có thể chưa thấy mutation đã tồn tại
+## 25. After Failover, SQL++ May Not Yet See Existing Mutations
 
-Data Service và Index Service có đường hồi phục khác nhau. GSI nhận thay đổi qua **DCP** bất đồng bộ, nên sau một KV mutation success:
+The Data Service and Index Service have different recovery paths. GSIs receive changes via **DCP** asynchronously, so after a successful KV mutation:
 
 ~~~text
-KV get(id) -> document mới đã commit.
-SQL++ WHERE status = "CONFIRMED" -> có thể chưa thấy row.
+KV get(id) -> new document committed.
+SQL++ WHERE status = "CONFIRMED" -> row may not be visible yet.
 ~~~
 
-Sau failover, Index Service còn có thể phải rollback/rebuild snapshot tương thích với owner mới hoặc bắt kịp DCP. Đây là **query freshness/index availability**, không phải bằng chứng mutation durable đã mất.
+After failover, the Index Service may also need to roll back/rebuild snapshots compatible with the new owner or catch up on DCP. That is **query freshness/index availability**, not proof that a durable mutation was lost.
 
-### 25.1. Chọn đúng API khi đối soát
+### 25.1. Choose the right API when reconciling
 
-| Mục tiêu | Cách phù hợp |
+| Goal | Suitable approach |
 |---|---|
-| Đã biết ID, kiểm tra document sau timeout/failover | KV `get(id)` và so fingerprint/state |
-| Danh sách chấp nhận trễ | SQL++ `NOT_BOUNDED` |
-| Query cần index bắt kịp mốc request | `REQUEST_PLUS` |
-| Query cần thấy mutation token đã biết | `consistentWith(MutationState)` |
-| Khôi phục bản xóa nhầm | Backup/restore/audit, không dùng query consistency |
+| ID known, inspect document after timeout/failover | KV `get(id)` and compare fingerprint/state |
+| List tolerates lag | SQL++ `NOT_BOUNDED` |
+| Query needs index caught up to request time | `REQUEST_PLUS` |
+| Query needs to see known mutation tokens | `consistentWith(MutationState)` |
+| Recover accidental deletions | Backup/restore/audit, not query consistency |
 
-### 25.2. Không lấy `REQUEST_PLUS` làm bằng chứng persistence
+### 25.2. Do not treat `REQUEST_PLUS` as proof of persistence
 
-`REQUEST_PLUS` chờ index mới ở mốc query; nó không xác nhận replica đã persist trước success của mutation. Ngược lại, `PERSIST_TO_MAJORITY` không tự buộc GSI theo kịp.
+`REQUEST_PLUS` waits for fresh indexes at query time; it does not confirm replicas persisted before mutation success. Conversely, `PERSIST_TO_MAJORITY` does not force GSIs to catch up automatically.
 
-### 25.3. Query cũng có thể timeout vì failover
+### 25.3. Queries can also time out due to failover
 
-Nếu Index Service đang catch-up, một query `REQUEST_PLUS` có thể chậm hoặc timeout dù Data Service đã lưu mutation an toàn. Cần đo p99/query timeout khác với KV durable timeout.
+If the Index Service is catching up, a `REQUEST_PLUS` query can slow down or time out even though the Data Service safely persisted the mutation. Measure query p99/timeouts separately from KV durable timeouts.
 
-## 26. TTL và delete có thể làm kết quả đối soát thay đổi
+## 26. TTL and Deletes Can Change Reconciliation Results
 
-Một document session/order có TTL/expiry metadata có thể hết hạn hợp lệ. Failover không tự vô hiệu hóa TTL.
+A session/order document with TTL/expiry metadata can legitimately expire. Failover does not disable TTL.
 
-- `expiry` quyết định vòng đời.
-- `DurabilityLevel` quyết định điều kiện ack mutation.
-- `@Version`/CAS quyết định precondition update.
-- Index scan consistency quyết định độ mới GSI.
+- `expiry` governs lifecycle.
+- `DurabilityLevel` governs mutation ack conditions.
+- `@Version`/CAS governs update preconditions.
+- Index scan consistency governs GSI freshness.
 
-Với idempotency record hoặc audit metadata, phải chọn TTL đủ dài cho cửa sổ retry và reconciliation. Một document bị xóa hoặc expire sau khi mutation thành công **không có nghĩa durability thất bại**.
+For idempotency records or audit metadata, choose TTLs long enough for retry and reconciliation windows. A document deleted or expired after a successful mutation **does not mean durability failed**.
 
-### 26.1. Xóa nhầm có thể “rất bền”
+### 26.1. Accidental deletions can be "very durable"
 
-Nếu lệnh `remove` sai đã được commit và replicate/persist, các replicas có thể cùng phản ánh việc xóa. Chỉ có backup, audit, retention và restore policy phù hợp mới giúp quay lại trạng thái trước xóa.
+If a wrong `remove` command commits and replicates/persists, replicas reflect the deletion as well. Only appropriate backups, audits, retention, and restore policies can revert to pre-deletion state.
 
-## 27. Backup, XDCR và DR: phạm vi ngoài failover nội cluster
+## 27. Backup, XDCR, and DR: Scope Beyond Intra-Cluster Failover
 
-| Cơ chế | Bảo vệ trước điều gì? | Không được coi là |
+| Mechanism | Protects against what? | Must NOT be treated as |
 |---|---|---|
-| Data replicas | Mất một Data node/vBucket active theo topology | Backup lịch sử |
-| Synchronous durability | Mutation được ack theo majority/persistence | Zero data loss trước mọi kiểu lỗi |
-| Auto-failover | Giảm downtime khi node không phục vụ được | Phục hồi sau mất toàn site |
-| Rebalance/recovery | Khôi phục placement và redundancy | Tự sửa mọi business duplicate |
-| Backup/restore | Phục hồi từ restore point khi dữ liệu bị mất/xóa/corrupt | Không có RPO/RTO nếu chưa kiểm thử |
-| XDCR/replication liên cluster (khi hỗ trợ) | DR, đồng bộ dữ liệu giữa cluster theo semantics riêng | Một SyncWrite transaction/quorum xuyên region |
-| Business reconciliation | Đối chiếu trạng thái đơn/payment sau response loss | Thay server-enforced durability |
+| Data replicas | Loss of a Data node/active vBucket per topology | Historical backup |
+| Synchronous durability | Mutation acked per majority/persistence | Zero data loss across all failure types |
+| Auto-failover | Reduces downtime when a node stops serving | Full-site disaster recovery |
+| Rebalance/recovery | Restores placement and redundancy | Automatic fix for business duplicates |
+| Backup/restore | Recovers from restore points upon data loss/deletion/corruption | Proven RPO/RTO without testing |
+| XDCR/cross-cluster replication (when supported) | DR, cross-cluster sync per its semantics | Cross-region SyncWrite transaction/quorum |
+| Business reconciliation | Reconciles order/payment states after dropped responses | Replacement for server-enforced durability |
 
-### 27.1. RPO theo node failure khác RPO sau mất region
+### 27.1. RPO per node failure vs. RPO per region loss
 
-Ứng dụng có thể đặt mục tiêu không mất những mutation đã ack trong một Data node failure, nhưng muốn không mất một giao dịch nào khi **toàn region mất** cần giải pháp DR đáp ứng RPO đó. XDCR thường có replication bất đồng bộ, cần đo replication lag và khả năng failover sang cluster khác.
+An application may target zero loss of acked mutations under a single Data node failure, yet losing zero transactions when **an entire region goes dark** requires a DR solution meeting that RPO. XDCR typically replicates asynchronously; measure replication lag and cross-cluster failover capability.
 
-### 27.2. Restore test là bằng chứng cần thiết
+### 27.2. Restore tests are required proof
 
-Không được suy từ “backup job success” rằng restore sẽ đúng RPO/RTO. Cần test restore sang môi trường riêng, kiểm tra integrity và business reconciliation; tránh restore thử trực tiếp đè production.
+Never infer from "backup job succeeded" that restores meet RPO/RTO. Test restores into an isolated environment, verifying integrity and business reconciliation; avoid test-restoring directly over production.
 
-## 28. Observability: theo dõi phục hồi dữ liệu và sẵn sàng ghi riêng biệt
+## 28. Observability: Track Data Recovery and Write Availability Separately
 
-### 28.1. Phía ứng dụng và SDK
+### 28.1. Application and SDK side
 
-- Số mutation theo keyspace và requested durability.
-- KV write p50/p95/p99 trước, trong và sau failover.
-- Tỷ lệ `AmbiguousTimeout`, `DurabilityAmbiguous`, `DurabilityImpossible`, CAS conflict và duplicate.
+- Mutation counts by keyspace and requested durability.
+- KV write p50/p95/p99 before, during, and after failover.
+- Rates of `AmbiguousTimeout`, `DurabilityAmbiguous`, `DurabilityImpossible`, CAS conflicts, and duplicates.
 - SDK retry attempts/reasons, total operation elapsed time.
-- Số business commands trong `NEEDS_RECONCILIATION`.
-- HTTP 5xx/timeout, caller retry rate, duplicate-order/double-charge.
-- Error budget còn lại, số critical writes tạm dừng.
+- Count of business commands in `NEEDS_RECONCILIATION`.
+- HTTP 5xx/timeouts, caller retry rates, duplicate orders/double charges.
+- Remaining error budget, paused critical writes count.
 
-### 28.2. Phía cluster
+### 28.2. Cluster side
 
-- Data nodes availability và vBucket active/replica placement.
+- Data node availability and active/replica vBucket placement.
 - Under-replicated/missing replicas, pending recovery/rebalance.
 - Auto-failover events, `maxCount`, preserve-majority policy.
-- Bucket minimum durability và fallback state nếu có.
-- Disk I/O latency, CPU/memory/network, queue/backlog.
-- Index/DCP health để phân biệt query lag sau failover.
-- Backup success, restore RPO/RTO và DR replication state.
+- Bucket minimum durability and fallback state if any.
+- Disk I/O latency, CPU/memory/network, queues/backlogs.
+- Index/DCP health to distinguish post-failover query lag.
+- Backup success, restore RPO/RTO, and DR replication state.
 
-Tên metric và endpoint cụ thể tùy Couchbase Server/Capella và SDK version; cần tìm dashboard đã có thay vì tự khẳng định một tên metric không tồn tại.
+Exact metric names and endpoints depend on Couchbase Server/Capella and SDK versions; check existing dashboards rather than asserting nonexistent metric names.
 
-### 28.3. Log có thể đối soát và không lộ secrets
+### 28.3. Reconcilable logs without leaking secrets
 
 ~~~text
 timestamp=2026-11-25T03:10:00Z
@@ -983,234 +983,232 @@ clusterEvent=failover-observed
 reconciliationStatus=OPEN
 ~~~
 
-Đây là format minh họa, không khẳng định SDK tự cung cấp mọi trường. Không log passwords, raw payment tokens hoặc document body có PII.
+This format is illustrative, not a claim that the SDK supplies every field automatically. Never log passwords, raw payment tokens, or document bodies containing PII.
 
-## 29. Runbook vận hành: failover vừa xảy ra
+## 29. Operations Runbook: Failover Just Occurred
 
-Runbook cần được tùy chỉnh bởi người sở hữu hệ thống. Đây là khung **kiểm tra và quyết định**, không phải lệnh tự hard-failover production.
+Runbooks must be tailored by system owners. This is a **verification and decision framework**, not a command to arbitrarily hard-failover production.
 
-### Pha A — phát hiện và khoanh vùng
+### Phase A — Detect and isolate
 
-1. Xác định thời điểm node failure, node/service bị ảnh hưởng.
-2. Xác định những buckets và vBuckets có active/replica trên node đó.
-3. Phân loại hard/graceful/auto failover; lưu topology và cấu hình policy.
-4. Ghi nhận ongoing rebalances và mọi lỗi mutation ngay trước/sau sự kiện.
-5. Phân biệt Data Service unavailability với Index/Query-only failure.
+1. Identify time of node failure and affected nodes/services.
+2. Identify buckets and vBuckets with actives/replicas on that node.
+3. Classify hard/graceful/auto failover; capture topology and policy settings.
+4. Note ongoing rebalances and any mutation errors right before/after the event.
+5. Separate Data Service unavailability from Index/Query-only failures.
 
-### Pha B — bảo vệ dữ liệu mới commit
+### Phase B — Protect newly committed data
 
-1. Kiểm tra replicas còn lại, active promotion, quorum và missing copies.
-2. **Trước failover thêm node**, xem có nguy cơ loại bỏ cả majority chứa mutation mới không.
-3. Đối chiếu `failoverPreserveDurabilityMajority`, `maxCount` và runbook manual intervention.
-4. Không bật `durabilityImpossibleFallback` theo thói quen; nếu đề xuất phải có owner RPO approval.
-5. Không tuyên bố critical writes đã thành công khi chỉ có timeout/ambiguous response.
+1. Inspect remaining replicas, active promotions, quorum, and missing copies.
+2. **Before failing over additional nodes**, assess risk of eliminating an entire majority holding new mutations.
+3. Check `failoverPreserveDurabilityMajority`, `maxCount`, and manual intervention runbooks.
+4. Never enable `durabilityImpossibleFallback` out of habit; if proposed, obtain RPO owner approval.
+5. Never declare critical writes succeeded based solely on timeouts/ambiguous responses.
 
-### Pha C — phục hồi dịch vụ và redundancy
+### Phase C — Restore service and redundancy
 
-1. Phục hồi Data node hoặc bổ sung node đủ capacity theo quy trình.
-2. Rebalance để active/replica distribution đạt topology dự kiến.
-3. Kiểm tra disk/network load và write p95/p99 trong recovery.
-4. Kiểm tra Index Service/GSI sau Data failover nếu ứng dụng phụ thuộc SQL++.
-5. Chạy smoke tests `insert/get/replace` trên keyspace cần thiết với durability đúng.
-6. Kiểm chứng backup/DR nếu lỗi vượt phạm vi cluster.
+1. Recover the Data node or add a node with sufficient capacity per procedure.
+2. Rebalance so active/replica distribution reaches target topology.
+3. Monitor disk/network load and write p95/p99 during recovery.
+4. Check Index Service/GSI after Data failover if the app relies on SQL++.
+5. Run `insert/get/replace` smoke tests on target keyspaces at the right durability.
+6. Verify backups/DR if the outage exceeded cluster scope.
 
-### Pha D — hậu kiểm nghiệp vụ
+### Phase D — Business post-incident audit
 
-1. Lấy danh sách request ambiguous quanh thời điểm failover.
-2. Chạy reconciliation theo stable IDs, fingerprint và gateway references.
-3. Phát hiện duplicate, lost update, order missing, double charge.
-4. Ghi lại RPO/RTO thực tế so với mục tiêu.
-5. Sửa capacity, topology, alarms và retry budgets nếu phát hiện lỗ hổng.
+1. Collect ambiguous requests around the failover window.
+2. Run reconciliation by stable IDs, fingerprints, and gateway references.
+3. Detect duplicates, lost updates, missing orders, and double charges.
+4. Record actual RPO/RTO against targets.
+5. Fix capacity, topology, alerts, and retry budgets if gaps are found.
 
-## 30. Kiểm thử failover trên staging có kiểm soát
+## 30. Controlled Failover Testing in Staging
 
-**Không** hard-failover production để hoàn thành bài tập. Các tests cần môi trường được phép cô lập node/network, có DBA/SRE phụ trách và rollback.
+**Never** hard-failover production to complete an exercise. Tests require an environment authorized to isolate nodes/networks, with DBA/SRE ownership and rollback.
 
-| Test | Topology/điều kiện | Điều phải xác minh |
+| Test | Topology/condition | What must be verified |
 |---|---|---|
-| **0 replica** | Một Data node, `MAJORITY` | 1/1 không cho copy để promote khi node mất |
-| **1 replica healthy** | Hai Data nodes | Majority 2/2; đo latency và status |
-| **1 replica offline** | Node giữ replica mất liên lạc | Durable writes có thể không đạt quorum, không tự báo success |
-| **2 replicas healthy** | Ba Data nodes | Majority 2/3; một replica trễ có thể vẫn đạt |
-| **Failover một active** | Mutation đã đạt majority, bản khác còn | Kiểm tra trạng thái dữ liệu sau promotion/recovery |
-| **Hai node chứa majority cùng bị loại** | Failure drill rất thận trọng | Hiểu giới hạn đã ack nhưng bản thứ ba stale; chỉ mô phỏng trên lab |
-| **Response mất sau commit** | Proxy/fault injection trên staging | Không tạo duplicate, reconciliation thành công |
-| **Rebalance khi có ghi** | Controlled maintenance | SDK routing, ambiguous outcomes, retry rate |
-| **Disk chậm** | Persist levels | p99, timeout và storage metrics |
-| **Fallback có phê duyệt trên test** | Majority unavailable | Khẳng định đã thay contract và biết cách disable |
-| **Query sau failover** | GSI/DCP phục hồi | Không nhầm index lag với mất KV mutation |
-| **Restore DR** | Khôi phục sang cluster riêng | Đo RPO/RTO và business integrity |
+| **0 replicas** | One Data node, `MAJORITY` | 1/1 provides no copy to promote if the node is lost |
+| **1 healthy replica** | Two Data nodes | 2/2 majority; measure latency and status |
+| **1 offline replica** | Node holding replica unreachable | Durable writes may fail quorum; do not falsely report success |
+| **2 healthy replicas** | Three Data nodes | 2/3 majority; one lagging replica may still succeed |
+| **Fail over one active** | Mutation reached majority, another copy survives | Check data state after promotion/recovery |
+| **Both majority-holding nodes removed** | Very cautious failure drill | Understand acked-yet-third-copy-stale limit; simulate only in lab |
+| **Response dropped after commit** | Staging proxy/fault injection | Zero duplicates created; reconciliation succeeds |
+| **Rebalance during writes** | Controlled maintenance | SDK routing, ambiguous outcomes, retry rates |
+| **Slow disk** | Persist levels | p99, timeouts, and storage metrics |
+| **Approved fallback in test** | Majority unavailable | Confirm contract changed and know how to disable |
+| **Post-failover queries** | GSI/DCP recovery | Do not confuse index lag with lost KV mutations |
+| **DR restore** | Restore to isolated cluster | Measure RPO/RTO and business integrity |
 
-### 30.1. Acceptance criteria ở tầng nghiệp vụ
+### 30.1. Business-layer acceptance criteria
 
-Một bài test thành công phải xác minh:
+A successful test must verify:
 
-- Không có hai order cho cùng idempotency key.
-- Không có hai charge từ một checkout.
-- Request ambiguous không bị ép kết luận “chưa ghi”.
-- Nếu failover làm thiếu majority, critical write không tự đổi level.
-- Sau recovery/rebalance, active/replica placements đạt mong muốn.
-- Có bằng chứng RPO/RTO theo failure scenario được tuyên bố.
+- Never two orders for the same idempotency key.
+- Never two charges from one checkout.
+- Ambiguous requests are not forced into "unwritten."
+- If failover breaks majority, critical writes do not silently change levels.
+- After recovery/rebalance, active/replica placements match target.
+- RPO/RTO evidence aligns with declared failure scenarios.
 
-### 30.2. Đừng chỉ dừng ứng dụng rồi gọi là failover test
+### 30.2. Do not just stop the app and call it a failover test
 
-Dừng Java service hoặc đặt HTTP timeout thấp chủ yếu tạo lỗi ở caller; nó không cho biết cluster đã promote active ra sao. Muốn kiểm thử failover đúng, phải có node/vBucket evidence từ DBA/SRE.
+Stopping a Java service or setting low HTTP timeouts mainly causes caller-side errors; it does not show how the cluster promoted actives. True failover testing requires node/vBucket evidence from DBA/SRE.
 
-## 31. Case study A — một active node lỗi sau khi order đã được ack
+## 31. Case Study A — Active Node Fails After Order Was Acked
 
-**Bối cảnh:** bucket có hai replicas, A active, B/C replica. Mutation M đã đạt `MAJORITY` trên A+B; A lỗi.
+**Context:** two-replica bucket, A active, B/C replicas. Mutation M achieved `MAJORITY` on A+B; A fails.
 
-Cách đánh giá:
+Evaluation:
 
-1. B chứa M, có cơ sở bảo vệ mutation trước một node failure.
-2. Cluster cần promote owner phù hợp, SDK cập nhật routing.
-3. KV read có thể timeout ngắn trong chuyển đổi; không đồng nghĩa document đã mất.
-4. Sau failover, cluster cần recovery/rebalance để tạo lại bản dự phòng.
-5. N-1 capacity, p99 và health phải được đo.
+1. B holds M, giving a basis to preserve the mutation across a single node failure.
+2. The cluster must promote an eligible owner and the SDK updates routing.
+3. KV reads may time out briefly during handoff; this does not mean the document was lost.
+4. After failover, the cluster needs recovery/rebalance to recreate redundancy.
+5. N-1 capacity, p99, and health must be measured.
 
-**Bài học:** recovery của dữ liệu, phục hồi availability và phục hồi redundancy là **ba mốc khác nhau**.
+**Lesson:** data recovery, availability restoration, and redundancy restoration are **three distinct milestones**.
 
-## 32. Case study B — hai bản giữ mutation bị failover
+## 32. Case Study B — Both Copies Holding Mutation Are Failed Over
 
-**Bối cảnh:** mutation M được ack trên A+B; C còn trễ. A rồi B bị failover liên tiếp.
+**Context:** mutation M was acked on A+B; C was lagging. A and then B are failed over sequentially.
 
-Dù request ban đầu đã nhận `MAJORITY` success, C có thể không có M. Điều này vượt ra ngoài kịch bản mất một bản thường được majority bảo vệ.
+Even though the initial request received `MAJORITY` success, C may lack M. This goes beyond the single-copy loss scenario normally protected by majority.
 
-Những biện pháp giảm rủi ro:
+Risk mitigations:
 
-- Bố trí các Data copies theo failure domains độc lập.
-- Review auto-failover `maxCount` và preserve-majority policy.
-- Tránh manual failover tiếp theo trước khi hiểu replica state.
-- Kiểm thử backup/DR cho lỗi nhiều node/site.
-- Sau incident, chạy reconciliation business commands đã ack.
+- Place Data copies across independent failure domains.
+- Review auto-failover `maxCount` and preserve-majority policies.
+- Avoid subsequent manual failovers before understanding replica state.
+- Test backups/DR for multi-node/site failures.
+- After incidents, reconcile acked business commands.
 
-**Bài học:** không dùng câu “hai replicas nghĩa là chịu mất hai nodes bất kỳ”.
+**Lesson:** never say "two replicas mean surviving any two node losses."
 
-## 33. Case study C — API timeout khi node promote
+## 33. Case Study C — API Times Out While Node Promotes
 
-**Bối cảnh:** mobile `POST /checkout` với key cố định, SDK gửi mutation `MAJORITY`. Active node lỗi trước khi response tới mobile; API trả timeout.
+**Context:** mobile sends `POST /checkout` with a fixed key; the SDK sends a `MAJORITY` mutation. Active fails before the response reaches mobile; the API times out.
 
-**Sai lầm:** tạo checkout ID mới và charge gateway lần nữa.
+**Mistake:** creating a new checkout ID and charging the gateway again.
 
-**Đúng:** giữ idempotency key, kiểm tra KV với ID ổn định và fingerprint, phân loại ambiguous, giữ reconciliation nếu chưa chắc. Gateway phải nhận idempotency key của riêng nó.
+**Correct:** keep the idempotency key, verify KV with the stable ID and fingerprint, classify ambiguous, and retain for reconciliation if uncertain. The gateway must receive its own idempotency key.
 
-**Bài học:** server durability không tạo business exactly-once; response loss có thể xảy ra ngay lúc failover.
+**Lesson:** server durability does not create business exactly-once; dropped responses can occur right during failover.
 
-## 34. Case study D — bật fallback khi replica down
+## 34. Case Study D — Enabling Fallback When Replica Goes Down
 
-**Bối cảnh:** bucket một replica, replica offline, durable writes báo lỗi. Một đề xuất vận hành là bật `fallbackToActiveAck` để tiếp tục nhận đơn.
+**Context:** one-replica bucket, replica offline, durable writes erroring. An operational proposal suggests turning on `fallbackToActiveAck` to keep accepting orders.
 
-Đánh giá:
+Evaluation:
 
-1. Có thể duy trì ghi nhưng **không còn bảo đảm majority** cho một số success.
-2. Nếu order không được phép mất sau node failure, phải có business owner chấp nhận RPO mới.
-3. Nếu không chấp nhận, nên trả trạng thái lỗi/chưa tiếp nhận hoặc dùng workflow queue bền độc lập đã được chuẩn bị.
-4. Phải có cảnh báo, thời hạn, audit, restore redundancy, tắt fallback và reconciliation.
+1. Can sustain writes, yet **majority is no longer guaranteed** for some successes.
+2. If orders must not be lost after a node failure, the business owner must approve the new RPO.
+3. If unacceptable, return an error/not-accepted status or use a pre-built independent durable workflow queue.
+4. Require alerts, time limits, audits, redundancy restoration, disabling fallback, and reconciliation.
 
-**Bài học:** tăng availability bằng cách làm yếu durability là quyết định nghiệp vụ, không phải tối ưu code vô hại.
+**Lesson:** boosting availability by weakening durability is a business decision, not a harmless code optimization.
 
-## 35. Bài tập thực hành
+## 35. Practice Exercises
 
-### Bài A — vBucket và failover
+### Exercise A — vBuckets and failover
 
-Vẽ topology A/B/C với active V42 trên A, replicas trên B/C. Khi A lỗi, điều gì cần xảy ra để phục vụ KV theo ID lại? SDK có phải tự chọn node chứa document không?
+Sketch an A/B/C topology with active V42 on A and replicas on B/C. When A fails, what must happen for KV by ID to serve again? Does the SDK manually pick which node holds the document?
 
-### Bài B — majority
+### Exercise B — Majority
 
-Với 0, 1, 2 replicas, tính majority. Vì sao bucket 3 replicas không thể mặc định dùng Sync Writes theo docs hiện hành?
+With 0, 1, and 2 replicas, compute majority. Why can a 3-replica bucket not use Sync Writes by default per current docs?
 
-### Bài C — bảo đảm khi mất một bản
+### Exercise C — Guarantee on single-copy loss
 
-Mutation M đã đạt `MAJORITY` trên A+B. Nếu A mất và B còn, tại sao có cơ sở để bảo vệ M? Những bước phục hồi service và redundancy nào còn thiếu?
+Mutation M achieved `MAJORITY` on A+B. If A is lost and B survives, why is there a basis to preserve M? Which service and redundancy recovery steps still remain?
 
-### Bài D — mất cả majority
+### Exercise D — Losing the entire majority
 
-A+B có M, C chưa có. A+B bị failover. Có thể mất M dù SDK đã nhận success không? Vì sao `PERSIST_TO_MAJORITY` cũng không bắt C đã persist?
+A+B hold M, C does not. A+B are failed over. Can M be lost even though the SDK received success? Why does `PERSIST_TO_MAJORITY` also not force C to have persisted?
 
-### Bài E — chính sách auto-failover
+### Exercise E — Auto-failover policies
 
-So `maxCount` và `failoverPreserveDurabilityMajority`. Cái nào giới hạn số lần failover, cái nào nhằm bảo vệ majority? Mỗi lựa chọn có thể ảnh hưởng availability ra sao?
+Compare `maxCount` and `failoverPreserveDurabilityMajority`. Which caps failover count, and which aims to protect majority? How can each choice impact availability?
 
-### Bài F — hard và graceful
+### Exercise F — Hard vs. graceful
 
-Khi nào có thể dùng graceful failover? Vì sao hard failover không thể yêu cầu node đã chết chuyển nốt pending mutations?
+When can graceful failover be used? Why can hard failover not ask a dead node to ship remaining pending mutations?
 
-### Bài G — Java SDK
+### Exercise G — Java SDK
 
-Viết `orders.insert(id, body, insertOptions().durability(MAJORITY))` và `replace` kết hợp CAS với `MAJORITY_AND_PERSIST_TO_ACTIVE`. Nêu hai vấn đề CAS và durability giải quyết.
+Write `orders.insert(id, body, insertOptions().durability(MAJORITY))` and `replace` combining CAS with `MAJORITY_AND_PERSIST_TO_ACTIVE`. State the two problems CAS and durability solve.
 
-### Bài H — Spring Data
+### Exercise H — Spring Data
 
-Entity có `@Document(durabilityLevel=MAJORITY)`. Có thể từ đó suy ra bucket có đủ replicas khỏe không? Nếu một đường SDK direct write không có options, mức nào có thể áp dụng?
+An entity has `@Document(durabilityLevel=MAJORITY)`. Can you infer from that alone that the bucket has enough healthy replicas? If a direct SDK write passes no options, which level may apply?
 
-### Bài I — reactive retry
+### Exercise I — Reactive retry
 
-Một `Mono.defer` sinh ID mới mỗi lần subscribe rồi retry khi timeout. Điều gì có thể xảy ra nếu lần đầu commit nhưng response mất? Thiết kế ID ổn định và filter retry phù hợp.
+A `Mono.defer` generates a new ID per subscription and retries on timeout. What can happen if the first attempt committed while the response was lost? Design a stable ID and proper retry filter.
 
-### Bài J — timeout ambiguous
+### Exercise J — Ambiguous timeout
 
-`POST /orders` nhận ambiguous. Một lần `get(id)` trả not-found. Có được khẳng định mutation cũ chưa thể commit không? Đề xuất reconciliation workflow.
+`POST /orders` hits an ambiguous error. A single `get(id)` returns not-found. Can you conclude the old mutation could not have committed? Propose a reconciliation workflow.
 
-### Bài K — GSI sau failover
+### Exercise K — Post-failover GSI
 
-KV `get(id)` thấy body mới nhưng SQL++ `NOT_BOUNDED` chưa thấy. Vì sao điều này không chứng minh durable write thất bại? Khi nào dùng `REQUEST_PLUS`?
+KV `get(id)` sees the new body, yet `NOT_BOUNDED` SQL++ does not. Why does this not prove durable write failure? When is `REQUEST_PLUS` used?
 
-### Bài L — DR
+### Exercise L — DR
 
-Hãy viết hai RPO khác nhau: một cho mất một Data node, một cho mất cả region. Durability nội cluster giải quyết trường hợp nào? Cần backup/XDCR/restore test ở đâu?
+Write two distinct RPOs: one for single Data node loss, one for full region loss. Which case does intra-cluster durability address? Where are backup/XDCR/restore tests needed?
 
-### Bài M — cluster đang suy giảm
+### Exercise M — Degraded cluster
 
-Sau auto-failover, API đọc hoạt động, nhưng `PERSIST_TO_MAJORITY` writes bị timeout. Hãy nêu cách triage replica/disk/network, retry budget và thời điểm escalation.
+After auto-failover, read APIs work, yet `PERSIST_TO_MAJORITY` writes time out. Outline how to triage replicas/disk/network, retry budgets, and escalation timing.
 
-### Bài N — runbook
+### Exercise N — Runbook
 
-Thiết kế failure drill với A/B/C ở staging: mutation success, failover một node, recovery/rebalance, xác minh redundancy. Cần metric, acceptance criteria, rollback và owner nào?
+Design a staging failure drill with A/B/C: successful mutation, single-node failover, recovery/rebalance, redundancy verification. Which metrics, acceptance criteria, rollback, and owners are needed?
 
-## 36. Checklist trước production
+## 36. Pre-Production Checklist
 
-- [ ] Định nghĩa failure scenario, RPO và RTO được chấp nhận bằng văn bản.
-- [ ] Biết Data vBucket active/replica placement, không chỉ node count.
-- [ ] Với Sync Writes theo docs hiện hành, dùng bucket 0–2 replicas; không suy đoán 3 replicas được hỗ trợ.
-- [ ] Hiểu majority 1/1, 2/2 và 2/3 cùng giới hạn khi thiếu bản.
-- [ ] Không hứa 0 replicas bảo vệ được mất Data node duy nhất.
-- [ ] Phân biệt pending, commit và response nhận bởi SDK.
-- [ ] Không suy từ success `MAJORITY` rằng mọi replica đã nhận/persist.
-- [ ] Xem xét rủi ro mất cả tập hợp Data nodes giữ majority.
-- [ ] Review auto-failover `maxCount` và `failoverPreserveDurabilityMajority` theo edition/version.
-- [ ] Không manual failover thêm node đang giữ mutation mới khi chưa biết rủi ro.
-- [ ] Coi `durabilityImpossibleFallback` là suy giảm bảo đảm cần phê duyệt.
-- [ ] Sau failover phải recovery/rebalance và kiểm tra actual replica placement.
-- [ ] Có N-1 capacity và quan sát disk/network latency trong recovery.
-- [ ] Spring Data entity default không thay bucket policy/topology.
-- [ ] Kiểm tra SDK direct writes có durability options rõ ràng khi cần.
-- [ ] Dùng CAS cho concurrent updates, transaction cho multi-document invariants.
-- [ ] Dùng stable IDs, fingerprint và idempotency cho retry sau ambiguous.
-- [ ] Không coi HTTP timeout/Reactor cancellation là rollback Couchbase.
-- [ ] Không dùng SQL++ `NOT_BOUNDED` làm bằng chứng write chưa tồn tại.
-- [ ] Phân biệt Data replicas, GSI replicas, XDCR và backup.
-- [ ] Có backup/DR, restore drill và business reconciliation cho lỗi vượt cluster.
-- [ ] Đo KV p95/p99, durability errors, failover/rebalance events, under-replication.
-- [ ] Diễn tập lỗi chỉ trên môi trường được phép, có owner và rollback.
+- [ ] Document approved failure scenarios, RPO, and RTO in writing.
+- [ ] Know Data vBucket active/replica placement, not just node counts.
+- [ ] For Sync Writes per current docs, use 0–2 replica buckets; never assume 3 replicas are supported.
+- [ ] Understand 1/1, 2/2, and 2/3 majorities along with limits when copies are missing.
+- [ ] Never promise 0 replicas survive losing the sole Data node.
+- [ ] Distinguish pending, committed, and SDK-received responses.
+- [ ] Never infer from `MAJORITY` success that all replicas received/persisted.
+- [ ] Account for the risk of losing the entire set of Data nodes holding majority.
+- [ ] Review auto-failover `maxCount` and `failoverPreserveDurabilityMajority` per edition/version.
+- [ ] Never manually fail over additional nodes holding new mutations without understanding risk.
+- [ ] Treat `durabilityImpossibleFallback` as a guarantee degradation requiring approval.
+- [ ] After failover, perform recovery/rebalance and verify actual replica placement.
+- [ ] Maintain N-1 capacity and monitor disk/network latency during recovery.
+- [ ] Spring Data entity defaults do not replace bucket policies/topology.
+- [ ] Ensure direct SDK writes specify explicit durability options when needed.
+- [ ] Use CAS for concurrent updates, transactions for multi-document invariants.
+- [ ] Use stable IDs, fingerprints, and idempotency for retries after ambiguous outcomes.
+- [ ] Never treat HTTP timeouts/Reactor cancellations as Couchbase rollbacks.
+- [ ] Never use `NOT_BOUNDED` SQL++ as proof a write does not exist.
+- [ ] Distinguish Data replicas, GSI replicas, XDCR, and backups.
+- [ ] Maintain backups/DR, restore drills, and business reconciliation for outages beyond cluster scope.
+- [ ] Measure KV p95/p99, durability errors, failover/rebalance events, and under-replication.
+- [ ] Run failure drills only in authorized environments with owners and rollback.
 
-## 37. Tổng kết
+## 37. Summary
 
-**Failover giúp khôi phục khả năng phục vụ; durability quy định điều kiện mà một mutation phải đạt trước khi được xác nhận.** Trong Couchbase, một mutation đã thành công ở `MAJORITY` thường có thêm bản để chống lỗi một Data node theo topology/protocol phù hợp. Nhưng với bucket hai replicas, majority chỉ là **2/3**: nếu hai node giữ mutation mới bị failover trước khi bản thứ ba bắt kịp, dữ liệu vẫn có thể mất.
+**Failover restores serving availability; durability defines the conditions a mutation must satisfy before acknowledgment.** In Couchbase, a mutation succeeding at `MAJORITY` generally has an extra copy to withstand a single Data node failure under matching topology/protocol. Yet with a two-replica bucket, majority is only **2/3**: if both nodes holding a new mutation fail over before the third copy catches up, data can still be lost.
 
-Các persistence levels tăng bảo vệ trước một số lỗi nhưng không làm mọi bản sao đã persist, cũng không thay thế backup/DR. Chính sách auto-failover, bảo vệ majority, replica placement, recovery/rebalance và N-1 capacity quyết định khả năng phục hồi trong thực tế.
+Persistence levels increase protection against certain failures yet do not make every replica persist, nor do they replace backups/DR. Auto-failover policies, majority preservation, replica placement, recovery/rebalance, and N-1 capacity govern real-world recoverability.
 
-Với **Spring Data Couchbase**, phải tách `@Document.durabilityLevel`, `CouchbaseTemplate.withDurability`, SDK mutation options và bucket minimum khỏi business idempotency, CAS và transaction. Khi response của một mutation mất trong failover, đừng tự khẳng định thất bại: dùng ID ổn định, đọc/đối chiếu, retry có giới hạn và reconciliation. Một thiết kế đúng không chỉ đặt enum mà còn có **failure scenarios, runbook, metrics, bài diễn tập và RPO/RTO được kiểm chứng**.
+With **Spring Data Couchbase**, separate `@Document.durabilityLevel`, `CouchbaseTemplate.withDurability`, SDK mutation options, and bucket minimum from business idempotency, CAS, and transactions. When a mutation response is lost during failover, never assume failure: use stable IDs, read/reconcile, bounded retries, and reconciliation. Sound design defines not only an enum, but also **failure scenarios, runbooks, metrics, drills, and verified RPO/RTO**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): Sync Writes, majority, persistence, bảo đảm và giới hạn khi failover.
-2. [Couchbase Server — Auto-Failover Settings](https://docs.couchbase.com/server/current/rest-api/rest-cluster-autofailover-enable.html): policy `maxCount` và `failoverPreserveDurabilityMajority` trong môi trường hỗ trợ.
-3. [Couchbase Server — Server Group Awareness](https://docs.couchbase.com/server/current/learn/clusters-and-availability/groups.html): placement và failure domains.
-4. [Couchbase Server — Creating and Editing Buckets](https://docs.couchbase.com/server/current/rest-api/rest-bucket-create.html): replica count, durability minimum, fallback trong phiên bản hỗ trợ.
-5. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): mutation options và DurabilityLevel.
-6. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous timeout, retry/idempotence và error context.
-7. [Spring Data Couchbase — Template and Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity metadata và `withDurability(...)`.
+1. [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): Sync Writes, majority, persistence, guarantees, and failover limits.
+2. [Couchbase Server — Auto-Failover Settings](https://docs.couchbase.com/server/current/rest-api/rest-cluster-autofailover-enable.html): `maxCount` and `failoverPreserveDurabilityMajority` policies in supported environments.
+3. [Couchbase Server — Server Group Awareness](https://docs.couchbase.com/server/current/learn/clusters-and-availability/groups.html): placement and failure domains.
+4. [Couchbase Server — Creating and Editing Buckets](https://docs.couchbase.com/server/current/rest-api/rest-bucket-create.html): replica count, durability minimum, and fallback in supported versions.
+5. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): mutation options and `DurabilityLevel`.
+6. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous timeouts, retry/idempotence, and error contexts.
+7. [Spring Data Couchbase — Template and Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity metadata and `withDurability(...)`.
 
-Bài học dùng ví dụ minh họa để hình thành phương pháp thiết kế và vận hành. Trước khi áp dụng, cần xác minh đúng **phiên bản Couchbase Server/Capella, edition, bucket type, topology, Java SDK và Spring Data** của dự án; STEP 6 sẽ thực hiện vòng Content QA học thuật riêng.
-
-
+This lesson uses illustrative examples to teach design and operational methodology. Before applying, verify the exact **Couchbase Server/Capella version, edition, bucket type, topology, Java SDK, and Spring Data version** in your project; STEP 6 will conduct a separate academic Content QA pass.

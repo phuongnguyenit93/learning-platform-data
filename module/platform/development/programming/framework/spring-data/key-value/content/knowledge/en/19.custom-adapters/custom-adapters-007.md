@@ -1,22 +1,22 @@
-# Tích hợp QueryEngine có tiêu chí và kiểu sắp xếp tương thích
+# Integrating a QueryEngine with Compatible Criteria and Sort Types
 
-Trong Spring Data KeyValue, `KeyValueQuery` mô tả điều kiện tìm kiếm, thứ tự sắp xếp, offset và số phần tử cần lấy. `QueryEngine` nhận các thông tin đó rồi thực thi truy vấn trên `KeyValueAdapter`. Khi xây dựng adapter hoặc query engine tùy chỉnh, điều quan trọng là kiểu criteria và kiểu sort phải khớp ở cả ba nơi: query object, accessor phân giải query và engine thực thi.
+In Spring Data KeyValue, `KeyValueQuery` describes search criteria, sort order, offset, and the number of elements to retrieve. `QueryEngine` receives that information and executes the query on `KeyValueAdapter`. When building a custom adapter or query engine, it is crucial that the criteria type and sort type match in all three places: the query object, the resolving accessors, and the executing engine.
 
-Ví dụ, một query có thể chứa Java `Predicate<Product>` và sort được chuyển thành `Comparator<?>`. Nếu engine khai báo criteria là `InventoryCriteria` nhưng query lại chứa `Predicate<Product>`, accessor không thể phân giải đúng điều kiện. Tương tự, nếu engine mong đợi `Comparator<?>` nhưng sort accessor trả về một representation khác, việc sắp xếp không thể được thực thi đúng.
+For example, a query may hold a Java `Predicate<Product>` with sorting resolved to a `Comparator<?>`. If the engine declares its criteria type as `InventoryCriteria` while the query contains a `Predicate<Product>`, the accessor cannot resolve the condition properly. Similarly, if the engine expects `Comparator<?>` while the sort accessor returns another representation, sorting cannot be executed properly.
 
-## Các thành phần trong đường truy vấn
+## Components in the Query Path
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `KeyValueQuery<T>` | Mang criteria, `Sort`, offset và giới hạn số hàng |
-| `CriteriaAccessor<T>` | Đọc và chuyển criteria từ query sang kiểu engine cần |
-| `SortAccessor<T>` | Đọc `Sort` và chuyển nó sang kiểu sort mà engine cần |
-| `QueryEngine<ADAPTER, CRITERIA, SORT>` | Kết hợp adapter, criteria type và sort type để thực thi truy vấn |
-| `KeyValueAdapter` | Trừu tượng hóa thao tác đọc/ghi trên kho key–value |
-| `AbstractKeyValueAdapter` | Lớp nền giữ QueryEngine và ủy quyền find/count cho engine |
-| `QueryEngineFactory` | Tạo QueryEngine trong cấu hình repository |
+| `KeyValueQuery<T>` | Carries criteria, `Sort`, offset, and row limit |
+| `CriteriaAccessor<T>` | Reads and converts criteria from the query into the type the engine needs |
+| `SortAccessor<T>` | Reads `Sort` and converts it into the sort type the engine needs |
+| `QueryEngine<ADAPTER, CRITERIA, SORT>` | Combines adapter, criteria type, and sort type to execute the query |
+| `KeyValueAdapter` | Abstracts read/write operations on the key–value store |
+| `AbstractKeyValueAdapter` | Base class holding a QueryEngine and delegating find/count to it |
+| `QueryEngineFactory` | Creates QueryEngine instances in repository configuration |
 
-Luồng xử lý:
+Processing flow:
 
 ~~~mermaid
 flowchart TD
@@ -28,22 +28,22 @@ flowchart TD
     E --> F
     G["KeyValueAdapter"] --> F
     F --> H["execute(criteria, sort, offset, rows, keyspace)"]
-    H --> I["Kết quả"]
+    H --> I["Result"]
 ~~~
 
-`QueryEngine` là lớp nền trích xuất thuộc tính query rồi gọi các phương thức thực thi chuyên biệt. Nó có ba tham số generic:
+`QueryEngine` is the base class that extracts query properties and invokes specialized execution methods. It has three generic parameters:
 
-- `ADAPTER extends KeyValueAdapter`: loại adapter mà engine truy cập.
-- `CRITERIA`: kiểu criteria sau khi được phân giải.
-- `SORT`: kiểu sort sau khi được phân giải.
+- `ADAPTER extends KeyValueAdapter`: the adapter type accessed by the engine.
+- `CRITERIA`: the criteria type after resolution.
+- `SORT`: the sort type after resolution.
 
-Ba tham số này tạo thành hợp đồng kiểu của engine. Khi thiết kế engine, cần chọn chúng dựa trên cách adapter đọc dữ liệu và cách criteria/sort được biểu diễn.
+These three parameters form the engine's type contract. When designing an engine, choose them based on how the adapter reads data and how criteria/sort are represented.
 
-## CriteriaAccessor: phân giải điều kiện
+## CriteriaAccessor: Resolving Conditions
 
-`CriteriaAccessor<T>` có phương thức `resolve(KeyValueQuery<?> query)`. Nó đọc `query.getCriteria()` và có thể chuyển đổi criteria sang kiểu mà query engine mong đợi. Giá trị trả về có thể null nếu query không có criteria. Nếu criteria không hợp lệ với accessor, implementation có thể ném `IllegalArgumentException`.
+`CriteriaAccessor<T>` has the method `resolve(KeyValueQuery<?> query)`. It reads `query.getCriteria()` and can convert criteria into the type expected by the query engine. The return value may be null if the query has no criteria. If the criteria are invalid for the accessor, the implementation can throw `IllegalArgumentException`.
 
-Ví dụ, query engine dùng Java Predicate thì criteria sau khi phân giải phải là `Predicate<?>`. `PredicateQueryEngine` đã cung cấp sẵn cơ chế tương ứng. Với criteria domain riêng, cần viết accessor kiểm tra kiểu và trả về đúng object:
+For example, if a query engine uses Java Predicates, the resolved criteria must be `Predicate<?>`. `PredicateQueryEngine` already provides the corresponding mechanism. For custom domain criteria, write an accessor that checks the type and returns the right object:
 
 ~~~java
 public record InventoryCriteria(String warehouse, int minimumStock) {
@@ -55,7 +55,7 @@ public record InventoryCriteria(String warehouse, int minimumStock) {
 }
 ~~~
 
-Accessor cho criteria riêng có thể được triển khai như sau:
+An accessor for custom criteria can be implemented as follows:
 
 ~~~java
 import org.springframework.data.keyvalue.core.CriteriaAccessor;
@@ -84,22 +84,22 @@ public final class InventoryCriteriaAccessor
 }
 ~~~
 
-Kiểm tra kiểu ngay tại accessor giúp phát hiện cấu hình không tương thích ở ranh giới query. Không ép kiểu mù từ `Object` sang criteria mong đợi; lỗi khi đó sẽ xuất hiện muộn hơn trong quá trình thực thi và khó truy nguyên hơn.
+Checking the type directly inside the accessor catches incompatible configurations at the query boundary. Do not blindly cast `Object` to the expected criteria type; the failure would occur later during execution and be harder to trace.
 
-## SortAccessor: phân giải thứ tự sắp xếp
+## SortAccessor: Resolving Sort Order
 
-`SortAccessor<T>` đọc `query.getSort()` và có thể chuyển `Sort` thành representation mà engine sử dụng. Nếu query không có sort, `resolve(query)` trả về null.
+`SortAccessor<T>` reads `query.getSort()` and can convert `Sort` into the representation used by the engine. If the query has no sort, `resolve(query)` returns null.
 
-Spring Data KeyValue có hai accessor dựng sẵn thường gặp:
+Spring Data KeyValue includes two common built-in accessors:
 
-| Accessor | Kiểu sort trả về | Cách hoạt động |
+| Accessor | Returned sort type | How it works |
 |---|---|---|
-| `SpelSortAccessor` | `Comparator<?>` | Tạo `SpelPropertyComparator` để đọc property bằng SpEL |
-| `PathSortAccessor` | `Comparator<?>` | Tạo `PropertyPathComparator` để đọc property bằng Spring Data PropertyPath |
+| `SpelSortAccessor` | `Comparator<?>` | Creates `SpelPropertyComparator` to read properties via SpEL |
+| `PathSortAccessor` | `Comparator<?>` | Creates `PropertyPathComparator` to read properties via Spring Data PropertyPath |
 
-`PathSortAccessor` có từ Spring Data KeyValue 3.1.10. Nếu cần hỗ trợ phiên bản cũ hơn, hãy kiểm tra API có sẵn và chọn accessor tương thích.
+`PathSortAccessor` has been available since Spring Data KeyValue 3.1.10. If older versions must be supported, check available APIs and pick a compatible accessor.
 
-Ví dụ dùng `PathSortAccessor`:
+Example using `PathSortAccessor`:
 
 ~~~java
 import java.util.Comparator;
@@ -110,13 +110,13 @@ import org.springframework.data.keyvalue.core.SortAccessor;
 SortAccessor<Comparator<?>> sortAccessor = new PathSortAccessor();
 ~~~
 
-Nếu engine khai báo sort type là `Comparator<?>`, accessor phải trả về comparator tương thích. Nếu muốn engine dùng một cấu trúc sort riêng, hãy viết `SortAccessor<CustomSort>` và để engine nhận đúng `CustomSort`.
+If the engine declares its sort type as `Comparator<?>`, the accessor must return a compatible comparator. If you want the engine to use a custom sort structure, write `SortAccessor<CustomSort>` and have the engine accept `CustomSort`.
 
-Sort chỉ là yêu cầu sắp xếp. Accessor không tự bảo đảm backend có index hoặc khả năng sort native. Query engine/adapter quyết định sắp xếp trong bộ nhớ hay chuyển yêu cầu xuống kho dữ liệu.
+Sort is only a sorting request. The accessor does not guarantee that the backend has indexes or native sorting capabilities. The query engine/adapter decides whether to sort in memory or push the request down to the data store.
 
-## QueryEngine: hợp đồng generic và điểm thực thi
+## QueryEngine: Generic Contract and Execution Entry Points
 
-Lớp nền có dạng:
+The base class has the following structure:
 
 ~~~java
 public abstract class QueryEngine<
@@ -129,7 +129,7 @@ public abstract class QueryEngine<
             CriteriaAccessor<CRITERIA> criteriaAccessor,
             SortAccessor<SORT> sortAccessor
     ) {
-        // Khởi tạo hai accessor.
+        // Initialize both accessors.
     }
 
     public abstract Collection<?> execute(
@@ -144,20 +144,20 @@ public abstract class QueryEngine<
 }
 ~~~
 
-Đây là phần chữ ký rút gọn để thấy mối quan hệ kiểu; khi triển khai thực tế, kế thừa constructor và các method của `QueryEngine` từ phiên bản Spring Data KeyValue đang dùng. Engine còn có overload `execute` nhận `KeyValueQuery`, tự phân giải criteria/sort và chuyển tiếp offset, rows, keyspace đến phương thức thực thi.
+This is an abbreviated signature showing the type relationships; in real implementations, extend the constructor and methods of `QueryEngine` from the Spring Data KeyValue version in use. The engine also has `execute` overloads accepting `KeyValueQuery`, resolving criteria/sort automatically and forwarding offset, rows, and keyspace to the execution method.
 
-Đoạn mã trên mô tả chữ ký của API, không phải lớp `QueryEngine` mà ứng dụng cần viết lại. Khi tạo engine riêng, hãy kế thừa lớp framework và triển khai hai phương thức abstract theo đúng generic đã chọn.
+The snippet above describes the API signature, not a `QueryEngine` class that the application should rewrite. When creating a custom engine, extend the framework class and implement the two abstract methods matching your chosen generic parameters.
 
-Hai phương thức thực thi cốt lõi có ý nghĩa:
+The two core execution methods mean:
 
-- `execute(criteria, sort, offset, rows, keyspace)` trả về các value thỏa điều kiện, đã áp dụng sort và giới hạn kết quả.
-- `count(criteria, keyspace)` đếm số value thỏa criteria. Đếm không áp dụng offset, rows hay sort.
+- `execute(criteria, sort, offset, rows, keyspace)` returns the values matching the criteria, with sort and result limits applied.
+- `count(criteria, keyspace)` counts the values matching criteria. Counting does not apply offset, rows, or sort.
 
-Trong engine tùy chỉnh, cần bảo đảm thứ tự xử lý hợp lý: lọc theo criteria, sắp xếp theo sort nếu có, sau đó mới áp dụng offset và rows. Nếu áp dụng giới hạn trước khi sort, kết quả trang sẽ không đại diện cho thứ tự toàn bộ tập dữ liệu.
+In a custom engine, ensure a sound processing order: filter by criteria, sort if sort is present, and only then apply offset and rows. Applying limits before sorting causes page results not to reflect the ordering of the full dataset.
 
-## Ghép các kiểu tương thích
+## Pairing Compatible Types
 
-Ví dụ với `PredicateQueryEngine`:
+Example with `PredicateQueryEngine`:
 
 ~~~java
 import java.util.Comparator;
@@ -174,18 +174,18 @@ KeyValueAdapter adapter = new MapKeyValueAdapter(
 );
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-| Vị trí | Kiểu |
+| Position | Type |
 |---|---|
-| Criteria trong `KeyValueQuery` | `java.util.function.Predicate<?>` |
-| Criteria mà engine xử lý | `Predicate<?>` |
+| Criteria inside `KeyValueQuery` | `java.util.function.Predicate<?>` |
+| Criteria handled by engine | `Predicate<?>` |
 | Sort accessor | `PathSortAccessor` |
-| Sort mà engine nhận | `Comparator<?>` |
+| Sort received by engine | `Comparator<?>` |
 
-Các kiểu khớp nhau: `PredicateQueryEngine` là `QueryEngine<KeyValueAdapter, Predicate<?>, Comparator<?>>`. `PathSortAccessor` trả comparator phù hợp với tham số sort. Nếu bỏ sort khỏi query, accessor trả null và engine không thực hiện sắp xếp theo yêu cầu query.
+The types match: `PredicateQueryEngine` is a `QueryEngine<KeyValueAdapter, Predicate<?>, Comparator<?>>`. `PathSortAccessor` returns a comparator matching the sort parameter. If sort is omitted from the query, the accessor returns null and the engine skips query-requested sorting.
 
-Để dùng SpEL criteria cùng comparator từ property path, có thể cấu hình `SpelQueryEngine` với sort accessor:
+To use SpEL criteria together with a property-path comparator, you can configure `SpelQueryEngine` with the sort accessor:
 
 ~~~java
 import org.springframework.data.keyvalue.core.PathSortAccessor;
@@ -194,13 +194,13 @@ import org.springframework.data.keyvalue.core.SpelQueryEngine;
 SpelQueryEngine queryEngine = new SpelQueryEngine(new PathSortAccessor());
 ~~~
 
-Ở đây criteria vẫn phải là biểu thức/criteria SpEL mà `SpelQueryEngine` hiểu; việc thay sort accessor không thay đổi kiểu criteria. Criteria và sort là hai hợp đồng riêng, có thể tùy chỉnh độc lập nhưng mỗi phần phải tương thích với engine.
+Here the criteria must still be a SpEL expression/criteria understood by `SpelQueryEngine`; replacing the sort accessor does not change the criteria type. Criteria and sort are two separate contracts that can be customized independently, but each part must be compatible with the engine.
 
-## Tạo QueryEngine với criteria riêng
+## Creating a QueryEngine with Custom Criteria
 
-Khi query không thể biểu diễn phù hợp bằng Predicate hoặc SpEL, có thể tạo criteria domain riêng và query engine chuyên biệt. Ví dụ `InventoryCriteria` ở trên cùng comparator property path:
+When a query cannot be suitably expressed via Predicate or SpEL, you can create custom domain criteria and a specialized query engine. For example, `InventoryCriteria` above combined with a property-path comparator:
 
-Với template, caller có thể truyền trực tiếp criteria riêng trong `KeyValueQuery`:
+With the template, callers can pass custom criteria directly inside `KeyValueQuery`:
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -218,7 +218,7 @@ query.setSort(Sort.by(
 Iterable<Inventory> matches = operations.find(query, Inventory.class);
 ~~~
 
-Ví dụ này chỉ chạy khi adapter của `operations` được gắn `InventoryQueryEngine` và sort accessor trả comparator tương thích. Nếu template đang dùng engine mặc định SpEL, criteria `InventoryCriteria` sẽ không được xử lý như mong muốn.
+This example works only when the adapter backing `operations` is configured with `InventoryQueryEngine` and a sort accessor returning a compatible comparator. If the template uses the default SpEL engine, `InventoryCriteria` will not be handled as intended.
 
 ~~~java
 import java.util.Collection;
@@ -243,28 +243,28 @@ public final class InventoryQueryEngine
             int rows,
             String keyspace
     ) {
-        // Lấy value trong keyspace qua getRequiredAdapter().
-        // Lọc value bằng criteria.matches(...).
-        // Nếu sort != null, sắp xếp bằng Comparator đã phân giải.
-        // Sau đó áp dụng offset và rows, rồi trả về Collection.
+        // Fetch values in the keyspace via getRequiredAdapter().
+        // Filter values using criteria.matches(...).
+        // If sort != null, sort using the resolved Comparator.
+        // Then apply offset and rows, and return a Collection.
         throw new UnsupportedOperationException("Implement storage execution");
     }
 
     @Override
     public long count(InventoryCriteria criteria, String keyspace) {
-        // Đếm value thỏa criteria trong keyspace.
+        // Count values matching criteria in the keyspace.
         throw new UnsupportedOperationException("Implement storage count");
     }
 }
 ~~~
 
-Đây là skeleton thể hiện hợp đồng generic; phần đọc value, lọc, sort và phân trang phải được triển khai theo adapter thực tế. `getRequiredAdapter()` cung cấp adapter đã đăng ký cho engine. Với backend có query native, engine có thể chuyển criteria và sort thành truy vấn native thay vì tải toàn bộ value về JVM.
+This is a skeleton demonstrating the generic contract; reading values, filtering, sorting, and pagination must be implemented for your actual adapter. `getRequiredAdapter()` supplies the adapter registered with the engine. For backends with native queries, the engine can translate criteria and sort into native queries instead of loading all values into the JVM.
 
-Khi custom engine sử dụng `KeyValueAdapter` làm tham số generic, nó có thể làm việc với nhiều adapter miễn là các thao tác mà engine gọi được hỗ trợ. Nếu engine cần API đặc thù, hãy khai báo adapter type cụ thể và triển khai adapter tương ứng; đừng ép kiểu sang implementation không được bảo đảm.
+When a custom engine uses `KeyValueAdapter` as its generic parameter, it can work with multiple adapters as long as the operations called by the engine are supported. If the engine requires a specialized API, declare the concrete adapter type and implement the corresponding adapter; do not cast to an unguaranteed implementation.
 
-## Đăng ký engine qua MapKeyValueAdapter
+## Registering an Engine via MapKeyValueAdapter
 
-`MapKeyValueAdapter` có constructor nhận query engine:
+`MapKeyValueAdapter` provides a constructor accepting a query engine:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -294,21 +294,21 @@ public class KeyValueConfiguration {
 }
 ~~~
 
-Khi dùng constructor nhận `QueryEngine`, adapter sẽ dùng engine đó cho các thao tác find/count. Constructor mặc định của `MapKeyValueAdapter` dùng `ConcurrentHashMap` làm Map nền; nếu không truyền engine riêng, `AbstractKeyValueAdapter` mặc định dùng `SpelQueryEngine`.
+When using the constructor taking a `QueryEngine`, the adapter uses that engine for find/count operations. The default constructor of `MapKeyValueAdapter` uses `ConcurrentHashMap` as the backing Map; if no custom engine is passed, `AbstractKeyValueAdapter` defaults to `SpelQueryEngine`.
 
-## Khi xây dựng adapter riêng
+## When Building a Custom Adapter
 
-`KeyValueAdapter` định nghĩa các thao tác lưu trữ cơ bản như `put`, `get`, `delete`, `contains`, `count(keyspace)`, `getAllOf`, `entries`, `deleteAllOf` và `clear`. Adapter ánh xạ các thao tác này sang API native của kho dữ liệu.
+`KeyValueAdapter` defines basic storage operations such as `put`, `get`, `delete`, `contains`, `count(keyspace)`, `getAllOf`, `entries`, `deleteAllOf`, and `clear`. The adapter maps these operations to the data store's native API.
 
-`AbstractKeyValueAdapter` giữ một `QueryEngine` và cung cấp phần triển khai truy vấn `find`/`count(KeyValueQuery, keyspace)` bằng cách ủy quyền cho engine. Adapter tùy chỉnh có thể kế thừa lớp này, truyền engine qua constructor `super(queryEngine)`, rồi triển khai các thao tác primitive theo backend. Engine truy cập adapter đã đăng ký thông qua `getRequiredAdapter()`.
+`AbstractKeyValueAdapter` holds a `QueryEngine` and provides query implementations `find`/`count(KeyValueQuery, keyspace)` by delegating to the engine. A custom adapter can extend this class, pass the engine via `super(queryEngine)`, and implement the backend primitives. The engine accesses the registered adapter via `getRequiredAdapter()`.
 
-Nếu truyền `null` làm query engine cho constructor của `AbstractKeyValueAdapter`, lớp nền sử dụng `SpelQueryEngine` mặc định. Vì vậy, khi adapter cần criteria riêng, phải truyền engine tương ứng thay vì trông chờ lớp nền tự suy ra kiểu criteria.
+If `null` is passed as the query engine to `AbstractKeyValueAdapter`'s constructor, the base class falls back to the default `SpelQueryEngine`. Therefore, when an adapter requires custom criteria, you must pass the corresponding engine rather than expecting the base class to infer the criteria type.
 
-Một engine có thể gọi các API chung như `getAllOf(keyspace)` rồi lọc/sắp xếp trong JVM. Với backend có query native, engine có thể chuyển criteria và sort thành truy vấn phía server để tận dụng index và giới hạn dữ liệu truyền về. Chọn cách triển khai dựa trên khả năng thật của backend, không chỉ dựa trên generic type.
+An engine may call general APIs such as `getAllOf(keyspace)` and filter/sort in the JVM. For backends with native queries, the engine can translate criteria and sort into server-side queries to leverage indexes and limit transferred data. Choose the implementation based on the backend's real capabilities, not just generic types.
 
-## Đăng ký QueryEngineFactory cho Repository
+## Registering QueryEngineFactory for Repositories
 
-Khi repository infrastructure cần tạo engine, có thể dùng `QueryEngineFactory`. Factory cung cấp phương thức `create()` trả về một `QueryEngine<?, ?, ?>`:
+When repository infrastructure needs to instantiate an engine, `QueryEngineFactory` can be used. The factory provides a `create()` method returning a `QueryEngine<?, ?, ?>`:
 
 ~~~java
 import org.springframework.data.keyvalue.core.QueryEngine;
@@ -323,7 +323,7 @@ public final class InventoryQueryEngineFactory implements QueryEngineFactory {
 }
 ~~~
 
-Với Map Repository, có thể đăng ký factory qua `@EnableMapRepositories`; thuộc tính `queryEngineFactory` có từ Spring Data KeyValue 3.3.1:
+For Map Repositories, the factory can be registered via `@EnableMapRepositories`; the `queryEngineFactory` attribute has been available since Spring Data KeyValue 3.3.1:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -338,73 +338,73 @@ public class InventoryRepositoryConfiguration {
 }
 ~~~
 
-Factory và query creator phải tạo ra criteria tương thích. `@EnableMapRepositories` mặc định dùng `PredicateQueryCreator`, tức query method dẫn xuất sẽ tạo criteria dạng `Predicate`. Nếu engine tùy chỉnh mong đợi `InventoryCriteria`, cần cấu hình `queryCreator` tương ứng để tạo đúng kiểu criteria; chỉ thay `queryEngineFactory` là chưa đủ. Nếu không cần derived query, có thể gọi `KeyValueOperations` trực tiếp với `KeyValueQuery<InventoryCriteria>`.
+The factory and query creator must produce compatible criteria. `@EnableMapRepositories` defaults to `PredicateQueryCreator`, meaning derived query methods generate `Predicate`-typed criteria. If a custom engine expects `InventoryCriteria`, configure a matching `queryCreator` to produce that criteria type; changing `queryEngineFactory` alone is not enough. If derived queries are not needed, you can call `KeyValueOperations` directly with `KeyValueQuery<InventoryCriteria>`.
 
-## Tương thích giữa QueryCreator và QueryEngine
+## Compatibility Between QueryCreator and QueryEngine
 
-Repository derived query có thêm một thành phần tạo criteria từ tên method:
+Repository derived queries introduce an additional component that builds criteria from method names:
 
-| Thành phần | Kết quả cần thống nhất |
+| Component | Output that must align |
 |---|---|
-| `QueryCreator` | Tạo criteria có kiểu xác định |
-| `KeyValueQuery` | Chứa criteria đó |
-| `CriteriaAccessor` | Phân giải đúng kiểu criteria |
-| `QueryEngine` | Nhận đúng kiểu criteria sau khi phân giải |
-| `SortAccessor` | Trả đúng kiểu sort mà engine khai báo |
+| `QueryCreator` | Produces criteria of a defined type |
+| `KeyValueQuery` | Holds those criteria |
+| `CriteriaAccessor` | Resolves the exact criteria type |
+| `QueryEngine` | Receives the exact resolved criteria type |
+| `SortAccessor` | Returns the exact sort type declared by the engine |
 
-Ví dụ, nếu `QueryCreator` tạo `Predicate<Product>`, `CriteriaAccessor` phải trả Predicate và engine phải xử lý Predicate. Nếu muốn criteria là `InventoryCriteria`, query creator tùy chỉnh phải tạo object này; accessor và engine cùng khai báo `InventoryCriteria`.
+For example, if `QueryCreator` produces `Predicate<Product>`, `CriteriaAccessor` must return Predicate and the engine must handle Predicate. If criteria should be `InventoryCriteria`, a custom query creator must construct this object; both the accessor and the engine must declare `InventoryCriteria`.
 
-Không nên cấu hình query creator và engine độc lập mà không kiểm tra kiểu đầu ra/đầu vào. Lỗi mismatch thường xuất hiện khi query chạy, dù ứng dụng có thể khởi động thành công.
+Do not configure a query creator and engine independently without verifying their input/output types. Mismatch errors typically surface only at query execution time, even though the application may start up cleanly.
 
-## Quy trình kiểm tra một tích hợp mới
+## Verification Workflow for a New Integration
 
-Trước khi đưa query engine tùy chỉnh vào ứng dụng, hãy xác minh lần lượt:
+Before shipping a custom query engine into an application, verify each step in order:
 
-1. **Criteria type:** xác định kiểu criteria được đặt trong `KeyValueQuery`.
-2. **Criteria accessor:** xác nhận accessor trả đúng kiểu, xử lý null và từ chối criteria không hợp lệ.
-3. **Sort type:** xác định engine cần `Comparator<?>` hay representation riêng.
-4. **Sort accessor:** xác nhận kiểu trả về tương thích và hành vi khi query không có sort.
-5. **Query engine:** kiểm tra generic `ADAPTER, CRITERIA, SORT` cùng chữ ký `execute` và `count`.
-6. **Adapter:** xác nhận adapter đã gắn engine và engine truy cập đúng keyspace.
-7. **Repository query creator:** nếu dùng derived query, bảo đảm query creator tạo đúng criteria type.
-8. **Pagination:** lọc, sort rồi mới áp dụng offset và rows.
-9. **Count:** đếm toàn bộ phần tử khớp criteria, không áp dụng giới hạn trang.
-10. **Error path:** kiểm thử criteria sai kiểu, sort property không tồn tại và lỗi backend.
+1. **Criteria type:** identify the criteria type placed in `KeyValueQuery`.
+2. **Criteria accessor:** confirm the accessor returns the right type, handles null, and rejects invalid criteria.
+3. **Sort type:** determine whether the engine expects `Comparator<?>` or a custom representation.
+4. **Sort accessor:** confirm compatible return type and behavior when the query has no sort.
+5. **Query engine:** verify generics `ADAPTER, CRITERIA, SORT` along with `execute` and `count` signatures.
+6. **Adapter:** confirm the adapter is wired with the engine and the engine accesses the right keyspace.
+7. **Repository query creator:** if using derived queries, ensure the query creator produces the right criteria type.
+8. **Pagination:** filter, sort, and only then apply offset and rows.
+9. **Count:** count all elements matching criteria without applying page limits.
+10. **Error path:** test wrong criteria types, non-existent sort properties, and backend errors.
 
-## Ma trận kiểm thử
+## Test Matrix
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected verification outcome |
 |---|---|
-| Query không có criteria | Engine áp dụng semantics mặc định đã thiết kế |
-| Query có criteria đúng kiểu | Accessor trả đúng object và kết quả lọc chính xác |
-| Query có criteria sai kiểu | Accessor báo lỗi rõ ràng, không ClassCastException muộn |
-| Query không có Sort | Sort accessor trả null; engine không sort ngoài ý muốn |
-| Query có Sort | Comparator/representation được áp dụng đúng chiều và property |
-| Property sort không tồn tại | Lỗi được phát hiện và thông báo có ích |
-| Offset và rows | Kết quả đúng trang sau khi lọc và sort |
-| Count có offset/rows | Count vẫn phản ánh tổng số phần tử phù hợp, không chỉ số phần tử trong trang |
-| Query qua Repository | QueryCreator, accessor và engine dùng cùng criteria type |
-| Query qua Template | KeyValueOperations truyền KeyValueQuery đến đúng adapter/engine |
+| Query with no criteria | Engine applies designed default semantics |
+| Query with valid criteria type | Accessor returns the right object and filtering is accurate |
+| Query with wrong criteria type | Accessor fails clearly without a late ClassCastException |
+| Query with no Sort | Sort accessor returns null; engine performs no unintended sorting |
+| Query with Sort | Comparator/representation is applied in the right direction and property |
+| Non-existent sort property | Error is detected with a helpful message |
+| Offset and rows | Results return the exact page after filtering and sorting |
+| Count with offset/rows | Count still reflects total matching elements, not page size |
+| Query via Repository | QueryCreator, accessor, and engine share the same criteria type |
+| Query via Template | KeyValueOperations forwards KeyValueQuery to the right adapter/engine |
 
-Nên có unit test riêng cho criteria accessor và sort accessor, unit test cho thuật toán lọc/sắp xếp của engine, cùng integration test khởi tạo adapter, template và repository như cấu hình triển khai.
+Include dedicated unit tests for the criteria accessor and sort accessor, unit tests for the engine's filtering/sorting algorithm, and integration tests wiring the adapter, template, and repositories just like deployment configuration.
 
-## Lỗi tích hợp thường gặp
+## Common Integration Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `IllegalArgumentException` khi resolve criteria | Criteria không đúng kiểu accessor mong đợi | Kiểm tra `KeyValueQuery.getCriteria()` và QueryCreator |
-| `ClassCastException` trong engine | Generic criteria/sort khai báo không khớp với giá trị runtime | Đồng bộ ba tham số generic với hai accessor |
-| Sort không có tác dụng | Query không có Sort hoặc accessor không được engine sử dụng | Kiểm tra `setSort`, SortAccessor và wiring |
-| Sort sai property | Property path hoặc SpEL không truy cập được thuộc tính | Xác minh getter, đường dẫn và comparator |
-| Derived query lỗi nhưng template query chạy | QueryCreator của repository tạo criteria khác với criteria dùng trực tiếp | Cấu hình queryCreator tương thích |
-| Query chạy nhưng chậm | Engine lọc/sort toàn bộ value trong bộ nhớ | Dùng backend query native, index hoặc giới hạn dữ liệu |
-| Count khác số trang | Count và find có thể chạy ở thời điểm khác; count không áp dụng paging | Dùng snapshot/transaction nếu nghiệp vụ cần cùng trạng thái |
+| `IllegalArgumentException` when resolving criteria | Criteria do not match the type expected by the accessor | Check `KeyValueQuery.getCriteria()` and QueryCreator |
+| `ClassCastException` inside engine | Generic criteria/sort declarations do not match runtime values | Align all three generic parameters with both accessors |
+| Sort has no effect | Query has no Sort or accessor is ignored by the engine | Check `setSort`, SortAccessor, and wiring |
+| Sorting by the wrong property | Property path or SpEL cannot access the field | Verify getters, path, and comparator |
+| Derived query fails while template query works | Repository QueryCreator produces different criteria than direct usage | Configure a compatible queryCreator |
+| Query works but is slow | Engine filters/sorts all values in memory | Use native backend queries, indexes, or data limits |
+| Count differs from paged size | Count and find may run at different times; count ignores paging | Use snapshots/transactions if business logic requires identical state |
 
-## Kết luận
+## Conclusion
 
-Một tích hợp QueryEngine đúng phải giữ thống nhất kiểu criteria và kiểu sort từ `KeyValueQuery`, qua `CriteriaAccessor` và `SortAccessor`, đến generic và phương thức thực thi của `QueryEngine`. Adapter chịu trách nhiệm cung cấp dữ liệu; engine chịu trách nhiệm lọc, sắp xếp, phân trang và đếm theo hợp đồng đã chọn. Với repository derived query, `QueryCreator` cũng phải tạo đúng criteria type. Hãy kiểm tra từng ranh giới kiểu và kiểm thử cả đường Template lẫn Repository trước khi dùng adapter tùy chỉnh.
+A sound QueryEngine integration keeps criteria and sort types consistent from `KeyValueQuery`, through `CriteriaAccessor` and `SortAccessor`, into the generics and execution methods of `QueryEngine`. The adapter is responsible for supplying data; the engine is responsible for filtering, sorting, paging, and counting under the chosen contract. For repository derived queries, `QueryCreator` must also produce the right criteria type. Verify every type boundary and test both Template and Repository paths before adopting a custom adapter.
 
-## Tài liệu tham khảo
+## References
 
 - [QueryEngine API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/QueryEngine.html)
 - [CriteriaAccessor API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/CriteriaAccessor.html)

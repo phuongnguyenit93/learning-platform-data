@@ -1,25 +1,25 @@
-# Policy tối thiểu, namespace và ranh giới truy cập bí mật
+# Least-Privilege Policies, Namespaces, and Secret Access Boundaries
 
-Khi Spring Cloud Config Server dùng HashiCorp Vault làm backend, Config Server đọc các giá trị cấu hình và bí mật từ Vault rồi phân phối chúng cho Config Client. Thiết kế này tạo ra một ranh giới bảo mật quan trọng: Vault xác thực danh tính của Config Server và giới hạn những path mà server được đọc; Config Server lại xác thực các client và quyết định ứng dụng nào được phép nhận từng nhóm cấu hình.
+When Spring Cloud Config Server uses HashiCorp Vault as a backend, Config Server reads configuration values and secrets from Vault and distributes them to Config Clients. This design creates an important security boundary: Vault authenticates Config Server's identity and restricts which paths the server may read; Config Server, in turn, authenticates clients and decides which applications are permitted to receive each configuration group.
 
-Không nên cấp một token Vault có quyền đọc toàn bộ secrets cho Config Server rồi mặc định rằng mọi Config Client chỉ có thể xem dữ liệu của chính nó. Client thường không trực tiếp xác thực với Vault trong mô hình này. Nếu Config Server có quyền rộng, nó có thể trở thành trung gian có khả năng tiết lộ bí mật của nhiều ứng dụng. Cần thiết kế policy, namespace, danh tính runtime và authorization ở cả hai phía.
+You should not issue a Vault token with read access to all secrets for Config Server and assume every Config Client can only see its own data. Clients normally do not authenticate directly to Vault in this model. If Config Server has broad permissions, it can become an intermediary capable of exposing secrets across multiple applications. You must design policies, namespaces, runtime identities, and authorization on both sides.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả ranh giới truy cập giữa Config Client, Config Server và Vault.
-- Thiết kế Vault ACL policy theo nguyên tắc quyền tối thiểu.
-- Phân biệt policy path của KV v1 và KV v2, đặc biệt phần `/data/` và `/metadata/`.
-- Tách secret theo application, profile và nhóm môi trường.
-- Giải thích namespace của Vault và giới hạn phiên bản hỗ trợ.
-- Cấp danh tính cho Config Server bằng token hoặc workload authentication phù hợp.
-- Ngăn Config Client đọc nhầm bí mật của ứng dụng khác thông qua Config Server.
-- Kiểm toán, xoay vòng token, backup và kiểm tra quyền truy cập an toàn.
+- Describe the access boundaries between Config Client, Config Server, and Vault.
+- Design Vault ACL policies following the principle of least privilege.
+- Distinguish KV v1 and KV v2 policy paths, specifically the `/data/` and `/metadata/` segments.
+- Separate secrets by application, profile, and environment group.
+- Explain Vault namespaces and version support limitations.
+- Provision Config Server's identity using an appropriate token or workload authentication method.
+- Prevent Config Clients from reading another application's secrets through Config Server.
+- Safely audit, rotate tokens, back up, and verify access permissions.
 
-## 2. Ranh giới bảo mật của mô hình Config Server – Vault
+## 2. Security Boundaries of the Config Server – Vault Model
 
-Trong mô hình phổ biến, Config Server là thành phần duy nhất kết nối đến Vault. Config Client gọi Config Server qua HTTP(S), còn Config Server dùng danh tính riêng để đọc secrets.
+In the common model, Config Server is the only component connecting to Vault. Config Clients call Config Server over HTTP(S), while Config Server uses its own identity to read secrets.
 
 ```mermaid
 flowchart LR
@@ -28,62 +28,62 @@ flowchart LR
     Config -->|Vault token / workload identity| Vault[Vault namespace]
     Vault --> Policy[ACL policy: allowed secret paths]
     Policy --> Secrets[(KV secrets)]
-    Config -->|Environment chỉ dành cho application được phép| ClientA
-    Config -->|Environment chỉ dành cho application được phép| ClientB
+    Config -->|Environment only for authorized application| ClientA
+    Config -->|Environment only for authorized application| ClientB
 ```
 
-Có hai lớp phân quyền riêng:
+There are two separate authorization layers:
 
-1. **Vault → Config Server:** Vault kiểm tra danh tính của Config Server và ACL policy để quyết định server được đọc path nào.
-2. **Config Server → Config Client:** Config Server xác thực client và giới hạn client được yêu cầu application/profile/label nào.
+1. **Vault → Config Server:** Vault verifies Config Server's identity and ACL policies to determine which paths the server can read.
+2. **Config Server → Config Client:** Config Server authenticates the client and restricts which application/profile/label the client may request.
 
-Vault policy không tự động áp dụng cho từng Config Client nếu client không trực tiếp gọi Vault. Vault nhìn thấy danh tính của Config Server, không nhất thiết nhìn thấy danh tính cuối cùng của ứng dụng đang yêu cầu cấu hình.
+Vault policies do not automatically apply per Config Client if clients do not call Vault directly. Vault sees Config Server's identity, not necessarily the identity of the end application requesting configuration.
 
-Ví dụ, nếu Config Server có token đọc `kv/data/orders/*` và `kv/data/payments/*`, một client không được bảo vệ đúng cách có thể thử yêu cầu `/payments/prod` dù nó là `orders`. Vì vậy, phải bảo vệ API Config Server bằng authentication/authorization và có thể tách Config Server hoặc Vault identity theo ranh giới tin cậy.
+For example, if Config Server holds a token able to read `kv/data/orders/*` and `kv/data/payments/*`, an improperly protected client could try requesting `/payments/prod` even though it is `orders`. Therefore, you must protect the Config Server API with authentication/authorization and consider isolating Config Server instances or Vault identities by trust boundary.
 
-## 3. Nguyên tắc quyền tối thiểu trong Vault
+## 3. Principle of Least Privilege in Vault
 
-Vault ACL policy mặc định từ chối thao tác không được cấp. Policy nên chỉ cấp capability cần thiết cho đúng path và đúng danh tính.
+Vault ACL policies deny ungranted operations by default. Policies should grant only the necessary capabilities for the exact paths and identities.
 
-Các capability thường gặp:
+Common capabilities:
 
-| Capability | Ý nghĩa | Dùng cho Config Server đọc secret? |
+| Capability | Meaning | Needed by Config Server to read secrets? |
 | --- | --- | --- |
-| `read` | Đọc dữ liệu tại path | Có, nếu backend cần lấy giá trị |
-| `list` | Liệt kê các path/key con | Chỉ cấp khi luồng thực tế cần liệt kê |
-| `create` | Tạo dữ liệu mới | Không cần cho Config Server chỉ đọc |
-| `update` | Ghi hoặc cập nhật dữ liệu | Không cần cho Config Server chỉ đọc |
-| `delete` | Xóa dữ liệu | Không cần cho Config Server chỉ đọc |
-| `sudo` | Cho phép một số thao tác đặc quyền | Không cấp cho Config Server runtime thông thường |
+| `read` | Read data at the path | Yes, if the backend needs to retrieve values |
+| `list` | List child paths/keys | Grant only if the actual flow requires listing |
+| `create` | Create new data | Not needed for a read-only Config Server |
+| `update` | Write or update data | Not needed for a read-only Config Server |
+| `delete` | Delete data | Not needed for a read-only Config Server |
+| `sudo` | Permit certain privileged operations | Do not grant to standard Config Server runtimes |
 
-Một policy read-only thường không cần `create`, `update`, `delete` hoặc `sudo`. Cũng không nên cấp `list` trên toàn bộ mount nếu server chỉ cần đọc các path đã biết. `list` có thể tiết lộ tên secret và cấu trúc ứng dụng ngay cả khi giá trị không được đọc.
+A read-only policy normally does not need `create`, `update`, `delete`, or `sudo`. Nor should you grant `list` across an entire mount if the server only needs to read known paths. `list` can reveal secret names and application structure even when values are not read.
 
-Hãy tách danh tính theo nhiệm vụ:
+Separate identities by duty:
 
-- Config Server runtime: đọc đúng path cần phân phối.
-- Pipeline cập nhật secret: ghi đúng path cần quản lý.
-- Người vận hành Vault: quản trị auth method, policy, namespace và secret engine theo vai trò được phê duyệt.
-- Quy trình backup/restore: quyền riêng, không dùng token runtime của Config Server.
+- Config Server runtime: read only the paths it needs to distribute.
+- Secret update pipeline: write only the paths it manages.
+- Vault operators: administer auth methods, policies, namespaces, and secret engines under approved roles.
+- Backup/restore workflows: dedicated permissions, never reusing Config Server's runtime token.
 
-Không sử dụng root token trong ứng dụng, container, CI/CD hoặc file cấu hình. Root token dành cho thao tác bootstrap/quản trị đặc biệt và cần được bảo vệ theo quy trình Vault.
+Never use a root token in applications, containers, CI/CD, or configuration files. Root tokens are reserved for special bootstrap/administrative tasks and must be protected under Vault governance procedures.
 
-## 4. Hiểu path của KV v1 và KV v2
+## 4. Understanding KV v1 and KV v2 Paths
 
-Trước khi viết policy, cần biết secret engine đang dùng KV version nào. Cùng một secret có thể có đường dẫn API khác nhau giữa KV v1 và KV v2.
+Before writing policies, identify which KV version the secret engine uses. The same secret can have different API paths between KV v1 and KV v2.
 
-Giả sử mount path là `kv` và secret logic là `orders/prod`.
+Suppose the mount path is `kv` and the logical secret is `orders/prod`.
 
-| Nội dung | KV v1 | KV v2 |
+| Aspect | KV v1 | KV v2 |
 | --- | --- | --- |
-| Đường dẫn dữ liệu trong ACL/API | `kv/orders/prod` | `kv/data/orders/prod` |
-| Đường dẫn metadata | Không có lớp metadata KV v2 | `kv/metadata/orders/prod` |
-| Đọc giá trị | `read` trên path secret | `read` trên path có `/data/` |
-| Liệt kê secret | `list` trên path phù hợp | `list` trên path `/metadata/` |
-| Versioning dữ liệu | Không có version history KV v2 | Có version, soft delete và metadata theo cấu hình |
+| Data path in ACL/API | `kv/orders/prod` | `kv/data/orders/prod` |
+| Metadata path | No KV v2 metadata layer | `kv/metadata/orders/prod` |
+| Reading values | `read` on secret path | `read` on path with `/data/` |
+| Listing secrets | `list` on corresponding path | `list` on `/metadata/` path |
+| Data versioning | No KV v2 version history | Supports versions, soft delete, and metadata per configuration |
 
-Lệnh CLI `vault kv get -mount=kv orders/prod` che giấu phần `/data/` của API KV v2. Khi viết ACL policy, phải dùng API path đúng, không sao chép máy móc path hiển thị trong lệnh CLI.
+The CLI command `vault kv get -mount=kv orders/prod` hides the `/data/` portion of the KV v2 API. When writing ACL policies, use the exact API path rather than mechanically copying the path shown in CLI commands.
 
-Ví dụ policy KV v2:
+Example KV v2 policy:
 
 ```hcl
 path "kv/data/orders/prod" {
@@ -91,9 +91,9 @@ path "kv/data/orders/prod" {
 }
 ```
 
-Policy này chỉ cho phép đọc secret `orders/prod` trên mount `kv`. Nó không cho phép đọc `payments/prod`, cũng không cho phép tạo, sửa hoặc xóa secret.
+This policy only allows reading the `orders/prod` secret on the `kv` mount. It does not allow reading `payments/prod`, nor does it allow creating, modifying, or deleting secrets.
 
-Với KV v1, path tương ứng sẽ là:
+With KV v1, the corresponding path would be:
 
 ```hcl
 path "kv/orders/prod" {
@@ -101,13 +101,13 @@ path "kv/orders/prod" {
 }
 ```
 
-Trước khi áp dụng policy, xác nhận mount path, KV version và cách Spring Cloud Config tạo path từ application/profile. Không giả định `secret` là mount name trong mọi môi trường.
+Before applying policies, confirm the mount path, KV version, and how Spring Cloud Config constructs paths from application/profile. Do not assume `secret` is the mount name in every environment.
 
-## 5. Thiết kế path theo application và profile
+## 5. Designing Paths by Application and Profile
 
-Một cách tổ chức dễ quản trị là tách cấu hình chung, cấu hình riêng ứng dụng và cấu hình theo môi trường.
+A manageable organization separates shared configuration, application-specific configuration, and environment-specific configuration.
 
-Ví dụ mount KV v2 tên `kv`:
+Example KV v2 mount named `kv`:
 
 ```text
 kv/
@@ -122,14 +122,14 @@ kv/
     └── prod
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `application`: các thuộc tính dùng chung nếu nhóm có chủ đích chia sẻ.
-- `orders/default`: secret nền cho `orders`.
-- `orders/prod`: secret riêng của `orders` trong production.
-- `payments/prod`: secret riêng của `payments` trong production.
+- `application`: shared properties if the team intentionally shares them.
+- `orders/default`: baseline secrets for `orders`.
+- `orders/prod`: secrets specific to `orders` in production.
+- `payments/prod`: secrets specific to `payments` in production.
 
-Spring Cloud Config Vault backend có các thuộc tính như `backend`, `default-key`, `profile-separator` và `kv-version` để điều khiển mount, khóa mặc định, cách ghép profile và phiên bản KV. Ví dụ:
+Spring Cloud Config's Vault backend provides properties such as `backend`, `default-key`, `profile-separator`, and `kv-version` to control the mount, default key, profile joining, and KV version. Example:
 
 ```yaml
 spring:
@@ -146,19 +146,19 @@ spring:
           profile-separator: /
 ```
 
-Đây là cấu hình minh họa. Đường dẫn thực tế mà Config Server truy vấn phụ thuộc phiên bản Spring Cloud Config và cách đặt `profile-separator`. Hãy kiểm tra endpoint và log backend trong môi trường thử nghiệm trước khi tạo policy production.
+This is an illustrative configuration. The exact paths queried by Config Server depend on the Spring Cloud Config version and how `profile-separator` is set. Inspect endpoints and backend logs in a test environment before authoring production policies.
 
-Không dùng một path chung như `kv/data/shared/*` cho tất cả bí mật chỉ vì nhiều service cần một vài thuộc tính giống nhau. Nếu thật sự cần secret dùng chung, xác định chủ sở hữu, danh sách consumer và quyền đọc riêng; nếu chỉ cần cấu hình không nhạy cảm, cân nhắc để trong Git.
+Do not use a catch-all shared path like `kv/data/shared/*` for all secrets simply because multiple services share a few properties. If shared secrets are truly needed, define an owner, consumer list, and scoped read permissions; if only non-sensitive configuration is needed, consider keeping it in Git.
 
-## 6. Ví dụ ACL policy cho một application
+## 6. Example ACL Policy for a Single Application
 
-Giả sử Config Server chỉ phục vụ ứng dụng `orders` và cần đọc:
+Suppose Config Server only serves the `orders` application and needs to read:
 
-- Secret nền `application`.
-- Secret nền của `orders`.
-- Secret theo profile `orders/prod`.
+- Baseline `application` secrets.
+- Baseline secrets for `orders`.
+- Profile-specific secrets `orders/prod`.
 
-Với KV v2 mount `kv`, policy có thể là:
+With a KV v2 mount `kv`, the policy can be:
 
 ```hcl
 path "kv/data/application" {
@@ -174,7 +174,7 @@ path "kv/data/orders/prod" {
 }
 ```
 
-Policy này không cấp quyền đọc `kv/data/payments/prod`. Nếu backend thực tế đọc path với cấu trúc khác, hãy điều chỉnh đúng theo request đã quan sát. Không mở rộng thành:
+This policy does not grant read access to `kv/data/payments/prod`. If the actual backend reads paths with a different structure, adjust strictly to the observed requests. Do not broaden it to:
 
 ```hcl
 path "kv/data/*" {
@@ -182,9 +182,9 @@ path "kv/data/*" {
 }
 ```
 
-trừ khi có một lý do được phê duyệt và ranh giới tin cậy thực sự yêu cầu quyền đọc toàn mount. Wildcard rộng làm tăng hậu quả khi Config Server bị xâm nhập hoặc authorization ở tầng Config Server cấu hình sai.
+unless there is an approved reason and the trust boundary genuinely requires whole-mount read access. Broad wildcards amplify the impact if Config Server is compromised or if authorization at the Config Server layer is misconfigured.
 
-Nếu backend cần liệt kê secret, chỉ cấp `list` trên metadata path cụ thể cần thiết của KV v2. Ví dụ:
+If the backend needs to list secrets, grant `list` only on the specific KV v2 metadata paths required. For example:
 
 ```hcl
 path "kv/metadata/orders/*" {
@@ -192,11 +192,11 @@ path "kv/metadata/orders/*" {
 }
 ```
 
-Chỉ thêm rule này sau khi xác nhận backend hoặc thao tác quản trị thực sự cần list. Không cấp `list` rộng trên `kv/metadata/*` theo thói quen.
+Only add this rule after confirming the backend or administrative workflow truly needs list. Do not grant broad `list` on `kv/metadata/*` out of habit.
 
-## 7. Policy dùng chung cho nhiều application: cân nhắc ranh giới
+## 7. Shared Policies for Multiple Applications: Boundary Considerations
 
-Một Config Server phục vụ nhiều ứng dụng có thể cần đọc nhiều path. Có thể tạo một policy với danh sách path cụ thể:
+A Config Server serving multiple applications may need to read multiple paths. You can create a policy listing specific paths:
 
 ```hcl
 path "kv/data/application" {
@@ -212,22 +212,22 @@ path "kv/data/payments/*" {
 }
 ```
 
-Policy này giới hạn ở một số nhánh application nhưng vẫn cho token của Config Server đọc bí mật của cả `orders` và `payments`. Nó chỉ phù hợp nếu Config Server được tin cậy như một broker bí mật chung và API Config Server có authorization đủ chặt.
+This policy is scoped to certain application branches yet still lets Config Server's token read secrets for both `orders` and `payments`. It is only appropriate if Config Server is trusted as a shared secret broker and the Config Server API enforces sufficiently strict authorization.
 
-Nếu cần ranh giới mạnh hơn, cân nhắc:
+If stronger boundaries are needed, consider:
 
-- Một Config Server instance hoặc deployment cho từng nhóm ứng dụng có mức độ tin cậy khác nhau.
-- Một Vault identity/policy riêng cho từng Config Server deployment.
-- Namespace riêng cho từng tenant hoặc domain nếu Vault Enterprise được sử dụng.
-- Không phân phối secret qua Config Server nếu ứng dụng có thể lấy trực tiếp từ Vault bằng workload identity riêng và kiến trúc cho phép.
+- Separate Config Server instances or deployments for application groups with different trust levels.
+- A dedicated Vault identity/policy per Config Server deployment.
+- Dedicated namespaces per tenant or domain if Vault Enterprise is in use.
+- Not distributing secrets via Config Server if applications can fetch them directly from Vault using their own workload identities and the architecture permits it.
 
-Không nên coi `spring.application.name` trong request là bằng chứng danh tính. Client có thể sửa URL request nếu Config Server không xác thực và giới hạn application mà client được phép yêu cầu.
+Do not treat `spring.application.name` in a request as proof of identity. Clients can alter request URLs if Config Server does not authenticate clients and restrict which applications each client is allowed to request.
 
-## 8. Namespace trong Vault là gì?
+## 8. What Is a Namespace in Vault?
 
-Vault Enterprise hỗ trợ namespace để tạo các ranh giới quản trị và dữ liệu logic. Mỗi namespace có thể có auth methods, policies, secret engines, entities và cấu hình riêng. Namespace giúp nhiều nhóm hoặc tenant dùng chung một Vault cluster mà vẫn phân tách không gian quản lý.
+Vault Enterprise supports namespaces to create logical administrative and data boundaries. Each namespace can have its own auth methods, policies, secret engines, entities, and configuration. Namespaces allow multiple teams or tenants to share a Vault cluster while isolating management spaces.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 root
@@ -240,17 +240,17 @@ root
     └── kv (secret engine)
 ```
 
-Namespace `platform/orders` có thể có mount `kv` và policy riêng; namespace `platform/payments` cũng có thể có mount tên `kv` nhưng dữ liệu và policy được quản lý trong namespace khác.
+Namespace `platform/orders` can have its own `kv` mount and policies; namespace `platform/payments` can also have a mount named `kv`, yet its data and policies are managed inside a separate namespace.
 
-Namespace không chỉ là một tiền tố thư mục. Nó là context quản trị và truy cập của Vault. Cùng một mount path như `kv` trong hai namespace khác nhau không có nghĩa là cùng một secret engine hoặc cùng dữ liệu.
+A namespace is not merely a directory prefix. It is a Vault administrative and access context. The same mount path like `kv` in two different namespaces does not mean the same secret engine or the same data.
 
-Namespace là tính năng của Vault Enterprise và các dịch vụ Vault hỗ trợ namespace; không phải mọi bản Vault OSS đều có khả năng này. Nếu nền tảng không hỗ trợ namespace, cần dùng mount path, policy, auth method và có thể tách cluster để tạo ranh giới phù hợp.
+Namespaces are a feature of Vault Enterprise and Vault services supporting namespaces; not every Vault OSS edition provides this capability. If your platform does not support namespaces, use mount paths, policies, auth methods, and potentially separate clusters to establish proper boundaries.
 
-## 9. Gắn Config Server vào đúng namespace
+## 9. Binding Config Server to the Right Namespace
 
-Khi Config Server truy cập Vault Enterprise namespace, request cần được gửi trong namespace phù hợp. Vault dùng header `X-Vault-Namespace` để chọn namespace. Spring Cloud Config Vault backend có thuộc tính namespace trong các phiên bản hỗ trợ; tên và cách cấu hình phải kiểm tra theo reference documentation của release đang dùng.
+When Config Server accesses a Vault Enterprise namespace, requests must be sent within the appropriate namespace. Vault uses the `X-Vault-Namespace` header to select the namespace. Spring Cloud Config's Vault backend provides a namespace property in supported versions; exact property names and configuration must be checked against your release's reference documentation.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 spring:
@@ -266,44 +266,44 @@ spring:
           kv-version: 2
 ```
 
-Nếu không cấu hình namespace, request có thể đi vào namespace mặc định/root tùy endpoint và cách triển khai. Điều này có thể dẫn đến lỗi `permission denied`, `secret not found` hoặc đọc nhầm vùng dữ liệu nếu policy ở namespace khác nhau.
+If no namespace is configured, requests may hit the default/root namespace depending on endpoint and deployment. This can result in `permission denied`, `secret not found`, or reading the wrong data region if policies reside in a different namespace.
 
-Nguyên tắc:
+Principles:
 
-- Xác định namespace rõ ràng cho từng Config Server deployment.
-- Không nhận namespace tùy ý từ tham số request của Config Client.
-- Không dùng một token có quyền xuyên nhiều namespace nếu ứng dụng chỉ cần một namespace.
-- Kiểm tra cả namespace và mount path khi điều tra lỗi.
-- Ghi namespace trong tài liệu vận hành nhưng không ghi token hoặc secret.
+- Specify the namespace explicitly for each Config Server deployment.
+- Do not accept arbitrary namespaces from Config Client request parameters.
+- Do not use a token spanning multiple namespaces if the application only needs one namespace.
+- Check both the namespace and mount path when investigating errors.
+- Document the namespace in operational runbooks, but never document tokens or secrets.
 
-## 10. Namespace không thay thế policy
+## 10. Namespaces Do Not Replace Policies
 
-Namespace tạo ranh giới giữa các miền quản trị. Policy vẫn quyết định danh tính trong namespace được làm gì.
+Namespaces establish boundaries between administrative domains. Policies still dictate what an identity inside a namespace is allowed to do.
 
-Ví dụ:
+For example:
 
-- Namespace `platform/orders` có thể chứa secret engine `kv`.
-- Policy `orders-config-read` trong namespace đó chỉ cho đọc `kv/data/application` và `kv/data/orders/*`.
-- Token của Config Server được cấp policy này.
-- Token không được tự động đọc secret trong namespace `platform/payments`.
+- Namespace `platform/orders` may contain the `kv` secret engine.
+- Policy `orders-config-read` inside that namespace only allows reading `kv/data/application` and `kv/data/orders/*`.
+- Config Server's token is granted this policy.
+- The token is not automatically allowed to read secrets in namespace `platform/payments`.
 
-Không nên đặt mọi service trong một namespace rồi cấp một policy `read` toàn bộ mount nếu các service có mức độ tin cậy khác nhau. Ngược lại, cũng không cần tạo namespace cho mọi khóa nếu các ứng dụng cùng một domain, cùng chủ sở hữu và có chính sách bảo mật giống nhau. Chọn ranh giới theo tenant, nhóm vận hành, môi trường hoặc mức độ nhạy cảm.
+Do not place every service in one namespace and grant a whole-mount `read` policy if those services have different trust levels. Conversely, there is no need to create a namespace for every key if applications belong to the same domain, same owner, and share the same security policy. Choose boundaries by tenant, operations team, environment, or sensitivity level.
 
-## 11. Cấp danh tính cho Config Server
+## 11. Provisioning Config Server's Identity
 
-Config Server cần xác thực với Vault để lấy token hoặc credential. Một số cách thường gặp:
+Config Server must authenticate to Vault to obtain a token or credentials. Common options include:
 
-| Phương thức | Mô tả | Lưu ý vận hành |
+| Method | Description | Operational Notes |
 | --- | --- | --- |
-| Token | Config Server nhận Vault token được cấp sẵn | Token cần policy hẹp, TTL/renewal và quy trình thu hồi; tránh token dài hạn có quyền rộng |
-| AppRole | Workload xác thực bằng Role ID và Secret ID | Bảo vệ Secret ID, giới hạn response wrapping/TTL và xoay vòng theo chính sách |
-| Kubernetes auth | Pod dùng service account token để xác thực với Vault | Ràng buộc role với namespace, service account và audience phù hợp |
-| Cloud IAM auth | Workload dùng danh tính máy của cloud provider | Tránh phát hành static credential; giới hạn role theo workload và môi trường |
-| Vault Agent auto-auth | Agent lấy/renew token thay workload và cung cấp token theo sink | Bảo vệ sink, quyền file và vòng đời token |
+| Token | Config Server receives a pre-issued Vault token | Token needs narrow policy, TTL/renewal, and revocation procedures; avoid broad long-lived tokens |
+| AppRole | Workload authenticates with Role ID and Secret ID | Protect Secret ID, restrict response wrapping/TTL, and rotate per policy |
+| Kubernetes auth | Pod uses service account token to authenticate to Vault | Bind role to exact namespace, service account, and matching audience |
+| Cloud IAM auth | Workload uses cloud provider machine identity | Avoid issuing static credentials; scope roles by workload and environment |
+| Vault Agent auto-auth | Agent obtains/renews tokens for the workload and writes to a sink | Protect the sink, file permissions, and token lifecycle |
 
-Phương thức thực tế được hỗ trợ phụ thuộc phiên bản Spring Cloud Config, Spring Vault và nền tảng triển khai. Hãy chọn auth method mà release đang dùng hỗ trợ chính thức.
+Actual supported methods depend on the versions of Spring Cloud Config, Spring Vault, and the deployment platform. Choose an auth method officially supported by your release.
 
-Ví dụ đơn giản cho môi trường phát triển dùng token đã cấp:
+Simple development example using a provisioned token:
 
 ```yaml
 spring:
@@ -320,184 +320,184 @@ spring:
           kv-version: 2
 ```
 
-Token được truyền qua biến môi trường trong ví dụ, không viết trực tiếp vào YAML. Trong production, ưu tiên workload identity hoặc cơ chế cấp token ngắn hạn đã được tổ chức phê duyệt. Không đưa token vào Docker image, command line dễ bị lộ, Git hoặc log.
+In this example, the token is passed via an environment variable rather than hardcoded in YAML. In production, prefer workload identity or an organization-approved short-lived token issuance mechanism. Never put tokens into Docker images, exposed command-line flags, Git, or logs.
 
-## 12. Giới hạn quyền của token runtime
+## 12. Restricting Runtime Token Permissions
 
-Token Config Server chỉ cần capability để đọc các path mà Config Server thực sự phải phục vụ. Không cấp quyền quản trị auth method, tạo policy, mount secret engine hoặc đọc system endpoint nếu ứng dụng không cần.
+Config Server's token only needs capabilities to read the paths Config Server actually serves. Do not grant permissions to manage auth methods, create policies, mount secret engines, or read system endpoints unless required by the application.
 
-Ví dụ tạo policy KV v2:
+Example creating a KV v2 policy:
 
 ```bash
 vault policy write orders-config-read orders-config-read.hcl
 ```
 
-Sau đó cấp policy cho danh tính workload thông qua auth method đã chọn. Lệnh minh họa chỉ tạo policy; cách gắn policy vào role/token phụ thuộc auth method.
+Then attach the policy to the workload identity through the chosen auth method. The illustrative command only creates the policy; how the policy binds to a role/token depends on the auth method.
 
-Nên có các giới hạn:
+Recommended constraints:
 
-- Token TTL ngắn phù hợp khả năng renew và vận hành.
-- Token có thể thu hồi khi Config Server bị xâm nhập.
-- Policy không có `write`, `delete`, `sudo` hoặc `root` trừ khi có yêu cầu đặc biệt được phê duyệt.
-- Auth role ràng buộc workload identity, namespace và service account đúng.
-- Mỗi môi trường có danh tính riêng để giảm ảnh hưởng khi credential bị lộ.
-- Theo dõi token renewal, expiry và lỗi xác thực.
+- Short token TTL aligned with renewal capability and operations.
+- Ability to revoke the token if Config Server is compromised.
+- Policy has no `write`, `delete`, `sudo`, or `root` unless an approved exception exists.
+- Auth role binds exact workload identity, namespace, and service account.
+- Each environment has a distinct identity to limit impact if credentials leak.
+- Monitor token renewals, expirations, and authentication failures.
 
-Nếu dùng Vault Agent, cần bảo vệ file sink và bảo đảm tiến trình Config Server chỉ đọc được token của chính nó. Không mount một token quản trị dùng chung vào mọi Pod.
+If using Vault Agent, secure the sink file and ensure only the Config Server process can read its own token. Never mount a single shared administrative token across all Pods.
 
-## 13. Bảo vệ ranh giới Config Server – Config Client
+## 13. Protecting the Config Server – Config Client Boundary
 
-Đây là điểm quan trọng nhất khi Vault được dùng phía sau Config Server. Vault policy kiểm soát token mà Config Server dùng; nó không tự động lọc response theo danh tính Config Client.
+This is the most critical point when Vault sits behind Config Server. Vault policies control the token Config Server uses; they do not automatically filter responses by Config Client identity.
 
-Ví dụ không an toàn:
+Insecure example:
 
-1. Config Server có token đọc `kv/data/orders/*` và `kv/data/payments/*`.
-2. Config Server expose endpoint cấu hình mà không yêu cầu xác thực.
-3. Một client có thể gọi `/payments/prod` và nhận secret thanh toán.
+1. Config Server holds a token able to read `kv/data/orders/*` and `kv/data/payments/*`.
+2. Config Server exposes its configuration endpoint without requiring authentication.
+3. A client can call `/payments/prod` and receive payment secrets.
 
-Các biện pháp cần có:
+Required safeguards:
 
-- Bật authentication cho Config Server bằng cơ chế phù hợp như OAuth2 resource server, mTLS hoặc cơ chế được nền tảng hỗ trợ.
-- Xác định client principal/service identity và ánh xạ nó với danh sách application được phép.
-- Không cho client tự chọn tùy ý application/profile/label nếu quyền của nó không cho phép.
-- Giới hạn network access đến Config Server; chỉ các workload được phê duyệt mới được gọi.
-- Bảo vệ endpoint Actuator, refresh và endpoint chẩn đoán.
-- Dùng TLS/mTLS trên kết nối client–server và server–Vault theo yêu cầu bảo mật.
-- Không ghi secret trong response log, trace, exception hoặc metric label.
+- Enable authentication on Config Server using an appropriate mechanism such as OAuth2 resource server, mTLS, or a platform-supported mechanism.
+- Identify the client principal/service identity and map it to its allowed application list.
+- Prevent clients from arbitrarily choosing any application/profile/label outside their permissions.
+- Restrict network access to Config Server; only approved workloads should connect.
+- Protect Actuator, refresh, and diagnostic endpoints.
+- Use TLS/mTLS on client–server and server–Vault connections per security requirements.
+- Never log secrets in response logs, traces, exceptions, or metric labels.
 
-Nếu không thể triển khai authorization theo application trong một Config Server chung, hãy tách Config Server deployment và Vault policy theo ranh giới tin cậy. Đây thường là lựa chọn rõ ràng hơn so với cố gắng suy ra quyền chỉ từ tên application trong URL.
+If per-application authorization cannot be implemented inside a shared Config Server, split Config Server deployments and Vault policies by trust boundary. This is usually a clearer choice than trying to infer authorization solely from the application name in the URL.
 
-## 14. Secret versioning và vòng đời thay đổi
+## 14. Secret Versioning and Change Lifecycle
 
-KV v2 lưu nhiều version của secret theo cấu hình engine. Điều này hỗ trợ xem lại version, soft delete và khôi phục version trong giới hạn retention. Tuy nhiên, versioning không thay thế backup Vault và không tự tạo quy trình review giống Git.
+KV v2 retains multiple secret versions according to engine configuration. This supports reviewing versions, soft deletes, and version recovery within retention limits. However, versioning does not replace Vault backups and does not automatically create a Git-like review workflow.
 
-Khi thay secret:
+When changing a secret:
 
-1. Xác định owner và lý do thay đổi.
-2. Ghi secret mới qua pipeline hoặc quy trình quản trị được kiểm soát.
-3. Kiểm tra policy và ứng dụng nhận secret.
-4. Kích hoạt refresh hoặc rollout theo cách ứng dụng hỗ trợ.
-5. Xác minh Config Server đọc đúng version và client đã áp dụng.
-6. Theo dõi lỗi kết nối, xác thực và nghiệp vụ.
-7. Thu hồi secret cũ sau thời gian chuyển tiếp phù hợp.
+1. Identify the owner and reason for change.
+2. Write the new secret via a pipeline or controlled administrative workflow.
+3. Verify policies and that applications can receive the secret.
+4. Trigger refreshes or rollouts in the manner supported by the application.
+5. Verify Config Server reads the right version and clients applied it.
+6. Monitor connectivity, authentication, and business errors.
+7. Revoke the old secret after an appropriate transition window.
 
-Không giả định Config Server tự động phát hiện mọi thay đổi Vault ngay tức thì. Cơ chế refresh phụ thuộc backend, thời điểm đọc, cache, client refresh và cách bean sử dụng giá trị. Với secret quan trọng, cần chủ động kích hoạt refresh và xác minh từng instance.
+Do not assume Config Server detects every Vault change instantaneously. Refresh behavior depends on the backend, read timing, caching, client refresh, and how beans consume values. For critical secrets, actively trigger refreshes and verify each instance.
 
-## 15. Audit và giám sát truy cập
+## 15. Auditing and Access Monitoring
 
-Vault audit device ghi lại các request và response metadata phục vụ điều tra. Audit log có thể chứa path, operation, identity và metadata; không nên coi audit log là nơi lưu an toàn cho giá trị secret.
+Vault audit devices record request and response metadata for investigations. Audit logs may contain paths, operations, identities, and metadata; do not treat audit logs as a safe storage location for secret values.
 
-Nên giám sát:
+What to monitor:
 
-- Danh tính Config Server đăng nhập Vault và token renewal.
-- Path được đọc và capability được sử dụng.
-- Các lần `permission denied` hoặc truy cập path ngoài policy.
-- Thay đổi policy, auth role, namespace và secret engine.
-- Secret version mới, thao tác delete/undelete và thay đổi retention.
-- Lỗi TLS hoặc lỗi kết nối Vault.
-- Config Server trả cấu hình cho application nào và client principal nào.
+- Config Server identities logging into Vault and token renewals.
+- Paths read and capabilities exercised.
+- `permission denied` events or out-of-policy path accesses.
+- Changes to policies, auth roles, namespaces, and secret engines.
+- New secret versions, delete/undelete operations, and retention changes.
+- TLS errors or Vault connectivity failures.
+- Which application and client principal Config Server served configuration to.
 
-Audit log cần được bảo vệ khỏi sửa/xóa trái phép, lưu trữ theo chính sách và có quyền truy cập giới hạn. Cấu hình audit phải tránh ghi dữ liệu nhạy cảm không cần thiết và tuân thủ chính sách của tổ chức.
+Audit logs must be protected against unauthorized modification/deletion, retained per policy, and restricted in access. Audit configuration should avoid recording unnecessary sensitive data and comply with organizational policy.
 
-## 16. Kiểm tra policy trước khi triển khai
+## 16. Testing Policies Before Deployment
 
-Vault cung cấp lệnh kiểm tra capability của token trên path cụ thể:
+Vault provides a command to inspect a token's capabilities on a specific path:
 
 ```bash
 vault token capabilities kv/data/orders/prod
 ```
 
-Lệnh trả về các capability mà token hiện tại có trên path. Khi kiểm thử, hãy dùng token của đúng Config Server role, không dùng root token vì kết quả của root không phản ánh quyền runtime.
+The command returns the capabilities the current token holds on that path. During testing, use a token from the exact Config Server role, not a root token, because root token results do not reflect runtime permissions.
 
-Các trường hợp cần thử:
+Cases to test:
 
-| Kiểm tra | Kết quả mong muốn |
+| Check | Expected Result |
 | --- | --- |
-| Đọc `kv/data/orders/prod` | `read` được phép |
-| Đọc `kv/data/payments/prod` với policy orders-only | `deny` |
-| Ghi `kv/data/orders/prod` bằng token Config Server | `deny` |
-| Xóa secret bằng token Config Server | `deny` |
-| List metadata path không cần thiết | `deny` |
-| Truy cập cùng mount ở namespace khác | `deny` nếu token không được cấp quyền ở namespace đó |
+| Read `kv/data/orders/prod` | `read` allowed |
+| Read `kv/data/payments/prod` with orders-only policy | `deny` |
+| Write `kv/data/orders/prod` with Config Server token | `deny` |
+| Delete secret with Config Server token | `deny` |
+| List unnecessary metadata paths | `deny` |
+| Access the same mount in another namespace | `deny` if token is not authorized in that namespace |
 
-Ngoài kiểm tra ACL, cần gọi Config Server bằng danh tính của client `orders` và thử yêu cầu application `payments`. Kết quả phải bị từ chối ở tầng Config Server nếu client không được phép. Kiểm thử này chứng minh ranh giới end-to-end chứ không chỉ policy Vault.
+Beyond ACL checks, call Config Server using the `orders` client identity and attempt to request the `payments` application. The request must be rejected at the Config Server layer if the client is unauthorized. This test proves the end-to-end boundary rather than Vault policies alone.
 
-## 17. Backup và khôi phục
+## 17. Backup and Recovery
 
-Policy và namespace chỉ có ý nghĩa khi dữ liệu, auth method và cấu hình cần thiết có thể phục hồi. Kế hoạch backup cần bao gồm:
+Policies and namespaces only matter if required data, auth methods, and configuration can be recovered. A backup plan should cover:
 
-- Secret data và version metadata.
-- Policy ACL và auth role/method cần để cấp lại token.
-- Namespace, mount path và cấu hình secret engine.
-- Audit configuration và thông tin vận hành cần thiết.
-- Snapshot/storage backup theo kiến trúc Vault đang dùng.
+- Secret data and version metadata.
+- ACL policies and auth roles/methods needed to reissue tokens.
+- Namespaces, mount paths, and secret engine configuration.
+- Audit configuration and required operational metadata.
+- Snapshots/storage backups matching the Vault architecture in use.
 
-Với Integrated Storage (Raft), dùng snapshot theo hướng dẫn Vault, lưu ở vị trí tách biệt, mã hóa và giới hạn quyền truy cập. Với storage backend khác, dùng quy trình backup/restore của backend và Vault phiên bản đang triển khai.
+With Integrated Storage (Raft), take snapshots following Vault guidance, store them in an isolated location, encrypt them, and restrict access. With other storage backends, use the backup/restore procedures for that backend and Vault version.
 
-Thử restore vào môi trường cô lập. Sau restore, xác minh:
+Test restoring into an isolated environment. After restoring, verify:
 
-1. Namespace và secret engine tồn tại.
-2. Secret version cần thiết còn đọc được.
-3. Policy và auth method được khôi phục đúng.
-4. Config Server có thể xác thực bằng danh tính runtime mới.
-5. Token chỉ đọc được path được phép.
-6. Config Server trả đúng application/profile và không lộ secret sang application khác.
+1. Namespaces and secret engines exist.
+2. Required secret versions remain readable.
+3. Policies and auth methods were restored properly.
+4. Config Server can authenticate with the new runtime identity.
+5. Tokens can read only permitted paths.
+6. Config Server serves the right application/profile and does not leak secrets to other applications.
 
-Replication giúp tăng tính sẵn sàng; backup hỗ trợ phục hồi khi dữ liệu bị xóa hoặc hỏng. Hai cơ chế không thay thế nhau.
+Replication improves availability; backups enable recovery when data is deleted or corrupted. The two mechanisms do not replace each other.
 
-## 18. Chẩn đoán lỗi thường gặp
+## 18. Troubleshooting Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Vault trả `permission denied` | Policy thiếu capability hoặc path sai | Kiểm tra KV version, mount path, `/data/` và namespace |
-| Secret tồn tại nhưng Config Server báo không tìm thấy | Sai namespace, backend mount, application/profile hoặc profile separator | Xem request path trong log và kiểm tra bằng Vault CLI/API |
-| Đọc được secret của application khác | Policy quá rộng hoặc Config Server authorization thiếu | Thu hẹp ACL và kiểm thử client principal/application mapping |
-| KV v2 policy không cho đọc | Policy dùng path CLI thay vì API path có `/data/` | Sửa policy thành `mount/data/secret-path` |
-| `list` bị từ chối | Backend hoặc thao tác quản trị cần list metadata | Chỉ cấp `list` trên metadata path hẹp nếu thực sự cần |
-| Token hết hạn | TTL/renewal hoặc auto-auth chưa đúng | Kiểm tra auth method, token renewal và Vault Agent |
-| AppRole login thất bại | Role ID/Secret ID sai, hết hạn hoặc ràng buộc role không khớp | Kiểm tra secret injection, wrapping TTL và role constraints |
-| Pod truy cập nhầm namespace | Namespace header/property chưa đúng | Kiểm tra namespace Config Server và identity được cấp trong namespace đó |
-| Config Client nhận cấu hình cũ | Config Server chưa đọc version mới hoặc client chưa refresh | Kiểm tra Vault value, Config Server response, refresh event và bean lifecycle |
-| Audit log thiếu request | Audit device không hoạt động hoặc log sink lỗi | Kiểm tra audit device status, storage và cảnh báo |
+| Vault returns `permission denied` | Policy missing capability or wrong path | Check KV version, mount path, `/data/`, and namespace |
+| Secret exists but Config Server reports not found | Wrong namespace, backend mount, application/profile, or profile separator | Inspect request paths in logs and test with Vault CLI/API |
+| Able to read another application's secrets | Overly broad policy or missing Config Server authorization | Narrow ACLs and test client principal/application mapping |
+| KV v2 policy denies reads | Policy uses CLI path instead of API path with `/data/` | Update policy to `mount/data/secret-path` |
+| `list` denied | Backend or admin operation needs metadata listing | Grant `list` only on a narrow metadata path if truly needed |
+| Token expired | Incorrect TTL/renewal or auto-auth configuration | Check auth method, token renewal, and Vault Agent |
+| AppRole login failed | Wrong Role ID/Secret ID, expired, or role constraints mismatched | Check secret injection, wrapping TTL, and role constraints |
+| Pod accesses wrong namespace | Incorrect namespace header/property | Check Config Server namespace and identity provisioned in that namespace |
+| Config Client receives stale configuration | Config Server hasn't read new version or client hasn't refreshed | Check Vault value, Config Server response, refresh event, and bean lifecycle |
+| Audit log missing requests | Audit device inactive or log sink failing | Check audit device status, storage, and alerts |
 
-Không xử lý `permission denied` bằng cách cấp `root` hoặc `*`. Xác định chính xác operation/path bị từ chối rồi thêm capability tối thiểu cần thiết.
+Never fix `permission denied` by granting `root` or `*`. Identify the exact denied operation/path and add only the minimum required capability.
 
-## 19. Quy trình triển khai policy và namespace
+## 19. Policy and Namespace Rollout Workflow
 
-1. **Phân loại secret:** xác định dữ liệu nào thực sự cần Vault, owner và consumer.
-2. **Chọn ranh giới:** quyết định mount path, namespace và cách tách theo application/environment.
-3. **Chọn KV version:** xác nhận KV v1/v2 và retention/versioning mong muốn.
-4. **Thiết kế path:** ghi rõ path mà Config Server sẽ đọc cho application, default profile và active profile.
-5. **Viết policy:** chỉ cấp `read` trên path cần thiết; thêm `list` trên metadata path hẹp nếu có bằng chứng cần thiết.
-6. **Tạo auth identity:** dùng workload identity, AppRole hoặc token theo chính sách; không dùng root token.
-7. **Cấu hình Config Server:** backend, namespace, KV version và auth method phù hợp release.
-8. **Bảo vệ client boundary:** bật authentication/authorization và giới hạn application mà mỗi client được yêu cầu.
-9. **Kiểm thử deny:** xác nhận không đọc được secret ngoài path, namespace hoặc application được phép.
-10. **Bật audit và giám sát:** theo dõi login, path access, policy denial và secret changes.
-11. **Thiết lập rotate/backup:** xác định TTL, token renewal, secret version retention, snapshot và restore test.
-12. **Xác minh sau refresh:** kiểm tra Config Server response, Config Client Environment và hành vi bean trên từng instance.
+1. **Classify secrets:** determine what data truly belongs in Vault, its owners, and its consumers.
+2. **Choose boundaries:** decide mount paths, namespaces, and separation by application/environment.
+3. **Choose KV version:** confirm KV v1/v2 and desired retention/versioning.
+4. **Design paths:** document exact paths Config Server will read for application, default profile, and active profiles.
+5. **Author policies:** grant only `read` on required paths; add `list` on narrow metadata paths only if proven necessary.
+6. **Create auth identity:** use workload identity, AppRole, or token per policy; never use a root token.
+7. **Configure Config Server:** set backend, namespace, KV version, and auth method matching your release.
+8. **Protect client boundary:** enable authentication/authorization and restrict which applications each client can request.
+9. **Test denial:** confirm secrets outside allowed paths, namespaces, or applications cannot be read.
+10. **Enable auditing and monitoring:** track logins, path accesses, policy denials, and secret changes.
+11. **Establish rotation/backups:** define TTLs, token renewal, secret version retention, snapshots, and restore tests.
+12. **Verify after refresh:** inspect Config Server responses, Config Client Environments, and bean behavior on each instance.
 
-## 20. Checklist production
+## 20. Production Checklist
 
-- [ ] Config Server dùng danh tính Vault riêng, không dùng root token.
-- [ ] ACL policy chỉ cấp path và capability cần thiết.
-- [ ] Config Server runtime không có `create`, `update`, `delete` hoặc `sudo` nếu không có yêu cầu được duyệt.
-- [ ] Đã phân biệt đúng KV v1 với KV v2 và dùng path `/data/`/`/metadata/` phù hợp.
-- [ ] `list` chỉ được cấp trên metadata path hẹp khi cần.
-- [ ] Secret được tách theo application, profile và mức độ nhạy cảm.
-- [ ] Namespace được cấu hình rõ ràng nếu Vault Enterprise hỗ trợ.
-- [ ] Không nhận namespace hoặc secret path tùy ý từ Config Client.
-- [ ] Auth method ràng buộc danh tính workload và có token TTL/renewal phù hợp.
-- [ ] Token, AppRole Secret ID và private credential không nằm trong Git, image hoặc log.
-- [ ] Config Server xác thực client và giới hạn application/profile client được phép yêu cầu.
-- [ ] Đã thử client `orders` yêu cầu secret `payments` và xác nhận bị từ chối.
-- [ ] Kết nối Config Server–Vault và Config Client–Config Server được bảo vệ bằng TLS theo yêu cầu.
-- [ ] Audit device và cảnh báo truy cập bị từ chối hoạt động.
-- [ ] Có quy trình rotate token, certificate và secret.
-- [ ] Có backup/snapshot và đã thử restore.
-- [ ] Đã xác minh refresh đưa secret mới đến đúng application và instance.
+- [ ] Config Server uses a dedicated Vault identity, not a root token.
+- [ ] ACL policies grant only the necessary paths and capabilities.
+- [ ] Config Server runtime has no `create`, `update`, `delete`, or `sudo` unless an approved exception exists.
+- [ ] KV v1 and KV v2 are properly distinguished, using `/data/` and `/metadata/` paths accordingly.
+- [ ] `list` is granted only on narrow metadata paths when needed.
+- [ ] Secrets are separated by application, profile, and sensitivity level.
+- [ ] Namespaces are configured explicitly if supported by Vault Enterprise.
+- [ ] Arbitrary namespaces or secret paths are not accepted from Config Clients.
+- [ ] Auth method binds workload identity and has appropriate token TTL/renewal.
+- [ ] Tokens, AppRole Secret IDs, and private credentials are not in Git, images, or logs.
+- [ ] Config Server authenticates clients and restricts which applications/profiles clients can request.
+- [ ] Tested the `orders` client requesting `payments` secrets and confirmed rejection.
+- [ ] Config Server–Vault and Config Client–Config Server connections are protected with TLS as required.
+- [ ] Audit devices and denied-access alerts are active.
+- [ ] Procedures exist to rotate tokens, certificates, and secrets.
+- [ ] Backups/snapshots exist and restores have been tested.
+- [ ] Verified that refreshes deliver new secrets to the right application and instances.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - [Spring Cloud Config — Vault Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/vault-backend.html)
 - [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies)

@@ -1,44 +1,44 @@
-# Lệnh script và phạm vi thực thi tệp lệnh
+# The script Command and Script File Execution Scope
 
-Spring Shell cho phép lưu nhiều command vào một tệp rồi chạy lần lượt. Cách này hữu ích khi cần chuẩn bị môi trường, thực hiện một quy trình quản trị lặp lại hoặc chạy một chuỗi thao tác tự động. Tuy nhiên, cần phân biệt hai cách chạy tệp: gọi built-in command `script --file` trong một shell đang hoạt động, và truyền `@file` khi khởi động ứng dụng để dùng runner không tương tác.
+Spring Shell lets you store multiple commands in a file and execute them sequentially. This is useful when preparing an environment, running a repeatable administrative workflow, or executing an automated sequence of actions. However, you must distinguish two ways to run a file: invoking the built-in `script --file` command inside a running shell, and passing `@file` when launching the application to use the non-interactive runner.
 
-Hai cách cùng đọc các dòng command của Spring Shell nhưng có điểm bắt đầu và phạm vi phiên khác nhau. `script --file` chạy bên trong phiên shell hiện tại; `@file` yêu cầu ứng dụng chạy tệp lệnh trong chế độ non-interactive rồi kết thúc. Cả hai đều dùng command đã đăng ký trong ứng dụng, không phải một ngôn ngữ shell tổng quát như Bash hoặc PowerShell.
+Both approaches read Spring Shell command lines, yet they have different entry points and session scopes. `script --file` runs inside the current shell session; `@file` asks the application to run the command file in non-interactive mode and then exit. Both use commands registered in the application, not a general-purpose OS shell language like Bash or PowerShell.
 
-Bài này sử dụng cú pháp và tài liệu Spring Shell 4.0.4.
+This lesson uses Spring Shell 4.0.4 syntax and documentation.
 
-## 1. Tệp script của Spring Shell là gì?
+## 1. What Is a Spring Shell Script File?
 
-Tệp script là một tệp văn bản chứa các command Spring Shell, mỗi dòng là một command. Spring Shell đọc từng dòng và thực thi theo thứ tự xuất hiện trong tệp. Dòng chú thích bắt đầu bằng `//` được bỏ qua.
+A script file is a text file containing Spring Shell commands, one command per line. Spring Shell reads each line and executes them in the order they appear in the file. Comment lines starting with `//` are ignored.
 
-Ví dụ `setup.shell`:
+Example `setup.shell`:
 
 ```text
-// Chuẩn bị môi trường kiểm thử
+// Prepare test environment
 config set environment staging
 remote connect --endpoint https://staging.example.com
 user list --status ACTIVE
 report export --format csv --output ./reports/active-users.csv
 ```
 
-Các command `config`, `remote`, `user` và `report` trong ví dụ là command do ứng dụng cung cấp. Spring Shell không tự tạo các command nghiệp vụ này; chúng phải được đăng ký trong `CommandRegistry` trước khi script gọi chúng.
+The `config`, `remote`, `user`, and `report` commands in the example are application-provided commands. Spring Shell does not generate these business commands automatically; they must be registered in `CommandRegistry` before the script invokes them.
 
-Tệp script không phải một chương trình Bash hay PowerShell. Mỗi dòng được phân tích theo cú pháp command của Spring Shell. Không mặc định rằng các cấu trúc như `if`, `for`, biến môi trường, pipe (`|`), chuyển hướng (`>`) hoặc lệnh hệ điều hành sẽ hoạt động trong tệp. Nếu cần logic điều kiện hoặc vòng lặp, hãy đặt logic đó trong command/service Java hoặc dùng một công cụ điều phối bên ngoài để gọi ứng dụng.
+A script file is not a Bash or PowerShell program. Each line is parsed using Spring Shell command syntax. Do not assume constructs such as `if`, `for`, environment variables, pipes (`|`), redirection (`>`), or OS commands will work inside the file. If you need conditional logic or loops, place that logic in a Java command/service or use an external orchestrator to invoke the application.
 
-## 2. Chạy tệp bằng built-in command `script --file`
+## 2. Running a File with the Built-In `script --file` Command
 
-Khi đã ở prompt Spring Shell, gọi built-in command `script` với option `--file`:
+When already at the Spring Shell prompt, invoke the built-in `script` command with the `--file` option:
 
 ```text
 shell:>script --file /absolute/path/to/setup.shell
 ```
 
-`--file` là option chỉ vị trí tệp script. Cú pháp của Spring Shell 4.0.4 chấp nhận:
+`--file` specifies the script file location. Spring Shell 4.0.4 syntax accepts:
 
-- Đường dẫn tuyệt đối trên filesystem.
-- Spring resource reference như `file:`.
-- Tài nguyên nằm trong classpath bằng `classpath:`.
+- An absolute filesystem path.
+- A Spring resource reference such as `file:`.
+- A classpath resource using `classpath:`.
 
-Ví dụ:
+Examples:
 
 ```text
 script --file /opt/admin-cli/scripts/setup.shell
@@ -46,69 +46,69 @@ script --file file:/opt/admin-cli/scripts/setup.shell
 script --file classpath:scripts/setup.shell
 ```
 
-Khi dùng classpath reference, tệp cần được đóng gói trong classpath runtime của ứng dụng, ví dụ `src/main/resources/scripts/setup.shell` trong dự án Maven hoặc Gradle. Cách này phù hợp với script mẫu đi kèm ứng dụng và không phụ thuộc vào thư mục làm việc hiện tại của người chạy.
+When using a classpath reference, the file must be packaged on the application's runtime classpath, such as `src/main/resources/scripts/setup.shell` in a Maven or Gradle project. This fits sample scripts bundled with the application and does not depend on the caller's current working directory.
 
-Với đường dẫn filesystem, hãy cung cấp đường dẫn rõ ràng để tránh nhầm working directory. Nếu đường dẫn có khoảng trắng, đặt toàn bộ giá trị trong dấu nháy theo quy tắc parser:
+For filesystem paths, supply an explicit path to avoid working directory confusion. If a path contains spaces, wrap the entire value in quotes per parser rules:
 
 ```text
 script --file "/opt/admin cli/scripts/setup.shell"
 ```
 
-Không truyền tên tệp như một positional argument trần. Cú pháp hiện tại là `script --file <location>`.
+Do not pass the filename as a bare positional argument. The current syntax is `script --file <location>`.
 
-## 3. Nội dung và thứ tự thực thi
+## 3. Contents and Execution Order
 
-Spring Shell thực thi các command theo thứ tự dòng trong tệp. Ví dụ:
+Spring Shell executes commands in line order within the file. Example:
 
 ```text
-// Bước 1: chọn môi trường
+// Step 1: select environment
 config set environment staging
-// Bước 2: xác thực với hệ thống
+// Step 2: authenticate with the system
 remote login --profile staging
-// Bước 3: kiểm tra trạng thái
+// Step 3: check status
 remote status
-// Bước 4: xuất báo cáo
+// Step 4: export report
 report export --format json --output ./reports/staging.json
 ```
 
-Command ở dòng sau có thể phụ thuộc vào trạng thái được tạo bởi dòng trước. Vì thế, hãy đặt các thao tác theo trình tự nghiệp vụ: cấu hình trước, kết nối hoặc xác thực tiếp theo, rồi mới thực hiện thao tác cần kết nối.
+Commands on later lines may depend on state created by earlier lines. Therefore, order operations according to the business sequence: configure first, connect or authenticate next, and then perform actions requiring that connection.
 
-Các dòng chú thích bắt đầu bằng `//`:
+Comment lines start with `//`:
 
 ```text
-// Đây là dòng chú thích
+// This is a comment line
 user list
 ```
 
-Không nên tự thay `//` bằng cú pháp chú thích của ngôn ngữ khác như `#` hoặc `REM`; tài liệu Spring Shell mô tả `//` là ký hiệu chú thích trong tệp script.
+Do not substitute `//` with comment syntax from other languages such as `#` or `REM`; Spring Shell documentation specifies `//` as the comment marker in script files.
 
-Để giảm rủi ro, mỗi dòng nên chứa một command hoàn chỉnh. Với giá trị có khoảng trắng, dùng dấu nháy theo cú pháp command:
+To reduce risk, each line should contain one complete command. For values with spaces, use quotes per command syntax:
 
 ```text
 user create --name "Nguyen Minh An" --email an@example.com
 ```
 
-Nếu cần nhiều thao tác trong một command, hãy thiết kế command nhận các argument/option phù hợp thay vì ghép nhiều lệnh hệ điều hành vào cùng dòng.
+If multiple actions are needed in one command, design the command to accept appropriate arguments/options instead of chaining multiple OS commands on the same line.
 
-## 4. Phạm vi thực thi của `script --file`
+## 4. Execution Scope of `script --file`
 
-Built-in command `script --file` được gọi từ shell đang hoạt động. Nó đọc tệp và gửi từng dòng qua cơ chế phân tích, tra cứu và thực thi command của Spring Shell. Nó không tạo một JVM mới và cũng không tạo một application context Spring mới cho từng dòng.
+The built-in `script --file` command is invoked from an active shell. It reads the file and dispatches each line through Spring Shell's parsing, lookup, and command execution pipeline. It does not spawn a new JVM, nor does it create a new Spring application context per line.
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Các command trong script dùng cùng command registry của ứng dụng hiện tại.
-- Các command tiếp tục dùng những Spring bean đã được khởi tạo trong application context hiện tại.
-- Singleton bean vẫn là cùng instance; state được command trước cập nhật có thể được command sau đọc.
-- Kết nối, cấu hình trong bộ nhớ và các thay đổi trạng thái trong tiến trình tiếp tục tồn tại sau khi script kết thúc, miễn là ứng dụng vẫn chạy.
-- Tác động đã ghi ra filesystem, database hoặc hệ thống từ xa không tự được hoàn tác chỉ vì script kết thúc hoặc một dòng sau gặp lỗi.
+- Commands in the script share the current application's command registry.
+- Commands continue using Spring beans already initialized in the current application context.
+- Singleton beans remain the same instances; state updated by an earlier command can be read by a later command.
+- Connections, in-memory configuration, and in-process state changes persist after the script finishes as long as the application keeps running.
+- Side effects already written to the filesystem, database, or remote systems are not automatically rolled back simply because the script finishes or a later line fails.
 
-Ví dụ, nếu `remote login` cập nhật state của một singleton `RemoteSessionState`, command `remote status` ở dòng kế tiếp có thể đọc trạng thái đã cập nhật. Đây là cùng application context và cùng registry, không phải một phiên ứng dụng độc lập cho từng dòng script.
+For example, if `remote login` updates state on a singleton `RemoteSessionState`, the `remote status` command on the next line can read that updated state. It is the same application context and registry, not an isolated application session per script line.
 
-Script không tạo transaction chung bao quanh toàn bộ tệp. Nếu dòng đầu cập nhật database thành công và dòng thứ hai thất bại, ứng dụng không tự động rollback dòng đầu chỉ vì cả hai nằm trong một file. Nếu quy trình cần tính nguyên tử, hãy triển khai transaction ở service nghiệp vụ cho một thao tác phù hợp hoặc thiết kế bước bù trừ rõ ràng.
+A script does not create a single overarching transaction wrapping the entire file. If the first line updates the database successfully and the second line fails, the application does not automatically roll back the first line merely because both live in one file. If a workflow requires atomicity, implement transactions in the business service for a single operation or design explicit compensating steps.
 
-## 5. Chạy tệp bằng `@file` khi khởi động ứng dụng
+## 5. Running a File with `@file` at Application Startup
 
-Spring Shell 4 có `NonInteractiveShellRunner` để chạy command mà không mở prompt. Runner này có thể nhận một command đơn hoặc một tệp script. Để chỉ định tệp, thêm ký tự `@` trước tên file trong đối số khởi động:
+Spring Shell 4 provides `NonInteractiveShellRunner` to execute commands without opening a prompt. This runner can accept a single command or a script file. To specify a file, prepend `@` to the filename in the startup arguments:
 
 ```bash
 java -jar target/admin-cli.jar \
@@ -116,15 +116,15 @@ java -jar target/admin-cli.jar \
   @/opt/admin-cli/scripts/setup.shell
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `spring.shell.interactive.enabled=false` chọn chế độ non-interactive.
-- `@/opt/admin-cli/scripts/setup.shell` yêu cầu runner đọc và thực thi tệp script.
-- Ứng dụng chạy command theo thứ tự trong tệp rồi kết thúc quá trình chạy shell.
+- `spring.shell.interactive.enabled=false` selects non-interactive mode.
+- `@/opt/admin-cli/scripts/setup.shell` instructs the runner to read and execute the script file.
+- The application runs commands in order from the file and then ends shell execution.
 
-Với Spring Shell 4, interactive mode được bật mặc định. Nếu mục tiêu là automation và chạy script từ đối số tiến trình, hãy cấu hình rõ `spring.shell.interactive.enabled=false` thay vì giả định chỉ cần có command-line arguments là ứng dụng tự thoát sau khi chạy.
+In Spring Shell 4, interactive mode is enabled by default. When the goal is automation and running a script from process arguments, explicitly configure `spring.shell.interactive.enabled=false` instead of assuming that merely passing command-line arguments makes the application exit after execution.
 
-Có thể đặt thuộc tính trong `application.yml`:
+You can set the property in `application.yml`:
 
 ```yaml
 spring:
@@ -133,30 +133,30 @@ spring:
       enabled: false
 ```
 
-Sau đó gọi:
+Then invoke:
 
 ```bash
 java -jar target/admin-cli.jar @/opt/admin-cli/scripts/setup.shell
 ```
 
-Khi dùng PowerShell hoặc một shell hệ điều hành khác, cần bảo đảm đối số bắt đầu bằng `@` được truyền nguyên vẹn cho JVM. Nếu shell ngoài diễn giải ký tự đó, hãy đặt đối số trong dấu nháy theo quy tắc của shell ngoài.
+When using PowerShell or another OS shell, ensure the argument starting with `@` is passed verbatim to the JVM. If the outer shell interprets that character, quote the argument according to the outer shell's rules.
 
-## 6. So sánh hai cách chạy script
+## 6. Comparing the Two Ways to Run Scripts
 
-| Tiêu chí | `script --file` | `@file` |
+| Criterion | `script --file` | `@file` |
 |---|---|---|
-| Điểm bắt đầu | Người dùng gọi command trong prompt đang mở | Người gọi truyền file lúc khởi động ứng dụng |
-| Runner/mode | Shell tương tác hiện tại | `NonInteractiveShellRunner` |
-| Tệp được chỉ định | Option `--file` | Ký tự `@` trước tên file trong process arguments |
-| Resource reference | Hỗ trợ filesystem path, `file:` và `classpath:` trong Spring Shell 4.0.4 | API runner mô tả tên file với tiền tố `@`; không mặc định áp dụng cú pháp resource reference của `script --file` |
-| Sau khi chạy xong | Trở về prompt của phiên hiện tại | Hoàn tất shell run và ứng dụng kết thúc theo vòng đời tiến trình |
-| Trường hợp phù hợp | Người dùng đang thao tác và muốn chạy một chuỗi lệnh | CI/CD, automation, tác vụ batch hoặc chạy theo lịch |
+| Starting point | User invokes command at an open prompt | Caller passes the file at application startup |
+| Runner/mode | Current interactive shell | `NonInteractiveShellRunner` |
+| File specification | `--file` option | `@` prefix before the filename in process arguments |
+| Resource reference | Supports filesystem path, `file:`, and `classpath:` in Spring Shell 4.0.4 | Runner API describes filenames prefixed with `@`; does not automatically apply `script --file` resource reference syntax |
+| After completion | Returns to the current session's prompt | Completes the shell run and the application exits per process lifecycle |
+| Best fit | User is working interactively and wants to run a command sequence | CI/CD, automation, batch tasks, or scheduled runs |
 
-Hai cách dùng chung command model và application context của lần chạy tương ứng. Khác biệt chính là cách bắt đầu và cách kết thúc phiên.
+Both approaches share the command model and application context of the respective run. The main difference lies in how the session starts and finishes.
 
-## 7. Đóng gói script trong classpath
+## 7. Packaging Scripts in the Classpath
 
-Spring Shell 4.0.4 bổ sung khả năng cho built-in `script` nhận classpath reference. Đặt file dưới `src/main/resources`:
+Spring Shell 4.0.4 adds support for the built-in `script` command to accept classpath references. Place the file under `src/main/resources`:
 
 ```text
 src/main/resources/
@@ -164,59 +164,59 @@ src/main/resources/
     └── bootstrap.shell
 ```
 
-Nội dung `bootstrap.shell`:
+Contents of `bootstrap.shell`:
 
 ```text
-// Khởi tạo cấu hình mặc định
+// Initialize default configuration
 config set environment local
 user list
 ```
 
-Sau khi build ứng dụng, gọi trong prompt:
+After building the application, invoke at the prompt:
 
 ```text
 script --file classpath:scripts/bootstrap.shell
 ```
 
-Tệp trong classpath phù hợp với quy trình được phân phối cùng ứng dụng. Nếu người vận hành cần sửa nội dung mà không build lại JAR, dùng tệp ngoài filesystem và truyền đường dẫn `file:` hoặc đường dẫn tuyệt đối.
+Classpath files suit workflows distributed with the application. If operators need to edit contents without rebuilding the JAR, use an external filesystem file and pass a `file:` or absolute path.
 
-Lưu ý: tính năng classpath reference được release note Spring Shell 4.0.4 nêu cho built-in `script` command. Không tự suy luận rằng `@classpath:scripts/bootstrap.shell` được hỗ trợ bởi cú pháp `@file`; hãy dùng đúng cơ chế được tài liệu cho từng runner mô tả.
+Note: classpath reference support is documented in Spring Shell 4.0.4 release notes for the built-in `script` command. Do not infer that `@classpath:scripts/bootstrap.shell` is supported by `@file` syntax; use the exact mechanism documented for each runner.
 
-## 8. Working directory và đường dẫn tương đối
+## 8. Working Directory and Relative Paths
 
-Đường dẫn tương đối phụ thuộc working directory của tiến trình hoặc cách resource được phân giải. Hai lần chạy cùng một JAR từ hai thư mục khác nhau có thể đọc hai tệp khác nhau nếu dùng tên file tương đối.
+Relative paths depend on the process's working directory or how resources are resolved. Running the same JAR twice from two different directories can read two different files if relative filenames are used.
 
-Để tránh nhầm lẫn:
+To avoid confusion:
 
-1. Dùng đường dẫn tuyệt đối hoặc Spring resource reference rõ ràng cho `script --file`.
-2. Với command bên trong script có nhận đường dẫn file, xác định rõ đường dẫn đó được tính từ working directory nào.
-3. Trong CI, đặt working directory một cách tường minh trước khi chạy JAR.
-4. Không giả định thư mục chứa JAR cũng là working directory.
-5. Ghi log đường dẫn đã resolve khi command đọc hoặc ghi file.
+1. Use absolute paths or explicit Spring resource references for `script --file`.
+2. For commands inside the script that accept file paths, clarify which working directory those paths are resolved against.
+3. In CI, set the working directory explicitly before running the JAR.
+4. Do not assume the directory containing the JAR is also the working directory.
+5. Log the resolved path when a command reads or writes a file.
 
-Ví dụ, script có dòng:
+For example, if a script contains:
 
 ```text
 report export --output ./reports/daily.csv
 ```
 
-Đường dẫn `./reports/daily.csv` được command xử lý theo working directory mà ứng dụng nhìn thấy. Nếu cần luôn ghi vào một vị trí cố định, truyền đường dẫn tuyệt đối hoặc cấu hình thư mục gốc trong ứng dụng.
+The path `./reports/daily.csv` is resolved by the command relative to the working directory seen by the application. If it must always write to a fixed location, pass an absolute path or configure a root directory in the application.
 
-## 9. Xử lý lỗi và kết quả của script
+## 9. Error Handling and Script Outcomes
 
-Tệp script chỉ xác định danh sách và thứ tự command. Mỗi command vẫn có thể thành công, trả `ExitStatus` không thành công hoặc phát sinh exception. Spring Shell cung cấp `ExitStatusExceptionMapper` để ánh xạ exception thành mã và mô tả phù hợp.
+A script file only defines the list and order of commands. Each command can still succeed, return a non-success `ExitStatus`, or throw an exception. Spring Shell provides `ExitStatusExceptionMapper` to map exceptions into appropriate codes and descriptions.
 
-Không nên mặc định rằng mọi lỗi ở một dòng đều có cùng chính sách dừng hoặc tiếp tục cho mọi cấu hình. Tài liệu script mô tả thứ tự thực thi nhưng không định nghĩa đầy đủ một chính sách fail-fast chung cho mọi loại lỗi. Hãy kiểm tra hành vi của phiên bản đang dùng bằng một script có chủ ý tạo lỗi ở giữa.
+Do not assume that an error on one line always follows the same stop-or-continue policy across all configurations. Script documentation describes execution order without defining a single universal fail-fast policy for every error type. Verify the behavior of your exact version using a script that intentionally triggers an error in the middle.
 
-Với automation, nên thiết kế command có đầu ra và trạng thái rõ ràng:
+For automation, design commands with clear outputs and statuses:
 
-- Xác thực input trước khi thực hiện side effect.
-- Trả `ExitStatus` có ý nghĩa cho trường hợp thành công hoặc thất bại nghiệp vụ.
-- Ánh xạ exception đã biết sang thông báo và exit status phù hợp.
-- Không nuốt lỗi rồi trả thành công nếu bước đó ảnh hưởng các bước tiếp theo.
-- Kiểm thử mã thoát của tiến trình thực tế trong CI, không chỉ kiểm tra output trên terminal.
+- Validate inputs before performing side effects.
+- Return a meaningful `ExitStatus` for business success or failure.
+- Map known exceptions to appropriate messages and exit statuses.
+- Never swallow errors and return success if that step affects subsequent steps.
+- Test the actual process exit code in CI, not just terminal text output.
 
-Ví dụ cấu hình mapper có thể ánh xạ lỗi nghiệp vụ sang lỗi thực thi:
+Example mapper configuration that maps business errors to execution failures:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -227,14 +227,14 @@ class DeploymentCommands {
 
     @Command(name = "deploy run", exitStatusExceptionMapper = "deploymentExitMapper")
     public String run() {
-        // Thực hiện triển khai; ném exception nếu nghiệp vụ thất bại.
+        // Perform deployment; throw an exception if business rules fail.
         return "Deployment completed";
     }
 }
 
 ```
 
-Đăng ký mapper thành Spring bean và tham chiếu bean bằng tên trong `@Command`:
+Register the mapper as a Spring bean and reference the bean by name in `@Command`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -249,76 +249,76 @@ class ShellErrorConfiguration {
     ExitStatusExceptionMapper deploymentExitMapper() {
         return exception -> new ExitStatus(
                 20,
-                "Không thể thực hiện command: " + exception.getMessage());
+                "Unable to execute command: " + exception.getMessage());
     }
 }
 ```
 
-Mã `20` trong ví dụ là quy ước của ứng dụng; hãy định nghĩa bảng exit code ổn định để script bên ngoài có thể xử lý. Không đưa password, token hoặc thông tin bí mật vào thông báo lỗi.
+Code `20` in the example is an application convention; define a stable exit code table so external scripts can handle failures. Never include passwords, tokens, or secrets in error messages.
 
-## 10. Thiết kế script an toàn và có thể chạy lại
+## 10. Designing Safe and Re-Runnable Scripts
 
-Một script có thể tạo dữ liệu, cập nhật cấu hình, gửi request hoặc xóa tài nguyên. Trước khi dùng cho production:
+A script can create data, update configuration, send requests, or delete resources. Before using it in production:
 
-- **Xác định môi trường:** command nên yêu cầu hoặc hiển thị rõ môi trường đích.
-- **Kiểm tra trước:** xác minh quyền, trạng thái kết nối và điều kiện nghiệp vụ trước khi thay đổi dữ liệu.
-- **Giảm tác dụng phụ lặp lại:** thiết kế command idempotent nếu quy trình có thể được chạy lại sau lỗi.
-- **Không lưu bí mật trong file:** lấy token hoặc password từ secret store hoặc cơ chế cấu hình an toàn.
-- **Giới hạn quyền:** chỉ cấp cho tiến trình những quyền filesystem và dịch vụ cần thiết.
-- **Ghi nhận kết quả:** log bước đang chạy, kết quả và định danh tác vụ; tránh ghi dữ liệu nhạy cảm.
-- **Có phương án khôi phục:** xác định cách xử lý khi một bước giữa script thất bại sau khi các bước trước đã hoàn tất.
+- **Identify the environment:** commands should require or clearly display the target environment.
+- **Pre-checks:** verify permissions, connection state, and business preconditions before modifying data.
+- **Minimize repeated side effects:** design idempotent commands if a workflow might be rerun after a failure.
+- **Do not store secrets in files:** fetch tokens or passwords from a secret store or secure configuration mechanism.
+- **Restrict permissions:** grant the process only the filesystem and service permissions it needs.
+- **Record results:** log the running step, result, and task identifier; avoid logging sensitive data.
+- **Have a recovery plan:** define how to handle a mid-script failure after earlier steps have already completed.
 
-Không nên đặt lệnh phá hủy như xóa dữ liệu hoặc reset môi trường vào script tự động mà không có kiểm tra đích và quyền rõ ràng. Có thể thêm command `plan` hoặc `--dry-run` để hiển thị hành động dự kiến trước khi thực hiện thật.
+Do not place destructive commands such as deleting data or resetting environments into automated scripts without explicit target and permission checks. Consider adding a `plan` command or `--dry-run` option to preview planned actions before executing them for real.
 
-## 11. Kiểm thử script
+## 11. Testing Scripts
 
-Hãy kiểm tra cả nội dung file lẫn cách chạy:
+Test both file contents and execution behavior:
 
-1. **Kiểm tra command tồn tại:** mọi tên command trong file phải được đăng ký trong ứng dụng.
-2. **Kiểm tra thứ tự:** xác nhận các bước phụ thuộc được sắp xếp đúng.
-3. **Kiểm tra tham số:** thử giá trị có khoảng trắng, option bắt buộc, default và kiểu dữ liệu.
-4. **Kiểm tra chú thích:** dùng `//` và xác nhận dòng chú thích không được thực thi như command.
-5. **Kiểm tra nguồn file:** thử đường dẫn filesystem, `file:` và `classpath:` với built-in `script`.
-6. **Kiểm tra lỗi giữa chừng:** cố ý tạo một command thất bại, quan sát các dòng sau và ghi lại exit status.
-7. **Kiểm tra state:** xác nhận state bean được chia sẻ trong cùng lần chạy và các tác động bên ngoài được ghi nhận đúng.
-8. **Kiểm tra automation:** chạy bằng `@file` trong non-interactive mode, xác nhận tiến trình kết thúc và mã thoát phù hợp.
-9. **Kiểm tra working directory:** chạy từ một thư mục khác để phát hiện đường dẫn tương đối bị phụ thuộc môi trường.
+1. **Verify command existence:** every command name in the file must be registered in the application.
+2. **Verify ordering:** confirm dependent steps are ordered correctly.
+3. **Verify parameters:** test values with spaces, required options, defaults, and data types.
+4. **Verify comments:** use `//` and confirm comment lines are not executed as commands.
+5. **Verify file sources:** test filesystem paths, `file:`, and `classpath:` with built-in `script`.
+6. **Verify mid-script failures:** intentionally fail one command, observe subsequent lines, and record the exit status.
+7. **Verify state:** confirm state beans are shared within the same run and external side effects are recorded properly.
+8. **Verify automation:** run via `@file` in non-interactive mode, confirm the process exits and returns the expected exit code.
+9. **Verify working directory:** run from a different directory to catch environment-dependent relative paths.
 
-Không chỉ chạy script trên máy phát triển. Hãy chạy bằng JAR đã đóng gói trong môi trường gần production, với cùng cấu hình, quyền và working directory dự kiến.
+Do not run scripts only on a developer machine. Run them using the packaged JAR in a production-like environment with the expected configuration, permissions, and working directory.
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercise
 
-Xây dựng script triển khai một ứng dụng mẫu lên môi trường staging. Ứng dụng có các command `config set`, `remote login`, `remote status`, `artifact verify` và `deploy run`.
+Build a script to deploy a sample application to a staging environment. The application provides `config set`, `remote login`, `remote status`, `artifact verify`, and `deploy run` commands.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Tạo `deploy-staging.shell` với một command trên mỗi dòng.
-2. Thêm chú thích `//` giải thích mục đích từng bước.
-3. Sắp xếp bước cấu hình, đăng nhập, kiểm tra artifact rồi triển khai.
-4. Chạy script bằng `script --file /absolute/path/to/deploy-staging.shell` trong interactive shell.
-5. Đưa một bản script mẫu vào `src/main/resources/scripts` và chạy bằng `script --file classpath:scripts/deploy-staging.shell`.
-6. Tắt interactive mode và chạy script bằng đối số `@file` khi khởi động JAR.
-7. Cố ý làm `artifact verify` thất bại, quan sát cách phiên bản đang dùng xử lý các dòng tiếp theo và exit code.
-8. Chạy lại script sau khi sửa lỗi; xác nhận command không tạo dữ liệu trùng hoặc triển khai lặp ngoài ý muốn.
-9. Chạy từ working directory khác và kiểm tra mọi đường dẫn đầu vào/đầu ra.
+1. Create `deploy-staging.shell` with one command per line.
+2. Add `//` comments explaining the purpose of each step.
+3. Order the configuration, login, artifact verification, and deployment steps.
+4. Run the script with `script --file /absolute/path/to/deploy-staging.shell` in the interactive shell.
+5. Place a copy of the sample script in `src/main/resources/scripts` and run it with `script --file classpath:scripts/deploy-staging.shell`.
+6. Disable interactive mode and run the script via the `@file` argument when launching the JAR.
+7. Intentionally make `artifact verify` fail, observe how your version handles subsequent lines and the exit code.
+8. Rerun the script after fixing the error; confirm commands do not create duplicate data or unintended repeated deployments.
+9. Run from a different working directory and check all input/output paths.
 
-**Kết quả cần nộp:** hai cách gọi script, nội dung tệp, log thứ tự command, kết quả kiểm thử lỗi và mã thoát, cùng ghi chú về working directory và side effect.
+**Deliverables:** both invocation forms, file contents, command sequence log, failure test results and exit codes, plus notes on working directory and side effects.
 
-## 13. Checklist trước khi đưa script vào sử dụng
+## 13. Pre-Production Script Checklist
 
-- [ ] Đã chọn đúng cách chạy: `script --file` hay `@file`.
-- [ ] Tệp chứa command Spring Shell, một command trên mỗi dòng.
-- [ ] Chú thích dùng `//`.
-- [ ] Tất cả command đã được đăng ký trong ứng dụng.
-- [ ] Đường dẫn tệp được phân giải rõ ràng; classpath resource đã được đóng gói nếu dùng `classpath:`.
-- [ ] Đã xác định working directory cho đường dẫn tương đối trong các command.
-- [ ] Đã hiểu các command dùng chung application context và bean state của lần chạy.
-- [ ] Đã xác định cách xử lý lỗi giữa các dòng và kiểm tra exit code.
-- [ ] Command quan trọng có thể chạy lại an toàn hoặc có phương án bù trừ.
-- [ ] Không lưu bí mật trong script hoặc log.
-- [ ] Đã kiểm thử bằng JAR và cấu hình gần production.
+- [ ] Selected the right execution mode: `script --file` or `@file`.
+- [ ] File contains Spring Shell commands, one command per line.
+- [ ] Comments use `//`.
+- [ ] All commands are registered in the application.
+- [ ] File paths resolve unambiguously; classpath resources are packaged if using `classpath:`.
+- [ ] Working directory is defined for relative paths inside commands.
+- [ ] Understood that commands share the application context and bean state of the run.
+- [ ] Defined how mid-script errors are handled and verified exit codes.
+- [ ] Critical commands are safe to rerun or have compensating actions.
+- [ ] No secrets are stored in scripts or logs.
+- [ ] Tested with the packaged JAR and production-like configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference — Script](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html)
 - [Spring Shell Reference — Execution](https://docs.spring.io/spring-shell/reference/execution.html)

@@ -1,90 +1,90 @@
-# Khóa có độ phân biệt thấp và nguy cơ partition nóng
+# Low-cardinality keys and hot partition risks
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong Apache Cassandra, **partition key** quyết định cách dữ liệu của bảng được phân bố và định tuyến trong cụm. Một khóa chỉ có vài giá trị khác nhau, hoặc có một giá trị nhận phần lớn lưu lượng, có thể khiến một số partition trở nên quá lớn hoặc phải phục vụ quá nhiều truy vấn. Đây là vấn đề quan trọng khi thiết kế bảng theo truy vấn với **Spring Data Cassandra**.
+In Apache Cassandra, the **partition key** determines how a table's data is distributed and routed across the cluster. A key with only a few distinct values, or with one value receiving most of the traffic, can cause certain partitions to grow too large or serve too many queries. This is a critical concern when designing query-driven tables with **Spring Data Cassandra**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **độ phân biệt (cardinality)** của partition key và phân biệt nó với độ phân bố đều của dữ liệu, lưu lượng.
-- Nhận diện vì sao dùng các giá trị như `status`, `country` hoặc `is_active` làm partition key đơn lẻ thường nguy hiểm với bảng lớn.
-- Mô tả **hot partition**, **large partition** và **hot node**, cùng mối quan hệ nhưng không đồng nhất giữa chúng.
-- Thiết kế partition key tổng hợp, time bucket hoặc shard theo cách vẫn phục vụ được truy vấn CQL.
-- Đánh giá chi phí của giải pháp: tăng số partition có thể giúp phân tán tải nhưng làm đọc và paging phức tạp hơn.
-- Áp dụng các quyết định này vào entity mapping, repository và `CassandraTemplate` trong Spring Data Cassandra.
+- Explain the **cardinality** of a partition key and distinguish it from uniform distribution of data and traffic.
+- Identify why using values like `status`, `country`, or `is_active` as a standalone partition key is often dangerous for large tables.
+- Describe **hot partitions**, **large partitions**, and **hot nodes**, and how they relate without being identical.
+- Design composite partition keys, time buckets, or shards in a way that still serves CQL queries.
+- Evaluate the cost of solutions: increasing partition count can help spread load, but makes reads and pagination more complex.
+- Apply these decisions to entity mapping, repositories, and `CassandraTemplate` in Spring Data Cassandra.
 
-## 1. Partition key liên quan gì đến độ phân biệt?
+## 1. How does the partition key relate to cardinality?
 
-Trong Cassandra, một bảng được chia thành các **partition**. Các hàng có cùng **toàn bộ giá trị partition key** thuộc cùng một partition logic. Cassandra dùng partitioner để tính **token** từ partition key; token cùng chiến lược replication quyết định các replica chịu trách nhiệm cho partition đó.
+In Cassandra, a table is divided into **partitions**. Rows sharing the **entire partition key value** belong to the same logical partition. Cassandra uses the partitioner to compute a **token** from the partition key; the token and replication strategy determine which replicas are responsible for that partition.
 
-**Độ phân biệt của khóa** là số lượng giá trị partition key **khác nhau** xuất hiện trong tập dữ liệu. Với partition key tổng hợp, phải đếm số lượng **tổ hợp đầy đủ**, không đếm riêng từng cột:
+**Key cardinality** is the number of **distinct** partition key values appearing in the dataset. For a composite partition key, you must count the number of **full combinations**, not each column individually:
 
 ```text
 PRIMARY KEY (status, created_at, order_id)
   -> Partition key: status
-  -> Ví dụ 4 trạng thái: chỉ khoảng 4 partition cho toàn bảng.
+  -> E.g. 4 statuses: only about 4 partitions for the entire table.
 
 PRIMARY KEY ((tenant_id, status), created_at, order_id)
   -> Partition key: (tenant_id, status)
-  -> Mỗi tenant có tối đa một partition cho mỗi trạng thái.
+  -> Each tenant has at most one partition per status.
 
 PRIMARY KEY ((tenant_id, status, bucket_day, shard), created_at, order_id)
   -> Partition key: (tenant_id, status, bucket_day, shard)
-  -> Một trạng thái của một tenant được chia theo ngày và shard.
+  -> One status of one tenant is split by day and shard.
 ```
 
-Các ví dụ trên chỉ minh họa **phần khai báo khóa chính** trong một lệnh `CREATE TABLE`. `created_at` và `order_id` là **clustering columns**: chúng phân biệt và sắp thứ tự hàng **bên trong partition**, nhưng **không tạo thêm partition**.
+The examples above only illustrate the **primary key declaration** in a `CREATE TABLE` statement. `created_at` and `order_id` are **clustering columns**: they distinguish and order rows **inside the partition**, but **do not create additional partitions**.
 
-Điều này dẫn đến một lỗi thiết kế thường gặp: thêm rất nhiều clustering columns rồi nghĩ rằng dữ liệu đã được phân tán sang nhiều node. Nếu partition key không đổi, các hàng mới vẫn đi vào cùng partition logic.
+This leads to a common design mistake: adding many clustering columns and assuming data is now distributed across more nodes. If the partition key does not change, new rows still go into the same logical partition.
 
-### Độ phân biệt thấp không tự động đồng nghĩa với lỗi
+### Low cardinality does not automatically mean failure
 
-Một bảng vài trăm hàng, đọc thưa thớt, có partition key ít giá trị vẫn có thể đáp ứng yêu cầu. Nguy cơ xuất hiện khi có thêm những yếu tố như:
+A table with a few hundred rows and sparse reads using a low-cardinality partition key can still meet requirements. Risks emerge when combined with factors such as:
 
-- **Nhiều hàng trên mỗi khóa:** dữ liệu dồn vào một partition lớn.
-- **Nhiều request tập trung vào một khóa:** một partition nhận phần lớn tải đọc/ghi.
-- **Phân bố lệch:** một giá trị, chẳng hạn `PENDING`, chiếm phần lớn dữ liệu; các giá trị còn lại ít sử dụng.
-- **Tăng trưởng không giới hạn:** partition tiếp tục lớn lên vì dữ liệu không được chia theo thời gian hoặc không có chính sách vòng đời phù hợp.
+- **Many rows per key:** data piles up into a huge partition.
+- **Many requests targeting one key:** a single partition receives most read/write load.
+- **Skewed distribution:** one value, such as `PENDING`, accounts for most of the data while other values see little traffic.
+- **Unbounded growth:** the partition keeps growing because data is not partitioned over time or lacks an appropriate lifecycle policy.
 
-Vì vậy, cần xem cả **cardinality**, **kích thước partition**, **mức lệch tải** và **mẫu truy vấn**. Số lượng giá trị khóa chỉ là một tín hiệu ban đầu.
+Therefore, you must examine **cardinality**, **partition size**, **load skew**, and **query patterns** together. The number of key values is only an initial signal.
 
-## 2. Vì sao một partition có thể thành điểm nóng trong hệ phân tán?
+## 2. Why can a partition become a hotspot in a distributed system?
 
-Giả sử cụm Cassandra có nhiều node và keyspace dùng replication factor phù hợp. Một partition key, ví dụ `(tenant=T1, status=PENDING)`, được băm ra một token. Cassandra xác định một **tập replica** chịu trách nhiệm cho token đó.
+Suppose a Cassandra cluster has many nodes and the keyspace uses an appropriate replication factor. A partition key, such as `(tenant=T1, status=PENDING)`, is hashed into a token. Cassandra determines a **replica set** responsible for that token.
 
 ```text
-Các yêu cầu đến bảng orders_by_status:
+Requests hitting table orders_by_status:
 
   (T1, PENDING) ─┐
-  (T1, PENDING) ─┼──> Cùng một partition key
+  (T1, PENDING) ─┼──> Same partition key
   (T1, PENDING) ─┘                │
                                  v
-                       Token của partition
+                       Partition token
                                  │
                                  v
-                       Tập replica phụ trách
-                       (ví dụ N2, N5, N8)
+                       Responsible replica set
+                       (e.g. N2, N5, N8)
 
-  (T1, SHIPPED) ──────> Token khác, tập replica có thể khác
+  (T1, SHIPPED) ──────> Different token, possibly different replica set
 ```
 
-Replication giúp tăng khả dụng và hỗ trợ các lựa chọn consistency level, nhưng **không làm mỗi hàng thuộc một partition được rải độc lập khắp tất cả node**. Một partition nóng vẫn tập trung công việc trên tập replica chịu trách nhiệm; thêm node vào cụm không đảm bảo giảm tải cho partition này.
+Replication improves availability and supports consistency level choices, yet it **does not scatter rows of a single partition independently across all nodes**. A hot partition still concentrates work on its responsible replica set; adding nodes to the cluster does not guarantee load reduction for this partition.
 
-### Ba khái niệm cần tách biệt
+### Three concepts to separate
 
-| Khái niệm | Dấu hiệu | Nguyên nhân tiêu biểu |
+| Concept | Symptom | Typical cause |
 | --- | --- | --- |
-| **Large partition** | Một partition chứa rất nhiều hàng hoặc có kích thước rất lớn. | Khóa có ít giá trị; không chia bucket; dữ liệu tích lũy lâu dài. |
-| **Hot partition** | Một partition nhận lượng đọc/ghi quá lớn so với khả năng phục vụ mong muốn. | Nhiều request cùng một khóa; “khóa nổi tiếng”; lưu lượng tập trung trong khoảng thời gian ngắn. |
-| **Hot node** | Một node chịu nhiều CPU, I/O, network hoặc request hơn các node khác. | Có thể do một hoặc nhiều hot partition, phân bố dữ liệu/tải lệch hay các nguyên nhân vận hành khác. |
+| **Large partition** | One partition holds very many rows or has a huge byte size. | Low-cardinality key; no bucketing; long-term data accumulation. |
+| **Hot partition** | One partition receives excessive read/write volume relative to desired serving capacity. | Many requests to the same key; "celebrity key"; burst traffic in a short window. |
+| **Hot node** | One node carries more CPU, I/O, network, or requests than other nodes. | Can result from one or more hot partitions, skewed data/load distribution, or other operational factors. |
 
-Một partition có thể **nhỏ nhưng nóng** khi liên tục bị đọc/ghi. Một partition cũng có thể **lớn nhưng ít được truy cập**; dù vậy, nó vẫn ảnh hưởng đến các hoạt động đọc, streaming, compaction hoặc sửa chữa dữ liệu khi cần. Hai hiện tượng có liên hệ nhưng không thể dùng một số đo thay thế cho số đo còn lại.
+A partition can be **small yet hot** when constantly read/written. A partition can also be **large yet rarely accessed**; even then, it still affects reads, streaming, compaction, or data repair when needed. The two phenomena are related, but neither metric can substitute for the other.
 
-## 3. Ví dụ dễ mắc lỗi: gom mọi đơn hàng theo trạng thái
+## 3. Common pitfall example: grouping all orders by status
 
-Giả sử một ứng dụng nhiều tenant có dashboard “Hiển thị 50 đơn hàng `PENDING` mới nhất của tenant hiện tại”. Request luôn có `tenant_id` và `status`.
+Suppose a multi-tenant application has a dashboard: "Show the 50 latest `PENDING` orders for the current tenant." Requests always include `tenant_id` and `status`.
 
-Một thiết kế ban đầu có thể là:
+An initial design might look like:
 
 ```sql
 CREATE TABLE orders_by_status_bad (
@@ -98,7 +98,7 @@ CREATE TABLE orders_by_status_bad (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Đọc dữ liệu:
+Reading data:
 
 ```sql
 SELECT created_at, order_id, customer_id, total_amount_cents
@@ -108,58 +108,58 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ```
 
-Truy vấn **hợp lệ và thuận theo khóa**: biết đủ partition key, kết quả được sắp theo `created_at DESC` trong partition. Vấn đề nằm ở **dòng dữ liệu đổ về partition**.
+The query is **valid and key-aligned**: the full partition key is known, and results are ordered by `created_at DESC` within the partition. The issue lies in **the stream of data flowing into the partition**.
 
-Với tenant lớn, tất cả đơn đang ở trạng thái `PENDING` cùng chia sẻ partition key `(tenant_id, 'PENDING')`. Không quan trọng `order_id` có hàng triệu giá trị hay `created_at` khác nhau: chúng đều là clustering columns.
+For a large tenant, every order currently in `PENDING` shares the partition key `(tenant_id, 'PENDING')`. It does not matter that `order_id` has millions of distinct values or `created_at` varies: those are clustering columns.
 
-Nếu có một triệu hàng đang nằm trong partition này, giả sử mỗi hàng chứa khoảng 500 byte dữ liệu nghiệp vụ, riêng phần dữ liệu minh họa đã khoảng:
+If one million rows sit in this partition and each row holds roughly 500 bytes of business data, the illustrative payload data alone is roughly:
 
 ```text
-1.000.000 hàng × 500 byte/hàng ≈ 500 MB dữ liệu logic
+1,000,000 rows × 500 bytes/row ≈ 500 MB of logical data
 ```
 
-Đây **không phải phép đo kích thước SSTable**; giá trị thực còn phụ thuộc định dạng lưu trữ, overhead, compression, tombstone và nhiều yếu tố khác. Con số cho thấy chỉ một partition đã có thể chứa lượng dữ liệu đáng kể.
+This is **not a measurement of SSTable size**; actual disk size depends on storage format, overhead, compression, tombstones, and other factors. The figure shows that a single partition alone can accumulate substantial data.
 
-Hệ quả tiềm ẩn:
+Potential consequences:
 
-1. Các lượt đọc danh sách `PENDING` liên tục chạm cùng partition; nhiều người dùng dashboard có thể tạo **hot read partition**.
-2. Nếu có nhiều đơn được tạo hoặc cập nhật cùng trạng thái, các ghi tập trung vào cùng partition; các replica tương ứng nhận phần lớn tải ghi.
-3. Việc chuyển đơn từ `PENDING` sang trạng thái khác kéo theo xử lý bản ghi ở partition trạng thái cũ và mới. Xóa các entry cũ có thể tạo **tombstone**.
-4. `LIMIT 50` giới hạn số hàng kết quả, **không** giải quyết vấn đề partition quá lớn hoặc tải đồng thời trên cùng khóa.
+1. Repeated reads of the `PENDING` list continuously hit the same partition; many dashboard users can create a **hot read partition**.
+2. If many orders are created or updated in the same status, writes concentrate on the same partition; the corresponding replicas absorb most of the write load.
+3. Transitioning an order from `PENDING` to another status involves handling records in both the old-status and new-status partitions. Deleting old entries can generate **tombstones**.
+4. `LIMIT 50` caps the returned row count; it does **not** solve the oversized partition or concurrent load on the same key.
 
-**Điểm then chốt:** `PRIMARY KEY ((tenant_id, status), created_at, order_id)` có thể rất tốt về mặt cú pháp và đúng một truy vấn cụ thể, nhưng vẫn không đáp ứng yêu cầu mở rộng khi lưu lượng hoặc dữ liệu tập trung vào ít partition.
+**Key point:** `PRIMARY KEY ((tenant_id, status), created_at, order_id)` may be syntactically sound and fit one specific query, yet fail scalability requirements when traffic or data concentrates on a few partitions.
 
-## 4. Chẩn đoán nguyên nhân trước khi đổi khóa
+## 4. Diagnosing the cause before changing keys
 
-Trước khi thêm nhiều cột vào partition key, cần xác định **dạng quá tải nào đang xảy ra**.
+Before adding more columns to the partition key, identify **which type of overload is occurring**.
 
-| Quan sát thực tế | Câu hỏi cần trả lời | Hướng xem xét |
+| Real-world observation | Question to answer | Investigation direction |
 | --- | --- | --- |
-| Partition tăng lớn qua nhiều tháng | Có phải dữ liệu đang tích lũy mãi dưới cùng khóa? | Time bucket, TTL/chính sách giữ dữ liệu, bảng theo khoảng thời gian. |
-| Nhiều yêu cầu đọc một khóa `PENDING` | Đọc có dồn vào một nhóm nhỏ khóa không? | Phân shard, caching phù hợp, tóm tắt hoặc tiền tính toán kết quả. |
-| Dữ liệu không quá lớn nhưng ghi đột biến | Có nhiều sự kiện cùng cập nhật một partition trong thời gian ngắn không? | Phân chia theo khóa ổn định và kiểm soát tốc độ ghi. |
-| Một vài tenant áp đảo toàn hệ thống | Tenant đã là một phần của partition key nhưng vẫn nóng? | Xem xét thêm bucket/shard ở tenant đó; đánh giá mức lệch. |
-| Truy vấn chậm khi lọc cột không thuộc khóa | Có đang quét/lọc nhiều dữ liệu rồi mới trả vài hàng? | Thiết kế lại bảng theo truy vấn, không mặc định dùng `ALLOW FILTERING`. |
+| Partition grows steadily over months | Is data accumulating forever under the same key? | Time buckets, TTL/retention policies, time-windowed tables. |
+| High read volume on one `PENDING` key | Are reads concentrated on a small set of keys? | Sharding, appropriate caching, summaries, or precomputed results. |
+| Data size is modest, yet write spikes occur | Are many events updating one partition in a short burst? | Splitting by a stable key and rate-controlling writes. |
+| A few tenants dominate the system | Is `tenant_id` already in the partition key, yet still hot? | Consider adding buckets/shards for those tenants; assess skew. |
+| Queries slow when filtering non-key columns | Is the query scanning/filtering lots of data to return a few rows? | Redesign table for the query; avoid defaulting to `ALLOW FILTERING`. |
 
-Trong Cassandra, một số lỗi có thể cùng tồn tại. Chẳng hạn, trạng thái `PENDING` là khóa nóng vì dashboard đọc liên tục, đồng thời cũng là partition lớn vì đơn lâu chưa xử lý.
+In Cassandra, multiple issues can coexist. For example, the `PENDING` status can be both a hot key due to constant dashboard polling and a large partition due to unfulfilled older orders.
 
-## 5. Kỹ thuật thứ nhất: tăng tính phân biệt bằng dữ liệu đã có trong truy vấn
+## 5. Technique 1: increase cardinality using data already present in queries
 
-Cách đơn giản nhất là bổ sung vào partition key một thuộc tính mà **request luôn biết** và có khả năng chia dữ liệu thành những nhóm hợp lý.
+The simplest approach is adding an attribute to the partition key that **every request already knows** and that can divide data into reasonable groups.
 
-Ví dụ:
+Examples:
 
-- Truy vấn dữ liệu **theo người dùng**: cân nhắc `(tenant_id, user_id)` thay vì chỉ `tenant_id`.
-- Truy vấn dữ liệu **theo cửa hàng**: cân nhắc `(tenant_id, store_id)` nếu request có `store_id`.
-- Truy vấn dữ liệu **theo đơn hàng**: cân nhắc `(tenant_id, order_id)` nếu cần toàn bộ dòng hàng của một đơn.
+- Querying data **by user**: consider `(tenant_id, user_id)` instead of `tenant_id` alone.
+- Querying data **by store**: consider `(tenant_id, store_id)` if requests carry `store_id`.
+- Querying data **by order**: consider `(tenant_id, order_id)` if all line items of one order are needed.
 
-Tuy nhiên, không nên thêm cột chỉ vì nó nhiều giá trị. Khi partition key là `(tenant_id, status, user_id)`, một API chỉ biết `tenant_id` và `status` sẽ **không** thể đọc một partition duy nhất cho mọi người dùng. API phải biết `user_id` hoặc thay đổi cách lấy dữ liệu.
+However, do not add a column solely because it has many values. When the partition key is `(tenant_id, status, user_id)`, an API knowing only `tenant_id` and `status` will **not** be able to read a single partition across all users. The API must know `user_id` or change how data is fetched.
 
-Nguyên tắc: **cardinality tốt hơn chỉ có giá trị khi vẫn truy vấn được theo khóa và lượng dữ liệu mỗi partition hợp lý**. Mẫu truy cập của ứng dụng quyết định cách kết hợp các cột.
+Rule of thumb: **higher cardinality is only valuable when queries can still route by the key and data per partition stays reasonable**. Application access patterns dictate how columns are combined.
 
-## 6. Kỹ thuật thứ hai: chia partition theo thời gian (time bucket)
+## 6. Technique 2: split partitions by time (time bucketing)
 
-Nếu ứng dụng thường đọc đơn theo ngày, có thể thêm `bucket_day` vào partition key:
+If the application typically reads orders by day, you can add `bucket_day` to the partition key:
 
 ```sql
 CREATE TABLE orders_by_status_day (
@@ -173,7 +173,7 @@ CREATE TABLE orders_by_status_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Thay vì một partition `(T1, PENDING)` tích lũy vô hạn, giờ có các partition:
+Instead of one `(T1, PENDING)` partition growing unboundedly, you now have partitions:
 
 ```text
 (T1, PENDING, 2026-11-23)
@@ -182,7 +182,7 @@ Thay vì một partition `(T1, PENDING)` tích lũy vô hạn, giờ có các pa
 ...
 ```
 
-Truy vấn một ngày:
+Querying a single day:
 
 ```sql
 SELECT created_at, order_id, customer_id
@@ -193,22 +193,22 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ```
 
-Ưu điểm: giới hạn dữ liệu gom theo một khoảng thời gian. Đánh đổi: một dashboard muốn “50 đơn gần nhất **không giới hạn ngày**” cần lần lượt truy vấn các bucket phù hợp; không thể bỏ `bucket_day` khỏi `WHERE` rồi kỳ vọng Cassandra tự đọc toàn bộ theo thứ tự thời gian.
+Advantage: bounds data accumulated per time interval. Trade-off: a dashboard wanting "the 50 most recent orders **across all dates**" needs to query relevant buckets sequentially; you cannot omit `bucket_day` from `WHERE` and expect Cassandra to read everything chronologically.
 
-**Cần phân biệt hai mục tiêu**:
+**Two goals to distinguish**:
 
-- Với **bảng sự kiện bất biến**, bucket thường tính từ thời điểm sự kiện và không đổi.
-- Với **bảng biểu diễn trạng thái hiện tại**, nếu đơn vẫn `PENDING` qua nhiều ngày, bucket theo **ngày tạo đơn** không tự động chuyển nó sang bucket “hôm nay”. Dashboard cần biết phải đọc những ngày nào. Nếu muốn nhóm theo ngày trạng thái thay đổi, việc đổi bucket đồng nghĩa với việc chuyển entry sang partition mới, không đơn giản là sửa một regular column.
+- For **immutable event tables**, the bucket is usually computed from the event timestamp and never changes.
+- For **current-state tables**, if an order stays `PENDING` across multiple days, bucketing by **creation day** does not automatically move it into "today's" bucket. The dashboard must know which days to read. If grouping by status-change day, changing buckets means moving the entry to a new partition, not just updating a regular column.
 
-Chọn ngày, giờ hay tháng phải dựa trên tần suất, khối lượng và cửa sổ thời gian mà API thực sự đọc.
+Choosing day, hour, or month must be based on frequency, volume, and the time window the API actually reads.
 
-## 7. Kỹ thuật thứ ba: phân shard cho một nhóm vẫn quá nóng
+## 7. Technique 3: shard a group that is still too hot
 
-Time bucket có thể vẫn chưa đủ. Một tenant lớn có thể phát sinh hàng trăm nghìn đơn trong cùng ngày và trạng thái `PENDING`.
+Time bucketing alone may still fall short. A large tenant might generate hundreds of thousands of orders in a single day with status `PENDING`.
 
-Khi đó, dùng thêm **shard** (còn gọi là *salt bucket*) để chia một nhóm logic thành nhiều partition vật lý.
+In that case, add a **shard** (also called a *salt bucket*) to split one logical group into multiple physical partitions.
 
-### 7.1. Schema có cả time bucket và shard
+### 7.1. Schema with both time bucket and shard
 
 ```sql
 CREATE TABLE orders_by_status_day_shard (
@@ -224,7 +224,7 @@ CREATE TABLE orders_by_status_day_shard (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Giả sử ứng dụng định nghĩa `SHARD_COUNT = 16`. Các đơn của cùng tenant, trạng thái và ngày được chia vào shard từ `0` đến `15`:
+Suppose the application defines `SHARD_COUNT = 16`. Orders for the same tenant, status, and day are spread across shards `0` through `15`:
 
 ```text
 Tenant T1 / PENDING / 2026-11-25
@@ -234,11 +234,11 @@ Tenant T1 / PENDING / 2026-11-25
   shard 15 -> Partition (T1, PENDING, 2026-11-25, 15)
 ```
 
-Các partition giờ có các giá trị partition key khác nhau; partitioner có thể phân bố chúng vào những token và tập replica khác nhau. Sự phân tán tải thực tế còn phụ thuộc phân phối giá trị, topology và lượng truy cập.
+These partitions now have distinct partition key values; the partitioner can distribute them to different tokens and replica sets. Actual load spread still depends on value distribution, topology, and traffic patterns.
 
-### 7.2. Gán shard một cách ổn định
+### 7.2. Assigning shards deterministically
 
-Một cách đơn giản là lấy shard từ hàm băm của `order_id`:
+A simple approach is deriving the shard from a hash of `order_id`:
 
 ```java
 import java.time.Instant;
@@ -250,7 +250,7 @@ public final class OrderPartitioning {
     private static final int SHARD_COUNT = 16;
 
     public static int shardFor(UUID orderId) {
-        // Minh họa: UUID.hashCode() ổn định cho cùng giá trị UUID.
+        // Illustration: UUID.hashCode() is deterministic for the same UUID value.
         return Math.floorMod(orderId.hashCode(), SHARD_COUNT);
     }
 
@@ -262,17 +262,17 @@ public final class OrderPartitioning {
 }
 ```
 
-Lợi ích của shard tính từ mã đơn:
+Benefits of deriving the shard from the order ID:
 
-- Cùng `order_id` luôn chọn lại cùng shard khi retry, miễn là **thuật toán và số shard giữ nguyên**.
-- Hai đơn khác nhau có xu hướng rơi vào các shard khác nhau khi giá trị định danh được phân bố tốt.
-- Ứng dụng có thể tính shard khi cần cập nhật hoặc xóa entry của một đơn, nếu đã biết `order_id` và các thành phần khóa còn lại.
+- The same `order_id` always resolves to the same shard on retries, provided **the algorithm and shard count remain unchanged**.
+- Different orders tend to land in different shards when identifiers are well distributed.
+- The application can recompute the shard when updating or deleting an order's entry, given `order_id` and the remaining key components.
 
-Đây là ví dụ thuật toán, không phải yêu cầu bắt buộc phải dùng `UUID.hashCode()`. Hệ thống thực cần thống nhất hàm băm giữa các service/ngôn ngữ và kiểm tra phân bố tải. Không được tùy tiện đổi `SHARD_COUNT` từ 16 sang 32 đối với dữ liệu cũ: việc đọc, cập nhật hoặc xóa có thể tìm sai shard. Nếu cần thay đổi, hãy có phiên bản chiến lược, kế hoạch di chuyển hoặc metadata xác định shard áp dụng cho từng nhóm dữ liệu.
+This is an illustrative algorithm, not a mandate to use `UUID.hashCode()`. Production systems must standardize the hash function across services/languages and verify load distribution. Do not arbitrarily change `SHARD_COUNT` from 16 to 32 for existing data: reads, updates, or deletes could look in the wrong shard. When changes are needed, use a versioned strategy, migration plan, or metadata tracking the shard scheme per data cohort.
 
-### 7.3. Ghi và đọc một shard
+### 7.3. Writing and reading a single shard
 
-Với `SHARD_COUNT = 16` và `order_id` bên dưới, phép tính `Math.floorMod(orderId.hashCode(), 16)` cho ra `shard = 0`:
+With `SHARD_COUNT = 16` and the `order_id` below, `Math.floorMod(orderId.hashCode(), 16)` yields `shard = 0`:
 
 ```sql
 INSERT INTO orders_by_status_day_shard (
@@ -296,16 +296,16 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ```
 
-Truy vấn trên chỉ trả **50 hàng mới nhất của shard 0**, không phải 50 đơn mới nhất của **toàn bộ 16 shard**.
+The query above returns only **the 50 newest rows of shard 0**, not the 50 newest orders across **all 16 shards**.
 
-### 7.4. Trả 50 đơn mới nhất khi dữ liệu ở nhiều shard
+### 7.4. Returning the 50 newest orders when data spans multiple shards
 
-Nếu dashboard cần 50 đơn mới nhất trong **một ngày và một trạng thái**, ứng dụng có thể:
+If the dashboard needs the 50 newest orders for **one day and one status**, the application can:
 
-1. Gửi tối đa 16 truy vấn theo các shard `0..15` với cùng `tenant_id`, `status` và `bucket_day`.
-2. Lấy một số hàng đầu từ mỗi shard theo thứ tự `created_at DESC, order_id ASC`; để xác định top 50 của một ngày, 50 hàng đầu mỗi shard là một giới hạn đủ cho phép hợp nhất chính xác về thứ tự trên tập dữ liệu đã đọc.
-3. **Hợp nhất có thứ tự** (*k-way merge*) các luồng, so sánh cả `created_at` lẫn `order_id` để xử lý trường hợp trùng timestamp.
-4. Trả 50 hàng đầu của kết quả hợp nhất, đồng thời giữ trạng thái phân trang của từng luồng nếu cần đọc tiếp.
+1. Issue up to 16 queries across shards `0..15` with the same `tenant_id`, `status`, and `bucket_day`.
+2. Fetch the top rows from each shard ordered by `created_at DESC, order_id ASC`; to determine the top 50 for a day, taking the top 50 rows from each shard is sufficient to merge in exact order over the read set.
+3. Perform an **ordered merge** (*k-way merge*) across streams, comparing both `created_at` and `order_id` to handle equal timestamps.
+4. Return the top 50 rows of the merged result, while tracking pagination state per stream if reading further pages.
 
 ```text
 Shard 0:  [09:10] [09:01] [08:40] ...
@@ -315,52 +315,52 @@ Shard 2:  [09:08] [09:02] [08:48] ...
              \      |      /
               K-way merge
                    |
-            50 đơn mới nhất
+            50 newest orders
 ```
 
-Chi phí phát sinh rất rõ: chia 1 partition thành 16 có thể giảm tải trên mỗi partition, nhưng một trang dashboard có thể phát sinh 16 truy vấn. Độ trễ sẽ phụ thuộc cả shard chậm nhất, mức song song, số hàng lấy dư và chi phí ghép kết quả.
+The added cost is clear: splitting 1 partition into 16 can lower per-partition load, yet one dashboard page can trigger 16 queries. Latency will depend on the slowest shard, concurrency level, over-fetched row count, and merge overhead.
 
-Đối với paging nhiều shard, **một paging state của một truy vấn Cassandra không đại diện cho toàn bộ tập kết quả đã hợp nhất**. Ứng dụng cần quản lý cursor/trạng thái đọc riêng cho từng shard cùng quy tắc merge ổn định; việc thêm hoặc xóa dữ liệu giữa các trang cũng ảnh hưởng thứ tự quan sát được. Khi số shard lớn, hãy cân nhắc hạn chế cửa sổ thời gian, cache hoặc cách nhìn được tiền tính toán nếu phù hợp.
+For multi-shard pagination, **a single Cassandra query's paging state does not represent the entire merged result set**. The application must manage cursors/read state per shard along with a stable merge rule; inserts or deletes between pages also affect observed order. When shard count is high, consider bounding time windows, caching, or precomputed views if appropriate.
 
-### 7.5. Chọn số shard thế nào?
+### 7.5. How should you choose the shard count?
 
-Không có số shard mặc định đúng cho mọi hệ thống. Có thể bắt đầu từ mục tiêu **giới hạn kích thước partition** và **giới hạn tải mỗi partition**, sau đó đo thực tế.
+There is no default shard count right for every system. You can start from targets for **maximum partition size** and **maximum load per partition**, then measure in practice.
 
-Ví dụ minh họa: một nhóm tenant/trạng thái/ngày có khoảng **1.000.000 hàng**, dữ liệu nghiệp vụ trung bình **500 byte/hàng**. Nếu phân đều vào 16 shard:
+Illustrative example: a tenant/status/day group has about **1,000,000 rows**, with average business data of **500 bytes/row**. Distributed evenly across 16 shards:
 
 ```text
-Trước khi chia: 1.000.000 hàng × 500 B ≈ 500 MB logic / partition
+Before splitting: 1,000,000 rows × 500 B ≈ 500 MB logical / partition
 
-Sau khi chia 16 shard (giả sử phân bố đều):
-  1.000.000 / 16 = 62.500 hàng / partition
-  500 MB / 16 ≈ 31,25 MB dữ liệu logic / partition
+After splitting across 16 shards (assuming even distribution):
+  1,000,000 / 16 = 62,500 rows / partition
+  500 MB / 16 ≈ 31.25 MB logical data / partition
 ```
 
-Đây chỉ là **ước lượng số lượng hàng và payload**, không phải ngưỡng kích thước “an toàn” hay phép đo dung lượng lưu trữ thật. Một partition 31 MB vẫn có thể quá nóng nếu nhận lưu lượng lớn; ngược lại, 16 shard có thể tạo fan-out quá đắt cho API. Hãy kiểm chứng bằng số liệu và thử tải đại diện.
+This is only a **row count and payload estimate**, not a "safe" size threshold or a real storage footprint measurement. A 31 MB partition can still be too hot under heavy traffic; conversely, 16 shards can cause fan-out too expensive for the API. Verify with metrics and representative load tests.
 
-## 8. Các đánh đổi thường bị bỏ sót
+## 8. Trade-offs often overlooked
 
-### 8.1. Khóa có tính phân biệt cao nhưng vẫn lệch tải
+### 8.1. High-cardinality keys can still skew load
 
-Thêm `tenant_id` có thể tạo rất nhiều partition trên toàn hệ thống, nhưng nếu một tenant chiếm 90% yêu cầu, partition của tenant đó vẫn nóng. **Cardinality cao không bảo đảm phân bố lưu lượng đều**.
+Adding `tenant_id` can create many partitions system-wide, yet if one tenant drives 90% of requests, that tenant's partition remains hot. **High cardinality does not guarantee uniform traffic distribution.**
 
-Tương tự, khóa theo ngày có thể phân tán dữ liệu lịch sử nhưng gần như mọi request ghi hôm nay đều hướng vào bucket hiện tại. Đó là lý do đôi khi cần thêm shard hoặc phân đoạn theo một thuộc tính nghiệp vụ phù hợp.
+Similarly, keying by date distributes historical data, yet almost all write requests today target the current bucket. That is why you sometimes need shards or segmentation by an appropriate business attribute.
 
-### 8.2. Random shard giúp ghi nhưng làm đọc khó
+### 8.2. Random sharding helps writes but complicates reads
 
-Gán shard ngẫu nhiên khi ghi có thể phân tán các sự kiện, nhưng nếu không lưu hoặc tính lại được shard, một yêu cầu truy cập **một sự kiện cụ thể** sẽ không biết nên đến partition nào. Shard băm ổn định theo định danh thường thuận lợi hơn cho retry và cập nhật.
+Assigning a random shard on write can spread events, yet if the shard is not stored or recomputable, a request accessing **one specific event** will not know which partition to hit. Deterministic hashing by identifier is usually better for retries and updates.
 
-Tuy nhiên, nếu truy vấn chủ yếu là **top N toàn bộ nhóm**, bất kỳ shard nào cũng có thể chứa phần tử mới nhất: phải fan-out hoặc duy trì cách nhìn khác. Hãy đánh giá cả đường ghi và đường đọc trước khi chọn shard.
+However, if the primary query is **top N across the entire group**, any shard could hold the newest item: you must fan out or maintain another view. Evaluate both write and read paths before choosing sharding.
 
-### 8.3. Khóa thay đổi đồng nghĩa với chuyển partition
+### 8.3. Key changes mean moving partitions
 
-Trong bảng `orders_by_status_day_shard`, `status` thuộc partition key. Cassandra **không cập nhật partition key tại chỗ** bằng `UPDATE ... SET status = ...`. Khi đơn chuyển từ `PENDING` sang `SHIPPED`, phải:
+In `orders_by_status_day_shard`, `status` is part of the partition key. Cassandra **does not update a partition key in place** via `UPDATE ... SET status = ...`. When an order transitions from `PENDING` to `SHIPPED`, you must:
 
-1. Xác định khóa entry cũ, gồm `tenant_id`, trạng thái cũ, bucket, shard, `created_at` và `order_id`.
-2. Ghi entry ở partition có trạng thái mới (nếu dashboard trạng thái mới cần hiển thị đơn).
-3. Xóa entry ở partition trạng thái cũ và xử lý khả năng thao tác bị lỗi giữa chừng.
+1. Identify the old entry's key, including `tenant_id`, old status, bucket, shard, `created_at`, and `order_id`.
+2. Write the entry to the partition with the new status (if the new-status dashboard needs to show the order).
+3. Delete the entry from the old-status partition and handle partial-failure scenarios.
 
-Ví dụ minh họa các thao tác CQL:
+Illustrative CQL operations:
 
 ```sql
 INSERT INTO orders_by_status_day_shard (
@@ -384,35 +384,35 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND order_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Hai thao tác này cần cơ chế nghiệp vụ thích hợp để xử lý ghi một phần và retry; không nên xem chúng như một giao dịch quan hệ được cách ly. Xóa trong Cassandra có thể tạo **tombstone**; bảng có nhiều lần chuyển trạng thái cần quan tâm đến lượng tombstone và chính sách vòng đời.
+These two operations require proper business mechanisms for partial writes and retries; do not treat them as an isolated relational transaction. Deletes in Cassandra can create **tombstones**; tables with frequent status transitions require monitoring tombstone counts and lifecycle policies.
 
-### 8.4. Không phải vấn đề nào cũng giải quyết bằng thêm partition
+### 8.4. Not every problem is solved by adding partitions
 
-| Phương án | Khi phù hợp | Chi phí hoặc giới hạn |
+| Approach | When suitable | Cost or limitation |
 | --- | --- | --- |
-| **Bổ sung thuộc tính nghiệp vụ vào khóa** | Request đã biết thuộc tính, ví dụ `user_id` hoặc `store_id`. | Truy vấn thiếu thuộc tính đó có thể cần bảng khác. |
-| **Time bucket** | Dữ liệu có chiều thời gian; truy vấn thường giới hạn theo thời gian. | Truy vấn xuyên bucket phải tổng hợp nhiều kết quả. |
-| **Hash shard** | Một khóa logic còn quá nhiều dữ liệu hoặc tải sau khi chia bucket. | Đọc toàn nhóm cần fan-out; phải ổn định thuật toán shard. |
-| **Bảng tóm tắt theo truy vấn** | Dashboard chỉ cần số liệu tổng hợp hoặc vài bản ghi nổi bật. | Phải duy trì dữ liệu dẫn xuất và xử lý chậm đồng bộ. |
-| **Cache thích hợp** | Nhiều lượt đọc lặp lại cùng kết quả, chấp nhận độ trễ cập nhật. | Invalidating cache, dữ liệu cũ và tải lúc cache miss. |
-| **Giới hạn giữ dữ liệu/TTL** | Dữ liệu lịch sử có thời hạn nghiệp vụ rõ ràng. | TTL tạo tombstone; không giải quyết hoàn toàn hot write. |
+| **Add business attribute to key** | Requests already know the attribute, e.g. `user_id` or `store_id`. | Queries lacking that attribute may need another table. |
+| **Time bucketing** | Data has a time dimension; queries are typically time-bounded. | Cross-bucket queries must aggregate multiple results. |
+| **Hash sharding** | A logical group still has too much data or load after bucketing. | Reading the full group needs fan-out; shard algorithm must stay stable. |
+| **Query-specific summary table** | Dashboard only needs aggregates or a few featured records. | Must maintain derived data and handle sync lag. |
+| **Appropriate caching** | Many repeated reads of the same result, tolerating staleness. | Cache invalidation, stale data, and load on cache miss. |
+| **Retention limits/TTL** | Historical data has a clear business expiration. | TTL creates tombstones; does not fully solve hot writes. |
 
-Việc tạo chỉ mục hay dùng `ALLOW FILTERING` không tự biến partition nóng thành nhiều partition độc lập. Index có thể hỗ trợ một số truy vấn cụ thể tùy phiên bản và loại chỉ mục, nhưng vẫn cần đánh giá đường đọc, chi phí ghi và phân bố tải.
+Creating indexes or using `ALLOW FILTERING` does not turn a hot partition into independent partitions. Indexes may help specific queries depending on Cassandra version and index type, but you must still evaluate read paths, write costs, and load distribution.
 
-## 9. Liên hệ với Spring Data Cassandra
+## 9. Connection to Spring Data Cassandra
 
-Spring Data Cassandra cung cấp **entity mapping**, **repository**, `CassandraTemplate` và hỗ trợ truy vấn CQL. Các API này giúp viết ứng dụng Java gọn hơn, nhưng **không thay đổi quy tắc định tuyến partition** của Cassandra.
+Spring Data Cassandra provides **entity mapping**, **repositories**, `CassandraTemplate`, and CQL query support. These APIs make Java code cleaner, yet **do not alter Cassandra's partition routing rules**.
 
-### 9.1. Ánh xạ đúng các thành phần của khóa
+### 9.1. Mapping key components accurately
 
-Với bảng `orders_by_status_day_shard`, lớp khóa tổng hợp nên mô tả chính xác hai nhóm:
+For `orders_by_status_day_shard`, the composite key class should accurately describe both groups:
 
 - **Partition key columns:** `tenant_id`, `status`, `bucket_day`, `shard`.
 - **Clustering columns:** `created_at`, `order_id`.
 
-Trong mapping có thể dùng `@PrimaryKeyClass` và `@PrimaryKeyColumn` với `PrimaryKeyType.PARTITIONED` hoặc `PrimaryKeyType.CLUSTERED`, cùng `ordinal` để xác định thứ tự. Entity chứa một thuộc tính `@PrimaryKey` trỏ tới lớp khóa đó.
+In the mapping, use `@PrimaryKeyClass` and `@PrimaryKeyColumn` with `PrimaryKeyType.PARTITIONED` or `PrimaryKeyType.CLUSTERED`, along with `ordinal` to specify ordering. The entity holds a `@PrimaryKey` field pointing to that key class.
 
-Ví dụ cấu trúc mapping rút gọn:
+Abbreviated mapping structure example:
 
 ```java
 @PrimaryKeyClass
@@ -442,15 +442,15 @@ public class OrderStatusKey implements Serializable {
         type = PrimaryKeyType.CLUSTERED, ordering = Ordering.ASCENDING)
     private UUID orderId;
 
-    // Thêm constructor, getters/setters và equals/hashCode theo quy ước dự án.
+    // Add constructors, getters/setters, and equals/hashCode per project conventions.
 }
 ```
 
-Đây là **khung minh họa**, chưa phải một lớp Java hoàn chỉnh để biên dịch độc lập: cần import các annotation, kiểu dữ liệu và phần triển khai đối tượng khóa. Điều quan trọng nhất là phân biệt đúng các thành phần `PARTITIONED` và `CLUSTERED`.
+This is an **illustrative skeleton**, not a standalone compilable Java class: you need imports for annotations, data types, and the key implementation details. Most importantly, distinguish `PARTITIONED` and `CLUSTERED` components accurately.
 
-### 9.2. Repository chỉ truy vấn một shard khi có đủ khóa
+### 9.2. Repository queries one shard when given all keys
 
-Ví dụ truy vấn từ một repository đã ánh xạ entity `OrderStatusRow` và khóa `OrderStatusKey`:
+Example query from a repository mapping entity `OrderStatusRow` and key `OrderStatusKey`:
 
 ```java
 public interface OrderStatusRepository
@@ -475,65 +475,65 @@ public interface OrderStatusRepository
 }
 ```
 
-Phương thức này phải có đủ `tenant_id`, `status`, `bucket_day` và `shard`. Spring Data không tự hợp nhất kết quả từ 16 shard; service của ứng dụng phải điều phối truy vấn và merge khi cần danh sách toàn nhóm. Đối với tập kết quả lớn, cần thiết kế paging/cursor phù hợp thay vì tải tất cả vào một `List`.
+This method requires all of `tenant_id`, `status`, `bucket_day`, and `shard`. Spring Data does not automatically merge results from 16 shards; the application service must orchestrate queries and merge when a group-wide list is needed. For large result sets, design proper paging/cursors instead of loading everything into a `List`.
 
-Với `CassandraTemplate` hoặc prepared CQL cũng vậy: bind tham số giúp xây dựng truy vấn an toàn và rõ ràng, nhưng không loại bỏ chi phí fan-out. Nếu nghiệp vụ thường xuyên truy vấn đơn theo `order_id`, hãy có bảng/đường truy cập theo mã đơn thay vì tìm ngược qua mọi shard của bảng dashboard.
+The same applies to `CassandraTemplate` or prepared CQL: parameter binding keeps queries safe and clear, yet does not eliminate fan-out cost. If business logic frequently looks up orders by `order_id`, maintain a table/access path keyed by order ID rather than reverse-searching every shard of the dashboard table.
 
-### 9.3. Consistency level không chữa được hot partition
+### 9.3. Consistency levels cannot cure a hot partition
 
-Cassandra cho phép lựa chọn consistency level khi đọc/ghi, ví dụ `LOCAL_QUORUM` khi topology và replication factor phù hợp. Consistency level ảnh hưởng số replica phải phản hồi, độ trễ và khả dụng. **Tăng consistency level không làm một partition được tự động phân nhỏ** hoặc biến truy vấn thiếu partition key thành truy vấn hiệu quả.
+Cassandra lets you choose a consistency level for reads/writes, such as `LOCAL_QUORUM` when topology and replication factor permit. Consistency level affects how many replicas must respond, latency, and availability. **Raising consistency level does not automatically split a partition** or make a query missing its partition key efficient.
 
-Với dữ liệu nhân bản ở nhiều bảng để phục vụ các cách đọc khác nhau, còn phải thiết kế retry, idempotency và đối soát. Việc cập nhật hai bảng không trở thành một giao dịch ACID có cách ly đầy đủ chỉ nhờ dùng cùng repository hoặc `CassandraTemplate`.
+With data duplicated across multiple tables to serve different read patterns, you must also design retries, idempotency, and reconciliation. Updating two tables does not become a fully isolated ACID transaction just by sharing a repository or `CassandraTemplate`.
 
-## 10. Cách kiểm chứng thiết kế bằng số liệu
+## 10. Validating the design with metrics
 
-Đừng đặt ra một ngưỡng chung như “partition dưới X MB thì luôn an toàn” hoặc “phải có ít nhất Y shard”. Ngưỡng thực tế phụ thuộc phần cứng, workload, kích thước hàng, consistency level, số replica, compaction và tỷ lệ đọc/ghi.
+Do not set a universal rule like "a partition under X MB is always safe" or "you must have at least Y shards." Real thresholds depend on hardware, workload, row size, consistency level, replica count, compaction, and read/write ratio.
 
-### Checklist trước khi triển khai
+### Pre-deployment checklist
 
-1. **Liệt kê mẫu truy vấn:** mỗi API biết những cột nào của partition key? Có cần đọc nhiều bucket/shard không?
-2. **Ước lượng cardinality thật:** số tổ hợp partition key đầy đủ, không chỉ số giá trị của từng cột.
-3. **Đo mức lệch:** nhóm nào chiếm nhiều dữ liệu, read QPS và write QPS nhất? Xem cả giờ cao điểm.
-4. **Ước lượng tăng trưởng:** số hàng và payload theo một partition trong ngày/giờ/tháng; tính tác động TTL và xóa.
-5. **Kiểm thử đọc:** độ trễ phân vị như p95/p99, lượng dữ liệu đọc, số truy vấn khi fan-out, paging qua nhiều shard.
-6. **Kiểm thử ghi:** thông lượng, độ trễ, timeout, yêu cầu retry, độ lệch dữ liệu nếu trạng thái thay đổi và cần chuyển partition.
-7. **Quan sát vận hành:** phân bố tải trên replica/node, histogram kích thước partition, tombstone, compaction và cảnh báo về partition lớn.
-8. **Ghi nhận chiến lược shard:** hàm băm, số shard, time bucket, múi giờ, kế hoạch khi thay đổi schema.
+1. **List query patterns:** which partition key columns does each API know? Does it need to read multiple buckets/shards?
+2. **Estimate true cardinality:** count full partition key combinations, not individual column value counts.
+3. **Measure skew:** which groups account for the most data, read QPS, and write QPS? Include peak hours.
+4. **Estimate growth:** rows and payload per partition per hour/day/month; factor in TTL and deletes.
+5. **Test reads:** percentile latency like p95/p99, bytes read, query count on fan-out, multi-shard pagination.
+6. **Test writes:** throughput, latency, timeouts, retry requirements, data skew when status transitions move partitions.
+7. **Operational observability:** load distribution across replicas/nodes, partition size histograms, tombstones, compaction, and large-partition alerts.
+8. **Document shard strategy:** hash function, shard count, time buckets, timezone, and schema evolution plan.
 
-Các công cụ/nguồn quan sát thường dùng gồm driver metrics, số liệu giám sát cụm, thống kê bảng và phân bố partition từ công cụ quản trị Cassandra phù hợp với phiên bản. Với truy vấn đáng ngờ, có thể dùng tracing có kiểm soát để hiểu đường thực thi. Cần đánh giá bằng **dữ liệu và lưu lượng đại diện**, vì thử nghiệm trên vài trăm dòng không bộc lộ vấn đề skew ở tenant lớn.
+Common observation sources include driver metrics, cluster monitoring metrics, table stats, and partition distributions from Cassandra administrative tools appropriate for your version. For suspect queries, controlled tracing can clarify the execution path. Evaluate with **representative data and traffic**, because tests on a few hundred rows do not expose skew in large tenants.
 
-### Dấu hiệu bản thiết kế cần xem lại
+### Signs a design needs revision
 
-- Tăng số node nhưng một nhóm request vẫn chậm do cùng một khóa nóng.
-- Một vài partition lớn vượt trội so với phần còn lại.
-- Dashboard đọc cùng dữ liệu quá thường xuyên, trong khi chi phí fan-out hoặc tombstone tăng mạnh.
-- Thêm shard khiến độ trễ tổng hợp vượt yêu cầu của UI dù write latency giảm.
-- Việc chuyển trạng thái để lại dữ liệu cũ tại partition trước do retry/đối soát chưa đầy đủ.
+- Adding nodes does not speed up a group of requests hitting the same hot key.
+- A few partitions stand out dramatically larger than the rest.
+- A dashboard reads the same data too frequently while fan-out or tombstone costs climb sharply.
+- Adding shards pushes aggregate read latency past UI requirements even though write latency drops.
+- Status transitions leave stale entries in the previous partition due to incomplete retries/reconciliation.
 
-Những tín hiệu này giúp quyết định nên **điều chỉnh bucket/shard, giới hạn cửa sổ đọc, tạo bảng tóm tắt, hay thay đổi luồng ghi**, thay vì mặc định thêm cột vào partition key.
+These signals help decide whether to **adjust buckets/shards, bound read windows, introduce summary tables, or change write flows**, rather than blindly adding columns to the partition key.
 
-## 11. Bài tập vận dụng
+## 11. Practice exercises
 
-**Tình huống A — Cờ boolean:** Bảng lưu sự kiện theo `PRIMARY KEY (is_processed, created_at, event_id)`, trong đó `is_processed` chỉ có hai giá trị. Mỗi ngày có hàng triệu sự kiện mới và worker thường đọc sự kiện chưa xử lý.
+**Scenario A — Boolean flag:** A table stores events using `PRIMARY KEY (is_processed, created_at, event_id)`, where `is_processed` has only two values. Millions of new events arrive daily, and workers regularly read unprocessed events.
 
-**Câu hỏi:** Có bao nhiêu giá trị partition key tối đa? Vì sao `event_id` không giúp phân bố sự kiện? Nếu chia theo ngày, worker cần thay đổi cách đọc ra sao?
+**Questions:** What is the maximum number of partition key values? Why doesn't `event_id` help distribute events? If split by day, how must workers change how they read?
 
-**Gợi ý:** Chỉ có tối đa hai partition vì `is_processed` là partition key đơn; `created_at` và `event_id` chỉ là clustering columns. Chia theo ngày thêm nhiều partition nhưng worker phải biết bucket cần xử lý. Với tốc độ ghi lớn, có thể cần shard trong bucket và cơ chế đọc/điều phối trên nhiều shard, đồng thời quản lý việc chuyển trạng thái và tombstone.
+**Hint:** There are at most two partitions because `is_processed` is a single partition key; `created_at` and `event_id` are only clustering columns. Splitting by day adds more partitions, yet workers must know which buckets to process. Under high write rates, shards inside each bucket and multi-shard coordination may be needed, alongside managing status transitions and tombstones.
 
-**Tình huống B — Tenant lớn:** Một hệ thống có 10.000 tenant nhưng 95% truy vấn tập trung ở một tenant. Partition key là `(tenant_id, status)`.
+**Scenario B — Large tenant:** A system has 10,000 tenants, yet 95% of queries hit a single tenant. The partition key is `(tenant_id, status)`.
 
-**Câu hỏi:** Vì sao số lượng tenant lớn chưa bảo đảm tránh hot partition?
+**Question:** Why does a large tenant count not guarantee avoiding hot partitions?
 
-**Gợi ý:** Số partition lý thuyết có thể lớn, nhưng workload thực tế lệch mạnh. Các trạng thái của tenant lớn vẫn nhận phần lớn tải. Cần đo QPS/kích thước theo **từng tổ hợp khóa** và cân nhắc time bucket, shard, cache hoặc bảng tóm tắt theo yêu cầu truy vấn.
+**Hint:** The theoretical partition count may be large, yet the actual workload is heavily skewed. The large tenant's statuses still absorb most of the load. Measure QPS/size per **key combination** and consider time buckets, shards, caching, or summary tables matching query requirements.
 
-**Tình huống C — Đánh đổi đọc/ghi:** API cần 100 bản ghi mới nhất theo `tenant_id + status` trong vòng một ngày. Bạn định dùng 32 shard.
+**Scenario C — Read/write trade-off:** An API needs the 100 newest records by `tenant_id + status` within one day. You plan to use 32 shards.
 
-**Câu hỏi:** Lợi ích gì khi ghi? Đọc phải trả thêm chi phí nào? Có nên mặc định tăng lên 256 shard?
+**Questions:** What is the write benefit? What extra read cost is incurred? Should you jump to 256 shards by default?
 
-**Gợi ý:** Các ghi có thể phân bổ qua nhiều partition, giảm tập trung trên một khóa. Đọc toàn ngày cần truy vấn nhiều shard và merge kết quả, xử lý cursor riêng, độ trễ và giới hạn song song. Tăng lên 256 shard mà chưa đo có thể làm fan-out đắt hơn lợi ích phân tán ghi.
+**Hint:** Writes can spread across more partitions, reducing concentration on a single key. Reading the whole day requires querying many shards and merging results, managing per-shard cursors, tail latency, and concurrency limits. Jumping to 256 shards without benchmarking can make fan-out costlier than the write-distribution gain.
 
-## Tổng kết
+## Summary
 
-Một partition key có **độ phân biệt thấp** khiến dữ liệu và yêu cầu truy cập dễ tập trung vào ít partition; khi một hoặc vài khóa nhận quá nhiều tải, xuất hiện **hot partition**. Cassandra phân bố theo **toàn bộ partition key**, còn clustering columns chỉ tổ chức dữ liệu **bên trong partition**. Replication cải thiện khả dụng và hỗ trợ consistency, nhưng không tự chia tải của một khóa nóng ra toàn cụm.
+A **low-cardinality** partition key causes data and access requests to concentrate on few partitions; when one or a few keys receive excessive load, a **hot partition** emerges. Cassandra distributes by the **entire partition key**, while clustering columns only organize data **inside a partition**. Replication improves availability and supports consistency, yet does not automatically spread a hot key's load across the whole cluster.
 
-Giải pháp thường là chọn thêm chiều phân vùng mà request đã biết, chia theo thời gian hoặc shard ổn định, đồng thời cân bằng **khả năng phân tán ghi** với **chi phí đọc và paging qua nhiều partition**. Khi triển khai bằng Spring Data Cassandra, entity mapping, repository và `CassandraTemplate` phải phản ánh đúng khóa CQL; hiệu năng thực tế vẫn phụ thuộc vào mô hình partition và đặc điểm workload.
+The typical solution is adding a partitioning dimension already known to requests, splitting by time, or deterministic sharding, while balancing **write distribution** against **multi-partition read and paging overhead**. When implementing with Spring Data Cassandra, entity mappings, repositories, and `CassandraTemplate` must reflect the CQL keys accurately; real performance still depends on the partition model and workload characteristics.

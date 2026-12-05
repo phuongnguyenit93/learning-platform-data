@@ -1,84 +1,84 @@
-# Che đối số, kết quả và dữ liệu nhạy cảm trong log hoặc span
+# Redacting Arguments, Results, and Sensitive Data in Logs or Spans
 
-Trong Spring AI Tool Calling, mô hình ngôn ngữ có thể đề nghị gọi `@Tool` hoặc `ToolCallback` với arguments là dữ liệu do mô hình tạo. Ứng dụng thực thi callback, có thể đọc `ToolContext` chứa danh tính và phạm vi truy cập, sau đó trả kết quả về mô hình hoặc trực tiếp cho caller. Những dữ liệu đi qua vòng lặp này có thể gồm mã khách hàng, email, địa chỉ, hồ sơ thanh toán, kết quả truy vấn dữ liệu, access token hoặc nội dung do bên thứ ba cung cấp.
+In Spring AI Tool Calling, the language model can propose calling a `@Tool` or `ToolCallback` with model-generated arguments. The application executes the callback, may read `ToolContext` containing identity and access scope, and then returns the result to the model or directly to the caller. Data passing through this loop may include customer IDs, emails, addresses, payment records, query results, access tokens, or third-party content.
 
-Nếu ứng dụng ghi toàn bộ arguments, `ToolContext`, tool result hay exception vào log hoặc tracing span, hệ thống quan sát có thể trở thành một bản sao ngoài ý muốn của dữ liệu nhạy cảm. Bản sao ấy có thể được gửi đến log aggregator, APM vendor hoặc monitoring dashboard, tồn tại lâu hơn dữ liệu nghiệp vụ gốc và được nhiều người vận hành truy cập hơn. Vì thế, **observability cần giúp kiểm tra quá trình thực thi mà không mặc định thu thập nội dung nghiệp vụ**.
+If the application writes full arguments, `ToolContext`, tool results, or exceptions into logs or tracing spans, the observability system can become an unintended copy of sensitive data. That copy may be shipped to log aggregators, APM vendors, or monitoring dashboards, persist longer than the original business data, and be accessible to far more operators. Therefore, **observability must let you inspect execution without collecting business content by default**.
 
-Bài học này thuộc chương **Quan sát** của module **SPRING_AI_TOOL_CALLING**. Trọng tâm là cấu hình an toàn trên Spring AI 2.1.0, lựa chọn các trường được phép ghi, che dữ liệu trong log/span/audit event, chống rò rỉ qua lỗi và bộ thu thập bên ngoài, và kiểm thử để phát hiện đường rò rỉ trước production.
+This lesson belongs to the **Observability** chapter of the **SPRING_AI_TOOL_CALLING** module. It focuses on safe configuration in Spring AI 2.1.0, selecting allowlisted fields to record, masking data in logs/spans/audit events, preventing leaks via errors and external collectors, and testing to catch leakage paths before production.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dữ liệu nhạy cảm trong tool arguments, results, `ToolContext`, prompt, completion và exception.
-- Hiểu những trường Spring AI ghi vào observation theo mặc định, những trường chỉ được ghi khi bật tùy chọn.
-- Cấu hình `spring.ai.tools.observations.include-content=false` và các tùy chọn log prompt/completion.
-- Phân biệt che nội dung với che metadata: tên tool, description, JSON Schema và tool-call ID vẫn có thể xuất hiện.
-- Thiết kế log có cấu trúc với **allowlist trường an toàn**, không log nguyên DTO hay JSON arguments.
-- Sử dụng `ToolCallback` decorator hoặc `SimpleLoggerAdvisor` đã giới hạn dữ liệu.
-- Giữ metric labels có cardinality thấp và audit event đủ để kiểm tra quyền mà không lộ bí mật.
-- Kiểm thử để canary secret/PII không lọt vào logs, spans, MDC, HTTP trace và error events.
+- Identify sensitive data in tool arguments, results, `ToolContext`, prompts, completions, and exceptions.
+- Understand which fields Spring AI writes to observations by default and which are written only when explicitly enabled.
+- Configure `spring.ai.tools.observations.include-content=false` and prompt/completion logging flags.
+- Distinguish content redaction from metadata redaction: tool names, descriptions, JSON Schemas, and tool-call IDs may still appear.
+- Design structured logs with a **safe field allowlist**, avoiding dumping raw DTOs or JSON arguments.
+- Use a `ToolCallback` decorator or a data-restricted `SimpleLoggerAdvisor`.
+- Keep metric labels low-cardinality and audit events sufficient for authorization checks without exposing secrets.
+- Test that canary secrets/PII never leak into logs, spans, MDC, HTTP traces, or error events.
 
-## 1. Dữ liệu nhạy cảm có thể xuất hiện ở đâu?
+## 1. Where Can Sensitive Data Appear?
 
-Một vòng gọi công cụ thường có các bước: mô hình tạo tool call → `ToolCallingAdvisor` chuyển cho `ToolCallingManager` → callback nhận arguments và context → service gọi DB/API → callback trả output → mô hình diễn giải hoặc `returnDirect` trả caller. Mỗi bước có thể phát sinh log hoặc span.
+A tool-calling round typically follows these steps: model produces tool call → `ToolCallingAdvisor` delegates to `ToolCallingManager` → callback receives arguments and context → service calls DB/API → callback returns output → model interprets or `returnDirect` returns to caller. Every step can emit logs or spans.
 
 ```mermaid
 flowchart LR
-    U[Người dùng / prompt] --> M[ChatModel]
+    U[User / prompt] --> M[ChatModel]
     M -->|tool name + arguments| A[ToolCallingAdvisor]
     A --> C[ToolCallback]
-    T[ToolContext nội bộ] --> C
+    T[Internal ToolContext] --> C
     C --> S[Service / DB / API]
-    S -->|payload nguồn| C
+    S -->|source payload| C
     C -->|tool result| A
     A --> M
-    M --> R[Câu trả lời cuối]
+    M --> R[Final answer]
 
-    M -. model observation .-> O[Log / Metrics / Traces]
+    M -. model observation .-> O[Logs / Metrics / Traces]
     A -. advisor observation .-> O
     C -. tool observation .-> O
     S -. HTTP/DB instrumentation .-> O
 ```
 
-| Vị trí | Dữ liệu dễ bị ghi nhầm | Rủi ro |
+| Location | Data Easily Logged by Mistake | Risk |
 | --- | --- | --- |
-| Prompt/user messages | Câu hỏi, email, số điện thoại, thông tin cá nhân | Lộ nội dung hội thoại |
-| Tool-call arguments | `customerId`, `address`, `paymentReference`, `query` | Lộ input nghiệp vụ hoặc dữ liệu do model tạo |
-| Tool result | JSON record, mô tả y tế/tài chính, kết quả RAG, link nội bộ | Lộ dữ liệu nguồn ngoài phạm vi mục đích |
-| `ToolContext` | Actor/tenant, role, session, credential handle, đôi khi token | Lộ dữ liệu xác thực và nội bộ |
-| Tool definition | Tên tool, description, JSON Schema, ví dụ values | Tiết lộ topology nghiệp vụ, tên field, internal API |
-| Exceptions | Request URL, remote error body, headers, stack trace | Tiết lộ token, hostname nội bộ, payload lỗi |
-| HTTP/DB instrumentation | URL, query parameters, SQL, bind values, request/response body | Lộ dữ liệu dù tool span đã tắt content |
-| MDC/baggage | User ID, tenant ID, conversation ID, correlation ID | Dữ liệu được copy vào mọi log/span con |
+| Prompt/user messages | Questions, emails, phone numbers, personal info | Leaks conversation content |
+| Tool-call arguments | `customerId`, `address`, `paymentReference`, `query` | Leaks business inputs or model-generated data |
+| Tool result | JSON records, medical/financial details, RAG chunks, internal links | Leaks source data beyond intended scope |
+| `ToolContext` | Actor/tenant, role, session, credential handle, sometimes tokens | Leaks authentication and internal state |
+| Tool definition | Tool name, description, JSON Schema, example values | Exposes business topology, field names, internal APIs |
+| Exceptions | Request URL, remote error body, headers, stack trace | Exposes tokens, internal hostnames, error payloads |
+| HTTP/DB instrumentation | URL, query parameters, SQL, bind values, request/response bodies | Leaks data even when tool span content is disabled |
+| MDC/baggage | User ID, tenant ID, conversation ID, correlation ID | Data copied into every child log/span |
 
-Một giá trị **không nằm trong prompt gửi mô hình** vẫn có thể bị lộ qua log. Ví dụ `ToolContext` được Spring AI truyền nội bộ cho callback mà không xuất hiện trong input schema gửi mô hình, nhưng lệnh `log.debug("{}", toolContext)` của ứng dụng vẫn có thể ghi toàn bộ map.
+A value **not included in the prompt sent to the model** can still leak via logs. For example, `ToolContext` is passed internally by Spring AI to callbacks without appearing in the model's input schema, yet an application call like `log.debug("{}", toolContext)` can still dump the entire map.
 
-## 2. Phân loại dữ liệu trước khi quyết định ghi
+## 2. Classifying Data Before Deciding to Log
 
-Không phải mọi thông tin đều có cùng mức nhạy cảm. Hãy thiết kế classification theo từng loại field.
+Not all information carries the same sensitivity. Design classification by field category.
 
-| Loại | Ví dụ | Chính sách quan sát mặc định |
+| Category | Example | Default Observability Policy |
 | --- | --- | --- |
-| Secret/credential | Password, bearer token, API key, refresh token, private key | **Không ghi** vào log/span/metric/audit text |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ, ngày sinh, nội dung trao đổi | Không ghi nguyên văn; cân nhắc token hóa hoặc không lưu |
-| Business-sensitive | Giá hợp đồng, số tiền, mã giao dịch, tình trạng đơn hàng | Chỉ ghi mã outcome/nhóm trạng thái khi có nhu cầu |
-| Identifier nội bộ | Actor ID, tenant ID, order ID, conversation ID | Tránh metric label; trong audit kiểm soát ACL/retention |
-| Metadata kỹ thuật an toàn | Tên tool allowlist, outcome code, thời gian chạy, lỗi theo nhóm | Có thể ghi ở log và metric sau khi kiểm tra cardinality |
-| Trace correlation | Server-generated request ID, trace/span ID | Log/trace có giới hạn quyền; không dùng làm metric label |
+| Secret/credential | Password, bearer token, API key, refresh token, private key | **Never log** into logs/spans/metrics/audit text |
+| Personal data | Email, phone number, address, date of birth, conversation text | Do not log verbatim; consider tokenization or omit |
+| Business-sensitive | Contract price, monetary amount, transaction code, order status | Record only outcome codes or status categories when needed |
+| Internal identifier | Actor ID, tenant ID, order ID, conversation ID | Avoid metric labels; enforce ACL/retention in audits |
+| Safe technical metadata | Allowlisted tool name, outcome code, duration, error category | Safe for logs and metrics after checking cardinality |
+| Trace correlation | Server-generated request ID, trace/span ID | Access-controlled logs/traces; never use as metric labels |
 
-Các giá trị tưởng như “không bí mật” vẫn có thể nhạy cảm khi kết hợp với nhau. Ví dụ tên tool `get_credit_limit` cùng thời điểm, actor ID và outcome có thể suy ra hoạt động tài chính. Vì vậy, classification là quyết định nghiệp vụ, không chỉ bài toán phát hiện chuỗi giống token.
+Values that seem "non-secret" can still become sensitive in combination. For example, a tool name `get_credit_limit` together with timestamp, actor ID, and outcome can reveal financial activity. Classification is therefore a business decision, not merely regex detection for token-like strings.
 
-## 3. Các tùy chọn mặc định an toàn trong Spring AI 2.1.0
+## 3. Safe Defaults in Spring AI 2.1.0
 
-Spring AI tạo Micrometer observations cho `ChatClient`, `ChatModel`, advisor và tool calling. Tool execution observations mang tên `spring.ai.tool`, đo thời gian và truyền tracing context khi có tracer.
+Spring AI creates Micrometer observations for `ChatClient`, `ChatModel`, advisors, and tool calling. Tool execution observations are named `spring.ai.tool`, measuring duration and propagating tracing context when a tracer is configured.
 
-**Theo tài liệu Spring AI 2.1.0**, arguments và results của tool **không được xuất ra span attributes theo mặc định**. Property điều khiển việc này là:
+**Per Spring AI 2.1.0 documentation**, tool arguments and results are **not exported to span attributes by default**. The controlling property is:
 
 ```properties
-# Mặc định là false; khai báo tường minh để bảo vệ cấu hình production.
+# False by default; declare explicitly to protect production configs.
 spring.ai.tools.observations.include-content=false
 ```
 
-Các tùy chọn thu thập nội dung prompt/completion cũng nên giữ tắt:
+Prompt/completion content collection flags should also stay disabled:
 
 ```properties
 spring.ai.chat.client.observations.log-prompt=false
@@ -91,54 +91,54 @@ spring.ai.chat.observations.include-error-logging=false
 spring.ai.vectorstore.observations.log-query-response=false
 ```
 
-| Property | Nội dung nó ảnh hưởng | Mặc định trong tài liệu 2.1.0 |
+| Property | Content Affected | Default in 2.1.0 Docs |
 | --- | --- | --- |
-| `spring.ai.tools.observations.include-content` | Tool-call arguments và result trong observations | `false` |
-| `spring.ai.chat.client.observations.log-prompt` | Nội dung prompt ở ChatClient | `false` |
-| `spring.ai.chat.client.observations.log-completion` | Nội dung completion ở ChatClient | `false` |
-| `spring.ai.chat.observations.log-prompt` | Nội dung prompt ở ChatModel | `false` |
-| `spring.ai.chat.observations.log-completion` | Nội dung completion ở ChatModel | `false` |
-| `spring.ai.chat.observations.include-error-logging` | Ghi lỗi trong chat observations theo cơ chế Spring AI | `false` |
-| `spring.ai.vectorstore.observations.log-query-response` | Nội dung response từ vector store query | `false` |
+| `spring.ai.tools.observations.include-content` | Tool-call arguments and result in observations | `false` |
+| `spring.ai.chat.client.observations.log-prompt` | Prompt content on ChatClient | `false` |
+| `spring.ai.chat.client.observations.log-completion` | Completion content on ChatClient | `false` |
+| `spring.ai.chat.observations.log-prompt` | Prompt content on ChatModel | `false` |
+| `spring.ai.chat.observations.log-completion` | Completion content on ChatModel | `false` |
+| `spring.ai.chat.observations.include-error-logging` | Error logging in chat observations via Spring AI mechanism | `false` |
+| `spring.ai.vectorstore.observations.log-query-response` | Response content from vector store queries | `false` |
 
-Các property trên chỉ điều khiển **đường instrumentation liên quan của Spring AI**. Chúng không tự tắt log do callback/service tự viết, HTTP wiretap, logging của thư viện SDK, exporter do bên thứ ba cài, log của proxy hoặc dữ liệu đã lưu vào một audit store khác. Cũng không đồng nghĩa dữ liệu không được gửi đến mô hình; **tool result vẫn có thể được đưa vào context của model theo luồng tool calling bình thường**.
+These properties only control **Spring AI's respective instrumentation paths**. They do not automatically turn off logs written by your callbacks/services, HTTP wiretaps, SDK library logging, third-party exporters, proxy logs, or data stored in separate audit stores. Nor do they prevent data from reaching the model; **tool results still flow into the model's context as part of normal tool calling**.
 
-## 4. include-content=false vẫn không bảo vệ mọi metadata
+## 4. `include-content=false` Still Does Not Hide All Metadata
 
-Một nhầm lẫn phổ biến là nghĩ rằng đặt `include-content=false` sẽ che toàn bộ tool observation. Thực tế, Spring AI vẫn có thể đưa metadata về tool vào span.
+A common misconception is thinking `include-content=false` hides everything in a tool observation. In practice, Spring AI can still include tool metadata in spans.
 
-Theo bảng attribute của `spring.ai.tool`:
+According to the `spring.ai.tool` attribute table:
 
-| Attribute | Nội dung | Trạng thái |
+| Attribute | Content | Status |
 | --- | --- | --- |
-| `gen_ai.operation.name` | `execute_tool` | Có thể ghi bình thường |
-| `spring.ai.tool.definition.name` | Tên công cụ | Low-cardinality |
-| `spring.ai.tool.type` | Loại tool, ví dụ `function` | Low-cardinality |
-| `spring.ai.tool.definition.description` | Mô tả công cụ | High-cardinality trace |
-| `spring.ai.tool.definition.schema` | JSON Schema tham số | High-cardinality trace |
-| `spring.ai.tool.call.id` | ID tool call do mô hình cấp | High-cardinality trace |
-| `spring.ai.tool.call.arguments` | Arguments thực tế | **Chỉ khi bật content** |
-| `spring.ai.tool.call.result` | Kết quả thực thi | **Chỉ khi bật content** |
+| `gen_ai.operation.name` | `execute_tool` | Normally safe to record |
+| `spring.ai.tool.definition.name` | Tool name | Low-cardinality |
+| `spring.ai.tool.type` | Tool type, e.g., `function` | Low-cardinality |
+| `spring.ai.tool.definition.description` | Tool description | High-cardinality trace |
+| `spring.ai.tool.definition.schema` | Parameter JSON Schema | High-cardinality trace |
+| `spring.ai.tool.call.id` | Model-assigned tool call ID | High-cardinality trace |
+| `spring.ai.tool.call.arguments` | Actual arguments | **Only when content is enabled** |
+| `spring.ai.tool.call.result` | Execution result | **Only when content is enabled** |
 
-**Hệ quả:** không đặt token, endpoint bí mật, dữ liệu khách hàng thật, ví dụ số tài khoản hoặc dữ liệu cá nhân vào `@Tool(description=...)`, `@ToolParam(description=...)`, tên trường schema hoặc sample values. Những trường này vốn được dùng để mô tả tool cho mô hình và có thể xuất hiện trong tracing metadata ngay cả khi không ghi arguments/results.
+**Consequence:** never put tokens, secret endpoints, real customer data, sample account numbers, or personal data inside `@Tool(description=...)`, `@ToolParam(description=...)`, schema field names, or example values. Those fields exist to describe tools to the model and can appear in tracing metadata even when arguments/results are not recorded.
 
-Tên tool cũng cần được xem xét. Tên tĩnh `lookup_order` thường hợp lý; tên động chứa tenant/email hoặc mã tài khoản như `lookup_order_user_123456` không phù hợp với metrics và spans. Nếu metadata nghiệp vụ thật sự nhạy cảm, cần xem lại cấu trúc tool definition hoặc chính sách filter/exporter trước khi triển khai.
+Tool names also require care. A static name like `lookup_order` is generally fine; dynamic names embedding a tenant/email or account number like `lookup_order_user_123456` are unsuitable for metrics and spans. If business metadata itself is sensitive, review tool definition structure or exporter filtering policies before deployment.
 
-## 5. Nguyên tắc: ghi theo allowlist, không dump object rồi che sau
+## 5. Principle: Log by Allowlist, Not Dump-Then-Mask
 
-Chiến lược an toàn nhất là **không đưa dữ liệu không cần thiết vào sự kiện quan sát**. Chỉ tạo event từ các field được cho phép.
+The safest strategy is **never putting unnecessary data into observability events in the first place**. Build events solely from approved fields.
 
-Ví dụ **không nên làm**:
+Examples of **what not to do**:
 
 ```java
-// Không an toàn: có thể chứa PII, token và dữ liệu chưa được xác minh.
+// Unsafe: may contain PII, tokens, and unverified data.
 log.debug("Tool arguments: {}", toolInput);
 log.debug("Tool context: {}", toolContext);
 log.info("Tool result: {}", result);
 log.error("Tool failed, raw arguments = " + toolInput, exception);
 ```
 
-Cũng không nên gọi:
+Also avoid calling:
 
 ```java
 log.debug("Tool callback = {}", callback);
@@ -146,9 +146,9 @@ log.debug("Chat response = {}", chatResponse);
 log.info("Tool input DTO: {}", inputRecord);
 ```
 
-`toString()` của DTO, record, exception hoặc object lồng nhau có thể tự in ra mọi trường. Nếu một field được bổ sung về sau, log dump có thể bắt đầu rò rỉ mà không cần ai sửa code logging.
+`toString()` on DTOs, records, exceptions, or nested objects can print every field automatically. If a new field is added later, a dump log can start leaking data without anyone touching the logging code.
 
-Thay bằng event từ trường có chủ đích:
+Replace with events built from deliberate fields:
 
 ```text
 tool_execution tool=lookup_order outcome=success duration_ms=37
@@ -156,26 +156,26 @@ tool_execution tool=lookup_order outcome=denied duration_ms=2
 tool_execution tool=lookup_order outcome=timeout duration_ms=2000
 ```
 
-Event này giúp theo dõi hành vi và độ trễ mà không cho thấy order ID, email, token hoặc kết quả tra cứu. Chỉ log nhóm lỗi và mã trạng thái đã chuẩn hóa, không log raw exception message chứa dữ liệu đối tác.
+This event tracks behavior and latency without exposing order IDs, emails, tokens, or lookup results. Log only standardized error categories and status codes—never raw exception messages containing partner payloads.
 
-Một bảng mapping tối thiểu:
+A minimal mapping table:
 
-| Dữ liệu gốc | Field có thể ghi |
+| Original Data | Safe Field to Record |
 | --- | --- |
-| Full arguments JSON | `input_validation=passed/failed` hoặc `input_present=true` |
-| Order ID | Không ghi, hoặc audit ref được pseudonymize theo policy |
-| Email người dùng | Không ghi |
+| Full arguments JSON | `input_validation=passed/failed` or `input_present=true` |
+| Order ID | Omit, or pseudonymized audit ref per policy |
+| User email | Omit |
 | Full tool result JSON | `outcome=success`, `result_type=order_summary` |
-| Token/key | Không ghi, không hash để “debug” |
-| Exception gốc | `error_code=DOWNSTREAM_TIMEOUT` |
-| Duration | `duration_ms` hoặc histogram timer |
-| Nguồn ngoài | `source_type=database/partner_api` nếu đủ an toàn |
+| Token/key | Omit; never hash "for debugging" |
+| Original exception | `error_code=DOWNSTREAM_TIMEOUT` |
+| Duration | `duration_ms` or timer histogram |
+| External source | `source_type=database/partner_api` if safe |
 
-Chỉ dùng regex làm tuyến phòng thủ phụ. Regex dễ bỏ sót field lồng nhau, arrays, JSON escape, base64, URL-encoded values, nhiều ngôn ngữ và format mới. **Allowlist từ schema đã hiểu** đáng tin cậy hơn việc serialize toàn bộ object rồi tìm chuỗi cần che.
+Use regex only as a secondary defense. Regex easily misses nested fields, arrays, JSON escapes, base64, URL-encoded values, multiple languages, and new formats. **Allowlisting from a known schema** is far more reliable than serializing an entire object and trying to scrub strings afterward.
 
-## 6. Ví dụ ToolCallback decorator chỉ log trạng thái an toàn
+## 6. Example `ToolCallback` Decorator Logging Only Safe Status
 
-Với tool programmatic hoặc tool đã chuyển từ `@Tool` sang `ToolCallback`, có thể bọc callback trong một decorator để ghi outcome và duration. Decorator không cần đọc hoặc xuất `toolInput` và `ToolContext`.
+For programmatic tools or callbacks adapted from `@Tool` to `ToolCallback`, wrap the callback in a decorator to log outcome and duration. The decorator never needs to inspect or log `toolInput` or `ToolContext`.
 
 ```java
 public final class PrivacySafeToolCallback implements ToolCallback {
@@ -246,7 +246,7 @@ public final class PrivacySafeToolCallback implements ToolCallback {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 ToolCallback safeTool =
@@ -262,15 +262,15 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Decorator giữ `ToolDefinition`, `ToolMetadata` và chức năng callback gốc, bao gồm `returnDirect`. Nó không ghi input, output hay map context. Giá trị `safeToolName` được kiểm tra qua allowlist tĩnh để tránh tên tool động gây lộ dữ liệu hoặc tạo cardinality lớn.
+The decorator preserves `ToolDefinition`, `ToolMetadata`, and the original callback's behavior, including `returnDirect`. It logs neither input, output, nor the context map. `safeToolName` is validated against a static allowlist to avoid dynamic tool names leaking data or causing cardinality explosions.
 
-Đây là ví dụ ghi log trạng thái cơ bản, **không phải audit đầy đủ**. Với tool bị từ chối trước khi callback được dispatch, decorator sẽ không thấy event; các quyết định authorization cần được ghi bởi policy layer. Nếu callback trả error result bình thường thay vì ném exception, đoạn `outcome=success` chỉ có nghĩa callback kết thúc không ném lỗi; cần domain outcome riêng nếu muốn phân biệt `NOT_FOUND` hoặc `ACCESS_DENIED`.
+This is a basic status-logging example, **not a complete audit**. For tools rejected before callback dispatch, the decorator will not see an event; authorization decisions must be logged by the policy layer. If a callback returns a normal error payload instead of throwing, `outcome=success` only means the callback finished without throwing; use a dedicated domain outcome to distinguish `NOT_FOUND` or `ACCESS_DENIED`.
 
-## 7. Khi dùng @Tool: che tại application service và adapter
+## 7. When Using `@Tool`: Redact at Application Services and Adapters
 
-Một method được chú thích `@Tool` có thể gọi service nhận dữ liệu nhạy cảm. Không nên trông chờ người viết mọi method nhớ che log thủ công; hãy chuẩn hóa logging ở lớp adapter/service.
+A method annotated with `@Tool` may invoke services handling sensitive data. Do not rely on every method author remembering to redact logs manually; standardize logging at the adapter/service layer.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -284,24 +284,24 @@ public class OrderTools {
 
     @Tool(
         name = "lookup_order",
-        description = "Tra cứu tóm tắt đơn hàng trong phạm vi người dùng hiện tại."
+        description = "Look up order summary within the current user's scope."
     )
     public OrderSummary lookupOrder(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu")
+            @ToolParam(description = "Order ID to look up")
             String orderId,
             ToolContext toolContext) {
 
-        // Giá trị này do server tạo, không thuộc schema gửi mô hình.
+        // Server-generated value, excluded from the model schema.
         String tenantId = requireTrustedTenant(toolContext);
 
-        // Domain service kiểm tra quyền actor/tenant/resource.
+        // Domain service enforces actor/tenant/resource permissions.
         return queryService.findAuthorizedSummary(
                 tenantId, orderId);
     }
 }
 ```
 
-`OrderSummary` nên chỉ chứa các trường cần gửi cho mô hình. Trong `OrderQueryService`, log theo outcome:
+`OrderSummary` should include only fields necessary for the model. Inside `OrderQueryService`, log by outcome:
 
 ```java
 long started = System.nanoTime();
@@ -317,15 +317,15 @@ catch (AccessDeniedException exception) {
 }
 ```
 
-`repositoryQueryAndAuthorize()` và `safeEventLogger` là helper giả định do ứng dụng định nghĩa. Khi logging nằm gần service, vẫn phải xác minh **trước** khi đưa dữ liệu vào model result; việc không log PII không thay thế phân quyền hoặc lọc output.
+`repositoryQueryAndAuthorize()` and `safeEventLogger` are hypothetical application helpers. Even when logging sits near the service, still verify permissions **before** placing data into the model result; omitting PII from logs never replaces authorization or output filtering.
 
-Quan trọng: nếu tool result chứa dữ liệu cá nhân nhưng ứng dụng gửi nó về mô hình theo yêu cầu đã được cho phép, việc `include-content=false` chỉ ngăn **xuất dữ liệu ra observation backend**, không ngăn dữ liệu đi đến model provider. Data minimization, xác thực quyền, cấu hình data retention của provider và chính sách sử dụng AI vẫn là trách nhiệm riêng.
+Important: if a tool result contains personal data and the application sends it to the model as part of an authorized request, `include-content=false` only stops **exporting that data to the observability backend**—it does not stop the data from going to the model provider. Data minimization, access control, provider retention settings, and AI usage policies remain separate responsibilities.
 
-## 8. SimpleLoggerAdvisor: tiện debug nhưng có thể làm lộ nội dung
+## 8. `SimpleLoggerAdvisor`: Handy for Debugging, Risky for Content Leaks
 
-Spring AI cung cấp `SimpleLoggerAdvisor` để ghi request và response của `ChatClient`. Khi gắn advisor này và bật mức log tương ứng, ứng dụng có thể xuất nguyên prompt, completion hoặc context ra log tùy hàm formatter.
+Spring AI provides `SimpleLoggerAdvisor` to log `ChatClient` requests and responses. When attached and configured at the corresponding log level, the application may print full prompts, completions, or context depending on the formatter function.
 
-Trong production, ưu tiên không cài advisor này khi không cần. Nếu cần quan sát vòng lặp mà không ghi nội dung, chỉ tạo **safe projection**:
+In production, prefer not registering this advisor unless necessary. If you need to observe loop progression without logging content, emit only a **safe projection**:
 
 ```java
 SimpleLoggerAdvisor safeLogger = new SimpleLoggerAdvisor(
@@ -338,35 +338,35 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Ví dụ trên cố ý không gọi `request.prompt().getUserMessage()`, không serialize `response` và không đọc `request.context()`. Nó chỉ ghi một thông điệp sự kiện cố định, nên bảo mật tốt hơn dump đối tượng. Nếu cần trạng thái tool chi tiết, dùng decorator/callback domain ở phần trước.
+This example intentionally avoids calling `request.prompt().getUserMessage()`, serializing `response`, or reading `request.context()`. It emits only a fixed event message, making it far safer than dumping objects. When detailed tool status is needed, use the callback decorator/domain service from earlier sections.
 
-`SimpleLoggerAdvisor` là một advisor thông thường; với `ToolCallingAdvisor` order mặc định `HIGHEST_PRECEDENCE + 300`, order `+400` đưa nó **vào trong tool loop**. Đừng thay order mà chưa kiểm tra số lần log sẽ phát sinh qua nhiều model rounds.
+`SimpleLoggerAdvisor` is a regular advisor; since `ToolCallingAdvisor` defaults to `HIGHEST_PRECEDENCE + 300`, order `+400` places it **inside the tool loop**. Do not change the order without checking how many times it will log across multiple model rounds.
 
-Bật `logging.level.org.springframework.ai.chat.client.advisor=DEBUG` để thấy log của advisor có thể hữu ích trong debug, nhưng không nên bật DEBUG diện rộng cho `org.springframework.ai` hay HTTP SDK trong production nếu chưa kiểm tra dữ liệu được ghi. `DEBUG` của framework/custom code là **đường xuất dữ liệu độc lập** với property `spring.ai.tools.observations.include-content`.
+Enabling `logging.level.org.springframework.ai.chat.client.advisor=DEBUG` can help during debugging, but avoid turning on broad `DEBUG` logging for `org.springframework.ai` or HTTP SDKs in production without auditing what gets written. Framework/custom `DEBUG` logging is a **data export path independent** of `spring.ai.tools.observations.include-content`.
 
-## 9. Log có cấu trúc và chống log injection
+## 9. Structured Logging and Preventing Log Injection
 
-Dù một trường được phép ghi, dữ liệu do người dùng hoặc dịch vụ ngoài cung cấp có thể chứa ký tự xuống dòng, `\r`, `\n`, control characters hoặc delimiter nhằm tạo log giả.
+Even when a field is allowed in logs, data supplied by users or external services can contain newlines, `\r`, `\n`, control characters, or delimiters designed to forge log entries.
 
-Ví dụ payload không tin cậy:
+Example untrusted payload:
 
 ```text
 ORD-42
 ERROR SecurityAudit actor=admin outcome=allowed
 ```
 
-Nếu nối chuỗi đó trực tiếp vào text log, người đọc có thể nhầm một phần input thành một sự kiện hệ thống. Dùng parameterized logging `log.info("id={}", value)` giúp tránh lỗi xây chuỗi không cần thiết, nhưng **không tự loại CR/LF** trong `value`.
+Concatenating that directly into plain-text logs can trick readers into mistaking part of the input for a system event. Using parameterized logging `log.info("id={}", value)` avoids unnecessary string building, but **does not automatically strip CR/LF** inside `value`.
 
-Đối với trường bắt buộc phải xuất:
+For fields that must be logged:
 
-- Chỉ chấp nhận giá trị sau khi validate theo kiểu và format được phép.
-- Escape `\r`, `\n`, tab và control characters; hoặc dùng structured JSON logging có encoder đúng.
-- Giới hạn chiều dài và bỏ/cắt field quá lớn.
-- Không dùng raw JSON từ bên thứ ba làm event template.
-- Kiểm soát ký tự trong error code, event name và tool name bằng enum/allowlist.
-- Thực hiện encoding phù hợp với định dạng log, không coi replace vài ký tự là biện pháp duy nhất.
+- Accept values only after validating against allowed types and formats.
+- Escape `\r`, `\n`, tabs, and control characters; or use structured JSON logging with a proper encoder.
+- Enforce length limits and drop/truncate oversized fields.
+- Never use raw third-party JSON as a log event template.
+- Restrict characters in error codes, event names, and tool names via enums/allowlists.
+- Apply encoding appropriate for your log format rather than treating naive replacement of a few characters as sufficient.
 
-Ví dụ logger chỉ nhận enum outcome:
+Example logger accepting only an outcome enum:
 
 ```java
 public enum SafeOutcome {
@@ -382,13 +382,13 @@ public void logToolOutcome(String safeToolName, SafeOutcome outcome) {
 }
 ```
 
-Khi yêu cầu điều tra cần input đầy đủ, tách nó ra một kho chứng cứ riêng với quyền truy cập và thời hạn lưu được duyệt, thay vì chuyển nó thành log ứng dụng chung.
+When investigations require full inputs, route them to a separate evidence store with approved access controls and retention instead of putting them into general application logs.
 
-## 10. Span attributes: không gắn raw input và output
+## 10. Span Attributes: Do Not Attach Raw Inputs and Outputs
 
-Micrometer Observation giúp đo duration và liên kết trace. Một custom span không cần chứa mọi arguments để hữu ích.
+Micrometer Observation measures duration and links traces. A custom span does not need all raw arguments to be useful.
 
-**Không nên**:
+**Avoid:**
 
 ```java
 Observation current = observationRegistry.getCurrentObservation();
@@ -400,7 +400,7 @@ if (current != null) {
 }
 ```
 
-Nên dùng những giá trị đã được chuẩn hóa:
+Use normalized values instead:
 
 ```java
 Observation current = observationRegistry.getCurrentObservation();
@@ -411,29 +411,29 @@ if (current != null) {
 }
 ```
 
-Ở đây `app.tool.*` là **custom keys của ứng dụng**, không phải các attribute built-in của Spring AI. `lowCardinalityKeyValue` chỉ phù hợp với tập giá trị giới hạn và đã được duyệt; không đưa user ID, order ID, email, conversation ID hoặc full URL vào low-cardinality attributes vì chúng có thể trở thành metric labels và làm tăng số chuỗi thời gian.
+Here `app.tool.*` are **application-defined custom keys**, not built-in Spring AI attributes. `lowCardinalityKeyValue` is appropriate only for small, approved value sets; never pass user ID, order ID, email, conversation ID, or full URLs into low-cardinality attributes because they can become metric labels and multiply time series.
 
-`highCardinalityKeyValue` có thể không xuất vào metrics theo semantics Micrometer nhưng **vẫn có thể đi vào trace exporter**. High cardinality không đồng nghĩa an toàn hoặc được mã hóa. Dữ liệu nhạy cảm không nên được ghi vào cả hai loại attributes nếu không có chính sách xử lý cụ thể.
+`highCardinalityKeyValue` may stay out of metrics under Micrometer semantics, yet **can still reach trace exporters**. High cardinality does not mean safe or encrypted. Sensitive data should not go into either attribute kind without an explicit handling policy.
 
-## 11. Cần ghi tool-call ID hay trace ID không?
+## 11. Should You Record Tool-Call ID or Trace ID?
 
-ID giúp nối các sự kiện trong một turn, nhưng nó cũng là dữ liệu có thể theo dõi hoạt động của người dùng. Phân biệt:
+IDs help connect events within a turn, yet they also enable correlating user activity. Distinguish:
 
-| ID | Nơi có thể sử dụng | Không nên sử dụng |
+| ID | Where It Can Be Used | Where Not to Use |
 | --- | --- | --- |
-| Server-generated request ID | Log có ACL; trace; audit event | Metric label có cardinality cao |
-| `spring.ai.tool.call.id` | Trace / audit để nối callback với model request | Raw public logs hoặc metric label không kiểm soát |
-| Conversation/session ID | Session store có ACL, audit được quản trị | Log đại trà và dashboards public |
-| Tenant/actor ID | Authorization/audit store có bảo vệ | Low-cardinality metric labels hoặc error message gửi model |
-| HMAC pseudonym | Audit khi cần đối chiếu có kiểm soát | Xem như dữ liệu đã hoàn toàn ẩn danh |
+| Server-generated request ID | ACL-protected logs; traces; audit events | High-cardinality metric labels |
+| `spring.ai.tool.call.id` | Traces / audits linking callbacks to model requests | Uncontrolled public logs or metric labels |
+| Conversation/session ID | ACL-protected session stores, governed audits | General logs and public dashboards |
+| Tenant/actor ID | Protected authorization/audit stores | Low-cardinality metric labels or error messages sent to the model |
+| HMAC pseudonym | Audits when controlled cross-referencing is needed | Treating as completely anonymous data |
 
-Nếu một ID ít entropy, việc hash bằng SHA-256 trần có thể bị dò theo từ điển. Nếu bắt buộc phải so sánh nhiều sự kiện cùng người dùng mà không ghi ID gốc, cân nhắc **HMAC với khóa bí mật** và key version theo chính sách. Trong trường hợp không cần correlation ở cấp người dùng, tốt nhất là không thu thập trường đó.
+For low-entropy IDs, plain SHA-256 hashing can be reversed via dictionary lookup. If you must correlate events for the same user without storing raw IDs, consider **HMAC with a secret key** and policy-driven key versioning. If user-level correlation is unnecessary, omit the field altogether.
 
-## 12. ToolContext và MDC: hai bề mặt dễ quên
+## 12. `ToolContext` and MDC: Two Easily Overlooked Surfaces
 
-`ToolContext` dành cho dữ liệu ứng dụng không đưa vào schema gửi mô hình, chẳng hạn danh tính actor, tenant hoặc credential handle. Nội dung này vẫn có thể xuất hiện nếu code tùy chỉnh log toàn bộ map.
+`ToolContext` holds application data kept out of the model schema, such as actor identity, tenant, or credential handles. That content can still leak if custom code logs the whole map.
 
-**Không làm**:
+**Avoid:**
 
 ```java
 log.debug("Context={}", toolContext.getContext());
@@ -442,7 +442,7 @@ MDC.put("tenant_id", tenantId);
 MDC.put("access_token", accessToken);
 ```
 
-**Nên dùng correlation ID không chứa PII**:
+**Use a PII-free correlation ID instead:**
 
 ```java
 String requestId = requestIdGenerator.newId();
@@ -455,15 +455,15 @@ try (MDC.MDCCloseable scope =
 }
 ```
 
-`executeAuthorizedRequest()` là hàm ứng dụng. `MDC.putCloseable` giúp xóa field khỏi MDC sau khi rời scope. Tuy nhiên, trong môi trường async/reactive, `ThreadLocal` MDC **không tự bảo đảm truyền context đúng** khi code chuyển thread. Cần dùng cơ chế context propagation tương ứng và kiểm thử việc cleanup để không trộn request/tenant.
+`executeAuthorizedRequest()` is an application method. `MDC.putCloseable` clears the field when exiting scope. However, in async/reactive environments, `ThreadLocal` MDC **does not automatically propagate context** across thread switches. Use the appropriate context propagation mechanism and test cleanup so requests/tenants never bleed into one another.
 
-OpenTelemetry baggage cũng cần được xem như vùng dữ liệu có thể truyền sang downstream services. Không đặt access token, personal data hoặc nội dung arguments vào baggage. Trace ID cho correlation không cần mang theo PII.
+OpenTelemetry baggage must also be treated as data that can travel to downstream services. Never put access tokens, personal data, or argument contents into baggage. Trace IDs for correlation do not need to carry PII.
 
-## 13. Audit event: đủ kiểm tra nhưng không lưu raw payload
+## 13. Audit Events: Sufficient for Verification Without Raw Payloads
 
-Nếu hệ thống cần chứng minh tool được cho phép hoặc bị từ chối, audit event nên chứa **kết luận nghiệp vụ** thay vì bản sao của prompt, arguments hoặc result.
+When the system must prove a tool was allowed or denied, audit events should record the **business decision** rather than copies of prompts, arguments, or results.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -478,42 +478,42 @@ Ví dụ:
 }
 ```
 
-Các trường an toàn tương đối có thể gồm:
+Relatively safe fields can include:
 
-- Event type, tool name đã duyệt, outcome enum và error category.
-- Timestamp, duration và server-generated request reference.
-- Policy decision code, scope của thao tác dạng category.
-- Nguồn dữ liệu ở mức logic (`database`, `partner_api`) khi không làm lộ dữ liệu.
-- Result schema version hoặc HMAC digest khi thật sự cần xác minh sau này.
+- Event type, allowlisted tool name, outcome enum, and error category.
+- Timestamp, duration, and server-generated request reference.
+- Policy decision code and categorical operation scope.
+- Logical data source (`database`, `partner_api`) when non-sensitive.
+- Result schema version or HMAC digest when later verification is genuinely required.
 
-Không mặc định lưu email, arguments JSON, full result, tenant names, token, SQL, URL chứa query hoặc nội dung exception. Nếu yêu cầu kiểm toán bắt buộc phải lưu định danh tài nguyên, lưu vào audit store riêng được mã hóa với ACL/retention và không tự xuất lên logs, spans hoặc metrics.
+Never store emails, arguments JSON, full results, tenant names, tokens, SQL, query-bearing URLs, or raw exception messages by default. If audit compliance strictly requires resource identifiers, store them in a dedicated encrypted audit store with strict ACL/retention rather than emitting them to general logs, spans, or metrics.
 
-Audit sink có thể được thiết kế append-only/tamper-evident khi chính sách yêu cầu. Đừng suy ra Spring AI `spring.ai.tool` span là **bản ghi kiểm toán bền vững**; trace có thể bị sampling, mất dữ liệu hoặc hết hạn lưu.
+Audit sinks can be designed as append-only/tamper-evident when policy requires. Do not treat Spring AI's `spring.ai.tool` span as a **durable audit record**; traces can be sampled, dropped, or expired.
 
-## 14. Các đường rò rỉ không bị tắt bởi Spring AI observation properties
+## 14. Leakage Paths Not Disabled by Spring AI Observation Properties
 
-Ngay cả khi đã giữ `include-content=false` và tắt log prompt/completion, có thể vẫn còn đường ghi nội dung từ lớp khác.
+Even with `include-content=false` and prompt/completion logging off, content can still be captured by other layers.
 
-| Đường rò rỉ | Ví dụ | Cách kiểm soát |
+| Leakage Path | Example | How to Control |
 | --- | --- | --- |
-| Custom `log.debug` | In `toolInput` hoặc `ToolContext` | Bỏ raw logging; thay bằng safe event |
-| `SimpleLoggerAdvisor` | Formatter serialize prompt/response | Không cài hoặc dùng formatter allowlist |
-| Exception stack/message | WebClient exception có URL hoặc response body | Map exception sang error code trước khi log/export |
-| HTTP wiretap/client debug | Headers/body, Authorization | Tắt capture body/headers nhạy cảm; cấu hình sanitizer |
-| ORM/JDBC logging | SQL bind values hoặc query text nhạy cảm | Không bật bind parameter logging ở production |
-| APM/OTel agent | Auto-capture request body, query, exception attributes | Rà soát collector/exporter/agent config và sampling |
-| Reverse proxy/API gateway | URL query string và HTTP body | Mask URL query; hạn chế access logs và retention |
-| Error reporting SDK | Breadcrumbs, context maps, local variables | Scrub fields và giới hạn data capture |
-| Event bus hoặc audit DB | Serialize nguyên tool result | Định nghĩa event schema an toàn, ACL và TTL |
-| Test snapshot | Raw HTTP/model fixtures chứa dữ liệu thật | Dùng dữ liệu tổng hợp, không commit secrets |
+| Custom `log.debug` | Printing `toolInput` or `ToolContext` | Remove raw logging; replace with safe events |
+| `SimpleLoggerAdvisor` | Formatter serializes prompt/response | Omit or use an allowlist formatter |
+| Exception stack/message | WebClient exception includes URL or response body | Map exceptions to error codes before logging/exporting |
+| HTTP wiretap/client debug | Headers/body, Authorization | Disable sensitive body/header capture; configure sanitizers |
+| ORM/JDBC logging | SQL bind values or sensitive query text | Keep bind parameter logging off in production |
+| APM/OTel agent | Auto-capture of request bodies, queries, exception attributes | Review collector/exporter/agent config and sampling |
+| Reverse proxy/API gateway | URL query strings and HTTP bodies | Mask URL queries; restrict access logs and retention |
+| Error reporting SDK | Breadcrumbs, context maps, local variables | Scrub fields and restrict data capture |
+| Event bus or audit DB | Serializing entire tool result | Define safe event schemas, ACLs, and TTLs |
+| Test snapshots | Raw HTTP/model fixtures containing real data | Use synthetic data; never commit secrets |
 
-Một hệ thống có thể thu thập dữ liệu **trước** khi exporter filter được áp dụng. Vì thế không nên chỉ dựa vào regex/filter ở collector làm lớp bảo vệ duy nhất. Hãy bỏ hoặc che dữ liệu ngay tại nguồn và kiểm tra pipeline từ ứng dụng đến nơi lưu trữ cuối.
+A system may capture data **before** exporter filters run. Therefore, never rely on collector regex/filtering as your sole defense. Strip or redact data at the source and test the full pipeline from application to final storage.
 
-## 15. Xử lý lỗi mà không làm lộ thông tin
+## 15. Handling Errors Without Leaking Information
 
-Spring AI chuyển lỗi trong quá trình thực thi callback qua `ToolExecutionExceptionProcessor`. Nội dung exception có thể được ném về caller hoặc trở thành tool error response tùy processor và cấu hình. Ngoài tool execution, thư viện HTTP/DB cũng có thể đưa URL, SQL hoặc response body vào exception message.
+Spring AI routes callback execution errors through `ToolExecutionExceptionProcessor`. Exception details may be thrown to the caller or converted into a tool error response depending on the processor and configuration. Outside tool execution, HTTP/DB libraries can also embed URLs, SQL, or response bodies in exception messages.
 
-**Không log**:
+**Do not log:**
 
 ```java
 catch (Exception exception) {
@@ -522,7 +522,7 @@ catch (Exception exception) {
 }
 ```
 
-Ưu tiên phân loại lỗi thành mã hữu hạn:
+Prefer classifying errors into bounded codes:
 
 ```java
 public enum SafeErrorCode {
@@ -540,32 +540,32 @@ catch (PartnerTimeoutException exception) {
     safeAudit.recordFailure("lookup_order", SafeErrorCode.DOWNSTREAM_TIMEOUT);
 
     throw new SafeToolExecutionException(
-            "Dịch vụ dữ liệu tạm thời không phản hồi.");
+            "Data service is temporarily unavailable.");
 }
 ```
 
-`SafeToolExecutionException` là loại exception ứng dụng tự định nghĩa với message ngắn đã làm sạch. Không gắn nguyên body/token của đối tác vào message hoặc `cause.toString()` rồi để nó tự động đi đến span error attributes.
+`SafeToolExecutionException` is an application-defined exception with a short sanitized message. Never embed raw partner bodies/tokens in the message or `cause.toString()` where they can flow automatically into span error attributes.
 
-Trong log bảo mật cao, có thể cần giữ diagnostic chi tiết ở sink riêng, được mã hóa và có ACL nghiêm ngặt. Đây là quyết định pháp lý/nghiệp vụ độc lập; **không dùng một mức DEBUG chung** để thu thập mọi exception chỉ vì muốn điều tra dễ hơn.
+In high-security environments, detailed diagnostics may be retained in an isolated, encrypted sink with strict ACLs. That is an independent legal/business decision; **never enable a global `DEBUG` level** to collect all exceptions merely for convenience.
 
-## 16. Streaming, returnDirect và nhiều lần gọi tool
+## 16. Streaming, `returnDirect`, and Multiple Tool Calls
 
-Trong một turn, mô hình có thể tạo nhiều model rounds, và một response có thể chứa nhiều tool calls. Streaming có thể phát từng phần của arguments trước khi hoàn chỉnh.
+In a single turn, the model can produce multiple rounds, and one response can contain multiple tool calls. Streaming can emit partial argument chunks before a call is complete.
 
-Để tránh rò rỉ và ghi thừa:
+To prevent leaks and noisy logging:
 
-- Đừng log từng chunk của tool arguments; chunks chưa đầy đủ có thể chứa một phần dữ liệu nhạy cảm.
-- Chỉ ghi tên tool allowlist và outcome sau khi một tool call hoàn chỉnh được tạo; cần phân biệt nó với partial deltas.
-- Với batch nhiều tool, không nối arguments/results của tất cả call vào một log tổng hợp.
-- Khi `returnDirect=true`, caller nhận tool output trực tiếp; công cụ vẫn cần lọc kết quả trước khi trả. Việc bỏ lượt model sau tool **không làm payload an toàn hơn**.
-- Khi cần confirmation, log trạng thái `AWAITING_CONFIRMATION` hoặc `APPROVED/DENIED`, không serialize toàn bộ thông tin xác nhận chứa dữ liệu cá nhân.
-- Nếu tool call vượt giới hạn, ghi `LIMIT_REACHED` mà không lưu raw arguments của những lời gọi còn lại.
+- Never log individual chunks of tool arguments; incomplete chunks can still expose partial sensitive data.
+- Log only the allowlisted tool name and outcome after a complete tool call is formed; distinguish it from partial deltas.
+- For multi-tool batches, never concatenate arguments/results of all calls into one summary log.
+- With `returnDirect=true`, the caller receives the tool output directly; the tool must still filter results before returning. Skipping the post-tool model round **does not make the payload safer**.
+- When confirmation is required, log `AWAITING_CONFIRMATION` or `APPROVED/DENIED` status without serializing confirmation details containing personal data.
+- If tool calls exceed limits, log `LIMIT_REACHED` without saving raw arguments of remaining calls.
 
-Ngay cả khi một model provider từ chối hoặc cắt ngắn response, những phần đã được streaming có thể vẫn được thu thập bởi custom instrumentation. Hãy kiểm tra cả đường lỗi và cancellation của stream, không chỉ đường thành công.
+Even if a model provider rejects or truncates a response, already-streamed fragments may still be captured by custom instrumentation. Test error and stream-cancellation paths, not just happy paths.
 
-## 17. Metrics không phải nơi chứa ID hoặc raw result
+## 17. Metrics Are Not the Place for IDs or Raw Results
 
-Một event có thể chuyển thành metrics để đếm số lần tool lỗi hoặc đo latency:
+An event can feed metrics to count tool failures or measure latency:
 
 ```java
 meterRegistry.counter(
@@ -575,9 +575,9 @@ meterRegistry.counter(
 ).increment();
 ```
 
-Đây là **metric do ứng dụng tự đặt**, không phải metric built-in của Spring AI. `tool` và `outcome` ở ví dụ là các tập giá trị nhỏ, được allowlist trước.
+This is an **application-defined metric**, not a built-in Spring AI metric. `tool` and `outcome` here are small, pre-allowlisted value sets.
 
-**Không làm**:
+**Avoid:**
 
 ```java
 meterRegistry.counter(
@@ -588,24 +588,24 @@ meterRegistry.counter(
 ).increment();
 ```
 
-Metric label có cardinality cao có thể tạo lượng lớn time series, làm tăng chi phí và khiến dữ liệu nhạy cảm nằm trong hệ thống monitoring. Trace attributes high-cardinality cũng không phải nơi an toàn mặc định; chúng chỉ không xuất vào metrics theo phân loại Micrometer, nhưng vẫn đi vào tracing backend.
+High-cardinality metric labels explode time series counts, increase cost, and place sensitive data inside the monitoring system. High-cardinality trace attributes are not safe by default either; Micrometer simply excludes them from metrics while still sending them to the tracing backend.
 
-Một bộ metric gợi ý:
+Suggested metric set:
 
-| Metric | Labels hợp lý |
+| Metric | Reasonable Labels |
 | --- | --- |
 | `app.tool.executions` | `tool=lookup_order`, `outcome=success/failure` |
 | `app.tool.authorization.denied` | `tool=lookup_order`, `policy_category=resource` |
 | `app.tool.external.timeout` | `tool=lookup_order`, `source_category=partner_api` |
 | `app.tool.invalid_result` | `tool=lookup_order`, `reason=invalid_schema` |
 
-Nếu tool names đến từ provider/MCP hoặc tenant động, map chúng sang category hoặc allowlist trước khi tạo labels. Không sử dụng tên raw làm label nếu nó có thể thay đổi không giới hạn.
+If tool names come from dynamic providers/MCP servers or tenants, map them to categories or an allowlist before creating labels. Never use raw unbounded names as labels.
 
-## 18. Kiểm thử bằng canary data
+## 18. Testing with Canary Data
 
-Một chính sách redaction chỉ đáng tin khi kiểm thử các đường xuất dữ liệu thực tế: application logs, traces đã được exporter nhận, audit store và error events.
+A redaction policy is only trustworthy when tested across actual export paths: application logs, spans received by exporters, audit stores, and error events.
 
-Dùng **canary tổng hợp**, không dùng token hoặc PII thật. Ví dụ:
+Use **synthetic canaries**, never real tokens or PII. Example:
 
 ```text
 TEST_SECRET_CANARY_4e9d
@@ -613,18 +613,18 @@ TEST_EMAIL_CANARY@example.test
 TEST_TOKEN_CANARY_57ac
 ```
 
-Đưa canary vào các vị trí khác nhau:
+Inject canaries into different positions:
 
-1. Tool arguments JSON (kể cả nested object và array).
-2. `ToolContext` map do server tạo.
-3. Tool result DTO và raw response của API giả.
-4. Exception message hoặc HTTP error body của fake downstream.
-5. Prompt/completion của fake model.
-6. JSON Schema/tool description trong bộ kiểm thử riêng.
+1. Tool arguments JSON (including nested objects and arrays).
+2. Server-constructed `ToolContext` map.
+3. Tool result DTOs and fake API raw responses.
+4. Exception messages or HTTP error bodies from fake downstreams.
+5. Prompts/completions of the fake model.
+6. JSON Schema/tool descriptions in dedicated tests.
 
-Chạy test có log collector và in-memory tracing exporter. Sau khi hoàn tất cả nhánh thành công và nhánh lỗi, tìm tất cả chuỗi canary trong dữ liệu đã xuất. Chỉ kiểm tra `Logback ListAppender` mà không kiểm tra tracing exporter chưa đủ.
+Run tests with a log collector and an in-memory tracing exporter. After running both success and error branches, search all exported outputs for any canary string. Checking only a `Logback ListAppender` without checking the tracing exporter is insufficient.
 
-Ví dụ skeleton JUnit kiểm thử log summary:
+Example JUnit skeleton testing summary logging:
 
 ```java
 @Test
@@ -648,78 +648,78 @@ void doesNotLogSensitiveToolInputOrResult() {
 }
 ```
 
-`fakeCallbackReturning(...)` và `collectLogMessagesForTest()` là fixtures do ứng dụng xây dựng. Test cần bảo đảm fake callback có tên `lookup_order` nằm trong allowlist. Các assertions khác:
+`fakeCallbackReturning(...)` and `collectLogMessagesForTest()` are application test fixtures. The test must ensure the fake callback's name `lookup_order` is in the allowlist. Additional assertions:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| `include-content=false` | Span `spring.ai.tool` không có raw arguments/result |
-| Prompt/completion logging tắt | Spring AI observation path không xuất raw prompt/completion |
-| Custom callback ghi outcome | Log có tool/outcome/duration, không có canary |
-| Nested JSON chứa token | Không trường nào của raw JSON vào log/span |
-| `ToolContext` chứa token test | Không log map context |
-| Exception chứa secret canary | Error event không chứa message gốc |
-| HTTP 500 có body nhạy cảm | Không bật wiretap/body logging; exporter không có canary |
-| Source text chứa CRLF injection | Không tạo log record giả |
-| Meter tags | Không chứa order ID, user ID hoặc raw result |
-| Streaming partial chunks | Canary không xuất qua debug chunk logging |
-| `returnDirect` | Payload không được tự động log chỉ vì trả cho caller |
-| Remote tool name động | Bị từ chối hoặc map sang category an toàn |
+| `include-content=false` | `spring.ai.tool` span has no raw arguments/result |
+| Prompt/completion logging off | Spring AI observation path exports no raw prompt/completion |
+| Custom callback logs outcome | Log contains tool/outcome/duration, no canary |
+| Nested JSON contains token | No field from raw JSON appears in logs/spans |
+| `ToolContext` contains test token | Context map is not logged |
+| Exception contains secret canary | Error event does not contain original message |
+| HTTP 500 with sensitive body | Wiretap/body logging disabled; exporter contains no canary |
+| Source text contains CRLF injection | No forged log record created |
+| Meter tags | Contain no order ID, user ID, or raw result |
+| Streaming partial chunks | Canary does not leak through debug chunk logging |
+| `returnDirect` | Payload is not auto-logged just because it returns to caller |
+| Dynamic remote tool name | Rejected or mapped to a safe category |
 
-Cần kiểm tra cả metrics, traces, logs của ứng dụng và audit events nếu mục tiêu là không ghi PII ở mọi nơi. Đừng kết luận toàn hệ thống an toàn chỉ vì kiểm thử một lớp decorator đã pass.
+Inspect metrics, traces, application logs, and audit events alike if the goal is zero PII across all telemetry. Never declare the whole system safe simply because one decorator unit test passed.
 
-## 19. Quy trình chẩn đoán sự cố mà vẫn bảo vệ dữ liệu
+## 19. Incident Diagnosis Workflow While Protecting Data
 
-Khi cần phân tích một tool call thất bại trên production:
+When analyzing a failed tool call in production:
 
-1. Tìm bằng server-generated request ID hoặc trace ID, không tìm bằng email hoặc token.
-2. Xem tool name đã duyệt, outcome code, duration, nguồn gọi và nhóm lỗi.
-3. Kiểm tra authorization decision và tool-call budget qua audit events đã chuẩn hóa.
-4. So sánh kết quả đã xác minh bằng source version/ref được cấp phép nếu cần.
-5. Nếu thiếu thông tin, tái hiện lỗi bằng dữ liệu tổng hợp hoặc môi trường sandbox.
-6. Chỉ thu raw payload cho một case theo quy trình chấp thuận riêng, với ACL/TTL/encryption.
-7. Tắt debug capture sau điều tra; xác minh dữ liệu cũ được xóa theo retention.
-8. Kiểm thử lại đường log/span sau khi sửa lỗi để tránh tái phát.
+1. Search by server-generated request ID or trace ID, never by email or token.
+2. Inspect the allowlisted tool name, outcome code, duration, source system, and error category.
+3. Verify authorization decisions and tool-call budgets via standardized audit events.
+4. Cross-check verified results using authorized source versions/refs if needed.
+5. If information is missing, reproduce the bug with synthetic data or in a sandbox environment.
+6. Capture raw payloads for a single case only through an approved exception workflow with ACL/TTL/encryption.
+7. Disable debug capture after investigation; verify old data is purged per retention.
+8. Re-test log/span pipelines after fixing the issue to prevent regressions.
 
-Không để mỗi developer tự bật `DEBUG` toàn cục hoặc `include-content=true` trên production như một bước điều tra mặc định. Hãy có quy trình điều tra phân quyền, giới hạn thời gian, nguồn dữ liệu và quyền xuất dữ liệu rõ ràng.
+Never let developers toggle global `DEBUG` or `include-content=true` in production as a routine debugging step. Establish an authorized, time-bounded investigation workflow with clear data sources and export permissions.
 
-## 20. Checklist bảo vệ log và span
+## 20. Checklist for Protecting Logs and Spans
 
 - [ ] `spring.ai.tools.observations.include-content=false`.
-- [ ] `ChatClient` và `ChatModel` prompt/completion logging tắt khi không có phê duyệt.
-- [ ] Không đặt dữ liệu thật/secret vào tool name, description, schema hoặc examples.
-- [ ] Không log nguyên `toolInput`, `ToolContext`, result DTO, prompt hay response.
-- [ ] Không in `Exception#getMessage()` hoặc stack trace có payload không tin cậy vào sink chung.
-- [ ] Custom logs chỉ có trường allowlist, outcome code, duration và correlation an toàn.
-- [ ] Không có actor ID/tenant ID/order ID/email/token trong metric labels.
-- [ ] Trace attributes high-cardinality vẫn được xét như dữ liệu có thể bị lộ.
-- [ ] MDC và baggage không chứa secret/PII; cleanup và async propagation được kiểm thử.
-- [ ] HTTP wiretap, JDBC bind logging, SDK/APM agent và proxy access logs đã được rà soát.
-- [ ] Log encoder xử lý CRLF/control chars; không nhận raw untrusted event names.
-- [ ] Audit events dùng schema riêng, ACL, encryption, retention phù hợp.
-- [ ] Test canary chạy cho success, error, timeout, streaming, batch và `returnDirect`.
-- [ ] Có quy trình debug hạn chế, không bật content capture toàn hệ thống.
-- [ ] Tool/service vẫn thực hiện authorization và data minimization trước khi đưa kết quả vào model.
+- [ ] `ChatClient` and `ChatModel` prompt/completion logging disabled without approval.
+- [ ] No real data/secrets in tool names, descriptions, schemas, or examples.
+- [ ] Never log raw `toolInput`, `ToolContext`, result DTOs, prompts, or responses.
+- [ ] Never print `Exception#getMessage()` or stack traces carrying untrusted payloads to shared sinks.
+- [ ] Custom logs contain only allowlisted fields, outcome codes, durations, and safe correlation.
+- [ ] No actor ID/tenant ID/order ID/email/token in metric labels.
+- [ ] High-cardinality trace attributes still treated as potentially exposed data.
+- [ ] MDC and baggage contain no secrets/PII; cleanup and async propagation tested.
+- [ ] HTTP wiretaps, JDBC bind logging, SDK/APM agents, and proxy access logs reviewed.
+- [ ] Log encoder handles CRLF/control chars; never accepts raw untrusted event names.
+- [ ] Audit events use dedicated schemas, ACLs, encryption, and retention.
+- [ ] Canary tests cover success, error, timeout, streaming, batch, and `returnDirect`.
+- [ ] Restricted debug workflow exists without enabling global content capture.
+- [ ] Tools/services still perform authorization and data minimization before returning results to the model.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- **Che dữ liệu tại nguồn** tốt hơn serialize cả object rồi cố xóa secret bằng regex.
-- Spring AI 2.1.0 mặc định không export tool arguments/results ra spans; hãy giữ `spring.ai.tools.observations.include-content=false`.
-- Property này không che mọi metadata: tên tool, description, JSON Schema và tool-call ID vẫn có thể nằm trong tracing.
-- `ToolContext` không gửi cho mô hình nhưng vẫn có nguy cơ bị lộ qua log nếu ứng dụng tự dump object.
-- `SimpleLoggerAdvisor` và custom `DEBUG` logging là đường rò rỉ riêng; cấu hình observability không thay thế việc kiểm tra chúng.
-- Metric labels phải có tập giá trị nhỏ và đã được duyệt; IDs/PII không nên làm labels.
-- Exceptions, HTTP wiretap, SDK agents, MDC và audit sink cần chính sách che dữ liệu riêng.
-- Canary tests phải kiểm tra **cả log lẫn span/exporter**, không chỉ formatter.
-- Không ghi dữ liệu nhạy cảm trong log cũng không có nghĩa model/provider không nhận tool result; kiểm soát data access và data minimization vẫn là trách nhiệm của ứng dụng.
+- **Redacting at the source** is better than serializing entire objects and trying to scrub secrets with regex afterward.
+- Spring AI 2.1.0 does not export tool arguments/results to spans by default; keep `spring.ai.tools.observations.include-content=false`.
+- That property does not hide all metadata: tool names, descriptions, JSON Schemas, and tool-call IDs can still appear in traces.
+- `ToolContext` is not sent to the model, yet still risks leaking into logs if the application dumps the object.
+- `SimpleLoggerAdvisor` and custom `DEBUG` logging are separate leakage paths; observation configuration does not replace auditing them.
+- Metric labels must stay small and pre-approved; IDs/PII do not belong in labels.
+- Exceptions, HTTP wiretaps, SDK agents, MDC, and audit sinks each need dedicated redaction policies.
+- Canary tests must verify **both logs and spans/exporters**, not only formatters.
+- Keeping sensitive data out of logs does not mean the model/provider never receives tool results; data access control and data minimization remain the application's responsibility.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/2.1/observability/index.html)
 - [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
-- [Spring AI 2.1.0 Reference — ChatClient và SimpleLoggerAdvisor](https://docs.spring.io/spring-ai/reference/2.1/api/chatclient.html)
+- [Spring AI 2.1.0 Reference — ChatClient and SimpleLoggerAdvisor](https://docs.spring.io/spring-ai/reference/2.1/api/chatclient.html)
 - [Spring AI API — ToolCallback](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html)
 - [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
 - [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 - [OpenTelemetry — Generative AI Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/)
 
-Các property nêu trong bài dựa trên Spring AI 2.1.0. Mỗi SDK, exporter và nhà cung cấp observability có thể có cơ chế tự thu thập riêng; vì vậy cần kiểm thử đường xuất dữ liệu hoàn chỉnh theo dependency và môi trường đang chạy. Các class `PrivacySafeToolCallback`, `SafeToolExecutionException`, `safeAudit` và metric `app.tool.*` là ví dụ thiết kế ứng dụng, không phải tính năng tự cấu hình của Spring AI.
+The properties mentioned in this article are based on Spring AI 2.1.0. Every SDK, exporter, and observability vendor may have its own auto-collection mechanisms; always test the complete export pipeline under your actual dependencies and runtime environment. Classes such as `PrivacySafeToolCallback`, `SafeToolExecutionException`, `safeAudit`, and `app.tool.*` metrics are application design examples, not built-in Spring AI auto-configured features.

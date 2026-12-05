@@ -1,12 +1,12 @@
-# Yêu cầu một record chứa đủ dữ liệu cho một entity gốc
+# Requiring One Record to Contain Enough Data for One Root Entity
 
-Bài học này thuộc chương **Ánh xạ kết quả** của module **SPRING_DATA_NEO4J**. Khi viết custom query bằng `@Query`, Spring Data Neo4j không chỉ cần biết node nào là kết quả. Framework còn cần các relationship và node liên quan để dựng entity graph theo metadata. Vì SDN xử lý kết quả theo từng record, hình dạng result set quyết định việc graph được ánh xạ có đầy đủ hay không.
+This lesson belongs to the **Result Mapping** chapter of the **SPRING_DATA_NEO4J** module. When writing a custom query with `@Query`, Spring Data Neo4j does not only need to know which node is the result. The framework also needs the related relationships and nodes to construct the entity graph according to its metadata. Because SDN processes results record by record, the shape of the result set determines whether the mapped graph is complete.
 
-Quy tắc quan trọng là: **mỗi entity gốc cần được biểu diễn bằng một record chứa đủ dữ liệu của entity đó và các quan hệ cần hydrate**. Nếu một truy vấn trả nhiều record lặp lại cùng node gốc, mỗi record chỉ mang một phần relationship, SDN không tự động hợp nhất các record đó thành một entity graph hoàn chỉnh. Với quan hệ một-nhiều, thường cần dùng `collect()` để gom relationship và các node ở đầu còn lại vào cùng record.
+The key rule is: **each root entity must be represented by a single record containing enough data for that entity and the relationships to be hydrated**. If a query returns multiple records repeating the same root node, with each record carrying only a subset of its relationships, SDN does not automatically merge those records into a single complete entity graph. For one-to-many relationships, you typically need `collect()` to gather the relationships and the nodes at the other end into the same record.
 
-## 1. Entity gốc và record kết quả
+## 1. Root Entity and Result Record
 
-Giả sử mô hình có một bộ phim và nhiều diễn viên. Relationship `ACTED_IN` đi từ `Person` đến `Movie`:
+Suppose the model has one movie and multiple actors. The `ACTED_IN` relationship goes from `Person` to `Movie`:
 
 ```text
 (Person:An)-[:ACTED_IN {roles: ['Neo']}]->(Movie:The Matrix)
@@ -14,9 +14,9 @@ Giả sử mô hình có một bộ phim và nhiều diễn viên. Relationship 
 (Person:Chi)-[:ACTED_IN {roles: ['Morpheus']}]->(Movie:The Matrix)
 ```
 
-Khi truy vấn bộ phim `The Matrix`, `Movie` là **entity gốc** cần được ánh xạ. Các `Person` và relationship `ACTED_IN` là dữ liệu liên quan để điền vào graph của `Movie`.
+When querying the movie `The Matrix`, `Movie` is the **root entity** to be mapped. The `Person` nodes and `ACTED_IN` relationships are the related data used to populate the `Movie` graph.
 
-Ví dụ entity rút gọn:
+Simplified entity example:
 
 ```java
 import java.util.ArrayList;
@@ -38,7 +38,7 @@ public class Movie {
 }
 ```
 
-Lớp relationship properties chứa dữ liệu của cạnh và node diễn viên ở đầu còn lại:
+The relationship properties class holds the edge data and the actor node at the other end:
 
 ```java
 import java.util.List;
@@ -60,18 +60,18 @@ public class ActorCredit {
 }
 ```
 
-Vì `ACTED_IN` là relationship `INCOMING` so với `Movie`, `@TargetNode` trong `ActorCredit` trỏ tới `Person` ở đầu nguồn của relationship. Một `Movie` có thể có nhiều phần tử `ActorCredit` trong `cast`.
+Because `ACTED_IN` is an `INCOMING` relationship relative to `Movie`, `@TargetNode` in `ActorCredit` points to the `Person` at the source end of the relationship. One `Movie` can have multiple `ActorCredit` elements in `cast`.
 
-## 2. Vấn đề khi mỗi relationship tạo ra một record
+## 2. The Problem When Each Relationship Produces One Record
 
-Truy vấn đơn giản sau tìm bộ phim và từng diễn viên:
+The following simple query finds a movie and each actor:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[r:ACTED_IN]-(p:Person)
 RETURN m, r, p;
 ```
 
-Nếu phim có ba diễn viên, result set có thể chứa ba record:
+If the movie has three actors, the result set may contain three records:
 
 | Record | `m` | `r` | `p` |
 |---|---|---|---|
@@ -79,30 +79,30 @@ Nếu phim có ba diễn viên, result set có thể chứa ba record:
 | 2 | The Matrix | ACTED_IN / Trinity | Bình |
 | 3 | The Matrix | ACTED_IN / Morpheus | Chi |
 
-Node `m` lặp lại ở cả ba record. Mỗi record chỉ có một relationship và một node liên quan. Vì SDN xử lý theo record, framework không thể mặc định gom ba phần kết quả này thành một `Movie` duy nhất với đầy đủ ba phần tử `cast`. Nếu ánh xạ kết quả thành danh sách, có thể xuất hiện các bản sao của root hoặc graph chỉ được hydrate một phần.
+Node `m` repeats across all three records. Each record contains only one relationship and one related node. Because SDN processes record by record, the framework cannot by default merge these three partial results into a single `Movie` with all three `cast` elements. If mapped to a list, duplicate roots may appear or the graph may only be partially hydrated.
 
-Đây là vấn đề hình dạng kết quả, không phải do `List<ActorCredit>` hay `Set<ActorCredit>` trong entity. Thay collection Java không giải quyết được việc một root node bị lặp qua nhiều record.
+This is a result-shape problem, not caused by using `List<ActorCredit>` or `Set<ActorCredit>` in the entity. Changing the Java collection type does not solve a root node being repeated across multiple records.
 
-## 3. Dùng collect() để tạo một record cho root
+## 3. Using collect() to Produce One Record per Root
 
-Hãy gom các relationship và node liên quan bằng `collect()`:
+Gather the relationships and related nodes using `collect()`:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(r) AS actingRelationships, collect(p) AS actors;
 ```
 
-Thay vì ba record, truy vấn trả một record:
+Instead of three records, the query returns one record:
 
 | `m` | `actingRelationships` | `actors` |
 |---|---|---|
 | The Matrix | `[r1, r2, r3]` | `[An, Bình, Chi]` |
 
-Một record lúc này chứa node gốc cùng tập relationship và node đích cần thiết để SDN dựng collection `cast`. `collect(r)` giữ các relationship, bao gồm thuộc tính `roles`; `collect(p)` cung cấp các node ở đầu còn lại. Khi ánh xạ relationship properties, cần trả cả relationship và các node liên quan, không chỉ trả node gốc.
+One record now contains the root node along with the set of relationships and target nodes needed for SDN to build the `cast` collection. `collect(r)` preserves the relationships, including the `roles` property; `collect(p)` provides the nodes at the other end. When mapping relationship properties, you must return both the relationships and the related nodes, not just the root node.
 
-### Ánh xạ qua repository
+### Mapping via a Repository
 
-Ví dụ repository trả về một `Movie` cùng dàn diễn viên:
+Example repository returning a `Movie` with its cast:
 
 ```java
 import java.util.Optional;
@@ -121,13 +121,13 @@ public interface MovieRepository extends Neo4jRepository<Movie, String> {
 }
 ```
 
-`Optional.empty()` biểu thị không tìm thấy phim. Khi có kết quả, record chứa `m`, danh sách relationship và danh sách node liên quan để SDN ánh xạ vào `Movie` cùng `cast`.
+`Optional.empty()` indicates the movie was not found. When a result exists, the record contains `m`, the list of relationships, and the list of related nodes so SDN can map them into `Movie` along with `cast`.
 
-## 4. Giữ lại root khi không có relationship
+## 4. Preserving the Root When There Are No Relationships
 
-Truy vấn dùng `MATCH` bắt buộc phải tìm được relationship. Nếu phim chưa có diễn viên, toàn bộ kết quả có thể biến mất dù node `Movie` vẫn tồn tại.
+A query using `MATCH` requires finding the relationship. If a movie does not yet have any actors, the entire result may disappear even though the `Movie` node exists.
 
-Dùng `OPTIONAL MATCH` nếu cần trả root ngay cả khi không có relationship:
+Use `OPTIONAL MATCH` if you need to return the root even when no relationships exist:
 
 ```cypher
 MATCH (m:Movie {title: $title})
@@ -135,16 +135,16 @@ OPTIONAL MATCH (m)<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(r) AS actingRelationships, collect(p) AS actors;
 ```
 
-`OPTIONAL MATCH` giữ lại `m` khi không có diễn viên. Trong trường hợp đó, các giá trị null từ nhánh không khớp bị `collect()` bỏ qua, tạo collection rỗng. Kết quả vẫn có một record cho phim và hai collection rỗng.
+`OPTIONAL MATCH` keeps `m` when there are no actors. In that case, null values from the unmatched branch are ignored by `collect()`, producing empty collections. The result still contains one record for the movie and two empty collections.
 
-Phân biệt hai trường hợp:
+Distinguish between two cases:
 
-- Không tìm thấy `Movie`: không có record, repository trả `Optional.empty()`.
-- Tìm thấy `Movie` nhưng không có `ACTED_IN`: có một record, `collect(r)` và `collect(p)` rỗng.
+- `Movie` not found: no records returned, and the repository returns `Optional.empty()`.
+- `Movie` found, but no `ACTED_IN` relationships: one record returned, with empty `collect(r)` and `collect(p)`.
 
-## 5. Một record cho mỗi root khi truy vấn nhiều root
+## 5. One Record per Root When Querying Multiple Roots
 
-Quy tắc này không có nghĩa toàn bộ truy vấn chỉ được trả về đúng một record. Nếu truy vấn cần trả nhiều phim, hãy tạo một record cho mỗi phim. Cypher gom kết quả theo các biểu thức không tổng hợp trong `RETURN`; khi trả node `m` cùng các biểu thức `collect()`, mỗi `m` trở thành một nhóm:
+This rule does not mean the entire query may return only a single record. If a query needs to return multiple movies, produce one record per movie. Cypher groups results by the non-aggregating expressions in `RETURN`; when returning node `m` together with `collect()` expressions, each `m` becomes a group:
 
 ```cypher
 MATCH (m:Movie)
@@ -152,13 +152,13 @@ OPTIONAL MATCH (m)<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(r) AS actingRelationships, collect(p) AS actors;
 ```
 
-Nếu có 20 phim phù hợp, kết quả có thể có 20 record, mỗi record đại diện một `Movie` và chứa đầy đủ tập relationship `ACTED_IN` của phim đó. Điều cần tránh là nhiều record cho cùng một root.
+If 20 movies match, the result can have 20 records, each representing one `Movie` and containing the complete set of `ACTED_IN` relationships for that movie. What must be avoided is multiple records for the same root.
 
-Hãy giữ node gốc trong `RETURN` để SDN nhận diện entity cần hydrate. Tránh thêm các giá trị không tổng hợp thay đổi theo từng relationship vào `RETURN`, vì chúng có thể chia một root thành nhiều nhóm. Nếu cần hiển thị thêm scalar theo từng relationship, hãy cân nhắc đưa scalar vào projection riêng hoặc gom chúng thành collection tương ứng.
+Keep the root node in `RETURN` so SDN recognizes the entity to hydrate. Avoid adding non-aggregating values that vary per relationship to `RETURN`, as they can split one root into multiple groups. If you need to display extra scalars per relationship, consider placing them in a separate projection or collecting them into a corresponding collection.
 
-## 6. Tránh tích Descartes khi có nhiều nhánh relationship
+## 6. Avoiding Cartesian Products with Multiple Relationship Branches
 
-Một root có thể có nhiều loại quan hệ, chẳng hạn phim có diễn viên và đạo diễn. Nếu nối hai nhánh độc lập trong cùng một truy vấn:
+A root may have multiple relationship types—for instance, a movie with both actors and directors. If you chain two independent branches in the same query:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[acted:ACTED_IN]-(actor:Person)
@@ -168,9 +168,9 @@ RETURN m,
        collect(directed), collect(director);
 ```
 
-Giả sử phim có 5 diễn viên và 2 đạo diễn. Hai nhánh có thể tạo 5 × 2 = 10 dòng trung gian. Khi đó, mỗi relationship diễn viên bị lặp theo số đạo diễn và mỗi relationship đạo diễn bị lặp theo số diễn viên. Chỉ thêm `collect()` ở cuối có thể giữ lại các bản sao trong collection.
+Suppose a movie has 5 actors and 2 directors. The two branches can produce 5 × 2 = 10 intermediate rows. As a result, each actor relationship is repeated by the number of directors, and each director relationship is repeated by the number of actors. Simply adding `collect()` at the end can retain duplicates in the collections.
 
-Có thể dùng `collect(DISTINCT ...)` để loại bản sao, nhưng truy vấn vẫn tạo tích các dòng trung gian. Cách rõ ràng hơn là gom từng nhánh độc lập trong một subquery tương quan:
+You can use `collect(DISTINCT ...)` to remove duplicates, but the query still builds a Cartesian product of intermediate rows. A cleaner approach is to collect each independent branch inside a correlated subquery:
 
 ```cypher
 MATCH (m:Movie {title: $title})
@@ -191,43 +191,43 @@ RETURN m,
        directingRelationships, directors;
 ```
 
-Mỗi subquery nhận root `m`, xử lý một loại relationship và trả về các collection đã gom. Vì từng nhánh được tổng hợp riêng, số diễn viên không nhân với số đạo diễn. Record cuối cùng chứa một `Movie` cùng các collection của từng nhánh.
+Each subquery receives the root `m`, processes a single relationship type, and returns the collected lists. Because each branch is aggregated separately, the number of actors is not multiplied by the number of directors. The final record contains one `Movie` along with the collections from each branch.
 
-Khi dùng cú pháp `CALL { ... }`, cần bảo đảm phiên bản Neo4j hỗ trợ cú pháp subquery được sử dụng. Với truy vấn đơn giản chỉ có một nhánh relationship, `OPTIONAL MATCH` kết hợp `collect()` thường đã đủ.
+When using `CALL { ... }` syntax, ensure your Neo4j version supports the subquery syntax used. For simple queries with only one relationship branch, `OPTIONAL MATCH` combined with `collect()` is usually sufficient.
 
-## 7. Relationship properties cần cả cạnh và node đầu còn lại
+## 7. Relationship Properties Require Both the Edge and the Other Node
 
-Nếu entity dùng `@RelationshipProperties`, collection không chỉ chứa node đích. Nó còn chứa dữ liệu nằm trên cạnh. Ví dụ:
+If an entity uses `@RelationshipProperties`, the collection does not contain only target nodes. It also holds data located on the edge. For example:
 
 ```text
 (Person:An)-[:ACTED_IN {roles: ['Neo']}]->(Movie:The Matrix)
 ```
 
-Để ánh xạ `ActorCredit`, truy vấn phải cung cấp:
+To map `ActorCredit`, the query must provide:
 
-- `m`: node gốc `Movie`.
-- `r`: relationship `ACTED_IN` với property `roles`.
-- `p`: node `Person` ở đầu còn lại.
+- `m`: the root `Movie` node.
+- `r`: the `ACTED_IN` relationship with the `roles` property.
+- `p`: the `Person` node at the other end.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (m:Movie {title: $title})<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(r), collect(p);
 ```
 
-Chỉ trả `m` và `collect(p)` sẽ không cung cấp relationship object cùng thuộc tính cạnh. Chỉ trả `m` và `collect(r)` cũng không đủ node liên quan để hydrate `@TargetNode` một cách đầy đủ. Hãy trả cả hai tập dữ liệu tương ứng.
+Returning only `m` and `collect(p)` will not provide the relationship objects along with the edge properties. Returning only `m` and `collect(r)` also does not provide enough related node data to fully hydrate `@TargetNode`. Return both corresponding sets of data.
 
-## 8. Ánh xạ graph sâu hơn một cấp
+## 8. Mapping Graphs Deeper Than One Level
 
-Ví dụ trước chỉ tải diễn viên của phim. Nhưng nếu mỗi diễn viên còn có những phim khác, graph cần hydrate có thể sâu hơn:
+The previous example only loads a movie's actors. However, if each actor also has other movies, the graph to hydrate may be deeper:
 
 ```text
 (The Matrix)<-[:ACTED_IN]-(An)-[:ACTED_IN]->(John Wick)
              <-[:ACTED_IN]-(Bình)-[:ACTED_IN]->(Speed)
 ```
 
-Truy vấn theo path có thể tìm nhiều nhánh:
+A path-based query can traverse multiple hops:
 
 ```cypher
 MATCH path = (m:Movie {title: $title})
@@ -236,9 +236,9 @@ MATCH path = (m:Movie {title: $title})
 RETURN path;
 ```
 
-Tuy nhiên, Spring Data Neo4j không ánh xạ trực tiếp giá trị `PATH` thành entity graph theo cách thông thường. Cần trích xuất node và relationship từ path rồi đưa chúng vào record.
+However, Spring Data Neo4j does not directly map `PATH` values into an entity graph in the usual way. You must extract nodes and relationships from the path and include them in the record.
 
-### Gom path và để SDN làm phẳng ở phía client
+### Collecting Paths and Letting SDN Flatten on the Client Side
 
 ```cypher
 MATCH path = (m:Movie {title: $title})
@@ -249,11 +249,11 @@ RETURN m,
        collect(relationships(path)) AS pathRelationships;
 ```
 
-`collect(nodes(path))` và `collect(relationships(path))` tạo cấu trúc danh sách lồng nhau, ví dụ `[[node1, node2], [node1, node3]]`. Spring Data Neo4j hỗ trợ làm phẳng các danh sách lồng nhau của node và relationship trong quá trình mapping. Cách này chuyển một tập path thành một record chứa root và các node/relationship cần thiết.
+`collect(nodes(path))` and `collect(relationships(path))` produce nested list structures, such as `[[node1, node2], [node1, node3]]`. Spring Data Neo4j supports flattening nested lists of nodes and relationships during mapping. This turns a set of paths into a single record containing the root and the required nodes and relationships.
 
-### Giảm path ở phía database
+### Reducing Paths on the Database Side
 
-Nếu muốn loại trùng trước khi trả kết quả, có thể gom path rồi dùng `reduce()` để tạo danh sách node và relationship duy nhất:
+If you want to deduplicate before returning results, you can collect the paths and use `reduce()` to build lists of unique nodes and relationships:
 
 ```cypher
 MATCH path = (m:Movie {title: $title})
@@ -274,11 +274,11 @@ WITH m,
 RETURN m, uniqueRelationships, uniqueNodes;
 ```
 
-Cả hai cách đều cần cân nhắc kích thước graph. Database-side reduction tạo và xử lý các path trong bộ nhớ Neo4j; client-side reduction có thể chuyển nhiều dữ liệu hơn về ứng dụng và tăng mức dùng bộ nhớ phía client. Chọn theo số lượng path và kích thước dữ liệu thực tế.
+Both approaches require considering graph size. Database-side reduction creates and processes paths in Neo4j memory; client-side reduction may transfer more data to the application and increase client-side memory usage. Choose based on the actual number of paths and data size.
 
-### Khi cần trả tất cả node trong các path
+### When Returning All Nodes Along the Paths
 
-Nếu mục tiêu là trả về tất cả entity xuất hiện trong các path, không chỉ hydrate một root, có thể trả trực tiếp các path:
+If the goal is to return all entities appearing in the paths—not just hydrate a single root—you can return the paths directly:
 
 ```cypher
 MATCH path = (root:SomeEntity {number: $number})
@@ -286,60 +286,60 @@ MATCH path = (root:SomeEntity {number: $number})
 RETURN path;
 ```
 
-Đây là trường hợp khác với truy vấn chỉ muốn trả một root cùng các nhánh quan hệ. Các path có thể xuất hiện thành nhiều record, mỗi path liên kết các node trong graph; SDN có thể populate và trả về các node liên quan theo kết quả path. Hãy chọn dạng kết quả dựa trên mục tiêu: hydrate một entity gốc hay trả danh sách mọi entity trên các đường đi.
+This is a different case from a query that only wants to return one root with its relationship branches. Paths may appear as multiple records, each linking nodes in the graph; SDN can populate and return the related nodes based on the path results. Choose the result shape based on the goal: hydrating a single root entity versus returning a list of all entities along the paths.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Handle |
 |---|---|---|
-| Root entity xuất hiện lặp | Mỗi relationship tạo một record có cùng root | Gom relationship và node liên quan bằng `collect()` |
-| Collection relationship bị thiếu phần tử | Query chỉ trả một phần cạnh trong mỗi record | Trả đủ relationship và node đích trong một record cho root |
-| Root biến mất khi không có quan hệ | Dùng `MATCH` bắt buộc trên nhánh relationship | Dùng `OPTIONAL MATCH` rồi `collect()` |
-| Collection có phần tử trùng | Nhiều nhánh relationship tạo tích Descartes | Gom từng nhánh bằng subquery hoặc dùng `DISTINCT` khi phù hợp |
-| `@RelationshipProperties` không có target node | Query chỉ trả relationship mà thiếu node đầu còn lại | Trả cả relationship và node liên quan |
-| Không ánh xạ được path thành entity | Trả `PATH` trong khi mapping cần node và relationship | Dùng `nodes(path)` và `relationships(path)` rồi gom chúng |
-| Root được hydrate nhưng không có các entity sâu | Query chỉ thu thập một cấp quan hệ | Xác định graph cần tải và gom các node/cạnh ở các cấp tiếp theo |
+| Root entity appears duplicated | Each relationship creates a record with the same root | Collect relationships and related nodes with `collect()` |
+| Relationship collection is missing elements | Query only returns a subset of edges per record | Return all relationships and target nodes in one record per root |
+| Root disappears when there are no relationships | Using mandatory `MATCH` on the relationship branch | Use `OPTIONAL MATCH` followed by `collect()` |
+| Collection contains duplicate elements | Multiple relationship branches create a Cartesian product | Collect each branch in a subquery or use `DISTINCT` where appropriate |
+| `@RelationshipProperties` lacks target node | Query returns only relationships without the nodes at the other end | Return both the relationships and the related nodes |
+| Cannot map path to entity | Returning `PATH` when mapping expects nodes and relationships | Use `nodes(path)` and `relationships(path)` and collect them |
+| Root is hydrated but deeper entities are missing | Query only collects one level of relationships | Identify the graph to load and collect nodes/edges at deeper levels |
 
-## 10. Quy trình thiết kế custom query cho entity graph
+## 10. Workflow for Designing a Custom Query for an Entity Graph
 
-Trước khi viết `@Query`, hãy xác định rõ hình dạng dữ liệu cần trả:
+Before writing `@Query`, clearly define the shape of the data to return:
 
-1. **Chọn root node.** Xác định entity nào là kết quả chính của repository method.
-2. **Liệt kê relationship cần hydrate.** Ghi rõ type, direction, node đầu còn lại và property trên relationship.
-3. **Kiểm tra số record theo root.** Mỗi root cần đúng một record sau bước tổng hợp.
-4. **Gom các nhánh quan hệ.** Dùng `collect(r)` và `collect(p)`; với nhiều nhánh độc lập, cân nhắc subquery để tránh tích Descartes.
-5. **Giữ root khi quan hệ không tồn tại.** Dùng `OPTIONAL MATCH` nếu phương thức cần trả entity ngay cả khi collection rỗng.
-6. **Xử lý graph sâu.** Trích xuất node và relationship từ path; chọn giảm dữ liệu ở database hoặc client.
-7. **Kiểm tra record shape.** Dùng dữ liệu có 0, 1 và nhiều relationship; xác nhận một record cho mỗi root và các collection không bị thiếu hoặc trùng.
+1. **Choose the root node.** Identify which entity is the primary result of the repository method.
+2. **List the relationships to hydrate.** Specify type, direction, the node at the other end, and properties on the relationship.
+3. **Check record count per root.** Each root needs exactly one record after aggregation.
+4. **Collect relationship branches.** Use `collect(r)` and `collect(p)`; for multiple independent branches, consider subqueries to avoid Cartesian products.
+5. **Preserve the root when relationships do not exist.** Use `OPTIONAL MATCH` if the method should return the entity even when collections are empty.
+6. **Handle deep graphs.** Extract nodes and relationships from paths; choose whether to reduce data on the database or client side.
+7. **Verify the record shape.** Test with data having 0, 1, and multiple relationships; confirm one record per root and that collections have no missing or duplicate items.
 
-## 11. Kiểm thử kết quả ánh xạ
+## 11. Testing Result Mapping
 
-Nên kiểm thử bằng Neo4j Test Harness hoặc Testcontainers với dữ liệu đại diện. Một bộ kiểm thử nên có:
+You should test using Neo4j Test Harness or Testcontainers with representative data. A test suite should include:
 
-- Một root không có relationship, để xác nhận `OPTIONAL MATCH` giữ root và collection rỗng.
-- Một root có một relationship, để kiểm tra trường hợp đơn giản.
-- Một root có nhiều relationship cùng type, để xác nhận `collect()` trả đủ cạnh và node đích.
-- Nhiều root, để xác nhận mỗi root chỉ xuất hiện một lần trong result set.
-- Hai nhánh relationship độc lập, để phát hiện tích Descartes và phần tử lặp.
-- Relationship có properties, để xác nhận thuộc tính cạnh và `@TargetNode` được hydrate.
-- Graph có nhiều cấp path, để kiểm tra danh sách node và relationship sâu hơn.
+- A root with no relationships, to confirm `OPTIONAL MATCH` preserves the root and produces empty collections.
+- A root with one relationship, to verify the basic case.
+- A root with multiple relationships of the same type, to confirm `collect()` returns all edges and target nodes.
+- Multiple roots, to confirm each root appears only once in the result set.
+- Two independent relationship branches, to catch Cartesian products and duplicate elements.
+- Relationships with properties, to confirm edge properties and `@TargetNode` are hydrated.
+- A graph with multi-level paths, to verify deeper node and relationship lists.
 
-Ngoài việc xác nhận số lượng entity, hãy kiểm tra identity, property của relationship, node ở đầu còn lại và các cạnh trong graph sau mapping. Một kết quả có đúng số lượng root nhưng thiếu relationship vẫn là kết quả không hợp lệ đối với domain model.
+In addition to checking entity counts, inspect identities, relationship properties, nodes at the other end, and graph edges after mapping. A result with the right number of roots but missing relationships is still invalid for the domain model.
 
-## 12. Nguyên tắc cần nhớ
+## 12. Key Principles to Remember
 
-- Spring Data Neo4j xử lý custom query theo record; không tạo nhiều record cho cùng một root rồi kỳ vọng framework tự hợp nhất chúng.
-- Với quan hệ một-nhiều, dùng `collect()` để gom relationship và node liên quan thành một record cho root.
-- Trả cả relationship và node ở đầu còn lại khi ánh xạ `@RelationshipProperties`.
-- Dùng `OPTIONAL MATCH` khi cần giữ root dù không có relationship.
-- Khi có nhiều nhánh quan hệ, tránh tích Descartes; tổng hợp từng nhánh độc lập nếu phù hợp.
-- Để ánh xạ graph sâu, trích xuất `nodes(path)` và `relationships(path)`; không giả định SDN ánh xạ trực tiếp `PATH` thành entity graph.
-- Nếu muốn trả mọi entity trên path, xác định rõ đây là use case khác với hydrate một root duy nhất.
-- Luôn kiểm tra số record, collection và identity bằng integration test.
+- Spring Data Neo4j processes custom queries record by record; do not produce multiple records for the same root and expect the framework to merge them automatically.
+- For one-to-many relationships, use `collect()` to gather relationships and related nodes into one record per root.
+- Return both the relationship and the node at the other end when mapping `@RelationshipProperties`.
+- Use `OPTIONAL MATCH` when you need to preserve the root even without relationships.
+- When there are multiple relationship branches, avoid Cartesian products; aggregate each branch independently where appropriate.
+- To map deep graphs, extract `nodes(path)` and `relationships(path)`; do not assume SDN maps `PATH` directly into an entity graph.
+- If you want to return all entities along a path, recognize that this is a different use case from hydrating a single root.
+- Always verify record counts, collections, and identities with integration tests.
 
-Một custom query tốt không chỉ tìm đúng node. Nó phải trả dữ liệu theo hình dạng mà Spring Data Neo4j có thể ánh xạ chính xác. Giữ một record đầy đủ cho mỗi entity gốc giúp framework dựng đúng relationship graph, tránh root trùng, tránh thiếu cạnh và giữ cho repository trả về object graph phù hợp với domain model.
+A good custom query does not just find the right nodes. It must return data in a shape that Spring Data Neo4j can map accurately. Keeping one complete record per root entity allows the framework to construct the relationship graph properly, avoid duplicate roots, prevent missing edges, and ensure the repository returns an object graph matching the domain model.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2.0 – Custom queries](https://docs.spring.io/spring-data/neo4j/reference/8.2/appendix/custom-queries.html)
 - [Spring Data Neo4j – Custom queries and custom mappings](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)

@@ -1,32 +1,32 @@
-# Kiểu dữ liệu trong payload
+# Data types in payloads
 
-Payload là phần dữ liệu mà consumer nhận được khi một application event được serialize qua ranh giới ứng dụng. Khi event chỉ chạy trong cùng một tiến trình Java, producer và listener có thể cùng nhìn thấy một object. Khi event được lưu, chuyển qua broker hoặc đọc bởi một ứng dụng viết bằng ngôn ngữ khác, hai phía chỉ còn chia sẻ một hợp đồng dữ liệu đã được serialize.
+The payload is the data consumers receive when an application event is serialized across an application boundary. When an event only runs within a single Java process, the producer and listener can see the exact same object. When an event is stored, sent through a broker, or read by an application written in another language, both sides share only a serialized data contract.
 
-Vì vậy, kiểu dữ liệu trong payload cần được chọn theo ý nghĩa nghiệp vụ, khả năng biểu diễn trên wire format và thời gian tồn tại của hợp đồng. Một kiểu Java tiện dùng trong domain model chưa chắc là kiểu phù hợp để công bố ra ngoài. Payload tốt phải dễ đọc, không phụ thuộc cấu trúc nội bộ của producer, giữ được độ chính xác và có thể tiến hóa mà không làm consumer hiện tại xử lý sai.
+Therefore, data types in the payload must be chosen based on business meaning, wire format representability, and contract lifespan. A Java type convenient in the domain model is not necessarily suitable for publishing externally. A good payload must be readable, independent of the producer's internal structure, preserve precision, and be able to evolve without causing existing consumers to misprocess it.
 
-Trong Spring Modulith, event được đánh dấu để externalize sẽ đi qua integration và cơ chế chuyển đổi dữ liệu của ứng dụng. Target identifier xác định hướng định tuyến; serializer và cấu hình transport quyết định cách biểu diễn payload trên wire. Không nên giả định mọi adapter hoặc mọi hệ thống nhận đều dùng cùng một mặc định serialization.
+In Spring Modulith, events marked for externalization go through the application's integration and data conversion mechanisms. The target identifier determines routing; the serializer and transport configuration decide how the payload is represented on the wire. Do not assume every adapter or receiving system uses the same serialization defaults.
 
-## 1. Chọn kiểu theo hợp đồng, không theo entity nội bộ
+## 1. Choose types by contract, not by internal entity
 
-Một event contract mô tả sự kiện nghiệp vụ đã xảy ra. Payload chỉ nên chứa dữ liệu cần để consumer hiểu sự kiện và thực hiện trách nhiệm của mình.
+An event contract describes a business event that occurred. The payload should contain only the data consumers need to understand the event and fulfill their responsibilities.
 
-Ví dụ, khi đơn hàng được thanh toán, consumer có thể cần mã event, mã đơn hàng, số tiền, loại tiền và thời điểm thanh toán. Consumer không cần nhận toàn bộ entity Order, các quan hệ JPA, lazy proxy, trạng thái persistence hoặc những trường chỉ phục vụ giao diện nội bộ.
+For example, when an order is paid, consumers may need the event ID, order ID, amount, currency, and payment timestamp. Consumers do not need the entire Order entity, JPA relationships, lazy proxies, persistence state, or fields meant only for internal UI rendering.
 
-| Nhu cầu dữ liệu | Kiểu wire thường phù hợp | Ví dụ |
+| Data need | Usually suitable wire type | Example |
 |---|---|---|
-| Định danh duy nhất | Chuỗi có định dạng được công bố | UUID |
-| Số lượng đếm được | Số nguyên có giới hạn rõ ràng | itemCount |
-| Tiền hoặc giá trị thập phân chính xác | Chuỗi thập phân theo quy ước hoặc decimal của định dạng có hỗ trợ | total = "125000.50" |
-| Thời điểm tuyệt đối | Chuỗi ISO-8601/RFC 3339 có múi giờ hoặc UTC | occurredAt |
-| Ngày nghiệp vụ | Chuỗi ngày YYYY-MM-DD | deliveryDate |
-| Giá trị phân loại | Chuỗi mã ổn định | paymentMethod |
-| Danh sách có thứ tự | Mảng | items |
-| Dữ liệu nhị phân nhỏ | Base64 hoặc định dạng nhị phân được thống nhất | documentDigest |
-| Tập thuộc tính có schema cố định | Object với tên trường rõ ràng | address |
+| Unique identifier | String with published format | UUID |
+| Countable quantity | Integer with explicit bounds | itemCount |
+| Money or exact decimal value | Conventional decimal string or format-supported decimal | total = "125000.50" |
+| Absolute point in time | ISO-8601/RFC 3339 string with timezone or UTC | occurredAt |
+| Business calendar date | Date string YYYY-MM-DD | deliveryDate |
+| Categorical value | Stable string code | paymentMethod |
+| Ordered list | Array | items |
+| Small binary data | Base64 or agreed binary format | documentDigest |
+| Fixed-schema attribute set | Object with explicit field names | address |
 
-Tên trường, kiểu dữ liệu, đơn vị đo, miền giá trị và ý nghĩa của từng trường cần được mô tả trong contract. Chỉ ghi rằng total là number là chưa đủ: consumer còn cần biết số tiền tính theo đơn vị nào, có bao gồm thuế không và được làm tròn theo quy tắc nào.
+Field names, data types, units of measurement, value ranges, and meanings of each field must be documented in the contract. Merely stating that total is a number is insufficient: consumers also need to know which currency unit the amount uses, whether tax is included, and which rounding rules apply.
 
-Một payload ví dụ:
+An example payload:
 
 ~~~json
 {
@@ -44,19 +44,19 @@ Một payload ví dụ:
 }
 ~~~
 
-Đây là một quy ước JSON minh họa. Tổ chức có thể dùng envelope, metadata và serializer khác, nhưng cần công bố rõ ràng để mọi consumer hiểu cùng một cách.
+This is an illustrative JSON convention. An organization may use a different envelope, metadata, and serializer, as long as it is published clearly so every consumer interprets it the same way.
 
-## 2. Số nguyên và số thập phân
+## 2. Integers and decimal numbers
 
-Số nguyên phù hợp với số lần, số lượng, mã thứ tự hoặc giá trị đếm có giới hạn. Hãy xác định miền giá trị trước khi chọn kiểu như int32 hay int64. Consumer ở JavaScript thường biểu diễn number bằng IEEE-754 double và chỉ bảo đảm chính xác mọi số nguyên đến 2^53 - 1. Một số long lớn hơn giới hạn đó có thể bị làm tròn khi đi qua consumer JavaScript.
+Integers fit counts, quantities, sequence numbers, or bounded counters. Determine the value range before choosing a type such as int32 or int64. JavaScript consumers typically represent numbers as IEEE-754 doubles and only guarantee exact precision for integers up to 2^53 - 1. A long larger than that limit can be rounded when passing through a JavaScript consumer.
 
-Nếu giá trị có thể vượt giới hạn an toàn của consumer, hãy serialize thành chuỗi số nguyên với quy tắc parse được công bố, hoặc dùng định dạng có hỗ trợ integer 64-bit rõ ràng. Không nên chuyển mọi số thành chuỗi một cách tùy tiện vì điều đó làm mất khả năng kiểm tra schema và tính toán tự nhiên ở consumer.
+If a value can exceed consumer safe bounds, serialize it as an integer string with documented parsing rules, or use a format with explicit 64-bit integer support. Do not convert every number into a string arbitrarily, as that sacrifices schema validation and natural arithmetic on the consumer side.
 
-### Tiền và decimal
+### Money and decimals
 
-Trong Java, BigDecimal thường là lựa chọn phù hợp cho phép tính tiền vì nó giữ được giá trị thập phân theo độ chính xác được khai báo. Tuy nhiên, JSON không có kiểu decimal chính xác được bảo đảm cho mọi ngôn ngữ. Một JSON number như 125000.50 có thể bị consumer chuyển sang số dấu phẩy động nhị phân.
+In Java, BigDecimal is usually the right choice for monetary calculations because it preserves decimal values at the declared precision. However, JSON has no guaranteed exact decimal type across all languages. A JSON number like 125000.50 can be parsed by a consumer into a binary floating-point number.
 
-Nếu tính chính xác tài chính là bắt buộc và consumer có thể dùng ngôn ngữ hoặc thư viện khác nhau, biểu diễn decimal dưới dạng chuỗi thường an toàn hơn:
+If financial accuracy is mandatory and consumers may use different languages or libraries, representing decimals as strings is generally safer:
 
 ~~~json
 {
@@ -65,52 +65,52 @@ Nếu tính chính xác tài chính là bắt buộc và consumer có thể dùn
 }
 ~~~
 
-Contract cần quy định chuỗi decimal dùng dấu chấm làm dấu phân cách thập phân, không có dấu phân tách hàng nghìn, cách biểu diễn số âm, scale được phép và cách xử lý số 0 ở cuối. Consumer chuyển chuỗi thành decimal hoặc kiểu tiền chính xác tương ứng trước khi tính toán.
+The contract should specify that decimal strings use a period as the decimal separator, no thousands separators, how negative numbers are represented, allowed scale, and how trailing zeros are handled. Consumers parse the string into a decimal or equivalent exact money type before calculating.
 
-Nếu tổ chức chọn JSON number, cần quy định rõ giới hạn precision, scale và yêu cầu thư viện consumer không chuyển giá trị sang floating point thiếu chính xác. Không dùng float hoặc double cho số tiền chỉ vì chúng serialize thuận tiện.
+If an organization chooses JSON numbers, clearly specify precision and scale limits and require consumer libraries not to convert values into imprecise floating-point numbers. Never use float or double for monetary amounts simply because they serialize conveniently.
 
-Cũng cần phân biệt giá trị tiền và số lượng. Đơn giá, thuế, tỷ giá và tổng tiền có thể có scale khác nhau. Đừng mặc định mọi decimal đều có hai chữ số thập phân.
+Also distinguish monetary amounts from quantities. Unit prices, taxes, exchange rates, and totals may have different scales. Do not assume every decimal has two decimal places.
 
-## 3. Ngày, giờ và múi giờ
+## 3. Dates, times, and timezones
 
-Thời gian là nguồn lỗi phổ biến khi event đi qua nhiều hệ thống và khu vực địa lý. Payload cần phân biệt thời điểm tuyệt đối với ngày hoặc giờ địa phương.
+Time is a common source of bugs when events cross multiple systems and geographic regions. Payloads must distinguish absolute instants from local dates or times.
 
-| Ý nghĩa | Kiểu Java gợi ý | Biểu diễn ví dụ |
+| Meaning | Suggested Java type | Example representation |
 |---|---|---|
-| Thời điểm một sự kiện thực sự xảy ra | Instant | 2026-11-25T10:15:30Z |
-| Ngày sinh, ngày giao hàng, ngày kế toán | LocalDate | 2026-11-25 |
-| Thời gian địa phương không gắn múi giờ | LocalDateTime | 2026-11-25T17:15:30 |
-| Thời điểm có offset cụ thể | OffsetDateTime | 2026-11-25T17:15:30+07:00 |
-| Lịch theo vùng địa lý | LocalDateTime kèm ZoneId | 2026-11-25T17:15:30 và Asia/Ho_Chi_Minh |
+| Instant when an event actually occurred | Instant | 2026-11-25T10:15:30Z |
+| Birth date, delivery date, accounting date | LocalDate | 2026-11-25 |
+| Local time without attached timezone | LocalDateTime | 2026-11-25T17:15:30 |
+| Instant with a specific offset | OffsetDateTime | 2026-11-25T17:15:30+07:00 |
+| Schedule by geographic region | LocalDateTime with ZoneId | 2026-11-25T17:15:30 and Asia/Ho_Chi_Minh |
 
-Với event mô tả một điều đã xảy ra, Instant thường phù hợp vì nó biểu diễn một thời điểm tuyệt đối. Serialize thành chuỗi ISO-8601 ở UTC với hậu tố Z. Consumer có thể chuyển đổi sang múi giờ hiển thị riêng.
+For an event describing something that happened, Instant is usually suitable because it represents an absolute point in time. Serialize it as an ISO-8601 string in UTC with the Z suffix. Consumers can convert it to their own display timezone.
 
-LocalDate phù hợp khi nghiệp vụ chỉ quan tâm ngày lịch, chẳng hạn ngày đáo hạn hoặc ngày giao hàng. Không biến ngày lịch thành Instant lúc nửa đêm UTC vì có thể làm thay đổi ngày khi consumer hiển thị ở múi giờ khác.
+LocalDate fits when business logic only cares about a calendar date, such as a due date or delivery date. Do not convert a calendar date into an Instant at midnight UTC, as that can shift the date when a consumer displays it in another timezone.
 
-LocalDateTime không chứa offset hoặc zone. Nếu dùng nó cho một lịch hẹn hoặc thời điểm cần thực thi trong tương lai, hãy gửi thêm ZoneId như Asia/Ho_Chi_Minh. Nếu chỉ gửi 2026-11-25T17:15:30, consumer ở nơi khác không thể biết đó là giờ của vùng nào.
+LocalDateTime carries no offset or zone. If you use it for an appointment or future scheduled execution time, send a ZoneId such as Asia/Ho_Chi_Minh alongside it. Sending only 2026-11-25T17:15:30 leaves consumers elsewhere unable to tell which region's time it is.
 
-Không dùng timestamp dạng số nếu contract không chỉ rõ đơn vị. Giá trị 1795601730 có thể là epoch seconds, trong khi 1795601730000 có thể là epoch milliseconds. Chuỗi ISO-8601 giúp người đọc và công cụ kiểm tra dễ hiểu hơn, nhưng producer và consumer vẫn phải thống nhất độ chính xác, timezone và cách xử lý leap second theo chuẩn hệ thống chọn.
+Do not use numeric timestamps unless the contract specifies the unit. The value 1795601730 could be epoch seconds, whereas 1795601730000 could be epoch milliseconds. ISO-8601 strings are easier for humans and validation tools to read, though producers and consumers must still agree on precision, timezone, and leap-second handling according to the chosen system standard.
 
-## 4. UUID, mã nghiệp vụ và kiểu định danh
+## 4. UUIDs, business codes, and identifier types
 
-UUID nên được serialize thành chuỗi chuẩn, ví dụ 7d6b0d85-8a2e-4d2c-9c2d-2c4b7b1a9120. Không gửi object UUID nội bộ hoặc phụ thuộc cách một thư viện Java cụ thể ghi object đó.
+UUIDs should be serialized as standard strings, such as 7d6b0d85-8a2e-4d2c-9c2d-2c4b7b1a9120. Do not send internal UUID objects or depend on how a particular Java library serializes that object.
 
-Mã nghiệp vụ như order number, invoice number hoặc customer code nên là chuỗi nếu nó có thể chứa chữ, số 0 ở đầu, dấu phân cách hoặc quy tắc định dạng. Không biến mã ORD-00042 thành số 42 rồi làm mất số 0 đầu.
+Business codes like order numbers, invoice numbers, or customer codes should be strings if they can contain letters, leading zeros, separators, or formatting rules. Do not turn the code ORD-00042 into the number 42 and lose leading zeros.
 
-Đừng nhầm định danh với số đo. orderId là định danh; itemCount là số lượng. Định danh không nên được cộng, trừ hoặc so sánh theo thứ tự số học chỉ vì hiện tại nó trông giống số.
+Do not confuse identifiers with measurements. orderId is an identifier; itemCount is a quantity. Identifiers should not be added, subtracted, or compared numerically just because they currently look like numbers.
 
-Một event thường cần hai loại định danh:
+An event typically needs two kinds of identifiers:
 
-- Event ID nhận diện một lần xảy ra trong miền nghiệp vụ và được giữ nguyên khi phát lại.
-- Business ID nhận diện thực thể liên quan, chẳng hạn orderId hoặc paymentId.
+- An Event ID identifying a single occurrence in the business domain, preserved across replays.
+- A Business ID identifying the related entity, such as orderId or paymentId.
 
-Consumer có thể dùng event ID để chống xử lý trùng và business ID để tìm hoặc cập nhật dữ liệu tương ứng. Không tạo event ID mới mỗi lần retry vì điều đó khiến consumer không nhận ra bản giao lặp.
+Consumers can use the event ID to prevent duplicate processing and the business ID to look up or update corresponding data. Do not generate a new event ID on every retry, as doing so prevents consumers from recognizing duplicate deliveries.
 
-## 5. Enum và giá trị phân loại
+## 5. Enums and categorical values
 
-Enum trong Java thường tiện cho domain model, nhưng không nên serialize ordinal. Ordinal phụ thuộc vị trí khai báo. Khi thêm một giá trị vào giữa enum, consumer cũ có thể hiểu sai số nguyên đã nhận.
+Java enums are convenient for domain models, but you should not serialize ordinals. Ordinals depend on declaration order. Inserting a value in the middle of an enum can cause old consumers to misinterpret the received integer.
 
-Ví dụ không nên gửi:
+Example of what not to send:
 
 ~~~json
 {
@@ -118,7 +118,7 @@ Ví dụ không nên gửi:
 }
 ~~~
 
-Hãy gửi mã chuỗi có ý nghĩa và ổn định:
+Send meaningful and stable string codes instead:
 
 ~~~json
 {
@@ -126,38 +126,38 @@ Hãy gửi mã chuỗi có ý nghĩa và ổn định:
 }
 ~~~
 
-Tên enum cũng là một phần của contract nếu được gửi trực tiếp. Đổi tên BANK_TRANSFER thành BANK sẽ có thể phá vỡ consumer. Nếu cần tên hiển thị khác nhau, tách code ổn định khỏi label dành cho giao diện.
+Enum names are also part of the contract when sent directly. Renaming BANK_TRANSFER to BANK can break consumers. If different display names are needed, decouple stable contract codes from UI labels.
 
-Khi consumer gặp một enum code chưa biết, cách xử lý phải được định nghĩa. Với trường chỉ mang tính mô tả, consumer có thể lưu giá trị chưa biết hoặc dùng nhánh UNKNOWN. Với trường điều khiển nghiệp vụ, consumer nên từ chối có kiểm soát và đưa message vào quy trình xử lý lỗi thay vì âm thầm chọn một hành vi mặc định nguy hiểm.
+When a consumer encounters an unknown enum code, the handling must be defined. For purely descriptive fields, the consumer may store the unknown value or fall back to an UNKNOWN branch. For fields driving business logic, the consumer should reject cleanly and route the message into error handling rather than silently picking a dangerous default behavior.
 
-Nếu có nhiều hệ thống cùng chia sẻ danh mục mã, cần có tài liệu mã hợp lệ, ý nghĩa, thời điểm bắt đầu/ngừng dùng và quy tắc tương thích.
+If multiple systems share a code catalog, document valid codes, meanings, deprecation/sunset dates, and compatibility rules.
 
-## 6. Boolean, null và trường không xuất hiện
+## 6. Booleans, nulls, and absent fields
 
-Boolean nên biểu diễn một câu hỏi có đúng hai trạng thái rõ ràng. Nếu nghiệp vụ có ba trạng thái như đã duyệt, bị từ chối và chưa quyết định, đừng nén chúng thành một boolean rồi diễn giải null theo cách riêng ở mỗi consumer.
+Booleans should represent a question with exactly two clear states. If business logic has three states such as approved, rejected, and undecided, do not compress them into a boolean and let each consumer interpret null in its own way.
 
-Cần phân biệt:
+Distinguish between:
 
-| Cách biểu diễn | Ý nghĩa có thể có | Cần quy định |
+| Representation | Possible meaning | What must be specified |
 |---|---|---|
-| Trường có giá trị false | Đã xác định là sai | Không được hiểu là thiếu dữ liệu |
-| Trường có giá trị null | Giá trị không có hoặc chưa biết | Quy định null có hợp lệ không |
-| Trường bị bỏ qua | Producer không gửi trường | Consumer có dùng default hay giữ trạng thái cũ |
-| Trường rỗng | Chuỗi hoặc collection có mặt nhưng không có phần tử | Phân biệt với null và không xuất hiện |
+| Field with value false | Explicitly determined to be false | Must not be interpreted as missing data |
+| Field with value null | Value absent or unknown | Specify whether null is valid |
+| Omitted field | Producer did not send the field | Whether consumer uses default or keeps old state |
+| Empty field | String or collection present with zero elements | Distinguish from null and absent |
 
-Trong event bất biến như OrderPaid, trường bị thiếu thường là lỗi contract nếu trường đó bắt buộc. Trong event cập nhật một phần, trường bị bỏ qua có thể có nghĩa là không thay đổi. Hai trường hợp cần schema và ngữ nghĩa riêng.
+In an immutable event like OrderPaid, an omitted field is usually a contract error if that field is required. In a partial update event, an omitted field may mean no change. The two cases require separate schemas and semantics.
 
-Java Optional hữu ích ở một số API nội bộ nhưng thường không phải kiểu wire cần công bố. Hãy biểu diễn rõ field nullable, field tùy chọn hoặc một cấu trúc có discriminator. Đừng để từng serializer tự quyết định Optional.empty() trở thành null, mảng rỗng hay field bị bỏ qua.
+Java Optional is useful in some internal APIs, but it is rarely a wire type to publish. Explicitly model nullable fields, optional fields, or discriminated structures. Do not let each serializer decide independently whether Optional.empty() becomes null, an empty array, or an omitted field.
 
-Với dữ liệu cập nhật, cân nhắc dùng operation rõ ràng như SET, CLEAR hoặc UNCHANGED nếu consumer phải phân biệt ba hành vi này. Không dùng null để gánh nhiều ý nghĩa.
+For update payloads, consider explicit operations such as SET, CLEAR, or UNCHANGED if consumers must distinguish those three behaviors. Do not overload null with multiple meanings.
 
-## 7. Collection, map và object lồng nhau
+## 7. Collections, maps, and nested objects
 
-List được serialize thành mảng và giữ thứ tự. Dùng List khi thứ tự phần tử có ý nghĩa, chẳng hạn các dòng hàng hoặc các bước trong quy trình. Set thường không bảo đảm thứ tự; nếu consumer cần thứ tự ổn định, hãy chuyển thành List và quy định tiêu chí sắp xếp trước khi serialize.
+Lists serialize to arrays and preserve order. Use Lists when element order matters, such as line items or workflow steps. Sets usually do not guarantee order; if consumers need deterministic ordering, convert to a List and define sorting criteria before serialization.
 
-Map phù hợp với tập thuộc tính động có khóa chuỗi, nhưng không nên dùng Map<String, Object> làm payload chính của event nghiệp vụ. Kiểu Object khiến schema yếu, consumer phải đoán kiểu lúc runtime và lỗi chỉ xuất hiện khi dữ liệu thật được xử lý.
+Maps suit dynamic sets of string-keyed attributes, but avoid using Map<String, Object> as the primary payload of business events. The Object type weakens the schema, forcing consumers to guess types at runtime and surfacing errors only when real data arrives.
 
-Với tập trường cố định, dùng object hoặc DTO có schema rõ ràng:
+For fixed field sets, use an object or DTO with an explicit schema:
 
 ~~~json
 {
@@ -170,31 +170,31 @@ Với tập trường cố định, dùng object hoặc DTO có schema rõ ràng
 }
 ~~~
 
-Object lồng nhau nên có giới hạn độ sâu và trách nhiệm rõ ràng. Không serialize toàn bộ object graph của entity vì có thể chứa vòng tham chiếu, lazy proxy, quan hệ không cần thiết hoặc dữ liệu riêng tư.
+Nested objects should have bounded depth and clear responsibility. Do not serialize entire entity object graphs because they may contain circular references, lazy proxies, unnecessary relationships, or private data.
 
-Đối với collection lớn, hãy xem lại ranh giới event. Một event thường nên thông báo sự kiện và mang đủ dữ liệu cần thiết để consumer xử lý. Nếu payload chứa hàng trăm nghìn bản ghi hoặc file lớn, cân nhắc chia thành các event theo lô hoặc lưu tài liệu ở object storage rồi gửi một tham chiếu có kiểm soát truy cập.
+For large collections, re-evaluate event boundaries. An event should generally announce an occurrence and carry just enough data for consumers to process it. If a payload contains hundreds of thousands of records or large files, consider splitting into batched events or storing documents in object storage and sending an access-controlled reference.
 
-## 8. Kiểu nhị phân và dữ liệu đặc biệt
+## 8. Binary types and specialized data
 
-JSON không có kiểu byte array riêng. Một byte[] thường được biểu diễn dưới dạng Base64. Cách này thuận tiện cho dữ liệu nhị phân nhỏ, nhưng làm payload lớn hơn và khó đọc hơn.
+JSON has no native byte array type. A byte[] is commonly represented as Base64. This is convenient for small binary data, though it increases payload size and reduces readability.
 
-Không nhúng file lớn, ảnh, PDF hoặc nội dung nhị phân dung lượng cao vào event nếu broker có giới hạn kích thước message. Thay vào đó, lưu nội dung ở object storage và gửi object key, checksum, media type, kích thước cùng thông tin tham chiếu cần thiết. Consumer cần xác thực quyền truy cập và thời hạn của tham chiếu.
+Do not embed large files, images, PDFs, or bulky binary content into events if the broker imposes message size limits. Instead, store the content in object storage and send the object key, checksum, media type, size, and necessary reference details. Consumers should verify access permissions and reference expiration.
 
-Với dữ liệu đặc biệt như địa chỉ, đơn vị đo, tọa độ hoặc tỷ giá, hãy công bố cả giá trị và ngữ nghĩa:
+For specialized data such as addresses, units of measurement, coordinates, or exchange rates, publish both values and semantics:
 
-- Số đo cần đơn vị, chẳng hạn millisecond, kilogram hoặc meter.
-- Tỷ giá cần xác định chiều quy đổi và thời điểm áp dụng.
-- Tọa độ cần quy ước thứ tự longitude/latitude và hệ tọa độ.
-- Ngôn ngữ cần mã locale rõ ràng như vi-VN hoặc en-US.
-- Giá trị phần trăm cần nói rõ là 0.15 hay 15.
+- Measurements require units, such as milliseconds, kilograms, or meters.
+- Exchange rates require conversion direction and effective timestamp.
+- Coordinates require longitude/latitude order and coordinate reference system conventions.
+- Languages require explicit locale tags such as vi-VN or en-US.
+- Percentages must clarify whether 0.15 or 15 is used.
 
-Không dựa vào tên trường để consumer tự suy đoán đơn vị.
+Do not rely on field names alone for consumers to guess units.
 
-## 9. DTO và cách serialize bằng Java
+## 9. DTOs and how to serialize in Java
 
-Event payload nên dùng DTO bất biến, thường có thể dùng Java record. DTO là hợp đồng dành cho consumer; domain entity vẫn thuộc quyền sở hữu của module phát event.
+Event payloads should use immutable DTOs, often Java records. A DTO is the contract for consumers; domain entities remain owned by the publishing module.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -217,7 +217,7 @@ public enum PaymentMethodCode {
 }
 ~~~
 
-Nếu JSON là wire format, hãy công bố quy tắc serialize BigDecimal và enum như đã nêu ở trên. Với yêu cầu chính xác tài chính đa ngôn ngữ, DTO có thể dùng String cho total và validate chuỗi decimal ở ranh giới producer/consumer. Ví dụ:
+If JSON is the wire format, publish serialization rules for BigDecimal and enums as described above. For cross-language financial precision requirements, the DTO can use String for total and validate the decimal string at producer/consumer boundaries. For example:
 
 ~~~java
 public record OrderPaidPayload(
@@ -230,7 +230,7 @@ public record OrderPaidPayload(
 ) {}
 ~~~
 
-Producer nên chuyển domain model sang DTO tường minh:
+The producer should map the domain model to an explicit DTO:
 
 ~~~java
 OrderPaidPayload toPayload(Order order, Payment payment) {
@@ -245,17 +245,17 @@ OrderPaidPayload toPayload(Order order, Payment payment) {
 }
 ~~~
 
-Cách mapping này tạo một điểm kiểm soát để bỏ trường nội bộ, chuẩn hóa thời gian, tiền tệ và mã enum. Không serialize trực tiếp entity chỉ vì Jackson có thể truy cập getter của entity đó.
+This mapping creates a control point to strip internal fields and normalize timestamps, currency, and enum codes. Never serialize entities directly just because Jackson can invoke their getters.
 
-Nếu dùng Jackson, cần thống nhất module cho Java Time, cách ghi ngày giờ, naming strategy, xử lý null, enum và unknown fields. Spring Boot có thể cung cấp cấu hình ObjectMapper được quản lý; hãy kiểm tra mapper thực sự mà externalization adapter sử dụng. Một ObjectMapper tự tạo trong test có thể cho kết quả khác mapper ở runtime.
+When using Jackson, standardize Java Time modules, date formatting, naming strategies, null handling, enums, and unknown fields. Spring Boot can provide a managed ObjectMapper configuration; inspect the actual mapper used by the externalization adapter. An ObjectMapper constructed ad hoc in tests may behave differently from the runtime mapper.
 
-Không dựa vào thứ tự property trong JSON. Consumer phải đọc theo tên trường. Nếu dùng Avro, Protobuf hoặc định dạng schema-based khác, hãy công bố schema và quy trình quản lý version tương ứng thay vì áp dụng giả định riêng của JSON.
+Do not rely on property order in JSON. Consumers must read by field name. If using Avro, Protobuf, or another schema-based format, publish the schema and corresponding version management workflow rather than applying JSON-specific assumptions.
 
-## 10. Tránh Java native serialization và metadata class
+## 10. Avoiding Java native serialization and class metadata
 
-Java native serialization gắn payload với cơ chế biểu diễn object của Java và thường tạo phụ thuộc chặt giữa phiên bản class ở producer và consumer. Nó cũng không phù hợp cho consumer viết bằng ngôn ngữ khác và có rủi ro bảo mật khi deserialize dữ liệu không đáng tin cậy.
+Java native serialization ties payloads to Java's object representation mechanism and often creates tight coupling between producer and consumer class versions. It is also unsuitable for consumers written in other languages and poses security risks when deserializing untrusted data.
 
-Không gửi tên class Java hoặc metadata kiểu để consumer tự khởi tạo class tùy ý. Với payload đa hình, dùng discriminator do contract định nghĩa:
+Do not send Java class names or type metadata for consumers to instantiate arbitrary classes. For polymorphic payloads, use a contract-defined discriminator:
 
 ~~~json
 {
@@ -265,24 +265,24 @@ Không gửi tên class Java hoặc metadata kiểu để consumer tự khởi t
 }
 ~~~
 
-Consumer kiểm tra notificationType theo danh sách loại được hỗ trợ và xử lý rõ trường hợp không biết loại. Không bật cơ chế polymorphic deserialization rộng cho dữ liệu từ broker nếu không có allowlist và kiểm soát phù hợp.
+Consumers validate notificationType against an allowlist of supported types and explicitly handle unknown types. Do not enable broad polymorphic deserialization for broker data without proper allowlists and controls.
 
-Serialization cần có giới hạn kích thước, giới hạn độ sâu và kiểm tra dữ liệu đầu vào. Không coi payload đã deserialize là đáng tin cậy chỉ vì message đến từ broker nội bộ. Consumer vẫn cần validate trường bắt buộc, miền giá trị, định dạng, quyền và các invariant nghiệp vụ.
+Serialization should enforce size limits, depth limits, and input validation. Never treat a deserialized payload as trustworthy simply because the message arrived from an internal broker. Consumers still need to validate required fields, value domains, formats, authorization, and business invariants.
 
-## 11. Tiến hóa schema và tương thích consumer
+## 11. Schema evolution and consumer compatibility
 
-Event có thể tồn tại trong broker, dead-letter queue, bản sao lưu hoặc hệ thống replay lâu hơn vòng đời của một phiên bản ứng dụng. Vì thế, schema phải được thiết kế cho việc đọc dữ liệu cũ.
+Events can live in brokers, dead-letter queues, backups, or replay systems longer than the lifespan of a single application version. Thus, schemas must be designed for reading historical data.
 
-Một số nguyên tắc thường hữu ích:
+Helpful principles:
 
-- Thêm trường mới dưới dạng optional hoặc có default được công bố, để consumer cũ có thể bỏ qua.
-- Không đổi kiểu dữ liệu hoặc ý nghĩa của trường hiện tại trong cùng schema version nếu thay đổi đó phá vỡ tương thích.
-- Không tái sử dụng tên trường cũ cho ý nghĩa mới.
-- Khi loại bỏ trường, công bố giai đoạn deprecation và kiểm tra consumer còn sử dụng hay không.
-- Giữ event type và event ID ổn định qua retry.
-- Có quy tắc chuyển đổi hoặc hỗ trợ đọc schema cũ khi replay message tồn đọng.
+- Add new fields as optional or with published defaults so old consumers can ignore them.
+- Never change the data type or meaning of an existing field within the same schema version if doing so breaks compatibility.
+- Never reuse an old field name for a new meaning.
+- When removing a field, announce a deprecation period and verify whether any consumers still rely on it.
+- Keep event type and event ID stable across retries.
+- Provide transformation rules or support reading old schemas when replaying backlogged messages.
 
-Ví dụ, phiên bản đầu chỉ có mã đơn và tổng tiền:
+For example, the initial version has only order ID and total:
 
 ~~~json
 {
@@ -292,7 +292,7 @@ Ví dụ, phiên bản đầu chỉ có mã đơn và tổng tiền:
 }
 ~~~
 
-Phiên bản sau có thể bổ sung currency nếu consumer cũ có thể bỏ qua trường mới:
+A later version can add currency if old consumers can ignore the new field:
 
 ~~~json
 {
@@ -303,28 +303,28 @@ Phiên bản sau có thể bổ sung currency nếu consumer cũ có thể bỏ 
 }
 ~~~
 
-Nếu consumer cũ cần biết currency để diễn giải total một cách chính xác, currency thực tế là trường bắt buộc về mặt nghiệp vụ. Trong trường hợp đó, không thể chỉ dựa vào khả năng bỏ qua field của parser; cần triển khai consumer tương thích trước, phát schema mới sau hoặc công bố event type/version mới.
+If old consumers need currency to interpret total accurately, currency is effectively required from a business standpoint. In that case, you cannot rely merely on the parser ignoring unknown fields; deploy compatible consumers first before emitting the new schema, or publish a new event type/version.
 
-Schema registry hoặc contract test có thể giúp kiểm tra tương thích trước khi triển khai. Nhưng công cụ không thay thế quyết định nghiệp vụ về ý nghĩa trường và thời gian hỗ trợ dữ liệu cũ.
+A schema registry or contract tests can verify compatibility before deployment. However, tools do not replace business decisions regarding field meaning and support windows for historical data.
 
-## 12. Kiểm thử serialization ở ranh giới
+## 12. Testing serialization at the boundary
 
-Unit test cho mapper giúp kiểm tra mapping domain sang DTO. Tuy nhiên, cần có kiểm thử serialization thực tế bằng cùng serializer, cấu hình và wire format mà integration dùng trong môi trường chạy.
+Unit tests for mappers verify domain-to-DTO mapping. However, you need actual serialization tests using the exact serializer, configuration, and wire format that the integration uses at runtime.
 
-Các trường hợp nên kiểm tra:
+Scenarios to test:
 
-- UUID được ghi và đọc lại đúng định dạng.
-- Instant giữ đúng thời điểm và timezone quy ước.
-- LocalDate không bị đổi ngày khi đi qua múi giờ khác.
-- Decimal giữ nguyên precision và scale theo contract.
-- Enum được ghi bằng mã ổn định, không phải ordinal.
-- Null, field bị bỏ qua và collection rỗng có ngữ nghĩa rõ.
-- Consumer đọc được field mới có thể bỏ qua.
-- Payload cũ vẫn đọc được trong thời gian hỗ trợ schema.
-- Dữ liệu thiếu hoặc sai định dạng bị từ chối có kiểm soát.
-- Payload quá lớn hoặc quá sâu bị chặn theo giới hạn đã đặt.
+- UUIDs are written and read back in the right format.
+- Instants preserve exact timestamps and agreed timezones.
+- LocalDates do not shift dates when crossing timezones.
+- Decimals preserve precision and scale per contract.
+- Enums are written as stable codes, not ordinals.
+- Nulls, omitted fields, and empty collections have clear semantics.
+- Consumers tolerate new fields they can ignore.
+- Old payloads remain readable throughout the schema support window.
+- Missing or malformed data is rejected in a controlled manner.
+- Oversized or overly deep payloads are blocked by configured limits.
 
-Một ví dụ kiểm thử JSON bằng Jackson có thể kiểm tra round-trip của DTO:
+A Jackson JSON test example verifying DTO round-trip:
 
 ~~~java
 @Test
@@ -348,29 +348,28 @@ void serializesEventPayloadWithStableValues() throws Exception {
 }
 ~~~
 
-Test này kiểm tra round-trip trong một cấu hình Java. Nó chưa chứng minh consumer ở ngôn ngữ khác đọc cùng payload đúng. Với contract dùng chung, nên lưu các payload mẫu và kiểm thử chúng bằng parser hoặc contract test của từng consumer.
+This test verifies round-trip behavior in a Java configuration. It does not prove consumers in other languages read the same payload accurately. For shared contracts, store sample payloads and test them with each consumer's parser or contract tests.
 
-## 13. Lỗi thường gặp khi chọn kiểu payload
+## 13. Common mistakes when choosing payload types
 
-**Serialize trực tiếp JPA entity.** Payload có thể chứa quan hệ không cần thiết, proxy, vòng tham chiếu và chi tiết persistence. Hãy map sang DTO riêng.
+**Serializing JPA entities directly.** Payloads may include unnecessary relationships, proxies, circular references, and persistence details. Map to a dedicated DTO instead.
 
-**Dùng double cho tiền.** Một số decimal không thể biểu diễn chính xác bằng floating point nhị phân. Hãy chọn decimal chính xác hoặc chuỗi decimal có quy tắc.
+**Using double for money.** Some decimals cannot be represented accurately in binary floating point. Choose exact decimals or conventional decimal strings.
 
-**Gửi timestamp không kèm đơn vị hoặc timezone.** Consumer có thể hiểu seconds thành milliseconds hoặc diễn giải thời gian theo múi giờ khác. Hãy dùng Instant dạng ISO-8601 hoặc ghi rõ đơn vị và timezone.
+**Sending timestamps without units or timezone.** Consumers may confuse seconds with milliseconds or interpret times in another timezone. Use ISO-8601 Instants or specify unit and timezone explicitly.
 
-**Gửi ordinal của enum.** Thêm hoặc sắp xếp lại enum có thể làm thay đổi ý nghĩa số đã gửi. Hãy dùng code chuỗi ổn định.
+**Sending enum ordinals.** Adding or reordering enum constants alters the meaning of transmitted numbers. Use stable string codes.
 
-**Dùng Map<String, Object> cho mọi event.** Contract trở nên mơ hồ và lỗi kiểu chỉ xuất hiện lúc runtime. Hãy định nghĩa DTO và schema có trường rõ ràng.
+**Using Map<String, Object> for every event.** The contract becomes ambiguous and type errors surface only at runtime. Define DTOs and schemas with explicit fields.
 
-**Đồng nhất null với field bị thiếu.** Consumer có thể hiểu nhầm giữa chưa biết, xóa giá trị và không cập nhật. Hãy quy định riêng từng trạng thái.
+**Equating null with omitted fields.** Consumers may confuse unknown, cleared value, and unchanged. Specify each state separately.
 
-**Đổi tên hoặc tái sử dụng field mà không versioning.** Consumer cũ có thể parse thành công nhưng hiểu sai nghiệp vụ. Hãy quản lý schema và thời gian chuyển đổi.
+**Renaming or reusing fields without versioning.** Old consumers may parse successfully yet misunderstand the business logic. Manage schemas and transition periods.
 
-**Cho phép deserialize class tùy ý.** Điều này tạo rủi ro bảo mật và gắn chặt payload với Java. Hãy dùng wire format và discriminator nằm trong contract.
+**Allowing arbitrary class deserialization.** This introduces security risks and couples payloads to Java. Use wire formats and discriminators defined in the contract.
 
-## Kết luận
+## Conclusion
 
-Kiểu dữ liệu trong payload là một phần của hợp đồng tích hợp. UUID, mã nghiệp vụ, thời gian, decimal, enum, collection và giá trị nullable cần có biểu diễn ổn định, đơn vị và ngữ nghĩa được công bố. DTO bất biến giúp tách contract khỏi entity nội bộ; serializer và cấu hình transport phải được kiểm thử đúng tại ranh giới ứng dụng.
+Data types in payloads are part of the integration contract. UUIDs, business codes, timestamps, decimals, enums, collections, and nullable values need stable representations, published units, and documented semantics. Immutable DTOs separate the contract from internal entities; serializers and transport configurations must be verified directly at the application boundary.
 
-Khi chọn kiểu dữ liệu theo nhu cầu nghiệp vụ và khả năng của consumer, event có thể được đọc chính xác qua nhiều ngôn ngữ, phiên bản và hệ thống messaging. Việc quản lý schema, idempotency và payload mẫu giúp consumer tiếp tục xử lý an toàn khi event được lưu lâu hoặc phát lại sau này.
-
+When data types are chosen according to business needs and consumer capabilities, events can be read accurately across languages, versions, and messaging systems. Managing schemas, idempotency, and sample payloads ensures consumers continue processing safely when events are retained long-term or replayed later.

@@ -1,94 +1,94 @@
-# Bảo vệ mật khẩu và chứng chỉ bằng kho bí mật trong Spring Data LDAP
+# Protecting Passwords and Certificates with a Secret Manager in Spring Data LDAP
 
-Một ứng dụng **Spring Data LDAP** thường kết nối đến directory bằng `LdapTemplate` hoặc `LdapRepository`. Để đọc hoặc cập nhật entry, ứng dụng có thể cần **mật khẩu của tài khoản dịch vụ**; để bảo vệ kết nối LDAPS/StartTLS, nó cần **tin đúng chứng chỉ của LDAP server**. Một số hệ thống còn có **private key** khi sử dụng xác thực TLS hai chiều. Các tài sản này có vai trò khác nhau, nhưng đều cần một quy trình quản lý vòng đời rõ ràng.
+A **Spring Data LDAP** application typically connects to a directory using `LdapTemplate` or `LdapRepository`. To read or update entries, the application may need a **service account password**; to secure LDAPS/StartTLS connections, it needs to **trust the right LDAP server certificate**. Some systems also have a **private key** when using mutual TLS authentication. These assets serve different roles, yet all require a clear lifecycle management process.
 
-Nếu đưa mật khẩu bind vào `application.yml` rồi commit, người có quyền đọc source code, bản build hay log cấu hình có thể lấy credential và truy cập directory. Nếu bỏ qua xác minh chứng chỉ TLS, mật khẩu vẫn có thể bị gửi đến **máy chủ giả mạo** qua một kết nối trông như đã mã hóa. Một **kho bí mật (secret manager)** giúp hạn chế nơi lưu, quyền đọc, khả năng kiểm toán và việc xoay vòng bí mật; tuy nhiên nó **không thay thế** TLS, phân quyền LDAP và kiểm soát rò rỉ tại runtime.
+If a bind password is placed in `application.yml` and committed, anyone with access to source code, build artifacts, or configuration logs can obtain the credential and access the directory. If TLS certificate verification is skipped, the password can still be sent to a **spoofed server** over what looks like an encrypted connection. A **secret manager** limits storage locations, read permissions, auditability, and secret rotation; however, it **does not replace** TLS, LDAP authorization, or runtime leak prevention.
 
-Bài học xây dựng một thiết kế thực tế cho Spring Boot + Spring Data LDAP: nhận mật khẩu từ nguồn bí mật tại lúc triển khai, phân biệt CA/truststore với keystore chứa private key, kết nối LDAPS an toàn, vận hành vòng đời rotation và kiểm thử tình huống thất bại.
+This lesson builds a practical design for Spring Boot + Spring Data LDAP: consuming passwords from a secret source at deployment time, distinguishing CA/truststores from keystores containing private keys, establishing secure LDAPS connections, operating rotation lifecycles, and testing failure scenarios.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại **LDAP service-account password**, password người dùng cuối, TLS server certificate, CA certificate, truststore và private key theo mức nhạy cảm.
-- Giải thích vì sao **kho bí mật** hữu ích nhưng không bảo vệ được một simple bind gửi trên LDAP plaintext.
-- Tách cấu hình không nhạy cảm khỏi secret; dùng `spring.ldap.*` với biến môi trường, **Spring Boot config tree** hoặc giải pháp như Vault.
-- Cấu hình quyền truy cập bí mật theo danh tính **workload** thay vì nhúng token truy cập kho vào code.
-- Quản lý truststore/keystore và TLS hostname verification mà không dùng cơ chế “trust all”.
-- Lập quy trình **xoay vòng mật khẩu và chứng chỉ** có kiểm tra tác động tới `ContextSource`, connection pool và những instance ứng dụng đang chạy.
-- Kiểm thử cả kết nối thành công lẫn sai password, chứng chỉ sai và secret không sẵn sàng; xử lý lỗi theo nguyên tắc **fail closed**.
+- Classify **LDAP service-account passwords**, end-user passwords, TLS server certificates, CA certificates, truststores, and private keys by sensitivity.
+- Explain why a **secret manager** is useful yet cannot protect a simple bind sent over plaintext LDAP.
+- Separate non-sensitive configuration from secrets; use `spring.ldap.*` with environment variables, **Spring Boot config trees**, or a solution like Vault.
+- Configure secret access permissions based on **workload identity** instead of embedding a secret-store access token in code.
+- Manage truststores/keystores and TLS hostname verification without using "trust-all" mechanisms.
+- Establish a **password and certificate rotation** process that accounts for impacts on `ContextSource`, connection pools, and running app instances.
+- Test both successful connections and wrong passwords, wrong certificates, and unavailable secrets; handle errors following **fail closed** principles.
 
-## 2. Những tài sản cần bảo vệ
+## 2. Assets That Need Protection
 
-Trước khi chọn Vault hoặc một secret store khác, hãy xác định **cái gì là bí mật** và **ai sở hữu nó**.
+Before choosing Vault or another secret store, identify **what is a secret** and **who owns it**.
 
-| Tài sản | Ví dụ | Mức độ nhạy cảm và nơi quản lý |
+| Asset | Example | Sensitivity level and storage |
 | --- | --- | --- |
-| **Mật khẩu LDAP service account** | Password của `cn=svc-directory-reader,ou=services,...` | **Bí mật**. Lưu trong secret manager, cấp cho đúng workload; không commit vào Git. |
-| **Mật khẩu người dùng cuối** | Password Alice nhập khi đăng nhập | **Bí mật phiên ngắn hạn**. Chỉ xử lý để xác thực, không lưu bản rõ vào Vault/log/cache. |
-| **TLS server certificate** | Chứng chỉ X.509 của `ldap.example.org` | Phần chứng chỉ công khai **không phải private key**; cần phân phối đáng tin và kiểm tra hiệu lực. |
-| **Chứng chỉ CA tin cậy** | CA nội bộ ký certificate LDAP | Thông thường là **vật liệu công khai**, nhưng cần bảo vệ tính toàn vẹn của danh sách CA được tin. |
-| **Truststore** | File PKCS#12/JKS chứa CA certificate | Có thể không chứa private key; nội dung cần được kiểm soát **toàn vẹn và nguồn gốc**. Password truststore, nếu được dùng, vẫn phải quản lý phù hợp. |
-| **Client private key** (nếu mTLS) | Khóa riêng đi cùng client certificate | **Bí mật rất nhạy cảm**, cần giới hạn quyền đọc, lưu trữ và xoay vòng. |
-| **LDAP server private key** | Khóa riêng TLS của directory server | Thuộc trách nhiệm của **directory/server operator**; ứng dụng LDAP client không cần nhận nó. |
-| **Secret-store credential** | Token Vault, cloud access key | **Bí mật cấp cao**; ưu tiên danh tính workload tạm thời thay vì static token khác. |
+| **LDAP service account password** | Password of `cn=svc-directory-reader,ou=services,...` | **Secret**. Store in a secret manager, provision to the right workload; never commit to Git. |
+| **End-user password** | Password Alice enters on login | **Short-lived session secret**. Process only for authentication; never store plaintext in Vault/logs/caches. |
+| **TLS server certificate** | X.509 certificate of `ldap.example.org` | Public certificate portion **is not a private key**; distribute reliably and verify validity. |
+| **Trusted CA certificate** | Internal CA signing the LDAP certificate | Normally **public material**, though the integrity of the trusted CA list must be protected. |
+| **Truststore** | PKCS#12/JKS file containing CA certificates | May contain no private keys; contents require **integrity and provenance** control. Truststore passwords, if used, still need proper management. |
+| **Client private key** (if mTLS) | Private key paired with the client certificate | **Highly sensitive secret**; restrict read access, storage, and rotation. |
+| **LDAP server private key** | Directory server's TLS private key | Responsibility of the **directory/server operator**; the LDAP client app never needs it. |
+| **Secret-store credential** | Vault token, cloud access key | **High-tier secret**; prefer short-lived workload identity over another static token. |
 
-**Ba phân biệt quan trọng:**
+**Three key distinctions:**
 
-1. **Public certificate không đồng nghĩa private key.** CA certificate dùng để kiểm tra máy chủ có thể được phân phối đến client; private key của máy chủ **không được** gửi cho Spring LDAP client chỉ để nó tin chứng chỉ.
-2. **Truststore không giống keystore chứa private key.** Truststore dành cho các trust anchors; một keystore cho mTLS có thể chứa khóa riêng và certificate chain. File PKCS#12 có thể dùng cho cả hai mục đích, nên phải kiểm tra **nội dung và quyền**, không chỉ tên đuôi.
-3. **Password người dùng cuối không phải service-account password.** Ứng dụng có thể giữ credential của service account trong kho bí mật, nhưng password người dùng khi gọi `LdapTemplate.authenticate(...)` cần đi qua kênh TLS và được xử lý như dữ liệu nhạy cảm tạm thời; không “lưu lại để tiện xác thực lần sau”.
+1. **A public certificate is not a private key.** The CA certificate used to verify the server can be distributed to clients; the server's private key **must never** be sent to a Spring LDAP client just so it trusts the certificate.
+2. **A truststore is not the same as a keystore holding private keys.** A truststore holds trust anchors; a keystore for mTLS may hold a private key and certificate chain. PKCS#12 files can serve either role, so inspect **contents and permissions**, not just the file extension.
+3. **An end-user password is not a service-account password.** An application can keep service account credentials in a secret manager, whereas a user's password passed to `LdapTemplate.authenticate(...)` must traverse TLS and be treated as transient sensitive data; never "save it for convenient re-authentication later."
 
-## 3. Mô hình rủi ro trong ứng dụng LDAP
+## 3. Risk Model in LDAP Applications
 
 ```mermaid
 flowchart TD
-    CI["Source code và CI/CD"] --> APP["Ứng dụng Spring Boot"]
-    IAM["Danh tính workload và chính sách truy cập"] --> VAULT["Kho bí mật"]
-    VAULT -->|"Mật khẩu bind / key material cần thiết"| APP
-    CA["CA certificate / truststore được kiểm soát"] --> APP
-    APP -->|"LDAPS hoặc StartTLS đã xác minh"| LDAP["LDAP directory"]
-    LDAP -->|"Entry / kết quả truy vấn theo ACL"| APP
+    CI["Source code and CI/CD"] --> APP["Spring Boot Application"]
+    IAM["Workload identity and access policies"] --> VAULT["Secret Manager"]
+    VAULT -->|"Bind password / required key material"| APP
+    CA["Controlled CA certificate / truststore"] --> APP
+    APP -->|"Verified LDAPS or StartTLS"| LDAP["LDAP directory"]
+    LDAP -->|"Entries / query results per ACL"| APP
 ```
 
-Những rủi ro thường gặp:
+Common risks:
 
-- **Rò rỉ repository:** `application.yml`, test fixtures hoặc file `.env` chứa mật khẩu thật bị commit.
-- **Rò rỉ pipeline:** secret bị in trong output build/deploy, test report hoặc tham số command line.
-- **Lộ từ runtime:** endpoint cấu hình, actuator, heap dump, process diagnostics hoặc log exception làm lộ credential.
-- **Đọc vượt quyền:** một service có quyền đọc secret của ứng dụng khác; một tài khoản LDAP có quyền sửa cả nhánh quản trị không cần thiết.
-- **Giả mạo endpoint LDAP:** vô hiệu hóa kiểm tra certificate/hostname khiến password bị gửi cho server không đáng tin.
-- **Secret hết hạn hoặc xoay vòng sai:** một instance dùng password cũ, connection pool giữ context cũ hoặc truststore không được nạp lại.
-- **Kết nối thiếu bảo mật:** password lấy từ Vault nhưng lại được gửi qua `ldap://` không StartTLS.
+- **Repository leaks:** `application.yml`, test fixtures, or `.env` files containing real passwords get committed.
+- **Pipeline leaks:** secrets printed in build/deploy output, test reports, or command-line arguments.
+- **Runtime exposure:** configuration endpoints, actuators, heap dumps, process diagnostics, or exception logs leak credentials.
+- **Over-privileged reads:** one service can read another app's secrets; an LDAP account has unnecessary write rights over admin branches.
+- **LDAP endpoint spoofing:** disabling certificate/hostname checks causes passwords to be sent to untrusted servers.
+- **Expired secrets or broken rotation:** an instance keeps using an old password, a connection pool retains old contexts, or a truststore is not reloaded.
+- **Insecure transport:** a password fetched from Vault is still sent over `ldap://` without StartTLS.
 
-Một secret store xử lý **lưu giữ, phân phối và kiểm toán bí mật**; TLS bảo vệ **truyền tải và xác minh peer**; ACL của directory bảo vệ **dữ liệu và thao tác LDAP**. Cần cả ba lớp.
+A secret store handles **secret storage, distribution, and auditing**; TLS protects **transport and peer verification**; directory ACLs protect **LDAP data and operations**. All three layers are needed.
 
-## 4. Nguyên tắc thiết kế kho bí mật
+## 4. Secret Manager Design Principles
 
-### 4.1. Một danh tính workload cho một phạm vi quyền
+### 4.1. One Workload Identity per Privilege Scope
 
-Thay vì cấu hình `VAULT_TOKEN=...` cố định trong source code, workload nên chứng minh danh tính với secret manager qua cơ chế nền tảng hỗ trợ, ví dụ:
+Instead of setting a static `VAULT_TOKEN=...` in source code, the workload should prove its identity to the secret manager through a platform-supported mechanism, for example:
 
-- Service account của Kubernetes được ràng buộc với một role trên secret manager.
-- IAM role/managed identity của cloud runtime.
-- Cơ chế xác thực workload identity hoặc chứng chỉ máy khách được cấp và kiểm soát riêng.
+- A Kubernetes ServiceAccount bound to a secret manager role.
+- A cloud runtime's IAM role/managed identity.
+- A workload identity mechanism or separately issued and controlled client certificate.
 
-Vai trò của ứng dụng chỉ cần quyền **đọc đúng secret** chứa LDAP bind password, không cần quyền liệt kê toàn bộ kho, đọc credential production khác, sửa policy hoặc quản trị hệ thống.
+The application's role only needs permission to **read the exact secret** holding its LDAP bind password—not permission to list the entire store, read other production credentials, edit policies, or administer the system.
 
-Ví dụ phân chia quyền:
+Example permission split:
 
-| Workload | Quyền kho bí mật | Quyền LDAP tương ứng |
+| Workload | Secret manager permission | Corresponding LDAP permission |
 | --- | --- | --- |
-| `directory-reader` | Đọc mật khẩu `ldap/reader` | Chỉ tìm entry và một số thuộc tính dưới `ou=people`. |
-| `directory-writer` | Đọc mật khẩu `ldap/writer` | Chỉ cập nhật những nhánh/attribute được phép. |
-| `directory-admin-job` | Đọc credential admin trong một job có kiểm soát | Chỉ chạy tác vụ quản trị đã được phê duyệt. |
-| `directory-test` | Đọc **secret test riêng** | Chỉ kết nối và sửa directory test. |
+| `directory-reader` | Read `ldap/reader` password | Only search entries and selected attributes under `ou=people`. |
+| `directory-writer` | Read `ldap/writer` password | Only update permitted branches/attributes. |
+| `directory-admin-job` | Read admin credential in a controlled job | Run only approved administrative tasks. |
+| `directory-test` | Read **separate test secret** | Connect to and modify only the test directory. |
 
-Không tái sử dụng một tài khoản quản trị LDAP cho mọi application chỉ vì tiện vận hành. Nếu credential bị lộ, **phạm vi quyền nhỏ** giúp giảm tác động.
+Never reuse a single LDAP administrator account across all applications out of operational convenience. If a credential leaks, a **narrow privilege scope** limits the blast radius.
 
-### 4.2. Phân tách môi trường và đường dẫn
+### 4.2. Separating Environments and Paths
 
-Ví dụ quy ước logic, **không phải đường dẫn chuẩn bắt buộc của một sản phẩm**:
+Example logical convention (**not a mandatory product-specific path**):
 
 ```text
 directory/dev/reader/password
@@ -96,51 +96,51 @@ directory/test/reader/password
 directory/prod/reader/password
 
 directory/prod/tls/trusted-ca-bundle
-directory/prod/mtls/client-key-and-cert  (chỉ nếu có mTLS)
+directory/prod/mtls/client-key-and-cert  (only if using mTLS)
 ```
 
-Một deployment production không được có quyền đọc secret test theo mặc định nếu không cần, và ngược lại. CI chạy unit tests thường **không cần** secret production. Integration tests có thể nhận secret của directory test riêng, ngắn hạn và có lifecycle/cleanup rõ ràng.
+A production deployment must not have default permission to read test secrets unless needed, and vice versa. CI running unit tests normally **does not need** production secrets. Integration tests can receive credentials for a dedicated test directory that are short-lived with explicit lifecycle/cleanup.
 
-### 4.3. Mã hóa, kiểm toán và quyền thay đổi
+### 4.3. Encryption, Auditing, and Change Permissions
 
-Secret manager nên cung cấp hoặc được triển khai với:
+A secret manager should provide or be deployed with:
 
-- Mã hóa dữ liệu khi lưu và khi truyền; quản lý khóa mã hóa theo chính sách của tổ chức.
-- Phân quyền **đọc**, **tạo**, **cập nhật**, **xóa** tách biệt khi có thể.
-- Nhật ký truy cập cho biết **ai/đơn vị nào** lấy secret và lúc nào, nhưng **không ghi chính nội dung bí mật**.
-- Version/rotation/rollback policy, cơ chế thu hồi khi credential nghi lộ.
-- Tính sẵn sàng và kế hoạch phục hồi: ứng dụng phải biết xử lý thế nào nếu kho bí mật không truy cập được.
+- Encryption at rest and in transit, with encryption keys managed under organizational policy.
+- Separate **read**, **create**, **update**, and **delete** permissions where possible.
+- Access logs recording **who/which workload** fetched a secret and when, without **logging the secret value itself**.
+- Versioning/rotation/rollback policies and revocation mechanisms when credential compromise is suspected.
+- High availability and a recovery plan: the application must know how to behave if the secret store is unreachable.
 
-**Cấm vòng lặp bí mật:** không “bảo mật password LDAP bằng Vault” rồi nhúng **Vault admin token không hết hạn** trong chính `application.yml`. Khi có thể, sử dụng danh tính workload với TTL và quyền tối thiểu.
+**Avoid secret bootstrapping loops:** never "protect an LDAP password with Vault" while embedding a **non-expiring Vault admin token** inside `application.yml`. Whenever possible, use workload identities with TTLs and least privilege.
 
-## 5. Kết nối LDAP an toàn: kho bí mật chỉ giải một nửa bài toán
+## 5. Secure LDAP Connections: A Secret Manager Solves Only Half the Problem
 
-Ví dụ LDAP simple bind dùng DN và password:
+Example LDAP simple bind using a DN and password:
 
 ```text
 DN: cn=svc-directory-reader,ou=services,dc=example,dc=org
-Password: <được cung cấp an toàn từ secret manager>
+Password: <securely supplied from secret manager>
 Endpoint: ldaps://ldap.example.org:636
 ```
 
-Luồng yêu cầu đúng:
+Proper request flow:
 
-1. Ứng dụng lấy credential từ secret manager thông qua danh tính workload đã được phép.
-2. JVM thiết lập kết nối TLS với `ldap.example.org`.
-3. Client kiểm tra trust chain, thời hạn và hostname của TLS server certificate.
-4. **Chỉ sau khi TLS thành công**, LDAP simple bind mới gửi DN/mật khẩu.
-5. Directory xác thực service account và thực hiện search/modify theo **LDAP ACL**, không theo quyền đọc secret trong Vault.
+1. The application fetches the credential from the secret manager via an authorized workload identity.
+2. The JVM establishes a TLS connection to `ldap.example.org`.
+3. The client verifies the trust chain, validity period, and hostname of the TLS server certificate.
+4. **Only after TLS succeeds**, the LDAP simple bind transmits the DN/password.
+5. The directory authenticates the service account and executes search/modify per **LDAP ACLs**, not per Vault read permissions.
 
-Với **StartTLS**, thứ tự phải là kết nối LDAP → yêu cầu StartTLS → xác minh TLS → **mới** simple bind. Nếu StartTLS không thành công, không được tiếp tục gửi password trên plaintext.
+With **StartTLS**, the order must be LDAP connect → StartTLS request → TLS verification → **only then** simple bind. If StartTLS fails, never proceed to send the password over plaintext.
 
-Không dùng `TrustManager` chấp nhận mọi certificate, không tắt hostname verification và không tự fallback sang `ldap://` chỉ để tránh lỗi môi trường. Một kho bí mật không thể bảo vệ mật khẩu sau khi ứng dụng chủ động gửi nó đến server giả mạo.
+Never use a `TrustManager` that accepts all certificates, never disable hostname verification, and never fall back to `ldap://` just to work around environment errors. A secret manager cannot protect a password once the application willingly sends it to a spoofed server.
 
-## 6. Cách 1 — Spring Boot nhận secret từ biến môi trường
+## 6. Approach 1 — Spring Boot Receiving Secrets from Environment Variables
 
-Cấu hình dễ hiểu cho service nhỏ:
+A straightforward setup for small services:
 
 ```yaml
-# application.yml: chỉ chứa thông số không bí mật và placeholder.
+# application.yml: contains only non-secret settings and placeholders.
 spring:
   ldap:
     urls: ldaps://ldap.example.org:636
@@ -149,26 +149,26 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-`LDAP_BIND_DN` và `LDAP_BIND_PASSWORD` được **bộ triển khai** cấp từ kho bí mật. Thông tin bí mật không nằm trong file đã commit, nhưng **biến môi trường không tự biến thành một kho bí mật**:
+`LDAP_BIND_DN` and `LDAP_BIND_PASSWORD` are supplied at **deployment time** from the secret manager. Secrets stay out of committed files, yet **environment variables do not automatically become a secret store**:
 
-- Giá trị env có thể xuất hiện trong diagnostics, process inspection, crash dumps hoặc trang cấu hình nếu quyền bị cấp quá rộng.
-- Một biến môi trường thường được chụp khi process bắt đầu; việc cập nhật secret trong kho **không tự động thay đổi** process đang chạy.
-- Khi deploy, tránh lệnh shell in secret, file `.env` chứa secret thật hoặc `--debug`/`set -x` trong script.
-- Không đặt placeholder **có giá trị mặc định** chứa password thật, ví dụ `${LDAP_BIND_PASSWORD:actual-password}`.
+- Environment values can appear in diagnostics, process inspection, crash dumps, or configuration pages if permissions are overly broad.
+- Environment variables are typically captured at process start; updating a secret in the manager **does not automatically update** running processes.
+- During deployment, avoid shell commands that echo secrets, `.env` files with real secrets, or `--debug`/`set -x` in scripts.
+- Never place placeholders **with default values** containing real passwords, such as `${LDAP_BIND_PASSWORD:actual-password}`.
 
-Đây vẫn là phương án hợp lệ khi nền tảng có **cơ chế inject secret an toàn** và công cụ triển khai hạn chế truy cập env. Với môi trường hỗ trợ mount secret dạng file, cách `configtree` ở mục 7 thường giúp tránh truyền bí mật qua biến môi trường, dù ứng dụng vẫn phải bảo vệ file và runtime.
+This remains a valid option when the platform has a **secure secret-injection mechanism** and deployment tooling restricts env access. In environments supporting file-mounted secrets, the `configtree` approach in Section 7 often avoids passing secrets via environment variables, though the application must still protect files and runtime state.
 
-### 6.1. Tài khoản dịch vụ không phải đăng nhập người dùng cuối
+### 6.1. Service Accounts Are Not End-User Logins
 
-`spring.ldap.username` và `spring.ldap.password` xác thực **LDAP connection context** cho hoạt động của ứng dụng. Chúng không tự chứng minh người gọi REST API hiện tại là Alice.
+`spring.ldap.username` and `spring.ldap.password` authenticate the **LDAP connection context** for application operations. They do not prove that the current REST API caller is Alice.
 
-Nếu nghiệp vụ cần xác thực password Alice, ứng dụng phải dùng một quy trình user authentication riêng trên kênh TLS như `LdapTemplate.authenticate(...)` hoặc tích hợp Spring Security LDAP. Không dùng password service account như password người dùng; không lưu password người dùng cuối vào secret store để chạy những lần login sau.
+If business logic needs to authenticate Alice's password, the application must use a dedicated user authentication flow over TLS such as `LdapTemplate.authenticate(...)` or Spring Security LDAP integration. Never use service-account passwords as user passwords, and never store end-user passwords in a secret store to replay logins later.
 
-## 7. Cách 2 — Spring Boot config tree đọc file bí mật
+## 7. Approach 2 — Spring Boot Config Tree Reading Secret Files
 
-Spring Boot hỗ trợ nhập các key–value từ **tệp trong một thư mục** qua `configtree:`. Nền tảng triển khai chịu trách nhiệm gắn các tệp bí mật vào đúng đường dẫn và giới hạn quyền đọc.
+Spring Boot supports importing key–value entries from **files in a directory** via `configtree:`. The deployment platform is responsible for mounting secret files at the target path and restricting read permissions.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -179,7 +179,7 @@ spring:
     base: dc=example,dc=org
 ```
 
-Giả sử nền tảng mount **hai tệp** dưới directory sau:
+Suppose the platform mounts **two files** under this directory:
 
 ```text
 /run/secrets/directory/
@@ -187,34 +187,34 @@ Giả sử nền tảng mount **hai tệp** dưới directory sau:
 └── spring.ldap.password
 ```
 
-Nội dung tệp `spring.ldap.username` là **DN bind**; tệp `spring.ldap.password` chứa **password bind thực tế**. Tên tệp trở thành key cấu hình, nhờ đó Spring Boot có thể dùng `spring.ldap.username` và `spring.ldap.password` khi khởi tạo LDAP context.
+The `spring.ldap.username` file contains the **bind DN**; `spring.ldap.password` contains the **actual bind password**. Filenames become configuration keys, allowing Spring Boot to use `spring.ldap.username` and `spring.ldap.password` when initializing the LDAP context.
 
-**Đây là cơ chế đọc file cấu hình, không phải một secret manager tự thân.** Bảo mật phụ thuộc vào:
+**This is a config-file reading mechanism, not a secret manager by itself.** Security depends on:
 
-- Bộ quản lý secret cung cấp file từ nguồn nào và bằng danh tính nào.
-- Quyền mount/volume; file chỉ nên đọc được bởi tiến trình hoặc identity cần dùng.
-- Không xuất bản directory chứa secret dưới static web root, không đưa nó vào build artifact.
-- File/volume được dọn theo lifecycle của workload, không bị sao chép vào backup thiếu bảo vệ.
-- Cách xử lý refresh/rotation: **thay nội dung file trên volume không có nghĩa bean `ContextSource` đã tự nhận password mới**.
+- Which source and identity the secret agent uses to provision the files.
+- Mount/volume permissions; files should be readable only by the required process or identity.
+- Never publishing the secret directory under a static web root or baking it into build artifacts.
+- Cleaning up files/volumes with the workload lifecycle and avoiding unprotected backups.
+- Handling refresh/rotation: **updating the file on the volume does not mean the `ContextSource` bean automatically picks up the new password**.
 
-Nếu đường dẫn bắt buộc không tồn tại, cấu hình import không có `optional:` có thể giúp khởi động thất bại sớm thay vì lặng lẽ dùng password cũ từ một nguồn fallback. Với production, nên có kiểm tra riêng rằng nguồn secret có mặt, hợp lệ và được cấp từ đúng môi trường.
+If a mandatory path is missing, importing without `optional:` helps fail startup early instead of silently falling back to an old password from another source. In production, verify separately that the secret source is present, valid, and supplied from the right environment.
 
-### 7.1. Chú ý quyền truy cập và precedence
+### 7.1. Watch Access Permissions and Precedence
 
-Spring Boot có nhiều nguồn cấu hình với thứ tự ưu tiên (property source precedence). Một giá trị `spring.ldap.password` ở env, command line hoặc nguồn cấu hình khác có thể ghi đè giá trị từ `configtree` theo quy tắc của phiên bản Boot.
+Spring Boot has multiple configuration sources with property source precedence. A `spring.ldap.password` set in environment variables, command-line arguments, or another property source can override the value from `configtree` according to Boot's version rules.
 
-Vì vậy, trong kiểm thử/deployment cần:
+Therefore, in testing and deployment:
 
-1. Xác định **nguồn nào thật sự cấp** `spring.ldap.password`.
-2. Không in giá trị khi debug precedence.
-3. Không giữ password hardcoded ở một profile khác rồi vô tình kích hoạt profile đó.
-4. Nếu có nhiều `ContextSource`, đảm bảo repository/`LdapTemplate` dùng đúng context bảo mật.
+1. Identify **which source actually supplies** `spring.ldap.password`.
+2. Never print secret values when debugging precedence.
+3. Never leave hardcoded passwords in another profile that might accidentally be activated.
+4. If multiple `ContextSource` beans exist, verify repositories/`LdapTemplate` use the right secured context.
 
-## 8. Cách 3 — Tích hợp một secret manager như Vault
+## 8. Approach 3 — Integrating a Secret Manager Such as Vault
 
-Các nền tảng thường dùng Vault, các dịch vụ quản lý bí mật của cloud provider hoặc cơ chế tích hợp qua CSI/sidecar/operator. Chọn công cụ theo **hạ tầng và cơ chế cấp danh tính của tổ chức**, không theo tên sản phẩm.
+Platforms often use Vault, cloud-provider secret management services, or CSI/sidecar/operator integrations. Choose tools based on **organizational infrastructure and identity providers**, not product names.
 
-Một hướng dùng **Spring Cloud Vault** là cung cấp property cho Spring Boot qua Config Data. Ví dụ minh họa cho ứng dụng chạy trên Kubernetes, sử dụng Vault KV (chi tiết phụ thuộc phiên bản Spring Boot/Spring Cloud Vault và backend được triển khai):
+One pattern with **Spring Cloud Vault** supplies properties to Spring Boot via Config Data. Illustrative example for a Kubernetes workload using Vault KV (exact details depend on Spring Boot/Spring Cloud Vault versions and deployed backends):
 
 ```yaml
 spring:
@@ -236,15 +236,15 @@ spring:
     base: dc=example,dc=org
 ```
 
-**Điều kiện để ví dụ có hiệu lực:**
+**Conditions for this example to work:**
 
-- Dự án cài dependency Spring Cloud Vault **tương thích** với phiên bản Spring Boot và kích hoạt cơ chế config import.
-- Vault server có **TLS được xác minh**, backend KV và policy tương ứng; ứng dụng không nhúng token Vault tĩnh.
-- Kubernetes authentication role ràng buộc với đúng workload/service account và namespace cho phép.
-- Secret ở context/path mà Spring Cloud Vault thực tế đọc chứa property **`spring.ldap.username`** và **`spring.ldap.password`**; cần kiểm tra quy tắc đường dẫn context, KV v1/v2 và profile theo phiên bản.
-- Kiểm soát cache/refresh. Việc cập nhật secret trong Vault **không mặc định làm mọi `LdapContextSource` đang hoạt động dùng credential mới**.
+- The project includes Spring Cloud Vault dependencies **compatible** with its Spring Boot version and enables config import.
+- The Vault server has **verified TLS**, the KV backend, and corresponding policies; the app does not embed a static Vault token.
+- The Kubernetes authentication role is bound to the exact permitted workload/ServiceAccount and namespace.
+- The secret at the context/path Spring Cloud Vault actually reads contains **`spring.ldap.username`** and **`spring.ldap.password`**; verify context path rules, KV v1/v2, and profiles per version.
+- Manage caching/refreshing. Updating a secret in Vault **does not by default switch active `LdapContextSource` beans to the new credentials**.
 
-Với **Vault KV v2**, một ví dụ policy chỉ cho đọc phiên bản dữ liệu của đúng ứng dụng có thể là:
+For **Vault KV v2**, an example read-only policy scoped to the application's data path might be:
 
 ```hcl
 path "secret/data/directory-service" {
@@ -252,19 +252,19 @@ path "secret/data/directory-service" {
 }
 ```
 
-Đây là **policy minh họa theo đường dẫn KV v2**, không phải cấu hình dùng được nguyên xi cho mọi namespace/context. Không cấp quyền `list` toàn bộ secret store hoặc `sudo`/admin cho workload đọc directory. Việc viết/xoay vòng credential và cấp phát role là trách nhiệm của một tác nhân quản trị khác.
+This is an **illustrative KV v2 path policy**, not a drop-in configuration for every namespace/context. Never grant `list` across the entire secret store or `sudo`/admin to a directory-reading workload. Writing/rotating credentials and provisioning roles belong to a separate administrative actor.
 
-### 8.1. Static secret và dynamic credential
+### 8.1. Static Secrets vs. Dynamic Credentials
 
-- **Static secret:** Vault lưu một password LDAP hiện có; rotate phải phối hợp cập nhật password trên directory và secret manager.
-- **Dynamic credential:** một số secret manager/backend có thể cấp credential ngắn hạn với TTL hoặc lease. Khả năng này **phụ thuộc engine/provider và quyền của directory**, không mặc định có chỉ vì dùng Vault.
-- Nếu dùng dynamic credential hoặc lease, ứng dụng phải biết **thời điểm hết hạn, renewal/revocation và tái tạo LDAP connection**. Một connection pool dùng credential đã hết hạn có thể hỏng khi tạo connection mới.
+- **Static secrets:** Vault stores an existing LDAP password; rotation must coordinate updates on both the directory and the secret manager.
+- **Dynamic credentials:** some secret managers/backends can issue short-lived credentials with TTLs or leases. This capability **depends on the engine/provider and directory privileges**, and is not automatically available just by using Vault.
+- If using dynamic credentials or leases, the application must handle **expiration times, renewal/revocation, and recreating LDAP connections**. A connection pool holding expired credentials will fail when opening new connections.
 
-Không tự thiết kế mã đổi password người dùng trong directory chỉ để “mô phỏng dynamic secrets”. Cơ chế cấp danh tính, quyền thay đổi password và audit cần theo chính sách bảo mật thực tế.
+Never build custom code that changes user passwords in the directory just to "simulate dynamic secrets." Identity issuance, password change rights, and auditing must follow real security policies.
 
-## 9. Mã Java dùng Spring Data LDAP: không cần tự đọc password trong service
+## 9. Java Code with Spring Data LDAP: No Need to Fetch Passwords Manually in Services
 
-Khi `spring.ldap.*` đã nhận giá trị từ secret store, Spring Boot (với các dependency LDAP và auto-configuration phù hợp) có thể cấu hình `ContextSource`/`LdapTemplate`. Service nghiệp vụ **không cần** gọi Vault cho từng truy vấn LDAP hoặc tự xử lý password:
+Once `spring.ldap.*` receives values from the secret store, Spring Boot (with appropriate LDAP dependencies and auto-configuration) configures `ContextSource`/`LdapTemplate`. Business services **do not need** to call Vault per LDAP query or handle passwords directly:
 
 ```java
 package com.example.directory;
@@ -302,30 +302,30 @@ public class DirectoryReader {
 }
 ```
 
-Ở đây:
+Here:
 
-- `ContextSource` xác thực directory qua credential do config cung cấp; `LdapTemplate` dùng connection đó.
-- Query builder tạo LDAP filter, hạn chế LDAP injection; điều này **độc lập** với bảo vệ mật khẩu.
-- Tài khoản đọc nên chỉ có quyền `search/read` cần thiết trên `ou=people`. Nếu ứng dụng ghi entry, dùng account/quyền phù hợp và kiểm tra authorization ở tầng nghiệp vụ.
-- Spring LDAP **không cần biết** secret nằm trong Vault, config tree hay biến môi trường, miễn cấu hình được cung cấp an toàn đúng lúc.
+- `ContextSource` authenticates to the directory using the configured credentials; `LdapTemplate` uses that connection.
+- The query builder constructs the LDAP filter, mitigating LDAP injection; this is **independent** of password protection.
+- The reader account should only have the `search/read` rights needed on `ou=people`. If the app writes entries, use an appropriate account/permissions and enforce business-layer authorization.
+- Spring LDAP **does not need to know** whether secrets come from Vault, a config tree, or environment variables, as long as configuration is supplied securely on time.
 
-**Không viết code như sau:**
+**Never write code like this:**
 
 ```java
-// Phản ví dụ: tuyệt đối không log password/secret đã resolve.
+// Anti-pattern: never log resolved passwords/secrets.
 // log.info("LDAP config user={} password={}", userDn, password);
 // System.out.println(environment.getProperty("spring.ldap.password"));
 ```
 
-Log chẩn đoán có thể ghi **nguồn cấu hình, thời điểm refresh, phiên bản secret không nhạy cảm và trạng thái TLS** nếu tổ chức cho phép, nhưng **không ghi giá trị bí mật**, không đưa credential vào exception message hoặc HTTP response.
+Diagnostic logs may record **config source, refresh timestamps, non-sensitive secret version metadata, and TLS status** if permitted by organizational policy, but **never log secret values** or include credentials in exception messages or HTTP responses.
 
-## 10. Chứng chỉ TLS và kho bí mật: những trường hợp khác nhau
+## 10. TLS Certificates and Secret Stores: Distinct Cases
 
-### 10.1. Client chỉ cần tin certificate của LDAP server
+### 10.1. Client Only Needs to Trust the LDAP Server Certificate
 
-Với **simple bind qua LDAPS** thông thường, Spring LDAP là **TLS client**. Nó cần một tập **trust anchors** phù hợp để kiểm tra certificate của LDAP server; nó **không cần private key của server**.
+For standard **simple bind over LDAPS**, Spring LDAP acts as a **TLS client**. It needs an appropriate set of **trust anchors** to verify the LDAP server certificate; it **does not need the server's private key**.
 
-Ví dụ một CA nội bộ ký chứng chỉ `ldap.example.org`. Đội vận hành phân phối **CA certificate công khai** qua một kênh cấu hình có kiểm soát, sau đó tạo truststore PKCS#12 (trên máy quản trị/build/test được bảo vệ):
+Suppose an internal CA signs the certificate for `ldap.example.org`. Operations distributes the **public CA certificate** via a controlled configuration channel, then builds a PKCS#12 truststore (on a secured admin/build/test host):
 
 ```bash
 keytool -importcert \
@@ -335,157 +335,157 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-File này chỉ phục vụ **tin CA phù hợp**, không phải “mở khóa” LDAP account. Cần kiểm tra certificate server có SAN đúng hostname, chuỗi chứng chỉ hợp lệ và TLS được cấu hình đúng.
+This file only serves to **trust the right CA**, not to "unlock" an LDAP account. Verify that the server certificate has a matching hostname SAN, a valid certificate chain, and properly configured TLS.
 
-**Bảo vệ tính toàn vẹn truststore:** một attacker thay CA hợp lệ bằng CA của họ có thể khiến client tin LDAP giả mạo. Vì vậy dù truststore chỉ có public CA, đường cung cấp/mount file vẫn cần kiểm soát ghi và nguồn gốc. Không import tùy tiện certificate nhận được từ một kết nối TLS lỗi chỉ để hết lỗi.
+**Protect truststore integrity:** an attacker replacing a valid CA with their own CA could trick the client into trusting a spoofed LDAP server. Thus, even though a truststore holds only public CAs, the delivery/mount path requires write controls and provenance checks. Never blindly import certificates received from a failing TLS handshake just to silence errors.
 
-### 10.2. Nếu ứng dụng có client certificate/mTLS
+### 10.2. If the Application Uses Client Certificates / mTLS
 
-Một số hệ thống yêu cầu client cung cấp **client certificate và private key** để TLS server xác thực thêm danh tính của ứng dụng. Đây là trường hợp **khác** với simple bind thông thường:
+Some systems require the client to present a **client certificate and private key** so the TLS server can authenticate the application's identity as well. This differs from ordinary simple bind:
 
-- **Client private key** phải giữ bí mật, chỉ có ứng dụng/hạ tầng được phép sử dụng.
-- **Certificate chain** đi cùng public certificate có thể phân phối công khai, nhưng phải đúng với private key và trust policy.
-- Có thể lưu key pair trong secret store, sử dụng CSI/sidecar hoặc dịch vụ khóa phù hợp; khi có thể, ưu tiên cơ chế khóa không xuất được (*non-exportable keys*) theo năng lực nền tảng.
-- Quyền đọc file keystore, password bảo vệ keystore và vòng đời nạp SSL context phải được kiểm soát.
-- Nếu kết hợp mTLS và LDAP simple bind, **vẫn phải hiểu** app cần credential nào cho LDAP Bind: client certificate không tự thay thế password trong mọi directory; một số server có thể dùng SASL EXTERNAL theo chính sách riêng.
+- The **client private key** must be kept secret, accessible only to authorized apps/infrastructure.
+- The **certificate chain** accompanying the public certificate can be distributed publicly, but must match the private key and trust policy.
+- The key pair can be stored in a secret store using CSI/sidecar or an appropriate key service; prefer **non-exportable keys** where supported by the platform.
+- Keystore file permissions, keystore passwords, and SSL context reload lifecycles must be controlled.
+- When combining mTLS with LDAP simple bind, **still understand** which credentials the app needs for LDAP Bind: a client certificate does not automatically replace a password on every directory; some servers use `SASL EXTERNAL` per policy.
 
-**Không copy private key của LDAP server** sang ứng dụng client. Server certificate/key thuộc trách nhiệm của phía directory; client thường chỉ cần CA/truststore để kiểm tra máy chủ.
+**Never copy the LDAP server's private key** to client applications. Server certificates/keys belong to the directory side; clients typically only need the CA/truststore to verify the server.
 
-### 10.3. Truststore password có bảo vệ certificate không?
+### 10.3. Does a Truststore Password Protect Certificates?
 
-Nếu truststore chỉ chứa CA public certificate, password bảo vệ store không làm nội dung CA trở thành một “bí mật như private key”. Nó có thể tham gia cơ chế kiểm tra tính toàn vẹn định dạng store, nên vẫn phải quản lý theo policy, nhưng **quyền sửa file và nguồn gốc CA** mới là các điểm quan trọng để chống cài trust anchor giả.
+If a truststore holds only public CA certificates, its password does not turn those CA contents into a "private-key-like secret." It can participate in store format integrity checks, so manage it per policy, but **file write permissions and CA provenance** are what prevent installing rogue trust anchors.
 
-Không đặt password keystore/truststore thật trong:
+Never place real keystore/truststore passwords in:
 
 ```text
 application.yml
 Dockerfile
-GitHub Actions log
-JVM command line được công bố
-README chứa credential thật
+GitHub Actions logs
+Publicly visible JVM command lines
+READMEs containing real credentials
 ```
 
-Đặc biệt, giá trị ở tham số JVM như `-Djavax.net.ssl.trustStorePassword=...` có thể bị quan sát qua danh sách process hoặc công cụ chẩn đoán tùy hệ điều hành/quyền. Cần chọn cách cấp secret được kiểm soát theo môi trường, hoặc khởi tạo SSL context theo cơ chế an toàn của framework/platform.
+In particular, JVM arguments such as `-Djavax.net.ssl.trustStorePassword=...` can be observed via process lists or diagnostic tools depending on OS and permissions. Use environment-controlled secret injection, or initialize the SSL context using secure framework/platform mechanisms.
 
-### 10.4. Xác minh TLS không thể bị bỏ qua vì đã dùng Vault
+### 10.4. TLS Verification Must Not Be Skipped Just Because Vault Is Used
 
-| Trường hợp | Kết quả nên có |
+| Case | Expected outcome |
 | --- | --- |
-| Certificate do CA đáng tin ký và SAN khớp hostname | TLS handshake thành công nếu các yêu cầu khác đều đạt. |
-| CA không được truststore tin | **Từ chối kết nối**, không gửi password. |
-| Certificate sai hostname hoặc hết hạn | Từ chối kết nối; sửa server certificate/endpoint. |
-| StartTLS server không hỗ trợ hoặc handshake lỗi | Không gửi password trên kết nối LDAP plaintext. |
-| Secret store trả đúng password nhưng LDAP ACL từ chối đọc entry | Giữ nguyên ACL; không tự tăng quyền account. |
-| Kho bí mật bị truy cập trái phép | Xử lý như sự cố: thu hồi/rotate credential, xem audit và giảm blast radius. |
+| Certificate signed by trusted CA with matching SAN hostname | TLS handshake succeeds if all other requirements pass. |
+| CA not trusted by truststore | **Reject connection**, never send password. |
+| Certificate has wrong hostname or is expired | Reject connection; fix server certificate/endpoint. |
+| StartTLS unsupported by server or handshake fails | Never send password over plaintext LDAP connection. |
+| Secret store returns valid password but LDAP ACL denies entry read | Keep ACL intact; never elevate account permissions. |
+| Secret manager accessed without authorization | Treat as incident: revoke/rotate credentials, inspect audits, contain blast radius. |
 
-## 11. Xoay vòng mật khẩu LDAP service account
+## 11. Rotating LDAP Service Account Passwords
 
-**Rotation** là thay credential cũ bằng credential mới và thu hồi credential cũ mà không làm mất kết nối hoặc bỏ trống thời gian bảo vệ. Cần lập kế hoạch cụ thể vì **directory và secret manager là hai hệ thống khác nhau**.
+**Rotation** means replacing an old credential with a new one and revoking the old credential without dropping service or leaving protection gaps. Careful planning is essential because **the directory and secret manager are two separate systems**.
 
-### 11.1. Quy trình đề xuất cho static password
+### 11.1. Recommended Process for Static Passwords
 
-1. **Kiểm kê** tất cả workload đang dùng account, nơi lưu secret, các bean `ContextSource` và connection pool có liên quan.
-2. **Đánh giá khả năng chuyển tiếp**: directory có hỗ trợ hai credential/account song song không? Nếu không, cần thiết kế maintenance window hoặc chuyển đổi có phối hợp, tránh giả định mật khẩu cũ/mới cùng hợp lệ.
-3. **Chuẩn bị credential mới** qua cơ chế quản trị được kiểm soát; không phát tán plaintext qua email/chat/log.
-4. **Cập nhật secret manager** đúng path/version và gắn quyền đọc đúng workload. Thứ tự cập nhật directory/secret store phải phù hợp khả năng song song của account.
-5. **Làm mới ứng dụng**: restart/rolling deployment hoặc một cơ chế refresh được kiểm chứng để `LdapContextSource` và mọi connection mới nhận credential mới; không cho rằng cập nhật file/env/Vault làm bean tự đổi password.
-6. **Kiểm tra bind/search/modify** trên kênh TLS với credential mới; theo dõi tỷ lệ lỗi `invalidCredentials`, timeout và thành công.
-7. **Thu hồi credential/account cũ** sau khi mọi instance đã chuyển đổi thành công; đảm bảo rollback không phụ thuộc password đã bị thu hồi.
-8. **Ghi audit** ngày đổi, người/phần mềm chịu trách nhiệm và sự kiện thành công, không lưu bản rõ password.
+1. **Inventory** all workloads using the account, secret locations, `ContextSource` beans, and related connection pools.
+2. **Assess transition support:** does the directory support two concurrent credentials/accounts? If not, plan a maintenance window or coordinated cutover instead of assuming old and new passwords both work simultaneously.
+3. **Prepare the new credential** through controlled admin tooling; never send plaintext over email/chat/logs.
+4. **Update the secret manager** at the right path/version with workload read permissions. Order directory vs. secret-store updates according to whether dual credentials are supported.
+5. **Refresh the application:** rolling restart/deployment or a verified refresh mechanism so `LdapContextSource` and all new connections pick up the new credential; never assume editing a file/env/Vault automatically updates running beans.
+6. **Verify bind/search/modify** over TLS with the new credential; monitor `invalidCredentials` error rates, timeouts, and success counts.
+7. **Revoke the old credential/account** once all instances have switched cleanly; ensure rollbacks do not depend on a revoked password.
+8. **Record audit logs** noting the rotation date, responsible actor/automation, and success status—never plaintext passwords.
 
-Trong trường hợp không có khả năng giữ hai credential cùng lúc, có thể phải chấp nhận một khoảng gián đoạn ngắn được lập kế hoạch. **Không** được khẳng định “zero downtime” chỉ vì secret manager hỗ trợ version.
+When dual credentials are not supported, a brief planned interruption may be unavoidable. **Never** claim "zero downtime" solely because the secret manager supports versioning.
 
-### 11.2. Kết nối đang mở và connection pool
+### 11.2. Open Connections and Connection Pools
 
-LDAP Bind xác thực **trên connection**. Khi password đã đổi:
+LDAP Bind authenticates **per connection**. Once a password changes:
 
-- Một connection đã bind trước đó có thể vẫn hoạt động một thời gian theo chính sách server.
-- Connection mới dùng **password cũ** có thể thất bại, tạo lỗi không đều giữa các request.
-- Một pool có thể giữ lại context/connection cũ; cấu hình refresh secret có thể không tự đóng chúng.
-- Nếu ứng dụng có nhiều replica, các replica chưa cập nhật secret sẽ gây lỗi gián đoạn.
+- A previously bound connection may continue working briefly depending on server policy.
+- New connections using the **old password** will fail, causing intermittent errors across requests.
+- A pool may keep stale contexts/connections; secret-refresh configs might not close them automatically.
+- Across multiple replicas, instances that have not yet refreshed the secret will cause sporadic failures.
 
-Do đó, sau rotation cần có chiến lược **refresh/đóng pool hoặc rolling restart** để bảo đảm tất cả các connection mới dùng cấu hình nhất quán. Không tạo một vòng lặp retry đăng nhập vô hạn vì có thể gây khóa tài khoản.
+Therefore, after rotation, use a **pool refresh/drain or rolling restart** strategy so all new connections use consistent credentials. Never create an infinite login-retry loop, which can trigger account lockouts.
 
-### 11.3. Dynamic credential/lease
+### 11.3. Dynamic Credentials / Leases
 
-Với dynamic credential do platform hỗ trợ, cần xử lý:
+For platform-supported dynamic credentials, handle the full lifecycle:
 
 ```text
-Issue credential → bind → renew hoặc rotate trước khi hết hạn
+Issue credential → bind → renew or rotate before expiration
       ↓                     ↓
-  giám sát lease      tái tạo/đổi connection
+  monitor lease      recreate/swap connections
       ↓                     ↓
-Revocation khi workload kết thúc hoặc bị thu hồi quyền
+Revocation when workload terminates or access is revoked
 ```
 
-TTL của secret không tự bằng TTL của LDAP session, và một credential hết hạn không nhất thiết lập tức phá mọi connection đã xác thực. Hãy kiểm thử hành vi thực của directory/secret engine và đặt chỉ báo khi credential sắp hết hạn.
+A secret's TTL does not automatically equal an LDAP session's lifetime, and an expired credential may not instantly kill already-authenticated connections. Test actual behavior of your directory/secret engine and set alerts before credentials expire.
 
-## 12. Xoay vòng chứng chỉ và CA trust
+## 12. Certificate and CA Trust Rotation
 
-Đây là luồng **khác** với xoay vòng mật khẩu LDAP. Khi server TLS certificate sắp hết hạn:
+This is a **different** workflow from LDAP password rotation. When a server TLS certificate approaches expiration:
 
-1. Kiểm kê các endpoint `ldaps://...`, SAN, issuer, expiry và client truststore hiện tại.
-2. Nếu **chỉ renew certificate** bằng cùng CA đáng tin, client có thể không cần thay trust anchor; vẫn phải xác minh hostname và chain.
-3. Nếu **đổi CA**, thường cần phân phối **CA mới** tới client trong giai đoạn chuyển tiếp **trước** khi server chuyển chứng chỉ mới; chỉ giữ CA cũ trong phạm vi cần thiết và gỡ khi hoàn tất.
-4. Nếu dùng mTLS, xử lý vòng đời **client certificate/private key** riêng, với quyền truy cập và thời điểm reload đúng.
-5. Kiểm thử **TLS handshake từ chính JVM chạy ứng dụng**, không chỉ một lệnh CLI có truststore khác.
-6. Triển khai refresh hoặc restart nếu SSL context/keystore không tự tải lại. Kiểm tra connection pool đang mở và dự phòng server.
-7. Thu hồi trust anchor cũ và theo dõi tác động, tránh để CA hết hiệu lực vẫn được tin quá lâu.
+1. Inventory `ldaps://...` endpoints, SANs, issuers, expiration dates, and current client truststores.
+2. If **only renewing the certificate** under the same trusted CA, clients may not need new trust anchors; still verify hostnames and chains.
+3. If **changing CAs**, distribute the **new CA** to clients during a transition phase **before** the server switches certificates; keep the old CA only as long as needed and remove it once cutover finishes.
+4. If using mTLS, manage the **client certificate/private key** lifecycle separately with proper access permissions and reload timing.
+5. Test the **TLS handshake from the application's actual JVM**, not only a CLI tool with a different truststore.
+6. Trigger refreshes or restarts if SSL contexts/keystores do not reload automatically. Check open connection pools and failover servers.
+7. Revoke old trust anchors and monitor impact so expired CAs do not stay trusted indefinitely.
 
-### 12.1. Trường hợp sai phổ biến
+### 12.1. Common Failure Modes
 
-- Một máy chủ có certificate mới nhưng client **chưa nhận CA mới** → Java báo `PKIX path building failed`.
-- App kết nối bằng IP nhưng certificate chỉ có DNS SAN `ldap.example.org` → hostname verification từ chối.
-- Thêm một “trust-all” SSL context để vượt lỗi → tạo nguy cơ giả mạo endpoint và lộ LDAP password.
-- File truststore đã được cập nhật nhưng SSL context trong JVM chưa reload → một số connection mới vẫn dùng trust cũ.
-- Kho bí mật lưu private key và policy cấp quyền đọc cho tất cả ứng dụng trong namespace → mở rộng đáng kể hậu quả khi một workload bị xâm nhập.
+- A server presents a new certificate while clients **lack the new CA** → Java throws `PKIX path building failed`.
+- The app connects by IP while the certificate only lists DNS SAN `ldap.example.org` → hostname verification rejects it.
+- Adding a "trust-all" SSL context to bypass errors → opens endpoint spoofing and LDAP password exposure risks.
+- The truststore file was updated on disk but the JVM SSL context never reloaded → new connections still use old trust anchors.
+- Secret store holds private keys and policy grants read access to all apps in a namespace → vastly increases impact if one workload is breached.
 
-## 13. Triển khai trên Kubernetes và container
+## 13. Deploying on Kubernetes and Containers
 
-Nhiều ứng dụng Java chạy trong container. Cần phân biệt cơ chế **lưu trữ** của Kubernetes với một secret manager có kiểm toán và chính sách vòng đời:
+Many Java apps run in containers. Distinguish Kubernetes' native **storage** object from an audited secret manager with lifecycle policies:
 
-| Phương án | Cách đưa secret vào app | Lưu ý |
+| Approach | How secrets reach the app | Notes |
 | --- | --- | --- |
-| Kubernetes Secret dùng `env` | Pod environment variables. | Không tự reload khi Secret thay đổi; hạn chế quyền đọc Pod spec/process diagnostics. |
-| Kubernetes Secret volume | File mount trong Pod. | Quyền file/volume và lifecycle mount; app/bean chưa chắc tự reload. |
-| CSI driver/external secret operator | Đồng bộ/mount từ secret manager bên ngoài. | Phụ thuộc operator, cấu hình đồng bộ và quyền workload; xác minh refresh thật. |
-| Vault/Spring Cloud Vault | Config Data từ Vault hoặc SDK. | Cần workload authentication, policy path, TLS, lease/rotation và cấu hình refresh. |
+| Kubernetes Secret via `env` | Pod environment variables. | Does not auto-reload when Secret changes; restrict access to Pod specs/process diagnostics. |
+| Kubernetes Secret volume | Mounted file in Pod. | Watch file/volume permissions and mount lifecycle; app/beans may not auto-reload. |
+| CSI driver / external secrets operator | Synced/mounted from an external secret manager. | Depends on operator, sync config, and workload identity; verify real refreshes. |
+| Vault / Spring Cloud Vault | Config Data from Vault or SDK. | Requires workload authentication, policy paths, TLS, lease/rotation, and refresh setup. |
 
-**Kubernetes Secret không an toàn chỉ vì có trường `data` mã hóa base64**: base64 là biểu diễn dữ liệu, không phải mã hóa bí mật. Phải cấu hình RBAC, encryption at rest của datastore, quyền namespace, audit và hạn chế quyền tạo Pod có thể mount secret.
+**A Kubernetes Secret is not encrypted merely because `data` is base64-encoded**: base64 is data encoding, not encryption. Configure RBAC, datastore encryption at rest, namespace boundaries, auditing, and restrict who can create Pods that mount secrets.
 
-Đối với container image:
+For container images:
 
-- Không dùng `COPY application-prod.yml` chứa password thật vào image.
-- Không dùng `ARG LDAP_PASSWORD` hoặc đặt credential vào Dockerfile/build history.
-- Không lưu truststore có private key hoặc secret test/production trong image dùng chung.
-- Không in toàn bộ `env` ở startup và không mở actuator/config endpoint cho caller không được phép.
-- Mount file secret dưới đường dẫn chỉ cần thiết cho ứng dụng; hạn chế quyền đọc và dọn khi Pod kết thúc.
+- Never `COPY application-prod.yml` containing real passwords into an image.
+- Never use `ARG LDAP_PASSWORD` or put credentials in Dockerfiles or build history.
+- Never bake truststores containing private keys or test/production secrets into shared images.
+- Never print the full `env` on startup or expose actuator/config endpoints to unauthorized callers.
+- Mount secret files only at paths needed by the app; restrict read permissions and clean up when Pods exit.
 
-### 13.1. Khi secret không có hoặc không hợp lệ
+### 13.1. When Secrets Are Missing or Invalid
 
-Với một ứng dụng bắt buộc truy cập directory để thực hiện nghiệp vụ, nên **khởi động thất bại có kiểm soát** nếu thiếu credential, truststore hoặc endpoint không đạt yêu cầu. Đừng dùng một password hardcoded “dự phòng” để ứng dụng vẫn start.
+For an application that requires directory access to function, **fail startup in a controlled way** if credentials, truststores, or endpoints are missing or invalid. Never keep a hardcoded "fallback" password just to let the app start.
 
-Ở API có cơ chế graceful degradation, có thể từ chối các chức năng LDAP phụ thuộc credential và trả lỗi dịch vụ phù hợp. Tuyệt đối không hạ cấp sang anonymous bind hoặc kênh plaintext nếu việc đó làm vượt qua cơ chế bảo vệ đã yêu cầu.
+In APIs supporting graceful degradation, disable LDAP-dependent features and return appropriate service errors. Never downgrade to anonymous bind or plaintext transport if that bypasses required security protections.
 
-## 14. Quan sát và xử lý lỗi mà không lộ secret
+## 14. Observability and Error Handling Without Leaking Secrets
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| `invalidCredentials (49)` sau rotation | Instance mới/cũ dùng password khác nhau, account bị khóa hoặc secret chưa đồng bộ. | Kiểm tra version/rollout và trạng thái bind; không in password, không retry vô hạn. |
-| `SSLHandshakeException`/`PKIX path building failed` | Truststore thiếu CA, certificate hết hạn hoặc chuỗi chứng chỉ sai. | Kiểm tra certificate chain/JVM truststore, không dùng trust-all. |
-| Hostname mismatch | URL dùng tên/IP không khớp SAN. | Sửa endpoint hoặc certificate, giữ hostname verification. |
-| `AccessDenied` khi lấy secret | Workload identity/policy sai path/namespace. | Chỉnh quyền đúng path; không cấp quyền admin cho nhanh. |
-| `Secret not found` | Sai mount, backend/path hoặc thiếu provision. | Fail fast, kiểm tra deployment và đúng môi trường. |
-| TLS thành công nhưng `insufficientAccessRights (50)` | LDAP account thiếu quyền ở DN/attribute. | Phân biệt quyền LDAP với quyền đọc secret. |
-| Một số request thành công, số khác lỗi | Connection pool hoặc replica chưa refresh credential/truststore. | Kiểm tra rollout, drain/refresh pool, metadata phiên bản không nhạy cảm. |
-| Vault trả lỗi mạng/timeout | Kho bí mật không sẵn sàng. | Áp dụng retry có giới hạn/backoff, cảnh báo và chính sách startup phù hợp. |
-| Secret xuất hiện trong log | In property value, exception hoặc dump cấu hình. | Chặn log, thu hồi/rotate secret bị lộ và điều tra phạm vi truy cập. |
+| `invalidCredentials (49)` after rotation | Old/new instances using different passwords, locked account, or unsynced secret. | Check rollout/version and bind state; never print passwords, avoid infinite retries. |
+| `SSLHandshakeException` / `PKIX path building failed` | Truststore missing CA, expired certificate, or broken chain. | Inspect certificate chain/JVM truststore; never use trust-all. |
+| Hostname mismatch | URL uses name/IP not matching SAN. | Fix endpoint or certificate; keep hostname verification enabled. |
+| `AccessDenied` fetching secret | Workload identity/policy points to wrong path/namespace. | Fix path permissions; never grant admin as a shortcut. |
+| `Secret not found` | Wrong mount, backend/path, or missing provisioning. | Fail fast; verify deployment and target environment. |
+| TLS succeeds but `insufficientAccessRights (50)` | LDAP account lacks DN/attribute permissions. | Distinguish LDAP ACLs from secret-read permissions. |
+| Some requests succeed, others fail | Connection pool or replica hasn't refreshed credential/truststore. | Check rollout, drain/refresh pool, inspect non-sensitive version metadata. |
+| Vault returns network/timeout errors | Secret store unavailable. | Apply bounded retries/backoff, alerting, and appropriate startup policy. |
+| Secret appears in logs | Printed property values, exceptions, or config dumps. | Block logging, revoke/rotate the leaked secret, and investigate access scope. |
 
-Khi phát hiện secret có thể đã lộ, **không chỉ xóa log hoặc commit** rồi coi như xong. Cần **thu hồi/đổi secret**, kiểm tra audit, xác định nơi bản sao tồn tại và giảm quyền của tài khoản nếu cần. Git history và artifact cũ có thể vẫn chứa dữ liệu.
+When a potential secret leak is discovered, **do not merely delete the log or commit** and consider it resolved. **Revoke/rotate the secret**, inspect audits, locate where copies exist, and reduce account privileges if needed. Git history and old artifacts may still retain the data.
 
-### 14.1. Log nên chứa gì?
+### 14.1. What Should Logs Contain?
 
-Có thể ghi các thông tin **không nhạy cảm và đã được phê duyệt**, ví dụ:
+Log **non-sensitive, approved operational information**, such as:
 
 ```text
 LDAP connection established to configured endpoint
@@ -495,30 +495,30 @@ TLS peer verification: success
 LDAP bind failed (sanitized code/category; no password)
 ```
 
-Không in raw secret URI có embedded token, tên user nhạy cảm không cần thiết, cấu hình đầy đủ của `ContextSource` hoặc nội dung exception bao gồm credential.
+Never log raw secret URIs with embedded tokens, unnecessary sensitive usernames, complete `ContextSource` configs, or exception details containing credentials.
 
-## 15. Kiểm thử tích hợp kho bí mật và LDAP
+## 15. Integration Testing Secret Stores and LDAP
 
-Unit test không thể chứng minh secret store cấp đúng quyền, TLS kiểm tra certificate hay directory chấp nhận mật khẩu. Nên có một lớp **integration test với kho bí mật và directory dành riêng cho test**, ví dụ container LDAP dùng certificate do CA test ký và service account test có quyền đọc fixture `ou=people`.
+Unit tests cannot prove the secret store enforces policies, TLS verifies certificates, or the directory accepts the password. Include an **integration test layer with a dedicated test secret store and directory**, such as an LDAP container using a certificate signed by a test CA and a test service account permitted to read the `ou=people` fixture.
 
-### 15.1. Bảng kiểm thử tối thiểu
+### 15.1. Minimum Test Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Secret hợp lệ, endpoint TLS hợp lệ | Ứng dụng khởi động và truy vấn fixture đúng bằng `LdapTemplate`/repository. |
-| Thiếu secret bind password | Startup hoặc nghiệp vụ phụ thuộc LDAP **thất bại rõ ràng**, không fallback password cứng. |
-| Secret store từ chối quyền đọc | Workload báo lỗi quyền kho bí mật, không dùng account admin khác. |
-| Password LDAP sai | Directory từ chối bind, không lộ password trong log/HTTP response. |
-| Certificate LDAP do CA không tin ký | JVM từ chối TLS handshake; **không** gửi password qua LDAP plaintext. |
-| Certificate sai hostname/hết hạn | TLS thất bại dù secret password đúng. |
-| Xoay vòng password | Sau rollout/refresh, connection mới dùng credential mới; không bị khóa bởi retry. |
-| Đổi CA hoặc client private key | Quy trình transition/reload hoạt động đúng theo policy, không trust-all. |
-| Secret bị vô tình in log | Test/log scanning phát hiện mẫu test sentinel; xử lý fail build theo chính sách. |
-| LDAP ACL hạn chế | Tài khoản reader không được sửa/xóa những entry ngoài quyền. |
+| Valid secret, valid TLS endpoint | App starts and queries fixtures properly via `LdapTemplate`/repository. |
+| Missing bind password secret | Startup or LDAP-dependent workflow **fails clearly**, no hardcoded password fallback. |
+| Secret store denies read access | Workload reports a secret-store permission error without switching to an admin account. |
+| Wrong LDAP password | Directory rejects bind; password is not leaked in logs or HTTP responses. |
+| LDAP certificate signed by untrusted CA | JVM rejects TLS handshake; **no** password sent over plaintext LDAP. |
+| Certificate wrong hostname / expired | TLS fails even when the password secret is valid. |
+| Password rotation | After rollout/refresh, new connections use the new credential; account is not locked by retries. |
+| CA or client private key rotation | Transition/reload workflow follows policy without trust-all. |
+| Secret accidentally logged | Tests/log scanners catch sentinel test patterns; build fails per policy. |
+| Restricted LDAP ACLs | Reader account cannot modify/delete entries outside its permissions. |
 
-### 15.2. Ví dụ JUnit 5 cho đường đọc LDAP
+### 15.2. JUnit 5 Example for the LDAP Read Path
 
-Giả sử **profile `integration-test`** được cấp thông tin test qua config tree hoặc secret store, `spring.ldap.urls` trỏ tới **LDAPS test** đã xác minh và directory có entry `uid=fixture-alice`:
+Suppose the **`integration-test` profile** receives test credentials from a config tree or test secret store, `spring.ldap.urls` points to a verified **test LDAPS** endpoint, and the directory contains `uid=fixture-alice`:
 
 ```java
 package com.example.directory;
@@ -544,82 +544,82 @@ class DirectorySecretsIT {
 }
 ```
 
-**Giới hạn của test trên:** nó chứng minh đường đi từ cấu hình đã cấp secret tới bind/search thành công **trong môi trường test đã chuẩn bị**, nhưng **không đủ tự thân** để chứng minh CA/hostname verification đang bật. Cần có **test âm tính** riêng với certificate không được tin hoặc sai hostname. Đồng thời, test không ghi password vào source hoặc assert password bằng cách in nó ra log.
+**Limits of the test above:** it proves the path from secret-injected configuration to a successful bind/search **in the prepared test environment**, yet **by itself does not prove** CA/hostname verification is active. Add separate **negative tests** with an untrusted certificate or mismatched hostname. Also, tests must never embed real passwords in source or assert passwords by printing them to logs.
 
-### 15.3. Kiểm thử rotation không dựa vào bí mật thật
+### 15.3. Testing Rotation Without Real Secrets
 
-Kịch bản có thể thực hiện bằng credential test riêng:
+Run this scenario using dedicated test credentials:
 
-1. Khởi tạo directory test có password phiên bản A; cấp A qua secret store test.
-2. Xác nhận ứng dụng bind/search thành công qua LDAPS.
-3. Thay password ở directory test sang B và cập nhật secret B theo quy trình triển khai dự kiến.
-4. Restart/refresh ứng dụng và connection pool đúng cơ chế được thiết kế.
-5. Xác nhận kết nối **mới** thành công với B; xác minh đường sử dụng A đã không còn là đường vận hành.
-6. Kiểm tra log không chứa A/B, lỗi được phân loại đúng và không có fallback plaintext.
+1. Initialize the test directory with password version A; supply A via the test secret store.
+2. Confirm the app binds/searches successfully over LDAPS.
+3. Change the password in the test directory to B and update secret B following the planned deployment workflow.
+4. Restart/refresh the app and connection pool using the designed mechanism.
+5. Verify **new** connections succeed with B; verify the path using A is no longer active.
+6. Verify logs contain neither A nor B, errors are classified properly, and no plaintext fallback occurs.
 
-Nếu hệ thống có nhiều instance, chạy thêm kịch bản rollout không đồng thời để phát hiện lỗi giai đoạn chuyển tiếp. Không thử rotation bằng credential production hoặc tài khoản quản trị directory thật.
+For multi-instance deployments, also test staggered rollouts to catch transition-window errors. Never test rotation using production credentials or real directory administrator accounts.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1.** Mật khẩu bind LDAP được lấy từ Vault, nhưng ứng dụng dùng `ldap://server:389` và gọi simple bind trước StartTLS. Có an toàn chưa?
+**Exercise 1.** An LDAP bind password is fetched from Vault, yet the app uses `ldap://server:389` and runs simple bind before StartTLS. Is this safe?
 
-**Đáp án:** Chưa. Kho bí mật bảo vệ quá trình lưu/cấp password, không mã hóa LDAP connection. Phải dùng LDAPS hoặc hoàn thành StartTLS **trước bind**, đồng thời xác minh chứng chỉ và hostname.
+**Answer:** No. A secret manager protects password storage and delivery, not LDAP connection encryption. You must use LDAPS or complete StartTLS **before binding**, while verifying certificates and hostnames.
 
-**Bài 2.** Một ứng dụng chỉ thực hiện simple bind qua LDAPS để đọc người dùng. Nó có cần được cấp **private key TLS của LDAP server** không?
+**Exercise 2.** An application only performs simple bind over LDAPS to read users. Does it need to receive the **LDAP server's TLS private key**?
 
-**Đáp án:** Không. LDAP client thường chỉ cần CA/truststore và xác minh certificate server. Private key server thuộc phía directory; chỉ khi triển khai **client certificate/mTLS** mới cần quản lý private key **riêng của client**.
+**Answer:** No. An LDAP client normally only needs the CA/truststore and server certificate verification. The server's private key belongs to the directory side; only when deploying **client certificates/mTLS** must the client manage **its own** private key.
 
-**Bài 3.** Mật khẩu được mount trong file `/run/secrets/directory/spring.ldap.password`. Vì sao cập nhật file chưa chắc làm ứng dụng dùng password mới?
+**Exercise 3.** A password is mounted at `/run/secrets/directory/spring.ldap.password`. Why might updating the file not make the app use the new password?
 
-**Đáp án:** Spring Boot thường bind cấu hình và khởi tạo `ContextSource` theo vòng đời ứng dụng. Thay file không mặc nhiên refresh bean hoặc các connection đang pooled; cần cơ chế refresh/restart và kiểm thử.
+**Answer:** Spring Boot typically binds configuration and initializes `ContextSource` according to the application lifecycle. Updating the file does not automatically refresh beans or pooled connections; a verified refresh/restart mechanism and testing are required.
 
-**Bài 4.** Kubernetes Secret được khai báo `data: ...` với nội dung base64. Có thể coi đó là mã hóa bí mật và bỏ RBAC không?
+**Exercise 4.** A Kubernetes Secret declares `data: ...` with base64 content. Can you treat that as secret encryption and skip RBAC?
 
-**Đáp án:** Không. Base64 là encoding, không phải encryption. Cần RBAC, encryption at rest, quyền truy cập Pod/volume và audit phù hợp.
+**Answer:** No. Base64 is encoding, not encryption. Proper RBAC, encryption at rest, Pod/volume access controls, and auditing are still required.
 
-**Bài 5.** Service reader chỉ cần đọc `ou=people`. Có nên cho role Vault đọc tất cả secret và tài khoản LDAP quyền admin để giảm công cấu hình?
+**Exercise 5.** A reader service only needs to read `ou=people`. Should its Vault role read all secrets and its LDAP account hold admin rights to reduce setup effort?
 
-**Đáp án:** Không. Tách quyền đọc secret theo path và quyền LDAP theo OU/attribute cần thiết. Việc cấp quyền quá rộng tăng hậu quả khi một service bị xâm nhập.
+**Answer:** No. Scope secret read access by path and LDAP rights by required OU/attributes. Overly broad privileges amplify damage if a service is compromised.
 
-**Bài 6.** Certificate LDAP sắp hết hạn. Khi renew certificate với cùng CA đáng tin, có cần rotate mật khẩu bind LDAP không?
+**Exercise 6.** The LDAP certificate is about to expire. When renewing the certificate under the same trusted CA, do you also have to rotate the LDAP bind password?
 
-**Đáp án:** Hai vòng đời độc lập. Renew server certificate không mặc định buộc thay password bind. Phải kiểm tra certificate chain/SAN/expiry và reload TLS context khi cần; rotation password có quy trình riêng.
+**Answer:** The two lifecycles are independent. Renewing the server certificate does not by itself require changing the bind password. Verify the certificate chain/SAN/expiry and reload the TLS context if needed; password rotation has its own schedule and process.
 
-**Bài 7.** Khi Vault tạm thời không truy cập được, code lấy password mặc định từ `application.yml` có hardcoded credential. Tác hại?
+**Exercise 7.** When Vault is temporarily unreachable, the code falls back to a hardcoded password in `application.yml`. What is the harm?
 
-**Đáp án:** Đây là đường fallback dễ gây rò rỉ/điều khiển truy cập sai và làm mất giá trị secret manager. Nên fail fast hoặc degrade có kiểm soát, không dùng password cứng.
+**Answer:** That creates a fallback path prone to leaks/misauthorized access and defeats the purpose of a secret manager. Fail fast or degrade cleanly instead of keeping hardcoded passwords.
 
-**Bài 8.** Secret manager cấp password mới nhưng một số request LDAP vẫn nhận `invalidCredentials`. Bạn sẽ kiểm tra những gì?
+**Exercise 8.** The secret manager issued a new password, yet some LDAP requests still receive `invalidCredentials`. What should you check?
 
-**Đáp án:** Xem đồng bộ giữa directory và secret store, replica/app instance chưa refresh, `ContextSource`/pool còn dùng mật khẩu cũ, thời điểm thu hồi password cũ và số lần retry. Không in password ra log để debug.
+**Answer:** Check synchronization between the directory and secret store, unrefreshed replicas/instances, `ContextSource`/pools still holding the old password, when the old password was revoked, and retry counts. Never print passwords to logs while debugging.
 
-## 17. Checklist trước khi đưa vào production
+## 17. Pre-Production Checklist
 
-- [ ] Không có LDAP bind password, Vault token, private key hoặc keystore password thật trong repository, image hay log.
-- [ ] Ứng dụng dùng **workload identity** có quyền đọc đúng secret và có audit; không dùng token admin lâu hạn.
-- [ ] Các môi trường dev/test/prod có đường secret, tài khoản và quyền **tách biệt**.
-- [ ] LDAP simple bind chỉ thực hiện qua **LDAPS hoặc StartTLS đã xác minh**, không có fallback plaintext.
-- [ ] Truststore/CA đã được cấp qua nguồn đáng tin, hostname verification còn bật; không dùng trust-all.
-- [ ] Client private key chỉ được cấp khi thật sự cần mTLS và có quyền đọc hạn chế.
-- [ ] `LdapContextSource`/repository dùng đúng credential của service account quyền tối thiểu.
-- [ ] Secret thiếu/hết hạn/không có quyền đọc gây lỗi kiểm soát được, không fallback mật khẩu cứng.
-- [ ] Có lịch và runbook **rotation** cho password, truststore/CA và client key, kèm refresh pool/rollout.
-- [ ] Có kiểm thử **đúng và sai password**, **sai CA/hostname**, mất secret store, ACL và rollout rotation.
-- [ ] Log/metrics đủ chẩn đoán nhưng không lộ secret; sự cố lộ credential có quy trình thu hồi và điều tra.
+- [ ] No real LDAP bind passwords, Vault tokens, private keys, or keystore passwords exist in repositories, images, or logs.
+- [ ] The application uses a **workload identity** authorized only for its exact secrets with auditing; no long-lived admin tokens.
+- [ ] Dev/test/prod environments have **separate** secret paths, accounts, and permissions.
+- [ ] LDAP simple bind runs strictly over **verified LDAPS or StartTLS**, with no plaintext fallback.
+- [ ] Truststores/CAs come from trusted sources, with hostname verification enabled; no trust-all.
+- [ ] Client private keys are provisioned only when mTLS is genuinely needed, with restricted read permissions.
+- [ ] `LdapContextSource`/repositories use credentials of least-privilege service accounts.
+- [ ] Missing/expired/unauthorized secrets produce controlled errors rather than hardcoded password fallbacks.
+- [ ] **Rotation** schedules and runbooks exist for passwords, truststores/CAs, and client keys, including pool refresh/rollout.
+- [ ] Tests cover **valid and invalid passwords**, **invalid CA/hostname**, secret-store outages, ACLs, and rotation rollouts.
+- [ ] Logs/metrics support diagnostics without leaking secrets; credential-leak incidents have revocation and investigation procedures.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Kho bí mật bảo vệ lưu trữ, phân phối và vòng đời credential**, nhưng không thay TLS hay LDAP ACL.
-- **Mật khẩu service account** và **client private key** là bí mật; **CA certificate/public certificate** không phải private key nhưng phải kiểm soát tính toàn vẹn.
-- Spring Boot có thể nhận secret từ **biến môi trường**, **`configtree:`** hoặc **Spring Cloud Vault**, nhưng cơ chế cấp secret phải dùng danh tính workload và quyền tối thiểu.
-- **Không gửi password qua LDAP plaintext** và không bỏ qua xác minh certificate/hostname chỉ vì secret được cất trong Vault.
-- **Rotation không đồng nghĩa tự cập nhật runtime**: cần kiểm tra `ContextSource`, connection pool, TLS context và các instance đã rollout.
-- Test bảo mật phải có cả **failure paths**: sai certificate, secret không có, password không đúng, ACL bị từ chối và rollout chưa đồng bộ.
+- **Secret managers protect credential storage, distribution, and lifecycles**, but do not replace TLS or LDAP ACLs.
+- **Service account passwords** and **client private keys** are secrets; **CA certificates/public certificates** are not private keys, yet require integrity controls.
+- Spring Boot can receive secrets via **environment variables**, **`configtree:`**, or **Spring Cloud Vault**, but secret delivery must rely on workload identity and least privilege.
+- **Never send passwords over plaintext LDAP** and never skip certificate/hostname verification just because secrets live in Vault.
+- **Rotation does not mean automatic runtime updates**: check `ContextSource`, connection pools, TLS contexts, and rolled-out instances.
+- Security tests must cover **failure paths**: invalid certificates, missing secrets, wrong passwords, denied ACLs, and unsynchronized rollouts.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, biến môi trường và cấu hình `configtree:`.
-- [Spring Cloud Vault — Reference](https://docs.spring.io/spring-cloud-vault/reference/): kết nối Vault, workload authentication và Config Data.
-- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): `LdapContextSource`, `LdapTemplate`, xác thực và TLS.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html): simple bind, các điều kiện bảo vệ bằng TLS.
-- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): hành vi Secret và khuyến nghị quản lý thông tin nhạy cảm.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources, environment variables, and `configtree:` configuration.
+- [Spring Cloud Vault — Reference](https://docs.spring.io/spring-cloud-vault/reference/): Vault connectivity, workload authentication, and Config Data.
+- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): `LdapContextSource`, `LdapTemplate`, authentication, and TLS.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html): simple bind and TLS protection requirements.
+- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): Secret behavior and recommendations for managing sensitive data.

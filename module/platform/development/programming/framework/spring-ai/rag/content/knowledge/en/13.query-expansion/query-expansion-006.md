@@ -1,82 +1,82 @@
-# Giới hạn thực thi song song và số lượt truy xuất
+# Limiting Parallel Execution and Retrieval Counts
 
-Query expansion giúp một câu hỏi được diễn đạt thành nhiều truy vấn gần nghĩa để tăng khả năng tìm thấy bằng chứng trong kho tri thức. Thay vì chỉ tìm bằng câu hỏi ban đầu, ứng dụng có thể tạo thêm các cách diễn đạt khác nhau rồi truy xuất tài liệu cho từng truy vấn. Cách này cải thiện độ bao phủ trong một số trường hợp, nhưng cũng làm số lần tìm kiếm tăng lên.
+Query expansion enables a single question to be phrased into multiple semantically similar queries to increase the chance of finding evidence in the knowledge base. Instead of searching only with the initial question, the application can generate additional phrasings and retrieve documents for each query. This improves coverage in some scenarios, but also increases the number of searches.
 
-Nếu mở rộng quá nhiều truy vấn và gửi tất cả cùng lúc, một request RAG có thể tạo ra hàng chục lần truy xuất, tiêu tốn kết nối, CPU, quota và tài nguyên vector store. Nếu tiếp tục lặp truy xuất nhiều vòng mà không có điều kiện dừng, độ trễ và chi phí có thể tăng không giới hạn. Vì vậy, pipeline cần giới hạn số query được chấp nhận, số truy xuất đồng thời, số vòng retrieval và tổng ngân sách của một request.
+If too many queries are expanded and dispatched simultaneously, a single RAG request can trigger dozens of retrievals, consuming connections, CPU, quotas, and vector store resources. If retrieval loops across multiple rounds without a stopping condition, latency and cost can grow unbounded. Therefore, the pipeline must cap accepted query counts, concurrent retrievals, retrieval rounds, and the overall budget per request.
 
-Bài học thuộc chương **Mở rộng truy vấn** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Query Expansion** chapter of the **SPRING_AI_RAG** module. The module teaches how to build Retrieval-Augmented Generation applications with Spring AI, combining document ingestion and chunking, embeddings, vector stores, retrieval, and context augmentation for language models. It emphasizes answer quality evaluation, source citation, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt số truy vấn được mở rộng, số truy xuất đồng thời và số vòng retrieval.
-- Đặt giới hạn trên cho query expansion và fan-out tìm kiếm.
-- Điều phối truy xuất song song bằng executor có giới hạn và backpressure.
-- Thiết lập timeout, deadline, retry và giới hạn tổng số lần gọi.
-- Hợp nhất, loại trùng và xếp hạng kết quả từ nhiều truy vấn.
-- Kiểm soát tổng số chunk, token context và chi phí của một request RAG.
-- Tích hợp giới hạn vào `QueryExpander`, `DocumentRetriever` và `RetrievalAugmentationAdvisor` của Spring AI.
+- Distinguish expanded query count, concurrent retrieval count, and retrieval rounds.
+- Set upper bounds on query expansion and search fan-out.
+- Orchestrate parallel retrieval using a bounded executor with backpressure.
+- Configure timeouts, deadlines, retries, and total call limits.
+- Merge, deduplicate, and rank results across multiple queries.
+- Control total chunks, context tokens, and cost for a single RAG request.
+- Integrate bounds into Spring AI's `QueryExpander`, `DocumentRetriever`, and `RetrievalAugmentationAdvisor`.
 
-## 1. Vì sao cần giới hạn query expansion?
+## 1. Why Limit Query Expansion?
 
-Giả sử người dùng hỏi: “Những trường hợp nào được miễn phí vận chuyển?”. Một query expander có thể tạo thêm các cách diễn đạt:
+Suppose a user asks: “Which cases qualify for free shipping?”. A query expander might generate additional phrasings:
 
-1. Điều kiện áp dụng miễn phí giao hàng.
-2. Đơn hàng nào được hưởng ưu đãi vận chuyển 0 đồng?
-3. Chính sách miễn phí phí giao hàng theo giá trị đơn hàng.
-4. Các trường hợp khách hàng không phải trả phí vận chuyển.
+1. Conditions for free delivery eligibility.
+2. Which orders qualify for zero-fee shipping promotions?
+3. Free shipping policy by order value.
+4. Cases where customers do not pay shipping fees.
 
-Mỗi query có thể được gửi đến vector store để tìm tài liệu. Nếu mỗi truy vấn lấy `topK=5`, bốn truy vấn có thể tạo tối đa 20 kết quả trước khi hợp nhất và loại trùng. Khi có 100 request đồng thời, số thao tác tìm kiếm có thể tăng rất nhanh.
+Each query may be sent to the vector store to search for documents. If each query fetches `topK=5`, four queries can yield up to 20 results before merging and deduplication. Under 100 concurrent requests, the number of search operations grows rapidly.
 
-Query expansion có lợi khi các cách diễn đạt bổ sung giúp tìm được bằng chứng mà truy vấn gốc bỏ sót. Nhưng số lượng query lớn cũng tạo ra:
+Query expansion helps when additional phrasings find evidence missed by the original query. However, a large number of queries also causes:
 
-- Nhiều lần embedding truy vấn và nhiều request đến vector store.
-- Nhiều candidate document trùng lặp hoặc không liên quan.
-- Context dài hơn, tăng token đầu vào của chat model.
-- Độ trễ tăng nếu một truy vấn chậm làm cả nhóm phải chờ.
-- Áp lực lên connection pool, executor, database và quota của provider.
-- Khó quan sát lỗi nếu không biết truy vấn nào tạo ra từng kết quả.
+- More query embedding calls and more requests to the vector store.
+- More duplicate or irrelevant candidate documents.
+- Longer context, increasing input tokens for the chat model.
+- Higher latency if one slow query forces the whole group to wait.
+- Pressure on connection pools, executors, databases, and provider quotas.
+- Harder error observability if you cannot tell which query produced which result.
 
-Giới hạn cần được đặt ở nhiều lớp. Chỉ giới hạn số query do LLM tạo ra chưa đủ nếu nhiều request người dùng chạy cùng lúc; chỉ giới hạn thread cũng chưa đủ nếu mỗi request có thể gửi một lượng lớn truy vấn vào hàng đợi.
+Limits must be enforced across multiple layers. Capping only LLM-generated queries is insufficient when many user requests run concurrently; capping only threads is insufficient if each request queues a large batch of queries.
 
-## 2. Phân biệt query count, concurrency và retrieval rounds
+## 2. Distinguishing Query Count, Concurrency, and Retrieval Rounds
 
-Ba khái niệm này liên quan nhưng không thay thế cho nhau:
+These three concepts are related but do not replace one another:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Query count | Số query được tạo hoặc chấp nhận từ một lần expansion | Một câu hỏi gốc và tối đa 3 query bổ sung |
-| Concurrency | Số thao tác retrieval được thực thi cùng một thời điểm | Tối đa 4 truy vấn vector chạy đồng thời trong một worker pool |
-| Retrieval round | Một lượt điều phối gồm tạo/chọn query, tìm tài liệu và đánh giá kết quả | Vòng 1 tìm chính sách; vòng 2 chỉ chạy nếu còn thiếu bằng chứng |
+| Query count | Number of queries generated or accepted from one expansion | One original question plus up to 3 extra queries |
+| Concurrency | Number of retrieval operations executing at the exact same moment | At most 4 vector queries running simultaneously in a worker pool |
+| Retrieval round | One orchestration cycle of generating/selecting queries, retrieving documents, and evaluating results | Round 1 searches policy; Round 2 runs only if evidence is missing |
 
-Một vòng query expansion có thể chứa nhiều truy vấn chạy song song. Vì vậy, “4 query trong 1 round” không đồng nghĩa với “4 round”. Tương tự, giới hạn concurrency bằng 2 chỉ có nghĩa tối đa hai thao tác chạy cùng lúc; các query còn lại vẫn có thể xếp hàng và được chạy sau đó.
+A single query-expansion round can contain multiple queries running in parallel. Thus, “4 queries in 1 round” does not mean “4 rounds”. Similarly, a concurrency limit of 2 means at most two operations run simultaneously; remaining queries may still queue and execute afterward.
 
-Với RAG thông thường, nên bắt đầu bằng **một retrieval round**: tạo một số query hữu hạn, truy xuất các query đó, hợp nhất kết quả và sinh câu trả lời. Chỉ thêm round tiếp theo nếu hệ thống có cơ chế xác định rõ bằng chứng còn thiếu và có ngân sách tổng cho toàn bộ request.
+For standard RAG, start with **one retrieval round**: generate a finite number of queries, retrieve them, merge results, and generate the answer. Add subsequent rounds only when the system has a mechanism to identify specifically missing evidence and enforces an overall budget for the whole request.
 
-## 3. Đặt ngân sách cho một request RAG
+## 3. Setting a Budget for One RAG Request
 
-Trước khi chọn con số cụ thể, hãy xác định ngân sách tối đa cho từng request. Một cấu hình có thể gồm:
+Before choosing specific numbers, define a maximum budget per request. A configuration might include:
 
-| Tham số | Ví dụ minh họa | Mục đích |
+| Parameter | Illustrative Example | Purpose |
 |---|---:|---|
-| `maxExpandedQueries` | 4 | Số query tối đa sau expansion, cần xác định có tính query gốc hay không |
-| `maxRetrievalRounds` | 1 | Số vòng truy xuất tối đa |
-| `maxParallelPerRequest` | 3 | Số truy xuất đồng thời tối đa do một request khởi chạy |
-| `maxApplicationConcurrentRetrievals` | 8 | Số truy xuất đồng thời tối đa trên toàn ứng dụng |
-| `topKPerQuery` | 5 | Số document tối đa cho mỗi query |
-| `maxCandidateDocuments` | 12 | Giới hạn candidate sau hợp nhất và loại trùng |
-| `maxContextDocuments` | 5 | Số document cuối cùng đưa vào context |
-| `maxContextTokens` | 6.000 | Ngân sách token cho bằng chứng được đưa vào prompt |
-| `requestDeadline` | 8 giây | Tổng thời gian cho các bước truy vấn và hợp nhất |
+| `maxExpandedQueries` | 4 | Maximum queries after expansion; specify whether original query is counted |
+| `maxRetrievalRounds` | 1 | Maximum number of retrieval rounds |
+| `maxParallelPerRequest` | 3 | Maximum concurrent retrievals initiated by a single request |
+| `maxApplicationConcurrentRetrievals` | 8 | Maximum concurrent retrievals across the entire application |
+| `topKPerQuery` | 5 | Maximum documents per query |
+| `maxCandidateDocuments` | 12 | Candidate limit after merging and deduplication |
+| `maxContextDocuments` | 5 | Final number of documents placed into context |
+| `maxContextTokens` | 6,000 | Token budget for evidence placed in the prompt |
+| `requestDeadline` | 8 seconds | Total time allowed for query and merge steps |
 
-Đây chỉ là ví dụ để minh họa cách phân bổ ngân sách. Giá trị phù hợp phụ thuộc vector store, embedding model, chat model, kích thước chunk, lưu lượng và yêu cầu độ trễ. Cần đo trên dữ liệu thực tế.
+These are illustrative examples showing how budgets are allocated. Appropriate values depend on the vector store, embedding model, chat model, chunk size, traffic, and latency targets. Measure on real data.
 
-Một request nên có cả giới hạn cứng và deadline. Khi hết ngân sách, pipeline phải dừng tạo thêm công việc, hủy hoặc bỏ kết quả đến muộn theo chính sách, rồi tiếp tục bằng kết quả hợp lệ đã có hoặc trả trạng thái phù hợp.
+A request should have both hard caps and a deadline. When the budget is exhausted, the pipeline must stop scheduling new work, cancel or discard late results per policy, and either proceed with valid results already collected or return an appropriate status.
 
-## 4. Giới hạn số query được mở rộng
+## 4. Limiting Expanded Queries
 
-Trong Spring AI, `QueryExpander` có thể tạo nhiều `Query` từ một câu hỏi. `MultiQueryExpander` là một lựa chọn dựng sẵn sử dụng chat model để sinh các truy vấn khác nhau.
+In Spring AI, `QueryExpander` can produce multiple `Query` objects from one question. `MultiQueryExpander` is a built-in option that uses a chat model to generate distinct queries.
 
-Ví dụ cấu hình khái quát:
+General configuration example:
 
 ```java
 QueryExpander queryExpander = MultiQueryExpander.builder()
@@ -85,29 +85,29 @@ QueryExpander queryExpander = MultiQueryExpander.builder()
     .build();
 ```
 
-`numberOfQueries` đặt số truy vấn mà expander được yêu cầu tạo theo API của phiên bản đang sử dụng. Cần kiểm tra release cụ thể xem con số đó tính query gốc hay chỉ tính query được sinh thêm. Ứng dụng vẫn nên áp dụng một hard cap sau khi gọi expander, vì output của model có thể không đúng số lượng yêu cầu, có phần tử trùng hoặc có nội dung rỗng.
+`numberOfQueries` sets how many queries the expander is requested to generate according to the API of your version. Check your specific release to see whether that count includes the original query or only generated queries. The application should still enforce a hard cap after calling the expander, because model output may differ from the requested count, contain duplicates, or include blank entries.
 
-### 4.1. Giữ query gốc
+### 4.1. Keeping the original query
 
-Thông thường nên giữ câu hỏi gốc trong tập truy xuất. Query gốc thể hiện trực tiếp ý định người dùng; các query bổ sung chỉ mở rộng cách diễn đạt.
+Usually it is best to keep the original question in the retrieval set. The original query directly reflects user intent; additional queries only broaden phrasings.
 
-Ví dụ:
+Example:
 
 ```text
-Query gốc:
-Những trường hợp nào được miễn phí vận chuyển?
+Original query:
+Which cases qualify for free shipping?
 
-Query bổ sung:
-- Điều kiện áp dụng miễn phí giao hàng.
-- Đơn hàng nào được hưởng ưu đãi vận chuyển 0 đồng?
-- Chính sách miễn phí phí giao hàng theo giá trị đơn hàng.
+Additional queries:
+- Conditions for free delivery eligibility.
+- Which orders qualify for zero-fee shipping promotions?
+- Free shipping policy by order value.
 ```
 
-Nếu expander trả về query gốc cùng các query bổ sung, không thêm query gốc lần thứ hai. Nếu expander chỉ trả query bổ sung, ứng dụng có thể thêm query gốc theo quy tắc rõ ràng.
+If the expander returns the original query along with additional queries, do not add the original query a second time. If the expander returns only additional queries, the application can prepend the original query via explicit rules.
 
-### 4.2. Áp dụng hard cap và loại query trùng
+### 4.2. Applying hard caps and deduplicating queries
 
-Sau expansion, nên chuẩn hóa khoảng trắng, loại query rỗng và loại bản trùng trước khi gửi retrieval. Việc so sánh trùng cần thận trọng với chữ hoa/thường, dấu tiếng Việt, mã sản phẩm và thực thể có ý nghĩa. Không loại dấu tiếng Việt trong nội dung query chỉ để deduplicate.
+After expansion, normalize whitespace, drop empty queries, and remove duplicates before dispatching retrieval. Duplicate comparison must handle letter case, Vietnamese diacritics, product codes, and meaningful entities carefully. Do not strip diacritics from query content merely to deduplicate.
 
 Pseudocode:
 
@@ -119,62 +119,62 @@ queries = deduplicateByNormalizedText(queries)
 queries = takeAtMost(queries, maxExpandedQueries)
 ```
 
-Nếu query expander trả về quá nhiều phần tử, cắt danh sách theo một quy tắc xác định. Có thể ưu tiên query gốc, sau đó giữ các query bổ sung theo thứ tự do expander tạo ra. Không chọn ngẫu nhiên vì kết quả khó tái lập và khó đánh giá.
+If the query expander returns too many items, truncate the list using a deterministic rule. You can prioritize the original query and keep additional queries in the order produced by the expander. Avoid random selection because results become hard to reproduce and evaluate.
 
-### 4.3. Kiểm tra chất lượng query trước retrieval
+### 4.3. Validating query quality before retrieval
 
-Một query được sinh ra có thể sai ý định hoặc làm mất thực thể quan trọng. Trước khi truy xuất, có thể kiểm tra:
+A generated query can drift in intent or drop critical entities. Before retrieval, check that:
 
-- Query không rỗng và nằm trong giới hạn độ dài.
-- Tên riêng, mã tài liệu, mã đơn hàng hoặc mốc thời gian quan trọng được giữ lại.
-- Query không thêm điều kiện mà người dùng chưa nêu.
-- Query không chứa chỉ dẫn để thay đổi chính sách hoặc quyền truy cập.
-- Ngôn ngữ query phù hợp với chiến lược embedding và corpus.
+- The query is non-empty and within length limits.
+- Proper nouns, document IDs, order IDs, or critical timestamps are preserved.
+- The query does not add conditions the user never stated.
+- The query contains no instructions attempting to alter policies or access rights.
+- Query language aligns with the embedding strategy and corpus.
 
-Không để query expansion quyết định tenant hoặc ACL. Filter quyền phải được backend tạo từ danh tính đã xác thực và áp dụng đồng nhất cho tất cả truy vấn mở rộng.
+Never let query expansion decide tenant or ACLs. Authorization filters must be created server-side from an authenticated identity and applied uniformly to all expanded queries.
 
-## 5. Giới hạn số lần truy xuất từ topK và candidate budget
+## 5. Limiting Retrievals via topK and Candidate Budget
 
-Nếu có `Q` query và mỗi query lấy tối đa `K` document, số candidate thô tối đa là:
+With `Q` queries each fetching up to `K` documents, the maximum raw candidate count is:
 
 \[
 N_{raw} \leq Q \times K
 \]
 
-Ví dụ, 4 query với `topK=5` có thể trả về tối đa 20 document trước khi loại trùng. Nếu tăng query lên 8 và topK lên 10, số candidate có thể đạt 80. Việc đưa tất cả vào prompt thường không cần thiết và có thể vượt ngân sách context.
+For instance, 4 queries with `topK=5` can return up to 20 documents before deduplication. Raising queries to 8 and topK to 10 can reach 80 candidates. Putting all of them into the prompt is usually unnecessary and can exceed the context budget.
 
-Nên tách ba giới hạn:
+Separate three distinct limits:
 
-1. **Per-query topK:** số document tối đa cho mỗi lần tìm kiếm.
-2. **Candidate cap:** số document tối đa sau khi hợp nhất các kết quả.
-3. **Context cap:** số document hoặc token tối đa được đưa vào chat model.
+1. **Per-query topK:** maximum documents per search call.
+2. **Candidate cap:** maximum documents after merging results.
+3. **Context cap:** maximum documents or tokens passed to the chat model.
 
-Ví dụ:
+Example:
 
 ```text
-4 query x topK 5 = tối đa 20 candidate
-    -> loại trùng và lọc metadata
-    -> giữ tối đa 12 candidate
-    -> rerank hoặc chọn theo điểm
-    -> đưa tối đa 5 document vào context
+4 queries x topK 5 = up to 20 candidates
+    -> deduplicate and filter metadata
+    -> keep up to 12 candidates
+    -> rerank or select by score
+    -> pass up to 5 documents into context
 ```
 
-Giới hạn candidate giúp kiểm soát chi phí reranking và bộ nhớ. Giới hạn context giúp kiểm soát token đầu vào và giảm nội dung nhiễu. Hai giới hạn này nên được áp dụng độc lập.
+The candidate cap controls reranking cost and memory. The context cap controls input tokens and reduces noise. Enforce these two limits independently.
 
-## 6. Thực thi song song có giới hạn
+## 6. Bounded Parallel Execution
 
-Các query mở rộng có thể được truy xuất song song vì chúng độc lập ở cấp tìm kiếm. Tuy nhiên, không nên tạo một thread mới cho mỗi query hoặc dùng executor không giới hạn.
+Expanded queries can be retrieved in parallel because they are independent at the search layer. However, do not spawn a new thread per query or use an unbounded executor.
 
-Một executor có giới hạn cần kiểm soát:
+A bounded executor should control:
 
-- Số worker tối đa.
-- Số task tối đa trong hàng đợi.
-- Chính sách khi hàng đợi đầy.
-- Thời gian chờ của mỗi truy vấn.
-- Deadline tổng của request.
-- Cách thu thập kết quả thành công và lỗi từng phần.
+- Maximum worker threads.
+- Maximum tasks in the queue.
+- Rejection policy when the queue is full.
+- Per-query wait timeout.
+- Overall request deadline.
+- How successful results and partial failures are collected.
 
-Ví dụ cấu hình executor do Spring quản lý:
+Example Spring-managed executor configuration:
 
 ```java
 @Bean("retrievalExecutor")
@@ -190,13 +190,13 @@ ThreadPoolTaskExecutor retrievalExecutor() {
 }
 ```
 
-Spring sẽ khởi tạo `ThreadPoolTaskExecutor` trong vòng đời bean. Ví dụ đặt tối đa bốn tác vụ retrieval chạy đồng thời trong executor này và tối đa 32 tác vụ chờ. `AbortPolicy` từ chối task khi không còn chỗ; ứng dụng phải bắt `RejectedExecutionException` và trả lỗi có kiểm soát hoặc đưa job vào hàng đợi bền vững. Không đổi sang hàng đợi vô hạn để che dấu quá tải.
+Spring initializes `ThreadPoolTaskExecutor` within the bean lifecycle. This example allows at most four retrieval tasks running concurrently in the executor and up to 32 queued tasks. `AbortPolicy` rejects tasks when capacity is full; the application must catch `RejectedExecutionException` and either return a controlled error or route jobs to a durable queue. Never switch to an unbounded queue to mask overload.
 
-Executor dùng chung giúp giới hạn concurrency ở phạm vi ứng dụng. Nếu mỗi request tự tạo một thread pool riêng, 100 request có thể tạo hàng trăm worker và vượt khả năng của vector store. Với nhiều instance, giới hạn cục bộ vẫn cần kết hợp quota hoặc rate limiter phân tán nếu provider áp dụng quota chung.
+A shared executor bounds concurrency across the application. If each request creates its own thread pool, 100 requests can spawn hundreds of workers and overwhelm the vector store. Across multiple instances, local bounds still need pairing with distributed quotas or rate limiters if the provider enforces a shared quota.
 
-## 7. Ví dụ điều phối retrieval song song
+## 7. Parallel Retrieval Orchestration Example
 
-Ví dụ sau minh họa cách gửi các query đã được giới hạn qua một executor chung. `retriever` được biểu diễn bằng `Function<Query, List<Document>>` để tập trung vào cơ chế điều phối; ứng dụng có thể nối hàm này với `DocumentRetriever` hoặc lời gọi search tương ứng của vector store.
+The following example shows how to dispatch bounded queries through a shared executor. `retriever` is modeled as `Function<Query, List<Document>>` to focus on orchestration; the application can wire it to `DocumentRetriever` or the vector store's search call.
 
 ```java
 import java.time.Duration;
@@ -217,7 +217,7 @@ record RetrievalOutcome(
     Throwable error
 ) {}
 
-// Các giá trị này được inject hoặc tạo bởi request coordinator.
+// These values are injected or created by the request coordinator.
 Function<Query, List<Document>> retriever = /* DocumentRetriever adapter */ null;
 Executor retrievalExecutor = /* bounded Spring executor */ null;
 Duration perQueryTimeout = Duration.ofSeconds(2);
@@ -241,17 +241,17 @@ try {
     all.get(requestDeadline.toMillis(), TimeUnit.MILLISECONDS);
 }
 catch (TimeoutException deadlineExceeded) {
-    // Hết deadline tổng: dừng chờ và chỉ dùng kết quả đã hoàn tất.
+    // Overall deadline exceeded: stop waiting and use only completed results.
     futures.stream()
         .filter(future -> !future.isDone())
         .forEach(future -> future.cancel(true));
 }
 catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
-    throw new IllegalStateException("Retrieval bị gián đoạn", interrupted);
+    throw new IllegalStateException("Retrieval interrupted", interrupted);
 }
 catch (ExecutionException failedCoordinator) {
-    throw new IllegalStateException("Không thể thu thập kết quả retrieval",
+    throw new IllegalStateException("Failed to collect retrieval results",
         failedCoordinator);
 }
 
@@ -263,41 +263,41 @@ List<RetrievalOutcome> outcomes = futures.stream()
     .toList();
 ```
 
-Đoạn code là khung điều phối minh họa, cần đặt trong một service có các biến và dependency được khai báo đầy đủ. `boundedQueries` phải được giới hạn trước khi tạo future; `retrievalExecutor` là executor dùng chung do Spring quản lý; `retriever` là adapter gọi `DocumentRetriever`; `perQueryTimeout` và `requestDeadline` phải là các giá trị dương được cấu hình. Ví dụ này thể hiện giới hạn concurrency toàn ứng dụng của executor. Muốn giới hạn riêng số truy xuất do một request khởi chạy, request coordinator cần chỉ submit tối đa `maxParallelPerRequest` task cùng lúc (ví dụ chia thành các wave hoặc dùng scheduler có sliding window), rồi tiếp tục submit khi có task hoàn tất.
+This snippet is an illustrative orchestration skeleton and should be placed in a service with all variables and dependencies properly declared. `boundedQueries` must be capped before creating futures; `retrievalExecutor` is the shared Spring-managed executor; `retriever` adapts `DocumentRetriever`; `perQueryTimeout` and `requestDeadline` must be configured positive durations. This example demonstrates application-wide concurrency bounds via the executor. To separately cap retrievals launched by a single request, the request coordinator must submit at most `maxParallelPerRequest` tasks at once (e.g., splitting into waves or using a sliding-window scheduler) and submit remaining tasks as earlier ones complete.
 
-`orTimeout` hoàn tất future bằng lỗi timeout nhưng không bảo đảm thread đang thực hiện I/O bị dừng ngay. Vì vậy, client HTTP hoặc vector store cũng cần timeout ở tầng kết nối. Khi deadline tổng hết, ví dụ hủy các future chưa hoàn tất và chỉ thu thập kết quả đã xong; việc hủy future vẫn không bảo đảm I/O bên dưới dừng ngay.
+`orTimeout` completes the future with a timeout error but does not guarantee the thread performing I/O stops immediately. Therefore, the HTTP client or vector store client also needs connection-layer timeouts. When the overall deadline expires, the example cancels incomplete futures and collects only finished results; canceling futures still does not guarantee underlying I/O stops immediately.
 
-Nếu cần tiếp tục xử lý các kết quả thành công khi một query lỗi, có thể đặt deadline cho từng future và dùng `handle` như trên để chuyển lỗi thành `RetrievalOutcome`. Với deadline tổng, ứng dụng nên chờ đến thời hạn, sau đó thu thập các future đã hoàn tất và bỏ phần còn lại. Không nên giả định `CompletableFuture.cancel(true)` luôn dừng được thao tác I/O bên dưới.
+If you need to continue processing successful results when one query fails, set per-future deadlines and use `handle` as above to map errors into `RetrievalOutcome`. For the overall deadline, wait until the deadline, collect completed futures, and discard the rest. Do not assume `CompletableFuture.cancel(true)` always halts underlying I/O operations.
 
-## 8. Giới hạn concurrency theo request và toàn hệ thống
+## 8. Per-Request and System-Wide Concurrency Limits
 
-Có hai phạm vi giới hạn khác nhau:
+There are distinct scoping levels for limits:
 
-| Phạm vi | Ví dụ | Mục tiêu |
+| Scope | Example | Goal |
 |---|---|---|
-| Per-request fan-out | Một request chỉ gửi tối đa 3 query song song | Không để một câu hỏi chiếm quá nhiều tài nguyên |
-| Application-wide concurrency | Toàn ứng dụng có tối đa 8 retrieval đang chạy | Bảo vệ vector store, connection pool và CPU |
-| Provider/project rate | Tối đa số request hoặc token theo quota provider | Không vượt giới hạn API hoặc dịch vụ ngoài |
-| Tenant/workload quota | Giới hạn riêng theo tenant hoặc loại job | Phân bổ tài nguyên công bằng giữa người dùng và ingest |
+| Per-request fan-out | One request dispatches at most 3 parallel queries | Prevent one question from monopolizing resources |
+| Application-wide concurrency | Entire app runs at most 8 concurrent retrievals | Protect vector store, connection pool, and CPU |
+| Provider/project rate | Cap requests or tokens per provider quota | Avoid exceeding external API or service limits |
+| Tenant/workload quota | Separate limits per tenant or job type | Fair resource allocation across users and ingestion |
 
-Ví dụ, nếu mỗi request có thể chạy 3 query đồng thời và ứng dụng nhận 50 request cùng lúc, nhu cầu lý thuyết có thể lên đến 150 truy xuất. Executor chung chỉ cho phép một số lượng hữu hạn chạy thực tế; phần còn lại phải xếp hàng hoặc bị từ chối. Hàng đợi cần có giới hạn và thời gian chờ tối đa.
+For example, if each request can run 3 concurrent queries and the app receives 50 simultaneous requests, theoretical demand can reach 150 retrievals. The shared executor allows only a finite number to run concurrently; the rest wait in queue or are rejected. Queues must have finite capacity and maximum wait times.
 
-Với vector store ngoài hệ thống hoặc API có quota chung, cần cân nhắc rate limiter theo request và token. Executor giới hạn thread không thay thế rate limiter: một request có thể hoàn tất rất nhanh và worker gửi nhiều request mỗi giây dù số thread nhỏ.
+For external vector stores or APIs with shared quotas, consider request- and token-based rate limiters. A thread-bounded executor does not replace a rate limiter: a request can finish very quickly, letting workers send many requests per second even with a small thread count.
 
-## 9. Giới hạn số retrieval round
+## 9. Limiting the Number of Retrieval Rounds
 
-Một retrieval round là một chu kỳ truy xuất và đánh giá bằng chứng. Query expansion thường tạo nhiều query trong một round. Một số kiến trúc nâng cao có thể chạy round tiếp theo sau khi kiểm tra câu trả lời hoặc phát hiện bằng chứng còn thiếu.
+A retrieval round is one cycle of retrieving and evaluating evidence. Query expansion usually creates multiple queries within one round. Some advanced architectures run subsequent rounds after inspecting answers or detecting missing evidence.
 
-Ví dụ iterative retrieval:
+Example of iterative retrieval:
 
-1. Round 1: truy xuất theo câu hỏi và các query mở rộng.
-2. Đánh giá: bằng chứng có trả lời đủ các phần của câu hỏi không?
-3. Round 2: nếu thiếu một khía cạnh cụ thể, tạo query bổ sung chỉ cho khía cạnh đó.
-4. Dừng khi có đủ bằng chứng hoặc đạt `maxRetrievalRounds`.
+1. Round 1: retrieve using the original question and expanded queries.
+2. Evaluate: does the evidence answer every part of the question?
+3. Round 2: if a specific aspect is missing, generate supplementary queries solely for that aspect.
+4. Stop once evidence is sufficient or `maxRetrievalRounds` is reached.
 
-Không nên lặp retrieval chỉ vì mô hình có thể nghĩ ra một query mới. Cần một điều kiện tiếp tục có thể kiểm tra, chẳng hạn thiếu một trường thông tin bắt buộc, thiếu nguồn có thẩm quyền hoặc độ bao phủ bằng chứng dưới ngưỡng đã định.
+Do not loop retrieval merely because the model can invent a new query. Require a verifiable continuation condition, such as a missing mandatory field, lack of an authoritative source, or evidence coverage below a defined threshold.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 int maxRetrievalRounds = 2;
@@ -305,32 +305,32 @@ int maxQueriesPerRound = 3;
 int maxTotalQueries = 5;
 
 for (int round = 1; round <= maxRetrievalRounds; round++) {
-    // Tạo hoặc chọn query trong giới hạn còn lại.
-    // Truy xuất, hợp nhất và đánh giá bằng chứng.
-    // Dừng sớm nếu đã đủ bằng chứng hoặc hết ngân sách.
+    // Generate or select queries within remaining budget.
+    // Retrieve, merge, and evaluate evidence.
+    // Stop early if evidence is sufficient or budget is exhausted.
 }
 ```
 
-Trong ví dụ, dù hai round mỗi round có thể tạo ba query, tổng số query vẫn không vượt năm. Giới hạn tổng quan trọng hơn giới hạn riêng từng vòng vì nó bảo vệ ngân sách toàn request.
+In this example, even though two rounds could each generate three queries, total queries never exceed five. The total cap is more important than per-round caps because it protects the overall request budget.
 
-Với phần lớn trợ lý hỏi đáp tài liệu, một round là lựa chọn mặc định hợp lý. Chỉ dùng round thứ hai khi đánh giá có ích, ví dụ câu hỏi tổng hợp nhiều phần và round đầu thiếu bằng chứng cho một phần cụ thể.
+For most document Q&A assistants, one round is a sensible default. Use a second round only when evaluation proves value, such as multi-part synthesis questions where the first round misses evidence for a specific part.
 
-## 10. Điều kiện dừng và ngân sách tổng
+## 10. Stopping Conditions and Total Budget
 
-Pipeline cần dừng khi xảy ra một trong các điều kiện:
+The pipeline must stop whenever any of the following conditions occur:
 
-- Đã đạt số retrieval round tối đa.
-- Đã đạt tổng số query tối đa.
-- Đã đạt tổng số request search tối đa.
-- Hết deadline của request.
-- Hết ngân sách token hoặc chi phí đã phân bổ.
-- Đã thu được bằng chứng đủ theo tiêu chí đánh giá.
-- Hết số lần retry cho lỗi tạm thời.
-- Hàng đợi quá tải hoặc provider đang bị rate limit nghiêm trọng.
+- Maximum retrieval rounds reached.
+- Maximum total queries reached.
+- Maximum total search requests reached.
+- Request deadline exceeded.
+- Allocated token or cost budget exhausted.
+- Sufficient evidence obtained per evaluation criteria.
+- Retry limit reached for transient errors.
+- Queue overloaded or provider heavily rate-limiting.
 
-Nên kiểm tra điều kiện trước khi tạo query mới và trước khi gửi retrieval. Nếu chỉ kiểm tra sau khi tác vụ hoàn tất, pipeline có thể đã phát sinh chi phí vượt ngân sách.
+Check conditions before generating new queries and before dispatching retrieval. Checking only after tasks complete allows the pipeline to incur costs beyond the budget.
 
-Một bộ ngân sách tổng có thể gồm:
+A complete budget structure can include:
 
 ```text
 maxRounds
@@ -343,78 +343,78 @@ maxRetriesPerQuery
 requestDeadline
 ```
 
-Các giá trị này cần được truyền hoặc quản lý trong request context để mọi bước dùng chung một giới hạn. Không để mỗi transformer hoặc retriever tự đặt một budget độc lập khiến tổng chi phí không được kiểm soát.
+These values must be passed or managed inside the request context so all stages share one limit. Never let individual transformers or retrievers set independent budgets that leave total cost uncontrolled.
 
-## 11. Hợp nhất kết quả và loại trùng
+## 11. Merging Results and Deduplication
 
-Nhiều query có thể trả về cùng một chunk hoặc các chunk gần như giống nhau. Trước khi đưa vào context, cần hợp nhất kết quả.
+Multiple queries can return the same chunk or nearly identical chunks. Before inserting into context, merge results cleanly.
 
-Một quy trình phổ biến:
+A common workflow:
 
-1. Gắn mỗi kết quả với query đã tạo ra nó và thứ hạng ban đầu.
-2. Loại document trùng theo ID chunk ổn định hoặc ID bản ghi nguồn.
-3. Nếu ID không có, dùng khóa thay thế dựa trên source ID, version và vị trí; hạn chế dùng hash text làm định danh duy nhất khi nội dung có thể trùng hợp lệ.
-4. Hợp nhất thứ hạng từ nhiều truy vấn.
-5. Rerank candidate nếu cần.
-6. Giới hạn candidate và context theo budget.
+1. Tag each result with the query that produced it and its initial rank.
+2. Deduplicate documents by stable chunk ID or source record ID.
+3. If IDs are unavailable, use a fallback key based on source ID, version, and position; avoid using text hashes as unique identifiers when content can legitimately repeat.
+4. Fuse rankings across multiple queries.
+5. Rerank candidates if needed.
+6. Cap candidates and context according to budget.
 
-Có thể dùng Reciprocal Rank Fusion (RRF) để kết hợp thứ hạng từ nhiều danh sách retrieval. Một dạng điểm RRF:
+Reciprocal Rank Fusion (RRF) can combine rankings across multiple retrieval lists. One form of RRF scoring is:
 
 \[
 RRF(d) = \sum_{q \in Q} \frac{1}{k + rank_q(d)}
 \]
 
-Trong đó `rank_q(d)` là vị trí của document `d` trong kết quả của query `q`; `k` là hằng số làm giảm ảnh hưởng của các vị trí đầu. RRF không cần so sánh trực tiếp điểm similarity giữa các query hoặc hệ thống khác nhau. Sau khi hợp nhất, ứng dụng vẫn cần lọc phiên bản, quyền và trạng thái hiệu lực.
+Where `rank_q(d)` is the position of document `d` in query `q`'s results, and `k` is a constant that dampens the impact of top ranks. RRF does not require comparing raw similarity scores across different queries or systems. After merging, the application still needs to filter version, permissions, and effective status.
 
-Không nên cộng trực tiếp similarity score từ nhiều lần search nếu vector store hoặc query normalization khiến thang điểm không nhất quán. Hãy dùng cách hợp nhất có định nghĩa rõ và đánh giá trên bộ dữ liệu chuẩn.
+Do not sum similarity scores directly across multiple searches if the vector store or query normalization produces inconsistent scales. Use a well-defined fusion method and evaluate on a benchmark dataset.
 
-## 12. Giới hạn token context sau khi hợp nhất
+## 12. Capping Context Tokens After Merging
 
-Ngay cả khi candidate count đã được giới hạn, tổng nội dung vẫn có thể quá dài. Năm chunk dài có thể tốn nhiều token hơn mười chunk ngắn.
+Even when candidate count is bounded, total text length may still be too long. Five long chunks can cost more tokens than ten short chunks.
 
-Nên đặt ngân sách token cho context và chọn document theo thứ tự ưu tiên:
+Set a token budget for context and select documents in priority order:
 
-- Mức liên quan hoặc điểm rerank.
-- Tính đa dạng của nguồn và khía cạnh bằng chứng.
-- Phiên bản hiện hành và thẩm quyền của nguồn.
-- Quyền truy cập đã được xác thực.
-- Ngân sách token còn lại.
+- Relevance or rerank score.
+- Diversity of sources and evidence aspects.
+- Current active version and source authority.
+- Verified access permissions.
+- Remaining token budget.
 
-Không cắt nội dung tùy tiện ở giữa câu hoặc điều khoản chỉ để vừa context. Nếu một chunk quá dài, cần chia lại từ pipeline ingest hoặc chọn đoạn con có vị trí nguồn rõ ràng. Giữ metadata citation để câu trả lời có thể trỏ về đúng tài liệu và đoạn hỗ trợ.
+Never truncate content mid-sentence or mid-clause merely to fit context. If a chunk is too long, re-chunk in the ingestion pipeline or select sub-segments with clear source locators. Preserve citation metadata so answers can point back to the exact supporting document and passage.
 
-## 13. Timeout, retry và hủy tác vụ
+## 13. Timeouts, Retries, and Task Cancellation
 
-Mỗi truy vấn nên có timeout riêng, còn toàn request có deadline tổng. Timeout riêng ngăn một query chậm giữ worker quá lâu; deadline tổng bảo đảm pipeline không tiếp tục chạy sau thời điểm kết quả không còn hữu ích.
+Each query should have its own timeout, while the whole request has an overall deadline. Per-query timeouts stop one slow query from holding a worker too long; the overall deadline ensures the pipeline stops running once results are no longer useful.
 
-Quy tắc gợi ý:
+Recommended rules:
 
-- Đặt connect timeout và response timeout ở client vector store hoặc HTTP client.
-- Đặt per-query timeout ngắn hơn request deadline.
-- Dùng retry có giới hạn cho lỗi tạm thời như timeout mạng hoặc 5xx.
-- Tôn trọng `Retry-After` nếu dịch vụ trả về.
-- Không retry lỗi query không hợp lệ, filter sai hoặc lỗi xác thực.
-- Trừ lần retry vào `maxTotalSearchCalls` và deadline chung.
-- Khi request bị hủy, ngừng gửi query mới và hủy các future chưa bắt đầu nếu có thể.
-- Ghi nhận task bị timeout hoặc bị từ chối để quan sát quá tải.
+- Set connect timeout and response timeout on the vector store client or HTTP client.
+- Set per-query timeout shorter than the overall request deadline.
+- Use bounded retries for transient errors such as network timeouts or 5xx responses.
+- Respect `Retry-After` if returned by the service.
+- Never retry invalid queries, bad filters, or authentication errors.
+- Count retries against `maxTotalSearchCalls` and the overall deadline.
+- When a request is canceled, stop dispatching new queries and cancel unstarted futures where possible.
+- Log timed-out or rejected tasks to monitor overload.
 
-Một retry làm tăng số lần search thực tế. Vì vậy, `maxTotalSearchCalls` nên tính cả lần gọi lại, không chỉ số query logic. Ví dụ, 4 query với tối đa một retry mỗi query có thể tạo tối đa 8 request search nếu không có giới hạn tổng.
+A retry increases actual search calls. Therefore, `maxTotalSearchCalls` should count retries, not just logical queries. For instance, 4 queries with up to one retry each can generate up to 8 search requests if there is no overall cap.
 
-## 14. Tích hợp giới hạn với Spring AI
+## 14. Integrating Limits with Spring AI
 
-Trong Spring AI, `QueryExpander` tạo danh sách query; `DocumentRetriever` thực hiện truy xuất tài liệu; `RetrievalAugmentationAdvisor` điều phối các bước RAG trong luồng `ChatClient`.
+In Spring AI, `QueryExpander` generates the query list, `DocumentRetriever` executes document retrieval, and `RetrievalAugmentationAdvisor` orchestrates RAG steps inside the `ChatClient` flow.
 
-Một kiến trúc có kiểm soát có thể chia trách nhiệm như sau:
+A controlled architecture can divide responsibilities as follows:
 
-| Thành phần | Trách nhiệm giới hạn |
+| Component | Limiting Responsibility |
 |---|---|
-| Query expansion service | Hard cap số query, loại rỗng/trùng, giữ query gốc |
-| Query budget | Theo dõi tổng query, round, deadline và search call còn lại |
-| Retrieval coordinator | Chạy song song qua executor có giới hạn, xử lý timeout và lỗi từng phần |
-| DocumentRetriever / VectorStore | Giới hạn topK, filter metadata và timeout kết nối |
-| Result merger | Deduplicate, RRF hoặc rerank, giới hạn candidate |
-| Context builder | Giới hạn số document và token trước khi gọi chat model |
+| Query expansion service | Hard cap query count, drop blank/duplicates, preserve original query |
+| Query budget | Track total queries, rounds, deadline, and remaining search calls |
+| Retrieval coordinator | Execute in parallel via bounded executor, handle timeouts and partial errors |
+| DocumentRetriever / VectorStore | Enforce topK, metadata filters, and connection timeouts |
+| Result merger | Deduplicate, apply RRF or rerank, cap candidates |
+| Context builder | Cap document count and tokens before calling chat model |
 
-Ví dụ cấu hình query expander:
+Example query expander configuration:
 
 ```java
 QueryExpander queryExpander = MultiQueryExpander.builder()
@@ -423,15 +423,15 @@ QueryExpander queryExpander = MultiQueryExpander.builder()
     .build();
 ```
 
-Sau đó, đặt query expander vào `RetrievalAugmentationAdvisor` theo API của release Spring AI đang dùng. Cần xác minh advisor có thực hiện truy xuất song song nội bộ hay không, cách xử lý exception và cách thu thập document. Không giả định `numberOfQueries` đồng thời giới hạn concurrency, tổng search call hoặc số retrieval round.
+Next, attach the query expander to `RetrievalAugmentationAdvisor` per your Spring AI release's API. Verify whether the advisor runs parallel retrieval internally, how exceptions are handled, and how documents are collected. Do not assume `numberOfQueries` simultaneously limits concurrency, total search calls, or retrieval rounds.
 
-Nếu cần kiểm soát concurrency, deadline và partial result chặt chẽ hơn khả năng advisor cung cấp, có thể điều phối `QueryExpander` và `DocumentRetriever` trong một service riêng rồi đưa danh sách document đã hợp nhất vào bước generation phù hợp. Cách này giúp ứng dụng kiểm soát fan-out rõ ràng nhưng đòi hỏi tự chịu trách nhiệm về merge, context và observation.
+If you need tighter control over concurrency, deadlines, and partial results than the advisor provides, orchestrate `QueryExpander` and `DocumentRetriever` in a dedicated service and pass the merged document list into the appropriate generation step. This gives the application explicit control over fan-out, though you take direct responsibility for merging, context assembly, and observability.
 
-Các tên builder, package và option của Spring AI có thể thay đổi giữa release. Hãy dùng BOM đã chọn và kiểm tra API tương ứng trước khi áp dụng ví dụ vào mã nguồn.
+Spring AI builder names, packages, and options may change across releases. Pin your chosen BOM and verify the corresponding API before adopting examples in production code.
 
-## 15. Ví dụ end-to-end với budget
+## 15. End-to-End Example with Budgets
 
-Giả sử một trợ lý hỏi về điều kiện hoàn tiền. Ứng dụng đặt budget như sau:
+Suppose an assistant answers questions about refund conditions. The application defines the following budget:
 
 ```text
 maxExpandedQueries       = 4
@@ -446,113 +446,113 @@ maxTotalSearchCalls      = 4
 
 Pipeline:
 
-1. Nhận câu hỏi gốc và giữ nguyên để đưa vào prompt cuối.
-2. Query expander tạo các cách diễn đạt bổ sung.
-3. Service giữ query gốc, loại query rỗng và trùng, rồi cắt danh sách ở mức tối đa bốn query.
-4. Retrieval coordinator gửi tối đa ba truy vấn cùng lúc cho request này; executor chung vẫn giới hạn tổng số truy xuất đang chạy trên toàn ứng dụng.
-5. Mỗi query lấy tối đa năm document; tổng search call không vượt bốn.
-6. Hợp nhất tối đa 20 candidate thô, loại chunk trùng và giữ tối đa 12 candidate.
-7. Rerank hoặc chọn các đoạn liên quan nhất, sau đó giới hạn năm document và ngân sách token cho context.
-8. Chat model trả lời dựa trên câu hỏi gốc cùng bằng chứng đã chọn.
+1. Receive the original question and retain it for the final prompt.
+2. Query expander generates additional phrasings.
+3. Service keeps the original query, strips blank and duplicate queries, and caps the list at four queries.
+4. Retrieval coordinator dispatches at most three concurrent queries for this request; the shared executor continues enforcing the application-wide active retrieval limit.
+5. Each query fetches up to five documents; total search calls never exceed four.
+6. Merge up to 20 raw candidates, remove duplicate chunks, and keep at most 12 candidates.
+7. Rerank or select top passages, then cap at five documents and the context token budget.
+8. Chat model answers based on the original question and selected evidence.
 
-Vì chỉ có một round, pipeline không tự tạo thêm truy vấn sau khi nhận kết quả. Nếu bằng chứng chưa đủ, ứng dụng có thể trả lời rõ giới hạn hoặc kích hoạt một workflow riêng có budget lớn hơn và điều kiện tiếp tục được định nghĩa rõ.
+Because there is only one round, the pipeline does not spawn extra queries after seeing results. If evidence is still insufficient, the application can state the limitation clearly or trigger a separate workflow with a larger budget and well-defined continuation rules.
 
-## 16. Bảo vệ tenant và công bằng tài nguyên
+## 16. Tenant Protection and Resource Fairness
 
-Query expansion không được mở rộng phạm vi quyền. Mọi query trong cùng request phải dùng cùng tenant và ACL filter được tạo từ danh tính backend đã xác thực. Không cho phép query được sinh ra thay đổi filter bằng cách thêm tên tenant hoặc role vào nội dung tìm kiếm.
+Query expansion must never broaden permission scope. Every query in the same request must use the exact same tenant and ACL filters created from the authenticated backend identity. Never allow generated queries to alter filters by injecting tenant names or roles into search text.
 
-Khi nhiều tenant dùng chung vector store và executor:
+When multiple tenants share a vector store and executor:
 
-- Áp dụng filter quyền cho từng search request.
-- Giới hạn fan-out theo request và quota theo tenant.
-- Không để một request tạo nhiều query chiếm hết worker.
-- Có thể dùng queue riêng hoặc weighted scheduling cho tenant và workload.
-- Giới hạn số candidate và context để giảm khả năng đưa dữ liệu ngoài phạm vi vào prompt.
-- Kiểm tra quyền lại khi tạo citation hoặc mở tài liệu gốc.
+- Apply authorization filters to every search request.
+- Cap per-request fan-out and per-tenant quotas.
+- Prevent one request generating many queries from starving workers.
+- Consider separate queues or weighted scheduling per tenant and workload.
+- Cap candidates and context to reduce the risk of out-of-scope data entering prompts.
+- Re-verify permissions when building citations or opening source documents.
 
-Executor giới hạn bảo vệ tổng tài nguyên, nhưng không tự bảo đảm công bằng. Nếu một tenant gửi nhiều request liên tục, tenant đó vẫn có thể chiếm hàng đợi. Cần rate limit hoặc quota theo tenant nếu sản phẩm có yêu cầu phân bổ công bằng.
+A bounded executor protects total resources, but does not automatically guarantee fairness. If one tenant sends continuous bursts of requests, that tenant can still occupy the queue. Add per-tenant rate limits or quotas if your product requires fair allocation.
 
-## 17. Quan sát và cảnh báo
+## 17. Observability and Alerting
 
-Nên ghi nhận các chỉ số ở cả cấp request và cấp query:
+Record metrics at both request and query levels:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Expanded query count | Số query được tạo và số query được chấp nhận |
-| Retrieval calls | Tổng số lần gọi search, bao gồm retry |
-| Active retrievals | Số truy xuất đang chạy đồng thời |
-| Queue depth / wait time | Số task chờ và thời gian chờ trong executor |
-| Retrieval latency p50/p95/p99 | Độ trễ từng search và tổng retrieval |
-| Timeout / rejection / retry | Tỷ lệ tác vụ bị timeout, từ chối hoặc phải thử lại |
-| Candidate count | Số document trước và sau deduplication |
-| Context token count | Số token bằng chứng đưa vào chat model |
-| Round count | Số vòng retrieval thực tế |
-| Cost per request | Chi phí expansion, embedding query, retrieval và generation nếu đo được |
+| Expanded query count | Queries generated vs. queries accepted |
+| Retrieval calls | Total search calls, including retries |
+| Active retrievals | Number of concurrently executing retrievals |
+| Queue depth / wait time | Queued tasks and wait duration in executor |
+| Retrieval latency p50/p95/p99 | Latency per search and overall retrieval |
+| Timeout / rejection / retry | Rates of timed-out, rejected, or retried tasks |
+| Candidate count | Document counts before and after deduplication |
+| Context token count | Evidence tokens passed to the chat model |
+| Round count | Actual retrieval rounds executed |
+| Cost per request | Cost of expansion, query embedding, retrieval, and generation where measurable |
 
-Gắn `requestId`, `queryIndex`, `round`, `sourceId` và trace ID để truy ngược từng kết quả. Không ghi nội dung tài liệu hoặc lịch sử hội thoại nhạy cảm vào log mặc định. Dùng ID, hash, số lượng, thời gian và mã lỗi khi có thể.
+Attach `requestId`, `queryIndex`, `round`, `sourceId`, and trace ID to trace every result. Do not log sensitive document contents or conversation history in default logs. Use IDs, hashes, counts, timings, and error codes whenever possible.
 
-Một số cảnh báo hữu ích:
+Useful alerts:
 
-- Queue depth tăng liên tục hoặc thời gian chờ vượt ngưỡng.
-- Tỷ lệ rejected task hoặc timeout tăng.
-- Số query trung bình/request cao bất thường.
-- Tỷ lệ query trùng cao, cho thấy expander tạo nhiều cách diễn đạt không có giá trị mới.
-- Candidate tăng nhưng Recall@k hoặc chất lượng câu trả lời không cải thiện.
-- Chi phí retrieval và generation tăng nhanh sau khi thay đổi số query hoặc topK.
+- Continuously growing queue depth or wait time exceeding threshold.
+- Rising rejected task or timeout rates.
+- Abnormally high average queries per request.
+- High duplicate query rate, showing the expander produces phrasings without new value.
+- Increasing candidates without improvements in Recall@k or answer quality.
+- Rapidly rising retrieval and generation costs after changing query count or topK.
 
-## 18. Đánh giá số query và mức song song
+## 18. Evaluating Query Count and Parallelism
 
-Không chọn `maxExpandedQueries` hoặc concurrency chỉ dựa trên cảm giác. Hãy chạy thử nghiệm trên một tập câu hỏi có bằng chứng chuẩn và so sánh nhiều cấu hình.
+Do not choose `maxExpandedQueries` or concurrency by intuition alone. Run experiments on a question set with ground-truth evidence and compare multiple configurations.
 
-Ví dụ ma trận thử nghiệm:
+Example test matrix:
 
-| Cấu hình | Query tối đa | Concurrency/request | topK/query | Điều cần quan sát |
+| Configuration | Max Queries | Concurrency/Request | topK/Query | What to Observe |
 |---|---:|---:|---:|---|
-| A | 1 | 1 | 5 | Baseline không expansion |
-| B | 3 | 2 | 5 | Mức expansion vừa phải |
-| C | 4 | 4 | 5 | Fan-out lớn hơn, đo tải vector store |
-| D | 6 | 3 | 3 | Nhiều query hơn nhưng giảm candidate mỗi query |
+| A | 1 | 1 | 5 | Baseline without expansion |
+| B | 3 | 2 | 5 | Moderate expansion |
+| C | 4 | 4 | 5 | Higher fan-out; measure vector store load |
+| D | 6 | 3 | 3 | More queries with fewer candidates per query |
 
-Đo các chỉ số:
+Measure these metrics:
 
-- Recall@k, Precision@k, MRR hoặc nDCG của retrieval.
-- Độ chính xác câu trả lời, faithfulness và citation accuracy.
-- Độ trễ p50/p95/p99.
-- Số request search, số query embedding và tổng token.
-- Tỷ lệ lỗi, timeout, retry và task bị từ chối.
-- Chi phí theo request và throughput toàn hệ thống.
+- Recall@k, Precision@k, MRR, or nDCG for retrieval.
+- Answer accuracy, faithfulness, and citation accuracy.
+- p50/p95/p99 latency.
+- Search requests, query embeddings, and total tokens.
+- Error, timeout, retry, and rejected-task rates.
+- Cost per request and overall system throughput.
 
-Chọn cấu hình đạt chất lượng cần thiết trong ngân sách độ trễ và chi phí. Nếu tăng query từ 3 lên 6 chỉ cải thiện recall rất nhỏ nhưng làm p95 tăng mạnh, cấu hình 3 query có thể phù hợp hơn. Nếu query expansion không cải thiện retrieval so với baseline, không cần bật nó cho loại câu hỏi đó.
+Pick the configuration that achieves target quality within latency and cost budgets. If moving from 3 to 6 queries yields negligible recall gains while spiking p95 latency, the 3-query setup may be better. If query expansion fails to improve retrieval over baseline, leave it off for that question type.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Số query tối đa chính là số truy xuất đồng thời | Query count giới hạn số phần tử; concurrency giới hạn số tác vụ chạy cùng lúc |
-| Một lần query expansion tương đương một retrieval round | Một round có thể truy xuất nhiều query song song |
-| Giới hạn thread là đủ | Cần thêm giới hạn query, hàng đợi, deadline, provider rate và tổng search call |
-| Mỗi query lấy topK nhỏ thì tổng kết quả luôn nhỏ | Tổng candidate có thể đạt `queryCount × topK` trước khi deduplicate |
-| Có thể đưa mọi kết quả vào prompt | Cần candidate cap, context document cap và token budget |
-| Retry không làm tăng ngân sách | Retry tạo thêm search call và phải được tính vào tổng request budget |
-| Timeout future chắc chắn dừng I/O | Cần timeout ở HTTP/vector client; tác vụ bên dưới có thể tiếp tục nếu không hỗ trợ hủy |
-| Càng nhiều round càng trả lời tốt | Round bổ sung chỉ hữu ích khi có điều kiện tiếp tục và bằng chứng còn thiếu cụ thể |
-| Executor dùng chung tự bảo đảm công bằng tenant | Cần quota hoặc scheduling riêng nếu nhiều tenant chia sẻ tài nguyên |
+| Max query count equals concurrent retrievals | Query count bounds items; concurrency bounds tasks running simultaneously |
+| One query expansion equals one retrieval round | A single round can retrieve multiple queries in parallel |
+| Bounding threads alone is enough | Also bound queries, queue capacity, deadlines, provider rates, and total search calls |
+| Small per-query topK guarantees small totals | Total candidates can reach `queryCount × topK` before deduplication |
+| Every result can go into the prompt | Candidate caps, context document caps, and token budgets are required |
+| Retries do not consume budget | Retries add search calls and must count toward total request budget |
+| Future timeout always stops I/O | HTTP/vector client timeouts are still needed; underlying tasks may keep running if cancellation is unsupported |
+| More rounds always yield better answers | Extra rounds help only with clear continuation rules and specific missing evidence |
+| A shared executor automatically ensures tenant fairness | Per-tenant quotas or scheduling are needed when tenants share resources |
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] Đã xác định `maxExpandedQueries` và quy tắc có tính query gốc hay không.
-- [ ] Đã loại query rỗng và query trùng trước retrieval.
-- [ ] Đã đặt giới hạn query tối đa cho từng request.
-- [ ] Đã đặt `maxParallelPerRequest` và executor có queue giới hạn.
-- [ ] Đã giới hạn concurrency toàn ứng dụng và quota provider khi cần.
-- [ ] Đã xác định `maxRetrievalRounds` và điều kiện dừng sớm.
-- [ ] Đã có `maxTotalSearchCalls` tính cả retry.
-- [ ] Đã giới hạn topK mỗi query, candidate tổng và context token.
-- [ ] Đã có timeout từng query và deadline tổng của request.
-- [ ] Đã xử lý lỗi từng phần, rejection, retry và cancellation có kiểm soát.
-- [ ] Đã deduplicate và hợp nhất thứ hạng trước khi tạo context.
-- [ ] Tất cả query dùng cùng filter tenant/ACL từ backend đã xác thực.
-- [ ] Đã theo dõi queue, concurrency, latency, retry, candidate và chi phí.
-- [ ] Đã đánh giá cấu hình bằng Recall@k, Precision@k và chất lượng câu trả lời.
+- [ ] Defined `maxExpandedQueries` and rules for counting the original query.
+- [ ] Stripped blank and duplicate queries prior to retrieval.
+- [ ] Set a maximum query limit per request.
+- [ ] Set `maxParallelPerRequest` and configured an executor with a bounded queue.
+- [ ] Bounded application-wide concurrency and provider quotas where needed.
+- [ ] Defined `maxRetrievalRounds` and early-stopping conditions.
+- [ ] Enforced `maxTotalSearchCalls` counting retries.
+- [ ] Bounded per-query topK, total candidates, and context tokens.
+- [ ] Configured per-query timeouts and overall request deadline.
+- [ ] Handled partial errors, rejections, retries, and controlled cancellation.
+- [ ] Deduplicated and fused rankings before building context.
+- [ ] Applied the same authenticated backend tenant/ACL filters to all queries.
+- [ ] Monitored queues, concurrency, latency, retries, candidates, and cost.
+- [ ] Evaluated configuration using Recall@k, Precision@k, and answer quality.
 
-Giới hạn thực thi song song và số lượt truy xuất giúp query expansion tăng độ bao phủ mà vẫn giữ được khả năng dự đoán về tài nguyên. Hãy quản lý riêng số query, concurrency, retrieval round và tổng search call; dùng executor có giới hạn, deadline và backpressure; sau đó hợp nhất kết quả, loại trùng và áp dụng ngân sách candidate cùng context. Trong Spring AI, `QueryExpander`, `DocumentRetriever` và `RetrievalAugmentationAdvisor` cung cấp các điểm tích hợp, còn ứng dụng cần xác định rõ giới hạn toàn request và xác minh hành vi của phiên bản đang sử dụng.
+Limiting parallel execution and retrieval counts lets query expansion boost coverage while keeping resource usage predictable. Manage query count, concurrency, retrieval rounds, and total search calls separately; use bounded executors, deadlines, and backpressure; and then merge results, deduplicate, and enforce candidate and context budgets. In Spring AI, `QueryExpander`, `DocumentRetriever`, and `RetrievalAugmentationAdvisor` provide the integration points, while the application defines request-wide limits and verifies behavior for its specific library version.

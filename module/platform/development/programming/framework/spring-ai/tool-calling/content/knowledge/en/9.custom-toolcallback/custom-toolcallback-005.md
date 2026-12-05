@@ -1,22 +1,22 @@
-# Chuyển kết quả về biểu diễn phù hợp với giao thức
+# Converting Results into a Protocol-Compatible Representation
 
-Một công cụ nghiệp vụ thường trả về object Java, nhưng giao diện `ToolCallback` của Spring AI yêu cầu phương thức thực thi trả về `String`. Chuỗi này là nội dung kết quả mà framework đưa vào phản hồi tool để gửi lại mô hình. Vì vậy, khi tự triển khai `ToolCallback`, ứng dụng phải chuyển kết quả nghiệp vụ thành một biểu diễn ổn định, có thể đọc và xử lý được trong giao thức hội thoại.
+A business tool typically returns a Java object, whereas Spring AI's `ToolCallback` interface requires the execution method to return a `String`. This string is the result payload that the framework places into the tool response sent back to the model. Therefore, when implementing `ToolCallback` yourself, the application must convert the business result into a stable representation that can be read and processed within the conversation protocol.
 
-Biểu diễn thường phù hợp nhất là JSON có cấu trúc: mô hình có thể phân biệt trạng thái, dữ liệu và thông tin bổ sung mà không phải suy luận từ một câu văn dài. Với kết quả đơn giản, một chuỗi văn bản ngắn cũng có thể đủ. Điều quan trọng là nội dung trả về phải phản ánh đúng kết quả thực thi, không làm mất ngữ nghĩa, không để lộ dữ liệu nội bộ và không phá vỡ việc ghép phản hồi với đúng tool call.
+Usually, the most suitable representation is structured JSON: the model can distinguish status, data, and supplementary information without having to infer them from a long sentence. For simple outcomes, a short plain-text string may also suffice. What matters is that the returned content accurately reflects the execution outcome, preserves semantics, avoids leaking internal data, and does not break matching the response to the right tool call.
 
-Trong Spring AI Tool Calling, `ToolCallback` chịu trách nhiệm thực thi và trả nội dung kết quả. `ToolCallingManager` quản lý vòng đời tool call và tạo thông điệp phản hồi tương ứng. Bài học này tập trung vào ranh giới đó: chuyển object nghiệp vụ thành chuỗi kết quả theo hợp đồng của framework.
+In Spring AI Tool Calling, `ToolCallback` is responsible for executing and returning the result content. `ToolCallingManager` manages the tool call lifecycle and creates the corresponding response message. This lesson focuses on that boundary: converting a business object into a result string according to the framework contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `ToolCallback.call(...)` trả `String` dù service nghiệp vụ có thể trả object.
-- Chọn JSON, văn bản hoặc một DTO rút gọn làm biểu diễn kết quả phù hợp.
-- Dùng `ToolCallResultConverter` hoặc tự tuần tự hóa khi triển khai callback.
-- Giữ đúng liên kết giữa tool call và tool response trong giao thức.
-- Xử lý lỗi, dữ liệu lớn, dữ liệu nhạy cảm và phiên bản schema của kết quả.
+- Explain why `ToolCallback.call(...)` returns `String` even when the business service returns an object.
+- Choose between JSON, plain text, or a slim DTO as the appropriate result representation.
+- Use `ToolCallResultConverter` or custom serialization when implementing a callback.
+- Preserve the proper link between tool call and tool response in the protocol.
+- Handle errors, large payloads, sensitive data, and result schema versioning.
 
-## 1. Ranh giới giữa kết quả nghiệp vụ và tool response
+## 1. Boundary Between Business Results and Tool Responses
 
-Giả sử công cụ `lookup_inventory` gọi service và nhận một kết quả Java:
+Suppose the `lookup_inventory` tool calls a service and receives a Java result:
 
 ```java
 public record InventoryLookupResult(
@@ -28,45 +28,45 @@ public record InventoryLookupResult(
 }
 ```
 
-Service trả object này vì ứng dụng cần kiểu dữ liệu rõ ràng để kiểm tra, lưu trữ và kiểm thử. Nhưng `ToolCallback` có hợp đồng:
+The service returns this object because the application needs clear data types for validation, persistence, and testing. However, `ToolCallback` has the contract:
 
 ```java
 String call(String toolInput);
 ```
 
-`ToolCallback` còn cung cấp `getToolDefinition()`, metadata mặc định qua `getToolMetadata()` và overload nhận thêm `ToolContext`. Hai phương thức metadata/context có implementation mặc định trong interface; custom callback thường chỉ cần cung cấp định nghĩa và logic `call(...)` phù hợp.
+`ToolCallback` also provides `getToolDefinition()`, default metadata via `getToolMetadata()`, and an overload accepting `ToolContext`. The metadata and context methods have default implementations in the interface; a custom callback usually only needs to provide the definition and the appropriate `call(...)` logic.
 
-Kết quả nghiệp vụ cần được chuyển thành `String` trước khi Spring AI đưa vào lịch sử hội thoại. Chuỗi này có thể chứa JSON hoặc văn bản. Nó không phải toàn bộ HTTP response hay payload riêng của một nhà cung cấp mô hình.
+The business result must be converted into a `String` before Spring AI appends it to the conversation history. This string may contain JSON or plain text. It is not a raw HTTP response or a provider-specific payload.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 sequenceDiagram
-    participant M as Mô hình
+    participant M as Model
     participant TCM as ToolCallingManager
     participant C as Custom ToolCallback
-    participant S as Service nghiệp vụ
+    participant S as Business Service
     participant X as Converter
 
     M-->>TCM: Tool call (id, name, arguments)
     TCM->>C: call(arguments, ToolContext)
-    C->>S: Thực thi nghiệp vụ
-    S-->>C: Object kết quả
-    C->>X: Chuyển object thành String
+    C->>S: Execute business logic
+    S-->>C: Result object
+    C->>X: Convert object to String
     X-->>C: responseData
-    C-->>TCM: String kết quả
-    TCM-->>M: ToolResponseMessage gắn với tool call
-    M-->>TCM: Câu trả lời cuối hoặc tool call tiếp theo
+    C-->>TCM: Result String
+    TCM-->>M: ToolResponseMessage linked to tool call
+    M-->>TCM: Final answer or next tool call
 ```
 
-`ToolCallingManager` ghép kết quả với yêu cầu gọi ban đầu. Trong Spring AI, một `ToolResponseMessage.ToolResponse` có các trường `id`, `name` và `responseData`: `id` xác định tool call được trả lời, `name` là tên công cụ và `responseData` chứa chuỗi do callback trả về. Callback không cần tự tạo JSON theo giao thức của OpenAI, Anthropic hay nhà cung cấp khác; nó chỉ cần thực hiện đúng hợp đồng `ToolCallback`.
+`ToolCallingManager` pairs the result with the original call request. In Spring AI, a `ToolResponseMessage.ToolResponse` has the fields `id`, `name`, and `responseData`: `id` identifies the tool call being answered, `name` is the tool name, and `responseData` holds the string returned by the callback. The callback does not need to build OpenAI-, Anthropic-, or other provider-specific protocol JSON; it only needs to fulfill the `ToolCallback` contract.
 
-## 2. Vì sao kết quả cần có cấu trúc rõ ràng?
+## 2. Why Does the Result Need a Clear Structure?
 
-Giả sử service trả về số lượng hàng tồn. Hai cách biểu diễn sau có cùng ý nghĩa cơ bản nhưng khác nhau về khả năng xử lý:
+Suppose the service returns an inventory count. The two representations below carry the same basic meaning but differ in how easily they can be processed:
 
 ```text
-SKU KB-001 còn 12 sản phẩm tại kho HN-01.
+SKU KB-001 has 12 items remaining at warehouse HN-01.
 ```
 
 ```json
@@ -78,30 +78,30 @@ SKU KB-001 còn 12 sản phẩm tại kho HN-01.
 }
 ```
 
-Văn bản phù hợp khi kết quả ngắn, đơn giản và chỉ dùng để mô hình diễn đạt lại. JSON phù hợp hơn khi mô hình cần phân biệt nhiều trường, so sánh các giá trị, quyết định bước tiếp theo hoặc kết hợp nhiều kết quả.
+Plain text works well when the result is short, simple, and only meant for the model to rephrase. JSON is better when the model needs to distinguish multiple fields, compare values, decide the next step, or combine multiple results.
 
-Một kết quả tốt thường có các đặc điểm:
+A well-designed result typically has these characteristics:
 
-- **Có ngữ nghĩa rõ ràng:** tên trường phản ánh ý nghĩa nghiệp vụ, ví dụ `availableQuantity` thay vì `value`.
-- **Có trạng thái rõ:** phân biệt `FOUND`, `NOT_FOUND`, `OUT_OF_STOCK` hoặc trạng thái tương ứng của domain.
-- **Có kiểu dữ liệu ổn định:** số lượng là số nguyên, thời điểm có định dạng thống nhất, danh sách luôn là array.
-- **Có kích thước giới hạn:** chỉ trả những bản ghi và trường cần thiết cho tác vụ.
-- **Không chứa bí mật:** không đưa token, mật khẩu, thông tin xác thực, stack trace hoặc dữ liệu ngoài phạm vi người dùng.
-- **Có thể xử lý khi không có dữ liệu:** thể hiện rõ trường hợp không tìm thấy thay vì tạo một giá trị giả.
+- **Clear semantics:** field names reflect business meaning, such as `availableQuantity` rather than `value`.
+- **Explicit status:** distinguish `FOUND`, `NOT_FOUND`, `OUT_OF_STOCK`, or the corresponding domain status.
+- **Stable data types:** quantities are integers, timestamps follow a consistent format, and lists are always arrays.
+- **Bounded size:** return only the records and fields needed for the task.
+- **No secrets:** never include tokens, passwords, authentication info, stack traces, or data outside the user's scope.
+- **Graceful empty/missing handling:** explicitly express a not-found case instead of fabricating a placeholder value.
 
-Đừng đưa toàn bộ entity JPA hoặc object nội bộ vào tool response chỉ vì Jackson có thể tuần tự hóa nó. Entity có thể chứa quan hệ vòng, trường lazy, dữ liệu audit hoặc thuộc tính chỉ dành cho hệ thống. Hãy chuyển sang DTO kết quả được thiết kế riêng cho mô hình.
+Do not dump an entire JPA entity or internal object into a tool response just because Jackson can serialize it. Entities can contain circular references, lazy fields, audit metadata, or internal system attributes. Map to a result DTO designed specifically for the model.
 
-## 3. Dùng converter mặc định của Spring AI
+## 3. Using Spring AI's Default Converter
 
-Spring AI cung cấp `ToolCallResultConverter` để chuyển object trả về thành chuỗi. Interface này có phương thức:
+Spring AI provides `ToolCallResultConverter` to convert a returned object into a string. This interface has the method:
 
 ```java
 String convert(Object result, Type returnType);
 ```
 
-Converter mặc định là `DefaultToolCallResultConverter`. Nó dùng Jackson để tuần tự hóa các kết quả Java có thể chuyển đổi thành JSON. Các công cụ dựa trên method và function có thể dùng converter mặc định hoặc cấu hình converter riêng qua builder/annotation tương ứng.
+The default converter is `DefaultToolCallResultConverter`. It uses Jackson to serialize Java results that can be converted into JSON. Method- and function-based tools can use the default converter or configure a custom converter via their corresponding builder/annotation.
 
-Khi tự triển khai `ToolCallback`, bạn có thể dùng converter mặc định ngay trong callback:
+When implementing `ToolCallback` yourself, you can use the default converter directly inside the callback:
 
 ```java
 public final class InventoryLookupTool implements ToolCallback {
@@ -115,14 +115,14 @@ public final class InventoryLookupTool implements ToolCallback {
         this.inventoryService = inventoryService;
         this.definition = ToolDefinition.builder()
                 .name("lookup_inventory")
-                .description("Tra cứu số lượng hàng còn khả dụng theo mã SKU")
+                .description("Look up available inventory quantity by SKU code")
                 .inputSchema("""
                         {
                           "type": "object",
                           "properties": {
                             "sku": {
                               "type": "string",
-                              "description": "Mã SKU cần tra cứu"
+                              "description": "SKU code to look up"
                             }
                           },
                           "required": ["sku"],
@@ -150,7 +150,7 @@ public final class InventoryLookupTool implements ToolCallback {
                     mapper.readValue(toolInput, InventoryLookupRequest.class);
 
             if (request.sku() == null || request.sku().isBlank()) {
-                throw new IllegalArgumentException("sku là trường bắt buộc");
+                throw new IllegalArgumentException("sku is a required field");
             }
 
             InventoryLookupResult result = inventoryService.lookup(request.sku().trim());
@@ -163,7 +163,7 @@ public final class InventoryLookupTool implements ToolCallback {
 }
 ```
 
-Các kiểu dữ liệu đầu vào và kết quả trong ví dụ:
+The input and result types in the example:
 
 ```java
 public record InventoryLookupRequest(String sku) {
@@ -178,13 +178,13 @@ public record InventoryLookupResult(
 }
 ```
 
-Trong ứng dụng thực tế, inject một `ObjectMapper` đã được Spring Boot cấu hình thay vì tạo mới trong mỗi lần gọi như đoạn minh họa rút gọn. Cấu hình mapper dùng cho input và output nên nhất quán với quy ước của ứng dụng, đặc biệt đối với ngày giờ, enum và kiểu số.
+In a real application, inject a Spring Boot-configured `ObjectMapper` instead of instantiating a new one per call as in this abbreviated snippet. The mapper configuration used for input and output should be consistent with application conventions, especially for dates/times, enums, and numeric types.
 
-Callback trả về một chuỗi JSON. `ToolCallingManager` dùng chuỗi này làm nội dung tool response và ghép nó với `id` của tool call. Không cần tự thêm `tool_call_id` vào JSON kết quả vì đó là metadata của thông điệp giao thức.
+The callback returns a JSON string. `ToolCallingManager` uses this string as the tool response content and pairs it with the tool call's `id`. You do not need to manually add `tool_call_id` to the result JSON because that is protocol message metadata.
 
-## 4. Tự chuyển đổi kết quả thành JSON
+## 4. Converting Results to JSON Yourself
 
-Nếu callback cần kiểm soát việc tuần tự hóa, có thể dùng `ObjectMapper` trực tiếp:
+If the callback needs control over serialization, you can use `ObjectMapper` directly:
 
 ```java
 private String toJson(InventoryLookupResult result) {
@@ -192,21 +192,21 @@ private String toJson(InventoryLookupResult result) {
         return objectMapper.writeValueAsString(result);
     }
     catch (JsonProcessingException exception) {
-        throw new IllegalStateException("Không thể tuần tự hóa kết quả tồn kho", exception);
+        throw new IllegalStateException("Unable to serialize inventory result", exception);
     }
 }
 ```
 
-Sau đó trong `call(...)`:
+Then inside `call(...)`:
 
 ```java
 InventoryLookupResult result = inventoryService.lookup(request.sku());
 return toJson(result);
 ```
 
-Cách này hữu ích khi ứng dụng muốn sử dụng chính `ObjectMapper` đã cấu hình module Java Time, naming strategy, custom serializer hoặc quy tắc xử lý null. Đừng serialize object tùy ý mà không kiểm tra cấu trúc: kết quả cần tương thích với model và giới hạn payload của nhà cung cấp.
+This approach is useful when the application wants to use its own `ObjectMapper` configured with Java Time modules, naming strategies, custom serializers, or null-handling rules. Do not serialize arbitrary objects without inspecting their structure: the result must be compatible with the model and the provider's payload limits.
 
-Nếu muốn thay đổi cách biểu diễn mà vẫn giữ phần logic thực thi, tách converter thành thành phần riêng:
+If you want to change the representation while keeping execution logic intact, extract the converter into a separate component:
 
 ```java
 @Component
@@ -224,23 +224,23 @@ public class InventoryResultConverter implements ToolCallResultConverter {
             return objectMapper.writeValueAsString(result);
         }
         catch (JsonProcessingException exception) {
-            throw new IllegalStateException("Không thể tạo tool response", exception);
+            throw new IllegalStateException("Unable to build tool response", exception);
         }
     }
 }
 ```
 
-Converter không nên gọi service nghiệp vụ hoặc quyết định quyền truy cập. Nhiệm vụ của nó là biểu diễn kết quả đã được tạo và kiểm tra ở tầng thực thi.
+A converter should not call business services or make authorization decisions. Its job is to format the result that was already produced and validated in the execution layer.
 
-## 5. Khi nào nên trả văn bản thay cho JSON?
+## 5. When Should You Return Plain Text Instead of JSON?
 
-Văn bản ngắn có thể phù hợp khi kết quả chỉ có một ý nghĩa, ví dụ:
+Short plain text can work well when the result has a single straightforward meaning, for example:
 
 ```java
-String result = "Đã làm mới cache thành công.";
+String result = "Cache refreshed successfully.";
 ```
 
-Một converter có thể trả văn bản dựa trên DTO:
+A converter can return plain text based on a DTO:
 
 ```java
 ToolCallResultConverter converter = (result, returnType) -> {
@@ -249,22 +249,22 @@ ToolCallResultConverter converter = (result, returnType) -> {
     }
 
     if ("NOT_FOUND".equals(inventory.status())) {
-        return "Không tìm thấy SKU " + inventory.sku() + ".";
+        return "SKU " + inventory.sku() + " not found.";
     }
 
-    return "SKU " + inventory.sku() + " còn "
-            + inventory.availableQuantity() + " sản phẩm tại kho "
+    return "SKU " + inventory.sku() + " has "
+            + inventory.availableQuantity() + " items left at warehouse "
             + inventory.warehouseCode() + ".";
 };
 ```
 
-Văn bản dễ đọc với mô hình, nhưng khó xử lý nếu hệ thống cần phân biệt trường dữ liệu một cách chính xác. Nếu kết quả sẽ được mô hình dùng làm input cho một bước tool khác, JSON thường đáng tin cậy hơn vì có cấu trúc và kiểu dữ liệu rõ ràng.
+Plain text is easy for the model to read, but harder to process if the system or model must accurately distinguish fields. If the result will be used by the model as input to another tool step, JSON is usually more reliable because it has explicit structure and data types.
 
-Không trộn nhiều định dạng không có quy tắc, ví dụ lúc thì JSON, lúc thì câu văn, lúc thì chuỗi rỗng. Nếu có nhiều loại kết quả, hãy thêm trường `status` hoặc `resultType` để mô hình nhận biết cấu trúc.
+Do not mix formats unpredictably—for example, returning JSON sometimes, prose other times, and an empty string elsewhere. If there are multiple outcome types, include a `status` or `resultType` field so the model recognizes the structure.
 
-## 6. Phân biệt kết quả nghiệp vụ với lỗi thực thi
+## 6. Distinguishing Business Outcomes from Execution Errors
 
-Một trường hợp nghiệp vụ như “không tìm thấy SKU” có thể là kết quả hợp lệ. Công cụ đã chạy thành công và trả trạng thái:
+A business case such as "SKU not found" can be a valid outcome. The tool ran successfully and returned a status:
 
 ```json
 {
@@ -275,11 +275,11 @@ Một trường hợp nghiệp vụ như “không tìm thấy SKU” có thể 
 }
 ```
 
-Ngược lại, lỗi kết nối database, timeout hoặc lỗi tuần tự hóa là lỗi thực thi. Không nên biến chúng thành kết quả thành công chỉ để callback luôn trả JSON.
+Conversely, database connection errors, timeouts, or serialization failures are execution errors. Do not turn them into success results just so the callback always returns JSON.
 
-Với custom `ToolCallback`, Spring AI yêu cầu ném `ToolExecutionException` khi có lỗi trong `call(...)`. `ToolCallingManager` chuyển exception đến `ToolExecutionExceptionProcessor`. Processor có thể tạo thông báo lỗi an toàn gửi lại mô hình hoặc ném exception để caller xử lý.
+With a custom `ToolCallback`, Spring AI expects `ToolExecutionException` to be thrown when an error occurs inside `call(...)`. `ToolCallingManager` passes the exception to `ToolExecutionExceptionProcessor`. The processor can produce a safe error message to send back to the model or rethrow the exception for the caller to handle.
 
-Ví dụ cấu hình processor để lỗi tool được trả về ứng dụng:
+Example processor configuration so tool errors are returned to the application:
 
 ```java
 @Bean
@@ -288,36 +288,36 @@ ToolExecutionExceptionProcessor toolExecutionExceptionProcessor() {
 }
 ```
 
-Nếu để processor gửi lỗi về mô hình, chỉ đưa thông tin đủ để mô hình phục hồi, chẳng hạn `INVALID_ARGUMENT` hoặc `SERVICE_TEMPORARILY_UNAVAILABLE`. Không gửi stack trace, SQL, hostname nội bộ, token hoặc thông tin xác thực. Với lỗi phân quyền, thường cần để server xử lý theo chính sách bảo mật và tránh tiết lộ tài nguyên tồn tại hay không.
+If you let the processor send errors back to the model, include only enough information for recovery, such as `INVALID_ARGUMENT` or `SERVICE_TEMPORARILY_UNAVAILABLE`. Never send stack traces, SQL, internal hostnames, tokens, or authentication details. For authorization errors, the server generally needs to handle them per security policy and avoid disclosing whether a resource exists.
 
-## 7. Giữ đúng liên kết tool call và tool response
+## 7. Preserving Tool Call and Tool Response Linkage
 
-Một lượt của mô hình có thể yêu cầu nhiều công cụ. Mỗi yêu cầu có `id` riêng. Kết quả cần được ghép với đúng yêu cầu, nếu không lịch sử hội thoại sẽ không hợp lệ hoặc mô hình có thể diễn giải nhầm dữ liệu.
+A single model turn may request multiple tools. Each request has its own `id`. Results must be paired with the exact request; otherwise, conversation history becomes invalid or the model may misinterpret data.
 
-Trong Spring AI, `ToolCallingManager` thực hiện việc này. `ToolCallback` chỉ trả nội dung kết quả dạng `String`; manager tạo `ToolResponseMessage` với `id`, `name` và `responseData` tương ứng. Vì vậy:
+In Spring AI, `ToolCallingManager` handles this. `ToolCallback` only returns the result content as a `String`; the manager constructs `ToolResponseMessage` with the corresponding `id`, `name`, and `responseData`. Therefore:
 
-- Không tự tạo `id` mới trong callback để thay thế ID do mô hình cấp.
-- Không gộp kết quả của nhiều tool call thành một chuỗi duy nhất trong callback.
-- Không giả định tool call chỉ xảy ra một lần hoặc theo thứ tự cố định.
-- Khi callback chạy song song, mỗi lần gọi phải độc lập về dữ liệu và không dùng biến mutable dùng chung để giữ kết quả của request khác.
-- Chỉ trả nội dung kết quả của chính lần gọi hiện tại.
+- Do not generate a new `id` inside the callback to replace the model-provided ID.
+- Do not merge results from multiple tool calls into a single string inside the callback.
+- Do not assume a tool call happens only once or in a fixed order.
+- When callbacks run in parallel, each invocation must be data-independent and must not use shared mutable fields to hold another request's result.
+- Return only the result content of the current invocation.
 
-Nếu tự viết tầng điều phối thay cho `ToolCallingManager`, bạn phải tự đảm bảo quan hệ giữa `tool_call_id`, tên tool và kết quả theo giao thức của nhà cung cấp. Khi dùng Spring AI tiêu chuẩn, hãy để framework quản lý phần này.
+If you write a custom orchestration layer instead of using `ToolCallingManager`, you must maintain the relationship among `tool_call_id`, tool name, and result according to the provider's protocol. When using standard Spring AI, let the framework manage this part.
 
-## 8. Kích thước và độ nhạy của kết quả
+## 8. Result Size and Sensitivity
 
-Tool response trở thành một phần của ngữ cảnh hội thoại và có thể được gửi đến nhà cung cấp mô hình. Một kết quả quá lớn vừa tốn token vừa khiến mô hình khó xác định thông tin quan trọng.
+Tool responses become part of the conversation context and may be sent to the model provider. An oversized result both wastes tokens and makes it harder for the model to identify critical information.
 
-Thiết kế kết quả theo các nguyên tắc:
+Design results according to these principles:
 
-1. Chỉ trả các trường cần cho câu hỏi hoặc bước tiếp theo.
-2. Giới hạn số bản ghi, độ dài chuỗi và kích thước mảng.
-3. Với danh sách dài, trả một trang kết quả nhỏ cùng `hasMore` hoặc `nextPageToken` nếu cần phân trang.
-4. Dùng mã tham chiếu thay vì nhúng tệp hoặc nội dung lớn; cung cấp tool khác để lấy phần cần thiết.
-5. Loại bỏ trường cá nhân, bí mật, thông tin thanh toán và dữ liệu nội bộ không cần thiết.
-6. Không ghi toàn bộ kết quả vào log mặc định; bật quan sát arguments/results chỉ khi đã đánh giá rủi ro dữ liệu.
+1. Return only the fields needed for the question or next step.
+2. Cap record counts, string lengths, and array sizes.
+3. For long lists, return a small page of results along with `hasMore` or `nextPageToken` when pagination is needed.
+4. Use reference IDs instead of embedding large files or payloads; provide a separate tool to fetch specific details.
+5. Strip personal fields, secrets, payment details, and unnecessary internal data.
+6. Do not log full results in default logs; enable argument/result observability only after evaluating data risk.
 
-Ví dụ kết quả phân trang:
+Example paginated result:
 
 ```json
 {
@@ -331,11 +331,11 @@ Ví dụ kết quả phân trang:
 }
 ```
 
-`nextPageToken` phải là mã tham chiếu do server tạo và được kiểm tra khi dùng lại. Không để mô hình tự tạo SQL offset hoặc điều kiện truy vấn tùy ý.
+`nextPageToken` must be a server-generated opaque reference token that is validated when reused. Never let the model construct raw SQL offsets or arbitrary query conditions.
 
-## 9. Khi nào dùng returnDirect?
+## 9. When to Use returnDirect?
 
-Thông thường, kết quả tool được gửi lại mô hình để mô hình tiếp tục suy luận hoặc diễn đạt câu trả lời. Nếu tool result đã là nội dung cuối cùng mà ứng dụng cần, `ToolMetadata.returnDirect(true)` cho phép trả kết quả trực tiếp về caller, bỏ qua lượt gọi mô hình tiếp theo.
+Normally, the tool result is sent back to the model so it can continue reasoning or phrasing the answer. If the tool result is already the final content the application needs, `ToolMetadata.returnDirect(true)` lets the result return directly to the caller, skipping the follow-up model call.
 
 ```java
 private final ToolMetadata metadata = ToolMetadata.builder()
@@ -348,28 +348,28 @@ public ToolMetadata getToolMetadata() {
 }
 ```
 
-`returnDirect` quyết định nơi kết quả được chuyển tiếp; nó không thay đổi cách callback tạo chuỗi kết quả. Callback vẫn cần trả nội dung phù hợp với hợp đồng `ToolCallback`. Chỉ bật khi chuỗi kết quả đã sẵn sàng cho ứng dụng hiển thị hoặc xử lý. Nếu mô hình cần tóm tắt, giải thích hoặc kết hợp kết quả với thông tin khác, hãy để tool response quay lại mô hình.
+`returnDirect` determines where the result is routed; it does not change how the callback produces the result string. The callback must still return content conforming to the `ToolCallback` contract. Enable it only when the result string is ready for the application to display or process directly. If the model needs to summarize, explain, or combine the result with other information, let the tool response go back to the model.
 
-Khi một lượt có nhiều tool call, Spring AI chỉ áp dụng `returnDirect` nếu tất cả tool trong lượt đó đều bật chế độ này. Nếu không, các kết quả được gửi lại mô hình để tiếp tục vòng lặp.
+When a turn has multiple tool calls, Spring AI only applies `returnDirect` if every tool in that turn has it enabled. Otherwise, the results are sent back to the model to continue the loop.
 
-## 10. Kiểm thử biểu diễn kết quả
+## 10. Testing Result Representation
 
-Kiểm thử converter và callback độc lập với mô hình trước khi kiểm thử cả vòng tool calling.
+Test the converter and callback independently of the model before testing the full tool-calling loop.
 
-| Kiểm thử | Điều cần xác minh |
+| Test | What to Verify |
 | --- | --- |
-| Kết quả thành công | Chuỗi JSON hợp lệ, đủ trường và đúng kiểu. |
-| Không tìm thấy dữ liệu | Trả trạng thái nghiệp vụ như `NOT_FOUND`, không tạo lỗi hạ tầng giả. |
-| Giá trị null | Null được biểu diễn nhất quán theo schema kết quả. |
-| Kết quả rỗng | Có trạng thái rõ như `EMPTY` hoặc danh sách rỗng. |
-| Kết quả lớn | Có giới hạn số bản ghi và kích thước payload. |
-| Ký tự đặc biệt | JSON được escape đúng, không nối chuỗi thủ công gây lỗi. |
-| Lỗi service | Ném `ToolExecutionException`, không trả thông báo thành công. |
-| Lỗi converter | Được xử lý như lỗi thực thi, không gửi JSON bị cắt hoặc sai định dạng. |
-| Nhiều tool call | Mỗi kết quả được gắn với đúng tool call ID bởi manager. |
-| Dữ liệu nhạy cảm | Không xuất hiện trong kết quả hoặc log ngoài phạm vi cho phép. |
+| Successful result | Valid JSON string with all expected fields and correct types. |
+| Data not found | Returns a business status such as `NOT_FOUND`, without fabricating an infrastructure error. |
+| Null values | Nulls are represented consistently according to the result schema. |
+| Empty result | Clear status such as `EMPTY` or an empty list. |
+| Large result | Record count and payload size are bounded. |
+| Special characters | JSON is escaped properly, without fragile manual string concatenation. |
+| Service error | Throws `ToolExecutionException`, never returns a success message. |
+| Converter error | Treated as an execution error, never sends truncated or malformed JSON. |
+| Multiple tool calls | Each result is paired with the right tool call ID by the manager. |
+| Sensitive data | Does not appear in results or logs outside permitted scope. |
 
-Ví dụ test converter JSON bằng Jackson:
+Example JSON converter test using Jackson:
 
 ```java
 @Test
@@ -387,31 +387,31 @@ void serializesInventoryResultAsJson() throws Exception {
 }
 ```
 
-Trong kiểm thử tích hợp, dùng chat model giả để mô phỏng tool call và xác nhận mô hình nhận đúng `responseData`. Chỉ cần một số bài kiểm thử với provider thật để kiểm tra cách provider tiếp nhận tool response và giới hạn payload.
+In integration tests, use a mock chat model to simulate tool calls and verify the model receives the expected `responseData`. Only a small set of tests against a real provider is needed to verify how the provider ingests tool responses and payload limits.
 
-## 11. Quy trình chọn biểu diễn kết quả
+## 11. Workflow for Choosing a Result Representation
 
-Khi thiết kế custom callback, có thể thực hiện theo thứ tự:
+When designing a custom callback, follow this sequence:
 
-1. Xác định thông tin mô hình cần để trả lời hoặc quyết định bước tiếp theo.
-2. Tạo DTO kết quả riêng, tránh trả entity nội bộ.
-3. Chọn JSON cho dữ liệu có cấu trúc hoặc văn bản ngắn cho kết quả đơn giản.
-4. Chọn `DefaultToolCallResultConverter` nếu JSON mặc định đáp ứng yêu cầu; nếu không, viết converter có quy tắc rõ ràng.
-5. Giới hạn payload và loại bỏ dữ liệu nhạy cảm.
-6. Phân biệt trạng thái nghiệp vụ hợp lệ với lỗi thực thi.
-7. Trả chuỗi qua `ToolCallback.call(...)`; để `ToolCallingManager` ghép kết quả với tool call tương ứng.
-8. Kiểm thử cả nội dung chuỗi và luồng giao thức.
+1. Identify the information the model needs to answer or decide the next step.
+2. Create a dedicated result DTO; avoid returning internal entities.
+3. Choose JSON for structured data or short plain text for simple outcomes.
+4. Choose `DefaultToolCallResultConverter` if default JSON meets requirements; otherwise, write a converter with explicit rules.
+5. Bound payload size and strip sensitive data.
+6. Distinguish valid business statuses from execution errors.
+7. Return the string from `ToolCallback.call(...)`; let `ToolCallingManager` pair the result with the corresponding tool call.
+8. Test both the string content and the protocol flow.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- `ToolCallback.call(...)` trả `String`; đây là nội dung kết quả gửi lại mô hình.
-- `ToolCallResultConverter` chuyển object Java thành chuỗi. Converter mặc định dùng Jackson để tạo JSON cho kết quả có thể tuần tự hóa.
-- JSON phù hợp với kết quả có nhiều trường hoặc cần được mô hình xử lý tiếp; văn bản ngắn phù hợp với kết quả đơn giản.
-- `ToolCallingManager` tạo tool response và giữ liên kết với ID/name của tool call. Callback không tự tạo ID giao thức.
-- Với custom callback, ném `ToolExecutionException` khi thực thi thất bại và dùng `ToolExecutionExceptionProcessor` để quyết định lỗi được gửi lại mô hình hay trả về caller.
-- Giới hạn kích thước, lọc dữ liệu nhạy cảm và kiểm thử biểu diễn kết quả trước khi đưa tool vào vận hành.
+- `ToolCallback.call(...)` returns `String`; this is the result content sent back to the model.
+- `ToolCallResultConverter` converts Java objects into strings. The default converter uses Jackson to produce JSON for serializable results.
+- JSON fits multi-field results or results needing further model processing; short plain text fits simple outcomes.
+- `ToolCallingManager` constructs the tool response and preserves the link to the tool call's ID and name. Callbacks do not generate protocol IDs.
+- For custom callbacks, throw `ToolExecutionException` when execution fails and use `ToolExecutionExceptionProcessor` to decide whether errors are sent back to the model or rethrown to the caller.
+- Bound payload sizes, filter sensitive data, and test result representations before deploying tools to production.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/reference.html)
@@ -419,4 +419,4 @@ Khi thiết kế custom callback, có thể thực hiện theo thứ tự:
 - [Spring AI API — ToolCallResultConverter](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolCallResultConverter.html)
 - [Spring AI API — ToolResponseMessage.ToolResponse](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/ToolResponseMessage.ToolResponse.html)
 
-Các ví dụ dựa trên API Spring AI 2.1.x. Tập trung vào hợp đồng `ToolCallback` và biểu diễn kết quả; khi triển khai, hãy đối chiếu tài liệu đúng phiên bản đang dùng và xác minh serializer, exception processor cùng provider đích.
+Examples are based on Spring AI 2.1.x APIs. Focus on the `ToolCallback` contract and result representation; when implementing, verify against the documentation of your exact version and validate the serializer, exception processor, and target provider.

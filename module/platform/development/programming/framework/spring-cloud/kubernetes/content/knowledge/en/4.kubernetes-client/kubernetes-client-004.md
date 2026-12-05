@@ -1,32 +1,32 @@
-# Vòng đời Kubernetes client và tái sử dụng kết nối
+# Kubernetes Client Lifecycle and Connection Reuse
 
-Một ứng dụng Spring Cloud Kubernetes có thể gọi Kubernetes API để đọc Service, EndpointSlice, ConfigMap hoặc Secret. Mỗi lần gọi API không nên tạo một Kubernetes client mới rồi bỏ đi. Client thường quản lý HTTP transport, connection pool, TLS, credential, timeout và đôi khi cả watch hoặc cache. Tạo client theo từng request làm tăng số socket, handshake TLS, mức dùng CPU và tải lên API server.
+A Spring Cloud Kubernetes application can call the Kubernetes API to read Services, EndpointSlices, ConfigMaps, or Secrets. You should not create a new Kubernetes client for every API call and discard it afterward. A client typically manages HTTP transport, connection pools, TLS, credentials, timeouts, and sometimes watches or caches. Creating a client per request increases socket counts, TLS handshakes, CPU usage, and load on the API server.
 
-Thiết kế đúng cần phân biệt ba đối tượng:
+Good design distinguishes three concepts:
 
-| Đối tượng | Vai trò | Vòng đời nên cân nhắc |
+| Concept | Role | Lifecycle to Consider |
 | --- | --- | --- |
-| Kubernetes client | Gửi request tới Kubernetes API server | Thường sống cùng application context |
-| HTTP connection/connection pool | Giữ và tái sử dụng kết nối tới một host | Do transport của client quản lý |
-| Request/watch | Một thao tác hoặc luồng theo dõi tài nguyên | Có timeout, retry và cách đóng riêng |
+| Kubernetes client | Sends requests to the Kubernetes API server | Usually lives alongside the application context |
+| HTTP connection/connection pool | Maintains and reuses connections to a host | Managed by the client's transport |
+| Request/watch | A single operation or resource watch stream | Has its own timeout, retry, and closing mechanism |
 
-Spring Cloud Kubernetes có thể dùng client bên dưới để discovery hoặc đọc cấu hình. Ứng dụng cũng có thể dùng Kubernetes client trực tiếp cho một nhu cầu riêng. Dù cách tích hợp nào được chọn, nguyên tắc vẫn là quản lý client như một dependency có vòng đời rõ ràng, giới hạn phạm vi truy cập và không biến mỗi request nghiệp vụ thành một lần khởi tạo transport mới.
+Spring Cloud Kubernetes may use an underlying client for discovery or reading configuration. An application may also use a Kubernetes client directly for a specific need. Whichever integration approach is chosen, the principle remains the same: manage the client as a dependency with a clear lifecycle, limit access scope, and never turn each business request into a fresh transport initialization.
 
-Bài học thuộc chương **Kubernetes client** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là hiểu vòng đời client, cách tái sử dụng kết nối an toàn, khác biệt giữa request ngắn và watch dài, cùng các quyết định về cache, RBAC, timeout, retry và shutdown.
+This lesson belongs to the **Kubernetes client** chapter of the **SPRING_CLOUD_KUBERNETES** module. Its goal is to understand client lifecycles, safe connection reuse, differences between short requests and long-lived watches, and decisions around caching, RBAC, timeouts, retries, and shutdown.
 
-## 1. Kubernetes client làm những việc gì?
+## 1. What Does a Kubernetes Client Do?
 
-Một Kubernetes client thường thực hiện nhiều lớp công việc:
+A Kubernetes client typically handles several layers of work:
 
-1. Chọn cách kết nối tới API server.
-2. Đọc địa chỉ API server, CA và credential.
-3. Tạo HTTP transport và connection pool.
-4. Gửi request tới resource và namespace.
-5. Chuyển response thành object Java.
-6. Theo dõi resource bằng watch hoặc cơ chế cache nếu được bật.
-7. Đóng stream, pool và executor khi application dừng.
+1. Chooses how to connect to the API server.
+2. Reads the API server address, CA, and credentials.
+3. Creates the HTTP transport and connection pool.
+4. Sends requests targeting a resource and namespace.
+5. Deserializes responses into Java objects.
+6. Watches resources or maintains a cache if enabled.
+7. Closes streams, pools, and executors when the application stops.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~text
 Spring application context
@@ -43,29 +43,29 @@ Kubernetes client singleton
 Kubernetes API server
 ~~~
 
-Client API server khác với HTTP client gọi nghiệp vụ qua Kubernetes Service. Một WebClient gọi http://catalog-api không thay thế Kubernetes client đọc ConfigMap. Ngược lại, Kubernetes client không phải là client để gọi endpoint nghiệp vụ của catalog-api.
+The API server client differs from an HTTP client calling business endpoints through a Kubernetes Service. A WebClient calling http://catalog-api does not replace a Kubernetes client reading ConfigMaps. Conversely, the Kubernetes client is not meant for calling business endpoints on catalog-api.
 
-Không nên trộn hai loại credential:
+Do not mix these two types of credentials:
 
-- Token dùng để gọi Kubernetes API phải được bảo vệ và cấp theo RBAC.
-- Credential nghiệp vụ dùng để gọi database hoặc service khác có vòng đời và phạm vi khác.
-- Token của Kubernetes API không nên được gửi tới Service nghiệp vụ.
-- Secret của ứng dụng không nên được dùng để xác thực thay cho ServiceAccount nếu thiết kế yêu cầu danh tính in-cluster.
+- Tokens used to call the Kubernetes API must be protected and scoped via RBAC.
+- Business credentials used to call databases or other services have different lifecycles and scopes.
+- Kubernetes API tokens must not be sent to business Services.
+- Application Secrets should not be used to authenticate in place of a ServiceAccount when the design requires in-cluster identity.
 
-## 2. Vì sao nên tái sử dụng client?
+## 2. Why Reuse the Client?
 
-Một request tới API server có thể sử dụng kết nối đang mở trong pool hoặc phải tạo kết nối mới. Khi ứng dụng tạo client mới theo từng request, nó có thể gây:
+A request to the API server can reuse an open connection from a pool or must establish a new connection. When an application creates a new client per request, it can cause:
 
-- TLS handshake lặp lại.
-- Tạo nhiều connection pool nhỏ, mỗi pool ít khi được tái sử dụng.
-- Tăng số socket và file descriptor.
-- Tăng số thread hoặc executor.
-- Đọc lại token, CA và cấu hình nhiều lần.
-- Gửi nhiều request discovery không cần thiết.
-- Gây tải không đều lên Kubernetes API server.
-- Làm shutdown khó đoán vì client tạm thời chưa được đóng.
+- Repeated TLS handshakes.
+- Many small connection pools that are rarely reused.
+- Growth in sockets and file descriptors.
+- Growth in threads or executors.
+- Repeatedly reading tokens, CAs, and configuration.
+- Unnecessary repeated discovery requests.
+- Spiky load on the Kubernetes API server.
+- Unpredictable shutdown because temporary clients remain unclosed.
 
-Mẫu không nên dùng:
+Pattern to avoid:
 
 ~~~java
 public ServiceInfo readService(String name) {
@@ -77,7 +77,7 @@ public ServiceInfo readService(String name) {
 }
 ~~~
 
-Mẫu tốt hơn là client được tạo ở ranh giới cấu hình và inject vào thành phần dùng nó:
+A better pattern creates the client at a configuration boundary and injects it into components that use it:
 
 ~~~java
 @Service
@@ -98,15 +98,15 @@ public class ServiceReader {
 }
 ~~~
 
-Đoạn mã chỉ minh họa ý tưởng và API có thể khác theo thư viện client. Điểm chính là KubernetesClient không được tạo bên trong mỗi lần gọi readService. Spring quản lý bean, còn client quản lý pool và transport bên dưới.
+The snippet only illustrates the concept, and APIs may differ by client library. The key point is that KubernetesClient is not instantiated inside every readService call. Spring manages the bean, while the client manages the underlying pool and transport.
 
-Tái sử dụng không có nghĩa giữ một request đang treo vô hạn. Client dùng chung vẫn cần timeout theo request, giới hạn pool, xử lý lỗi và cơ chế đóng khi application context dừng.
+Reuse does not mean letting a request hang indefinitely. A shared client still needs per-request timeouts, pool limits, error handling, and a shutdown mechanism when the application context stops.
 
-## 3. Đặt client ở đâu trong Spring?
+## 3. Where Should the Client Live in Spring?
 
-Trong ứng dụng Spring, client thường được tạo ở một @Configuration hoặc do starter/integration cung cấp. Nếu tự tạo client, cần xác định rõ ownership: bean nào tạo, bean nào đóng và ai được phép dùng.
+In a Spring application, the client is usually created in a @Configuration class or provided by a starter/integration. If you create the client manually, establish clear ownership: which bean creates it, which bean closes it, and who may use it.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @Configuration
@@ -119,151 +119,151 @@ public class KubernetesClientConfiguration {
 }
 ~~~
 
-Nếu thư viện client hỗ trợ Closeable, AutoCloseable hoặc cơ chế shutdown riêng, Spring có thể gọi lifecycle callback khi context dừng tùy cách bean được khai báo. Cần kiểm tra ownership khi bean được tạo qua factory của thư viện:
+If the client library implements Closeable, AutoCloseable, or its own shutdown mechanism, Spring can invoke lifecycle callbacks when the context stops depending on how the bean is declared. Check ownership when a bean is built via a library factory:
 
-- Nếu Spring tạo object, Spring thường có thể quản lý destruction callback.
-- Nếu một starter tạo client bên trong, không tạo thêm client thứ hai nếu không cần.
-- Nếu client được cung cấp bởi SDK có global singleton, phải hiểu cách SDK đóng resource.
-- Nếu inject client từ module khác, không tự close ở một service con khi service đó chưa sở hữu client.
+- If Spring creates the object, Spring can usually manage the destruction callback.
+- If a starter creates the client internally, do not create a second client unnecessarily.
+- If the client is provided by an SDK with a global singleton, understand how the SDK closes resources.
+- If a client is injected from another module, do not call close from a child service that does not own it.
 
-Không nên có nhiều client giống hệt nhau trong cùng JVM chỉ vì mỗi service tự gọi new. Có thể cần client riêng khi endpoint, credential, namespace hoặc policy khác nhau; nhưng đó phải là quyết định có chủ ý và có giới hạn.
+Do not keep multiple identical clients in the same JVM merely because each service calls `new`. Separate clients may be warranted when endpoints, credentials, namespaces, or policies differ, but that must be an intentional, bounded decision.
 
-## 4. Tạo client trong cluster và ngoài cluster
+## 4. Creating Clients Inside and Outside the Cluster
 
-Trong cluster, client thường lấy API server và credential từ môi trường in-cluster. Các thành phần có thể gồm:
+Inside the cluster, the client typically reads the API server address and credentials from the in-cluster environment. Components may include:
 
-- Địa chỉ Kubernetes API server.
-- CA certificate để xác minh TLS.
-- ServiceAccount token hoặc cơ chế credential được cluster hỗ trợ.
-- Namespace mặc định hoặc namespace do ứng dụng cấu hình.
-- Timeout và proxy theo môi trường.
+- Kubernetes API server address.
+- CA certificate for verifying TLS.
+- ServiceAccount token or cluster-supported credential mechanism.
+- Default namespace or application-configured namespace.
+- Environment-specific timeouts and proxy settings.
 
-Ngoài cluster, client có thể dùng kubeconfig, endpoint được cấu hình hoặc credential của một môi trường phát triển. Không nên đưa kubeconfig của máy phát triển vào image production.
+Outside the cluster, the client can use kubeconfig, a configured endpoint, or development environment credentials. Never embed a developer machine's kubeconfig in a production image.
 
-Luồng chọn cấu hình nên rõ:
+The configuration selection flow should be explicit:
 
 ~~~text
-Profile local
-  -> kubeconfig hoặc mock client
-  -> không dùng token in-cluster của production
+Local profile
+  -> kubeconfig or mock client
+  -> never use production in-cluster tokens
 
-Profile kubernetes
-  -> API server trong cluster
-  -> CA + ServiceAccount hoặc cơ chế xác thực được phê duyệt
-  -> RBAC theo workload
+Kubernetes profile
+  -> in-cluster API server
+  -> CA + ServiceAccount or approved authentication mechanism
+  -> workload-scoped RBAC
 ~~~
 
-Không nên tự suy ra profile chỉ từ việc một biến môi trường tồn tại rồi cấp quyền rộng hơn. Profile chỉ chọn cách cấu hình; API server và RBAC vẫn phải được kiểm tra.
+Do not infer a profile solely from the presence of an environment variable and thereby grant broader permissions. A profile only selects configuration; the API server and RBAC must still be verified.
 
-Nếu client không kết nối được trong local, hãy dùng mock hoặc test configuration thay vì nuốt lỗi rồi tạo client production-like bằng credential không rõ nguồn. Nếu client không kết nối được trong production, lỗi nên được phân loại rõ là DNS, TLS, authentication, authorization, timeout hay API response.
+If the client fails to connect locally, use a mock or test configuration rather than swallowing errors or faking a production-like client with unknown credentials. If the client fails to connect in production, classify the failure clearly as DNS, TLS, authentication, authorization, timeout, or API response.
 
-## 5. Connection pool và keep-alive
+## 5. Connection Pools and Keep-Alive
 
-HTTP transport thường giữ connection pool theo host, scheme và cấu hình TLS. Kết nối keep-alive có thể được tái sử dụng cho các request tới cùng API server khi server và client cho phép.
+HTTP transport usually maintains a connection pool keyed by host, scheme, and TLS configuration. Keep-alive connections can be reused for requests to the same API server when both server and client allow it.
 
-Các tham số cần xem xét:
+Parameters to consider:
 
-| Tham số | Tác dụng | Rủi ro nếu sai |
+| Parameter | Effect | Risk if Misconfigured |
 | --- | --- | --- |
-| Max connections | Giới hạn số kết nối đồng thời | Quá thấp gây chờ; quá cao gây tải API server |
-| Per-host limit | Giới hạn theo API server | Không phù hợp khi có nhiều endpoint hoặc proxy |
-| Idle timeout | Đóng connection nhàn rỗi | Quá ngắn làm mất lợi ích keep-alive |
-| Connect timeout | Giới hạn thời gian mở connection | Quá dài làm thread chờ khi route lỗi |
-| Read/response timeout | Giới hạn thời gian chờ response | Quá dài làm request treo và chiếm pool |
-| TLS settings | Xác minh API server | Sai CA gây lỗi handshake hoặc tạo cám dỗ tắt verify |
-| Retry policy | Thử lại lỗi tạm thời | Retry sai có thể nhân tải hoặc lặp thao tác không an toàn |
+| Max connections | Limits concurrent connections | Too low causes queuing; too high strains API server |
+| Per-host limit | Caps connections per API server | Misaligned when using multiple endpoints or proxies |
+| Idle timeout | Closes idle connections | Too short loses keep-alive benefits |
+| Connect timeout | Caps time to open a connection | Too long blocks threads when routes fail |
+| Read/response timeout | Caps time waiting for a response | Too long stalls requests and exhausts the pool |
+| TLS settings | Verifies API server identity | Wrong CA causes handshake errors or tempts disabling verification |
+| Retry policy | Retries transient errors | Wrong retries amplify load or repeat unsafe operations |
 
-Không nên tắt TLS verification để “sửa” lỗi certificate. Hãy kiểm tra CA, hostname, proxy và thời gian hệ thống. Một client dùng chung với TLS sai sẽ làm mọi chức năng Kubernetes trong JVM lỗi theo cùng cách.
+Never disable TLS verification to "fix" certificate errors. Inspect the CA, hostname, proxy, and system clock. A shared client with broken TLS causes every Kubernetes feature in the JVM to fail together.
 
-Một pool quá lớn không làm API server nhanh hơn. Hãy đặt giới hạn theo số request đồng thời thật sự, loại thao tác và quota của cluster. Discovery polling, config watch và request nghiệp vụ tới API server cần được tính cùng nhau.
+An oversized pool does not make the API server faster. Set limits based on real concurrency, operation types, and cluster quotas. Discovery polling, config watches, and business API server requests must be accounted for together.
 
-## 6. Request ngắn và watch dài là hai kiểu vòng đời
+## 6. Short Requests and Long Watches Have Two Lifecycles
 
-Request GET một resource thường bắt đầu, nhận response rồi kết thúc. Watch là một stream dài hơn, chờ sự kiện thay đổi và có thể bị ngắt bởi network, timeout, API server hoặc resource version.
+A GET request for a resource starts, receives a response, and finishes. A watch is a longer-lived stream that waits for change events and can be interrupted by network issues, timeouts, the API server, or stale resource versions.
 
 ~~~text
-Request ngắn:
-mở hoặc lấy connection -> gửi -> nhận response -> trả pool
+Short request:
+open or acquire connection -> send -> receive response -> return to pool
 
 Watch:
-mở connection -> giữ stream -> nhận nhiều event
-       -> reconnect khi cần -> đóng khi context dừng
+open connection -> hold stream -> receive multiple events
+       -> reconnect when needed -> close when context stops
 ~~~
 
-Không nên dùng cùng cách timeout cho request và watch:
+Do not apply the same timeout strategy to short requests and watches:
 
-- Request đọc ConfigMap cần response timeout hữu hạn.
-- Watch cần cơ chế stream/read timeout và reconnect phù hợp.
-- Watch phải đóng khi application dừng.
-- Reconnect phải có backoff và xử lý resource version.
-- Watch không nên tạo thêm một client mới mỗi lần reconnect nếu transport có thể tái sử dụng.
+- A request reading a ConfigMap needs a bounded response timeout.
+- A watch needs appropriate stream/read timeouts and reconnect handling.
+- Watches must close when the application stops.
+- Reconnects must use backoff and handle resource versions.
+- Watches should not instantiate a brand-new client on every reconnect if transport can be reused.
 
-Nếu watch bị đứt, client có thể cần liệt kê lại resource hoặc dùng resource version mới trước khi tiếp tục. Logic này thường thuộc thư viện informer/cache. Không nên tự nối stream bằng cách bỏ qua mọi lỗi hoặc lặp tight loop.
+If a watch drops, the client may need to re-list resources or obtain a fresh resource version before resuming. This logic usually belongs to an informer/cache library. Do not stitch streams together by ignoring all errors or spinning in a tight loop.
 
-Một watch đang bị treo không nên giữ toàn bộ thread pool của ứng dụng. Cần tách executor hoặc cấu hình async phù hợp nếu thư viện hỗ trợ. Đồng thời, hãy đặt giới hạn số watch theo namespace và resource.
+A stalled watch must not consume the application's entire thread pool. Use a separate executor or appropriate async configuration if supported by the library. Also limit the number of watches per namespace and resource.
 
-## 7. Cache và informer giảm tải API server
+## 7. Caching and Informers Reduce API Server Load
 
-Discovery hoặc config integration có thể dùng cache để tránh đọc API server cho mọi request. Một cache thường có luồng:
+Discovery or config integrations can use caches to avoid querying the API server on every request. A cache typically follows this flow:
 
 ~~~text
-list resource ban đầu
+initial resource list
         |
         v
-watch thay đổi
+watch changes
         |
         v
-cập nhật local cache
+update local cache
         |
         v
-application đọc cache
+application reads cache
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Giảm số GET lặp lại.
-- Giảm độ trễ cho lookup.
-- Có thể cung cấp danh sách instance nhanh hơn.
-- Giảm tải cho API server khi nhiều request nghiệp vụ cùng cần metadata.
+- Reduces repeated GET calls.
+- Lowers lookup latency.
+- Can serve instance lists faster.
+- Reduces load on the API server when many business requests need metadata.
 
-Đổi lại:
+Trade-offs:
 
-- Cache có độ trễ và có thể tạm thời cũ.
-- Watch có thể mất kết nối hoặc bị reset.
-- Bộ nhớ tăng theo số resource lưu.
-- RBAC cần phù hợp với list/watch.
-- Khi cache lỗi, ứng dụng cần quyết định fail, refresh hoặc dùng dữ liệu cũ.
+- Caches introduce lag and can be temporarily stale.
+- Watches can disconnect or reset.
+- Memory grows with the number of cached resources.
+- RBAC must permit list/watch.
+- When the cache fails, the application must decide whether to fail, refresh, or serve stale data.
 
-Cache không nên được xem là nguồn sự thật vĩnh viễn. Nếu route tới một Pod vừa bị xóa, client vẫn phải xử lý connection failure và retry an toàn. Discovery cache cho biết thông tin tại thời điểm gần đây; nó không loại bỏ race condition giữa lúc chọn endpoint và lúc kết nối.
+A cache must never be treated as an eternal source of truth. If traffic routes to a Pod that was just deleted, the client must still handle connection failures and retry safely. A discovery cache reflects recent state; it does not eliminate the race window between picking an endpoint and connecting.
 
-Với Secret, cache cần được xem xét chặt hơn vì dữ liệu nhạy cảm có thể tồn tại trong heap lâu hơn. Chỉ cache Secret khi thật sự cần, giới hạn scope và tránh đưa giá trị vào log hoặc metric.
+For Secrets, caching requires stricter scrutiny because sensitive data stays in heap memory longer. Cache Secrets only when genuinely required, limit scope, and keep values out of logs and metrics.
 
-## 8. Namespace và phạm vi client
+## 8. Namespaces and Client Scope
 
-Một client dùng chung có thể được cấu hình với namespace mặc định, nhưng mỗi thao tác vẫn có thể chỉ rõ namespace. Không nên để service layer tự nối chuỗi namespace từ input người dùng mà không kiểm tra.
+A shared client can be configured with a default namespace while still allowing individual operations to specify a namespace explicitly. Never let the service layer concatenate namespace strings from user input without validation.
 
-Có ba kiểu phạm vi thường gặp:
+Three common scopes:
 
-| Phạm vi | Khi phù hợp | Yêu cầu |
+| Scope | When Appropriate | Requirements |
 | --- | --- | --- |
-| Một namespace | Ứng dụng chỉ quản lý resource của chính nó | Role namespaced và namespace cố định |
-| Nhiều namespace được chọn | Platform service theo dõi vài namespace | RBAC và filter rõ từng namespace |
-| Toàn cluster | Thành phần hạ tầng thật sự cần | ClusterRole hẹp, audit và quota nghiêm ngặt |
+| Single namespace | App only manages its own resources | Namespaced Role and fixed namespace |
+| Selected multiple namespaces | Platform service tracks several namespaces | Explicit RBAC and filtering per namespace |
+| Cluster-wide | Infrastructure component genuinely requires it | Narrow ClusterRole, strict auditing, and quotas |
 
-Một client có thể dùng cùng API server nhưng không nên mặc định có quyền toàn cluster. Namespace mặc định trong cấu hình không tự giới hạn RBAC; Role/RoleBinding mới quyết định phạm vi quyền.
+A client can talk to the same API server without having cluster-wide permissions by default. A default namespace in client config does not enforce RBAC; Role/RoleBinding governs effective permissions.
 
-Nếu ứng dụng chỉ cần đọc ConfigMap của namespace shop, hãy cấu hình namespace đó và Role giới hạn. Nếu discovery cần xem Service ở nhiều namespace, hãy ghi rõ lý do và kiểm tra ảnh hưởng khi có resource trùng tên.
+If an application only needs to read ConfigMaps in the shop namespace, configure that namespace and a scoped Role. If discovery must observe Services across namespaces, document why and check for colliding resource names.
 
-## 9. RBAC gắn với thao tác của client
+## 9. RBAC Tied to Client Operations
 
-Kubernetes client có thể gọi nhiều verb khác nhau:
+A Kubernetes client can invoke various verbs:
 
-- get: đọc một resource theo tên.
-- list: lấy danh sách resource.
-- watch: nhận thay đổi resource.
-- create/update/patch/delete: thay đổi resource, chỉ dùng khi có nhu cầu rõ.
+- get: read a single resource by name.
+- list: retrieve a list of resources.
+- watch: receive resource change events.
+- create/update/patch/delete: mutate resources; use only when clearly needed.
 
-Ví dụ Role đọc ConfigMap đã biết tên:
+Example Role for reading a known ConfigMap by name:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -278,9 +278,9 @@ rules:
     verbs: ["get"]
 ~~~
 
-Một informer hoặc watch thường cần list và watch, không chỉ get. Một client discovery có thể cần đọc Service và EndpointSlice tùy implementation. Không nên đoán quyền từ tên class; hãy xem tài nguyên và thao tác mà code thực sự gọi.
+An informer or watch typically needs list and watch, not just get. A discovery client may need to read Service and EndpointSlice depending on the implementation. Do not guess permissions from class names; inspect the actual resources and operations the code invokes.
 
-RoleBinding gắn Role với ServiceAccount của Pod:
+RoleBinding binds the Role to the Pod's ServiceAccount:
 
 ~~~yaml
 apiVersion: v1
@@ -304,166 +304,166 @@ roleRef:
   name: order-config-reader
 ~~~
 
-Nếu Kubernetes client chạy trong workload riêng như Configuration Watcher hoặc Discovery Server, quyền phải gắn với ServiceAccount của workload đó. Không mở rộng Role của ứng dụng nghiệp vụ khi thành phần thực sự nhận 403 là watcher.
+If the Kubernetes client runs in a separate workload such as Configuration Watcher or Discovery Server, permissions must be bound to that workload's ServiceAccount. Do not widen the business application's Role when the component actually receiving 403 is the watcher.
 
-## 10. Token, CA và xoay vòng credential
+## 10. Tokens, CAs, and Credential Rotation
 
-Kubernetes client thường cần credential và CA để gọi API server. Các dữ liệu này có vòng đời:
+A Kubernetes client typically needs credentials and a CA to call the API server. This data has a lifecycle:
 
-- Token có thể được xoay vòng hoặc thay thế.
-- CA có thể thay đổi khi cluster được quản lý lại.
-- API server endpoint có thể thay đổi theo môi trường.
-- Proxy hoặc NetworkPolicy có thể thay đổi.
-- Kubelet có thể cập nhật file mounted từ Secret/ServiceAccount.
+- Tokens can be rotated or replaced.
+- CAs can change when the cluster is re-managed.
+- The API server endpoint can change across environments.
+- Proxies or NetworkPolicies can change.
+- Kubelet can update files mounted from Secrets/ServiceAccounts.
 
-Client đọc token một lần khi khởi tạo có thể không tự nhận giá trị mới. Khả năng reload phụ thuộc loại token, thư viện và cách cấu hình. Nếu cluster dùng projected token hoặc credential rotation, hãy kiểm tra client có đọc lại file, hỗ trợ refresh hoặc cần khởi tạo lại an toàn.
+A client that reads a token once at initialization might not automatically pick up new values. Reload capability depends on the token type, library, and configuration. If the cluster uses projected tokens or credential rotation, verify whether the client re-reads files, supports refresh, or requires safe reinitialization.
 
-Không nên copy token vào một biến string global lâu hơn cần thiết hoặc log token để debug. Nếu client cần giữ credential trong memory để gửi request, hãy giảm scope, bảo vệ log và hiểu rằng JVM heap vẫn có thể chứa dữ liệu cho tới khi được thu hồi.
+Do not copy tokens into a global string variable longer than necessary or log tokens for debugging. If the client must keep credentials in memory to send requests, minimize scope, protect logs, and understand that the JVM heap may retain data until garbage collection.
 
-CA certificate không nên bị bỏ qua bằng trust-all hoặc hostname verification disabled. Nếu lỗi TLS xuất hiện sau rotation, kiểm tra file CA, volume projection, path, permission và lifecycle của HTTP transport.
+CA certificates must never be bypassed with trust-all or disabled hostname verification. If TLS errors appear after rotation, inspect the CA file, volume projection, path, file permissions, and HTTP transport lifecycle.
 
-Khi cần recreate client để nhận credential mới, không được tạo client mới trước mỗi request. Hãy dùng lifecycle controller có giới hạn: tạo client mới, chuyển traffic, đóng client cũ sau khi request/watch đã kết thúc.
+When recreating a client to pick up fresh credentials, never construct a new client before every request. Use a bounded lifecycle controller: build the new client, switch traffic, and close the old client once in-flight requests/watches finish.
 
-## 11. Timeout, retry và idempotency
+## 11. Timeouts, Retries, and Idempotency
 
-Kubernetes API server có thể chậm, bị giới hạn hoặc tạm thời không truy cập được. Client cần timeout và retry có chủ đích.
+The Kubernetes API server can be slow, rate-limited, or temporarily unreachable. Clients require deliberate timeouts and retries.
 
-| Loại lỗi | Có thể retry? | Lưu ý |
+| Error Type | Retryable? | Notes |
 | --- | --- | --- |
-| DNS/TCP timeout tạm thời | Có thể | Backoff, giới hạn số lần và kiểm tra tải |
-| TLS lỗi chứng thư | Không nên retry mù | Sửa CA/hostname/cấu hình |
-| 401 Unauthorized | Không retry vô hạn | Kiểm tra token hoặc credential |
-| 403 Forbidden | Không retry mù | Kiểm tra RBAC và resource |
-| 404 Not Found | Tùy semantics | Resource có thể đã bị xóa hoặc sai namespace |
-| 409 Conflict | Có thể với chiến lược read-modify-write | Dùng resourceVersion và xử lý cạnh tranh |
-| 429 Too Many Requests | Có thể | Tôn trọng Retry-After/backoff và quota |
-| 5xx API server | Có thể | Backoff, circuit behavior và quan sát |
+| Transient DNS/TCP timeout | Possible | Use backoff, retry caps, and check load |
+| TLS certificate error | Do not retry blindly | Fix CA/hostname/configuration |
+| 401 Unauthorized | Do not retry infinitely | Inspect token or credentials |
+| 403 Forbidden | Do not retry blindly | Inspect RBAC and resource |
+| 404 Not Found | Depends on semantics | Resource may be deleted or wrong namespace |
+| 409 Conflict | Possible with read-modify-write | Use resourceVersion and handle contention |
+| 429 Too Many Requests | Possible | Respect Retry-After/backoff and quotas |
+| 5xx API server | Possible | Use backoff, circuit breaking, and observability |
 
-GET thường dễ retry hơn thao tác mutation, nhưng vẫn cần giới hạn. PATCH hoặc update có thể cần resourceVersion để tránh ghi đè thay đổi của thành phần khác. Không lặp lại create mà không xử lý AlreadyExists hoặc idempotency.
+GETs are usually safer to retry than mutations, though limits still apply. PATCH or update operations may need resourceVersion to avoid overwriting changes from another component. Never repeat creates without handling AlreadyExists or idempotency.
 
-Retry cho watch phải khác retry cho request. Khi reconnect, dùng backoff có jitter để nhiều replica không cùng reconnect tại một thời điểm. Nếu mọi Pod đều tạo watch mới sau cùng một delay cố định, API server có thể nhận một đợt tải đột biến.
+Watch retries must differ from request retries. When reconnecting, use jittered backoff so multiple replicas do not reconnect simultaneously. If every Pod opens a new watch after the exact same fixed delay, the API server can get hit by a sudden burst.
 
-Timeout phải bao gồm cả thời gian chờ connection và response phù hợp. Timeout vô hạn che giấu API server lỗi và làm cạn thread/connection pool.
+Timeouts must cover both connection establishment and response waiting appropriately. Infinite timeouts mask API server failures and exhaust thread/connection pools.
 
-## 12. Thread safety và chia sẻ client
+## 12. Thread Safety and Sharing the Client
 
-Nhiều Kubernetes client hiện đại được thiết kế để dùng đồng thời, nhưng không nên suy đoán mọi object trong SDK đều thread-safe. Cần phân biệt:
+Many modern Kubernetes clients are designed for concurrent use, but you should not assume every object in an SDK is thread-safe. Distinguish:
 
-- Client hoặc HTTP transport có thể được chia sẻ.
-- Builder thường chỉ nên dùng trong giai đoạn tạo client.
-- Request builder hoặc operation object có thể chứa state và không nên chia sẻ bừa bãi.
-- Object model trả về có thể được sửa trong memory; không dùng chung mutable object giữa thread nếu không cần.
-- Cache/informer có synchronization riêng, nhưng callback của ứng dụng vẫn phải an toàn.
+- The client or HTTP transport can be shared.
+- Builders should typically only be used during client construction.
+- Request builders or operation objects may hold state and should not be shared arbitrarily.
+- Returned model objects can be mutated in memory; do not share mutable objects across threads unnecessarily.
+- Caches/informers have internal synchronization, but application callbacks must still be thread-safe.
 
-Một nguyên tắc an toàn là share client cấp application, tạo operation/request chain cho từng thao tác, và không lưu object request mutable vào singleton dùng chung.
+A safe rule is to share the application-level client, build fresh operation/request chains per operation, and avoid storing mutable request objects in shared singletons.
 
-Nếu client có async callback, callback không nên thực hiện công việc nặng trên thread nhận sự kiện. Đưa công việc sang executor có giới hạn và xử lý backpressure. Nếu callback ném exception, cần biết thư viện có dừng watch, retry hay chỉ log.
+If the client uses async callbacks, callbacks must not run heavy work on the event-receiving thread. Offload work to a bounded executor and handle backpressure. If a callback throws an exception, check whether the library stops the watch, retries, or merely logs it.
 
-## 13. Đóng client khi ứng dụng dừng
+## 13. Closing the Client on Application Shutdown
 
-Khi Spring context dừng do rollout, SIGTERM hoặc scale down, client cần giải phóng:
+When the Spring context stops due to a rollout, SIGTERM, or scale-down, the client needs to release:
 
-- HTTP connection pool.
-- Watch stream.
-- Scheduled task.
-- Executor.
-- Timer và callback.
-- File hoặc resource liên quan đến TLS/credential nếu thư viện giữ riêng.
+- HTTP connection pools.
+- Watch streams.
+- Scheduled tasks.
+- Executors.
+- Timers and callbacks.
+- Files or resources tied to TLS/credentials if managed separately by the library.
 
-Một shutdown đúng nên theo thứ tự:
-
-~~~text
-Nhận tín hiệu dừng
-      |
-      v
-Ngừng nhận request/watch mới
-      |
-      v
-Đợi thao tác đang chạy trong thời gian giới hạn
-      |
-      v
-Đóng watch và client transport
-      |
-      v
-Thoát container
-~~~
-
-Kubernetes gửi SIGTERM rồi chờ termination grace period theo cấu hình. Nếu client đóng quá muộn, Pod có thể bị kill khi stream hoặc connection chưa được giải phóng. Nếu đóng quá sớm, request nghiệp vụ đang phục vụ có thể lỗi.
-
-Không nên gọi close() từ một request handler hoặc từ service con khi client là singleton dùng chung. Hãy giao quyền đóng cho bean sở hữu client hoặc lifecycle của application context.
-
-Nếu thư viện client không tự tích hợp với Spring lifecycle, cần bọc nó trong bean có @PreDestroy, DisposableBean hoặc cơ chế lifecycle tương ứng, sau khi kiểm tra API thực tế của thư viện.
-
-## 14. Một Kubernetes client hay nhiều client?
-
-Một client dùng chung thường đủ khi:
-
-- Cùng API server.
-- Cùng credential.
-- Chính sách TLS giống nhau.
-- Cùng giới hạn và namespace logic.
-- Các thao tác có thể chia sẻ pool.
-
-Có thể cân nhắc client riêng khi:
-
-- Hai API server khác nhau.
-- Credential và tenant khác nhau.
-- TLS/proxy khác nhau.
-- Một workload phải tách rõ quyền hoặc quota.
-- Watch dài cần transport riêng để không chiếm pool request.
-- Chính sách timeout khác biệt lớn và không thể cấu hình theo operation.
-
-Nhiều client làm tăng chi phí và complexity. Mỗi client có thể tạo pool, executor, watch và metric riêng. Nếu tạo client riêng vì namespace khác nhưng cùng API server và credential, hãy xem liệu namespace scope ở operation và RBAC đã đủ hay chưa.
-
-Nếu tách client vì bảo mật, tách cả ServiceAccount/workload khi cần. Chỉ tạo hai object Java trong cùng JVM không tạo ra ranh giới RBAC; cả hai vẫn dùng cùng danh tính Pod nếu gọi API in-cluster.
-
-## 15. Cache, stale data và race condition
-
-Một client discovery có thể đọc endpoint từ cache rồi gọi tới một Pod đã bị thay thế. Đây là race condition bình thường trong hệ phân tán:
+A clean shutdown should follow this sequence:
 
 ~~~text
-T0: cache thấy Pod A
-T1: ứng dụng chọn Pod A
-T2: Kubernetes loại Pod A khỏi Service
-T3: request tới Pod A thất bại
-T4: client refresh hoặc chọn đích khác
+Receive stop signal
+      |
+      v
+Stop accepting new requests/watches
+      |
+      v
+Wait for in-flight operations within a bounded period
+      |
+      v
+Close watches and client transport
+      |
+      v
+Exit container
 ~~~
 
-Thiết kế phải xử lý lỗi ở T3. Không nên coi cache là cam kết rằng endpoint còn sống. Timeout, retry an toàn, load balancing và readiness chỉ giảm xác suất; chúng không loại bỏ cửa sổ thay đổi.
+Kubernetes sends SIGTERM and waits for the configured termination grace period. If the client closes too late, the Pod may be killed before streams or connections are released. If it closes too early, active business requests may fail.
 
-Khi dùng Service DNS, lớp Service của Kubernetes có thể chọn endpoint hiện tại, nhưng một connection keep-alive hoặc DNS cache cũng có semantics riêng. HTTP client cần xử lý connection reset và retry request chỉ khi nghiệp vụ cho phép.
+Do not call close() from a request handler or child service when the client is a shared singleton. Delegate closing to the owning bean or application context lifecycle.
 
-Khi dùng EndpointSlice trực tiếp, cần hiểu điều kiện ready, serving và terminating theo cơ chế client/library. Không nên tự lọc endpoint bằng một quy tắc đơn giản mà bỏ qua trạng thái rollout hoặc termination.
+If the client library does not integrate automatically with Spring's lifecycle, wrap it in a bean with @PreDestroy, DisposableBean, or an equivalent lifecycle hook after checking the library's actual API.
 
-## 16. Kiểm tra hiệu năng và tải API server
+## 14. One Kubernetes Client or Multiple Clients?
 
-Trước khi tăng replica ứng dụng, hãy ước lượng tải client:
+A single shared client is usually enough when:
 
-| Nguồn tải | Ví dụ |
+- Same API server.
+- Same credentials.
+- Same TLS policy.
+- Same limits and logical namespace boundaries.
+- Operations can share a pool.
+
+Separate clients may be considered when:
+
+- Two different API servers.
+- Different credentials and tenants.
+- Different TLS/proxy settings.
+- A workload must strictly isolate permissions or quotas.
+- Long-lived watches need dedicated transport so they do not occupy the request pool.
+- Timeout policies differ dramatically and cannot be configured per operation.
+
+Multiple clients add cost and complexity. Each client may allocate its own pool, executor, watches, and metrics. If creating a separate client only for a different namespace against the same API server and credentials, check whether operation-level namespace scoping and RBAC are already sufficient.
+
+If separating clients for security, separate the ServiceAccount/workload too when needed. Simply instantiating two Java objects in the same JVM does not create an RBAC boundary; both still share the Pod's identity when calling the API in-cluster.
+
+## 15. Caches, Stale Data, and Race Conditions
+
+A discovery client can read an endpoint from cache and then call a Pod that has already been replaced. This is a normal race condition in distributed systems:
+
+~~~text
+T0: cache sees Pod A
+T1: application selects Pod A
+T2: Kubernetes removes Pod A from Service
+T3: request to Pod A fails
+T4: client refreshes or picks another target
+~~~
+
+The design must handle the failure at T3. Never treat a cache as a guarantee that an endpoint is still alive. Timeouts, safe retries, load balancing, and readiness only shrink the probability; they do not eliminate the race window.
+
+When using Service DNS, Kubernetes's Service layer can route to current endpoints, though keep-alive connections or DNS caches also have their own semantics. The HTTP client must handle connection resets and retry requests only when business semantics allow.
+
+When using EndpointSlice directly, understand ready, serving, and terminating conditions according to the client/library mechanism. Do not invent naive endpoint filters that ignore rollout or termination state.
+
+## 16. Performance Checks and API Server Load
+
+Before scaling up application replicas, estimate client load:
+
+| Load Source | Example |
 | --- | --- |
-| Request discovery | Mỗi request đọc danh sách Service |
-| Polling config | Mỗi Pod GET ConfigMap theo chu kỳ |
-| Watch | Mỗi Pod hoặc mỗi workload giữ stream resource |
-| Reconnect | Watch reconnect sau network/API error |
-| Startup | Mọi replica list/get resource khi rollout |
-| Retry | Request lặp lại khi timeout hoặc 429 |
+| Discovery requests | Reading the Service list on every request |
+| Config polling | Each Pod periodically GETs a ConfigMap |
+| Watches | Each Pod or workload holds a resource stream |
+| Reconnects | Watches reconnect after network/API errors |
+| Startup | Every replica lists/gets resources during rollout |
+| Retries | Repeated requests on timeouts or 429 |
 
-Tái sử dụng connection giảm handshake nhưng không tự giảm số request. Cache và watch có thể giảm polling, nhưng watch cần RBAC và quản lý reconnect. Một ứng dụng có hàng trăm replica không nên để mỗi request nghiệp vụ gọi API server để tìm cùng một Service.
+Connection reuse eliminates handshakes, not request counts. Caching and watches can reduce polling, though watches require RBAC and reconnect management. An application with hundreds of replicas must not have every business request call the API server to look up the same Service.
 
-Hãy theo dõi:
+Monitor:
 
-- Latency tới Kubernetes API.
-- Tỷ lệ 401/403/404/409/429/5xx.
-- Số request theo resource và verb.
-- Số connection đang mở và idle.
-- Số watch đang hoạt động và reconnect.
-- Kích thước cache và tuổi dữ liệu.
-- Thời gian chờ shutdown.
-- Số Pod readiness fail do client không khởi tạo được.
+- Latency to the Kubernetes API.
+- Rates of 401/403/404/409/429/5xx.
+- Request counts by resource and verb.
+- Open and idle connection counts.
+- Active watches and reconnect counts.
+- Cache size and data age.
+- Shutdown wait duration.
+- Pod readiness failures caused by client initialization failures.
 
-## 17. Ví dụ thiết kế client trong Spring
+## 17. Example Client Design in Spring
 
-Ví dụ dưới chỉ minh họa ranh giới ownership, không phụ thuộc vào một SDK cụ thể:
+The example below illustrates ownership boundaries without tying to a specific SDK:
 
 ~~~java
 @Configuration
@@ -499,68 +499,67 @@ public class ConfigMapReader {
 }
 ~~~
 
-Tên type và method trong ví dụ cần thay theo SDK thực tế. Ý nghĩa thiết kế là:
+Type and method names in the example should be adapted to the actual SDK. The design intent is:
 
-- Bean client được tạo một lần theo application context.
-- Service inject client thay vì tự tạo client.
-- Resource lookup có namespace và name rõ.
-- Dữ liệu bắt buộc được validate.
-- Lifecycle đóng client thuộc bean sở hữu.
+- The client bean is created once per application context.
+- Services inject the client instead of instantiating their own.
+- Resource lookups specify namespace and name explicitly.
+- Required data is validated.
+- Client shutdown lifecycle belongs to the owning bean.
 
-Nếu SDK không dùng method close hoặc Spring starter đã sở hữu client, không thêm destroyMethod mù quáng. Có thể làm client bị đóng hai lần hoặc đóng client mà bean khác còn dùng. Hãy xác định ownership trước khi cấu hình shutdown.
+If the SDK does not use a `close` method or a Spring starter already owns the client, do not blindly add `destroyMethod`. Doing so can close the client twice or close a client still used by other beans. Determine ownership before configuring shutdown.
 
-## 18. Chẩn đoán lỗi vòng đời client
+## 18. Diagnosing Client Lifecycle Failures
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Số connection tăng theo request | Tạo client trong service method | Đường tạo client, pool metric, heap/thread |
-| API server bị nhiều GET lặp lại | Không cache hoặc polling quá ngắn | Request rate, discovery/config strategy |
-| Watch reconnect liên tục | Timeout, network, resourceVersion hoặc backoff sai | Watch log, API response, jitter |
-| 403 ngay sau startup | ServiceAccount/RoleBinding không đúng | Pod identity, namespace, verbs/resources |
-| TLS handshake lỗi | CA, hostname hoặc proxy sai | CA path, certificate chain, system time |
-| App dừng chậm | Watch/executor/client không đóng | SIGTERM log, termination grace period |
-| Config cũ sau rotation | Client đọc token/config một lần | Reload semantics, file mount, client lifecycle |
-| Retry làm tải tăng | Retry không có backoff hoặc retry lỗi không nên retry | Status code, retry budget, jitter |
-| Local cố dùng in-cluster config | Profile hoặc detection sai | Active profiles, environment, kubeconfig |
+| Connections grow with requests | Client created inside service method | Client creation path, pool metrics, heap/threads |
+| API server hit by repeated GETs | No cache or polling interval too short | Request rate, discovery/config strategy |
+| Continuous watch reconnects | Timeout, network, resourceVersion, or bad backoff | Watch logs, API responses, jitter |
+| 403 right after startup | Incorrect ServiceAccount/RoleBinding | Pod identity, namespace, verbs/resources |
+| TLS handshake error | Wrong CA, hostname, or proxy | CA path, certificate chain, system time |
+| Slow app shutdown | Watch/executor/client not closed | SIGTERM logs, termination grace period |
+| Stale config after rotation | Client reads token/config only once | Reload semantics, file mounts, client lifecycle |
+| Retries amplify load | No backoff or retrying non-retryable errors | Status codes, retry budget, jitter |
+| Local tries to use in-cluster config | Wrong profile or environment detection | Active profiles, environment, kubeconfig |
 
-Khi lỗi xảy ra, hãy xác định nó thuộc lớp nào: tạo client, TLS, authentication, authorization, transport, API semantics, cache/watch hay shutdown. Một lỗi 403 không được sửa bằng cách tăng connection pool; lỗi pool không được sửa bằng cách mở RBAC.
+When an error occurs, pinpoint its layer: client creation, TLS, authentication, authorization, transport, API semantics, cache/watch, or shutdown. A 403 error is not fixed by enlarging the connection pool; a pool exhaustion error is not fixed by loosening RBAC.
 
-## 19. Checklist thiết kế
+## 19. Design Checklist
 
-Trước khi đưa Kubernetes client vào ứng dụng Spring, hãy kiểm tra:
+Before introducing a Kubernetes client into a Spring application, verify:
 
-- Client được tạo ở một ranh giới lifecycle rõ ràng.
-- Không tạo client mới theo từng request.
-- Connection pool, timeout và giới hạn đồng thời phù hợp tải thật.
-- Request ngắn và watch dài dùng semantics timeout/reconnect riêng.
-- Watch được đóng khi application context dừng.
-- Retry có backoff, jitter, budget và phân loại status code.
-- Mutation có xử lý conflict và idempotency.
-- Client và operation object được chia sẻ theo thread-safety của SDK.
-- Namespace và resource scope được giới hạn.
-- ServiceAccount, Role và RoleBinding thuộc đúng workload.
-- Token, CA và credential rotation đã được xem xét.
-- Không tắt TLS verification để né lỗi certificate.
-- Cache có giới hạn tuổi, bộ nhớ và xử lý stale data.
-- Discovery không gọi API server cho mọi request nghiệp vụ nếu cache/Service đủ dùng.
-- Secret không đi vào log, metric, dump hoặc exception.
-- Client được đóng đúng một lần bởi owner.
-- Readiness và shutdown phản ánh khả năng client thật sự sẵn sàng.
+- The client is created at an explicit lifecycle boundary.
+- No new client is instantiated per request.
+- Connection pool, timeouts, and concurrency limits fit real load.
+- Short requests and long watches use distinct timeout/reconnect semantics.
+- Watches close when the application context stops.
+- Retries use backoff, jitter, budgets, and status-code classification.
+- Mutations handle conflicts and idempotency.
+- Clients and operation objects are shared according to SDK thread-safety rules.
+- Namespace and resource scopes are restricted.
+- ServiceAccount, Role, and RoleBinding belong to the right workload.
+- Token, CA, and credential rotation are accounted for.
+- TLS verification is never disabled to bypass certificate errors.
+- Caches enforce age/memory bounds and handle stale data.
+- Discovery does not call the API server on every business request when cache/Service suffices.
+- Secrets never leak into logs, metrics, dumps, or exceptions.
+- The client is closed exactly once by its owner.
+- Readiness and shutdown accurately reflect client readiness.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-1. Vì sao tạo Kubernetes client theo mỗi request gây hại cho connection pool và API server?
-2. Khác biệt giữa Kubernetes client và HTTP client gọi Service là gì?
-3. Khi nào nên dùng một client singleton trong Spring?
-4. Vì sao watch cần lifecycle và retry khác request GET?
-5. Cache discovery có thể trả dữ liệu cũ trong tình huống nào?
-6. Tại sao client có token vẫn có thể nhận 403?
-7. Khi nào cần nhiều client thay vì một client dùng chung?
-8. Vì sao tắt TLS verification không phải cách xử lý lỗi CA?
-9. Client cần làm gì khi token hoặc CA được xoay vòng?
-10. Khi Pod nhận SIGTERM, những resource nào cần được đóng trước khi process thoát?
-11. Vì sao tăng connection pool không giải quyết được lỗi RBAC?
-12. Bằng chứng nào cho thấy client đang được tái sử dụng thay vì tạo mới theo request?
+1. Why does creating a Kubernetes client per request harm connection pools and the API server?
+2. What is the difference between a Kubernetes client and an HTTP client calling a Service?
+3. When should a singleton client be used in Spring?
+4. Why do watches require different lifecycle and retry handling than GET requests?
+5. Under what circumstances can a discovery cache return stale data?
+6. Why can a client with a valid token still receive 403?
+7. When are multiple clients needed instead of one shared client?
+8. Why is disabling TLS verification the wrong way to resolve CA errors?
+9. What must a client do when a token or CA is rotated?
+10. When a Pod receives SIGTERM, which resources must be closed before the process exits?
+11. Why does increasing the connection pool size not fix RBAC errors?
+12. What evidence shows that a client is being reused rather than created per request?
 
-Kubernetes client nên được xem là một thành phần hạ tầng có connection pool, credential, cache và vòng đời riêng. Hãy tạo client ở cấp application, tái sử dụng transport, giới hạn namespace và RBAC, quản lý watch/retry theo đúng semantics, rồi đóng client có kiểm soát khi Spring dừng. Với Spring Cloud Kubernetes, thiết kế này giúp discovery và config giảm tải API server mà vẫn xử lý được stale data, credential rotation và lỗi mạng trong thực tế.
-
+A Kubernetes client should be treated as an infrastructure component with its own connection pool, credentials, cache, and lifecycle. Instantiate the client at the application level, reuse its transport, restrict namespaces and RBAC, manage watches and retries with proper semantics, and close the client cleanly when Spring shuts down. With Spring Cloud Kubernetes, this design lets discovery and configuration reduce API server load while properly handling stale data, credential rotation, and real-world network errors.

@@ -1,60 +1,60 @@
-# Khởi tạo MCP Server tối thiểu bằng Spring Boot starter
+# Initializing a Minimal MCP Server with the Spring Boot Starter
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Xây dựng MCP Server đầu tiên qua STDIO** của module **SPRING_AI_MCP**, chúng ta sẽ tạo một ứng dụng Spring Boot đóng vai trò **Model Context Protocol (MCP) Server**. Server công bố một công cụ đơn giản, chạy như tiến trình cục bộ, nhận yêu cầu MCP từ `stdin` và trả thông điệp qua `stdout`. Một MCP Client có thể khởi chạy chương trình này, khám phá công cụ và gọi công cụ từ ứng dụng AI, chẳng hạn khi tích hợp với `ChatClient` của Spring AI.
+In the **Building Your First MCP Server over STDIO** chapter of the **SPRING_AI_MCP** module, we will create a Spring Boot application acting as a **Model Context Protocol (MCP) Server**. The server exposes a simple tool, runs as a local process, receives MCP requests from `stdin`, and returns messages via `stdout`. An MCP Client can launch this program, discover the tool, and invoke it from an AI application, such as when integrating with Spring AI's `ChatClient`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định vai trò của **Spring Boot starter**, **MCP Server**, **tool callback** và **STDIO transport**.
-- Tạo cấu trúc dự án Spring Boot với dependency MCP Server phù hợp.
-- Khai báo một phương thức nghiệp vụ thành MCP tool bằng annotation `@Tool` và đăng ký qua `MethodToolCallbackProvider`.
-- Thiết lập ứng dụng chạy **không có HTTP server**, tắt banner và giữ `stdout` sạch cho JSON-RPC.
-- Đóng gói ứng dụng thành executable JAR và cấu hình một MCP Client chạy JAR này như tiến trình con.
-- Phân biệt lỗi khởi tạo, lỗi giao thức, lỗi schema và lỗi nghiệp vụ khi kiểm thử.
-- Xác định những giới hạn bảo mật cơ bản trước khi nối công cụ với hệ thống thật.
+- Identify the roles of the **Spring Boot starter**, **MCP Server**, **tool callback**, and **STDIO transport**.
+- Create a Spring Boot project structure with the appropriate MCP Server dependency.
+- Declare a business method as an MCP tool using the `@Tool` annotation and register it via `MethodToolCallbackProvider`.
+- Configure the application to run **without an HTTP server**, disable the banner, and keep `stdout` clean for JSON-RPC.
+- Package the application into an executable JAR and configure an MCP Client to run this JAR as a child process.
+- Distinguish between initialization errors, protocol errors, schema errors, and business logic errors during testing.
+- Identify fundamental security boundaries before connecting tools to real systems.
 
-**Kết quả mong đợi:** một MCP Server nhỏ tên `hello-mcp-server` công bố tool `say_hello`. Khi client gọi tool với `{"name":"Lan"}`, server trả lời bằng lời chào. Chúng ta chọn nghiệp vụ không có dữ liệu nhạy cảm để tập trung học cách dựng server; khi đưa vào ứng dụng thực tế, vẫn cần kiểm soát quyền, tài nguyên và dữ liệu.
+**Expected outcome:** a small MCP Server named `hello-mcp-server` that exposes the `say_hello` tool. When a client calls the tool with `{"name":"Lan"}`, the server replies with a greeting. We choose business logic with no sensitive data to focus on learning how to build the server; when moving to production applications, you still need access control, resource limits, and data protection.
 
-## 1. MCP Server tối thiểu gồm những gì?
+## 1. What Does a Minimal MCP Server Consist Of?
 
-MCP cung cấp một hợp đồng giao tiếp chung để ứng dụng AI truy cập **tools**, **resources** và **prompts**. Ở ví dụ đầu tiên, chỉ cần công bố **một tool**. Một MCP Server đầy đủ không bắt buộc phải có cả ba loại khả năng ngay từ đầu.
+MCP provides a common communication contract for AI applications to access **tools**, **resources**, and **prompts**. In this first example, we only need to expose **one tool**. A full MCP Server does not have to support all three capability types from the start.
 
-Có thể nhìn kiến trúc như sau:
+You can view the architecture as follows:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> H["Ứng dụng AI / ChatClient"]
-    H --> C["MCP Client<br/>quản lý kết nối STDIO"]
-    C -->|"stdin: initialize, tools/list, tools/call"| S["Spring Boot MCP Server<br/>tiến trình con"]
+    U["User"] --> H["AI Application / ChatClient"]
+    H --> C["MCP Client<br/>manages STDIO connection"]
+    C -->|"stdin: initialize, tools/list, tools/call"| S["Spring Boot MCP Server<br/>child process"]
     S -->|"stdout: JSON-RPC response"| C
     S --> T["ToolCallbackProvider"]
     T --> F["Tool say_hello"]
-    S -. "stderr: nhật ký vận hành" .-> L["Log / chẩn đoán"]
+    S -. "stderr: operational logs" .-> L["Logs / diagnostics"]
 ```
 
-**Bốn phần cần phân biệt:**
+**Four parts to distinguish:**
 
-| Thành phần | Vai trò trong bài | Lưu ý |
+| Component | Role in this lesson | Notes |
 | --- | --- | --- |
-| **Spring Boot application** | Khởi tạo ApplicationContext, quản lý bean, cấu hình và vòng đời ứng dụng. | Chạy dưới dạng tiến trình riêng; không cần giao diện web. |
-| **Spring AI MCP Server starter** | Tự cấu hình MCP Server và transport theo thuộc tính của ứng dụng. | Phải chọn artifact và phiên bản tương thích với Spring Boot và Spring AI. |
-| **Tool callback** | Biến một phương thức Java thành tool có tên, mô tả và schema để MCP Server công bố. | Mô tả tool giúp mô hình chọn đúng chức năng nhưng không cấp quyền. |
-| **STDIO transport** | Nhận thông điệp MCP qua standard input, ghi phản hồi qua standard output. | `stdout` chỉ chứa thông điệp giao thức; log chuyển sang `stderr`. |
+| **Spring Boot application** | Initializes the ApplicationContext, manages beans, configuration, and application lifecycle. | Runs as a standalone process; no web interface needed. |
+| **Spring AI MCP Server starter** | Auto-configures the MCP Server and transport according to application properties. | Must choose an artifact and version compatible with Spring Boot and Spring AI. |
+| **Tool callback** | Turns a Java method into a tool with a name, description, and schema for the MCP Server to expose. | The tool description helps the model pick the right function, but does not grant permissions. |
+| **STDIO transport** | Receives MCP messages over standard input and writes responses over standard output. | `stdout` carries protocol messages only; logs go to `stderr`. |
 
-Trong mô hình này, **MCP Client thường là bên khởi chạy tiến trình MCP Server** và giữ các pipe để giao tiếp. Việc gọi tool không có nghĩa mỗi lần sẽ tạo tiến trình mới: một kết nối có thể tái sử dụng cùng tiến trình cho nhiều request.
+In this model, the **MCP Client is typically the side that spawns the MCP Server process** and holds the pipes for communication. Calling a tool does not mean spawning a new process every time: a single connection can reuse the same process across multiple requests.
 
-Một ứng dụng Spring AI sử dụng `ChatClient` có thể nằm ở tiến trình host, còn server tool chạy riêng. LLM đề xuất gọi tool, nhưng **host quyết định cung cấp tool nào và server quyết định có thực thi lời gọi hay không**.
+A Spring AI application using `ChatClient` may reside in the host process, while the tool server runs separately. The LLM proposes a tool call, but **the host decides which tools to provide and the server decides whether to execute the call**.
 
-## 2. Chuẩn bị môi trường và dependency
+## 2. Preparing the Environment and Dependencies
 
-### Điều kiện ban đầu
+### Prerequisites
 
-Bạn cần có JDK phù hợp phiên bản Spring Boot/Spring AI được chọn (các dòng Spring AI hiện đại sử dụng Java 17 trở lên), Maven hoặc Maven Wrapper và một IDE để viết Java. Máy chạy MCP Client cũng cần tìm được executable Java và file JAR server.
+You need a JDK compatible with your chosen Spring Boot/Spring AI versions (modern Spring AI releases use Java 17 or newer), Maven or the Maven Wrapper, and an IDE for writing Java. The machine running the MCP Client must also be able to locate the Java executable and the server JAR file.
 
-Để tránh cấu hình không tương thích, hãy chọn **một cặp phiên bản Spring Boot và Spring AI được tài liệu phát hành của dự án xác nhận hỗ trợ**. Ví dụ `spring-ai.version` trong `pom.xml` phải tương ứng với starter thực tế có trong repository. Phiên bản Maven của thư viện **khác** với chuỗi `protocolVersion` được thương lượng trong MCP.
+To avoid incompatible configurations, choose **a Spring Boot and Spring AI version pair confirmed as supported by the project's release documentation**. For example, `spring-ai.version` in `pom.xml` must correspond to an actual starter available in the repository. The Maven version of the library is **different** from the `protocolVersion` string negotiated in MCP.
 
-### Tổ chức dự án tối thiểu
+### Minimal Project Layout
 
 ```text
 hello-mcp-server/
@@ -70,11 +70,11 @@ hello-mcp-server/
             └── logback-spring.xml
 ```
 
-Với Spring Boot, phần mã cần ít lớp vì starter đảm nhận việc thiết lập MCP Server. Chúng ta không cần tự viết vòng lặp đọc từng dòng `stdin`, tự serialize JSON-RPC hay tạo `@RestController`.
+With Spring Boot, the code requires very few classes because the starter handles setting up the MCP Server. We do not need to write a manual loop reading `stdin` line by line, serialize JSON-RPC ourselves, or create a `@RestController`.
 
-### Maven: thêm Spring AI MCP Server starter
+### Maven: Adding the Spring AI MCP Server Starter
 
-Một dự án Spring Boot sử dụng Maven có thể khai báo các phần chính sau (đặt trong `pom.xml`):
+A Spring Boot project using Maven can declare the following main sections (placed in `pom.xml`):
 
 ```xml
 <properties>
@@ -115,15 +115,15 @@ Một dự án Spring Boot sử dụng Maven có thể khai báo các phần ch�
 </build>
 ```
 
-Đây là **phần trích của POM**, không phải file POM hoàn chỉnh. Hãy tạo dự án Spring Boot có `spring-boot-starter-parent` hoặc quản lý phiên bản Boot tương ứng, rồi thêm các phần trên. Thay `REPLACE_WITH_COMPATIBLE_SPRING_AI_VERSION` bằng phiên bản thực tế trước khi build.
+This is a **POM snippet**, not a complete POM file. Create a Spring Boot project with `spring-boot-starter-parent` or the corresponding Boot version management, then add the sections above. Replace `REPLACE_WITH_COMPATIBLE_SPRING_AI_VERSION` with an actual version before building.
 
-Với dòng Spring AI có artifact `spring-ai-starter-mcp-server`, starter này phù hợp cho server chạy STDIO. Ở các dòng thư viện khác, tên starter và thuộc tính có thể được điều chỉnh; khi đó cần đối chiếu với tài liệu của **phiên bản đang dùng**, tránh trộn ví dụ giữa các release.
+For Spring AI releases providing the `spring-ai-starter-mcp-server` artifact, this starter is suitable for a server running over STDIO. In other library lines, starter names and properties may differ; in that case, check the documentation for the **exact version in use** and avoid mixing examples across releases.
 
-**Không cần thêm `spring-boot-starter-web`** cho một server thuần STDIO. Nếu bạn thêm web starter theo nhu cầu khác, vẫn phải vô hiệu hóa web application khi tiến trình này chỉ dùng STDIO.
+**Do not add `spring-boot-starter-web`** for a pure STDIO server. If you include the web starter for another reason, you must still disable the web application when this process is used solely for STDIO.
 
-## 3. Tạo ứng dụng Spring Boot
+## 3. Creating the Spring Boot Application
 
-Tạo lớp main tại `src/main/java/com/example/hellomcp/HelloMcpServerApplication.java`:
+Create the main class at `src/main/java/com/example/hellomcp/HelloMcpServerApplication.java`:
 
 ```java
 package com.example.hellomcp;
@@ -140,13 +140,13 @@ public class HelloMcpServerApplication {
 }
 ```
 
-`@SpringBootApplication` kích hoạt cơ chế quét component và auto-configuration của Spring Boot. Khi starter MCP Server có mặt cùng cấu hình phù hợp, ứng dụng sẽ có các bean cần thiết để phục vụ MCP qua STDIO.
+`@SpringBootApplication` enables Spring Boot component scanning and auto-configuration. When the MCP Server starter is present alongside the proper configuration, the application will have the beans required to serve MCP over STDIO.
 
-Không phải tạo `ServerSocket`, đăng ký HTTP route hoặc viết code nhận JSON-RPC thủ công. Nếu ứng dụng khởi tạo được nhưng MCP Client không thấy tool, vấn đề thường nằm ở **đăng ký tool callback**, **tên/config starter** hoặc **cơ chế kết nối**, không phải thiếu REST endpoint.
+You do not need to create a `ServerSocket`, register HTTP routes, or write code to receive JSON-RPC manually. If the application starts up but the MCP Client cannot see the tool, the issue usually lies in **tool callback registration**, **starter naming/configuration**, or the **connection mechanism**, not a missing REST endpoint.
 
-## 4. Viết tool nghiệp vụ đầu tiên
+## 4. Writing the First Business Tool
 
-Một tool MCP mô tả **hành động mà ứng dụng được phép yêu cầu server thực hiện**. Ở bước đầu, chọn hàm thuần để dễ xác minh kết quả. Tạo `GreetingTools.java`:
+An MCP tool describes **an action that an application is allowed to ask the server to perform**. To start, choose a pure function so the output is easy to verify. Create `GreetingTools.java`:
 
 ```java
 package com.example.hellomcp;
@@ -160,48 +160,48 @@ public class GreetingTools {
 
     @Tool(
         name = "say_hello",
-        description = "Tạo lời chào tiếng Việt cho một người theo tên được cung cấp"
+        description = "Generate a greeting for a person using the provided name"
     )
     public String sayHello(
-            @ToolParam(description = "Tên người cần chào") String name) {
+            @ToolParam(description = "Name of the person to greet") String name) {
 
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Tên không được để trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
 
         String normalized = name.strip();
 
         if (normalized.length() > 80) {
-            throw new IllegalArgumentException("Tên quá dài");
+            throw new IllegalArgumentException("Name is too long");
         }
 
-        return "Xin chào, " + normalized + "!";
+        return "Hello, " + normalized + "!";
     }
 }
 ```
 
-Ba chi tiết đáng chú ý:
+Three notable details:
 
-1. **`@Tool`** công bố tên và mô tả cho công cụ. Với MCP Client, tên `say_hello` là định danh dùng trong `tools/call`. Khi đổi tên này, những client đang gọi tên cũ có thể bị lỗi.
-2. **`@ToolParam`** mô tả tham số `name`, giúp tạo schema đầu vào để phía client/mô hình hiểu cách gọi. Mô tả không thay thế kiểm tra giá trị ở method.
-3. **Kiểm tra đầu vào** vẫn nằm trong code nghiệp vụ. Tham số từ mô hình hoặc client có thể thiếu, sai định dạng hay vượt giới hạn.
+1. **`@Tool`** publishes the tool's name and description. For an MCP Client, `say_hello` is the identifier used in `tools/call`. Changing this name can break clients calling the old name.
+2. **`@ToolParam`** describes the `name` parameter, helping generate the input schema so the client/model knows how to call it. Descriptions do not replace value validation inside the method.
+3. **Input validation** still belongs in your business code. Arguments from a model or client may be missing, malformed, or exceed limits.
 
-Tool này không gọi cơ sở dữ liệu và không có tác động bên ngoài. Nếu sau này thay bằng `deleteCustomer` hoặc `refundOrder`, server phải bổ sung phân quyền và quy tắc chống gọi lặp phù hợp; không được coi lời gọi do LLM đề xuất là bằng chứng quyền hợp lệ.
+This tool does not call a database and has no external side effects. If you later replace it with `deleteCustomer` or `refundOrder`, the server must add proper authorization and idempotency rules; a call proposed by an LLM must never be treated as proof of valid permission.
 
-### Tool sẽ được MCP Client nhìn thấy như thế nào?
+### How Will the Tool Appear to an MCP Client?
 
-Khi được đăng ký đúng, `say_hello` được công bố qua danh sách tools. Một hình dạng schema đầu vào **minh họa** có thể là:
+Once properly registered, `say_hello` is exposed through the tools list. An **illustrative** input schema shape might look like:
 
 ```json
 {
   "name": "say_hello",
-  "description": "Tạo lời chào tiếng Việt cho một người theo tên được cung cấp",
+  "description": "Generate a greeting for a person using the provided name",
   "inputSchema": {
     "type": "object",
     "properties": {
       "name": {
         "type": "string",
-        "description": "Tên người cần chào"
+        "description": "Name of the person to greet"
       }
     },
     "required": ["name"]
@@ -209,11 +209,11 @@ Khi được đăng ký đúng, `say_hello` được công bố qua danh sách t
 }
 ```
 
-Schema thực tế do Spring AI/MCP SDK sinh ra theo kiểu Java, annotation và phiên bản thư viện. Khi triển khai, nên **kiểm tra trực tiếp kết quả `tools/list`** thay vì giả định sơ đồ JSON trên luôn trùng khớp đến từng trường.
+The actual schema is generated by Spring AI / the MCP SDK based on Java types, annotations, and library version. When implementing, you should **inspect the actual `tools/list` output directly** rather than assuming the JSON structure above always matches field-for-field.
 
-## 5. Đăng ký tool với MCP Server
+## 5. Registering the Tool with the MCP Server
 
-Chỉ khai báo `@Service` và `@Tool` chưa chắc đã đủ để starter công bố tool, nếu chưa có callback provider tương ứng. Tạo `ToolConfiguration.java`:
+Simply declaring `@Service` and `@Tool` may not be enough for the starter to expose the tool if the corresponding callback provider is missing. Create `ToolConfiguration.java`:
 
 ```java
 package com.example.hellomcp;
@@ -235,9 +235,9 @@ public class ToolConfiguration {
 }
 ```
 
-`MethodToolCallbackProvider` tạo các tool callbacks dựa trên method đã gắn `@Tool`. Spring AI MCP Server starter có thể lấy các provider được đăng ký trong Spring context để công bố chúng theo giao thức MCP.
+`MethodToolCallbackProvider` creates tool callbacks from methods annotated with `@Tool`. The Spring AI MCP Server starter can pick up providers registered in the Spring context to expose them over the MCP protocol.
 
-Luồng đăng ký:
+Registration flow:
 
 ```mermaid
 flowchart TD
@@ -245,18 +245,18 @@ flowchart TD
     B --> C["MethodToolCallbackProvider"]
     C --> D["Spring AI MCP Server starter"]
     D --> E["MCP tools/list: say_hello + schema"]
-    E --> F["MCP Client khám phá tool"]
+    E --> F["MCP Client discovers tool"]
     F --> G["tools/call: say_hello"]
     G --> B
 ```
 
-**Dấu hiệu thành công** là MCP Client đọc được danh sách có `say_hello` và gọi được tool. Việc ứng dụng Spring Boot báo “Started” chỉ xác nhận quá trình bootstrap của Spring, chưa khẳng định schema tool đã được đăng ký đúng.
+**The sign of success** is that the MCP Client reads a list containing `say_hello` and can invoke the tool. Seeing Spring Boot log "Started" only confirms that Spring bootstrapped; it does not confirm that the tool schema was registered properly.
 
-Về sau có thể thêm resource, prompt hoặc nhiều tool callback khác. Với bài đầu tiên, chỉ giữ một tool để quan sát rõ tác dụng của cấu hình.
+Later you can add resources, prompts, or additional tool callbacks. For this first lesson, keep a single tool so you can clearly observe the effect of the configuration.
 
-## 6. Bật transport STDIO, không mở web server
+## 6. Enabling STDIO Transport Without Starting a Web Server
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -271,29 +271,29 @@ spring:
         stdio: true
 ```
 
-Các thuộc tính trên biểu thị:
+These properties specify:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `spring.main.web-application-type: none` | Khởi tạo Spring Boot dưới dạng ứng dụng không có web server. |
-| `spring.main.banner-mode: "off"` | Không in banner khi khởi động; cần thiết để bảo vệ stdout. |
-| `spring.ai.mcp.server.name` | Tên server được công bố trong thông tin khởi tạo MCP. |
-| `spring.ai.mcp.server.version` | Phiên bản phần mềm server hiển thị cho client; không phải `protocolVersion` của MCP. |
-| `spring.ai.mcp.server.stdio: true` | Chọn MCP Server transport STDIO ở dòng starter hỗ trợ thuộc tính này. |
+| `spring.main.web-application-type: none` | Initializes Spring Boot as a non-web application without an HTTP server. |
+| `spring.main.banner-mode: "off"` | Suppresses the startup banner; essential to protect stdout. |
+| `spring.ai.mcp.server.name` | Server name advertised in MCP initialization info. |
+| `spring.ai.mcp.server.version` | Server software version shown to the client; not the MCP `protocolVersion`. |
+| `spring.ai.mcp.server.stdio: true` | Selects the STDIO MCP Server transport in starter releases supporting this property. |
 
-Ở các bản Spring AI khác nhau, có thể có thêm thuộc tính như chế độ server đồng bộ/bất đồng bộ và lựa chọn capabilities. Trước khi đưa vào production, cần xác nhận tên property và giá trị mặc định theo **release thực tế**. Trong cấu hình tối thiểu này, không khai báo endpoint HTTP vì client sẽ giao tiếp trực tiếp qua pipe của tiến trình.
+Different Spring AI versions may include additional properties such as synchronous/asynchronous server mode and capability flags. Before moving to production, verify property names and defaults against your **actual release**. In this minimal configuration, no HTTP endpoints are declared because the client communicates directly over process pipes.
 
-### Vì sao banner tắt vẫn chưa đủ?
+### Why Turning Off the Banner Is Not Enough
 
-Transport STDIO yêu cầu:
+The STDIO transport requires:
 
-- `stdin`: MCP Server **đọc** thông điệp JSON-RPC gửi từ client.
-- `stdout`: MCP Server **chỉ ghi** thông điệp JSON-RPC mà client có thể parse.
-- `stderr`: kênh thích hợp cho log và thông tin chẩn đoán.
+- `stdin`: the MCP Server **reads** JSON-RPC messages sent by the client.
+- `stdout`: the MCP Server **writes only** JSON-RPC messages that the client can parse.
+- `stderr`: the appropriate channel for logs and diagnostic output.
 
-Log khởi động Spring Boot thường được ghi vào console. Nếu logger vẫn ghi sang `stdout`, dòng log có thể xen giữa các thông điệp JSON-RPC và làm hỏng phiên, dù banner đã tắt.
+Spring Boot startup logs are normally written to the console. If the logger still writes to `stdout`, log lines can interleave with JSON-RPC messages and corrupt the session, even with the banner turned off.
 
-Vì vậy, với Logback, có thể thêm `src/main/resources/logback-spring.xml` để chuyển toàn bộ console logging về stderr:
+Therefore, with Logback, you can add `src/main/resources/logback-spring.xml` to route all console logging to stderr:
 
 ```xml
 <configuration>
@@ -310,33 +310,33 @@ Vì vậy, với Logback, có thể thêm `src/main/resources/logback-spring.xml
 </configuration>
 ```
 
-Ví dụ này áp dụng khi ứng dụng đang dùng Logback. Nếu dùng một logging backend khác, phải cấu hình tương đương. Tránh `System.out.println(...)` trong code server, listener khởi động, thư viện hoặc script launcher. Việc chuyển log sang stderr không có nghĩa có thể ghi secret thoải mái: **vẫn phải che token, credential và dữ liệu nhạy cảm trong nhật ký**.
+This example applies when the application uses Logback. If you use a different logging backend, apply the equivalent configuration. Avoid `System.out.println(...)` in server code, startup listeners, libraries, or launcher scripts. Routing logs to stderr does not mean you can log secrets freely: **you must still mask tokens, credentials, and sensitive data in logs**.
 
-Đối với bài lab, bạn cũng có thể giảm log để dễ quan sát, nhưng không nên để việc tắt log che mất lỗi khởi tạo hoặc lỗi quyền.
+For lab exercises, you can also reduce log verbosity for readability, as long as silencing logs does not hide startup or authorization errors.
 
-## 7. Build JAR và để MCP Client khởi chạy
+## 7. Building the JAR and Letting the MCP Client Launch It
 
-Sau khi thay đúng các phiên bản Maven, dùng lệnh build thông thường của dự án:
+After substituting the right Maven versions, run the project's standard build command:
 
 ```bash
 ./mvnw package
 ```
 
-Trên Windows, dự án Maven Wrapper thường có `mvnw.cmd` để gọi tương ứng. Tên JAR đầu ra phụ thuộc `artifactId` và `version` của POM, chẳng hạn `target/hello-mcp-server-0.0.1-SNAPSHOT.jar`.
+On Windows, a Maven Wrapper project usually provides `mvnw.cmd` for the same purpose. The output JAR name depends on `artifactId` and `version` in the POM, for instance `target/hello-mcp-server-0.0.1-SNAPSHOT.jar`.
 
-Server STDIO được chạy theo dạng:
+The STDIO server is launched in the form:
 
 ```text
 java -jar /absolute/path/to/hello-mcp-server-0.0.1-SNAPSHOT.jar
 ```
 
-Nếu tự chạy lệnh trên từ terminal, chương trình có thể **đứng chờ dữ liệu `stdin`**. Điều này có thể là bình thường: nó đang chờ MCP Client gửi thông điệp hợp lệ, chứ không phải đang chờ người dùng gõ một câu lệnh shell.
+If you run that command yourself in a terminal, the program may **sit waiting for `stdin` input**. That can be completely normal: it is waiting for an MCP Client to send valid protocol messages, not waiting for a user to type shell commands.
 
-**Không cần chạy server ở một terminal rồi mở client ở terminal khác** nếu bạn sử dụng đúng transport STDIO kiểu spawn: MCP Client sẽ tự tạo tiến trình con bằng command và args mà bạn cấu hình. Nếu bạn chạy JAR thủ công trước, client mới sẽ không tự nối vào stdin/stdout của tiến trình đang chạy ấy.
+**Do not run the server in one terminal and then open the client in another terminal** when using spawn-style STDIO transport: the MCP Client will create the child process itself using the command and args you configure. If you start the JAR manually beforehand, a new client will not attach to the stdin/stdout of that already-running process.
 
-### Cấu hình MCP Client minh họa
+### Illustrative MCP Client Configuration
 
-Một ứng dụng Spring AI MCP Client hỗ trợ STDIO có thể khai báo kết nối tới JAR server như sau:
+A Spring AI MCP Client application supporting STDIO can declare a connection to the server JAR as follows:
 
 ```yaml
 spring:
@@ -352,23 +352,23 @@ spring:
                 - "/absolute/path/to/hello-mcp-server-0.0.1-SNAPSHOT.jar"
 ```
 
-Đây là **cấu hình phía client**, đặt trong một ứng dụng client khác; không thêm nó vào server rồi mong server tự kết nối tới chính nó. Cần có Spring AI MCP Client starter phù hợp ở host. Khi client được khởi tạo, transport sẽ gọi chương trình Java và nối các luồng chuẩn để giao tiếp.
+This is **client-side configuration**, placed in a separate client application; do not put it inside the server and expect the server to connect to itself. The host needs the appropriate Spring AI MCP Client starter. When the client initializes, the transport invokes the Java executable and wires up the standard streams for communication.
 
-Trên Windows, hãy dùng đường dẫn tuyệt đối phù hợp, chẳng hạn `C:/work/hello-mcp-server/target/hello-mcp-server-0.0.1-SNAPSHOT.jar`. Đảm bảo máy chạy client có Java trên PATH, JAR có thể truy cập và working directory không làm hỏng việc tìm file cấu hình/tài nguyên.
+On Windows, use an appropriate absolute path, such as `C:/work/hello-mcp-server/target/hello-mcp-server-0.0.1-SNAPSHOT.jar`. Make sure the machine running the client has Java on PATH, the JAR is accessible, and the working directory does not break locating config files or resources.
 
-### Có thể dùng MCP Inspector không?
+### Can You Use MCP Inspector?
 
-Có thể dùng một **MCP client kiểm thử**, chẳng hạn MCP Inspector phù hợp với giao thức của server, để quan sát `initialize`, `tools/list` và `tools/call`. Cần chọn chế độ STDIO và nhập:
+You can use a **testing MCP client**, such as an MCP Inspector compatible with the server's protocol, to observe `initialize`, `tools/list`, and `tools/call`. Select STDIO mode and enter:
 
-- **Command**: chương trình Java.
-- **Arguments**: `-jar`, tiếp theo đường dẫn tuyệt đối tới JAR.
-- **Environment**: chỉ các biến thật sự cần thiết; bài ví dụ không yêu cầu secret.
+- **Command**: the Java executable.
+- **Arguments**: `-jar`, followed by the absolute path to the JAR.
+- **Environment**: only the variables truly needed; this sample lesson requires no secrets.
 
-Cách kiểm thử qua client có ích hơn việc gõ JSON thủ công vào terminal vì công cụ kiểm thử sẽ quản lý vòng đời và những thông điệp MCP phải có khi khởi tạo phiên.
+Testing through a client is more reliable than typing JSON manually in a terminal because the test tool manages the lifecycle and the required MCP initialization handshake messages.
 
-## 8. Một lượt giao tiếp MCP thực tế trông thế nào?
+## 8. What Does a Real MCP Exchange Look Like?
 
-Giả sử client đã khởi chạy JAR. Luồng thông thường:
+Suppose the client has launched the JAR. The typical flow is:
 
 ```mermaid
 sequenceDiagram
@@ -376,168 +376,168 @@ sequenceDiagram
     participant P as Spring Boot MCP Server
     participant T as Tool say_hello
     C->>P: stdin: initialize
-    P-->>C: stdout: version và capabilities
+    P-->>C: stdout: version and capabilities
     C->>P: stdin: notifications/initialized
     C->>P: stdin: tools/list
-    P-->>C: stdout: say_hello và inputSchema
+    P-->>C: stdout: say_hello and inputSchema
     C->>P: stdin: tools/call(name=say_hello, name=Lan)
     P->>T: sayHello("Lan")
-    T-->>P: "Xin chào, Lan!"
-    P-->>C: stdout: kết quả tool
+    T-->>P: "Hello, Lan!"
+    P-->>C: stdout: tool result
 ```
 
-Các thông điệp trong một phiên MCP tuân theo JSON-RPC và hợp đồng phiên bản đã thương lượng. Ví dụ sau chỉ minh họa **lời gọi sau khi phiên đã được khởi tạo**:
+Messages in an MCP session follow JSON-RPC and the negotiated protocol version contract. The following example illustrates **a call after the session has been initialized**:
 
 ```json
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"say_hello","arguments":{"name":"Lan"}}}
 ```
 
-Một dạng phản hồi tool minh họa:
+An illustrative tool response shape:
 
 ```json
-{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"Xin chào, Lan!"}],"isError":false}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"Hello, Lan!"}],"isError":false}}
 ```
 
-Khi chạy thật, nội dung `content`, dạng biểu diễn kết quả và metadata có thể khác tùy MCP SDK và cách convert Java result. Điều quan trọng là client nhận được **kết quả cho đúng `id` của request**, đọc được nội dung tool và server không in dòng nào ngoài thông điệp giao thức vào stdout.
+In a real run, the `content` structure, result representation, and metadata may vary depending on the MCP SDK and Java result conversion. What matters is that the client receives **the result matching the request's `id`**, can read the tool output, and the server prints nothing other than protocol messages to stdout.
 
-### Framing của STDIO
+### STDIO Framing
 
-MCP STDIO sử dụng JSON-RPC messages phân tách bằng newline: **mỗi message là một dòng JSON riêng**. Nếu nội dung chuỗi có xuống dòng, nó phải được escape trong JSON, ví dụ `"line1\nline2"`. In một JSON nhiều dòng với indent trực tiếp lên stdout có thể làm parser STDIO hiểu sai ranh giới message.
+MCP STDIO uses newline-delimited JSON-RPC messages: **each message is a single JSON line**. If a string contains line breaks, they must be escaped in JSON, for example `"line1\nline2"`. Printing pretty-printed multi-line JSON directly to stdout can cause the STDIO parser to misread message boundaries.
 
-Một dòng như:
+A line like:
 
 ```text
 INFO Starting HelloMcpServerApplication
 ```
 
-trên **stdout** là sai vì nó không phải JSON-RPC. Cùng nội dung log trên **stderr** không được xem như thông điệp MCP; client có thể thu hoặc hiển thị log đó riêng.
+on **stdout** is invalid because it is not JSON-RPC. The exact same log line on **stderr** is not treated as an MCP message; the client can capture or display that log separately.
 
-## 9. Từ MCP Server sang ChatClient trong ứng dụng AI
+## 9. From MCP Server to ChatClient in an AI Application
 
-MCP Server không tự gọi LLM và cũng không bắt buộc dùng `ChatClient`. Nó **công bố khả năng**. Một ứng dụng host dùng Spring AI `ChatClient` có thể kết nối tới server qua MCP Client, lấy tool callbacks rồi đưa các tool được duyệt cho mô hình sử dụng.
+An MCP Server does not call an LLM itself and is not required to use `ChatClient`. It **exposes capabilities**. A host application using Spring AI `ChatClient` can connect to the server through an MCP Client, retrieve tool callbacks, and pass the approved tools to the model.
 
-Sơ đồ trách nhiệm:
+Responsibility diagram:
 
 ```text
-User → Host/ChatClient → LLM đề xuất gọi tool
+User → Host/ChatClient → LLM proposes a tool call
                      → MCP Client → STDIO → MCP Server
                                                 → GreetingTools.sayHello
-                     ← kết quả tool ← stdout ←
-       Host/ChatClient → LLM tạo câu trả lời → User
+                     ← tool result ← stdout ←
+       Host/ChatClient → LLM generates final answer → User
 ```
 
-Ở host, đoạn code minh họa điểm tích hợp:
+In the host, a snippet illustrating the integration point:
 
 ```java
-// Biến approvedTools do host tạo từ các MCP callbacks đã được phép dùng.
+// The approvedTools variable is created by the host from the permitted MCP callbacks.
 ChatClient chatClient = chatClientBuilder
         .defaultToolCallbacks(approvedTools)
         .build();
 
 String response = chatClient.prompt()
-        .user("Hãy chào Lan bằng công cụ có sẵn")
+        .user("Greet Lan using the available tool")
         .call()
         .content();
 ```
 
-Đây là **ví dụ về luồng tích hợp**, không phải mã hoàn chỉnh để dựng MCP Client. Cách tạo `approvedTools` phụ thuộc Spring AI MCP Client starter và chính sách ứng dụng. Khi có nhiều tools, host nên chọn danh sách phù hợp người dùng và ngữ cảnh thay vì cấp tất cả tool nhạy cảm mà server quảng bá.
+This is an **integration flow example**, not complete code for setting up an MCP Client. How `approvedTools` is built depends on the Spring AI MCP Client starter and application policy. When multiple tools exist, the host should select a list appropriate for the user and context rather than granting every sensitive tool advertised by the server.
 
-**Phân biệt rõ:** server “đã đăng ký tool” không đồng nghĩa mô hình “chắc chắn sẽ gọi tool”. Mô hình có thể trả lời trực tiếp hoặc lựa chọn một công cụ khác; muốn kiểm tra phía server, hãy dùng MCP Inspector hoặc lời gọi `tools/call` trực tiếp qua MCP Client.
+**Make a clear distinction:** a server "having registered a tool" does not mean the model "is guaranteed to call it." The model may answer directly or pick another tool; to verify the server side, use MCP Inspector or invoke `tools/call` directly through an MCP Client.
 
-## 10. Kiểm thử tối thiểu trước khi xem server hoàn thành
+## 10. Minimal Testing Before Calling the Server Done
 
-Đừng chỉ kiểm tra ứng dụng “không báo lỗi khi start”. Bài lab nên chứng minh đủ ba lớp: **tiến trình**, **hợp đồng MCP** và **nghiệp vụ**.
+Do not just check that the application "starts without errors." The lab should prove all three layers: **process**, **MCP contract**, and **business logic**.
 
-| Ca kiểm thử | Hành động | Kết quả mong đợi |
+| Test case | Action | Expected result |
 | --- | --- | --- |
-| Khởi chạy tiến trình | Client spawn JAR bằng command và args đúng. | Tiến trình sống, không thoát ngay, stderr phản ánh trạng thái khởi tạo. |
-| Khởi tạo MCP | Client gửi `initialize` theo SDK. | Hai phía thống nhất phiên bản/capabilities có thể hỗ trợ. |
-| Khám phá tool | Client gọi `tools/list`. | Có `say_hello` với mô tả và schema chứa `name`. |
-| Gọi hợp lệ | `tools/call` với `name=Lan`. | Trả lời `Xin chào, Lan!`. |
-| Dữ liệu rỗng | `name` rỗng hoặc chỉ có khoảng trắng. | Lỗi đầu vào được xử lý an toàn, không crash toàn server. |
-| Dữ liệu quá dài | `name` dài hơn 80 ký tự sau khi chuẩn hóa. | Tool từ chối theo validation. |
-| Tool không tồn tại | Gọi tên `tool_unknown`. | Phản hồi lỗi giao thức/tool phù hợp, không thực thi sai method. |
-| stdout nhiễm log | Cố tình in câu chào startup vào stdout trong môi trường thử nghiệm. | Client phát hiện dữ liệu sai JSON-RPC; sửa về stderr. |
-| Process chết | Dừng tiến trình khi client đang gửi request. | Host nhận lỗi mất kết nối hoặc timeout, không coi tool thành công. |
-| Nhiều lần gọi | Cùng kết nối gọi lần lượt hai tên hợp lệ. | Server phục vụ nhiều request theo vòng đời mà SDK cho phép. |
+| Process startup | Client spawns the JAR with the right command and args. | Process stays alive, does not exit immediately, stderr reflects startup status. |
+| MCP initialization | Client sends `initialize` via SDK. | Both sides agree on a supported protocol version and capabilities. |
+| Tool discovery | Client calls `tools/list`. | Contains `say_hello` with description and schema including `name`. |
+| Valid call | `tools/call` with `name=Lan`. | Returns `Hello, Lan!`. |
+| Blank input | `name` is empty or whitespace-only. | Input error is handled safely without crashing the server. |
+| Input too long | `name` exceeds 80 characters after trimming. | Tool rejects input according to validation. |
+| Non-existent tool | Call `tool_unknown`. | Returns an appropriate protocol/tool error without invoking the wrong method. |
+| stdout log pollution | Deliberately print a startup greeting to stdout in a test environment. | Client detects non-JSON-RPC data; fix by routing to stderr. |
+| Process death | Stop the process while the client is sending a request. | Host receives a disconnect or timeout error, never treating the tool call as successful. |
+| Multiple calls | Call two valid names sequentially over the same connection. | Server handles multiple requests within the lifecycle supported by the SDK. |
 
-Một pseudotest nhỏ:
+A small pseudotest:
 
 ```text
-Given  server JAR được MCP Client chạy qua STDIO
-When   client hoàn tất initialize
-And    gọi tools/list
-Then   danh sách chứa "say_hello"
+Given  the server JAR is launched by an MCP Client over STDIO
+When   the client completes initialize
+And    calls tools/list
+Then   the list contains "say_hello"
 
-When   client gọi say_hello(name="Lan")
-Then   kết quả chứa "Xin chào, Lan!"
+When   the client calls say_hello(name="Lan")
+Then   the result contains "Hello, Lan!"
 
-When   client gọi say_hello(name="")
-Then   lỗi đầu vào được báo an toàn
-And    server vẫn có thể phục vụ lời gọi tiếp theo
+When   the client calls say_hello(name="")
+Then   the input error is reported safely
+And    the server can still handle subsequent calls
 ```
 
-Nếu cần tự động hóa, một integration test thực sự phải tạo MCP Client dùng transport STDIO để chạy đúng JAR đã đóng gói và xác minh kết quả. Unit test gọi trực tiếp `GreetingTools.sayHello` chỉ kiểm tra logic Java, **không xác nhận STDIO, JSON-RPC hay đăng ký tool hoạt động**.
+If automated testing is needed, a true integration test must create an MCP Client using the STDIO transport to run the packaged JAR and verify the result. A unit test calling `GreetingTools.sayHello` directly only verifies Java logic; **it does not verify STDIO, JSON-RPC, or tool registration**.
 
-## 11. Lỗi thường gặp và cách tìm nguyên nhân
+## 11. Common Errors and Root-Cause Analysis
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 | --- | --- | --- |
-| Maven không tải được starter. | Sai artifact hoặc phiên bản Spring AI không có starter tương ứng. | Kiểm tra dependency management, repository và phiên bản release thống nhất. |
-| Spring Boot chạy nhưng không thấy tool. | Chưa đăng ký `ToolCallbackProvider`, bean không được quét hoặc starter không phù hợp. | Kiểm tra cấu hình component scan, provider bean và `tools/list`. |
-| Client báo lỗi parse JSON ngay lúc mở kết nối. | Banner hoặc log đang ghi vào stdout. | Tắt banner, chuyển logging sang stderr, loại bỏ `System.out.println`. |
-| Client báo `process exited` hoặc không spawn được. | Sai executable, path JAR, quyền chạy, biến môi trường hoặc dependency. | Kiểm tra command/args và thông tin lỗi ở stderr. |
-| Client chờ mãi khi chạy tool. | Tool bị chặn bởi API/DB, thiếu timeout hoặc pipe không được đọc/ghi đúng. | Giới hạn timeout, kiểm tra backend, luồng dữ liệu và tài nguyên. |
-| `tools/call` báo unknown tool. | Tên truyền lên khác `@Tool(name=...)` hoặc client dùng schema cũ. | Đọc `tools/list` từ server đang chạy và dùng đúng tên tool. |
-| Argument không hợp lệ. | Tên/kiểu tham số sai, thiếu trường bắt buộc hoặc thất bại validation. | Đối chiếu `inputSchema` và xử lý lỗi tool rõ ràng. |
-| Hoạt động từ IDE nhưng lỗi khi client chạy JAR. | Working directory, Java runtime, môi trường hoặc đường dẫn tương đối khác. | Sử dụng đường dẫn tuyệt đối và kiểm thử trong đúng môi trường client. |
-| Tool gọi được nhưng mô hình không sử dụng. | Host chưa cung cấp callbacks, tên/mô tả không rõ hoặc mô hình không chọn tool. | Kiểm tra tool ở MCP Client trước, sau đó kiểm tra cấu hình `ChatClient`. |
-| Hai bản server cùng chạy gây nhầm lẫn. | Một JAR đã mở thủ công và một JAR do MCP Client spawn. | Theo dõi đúng tiến trình mà MCP Client khởi chạy; không dựa vào log của phiên khác. |
+| Maven cannot download the starter. | Wrong artifact name or a Spring AI version without that starter. | Check dependency management, repositories, and a consistent release version. |
+| Spring Boot runs, but no tool appears. | Missing `ToolCallbackProvider`, bean not scanned, or wrong starter. | Check component scan config, provider bean, and `tools/list`. |
+| Client reports a JSON parse error right on connect. | Banner or logs are being written to stdout. | Turn off the banner, redirect logging to stderr, remove `System.out.println`. |
+| Client reports `process exited` or cannot spawn. | Wrong executable, JAR path, execute permissions, environment variables, or dependencies. | Check command/args and error details in stderr. |
+| Client hangs forever while running a tool. | Tool blocked on an API/DB, missing timeout, or pipe not read/written properly. | Enforce timeouts and inspect backend calls, data streams, and resources. |
+| `tools/call` reports unknown tool. | Sent name differs from `@Tool(name=...)` or client cached an old schema. | Read `tools/list` from the running server and use the exact tool name. |
+| Invalid argument. | Wrong parameter name/type, missing required field, or validation failure. | Compare against `inputSchema` and return clear tool validation errors. |
+| Works in IDE but fails when client runs the JAR. | Different working directory, Java runtime, environment, or relative paths. | Use absolute paths and test inside the actual client environment. |
+| Tool works directly, but the model does not use it. | Host did not pass callbacks, unclear name/description, or model chose not to call it. | Verify the tool in the MCP Client first, then check `ChatClient` setup. |
+| Two server instances running cause confusion. | One JAR launched manually and another JAR spawned by the MCP Client. | Track the exact process spawned by the MCP Client; do not rely on logs from another session. |
 
-### Cách chẩn đoán có thứ tự
+### Ordered Troubleshooting Steps
 
-**Đầu tiên**, xác định client có spawn được tiến trình hay không. Nếu chưa có process, kiểm tra command, arguments, file JAR và Java runtime; đừng tìm lỗi trong `@Tool`.
+**First**, verify whether the client can spawn the process at all. If no process starts, inspect the command, arguments, JAR file, and Java runtime; do not look for bugs inside `@Tool`.
 
-**Tiếp theo**, xác nhận `initialize` và `tools/list` thành công. Nếu parse lỗi, kiểm tra stdout trước khi nghi ngờ nghiệp vụ.
+**Next**, confirm `initialize` and `tools/list` succeed. If parsing fails, inspect stdout before suspecting business logic.
 
-**Sau đó**, gọi `say_hello` trực tiếp bằng MCP Client/Inspector. Nếu hoạt động, đường MCP Server đã đúng; khi đó mới kiểm tra cách host tích hợp các callbacks vào `ChatClient` và cách LLM chọn công cụ.
+**Then**, call `say_hello` directly using an MCP Client/Inspector. If that works, the MCP Server path is sound; only then inspect how the host wires callbacks into `ChatClient` and how the LLM selects tools.
 
-**Cuối cùng**, khi thay tool mẫu bằng dịch vụ nghiệp vụ, kiểm tra quyền và dữ liệu tại server/service; kết nối MCP thành công **không chứng minh caller được phép xem mọi dữ liệu**.
+**Finally**, when replacing the sample tool with business services, enforce authorization and data checks inside the server/service; a successful MCP connection **does not prove the caller is authorized to view all data**.
 
-## 12. Bảo mật và giới hạn của server STDIO đầu tiên
+## 12. Security and Limitations of Your First STDIO Server
 
-Dù chỉ là tool chào hỏi, thiết kế này đặt ra các nguyên tắc sẽ trở nên quan trọng khi thêm tài nguyên và prompt hoặc kết nối cơ sở dữ liệu.
+Even though this is only a greeting tool, its design sets principles that become critical once you add resources and prompts or connect a database.
 
-### Ranh giới tin cậy
+### Trust Boundaries
 
-**STDIO là transport, không phải cơ chế phân quyền.** Tiến trình server thường chạy dưới quyền hệ điều hành và môi trường mà client cung cấp. Trong một ứng dụng nhiều người dùng, server STDIO không tự biết người chat hiện tại là ai chỉ nhờ pipe đã kết nối. Khi xử lý dữ liệu cá nhân, cần thiết kế cách gắn **danh tính đáng tin cậy và tenant** tới dịch vụ nghiệp vụ, hoặc tách tiến trình/phạm vi quyền phù hợp.
+**STDIO is a transport, not an authorization mechanism.** The server process typically runs under the OS user privileges and environment supplied by the client. In a multi-user application, a STDIO server does not automatically know who the current chat user is merely from the connected pipe. When handling personal data, you must design how to pass a **trusted identity and tenant** to the business service, or isolate processes/permission scopes appropriately.
 
-- Chỉ cho phép host chạy **executable và JAR đã được xác minh**; tránh tải chương trình không rõ nguồn.
-- Cấp cho tiến trình con quyền filesystem, API và biến môi trường **tối thiểu**.
-- Không chuyển toàn bộ secret của host sang tiến trình con chỉ vì thuận tiện.
-- Kiểm tra tham số ở server; không tin mọi đối số do mô hình gợi ý đều an toàn.
-- Không để kết quả tool, nội dung resource hoặc prompt từ bên ngoài tự trở thành chỉ thị cấp hệ thống.
-- Với tool có tác động ghi, cần phân quyền, xác nhận theo nghiệp vụ, timeout và chống thực thi trùng lặp.
+- Only allow the host to execute **verified executables and JARs**; avoid running programs from untrusted sources.
+- Grant the child process **minimal** filesystem, API, and environment variable privileges.
+- Do not pass all host secrets to the child process out of convenience.
+- Validate parameters on the server; do not assume every argument suggested by the model is safe.
+- Do not let tool outputs, resource contents, or external prompts become system-level instructions.
+- For tools with write side effects, require authorization, business-level confirmation, timeouts, and duplicate-execution protection.
 
-### Ràng buộc vận hành
+### Operational Constraints
 
-STDIO server thường gắn vòng đời với một MCP Client/transport. Nếu ứng dụng khởi tạo nhiều client, có thể sinh nhiều tiến trình con. Vì vậy cần giới hạn số process, thời gian khởi tạo, thời gian gọi tool, dung lượng kết quả, lượng log và cơ chế thu hồi tài nguyên khi đóng ứng dụng.
+A STDIO server is usually tied to the lifecycle of one MCP Client/transport. If an application initializes many clients, it may spawn many child processes. Therefore, you should limit process counts, startup time, tool execution time, result payload size, log volume, and resource cleanup when shutting down the application.
 
-Không có HTTP endpoint không có nghĩa server không thể truy cập mạng: một tool vẫn có thể gọi API ngoài. Hãy giới hạn truy cập mạng và quyền ứng dụng theo nhu cầu thực.
+Having no HTTP endpoint does not mean the server has no network access: a tool can still call external APIs. Restrict network access and application permissions according to actual need.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-Từ ứng dụng `hello-mcp-server` đã tạo, hãy bổ sung tool `add_numbers` nhận hai số nguyên và trả tổng. Giữ tool `say_hello` hoạt động, sau đó thực hiện:
+Starting from the `hello-mcp-server` application you built, add an `add_numbers` tool that takes two integers and returns their sum. Keep `say_hello` working, then complete the following:
 
-1. Công bố cả hai tools bằng cùng `MethodToolCallbackProvider` hoặc một provider được tổ chức hợp lý.
-2. Kiểm tra `tools/list` có hai tên và inputSchema đúng kiểu dữ liệu.
-3. Gọi từng tool qua MCP Client STDIO và ghi nhận kết quả.
-4. Thử đối số thiếu, kiểu sai, số ngoài phạm vi cho phép; giải thích việc xử lý lỗi nên nằm ở đâu.
-5. Bảo đảm log debug không xuất hiện trên stdout và không lẫn với JSON-RPC.
-6. Đưa hai tool vào một host có `ChatClient`, kiểm tra mô hình chọn tool theo nội dung người dùng, rồi hạn chế host chỉ cho phép một tool trong một tình huống cụ thể.
+1. Expose both tools using the same `MethodToolCallbackProvider` or a cleanly organized provider.
+2. Verify that `tools/list` contains both names and an `inputSchema` with the right data types.
+3. Call each tool through a STDIO MCP Client and record the results.
+4. Test missing arguments, wrong types, and out-of-range numbers; explain where error handling should live.
+5. Ensure debug logs do not appear on stdout and never mix with JSON-RPC.
+6. Wire both tools into a host with `ChatClient`, check that the model picks tools based on user input, then restrict the host to allow only one tool in a specific scenario.
 
-Câu hỏi thảo luận: nếu một tool mới được thêm vào server nhưng ứng dụng host chưa phê duyệt tool này, nó có nên tự xuất hiện trong danh sách mà mô hình được quyền gọi không? Vì sao việc **server công bố khả năng** và **host cấp quyền gọi khả năng** cần tách biệt?
+Discussion question: if a new tool is added to the server but the host application has not approved that tool yet, should it automatically appear in the list of tools the model is allowed to call? Why must **a server exposing capabilities** and **a host granting permission to invoke capabilities** remain separate?
 
-## Ghi nhớ
+## Key Takeaways
 
-Một **MCP Server tối thiểu bằng Spring Boot starter** chỉ cần ứng dụng Boot, dependency MCP Server, một tool nghiệp vụ, callback provider và cấu hình transport STDIO phù hợp. MCP Client khởi chạy tiến trình con và trao đổi JSON-RPC qua `stdin/stdout`; log thuộc về `stderr`. Để xác nhận hoạt động, hãy kiểm thử **initialize → tools/list → tools/call** qua client thật trước khi nối với `ChatClient`. Mở rộng server cần giữ ranh giới giữa **khả năng được công bố**, **quyền được phép sử dụng** và **thao tác nghiệp vụ thực sự được thực thi**.
+A **minimal MCP Server using the Spring Boot starter** only requires a Boot application, the MCP Server dependency, a business tool, a callback provider, and proper STDIO transport configuration. The MCP Client launches the child process and exchanges JSON-RPC over `stdin/stdout`; logs belong on `stderr`. To confirm everything works, test **initialize → tools/list → tools/call** through a real client before wiring it to `ChatClient`. As you expand the server, preserve clear boundaries between **exposed capabilities**, **authorized usage permissions**, and **actual business operations executed**.

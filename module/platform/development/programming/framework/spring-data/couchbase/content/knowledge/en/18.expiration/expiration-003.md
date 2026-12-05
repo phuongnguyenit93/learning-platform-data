@@ -1,54 +1,54 @@
-# Đơn vị thời gian và cấu hình thời hạn bằng thuộc tính ứng dụng
+# Time Units and Configuring Expiration via Application Properties
 
-## 1. Vì sao đơn vị thời gian là vấn đề về tính đúng đắn dữ liệu?
+## 1. Why Are Time Units a Data Correctness Issue?
 
-Một lỗi cấu hình có thể khiến document hết hạn sau **900 mili giây** thay vì **900 giây**, hoặc khiến mã xác minh được gia hạn thêm năm phút mỗi khi người dùng thử lại. Với Spring Data Couchbase, những lỗi này dễ xuất hiện khi trộn số giây của annotation, `Duration` từ Spring Boot, expiry options của Couchbase Java SDK và `maxTTL` ở server.
+A configuration mistake can cause a document to expire after **900 milliseconds** instead of **900 seconds**, or cause a verification code to be extended by another five minutes every time a user retries. With Spring Data Couchbase, these bugs easily appear when mixing annotation seconds, Spring Boot `Duration` values, Couchbase Java SDK expiry options, and server-side `maxTTL`.
 
-Bài thuộc chương **Thời gian hết hạn** của module **SPRING_DATA_COUCHBASE**. Module hướng đến xây dựng tầng truy cập Couchbase qua document mapping, repository, `CouchbaseTemplate` và SQL++; đồng thời học bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API để bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+This lesson belongs to the **Expiration** chapter of the **SPRING_DATA_COUCHBASE** module. The module focuses on building a Couchbase data access layer via document mapping, repositories, `CouchbaseTemplate`, and SQL++; while covering buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giây** trong `@Document(expiry = ...)` với cú pháp thời lượng trong `application.yml`.
-2. Bind `30s`, `15m`, `2h` hoặc `PT15M` vào `java.time.Duration`.
-3. Tổ chức thuộc tính ứng dụng cho TTL, xác minh đơn vị và từ chối giá trị không hợp lệ.
-4. Đưa giá trị đã bind vào Couchbase SDK hoặc mapper Spring Data theo phiên bản hỗ trợ.
-5. Phân biệt TTL tương đối với deadline tuyệt đối, reset TTL với preserve expiry.
-6. Kiểm tra expiry hiệu lực khi bucket/collection có `maxTTL` và viết test chống lỗi hồi quy.
+1. Distinguish **seconds** in `@Document(expiry = ...)` from duration syntax in `application.yml`.
+2. Bind `30s`, `15m`, `2h`, or `PT15M` into `java.time.Duration`.
+3. Organize application properties for TTL, validate units, and reject invalid values.
+4. Pass bound values into the Couchbase SDK or Spring Data mapper according to supported versions.
+5. Distinguish relative TTL from absolute deadlines, and TTL reset from preserve expiry.
+6. Verify effective expiry when a bucket/collection has `maxTTL` and write regression tests.
 
-Ví dụ dùng Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x và Couchbase Java SDK 3.x tương thích. Các API expression và kiểu giá trị expiry phải được xác minh bằng Javadoc của **phiên bản đang sử dụng**.
+Examples use compatible Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, and Couchbase Java SDK 3.x. Expression APIs and expiry value types must be verified against the Javadoc of the **version in use**.
 
-## 2. Bốn cách diễn đạt thời hạn không nên đánh đồng
+## 2. Four Ways to Express Expiration That Should Not Be Equated
 
-| Biểu diễn | Nơi sử dụng | Diễn giải |
+| Representation | Where Used | Interpretation |
 | --- | --- | --- |
-| `@Document(expiry = 900)` | Annotation Spring Data Couchbase | Thông thường là **900 giây**, tức 15 phút |
-| `app.couchbase.expiration.cart: 30m` | YAML do ứng dụng định nghĩa và bind thành `Duration` | 30 phút |
-| `Duration.ofMinutes(30)` | Java SDK `expiry(Duration)` | 30 phút tương đối khi áp mutation |
-| `Instant.parse("2026-12-01T00:00:00Z")` | Java SDK `expiry(Instant)` | Mốc thời gian tuyệt đối UTC |
+| `@Document(expiry = 900)` | Spring Data Couchbase annotation | Typically **900 seconds**, i.e., 15 minutes |
+| `app.couchbase.expiration.cart: 30m` | App-defined YAML bound to `Duration` | 30 minutes |
+| `Duration.ofMinutes(30)` | Java SDK `expiry(Duration)` | 30 minutes relative to mutation time |
+| `Instant.parse("2026-12-01T00:00:00Z")` | Java SDK `expiry(Instant)` | Absolute UTC timestamp |
 
-`Duration` là độ dài khoảng thời gian, không phải một thời điểm. `Instant` là một mốc UTC, không phải số phút từ hiện tại. `@Document(expiry)` là metadata entity, khác với `spring.couchbase.env.timeouts.kv` vốn chỉ giới hạn thời gian **chờ thao tác KV**.
+`Duration` is the length of a time span, not a point in time. `Instant` is a UTC timestamp, not a number of minutes from now. `@Document(expiry)` is entity metadata, unlike `spring.couchbase.env.timeouts.kv`, which only bounds the **wait time for a KV operation**.
 
-### 2.1. Đơn vị trong Spring Boot `Duration`
+### 2.1. Units in Spring Boot `Duration`
 
-| Giá trị | Khi bind vào `Duration` | Cạm bẫy |
+| Value | When Bound to `Duration` | Pitfall |
 | --- | --- | --- |
-| `500ms` | 500 mili giây | Expiry document không nên dựa vào độ chính xác mili giây |
-| `30s` | 30 giây | Dễ đọc, thích hợp test hoặc TTL ngắn |
-| `15m` | 15 phút | Thích hợp cho session idle |
-| `2h` | 2 giờ | Thích hợp cache/giỏ hàng nếu policy yêu cầu |
-| `1d` | 24 giờ | Khác “hết cuối ngày lịch” theo timezone |
-| `PT15M` | 15 phút (ISO-8601 duration) | Cần phân biệt `M` là minute ở đoạn time |
-| `900` | Mặc định có thể là **900 ms** với `Duration` trong Boot | Không dùng số trần khi muốn 900 giây |
+| `500ms` | 500 milliseconds | Document expiry should not rely on millisecond precision |
+| `30s` | 30 seconds | Readable, suited for tests or short TTLs |
+| `15m` | 15 minutes | Suitable for idle sessions |
+| `2h` | 2 hours | Suitable for caches/carts if policy dictates |
+| `1d` | 24 hours | Differs from "end of calendar day" in a timezone |
+| `PT15M` | 15 minutes (ISO-8601 duration) | Must distinguish `M` as minutes in the time part |
+| `900` | Defaults to **900 ms** for `Duration` in Boot | Never use bare numbers when you mean 900 seconds |
 
-Hãy viết đơn vị tường minh. Nếu một API mong đợi **số giây nguyên**, `900s` và `15m` tương đương về ý nghĩa, nhưng số nguyên `900` trong annotation không thể tự suy ra rằng property `900` cũng là giây.
+Write units explicitly. If an API expects **whole integer seconds**, `900s` and `15m` are semantically equivalent, but the integer `900` in an annotation does not imply that a bare property value `900` also means seconds.
 
-### 2.2. Timezone và “một ngày” theo lịch
+### 2.2. Timezones and "One Calendar Day"
 
-`Duration.ofDays(1)` là 24 giờ. Nó không tự biểu diễn “đến 00:00 ngày mai theo giờ Hà Nội” hay “đến cuối ngày khuyến mãi”. Khi nghiệp vụ có ranh giới ngày lịch, dùng `LocalDate` cùng `ZoneId` để tạo `Instant`. Trong hệ thống có DST, một ngày lịch thậm chí có thể dài 23 hoặc 25 giờ.
+`Duration.ofDays(1)` is 24 hours. It does not automatically mean "until 00:00 tomorrow Hanoi time" or "until the end of the promotion day." When business rules have calendar-day boundaries, use `LocalDate` with `ZoneId` to construct an `Instant`. In systems with DST, a calendar day can even be 23 or 25 hours long.
 
-## 3. Bắt đầu từ chính sách nghiệp vụ, không bắt đầu từ YAML
+## 3. Start from Business Policy, Not from YAML
 
-Một hệ thống bán hàng có keyspace:
+An e-commerce system has the keyspace:
 
 ~~~text
 Bucket commerce
@@ -60,19 +60,19 @@ Bucket commerce
     └── Collection otp_codes
 ~~~
 
-| Loại dữ liệu | Chính sách | Nên biểu diễn |
+| Data Type | Policy | Recommended Representation |
 | --- | --- | --- |
-| Sản phẩm | Không tự hết hạn | Không TTL ở document, kiểm tra `maxTTL` |
-| Giỏ hàng | 30 phút sau lần sửa hợp lệ | `Duration`, gia hạn có chủ đích |
-| Session | Idle 15 phút, tối đa 8 giờ kể từ lúc tạo | Hai `Duration` và deadline nhỏ hơn |
-| OTP | 5 phút sau khi phát hành, không gia hạn khi nhập sai | Deadline cố định hoặc preserve expiry |
-| Chiến dịch | Hết hạn 00:00 UTC ngày 1/12/2026 | `Instant` |
+| Product | Does not auto-expire | No document TTL, check `maxTTL` |
+| Cart | 30 minutes after valid edits | `Duration`, intentionally extended |
+| Session | 15-minute idle, max 8 hours from creation | Two `Duration`s and the earlier deadline |
+| OTP | 5 minutes from issuance, no extension on wrong input | Fixed deadline or preserve expiry |
+| Campaign | Expires 00:00 UTC Dec 1, 2026 | `Instant` |
 
-Cùng giá trị “5 phút” nhưng **gia hạn** hay **không gia hạn** mới quyết định cách ghi document. Đơn vị đúng chỉ là điều kiện cần; nghiệp vụ phải xác định lúc nào TTL được đặt lại.
+The same "5 minutes" value behaves differently depending on whether it **extends** or **does not extend**—that decides how the document is written. The right unit is only a necessary condition; business logic must define when TTL is reset.
 
-## 4. Khai báo thuộc tính ứng dụng trong `application.yml`
+## 4. Declaring Application Properties in `application.yml`
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -93,19 +93,19 @@ app:
       session-absolute: "${SESSION_ABSOLUTE_TTL:8h}"
 ~~~
 
-Cần phân biệt nguồn tiêu thụ:
+Distinguish the property consumers:
 
-- `spring.couchbase.*`: nhóm cấu hình SDK được Spring Boot hỗ trợ.
-- `spring.data.couchbase.bucket-name`: bucket mặc định cho Spring Data.
-- `app.couchbase.expiration.*`: **property do ứng dụng tự định nghĩa**, chưa tác động tới document nếu không có Java code bind và sử dụng.
+- `spring.couchbase.*`: SDK configuration group supported by Spring Boot.
+- `spring.data.couchbase.bucket-name`: default bucket for Spring Data.
+- `app.couchbase.expiration.*`: **application-defined properties**, which have no effect on documents unless Java code binds and uses them.
 
-Các tên biến môi trường `CART_TTL`, `OTP_TTL` v.v. do dự án quy ước. Chúng không phải tùy chọn đặc biệt của Couchbase. Credentials cần được cung cấp bằng secret runtime; không commit password vào source.
+Environment variable names such as `CART_TTL`, `OTP_TTL`, etc. are project conventions. They are not special Couchbase options. Credentials must be supplied via runtime secrets; never commit passwords into source control.
 
-**Lưu ý:** không nên tự thêm khóa `spring.data.couchbase.ttl: 15m` rồi tin rằng Boot sẽ áp expiry cho mọi repository. Một property không nằm trong API cấu hình hoặc không được code sử dụng có thể bị bỏ qua.
+**Note:** do not invent a key like `spring.data.couchbase.ttl: 15m` and assume Boot will apply expiry to every repository. A property outside the configuration API or unused by code will be ignored.
 
-## 5. Bind sang `Duration` với `@ConfigurationProperties`
+## 5. Binding to `Duration` with `@ConfigurationProperties`
 
-Dùng một record để việc kiểm soát TTL có một điểm vào:
+Use a record so TTL controls have a single entry point:
 
 ~~~java
 package com.example.checkout.config;
@@ -137,14 +137,14 @@ public record ExpirationProperties(
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Spring Boot chuyển chuỗi `30m` thành `Duration.ofMinutes(30)`.
-2. Trường `session-idle` được bind vào `sessionIdle` theo quy tắc relaxed binding.
-3. Constructor từ chối thiếu, zero hoặc âm vì cả bốn TTL trong bài đều **bắt buộc dương**.
-4. Record không kết nối Couchbase; nó chỉ lưu chính sách đã được kiểm tra.
+1. Spring Boot converts `"30m"` into `Duration.ofMinutes(30)`.
+2. `session-idle` binds to `sessionIdle` via relaxed binding rules.
+3. The constructor rejects missing, zero, or negative values because all four TTLs here are **strictly positive**.
+4. The record does not connect to Couchbase; it only holds the validated policy.
 
-Kích hoạt scan:
+Enable scanning:
 
 ~~~java
 package com.example.checkout;
@@ -162,19 +162,19 @@ public class CheckoutApplication {
 }
 ~~~
 
-Nếu không dùng `@ConfigurationPropertiesScan`, có thể khai báo `@EnableConfigurationProperties(ExpirationProperties.class)` trong configuration phù hợp. Không cần đăng ký hai lần.
+If you do not use `@ConfigurationPropertiesScan`, you can declare `@EnableConfigurationProperties(ExpirationProperties.class)` on an appropriate configuration class. Do not register it twice.
 
-**Đừng nhầm `@ConfigurationPropertiesScan` với entity scan hay repository scan.** Nó chỉ tìm class cấu hình do ứng dụng định nghĩa.
+**Do not confuse `@ConfigurationPropertiesScan` with entity scanning or repository scanning.** It only discovers application-defined configuration property classes.
 
-### 5.1. Có nên cho phép `0s`?
+### 5.1. Should `0s` Be Allowed?
 
-Đối với OTP, `0s` thường là cấu hình sai và cần **fail fast**. Với cache mà có quy ước “0 nghĩa là không tự hết hạn”, có thể chấp nhận 0 nhưng phải định nghĩa bằng policy riêng, không áp cùng validation cho mọi entity.
+For OTPs, `0s` is normally a misconfiguration and should **fail fast**. For caches where "0 means no automatic expiration," zero may be acceptable, but it must be governed by a dedicated policy rather than applying the exact same validation to every entity.
 
-`Duration.ZERO` ở Java và giá trị expiry 0 ở Couchbase cũng không nhất thiết bảo đảm document tồn tại mãi: bucket/collection `maxTTL` có thể giới hạn thời gian sống.
+`Duration.ZERO` in Java and an expiry value of 0 in Couchbase also do not necessarily guarantee a document lives forever: bucket/collection `maxTTL` can still cap its lifetime.
 
-## 6. Đưa property vào SDK mutation
+## 6. Passing Properties into SDK Mutations
 
-Ví dụ giỏ hàng ghi bằng Couchbase Java SDK, sử dụng client factory của Spring Data thay vì tạo cluster mới:
+Example of writing a cart via the Couchbase Java SDK, using Spring Data's client factory instead of creating a new cluster:
 
 ~~~java
 package com.example.checkout.service;
@@ -214,21 +214,21 @@ public class CartWriter {
 }
 ~~~
 
-`UpsertOptions.expiry(Duration)` diễn đạt TTL tương đối cho **mutation này**. Giả sử `cart = 30m` và không bị `maxTTL` thấp hơn, hạn dự kiến được tính từ lúc ghi. Khi `saveCart` chạy lại, TTL tương đối có thể được đặt lại.
+`UpsertOptions.expiry(Duration)` specifies the relative TTL for **this mutation**. Assuming `cart = 30m` and no shorter `maxTTL` applies, the expected deadline is calculated from write time. When `saveCart` runs again, the relative TTL may be reset.
 
-Ví dụ giả định bucket `commerce`, scope `checkout` và collection `carts` đã tồn tại. Lấy handle không tự tạo tài nguyên trên server. Cũng không cần tự gọi `Cluster.connect()` hoặc `disconnect()` trong mỗi request.
+This example assumes bucket `commerce`, scope `checkout`, and collection `carts` already exist. Obtaining a handle does not create resources on the server. You also do not need to call `Cluster.connect()` or `disconnect()` per request.
 
-**Giới hạn của cách dùng SDK trực tiếp:** operation JSON không tự áp mapper `@Document`, `@Version` hay converter của Spring Data. Nếu repository và SDK cùng sửa một document, phải thống nhất chính sách mapping, CAS và expiry.
+**Limitation of using the SDK directly:** JSON operations do not automatically apply `@Document`, `@Version`, or Spring Data converters. If both a repository and the SDK modify the same document, you must align mapping, CAS, and expiry policies.
 
-## 7. `@Document(expiry = ...)` nhận số giây, không nhận `Duration` tự do
+## 7. `@Document(expiry = ...)` Accepts Seconds, Not Arbitrary `Duration`
 
-Một entity có TTL tĩnh:
+An entity with a static TTL:
 
 ~~~java
 import org.springframework.data.annotation.Id;
 import org.springframework.data.couchbase.core.mapping.Document;
 
-@Document(expiry = 900) // 900 giây = 15 phút
+@Document(expiry = 900) // 900 seconds = 15 minutes
 public class LoginSessionDocument {
 
     @Id
@@ -248,9 +248,9 @@ public class LoginSessionDocument {
 }
 ~~~
 
-Với các bản Spring Data Couchbase hỗ trợ, `expiry = 900` mô tả số giây trong metadata class. Đây là một giá trị **compile-time**.
+In supported Spring Data Couchbase versions, `expiry = 900` specifies seconds in the class metadata. This is a **compile-time** value.
 
-Có thể dùng hằng số:
+You can use a constant:
 
 ~~~java
 public final class ExpiryConstants {
@@ -268,20 +268,20 @@ public class AnotherSessionDocument {
 }
 ~~~
 
-Không thể thay một thuộc tính annotation kiểu số bằng chuỗi placeholder của Spring:
+You cannot replace a numeric annotation attribute with a Spring placeholder string:
 
 ~~~java
-// SAI nếu thuộc tính expiry cần một số nguyên compile-time:
+// WRONG if the expiry attribute requires a compile-time integer:
 @Document(expiry = "${app.couchbase.expiration.session-idle}")
 public class InvalidSessionDocument {
 }
 ~~~
 
-Java annotation phải thỏa kiểu và ràng buộc compile-time; `@Value` hay YAML không tự thay đổi một `int` trong class đã biên dịch. Nếu muốn TTL cấu hình từ property ngay trên annotation, cần API **expression** do Spring Data version hỗ trợ.
+Java annotations must satisfy type and compile-time constant rules; `@Value` or YAML cannot mutate an `int` inside an already compiled class. If you want a property-configured TTL directly on the annotation, you need an **expression** API supported by your Spring Data version.
 
-## 8. Dùng expiry expression từ property: kiểm tra đúng phiên bản
+## 8. Using Expiry Expressions from Properties: Verify Your Version
 
-Một số phiên bản Spring Data Couchbase cung cấp thuộc tính `expiryExpression` ở `@Document`. Nếu release đang dùng xác nhận hỗ trợ placeholder và kiểu giá trị mong đợi, có thể dùng mô hình:
+Some Spring Data Couchbase versions provide an `expiryExpression` attribute on `@Document`. If your release confirms support for placeholders and the expected value type, you can use this pattern:
 
 ~~~yaml
 app:
@@ -293,31 +293,31 @@ app:
 ~~~java
 import org.springframework.data.couchbase.core.mapping.Document;
 
-// Ví dụ có điều kiện: kiểm tra Javadoc và mapping behavior của version.
+// Conditional example: verify Javadoc and mapping behavior of your version.
 @Document(
         expiryExpression = "${app.couchbase.expiration.session-seconds}"
 )
 public class PropertyDrivenSessionDocument {
-    // @Id và các property thực tế.
+    // @Id and actual properties.
 }
 ~~~
 
-Tại sao dùng `session-seconds` thay vì `session-idle: 15m`? Vì **nếu mapper yêu cầu kết quả expression là số giây**, chuỗi `900` có loại/đơn vị rõ ràng hơn chuỗi `15m`. Không mặc định mapper sẽ bind expression thành `Duration` giống `@ConfigurationProperties`.
+Why use `session-seconds` instead of `session-idle: 15m`? Because **if the mapper expects the expression result to be a number of seconds**, the string `900` has a clearer type/unit than `15m`. Do not assume the mapper binds expressions to `Duration` the way `@ConfigurationProperties` does.
 
-Trước khi triển khai, xác minh:
+Before deploying, verify:
 
-1. `expiryExpression` có trong annotation của artifact thực tế không?
-2. Mapper có resolve `${...}` tại vị trí này không?
-3. Biểu thức cần trả về `int`, `long`, `Duration` hay kiểu khác?
-4. Nếu đồng thời khai báo `expiry` và `expiryExpression`, cái nào có hiệu lực?
-5. Update qua repository có reset TTL hay preserve expiry?
-6. Mapping có hoạt động với reactive repository/template đang dùng?
+1. Does `expiryExpression` exist on the annotation in your actual artifact?
+2. Does the mapper resolve `${...}` in this attribute?
+3. Must the expression return `int`, `long`, `Duration`, or another type?
+4. If both `expiry` and `expiryExpression` are declared, which one takes precedence?
+5. Does a repository update reset TTL or preserve expiry?
+6. Does the mapping work with the reactive repository/template you are using?
 
-Đừng sao chép cú pháp từ release mới sang release cũ mà không kiểm tra.
+Do not copy syntax from a newer release into an older release without checking.
 
-### 8.1. Kiểm tra API thật
+### 8.1. Inspecting the Real API
 
-Mở Javadoc/IDE của `org.springframework.data.couchbase.core.mapping.Document` trong dependency đã resolve. Một đoạn reflection đơn giản có thể cho biết **tên method** được khai báo trên annotation:
+Open the Javadoc/IDE view of `org.springframework.data.couchbase.core.mapping.Document` in your resolved dependency. A simple reflection snippet can reveal the **method names** declared on the annotation:
 
 ~~~java
 import java.util.Arrays;
@@ -329,11 +329,11 @@ Arrays.stream(Document.class.getDeclaredMethods())
         .forEach(System.out::println);
 ~~~
 
-Reflection **không** chứng minh cách Spring xử lý property. Sau khi biết API tồn tại, phải integration test trên Couchbase thật.
+Reflection does **not** prove how Spring resolves properties. Once you confirm the API exists, run an integration test against real Couchbase.
 
-### 8.2. Tránh hai nguồn sự thật
+### 8.2. Avoiding Two Sources of Truth
 
-Hai property dưới đây cùng nói về một session nhưng có thể bị sửa lệch nhau:
+The two properties below describe the same session yet can drift out of sync:
 
 ~~~yaml
 app:
@@ -343,11 +343,11 @@ app:
       session-seconds: 900
 ~~~
 
-Nếu developer sửa `session-idle` thành `20m` nhưng quên `session-seconds`, code SDK và entity mapper có thể áp TTL khác nhau. Nên chọn một con đường ghi có **nguồn cấu hình chủ đạo**, hoặc có kiểm thử khẳng định hai giá trị luôn tương đương.
+If a developer changes `session-idle` to `20m` but forgets `session-seconds`, SDK code and the entity mapper will apply different TTLs. Choose one write path with a **single authoritative configuration source**, or add tests asserting the two values stay equivalent.
 
-## 9. Khi phải chuyển `Duration` thành số giây nguyên
+## 9. When You Must Convert `Duration` to Whole Seconds
 
-Một số API yêu cầu số nguyên thay vì `Duration`. Nếu cần chuyển đổi runtime, không nên âm thầm làm tròn:
+Some APIs require an integer instead of `Duration`. If runtime conversion is necessary, do not silently truncate fractions:
 
 ~~~java
 import java.time.Duration;
@@ -365,18 +365,18 @@ static int requireWholePositiveSeconds(Duration ttl) {
 }
 ~~~
 
-Các rủi ro:
+Risks:
 
-- `Duration.ofMillis(1500).toSeconds()` mất phần nửa giây.
-- `Math.toIntExact` phát hiện tràn khi số giây không còn nằm trong `int`.
-- `Duration.ofMillis(500)` có thể bị chuyển sai thành 0 nếu chỉ cắt lấy giây nguyên.
-- Một API cấp thấp có thể sử dụng số expiry với ngữ nghĩa tương đối/tuyệt đối khác nhau; không suy đoán chỉ từ kiểu `int`.
+- `Duration.ofMillis(1500).toSeconds()` drops the half second.
+- `Math.toIntExact` catches overflow when seconds no longer fit in an `int`.
+- `Duration.ofMillis(500)` can be wrongly truncated to 0 if only whole seconds are extracted.
+- A low-level API may interpret numeric expiry with different relative/absolute semantics; do not guess from the `int` type alone.
 
-Hàm này xử lý **runtime value**, không làm kết quả trở thành compile-time constant cho `@Document(expiry = ...)`. Khi SDK đã chấp nhận `Duration`, thường không cần chuyển nó về `int`.
+This helper processes a **runtime value**; it does not make the result a compile-time constant for `@Document(expiry = ...)`. When the SDK already accepts `Duration`, you usually do not need to convert it to `int`.
 
-## 10. Expiry tương đối và deadline tuyệt đối
+## 10. Relative Expiry and Absolute Deadlines
 
-Giá trị YAML `cart: 30m` mô tả “sống thêm 30 phút khi áp TTL”. Nhưng một chiến dịch kết thúc lúc 00:00 UTC ngày 1/12/2026 cần `Instant`:
+The YAML value `cart: 30m` expresses "live for 30 more minutes when TTL is applied." However, a campaign ending at 00:00 UTC on December 1, 2026 requires `Instant`:
 
 ~~~java
 import java.time.Instant;
@@ -392,7 +392,7 @@ campaigns.upsert(
 );
 ~~~
 
-Muốn “hết lúc bắt đầu ngày 1/12 theo giờ Việt Nam”:
+To "expire at the start of December 1 in Vietnam time":
 
 ~~~java
 import java.time.Instant;
@@ -404,7 +404,7 @@ Instant localMidnight = LocalDate.of(2026, 12, 1)
         .toInstant();
 ~~~
 
-Hai mốc này **không giống nhau**: 00:00 theo giờ Việt Nam diễn ra sớm hơn 00:00 UTC bảy giờ. Nếu property cấu hình deadline, hãy dùng ISO-8601 có `Z`/offset rõ ràng, chẳng hạn:
+These two timestamps are **not the same**: 00:00 Vietnam time occurs seven hours earlier than 00:00 UTC. If a property configures a deadline, use ISO-8601 with an explicit `Z` or offset, such as:
 
 ~~~yaml
 app:
@@ -412,11 +412,11 @@ app:
     winter-end-at: "2026-12-01T00:00:00Z"
 ~~~
 
-`Duration.ofDays(1)` không phải cách thay thế cho một ngày lịch đã định.
+`Duration.ofDays(1)` is not a substitute for a specific calendar date.
 
-## 11. Thời hạn có thể khác nhau theo môi trường
+## 11. Lifetimes Can Differ Across Environments
 
-Với profile test, có thể dùng TTL ngắn hơn để tích hợp test. Ví dụ một YAML gồm hai document:
+For a test profile, you can use shorter TTLs for integration tests. Example YAML with two documents:
 
 ~~~yaml
 app:
@@ -442,54 +442,54 @@ app:
       session-absolute: 1m
 ~~~
 
-Cần bảo đảm profile `test-expiry` **không** được bật tại production. Spring Boot có thứ tự ưu tiên giữa các property sources; muốn biết TTL cuối cùng, kiểm tra active profiles, environment và record đã bind, không chỉ nhìn file YAML mặc định.
+Ensure the `test-expiry` profile is **never** enabled in production. Spring Boot has property source precedence rules; to know the final TTL, inspect active profiles, environment variables, and the bound record rather than looking only at the default YAML file.
 
-### 11.1. Đổi config không đổi document đang tồn tại
+### 11.1. Changing Config Does Not Change Existing Documents
 
-Nếu team giảm `cart` từ `30m` xuống `15m`, document đã được ghi trước đó có thể vẫn giữ hạn cũ. `@ConfigurationProperties` chỉ cung cấp giá trị cho những thao tác áp dụng chính sách **sau khi thay đổi có hiệu lực**.
+If the team reduces `cart` from `30m` to `15m`, documents written earlier may still keep their old deadlines. `@ConfigurationProperties` only supplies values for operations applying the policy **after the change takes effect**.
 
-Khi cần rút ngắn TTL document cũ, hãy thiết kế migration/touch theo keyspace, kiểm soát tải và kiểm tra CAS. Không tự động touch toàn bộ collection mà chưa xem tác động nghiệp vụ.
+When you need to shorten the TTL of existing documents, design a keyspace migration/`touch` job, control load, and check CAS. Do not blindly touch an entire collection without assessing business impact.
 
-## 12. Server `maxTTL` có thể giới hạn giá trị ứng dụng
+## 12. Server `maxTTL` Can Cap Application Values
 
-Couchbase Server có thể đặt maximum TTL ở bucket hoặc collection, tùy phiên bản và policy. Đây là **cấu hình phía server**, không phải `app.*` property.
+Couchbase Server can configure a maximum TTL at the bucket or collection level, depending on version and policy. This is a **server-side configuration**, not an `app.*` property.
 
-| Property ứng dụng | Chính sách server | Ý nghĩa cần kiểm chứng |
+| Application Property | Server Policy | Behavior to Verify |
 | --- | --- | --- |
-| `cart: 30m` | Không có maxTTL ngắn hơn | Thường hết hạn sau khoảng 30 phút |
-| `cart: 30m` | Collection maxTTL 10 phút | Server có thể rút ngắn thời gian |
-| Không khai báo expiry | Collection maxTTL đã bật | Document vẫn có thể tự hết hạn |
-| `otp: 5m` | Collection maxTTL 2 phút | OTP có thể hết sớm hơn yêu cầu |
-| `product: 0s` | Bucket có maxTTL | Không bảo đảm sản phẩm không tự hết hạn |
+| `cart: 30m` | No shorter `maxTTL` | Typically expires after ~30 minutes |
+| `cart: 30m` | Collection `maxTTL` 10 minutes | Server may shorten the lifetime |
+| No expiry declared | Collection `maxTTL` enabled | Document may still auto-expire |
+| `otp: 5m` | Collection `maxTTL` 2 minutes | OTP may expire sooner than required |
+| `product: 0s` | Bucket has `maxTTL` | Does not guarantee products won't auto-expire |
 
 ~~~mermaid
 flowchart LR
-    A["YAML TTL = 30m"] --> B["Duration đã bind"]
+    A["YAML TTL = 30m"] --> B["Bound Duration"]
     B --> C["Mutation options"]
     C --> D["Couchbase Server"]
     E["Bucket / Collection maxTTL"] --> D
-    D --> F["Expiry metadata thực tế"]
+    D --> F["Actual expiry metadata"]
 ~~~
 
-Vì vậy **giá trị đã bind đúng không bảo đảm expiry cuối cùng đúng policy nghiệp vụ**. Cần kiểm tra cấu hình server và đọc metadata document. Thứ tự kế thừa maxTTL giữa bucket/collection phải được xác nhận với server version hiện hành.
+Therefore, **having the right bound value does not guarantee the final expiry matches business policy**. Check the server configuration and read document metadata. Precedence/inheritance of `maxTTL` between bucket and collection must be confirmed on the running server version.
 
-## 13. Update: reset, preserve hay touch?
+## 13. Updates: Reset, Preserve, or Touch?
 
-Giả sử document được ghi lúc 10:00 với TTL 15 phút và cập nhật lúc 10:10:
+Suppose a document is written at 10:00 with a 15-minute TTL and updated at 10:10:
 
 ~~~text
-10:00: tạo document với TTL 15 phút
-10:15: deadline ban đầu
-10:10: cập nhật một field
+10:00: create document with 15-minute TTL
+10:15: original deadline
+10:10: update a field
 ~~~
 
-Có ba nhóm kết quả:
+There are three outcome groups:
 
-- **Reset:** đặt TTL 15 phút mới → deadline chuyển gần 10:25.
-- **Preserve:** giữ expiry cũ → vẫn hết hạn gần 10:15.
-- **Không chỉ định expiry:** kết quả phụ thuộc operation, mapper và server; không tự coi là preserve.
+- **Reset:** sets a new 15-minute TTL → deadline shifts near 10:25.
+- **Preserve:** retains old expiry → still expires near 10:15.
+- **No expiry specified:** result depends on the operation, mapper, and server; do not assume preserve.
 
-Ví dụ SDK preserve:
+SDK preserve example:
 
 ~~~java
 import com.couchbase.client.java.kv.ReplaceOptions;
@@ -501,19 +501,19 @@ sessions.replace(
 );
 ~~~
 
-Đây là minh họa khi `completeUpdatedJson` chứa nội dung document đầy đủ. `replace` không phải partial update. Preserve expiry **không** chống cập nhật cạnh tranh: nếu có hai writer, cần thêm CAS/`@Version` theo nghiệp vụ.
+This illustrates the case where `completeUpdatedJson` contains the full document content. `replace` is not a partial update. Preserving expiry does **not** prevent concurrent update conflicts: if there are two writers, add CAS/`@Version` per business requirements.
 
-Gia hạn chủ động:
+Intentional extension:
 
 ~~~java
 carts.touch("cart::u-42", expiration.cart());
 ~~~
 
-Chỉ gọi `touch` khi nghiệp vụ cho phép, ví dụ **sau khi sửa giỏ**. Nếu mỗi lần xem giỏ đều touch, TTL trở thành sliding trên mọi lượt đọc, khác với “30 phút sau lần sửa giỏ gần nhất”.
+Call `touch` only when business logic permits it, such as **after modifying the cart**. If every cart view calls `touch`, the TTL becomes sliding on every read, deviating from "30 minutes after the latest cart edit."
 
-## 14. Session cần cả idle TTL và hard deadline
+## 14. Sessions Requiring Both Idle TTL and Hard Deadline
 
-Một session có thể yêu cầu:
+A session may require:
 
 ~~~yaml
 app:
@@ -523,9 +523,9 @@ app:
       session-absolute: 8h
 ~~~
 
-Giả sử `issuedAt` = 09:00, user hoạt động lúc 16:50. Idle deadline = 17:05; absolute deadline = 17:00. **Expiry hiệu lực phải là 17:00.**
+Suppose `issuedAt` = 09:00 and the user is active at 16:50. Idle deadline = 17:05; absolute deadline = 17:00. **The effective expiry must be 17:00.**
 
-Hàm tính deadline:
+Deadline calculation helper:
 
 ~~~java
 import java.time.Duration;
@@ -546,11 +546,11 @@ static Instant effectiveDeadline(
 }
 ~~~
 
-Nếu kết quả đã ở quá khứ, ứng dụng phải từ chối phiên theo chính sách; không được phát hành một session “mới” bằng cách âm thầm đặt lại `issuedAt`. Khi áp expiry của session vào SDK, nên sử dụng cùng `Instant` đã tính thay vì mỗi lần retry lại cộng một `Duration` mới.
+If the result is already in the past, the application must reject the session per policy; it must not issue a "new" session by silently resetting `issuedAt`. When applying the session expiry in the SDK, reuse the same computed `Instant` instead of adding a fresh `Duration` on every retry.
 
-## 15. Test riêng việc bind property, không cần Couchbase
+## 15. Testing Property Binding Separately Without Couchbase
 
-Một unit test có thể chứng minh `30m` được diễn giải đúng, và do đó bắt lỗi `900` bị đọc thành mili giây ngay từ tầng cấu hình.
+A unit test can prove `30m` is parsed properly and therefore catch `900` being interpreted as milliseconds right at the configuration layer.
 
 ~~~java
 import java.time.Duration;
@@ -588,11 +588,11 @@ class ExpirationPropertiesBindingTest {
 }
 ~~~
 
-Bổ sung test cho thiếu property, zero, âm và chuỗi không parse được. Nếu business chọn không cho phép thời lượng dưới một giây, có thêm validation phần nano giây. Đây là **unit test configuration**, chưa kiểm tra Couchbase Server.
+Add tests for missing properties, zero, negative, and unparseable strings. If business rules forbid sub-second durations, also validate the nanoseconds component. This is a **configuration unit test**; it does not test Couchbase Server yet.
 
-## 16. Kiểm chứng expiry metadata bằng Couchbase Java SDK
+## 16. Verifying Expiry Metadata with the Couchbase Java SDK
 
-Sau khi ghi document, xác minh điều server đã áp dụng trên đúng collection:
+After writing a document, verify what the server applied on the exact collection:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -607,23 +607,23 @@ result.expiryTime().ifPresent(deadline ->
 );
 ~~~
 
-API `withExpiry(true)` cho phép yêu cầu metadata ở các version SDK hỗ trợ. `expiryTime()` có kiểu tùy chọn; không tự suy rằng không có giá trị đồng nghĩa mọi API đều hiểu “không TTL”. Đọc Javadoc chính xác và so sánh với trạng thái server.
+The `withExpiry(true)` API requests metadata in supported SDK versions. `expiryTime()` has an optional return type; do not assume an empty value means every API treats it as "no TTL." Read the exact Javadoc and compare against server state.
 
-Một integration test có thể:
+An integration test can:
 
-1. Tạo key riêng `ttl-test::UUID`.
-2. Ghi document với `UpsertOptions.expiry(props.otp())`.
-3. Đọc expiry metadata ngay sau khi ghi.
-4. So sánh mốc expiry với khoảng thời gian dự kiến, có dung sai clock/độ phân giải.
-5. Poll với deadline để kiểm chứng sau khi expiry đã qua, tránh assert ở một mili giây sát ranh giới.
-6. Thử lại sau mutation preserve/touch để so sánh.
-7. Kiểm tra hành vi ở collection có `maxTTL` đã biết.
+1. Create an isolated key `ttl-test::UUID`.
+2. Write the document with `UpsertOptions.expiry(props.otp())`.
+3. Read expiry metadata immediately after writing.
+4. Compare the expiry timestamp against the expected window, allowing clock/resolution tolerance.
+5. Poll with a deadline to verify after expiry has passed, avoiding assertions at a single boundary millisecond.
+6. Repeat after preserve/touch mutations to compare.
+7. Test behavior in a collection with a known `maxTTL`.
 
-Expiry logic và thu hồi vật lý không nhất thiết xảy ra cùng thời điểm. Test không nên dùng việc disk usage giảm như bằng chứng duy nhất cho TTL.
+Logical expiry and physical reclamation do not necessarily happen simultaneously. Tests should not use decreased disk usage as the sole proof of TTL.
 
-## 17. Reactive, retry và deadline
+## 17. Reactive, Retries, and Deadlines
 
-Ví dụ SDK reactive:
+Reactive SDK example:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -638,19 +638,19 @@ Mono<?> write = carts.reactive().upsert(
 );
 ~~~
 
-Cần nhớ:
+Keep in mind:
 
-- Tạo `Mono` không đồng nghĩa mutation đã được thực thi; cần subscriber.
-- Re-subscribe/retry có thể áp **TTL tương đối mới**, vô tình kéo dài deadline.
-- Reactor `timeout(Duration.ofSeconds(2))` là pipeline timeout, không phải expiry của document.
-- Cancellation không bảo đảm mutation đã gửi tới server được rollback.
-- Trong WebFlux, tránh `block()` trên event-loop.
+- Creating a `Mono` does not mean the mutation has executed; a subscriber is required.
+- Re-subscribing/retrying can apply a **new relative TTL**, unintentionally extending the deadline.
+- Reactor `timeout(Duration.ofSeconds(2))` is a pipeline timeout, not document expiry.
+- Cancellation does not guarantee a mutation already sent to the server is rolled back.
+- In WebFlux, avoid calling `block()` on an event-loop thread.
 
-Với `AmbiguousTimeoutException` của mutation, client có thể không biết server đã ghi hay chưa. Không retry mù một nghiệp vụ như tạo OTP, tăng tồn kho hoặc trừ tiền; dùng idempotency key, CAS/`@Version` và đối soát kết quả.
+On a mutation `AmbiguousTimeoutException`, the client cannot know whether the server wrote the data. Do not blindly retry business actions like issuing OTPs, incrementing inventory, or deducting funds; use idempotency keys, CAS/`@Version`, and outcome reconciliation.
 
-## 18. Tình huống thực hành
+## 18. Practice Scenario
 
-Một `checkout-service` có:
+A `checkout-service` has:
 
 ~~~text
 commerce.checkout.sessions
@@ -659,71 +659,70 @@ commerce.checkout.otp_codes
 commerce.catalog.products
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- OTP: 5 phút từ khi phát hành, không gia hạn sau lần nhập sai.
-- Cart: 30 phút từ lần sửa giỏ gần nhất.
-- Session: idle 15 phút, absolute lifetime tối đa 8 giờ.
-- Product: không tự hết hạn.
-- Collection `otp_codes` có `maxTTL` 2 phút.
-- Một developer viết `app.couchbase.expiration.otp: 300` và tưởng đó là 300 giây.
+- OTP: 5 minutes from issuance, not extended after wrong attempts.
+- Cart: 30 minutes from the latest cart edit.
+- Session: 15-minute idle, 8-hour maximum absolute lifetime.
+- Product: does not auto-expire.
+- Collection `otp_codes` has a 2-minute `maxTTL`.
+- A developer wrote `app.couchbase.expiration.otp: 300` assuming it meant 300 seconds.
 
-**Hãy giải quyết:**
+**Resolve the following:**
 
-1. Viết lại `300` thành `5m` hoặc `300s` khi bind `Duration`.
-2. Xây dựng `ExpirationProperties` và validation để tránh TTL thiếu/âm/zero.
-3. Giải thích vì sao `maxTTL` 2 phút có thể khiến OTP hết trước chính sách 5 phút.
-4. So sánh `@Document(expiry = 300)`, expiry expression theo version và SDK `expiry(Duration)`.
-5. Thiết kế update OTP bảo toàn deadline, không tự gia hạn bởi retry.
-6. Chỉ gia hạn cart khi có sự kiện sửa giỏ hợp lệ.
-7. Tính hạn session bằng `min(now + idleTTL, issuedAt + absoluteLifetime)`.
-8. Viết một unit test cho binder và một integration test đọc expiry metadata.
-9. Giải thích vì sao thay config không tự điều chỉnh document đã ghi trước đó.
+1. Rewrite `300` as `5m` or `300s` when binding to `Duration`.
+2. Build `ExpirationProperties` with validation to prevent missing/negative/zero TTLs.
+3. Explain why a 2-minute `maxTTL` causes OTPs to expire before the 5-minute policy.
+4. Compare `@Document(expiry = 300)`, version-specific expiry expressions, and SDK `expiry(Duration)`.
+5. Design OTP updates to preserve the deadline and avoid extension on retries.
+6. Extend carts only on valid cart modification events.
+7. Compute session deadlines as `min(now + idleTTL, issuedAt + absoluteLifetime)`.
+8. Write a unit test for the binder and an integration test reading expiry metadata.
+9. Explain why changing configuration does not automatically adjust previously written documents.
 
-**Đáp án định hướng:** giá trị property cần đúng đơn vị và được code sử dụng thực sự; server policy có thể giới hạn TTL; deadline cố định phải được giữ khi update/retry; test ở hai tầng configuration và server mới phát hiện đủ lỗi.
+**Guided Answers:** property values must use the right units and actually be wired into code; server policies may cap TTL; fixed deadlines must be preserved across updates/retries; testing at both configuration and server layers catches the full range of bugs.
 
-## 19. Lỗi thường gặp và cách khắc phục
+## 19. Common Mistakes and Fixes
 
-| Biểu hiện | Nguyên nhân khả dĩ | Giải pháp |
+| Symptom | Possible Cause | Solution |
 | --- | --- | --- |
-| TTL 15 phút thành dưới 1 giây | Bind `900` như mili giây | Dùng `900s` hoặc `15m` |
-| `@Document(expiry)` không đổi theo YAML | Annotation numeric cần constant | Chọn expression theo version hoặc SDK/service |
-| `app.*` property không tác động | Không có code sử dụng | Kiểm tra binder và mutation |
-| TTL đúng ở local, sai staging | Profile/biến môi trường khác | Kiểm tra nguồn property thực tế |
-| TTL server ngắn hơn YAML | `maxTTL` bucket/collection | Kiểm tra chính sách server |
-| OTP sống lâu hơn 5 phút | Update/reset/touch hoặc retry | Preserve expiry/absolute deadline |
-| Expiry expression không biên dịch | Version API khác | Đọc dependency Javadoc |
-| Expression biên dịch nhưng TTL sai | Kiểu kết quả/resolve không đúng | Đọc expiry metadata |
-| Cart kéo dài vô hạn | Touch ở mọi lượt xem | Chỉ touch theo sự kiện hợp lệ |
-| Deadline theo ngày lịch lệch giờ | Nhầm `Duration` và timezone | `LocalDate` + `ZoneId` + `Instant` |
-| Reactive ghi không chạy | Publisher chưa subscribe | Kiểm tra subscription/error |
-| KV còn document nhưng SQL++ không thấy | Query/index/consistency | Chẩn đoán Query riêng |
-| Document hết hạn nhưng disk chưa giảm | Purge vật lý không đồng thời | Kiểm tra metrics server |
+| 15-minute TTL becomes sub-second | Binding `900` as milliseconds | Use `900s` or `15m` |
+| `@Document(expiry)` ignores YAML changes | Numeric annotation requires a constant | Use version-supported expression or SDK/service |
+| `app.*` property has no effect | No code consumes it | Check binder and mutations |
+| TTL works locally, fails in staging | Different profile/environment variables | Inspect effective property sources |
+| Server TTL is shorter than YAML | Bucket/collection `maxTTL` | Inspect server policy |
+| OTP lives longer than 5 minutes | Update/reset/touch or retry | Preserve expiry / use absolute deadline |
+| Expiry expression fails to compile | Different API version | Read dependency Javadoc |
+| Expression compiles but TTL is wrong | Wrong result type/resolution | Read expiry metadata |
+| Cart extends indefinitely | Calling `touch` on every view | Touch only on valid edit events |
+| Calendar-day deadline off by hours | Confusing `Duration` with timezone | `LocalDate` + `ZoneId` + `Instant` |
+| Reactive write never runs | Publisher not subscribed | Check subscription/errors |
+| Document exists in KV but SQL++ misses it | Query/index/consistency | Diagnose Query separately |
+| Document expired yet disk hasn't dropped | Physical purge is asynchronous | Check server metrics |
 
-## 20. Checklist trước production
+## 20. Pre-Production Checklist
 
-- [ ] Mọi `Duration` trong YAML có suffix thời gian tường minh.
-- [ ] Không nhầm đơn vị giây của `@Document(expiry)` với đơn vị mặc định của Boot Duration.
-- [ ] `app.couchbase.expiration.*` được bind và dùng trong thao tác ghi.
-- [ ] Có validation cho TTL thiếu, 0, âm, quá nhỏ và quá lớn.
-- [ ] Một chính sách TTL có một nguồn giá trị chủ đạo.
-- [ ] `expiryExpression` chỉ được dùng sau khi xác nhận version/API.
-- [ ] Đã phân biệt relative `Duration` với absolute `Instant`.
-- [ ] Quy tắc ngày lịch/UTC/timezone được diễn đạt rõ.
-- [ ] Đã đối chiếu `maxTTL` của bucket và collection.
-- [ ] Reset, preserve, touch và retry có chính sách riêng theo entity.
-- [ ] Đã xét hard deadline cho sliding session khi cần.
-- [ ] Có unit test binding và integration test expiry metadata.
-- [ ] Profile test không bật nhầm trong production.
-- [ ] Thay đổi property đã tính đến document cũ.
-- [ ] CAS, transaction deadline và KV/Query timeout không bị nhầm với TTL.
-- [ ] Không dùng TTL làm cam kết xóa vật lý tức thời khỏi backup/replica.
+- [ ] Every `Duration` in YAML has an explicit time unit suffix.
+- [ ] Seconds in `@Document(expiry)` are not confused with Boot `Duration` defaults.
+- [ ] `app.couchbase.expiration.*` is bound and used in write operations.
+- [ ] Validation rejects missing, zero, negative, too-small, and too-large TTLs.
+- [ ] Each TTL policy has one authoritative configuration source.
+- [ ] `expiryExpression` is used only after verifying version/API support.
+- [ ] Relative `Duration` and absolute `Instant` are clearly distinguished.
+- [ ] Calendar-day/UTC/timezone rules are stated explicitly.
+- [ ] Bucket and collection `maxTTL` settings have been checked.
+- [ ] Reset, preserve, touch, and retry policies are defined per entity.
+- [ ] Hard deadlines are enforced for sliding sessions when required.
+- [ ] Unit tests cover binding and integration tests verify expiry metadata.
+- [ ] Test profiles cannot be accidentally activated in production.
+- [ ] Property changes account for previously written documents.
+- [ ] CAS, transaction deadlines, and KV/Query timeouts are not confused with TTL.
+- [ ] TTL is not treated as a guarantee of immediate physical erasure from backups/replicas.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Đơn vị thời gian là một phần của hợp đồng dữ liệu.** `@Document(expiry = 900)` thường có nghĩa 900 **giây**, trong khi `Duration` từ Spring Boot nên được viết `15m` hoặc `900s` thay vì `900` không rõ đơn vị. `Duration` là thời lượng tương đối; `Instant` là thời điểm tuyệt đối.
+**Time units are part of the data contract.** `@Document(expiry = 900)` typically means 900 **seconds**, whereas a Spring Boot `Duration` should be written as `15m` or `900s` instead of an ambiguous `900`. `Duration` is a relative length of time; `Instant` is an absolute timestamp.
 
-Property `app.couchbase.expiration.*` không tự áp TTL: ứng dụng phải bind, validate và truyền nó vào SDK hoặc cơ chế mapper expression mà **Spring Data version hiện tại hỗ trợ**. Expiry hiệu lực còn chịu `maxTTL` và hành vi reset/preserve khi document được cập nhật.
+Properties under `app.couchbase.expiration.*` do not apply TTL automatically: the application must bind, validate, and pass them to the SDK or a mapper expression mechanism **supported by the current Spring Data version**. Effective expiry also depends on `maxTTL` and reset/preserve behavior when documents are updated.
 
-Khi thống nhất nguồn cấu hình và kiểm chứng metadata trên Couchbase Server, hệ thống có thể vận hành TTL ổn định bên cạnh repository, `CouchbaseTemplate`, SQL++ index, CAS, giao dịch và reactive API mà không đánh đổi tính đúng đắn dữ liệu.
-
+By unifying configuration sources and verifying metadata on Couchbase Server, your system can operate TTL reliably alongside repositories, `CouchbaseTemplate`, SQL++ indexes, CAS, transactions, and reactive APIs without compromising data correctness.

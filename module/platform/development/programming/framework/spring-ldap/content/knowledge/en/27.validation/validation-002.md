@@ -1,12 +1,12 @@
-# Kiểm tra object class và attribute bắt buộc
+# Validating Object Classes and Required Attributes
 
-Khi ghi dữ liệu vào LDAP bằng **Spring LDAP**, một entry không chỉ là một tập cặp tên–giá trị tùy ý. LDAP schema quy định entry thuộc những **object class** nào, phải có những **attribute bắt buộc** nào và có thể sử dụng thêm những attribute nào. Nếu không kiểm tra trước, ứng dụng có thể gửi một entry thiếu `sn`, tự ý chọn object class không phù hợp hoặc cập nhật attribute trái schema; LDAP server sẽ trả lỗi và logic nghiệp vụ phải xử lý muộn.
+When writing data to LDAP with **Spring LDAP**, an entry is not merely an arbitrary set of name–value pairs. The LDAP schema defines which **object classes** an entry belongs to, which **required attributes** it must contain, and which additional attributes may be used. Without prior validation, an application might send an entry missing `sn`, choose an inappropriate object class, or update an attribute that violates the schema; the LDAP server will reject it with an error, forcing business logic to handle failures late.
 
-Bài học thuộc chương **Validation**, tập trung vào việc xác định **object class hợp lệ và tập thuộc tính bắt buộc trước khi gọi `LdapTemplate`, `LdapClient` hay ghi qua ODM**. Các ví dụ dùng Java 17+, Spring LDAP và cây thư mục giả định có base DN `dc=example,dc=org`. Chúng mô tả một **hợp đồng ứng dụng mẫu**; các directory khác nhau có thể có schema mở rộng, DIT content rule, hạn chế ACL hoặc chính sách riêng. **LDAP server vẫn là nơi kiểm tra schema cuối cùng.**
+This lesson belongs to the **Validation** chapter and focuses on determining **valid object classes and the required attribute set before calling `LdapTemplate`, `LdapClient`, or writing via ODM**. Examples use Java 17+, Spring LDAP, and a hypothetical directory tree with base DN `dc=example,dc=org`. They describe a **sample application contract**; different directories may have extended schemas, DIT content rules, ACL restrictions, or custom policies. **The LDAP server remains the final schema authority.**
 
-## 1. Object class đóng vai trò gì trong một LDAP entry?
+## 1. What Role Does `objectClass` Play in an LDAP Entry?
 
-Một entry điển hình:
+A typical entry:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -20,76 +20,76 @@ sn: Nguyen
 mail: alice@example.org
 ```
 
-`objectClass` là một attribute chứa một hoặc nhiều giá trị mô tả kiểu của entry. Mỗi object class có thể khai báo:
+`objectClass` is an attribute holding one or more values describing the entry's type. Each object class can declare:
 
-| Thành phần schema | Vai trò | Ý nghĩa khi kiểm tra |
+| Schema Component | Role | Validation Meaning |
 | --- | --- | --- |
-| `SUP` | Object class cha | Kế thừa các ràng buộc của cha và tổ tiên |
-| `MUST` | Attribute bắt buộc | Entry phải có attribute phù hợp khi kiểm tra schema |
-| `MAY` | Attribute được phép | Có thể xuất hiện nhưng không bắt buộc chỉ vì schema cho phép |
-| `STRUCTURAL` | Lớp mô tả loại entry chính | Các structural class của entry phải tuân theo cùng một chuỗi kế thừa phù hợp |
-| `AUXILIARY` | Bổ sung khả năng/attribute cho entry | Chỉ dùng khi schema và các quy tắc nội dung của server cho phép |
-| `ABSTRACT` | Lớp cơ sở, không trực tiếp đại diện entry cụ thể | Thường xuất hiện trong chuỗi kế thừa, ví dụ `top` |
+| `SUP` | Parent object class | Inherits constraints from parent and ancestor classes |
+| `MUST` | Required attributes | Entry must include matching attributes during schema validation |
+| `MAY` | Allowed attributes | May appear, but is not required merely because the schema permits it |
+| `STRUCTURAL` | Class describing the primary entry type | An entry's structural classes must follow a single valid inheritance chain |
+| `AUXILIARY` | Adds capabilities/attributes to an entry | Only use when permitted by the server's schema and content rules |
+| `ABSTRACT` | Base class, not directly representing a concrete entry | Often appears in the inheritance chain, e.g., `top` |
 
-**Điểm quan trọng:** các giá trị `objectClass` không phải danh sách nhãn tự do. Một entry `inetOrgPerson` là một nhánh kế thừa structural class, còn việc thêm một structural class không liên quan chỉ để “có thêm attribute” thường dẫn đến vi phạm schema.
+**Key point:** `objectClass` values are not a free-form list of tags. An `inetOrgPerson` entry represents a structural class inheritance branch; adding an unrelated structural class just to "gain extra attributes" usually causes a schema violation.
 
-### 1.1. Kế thừa MUST/MAY
+### 1.1. MUST/MAY Inheritance
 
-Với schema chuẩn thường dùng, chuỗi người dùng là:
+Under standard schemas commonly used, the user class chain is:
 
 ```text
 top                         [ABSTRACT]
  └── person                  [STRUCTURAL]  MUST: cn, sn
-      └── organizationalPerson [STRUCTURAL]  kế thừa cn, sn
-           └── inetOrgPerson  [STRUCTURAL]  kế thừa cn, sn
+      └── organizationalPerson [STRUCTURAL]  inherits cn, sn
+           └── inetOrgPerson  [STRUCTURAL]  inherits cn, sn
 ```
 
-Khi một entry dùng `inetOrgPerson`, ứng dụng phải tính cả các attribute bắt buộc **kế thừa từ `person`**. Không thể chỉ đọc riêng phần `MUST` khai báo tại `inetOrgPerson` rồi kết luận entry không có trường bắt buộc.
+When an entry uses `inetOrgPerson`, the application must account for required attributes **inherited from `person`**. You cannot look only at the `MUST` list declared directly on `inetOrgPerson` and conclude the entry has no required fields.
 
-Một số ví dụ đối chiếu:
+Some comparison examples:
 
-| Kiểu entry / chuỗi class | Attribute bắt buộc theo schema thường dùng | Lưu ý |
+| Entry Type / Class Chain | Required Attributes per Common Schema | Notes |
 | --- | --- | --- |
-| `top` → `person` | `cn`, `sn` | `person` là structural class |
-| `top` → `person` → `organizationalPerson` → `inetOrgPerson` | `cn`, `sn` (kế thừa) | `uid`, `mail` là các attribute thường được phép, không phải MUST của `inetOrgPerson` |
-| `top` → `organizationalUnit` | `ou` | Dùng cho một đơn vị tổ chức |
-| `top` → `groupOfNames` | `cn`, `member` | `member` là tập DN thành viên; nhóm chuẩn này cần ít nhất một giá trị `member` |
+| `top` → `person` | `cn`, `sn` | `person` is a structural class |
+| `top` → `person` → `organizationalPerson` → `inetOrgPerson` | `cn`, `sn` (inherited) | `uid` and `mail` are commonly allowed attributes, not MUST on `inetOrgPerson` |
+| `top` → `organizationalUnit` | `ou` | Used for an organizational unit |
+| `top` → `groupOfNames` | `cn`, `member` | `member` is a set of member DNs; this standard group requires at least one `member` value |
 
-Trong hệ thống quản lý tài khoản, ứng dụng thường **bổ sung ràng buộc nghiệp vụ** rằng `uid` là bắt buộc và dùng làm RDN, dù schema của `inetOrgPerson` không đánh dấu `uid` là MUST. Vì vậy cần phân biệt rõ:
+In account management systems, applications often **add a business constraint** making `uid` required and using it as the RDN, even though the `inetOrgPerson` schema does not mark `uid` as MUST. Therefore, distinguish clearly between:
 
-- **Schema MUST:** bắt buộc do object class và schema của directory.
-- **Application required:** bắt buộc do thiết kế API, định danh, bảo mật hoặc quy trình nghiệp vụ.
-- **Schema MAY:** attribute được phép; không đồng nghĩa API cho client tự do sửa.
+- **Schema MUST:** required by the directory's object classes and schema.
+- **Application required:** required by API design, identity conventions, security, or business workflows.
+- **Schema MAY:** allowed attribute; does not imply the API lets clients freely edit it.
 
-## 2. Xác định đúng tập object class cho từng loại entry
+## 2. Selecting the Right Object Class Set for Each Entry Type
 
-Một API tạo người dùng có thể nhận `uid`, `cn`, `sn`, `mail`, nhưng **không nhận trực tiếp `objectClass` từ request**. Tầng service chọn bộ class chuẩn, ví dụ:
+A user creation API might accept `uid`, `cn`, `sn`, `mail`, yet **never accept `objectClass` directly from the request**. The service layer picks the standard class set, for example:
 
 ```text
 PERSON_CLASS_SET = [top, person, organizationalPerson, inetOrgPerson]
 ```
 
-Một API tạo nhóm sử dụng bộ class khác, ví dụ `top` và `groupOfNames`. Không dùng bộ class của người dùng để tạo group và cũng không trộn `inetOrgPerson` với `groupOfNames` như hai structural class độc lập.
+A group creation API uses a different class set, such as `top` and `groupOfNames`. Do not use the user class set to create groups, and do not mix `inetOrgPerson` and `groupOfNames` as two independent structural classes.
 
-Quy trình xác định hợp đồng cho một kiểu entry:
+Process for defining the contract for an entry type:
 
-1. **Chọn structural class** theo ý nghĩa entry, ví dụ `inetOrgPerson`.
-2. **Truy vết `SUP`** để biết các class tổ tiên và các ràng buộc được kế thừa.
-3. **Xem xét auxiliary class** nếu nghiệp vụ cần, đồng thời xác minh directory có cho phép kết hợp đó không.
-4. **Hợp nhất MUST/MAY** của class đang dùng cùng các class kế thừa; đối chiếu các quy tắc schema khác của server.
-5. **Bổ sung chính sách ứng dụng**, như `uid` bắt buộc, giới hạn độ dài tên, hay cấm client sửa `userPassword`.
-6. **Đóng gói thành profile riêng** cho từng loại entry; tạo `objectClass` và danh sách attribute cho phép từ profile đó.
+1. **Choose the structural class** matching the entry's meaning, e.g., `inetOrgPerson`.
+2. **Trace `SUP`** to identify ancestor classes and inherited constraints.
+3. **Evaluate auxiliary classes** if required by business needs, while verifying that the directory allows that combination.
+4. **Merge MUST/MAY** across the target class and its inherited classes; check other schema rules on the server.
+5. **Layer on application policies**, such as requiring `uid`, name length limits, or forbidding clients from editing `userPassword`.
+6. **Package into a dedicated profile** per entry type; derive `objectClass` and the allowed attribute list from that profile.
 
-Ví dụ với `inetOrgPerson`:
+Example for `inetOrgPerson`:
 
 ```text
-Schema MUST (kế thừa):         cn, sn
-Ứng dụng yêu cầu thêm:          uid
-Ứng dụng cho phép thêm:         mail
-Object classes do app thiết lập: top, person, organizationalPerson, inetOrgPerson
+Schema MUST (inherited):         cn, sn
+App additionally requires:       uid
+App additionally allows:         mail
+Object classes set by app:       top, person, organizationalPerson, inetOrgPerson
 ```
 
-Ví dụ với `groupOfNames`:
+Example for `groupOfNames`:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -99,33 +99,33 @@ cn: developers
 member: uid=alice,ou=people,dc=example,dc=org
 ```
 
-Với `groupOfNames`, tạo một entry **không có `member`** thường bị server từ chối do thiếu attribute bắt buộc. Nếu sản phẩm cần nhóm rỗng, hãy chọn mô hình/schema được directory hỗ trợ (ví dụ loại nhóm thích hợp hoặc quy trình riêng), thay vì lén thêm giá trị giả mà không tính đến hệ quả nghiệp vụ.
+With `groupOfNames`, creating an entry **without `member`** is usually rejected by the server for missing a required attribute. If the product needs empty groups, choose a model/schema supported by the directory (such as an appropriate group type or a dedicated workflow) instead of sneaking in a dummy value without considering business consequences.
 
-## 3. Kiểm tra attribute: không dừng ở việc tên trường có tồn tại
+## 3. Validating Attributes: Go Beyond Checking Field Existence
 
-Để validation có ý nghĩa, ứng dụng cần kiểm tra cả tính hiện diện, số lượng giá trị và giới hạn theo schema:
+For validation to be meaningful, the application must check presence, value multiplicity, and schema-aligned limits:
 
-| Kiểm tra | Trường hợp cần phát hiện | Cách xử lý |
+| Check | Condition to Catch | How to Handle |
 | --- | --- | --- |
-| Attribute bắt buộc vắng mặt | `inetOrgPerson` không có `sn` | Từ chối trước thao tác ghi |
-| Attribute bắt buộc rỗng | `sn` không có giá trị; chuỗi trắng bị cấm theo chính sách | Trả lỗi ở request/service |
-| Attribute ngoài profile | Client muốn thêm `employeeNumber` dù API không hỗ trợ | Từ chối hoặc dành cho API có thẩm quyền riêng |
-| Giá trị sai kiểu/cú pháp | `member` không phải DN hợp lệ; `uid` vi phạm quy tắc định danh | Kiểm tra bằng bộ xử lý theo loại attribute |
-| Sai số lượng giá trị | API chỉ hỗ trợ một `cn` nhưng nhận nhiều giá trị; attribute schema SINGLE-VALUE lại có nhiều giá trị | Kiểm tra theo schema và hợp đồng API |
-| RDN không khớp attribute | DN là `uid=alice,...` nhưng giá trị `uid` của entry lại là `bob` | Dùng cùng giá trị đã validation để xây DN và entry |
-| Object class không nhất quán | Chỉ có `inetOrgPerson` nhưng ứng dụng kỳ vọng profile class cố định; hoặc trộn nhiều structural chain không hợp lệ | Chuẩn hóa theo profile, rồi để server kiểm chứng schema thực |
+| Missing required attribute | `inetOrgPerson` without `sn` | Reject before write operation |
+| Blank required attribute | `sn` has no value; whitespace-only string disallowed by policy | Return error at request/service layer |
+| Out-of-profile attribute | Client tries to add `employeeNumber` even though API does not support it | Reject or restrict to an authorized API |
+| Invalid value type/syntax | `member` is not a valid DN; `uid` violates naming policy | Validate with an attribute-specific handler |
+| Wrong value multiplicity | API supports only one `cn` but receives multiple values; schema `SINGLE-VALUE` attribute receives multiple values | Validate against schema and API contract |
+| RDN does not match attribute | DN is `uid=alice,...` while entry's `uid` value is `bob` | Use the same validated value to build both DN and entry |
+| Inconsistent object classes | Only `inetOrgPerson` present while application expects a fixed class profile; or invalid mix of multiple structural chains | Normalize to the profile, then let the server verify the actual schema |
 
-Một số chi tiết quan trọng:
+Several important details:
 
-- Tên attribute của LDAP về cơ bản **không phân biệt chữ hoa/thường**. `BasicAttributes(true)` của JNDI giúp xử lý tên không phân biệt hoa/thường trong bộ nhớ. Schema còn có thể định danh attribute bằng OID hoặc alias; muốn kiểm tra tổng quát phải chuẩn hóa theo schema thực, không chỉ chuyển sang lowercase.
-- Attribute LDAP có thể **đa giá trị**. `member` của `groupOfNames` thường chứa nhiều DN; không được mặc định mọi attribute chỉ có một chuỗi. Ngược lại, những attribute khai báo `SINGLE-VALUE` phải tuân thủ ràng buộc đó.
-- `objectClass` chính nó là attribute bắt buộc của entry, và giá trị class không phân biệt hoa/thường. Một object class có thể kéo theo attribute bắt buộc từ tổ tiên.
-- `MAY` không cấp quyền ghi. Các attribute được schema cho phép vẫn có thể bị ACL hoặc chính sách ứng dụng chặn.
-- Attribute do server quản lý như `entryUUID`, `createTimestamp` và các attribute liên quan trạng thái thư mục không nên được client tự cấp giá trị.
+- LDAP attribute names are fundamentally **case-insensitive**. JNDI's `BasicAttributes(true)` handles case-insensitive name lookup in memory. Schemas can also identify attributes by OID or alias; general-purpose validation must normalize against the real schema, not merely lowercase strings.
+- LDAP attributes can be **multi-valued**. `member` on `groupOfNames` typically holds multiple DNs; do not assume every attribute is a single string. Conversely, attributes declared `SINGLE-VALUE` must obey that constraint.
+- `objectClass` itself is a required attribute of an entry, and class values are case-insensitive. One object class can pull in required attributes from its ancestors.
+- `MAY` does not grant write permission. Attributes permitted by the schema can still be blocked by ACLs or application policy.
+- Server-managed attributes such as `entryUUID`, `createTimestamp`, and directory state attributes should not be populated by clients.
 
-## 4. Ví dụ Spring LDAP: chuẩn bị entry theo profile trước `bind`
+## 4. Spring LDAP Example: Preparing a Profile-Compliant Entry Before `bind`
 
-Ví dụ dưới đây dùng DTO có kiểu rõ ràng, cho phép tạo entry `inetOrgPerson`. Quy tắc của ứng dụng mẫu là: `uid` gồm 1–64 ký tự ASCII phù hợp, `cn` và `sn` bắt buộc, `mail` tùy chọn, và API chỉ ghi **một giá trị cho mỗi trường dữ liệu**. Giới hạn này chặt hơn một số khả năng đa giá trị của LDAP schema; nó phản ánh hợp đồng API chứ không phải quy tắc phổ quát.
+The example below uses a strongly typed DTO to create an `inetOrgPerson` entry. The sample application's rules are: `uid` consists of 1–64 suitable ASCII characters, `cn` and `sn` are required, `mail` is optional, and the API writes only **one value per data field**. This limit is stricter than some multi-valued capabilities of the LDAP schema; it reflects the API contract rather than a universal rule.
 
 ```java
 import java.util.HashSet;
@@ -147,7 +147,7 @@ public final class PersonDirectoryService {
     private static final Pattern UID =
             Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
-    // Chuỗi object class chuẩn cho loại entry này.
+    // Standard object class chain for this entry type.
     private static final Set<String> PERSON_CLASSES = Set.of(
             "top", "person", "organizationalperson", "inetorgperson");
     private static final Set<String> ALLOWED_ATTRIBUTES = Set.of(
@@ -163,14 +163,14 @@ public final class PersonDirectoryService {
     private record Prepared(LdapName relativeDn, Attributes attributes) {}
 
     public void create(NewPerson input) {
-        Prepared entry = prepare(input); // Validation hoàn toàn ở client.
+        Prepared entry = prepare(input); // Validation happens entirely on the client.
         ldapTemplate.bind(entry.relativeDn(), null, entry.attributes());
     }
 
     private static Prepared prepare(NewPerson input) {
         if (input == null || input.uid() == null
                 || !UID.matcher(input.uid()).matches()) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
         requireText("cn", input.cn(), 128);
         requireText("sn", input.sn(), 128);
@@ -178,7 +178,7 @@ public final class PersonDirectoryService {
             requireText("mail", input.mail(), 254);
         }
 
-        // Chọn class tại service, không nhận từ HTTP request.
+        // Select classes in the service, do not accept them from the HTTP request.
         Attributes attrs = new BasicAttributes(true);
         Attribute classes = new BasicAttribute("objectClass");
         classes.add("top");
@@ -196,7 +196,7 @@ public final class PersonDirectoryService {
 
         validatePersonProfile(attrs);
 
-        // DN tương đối khi ContextSource đã có base=dc=example,dc=org.
+        // Relative DN when ContextSource already has base=dc=example,dc=org.
         LdapName dn = LdapNameBuilder.newInstance()
                 .add("ou", "people")
                 .add("uid", input.uid())
@@ -206,35 +206,35 @@ public final class PersonDirectoryService {
 
     static void validatePersonProfile(Attributes attrs) {
         if (attrs == null) {
-            throw new IllegalArgumentException("Thiếu attributes");
+            throw new IllegalArgumentException("Missing attributes");
         }
         try {
             Attribute classes = attrs.get("objectClass");
             if (classes == null || classes.size() == 0) {
-                throw new IllegalArgumentException("Thiếu objectClass");
+                throw new IllegalArgumentException("Missing objectClass");
             }
             Set<String> actualClasses = new HashSet<>();
             for (int i = 0; i < classes.size(); i++) {
                 Object value = classes.get(i);
                 if (!(value instanceof String className)) {
                     throw new IllegalArgumentException(
-                            "Giá trị objectClass không hợp lệ");
+                            "Invalid objectClass value");
                 }
                 actualClasses.add(className.toLowerCase(Locale.ROOT));
             }
             if (!actualClasses.equals(PERSON_CLASSES)) {
                 throw new IllegalArgumentException(
-                        "Object classes không thuộc profile người dùng");
+                        "Object classes do not match the user profile");
             }
 
-            // cn, sn là schema MUST; uid là yêu cầu bổ sung của app.
+            // cn, sn are schema MUST; uid is an additional app requirement.
             for (String required : Set.of("cn", "sn", "uid")) {
                 Attribute value = attrs.get(required);
                 if (value == null || value.size() != 1
                         || !(value.get() instanceof String text)
                         || text.isBlank()) {
                     throw new IllegalArgumentException(
-                            "Thiếu hoặc sai giá trị bắt buộc: " + required);
+                            "Missing or invalid required value: " + required);
                 }
             }
 
@@ -245,15 +245,15 @@ public final class PersonDirectoryService {
                     String id = attribute.getID().toLowerCase(Locale.ROOT);
                     if (!ALLOWED_ATTRIBUTES.contains(id)) {
                         throw new IllegalArgumentException(
-                                "Attribute không được phép: " + id);
+                                "Attribute not allowed: " + id);
                     }
-                    // Hợp đồng API mẫu: mỗi field dữ liệu có một giá trị.
+                    // Sample API contract: each data field has a single value.
                     if (!id.equals("objectclass")) {
                         if (attribute.size() != 1
                                 || !(attribute.get() instanceof String text)
                                 || text.isBlank()) {
                             throw new IllegalArgumentException(
-                                    "Attribute rỗng hoặc sai số lượng: " + id);
+                                    "Empty attribute or invalid multiplicity: " + id);
                         }
                     }
                 }
@@ -262,40 +262,40 @@ public final class PersonDirectoryService {
             }
         } catch (NamingException ex) {
             throw new IllegalArgumentException(
-                    "Không thể đọc thuộc tính LDAP", ex);
+                    "Unable to read LDAP attributes", ex);
         }
     }
 
     private static void requireText(String name, String value, int maxLength) {
         if (value == null || value.isBlank() || value.length() > maxLength
                 || value.codePoints().anyMatch(Character::isISOControl)) {
-            throw new IllegalArgumentException(name + " không hợp lệ");
+            throw new IllegalArgumentException(name + " is invalid");
         }
     }
 }
 ```
 
-Cách sử dụng trong service:
+Usage in a service:
 
 ```java
 service.create(new PersonDirectoryService.NewPerson(
         "alice", "Alice Nguyen", "Nguyen", "alice@example.org"));
 ```
 
-Trước lời gọi `bind`, code đã:
+Before calling `bind`, the code has:
 
-1. Loại input thiếu `uid`, `cn` hoặc `sn` và giá trị vi phạm chính sách ứng dụng.
-2. Tạo bộ `objectClass` cố định từ loại entry đã chọn.
-3. Kiểm tra bộ class đúng **profile**, có các attribute bắt buộc, không có attribute ngoài allowlist, và số lượng giá trị phù hợp với API.
-4. Tạo DN bằng `LdapNameBuilder` để giá trị `uid` không làm thay đổi cú pháp RDN.
+1. Rejected inputs missing `uid`, `cn`, or `sn`, or values violating application policy.
+2. Constructed a fixed `objectClass` set from the chosen entry type.
+3. Verified the class set matches the **profile**, required attributes are present, no out-of-allowlist attributes exist, and value multiplicity fits the API.
+4. Built the DN using `LdapNameBuilder` so `uid` values cannot alter RDN syntax.
 
-**Phạm vi của validator này:** nó cố ý kiểm tra **một profile `inetOrgPerson` có chủ đích**, không phải engine đọc và xác thực toàn bộ LDAP schema. Việc so khớp chính xác tập `objectClass` là quy định của ứng dụng mẫu; trên server thực tế có thể có alias/OID hoặc các class mở rộng hợp lệ. Nếu cần hỗ trợ thêm class, phải cập nhật profile và kiểm chứng lại với schema server. Việc kiểm tra cú pháp email, Unicode normalization hoặc ràng buộc phân biệt tên vẫn có thể được bổ sung tùy yêu cầu sản phẩm.
+**Scope of this validator:** it deliberately checks **an explicit `inetOrgPerson` profile**, rather than acting as a full LDAP schema parsing and validation engine. Matching the exact `objectClass` set is a sample application rule; real servers may have aliases/OIDs or valid extended classes. If additional classes need to be supported, update the profile and re-verify against the server schema. Email syntax checks, Unicode normalization, or name uniqueness constraints can still be added per product requirements.
 
-## 5. Kiểm thử bắt lỗi trước khi gửi LDAP
+## 5. Testing Error Detection Before Sending to LDAP
 
-### 5.1. Unit test cho dữ liệu không hợp lệ
+### 5.1. Unit Tests for Invalid Data
 
-Test nên chứng minh rằng **khi thiếu attribute bắt buộc, không có lời gọi LDAP nào được thực hiện**:
+Tests should prove that **when a required attribute is missing, no LDAP call is executed**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -320,14 +320,14 @@ class PersonDirectoryServiceTest {
 }
 ```
 
-Muốn kiểm tra trực tiếp guard của profile:
+To test the profile guard directly:
 
 ```java
 import javax.naming.directory.Attributes;
 import javax.naming.directory.BasicAttributes;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-// Ví dụ này nằm trong cùng package với PersonDirectoryService.
+// This example is in the same package as PersonDirectoryService.
 Attributes attrs = new BasicAttributes(true);
 attrs.put("objectClass", "extensibleObject");
 attrs.put("uid", "alice");
@@ -338,56 +338,56 @@ assertThrows(IllegalArgumentException.class,
         () -> PersonDirectoryService.validatePersonProfile(attrs));
 ```
 
-Bộ kiểm thử hợp lý gồm:
+A solid test suite covers:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected Outcome |
 | --- | --- |
-| Đầy đủ `top/person/organizationalPerson/inetOrgPerson`, `uid/cn/sn` | Qua validation cục bộ và có thể gửi `bind` |
-| Thiếu `cn` hoặc `sn` | Chặn trước I/O |
-| `objectClass` thiếu hoặc chứa class ngoài profile | Chặn trước I/O |
-| Client cố thêm attribute không trong allowlist | Chặn trước I/O |
-| `mail` vắng mặt | Chấp nhận, vì đây là tùy chọn trong profile |
-| `cn` có hai giá trị | Từ chối theo **hợp đồng API mẫu**, dù schema có thể cho phép đa giá trị |
-| Dữ liệu qua local validation nhưng server có schema bổ sung | Server có thể từ chối; integration test phát hiện |
-| Hai request cùng tạo một DN | Local validation có thể đều qua; server giải quyết xung đột tồn tại |
+| Complete `top/person/organizationalPerson/inetOrgPerson`, `uid/cn/sn` | Passes local validation and can proceed to `bind` |
+| Missing `cn` or `sn` | Blocked before I/O |
+| Missing `objectClass` or contains out-of-profile class | Blocked before I/O |
+| Client attempts to add an attribute not in allowlist | Blocked before I/O |
+| `mail` omitted | Accepted, as it is optional in the profile |
+| `cn` has two values | Rejected by the **sample API contract**, even if the schema permits multi-valued |
+| Data passes local validation but server has extra schema rules | Server may reject; integration test catches it |
+| Two requests concurrently create the same `uid` | Local validation may pass for both; server resolves existence conflict |
 
-### 5.2. Integration test với directory kiểm thử
+### 5.2. Integration Tests with a Test Directory
 
-Unit test phát hiện lỗi validation do ứng dụng quy định. Muốn xác minh **schema thực tế**, cần chạy bài kiểm thử tích hợp với LDAP server dành riêng cho test:
+Unit tests catch validation errors defined by the application. To verify the **actual schema**, run integration tests against a dedicated test LDAP server:
 
-- Tạo một `inetOrgPerson` hợp lệ; đọc lại `objectClass`, `cn`, `sn`, `uid` để xác nhận dữ liệu.
-- Thử gửi entry thiếu `sn` bằng fixture kiểm thử trực tiếp và xác minh server từ chối theo schema hiện dùng.
-- Thử một object class không hỗ trợ và một attribute không được schema cho phép.
-- Thử tạo `groupOfNames` không có `member` nếu schema server yêu cầu; xác minh phản hồi.
-- Kiểm tra ACL của tài khoản dịch vụ; schema hợp lệ không có nghĩa tài khoản có quyền ghi.
+- Create a valid `inetOrgPerson`; read back `objectClass`, `cn`, `sn`, `uid` to confirm the data.
+- Attempt to send an entry missing `sn` using a direct test fixture and verify the server rejects it per the active schema.
+- Try an unsupported object class and an attribute not permitted by the schema.
+- Try creating `groupOfNames` without `member` if required by the server schema; verify the response.
+- Verify the service account's ACLs; valid schema does not guarantee write permissions.
 
-Không sử dụng tài khoản quản trị hoặc LDAP production cho các thử nghiệm phá vỡ schema. Nếu thao tác không thành công, phân biệt lỗi `objectClassViolation`, `constraintViolation`, thiếu quyền, entry đã tồn tại và lỗi kết nối; nội dung và mã kết quả cụ thể phụ thuộc server.
+Do not use admin accounts or production LDAP for schema-breaking tests. When an operation fails, distinguish `objectClassViolation`, `constraintViolation`, insufficient permissions, entry already exists, and connection errors; exact details and result codes depend on the server.
 
-## 6. Khi schema không cố định: kiểm tra dựa trên directory
+## 6. When Schema Is Dynamic: Directory-Based Validation
 
-Nếu ứng dụng hỗ trợ nhiều LDAP server, nhiều loại entry hoặc schema mở rộng, hard-code profile có thể không đủ. Một hướng triển khai nâng cao:
+If an application supports multiple LDAP servers, multiple entry types, or extended schemas, hard-coded profiles may not suffice. An advanced implementation approach:
 
-1. Truy vấn thông tin **subschema** mà server công bố (thường thông qua thuộc tính vận hành `subschemaSubentry`).
-2. Đọc các định nghĩa `objectClasses`, `attributeTypes` và những ràng buộc được server hỗ trợ.
-3. Phân tích `SUP`, loại class, `MUST`, `MAY`, alias/OID và các tính chất như `SINGLE-VALUE`.
-4. Tạo bản mô tả ràng buộc theo schema tương ứng; bổ sung allowlist và ràng buộc nghiệp vụ riêng.
-5. Cache có kiểm soát và làm mới khi schema thay đổi; xử lý trường hợp tài khoản dịch vụ không có quyền đọc schema.
+1. Query the **subschema** published by the server (typically via the operational attribute `subschemaSubentry`).
+2. Read `objectClasses`, `attributeTypes` definitions, and server-supported constraints.
+3. Parse `SUP`, class kind, `MUST`, `MAY`, aliases/OIDs, and properties such as `SINGLE-VALUE`.
+4. Build a constraint descriptor matching the schema; layer on allowlists and custom business rules.
+5. Cache with controls and refresh when schema changes; handle cases where the service account lacks permission to read the schema.
 
-Không phải server nào cũng cung cấp đầy đủ cùng một tập metadata hoặc triển khai các quy tắc giống nhau. Vì vậy, schema discovery cần xử lý sai khác và lỗi truy cập. Ngay cả khi có schema động, **không bỏ qua validation phía server**: quyền, các ràng buộc nội dung, quy tắc tên, xung đột thời điểm ghi và plugin tùy biến vẫn được đánh giá lúc thực thi.
+Not every server exposes the exact same set of metadata or enforces identical rules. Schema discovery must therefore handle discrepancies and access errors. Even with dynamic schema checking, **do not skip server-side validation**: permissions, content rules, naming policies, write-time conflicts, and custom plugins are still evaluated at execution time.
 
-Spring LDAP giúp đọc và thao tác entry qua `ContextSource`, `LdapTemplate`, `LdapClient` hoặc ODM, nhưng các API này không tự suy ra toàn bộ hợp đồng nghiệp vụ từ DTO. Với ODM, annotation mapping chỉ mô tả ánh xạ Java–LDAP; vẫn cần xem xét object classes, field bắt buộc và phản hồi schema của server trong integration test.
+Spring LDAP facilitates reading and manipulating entries via `ContextSource`, `LdapTemplate`, `LdapClient`, or ODM, but these APIs do not automatically infer the entire business contract from DTOs. With ODM, mapping annotations only describe Java–LDAP mapping; you still need to review object classes, required fields, and server schema responses in integration tests.
 
-## 7. Checklist khi chuẩn bị entry
+## 7. Entry Preparation Checklist
 
-- [ ] Xác định structural object class theo loại entry và chuỗi `SUP` liên quan.
-- [ ] Tính đầy đủ `MUST` kế thừa; xem xét `MAY`, auxiliary class và các quy tắc của directory.
-- [ ] Phân biệt **schema MUST** với attribute bắt buộc do ứng dụng, như `uid` trong ví dụ.
-- [ ] Chọn `objectClass` từ profile đáng tin cậy; không để request tùy ý cung cấp hoặc mở rộng class.
-- [ ] Xác minh attribute bắt buộc **có giá trị sử dụng được**, đúng số lượng, kiểu và cú pháp theo hợp đồng.
-- [ ] Chỉ ghi attribute được API cho phép; không tự cấp giá trị cho attribute do server quản lý.
-- [ ] Dùng nhất quán các giá trị RDN trong DN và entry; xây DN bằng API LDAP chuyên dụng.
-- [ ] Bảo đảm thao tác tạo/sửa/đổi tên không làm mất attribute bắt buộc sau khi cập nhật.
-- [ ] Có unit test kiểm tra dừng trước I/O và integration test xác nhận schema, ACL trên directory thử nghiệm.
-- [ ] Xử lý lỗi validation cục bộ và lỗi schema/quyền từ server theo hai đường rõ ràng.
+- [ ] Identified the structural object class for the entry type and its related `SUP` chain.
+- [ ] Accounted for all inherited `MUST` attributes; reviewed `MAY`, auxiliary classes, and directory rules.
+- [ ] Distinguished **schema MUST** from application-required attributes, such as `uid` in the example.
+- [ ] Selected `objectClass` from a trusted profile; never allow requests to supply or extend classes arbitrarily.
+- [ ] Verified required attributes **have usable values**, matching contract multiplicity, type, and syntax.
+- [ ] Only write attributes permitted by the API; never populate server-managed attributes.
+- [ ] Used RDN values consistently between the DN and the entry; built DNs with dedicated LDAP APIs.
+- [ ] Ensured create/modify/rename operations do not drop required attributes after updates.
+- [ ] Added unit tests verifying stoppage before I/O and integration tests confirming schema and ACLs against a test directory.
+- [ ] Handled local validation errors and server schema/permission errors along two distinct paths.
 
-**Kết luận:** Kiểm tra object class hiệu quả bắt đầu bằng việc chọn đúng kiểu entry và hiểu chuỗi kế thừa schema; kiểm tra attribute bắt buộc phải hợp nhất `MUST` của schema với yêu cầu riêng của ứng dụng. Chuẩn bị entry hợp lệ trước lời gọi Spring LDAP giúp phát hiện lỗi sớm, còn LDAP server bảo đảm ràng buộc cuối cùng đối với dữ liệu trong thư mục.
+**Conclusion:** Effective object class validation starts by choosing the right entry type and understanding schema inheritance chains; required attribute validation must merge schema `MUST` attributes with application-specific requirements. Preparing valid entries before Spring LDAP calls catches errors early, while the LDAP server enforces final constraints on directory data.

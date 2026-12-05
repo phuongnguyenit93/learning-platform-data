@@ -1,70 +1,70 @@
-# Quan hệ một–một, một–nhiều và nhiều–nhiều trong Spring Data Couchbase
+# One-to-One, One-to-Many, and Many-to-Many Relationships in Spring Data Couchbase
 
-Trong cơ sở dữ liệu quan hệ, ta thường biểu diễn quan hệ **một–một (1:1)**, **một–nhiều (1:N)** và **nhiều–nhiều (N:M)** bằng khóa chính, khóa ngoại và bảng liên kết. Với Couchbase, các kiểu quan hệ này vẫn tồn tại trong **nghiệp vụ**, nhưng cách lưu trữ không nhất thiết là một bảng/document cho mỗi thực thể. Tùy mẫu truy cập, một quan hệ có thể được biểu diễn bằng **object nhúng**, **mảng nhúng**, **document ID tham chiếu** hoặc **document liên kết (edge/membership)**.
+In relational databases, we typically represent **one-to-one (1:1)**, **one-to-many (1:N)**, and **many-to-many (N:M)** relationships using primary keys, foreign keys, and join tables. In Couchbase, these relationship types still exist in the **business domain**, but storage does not necessarily mean one table/document per entity. Depending on access patterns, a relationship can be modeled as an **embedded object**, an **embedded array**, a **referenced document ID**, or a **link document (edge/membership)**.
 
-Điểm then chốt: **cardinality cho biết có bao nhiêu đối tượng liên quan; nó không tự quyết định mô hình lưu trữ**. Một khách hàng có đúng một cấu hình giao diện có thể nhúng cấu hình vào hồ sơ. Cũng là một–một, nhưng dữ liệu cần quyền riêng và vòng đời xóa khác có thể đặt trong collection độc lập. Một đơn hàng có ít dòng hàng thường phù hợp với mảng nhúng, còn một nhóm có hàng triệu thành viên thì không thể quản lý hiệu quả bằng mảng ID tăng mãi.
+The key point: **cardinality tells you how many related objects exist; it does not dictate the storage model**. A customer with exactly one UI configuration can embed that configuration into the profile. Likewise one-to-one, data requiring separate permissions and a different deletion lifecycle may belong in an independent collection. An order with a few line items usually fits an embedded array, whereas a team with millions of members cannot be managed effectively as an ever-growing array of IDs.
 
-Bài thuộc chương **Quan hệ và JOIN** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate` và SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive. Mục tiêu là chuyển từ khái niệm cardinality sang một thiết kế dữ liệu **đúng nghiệp vụ, hiệu quả khi đọc–ghi và có thể vận hành lâu dài**.
+This lesson belongs to the **Relationships and JOINs** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase data access layer with document mapping, repositories, `CouchbaseTemplate` and SQL++, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs. The goal is to translate cardinality concepts into a data design that is **business-correct, efficient for reads and writes, and sustainable over time**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện 1:1, 1:N và N:M ở mức nghiệp vụ, phân biệt với cách tổ chức document trong Couchbase.
-2. Chọn embedding, reference ID hoặc document liên kết dựa trên số lượng, vòng đời, tần suất đọc/ghi, yêu cầu nhất quán và phân quyền.
-3. Thiết kế schema và ID ổn định để đi theo hai chiều quan hệ; tránh mảng không giới hạn và các bản sao quan hệ khó đồng bộ.
-4. Viết SQL++ với `UNNEST`, `ANY ... SATISFIES`, `JOIN ... ON KEYS` và truy vấn collection liên kết; nhận biết khi nào một lần KV read đủ.
-5. Ánh xạ các document qua `@Document`, `@Scope`, `@Collection`, `@Id`, `@Version` và repository Spring Data Couchbase.
-6. Thiết kế index theo `WHERE`, `ORDER BY` và đường truy cập hai chiều, kiểm chứng bằng `system:indexes` và `EXPLAIN`.
-7. Xác định chính sách tạo/xóa quan hệ, tính duy nhất, đồng bộ hai phía, CAS, giao dịch, TTL, eventual consistency và xử lý reference không còn tồn tại.
-8. Lập kế hoạch chuyển mô hình khi cardinality thực tế lớn hơn dự kiến.
+1. Identify 1:1, 1:N, and N:M at the business level and distinguish them from document organization in Couchbase.
+2. Choose embedding, reference IDs, or link documents based on count, lifecycle, read/write frequency, consistency requirements, and authorization.
+3. Design schemas and deterministic IDs to traverse relationships in both directions; avoid unbounded arrays and hard-to-sync relationship copies.
+4. Write SQL++ using `UNNEST`, `ANY ... SATISFIES`, `JOIN ... ON KEYS`, and link-collection queries; recognize when a single KV read suffices.
+5. Map documents via `@Document`, `@Scope`, `@Collection`, `@Id`, `@Version`, and Spring Data Couchbase repositories.
+6. Design indexes aligned with `WHERE`, `ORDER BY`, and bidirectional access paths, verifying them with `system:indexes` and `EXPLAIN`.
+7. Define policies for creating/deleting relationships, uniqueness, two-way synchronization, CAS, transactions, TTL, eventual consistency, and handling missing references.
+8. Plan a model migration when real-world cardinality outgrows initial expectations.
 
-## 2. Cardinality là quy tắc nghiệp vụ, không phải câu lệnh tạo index
+## 2. Cardinality Is a Business Rule, Not an Index Definition
 
-### 2.1. Ba kiểu quan hệ
+### 2.1. Three Relationship Types
 
-| Kiểu | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 | --- | --- | --- |
-| **1:1** | Một khách hàng có tối đa một bộ tùy chọn thông báo | Với một customer, có không quá một preferences hiện hành |
-| **1:N** | Một đơn hàng có nhiều dòng hàng | Một line thuộc một order, order chứa nhiều line |
-| **N:M** | Một người dùng tham gia nhiều nhóm, mỗi nhóm có nhiều người dùng | Không bên nào sở hữu độc quyền một bản ghi của bên kia |
+| **1:1** | A customer has at most one notification preference set | For each customer, at most one active preferences record exists |
+| **1:N** | An order has many line items | Each line belongs to one order; an order contains many lines |
+| **N:M** | A user belongs to many teams; each team has many users | Neither side exclusively owns a record of the other |
 
-Đây là quy tắc logic. Couchbase không tự hiểu `customerId` là foreign key, không tự kiểm tra chỉ tồn tại một preferences khi ứng dụng ghi document, và không tự xóa dòng hàng khi xóa order. Bất biến về số lượng và sự tồn tại phải được **mã hóa bằng thiết kế ID, thao tác ghi, validation, transaction hoặc quy trình đối soát phù hợp**.
+These are logical rules. Couchbase does not treat `customerId` as a foreign key, does not enforce that only one preferences record exists when an application writes a document, and does not automatically delete line items when an order is deleted. Cardinality and existence invariants must be **enforced through ID design, write operations, validation, transactions, or appropriate reconciliation processes**.
 
-### 2.2. Tách “một hay nhiều” khỏi “ít hay rất nhiều”
+### 2.2. Separate "One vs. Many" from "Few vs. Very Many"
 
-Hai quan hệ đều 1:N:
+Two relationships are both 1:N:
 
-- Đơn hàng có tối đa 20 dòng hàng và chi tiết đơn luôn tải toàn bộ 20 dòng.
-- Nhóm có thể có 2 triệu thành viên, API phải phân trang và cập nhật tư cách thành viên liên tục.
+- An order has at most 20 line items, and the order detail view always loads all 20 lines.
+- A team can have 2 million members; the API must paginate and continuously update membership.
 
-Quan hệ đầu có thể nhúng mảng. Quan hệ sau cần collection thành viên riêng hoặc mô hình dữ liệu phân vùng phù hợp. Vì vậy các thông số cần hỏi thêm là:
+The first relationship can embed an array. The second needs a separate membership collection or an appropriately partitioned data model. Therefore, additional parameters to ask include:
 
-- **Cardinality thực tế:** trung bình, p95, lớn nhất, mức tăng theo thời gian.
-- **Hướng đọc:** đọc cha→con, con→cha, hay cả hai; có cần phân trang không?
-- **Đơn vị ghi:** sửa cả aggregate hay sửa từng con độc lập?
-- **Tần suất thay đổi:** field của con có bị cập nhật liên tục không?
-- **Vòng đời:** con bị xóa cùng cha hay có retention riêng?
-- **Độ mới và tính nguyên tử:** một update phải xuất hiện ngay ở cả hai phía không?
-- **Quyền truy cập:** hai bên có mức bảo vệ dữ liệu khác nhau không?
+- **Actual cardinality:** average, p95, maximum, and growth rate over time.
+- **Read direction:** parent→child, child→parent, or both; is pagination needed?
+- **Write unit:** update the whole aggregate or update individual children independently?
+- **Change frequency:** are child fields updated continuously?
+- **Lifecycle:** are children deleted with the parent, or do they have separate retention?
+- **Freshness and atomicity:** must an update appear immediately on both sides?
+- **Access control:** do the two sides have different data protection levels?
 
-### 2.3. Ma trận lựa chọn nhanh
+### 2.3. Quick Selection Matrix
 
-| Tiêu chí | Nhúng object/mảng | Tham chiếu document ID | Document liên kết |
+| Criterion | Embedded Object/Array | Document ID Reference | Link Document |
 | --- | --- | --- | --- |
-| Đọc aggregate nhỏ | Rất thuận tiện, một KV read | Có thể cần nhiều lượt đọc | Thường không cần thiết |
-| Cập nhật phần tử độc lập | Cạnh tranh trên document cha | Mỗi document có CAS riêng | Mỗi quan hệ có vòng đời riêng |
-| Quan hệ tăng không giới hạn | Không phù hợp | Phù hợp khi con lưu riêng | Phù hợp cho N:M lớn |
-| Truy vấn ngược từ con sang cha | Cần index trên field/mảng nếu có | Index theo `parentId` hoặc KV theo ID | Index từng hướng `leftId`/`rightId` |
-| Tính nguyên tử | Một mutation của một document | Nhiều document cần điều phối | Thao tác tạo/xóa edge cần định danh và kiểm soát |
-| Dữ liệu trùng lặp | Có thể thấp cho aggregate | Thường ít trùng lặp | Edge chứa thêm metadata của quan hệ |
-| Quyền/retention độc lập | Khó hơn | Rõ hơn | Có thể quản lý theo collection quan hệ |
+| Reading small aggregates | Very convenient, one KV read | May require multiple reads | Usually unnecessary |
+| Independent element updates | Contention on parent document | Each document has its own CAS | Each relationship has its own lifecycle |
+| Unbounded growth | Unsuitable | Suitable when children are stored separately | Suitable for large N:M |
+| Reverse lookup child → parent | Needs field/array index if queried | Index on `parentId` or KV by ID | Directional indexes on `leftId`/`rightId` |
+| Atomicity | Single mutation of one document | Multiple documents require coordination | Creating/deleting edges needs identity and control |
+| Data duplication | Can be low for an aggregate | Usually minimal duplication | Edge holds relationship metadata |
+| Independent permissions/retention | Harder | Clearer | Can be managed per relationship collection |
 
-Không có ô nào là mệnh lệnh tuyệt đối: một aggregate nhỏ nhưng có chứa dữ liệu cần xóa độc lập vẫn có lý do để tách collection.
+No cell is an absolute mandate: even a small aggregate containing data that requires independent deletion still has a valid reason to use a separate collection.
 
-## 3. Mô hình xuyên suốt: khách hàng, đơn hàng và nhóm cộng tác
+## 3. Running Model: Customers, Orders, and Collaboration Teams
 
-Giả sử bucket `commerce` gồm các scope/collection:
+Assume the `commerce` bucket contains the following scopes and collections:
 
 ```text
 commerce
@@ -80,7 +80,7 @@ commerce
     └── memberships
 ```
 
-Các đường truy cập nghiệp vụ:
+Business access paths:
 
 ```mermaid
 flowchart LR
@@ -90,9 +90,9 @@ flowchart LR
     T["Teams"] -->|"1:N"| M
 ```
 
-Hai mũi tên từ `Users` và `Teams` tới `Memberships` biểu diễn một quan hệ N:M được phân rã thành **hai quan hệ 1:N với collection liên kết**, không có nghĩa một user hoặc team lưu toàn bộ memberships trong một mảng.
+The two arrows from `Users` and `Teams` to `Memberships` represent an N:M relationship decomposed into **two 1:N relationships via a link collection**; they do not mean a user or team stores all memberships inside an array.
 
-Một số ID mẫu:
+Sample IDs:
 
 ```text
 customer::TENANT-A::C-42
@@ -104,13 +104,13 @@ team::TENANT-A::T-3
 membership::TENANT-A::T-3::U-9
 ```
 
-ID mẫu giúp thấy ranh giới tenant và tính xác định của quan hệ. Khi áp dụng, phải chọn quy tắc escape/canonicalization hoặc mã hóa thành phần để tránh va chạm giữa các giá trị chứa dấu phân cách. Không xem ID mang tenant là một hình thức phân quyền.
+These sample IDs illustrate tenant boundaries and deterministic relationship addressing. In practice, choose escaping/canonicalization rules or component encoding to prevent collisions when values contain delimiters. Never treat a tenant-prefixed ID as an authorization mechanism.
 
-## 4. Quan hệ một–một: nhúng hay tách document?
+## 4. One-to-One Relationships: Embed or Separate Document?
 
-### 4.1. Cùng vòng đời, cùng nơi đọc: nhúng object
+### 4.1. Same Lifecycle, Same Read Path: Embed Object
 
-Nếu mỗi customer có một đối tượng cấu hình hiển thị nhỏ, hiếm khi cần truy cập riêng:
+If each customer has a small display configuration object rarely accessed on its own:
 
 ```json
 {
@@ -125,23 +125,23 @@ Nếu mỗi customer có một đối tượng cấu hình hiển thị nhỏ, h
 }
 ```
 
-Document ID của customer ở `commerce.crm.customers` là `customer::TENANT-A::C-42`. `preferences` nhúng có thể được đọc cùng customer bằng một KV `findById`.
+The customer document ID in `commerce.crm.customers` is `customer::TENANT-A::C-42`. Embedded `preferences` can be read alongside the customer with a single KV `findById`.
 
-Lợi ích:
+Benefits:
 
-- Một document chứa trạng thái cần hiển thị cùng nhau.
-- Không cần thêm repository hoặc một lần KV read cho preferences.
-- Khi lưu **một document** thành công, trạng thái trong chính mutation đó không bị tách làm hai bản ghi cập nhật dở.
+- One document holds the state displayed together.
+- No extra repository or extra KV read for preferences.
+- When saving **one document** succeeds, state within that mutation cannot split into two partially updated records.
 
-Giới hạn:
+Limitations:
 
-- Mỗi lần thay preferences có thể cạnh tranh CAS với một lần sửa thông tin customer.
-- Quyền truy cập hoặc TTL của preferences không thể độc lập đơn giản như một document khác.
-- Nếu preferences trở thành object rất lớn hoặc có lịch sử thay đổi riêng, mô hình ban đầu có thể không phù hợp.
+- Updating preferences can contend on CAS with editing customer profile fields.
+- Access permissions or TTL for preferences cannot be controlled as independently as a separate document.
+- If preferences grow into a large object or require independent change history, the initial model may no longer fit.
 
-### 4.2. Cần vòng đời hoặc quyền khác: tách 1:1
+### 4.2. Different Lifecycle or Permissions: Split 1:1
 
-Một mô hình tách:
+A separated model:
 
 ```json
 {
@@ -154,40 +154,40 @@ Một mô hình tách:
 }
 ```
 
-Document đặt tại `commerce.crm.customer_preferences` với ID xác định `preferences::TENANT-A::C-42`. Khi biết customer ID, ứng dụng có thể **tính ID preferences** và đọc KV trực tiếp mà không cần secondary index.
+Stored in `commerce.crm.customer_preferences` with deterministic ID `preferences::TENANT-A::C-42`. Knowing the customer ID, the application can **compute the preferences ID** and read via KV directly without a secondary index.
 
-Mẫu ID “mỗi customer chỉ có một preferences” làm tính duy nhất dễ kiểm soát **nếu ứng dụng dùng thao tác insert-if-absent và toàn bộ writer tuân thủ một quy tắc ID**. Couchbase không tự biến field `customerId` thành unique constraint chỉ vì document chứa nó.
+The "one preferences document per customer" ID pattern makes uniqueness easy to enforce **if the application uses insert-if-absent and all writers follow the same ID convention**. Couchbase does not automatically make `customerId` a unique constraint just because the document contains it.
 
-Ví dụ đối chiếu:
+Comparison:
 
-| Quyết định | Nhúng preferences | Tách preferences |
+| Decision | Embedded Preferences | Separate Preferences |
 | --- | --- | --- |
-| Đọc profile đầy đủ | Một KV read | Có thể hai KV reads |
-| Chỉ sửa preferences | Sửa customer document | Sửa preferences document |
-| Xử lý xung đột | CAS chung của customer | CAS riêng trên preferences |
-| TTL hoặc xóa riêng | Phải thao tác trên toàn customer | Có thể điều khiển document preferences riêng |
-| Index/query riêng trên preferences | Query nested field của customer | Tạo index trên collection preferences nếu cần tìm kiếm theo thuộc tính |
+| Read full profile | One KV read | Possibly two KV reads |
+| Edit preferences only | Updates customer document | Updates preferences document |
+| Conflict handling | Shared customer CAS | Independent CAS on preferences |
+| Separate TTL or deletion | Must operate on entire customer | Can manage preferences document independently |
+| Separate index/query on preferences | Query nested fields of customer | Index preferences collection if querying by attributes |
 
-### 4.3. 1:1 không đồng nghĩa lúc nào cũng tồn tại cả hai bên
+### 4.3. 1:1 Does Not Mean Both Sides Always Exist
 
-Ở thời điểm đăng ký, customer có thể chưa có preferences. Đó là quan hệ **0..1** phía preferences, dù quy tắc tối đa vẫn là một. Service cần xác định:
+At registration time, a customer may not have preferences yet. That is a **0..1** relationship on the preferences side, even though the maximum cardinality remains one. The service must decide:
 
-- Tạo preferences mặc định ngay khi tạo customer hay tạo khi người dùng lần đầu cấu hình?
-- Nếu preferences chưa tồn tại, trả default hay lỗi?
-- Nếu customer bị xóa, preferences có bị xóa/expire theo retention không?
-- Nếu cập nhật hai document liên quan và yêu cầu tính nguyên tử, có cần transaction không?
+- Create default preferences upon customer creation, or lazily on first configuration?
+- If preferences do not yet exist, return defaults or an error?
+- If the customer is deleted, should preferences be deleted/expired per retention policy?
+- If updating both related documents requires atomicity, is a transaction needed?
 
-Không tự giả định xóa document Customer sẽ kích hoạt cascade delete cho preferences.
+Never assume deleting a Customer document triggers a cascade delete for preferences.
 
-### 4.4. Không dùng quan hệ 1:1 để mô phỏng khóa ngoại vô điều kiện
+### 4.4. Do Not Use 1:1 to Mimic Foreign Keys Unconditionally
 
-Ví dụ thông tin thanh toán nhạy cảm, file xác minh lớn hoặc tài liệu có retention riêng có thể cần tách, dù cardinality là một. Lý do chính là **độc lập quyền/lifecycle/ghi**, không phải số lượng con.
+Sensitive payment details, large verification files, or records with separate retention may warrant splitting even when cardinality is one. The primary driver is **independent permissions/lifecycle/writes**, not child count.
 
-Ngược lại, cấu hình hiển thị nhỏ ít thay đổi không cần một collection mới chỉ vì hai class Java khác nhau. Trong Spring Data Couchbase, một class Java lồng trong entity có thể đơn giản được ánh xạ thành object JSON.
+Conversely, small, rarely changed display settings do not need a new collection simply because they live in two separate Java classes. In Spring Data Couchbase, a Java class nested inside an entity maps cleanly into a JSON object.
 
-## 5. Quan hệ một–nhiều nhỏ: mảng nhúng trong aggregate
+## 5. Small One-to-Many Relationships: Embedded Arrays in an Aggregate
 
-Một order có tối đa vài chục dòng hàng, và trang chi tiết gần như luôn trả đầy đủ dòng:
+An order has at most a few dozen line items, and the detail view almost always returns all of them:
 
 ```json
 {
@@ -214,17 +214,17 @@ Một order có tối đa vài chục dòng hàng, và trang chi tiết gần nh
 }
 ```
 
-ID order: `order::TENANT-A::1001` tại `commerce.sales.orders`.
+Order ID: `order::TENANT-A::1001` in `commerce.sales.orders`.
 
-Mô hình nhúng hợp lý khi:
+Embedding is appropriate when:
 
-- Mỗi item chỉ thuộc một order.
-- Số item có **giới hạn nghiệp vụ** và không tăng mãi.
-- Khi hiển thị đơn cần tất cả item.
-- Thay item thường là một phần của thay đổi aggregate order.
-- Địa chỉ, giá bán tại thời điểm mua và quantity cần có ý nghĩa nhất quán tại thời điểm lưu đơn.
+- Each item belongs to only one order.
+- Item count has a **business upper bound** and will not grow indefinitely.
+- Displaying the order requires all items.
+- Modifying items is typically part of modifying the order aggregate.
+- Address, purchase-time unit price, and quantity must remain consistent at order-save time.
 
-### 5.1. Đọc aggregate bằng KV
+### 5.1. Reading the Aggregate via KV
 
 ```java
 SalesOrder order = orderRepository
@@ -232,11 +232,11 @@ SalesOrder order = orderRepository
     .orElseThrow();
 ```
 
-Với document chứa mảng `items`, một lần KV lookup theo ID trả về cả order. Không cần SQL++ `JOIN` giữa order và từng dòng, vì các dòng **không phải những document độc lập**.
+When the document embeds the `items` array, a single KV lookup by ID returns the entire order. No SQL++ `JOIN` between the order and its lines is needed, because the lines are **not independent documents**.
 
-### 5.2. Truy vấn document cha theo phần tử mảng
+### 5.2. Querying Parent Documents by Array Elements
 
-Tìm các order có ít nhất một item của sản phẩm:
+Find orders containing at least one item for a product:
 
 ```sql
 SELECT META(o).id AS orderId, o.status
@@ -247,9 +247,9 @@ WHERE o.tenantId = "TENANT-A"
       END;
 ```
 
-`ANY ... SATISFIES` là phép kiểm tra tồn tại item thỏa điều kiện; một order phù hợp vẫn là **một document trong kết quả**, dù có nhiều item cùng `productId`.
+`ANY ... SATISFIES` checks for the existence of a matching item; a qualifying order still appears as **one document in the result**, even if multiple items share the same `productId`.
 
-Nếu truy vấn này thường xuyên và collection lớn, có thể cân nhắc array index:
+If this query runs frequently on a large collection, consider an array index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_item_product
@@ -259,9 +259,9 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index mảng có thể sinh nhiều entry cho một document. Cần đo độ dài mảng, số giá trị phân biệt và chi phí cập nhật khi `items` thay đổi; không tạo array index chỉ vì JSON có mảng.
+Array indexes can generate many entries per document. Measure array length, distinct values, and write overhead when `items` changes; do not create an array index merely because the JSON contains an array.
 
-### 5.3. Mở từng phần tử thành hàng với `UNNEST`
+### 5.3. Expanding Elements into Rows with `UNNEST`
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -274,11 +274,11 @@ WHERE o.tenantId = "TENANT-A"
   AND i.productId = "product::SKU-42";
 ```
 
-Với hai item cùng product ID, `UNNEST` có thể trả **hai hàng**, trong khi `ANY` chỉ chọn order một lần. Đây là khác biệt cardinality của **kết quả query** chứ không phải thay đổi mô hình lưu trữ.
+With two items sharing the same product ID, `UNNEST` can return **two rows**, whereas `ANY` selects the order once. This is a cardinality difference in the **query result**, not a change in storage layout.
 
-### 5.4. Cẩn thận phân trang sau `UNNEST`
+### 5.4. Be Careful with Pagination After `UNNEST`
 
-Nếu UI cần “20 đơn mới nhất”, không được tự động cho:
+If the UI asks for "the 20 newest orders," never assume:
 
 ```sql
 SELECT META(o).id AS orderId, i.lineId
@@ -288,24 +288,24 @@ WHERE o.tenantId = "TENANT-A"
 LIMIT 20;
 ```
 
-rồi hiểu là 20 order. `LIMIT 20` ở đây giới hạn **20 hàng item sau UNNEST**; một order có 20 item có thể chiếm cả trang. Hãy phân trang ở cấp order trước, sau đó mới mở các item phù hợp với hợp đồng API.
+returns 20 orders. Here `LIMIT 20` caps **20 item rows after UNNEST**; a single order with 20 items can fill the entire page. Paginate at the order level first, then expand items as dictated by the API contract.
 
-### 5.5. Ranh giới nguyên tử của một document và CAS
+### 5.5. Single-Document Atomicity Boundaries and CAS
 
-Khi sửa `items` và `total` trong cùng document, một mutation thành công có thể ghi trạng thái nhất quán của aggregate. Nhưng nếu hai request đồng thời cùng đọc order cũ rồi cập nhật các item khác nhau, vẫn có rủi ro mất cập nhật nếu ứng dụng ghi đè không kiểm soát.
+When modifying `items` and `total` within the same document, a successful mutation persists a consistent aggregate state. Still, if two concurrent requests read the same old order and modify different items, lost updates can occur if the application overwrites unchecked.
 
-`@Version`/CAS hoặc mutation API phù hợp có thể phát hiện/thực hiện cập nhật cạnh tranh theo khả năng của phiên bản Couchbase. CAS **không tự quyết định cách merge hai danh sách item**; ứng dụng phải retry và tái kiểm tra bất biến như `total = Σ(unitPrice × quantity)`.
+`@Version`/CAS or appropriate mutation APIs can detect or execute concurrent updates as supported by your Couchbase version. CAS **does not automatically decide how to merge two item lists**; the application must retry and re-verify invariants such as `total = sum(unitPrice × quantity)`.
 
-## 6. Quan hệ một–nhiều lớn: tách document con và lưu `parentId`
+## 6. Large One-to-Many Relationships: Split Child Documents and Store `parentId`
 
-Một order có thể phát sinh hàng chục nghìn event vận chuyển, hoặc mỗi team có rất nhiều nhiệm vụ. Nếu mỗi event được nhúng vào mảng cha:
+An order can generate tens of thousands of shipping events, or a team can have vast numbers of tasks. If every event is embedded in the parent array:
 
-- Document cha phình to theo thời gian và có thể chạm giới hạn kích thước.
-- Mỗi request thêm event cạnh tranh ghi trên cùng document.
-- Đọc 20 event gần nhất có thể phải đọc dữ liệu không cần thiết.
-- TTL, phân trang, tìm kiếm và retention theo từng event trở nên khó quản lý.
+- The parent document bloats over time and risks hitting size limits.
+- Every request appending an event contends on writing the same document.
+- Reading the 20 latest events may require reading unnecessary data.
+- Per-event TTL, pagination, search, and retention become difficult to manage.
 
-Đặt event tại `commerce.sales.order_events`:
+Place events in `commerce.sales.order_events`:
 
 ```json
 {
@@ -318,9 +318,9 @@ Một order có thể phát sinh hàng chục nghìn event vận chuyển, hoặ
 }
 ```
 
-ID riêng của event có thể là `event::TENANT-A::1001::103` khi sequence được cấp ổn định. Cần quy trình bảo đảm sequence không trùng và xử lý retry; nếu sự kiện có ID từ nguồn nghiệp vụ, có thể dùng ID đó.
+The event's own ID can be `event::TENANT-A::1001::103` when sequence numbers are allocated reliably. Ensure sequences do not collide and retries are handled; if events already have an upstream business ID, that ID can be used.
 
-### 6.1. Query từ cha sang con
+### 6.1. Querying from Parent to Child
 
 ```sql
 SELECT META(e).id AS eventId,
@@ -334,7 +334,7 @@ ORDER BY e.eventTime DESC, e.sequence DESC
 LIMIT 50;
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX ix_order_events_by_order_time
@@ -346,13 +346,13 @@ ON `commerce`.`sales`.`order_events`(
 );
 ```
 
-Quan hệ 1:N lúc này là tập các document chứa `orderId`. Query Service cần secondary index theo khóa tham chiếu để tìm nhiều con hiệu quả, khác với KV lookup của **một order đã biết ID**.
+The 1:N relationship is now a collection of documents containing `orderId`. The Query Service needs a secondary index on the reference key to locate many children efficiently—unlike a KV lookup for **a single order with a known ID**.
 
-### 6.2. Đi ngược: từ event đến order
+### 6.2. Traversing Back: From Event to Order
 
-Khi đã tải event và có `orderId`, đọc order bằng KV `findById(event.getOrderId())`; không cần index riêng trên document ID của order chỉ để thực hiện lookup này.
+Once an event is loaded and `orderId` is known, read the order via KV `findById(event.getOrderId())`; no separate index on the order's document ID is needed just for this lookup.
 
-Nếu dùng SQL++:
+If using SQL++:
 
 ```sql
 SELECT META(e).id AS eventId,
@@ -366,13 +366,13 @@ WHERE e.tenantId = "TENANT-A"
   AND e.orderId = "order::TENANT-A::1001";
 ```
 
-`JOIN ... ON KEYS` dùng document ID được lưu trong event để tìm order. Nó không cần một “foreign key index” trên phía ID của order. Tuy vậy, phía event vẫn cần đường tìm kiếm phù hợp với `WHERE`.
+`JOIN ... ON KEYS` uses the document ID stored in the event to locate the order. It needs no "foreign key index" on the order's ID side. However, the event side still needs an access path matching `WHERE`.
 
-### 6.3. Vì sao không giữ thêm mảng `eventIds` vô hạn ở order?
+### 6.3. Why Avoid Keeping an Unbounded `eventIds` Array on the Order?
 
-Nếu order lưu mọi `eventId`, mỗi event mới có thể khiến ứng dụng vừa insert event, vừa sửa order để thêm ID. Ta lại tạo **một điểm ghi nóng** ở document cha và một bản sao danh sách có thể lệch khi chỉ một trong hai mutation thành công.
+If the order stores every `eventId`, each new event forces the application to both insert the event and update the order to append the ID. That recreates **a write hot spot** on the parent document and a duplicated list that can drift if only one of the two mutations succeeds.
 
-Chỉ giữ thông tin tổng hợp thực sự cần ở cha, ví dụ:
+Keep only truly needed summary fields on the parent, such as:
 
 ```json
 {
@@ -382,21 +382,21 @@ Chỉ giữ thông tin tổng hợp thực sự cần ở cha, ví dụ:
 }
 ```
 
-Đây là dữ liệu phi chuẩn hóa/tổng hợp cần chính sách cập nhật và đối soát; không tự chứng minh đồng bộ chính xác chỉ vì event và order cùng bucket.
+These are denormalized/summary fields requiring update and reconciliation policies; sharing a bucket between events and orders does not guarantee synchronization.
 
-## 7. Quan hệ nhiều–nhiều: tạo document liên kết có danh tính riêng
+## 7. Many-to-Many Relationships: Create Link Documents with Their Own Identity
 
-### 7.1. Tình huống người dùng–nhóm
+### 7.1. Users–Teams Scenario
 
-Một `User` có thể tham gia nhiều `Team`; một `Team` có nhiều `User`. Ngoài sự tồn tại của liên kết, nghiệp vụ còn cần:
+A `User` can join many `Team`s; a `Team` has many `User`s. Beyond link existence, the domain also requires:
 
-- Vai trò `ADMIN`, `MEMBER` hoặc `VIEWER`.
-- Thời điểm gia nhập.
-- Trạng thái lời mời/được chấp thuận.
-- Người cấp quyền hoặc hủy tư cách thành viên.
-- Kiểm soát việc một người không được gia nhập cùng team hai lần.
+- Role: `ADMIN`, `MEMBER`, or `VIEWER`.
+- Join timestamp.
+- Invitation/acceptance status.
+- Actor who granted or revoked membership.
+- Preventing the same user from joining the same team twice.
 
-Đây là trường hợp thích hợp để tạo **document membership độc lập**, không chỉ lưu hai mảng ID.
+This calls for an **independent membership document**, not just two arrays of IDs.
 
 ```json
 {
@@ -411,17 +411,17 @@ Một `User` có thể tham gia nhiều `Team`; một `Team` có nhiều `User`.
 }
 ```
 
-Document đặt tại `commerce.collaboration.memberships` với ID:
+Stored in `commerce.collaboration.memberships` with ID:
 
 ```text
 membership::TENANT-A::T-3::U-9
 ```
 
-ID xác định từ tenant/team/user giúp có **một vị trí khóa chuẩn cho mỗi cặp**. Nếu tất cả writer dùng cùng quy tắc và thao tác **insert-if-absent** khi tạo, hai yêu cầu đồng thời muốn tạo cùng membership sẽ cạnh tranh trên một document ID; một yêu cầu có thể nhận lỗi “đã tồn tại” và ứng dụng xử lý idempotent.
+A deterministic ID derived from tenant/team/user provides **one canonical key slot per pair**. If all writers follow the same rule and use **insert-if-absent** on creation, two concurrent requests trying to create the same membership contend on the single document ID; one receives an "already exists" error and the application handles it idempotently.
 
-Chỉ dùng `save` theo kiểu upsert mù quáng không phải là bằng chứng đã bảo đảm quy tắc “không trùng”: nó có thể ghi đè membership có sẵn. Cần chọn thao tác tạo, chính sách retry và kiểm soát quyền cụ thể.
+Blindly calling an upsert-style `save` does not prove "no duplicates" enforcement: it can silently overwrite an existing membership. Choose explicit creation operations, retry policies, and permission checks.
 
-### 7.2. N:M trở thành hai chiều tra cứu 1:N
+### 7.2. N:M Becomes Two 1:N Lookup Directions
 
 ```mermaid
 flowchart LR
@@ -431,9 +431,9 @@ flowchart LR
     U -->|"userId"| M3["Membership T-4 / U-9"]
 ```
 
-Một membership đại diện cho một cặp. Nó thuộc về cả một team và một user theo quan hệ nghiệp vụ, nhưng **được lưu đúng một lần** ở collection memberships. Nếu cần truy vấn hai chiều, tạo index cho cả hai hướng có workload thực.
+A membership represents one pair. Logically it belongs to both a team and a user, yet it is **stored exactly once** in the memberships collection. If bidirectional queries are needed, create indexes for whichever directions carry real workload.
 
-### 7.3. Từ team sang danh sách user
+### 7.3. From Team to User List
 
 ```sql
 SELECT META(m).id AS membershipId,
@@ -446,7 +446,7 @@ ORDER BY m.joinedAt DESC
 LIMIT 50;
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX ix_memberships_by_team
@@ -458,7 +458,7 @@ ON `commerce`.`collaboration`.`memberships`(
 );
 ```
 
-### 7.4. Từ user sang danh sách team
+### 7.4. From User to Team List
 
 ```sql
 SELECT m.teamId, m.role, m.joinedAt
@@ -470,7 +470,7 @@ ORDER BY m.joinedAt DESC
 LIMIT 50;
 ```
 
-Index ứng viên thứ hai:
+Second candidate index:
 
 ```sql
 CREATE INDEX ix_memberships_by_user
@@ -482,11 +482,11 @@ ON `commerce`.`collaboration`.`memberships`(
 );
 ```
 
-Không thể mong đợi index `(tenantId,teamId,state,joinedAt)` luôn tối ưu cho truy vấn chỉ có `userId`: khóa dẫn đầu sau tenant khác nhau. Khi cả hai hướng đều nóng, hai index có thể hợp lý. Khi một hướng hiếm, cần cân nhắc chi phí duy trì index so với SLA thực tế.
+You cannot expect `(tenantId,teamId,state,joinedAt)` to optimize queries filtering only on `userId`: the leading key after tenant differs. When both directions are hot, two indexes can be justified. When one direction is rare, weigh index maintenance cost against actual SLAs.
 
-### 7.5. Join thêm thông tin User
+### 7.5. Joining Additional User Details
 
-Truy vấn danh sách membership kèm tên người dùng:
+Querying memberships together with user display names:
 
 ```sql
 SELECT m.role,
@@ -504,19 +504,19 @@ ORDER BY m.joinedAt DESC
 LIMIT 50;
 ```
 
-Đường scan phía memberships chịu trách nhiệm tìm những edge phù hợp. `JOIN ... ON KEYS` tra document User theo ID được lưu trên edge. Cần kiểm tra Query Profile: lọc/`LIMIT` được áp dụng ở đâu, có bao nhiêu lookup và có mất các hàng user không tồn tại không.
+The scan path on `memberships` locates matching edges. `JOIN ... ON KEYS` looks up User documents by the ID stored on each edge. Check the Query Profile: where filters/`LIMIT` apply, how many lookups occur, and whether rows with deleted users are dropped.
 
-Khi cần giữ membership dù User đã xóa, dùng `LEFT JOIN` và thiết kế fallback cho thông tin User, thay vì âm thầm làm mất membership trong inner join.
+When memberships must remain visible even if a User was deleted, use `LEFT JOIN` and design fallbacks for User fields instead of silently dropping memberships in an inner join.
 
-### 7.6. Thuộc tính của quan hệ thuộc về edge
+### 7.6. Relationship Attributes Belong on the Edge
 
-`role` và `joinedAt` mô tả **mối quan hệ User–Team**, không phải thuộc tính cố hữu của User hoặc Team. Một user có thể là `ADMIN` trong team A nhưng là `VIEWER` ở team B. Nếu đặt một field `role` toàn cục trên User, mô hình sẽ sai nghiệp vụ.
+`role` and `joinedAt` describe the **User–Team relationship**, not intrinsic properties of either User or Team. One user can be `ADMIN` in team A and `VIEWER` in team B. Putting a single global `role` field on User breaks domain semantics.
 
-Đây là lý do document liên kết có giá trị hơn mảng `userIds`: ngoài khả năng mở rộng, nó còn là nơi phù hợp để lưu metadata, CAS/version và lịch sử vòng đời của từng quan hệ.
+This is another reason link documents outperform a `userIds` array: beyond scalability, they provide a natural home for per-relationship metadata, CAS/version, and lifecycle history.
 
-## 8. Vì sao hai mảng tham chiếu đối xứng thường khó bảo trì?
+## 8. Why Two Mirrored Reference Arrays Are Hard to Maintain
 
-Một thiết kế ban đầu có thể là:
+An initial design might look like:
 
 ```json
 {
@@ -525,7 +525,7 @@ Một thiết kế ban đầu có thể là:
 }
 ```
 
-và trên User:
+and on User:
 
 ```json
 {
@@ -534,30 +534,30 @@ và trên User:
 }
 ```
 
-Khi User U-9 gia nhập Team T-5, cần thay đổi **hai document**. Nếu một update thành công còn update kia thất bại, quan hệ không còn đối xứng. Ngoài ra:
+When User U-9 joins Team T-5, **two documents** must change. If one update succeeds and the other fails, the relationship falls out of symmetry. Furthermore:
 
-- Mảng `userIds` có thể lớn không giới hạn và trở thành điểm ghi nóng.
-- Không có chỗ tự nhiên để lưu `role`, `joinedAt` và state riêng cho từng cặp.
-- Nhiều người đồng thời gia nhập cùng team cạnh tranh trên cùng document Team.
-- Có thể sinh ID trùng trong mảng nếu không kiểm soát.
-- Query hai chiều vẫn cần thiết kế array index, không miễn phí.
+- `userIds` can grow unbounded and become a write hot spot.
+- There is no natural place for per-pair `role`, `joinedAt`, and state.
+- Multiple users joining the same team concurrently contend on the same Team document.
+- Duplicate IDs can slip into arrays if unchecked.
+- Bidirectional queries still require array indexes, which are not free.
 
-Mảng nhỏ có giới hạn và một nguồn sự thật duy nhất vẫn có thể hợp lý. Nhưng **lưu đồng thời hai mảng phản chiếu** cần cơ chế consistency; nó hiếm khi đơn giản hơn một membership collection khi quan hệ N:M lớn hoặc cập nhật thường xuyên.
+Small bounded arrays with a single source of truth can still work. However, **maintaining two mirrored arrays simultaneously** demands consistency machinery; it is rarely simpler than a membership collection once N:M grows or updates frequently.
 
-### 8.1. Một nguồn chân lý, nhiều read model là lựa chọn khác
+### 8.1. One Source of Truth, Multiple Read Models Is Another Option
 
-Nếu cần truy cập cực nhanh hai chiều, có thể giữ membership documents là **nguồn chân lý**, rồi xây cache/read model liệt kê thành viên của những team nhỏ hoặc team được xem nhiều. Khi đó phải thiết kế:
+If ultra-fast bidirectional reads are required, keep membership documents as the **source of truth** and build caches/read models listing members of small or heavily viewed teams. You must then design:
 
-1. Luồng sự kiện thay đổi membership.
-2. Cơ chế idempotent và thứ tự version để tránh ghi cũ đè dữ liệu mới.
-3. Backfill, reconciliation và tiêu chí độ trễ đồng bộ.
-4. Quyền/retention khi User hoặc Team bị xóa.
+1. A membership-change event stream.
+2. Idempotency and version ordering to prevent stale writes from overwriting newer state.
+3. Backfill, reconciliation, and sync-lag criteria.
+4. Authorization/retention handling when a User or Team is deleted.
 
-Một read model trùng lặp được tạo có chủ đích là khác với việc coi hai mảng cùng là nguồn chân lý mà không có quy tắc phân xử.
+An intentionally built derived read model differs from treating two arrays as co-equal sources of truth with no arbitration rules.
 
-## 9. Spring Data Couchbase: ánh xạ 1:1 và 1:N
+## 9. Spring Data Couchbase: Mapping 1:1 and 1:N
 
-### 9.1. Customer với preferences nhúng
+### 9.1. Customer with Embedded Preferences
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -582,22 +582,22 @@ public class Customer {
     private String displayName;
     private CustomerPreferences preferences;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 public class CustomerPreferences {
     private String language;
     private boolean emailNotifications;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Trong ví dụ, `CustomerPreferences` là value object lồng, không phải `@Document` riêng. Nếu chọn mô hình tách 1:1, hãy đổi sang một entity `CustomerPreferencesDocument` có `@Id` và `@Collection("customer_preferences")`, giữ `customerId` để truy vết nguồn.
+In this example, `CustomerPreferences` is a nested value object, not a separate `@Document`. If you choose the split 1:1 model, turn it into a `CustomerPreferencesDocument` entity with `@Id` and `@Collection("customer_preferences")`, keeping `customerId` to trace the source.
 
-`@Version` được Spring Data Couchbase dùng cho optimistic locking dựa trên CAS trong các phiên bản hỗ trợ. Nó giúp phát hiện document đã đổi trước khi ghi; **không** phải cơ chế kiểm tra foreign key hay tự merge mọi update.
+`@Version` is used by Spring Data Couchbase for CAS-based optimistic locking in supported versions. It detects whether the document changed before writing; it is **not** a foreign key check or automatic merge mechanism.
 
-### 9.2. Order với danh sách item nhúng
+### 9.2. Order with Embedded Item List
 
 ```java
 import java.time.Instant;
@@ -627,7 +627,7 @@ public class SalesOrder {
     private List<OrderItem> items;
     private long total;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 public class OrderItem {
@@ -636,13 +636,13 @@ public class OrderItem {
     private long unitPriceAtPurchase;
     private int quantity;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`OrderItem` không có `@Id` riêng: nó chỉ là một object trong mảng JSON của order. Một field `productId` vẫn là **chuỗi ID**, không tự gọi repository Product hoặc thực hiện JOIN.
+`OrderItem` has no `@Id` of its own: it is simply an object inside the order's JSON array. `productId` remains a **string ID**, never automatically invoking a Product repository or performing a JOIN.
 
-### 9.3. OrderEvent tách riêng
+### 9.3. Separate OrderEvent
 
 ```java
 import java.time.Instant;
@@ -664,15 +664,15 @@ public class OrderEvent {
     private Instant eventTime;
     private String eventType;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Ở đây `OrderEvent` mới là entity độc lập. Document có `orderId` có thể được lưu dù order chưa tồn tại nếu ứng dụng không kiểm soát. Để bảo đảm invariant, cần chính sách xác minh order, giao dịch hoặc xử lý tạm trạng thái chưa đồng bộ theo nghiệp vụ.
+Here `OrderEvent` is an independent entity. A document containing `orderId` can be saved even if the order does not exist yet unless the application validates it. To enforce invariants, apply order verification, transactions, or business-level handling for temporary out-of-sync states.
 
-## 10. Spring Data Couchbase: ánh xạ N:M bằng Membership
+## 10. Spring Data Couchbase: Mapping N:M with Membership
 
-### 10.1. Membership là một entity độc lập
+### 10.1. Membership as an Independent Entity
 
 ```java
 import java.time.Instant;
@@ -702,13 +702,13 @@ public class TeamMembership {
     private Instant joinedAt;
     private Instant updatedAt;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Entity này không cần một tham chiếu Java `Team` chứa `List<User>` hay `User` chứa `List<Team>` để biểu diễn N:M. Các field `teamId`/`userId` là ID; service quyết định khi nào lấy document bên kia.
+This entity does not need a Java `Team` holding `List<User>` or `User` holding `List<Team>` to represent N:M. `teamId`/`userId` are ID strings; the service decides when to fetch the other document.
 
-### 10.2. Repository cho hai chiều quan hệ
+### 10.2. Repository for Both Relationship Directions
 
 ```java
 import java.util.List;
@@ -727,9 +727,9 @@ public interface TeamMembershipRepository
 }
 ```
 
-Hai method tìm theo thuộc tính thường được chuyển thành SQL++ và cần index trên collection `memberships`. Chúng **không** tự join User/Team; kết quả là các document membership. Repository trả toàn entity có thể cần `Fetch` và bộ lọc loại `_class` tùy mapping.
+Attribute-based derived queries typically translate into SQL++ and require indexes on the `memberships` collection. They do **not** automatically join User/Team; results are membership documents. Returning full entities may involve `Fetch` operations and `_class` type filters depending on mapping configuration.
 
-### 10.3. `@Query` có tham số
+### 10.3. Parameterized `@Query`
 
 ```java
 import java.util.List;
@@ -747,97 +747,97 @@ public interface TeamMembershipRepository
 }
 ```
 
-`#{#n1ql.selectEntity}` và `#{#n1ql.filter}` hỗ trợ ánh xạ entity, bao gồm metadata/lọc kiểu trong mô hình Spring Data hỗ trợ. `$1`–`$3` là tham số truy vấn, tránh ghép giá trị request trực tiếp vào SQL++.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` assist entity mapping, including metadata/type filtering in supported Spring Data models. `$1`–`$3` are query parameters, avoiding string concatenation of request values into SQL++.
 
-Khi benchmark, phải lấy SQL++ thực được sinh ra để kiểm tra `EXPLAIN`: projection trả entity, điều kiện `_class` và các mapping field có thể làm plan khác câu SQL++ viết tay chỉ chọn vài field.
+When benchmarking, inspect `EXPLAIN` on the actual generated SQL++: entity projections, `_class` predicates, and field mappings can produce a different plan than a hand-written SQL++ query selecting only a few fields.
 
-### 10.4. Đọc Membership rồi KV User/Team theo nhu cầu
+### 10.4. Reading Memberships Then Fetching User/Team via KV on Demand
 
-Ví dụ một màn hình “các team của user” chỉ cần tên Team:
+For example, a "user's teams" screen that only needs Team names:
 
-1. Query membership theo `tenantId`/`userId` với giới hạn và sắp xếp.
-2. Thu thập các `teamId` phân biệt.
-3. Đọc những Team cần thiết theo ID, kiểm tra cùng tenant/quyền.
-4. Kết hợp kết quả, quyết định hành vi khi Team đã xóa.
+1. Query memberships by `tenantId`/`userId` with limit and sorting.
+2. Collect distinct `teamId` values.
+3. Read needed Teams by ID, verifying tenant and permissions.
+4. Combine results and decide behavior when a Team has been deleted.
 
-Không tự tạo một lượt `findById(teamId)` tuần tự cho mỗi membership của một trang lớn nếu có thể khử trùng lặp hoặc dùng batch/KV concurrent có giới hạn. Đây là **N+1 lookup ở tầng ứng dụng**, dù dữ liệu nằm trong NoSQL.
+Do not issue a sequential `findById(teamId)` for every membership on a large page when you can deduplicate or use bounded batch/concurrent KV reads. That is an **application-layer N+1 lookup**, even in NoSQL.
 
-## 11. Tính duy nhất, CAS và bất biến quan hệ
+## 11. Uniqueness, CAS, and Relationship Invariants
 
-### 11.1. 1:1: ID xác định không đủ nếu writer không tuân quy tắc
+### 11.1. 1:1: Deterministic IDs Are Not Enough Unless All Writers Obey
 
-Nếu mọi preferences của một customer đều phải có ID `preferences::TENANT-A::C-42`, ta đã chọn một vị trí document chuẩn. Nhưng nếu service khác tự tạo `preferences::TENANT-A::C-42::copy2`, dữ liệu vẫn có thể chứa hai preferences.
+If every customer's preferences must have ID `preferences::TENANT-A::C-42`, we have chosen a canonical document slot. Yet if another service writes `preferences::TENANT-A::C-42::copy2`, the data can still end up with two preferences records.
 
-Giữ tính duy nhất cần:
+Enforcing uniqueness requires:
 
-- Định nghĩa ID chuẩn và dùng cùng một logic tạo trên tất cả writer.
-- Ưu tiên thao tác KV **insert-if-absent** khi tạo mới quan hệ.
-- Xử lý “document đã tồn tại” như kết quả cạnh tranh hoặc retry có chủ đích.
-- Đối soát để tìm legacy data không tuân quy tắc.
+- Defining a canonical ID and sharing the same generation logic across all writers.
+- Preferring KV **insert-if-absent** when creating a new relationship.
+- Handling "document already exists" as a concurrency outcome or intentional retry.
+- Reconciling to detect legacy non-compliant data.
 
-Không dùng secondary index như một unique constraint của cơ sở dữ liệu quan hệ.
+Do not treat a secondary index like a relational unique constraint.
 
-### 11.2. N:M: thêm thành viên phải idempotent
+### 11.2. N:M: Adding Members Must Be Idempotent
 
-Ví dụ hai request cùng tạo `membership::TENANT-A::T-3::U-9`:
-
-```text
-Request A -> KV insert(id chuẩn) -> thành công
-Request B -> KV insert(cùng id) -> đã tồn tại
-```
-
-Kết quả B có thể được xử lý là “membership đã có” nếu request cùng ý định, hoặc báo xung đột nếu payload/role không khớp. Một thao tác `upsert` có thể ghi đè role/state ngoài ý muốn, nên nó không tương đương với “tạo nếu chưa tồn tại”.
-
-Khi đổi `role` hoặc `state` của membership đã có, CAS/`@Version` giúp phát hiện cập nhật cạnh tranh. Ứng dụng phải quyết định thứ tự ưu tiên, quyền thực hiện và cách retry.
-
-### 11.3. 1:N tách riêng: invariant nhiều document
-
-Nếu order và order_lines ở các document riêng, bất biến:
+Suppose two requests simultaneously create `membership::TENANT-A::T-3::U-9`:
 
 ```text
-total = tổng(unitPriceAtPurchase × quantity của tất cả line)
+Request A -> KV insert(canonical id) -> succeeds
+Request B -> KV insert(same id) -> already exists
 ```
 
-không còn được bảo vệ chỉ bằng một KV update. Có thể:
+Outcome B can be treated as "membership already exists" if the intent matches, or flagged as a conflict if payload/role differs. An `upsert` can unintentionally overwrite existing roles or states, so it is not equivalent to "create if absent."
 
-- Dùng **transaction** nếu yêu cầu nguyên tử nhiều document và API/phiên bản hỗ trợ.
-- Dùng trạng thái `CREATING` / `CONFIRMED`, chỉ hiển thị order khi đã hoàn tất và đối soát được.
-- Dùng cơ chế event + retry/idempotency nếu eventual consistency được chấp nhận.
+When changing `role` or `state` on an existing membership, CAS/`@Version` detects concurrent edits. The application must determine precedence, authorization, and retry logic.
 
-Chọn theo tính đúng, latency, retry và khả năng vận hành; không coi transaction là miễn phí hay thay thế mọi quyết định mô hình hóa.
+### 11.3. Split 1:N: Multi-Document Invariants
 
-### 11.4. Quan hệ có nhiều bên không tự cascade
+If order and order_lines live in separate documents, the invariant:
 
-Xóa Team không tự xóa mọi membership tham chiếu team; xóa Customer không tự xóa preferences tách riêng; xóa Order không tự xóa order_events. Cần phân biệt:
+```text
+total = sum(unitPriceAtPurchase × quantity across all lines)
+```
 
-| Chiến lược | Khi áp dụng | Điều cần lưu ý |
+is no longer protected by a single KV update. Options include:
+
+- Using **transactions** when multi-document atomicity is required and supported by the API/version.
+- Using `CREATING` / `CONFIRMED` states so orders become visible only once complete and reconciled.
+- Using events + retry/idempotency if eventual consistency is acceptable.
+
+Choose based on correctness, latency, retries, and operability; never treat transactions as free or as a substitute for modeling decisions.
+
+### 11.4. Multi-Sided Relationships Do Not Cascade Automatically
+
+Deleting a Team does not automatically delete all memberships referencing it; deleting a Customer does not automatically delete separate preferences; deleting an Order does not automatically delete order_events. Distinguish among strategies:
+
+| Strategy | When Applicable | Considerations |
 | --- | --- | --- |
-| Xóa đồng bộ trong transaction | Số document trong phạm vi được hỗ trợ và phải nguyên tử | Giới hạn/scope transaction, retry và timeout |
-| Đánh dấu `DELETED`, cleanup nền | Fanout lớn | Query phải lọc tombstone, cleanup cần idempotent |
-| TTL cho relation tạm | Lời mời có thời hạn, session relation | TTL không áp ràng buộc FK và không bảo đảm xóa đồng thời mọi phía |
-| Giữ edge để audit | Nghiệp vụ cần lịch sử | Phân quyền, retention và dữ liệu cá nhân |
+| Synchronous delete in transaction | Document count within supported limits and atomicity required | Transaction limits/scope, retries, and timeouts |
+| Mark `DELETED`, background cleanup | Large fanout | Queries must filter tombstones; cleanup must be idempotent |
+| TTL for temporary relations | Expiring invitations, session relations | TTL enforces no FK rules and does not synchronize deletion across sides |
+| Retain edges for audit | Business requires history | Authorization, retention, and personal data handling |
 
-Xóa một Team với hàng triệu membership không nên mặc nhiên cố đưa hàng triệu document vào một transaction. Cần chọn cơ chế đánh dấu trạng thái và cleanup theo lô, với read path nhận biết Team không còn hoạt động.
+Deleting a Team with millions of memberships should not naively attempt to stuff millions of documents into one transaction. Choose state marking and batch cleanup, with the read path recognizing inactive Teams.
 
-## 12. SQL++ JOIN, UNNEST và KV: chọn đúng phép truy cập
+## 12. SQL++ JOIN, UNNEST, and KV: Picking the Right Access Path
 
-### 12.1. Phân biệt ba thao tác
+### 12.1. Distinguishing Three Operations
 
-| Cần gì? | Đường đọc ứng viên | Vì sao |
+| What Is Needed? | Candidate Read Path | Why |
 | --- | --- | --- |
-| Lấy một Customer bằng ID | KV `findById` | Biết document ID |
-| Lấy Order và các item đã nhúng | Một KV read Order hoặc SQL++ với `UNNEST` nếu cần từng item | Không có document item riêng |
-| Liệt kê toàn bộ event của Order | SQL++ theo `orderId` + index ở collection events | Không biết ID từng event |
-| Lấy một event và Order tương ứng | KV event rồi KV order, hoặc `JOIN ... ON KEYS` | Event giữ khóa của Order |
-| Lấy danh sách membership theo team | SQL++ với index `teamId` | Một team có nhiều membership |
-| Lấy membership kèm User | SQL++ `JOIN ... ON KEYS m.userId` hoặc KV batch | Đã có ID của bên User |
-| Join theo một thuộc tính khác document ID | SQL++ ANSI `JOIN ... ON` với index phù hợp | Không có khóa KV của phía được join |
+| Fetch one Customer by ID | KV `findById` | Document ID is known |
+| Fetch Order and embedded items | Single KV read of Order, or SQL++ with `UNNEST` if per-item rows are needed | No separate item documents exist |
+| List all events of an Order | SQL++ by `orderId` + index on events collection | Individual event IDs are unknown |
+| Fetch one event and its corresponding Order | KV event then KV order, or `JOIN ... ON KEYS` | Event stores the Order's key |
+| List memberships by team | SQL++ with `teamId` index | One team has many memberships |
+| Fetch memberships with Users | SQL++ `JOIN ... ON KEYS m.userId` or batched KV | User IDs are already on the edge |
+| Join on an attribute other than document ID | SQL++ ANSI `JOIN ... ON` with supporting indexes | Right-side KV key is not stored |
 
-`CouchbaseTemplate` và Java SDK có thể gửi SQL++ trực tiếp, còn repository derived query có thể tạo SQL++ theo method name. Việc các class Java có cùng field `userId`/`teamId` **không** làm JOIN tự diễn ra.
+`CouchbaseTemplate` and the Java SDK can send SQL++ directly, while repository derived queries generate SQL++ from method names. Sharing a `userId`/`teamId` field name across Java classes does **not** trigger automatic JOINs.
 
-### 12.2. ANSI JOIN khác key join
+### 12.2. ANSI JOIN vs. Key Join
 
-Giả sử `Team` có field `externalCode` và `Membership` lưu `teamExternalCode` mà **không** lưu document ID:
+Suppose `Team` has `externalCode` and `Membership` stores `teamExternalCode` **without** storing the document ID:
 
 ```sql
 SELECT m.userId, t.name
@@ -848,13 +848,13 @@ WHERE m.tenantId = "TENANT-A"
   AND t.tenantId = m.tenantId;
 ```
 
-Đây là **join theo thuộc tính**: cần kiểm tra cardinality của `externalCode`, tính duy nhất nghiệp vụ và index phía Teams nếu Query Service cần. Nó khác `JOIN ... ON KEYS m.teamId`: key join sử dụng ID trực tiếp để định danh document bên kia.
+This is an **attribute-based join**: verify `externalCode` cardinality, business uniqueness, and Teams-side indexes if needed by the Query Service. It differs from `JOIN ... ON KEYS m.teamId`: a key join uses the document ID directly to address the right-side document.
 
-Nếu business key `externalCode` không duy nhất, một membership có thể join ra nhiều Team, làm tăng số hàng và sai ngữ nghĩa. Không coi `JOIN` là phép xác minh dữ liệu duy nhất thay cho validation.
+If the business key `externalCode` is not unique, one membership can match multiple Teams, inflating row counts and breaking semantics. Never use `JOIN` as a substitute for uniqueness validation.
 
-### 12.3. LEFT JOIN và dữ liệu tham chiếu bị thiếu
+### 12.3. LEFT JOIN and Missing Referenced Data
 
-Với membership tham chiếu User đã bị xóa:
+For memberships referencing a deleted User:
 
 ```sql
 SELECT META(m).id AS membershipId,
@@ -867,31 +867,31 @@ WHERE m.tenantId = "TENANT-A"
   AND m.teamId = "team::TENANT-A::T-3";
 ```
 
-`LEFT JOIN` giúp giữ membership dù không tìm được user. Nhưng nếu thêm `AND u.tenantId = m.tenantId` ngay trong `WHERE` và không xét trường hợp `MISSING`, có thể vô tình loại những membership không join được, làm mất ý nghĩa left join.
+`LEFT JOIN` preserves the membership even when the user is missing. However, placing `AND u.tenantId = m.tenantId` directly in `WHERE` without accounting for `MISSING` can inadvertently drop unmatched memberships, defeating the left join.
 
-Hãy thiết kế predicate và bộ lọc tenant/quyền ở vị trí phù hợp, kiểm tra trường hợp reference thiếu; không hiển thị User sai tenant chỉ để giữ một dòng kết quả.
+Place predicates and tenant/permission filters appropriately and test missing-reference cases; never expose a User from another tenant just to keep a result row.
 
-### 12.4. Hiểu đúng số hàng khi JOIN nhiều quan hệ
+### 12.4. Understanding Row Counts When Joining Multiple Relationships
 
-Khi JOIN Team→Membership→User, một Team có 1000 membership có thể tạo 1000 hàng. Nếu mỗi User lại được JOIN với một collection khác có nhiều bản ghi phù hợp, số hàng trung gian có thể tiếp tục tăng.
+When joining Team→Membership→User, a Team with 1,000 memberships can produce 1,000 rows. If each User is joined to another collection with many matches, intermediate row counts multiply further.
 
-Một `LIMIT 20` đặt sau các phép join không tự chứng minh chỉ có 20 lượt tra dữ liệu. Cần đọc `EXPLAIN`, `spans`, `Fetch`, `Order` và Query Profile để biết số hàng được tạo/quét trước `LIMIT`.
+A `LIMIT 20` after joins does not guarantee only 20 lookups occurred. Inspect `EXPLAIN`, `spans`, `Fetch`, `Order`, and Query Profile to see how many rows were generated/scanned before `LIMIT`.
 
-## 13. Chỉ mục được thiết kế theo hướng đọc, không theo tên quan hệ
+## 13. Indexing Around Read Directions, Not Relationship Names
 
-### 13.1. 1:1 dùng ID chuẩn: có thể không cần GSI
+### 13.1. 1:1 with Canonical IDs: GSI May Not Be Needed
 
-Nếu ứng dụng biết customer ID và tính được preferences ID, hai `findById` KV không cần secondary index. Chỉ tạo index ở `customer_preferences` khi cần tìm **nhiều** preferences theo thuộc tính, ví dụ tất cả người bật nhận email theo tenant.
+If the application knows the customer ID and can compute the preferences ID, two KV `findById` calls need no secondary index. Create an index on `customer_preferences` only when querying **many** preferences by attribute—such as all customers opted into email per tenant.
 
-### 13.2. 1:N child collection: index theo `parentId`
+### 13.2. 1:N Child Collection: Index by `parentId`
 
-Query `WHERE tenantId = ? AND orderId = ? ORDER BY eventTime DESC` hợp với `(tenantId,orderId,eventTime DESC)` trên `order_events`. Index này không nằm trên `orders` vì chính `order_events` mới chứa nhiều document cần lọc.
+The query `WHERE tenantId = ? AND orderId = ? ORDER BY eventTime DESC` aligns with `(tenantId,orderId,eventTime DESC)` on `order_events`. This index lives on `order_events`, not `orders`, because `order_events` holds the many documents being filtered.
 
-### 13.3. N:M thường cần index cho hai chiều
+### 13.3. N:M Often Needs Indexes for Both Directions
 
-`(tenantId,teamId,state,joinedAt DESC)` và `(tenantId,userId,state,joinedAt DESC)` ở `memberships` có mục đích khác nhau. Khi một chiều hiếm gặp, có thể không cần index riêng; khi hai chiều đều nóng, chi phí thêm index có thể được bù bằng latency đọc giảm.
+`(tenantId,teamId,state,joinedAt DESC)` and `(tenantId,userId,state,joinedAt DESC)` on `memberships` serve distinct purposes. When one direction is rare, a dedicated index may be unnecessary; when both are hot, the extra index maintenance cost can be justified by lower read latency.
 
-### 13.4. Kiểm chứng metadata theo đúng keyspace
+### 13.4. Verifying Metadata on the Exact Keyspace
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -902,9 +902,9 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "memberships";
 ```
 
-Index ở `commerce.sales.order_events` hoặc `commerce.collaboration.users` không thay thế index trên `memberships`. Sau khi DDL chạy, kiểm tra trạng thái khả dụng (`online` ở cấu hình thông thường) rồi mới dựa vào index cho truy vấn mới.
+Indexes on `commerce.sales.order_events` or `commerce.collaboration.users` do not substitute for indexes on `memberships`. After running DDL, verify the index is available (`online` in standard configurations) before relying on it for new queries.
 
-### 13.5. Đọc `EXPLAIN` trên đúng mẫu truy vấn
+### 13.5. Reading `EXPLAIN` on the Actual Query Pattern
 
 ```sql
 EXPLAIN
@@ -917,21 +917,21 @@ ORDER BY m.joinedAt DESC
 LIMIT 50;
 ```
 
-Cần xác nhận:
+Confirm:
 
-- `IndexScan`/`IndexScan3` chọn index nào ở collection memberships?
-- `spans` có thu hẹp theo tenant/team/state không?
-- `Order` có được tránh nhờ khóa `joinedAt DESC` không?
-- `Fetch` có cần thiết để lấy `role`/`userId` hay có thể dùng projection nhỏ?
-- Có operator/chi phí phát sinh khi `JOIN` sang User?
+- Which index on `memberships` does `IndexScan`/`IndexScan3` select?
+- Are `spans` narrowed by tenant/team/state?
+- Is an `Order` operator avoided thanks to the `joinedAt DESC` key?
+- Is `Fetch` required for `role`/`userId`, or could a smaller covering projection work?
+- What operators/costs appear when joining to User?
 
-Không đánh giá index chỉ theo thứ tự khóa trên giấy: phải kiểm chứng SQL++ thực, dữ liệu và latency dưới tải đại diện. Tạo nhiều index cho hai chiều quan hệ cũng làm tăng chi phí duy trì khi membership đổi role/state.
+Never evaluate an index solely by key order on paper: validate actual SQL++, data shape, and latency under representative load. Maintaining multiple indexes for both relationship directions also adds overhead whenever membership roles or states change.
 
-## 14. Nhất quán và vòng đời khi có reference
+## 14. Consistency and Lifecycle with References
 
-### 14.1. Foreign key không tự có
+### 14.1. Foreign Keys Do Not Exist Automatically
 
-Trong Couchbase, một document:
+In Couchbase, a document:
 
 ```json
 {
@@ -940,57 +940,57 @@ Trong Couchbase, một document:
 }
 ```
 
-có thể được lưu dù `Team` hoặc `User` chưa tồn tại, nếu ứng dụng không kiểm tra. Cần thiết kế:
+can be saved even if `Team` or `User` does not exist unless the application enforces it. You must design:
 
-- Kiểm tra tồn tại và tenant/quyền khi tạo membership.
-- Trạng thái pending cho reference chưa xác nhận, nếu nghiệp vụ cho phép.
-- Quy trình khôi phục/cleanup cho membership mồ côi.
-- Không cho phép một bản ghi thuộc tenant này tham chiếu document tenant khác.
+- Existence and tenant/permission checks when creating memberships.
+- Pending states for unverified references, if the business allows them.
+- Recovery/cleanup procedures for orphaned memberships.
+- Prevention of cross-tenant references.
 
-Nếu chỉ kiểm tra tồn tại rồi ghi sau đó, giữa hai thao tác vẫn có thể xảy ra race (parent bị xóa). Với bất biến mạnh, cần quy trình giao dịch hoặc trạng thái nghiệp vụ thích hợp; không xem việc kiểm tra tồn tại trước ghi là giải pháp nguyên tử tuyệt đối.
+Checking existence first and writing afterward still leaves a race window (the parent may be deleted in between). For strict invariants, use transactional flows or appropriate business state machines; never treat pre-write existence checks as absolute atomicity.
 
-### 14.2. TTL không tạo cascade
+### 14.2. TTL Does Not Cascade
 
-Nếu User hết hạn/xóa theo retention, membership không tự bị xóa theo chỉ vì có `userId`. Với lời mời team có TTL, có thể cho **invitation document** hết hạn riêng; membership đã được chấp thuận có vòng đời khác.
+If a User expires or is deleted per retention policy, memberships are not deleted simply because they contain `userId`. For expiring team invitations, let a dedicated **invitation document** expire via TTL; accepted memberships follow a different lifecycle.
 
-Những quyết định retention phải phù hợp nghiệp vụ, quyền truy cập và quy định về dữ liệu cá nhân. Khi một user bị xóa, read model phi chuẩn hóa có thể vẫn giữ tên/email ở nơi khác; cần có quy trình rà soát tất cả bản sao.
+Retention decisions must align with business needs, access controls, and privacy regulations. When a user is deleted, denormalized read models may still hold their name/email elsewhere; establish procedures to audit all copies.
 
-### 14.3. Eventual consistency và index scan
+### 14.3. Eventual Consistency and Index Scans
 
-GSI của Couchbase được cập nhật bất đồng bộ từ mutation dữ liệu. Khi thêm membership bằng KV, một truy vấn SQL++ liệt kê theo `teamId` có thể tạm chưa thấy membership mới nếu dùng scan consistency không chờ.
+Couchbase GSIs update asynchronously from data mutations. Right after adding a membership via KV, a SQL++ query listing by `teamId` may temporarily miss the new membership if using non-waiting scan consistency.
 
-| Scan consistency thường gặp | Hệ quả |
+| Common Scan Consistency | Consequence |
 | --- | --- |
-| `NOT_BOUNDED` | Có thể trả trạng thái index tạm cũ, thường tránh chờ bắt kịp |
-| `REQUEST_PLUS` | Đợi index bắt kịp mutation liên quan tại thời điểm query, có thể tăng độ trễ |
+| `NOT_BOUNDED` | May return a temporarily stale index state, typically avoiding wait overhead |
+| `REQUEST_PLUS` | Waits for indexes to catch up with relevant mutations at query time; can increase latency |
 
-Chọn theo yêu cầu UI/authorization. **Không** dùng một danh sách membership có thể tạm cũ như nguồn kiểm tra phân quyền duy nhất nếu ứng dụng đòi quyết định thu hồi quyền phải có hiệu lực ngay; cần kiến trúc kiểm tra trạng thái/quyền phù hợp.
+Choose based on UI/authorization requirements. **Do not** rely on a potentially stale membership list as the sole authorization gate when revoking access must take effect immediately; design appropriate state/permission checks.
 
-### 14.4. CAS và transaction là hai tầng khác nhau
+### 14.4. CAS and Transactions Operate at Different Layers
 
-- **CAS** giúp phát hiện ghi đè trên một document đã được người khác sửa.
-- **Transaction** giúp thực hiện nhóm thao tác có tính nguyên tử theo giới hạn/phạm vi được Couchbase và SDK hỗ trợ.
-- **Scan consistency** điều chỉnh độ mới của dữ liệu đọc qua GSI.
+- **CAS** detects overwriting a document modified concurrently by someone else.
+- **Transactions** execute a group of operations atomically within limits/scopes supported by Couchbase and the SDK.
+- **Scan consistency** controls how fresh GSI index views are when queried.
 
-Ba cơ chế giải quyết ba nhóm vấn đề khác nhau. Không có cơ chế nào thay thế logic nghiệp vụ xác định “ai được thêm thành viên”, “team đã đóng có cho gia nhập không” hoặc “role nào được phép quản lý role khác”.
+These three mechanisms solve three distinct classes of problems. None replaces business rules defining "who can add members," "whether a closed team accepts joins," or "which role can manage another role."
 
-### 14.5. Tránh xóa dây chuyền khối lượng lớn trong request đồng bộ
+### 14.5. Avoid Mass Cascading Deletes Inside Synchronous Requests
 
-Một team có một triệu membership. Khi xóa team, tránh giả định phải xóa cả triệu edge ngay trong request HTTP hoặc một transaction khổng lồ. Một chiến lược khả dĩ:
+Suppose a team has one million memberships. When deleting the team, avoid assuming you can delete all million edges inside an HTTP request or one giant transaction. A viable strategy:
 
-1. Đánh dấu Team `DELETING`/`DELETED` bằng CAS, chặn thêm member mới.
-2. Read path không coi membership của team bị xóa là còn hiệu lực.
-3. Worker cleanup theo lô, có checkpoint/idempotency, xóa dần edge.
-4. Xác minh số edge còn lại, đồng bộ các read model/search index liên quan.
-5. Xử lý chính sách audit/retention và thất bại có thể retry.
+1. Mark the Team `DELETING`/`DELETED` using CAS, blocking new member additions.
+2. Have the read path treat memberships of a deleted team as inactive.
+3. Run a checkpointed, idempotent batch cleanup worker to delete edges incrementally.
+4. Verify remaining edge counts and sync related read models/search indexes.
+5. Handle audit/retention policies and retryable failures.
 
-Đây là ví dụ state machine theo nghiệp vụ, không phải một tính năng cascade tự động của Couchbase.
+This is a business-level state machine, not an automatic Couchbase cascade feature.
 
-## 15. Reactive API, N+1 và kiểm soát fan-out
+## 15. Reactive API, N+1, and Fan-Out Control
 
-### 15.1. Reactive không tự gom các lượt truy cập
+### 15.1. Reactive Does Not Automatically Batch Accesses
 
-Ví dụ service tải 50 membership, rồi `flatMap` mỗi membership để tìm User:
+Suppose a service loads 50 memberships and `flatMap`s each to look up the User:
 
 ```java
 Flux<TeamMembership> memberships = findMembershipsForTeam(teamId);
@@ -998,113 +998,113 @@ Flux<TeamMembership> memberships = findMembershipsForTeam(teamId);
 Flux<UserWithRole> view = memberships.flatMap(
     membership -> userRepository.findById(membership.getUserId())
         .map(user -> new UserWithRole(user, membership.getRole())),
-    8 // Giới hạn tối đa số lookup đang hoạt động đồng thời.
+    8 // Limit maximum concurrent active lookups.
 );
 ```
 
-Đoạn code **minh họa**, phụ thuộc các kiểu repository/record được định nghĩa trong ứng dụng; `UserWithRole` là DTO ví dụ. Concurrency `8` không phải giá trị tối ưu phổ quát.
+This snippet is **illustrative** and depends on application-defined repository/record types; `UserWithRole` is a sample DTO. Concurrency `8` is not a universal optimum.
 
-Điểm quan trọng:
+Key takeaways:
 
-- Vẫn có thể có một KV lookup **cho mỗi membership**.
-- `flatMap` có thể thay đổi thứ tự trả kết quả; nếu UI cần giữ thứ tự `joinedAt`, cần chiến lược giữ thứ tự/ghép lại.
-- Phải kiểm soát số lookup đồng thời để tránh làm quá tải KV/Query Service.
-- Nếu nhiều membership cùng trỏ một User, có thể khử trùng lặp ID/cache theo request.
-- Với list page lớn, cân nhắc bulk read, `JOIN ... ON KEYS` hoặc read model.
+- It can still trigger one KV lookup **per membership**.
+- `flatMap` can reorder results; if the UI requires `joinedAt` ordering, preserve or re-establish order explicitly.
+- Bound concurrent lookups to avoid overloading KV/Query Services.
+- If multiple memberships point to the same User, deduplicate IDs or cache per request.
+- For large list pages, consider bulk reads, `JOIN ... ON KEYS`, or a read model.
 
-### 15.2. Đừng chạy truy vấn N:M không phân trang
+### 15.2. Never Run Unpaginated N:M Queries
 
-Một team có một triệu thành viên. Repository trả `List<TeamMembership>` không giới hạn có thể gây áp lực lên bộ nhớ, mạng và thời gian phản hồi. Thiết kế API với phân trang và thứ tự ổn định; với khối lượng lớn, cân nhắc keyset/cursor pagination thay vì offset sâu.
+A team with one million members returning an unbounded `List<TeamMembership>` strains memory, network, and response times. Design APIs with pagination and deterministic ordering; at large scale, consider keyset/cursor pagination rather than deep offsets.
 
-Đối chiếu `EXPLAIN` khi thêm khóa sắp xếp phụ để đảm bảo thứ tự ổn định (ví dụ `joinedAt` kèm ID/khóa khác). Index theo `joinedAt DESC` không tự bảo đảm thứ tự giữa những hàng có timestamp bằng nhau.
+Check `EXPLAIN` when adding secondary tie-breaker sort keys for stable ordering (such as `joinedAt` plus ID/another key). An index on `joinedAt DESC` alone does not guarantee order among rows with identical timestamps.
 
-### 15.3. Đo cả chi phí đọc và ghi
+### 15.3. Measure Both Read and Write Costs
 
-Tối ưu N:M có thể cần hai secondary index phục vụ hai hướng, trong khi mỗi lần thêm/xóa membership đều làm Index Service có thêm việc duy trì. Theo dõi:
+Optimizing N:M may require two secondary indexes for both directions, while every membership add/remove gives the Index Service more work to maintain. Monitor:
 
-| Phía đọc | Phía ghi/vận hành |
+| Read Side | Write / Operational Side |
 | --- | --- |
-| SQL++ p95/p99, timeout, query profile | KV write p95, mutation rate |
-| Entries scanned/rows returned | Dung lượng index, CPU/memory/disk Index Service |
-| Join fan-out và số `Fetch` | Tốc độ cập nhật GSI, backlog/lag theo metrics hỗ trợ |
-| KV lookup count và concurrency | Chi phí build/rebalance, replica/partition |
+| SQL++ p95/p99, timeouts, query profile | KV write p95, mutation rate |
+| Entries scanned / rows returned | Index size, Index Service CPU/memory/disk |
+| Join fan-out and `Fetch` count | GSI update rate, backlog/lag via supported metrics |
+| KV lookup count and concurrency | Build/rebalance cost, replicas/partitions |
 
-Đừng duy trì hai bản sao mảng relationship chỉ để tránh một index nếu chi phí đồng bộ và CAS trở thành vấn đề lớn hơn.
+Do not maintain two duplicated relationship arrays just to avoid an index if sync and CAS overhead become the bigger problem.
 
-## 16. Quyền truy cập và tenant trong quan hệ nhiều chiều
+## 16. Access Control and Multi-Tenancy in Multi-Directional Relationships
 
-Index có khóa `tenantId` giúp quét chọn lọc, **không** là cơ chế authorization. Với mỗi read/write qua User, Team hoặc Membership:
+An index prefixed with `tenantId` makes scans selective; it is **not** an authorization mechanism. For every read or write across User, Team, or Membership:
 
-1. Lấy tenant/identity từ context đã xác thực, không tin một `tenantId` bất kỳ do client gửi.
-2. Kiểm tra bên trái và bên phải đều thuộc tenant được phép truy cập.
-3. Khi tạo membership, kiểm tra người thực hiện có quyền mời/cấp role trên Team.
-4. Khi hiển thị User qua join, bảo đảm không rò dữ liệu từ tenant khác.
-5. Khi Team bị xóa hoặc vô hiệu hóa, không chỉ dựa vào cache membership có thể trễ.
-6. Cấp RBAC cho service theo collection cần thiết, và giới hạn riêng quyền DDL/index.
+1. Obtain tenant/identity from the authenticated context; never trust an arbitrary `tenantId` sent by the client.
+2. Verify both left and right sides belong to an authorized tenant.
+3. When creating a membership, verify the actor has permission to invite/assign roles on that Team.
+4. When displaying Users via a join, ensure no cross-tenant data leaks.
+5. When a Team is deleted or disabled, do not rely solely on a potentially lagging membership cache.
+6. Grant service RBAC only on required collections, and isolate DDL/index permissions separately.
 
-Ví dụ thêm điều kiện tenant trong JOIN là cần thiết nhưng không đủ nếu business rule của team/role phức tạp. Truy vấn nhanh nhưng vượt quyền dữ liệu vẫn là lỗi nghiêm trọng.
+For instance, adding a tenant condition inside a JOIN is necessary but insufficient when team/role business rules are complex. A fast query that crosses authorization boundaries is still a serious defect.
 
-## 17. Khi nào chuyển đổi mô hình quan hệ?
+## 17. When Should You Migrate Relationship Models?
 
-### 17.1. Từ 1:N nhúng sang child collection
+### 17.1. From Embedded 1:N to a Child Collection
 
-Giả sử `orders.items` ban đầu chứa tối đa 10 dòng, nay có thể chứa vài nghìn dòng và mỗi dòng được sửa độc lập. Migration:
+Suppose `orders.items` originally held at most 10 lines, but can now contain thousands of lines updated independently. Migration steps:
 
-1. Chốt schema mới cho `order_lines`, quy tắc ID ổn định và retention.
-2. Tạo collection/index trên đích, đợi trạng thái khả dụng.
-3. Backfill `items` thành document line độc lập, sử dụng ID xác định để retry idempotent.
-4. Xử lý các mutation đến trong lúc backfill: dual write hoặc luồng đồng bộ có kiểm soát.
-5. Đối soát số line, giá, quantity và total; kiểm tra cả order có `items` rỗng.
-6. Chuyển đường đọc bằng feature flag/canary, đo số query, độ trễ và trường hợp dữ liệu thiếu.
-7. Chỉ gỡ mảng nhúng khi tất cả writer/reader/job đã chuyển và có phương án rollback.
+1. Finalize the new `order_lines` schema, stable ID rule, and retention policy.
+2. Create the target collection/indexes and wait until they are online.
+3. Backfill `items` into standalone line documents using deterministic IDs for idempotent retries.
+4. Handle incoming mutations during backfill via dual-write or a controlled sync stream.
+5. Reconcile line counts, prices, quantities, and totals, including orders with empty `items`.
+6. Shift reads via feature flag/canary while monitoring query counts, latency, and missing-data cases.
+7. Remove embedded arrays only after all writers, readers, and jobs have cut over and rollback plans are ready.
 
-Không dùng “index trên `order_lines` đã online” làm bằng chứng backfill đã đủ dữ liệu.
+Never treat "the index on `order_lines` is online" as proof that the backfill is complete.
 
-### 17.2. Từ hai mảng N:M sang membership collection
+### 17.2. From Two N:M Arrays to a Membership Collection
 
-Nếu Team lưu `userIds[]` và User lưu `teamIds[]`:
+If Team stores `userIds[]` and User stores `teamIds[]`:
 
-1. Quyết định một phía/source tạm thời là dữ liệu đáng tin và xử lý cặp hai chiều không khớp.
-2. Sinh membership ID chuẩn cho từng cặp; chuyển role/state/metadata có nguồn gốc rõ.
-3. Xử lý cặp bị trùng và User/Team đã xóa, không âm thầm tạo edge sai.
-4. Tạo index `by_team` và `by_user` trên memberships; xác minh `EXPLAIN`.
-5. Đồng bộ thay đổi trong lúc backfill, tránh mất membership mới tạo.
-6. Chuyển read path theo giai đoạn; chỉ sau khi ổn định mới loại bỏ hai mảng cũ.
+1. Decide which side/source is temporarily authoritative and handle mismatched pairs.
+2. Generate canonical membership IDs per pair; migrate role/state/metadata from clear sources.
+3. Handle duplicate pairs and deleted Users/Teams without silently creating invalid edges.
+4. Create `by_team` and `by_user` indexes on memberships; verify `EXPLAIN`.
+5. Sync changes occurring during backfill so newly created memberships are not lost.
+6. Switch read paths in phases; remove the old arrays only after stabilization.
 
-Nếu hai mảng cũ mâu thuẫn, migration cần **quy tắc phân xử nghiệp vụ**; không có phép UNION/INTERSECT nào tự biết cặp nào đúng.
+If the two old arrays contradict each other, migration requires **business arbitration rules**; no UNION or INTERSECT automatically knows which pair is right.
 
-### 17.3. Tách 1:1 vì yêu cầu retention
+### 17.3. Splitting 1:1 for Retention Requirements
 
-Nếu preferences từng nhúng trong Customer nhưng nay cần xóa riêng, chuyển chúng sang collection độc lập có ID xác định. Cần kiểm tra những document không có preferences, default, CAS đang hoạt động và thời điểm các phiên bản code cũ/new cùng chạy.
+If preferences were embedded inside Customer but now require independent deletion, migrate them to a standalone collection with deterministic IDs. Account for customers lacking preferences, defaults, active CAS operations, and windows where old and new code versions run concurrently.
 
-Rollback ứng dụng không đồng nghĩa phải xóa collection/index vừa tạo; cleanup thuộc giai đoạn riêng sau khi không còn phụ thuộc.
+Rolling back application code does not mean immediately dropping the newly created collection or index; cleanup is a separate phase once dependencies are gone.
 
-## 18. Những lỗi thường gặp và cách kiểm tra
+## 18. Common Pitfalls and How to Check Them
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mỗi Customer có nhiều Preferences dù quy tắc 1:1 | Writer dùng ID ngẫu nhiên, upsert không kiểm uniqueness | ID xác định + insert-if-absent + đối soát |
-| Order lớn dần theo lịch sử event | Nhúng một 1:N không giới hạn | Tách event, index theo `orderId` và phân trang |
-| Cập nhật item làm mất thay đổi request khác | Ghi đè aggregate mà không kiểm CAS | Optimistic locking, retry/merge theo invariant |
-| Danh sách Team load rất chậm | 1 triệu `userIds` trong Team hoặc N+1 lookups | Membership collection, phân trang, index và batch |
-| Một user có role sai trên team | Đặt role trên User thay vì trên quan hệ | Đưa role lên membership edge |
-| Membership xuất hiện hai lần | Không có quy tắc ID cặp, retry sinh edge mới | Deterministic ID và idempotent insert |
-| Team còn edge sau khi xóa | Không có cascade delete tự động | Tombstone/state machine + cleanup theo lô |
-| Left join mất các membership không có User | Predicate phía User đặt ở `WHERE`, vô tình loại `MISSING` | Kiểm tra vị trí predicate và fallback |
-| `UNNEST LIMIT 20` trả ít order hơn dự kiến | Phân trang theo item, không theo order | Phân trang cha trước khi unnest |
-| Index tồn tại nhưng query vẫn chậm | Index ở collection khác, thiếu khóa dẫn đầu, join fan-out | `system:indexes`, `EXPLAIN` và Query Profile |
-| Vừa thêm membership nhưng list chưa thấy | GSI cập nhật bất đồng bộ | Chọn scan consistency hoặc KV theo ID |
-| User tenant khác xuất hiện trong danh sách | Reference ID không được kiểm tenant/quyền | Validation và authorization theo từng phía |
-| Sửa một mảng quan hệ làm ghi quá chậm | Điểm ghi nóng và mảng quá lớn | Thay bằng document edge/child |
-| Read model sau migration thiếu dữ liệu | Backfill không xử lý mutation đồng thời | Dual-write/event, đối soát và canary |
+| Customer has multiple Preferences despite 1:1 rule | Writer used random IDs or unchecked upserts | Canonical ID + insert-if-absent + reconciliation |
+| Order grows continuously with event history | Embedding an unbounded 1:N | Split events, index by `orderId`, and paginate |
+| Item update loses another request's change | Overwriting aggregate without CAS | Optimistic locking, invariant-preserving retry/merge |
+| Team member list loads very slowly | 1 million `userIds` in Team or N+1 lookups | Membership collection, pagination, indexes, and batching |
+| A user has the wrong role on a team | Storing role on User instead of the relationship | Move role onto the membership edge |
+| Membership appears twice | No pair ID rule; retries create new edges | Deterministic ID and idempotent insert |
+| Deleted Team leaves active edges behind | No automatic cascade delete | Tombstone/state machine + batch cleanup |
+| Left join drops memberships missing a User | User-side predicate placed in `WHERE`, dropping `MISSING` | Fix predicate placement and fallback handling |
+| `UNNEST LIMIT 20` returns fewer orders than expected | Limiting by item rows instead of orders | Paginate parent documents before unnesting |
+| Index exists yet query remains slow | Index on wrong collection, missing leading key, join fan-out | Check `system:indexes`, `EXPLAIN`, and Query Profile |
+| Newly added membership missing from list | GSI updates asynchronously | Choose scan consistency or KV by ID |
+| User from another tenant appears in list | Reference ID not checked for tenant/permissions | Validate and authorize on each side |
+| Updating a relationship array slows writes | Write hot spot and oversized array | Replace with edge/child documents |
+| Post-migration read model misses data | Backfill did not cover concurrent mutations | Dual-write/events, reconciliation, and canary |
 
-## 19. Bài thực hành: mô hình hóa đủ ba kiểu quan hệ
+## 19. Hands-On Exercise: Modeling All Three Relationship Types
 
-### Bài A — 1:1 Customer–Preferences
+### Exercise A — 1:1 Customer–Preferences
 
-Tạo hai thiết kế:
+Create two designs:
 
-**A1 — nhúng:**
+**A1 — embedded:**
 
 ```json
 {
@@ -1118,17 +1118,17 @@ Tạo hai thiết kế:
 }
 ```
 
-**A2 — tách document:** Customer lưu ở `crm.customers`; preferences dùng ID `preferences::TENANT-A::C-42` tại `crm.customer_preferences`.
+**A2 — separate document:** Customer stored in `crm.customers`; preferences use ID `preferences::TENANT-A::C-42` in `crm.customer_preferences`.
 
-Trả lời: điều gì xảy ra khi customer chưa có preferences; khi hai request cùng tạo preferences; khi chỉ muốn xóa preferences; khi Customer được sửa đồng thời? Chọn thiết kế và nêu lý do **đọc cùng nhau hay độc lập, vòng đời, CAS và quyền**.
+Answer: what happens when a customer does not have preferences yet; when two requests create preferences concurrently; when only preferences should be deleted; when Customer is edited concurrently? Choose a design and justify it by **shared vs. independent reads, lifecycle, CAS, and permissions**.
 
-### Bài B — 1:N Order–Events
+### Exercise B — 1:N Order–Events
 
-Đầu vào: mỗi Order có thể có 10–100.000 sự kiện theo thời gian; UI cần 50 sự kiện mới nhất.
+Input: each Order can accumulate 10–100,000 events over time; the UI needs the 50 newest events.
 
-1. Thiết kế document event có `orderId`, `tenantId`, `eventTime`, `sequence` và ID ổn định.
-2. Tạo chỉ mục `(tenantId,orderId,eventTime DESC,sequence DESC)` trên `sales.order_events`.
-3. Chạy:
+1. Design an event document with `orderId`, `tenantId`, `eventTime`, `sequence`, and a stable ID.
+2. Create an index `(tenantId,orderId,eventTime DESC,sequence DESC)` on `sales.order_events`.
+3. Run:
 
 ```sql
 EXPLAIN
@@ -1140,12 +1140,12 @@ ORDER BY e.eventTime DESC, e.sequence DESC
 LIMIT 50;
 ```
 
-4. Đọc `IndexScan`, `spans`, `Fetch`, `Order`; đo trên Order ít event và Order rất nhiều event.
-5. Mô tả cách xóa Order khi còn 100.000 event, tránh request đồng bộ cố xóa mọi event một lần.
+4. Inspect `IndexScan`, `spans`, `Fetch`, and `Order`; measure on Orders with few events vs. very many events.
+5. Describe how to delete an Order that still has 100,000 events without attempting to delete all events in a single synchronous request.
 
-### Bài C — N:M Users–Teams
+### Exercise C — N:M Users–Teams
 
-Chuẩn bị hai User, hai Team, ba Membership:
+Prepare two Users, two Teams, and three Memberships:
 
 ```text
 T-3 / U-9 : ADMIN
@@ -1153,8 +1153,8 @@ T-3 / U-8 : MEMBER
 T-4 / U-9 : VIEWER
 ```
 
-1. Đặt một document membership cho mỗi cặp với ID xác định.
-2. Tạo hai index:
+1. Store one membership document per pair with a deterministic ID.
+2. Create two indexes:
 
 ```sql
 CREATE INDEX ix_lab_memberships_team
@@ -1168,45 +1168,45 @@ ON `commerce`.`collaboration`.`memberships`(
 );
 ```
 
-3. Viết SQL++ liệt kê User của T-3 và Team của U-9. Chạy `EXPLAIN` cho hai câu, xác minh index được chọn và `spans`.
-4. Thử tạo lại membership T-3/U-9 với cùng ID bằng insert-if-absent; ghi nhận ứng dụng cần xử lý kết quả “đã tồn tại” thế nào.
-5. Thử xóa User U-8 trong môi trường lab. So sánh inner `JOIN` và `LEFT JOIN` từ Membership sang User, rồi thiết kế chính sách cleanup.
-6. Đặt `role` của U-9 là `ADMIN` ở T-3 và `VIEWER` ở T-4, giải thích vì sao không thể lưu một field `role` duy nhất trên User.
+3. Write SQL++ to list Users of T-3 and Teams of U-9. Run `EXPLAIN` on both and verify the chosen indexes and `spans`.
+4. Attempt to recreate membership T-3/U-9 with the same ID using insert-if-absent; document how the application should handle the "already exists" result.
+5. Delete User U-8 in a lab environment. Compare inner `JOIN` and `LEFT JOIN` from Membership to User, then design a cleanup policy.
+6. Set U-9's `role` to `ADMIN` in T-3 and `VIEWER` in T-4, and explain why a single `role` field cannot live on User.
 
-### Mẫu bảng đánh giá thiết kế
+### Design Evaluation Template
 
-| Quan hệ | Cardinality hiện tại/dự kiến | Chiều đọc nóng | Cách lưu được chọn | Index cần thiết | Rủi ro ghi/xóa | Chính sách nhất quán |
+| Relationship | Current/Expected Cardinality | Hot Read Direction | Chosen Storage | Required Indexes | Write/Delete Risks | Consistency Policy |
 | --- | --- | --- | --- | --- | --- | --- |
-| Customer–Preferences | Điền sau thiết kế | Điền sau thiết kế | Embed/reference | KV hoặc index | CAS/retention | Ghi rõ |
-| Order–Events | Điền sau thiết kế | Order→events | Child docs | Theo `orderId` | Fanout cleanup | Ghi rõ |
-| Users–Teams | Điền sau thiết kế | Cả hai chiều | Membership docs | Theo `teamId`/`userId` | Trùng ID/role | Ghi rõ |
+| Customer–Preferences | Fill after design | Fill after design | Embed/reference | KV or index | CAS/retention | Specify |
+| Order–Events | Fill after design | Order→events | Child docs | By `orderId` | Fanout cleanup | Specify |
+| Users–Teams | Fill after design | Both directions | Membership docs | By `teamId`/`userId` | Duplicate ID/role | Specify |
 
-Đây là bảng để **người học tự hoàn thiện**, không phải kết quả đo của một cluster thật.
+This table is a template for **the learner to complete**, not benchmark output from a real cluster.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao hai quan hệ 1:N có thể cần hai cách lưu trữ hoàn toàn khác nhau?
-2. Khi nào cấu hình 1:1 nên nhúng vào document cha, khi nào nên tách?
-3. Vì sao `customerId` không phải foreign key do Couchbase tự kiểm soát?
-4. Khi nhúng `items`, `UNNEST` và `ANY` khác nhau ở cardinality kết quả thế nào?
-5. Vì sao `LIMIT 20` sau `UNNEST` không đảm bảo 20 document cha?
-6. Index nào phục vụ `WHERE tenantId = ? AND orderId = ? ORDER BY eventTime DESC` khi event ở collection riêng?
-7. Vì sao một membership nên có ID xác định từ tenant/team/user?
-8. Vì sao cần hai index khác nhau nếu cả “User của Team” và “Team của User” đều là đường đọc nóng?
-9. `role` và `joinedAt` nên nằm trên User, Team hay Membership? Tại sao?
-10. `JOIN ... ON KEYS` khác `JOIN ... ON m.externalCode = t.externalCode` ở điểm nào?
-11. `LEFT JOIN` có thể bị thay đổi ngữ nghĩa thế nào khi lọc field phía phải trong `WHERE`?
-12. CAS, transaction và scan consistency giải quyết những vấn đề nào khác nhau?
-13. Xóa User có tự xóa mọi Membership không? Nêu một chính sách hợp lý cho team rất lớn.
-14. Vì sao reactive `flatMap(findById)` vẫn có thể gây N+1 lookup?
-15. Nếu chuyển từ hai mảng N:M sang membership collection, làm sao tránh mất các thay đổi phát sinh trong thời gian backfill?
+1. Why might two 1:N relationships require completely different storage designs?
+2. When should a 1:1 configuration be embedded in the parent document, and when should it be separated?
+3. Why is `customerId` not a Couchbase-enforced foreign key?
+4. With embedded `items`, how do `UNNEST` and `ANY` differ in result cardinality?
+5. Why does `LIMIT 20` after `UNNEST` not guarantee 20 parent documents?
+6. Which index serves `WHERE tenantId = ? AND orderId = ? ORDER BY eventTime DESC` when events live in a separate collection?
+7. Why should a membership have a deterministic ID derived from tenant/team/user?
+8. Why are two different indexes needed if both "Users of a Team" and "Teams of a User" are hot read paths?
+9. Should `role` and `joinedAt` live on User, Team, or Membership? Why?
+10. How does `JOIN ... ON KEYS` differ from `JOIN ... ON m.externalCode = t.externalCode`?
+11. How can filtering right-side fields in `WHERE` alter the semantics of a `LEFT JOIN`?
+12. What different problems do CAS, transactions, and scan consistency solve?
+13. Does deleting a User automatically delete all Memberships? Propose a reasonable policy for a very large team.
+14. Why can reactive `flatMap(findById)` still cause N+1 lookups?
+15. When migrating from two N:M arrays to a membership collection, how do you avoid losing changes occurring during backfill?
 
-## 20. Kết luận
+## 20. Conclusion
 
-**1:1, 1:N và N:M là mô hình quan hệ của nghiệp vụ, không phải quy tắc buộc phải lưu mỗi đối tượng thành một document riêng.** Trong Spring Data Couchbase:
+**1:1, 1:N, and N:M are business relationship models, not rules forcing every object into a separate document.** In Spring Data Couchbase:
 
-- Quan hệ **1:1** thường nhúng khi nhỏ, cùng vòng đời và thường được đọc cùng cha; tách thành document riêng nếu cần quyền, TTL, CAS hoặc truy cập độc lập.
-- Quan hệ **1:N** có giới hạn và được quản lý như một aggregate có thể nhúng mảng. Quan hệ tăng dài hạn, cần phân trang/cập nhật độc lập nên lưu document con với `parentId` và secondary index theo hướng tra cứu.
-- Quan hệ **N:M** lớn hoặc có metadata nên ưu tiên **document liên kết** với ID ổn định, một nguồn chân lý và index phục vụ mỗi chiều được sử dụng thường xuyên.
+- **1:1** relationships are usually embedded when small, sharing the same lifecycle, and read with the parent; separate them into distinct documents when independent permissions, TTL, CAS, or access patterns are needed.
+- **1:N** relationships that are bounded and managed as an aggregate can embed arrays. Unbounded relationships requiring independent pagination/updates should store child documents with `parentId` and secondary indexes aligned with lookup directions.
+- Large or metadata-rich **N:M** relationships should favor **link documents** with deterministic IDs, a single source of truth, and indexes serving each heavily used direction.
 
-Khi triển khai, cần phân biệt KV lookup theo document ID với SQL++ `JOIN`/`UNNEST`, đọc `EXPLAIN` để biết chỉ mục thật được sử dụng, đồng thời thiết kế CAS, giao dịch, TTL, cleanup, quyền tenant và scan consistency theo yêu cầu tính đúng của nghiệp vụ. Một thiết kế quan hệ tốt phải phù hợp **quy mô dữ liệu, hướng truy cập, tính nhất quán và kế hoạch phát triển lâu dài**, chứ không chỉ mô phỏng sơ đồ khóa ngoại từ hệ quản trị quan hệ.
+During implementation, distinguish KV lookups by document ID from SQL++ `JOIN`/`UNNEST`, read `EXPLAIN` to verify actual index usage, and design CAS, transactions, TTL, cleanup, tenant authorization, and scan consistency around business correctness. A sound relationship design fits **data scale, access direction, consistency needs, and long-term evolution**, rather than merely copying foreign-key diagrams from a relational DBMS.

@@ -1,105 +1,105 @@
-# Phân biệt số token, chi phí mô hình và chi phí hệ thống được gọi
+# Distinguishing Token Counts, Model Cost, and Downstream System Cost
 
-Trong một ứng dụng **Spring AI Tool Calling**, một câu hỏi của người dùng có thể kích hoạt nhiều lần gọi mô hình, nhiều lời gọi `@Tool` hoặc `ToolCallback`, và những request REST/SDK đến các dịch vụ nghiệp vụ khác nhau. Nếu chỉ xem chỉ số “total tokens” từ một response, chúng ta chưa biết yêu cầu đó thực sự tốn bao nhiêu tiền; nếu chỉ xem hóa đơn API của mô hình, chúng ta vẫn chưa thấy chi phí hệ thống mà tool đã gọi.
+In a **Spring AI Tool Calling** application, a single user question can trigger multiple model calls, multiple `@Tool` or `ToolCallback` invocations, and REST/SDK requests to various business services. Looking only at "total tokens" from one response does not tell you how much that request actually cost; looking only at the model API invoice still misses the cost of downstream systems invoked by tools.
 
-Cần phân biệt rõ **ba đại lượng**:
+You must clearly distinguish **three quantities**:
 
-1. **Số token sử dụng**: đơn vị đo đầu vào/đầu ra của những lần gọi mô hình, được model provider báo qua usage metadata.
-2. **Chi phí mô hình**: số tiền ước tính hoặc thực tế phải trả cho model provider, phụ thuộc bảng giá theo model, loại token, cache, modality và điều kiện tính phí.
-3. **Chi phí hệ thống được gọi**: tiền, tài nguyên và độ trễ phát sinh khi `ToolCallback` gọi REST API, SDK, database, vector store, dịch vụ thanh toán hoặc hạ tầng nội bộ.
+1. **Token usage**: the input/output measurement unit of model calls, reported by the model provider via usage metadata.
+2. **Model cost**: the estimated or actual monetary amount payable to the model provider, depending on pricing tables by model, token type, caching, modality, and billing terms.
+3. **Downstream system cost**: money, resources, and latency incurred when `ToolCallback`s call REST APIs, SDKs, databases, vector stores, payment services, or internal infrastructure.
 
-Ba đại lượng có quan hệ nhưng **không thể thay thế lẫn nhau**. Một tool call không nhất thiết tiêu thụ thêm token tại thời điểm thực thi, nhưng kết quả của nó có thể làm tăng token đầu vào của lượt model kế tiếp. Ngược lại, một SDK có thể tính tiền cho mỗi request dù không có LLM nào tham gia.
+These three quantities are related, yet **not interchangeable**. A tool call does not necessarily consume additional tokens when it runs, though its result may increase the input tokens of the next model turn. Conversely, an SDK may charge per request even when no LLM is involved.
 
-Bài viết giải thích cách ghi nhận chính xác theo từng lần gọi model, từng lần gọi tool và từng lượt yêu cầu của người dùng trong **Spring AI 2.1.0**, sau đó dùng những số liệu này để xây dựng ngân sách, cảnh báo và kiểm thử.
+This article explains how to accurately record measurements per model call, per tool call, and per user turn in **Spring AI 2.1.0**, and how to use those numbers to build budgets, alerts, and tests.
 
-## 1. Một lượt người dùng có thể tạo nhiều lần gọi
+## 1. One User Turn Can Trigger Multiple Calls
 
-Xét câu hỏi:
+Consider the question:
 
-> “Kiểm tra tồn kho SKU-100, tính phí giao tới Hà Nội và cho tôi biết có thể giao ngay không.”
+> "Check inventory for SKU-100, calculate shipping to Hanoi, and tell me if it can ship immediately."
 
-Ứng dụng có hai công cụ:
+The application has two tools:
 
-- `lookupInventory(sku)` gọi dịch vụ tồn kho.
-- `estimateShipping(sku, destination)` gọi dịch vụ vận chuyển.
+- `lookupInventory(sku)` calls the inventory service.
+- `estimateShipping(sku, destination)` calls the shipping service.
 
-Trong chế độ `ChatClient` có `ToolCallingAdvisor`, một luồng điển hình:
+In `ChatClient` mode with `ToolCallingAdvisor`, a typical flow looks like:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as ChatClient
     participant M as ChatModel
     participant T as ToolCallingManager
     participant I as Inventory REST
     participant S as Shipping SDK
 
-    U->>C: Hỏi tồn kho và phí giao
+    U->>C: Ask inventory and shipping fee
     C->>M: Model call #1 (prompt + tool definitions)
     M-->>C: Tool call: lookupInventory
-    C->>T: Thực thi tool
-    T->>I: GET tồn kho
-    I-->>T: Số lượng khả dụng
+    C->>T: Execute tool
+    T->>I: GET inventory
+    I-->>T: Available quantity
     T-->>C: Tool result
-    C->>M: Model call #2 (history + kết quả tồn kho)
+    C->>M: Model call #2 (history + inventory result)
     M-->>C: Tool call: estimateShipping
-    C->>T: Thực thi tool
-    T->>S: Tính phí vận chuyển
-    S-->>T: Phí giao dự kiến
+    C->>T: Execute tool
+    T->>S: Calculate shipping fee
+    S-->>T: Estimated shipping fee
     T-->>C: Tool result
-    C->>M: Model call #3 (history + hai tool results)
-    M-->>C: Câu trả lời cuối
-    C-->>U: Tồn kho, phí giao, thời gian dự kiến
+    C->>M: Model call #3 (history + two tool results)
+    M-->>C: Final answer
+    C-->>U: Inventory, shipping fee, estimated delivery
 ~~~
 
-Trong ví dụ có:
+In this example, there are:
 
-- **Một lượt yêu cầu của người dùng** (`user turn`).
-- **Ba lần gọi ChatModel** (`model calls`).
-- **Hai tool calls** do mô hình yêu cầu.
-- **Hai thao tác hệ thống bên ngoài** tại REST API và SDK, chưa kể retry hoặc những call nội bộ khác.
+- **One user turn** (`user turn`).
+- **Three ChatModel calls** (`model calls`).
+- **Two tool calls** requested by the model.
+- **Two external system operations** at the REST API and SDK, excluding retries or any internal sub-calls.
 
-Nếu muốn lập ngân sách cho “một lượt”, cần cộng **đúng tất cả các đơn vị phát sinh** chứ không chỉ phản hồi cuối.
+If you want to budget "one turn", you must sum **all units actually incurred** rather than only the final response.
 
-## 2. Định nghĩa các lớp số đo
+## 2. Defining Measurement Layers
 
-| Đại lượng | Đơn vị | Nguồn dữ liệu | Ý nghĩa |
+| Quantity | Unit | Data Source | Meaning |
 |---|---|---|---|
-| Input/prompt tokens | token | Model provider qua `Usage` | Token đầu vào của một lần gọi model |
-| Output/completion tokens | token | Model provider qua `Usage` | Token mô hình tạo ở lần gọi đó |
-| Total tokens | token | `Usage.getTotalTokens()` | Tổng token được định nghĩa theo usage của provider/framework |
-| Cached input tokens | token | `Usage` cache metrics hoặc native usage | Phần input được đọc/ghi qua prompt cache |
-| Model cost | tiền | Bảng giá + usage hoặc hóa đơn provider | Chi phí dùng mô hình |
-| Tool invocation count | lần | `ToolCallingManager` hoặc tool service | Số lần công cụ được gọi |
-| External request count | lần | HTTP client/SDK adapter | Số request thật đến dịch vụ |
-| External provider cost | tiền | Bảng giá/hóa đơn API bên ngoài | Phí dịch vụ được tool gọi |
-| Internal execution cost | tiền hoặc tài nguyên | Hệ thống hạ tầng/FinOps | CPU, RAM, network, storage, database, vận hành |
-| End-to-end latency | thời gian | Trace từ request đến response | Thời gian người dùng chờ; không phải chi phí tiền |
+| Input/prompt tokens | token | Model provider via `Usage` | Input tokens of a single model call |
+| Output/completion tokens | token | Model provider via `Usage` | Tokens generated by the model in that call |
+| Total tokens | token | `Usage.getTotalTokens()` | Total tokens as defined by provider/framework usage |
+| Cached input tokens | token | `Usage` cache metrics or native usage | Input portion read from or written to prompt cache |
+| Model cost | money | Price table + usage or provider invoice | Cost of using the model |
+| Tool invocation count | count | `ToolCallingManager` or tool service | Number of times tools were called |
+| External request count | count | HTTP client/SDK adapter | Actual number of requests to external services |
+| External provider cost | money | External API price table/invoice | Fee of services called by tools |
+| Internal execution cost | money or resources | Infrastructure/FinOps system | CPU, RAM, network, storage, database, operations |
+| End-to-end latency | time | Trace from request to response | Time the user waits; not a monetary cost |
 
-**Không có công thức chung “1 token = một số tiền cố định”.** Token chỉ là đơn vị sử dụng. Giá phụ thuộc vào model cụ thể và loại token; nhiều dịch vụ không định giá theo token.
+**There is no universal formula "1 token = a fixed amount of money".** Tokens are merely a usage unit. Pricing depends on the specific model and token type; many services do not price by token at all.
 
-### Phân biệt ba loại giới hạn
+### Distinguishing Three Types of Limits
 
-- **Context window**: số token mà model có thể nhận/xử lý trong một lần gọi, theo giới hạn model.
-- **Rate limit/quota**: hạn mức request hoặc token trong một khoảng thời gian do provider áp dụng.
-- **Ngân sách chi tiêu**: mức tiền/tài nguyên ứng dụng tự đặt cho người dùng, tenant, tác vụ hoặc tháng.
+- **Context window**: how many tokens the model can accept/process in a single call, per model limit.
+- **Rate limit/quota**: request or token caps over a time window enforced by the provider.
+- **Spend budget**: monetary/resource limit set by the application per user, tenant, task, or month.
 
-Một request có thể hợp lệ về context window, chưa chạm rate limit, nhưng vẫn vượt ngân sách tiền mà ứng dụng cho phép.
+A request can fit inside the context window and stay below rate limits, yet still exceed the monetary budget allowed by the application.
 
-## 3. Đọc token usage từ ChatResponse trong Spring AI
+## 3. Reading Token Usage from ChatResponse in Spring AI
 
-Spring AI cung cấp `ChatResponseMetadata` và `Usage`. Với `ChatClient.call()`, cần lấy `chatResponse()` thay vì chỉ `content()` nếu muốn có metadata.
+Spring AI provides `ChatResponseMetadata` and `Usage`. With `ChatClient.call()`, retrieve `chatResponse()` rather than only `content()` when you need metadata.
 
 ~~~java
 ChatResponse response = chatClient.prompt()
-    .user("Tra cứu tồn kho SKU-100 tại Hà Nội.")
+    .user("Look up inventory for SKU-100 in Hanoi.")
     .tools(inventoryTools)
     .call()
     .chatResponse();
 
 if (response == null || response.getMetadata() == null) {
     throw new IllegalStateException(
-        "Không có metadata để ghi nhận usage"
+        "Missing metadata to record usage"
     );
 }
 
@@ -120,9 +120,9 @@ if (usage != null) {
 }
 ~~~
 
-`usageRecorder` là service ghi sổ đo do ứng dụng tự triển khai. Trong ứng dụng thực tế, hãy xử lý `null` và trường hợp provider không trả usage theo chính sách: đánh dấu `UNKNOWN`/`UNREPORTED` thay vì lặng lẽ xem là 0.
+`usageRecorder` is an application-implemented measurement service. In production, handle `null` and cases where a provider omits usage per policy: mark `UNKNOWN`/`UNREPORTED` instead of silently treating missing values as 0.
 
-Các thuộc tính quan trọng:
+Key properties:
 
 ~~~java
 Usage usage = response.getMetadata().getUsage();
@@ -137,52 +137,52 @@ Long cacheWrite = usage.getCacheWriteInputTokens();
 Object providerSpecific = usage.getNativeUsage();
 ~~~
 
-`getNativeUsage()` chứa đối tượng riêng của provider nếu có. Vì các provider có cấu trúc báo cáo khác nhau, không nên cast nó sang một lớp vendor cố định trong code dùng chung cho nhiều model.
+`getNativeUsage()` holds the provider-specific object when present. Because providers report different structures, do not cast it to a fixed vendor class in shared multi-model code.
 
-**Lưu ý phiên bản:** `getCacheReadInputTokens()` và `getCacheWriteInputTokens()` có trong Spring AI 2.x; khả năng trả số liệu phụ thuộc provider. Giá trị `null` là “không có số liệu”, không nhất thiết là “không sử dụng cache”.
+**Version note:** `getCacheReadInputTokens()` and `getCacheWriteInputTokens()` exist in Spring AI 2.x; availability depends on the provider. A `null` value means "no figure reported", not necessarily "no cache was used".
 
-## 4. Usage của một model call khác usage của toàn tool loop
+## 4. Single Model Call Usage Differs from Full Tool-Loop Usage
 
-Đây là điểm rất dễ dẫn đến tính sai:
+This is a very easy place to miscalculate:
 
-**Trong Spring AI 2.1.0, `ChatResponse.getMetadata().getUsage()` nhận được sau một vòng `ChatClient` có tool calling đã bao gồm usage cộng dồn của các model calls trong vòng đó.** Nó không chỉ là số token của model call cuối cùng.
+**In Spring AI 2.1.0, `ChatResponse.getMetadata().getUsage()` returned after a `ChatClient` tool-calling loop already contains the cumulative usage of the model calls in that loop.** It is not just the tokens of the last model call.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Model call | Tác vụ | Input tokens | Output tokens | Total tokens |
+| Model call | Task | Input tokens | Output tokens | Total tokens |
 |---|---|---:|---:|---:|
-| #1 | Model chọn `lookupInventory` | 1.800 | 200 | 2.000 |
-| #2 | Model chọn `estimateShipping` | 2.600 | 300 | 2.900 |
-| #3 | Model trả lời cuối | 3.100 | 500 | 3.600 |
-| **Tổng một vòng ChatClient** | | **7.500** | **1.000** | **8.500** |
+| #1 | Model selects `lookupInventory` | 1,800 | 200 | 2,000 |
+| #2 | Model selects `estimateShipping` | 2,600 | 300 | 2,900 |
+| #3 | Model produces final answer | 3,100 | 500 | 3,600 |
+| **Total for one ChatClient round-trip** | | **7,500** | **1,000** | **8,500** |
 
-Khi dùng `ChatClient.call().chatResponse()` với `ToolCallingAdvisor`, `Usage` của response cuối có thể cho số tổng `7.500 / 1.000 / 8.500`.
+When using `ChatClient.call().chatResponse()` with `ToolCallingAdvisor`, `Usage` on the final response can report totals of `7,500 / 1,000 / 8,500`.
 
-Trong khi đó, metric của `ChatModel` đo từng lần gọi: #1, #2 và #3.
+Meanwhile, `ChatModel` metrics measure each individual call: #1, #2, and #3.
 
-### Quy tắc tránh đếm trùng
+### Rule to Avoid Double Counting
 
-Chọn **một nguồn chuẩn** cho mỗi mục đích:
+Choose **one authoritative source** per purpose:
 
-- **Báo cáo tổng một exchange**: lấy cumulative usage ở response cuối của `ChatClient`.
-- **Phân tích từng model call**: lấy usage ở lớp `ChatModel` hoặc advisor **bên trong** vòng tool calling.
-- **Đối soát billing**: lưu từng request ID và usage cấp provider; tính tổng từ ledger một lần.
+- **Reporting total for one exchange**: read cumulative usage on the final `ChatClient` response.
+- **Analyzing individual model calls**: read usage at the `ChatModel` layer or an advisor **inside** the tool-calling loop.
+- **Billing reconciliation**: store each request ID and provider-reported usage; sum from the ledger once.
 
-**Sai:** cộng cumulative `8.500` ở response cuối với ba metric per-call `2.000 + 2.900 + 3.600`. Kết quả `17.000` là đếm hai lần cùng một mức sử dụng.
+**Wrong:** adding the cumulative `8,500` from the final response to the three per-call metrics `2,000 + 2,900 + 3,600`. The result `17,000` double-counts the exact same usage.
 
-**Đúng:** `8.500` là tổng đã bao gồm ba model calls.
+**Right:** `8,500` is already the sum across the three model calls.
 
-Spring AI dùng `UsageCalculator` để tổng hợp usage trong các vòng nhiều bước, bao gồm số liệu cache chuẩn hóa. `getNativeUsage()` có thể là `null` sau khi usage từ nhiều model calls được gộp, vì không thể hợp nhất tùy ý các kiểu native usage của từng provider.
+Spring AI uses `UsageCalculator` to aggregate usage across multi-step loops, including normalized cache metrics. `getNativeUsage()` may be `null` after usage across multiple model calls is merged, because arbitrary provider-specific native objects cannot be generically combined.
 
-### “Một exchange” chưa chắc bằng “một lượt người dùng” của sản phẩm
+### "One Exchange" Does Not Always Equal "One Product User Turn"
 
-Một HTTP request của ứng dụng có thể gọi nhiều `ChatClient` độc lập, ví dụ model A phân loại ý định, model B xử lý tool loop rồi model C kiểm tra định dạng. Cumulative usage của riêng model B không gồm các lần gọi A và C.
+A single application HTTP request can call multiple independent `ChatClient`s—for example, model A classifies intent, model B handles the tool loop, and model C checks formatting. Model B's cumulative usage does not include calls A and C.
 
-Hãy định nghĩa `turnId` ở application boundary, gắn tất cả hoạt động trong cùng tác vụ vào đó và tính tổng theo ledger. Không phụ thuộc vào việc API cuối cùng chỉ trả một `ChatResponse`.
+Define a `turnId` at the application boundary, attach all operations for the task to it, and sum from the ledger. Do not assume the outer API only ever executes one `ChatResponse`.
 
-## 5. Token usage không phải hóa đơn tiền
+## 5. Token Usage Is Not a Monetary Invoice
 
-Chi phí mô hình thường được tính theo giá riêng cho input/output hoặc nhiều nhóm input khác nhau. Một công thức khái quát:
+Model costs are typically priced separately for input/output or different input tiers. A generalized formula:
 
 ~~~text
 ModelCost =
@@ -193,29 +193,29 @@ ModelCost =
   + OtherBillableUnits × CorrespondingPrice
 ~~~
 
-Các giá ở công thức phải quy về **cùng đơn vị** (ví dụ USD/token). Nếu bảng giá niêm yết theo một triệu token, chia cho `1.000.000` để có đơn giá/token.
+All prices in the formula must be normalized to **the same unit** (e.g., USD/token). If a rate card is quoted per million tokens, divide by `1,000,000` to get the unit price per token.
 
-**Không dùng công thức trên như quy tắc tính phí chung cho mọi provider.** Các nhà cung cấp khác nhau có thể tính cached input, cache creation, reasoning tokens, audio, ảnh hoặc batch processing theo cách khác. Một số loại token được **bao gồm** trong prompt/completion tổng, không được cộng thêm như một loại token mới. Hãy tạo price adapter theo provider/model/phiên bản bảng giá.
+**Do not treat that formula as a universal billing rule for every provider.** Different providers price cached inputs, cache creation, reasoning tokens, audio, images, or batch processing differently. Some token categories are **included inside** total prompt/completion tokens rather than added as separate extra tokens. Build price adapters keyed by provider, model, and price-table version.
 
-### Ví dụ giả định: token giống nhau, giá khác nhau
+### Hypothetical Example: Same Tokens, Different Prices
 
-Giả sử cùng một model call sử dụng:
+Suppose the same model call consumes:
 
-- Input: 2.000 token.
-- Output: 500 token.
-- Total: 2.500 token.
+- Input: 2,000 tokens.
+- Output: 500 tokens.
+- Total: 2,500 tokens.
 
-| Giá giả định | Đơn giá input/1M | Đơn giá output/1M | Chi phí model call |
+| Hypothetical Rate | Input Rate / 1M | Output Rate / 1M | Model Call Cost |
 |---|---:|---:|---:|
-| Model A | $1 | $4 | $0,004 |
-| Model B | $3 | $12 | $0,012 |
-| Model C | $0,50 | $2 | $0,002 |
+| Model A | $1 | $4 | $0.004 |
+| Model B | $3 | $12 | $0.012 |
+| Model C | $0.50 | $2 | $0.002 |
 
-Vì cùng lượng token vẫn có thể tạo ra các mức chi phí khác nhau, **không thể đo chi phí chỉ bằng `getTotalTokens()`**. Bảng chỉ là phép minh họa, không đại diện cho giá hiện hành của bất kỳ nhà cung cấp nào.
+Because the same token volume can produce very different costs, **you cannot measure cost solely via `getTotalTokens()`**. This table is purely illustrative and does not represent current pricing for any provider.
 
-### Mã Java ước tính cơ bản
+### Basic Java Estimation Code
 
-Dùng `BigDecimal` để tránh lỗi làm tròn khi tính tiền:
+Use `BigDecimal` to avoid rounding errors in monetary math:
 
 ~~~java
 record TextModelRate(
@@ -243,50 +243,50 @@ static BigDecimal estimateBasicModelUsd(
 }
 ~~~
 
-Đây là bộ tính **chi phí text cơ bản**, chỉ dùng khi giá input/output thông thường là đủ. Nó chưa xử lý cached tokens, audio, reasoning-specific pricing, thuế, minimum charge hoặc các điều khoản thanh toán của nhà cung cấp.
+This is a **basic text cost** calculator, suitable only when standard input/output rates suffice. It does not yet handle cached tokens, audio, reasoning-specific pricing, taxes, minimum charges, or provider billing terms.
 
-Bảng giá cần lưu `provider`, `model`, `effectiveFrom`, `currency` và `priceVersion`. Khi nhà cung cấp đổi giá, vẫn phải có khả năng tính lại bản ghi cũ theo đúng giá tại thời điểm sử dụng.
+Rate cards must store `provider`, `model`, `effectiveFrom`, `currency`, and `priceVersion`. When a provider changes pricing, you must still be able to recalculate historical records using the price in effect at usage time.
 
-## 6. Prompt cache, reasoning và các loại token chuyên biệt
+## 6. Prompt Caching, Reasoning, and Specialized Token Types
 
-Một usage tổng có thể che đi nhiều loại token được tính phí khác nhau.
+A single total usage number can hide multiple token categories billed differently.
 
-| Nhóm | Ý nghĩa | Cách dùng khi tính phí |
+| Category | Meaning | How to Use in Costing |
 |---|---|---|
-| Input tokens thông thường | Nội dung prompt, history, tool schemas, tool results | Dùng đơn giá input theo provider/model |
-| Cached read input tokens | Phần prompt được đọc từ cache | Áp dụng giá cache-read nếu có |
-| Cache write input tokens | Phần prompt mới được ghi vào cache | Áp dụng quy tắc cache-write riêng của provider |
-| Output/completion tokens | Nội dung mà model tạo ra | Dùng đơn giá output theo provider/model |
-| Reasoning tokens | Token suy luận nội bộ mà một số provider có báo cáo | Xác định có nằm trong output tokens hoặc được tính riêng không |
-| Audio/image/video units | Đơn vị cho modality khác text | Theo hợp đồng/bảng giá tương ứng |
+| Regular input tokens | Prompt text, history, tool schemas, tool results | Apply provider/model input rate |
+| Cached read input tokens | Portion of prompt read from cache | Apply cache-read rate if available |
+| Cache write input tokens | New prompt portion written into cache | Apply provider-specific cache-write rules |
+| Output/completion tokens | Content generated by the model | Apply provider/model output rate |
+| Reasoning tokens | Internal reasoning tokens reported by some providers | Verify whether included in output tokens or billed separately |
+| Audio/image/video units | Units for non-text modalities | Follow corresponding contract/rate card |
 
-Không lấy `getPromptTokens() + getCacheReadInputTokens()` làm tổng input nếu cached tokens **đã nằm trong** prompt tokens: phép cộng đó đếm trùng. Tương tự, reasoning tokens thường là một thành phần trong usage output chứ không phải lúc nào cũng là một khoản cộng độc lập.
+Do not compute `getPromptTokens() + getCacheReadInputTokens()` as total input if cached tokens are **already included** in prompt tokens: that double-counts. Likewise, reasoning tokens are often a subset of output usage rather than always an independent surcharge.
 
-Ví dụ giả định khi provider xác nhận `cachedRead` là tập con của `promptTokens`:
+Hypothetical example when a provider confirms `cachedRead` is a subset of `promptTokens`:
 
 ~~~text
-Input tokens = 5.000
-  - cached read = 1.000
-  - non-cached = 4.000
-Output tokens = 1.000
+Input tokens = 5,000
+  - cached read = 1,000
+  - non-cached = 4,000
+Output tokens = 1,000
 
-Giá giả định:
-  - input thường: $1 / 1M
-  - cache read:  $0,25 / 1M
-  - output:      $4 / 1M
+Hypothetical rates:
+  - regular input: $1 / 1M
+  - cache read:    $0.25 / 1M
+  - output:        $4 / 1M
 
-Model cost = (4.000 × 1 + 1.000 × 0,25 + 1.000 × 4)
-             / 1.000.000
-           = $0,00825
+Model cost = (4,000 × 1 + 1,000 × 0.25 + 1,000 × 4)
+             / 1,000,000
+           = $0.00825
 ~~~
 
-Đây là phép tính áp dụng **chỉ khi** cấu trúc usage của provider và bảng giá xác nhận sự phân loại trên. Với provider khác, phải điều chỉnh price adapter.
+This calculation applies **only when** the provider's usage structure and rate card confirm that breakdown. For other providers, adjust the price adapter.
 
-Trong Spring AI 2.1.0, `Usage.getCacheReadInputTokens()` và `getCacheWriteInputTokens()` là API thống nhất; số liệu native có thể bổ sung breakdown theo modality hoặc reasoning. Khi cumulative usage gộp nhiều model calls, hãy giữ các bản ghi mỗi lần gọi nếu cần native breakdown để tính tiền thật sát hóa đơn.
+In Spring AI 2.1.0, `Usage.getCacheReadInputTokens()` and `getCacheWriteInputTokens()` provide the unified API; native usage can supply modality or reasoning breakdowns. When cumulative usage merges multiple model calls, retain per-call records if you need native breakdowns for close invoice matching.
 
-## 7. Tool gọi REST/SDK có chi phí riêng, không nằm trong token usage
+## 7. Tools Calling REST/SDKs Have Separate Costs Outside Token Usage
 
-Một `@Tool` có thể tra cứu database, gọi API trả phí hoặc chạy thuật toán nhiều CPU:
+A `@Tool` may query a database, call a paid API, or run a CPU-intensive algorithm:
 
 ~~~java
 public class InventoryTools {
@@ -294,10 +294,10 @@ public class InventoryTools {
     private final InventoryService service;
 
     @Tool(
-        description = "Tra cứu số lượng tồn kho theo SKU"
+        description = "Look up stock balance by SKU"
     )
     public StockBalance lookupInventory(
-            @ToolParam(description = "Mã SKU") String sku,
+            @ToolParam(description = "SKU code") String sku,
             ToolContext context) {
 
         Actor actor = requireAuthenticatedActor(context);
@@ -306,23 +306,23 @@ public class InventoryTools {
 }
 ~~~
 
-Lời gọi `service.getBalance(...)` có thể thực hiện một hoặc nhiều database queries, cache lookups và HTTP requests. Các hoạt động đó **không tự động tạo token** chỉ vì chúng được gọi từ tool. Nhưng chúng có thể có phí dịch vụ hoặc chi phí hạ tầng.
+Calling `service.getBalance(...)` may perform multiple database queries, cache lookups, and HTTP requests. Those operations **do not automatically consume tokens** simply because they were triggered by a tool. Yet they can incur service fees or infrastructure costs.
 
-Đặc biệt, nếu tool tự gọi một mô hình phụ (ví dụ embeddings hoặc phân loại văn bản), lần gọi đó **cũng có model usage riêng** và phải được ghi trong phần model cost của tác vụ, thay vì xếp toàn bộ vào phí API thông thường.
+In particular, if a tool itself calls a secondary model (such as embeddings or text classification), that call **also has its own model usage** and must be recorded under the task's model costs instead of lumping everything under regular API fees.
 
-### Ba loại chi phí thường nằm phía sau tool
+### Three Cost Categories Behind Tools
 
-| Loại | Ví dụ | Cách đo |
+| Category | Example | How to Measure |
 |---|---|---|
-| Phí API của bên thứ ba | Phí mỗi lần geocoding, search hoặc dịch vụ vận chuyển | Từ response/hóa đơn/rate card của vendor |
-| Tài nguyên nội bộ | Database CPU, Redis, egress, hàng đợi, storage | Infra metrics, cloud billing, unit-cost allocation |
-| LLM phụ do tool gọi | Tool dùng embedding model hoặc một ChatModel khác | Usage/provider cost của chính model call đó |
+| Third-party API fees | Per-call geocoding, search, or shipping quote fee | Vendor response, invoice, or rate card |
+| Internal resources | Database CPU, Redis, egress, queues, storage | Infra metrics, cloud billing, unit-cost allocation |
+| Secondary LLM called by tool | Tool invoking an embedding model or another ChatModel | Usage/provider cost of that model call itself |
 
-Không tự suy ra “mỗi tool call = một số token”. Một tool trả JSON lớn có thể làm **tăng token đầu vào của model call kế tiếp**, nhưng đó là chi phí token của model call kế tiếp, không phải token “đã dùng trong REST call”.
+Do not assume "each tool call = some number of tokens". A tool returning a huge JSON payload may **increase input tokens on the next model call**, but that is a token cost of the next model call, not tokens "used inside the REST call".
 
-### Retry và fan-out
+### Retries and Fan-Out
 
-Một tool call có thể thực hiện ba lần request HTTP do retry:
+A single tool call may execute three HTTP requests due to retries:
 
 ~~~text
 ToolCall ID: call_inventory_123
@@ -331,52 +331,52 @@ ToolCall ID: call_inventory_123
   HTTP attempt 3 -> 200
 ~~~
 
-Ở cấp Spring AI: **một tool call**. Ở cấp REST gateway: **ba attempts**. Nếu vendor tính phí theo mỗi attempt, tổng chi phí có thể gồm cả các request thất bại. Vì vậy cần ghi các `attemptId`/`providerRequestId` riêng thay vì dựa duy nhất vào tool call ID.
+At the Spring AI level: **one tool call**. At the REST gateway level: **three attempts**. If the vendor charges per attempt, total cost can include failed requests. Therefore, record separate `attemptId`/`providerRequestId` values instead of relying solely on the tool call ID.
 
-## 8. Ví dụ tổng hợp chi phí của một lượt
+## 8. Example Combined Cost for One Turn
 
-Trở lại tác vụ tồn kho và phí giao ở đầu bài. Số liệu dưới đây đều **giả định**, phục vụ cách tính:
+Returning to the inventory and shipping task from the beginning. All figures below are **hypothetical** to demonstrate the math:
 
-| Thành phần | Lượng sử dụng | Đơn giá giả định | Thành tiền |
+| Component | Usage Amount | Hypothetical Unit Price | Cost |
 |---|---|---|---:|
-| Model input | 7.500 tokens | $2 / 1M tokens | $0,015 |
-| Model output | 1.000 tokens | $8 / 1M tokens | $0,008 |
-| Inventory API | 1 request | $0,004 / request | $0,004 |
-| Shipping SDK | 1 request | $0,001 / request | $0,001 |
-| Infra phân bổ | 1 lượt | $0,0015 / lượt | $0,0015 |
-| **Tổng chi phí ước tính** | | | **$0,0295** |
+| Model input | 7,500 tokens | $2 / 1M tokens | $0.015 |
+| Model output | 1,000 tokens | $8 / 1M tokens | $0.008 |
+| Inventory API | 1 request | $0.004 / request | $0.004 |
+| Shipping SDK | 1 request | $0.001 / request | $0.001 |
+| Allocated infra | 1 turn | $0.0015 / turn | $0.0015 |
+| **Total estimated cost** | | | **$0.0295** |
 
-Các phép tính:
+Calculations:
 
 ~~~text
-ModelCost = 7.500 × (2 / 1.000.000)
-          + 1.000 × (8 / 1.000.000)
-          = $0,023
+ModelCost = 7,500 × (2 / 1,000,000)
+          + 1,000 × (8 / 1,000,000)
+          = $0.023
 
-ExternalCost = $0,004 + $0,001 = $0,005
+ExternalCost = $0.004 + $0.001 = $0.005
 
-InfrastructureCost = $0,0015
+InfrastructureCost = $0.0015
 
-EstimatedTurnCost = $0,023 + $0,005 + $0,0015
-                  = $0,0295
+EstimatedTurnCost = $0.023 + $0.005 + $0.0015
+                  = $0.0295
 ~~~
 
-Nếu chỉ nhìn `8.500 tokens`, không thể biết tổng là `$0,0295`. Nếu chỉ nhìn hóa đơn model `$0,023`, lại thiếu phí hệ thống bên ngoài và infra.
+Looking only at `8,500 tokens`, you cannot tell the total is `$0.0295`. Looking only at the model bill `$0.023`, you miss external system fees and infra.
 
-Ngược lại, những chi phí như nhân sự, vận hành nền tảng, hỗ trợ khách hàng hoặc cam kết năng lực có thể là **chi phí phân bổ** chứ không tính chính xác theo từng request. Trong báo cáo, nên tách `direct cost` và `allocated cost`, tránh trình bày ước lượng như số tiền đã được provider thu thực tế.
+Conversely, costs such as staffing, platform operations, customer support, or capacity commitments are often **allocated costs** rather than exact per-request charges. In reports, separate `direct cost` from `allocated cost` and avoid presenting estimates as actual provider-billed charges.
 
-## 9. Thiết kế cost ledger theo model call, tool attempt và turn
+## 9. Designing a Cost Ledger by Model Call, Tool Attempt, and Turn
 
-Để có thể audit và đối soát, ứng dụng nên lưu một số bản ghi đo độc lập.
+To support auditing and reconciliation, the application should persist several independent measurement records.
 
-### 9.1. Bản ghi model usage
+### 9.1. Model Usage Record
 
 ~~~text
 ModelUsageEvent
   turnId
   conversationId
   modelCallId
-  providerRequestId (nếu có)
+  providerRequestId (if available)
   provider
   model
   startedAt, finishedAt
@@ -388,9 +388,9 @@ ModelUsageEvent
   status = COMPLETED | FAILED | CANCELLED | UNKNOWN
 ~~~
 
-Giữ `modelCallId` hoặc `providerRequestId` để tránh ghi trùng khi nhận lại event từ queue, trace exporter hoặc retry. Khi response bị lỗi trước lúc nhận usage, không tự gán `0 tokens` vì provider có thể đã xử lý và tính phí.
+Keep `modelCallId` or `providerRequestId` to prevent duplicate writes when re-receiving events from queues, trace exporters, or retries. When a response errors before usage is received, do not default to `0 tokens` because the provider may still have processed and billed it.
 
-### 9.2. Bản ghi tool execution
+### 9.2. Tool Execution Record
 
 ~~~text
 ToolExecutionEvent
@@ -398,7 +398,7 @@ ToolExecutionEvent
   toolCallId
   toolName
   attemptId
-  remoteRequestId (nếu có)
+  remoteRequestId (if available)
   targetSystem
   startedAt, finishedAt
   outcome
@@ -408,14 +408,14 @@ ToolExecutionEvent
   priceVersion
 ~~~
 
-Phân biệt `toolCallId` với `attemptId`. Một tool có thể tạo nhiều remote requests; một remote request được retry có thể xuất hiện nhiều lần trong HTTP metrics nhưng chỉ được vendor tính một lần hoặc nhiều lần tùy hợp đồng.
+Distinguish `toolCallId` from `attemptId`. One tool can trigger multiple remote requests; a retried remote request can appear multiple times in HTTP metrics while being billed once or multiple times by the vendor depending on the contract.
 
-### 9.3. Bản ghi lượt người dùng
+### 9.3. User Turn Record
 
 ~~~text
 TurnCostSummary
   turnId
-  userScopeKey / tenantScopeKey (giới hạn quyền truy cập)
+  userScopeKey / tenantScopeKey (access-controlled)
   modelCallCount
   toolCallCount
   externalAttemptCount
@@ -431,32 +431,32 @@ TurnCostSummary
   reconciliationStatus
 ~~~
 
-**Một nguồn sự thật:** lưu event chi tiết và aggregate theo `turnId`. Nếu đồng thời lưu cumulative usage ở `ChatClient` và từng `ModelUsageEvent`, cần phân loại bản ghi tổng là **summary**, không coi nó là event mới để cộng thêm tiền.
+**Single source of truth:** store granular events and aggregate by `turnId`. If you store both cumulative `ChatClient` usage and individual `ModelUsageEvent`s, classify the aggregate record as a **summary**, never treating it as an extra event to add on top.
 
-## 10. Quan sát bằng Micrometer trong Spring AI 2.1.0
+## 10. Observing with Micrometer in Spring AI 2.1.0
 
-Spring AI có tích hợp observability trên nền Spring/Micrometer cho `ChatClient`, advisors, `ChatModel` và tool calling.
+Spring AI includes Spring/Micrometer-based observability for `ChatClient`, advisors, `ChatModel`, and tool calling.
 
-| Observation / metric | Đối tượng | Dùng để |
+| Observation / Metric | Subject | Purpose |
 |---|---|---|
-| `spring.ai.chat.client` | Một lời gọi ChatClient `call()` hoặc `stream()` | Đo end-to-end invocation |
-| `spring.ai.advisor` | Advisor trong chain | Theo dõi thời gian xử lý advisor |
-| `gen_ai.client.operation` | Một model execution | Model latency, provider/model, status |
-| `gen_ai.client.token.usage` | Token usage của một model call | Theo dõi input/output/total tokens |
-| `spring.ai.tool` | Một lần thực thi tool | Thời gian thực thi, tool name, error |
-| HTTP client, DB, VectorStore observations | Dịch vụ phía sau tool | Đo attempt, latency, lỗi, tài nguyên |
+| `spring.ai.chat.client` | One `ChatClient` `call()` or `stream()` invocation | Measure end-to-end invocation |
+| `spring.ai.advisor` | Advisor in chain | Track advisor processing duration |
+| `gen_ai.client.operation` | One model execution | Model latency, provider/model, status |
+| `gen_ai.client.token.usage` | Token usage of one model call | Track input/output/total tokens |
+| `spring.ai.tool` | One tool execution | Execution duration, tool name, error |
+| HTTP client, DB, VectorStore observations | Services behind tools | Measure attempts, latency, errors, resources |
 
-Các chỉ số trên **không tự cộng thành hóa đơn tiền**. Spring AI cho số đo kỹ thuật; ứng dụng cần bổ sung rate card và hệ thống billing của từng dịch vụ.
+These metrics **do not automatically sum into a monetary bill**. Spring AI provides technical measurements; the application must supply rate cards and per-service billing logic.
 
-Trong Prometheus, metric token usage có thể được xuất theo tên:
+In Prometheus, the token usage metric can be exported under the name:
 
 ~~~text
 gen_ai_client_token_usage_total
 ~~~
 
-với nhãn `gen_ai_token_type` gồm `input`, `output`, `total`. Để tránh đếm trùng, khi tính tổng hãy dùng **chỉ `total`** hoặc cộng **`input + output`**, không cộng cả ba.
+with the `gen_ai_token_type` label taking `input`, `output`, and `total`. To avoid double counting when summing, use **only `total`** or sum **`input + output`**, never all three.
 
-Ví dụ truy vấn PromQL theo model:
+Example PromQL query by model:
 
 ~~~promql
 sum by (gen_ai_request_model) (
@@ -468,11 +468,11 @@ sum by (gen_ai_request_model) (
 )
 ~~~
 
-Kết quả biểu diễn **token/giây** trên cửa sổ 5 phút; nhân với `60` nếu muốn token/phút. Nhãn exporter phụ thuộc convention/phiên bản Micrometer và backend quan sát; hãy xác minh tên metric thật của ứng dụng trước khi cấu hình dashboard.
+The result expresses **tokens/second** over a 5-minute window; multiply by `60` for tokens/minute. Exporter labels depend on Micrometer conventions/versions and the observability backend; verify actual metric names in your application before configuring dashboards.
 
-### Dùng Spring Boot Actuator
+### Using Spring Boot Actuator
 
-Một cấu hình cơ bản:
+Basic setup:
 
 ~~~gradle
 dependencies {
@@ -486,19 +486,19 @@ management.endpoints.web.exposure.include=health,info,prometheus
 management.metrics.tags.application=order-assistant
 ~~~
 
-Cấu hình chỉ là nền tảng metrics; cần bảo vệ endpoint `/actuator/prometheus` ở tầng mạng/xác thực theo chính sách production. Tracing qua OpenTelemetry/Zipkin/collector yêu cầu dependencies và cấu hình tracing riêng.
+This configuration only sets up the metrics foundation; secure the `/actuator/prometheus` endpoint at the network/authentication layer per production policy. Tracing via OpenTelemetry/Zipkin/collector requires separate tracing dependencies and configuration.
 
-### Đừng đưa ID cá nhân vào metric tags
+### Do Not Put Personal IDs into Metric Tags
 
-Không đặt `userId`, `turnId`, `conversationId`, `orderNumber`, raw prompt, tool arguments hoặc API token vào nhãn của Prometheus counter. Chúng có cardinality lớn và có thể chứa dữ liệu nhạy cảm.
+Never put `userId`, `turnId`, `conversationId`, `orderNumber`, raw prompts, tool arguments, or API tokens into Prometheus counter labels. They have high cardinality and may contain sensitive data.
 
-Sử dụng những nhãn có tập giá trị hữu hạn như `provider`, `model`, `toolName`, `outcome`, `environment`. Nếu cần tra cứu theo lượt, lưu thông tin đã kiểm soát vào ledger/traces với retention và quyền truy cập riêng.
+Use bounded-value labels like `provider`, `model`, `toolName`, `outcome`, and `environment`. When per-turn lookup is needed, store controlled data in ledgers/traces with dedicated retention and access controls.
 
-## 11. Quan sát từng model call mà không đếm trùng usage
+## 11. Observing Each Model Call Without Double-Counting Usage
 
-Có hai điểm quan sát phù hợp:
+There are two appropriate observation points:
 
-**Bên ngoài tool loop**: nhận `ChatResponse` cuối từ `ChatClient` và ghi một dòng **cumulative usage** cho exchange.
+**Outside the tool loop**: receive the final `ChatResponse` from `ChatClient` and record one **cumulative usage** line for the exchange.
 
 ~~~java
 ChatResponse response = chatClient.prompt()
@@ -509,12 +509,12 @@ ChatResponse response = chatClient.prompt()
 
 Usage totalUsage = response.getMetadata().getUsage();
 
-// Record one exchange-level summary, không cộng tiếp với
-// các ModelUsageEvent nếu chúng đã đại diện cùng usage.
+// Record one exchange-level summary; do not add it on top of
+// ModelUsageEvents if they already represent the same usage.
 turnSummaries.recordExchangeUsage(turnId, totalUsage);
 ~~~
 
-**Bên trong tool loop**: quan sát mỗi lần `ToolCallingAdvisor` gọi xuống model; có thể thêm advisor có order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER` (mặc định `Ordered.HIGHEST_PRECEDENCE + 300`).
+**Inside the tool loop**: observe each call `ToolCallingAdvisor` makes down to the model; add an advisor with an order greater than `ToolCallingAdvisor.DEFAULT_ORDER` (default `Ordered.HIGHEST_PRECEDENCE + 300`).
 
 ~~~java
 public class PerModelUsageAdvisor
@@ -566,33 +566,33 @@ public class PerModelUsageAdvisor
 }
 ~~~
 
-Ví dụ mô tả nguyên tắc tích hợp. `ModelUsageRecorder` là service tự triển khai, có trách nhiệm lấy `turnId` từ context đáng tin cậy, xác định model/provider, chuẩn hóa usage, và **deduplicate** theo request ID. `ChatClientMessageAggregator` tổng hợp chunks để thu phản hồi hoàn chỉnh nhưng vẫn trả `Flux<ChatClientResponse>` cho subscriber; không dùng `collectList().block()` để mất streaming.
+This example illustrates the integration pattern. `ModelUsageRecorder` is a custom service responsible for reading `turnId` from a trusted context, identifying model/provider, normalizing usage, and **deduplicating** by request ID. `ChatClientMessageAggregator` aggregates chunks to obtain the complete response while still returning `Flux<ChatClientResponse>` to subscribers; do not use `collectList().block()` and break streaming.
 
-Advisor ở **bên trong** loop có thể ghi nhiều event trong một `ChatClient` exchange; advisor **bên ngoài** loop chỉ quan sát kết quả cuối. Trong trường hợp model trả nhiều chunk metadata hoặc dùng streaming retry, `recordOnce` cần xử lý identity chính xác thay vì ghi vào ledger mỗi `doOnNext`.
+An advisor **inside** the loop can record multiple events within a single `ChatClient` exchange; an advisor **outside** the loop only sees the final result. When a model emits multiple metadata chunks or streaming retries occur, `recordOnce` must handle identity accurately rather than writing to the ledger on every `doOnNext`.
 
-**Lưu ý:** không nên xây dựng billing chính xác duy nhất dựa trên một callback ở advisor. Hãy đối soát với provider request IDs và hóa đơn provider. Với những model call thất bại/cancel trước khi usage được phát, số liệu có thể chưa đầy đủ.
+**Note:** do not build authoritative billing solely on an advisor callback. Reconcile against provider request IDs and provider invoices. For model calls that fail or cancel before usage is emitted, figures may be incomplete.
 
-## 12. Không cộng token cho từng streaming chunk
+## 12. Do Not Sum Tokens per Streaming Chunk
 
-Với `ChatClient.stream()`, model có thể phát text theo từng chunk. Không được xem mỗi chunk là một model call hoặc cộng `Usage.getTotalTokens()` của từng chunk một cách mù quáng.
+With `ChatClient.stream()`, the model may emit text chunk by chunk. Never treat each chunk as a model call or blindly sum `Usage.getTotalTokens()` across chunks.
 
-Có provider chỉ phát usage ở cuối; có provider không phát usage trong một số chế độ streaming; một số metadata có thể là giá trị lũy kế hoặc snapshot. Nếu cộng mọi snapshot, tổng sẽ bị phóng đại.
+Some providers emit usage only at the end; some omit usage in certain streaming modes; some metadata values are cumulative or snapshots. Summing every snapshot inflates totals.
 
-**Quy tắc an toàn:**
+**Safety rules:**
 
-- Gom kết quả của một model iteration nếu cần usage hoàn chỉnh.
-- Chỉ ghi usage đã được xác định là cuối cùng cho iteration.
-- Không ước lượng token bằng số ký tự để thay thế usage do provider báo; ước lượng chỉ dùng cho admission control và phải gắn nhãn `ESTIMATED`.
-- Khi stream bị hủy, bị timeout hoặc lỗi giữa chừng, đánh dấu usage là `PARTIAL` hoặc `UNKNOWN` theo dữ liệu thực nhận.
-- Đối soát sau với provider billing/export nếu cần độ chính xác tài chính.
+- Aggregate a model iteration's output when complete usage is required.
+- Record only the usage confirmed as final for that iteration.
+- Do not estimate tokens from character counts as a replacement for provider-reported usage; estimates are only for admission control and must be labeled `ESTIMATED`.
+- When a stream is cancelled, times out, or errors mid-way, mark usage as `PARTIAL` or `UNKNOWN` according to data actually received.
+- Reconcile later against provider billing/exports when financial accuracy is needed.
 
-Thao tác `retry()` trên `Flux` có thể đăng ký lại publisher và dẫn đến một lần gọi model mới. Với tool có side effect, retry toàn chuỗi còn có thể thực thi tool lần nữa. Vì vậy, identity và ledger phải phân biệt **model call mới**, **replayed event**, **vendor request retry** và **cùng response bị quan sát hai lần**.
+Applying `retry()` on a `Flux` can re-subscribe to the publisher and trigger a new model call. For tools with side effects, retrying the whole chain can even re-execute tools. Therefore, identity and ledger tracking must distinguish a **new model call**, a **replayed event**, a **vendor request retry**, and **the same response observed twice**.
 
-## 13. Tạo ngân sách theo từng lượt: ước lượng, dự phòng, đối soát
+## 13. Per-Turn Budgeting: Estimate, Reserve, Reconcile
 
-Một ngân sách hữu ích không nên chỉ là biến `spentUsd` tăng sau khi mọi việc kết thúc. Ứng dụng cần quyết định **trước mỗi lần gọi** liệu còn đủ ngân sách hay không.
+A useful budget cannot just be a `spentUsd` variable incremented after everything finishes. The application must decide **before each call** whether enough budget remains.
 
-Ví dụ cấu hình chính sách:
+Example policy configuration:
 
 ~~~text
 PerTurnPolicy
@@ -604,26 +604,26 @@ PerTurnPolicy
   maxOutputTokensPerCall: 800
 ~~~
 
-Các con số là ví dụ, không phải mặc định Spring AI. Chúng có thể khác theo tier người dùng, mục đích và mức rủi ro.
+These numbers are examples, not Spring AI defaults. They can vary by user tier, purpose, and risk level.
 
-### Luồng thực thi
+### Execution Flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận một turn đã xác thực] --> B[Định danh tenant và policy]
-    B --> C[Ước lượng prompt + max output + tool cost]
-    C --> D{Còn ngân sách để đặt trước?}
-    D -- Không --> E[Từ chối hoặc chuyển workflow rẻ hơn]
-    D -- Có --> F[Reserve budget]
-    F --> G[Gọi model / thực thi tool]
-    G --> H[Đọc usage, tool attempts, thời gian]
-    H --> I[Commit chi phí đã biết; release chênh lệch]
-    I --> J{Cần thêm lượt model/tool?}
-    J -- Có --> C
-    J -- Không --> K[Ghi summary và trả kết quả]
+    A[Receive authenticated turn] --> B[Identify tenant and policy]
+    B --> C[Estimate prompt + max output + tool cost]
+    C --> D{Enough budget to reserve?}
+    D -- No --> E[Reject or route to cheaper workflow]
+    D -- Yes --> F[Reserve budget]
+    F --> G[Call model / execute tool]
+    G --> H[Read usage, tool attempts, duration]
+    H --> I[Commit known cost; release remainder]
+    I --> J{More model/tool turns needed?}
+    J -- Yes --> C
+    J -- No --> K[Write summary and return result]
 ~~~
 
-Một API ngân sách của ứng dụng có thể thiết kế như sau:
+An application budget API might look like:
 
 ~~~java
 public interface TurnBudgetService {
@@ -647,41 +647,41 @@ public interface TurnBudgetService {
 }
 ~~~
 
-`reserve(...)` phải dùng thao tác **atomic** trong database/Redis/transaction thích hợp, không chỉ:
+`reserve(...)` must use an **atomic** operation in the appropriate database/Redis/transaction, not simply:
 
 ~~~java
-// Sai khi có nhiều request cùng dùng một ngân sách.
+// Unsafe when concurrent requests share a budget.
 if (spent.add(estimated).compareTo(limit) <= 0) {
-    // thread khác có thể cũng thấy đủ tiền rồi cùng chạy
+    // Another thread may also see sufficient funds and proceed
 }
 ~~~
 
-Thay bằng `spent + reserved + newReservation <= limit` được kiểm tra và ghi atomically. Khi có kết quả, settle theo actual/estimated usage và giải phóng phần reserve dư. Nếu response bị timeout trước khi nhận usage, không tự release toàn bộ như thể provider không hề tính tiền; đánh dấu khoản chờ đối soát.
+Instead, evaluate and record `spent + reserved + newReservation <= limit` atomically. When results arrive, settle against actual/estimated usage and release excess reservation. If a response times out before usage arrives, do not blindly release the entire reservation as if the provider charged nothing; mark the hold for reconciliation.
 
-### Giới hạn “hard cap” không tuyệt đối
+### A "Hard Cap" Is Not Absolute
 
-Vì usage thật thường chỉ có **sau** khi model call hoàn thành, ứng dụng không thể biết chính xác chi phí cuối cùng trước khi request được xử lý. `maxOutputTokens`, giới hạn số vòng model, max tool calls, deadline và reserve đủ biên giúp hạn chế vượt ngân sách, nhưng vẫn có rủi ro do provider behavior, cache billing, retry hoặc phí ngoài dự kiến.
+Because actual usage is usually only known **after** a model call completes, the application cannot know the exact final cost before processing the request. `maxOutputTokens`, model round limits, max tool calls, deadlines, and conservative reservations help curb overspending, yet risk remains from provider behavior, cache billing, retries, or unexpected fees.
 
-Phân biệt:
+Distinguish:
 
-- **Soft budget**: cho phép hoàn thành và cảnh báo khi gần/vượt ngưỡng.
-- **Admission budget**: từ chối bắt đầu thao tác khi ước tính không còn đủ.
-- **Operational hard stop**: không bắt đầu vòng mới và dừng các thao tác chưa chạy khi đạt giới hạn.
-- **Financial invoice cap**: chỉ có thể cam kết nếu tích hợp giới hạn/hợp đồng chính thức của provider và xử lý tất cả chi phí in-flight.
+- **Soft budget**: allows completion and alerts when nearing/exceeding thresholds.
+- **Admission budget**: rejects starting an operation when estimated headroom is insufficient.
+- **Operational hard stop**: refuses new rounds and halts unstarted operations upon reaching limits.
+- **Financial invoice cap**: can only be guaranteed by integrating official provider limits/contracts and accounting for all in-flight spend.
 
-Không tuyên bố ngân sách app là cap thanh toán tuyệt đối khi vẫn có request đang xử lý.
+Never claim an application budget is an absolute billing cap while requests are still in flight.
 
-## 14. Đặt budget checkpoint trước model call và trước tool
+## 14. Placing Budget Checkpoints Before Model Calls and Tools
 
-Nếu yêu cầu cần hai tool, checkpoint có thể nằm ở nhiều vị trí:
+If a request requires two tools, checkpoints can sit at multiple points:
 
-1. Trước model call đầu tiên: kiểm tra token context ước lượng, max output, dự phòng model.
-2. Sau response có tool calls: kiểm tra tool được phép, dự phòng phí external API và side effects.
-3. Trước model call tiếp theo: tính lại prompt đã lớn thêm vì history và tool results.
-4. Sau từng remote attempt: ghi số units/thành tiền thật nếu API trả thông tin.
-5. Khi task kết thúc: tổng hợp và đối soát.
+1. Before the first model call: check estimated context tokens, max output, reserve model budget.
+2. After a response containing tool calls: verify allowed tools, reserve external API fees and side-effect allowances.
+3. Before the next model call: recalculate the larger prompt resulting from history and tool results.
+4. After each remote attempt: record actual units/fees if the API returns them.
+5. When the task completes: aggregate and reconcile.
 
-Spring AI 2.1.0 `ToolCallingAdvisor` có hook `doBeforeCall` và `doBeforeStream` trước mỗi model iteration. Có thể mở rộng advisor để dùng ngân sách trước mỗi vòng. `ToolCallingManager` cũng có giới hạn tổng tool calls và số lần một tool được gọi trong mỗi turn:
+Spring AI 2.1.0 `ToolCallingAdvisor` provides `doBeforeCall` and `doBeforeStream` hooks before each model iteration. You can extend the advisor to enforce budget checks before every round. `ToolCallingManager` also supports limits on total tool calls and per-tool calls in each turn:
 
 ~~~properties
 spring.ai.tools.limits.max-total-tool-calls=8
@@ -689,104 +689,104 @@ spring.ai.tools.limits.max-calls-per-tool-default=4
 spring.ai.tools.limits.on-limit-exceeded=THROW
 ~~~
 
-Các property trên hạn chế **số lượt gọi tool**, không giới hạn trực tiếp token hoặc USD. Theo chính sách sản phẩm, cần cấu hình thêm ngân sách model và ngân sách vendor API ở application layer.
+These properties limit **tool call counts**, not tokens or USD directly. Depending on product policy, configure additional model budgets and vendor API budgets at the application layer.
 
-Nếu dùng `returnDirect = true`, tool result có thể được trả thẳng ra caller và bỏ qua model call cuối. Điều này có thể giảm token model, nhưng không làm mất phí đã phát sinh khi tool thực thi.
+When `returnDirect = true` is used, tool results can return straight to the caller, skipping the final model call. This can reduce model tokens, but does not eliminate fees already incurred when the tool executed.
 
-### Không chặn dựa trên dữ liệu do model cung cấp
+### Never Enforce Limits Based on Model-Supplied Data
 
-Nguồn `turnId`, tenant ID, vai trò, số dư và ngân sách phải do server xác định. `ToolContext` có thể truyền ngữ cảnh tin cậy đến callback mà không đưa nó vào tool arguments. Không nhận `budgetUsd` hoặc `authorizedTenant` từ prompt/model rồi dùng làm điều kiện cấp quyền.
+`turnId`, tenant ID, roles, balances, and budgets must be determined server-side. `ToolContext` can pass trusted context to callbacks without exposing it in tool arguments. Never accept `budgetUsd` or `authorizedTenant` from the prompt/model and use it as an authorization condition.
 
-## 15. Chi phí mô hình và dịch vụ có thể lệch nhau theo thời gian
+## 15. Model and Service Costs Can Diverge Over Time
 
-Bảng giá và usage không luôn sẵn có cùng lúc:
+Pricing and usage are not always available simultaneously:
 
-- Usage token có thể xuất hiện ngay khi response hoàn tất.
-- Giá của provider được quản lý theo bảng giá có hiệu lực.
-- Phí REST/SDK có thể chỉ có trên hóa đơn cuối ngày hoặc cuối tháng.
-- Infra cost thường là khoản phân bổ sau theo CPU/GB/hour hoặc cloud invoice.
-- Refund, discount, rate-limit credit và hợp đồng doanh nghiệp có thể làm giá billed khác estimate.
+- Token usage may appear immediately when a response completes.
+- Provider rates are governed by effective-dated rate cards.
+- REST/SDK fees may only appear on end-of-day or end-of-month invoices.
+- Infra costs are often allocated retroactively by CPU/GB/hour or cloud invoices.
+- Refunds, discounts, rate-limit credits, and enterprise contracts can make billed amounts differ from estimates.
 
-Vì vậy nên dùng trạng thái:
+Therefore, use explicit statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `PENDING` | Đã chạy nhưng chưa có đủ usage/cost |
-| `ESTIMATED` | Tính từ usage và price table nội bộ |
-| `OBSERVED` | Có quantity/cost do provider trả ở response |
-| `RECONCILED` | Đã đối chiếu với hóa đơn/export chính thức |
-| `DISPUTED` | Có chênh lệch, cần kiểm tra |
+| `PENDING` | Executed, but usage/cost data is still incomplete |
+| `ESTIMATED` | Computed from usage and internal rate card |
+| `OBSERVED` | Provider returned quantity/cost directly in the response |
+| `RECONCILED` | Reconciled against official invoices/exports |
+| `DISPUTED` | Discrepancy found, requires investigation |
 
-Không ghi số tiền ước tính vào trường “final billed amount” nếu chưa đối soát. Báo cáo có thể đồng thời hiển thị **ước tính theo lượt** và **thanh toán thực tế theo kỳ**.
+Do not write estimated amounts into a "final billed amount" field before reconciliation. Reports can present **per-turn estimates** alongside **period actual settlements**.
 
-### Tại sao độ trễ không quy đổi thành tiền đơn giản?
+### Why Does Latency Not Convert Simply to Money?
 
-Một tool gọi database trong 200 ms có thể không có phí biên đo được theo từng request; một API trả lời trong 20 ms có thể tính $0,01. Ngược lại, query nặng có thể tốn nhiều CPU nhưng không thu phí theo request.
+A tool querying a database in 200 ms may have negligible per-request marginal fee; an API responding in 20 ms might charge $0.01. Conversely, a heavy query can burn significant CPU without charging per request.
 
-Theo dõi latency để tối ưu trải nghiệm và tài nguyên, nhưng không dùng công thức “mỗi giây = X USD” trừ khi hệ thống đã có mô hình phân bổ được kiểm chứng.
+Track latency to optimize user experience and resource usage, but do not use a formula like "each second = X USD" unless your system has a validated cost-allocation model.
 
-## 16. Ví dụ xây dựng bảng điều khiển
+## 16. Example Dashboard Design
 
-Một dashboard có thể chia thành ba khu vực.
+A dashboard can be organized into three areas.
 
-### A. Token/model consumption
+### A. Token/Model Consumption
 
-| Metric | Công dụng |
+| Metric | Purpose |
 |---|---|
-| Token input/output/total theo model | Phát hiện model tốn context |
-| Tokens per turn (p50, p95) | Phát hiện các lượt đột biến |
-| Model calls per turn | Phát hiện vòng tool calling kéo dài |
-| Cached-read token ratio | Ước lượng hiệu quả prompt cache khi provider báo |
-| Estimated model cost/turn | Kiểm soát budget trực tiếp |
-| Unknown-usage rate | Phát hiện thiếu dữ liệu billing |
+| Input/output/total tokens by model | Spot context-heavy models |
+| Tokens per turn (p50, p95) | Detect sudden spikes |
+| Model calls per turn | Detect prolonged tool-calling loops |
+| Cached-read token ratio | Estimate prompt cache effectiveness when reported by provider |
+| Estimated model cost/turn | Monitor direct budget consumption |
+| Unknown-usage rate | Detect missing billing telemetry |
 
-### B. Tool/external consumption
+### B. Tool/External Consumption
 
-| Metric | Công dụng |
+| Metric | Purpose |
 |---|---|
-| Tool calls/turn và theo tool | Phát hiện tool bị gọi dư |
-| Remote HTTP attempts/tool call | Phát hiện retry, fan-out |
-| Vendor fees theo hệ thống | Phân biệt phí model và phí đối tác |
-| Tool latency và error rate | Phát hiện hệ thống chậm/lỗi |
-| Database/storage/egress allocation | Ước lượng chi phí nội bộ |
+| Tool calls/turn and by tool | Detect redundant tool invocations |
+| Remote HTTP attempts/tool call | Detect retries and fan-out |
+| Vendor fees by system | Separate model fees from partner fees |
+| Tool latency and error rate | Spot slow or failing downstream systems |
+| Database/storage/egress allocation | Estimate internal resource costs |
 
-### C. Ngân sách và đối soát
+### C. Budgets and Reconciliation
 
-| Metric | Công dụng |
+| Metric | Purpose |
 |---|---|
-| Remaining budget theo nhóm chính sách | Quyết định có cho chạy thêm |
-| Reservation amount | Nhìn các lượt còn in-flight |
-| Budget rejection count | Phát hiện chính sách quá thấp |
-| Reconciliation difference | Phát hiện ước tính lệch hóa đơn |
-| Unknown/partial usage | Xác định độ tin cậy của báo cáo |
-| Unauthorized tool execution rate | Mục tiêu bằng 0 |
+| Remaining budget by policy group | Decide whether to allow further runs |
+| Reservation amount | Track spend held for in-flight turns |
+| Budget rejection count | Detect overly tight policies |
+| Reconciliation difference | Spot drift between estimates and invoices |
+| Unknown/partial usage | Gauge report reliability |
+| Unauthorized tool execution rate | Target is zero |
 
-Các dashboard mức tổng hợp nên giữ cardinality thấp. Khi cần điều tra một lượt cụ thể, dùng `turnId` để truy vấn ledger có kiểm soát quyền, không gắn ID đó vào mọi Prometheus timeseries.
+Aggregate dashboards should keep cardinality low. To investigate a specific turn, use `turnId` to query an access-controlled ledger rather than attaching that ID to every Prometheus time series.
 
-## 17. Kiểm thử tính đúng đắn của số liệu và ngân sách
+## 17. Testing Measurement and Budget Accuracy
 
-Kiểm thử không nhất thiết cần gọi provider thật. Có thể tạo `ChatResponse` giả lập với usage cố định, fake tool adapter và bộ ghi ledger trong memory để xác minh logic.
+Tests do not need to call a real provider. You can build mock `ChatResponse` objects with fixed usage, fake tool adapters, and an in-memory ledger to verify logic.
 
-| Test case | Điều cần xác minh |
+| Test Case | What to Assert |
 |---|---|
-| Một model call | Input/output/total được ghi đúng một lần |
-| Một tool loop gồm ba model calls | Cumulative usage bằng tổng ba call; không nhân đôi |
-| Tool gọi 3 HTTP attempts | Một toolCallId nhưng 3 attempt records |
-| Provider không trả usage | Báo `UNKNOWN`, không xem là 0 |
-| Cached tokens | Không cộng trùng phần cached nằm trong input |
-| Hai model có giá khác nhau | Cùng token nhưng chi phí khác nhau |
-| Giá đổi theo ngày | Sử dụng đúng `priceVersion` khi tính lại |
-| Retry sau lỗi | Deduplicate replay; phân biệt request mới và cùng event |
-| Stream kết thúc bình thường | Ghi usage khi đã có metadata cuối |
-| Stream bị cancel | `PARTIAL`/`UNKNOWN` và reconciliation |
-| Hai lượt song song cùng budget | Reservation atomic, không vượt phần ngân sách có thể cấp |
-| Tool bị từ chối quyền | Không có remote API call và không ghi phí giả |
-| Tool chứa LLM phụ | Model phụ được ghi usage riêng, không mất trong tổng |
-| Budget cạn giữa vòng | Không bắt đầu model/tool call tiếp theo |
-| Return-direct tool | Không giả tạo model call cuối |
-| Mất sự kiện telemetry | Ledger/idempotency giúp đối soát hoặc đánh dấu chênh lệch |
+| Single model call | Input/output/total recorded exactly once |
+| Tool loop with three model calls | Cumulative usage equals sum of three calls; not doubled |
+| Tool makes 3 HTTP attempts | One `toolCallId` but 3 attempt records |
+| Provider omits usage | Reports `UNKNOWN`, not treated as 0 |
+| Cached tokens | Cached portion included in input is not double-counted |
+| Two models with different prices | Same tokens yield different costs |
+| Price changes by date | Correct `priceVersion` used when recalculating |
+| Retry after error | Deduplicate replays; distinguish new requests from duplicate events |
+| Stream finishes normally | Records usage once final metadata arrives |
+| Stream cancelled | Marks `PARTIAL`/`UNKNOWN` and flags reconciliation |
+| Two concurrent turns sharing budget | Atomic reservation; total does not exceed budget limit |
+| Tool denied by authorization | No remote API call and no fake fee recorded |
+| Tool invokes secondary LLM | Secondary model usage recorded separately, not lost in total |
+| Budget exhausted mid-loop | Next model/tool call does not start |
+| Return-direct tool | No fabricated final model call |
+| Dropped telemetry event | Ledger/idempotency reconciles or flags discrepancy |
 
-Một assert đơn giản cho phép cộng:
+A simple assertion against double-counting:
 
 ~~~java
 @Test
@@ -799,60 +799,59 @@ void cumulativeTokensMustNotBeCountedTwice() {
 
     long chatClientCumulativeUsage = 8_500;
 
-    // Ghi cumulative như summary, không cộng như event lần thứ tư.
+    // Record cumulative as summary; do not add as a fourth event.
     assertThat(chatClientCumulativeUsage).isEqualTo(sum);
 }
 ~~~
 
-Với budget đồng thời, cần integration test có hai transaction cố reserve trên cùng tenant: chỉ một hoặc phần phù hợp được cấp, không có race gây overspend. Với tool retry, dùng HTTP stub để điều khiển attempts và chỉ ghi vendor fee theo điều khoản tính phí thực tế.
+For concurrent budgets, write an integration test where two transactions try to reserve against the same tenant: only one or the allowed portion succeeds, with no race causing overspend. For tool retries, use an HTTP stub to control attempts and record vendor fees only per actual billing rules.
 
-## 18. Các hiểu nhầm thường gặp
+## 18. Common Misconceptions
 
-| Hiểu nhầm | Vì sao sai | Cách nhìn đúng |
+| Misconception | Why It Is Wrong | Correct View |
 |---|---|---|
-| “Total tokens = tiền phải trả” | Giá khác nhau theo model/loại token | Dùng rate card + usage + provider billing |
-| “Một ChatClient request chỉ gọi model một lần” | Tool loop có thể gọi model nhiều vòng | Xem cumulative usage và từng call |
-| “Cộng cumulative với per-call để có tổng” | Đếm trùng cùng usage | Chọn một nguồn ledger chuẩn |
-| “Mỗi tool call đều tiêu thụ token” | Tool backend có thể không dùng LLM | Tách tool execution cost và model cost |
-| “Tool không có phí nếu response nhỏ” | API có thể tính theo request/attempt | Ghi fee ở gateway/SDK |
-| “Cached tokens phải cộng thêm vào input” | Cached token thường đã nằm trong prompt usage | Dùng mapping của provider để tránh double count |
-| “Không có usage nghĩa là 0 token” | Response có thể lỗi, stream hủy hoặc provider không báo | Ghi `UNKNOWN` và đối soát |
-| “RateLimit là ngân sách USD” | Đây là hạn mức provider về request/tokens | Dùng ngân sách riêng của ứng dụng |
-| “HTTP tool gọi một lần nên vendor chỉ tính một lần” | Adapter có thể retry/fan-out | Đếm remote attempts và hóa đơn |
-| “Token metrics tự tính được cost” | Chúng không có giá/discount/fee external | Tích hợp price table và cost ledger |
-| “Retry toàn bộ stream luôn an toàn” | Có thể tạo model/tool attempts mới | Kiểm soát idempotency, retry theo boundary |
-| “Giới hạn maxOutputTokens bảo đảm hóa đơn không vượt ngân sách” | Còn prompt, retry, tool, cache và in-flight | Dùng reserve, checkpoints và đối soát |
-| “Cứ log toàn bộ prompt để điều tra” | Có thể lộ PII, secret và nội dung tool | Ghi metadata tối thiểu, redaction và RBAC |
+| "Total tokens = amount payable" | Prices differ by model and token type | Combine rate card + usage + provider billing |
+| "One ChatClient request calls the model once" | Tool loops can call the model multiple rounds | Inspect cumulative usage and per-call metrics |
+| "Add cumulative and per-call to get the total" | Double-counts the same usage | Choose one canonical ledger source |
+| "Every tool call consumes tokens" | Backend tools may not use an LLM | Separate tool execution cost from model cost |
+| "Tools are free if responses are small" | APIs may charge per request/attempt | Record fees at gateway/SDK layer |
+| "Cached tokens must be added to input" | Cached tokens are often already inside prompt usage | Follow provider mapping to avoid double counting |
+| "Missing usage means 0 tokens" | Response may have failed, stream cancelled, or provider omitted it | Record `UNKNOWN` and reconcile |
+| "RateLimit is a USD budget" | It is a provider request/token quota | Enforce a separate application budget |
+| "HTTP tool called once so vendor bills once" | Adapters may retry or fan out | Count remote attempts and reconcile invoices |
+| "Token metrics compute cost automatically" | They lack prices, discounts, and external fees | Integrate rate cards and a cost ledger |
+| "Retrying the whole stream is always safe" | Can trigger new model/tool attempts | Control idempotency and retry boundaries |
+| "Capping maxOutputTokens guarantees budget compliance" | Prompts, retries, tools, caching, and in-flight calls remain | Use reservations, checkpoints, and reconciliation |
+| "Log full prompts to investigate" | Can expose PII, secrets, and tool payloads | Log minimal metadata, apply redaction and RBAC |
 
-## 19. Checklist triển khai production
+## 19. Production Implementation Checklist
 
-- [ ] Phân biệt **token usage**, **model billing**, **external/vendor cost** và **infra allocation**.
-- [ ] Có định nghĩa rõ `turnId`, `modelCallId`, `toolCallId`, `attemptId` và `providerRequestId`.
-- [ ] Đọc `Usage` từ `ChatResponseMetadata` ở đúng vị trí trong Spring AI 2.1.0.
-- [ ] Hiểu response cuối của `ChatClient` có tool loop chứa cumulative usage.
-- [ ] Không cộng lại cumulative usage với metric per-model-call.
-- [ ] Phân biệt cache read/write, reasoning/modality và provider pricing.
-- [ ] Có versioned rate card theo provider/model/currency và ngày hiệu lực.
-- [ ] Có ledger cho phí API/SDK và remote HTTP attempts của tool.
-- [ ] Có phương án đo và phân bổ chi phí nội bộ nếu sản phẩm cần báo cáo toàn bộ.
-- [ ] Có trạng thái `ESTIMATED`, `UNKNOWN`, `RECONCILED`; không coi thiếu số liệu là 0.
-- [ ] Có ngân sách theo user/tenant/turn và atomic reservation cho concurrency.
-- [ ] Có checkpoint trước model iterations và tool có phí/side effect.
-- [ ] Có giới hạn số model calls, số tool calls, timeout, output tokens và retry.
-- [ ] Hạn mức provider `RateLimit` không bị nhầm với hạn mức tài chính của ứng dụng.
-- [ ] Streaming được xử lý theo lifecycle, không cộng usage mỗi chunk một cách mù quáng.
-- [ ] Micrometer metrics không chứa user IDs, prompt, credentials hay tool arguments.
-- [ ] Có đối soát với provider invoice/export khi cần độ chính xác thanh toán.
-- [ ] Có test cho multi-call loop, cache, lỗi, hủy stream, retry và budget concurrency.
+- [ ] Separate **token usage**, **model billing**, **external/vendor cost**, and **infra allocation**.
+- [ ] Clearly define `turnId`, `modelCallId`, `toolCallId`, `attemptId`, and `providerRequestId`.
+- [ ] Read `Usage` from `ChatResponseMetadata` at the right layer in Spring AI 2.1.0.
+- [ ] Understand that the final `ChatClient` response after a tool loop holds cumulative usage.
+- [ ] Never add cumulative usage back onto per-model-call metrics.
+- [ ] Account for cache read/write, reasoning/modality, and provider-specific pricing.
+- [ ] Maintain versioned rate cards by provider/model/currency and effective date.
+- [ ] Maintain a ledger for tool API/SDK fees and remote HTTP attempts.
+- [ ] Plan how internal infra costs are measured and allocated if full-cost reporting is required.
+- [ ] Support `ESTIMATED`, `UNKNOWN`, and `RECONCILED` statuses; never treat missing figures as 0.
+- [ ] Enforce per-user/tenant/turn budgets with atomic reservations under concurrency.
+- [ ] Place checkpoints before model iterations and costly/side-effecting tools.
+- [ ] Enforce caps on model calls, tool calls, timeouts, output tokens, and retries.
+- [ ] Avoid confusing provider `RateLimit` quotas with application financial budgets.
+- [ ] Handle streaming by lifecycle rather than blindly summing usage on every chunk.
+- [ ] Keep user IDs, prompts, credentials, and tool arguments out of Micrometer metric tags.
+- [ ] Reconcile against provider invoices/exports when financial accuracy is required.
+- [ ] Test multi-call loops, caching, errors, stream cancellation, retries, and budget concurrency.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata`, `Usage`, `RateLimit`, cached input metrics và cumulative usage qua nhiều model calls.
-- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): `spring.ai.chat.client`, `gen_ai.client.operation`, `gen_ai.client.token.usage`, `spring.ai.tool` và các nhãn observation.
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, `ToolCallingManager`, vòng tool call, `ToolContext`, giới hạn tool calls và bảo mật.
-- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): quan sát từng iteration và hook để kiểm soát ngân sách.
-- [Spring AI 2.1.0 — Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output.html): `responseEntity(...)` để lấy dữ liệu có cấu trúc cùng response metadata.
-- [Micrometer — Documentation](https://docs.micrometer.io/): meter registry, counters, timers, tracing và thực hành giới hạn cardinality.
+- [Spring AI 2.1.0 — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata`, `Usage`, `RateLimit`, cached input metrics, and cumulative usage across multiple model calls.
+- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): `spring.ai.chat.client`, `gen_ai.client.operation`, `gen_ai.client.token.usage`, `spring.ai.tool`, and observation labels.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, `ToolCallingManager`, tool call loop, `ToolContext`, tool call limits, and security.
+- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): observing each iteration and hooks for budget enforcement.
+- [Spring AI 2.1.0 — Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output.html): `responseEntity(...)` for retrieving structured output alongside response metadata.
+- [Micrometer — Documentation](https://docs.micrometer.io/): meter registries, counters, timers, tracing, and cardinality best practices.
 
-**Điểm cần nhớ:** một token không phải một đơn vị tiền; chi phí model không bao gồm chi phí API/SDK do tool gọi; và usage của response cuối sau tool calling có thể đã là tổng nhiều model calls. Hãy ghi đúng từng lớp, tránh cộng trùng, có rate card và ledger rõ nguồn, rồi kiểm soát ngân sách trước khi bắt đầu vòng xử lý mới. Khi dữ liệu còn thiếu hoặc mới ước tính, hãy thể hiện đúng mức độ chắc chắn thay vì báo một con số thanh toán giả chính xác.
-
+**Key takeaway:** a token is not a unit of currency; model cost does not include external API/SDK fees incurred by tools; and usage on the final response after tool calling may already sum multiple model calls. Measure each layer accurately, avoid double counting, maintain authoritative rate cards and ledgers, and enforce budgets before starting new execution rounds. When data is missing or only estimated, surface the actual level of certainty rather than reporting false billing precision.

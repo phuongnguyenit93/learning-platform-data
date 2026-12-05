@@ -1,34 +1,34 @@
-# Ranh giới giữa cấu hình riêng Config Server và cấu hình phục vụ client
+# Boundary Between Config Server's Own Configuration and Client-Served Configuration
 
-## 1. Hai phạm vi cấu hình khác nhau
+## 1. Two Different Configuration Scopes
 
-Trong hệ thống dùng Spring Cloud Config, có hai nhóm cấu hình thường bị đặt nhầm chỗ:
+In a system using Spring Cloud Config, two groups of configuration are frequently placed in the wrong location:
 
-1. **Cấu hình để chính Config Server hoạt động**: cách server khởi động, cổng HTTP, kết nối đến Git, đường dẫn tìm kiếm, xác thực, khóa mã hóa, TLS, logging và health check.
-2. **Cấu hình mà Config Server phân phối cho ứng dụng**: địa chỉ dịch vụ phụ thuộc, timeout, mức log, cờ tính năng, giới hạn nghiệp vụ và các thuộc tính runtime của từng Spring Boot client.
+1. **Configuration for Config Server itself to operate**: how the server starts, HTTP port, Git connection, search paths, authentication, encryption keys, TLS, logging, and health checks.
+2. **Configuration distributed by Config Server to applications**: dependent service addresses, timeouts, log levels, feature flags, business limits, and runtime properties of each Spring Boot client.
 
-Hai nhóm này có thể cùng được biểu diễn bằng YAML hoặc properties, thậm chí có thể chứa những khóa có tên giống nhau. Tuy nhiên, chúng thuộc về hai Spring `Environment` khác nhau và được nạp ở hai thời điểm khác nhau. Config Server đọc cấu hình runtime của chính nó để biết cách cung cấp dịch vụ; sau đó nó đọc backend như Git để trả về các property source cho client yêu cầu.
+Both groups can be written in YAML or properties, and may even contain keys with identical names. However, they belong to two different Spring `Environment` instances and are loaded at different times. Config Server reads its own runtime configuration to know how to provide the service; then it reads backends such as Git to return property sources to requesting clients.
 
-Ví dụ, `server.port` trong file cấu hình triển khai Config Server quyết định cổng HTTP mà Config Server lắng nghe. Nếu `server.port` nằm trong file `order-service-prod.yml` ở Git repository được phục vụ, giá trị đó dành cho ứng dụng `order-service` khi chạy với profile `prod`. Nó không thay đổi cổng của Config Server.
+For example, `server.port` in Config Server's deployment configuration file determines the HTTP port Config Server listens on. If `server.port` is placed in `order-service-prod.yml` in the served Git repository, that value is for the `order-service` application when running with the `prod` profile. It does not change Config Server's port.
 
-Đây là ranh giới quan trọng khi thiết kế Spring Cloud Config: phải xác định rõ **tiến trình nào sẽ đọc cấu hình**, **cấu hình được nạp từ nguồn nào**, và **cấu hình có thể được trả cho client nào**.
+This is a critical boundary when designing Spring Cloud Config: you must clearly identify **which process reads the configuration**, **which source the configuration is loaded from**, and **which clients can receive the configuration**.
 
-## 2. Cấu hình runtime của Config Server
+## 2. Config Server Runtime Configuration
 
-Config Server là một ứng dụng Spring Boot. Giống ứng dụng Boot thông thường, nó có `Environment` riêng, được hình thành từ các nguồn cấu hình lúc khởi động như file cấu hình đóng gói, file bên ngoài, biến môi trường, system property và tham số dòng lệnh.
+Config Server is a Spring Boot application. Like any standard Boot application, it has its own `Environment`, formed from startup configuration sources such as packaged configuration files, external files, environment variables, system properties, and command-line arguments.
 
-Nhóm cấu hình runtime này quyết định cách Config Server vận hành. Những thuộc tính thường gặp gồm:
+This runtime configuration group determines how Config Server operates. Common properties include:
 
-| Nhóm | Ví dụ | Tác dụng trên Config Server |
+| Group | Examples | Effect on Config Server |
 |---|---|---|
-| Nhận diện và mạng | `spring.application.name`, `server.port`, SSL/TLS | Đặt tên ứng dụng server và cấu hình điểm lắng nghe HTTP/HTTPS. |
-| Backend Git | `spring.cloud.config.server.git.uri`, `default-label`, `search-paths` | Xác định repository, nhánh mặc định và nơi tìm file cấu hình. |
-| Xác thực backend | Git username/password hoặc private key | Cho phép server đọc repository riêng tư. |
-| Bảo vệ endpoint | Spring Security, user/role, TLS | Kiểm soát client nào được gọi endpoint cấu hình. |
-| Mã hóa và bí mật | Khóa hoặc keystore dùng cho encryption | Phục vụ giải mã giá trị được mã hóa theo cơ chế Spring Cloud Config. |
-| Quản trị | `management.*`, logging, health check | Hỗ trợ giám sát và vận hành server. |
+| Identity and networking | `spring.application.name`, `server.port`, SSL/TLS | Sets the server application name and configures the HTTP/HTTPS listener. |
+| Git backend | `spring.cloud.config.server.git.uri`, `default-label`, `search-paths` | Specifies the repository, default branch, and where to look for configuration files. |
+| Backend authentication | Git username/password or private key | Allows the server to read private repositories. |
+| Endpoint protection | Spring Security, user/role, TLS | Controls which clients can call configuration endpoints. |
+| Encryption and secrets | Keys or keystore used for encryption | Used to decrypt values encrypted with Spring Cloud Config's mechanism. |
+| Administration | `management.*`, logging, health check | Supports monitoring and operating the server. |
 
-Ví dụ một file `application.yml` được triển khai cùng Config Server:
+Example `application.yml` deployed alongside Config Server:
 
 ```yaml
 server:
@@ -54,17 +54,17 @@ management:
         include: health,info
 ```
 
-Trong ví dụ, `CONFIG_REPO_URI` được cung cấp từ môi trường triển khai. Nếu Git yêu cầu xác thực, thông tin truy cập cũng cần được cấp qua secret store hoặc cơ chế quản lý bí mật của nền tảng. Không ghi token, mật khẩu hay khóa giải mã trực tiếp vào file được commit.
+In this example, `CONFIG_REPO_URI` is provided by the deployment environment. If Git requires authentication, access credentials must also be provided via a secret store or the platform's secret management mechanism. Never write tokens, passwords, or decryption keys directly into committed files.
 
-Config Server cần biết repository nào để đọc. Vì vậy, `spring.cloud.config.server.git.uri` là thuộc tính runtime của server. Config Server dùng nó để kết nối Git backend; đây không phải thuộc tính mà mọi Config Client cần nhận.
+Config Server needs to know which repository to read. Therefore, `spring.cloud.config.server.git.uri` is a server runtime property. Config Server uses it to connect to the Git backend; it is not a property every Config Client needs to receive.
 
-`clone-on-start: true` giúp phát hiện sớm một số lỗi kết nối hoặc quyền đọc repository ngay khi server khởi động. `search-paths` xác định thư mục server tìm kiếm trong repository. Các thuộc tính này ảnh hưởng trực tiếp đến hoạt động backend của server.
+`clone-on-start: true` helps catch some connection errors or repository read permission issues early at server startup. `search-paths` specifies directories the server searches inside the repository. These properties directly affect the server's backend operation.
 
-## 3. Cấu hình được Config Server phục vụ cho client
+## 3. Configuration Served by Config Server to Clients
 
-Nhóm cấu hình thứ hai được lưu trong backend mà Config Server đọc, thường là một Git repository. Các file ở đây được chọn theo tên ứng dụng, profile và label của yêu cầu client.
+The second configuration group is stored in the backend read by Config Server, usually a Git repository. Files here are selected by the client request's application name, profile, and label.
 
-Một cấu trúc ví dụ:
+An example structure:
 
 ```text
 config-repo/
@@ -78,15 +78,15 @@ config-repo/
     └── payment-service-prod.yml
 ```
 
-Các file có ý nghĩa:
+Meaning of the files:
 
-- `application.yml`: cấu hình mặc định dùng chung cho các ứng dụng client.
-- `application-prod.yml`: cấu hình dùng chung khi client yêu cầu profile `prod`.
-- `order-service.yml`: cấu hình mặc định dành cho `order-service`.
-- `order-service-prod.yml`: cấu hình riêng cho `order-service` ở môi trường `prod`.
-- `payment-service-prod.yml`: cấu hình riêng cho `payment-service` ở môi trường `prod`.
+- `application.yml`: default configuration shared across client applications.
+- `application-prod.yml`: shared configuration when clients request the `prod` profile.
+- `order-service.yml`: default configuration for `order-service`.
+- `order-service-prod.yml`: configuration specific to `order-service` in the `prod` environment.
+- `payment-service-prod.yml`: configuration specific to `payment-service` in the `prod` environment.
 
-Ví dụ `configs/application.yml`:
+Example `configs/application.yml`:
 
 ```yaml
 logging:
@@ -98,7 +98,7 @@ platform:
   read-timeout: 10s
 ```
 
-Ví dụ `configs/order-service-prod.yml`:
+Example `configs/order-service-prod.yml`:
 
 ```yaml
 server:
@@ -109,38 +109,38 @@ orders:
   max-items-per-request: 50
 ```
 
-Khi `order-service` yêu cầu cấu hình với profile `prod`, các property source phù hợp được Config Server tìm thấy và trả về. `server.port` trong file trên sẽ là cấu hình cho tiến trình `order-service`; nó không điều khiển cổng `8888` của Config Server.
+When `order-service` requests configuration with profile `prod`, the matching property sources are located and returned by Config Server. `server.port` in the file above configures the `order-service` process; it does not control port `8888` of Config Server.
 
-Các file client nên chứa thuộc tính phục vụ hành vi của ứng dụng nhận cấu hình. Ví dụ: `spring.datasource.*`, `logging.*`, `management.*`, `orders.*`, `payments.*` hoặc các thuộc tính được bind vào `@ConfigurationProperties`. Những giá trị nhạy cảm như mật khẩu database, API token và private key cần được cấp bằng secret manager hoặc cơ chế mã hóa được quản lý khóa an toàn.
+Client files should contain properties governing the behavior of the receiving application. For example: `spring.datasource.*`, `logging.*`, `management.*`, `orders.*`, `payments.*`, or properties bound to `@ConfigurationProperties`. Sensitive values such as database passwords, API tokens, and private keys must be supplied via a secret manager or an encryption mechanism with securely managed keys.
 
-## 4. Cùng tên file không có nghĩa là cùng phạm vi
+## 4. Same Filename Does Not Mean Same Scope
 
-Một điểm dễ gây nhầm lẫn là cả ứng dụng Config Server và Git repository đều có thể chứa file tên `application.yml`.
+A common point of confusion is that both the Config Server application and the Git repository can contain a file named `application.yml`.
 
-| Vị trí của file | Ai nạp file? | Phạm vi tác động |
+| File Location | Who Loads the File? | Scope of Impact |
 |---|---|---|
-| `config-server/src/main/resources/application.yml` hoặc file cấu hình triển khai server | Spring Boot Config Server lúc khởi động | Chính tiến trình Config Server. |
-| `config-repo/configs/application.yml` | Config Server đọc từ Git khi xử lý yêu cầu | Các Config Client phù hợp với cấu hình chung đó. |
-| `config-repo/configs/order-service-prod.yml` | Config Server đọc khi client yêu cầu `order-service` với profile `prod` | Ứng dụng `order-service` ở profile `prod`. |
-| `order-service/src/main/resources/application.yml` | Spring Boot Config Client lúc khởi động | Chính tiến trình `order-service`, gồm cả các giá trị bootstrap cần có trước khi gọi Config Server. |
+| `config-server/src/main/resources/application.yml` or server deployment config file | Spring Boot Config Server at startup | The Config Server process itself. |
+| `config-repo/configs/application.yml` | Config Server reads from Git when handling requests | Config Clients matching that shared configuration. |
+| `config-repo/configs/order-service-prod.yml` | Config Server reads when a client requests `order-service` with profile `prod` | The `order-service` application in the `prod` profile. |
+| `order-service/src/main/resources/application.yml` | Spring Boot Config Client at startup | The `order-service` process itself, including bootstrap values needed before calling Config Server. |
 
-Tên file chỉ có ý nghĩa trong ngữ cảnh nơi file được nạp. Một file `application.yml` ở classpath của Config Server không tự động trở thành file cấu hình dùng chung mà server trả về client. Ngược lại, file `application.yml` trong Git backend không tự động trở thành cấu hình runtime của Config Server.
+A filename only has meaning within the context where it is loaded. An `application.yml` on Config Server's classpath does not automatically become the shared configuration file the server returns to clients. Conversely, `application.yml` in the Git backend does not automatically become Config Server's runtime configuration.
 
-Tương tự, tên khóa cũng không tự quyết định phạm vi. Nếu đặt `spring.cloud.config.server.git.uri` trong Git repository, Config Server có thể trả khóa đó như một property của client. Nó không làm thay đổi Git backend đang được Config Server sử dụng. Chỉ một tiến trình có nạp property source đó vào `Environment` của chính nó mới có thể dùng giá trị để cấu hình hành vi của nó.
+Similarly, a key name does not determine scope on its own. If `spring.cloud.config.server.git.uri` is placed in the Git repository, Config Server may return that key as a client property. It does not change the Git backend currently used by Config Server. Only a process that loads that property source into its own `Environment` can use the value to configure its behavior.
 
-Nếu client cũng là một ứng dụng Config Server và nạp khóa `spring.cloud.config.server.git.uri` vào runtime của nó, khóa đó có thể có ý nghĩa đối với tiến trình client/server kép ấy. Đây là một trường hợp đặc biệt cần thiết kế có chủ đích; không nên đưa thuộc tính quản trị backend vào file cấu hình chung chỉ vì tên khóa trông có vẻ liên quan.
+If a client is itself a Config Server application and loads `spring.cloud.config.server.git.uri` into its runtime, that key can take effect for that dual client/server process. This is a special case requiring intentional design; never put backend administration properties into shared configuration files just because the key names look related.
 
-## 5. Cấu hình bootstrap của client cũng thuộc một ranh giới riêng
+## 5. Client Bootstrap Configuration Also Belongs to a Separate Boundary
 
-Config Client phải biết một số thông tin trước khi có thể gọi Config Server. Những thông tin ban đầu này thường được cung cấp tại môi trường triển khai hoặc file cấu hình cục bộ của client:
+Config Client must know certain information before it can call Config Server. This initial information is usually provided via the deployment environment or the client's local configuration file:
 
-- Tên ứng dụng, thường qua `spring.application.name`.
-- Profile cần kích hoạt, ví dụ `spring.profiles.active`.
-- Địa chỉ Config Server được khai báo qua `spring.config.import`.
-- Label cần đọc, nếu muốn ghim vào một phiên bản cụ thể.
-- Thông tin xác thực để client truy cập endpoint, nếu server yêu cầu.
+- Application name, usually via `spring.application.name`.
+- Profiles to activate, for example `spring.profiles.active`.
+- Config Server address declared via `spring.config.import`.
+- Label to read, if pinning to a specific version.
+- Credentials for the client to access endpoints, if required by the server.
 
-Ví dụ file cấu hình cục bộ của `order-service` dùng Config Data:
+Example local configuration file for `order-service` using Config Data:
 
 ```yaml
 spring:
@@ -157,15 +157,15 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD}
 ```
 
-Các biến môi trường ở ví dụ được cung cấp từ nền tảng triển khai. `CONFIG_SERVER_URI` trỏ đến Config Server; `CONFIG_LABEL` chọn phiên bản cấu hình; username/password dùng để xác thực client nếu server được bảo vệ bằng cơ chế tương ứng.
+The environment variables in the example are supplied by the deployment platform. `CONFIG_SERVER_URI` points to Config Server; `CONFIG_LABEL` selects the configuration version; username/password authenticate the client if the server is protected by the corresponding mechanism.
 
-Client cần những thông tin này trước khi lấy được cấu hình từ xa. Vì vậy không nên chỉ đặt địa chỉ server, danh tính client hoặc thông tin cần để kết nối ban đầu trong chính repository mà client phải kết nối đến để đọc. Nếu cấu hình bootstrap phụ thuộc hoàn toàn vào kết quả của yêu cầu lấy cấu hình, client sẽ không có đủ thông tin để thực hiện yêu cầu đầu tiên.
+The client needs this information before fetching remote configuration. Therefore, do not place the server address, client identity, or initial connection details solely inside the very repository the client must connect to in order to read. If bootstrap configuration depends entirely on the result of fetching remote configuration, the client will not have enough information to make the first request.
 
-`optional:configserver:` có thể được dùng khi ứng dụng được phép khởi động với cấu hình dự phòng cục bộ nếu Config Server tạm thời không sẵn sàng. Với dịch vụ bắt buộc phải nhận cấu hình tập trung, nên giữ import bắt buộc để lỗi lấy cấu hình được phát hiện ngay lúc khởi động. Đây là quyết định về hành vi bootstrap của client.
+`optional:configserver:` can be used when the application is permitted to start with local fallback configuration if Config Server is temporarily unavailable. For services that require centralized configuration, keep the import mandatory so retrieval failures are detected immediately at startup. This is a decision about client bootstrap behavior.
 
-Các dự án cũ có thể dùng `bootstrap.yml` và bootstrap context. Với Spring Boot hỗ trợ Config Data, `spring.config.import` là cách khai báo hiện đại. Không trộn hai cơ chế nếu chưa hiểu rõ phiên bản Spring Boot và Spring Cloud đang dùng.
+Older projects may use `bootstrap.yml` and the bootstrap context. With Spring Boot supporting Config Data, `spring.config.import` is the modern way to declare it. Do not mix the two mechanisms without understanding the Spring Boot and Spring Cloud versions in use.
 
-## 6. Luồng xử lý từ lúc server khởi động đến lúc client nhận cấu hình
+## 6. Processing Flow from Server Startup to Client Receiving Configuration
 
 ```mermaid
 sequenceDiagram
@@ -173,128 +173,128 @@ sequenceDiagram
     participant G as Git config repository
     participant C as Config Client
 
-    Note over S: Khởi động Spring Boot server
-    S->>S: Nạp runtime Environment riêng
-    S->>G: Kết nối backend bằng Git URI và credentials
-    G-->>S: Repository và revision cấu hình
-    Note over C: Khởi động client
-    C->>C: Nạp bootstrap: application, profile, label, server URI
+    Note over S: Start Spring Boot server
+    S->>S: Load own runtime Environment
+    S->>G: Connect to backend using Git URI and credentials
+    G-->>S: Repository and configuration revision
+    Note over C: Start client
+    C->>C: Load bootstrap: application, profile, label, server URI
     C->>S: GET /{application}/{profile}/{label}
-    S->>G: Tìm các file phù hợp
-    G-->>S: Nội dung các file cấu hình
-    S-->>C: Environment gồm các property sources
-    C->>C: Nạp property sources vào Environment của client
+    S->>G: Locate matching files
+    G-->>S: Contents of configuration files
+    S-->>C: Environment containing property sources
+    C->>C: Load property sources into client Environment
 ```
 
-Hai luồng nạp cấu hình diễn ra ở hai phía:
+Two loading flows occur on two sides:
 
-1. Config Server nạp cấu hình runtime của chính nó, sau đó dùng các thuộc tính backend để truy cập Git.
-2. Config Client nạp cấu hình bootstrap của chính nó, gọi endpoint Config Server, rồi đưa property source từ xa vào `Environment` của client.
+1. Config Server loads its own runtime configuration, then uses backend properties to access Git.
+2. Config Client loads its own bootstrap configuration, calls the Config Server endpoint, and places remote property sources into the client's `Environment`.
 
-Config Server không cần nạp toàn bộ cấu hình của mọi client vào `Environment` của chính nó. Nó chỉ đọc nội dung backend để tạo phản hồi cho từng yêu cầu. Điều này cho phép cùng một server phục vụ nhiều ứng dụng và nhiều profile mà không trộn cấu hình runtime của chúng vào tiến trình server.
+Config Server does not need to load every client's full configuration into its own `Environment`. It only reads backend contents to generate responses for individual requests. This allows the same server to serve many applications and profiles without mixing their runtime configurations into the server process.
 
-## 7. Có nên để Config Server tự lấy cấu hình của chính nó từ Config Server?
+## 7. Should Config Server Fetch Its Own Configuration from Config Server?
 
-Thông thường, Config Server nên có một nguồn cấu hình khởi động độc lập và đáng tin cậy. Những thông tin thiết yếu để truy cập backend — chẳng hạn Git URI, credential, khóa giải mã và cấu hình bảo vệ endpoint — cần có sẵn khi server khởi động.
+Normally, Config Server should have an independent, reliable startup configuration source. Essential details for accessing the backend—such as Git URI, credentials, decryption keys, and endpoint security settings—must be available when the server starts.
 
-Nếu Config Server phải gọi chính nó để lấy Git URI cần thiết cho việc phục vụ cấu hình, sẽ xuất hiện phụ thuộc vòng: server cần đọc cấu hình để biết cách đọc cấu hình. Nếu server chưa khởi động hoặc backend chưa được kết nối, nó không thể tự lấy thông tin cần để khôi phục chính nó.
+If Config Server had to call itself to obtain the Git URI required to serve configuration, a circular dependency would arise: the server needs to read configuration to know how to read configuration. If the server has not started or the backend is not connected yet, it cannot fetch the information needed to recover itself.
 
-Có thể xây dựng một mô hình trong đó Config Server cũng là Config Client của một Config Server khác, nhưng đây là kiến trúc riêng cần có bootstrap endpoint và nguồn tin cậy độc lập. Trong mô hình đó, phải xác định rõ server nào là nguồn khởi động, server nào phục vụ cấu hình nghiệp vụ và cách phục hồi khi nguồn upstream gặp sự cố. Không nên vô tình tạo vòng phụ thuộc giữa các Config Server.
+It is possible to build a model where a Config Server is also a Config Client of another Config Server, but this is a specialized architecture requiring a bootstrap endpoint and an independent source of truth. In that model, you must clearly define which server is the bootstrap source, which server serves business configuration, and how to recover when the upstream source fails. Avoid accidentally creating circular dependencies between Config Servers.
 
-Với hệ thống thông thường, cách đơn giản và dễ vận hành là cung cấp cấu hình runtime của Config Server qua file triển khai, biến môi trường, secret manager hoặc hệ thống quản trị cấu hình hạ tầng. Git repository mà Config Server phục vụ tập trung vào cấu hình của các client.
+For typical systems, the simplest and most operable approach is to supply Config Server's runtime configuration via deployment files, environment variables, a secret manager, or an infrastructure configuration management system. The Git repository served by Config Server stays focused on client configuration.
 
-## 8. Tổ chức repository và quyền truy cập để giữ ranh giới
+## 8. Organizing Repositories and Access Permissions to Preserve Boundaries
 
-Tách file theo thư mục giúp dễ đọc và quản lý, nhưng **cấu trúc thư mục không tự tạo ra ranh giới bảo mật**. Nếu một client có quyền gọi endpoint và Config Server cho phép yêu cầu tên ứng dụng bất kỳ, client đó có thể thử yêu cầu cấu hình của ứng dụng khác. `search-paths` chỉ hướng dẫn nơi server tìm file; không nên coi nó là cơ chế phân quyền.
+Separating files into directories makes them easier to read and manage, but **directory structure does not create a security boundary by itself**. If a client is allowed to call endpoints and Config Server permits requesting any application name, that client could attempt to request another application's configuration. `search-paths` only tells the server where to look for files; do not treat it as an authorization mechanism.
 
-Có thể áp dụng các biện pháp sau:
+You can apply the following measures:
 
-- Dùng repository riêng cho cấu hình vận hành Config Server và repository phục vụ client. Không đưa Git credential, khóa mã hóa hoặc mật khẩu bảo vệ server vào repository client.
-- Nếu nhiều nhóm hoặc tenant có yêu cầu cô lập, cân nhắc repository/backend riêng, Config Server riêng hoặc lớp phân quyền theo application/profile được kiểm tra ở phía server.
-- Cấp quyền đọc Git tối thiểu cho service account của Config Server; tách quyền đọc repository khỏi quyền tạo pull request và merge thay đổi.
-- Bảo vệ endpoint Config Server bằng HTTPS và xác thực. Thiết kế phân quyền để client chỉ đọc được cấu hình mà nó được phép nhận.
-- Hạn chế việc expose endpoint Actuator. Endpoint như `env`, `configprops` hoặc endpoint quản trị có thể làm lộ giá trị cấu hình; chỉ mở trong mạng quản trị và với quyền phù hợp.
-- Quản lý secret qua secret manager hoặc cơ chế mã hóa; giữ khóa giải mã bên ngoài repository, có audit và kế hoạch luân chuyển.
-- Ghi nhận application, profile, label và revision Git thực tế khi phát hành để có thể truy vết cấu hình đã được phân phối.
+- Use separate repositories for Config Server operational configuration and client-served configuration. Never place Git credentials, encryption keys, or server protection passwords in the client repository.
+- If multiple teams or tenants require isolation, consider separate repositories/backends, separate Config Servers, or an application/profile authorization layer enforced on the server side.
+- Grant least-privilege Git read permissions to Config Server's service account; separate repository read access from pull request creation and merge permissions.
+- Protect Config Server endpoints with HTTPS and authentication. Design authorization so clients can only read the configuration they are permitted to receive.
+- Restrict Actuator endpoint exposure. Endpoints like `env`, `configprops`, or management endpoints can expose configuration values; only expose them on management networks with appropriate permissions.
+- Manage secrets through a secret manager or encryption mechanism; keep decryption keys outside the repository with auditing and a rotation plan.
+- Record the actual application, profile, label, and Git revision on release to trace distributed configuration.
 
-Spring Cloud Config hỗ trợ cấu hình nhiều Git repository theo pattern của application trong các mô hình backend phù hợp. Có thể dùng tính năng này để định tuyến các ứng dụng đến những repository khác nhau. Tuy nhiên, định tuyến repository và phân quyền người gọi là hai vấn đề riêng: vẫn cần bảo vệ endpoint và xác minh danh tính client.
+Spring Cloud Config supports configuring multiple Git repositories by application patterns in appropriate backend setups. You can use this feature to route applications to different repositories. However, repository routing and caller authorization are two separate concerns: you still need to protect endpoints and verify client identity.
 
-## 9. Kiểm tra đúng ranh giới trong thực tế
+## 9. Verifying Boundaries in Practice
 
-Khi triển khai hoặc điều tra sự cố, hãy kiểm tra riêng từng lớp.
+When deploying or investigating an incident, verify each layer separately.
 
-| Câu hỏi | Nơi kiểm tra | Điều cần xác nhận |
+| Question | Where to Check | What to Confirm |
 |---|---|---|
-| Config Server lắng nghe ở cổng nào? | Cấu hình runtime của server và health check | `server.port`, TLS, địa chỉ triển khai. |
-| Server đang đọc repository nào? | Runtime Environment và log backend | Git URI, default label, search paths, quyền truy cập. |
-| Client đang yêu cầu cấu hình nào? | Log khởi động client và request endpoint | Application, active profile, label, Config Server URI. |
-| Server trả về file nào? | Endpoint `/{application}/{profile}/{label}` | Danh sách property source và revision tương ứng. |
-| Giá trị nào thực sự được client sử dụng? | `Environment` và bean đã bind trong client | Thứ tự property source, biến môi trường, system property và tham số dòng lệnh. |
-| Có nguy cơ lộ cấu hình server không? | Nội dung repository, endpoint, quyền truy cập và log | Credential backend, khóa mã hóa, cấu hình bảo vệ và dữ liệu nhạy cảm. |
+| Which port does Config Server listen on? | Server runtime configuration and health check | `server.port`, TLS, deployment address. |
+| Which repository is the server reading? | Runtime Environment and backend logs | Git URI, default label, search paths, access permissions. |
+| Which configuration is the client requesting? | Client startup logs and request endpoint | Application, active profile, label, Config Server URI. |
+| Which files does the server return? | Endpoint `/{application}/{profile}/{label}` | List of property sources and corresponding revision. |
+| Which value is actually used by the client? | `Environment` and bound beans in the client | Property source order, environment variables, system properties, and command-line arguments. |
+| Is there a risk of leaking server configuration? | Repository contents, endpoints, permissions, and logs | Backend credentials, encryption keys, security config, and sensitive data. |
 
-Ví dụ có thể gọi endpoint bằng một request có application, profile và label cụ thể:
+For example, you can call the endpoint with a request containing a specific application, profile, and label:
 
 ```text
 GET https://config.example.internal/order-service/prod/release-2026-11
 ```
 
-Endpoint trả về `Environment` cùng các property source phù hợp. Chỉ gọi endpoint này bằng tài khoản được phép và tránh sao chép phản hồi có secret vào log hoặc ticket. Nếu cần kiểm tra cấu hình runtime của Config Server, dùng công cụ quản trị nội bộ được bảo vệ; không suy luận nó từ phản hồi dành cho `order-service`.
+The endpoint returns an `Environment` with the matching property sources. Call this endpoint only with an authorized account and avoid copying responses containing secrets into logs or tickets. If you need to inspect Config Server's runtime configuration, use protected internal administration tools; do not infer it from responses intended for `order-service`.
 
-## 10. Những lỗi phân định thường gặp
+## 10. Common Boundary Mistakes
 
-| Cách làm sai | Hệ quả | Cách xử lý |
+| Incorrect Practice | Consequence | How to Handle |
 |---|---|---|
-| Đặt `spring.cloud.config.server.git.uri` vào Git repository phục vụ client và mong server tự đổi backend | Server không tự nạp khóa đó vào runtime chỉ vì nó nằm trong repository đang phục vụ. | Đặt Git URI trong cấu hình triển khai của Config Server hoặc nguồn bootstrap độc lập. |
-| Đưa Git password, khóa mã hóa hoặc mật khẩu bảo vệ server vào `application.yml` dùng chung | Bí mật có thể bị trả về cho nhiều client có quyền đọc cấu hình. | Đưa secret sang secret manager hoặc nguồn bảo mật riêng của server. |
-| Cho rằng `application.yml` ở classpath Config Server sẽ được phân phối cho mọi client | Nhầm lẫn hai vị trí nạp cấu hình độc lập. | Kiểm tra file trong backend mà server đang phục vụ và gọi endpoint theo application/profile/label. |
-| Đặt `spring.config.import` và địa chỉ server chỉ trong remote repository | Client không có địa chỉ để thực hiện yêu cầu lấy cấu hình đầu tiên. | Cấp bootstrap settings từ file cục bộ, biến môi trường hoặc nền tảng triển khai. |
-| Cho rằng `search-paths` ngăn client đọc cấu hình ngoài thư mục | Có thể tạo cảm giác an toàn giả; đường dẫn tìm file không phải authorization. | Bảo vệ endpoint, phân quyền theo application và tách backend khi cần cô lập. |
-| Cho Config Server tự phụ thuộc vào chính endpoint của nó để lấy Git URI | Có thể tạo vòng phụ thuộc lúc khởi động hoặc phục hồi. | Giữ nguồn bootstrap của server độc lập hoặc thiết kế một upstream Config Server riêng. |
-| Dùng endpoint `env` công khai để xem giá trị cấu hình | Có thể làm lộ secret và thông tin hạ tầng. | Giới hạn endpoint quản trị, xác thực và chỉ truy cập từ mạng quản trị. |
+| Putting `spring.cloud.config.server.git.uri` into the client-served Git repository expecting the server to switch backends | The server does not load that key into its runtime just because it sits in the served repository. | Place the Git URI in Config Server's deployment configuration or an independent bootstrap source. |
+| Putting Git passwords, encryption keys, or server protection passwords into shared `application.yml` | Secrets may be returned to any client authorized to read configuration. | Move secrets to a secret manager or the server's private secure source. |
+| Assuming `application.yml` on Config Server's classpath is distributed to every client | Confuses two independent configuration loading locations. | Inspect files in the backend the server serves and call the endpoint by application/profile/label. |
+| Placing `spring.config.import` and the server address only in the remote repository | The client lacks the address to make its initial configuration fetch request. | Supply bootstrap settings from local files, environment variables, or the deployment platform. |
+| Assuming `search-paths` prevents clients from reading configuration outside a folder | Creates a false sense of security; file search paths are not authorization. | Protect endpoints, authorize by application, and separate backends when isolation is required. |
+| Making Config Server depend on its own endpoint to obtain the Git URI | Can create a circular dependency at startup or recovery. | Keep the server's bootstrap source independent or design a separate upstream Config Server. |
+| Exposing the `env` endpoint publicly to inspect configuration values | Can leak secrets and infrastructure details. | Restrict management endpoints, enforce authentication, and allow access only from management networks. |
 
-## 11. Bài thực hành phân biệt hai phạm vi
+## 11. Hands-on Exercise to Distinguish Both Scopes
 
-Thực hiện bài tập với một Config Server và một Config Client để kiểm tra trực tiếp ranh giới.
+Complete this exercise with one Config Server and one Config Client to verify the boundary directly.
 
-### Bước 1: Tạo cấu hình runtime riêng cho server
+### Step 1: Create dedicated runtime configuration for the server
 
-Đặt Config Server ở cổng `8888`, khai báo Git URI qua biến môi trường `CONFIG_REPO_URI`, cấu hình label mặc định và `search-paths`. Khởi động server và xác nhận nó có thể đọc repository.
+Put Config Server on port `8888`, declare the Git URI via the `CONFIG_REPO_URI` environment variable, configure the default label and `search-paths`. Start the server and confirm it can read the repository.
 
-**Kết quả cần đạt:** giải thích được mỗi thuộc tính runtime dùng để làm gì và nó được nạp vào tiến trình nào.
+**Expected outcome:** be able to explain what each runtime property does and which process loads it.
 
-### Bước 2: Tạo cấu hình được phục vụ cho client
+### Step 2: Create configuration served to clients
 
-Trong repository, tạo `application.yml` với một giá trị dùng chung và `order-service-dev.yml` với một giá trị riêng. Không đưa Git credential hoặc khóa server vào các file này.
+In the repository, create `application.yml` with one shared value and `order-service-dev.yml` with one specific value. Do not put Git credentials or server keys in these files.
 
-**Kết quả cần đạt:** phân biệt được file triển khai server với file trong Git backend.
+**Expected outcome:** distinguish server deployment files from files in the Git backend.
 
-### Bước 3: Gọi endpoint theo application/profile/label
+### Step 3: Call the endpoint by application/profile/label
 
-Yêu cầu cấu hình `order-service/dev/main` từ Config Server. Quan sát các property source trả về và xác định file chung, file riêng nào được dùng.
+Request configuration for `order-service/dev/main` from Config Server. Observe the returned property sources and identify which shared and specific files are used.
 
-**Kết quả cần đạt:** giải thích được vì sao server trả về cấu hình client nhưng không thay đổi runtime của chính nó.
+**Expected outcome:** explain why the server returns client configuration without altering its own runtime.
 
-### Bước 4: Kiểm chứng khóa trùng tên
+### Step 4: Verify identically named keys
 
-Đặt `server.port` ở cấu hình runtime Config Server và một giá trị `server.port` khác trong file cấu hình của `order-service`. Khởi động lại server nếu cần, gọi endpoint và chạy client để xác nhận mỗi giá trị tác động đến đúng tiến trình.
+Set `server.port` in Config Server's runtime configuration and a different `server.port` value in `order-service`'s configuration file. Restart the server if needed, call the endpoint, and run the client to confirm each value affects the right process.
 
-**Kết quả cần đạt:** hiểu rằng phạm vi phụ thuộc vào tiến trình nạp property source, không phụ thuộc riêng vào tên khóa.
+**Expected outcome:** understand that scope depends on which process loads the property source, not on the key name alone.
 
-### Bước 5: Kiểm tra bootstrap và bảo mật
+### Step 5: Verify bootstrap and security
 
-Đưa `spring.application.name`, `spring.config.import` và thông tin kết nối cần thiết vào cấu hình ban đầu của client. Bật xác thực endpoint Config Server, kiểm tra quyền đọc và xác nhận phản hồi không chứa Git credential hoặc khóa bí mật của server.
+Put `spring.application.name`, `spring.config.import`, and necessary connection details into the client's initial configuration. Enable Config Server endpoint authentication, verify read permissions, and confirm responses contain no Git credentials or server secrets.
 
-**Kết quả cần đạt:** có thể giải thích client cần gì trước lần gọi đầu tiên và cách giữ bí mật của server khỏi cấu hình phân phối.
+**Expected outcome:** be able to explain what the client needs before its first call and how to keep server secrets out of distributed configuration.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Hai nhóm cấu hình chính trong Spring Cloud Config khác nhau ở điểm nào?
-2. `spring.cloud.config.server.git.uri` được Config Server sử dụng ở giai đoạn nào?
-3. Vì sao `server.port` trong file Git có thể cấu hình client mà không đổi cổng Config Server?
-4. Hai file `application.yml` ở classpath server và Git repository khác nhau ra sao?
-5. Client phải biết những thông tin nào trước khi gọi Config Server lần đầu?
-6. Vì sao `search-paths` không thể thay thế cơ chế authorization?
-7. Rủi ro gì xuất hiện nếu Config Server cần gọi chính nó để lấy thông tin kết nối Git?
-8. Cần kiểm tra những đâu để chắc chắn secret runtime của server không bị phân phối cho client?
+1. How do the two main configuration groups in Spring Cloud Config differ?
+2. At which stage is `spring.cloud.config.server.git.uri` used by Config Server?
+3. Why can `server.port` in a Git file configure a client without changing Config Server's port?
+4. How do the two `application.yml` files on the server classpath and in the Git repository differ?
+5. What information must a client know before calling Config Server for the first time?
+6. Why cannot `search-paths` replace an authorization mechanism?
+7. What risk arises if Config Server must call itself to obtain Git connection details?
+8. Where must you check to ensure server runtime secrets are not distributed to clients?
 
-Khi trả lời được các câu hỏi trên và hoàn thành bài thực hành, người học có thể tổ chức cấu hình runtime của Config Server, cấu hình phân phối cho Config Client và cấu hình bootstrap của client thành các phạm vi rõ ràng, dễ bảo vệ và dễ vận hành.
+By answering these questions and completing the exercise, learners can organize Config Server runtime configuration, Config Client distributed configuration, and client bootstrap configuration into clear boundaries that are easy to protect and operate.

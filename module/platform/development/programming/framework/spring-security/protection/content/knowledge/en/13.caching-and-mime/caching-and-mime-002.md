@@ -1,45 +1,45 @@
-# Ý nghĩa của no-store, no-cache và chính sách xác thực lại
+# Meaning of no-store, no-cache, and Revalidation Policies
 
-## Bối cảnh và mục tiêu
+## Context and Goals
 
-Trong ứng dụng Spring Security, một HTTP response có thể đi qua trình duyệt, reverse proxy, CDN và ứng dụng trước khi đến người dùng. Một phần trong số đó có khả năng **lưu phản hồi rồi sử dụng lại**. Với CSS công khai, đây là cách tăng hiệu năng hữu ích; với hồ sơ tài khoản, hóa đơn hoặc dữ liệu theo phiên đăng nhập, một quy tắc cache sai có thể làm người dùng nhìn thấy thông tin cũ hoặc thông tin của tài khoản khác.
+In a Spring Security application, an HTTP response can travel through the browser, reverse proxy, CDN, and application before reaching the user. Some of these components can **store responses and reuse them**. For public CSS, this is a useful performance optimization; for account profiles, invoices, or session-bound data, an incorrect caching rule can expose stale data or another account's information to the user.
 
-Bài học thuộc chương **Bộ nhớ đệm và MIME** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Phạm vi chính là hiểu đúng `no-store`, `no-cache` và việc **revalidation** (xác thực lại bản lưu với origin server) theo HTTP; sau đó áp dụng vào hệ thống Spring Security trên **Servlet** và **Reactive**, kiểm thử kịch bản bảo mật trình duyệt và chẩn đoán xung đột giữa ứng dụng với các lớp trung gian. CORS, CSRF, CSP, HSTS, MIME protection và HTTP firewall bảo vệ những khía cạnh khác; chúng không thay thế chính sách cache.
+This lesson belongs to the **Caching and MIME** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The primary focus is understanding `no-store`, `no-cache`, and HTTP **revalidation** (verifying a cached entry with the origin server); then applying them in Spring Security systems on **Servlet** and **Reactive**, testing browser security scenarios, and diagnosing conflicts between the application and intermediary layers. CORS, CSRF, CSP, HSTS, MIME protection, and HTTP firewalls protect other aspects; they do not replace a caching policy.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao **`no-cache` không có nghĩa là “không được lưu”** và vì sao `no-store` phù hợp hơn với dữ liệu nhạy cảm.
-- Phân biệt việc **lưu**, **dùng lại khi còn tươi** và **xác thực lại** một HTTP response.
-- Đọc đúng `If-None-Match`, `If-Modified-Since`, `ETag`, `Last-Modified` và phản hồi `304 Not Modified`.
-- Chọn chính sách theo rủi ro dữ liệu, phiên đăng nhập, người dùng và loại HTTP cache.
-- Áp dụng `CacheControl` trong Spring MVC/WebFlux và kiểm tra hành vi HTTP thực tế.
+- Explain why **`no-cache` does not mean "do not store"** and why `no-store` is more appropriate for sensitive data.
+- Distinguish between **storing**, **reusing while fresh**, and **revalidating** an HTTP response.
+- Correctly read `If-None-Match`, `If-Modified-Since`, `ETag`, `Last-Modified`, and `304 Not Modified` responses.
+- Choose policies based on data risk, login session, user scope, and HTTP cache type.
+- Apply `CacheControl` in Spring MVC/WebFlux and verify actual HTTP behavior.
 
-## 1. Ba thao tác khác nhau: lưu, dùng lại và xác thực lại
+## 1. Three Distinct Operations: Store, Reuse, and Revalidate
 
-Một HTTP cache là thành phần có thể giữ response để phục vụ request tiếp theo. **Private cache** thường chỉ phục vụ một người dùng (ví dụ browser cache); **shared cache** phục vụ nhiều người dùng (ví dụ CDN hoặc reverse proxy). Đây là khái niệm của HTTP caching: cache của Redis, Spring Cache, `localStorage` hoặc `CacheStorage` do ứng dụng tự quản lý là các cơ chế khác.
+An HTTP cache is a component that can retain responses to serve subsequent requests. A **private cache** typically serves only one user (such as a browser cache); a **shared cache** serves multiple users (such as a CDN or reverse proxy). These are HTTP caching concepts: application-managed caches like Redis, Spring Cache, `localStorage`, or `CacheStorage` are separate mechanisms.
 
-Phân biệt ba giai đoạn:
+Distinguish the three stages:
 
-1. **Store:** nhận một HTTP response và giữ lại nội dung/metadata nếu quy tắc cho phép.
-2. **Reuse:** dùng bản đã lưu để đáp ứng request mới; trong một số trường hợp cache không cần gửi request đến origin.
-3. **Revalidate:** gửi request đến origin để hỏi bản lưu còn dùng được không. Nếu hợp lệ, origin có thể trả `304`; nếu nội dung đã đổi, origin trả response đầy đủ, thường là `200`.
+1. **Store:** receive an HTTP response and retain its content/metadata if rules permit.
+2. **Reuse:** use the stored copy to fulfill a new request; in some cases, the cache does not need to send a request to the origin.
+3. **Revalidate:** send a request to the origin to ask whether the stored copy is still usable. If valid, the origin may return `304`; if the content changed, the origin returns a full response, typically `200`.
 
-Ví dụ: hai lượt `GET /api/preferences` có thể sử dụng URL giống nhau nhưng đại diện cho hai tài khoản khác nhau. Server luôn phải kiểm tra người gọi và xác định biểu diễn được phép xem; **ETag hoặc mã `304` không phải cơ chế phân quyền**.
+For example, two `GET /api/preferences` calls can use the same URL yet represent two different accounts. The server must always verify the caller and determine the permitted representation; **ETag or status code `304` is not an authorization mechanism**.
 
-| Header ở response | Cache có thể lưu? | Có thể dùng lại mà không hỏi origin? | Mục đích thường gặp |
+| Response header | Can a cache store it? | Can it reuse without asking origin? | Typical use case |
 | --- | --- | --- | --- |
-| `Cache-Control: no-store` | **Không**, với HTTP cache tuân thủ chuẩn | Không, vì không được lưu phản hồi đó | Dữ liệu bí mật, riêng tư, có rủi ro sau logout |
-| `Cache-Control: no-cache` | **Có thể** | **Không**, phải xác thực lại thành công | Muốn giữ bản lưu nhưng luôn xác minh trước khi dùng |
-| `Cache-Control: private, no-cache` | Browser/private cache có thể; shared cache **không** | Phải xác thực lại | Cá nhân hóa ít nhạy cảm; chấp nhận lưu trên thiết bị |
-| `Cache-Control: private, max-age=60` | Private cache có thể | **Có**, trong khoảng còn tươi | Cá nhân hóa ít nhạy cảm, chấp nhận dữ liệu trễ tối đa khoảng 60 giây |
-| `Cache-Control: public, max-age=3600` | Private và shared cache có thể | **Có**, khi còn tươi | Nội dung công khai |
-| `Cache-Control: max-age=0, must-revalidate` | **Có thể** | Thường phải xác thực lại vì bản lưu hết độ tươi ngay | Chính sách dùng lại có điều kiện, **không cấm lưu** |
+| `Cache-Control: no-store` | **No**, for compliant HTTP caches | No, because that response is not stored | Confidential, private data, or data at risk after logout |
+| `Cache-Control: no-cache` | **Yes** | **No**, must revalidate successfully | Want to keep a copy but always verify before using |
+| `Cache-Control: private, no-cache` | Browser/private cache may; shared cache **no** | Must revalidate | Low-sensitivity personalization; device storage acceptable |
+| `Cache-Control: private, max-age=60` | Private cache may | **Yes**, while fresh | Low-sensitivity personalization, tolerating up to ~60s staleness |
+| `Cache-Control: public, max-age=3600` | Private and shared caches may | **Yes**, while fresh | Public content |
+| `Cache-Control: max-age=0, must-revalidate` | **Yes** | Usually must revalidate because the copy becomes stale immediately | Conditional reuse policy, **does not prohibit storing** |
 
-Các cột phản ánh hành vi của HTTP cache tuân thủ RFC 9111, còn những điều kiện tổng quát khác như status, phương thức, `Vary` và `Authorization` vẫn được áp dụng. Bản thân việc có thể lưu không có nghĩa mọi cache sẽ chọn lưu.
+The columns reflect compliant RFC 9111 HTTP cache behavior, while other general conditions such as status, method, `Vary`, and `Authorization` still apply. Being cacheable does not mean every cache will choose to store it.
 
-## 2. `no-store`: yêu cầu không lưu phản hồi
+## 2. `no-store`: Instructing Caches Not to Store the Response
 
-`no-store` trên **response** yêu cầu HTTP cache tuân thủ chuẩn **không lưu bất kỳ phần nào của response đó** để sử dụng lại. Chính sách áp dụng cho cả private lẫn shared cache:
+`no-store` on a **response** instructs compliant HTTP caches **not to store any part of that response** for reuse. The policy applies to both private and shared caches:
 
 ```http
 HTTP/1.1 200 OK
@@ -49,34 +49,34 @@ Cache-Control: no-store
 {"accountId":"a-17","balance":125000}
 ```
 
-Một lần tải tiếp theo không thể được phục vụ từ *bản response này* trong HTTP cache tuân thủ chuẩn. Đó là lựa chọn phù hợp cho:
+A subsequent load cannot be served from *this response copy* in a compliant HTTP cache. It is the right choice for:
 
-- Thông tin danh tính, tài khoản, thanh toán, hồ sơ cá nhân và kết quả tìm kiếm chứa dữ liệu riêng.
-- HTML màn hình sau khi đăng nhập, nhất là trên thiết bị dùng chung.
-- Response chứa token, thông tin xác thực tạm thời hoặc dữ liệu có thể thay đổi ngay khi quyền truy cập bị thu hồi.
-- Những endpoint mà lợi ích tiết kiệm băng thông không đáng đánh đổi với nguy cơ dữ liệu tồn tại trong browser cache.
+- Identity details, accounts, payments, personal profiles, and search results containing private data.
+- HTML screens after login, especially on shared devices.
+- Responses containing tokens, temporary credentials, or data that must reflect revoked access immediately.
+- Endpoints where bandwidth savings are not worth the risk of data persisting in the browser cache.
 
-**Giới hạn cần hiểu đúng:**
+**Limitations to understand clearly:**
 
-- `no-store` trên response **không xóa** những bản sao đã lưu trước khi chính sách được áp dụng. Muốn xử lý dữ liệu cũ cần xem xét cả cấu hình phân phối và thao tác vô hiệu hóa cache tại các tầng liên quan.
-- Nó **không đảm bảo xóa mọi dấu vết khỏi bộ nhớ hoặc thiết bị**: JavaScript state, service worker tự lưu, `localStorage`, bản tải về, ảnh chụp màn hình hoặc lịch sử điều hướng nằm ngoài phạm vi của HTTP response cache thông thường.
-- Hành vi Back/Forward, bộ nhớ trang và back/forward cache (bfcache) tùy trình duyệt, phiên bản và chính sách riêng. Cần kiểm thử và xóa state nhạy cảm khi logout; `no-store` không thay thế việc kết thúc session.
-- HTTP cache không phải đối thủ độc hại: cache bị lỗi, cấu hình sai hoặc chủ động bỏ qua chuẩn vẫn có thể làm lộ nội dung. Vì vậy, `no-store` phải đi cùng HTTPS, phân quyền và cấu hình CDN/gateway.
+- `no-store` on a response **does not delete** copies that were already stored before the policy took effect. Addressing old entries requires reviewing delivery configuration and cache invalidation across relevant layers.
+- It **does not guarantee removing all traces from memory or the device**: JavaScript state, self-caching service workers, `localStorage`, downloaded files, screenshots, or navigation history lie outside the scope of normal HTTP response caches.
+- Back/Forward behavior, page memory, and back/forward cache (bfcache) depend on browser, version, and specific policies. You must test and clear sensitive state on logout; `no-store` does not replace ending the session.
+- HTTP caches are not malicious adversaries: buggy, misconfigured, or non-compliant caches can still expose content. Therefore, `no-store` must go hand in hand with HTTPS, authorization, and CDN/gateway configuration.
 
-### Request `no-store` khác response `no-store`
+### Request `no-store` vs. Response `no-store`
 
-Client cũng có thể gửi:
+A client can also send:
 
 ```http
 GET /api/account HTTP/1.1
 Cache-Control: no-store
 ```
 
-Theo RFC 9111, request `no-store` yêu cầu cache **không lưu phần nào của request đó hoặc response tương ứng**. Đây là chỉ thị của request hiện tại; **nó không thay thế** việc server phát `Cache-Control: no-store` ở response để áp dụng chính sách nhất quán với mọi client.
+According to RFC 9111, a request `no-store` asks caches **not to store any part of that request or its corresponding response**. This is a directive for the current request; **it does not replace** the server emitting `Cache-Control: no-store` on the response to enforce a consistent policy across all clients.
 
-## 3. `no-cache`: được lưu, nhưng phải xác thực lại trước khi dùng
+## 3. `no-cache`: May Be Stored, Must Revalidate Before Use
 
-Tên `no-cache` dễ gây hiểu nhầm. Đối với **response**, chỉ thị này **không cấm lưu**; nó quy định rằng cache không được dùng bản đã lưu cho request tiếp theo **cho đến khi đã xác thực lại thành công với origin server**. Quy tắc vẫn áp dụng dù cache nghĩ phản hồi còn tươi.
+The name `no-cache` is easily misunderstood. For a **response**, this directive **does not prohibit storing**; it specifies that a cache must not use a stored copy for a subsequent request **until it has successfully revalidated with the origin server**. This rule applies even if the cache considers the response fresh.
 
 ```http
 HTTP/1.1 200 OK
@@ -87,34 +87,34 @@ ETag: "prefs-rev-12"
 {"theme":"dark","language":"vi"}
 ```
 
-Ở đây:
+Here:
 
-- `private` ngăn shared cache lưu response; browser/private cache vẫn có thể lưu.
-- `no-cache` yêu cầu private cache liên hệ lại origin trước khi dùng response.
-- `ETag` là validator để origin nhận biết bản lưu có còn hợp lệ; giá trị `"prefs-rev-12"` chỉ minh họa, trong hệ thống thật phải tương ứng đúng với nội dung và quyền truy cập của biểu diễn đó.
+- `private` prevents shared caches from storing the response; browser/private caches may still store it.
+- `no-cache` requires private caches to contact the origin before using the response.
+- `ETag` is the validator allowing the origin to check whether the stored copy is still valid; `"prefs-rev-12"` is illustrative, and in a real system must accurately correspond to that representation's content and access rights.
 
-**Không nên dùng `no-cache` cho phản hồi rất nhạy cảm** với lập luận rằng “đã phải hỏi server thì an toàn”. Body vẫn có thể được lưu trên thiết bị, và một cơ chế xác thực lại bị cài đặt sai có thể khiến nội dung cũ được tái sử dụng. Khi muốn ngăn HTTP cache giữ body, hãy chọn `no-store`.
+**Do not use `no-cache` for highly sensitive responses** on the assumption that "having to ask the server makes it safe." The body can still be stored on the device, and a misimplemented revalidation mechanism can allow old content to be reused. When you want to prevent HTTP caches from retaining the body, choose `no-store`.
 
-### `no-cache` trong request
+### `no-cache` in a Request
 
 ```http
 GET /api/preferences HTTP/1.1
 Cache-Control: no-cache
 ```
 
-Khi **client** gửi `no-cache`, client yêu cầu cache không dùng bản lưu để trả request này nếu chưa xác thực lại thành công. Đây là cách một client yêu cầu kiểm tra dữ liệu mới, nhưng **không tự cấm** cache giữ response. Hãy luôn phân biệt request directive và response directive khi đọc log.
+When the **client** sends `no-cache`, it asks caches not to satisfy this request from a stored copy without successful revalidation. This is how a client requests fresh validation, but **it does not itself forbid** a cache from storing the response. Always distinguish request directives from response directives when reading logs.
 
-## 4. Revalidation hoạt động qua `ETag` và `304` như thế nào?
+## 4. How Revalidation Works via `ETag` and `304`
 
-`no-cache` có thể tăng độ tin cậy của dữ liệu mà vẫn tránh tải lại toàn bộ body. Để làm được điều đó, origin cung cấp **validator**:
+`no-cache` can improve data reliability while avoiding re-downloading the entire body. To do so, the origin provides a **validator**:
 
-- `ETag`: định danh phiên bản biểu diễn, ví dụ `ETag: "pref-r3"`. Có strong ETag (`"..."`) và weak ETag (`W/"..."`); weak validator dùng để xác định tương đương về ngữ nghĩa, không dùng cho mọi mục đích đòi hỏi so khớp byte.
-- `Last-Modified`: thời gian biểu diễn được sửa gần nhất; client có thể dùng `If-Modified-Since`. Độ chính xác thời gian thường thấp hơn ETag.
-- `If-None-Match` / `If-Modified-Since`: header điều kiện ở request. Nếu cả hai xuất hiện, quy tắc HTTP ưu tiên xử lý `If-None-Match` theo ngữ nghĩa tương ứng.
+- `ETag`: identifier for a version of the representation, e.g. `ETag: "pref-r3"`. There are strong ETags (`"..."`) and weak ETags (`W/"..."`); weak validators indicate semantic equivalence and are not suitable for operations requiring byte-for-byte matching.
+- `Last-Modified`: timestamp when the representation was last modified; clients may send `If-Modified-Since`. Time precision is generally coarser than ETag.
+- `If-None-Match` / `If-Modified-Since`: conditional request headers. If both appear, HTTP rules prioritize `If-None-Match` according to the corresponding semantics.
 
-### 4.1. Luồng khi dữ liệu chưa đổi
+### 4.1. Flow When Data Has Not Changed
 
-Lượt đầu:
+First request:
 
 ```http
 GET /api/preferences HTTP/1.1
@@ -130,7 +130,7 @@ Content-Type: application/json
 {"theme":"dark"}
 ```
 
-Lượt sau (browser **đã lưu** body nhưng phải revalidate):
+Subsequent request (browser **already stored** the body but must revalidate):
 
 ```http
 GET /api/preferences HTTP/1.1
@@ -138,7 +138,7 @@ Cookie: JSESSIONID=<session-A>
 If-None-Match: "opaque-rev-12"
 ```
 
-Origin kiểm tra session/quyền xem tài nguyên, nhận thấy biểu diễn hiện tại khớp validator và trả:
+The origin checks the session/permission to view the resource, sees that the current representation matches the validator, and returns:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -146,9 +146,9 @@ Cache-Control: private, no-cache
 ETag: "opaque-rev-12"
 ```
 
-`304` **không chứa body**. Cache cập nhật metadata của bản lưu theo phản hồi `304` và dùng body đã lưu **chỉ khi** các điều kiện HTTP caching hợp lệ, bao gồm việc xác thực lại và lựa chọn đúng biến thể. Trình duyệt có thể hiển thị giao diện giống nhận `200` dù Network panel cho thấy `304`.
+`304` **contains no body**. The cache updates the metadata of the stored entry from the `304` response and uses the stored body **only when** HTTP caching conditions are met, including successful revalidation and matching the proper variant. The browser can render the UI identically to receiving `200`, even though the Network panel shows `304`.
 
-### 4.2. Luồng khi dữ liệu đã thay đổi
+### 4.2. Flow When Data Has Changed
 
 ```http
 GET /api/preferences HTTP/1.1
@@ -165,104 +165,104 @@ Content-Type: application/json
 {"theme":"light"}
 ```
 
-Origin trả representation mới với validator mới. Cache có thể thay bản cũ theo quy tắc lưu hiện hành; yêu cầu tiếp theo vẫn phải xác thực lại vì `no-cache`.
+The origin returns the new representation with a new validator. The cache can replace the old entry under current storage rules; the next request must still revalidate because of `no-cache`.
 
-### 4.3. Luồng khi quyền truy cập không còn
+### 4.3. Flow When Access Is No Longer Permitted
 
-Nếu Alice đã đăng xuất, session hết hạn hoặc quyền bị thu hồi, origin **phải xử lý xác thực/phân quyền theo request hiện tại**, trước khi quyết định trả `304`. Ví dụ đáp án đúng có thể là `401 Unauthorized` cho session không còn đăng nhập hoặc `403 Forbidden` cho người đã xác thực nhưng không còn quyền xem.
+If Alice has logged out, her session has expired, or her permissions were revoked, the origin **must evaluate authentication/authorization for the current request** before deciding to return `304`. For instance, the right response could be `401 Unauthorized` for an unauthenticated session or `403 Forbidden` for an authenticated user who no longer has view permission.
 
-**Sai lầm nghiêm trọng:** middleware chỉ so `If-None-Match` với ETag, trả `304` trước khi kiểm tra danh tính. Browser có thể dùng lại body cũ dù người hiện tại không còn quyền. Validator là dữ liệu phục vụ điều kiện HTTP, không phải vé truy cập.
+**Critical mistake:** middleware merely compares `If-None-Match` against an ETag and returns `304` before checking identity. The browser could reuse the old body even though the current user no longer has access. A validator is metadata for HTTP conditionals, not an access ticket.
 
 ```mermaid
 sequenceDiagram
     participant B as Browser cache
     participant S as Spring Security + API
     B->>S: GET /api/preferences (session A)
-    S->>S: Xác thực & phân quyền
+    S->>S: Authenticate & authorize
     S-->>B: 200 + private, no-cache + ETag r12 + body
-    Note over B: Giữ body trong private cache
+    Note over B: Keep body in private cache
     B->>S: GET + If-None-Match r12 (session A)
-    S->>S: Kiểm tra quyền, tính validator hiện tại
-    alt Nội dung không đổi, vẫn có quyền
+    S->>S: Check permissions, compute current validator
+    alt Content unchanged, still authorized
       S-->>B: 304 + ETag r12 + Cache-Control
-      Note over B: Dùng body đã lưu
-    else Nội dung đổi, vẫn có quyền
-      S-->>B: 200 + ETag r13 + body mới
-    else Hết phiên hoặc mất quyền
-      S-->>B: 401 hoặc 403
-      Note over B: Không được dùng body cũ
+      Note over B: Use stored body
+    else Content changed, still authorized
+      S-->>B: 200 + ETag r13 + new body
+    else Session expired or unauthorized
+      S-->>B: 401 or 403
+      Note over B: Must not use old body
     end
 ```
 
-### 4.4. Những điều kiện quan trọng khi tạo `304`
+### 4.4. Important Conditions When Generating `304`
 
-- `304 Not Modified` chỉ có ý nghĩa cho request điều kiện `GET`/`HEAD`; không tạo `304` cho cập nhật `PUT`/`POST`. Với các precondition cho thao tác thay đổi, có thể dùng `412 Precondition Failed` theo ngữ nghĩa HTTP tương ứng.
-- Theo RFC 9110, response `304` phải bao gồm các header thuộc nhóm `Cache-Control`, `Content-Location`, `Date`, `ETag`, `Expires`, `Vary` **nếu chúng đáng lẽ được gửi trong response `200` tương ứng**; không phát body.
-- ETag phải mô tả **biểu diễn được phép xem**. Nếu body được chọn theo người dùng/quyền, phiên bản dùng để xác thực phải gắn với chính biểu diễn đó. Tránh tạo validator chung rồi dùng cho các body khác nhau.
-- `Vary` giúp cache phân biệt những biến thể phản hồi tùy request header; không phải kiểm soát truy cập. `Vary: Cookie` hoặc `Vary: Authorization` **không thay** `private`/`no-store` và kiểm tra quyền.
-- Dùng validator dạng opaque, không nhúng email, token, số tài khoản hoặc dữ liệu nhạy cảm vào ETag. ETag bền vững theo người dùng cũng có thể tạo rủi ro theo dõi khi thiết kế thiếu cẩn trọng.
-- Nếu cache không có bản lưu hợp lệ hoặc server không có validator, client phải nhận dữ liệu theo luồng phù hợp (thường là `200` với body), không thể tự suy ra rằng `304` có nghĩa “response an toàn”.
+- `304 Not Modified` is meaningful only for conditional `GET`/`HEAD` requests; do not emit `304` for mutating `PUT`/`POST` updates. For preconditions on state-changing operations, `412 Precondition Failed` applies under the corresponding HTTP semantics.
+- Per RFC 9110, a `304` response must include headers such as `Cache-Control`, `Content-Location`, `Date`, `ETag`, `Expires`, and `Vary` **if they would have been sent in the corresponding `200` response**; do not send a body.
+- The ETag must describe **the authorized representation**. If the body varies by user/permission, the version used for validation must be tied to that exact representation. Avoid generating a shared validator for distinct bodies.
+- `Vary` helps caches distinguish response variants by request header; it is not access control. `Vary: Cookie` or `Vary: Authorization` **does not replace** `private`/`no-store` and authorization checks.
+- Use opaque validators, and do not embed emails, tokens, account numbers, or sensitive data in an ETag. Persistent per-user ETags can also introduce tracking risks if carelessly designed.
+- If the cache has no valid stored copy or the server has no validator, the client must receive the appropriate payload (usually `200` with body), and one cannot assume `304` means "a safe response."
 
-## 5. `must-revalidate`, `max-age=0` và `private` khác `no-cache` ở đâu?
+## 5. How `must-revalidate`, `max-age=0`, and `private` Differ from `no-cache`
 
-Đây là nhóm chỉ thị thường đi cùng `no-cache` nhưng có ý nghĩa khác nhau.
+These directives often appear alongside `no-cache`, yet they carry different meanings.
 
-| Chỉ thị | Tác dụng thực tế | Điều **không** được suy diễn |
+| Directive | Actual effect | What **must not** be inferred |
 | --- | --- | --- |
-| `must-revalidate` | **Sau khi bản lưu đã stale**, cache phải xác thực lại thành công trước khi dùng; khi không liên hệ được origin thì không được phát bản stale trái chỉ thị. | Không có nghĩa cache phải hỏi origin khi bản lưu còn fresh; không cấm lưu. |
-| `max-age=0` | Độ tươi bằng 0 giây; bản lưu nhanh chóng bị coi là stale và cần cơ sở hợp lệ để dùng lại. | Không có nghĩa không được lưu; không đồng nghĩa `no-store`. |
-| `private` | Ngăn **shared cache** lưu response; private cache vẫn có thể lưu. | Không đảm bảo browser sẽ xóa response khi logout. |
-| `public` | Cho phép cache dùng chung lưu trong các điều kiện HTTP thích hợp. | Không thích hợp cho dữ liệu gắn với từng người. |
-| `s-maxage=N` | Quy định freshness cho **shared cache**, với một số hiệu ứng bổ sung theo RFC. | Không sử dụng như cách kiểm soát quyền tài khoản. |
-| `no-cache` | Yêu cầu xác thực lại **trước mỗi lần tái sử dụng** bản lưu. | Không cấm lưu, kể cả khi đi cùng `max-age=0`. |
-| `no-store` | Yêu cầu HTTP cache **không lưu** response. | Không dọn sạch toàn bộ state/bản sao ngoài HTTP cache. |
+| `must-revalidate` | **Once the stored copy is stale**, the cache must revalidate successfully before using it; if the origin is unreachable, it must not serve stale content against the directive. | Does not mean the cache must ask the origin while still fresh; does not prohibit storing. |
+| `max-age=0` | Freshness lifetime is 0 seconds; the stored entry quickly becomes stale and needs a valid basis to be reused. | Does not mean do not store; not synonymous with `no-store`. |
+| `private` | Prevents **shared caches** from storing the response; private caches may still store it. | Does not guarantee the browser will purge the response on logout. |
+| `public` | Allows shared caches to store under appropriate HTTP conditions. | Inappropriate for user-specific data. |
+| `s-maxage=N` | Sets freshness lifetime for **shared caches**, with additional RFC-defined effects. | Not to be used as account access control. |
+| `no-cache` | Requires revalidation **before every reuse** of a stored copy. | Does not prohibit storing, even when paired with `max-age=0`. |
+| `no-store` | Instructs HTTP caches **not to store** the response. | Does not wipe all state/copies outside HTTP caches. |
 
-Hai ví dụ dễ nhầm:
+Two easily confused examples:
 
 ```http
 Cache-Control: private, max-age=300, must-revalidate
 ```
 
-Browser có thể dùng nội dung trong khoảng còn fresh (khoảng 5 phút, xét đầy đủ tuổi response); **chỉ khi stale** mới buộc xác thực lại. Nếu quyền truy cập bị thu hồi giữa khoảng này, policy đó có thể khiến giao diện còn hiển thị nội dung cũ. Chỉ dùng khi hành vi này đã được chấp nhận.
+The browser may reuse the content while fresh (about 5 minutes, accounting for full response age); **only once stale** is revalidation forced. If access is revoked during that window, this policy can leave the UI displaying stale content. Use only when that behavior is acceptable.
 
 ```http
 Cache-Control: private, no-cache, must-revalidate
 ```
 
-Cache riêng có thể lưu; vì `no-cache`, mỗi lần muốn dùng lại đều phải xác thực thành công. `must-revalidate` không biến chính sách này thành `no-store` và thường không làm thay đổi mục tiêu xác thực lại mà `no-cache` đã áp dụng.
+Private caches may store it; because of `no-cache`, every reuse attempt must revalidate successfully. `must-revalidate` does not turn this policy into `no-store` and generally does not change the revalidation requirement that `no-cache` already enforces.
 
-**Lưu ý bảo mật ít được biết:** Theo RFC 9111, `must-revalidate` là một trong các chỉ thị có thể cho phép **shared cache** lưu/tái sử dụng response của request chứa `Authorization` theo các điều kiện của chuẩn, tương tự một số trường hợp dùng `public` hay `s-maxage`. Vì vậy đừng nghĩ “có bearer token” hoặc “có `must-revalidate`” là tự động ngăn shared cache. Dữ liệu theo tài khoản cần có `private` hoặc `no-store` phù hợp, cộng với kiểm tra quy tắc CDN.
+**Lesser-known security note:** According to RFC 9111, `must-revalidate` is one of the directives that can allow a **shared cache** to store/reuse a response to a request containing `Authorization` under standard conditions, similar to certain uses of `public` or `s-maxage`. Therefore, do not assume "having a bearer token" or "having `must-revalidate`" automatically blocks shared caching. Account-bound data needs appropriate `private` or `no-store` directives, plus verification of CDN rules.
 
-## 6. Chọn chính sách trong hệ thống Spring Security
+## 6. Choosing Policies in a Spring Security System
 
-| Loại response | Chính sách ưu tiên | Cách xử lý khi quyền hoặc dữ liệu thay đổi |
+| Response type | Preferred policy | Behavior when permissions or data change |
 | --- | --- | --- |
-| `/api/me`, số dư, hóa đơn, thông tin định danh, trang nội bộ nhạy cảm | `no-store` | Luôn gọi server khi tải dữ liệu; không giữ body ở HTTP cache. |
-| Cài đặt giao diện theo người dùng, **ít nhạy cảm**, chấp nhận lưu cục bộ | `private, no-cache` | Mỗi lần dùng lại phải revalidate và **kiểm tra quyền trước `304`**. |
-| Tùy chọn cá nhân ít nhạy cảm, được phép chậm cập nhật | `private, max-age=60` *(ví dụ)* | Cho phép dùng bản fresh trong 60 giây; phải có quyết định sản phẩm rõ ràng. |
-| HTML đăng nhập/đăng xuất, phản hồi chứa token hoặc mã một lần | `no-store` | Tránh lưu nội dung và trạng thái nhạy cảm trên thiết bị. |
-| JS/CSS có tên hash nội dung, phát hành công khai | `public, max-age=31536000, immutable` | Đổi tên file khi nội dung đổi; không chứa dữ liệu gắn với người dùng. |
-| Dữ liệu danh mục công khai thay đổi định kỳ | `public, max-age=300` *(ví dụ)*, có thể kèm validator | Có thể dùng shared cache, revalidate theo chính sách freshness. |
+| `/api/me`, balances, invoices, identity details, sensitive internal pages | `no-store` | Always call the server when loading data; keep no body in HTTP caches. |
+| User UI settings, **low-sensitivity**, local storage acceptable | `private, no-cache` | Must revalidate on every reuse and **check permissions before `304`**. |
+| Low-sensitivity personal preferences tolerating delayed updates | `private, max-age=60` *(example)* | Allows fresh reuse for 60 seconds; requires an explicit product decision. |
+| Login/logout HTML, responses with tokens or one-time codes | `no-store` | Avoid keeping sensitive content and state on the device. |
+| Content-hashed public JS/CSS | `public, max-age=31536000, immutable` | Filename changes when content changes; contains no user-specific data. |
+| Public catalog data updated periodically | `public, max-age=300` *(example)*, optionally with validators | Can use shared caches and revalidate per freshness policy. |
 
-Không có một giá trị `Cache-Control` phù hợp cho mọi endpoint. Hãy bắt đầu từ câu hỏi: *response chứa thông tin gì, có thể lưu ở đâu, ai được xem và bao lâu có thể chấp nhận dữ liệu cũ?*
+There is no single `Cache-Control` value suitable for every endpoint. Start by asking: *what information does the response contain, where may it be stored, who is allowed to view it, and how long can stale data be tolerated?*
 
-### Cùng URL không đồng nghĩa cùng người dùng
+### Same URL Does Not Mean Same User
 
-Với `GET /api/me`, đường dẫn của Alice và Bob giống nhau nhưng representation không giống nhau. Nếu reverse proxy tự cấu hình cache theo URL mà không tuân thủ chính sách, Bob có nguy cơ nhận response của Alice **mà request không đi qua security filter của origin**. Không dựa vào `Cookie` hoặc `Vary` như tuyến phòng vệ duy nhất. Đối với response cá nhân hóa, cấu hình proxy/CDN phải bảo toàn hoặc thực thi chính sách tránh lưu dùng chung.
+For `GET /api/me`, Alice's and Bob's paths are identical, but their representations are not. If a reverse proxy is configured to cache by URL while ignoring policy, Bob risks receiving Alice's response **without the request ever reaching the origin's security filters**. Do not rely on `Cookie` or `Vary` as your sole line of defense. For personalized responses, proxy/CDN rules must preserve or enforce policies that prevent shared storage.
 
-### Revalidation không phải xác thực người dùng
+### Revalidation Is Not User Authentication
 
-Từ “xác thực lại” trong bài này nghĩa là **revalidation bản lưu theo HTTP**, không phải đăng nhập lại hay xác thực lại danh tính. Hai quá trình có thể cùng xảy ra trong một request:
+"Revalidation" in this lesson refers to **HTTP cache revalidation**, not logging in again or re-authenticating identity. Both processes can occur within a single request:
 
-1. Spring Security xác định người gọi và kiểm tra quyền.
-2. Ứng dụng xác định representation hiện tại mà người đó được phép xem.
-3. Nếu có validator hợp lệ và request đáp ứng điều kiện, ứng dụng trả `304`; nếu không, trả `200` với body hoặc trạng thái lỗi thích hợp.
+1. Spring Security identifies the caller and checks permissions.
+2. The application determines the current representation that user is allowed to view.
+3. If a valid validator exists and the request satisfies the condition, the application returns `304`; otherwise it returns `200` with a body or an appropriate error status.
 
-Đừng đảo thứ tự chỉ để tiết kiệm truy vấn phân quyền. `304` không mang body nhưng **cho phép cache tiếp tục dùng body cũ**, nên việc trả `304` sai có hậu quả thực tế.
+Never invert this order just to save an authorization query. `304` carries no body, yet **it authorizes the cache to keep using the old body**, so returning `304` improperly has real security consequences.
 
-## 7. Mặc định của Spring Security trên Servlet và Reactive
+## 7. Spring Security Defaults on Servlet and Reactive
 
-Khi các HTTP security headers mặc định được bật, Spring Security gửi các header chống HTTP caching:
+When default HTTP security headers are enabled, Spring Security sends anti-HTTP-caching headers:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -270,11 +270,11 @@ Pragma: no-cache
 Expires: 0
 ```
 
-Trong nhóm này, **`no-store` mới là chỉ thị cấm lưu**. `no-cache` đòi hỏi xác thực lại, `max-age=0` khiến response nhanh stale và `must-revalidate` ràng buộc việc tái sử dụng response đã stale. `Pragma: no-cache` và `Expires: 0` được giữ để hỗ trợ thành phần cũ.
+Within this group, **`no-store` is the directive that forbids storing**. `no-cache` requires revalidation, `max-age=0` makes the response immediately stale, and `must-revalidate` restricts reusing stale entries. `Pragma: no-cache` and `Expires: 0` are retained to support legacy components.
 
-Spring Security mặc định bảo vệ nội dung khi người dùng rời phiên; nhưng **nếu ứng dụng đã chủ động cung cấp header Cache-Control của riêng mình, Spring Security không ghi đè header đó**. Điều này giúp cache tài nguyên tĩnh, đồng thời có nghĩa là mọi `ResponseEntity`, interceptor, filter hoặc reverse proxy sửa header đều cần được xem xét.
+By default, Spring Security protects content when users leave a session; however, **if the application explicitly provides its own `Cache-Control` header, Spring Security does not overwrite it**. This enables caching static assets, while also meaning any `ResponseEntity`, interceptor, filter, or reverse proxy modifying headers must be reviewed.
 
-Không cần tắt toàn bộ security headers để cache một endpoint công khai. Nếu nhất thiết phải tắt **riêng cache header writer**, hai DSL tương ứng là:
+You do not need to disable all security headers to cache a public endpoint. If you strictly must disable **only the cache header writer**, the two corresponding DSLs are:
 
 ```java
 // Servlet - HttpSecurity
@@ -284,11 +284,11 @@ http.headers(headers -> headers.cacheControl(cache -> cache.disable()));
 http.headers(headers -> headers.cache(cache -> cache.disable()));
 ```
 
-Đây chỉ là cơ chế để biết khi đọc cấu hình; **không phải thiết lập khuyến nghị cho bài thực hành**. Khi tắt, ứng dụng phải chịu trách nhiệm cấp header phù hợp cho cả response thành công, redirect, lỗi và các luồng sinh response khác.
+This is only a mechanism to recognize when reading configurations; **it is not a recommended setup for the hands-on exercise**. When disabled, the application becomes responsible for issuing appropriate headers for successful responses, redirects, errors, and all other response-producing paths.
 
-## 8. Áp dụng trong Spring MVC (Servlet)
+## 8. Applying in Spring MVC (Servlet)
 
-Trong Servlet, để tránh lưu response tài khoản, sử dụng `ResponseEntity` với `CacheControl.noStore()`. Ví dụ controller tối giản:
+In Servlet, to avoid storing account responses, use `ResponseEntity` with `CacheControl.noStore()`. Minimal controller example:
 
 ```java
 import java.util.Map;
@@ -311,7 +311,7 @@ class AccountController {
 }
 ```
 
-Security filter chain phải bảo vệ URL trước khi controller dùng `Authentication`:
+The security filter chain must protect the URL before the controller accesses `Authentication`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -333,30 +333,30 @@ class AppSecurityConfig {
 }
 ```
 
-Đoạn này giữ mặc định security headers. Cấu hình session, CSRF, method security hoặc cơ chế bearer token thực tế tùy ứng dụng và được thiết kế riêng.
+This snippet keeps default security headers. Actual session, CSRF, method security, or bearer token configuration depends on the application and is designed separately.
 
-Nếu một endpoint ít nhạy cảm **được phép** lưu ở private cache nhưng phải kiểm tra lại, Spring MVC có thể dùng:
+If a low-sensitivity endpoint **is permitted** to be stored in a private cache but must be rechecked, Spring MVC can use:
 
 ```java
-// Bên trong handler đã xác thực và phân quyền:
+// Inside a handler that has already authenticated and authorized:
 return ResponseEntity.ok()
     .cacheControl(CacheControl.noCache().cachePrivate())
     .eTag(opaqueRevisionForThisAuthorizedRepresentation)
     .body(preferences);
 ```
 
-`preferences` là dữ liệu thuộc người gọi đã được phép xem; `opaqueRevisionForThisAuthorizedRepresentation` là revision ổn định, không chứa dữ liệu bí mật và thay đổi khi biểu diễn thay đổi. Ví dụ này là **trích đoạn handler**, cần service/DTO của ứng dụng. Với `ResponseEntity` có ETag, Spring MVC có thể xử lý conditional GET và trả `304` khi validator khớp, sau khi controller/security xác định đúng biểu diễn. Không để bộ lọc ETag hoặc cache trung gian bỏ qua bước kiểm tra quyền.
+`preferences` is data belonging to the authorized caller; `opaqueRevisionForThisAuthorizedRepresentation` is a stable revision containing no secrets that changes whenever the representation changes. This example is a **handler excerpt**, requiring your application's service/DTO. For a `ResponseEntity` with an ETag, Spring MVC can handle conditional GETs and return `304` when the validator matches, after the controller/security resolves the authorized representation. Do not let an ETag filter or intermediary cache bypass authorization checks.
 
-### Ví dụ ngắn về hiệu năng và bảo mật
+### Short Performance vs. Security Example
 
-- Controller `/api/account` đặt `no-store` để không giữ dữ liệu tài khoản.
-- Controller `/api/preferences` đặt `private, no-cache` chỉ nếu dữ liệu đủ ít nhạy cảm và thiết bị được phép giữ bản lưu.
-- `/assets/app.<hash>.js` có thể được cấu hình cache lâu vì tên file thay khi nội dung đổi.
-- Nội dung trang đăng nhập và trang sau đăng nhập không được dùng chung chính sách với asset tĩnh.
+- The `/api/account` controller sets `no-store` so account data is never retained.
+- The `/api/preferences` controller sets `private, no-cache` only if data sensitivity is low enough and device storage is permitted.
+- `/assets/app.<hash>.js` can be configured with long-lived caching because its filename changes whenever content changes.
+- Login pages and post-login pages must never share the same policy as static assets.
 
-## 9. Áp dụng trong Spring WebFlux (Reactive)
+## 9. Applying in Spring WebFlux (Reactive)
 
-Trong WebFlux, response vẫn tuân thủ cùng tiêu chuẩn HTTP. Sự khác biệt nằm ở cách xử lý bất đồng bộ và cấu hình bảo mật. Ví dụ bảo vệ endpoint và đặt `no-store`:
+In WebFlux, responses still follow the same HTTP standards. The difference lies in asynchronous handling and security configuration. Example protecting an endpoint and setting `no-store`:
 
 ```java
 import java.security.Principal;
@@ -399,21 +399,21 @@ class ReactiveAccountController {
 }
 ```
 
-Đây là cấu hình **thay thế** ví dụ Servlet, không chạy cùng một endpoint ở cả hai stack trong một ứng dụng. Với response của WebFlux, có thể dùng `ResponseEntity` như trên hoặc đặt header trên `ServerHttpResponse` trước khi response được commit.
+This configuration is an **alternative** to the Servlet example; do not run the same endpoint on both stacks within one application. For WebFlux responses, you can use `ResponseEntity` as shown above or set headers on `ServerHttpResponse` before the response is committed.
 
-Nếu chọn `private, no-cache` cho dữ liệu ít nhạy cảm, cú pháp vẫn là:
+If choosing `private, no-cache` for low-sensitivity data, the syntax remains:
 
 ```java
 CacheControl.noCache().cachePrivate()
 ```
 
-Cách dùng validator và `304` không đổi về mặt HTTP; dù dùng `Mono`/`Flux`, ứng dụng vẫn phải phân quyền trước khi quyết định sử dụng bản biểu diễn đã cache.
+How validators and `304` work does not change at the HTTP level; even with `Mono`/`Flux`, the application must still authorize before deciding to rely on a cached representation.
 
-## 10. Kiểm thử chính sách, validator và phân quyền
+## 10. Testing Policies, Validators, and Authorization
 
-### 10.1. Kiểm tra từ HTTP client
+### 10.1. Testing from an HTTP Client
 
-Ví dụ request đến endpoint nhạy cảm với phiên thử nghiệm:
+Example request to a sensitive endpoint with a test session:
 
 ```bash
 curl -i \
@@ -421,44 +421,44 @@ curl -i \
   'https://app.example.com/api/account'
 ```
 
-Kỳ vọng: response phù hợp có header chứa `no-store`, không được bất ngờ bị CDN đổi sang `public, max-age=...`. Dùng session/token của **môi trường thử nghiệm**, không chia sẻ credential thật.
+Expectation: the appropriate response has a header containing `no-store`, and must not be unexpectedly rewritten by a CDN to `public, max-age=...`. Use **test environment** sessions/tokens, and never share real credentials.
 
-Với endpoint dùng `private, no-cache`, chạy hai lượt:
+For an endpoint using `private, no-cache`, run two rounds:
 
 ```bash
-# Lượt đầu: xem ETag, Cache-Control và body.
+# First round: inspect ETag, Cache-Control, and body.
 curl -i \
   -H 'Cookie: JSESSIONID=<session-test>' \
   'https://app.example.com/api/preferences'
 
-# Lượt sau: thử revalidate với ETag nhận ở lượt đầu.
+# Second round: test revalidation with the ETag received in the first round.
 curl -i \
   -H 'Cookie: JSESSIONID=<session-test>' \
   -H 'If-None-Match: "opaque-rev-12"' \
   'https://app.example.com/api/preferences'
 ```
 
-Nếu phiên bản không đổi và vẫn có quyền, `304` là hợp lệ; nếu thay đổi, có thể nhận `200` với body mới. Sau logout hoặc thu hồi quyền, request không được trả `304` chỉ vì ETag khớp; phải thực thi chính sách xác thực/phân quyền hiện tại.
+If the version has not changed and access remains valid, `304` is valid; if changed, you should get `200` with the new body. After logout or permission revocation, the request must not return `304` merely because the ETag matches; current authentication/authorization policies must be enforced.
 
-**Lưu ý:** lệnh `curl` tự nó không mô phỏng browser cache. Việc thêm `If-None-Match` chỉ kiểm tra phản hồi có điều kiện từ server. Cần trình duyệt hoặc một cache HTTP thực sự để quan sát đầy đủ khả năng lưu và tái sử dụng.
+**Note:** `curl` itself does not simulate a browser cache. Adding `If-None-Match` only checks conditional responses from the server. A real browser or HTTP cache is required to observe full storage and reuse behavior.
 
-### 10.2. Các trường hợp nên tự động hóa
+### 10.2. Scenarios Worth Automating
 
-| Kịch bản | Gửi request | Kết quả cần xác nhận |
+| Scenario | Request sent | Result to verify |
 | --- | --- | --- |
-| Tài khoản nhạy cảm | Alice gọi `GET /api/account` | Response chứa `no-store`; body thuộc Alice. |
-| Quy tắc cá nhân hóa | Alice gọi `GET /api/preferences` | Có `private, no-cache` nếu endpoint cho phép lưu riêng. |
-| Dữ liệu không đổi | Alice gửi `If-None-Match` với ETag đang đúng | `304` không có body; header cache/validator tương ứng. |
-| Dữ liệu đã sửa | Alice gửi ETag cũ | `200` với body/version mới. |
-| Logout/hết phiên | Gửi ETag cũ nhưng không còn xác thực | Không có `304` hợp lệ; có status xác thực phù hợp (ví dụ `401` hoặc redirect đến login). |
-| Đổi tài khoản | Bob gọi cùng URL, cố gửi ETag của Alice | Tuyệt đối không dùng body Alice; xác định biểu diễn Bob và status thích hợp. |
-| CDN/proxy | Thực hiện lại các lượt qua domain thật | Không có cache hit dùng chung cho response cá nhân hóa nhạy cảm. |
-| Mất kết nối origin | Cache có bản lưu `must-revalidate` đã stale | Không phát bản stale trái chỉ thị. |
+| Sensitive account | Alice calls `GET /api/account` | Response contains `no-store`; body belongs to Alice. |
+| Personalization rule | Alice calls `GET /api/preferences` | Has `private, no-cache` if endpoint permits private storage. |
+| Unchanged data | Alice sends `If-None-Match` with current ETag | `304` with no body; matching cache/validator headers. |
+| Modified data | Alice sends old ETag | `200` with new body/version. |
+| Logout/expired session | Sends old ETag while no longer authenticated | No valid `304`; appropriate auth status (e.g. `401` or redirect to login). |
+| Account switch | Bob calls same URL, tries sending Alice's ETag | Must never serve Alice's body; resolves Bob's representation and appropriate status. |
+| CDN/proxy | Repeat flows through real domain | No shared cache hit for sensitive personalized responses. |
+| Origin unreachable | Cache holds stale `must-revalidate` entry | Does not serve stale entry against the directive. |
 
-Trong MockMvc, có thể kiểm tra chính sách của controller Servlet:
+In MockMvc, you can verify the Servlet controller's policy:
 
 ```java
-// MockMvc đã được thiết lập cùng Spring Security test filters.
+// MockMvc configured with Spring Security test filters.
 mvc.perform(get("/api/account").with(user("alice")))
    .andExpect(status().isOk())
    .andExpect(header().string(
@@ -466,9 +466,9 @@ mvc.perform(get("/api/account").with(user("alice")))
    .andExpect(jsonPath("$.user").value("alice"));
 ```
 
-Các hàm `get`, `user`, `status`, `header`, `jsonPath` và `containsString` là static imports từ `spring-test`, `spring-security-test` và Hamcrest; đây là **trích đoạn kiểm thử**, cần setup `MockMvc`, security filter và test dependencies phù hợp.
+`get`, `user`, `status`, `header`, `jsonPath`, and `containsString` are static imports from `spring-test`, `spring-security-test`, and Hamcrest; this is a **test snippet**, requiring proper `MockMvc` setup, security filters, and test dependencies.
 
-Với WebFlux, có thể kiểm tra tương tự bằng `WebTestClient` đã được gắn Spring Security test support:
+With WebFlux, you can test similarly using `WebTestClient` wired with Spring Security test support:
 
 ```java
 client.mutateWith(mockUser("alice"))
@@ -480,49 +480,49 @@ client.mutateWith(mockUser("alice"))
     .expectBody().jsonPath("$.user").isEqualTo("alice");
 ```
 
-Chỉ kết luận được rằng HTTP headers/body ở **lớp ứng dụng** đúng. Kiểm thử qua reverse proxy/CDN và trình duyệt là cần thiết để xác nhận toàn bộ đường đi.
+This only confirms that HTTP headers/bodies at the **application layer** are correct. Testing through the reverse proxy/CDN and browser is necessary to verify the entire path.
 
-### 10.3. Kiểm thử riêng trình duyệt
+### 10.3. Browser-Specific Testing
 
-Dùng Developer Tools > Network để xem request/response headers, status, các lượt `200`/`304` và trạng thái cache; tránh bật tùy chọn **Disable cache** khi muốn nghiên cứu cách browser cache hoạt động bình thường. Thử đăng xuất, nhấn Back/Forward, tải lại, chuyển tài khoản, thay đổi quyền và dùng tab khác. Nếu ứng dụng là SPA/PWA, phải kiểm tra thêm dữ liệu trong in-memory state, service worker và `CacheStorage`.
+Use Developer Tools > Network to inspect request/response headers, statuses, `200`/`304` exchanges, and cache status; avoid enabling **Disable cache** when studying how the browser cache normally behaves. Test logging out, clicking Back/Forward, reloading, switching accounts, changing permissions, and using another tab. If the app is an SPA/PWA, also check data in in-memory state, service workers, and `CacheStorage`.
 
-## 11. Chẩn đoán các hiện tượng dễ hiểu sai
+## 11. Diagnosing Commonly Misunderstood Behaviors
 
-| Hiện tượng | Phân tích | Cách khắc phục |
+| Symptom | Analysis | Remediation |
 | --- | --- | --- |
-| Header có `no-cache` nhưng DevTools vẫn thấy bản lưu | Đúng ngữ nghĩa: cho phép lưu, yêu cầu revalidate. | Chuyển sang `no-store` nếu mục tiêu là không lưu dữ liệu. |
-| Có `304` và browser vẫn hiển thị body | `304` yêu cầu dùng body hợp lệ đã lưu. | Kiểm tra validator, phân quyền và chính sách lưu theo người dùng. |
-| Sau logout vẫn thấy trang cũ khi Back | Có thể do SPA state, bfcache, service worker hoặc bản lưu cũ. | Xử lý session + state client, đặt `no-store` phù hợp và kiểm thử trình duyệt. |
-| Origin trả `private, no-cache` nhưng CDN vẫn lưu | Quy tắc edge ghi đè, bỏ qua hoặc không áp dụng header. | Kiểm tra cấu hình bypass, cache key, header ở cả origin và edge. |
-| Gửi `must-revalidate` vẫn bị cache khi response còn fresh | Đúng ngữ nghĩa: chỉ bắt buộc revalidate khi stale. | Dùng `no-cache` hoặc `no-store` tùy mục tiêu. |
-| Gửi `max-age=0` nhưng cache vẫn giữ response | `max-age=0` làm stale, không cấm lưu. | Chọn `no-store` để ngăn lưu. |
-| ETag không đổi nhưng user đã mất quyền và nhận `304` | Revalidation sai thứ tự hoặc không kiểm tra danh tính. | Chuyển kiểm tra quyền trước điều kiện, sửa cách tạo ETag theo representation. |
-| Khi bật Security, CSS/JS tải lại quá nhiều | Header chống cache mặc định cũng tác động tới tài nguyên tĩnh. | Chỉ định cache có kiểm soát cho asset công khai có hash tên file. |
+| Header has `no-cache`, yet DevTools shows a cached copy | Matches semantics: allows storing, requires revalidation. | Switch to `no-store` if the goal is not to store data. |
+| Got `304` and browser still renders body | `304` instructs using the valid stored body. | Check validators, authorization, and per-user storage policy. |
+| After logout, Back still shows old page | Could be SPA state, bfcache, service worker, or an older stored copy. | Handle session + client state, set appropriate `no-store`, and test in browsers. |
+| Origin returns `private, no-cache`, yet CDN still caches | Edge rules override, ignore, or fail to honor headers. | Check bypass configuration, cache keys, and headers at both origin and edge. |
+| Sent `must-revalidate`, yet still cached while fresh | Matches semantics: forces revalidation only when stale. | Use `no-cache` or `no-store` depending on goal. |
+| Sent `max-age=0`, yet cache still retains response | `max-age=0` marks stale, does not forbid storage. | Choose `no-store` to prevent storage. |
+| ETag unchanged, yet user lost access and received `304` | Revalidation ordered wrongly or skipped identity check. | Move authorization before conditionals and scope ETag generation per representation. |
+| Enabling Security makes CSS/JS reload too often | Default anti-cache headers also affect static resources. | Configure controlled caching for public content-hashed assets. |
 
-Khi điều tra, thu thập request path, status, danh tính **thử nghiệm**, `Cache-Control`, `ETag`, `Last-Modified`, `Vary`, `Age` và các header cache của proxy ở **origin lẫn edge**. Không đưa cookie, bearer token hoặc dữ liệu khách hàng thật vào báo cáo.
+When investigating, collect request path, status, **test** identity, `Cache-Control`, `ETag`, `Last-Modified`, `Vary`, `Age`, and proxy cache headers at **both origin and edge**. Never include real cookies, bearer tokens, or customer data in reports.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-Ứng dụng có ba endpoint:
+An application has three endpoints:
 
-- `GET /api/billing/summary`: trả thông tin thanh toán theo tài khoản.
-- `GET /api/preferences`: trả theme và ngôn ngữ của người dùng, chấp nhận lưu trong private cache.
-- `GET /assets/main.84adf.js`: file JS công khai có hash nội dung.
+- `GET /api/billing/summary`: returns billing details per account.
+- `GET /api/preferences`: returns the user's theme and language, acceptable to store in a private cache.
+- `GET /assets/main.84adf.js`: public JS file with a content hash.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đặt `Cache-Control` cho ba endpoint, giải thích lựa chọn.
-2. Mô tả hai lượt request đến `/api/preferences` khi dữ liệu chưa đổi, bao gồm `ETag`, `If-None-Match`, `200` và `304`.
-3. Giải thích điều gì phải xảy ra nếu session của Alice bị hủy nhưng client vẫn gửi `If-None-Match` cũ.
-4. Nêu cách kiểm thử khi CDN vô tình lưu mọi đường dẫn `GET` theo URL.
+1. Assign `Cache-Control` for all three endpoints and explain your choices.
+2. Describe two request rounds to `/api/preferences` when data has not changed, including `ETag`, `If-None-Match`, `200`, and `304`.
+3. Explain what must happen if Alice's session is invalidated while the client still sends the old `If-None-Match`.
+4. Describe how to test when a CDN accidentally caches all `GET` paths by URL.
 
-**Gợi ý đáp án:** `billing/summary` dùng `no-store`; `preferences` có thể dùng `private, no-cache` với validator gắn đúng biểu diễn đã được cấp quyền; asset có hash dùng `public, max-age` dài và đổi tên khi cập nhật. Lượt đầu nhận `200` + body + ETag; lượt sau được trả `304` nếu dữ liệu không đổi **và** quyền vẫn hợp lệ. Khi session mất hiệu lực, server trả trạng thái xác thực thích hợp, không `304` dựa đơn thuần trên ETag. Tại CDN, không lưu phát lại response nhạy cảm giữa các tài khoản; kiểm thử cùng URL với hai người dùng và đối chiếu body/header ở origin lẫn edge.
+**Solution hints:** `billing/summary` uses `no-store`; `preferences` can use `private, no-cache` with a validator bound to the authorized representation; hashed assets use `public` with a long `max-age` and rename on updates. Round 1 receives `200` + body + ETag; round 2 may return `304` if data is unchanged **and** permissions remain valid. When the session is invalidated, the server returns an appropriate authentication status rather than `304` based solely on ETag. At the CDN, never cache and replay sensitive responses across accounts; test the same URL with two users and compare bodies/headers at both origin and edge.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): định nghĩa `no-store`, `no-cache`, `private`, `must-revalidate`, việc xác thực lại và shared cache.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request điều kiện, `304 Not Modified` và validator.
-- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): cache headers mặc định của Spring Security.
-- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cách tùy chỉnh cache trên Servlet.
-- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): cách tùy chỉnh cache trên WebFlux.
-- [Spring Framework — HTTP Caching, Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html): `CacheControl`, `ResponseEntity` và xử lý ETag/`304`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): definitions of `no-store`, `no-cache`, `private`, `must-revalidate`, revalidation, and shared caches.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): conditional requests, `304 Not Modified`, and validators.
+- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): Spring Security's default cache headers.
+- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): how to customize caching in Servlet.
+- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): how to customize caching in WebFlux.
+- [Spring Framework — HTTP Caching, Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html): `CacheControl`, `ResponseEntity`, and ETag/`304` handling.

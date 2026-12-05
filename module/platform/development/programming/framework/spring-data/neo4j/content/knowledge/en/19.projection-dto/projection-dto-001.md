@@ -1,41 +1,41 @@
-# Tách dữ liệu trả về khỏi entity dùng cho ghi
+# Separating Return Data from Write Entities
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao entity dùng để lưu đồ thị không nhất thiết là kiểu dữ liệu phù hợp cho API đọc.
-- Tạo interface projection để chỉ đọc các property và relationship cần thiết.
-- Dùng DTO hoặc Java record để trả về dữ liệu đã chọn lọc, biến đổi hoặc tổng hợp.
-- Phân biệt closed projection, open projection và dynamic projection.
-- Ánh xạ DTO từ derived query và custom Cypher query.
-- Tổ chức luồng đọc và luồng ghi riêng biệt, đồng thời hiểu cách SDN hỗ trợ lưu theo projection khi thật sự cần.
+- Explain why an entity used to persist a graph is not necessarily the right data type for read APIs.
+- Create interface projections to read only the required properties and relationships.
+- Use DTOs or Java records to return selected, transformed, or aggregated data.
+- Distinguish between closed projections, open projections, and dynamic projections.
+- Map DTOs from derived queries and custom Cypher queries.
+- Keep read and write flows separate, while understanding how SDN supports saving via projections when genuinely needed.
 
-## 1. Vì sao nên tách mô hình đọc và mô hình ghi?
+## 1. Why separate the read model from the write model?
 
-Một domain entity trong Spring Data Neo4j (SDN) mô tả node cùng các relationship mà ứng dụng quản lý. Entity thường chứa định danh, property và các liên kết cần cho nghiệp vụ ghi dữ liệu.
+A domain entity in Spring Data Neo4j (SDN) describes a node along with the relationships managed by the application. The entity typically contains identifiers, properties, and associations required for write business operations.
 
-Trong khi đó, một màn hình hoặc API đọc thường chỉ cần một phần thông tin. Ví dụ, trang danh sách người dùng có thể chỉ hiển thị tên, email và tên thành phố. Nó không cần toàn bộ quan hệ công việc, nhóm, người theo dõi và các nhánh đồ thị khác của Person.
+Meanwhile, a read screen or API often needs only a subset of information. For example, a user list page may only display the name, email, and city name. It does not need all work relationships, groups, followers, and other graph branches of `Person`.
 
-Nếu mọi truy vấn đều trả về entity đầy đủ, ứng dụng có thể đọc nhiều dữ liệu không cần thiết, truyền nhiều dữ liệu qua mạng và làm cho API phụ thuộc chặt vào cấu trúc persistence.
+If every query returns the full entity, the application may read a lot of unnecessary data, transfer large payloads over the network, and tightly couple the API to the persistence structure.
 
-Có thể tách thành ba vai trò:
+You can separate responsibilities into three roles:
 
-| Kiểu | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Domain entity | Mô hình hóa dữ liệu được quản lý và dùng trong nghiệp vụ ghi | Person |
-| Projection | Mô tả một góc nhìn đọc giới hạn trên entity | PersonCard |
-| DTO (Data Transfer Object) | Mang dữ liệu trả về theo cấu trúc riêng của use case/API | PersonCardDto |
+| Domain entity | Models managed data used in write operations | Person |
+| Projection | Describes a restricted read view over an entity | PersonCard |
+| DTO (Data Transfer Object) | Carries return data shaped for a specific use case/API | PersonCardDto |
 
-Projection và DTO không thay thế entity. Chúng giúp ứng dụng chọn đúng dữ liệu cần trả về cho từng thao tác.
+Projections and DTOs do not replace entities. They help the application select the exact data to return for each operation.
 
-Kiểu projection cần là một kiểu riêng nằm ngoài hệ phân cấp của entity được chiếu. Nếu trả về chính entity, một lớp cha của entity hoặc interface mà entity đã triển khai, Spring Data có thể trả về entity đã materialize đầy đủ thay vì một projection giới hạn.
+A projection type must be a separate type outside the hierarchy of the projected entity. If you return the entity itself, a superclass of the entity, or an interface implemented by the entity, Spring Data may return the fully materialized entity instead of a restricted projection.
 
-## 2. Interface projection: chỉ công bố những thuộc tính cần đọc
+## 2. Interface projections: exposing only the properties to read
 
-Interface projection là interface khai báo các accessor cho property cần truy xuất. SDN tạo proxy projection dựa trên domain object và chỉ chuyển những property hoặc relationship cần cho projection.
+An interface projection is an interface that declares accessors for the properties to retrieve. SDN creates a projection proxy backed by the domain object and transfers only the properties or relationships needed for the projection.
 
-Giả sử domain entity:
+Suppose we have the domain entity:
 
 ~~~java
 @Node("Person")
@@ -57,11 +57,11 @@ public class Person {
     @Relationship(type = "FOLLOWS")
     private Set<Person> follows = new LinkedHashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Màn hình danh sách chỉ cần tên và email. Ta tạo projection:
+The list screen only needs the name and email. We create a projection:
 
 ~~~java
 public interface PersonListItem {
@@ -74,7 +74,7 @@ public interface PersonListItem {
 }
 ~~~
 
-Repository có thể trả về projection thay cho entity:
+The repository can return the projection instead of the entity:
 
 ~~~java
 public interface PersonRepository
@@ -84,13 +84,13 @@ public interface PersonRepository
 }
 ~~~
 
-Khi gọi findByLastName, kiểu trả về PersonListItem yêu cầu SDN cung cấp các thuộc tính được khai báo trong interface. Các relationship colleagues và follows không thuộc projection này nên không cần được lấy chỉ để phục vụ màn hình danh sách.
+When calling `findByLastName`, the return type `PersonListItem` tells SDN to provide the properties declared in the interface. The `colleagues` and `follows` relationships do not belong to this projection, so they do not need to be fetched just to serve the list screen.
 
-Tên accessor phải khớp với property của domain type. getFirstName() tương ứng property firstName; getEmail() tương ứng property email. Projection là một góc nhìn của entity gốc, vì vậy nó không tự định nghĩa một schema node mới trong Neo4j.
+Accessor names must match the properties of the domain type. `getFirstName()` corresponds to the `firstName` property; `getEmail()` corresponds to the `email` property. A projection is a view of the original entity, so it does not define a new node schema in Neo4j on its own.
 
-### Projection lồng nhau cho relationship
+### Nested projections for relationships
 
-Nếu màn hình cần thêm tên thành phố, có thể khai báo projection lồng nhau:
+If the screen also needs the city name, you can declare a nested projection:
 
 ~~~java
 public interface PersonDetailView {
@@ -115,17 +115,17 @@ Repository:
 Optional<PersonDetailView> findByPersonId(String personId);
 ~~~
 
-SDN sẽ đọc property của Person và phần name được khai báo trong projection của City. Các property khác của City và những relationship không xuất hiện trong projection không cần được tải cho góc nhìn này.
+SDN will read the properties of `Person` and the `name` declared in the `City` projection. Other properties of `City` and relationships that do not appear in the projection do not need to be loaded for this view.
 
-Projection lồng nhau phù hợp với graph có cấu trúc rõ. Mỗi cấp lồng nhau tương ứng một cấp dữ liệu cần đọc. Nếu khai báo quá nhiều cấp, truy vấn vẫn có thể mở rộng thành một graph lớn; hãy thiết kế projection theo đúng màn hình hoặc use case.
+Nested projections work well with clearly structured graphs. Each nesting level corresponds to one level of data to read. If you declare too many levels, the query can still expand into a large graph; design projections to match the exact screen or use case.
 
-## 3. Closed và open interface projection
+## 3. Closed and open interface projections
 
 ### Closed projection
 
-Một interface projection là closed projection khi các accessor của nó chỉ trỏ đến property có sẵn trên aggregate root hoặc các kiểu được chiếu. Vì SDN biết trước những property cần thiết, framework có thể tối ưu truy vấn và chỉ chuyển phần dữ liệu phục vụ projection.
+An interface projection is a closed projection when its accessors point only to properties available on the aggregate root or projected types. Because SDN knows the required properties ahead of time, the framework can optimize the query and transfer only the data needed for the projection.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface PersonNameView {
@@ -136,11 +136,11 @@ public interface PersonNameView {
 }
 ~~~
 
-Projection này chỉ yêu cầu hai property. Đây là lựa chọn nên ưu tiên khi cần một góc nhìn dữ liệu đơn giản và có thể xác định trước.
+This projection requires only two properties. This is the preferred choice when you need a simple and predictable data view.
 
 ### Open projection
 
-Open projection dùng annotation Value và SpEL để tính giá trị từ target object:
+An open projection uses the `Value` annotation and SpEL to compute values from the target object:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -152,9 +152,9 @@ public interface PersonGreetingView {
 }
 ~~~
 
-Biểu thức có thể truy cập các property của target. Vì framework không thể biết trước biểu thức sẽ cần những property nào, khả năng tối ưu truy vấn theo projection bị hạn chế.
+The expression can access properties of `target`. Because the framework cannot know in advance which properties the expression will need, query optimization for the projection is limited.
 
-Nếu phép tính chỉ cần các accessor đã khai báo, có thể dùng default method để giữ projection ở dạng closed:
+If the computation only needs accessors already declared, you can use a `default` method to keep the projection closed:
 
 ~~~java
 public interface PersonNameView {
@@ -169,13 +169,13 @@ public interface PersonNameView {
 }
 ~~~
 
-Với phép biến đổi phức tạp, hãy chuyển logic sang service hoặc Spring bean chuyên trách thay vì nhồi nhiều biểu thức vào SpEL.
+For complex transformations, move the logic into a service or dedicated Spring bean instead of stuffing complex expressions into SpEL.
 
-## 4. DTO projection: trả về cấu trúc dữ liệu riêng
+## 4. DTO projections: returning a custom data structure
 
-DTO là lớp hoặc record chỉ chứa dữ liệu mà use case cần truyền ra ngoài. Không giống interface projection, DTO được khởi tạo thành đối tượng thực, không phải proxy dựa trên entity.
+A DTO is a class or record that contains only the data a use case needs to pass outward. Unlike an interface projection, a DTO is instantiated as a real object, not an entity-backed proxy.
 
-Ví dụ màn hình chỉ cần tên đầy đủ và email:
+For example, a screen only needs the full name and email:
 
 ~~~java
 public record PersonContactDto(
@@ -186,7 +186,7 @@ public record PersonContactDto(
 }
 ~~~
 
-Repository có thể dùng DTO làm kiểu trả về:
+The repository can use the DTO as its return type:
 
 ~~~java
 public interface PersonRepository
@@ -196,11 +196,11 @@ public interface PersonRepository
 }
 ~~~
 
-Với DTO dựa trên constructor, SDN dùng tên tham số constructor để xác định property cần lấy. Java record rất phù hợp vì constructor canonical và tên component được khai báo rõ ràng.
+For constructor-based DTOs, SDN uses constructor parameter names to determine which properties to fetch. Java records fit very well because the canonical constructor and component names are clearly declared.
 
-Nếu dùng một class DTO thông thường, hãy cung cấp constructor phù hợp. Khi có nhiều constructor, dùng annotation PersistenceCreator trên constructor mà Spring Data cần sử dụng để xác định các input property.
+If you use a regular DTO class, provide an appropriate constructor. When there are multiple constructors, use the `PersistenceCreator` annotation on the constructor that Spring Data should use to determine the input properties.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -231,33 +231,33 @@ public class PersonContactDto {
 }
 ~~~
 
-Trong ví dụ, constructor được đánh dấu là constructor Spring Data dùng để xác định hai property cần chiếu. Với Java record chỉ có canonical constructor, thường không cần thêm annotation này.
+In the example, the annotated constructor is the one Spring Data uses to determine the two properties to project. With a Java record that only has a canonical constructor, adding this annotation is usually not necessary.
 
-DTO projection phù hợp khi:
+DTO projections are suitable when:
 
-- API cần cấu trúc khác với domain entity.
-- Cần gộp dữ liệu từ nhiều node thành một kết quả phẳng.
-- Cần trả về số lượng, điểm, trạng thái hoặc giá trị tính toán.
-- Muốn tránh đưa persistence entity trực tiếp ra lớp controller.
+- The API needs a structure different from the domain entity.
+- You need to combine data from multiple nodes into a flat result.
+- You need to return counts, scores, statuses, or computed values.
+- You want to avoid exposing persistence entities directly to the controller layer.
 
-### Interface projection và DTO khác nhau thế nào?
+### How do interface projections and DTOs differ?
 
-| Khía cạnh | Interface projection | DTO projection |
+| Aspect | Interface projection | DTO projection |
 |---|---|---|
-| Dạng khai báo | Interface accessor | Class hoặc record |
-| Đối tượng trả về | Proxy dựa trên entity | Instance DTO thực |
-| Nested projection | Có thể dùng interface lồng nhau | Không hỗ trợ nested projection theo cơ chế DTO |
-| Logic tính toán | Default method hoặc SpEL | Constructor, method hoặc logic ở service |
-| Thuộc tính bổ sung từ custom query | Phụ thuộc mapping projection | Có thể nhận property bổ sung nếu query trả alias phù hợp |
-| Mục đích phổ biến | Góc nhìn đọc một phần entity | Hợp đồng dữ liệu độc lập cho API/use case |
+| Declaration form | Accessor interface | Class or record |
+| Returned object | Entity-backed proxy | Actual DTO instance |
+| Nested projection | Can use nested interfaces | Does not support nested projections via DTO mechanism |
+| Computed logic | Default method or SpEL | Constructor, method, or service logic |
+| Extra properties from custom query | Depends on projection mapping | Can receive extra properties if the query returns matching aliases |
+| Common purpose | Partial read view of an entity | Independent data contract for an API/use case |
 
-DTO không phải một domain entity mới. Nó không được lưu thành node chỉ vì có cùng tên property với entity.
+A DTO is not a new domain entity. It is not persisted as a node just because it shares property names with an entity.
 
-## 5. DTO với custom Cypher query
+## 5. DTOs with custom Cypher queries
 
-Một lợi thế của DTO trong SDN là custom query có thể trả về thêm property không tồn tại trong domain entity.
+An advantage of DTOs in SDN is that a custom query can return additional properties that do not exist on the domain entity.
 
-Giả sử cần trả về tên người dùng, tên thành phố và số đồng nghiệp. Ta định nghĩa DTO:
+Suppose you need to return a user's name, city name, and colleague count. You define a DTO:
 
 ~~~java
 public record PersonOverviewDto(
@@ -290,28 +290,28 @@ Optional<PersonOverviewDto> findOverview(
 );
 ~~~
 
-Các alias trong RETURN phải khớp chính xác với property hoặc component của DTO:
+The aliases in `RETURN` must match the DTO properties or components exactly:
 
-- firstName khớp firstName.
-- lastName khớp lastName.
-- cityName khớp cityName.
-- colleagueCount khớp colleagueCount.
+- `firstName` matches `firstName`.
+- `lastName` matches `lastName`.
+- `cityName` matches `cityName`.
+- `colleagueCount` matches `colleagueCount`.
 
-cityName và colleagueCount là dữ liệu được tạo bởi truy vấn, không cần trở thành property của entity Person. Đây là cách giữ domain model gọn trong khi vẫn cung cấp dữ liệu tổng hợp cho API.
+`cityName` and `colleagueCount` are data produced by the query, without needing to become properties on the `Person` entity. This keeps the domain model lean while still providing aggregated data to the API.
 
-Ví dụ trên giả định mỗi Person có tối đa một City theo quan hệ LIVES_IN. Nếu một Person có thể liên kết với nhiều City, query sẽ tạo nhiều record cho Person; khi đó cần xác định rõ DTO muốn trả về một City hay danh sách City và thiết kế query tương ứng.
+The example above assumes each `Person` has at most one `City` via the `LIVES_IN` relationship. If a `Person` can be linked to multiple `City` nodes, the query will produce multiple records for that `Person`; in that case, clearly decide whether the DTO should return one `City` or a list of `City` values and design the query accordingly.
 
-### Kiểu dữ liệu DTO được hỗ trợ
+### Supported DTO data types
 
-Với DTO projection, SDN lấy property từ domain type trước. Nếu DTO khai báo thêm thuộc tính, framework tìm giá trị tương ứng trong record mà query trả về. Tên property phải khớp chính xác.
+For DTO projections, SDN resolves properties from the domain type first. If the DTO declares additional attributes, the framework looks for corresponding values in the record returned by the query. Property names must match exactly.
 
-Các kiểu đơn giản mà SDN nhận biết và các persistent entity được hỗ trợ; collection của những kiểu này cũng có thể được ánh xạ. Map không được hỗ trợ như một kiểu collection projection theo cơ chế này.
+Simple types recognized by SDN and persistent entities are supported; collections of these types can also be mapped. `Map` is not supported as a collection projection type under this mechanism.
 
-Nếu DTO yêu cầu một giá trị nhưng query không trả alias tương ứng, giá trị đó có thể không được ánh xạ như mong đợi hoặc việc tạo DTO có thể thất bại. Hãy kiểm tra constructor/component name và record output cùng nhau.
+If the DTO requires a value but the query does not return a matching alias, that value may not be mapped as expected or DTO instantiation may fail. Check constructor/component names and record output together.
 
-## 6. Dynamic projection: chọn kiểu trả về lúc gọi phương thức
+## 6. Dynamic projections: choosing the return type at method invocation time
 
-Trong một số trường hợp, cùng một điều kiện tìm kiếm cần trả về nhiều góc nhìn khác nhau. Spring Data hỗ trợ dynamic projection thông qua tham số Class<T>:
+In some cases, the same search criteria need to return several different views. Spring Data supports dynamic projections via a `Class<T>` parameter:
 
 ~~~java
 public interface PersonRepository
@@ -324,7 +324,7 @@ public interface PersonRepository
 }
 ~~~
 
-Có thể gọi cùng một phương thức theo các kiểu khác nhau:
+You can call the same method with different types:
 
 ~~~java
 List<Person> people =
@@ -337,13 +337,13 @@ List<PersonContactDto> contacts =
     repository.findByLastName("Nguyen", PersonContactDto.class);
 ~~~
 
-Cách này giảm số lượng finder method khi điều kiện lọc giống nhau nhưng caller cần các kiểu dữ liệu khác nhau. Dùng dynamic projection khi các kiểu kết quả đều phù hợp với cùng domain type và truy vấn nền. Nếu mỗi kiểu kết quả cần phép join, aggregation hoặc cấu trúc Cypher khác nhau, hãy khai báo các phương thức query riêng.
+This reduces the number of finder methods when the filter condition is the same but callers need different return types. Use dynamic projections when the result types all fit the same domain type and underlying query. If each result type requires different joins, aggregations, or Cypher structures, declare separate query methods.
 
-## 7. Giữ luồng đọc và luồng ghi tách biệt
+## 7. Keeping read and write flows separate
 
-Projection và DTO nên được xem là hợp đồng dữ liệu cho thao tác đọc. Khi cập nhật nghiệp vụ, service nên tải domain entity cần thay đổi, áp dụng quy tắc nghiệp vụ rồi lưu entity đó.
+Projections and DTOs should be treated as data contracts for read operations. When performing a business update, the service should load the domain entity to modify, apply business rules, and then save that entity.
 
-Ví dụ command DTO nhận yêu cầu đổi email:
+Example of a command DTO receiving an email change request:
 
 ~~~java
 public record ChangeEmailCommand(
@@ -353,7 +353,7 @@ public record ChangeEmailCommand(
 }
 ~~~
 
-Service tải entity và thực hiện thay đổi:
+The service loads the entity and applies the change:
 
 ~~~java
 @Service
@@ -378,20 +378,20 @@ public class PersonService {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- ChangeEmailCommand là dữ liệu đầu vào của thao tác ghi.
-- Person là entity được dùng để áp dụng quy tắc nghiệp vụ.
-- PersonRepository lưu entity sau khi thay đổi.
-- Projection hoặc DTO đọc có thể được dùng riêng để trả kết quả cho controller.
+- `ChangeEmailCommand` is the input data for the write operation.
+- `Person` is the entity used to apply business rules.
+- `PersonRepository` saves the entity after modification.
+- A read projection or DTO can be used separately to return the result to the controller.
 
-Cách tổ chức này giúp API không phụ thuộc vào toàn bộ cấu trúc entity. Việc thay đổi domain model cũng ít ảnh hưởng đến hợp đồng đọc nếu DTO vẫn giữ nguyên.
+This organization keeps the API independent of the full entity structure. Changes to the domain model also have minimal impact on the read contract as long as the DTO remains unchanged.
 
-## 8. Dùng projection làm phạm vi lưu với Neo4jTemplate
+## 8. Using projections as a save scope with Neo4jTemplate
 
-Trong SDN, projection không chỉ giới hạn dữ liệu đọc. Nó còn có thể được dùng làm blueprint cho thao tác lưu thông qua Neo4jTemplate.
+In SDN, projections do not only restrict read data. They can also be used as a blueprint for save operations via `Neo4jTemplate`.
 
-Ví dụ projection chỉ cho phép cập nhật tên và email:
+Example of a projection that only allows updating name and email:
 
 ~~~java
 public interface PersonContactWriteView {
@@ -404,14 +404,14 @@ public interface PersonContactWriteView {
 }
 ~~~
 
-Nếu đã có domain object cần lưu, có thể chỉ định projection cho thao tác save:
+If you already have a domain object to save, you can specify a projection for the save operation:
 
 ~~~java
 PersonContactWriteView savedView =
     neo4jTemplate.saveAs(person, PersonContactWriteView.class);
 ~~~
 
-Hoặc bắt đầu thao tác lưu bằng domain type và truyền projection value:
+Or start the save operation with the domain type and pass a projection value:
 
 ~~~java
 public record PersonContactWriteDto(
@@ -425,51 +425,51 @@ PersonContactWriteDto savedDto =
     neo4jTemplate.save(Person.class).one(contactDto);
 ~~~
 
-Các phương thức trên là API fluent của Neo4jTemplate. Chúng giới hạn property và relationship được cập nhật theo projection. Biến contactDto là một DTO đã được tạo với dữ liệu cần lưu. Chỉ dùng cách này khi muốn kiểm soát rõ phạm vi ghi ở tầng persistence.
+These methods are part of the fluent API of `Neo4jTemplate`. They restrict the properties and relationships updated according to the projection. The `contactDto` variable is a DTO already created with the data to save. Only use this approach when you want explicit control over the write scope at the persistence layer.
 
-Có hai lưu ý quan trọng:
+There are two important caveats:
 
-1. Nếu cần cập nhật property của node liên quan, projection phải bao gồm association property tương ứng.
-2. Hãy tải ít nhất toàn bộ dữ liệu mà bạn muốn giữ lại khi lưu. Nếu một relationship hiện có không được tải và không có trong projection lưu, thao tác lưu có thể loại bỏ relationship đó.
+1. If you need to update properties of a related node, the projection must include the corresponding association property.
+2. Load at least all the data you want to retain when saving. If an existing relationship is not loaded and is absent from the save projection, the save operation may remove that relationship.
 
-Projection interface thường là góc nhìn chỉ đọc và không thể sửa trực tiếp như một DTO mutable. Nếu cần thay đổi dữ liệu, hãy tạo domain entity từ projection hoặc dùng DTO có thể cập nhật, sau đó gọi API lưu phù hợp.
+Projection interfaces are typically read-only views and cannot be modified directly like a mutable DTO. If you need to modify data, build a domain entity from the projection or use an updatable DTO, then invoke the appropriate save API.
 
-Không nên dùng một projection đọc thiếu dữ liệu rồi gọi repository.save như thể đó là entity đầy đủ. Nếu chỉ muốn cập nhật một property độc lập, hãy cân nhắc custom Cypher SET để phạm vi ghi được xác định trực tiếp.
+Do not take a partial read projection and call `repository.save` as if it were a complete entity. If you only want to update an independent property, consider a custom Cypher `SET` so that the write scope is defined directly.
 
-## 9. Chọn projection hay DTO trong từng tình huống
+## 9. Choosing between projection and DTO per scenario
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable choice | Reason |
 |---|---|---|
-| Danh sách chỉ cần vài property của entity | Closed interface projection | Khai báo ngắn, SDN biết chính xác property cần đọc |
-| Cần một relationship lồng nhau ở vài cấp | Nested interface projection | Diễn đạt trực tiếp cấu trúc graph cần đọc |
-| Cần tính một giá trị từ các accessor đã có | Default method trong projection | Không cần tải thêm dữ liệu để tính |
-| Cần biểu thức SpEL trên target | Open projection | Linh hoạt nhưng ít cơ hội tối ưu query |
-| API cần dữ liệu phẳng hoặc tổng hợp | DTO/record | Hợp đồng trả về độc lập với entity |
-| Custom Cypher trả về giá trị tính toán bổ sung | DTO projection | Alias trong record có thể cấp thêm property |
-| Nhiều caller cần các kiểu kết quả khác nhau trên cùng finder | Dynamic projection | Chọn kiểu tại thời điểm gọi |
-| Cần cập nhật một phần graph có chủ đích | Neo4jTemplate save projection hoặc custom Cypher | Kiểm soát rõ phạm vi persistence |
+| List needs only a few entity properties | Closed interface projection | Concise declaration; SDN knows the exact properties to read |
+| Needs a nested relationship across a few levels | Nested interface projection | Directly expresses the graph structure to read |
+| Needs to compute a value from existing accessors | Default method in projection | No extra data needs to be loaded to compute |
+| Needs a SpEL expression over target | Open projection | Flexible, though fewer query optimization opportunities |
+| API needs flat or aggregated data | DTO/record | Return contract independent of the entity |
+| Custom Cypher returns extra computed values | DTO projection | Aliases in the record can supply extra properties |
+| Multiple callers need different result types on the same finder | Dynamic projection | Type selected at invocation time |
+| Need an intentional partial graph update | Neo4jTemplate save projection or custom Cypher | Explicit control over persistence scope |
 
-## 10. Lỗi thường gặp
+## 10. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Getter projection trả về null | Tên accessor không khớp property domain | Đối chiếu tên Java property và getter |
-| Projection không giảm dữ liệu như kỳ vọng | Dùng open projection hoặc khai báo quá nhiều nested accessor | Ưu tiên closed projection và chỉ khai báo trường cần thiết |
-| Nested projection không có dữ liệu | Domain relationship chưa được ánh xạ hoặc query không trả đủ dữ liệu | Kiểm tra mapping và record Cypher |
-| DTO không tạo được | Constructor/component không khớp property hoặc thiếu alias trong custom query | Đối chiếu constructor và tên alias |
-| DTO không nhận property tổng hợp | Query không trả alias chính xác | Dùng alias khớp tên DTO |
-| DTO cần nested projection | Class-based DTO không hỗ trợ nested projection như interface | Dùng interface projection hoặc làm phẳng DTO |
-| Dynamic projection không được nhận diện | Chữ ký Class<T> không khớp generic return type | Kiểm tra chữ ký phương thức |
-| Thay đổi projection làm mất relationship | Lưu projection không chứa association cần giữ | Nạp và đưa vào projection tất cả dữ liệu cần bảo toàn |
-| Entity bị ghi thiếu dữ liệu | Dùng object đọc một phần như entity đầy đủ để gọi save | Tách read DTO và write entity; dùng save projection có chủ đích |
+| Projection getter returns null | Accessor name does not match domain property | Match the Java property name and getter |
+| Projection does not reduce data as expected | Using an open projection or declaring too many nested accessors | Prefer closed projections and declare only needed fields |
+| Nested projection has no data | Domain relationship is not mapped or query does not return enough data | Check mapping and Cypher record output |
+| DTO cannot be instantiated | Constructor/component does not match properties or custom query is missing aliases | Check constructor and alias names |
+| DTO does not receive aggregated property | Query does not return the exact alias | Use an alias matching the DTO name |
+| DTO needs nested projection | Class-based DTOs do not support nested projections like interfaces | Use an interface projection or flatten the DTO |
+| Dynamic projection is not recognized | `Class<T>` parameter does not match generic return type | Verify the method signature |
+| Saving a projection drops relationships | Save projection omits associations that need to be preserved | Load and include in the projection all data that must be preserved |
+| Entity is persisted with missing data | Treating a partially read object as a full entity when calling save | Separate read DTOs and write entities; use save projections intentionally |
 
-## 11. Thực hành: xây dựng API danh sách và cập nhật Person
+## 11. Practice: building a Person list and update API
 
-Tạo entity Person có các property personId, firstName, lastName, email và relationship đến City.
+Create a `Person` entity with properties `personId`, `firstName`, `lastName`, `email`, and a relationship to `City`.
 
-### Bài đọc
+### Read exercise
 
-Tạo interface projection:
+Create an interface projection:
 
 ~~~java
 public interface PersonDirectoryItem {
@@ -488,7 +488,7 @@ public interface PersonDirectoryItem {
 }
 ~~~
 
-Khai báo repository:
+Declare the repository:
 
 ~~~java
 public interface PersonRepository
@@ -498,15 +498,15 @@ public interface PersonRepository
 }
 ~~~
 
-Thử gọi repository và xác nhận:
+Try calling the repository and verify:
 
-- Kết quả có tên, email và tên thành phố.
-- Các relationship colleagues và follows không xuất hiện trong hợp đồng projection.
-- Thay đổi domain entity bằng cách thêm một property không làm API phải trả property đó nếu projection không khai báo.
+- The result includes name, email, and city name.
+- The `colleagues` and `follows` relationships do not appear in the projection contract.
+- Modifying the domain entity by adding a property does not force the API to return that property if the projection does not declare it.
 
-### Bài DTO
+### DTO exercise
 
-Tạo DTO:
+Create a DTO:
 
 ~~~java
 public record PersonDirectoryDto(
@@ -517,28 +517,28 @@ public record PersonDirectoryDto(
 }
 ~~~
 
-Viết custom query trả về các alias firstName, lastName và cityName. Kiểm tra DTO được khởi tạo với đúng dữ liệu.
+Write a custom query returning aliases `firstName`, `lastName`, and `cityName`. Verify the DTO is instantiated with the correct data.
 
-### Bài ghi
+### Write exercise
 
-Tạo ChangeEmailCommand và service:
+Create `ChangeEmailCommand` and a service:
 
-1. Nhận personId và newEmail.
-2. Tải Person bằng repository.
-3. Thay đổi email theo quy tắc nghiệp vụ.
-4. Lưu Person trong transaction.
-5. Đọc lại bằng PersonDirectoryItem để xác nhận kết quả.
+1. Accept `personId` and `newEmail`.
+2. Load `Person` via the repository.
+3. Update the email according to business rules.
+4. Save `Person` inside a transaction.
+5. Read it back using `PersonDirectoryItem` to verify the result.
 
-Cuối cùng, thử thêm một relationship mới vào Person và so sánh dữ liệu trả về giữa entity, projection và DTO. Giải thích vì sao mỗi kiểu có một phạm vi dữ liệu khác nhau.
+Finally, try adding a new relationship to `Person` and compare the returned data among the entity, projection, and DTO. Explain why each type has a different data scope.
 
-## Kết luận
+## Conclusion
 
-Projection và DTO giúp tách hợp đồng đọc khỏi domain entity dùng cho ghi. Interface projection phù hợp với góc nhìn giới hạn trên entity và relationship; DTO phù hợp với dữ liệu phẳng, tổng hợp hoặc cấu trúc riêng của API. Custom query có thể bổ sung property cho DTO bằng alias khớp chính xác với tên thuộc tính.
+Projections and DTOs help decouple the read contract from the domain entity used for writes. Interface projections are well suited for restricted views over entities and relationships; DTOs are well suited for flat, aggregated, or custom API structures. Custom queries can supply additional properties to a DTO using aliases that match the attribute names exactly.
 
-Hãy ưu tiên closed projection cho truy vấn đọc đơn giản, dùng nested projection khi cần một phần graph, và dùng DTO khi kết quả không còn giống cấu trúc entity. Với thao tác ghi, tải domain entity và áp dụng quy tắc nghiệp vụ trong service. Nếu cần lưu một phần graph có chủ đích, dùng API save projection của Neo4jTemplate và bảo đảm mọi property/relationship cần giữ đều được đưa vào phạm vi lưu.
+Prefer closed projections for simple read queries, use nested projections when you need part of a graph, and use DTOs when the result no longer resembles the entity structure. For write operations, load the domain entity and apply business rules in the service. If you need to save part of a graph intentionally, use the save projection API of `Neo4jTemplate` and ensure all properties and relationships to preserve are included in the save scope.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j: Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Commons: Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html)
-- [Neo4jTemplate API: save và saveAs](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)
+- [Neo4jTemplate API: save and saveAs](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)

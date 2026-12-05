@@ -1,20 +1,20 @@
-# Vai trò của @EnableCommand khi dùng Spring Shell 4.x không kèm Boot
+# Role of @EnableCommand When Using Spring Shell 4.x Without Boot
 
-Spring Shell 4.x có thể chạy trong một ứng dụng Spring Framework thuần mà không cần Spring Boot. Trong trường hợp này, ứng dụng phải chủ động kích hoạt cơ chế phát hiện và đăng ký command. Annotation `@EnableCommand` đảm nhiệm vai trò đó: nó nhập registrar của Spring Shell và chỉ định những lớp có các method được đánh dấu `@Command` cần tham gia vào shell.
+Spring Shell 4.x can run inside a plain Spring Framework application without Spring Boot. In that setup, the application must explicitly activate command discovery and registration. The `@EnableCommand` annotation fulfills that role: it imports Spring Shell's registrar and specifies which classes containing `@Command` methods should participate in the shell.
 
-Bài học thuộc chương **Khai báo bằng annotation** của Spring Shell. Nội dung tập trung vào lý do cần `@EnableCommand` khi không dùng Boot, cách khai báo candidate command classes, cách khởi tạo `ApplicationContext` và cách chạy `ShellRunner`.
+This lesson belongs to the **Annotation Declarations** chapter of Spring Shell. It focuses on why `@EnableCommand` is needed without Boot, how to declare candidate command classes, how to initialize the `ApplicationContext`, and how to run `ShellRunner`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `@Command` chưa đủ để đăng ký command trong ứng dụng Spring Shell 4.x không dùng Boot.
-- Mô tả vai trò của `@EnableCommand` và `EnableCommandRegistrar`.
-- Khai báo một hoặc nhiều lớp command trong `@EnableCommand`.
-- Khởi tạo Spring context bằng `AnnotationConfigApplicationContext` và chạy shell qua `ShellRunner`.
-- Phân biệt cách kích hoạt command discovery giữa ứng dụng Spring Framework thuần và Spring Boot.
+- Explain why `@Command` alone is not enough to register commands in a non-Boot Spring Shell 4.x application.
+- Describe the roles of `@EnableCommand` and `EnableCommandRegistrar`.
+- Declare one or more command classes in `@EnableCommand`.
+- Initialize a Spring context using `AnnotationConfigApplicationContext` and run the shell via `ShellRunner`.
+- Distinguish how command discovery is activated in plain Spring Framework vs. Spring Boot applications.
 
-## Bối cảnh: khai báo command chưa đồng nghĩa với đăng ký command
+## Context: Declaring a Command Is Not Registering a Command
 
-Trong mô hình annotation của Spring Shell 4.x, `@Command` đánh dấu một method là ứng viên command. Ví dụ:
+In Spring Shell 4.x's annotation model, `@Command` marks a method as a command candidate. For example:
 
 ```java
 @Component
@@ -22,44 +22,44 @@ class GreetingCommands {
 
     @Command(name = "hello")
     public String hello() {
-        return "Xin chào!";
+        return "Hello!";
     }
 }
 ```
 
-Method `hello()` đã mô tả một command có tên `hello`. Tuy nhiên, annotation `@Command` chỉ cung cấp metadata để Spring Shell nhận diện method. Ứng dụng vẫn cần một cơ chế đăng ký để các command được đưa vào registry và có thể được parser, trợ giúp cùng shell runner sử dụng.
+The `hello()` method describes a command named `hello`. However, `@Command` only supplies metadata for Spring Shell to recognize the method. The application still needs a registration mechanism so commands enter the registry and become usable by the parser, help system, and shell runner.
 
-Trong ứng dụng Spring Boot, cấu hình tự động của Spring Shell đảm nhiệm việc phát hiện command. Khi ứng dụng chỉ dùng Spring Framework, không có Boot auto-configuration để thực hiện bước đó. Ta cần bật rõ ràng bằng `@EnableCommand` trên một lớp cấu hình hoặc lớp khởi tạo context.
+In a Spring Boot application, Spring Shell's auto-configuration handles command discovery. When an application uses only Spring Framework, there is no Boot auto-configuration to perform that step. You must enable it explicitly using `@EnableCommand` on a configuration class or context bootstrap class.
 
-Đây là điểm khác biệt quan trọng khi thiết kế ứng dụng Spring Shell 4.x không kèm Boot: **`@Command` mô tả command; `@EnableCommand` kích hoạt việc đăng ký các lớp chứa command đó.**
+This is a key distinction when designing non-Boot Spring Shell 4.x applications: **`@Command` describes commands; `@EnableCommand` activates registration for the classes containing those commands.**
 
-## `@EnableCommand` làm gì?
+## What Does `@EnableCommand` Do?
 
-`@EnableCommand` nằm trong package:
+`@EnableCommand` resides in the package:
 
 ```java
 org.springframework.shell.core.command.annotation.EnableCommand
 ```
 
-Ở Spring Shell 4.x, annotation này có các đặc điểm chính:
+In Spring Shell 4.x, this annotation has the following key characteristics:
 
-| Đặc điểm | Ý nghĩa |
+| Characteristic | Meaning |
 | --- | --- |
-| `@Target(TYPE)` | Đặt trên khai báo kiểu, thường là lớp cấu hình hoặc lớp ứng dụng. |
-| `@Retention(RUNTIME)` | Metadata còn tồn tại lúc chạy để Spring đọc và xử lý. |
-| `@Import(EnableCommandRegistrar.class)` | Đưa registrar vào quá trình cấu hình Spring. |
-| `@Component` | Cho phép annotation tham gia mô hình cấu hình component của Spring. |
-| `value` kiểu `Class<?>[]` | Liệt kê các lớp ứng viên chứa command cần đăng ký. |
+| `@Target(TYPE)` | Placed on type declarations, usually a configuration class or application class. |
+| `@Retention(RUNTIME)` | Metadata stays available at runtime for Spring to read and process. |
+| `@Import(EnableCommandRegistrar.class)` | Imports the registrar into Spring's configuration processing. |
+| `@Component` | Allows the annotation to participate in Spring's component configuration model. |
+| `value` of type `Class<?>[]` | Lists candidate classes containing commands to register. |
 
-Khi Spring xử lý lớp có `@EnableCommand`, `EnableCommandRegistrar` tham gia đăng ký các bean definition cần thiết cho những lớp command được chỉ định. Registrar là một `ImportBeanDefinitionRegistrar`, tức thành phần mở rộng cơ chế `@Import` để đăng ký bean definition trong lúc Spring xây dựng application context.
+When Spring processes a class annotated with `@EnableCommand`, `EnableCommandRegistrar` registers the required bean definitions for the specified command classes. The registrar is an `ImportBeanDefinitionRegistrar`, extending `@Import` to register bean definitions while Spring builds the application context.
 
-Có thể hiểu trách nhiệm theo ba phần:
+Responsibilities can be broken into three parts:
 
-- `@Command` đánh dấu method nào là command và cung cấp tên, mô tả, nhóm cùng các metadata khác.
-- `@EnableCommand` xác định những lớp command cần được đưa vào cơ chế đăng ký.
-- `EnableCommandRegistrar` kết nối metadata của annotation với quá trình đăng ký bean definition để Spring Shell tạo command runtime.
+- `@Command` marks which methods are commands and supplies names, descriptions, groups, and other metadata.
+- `@EnableCommand` specifies which command classes should enter the registration mechanism.
+- `EnableCommandRegistrar` bridges the annotation metadata to bean definition registration so Spring Shell creates commands at runtime.
 
-`value` nhận một mảng class. Ví dụ:
+`value` accepts an array of classes. Example:
 
 ```java
 @EnableCommand({GreetingCommands.class, ReportCommands.class})
@@ -67,29 +67,29 @@ class ShellConfiguration {
 }
 ```
 
-Đoạn khai báo trên chỉ định hai lớp ứng viên command. Nếu ứng dụng có nhiều nhóm lệnh, có thể liệt kê từng lớp tại đây để phạm vi đăng ký rõ ràng.
+The declaration above specifies two candidate command classes. If an application has multiple command groups, list each class here so the registration scope remains explicit.
 
-## Luồng kích hoạt command trong ứng dụng không dùng Boot
+## Command Activation Flow in a Non-Boot Application
 
-Khi không có Spring Boot, luồng khởi tạo thường diễn ra như sau:
+Without Spring Boot, initialization typically proceeds as follows:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo AnnotationConfigApplicationContext] --> B[Spring đọc lớp có @EnableCommand]
-    B --> C[Import EnableCommandRegistrar]
-    C --> D[Đăng ký các lớp command được chỉ định]
-    D --> E[Spring tạo command từ method có @Command]
-    E --> F[CommandRegistry chứa các command]
-    F --> G[Lấy ShellRunner từ ApplicationContext]
+    A[Application creates AnnotationConfigApplicationContext] --> B[Spring reads class with @EnableCommand]
+    B --> C[Imports EnableCommandRegistrar]
+    C --> D[Registers specified command classes]
+    D --> E[Spring builds commands from @Command methods]
+    E --> F[CommandRegistry holds commands]
+    F --> G[Retrieve ShellRunner from ApplicationContext]
     G --> H[ShellRunner.run args]
-    H --> I[Parser và executor xử lý lệnh]
+    H --> I[Parser and executor handle commands]
 ```
 
-`@EnableCommand` được xử lý trong lúc application context được tạo. Vì vậy, khi gọi `context.getBean(ShellRunner.class)`, các thành phần cần thiết của Spring Shell đã được cấu hình và runner có thể sử dụng command registry.
+`@EnableCommand` is processed while the application context is created. Therefore, by the time `context.getBean(ShellRunner.class)` is called, the necessary Spring Shell components are already configured and the runner can access the command registry.
 
-## Ví dụ hoàn chỉnh: ứng dụng Hello World
+## Complete Example: Hello World Application
 
-Ví dụ sau dùng Spring Framework thuần, không dùng `SpringApplication`, `@SpringBootApplication` hoặc Boot auto-configuration.
+The following example uses plain Spring Framework, without `SpringApplication`, `@SpringBootApplication`, or Boot auto-configuration.
 
 ```java
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -111,29 +111,29 @@ public class SpringShellApplication {
 
     @Command(
             name = "hello",
-            description = "Gửi lời chào",
+            description = "Send a greeting",
             group = "Greetings")
     public void sayHello(
             @Option(
                     shortName = 'n',
                     longName = "name",
-                    description = "Tên người nhận lời chào",
+                    description = "Name of the greeting recipient",
                     defaultValue = "World") String name) {
         System.out.println("Hello " + name + "!");
     }
 }
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-1. `@EnableCommand(SpringShellApplication.class)` chỉ định chính lớp ứng dụng là lớp chứa command cần đăng ký.
-2. `@Command` đánh dấu method `sayHello()` là command có tên `hello`.
-3. `@Option` khai báo option `--name`, bí danh `-n` và giá trị mặc định `World`.
-4. `AnnotationConfigApplicationContext` tạo container Spring từ lớp cấu hình được truyền vào constructor.
-5. `context.getBean(ShellRunner.class)` lấy runner mà cấu hình Spring Shell cung cấp.
-6. `runner.run(args)` bắt đầu shell hoặc thực thi lệnh dựa trên các đối số khởi chạy.
+1. `@EnableCommand(SpringShellApplication.class)` specifies the application class itself as the class containing commands to register.
+2. `@Command` marks `sayHello()` as a command named `hello`.
+3. `@Option` declares the `--name` option, `-n` short alias, and default value `World`.
+4. `AnnotationConfigApplicationContext` builds the Spring container from the configuration class passed to its constructor.
+5. `context.getBean(ShellRunner.class)` retrieves the runner provided by Spring Shell's configuration.
+6. `runner.run(args)` starts the shell or executes a command based on startup arguments.
 
-Chạy ứng dụng không kèm đối số command sẽ mở shell tương tác theo runner mặc định. Tại dấu nhắc, có thể nhập:
+Running the application with no command arguments opens the interactive shell via the default runner. At the prompt, you can type:
 
 ```text
 help
@@ -144,17 +144,17 @@ Hello Lan!
 exit
 ```
 
-Khi truyền command ngay lúc khởi chạy, runner có thể thực thi theo chế độ không tương tác, tùy các đối số được truyền:
+When passing a command at startup, the runner can execute in non-interactive mode depending on the arguments supplied:
 
 ```bash
 java -cp "<classpath>" com.example.SpringShellApplication hello --name Lan
 ```
 
-`<classpath>` ở ví dụ là classpath đã được build tool hoặc môi trường chạy chuẩn bị. Cách đóng gói và tạo classpath thuộc cấu hình build của dự án; vai trò của `@EnableCommand` vẫn là kích hoạt đăng ký command trong Spring context.
+`<classpath>` in the example represents the classpath prepared by your build tool or runtime environment. Packaging and classpath construction belong to the project's build setup; `@EnableCommand`'s role remains activating command registration inside the Spring context.
 
-## Đăng ký nhiều lớp command
+## Registering Multiple Command Classes
 
-Khi command được chia theo miền chức năng, nên tổ chức mỗi nhóm trong một lớp Spring bean riêng. Lớp cấu hình liệt kê các nhóm cần kích hoạt:
+When commands are split by functional domain, organize each group into a dedicated Spring bean class. A configuration class lists the groups to activate:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -166,7 +166,7 @@ class ShellConfiguration {
 }
 ```
 
-Một lớp command có thể chứa nhiều method:
+A single command class can contain multiple methods:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -175,21 +175,21 @@ import org.springframework.shell.core.command.annotation.Command;
 @Component
 class UserCommands {
 
-    @Command(name = "user list", description = "Liệt kê người dùng")
+    @Command(name = "user list", description = "List users")
     public String list() {
-        return "Danh sách người dùng";
+        return "User list";
     }
 
-    @Command(name = "user count", description = "Đếm số người dùng")
+    @Command(name = "user count", description = "Count users")
     public int count() {
         return 3;
     }
 }
 ```
 
-Trong ví dụ, `UserCommands` và `ReportCommands` là các lớp command được chọn cho shell. Các lớp này cần được Spring quản lý để method command có thể sử dụng dependency injection và các service của ứng dụng. Có thể dùng component scan hoặc cách đăng ký bean phù hợp với cấu trúc context đang xây dựng. Tránh loại trừ package command khỏi component scan khi ứng dụng dựa vào component scan để tạo các bean này.
+In this example, `UserCommands` and `ReportCommands` are the command classes selected for the shell. These classes must be Spring-managed so command methods can use dependency injection and application services. You can use component scanning or another bean registration mechanism suited to your context structure. Avoid excluding command packages from component scanning when relying on component scanning to instantiate those beans.
 
-Nếu một lớp command cần dùng service, hãy inject service qua constructor như một Spring bean thông thường:
+If a command class needs a service, inject it via constructor injection like any standard Spring bean:
 
 ```java
 @Component
@@ -208,81 +208,81 @@ class ReportCommands {
 }
 ```
 
-Nhờ vậy, command method đóng vai trò adapter giữa CLI và service. Việc đăng ký command không làm thay đổi cách Spring quản lý dependency của ứng dụng.
+This keeps command methods acting as adapters between the CLI and services. Command registration does not alter how Spring manages application dependencies.
 
-## `@EnableCommand` và Spring Boot khác nhau thế nào?
+## How `@EnableCommand` Differs from Spring Boot
 
-Hai kiểu ứng dụng dùng cùng mô hình khai báo `@Command`, nhưng cách kích hoạt đăng ký khác nhau:
+Both application styles use the same `@Command` declaration model, but they differ in how registration is activated:
 
-| Nội dung | Spring Framework thuần | Spring Boot |
+| Aspect | Plain Spring Framework | Spring Boot |
 | --- | --- | --- |
-| Tạo application context | `AnnotationConfigApplicationContext` hoặc context Spring phù hợp | `SpringApplication.run(...)` |
-| Phát hiện command | Kích hoạt rõ ràng bằng `@EnableCommand` | Spring Shell auto-configuration đảm nhiệm |
-| Đăng ký lớp command | Liệt kê candidate class trong `@EnableCommand` | Theo cơ chế discovery của cấu hình Boot/Spring Shell |
-| Chạy shell | Lấy `ShellRunner` và gọi `run(args)` trong mã khởi động | Runner được tích hợp vào vòng đời khởi động ứng dụng theo auto-configuration |
+| Creating the application context | `AnnotationConfigApplicationContext` or suitable Spring context | `SpringApplication.run(...)` |
+| Command discovery | Explicitly enabled via `@EnableCommand` | Handled by Spring Shell auto-configuration |
+| Registering command classes | List candidate classes in `@EnableCommand` | Driven by Boot/Spring Shell discovery configuration |
+| Running the shell | Retrieve `ShellRunner` and call `run(args)` in startup code | Runner is integrated into the application startup lifecycle via auto-configuration |
 
-Trong Spring Shell 4.x, nếu dùng Spring Boot thì không cần thêm `@EnableCommand` chỉ để kích hoạt command discovery. Với ứng dụng không có Boot, phải bật cơ chế này để các command được đăng ký. Không nên sao chép cấu hình auto-configuration của Boot sang ứng dụng Spring Framework thuần rồi giả định các bean tương ứng tự xuất hiện.
+In Spring Shell 4.x, when using Spring Boot, you do not need to add `@EnableCommand` just to enable command discovery. In non-Boot applications, you must enable this mechanism so commands get registered. Do not copy Boot auto-configuration expectations into a plain Spring Framework application and assume the corresponding beans will appear automatically.
 
-## Runner mặc định và lựa chọn JLine
+## Default Runner and Choosing JLine
 
-Spring Shell 4.x cung cấp `ShellRunner` làm giao diện chạy shell. Khi dùng mô hình `@EnableCommand`, runner tương tác mặc định là `SystemShellRunner`, dựa trên `java.io.Console` của JDK. Cách này cho phép chạy shell cơ bản mà không cần thêm JLine.
+Spring Shell 4.x provides `ShellRunner` as the interface for running the shell. When using the `@EnableCommand` model, the default interactive runner is `SystemShellRunner`, backed by the JDK's `java.io.Console`. This allows running a basic shell without adding JLine.
 
-Nếu ứng dụng cần các tính năng terminal nâng cao như lịch sử lệnh, tab completion phong phú và giao diện terminal do JLine cung cấp, cần thêm module `spring-shell-jline` và cấu hình runner JLine phù hợp. Đây là lựa chọn về giao diện nhập liệu; nó không thay đổi vai trò của `@EnableCommand` trong việc đăng ký command.
+If the application needs advanced terminal features such as command history, rich tab completion, and JLine-powered terminal rendering, add the `spring-shell-jline` module and configure the appropriate JLine runner. This is an input-UI choice; it does not change `@EnableCommand`'s role in registering commands.
 
-Hãy phân biệt hai nhiệm vụ:
+Distinguish the two responsibilities:
 
-- `@EnableCommand` kích hoạt việc đăng ký các method command.
-- `ShellRunner` quyết định cách đọc input và điều phối việc thực thi command.
+- `@EnableCommand` activates registration of command methods.
+- `ShellRunner` determines how input is read and dispatches command execution.
 
-Nếu context có command nhưng không có `ShellRunner`, hãy kiểm tra cấu hình runner và dependency shell đang dùng. Nếu runner chạy nhưng không thấy command, hãy kiểm tra `@EnableCommand` và danh sách candidate classes.
+If the context has commands but no `ShellRunner`, check your runner configuration and shell dependencies. If the runner starts but sees no commands, check `@EnableCommand` and the candidate class list.
 
-## Dependency và phiên bản khi không dùng Boot
+## Dependencies and Versions Without Boot
 
-Spring Shell 4.x dựa trên Spring Framework 7. Module `spring-shell-core` không còn phụ thuộc Spring Boot; vì vậy có thể dùng các thành phần core trong ứng dụng Spring Framework thuần.
+Spring Shell 4.x builds on Spring Framework 7. The `spring-shell-core` module no longer depends on Spring Boot; thus, core components can be used directly in plain Spring Framework applications.
 
-Về nguyên tắc, dự án cần:
+In principle, the project needs:
 
-- Module `spring-shell-core` ở phiên bản Spring Shell 4.x.
-- Spring Context và các module Spring Framework tương thích để tạo application context.
-- `spring-shell-jline` nếu muốn sử dụng runner dựa trên JLine.
+- The `spring-shell-core` module at Spring Shell 4.x.
+- Spring Context and compatible Spring Framework modules to create the application context.
+- `spring-shell-jline` if you want to use a JLine-based runner.
 
-Không cần thêm Spring Boot starter chỉ để dùng `@EnableCommand`. Nếu ứng dụng có sử dụng các thư viện Spring khác, hãy đồng bộ chúng theo bộ phiên bản Spring Framework 7 mà dự án lựa chọn. Khi nâng phiên bản Spring Shell, đối chiếu BOM hoặc tài liệu phát hành để giữ tương thích giữa Spring Shell và Spring Framework.
+You do not need a Spring Boot starter just to use `@EnableCommand`. If the application uses other Spring libraries, align them with the Spring Framework 7 version set chosen by your project. When upgrading Spring Shell versions, cross-check the BOM or release notes to maintain compatibility between Spring Shell and Spring Framework.
 
-## Lỗi thường gặp khi thiếu hoặc cấu hình sai `@EnableCommand`
+## Common Errors When `@EnableCommand` Is Missing or Misconfigured
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Command không xuất hiện trong `help` | Chưa đặt `@EnableCommand` trong ứng dụng Spring Framework thuần. | Kiểm tra lớp cấu hình được truyền vào `AnnotationConfigApplicationContext`. |
-| Command method có `@Command` nhưng không được gọi | Lớp chứa method không nằm trong danh sách candidate hoặc không được Spring quản lý. | Kiểm tra `value` của `@EnableCommand` và bean definition của lớp command. |
-| `ShellRunner` không lấy được từ context | Cấu hình shell chưa được kích hoạt hoặc dependency core không đúng. | Kiểm tra annotation import, phiên bản `spring-shell-core` và lỗi khởi tạo context. |
-| Không tìm thấy annotation khi biên dịch | Import nhầm package API cũ. | Dùng package `org.springframework.shell.core.command.annotation` của Spring Shell 4.x. |
-| Ví dụ dùng `@ShellComponent` hoặc `@ShellMethod` không biên dịch | Đang dùng annotation legacy đã bị loại bỏ trong Spring Shell 4.x. | Chuyển sang `@Command`, `@Option`, `@Argument` và các annotation mới. |
-| Command không được phát hiện dù đã bật annotation | Lớp command bị loại khỏi component scan hoặc bean chưa được đăng ký. | Kiểm tra `@Component`, `@ComponentScan`, `excludeFilters` và candidate classes. |
-| Shell không có các tính năng JLine mong muốn | Ứng dụng chỉ dùng runner mặc định dựa trên Console. | Thêm `spring-shell-jline` và cấu hình JLine runner. |
+| Command does not appear in `help` | `@EnableCommand` is missing in a plain Spring Framework application. | Check the configuration class passed into `AnnotationConfigApplicationContext`. |
+| Command method has `@Command` but is never invoked | Containing class is absent from candidate list or not managed by Spring. | Check `@EnableCommand`'s `value` and the bean definition of the command class. |
+| `ShellRunner` cannot be retrieved from context | Shell configuration is not enabled or wrong core dependency. | Check annotation imports, `spring-shell-core` version, and context startup errors. |
+| Annotation not found at compile time | Imported old API package by mistake. | Use Spring Shell 4.x's `org.springframework.shell.core.command.annotation` package. |
+| Examples with `@ShellComponent` or `@ShellMethod` fail to compile | Using legacy annotations removed in Spring Shell 4.x. | Migrate to `@Command`, `@Option`, `@Argument`, and the new annotations. |
+| Command is undiscovered despite annotations enabled | Command class excluded from component scan or bean not registered. | Check `@Component`, `@ComponentScan`, `excludeFilters`, and candidate classes. |
+| Shell lacks expected JLine features | Application is using only the default Console-based runner. | Add `spring-shell-jline` and configure the JLine runner. |
 
-## Quy trình kiểm tra cấu hình
+## Configuration Verification Steps
 
-Khi một command không xuất hiện hoặc shell không khởi động, kiểm tra theo thứ tự:
+When a command is missing or the shell fails to start, inspect in order:
 
-1. Xác nhận dependency Spring Shell 4.x và Spring Framework 7 đã được phân giải tương thích.
-2. Xác nhận lớp khởi tạo context có `@EnableCommand`.
-3. Xác nhận các lớp chứa method `@Command` được liệt kê trong `@EnableCommand`.
-4. Xác nhận các lớp command là bean trong application context.
-5. Tạo `AnnotationConfigApplicationContext` và kiểm tra context khởi tạo thành công.
-6. Lấy `ShellRunner` từ context rồi chạy `runner.run(args)`.
-7. Dùng lệnh `help` để xác nhận command đã được đưa vào registry.
+1. Confirm Spring Shell 4.x and Spring Framework 7 dependencies resolve compatibly.
+2. Confirm the context bootstrap class has `@EnableCommand`.
+3. Confirm classes containing `@Command` methods are listed in `@EnableCommand`.
+4. Confirm command classes exist as beans in the application context.
+5. Create `AnnotationConfigApplicationContext` and verify the context starts cleanly.
+6. Retrieve `ShellRunner` from the context and execute `runner.run(args)`.
+7. Run `help` to confirm the commands appear in the registry.
 
-Nếu các bước đầu thành công nhưng command vẫn không xuất hiện, hãy kiểm tra log khởi tạo và package import của annotation. Trong Spring Shell 4.x, dùng đúng package `org.springframework.shell.core.command.annotation` để tránh nhầm API với các phiên bản cũ.
+If the first steps succeed yet commands still do not appear, check startup logs and annotation package imports. In Spring Shell 4.x, use the `org.springframework.shell.core.command.annotation` package to avoid mixing APIs from older versions.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong ứng dụng Spring Shell 4.x không dùng Spring Boot, `@EnableCommand` là điểm kích hoạt command discovery và registration. Annotation này nhập `EnableCommandRegistrar` và chỉ định các lớp ứng viên chứa method `@Command`. Sau khi application context được tạo, `ShellRunner` sử dụng các command đã đăng ký để nhận input và điều phối thực thi.
+In a Spring Shell 4.x application without Spring Boot, `@EnableCommand` is the activation point for command discovery and registration. This annotation imports `EnableCommandRegistrar` and specifies candidate classes containing `@Command` methods. After the application context initializes, `ShellRunner` uses the registered commands to accept input and dispatch execution.
 
-Spring Boot tự cấu hình bước discovery này khi có auto-configuration phù hợp. Với Spring Framework thuần, lập trình viên chủ động khai báo `@EnableCommand`, khởi tạo context và gọi `ShellRunner`. Hiểu đúng ranh giới giữa khai báo command, đăng ký command và chạy shell giúp cấu hình ứng dụng rõ ràng và dễ chẩn đoán hơn.
+Spring Boot auto-configures this discovery step when appropriate auto-configuration is present. With plain Spring Framework, developers explicitly declare `@EnableCommand`, initialize the context, and invoke `ShellRunner`. Understanding the boundary between declaring commands, registering commands, and running the shell keeps configuration clean and easy to troubleshoot.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Getting Started](https://docs.spring.io/spring-shell/reference/getting-started.html): ví dụ Spring Framework thuần với `@EnableCommand`, `AnnotationConfigApplicationContext` và `ShellRunner`.
-- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): cách đăng ký command bằng annotation và vai trò của `@EnableCommand`.
-- [Spring Shell 4.0.3 API — EnableCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/EnableCommand.html): target, retention, registrar và thuộc tính `value`.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): khác biệt giữa Spring Shell 3.x và 4.x, auto-registration trong Boot và yêu cầu `@EnableCommand` khi không dùng Boot.
+- [Spring Shell 4.0.4 — Getting Started](https://docs.spring.io/spring-shell/reference/getting-started.html): plain Spring Framework example with `@EnableCommand`, `AnnotationConfigApplicationContext`, and `ShellRunner`.
+- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): registering commands via annotations and the role of `@EnableCommand`.
+- [Spring Shell 4.0.3 API — EnableCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/EnableCommand.html): target, retention, registrar, and `value` attribute.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): differences between Spring Shell 3.x and 4.x, auto-registration in Boot, and `@EnableCommand` requirement without Boot.

@@ -1,30 +1,30 @@
-# Gọi lại tài nguyên sau đăng xuất để xác minh bị từ chối
+# Re-calling a Protected Resource After Logout to Verify Access Is Denied
 
-## 1. Logout xong phải kiểm tra request tiếp theo
+## 1. After Logout, Test the Subsequent Request
 
-Trong chương **Phiên và đăng xuất** của module **SPRING_SECURITY_TESTING**, kiểm thử logout chỉ có ý nghĩa khi chứng minh người dùng không còn truy cập được tài nguyên cần xác thực sau khi đăng xuất. Một response thành công từ **POST /logout** chưa đủ: ứng dụng có thể trả redirect nhưng vẫn giữ SecurityContext trong session, hoặc request tiếp theo vô tình dùng lại danh tính giả lập trong test.
+In the **Sessions and Logout** chapter of the **SPRING_SECURITY_TESTING** module, logout testing is only meaningful when it proves that the user can no longer access authenticated resources after logging out. A successful response from **POST /logout** is not enough: the application could return a redirect while leaving the SecurityContext in the session, or the next request could accidentally reuse a simulated identity in the test.
 
-Bài này tập trung vào hành trình **đăng nhập → truy cập tài nguyên → logout → gọi lại tài nguyên** bằng **MockMvc** và **spring-security-test** trong ứng dụng Servlet. Ta sẽ xác minh request sau logout không còn Authentication hợp lệ và không thể đọc tài nguyên bảo vệ.
+This lesson focuses on the **login → access resource → logout → re-call resource** journey using **MockMvc** and **spring-security-test** in a Servlet application. We will verify that post-logout requests no longer carry a valid Authentication and cannot read protected resources.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết test đăng nhập bằng credentials thật trong application context, không dựa vào Authentication dựng sẵn.
-- Dùng cùng MockHttpSession trước logout để truy cập tài nguyên, sau logout xác minh session đã invalid.
-- Gọi lại endpoint bằng request mới hoặc session mới và xác minh bị từ chối.
-- Phân biệt redirect đến form login, **401 Unauthorized** và **403 Forbidden**.
-- Tránh dùng lại session đã invalid hoặc @WithMockUser theo cách làm sai lệch kết quả.
-- Hiểu giới hạn của MockMvc khi mô phỏng cookie cũ và session của Servlet container.
+- Write a login test using real credentials in the application context without relying on a pre-built Authentication.
+- Use the same MockHttpSession before logout to access a resource, then verify session invalidation after logout.
+- Re-call the endpoint with a new request or fresh session and verify that access is denied.
+- Distinguish a redirect to form login, **401 Unauthorized**, and **403 Forbidden**.
+- Avoid reusing an invalidated session or @WithMockUser in ways that skew results.
+- Understand the limits of MockMvc when simulating old cookies and Servlet container sessions.
 
-## 2. Luồng kiểm thử sau logout
+## 2. Post-Logout Test Flow
 
-Với ứng dụng form login dùng HTTP session, luồng cần kiểm tra:
+For a form-login application using an HTTP session, the flow to test is:
 
-1. Gửi **POST /login** với username/password và CSRF token.
-2. Lấy MockHttpSession do request đăng nhập tạo ra.
-3. Gọi **GET /profile** với session đó và xác nhận endpoint trả dữ liệu của người dùng.
-4. Gửi **POST /logout** với cùng session và CSRF token.
-5. Xác nhận session đã bị vô hiệu hóa.
-6. Gửi một request mới không mang session đăng nhập cũ; endpoint phải yêu cầu xác thực lại.
+1. Send **POST /login** with username/password and a CSRF token.
+2. Capture the MockHttpSession created by the login request.
+3. Call **GET /profile** with that session and confirm the endpoint returns the user's data.
+4. Send **POST /logout** with the same session and a CSRF token.
+5. Confirm that the session has been invalidated.
+6. Send a new request without carrying the old login session; the endpoint must require authentication again.
 
 ~~~mermaid
 sequenceDiagram
@@ -34,22 +34,22 @@ sequenceDiagram
     participant S as HttpSession
     participant P as GET /profile
     T->>F: POST /login + credentials + CSRF
-    F->>S: Lưu SecurityContext của alice
-    F-->>T: Login thành công, trả session
+    F->>S: Save alice's SecurityContext
+    F-->>T: Login succeeds, return session
     T->>P: GET /profile + session
     P-->>T: 200 OK, alice
-    T->>F: POST /logout + cùng session + CSRF
-    F->>S: Xóa context và invalidate session
+    T->>F: POST /logout + same session + CSRF
+    F->>S: Clear context and invalidate session
     F-->>T: Logout success
-    T->>P: GET /profile, không có session đăng nhập
-    F-->>T: Redirect đến /login
+    T->>P: GET /profile, no login session
+    F-->>T: Redirect to /login
 ~~~
 
-**Điểm cần chứng minh:** cùng một phiên cho phép truy cập trước logout; sau logout, một request độc lập không còn kế thừa Authentication. Với form login mặc định, request chưa xác thực thường được chuyển hướng đến trang đăng nhập. Nếu API dùng HTTP Basic hoặc bearer token, response thường là 401 thay vì redirect.
+**What must be proven:** the same session grants access before logout; after logout, an independent request no longer inherits Authentication. With default form login, unauthenticated requests are typically redirected to the login page. If an API uses HTTP Basic or bearer tokens, the response is typically 401 rather than a redirect.
 
-## 3. Ứng dụng mẫu
+## 3. Sample Application
 
-Ví dụ dùng **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC, JUnit 5 và MockMvc. Cấu hình form login lưu trạng thái trong session:
+The example uses **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC, JUnit 5, and MockMvc. Form login configuration storing state in the session:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -101,7 +101,7 @@ class SecurityConfig {
 }
 ~~~
 
-Controller chỉ trả tên người dùng hiện tại:
+Controller returning only the current username:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -118,11 +118,11 @@ class ProfileController {
 }
 ~~~
 
-Trong ví dụ, **/profile** yêu cầu đã xác thực. Form login mặc định tiếp nhận POST /login, còn logout mặc định dùng POST /logout khi CSRF đang bật. Cấu hình **IF_REQUIRED** cho phép Spring Security tạo session khi cần lưu SecurityContext.
+In the example, **/profile** requires authentication. Default form login accepts POST /login, while default logout uses POST /logout when CSRF is enabled. Configuring **IF_REQUIRED** allows Spring Security to create a session when needed to save the SecurityContext.
 
-## 4. Bộ test đầy đủ với MockMvc
+## 4. Complete Test Suite with MockMvc
 
-Bộ test sau xác minh quyền truy cập trước và sau logout. Helper **loginAsAlice()** thực hiện login qua filter chain và lấy session thực tế từ request, nhờ đó test không vô tình dùng một Authentication giả lập.
+The test suite below verifies access before and after logout. The **loginAsAlice()** helper logs in through the filter chain and captures the actual session from the request, ensuring the test does not accidentally use a simulated Authentication.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -188,14 +188,14 @@ class AccessAfterLogoutTest {
             throws Exception {
         MockHttpSession authenticatedSession = loginAsAlice();
 
-        // Trước logout: cùng phiên đã đăng nhập đọc được tài nguyên.
+        // Before logout: the same logged-in session can read the resource.
         mockMvc.perform(get("/profile").session(authenticatedSession))
                 .andExpect(status().isOk())
                 .andExpect(content().string("alice"));
 
         logout(authenticatedSession);
 
-        // Sau logout: request mới không mang session cũ.
+        // After logout: a new request without carrying the old session.
         mockMvc.perform(get("/profile"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(header().string("Location", endsWith("/login")));
@@ -216,8 +216,8 @@ class AccessAfterLogoutTest {
         mockMvc.perform(get("/profile").session(freshSession))
                 .andExpect(status().is3xxRedirection());
 
-        // Request cache có thể thêm thuộc tính riêng, nhưng không có
-        // SecurityContext xác thực của alice trong session mới.
+        // Request cache may add its own attribute, but there is no
+        // authenticated SecurityContext for alice in the fresh session.
         assertThat(freshSession.getAttribute(
                 HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY))
                 .isNull();
@@ -247,68 +247,68 @@ class AccessAfterLogoutTest {
 }
 ~~~
 
-### 4.1. Vì sao không truyền session cũ sau logout?
+### 4.1. Why Not Pass the Old Session After Logout?
 
-Sau khi logout, session đã bị invalid. Không nên gọi:
+After logout, the session has been invalidated. You should not call:
 
 ~~~java
 mockMvc.perform(get("/profile").session(authenticatedSession));
 ~~~
 
-với chính đối tượng MockHttpSession đã invalid. Tùy cách MockHttpSession được truy cập, thao tác này có thể phát sinh IllegalStateException và không mô phỏng đúng request từ browser.
+with the exact invalidated MockHttpSession object. Depending on how MockHttpSession is accessed, doing so can throw an IllegalStateException and does not accurately simulate a browser request.
 
-Trình duyệt thật có thể vẫn còn cookie JSESSIONID cũ cho đến khi nhận được chỉ thị xóa cookie hoặc cookie hết hạn. Khi server đã invalidate session, cookie cũ không thể khôi phục SecurityContext đã bị xóa. Trong MockMvc, cách kiểm tra luồng ứng dụng sau logout là gửi request mới không gắn session cũ, hoặc dùng một MockHttpSession mới chưa xác thực.
+A real browser may still hold the old JSESSIONID cookie until it receives a cookie-deletion directive or the cookie expires. Once the server has invalidated the session, the old cookie cannot restore the deleted SecurityContext. In MockMvc, the way to test post-logout application flow is to send a new request without the old session, or use a fresh unauthenticated MockHttpSession.
 
-### 4.2. Vì sao cần kiểm tra trước và sau logout?
+### 4.2. Why Test Both Before and After Logout?
 
-Nếu chỉ kiểm tra request sau logout bị redirect, test chưa chứng minh rằng người dùng từng đăng nhập thành công. Có thể cấu hình login sai, credentials sai hoặc filter chain chưa được nối.
+If you only verify that the post-logout request redirects, the test has not proven that the user ever logged in successfully. Login could be misconfigured, credentials wrong, or the filter chain disconnected.
 
-Vì vậy, test trước hết gọi /profile bằng session sau login và khẳng định **200 OK** cùng body **alice**. Sau logout, cùng tài nguyên phải chuyển sang trạng thái yêu cầu xác thực. Cặp assertion này chứng minh thay đổi quyền truy cập thực sự xảy ra do logout.
+Therefore, the test first calls /profile with the post-login session and asserts **200 OK** with body **alice**. After logout, the same resource must transition to requiring authentication. This pair of assertions proves the access change actually occurred because of logout.
 
-### 4.3. Request cache có thể tạo session mới
+### 4.3. Request Cache May Create a New Session
 
-Khi người dùng chưa xác thực gọi tài nguyên được bảo vệ, form login entry point có thể lưu request ban đầu để chuyển hướng trở lại sau login. Request cache có thể tạo session mới để lưu saved request. Vì thế, không nên khẳng định rằng request sau logout luôn không tạo session.
+When an unauthenticated user requests a protected resource, the form login entry point may save the initial request to redirect back after login. The request cache may create a new session to store the saved request. Therefore, do not assert that a post-logout request never creates a session.
 
-Điều cần khẳng định là **session mới không chứa Authentication đã đăng nhập của alice** và endpoint bảo vệ vẫn yêu cầu đăng nhập. Test ở trên kiểm tra SecurityContext key, không yêu cầu toàn bộ session phải rỗng.
+What must be asserted is that **the new session does not contain alice's authenticated Authentication** and the protected endpoint still requires login. The test above inspects the SecurityContext key rather than requiring the entire session to be empty.
 
-## 5. Phân biệt 302, 401 và 403
+## 5. Distinguishing 302, 401, and 403
 
-Kết quả sau logout phụ thuộc cơ chế xác thực và quy tắc phân quyền:
+The post-logout outcome depends on the authentication mechanism and authorization rules:
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 | --- | --- | --- |
-| **302 / 3xx redirect** | Chưa xác thực và được chuyển đến trang login | Form login mặc định khi GET /profile |
-| **401 Unauthorized** | Request chưa có thông tin xác thực hợp lệ | REST API dùng HTTP Basic hoặc bearer token |
-| **403 Forbidden** | Đã xác thực nhưng không đủ quyền, hoặc bị chặn bởi chính sách khác như CSRF | Alice có ROLE_USER gọi endpoint yêu cầu ROLE_ADMIN |
+| **302 / 3xx redirect** | Unauthenticated and redirected to the login page | Default form login on GET /profile |
+| **401 Unauthorized** | Request lacks valid authentication credentials | REST API using HTTP Basic or bearer tokens |
+| **403 Forbidden** | Authenticated but lacks sufficient authority, or blocked by another policy such as CSRF | Alice with ROLE_USER calling an endpoint requiring ROLE_ADMIN |
 
-**Không dùng 403 để khẳng định logout thành công.** Nếu request sau logout trả 403, hãy kiểm tra xem request có bị CSRF chặn hay không, hoặc có một Authentication khác còn tồn tại nhưng thiếu quyền. Với form login mặc định, request chưa đăng nhập thường được redirect tới login.
+**Do not use 403 to prove logout succeeded.** If a post-logout request returns 403, check whether the request was blocked by CSRF, or whether another Authentication is still present but lacks authority. With default form login, unauthenticated requests are typically redirected to login.
 
-Nếu ứng dụng có custom AuthenticationEntryPoint, AccessDeniedHandler hoặc response JSON, hãy viết assertion theo hợp đồng của ứng dụng thay vì sao chép status của ví dụ.
+If the application has a custom AuthenticationEntryPoint, AccessDeniedHandler, or JSON responses, write assertions matching your application's contract instead of copying the example's status codes.
 
-## 6. Các lỗi làm test sau logout cho kết quả sai
+## 6. Mistakes That Cause Post-Logout Tests to Produce False Results
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Request sau logout vẫn trả 200 | Request vô tình dùng Authentication mock, session khác vẫn đăng nhập, hoặc logout không khớp matcher | Dùng login thật, kiểm tra URL/method logout và session |
-| Request sau logout trả 302 nhưng test vẫn không đáng tin | Chưa chứng minh login trước đó thành công | Khẳng định GET tài nguyên trả 200 trước logout |
-| Dùng lại MockHttpSession sau invalidate gây lỗi | Session object đã invalid | Gửi request mới không gắn session cũ |
-| Request sau logout tạo session mới | Request cache, CSRF hoặc code ứng dụng tạo session | Kiểm tra SecurityContext vắng mặt thay vì yêu cầu không có session |
-| Test luôn trả 200 dù không có login | @WithMockUser, .with(user(...)) hoặc filter chain bị tắt | Bỏ danh tính mock, bảo đảm Spring Security filters hoạt động |
-| POST logout trả 403 | Thiếu CSRF token | Thêm .with(csrf()) vào request logout |
-| Request trả 401 thay vì redirect | API dùng HTTP Basic/bearer token hoặc entry point tùy chỉnh | Khẳng định status theo cấu hình API |
-| Logout session nhưng JWT vẫn dùng được | JWT stateless không phụ thuộc session | Dùng cơ chế thu hồi token nếu yêu cầu |
+| Post-logout request still returns 200 | Request accidentally uses a mock Authentication, another session is still logged in, or logout did not match | Use real login, check logout URL/method and session |
+| Post-logout request returns 302 yet test is unreliable | Prior login success was never proven | Assert GET resource returns 200 before logout |
+| Reusing MockHttpSession after invalidate throws an error | Session object is already invalid | Send a new request without attaching the old session |
+| Post-logout request creates a new session | Request cache, CSRF, or application code creates a session | Assert SecurityContext is absent rather than requiring no session |
+| Test always returns 200 even without logging in | @WithMockUser, .with(user(...)), or filter chain disabled | Remove mock identities, ensure Spring Security filters run |
+| POST logout returns 403 | Missing CSRF token | Add .with(csrf()) to the logout request |
+| Request returns 401 instead of redirecting | API uses HTTP Basic/bearer token or custom entry point | Assert status matching API configuration |
+| Session logout succeeds yet JWT still works | Stateless JWTs do not depend on sessions | Use a token revocation mechanism if required |
 
-### Tránh @WithMockUser trong bài test này
+### Avoid @WithMockUser in This Test
 
-@WithMockUser hữu ích để kiểm tra authorization khi đã có principal giả lập. Tuy nhiên, nó có thể khiến request /profile trả 200 ngay cả khi test chưa thực hiện login và chưa lưu SecurityContext vào session.
+@WithMockUser is useful for checking authorization when you already have a simulated principal. However, it can make a /profile request return 200 even when the test never executed login and never saved a SecurityContext in the session.
 
-Đối với mục tiêu xác minh **logout rồi gọi lại tài nguyên**, hãy dùng POST /login qua filter chain, lấy session từ request login và dùng session đó cho request trước logout. Như vậy, test chứng minh được luồng xác thực thực tế trong phạm vi application context.
+For the goal of verifying **logout then re-call resource**, use POST /login through the filter chain, capture the session from the login request, and use that session for the pre-logout request. That way, the test proves the actual authentication flow within the application context.
 
-## 7. Kiểm thử API stateless sau logout
+## 7. Testing Stateless APIs After Logout
 
-Đối với API dùng JWT, khái niệm logout session không giống form login. Nếu client gửi bearer token hợp lệ ở mỗi request, việc invalidate HttpSession không làm token đó hết hiệu lực.
+For APIs using JWTs, the concept of session logout differs from form login. If the client sends a valid bearer token on every request, invalidating HttpSession does not expire that token.
 
-Một test resource server có thể dùng **jwt()** để giả lập Authentication:
+A resource server test can use **jwt()** to simulate Authentication:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -321,35 +321,35 @@ void apiRequiresBearerAuthenticationOnEveryRequest() throws Exception {
                 .with(jwt().jwt(token -> token.subject("alice"))))
             .andExpect(status().isOk());
 
-    // Request mới không mang JWT phải bị từ chối.
+    // A new request without a JWT must be rejected.
     mockMvc.perform(get("/api/orders"))
             .andExpect(status().isUnauthorized());
 }
 ~~~
 
-Đây là phép kiểm thử hai request độc lập, chứng minh Authentication không tự tiếp nối giữa các request trong cấu hình stateless. jwt() tạo JwtAuthenticationToken giả lập để kiểm thử filter/authorization phía sau; nó không xác minh chữ ký, issuer, audience hoặc thời hạn của JWT thực.
+This tests two independent requests, proving Authentication does not automatically carry over across requests in a stateless configuration. jwt() creates a simulated JwtAuthenticationToken to test downstream filters/authorization; it does not verify a real JWT's signature, issuer, audience, or expiration.
 
-Nếu sản phẩm yêu cầu logout thu hồi JWT trước thời điểm hết hạn, cần kiểm thử cơ chế revocation, denylist hoặc introspection tương ứng. Xóa session cookie không thu hồi bearer token tự chứa.
+If the product requires logout to revoke a JWT before its expiration time, test the corresponding revocation, denylist, or introspection mechanism. Deleting a session cookie does not revoke a self-contained bearer token.
 
-## 8. Giới hạn của MockMvc và kiểm thử tích hợp
+## 8. MockMvc Limits and Integration Testing
 
-MockMvc chạy request trong ứng dụng Servlet mà không mở HTTP server thực. Nó phù hợp để kiểm tra filter chain, session, SecurityContext và response logic. Tuy nhiên, nó không tự kiểm chứng:
+MockMvc runs requests inside a Servlet application without opening a real HTTP server. It is well suited for checking the filter chain, sessions, SecurityContext, and response logic. However, it does not automatically verify:
 
-- Browser có lưu cookie JSESSIONID mới hay xóa cookie cũ hay không.
-- Cookie Path, Domain, Secure, HttpOnly và SameSite có được browser áp dụng đúng không.
-- Servlet container thực xử lý session ID cũ sau invalidate như thế nào.
-- Reverse proxy hoặc session store phân tán có đồng bộ trạng thái session hay không.
+- Whether browsers store a new JSESSIONID cookie or delete the old cookie.
+- Whether Cookie Path, Domain, Secure, HttpOnly, and SameSite are applied properly by browsers.
+- How a real Servlet container handles an old session ID after invalidation.
+- Whether reverse proxies or distributed session stores synchronize session state.
 
-Nếu cần kiểm chứng cookie cũ thực sự không truy cập được, hãy bổ sung test tích hợp chạy ứng dụng qua embedded Servlet container hoặc môi trường triển khai thử nghiệm. Client cần giữ cookie từ login, gửi cookie đó sau logout và xác minh tài nguyên bị từ chối. Đây là bước kiểm tra ở cấp HTTP/browser, khác với việc truyền MockHttpSession trong MockMvc.
+If you need to verify that an old cookie genuinely cannot grant access, add an integration test running the application via an embedded Servlet container or staging environment. The client must keep the cookie from login, send that cookie after logout, and verify the resource is denied. This is an HTTP/browser-level check, distinct from passing MockHttpSession in MockMvc.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-1. Chạy protectedResourceIsAvailableBeforeLogoutAndDeniedAfterwards. Xác minh response trước logout là 200, sau logout là redirect login.
-2. Bỏ .session(authenticatedSession) ở request trước logout. Quan sát vì sao test không còn chứng minh trạng thái đăng nhập.
-3. Sau logout, thử dùng một MockHttpSession mới. Xác minh SecurityContext của alice không được kế thừa.
-4. Dùng @WithMockUser cho test riêng, so sánh với test đăng nhập thực. Giải thích vì sao test mock không chứng minh session đã bị logout.
-5. Thay form login bằng HTTP Basic và xác minh request sau logout không credentials trả 401.
-6. Với API JWT, mô phỏng request có jwt() rồi gọi request độc lập không có token; kiểm tra API từ chối request thứ hai.
-7. Bổ sung test tích hợp dùng HTTP client giữ cookie để xác minh cookie/session cũ sau logout không truy cập được tài nguyên.
+1. Run `protectedResourceIsAvailableBeforeLogoutAndDeniedAfterwards`. Verify the response before logout is 200 and after logout is a login redirect.
+2. Remove `.session(authenticatedSession)` from the pre-logout request. Observe why the test no longer proves login state.
+3. After logout, try using a fresh MockHttpSession. Verify that alice's SecurityContext is not inherited.
+4. Use @WithMockUser in a separate test and compare it with a real login test. Explain why the mock test does not prove the session was logged out.
+5. Replace form login with HTTP Basic and verify that a post-logout request without credentials returns 401.
+6. For a JWT API, simulate a request with jwt() and then make an independent request without a token; verify the API rejects the second request.
+7. Add an integration test using a cookie-retaining HTTP client to verify that an old cookie/session cannot access resources after logout.
 
-Một bài kiểm thử logout có giá trị phải chứng minh được **người dùng đã truy cập được tài nguyên trước logout và bị từ chối khi gọi lại sau logout**. Khi kết hợp việc kiểm tra session invalid, request mới và response theo đúng cơ chế xác thực, test giúp phát hiện trường hợp logout chỉ trả thành công trên giao diện nhưng trạng thái đăng nhập vẫn còn hiệu lực.
+A valuable logout test must prove that **the user could access the resource before logout and is denied when calling it again after logout**. By combining session invalidation checks, fresh requests, and response assertions matching the authentication mechanism, the test catches cases where logout only reports success in the UI while the login state remains active.

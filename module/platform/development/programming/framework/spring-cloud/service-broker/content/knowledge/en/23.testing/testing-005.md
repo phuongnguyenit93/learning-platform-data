@@ -1,60 +1,60 @@
-# Kiểm thử hợp đồng JSON, HTTP status và header OSB
+# Testing JSON Contracts, HTTP Statuses, and OSB Headers
 
-Service broker giao tiếp với nền tảng bằng Open Service Broker API (OSB API). Hai bên không chỉ trao đổi dữ liệu nghiệp vụ mà còn phải tuân thủ chính xác hợp đồng HTTP: endpoint, method, query parameter, header, JSON request, JSON response và status code. Một broker có thể tạo database thành công ở provider nhưng vẫn bị nền tảng coi là thất bại nếu trả sai status, thiếu operation ID hoặc dùng sai cấu trúc JSON.
+A service broker communicates with a platform using the Open Service Broker API (OSB API). Both parties not only exchange business data but must also strictly follow the HTTP contract: endpoints, methods, query parameters, headers, JSON requests, JSON responses, and status codes. A broker might provision a database successfully on the provider and still be treated as failed by the platform if it returns the wrong status, omits an operation ID, or uses the wrong JSON structure.
 
-Contract test (kiểm thử hợp đồng) xác minh rằng request và response của broker phù hợp với giao thức mà nền tảng mong đợi. Với `SPRING_CLOUD_SERVICE_BROKER`, cần kiểm tra cả luồng đồng bộ và bất đồng bộ của catalog, provision, update, deprovision, bind, unbind và `last_operation`; đồng thời xác minh các header như `X-Broker-API-Version`, `Content-Type`, `Accept` và header nhận diện nền tảng nếu được sử dụng.
+Contract tests verify that broker requests and responses conform to the protocol the platform expects. With `SPRING_CLOUD_SERVICE_BROKER`, you must test both synchronous and asynchronous flows for catalog, provision, update, deprovision, bind, unbind, and `last_operation`; while verifying headers such as `X-Broker-API-Version`, `Content-Type`, `Accept`, and platform identity headers when used.
 
-Mục tiêu là phát hiện lỗi tương thích ngay trong quá trình phát triển và CI, trước khi broker được đăng ký vào Cloud Foundry hoặc một nền tảng hỗ trợ OSB khác.
+The goal is to catch compatibility issues early during development and CI, before registering the broker with Cloud Foundry or another OSB-compatible platform.
 
-## 1. Contract test kiểm tra điều gì?
+## 1. What Do Contract Tests Verify?
 
-Một endpoint có thể trả HTTP `200 OK` nhưng body không đúng schema; hoặc trả JSON đúng nhưng status không phù hợp với trạng thái thao tác. Vì vậy, contract test phải kiểm tra nhiều lớp cùng lúc.
+An endpoint might return HTTP `200 OK` with a body that violates the schema; or return valid JSON with a status inappropriate for the operation's state. Therefore, contract tests must verify multiple layers together.
 
-| Lớp hợp đồng | Nội dung cần kiểm tra | Ví dụ lỗi |
+| Contract Layer | What to Verify | Example Bug |
 |---|---|---|
-| HTTP routing | Method, path, query parameter | Dùng `POST` thay `PUT` cho provision |
-| Request headers | API version, content type, authentication | Thiếu `X-Broker-API-Version` |
-| Request JSON | Tên field, kiểu dữ liệu, cấu trúc lồng nhau | `plan_id` bị gửi thành `planId` |
-| Response status | Status được OSB quy định cho endpoint và kết quả | Trả `204` cho DELETE thay `200` |
-| Response headers | Content type, header hỗ trợ polling nếu có | JSON response nhưng thiếu Content-Type phù hợp |
-| Response JSON | Field bắt buộc, field tùy chọn và kiểu dữ liệu | `operation` bị trả thành số thay vì string |
-| Error response | Error code và description | Trả HTML stack trace thay vì error JSON |
-| Lifecycle semantics | Retry, async polling, idempotency | Retry provision tạo thêm database |
+| HTTP routing | Method, path, query parameters | Using `POST` instead of `PUT` for provision |
+| Request headers | API version, content type, authentication | Missing `X-Broker-API-Version` |
+| Request JSON | Field names, data types, nested structures | `plan_id` sent as `planId` |
+| Response status | Status prescribed by OSB for endpoint and outcome | Returning `204` for DELETE instead of `200` |
+| Response headers | Content type, polling hint headers if applicable | JSON response missing appropriate Content-Type |
+| Response JSON | Required fields, optional fields, and data types | `operation` returned as a number instead of a string |
+| Error response | Error code and description | Returning an HTML stack trace instead of error JSON |
+| Lifecycle semantics | Retries, async polling, idempotency | Provision retry creates an extra database |
 
-Contract test không chỉ kiểm tra controller đã nhận request. Nó kiểm tra hành vi quan sát được từ phía nền tảng, vì đó là thứ quyết định broker có tương thích hay không.
+Contract tests do not merely check that a controller received a request. They verify behavior observable from the platform's perspective, because that determines whether the broker is compatible.
 
-## 2. Phân biệt unit test, integration test và contract test
+## 2. Distinguishing Unit Tests, Integration Tests, and Contract Tests
 
-Ba loại test có mục đích khác nhau và bổ sung cho nhau.
+These three test types have distinct purposes and complement one another.
 
-| Loại test | Phạm vi | Câu hỏi chính |
+| Test Type | Scope | Primary Question |
 |---|---|---|
-| Unit test | Một mapper, validator hoặc use case | Logic nội bộ có đúng không? |
-| Integration test | Spring application, database, security filter, provider adapter giả lập | Các thành phần có phối hợp đúng không? |
-| Contract test | HTTP request/response quan sát từ client OSB | Broker có tuân thủ giao thức không? |
-| End-to-end test | Broker với Cloud Foundry hoặc nền tảng thử nghiệm | Nền tảng thực tế có thể provision, bind và thu hồi không? |
+| Unit test | A mapper, validator, or use case | Is internal logic accurate? |
+| Integration test | Spring application, database, security filters, mocked provider adapter | Do components collaborate properly? |
+| Contract test | HTTP request/response observed by an OSB client | Does the broker conform to the protocol? |
+| End-to-end test | Broker with Cloud Foundry or a test platform | Can a real platform provision, bind, and revoke? |
 
-Ví dụ, unit test có thể chứng minh `ProvisionResult` được ánh xạ thành response model đúng. Contract test cần xác minh HTTP endpoint thực sự trả `201 Created` hoặc `202 Accepted`, body đúng và header đúng. Một test gọi trực tiếp method Java không thể thay thế kiểm tra HTTP contract.
+For example, a unit test can prove `ProvisionResult` maps to a response model accurately. A contract test must verify the HTTP endpoint actually returns `201 Created` or `202 Accepted`, the right body, and the right headers. Calling a Java method directly cannot substitute for HTTP contract verification.
 
-## 3. Phiên bản OSB API và header `X-Broker-API-Version`
+## 3. OSB API Versions and the `X-Broker-API-Version` Header
 
-Nền tảng gửi header `X-Broker-API-Version` để cho broker biết phiên bản OSB API mà request tuân theo. Ví dụ:
+The platform sends the `X-Broker-API-Version` header to inform the broker which OSB API version the request follows. Example:
 
 ```http
 X-Broker-API-Version: 2.17
 ```
 
-Contract test nên xác minh:
+Contract tests should verify:
 
-- Request hợp lệ có phiên bản được broker hỗ trợ được chấp nhận.
-- Broker không diễn giải request theo một phiên bản khác với header.
-- Phiên bản không được hỗ trợ được xử lý theo hợp đồng OSB, thường là `412 Precondition Failed`.
-- Thay đổi API version không âm thầm làm thay đổi semantics của status, body hoặc field.
-- Các phiên bản mà broker công bố hỗ trợ được kiểm tra bằng test matrix riêng.
+- Valid requests with a broker-supported version are accepted.
+- The broker does not interpret the request under a different version than the header specifies.
+- Unsupported versions are handled per the OSB contract, typically `412 Precondition Failed`.
+- API version changes do not silently alter status, body, or field semantics.
+- Every version the broker claims to support is verified by a dedicated test matrix.
 
-Không hard-code một phiên bản trong toàn bộ test nếu broker có chủ đích hỗ trợ nhiều phiên bản. Có thể khai báo constant hoặc test parameter để mỗi phiên bản được kiểm tra tường minh.
+Do not hardcode a single version across all tests if the broker intentionally supports multiple versions. Declare constants or test parameters so each version is tested explicitly.
 
-Ví dụ khai báo:
+Example declaration:
 
 ```java
 final class OsbContract {
@@ -64,35 +64,35 @@ final class OsbContract {
 }
 ```
 
-Tên header HTTP không phân biệt chữ hoa/chữ thường theo chuẩn HTTP, nhưng test nên dùng cách viết chuẩn để tài liệu và log nhất quán.
+HTTP header names are case-insensitive per the HTTP standard, but tests should use canonical casing for consistent documentation and logs.
 
-## 4. Các header cần kiểm tra
+## 4. Headers to Verify
 
-Không phải mọi header đều có cùng vai trò. Một số là thành phần giao thức, một số phụ thuộc cấu hình triển khai.
+Not every header plays the same role. Some are protocol elements, while others depend on deployment configuration.
 
-| Header | Chiều | Mục đích | Cách kiểm thử |
+| Header | Direction | Purpose | How to Test |
 |---|---|---|---|
-| `X-Broker-API-Version` | Request | Phiên bản OSB API | Có mặt, đúng định dạng và được hỗ trợ |
-| `Content-Type` | Request | Kiểu body gửi đến broker | `application/json` khi gửi JSON body |
-| `Accept` | Request | Kiểu response client chấp nhận | Broker trả định dạng phù hợp |
-| `Authorization` | Request | Xác thực nền tảng với broker | Thiếu/sai credential bị từ chối |
-| `X-Broker-API-Originating-Identity` | Request, nếu nền tảng gửi | Thông tin actor/platform theo extension OSB | Parse đúng, không dùng thay authentication |
-| `Content-Type` | Response | Kiểu response body | JSON response dùng `application/json` |
-| `Retry-After` | Response, khi áp dụng | Gợi ý thời gian trước lần polling tiếp theo | Giá trị hợp lệ và nhất quán với async policy |
+| `X-Broker-API-Version` | Request | OSB API version | Present, well-formed, and supported |
+| `Content-Type` | Request | Body format sent to broker | `application/json` when sending JSON body |
+| `Accept` | Request | Response format accepted by client | Broker returns matching format |
+| `Authorization` | Request | Authenticates platform to broker | Missing/wrong credentials rejected |
+| `X-Broker-API-Originating-Identity` | Request, if sent by platform | Actor/platform info per OSB extension | Parsed properly; never used instead of authentication |
+| `Content-Type` | Response | Response body format | JSON responses use `application/json` |
+| `Retry-After` | Response, when applicable | Suggested wait before next poll | Valid value consistent with async policy |
 
 ### `X-Broker-API-Originating-Identity`
 
-Cloud Foundry có thể gửi header `X-Broker-API-Originating-Identity` để cung cấp danh tính nguồn khởi tạo thao tác. Header này thường mang thông tin platform và value đã được encode theo quy ước của nền tảng. Nếu broker sử dụng nó để audit hoặc policy, cần kiểm tra đúng định dạng, decode an toàn và giới hạn kích thước.
+Cloud Foundry can send the `X-Broker-API-Originating-Identity` header to provide information on the originating identity. This header typically carries platform name and an encoded value per platform conventions. If the broker uses it for auditing or policy, verify proper format validation, safe decoding, and size limits.
 
-Header originating identity không thay thế `Authorization`. Không được cấp quyền chỉ vì body/header tự khai báo một organization, space hoặc user. Danh tính có thẩm quyền phải đến từ trust boundary đã xác minh của nền tảng.
+The originating identity header does not replace `Authorization`. Never grant permissions merely because a body or header self-declares an organization, space, or user. Authoritative identity must come from the platform's verified trust boundary.
 
-### Correlation ID và header riêng
+### Correlation IDs and Custom Headers
 
-Một số môi trường thêm `X-Correlation-ID`, trace header hoặc header riêng của gateway. Chúng hữu ích cho observability nhưng không tự động là header chuẩn của OSB API. Contract test nên phân loại header bắt buộc theo OSB và header mở rộng theo cấu hình nền tảng, tránh vô tình làm broker phụ thuộc vào một header chỉ có ở môi trường phát triển.
+Some environments add `X-Correlation-ID`, trace headers, or gateway-specific headers. They are useful for observability but are not automatically standard OSB API headers. Contract tests should distinguish mandatory OSB headers from platform-configured extension headers, avoiding accidental dependence on headers present only in dev environments.
 
-## 5. Quy tắc kiểm tra JSON request
+## 5. Rules for Testing JSON Requests
 
-JSON là định dạng truyền dữ liệu nhưng tên field và kiểu dữ liệu vẫn thuộc hợp đồng. Ví dụ request provision:
+JSON is a transport format, yet field names and data types remain part of the contract. Example provision request:
 
 ```json
 {
@@ -112,21 +112,21 @@ JSON là định dạng truyền dữ liệu nhưng tên field và kiểu dữ l
 }
 ```
 
-Contract test cần xác minh:
+Contract tests must verify:
 
-- `service_id` và `plan_id` là string theo định dạng giao thức.
-- `context` là object nếu được gửi.
-- `parameters` là object và được validate theo schema riêng của service/plan.
-- Boolean không bị deserialize thành string như `"true"`.
-- Số không bị gửi thành chuỗi nếu schema yêu cầu number/integer.
-- Field tùy chọn vắng mặt được xử lý đúng; không tự biến `null`, `""` và field không tồn tại thành cùng một trạng thái nếu nghiệp vụ phân biệt chúng.
-- Tên field theo snake_case của OSB không bị thay bằng camelCase của Java model.
+- `service_id` and `plan_id` are strings matching protocol format.
+- `context` is an object when provided.
+- `parameters` is an object validated against the service/plan's specific schema.
+- Booleans are not deserialized as strings like `"true"`.
+- Numbers are not sent as strings when the schema requires number/integer.
+- Absent optional fields are handled accurately; do not collapse `null`, `""`, and missing fields into the same state if business logic distinguishes them.
+- OSB `snake_case` field names are not replaced with Java model `camelCase`.
 
-Không nên kiểm tra JSON bằng so sánh chuỗi nguyên văn vì thứ tự property không có ý nghĩa trong JSON object. Dùng JSONPath, Jackson tree hoặc JSON Schema để kiểm tra cấu trúc và giá trị.
+Do not verify JSON via verbatim string comparison because property order is meaningless in JSON objects. Use JSONPath, Jackson trees, or JSON Schema to verify structure and values.
 
-## 6. Kiểm tra JSON response và schema
+## 6. Verifying JSON Responses and Schemas
 
-Response phải có field và kiểu dữ liệu đúng theo endpoint. Ví dụ catalog:
+Responses must contain the exact fields and types expected for each endpoint. Example catalog:
 
 ```json
 {
@@ -149,94 +149,94 @@ Response phải có field và kiểu dữ liệu đúng theo endpoint. Ví dụ 
 }
 ```
 
-Một test chỉ xác nhận `services` tồn tại là chưa đủ. Nên kiểm tra:
+A test checking only that `services` exists is insufficient. Verify:
 
-- `services` là array.
-- Mỗi service có `id`, `name`, `description` theo schema.
-- `id` duy nhất trong catalog.
-- `bindable` là boolean.
-- `plans` là array và mỗi plan có `id`, `name`, `description`.
-- Plan ID duy nhất trong phạm vi service theo quy tắc catalog.
-- Các capability như `instances_retrievable`, `bindings_retrievable`, `plan_updateable` hoặc schema chỉ xuất hiện khi có ý nghĩa và đúng kiểu.
-- JSON không vô tình chứa password, token hoặc provider credential.
+- `services` is an array.
+- Each service has `id`, `name`, and `description` per schema.
+- `id` is unique within the catalog.
+- `bindable` is a boolean.
+- `plans` is an array and each plan has `id`, `name`, and `description`.
+- Plan ID is unique within the service per catalog rules.
+- Capabilities such as `instances_retrievable`, `bindings_retrievable`, `plan_updateable`, or schemas appear only when meaningful and with the right types.
+- JSON does not accidentally expose passwords, tokens, or provider credentials.
 
-Có thể validate response bằng JSON Schema. Schema test nên theo đúng phiên bản OSB mà broker công bố; không tự tạo schema hẹp hơn đặc tả đến mức từ chối field extension hợp lệ.
+Responses can be validated with JSON Schema. Schema tests should match the exact OSB version advertised by the broker; do not author schemas narrower than the spec that reject valid extension fields.
 
-## 7. Kiểm tra status code theo endpoint
+## 7. Verifying Status Codes by Endpoint
 
-Status code là một phần quan trọng của contract. Không nên chỉ assert rằng response nằm trong dải `2xx`.
+Status codes are a critical part of the contract. Do not assert only that the response falls in the `2xx` range.
 
-| Endpoint | Kết quả đồng bộ | Kết quả bất đồng bộ | Các tình huống lỗi đáng kiểm tra |
+| Endpoint | Synchronous Outcome | Asynchronous Outcome | Error Cases Worth Testing |
 |---|---|---|---|
-| `GET /v2/catalog` | `200` | Không áp dụng | `401`, `412`, `5xx` |
-| `PUT /v2/service_instances/{id}` provision | `201` khi tạo mới; `200` cho request lặp phù hợp | `202` | `400`, `409`, `422`, `5xx` |
+| `GET /v2/catalog` | `200` | Not applicable | `401`, `412`, `5xx` |
+| `PUT /v2/service_instances/{id}` provision | `201` on new creation; `200` on matching retry | `202` | `400`, `409`, `422`, `5xx` |
 | `PATCH /v2/service_instances/{id}` update | `200` | `202` | `400`, `404`, `409`, `422`, `5xx` |
-| `DELETE /v2/service_instances/{id}` deprovision | `200` | `202` | `410` nếu instance không tồn tại, lỗi provider |
-| `PUT .../service_bindings/{binding_id}` bind | `201` khi tạo mới; `200` khi request lặp phù hợp | `202` | `400`, `404`, `409`, `422`, `5xx` |
-| `DELETE .../service_bindings/{binding_id}` unbind | `200` | `202` | `410` nếu binding không tồn tại |
-| `GET .../last_operation` | `200` với state | Không áp dụng | `404`; `410` trong polling async delete theo điều kiện đặc tả |
-| `GET instance/binding` | `200` nếu capability được công bố và resource tồn tại | Không áp dụng | `404` nếu không tìm thấy |
+| `DELETE /v2/service_instances/{id}` deprovision | `200` | `202` | `410` if instance does not exist, provider errors |
+| `PUT .../service_bindings/{binding_id}` bind | `201` on new creation; `200` on matching retry | `202` | `400`, `404`, `409`, `422`, `5xx` |
+| `DELETE .../service_bindings/{binding_id}` unbind | `200` | `202` | `410` if binding does not exist |
+| `GET .../last_operation` | `200` with state | Not applicable | `404`; `410` during async delete polling per spec conditions |
+| `GET instance/binding` | `200` if capability advertised and resource exists | Not applicable | `404` if not found |
 
-Không dùng `204 No Content` thay cho status được OSB quy định chỉ vì response body rỗng. Contract test cần assert chính xác `200`, `201`, `202` hoặc `410` theo endpoint và trạng thái, không dùng `is2xxSuccessful()` làm assertion duy nhất.
+Do not substitute `204 No Content` for an OSB-mandated status merely because the response body is empty. Contract tests must assert exact statuses like `200`, `201`, `202`, or `410` per endpoint and state, never relying on `is2xxSuccessful()` alone.
 
-## 8. Phân biệt HTTP status với trạng thái nghiệp vụ
+## 8. Distinguishing HTTP Status from Business State
 
-HTTP `200 OK` trên endpoint `last_operation` chỉ có nghĩa broker đã đọc và trả trạng thái thành công. Operation bên trong có thể đang `in progress`, `succeeded` hoặc `failed`.
+HTTP `200 OK` on the `last_operation` endpoint only means the broker read and returned the status successfully. Internally, the operation may be `in progress`, `succeeded`, or `failed`.
 
-Ví dụ response:
+Example responses:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang tạo database"
+  "description": "Creating database"
 }
 ```
 
 ```json
 {
   "state": "succeeded",
-  "description": "Database đã sẵn sàng"
+  "description": "Database is ready"
 }
 ```
 
 ```json
 {
   "state": "failed",
-  "description": "Provider từ chối do hết quota"
+  "description": "Provider rejected due to quota exhaustion"
 }
 ```
 
-Contract test phải kiểm tra cả status `200` và giá trị `state`. Nếu test chỉ kiểm tra status, broker có thể trả `200` cùng `state=failed` mà test vẫn xanh dù nghiệp vụ thất bại.
+Contract tests must verify both status `200` and the `state` value. If a test checks only the status, a broker could return `200` with `state=failed` and the test would still pass despite business failure.
 
-Ngược lại, một response `202 Accepted` ở provision có nghĩa thao tác được chấp nhận nhưng chưa hoàn tất. Test phải xác minh operation ID có mặt, có kiểu string và có thể dùng để truy vấn `last_operation`.
+Conversely, a `202 Accepted` response on provision means the operation was accepted but is not yet finished. Tests must verify an operation ID is present, is a string, and can be used to poll `last_operation`.
 
-## 9. Kiểm thử response đồng bộ và bất đồng bộ
+## 9. Testing Synchronous and Asynchronous Responses
 
-Với thao tác hỗ trợ async, cần có ít nhất hai nhóm test.
+For operations supporting async, at least two test groups are required.
 
-### Đồng bộ
+### Synchronous
 
-- Request không yêu cầu async.
-- Provider giả lập hoàn tất trong thời gian xử lý.
-- Broker trả status đồng bộ theo endpoint.
-- Response body đúng schema; với thao tác không cần body, test xác minh body rỗng theo hợp đồng.
-- Không tạo operation record thừa nếu implementation không cần operation cho luồng sync.
+- Request does not request async.
+- Mocked provider completes within request handling time.
+- Broker returns the synchronous status for the endpoint.
+- Response body matches the schema; for operations needing no body, verify an empty body per contract.
+- No unnecessary operation record is created if the implementation does not require one for sync flows.
 
-### Bất đồng bộ
+### Asynchronous
 
-- Request gửi `accepts_incomplete=true`.
-- Broker ghi operation bền vững trước khi trả response.
-- Response là `202 Accepted` với operation ID.
-- Nền tảng polling đúng endpoint `last_operation`.
-- Trạng thái chuyển từ `in progress` sang `succeeded` hoặc `failed`.
-- Operation ID không thay đổi khi request được retry cho cùng operation.
-- Broker không trả credentials hoặc thông tin tài nguyên chưa sẵn sàng trong response async ban đầu nếu hợp đồng yêu cầu đợi hoàn tất.
+- Request sends `accepts_incomplete=true`.
+- Broker persists the operation durably before returning the response.
+- Response is `202 Accepted` with an operation ID.
+- Platform polls the exact `last_operation` endpoint.
+- State transitions from `in progress` to `succeeded` or `failed`.
+- Operation ID does not change when requests are retried for the same operation.
+- Broker does not return credentials or unready resource details in the initial async response if the contract requires waiting for completion.
 
-Nếu broker chỉ hỗ trợ async cho một thao tác nhưng request không gửi `accepts_incomplete=true`, test cần xác minh lỗi `422` với `error=AsyncRequired`. Nếu request yêu cầu async nhưng broker không hỗ trợ, kiểm tra `AsyncNotSupported` theo capability và semantics OSB.
+If the broker only supports async for an operation and the request omits `accepts_incomplete=true`, tests must verify error `422` with `error=AsyncRequired`. If the request asks for async when the broker does not support it, test `AsyncNotSupported` per capabilities and OSB semantics.
 
-## 10. Kiểm thử error response
+## 10. Testing Error Responses
 
-Error response cũng là JSON contract. Ví dụ:
+Error responses are also part of the JSON contract. Example:
 
 ```http
 HTTP/1.1 422 Unprocessable Entity
@@ -250,17 +250,17 @@ Content-Type: application/json
 }
 ```
 
-Các assertion cần có:
+Required assertions:
 
-- Status code phù hợp với loại lỗi.
-- `Content-Type` là JSON khi có JSON error body.
-- `error` là mã lỗi ổn định, không phải tên exception Java tùy ý.
-- `description` là string có thể hiển thị cho người dùng hoặc vận hành.
-- Không có stack trace, SQL, provider token, password hoặc secret.
-- Không trả HTTP `200` cùng body báo lỗi nghiệp vụ.
-- Lỗi authentication/authorization không tiết lộ resource của tenant khác.
+- Status code matches the error category.
+- `Content-Type` is JSON when returning a JSON error body.
+- `error` is a stable error code, not an arbitrary Java exception class name.
+- `description` is a string suitable for users or operators.
+- No stack traces, SQL, provider tokens, passwords, or secrets.
+- Never return HTTP `200` with a business error payload.
+- Authentication/authorization errors do not leak another tenant's resources.
 
-Ví dụ một error body tối thiểu:
+Example minimal error body:
 
 ```json
 {
@@ -269,41 +269,41 @@ Ví dụ một error body tối thiểu:
 }
 ```
 
-Không nên assert toàn bộ câu description nếu câu chữ có thể được cải thiện mà không đổi semantics. Hãy assert error code và một phần thông điệp quan trọng; dùng snapshot test cho nội dung chỉ khi sản phẩm cần giữ nguyên văn bản.
+Avoid asserting the entire `description` sentence if wording may be refined without altering semantics. Assert the error code and key phrase; use full-text snapshot assertions only when exact wording is a product requirement.
 
-## 11. Kiểm thử idempotency và conflict
+## 11. Testing Idempotency and Conflicts
 
-Nền tảng có thể retry request khi timeout hoặc mất response. Contract test cần kiểm tra hành vi quan sát được:
+Platforms may retry requests upon timeouts or lost responses. Contract tests must verify observable behavior:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Provision lần đầu | `201` và một instance được tạo |
-| Provision lặp cùng ID, cùng parameters sau khi hoàn tất | `200` theo semantics idempotent của OSB; không tạo provider resource thứ hai |
-| Provision lặp khi operation đang chạy | `202` và cùng operation ID |
-| Provision cùng ID nhưng parameters khác | `409 Conflict` |
-| Bind lần đầu | `201` và một binding/credential được tạo |
-| Bind lặp cùng binding ID và parameters | `200` theo điều kiện đặc tả; không tạo principal thứ hai |
-| Bind cùng ID nhưng parameters khác | `409 Conflict` |
-| DELETE được gửi lại sau khi xóa | Xử lý `410 Gone` khi resource không còn tồn tại |
-| Hai request đồng thời cùng ID | Chỉ một side effect; response nhất quán |
+| First provision | `201` and one instance created |
+| Repeated provision with same ID and parameters after completion | `200` per OSB idempotency semantics; no second provider resource created |
+| Repeated provision while operation is running | `202` with the same operation ID |
+| Provision with same ID but different parameters | `409 Conflict` |
+| First bind | `201` and one binding/credential created |
+| Repeated bind with same binding ID and parameters | `200` per spec conditions; no second principal created |
+| Bind with same ID but different parameters | `409 Conflict` |
+| DELETE re-sent after deletion | Returns `410 Gone` when resource no longer exists |
+| Two concurrent requests with the same ID | Only one side effect; consistent responses |
 
-Không chỉ kiểm tra HTTP response. Dùng mock provider verify số lần gọi hoặc đọc repository để xác minh không có resource, principal hay operation trùng.
+Do not inspect only the HTTP response. Use mocked providers to verify invocation counts or read repositories to ensure no duplicate resources, principals, or operations exist.
 
-## 12. Kiểm thử catalog contract
+## 12. Testing the Catalog Contract
 
-Catalog là endpoint đầu tiên nền tảng thường đọc khi đăng ký broker. Test catalog nên xác minh:
+The catalog is usually the first endpoint a platform reads when registering a broker. Catalog tests should verify:
 
-- HTTP `GET /v2/catalog` trả `200`.
-- Response có `Content-Type: application/json`.
-- Root object có `services` là array.
-- Service ID và plan ID ổn định, không trùng.
-- `bindable` phản ánh khả năng thực tế.
-- Plan metadata, cost, schemas và capabilities có cấu trúc hợp lệ nếu được công bố.
-- Catalog không lộ provider account, internal hostname, credential hoặc dữ liệu tenant.
-- Catalog response có thể được đọc lặp mà không làm thay đổi trạng thái.
-- Header API version được xử lý đúng.
+- HTTP `GET /v2/catalog` returns `200`.
+- Response has `Content-Type: application/json`.
+- Root object has `services` as an array.
+- Service IDs and plan IDs are stable and unique.
+- `bindable` reflects actual capability.
+- Plan metadata, costs, schemas, and capabilities have valid structure when published.
+- Catalog never leaks provider accounts, internal hostnames, credentials, or tenant data.
+- Catalog responses can be read repeatedly without mutating state.
+- API version header is handled properly.
 
-Ví dụ test bằng WebTestClient:
+Example test using `WebTestClient`:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -334,11 +334,11 @@ class CatalogContractTest {
 }
 ```
 
-Đây là ví dụ cho Spring WebFlux. Nếu ứng dụng dùng Spring MVC, có thể dùng MockMvc với các assertion tương đương. Credential trong test phải là giá trị giả lập, không dùng thông tin production.
+This example uses Spring WebFlux. If the application uses Spring MVC, use `MockMvc` with equivalent assertions. Credentials in tests must be dummy values, never production credentials.
 
-## 13. Kiểm thử provision và header/body
+## 13. Testing Provisioning and Headers/Body
 
-Ví dụ kiểm tra provision đồng bộ:
+Example testing synchronous provisioning:
 
 ```java
 @Test
@@ -360,7 +360,7 @@ void provisionCreatesNewInstance() {
 }
 ```
 
-Ví dụ kiểm tra async:
+Example testing async:
 
 ```java
 @Test
@@ -381,19 +381,19 @@ void provisionCanBeAcceptedAsynchronously() {
 }
 ```
 
-Test async nên lấy operation ID từ response, sau đó gọi `last_operation` bằng ID thực tế để kiểm tra vòng đời thay vì chỉ kiểm tra `202`.
+Async tests should extract the operation ID from the response and then call `last_operation` with that actual ID to verify the lifecycle rather than checking only `202`.
 
-## 14. Kiểm thử `last_operation`
+## 14. Testing `last_operation`
 
-Một test có thể mô phỏng provider job tiến triển qua các trạng thái:
+A test can simulate a provider job progressing through states:
 
-1. Khi operation mới được tiếp nhận, `last_operation` trả `200` và `state=in progress`.
-2. Sau khi provider hoàn tất, endpoint trả `200` và `state=succeeded`.
-3. Nếu provider thất bại cuối cùng, endpoint trả `200` và `state=failed` cùng description an toàn.
-4. Với async delete, kiểm tra semantics `410 Gone` khi resource đã bị xóa và nền tảng cần quên instance/binding theo đặc tả.
-5. Với instance/binding ID không tồn tại, kiểm tra `404` ở endpoint polling thông thường.
+1. When the operation is newly accepted, `last_operation` returns `200` and `state=in progress`.
+2. After the provider completes, the endpoint returns `200` and `state=succeeded`.
+3. If the provider fails permanently, the endpoint returns `200` and `state=failed` with a safe description.
+4. For async delete, verify `410 Gone` semantics when the resource is already deleted and the platform should forget the instance/binding per spec.
+5. For non-existent instance/binding IDs, verify `404` on normal polling endpoints.
 
-Ví dụ:
+Example:
 
 ```java
 client.get()
@@ -406,49 +406,49 @@ client.get()
         .jsonPath("$.state").isEqualTo("in progress");
 ```
 
-Endpoint polling nên đọc operation store đã lưu. Test có thể tắt provider mock sau khi operation được tạo để chứng minh `last_operation` không gọi provider đồng bộ mỗi lần nền tảng polling.
+The polling endpoint should read from the persisted operation store. Tests can disable or verify zero calls on the provider mock after operation creation to prove `last_operation` does not synchronously query the provider on every platform poll.
 
-## 15. Kiểm thử bind và unbind
+## 15. Testing Bind and Unbind
 
-Bind contract test nên xác minh:
+Bind contract tests should verify:
 
-- `PUT` đúng path và có `service_id`, `plan_id` theo query.
-- Request body hỗ trợ `context`, `bind_resource` và `parameters` theo schema.
-- Binding mới trả `201 Created` với response credentials hợp lệ.
-- Binding lặp phù hợp trả `200` và không tạo credential mới.
-- Binding bất đồng bộ trả `202` cùng operation ID khi request chấp nhận async.
-- Credentials có field đúng kiểu và không chứa thông tin ngoài phạm vi consumer.
+- `PUT` hits the right path with `service_id` and `plan_id` query parameters.
+- Request body supports `context`, `bind_resource`, and `parameters` per schema.
+- A new binding returns `201 Created` with a valid credentials response.
+- A matching repeated binding returns `200` without generating new credentials.
+- Async binding returns `202` with an operation ID when the request accepts async.
+- Credentials contain fields of the right types and nothing outside the consumer's scope.
 
-Unbind contract test nên xác minh:
+Unbind contract tests should verify:
 
-- `DELETE` đúng path binding.
-- Unbind đồng bộ trả `200` theo hợp đồng và body theo response schema (thường không có payload nghiệp vụ).
-- Unbind async trả `202` khi được yêu cầu và hỗ trợ.
-- Binding không tồn tại trả `410 Gone` theo semantics DELETE.
-- Provider principal được thu hồi đúng binding, không thu hồi binding khác.
-- Request lặp không gây lỗi side effect hoặc xóa nhầm instance.
+- `DELETE` hits the right binding path.
+- Synchronous unbind returns `200` per contract with a schema-compliant body (typically no business payload).
+- Async unbind returns `202` when requested and supported.
+- Non-existent binding returns `410 Gone` per DELETE semantics.
+- Provider principal is revoked for the right binding without revoking other bindings.
+- Repeated requests cause no side-effect errors or accidental instance deletion.
 
-Không giả định `bind_resource` luôn có mặt. Test cả binding có `app_guid`, binding có route và consumer không gắn application nếu service cho phép.
+Do not assume `bind_resource` is always present. Test bindings with `app_guid`, bindings with routes, and consumers without an attached application if supported by the service.
 
-## 16. Kiểm thử deprovision và response xóa
+## 16. Testing Deprovision and Delete Responses
 
-Deprovision contract test nên bao gồm:
+Deprovision contract tests should cover:
 
-- DELETE đồng bộ hoàn tất và trả `200`.
-- DELETE async trả `202` với operation ID nếu `accepts_incomplete=true`.
-- Instance không tồn tại trả `410 Gone`.
-- Provider timeout không bị giả mạo thành thành công.
-- Request lặp trong lúc đang deprovision giữ cùng operation ID.
-- Sau khi xóa, GET instance không còn trả dữ liệu hoạt động.
-- Không xóa resource thuộc instance khác do nhầm provider mapping.
+- Synchronous DELETE completes and returns `200`.
+- Async DELETE returns `202` with an operation ID when `accepts_incomplete=true`.
+- Non-existent instance returns `410 Gone`.
+- Provider timeouts are not faked as success.
+- Repeated requests during deprovisioning preserve the same operation ID.
+- After deletion, GET instance no longer returns active data.
+- Resources belonging to other instances are not deleted due to mistaken provider mapping.
 
-Đối với `200` response body rỗng, test phải phản ánh đúng hợp đồng của endpoint. Không ép mọi response thành JSON object nếu OSB cho phép body rỗng; cũng không đổi status thành `204` để làm test dễ hơn.
+For empty `200` response bodies, tests must reflect the endpoint's exact contract. Do not force every response to be a JSON object if OSB permits an empty body; nor change the status to `204` to simplify assertions.
 
-## 17. Kiểm tra JSON Schema
+## 17. JSON Schema Validation
 
-JSON Schema giúp kiểm tra cấu trúc lồng nhau và kiểu dữ liệu. Có thể dùng thư viện validator trong test để validate fixture response hoặc body nhận được.
+JSON Schema helps validate nested structures and data types. A validator library can be used in tests to validate fixture responses or received bodies.
 
-Một schema rút gọn minh họa cho `last_operation`:
+A simplified illustrative schema for `last_operation`:
 
 ```json
 {
@@ -468,40 +468,40 @@ Một schema rút gọn minh họa cho `last_operation`:
 }
 ```
 
-Đây là schema rút gọn để minh họa, không thay thế schema đầy đủ của OSB API. Với catalog hoặc binding response, cần dùng schema tương ứng và xử lý field extension theo quy tắc đặc tả.
+This is a simplified schema for illustration, not a substitute for the full OSB API schema. For catalog or binding responses, use the corresponding schema and handle extension fields per specification rules.
 
-### Không overfit schema test
+### Avoiding Overfitting Schema Tests
 
-- Chỉ yêu cầu field bắt buộc theo phiên bản OSB đang kiểm tra.
-- Cho phép field tùy chọn vắng mặt khi hợp đồng cho phép.
-- Không khóa thứ tự property trong JSON.
-- Không giả định provider metadata phải xuất hiện trong response công khai.
-- Không cấm extension hợp lệ nếu OSB cho phép broker mở rộng response.
-- Kiểm tra type và semantics thay vì chỉ kiểm tra tên field.
+- Require only fields mandated by the OSB version under test.
+- Allow optional fields to be absent when permitted by the contract.
+- Do not lock JSON property ordering.
+- Do not assume internal provider metadata must appear in public responses.
+- Do not forbid valid extensions if OSB allows brokers to extend responses.
+- Verify types and semantics rather than only field names.
 
-## 18. Kiểm tra header âm tính và bảo mật
+## 18. Testing Negative Headers and Security
 
-Contract test cũng cần xác minh broker từ chối request không hợp lệ:
+Contract tests must also prove the broker rejects invalid requests:
 
-| Request | Kết quả cần xác minh |
+| Request | Outcome to Verify |
 |---|---|
-| Thiếu `X-Broker-API-Version` | Xử lý theo yêu cầu phiên bản giao thức và policy broker |
-| API version không hỗ trợ | `412 Precondition Failed` theo OSB |
-| Thiếu Authorization | `401 Unauthorized` hoặc response auth được cấu hình |
-| Credential sai | Bị từ chối, không gọi provider |
-| JSON body malformed | `400 Bad Request` |
-| Content-Type không phù hợp khi gửi JSON | Từ chối theo HTTP/framework contract |
-| Originating identity sai định dạng | Không crash; xử lý theo policy và không cấp quyền từ dữ liệu chưa xác minh |
-| Tenant/space không thuộc instance | Từ chối, không trả dữ liệu tenant khác |
-| Header quá lớn hoặc chứa ký tự không hợp lệ | Bị giới hạn và xử lý an toàn |
+| Missing `X-Broker-API-Version` | Handled per protocol version requirement and broker policy |
+| Unsupported API version | `412 Precondition Failed` per OSB |
+| Missing Authorization | `401 Unauthorized` or configured auth response |
+| Invalid credentials | Rejected without calling provider |
+| Malformed JSON body | `400 Bad Request` |
+| Wrong Content-Type with JSON body | Rejected per HTTP/framework contract |
+| Malformed originating identity | Does not crash; handled per policy without granting unverified privileges |
+| Tenant/space does not own instance | Rejected without returning another tenant's data |
+| Oversized or invalid-character headers | Bounded and handled safely |
 
-Test authentication cần xác minh request bị chặn trước khi provider adapter được gọi. Điều này giúp tránh lỗi chỉ được phát hiện sau khi đã tạo tài nguyên hoặc credentials.
+Authentication tests must verify requests are blocked before the provider adapter is invoked. This prevents bugs discovered only after resources or credentials have already been created.
 
-## 19. Contract test với Spring WebTestClient và MockMvc
+## 19. Contract Testing with Spring `WebTestClient` and `MockMvc`
 
-`WebTestClient` phù hợp với ứng dụng WebFlux và có thể kiểm tra HTTP end-to-end trong Spring test context. `MockMvc` phù hợp với Spring MVC. Cả hai cho phép kiểm tra status, header, JSONPath và body.
+`WebTestClient` fits WebFlux applications and can test HTTP end-to-end in a Spring test context. `MockMvc` fits Spring MVC. Both allow verifying statuses, headers, JSONPath, and bodies.
 
-Ví dụ kiểm tra error response:
+Example error response test:
 
 ```java
 @Test
@@ -519,7 +519,7 @@ void unsupportedApiVersionReturnsPreconditionFailed() {
 }
 ```
 
-Ví dụ kiểm tra request thiếu authentication:
+Example unauthenticated request test:
 
 ```java
 @Test
@@ -534,20 +534,20 @@ void catalogRequiresBrokerAuthentication() {
 }
 ```
 
-Các ví dụ cần được điều chỉnh theo security configuration, base path và phiên bản Spring Cloud Open Service Broker thực tế. Không tạo controller test-only để bỏ qua filter hoặc endpoint routing mà production đang sử dụng.
+Adjust examples to match the actual security configuration, base paths, and Spring Cloud Open Service Broker version. Do not create test-only controllers that bypass filters or endpoint routing used in production.
 
-## 20. Kiểm tra response không làm lộ dữ liệu nhạy cảm
+## 20. Ensuring Responses Do Not Leak Sensitive Data
 
-Contract test nên kiểm tra những field tuyệt đối không được xuất hiện trong response không liên quan:
+Contract tests should verify fields that must never appear in unrelated responses:
 
-- Provider API token hoặc access key.
-- Database administrator password.
-- Private key hoặc secret encryption key.
-- Internal provider account credential.
-- Stack trace, SQL statement chứa dữ liệu nhạy cảm.
-- Secret của binding khác hoặc tenant khác.
+- Provider API tokens or access keys.
+- Database administrator passwords.
+- Private keys or secret encryption keys.
+- Internal provider account credentials.
+- Stack traces or SQL statements containing sensitive data.
+- Secrets belonging to other bindings or tenants.
 
-Ví dụ kiểm tra body không chứa tên field nhạy cảm:
+Example asserting body does not contain sensitive field names:
 
 ```java
 String response = result.getResponse().getContentAsString();
@@ -556,11 +556,11 @@ assertThat(response).doesNotContain("access_token");
 assertThat(response).doesNotContain("-----BEGIN PRIVATE KEY-----");
 ```
 
-Không chỉ kiểm tra tên field. Secret có thể bị lồng trong `description`, nested object hoặc debug property. Với test có secret giả lập, có thể kiểm tra giá trị canary không xuất hiện trong bất kỳ response/log nào ngoài nơi được phép.
+Do not check field names alone. Secrets can be embedded inside `description`, nested objects, or debug properties. With dummy secrets in tests, assert that canary values do not appear in any response or log outside permitted places.
 
-## 21. Test fixture và quản lý dữ liệu kiểm thử
+## 21. Test Fixtures and Test Data Management
 
-Fixture giúp giữ request/response mẫu ổn định và dễ review. Có thể tổ chức theo endpoint và phiên bản OSB:
+Fixtures keep sample requests/responses stable and easy to review. Organize them by endpoint and OSB version:
 
 ```text
 src/test/resources/osb/v2.17/
@@ -576,115 +576,115 @@ src/test/resources/osb/v2.17/
   error-async-required.json
 ```
 
-Nguyên tắc quản lý fixture:
+Fixture management guidelines:
 
-- Chỉ dùng ID, hostname và secret giả lập.
-- Ghi chú endpoint và tình huống tương ứng.
-- Không copy response production có dữ liệu tenant.
-- Khi cập nhật OSB API version, review thay đổi fixture và schema cùng lúc.
-- Không dùng một fixture chung cho response sync và async nếu body/status khác nhau.
-- Giữ test data đủ nhỏ để người review hiểu được contract.
+- Use only dummy IDs, hostnames, and secrets.
+- Document the corresponding endpoint and scenario.
+- Never copy production responses containing tenant data.
+- When upgrading OSB API versions, review fixture and schema changes together.
+- Do not share a single fixture across sync and async responses if bodies/statuses differ.
+- Keep test data concise enough that reviewers can grasp the contract.
 
-## 22. Kiểm thử tích hợp với provider giả lập
+## 22. Integration Testing with Mocked Providers
 
-Contract test của OSB không nên phụ thuộc dịch vụ cloud thật trong mỗi lần chạy. Dùng provider stub hoặc WireMock/MockWebServer để kiểm soát response:
+OSB contract tests should not depend on live cloud services on every run. Use provider stubs or WireMock/MockWebServer to control responses:
 
-- Provider create trả resource ID và trạng thái hoàn tất.
-- Provider create trả job ID đang chạy.
-- Provider trả `429`, `5xx`, timeout hoặc JSON lỗi.
-- Provider trả trạng thái không biết.
-- Provider trả response malformed.
-- Provider job hoàn tất nhưng resource chưa sẵn sàng.
-- Provider đã tạo resource nhưng broker mất kết nối trước khi lưu mapping.
+- Provider create returns resource ID and completed state.
+- Provider create returns a running job ID.
+- Provider returns `429`, `5xx`, timeouts, or malformed JSON.
+- Provider returns an unknown state.
+- Provider returns a malformed response.
+- Provider job completes but resource is not yet ready.
+- Provider created the resource, but the broker lost connection before saving the mapping.
 
-Sau đó kiểm tra broker phản ánh đúng OSB contract. Ví dụ provider timeout không nên khiến broker trả `201 Created` nếu resource chưa được xác minh. Nếu broker đã chấp nhận async, response `202` phải đi cùng operation record bền vững và `last_operation` phải phản ánh tiến trình.
+Then verify the broker reflects the OSB contract accurately. For example, a provider timeout must not make the broker return `201 Created` if the resource is unverified. If the broker accepted async, the `202` response must correspond to a durable operation record and `last_operation` must reflect progress.
 
-## 23. Kiểm thử concurrency và retry
+## 23. Testing Concurrency and Retries
 
-Một broker có nhiều replica và nền tảng có thể gửi request đồng thời. Contract test hoặc integration test nên mô phỏng:
+A broker can run multiple replicas and platforms may send concurrent requests. Contract or integration tests should simulate:
 
-- Hai PUT provision cùng `instance_id` và parameters đến đồng thời.
-- Hai PUT binding cùng `binding_id` đến đồng thời.
-- DELETE binding chạy đồng thời với một request bind mới.
-- Update chạy trong khi deprovision được gửi đến.
-- Hai poller cùng đọc/cập nhật một provider job.
-- Request retry đến một replica khác sau khi replica đầu đã commit operation.
+- Two concurrent PUT provisions with the same `instance_id` and parameters.
+- Two concurrent PUT bindings with the same `binding_id`.
+- DELETE binding running concurrently with a new bind request.
+- Update arriving while deprovision is sent.
+- Two pollers reading/updating the same provider job concurrently.
+- A retry request hitting another replica after the first replica committed the operation.
 
-Kết quả cần bảo đảm:
+Required guarantees:
 
-- Database unique constraint và locking ngăn tạo record trùng.
-- Provider side effect không bị lặp nếu idempotency key được hỗ trợ.
-- Operation ID ổn định cho cùng một request.
-- Response của các request cạnh tranh nhất quán với trạng thái cuối.
-- Không có response thành công khi dữ liệu mapping chưa được lưu bền vững.
+- Database unique constraints and locking prevent duplicate records.
+- Provider side effects are not duplicated when idempotency keys are supported.
+- Operation IDs remain stable for the same request.
+- Responses to competing requests stay consistent with final state.
+- No success response is returned before mapping data is persisted durably.
 
-## 24. Contract test trong CI
+## 24. Contract Tests in CI
 
-Một pipeline CI có thể chạy các nhóm kiểm tra theo thứ tự:
+A CI pipeline can execute test groups in order:
 
-1. Compile và unit tests cho mapper/validator.
-2. JSON Schema validation cho fixture.
-3. Spring HTTP contract tests cho status, header và body.
-4. Integration tests với database test và provider stub.
-5. Security tests cho authentication, tenant isolation và secret leakage.
-6. Concurrency/retry tests cho idempotency và operation store.
-7. Optional sandbox tests với Cloud Foundry hoặc provider staging trước release.
+1. Compile and run unit tests for mappers/validators.
+2. Run JSON Schema validation on fixtures.
+3. Run Spring HTTP contract tests for statuses, headers, and bodies.
+4. Run integration tests with a test database and provider stubs.
+5. Run security tests for authentication, tenant isolation, and secret leakage.
+6. Run concurrency/retry tests for idempotency and operation stores.
+7. Optional sandbox tests against Cloud Foundry or staging providers before release.
 
-Không cần chạy test với provider production trong mỗi commit. Sandbox tests có thể chạy theo lịch hoặc trước release lớn, còn contract test nhanh phải chạy thường xuyên.
+Running tests against production providers on every commit is unnecessary. Sandbox tests can run on a schedule or before major releases, while fast contract tests must run continuously.
 
-Khi contract test thất bại, báo rõ endpoint, request fixture, API version, expected status/header/body và actual result. Tránh log bearer token hoặc secret trong CI output.
+When a contract test fails, clearly report the endpoint, request fixture, API version, expected status/header/body, and actual result. Avoid logging bearer tokens or secrets in CI output.
 
-## 25. Ma trận contract test tổng hợp
+## 25. Consolidated Contract Test Matrix
 
-| Nhóm | Ca kiểm thử tối thiểu | Assertion chính |
+| Group | Minimum Test Cases | Key Assertions |
 |---|---|---|
-| Catalog | GET catalog hợp lệ, version sai, auth sai | `200`, JSON schema, `412`, `401` |
-| Provision | Sync create, async accept, retry, conflict | `201`, `202`, `200`, `409` và body phù hợp |
+| Catalog | Valid GET catalog, wrong version, wrong auth | `200`, JSON schema, `412`, `401` |
+| Provision | Sync create, async accept, retry, conflict | `201`, `202`, `200`, `409`, and matching body |
 | Update | Sync update, async update, invalid parameters | `200`, `202`, `422` |
 | Deprovision | Sync delete, async delete, missing instance | `200`, `202`, `410` |
-| Binding | Create, retry, async, conflict | `201`, `200`, `202`, `409` và credentials |
+| Binding | Create, retry, async, conflict | `201`, `200`, `202`, `409`, and credentials |
 | Unbinding | Sync, async, missing binding | `200`, `202`, `410` |
-| Last operation | In progress, succeeded, failed, delete complete | `200` cùng state; `410` đúng ngữ cảnh delete |
-| Fetch | Instance/binding retrievable | `200`, `404`, capability đúng |
-| Headers | Version, content type, auth, originating identity | Header được parse và xác thực đúng |
-| Errors | Malformed JSON, unsupported version, provider failure | Status và error JSON đúng, không lộ secret |
-| Reliability | Retry, concurrency, restart | Idempotency, mapping bền vững, không tạo resource trùng |
+| Last operation | In progress, succeeded, failed, delete complete | `200` with state; `410` in delete context |
+| Fetch | Retrievable instance/binding | `200`, `404`, right capabilities |
+| Headers | Version, content type, auth, originating identity | Headers parsed and validated accurately |
+| Errors | Malformed JSON, unsupported version, provider failure | Exact status and error JSON, no secret leaks |
+| Reliability | Retries, concurrency, restarts | Idempotency, durable mappings, no duplicate resources |
 
-## 26. Những lỗi contract test thường gặp
+## 26. Common Contract Testing Pitfalls
 
-**Chỉ kiểm tra status thuộc 2xx:** `204` có thể lọt qua dù không đúng hợp đồng OSB. Assert chính xác status theo endpoint.
+**Checking only that status is in 2xx:** `204` can slip through despite violating the OSB contract. Assert the exact status per endpoint.
 
-**Chỉ kiểm tra status mà bỏ qua body:** `last_operation` có thể trả `200` cùng `state=failed`. Assert cả JSON state.
+**Checking only status and ignoring body:** `last_operation` can return `200` with `state=failed`. Assert JSON state as well.
 
-**So sánh JSON bằng chuỗi:** test thất bại vì thứ tự key thay đổi dù JSON tương đương. Dùng JSONPath hoặc JSON Schema.
+**Comparing JSON as strings:** Tests fail when key ordering changes even though JSON is equivalent. Use JSONPath or JSON Schema.
 
-**Không test API version:** broker có thể chấp nhận request không hỗ trợ hoặc diễn giải sai contract. Test version header và `412`.
+**Not testing API versions:** Brokers might accept unsupported requests or misinterpret contracts. Test version headers and `412`.
 
-**Bỏ qua auth trong test:** endpoint hoạt động trong test nhưng bị chặn hoặc mở sai trong production. Test security filter thực tế.
+**Bypassing auth in tests:** Endpoints pass in tests yet break or remain exposed in production. Test the real security filters.
 
-**Test chỉ gọi service method:** không phát hiện lỗi path, query, serialization, content type hoặc HTTP mapping. Dùng WebTestClient/MockMvc.
+**Testing only service methods:** Misses routing, query parsing, serialization, content types, and HTTP mapping bugs. Use `WebTestClient`/`MockMvc`.
 
-**Dùng provider thật cho mọi test:** test chậm và phụ thuộc mạng, quota, trạng thái cloud. Dùng stub có kiểm soát và thêm sandbox test riêng.
+**Using real providers for every test:** Tests become slow and dependent on network, quotas, and cloud state. Use controlled stubs plus separate sandbox tests.
 
-**Fixture chứa secret thật:** có nguy cơ lộ qua repository và CI. Chỉ dùng dữ liệu giả lập.
+**Fixtures containing real secrets:** Risks leaking through repositories and CI. Use only synthetic data.
 
-**Không test retry/concurrency:** broker có thể tạo nhiều resource khi nền tảng gửi lại request. Kiểm tra idempotency ở cả response và provider side effect.
+**Not testing retries/concurrency:** Brokers may create multiple resources when the platform retries requests. Verify idempotency in both responses and provider side effects.
 
-## 27. Trình tự xây dựng contract test cho service broker
+## 27. Sequence for Building Service Broker Contract Tests
 
-Khi xây dựng test suite cho `SPRING_CLOUD_SERVICE_BROKER`, có thể thực hiện theo trình tự:
+When building a test suite for `SPRING_CLOUD_SERVICE_BROKER`, follow this sequence:
 
-1. Chốt phiên bản OSB API và lập danh sách endpoint broker hỗ trợ.
-2. Ghi rõ request method/path/query/header và JSON schema của từng endpoint.
-3. Lập bảng status đồng bộ, bất đồng bộ, idempotent và lỗi cho từng thao tác.
-4. Tạo fixture JSON chỉ dùng dữ liệu giả lập.
-5. Viết HTTP contract tests bằng WebTestClient hoặc MockMvc trên Spring application context.
-6. Validate catalog, provision, update, deprovision, bind, unbind và `last_operation`.
-7. Test header version, authentication, content type và originating identity theo nền tảng.
-8. Test error response, JSON schema, secret leakage và tenant isolation.
-9. Dùng provider stub để kiểm tra timeout, retry, async job và partial failure.
-10. Mô phỏng request lặp/concurrent và xác minh không có side effect trùng.
-11. Chạy test trong CI và lưu kết quả theo endpoint/API version.
-12. Bổ sung sandbox integration trước release khi cần xác minh tương tác với foundation thực tế.
+1. Lock down the OSB API version and list all endpoints supported by the broker.
+2. Specify request methods/paths/queries/headers and JSON schemas for each endpoint.
+3. Build a table of synchronous, asynchronous, idempotent, and error statuses for each operation.
+4. Create JSON fixtures using only dummy data.
+5. Write HTTP contract tests using `WebTestClient` or `MockMvc` on a Spring application context.
+6. Validate catalog, provision, update, deprovision, bind, unbind, and `last_operation`.
+7. Test version headers, authentication, content types, and originating identity per platform.
+8. Test error responses, JSON schemas, secret leakage, and tenant isolation.
+9. Use provider stubs to test timeouts, retries, async jobs, and partial failures.
+10. Simulate repeated/concurrent requests and verify no duplicate side effects occur.
+11. Run tests in CI and archive results by endpoint/API version.
+12. Add sandbox integration before release when verifying interactions with real foundations.
 
-Contract test có giá trị khi nó mô phỏng đúng cách nền tảng nhìn thấy broker. Kiểm tra đồng thời JSON, HTTP status và header giúp phát hiện lỗi giao thức trước khi chúng gây ra provision thất bại, binding sai, operation bị polling vô hạn hoặc tài nguyên mồ côi. Khi kết hợp với integration test, idempotency test và sandbox test, đội phát triển có thể thay đổi implementation Spring mà vẫn giữ hợp đồng OSB ổn định.
+Contract tests are valuable when they accurately mirror how the platform perceives the broker. Verifying JSON, HTTP statuses, and headers together catches protocol bugs before they cause failed provisions, broken bindings, endless operation polling, or orphaned resources. Combined with integration tests, idempotency tests, and sandbox tests, teams can evolve Spring implementations while keeping the OSB contract stable.

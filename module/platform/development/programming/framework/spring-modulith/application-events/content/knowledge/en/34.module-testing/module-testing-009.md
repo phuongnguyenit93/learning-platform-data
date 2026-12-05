@@ -1,27 +1,27 @@
-# Test với application context
+# Testing with an application context
 
-## Vì sao cần kiểm thử với ApplicationContext thật?
+## Why test with a real ApplicationContext?
 
-Một unit test có thể gọi trực tiếp service và mock repository để xác nhận quy tắc nghiệp vụ. Cách đó hữu ích nhưng không chứng minh ứng dụng Spring có thể khởi tạo các bean cần thiết và kết nối chúng đúng cách.
+A unit test can call a service directly and mock its repository to verify business rules. That approach is useful, yet it does not prove a Spring application can instantiate the required beans and wire them properly.
 
-Nhiều lỗi chỉ xuất hiện khi Spring tạo ApplicationContext: thiếu bean, cấu hình điều kiện không khớp, component không được scan, dependency injection sai, proxy transaction không hoạt động, listener không được đăng ký hoặc cấu hình persistence không tương thích. Kiểm thử với ApplicationContext giúp xác nhận các thành phần được lắp ráp và hoạt động trong môi trường gần với cách ứng dụng chạy thực tế.
+Many failures only surface when Spring builds the ApplicationContext: missing beans, mismatched conditional configurations, unscanned components, wrong dependency injection, non-working transaction proxies, unregistered listeners, or incompatible persistence configurations. Testing with an ApplicationContext verifies that components assemble and work in an environment close to how the application runs in reality.
 
-Trong Spring Modulith, cần chọn phạm vi context phù hợp. Có test chỉ cần module đang phát triển; có test cần thêm các module mà nó phụ thuộc; và có test cần toàn bộ ứng dụng cùng hạ tầng tích hợp. Khởi tạo phạm vi nhỏ giúp test nhanh và làm rõ module nào đang được kiểm tra.
+In Spring Modulith, you need to choose an appropriate context scope. Some tests need only the module under development; some also need the modules it depends on; and some need the full application along with integrated infrastructure. Initializing a small scope keeps tests fast and clarifies which module is being verified.
 
-## ApplicationContext bao gồm những gì?
+## What does an ApplicationContext include?
 
-ApplicationContext là container của Spring quản lý bean, dependency injection, lifecycle, event multicaster, environment, resource và nhiều cơ chế nền tảng khác.
+An ApplicationContext is Spring's container managing beans, dependency injection, lifecycle, event multicaster, environment, resources, and many foundational mechanisms.
 
-Khi test khởi tạo context, Spring thực hiện các bước như:
+When a test initializes a context, Spring performs steps such as:
 
-1. Đọc cấu hình ứng dụng và cấu hình test.
-2. Tìm component và cấu hình bean trong phạm vi được chọn.
-3. Tạo bean, giải quyết dependency và áp dụng bean post-processor.
-4. Tạo proxy cho các cơ chế như transaction hoặc method security khi được cấu hình.
-5. Áp dụng profile, property source và điều kiện cấu hình.
-6. Hoàn tất quá trình refresh ApplicationContext trước khi chạy test method.
+1. Reading application configuration and test configuration.
+2. Scanning components and bean definitions within the selected scope.
+3. Instantiating beans, resolving dependencies, and applying bean post-processors.
+4. Creating proxies for mechanisms such as transactions or method security when configured.
+5. Applying profiles, property sources, and configuration conditions.
+6. Completing ApplicationContext refresh before running test methods.
 
-Một test chỉ khởi tạo context và xác nhận không có exception đã kiểm tra được wiring cơ bản. Để chứng minh module hoạt động đúng, cần gọi use case hoặc phát event và kiểm tra kết quả có ý nghĩa.
+A test that merely starts the context and verifies no exception occurs already checks basic wiring. To prove a module behaves properly, invoke use cases or publish events and assert meaningful outcomes.
 
 ~~~mermaid
 flowchart TD
@@ -34,27 +34,27 @@ flowchart TD
     U --> V[Assert state and behavior]
 ~~~
 
-## Chọn loại test context
+## Choosing the type of test context
 
-Không phải mọi test đều cần khởi động toàn bộ ứng dụng. Chọn loại context theo phạm vi hành vi cần xác nhận:
+Not every test needs to boot the entire application. Pick the context type based on the scope of behavior to verify:
 
-| Loại test | Phạm vi | Khi phù hợp |
+| Test type | Scope | When appropriate |
 |---|---|---|
-| Unit test | Không khởi tạo Spring context | Kiểm tra logic thuần của service hoặc mapper |
-| ApplicationModuleTest | Một module và dependency theo bootstrap mode | Kiểm tra wiring, public API và hành vi trong ranh giới module |
-| SpringBootTest | Toàn bộ ứng dụng hoặc cấu hình ứng dụng được chọn | Kiểm tra tích hợp giữa nhiều module và cấu hình production-like |
-| Slice test | Một lát cắt như MVC hoặc persistence | Kiểm tra một tầng framework với phạm vi bean giới hạn |
-| ApplicationContextRunner | Context nhỏ do test điều khiển | Kiểm tra auto-configuration và điều kiện tạo bean |
+| Unit test | No Spring context started | Testing pure logic in a service or mapper |
+| ApplicationModuleTest | A module and dependencies per bootstrap mode | Testing wiring, public APIs, and behavior within module boundaries |
+| SpringBootTest | Full application or selected application configuration | Testing integration across multiple modules and production-like config |
+| Slice test | A single slice such as MVC or persistence | Testing one framework layer with a restricted set of beans |
+| ApplicationContextRunner | Small test-controlled context | Testing auto-configuration and bean creation conditions |
 
-Một test module không cần khởi động web server nếu mục tiêu chỉ là kiểm tra service và event listener. Một test API HTTP có thể dùng web slice. Một luồng xuyên nhiều module có thể cần SpringBootTest hoặc nhiều module context được cấu hình rõ.
+A module test does not need to start a web server if the goal is only checking services and event listeners. An HTTP API test can use a web slice. A flow spanning many modules may require SpringBootTest or explicitly configured multi-module contexts.
 
-Khởi động context lớn hơn mức cần thiết làm test chậm, tăng phụ thuộc giữa test và khiến lỗi khó định vị. Ngược lại, context quá nhỏ có thể bỏ qua cấu hình hoặc bean mà hành vi thật cần.
+Starting a larger context than necessary slows tests down, increases coupling between tests, and obscures failure locations. Conversely, a context that is too narrow may skip configuration or beans required by real behavior.
 
-## Dùng @ApplicationModuleTest của Spring Modulith
+## Using Spring Modulith's @ApplicationModuleTest
 
-Spring Modulith cung cấp @ApplicationModuleTest để khởi tạo ApplicationContext theo ranh giới module. Đặt test class trong package thuộc module cần kiểm tra để Spring Modulith xác định module tương ứng.
+Spring Modulith provides @ApplicationModuleTest to initialize an ApplicationContext along module boundaries. Place the test class in a package belonging to the module under test so Spring Modulith identifies the corresponding module.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.orders;
@@ -78,21 +78,21 @@ class OrdersModuleContextTests {
 }
 ~~~
 
-Ví dụ trên xác nhận context của module Orders có thể khởi tạo và public API OrderManagement được đăng ký. Đây là kiểm tra wiring ban đầu; cần thêm test use case để xác nhận hành vi và side effect.
+This example confirms the Orders module context starts and the public API OrderManagement is registered. That is an initial wiring check; add use case tests to verify behavior and side effects.
 
-ApplicationModuleTest phù hợp khi muốn kiểm tra module trong phạm vi kiến trúc đã khai báo. Nó giúp phát hiện sớm việc module vô tình phụ thuộc bean nội bộ hoặc cấu hình của module khác mà không thông qua dependency được công bố.
+ApplicationModuleTest fits when verifying a module within its declared architectural scope. It catches early when a module accidentally depends on internal beans or configuration from another module without going through an exposed dependency.
 
-## Chọn bootstrap mode
+## Choosing a bootstrap mode
 
-@ApplicationModuleTest hỗ trợ các chế độ bootstrap để điều khiển module nào được đưa vào context:
+@ApplicationModuleTest supports bootstrap modes to control which modules are included in the context:
 
-| Bootstrap mode | Phạm vi khởi tạo | Mục đích |
+| Bootstrap mode | Initialization scope | Purpose |
 |---|---|---|
-| STANDALONE | Module đang được test | Kiểm tra module độc lập qua public API và các dependency được cung cấp phù hợp |
-| DIRECT_DEPENDENCIES | Module đang test cùng các module phụ thuộc trực tiếp | Kiểm tra tích hợp với những module mà module hiện tại khai báo phụ thuộc |
-| ALL_DEPENDENCIES | Module đang test cùng toàn bộ dependency theo chuỗi phụ thuộc | Kiểm tra luồng cần nhiều module liên quan |
+| STANDALONE | The module under test | Testing the module independently via its public API and appropriately supplied dependencies |
+| DIRECT_DEPENDENCIES | The module under test along with direct dependencies | Testing integration with modules the current module declares it depends on |
+| ALL_DEPENDENCIES | The module under test along with all transitive dependencies | Testing flows requiring multiple related modules |
 
-Ví dụ chọn DIRECT_DEPENDENCIES:
+Example selecting DIRECT_DEPENDENCIES:
 
 ~~~java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -104,15 +104,15 @@ class OrdersWithDirectDependenciesTests {
 }
 ~~~
 
-Dùng STANDALONE khi muốn kiểm tra module tách biệt và thay thế dependency ngoài module bằng test double hoặc adapter phù hợp. Dùng DIRECT_DEPENDENCIES khi use case cần gọi public API của module phụ thuộc trực tiếp. Chọn ALL_DEPENDENCIES khi hành vi cần kiểm tra đi qua chuỗi dependency sâu hơn.
+Use STANDALONE when testing a module in isolation and substituting out-of-module dependencies with test doubles or appropriate adapters. Use DIRECT_DEPENDENCIES when a use case needs to call public APIs of directly dependent modules. Choose ALL_DEPENDENCIES when the behavior under test traverses a deeper dependency chain.
 
-Không chọn ALL_DEPENDENCIES chỉ để test chạy được khi một bean bị thiếu. Hãy xem dependency nào đang được kéo vào và vì sao module cần nó. Nếu module cần một module khác, dependency đó nên được thể hiện rõ trong kiến trúc và qua API được công bố.
+Never choose ALL_DEPENDENCIES merely to get a test running when a bean is missing. Inspect which dependency is being pulled in and why the module needs it. If a module needs another module, that dependency should be explicit in the architecture and through an exposed API.
 
-## Kiểm tra public API và ranh giới module
+## Verifying public APIs and module boundaries
 
-Một module nên được sử dụng qua public API được công bố. Application context test giúp xác nhận use case bên ngoài có thể tương tác với module qua API đó mà không truy cập repository hoặc service nội bộ.
+A module should be consumed through its exposed public API. Application context tests verify that external use cases can interact with the module through that API without touching internal repositories or services.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ApplicationModuleTest(
@@ -129,20 +129,20 @@ class OrderConfirmationContextTests {
 
         orderManagement.confirm(orderId);
 
-        // Assert trạng thái qua API đọc được công bố hoặc kết quả nghiệp vụ.
+        // Assert state via the exposed read API or business outcome.
     }
 }
 ~~~
 
-Fixture và cách kiểm tra trạng thái cần theo public API thực tế của module. Không inject repository nội bộ chỉ để test thuận tiện nếu repository đó không thuộc contract module.
+Fixtures and state checks should align with the module's actual public API. Do not inject an internal repository purely for test convenience if that repository is not part of the module contract.
 
-Nếu module cần một collaborator từ module khác, test nên dùng public API hoặc contract được công bố. Cách này giúp test phản ánh cách các module thực sự tích hợp và giữ ranh giới được kiểm tra.
+If a module needs a collaborator from another module, tests should use the public API or exposed contract. This keeps tests aligned with how modules actually integrate and keeps boundaries under verification.
 
-## Khi nào dùng @SpringBootTest?
+## When to use @SpringBootTest?
 
-@SpringBootTest khởi tạo context dựa trên cấu hình Spring Boot của ứng dụng. Nó phù hợp với hành vi cần nhiều module hoặc cấu hình toàn ứng dụng cùng hoạt động.
+@SpringBootTest initializes a context based on the application's Spring Boot configuration. It fits behaviors requiring multiple modules or application-wide configuration working together.
 
-Ví dụ:
+Example:
 
 ~~~java
 @SpringBootTest(
@@ -162,18 +162,18 @@ class OrderWorkflowIntegrationTests {
 
         orderManagement.confirm(orderId);
 
-        // Chờ hoặc truy vấn kết quả theo semantics của workflow.
+        // Wait for or query the result per workflow semantics.
     }
 }
 ~~~
 
-WebEnvironment.NONE tránh khởi chạy web server khi test chỉ cần application context. Nếu cần xác nhận endpoint HTTP, chọn MOCK hoặc RANDOM_PORT theo mục tiêu test.
+WebEnvironment.NONE avoids starting a web server when a test only needs the application context. When verifying HTTP endpoints, choose MOCK or RANDOM_PORT depending on the test goal.
 
-@SpringBootTest nên dành cho các luồng tích hợp có giá trị. Nếu mọi test service đều dùng full context, test suite có thể chậm đáng kể và trở nên dễ vỡ khi cấu hình toàn ứng dụng thay đổi.
+Reserve @SpringBootTest for high-value integration flows. If every service test uses the full context, the test suite slows down substantially and becomes brittle whenever application-wide configuration changes.
 
-## Kết hợp test context với profile và properties
+## Combining test contexts with profiles and properties
 
-Context test cần cấu hình môi trường xác định. Dùng profile và property để cung cấp endpoint, database hoặc feature flag phù hợp với test.
+Test contexts need deterministic environment configuration. Use profiles and properties to supply endpoints, databases, or feature flags suitable for tests.
 
 ~~~java
 @SpringBootTest
@@ -186,9 +186,9 @@ class OrdersApplicationContextTests {
 }
 ~~~
 
-Tên property trong ví dụ chỉ minh họa; hãy dùng property thực tế mà ứng dụng định nghĩa. Không đặt secret production hoặc credential thật trong test resource.
+Property names in this example are illustrative; use the actual properties defined by your application. Never place production secrets or real credentials in test resources.
 
-Với property động như cổng server test hoặc URL container, có thể dùng @DynamicPropertySource:
+For dynamic properties such as a test server port or container URL, use @DynamicPropertySource:
 
 ~~~java
 @SpringBootTest
@@ -201,11 +201,11 @@ class OrdersWithDynamicPropertiesTests {
 }
 ~~~
 
-Giữ cấu hình test tách biệt khỏi cấu hình production. Nếu test cần một bean giả lập, đăng ký rõ ràng qua test configuration hoặc bean override, tránh phụ thuộc vào một profile vô tình vô hiệu hóa nhiều thành phần.
+Keep test configuration separate from production configuration. If a test needs a fake bean, register it explicitly via test configuration or bean overriding rather than relying on a profile that accidentally disables multiple components.
 
-## Thêm test bean và thay thế dependency
+## Adding test beans and replacing dependencies
 
-Có thể dùng @TestConfiguration để khai báo bean chỉ phục vụ test:
+Use @TestConfiguration to declare beans meant only for tests:
 
 ~~~java
 @TestConfiguration
@@ -221,7 +221,7 @@ class OrdersTestConfiguration {
 }
 ~~~
 
-Đưa cấu hình vào test bằng @Import:
+Import the configuration into a test with @Import:
 
 ~~~java
 @SpringBootTest
@@ -230,7 +230,7 @@ class OrderTimeBehaviorTests {
 }
 ~~~
 
-Một dependency bên ngoài như payment gateway hoặc email client có thể được thay thế bằng mock trong context. Với Spring Framework hỗ trợ bean override của Mockito, có thể dùng @MockitoBean:
+An external dependency such as a payment gateway or email client can be replaced by a mock in the context. In Spring Framework versions supporting Mockito bean overrides, use @MockitoBean:
 
 ~~~java
 @SpringBootTest
@@ -247,18 +247,18 @@ class OrderPaymentContextTests {
         given(paymentGateway.authorize(any()))
             .willReturn(PaymentAuthorization.approved());
 
-        // Gọi use case và kiểm tra kết quả.
+        // Invoke the use case and verify the outcome.
     }
 }
 ~~~
 
-@MockitoBean thuộc cơ chế bean override của Spring Test ở các phiên bản Spring Framework tương ứng. Với phiên bản Spring Boot/Spring Framework cũ hơn, dự án có thể đang dùng @MockBean; hãy theo phiên bản dependency đã khai báo.
+@MockitoBean belongs to Spring Test's bean-override mechanism in the corresponding Spring Framework versions. On older Spring Boot/Spring Framework versions, projects may use @MockBean; follow the declared dependency version.
 
-Chỉ mock hệ thống ngoài hoặc collaborator mà test không nhằm xác minh. Nếu mục tiêu là kiểm tra transaction, repository hoặc event listener thật, không mock chính thành phần cần kiểm tra.
+Mock only external systems or collaborators the test does not aim to verify. If the goal is testing real transactions, repositories, or event listeners, do not mock the component under test itself.
 
-## Kiểm tra bean wiring và điều kiện cấu hình
+## Verifying bean wiring and configuration conditions
 
-Một context test có thể xác nhận các bean quan trọng được tạo đúng:
+A context test can verify that critical beans are created properly:
 
 ~~~java
 @SpringBootTest
@@ -276,15 +276,15 @@ class OrdersWiringTests {
 }
 ~~~
 
-Không nên biến mọi test thành danh sách assert bean tồn tại. Việc bean được tạo không chứng minh method hoạt động hoặc transaction đúng. Hãy dùng kiểm tra wiring cho các thành phần quan trọng, rồi kiểm tra behavior qua use case.
+Do not turn every test into a checklist asserting beans exist. A bean being instantiated does not prove its methods work or its transactions are right. Use wiring checks for key components, then verify behavior through use cases.
 
-Với bean có điều kiện, cần test cả hai nhánh property bật và tắt. Ví dụ, nếu externalization chỉ được bật khi có cấu hình broker, test cần xác nhận adapter được tạo khi cấu hình hợp lệ và không làm context thất bại khi tính năng bị tắt theo thiết kế.
+For conditional beans, test both enabled and disabled property branches. For example, if externalization is enabled only when broker configuration is present, verify that the adapter is created under valid configuration and does not break the context when the feature is disabled by design.
 
-Nếu có nhiều bean cùng type, xác nhận qualifier hoặc primary selection đúng. Nếu context tạo nhầm implementation, test hành vi có thể phát hiện lỗi tốt hơn việc chỉ assert bean count.
+If multiple beans share a type, verify qualifiers or primary selection work properly. When a context instantiates the wrong implementation, behavioral tests catch the bug better than merely asserting bean counts.
 
-## Kiểm tra application event trong context thật
+## Verifying application events in a real context
 
-ApplicationContext test hữu ích để xác nhận publisher và listener được Spring đăng ký đúng. Có thể ghi nhận event bằng @RecordApplicationEvents:
+ApplicationContext tests are useful for confirming publishers and listeners are registered properly by Spring. Events can be recorded with @RecordApplicationEvents:
 
 ~~~java
 @SpringBootTest
@@ -307,20 +307,20 @@ class OrderEventContextTests {
 }
 ~~~
 
-ApplicationEvents ghi nhận event trong phạm vi test. Đây là cách xác nhận event được publish; nó không tự chứng minh mọi listener bất đồng bộ đã hoàn tất hoặc side effect đã commit.
+ApplicationEvents records events within test scope. This verifies an event was published; it does not by itself prove all asynchronous listeners completed or side effects committed.
 
-Để kiểm tra listener, hãy chờ kết quả cuối cùng bằng Awaitility hoặc Spring Modulith Scenario API. Nếu event được xử lý sau commit, test phải tạo điều kiện để transaction publisher commit thật.
+To verify listeners, wait for final outcomes with Awaitility or the Spring Modulith Scenario API. If an event is handled after commit, the test must allow the publisher's transaction to commit for real.
 
-## Kiểm tra transaction và listener sau commit
+## Testing transactions and after-commit listeners
 
-Một context test có thể xác nhận cấu hình transaction và listener cùng hoạt động. Các trường hợp quan trọng:
+A context test can verify that transaction configuration and listeners work together. Key cases:
 
-- Transaction commit: listener after-commit được gọi theo phase đã khai báo.
-- Transaction rollback: listener after-commit không xử lý thay đổi chưa commit.
-- Listener có transaction riêng: side effect của listener commit hoặc rollback độc lập theo cấu hình.
-- Listener lỗi: trạng thái publication và cơ chế phục hồi tuân theo Event Publication Registry đã cấu hình.
+- Transaction commits: the after-commit listener is invoked per its declared phase.
+- Transaction rolls back: the after-commit listener does not process uncommitted changes.
+- Listener has its own transaction: the listener's side effects commit or roll back independently per configuration.
+- Listener fails: publication state and recovery mechanisms obey the configured Event Publication Registry.
 
-Spring Test thường tự rollback transaction được gắn trên test method hoặc test class. Nếu test phát event trong transaction đó, listener AFTER_COMMIT có thể không chạy vì transaction chưa commit. Có thể dùng test không bọc transaction hoặc chủ động kết thúc transaction bằng TestTransaction khi phù hợp.
+Spring Test automatically rolls back transactions attached to test methods or test classes by default. If a test publishes an event inside that transaction, AFTER_COMMIT listeners may not run because the transaction never commits. Use a test without an enclosing transaction or explicitly end the transaction with TestTransaction when appropriate.
 
 ~~~java
 @Test
@@ -331,17 +331,17 @@ void commitsTransactionToTriggerAfterCommitListener() {
     TestTransaction.flagForCommit();
     TestTransaction.end();
 
-    // Sau khi transaction kết thúc, chờ side effect của listener.
+    // After the transaction ends, await the listener's side effect.
 }
 ~~~
 
-Ví dụ cần được dùng với test transaction được Spring Test quản lý. Không gọi TestTransaction nếu test không chạy trong transaction test. Sau khi kết thúc transaction, hãy xác nhận side effect bằng truy vấn độc lập hoặc Awaitility.
+This example must be used with a test transaction managed by Spring Test. Never call TestTransaction if the test is not running inside a test transaction. Once the transaction ends, verify side effects using an independent query or Awaitility.
 
-## Kiểm tra listener bất đồng bộ
+## Testing asynchronous listeners
 
-Listener bất đồng bộ có thể bắt đầu sau khi method command đã trả về. Vì vậy, assertion tức thời thường tạo flaky test.
+Asynchronous listeners may start after the command method returns. Consequently, immediate assertions often produce flaky tests.
 
-Ví dụ dùng Awaitility:
+Example using Awaitility:
 
 ~~~java
 @Test
@@ -358,15 +358,15 @@ void updatesProjectionAfterEventCommit() {
 }
 ~~~
 
-Chờ một điều kiện có ý nghĩa, chẳng hạn version projection đạt version event hoặc một bản ghi được commit. Tránh Thread.sleep cố định vì test có thể chạy nhanh hơn hoặc chậm hơn thời gian sleep tùy máy.
+Wait on a meaningful condition, such as a projection version matching the event version or a record being committed. Avoid fixed Thread.sleep durations because tests may run faster or slower than the sleep duration across machines.
 
-Nếu có nhiều listener, chờ từng side effect hoặc một điều kiện tổng hợp bao phủ tất cả. Không chờ listener nhanh nhất rồi kết luận cả context đã xử lý xong event.
+If multiple listeners exist, await each side effect or an aggregate condition covering all of them. Never wait only for the fastest listener and conclude the whole context has finished processing the event.
 
-Cũng cần cấu hình executor test đủ tài nguyên. Một executor bị tắt hoặc queue quá nhỏ có thể khiến listener không được dispatch, dù bean đã tồn tại.
+Also configure the test executor with sufficient capacity. A shut-down executor or an undersized queue can prevent listeners from dispatching even when the beans exist.
 
-## Kiểm tra module với Scenario API
+## Testing modules with the Scenario API
 
-Spring Modulith cung cấp Scenario API để viết test theo luồng event. Scenario có thể phát event, chờ event tiếp theo và xác nhận nội dung event nhận được.
+Spring Modulith provides the Scenario API for writing event-flow tests. Scenario can publish an event, wait for downstream events, and assert the contents of received events.
 
 ~~~java
 @ApplicationModuleTest
@@ -391,15 +391,15 @@ class OrderScenarioTests {
 }
 ~~~
 
-Scenario phù hợp để kiểm tra event chain và listener trong phạm vi module. Nếu cần xác nhận side effect database, kết hợp assertion repository hoặc public query API. Nếu event đi qua broker thật, cần broker integration test riêng.
+Scenario is well suited for testing event chains and listeners within module scope. When database side effects must be verified, pair it with repository or public query API assertions. If events traverse a real broker, write separate broker integration tests.
 
-API cụ thể và cách cấu hình Scenario phụ thuộc phiên bản Spring Modulith. Hãy dùng test support tương ứng với dependency của dự án.
+Specific APIs and Scenario configuration depend on your Spring Modulith version. Use test support matching your project's dependencies.
 
-## Kiểm tra dependency giữa các module
+## Testing dependencies between modules
 
-Một module context test có thể giúp phát hiện dependency thiếu hoặc dependency ngoài ranh giới. Hãy kiểm tra module chỉ truy cập API được công bố và các module phụ thuộc được bootstrap đúng.
+A module context test can help uncover missing dependencies or out-of-boundary dependencies. Verify that a module accesses only exposed APIs and that dependent modules bootstrap properly.
 
-Khi cần kiểm tra toàn bộ kiến trúc module, có thể bổ sung test cấu trúc:
+When checking the entire module architecture, add a structural test:
 
 ~~~java
 class ModuleArchitectureTests {
@@ -411,79 +411,79 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-Đây là kiểm tra kiến trúc riêng, không thay thế ApplicationContext test. ApplicationModules.verify() kiểm tra cấu trúc và dependency theo quy tắc Spring Modulith; context test kiểm tra bean wiring và hành vi khi Spring khởi tạo.
+This is a separate architecture check, not a substitute for ApplicationContext tests. ApplicationModules.verify() checks structure and dependencies against Spring Modulith rules; context tests check bean wiring and runtime behavior when Spring starts.
 
-Nếu context chỉ chạy được khi import một repository nội bộ của module khác, đó có thể là dấu hiệu module đang vượt ranh giới. Ưu tiên sửa thiết kế để phụ thuộc public API thay vì thêm import test để che lỗi.
+If a context only starts when importing an internal repository from another module, that may indicate the module is crossing boundaries. Prefer fixing the design to depend on a public API instead of adding test imports to hide the issue.
 
-## Kiểm tra persistence và external dependency
+## Testing persistence and external dependencies
 
-Một ApplicationContext test có thể dùng database test, embedded service hoặc container tùy mức độ tích hợp cần xác nhận.
+An ApplicationContext test can use a test database, embedded service, or container depending on the level of integration to verify.
 
-| Thành phần | Cách kiểm thử |
+| Component | Testing approach |
 |---|---|
-| Repository/JPA mapping | Database test phù hợp với dialect và schema |
-| Transaction manager | Gọi use case thật rồi xác nhận commit/rollback |
-| Kafka/RabbitMQ adapter | Broker test khi cần xác nhận serialization, routing và acknowledgement |
-| HTTP client | Mock server hoặc test server cho contract HTTP |
-| Clock | Clock cố định để test thời gian xác định |
-| File/object storage | Adapter test hoặc storage giả lập có hành vi phù hợp |
+| Repository/JPA mappings | Test database matching production dialect and schema |
+| Transaction manager | Invoke real use cases and verify commit/rollback |
+| Kafka/RabbitMQ adapter | Test broker when verifying serialization, routing, and acknowledgement |
+| HTTP client | Mock server or test server for HTTP contracts |
+| Clock | Fixed clock for deterministic time testing |
+| File/object storage | Adapter test or fake storage with matching behavior |
 
-Không thay toàn bộ persistence bằng mock trong test có mục tiêu xác nhận transaction. Hành vi transaction, constraint và query phụ thuộc database thực tế.
+Do not replace all persistence with mocks in tests intended to verify transactions. Transaction semantics, constraints, and queries depend on the real database.
 
-Không nhất thiết phải khởi động mọi dịch vụ ngoài cho mỗi context test. Dùng test double cho các dependency không thuộc phạm vi đang kiểm tra, và có một số integration test riêng để xác nhận adapter với hệ thống thật hoặc container tương đương.
+You do not need to start every external service for every context test. Use test doubles for dependencies outside the scope under test, alongside a small number of dedicated integration tests verifying adapters against real systems or equivalent containers.
 
-## Tối ưu tốc độ và cô lập context
+## Optimizing speed and context isolation
 
-Spring Test có cơ chế cache ApplicationContext giữa các test có cấu hình tương đương. Tận dụng cache giúp giảm thời gian khởi động, nhưng các thay đổi context khác nhau có thể làm cache miss.
+Spring Test caches ApplicationContexts across tests with equivalent configurations. Leveraging the cache cuts startup time, whereas varying context configurations triggers cache misses.
 
-Để test nhanh và ổn định:
+To keep tests fast and reliable:
 
-- Dùng chung cấu hình test khi các test có cùng phạm vi.
-- Tránh thêm property hoặc mock bean khác nhau không cần thiết vào từng class.
-- Dùng module context thay cho full application context khi đủ.
-- Tránh @DirtiesContext trừ khi test thực sự làm context không còn dùng được.
-- Dọn dữ liệu test thay vì khởi tạo lại context chỉ để cô lập database.
-- Dùng ID riêng và transaction boundary rõ ràng.
-- Đóng tài nguyên test như container, executor hoặc server đúng lifecycle.
+- Share test configurations when tests have the same scope.
+- Avoid adding differing properties or mock beans unnecessarily to individual classes.
+- Use module contexts instead of full application contexts when sufficient.
+- Avoid @DirtiesContext unless a test genuinely renders the context unusable.
+- Clean up test data instead of rebuilding the context solely for database isolation.
+- Use unique IDs and explicit transaction boundaries.
+- Close test resources such as containers, executors, or servers in line with their lifecycle.
 
-Cache context không có nghĩa dữ liệu database tự được reset. Cần có chiến lược cleanup hoặc transaction rollback phù hợp. Với listener async, rollback test transaction có thể không dọn được side effect chạy trong transaction riêng; test cần cleanup rõ ràng.
+Context caching does not automatically reset database data. Use an appropriate cleanup or transaction rollback strategy. For async listeners, rolling back the test transaction may not remove side effects committed in separate transactions; tests need explicit cleanup.
 
-## Chẩn đoán lỗi khởi tạo ApplicationContext
+## Diagnosing ApplicationContext startup failures
 
-Khi test báo ApplicationContext failure, bắt đầu từ nguyên nhân đầu tiên trong exception chain thay vì chỉ đọc dòng cuối cùng.
+When a test reports an ApplicationContext failure, start from the root cause in the exception chain rather than reading only the final line.
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to check |
 |---|---|---|
-| NoSuchBeanDefinitionException | Bean chưa được scan hoặc module không nằm trong bootstrap scope | Kiểm tra package, component scan, bootstrap mode và dependency |
-| NoUniqueBeanDefinitionException | Có nhiều bean cùng type | Kiểm tra qualifier, primary và test configuration |
-| UnsatisfiedDependencyException | Constructor dependency không thể tạo | Theo dõi cause chain tới bean lỗi đầu tiên |
-| BeanCreationException | Lỗi trong factory method hoặc lifecycle | Kiểm tra property, external resource và initialization |
-| Circular dependency | Các bean phụ thuộc vòng tròn | Sửa dependency direction hoặc tách trách nhiệm |
-| Failed to configure DataSource | Thiếu URL, driver hoặc test database | Kiểm tra profile và property test |
-| Listener không chạy | Bean không đăng ký, transaction chưa commit hoặc executor lỗi | Kiểm tra event publication, phase và async configuration |
-| Test chạy được riêng nhưng lỗi khi chạy cả suite | Dữ liệu dùng chung, context state hoặc test song song | Cô lập fixture và cleanup |
+| NoSuchBeanDefinitionException | Bean was not scanned or module is outside bootstrap scope | Check packages, component scanning, bootstrap mode, and dependencies |
+| NoUniqueBeanDefinitionException | Multiple beans share the same type | Check qualifiers, primary beans, and test configurations |
+| UnsatisfiedDependencyException | Constructor dependency could not be created | Follow the cause chain to the first failing bean |
+| BeanCreationException | Error in factory method or lifecycle callback | Check properties, external resources, and initialization |
+| Circular dependency | Beans form a dependency cycle | Fix dependency direction or split responsibilities |
+| Failed to configure DataSource | Missing URL, driver, or test database | Check test profiles and properties |
+| Listener does not run | Bean not registered, transaction uncommitted, or executor issue | Check event publication, phase, and async configuration |
+| Test passes alone but fails in suite | Shared data, context state, or parallel execution | Isolate fixtures and cleanup |
 
-Không thêm bean giả chỉ để làm context khởi động nếu bean đó là thành phần cần kiểm tra. Trước tiên xác định test đang dùng sai bootstrap mode hay module thực sự thiếu dependency được khai báo.
+Never add a dummy bean just to make the context start if that bean is a component meant to be verified. First determine whether the test uses the wrong bootstrap mode or the module genuinely lacks a declared dependency.
 
-## Quy trình thiết kế ApplicationContext test
+## Workflow for designing ApplicationContext tests
 
-Khi thêm test cho một module Spring Modulith, thực hiện theo thứ tự:
+When adding tests for a Spring Modulith module, proceed in order:
 
-1. Xác định hành vi cần kiểm tra và module sở hữu hành vi đó.
-2. Chọn unit test, ApplicationModuleTest, SpringBootTest hoặc slice test theo phạm vi.
-3. Chọn bootstrap mode nhỏ nhất vẫn chứa dependency cần thiết.
-4. Đặt test class trong package phù hợp để Spring Modulith nhận diện module.
-5. Cấu hình profile và properties test rõ ràng.
-6. Dùng public API của module để gọi use case.
-7. Kiểm tra bean wiring và kết quả nghiệp vụ, không chỉ kiểm tra context khởi tạo.
-8. Nếu có event, xác nhận publish riêng với listener completion và side effect.
-9. Kiểm tra transaction commit/rollback và async behavior theo cấu hình thật.
-10. Chỉ mở rộng context hoặc thêm test double khi có lý do rõ ràng.
-11. Giữ fixture cô lập, tận dụng context cache và cleanup tài nguyên.
+1. Identify the behavior to test and the module that owns it.
+2. Choose unit test, ApplicationModuleTest, SpringBootTest, or slice test per scope.
+3. Pick the smallest bootstrap mode that still includes required dependencies.
+4. Place the test class in the proper package so Spring Modulith resolves the module.
+5. Configure test profiles and properties explicitly.
+6. Use the module's public API to invoke use cases.
+7. Verify bean wiring and business outcomes, not merely context startup.
+8. When events are involved, verify publishing separately from listener completion and side effects.
+9. Verify transaction commit/rollback and async behavior against real configuration.
+10. Expand the context or add test doubles only for clear reasons.
+11. Keep fixtures isolated, leverage context caching, and clean up resources.
 
-Kiểm thử với ApplicationContext giúp xác nhận các module được Spring lắp ráp đúng trong phạm vi đã chọn. Khi bắt đầu bằng module context, dùng public API, cấu hình môi trường xác định và kiểm tra cả side effect lẫn transaction, test vừa bảo vệ ranh giới module vừa phát hiện được lỗi wiring trước khi triển khai.
+Testing with an ApplicationContext verifies that Spring assembles modules properly within the chosen scope. Starting with module contexts, using public APIs, establishing deterministic environment configuration, and testing both side effects and transactions protects module boundaries while catching wiring errors before deployment.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Modulith Reference — Testing Application Modules: https://docs.spring.io/spring-modulith/reference/testing.html
 - Spring Modulith Reference — Application Module Structure: https://docs.spring.io/spring-modulith/reference/fundamentals.html

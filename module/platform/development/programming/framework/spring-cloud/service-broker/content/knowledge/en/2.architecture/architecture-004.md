@@ -1,33 +1,33 @@
-# Vai trò và quan hệ của CatalogService, ServiceInstanceService và ServiceInstanceBindingService
+# Roles and Relationships of CatalogService, ServiceInstanceService, and ServiceInstanceBindingService
 
-Trong một service broker tuân theo Open Service Broker API (OSB API), nền tảng cần biết broker cung cấp dịch vụ nào, cần yêu cầu broker tạo tài nguyên ra sao và ứng dụng sẽ nhận quyền truy cập tài nguyên đó bằng cách nào. Spring Cloud Open Service Broker tách ba nhóm trách nhiệm này thành ba interface: `CatalogService`, `ServiceInstanceService` và `ServiceInstanceBindingService`.
+In a service broker conforming to the Open Service Broker API (OSB API), the platform needs to know which services the broker offers, how to ask the broker to create resources, and how applications will receive access to those resources. Spring Cloud Open Service Broker separates these three groups of responsibilities into three interfaces: `CatalogService`, `ServiceInstanceService`, and `ServiceInstanceBindingService`.
 
-Ba interface không phải ba tầng HTTP độc lập. Chúng là các điểm mở rộng nghiệp vụ mà những controller và thành phần tự cấu hình của thư viện gọi khi nhận request OSB. Mỗi interface xử lý một loại tài nguyên và một phần khác nhau trong vòng đời dịch vụ:
+These three interfaces are not three independent HTTP layers. They are business extension points invoked by the library's controllers and auto-configured components when receiving OSB requests. Each interface handles a distinct resource type and a different part of the service lifecycle:
 
-| Interface | Câu hỏi mà interface trả lời | Đối tượng được quản lý |
+| Interface | Question the interface answers | Managed objects |
 |---|---|---|
-| `CatalogService` | Broker có thể cung cấp dịch vụ và plan nào? | Catalog, service definition, plan |
-| `ServiceInstanceService` | Làm thế nào để tạo, cập nhật, truy vấn hoặc xóa một dịch vụ đã được cấp phát? | Service instance và operation của instance |
-| `ServiceInstanceBindingService` | Làm thế nào để một consumer được phép sử dụng instance? | Binding, credentials và quyền truy cập |
+| `CatalogService` | Which services and plans can the broker provide? | Catalog, service definitions, plans |
+| `ServiceInstanceService` | How are provisioned services created, updated, queried, or deleted? | Service instances and instance operations |
+| `ServiceInstanceBindingService` | How is a consumer granted permission to use an instance? | Bindings, credentials, and access permissions |
 
-Ví dụ xuyên suốt bài viết là broker cung cấp PostgreSQL. Catalog công bố dịch vụ PostgreSQL và các plan; service instance service tạo một database theo plan được chọn; binding service tạo một tài khoản riêng cho ứng dụng và trả thông tin kết nối. Khi ứng dụng ngừng sử dụng, broker thu hồi binding trước, sau đó mới thu hồi database nếu nền tảng yêu cầu xóa instance.
+The running example throughout this article is a broker providing PostgreSQL. The catalog publishes the PostgreSQL service and plans; the service instance service creates a database according to the chosen plan; the binding service creates a dedicated account for the application and returns connection details. When the application stops using it, the broker revokes the binding first, and only then reclaims the database if the platform requests deleting the instance.
 
-## 1. Vị trí của ba interface trong kiến trúc broker
+## 1. Position of the Three Interfaces in Broker Architecture
 
-Ở mức HTTP, nền tảng gọi các endpoint chuẩn của OSB API. Spring Cloud Open Service Broker tiếp nhận request, chuyển dữ liệu thành các request model Java, gọi interface tương ứng và chuyển response model thành HTTP response.
+At the HTTP level, the platform calls standard OSB API endpoints. Spring Cloud Open Service Broker receives requests, converts the payload into Java request models, invokes the corresponding interface, and converts response models into HTTP responses.
 
 ```mermaid
 flowchart LR
-    P[Cloud platform\nCloud Foundry hoặc Kubernetes]
+    P[Cloud platform\nCloud Foundry or Kubernetes]
     CC[CatalogController]
     IC[ServiceInstanceController]
     BC[ServiceInstanceBindingController]
     CS[CatalogService]
     IS[ServiceInstanceService]
     BS[ServiceInstanceBindingService]
-    CAT[Catalog và Plan]
+    CAT[Catalog and Plan]
     PROV[Provisioning use case\nResource adapter]
-    BIND[Binding use case\nCredential và permission adapter]
+    BIND[Binding use case\nCredential and permission adapter]
     DB[(State repository)]
 
     P -->|GET /v2/catalog| CC
@@ -40,28 +40,28 @@ flowchart LR
     BIND <--> DB
 ```
 
-Controller chịu trách nhiệm tiếp nhận giao thức và định tuyến request. Ba service interface chịu trách nhiệm xử lý nghiệp vụ. Các use case hoặc adapter phía dưới thực hiện thao tác với hệ quản trị database, hệ thống cấp phát tài nguyên, secret store hay API của nền tảng đích. Việc tách lớp này giúp cùng một nghiệp vụ có thể được gọi từ OSB API mà không buộc logic cấp phát phải phụ thuộc trực tiếp vào HTTP controller.
+Controllers are responsible for receiving the protocol and routing requests. The three service interfaces are responsible for handling business logic. Downstream use cases or adapters execute operations against database management systems, resource provisioning systems, secret stores, or target platform APIs. This layering allows the same business logic to be invoked from the OSB API without forcing provisioning logic to depend directly on HTTP controllers.
 
-Các endpoint thường gặp gồm:
+Commonly used endpoints include:
 
-| Endpoint | Interface được gọi | Mục đích |
+| Endpoint | Interface invoked | Purpose |
 |---|---|---|
-| `GET /v2/catalog` | `CatalogService` | Lấy danh sách service và plan |
-| `PUT /v2/service_instances/{instanceId}` | `ServiceInstanceService` | Tạo hoặc cập nhật instance theo nội dung request |
-| `GET /v2/service_instances/{instanceId}` | `ServiceInstanceService` | Truy vấn instance khi `instancesRetrievable` được bật |
-| `DELETE /v2/service_instances/{instanceId}` | `ServiceInstanceService` | Thu hồi instance |
-| `GET /v2/service_instances/{instanceId}/last_operation` | `ServiceInstanceService` | Truy vấn trạng thái operation bất đồng bộ của instance |
-| `PUT /v2/service_instances/{instanceId}/service_bindings/{bindingId}` | `ServiceInstanceBindingService` | Tạo binding |
-| `GET /v2/service_instances/{instanceId}/service_bindings/{bindingId}` | `ServiceInstanceBindingService` | Truy vấn binding khi `bindingsRetrievable` được bật |
-| `DELETE /v2/service_instances/{instanceId}/service_bindings/{bindingId}` | `ServiceInstanceBindingService` | Xóa binding |
+| `GET /v2/catalog` | `CatalogService` | Fetch the list of services and plans |
+| `PUT /v2/service_instances/{instanceId}` | `ServiceInstanceService` | Create or update an instance according to request contents |
+| `GET /v2/service_instances/{instanceId}` | `ServiceInstanceService` | Retrieve an instance when `instancesRetrievable` is enabled |
+| `DELETE /v2/service_instances/{instanceId}` | `ServiceInstanceService` | Reclaim an instance |
+| `GET /v2/service_instances/{instanceId}/last_operation` | `ServiceInstanceService` | Query the status of an instance's asynchronous operation |
+| `PUT /v2/service_instances/{instanceId}/service_bindings/{bindingId}` | `ServiceInstanceBindingService` | Create a binding |
+| `GET /v2/service_instances/{instanceId}/service_bindings/{bindingId}` | `ServiceInstanceBindingService` | Retrieve a binding when `bindingsRetrievable` is enabled |
+| `DELETE /v2/service_instances/{instanceId}/service_bindings/{bindingId}` | `ServiceInstanceBindingService` | Delete a binding |
 
-Endpoint truy vấn instance hoặc binding chỉ được sử dụng khi broker công bố capability tương ứng trong catalog và triển khai phần xử lý cần thiết.
+Endpoints for querying instances or bindings are only used when the broker advertises the corresponding capability in the catalog and implements the required handling.
 
-## 2. CatalogService: công bố dịch vụ và plan
+## 2. CatalogService: Publishing Services and Plans
 
-`CatalogService` là nguồn cung cấp metadata để nền tảng khám phá những dịch vụ broker có thể cung cấp. Interface này không tạo database, container, tài khoản hay bất kỳ tài nguyên thực tế nào. Nó mô tả các lựa chọn mà nền tảng có thể hiển thị cho người dùng và gửi lại trong các request cấp phát.
+`CatalogService` is the metadata source enabling the platform to discover what services the broker can provide. This interface does not create databases, containers, accounts, or any actual resources. It describes the options that the platform can display to users and send back in provisioning requests.
 
-Trong API reactive của Spring Cloud Open Service Broker, hai phương thức cốt lõi là:
+In Spring Cloud Open Service Broker's reactive API, the two core methods are:
 
 ```java
 Mono<Catalog> getCatalog();
@@ -69,30 +69,30 @@ Mono<Catalog> getCatalog();
 Mono<ServiceDefinition> getServiceDefinition(String serviceId);
 ```
 
-`getCatalog()` trả về toàn bộ catalog. `getServiceDefinition(serviceId)` tìm một service definition theo ID, thường được dùng khi thư viện cần xác định metadata của service được nhắc đến trong request. Nếu catalog cố định, ứng dụng cũng có thể cung cấp một bean `Catalog`; thư viện có implementation `BeanCatalogService` để phục vụ catalog đó. Khi metadata cần lấy từ cấu hình động hoặc nguồn dữ liệu ngoài, có thể triển khai `CatalogService` riêng.
+`getCatalog()` returns the entire catalog. `getServiceDefinition(serviceId)` looks up a service definition by ID, typically used when the library needs to resolve metadata for the service referenced in a request. If the catalog is static, the application can also provide a `Catalog` bean; the library includes a `BeanCatalogService` implementation to serve that catalog. When metadata must be retrieved from dynamic configuration or external data sources, a custom `CatalogService` can be implemented.
 
-### 2.1. Catalog, ServiceDefinition và Plan
+### 2.1. Catalog, ServiceDefinition, and Plan
 
-Catalog là tập hợp các service definition. Một service definition mô tả một loại dịch vụ, ví dụ `postgresql`. Mỗi service definition có thể có nhiều plan, chẳng hạn `dev`, `standard` và `production`.
+A catalog is a collection of service definitions. One service definition describes one type of service, such as `postgresql`. Each service definition can have multiple plans, such as `dev`, `standard`, and `production`.
 
-- **ServiceDefinition** định danh dịch vụ bằng ID ổn định, tên hiển thị, mô tả và các capability của dịch vụ.
-- **Plan** định danh một cấu hình cung cấp cụ thể, ví dụ dung lượng, số kết nối tối đa, mức sao lưu hoặc lớp hiệu năng.
-- **Schema và metadata** có thể mô tả các tham số mà nền tảng cho phép người dùng truyền khi tạo hoặc cập nhật instance.
+- **ServiceDefinition** identifies the service with a stable ID, display name, description, and service capabilities.
+- **Plan** identifies a specific provisioning configuration, such as storage capacity, maximum connections, backup tier, or performance class.
+- **Schemas and metadata** can describe the parameters the platform allows users to pass when creating or updating an instance.
 
-Một số capability quan trọng được khai báo ở service definition:
+Some important capabilities declared on a service definition:
 
-| Capability | Ý nghĩa đối với broker |
+| Capability | Meaning for the broker |
 |---|---|
-| `bindable` | Cho phép nền tảng tạo binding để consumer sử dụng instance |
-| `planUpdateable` | Cho phép nền tảng yêu cầu đổi plan của instance |
-| `instancesRetrievable` | Cho phép nền tảng truy vấn thông tin instance |
-| `bindingsRetrievable` | Cho phép nền tảng truy vấn thông tin binding |
+| `bindable` | Allows the platform to create bindings so consumers can use the instance |
+| `planUpdateable` | Allows the platform to request changing an instance's plan |
+| `instancesRetrievable` | Allows the platform to retrieve instance details |
+| `bindingsRetrievable` | Allows the platform to retrieve binding details |
 
-Chỉ công bố capability khi broker thực sự hỗ trợ hành vi tương ứng. Ví dụ, nếu đặt `planUpdateable(true)`, implementation của `ServiceInstanceService` phải xử lý được yêu cầu cập nhật plan. Nếu đặt `bindingsRetrievable(true)`, broker cần duy trì đủ dữ liệu để trả lời truy vấn binding.
+Advertise a capability only when the broker truly supports the corresponding behavior. For example, if `planUpdateable(true)` is set, the `ServiceInstanceService` implementation must handle plan update requests. If `bindingsRetrievable(true)` is set, the broker must maintain enough data to answer binding retrieval queries.
 
-### 2.2. Ví dụ triển khai CatalogService
+### 2.2. Example CatalogService Implementation
 
-Ví dụ dưới đây công bố một service PostgreSQL với một plan tiêu chuẩn:
+The example below publishes a PostgreSQL service with one standard plan:
 
 ```java
 @Service
@@ -135,15 +135,15 @@ public class ExampleCatalogService implements CatalogService {
 }
 ```
 
-Đây là ví dụ minh họa cho catalog nhỏ, có một service và một plan. Trong hệ thống thật, không nên dựa vào vị trí phần tử đầu tiên nếu catalog có nhiều service. Có thể lưu metadata trong cấu hình hoặc repository, sau đó tra cứu theo ID. ID của service và plan cần ổn định vì nền tảng dùng các ID này để tham chiếu đến instance đã tồn tại. Đổi tên hiển thị thường ít ảnh hưởng hơn việc đổi ID.
+This is an illustrative example for a small catalog with one service and one plan. In a real system, do not rely on the first element's index when the catalog contains multiple services. Metadata can be stored in configuration or a repository and looked up by ID. Service and plan IDs must remain stable because the platform uses these IDs to reference existing instances. Changing display names typically has far less impact than changing IDs.
 
-Catalog cũng là một cam kết về hành vi. Nếu broker ngừng hỗ trợ một plan, cần có chính sách tương thích cho các instance đã được tạo từ plan đó; không nên xóa metadata một cách tùy tiện khiến những instance cũ không còn được nhận diện.
+The catalog is also a behavioral commitment. If the broker discontinues support for a plan, a compatibility policy is needed for instances already created from that plan; do not arbitrarily delete metadata such that existing instances can no longer be recognized.
 
-## 3. ServiceInstanceService: quản lý vòng đời tài nguyên
+## 3. ServiceInstanceService: Managing Resource Lifecycles
 
-`ServiceInstanceService` xử lý các request liên quan đến việc cấp phát, cập nhật và thu hồi service instance. Service instance là một tài nguyên dịch vụ cụ thể mà nền tảng đã yêu cầu broker tạo, chẳng hạn một database PostgreSQL riêng cho một nhóm hoặc một ứng dụng.
+`ServiceInstanceService` handles requests related to provisioning, updating, and reclaiming service instances. A service instance is a specific service resource that the platform has asked the broker to create, such as a dedicated PostgreSQL database for a team or application.
 
-Các phương thức chính của interface gồm:
+The main methods of the interface include:
 
 ```java
 Mono<CreateServiceInstanceResponse> createServiceInstance(
@@ -162,47 +162,47 @@ Mono<GetLastServiceOperationResponse> getLastOperation(
         GetLastServiceOperationRequest request);
 ```
 
-Trong API 4.4.1, tạo và xóa instance là các thao tác cốt lõi; một số phương thức như cập nhật, truy vấn instance và truy vấn operation có implementation mặc định. Broker cần ghi đè các phương thức tương ứng khi đã công bố capability hoặc hỗ trợ xử lý bất đồng bộ.
+In API 4.4.1, creating and deleting instances are the core operations; several methods such as updating, retrieving instances, and polling operations have default implementations. The broker must override the corresponding methods when it advertises capabilities or supports asynchronous processing.
 
-### 3.1. Tạo instance
+### 3.1. Creating an Instance
 
-Khi nền tảng yêu cầu tạo instance, request chứa các thông tin như `serviceInstanceId`, `serviceDefinitionId`, `planId`, `parameters`, `context` và việc nền tảng có chấp nhận xử lý bất đồng bộ hay không. `serviceInstanceId` do nền tảng cấp và được dùng làm khóa để broker liên kết instance với tài nguyên thật.
+When the platform requests creating an instance, the request contains fields such as `serviceInstanceId`, `serviceDefinitionId`, `planId`, `parameters`, `context`, and whether the platform accepts asynchronous processing. `serviceInstanceId` is assigned by the platform and used as the key for the broker to link the instance to the actual resource.
 
-Một luồng tạo instance thường gồm các bước:
+An instance creation flow typically consists of the following steps:
 
-1. Kiểm tra service ID và plan ID có tồn tại trong catalog.
-2. Kiểm tra tham số theo schema và quy tắc nghiệp vụ của plan.
-3. Kiểm tra instance ID đã tồn tại hay đang có operation khác chạy hay chưa.
-4. Ghi nhận yêu cầu và trạng thái ban đầu trong repository.
-5. Gọi adapter để tạo tài nguyên ở hệ thống đích.
-6. Lưu ID tài nguyên phía provider, cấu hình cần thiết và trạng thái cuối cùng.
-7. Trả response phù hợp với kết quả đồng bộ hoặc bất đồng bộ.
+1. Verify that the service ID and plan ID exist in the catalog.
+2. Validate parameters against the schema and plan business rules.
+3. Check whether the instance ID already exists or has another operation currently running.
+4. Record the request and initial state in the repository.
+5. Call the adapter to create the resource in the target system.
+6. Save the provider's resource ID, necessary configuration, and final state.
+7. Return a response appropriate for synchronous or asynchronous results.
 
-Không nên chỉ dựa vào ID instance để gọi provider rồi bỏ qua trạng thái nội bộ. Broker cần lưu mối liên hệ giữa ID do nền tảng cấp và ID tài nguyên do provider trả về. Mối liên hệ đó cho phép cập nhật, truy vấn và xóa đúng tài nguyên về sau.
+Do not rely solely on the instance ID to call the provider while ignoring internal state. The broker needs to store the relationship between the platform-supplied ID and the resource ID returned by the provider. That relationship enables updating, querying, and deleting the right resource later.
 
-### 3.2. Cập nhật instance
+### 3.2. Updating an Instance
 
-`updateServiceInstance()` được sử dụng khi nền tảng yêu cầu thay đổi cấu hình hoặc plan của instance. Request có thể chứa plan mới, parameters mới và `previousValues` mô tả trạng thái trước khi cập nhật.
+`updateServiceInstance()` is used when the platform requests changing an instance's configuration or plan. The request may contain the new plan, new parameters, and `previousValues` describing the state before the update.
 
-Broker cần so sánh trạng thái hiện tại với yêu cầu mới, xác định thay đổi nào được hỗ trợ và thực hiện cập nhật theo chính sách của provider. Không phải mọi thay đổi đều có thể áp dụng trực tiếp. Ví dụ, tăng dung lượng có thể được hỗ trợ tại chỗ, trong khi đổi một loại tài nguyên có thể cần tạo tài nguyên thay thế và chuyển dữ liệu.
+The broker needs to compare the current state with the new request, determine which changes are supported, and apply the update according to the provider's policies. Not all changes can be applied directly. For example, increasing capacity may be supported in place, while changing a resource type may require creating a replacement resource and migrating data.
 
-Chỉ công bố `planUpdateable(true)` khi broker có thể xử lý các trường hợp cập nhật được cam kết. Khi cập nhật thất bại, broker cần báo rõ instance còn sử dụng được hay không và việc thử lại có an toàn hay không trong response trạng thái operation.
+Advertise `planUpdateable(true)` only when the broker can handle the committed update cases. When an update fails, the broker must clearly indicate in the operation status response whether the instance remains usable and whether retrying is safe.
 
-### 3.3. Xóa instance
+### 3.3. Deleting an Instance
 
-`deleteServiceInstance()` thu hồi tài nguyên đã tạo trong bước provision. Broker tra cứu bản ghi instance, xác định tài nguyên provider tương ứng, gọi thao tác deprovision và cập nhật trạng thái. Cần giữ đủ dữ liệu để xử lý retry nếu provider tạm thời không phản hồi.
+`deleteServiceInstance()` reclaims the resource created during provisioning. The broker looks up the instance record, identifies the corresponding provider resource, invokes the deprovision operation, and updates the state. Sufficient data must be retained to handle retries if the provider is temporarily unresponsive.
 
-Một instance có thể có nhiều binding. Vì binding thường đại diện cho tài khoản hoặc quyền truy cập của consumer, broker nên thu hồi các binding còn tồn tại trước khi xóa tài nguyên gốc. Nếu còn binding, việc xóa instance có thể làm ứng dụng đang chạy mất kết nối hoặc để lại tài khoản không được quản lý.
+An instance can have multiple bindings. Because bindings usually represent consumer accounts or access permissions, the broker should revoke any remaining bindings before deleting the underlying resource. If bindings still exist, deleting the instance can disconnect running applications or leave unmanaged accounts behind.
 
-### 3.4. Truy vấn instance và trạng thái operation
+### 3.4. Retrieving Instances and Operation Status
 
-`getServiceInstance()` trả về thông tin instance khi service definition công bố `instancesRetrievable(true)`. Dữ liệu trả về được dựng từ trạng thái broker đã lưu, không nên phụ thuộc hoàn toàn vào việc gọi lại provider vì provider có thể đang gián đoạn.
+`getServiceInstance()` returns instance details when the service definition advertises `instancesRetrievable(true)`. Returned data is built from the broker's stored state and should not depend entirely on calling back to the provider, since the provider might be experiencing an outage.
 
-`getLastOperation()` phục vụ các thao tác bất đồng bộ của instance. Khi broker trả response cho biết operation đang chạy, nền tảng có thể gọi endpoint last operation nhiều lần. Broker phải đọc trạng thái operation đã lưu và trả về `IN_PROGRESS`, `SUCCEEDED` hoặc `FAILED` phù hợp với tiến trình thực tế.
+`getLastOperation()` serves asynchronous instance operations. When the broker returns a response indicating an operation is in progress, the platform may call the last operation endpoint multiple times. The broker must read the persisted operation state and return `IN_PROGRESS`, `SUCCEEDED`, or `FAILED` matching actual progress.
 
-### 3.5. Khung triển khai nghiệp vụ
+### 3.5. Business Implementation Structure
 
-Implementation nên điều phối use case và adapter thay vì nhồi toàn bộ logic provider vào service class:
+The implementation should orchestrate use cases and adapters instead of cramming all provider logic into the service class:
 
 ```java
 @Service
@@ -217,30 +217,30 @@ public class ExampleServiceInstanceService implements ServiceInstanceService {
     @Override
     public Mono<CreateServiceInstanceResponse> createServiceInstance(
             CreateServiceInstanceRequest request) {
-        // Kiểm tra plan, idempotency key và trạng thái hiện tại.
-        // Use case thực hiện provision và trả response OSB tương ứng.
+        // Validate plan, idempotency key, and current state.
+        // Use case executes provisioning and returns the corresponding OSB response.
         return provisioning.create(request);
     }
 
     @Override
     public Mono<DeleteServiceInstanceResponse> deleteServiceInstance(
             DeleteServiceInstanceRequest request) {
-        // Xác minh instance, xử lý binding còn tồn tại,
-        // deprovision tài nguyên và cập nhật trạng thái.
+        // Verify instance, handle any remaining bindings,
+        // deprovision resource and update state.
         return provisioning.delete(request);
     }
 }
 ```
 
-Các kiểu `InstanceProvisioningUseCase` và repository trong ví dụ là thành phần nghiệp vụ do ứng dụng định nghĩa. Chúng không phải interface có sẵn của Spring Cloud Open Service Broker. Mục tiêu là giữ service interface tập trung vào việc chuyển đổi request OSB thành use case và chuyển kết quả use case thành response OSB.
+Types like `InstanceProvisioningUseCase` and repositories in the example are application-defined business components. They are not built-in interfaces of Spring Cloud Open Service Broker. The goal is to keep the service interface focused on translating OSB requests into use cases and translating use case outcomes into OSB responses.
 
-## 4. ServiceInstanceBindingService: cấp quyền truy cập cho consumer
+## 4. ServiceInstanceBindingService: Granting Access to Consumers
 
-Một service instance biểu diễn tài nguyên đã được cấp phát. Tuy nhiên, ứng dụng sử dụng tài nguyên thường cần thông tin kết nối hoặc quyền truy cập riêng. Binding biểu diễn mối quan hệ giữa một consumer và một service instance.
+A service instance represents a provisioned resource. However, an application consuming the resource usually needs dedicated connection details or access permissions. A binding represents the relationship between a consumer and a service instance.
 
-Ví dụ, database PostgreSQL đã tồn tại nhưng ứng dụng `orders-api` vẫn cần một username và password để kết nối. `ServiceInstanceBindingService` tạo tài khoản hoặc quyền truy cập phù hợp, lưu trạng thái binding và trả credentials cho nền tảng.
+For example, the PostgreSQL database already exists, but the `orders-api` application still needs a username and password to connect. `ServiceInstanceBindingService` creates the appropriate account or access permissions, stores the binding state, and returns credentials to the platform.
 
-Các phương thức chính gồm:
+Key methods include:
 
 ```java
 Mono<CreateServiceInstanceBindingResponse> createServiceInstanceBinding(
@@ -256,21 +256,21 @@ Mono<GetLastServiceBindingOperationResponse> getLastOperation(
         GetLastServiceBindingOperationRequest request);
 ```
 
-Các phương thức trong interface có implementation mặc định. Broker triển khai thao tác tạo và xóa binding khi công bố dịch vụ có thể bind. Nếu bật `bindingsRetrievable(true)`, broker cần triển khai truy vấn binding. Nếu thao tác binding có thể chạy bất đồng bộ, broker cần cung cấp trạng thái last operation dành riêng cho binding.
+Methods in this interface have default implementations. The broker implements binding creation and deletion when advertising a service as bindable. If `bindingsRetrievable(true)` is enabled, the broker must implement binding retrieval. If binding operations can run asynchronously, the broker must provide a dedicated last operation status for bindings.
 
-### 4.1. Tạo binding
+### 4.1. Creating a Binding
 
-Request tạo binding xác định ít nhất service instance và binding ID; tùy loại binding, request còn có thông tin consumer như application GUID hoặc tham số bổ sung. Một luồng tạo binding nên:
+A binding creation request specifies at least the service instance and binding ID; depending on the binding type, the request also contains consumer information such as application GUID or additional parameters. A binding creation flow should:
 
-1. Xác nhận service instance tồn tại và đang ở trạng thái cho phép binding.
-2. Kiểm tra binding ID và xác định request có phải retry của lần tạo trước hay không.
-3. Tạo tài khoản, token, ACL hoặc quyền truy cập có phạm vi phù hợp cho consumer.
-4. Lưu binding, liên kết binding với instance và lưu tham chiếu đến secret an toàn.
-5. Trả credentials hoặc thông tin kết nối mà consumer cần.
+1. Confirm that the service instance exists and is in a state that allows binding.
+2. Check the binding ID and determine whether the request is a retry of a previous creation attempt.
+3. Create an account, token, ACL, or access permissions with an appropriate scope for the consumer.
+4. Save the binding, associate it with the instance, and store a reference to a secure secret.
+5. Return the credentials or connection details needed by the consumer.
 
-OSB hỗ trợ app binding và route binding. App binding thường cung cấp credentials, log drain hoặc volume service cho ứng dụng. Route binding cung cấp thông tin route để nền tảng định tuyến request. Kiểu response phải phù hợp với loại binding mà broker hỗ trợ.
+OSB supports app bindings and route bindings. App bindings typically provide credentials, log drains, or volume services to applications. Route bindings provide route information for the platform to route requests. The response type must match the binding type supported by the broker.
 
-Ví dụ response cho app binding có thể chứa URI, username và password:
+For example, an app binding response may contain a URI, username, and password:
 
 ```java
 CreateServiceInstanceAppBindingResponse.builder()
@@ -281,23 +281,23 @@ CreateServiceInstanceAppBindingResponse.builder()
         .build();
 ```
 
-Credentials là dữ liệu nhạy cảm. Không ghi password hoặc token vào log, không đưa chúng vào exception message và không lưu dạng plaintext trong bảng nghiệp vụ. Có thể lưu secret trong secret manager rồi chỉ lưu secret reference trong binding record. Response chỉ nên trả những thông tin consumer được phép nhận.
+Credentials are sensitive data. Do not write passwords or tokens to logs, do not include them in exception messages, and do not store them in plaintext in business tables. Secrets can be stored in a secret manager with only a secret reference saved in the binding record. The response should return only the information the consumer is permitted to receive.
 
-### 4.2. Xóa binding
+### 4.2. Deleting a Binding
 
-`deleteServiceInstanceBinding()` thu hồi đúng quyền truy cập do binding đó tạo ra. Ví dụ, broker xóa user PostgreSQL dành riêng cho ứng dụng, thu hồi token hoặc xóa ACL. Thao tác này không xóa database gốc vì database thuộc vòng đời của service instance.
+`deleteServiceInstanceBinding()` revokes the exact access permissions created by that binding. For instance, the broker deletes the application-specific PostgreSQL user, revokes a token, or removes an ACL. This operation does not delete the underlying database because the database belongs to the service instance's lifecycle.
 
-Nếu provider đã thu hồi quyền truy cập nhưng broker chưa cập nhật trạng thái do lỗi mạng, lần retry tiếp theo phải nhận biết được kết quả trước đó. Thiết kế thao tác revoke theo hướng idempotent giúp tránh lỗi khi xóa một binding đã được thu hồi.
+If the provider has already revoked access permissions but the broker has not updated its state due to a network error, the next retry must recognize the previous outcome. Designing the revoke operation to be idempotent prevents errors when deleting a binding that was already revoked.
 
-### 4.3. Truy vấn binding và trạng thái operation
+### 4.3. Retrieving Bindings and Operation Status
 
-`getServiceInstanceBinding()` trả thông tin binding khi catalog công bố `bindingsRetrievable(true)`. Broker cần duy trì dữ liệu để nhận diện consumer, loại binding và thông tin kết nối có thể trả về. Nếu cần trả credentials đã tạo trước đó, broker phải có cơ chế lưu trữ hoặc tái tạo an toàn.
+`getServiceInstanceBinding()` returns binding details when the catalog advertises `bindingsRetrievable(true)`. The broker needs to persist data to identify the consumer, binding type, and returnable connection details. If previously generated credentials must be returned, the broker must have a secure storage or regeneration mechanism.
 
-`getLastOperation()` của `ServiceInstanceBindingService` chỉ theo dõi operation tạo hoặc xóa binding. Đây là phương thức khác với `ServiceInstanceService.getLastOperation()`, dù cả hai có cùng tên. Chúng nhận request và trả response model khác nhau, đồng thời phản ánh hai loại tài nguyên khác nhau.
+`getLastOperation()` on `ServiceInstanceBindingService` tracks only binding creation or deletion operations. This is a different method from `ServiceInstanceService.getLastOperation()`, even though both share the same name. They accept different request models, return different response models, and reflect two distinct resource types.
 
-## 5. Quan hệ dữ liệu giữa instance và binding
+## 5. Data Relationship Between Instances and Bindings
 
-Quan hệ phổ biến là một service instance có thể có không, một hoặc nhiều binding:
+The common relationship is that one service instance can have zero, one, or many bindings:
 
 ```mermaid
 erDiagram
@@ -334,21 +334,21 @@ erDiagram
     }
 ```
 
-Mô hình trên là gợi ý cho repository của broker, không phải schema bắt buộc do thư viện tạo ra. Tối thiểu, broker cần lưu được ID do nền tảng cấp, ID tài nguyên phía provider, service/plan đã chọn và trạng thái operation. Binding cần tham chiếu đến instance để bảo đảm không tạo binding cho tài nguyên không tồn tại.
+The model above is a suggestion for the broker's repositories, not a mandatory schema generated by the library. At a minimum, the broker needs to store the platform-supplied ID, the provider-side resource ID, the selected service/plan, and operation status. Bindings must reference the instance to ensure no binding is created for a non-existent resource.
 
-Ba interface có thể dùng chung repository hoặc use case, nhưng không nên nhập nhằng quyền sở hữu dữ liệu:
+The three interfaces may share repositories or use cases, but data ownership should never be blurred:
 
-| Dữ liệu | Thành phần nghiệp vụ chịu trách nhiệm chính |
+| Data | Primary responsible business component |
 |---|---|
-| Danh sách service, plan và capability | Catalog provider / `CatalogService` |
-| ID instance, plan đang dùng, provider resource ID và trạng thái instance | Instance repository / `ServiceInstanceService` |
-| Consumer, binding ID, loại binding, secret reference và trạng thái binding | Binding repository / `ServiceInstanceBindingService` |
-| Trạng thái provision, update, deprovision | Instance operation repository |
-| Trạng thái tạo và thu hồi binding | Binding operation repository |
+| List of services, plans, and capabilities | Catalog provider / `CatalogService` |
+| Instance ID, active plan, provider resource ID, and instance state | Instance repository / `ServiceInstanceService` |
+| Consumer, binding ID, binding type, secret reference, and binding state | Binding repository / `ServiceInstanceBindingService` |
+| Provision, update, deprovision status | Instance operation repository |
+| Binding creation and revocation status | Binding operation repository |
 
-`CatalogService` thường đọc metadata từ cấu hình hoặc catalog repository. Hai service còn lại làm việc với dữ liệu thay đổi theo thời gian và cần lưu bền vững. Nếu chỉ lưu instance và binding trong bộ nhớ của một tiến trình, trạng thái sẽ mất khi broker khởi động lại và không phù hợp với môi trường có nhiều replica.
+`CatalogService` typically reads metadata from configuration or a catalog repository. The other two services work with data that changes over time and must be persisted durably. Keeping instances and bindings solely in one process's memory causes state loss on broker restarts and is unsuitable for multi-replica deployments.
 
-## 6. Luồng phối hợp từ catalog đến thu hồi tài nguyên
+## 6. Coordination Flow from Catalog to Resource Reclamation
 
 ```mermaid
 sequenceDiagram
@@ -361,36 +361,36 @@ sequenceDiagram
     participant Store as Broker repository
 
     Platform->>Catalog: GET /v2/catalog
-    Catalog-->>Platform: ServiceDefinition và Plan
+    Catalog-->>Platform: ServiceDefinition and Plan
     Platform->>Instance: Create service instance
-    Instance->>Store: Kiểm tra ID và ghi PROVISIONING
+    Instance->>Store: Validate ID and write PROVISIONING
     Instance->>Provider: Provision resource
     Provider-->>Instance: Provider resource ID
-    Instance->>Store: Lưu resource ID, chuyển ACTIVE
+    Instance->>Store: Save resource ID, transition to ACTIVE
     Instance-->>Platform: Create response
     Platform->>Binding: Create binding
-    Binding->>Store: Xác nhận instance ACTIVE
-    Binding->>Provider: Tạo user hoặc quyền truy cập
-    Provider-->>Binding: Credentials hoặc secret reference
-    Binding->>Store: Lưu binding ACTIVE
-    Binding-->>Platform: Binding response và credentials
+    Binding->>Store: Confirm instance is ACTIVE
+    Binding->>Provider: Create user or access permissions
+    Provider-->>Binding: Credentials or secret reference
+    Binding->>Store: Save binding ACTIVE
+    Binding-->>Platform: Binding response and credentials
     Platform->>Binding: Delete binding
-    Binding->>Provider: Revoke quyền truy cập
-    Binding->>Store: Chuyển binding sang DELETED
+    Binding->>Provider: Revoke access permissions
+    Binding->>Store: Transition binding to DELETED
     Binding-->>Platform: Delete binding response
     Platform->>Instance: Delete service instance
     Instance->>Provider: Deprovision resource
-    Instance->>Store: Chuyển instance sang DELETED
+    Instance->>Store: Transition instance to DELETED
     Instance-->>Platform: Delete instance response
 ```
 
-Trình tự cho thấy binding phụ thuộc vào instance. Catalog không tham gia trực tiếp vào việc cấp phát hoặc tạo credentials sau khi nền tảng đã chọn service và plan. Ngược lại, service instance service cần dựa trên metadata catalog để xác thực service ID, plan ID và capability của request.
+The sequence shows that bindings depend on instances. The catalog does not participate directly in provisioning or generating credentials once the platform has selected a service and plan. Conversely, the service instance service relies on catalog metadata to validate the request's service ID, plan ID, and capabilities.
 
-## 7. Xử lý trạng thái, bất đồng bộ và idempotency
+## 7. State Handling, Asynchrony, and Idempotency
 
-Provisioning database, triển khai workload hoặc cấu hình tài nguyên trên Kubernetes có thể mất nhiều thời gian. Broker cần phân biệt operation đã hoàn thành với operation mới được tiếp nhận.
+Provisioning databases, deploying workloads, or configuring resources on Kubernetes can take considerable time. The broker needs to distinguish completed operations from newly accepted ones.
 
-Một state machine đơn giản cho instance có thể là:
+A simple state machine for an instance might be:
 
 ```text
 NEW -> PROVISIONING -> ACTIVE
@@ -407,91 +407,91 @@ ACTIVE -> DELETING -> DELETED
            FAILED
 ```
 
-Binding có vòng đời riêng, ví dụ `CREATING -> ACTIVE -> DELETING -> DELETED`. Không nên dùng chung một cột trạng thái cho instance và binding vì hai operation có thể diễn ra ở các thời điểm khác nhau.
+Bindings have their own lifecycle, such as `CREATING -> ACTIVE -> DELETING -> DELETED`. Do not share a single status column between an instance and a binding because the two operations can occur at different times.
 
-### 7.1. Phân biệt reactive return và asynchronous OSB operation
+### 7.1. Distinguishing Reactive Return Types from Asynchronous OSB Operations
 
-Các phương thức của Spring Cloud Open Service Broker trả về `Mono<T>`. `Mono` biểu diễn một kết quả reactive có thể phát ra sau này; bản thân việc trả về `Mono` không có nghĩa là nền tảng đã nhận một operation bất đồng bộ.
+Spring Cloud Open Service Broker methods return `Mono<T>`. `Mono` represents a reactive result that may emit later; returning a `Mono` by itself does not mean the platform received an asynchronous operation.
 
-Với operation OSB bất đồng bộ, broker cần kiểm tra request có cho phép xử lý bất đồng bộ hay không, tiếp nhận operation, lưu trạng thái và trả response cho biết công việc còn đang chạy. Sau đó nền tảng gọi `getLastOperation()` ở interface tương ứng để truy vấn tiến trình. Khi công việc hoàn tất, broker trả trạng thái thành công hoặc thất bại.
+For an asynchronous OSB operation, the broker must check whether the request permits asynchronous processing, accept the operation, persist state, and return a response indicating work is still in progress. The platform then calls `getLastOperation()` on the corresponding interface to poll progress. When the work finishes, the broker returns a succeeded or failed status.
 
-Vì vậy, broker cần lưu operation trước khi dispatch công việc nền. Nếu chỉ gửi message vào queue rồi mất dấu operation, request polling của nền tảng sẽ không thể nhận được trạng thái đáng tin cậy.
+Therefore, the broker must persist the operation before dispatching background work. Merely sending a message to a queue and losing track of the operation prevents platform polling requests from receiving reliable status.
 
-### 7.2. Idempotency và xử lý request lặp
+### 7.2. Idempotency and Duplicate Request Handling
 
-Nền tảng có thể gửi lại request khi timeout hoặc mất kết nối. Broker phải xử lý request lặp theo ID và nội dung:
+The platform may resend requests upon timeouts or connection drops. The broker must handle repeated requests by ID and content:
 
-- Cùng instance ID và cùng ý nghĩa request: nhận diện là lần retry, trả kết quả phù hợp với tài nguyên đã tồn tại hoặc operation đang chạy.
-- Cùng instance ID nhưng service, plan hoặc tham số xung đột: từ chối bằng lỗi phù hợp thay vì tạo thêm tài nguyên.
-- Cùng binding ID và cùng consumer/tham số: trả kết quả binding đã tồn tại theo quy tắc OSB.
-- Cùng binding ID nhưng yêu cầu khác: báo xung đột; không ghi đè credentials hoặc quyền của consumer trước.
+- Same instance ID and same request semantics: recognize as a retry and return a result matching the existing resource or running operation.
+- Same instance ID but conflicting service, plan, or parameters: reject with an appropriate conflict error rather than creating another resource.
+- Same binding ID and same consumer/parameters: return the existing binding result per OSB rules.
+- Same binding ID but different request: report a conflict; do not overwrite the previous consumer's credentials or permissions.
 
-Có thể dùng unique constraint cho `service_instance_id` và cặp `(service_instance_id, binding_id)`, lưu request fingerprint, operation ID và trạng thái. Nếu broker phục vụ nhiều platform instance, đưa `platform_instance_id` vào phạm vi khóa duy nhất để tránh xung đột giữa các nền tảng. Việc kiểm tra rồi ghi dữ liệu phải có tính nguyên tử để hai request đồng thời không cùng tạo một tài nguyên.
+Unique constraints can be placed on `service_instance_id` and the `(service_instance_id, binding_id)` pair, alongside storing a request fingerprint, operation ID, and status. If the broker serves multiple platform instances, include `platform_instance_id` in the unique key scope to prevent collisions across platforms. Checking and writing data must be atomic so two concurrent requests do not both create a resource.
 
-### 7.3. Đồng bộ trạng thái với provider
+### 7.3. Synchronizing State with the Provider
 
-Broker và provider là hai hệ thống riêng. Một lệnh provision có thể thành công ở provider nhưng response bị mất trước khi broker ghi nhận. Do đó, cần có operation record, retry có kiểm soát và cơ chế đối soát. Không đánh dấu instance `ACTIVE` trước khi có bằng chứng tài nguyên đã sẵn sàng. Khi xóa, chỉ chuyển sang `DELETED` sau khi provider xác nhận hoặc broker có quy tắc rõ ràng cho tài nguyên đã không còn tồn tại.
+The broker and the provider are two separate systems. A provision command may succeed at the provider, yet the response may be lost before the broker records it. Consequently, operation records, controlled retries, and reconciliation mechanisms are needed. Do not mark an instance `ACTIVE` until there is evidence the resource is ready. When deleting, transition to `DELETED` only after the provider confirms or the broker applies a clear rule for resources that no longer exist.
 
-## 8. Tích hợp Cloud Foundry, Kubernetes và bảo mật
+## 8. Cloud Foundry, Kubernetes Integration, and Security
 
-Ba interface mô tả nghiệp vụ ở mức OSB. Phần giao tiếp với nền tảng hoặc provider cụ thể nên nằm trong adapter.
+The three interfaces describe business logic at the OSB level. Communication with specific platforms or providers should live inside adapters.
 
-- Với Cloud Foundry, request context có thể mang thông tin tổ chức, space và application. Broker dùng thông tin đó để xác định tenant, quyền sở hữu và consumer của binding.
-- Với Kubernetes, context có thể chứa thông tin cluster, namespace hoặc workload. Adapter có thể tạo resource, Secret, ServiceAccount hay RBAC theo plan và chính sách của broker.
-- Nếu broker hỗ trợ nhiều nền tảng, use case nên nhận mô hình context đã được chuẩn hóa và gọi adapter phù hợp. Tránh để logic nghiệp vụ phụ thuộc trực tiếp vào tên header hoặc cấu trúc HTTP của một nền tảng.
+- For Cloud Foundry, the request context may carry organization, space, and application details. The broker uses that information to identify the tenant, ownership, and binding consumer.
+- For Kubernetes, the context may contain cluster, namespace, or workload information. An adapter can create resources, Secrets, ServiceAccounts, or RBAC according to the broker's plans and policies.
+- If the broker supports multiple platforms, use cases should receive a normalized context model and invoke the appropriate adapter. Avoid letting business logic depend directly on header names or HTTP structures of a single platform.
 
-Context do nền tảng gửi vẫn phải được xác thực và kiểm tra phạm vi. Không xem các trường như namespace, application ID hoặc tenant ID là bằng chứng quyền truy cập chỉ vì chúng xuất hiện trong request. Broker cần xác thực nền tảng gọi API, kiểm tra quyền trên tài nguyên và giới hạn credentials theo consumer.
+Context sent by the platform must still be authenticated and scope-checked. Do not treat fields like namespace, application ID, or tenant ID as proof of access permission merely because they appear in the request. The broker must authenticate the calling platform, verify resource permissions, and scope credentials per consumer.
 
-Một số nguyên tắc bảo mật quan trọng:
+Some important security principles:
 
-1. Bảo vệ endpoint broker bằng cơ chế xác thực mà nền tảng hỗ trợ; chỉ cho phép nền tảng tin cậy gọi các thao tác quản trị.
-2. Cấp credentials riêng cho từng binding khi mô hình dịch vụ cho phép, giới hạn quyền theo nhu cầu của consumer.
-3. Lưu secret trong secret manager hoặc kho mã hóa; repository nghiệp vụ chỉ lưu tham chiếu nếu có thể.
-4. Không ghi credentials, token hoặc dữ liệu nhạy cảm trong log, tracing tag hay error message.
-5. Thu hồi credentials và quyền truy cập khi binding bị xóa; thu hồi binding trước khi deprovision instance.
-6. Kiểm tra tham số và context ở phía broker, kể cả khi nền tảng đã kiểm tra schema từ catalog.
+1. Protect broker endpoints with an authentication mechanism supported by the platform; allow only trusted platforms to call management operations.
+2. Issue separate credentials per binding when the service model permits, limiting permissions to the consumer's needs.
+3. Store secrets in a secret manager or encrypted store; business repositories should store only references when possible.
+4. Never write credentials, tokens, or sensitive data in logs, tracing tags, or error messages.
+5. Revoke credentials and access permissions when a binding is deleted; revoke bindings before deprovisioning an instance.
+6. Validate parameters and context on the broker side, even when the platform has already validated schemas from the catalog.
 
-## 9. Ví dụ tổng hợp: broker PostgreSQL
+## 9. End-to-End Example: PostgreSQL Broker
 
-Giả sử một nền tảng yêu cầu tạo PostgreSQL theo plan `postgresql-standard` cho ứng dụng `orders-api`.
+Suppose a platform requests creating a PostgreSQL database on the `postgresql-standard` plan for the `orders-api` application.
 
-1. Nền tảng gọi `CatalogService` và nhận service `postgresql`, plan `postgresql-standard`, cùng capability `bindable=true`.
-2. Nền tảng gửi request tạo instance với một `serviceInstanceId`. `ServiceInstanceService` kiểm tra plan, tham số và ID, sau đó gọi adapter tạo database.
-3. Broker lưu provider resource ID, plan, trạng thái và metadata cần thiết của instance.
-4. Nền tảng yêu cầu binding cho `orders-api`. `ServiceInstanceBindingService` xác nhận instance đang `ACTIVE`, tạo database user riêng và lưu secret reference.
-5. Broker trả URI, username và password cho nền tảng để cung cấp cho ứng dụng.
-6. Khi ứng dụng không còn cần database, nền tảng yêu cầu xóa binding. Broker thu hồi database user và cập nhật binding thành `DELETED`.
-7. Khi nền tảng yêu cầu xóa instance, `ServiceInstanceService` deprovision database và cập nhật trạng thái instance.
+1. The platform calls `CatalogService` and receives the `postgresql` service, the `postgresql-standard` plan, and the `bindable=true` capability.
+2. The platform sends an instance creation request with a `serviceInstanceId`. `ServiceInstanceService` validates the plan, parameters, and ID, then calls the adapter to create the database.
+3. The broker saves the provider resource ID, plan, state, and required instance metadata.
+4. The platform requests a binding for `orders-api`. `ServiceInstanceBindingService` confirms the instance is `ACTIVE`, creates a dedicated database user, and stores a secret reference.
+5. The broker returns the URI, username, and password to the platform to supply to the application.
+6. When the application no longer needs the database, the platform requests deleting the binding. The broker revokes the database user and updates the binding to `DELETED`.
+7. When the platform requests deleting the instance, `ServiceInstanceService` deprovisions the database and updates the instance state.
 
-Nếu bước tạo database chạy lâu, `ServiceInstanceService` trả response asynchronous và cung cấp trạng thái qua `ServiceInstanceService.getLastOperation()`. Nếu tạo user cho binding cũng chạy lâu, trạng thái đó được theo dõi riêng qua `ServiceInstanceBindingService.getLastOperation()`. Hai luồng operation không được dùng lẫn repository hoặc ID mà không có phân loại rõ ràng.
+If the database creation step takes a long time, `ServiceInstanceService` returns an asynchronous response and provides status via `ServiceInstanceService.getLastOperation()`. If creating the user for a binding also takes a long time, that status is tracked separately via `ServiceInstanceBindingService.getLastOperation()`. The two operation flows must not share repositories or IDs carelessly without clear categorization.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common Design Pitfalls
 
-| Cách làm chưa phù hợp | Hệ quả | Cách xử lý |
+| Improper approach | Consequence | How to handle it |
 |---|---|---|
-| Tạo tài nguyên ngay trong `getCatalog()` | Mỗi lần nền tảng đọc catalog có thể phát sinh side effect | Catalog chỉ trả metadata; provision nằm trong `ServiceInstanceService` |
-| Gộp credentials vào bản ghi instance | Không quản lý được quyền riêng cho từng consumer | Lưu binding độc lập và liên kết bằng instance ID |
-| Xóa database khi một binding bị xóa | Các ứng dụng khác đang dùng instance bị gián đoạn | Binding service chỉ thu hồi quyền của binding đó |
-| Cho phép plan update nhưng không triển khai update | Nền tảng gửi request mà broker không xử lý được | Chỉ công bố capability đã hỗ trợ |
-| Trả asynchronous nhưng không lưu operation | Nền tảng polling không nhận được tiến trình chính xác | Lưu operation bền vững và triển khai last operation |
-| Coi `Mono` là bằng chứng operation đã asynchronous | Giao thức và trạng thái với nền tảng không nhất quán | Phân biệt reactive pipeline với response OSB `async` |
-| Không xử lý request lặp | Có thể tạo trùng tài nguyên hoặc credentials | Dùng ID, request fingerprint, unique constraint và trạng thái operation |
-| Lưu password trực tiếp trong log hoặc bảng thường | Rò rỉ thông tin truy cập | Dùng secret manager, mã hóa và lọc log |
+| Creating resources inside `getCatalog()` | Every time the platform reads the catalog, side effects can occur | Catalog only returns metadata; provisioning belongs in `ServiceInstanceService` |
+| Embedding credentials into the instance record | Cannot manage separate permissions per consumer | Store bindings independently and link by instance ID |
+| Deleting the database when one binding is deleted | Other applications using the instance are disrupted | The binding service revokes only that binding's permissions |
+| Allowing plan updates without implementing update | Platform sends requests the broker cannot handle | Advertise only supported capabilities |
+| Returning asynchronous without persisting operation | Platform polling cannot get accurate progress | Persist operations durably and implement last operation |
+| Treating `Mono` as proof an operation is asynchronous | Protocol and state mismatch with the platform | Distinguish reactive pipelines from OSB `async` responses |
+| Not handling duplicate requests | Can create duplicate resources or credentials | Use IDs, request fingerprints, unique constraints, and operation state |
+| Storing passwords directly in logs or plain tables | Leaks access credentials | Use a secret manager, encryption, and log filtering |
 
-## 11. Checklist khi triển khai
+## 11. Implementation Checklist
 
-- [ ] Catalog có service ID và plan ID ổn định, mô tả đúng năng lực thực tế.
-- [ ] Các capability `bindable`, `planUpdateable`, `instancesRetrievable` và `bindingsRetrievable` phản ánh đúng implementation.
-- [ ] `ServiceInstanceService` lưu được quan hệ giữa instance ID của nền tảng và resource ID của provider.
-- [ ] Create, update và delete xử lý request lặp, lỗi provider và operation đang chạy.
-- [ ] `getLastOperation()` của instance trả trạng thái từ operation store bền vững khi có asynchronous operation.
-- [ ] `ServiceInstanceBindingService` quản lý binding riêng, cấp quyền theo consumer và thu hồi đúng quyền khi unbind.
-- [ ] Truy vấn binding và last operation của binding được triển khai nếu catalog hoặc cách xử lý bất đồng bộ yêu cầu.
-- [ ] Credentials không bị ghi vào log và được lưu trữ an toàn.
-- [ ] Deprovision kiểm tra và xử lý các binding còn tồn tại.
-- [ ] Adapter Cloud Foundry, Kubernetes hoặc provider khác được tách khỏi logic nghiệp vụ chung.
+- [ ] Catalog has stable service IDs and plan IDs, accurately describing actual capabilities.
+- [ ] Capabilities `bindable`, `planUpdateable`, `instancesRetrievable`, and `bindingsRetrievable` accurately reflect the implementation.
+- [ ] `ServiceInstanceService` persists the relationship between the platform's instance ID and the provider's resource ID.
+- [ ] Create, update, and delete handle duplicate requests, provider errors, and in-progress operations.
+- [ ] Instance `getLastOperation()` returns status from a persistent operation store when asynchronous operations exist.
+- [ ] `ServiceInstanceBindingService` manages bindings separately, grants permissions per consumer, and revokes the right permissions on unbind.
+- [ ] Binding retrieval and binding last operation are implemented if required by the catalog or asynchronous handling.
+- [ ] Credentials are not logged and are stored securely.
+- [ ] Deprovision checks and handles remaining bindings.
+- [ ] Cloud Foundry, Kubernetes, or other provider adapters are decoupled from core business logic.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Spring Cloud Open Service Broker 4.4.1 — Reference Guide](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/)
 - [CatalogService — API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/CatalogService.html)
@@ -499,4 +499,4 @@ Nếu bước tạo database chạy lâu, `ServiceInstanceService` trả respons
 - [ServiceInstanceBindingService — API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceBindingService.html)
 - [Open Service Broker API specification](https://github.com/openservicebrokerapi/servicebroker/blob/v2.16/spec.md)
 
-Các chữ ký Java và ví dụ reactive trong bài tham chiếu API Spring Cloud Open Service Broker 4.4.1. Khi triển khai, cần dùng phiên bản thư viện tương thích với Spring Boot và Spring Cloud BOM của dự án.
+The Java signatures and reactive examples in this article reference the Spring Cloud Open Service Broker 4.4.1 API. When implementing, use a library version compatible with your project's Spring Boot and Spring Cloud BOM.

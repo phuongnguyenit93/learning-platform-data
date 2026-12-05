@@ -1,52 +1,52 @@
-# Giới hạn tính độc lập nhà cung cấp của ChatModel
+# Limitations of ChatModel Provider Independence
 
-Spring AI thiết kế Chat Model API như một lớp giao tiếp chung với nhiều dịch vụ và mô hình chat. Ứng dụng có thể gửi một Prompt đến ChatModel và nhận ChatResponse mà không cần gọi trực tiếp SDK riêng của OpenAI, Anthropic, Google GenAI hay Ollama. Nhờ abstraction này, thay provider thường chỉ cần đổi starter, cấu hình kết nối và bean được inject.
+Spring AI designs the Chat Model API as a common communication layer across many chat services and models. Applications can send a Prompt to ChatModel and receive a ChatResponse without calling the proprietary SDKs of OpenAI, Anthropic, Google GenAI, or Ollama directly. Thanks to this abstraction, changing providers often only requires swapping the starter, connection configuration, and injected bean.
 
-Tuy nhiên, tính độc lập đó có giới hạn. ChatModel chuẩn hóa cách gửi message và nhận response; nó không làm cho mọi model có cùng khả năng, tham số, chất lượng, giới hạn ngữ cảnh, metadata hoặc hành vi vận hành. Khi ứng dụng dùng tùy chọn riêng của provider hay tính năng mà model khác không hỗ trợ, mã nguồn và hành vi sẽ phụ thuộc vào lựa chọn đó.
+However, this independence has limits. ChatModel standardizes how messages are sent and responses are received; it does not make every model share the same capabilities, parameters, quality, context limits, metadata, or operational behavior. When an application relies on provider-specific options or features that other models do not support, its code and behavior become tied to that choice.
 
-Bài học này giải thích phần nào của ChatModel có thể dùng chung, phần nào vẫn gắn với provider/model và cách tổ chức ứng dụng để có thể thay đổi nhà cung cấp với chi phí kiểm soát được.
+This lesson explains which parts of ChatModel are portable, which parts remain tied to a provider/model, and how to structure an application so providers can be changed at a controlled cost.
 
-## 1. Tính độc lập provider có nghĩa gì?
+## 1. What Does Provider Independence Mean?
 
-Trong Spring AI, ChatModel là interface cấp thấp để gửi yêu cầu chat đến provider. Nó nhận Prompt và trả về ChatResponse; interface này cũng kế thừa StreamingChatModel để hỗ trợ API streaming.
+In Spring AI, ChatModel is the low-level interface for sending chat requests to a provider. It accepts a Prompt and returns a ChatResponse; this interface also extends StreamingChatModel to support streaming APIs.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 flowchart LR
-    A[Service nghiệp vụ] --> B[ChatModel]
+    A[Business service] --> B[ChatModel]
     B --> C[Provider integration]
-    C --> D[API hoặc runtime của model]
+    C --> D[Model API or runtime]
     D --> C
     C --> E[ChatResponse]
     E --> A
 ~~~
 
-Mã nghiệp vụ có thể phụ thuộc vào ChatModel, Prompt, Message, ChatOptions và ChatResponse. Provider integration chịu trách nhiệm chuyển những đối tượng chung này thành request của dịch vụ cụ thể và ánh xạ response ngược lại.
+Business code can depend on ChatModel, Prompt, Message, ChatOptions, and ChatResponse. The provider integration is responsible for translating these portable objects into requests for the specific service and mapping responses back.
 
-Tính độc lập đó có ba mức:
+That independence has three levels:
 
-1. **Độc lập về kiểu API:** mã ứng dụng gọi cùng interface và làm việc với cùng cấu trúc Prompt/ChatResponse.
-2. **Độc lập một phần về cấu hình:** các tùy chọn chung có thể được dùng ở nhiều provider, nhưng mức hỗ trợ và cách diễn giải có thể khác.
-3. **Độc lập về hành vi:** chất lượng, năng lực, độ trễ, giới hạn, lỗi và chi phí có giống nhau hay không. Mức này không được bảo đảm chỉ bởi việc dùng ChatModel.
+1. **API-type independence:** application code calls the same interface and works with the same Prompt/ChatResponse structures.
+2. **Partial configuration independence:** portable options can be used across providers, though support levels and interpretation may differ.
+3. **Behavioral independence:** whether quality, capabilities, latency, limits, errors, and cost remain the same. This level is not guaranteed simply by using ChatModel.
 
-Spring AI giúp giảm phụ thuộc vào SDK và giao thức riêng trong phần lớn luồng chat thông thường. Ứng dụng vẫn cần đánh giá model thực tế trước khi thay provider.
+Spring AI reduces direct reliance on proprietary SDKs and protocols for most standard chat flows. Applications still must evaluate the actual model before switching providers.
 
-## 2. Phần được chuẩn hóa bởi ChatModel
+## 2. What Is Standardized by ChatModel
 
-ChatModel cung cấp hợp đồng chung để gửi prompt và nhận response. Các thành phần quan trọng gồm:
+ChatModel provides a shared contract for sending prompts and receiving responses. Key components include:
 
-| Thành phần | Vai trò chung |
+| Component | Common role |
 | --- | --- |
-| ChatModel | Gọi model đồng bộ bằng Prompt và nhận ChatResponse |
-| StreamingChatModel | Nhận các phần response theo luồng reactive |
-| Prompt | Đóng gói danh sách Message và tùy chọn gọi model |
-| Message | Biểu diễn nội dung và vai trò như system, user, assistant hoặc tool |
-| ChatOptions | Tập tùy chọn chat có tính portable |
-| ChatResponse | Bao bọc các Generation và metadata của response |
-| Generation | Đại diện cho một phương án đầu ra và metadata tương ứng |
+| ChatModel | Calls the model synchronously with a Prompt and receives a ChatResponse |
+| StreamingChatModel | Receives response chunks as a reactive stream |
+| Prompt | Wraps the list of Messages and model call options |
+| Message | Represents content and roles such as system, user, assistant, or tool |
+| ChatOptions | Portable set of chat options |
+| ChatResponse | Wraps Generation candidates and response metadata |
+| Generation | Represents a single output candidate and its metadata |
 
-Ví dụ gọi model thông qua interface:
+Example of calling a model through the interface:
 
 ~~~java
 @Service
@@ -70,9 +70,9 @@ public class AssistantService {
 }
 ~~~
 
-Service này không tham chiếu class implementation của một provider. Khi cấu hình Spring context với ChatModel khác, phần gọi API vẫn giữ nguyên. Trong ứng dụng production, nên bổ sung kiểm tra response rỗng, trạng thái kết thúc và đầu ra không có văn bản trước khi trả kết quả.
+This service does not reference a provider's implementation class. When configuring the Spring context with a different ChatModel, the API call stays the same. In production applications, add checks for empty responses, finish status, and non-text outputs before returning the result.
 
-Với streaming, cùng abstraction cho phép nhận Flux của ChatResponse:
+For streaming, the same abstraction allows receiving a Flux of ChatResponse:
 
 ~~~java
 public Flux<ChatResponse> streamAnswer(String question) {
@@ -83,13 +83,13 @@ public Flux<ChatResponse> streamAnswer(String question) {
 }
 ~~~
 
-Hình dạng API thống nhất giúp service có thể làm việc với luồng dữ liệu chung. Thời gian đến chunk đầu tiên, cách chia chunk, metadata trong từng chunk, hủy subscription và khả năng streaming thực tế vẫn cần kiểm tra theo integration và model.
+A uniform API shape allows the service to work with a common data stream. Time to first chunk, chunk splitting, per-chunk metadata, subscription cancellation, and actual streaming capability still need verification per integration and model.
 
-## 3. ChatOptions portable và tùy chọn riêng provider
+## 3. Portable ChatOptions vs. Provider-Specific Options
 
-ChatOptions định nghĩa một tập tham số phổ biến như model, temperature, maxTokens, topP, topK, frequencyPenalty, presencePenalty và stopSequences. Đây là lớp giao tiếp chung để cấu hình hành vi sinh.
+ChatOptions defines a common set of parameters such as model, temperature, maxTokens, topP, topK, frequencyPenalty, presencePenalty, and stopSequences. It serves as the shared interface for configuring generation behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
 ChatOptions options = ChatOptions.builder()
@@ -99,137 +99,137 @@ ChatOptions options = ChatOptions.builder()
     .build();
 
 Prompt prompt = new Prompt(
-    List.of(new UserMessage("Tóm tắt Spring Boot trong ba ý.")),
+    List.of(new UserMessage("Summarize Spring Boot in three points.")),
     options
 );
 
 ChatResponse response = chatModel.call(prompt);
 ~~~
 
-Đoạn mã chỉ dùng các trường phổ biến của ChatOptions. Tuy nhiên, cùng một tên thuộc tính không bảo đảm mọi provider xử lý giống nhau. Một model có thể bỏ qua một tham số, giới hạn miền giá trị khác hoặc hỗ trợ tham số đó theo cách riêng.
+This snippet uses only common fields of ChatOptions. However, the same property name does not guarantee identical handling across every provider. A model may ignore a parameter, enforce different value ranges, or support it with different semantics.
 
-Provider integration còn có class options riêng, ví dụ OpenAiChatOptions, AnthropicChatOptions hoặc MistralAiChatOptions. Chúng có thể mở thêm các trường không có trong ChatOptions chung, chẳng hạn seed, logit bias, response format hay cấu hình reasoning đặc thù.
+Provider integrations also provide their own options classes, such as OpenAiChatOptions, AnthropicChatOptions, or MistralAiChatOptions. These can expose additional fields absent from portable ChatOptions, such as seed, logit bias, response format, or provider-specific reasoning settings.
 
-| Lựa chọn | Ưu điểm | Đánh đổi |
+| Choice | Advantages | Trade-offs |
 | --- | --- | --- |
-| ChatOptions chung | Dễ tái sử dụng và thay provider | Chỉ có tập tham số phổ biến; mức hỗ trợ vẫn tùy model |
-| Options riêng provider | Truy cập đầy đủ tính năng đặc thù | Mã cấu hình phụ thuộc class và semantics của provider |
-| Cấu hình qua application properties | Tách cấu hình khỏi mã nguồn, thuận tiện theo môi trường | Tên thuộc tính và cấu trúc vẫn theo provider |
+| Portable ChatOptions | Easy to reuse and swap providers | Covers only common parameters; support still varies by model |
+| Provider-specific options | Full access to provider-specific features | Configuration code depends on provider classes and semantics |
+| Configuration via application properties | Separates config from source code, convenient per environment | Property names and structure still follow the provider |
 
-Nên giữ ChatOptions chung ở tầng nghiệp vụ. Nếu một tính năng cần tùy chọn riêng, hãy chuyển đổi từ cấu hình nghiệp vụ sang options của provider trong lớp tích hợp. Tránh để domain service nhận hoặc trả về OpenAiChatOptions hay AnthropicChatOptions.
+Keep portable ChatOptions in the business layer. If a feature needs provider-specific options, translate from business configuration to provider options inside the integration layer. Avoid having domain services accept or return OpenAiChatOptions or AnthropicChatOptions.
 
-Lưu ý về cách hợp nhất options: khi gọi trực tiếp ChatModel.call(Prompt) hoặc stream(Prompt), Prompt có options sẽ được dùng thay cho options mặc định của model. Nếu muốn dùng mặc định của model, tạo Prompt không có options. Khi dùng ChatClient, API options có cơ chế customizer/delta để ghi đè một phần giá trị mặc định. Hãy kiểm tra semantics của phiên bản Spring AI đang dùng trước khi dựa vào việc hợp nhất cấu hình.
+Note on option merging: when calling ChatModel.call(Prompt) or stream(Prompt) directly, a Prompt with options is used in place of the model's default options. To use the model's defaults, construct a Prompt without options. When using ChatClient, the options API provides customizer/delta mechanisms to override part of the default values. Verify the semantics of the Spring AI version in use before relying on configuration merging.
 
-## 4. Những khác biệt vẫn phụ thuộc provider và model
+## 4. Differences That Remain Provider- and Model-Dependent
 
-### 4.1. Khả năng của model
+### 4.1. Model Capabilities
 
-Một provider có thể cung cấp nhiều model với tập tính năng khác nhau. Model văn bản có thể không nhận hình ảnh; model đa phương thức có thể nhận ảnh nhưng không xử lý audio; model khác có thể hỗ trợ video hoặc tài liệu.
+A single provider can offer many models with different feature sets. A text model may not accept images; a multimodal model may accept images but not process audio; another model may support video or documents.
 
-Các khả năng cần kiểm tra gồm:
+Capabilities to verify include:
 
-- Streaming và định dạng chunk.
+- Streaming and chunk formats.
 - Tool/function calling.
-- Structured output hoặc JSON Schema native.
-- Hình ảnh, audio, video và tài liệu.
-- Context window và giới hạn output token.
-- Embedding, reranking hoặc moderation nếu ứng dụng cần các model khác ngoài chat.
-- Reasoning hoặc metadata đặc thù.
+- Structured output or native JSON Schema.
+- Images, audio, video, and documents.
+- Context windows and output token limits.
+- Embeddings, reranking, or moderation if the application needs models beyond chat.
+- Reasoning or provider-specific metadata.
 
-Không thể kết luận một model hỗ trợ tính năng chỉ vì provider của nó có một model khác hỗ trợ. Hãy kiểm tra đúng model id, phiên bản API và integration được cấu hình.
+Do not conclude a model supports a feature merely because another model from the same provider supports it. Verify the exact model id, API version, and configured integration.
 
-### 4.2. Tham số và cách diễn giải
+### 4.2. Parameters and Interpretation
 
-Temperature, topP, topK và maxTokens là các tên quen thuộc, nhưng provider có thể có miền giá trị, mặc định hoặc giới hạn khác nhau. Một số model không hỗ trợ sampling control hoặc không cho phép thay đổi một vài tham số.
+Temperature, topP, topK, and maxTokens are familiar names, yet providers may have different valid ranges, defaults, or limits. Some models do not support sampling controls or disallow changing certain parameters.
 
-Khi đổi model, cần kiểm tra:
+When switching models, check:
 
-1. Tham số có được provider hỗ trợ không?
-2. Miền giá trị hợp lệ có giống nhau không?
-3. Tên max token có tương ứng giới hạn input, output hay tổng cộng không?
-4. Model có bỏ qua tham số mà không báo lỗi không?
-5. Kết quả có thay đổi đáng kể dù cấu hình giữ nguyên không?
+1. Is the parameter supported by the provider?
+2. Is the valid value range the same?
+3. Does the max token setting correspond to input limits, output limits, or the combined total?
+4. Does the model silently ignore the parameter without raising an error?
+5. Do results change noticeably even when the configuration stays the same?
 
-Không giả định temperature bằng 0 tạo ra kết quả hoàn toàn xác định. Model version, prompt, backend và các yếu tố khác vẫn có thể làm đầu ra thay đổi.
+Do not assume a temperature of 0 produces strictly deterministic outputs. Model versions, prompts, backends, and other factors can still cause outputs to vary.
 
-### 4.3. Structured output
+### 4.3. Structured Output
 
-Spring AI có thể hướng model trả nội dung theo schema và chuyển response thành DTO thông qua ChatClient. Cách chuyển đổi ở tầng ứng dụng giúp giảm phụ thuộc vào JSON format riêng của một provider.
+Spring AI can instruct the model to return content matching a schema and convert the response into a DTO through ChatClient. Application-layer conversion reduces reliance on a single provider's proprietary JSON format.
 
-Tuy nhiên, structured output có hai dạng khác nhau:
+However, structured output has two distinct forms:
 
-- **Chuyển đổi ở tầng Spring AI:** ứng dụng hướng dẫn model tạo JSON rồi parse thành kiểu Java. Đây là cơ chế chung, nhưng model vẫn có thể trả nội dung sai schema.
-- **Structured output native:** provider nhận schema hoặc response format ở API và áp dụng ràng buộc tại phía dịch vụ. Mức hỗ trợ phụ thuộc provider và model.
+- **Spring AI-layer conversion:** the application instructs the model to produce JSON and parses it into a Java type. This is portable, though the model can still return schema-invalid output.
+- **Native structured output:** the provider accepts a schema or response format at the API level and enforces constraints server-side. Support depends on the provider and model.
 
-Nếu ứng dụng cần kết quả có cấu trúc, hãy parse và validate DTO sau khi nhận response. Khi dùng native structured output, kiểm tra provider/model đích có hỗ trợ đúng chế độ schema cần thiết không. Không coi việc deserialize thành công là bằng chứng dữ liệu đúng nghiệp vụ.
+If the application requires structured results, parse and validate the DTO after receiving the response. When using native structured output, verify that the target provider/model supports the required schema mode. Do not treat successful deserialization as proof that the data is valid for business logic.
 
-### 4.4. Tool calling
+### 4.4. Tool Calling
 
-Tool calling có thể được biểu diễn qua abstraction chung, nhưng cách thực thi vòng lặp phụ thuộc API và phiên bản Spring AI.
+Tool calling can be expressed via portable abstractions, but loop execution depends on the API and Spring AI version.
 
-Trong Spring AI 2.1, gọi trực tiếp ChatModel với tool definitions sẽ trả về response chứa yêu cầu gọi tool. ChatModel không tự thực thi tool và không tự gọi lại model. Caller phải kiểm tra tool call, xác thực quyền, thực thi tool rồi gửi lịch sử cập nhật cho model.
+In Spring AI 2.1, calling ChatModel directly with tool definitions returns a response containing tool call requests. ChatModel does not execute tools on its own and does not automatically call the model again. The caller must inspect tool calls, verify permissions, execute the tools, and send the updated history back to the model.
 
-Với ChatClient, ToolCallingAdvisor có thể quản lý vòng lặp tool calling và kết hợp với advisor khác. Điều này làm cho ChatClient phù hợp với phần lớn ứng dụng chat, RAG và assistant. Dùng ChatModel trực tiếp khi ứng dụng cần tự điều khiển orchestrator hoặc xây dựng hạ tầng cấp thấp.
+With ChatClient, ToolCallingAdvisor can manage the tool-calling loop and compose with other advisors. This makes ChatClient suitable for most chat, RAG, and assistant applications. Use ChatModel directly when the application needs to control its own orchestrator or build low-level infrastructure.
 
-Không nên giả định mã xử lý tool calling từ Spring AI 1.x có cùng hành vi với 2.x. Hãy đọc upgrade notes khi nâng phiên bản.
+Do not assume tool-calling code from Spring AI 1.x behaves identically in 2.x. Read the upgrade notes when upgrading versions.
 
-### 4.5. Đa phương thức và message parts
+### 4.5. Multimodality and Message Parts
 
-Message API của Spring AI có thể biểu diễn văn bản, media, tool call, tool result và một số phần nội dung khác. Việc truyền được MediaPart qua abstraction chung không có nghĩa mọi model nhận được mọi loại media.
+Spring AI's Message API can represent text, media, tool calls, tool results, and other content parts. Being able to pass a MediaPart through the portable abstraction does not mean every model accepts every media type.
 
-Kiểm tra định dạng MIME, kích thước, số lượng ảnh, giới hạn file, cách truyền dữ liệu và modality được hỗ trợ. Model có thể nhận ảnh nhưng không nhận video; một integration có thể hỗ trợ PDF trong khi integration khác yêu cầu ứng dụng trích xuất nội dung trước.
+Verify MIME formats, sizes, image counts, file limits, data transfer methods, and supported modalities. A model may accept images but not video; one integration may support PDFs while another requires the application to extract text beforehand.
 
-### 4.6. Metadata và payload riêng
+### 4.6. Metadata and Provider-Specific Payloads
 
-ChatResponse và Generation cung cấp metadata chung, nhưng các provider có thể trả thêm trường riêng. Ví dụ finish reason, usage, model identifier, refusal marker hoặc thông tin reasoning có thể không giống nhau.
+ChatResponse and Generation expose common metadata, but providers can return additional provider-specific fields. For example, finish reasons, usage, model identifiers, refusal markers, or reasoning details may differ.
 
-Trong API mới, một số nội dung reasoning có thể mang OpaquePayload gắn với provider. Model đã tạo payload có thể yêu cầu ứng dụng gửi lại nguyên vẹn ở lượt tiếp theo. Provider khác có thể bỏ qua payload đó. Vì vậy, lịch sử hội thoại có thể được chuyển giữa provider ở phần message chung, nhưng không bảo đảm mọi metadata hoặc nội dung đặc thù được giữ nguyên ý nghĩa.
+In newer APIs, some reasoning content may carry a provider-bound OpaquePayload. The model that produced the payload may require the application to send it back intact on the next turn. Another provider may ignore that payload. Consequently, conversation history can be moved between providers at the common message level, without guaranteeing all metadata or provider-specific content retains its meaning.
 
-Nếu ứng dụng cần audit hoặc tính chi phí, hãy chuẩn hóa các trường có ý nghĩa chung trong lớp tích hợp và giữ dữ liệu riêng provider ở vùng metadata mở rộng.
+If the application needs auditing or cost tracking, normalize fields with shared meaning in the integration layer and keep provider-specific data in an extended metadata area.
 
-### 4.7. Lỗi, retry và quan sát
+### 4.7. Errors, Retries, and Observability
 
-Các provider có thể dùng mã lỗi và loại exception khác nhau cho:
+Providers can use different error codes and exception types for:
 
-- Xác thực thất bại hoặc thiếu quyền.
-- Hết quota hoặc rate limit.
-- Request không hợp lệ.
-- Model không tồn tại hoặc không khả dụng.
-- Timeout, lỗi mạng hoặc lỗi dịch vụ.
-- Nội dung bị từ chối hoặc giới hạn chính sách.
+- Authentication failures or missing permissions.
+- Quota exhaustion or rate limits.
+- Invalid requests.
+- Nonexistent or unavailable models.
+- Timeouts, network errors, or service outages.
+- Content refusals or policy restrictions.
 
-Spring AI và các thư viện nền có thể cung cấp retry hoặc observability, nhưng cách provider trả usage, trạng thái, trace và lỗi vẫn khác. Không retry mọi exception. Retry chỉ nên áp dụng cho lỗi tạm thời, có giới hạn số lần, backoff, timeout tổng và cân nhắc chi phí.
+Spring AI and underlying libraries can provide retries or observability, yet how providers report usage, status, traces, and errors still differs. Do not retry every exception. Retries should apply only to transient errors, with bounded attempts, backoff, overall timeouts, and cost awareness.
 
-## 5. ChatModel và ChatClient ở ranh giới provider
+## 5. ChatModel and ChatClient at the Provider Boundary
 
-ChatModel là interface thấp để gửi Prompt và nhận ChatResponse. Nó phù hợp khi cần điều khiển trực tiếp request/response hoặc xây dựng một orchestrator riêng.
+ChatModel is the low-level interface for sending a Prompt and receiving a ChatResponse. It fits when direct request/response control or a custom orchestrator is needed.
 
-ChatClient là API fluent cấp ứng dụng. Nó giúp tạo prompt, cấu hình mặc định và ghép advisors cho memory, retrieval, observability hoặc tool calling. Đối với chat app thông thường, ChatClient thường là điểm vào tiện lợi hơn.
+ChatClient is the application-level fluent API. It simplifies building prompts, setting defaults, and composing advisors for memory, retrieval, observability, or tool calling. For typical chat apps, ChatClient is usually the more convenient entry point.
 
 ~~~mermaid
 flowchart TD
-    A[Service nghiệp vụ] --> B[ChatClient hoặc cổng ứng dụng]
-    B --> C[Prompt / ChatOptions chung]
+    A[Business service] --> B[ChatClient or application port]
+    B --> C[Portable Prompt / ChatOptions]
     C --> D[ChatModel]
     D --> E[Provider adapter]
-    E --> F[Cloud API hoặc local runtime]
+    E --> F[Cloud API or local runtime]
     F --> E
-    E --> G[ChatResponse chung + metadata]
+    E --> G[Portable ChatResponse + metadata]
     G --> B
-    B --> H[Kiểm tra và ánh xạ domain]
+    B --> H[Validation and domain mapping]
 ~~~
 
-Để giữ ranh giới rõ ràng:
+To keep boundaries clear:
 
-- Domain chỉ biết yêu cầu nghiệp vụ và kiểu kết quả của ứng dụng.
-- Application service gọi một port hoặc gateway nội bộ.
-- Adapter Spring AI ánh xạ port sang Prompt, ChatOptions và ChatResponse.
-- Provider-specific options và error mapping nằm trong adapter.
-- Cấu hình chọn provider/model nằm ở tầng deployment hoặc Spring configuration.
+- The domain knows only business requests and application result types.
+- Application services invoke an internal port or gateway.
+- The Spring AI adapter maps the port to Prompt, ChatOptions, and ChatResponse.
+- Provider-specific options and error mapping stay inside the adapter.
+- Provider/model selection configuration lives in the deployment or Spring configuration layer.
 
-## 6. Thiết kế một gateway để giới hạn phụ thuộc
+## 6. Designing a Gateway to Bound Dependencies
 
-Với ứng dụng có nhiều tính năng AI, có thể định nghĩa một interface nội bộ thể hiện nhu cầu nghiệp vụ:
+For applications with multiple AI features, define an internal interface representing the business need:
 
 ~~~java
 public interface SupportAssistant {
@@ -237,7 +237,7 @@ public interface SupportAssistant {
 }
 ~~~
 
-Implementation dùng Spring AI:
+Implementation using Spring AI:
 
 ~~~java
 @Service
@@ -252,7 +252,7 @@ public class SpringAiSupportAssistant implements SupportAssistant {
     public SupportAnswer answer(SupportQuestion question) {
         Prompt prompt = new Prompt(List.of(
             new SystemMessage(
-                "Bạn là trợ lý hỗ trợ. Trả lời ngắn gọn và nêu rõ khi thiếu dữ kiện."
+                "You are a support assistant. Answer concisely and clearly state when facts are missing."
             ),
             new UserMessage(question.text())
         ));
@@ -265,92 +265,92 @@ public class SpringAiSupportAssistant implements SupportAssistant {
 }
 ~~~
 
-Đây là ví dụ tối giản để minh họa ranh giới. Ứng dụng thực tế cần validate response, xử lý tool call/refusal, timeout, lỗi và schema. Khi thay provider, adapter có thể giữ nguyên nếu chỉ dùng API chung; nếu cần một tính năng riêng, thay đổi được giới hạn trong cấu hình hoặc implementation của adapter.
+This is a minimal example illustrating the boundary. Production applications must validate responses, handle tool calls/refusals, timeouts, errors, and schemas. When switching providers, the adapter can remain unchanged if only portable APIs are used; if a provider-specific feature is needed, changes stay confined to configuration or the adapter implementation.
 
-Không nên tạo một gateway tổng quát đến mức làm mất ý nghĩa nghiệp vụ. Các phương thức như answerSupportQuestion, summarizeDocument hoặc classifyTicket thường dễ kiểm soát và kiểm thử hơn một phương thức nhận map tùy ý.
+Avoid creating a gateway so generic that it loses business meaning. Methods such as answerSupportQuestion, summarizeDocument, or classifyTicket are usually easier to control and test than a single method taking an arbitrary map.
 
-## 7. Chuyển provider mà không làm thay đổi toàn bộ ứng dụng
+## 7. Switching Providers Without Rewriting the Whole Application
 
-Một lần chuyển provider thường cần các bước sau:
+A provider switch typically requires the following steps:
 
-1. Chọn model đích và kiểm tra tính năng bắt buộc.
-2. Thay starter dependency và cấu hình provider trong môi trường triển khai.
-3. Cấu hình credential, endpoint, model id và giới hạn request.
-4. Ánh xạ ChatOptions chung và loại bỏ hoặc thay thế options riêng provider.
-5. Kiểm tra lại prompt, message roles, tool calling và structured output.
-6. Chạy contract test và evaluation test với bộ dữ liệu đại diện.
-7. So sánh chất lượng, latency, throughput, usage, lỗi và chi phí.
-8. Triển khai có kiểm soát và giữ khả năng quay lại cấu hình cũ.
+1. Select the target model and verify mandatory features.
+2. Swap the starter dependency and provider configuration in the deployment environment.
+3. Configure credentials, endpoint, model id, and request limits.
+4. Map portable ChatOptions and remove or replace provider-specific options.
+5. Re-verify prompts, message roles, tool calling, and structured output.
+6. Run contract tests and evaluation tests on a representative dataset.
+7. Compare quality, latency, throughput, usage, errors, and cost.
+8. Roll out in a controlled manner and keep the ability to roll back to the previous configuration.
 
-Nếu mã ứng dụng chỉ dùng abstraction chung, thay provider có thể không cần sửa domain service. Tuy nhiên, vẫn phải đánh giá lại hành vi vì cùng prompt không bảo đảm tạo ra kết quả tương đương.
+If application code uses only portable abstractions, switching providers may require no changes to domain services. However, behavior must still be re-evaluated because the same prompt does not guarantee equivalent outputs.
 
-## 8. Fallback giữa các provider không phải lúc nào cũng an toàn
+## 8. Falling Back Between Providers Is Not Always Safe
 
-Có thể cấu hình model dự phòng khi provider chính gặp lỗi. Nhưng không nên coi fallback là thao tác đổi URL đơn giản.
+You can configure a backup model when the primary provider fails. However, fallback should not be treated as simply swapping a URL.
 
-Trước khi gửi request sang provider dự phòng, cần xác minh:
+Before routing a request to a fallback provider, verify:
 
-- Dữ liệu của request có được phép chuyển sang provider đó không?
-- Model dự phòng có hỗ trợ modality và tool cần thiết không?
-- Schema, giới hạn token và cách xử lý refusal có tương thích không?
-- Kết quả từ model dự phòng có đáp ứng ngưỡng chất lượng không?
-- Retry hoặc fallback có làm tăng chi phí và thời gian vượt ngân sách không?
-- Có cần thông báo cho người dùng hoặc ghi nhận model đã xử lý request không?
+- Is the request's data permitted to be sent to that provider?
+- Does the fallback model support the required modalities and tools?
+- Are the schema, token limits, and refusal handling compatible?
+- Do outputs from the fallback model meet quality thresholds?
+- Do retries or fallbacks push cost and latency over budget?
+- Must users be notified or must the model that handled the request be logged?
 
-Với thao tác nhạy cảm, có thể chọn fail closed hoặc chuyển cho người vận hành thay vì tự động chuyển sang provider khác. Fallback cần là một chính sách nghiệp vụ có kiểm soát.
+For sensitive operations, failing closed or escalating to an operator may be preferable to automatically routing to another provider. Fallback must be a controlled business policy.
 
-## 9. Kiểm thử mức độ portable
+## 9. Testing Portability
 
-Không có một unit test duy nhất chứng minh ứng dụng portable. Nên kiểm thử ở nhiều lớp:
+No single unit test proves an application is portable. Test across multiple layers:
 
-| Loại kiểm thử | Điều cần xác minh |
+| Test type | What to verify |
 | --- | --- |
-| Unit test của domain service | Service dùng đúng port, kiểm tra kết quả và áp dụng quy tắc nghiệp vụ |
-| Adapter test | Prompt, message, options và response được ánh xạ đúng |
-| Provider contract test | Model đích hỗ trợ streaming, tools, media và options cần thiết |
-| Evaluation test | Chất lượng câu trả lời, schema, trích dẫn và tỷ lệ cần con người sửa |
-| Resilience test | Timeout, rate limit, retry, fallback và hủy streaming |
-| Cost/performance test | Latency, token usage, throughput và chi phí theo tải dự kiến |
+| Domain service unit tests | Service calls the right port, validates results, and enforces business rules |
+| Adapter tests | Prompt, messages, options, and responses are mapped accurately |
+| Provider contract tests | Target model supports streaming, tools, media, and required options |
+| Evaluation tests | Answer quality, schema adherence, citations, and human-edit rate |
+| Resilience tests | Timeouts, rate limits, retries, fallbacks, and stream cancellation |
+| Cost/performance tests | Latency, token usage, throughput, and cost under expected load |
 
-Unit test nên mock ChatModel hoặc gateway để kiểm tra logic mà không gọi mạng. Provider contract test nên chạy với từng provider/model được hỗ trợ. Evaluation test dùng bộ prompt và dữ liệu đại diện, không chỉ so sánh chuỗi đầu ra chính xác vì mô hình có tính không tất định.
+Unit tests should mock ChatModel or the gateway to test logic without network calls. Provider contract tests should run against each supported provider/model. Evaluation tests use representative prompts and datasets rather than exact string comparisons because models are non-deterministic.
 
-Nên có một ma trận khả năng theo tác vụ:
+Maintain a capability matrix by task:
 
-| Tác vụ | Yêu cầu tối thiểu | Cách xác minh |
+| Task | Minimum requirements | How to verify |
 | --- | --- | --- |
-| Hỏi đáp văn bản | System/user message, giới hạn token | Kiểm tra chất lượng và ngôn ngữ |
-| Streaming | Chunk, hủy, lỗi giữa luồng | Đo thời gian chunk đầu và tổng thời gian |
-| Trích xuất DTO | JSON/schema, parser và validation | Test schema hợp lệ và dữ liệu sai |
-| Tool calling | Gửi tool schema và xử lý kết quả | Test quyền, tham số, nhiều vòng gọi |
-| Hình ảnh/tài liệu | Media type và giới hạn payload | Test file thực tế theo MIME/size |
-| Fallback | Chính sách dữ liệu và năng lực model dự phòng | Mô phỏng lỗi và kiểm tra tuyến xử lý |
+| Text Q&A | System/user messages, token limits | Check quality and language |
+| Streaming | Chunks, cancellation, mid-stream errors | Measure time to first chunk and total duration |
+| DTO extraction | JSON/schema, parser, and validation | Test valid schemas and malformed data |
+| Tool calling | Send tool schema and process results | Test permissions, arguments, multi-turn loops |
+| Images/documents | Media types and payload limits | Test real files by MIME/size |
+| Fallback | Data policy and backup model capability | Simulate failures and verify routing path |
 
-## 10. Checklist trước khi cam kết hỗ trợ nhiều provider
+## 10. Checklist Before Committing to Multi-Provider Support
 
-- [ ] Domain không tham chiếu class options hoặc exception riêng của provider.
-- [ ] Có adapter/gateway rõ ràng cho luồng gọi model.
-- [ ] Cấu hình provider, model id và credential nằm ngoài domain.
-- [ ] Các ChatOptions được dùng đã được xác minh trên từng model.
-- [ ] Streaming, tool calling, structured output và media đã được kiểm thử riêng.
-- [ ] Metadata riêng được lưu ở vùng mở rộng, không ép thành trường chung sai nghĩa.
-- [ ] Có mapping lỗi và chính sách retry theo loại lỗi.
-- [ ] Fallback tuân thủ chính sách dữ liệu, chất lượng và chi phí.
-- [ ] Có contract test và evaluation test cho từng model triển khai.
-- [ ] Có thể nhận diện provider/model/version trong log và trace mà không lộ dữ liệu nhạy cảm.
+- [ ] Domain does not reference provider-specific options or exception classes.
+- [ ] Clear adapter/gateway exists for model calls.
+- [ ] Provider configuration, model id, and credentials stay outside the domain.
+- [ ] Used ChatOptions have been verified on each model.
+- [ ] Streaming, tool calling, structured output, and media have been tested individually.
+- [ ] Provider-specific metadata is stored in an extended area rather than forced into misleading common fields.
+- [ ] Error mapping and per-error-category retry policies are in place.
+- [ ] Fallbacks comply with data, quality, and cost policies.
+- [ ] Contract tests and evaluation tests exist for each deployed model.
+- [ ] Provider/model/version can be identified in logs and traces without exposing sensitive data.
 
-## 11. Kết luận
+## 11. Conclusion
 
-ChatModel làm cho phần giao tiếp cơ bản với mô hình chat có một hợp đồng Java thống nhất. Điều này giảm phụ thuộc trực tiếp vào SDK và giúp thay provider với ít thay đổi hơn ở mã ứng dụng.
+ChatModel gives basic communication with chat models a unified Java contract. This reduces direct SDK coupling and allows switching providers with fewer changes in application code.
 
-Giới hạn xuất hiện khi ứng dụng cần tính năng riêng, tham số đặc thù hoặc dựa vào hành vi cụ thể của model. Vì vậy, tính portable phải được thiết kế qua ranh giới domain, adapter, cấu hình và bộ kiểm thử cho từng provider. Dùng ChatModel là nền tảng để giảm coupling; kiểm thử năng lực và hành vi thực tế mới cho biết việc chuyển đổi có an toàn hay không.
+Limitations emerge when applications need provider-specific features, specialized parameters, or rely on model-specific behavior. Therefore, portability must be engineered through domain boundaries, adapters, configuration, and per-provider test suites. Using ChatModel is the foundation for reducing coupling; testing actual capabilities and behavior determines whether switching is safe.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring AI Reference — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): hợp đồng ChatModel, Prompt, ChatOptions, ChatResponse và message parts.
-- [Spring AI Reference — Chat Models Comparison](https://docs.spring.io/spring-ai/reference/api/chat/comparison.html): so sánh modality, tool calling, streaming, retry, observability và structured output theo integration.
-- [Spring AI Reference — Prompt Engineering Patterns](https://docs.spring.io/spring-ai/reference/api/chat/prompt-engineering-patterns.html): ChatOptions portable và model-specific options.
-- [Spring AI Reference — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): hành vi gọi tool ở tầng ChatModel và vòng lặp thực thi.
-- [Spring AI Reference — Choosing a Model Provider](https://docs.spring.io/spring-ai/reference/get-started/choose-provider.html): chuyển provider và sử dụng nhiều model.
-- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi API và hành vi giữa các phiên bản.
+- [Spring AI Reference — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): ChatModel contract, Prompt, ChatOptions, ChatResponse, and message parts.
+- [Spring AI Reference — Chat Models Comparison](https://docs.spring.io/spring-ai/reference/api/chat/comparison.html): comparison of modalities, tool calling, streaming, retries, observability, and structured output by integration.
+- [Spring AI Reference — Prompt Engineering Patterns](https://docs.spring.io/spring-ai/reference/api/chat/prompt-engineering-patterns.html): portable ChatOptions and model-specific options.
+- [Spring AI Reference — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): tool-calling behavior at the ChatModel layer and execution loops.
+- [Spring AI Reference — Choosing a Model Provider](https://docs.spring.io/spring-ai/reference/get-started/choose-provider.html): switching providers and using multiple models.
+- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): API and behavioral changes across versions.
 
-Các chi tiết về tool calling, options và metadata trong bài dựa trên Spring AI 2.1.0. Nếu dự án dùng dòng 1.x hoặc phiên bản khác, hãy đối chiếu Javadoc và upgrade notes trước khi áp dụng.
+Details regarding tool calling, options, and metadata in this article are based on Spring AI 2.1.0. If your project uses the 1.x line or another version, consult the Javadocs and upgrade notes before applying.

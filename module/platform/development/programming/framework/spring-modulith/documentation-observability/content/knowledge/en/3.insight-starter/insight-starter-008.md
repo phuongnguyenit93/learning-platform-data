@@ -1,51 +1,51 @@
-# Phối hợp với Zipkin, OTLP và nền tảng quan sát
+# Integrating with Zipkin, OTLP, and Observability Platforms
 
-Khi một ứng dụng Spring Boot được phân chia thành các application module bằng **Spring Modulith**, sơ đồ module và các quy tắc phụ thuộc cho biết **kiến trúc được thiết kế như thế nào**. Tuy nhiên, khi chạy thật, kỹ sư còn cần biết yêu cầu đã đi qua module nào, sự kiện nào được công bố, listener nào mất nhiều thời gian, và chỗ nào xuất hiện lỗi. Để trả lời, ứng dụng phải tạo **telemetry**, xuất dữ liệu đó đến một công cụ thu thập và phân tích, rồi đối chiếu kết quả với ranh giới module.
+When a Spring Boot application is partitioned into application modules with **Spring Modulith**, the module diagram and dependency rules show **how the architecture is designed**. When actually running, however, engineers also need to know which modules a request passed through, which events were published, which listeners took the most time, and where errors occurred. To answer these questions, the application must generate **telemetry**, export that data to a collection and analysis tool, and cross-check the results against module boundaries.
 
-Bài thuộc chương **Insight starter** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, với trọng tâm **phối hợp Spring Modulith, Zipkin, OTLP và nền tảng quan sát**. Mục tiêu là hiểu đường đi của trace, biết cấu hình exporter theo phiên bản Spring Boot, kết nối module spans với metrics/logs và xử lý tình huống trace bị đứt qua luồng bất đồng bộ.
+This lesson belongs to the **Insight starter** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, focusing on **integrating Spring Modulith, Zipkin, OTLP, and observability platforms**. The goal is to understand trace flow, configure exporters by Spring Boot version, link module spans with metrics/logs, and handle cases where traces split across asynchronous flows.
 
-Sau khi học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt **Zipkin**, **OpenTelemetry**, **OTLP**, **OpenTelemetry Collector** và **tracing backend**.
-- Thêm instrumentation Spring Modulith vào ứng dụng Spring Boot có Micrometer Tracing.
-- Cấu hình đường xuất dữ liệu trực tiếp tới Zipkin hoặc qua OTLP tới Collector/backend tương thích.
-- Kết hợp **Actuator module graph**, spans, event publication metrics và log correlation để quan sát một luồng nghiệp vụ.
-- Phát hiện lỗi exporter, sai endpoint/protocol, sampling và mất context tại ranh giới async.
+- Distinguish **Zipkin**, **OpenTelemetry**, **OTLP**, **OpenTelemetry Collector**, and **tracing backends**.
+- Add Spring Modulith instrumentation to a Spring Boot application with Micrometer Tracing.
+- Configure an export path directly to Zipkin or via OTLP to a compatible Collector/backend.
+- Combine the **Actuator module graph**, spans, event publication metrics, and log correlation to observe a business flow.
+- Detect exporter errors, wrong endpoints/protocols, sampling drops, and context loss at async boundaries.
 
-## 1. Hiểu đúng các thành phần của hệ quan sát
+## 1. Understanding Observability Components Correctly
 
-Đầu tiên cần tách **dữ liệu quan sát**, **cách truyền dữ liệu**, **bộ thu thập** và **nơi lưu trữ/hiển thị**:
+First, separate **observability data**, **transport protocols**, **collectors**, and **storage/visualization destinations**:
 
-| Thành phần | Vai trò | Có phải nơi xem trace không? |
+| Component | Role | Is it where you view traces? |
 | --- | --- | --- |
-| **Micrometer Observation** | API ghi nhận observation về hoạt động của ứng dụng; tích hợp metrics và tracing. | Không. |
-| **Micrometer Tracing** | Cầu nối đến tracer như OpenTelemetry hoặc Brave; tạo/quản lý spans và trace context. | Không. |
-| **Spring Modulith observability** | Tạo observation/spans cho tương tác qua API module, kèm thông tin module; ghi nhận metric công bố domain event. | Không. |
-| **OpenTelemetry (OTel)** | Hệ sinh thái chuẩn hóa API, SDK, ngữ nghĩa và truyền telemetry. | Không tự là giao diện phân tích. |
-| **OTLP** | **OpenTelemetry Protocol**, dùng chuyển telemetry qua HTTP hoặc gRPC. | Không: đó là giao thức, không phải sản phẩm UI. |
-| **OpenTelemetry Collector** | Nhận, xử lý, gom lô, lọc và chuyển telemetry đến các backend. | Thông thường không: Collector làm nhiệm vụ pipeline. |
-| **Zipkin** | Hệ thống nhận, lưu và truy vấn **distributed traces**, có giao diện xem trace. | Có. |
-| **Jaeger / Grafana Tempo / dịch vụ APM** | Ví dụ các backend khác nhau để lưu, tìm và phân tích trace theo cách từng sản phẩm hỗ trợ. | Thường có giao diện trực tiếp hoặc qua công cụ khác. |
-| **Prometheus / Grafana** | Prometheus thu thập/lưu time series metrics; Grafana hiển thị dashboard và kết hợp nguồn dữ liệu. | Grafana có thể xem traces khi kết nối trace datasource phù hợp. |
+| **Micrometer Observation** | API for recording observations of application operations; integrates metrics and tracing. | No. |
+| **Micrometer Tracing** | Bridge to tracers like OpenTelemetry or Brave; creates/manages spans and trace context. | No. |
+| **Spring Modulith observability** | Creates observations/spans for interactions through module APIs, enriched with module details; records domain event publication metrics. | No. |
+| **OpenTelemetry (OTel)** | Standardized ecosystem of APIs, SDKs, semantic conventions, and telemetry transport. | Not an analysis UI by itself. |
+| **OTLP** | **OpenTelemetry Protocol**, used to transmit telemetry over HTTP or gRPC. | No: it is a protocol, not a UI product. |
+| **OpenTelemetry Collector** | Receives, processes, batches, filters, and forwards telemetry to backends. | Typically no: Collector serves as a pipeline component. |
+| **Zipkin** | System that receives, stores, and queries **distributed traces**, with a trace viewer UI. | Yes. |
+| **Jaeger / Grafana Tempo / APM services** | Examples of different backends to store, search, and analyze traces in each product's supported way. | Usually have a direct UI or integration via another tool. |
+| **Prometheus / Grafana** | Prometheus collects/stores time-series metrics; Grafana displays dashboards and combines data sources. | Grafana can view traces when connected to an appropriate trace datasource. |
 
-**Ba tín hiệu chủ yếu** cần phân biệt:
+**Three primary signals** to distinguish:
 
-- **Trace** cho biết đường đi của một yêu cầu hoặc công việc xuyên qua các span; có **traceId**, **spanId**, quan hệ cha-con hoặc span link, thời gian và thuộc tính.
-- **Metric** tổng hợp các phép đo như số request, thời gian xử lý, sự kiện công bố, số lỗi; dữ liệu phù hợp cho xu hướng và cảnh báo.
-- **Log** mô tả chi tiết một sự kiện tại thời điểm cụ thể; muốn tìm cùng một yêu cầu nên có **traceId** hoặc mã tương quan nghiệp vụ.
+- **Traces** show the path of a request or job across spans; they include **traceId**, **spanId**, parent-child relationships or span links, timing, and attributes.
+- **Metrics** aggregate measurements such as request counts, processing durations, published events, and error counts; suited for trends and alerting.
+- **Logs** describe details of an event at a specific point in time; to locate logs for the same request, include **traceId** or a business correlation ID.
 
-Không phải cứ bật OTLP là cả ba tín hiệu đều tự xuất. **Traces, metrics và logs có exporter, dependency, cấu hình và pipeline riêng**. Spring Modulith chủ yếu bổ sung thông tin module vào telemetry do hệ sinh thái Spring Boot/Micrometer thu thập.
+Turning on OTLP does not automatically export all three signals. **Traces, metrics, and logs have separate exporters, dependencies, configuration, and pipelines.** Spring Modulith primarily enriches telemetry collected by the Spring Boot/Micrometer ecosystem with module metadata.
 
-## 2. Hai đường đưa module spans đến hệ quan sát
+## 2. Two Paths to Send Module Spans to Observability Systems
 
 ~~~mermaid
 flowchart LR
     Client["HTTP Client"] --> App["Spring Boot + Spring Modulith"]
     App --> Obs["Micrometer Observation"]
-    Obs --> Trace["Micrometer Tracing / OTel hoặc Brave"]
-    Trace -->|"Zipkin exporter"| Zipkin["Zipkin API và UI"]
+    Obs --> Trace["Micrometer Tracing / OTel or Brave"]
+    Trace -->|"Zipkin exporter"| Zipkin["Zipkin API and UI"]
     Trace -->|"OTLP HTTP/gRPC"| Collector["OpenTelemetry Collector"]
-    Collector --> Processor["Lọc / gom lô / định tuyến"]
+    Collector --> Processor["Filter / batch / route"]
     Processor --> Backend["Trace backend: Tempo, Jaeger, APM..."]
     App --> Metrics["Micrometer MeterRegistry"]
     Metrics --> MBack["Metrics backend"]
@@ -53,79 +53,79 @@ flowchart LR
     Logs --> LBack["Log backend"]
 ~~~
 
-Đây là **hai lối xuất trace thay thế**, không nhất thiết phải đồng thời cấu hình trên một ứng dụng. Khi dùng cả hai exporter, cần hiểu mục đích nhân bản và tác động tới chi phí, đường xử lý lỗi, sampling để tránh tưởng hai bản ghi là hai lần thực thi nghiệp vụ.
+These are **two alternative trace export paths**, not necessarily configured simultaneously on a single application. When enabling both exporters, understand the duplication purpose and its impact on cost, error handling, and sampling so two records are not mistaken for two business executions.
 
-### Đường A — gửi trực tiếp tới Zipkin
+### Path A — Sending directly to Zipkin
 
 ~~~text
 Spring Modulith module span
   -> Micrometer Tracing
   -> Zipkin exporter
-  -> Zipkin HTTP API (thường là /api/v2/spans ở cổng 9411)
-  -> Zipkin UI (thường http://localhost:9411)
+  -> Zipkin HTTP API (typically /api/v2/spans on port 9411)
+  -> Zipkin UI (typically http://localhost:9411)
 ~~~
 
-Đường này phù hợp khi học tracing tại máy hoặc hệ thống có Zipkin sẵn. Zipkin vừa có API nhận span vừa có giao diện tìm kiếm. **Zipkin API không đồng nghĩa OTLP receiver**; không gửi OTLP vào cổng Zipkin HTTP rồi mặc định mong hệ thống hiểu giao thức đó.
+This path works well when learning tracing locally or when a Zipkin server already exists. Zipkin provides both a span ingestion API and a search UI. **Zipkin API does not mean OTLP receiver**; do not send OTLP traffic to the Zipkin HTTP port expecting it to understand that protocol.
 
-### Đường B — gửi OTLP vào Collector
+### Path B — Sending OTLP to a Collector
 
 ~~~text
 Spring Modulith module span
   -> Micrometer Tracing + OpenTelemetry
   -> OTLP exporter
-  -> Collector receiver (OTLP/HTTP hoặc OTLP/gRPC)
+  -> Collector receiver (OTLP/HTTP or OTLP/gRPC)
   -> processors
-  -> exporter tương thích với backend
-  -> trace backend và giao diện truy vấn
+  -> backend-compatible exporter
+  -> trace backend and query UI
 ~~~
 
-Đường này thuận tiện để thêm bước xử lý tập trung: gán tài nguyên, batch, giới hạn dữ liệu, lọc thuộc tính và chuyển đến nhiều hệ thống. Nó cũng tránh buộc từng ứng dụng phải biết chi tiết của backend phía sau Collector. Tuy nhiên, Collector phải có **receiver + service pipeline + exporter** đúng loại; chỉ mở cổng mà không nối pipeline đến exporter sẽ không tạo dữ liệu quan sát ở backend.
+This path makes it convenient to add centralized processing: attaching resource attributes, batching, rate-limiting data, filtering attributes, and fanning out to multiple backends. It also avoids coupling each application to backend details behind the Collector. However, the Collector must have the right **receiver + service pipeline + exporter**; merely opening a port without wiring a pipeline to an exporter will produce no data in the backend.
 
-## 3. Spring Modulith bổ sung gì cho tracing?
+## 3. What Does Spring Modulith Add to Tracing?
 
-Trong chế độ production, **Spring Modulith Insight starter** cung cấp tích hợp Actuator và observability. Nếu không dùng starter tổng hợp, có thể chọn các dependency riêng như **spring-modulith-actuator** và **spring-modulith-observability-core**, kết hợp với Spring Boot Actuator và tracer tương ứng.
+In production mode, **Spring Modulith Insight starter** provides Actuator and observability integration. If not using the umbrella starter, you can choose separate dependencies such as **spring-modulith-actuator** and **spring-modulith-observability-core**, paired with Spring Boot Actuator and the corresponding tracer.
 
-Khi instrumentation hoạt động, các lời gọi qua **API của application module** có thể được chặn để tạo module entry spans, cho thấy tương tác giữa các module. Những thuộc tính module được tài liệu hóa gồm:
+When instrumentation is active, calls crossing **application module APIs** can be intercepted to create module entry spans showing inter-module interactions. Documented module attributes include:
 
-| Span attribute | Ý nghĩa |
+| Span attribute | Meaning |
 | --- | --- |
-| **module.identifier** | Mã định danh module. |
-| **module.name** | Tên module. |
-| **module.method** | Phương thức module được gọi. |
-| **module.invocation-type** | Kiểu gọi, ví dụ bean invocation hoặc event listener. |
+| **module.identifier** | Module identifier. |
+| **module.name** | Module name. |
+| **module.method** | Invoked module method. |
+| **module.invocation-type** | Invocation type, e.g., bean invocation or event listener. |
 
-Chúng hữu ích khi lọc trace theo module hoặc tìm đoạn tương tác tốn nhiều thời gian. Dù vậy, **không phải mọi private method hay mọi câu SQL đều tự có một module span riêng**. Muốn thấy chi tiết sâu hơn có thể cần instrumentation HTTP client, database hoặc custom Observation.
+These are useful for filtering traces by module or finding slow interaction segments. Still, **not every private method or SQL statement automatically gets its own module span**. To see deeper details, you may need HTTP client, database, or custom Observation instrumentation.
 
-Spring Modulith còn có các metric công bố sự kiện miền, đáng chú ý là:
+Spring Modulith also provides domain event publication metrics, notably:
 
-- **module.events.published**: counter tổng hợp số sự kiện miền được công bố.
-- **module.events.published.$moduleIdentifier.$simpleEventTypeName**: counter theo module và kiểu sự kiện, có thể mở rộng bằng customizer của Spring Modulith.
+- **module.events.published**: aggregate counter of published domain events.
+- **module.events.published.$moduleIdentifier.$simpleEventTypeName**: per-module, per-event-type counter, extensible via Spring Modulith customizers.
 
-Các tên trên là metric do tài liệu Spring Modulith công bố; chúng khác với những metric nghiệp vụ tự thiết kế như **event_listener_failed_total** hay **event_publication_pending**. **Metric số lần phát sự kiện không chứng minh listener đã xử lý thành công**.
+These names are documented by Spring Modulith; they differ from custom business metrics like **event_listener_failed_total** or **event_publication_pending**. **Event publication count metrics do not prove listeners processed events successfully.**
 
-Spring Modulith cũng cung cấp endpoint mô tả cấu trúc module ở **/actuator/modulith** khi thêm dependency và expose endpoint phù hợp. Endpoint này có thể mô tả module, package và quan hệ phụ thuộc, kể cả loại **EVENT_LISTENER**. Đây là **góc nhìn kiến trúc**, không phải trang hiển thị runtime trace.
+Spring Modulith also provides a module-structure endpoint at **/actuator/modulith** when the matching dependency and endpoint exposure are configured. This endpoint describes modules, packages, and dependency relationships, including **EVENT_LISTENER** types. This is an **architectural view**, not a runtime trace viewer.
 
-## 4. Thiết lập dependency theo dòng Spring Boot
+## 4. Setting Up Dependencies by Spring Boot Line
 
-Tên starter và cấu hình xuất trace thay đổi giữa các dòng Spring Boot. Khi sao chép ví dụ, **phải kiểm tra dòng phiên bản trong dự án**. Các ví dụ Gradle bên dưới giả định ứng dụng đã quản lý version tương thích qua Spring Boot/Spring Modulith BOM; vì thế không ghim số version riêng cho từng thư viện.
+Starter names and trace export configuration vary across Spring Boot versions. When copying examples, **always verify your project's version line**. The Gradle snippets below assume the app already manages compatible versions via Spring Boot/Spring Modulith BOMs; therefore individual library versions are not pinned.
 
-### 4.1. Spring Boot 3.x — OpenTelemetry và OTLP
+### 4.1. Spring Boot 3.x — OpenTelemetry and OTLP
 
 ~~~groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
-    // Các tương tác giữa application modules.
+    // Interactions between application modules.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Quan sát Spring -> OpenTelemetry -> OTLP.
+    // Spring Observation -> OpenTelemetry -> OTLP.
     implementation 'io.micrometer:micrometer-tracing-bridge-otel'
     runtimeOnly 'io.opentelemetry:opentelemetry-exporter-otlp'
 }
 ~~~
 
 ~~~yaml
-# application.yml — minh họa cho Spring Boot 3.x
+# application.yml — illustrative for Spring Boot 3.x
 spring:
   application:
     name: shop-modulith
@@ -133,7 +133,7 @@ spring:
 management:
   tracing:
     sampling:
-      probability: 1.0  # Chỉ dùng trong lab để thấy nhiều trace.
+      probability: 1.0  # Use only in labs to capture all traces.
   otlp:
     tracing:
       transport: http
@@ -144,13 +144,13 @@ management:
         include: health,info,metrics,modulith
 ~~~
 
-**management.otlp.tracing.endpoint** là nhóm property dành cho OTLP tracing trên Spring Boot 3.x. Ví dụ sử dụng **OTLP/HTTP** và đường dẫn **/v1/traces**. Nếu chuyển sang OTLP/gRPC, phải cấu hình transport và địa chỉ phù hợp với collector; không dùng đường dẫn HTTP trên kết nối gRPC.
+**management.otlp.tracing.endpoint** is the property group for OTLP tracing in Spring Boot 3.x. The example uses **OTLP/HTTP** and the **/v1/traces** path. If switching to OTLP/gRPC, configure the transport and address matching the collector; do not use the HTTP path on a gRPC connection.
 
-**management.tracing.sampling.probability: 1.0** chỉ nên dùng khi demo hoặc trong bài kiểm thử nhỏ. Ở môi trường sản xuất, tỉ lệ lấy mẫu phải cân bằng nhu cầu điều tra với lưu lượng, chi phí lưu trữ và chính sách bảo mật.
+**management.tracing.sampling.probability: 1.0** should only be used in demos or small tests. In production, sampling rates must balance diagnostic needs against traffic, storage costs, and security policies.
 
-### 4.2. Spring Boot 3.x — gửi trực tiếp Zipkin
+### 4.2. Spring Boot 3.x — sending directly to Zipkin
 
-Nếu chọn Zipkin thay vì OTLP, dùng bộ dependency exporter phù hợp:
+If choosing Zipkin instead of OTLP, use the matching exporter dependency set:
 
 ~~~groovy
 dependencies {
@@ -181,14 +181,14 @@ management:
         include: health,info,metrics,modulith
 ~~~
 
-Ở cấu hình này, **Zipkin exporter** gửi span đến Zipkin API. Đường dẫn **/api/v2/spans** là endpoint nhận dữ liệu, còn trang web Zipkin thường nằm ở gốc **http://localhost:9411**. Nếu lựa chọn tracer **Brave** thay vì OpenTelemetry, dependency bridge và reporter cũng phải đổi tương ứng; không tự trộn nhiều tracer bridge khi chưa xác định cơ chế auto-configuration.
+In this configuration, the **Zipkin exporter** sends spans to the Zipkin API. **/api/v2/spans** is the ingestion endpoint, while the Zipkin web UI usually sits at the root **http://localhost:9411**. If choosing the **Brave** tracer instead of OpenTelemetry, switch the bridge and reporter dependencies accordingly; do not mix multiple tracer bridges without verifying auto-configuration behavior.
 
-### 4.3. Spring Boot 4.x — dùng starter và namespace mới
+### 4.3. Spring Boot 4.x — using new starters and namespaces
 
-Trên Spring Boot 4.x, tài liệu chính thức đưa ra starter **spring-boot-starter-opentelemetry** cho OpenTelemetry/OTLP và **spring-boot-starter-zipkin** cho Brave/Zipkin. Nhóm property tracing exporter cũng khác dòng 3.x:
+On Spring Boot 4.x, official documentation provides **spring-boot-starter-opentelemetry** for OpenTelemetry/OTLP and **spring-boot-starter-zipkin** for Brave/Zipkin. The tracing exporter property namespace also differs from 3.x:
 
 ~~~groovy
-// Chọn đường OTLP cho ứng dụng Spring Boot 4.x.
+// Choosing the OTLP path for a Spring Boot 4.x application.
 dependencies {
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'
@@ -216,18 +216,18 @@ management:
         include: health,info,metrics,modulith
 ~~~
 
-Nếu ứng dụng Boot 4.x cần Zipkin thay vì OTLP, thay starter OpenTelemetry bằng **org.springframework.boot:spring-boot-starter-zipkin** và đặt endpoint tại **management.tracing.export.zipkin.endpoint**.
+If a Boot 4.x app needs Zipkin instead of OTLP, replace the OpenTelemetry starter with **org.springframework.boot:spring-boot-starter-zipkin** and set the endpoint under **management.tracing.export.zipkin.endpoint**.
 
-> **Lưu ý về tương thích:** Các đoạn cấu hình trên minh họa hai dòng Spring Boot. Khi triển khai thực tế, kiểm tra tài liệu Spring Boot và Spring Modulith đúng phiên bản đang dùng, nhất là BOM, starter, tên property và các module tự động cấu hình. Tránh trộn property của Boot 3.x vào 4.x vì có thể dẫn đến exporter không dùng endpoint đã khai báo.
+> **Compatibility note:** The configuration snippets above illustrate two Spring Boot lines. In real deployments, verify Spring Boot and Spring Modulith documentation for your exact versions, especially BOMs, starters, property names, and auto-configured modules. Avoid mixing Boot 3.x properties into 4.x, which can prevent the exporter from using your declared endpoint.
 
-## 5. Thiết lập OpenTelemetry Collector cho đường OTLP
+## 5. Setting Up OpenTelemetry Collector for the OTLP Path
 
-Collector có cấu trúc phổ biến **receivers → processors → exporters**. Phần **service.pipelines** mới thực sự nối các thành phần thành đường đi có hiệu lực.
+The Collector follows the common structure **receivers → processors → exporters**. The **service.pipelines** section actually wires components into an active pipeline.
 
-Một cấu hình **minh họa tối thiểu** có thể nhận OTLP/HTTP và OTLP/gRPC, gom lô rồi in dữ liệu ra log Collector để kiểm tra pipeline:
+A **minimal illustrative** configuration that receives OTLP/HTTP and OTLP/gRPC, batches spans, and prints data to the Collector log to verify the pipeline:
 
 ~~~yaml
-# otelcol-config.yaml — môi trường lab
+# otelcol-config.yaml — lab environment
 receivers:
   otlp:
     protocols:
@@ -251,37 +251,37 @@ service:
       exporters: [debug]
 ~~~
 
-Ở ví dụ này, span xuất hiện trong **log Collector**, chưa được lưu vào Zipkin/Tempo/Jaeger. Để tìm trace trên giao diện, phải thêm **exporter tương thích với backend thật** và cấu hình pipeline trỏ đến exporter đó. Tên exporter cụ thể, khả năng hỗ trợ và cấu hình xác thực phụ thuộc phiên bản/phân phối Collector.
+In this example, spans appear in the **Collector logs**, not yet stored in Zipkin/Tempo/Jaeger. To search traces in a UI, add an **exporter compatible with a real backend** and configure the pipeline to point to it. Specific exporter names, supported capabilities, and authentication settings depend on your Collector version/distribution.
 
-### Cổng và đường dẫn thường gặp
+### Common Ports and Paths
 
-| Đích | Giao thức | Ví dụ địa chỉ | Cần nhớ |
+| Target | Protocol | Example address | Key reminder |
 | --- | --- | --- | --- |
-| Zipkin API | Zipkin v2 qua HTTP | **http://localhost:9411/api/v2/spans** | Không phải endpoint OTLP. |
-| Collector OTLP/HTTP traces | HTTP/protobuf | **http://localhost:4318/v1/traces** | Có đường dẫn **/v1/traces**. |
-| Collector OTLP/gRPC | gRPC | **localhost:4317** | Không gắn đường dẫn **/v1/traces**. |
-| Collector OTLP/HTTP metrics | HTTP/protobuf | **http://localhost:4318/v1/metrics** | Cần metrics exporter và pipeline metrics riêng. |
-| Collector OTLP/HTTP logs | HTTP/protobuf | **http://localhost:4318/v1/logs** | Cần log exporter và pipeline logs riêng. |
+| Zipkin API | Zipkin v2 over HTTP | **http://localhost:9411/api/v2/spans** | Not an OTLP endpoint. |
+| Collector OTLP/HTTP traces | HTTP/protobuf | **http://localhost:4318/v1/traces** | Includes the **/v1/traces** path. |
+| Collector OTLP/gRPC | gRPC | **localhost:4317** | Does not append **/v1/traces**. |
+| Collector OTLP/HTTP metrics | HTTP/protobuf | **http://localhost:4318/v1/metrics** | Requires metrics exporter and separate metrics pipeline. |
+| Collector OTLP/HTTP logs | HTTP/protobuf | **http://localhost:4318/v1/logs** | Requires log exporter and separate logs pipeline. |
 
-**localhost** luôn được hiểu từ góc nhìn tiến trình phát kết nối. Nếu ứng dụng chạy trong container còn Collector chạy container khác, **localhost:4318** trong ứng dụng trỏ tới chính container ứng dụng. Hãy dùng hostname/service name trên network chung hoặc cấu hình địa chỉ phù hợp với hệ triển khai. Khi debug lỗi xuất trace, đây là nguyên nhân cần kiểm tra đầu tiên.
+**localhost** is always interpreted from the perspective of the process initiating the connection. If the application runs in one container and the Collector in another, **localhost:4318** inside the app points to the app container itself. Use the shared-network hostname/service name or an address appropriate for your deployment topology. When debugging trace export failures, check this first.
 
-### Collector không tự thay thế backend
+### Collector Does Not Replace the Backend Itself
 
-Collector có thể tiếp nhận span thành công nhưng trace vẫn không hiện trên UI khi pipeline chỉ xuất sang **debug exporter** hoặc backend không nhận dữ liệu. Phải kiểm tra cả hai chặng:
+The Collector can receive spans successfully while traces still fail to appear in the UI if the pipeline only exports to the **debug exporter** or the backend fails to ingest data. Check both hops:
 
-1. **Ứng dụng → Collector:** endpoint đúng, receiver đang lắng nghe, request thành công, có batch nhận vào.
-2. **Collector → backend:** exporter có hoạt động, quyền truy cập hợp lệ, lỗi gửi/queue/drop, backend có lưu span và UI đang truy vấn đúng service/time range.
+1. **Application → Collector:** correct endpoint, receiver listening, request succeeds, batches received.
+2. **Collector → backend:** exporter working, valid permissions, send/queue/drop errors, backend storing spans, and UI querying the right service/time range.
 
-Với môi trường sản xuất, cần thêm chính sách queue, retry, processor phù hợp, thông số memory và kiểm soát quyền truy cập. Không coi cấu hình demo mở cổng **0.0.0.0** là cấu hình an toàn mặc định cho môi trường công khai.
+For production environments, add queue/retry policies, appropriate processors, memory limits, and access controls. Do not treat a demo config binding **0.0.0.0** as a safe default for public environments.
 
-## 6. Đọc trace theo ranh giới application module
+## 6. Reading Traces by Application Module Boundary
 
-Giả sử ứng dụng có ba module: **order**, **payment** và **notification**. Một yêu cầu đặt hàng tạo giao dịch nghiệp vụ và sau đó phát sự kiện để gửi email:
+Suppose an application has three modules: **order**, **payment**, and **notification**. An order request executes a business transaction and then publishes an event to send an email:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
+    participant U as User
     participant W as HTTP Controller
     participant O as Order module
     participant P as Payment module
@@ -294,7 +294,7 @@ sequenceDiagram
     O->>O: publish OrderPlaced
     O-->>W: transaction commit
     W-->>U: HTTP 201
-    Note over O,N: Listener có thể chạy sau commit trên luồng khác
+    Note over O,N: Listener may run after commit on another thread
     O-->>N: OrderPlaced event
     N->>N: sendConfirmation()
     O-->>B: export spans (batch)
@@ -302,20 +302,20 @@ sequenceDiagram
     N-->>B: export spans (batch)
 ~~~
 
-Các mũi tên xuất span chỉ minh họa logic; exporter thường **gom batch và gửi trễ**, không nhất thiết gửi ngay sau từng phương thức. Việc client nhận HTTP 201 cũng **không chứng minh listener bất đồng bộ đã hoàn tất**.
+Span export arrows are strictly logical illustrations; exporters usually **batch and send asynchronously**, not immediately after each method. A client receiving HTTP 201 also **does not prove the async listener finished**.
 
-Trong trace mong đợi, kỹ sư muốn thấy:
+In the expected trace, engineers look for:
 
-- Span HTTP nhận yêu cầu, với route đã chuẩn hóa.
-- Span khi đi qua API **order** và khi gọi **payment**, kèm thông tin module.
-- Listener xử lý **OrderPlaced**, thời lượng thực thi và trạng thái lỗi nếu có.
-- Trace ID để lọc các spans thuộc cùng ngữ cảnh quan sát; **eventId** hoặc **orderId** trong log để truy vết nghiệp vụ khi async tạo trace mới.
+- The incoming HTTP request span, with a normalized route.
+- Spans when crossing the **order** API and calling **payment**, with module metadata.
+- The listener processing **OrderPlaced**, its execution duration, and error status if any.
+- A Trace ID to filter spans sharing the same observation context; **eventId** or **orderId** in logs for business correlation if async creates a separate trace.
 
-**Quan sát một trace không chứng minh toàn bộ kiến trúc đúng:** nó chỉ thể hiện những tương tác đã được instrument và sampled trong một lần thực thi. Để đối chiếu cấu trúc module, dùng module graph và endpoint **/actuator/modulith**; để xác nhận quy tắc phụ thuộc, dùng kiểm thử kiến trúc; để tìm chậm/lỗi runtime, dùng traces, metrics, logs.
+**Observing a single trace does not prove the entire architecture is sound:** it only shows interactions that were instrumented and sampled in one execution. To check module structure, use the module graph and **/actuator/modulith**; to enforce dependency rules, use architectural tests; to diagnose runtime latency/errors, use traces, metrics, and logs.
 
-### Trace IDs và module attributes
+### Trace IDs and Module Attributes
 
-Một minh họa các span được ghi nhận:
+An illustration of recorded spans:
 
 ~~~text
 traceId = 4bf92f3577b34da6a3ce929d0e0e4736
@@ -325,17 +325,17 @@ HTTP POST /orders                          340 ms
     module=payment PaymentService.reserve   110 ms
 ~~~
 
-Listener có thể xuất hiện như span liên kết trong cùng trace **nếu context được truyền phù hợp**, hoặc trong một trace khác khi ranh giới async không giữ context. Dù trong cùng hay khác trace, hãy ghi **eventId** ở cả publisher và consumer. Không thêm **orderId**/**eventId** vào metric tag: các giá trị này có cardinality cao.
+The listener may appear as a linked span in the same trace **if context is propagated properly**, or in a separate trace when an async boundary drops context. Whether in the same trace or a different one, log **eventId** on both publisher and consumer. Do not add **orderId**/**eventId** to metric tags: those values have high cardinality.
 
-## 7. Context propagation qua HTTP và luồng bất đồng bộ
+## 7. Context Propagation Across HTTP and Asynchronous Flows
 
-**Trace context propagation** mang các thông tin cần thiết để nối span khi chuyển giữa thành phần hoặc giữa luồng. Hai loại ranh giới thường gặp:
+**Trace context propagation** carries the information needed to connect spans across components or threads. Two common boundary types:
 
-**Qua HTTP.** Nếu module gọi một service khác bằng **RestClient.Builder** hoặc **WebClient.Builder** được Spring Boot tự cấu hình, tracing có thể tạo và truyền header tiêu chuẩn, thường là W3C **traceparent** (và **tracestate** khi phù hợp). Nếu tự khởi tạo client không qua builder đã được instrument, header có thể không được gắn. Bên nhận cũng cần tracer/instrumentation và cấu hình propagation tương thích.
+**Over HTTP.** If a module calls another service using a Spring Boot-auto-configured **RestClient.Builder** or **WebClient.Builder**, tracing can create and pass standard headers, typically W3C **traceparent** (and **tracestate** when applicable). Instantiating a client manually outside an instrumented builder may omit the headers. The receiving side also needs compatible tracer/instrumentation and propagation settings.
 
-**Qua executor/async listener.** Khi chuyển sang thread pool, ngữ cảnh theo luồng như current observation, MDC hay security context không tự nhiên được bảo đảm chuyển theo. Tùy phiên bản Spring Framework/Micrometer và executor, cần cấu hình context propagation hoặc **TaskDecorator**; phải kiểm tra đúng executor thực sự được **@Async** hoặc **@ApplicationModuleListener** sử dụng.
+**Across executors/async listeners.** When switching to a thread pool, thread-bound context such as the current observation, MDC, or security context is not guaranteed to carry over automatically. Depending on your Spring Framework/Micrometer version and executor, configure context propagation or a **TaskDecorator**; verify the exact executor actually used by **@Async** or **@ApplicationModuleListener**.
 
-Ví dụ Java minh họa cách bổ sung decorator cho **ThreadPoolTaskExecutor** mà ứng dụng tự quản lý:
+Java example illustrating adding a decorator to a custom application-managed **ThreadPoolTaskExecutor**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -359,13 +359,13 @@ class TaskExecutionConfig {
 }
 ~~~
 
-Đoạn mã chỉ tạo **một executor được trang bị decorator**. Nó **không tự chứng minh mọi listener đang dùng executor này**. Trong ứng dụng thực tế, phải nối executor đúng với cơ chế async, kiểm tra cấu hình context-propagation tương ứng và test trace thực tế. Đây cũng không phải lý do để gắn một traceId vào payload chỉ nhằm ép trace liên tục.
+This snippet only creates **one executor equipped with a decorator**. It **does not prove every listener uses this executor**. In a real application, wire the executor properly to the async mechanism, check corresponding context-propagation configuration, and test real traces. Nor is it a reason to embed a traceId in event payloads solely to force trace continuity.
 
-**Ngữ cảnh tracing không đồng nghĩa ngữ cảnh giao dịch.** Chuyển trace context qua thread có thể giữ thông tin quan sát nhưng không mang một JDBC transaction của luồng publisher sang listener. Listener bất đồng bộ cần transaction và chính sách xử lý lỗi riêng.
+**Tracing context is not transaction context.** Propagating trace context across threads preserves observation linkage, but does not carry a publisher thread's JDBC transaction to the listener. Async listeners need their own transaction and error-handling policies.
 
-### Correlation ID trong log
+### Correlation IDs in Logs
 
-Khi Micrometer Tracing hoạt động, Spring Boot có thể thêm **traceId/spanId** vào MDC và định dạng log correlation. Ví dụ:
+When Micrometer Tracing is active, Spring Boot can populate **traceId/spanId** into MDC and log correlation formats. Example:
 
 ~~~text
 INFO  traceId=4bf92f3577b34da6a3ce929d0e0e4736
@@ -375,31 +375,31 @@ INFO  traceId=4bf92f3577b34da6a3ce929d0e0e4736
       module=notification action=listener_started eventId=e-102
 ~~~
 
-Nếu dòng log notification không có traceId hoặc dùng traceId khác, trước tiên kiểm tra context propagation. **eventId** vẫn cho phép đối chiếu nghiệp vụ dù trace sampling thấp hoặc trace được khởi tạo lại; mã này nên hiện trong structured logs khi phù hợp với chính sách dữ liệu.
+If the notification log line lacks a traceId or shows a different traceId, check context propagation first. **eventId** still enables business correlation even under low trace sampling or when a new trace starts; include it in structured logs when allowed by data policies.
 
-Không đưa email, token, session ID, số thẻ, payload yêu cầu hoặc dữ liệu định danh nhạy cảm vào span attributes/baggage. Với baggage truyền qua mạng, cần thiết kế danh sách trường được phép và giới hạn kích thước; có thể xuất hiện cả trong HTTP headers.
+Do not put emails, tokens, session IDs, card numbers, request payloads, or sensitive PII into span attributes/baggage. For baggage sent over the network, define an allowlist of permitted fields and size limits; baggage can even travel in HTTP headers.
 
-## 8. Kết hợp Actuator, metrics, traces và logs
+## 8. Combining Actuator, Metrics, Traces, and Logs
 
-Mỗi loại tín hiệu trả lời một phần câu hỏi:
+Each signal type answers part of the question:
 
-| Câu hỏi vận hành | Điểm kiểm tra phù hợp |
+| Operational question | Appropriate inspection point |
 | --- | --- |
-| Ứng dụng hiện có những module nào? | **GET /actuator/modulith** khi đã expose. |
-| Module nào phụ thuộc module nào, theo hình thức nào? | JSON modulith Actuator, kiểm tra kiến trúc và module graph. |
-| Tần suất domain event tăng hay giảm? | Metric **module.events.published** và các metric event cụ thể. |
-| Một request bị chậm ở module nào? | Trace có module spans, xem duration và mối quan hệ span. |
-| Lỗi có tập trung ở một event listener? | Log lỗi, metric lỗi listener tùy instrumentation và trace có exception/status. |
-| Bao nhiêu publication đang chờ hoàn tất? | Event Publication Registry hoặc custom gauge; không suy ra từ event-published counter. |
-| Có liên hệ được một lỗi với yêu cầu ban đầu? | traceId/spanId nếu được propagate; eventId/correlation ID cho async. |
-| Collector có nhận telemetry không? | Collector diagnostics, logs, receiver/exporter metrics, backend ingestion. |
+| Which modules exist in the application right now? | **GET /actuator/modulith** once exposed. |
+| Which module depends on which, and in what way? | Modulith Actuator JSON, architectural checks, and module graph. |
+| Is the domain event rate rising or falling? | **module.events.published** metric and event-specific metrics. |
+| Which module caused latency in a request? | Traces with module spans, checking duration and span relationships. |
+| Are errors concentrated in a specific event listener? | Error logs, custom-instrumented listener error metrics, and traces with exceptions/status. |
+| How many publications are pending completion? | Event Publication Registry or a custom gauge; do not infer from event-published counters. |
+| Can an error be linked back to the original request? | traceId/spanId if propagated; eventId/correlation ID for async. |
+| Is the Collector receiving telemetry? | Collector diagnostics, logs, receiver/exporter metrics, backend ingestion. |
 
-### Metrics: Prometheus và OTLP là hai cách xuất khác nhau
+### Metrics: Prometheus and OTLP Are Different Export Paths
 
-Nếu dùng Prometheus, ứng dụng thường cần **micrometer-registry-prometheus**, bật và expose **/actuator/prometheus** để Prometheus scrape định kỳ. Nếu dùng **OTLP metrics**, cần **micrometer-registry-otlp** và cấu hình URL/pipeline metrics. Đừng coi việc gửi trace qua OTLP là tự động chuyển cả metrics của Micrometer qua cùng endpoint.
+If using Prometheus, the application typically needs **micrometer-registry-prometheus**, with **/actuator/prometheus** enabled and exposed for periodic Prometheus scraping. If using **OTLP metrics**, you need **micrometer-registry-otlp** and metrics URL/pipeline configuration. Do not assume sending traces via OTLP automatically forwards all Micrometer metrics to the same endpoint.
 
 ~~~groovy
-// Ví dụ chọn xuất metrics cho Prometheus:
+// Example selecting Prometheus metrics export:
 runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 ~~~
 
@@ -411,108 +411,108 @@ management:
         include: health,info,metrics,prometheus,modulith
 ~~~
 
-**/actuator/metrics** giúp kiểm tra meter trong tiến trình ứng dụng; **/actuator/prometheus** có nội dung scrape khác và yêu cầu registry tương ứng. Không expose mọi Actuator endpoint công khai: thiết lập network/authentication/authorization theo yêu cầu môi trường.
+**/actuator/metrics** lets you inspect meters inside the running application process; **/actuator/prometheus** serves a different scrape format and requires the corresponding registry. Do not expose all Actuator endpoints publicly: configure network/authentication/authorization per environment requirements.
 
-Đối với Spring Modulith, metric event publication có thể có tag **module.identifier**, **module.name** và **module.event.type**. Đây là những nhãn cardinality thấp nếu tập module/event type có giới hạn. Với metric nghiệp vụ tự instrument thêm, ưu tiên nhãn **module**, **eventType**, **listener**, **outcome**; không dùng **eventId** hay **orderId** làm label.
+For Spring Modulith, event publication metrics can carry **module.identifier**, **module.name**, and **module.event.type** tags. These are low-cardinality labels when the set of modules/event types is bounded. For custom business metrics you instrument, prefer labels like **module**, **eventType**, **listener**, and **outcome**; never use **eventId** or **orderId** as labels.
 
-### Ba dashboard hữu ích
+### Three Useful Dashboards
 
-| Dashboard | Chỉ số / nguồn | Khi nào cần |
+| Dashboard | Signals / sources | When needed |
 | --- | --- | --- |
-| **Dòng sự kiện mô-đun** | Event-published rate theo module/type; pending và tuổi pending nếu có registry; error rate listener tự instrument. | Phát hiện phát nhiều nhưng không xử lý kịp. |
-| **Độ trễ luồng nghiệp vụ** | p95/p99 request, module spans, duration API downstream, tỷ lệ lỗi. | Tìm module gây trễ và dependency đang nghẽn. |
-| **Sức khỏe telemetry pipeline** | Collector received/sent/dropped, exporter error, độ trễ backend ingestion, trace search có dữ liệu. | Phân biệt ứng dụng không tạo spans với exporter/backend làm mất spans. |
+| **Module Event Flow** | Event-published rate by module/type; pending count and age if a registry exists; custom-instrumented listener error rate. | Detecting high publish rates that are not being processed in time. |
+| **Business Flow Latency** | Request p95/p99, module spans, downstream API durations, error rate. | Finding latency-inducing modules and bottleneck dependencies. |
+| **Telemetry Pipeline Health** | Collector received/sent/dropped counts, exporter errors, backend ingestion latency, trace search availability. | Distinguishing an app failing to create spans from an exporter/backend dropping spans. |
 
-Thông số thực tế của Collector thay đổi theo phiên bản; dashboard phải dựa trên metric name xuất hiện trong hệ thống đang chạy, không giả định một danh sách tên cố định cho mọi bản phân phối.
+Actual Collector metrics vary by version; dashboards must use metric names actually emitted by your running system rather than assuming a fixed name list across all distributions.
 
-## 9. Cách kiểm tra end-to-end trong môi trường học
+## 9. How to Test End-to-End in a Learning Environment
 
-Một bài thực hành nhỏ có thể dùng ứng dụng Spring Boot có các module **order** và **notification**. Luồng **POST /orders** lưu đơn và công bố **OrderPlaced**; module notification lắng nghe sau commit.
+A small practice exercise can use a Spring Boot app with **order** and **notification** modules. The **POST /orders** flow saves the order and publishes **OrderPlaced**; the notification module listens after commit.
 
-**Bước 1 — Chọn một đường xuất trace.** Với Zipkin, khởi chạy Zipkin và dùng exporter Zipkin đúng dòng Spring Boot. Với OTLP, khởi chạy Collector có receiver **4318 HTTP** và pipeline **traces**; ban đầu dùng debug exporter để xác nhận dữ liệu đến, rồi nối backend truy vấn.
+**Step 1 — Pick one trace export path.** With Zipkin, start Zipkin and use the Zipkin exporter matching your Spring Boot line. With OTLP, start a Collector with a **4318 HTTP** receiver and a **traces** pipeline; initially use the debug exporter to confirm data arrives, then wire up a queryable backend.
 
-**Bước 2 — Bật instrumentation.** Thêm **spring-modulith-starter-insight**, Spring Boot Actuator và đúng tracer/exporter. Đảm bảo version được quản lý tương thích; đặt **spring.application.name** có ý nghĩa để backend dễ tìm service.
+**Step 2 — Enable instrumentation.** Add **spring-modulith-starter-insight**, Spring Boot Actuator, and the right tracer/exporter. Ensure versions are managed compatibly; set a meaningful **spring.application.name** so backends locate the service easily.
 
-**Bước 3 — Bật sampling 100% tạm thời.** Trong lab, dùng **management.tracing.sampling.probability: 1.0** và tạo vài request. Nếu test chỉ tạo một request mà sampling là 10%, không thấy trace chưa đủ để kết luận exporter lỗi.
+**Step 3 — Temporarily enable 100% sampling.** In the lab, set **management.tracing.sampling.probability: 1.0** and send several requests. If a test sends only one request at 10% sampling, not seeing a trace does not prove the exporter is broken.
 
-**Bước 4 — Quan sát module graph.** Truy cập **/actuator/modulith** từ môi trường cho phép và kiểm tra có module dự kiến, quan hệ phụ thuộc **EVENT_LISTENER** khi được nhận diện. Nếu trả 404/không có endpoint, kiểm tra dependency, exposure và bảo mật Actuator.
+**Step 4 — Inspect the module graph.** Access **/actuator/modulith** from a permitted environment and verify expected modules and **EVENT_LISTENER** dependencies when detected. If it returns 404/endpoint missing, check dependencies, exposure, and Actuator security.
 
-**Bước 5 — Quan sát spans.** Trong Zipkin hoặc trace backend khác, tìm service **shop-modulith** trong khung thời gian vừa thử. Mở trace, xác nhận các module spans và xem attributes **module.identifier**, **module.method** ở những span được tạo. Nếu async listener tạo trace riêng, dùng eventId trong logs để đối chiếu.
+**Step 5 — Inspect spans.** In Zipkin or another trace backend, search for service **shop-modulith** in the test time window. Open a trace, confirm module spans, and inspect **module.identifier** and **module.method** attributes on generated spans. If an async listener creates a separate trace, use eventId in logs to correlate.
 
-**Bước 6 — Quan sát metrics.** Kiểm tra **/actuator/metrics**, tìm **module.events.published** nếu instrumentation đã hoạt động, rồi phát thêm sự kiện để kiểm tra counter tăng. Nếu xuất Prometheus, xác nhận endpoint **/actuator/prometheus** có dữ liệu scrape. Không lấy việc metric tăng làm bằng chứng listener đã thành công.
+**Step 6 — Inspect metrics.** Check **/actuator/metrics**, locate **module.events.published** if instrumentation is active, then publish more events to verify the counter increments. If exporting to Prometheus, confirm **/actuator/prometheus** serves scrape data. Never treat an increasing metric as proof the listener succeeded.
 
-**Bước 7 — Gây lỗi có kiểm soát.** Làm notification listener thất bại trong môi trường test; tìm exception ở logs/traces, đối chiếu trạng thái publication nếu bật registry, xác nhận giao dịch order đã commit độc lập. Sau đó sửa lỗi và thử cơ chế phát lại theo cấu hình, kết hợp idempotency để ngăn tạo tác vụ trùng.
+**Step 7 — Induce a controlled failure.** Make the notification listener fail in the test environment; find the exception in logs/traces, compare publication status if a registry is enabled, and confirm the order transaction committed independently. Next, fix the bug and test replay per your configuration, paired with idempotency to prevent duplicate side effects.
 
-### Bằng chứng nên lưu từ bài lab
+### Evidence Worth Keeping from the Lab
 
-| Bằng chứng | Tiêu chí đạt |
+| Evidence | Acceptance criterion |
 | --- | --- |
-| Cấu hình ứng dụng | Tracer và exporter chỉ rõ một đường xuất trace chính, dùng property đúng Boot version. |
-| Actuator modulith | Có danh sách module và quan hệ phụ thuộc hợp lý. |
-| Trace UI | Tìm được ít nhất một trace có module span và thuộc tính module. |
-| Event metrics | Counter publication tăng khi phát event thử nghiệm. |
-| Logs | Có mã tương quan giúp nối request, publisher và listener. |
-| Collector hoặc Zipkin ingress | Xác nhận nhận được spans, không có lỗi giao thức/endpoint. |
-| Xử lý async | Biết listener hoàn tất hay lỗi độc lập với HTTP response. |
+| Application configuration | Tracer and exporter specify a single primary trace export path using properties matching the Boot version. |
+| Modulith Actuator | Lists modules and sensible dependency relationships. |
+| Trace UI | Finds at least one trace with module spans and module attributes. |
+| Event metrics | Publication counter increments when test events are published. |
+| Logs | Contains correlation IDs linking request, publisher, and listener. |
+| Collector or Zipkin ingress | Confirms spans were received with no protocol/endpoint errors. |
+| Async processing | Demonstrates whether listener completed or failed independently of the HTTP response. |
 
-## 10. Chẩn đoán khi không thấy trace hoặc thiếu span
+## 10. Diagnosing Missing Traces or Missing Spans
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common cause | How to check and fix |
 | --- | --- | --- |
-| Zipkin UI không có service | Sai endpoint, Zipkin chưa chạy, exporter chưa có, sampling thấp | Kiểm tra dependency, logs exporter, **/api/v2/spans**, thử 100% sampling trong lab. |
-| OTLP exporter báo lỗi kết nối | Sai hostname/cổng, Docker localhost, firewall, receiver chưa bật | Kiểm tra từ **đúng runtime của ứng dụng** tới collector, port binding và receiver config. |
-| Lỗi gRPC/HTTP hoặc 404 ở Collector | Dùng gRPC trên cổng HTTP, thiếu **/v1/traces** hoặc sai transport | Đối chiếu **4317/gRPC** với **4318/HTTP** và endpoint của exporter. |
-| Collector nhận span nhưng backend trống | Pipeline chưa có exporter backend, exporter lỗi hoặc backend không ingest | Xem service.pipelines, log/meter của exporter, quyền truy cập và giao diện backend. |
-| Có trace HTTP nhưng không thấy module span | Thiếu Spring Modulith observability hoặc lời gọi không đi qua API được instrument | Kiểm tra **spring-modulith-starter-insight**, API module, phiên bản và điều kiện instrumentation. |
-| Không thấy listener span trong cùng trace | Async context không được truyền hoặc listener chạy ở thời điểm khác | Kiểm tra executor/TaskDecorator, correlation ID và eventId; tìm trace liên quan. |
-| Một số request không có trace | Sampling hoặc filter cấu hình thấp | Kiểm tra xác suất sampling và chính sách head/tail sampling ở exporter/collector/backend. |
-| Metric có nhưng trace không có | Registry metric hoạt động độc lập; tracer/exporter chưa sẵn sàng | Kiểm tra Micrometer Tracing, exporter và backend trace. |
-| Log có traceId nhưng Zipkin không có trace | Span chưa được sampled, export bị lỗi/drop hoặc tra sai thời gian/service | Kiểm tra sampling, queue exporter, clock/timezone và độ trễ batch. |
-| Trace có rất nhiều nhãn hoặc chứa dữ liệu nhạy cảm | Tùy chỉnh span/metric dùng định danh cá nhân hoặc payload | Xóa thuộc tính không cần thiết; dùng nhãn cardinality thấp và chính sách dữ liệu. |
+| Zipkin UI shows no service | Wrong endpoint, Zipkin not running, missing exporter, low sampling | Check dependencies, exporter logs, **/api/v2/spans**, try 100% sampling in lab. |
+| OTLP exporter reports connection error | Wrong hostname/port, Docker localhost, firewall, receiver disabled | Test from the **application's exact runtime** to the collector, check port bindings and receiver config. |
+| gRPC/HTTP error or 404 at Collector | Sending gRPC to HTTP port, missing **/v1/traces**, or wrong transport | Compare **4317/gRPC** vs. **4318/HTTP** and the exporter endpoint. |
+| Collector receives spans, yet backend is empty | Pipeline lacks backend exporter, exporter failing, or backend not ingesting | Check service.pipelines, exporter logs/meters, permissions, and backend UI. |
+| HTTP trace exists, no module spans | Missing Spring Modulith observability or call bypassed instrumented API | Check **spring-modulith-starter-insight**, module API, version, and instrumentation conditions. |
+| Listener span missing from same trace | Async context not propagated or listener runs at a different time | Check executor/TaskDecorator, correlation ID, and eventId; search for related trace. |
+| Only some requests have traces | Sampling or filtering configured low | Check sampling probability and head/tail sampling policies across exporter/collector/backend. |
+| Metrics exist, yet no traces | Metric registry works independently; tracer/exporter not ready | Check Micrometer Tracing, exporter, and trace backend. |
+| Logs have traceId, yet Zipkin lacks trace | Span unsampled, export errored/dropped, or querying wrong time/service | Check sampling, exporter queue, clock/timezone, and batch delay. |
+| Traces have excessive labels or sensitive data | Custom span/metric using personal identifiers or payloads | Remove unnecessary attributes; enforce low-cardinality labels and data policies. |
 
-### Thứ tự chẩn đoán giúp tránh nhầm tầng
+### Diagnostic Order to Avoid Confusing Layers
 
 ~~~mermaid
 flowchart TD
-    A["Không tìm thấy trace"] --> B{"Ứng dụng có tracer và exporter?"}
-    B -->|Không| C["Sửa dependency và auto-configuration"]
-    B -->|Có| D{"Sampling có giữ trace thử nghiệm?"}
-    D -->|Không| E["Tăng sampling tạm thời trong lab"]
-    D -->|Có| F{"Receiver có nhận spans?"}
-    F -->|Không| G["Kiểm tra hostname, cổng, HTTP/gRPC, TLS"]
-    F -->|Có| H{"Backend có ingest và lưu?"}
-    H -->|Không| I["Kiểm tra pipeline/exporter và backend"]
-    H -->|Có| J["Kiểm tra service name, time range và UI filter"]
+    A["No trace found"] --> B{"Does app have tracer and exporter?"}
+    B -->|No| C["Fix dependencies and auto-configuration"]
+    B -->|Yes| D{"Did sampling keep the test trace?"}
+    D -->|No| E["Temporarily raise sampling in lab"]
+    D -->|Yes| F{"Did receiver receive spans?"}
+    F -->|No| G["Check hostname, port, HTTP/gRPC, TLS"]
+    F -->|Yes| H{"Did backend ingest and store?"}
+    H -->|No| I["Check pipeline/exporter and backend"]
+    H -->|Yes| J["Check service name, time range, and UI filters"]
 ~~~
 
-Nếu trace **thiếu một đoạn module**, cần một nhánh chẩn đoán khác: kiểm tra instrumentation của Spring Modulith và việc truyền context. Exporter thành công không có nghĩa mọi phương thức trong ứng dụng đều được instrument.
+If a trace is **missing a module segment**, take a different diagnostic branch: verify Spring Modulith instrumentation and context propagation. Successful export does not mean every method in the application is instrumented.
 
-## 11. Lưu ý khi thiết kế hệ quan sát thực tế
+## 11. Notes When Designing a Real-World Observability Stack
 
-**Đặt tên tài nguyên thống nhất.** **spring.application.name** và resource attributes nên phân biệt dịch vụ, môi trường, phiên bản triển khai để lọc dữ liệu; tránh tạo một tên service khác nhau cho mỗi instance ngẫu nhiên.
+**Standardize resource naming.** **spring.application.name** and resource attributes should distinguish service, environment, and deployment version for filtering; avoid generating a unique service name per random instance.
 
-**Chọn sampling có chủ đích.** Sampling giúp kiểm soát chi phí tracing, nhưng làm trace không đầy đủ cho mọi request. Metrics và logs là nguồn bổ sung quan trọng khi điều tra một trường hợp không được lấy mẫu. Nếu có nhiều tầng sampling, hãy ghi rõ tầng nào quyết định.
+**Choose sampling deliberately.** Sampling controls tracing cost, yet prevents traces from capturing every request. Metrics and logs are vital complementary sources when investigating an unsampled request. When multiple sampling tiers exist, document which tier makes the decision.
 
-**Đừng dùng trace để quyết định nghiệp vụ.** Tracing là công cụ chẩn đoán. Độ tin cậy của tác vụ async dựa vào transaction boundary, Event Publication Registry (nếu có), chính sách retry và listener idempotent, chứ không dựa vào việc một span đã được xuất.
+**Never make business decisions from traces.** Tracing is a diagnostic tool. Async task reliability rests on transaction boundaries, the Event Publication Registry (if enabled), retry policies, and idempotent listeners—not on whether a span was exported.
 
-**Bảo vệ telemetry.** Span names, attributes, log fields, baggage và exporter headers có thể chứa thông tin nhạy cảm. Cần kiểm soát truy cập Actuator, truyền dữ liệu bằng TLS ở môi trường thực tế, giữ token trong secret manager và thiết lập retention phù hợp.
+**Protect telemetry.** Span names, attributes, log fields, baggage, and exporter headers can carry sensitive information. Control Actuator access, use TLS in real environments, keep tokens in a secret manager, and set proper retention policies.
 
-**Quan sát chính pipeline quan sát.** Collector, exporter và backend cũng có thể quá tải. Đo tỷ lệ nhận/gửi/drop, kích thước queue, lỗi xác thực và độ trễ ingest; nếu telemetry bị mất, trước hết cần biết mất ở ứng dụng hay ở đường xuất.
+**Observe the observability pipeline itself.** Collectors, exporters, and backends can overload too. Monitor receive/send/drop rates, queue sizes, auth errors, and ingestion latency; if telemetry goes missing, determine first whether it was lost inside the app or along the export path.
 
-**Giữ tài liệu kiến trúc và runtime liên hệ được.** Mỗi module nên có tên/identifier ổn định; các event type quan trọng nên có hợp đồng rõ ràng. Dashboard có thể lọc theo module để đối chiếu với module graph, nhưng trace chỉ là bằng chứng của những lần chạy đã quan sát được.
+**Keep architectural docs and runtime linked.** Each module should maintain a stable name/identifier; key event types should have clear contracts. Dashboards can filter by module to compare against the module graph, while traces remain evidence of observed executions.
 
-## 12. Nguồn tham khảo và hướng tự học
+## 12. References and Self-Study Guide
 
-Tài liệu chính thức nên ưu tiên khi cấu hình hoặc nâng phiên bản:
+Official documentation to prioritize when configuring or upgrading versions:
 
-- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — starter insight, endpoint **/actuator/modulith**, module spans và event publication metrics.
-- **Spring Boot 3.5 — Tracing:** https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html — bridge OpenTelemetry/Brave, exporter Zipkin và OTLP, property của dòng 3.x.
-- **Spring Boot 4.x — Tracing:** https://docs.spring.io/spring-boot/reference/actuator/tracing.html — starter OpenTelemetry/Zipkin, namespace property exporter của dòng 4.x, log correlation và sampling.
-- **Spring Boot — Metrics:** https://docs.spring.io/spring-boot/reference/actuator/metrics.html — Micrometer registries, Actuator metrics, Prometheus và OTLP metrics.
-- **OpenTelemetry Collector — Configuration:** https://opentelemetry.io/docs/collector/configuration/ — cấu trúc receiver/processor/exporter/service pipeline, protocol và extension.
+- **Spring Modulith — Production-ready Features:** https://docs.spring.io/spring-modulith/reference/production-ready.html — Insight starter, **/actuator/modulith** endpoint, module spans, and event publication metrics.
+- **Spring Boot 3.5 — Tracing:** https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html — OpenTelemetry/Brave bridges, Zipkin and OTLP exporters, 3.x properties.
+- **Spring Boot 4.x — Tracing:** https://docs.spring.io/spring-boot/4.0/reference/actuator/tracing.html — OpenTelemetry/Zipkin starters, 4.x exporter property namespaces, log correlation, and sampling.
+- **Spring Boot — Metrics:** https://docs.spring.io/spring-boot/reference/actuator/metrics.html — Micrometer registries, Actuator metrics, Prometheus, and OTLP metrics.
+- **OpenTelemetry Collector — Configuration:** https://opentelemetry.io/docs/collector/configuration/ — receiver/processor/exporter/service pipeline structure, protocols, and extensions.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Trong Spring Modulith, **module graph** mô tả kiến trúc, còn **Micrometer Observation/Tracing** giúp thấy một phần các tương tác module diễn ra khi chạy. **Zipkin** là hệ thống tìm và hiển thị trace; **OTLP** là giao thức chuyển telemetry; **Collector** nối instrumentation với các backend quan sát. Việc chọn đường đi phải nhất quán với dependency, phiên bản Spring Boot, cổng/giao thức và cách backend nhận dữ liệu.
+In Spring Modulith, the **module graph** describes architecture, while **Micrometer Observation/Tracing** reveals part of the module interactions occurring at runtime. **Zipkin** is a system for searching and viewing traces; **OTLP** is a telemetry transport protocol; the **Collector** connects instrumentation to observability backends. Your chosen path must stay consistent across dependencies, Spring Boot version, ports/protocols, and backend ingestion expectations.
 
-Một ứng dụng được quan sát tốt không chỉ có giao diện hiển thị trace. Nó còn có metric số sự kiện công bố, dữ liệu tình trạng listener, structured log nối bằng traceId hoặc eventId, dashboard theo module và quy trình chẩn đoán khi telemetry bị mất. Kết hợp các bằng chứng đó mới giúp trả lời: **tương tác xuyên module nào thực sự đã xảy ra, mất bao lâu, thất bại ở đâu và có thể kiểm chứng sau khi triển khai hay không?**
+A well-observed application offers more than a trace viewer UI. It combines event publication counters, listener health signals, structured logs linked via traceId or eventId, module-scoped dashboards, and a troubleshooting workflow for lost telemetry. Putting all that evidence together answers: **which cross-module interactions actually happened, how long did they take, where did they fail, and can they be verified after deployment?**

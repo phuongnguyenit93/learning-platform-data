@@ -1,57 +1,57 @@
-# Kiểm thử lỗi node trong môi trường thử nghiệm có kiểm soát với Spring Data Couchbase
+# Testing Node Failures in a Controlled Lab Environment with Spring Data Couchbase
 
-> **Chương:** Độ bền ghi  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để bảo đảm hiệu năng, tính nhất quán và khả năng vận hành.
+> **Chapter:** Write Durability  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer in Spring Data with document mapping, repositories, `CouchbaseTemplate`, and SQL++; designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế một **failure drill** cho Couchbase mà không nhầm thử lỗi node với thử timeout của HTTP client.
-2. Xây dựng môi trường **staging/lab cô lập** có bucket, Data nodes, replica và workload đủ điều kiện để đánh giá Sync Writes.
-3. Lập danh sách preflight, người phê duyệt, stop conditions, kế hoạch rollback và nguồn bằng chứng trước khi tạo lỗi.
-4. Phân biệt **node crash**, mất mạng, hard failover, graceful failover, auto-failover, node restart, recovery và rebalance.
-5. Tính majority cho bucket 0, 1, 2 replica và nhận biết giới hạn không hỗ trợ Sync Writes khi bucket có 3 replica theo tài liệu Server hiện hành.
-6. Kiểm tra **an toàn của các mutation đã được xác nhận**, **khả năng ghi khi suy giảm**, **độ trễ** và **khả năng phục hồi** bằng những tiêu chí tách biệt.
-7. Dùng Java SDK, Spring Data repository, `CouchbaseTemplate` và reactive API để tạo workload có ID ổn định, ghi log kết quả và đối soát.
-8. Hiểu tại sao `AmbiguousTimeoutException` hoặc `DurabilityAmbiguousException` không chứng minh mutation chắc chắn đã hoặc chưa commit.
-9. Xây dựng bài test CAS/idempotency, giám sát p95/p99, phân loại lỗi, soát duplicate, đo RPO/RTO và kiểm tra phục hồi replicas.
-10. Chuyển kết quả lab thành đề xuất cấu hình, runbook và acceptance criteria có thể review bởi DBA/SRE, QA và chủ sở hữu nghiệp vụ.
+1. Design a **failure drill** for Couchbase without confusing testing node failures with testing HTTP client timeouts.
+2. Build an **isolated staging/lab** environment with eligible buckets, Data nodes, replicas, and workloads to evaluate Sync Writes.
+3. Prepare a preflight checklist, approvers, stop conditions, rollback plan, and evidence sources before injecting faults.
+4. Distinguish **node crash**, network loss, hard failover, graceful failover, auto-failover, node restart, recovery, and rebalance.
+5. Calculate majority for 0, 1, and 2-replica buckets and recognize the unsupported Sync Writes limit on 3-replica buckets per current Server docs.
+6. Verify **survival of acknowledged mutations**, **degraded-state write availability**, **latency**, and **recoverability** using separate criteria.
+7. Use the Java SDK, Spring Data repositories, `CouchbaseTemplate`, and reactive APIs to drive workloads with stable IDs, log outcomes, and reconcile.
+8. Understand why `AmbiguousTimeoutException` or `DurabilityAmbiguousException` proves neither that a mutation definitely committed nor that it definitely did not commit.
+9. Build CAS/idempotency tests, monitor p95/p99, classify errors, audit duplicates, measure RPO/RTO, and verify replica restoration.
+10. Translate lab findings into configuration proposals, runbooks, and acceptance criteria reviewable by DBA/SRE, QA, and business owners.
 
-## 2. Quy tắc an toàn: thử lỗi ở lab, không ở production
+## 2. Safety Rule: Fault-Test in a Lab, Never in Production
 
-Bài học mô tả **cách thiết kế và quan sát** fault injection trong cụm Couchbase **chỉ dành riêng cho thử nghiệm**. Các hành động làm gián đoạn Data node chỉ được thực hiện bởi người có thẩm quyền theo runbook tại môi trường được cấp phép. **Không thực hiện bất kỳ lệnh dừng node, hard failover hay cô lập mạng nào trong production** để hoàn thành bài học.
+This lesson describes **how to design and observe** fault injection in a Couchbase cluster **dedicated strictly to testing**. Actions that disrupt Data nodes may only be executed by authorized personnel following a runbook in a permitted environment. **Never run any node-stop, hard failover, or network isolation commands in production** to complete a lesson.
 
-### 2.1. Giới hạn phạm vi được phép
+### 2.1. Permitted scope boundaries
 
-Một thí nghiệm hợp lệ nên có:
+A valid experiment should have:
 
-- Cluster Couchbase **lab độc lập**, không chia sẻ Data/Index services với production.
-- Bucket và dữ liệu **giả lập**, không chứa thông tin khách hàng hay secret thật.
-- Network/DNS, credential, tài nguyên và quota riêng.
-- Người điều phối: QA/test owner; chủ cluster: DBA/SRE; người chịu trách nhiệm ứng dụng: developer.
-- Lịch thao tác và rollback đã được thống nhất; không tự ý kéo dài fault.
-- Snapshot/backup test trước khi inject lỗi và cách khôi phục đã được diễn tập.
-- Mức tải đặt giới hạn để không ảnh hưởng hạ tầng dùng chung.
-- Stop conditions được thống nhất trước khi chạy.
+- An **independent lab** Couchbase cluster sharing zero Data/Index services with production.
+- **Synthetic** buckets and data containing no real customer records or secrets.
+- Separate network/DNS, credentials, resources, and quotas.
+- Coordinator: QA/test owner; cluster owner: DBA/SRE; application owner: developer.
+- Agreed schedule and rollback; never arbitrarily prolong a fault.
+- Pre-fault test snapshot/backup and rehearsed recovery steps.
+- Bounded load so shared infrastructure is unaffected.
+- Pre-agreed stop conditions before execution.
 
-### 2.2. Stop conditions không được bỏ qua
+### 2.2. Non-negotiable stop conditions
 
-Ngừng fault injection và chuyển sang phục hồi nếu:
+Halt fault injection and switch to recovery if:
 
-1. Có dấu hiệu test traffic đi nhầm vào production hoặc môi trường shared.
-2. Cluster không còn đường khôi phục khả thi theo kế hoạch.
-3. Lượng dữ liệu thử nghiệm bị mất vượt kịch bản cho phép và điều đó cản trở thu thập bằng chứng.
-4. CPU/disk/network chạm mức nguy hiểm khiến việc phục hồi node có rủi ro.
-5. Rebalance/failover phát sinh ngoài phạm vi đã phê duyệt.
-6. Monitoring, log hoặc correlation bị mất khiến không thể phân loại kết quả.
-7. Có người sở hữu hạ tầng yêu cầu dừng.
+1. Any sign appears that test traffic leaked to production or a shared environment.
+2. The cluster loses a viable recovery path under the plan.
+3. Test data loss exceeds the allowed scenario and obstructs evidence collection.
+4. CPU/disk/network reach dangerous levels that put node recovery at risk.
+5. Rebalance/failover occurs outside the approved scope.
+6. Monitoring, logs, or correlation are lost, making outcome classification impossible.
+7. Any infrastructure owner requests a stop.
 
-**Đích của một failure drill không phải làm cụm ngừng hoạt động càng lâu càng tốt**, mà là tạo một biến cố định nghĩa trước, đo tác động, và **phục hồi được một cách kiểm chứng**.
+**The goal of a failure drill is not to keep the cluster down as long as possible**, but to induce a predefined event, measure impact, and **recover verifiably**.
 
-## 3. Điều phải chứng minh: bốn hợp đồng khác nhau
+## 3. What Must Be Proven: Four Different Contracts
 
-Giả sử một service tạo đơn hàng ở:
+Suppose an order-creation service targets:
 
 ~~~text
 Bucket: commerce_test
@@ -60,28 +60,28 @@ Collection: orders
 Document key: tenant::lab::checkout::run-42-0001
 ~~~
 
-Một mutation `insert(... MAJORITY)` thành công trước khi node lỗi có thể được đánh giá bằng bốn câu hỏi:
+A `insert(... MAJORITY)` mutation that succeeded before a node fault can be evaluated through four questions:
 
-| Hợp đồng | Câu hỏi đo được | Bằng chứng |
+| Contract | Measurable question | Evidence |
 |---|---|---|
-| **Write durability** | Mutation đã được SDK xác nhận theo mức hiệu lực chưa? | `MutationResult`/response, bucket policy, logs |
-| **Data survival** | Sau failover, document đã ack còn truy cập được ở trạng thái kỳ vọng không? | KV get theo ID, fingerprint/checksum |
-| **Write availability** | Những mutations mới có còn đạt yêu cầu khi thiếu Data node không? | Success/error rate chia theo level và vBucket |
-| **Recovery** | Dịch vụ và mức redundancy ban đầu trở lại sau bao lâu? | Routing, node/vBucket health, rebalance, RTO |
+| **Write durability** | Was the mutation acked by the SDK at the effective level? | `MutationResult`/response, bucket policy, logs |
+| **Data survival** | After failover, is the acked document still accessible in its expected state? | KV get by ID, fingerprint/checksum |
+| **Write availability** | Can new mutations still meet requirements while a Data node is missing? | Success/error rates split by level and vBucket |
+| **Recovery** | How long until the service and initial redundancy return? | Routing, node/vBucket health, rebalance, RTO |
 
-Một thí nghiệm chỉ đo “HTTP endpoint trả 200” **không đủ** để kết luận dữ liệu bền sau mất node. Ngược lại, một `GET` lỗi trong hai giây chuyển chủ cũng chưa đủ để kết luận dữ liệu đã mất vĩnh viễn.
+An experiment measuring only "HTTP endpoint returned 200" is **not enough** to conclude data survived node loss. Conversely, a `GET` failing during a two-second ownership switch is not enough to conclude data was permanently lost.
 
-### 3.1. RPO và RTO phải gắn với kịch bản
+### 3.1. RPO and RTO must be bound to scenarios
 
-- **RPO:** phần dữ liệu đã được báo success mà môi trường vẫn chấp nhận có thể mất trong sự cố được định nghĩa.
-- **RTO:** thời gian để dịch vụ đạt trở lại trạng thái phục vụ tối thiểu theo SLO.
-- **Redundancy recovery time:** thời gian để khôi phục **số bản replica và phân bố** như trước lỗi. Có thể dài hơn RTO của API.
+- **RPO:** the portion of writes already reported as successful that the environment still accepts losing in a defined incident.
+- **RTO:** time for the service to return to minimum serving criteria per SLO.
+- **Redundancy recovery time:** time to restore **pre-fault replica count and placement**. This can exceed API RTO.
 
-Không gọi các giá trị RPO=0 hay RTO=0 một cách tuyệt đối nếu chưa mô tả **một lỗi Data node**, **hai Data nodes**, **mất rack/zone** hoặc **mất toàn cluster**.
+Never state RPO=0 or RTO=0 unconditionally without specifying **one Data node failure**, **two Data nodes**, **rack/zone loss**, or **full cluster loss**.
 
-## 4. Kiến trúc lab tối thiểu và biến đầu vào
+## 4. Minimum Lab Architecture and Input Variables
 
-Couchbase dùng vBucket với một active và số replica cấu hình cho bucket. Để chạy test quorum, cần nhìn **số Data nodes** chứ không chỉ số node tổng.
+Couchbase uses vBuckets with one active and a bucket-configured number of replicas. To run quorum tests, look at **Data node count**, not just total node count.
 
 ~~~mermaid
 flowchart LR
@@ -100,77 +100,77 @@ flowchart LR
     Load -.-> Monitor
 ~~~
 
-Bảng cấu hình thí nghiệm:
+Experiment configuration table:
 
-| Nhóm lab | Số Data nodes | Bucket replica count | Majority | Test chính |
+| Lab group | Data nodes | Bucket replica count | Majority | Primary test |
 |---|---:|---:|---:|---|
-| **A — học API** | 1 | 0 | 1/1 | Ghi và đọc baseline; **không** kiểm chứng HA |
-| **B — một replica** | 2 | 1 | 2/2 | Khi một bản mất khả dụng, durable write có thể không đạt majority |
-| **C — hai replicas** | 3 | 2 | 2/3 | Kiểm tra một bản tạm không khả dụng và failover/recovery |
-| **D — cấu hình không hỗ trợ** | ≥4 | 3 | Không áp dụng | Negative test cho giới hạn Sync Writes theo Server hiện hành |
+| **A — API learning** | 1 | 0 | 1/1 | Baseline write and read; **does not** verify HA |
+| **B — one replica** | 2 | 1 | 2/2 | When one copy becomes unavailable, durable writes may fail majority |
+| **C — two replicas** | 3 | 2 | 2/3 | Test one copy temporarily unavailable plus failover/recovery |
+| **D — unsupported config** | ≥4 | 3 | Not applicable | Negative test for Sync Writes limit per current Server |
 
-**Couchbase Server hiện hành hỗ trợ Sync Writes với tối đa hai replica.** Một bucket cấu hình 3 replicas có thể phục vụ replication thông thường nhưng thao tác yêu cầu synchronous durability không được hỗ trợ. Đây là **negative test**, không phải phương án tăng mức durability.
+**Current Couchbase Server supports Sync Writes with at most two replicas.** A bucket configured with 3 replicas can serve regular replication, yet operations requesting synchronous durability are unsupported. This is a **negative test**, not a way to boost durability.
 
-### 4.1. Ba node tổng chưa chắc đủ
+### 4.1. Three total nodes may not be enough
 
-Ví dụ lab có:
+Example lab:
 
 ~~~text
 Node A: Data + Query
 Node B: Query + Index
 Node C: Index
 
-Số Data nodes thực tế = 1.
+Actual Data nodes = 1.
 ~~~
 
-Dù UI hiện ba node, lab này **không** đủ ba Data copies cho bucket 2 replicas. Query/Index replicas cũng không tham gia majority của KV durable writes.
+Even though the UI displays three nodes, this lab **does not** have three Data copies for a 2-replica bucket. Query/Index replicas also do not participate in KV durable write majorities.
 
-### 4.2. Replica cấu hình không bằng replica đang khỏe
+### 4.2. Configured replicas are not healthy replicas
 
-`replicaNumber=2` là mục tiêu phân bố. Nó không tự chứng minh cluster đã tạo đủ active + 2 replicas sau khi vừa thêm node hoặc chưa rebalance. Trước test phải xác minh **vBucket placement**, replica health, active ownership và node service assignments.
+`replicaNumber=2` is a placement target. It does not prove the cluster created active + 2 replicas right after adding a node or before rebalance. Before testing, verify **vBucket placement**, replica health, active ownership, and node service assignments.
 
-### 4.3. Tách failure domains
+### 4.3. Separate failure domains
 
-Nếu có thể, bố trí Data nodes ở các host/zone hoặc Server Groups thích hợp để đánh giá lỗi theo failure domain. Ba container trên cùng một host là **thí nghiệm node/process availability**, không chứng minh chịu mất host vật lý hoặc một zone.
+Where possible, place Data nodes across distinct hosts/zones or Server Groups to evaluate failures by failure domain. Three containers on the same host are a **node/process availability experiment**, not proof of surviving physical host or zone loss.
 
-## 5. Chọn bucket type và durability levels trước khi inject fault
+## 5. Selecting Bucket Types and Durability Levels Before Fault Injection
 
-Java SDK 3.x cung cấp:
+Java SDK 3.x provides:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
 ~~~
 
-| Level | Điều kiện trước khi success | Điều kiện lab cần hỗ trợ |
+| Level | Condition before success | Lab prerequisites |
 |---|---|---|
-| `NONE` | Không yêu cầu synchronous durability bổ sung từ mutation (trừ minimum bucket) | Baseline ghi thông thường |
-| `MAJORITY` | Majority các bản liên quan xác nhận mutation trong bộ nhớ theo giao thức | Replica/quorum phù hợp |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Majority và active persist | **Couchbase bucket** có persistence |
-| `PERSIST_TO_MAJORITY` | Persist trên majority bản liên quan | **Couchbase bucket**, storage/replicas đủ điều kiện |
+| `NONE` | No extra synchronous durability requested by mutation (subject to bucket minimum) | Regular write baseline |
+| `MAJORITY` | Majority of relevant copies acknowledge mutation in memory per protocol | Eligible replicas/quorum |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Majority and active persist | **Couchbase bucket** with persistence |
+| `PERSIST_TO_MAJORITY` | Persist across majority of relevant copies | **Couchbase bucket**, eligible storage/replicas |
 
-Với **Ephemeral bucket**, có thể kiểm thử `MAJORITY` khi topology hỗ trợ, nhưng các level yêu cầu disk persistence không phù hợp. Không dùng Ephemeral lab để kết luận về `PERSIST_TO_MAJORITY` trên Couchbase bucket.
+With an **Ephemeral bucket**, `MAJORITY` can be tested when topology supports it, yet levels requiring disk persistence are unsuitable. Never use an Ephemeral lab to draw conclusions about `PERSIST_TO_MAJORITY` on a Couchbase bucket.
 
-### 5.1. Minimum durability tại bucket
+### 5.1. Minimum durability on the bucket
 
-Một bucket có thể đặt mức tối thiểu. Khi client yêu cầu thấp hơn minimum, server vẫn thực thi mức mạnh hơn. Điều này ảnh hưởng test design:
+A bucket may set a minimum level. When a client requests less than the minimum, the server still enforces the stronger level. This affects test design:
 
 ~~~text
 Bucket minimum: MAJORITY
-Client ghi với DurabilityLevel.NONE
+Client writes with DurabilityLevel.NONE
 
-Kết luận KHÔNG HỢP LỆ:
-"Đây chắc chắn là ghi NONE."
+INVALID conclusion:
+"This was definitely a NONE write."
 ~~~
 
-Thí nghiệm phải lưu **client requested level** và **minimum bucket level**, không chỉ tên enum trong code. Nếu muốn so baseline `NONE` và `MAJORITY`, dùng bucket policy thích hợp trong lab riêng đã kiểm tra.
+Experiments must record both **client requested level** and **bucket minimum level**, not just the enum name in code. To compare `NONE` and `MAJORITY` baselines, use an appropriate verified bucket policy in an isolated lab.
 
-### 5.2. Đừng hạ level trong error handler
+### 5.2. Never downgrade levels in error handlers
 
-Nếu muốn kiểm chứng điều kiện `PERSIST_TO_MAJORITY` khi node lỗi, không được bắt timeout rồi retry bằng `NONE` để tăng success rate. Đó là **một thí nghiệm khác** với rủi ro dữ liệu khác.
+If verifying `PERSIST_TO_MAJORITY` during node faults, never catch a timeout and retry with `NONE` to boost success rates. That is **a different experiment** with different data-loss risk.
 
-## 6. Preflight: tờ khai thí nghiệm trước khi chạy
+## 6. Preflight: Experiment Charter Before Running
 
-Ví dụ một test charter:
+Example test charter:
 
 ~~~yaml
 experimentId: cb-durability-node-fault-2026-11-25-01
@@ -204,96 +204,96 @@ stopOn:
   - cannot-recover-with-runbook
 ~~~
 
-Đây là **mẫu kế hoạch, không phải cấu hình mà Couchbase hoặc test runner tự đọc**. Các thông số thời gian/số node là ví dụ lab và cần được người có quyền phê duyệt.
+This is a **plan template, not a configuration read automatically by Couchbase or a test runner**. Timings/node counts are lab examples requiring authorized sign-off.
 
-### 6.1. Tài sản cần chuẩn bị
+### 6.1. Assets to prepare
 
-1. Danh sách node/service và URL monitoring của lab.
-2. Snapshot bucket, vBucket active/replica map, server groups.
-3. Bucket type, `replicaNumber`, minimum durability và fallback status.
-4. Phiên bản Couchbase Server/Capella và Java SDK/Spring Data.
-5. Dữ liệu seed đã biết ID, fingerprint, CAS khi cần.
-6. Công cụ load generator độc lập, giới hạn ops/s và concurrency.
-7. Dashboard/clock đồng bộ đủ cho sự kiện trong cùng timeline.
-8. Trình tự điều phối fault và rollback do DBA/SRE kiểm soát.
-9. Chủ sở hữu mỗi chỉ số, nơi lưu test report.
-10. Quy tắc xóa sạch dữ liệu thử nghiệm khi hoàn tất.
+1. Lab node/service inventory and monitoring URLs.
+2. Bucket snapshot, active/replica vBucket map, server groups.
+3. Bucket type, `replicaNumber`, minimum durability, and fallback status.
+4. Couchbase Server/Capella and Java SDK/Spring Data versions.
+5. Seed data with known IDs, fingerprints, and CAS as needed.
+6. Independent load generator with ops/s and concurrency caps.
+7. Synchronized dashboards/clocks across the timeline.
+8. Fault orchestration and rollback sequence controlled by DBA/SRE.
+9. Owner per metric and test report storage location.
+10. Clean-up rules for test data after completion.
 
-### 6.2. Ghi rõ “không kiểm thử điều gì”
+### 6.2. Explicitly state "what is NOT tested"
 
-Một lab 3 Data nodes trong cùng host không kiểm thử mất cả host. Một test cô lập mạng chỉ chứng minh phản ứng với network partition phù hợp, không tự chứng minh disk corruption. Một test failover trong cùng cluster không kiểm thử DR mất region.
+A 3-Data-node lab on a single host does not test full host loss. A network isolation test proves only reaction to that network partition, not disk corruption. An intra-cluster failover test does not test regional DR loss.
 
-Giới hạn này phải nằm trong báo cáo kết quả.
+Document these limits in the final report.
 
-## 7. Phân loại fault injection trước khi thực hiện
+## 7. Classifying Fault Injection Before Execution
 
-| Fault được mô phỏng | Giống điều gì? | Không thể tự suy ra |
+| Simulated fault | What does it resemble? | What cannot be inferred automatically? |
 |---|---|---|
-| **Restart Data process** | Tạm mất service, có thể giữ disk | Mất node/disk vật lý vĩnh viễn |
-| **Stop một Data node trong lab** | Node không phục vụ tạm thời | Auto-failover chắc chắn xảy ra |
-| **Network partition có kiểm soát** | Client/cluster không liên lạc được một node | Dữ liệu đã mất; mọi partition có cùng semantics |
-| **Hard failover do admin lab khởi động** | Loại node lỗi khỏi membership | Graceful handoff |
-| **Graceful failover do admin lab** | Chuyển vai trò có kế hoạch | Node crash đột ngột |
-| **Rebalance sau đổi topology** | Di chuyển/khôi phục active và replica placements | Backup hoặc phục hồi lịch sử |
-| **Chặn/giảm I/O storage ở lab** | Persistence bottleneck | Lỗi disk toàn diện hoặc mức durability sai |
-| **Drop response sau commit ở test proxy** | Client gặp ambiguous outcome | Node thật đã failover |
-| **Kill HTTP client/request** | Caller ngừng chờ | Server rollback KV mutation |
+| **Restart Data process** | Temporary service loss, disk may survive | Permanent physical node/disk loss |
+| **Stop a Data node in lab** | Node temporarily unavailable | Auto-failover definitely occurred |
+| **Controlled network partition** | Client/cluster cannot reach a node | Data was lost; all partitions share identical semantics |
+| **Lab admin-triggered hard failover** | Removes failed node from membership | Graceful handoff |
+| **Lab admin-triggered graceful failover** | Planned role transfer | Sudden node crash |
+| **Rebalance after topology change** | Moves/restores active and replica placements | Backups or historical recovery |
+| **Throttle/block lab storage I/O** | Persistence bottleneck | Total disk failure or wrong durability level |
+| **Drop response after commit in test proxy** | Client encounters ambiguous outcome | Real node failed over |
+| **Kill HTTP client/request** | Caller stops waiting | Server rolled back KV mutation |
 
-Không gộp mọi loại fault vào một biểu đồ “có lỗi/không lỗi”. Mỗi fault tạo ra một **kịch bản khác và điều kiện quan sát khác**.
+Do not lump all fault types into one "error / no error" chart. Each fault creates a **different scenario and different observation conditions**.
 
-### 7.1. Ai chịu trách nhiệm tạo fault?
+### 7.1. Who triggers the fault?
 
-- DBA/SRE điều phối **Data node, failover/rebalance, disk/network** trong lab.
-- Application QA/developer điều phối **test driver, request timeout, fault proxy**.
-- Product/business owner phê duyệt **mức rủi ro dữ liệu** được mô phỏng và kết quả chấp nhận.
+- DBA/SRE orchestrates **Data nodes, failover/rebalance, and disk/network** in the lab.
+- Application QA/developers orchestrate **test drivers, request timeouts, and fault proxies**.
+- Product/business owners approve **simulated data-risk levels** and acceptance criteria.
 
-Bài học không đưa một lệnh phá hủy có thể bị dán nhầm vào production. Các nút thao tác/bản lệnh cụ thể phải nằm trong runbook riêng được kiểm tra target lab.
+This lesson omits destructive commands that could be accidentally pasted into production. Concrete action buttons/scripts belong in a dedicated runbook with target-lab checks.
 
-### 7.2. Không chạy hai fault không phân biệt được
+### 7.2. Never run two indistinguishable faults at once
 
-Nếu vừa dừng Data node, vừa giảm disk I/O trên replica, rồi thấy timeout, bạn khó quy nguyên nhân cho quorum hay persistence. Bắt đầu **mỗi lần chỉ một fault**, sau khi có baseline, rồi mới phối hợp lỗi trong kịch bản nâng cao đã phê duyệt.
+If you simultaneously stop a Data node and throttle replica disk I/O and see timeouts, you cannot distinguish quorum loss from persistence bottlenecks. Start with **one fault at a time** after collecting a baseline, and only combine faults in approved advanced scenarios.
 
-## 8. Tổ chức test theo các pha có mốc rõ ràng
+## 8. Organizing Tests into Phases with Clear Milestones
 
 ~~~mermaid
 flowchart TD
-    Pre["PREPARE<br/>Kiểm tra môi trường, backup và telemetry"]
-    Base["BASELINE<br/>Ghi và xác minh data healthy"]
-    Inject["INJECT<br/>Một node fault theo runbook"]
-    Observe["OBSERVE<br/>Error classes, latency, KV read"]
-    Recover["RECOVER<br/>Phục hồi node và rebalance"]
-    Verify["VERIFY<br/>Data, replica placement, business invariant"]
-    Report["REPORT<br/>RPO, RTO, exceptions, giới hạn"]
+    Pre["PREPARE<br/>Verify environment, backups, and telemetry"]
+    Base["BASELINE<br/>Write and verify healthy data"]
+    Inject["INJECT<br/>One node fault per runbook"]
+    Observe["OBSERVE<br/>Error classes, latency, KV reads"]
+    Recover["RECOVER<br/>Restore node and rebalance"]
+    Verify["VERIFY<br/>Data, replica placement, business invariants"]
+    Report["REPORT<br/>RPO, RTO, exceptions, limits"]
     Pre --> Base --> Inject --> Observe --> Recover --> Verify --> Report
 ~~~
 
 ### 8.1. PREPARE
 
-Bảo đảm thí nghiệm có permission, chỉ chạy trên lab, không có traffic ngoài phạm vi và có rollback. Thu thập cấu hình/phân phối vBucket **trước** fault.
+Ensure permissions, lab-only isolation, zero out-of-scope traffic, and rollback readiness. Capture vBucket config/distribution **before** injecting the fault.
 
 ### 8.2. BASELINE
 
-Ghi N documents với **stable IDs**, biết mutation nào được SDK xác nhận success. Kiểm tra KV reads và checksum/fingerprint. Ghi p95/p99, throughput, timeout count, replica health.
+Write N documents with **stable IDs**, recording which mutations received SDK success. Verify KV reads and checksums/fingerprints. Record p95/p99, throughput, timeout counts, and replica health.
 
 ### 8.3. INJECT
 
-DBA/SRE làm **một hành động** đã phê duyệt trên đúng Data node lab. Ghi timestamp và evidence môi trường đã thay đổi. Không đồng nhất “chạy command thành công” với “vBucket đã failover”.
+DBA/SRE executes **one** approved action on the designated lab Data node. Record timestamps and evidence that the environment changed. Never equate "command ran" with "vBuckets failed over."
 
 ### 8.4. OBSERVE
 
-Giữ tải thấp/giới hạn. Chia kết quả: success, explicit failures, ambiguous, duplicate, CAS conflict. Đọc lại các ID **đã success trước fault** và ghi trạng thái.
+Keep load low/bounded. Separate outcomes: success, explicit failures, ambiguous, duplicates, CAS conflicts. Re-read IDs that **succeeded before the fault** and record state.
 
 ### 8.5. RECOVER
 
-Hoàn nguyên network/process, thực hiện recovery/rebalance theo runbook nếu cần. Không xóa cluster rồi tái tạo mà vẫn gọi là “đã phục hồi” nếu bài test yêu cầu đo RTO từ fault thật.
+Undo network/process faults and run recovery/rebalance per runbook as needed. Never wipe and recreate the cluster and call it "recovered" if the test measures real-fault RTO.
 
-### 8.6. VERIFY và REPORT
+### 8.6. VERIFY and REPORT
 
-Đối chiếu document IDs/fingerprints, không có duplicate business commands, kiểm tra actual replica placement và service health. Báo cáo cả những **kịch bản chưa được kiểm chứng**.
+Cross-check document IDs/fingerprints, confirm zero duplicate business commands, verify actual replica placement and service health. Report **untested scenarios** as well.
 
-## 9. Tách ba nhóm dữ liệu test theo thời điểm
+## 9. Separating Three Test Datasets by Timing
 
-Để hiểu kết quả, tạo dữ liệu có tên và ID dễ phân nhóm:
+To interpret outcomes, create data with easily grouped names and IDs:
 
 ~~~text
 run-42::before::0001 ... before::0100
@@ -301,23 +301,23 @@ run-42::during::0001 ... during::0100
 run-42::after::0001  ... after::0100
 ~~~
 
-| Nhóm | Khi ghi | Điều đánh giá |
+| Group | When written | What it evaluates |
 |---|---|---|
-| **Before** | Trước node fault, đã nhận `MutationResult` success | Survival của **đã được ack** sau failover |
-| **During** | Trong lúc node missing/failover/owner change | Write availability, error classification, ambiguous outcome |
-| **After** | Sau recovery/rebalance | Khả năng ghi và redundancy đã phục hồi |
+| **Before** | Before node fault; received `MutationResult` success | Survival of **acked** writes after failover |
+| **During** | While node is missing/failing over/switching owners | Write availability, error classification, ambiguous outcomes |
+| **After** | After recovery/rebalance | Restored write capability and redundancy |
 
-### 9.1. Vì sao phải lưu tập before?
+### 9.1. Why save the `before` set?
 
-Nếu không lưu danh sách IDs được xác nhận trước sự cố, một kết quả “đọc thấy nhiều document” không chứng minh **tất cả các writes đã ack** còn đúng.
+Without storing the list of IDs confirmed before the incident, "reading many documents" does not prove **all acked writes** remained intact.
 
-Lưu tập before cùng fingerprint, expected fields và mức durability yêu cầu trong một artifact test **đáng tin cậy nhưng nằm ngoài Couchbase bucket đang bị fault**. Không cần chứa dữ liệu nhạy cảm.
+Store the `before` set with fingerprints, expected fields, and requested durability in a **reliable test artifact outside the faulted Couchbase bucket**. No sensitive data is needed.
 
-### 9.2. Không áp SLA giống nhau cho mọi pha
+### 9.2. Do not apply identical SLAs to every phase
 
-During có thể có lỗi kỳ vọng khi quorum không đủ. Một test thành công có thể là **server từ chối xác nhận ghi mà không đạt durability**. Vì vậy đừng đặt tiêu chí “100% writes success trong fault” cho một topology vốn không thể có majority.
+`During` may produce expected errors when quorum is lacking. A successful test might be **the server refusing to acknowledge writes without meeting durability**. Never set "100% write success during fault" on a topology incapable of reaching majority.
 
-## 10. Lab một Data node, không replica: baseline và negative guarantee
+## 10. Single Data-Node, No-Replica Lab: Baseline and Negative Guarantee
 
 Lab A:
 
@@ -327,20 +327,20 @@ Bucket replicaNumber: 0
 Majority: 1/1
 ~~~
 
-Một `MAJORITY` mutation có thể báo success theo majority 1/1. Nhưng nếu node duy nhất bị mất hoàn toàn, không có bản replica để promote.
+A `MAJORITY` mutation can return success under 1/1 majority. Yet if the sole node is permanently lost, there is no replica to promote.
 
-Do đó:
+Therefore:
 
-- Dùng lab này để xác nhận mapping Spring Data, SDK options, keyspace và basic CRUD.
-- **Không dùng nó làm bằng chứng chịu lỗi Data node**.
-- Nếu test restart process giữ disk của Couchbase bucket, có thể thấy dữ liệu sau restart; đó là **restore từ local storage** chứ không chứng minh failover qua replica.
-- Không thử hủy dữ liệu thật của test cluster nếu không cần; có thể dùng failure model mô phỏng và document rõ giới hạn.
+- Use this lab to validate Spring Data mapping, SDK options, keyspaces, and basic CRUD.
+- **Never use it as proof of Data-node fault tolerance**.
+- If a process-restart test preserves the Couchbase bucket's disk, data may still be visible after restart; that is **recovery from local storage**, not proof of replica failover.
+- Avoid destroying real test-cluster data unnecessarily; use modeled failure analysis and document limits clearly.
 
-### 10.1. Negative test khác test thất bại
+### 10.1. Negative tests differ from failed tests
 
-Một kết quả kiểu “không có replica để cứu dữ liệu khi node/disk biến mất” là **điểm giới hạn kiến trúc được nhận biết**, không phải lý do test automation phải luôn báo đỏ. Acceptance criteria phải nói rõ mong muốn ngay từ đầu.
+A finding like "no replica exists to save data if the sole node/disk vanishes" is a **recognized architectural boundary**, not a reason test automation must always fail red. Acceptance criteria must state expectations upfront.
 
-## 11. Lab hai Data nodes, một replica: majority 2/2
+## 11. Two Data-Node, One-Replica Lab: 2/2 Majority
 
 Lab B:
 
@@ -351,26 +351,26 @@ Bucket replicaNumber=1
 Required majority=2
 ~~~
 
-**Bình thường:** A và B đáp ứng majority, mutation `MAJORITY` có thể hoàn tất.
+**Normal:** A and B satisfy majority; `MAJORITY` mutations can complete.
 
-**Replica B không khả dụng:** A có thể còn phục vụ KV; nhưng durable write trên vBucket liên quan thiếu 2/2 và **không được giả định có thể báo success đúng level**.
+**Replica B unavailable:** A may still serve KV; yet durable writes on the affected vBucket lack 2/2 and **must not be assumed able to report success at that level**.
 
-### 11.1. Thí nghiệm cần chứng minh hai điều
+### 11.1. The experiment must verify two things
 
-1. **Writes đã ack trước lỗi:** khi điều kiện failover/recovery hợp lệ, dữ liệu có tồn tại theo bảo đảm level hay không?
-2. **Writes mới trong degraded state:** hệ thống xử lý thiếu majority thế nào? Có thể timeout, báo durability unavailable/impossible, hoặc báo ambiguous theo thời điểm.
+1. **Pre-fault acked writes:** when failover/recovery conditions are valid, does data survive per level guarantee?
+2. **New writes in degraded state:** how does the system handle missing majority? It may time out, report durability unavailable/impossible, or report ambiguous depending on timing.
 
-Hai điều độc lập. Dữ liệu cũ còn không có nghĩa có thể tiếp tục write majority trong khi replica chưa phục hồi.
+The two are independent. Old data surviving does not mean majority writes can continue before the replica recovers.
 
-### 11.2. Tính hợp lệ của auto-failover trên lab hai node
+### 11.2. Auto-failover eligibility on a two-node lab
 
-Không giả định cluster hai Data nodes sẽ tự failover giống cluster nhiều node hơn; Couchbase có yêu cầu về membership, edition, auto-failover policy và điều kiện an toàn riêng. Dùng **trạng thái failover thực tế** trong log/UI làm bằng chứng, không suy từ việc dừng một process.
+Do not assume a two-Data-node cluster auto-fails over identically to larger clusters; Couchbase has specific membership, edition, auto-failover policy, and safety requirements. Use **actual failover state** in logs/UI as evidence rather than inferring from stopping one process.
 
-### 11.3. Kết luận hợp lệ
+### 11.3. Valid conclusion
 
-“Nếu vBucket thiếu một trong hai bản, mutation cần 2/2 majority không thể được coi thành công ở mức đó trong điều kiện thông thường.” Không suy rộng rằng **tất cả endpoints** hoặc **mọi vBucket** đều lỗi cùng lúc, hay việc rollback/restore đã xảy ra.
+"If a vBucket lacks one of its two copies, mutations requiring 2/2 majority cannot succeed at that level under normal conditions." Do not overgeneralize that **all endpoints** or **all vBuckets** failed simultaneously, or that rollback/restore occurred.
 
-## 12. Lab ba Data nodes, hai replicas: majority 2/3
+## 12. Three Data-Node, Two-Replica Lab: 2/3 Majority
 
 Lab C:
 
@@ -381,104 +381,104 @@ Node C: replica V42
 Required majority=2/3
 ~~~
 
-Thử làm một replica không khả dụng trong lab và quan sát:
+Try making one replica unavailable in the lab and observe:
 
-- Nếu active và replica còn lại khỏe, một mutation `MAJORITY` **có thể** vẫn đạt 2/3.
-- Nếu active mất, cluster có thể promote replica sau failover theo policy/protocol, nhưng routing sẽ có một khoảng chuyển.
-- Những writes pending hoặc response bị mất khi chuyển chủ có thể **ambiguous**.
-- Sau fault, số bản dự phòng có thể giảm; cần recovery/rebalance để khôi phục redundancy.
+- If active and the other replica remain healthy, a `MAJORITY` mutation **can** still reach 2/3.
+- If active is lost, the cluster may promote a replica after failover per policy/protocol, with a brief routing transition window.
+- Pending writes or dropped responses during ownership changes can be **ambiguous**.
+- After the fault, redundant copies may drop; recovery/rebalance is needed to restore redundancy.
 
-### 12.1. Vì sao không hứa 2-node tolerance?
+### 12.1. Why not promise 2-node tolerance?
 
-Một mutation M được ack khi A và B đã có M, nhưng C chưa bắt kịp. Nếu **A và B** bị loại trước khi C nhận M, M có thể mất dù client đã nhận `MAJORITY` success. Đây là giới hạn của durability khi mất những node giữ majority.
+A mutation M is acked when A and B hold M, while C has not caught up yet. If **A and B** are removed before C receives M, M can be lost even though the client received `MAJORITY` success. This is durability's limit when losing the nodes holding the majority.
 
-Thí nghiệm này cần được xem như **negative guarantee về chuỗi lỗi nhiều node**, không phải rủi ro để tùy tiện phá nhiều nodes trên production.
+Treat this experiment as a **negative guarantee on multi-node failure sequences**, not an excuse to randomly break multiple nodes in production.
 
-### 12.2. Thứ tự node lỗi quyết định kết quả
+### 12.2. Node failure order determines the outcome
 
-“Có một node lỗi” không nói đủ:
+"One node failed" says too little:
 
-- Node đó giữ active hay replica?
-- Replica thứ ba đã nhận mutation chưa?
-- Failover chỉ một node hay nhiều node nối tiếp?
-- Có active promotion và rebalance giữa các lỗi không?
+- Did that node hold active or replica?
+- Had the third replica received the mutation?
+- Was only one node failed over, or multiple sequentially?
+- Did active promotion and rebalance happen between faults?
 
-Test report phải ghi **fault timeline và replica state**, không chỉ số node bị dừng.
+The test report must log **fault timeline and replica state**, not merely how many nodes stopped.
 
-## 13. Persistence levels: kiểm thử disk I/O riêng với lỗi quorum
+## 13. Persistence Levels: Test Disk I/O Separately from Quorum Loss
 
-Với `MAJORITY_AND_PERSIST_TO_ACTIVE` hoặc `PERSIST_TO_MAJORITY`, lab phải dùng **Couchbase bucket** có persistence được hỗ trợ; Ephemeral bucket không đáp ứng hai mức này.
+For `MAJORITY_AND_PERSIST_TO_ACTIVE` or `PERSIST_TO_MAJORITY`, the lab must use a **Couchbase bucket** with supported persistence; Ephemeral buckets do not satisfy these two levels.
 
-| Kịch bản | Biến được tác động | Bằng chứng |
+| Scenario | Variable perturbed | Evidence |
 |---|---|---|
-| `MAJORITY`, replica khỏe | Xác nhận replication trong bộ nhớ | KV p95/p99 và success |
-| `MAJORITY`, replica mất | Khả năng đạt quorum | Lỗi/timeout theo vBucket liên quan |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Thêm persistence trên active | Disk latency active |
-| `PERSIST_TO_MAJORITY` | Persistence trên majority | Disk latency active/replica |
-| Ephemeral + persist level | Level không được hỗ trợ | Lỗi cấu hình, không retry mù |
-| Restart node giữ disk | Recovery từ local storage | Khả năng phục hồi theo engine, không phải DR |
+| `MAJORITY`, healthy replicas | In-memory replication ack | KV p95/p99 and success |
+| `MAJORITY`, replica lost | Quorum achievability | Errors/timeouts on affected vBuckets |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Adds persistence on active | Active disk latency |
+| `PERSIST_TO_MAJORITY` | Persistence across majority | Active/replica disk latency |
+| Ephemeral + persist level | Unsupported level | Configuration error; no blind retries |
+| Node restart keeping disk | Local storage recovery | Engine-level recovery, not DR |
 
-Không đồng thời đổi durability, giảm tốc disk và cô lập node; khi đó không phân biệt được thiếu quorum với nghẽn persistence. Giữ cùng document size, concurrency và key distribution để so sánh p95/p99.
+Do not simultaneously change durability, throttle disks, and isolate nodes; otherwise quorum shortages and persistence bottlenecks become indistinguishable. Hold document size, concurrency, and key distribution constant when comparing p95/p99.
 
-### 13.1. Không có latency cố định cho mỗi level
+### 13.1. No fixed latency multiplier per level
 
-`PERSIST_TO_MAJORITY` có thể chậm hơn `MAJORITY` vì phải đợi disk trên nhiều bản, nhưng không có tỷ lệ “chậm gấp N lần” chung cho mọi cluster. Quan sát disk I/O, mạng giữa Data nodes và pending writes dưới tải đại diện.
+`PERSIST_TO_MAJORITY` can be slower than `MAJORITY` because it waits on disks across multiple copies, yet there is no universal "N times slower" ratio across all clusters. Observe disk I/O, inter-Data-node networking, and pending writes under representative loads.
 
-## 14. Hard failover, graceful failover, recovery và rebalance
+## 14. Hard Failover, Graceful Failover, Recovery, and Rebalance
 
-| Sự kiện | Trạng thái cần chứng minh | Không được suy ra |
+| Event | State to prove | Must NOT infer |
 |---|---|---|
-| Dừng node/process | Node không phản hồi | Cluster đã tự failover |
-| Hard failover | Node bị loại khỏi membership; replica có thể promote | Dữ liệu tự có đủ replicas ngay |
-| Graceful failover | Chuyển vai trò có kế hoạch | Giống hệt crash đột ngột |
-| Automatic failover | Cluster tự failover theo policy | Không cần kiểm tra `maxCount`/quorum |
-| Node recovery | Node trở lại theo protocol | Dữ liệu cũ trên node tự trở thành authoritative |
-| Rebalance | Data owners/copies được phân phối lại | Recovery của backup lịch sử |
+| Stop node/process | Node unresponsive | Cluster auto-failed over |
+| Hard failover | Node removed from membership; replicas may promote | Full replica count restored immediately |
+| Graceful failover | Planned role handoff | Identical to sudden crash |
+| Automatic failover | Cluster auto-failed over per policy | No need to verify `maxCount`/quorum |
+| Node recovery | Node rejoins per protocol | Stale data on node automatically becomes authoritative |
+| Rebalance | Data owners/copies redistributed | Historical backup recovery |
 
-**Dừng Data process và failover là hai sự kiện khác nhau.** Nếu muốn đo RTO của failover, ghi lại cả mốc mất node, mốc Cluster Manager xác nhận failover và mốc API phục vụ lại.
+**Stopping a Data process and failover are two separate events.** To measure failover RTO, record node loss timestamp, Cluster Manager failover confirmation timestamp, and API service resumption timestamp.
 
-### 14.1. Phục hồi API chưa đồng nghĩa phục hồi redundancy
+### 14.1. API recovery does not mean redundancy recovery
 
-Ví dụ: active A mất, replica B được promote, SDK đã đọc/ghi được trở lại. Nhưng số bản dự phòng có thể chưa bằng lúc khỏe. Cần phân biệt:
+Example: active A is lost, replica B is promoted, and the SDK resumes reads/writes. Yet redundant copy count may still be lower than when healthy. Distinguish:
 
-- `T_api_recovery` — API đạt mức phục vụ tối thiểu.
-- `T_replica_restoration` — sau recovery/rebalance, vBucket copies đạt mục tiêu.
+- `T_api_recovery` — API meets minimum serving criteria.
+- `T_replica_restoration` — after recovery/rebalance, vBucket copies match target.
 
-Hai mốc có thể cách nhau đáng kể. Thí nghiệm phải báo cáo cả hai.
+These two milestones can be far apart. Experiments must report both.
 
-### 14.2. Fault nhiều node là một scenario khác
+### 14.2. Multi-node faults are a separate scenario
 
-Tài liệu Couchbase cảnh báo mutation được majority ack vẫn có thể mất nếu **toàn bộ Data nodes giữ majority của mutation đó bị failover trước khi bản thứ ba bắt kịp**. Chỉ thử negative scenario này ở lab hủy được, có phê duyệt riêng; không bắt hệ thống production “chứng minh” bằng cách failover hai node.
+Couchbase docs warn that a majority-acked mutation can still be lost if **all Data nodes holding that mutation's majority are failed over before the third copy catches up**. Run this negative scenario only in a disposable lab with explicit approval; never force production to "prove" it by failing over two nodes.
 
-Nếu edition hỗ trợ, xem xét `maxCount` và `failoverPreserveDurabilityMajority`. Không tự vô hiệu hóa policy để tạo hiệu ứng.
+Where supported by edition, review `maxCount` and `failoverPreserveDurabilityMajority`. Never disable policies just to force an outcome.
 
-## 15. Kiểm tra trạng thái cluster bằng nguồn read-only
+## 15. Inspecting Cluster State via Read-Only Sources
 
-DBA/SRE nên cung cấp dashboard, snapshot hoặc REST read-only khi phù hợp. Tầng ứng dụng không cần credential admin.
+DBA/SRE should supply dashboards, snapshots, or read-only REST outputs where appropriate. The application tier does not need admin credentials.
 
-| Thuộc tính | Dùng để trả lời |
+| Attribute | Used to answer |
 |---|---|
-| Bucket type | Có hỗ trợ mức yêu cầu persistence không? |
-| `replicaNumber` | Bao nhiêu Data replicas mong muốn? |
-| Actual vBucket map | Active/replica của các key test đang ở node nào? |
-| Data node count | Có đủ host để đặt các bản không? |
-| Server Groups | Copies có tách failure domain không? |
-| Minimum bucket durability | Server có thực thi level mạnh hơn client không? |
-| Fallback state | Success có thể bị suy giảm thành active ack không? |
-| Auto-failover policy | Failover có tự xảy ra không, giới hạn bao nhiêu? |
-| Rebalance status | Cluster đã hoàn tất phân bố lại chưa? |
+| Bucket type | Does it support persistence-requiring levels? |
+| `replicaNumber` | How many Data replicas are desired? |
+| Actual vBucket map | Which nodes currently hold active/replicas for test keys? |
+| Data node count | Are there enough hosts to place copies? |
+| Server Groups | Are copies separated across failure domains? |
+| Minimum bucket durability | Does the server enforce a stronger level than the client? |
+| Fallback state | Could success degrade to active ack? |
+| Auto-failover policy | Will failover trigger automatically, and with what limits? |
+| Rebalance status | Has the cluster finished redistributing? |
 
-Ví dụ endpoint đọc bucket trên server self-managed:
+Example bucket-reading endpoint on self-managed server:
 
 ~~~text
 GET /pools/default/buckets/commerce_test
 ~~~
 
-Tên field và API có thể khác tùy version/managed deployment. Không đưa admin password vào logs, ví dụ code hoặc artifact chia sẻ; trên Capella dùng API/console được cung cấp. Không lấy một vBucket khỏe đại diện cho toàn bucket.
+Field names and APIs may differ by version/managed deployment. Never include admin passwords in logs, code examples, or shared artifacts; on Capella, use provided APIs/consoles. Never treat one healthy vBucket as representative of the entire bucket.
 
-## 16. Java SDK: một baseline JUnit test, chưa phải fault injection
+## 16. Java SDK: A Baseline JUnit Test, Not Fault Injection Yet
 
-Ví dụ Java SDK 3.x với `orders` đã được bootstrap trỏ tới `commerce_test.sales.orders`. Không tạo hoặc phá cluster trong đơn vị test này.
+Java SDK 3.x example with `orders` already bootstrapped to `commerce_test.sales.orders`. Do not create or destroy clusters inside this unit test.
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -495,7 +495,7 @@ import org.junit.jupiter.api.Test;
 class BaselineDurableWriteTest {
     private final Collection orders;
 
-    // Test framework/fixture phải cung cấp Collection của LAB.
+    // Test framework/fixture must provide the LAB Collection.
     BaselineDurableWriteTest(Collection orders) {
         this.orders = orders;
     }
@@ -524,13 +524,13 @@ class BaselineDurableWriteTest {
 }
 ~~~
 
-**Giới hạn:** đây là baseline về wiring, mapping KV và requested durability, chưa chứng minh failover/HA. JUnit thuần cần một extension/factory để cung cấp `orders`; nếu dùng Spring Boot Test cần bootstrap bean/constructor phù hợp.
+**Limitation:** this is a baseline for wiring, KV mapping, and requested durability—it does not prove failover/HA. Plain JUnit needs an extension/factory to inject `orders`; Spring Boot Test requires appropriate bean/constructor bootstrapping.
 
-`UUID.randomUUID()` sinh ID cho **một test command mới**, không được sinh lại trong retry của cùng một business command.
+`UUID.randomUUID()` generates an ID for **a new test command**, never regenerated across retries of the same business command.
 
-## 17. Lưu danh sách mutation đã ack trước fault
+## 17. Saving the List of Pre-Fault Acked Mutations
 
-Một driver nhỏ có thể tạo bộ dữ liệu xác định:
+A small driver can build a deterministic dataset:
 
 ~~~java
 import java.util.ArrayList;
@@ -551,28 +551,28 @@ for (int i = 0; i < 100; i++) {
 
     orders.insert(id, body,
         insertOptions().durability(DurabilityLevel.MAJORITY));
-    // Chỉ thêm sau khi SDK đã trả SUCCESS rõ ràng.
+    // Only add after SDK returned explicit SUCCESS.
     acked.add(new AckedDoc(id, fp));
 }
 ~~~
 
-Lưu `acked` vào một artifact test đáng tin **ngoài Couchbase bucket đang chịu fault**, kèm thời điểm, outcome và requested durability. Nếu attempt timeout/ambiguous, chuyển sang tập `UNKNOWN`; không ghi giả là acked.
+Store `acked` in a reliable test artifact **outside the faulted Couchbase bucket**, alongside timestamps, outcomes, and requested durability. If an attempt times out/turns ambiguous, place it into an `UNKNOWN` set; never falsely record it as acked.
 
-### 17.1. Tách ba tập before/during/after
+### 17.1. Separate three sets: before/during/after
 
-- `before`: đã ack rõ ràng trước fault — kiểm tra survival.
-- `during`: ghi khi node có lỗi/failover — kiểm tra availability, timeout, ambiguous.
-- `after`: ghi khi recovery/rebalance xong — kiểm tra khả năng khôi phục.
+- `before`: explicitly acked before the fault — verifies survival.
+- `during`: written during node failure/failover — evaluates write availability, timeouts, ambiguous outcomes.
+- `after`: written after recovery/rebalance — verifies restored capability.
 
-Không lấy số attempts gửi để tính tỷ lệ mutation đã acknowledged.
+Never use total attempts sent as the denominator for acknowledged mutation survival rate.
 
-### 17.2. Đọc lại từng ID, không chỉ đếm tổng document
+### 17.2. Re-read every ID, do not just count total documents
 
-Sau failover, dùng KV `get(id)` và đối chiếu fingerprint/state cho toàn bộ `acked`. Một query SQL++ đếm rows qua GSI có thể stale; số rows tổng cũng không chứng minh những IDs quan trọng đã tồn tại.
+After failover, run KV `get(id)` and verify fingerprint/state for the entire `acked` set. A SQL++ count query via GSI may be stale; total row counts also do not prove the exact critical IDs survived.
 
-## 18. Spring Data entity và repository trong lab
+## 18. Spring Data Entities and Repositories in the Lab
 
-Một entity dành cho kiểm thử:
+A test entity:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -591,7 +591,7 @@ public class LabOrderDocument {
     private String runId;
     private String fingerprint;
     private String status;
-    // Constructors/getters/setters lược bỏ.
+    // Constructors/getters/setters omitted.
 }
 ~~~
 
@@ -609,9 +609,9 @@ LabOrderDocument again = repository.findById(saved.getId())
     .orElseThrow();
 ~~~
 
-`@Document(durabilityLevel = MAJORITY)` mô tả default khi đi qua metadata mapping. `@Version` dùng CAS, không phải durability. `findById` dùng KV theo ID, không cần GSI.
+`@Document(durabilityLevel = MAJORITY)` specifies the default when going through metadata mapping. `@Version` uses CAS, not durability. `findById` uses KV by ID without needing GSI.
 
-### 18.1. Override một mutation qua CouchbaseTemplate
+### 18.1. Overriding one mutation via CouchbaseTemplate
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -622,18 +622,18 @@ LabOrderDocument saved = template
     .one(order);
 ~~~
 
-Ví dụ chọn level cho **operation cụ thể**. Nó không tự tăng replica count hoặc khiến Ephemeral bucket có persistence.
+Example selects a level for a **specific operation**. It does not increase replica count or give an Ephemeral bucket persistence.
 
-### 18.2. Đừng trộn semantics các đường ghi
+### 18.2. Do not conflate write-path semantics
 
-- `repository.save`: CRUD abstraction và metadata mapping.
+- `repository.save`: CRUD abstraction and metadata mapping.
 - `template.insertById`: create-only.
-- `template.upsertById`: có thể tạo hoặc ghi đè theo semantics API.
-- SDK `orders.insert(id, JsonObject)`: không tự đọc Spring entity annotation.
+- `template.upsertById`: can create or overwrite per API semantics.
+- SDK `orders.insert(id, JsonObject)`: does not read Spring entity annotations automatically.
 
-Nếu test fallback/error translation, cần biết code path nào đang gọi server. Một failure test cho SDK direct call không chứng minh repository có cùng exception class.
+When testing fallback/error translation, track which code path calls the server. A failure test on a direct SDK call does not prove the repository throws the exact same exception class.
 
-## 19. Orchestrator và test driver: hai trách nhiệm tách biệt
+## 19. Orchestrator and Test Driver: Two Separate Responsibilities
 
 ~~~mermaid
 sequenceDiagram
@@ -643,9 +643,9 @@ sequenceDiagram
     participant Evidence as Evidence Store
     QA->>CB: before writes, requested durability
     CB-->>QA: success/error
-    QA->>Evidence: Lưu ACKED IDs + fingerprints
+    QA->>Evidence: Save ACKED IDs + fingerprints
     QA->>SRE: READY_FOR_FAULT(runId)
-    SRE->>CB: Trigger MỘT fault được phê duyệt
+    SRE->>CB: Trigger ONE approved fault
     CB-->>SRE: Node/failover state
     SRE-->>QA: FAULT_OBSERVED(time,node,state)
     QA->>CB: during writes + KV reads
@@ -656,43 +656,43 @@ sequenceDiagram
     QA->>Evidence: Summary, RPO/RTO, invariants
 ~~~
 
-**Orchestrator** do DBA/SRE sở hữu, điều khiển node/failover theo runbook. **Test driver** chỉ tạo load có quota, đọc/ghi dữ liệu thử và lưu bằng chứng, không trực tiếp chạy lệnh phá node.
+The **Orchestrator** is owned by DBA/SRE and controls nodes/failovers per runbook. The **Test driver** generates quota-bounded load, reads/writes test data, and records evidence—it never runs node-disruption commands directly.
 
-### 19.1. Không đưa hard failover vào JUnit test bình thường
+### 19.1. Do not embed hard failovers in ordinary JUnit tests
 
-Một `@Test` gọi admin failover có nguy cơ chạy nhầm môi trường khi CI variables sai. Nếu muốn tự động hóa phải dùng công cụ riêng có allowlist môi trường, credentials tách biệt, dry-run, check target, stop conditions và rollback.
+A `@Test` calling admin failover risks hitting the wrong environment if CI variables are misconfigured. If automated, use a dedicated tool with environment allowlists, separate credentials, dry-runs, target validation, stop conditions, and rollback.
 
-### 19.2. Đừng dùng sleep để “xác nhận failover”
+### 19.2. Do not use sleep to "confirm failover"
 
-`Thread.sleep(5000)` không chứng minh Cluster Manager đã failover node; chỉ transition sang pha “during” khi có evidence từ cluster membership, active owner và event timeline.
+`Thread.sleep(5000)` does not prove Cluster Manager failed over a node; transition to the `during` phase only with evidence from cluster membership, active owners, and the event timeline.
 
-## 20. Phân loại kết quả ghi khi node lỗi
+## 20. Classifying Write Outcomes During Node Failures
 
-| Outcome | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 |---|---|---|
-| SDK success | Operation hoàn tất theo effective level | Vào tập ACKED |
-| `AmbiguousTimeoutException` | Có thể đã commit nhưng response mất | Reconciliation, không đổi ID |
-| `DurabilityAmbiguousException` | SyncWrite outcome chưa xác định | Không coi rollback chắc chắn |
-| `UnambiguousTimeoutException` | SDK xác định request hiện tại không có side effect | Retry có budget nếu business cho phép |
-| `DurabilityImpossibleException` | Không thể đáp ứng level/topology | Kiểm tra replicas, không hạ level tự động |
-| `DurabilityLevelNotAvailableException` | Level không được server/bucket hỗ trợ | Sửa support/config |
-| `DocumentExistsException` | Insert gặp ID đã tồn tại | Đọc/so fingerprint |
-| `CasMismatchException` | CAS cũ, có update khác | Đọc lại và đánh giá state |
-| `DurableWriteInProgressException` | Key có pending SyncWrite | Backoff giới hạn, kiểm tra hot key |
+| SDK success | Operation completed per effective level | Record in ACKED set |
+| `AmbiguousTimeoutException` | May have committed while response was lost | Reconcile; do not change ID |
+| `DurabilityAmbiguousException` | SyncWrite outcome uncertain | Do not assume deterministic rollback |
+| `UnambiguousTimeoutException` | SDK confirmed current request caused no side effect | Budgeted retry if business rules permit |
+| `DurabilityImpossibleException` | Cannot meet level/topology | Check replicas; do not auto-downgrade level |
+| `DurabilityLevelNotAvailableException` | Level unsupported by server/bucket | Fix support/configuration |
+| `DocumentExistsException` | Insert encountered existing ID | Read/compare fingerprint |
+| `CasMismatchException` | Stale CAS; another update occurred | Re-read and evaluate state |
+| `DurableWriteInProgressException` | Key has pending SyncWrite | Bounded backoff; check hot keys |
 
-SDK exceptions có thể được Spring Data dịch/bọc, nên repository integration tests phải xem abstraction và cause chain của phiên bản đang dùng.
+SDK exceptions may be translated/wrapped by Spring Data, so repository integration tests must inspect the abstraction and cause chain for the version in use.
 
-### 20.1. Client timeout không phải database rollback
+### 20.1. Client timeouts are not database rollbacks
 
-Nếu gateway trả 504, hoặc WebFlux `Mono.timeout` hủy subscription, server có thể vẫn commit mutation đã dispatch. Phân loại này phải có mặt trong báo cáo, không gộp tất cả timeout thành “write thất bại”.
+If a gateway returns 504 or WebFlux `Mono.timeout` cancels a subscription, the server may still commit the dispatched mutation. This distinction must appear in the report—never lump all timeouts into "write failed."
 
-### 20.2. Viết expected outcomes theo fault
+### 20.2. Write expected outcomes per fault
 
-Nếu 1 replica bị lỗi trong bucket 1 replica và không có fallback, một kết quả **không thể đạt majority** là expected failure của durability. Ngược lại, một success được ghi khi fallback bật **không chứng minh đã đạt majority** và phải được gắn trạng thái suy giảm bảo đảm.
+If 1 replica fails in a 1-replica bucket with fallback off, **inability to reach majority** is an expected durability failure. Conversely, a success written while fallback is enabled **does not prove majority was achieved** and must be tagged as degraded-guarantee.
 
-## 21. Đối soát sau failover bằng stable ID và fingerprint
+## 21. Post-Failover Reconciliation via Stable IDs and Fingerprints
 
-Một request tạo order trong lab có:
+An order creation request in the lab has:
 
 ~~~text
 Idempotency-Key: run-42-checkout-abc
@@ -702,17 +702,17 @@ Fingerprint:
 hash(canonical business request)
 ~~~
 
-Nếu lần đầu `insert` nhận timeout ambiguous, server **có thể đã commit** trước khi response mất. Nếu retry với key khác, có thể tạo hai documents. Trình tự đúng:
+If the initial `insert` gets an ambiguous timeout, the server **may have committed** before the response was lost. Retrying with a different key can create two documents. Proper sequence:
 
-1. Giữ nguyên `Idempotency-Key` và document ID.
-2. Đọc KV theo đúng bucket/scope/collection.
-3. Nếu document hiện hữu, so tenant, checkout ID, fingerprint và trạng thái.
-4. Nếu khớp, ghi nhận business command đã có record phù hợp; vẫn đối chiếu side effects bên ngoài.
-5. Nếu khác fingerprint, báo conflict và điều tra.
-6. Nếu đọc chưa thấy hoặc Data Service chưa phục vụ, **không suy chắc mutation sẽ không commit**.
-7. Giới hạn retry/backoff và đưa outcome chưa rõ vào reconciliation.
+1. Preserve the exact `Idempotency-Key` and document ID.
+2. Read KV in the exact bucket/scope/collection.
+3. If the document exists, compare tenant, checkout ID, fingerprint, and status.
+4. If matched, record that the business command already has a valid record; still reconcile external side effects.
+5. If fingerprints differ, return conflict and investigate.
+6. If read does not see it yet or Data Service is unavailable, **do not conclude with certainty the mutation won't commit**.
+7. Bound retries/backoff and route unclear outcomes to reconciliation.
 
-### 21.1. Java SDK: phân biệt ba trạng thái đọc lại
+### 21.1. Java SDK: distinguishing three readback states
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -731,26 +731,26 @@ ReadbackState checkAfterFault(
             ? ReadbackState.MATCHED
             : ReadbackState.DIFFERENT_CONTENT;
     } catch (DocumentNotFoundException e) {
-        // Không đồng nghĩa rằng một SyncWrite pending
-        // chắc chắn sẽ không commit trong tương lai.
+        // Does not mean a pending SyncWrite
+        // definitely will not commit in the future.
         return ReadbackState.NOT_VISIBLE_AT_CHECK;
     }
 }
 ~~~
 
-**Giới hạn mẫu:** timeout kết nối/read failure khác `DocumentNotFoundException` không được chuyển thành NOT_VISIBLE; phải propagate hoặc ghi nhận `UNAVAILABLE` trong workflow. Mẫu này không xác minh persistence/quorum của mutation đã từng ambiguous; nó chỉ kiểm tra **nội dung hiện quan sát được**.
+**Sample limitation:** connection timeouts/read failures other than `DocumentNotFoundException` must not be turned into `NOT_VISIBLE`; propagate them or record `UNAVAILABLE` in the workflow. This sample does not verify persistence/quorum of a previously ambiguous mutation—it only checks **currently observable content**.
 
-### 21.2. Cùng key nhưng payload khác không được trả thành công
+### 21.2. Same key with different payload must not return success
 
-Nếu `insert` retry gặp `DocumentExistsException`, việc trùng key không tự chứng minh đó là cùng order. Fingerprint giúp phát hiện tái sử dụng idempotency key cho lệnh nghiệp vụ khác. Hash phải từ canonical representation, không dựa vào thứ tự trường JSON tùy ý.
+If an `insert` retry hits `DocumentExistsException`, matching keys alone do not prove it is the same order. Fingerprints detect reuse of an idempotency key for a different business command. Hash a canonical representation rather than arbitrary JSON field ordering.
 
-### 21.3. Đối soát các sự kiện bên ngoài
+### 21.3. Reconcile external events
 
-Nếu một checkout gọi payment gateway hoặc gửi event Kafka, cần idempotency tại bên ngoài và tham chiếu giao dịch rõ ràng. Couchbase mutation durable **không tự bảo đảm** charge chỉ xảy ra một lần.
+If a checkout calls a payment gateway or emits a Kafka event, external idempotency and explicit transaction references are needed. A durable Couchbase mutation **does not automatically ensure** a charge happened only once.
 
-## 22. Reactive test: không nhân request khi subscriber retry
+## 22. Reactive Testing: Do Not Multiply Requests on Subscriber Retry
 
-Một mutation reactive:
+A reactive mutation:
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -764,9 +764,9 @@ Mono<MutationResult> create = orders.reactive().insert(
 );
 ~~~
 
-Publisher tạo operation khi subscribe. Nếu gắn `retryWhen`, subscription mới có thể gửi lại mutation khi attempt trước đã tới server.
+The publisher runs the operation on subscription. With `retryWhen`, a new subscription can re-send the mutation when the earlier attempt already reached the server.
 
-### 22.1. Mẫu không an toàn
+### 22.1. Unsafe pattern
 
 ~~~java
 Mono<?> unsafe = Mono.defer(() ->
@@ -778,9 +778,9 @@ Mono<?> unsafe = Mono.defer(() ->
 ).retryWhen(reactor.util.retry.Retry.max(3));
 ~~~
 
-`Mono.defer` có thể sinh ID mới sau mỗi retry. Một lần insert commit nhưng response thất lạc có thể tạo nhiều order. Không dùng ví dụ này cho hệ thống thật.
+`Mono.defer` can generate a new ID on every retry. One committed insert with a lost response can spawn multiple orders. Never use this pattern in real systems.
 
-### 22.2. Chỉ retry nhóm lỗi đã xác định an toàn
+### 22.2. Retry only error groups confirmed safe
 
 ~~~java
 String stableId = "tenant::lab::checkout::run-42-checkout-abc";
@@ -799,26 +799,26 @@ Mono<MutationResult> controlled = orders.reactive().insert(
 );
 ~~~
 
-Đây là ví dụ minh họa, không phải retry policy đầy đủ. Production cần tổng deadline, concurrency cap, SDK exception classification, monitoring và reconciliation cho ambiguous. `Mono.timeout` có thể ngừng đợi tại subscriber nhưng không bảo đảm DB mutation đã bị rollback.
+This is an illustrative snippet, not a full retry policy. Production needs overall deadlines, concurrency caps, SDK exception classification, monitoring, and reconciliation for ambiguous cases. `Mono.timeout` may stop waiting at the subscriber without guaranteeing the DB mutation rolled back.
 
-### 22.3. Backpressure không tạo quorum
+### 22.3. Backpressure does not create quorum
 
-Giảm concurrency có thể giảm queue và timeout khi cluster quá tải. Nhưng khi bucket một replica mất một Data node, backpressure không tạo bản thứ hai cần cho majority 2/2.
+Lowering concurrency can ease queueing and timeouts when a cluster is overloaded. Yet when a one-replica bucket loses a Data node, backpressure cannot conjure the second copy needed for 2/2 majority.
 
-## 23. CAS và update cạnh tranh trong failure drill
+## 23. CAS and Concurrent Updates in a Failure Drill
 
-Ngoài survival của insert, cần kiểm tra update không ghi đè ngoài ý muốn.
+Beyond insert survival, verify updates do not accidentally overwrite each other.
 
 ~~~text
 T0: order.status=NEW, CAS=V1
-T1: A đọc V1 và muốn chuyển PAID
-T2: B đọc V1 và muốn chuyển CANCELLED
-T3: A replace CAS V1 -> có thể commit
-T4: A mất response khi node failover
-T5: B replace CAS V1 -> có thể mismatch
+T1: A reads V1 and wants to set PAID
+T2: B reads V1 and wants to set CANCELLED
+T3: A replaces with CAS V1 -> may commit
+T4: A loses response during node failover
+T5: B replaces with CAS V1 -> may mismatch
 ~~~
 
-Ví dụ SDK:
+SDK example:
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -839,57 +839,57 @@ orders.replace(
 );
 ~~~
 
-Test phải xác minh:
+Tests must verify:
 
-- Writer dùng CAS V1 cũ không ghi đè một update khác đã commit.
-- Nếu CAS mismatch sau timeout, đọc lại và so business command ID trước khi kết luận.
-- Không bỏ CAS hoặc `upsert` mù quáng để “vượt lỗi”.
-- Nếu bất kỳ attempt nào ambiguous, đưa vào reconciliation, không giả định rollback.
+- A writer using stale CAS V1 does not overwrite another committed update.
+- On CAS mismatch after a timeout, re-read and compare business command IDs before concluding.
+- Never drop CAS or blindly `upsert` to "bypass errors."
+- If any attempt is ambiguous, route to reconciliation rather than assuming rollback.
 
-### 23.1. Durability, CAS và transaction độc lập
+### 23.1. Durability, CAS, and transactions are independent
 
-`DurabilityLevel` đặt mức xác nhận mutation; CAS bảo vệ optimistic concurrency một document; Couchbase Transactions quản lý atomicity nhiều document theo semantics riêng. Một transaction còn có timeout/retry/commit status cần được kiểm thử riêng, nhất là khi callback có thể chạy lại.
+`DurabilityLevel` sets mutation acknowledgment conditions; CAS protects single-document optimistic concurrency; Couchbase Transactions manage multi-document atomicity per their own semantics. Transactions also have timeout/retry/commit statuses that must be tested separately, especially since callbacks can re-run.
 
-Không phát email, Kafka event hoặc charge gateway không idempotent bên trong callback transaction có thể retry.
+Never trigger non-idempotent emails, Kafka events, or gateway charges inside a retryable transaction callback.
 
-## 24. SQL++/GSI lag: tránh kết luận mất dữ liệu sai
+## 24. SQL++/GSI Lag: Avoid False Data-Loss Conclusions
 
-Index Service nhận thay đổi từ Data Service qua DCP bất đồng bộ. Ngay cả khi `orders.insert(... MAJORITY)` success, SQL++ query `NOT_BOUNDED` theo `status` có thể chưa thấy row vừa ghi.
+The Index Service receives changes from the Data Service asynchronously over DCP. Even after `orders.insert(... MAJORITY)` succeeds, a `NOT_BOUNDED` SQL++ query by `status` may not see the newly written row yet.
 
 ~~~text
-KV get(orderId)      : document hiện có.
-SQL++ WHERE status=X : có thể chưa phản ánh ngay.
+KV get(orderId)      : document present.
+SQL++ WHERE status=X : may not reflect it immediately.
 ~~~
 
-Trong thí nghiệm failover:
+In a failover experiment:
 
-- **KV get theo ID** là phương án chính để soát các `ACKED` documents.
-- SQL++ theo field kiểm thử **Query/Index availability và freshness**, là phép đo phụ riêng.
-- `REQUEST_PLUS` có thể chờ index bắt kịp mốc query; có thể tăng query p99 hoặc timeout.
-- `consistentWith(MutationState)` dùng token đã biết, không giúp khi mutation ambiguous và không có token thành công.
-- `PERSIST_TO_MAJORITY` không buộc GSI cập nhật trước mutation response.
+- **KV get by ID** is the primary method to audit `ACKED` documents.
+- Field-based SQL++ tests **Query/Index availability and freshness**, a separate secondary measurement.
+- `REQUEST_PLUS` can wait for indexes to catch up to the query timestamp; it may raise query p99 or time out.
+- `consistentWith(MutationState)` uses a known token and does not help when a mutation was ambiguous without a successful token.
+- `PERSIST_TO_MAJORITY` does not force GSIs to update before mutation responses.
 
-### 24.1. Đừng dùng row count làm bằng chứng duy nhất
+### 24.1. Never use row count as sole evidence
 
-Nếu tập before có 100 IDs đã ack, một câu `SELECT COUNT(*)` trả 100 chưa chứng minh đúng 100 IDs đó còn tồn tại; một số record khác có thể bù vào số đếm. Kiểm tra **ID và fingerprint của từng record**.
+If the `before` set had 100 acked IDs, `SELECT COUNT(*)` returning 100 does not prove those exact 100 IDs survived; other records could pad the count. Verify **each record's ID and fingerprint**.
 
-### 24.2. Sau failover, lỗi SQL++ có thể độc lập với Data Service
+### 24.2. Post-failover SQL++ errors can be independent of Data Service
 
-Query/Index nodes có thể rollback/rebuild index snapshot hoặc đợi DCP bắt kịp. Không tăng write durability để sửa Query Service lag; đo và điều tra hai đường riêng.
+Query/Index nodes may roll back/rebuild index snapshots or wait for DCP catch-up. Never raise write durability to fix Query Service lag; measure and investigate both paths separately.
 
-## 25. Checklist quan sát theo từng pha
+## 25. Phase-by-Phase Observation Checklist
 
-| Pha | Bằng chứng tối thiểu phải lưu |
+| Phase | Minimum evidence to retain |
 |---|---|
 | **PREPARE** | Environment ID, cluster version, bucket type, replica count, actual placement, fallback off, owner/approval |
-| **BASELINE** | Tập ACKED, fingerprints, success/error counts, KV p95/p99, healthy replica status |
-| **INJECT** | Fault kind/target/time, xác nhận target chỉ thuộc lab, orchestrator identity |
+| **BASELINE** | ACKED set, fingerprints, success/error counts, KV p95/p99, healthy replica status |
+| **INJECT** | Fault kind/target/time, confirmation target is lab-only, orchestrator identity |
 | **OBSERVE** | Node/vBucket state, request IDs, outcomes, ambiguous/errors, write availability, HTTP p99 |
-| **RECOVER** | Thời gian node phục hồi, failover/rebalance events, disk/network status |
-| **VERIFY** | Tập ACKED trước fault còn đúng, unknown outcomes được đối soát, duplicate count, replicas đã đủ |
-| **REPORT** | RPO/RTO thực đo, điểm chưa chứng minh, hành động cải tiến, owner |
+| **RECOVER** | Node recovery time, failover/rebalance events, disk/network status |
+| **VERIFY** | Pre-fault ACKED set intact, unknown outcomes reconciled, duplicate count, replicas restored |
+| **REPORT** | Measured RPO/RTO, unproven areas, improvement actions, owners |
 
-### 25.1. Mẫu log không lộ bí mật
+### 25.1. Secret-free log template
 
 ~~~text
 experiment=run-42
@@ -908,73 +908,73 @@ attempt=1
 reconciliationState=OPEN
 ~~~
 
-Các trường là **schema logging đề xuất**, không khẳng định SDK tự phát tất cả. Không ghi password, payment token, PII hoặc nguyên document body vào log.
+These fields are a **recommended logging schema**, not a claim that the SDK emits all of them automatically. Never log passwords, payment tokens, PII, or full document bodies.
 
-### 25.2. SLI cần chia theo operation và level
+### 25.2. SLIs must split by operation and level
 
-Đo riêng `insert`, `replace`, `remove` và có thể sub-document mutations. Một p99 tổng có thể che lỗi chỉ xuất hiện ở `PERSIST_TO_MAJORITY` hoặc một key nóng. Khi fault, phân tách theo pha và loại lỗi; không gộp success, timeout và CAS conflict.
+Measure `insert`, `replace`, `remove`, and any sub-document mutations separately. One aggregate p99 can hide failures affecting only `PERSIST_TO_MAJORITY` or a hot key. During faults, separate by phase and error class; never lump success, timeouts, and CAS conflicts together.
 
-## 26. Kỳ vọng và giới hạn kết quả theo mức durability
+## 26. Outcome Expectations and Limits by Durability Level
 
-| Điều quan sát | Kết luận có thể bảo vệ | Kết luận không được đưa ra |
+| Observation | Defensible conclusion | Unwarranted conclusion |
 |---|---|---|
-| `MAJORITY` write success, trước fault | Operation đã được ack theo level hiệu lực | Mọi replica đều đã persist |
-| Một replica lỗi, write 2/2 không thành công | Cluster không xác nhận được required majority | Mọi tài liệu đã ack trước đó đều mất |
-| 2 replicas, một bản mất, write có thể thành công | Có thể vẫn đạt 2/3 khi điều kiện phù hợp | Chắc chắn chịu được hai node loss |
-| `PERSIST_TO_MAJORITY` p99 cao | Có phụ thuộc persistence trên majority | Bắt buộc phải hạ level |
-| HTTP 504 sau active failover | Caller chưa nhận confirmation | Mutation chắc chắn không commit |
-| KV get thấy record | Document hiện quan sát được | Ghi ambiguous trước đó chắc chắn đã đạt mức yêu cầu khi fallback có thể bật |
-| SQL++ `NOT_BOUNDED` chưa thấy row | GSI có thể stale | Durable write chắc chắn thất bại |
-| Rebalance completed | Hoàn tất thao tác quản trị được báo | Mọi business command đã được đối soát |
+| `MAJORITY` write succeeds before fault | Operation was acked at the effective level | All replicas persisted |
+| One replica fails, 2/2 write fails | Cluster could not confirm required majority | Previously acked documents were all lost |
+| 2 replicas, one lost, write can succeed | Can still reach 2/3 under suitable conditions | Guaranteed survival of two node losses |
+| High `PERSIST_TO_MAJORITY` p99 | Depends on majority persistence | Must lower durability level |
+| HTTP 504 after active failover | Caller did not receive confirmation | Mutation definitely did not commit |
+| KV get sees record | Document currently observable | Earlier ambiguous write definitely met requested level when fallback may be on |
+| `NOT_BOUNDED` SQL++ misses row | GSI may be stale | Durable write definitely failed |
+| Rebalance completed | Admin operation finished | All business commands were reconciled |
 
-### 26.1. Lỗi là một kết quả mong đợi
+### 26.1. Errors can be an expected outcome
 
-Khi thiếu majority và fallback tắt, việc **không trả success trái với hợp đồng** chính là hành vi cần xác minh. Đừng chấm test đỏ chỉ vì API không nhận mutation trong fault mà cluster không thể bảo vệ.
+When majority is missing and fallback is off, **not returning success in violation of the contract** is the exact behavior to verify. Never mark a test red solely because the API rejected mutations during a fault the cluster could not protect against.
 
-### 26.2. Sự hiện diện sau test không chứng minh mọi failure mode
+### 26.2. Post-test presence does not prove all failure modes
 
-Nếu document còn sau một node restart giữ disk, thí nghiệm không chứng minh khả năng phục hồi khi toàn host/disk mất. Viết giới hạn cụ thể trong báo cáo.
+If documents survive a process restart keeping disks, the experiment does not prove recovery when the entire host/disk is lost. Document specific limits in the report.
 
-## 27. Ma trận bài test được đề xuất
+## 27. Recommended Test Matrix
 
-| ID | Tên test | Cấu hình | Assertion quan trọng |
+| ID | Test name | Setup | Key assertion |
 |---|---|---|---|
-| F01 | Baseline majority | 2 Data nodes, 1 replica | Ghi/đọc KV thành công khi khỏe |
-| F02 | Replica mất khả dụng | 1 replica, quorum 2/2 | Không âm thầm xác nhận ghi thiếu majority |
-| F03 | Một replica tạm lỗi | 2 replicas, quorum 2/3 | Quan sát đường ghi có thể đủ majority |
-| F04 | Active lỗi giữa pending write | 2 replicas, one active fault | Ambiguous/retry/idempotency đúng |
-| F05 | Graceful failover bảo trì | Lab theo runbook | RTO/owner chuyển, không đếm như hard crash |
-| F06 | Rebalance recovery | Thêm/recover Data node | Replica placement đạt mục tiêu |
-| F07 | Disk latency | Couchbase bucket, persist level | p99 và timeout theo storage |
-| F08 | Duplicate after response loss | Stable ID, giả lập response drop | Không tạo hai order một command |
-| F09 | CAS conflict sau failover | Hai writers dùng CAS V1 | Không ghi đè business state trái phép |
-| F10 | Bucket minimum | Client level yếu hơn minimum | Không suy rằng effective level bằng yêu cầu yếu |
-| F11 | Unsupported replica count | Bucket 3 replicas | Không hỗ trợ Sync Writes theo docs hiện hành |
-| F12 | SQL++ index lag | KV success, GSI query | Không chẩn đoán nhầm dữ liệu mất |
-| F13 | Fallback mode (tùy chọn) | Lab riêng, approval | Ghi success có thể bị suy giảm bảo đảm |
-| F14 | Backup/restore ngoài cluster | Test restore target riêng | RPO/RTO không bị đánh đồng với failover |
-| F15 | Two-majority-nodes failure | Lab hủy được, approval riêng | Ghi rõ nguy cơ mất durable write, không hứa two-node tolerance |
+| F01 | Baseline majority | 2 Data nodes, 1 replica | KV read/write succeed when healthy |
+| F02 | Replica unavailable | 1 replica, 2/2 quorum | Never silently ack writes missing majority |
+| F03 | One replica temporarily down | 2 replicas, 2/3 quorum | Observe write path able to reach majority |
+| F04 | Active fails mid-pending write | 2 replicas, one active fault | Ambiguous/retry/idempotency correct |
+| F05 | Planned maintenance graceful failover | Lab per runbook | RTO/owner switch; not counted as hard crash |
+| F06 | Rebalance recovery | Add/recover Data node | Replica placement matches target |
+| F07 | Disk latency | Couchbase bucket, persist level | p99 and timeouts per storage |
+| F08 | Duplicate after dropped response | Stable ID, simulate response drop | Zero duplicate orders per command |
+| F09 | Post-failover CAS conflict | Two writers using CAS V1 | No illegal business state overwrite |
+| F10 | Bucket minimum | Client level weaker than minimum | Never assume effective level equals weak request |
+| F11 | Unsupported replica count | 3-replica bucket | Sync Writes unsupported per current docs |
+| F12 | SQL++ index lag | KV success, GSI query | Never misdiagnose as data loss |
+| F13 | Fallback mode (optional) | Isolated lab, approval | Success writes may have degraded guarantees |
+| F14 | Out-of-cluster backup/restore | Separate restore target | RPO/RTO not conflated with failover |
+| F15 | Two-majority-nodes failure | Disposable lab, separate approval | Document durable-write loss risk; no two-node tolerance promise |
 
-Không cần chạy mọi test trong một lần. Ưu tiên F01–F06, F08 và F09 cho ứng dụng; các bài persistence/DR/multiple-fault cần lab, capacity và người điều phối phù hợp.
+You do not need to run every test at once. Prioritize F01–F06, F08, and F09 for applications; persistence/DR/multi-fault tests need matching labs, capacity, and coordinators.
 
-## 28. Định nghĩa PASS/FAIL bằng RPO, RTO và business invariants
+## 28. Defining PASS/FAIL via RPO, RTO, and Business Invariants
 
-Một failure drill tốt không chấm PASS chỉ vì tất cả API success hoặc một dashboard màu xanh. Các tiêu chí phải tương ứng **failure scenario**.
+A good failure drill does not pass merely because all APIs succeeded or a dashboard turned green. Criteria must match the **failure scenario**.
 
-### 28.1. Những con số cần đo
+### 28.1. Figures to measure
 
-| SLI | Cách định nghĩa | Không được nhầm với |
+| SLI | Definition | Do NOT confuse with |
 |---|---|---|
-| **Acked data survival** | Số document `before` được ack và còn đúng fingerprint sau recovery / tổng `before` đã ack | Tổng attempts gửi |
-| **Ambiguous reconciliation coverage** | Số unknown outcomes đã có kết luận/owner / tổng unknown outcomes | Tổng timeout count |
-| **Write availability** | Tỷ lệ mutation hoàn tất đúng level trong pha được xác định | TCP connection success |
-| **KV mutation p95/p99** | Latency SDK theo operation/level/pha | SQL++ query latency |
-| **API recovery time** | Từ fault event tới lúc API đạt tiêu chí phục vụ | Thời điểm Data node reboot |
-| **Redundancy restoration time** | Từ fault tới khi replica placements trở về mức yêu cầu | API 200 đầu tiên |
-| **RPO theo kịch bản** | Mutation đã acknowledged nhưng mất sau sự cố cụ thể | Snapshot backup age duy nhất |
-| **RTO theo kịch bản** | Thời gian hoàn thành mức phục vụ đã cam kết | “Một node đã Online” |
+| **Acked data survival** | `before` docs acked and matching fingerprint after recovery / total `before` acked | Total attempts sent |
+| **Ambiguous reconciliation coverage** | Unknown outcomes with resolved status/owner / total unknown outcomes | Total timeout count |
+| **Write availability** | Share of mutations completing at the right level in the defined phase | TCP connection success |
+| **KV mutation p95/p99** | SDK latency by operation/level/phase | SQL++ query latency |
+| **API recovery time** | Fault event until API meets serving criteria | Data node reboot timestamp |
+| **Redundancy restoration time** | Fault until replica placements return to target | First HTTP 200 |
+| **Scenario RPO** | Mutations acknowledged yet lost after a specific incident | Backup snapshot age alone |
+| **Scenario RTO** | Time to restore committed service level | "A node shows Online" |
 
-### 28.2. Ví dụ acceptance criteria — chỉ minh họa
+### 28.2. Example acceptance criteria — illustrative only
 
 ~~~yaml
 experimentId: run-42
@@ -997,223 +997,219 @@ criteria:
   stopOnUnexpectedSecondNodeFailure: true
 ~~~
 
-Các giá trị như “survivingExpected: all” chỉ có nghĩa khi failure scenario thực sự nằm trong phạm vi bảo vệ và không có fallback làm yếu hợp đồng. Không áp tiêu chí đó cho bài thử cố ý làm mất cả majority hoặc bucket không replica.
+Values like `survivingExpected: all` apply only when the failure scenario truly sits inside the protection boundary without contract-weakening fallbacks. Never apply that criterion to intentional majority-loss drills or replica-less buckets.
 
-### 28.3. Đừng cộng p99 theo cách sai
+### 28.3. Do not sum p99 the wrong way
 
-HTTP API có thể gồm nhiều KV operations, queueing và validation. p99 HTTP không bằng tổng p99 của từng bước theo một công thức chắc chắn, vì các phân phối có tương quan khác nhau. Đo **end-to-end** và ghi request ID để phân tích.
+An HTTP API may combine multiple KV operations, queueing, and validation. HTTP p99 does not equal the sum of each step's p99 by a fixed formula because distributions correlate differently. Measure **end-to-end** and log request IDs for analysis.
 
-## 29. Stop, rollback và đóng thí nghiệm
+## 29. Stop, Rollback, and Closing the Experiment
 
-### 29.1. Stop conditions ở thời điểm chạy
+### 29.1. Runtime stop conditions
 
-Người điều phối cần dừng khi:
+The coordinator must stop if:
 
-- Fault ảnh hưởng cluster ngoài allowlist lab.
-- Node thứ hai mất ngoài kế hoạch.
-- Monitoring bị mất hoặc không còn phân biệt được thời điểm sự kiện.
-- Disk/network/CPU chạm ngưỡng nguy hiểm theo runbook.
-- Khôi phục node không thành công trong giới hạn phê duyệt.
-- Tỷ lệ errors/unknown outcomes vượt ngưỡng điều tra an toàn của lab.
-- Có nghi vấn test runner đang gửi business side effect tới dịch vụ thật.
+- Fault affects clusters outside the lab allowlist.
+- A second node drops unexpectedly.
+- Monitoring is lost or event timestamps become indistinguishable.
+- Disk/network/CPU cross danger thresholds per runbook.
+- Node recovery fails within the approved window.
+- Error/unknown outcome rates exceed the lab's safe investigation threshold.
+- Any suspicion that the test runner is emitting business side effects to live services.
 
-### 29.2. Rollback không phải chỉ restart node
+### 29.2. Rollback is more than restarting a node
 
-Phục hồi đầy đủ có thể gồm:
+Full recovery may include:
 
-1. Gỡ network fault, đưa Data service trở lại theo runbook.
-2. Xác minh node membership và active vBucket owner.
-3. Thực hiện recovery/rebalance nếu node từng bị failover.
-4. Kiểm tra số replicas và vị trí actual của các vBuckets.
-5. Đợi health của Data Service và disk/network về baseline phù hợp.
-6. Chạy lại smoke test ghi/đọc theo durability level.
-7. Đối soát những `UNKNOWN_OUTCOME` trước khi xóa test data.
-8. Chỉ dọn dữ liệu và đóng experiment sau khi lưu evidence độc lập.
+1. Remove network faults and restore the Data service per runbook.
+2. Verify node membership and active vBucket ownership.
+3. Run recovery/rebalance if the node was failed over.
+4. Check replica counts and actual vBucket placements.
+5. Wait for Data Service health and disk/network to return to baseline.
+6. Re-run write/read smoke tests at the target durability level.
+7. Reconcile `UNKNOWN_OUTCOME` items before deleting test data.
+8. Clean up data and close the experiment only after saving independent evidence.
 
-Nếu cluster không thể phục hồi bằng kế hoạch hiện có, **dừng công việc mở rộng và escalation**, không lặp lại destructive steps để “thử may”.
+If the cluster cannot recover under the existing plan, **halt further testing and escalate**—never repeat destructive steps "to try your luck."
 
-### 29.3. Kết thúc thí nghiệm cần ba trạng thái riêng
+### 29.3. Closing an experiment requires three distinct states
 
-- **Fault stopped:** đã chấm dứt nguyên nhân gây lỗi.
-- **Service recovered:** API đáp ứng tiêu chí phục vụ.
-- **Data and redundancy verified:** dữ liệu đã ack được đối soát và bản sao đạt cấu hình.
+- **Fault stopped:** the fault cause has been terminated.
+- **Service recovered:** API meets serving criteria.
+- **Data and redundancy verified:** acked data is reconciled and copies match configuration.
 
-Chỉ trạng thái thứ ba mới đủ để đóng một durability failure drill đúng nghĩa.
+Only the third state suffices to close a proper durability failure drill.
 
-## 30. Case study A — replica mất, test driver tưởng toàn bộ ghi phải thành công
+## 30. Case Study A — Replica Lost, Test Driver Expected All Writes to Succeed
 
-**Môi trường:** bucket một replica trên hai Data nodes, majority 2/2. QA dừng node giữ replica trong lab. KV get một số ID vẫn có thể phản hồi qua active.
+**Environment:** one-replica bucket on two Data nodes, 2/2 majority. QA stops the replica-holding node in the lab. KV gets for certain IDs can still respond via active.
 
-**Kết quả:** những writes cần `MAJORITY` trên vBucket bị ảnh hưởng không đạt quorum, SDK báo timeout hoặc durability failure. Một kiểm thử viết `assertSuccessForAllWrites()` sẽ FAIL.
+**Result:** writes requiring `MAJORITY` on affected vBuckets miss quorum; the SDK throws timeouts or durability failures. A test asserting `assertSuccessForAllWrites()` will FAIL.
 
-**Phân tích đúng:** đây là expected behavior nếu không thể đạt majority; không được coi “vì ứng dụng còn đọc được nên ghi cũng phải luôn thành công”.
+**Proper analysis:** this is expected behavior when majority cannot be met; never assume "because the app can still read, writes must always succeed too."
 
-**Cải tiến:**
+**Improvement:**
 
-1. Tách kiểm thử **before-acked survival** và **during-fault write availability**.
-2. Không bật fallback hoặc tự hạ level chỉ để làm assertion thành công.
-3. Ghi tỷ lệ failures theo loại, xác minh SRE phục hồi replica/rebalance.
-4. Chỉ đánh giá RPO của writes đã ack rõ ràng trong failure scenario phù hợp.
+1. Separate tests for **before-acked survival** and **during-fault write availability**.
+2. Never enable fallback or downgrade levels just to make assertions pass.
+3. Record failure rates by type and verify SRE restores replicas/rebalance.
+4. Evaluate RPO only on explicitly acked writes within the applicable failure scenario.
 
-**Kết luận:** Thử nghiệm đã làm rõ giới hạn availability, không phải chứng minh Couchbase kém bền.
+**Conclusion:** The test exposed an availability boundary, not weak Couchbase durability.
 
-## 31. Case study B — ba Data nodes nhưng test nhầm topology
+## 31. Case Study B — Three Nodes, Yet Tested the Wrong Topology
 
-**Môi trường:** cluster hiển thị ba nodes: A chạy Data, B chạy Query, C chạy Index. Bucket có `replicaNumber=2` trong metadata.
+**Environment:** cluster shows three nodes: A runs Data, B runs Query, C runs Index. Bucket has `replicaNumber=2` in metadata.
 
-**Sai lầm:** QA nghĩ có active + hai replicas, nên dừng A để kiểm thử failover. Nhưng chỉ có một Data node thật sự, không đủ places cho replicas.
+**Mistake:** QA assumes active + two replicas exist and stops A to test failover. Yet only one actual Data node exists, leaving nowhere to place replicas.
 
-**Hậu quả:** không thể dùng kết quả để đánh giá majority 2/3 hoặc bảo vệ lỗi một Data node. Thí nghiệm ban đầu **không hợp lệ về preflight**.
+**Consequence:** results cannot evaluate 2/3 majority or single Data-node fault protection. The original experiment **failed preflight validity**.
 
-**Cải tiến:**
+**Improvement:**
 
-- Kiểm tra service assignment, active/replica vBucket placement trước khi inject.
-- Dùng ba Data nodes độc lập cho test bucket hai replicas.
-- Xác minh rebalance hoàn tất và không còn under-replicated vBuckets.
-- Ghi rõ cluster/tier/version/edition, không chỉ count nodes.
+- Verify service assignments and active/replica vBucket placement before injection.
+- Use three independent Data nodes for two-replica bucket tests.
+- Verify rebalance completed with zero under-replicated vBuckets.
+- Document cluster/tier/version/edition, not merely node count.
 
-**Kết luận:** Nếu điều kiện đầu vào không đúng thì “PASS/FAIL” đều không có giá trị học thuật cho kịch bản đã định.
+**Conclusion:** If input preconditions are wrong, neither "PASS" nor "FAIL" holds academic validity for the intended scenario.
 
-## 32. Case study C — timeout ambiguous tạo hai đơn
+## 32. Case Study C — Ambiguous Timeout Creates Two Orders
 
-**Môi trường:** một order `insert` `MAJORITY` đã commit nhưng response mất trong lúc Data node failover. API trả timeout. Caller sinh checkout ID mới, gọi lại; insert thứ hai thành công.
+**Environment:** a `MAJORITY` order `insert` committed, yet the response was lost during Data node failover. The API timed out. The caller generated a new checkout ID and retried; the second insert succeeded.
 
-**Hậu quả:** hai order cùng một business action; nếu có payment gateway thật, có thể còn dẫn tới double charge.
+**Consequence:** two orders for one business action; with a real payment gateway, potentially a double charge.
 
-**Sửa thiết kế:**
+**Design fix:**
 
-1. Client giữ `Idempotency-Key` xuyên mọi HTTP retries.
-2. Server tính stable document ID theo tenant + checkout ID.
-3. Dùng `insert` create-only, duplicate thì KV read và so fingerprint.
-4. Nếu ambiguous chưa xác minh, giữ reconciliation với owner và SLA.
-5. Gateway payment dùng idempotency của chính gateway; không charge lại chỉ vì Couchbase timeout.
-6. Thêm fault injection “drop response sau commit” trong lab để kiểm tra contract.
+1. Client keeps `Idempotency-Key` across all HTTP retries.
+2. Server derives stable document ID from tenant + checkout ID.
+3. Use create-only `insert`; on duplicate, KV-read and compare fingerprint.
+4. If ambiguous and unverified, hold for reconciliation with owner and SLA.
+5. Payment gateway uses its own idempotency; never re-charge merely due to a Couchbase timeout.
+6. Add a "drop response after commit" fault injection test in the lab to verify the contract.
 
-**Kết luận:** Dữ liệu bền ở server không bảo đảm caller luôn biết kết quả, nên idempotency là phần bắt buộc của correctness.
+**Conclusion:** Durable data on the server does not guarantee the caller knows the outcome, making idempotency mandatory for correctness.
 
-## 33. Case study D — success xuất hiện khi thiếu majority vì fallback
+## 33. Case Study D — Success Appears Without Majority Due to Fallback
 
-**Môi trường:** một lab được cấu hình `durabilityImpossibleFallback` có chủ đích. Bucket một replica, một Data node failover. Một số mutations yêu cầu `MAJORITY` được server báo success trong trạng thái không đủ majority.
+**Environment:** a lab intentionally configures `durabilityImpossibleFallback`. One-replica bucket, one Data node failed over. Some mutations requesting `MAJORITY` receive server success without meeting majority.
 
-**Sai lầm:** ghi báo cáo “Couchbase vẫn đáp ứng `MAJORITY` khi mất replica”.
+**Mistake:** reporting "Couchbase still satisfies `MAJORITY` when a replica is lost."
 
-**Đúng hơn:** Trong chế độ fallback, server có thể báo success với bảo đảm **yếu hơn majority**. Cần gắn mọi kết quả vào trạng thái policy và không sử dụng chúng làm bằng chứng Sync Writes đã đạt quorum.
+**More accurate:** Under fallback mode, the server can report success with a guarantee **weaker than majority**. Tag every result with policy state and never use them as proof that Sync Writes reached quorum.
 
-**Runbook phải có:** owner RPO, thời hạn bật, audit, cảnh báo, hậu kiểm các writes trong cửa sổ suy giảm và cách tắt fallback sau khi redundancy phục hồi.
+**Runbook must include:** RPO owner, active duration limit, audit, alerts, post-audit of writes during the degraded window, and steps to disable fallback once redundancy recovers.
 
-**Kết luận:** Availability tốt hơn có thể được mua bằng rủi ro mất dữ liệu cao hơn; nếu không ghi nhận policy, kết luận của test sai ngay từ đầu.
+**Conclusion:** Better availability can be bought with higher data-loss risk; failing to record policy invalidates test conclusions from the start.
 
-## 34. Bài tập thực hành và câu hỏi phỏng vấn
+## 34. Practice Exercises and Interview Questions
 
-### A — thiết kế preflight
+### A — Preflight design
 
-Hãy viết danh sách 10 thông tin cần thu thập trước khi dừng một Data node trong lab. Nêu **hai lý do phải từ chối chạy** dù developer muốn nhanh chóng nhìn thấy lỗi.
+Write a list of 10 items to collect before stopping a Data node in a lab. Give **two reasons to refuse running** even if a developer wants to see failures quickly.
 
-### B — tính majority
+### B — Calculate majority
 
-Điền majority cho bucket có 0, 1 và 2 replicas. Với 3 replicas, vì sao không được tự áp công thức 3/4 rồi kết luận Sync Writes được hỗ trợ?
+Fill in majority for buckets with 0, 1, and 2 replicas. With 3 replicas, why can you not simply apply 3/4 and conclude Sync Writes are supported?
 
-### C — topology
+### C — Topology
 
-Cluster có ba node nhưng chỉ hai node chạy Data Service. Bucket đặt hai replicas. Bài thử “mất một node và còn 2/3” có hợp lệ không? Cần sửa gì?
+A cluster has three nodes, yet only two run the Data Service. The bucket requests two replicas. Is the test "lose one node and keep 2/3" valid? What must be fixed?
 
-### D — trước/trong/sau fault
+### D — Before/during/after fault
 
-Tại sao test phải lưu nhóm `before` đã ack, `during` và `after` riêng? Một timeout ambiguous có được tính vào nhóm `ACKED` không?
+Why must a test keep `before` acked, `during`, and `after` sets separate? May an ambiguous timeout be counted in the `ACKED` set?
 
-### E — failover khác restart
+### E — Failover vs. restart
 
-Node Data dừng 30 giây rồi quay lại. Vì sao bạn không thể gọi đây là hard failover nếu không có evidence về membership và replica promotion?
+A Data node stops for 30 seconds and returns. Why can you not call this a hard failover without membership and replica promotion evidence?
 
-### F — thử một replica
+### F — Testing one replica
 
-Trong bucket một replica, majority cần hai copies. Nếu replica không khả dụng, vì sao `get(id)` vẫn có thể hoạt động còn `insert(MAJORITY)` lỗi?
+In a one-replica bucket, majority needs two copies. When the replica is unavailable, why can `get(id)` still work while `insert(MAJORITY)` fails?
 
-### G — thử hai replicas
+### G — Testing two replicas
 
-A active, B/C replica, mutation M được ack trên A+B còn C chưa có. Hai node nào mất nối tiếp có thể khiến M mất? Đây là giới hạn gì của majority?
+A is active, B/C are replicas; mutation M was acked on A+B while C lacks it. Which two sequential node losses can lose M? What majority limit does this illustrate?
 
 ### H — Java SDK
 
-Viết một test `insert(... MAJORITY)` rồi `get(id)` để kiểm tra baseline. Vì sao không thể chỉ nhìn test đó để công bố RPO=0 khi failover?
+Write an `insert(... MAJORITY)` followed by `get(id)` baseline test. Why can you not declare failover RPO=0 from that test alone?
 
 ### I — Spring Data
 
-Entity có `@Document(durabilityLevel=MAJORITY)` và `@Version`. Annotation nào liên quan replication, annotation nào liên quan CAS? Đường SDK direct `insert(id, JsonObject)` có kế thừa annotation entity không?
+An entity has `@Document(durabilityLevel=MAJORITY)` and `@Version`. Which annotation relates to replication, and which relates to CAS? Does a direct SDK `insert(id, JsonObject)` inherit entity annotations?
 
-### J — ambiguous timeout
+### J — Ambiguous timeout
 
-Giả sử `insert` timeout đúng lúc node failover. Một lần KV get trả not-found. Có được tạo ID khác để retry không? Trình bày quy trình reconciliation.
+Suppose `insert` times out right during node failover. A single KV get returns not-found. May you create another ID to retry? Outline the reconciliation workflow.
 
-### K — reactive resubscribe
+### K — Reactive resubscribe
 
-Vì sao `Mono.defer(() -> insert(randomUUID(), body))` kết hợp retry có thể tạo duplicate? Thay bằng stable ID và retry filter thế nào?
+Why can `Mono.defer(() -> insert(randomUUID(), body))` combined with retry create duplicates? How do you replace it with a stable ID and retry filter?
 
 ### L — Query/Index lag
 
-Sau `insert` success, KV get thấy order nhưng SQL++ `NOT_BOUNDED` chưa thấy. Đây có phải bằng chứng durability thất bại không? Nên dùng gì để xác minh survival?
+After a successful `insert`, KV get sees the order yet `NOT_BOUNDED` SQL++ does not. Is this proof that durability failed? What should be used to verify survival?
 
-### M — persistence
+### M — Persistence
 
-Dưới tải tương đương, `PERSIST_TO_MAJORITY` p99 tăng trong lab có disk chậm. Điều này chứng minh điều gì? Có được khuyên giảm durability ngay mà không hỏi RPO không?
+Under equal load, `PERSIST_TO_MAJORITY` p99 rises in a slow-disk lab. What does this prove? Should you advise immediately lowering durability without checking RPO?
 
-### N — stop/rollback
+### N — Stop/rollback
 
-Hãy thiết kế stop conditions và rollback cho fault mất một Data node. Tại sao không được đóng bài test chỉ vì HTTP 200 đã xuất hiện trở lại?
+Design stop conditions and rollback for a single Data node loss fault. Why must the test not be closed just because HTTP 200 returned?
 
-### O — report
+### O — Report
 
-Lập mẫu báo cáo gồm: environment, version, fault timeline, client requested level, bucket minimum, fallback state, before-acked data survival, ambiguous reconciliation, API RTO và replica restoration.
+Draft a report template covering: environment, version, fault timeline, client requested level, bucket minimum, fallback state, before-acked data survival, ambiguous reconciliation, API RTO, and replica restoration.
 
-## 35. Checklist triển khai failure drill an toàn
+## 35. Safe Failure Drill Implementation Checklist
 
-- [ ] Có approval, runbook và đúng cluster **lab cô lập**.
-- [ ] Không có dữ liệu khách hàng, secret hoặc external payment thật.
-- [ ] Biết chính xác Data nodes, services và các failure domains.
-- [ ] Xác nhận `replicaNumber` **và actual vBucket placement**.
-- [ ] Dùng bucket 0–2 replicas cho Sync Writes theo docs Server hiện hành.
-- [ ] Không dùng zero replicas để hứa bảo vệ mất Data node.
-- [ ] Kiểm tra Couchbase/Ephemeral bucket trước khi test persistence level.
-- [ ] Kiểm tra bucket minimum durability và `durabilityImpossibleFallback`.
-- [ ] Ghi rõ target Data node, fault kind, thời lượng tối đa và stop conditions.
-- [ ] Tách quyền orchestrator quản trị cluster khỏi test driver ứng dụng.
-- [ ] Tạo stable IDs/fingerprints và lưu ACKED evidence ngoài bucket test.
-- [ ] Tách dữ liệu `before`, `during` và `after`.
-- [ ] Đừng đồng nhất dừng process với failover đã hoàn thành.
-- [ ] Đo KV p95/p99, write availability, exceptions, SDK retries và HTTP timeout.
-- [ ] Phân loại ambiguous, unambiguous, durability impossible, duplicate và CAS conflict.
-- [ ] Không retry bằng ID mới khi mutation outcome chưa rõ.
-- [ ] Có reconciliation owner và deadline cho mọi unknown outcome.
-- [ ] Kiểm tra survival theo **KV ID + fingerprint**, không chỉ SQL++ count.
-- [ ] Phân biệt Query/Index lag với lỗi Data replication.
-- [ ] Khi failover xong, kiểm tra service recovery **và** replica restoration.
-- [ ] Không bật fallback hoặc hạ durability chỉ để cải thiện biểu đồ success.
-- [ ] Không chạy nhiều faults cùng lúc nếu chưa phê duyệt và có baseline.
-- [ ] Kiểm thử backup/DR riêng với failover nội cluster.
-- [ ] Lưu evidence, giới hạn kết luận, RPO/RTO và actions trong báo cáo.
-- [ ] Chỉ đóng experiment sau khi khôi phục node/topology và giải quyết outstanding unknown outcomes.
+- [ ] Approvals, runbook, and an **isolated lab** cluster confirmed.
+- [ ] Zero real customer data, secrets, or live external payments.
+- [ ] Exact Data nodes, services, and failure domains identified.
+- [ ] Confirmed `replicaNumber` **and actual vBucket placement**.
+- [ ] Using 0–2 replica buckets for Sync Writes per current Server docs.
+- [ ] Never using zero replicas to promise Data-node loss protection.
+- [ ] Checked Couchbase vs. Ephemeral bucket before testing persistence levels.
+- [ ] Checked bucket minimum durability and `durabilityImpossibleFallback`.
+- [ ] Specified target Data node, fault kind, max duration, and stop conditions.
+- [ ] Separated cluster admin orchestrator permissions from the application test driver.
+- [ ] Created stable IDs/fingerprints and stored ACKED evidence outside the test bucket.
+- [ ] Separated `before`, `during`, and `after` datasets.
+- [ ] Never equated process stop with completed failover.
+- [ ] Measured KV p95/p99, write availability, exceptions, SDK retries, and HTTP timeouts.
+- [ ] Classified ambiguous, unambiguous, durability impossible, duplicate, and CAS conflict separately.
+- [ ] Never retried with a new ID when mutation outcomes were unclear.
+- [ ] Assigned a reconciliation owner and deadline for every unknown outcome.
+- [ ] Verified survival via **KV ID + fingerprint**, not SQL++ count alone.
+- [ ] Distinguished Query/Index lag from Data replication errors.
+- [ ] After failover, verified both service recovery **and** replica restoration.
+- [ ] Never enabled fallback or lowered durability just to improve success charts.
+- [ ] Never ran multiple faults simultaneously without approval and a baseline.
+- [ ] Tested backup/DR separately from intra-cluster failover.
+- [ ] Documented evidence, conclusion limits, RPO/RTO, and actions in the report.
+- [ ] Closed the experiment only after restoring node/topology and resolving outstanding unknown outcomes.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Kiểm thử lỗi node trong Couchbase phải là một thí nghiệm có kiểm soát, không phải một thao tác phá cụm rồi quan sát xem ứng dụng còn chạy hay không.** Cần có lab cô lập, topology đúng, dữ liệu giả, stop conditions, điều phối của DBA/SRE và nguồn bằng chứng độc lập.
+**Node fault testing in Couchbase must be a controlled experiment, not breaking a cluster and watching if the app stays up.** It requires an isolated lab, proper topology, synthetic data, stop conditions, DBA/SRE coordination, and an independent evidence store.
 
-Một bài kiểm thử chất lượng phân biệt rõ **mutation đã được ack trước lỗi**, **mutation mới trong lúc thiếu quorum**, **thời gian khôi phục API** và **thời gian khôi phục redundancy**. Với bucket một replica, majority yêu cầu 2/2; với hai replicas, majority yêu cầu 2/3 nhưng **không bảo vệ mọi chuỗi mất hai Data nodes**. Khi cluster không thể đáp ứng durability, việc không trả success ở mức đã hứa có thể chính là hành vi đúng.
+A high-quality test clearly separates **mutations acked before the fault**, **new mutations during missing quorum**, **API recovery time**, and **redundancy restoration time**. With a one-replica bucket, majority requires 2/2; with two replicas, majority requires 2/3 yet **does not protect against every sequence of two Data-node losses**. When a cluster cannot satisfy durability, refusing to return success at the promised level can be the exact right behavior.
 
-Với **Spring Data Couchbase**, `@Document(durabilityLevel = ...)`, `CouchbaseTemplate.withDurability(...)` và Java SDK mutation options giúp đặt yêu cầu; còn **CAS, idempotency, retry budget, reconciliation, Query/Index consistency và backup/DR** bảo vệ những khía cạnh khác. Kết quả thí nghiệm chỉ có giá trị khi đo chính xác, đối soát đủ và ghi rõ **phạm vi bảo đảm lẫn những failure scenarios chưa kiểm thử**.
+With **Spring Data Couchbase**, `@Document(durabilityLevel = ...)`, `CouchbaseTemplate.withDurability(...)`, and Java SDK mutation options express requirements; **CAS, idempotency, retry budgets, reconciliation, Query/Index consistency, and backups/DR** protect other dimensions. Lab results are valid only when measured accurately, reconciled completely, and documented with both **guarantee scope and untested failure scenarios**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): majority/quorum, Sync Writes, failure scenarios, giới hạn replica và auto-failover.
-2. [Couchbase Server — Failover](https://docs.couchbase.com/server/current/learn/clusters-and-availability/failover.html): hard/graceful failover, recovery và rebalance.
-3. [Couchbase Server — Automatic Failover](https://docs.couchbase.com/server/current/learn/clusters-and-availability/automatic-failover.html): auto-failover policy và điều kiện dịch vụ.
-4. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): mutation options, CAS và durability.
-5. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous/unambiguous timeout, SDK retry/idempotence.
-6. [Spring Data Couchbase — Template and Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity default và `withDurability(...)`.
-7. [Couchbase Server — Server Group Awareness](https://docs.couchbase.com/server/current/learn/clusters-and-availability/groups.html): placement theo failure domains.
-8. [Couchbase Server — Bucket Settings (REST)](https://docs.couchbase.com/server/current/rest-api/rest-bucket-create.html): replica count, minimum durability và fallback trong triển khai hỗ trợ.
+1. [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): majority/quorum, Sync Writes, failure scenarios, replica limits, and auto-failover.
+2. [Couchbase Server — Failover](https://docs.couchbase.com/server/current/learn/clusters-and-availability/failover.html): hard/graceful failover, recovery, and rebalance.
+3. [Couchbase Server — Automatic Failover](https://docs.couchbase.com/server/current/learn/clusters-and-availability/automatic-failover.html): auto-failover policies and service conditions.
+4. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): mutation options, CAS, and durability.
+5. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous/unambiguous timeouts, SDK retry/idempotence.
+6. [Spring Data Couchbase — Template and Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity defaults and `withDurability(...)`.
+7. [Couchbase Server — Server Group Awareness](https://docs.couchbase.com/server/current/learn/clusters-and-availability/groups.html): placement by failure domains.
+8. [Couchbase Server — Bucket Settings (REST)](https://docs.couchbase.com/server/current/rest-api/rest-bucket-create.html): replica counts, minimum durability, and fallback in supported deployments.
 
-Những ví dụ số liệu, thời gian và cấu hình fault đều là minh họa giáo dục. Trước khi áp dụng, phải đối chiếu **phiên bản Couchbase Server/Capella, edition, bucket type, số replica thực tế, Java SDK và Spring Data**; QA học thuật chuyên sâu thuộc STEP 6 riêng, không phải nhiệm vụ ghi Markdown ở STEP 4.
-
-
-
-
+Numerical figures, timings, and fault configurations are educational examples. Before applying, cross-check against your **actual Couchbase Server/Capella version, edition, bucket type, actual replica count, Java SDK, and Spring Data version**; in-depth academic QA belongs to STEP 6 separately, not STEP 4 Markdown authoring.

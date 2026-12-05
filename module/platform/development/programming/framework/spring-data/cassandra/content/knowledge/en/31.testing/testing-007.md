@@ -1,34 +1,34 @@
-# Kiểm thử khóa ghép, static column và kiểu dữ liệu lồng nhau
+# Testing Composite Keys, Static Columns, and Nested Data Types
 
-Trong **Spring Data Cassandra**, một bài kiểm thử thành công ở lớp repository chưa chắc chứng minh mô hình dữ liệu đúng. Một entity có thể lưu và đọc lại được, nhưng truy vấn vẫn chọn sai partition; một trường `static` có thể bị cập nhật ngoài ý muốn cho toàn bộ partition; một đối tượng lồng nhau có thể bị mất giá trị khi chuyển đổi giữa Java và CQL. Các lỗi này thường chỉ lộ rõ khi chạy trên **Apache Cassandra thật**, với nhiều dòng, nhiều partition và dữ liệu có cấu trúc phức tạp.
+In **Spring Data Cassandra**, a passing test at the repository layer does not necessarily prove the data model is right. An entity can save and read back, yet queries may still hit the wrong partition; a `static` field may be updated unintentionally across an entire partition; a nested object may lose values when converting between Java and CQL. These bugs often surface only when running against **real Apache Cassandra** with multiple rows, multiple partitions, and complex structured data.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_DATA_CASSANDRA**. Phạm vi bao gồm entity mapping, repository, `CassandraTemplate`/CQL và cách kiểm tra thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng. Trọng tâm là xây dựng một bộ **integration test có ý nghĩa** cho ba nhóm tính năng: **khóa chính ghép (composite primary key)**, **static column**, và **kiểu dữ liệu lồng nhau (nested UDT/collection)**.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_CASSANDRA** module. The scope covers entity mapping, repositories, `CassandraTemplate`/CQL, and verifying query-driven table design, partition keys, consistency, paging, and performance. The focus is on building a **meaningful integration test suite** for three feature groups: **composite primary keys**, **static columns**, and **nested data types (nested UDTs/collections)**.
 
-> **Nguyên tắc:** Với các hành vi phụ thuộc mô hình lưu trữ của Cassandra, phải kiểm tra cả dữ liệu truy vấn thực tế ở CQL lẫn kết quả ánh xạ của Spring Data. Mock repository phù hợp cho logic nghiệp vụ thuần túy, nhưng không thể thay Cassandra để xác minh partition, clustering, static column hay `frozen` UDT.
+> **Principle:** For behaviors that depend on Cassandra's storage model, verify both actual query data at the CQL level and Spring Data mapping results. Mocked repositories fit pure business logic, but cannot replace Cassandra to validate partitions, clustering, static columns, or `frozen` UDTs.
 
-## 1. Mục tiêu kiểm thử
+## 1. Testing Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tách rõ partition key và clustering key trong một composite key, đồng thời kiểm tra ranh giới truy vấn và thứ tự trả về.
-2. Kiểm tra annotation Spring Data như `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@PrimaryKey` và khóa ID sử dụng cho repository.
-3. Xác nhận rằng một `static column` dùng chung cho các dòng trong **cùng partition**, nhưng không lan sang partition khác.
-4. Kiểm tra ánh xạ và round-trip của UDT, UDT lồng trong UDT, `list`, `set` và `map`; hiểu vai trò của `frozen`.
-5. Đánh giá các ca lỗi: thiếu thành phần khóa, ghi trùng primary key, thứ tự timestamp, null/empty collection, cập nhật một phần UDT, xóa dòng và thay đổi schema.
-6. Tổ chức integration test ổn định với Cassandra dùng riêng cho kiểm thử, có dữ liệu độc lập, assertion dựa trên hành vi CQL và kiểm tra hiệu năng cơ bản.
+1. Clearly separate partition keys and clustering keys in a composite key, and verify query boundaries and return ordering.
+2. Test Spring Data annotations such as `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@PrimaryKey`, and the ID key used for repositories.
+3. Confirm that a `static column` is shared across rows in the **same partition**, without leaking into other partitions.
+4. Test mapping and round-trips of UDTs, UDTs nested inside UDTs, `list`, `set`, and `map`; understand the role of `frozen`.
+5. Evaluate failure cases: missing key components, duplicate primary key writes, timestamp ordering, null/empty collections, partial UDT updates, row deletions, and schema changes.
+6. Structure stable integration tests using a dedicated test Cassandra instance, isolated data, CQL-behavior-driven assertions, and basic performance checks.
 
-## 2. Tình huống mẫu: nhật ký hoạt động theo khách hàng
+## 2. Sample Scenario: Customer Activity Log
 
-Giả sử hệ thống phải thực hiện những truy vấn sau:
+Suppose the system must serve the following queries:
 
-- Lấy hoạt động gần nhất của một khách hàng trong một tenant.
-- Xem chi tiết hoạt động theo khóa đầy đủ.
-- Hiển thị phân khúc khách hàng hiện tại ngay trong danh sách hoạt động.
-- Lưu địa chỉ giao hàng và danh sách mặt hàng có cấu trúc lồng nhau.
+- Retrieve the most recent activities of a customer within a tenant.
+- View activity details by full key.
+- Display the customer's current segment directly within the activity list.
+- Store shipping addresses and lists of items with nested structures.
 
-Một mô hình phù hợp là bảng `activity_by_customer`. Ta dùng khóa partition ghép `(tenant_id, customer_id)` để hai tenant có cùng mã khách hàng không đọc lẫn dữ liệu; khóa clustering `(occurred_at, activity_id)` để sắp xếp hoạt động theo thời gian và phân biệt các sự kiện xảy ra cùng mili giây.
+A suitable model is the `activity_by_customer` table. We use a composite partition key `(tenant_id, customer_id)` so two tenants sharing the same customer ID do not cross-read data; and clustering keys `(occurred_at, activity_id)` to sort activities chronologically and disambiguate events occurring within the same millisecond.
 
-### 2.1. CQL schema cho toàn bộ bài
+### 2.1. CQL Schema for the Entire Lesson
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS knowledge_test
@@ -73,59 +73,59 @@ CREATE TABLE IF NOT EXISTS knowledge_test.activity_by_customer (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, activity_id ASC);
 ~~~
 
-**Giải nghĩa các thành phần:**
+**Explanation of components:**
 
-| Thành phần | Chức năng | Điều cần kiểm thử |
+| Component | Role | What to Test |
 |---|---|---|
-| `tenant_id` + `customer_id` | Composite partition key | Mọi thao tác dựa trên partition phải cung cấp **đủ cả hai** |
-| `occurred_at` | Clustering key thứ nhất, giảm dần | Dòng mới hơn xuất hiện trước |
-| `activity_id` | Clustering key thứ hai, tăng dần | Tạo tính duy nhất khi cùng thời điểm; thứ tự tie-breaker |
-| `customer_segment` | Static column dạng `text` | Cùng giá trị trong partition, độc lập giữa các partition |
-| `default_address` | Static column dạng frozen UDT | Cập nhật một địa chỉ chung, đọc thấy ở mọi dòng cùng partition |
-| `shipping_address` | Frozen UDT thông thường | Mỗi hoạt động có địa chỉ riêng; thay cả giá trị khi cập nhật |
-| `labels` | `set<text>` | Không có phần tử trùng và không có thứ tự theo insertion |
-| `metadata` | `map<text,text>` | Cặp key/value, thay thế một key không tác động key khác |
-| `items` | `list<frozen<item_snapshot>>` | Thứ tự danh sách và trường UDT lồng nhau được bảo toàn |
+| `tenant_id` + `customer_id` | Composite partition key | Every partition-based operation must supply **both** |
+| `occurred_at` | First clustering key, descending | Newer rows appear first |
+| `activity_id` | Second clustering key, ascending | Guarantees uniqueness on equal timestamps; tie-breaker ordering |
+| `customer_segment` | `text` static column | Shared value within a partition, independent across partitions |
+| `default_address` | Frozen UDT static column | Updating one shared address is visible to every row in the same partition |
+| `shipping_address` | Regular frozen UDT | Each activity has its own address; replaces entire value on update |
+| `labels` | `set<text>` | No duplicate elements and no insertion-order guarantee |
+| `metadata` | `map<text,text>` | Key/value pairs; replacing one key does not affect other keys |
+| `items` | `list<frozen<item_snapshot>>` | List ordering and nested UDT fields are preserved |
 
-Bài sử dụng `SimpleStrategy` với một replica **chỉ cho môi trường kiểm thử đơn giản**. Production phải thiết kế replication theo topology thực tế, thường là `NetworkTopologyStrategy`. Tên keyspace trong các câu ví dụ là cố định để dễ đọc; test chạy song song có thể cấp keyspace riêng cho từng suite.
+This lesson uses `SimpleStrategy` with one replica **only for simple test environments**. Production must design replication for real topology, typically `NetworkTopologyStrategy`. The keyspace name in the example statements is fixed for readability; parallel tests can assign a separate keyspace per suite.
 
-### 2.2. Các bất biến cần được chứng minh
+### 2.2. Invariants That Must Be Proven
 
 ~~~mermaid
 flowchart TD
-    A["(tenant_id, customer_id)"] --> P["Một partition"]
+    A["(tenant_id, customer_id)"] --> P["One partition"]
     P --> S["customer_segment STATIC"]
     P --> D["default_address STATIC"]
     P --> C1["occurred_at t2 / activity_id B"]
     P --> C2["occurred_at t1 / activity_id A"]
     C1 --> U1["shipping_address, labels, metadata, items"]
     C2 --> U2["shipping_address, labels, metadata, items"]
-    Q["Một partition khác"] --> S2["STATIC độc lập"]
+    Q["Another partition"] --> S2["Independent STATIC"]
 ~~~
 
-Bộ kiểm thử phải chứng minh rằng:
+The test suite must prove that:
 
-- Đổi `customer_id` **hoặc** `tenant_id` chuyển sang partition khác.
-- Đổi `occurred_at` hoặc `activity_id` tạo **khóa dòng khác**, không phải cập nhật primary key tại chỗ.
-- Mọi dòng trong cùng partition nhìn thấy cùng một giá trị `customer_segment` và `default_address` hiện tại.
-- UDT và collection của từng hoạt động không bị lẫn với dữ liệu hoạt động khác.
-- Dữ liệu ánh xạ Java khớp với CQL ở đúng khóa, đúng kiểu và đúng độ chính xác mà Cassandra lưu.
+- Changing `customer_id` **or** `tenant_id` switches to a different partition.
+- Changing `occurred_at` or `activity_id` creates a **different row key**, rather than updating the primary key in place.
+- Every row in the same partition sees the same current `customer_segment` and `default_address` values.
+- UDTs and collections of one activity do not bleed into another activity's data.
+- Java-mapped data matches CQL in exact keys, types, and the precision stored by Cassandra.
 
-## 3. Chuẩn bị integration test
+## 3. Preparing Integration Tests
 
-### 3.1. Công cụ và phạm vi
+### 3.1. Tools and Scope
 
-Một bộ kiểm thử thường dùng JUnit 5, AssertJ, Spring Boot Test/Spring Data Cassandra, DataStax Java Driver và **Testcontainers Cassandra**. Có thể dùng `@DataCassandraTest` cho repository/mapping, hoặc `@SpringBootTest` khi cần toàn bộ cấu hình ứng dụng. Version của Spring Boot, Spring Data, Java Driver và Testcontainers phải tương thích nhau.
+A typical test suite uses JUnit 5, AssertJ, Spring Boot Test/Spring Data Cassandra, DataStax Java Driver, and **Testcontainers Cassandra**. You can use `@DataCassandraTest` for repositories/mapping, or `@SpringBootTest` when full application configuration is needed. Versions of Spring Boot, Spring Data, Java Driver, and Testcontainers must be compatible.
 
-Cần có:
+Prerequisites:
 
-1. Cassandra chạy trong container, hoặc một cụm test cô lập có phiên bản phù hợp production.
-2. Keyspace và schema được dựng **trước khi** khởi tạo repository cần truy cập bảng/UDT.
-3. `CqlSession` do Spring quản lý hoặc dùng riêng cho câu CQL kiểm chứng.
-4. Bộ dữ liệu nhỏ với **ít nhất hai partition, hai dòng trong một partition, hai dòng trùng timestamp**, cùng UDT/collection khác nhau.
-5. Cơ chế dọn dữ liệu sau test bằng khóa biết trước hoặc keyspace/schema riêng; không xóa dữ liệu của môi trường dùng chung.
+1. Cassandra running in a container, or an isolated test cluster matching the production version.
+2. Keyspace and schema built **before** initializing repositories that access the tables/UDTs.
+3. A `CqlSession` managed by Spring or opened separately for verification CQL statements.
+4. A small dataset with **at least two partitions, two rows in one partition, two rows sharing a timestamp**, plus varied UDTs/collections.
+5. Post-test cleanup via known keys or dedicated keyspaces/schemas; never delete data in shared environments.
 
-Ví dụ khung triển khai dựa trên Testcontainers và Java Driver:
+Example skeleton using Testcontainers and the Java Driver:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -152,10 +152,10 @@ class ActivityCqlIntegrationTest {
             .withLocalDatacenter(cassandra.getLocalDatacenter())
             .build();
 
-        // Tạo keyspace, UDT và bảng từ schema ở mục 2,
-        // rồi seed dữ liệu riêng của từng ca kiểm thử.
-        // Không dùng USE keyspace để thay đổi ngữ cảnh
-        // của session đang được chia sẻ.
+        // Create keyspace, UDTs, and tables from the schema in Section 2,
+        // then seed per-test-case data.
+        // Do not run USE keyspace to mutate the context
+        // of a shared session.
     }
 
     @AfterAll
@@ -167,32 +167,32 @@ class ActivityCqlIntegrationTest {
 
     @Test
     void canConnectToCassandra() {
-        // Test thực tế sẽ chạy assertions ở các mục tiếp theo.
+        // Actual tests will run assertions in the sections below.
     }
 }
 ~~~
 
-Đây là **khung**, chưa phải class có thể chạy độc lập: phải thêm lệnh tạo schema, seed và assertion. Package/API Testcontainers có thể khác giữa các major version; ví dụ trên theo cách dùng phổ biến ở nhánh Testcontainers 1.x. Với Testcontainers 2.x, tra lại artifact và package tương ứng. Nên khóa phiên bản image Cassandra để test không thay đổi hành vi ngoài ý muốn theo thời gian.
+This is a **skeleton**, not a standalone runnable class: you must add schema creation, seeding, and assertions. Testcontainers packages/APIs can differ across major versions; the example above follows common usage in Testcontainers 1.x. For Testcontainers 2.x, check the corresponding artifact and package. Pin the Cassandra image version so tests do not change behavior unexpectedly over time.
 
-Nếu tích hợp Spring Boot, cấu hình các thuộc tính `spring.cassandra.contact-points`, `spring.cassandra.port`, `spring.cassandra.local-datacenter`, `spring.cassandra.keyspace-name` và schema initialization cho đúng phiên bản Boot đang chạy. Testcontainers có thể cấp host/port động; không hard-code `localhost:9042`.
+When integrating with Spring Boot, configure `spring.cassandra.contact-points`, `spring.cassandra.port`, `spring.cassandra.local-datacenter`, `spring.cassandra.keyspace-name`, and schema initialization for your running Boot version. Testcontainers provides dynamic host/port; never hardcode `localhost:9042`.
 
-### 3.2. Dữ liệu seed có chủ ý
+### 3.2. Intentional Seed Data
 
-Thay vì seed hàng trăm dòng ngẫu nhiên, dùng dữ liệu sao cho mỗi dòng phân biệt được một tính chất:
+Instead of seeding hundreds of random rows, craft data so each row distinguishes a specific property:
 
-| Bản ghi | Partition | Thời gian | Activity ID | Mục tiêu |
+| Record | Partition | Timestamp | Activity ID | Purpose |
 |---|---|---|---|---|
-| `A1` | `(tenant-A, customer-X)` | 09:00:00.000 | UUID nhỏ hơn | Thứ tự khi trùng thời gian |
-| `A2` | `(tenant-A, customer-X)` | 09:00:00.000 | UUID lớn hơn | Thứ tự khi trùng thời gian |
-| `A3` | `(tenant-A, customer-X)` | 10:00:00.000 | UUID khác | Kiểm tra DESC theo thời gian |
-| `B1` | `(tenant-A, customer-Y)` | 11:00:00.000 | UUID khác | Tách theo customer |
-| `C1` | `(tenant-B, customer-X)` | 12:00:00.000 | UUID khác | Tách theo tenant dù cùng customer |
+| `A1` | `(tenant-A, customer-X)` | 09:00:00.000 | Smaller UUID | Ordering on timestamp collision |
+| `A2` | `(tenant-A, customer-X)` | 09:00:00.000 | Larger UUID | Ordering on timestamp collision |
+| `A3` | `(tenant-A, customer-X)` | 10:00:00.000 | Different UUID | Verify `DESC` ordering by time |
+| `B1` | `(tenant-A, customer-Y)` | 11:00:00.000 | Different UUID | Isolation by customer |
+| `C1` | `(tenant-B, customer-X)` | 12:00:00.000 | Different UUID | Isolation by tenant despite same customer |
 
-Dùng các UUID **cố định trong từng test** để biết chính xác thứ tự so sánh; không phụ thuộc vào UUID ngẫu nhiên có thể thay đổi giữa các lần chạy.
+Use **deterministic UUIDs per test** so comparison order is known; never rely on random UUIDs that may change order between runs.
 
-Khi tạo `Instant`, chọn các thời điểm tròn mili giây. Kiểu Cassandra `timestamp` lưu theo độ chính xác mili giây; so sánh một `Instant` có nanosecond bất kỳ với giá trị đọc lại có thể gây test sai vì mất độ chính xác.
+When creating `Instant` values, pick timestamps rounded to milliseconds. Cassandra's `timestamp` type stores millisecond precision; comparing an `Instant` with arbitrary nanoseconds against a read-back value can fail due to precision truncation.
 
-Ví dụ:
+Example:
 
 ~~~java
 UUID tenantA = UUID.fromString(
@@ -204,19 +204,19 @@ Instant time9 = Instant.parse("2026-11-25T09:00:00.000Z");
 Instant time10 = Instant.parse("2026-11-25T10:00:00.000Z");
 ~~~
 
-Dùng timezone `UTC` làm chuẩn khi tạo test timestamp; không phụ thuộc múi giờ máy chạy CI.
+Standardize on the `UTC` timezone when creating test timestamps; avoid depending on the CI runner's local timezone.
 
-### 3.3. Không phụ thuộc vào thứ tự và trạng thái giữa các test
+### 3.3. Do Not Depend on Execution Order or State Across Tests
 
-Cassandra không bảo đảm thứ tự kết quả toàn cục ngoài cách truy cập đã được thiết kế. Test thứ tự chỉ nên kiểm tra trong một partition khi query áp dụng đúng clustering order. Mỗi test nên tự seed và dọn dữ liệu của mình hoặc chạy trên keyspace riêng; tránh dùng thứ tự chạy JUnit làm điều kiện tiên quyết.
+Cassandra does not guarantee global result ordering outside the designed access pattern. Ordering tests should only verify order within a single partition when the query applies the right clustering order. Each test should seed and clean up its own data or run in a separate keyspace; avoid relying on JUnit execution order as a prerequisite.
 
-Trong môi trường test một node, kết quả thường nhất quán ngay sau write thành công, nhưng đừng đưa giả định “mọi replica tức thời đồng bộ” vào một bài test multi-node. Với trường hợp có retry/timeout, kiểm tra theo một hạn chót có giới hạn thay vì `Thread.sleep` cố định và hy vọng hệ thống đã kịp cập nhật.
+In a single-node test environment, results usually appear immediately consistent after a write succeeds, but do not carry the assumption that "every replica syncs instantaneously" into a multi-node test. For retry/timeout cases, poll up to a bounded deadline instead of using a fixed `Thread.sleep` and hoping the system caught up.
 
-## 4. Kiểm thử mapping khóa chính ghép
+## 4. Testing Composite Primary Key Mapping
 
-### 4.1. Cấu trúc mapping Spring Data
+### 4.1. Spring Data Mapping Structure
 
-Với khóa `((tenant_id, customer_id), occurred_at, activity_id)`, entity có thể được ánh xạ theo mô hình:
+With primary key `((tenant_id, customer_id), occurred_at, activity_id)`, the entity can be mapped as follows:
 
 ~~~java
 import java.io.Serializable;
@@ -256,8 +256,8 @@ public class ActivityKey implements Serializable {
         ordering = Ordering.ASCENDING)
     private UUID activityId;
 
-    // Constructor(s), getter/setter và equals/hashCode
-    // phải được hiện thực đầy đủ trong mã production.
+    // Constructor(s), getters/setters, and equals/hashCode
+    // must be fully implemented in production code.
 }
 ~~~
 
@@ -271,8 +271,8 @@ public class ActivityByCustomer {
     @PrimaryKey
     private ActivityKey id;
 
-    // Các cột khác xem mục 6.
-    // Constructor(s), getter/setter theo mapping strategy.
+    // Other columns see Section 6.
+    // Constructor(s), getters/setters per mapping strategy.
 }
 ~~~
 
@@ -284,13 +284,13 @@ public interface ActivityRepository
 }
 ~~~
 
-Ở đây `ActivityKey` được cắt gọn để tập trung vào annotation; để mã chạy thật, cần hàm tạo và truy cập property tương thích Spring Data, cùng `equals/hashCode` so sánh **đủ bốn thành phần khóa**. Nếu dùng `record` hoặc immutable mapping, kiểm tra khả năng hỗ trợ của đúng phiên bản Spring Data đang dùng.
+Here `ActivityKey` is trimmed to focus on annotations; to run in real code, add constructors and property accessors compatible with Spring Data, plus `equals/hashCode` comparing **all four key components**. If using Java `record` or immutable mapping, verify support in your exact Spring Data version.
 
-Một lỗi hay gặp là đưa hai cột partition vào hai vị trí không tương ứng schema CQL, hoặc quên đánh dấu `type = PARTITIONED` cho `customer_id`. Unit test chỉ kiểm tra annotation hiện diện không đủ; hãy chạy round-trip và truy vấn CQL để xác nhận thứ tự/key thực tế.
+A common mistake is assigning the two partition columns ordinals or types that do not match the CQL schema, or forgetting `type = PARTITIONED` on `customer_id`. Unit tests that merely inspect annotations via reflection are not enough; run round-trips and CQL queries to confirm real key/ordering behavior.
 
-### 4.2. Ca test 1 — Truy vấn chỉ đọc một partition
+### 4.2. Test Case 1 — Query Reading Exactly One Partition
 
-Truy vấn hợp lệ:
+Valid query:
 
 ~~~sql
 SELECT occurred_at, activity_id, kind
@@ -298,14 +298,14 @@ FROM knowledge_test.activity_by_customer
 WHERE tenant_id = ? AND customer_id = ?;
 ~~~
 
-Assertion:
+Assertions:
 
-- Lấy đúng `A1`, `A2`, `A3`, không lẫn `B1` hay `C1`.
-- `A3` (10:00) xuất hiện trước các dòng 09:00.
-- Ở 09:00, `A1` và `A2` xuất hiện theo thứ tự tăng dần của `activity_id` nếu schema quy định `ASC`.
-- Kết quả không thay đổi ý nghĩa khi test chạy lại với thứ tự INSERT khác nhau.
+- Returns `A1`, `A2`, `A3`, without mixing in `B1` or `C1`.
+- `A3` (10:00) appears before the 09:00 rows.
+- At 09:00, `A1` and `A2` appear in ascending `activity_id` order as declared by `ASC` in the schema.
+- Results remain unchanged regardless of the order in which rows were inserted.
 
-Java minh họa assertion bằng Java Driver và AssertJ:
+Illustrative Java assertions using Java Driver and AssertJ:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.Row;
@@ -326,39 +326,39 @@ assertThat(rows)
     .containsExactly(idAt10, idAt9Smaller, idAt9Larger);
 ~~~
 
-Đoạn test giả định dữ liệu `A1/A2/A3` đã được seed với các ID `idAt9Smaller`, `idAt9Larger`, `idAt10` tương ứng. Phần quan trọng là assertion về **thứ tự đọc thực tế**, không chỉ kiểm tra `size() == 3`.
+This snippet assumes `A1/A2/A3` were seeded with IDs `idAt9Smaller`, `idAt9Larger`, and `idAt10` respectively. The key part is asserting the **actual read order**, not just checking `size() == 3`.
 
-### 4.3. Ca test 2 — Thiếu một thành phần partition key
+### 4.3. Test Case 2 — Missing One Component of the Partition Key
 
-Truy vấn dưới đây không thuộc mẫu truy vấn mà bảng được thiết kế để hỗ trợ:
+The query below does not match the access pattern the table was designed to support:
 
 ~~~sql
--- Thiếu tenant_id trong composite partition key:
+-- Missing tenant_id in the composite partition key:
 SELECT *
 FROM knowledge_test.activity_by_customer
 WHERE customer_id = ?;
 ~~~
 
-Cassandra thông thường từ chối truy vấn không cung cấp đủ partition key nếu không có cơ chế truy cập phù hợp. Test cần xác nhận câu truy vấn này **không được dùng nhầm trong production**, không thêm `ALLOW FILTERING` để biến test thành xanh.
+Cassandra normally rejects queries that omit part of the partition key when no supporting access mechanism exists. Tests should ensure this query **is not accidentally used in production**, without adding `ALLOW FILTERING` to force the test green.
 
-Nếu cần truy vấn “mọi tenant có customer X”, thiết kế thêm bảng/trục tra cứu phù hợp hoặc thay đổi hợp đồng API. Không nên sửa sai bằng cách để một truy vấn scan dữ liệu trên cả cluster.
+If you need to query "every tenant containing customer X," design an additional lookup table/axis or adjust the API contract. Do not patch the design flaw by letting a query scan data cluster-wide.
 
-### 4.4. Ca test 3 — Khóa đầy đủ phân biệt các dòng
+### 4.4. Test Case 3 — Full Key Distinguishes Rows
 
-Seed hai activity cùng `tenant_id`, `customer_id` và `occurred_at` nhưng khác `activity_id`.
+Seed two activities sharing `tenant_id`, `customer_id`, and `occurred_at`, but differing in `activity_id`.
 
-Kỳ vọng:
+Expectations:
 
-- `findById(new ActivityKey(..., idA))` đọc đúng A.
-- `findById(new ActivityKey(..., idB))` đọc đúng B.
-- Ghi hai lần cùng **bốn giá trị khóa** là upsert cùng logical row theo CQL, không sinh thêm dòng.
-- Đổi một thành phần primary key là thao tác tạo dòng mới theo khóa khác; nếu muốn “di chuyển”, ứng dụng phải xóa khóa cũ có chủ đích.
+- `findById(new ActivityKey(..., idA))` reads A.
+- `findById(new ActivityKey(..., idB))` reads B.
+- Writing twice with the exact same **four key values** is a CQL upsert of the same logical row, producing no extra row.
+- Changing any component of the primary key creates a new row under a different key; to "move" an entry, the application must intentionally delete the old key.
 
-Một phép kiểm tra chỉ nhìn cột `kind` có thể vô tình pass nếu hai activity có giá trị giống nhau. Hãy kiểm tra ID, timestamp và ít nhất một payload khác biệt.
+A test checking only the `kind` column can pass by accident if both activities share the same kind. Assert IDs, timestamps, and at least one differing payload field.
 
-### 4.5. Ca test 4 — Mapping equals/hashCode và cache
+### 4.5. Test Case 4 — Key `equals/hashCode` and Caching
 
-Composite key dùng làm định danh repository và thường được đưa vào `Map`/`Set` hoặc cache. Kiểm thử:
+Composite keys serve as repository identifiers and are frequently placed in `Map`/`Set` or caches. Test:
 
 ~~~java
 ActivityKey k1 = new ActivityKey(
@@ -373,13 +373,13 @@ assertThat(k1.hashCode()).isEqualTo(k2.hashCode());
 assertThat(k1).isNotEqualTo(k3);
 ~~~
 
-Ví dụ giả định có constructor đủ bốn tham số. Nếu key mutable và thay đổi sau khi đưa vào `HashMap`, kết quả lookup có thể không ổn định; cân nhắc immutable key. Đây là unit test hợp lý, nhưng vẫn cần integration test để kiểm chứng CQL mapping.
+This example assumes a four-argument constructor. If a key is mutable and altered after insertion into a `HashMap`, lookup results become unstable; consider immutable keys. This is a valid unit test, though integration tests are still needed to verify CQL mapping.
 
-## 5. Kiểm thử static column đúng phạm vi partition
+## 5. Testing Static Columns Within Partition Scope
 
-### 5.1. Tính chất cần hiểu
+### 5.1. Property to Understand
 
-Trong Cassandra, `static column` có một giá trị logic ở **cấp partition**, không phải giá trị riêng của từng dòng clustering. Vì thế `customer_segment` của A1, A2, A3 được đọc là giống nhau nếu cả ba thuộc `(tenant-A, customer-X)`. Khách hàng Y hoặc tenant B có static value khác.
+In Cassandra, a `static column` holds one logical value at the **partition level**, rather than per clustering row. Thus `customer_segment` reads identically across A1, A2, and A3 since all three belong to `(tenant-A, customer-X)`. Customer Y or tenant B holds a separate static value.
 
 ~~~sql
 UPDATE knowledge_test.activity_by_customer
@@ -387,19 +387,19 @@ SET customer_segment = 'PREMIUM'
 WHERE tenant_id = ? AND customer_id = ?;
 ~~~
 
-Đây là **cập nhật static column với điều kiện partition key**, không cần `occurred_at` và `activity_id`. Trái lại, cập nhật cột thông thường như `kind` cần khóa clustering thích hợp để xác định dòng.
+This is a **static column update conditioned on the partition key**, requiring neither `occurred_at` nor `activity_id`. Conversely, updating a regular column such as `kind` requires the appropriate clustering keys to identify the target row.
 
-### 5.2. Ca test 5 — Một lần ghi, nhiều dòng đọc cùng giá trị
+### 5.2. Test Case 5 — One Write, Multiple Rows Read the Same Value
 
-**Arrange:** seed A1/A2/A3 cùng partition, rồi ghi `customer_segment = PREMIUM` bằng câu CQL trên.
+**Arrange:** seed A1/A2/A3 in the same partition, then write `customer_segment = PREMIUM` using the CQL statement above.
 
-**Act:** đọc ba dòng theo composite partition key.
+**Act:** read the three rows by composite partition key.
 
 **Assert:**
 
-- Cả A1/A2/A3 đều trả `PREMIUM`.
-- Không có thêm một dòng hoạt động mới do thao tác chỉ cập nhật static.
-- `kind` và `items` của từng dòng giữ nguyên.
+- All of A1/A2/A3 return `PREMIUM`.
+- No new activity row is created by an operation that only updates static columns.
+- `kind` and `items` of each row remain unchanged.
 
 ~~~sql
 SELECT activity_id, customer_segment, kind
@@ -407,21 +407,21 @@ FROM knowledge_test.activity_by_customer
 WHERE tenant_id = ? AND customer_id = ?;
 ~~~
 
-Sau đó cập nhật static thành `STANDARD` và đọc lại, cả ba dòng phải cùng nhìn thấy `STANDARD`. Test xác nhận **hành vi chia sẻ**, không kiểm tra mỗi entity ghi static riêng rồi hy vọng cùng giá trị.
+Next, update the static column to `STANDARD` and read again; all three rows must observe `STANDARD`. The test verifies **shared partition behavior**, rather than writing the static field on every entity individually and expecting the same result.
 
-### 5.3. Ca test 6 — Partition khác không bị ảnh hưởng
+### 5.3. Test Case 6 — Other Partitions Are Unaffected
 
-Seed ba partition:
+Seed three partitions:
 
 - P1 = `(tenant-A, customer-X)`, segment `PREMIUM`.
 - P2 = `(tenant-A, customer-Y)`, segment `BASIC`.
 - P3 = `(tenant-B, customer-X)`, segment `PARTNER`.
 
-Sau khi cập nhật P1 thành `STANDARD`, đọc P2/P3 và xác nhận vẫn là `BASIC`/`PARTNER`. Đây là ca có giá trị cao: chỉ một tenant hoặc customer khác đủ phát hiện lỗi binding thiếu thành phần của composite partition key.
+After updating P1 to `STANDARD`, read P2 and P3 and verify they remain `BASIC` and `PARTNER`. This is a high-value test: varying just one tenant or customer catches binding bugs that omit part of the composite partition key.
 
-### 5.4. Ca test 7 — Trường static trong Spring Data
+### 5.4. Test Case 7 — Static Fields in Spring Data
 
-Ở lớp entity, trường static cần được ánh xạ nhất quán với schema, ví dụ:
+At the entity layer, static fields must be mapped consistently with the schema, for example:
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -442,23 +442,23 @@ public class ActivityByCustomer {
     @Column("kind")
     private String kind;
 
-    // Các trường payload khác và accessor/constructor.
+    // Other payload fields and accessors/constructors.
 }
 ~~~
 
-Khi dùng `repository.save(entity)` hoặc `CassandraTemplate.insert/update`, cần kiểm thử đường ghi thật. Không nên cho rằng ghi một dòng có property static bằng `null` luôn vô hại: cách mapper tạo CQL và xử lý null/unset tùy API/phiên bản có thể ảnh hưởng static value của cả partition. Trong integration test, chạy đường ghi với payload thiếu static và xác nhận trạng thái sau khi đọc lại bằng CQL.
+When using `repository.save(entity)` or `CassandraTemplate.insert/update`, test the real write path. Never assume that saving a row whose static property is `null` is always harmless: how the mapper generates CQL and handles null/unset values depends on the API/version and can overwrite the static value for the entire partition. In integration tests, exercise the write path with a payload lacking static values and check the resulting state by reading back via CQL.
 
-**Ca kiểm thử đề xuất:**
+**Recommended test case:**
 
 1. Seed static `customer_segment = PREMIUM`.
-2. Ghi activity mới bằng đường repository với field static không được cung cấp.
-3. Đọc lại tất cả activity trong partition.
-4. Xác nhận static còn `PREMIUM` nếu đây là hợp đồng ứng dụng mong muốn.
-5. Nếu phát hiện mapper tạo lệnh xóa/ghi null ngoài ý muốn, đổi cách ghi để chỉ mutate cột cần thiết (ví dụ câu CQL rõ ràng hoặc cơ chế insert/update có kiểm soát).
+2. Write a new activity via the repository with the static field omitted (`null`).
+3. Read back all activities in the partition.
+4. Assert the static column remains `PREMIUM` if that is the desired application contract.
+5. If the mapper emits an unintended delete or null write, adjust the write strategy to mutate only intended columns (such as explicit CQL or controlled insert/update options).
 
-Không lấy kết quả của `save(entity)` làm bằng chứng rằng static column được bảo toàn; **đọc lại Cassandra**.
+Do not treat `save(entity)` returning without error as proof that static columns were preserved; **read Cassandra back**.
 
-### 5.5. Ca test 8 — Xóa dòng và xóa static là hai việc khác nhau
+### 5.5. Test Case 8 — Deleting a Row vs. Deleting a Static Column
 
 ~~~sql
 DELETE FROM knowledge_test.activity_by_customer
@@ -468,9 +468,9 @@ WHERE tenant_id = ?
   AND activity_id = ?;
 ~~~
 
-Đây là thao tác xóa **một clustering row**. Nếu còn các activity cùng partition, `customer_segment` phải vẫn đọc được ở chúng. Xóa nhiều clustering row cũng không tương đương với xóa toàn partition.
+This deletes **one clustering row**. As long as other activities remain in the same partition, `customer_segment` remains readable on them. Deleting multiple clustering rows is also not equivalent to deleting the whole partition.
 
-Muốn xóa riêng static:
+To delete only the static column:
 
 ~~~sql
 DELETE customer_segment
@@ -478,21 +478,21 @@ FROM knowledge_test.activity_by_customer
 WHERE tenant_id = ? AND customer_id = ?;
 ~~~
 
-Sau đó đọc lại các activity, `customer_segment` không còn giá trị (thường là `null` ở tầng Java nếu schema/mapping cho phép). Dữ liệu `kind` và `items` của từng activity phải còn nguyên.
+Upon reading the activities back, `customer_segment` no longer has a value (typically `null` in Java if permitted by schema/mapping). `kind` and `items` on each activity must remain intact.
 
-Có thể tồn tại **partition chỉ chứa static value mà chưa có clustering row**. Hành vi kết quả `SELECT` và cách mapper materialize “static-only row” cần được kiểm thử theo phiên bản Cassandra/Spring Data đang sử dụng; không mặc định đó là một activity có ID hợp lệ. Nếu ứng dụng cần một đối tượng hồ sơ khách hàng độc lập, cân nhắc bảng riêng theo khóa partition thay vì dựa vào pseudo-row của bảng activity.
+A **partition can exist containing only static values without any clustering rows**. `SELECT` result behavior and how the mapper materializes a "static-only row" should be tested on your exact Cassandra/Spring Data version; never assume it represents a valid activity with an ID. If the application needs an independent customer profile object, consider a dedicated table keyed by the partition key rather than relying on pseudo-rows in the activity table.
 
-### 5.6. Static column và cạnh tranh ghi
+### 5.6. Static Columns and Concurrent Write Contention
 
-Hai client ghi `customer_segment` cho cùng partition có thể cạnh tranh theo timestamp CQL/last-write-wins. Cassandra không tự đảm bảo segment được cập nhật theo “request đến sau” tại cấp nghiệp vụ khi hai request song song.
+Two clients writing `customer_segment` for the same partition race under CQL timestamp last-write-wins semantics. Cassandra does not automatically ensure the segment updates according to the business-level "later request" when two requests run concurrently.
 
-Test có thể cho hai client gửi lệnh khác nhau rồi kiểm tra hành vi ghi/đọc thực tế, nhưng **không dựa vào thứ tự luồng Java** làm đảm bảo kết quả cuối nếu không có điều kiện đồng bộ. Nếu segment là giá trị cần kiểm soát phiên bản, thiết kế thêm điều kiện/nguồn dữ liệu chuẩn phù hợp. Test race condition phải có điều kiện kỳ vọng rõ ràng trước khi viết assertion.
+Tests can send differing updates from two clients and inspect real write/read behavior, but **never rely on Java thread scheduling** to guarantee the final outcome without explicit synchronization conditions. If the segment requires version control, design appropriate conditional checks or authoritative sources. Race-condition tests must establish clear expected invariants before asserting.
 
-## 6. Kiểm thử nested UDT và collection
+## 6. Testing Nested UDTs and Collections
 
-### 6.1. Từ Java object sang CQL
+### 6.1. From Java Objects to CQL
 
-UDT giúp biểu diễn một cấu trúc có tên như địa chỉ hoặc vị trí. Trong ví dụ:
+UDTs represent named structures such as addresses or coordinates. In the example:
 
 ~~~text
 shipping_address
@@ -509,9 +509,9 @@ item_snapshot
     geo: geo_point
 ~~~
 
-`shipping_address` chứa `frozen<geo_point>`; `item_snapshot` chứa `frozen<shipping_address>`; cột `items` là `list<frozen<item_snapshot>>`. Cấu trúc lồng nhau đủ sâu để phát hiện việc bỏ sót field hoặc codec không biết kiểu bên trong.
+`shipping_address` holds `frozen<geo_point>`; `item_snapshot` holds `frozen<shipping_address>`; column `items` is `list<frozen<item_snapshot>>`. This nesting depth is deep enough to catch omitted fields or codecs unaware of inner types.
 
-Spring Data Cassandra có thể mapping UDT bằng `@UserDefinedType` và các field tương ứng:
+Spring Data Cassandra can map UDTs with `@UserDefinedType` and matching fields:
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -526,7 +526,7 @@ public class GeoPoint {
     @Column("lon")
     private Double lon;
 
-    // Constructor(s) và accessor.
+    // Constructor(s) and accessors.
 }
 
 @UserDefinedType("shipping_address")
@@ -541,7 +541,7 @@ public class ShippingAddress {
     @Column("geo")
     private GeoPoint geo;
 
-    // Constructor(s) và accessor.
+    // Constructor(s) and accessors.
 }
 
 @UserDefinedType("item_snapshot")
@@ -556,11 +556,11 @@ public class ItemSnapshot {
     @Column("destination")
     private ShippingAddress destination;
 
-    // Constructor(s) và accessor.
+    // Constructor(s) and accessors.
 }
 ~~~
 
-Và entity:
+And the entity:
 
 ~~~java
 @Table("activity_by_customer")
@@ -590,15 +590,15 @@ public class ActivityByCustomer {
     @Column("items")
     private List<ItemSnapshot> items;
 
-    // Constructor(s) và accessor.
+    // Constructor(s) and accessors.
 }
 ~~~
 
-Các class trên trình bày **hình dạng mapping**, không lặp lại getter/setter để tập trung vào dữ liệu. Trong dự án thật, phải đảm bảo entity/UDT có cách khởi tạo và property access tương thích phiên bản Spring Data. Tùy cấu hình converter, nested UDT hoặc collection UDT có thể cần `@CassandraType` hay custom conversion; test phải chứng minh mapping thực sự chạy được, không chỉ compile.
+The classes above show the **mapping shape**, omitting getters/setters to focus on data layout. In a real project, ensure entities/UDTs provide constructors and property access compatible with your Spring Data version. Depending on converter configuration, nested UDTs or UDT collections may need `@CassandraType` or custom converters; tests must prove the mapping actually runs, not merely compiles.
 
-### 6.2. Ca test 9 — Round-trip UDT lồng nhau
+### 6.2. Test Case 9 — Nested UDT Round-Trip
 
-Tạo activity với địa chỉ:
+Create an activity with address:
 
 ~~~text
 shipping_address:
@@ -609,14 +609,14 @@ shipping_address:
     lon: 106.701
 ~~~
 
-Ghi bằng repository, sau đó dùng **CQL đọc trực tiếp** và dùng repository đọc lại. Kỳ vọng:
+Write through the repository, then **read directly with CQL** and read back through the repository. Expectations:
 
-- `street`, `city` đúng.
-- `geo.lat` và `geo.lon` không bị đổi hoặc mất.
-- Kiểu `double` được so sánh với epsilon phù hợp nếu xử lý số thực có phép biến đổi; với round-trip cùng primitive double không biến đổi có thể so sánh chính xác các giá trị được chuẩn hóa.
-- Đọc repository trả object nested đúng và độc lập với object của activity khác.
+- `street` and `city` are accurate.
+- `geo.lat` and `geo.lon` are neither altered nor lost.
+- `double` values are compared within an appropriate epsilon if floating-point transformations occur; for untransformed primitive double round-trips, exact normalized values can be asserted.
+- Repository reads return accurate nested objects isolated from other activities' objects.
 
-Để kiểm tra tại tầng Driver thay vì chỉ dựa vào mapper:
+To inspect at the driver layer rather than relying solely on the mapper:
 
 ~~~java
 import com.datastax.oss.driver.api.core.data.UdtValue;
@@ -644,11 +644,11 @@ assertThat(geo.getDouble("lat")).isEqualTo(10.776);
 assertThat(geo.getDouble("lon")).isEqualTo(106.701);
 ~~~
 
-Khi một giá trị bên trong có thể null, trước khi gọi getter primitive như `getDouble` cần kiểm tra `isNull`; primitive getter không thay thế bài test cho null.
+When an inner value may be null, check `isNull` before calling primitive getters like `getDouble`; primitive getters do not replace null-handling tests.
 
-### 6.3. Ca test 10 — Danh sách UDT giữ đúng thứ tự
+### 6.3. Test Case 10 — List of UDTs Preserves Order
 
-Một activity gồm hai item:
+An activity with two items:
 
 ~~~text
 items:
@@ -666,37 +666,37 @@ items:
       geo: {lat: 21.03, lon: 105.85}
 ~~~
 
-Sau round-trip:
+After round-trip:
 
 - `items.size() == 2`.
-- Phần tử **đầu tiên vẫn là SKU-002**, phần tử thứ hai là SKU-001.
-- `quantity` và `destination.geo` của từng item đúng.
-- Item trong activity khác không bị trộn vào danh sách đang đọc.
+- The **first element is still SKU-002**, and the second is SKU-001.
+- `quantity` and `destination.geo` of each item are accurate.
+- Items from another activity are not mixed into the returned list.
 
-Bộ test không nên sắp xếp hai item trước khi so sánh, vì như vậy sẽ che mất lỗi mất thứ tự của `list`.
+Tests must not sort the two items before comparing, as that would mask list-ordering bugs.
 
-### 6.4. Ca test 11 — Set không có ý nghĩa thứ tự insertion
+### 6.4. Test Case 11 — Sets Have No Insertion-Order Guarantee
 
-Với `labels set<text>`, ghi danh sách từ Java có giá trị `["paid", "priority", "paid"]` sau khi chuẩn hóa thành `Set` sẽ chỉ còn hai phần tử. Assertion đúng là **tập phần tử**:
+For `labels set<text>`, writing a Java list `["paid", "priority", "paid"]` normalized into a `Set` leaves only two elements. The right assertion checks **element membership**:
 
 ~~~java
 assertThat(actualLabels)
     .containsExactlyInAnyOrder("paid", "priority");
 ~~~
 
-Không dùng `containsExactly("paid", "priority")` chỉ vì thứ tự insert ở test trông ổn. Cassandra `set` không định nghĩa thứ tự theo insertion như `list`. Nếu cần thứ tự có ý nghĩa nghiệp vụ, hãy dùng kiểu dữ liệu khác.
+Do not use `containsExactly("paid", "priority")` just because insertion order happens to appear stable in a test. A Cassandra `set` does not define insertion order like a `list`. If order carries business meaning, choose a different data type.
 
-### 6.5. Ca test 12 — Map kiểm tra key/value và cập nhật một phần
+### 6.5. Test Case 12 — Maps: Checking Key/Value Pairs and Partial Updates
 
-Với `metadata map<text,text>`:
+For `metadata map<text,text>`:
 
 ~~~text
-"source"  -> "mobile"
-"locale"  -> "vi-VN"
+"source"   -> "mobile"
+"locale"   -> "vi-VN"
 "campaign" -> "black-friday"
 ~~~
 
-Kiểm tra đủ key/value, đồng thời phân biệt key không tồn tại với key có giá trị khác. Khi muốn cập nhật một phần map, CQL hỗ trợ cú pháp phù hợp với non-frozen map:
+Check all key/value pairs, while distinguishing missing keys from keys holding different values. To update a single map entry, CQL supports syntax for non-frozen maps:
 
 ~~~sql
 UPDATE knowledge_test.activity_by_customer
@@ -707,11 +707,11 @@ WHERE tenant_id = ?
   AND activity_id = ?;
 ~~~
 
-Sau đó đọc lại, `locale` đổi còn `source` và `campaign` vẫn giữ nguyên. Đây là test quan trọng để phân biệt **cập nhật một phần map không frozen** với **thay cả UDT frozen**.
+Reading back confirms `locale` changed while `source` and `campaign` stayed intact. This is an important test to distinguish **partial updates on a non-frozen map** from **full replacement of a frozen UDT**.
 
-### 6.6. Ca test 13 — Frozen UDT được thay như một giá trị
+### 6.6. Test Case 13 — Frozen UDTs Are Replaced as a Single Value
 
-`shipping_address frozen<shipping_address>` được lưu như một giá trị đơn. Muốn đổi `city`, ứng dụng phải tạo giá trị UDT mới với **đủ nội dung muốn giữ** và ghi lại toàn bộ cột:
+`shipping_address frozen<shipping_address>` is stored as a single value. To change `city`, the application must construct a new UDT value containing **all content to keep** and overwrite the entire column:
 
 ~~~sql
 UPDATE knowledge_test.activity_by_customer
@@ -722,69 +722,69 @@ WHERE tenant_id = ?
   AND activity_id = ?;
 ~~~
 
-Không viết test giả định có thể cập nhật an toàn một field con của `frozen` UDT bằng cú pháp partial update. Hợp đồng của dữ liệu frozen là **thay toàn bộ giá trị**. Nếu tạo địa chỉ mới chỉ có `city`, các field không được mang theo có thể thành null.
+Do not write tests assuming you can safely partial-update a subfield of a `frozen` UDT. The contract of frozen data is **full-value replacement**. Creating a new address with only `city` populated can turn omitted fields into null.
 
-Ca test nên:
+The test case should:
 
-1. Seed địa chỉ đầy đủ gồm `street`, `city`, `geo`.
-2. Ghi một địa chỉ mới có `city` khác và giữ nguyên các field còn lại.
-3. Đọc lại toàn bộ địa chỉ, xác nhận không mất `street` hoặc `geo`.
-4. Kiểm tra mapping trả về object mới đúng như CQL.
+1. Seed a complete address with `street`, `city`, and `geo`.
+2. Write a new address with a different `city` while preserving the remaining fields.
+3. Read back the full address and assert neither `street` nor `geo` was lost.
+4. Verify the mapping returns the updated object identically to CQL.
 
-Trong hệ thống có ghi đồng thời, hai thao tác thay địa chỉ bằng hai UDT frozen có thể ghi đè nhau; kiểm thử lost update cần cơ chế điều kiện riêng nếu yêu cầu nghiệp vụ không cho mất thông tin.
+In systems with concurrent writes, two operations replacing an address with frozen UDTs can overwrite each other; testing lost updates requires separate conditional mechanisms if business rules disallow losing data.
 
-### 6.7. Ca test 14 — Static UDT và UDT của từng dòng không bị nhầm
+### 6.7. Test Case 14 — Static UDTs and Per-Row UDTs Are Never Confused
 
-Trong schema có hai cột cùng kiểu UDT nhưng khác phạm vi:
+The schema has two columns sharing the same UDT type with different scopes:
 
-- `default_address` là `STATIC` và dùng chung cho partition.
-- `shipping_address` là cột thường, khác nhau giữa từng activity.
+- `default_address` is `STATIC` and shared across the partition.
+- `shipping_address` is a regular column differing per activity.
 
-Seed A1 có shipping address HCM, A2 có shipping address Hà Nội; default address của partition là Đà Nẵng. Sau khi đổi default address thành Huế:
+Seed A1 with shipping address HCM and A2 with shipping address Ha Noi; the partition's default address is Da Nang. After changing default address to Hue:
 
-- Cả A1 và A2 đều thấy `default_address = Huế`.
-- `shipping_address` của A1 vẫn là HCM.
-- `shipping_address` của A2 vẫn là Hà Nội.
-- Các partition khác không bị đổi default address.
+- Both A1 and A2 see `default_address = Hue`.
+- A1's `shipping_address` remains HCM.
+- A2's `shipping_address` remains Ha Noi.
+- Other partitions keep their own default addresses unchanged.
 
-Ca này bắt được cả lỗi mapping sai annotation và lỗi cập nhật sai khóa CQL.
+This test catches both wrong mapping annotations and wrong CQL update keys.
 
-### 6.8. Ca test 15 — Null, collection rỗng và trường UDT tùy chọn
+### 6.8. Test Case 15 — Nulls, Empty Collections, and Optional UDT Fields
 
-Ít nhất nên kiểm tra các tình huống sau:
+At minimum, test the following scenarios:
 
-| Dữ liệu đầu vào | Mục đích | Assertion phù hợp |
+| Input Data | Purpose | Appropriate Assertion |
 |---|---|---|
-| `geo = null` trong địa chỉ | Field con tùy chọn | Đọc lại không gây lỗi converter; property là null nếu đó là hợp đồng |
-| `shipping_address = null` | Không có toàn bộ UDT | Không tự tạo object “rỗng” trừ khi mapper được cấu hình như vậy |
-| `items = []` | Không có item | Đọc không có item, không tự sinh item giả |
-| `labels = empty set` | Không có label | Không phụ thuộc vào thứ tự hay giá trị hiển thị riêng cho empty |
-| `metadata` thiếu key `locale` | Key không tồn tại | `containsKey("locale")` là false |
-| `items` có UDT với một field null | Nested value chưa đầy đủ | Giữ các field hợp lệ và cách xử lý null đã định |
+| `geo = null` in address | Optional subfield | Reading back does not fail converter; property is null if that is the contract |
+| `shipping_address = null` | Entire UDT absent | Do not fabricate an "empty" object unless mapper is configured to do so |
+| `items = []` | No items | Reads zero items without synthesizing dummy items |
+| `labels = empty set` | No labels | No reliance on order or special sentinel values for empty |
+| `metadata` missing `locale` key | Absent key | `containsKey("locale")` is false |
+| `items` containing a UDT with a null field | Incomplete nested value | Preserves valid fields and defined null handling |
 
-Cassandra/Driver có thể **không giữ được phân biệt null với collection rỗng theo cách ứng dụng kỳ vọng** trong mọi tổ hợp schema, version và thao tác ghi. Không viết một assertion rằng `null` và `[]` luôn được bảo toàn khác nhau mà chưa xác minh hành vi thực tế. Nếu nghiệp vụ cần phân biệt hai trạng thái, cân nhắc thêm cột trạng thái rõ ràng.
+Cassandra/Driver may **not preserve the distinction between null and empty collections the way an application expects** across every combination of schema, version, and write operation. Do not assert that `null` and `[]` are always preserved distinctly without verifying actual behavior. If business logic must distinguish those two states, consider an explicit status column.
 
-### 6.9. Ca test 16 — Khác biệt giữa Java type và CQL type
+### 6.9. Test Case 16 — Differences Between Java Types and CQL Types
 
-Một số cặp dễ gây lỗi:
+Error-prone type pairs:
 
-| CQL | Java thường dùng | Cần kiểm tra |
+| CQL | Common Java Type | What to Verify |
 |---|---|---|
-| `uuid` | `UUID` | Không chuyển thành string làm mất kiểu trong key |
-| `timestamp` | `Instant` | Độ chính xác mili giây, timezone UTC |
-| `double` | `Double` | Null và độ chính xác số thực |
-| `int` | `Integer` | Tránh null-unboxing thành primitive |
-| `list<frozen<UDT>>` | `List<ItemSnapshot>` | Nested converter, thứ tự và phần tử null |
-| `set<text>` | `Set<String>` | Tính duy nhất, không dựa vào thứ tự |
-| `map<text,text>` | `Map<String,String>` | Key/value và biến đổi một phần map |
+| `uuid` | `UUID` | Do not turn into String and lose type safety in keys |
+| `timestamp` | `Instant` | Millisecond precision, UTC timezone |
+| `double` | `Double` | Null handling and floating-point precision |
+| `int` | `Integer` | Avoid null-unboxing to primitive |
+| `list<frozen<UDT>>` | `List<ItemSnapshot>` | Nested converters, ordering, and null elements |
+| `set<text>` | `Set<String>` | Uniqueness, no ordering assumptions |
+| `map<text,text>` | `Map<String,String>` | Key/value pairs and partial map mutations |
 
-Nếu môi trường dùng custom converters, cần test hai chiều `WritingConverter` và `ReadingConverter`. Với dữ liệu có decimal hoặc ngày tháng trong UDT tương lai, bổ sung test độ chính xác/scale và quy tắc timezone tương ứng. Các test “lưu rồi đọc lại” bằng cùng converter chưa chắc phát hiện một quy ước sai trên cả hai chiều, vì vậy cần thêm **CQL readback** hoặc fixture độc lập.
+If the environment uses custom converters, test both `WritingConverter` and `ReadingConverter`. For UDTs containing decimals or dates, add scale/precision and timezone tests accordingly. "Save and read back" tests using the same converter might miss symmetric bugs in both directions, so add **CQL readback** or independent fixtures.
 
-## 7. Kiểm thử ở hai lớp: repository và CQL
+## 7. Testing at Two Layers: Repository and CQL
 
-Một mẫu test đáng tin cậy gồm hai pha kiểm chứng khác nhau.
+A reliable test pattern uses two distinct verification phases.
 
-### 7.1. Pha A — Ghi qua Spring Data, đọc qua CQL
+### 7.1. Phase A — Write via Spring Data, Read via CQL
 
 ~~~mermaid
 sequenceDiagram
@@ -792,20 +792,20 @@ sequenceDiagram
     participant R as Repository / CassandraTemplate
     participant C as Apache Cassandra
     participant D as CqlSession
-    T->>R: save(entity với composite key + UDT)
+    T->>R: save(entity with composite key + UDT)
     R->>C: CQL write
-    T->>D: SELECT bằng khóa đã biết
+    T->>D: SELECT by known key
     D->>C: CQL read
     C-->>D: Row + UDT + static
     D-->>T: CQL values
-    Note over T: Assert khóa, static, nested fields
+    Note over T: Assert keys, static, nested fields
 ~~~
 
-Mục đích: kiểm tra Spring Data có tạo đúng CQL và serialize đúng field hay không. Đọc bằng driver tránh việc lỗi serialize và deserialize “đối xứng” làm test round-trip bằng repository vẫn xanh.
+Purpose: verify Spring Data generates proper CQL and serializes fields accurately. Reading with the driver prevents symmetric serialize/deserialize bugs from allowing repository round-trip tests to pass falsely.
 
-### 7.2. Pha B — Ghi qua CQL, đọc qua Spring Data
+### 7.2. Phase B — Write via CQL, Read via Spring Data
 
-Seed trực tiếp một row chứa UDT và collection bằng prepared statement/`UdtValue`; sau đó gọi:
+Seed a row containing UDTs and collections directly using a prepared statement/`UdtValue`, then call:
 
 ~~~java
 Optional<ActivityByCustomer> actual =
@@ -817,9 +817,9 @@ assertThat(actual.orElseThrow().getId().getTenantId())
     .isEqualTo(tenantA);
 ~~~
 
-Cần thêm assertion về `getCustomerSegment()`, `getShippingAddress()`, `getItems()` và `getMetadata()`. Đây là phép kiểm tra **deserialization thực tế**, độc lập cách Spring Data ghi dữ liệu.
+Add assertions for `getCustomerSegment()`, `getShippingAddress()`, `getItems()`, and `getMetadata()`. This verifies **actual deserialization**, independent of how Spring Data writes data.
 
-Java Driver cho phép dựng nested UDT từ metadata:
+The Java Driver lets you construct nested UDTs from metadata:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -836,67 +836,67 @@ UdtValue geoValue = geoType.newValue()
     .setDouble("lat", 10.776)
     .setDouble("lon", 106.701);
 
-// Tạo shipping_address.newValue() và setUdtValue("geo", geoValue),
-// rồi bind vào prepared statement cho cột frozen UDT.
+// Build shipping_address.newValue() and setUdtValue("geo", geoValue),
+// then bind into a prepared statement for the frozen UDT column.
 ~~~
 
-Không tự ghép chuỗi đại diện UDT vào SQL khi dữ liệu chứa ký tự đặc biệt; sử dụng prepared statement và codec đúng kiểu để tránh lỗi quoting.
+Do not string-interpolate UDT representations into SQL when values contain special characters; use prepared statements and proper codecs to avoid quoting errors.
 
-### 7.3. Kiểm tra CassandraTemplate
+### 7.3. Testing `CassandraTemplate`
 
-`CassandraTemplate` cung cấp đường truy cập khác repository. Test nên chọn những operation mà ứng dụng sử dụng thật, ví dụ:
+`CassandraTemplate` provides a different access path from repositories. Tests should cover operations the application actually uses, such as:
 
-- `insert` entity với composite key mới.
-- `selectOne` hoặc `select` theo query có đủ partition key.
-- `update` đúng một cột non-static ở khóa đầy đủ.
-- Cập nhật static bằng CQL rõ ràng rồi xác minh entity đọc lại.
-- Chuyển đổi UDT khi dùng custom converters hoặc `MappingCassandraConverter`.
+- `insert` of an entity with a new composite key.
+- `selectOne` or `select` using a query containing the complete partition key.
+- `update` of a single non-static column at a full key.
+- Updating static columns via explicit CQL and verifying the entity read back.
+- UDT conversion when using custom converters or `MappingCassandraConverter`.
 
-Không cần lặp toàn bộ ma trận test cho cả repository và template nếu hai đường dùng cùng mapping. Tập trung vào những hành vi có nguy cơ khác nhau: cách sinh CQL update, xử lý null/unset, binding khóa và conversion.
+You do not need to duplicate the entire test matrix across both repository and template if both paths share the same mapping. Focus on behaviors with differing risk: generated update CQL, null/unset handling, key binding, and conversions.
 
-## 8. Tránh test giả do dữ liệu/transaction/môi trường
+## 8. Avoiding False Tests Caused by Data/Transactions/Environment
 
-### 8.1. Một container không tự chứng minh tính nhất quán phân tán
+### 8.1. A Single Container Does Not Prove Distributed Consistency
 
-Testcontainers một Cassandra node rất phù hợp để kiểm tra:
+A single-node Cassandra Testcontainers instance is great for verifying:
 
-- Schema, primary key và clustering order.
+- Schema, primary keys, and clustering order.
 - Static column semantics.
-- UDT codecs, converter và query validity.
-- Các thao tác insert, update, delete và paging cơ bản.
+- UDT codecs, converters, and query validity.
+- Basic insert, update, delete, and paging operations.
 
-Nhưng nó **không chứng minh** ứng dụng đã xử lý replica lag, network partition, consistency level trong multi-DC hoặc timeout khi replica bị lỗi. Các yêu cầu đó cần bài integration/chaos test riêng trên topology tương ứng. Trong test một replica, đừng suy luận rằng `LOCAL_QUORUM` có cùng đặc tính vận hành như cluster nhiều replica.
+However, it **does not prove** the application handles replica lag, network partitions, consistency levels across multiple DCs, or timeouts when replicas fail. Those requirements need dedicated integration/chaos tests on the appropriate topology. In single-replica tests, do not assume `LOCAL_QUORUM` exhibits the same operational traits as a multi-replica cluster.
 
-### 8.2. Test không nên dùng transaction rollback giả định
+### 8.2. Tests Must Not Assume Transaction Rollbacks
 
-Các test Spring Boot quen thuộc với `@Transactional` và cơ chế rollback cuối test trong cơ sở dữ liệu quan hệ. Không được mặc định cơ chế đó sẽ đưa Cassandra về trạng thái ban đầu.
+Spring Boot tests on relational databases rely on `@Transactional` and end-of-test rollback. Never assume that mechanism restores Cassandra to its initial state.
 
-Thay vào đó:
+Instead:
 
-- Sử dụng keyspace riêng hoặc khóa test có UUID cố định/duy nhất.
-- Xóa dữ liệu theo đúng partition/full primary key sau test khi cần.
-- Nếu `TRUNCATE`, chỉ dùng trên bảng **dành riêng** cho suite và tránh suite khác đang chạy chung.
-- Không để các test chạy song song tranh cùng `static column` trong cùng partition.
+- Use a dedicated keyspace or test keys with fixed/unique UUIDs.
+- Delete data by exact partition/full primary key after tests when needed.
+- If using `TRUNCATE`, use it only on tables **dedicated** to the suite and avoid concurrent suites sharing them.
+- Never let parallel tests contend on the same `static column` inside the same partition.
 
-Một test xanh nhờ dữ liệu của test trước là false positive. Một test đỏ do test khác thay static cùng partition là lỗi cô lập fixture, không nhất thiết là lỗi mapping.
+A test passing because of leftover data from a previous test is a false positive. A test failing because another test altered static columns in the same partition is a fixture isolation bug, not necessarily a mapping bug.
 
-### 8.3. DDL và schema metadata
+### 8.3. DDL and Schema Metadata
 
-Khi tạo UDT rồi tạo bảng tham chiếu UDT, phải chờ schema được các node nhận biết đủ để driver thấy metadata cần thiết. Với cluster nhiều node, schema agreement có thể cần thời gian. Nếu test vừa ALTER TYPE rồi lập tức đọc metadata cũ, lỗi có thể đến từ trạng thái schema chưa đồng bộ.
+After creating UDTs and then tables referencing those UDTs, ensure schema propagation completes enough for the driver to see the metadata. In multi-node clusters, schema agreement can take time. If a test runs `ALTER TYPE` and immediately reads stale metadata, errors can stem from unsynchronized schema state.
 
-Không sửa UDT chung giữa các test song song. Với kịch bản schema evolution, chạy suite riêng:
+Do not alter shared UDTs across parallel tests. For schema evolution scenarios, run a dedicated suite:
 
-1. Tạo UDT với các field ban đầu.
-2. Ghi fixture cũ.
-3. `ALTER TYPE` thêm field tùy chọn.
-4. Xác nhận client/mapping phiên bản mới đọc được cả dữ liệu cũ lẫn mới theo hợp đồng.
-5. Bảo đảm container/metadata được refresh khi cần.
+1. Create UDT with initial fields.
+2. Write legacy fixture data.
+3. `ALTER TYPE` to add optional fields.
+4. Verify the new client/mapping reads both legacy and new data per contract.
+5. Refresh container/metadata as needed.
 
-Không tự động “chứng minh tương thích ngược” chỉ bằng việc `ALTER TYPE` chạy thành công.
+Do not treat `ALTER TYPE` succeeding as automatic proof of backward compatibility.
 
-## 9. Ca kiểm thử paging và tính ổn định của khóa ghép
+## 9. Paging and Composite Key Stability Tests
 
-Composite clustering key liên quan trực tiếp đến **paging**. Nếu truy vấn danh sách hoạt động theo partition, test cần bảo đảm toàn bộ page đọc về đúng thứ tự và không thiếu/trùng dòng trong **tập dữ liệu không thay đổi**.
+Composite clustering keys directly govern **paging**. When querying an activity list by partition, tests should ensure all pages return in order without missing or duplicate rows on an **unchanging dataset**.
 
 ~~~java
 SimpleStatement statement = SimpleStatement.builder("""
@@ -910,142 +910,142 @@ SimpleStatement statement = SimpleStatement.builder("""
 
 ResultSet result = session.execute(statement);
 
-// Với paging ở Java Driver, iterator có thể tự lấy thêm page.
-// Dùng getAvailableWithoutFetching() / paging state khi cần
-// kiểm soát ranh giới page để kiểm thử API phân trang.
+// With Java Driver paging, the iterator may automatically fetch more pages.
+// Use getAvailableWithoutFetching() / paging state when needed
+// to control page boundaries for pagination API testing.
 List<Row> allRows = result.all();
 
 assertThat(allRows).hasSize(5);
 ~~~
 
-Ví dụ chỉ kiểm tra số lượng; bài test đầy đủ cần assert từng `(occurred_at, activity_id)` theo thứ tự kỳ vọng. Để kiểm tra **đường paging thực sự**, dùng API paging state thích hợp của driver đang chạy, yêu cầu từng page và xác nhận không thiếu/trùng khóa. Đừng nhầm `setPageSize(2)` với giới hạn tổng kết quả hai dòng: Java Driver có thể tự fetch các page sau.
+This example checks only row count; a complete test must assert every `(occurred_at, activity_id)` in expected order. To test the **actual paging path**, use the appropriate paging state API of your driver, request each page explicitly, and verify no missing or duplicate keys. Never confuse `setPageSize(2)` with a total limit of two rows: the Java Driver automatically fetches subsequent pages.
 
-Với dữ liệu có concurrent insert/delete, Cassandra không cung cấp snapshot isolation cho một loạt truy vấn paging. Không viết assertion rằng tất cả page tạo thành một ảnh chụp bất biến nếu cùng lúc có ghi. Test paging nhất quán cần dữ liệu cố định; tình huống concurrent write phải có hợp đồng khác.
+Under concurrent inserts/deletes, Cassandra does not provide snapshot isolation across a sequence of paged queries. Never assert that all pages form an immutable snapshot while writes occur concurrently. Deterministic paging tests require static data; concurrent write cases need a different contract.
 
-## 10. Kiểm thử trường hợp lỗi và schema xấu
+## 10. Testing Failure Cases and Bad Schemas
 
-Một số ca âm nên được kiểm thử vì giúp phát hiện lỗi cấu hình sớm:
+Several negative cases are worth testing because they catch configuration bugs early:
 
-| Ca âm | Tác nhân | Kết quả cần kiểm chứng |
+| Negative Case | Trigger | What to Verify |
 |---|---|---|
-| Truy vấn thiếu một phần partition key | `WHERE customer_id = ?` | Bị từ chối hoặc không được cho phép ở lớp ứng dụng |
-| Mapped key sai cột | Sai tên/ordinal/type | Fail khi thao tác với schema thực hoặc có assertion schema metadata |
-| Khóa thiếu thành phần | Entity ID null/không đầy đủ | Không ghi ra một dòng hợp lệ; lỗi rõ, không âm thầm ghép sai |
-| Ghi một cột thường chỉ với partition key | `UPDATE kind = ?` không đủ khóa clustering | Không được tạo một “activity” mơ hồ |
-| Frozen UDT cập nhật con | Muốn mutate `shipping_address.city` trực tiếp | Không được coi như partial update hợp lệ cho frozen value |
-| Converter thiếu nested UDT | `List<ItemSnapshot>` không serialize được | Test fail ở tầng mapper thay vì chỉ assert Java object |
-| Static bị cập nhật ngoài ý muốn | `save` row mới mang static null | Phát hiện qua CQL readback toàn partition |
-| Dùng `ALLOW FILTERING` che khóa sai | Scan nhiều partition | Test query contract ngăn truy vấn ngoài thiết kế |
-| Timestamp có nanos | `Instant` chính xác hơn mili giây | Chuẩn hóa hoặc kiểm tra round-trip theo precision CQL |
-| Test chia sẻ partition | Hai test cùng thay `customer_segment` | Tách fixture và không phụ thuộc thứ tự chạy |
+| Query missing part of partition key | `WHERE customer_id = ?` | Rejected or disallowed at the application layer |
+| Mapped key points to wrong column | Wrong name/ordinal/type | Fails against real schema or caught by schema metadata assertions |
+| Incomplete key components | Null/partial entity ID | Does not write a valid row; fails explicitly rather than silently binding wrong values |
+| Writing a regular column with only partition key | `UPDATE kind = ?` missing clustering keys | Must not fabricate an ambiguous "activity" |
+| Subfield update on frozen UDT | Attempting to mutate `shipping_address.city` directly | Must not be treated as a valid partial update for a frozen value |
+| Missing converter for nested UDT | `List<ItemSnapshot>` fails serialization | Test fails at mapper layer instead of only asserting Java objects |
+| Unintended static overwrite | `save` new row with null static field | Caught via CQL readback of the full partition |
+| Masking wrong keys with `ALLOW FILTERING` | Multi-partition scan | Query contract tests reject off-design queries |
+| Timestamps with nanos | `Instant` finer than milliseconds | Normalize or test round-trip against CQL precision |
+| Tests sharing a partition | Two tests both modifying `customer_segment` | Isolate fixtures and remove execution-order dependencies |
 
-Nếu ứng dụng cần kiểm tra schema tự động, có thể đọc driver metadata rồi assert cấu trúc partition key, clustering column, clustering order, static column và CQL types. Đây là một lớp kiểm chứng bổ sung hữu ích khi nhiều phiên bản schema tồn tại trong pipeline triển khai.
+If the application needs automated schema validation, read driver metadata and assert partition key structure, clustering columns, clustering order, static columns, and CQL types. This is a useful extra check when multiple schema versions exist across deployment pipelines.
 
-## 11. Kiểm thử giới hạn hiệu năng gắn với thiết kế bảng
+## 11. Testing Performance Boundaries Tied to Table Design
 
-Mục tiêu chính của bài là **đúng hành vi**, nhưng một số test có thể phát hiện truy vấn truy cập sai phạm vi:
+The main goal of this lesson is **correct behavior**, yet certain tests help catch queries accessing improper scopes:
 
-1. **Query contract:** mọi truy vấn danh sách chứa đủ `tenant_id` + `customer_id`. Khi có sắp xếp, chỉ dựa trên clustering order được hỗ trợ.
-2. **Page size:** xác nhận controller/service không mặc định tải toàn bộ partition; driver có thể fetch thêm page khi iterator duyệt hết.
-3. **Kích thước partition:** dữ liệu phát triển theo số activity của một khách hàng; nếu partition quá lớn, cần thiết kế bucket theo thời gian và viết lại test khóa tương ứng.
-4. **Độ lớn nested UDT:** list chứa rất nhiều item làm row lớn, có thể tác động đọc/ghi và compaction. Cần giới hạn payload hợp đồng và kiểm thử với dữ liệu biên.
-5. **Static write contention:** nhiều cập nhật segment của cùng một khách hàng có thể tranh trên một partition; theo dõi latency và luật cập nhật cạnh tranh.
-6. **Tombstone khi xóa/thay UDT:** khi cập nhật thường xuyên field frozen hoặc xóa collection, số tombstone có thể tăng; hiệu năng cần đo trong môi trường có dữ liệu và compaction phù hợp.
+1. **Query contract:** every list query includes both `tenant_id` and `customer_id`. Any sorting relies solely on supported clustering order.
+2. **Page size:** confirm controllers/services do not load an entire partition by default; the driver can fetch more pages if an iterator drains everything.
+3. **Partition size:** data grows with a customer's activity count; if partitions get too large, design time buckets and rewrite key tests accordingly.
+4. **Nested UDT payload size:** lists containing too many items bloat rows, affecting reads/writes and compaction. Enforce contract payload limits and test boundary sizes.
+5. **Static write contention:** frequent segment updates for the same customer contend on one partition; monitor latency and concurrent update rules.
+6. **Tombstones on delete/UDT replacement:** frequent updates to frozen fields or collection deletions increase tombstones; measure performance in environments with representative data and compaction.
 
-Test hiệu năng nên ghi rõ phần cứng, số node, replication factor, quy mô dữ liệu, consistency level, warmup, latency p95/p99 và mức đồng thời. Tránh một assertion cứng “query phải nhanh hơn 5 ms” trên CI container, vì nó dễ thất bại vì tài nguyên hệ thống và không phản ánh bottleneck sản xuất. Dùng đo benchmark tách biệt để xác nhận mục tiêu vận hành.
+Performance tests should document hardware, node count, replication factor, data volume, consistency level, warmup, p95/p99 latency, and concurrency level. Avoid brittle assertions like "query must take under 5 ms" on CI containers, which fail due to runner noise and do not reflect production bottlenecks. Use isolated benchmarks to validate operational targets.
 
-## 12. Ma trận kiểm thử tối thiểu cho dự án
+## 12. Minimum Project Test Matrix
 
-| ID | Nhóm | Test | Bằng chứng hoàn thành |
+| ID | Group | Test | Completion Evidence |
 |---|---|---|---|
-| K1 | Composite key | Đủ hai partition key, đọc đúng tập | Không lẫn tenant/customer |
-| K2 | Composite key | `occurred_at DESC`, `activity_id ASC` | Thứ tự chính xác kể cả trùng timestamp |
-| K3 | Composite key | Hai activity cùng timestamp khác ID | Hai dòng tồn tại và lookup độc lập |
-| K4 | Composite key | Ghi trùng full key | Upsert cùng dòng, không sinh thêm |
-| K5 | Composite key | Truy vấn thiếu partition key | Fail đúng quy tắc, không `ALLOW FILTERING` |
-| S1 | Static column | Cập nhật một partition | Tất cả dòng trong partition đọc cùng static |
-| S2 | Static column | Partition khác | Không bị ảnh hưởng |
-| S3 | Static column | Xóa clustering row | Static và các dòng còn lại giữ nguyên |
-| S4 | Static column | Xóa riêng static | Cột static mất giá trị, cột thường giữ nguyên |
-| S5 | Static column | Spring Data save với static thiếu | Không vô tình xóa hoặc ghi sai theo contract |
-| U1 | Nested UDT | Ghi qua Spring, đọc CQL | Đủ các field và nested geo |
-| U2 | Nested UDT | Ghi CQL, đọc Spring | Converter đúng cả hai chiều |
-| U3 | Collection | List UDT hai item | Đúng thứ tự và nested fields |
-| U4 | Collection | Set và map | Đúng tính duy nhất và key/value |
-| U5 | Frozen UDT | Thay địa chỉ nguyên khối | Không mất trường con cần bảo toàn |
-| U6 | Null/empty | Field tùy chọn và collection rỗng | Contract đọc rõ ràng |
-| P1 | Paging | Đọc nhiều page ở một partition | Không thiếu/trùng trong fixture ổn định |
-| E1 | Environment | Mỗi test cô lập dữ liệu | Không phụ thuộc thứ tự chạy |
-| E2 | Schema | Metadata cột/key/type | Schema thực khớp mô hình mapping |
+| K1 | Composite key | Both partition keys provided, reads exact set | No cross-tenant/cross-customer leakage |
+| K2 | Composite key | `occurred_at DESC`, `activity_id ASC` | Exact order even on timestamp ties |
+| K3 | Composite key | Two activities with same timestamp, different IDs | Both rows exist and look up independently |
+| K4 | Composite key | Duplicate write on full key | Upserts same row without creating extra rows |
+| K5 | Composite key | Query missing partition key | Fails per rules, no `ALLOW FILTERING` |
+| S1 | Static column | Update one partition | All rows in partition read the same static value |
+| S2 | Static column | Another partition | Completely unaffected |
+| S3 | Static column | Delete clustering row | Static value and remaining rows stay intact |
+| S4 | Static column | Delete static column explicitly | Static column cleared, regular columns stay intact |
+| S5 | Static column | Spring Data `save` with missing static | Does not accidentally wipe or miswrite per contract |
+| U1 | Nested UDT | Write via Spring, read via CQL | All fields and nested geo intact |
+| U2 | Nested UDT | Write via CQL, read via Spring | Converters accurate in both directions |
+| U3 | Collection | List of two UDT items | Preserves order and nested fields |
+| U4 | Collection | Set and map | Uniqueness and key/value accuracy |
+| U5 | Frozen UDT | Full address replacement | No loss of preserved subfields |
+| U6 | Null/empty | Optional fields and empty collections | Clear read contract |
+| P1 | Paging | Multi-page read in one partition | No missing/duplicate rows on stable fixture |
+| E1 | Environment | Each test isolates data | No execution-order dependency |
+| E2 | Schema | Column/key/type metadata | Real schema matches mapping model |
 
-Không nhất thiết chạy mọi ca ở mỗi tầng test. Ví dụ K1-K5 và S1-S4 phù hợp test CQL thực, U1-U6 hợp với hai chiều Spring/Driver; S5 kiểm tra đường repository/template đang dùng. Mỗi assertion nên được viết để thất bại nếu một lỗi cụ thể xảy ra.
+Not every test case must run at every test layer. For instance, K1–K5 and S1–S4 fit real CQL tests, U1–U6 fit bidirectional Spring/Driver checks, and S5 exercises the actual repository/template path in use. Every assertion should be written to fail if a specific bug occurs.
 
-## 13. Quy trình áp dụng từng bước
+## 13. Step-by-Step Workflow
 
-### Bước 1 — Xác định truy vấn nghiệp vụ
+### Step 1 — Identify Business Queries
 
-Ví dụ “lấy 20 hoạt động mới nhất của khách hàng trong một tenant”. Viết câu CQL truy cập bằng `tenant_id + customer_id`, xác định trường nào dùng sắp xếp và trường nào cần hiển thị.
+For example, "retrieve the 20 latest activities for a customer in a tenant." Write the CQL query accessing by `tenant_id + customer_id`, identifying sort fields and projected fields.
 
-### Bước 2 — Khóa schema và mapping
+### Step 2 — Lock Schema and Mapping
 
-Ghi rõ:
+Specify clearly:
 
-- Cặp partition key, thứ tự clustering và phần tie-breaker.
-- Cột nào static.
-- Cột nào UDT, cột nào collection, vị trí `frozen`.
-- Type conversion giữa Java và Cassandra.
+- Partition key pair, clustering order, and tie-breaker column.
+- Which columns are static.
+- Which columns are UDTs or collections, and where `frozen` applies.
+- Type conversions between Java and Cassandra.
 
-Dựng schema bằng migration hoặc lệnh test được kiểm soát, không để entity tự tạo ra một bảng không giống production mà test vẫn xanh.
+Build the schema using migrations or controlled test scripts rather than letting entities auto-create a table differing from production while tests stay green.
 
-### Bước 3 — Tạo fixture tối thiểu có khả năng phân biệt lỗi
+### Step 3 — Build Minimal Fixtures That Expose Bugs
 
-Hai partition là chưa đủ nếu cần phát hiện rò giữa tenant/customer; dùng ba partition như bảng ở mục 3.2. Có nhiều dòng trong một partition để phát hiện sai static, cùng timestamp để phát hiện sai tie-breaker và ít nhất hai item UDT để phát hiện lỗi thứ tự.
+Two partitions are not enough to catch tenant/customer cross-bleed; use three partitions as shown in Section 3.2. Include multiple rows per partition to catch static column bugs, matching timestamps to catch tie-breaker bugs, and at least two UDT items to catch ordering bugs.
 
-### Bước 4 — Viết assertion CQL trước
+### Step 4 — Write CQL Assertions First
 
-Xác nhận partition boundary, clustering order, static scope và UDT values ở dữ liệu gốc. Khi những bất biến này pass, triển khai test đường Spring Data để phát hiện lỗi mapping/converter.
+Verify partition boundaries, clustering order, static scope, and UDT values in raw data. Once those invariants pass, add Spring Data path tests to catch mapping/converter errors.
 
-### Bước 5 — Thêm test âm và null handling
+### Step 5 — Add Negative and Null-Handling Tests
 
-Thử thiếu khóa, field null, empty collection, frozen replacement, mapper ghi static thiếu và CQL sai contract. Nếu behavior phụ thuộc phiên bản, ghi rõ behavior đã quan sát và yêu cầu ứng dụng cần.
+Test missing keys, null fields, empty collections, frozen replacements, mapper writes missing static columns, and contract-violating CQL. Where behavior depends on library version, record the observed behavior and required application contract.
 
-### Bước 6 — Chạy riêng test đồng thời và hiệu năng
+### Step 6 — Separate Concurrency and Performance Tests
 
-Cạnh tranh cập nhật static, write timeout, nhiều page và partition lớn là bài test chuyên biệt; không trộn chúng vào test mapping cơ bản khiến suite chậm, khó chẩn đoán và thất thường.
+Static-update contention, write timeouts, multi-page reads, and large partitions belong in dedicated suites; mixing them into basic mapping tests makes suites slow, hard to diagnose, and flaky.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Cho khóa:
+Given key:
 
 ~~~text
 PRIMARY KEY ((tenant_id, customer_id), occurred_at, activity_id)
 CLUSTERING ORDER BY (occurred_at DESC, activity_id ASC)
 ~~~
 
-Trong partition `(T1, C1)` có ba activity: E1 lúc 08:00, E2 lúc 09:00, E3 lúc 09:00; `activity_id(E2)` nhỏ hơn `activity_id(E3)`. Cả ba đang thấy `customer_segment = BASIC`. E1 có hai item dạng UDT lồng nhau; E2 có set nhãn `{"vip", "mobile"}`.
+In partition `(T1, C1)` there are three activities: E1 at 08:00, E2 at 09:00, and E3 at 09:00; `activity_id(E2)` is smaller than `activity_id(E3)`. All three currently observe `customer_segment = BASIC`. E1 has two nested UDT items; E2 has label set `{"vip", "mobile"}`.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Viết thứ tự các activity trả về khi query partition này.
-2. Nếu chỉ cập nhật `customer_segment = VIP` với `WHERE tenant_id = T1 AND customer_id = C1`, những activity nào phải nhìn thấy `VIP`?
-3. Nếu tạo activity E4 thuộc `(T2, C1)`, E4 có tự thừa hưởng `VIP` không?
-4. Nếu xóa E2 theo đầy đủ primary key, E1 và E3 còn thấy `VIP` không?
-5. Nếu muốn sửa `geo.lon` trong `shipping_address frozen<shipping_address>` của E1, cần thay phần nào của dữ liệu?
-6. Với `labels set<text>`, có nên khẳng định vị trí của `"vip"` đứng trước `"mobile"` không?
-7. Bộ test nào sẽ phát hiện trường hợp converter ghi sai `items[1].destination.geo` mà repository đọc sai theo cùng một cách?
+1. Write the return order of activities when querying this partition.
+2. If you update only `customer_segment = VIP` with `WHERE tenant_id = T1 AND customer_id = C1`, which activities must see `VIP`?
+3. If you create activity E4 under `(T2, C1)`, does E4 automatically inherit `VIP`?
+4. If you delete E2 by full primary key, do E1 and E3 still see `VIP`?
+5. To edit `geo.lon` inside E1's `shipping_address frozen<shipping_address>`, what portion of the data must be rewritten?
+6. For `labels set<text>`, should you assert that `"vip"` appears before `"mobile"`?
+7. Which test setup catches a bug where a converter mis-serializes `items[1].destination.geo` and the repository mis-deserializes it symmetrically?
 
-**Gợi ý kiểm chứng:** Thứ tự phải là E2, E3, E1 (vì 09:00 trước 08:00, E2 có UUID nhỏ hơn E3). Cả E1/E2/E3 trong partition T1/C1 cùng thấy VIP; E4 thuộc partition khác thì không. Xóa E2 không xóa static value; E1/E3 vẫn thấy VIP. Frozen UDT cần được ghi lại như một giá trị hoàn chỉnh với các field muốn giữ. Set không có thứ tự insertion. Để phát hiện converter hai chiều cùng sai, cần kiểm tra **Spring write → CQL read** hoặc **CQL write → Spring read** bằng fixture độc lập.
+**Verification hints:** The order must be E2, E3, E1 (09:00 before 08:00, and E2 has a smaller UUID than E3). All of E1/E2/E3 in partition T1/C1 see `VIP`; E4 in another partition does not. Deleting E2 does not delete the static value; E1/E3 still see `VIP`. A frozen UDT must be rewritten as a complete value containing all fields to preserve. Sets have no insertion order. To catch symmetrically broken bidirectional converters, test **Spring write → CQL read** or **CQL write → Spring read** using independent fixtures.
 
-## 15. Những điều cần nhớ
+## 15. Key Takeaways
 
-**Composite primary key quyết định đường truy vấn.** Phải test đủ các thành phần partition, thứ tự clustering, khóa phân biệt sự kiện trùng thời gian và hành vi upsert trên full key.
+**Composite primary keys determine query paths.** Test all partition components, clustering order, tie-breaker keys for equal timestamps, and upsert behavior on full keys.
 
-**Static column thuộc partition.** Chỉ một lần thay đổi có thể ảnh hưởng giá trị đọc của nhiều dòng. Test cần nhiều dòng cùng partition và ít nhất một partition khác để bắt lỗi phạm vi ghi.
+**Static columns belong to the partition.** A single change can affect values read across multiple rows. Tests need multiple rows in one partition and at least one other partition to catch scope errors.
 
-**Nested UDT cần kiểm chứng ở ranh giới Java–CQL.** Round-trip bằng cùng một converter có thể che lỗi. Kết hợp repository/`CassandraTemplate` với `CqlSession`, kiểm tra giá trị lồng nhau, `frozen`, `list`, `set`, `map`, null/empty và precision.
+**Nested UDTs must be verified at the Java–CQL boundary.** Round-trips using the same converter can mask bugs. Combine repository/`CassandraTemplate` with `CqlSession`, testing nested values, `frozen`, `list`, `set`, `map`, null/empty, and precision.
 
-**Môi trường test phải phản ánh ngữ nghĩa Cassandra.** Cassandra container là công cụ tốt để xác nhận schema và mapping; các bảo đảm về replica, consistency và cạnh tranh trên cluster phân tán phải được kiểm tra riêng khi chúng nằm trong hợp đồng ứng dụng. Kết quả kiểm thử đáng tin cậy đến từ fixture cô lập, assertion theo bất biến và lỗi được tái hiện rõ ràng.
+**Test environments must reflect Cassandra semantics.** Cassandra containers are great for verifying schemas and mappings; distributed cluster guarantees for replicas, consistency, and contention must be tested separately when part of the application contract. Reliable test results come from isolated fixtures, invariant-based assertions, and clearly reproducible failures.
 
 ---
 
-**Tài liệu đối chiếu khi triển khai:** Apache Cassandra CQL về composite primary keys, static columns, user-defined types, collection types, frozen values, query ordering, paging; Spring Data Cassandra về mapping annotations, repository, `CassandraTemplate` và conversion; Java Driver về `CqlSession`, `UdtValue`, prepared statements và paging; Testcontainers về Cassandra module. Kiểm tra chính xác API và package theo các phiên bản được khóa trong dự án.
+**Reference areas during implementation:** Apache Cassandra CQL documentation on composite primary keys, static columns, user-defined types, collection types, frozen values, query ordering, and paging; Spring Data Cassandra documentation on mapping annotations, repositories, `CassandraTemplate`, and conversions; Java Driver documentation on `CqlSession`, `UdtValue`, prepared statements, and paging; Testcontainers documentation on the Cassandra module. Verify exact APIs and packages against the pinned versions in your project.

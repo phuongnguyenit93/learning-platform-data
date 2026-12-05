@@ -1,29 +1,29 @@
-# ChatOptions chung và tùy chọn riêng của nhà cung cấp
+# Common ChatOptions and Provider-Specific Options
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `ChatOptions` trong việc cấu hình một lần gọi chat model.
-- Nhận biết các tham số thường dùng như model, temperature, top-p, giới hạn token và stop sequence.
-- Phân biệt thuộc tính có tính khái quát với phần mở rộng riêng của provider.
-- Truyền options vào `ChatModel` hoặc `ChatClient`, đặt mặc định và ghi đè theo request.
-- Chọn tham số dựa trên yêu cầu tác vụ, khả năng model, chi phí và độ trễ.
-- Kiểm tra cấu hình và tránh giả định rằng mọi provider diễn giải tham số giống nhau.
+- Explain the role of `ChatOptions` in configuring a chat model call.
+- Recognize commonly used parameters such as model, temperature, top-p, token limits, and stop sequences.
+- Distinguish between portable properties and provider-specific extensions.
+- Pass options to `ChatModel` or `ChatClient`, set defaults, and override per request.
+- Choose parameters based on task requirements, model capabilities, cost, and latency.
+- Verify configuration and avoid assuming that every provider interprets parameters identically.
 
-## Vì sao cần cấu hình ChatOptions?
+## Why Configure ChatOptions?
 
-Một ứng dụng Spring AI có thể dùng cùng một model cho nhiều loại công việc. Tác vụ phân loại ticket cần kết quả ngắn, ít biến thiên và có giới hạn đầu ra. Tác vụ tạo ý tưởng có thể cần câu trả lời đa dạng hơn. Tác vụ tóm tắt tài liệu dài cần giới hạn số token đầu ra để kiểm soát chi phí và thời gian phản hồi.
+A Spring AI application may use the same model for many types of work. A ticket classification task needs short, low-variance results with constrained output. An ideation task may need more diverse responses. A long-document summarization task needs an output token limit to control cost and response time.
 
-Nếu chỉ gửi prompt mà không điều chỉnh options, ứng dụng sẽ phụ thuộc vào mặc định của model hoặc provider. Những mặc định đó có thể không phù hợp với từng use case. `ChatOptions` cung cấp cách biểu diễn các tham số điều khiển một lần gọi chat model; provider adapter chuyển các giá trị được hỗ trợ sang request của dịch vụ tương ứng.
+If you only send a prompt without adjusting options, the application depends on the model's or provider's defaults. Those defaults may not fit every use case. `ChatOptions` provides a way to represent the parameters controlling a chat model call; the provider adapter translates supported values into the corresponding service request.
 
-Options ảnh hưởng cách model được chọn hoặc cách nội dung được sinh ra. Chúng không thay thế prompt, dữ liệu đầu vào, validation hay quy tắc nghiệp vụ. Đặt temperature thấp không bảo đảm câu trả lời đúng; đặt giới hạn token không bảo đảm model đã bao quát đủ thông tin.
+Options affect how a model is selected or how content is generated. They do not replace prompts, input data, validation, or business rules. Setting a low temperature does not guarantee a correct answer; setting a token limit does not guarantee the model has covered enough information.
 
-## `ChatOptions` là gì?
+## What Is `ChatOptions`?
 
-`ChatOptions` là abstraction của Spring AI cho các tùy chọn dùng khi gọi chat model. Nó giúp API chung có thể nhận cấu hình theo một kiểu thống nhất, trong khi implementation của từng provider có thể bổ sung thuộc tính riêng.
+`ChatOptions` is Spring AI's abstraction for options used when calling a chat model. It allows the common API to accept configuration in a uniform type, while each provider implementation can add its own properties.
 
-Ví dụ, code có thể giữ options trong kiểu abstraction:
+For example, code can hold options in the abstraction type:
 
 ```java
 ChatOptions options = OpenAiChatOptions.builder()
@@ -32,41 +32,41 @@ ChatOptions options = OpenAiChatOptions.builder()
     .build();
 ```
 
-Trong ví dụ, biến có kiểu `ChatOptions`, còn đối tượng thực tế là `OpenAiChatOptions`. Đây là cách kết hợp abstraction chung với implementation cụ thể của provider. Các package và builder method cần khớp với release Spring AI đang dùng.
+In this example, the variable has type `ChatOptions`, while the actual object is `OpenAiChatOptions`. This is how the common abstraction is combined with a specific provider implementation. Package names and builder methods must match the Spring AI release in use.
 
-Có thể hiểu cấu trúc theo ba phần:
+The structure can be understood in three parts:
 
-| Phần | Vai trò |
+| Part | Role |
 |---|---|
-| `ChatOptions` | Hợp đồng tùy chọn mà API chat model của Spring AI có thể nhận. |
-| Provider-specific options | Kiểu mở rộng cho tham số và tính năng riêng của provider. |
-| Provider adapter | Chuyển options thành tham số request theo API của dịch vụ. |
+| `ChatOptions` | The options contract that Spring AI's chat model API can accept. |
+| Provider-specific options | Extended types for provider-specific parameters and features. |
+| Provider adapter | Converts options into request parameters according to the service API. |
 
-Không phải thuộc tính nào cũng có trên mọi provider. Một tham số có trong lớp options chung vẫn có thể bị bỏ qua, không được hỗ trợ hoặc có ý nghĩa khác tùy model và adapter. Cần kiểm tra tài liệu của provider đang dùng.
+Not every property is available on every provider. A parameter present in the common options class may still be ignored, unsupported, or have a different meaning depending on the model and adapter. You should check the documentation of the provider you are using.
 
-## Các tham số thường gặp
+## Commonly Used Parameters
 
 ### Model
 
-`model` xác định model hoặc alias model mà provider sẽ sử dụng. Ví dụ một provider có thể cung cấp model nhanh cho tác vụ đơn giản và model lớn hơn cho tác vụ phân tích.
+`model` identifies the model or model alias that the provider will use. For example, a provider may offer a fast model for simple tasks and a larger model for analytical tasks.
 
-Tên model thường là định danh do provider quy định. Nó không phải một tên chuẩn dùng chung cho mọi nhà cung cấp. Model ID có thể thay đổi theo tài khoản, khu vực, phiên bản hoặc chính sách provider.
+The model name is usually an identifier defined by the provider. It is not a standard name shared across all vendors. A model ID can vary by account, region, version, or provider policy.
 
-Khi chọn model, cần xem xét:
+When choosing a model, consider:
 
-- Năng lực ngôn ngữ và chất lượng trên dữ liệu thực tế.
-- Hỗ trợ streaming, structured output, tool calling và modality cần dùng.
-- Context window và giới hạn đầu ra.
-- Độ trễ, quota và chi phí.
-- Điều khoản lưu trữ và xử lý dữ liệu.
+- Language capability and quality on real data.
+- Support for streaming, structured output, tool calling, and required modalities.
+- Context window and output limits.
+- Latency, quota, and cost.
+- Data retention and processing terms.
 
-Không để client truyền tùy ý model ID rồi chuyển thẳng vào request. Hãy ánh xạ loại tác vụ sang danh sách model được phép ở phía server.
+Do not allow clients to pass arbitrary model IDs and forward them directly into requests. Map task types to an allowlist of permitted models on the server side.
 
 ### Temperature
 
-`temperature` điều chỉnh mức ngẫu nhiên trong quá trình lấy mẫu ở những model hỗ trợ tham số này. Giá trị thấp thường tạo đầu ra ít biến thiên hơn; giá trị cao thường tạo nội dung đa dạng hơn.
+`temperature` adjusts the randomness during sampling in models that support this parameter. Lower values generally produce less varied output; higher values generally produce more diverse content.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 OpenAiChatOptions preciseOptions = OpenAiChatOptions.builder()
@@ -78,13 +78,13 @@ OpenAiChatOptions creativeOptions = OpenAiChatOptions.builder()
     .build();
 ```
 
-Các con số trên chỉ minh họa hai cấu hình khác nhau, không phải ngưỡng đúng cho mọi model. Khoảng giá trị hợp lệ và ý nghĩa thực tế do provider/model quy định. Một số model suy luận hoặc model chuyên biệt có thể không hỗ trợ temperature hoặc có quy tắc riêng.
+The numbers above only illustrate two different configurations, not universal thresholds for all models. Valid ranges and practical meaning are defined by the provider/model. Some reasoning models or specialized models may not support temperature or may have specific rules.
 
-Temperature thấp không biến model thành hệ thống xác định tuyệt đối. Kết quả vẫn có thể thay đổi theo phiên bản model, backend, dữ liệu, thời điểm và các yếu tố sampling khác.
+Low temperature does not turn a model into a strictly deterministic system. Results can still vary by model version, backend, input data, timing, and other sampling factors.
 
 ### Top-p
 
-`topP` (nucleus sampling) giới hạn tập token được xét dựa trên tổng xác suất tích lũy. Thay đổi top-p có thể ảnh hưởng độ đa dạng của đầu ra.
+`topP` (nucleus sampling) restricts the set of tokens considered based on cumulative probability. Changing top-p can affect output diversity.
 
 ```java
 OpenAiChatOptions options = OpenAiChatOptions.builder()
@@ -93,11 +93,11 @@ OpenAiChatOptions options = OpenAiChatOptions.builder()
     .build();
 ```
 
-Không nên tùy tiện điều chỉnh đồng thời temperature và top-p mà không có đánh giá. Nhiều hướng dẫn provider khuyến nghị chỉ điều chỉnh một trong hai để dễ hiểu tác động. Không phải model nào cũng hỗ trợ top-p hoặc có cùng khoảng giá trị.
+Avoid arbitrarily adjusting both temperature and top-p simultaneously without evaluation. Many provider guides recommend adjusting only one of the two to make the effect easier to understand. Not every model supports top-p or shares the same valid range.
 
-### Giới hạn token đầu ra
+### Output Token Limits
 
-Giới hạn token đầu ra giúp kiểm soát độ dài phản hồi, chi phí và thời gian xử lý. Trong các API hoặc model khác nhau, tên tham số có thể là `maxTokens`, `maxCompletionTokens` hoặc một biến thể khác.
+Output token limits help control response length, cost, and processing time. Across different APIs or models, the parameter name may be `maxTokens`, `maxCompletionTokens`, or another variant.
 
 ```java
 OpenAiChatOptions options = OpenAiChatOptions.builder()
@@ -105,59 +105,59 @@ OpenAiChatOptions options = OpenAiChatOptions.builder()
     .build();
 ```
 
-Đây là giới hạn tối đa theo khả năng API, không phải yêu cầu model phải sinh đủ số token đó. Model có thể dừng sớm khi hoàn thành câu trả lời, gặp stop sequence hoặc chạm giới hạn khác. Một số model tách token suy luận và token hiển thị hoặc áp dụng tham số giới hạn riêng.
+This is a maximum cap per API capabilities, not a requirement that the model generate that many tokens. The model may stop early when it finishes answering, encounters a stop sequence, or hits another limit. Some models separate reasoning tokens from visible tokens or apply separate limit parameters.
 
-### Stop sequences
+### Stop Sequences
 
-Stop sequence là một hoặc nhiều chuỗi mà provider có thể dùng làm điều kiện dừng sinh nội dung. Tính năng này hữu ích trong một số định dạng đầu ra hoặc giao thức nối tiếp, nhưng không phải model/provider nào cũng hỗ trợ giống nhau.
+A stop sequence is one or more strings that the provider can use as a condition to stop generating content. This feature is useful in certain output formats or continuation protocols, though not all models/providers support it in the same way.
 
-Hãy dùng stop sequence thận trọng. Nếu chuỗi dừng có thể xuất hiện tự nhiên trong nội dung cần trả về, model có thể dừng quá sớm và tạo kết quả bị cắt.
+Use stop sequences carefully. If a stop sequence can appear naturally in the content that needs to be returned, the model may stop prematurely and produce truncated output.
 
 ### Top-k
 
-`topK` giới hạn số token có xác suất cao nhất được cân nhắc ở mỗi bước lấy mẫu. Tham số này phổ biến trong một số model hoặc runtime, nhưng không phải là tùy chọn được mọi provider cung cấp.
+`topK` limits the number of highest-probability tokens considered at each sampling step. This parameter is common in some models or runtimes, but it is not an option offered by every provider.
 
-Không nên giả định `topK` luôn được chuyển đi chỉ vì abstraction hoặc một lớp options có thuộc tính tương ứng. Kiểm tra adapter và tài liệu model cụ thể.
+Do not assume `topK` is always forwarded just because an abstraction or an options class has a corresponding property. Check the specific adapter and model documentation.
 
-### Frequency penalty và presence penalty
+### Frequency Penalty and Presence Penalty
 
-Một số provider, chẳng hạn API OpenAI tương thích, có các tham số penalty để điều chỉnh xu hướng lặp lại token hoặc chủ đề:
+Some providers, such as OpenAI-compatible APIs, provide penalty parameters to adjust the tendency to repeat tokens or topics:
 
-- `frequencyPenalty` điều chỉnh dựa trên tần suất token đã xuất hiện.
-- `presencePenalty` điều chỉnh dựa trên việc token/chủ đề đã xuất hiện hay chưa.
+- `frequencyPenalty` adjusts based on how frequently a token has already appeared.
+- `presencePenalty` adjusts based on whether a token/topic has already appeared.
 
-Đây là tham số phụ thuộc provider. Không nên dùng chúng như giải pháp thay thế cho prompt rõ ràng hoặc kiểm tra nội dung trùng lặp trong code. Giá trị hợp lệ và tác động cần được xác minh theo tài liệu provider.
+These are provider-dependent parameters. Do not use them as a substitute for clear prompts or duplicate-content checks in code. Valid values and effects must be verified against provider documentation.
 
-## Tùy chọn chung và phần mở rộng riêng của provider
+## Common Options and Provider-Specific Extensions
 
-Spring AI cung cấp abstraction chung để các API có thể nhận một kiểu options thống nhất. Mỗi provider có thể mở rộng kiểu này để biểu diễn những tính năng riêng.
+Spring AI provides a common abstraction so APIs can accept a unified options type. Each provider can extend this type to represent specific features.
 
-| Nhu cầu | Ví dụ thuộc tính | Phạm vi |
+| Need | Example Properties | Scope |
 |---|---|---|
-| Chọn model | `model` | Có khái niệm tương tự ở nhiều provider, nhưng ID không dùng chung. |
-| Điều khiển sampling | `temperature`, `topP`, `topK` | Có thể hỗ trợ khác nhau giữa model/provider. |
-| Giới hạn đầu ra | `maxTokens` hoặc biến thể | Tên và cách tính token phụ thuộc API/model. |
-| Điều kiện dừng | `stopSequences` | Chỉ dùng khi endpoint/model hỗ trợ. |
-| Điều chỉnh lặp lại | `frequencyPenalty`, `presencePenalty` | Phụ thuộc provider. |
-| JSON/schema mode | response format hoặc JSON schema | API và mức hỗ trợ khác nhau. |
-| Tool behavior | tool choice, parallel tool calls | Phụ thuộc giao thức tool của provider. |
-| Metadata và log probabilities | logprobs, seed, metadata | Tính năng mở rộng của từng API. |
+| Model selection | `model` | Similar concept across many providers, but IDs are not shared. |
+| Sampling control | `temperature`, `topP`, `topK` | Support may vary across models/providers. |
+| Output limit | `maxTokens` or variants | Name and token accounting depend on API/model. |
+| Stop conditions | `stopSequences` | Only usable when supported by endpoint/model. |
+| Repetition control | `frequencyPenalty`, `presencePenalty` | Provider-dependent. |
+| JSON/schema mode | response format or JSON schema | API and level of support vary. |
+| Tool behavior | tool choice, parallel tool calls | Depends on the provider's tool protocol. |
+| Metadata and log probabilities | logprobs, seed, metadata | API-specific extension features. |
 
-Ví dụ provider-specific options với OpenAI:
+Example of provider-specific options with OpenAI:
 
 ```java
 OpenAiChatOptions options = OpenAiChatOptions.builder()
-    .model("<model-id-duoc-phep>")
+    .model("<allowed-model-id>")
     .temperature(0.2)
     .maxTokens(500)
     .build();
 ```
 
-`OpenAiChatOptions` là lớp dành cho adapter OpenAI. Nếu dùng Anthropic, Vertex AI, Azure OpenAI, Ollama hoặc provider khác, hãy dùng kiểu options tương ứng. Không chuyển một đối tượng options cụ thể của OpenAI sang model khác và mong đợi mọi trường được diễn giải tương đương.
+`OpenAiChatOptions` is the class for the OpenAI adapter. If you use Anthropic, Vertex AI, Azure OpenAI, Ollama, or another provider, use the corresponding options type. Do not pass an OpenAI-specific options object to another model and expect all fields to be interpreted equivalently.
 
-## Truyền options khi gọi `ChatModel`
+## Passing Options When Calling `ChatModel`
 
-Có thể tạo options từ lớp provider rồi gán vào biến kiểu `ChatOptions`, sau đó đưa vào lời gọi model thông qua `Prompt` theo API của phiên bản đang dùng. Ví dụ dưới đây minh họa ý tưởng kết hợp prompt và options:
+You can create options from the provider class and assign them to a `ChatOptions` variable, then pass them into the model call through `Prompt` according to the API of the version in use. The example below illustrates combining a prompt and options:
 
 ```java
 ChatOptions options = OpenAiChatOptions.builder()
@@ -166,18 +166,18 @@ ChatOptions options = OpenAiChatOptions.builder()
     .build();
 
 Prompt prompt = new Prompt(
-    List.of(new UserMessage("Giải thích ngắn gọn Spring Bean là gì.")),
+    List.of(new UserMessage("Briefly explain what a Spring Bean is.")),
     options
 );
 
 ChatResponse response = chatModel.call(prompt);
 ```
 
-`Prompt` có các constructor nhận message và options trong những phiên bản Spring AI tương ứng. Kiểm tra chữ ký constructor của release dự án; nếu khác, hãy dùng cách truyền options được API `ChatModel`/`Prompt` của phiên bản đó công bố.
+`Prompt` provides constructors that accept messages and options in corresponding Spring AI versions. Check the constructor signature in your project's release; if it differs, use the approach published by that version's `ChatModel`/`Prompt` API.
 
-## Đặt options mặc định cho `ChatClient`
+## Setting Default Options for `ChatClient`
 
-Nếu nhiều request qua cùng một client cần dùng chung tham số, có thể đặt options mặc định khi tạo client:
+If multiple requests through the same client need to share parameters, you can set default options when creating the client:
 
 ```java
 @Configuration
@@ -195,11 +195,11 @@ public class AiConfiguration {
 }
 ```
 
-Các request qua client này sẽ sử dụng cấu hình mặc định theo cơ chế của Spring AI và adapter. Đây là nơi phù hợp để đặt giới hạn chung cho một use case. Nếu nhiều use case có yêu cầu khác nhau, nên tạo client riêng hoặc dùng options ở cấp request.
+Requests sent through this client will use the default configuration according to Spring AI's and the adapter's mechanisms. This is an appropriate place to set common limits for a use case. If multiple use cases have different requirements, create separate clients or use request-level options.
 
-## Ghi đè options theo từng request
+## Overriding Options Per Request
 
-Khi một request cần tham số khác với mặc định, có thể truyền `.options(...)` trong fluent API:
+When a request needs different parameters from the default, you can pass `.options(...)` in the fluent API:
 
 ```java
 String summary = chatClient.prompt()
@@ -207,12 +207,12 @@ String summary = chatClient.prompt()
         .temperature(0.1)
         .maxTokens(300)
         .build())
-    .user("Tóm tắt nội dung sau thành các ý chính: " + documentText)
+    .user("Summarize the following content into key points: " + documentText)
     .call()
     .content();
 ```
 
-Ví dụ khác cho tác vụ tạo ý tưởng:
+Another example for an ideation task:
 
 ```java
 String ideas = chatClient.prompt()
@@ -220,16 +220,16 @@ String ideas = chatClient.prompt()
         .temperature(0.8)
         .maxTokens(700)
         .build())
-    .user("Đề xuất năm ý tưởng cho ứng dụng học Java.")
+    .user("Suggest five ideas for a Java learning application.")
     .call()
     .content();
 ```
 
-Options ở cấp request giúp mỗi tác vụ điều chỉnh cách sinh nội dung. Cần kiểm tra quy tắc kết hợp giữa `defaultOptions` và `.options(...)` trong phiên bản Spring AI đang dùng. Không giả định mọi adapter đều merge các trường chưa khai báo giống nhau; nếu thuộc tính quan trọng, hãy cấu hình tường minh và kiểm thử request thực tế.
+Request-level options allow each task to tailor content generation. You must check the merging rules between `defaultOptions` and `.options(...)` in the Spring AI version you are using. Do not assume all adapters merge undeclared fields the same way; if a property is important, configure it explicitly and test actual requests.
 
-## Ánh xạ lựa chọn nghiệp vụ sang options
+## Mapping Business Choices to Options
 
-Không nên để client gửi trực tiếp mọi tham số kỹ thuật. Hãy cung cấp lựa chọn nghiệp vụ hữu hạn rồi ánh xạ sang options ở server.
+Do not let clients send all technical parameters directly. Provide finite business choices and map them to options on the server.
 
 ```java
 public enum ResponseMode {
@@ -255,7 +255,7 @@ private OpenAiChatOptions optionsFor(ResponseMode mode) {
 }
 ```
 
-Service có thể gọi:
+The service can call:
 
 ```java
 String answer = chatClient.prompt()
@@ -265,11 +265,11 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Server kiểm soát được model, giới hạn token và các tham số được phép. Nếu cần chọn model theo tác vụ, hãy thêm mapping model ID trong cấu hình nội bộ và kiểm tra quyền trước khi dùng. Không chấp nhận model ID, endpoint, quota hoặc giới hạn token tùy ý từ request công khai.
+The server maintains control over the model, token limits, and permitted parameters. If model selection by task is needed, add a model ID mapping in internal configuration and verify authorization before use. Never accept arbitrary model IDs, endpoints, quotas, or token limits from public requests.
 
-## Cấu hình theo môi trường
+## Environment-Specific Configuration
 
-Các giá trị nền có thể đặt trong `application.yml`:
+Baseline values can be placed in `application.yml`:
 
 ```yaml
 spring:
@@ -282,74 +282,74 @@ spring:
           temperature: 0.2
 ```
 
-Các tham số provider-specific khác có thể được cấu hình qua property nếu starter và phiên bản hỗ trợ. Hãy tra tài liệu cấu hình của đúng release thay vì tự suy đoán tên property.
+Other provider-specific parameters can be configured via properties if supported by the starter and version. Consult the configuration documentation for the exact release rather than guessing property names.
 
-Với chính sách do ứng dụng định nghĩa, có thể dùng `@ConfigurationProperties` để quản lý model theo tác vụ, giới hạn token hoặc mode mặc định. Cách này giúp tách cấu hình nội bộ khỏi namespace của provider và dễ xác thực khi khởi động.
+For application-defined policies, you can use `@ConfigurationProperties` to manage models per task, token limits, or default modes. This separates internal configuration from the provider namespace and makes validation at startup easier.
 
-API key phải được cấp qua biến môi trường hoặc secret manager. Không đưa secret vào options do client gửi, prompt, log hoặc repository.
+API keys must be supplied via environment variables or a secret manager. Never put secrets in client-submitted options, prompts, logs, or repositories.
 
-## Chọn options theo mục tiêu tác vụ
+## Choosing Options by Task Goal
 
-Không có một bộ tham số tối ưu cho mọi use case. Có thể bắt đầu với các hướng sau rồi đánh giá trên dữ liệu thật:
+There is no single optimal parameter set for every use case. You can start with the following directions and evaluate on real data:
 
-| Tác vụ | Hướng cấu hình thử nghiệm | Điều cần đánh giá |
+| Task | Experimental Configuration Direction | What to Evaluate |
 |---|---|---|
-| Phân loại | Temperature thấp, đầu ra ngắn, schema/enum rõ ràng. | Độ chính xác nhãn, tỷ lệ cần review và lỗi cấu trúc. |
-| Trích xuất dữ liệu | Giới hạn đầu ra phù hợp schema, dùng JSON mode nếu được hỗ trợ. | Trường thiếu, sai kiểu và giá trị bịa. |
-| Tóm tắt | Giới hạn token theo độ dài mong muốn, temperature vừa/thấp. | Độ bao phủ ý chính và thông tin bị bỏ sót. |
-| Sáng tạo nội dung | Có thể thử temperature cao hơn và giới hạn đầu ra rõ ràng. | Mức đa dạng, tính phù hợp và nội dung không mong muốn. |
-| Hội thoại hỗ trợ | Cấu hình ổn định, context đủ cho lịch sử và giới hạn token. | Độ trễ, tính nhất quán và chi phí trên mỗi phiên. |
+| Classification | Low temperature, short output, clear schema/enum. | Label accuracy, review rate, and structural errors. |
+| Data extraction | Output limit aligned with schema, use JSON mode if supported. | Missing fields, wrong types, and hallucinated values. |
+| Summarization | Token limit matching desired length, moderate/low temperature. | Coverage of key points and omitted information. |
+| Content creation | Can try higher temperature and explicit output limits. | Diversity, appropriateness, and unwanted content. |
+| Support conversation | Stable configuration, sufficient context for history and token limits. | Latency, consistency, and cost per session. |
 
-Đây là điểm khởi đầu, không phải công thức cố định. Model khác nhau có thể phản ứng rất khác với cùng một giá trị. Hãy lưu lại model ID, prompt version, options và bộ dữ liệu đánh giá để có thể so sánh.
+These are starting points, not fixed formulas. Different models can react very differently to the same value. Record the model ID, prompt version, options, and evaluation dataset so results can be compared.
 
-## Phân biệt model options với các cấu hình khác
+## Distinguishing Model Options from Other Configurations
 
-Không phải mọi cấu hình liên quan đến AI đều là `ChatOptions`:
+Not all AI-related configuration belongs in `ChatOptions`:
 
-| Cấu hình | Ví dụ | Thường thuộc lớp nào |
+| Configuration | Examples | Usually Belongs to Layer |
 |---|---|---|
-| Sampling và generation | temperature, top-p, max tokens | Chat options/model request. |
-| Chỉ dẫn nội dung | system message, prompt template | Prompt/message. |
-| Xác thực | API key, token | Provider client/configuration và secret management. |
-| Kết nối | base URL, proxy, TLS | HTTP client/provider configuration. |
-| Timeout và retry | connect/read timeout, retry policy | Transport hoặc resilience layer. |
-| Lịch sử hội thoại | message history, memory | Ứng dụng, repository hoặc advisor. |
-| Quyền truy cập | user/tenant permission | Security và business layer. |
+| Sampling and generation | temperature, top-p, max tokens | Chat options/model request. |
+| Content instructions | system message, prompt template | Prompt/message. |
+| Authentication | API key, token | Provider client/configuration and secret management. |
+| Connectivity | base URL, proxy, TLS | HTTP client/provider configuration. |
+| Timeout and retry | connect/read timeout, retry policy | Transport or resilience layer. |
+| Conversation history | message history, memory | Application, repository, or advisor. |
+| Access control | user/tenant permission | Security and business layer. |
 
-Phân biệt các lớp giúp đặt cấu hình đúng chỗ. Ví dụ, `maxTokens` giới hạn độ dài đầu ra của model, còn timeout giới hạn thời gian ứng dụng chờ phản hồi. Tăng timeout không làm model sinh thêm token; tăng token limit cũng không khắc phục kết nối mạng chậm.
+Distinguishing layers helps place configuration in the right spot. For instance, `maxTokens` limits the model's output length, whereas timeout limits how long the application waits for a response. Increasing timeout does not make the model generate more tokens; increasing token limits does not fix a slow network connection.
 
-## Kiểm thử và quan sát options
+## Testing and Observing Options
 
-Kiểm thử cần xác minh cả việc ánh xạ cấu hình lẫn hành vi đầu ra:
+Testing should verify both configuration mapping and output behavior:
 
-1. **Unit test options factory:** mode `CONCISE` và `CREATIVE` tạo đúng giá trị cấu hình dự kiến.
-2. **Test giới hạn:** request không thể chọn model ngoài allowlist hoặc vượt trần token.
-3. **Test defaults:** client mặc định dùng đúng model/options theo môi trường.
-4. **Test request override:** request đặc biệt chỉ thay đổi những thuộc tính được cho phép.
-5. **Integration test:** kiểm tra adapter gửi tham số phù hợp đến provider thật hoặc mock transport ở mức thích hợp.
-6. **Evaluation:** so sánh chất lượng, độ trễ và usage qua nhiều lần chạy trên bộ dữ liệu đại diện.
+1. **Unit test the options factory:** `CONCISE` and `CREATIVE` modes produce the expected configuration values.
+2. **Test limits:** requests cannot select models outside the allowlist or exceed the token ceiling.
+3. **Test defaults:** the default client uses the expected model/options for the environment.
+4. **Test request override:** special requests change only permitted properties.
+5. **Integration test:** verify that the adapter sends the appropriate parameters to a real provider or an appropriate mock transport.
+6. **Evaluation:** compare quality, latency, and usage across multiple runs on a representative dataset.
 
-Với model có đầu ra không tất định, không dùng một câu trả lời cố định để kết luận temperature hoặc top-p hoạt động đúng. Kiểm tra cấu hình request, sau đó đánh giá phân bố chất lượng trên nhiều mẫu. Ghi nhận provider, model, options, thời gian xử lý và token usage nếu có.
+With non-deterministic model outputs, do not use a single fixed answer to conclude that temperature or top-p is working correctly. Verify the request configuration, then evaluate the quality distribution across multiple samples. Record the provider, model, options, processing time, and token usage if available.
 
-Tránh log toàn bộ prompt hoặc dữ liệu nhạy cảm chỉ để quan sát options. Thông tin như model ID, tham số sampling, request ID, độ trễ và usage thường đủ để phân tích vận hành.
+Avoid logging full prompts or sensitive data just to observe options. Information such as model ID, sampling parameters, request ID, latency, and usage is usually sufficient for operational analysis.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| Provider báo tham số không hợp lệ | Giá trị ngoài phạm vi hoặc model không hỗ trợ option. | Kiểm tra tài liệu model/provider và validate trước khi gửi. |
-| Đổi temperature nhưng kết quả không khác rõ | Model ít nhạy với tham số, sampling khác hoặc bộ thử quá nhỏ. | Đánh giá nhiều mẫu và xác minh tham số thực sự được truyền. |
-| Đầu ra bị cắt | Chạm giới hạn token, stop sequence hoặc giới hạn provider. | Kiểm tra finish reason/metadata, điều chỉnh ngân sách và prompt. |
-| Model ID không được chấp nhận | Sai tên, không có quyền hoặc model không khả dụng ở endpoint. | Dùng model ID đã xác minh trong cấu hình. |
-| Tùy chọn provider-specific bị bỏ qua | Adapter hoặc phiên bản hiện tại không ánh xạ thuộc tính đó. | Kiểm tra hỗ trợ của adapter và integration test. |
-| Chi phí tăng ngoài dự kiến | Token limit cao, prompt/context dài hoặc model đắt hơn. | Đặt trần ở server, theo dõi usage và chọn model theo tác vụ. |
+| Provider reports invalid parameter | Value out of range or model does not support the option. | Check model/provider documentation and validate before sending. |
+| Changing temperature makes no noticeable difference | Model is insensitive to the parameter, other sampling settings, or test set too small. | Evaluate multiple samples and verify the parameter is actually transmitted. |
+| Output is truncated | Hit token limit, stop sequence, or provider limit. | Check finish reason/metadata, adjust budget and prompt. |
+| Model ID is rejected | Wrong name, unauthorized, or model unavailable at endpoint. | Use a verified model ID in configuration. |
+| Provider-specific option is ignored | Current adapter or version does not map that property. | Check adapter support and write integration tests. |
+| Cost increases unexpectedly | High token limit, long prompt/context, or more expensive model. | Set server-side caps, monitor usage, and choose models per task. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- `ChatOptions` là abstraction cho các tham số của một lần gọi chat; provider có thể mở rộng bằng options riêng.
-- Temperature, top-p, top-k, giới hạn token và stop sequence ảnh hưởng cách sinh nội dung nhưng mức hỗ trợ khác nhau giữa model/provider.
-- `OpenAiChatOptions` chỉ dành cho adapter OpenAI; dùng kiểu options phù hợp với provider đang tích hợp.
-- Có thể đặt mặc định trong `ChatClient.Builder.defaultOptions(...)` và truyền options riêng bằng `.options(...)` cho request.
-- Không giả định quy tắc merge hoặc ý nghĩa tham số giống nhau giữa các adapter; kiểm tra tài liệu và test trên đúng model.
-- Ánh xạ lựa chọn nghiệp vụ sang options được phép ở server, đặt giới hạn chi phí và không nhận secret từ client.
-- Timeout, retry, API key, prompt và quyền truy cập thuộc các lớp cấu hình khác, không phải tất cả đều là `ChatOptions`.
+- `ChatOptions` is the abstraction for parameters of a single chat call; providers can extend it with their own options.
+- Temperature, top-p, top-k, token limits, and stop sequences affect content generation, though support varies across models/providers.
+- `OpenAiChatOptions` is only for the OpenAI adapter; use the options type matching the provider you integrate with.
+- You can set defaults in `ChatClient.Builder.defaultOptions(...)` and pass per-request options with `.options(...)`.
+- Do not assume merging rules or parameter semantics are identical across adapters; check documentation and test on the actual model.
+- Map business choices to permitted options on the server, enforce cost limits, and never accept secrets from clients.
+- Timeout, retry, API key, prompt, and access control belong to other configuration layers—not everything is `ChatOptions`.

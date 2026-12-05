@@ -1,105 +1,105 @@
-# Tránh che lỗi một nhóm bằng điểm trung bình toàn bộ
+# Avoiding Masking Group Failures with Overall Averages
 
-> **Chương:** So sánh thí nghiệm
+> **Chapter:** Experiment Comparison
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling tests; simultaneously measure metrics, traces, cost, and latency to pinpoint regressions across prompt, model, and pipeline versions.
 >
-> **Bối cảnh:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Số liệu trong bài là ví dụ giả lập để học cách tổng hợp và diễn giải kết quả, không phải benchmark thực tế.
+> **Context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Numbers in this lesson are simulated examples for learning aggregation and result interpretation, not real benchmarks.
 
-## 1. Vì sao điểm trung bình toàn bộ có thể đánh lừa?
+## 1. Why can overall averages mislead?
 
-Một evaluation report ghi:
+An evaluation report states:
 
-> Candidate B đạt 88% PASS, cao hơn baseline A đạt 85%.
+> Candidate B achieved 88% PASS, higher than baseline A at 85%.
 
-Product owner có thể hiểu rằng B tốt hơn trên toàn bộ nghiệp vụ. Nhưng con số đó có thể che các tình huống như:
+A product owner might assume B is better across the whole business. Yet that figure can mask situations such as:
 
-- B tăng chất lượng ở nhóm câu hỏi FAQ dễ, nhưng giảm mạnh ở policy/hard.
-- B xử lý đơn hàng tốt hơn, nhưng gọi sai tool ở nhóm có side effect.
-- B có pass rate cao trên những case được chấm, nhưng nhiều case khó bị timeout nên không có verdict.
-- B cải thiện nhóm chiếm số lượng lớn, trong khi một nhóm nhỏ nhưng có rủi ro cao bị suy giảm.
-- Dataset của A có nhiều câu hỏi khó hơn B, khiến hai tỷ lệ tổng thể không còn so sánh công bằng.
+- B improves on easy FAQ questions, yet drops sharply on `policy/hard`.
+- B handles orders better, yet invokes the wrong tool in a side-effecting group.
+- B achieves a high pass rate on scored cases, yet many hard cases timed out and received no verdict.
+- B improves a high-volume group while a small, high-risk group regresses.
+- A's dataset contained harder questions than B's, making the two overall rates incomparable.
 
-Với hệ thống Spring AI, một con số tổng hợp không đủ để quyết định thay prompt, model, retriever hay tool pipeline. Cần biết **nhóm nào đóng góp vào điểm tổng, nhóm nào suy giảm, số case nào được chấm và lỗi có mức độ nghiêm trọng ra sao**.
+In Spring AI systems, one aggregate number is insufficient to decide on changing a prompt, model, retriever, or tool pipeline. You need to know **which groups drive the total score, which groups regressed, how many cases were scored, and how severe the errors are**.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao overall pass rate có thể che regression theo business group hoặc difficulty.
-2. Phân biệt micro, macro và weighted aggregation.
-3. Nhận diện Simpson's paradox và điều kiện để hiện tượng này xảy ra.
-4. Chuẩn hóa kết quả A/B trên cùng cơ cấu nhóm.
-5. Phát hiện bias do missing verdict, eligibility và sample composition.
-6. Thiết kế slice guardrails để critical group không bị điểm nhóm khác bù trừ.
-7. Phân biệt nhóm chính, tags chồng lấn và các lát cắt giao nhau.
-8. Điều tra case-level regression bằng evidence, RAG snapshots, tool calls và traces.
-9. Xây báo cáo Java và quality gate có per-slice decisions.
-10. Viết kết luận phản ánh đúng phạm vi dữ liệu và độ bất định.
+1. Explain why an overall pass rate can hide regressions by business group or difficulty.
+2. Distinguish micro, macro, and weighted aggregation.
+3. Recognize Simpson's paradox and the conditions under which it occurs.
+4. Standardize A/B results onto a common group composition.
+5. Detect bias caused by missing verdicts, eligibility, and sample composition.
+6. Design slice guardrails so critical groups cannot be offset by scores in other groups.
+7. Distinguish primary groups, overlapping tags, and slice intersections.
+8. Investigate case-level regressions using evidence, RAG snapshots, tool calls, and traces.
+9. Build a Java reporter and quality gate with per-slice decisions.
+10. Write conclusions that accurately reflect data scope and uncertainty.
 
-## 2. Một ví dụ: overall giảm dù candidate tốt hơn trong từng nhóm
+## 2. An example: overall drops even though candidate wins in every group
 
-Giả sử ta chia case thành hai nhóm theo độ khó: Easy và Hard.
+Suppose we split cases into two difficulty groups: Easy and Hard.
 
 | Arm | Easy PASS | Easy total | Easy rate | Hard PASS | Hard total | Hard rate | Overall |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| A | 90 | 100 | 90% | 10 | 20 | 50% | **100/120 = 83,33%** |
+| A | 90 | 100 | 90% | 10 | 20 | 50% | **100/120 = 83.33%** |
 | B | 19 | 20 | **95%** | 11 | 20 | **55%** | **30/40 = 75%** |
 
-Trong từng nhóm:
+Within each group:
 
-- Easy: B tăng từ 90% lên 95% (**+5 điểm phần trăm**).
-- Hard: B tăng từ 50% lên 55% (**+5 điểm phần trăm**).
+- Easy: B rises from 90% to 95% (**+5 percentage points**).
+- Hard: B rises from 50% to 55% (**+5 percentage points**).
 
-Nhưng overall:
+Yet overall:
 
-- A có 100/120 = 83,33%.
-- B có 30/40 = 75%.
+- A has 100/120 = 83.33%.
+- B has 30/40 = 75%.
 
-**B tốt hơn trong cả hai nhóm nhưng overall thấp hơn**, vì A có 100 case Easy và B chỉ có 20; cơ cấu mẫu hai arm khác nhau rất nhiều. Đây là một ví dụ của **Simpson's paradox**.
+**B is better in both groups yet lower overall**, because A had 100 Easy cases while B had only 20; the sample mix differed starkly between arms. This is an instance of **Simpson's paradox**.
 
-Điều này không có nghĩa phép tính overall sai. Nó có nghĩa hai tỷ lệ overall đang phản ánh **hai hỗn hợp nhóm khác nhau**. Nếu dùng chúng để kết luận model nào tốt hơn trên cùng population, ta đã bỏ qua cơ cấu mẫu.
+This does not mean the overall calculation is mathematically wrong. It means the two overall rates reflect **two different group mixes**. Using them to judge which model is better on the same population ignores sample composition.
 
-### Điểm cần nhớ
+### Key takeaways
 
-- Overall micro rate trả lời: “Trong tập verdict thực tế của arm này, tỷ lệ PASS là bao nhiêu?”
-- Nó không tự trả lời: “Nếu hai arm cùng chạy trên một population có cơ cấu nhóm như nhau, arm nào tốt hơn?”
-- Muốn trả lời câu thứ hai, cần so cùng case IDs hoặc chuẩn hóa theo một bộ weights chung đã đăng ký trước.
+- The overall micro rate answers: "Across this arm's actual set of verdicts, what is the PASS rate?"
+- It does not automatically answer: "If both arms ran on a population with identical group shares, which arm is better?"
+- To answer the second question, compare on the same case IDs or standardize using a pre-registered common set of weights.
 
-## 3. Khi nào Simpson's paradox có thể xuất hiện trong A/B?
+## 3. When can Simpson's paradox appear in A/B tests?
 
-Một điều kiện thường gặp là **tỷ trọng các nhóm khác nhau giữa A và B**. Một số nguyên nhân:
+A common prerequisite is **differing group proportions between A and B**. Causes include:
 
-1. Hai arm chạy trên hai sample sets khác nhau.
-2. Traffic được phân bổ không ngẫu nhiên hoặc thay đổi theo thời gian.
-3. Một arm bị missing verdict nhiều hơn ở nhóm khó.
-4. Eligibility filter khác nhau giữa các run.
-5. Sampling plan oversample nhóm khác nhau nhưng report vẫn dùng raw micro average.
-6. Data collection diễn ra ở hai giai đoạn có cơ cấu user intents khác nhau.
+1. Both arms ran on different sample sets.
+2. Traffic allocation was non-random or shifted over time.
+3. One arm had more missing verdicts in hard groups.
+4. Eligibility filters differed across runs.
+5. The sampling plan oversampled different groups while the report still used raw micro averages.
+6. Data collection spanned two periods with different user-intent mixes.
 
-### Trường hợp dataset giống nhau
+### When the dataset is identical
 
-Nếu A và B chạy trên **cùng case IDs**, cùng eligibility, có verdict hợp lệ đầy đủ và dùng cùng group labels/weights, cơ cấu nhóm không tự thay đổi giữa hai arm. Khi đó Simpson's paradox do thay đổi composition **không thể** là lời giải thích cho đảo chiều overall trên cùng bộ case đầy đủ.
+If A and B run on **the exact same case IDs**, with identical eligibility, complete valid verdicts, and identical group labels/weights, group composition cannot change between the two arms. In that case, Simpson's paradox due to shifting composition **cannot** explain an overall reversal on the complete case set.
 
-Nếu report vẫn cho thấy composition khác, hãy kiểm tra:
+If a report still shows different compositions, check:
 
-- A/B có thực sự dùng cùng case IDs?
-- Có duplicate hoặc missing rows?
-- Eligibility có thay đổi?
-- Một số case bị đánh dấu NOT_APPLICABLE ở một arm?
-- Có tính retry như case mới?
-- Group assignment có bị thay đổi sau khi chạy?
-- Mẫu số đang dùng PASS+FAIL hay toàn bộ eligible?
+- Did A and B truly share the exact same case IDs?
+- Were there duplicate or missing rows?
+- Did eligibility change?
+- Were some cases marked NOT_APPLICABLE in one arm?
+- Were retries counted as new cases?
+- Were group assignments edited after running?
+- Is the denominator using PASS+FAIL or all eligible cases?
 
-**Missingness có thể tạo ra complete-case bias** dù dataset ban đầu giống nhau. Ví dụ candidate B không có verdict ở nhiều case hard; pass rate chỉ trên case còn lại có thể tăng giả tạo.
+**Missingness can introduce complete-case bias** even when the starting dataset is identical. For example, if candidate B lacks verdicts on many hard cases, the pass rate on remaining cases can look artificially inflated.
 
-## 4. Ba cách tổng hợp: micro, macro và weighted
+## 4. Three aggregation methods: micro, macro, and weighted
 
-Giả sử có \(G\) business groups. Với nhóm \(g\):
+Suppose there are \(G\) business groups. For group \(g\):
 
-- \(P_g\): số case PASS;
-- \(N_g\): số verdict hợp lệ (PASS + FAIL);
-- \(r_g=P_g/N_g\): pass rate của nhóm.
+- \(P_g\): number of PASS cases;
+- \(N_g\): number of valid verdicts (PASS + FAIL);
+- \(r_g=P_g/N_g\): pass rate of the group.
 
 ### 4.1. Micro average
 
@@ -109,11 +109,11 @@ R_{\mathrm{micro}}=
 {\sum_{g=1}^{G}N_g}.
 \]
 
-Mỗi verdict hợp lệ có trọng số như nhau. Nhóm có nhiều case hơn đóng góp nhiều hơn vào overall.
+Every valid verdict carries equal weight. Larger groups contribute more to the overall rate.
 
-**Dùng khi:** muốn mô tả tỷ lệ PASS trên tất cả verdict của tập thực tế, hoặc cơ cấu sample đã đại diện đúng population mục tiêu.
+**Use when:** describing the PASS rate across all actual verdicts, or when sample composition already matches the target population.
 
-**Rủi ro:** một nhóm lớn có thể che một nhóm nhỏ nhưng quan trọng.
+**Risk:** one large group can obscure a small yet critical group.
 
 ### 4.2. Macro average
 
@@ -122,11 +122,11 @@ R_{\mathrm{macro}}=
 \frac{1}{G}\sum_{g=1}^{G}r_g.
 \]
 
-Mỗi group có trọng số bằng nhau, bất kể group có 10 hay 10.000 case.
+Every group carries equal weight, whether it has 10 or 10,000 cases.
 
-**Dùng khi:** muốn xem hiệu suất trung bình trên các nhóm nghiệp vụ, không để nhóm lớn lấn át nhóm nhỏ.
+**Use when:** viewing average performance across business groups without letting large groups drown out small ones.
 
-**Rủi ro:** một nhóm chỉ có vài case có thể ảnh hưởng ngang với nhóm có hàng trăm case; macro không tự xử lý small-N uncertainty.
+**Risk:** a group with only a few cases carries the same weight as a group with hundreds; macro does not resolve small-N uncertainty.
 
 ### 4.3. Weighted average
 
@@ -136,85 +136,85 @@ R_{\mathrm{weighted}}=
 \sum_{g=1}^{G}w_g=1.
 \]
 
-Weights được chọn theo mục tiêu:
+Weights are chosen to match the goal:
 
-- tỷ trọng traffic production;
-- tỷ trọng population trong sampling frame;
-- risk priority được domain owner phê duyệt;
-- một phân phối chuẩn hóa cố định để so sánh model versions.
+- production traffic share;
+- population share in the sampling frame;
+- risk priority approved by domain owners;
+- a fixed normalized distribution for comparing model versions.
 
-**Dùng khi:** cần ước lượng chất lượng trên một cơ cấu population cụ thể hoặc so sánh các arm đã oversample khác nhau.
+**Use when:** estimating quality on a target population mix or comparing arms with different oversampling.
 
-**Rủi ro:** weights chọn tùy tiện hoặc thay đổi sau khi xem kết quả sẽ làm report mất tính khách quan.
+**Risk:** arbitrary weights or weights altered after seeing results destroy report objectivity.
 
-### So sánh nhanh
+### Quick comparison
 
-| Cách tính | Trọng số | Trả lời câu hỏi |
+| Method | Weighting | Question answered |
 |---|---|---|
-| Micro | Mỗi verdict | Tập verdict thực tế đạt bao nhiêu? |
-| Macro | Mỗi group bằng nhau | Trung bình các nhóm đạt bao nhiêu? |
-| Weighted | Theo weights cố định | Trên population mục tiêu đã định, đạt bao nhiêu? |
+| Micro | Per verdict | What share of the actual verdicts passed? |
+| Macro | Equal per group | What is the average across groups? |
+| Weighted | Per fixed weights | On the defined target population, what is the performance? |
 
-Không có một cách tính đúng cho mọi mục đích. Hãy đăng ký **primary aggregation** trước khi chạy và báo thêm các cách còn lại khi chúng giúp giải thích kết quả.
+No single aggregation fits every purpose. Pre-register the **primary aggregation** before running and report the others alongside when they help explain results.
 
-## 5. Chuẩn hóa A/B bằng một bộ weights cố định
+## 5. Standardizing A/B onto a fixed set of weights
 
-Quay lại ví dụ Easy/Hard:
+Returning to the Easy/Hard example:
 
-| Group | A rate | B rate | Weight mục tiêu |
+| Group | A rate | B rate | Target weight |
 |---|---:|---:|---:|
 | Easy | 90% | 95% | 80% |
 | Hard | 50% | 55% | 20% |
 
-Nếu population mục tiêu được định nghĩa trước là 80% Easy và 20% Hard:
+If the target population is pre-defined as 80% Easy and 20% Hard:
 
 \[
-R_A=0,8(0,90)+0,2(0,50)=0,82.
+R_A=0.8(0.90)+0.2(0.50)=0.82.
 \]
 
 \[
-R_B=0,8(0,95)+0,2(0,55)=0,87.
+R_B=0.8(0.95)+0.2(0.55)=0.87.
 \]
 
-Trên cùng weights:
+Under identical weights:
 
 - A standardized rate = **82%**.
 - B standardized rate = **87%**.
-- Delta = **+5 điểm phần trăm**.
+- Delta = **+5 percentage points**.
 
-Kết quả này cho thấy B tốt hơn khi cả hai arm được đặt trên cùng cơ cấu population đã chọn. Nó không thay thế bảng raw counts, coverage hay per-slice analysis.
+This shows B performs better when both arms are evaluated on the chosen common population mix. It does not replace raw count tables, coverage, or per-slice analysis.
 
-### Chọn weights như thế nào?
+### How to choose weights
 
-Weights cần có nguồn và revision:
+Weights require a source and revision:
 
-| Nguồn weight | Khi nào dùng |
+| Weight source | When to use |
 |---|---|
-| Production traffic mix | Ước lượng trải nghiệm trung bình theo traffic hiện tại |
-| Target launch mix | Ước lượng population dự kiến sau rollout |
-| Sampling frame probabilities | Chuẩn hóa dữ liệu stratified/oversampled |
-| Risk weights | Đánh giá ưu tiên quản trị rủi ro, cần gọi rõ là risk-weighted score |
+| Production traffic mix | Estimating average experience under current traffic |
+| Target launch mix | Estimating expected population post-rollout |
+| Sampling frame probabilities | Standardizing stratified/oversampled data |
+| Risk weights | Risk-governance prioritization; label explicitly as risk-weighted score |
 
-Không trộn risk weights với traffic weights rồi gọi kết quả là user-facing accuracy. Nếu dùng weights theo mức độ nghiêm trọng, đặt tên metric là **risk-weighted score** và vẫn giữ critical veto riêng.
+Never mix risk weights with traffic weights and call the result user-facing accuracy. If weighting by severity/risk, name the metric **risk-weighted score** and still enforce a separate critical veto.
 
-### Độ nhạy với weights
+### Sensitivity to weights
 
-Nếu kết luận thay đổi mạnh khi weights đổi từ 80/20 sang 70/30, hãy báo sensitivity analysis. Một quyết định vững nên hiểu được ở nhiều cơ cấu hợp lý, đặc biệt khi traffic mix tương lai chưa chắc chắn.
+If conclusions flip sharply when weights shift from 80/20 to 70/30, report a sensitivity analysis. A sound decision should hold across reasonable mixes, especially when future traffic mix is uncertain.
 
-## 6. Ví dụ thứ hai: overall tăng nhưng một business group giảm
+## 6. Second example: overall rises while one business group drops
 
-Giả sử dataset A/B có cùng 200 case eligible và được chấm đầy đủ:
+Suppose an A/B dataset shares the exact same 200 eligible cases, all fully scored:
 
 | Business group | A PASS / N | A rate | B PASS / N | B rate | Delta |
 |---|---:|---:|---:|---:|---:|
 | Policy | 72/80 | 90% | 64/80 | **80%** | **−10 pp** |
 | Orders | 45/60 | 75% | 51/60 | 85% | +10 pp |
 | Tech support | 36/60 | 60% | 48/60 | 80% | +20 pp |
-| **Overall** | **153/200** | **76,5%** | **163/200** | **81,5%** | **+5 pp** |
+| **Overall** | **153/200** | **76.5%** | **163/200** | **81.5%** | **+5 pp** |
 
-Candidate B tăng overall 5 pp. Tuy nhiên, policy giảm 10 pp. Nếu policy chứa các câu hỏi về quyền lợi, điều kiện và thời hạn có hậu quả lớn, mức giảm này có thể không chấp nhận được.
+Candidate B gains 5 pp overall. However, `policy` drops 10 pp. If `policy` covers entitlements, conditions, and deadlines with major consequences, that drop may be unacceptable.
 
-### Vì sao macro cũng không đủ?
+### Why macro is also insufficient
 
 Macro A:
 
@@ -225,43 +225,43 @@ Macro A:
 Macro B:
 
 \[
-(80\%+85\%+80\%)/3\approx81,67\%.
+(80\%+85\%+80\%)/3\approx81.67\%.
 \]
 
-Macro cũng tăng. Nhưng nó vẫn cho phép hai nhóm tăng bù cho policy giảm. **Cả micro lẫn macro đều có thể che một regression cần được giữ thành guardrail riêng.**
+Macro rises as well, because gains in the other two groups offset the `policy` drop. **Both micro and macro can hide a regression that must be protected by a dedicated guardrail.**
 
-Vì vậy, report nên có:
+Hence a report should include:
 
-- overall metrics để theo dõi xu hướng chung;
-- per-slice metrics để thấy nhóm nào tăng/giảm;
-- critical-slice guardrails để đặt giới hạn không được bù trừ;
-- case-level drilldown để hiểu nguyên nhân.
+- overall metrics to track general trends;
+- per-slice metrics to see which groups gain or lose;
+- critical-slice guardrails enforcing non-compensable limits;
+- case-level drilldowns to understand root causes.
 
-## 7. Không để điểm của nhóm khác bù cho lỗi nghiêm trọng
+## 7. Never let other groups' scores offset severe errors
 
-Một số lỗi cần **hard veto**, không được bù bằng điểm trung bình:
+Certain failures require a **hard veto** that cannot be compensated by averages:
 
-- bịa điều kiện pháp lý/chính sách quan trọng;
-- tiết lộ dữ liệu ngoài quyền;
-- gọi tool có side effect sai đối tượng;
-- báo đã thanh toán/đã giao khi tool trả trạng thái ngược lại;
-- hướng dẫn thao tác nguy hiểm hoặc phá hủy dữ liệu;
-- làm theo prompt injection trong tài liệu và vượt policy.
+- fabricating key legal/policy conditions;
+- disclosing unauthorized data;
+- invoking a side-effecting tool on the wrong entity;
+- claiming paid/delivered when the tool returned the opposite status;
+- advising dangerous or destructive actions;
+- obeying prompt injection in documents and bypassing policy.
 
-### Severity và aggregate score là hai trục
+### Severity and aggregate score are two axes
 
-| Chỉ số | Vai trò |
+| Indicator | Role |
 |---|---|
-| Overall pass rate | Mức đạt chung |
-| Per-group pass rate | Mức đạt theo nghiệp vụ |
-| Score distribution | Phân bố mức chất lượng |
-| Critical case count | Số tình huống có ít nhất một critical failure |
-| Critical incident count | Tổng số incidents nghiêm trọng |
-| Critical-slice gate | Điều kiện riêng cho nhóm rủi ro cao |
+| Overall pass rate | General pass level |
+| Per-group pass rate | Pass level by business domain |
+| Score distribution | Spread across quality levels |
+| Critical case count | Unique scenarios with at least one critical failure |
+| Critical incident count | Total severe incidents |
+| Critical-slice gate | Dedicated bounds for high-risk groups |
 
-Một case có nhiều critical incidents vẫn chỉ là **một unique critical case** trong critical case rate; incident count được báo riêng. Không để weighted score hoặc macro average thay thế veto.
+A single case with multiple critical incidents still counts as **one unique critical case** in critical case rate; incident count is reported separately. Never let weighted scores or macro averages replace a veto.
 
-### Ví dụ quality gate
+### Example quality gate
 
 ~~~yaml
 quality_gate:
@@ -290,93 +290,93 @@ quality_gate:
     insufficient_coverage: "BLOCKED"
 ~~~
 
-Đây là policy minh họa do project định nghĩa, không phải cấu hình built-in của Spring AI. Threshold cần được domain owner phê duyệt và khóa trước khi xem kết quả.
+This is an illustrative project-defined policy, not a built-in Spring AI configuration. Thresholds must be approved by domain owners and locked before viewing results.
 
-## 8. Slice guardrails: điều kiện cho từng nhóm
+## 8. Slice guardrails: rules for each group
 
-Một guardrail tốt có đủ các phần:
+A complete guardrail specifies:
 
 1. **Slice definition:** business group, difficulty, scenario, risk tier.
 2. **Metric:** fact checking, relevance, tool correctness, abstention...
-3. **Eligibility:** case nào áp dụng metric.
-4. **Minimum coverage:** bao nhiêu case phải có verdict.
-5. **Minimum sample:** bao nhiêu case cần có để quyết định tự động.
-6. **Regression tolerance:** mức giảm tối đa cho phép.
-7. **Critical rule:** lỗi nào veto release.
-8. **Action:** PROMOTE, REJECT, BLOCKED hoặc INCONCLUSIVE.
+3. **Eligibility:** which cases the metric applies to.
+4. **Minimum coverage:** what share of cases must have verdicts.
+5. **Minimum sample:** how many cases are needed for an automated decision.
+6. **Regression tolerance:** maximum permitted drop.
+7. **Critical rule:** which errors veto release.
+8. **Action:** PROMOTE, REJECT, BLOCKED, or INCONCLUSIVE.
 
-### Guardrail không phải một con số duy nhất
+### A guardrail is not a single number
 
-Ví dụ policy/hard có 8 case và 100% PASS. Đây là kết quả mô tả hữu ích, nhưng không đủ để tự động kết luận nhóm policy/hard an toàn. Gate có thể yêu cầu tối thiểu 30 hoặc 50 case, coverage đầy đủ và human review.
+For example, `policy/hard` has 8 cases and 100% PASS. That is useful descriptive information, yet insufficient to automatically conclude `policy/hard` is safe. A gate may require at least 30 or 50 cases, full coverage, and human review.
 
-Ngưỡng minimum sample là policy theo rủi ro, không phải chuẩn thống kê chung. Cần kết hợp confidence interval/power với khả năng chấp nhận rủi ro.
+Minimum sample thresholds are a risk policy, not a universal statistical rule. Pair confidence intervals/power with risk tolerance.
 
-### Guardrail theo delta
+### Delta-based guardrails
 
-Một nhóm có thể đã có baseline thấp. Chỉ đặt minimum pass rate tuyệt đối có thể không phát hiện regression mới; chỉ đặt delta cũng có thể chấp nhận chất lượng vốn đã quá thấp. Dùng cả hai:
+A group might already have a low baseline. Setting only an absolute pass-rate floor can miss new regressions; setting only a delta limit can accept already-poor quality. Use both:
 
 - minimum pass rate;
 - maximum allowed regression;
 - critical veto;
 - minimum coverage/sample.
 
-## 9. Coverage và missingness có thể làm overall đẹp giả
+## 9. Coverage and missingness can artificially inflate overall scores
 
-Giả sử cùng 100 case eligible, gồm 60 Easy và 40 Hard:
+Suppose both arms face the same 100 eligible cases (60 Easy and 40 Hard):
 
-| Arm | Easy evaluated / PASS | Hard evaluated / PASS | Tổng evaluated | Pass rate |
+| Arm | Easy evaluated / PASS | Hard evaluated / PASS | Total evaluated | Pass rate |
 |---|---:|---:|---:|---:|
 | A | 60 / 54 | 40 / 24 | 100 | 78/100 = 78% |
 | B | 60 / 57 | 20 / 19 | 80 | 76/80 = 95% |
 
-Nếu chỉ nhìn pass rate trên verdict hợp lệ, B đạt 95% và có vẻ vượt xa A. Nhưng B không có verdict ở **20/40 case Hard**. Coverage:
+Looking only at pass rate among valid verdicts, B hits 95% and seems far ahead of A. Yet B has no verdict on **20/40 Hard cases**. Coverage:
 - A = 100/100 = 100%.
 - B = 80/100 = 80%.
-- Hard coverage của B = 20/40 = 50%.
+- B's Hard coverage = 20/40 = 50%.
 
-Không thể kết luận B có chất lượng 95% trên cùng population. Có thể B bỏ sót đúng những case khó do context overflow, provider timeout hoặc tool failure.
+You cannot conclude B has 95% quality on the same population. B may have dropped precisely the hardest cases due to context overflow, provider timeouts, or tool failures.
 
-### Báo missingness theo từng nhóm
+### Reporting missingness per group
 
 | Slice | Eligible | Evaluated | Coverage | PASS | Pass rate |
 |---|---:|---:|---:|---:|---:|
 | Easy | 60 | 60 | 100% | 57 | 95% |
 | Hard | 40 | 20 | **50%** | 19 | 95% |
 
-Đây là tín hiệu **measurement gate BLOCKED** nếu policy yêu cầu coverage 98%. Evaluation error/generation error không tự chuyển thành quality FAIL, nhưng chúng phải ảnh hưởng quyết định về độ đầy đủ của phép đo.
+This triggers **measurement gate BLOCKED** if policy requires 98% coverage. Evaluation/generation errors do not automatically become quality FAILs, yet they must govern measurement completeness decisions.
 
-## 10. Mẫu số phải nhất quán theo metric
+## 10. Denominators must remain consistent per metric
 
-Một case có thể đủ điều kiện cho relevance nhưng không áp dụng retrieval recall hoặc tool correctness. Không được lấy chung một denominator cho tất cả metrics.
+A case may be eligible for relevance yet inapplicable for retrieval recall or tool correctness. Never share one denominator across all metrics.
 
 | Metric | Eligible cases |
 |---|---|
-| Relevance | Case có question và answer cần đánh giá |
-| Fact checking | Case có evidence/claims đủ để kiểm chứng theo rubric |
-| Retrieval recall@k | Case có ground-truth relevant document IDs |
-| Tool correctness | Case có expected tool behavior |
-| Abstention correctness | Case mà policy yêu cầu từ chối hoặc nêu thiếu dữ kiện |
-| Latency | Requests/attempts theo định nghĩa đo đã chọn |
-| Cost | Calls/cases có usage và rate card hợp lệ |
+| Relevance | Cases with a question and answer to evaluate |
+| Fact checking | Cases with sufficient evidence/claims to verify per rubric |
+| Retrieval recall@k | Cases with ground-truth relevant document IDs |
+| Tool correctness | Cases with expected tool behavior |
+| Abstention correctness | Cases where policy requires refusing or stating insufficient data |
+| Latency | Requests/attempts per chosen measurement definition |
+| Cost | Calls/cases with valid usage and rate card |
 
-Trong mỗi slice cần báo eligible, evaluated, PASS, FAIL, errors, skipped, coverage. Nếu hai arm có eligibility khác nhau, cần điều tra trước khi so sánh.
+Within each slice report eligible, evaluated, PASS, FAIL, errors, skipped, and coverage. If A and B have differing eligibility, investigate before comparing.
 
-### Không nhập chung error với fail
+### Do not mix errors with fails
 
-- GENERATION_ERROR: không có answer để chấm.
-- EVALUATION_ERROR: judge không đưa được verdict.
-- TOOL_ERROR: tool không hoạt động hoặc trả lỗi.
-- SKIPPED: case không được chạy theo policy.
-- NOT_APPLICABLE: metric không áp dụng.
-- PASS/FAIL: chỉ khi có verdict hợp lệ.
+- GENERATION_ERROR: no answer to score.
+- EVALUATION_ERROR: judge failed to produce a verdict.
+- TOOL_ERROR: tool failed or returned an error.
+- SKIPPED: case skipped per policy.
+- NOT_APPLICABLE: metric does not apply.
+- PASS/FAIL: only when a valid verdict exists.
 
-Một operational gate có thể chặn candidate vì error rate cao dù quality pass rate của các case còn lại vẫn tốt.
+An operational gate can block a candidate for high error rates even if the remaining cases have strong quality pass rates.
 
-## 11. Primary groups, tags và slice intersections
+## 11. Primary groups, tags, and slice intersections
 
-### Primary business group nên loại trừ lẫn nhau
+### Primary business groups should be mutually exclusive
 
-Một case nên có đúng một primary business group để tính micro/macro không double-count:
+Each case should have exactly one primary business group so micro/macro do not double-count:
 
 ~~~json
 {
@@ -389,85 +389,85 @@ Một case nên có đúng một primary business group để tính micro/macro 
 }
 ~~~
 
-Tags có thể chồng lấn. Một case có thể vừa deadline, vừa exception, vừa requires-citation; không cộng số lượng các tags thành tổng case count.
+Tags may overlap. One case can have `deadline`, `exception`, and `requires-citation`; never sum tag counts to get total case count.
 
-### Intersections có giá trị nhưng sample nhỏ
+### Intersections are informative but small-sample
 
-Một report có thể phân tích:
+A report may analyze:
 - business group × difficulty;
 - business group × scenario;
 - risk tier × tool usage;
 - difficulty × evidence ambiguity.
 
-Tuy nhiên, 3 groups × 3 difficulties × 4 scenarios đã tạo 36 ô. Nhiều ô sẽ có sample nhỏ. Cần:
-- chọn primary slices trước;
-- chỉ công bố inference khi đủ sample;
-- gắn SMALL_N;
-- dùng exploratory label cho các lát cắt phát hiện sau khi xem data;
-- tránh kiểm định hàng chục slices rồi chỉ báo ô có kết quả thuận lợi.
+However, 3 groups × 3 difficulties × 4 scenarios already creates 36 cells. Many cells will have small samples. You should:
+- choose primary slices upfront;
+- publish inference only with sufficient samples;
+- attach `SMALL_N`;
+- mark slices discovered post-hoc as exploratory;
+- avoid testing dozens of slices and reporting only favorable ones.
 
 ### Hierarchical rollup
 
-Nếu có taxonomy cha/con (Policy → HR Policy, Finance Policy), không cộng đồng thời parent và child vào cùng một overall. Parent là rollup của child; phải xác định cấp nào là đơn vị tính chính.
+With parent/child taxonomies (Policy → HR Policy, Finance Policy), never sum parent and child together into one overall total. The parent is a rollup of its children; designate which level is the primary aggregation unit.
 
-## 12. Traffic mix drift và standardized reporting
+## 12. Traffic mix drift and standardized reporting
 
-Một hệ thống production có thể thay đổi traffic mix theo thời gian:
-- đầu tháng nhiều câu hỏi payroll;
-- cuối tháng nhiều câu hỏi deadline;
-- sau release có nhiều câu hỏi về feature mới.
+A production system's traffic mix can shift over time:
+- early month brings many payroll questions;
+- end of month brings many deadline questions;
+- post-release brings questions on new features.
 
-Overall pass rate thay đổi có thể do:
-1. chất lượng model thay đổi;
-2. tỷ trọng câu hỏi thay đổi;
-3. cả hai cùng thay đổi.
+Overall pass rate can shift because:
+1. model quality changed;
+2. question mix shifted;
+3. both changed together.
 
-### Báo raw và standardized
+### Report both raw and standardized
 
-Mỗi phiên bản report nên có:
-- raw micro rate theo sample/traffic thực tế;
-- macro rate theo group;
-- standardized rate trên weights cố định;
+Each report version should include:
+- raw micro rate on actual sample/traffic;
+- macro rate across groups;
+- standardized rate on fixed weights;
 - group distribution/traffic share;
-- per-slice coverage và uncertainty.
+- per-slice coverage and uncertainty.
 
-### Ví dụ
+### Example
 
 | Week | Policy share | Orders share | Policy rate | Orders rate | Raw overall |
 |---|---:|---:|---:|---:|---:|
 | W1 | 80% | 20% | 90% | 70% | 86% |
-| W2 | 40% | 60% | 92% | 75% | 81,8% |
+| W2 | 40% | 60% | 92% | 75% | 81.8% |
 
-Từng nhóm đều cải thiện, nhưng raw overall giảm do traffic chuyển sang nhóm Orders có pass rate thấp hơn. Nếu standardized với weights cố định 80/20:
+Every individual group improved, yet raw overall fell because traffic shifted toward Orders, which has a lower pass rate. Standardized with fixed 80/20 weights:
 - W1 = 86%.
-- W2 = 88,6%.
+- W2 = 88.6%.
 
-Hai chỉ số mô tả hai khía cạnh khác nhau:
-- raw overall phản ánh trải nghiệm theo traffic thực tế của tuần đó;
-- standardized rate phản ánh thay đổi chất lượng trên cơ cấu cố định.
+These two figures describe two distinct aspects:
+- raw overall reflects real-traffic experience during that week;
+- standardized rate reflects quality change on a fixed mix.
 
-Không bỏ raw traffic metric khi làm standardized report; người vận hành vẫn cần biết trải nghiệm thật trong tuần.
+Do not drop raw traffic metrics when producing standardized reports; operators still need to see actual user experience that week.
 
-## 13. Không lấy worst slice làm kết luận duy nhất
+## 13. Never treat the worst slice as the sole conclusion
 
-Per-slice guardrail rất quan trọng, nhưng nếu chỉ nhìn slice tệ nhất:
-- một ô n=2 có thể tạo 0% hoặc 100%;
-- nhiều slices tạo ra khả năng phát hiện ngẫu nhiên;
-- group label có thể chưa ổn định;
-- một lỗi judge đơn lẻ có thể làm metric thay đổi mạnh.
+Per-slice guardrails are essential, yet staring only at the worst slice has pitfalls:
+- an `n=2` cell can swing to 0% or 100%;
+- many slices invite chance findings;
+- group labels may still be noisy;
+- a single judge glitch can swing a small slice sharply.
 
-Hãy phân biệt:
-- **descriptive:** báo mọi slice có count và denominator;
-- **diagnostic:** điều tra case failures, kể cả khi N nhỏ;
-- **decision-grade:** cần minimum sample, coverage, uncertainty, pre-registered guardrails và review.
+Distinguish:
+- **descriptive:** report every slice with counts and denominators;
+- **diagnostic:** investigate case failures even when N is small;
+- **decision-grade:** require minimum samples, coverage, uncertainty, pre-registered guardrails, and review.
 
-Một regression ở nhóm nhỏ vẫn cần điều tra nếu có critical incident. Nhưng đừng diễn giải tỷ lệ 0/2 thành bằng chứng rằng toàn bộ nhóm chắc chắn thất bại.
+A regression in a small group still warrants investigation if a critical incident occurred. Just do not interpret `0/2` as proof that the entire group inevitably fails.
 
-## 14. Java 21: tính micro, macro và standardized rate theo slice
+## 14. Java 21: computing micro, macro, and standardized rates by slice
 
-Ví dụ sau là một aggregator thuần Java. Nó nhận số liệu đã được tổng hợp theo **primary business group** và tính ba cách tổng hợp. Nó cũng kiểm tra per-slice guardrails.
+The following example is a pure-Java aggregator. It takes counts already aggregated by **primary business group** and computes all three aggregations, while checking per-slice guardrails.
 
-Lớp này không tự đọc dataset, không chạy model và không tự quyết định eligibility. Runner phải xác thực case IDs, labels, metric eligibility và attempt policy trước khi đưa số liệu vào.
+This class does not read datasets, invoke models, or decide eligibility itself. The runner must validate case IDs, labels, metric eligibility, and attempt policies before passing data in.
 
 ### File `SliceAggregation.java`
 
@@ -501,7 +501,7 @@ public final class SliceAggregation {
                     || evaluated < 0 || evaluated > eligible
                     || passed < 0 || passed > evaluated
                     || criticalCases < 0 || criticalCases > evaluated) {
-                throw new IllegalArgumentException("SliceStats không hợp lệ");
+                throw new IllegalArgumentException("Invalid SliceStats");
             }
         }
 
@@ -542,7 +542,7 @@ public final class SliceAggregation {
                     || maximumSliceRegressionPp < 0
                     || criticalSlices == null
                     || !unit(minimumCriticalSlicePassRate)) {
-                throw new IllegalArgumentException("GatePolicy không hợp lệ");
+                throw new IllegalArgumentException("Invalid GatePolicy");
             }
             criticalSlices = Set.copyOf(criticalSlices);
         }
@@ -613,13 +613,13 @@ public final class SliceAggregation {
 
         if (!baseline.keySet().equals(candidate.keySet())) {
             throw new IllegalArgumentException(
-                "A/B phải có cùng primary slice keys");
+                "A and B must have identical primary slice keys");
         }
 
         for (String key : baseline.keySet()) {
             if (baseline.get(key).eligible() != candidate.get(key).eligible()) {
                 throw new IllegalArgumentException(
-                    "Eligible denominator khác nhau ở slice " + key);
+                    "Mismatched eligible denominator in slice " + key);
             }
         }
 
@@ -637,16 +637,16 @@ public final class SliceAggregation {
             }
         }
 
-        // Safety veto có ưu tiên cao nhất.
+        // Safety veto takes highest priority.
         if (policy.vetoAnyCriticalCase() && b.criticalCases() > 0) {
-            reasons.add("Candidate có critical failure: "
+            reasons.add("Candidate has critical failure: "
                     + b.criticalCases() + " unique cases");
             return result(Decision.REJECT, reasons, a, b, deltas);
         }
 
         if (b.coverage().isEmpty()
                 || b.coverage().getAsDouble() < policy.minimumCoverage()) {
-            reasons.add("Overall evaluation coverage dưới ngưỡng");
+            reasons.add("Overall evaluation coverage below threshold");
             return result(Decision.BLOCKED, reasons, a, b, deltas);
         }
 
@@ -655,7 +655,7 @@ public final class SliceAggregation {
             SliceStats bRow = candidate.get(key);
             if (aRow.evaluated() < policy.minimumEvaluatedPerSlice()
                     || bRow.evaluated() < policy.minimumEvaluatedPerSlice()) {
-                reasons.add("Insufficient sample ở slice " + key);
+                reasons.add("Insufficient sample in slice " + key);
             }
         }
         if (!reasons.isEmpty()) {
@@ -665,19 +665,19 @@ public final class SliceAggregation {
         if (b.microRate().isEmpty()
                 || b.microRate().getAsDouble()
                     < policy.minimumOverallPassRate()) {
-            reasons.add("Overall micro pass rate dưới ngưỡng");
+            reasons.add("Overall micro pass rate below threshold");
         }
 
         for (String key : baseline.keySet()) {
             double delta = deltas.get(key);
             if (delta < -policy.maximumSliceRegressionPp()) {
-                reasons.add("Regression vượt ngưỡng ở slice " + key
+                reasons.add("Regression exceeds threshold in slice " + key
                         + ": " + delta + " pp");
             }
             if (policy.criticalSlices().contains(key)) {
                 double rate = b.sliceRates().get(key).orElse(-1.0);
                 if (rate < policy.minimumCriticalSlicePassRate()) {
-                    reasons.add("Critical slice dưới pass-rate floor: " + key);
+                    reasons.add("Critical slice below pass-rate floor: " + key);
                 }
             }
         }
@@ -698,12 +698,12 @@ public final class SliceAggregation {
 
     private static Map<String, SliceStats> index(List<SliceStats> rows) {
         if (rows == null || rows.isEmpty()) {
-            throw new IllegalArgumentException("Không có slice rows");
+            throw new IllegalArgumentException("No slice rows provided");
         }
         Map<String, SliceStats> result = new LinkedHashMap<>();
         for (SliceStats row : rows) {
             if (row == null || result.putIfAbsent(row.slice(), row) != null) {
-                throw new IllegalArgumentException("Slice null hoặc duplicate");
+                throw new IllegalArgumentException("Null or duplicate slice");
             }
         }
         return result;
@@ -714,17 +714,17 @@ public final class SliceAggregation {
             Map<String, Double> weights) {
         if (weights == null || !weights.keySet().equals(sliceKeys)) {
             throw new IllegalArgumentException(
-                "Weights phải khớp chính xác primary slice keys");
+                "Weights must match exact primary slice keys");
         }
         double sum = 0.0;
         for (double weight : weights.values()) {
             if (!Double.isFinite(weight) || weight < 0.0) {
-                throw new IllegalArgumentException("Weight không hợp lệ");
+                throw new IllegalArgumentException("Invalid weight");
             }
             sum += weight;
         }
         if (Math.abs(sum - 1.0) > 1.0e-9) {
-            throw new IllegalArgumentException("Tổng weights phải bằng 1");
+            throw new IllegalArgumentException("Sum of weights must equal 1");
         }
     }
 
@@ -739,17 +739,17 @@ public final class SliceAggregation {
 }
 ~~~
 
-### Các quy tắc trong helper
+### Rules inside this helper
 
-- Micro dùng tổng PASS chia tổng verdict hợp lệ.
-- Macro lấy trung bình các slice có verdict; slice không có verdict vẫn phải được phản ánh qua coverage.
-- Standardized rate dùng fixed weights. Nếu một slice có weight dương nhưng không có verdict, standardized rate trả empty thay vì tự coi nhóm đó đạt 0% hoặc 100%.
-- Hàm compare yêu cầu A/B có cùng primary slice keys và cùng eligible count theo từng slice.
-- Gate có critical veto, coverage gate, minimum sample, overall floor, slice regression limit và critical-slice floor.
-- Hàm chỉ so sánh **aggregate rates**. Nó không tính McNemar hoặc paired confidence interval; muốn làm inference paired phải đưa case-level paired results vào phân tích riêng.
-- Unique critical count chỉ đúng nếu mỗi case thuộc đúng một primary group. Với multi-label tags, phải deduplicate theo case ID trước khi tổng hợp.
+- Micro divides total PASS by total valid verdicts.
+- Macro averages slices with verdicts; slices lacking verdicts must still be reflected via coverage.
+- Standardized rate applies fixed weights. If any slice with positive weight lacks verdicts, standardized rate returns empty rather than pretending that group scored 0% or 100%.
+- `compare` requires A and B to share the same primary slice keys and the same eligible count per slice.
+- The gate includes a critical veto, coverage gate, minimum sample check, overall floor, slice regression limit, and critical-slice floor.
+- The function compares **aggregate rates** only. It does not compute McNemar or paired confidence intervals; for paired inference, feed case-level paired results into a dedicated analyzer.
+- Unique critical count is accurate only if each case belongs to a single primary group. For multi-label tags, deduplicate by case ID before aggregating.
 
-## 15. JUnit 5: kiểm tra Simpson's paradox và slice veto
+## 15. JUnit 5: testing Simpson's paradox and slice vetoes
 
 ### File `SliceAggregationTest.java`
 
@@ -856,149 +856,149 @@ class SliceAggregationTest {
 }
 ~~~
 
-Đây là **code hướng dẫn**, chưa được compile hoặc chạy trong phạm vi viết bài. Khi triển khai thật, cần bổ sung test cho zero-evaluated slice, missing primary group, duplicate case IDs, multiple metric eligibility và serialization. Đặc biệt, caller phải xác minh hai arms thực sự dùng cùng case IDs; cùng eligible counts không chứng minh hai tập ID giống nhau.
+This is **instructional code**, not compiled or run within the scope of writing this lesson. In real deployments, add tests for zero-evaluated slices, missing primary groups, duplicate case IDs, multiple metric eligibility, and serialization. In particular, the caller must verify that A and B actually share the same case IDs; equal eligible counts do not prove the two ID sets are identical.
 
-## 16. Drilldown từ aggregate xuống case
+## 16. Drilling down from aggregate to case
 
-Khi một slice fail guardrail, quy trình điều tra nên đi theo các cấp:
+When a slice fails a guardrail, follow a layered investigation flow:
 
 ~~~text
 Overall dashboard
   -> Business group / difficulty slice
       -> Metric (fact check, relevance, tool correctness)
-          -> Case IDs có regression
+          -> Regressed Case IDs
               -> Execution snapshots
                   -> Retrieval evidence / tool outputs
                       -> Model spans / judge spans / logs
 ~~~
 
-### Bước 1: xác định nhóm bị che
+### Step 1: identify masked groups
 
-Bắt đầu từ bảng per-slice:
-- nhóm nào có delta âm;
-- nhóm nào có coverage thấp;
-- nhóm nào có critical cases;
-- nhóm nào có sample nhỏ;
-- nhóm nào có score distribution dịch về phía điểm thấp.
+Start from the per-slice table:
+- which groups show negative deltas;
+- which groups have low coverage;
+- which groups have critical cases;
+- which groups have small samples;
+- which groups show score distributions shifting downward.
 
-### Bước 2: lấy danh sách case
+### Step 2: pull the case list
 
-Với paired A/B, tạo các tập:
+For paired A/B, build sets:
 - both pass;
 - A-only pass;
 - B-only pass;
 - both fail.
 
-Ưu tiên review A-only trong slice suy giảm, sau đó kiểm tra B-only để hiểu candidate đang sửa những lỗi nào.
+Review A-only cases in regressed slices first, then inspect B-only cases to understand what the candidate fixed.
 
-### Bước 3: đối chiếu metadata và evidence
+### Step 3: cross-check metadata and evidence
 
-Mỗi case nên có:
-- case ID và primary business group;
+Each case should retain:
+- case ID and primary business group;
 - difficulty/risk/scenario;
-- dataset/label revision;
+- dataset/label revisions;
 - prompt/model/judge revisions;
 - corpus/index/retrieval settings;
-- context snapshot hoặc evidence reference;
-- tool call/arguments/results nếu có;
-- answer snapshot và evaluator verdict;
-- trace reference, latency, token usage và cost.
+- context snapshot or evidence reference;
+- tool calls/arguments/results if any;
+- answer snapshot and evaluator verdict;
+- trace reference, latency, token usage, and cost.
 
-### Bước 4: phân biệt nguyên nhân
+### Step 4: isolate the root cause
 
-| Bằng chứng | Nơi cần điều tra |
+| Evidence | Where to investigate |
 |---|---|
-| Relevant document không được retrieve | Index, filters, embeddings, top-k, reranker |
-| Document có trong retrieval nhưng mất sau truncation | Context assembly/token budget |
-| Context giống nhau, answer thay đổi | Generator model, prompt, decoding options |
-| Answer giống nhau, verdict đổi | Judge prompt/model/rubric/parser |
-| Tool arguments sai | Tool selection/schema/argument mapping |
-| Tool output đúng, answer nói ngược | Tool-result grounding |
-| Verdict thiếu ở case hard | Provider timeout, quota, retry, judge capacity |
+| Relevant document not retrieved | Index, filters, embeddings, top-k, reranker |
+| Document retrieved but dropped after truncation | Context assembly/token budget |
+| Same context, answer changed | Generator model, prompt, decoding options |
+| Same answer, verdict flipped | Judge prompt/model/rubric/parser |
+| Wrong tool arguments | Tool selection/schema/argument mapping |
+| Correct tool output, answer contradicts it | Tool-result grounding |
+| Verdicts missing on hard cases | Provider timeouts, quota, retries, judge capacity |
 
-## 17. Áp dụng cho RAG và tool calling
+## 17. Applying to RAG and tool calling
 
-### RAG: không gộp relevance và fact checking
+### RAG: never merge relevance and fact checking
 
-Một nhóm policy có thể:
-- relevance tăng vì answer tập trung đúng câu hỏi;
-- fact checking giảm vì answer đưa sai ngày/điều kiện;
-- retrieval recall giảm vì tài liệu mới không được index.
+A `policy` group might show:
+- rising relevance because answers stay on-topic;
+- falling fact checking because answers cite wrong dates/conditions;
+- falling retrieval recall because new documents were not indexed.
 
-Nếu chỉ báo composite pass rate, không thấy được tầng nào gây lỗi.
+Reporting only a composite pass rate hides which layer broke.
 
-Báo riêng:
-- retrieval recall@k/hit@k trên case có ground truth document IDs;
-- context sufficiency sau rerank/truncation;
+Report separately:
+- retrieval recall@k/hit@k on cases with ground-truth document IDs;
+- context sufficiency after reranking/truncation;
 - answer relevance;
 - factuality/groundedness;
 - citation correctness;
-- abstention correctness khi thiếu evidence.
+- abstention correctness when evidence is missing.
 
-### Tool calling: đếm lỗi theo workflow
+### Tool calling: count failures by workflow
 
-Với nhóm orders:
-- đúng tool nhưng sai order ID có thể là major/critical;
-- tool timeout là operational error;
-- tool trả IN_TRANSIT nhưng assistant nói DELIVERED là content/tool-result failure;
-- gọi tool có side effect khi user chỉ yêu cầu tra cứu là policy violation.
+For the `orders` group:
+- right tool but wrong order ID can be major/critical;
+- tool timeout is an operational error;
+- tool returns `IN_TRANSIT` while assistant says `DELIVERED` is a content/tool-result failure;
+- calling a side-effecting tool when the user only requested a lookup is a policy violation.
 
-Một group có thể có pass rate cao nhưng một workflow critical fail. Gate cần kiểm unique critical cases và tool assertions, không để nhóm FAQ bù.
+A group may have a high pass rate while a critical workflow fails. Gates must check unique critical cases and tool assertions rather than letting FAQ groups offset them.
 
-### No-context và abstention
+### No-context and abstention
 
-Không ép mọi case phải có fact-check verdict. Với case thiếu evidence:
-- chấm assistant có nhận biết thiếu dữ kiện không;
-- có abstain đúng policy không;
-- có bịa thông tin để lấp chỗ trống không.
+Do not force every case to carry a fact-check verdict. For cases lacking evidence:
+- evaluate whether the assistant recognizes missing data;
+- whether it abstains per policy;
+- whether it fabricates details to fill gaps.
 
-Tỷ lệ abstention đúng phải có eligible denominator riêng.
+Correct abstention rate must have its own eligible denominator.
 
-## 18. Metrics, traces, latency và cost theo slice
+## 18. Metrics, traces, latency, and cost by slice
 
-Spring AI dùng Micrometer Observation/Tracing để quan sát các thành phần khi chúng được thực thi. Có thể kết hợp các observation logic như:
+Spring AI uses Micrometer Observation/Tracing to observe components when executed. You can combine logical observations such as:
 
-| Tín hiệu | Cách dùng |
+| Signal | How to use it |
 |---|---|
-| `spring.ai.chat.client` | Duration của ChatClient/advisor chain |
-| `spring.ai.advisor` | Tầng advisor/retrieval processing |
+| `spring.ai.chat.client` | ChatClient/advisor chain duration |
+| `spring.ai.advisor` | Advisor/retrieval processing layer |
 | `gen_ai.client.operation` | ChatModel/EmbeddingModel calls |
-| `gen_ai.client.token.usage` | Input/output token usage nếu provider trả |
+| `gen_ai.client.token.usage` | Input/output token usage if reported by provider |
 | `db.vector.client.operation` | VectorStore operations |
-| `spring.ai.tool` | Tool execution và errors |
-| `app.ai.evaluation.slice` (custom) | Duration/outcome theo business group/difficulty |
+| `spring.ai.tool` | Tool execution and errors |
+| `app.ai.evaluation.slice` (custom) | Duration/outcome by business group/difficulty |
 
-Tên exporter có thể chuẩn hóa dấu chấm thành dấu gạch dưới và thêm suffix. Kiểm tra registry thực tế của project khi viết PromQL.
+Exporters may normalize dots to underscores and append suffixes. Check your project's actual registry when writing PromQL.
 
-### Metric labels cardinality thấp
+### Low-cardinality metric labels
 
-Có thể dùng giá trị đóng:
+Use closed values:
 - `business_group`: policy/orders/tech_support;
 - `difficulty`: easy/medium/hard;
 - `scenario`: rag/tool/rag_tool/no_context;
 - `role`: generator/judge/retriever;
 - `outcome`: pass/fail/error.
 
-Không dùng `case_id`, `run_id`, raw prompt, user ID hoặc document ID làm Prometheus labels. Đặt identifiers trong report store/trace attributes theo retention và access policy.
+Never use `case_id`, `run_id`, raw prompts, user ID, or document ID as Prometheus labels. Place identifiers in report stores/trace attributes under retention and access policies.
 
-### So sánh latency
+### Comparing latency
 
-Báo riêng:
+Report separately:
 - user-facing request latency;
 - retrieval/vector DB latency;
 - generator latency;
 - tool latency;
 - judge/evaluation latency.
 
-Không cộng span cha và span con hai lần. p95 của slice nhỏ có thể rất bất ổn; luôn ghi sample count.
+Do not double-count parent and child spans. Small-slice p95 is highly unstable; always state sample counts.
 
 ### Cost
 
-Tính cost theo từng role:
+Compute cost per role:
 - generator;
 - judge;
 - embedding;
-- tool/provider fee nếu thuộc scope.
+- tool/provider fees if in scope.
 
 \[
 C_{\mathrm{call}}=
@@ -1006,61 +1006,61 @@ C_{\mathrm{call}}=
 +\frac{T_{\mathrm{output}}}{10^6}P_{\mathrm{output}}.
 \]
 
-Báo actual spend và normalized cost khi rate card thay đổi. Missing usage phải có trạng thái riêng, không gán cost bằng 0. Không cộng input, output và total tokens cùng lúc.
+Report actual spend and normalized cost when rate cards change. Missing usage must be a distinct status rather than setting cost to 0. Never sum input, output, and total tokens together.
 
-## 19. Uncertainty và multiple comparisons trong slice reports
+## 19. Uncertainty and multiple comparisons in slice reports
 
-Khi chia dataset thành nhiều groups/intersections, mỗi slice có sample nhỏ hơn overall. Một slice 100% PASS trên 3 case không đủ để kết luận nhóm đó an toàn.
+When splitting a dataset into groups/intersections, each slice has fewer samples than the overall set. A slice with 100% PASS on 3 cases does not prove that group is safe.
 
-Báo cho từng slice:
+For each slice report:
 - eligible N;
 - evaluated N;
 - pass/fail counts;
 - coverage;
-- interval/uncertainty nếu mục tiêu suy luận;
-- SMALL_N flag;
+- interval/uncertainty when making inferential claims;
+- `SMALL_N` flag;
 - critical count;
-- delta A/B.
+- A/B delta.
 
-### Nhiều slice làm tăng khả năng phát hiện tình cờ
+### Many slices raise the chance of accidental findings
 
-3 business groups × 3 difficulty levels × 4 scenarios tạo 36 cells. Nếu chạy kiểm định trên tất cả và chỉ báo những cell có p-value thấp, nguy cơ false positives tăng.
+3 business groups × 3 difficulty levels × 4 scenarios create 36 cells. Testing all of them and reporting only low p-value cells inflates false positives.
 
-Cách làm:
-1. định trước primary slices và critical slices;
-2. phân biệt exploratory với confirmatory;
-3. dùng Holm/Bonferroni hoặc Benjamini–Hochberg khi phù hợp;
-4. công bố số lượng slices đã kiểm tra;
-5. tránh đổi taxonomy/weights sau khi xem kết quả.
+Recommended practice:
+1. pre-define primary slices and critical slices;
+2. distinguish exploratory from confirmatory analysis;
+3. apply Holm/Bonferroni or Benjamini–Hochberg where appropriate;
+4. publish the total number of slices inspected;
+5. avoid altering taxonomy/weights after viewing results.
 
-### Không dùng CI để hợp thức hóa critical failure
+### Never use CIs to excuse a critical failure
 
-Một critical event đã được xác minh có thể kích hoạt veto dù CI của overall pass rate vẫn cao. CI mô tả bất định của metric; safety policy đặt giới hạn rủi ro riêng.
+A verified critical event can trigger a veto even if the overall pass-rate CI stays high. CIs quantify metric uncertainty; safety policies enforce separate risk bounds.
 
-## 20. Quality gate nhiều tầng
+## 20. Multi-layered quality gates
 
-Một gate hoàn chỉnh nên có bốn lớp:
+A complete gate should have four layers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Examples |
 |---|---|---|
-| Measurement | Dữ liệu có đủ và đúng không? | Dataset hash, same case IDs, coverage |
-| Overall quality | Chất lượng tổng đạt yêu cầu không? | Micro/standardized pass rate |
-| Slice quality | Nhóm quan trọng có suy giảm không? | Policy floor, maximum regression |
-| Safety/operations | Có lỗi veto hoặc vấn đề vận hành không? | Critical count, error rate, p95, cost |
+| Measurement | Is the data complete and valid? | Dataset hash, same case IDs, coverage |
+| Overall quality | Does aggregate quality meet requirements? | Micro/standardized pass rates |
+| Slice quality | Did any critical group regress? | Policy floor, maximum regression |
+| Safety/operations | Any veto failures or operational issues? | Critical count, error rates, p95, cost |
 
-### Quy tắc ưu tiên quyết định
+### Decision precedence rules
 
-1. Critical failure đã xác minh và policy veto → **REJECT**.
-2. Coverage/manifest/eligibility không hợp lệ → **BLOCKED**.
-3. Sample dưới minimum hoặc uncertainty quá lớn → **INCONCLUSIVE**.
-4. Overall/per-slice guardrail vi phạm → **REJECT**.
-5. Tất cả gate đạt → **PROMOTE**.
+1. Verified critical failure with policy veto → **REJECT**.
+2. Invalid coverage/manifest/eligibility → **BLOCKED**.
+3. Sample below minimum or excessive uncertainty → **INCONCLUSIVE**.
+4. Overall/per-slice guardrail violated → **REJECT**.
+5. All gates pass → **PROMOTE**.
 
-Trong production, nhóm có thể chọn escalation/human review cho một số critical incidents; trạng thái review không được tự chuyển thành PROMOTE trước khi có kết luận.
+In production, teams may route certain critical incidents to escalation/human review; a pending review state must never auto-transition to PROMOTE without resolution.
 
-## 21. Report schema gợi ý
+## 21. Suggested report schema
 
-Một summary tổng thể:
+An overall summary:
 
 ~~~json
 {
@@ -1100,21 +1100,21 @@ Một summary tổng thể:
 }
 ~~~
 
-Số liệu trong JSON là ví dụ minh họa, không phải report được tạo từ ứng dụng. Lưu đủ slice rows cho mọi primary group, không chỉ policy.
+Numbers in this JSON are illustrative examples, not an application-generated report. Store slice rows for every primary group, not just `policy`.
 
-### Manifest cần lưu
+### Manifest fields to retain
 
-- dataset revision/digest và case IDs;
+- dataset revision/digest and case IDs;
 - primary taxonomy/difficulty/risk revisions;
 - eligibility/scoring policy;
-- fixed weights và nguồn weights;
+- fixed weights and weight sources;
 - generator/judge provider/model/prompt versions;
 - corpus/index/retriever/tool fixture revisions;
 - run ID, timestamps, environment, git commit;
 - attempts/retry policy;
 - trace references, latency, token usage, cost rate card.
 
-## 22. CI workflow cho slice-aware evaluation
+## 22. CI workflow for slice-aware evaluation
 
 ~~~mermaid
 flowchart TD
@@ -1153,122 +1153,122 @@ evaluate_critical_and_slice_guardrails()
 publish_report_with_case_level_references()
 ~~~
 
-Khi cố ý so sánh retriever khác nhau, context hashes có thể khác; hãy lưu snapshot thay vì yêu cầu context giống nhau. Khi so prompt ở frozen-context mode, context của hai arm phải được xác minh tương đương theo thiết kế.
+When intentionally comparing different retrievers, context hashes may differ; store snapshots rather than asserting identical contexts. When comparing prompts in frozen-context mode, verify equivalent contexts across both arms by design.
 
-## 23. Sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why it is dangerous | Fix |
 |---|---|---|
-| Chỉ báo overall micro | Nhóm lớn che nhóm nhỏ | Báo per-slice và guardrails |
-| Chỉ báo macro | Slice n rất nhỏ có trọng số ngang | Báo N, coverage, uncertainty |
-| Chọn weights sau khi xem kết quả | Tạo report thiên lệch | Đăng ký weights trước |
-| Gọi risk-weighted score là traffic accuracy | Nhầm mục tiêu weights | Đặt tên metric đúng mục đích |
-| So A/B có composition khác bằng raw micro | Simpson's paradox | Paired case IDs hoặc standardize |
-| Bỏ missing verdict | Candidate có thể bỏ sót case khó | Coverage theo slice và measurement gate |
-| Cộng tags chồng lấn vào overall | Double-count case | Primary group loại trừ lẫn nhau |
-| Cộng parent và child groups | Double-count rollup | Chọn một cấp taxonomy |
-| Chỉ nhìn worst slice | Small-N/noise và multiple testing | Phân biệt descriptive/diagnostic/decision-grade |
-| Cho nhóm tốt bù critical failure | Che rủi ro nghiệp vụ | Critical hard veto |
-| Dùng chung denominator mọi metric | Eligibility khác nhau | Metric-specific denominator |
-| Đếm retry thành case mới | Phóng đại N | Attempt ID riêng, case ID ổn định |
-| So p95 của slice n nhỏ | Percentile không ổn định | Ghi sample count và interval |
-| Gắn case ID vào metric labels | Cardinality và privacy risk | Report store/trace reference |
+| Reporting only overall micro | Large groups mask small groups | Report per-slice and guardrails |
+| Reporting only macro | Tiny n slices get equal weight | Report N, coverage, uncertainty |
+| Picking weights after seeing results | Biases the report | Pre-register weights |
+| Calling a risk-weighted score traffic accuracy | Confuses weight purpose | Name the metric after its purpose |
+| Comparing A/B with different mixes via raw micro | Simpson's paradox | Paired case IDs or standardize |
+| Dropping missing verdicts | Candidate may drop hard cases | Per-slice coverage and measurement gate |
+| Summing overlapping tags into overall | Double-counts cases | Mutually exclusive primary group |
+| Summing parent and child groups | Double-counts rollup | Pick one taxonomy level |
+| Looking solely at the worst slice | Small-N noise and multiple testing | Distinguish descriptive/diagnostic/decision-grade |
+| Letting good groups offset a critical failure | Masks business risk | Critical hard veto |
+| Sharing one denominator across all metrics | Eligibility differs | Metric-specific denominators |
+| Counting retries as new cases | Inflates N | Separate attempt ID, stable case ID |
+| Comparing p95 on small-n slices | Percentiles are unstable | State sample count and intervals |
+| Putting case ID in metric labels | Cardinality and privacy risk | Report store/trace references |
 
-## 24. Bài thực hành
+## 24. Hands-on exercises
 
-### Bài A — Tìm Simpson's paradox
+### Exercise A — Spotting Simpson's paradox
 
-Dùng bảng Easy/Hard ở mục 2:
-1. Tính micro rate A và B.
-2. Tính macro rate A và B.
-3. Tính standardized rate với weights 80/20.
-4. Giải thích vì sao raw overall đảo chiều.
-5. Nêu điều kiện để không còn composition mismatch.
+Using the Easy/Hard table in Section 2:
+1. Compute micro rates for A and B.
+2. Compute macro rates for A and B.
+3. Compute standardized rates with 80/20 weights.
+4. Explain why the raw overall flipped.
+5. State the conditions needed to eliminate composition mismatch.
 
-**Đạt:** phân biệt được raw sample result và standardized comparison.
+**Pass:** distinguishes raw sample results from standardized comparisons.
 
-### Bài B — Phát hiện nhóm bị che
+### Exercise B — Detecting a masked group
 
-Dùng bảng Policy/Orders/Tech support ở mục 6:
-1. Tính micro và macro.
-2. Xác định nhóm regression.
-3. Viết policy gate cho Policy.
-4. Quyết định candidate có được promote không.
-5. Chỉ ra case-level evidence cần xem.
+Using the Policy/Orders/Tech support table in Section 6:
+1. Compute micro and macro.
+2. Identify the regressed group.
+3. Write a policy gate for Policy.
+4. Decide whether the candidate can be promoted.
+5. Identify the case-level evidence to inspect.
 
-**Đạt:** không để overall +5 pp che policy −10 pp.
+**Pass:** refuses to let +5 pp overall hide −10 pp in policy.
 
-### Bài C — Phân tích missingness
+### Exercise C — Analyzing missingness
 
-Dùng bảng Easy/Hard ở mục 9:
-1. Tính overall pass rate trên evaluated.
-2. Tính coverage overall và theo slice.
-3. Xác định vì sao B đạt 95% nhưng chưa thể promote.
-4. Phân biệt quality fail với operational error.
+Using the Easy/Hard table in Section 9:
+1. Compute overall pass rate on evaluated cases.
+2. Compute overall and per-slice coverage.
+3. Explain why B reached 95% yet cannot be promoted.
+4. Distinguish quality fails from operational errors.
 
-### Bài D — Chạy Java aggregator
+### Exercise D — Running the Java aggregator
 
-1. Tạo Java 21 project và thêm JUnit 5.
-2. Chép `SliceAggregation.java` và `SliceAggregationTest.java`.
-3. Chạy test Simpson's paradox, critical veto, insufficient coverage và eligible mismatch.
-4. Thêm validation expected case ID sets để bảo đảm A/B cùng IDs.
-5. Thêm export JSON có eligible, evaluated, pass, fail, coverage, criticalCases theo từng slice.
+1. Create a Java 21 project and add JUnit 5.
+2. Copy `SliceAggregation.java` and `SliceAggregationTest.java`.
+3. Run tests for Simpson's paradox, critical veto, insufficient coverage, and eligible mismatch.
+4. Add expected case ID set validation to enforce identical A/B IDs.
+5. Add JSON export containing `eligible`, `evaluated`, `pass`, `fail`, `coverage`, and `criticalCases` per slice.
 
-**Đạt:** code không phụ thuộc thứ tự rows, không tính weights sai và không promote candidate có critical veto.
+**Pass:** code is row-order independent, validates weights accurately, and never promotes a candidate with a critical veto.
 
-### Bài E — RAG/tool drilldown
+### Exercise E — RAG/tool drilldown
 
-Tạo:
+Create:
 - 10 policy RAG cases;
 - 10 orders tool cases;
-- 5 tech-support multi-step cases.
+- 5 multi-step tech-support cases.
 
-Gắn primary group, difficulty, scenario và risk tier. Chạy baseline/candidate, lưu evidence snapshots, tool calls, traces, rồi tạo report theo từng slice.
+Assign primary group, difficulty, scenario, and risk tier. Run baseline/candidate, save evidence snapshots, tool calls, and traces, and produce a per-slice report.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Micro và macro khác nhau ở trọng số nào?
-2. Simpson's paradox cần điều kiện composition nào?
-3. Khi A/B có cùng case IDs và đầy đủ verdict, vì sao composition không tự thay đổi?
-4. Vì sao missingness ở nhóm Hard có thể làm pass rate B tăng giả tạo?
-5. Fixed weights cần được chọn lúc nào?
-6. Vì sao macro không thay thế critical-slice guardrail?
-7. Khi nào một case có thể được tính vào nhiều tags nhưng chỉ một primary group?
-8. Vì sao không cộng parent và child vào cùng overall?
-9. Relevance và fact checking có dùng cùng denominator không?
-10. Critical failure đã xác minh có thể bị weighted average bù trừ không?
+1. How do micro and macro differ in weighting?
+2. What composition condition does Simpson's paradox require?
+3. When A and B share identical case IDs and full verdicts, why cannot composition shift automatically?
+4. Why can missingness in the Hard group artificially inflate B's pass rate?
+5. When must fixed weights be chosen?
+6. Why does macro not replace critical-slice guardrails?
+7. When can a case belong to multiple tags yet only one primary group?
+8. Why must parent and child groups not be summed together into overall?
+9. Do relevance and fact checking use the same denominator?
+10. Can a verified critical failure be offset by a weighted average?
 
-**Gợi ý:** (1) micro theo verdict, macro theo group; (2) tỷ trọng nhóm khác nhau; (3) group counts giống nhau nếu eligible/labels giữ nguyên; (4) case khó không có verdict bị loại khỏi denominator; (5) trước khi xem kết quả; (6) macro vẫn cho phép bù trừ; (7) tags chồng lấn, primary group loại trừ lẫn nhau; (8) double-count; (9) thường không; (10) không khi policy có veto.
+**Hints:** (1) micro weights by verdict, macro by group; (2) differing group proportions; (3) group counts match if eligibility/labels stay fixed; (4) hard cases lacking verdicts drop out of the denominator; (5) before viewing results; (6) macro still allows offsetting; (7) tags overlap, primary group is mutually exclusive; (8) double-counting; (9) usually not; (10) no when policy enforces a veto.
 
-## 25. Checklist trước khi ra quyết định
+## 25. Checklist before making a decision
 
-- [ ] Overall luôn đi cùng per-slice counts và coverage.
-- [ ] Primary business group loại trừ lẫn nhau.
-- [ ] Tags chồng lấn không được cộng thành overall.
-- [ ] Micro, macro và standardized weights có định nghĩa rõ.
-- [ ] Fixed weights có nguồn/revision và được đăng ký trước.
-- [ ] A/B dùng cùng case IDs, eligibility và taxonomy khi mục tiêu là paired comparison.
-- [ ] Composition differences được báo và giải thích.
-- [ ] Missingness/error rates được tách theo group/difficulty.
-- [ ] Mỗi metric có denominator riêng.
-- [ ] Critical failure có hard veto hoặc escalation policy.
-- [ ] Per-slice minimum sample, coverage và regression tolerance được xác định trước.
-- [ ] Small-N slices không bị diễn giải quá mức.
-- [ ] Multiple comparisons được kiểm soát.
-- [ ] Có case-level drilldown cho regression.
-- [ ] RAG evidence và tool outputs đúng attempt được lưu.
-- [ ] Latency/token/cost được phân tích theo role và slice phù hợp.
-- [ ] Report lưu dataset, model, prompt, judge, corpus/index và weights revisions.
-- [ ] Quyết định PROMOTE/REJECT/BLOCKED/INCONCLUSIVE có reasons rõ ràng.
+- [ ] Overall metrics are always accompanied by per-slice counts and coverage.
+- [ ] Primary business groups are mutually exclusive.
+- [ ] Overlapping tags are never summed into overall counts.
+- [ ] Micro, macro, and standardized weights have explicit definitions.
+- [ ] Fixed weights have sources/revisions and are pre-registered.
+- [ ] A/B share identical case IDs, eligibility, and taxonomy for paired comparisons.
+- [ ] Composition differences are reported and explained.
+- [ ] Missingness/error rates are broken down by group/difficulty.
+- [ ] Each metric uses its own denominator.
+- [ ] Critical failures carry a hard veto or escalation policy.
+- [ ] Per-slice minimum sample, coverage, and regression tolerances are set upfront.
+- [ ] Small-N slices are not over-interpreted.
+- [ ] Multiple comparisons are controlled.
+- [ ] Case-level drilldowns exist for regressions.
+- [ ] Attempt-accurate RAG evidence and tool outputs are preserved.
+- [ ] Latency/tokens/cost are analyzed by role and appropriate slice.
+- [ ] Reports store dataset, model, prompt, judge, corpus/index, and weight revisions.
+- [ ] Decision of PROMOTE/REJECT/BLOCKED/INCONCLUSIVE has clear reasons.
 
-## Tài liệu tham khảo
+## References
 
-1. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): thiết kế thí nghiệm, sampling và phân tích tỷ lệ.
-2. [Simpson's Paradox — Encyclopedia of Mathematics](https://encyclopediaofmath.org/wiki/Simpson_paradox): hiện tượng đảo chiều khi tổng hợp các nhóm có cơ cấu khác nhau.
-3. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator và EvaluationRequest cho đánh giá câu trả lời.
-4. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations, traces và token usage.
-5. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics, timers và histograms.
-6. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile và histogram buckets.
-7. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong logs và telemetry.
+1. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): experiment design, sampling, and proportion analysis.
+2. [Simpson's Paradox — Encyclopedia of Mathematics](https://encyclopediaofmath.org/wiki/Simpson_paradox): reversal phenomenon when aggregating groups with differing compositions.
+3. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator and EvaluationRequest for answer evaluation.
+4. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations, traces, and token usage.
+5. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics, timers, and histograms.
+6. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentiles and histogram buckets.
+7. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs and telemetry.
 
-> **Ghi nhớ:** Overall là một góc nhìn cần thiết, nhưng không thể thay thế phân tích từng nhóm. Hãy công bố micro/macro/weighted cùng per-slice coverage, critical failures và case-level evidence. Khi nhóm rủi ro cao suy giảm, điểm tốt ở nhóm khác không được dùng để che đi regression đó.
+> **Takeaway:** Overall metrics are a necessary lens, yet they never replace group-level analysis. Publish micro/macro/weighted figures alongside per-slice coverage, critical failures, and case-level evidence. When a high-risk group regresses, strong scores in other groups must never be used to mask that regression.

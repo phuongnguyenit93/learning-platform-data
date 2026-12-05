@@ -1,13 +1,13 @@
-# Tránh dùng conversationId làm nhãn metrics có số lượng giá trị quá lớn
+# Avoiding conversationId as a High-Cardinality Metric Label
 
-> **Chương:** Hiệu năng và giám sát  
-> **Phạm vi:** Spring AI Memory Advisors — quan sát hiệu năng, lỗi, chi phí và chất lượng lưu/truy xuất hội thoại khi sử dụng `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `ChatClient`, streaming và `VectorStore`. Bài học tập trung vào **cardinality của metric labels/tags**, đặc biệt vì sao **không dùng `conversationId` làm tag của meter** trong hệ thống nhiều người dùng.
+> **Chapter:** Performance and Monitoring  
+> **Scope:** Spring AI Memory Advisors — observing performance, errors, cost, and read/write quality across `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `ChatClient`, streaming, and `VectorStore`. This lesson focuses on **metric label/tag cardinality**, specifically why **you must never use `conversationId` as a meter tag** in multi-user systems.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một ứng dụng trợ lý học Spring AI có thể chỉ có vài chục loại thao tác: đọc history, ghi history, gọi model, tìm ký ức vector, phát stream, xóa hội thoại. Nhưng ứng dụng đó có thể có **hàng trăm nghìn `conversationId` khác nhau** trong ngày. Nếu mỗi ID được đưa vào tag của Micrometer Timer hoặc Counter, hệ thống giám sát phải tạo và quản lý một chuỗi thời gian riêng cho **mỗi tổ hợp tag**.
+A Spring AI learning assistant may have only a couple dozen operation types: reading history, writing history, calling the model, searching vector memories, streaming, and deleting conversations. Yet that same application can see **hundreds of thousands of distinct `conversationId`s** per day. If each ID enters a Micrometer `Timer` or `Counter` tag, the monitoring system must allocate and track a separate time series for **every tag combination**.
 
-Chẳng hạn, một lần gọi:
+For example, a single call like:
 
 ```java
 registry.timer(
@@ -17,30 +17,30 @@ registry.timer(
 ).record(duration);
 ```
 
-có vẻ hữu ích vì tìm được “hội thoại nào chậm”. Nhưng ở quy mô lớn, nó tạo ra bài toán giám sát **nhiều chuỗi thời gian hơn giá trị quan sát cần thiết**. Kết quả có thể là RAM lớn, chi phí lưu trữ/remote write tăng, query chậm và dashboard lỗi đúng khi sản phẩm đang quá tải.
+looks tempting because it answers "which conversation is slow?". At scale, however, it creates **far more time series than necessary**. The fallout includes high RAM consumption, surging storage/remote-write bills, slow queries, and broken dashboards right when the product is under peak load.
 
-Học xong bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích *time series*, *label set*, *cardinality* và *churn* bằng ví dụ từ Spring AI.
-2. Phân biệt tag **ít giá trị** như `operation`, `outcome`, `backend` với định danh **nhiều giá trị** như `conversationId`, `turnId`, `userId`.
-3. Thiết kế métrics cho memory, Advisor, model, streaming và Vector Store **không đưa định danh người dùng vào nhãn**.
-4. Dùng trace/log hoặc kho audit có quyền truy cập để điều tra một hội thoại cụ thể mà không làm nổ số chuỗi metric.
-5. Viết wrapper `ChatMemoryRepository` đo độ trễ/lỗi bằng Micrometer với tập tag hữu hạn.
-6. Đặt guardrail bằng `MeterFilter`, test cardinality và theo dõi tổng số series trước/sau khi triển khai.
-7. Đo p95/p99, throughput, token/cost, backpressure và tính nhất quán mà không đánh đổi privacy hoặc độ ổn định observability.
+1. Explain *time series*, *label sets*, *cardinality*, and *churn* with Spring AI examples.
+2. Separate **low-cardinality** tags like `operation`, `outcome`, and `backend` from **high-cardinality** identifiers like `conversationId`, `turnId`, and `userId`.
+3. Design metrics for memory, Advisors, models, streaming, and Vector Stores **without placing user identifiers in labels**.
+4. Use traces/logs or access-controlled audit stores to investigate a single conversation without exploding metric series counts.
+5. Write a `ChatMemoryRepository` wrapper measuring latency/errors with Micrometer using bounded tags.
+6. Set guardrails via `MeterFilter`, test cardinality, and monitor total series counts before and after deployment.
+7. Measure p95/p99, throughput, tokens/cost, backpressure, and consistency without trading away privacy or observability stability.
 
-**Bối cảnh API:** ví dụ dùng Micrometer, Spring Boot Actuator và các interface Spring AI có `ChatMemoryRepository`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor`. Tên/semantics của metric được Spring AI hoặc provider phát tự động phụ thuộc **phiên bản và cấu hình instrumentation**; các metric có tiền tố `ai.memory.*` trong bài là **metric tự định nghĩa để thực hành**, không phải tên mặc định được Spring AI cam kết.
+**API context:** examples use Micrometer, Spring Boot Actuator, and Spring AI interfaces including `ChatMemoryRepository`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor`. Names and semantics of metrics emitted automatically by Spring AI or providers depend on **version and instrumentation config**; metrics prefixed with `ai.memory.*` here are **custom practice metrics**, not guaranteed Spring AI defaults.
 
-## 1. Cardinality là gì trong hệ thống metrics?
+## 1. What Is Cardinality in a Metrics System?
 
-Thông thường, một metric có:
+Typically, a metric has:
 
-- **Tên đo lường**, ví dụ `ai.memory.repository.duration`.
-- **Loại đo**, như Counter, Timer, Gauge hoặc DistributionSummary.
-- **Bộ tag (label)**, ví dụ `operation=find`, `outcome=success`.
-- **Các sample theo thời gian** của cùng một chuỗi.
+- **Measurement name**, e.g., `ai.memory.repository.duration`.
+- **Meter type**, such as `Counter`, `Timer`, `Gauge`, or `DistributionSummary`.
+- **Tag (label) set**, e.g., `operation=find`, `outcome=success`.
+- **Time-ordered samples** within that series.
 
-Trong hệ thống kiểu Prometheus, mỗi tổ hợp **tên metric + tất cả giá trị label** xác định một time series. Hai bản ghi chỉ khác một label value đã là hai time series khác nhau.
+In Prometheus-style systems, each unique combination of **metric name + all label values** defines one time series. Two recordings differing by even a single label value become two separate time series.
 
 ```text
 ai_memory_repository_duration_seconds_count{
@@ -55,10 +55,10 @@ ai_memory_repository_duration_seconds_count{
   backend="jdbc"
 }
 
-=> Hai chuỗi khác nhau vì outcome khác nhau.
+=> Two distinct series because outcome differs.
 ```
 
-Nếu thêm `conversationId`:
+If you add `conversationId`:
 
 ```text
 ...{operation="find", outcome="success", conversationId="conv-001"}
@@ -68,11 +68,11 @@ Nếu thêm `conversationId`:
 ...{operation="find", outcome="success", conversationId="conv-500000"}
 ```
 
-thì mỗi conversation mới có thể tạo **một loạt series mới** ngay cả khi nó chỉ có một lượt hỏi.
+then every new conversation spawns **a new batch of series** even if it only runs one turn.
 
-### 1.1. Một tag nhiều giá trị có thể nhân tất cả chiều khác
+### 1.1. One High-Cardinality Tag Multiplies Every Other Dimension
 
-Một ước lượng **trần lý thuyết** cho một họ metric:
+A **theoretical upper bound** for a metric family:
 
 ```text
 series ≲ operationValues
@@ -81,175 +81,175 @@ series ≲ operationValues
        × regionValues
        × instanceValues
        × conversationIdValues
-       × số-series-mỗi-tổ-hợp (nếu có histogram)
+       × series-per-combination (if histograms enabled)
 ```
 
-Giả sử một Timer có:
+Suppose a `Timer` has:
 
-| Chiều | Số giá trị minh họa |
+| Dimension | Illustrative Value Count |
 | --- | ---: |
 | Operation | 4 |
 | Outcome | 3 |
 | Backend | 2 |
 | Region | 2 |
 | Instance/pod | 5 |
-| **Conversation ID khác nhau trong cửa sổ quan sát** | **25.000** |
+| **Distinct Conversation IDs in observation window** | **25,000** |
 
-Nếu **không có conversation ID**, trần tổ hợp là:
-
-```text
-4 × 3 × 2 × 2 × 5 = 240 tổ hợp
-```
-
-Nếu mỗi tổ hợp có một histogram gồm **12 bucket + _sum + _count = 14 series**, ước lượng thành:
+**Without conversation ID**, the combination ceiling is:
 
 ```text
-240 × 14 = 3.360 time series
+4 × 3 × 2 × 2 × 5 = 240 combinations
 ```
 
-Nếu gắn thêm **25.000** conversation ID:
+If each combination emits a histogram with **12 buckets + `_sum` + `_count` = 14 series**, the estimate is:
 
 ```text
-240 × 25.000 × 14 = 84.000.000 time series
+240 × 14 = 3,360 time series
 ```
 
-Đây là ví dụ cực đại để nhìn thấy **tốc độ nhân tổ hợp**, **không phải dự báo thực tế**: không phải mọi conversation đều chạy mọi operation/outcome trên mọi instance; số bucket thực tế tùy Micrometer/Prometheus, còn scrape labels có thể có nhiều chiều khác. Nhưng ngay cả một phần nhỏ của mức ấy cũng có thể vượt ngân sách giám sát.
+Once you attach **25,000** conversation IDs:
 
-### 1.2. Đừng quên churn
+```text
+240 × 25,000 × 14 = 84,000,000 time series
+```
 
-**Cardinality đang hoạt động** và **series churn** khác nhau:
+This is a worst-case illustration to show **combinatorial explosion**, **not a literal real-world forecast**: not every conversation hits every operation/outcome on every instance, bucket counts depend on Micrometer/Prometheus, and scrape labels can add more dimensions. Even a fraction of that figure can blow through monitoring budgets.
 
-- *Active cardinality:* số series tồn tại/đang được theo dõi ở một thời điểm.
-- *Churn:* tốc độ có thêm các label set mới rồi biến mất, ví dụ mỗi ngày nhiều ID ngắn hạn mới.
+### 1.2. Do Not Forget Churn
 
-Một hệ thống mỗi ngày có 50.000 hội thoại ngắn có thể làm registry trong tiến trình, scraper và storage backend liên tục đối mặt với series mới dù chỉ có vài nghìn người dùng hoạt động đồng thời.
+**Active cardinality** and **series churn** are distinct:
 
-Việc giảm retention của Prometheus có thể giảm dữ liệu cũ, nhưng **không sửa được thiết kế nhãn gây phát sinh series**.
+- *Active cardinality:* number of series alive/tracked at a given moment.
+- *Churn:* rate at which new label sets appear and vanish, e.g., thousands of short-lived IDs daily.
 
-## 2. Vì sao conversationId là label đặc biệt nguy hiểm?
+A system handling 50,000 short conversations a day forces in-process registries, scrapers, and storage backends to continuously ingest brand-new series even if only a few thousand users are active concurrently.
 
-`conversationId` là khóa để `ChatMemory` chọn history. Nó phải **ổn định trong một hội thoại** và **khác nhau giữa những hội thoại độc lập**; vì vậy số giá trị của nó tăng theo sản phẩm.
+Shortening Prometheus retention drops older samples, yet **cannot fix a label design that continuously spawns new series**.
 
-### 2.1. Kịch bản quen thuộc trong Spring AI
+## 2. Why Is `conversationId` an Especially Dangerous Label?
+
+`conversationId` is the key `ChatMemory` uses to select history. It must stay **stable within one conversation** and **distinct across independent conversations**; therefore its value count grows directly with product adoption.
+
+### 2.1. A Familiar Spring AI Scenario
 
 ```mermaid
 flowchart TD
-    U["User gửi request với conversationId"] --> A["ChatClient + Memory Advisor"]
+    U["User sends request with conversationId"] --> A["ChatClient + Memory Advisor"]
     A --> R["ChatMemoryRepository.findByConversationId(id)"]
     R --> M["Meter: ai.memory.repository.duration"]
-    M --> Q{"Có gắn conversationId làm tag?"}
-    Q -->|Có| E["Mỗi ID × operation × outcome × pod tạo nhiều series"]
-    Q -->|Không| S["Tổng hợp theo operation, outcome, backend"]
-    E --> P[("TSDB: cardinality/churn và chi phí tăng")]
-    S --> P2[("TSDB: series hữu hạn, query/alert ổn định")]
+    M --> Q{"Attach conversationId as tag?"}
+    Q -->|Yes| E["Each ID × operation × outcome × pod spawns many series"]
+    Q -->|No| S["Aggregate by operation, outcome, backend"]
+    E --> P[("TSDB: cardinality/churn and cost spike")]
+    S --> P2[("TSDB: bounded series, stable queries/alerts")]
 ```
 
-Một `MessageWindowChatMemory` giới hạn 10 hoặc 20 message không giới hạn **số conversation** từng đi qua hệ thống. Việc giảm `maxMessages` giúp quản lý context/token và một phần chi phí lưu trữ memory, **không làm tag conversation ID trở thành ít giá trị**.
+A `MessageWindowChatMemory` capped at 10 or 20 messages does not cap **how many conversations** pass through the system. Lowering `maxMessages` helps control context/tokens and part of memory storage, **not tag cardinality for conversation IDs**.
 
-### 2.2. Những định danh không nên thành metric labels
+### 2.2. Identifiers That Must Never Become Metric Labels
 
-| Tag định đưa vào metric | Vì sao rủi ro | Cách thay thế |
+| Proposed Metric Tag | Why It Is Risky | Alternative |
 | --- | --- | --- |
-| `conversationId` | Mỗi hội thoại một giá trị mới | Tổng hợp theo operation/outcome; điều tra riêng bằng trace |
-| `turnId` | Mỗi lượt là một giá trị mới | Counter/timer theo mode và outcome, correlation trong log/traces |
-| `userId` hoặc email | Nhiều giá trị, dữ liệu cá nhân | Phân nhóm gói/tier được duyệt; audit store có ACL |
-| `sessionId` | Tăng liên tục qua login/logout | Gauge số session hiện hoạt, không dùng ID làm tag |
-| `requestId`, `traceId` | Hầu như mỗi request là duy nhất | Dùng ID trong tracing/logging, không trong metrics |
-| `toolCallId` | Mỗi lần gọi tool khác nhau | Tag loại tool theo danh mục hữu hạn |
-| `documentId` hoặc vector row ID | Nhiều bản ghi và có thể chứa thông tin nguồn | Tag loại truy vấn/index có danh mục giới hạn |
-| Prompt/user text | Gần như vô hạn, chứa PII/bí mật | Chỉ đo độ dài/token và lỗi theo loại |
-| Raw URL có path ID | Mỗi URL động có thể là một series | Dùng route template, ví dụ `/conversations/{id}/messages` |
-| Exception message | Biến thiên theo input/host/ID và có thể lộ dữ liệu | Dùng nhóm lỗi hữu hạn, ví dụ `timeout`/`db_unavailable` |
+| `conversationId` | New value per conversation | Aggregate by operation/outcome; investigate individually via traces |
+| `turnId` | New value per turn | Counters/timers by mode and outcome; correlate in logs/traces |
+| `userId` or email | Unbounded values, personal data | Group by approved plan/tier; ACL-protected audit store |
+| `sessionId` | Grows continuously across logins/logouts | Gauge of active sessions; never put ID in tags |
+| `requestId`, `traceId` | Nearly unique per request | Keep IDs in tracing/logging, never metrics |
+| `toolCallId` | Different on every tool invocation | Tag tool category from a bounded list |
+| `documentId` or vector row ID | Numerous records; may leak source info | Tag query/index kind from a bounded list |
+| Prompt/user text | Practically infinite, contains PII/secrets | Measure length/tokens and categorized errors only |
+| Raw URL with path IDs | Every dynamic URL becomes a series | Use route templates, e.g., `/conversations/{id}/messages` |
+| Exception message | Varies by input/host/ID and may leak data | Use bounded error groups, e.g., `timeout`/`db_unavailable` |
 
-**Hash ID không giải quyết cardinality.** `hash(conversationId)` vẫn cho gần một giá trị riêng trên mỗi hội thoại, chỉ đổi cách biểu diễn. Việc cắt một vài ký tự từ hash có thể tạo xung đột hoặc mang rủi ro riêng tư; không dùng làm “cách sửa” cho label design.
+**Hashing IDs does not solve cardinality.** `hash(conversationId)` still produces roughly one distinct value per conversation, merely changing its representation. Truncating hashes to a few characters causes collisions and still carries privacy risks; never use hashing as a "fix" for label design.
 
-## 3. Hậu quả khi tag có quá nhiều giá trị
+## 3. Consequences of High-Cardinality Tags
 
-| Hệ quả | Biểu hiện | Sai lầm dễ mắc |
+| Consequence | Symptom | Common Mistake |
 | --- | --- | --- |
-| Nhiều meter trong JVM | Bộ nhớ tăng, GC và thời gian đăng ký meter tăng | Nghĩ việc meter nhanh lúc test nhỏ nghĩa là an toàn production |
-| Scrape payload lớn | Prometheus scrape chậm, timeout hoặc vượt giới hạn sample | Tăng scrape timeout mà không sửa labels |
-| TSDB index/head lớn | RAM/CPU, lưu trữ tăng | Chỉ giảm retention lịch sử |
-| Remote write quá tải | Queue tăng, ghi chậm, tốn phí SaaS | Tăng quota vô hạn |
-| Query/dashboard chậm | Grafana query timeout, cảnh báo mất độ tin cậy | Dùng nhiều phép `group by (conversationId)` hơn |
-| Churn lớn | Chuỗi mới liên tục, cache/index không ổn định | Chỉ kiểm số active conversation |
-| Lộ định danh | ID/PII xuất hiện trong nhãn và endpoint metrics | Nghĩ metrics mặc định chỉ quản trị viên nhìn thấy |
-| Incident khó điều tra | Metrics backend nghẽn đúng lúc app nghẽn | Tiếp tục gắn ID để “có thêm chi tiết” |
+| Too many meters in JVM | Rising heap, GC pauses, slow meter registration | Assuming fast meter creation in small tests scales to production |
+| Huge scrape payloads | Slow Prometheus scrapes, timeouts, or sample limit rejections | Increasing scrape timeout without fixing labels |
+| Bloated TSDB index/head | High RAM/CPU and disk usage | Only shortening historical retention |
+| Overloaded remote write | Growing queues, slow writes, surging SaaS bills | Raising quotas indefinitely |
+| Slow queries/dashboards | Grafana query timeouts, unreliable alerts | Adding even more `group by (conversationId)` panels |
+| Heavy churn | Constant new series, unstable caches/indexes | Checking only active conversation counts |
+| Identity leakage | IDs/PII exposed in labels and metrics endpoints | Assuming metrics endpoints are seen only by admins |
+| Harder incident triage | Metrics backend chokes right when the app chokes | Adding even more IDs "for extra detail" |
 
-**Observability phải có chi phí và sức chứa riêng.** Nếu cứ thêm label cho mọi đối tượng, hệ giám sát có thể trở thành một dependency gây sự cố, thay vì công cụ giúp phát hiện sự cố.
+**Observability has its own cost and capacity limits.** Attaching labels for every entity turns your monitoring stack into a failure-inducing dependency instead of a diagnostic tool.
 
-## 4. Quy tắc chọn label: một tập từ vựng có giới hạn
+## 4. Label Selection Rules: A Bounded Vocabulary
 
-Thay vì hỏi “mình muốn lọc dashboard theo những gì?”, hãy hỏi:
+Instead of asking "what do I want to filter my dashboard by?", ask:
 
-1. Giá trị có đến từ **một enum/config được kiểm soát** không?
-2. Có bao nhiêu giá trị hiện tại và sau một năm?
-3. Giá trị có thể do **người dùng điều khiển** hoặc tự tạo mới vô hạn không?
-4. Nó có cần thiết để đặt alert/đánh giá SLO tổng thể không?
-5. Kết hợp với các nhãn khác sẽ tạo bao nhiêu series?
-6. Có dữ liệu cá nhân hoặc business secret trong label không?
+1. Does the value come from a **controlled enum/config**?
+2. How many values exist today and a year from now?
+3. Can values be **user-controlled** or generated infinitely?
+4. Is this label required for system-wide alerting or SLO evaluation?
+5. Multiplying with existing labels, how many series does it create?
+6. Could the label expose personal data or business secrets?
 
-### 4.1. Ví dụ tập tag được kiểm soát
+### 4.1. Example Controlled Tag Set
 
-| Tag đề xuất | Các giá trị có thể duyệt trước | Ý nghĩa |
+| Proposed Tag | Pre-Approved Values | Meaning |
 | --- | --- | --- |
-| `operation` | `find`, `save`, `delete`, `list` | Loại thao tác repository |
-| `outcome` | `success`, `error` | Thành công/lỗi |
-| `backend` | `jdbc`, `redis`, `mongo` | Loại adapter đã cấu hình |
-| `memory_kind` | `message_window`, `vector`, `none` | Cơ chế memory |
-| `mode` | `call`, `stream` | Lời gọi ChatClient |
-| `stage` | `read_memory`, `model`, `write_memory` | Phần pipeline đang đo |
-| `error_kind` | `timeout`, `auth`, `unavailable`, `other` | Phân loại lỗi |
-| `tenant_tier` | `free`, `team`, `enterprise` | Phân nhóm sản phẩm đã phê duyệt |
-| `result` | `complete`, `cancel`, `error` | Kết thúc stream |
+| `operation` | `find`, `save`, `delete`, `list` | Repository operation type |
+| `outcome` | `success`, `error` | Success/failure |
+| `backend` | `jdbc`, `redis`, `mongo` | Configured adapter type |
+| `memory_kind` | `message_window`, `vector`, `none` | Memory mechanism |
+| `mode` | `call`, `stream` | `ChatClient` invocation mode |
+| `stage` | `read_memory`, `model`, `write_memory` | Pipeline stage measured |
+| `error_kind` | `timeout`, `auth`, `unavailable`, `other` | Error classification |
+| `tenant_tier` | `free`, `team`, `enterprise` | Approved product tier |
+| `result` | `complete`, `cancel`, `error` | Stream termination outcome |
 
-Những giá trị này chỉ là **danh mục minh họa**; ứng dụng phải chủ động giới hạn và thay đổi có quy trình. Ví dụ `backend=custom-store-{user-supplied-name}` hoặc `error_kind=exception.getMessage()` lại biến một tag tưởng an toàn thành high-cardinality.
+These values are **illustrative catalogs**; the application must actively enforce bounds and review changes. Writing `backend=custom-store-{user-supplied-name}` or `error_kind=exception.getMessage()` turns an apparently safe tag into a high-cardinality hazard.
 
-### 4.2. “tenantId có ít hơn conversationId” vẫn có thể là quá nhiều
+### 4.2. "tenantId Has Fewer Values Than conversationId" Can Still Be Too Many
 
-Sản phẩm B2B nhỏ với 20 tenant có thể thấy tag `tenantId` chưa gây áp lực lớn. Nhưng khi lên hàng chục nghìn tenant, nhãn đó trở thành high-cardinality và có nguy cơ lộ định danh khách hàng.
+A small B2B app with 20 tenants may notice little pressure from a `tenantId` tag. Yet scaling to tens of thousands of tenants makes it high-cardinality and risks leaking customer identities.
 
-**Ưu tiên `tenant_tier` hoặc nhóm cấu hình có số giá trị hữu hạn.** Nếu sản phẩm thật sự cần billing/SLO theo từng tenant, dùng pipeline thống kê nghiệp vụ có quyền kiểm soát, tổng hợp ở nguồn hoặc kho phân tích chuyên biệt; không mặc định mọi tenant phải thành label trên **mọi** Counter/Timer của hệ thống.
+**Prefer `tenant_tier` or bounded configuration groups.** When per-tenant billing/SLOs are genuinely required, use an access-controlled business statistics pipeline aggregating at the source or in a dedicated analytics store—never put every tenant as a label on **every** system `Counter`/`Timer`.
 
-### 4.3. Model name, version và error class cũng cần whitelist
+### 4.3. Model Names, Versions, and Error Classes Also Need Allowlists
 
-Các thuộc tính tưởng “có ít giá trị” vẫn có thể tăng không giới hạn:
+Attributes that look "low-cardinality" can still grow without bound:
 
-- Tên model tự tạo chứa request ID hoặc bản triển khai theo phiên bản độc nhất.
-- Tên exception chứa chi tiết hay dynamic proxy.
-- Tên endpoint lấy từ raw URI thay vì route template.
-- Mã HTTP được xây từ chuỗi tùy ý thay vì nhóm mã chuẩn.
+- Dynamically generated model names embedding request IDs or unique per-build hashes.
+- Exception names carrying details or dynamic proxy classes.
+- Endpoint names taken from raw URIs instead of route templates.
+- HTTP status strings constructed arbitrarily instead of standard status groups.
 
-Một allowlist hoặc bước chuẩn hóa theo danh mục rõ ràng là biện pháp thiết kế, không chỉ là một bộ lọc ở Prometheus.
+An explicit allowlist or normalization step is a design necessity, not merely a Prometheus relabel rule.
 
-## 5. Metrics, tracing, logs và audit không dùng chung nhiệm vụ
+## 5. Metrics, Tracing, Logs, and Audit Serve Different Roles
 
-Đây là ranh giới quan trọng nhất khi muốn điều tra một `conversationId` cụ thể.
+This boundary matters most when you need to investigate a specific `conversationId`.
 
-| Hệ quan sát | Câu hỏi nó trả lời tốt | Độ chi tiết nên lưu | Cardinality |
+| Observability System | Question It Answers Best | Granularity to Store | Cardinality |
 | --- | --- | --- | --- |
-| **Metrics** | Tỉ lệ lỗi, p95 latency, throughput, active streams toàn dịch vụ | Số đo tổng hợp theo danh mục nhỏ | **Thấp, hữu hạn** |
-| **Distributed traces** | Lượt này chậm ở bước memory, RAG hay model? | Span của một request/turn; correlation IDs nếu được phép | Có thể cao; cần sampling/retention và hạn chế dữ liệu |
-| **Structured logs** | Lỗi nào xảy ra trong lần xử lý cụ thể? | Event và correlation fields có access control | Có thể cao; cần quota, masking và thời hạn lưu |
-| **Audit/analytics store** | User/tenant/conversation cụ thể đã thao tác gì? | Bản ghi nghiệp vụ có định danh rõ, ACL và retention | Là dữ liệu truy vấn, không phải metric labels |
+| **Metrics** | Service-wide error rates, p95 latency, throughput, active streams | Aggregated counts/timings over small categories | **Low, bounded** |
+| **Distributed traces** | Did this turn stall in memory, RAG, or model? | Spans per request/turn; correlation IDs if permitted | Potentially high; requires sampling/retention and data limits |
+| **Structured logs** | What error happened during this specific execution? | Events and correlation fields with access control | Potentially high; requires quotas, masking, and retention |
+| **Audit/analytics store** | What did a specific user/tenant/conversation do? | Business records with clear IDs, ACLs, and retention | Queryable data, never metric labels |
 
 ```mermaid
 flowchart TD
-    Q["Cần quan sát hệ thống"] --> A{"Muốn biết tổng quan hay một hội thoại?"}
-    A -->|"Tổng quan/SLO"| M["Metrics: operation, outcome, mode, backend"]
-    A -->|"Một request cụ thể"| T["Trace qua traceId, spanId"]
-    A -->|"Sự kiện/lỗi"| L["Structured logs có kiểm soát"]
-    A -->|"Lịch sử nghiệp vụ theo conversationId"| H["Audit/analytics store có ACL"]
-    T --> CORR["Correlation theo traceId / turnId được bảo vệ"]
+    Q["Need system observability"] --> A{"Want an overview or one conversation?"}
+    A -->|"Overview/SLO"| M["Metrics: operation, outcome, mode, backend"]
+    A -->|"One specific request"| T["Trace via traceId, spanId"]
+    A -->|"Events/errors"| L["Controlled structured logs"]
+    A -->|"Business history by conversationId"| H["ACL-protected audit/analytics store"]
+    T --> CORR["Protected correlation by traceId / turnId"]
     L --> CORR
     H --> CORR
 ```
 
-**Không chuyển `conversationId` sang trace/log một cách vô điều kiện.** Trace và log cũng có chi phí, độ nhạy dữ liệu và vấn đề quyền truy cập. Khi cần liên kết với hội thoại, cân nhắc dùng mã tham chiếu không chứa PII, chỉ thu thập theo chính sách cho phép, áp dụng masking/sampling, ACL và retention.
+**Do not dump `conversationId` unconditionally into traces/logs either.** Traces and logs carry costs, data sensitivity, and access-control obligations. When linking to a conversation is needed, prefer non-PII reference tokens, collect only per policy, and enforce masking/sampling, ACLs, and retention.
 
-### 5.1. Correlation ID khác metric label
+### 5.1. Correlation IDs Are Not Metric Labels
 
-`traceId` và `turnId` có thể giúp ghép log với trace khi điều tra, nhưng mỗi request có ID mới. Phù hợp hơn là:
+`traceId` and `turnId` connect logs and traces during triage, yet every request generates fresh IDs. A clean separation looks like:
 
 ```text
 Metric:
@@ -259,21 +259,21 @@ Metric:
     backend="jdbc"
   }
 
-Trace/log có quyền:
-  traceId = <id được sinh cho request>
-  turnRef = <mã tham chiếu nội bộ có chính sách>
+Authorized trace/log:
+  traceId = <request-generated id>
+  turnRef = <policy-governed internal reference>
   event = "memory_read_failed"
   errorKind = "timeout"
 ```
 
-Dashboard dùng metric để báo lỗi tăng; người điều tra lấy một trace mẫu hoặc request log phù hợp để đi sâu, không bắt metric store tự làm kho tra cứu từng conversation.
+Dashboards use metrics to surface rising errors; responders pull a sampled trace or matching request log to dig deeper instead of forcing the metrics store to act as a per-conversation lookup database.
 
-## 6. Micrometer: ví dụ sai và cách sửa ngay từ nguồn
+## 6. Micrometer: Anti-Pattern and Fixing It at the Source
 
-### 6.1. Mẫu sai: đặt conversationId vào Timer tag
+### 6.1. Anti-Pattern: Putting `conversationId` in a Timer Tag
 
 ```java
-// KHÔNG NÊN DÙNG trong hệ thống nhiều hội thoại:
+// DO NOT USE in multi-conversation systems:
 Timer timer = registry.timer(
     "ai.memory.repository.duration",
     "operation", "find",
@@ -283,9 +283,9 @@ Timer timer = registry.timer(
 timer.record(() -> repository.findByConversationId(conversationId));
 ```
 
-Mỗi ID mới tạo một biến thể của meter cùng tên. Nếu ứng dụng có năm loại operation và hàng chục nghìn ID, việc tạo meter có thể liên tục tăng.
+Every new ID creates another meter variant with the same name. With five operations and tens of thousands of IDs, meter registration grows continuously.
 
-### 6.2. Mẫu đúng: đo theo operation và outcome
+### 6.2. Right Pattern: Measuring by Operation and Outcome
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -309,13 +309,13 @@ try {
 }
 ```
 
-Kết quả: nhiều ID khác nhau cộng vào **cùng một Timer** nếu các tag còn lại giống nhau. Dữ liệu vẫn đủ để tính độ trễ trung bình, p95/p99 (nếu xuất histogram phù hợp), tổng lượt gọi và lỗi theo loại thao tác.
+Result: distinct IDs feed into **the same `Timer`** whenever the remaining tags match. The data suffices for mean latency, p95/p99 (with histograms enabled), total call counts, and error rates per operation.
 
-**Không ghi text/conversation ID vào tên meter** như `"ai.memory." + conversationId + ".duration"`. Đưa ID vào metric name cũng có tác động gần tương đương đưa vào label: tạo nhiều time series khác nhau.
+**Never embed text/conversation IDs into the meter name either**, such as `"ai.memory." + conversationId + ".duration"`. Putting IDs in metric names causes virtually the same time-series explosion as putting them in labels.
 
-## 7. Ví dụ Java: wrapper ChatMemoryRepository có cardinality cố định
+## 7. Java Example: Fixed-Cardinality `ChatMemoryRepository` Wrapper
 
-Thay vì sửa nhiều nơi gọi memory, có thể bọc một implementation của `ChatMemoryRepository` bằng một lớp ghi metric. Đây là ví dụ tập trung vào **bốn method của repository**, không đo trực tiếp thời gian model hoặc streaming.
+Rather than editing every memory call site, wrap a `ChatMemoryRepository` implementation with a metrics decorator. This example covers the **four repository methods**, without directly timing models or streaming.
 
 ```java
 import java.util.List;
@@ -340,8 +340,8 @@ public final class MeteredChatMemoryRepository
             String backendTag) {
         this.delegate = Objects.requireNonNull(delegate);
         this.registry = Objects.requireNonNull(registry);
-        // Đây phải là giá trị config từ danh mục cho phép;
-        // không nhận giá trị tùy ý từ request/user/tenant.
+        // Must be a config value from the allowlist;
+        // never accept arbitrary values from requests/users/tenants.
         this.backendTag = requireKnownBackend(backendTag);
     }
 
@@ -395,25 +395,25 @@ public final class MeteredChatMemoryRepository
         if (!List.of("jdbc", "redis", "mongo", "other")
                 .contains(backend)) {
             throw new IllegalArgumentException(
-                "Backend metric tag không nằm trong allowlist");
+                "Backend metric tag is not in the allowlist");
         }
         return backend;
     }
 }
 ```
 
-**Chú ý:**
+**Notes:**
 
-- `conversationId` chỉ dùng làm **tham số truy xuất dữ liệu**, không đưa vào một tag nào.
-- `operation` chỉ nhận bốn chuỗi cố định trong source, không do người dùng đặt.
-- `backend` đi qua allowlist cố định, không được định danh theo instance/customer.
-- `Timer.Sample` ghi nhận thời gian bất kể success/error. Các nhánh exception của repository cần được bảo toàn, không bị chuyển thành “không có lịch sử”.
-- Vì đây là wrapper cho interface đồng bộ, thời gian đo là **thời gian method trả/throw**, không bao gồm các thao tác bất đồng bộ tiếp tục ngoài method.
-- Nếu có `Error` nghiêm trọng không phải `RuntimeException`, nhánh `finally` vẫn ghi sample nhưng `outcome` có thể giữ giá trị `success`. Với production, có thể phân loại thêm lỗi/hủy một cách phù hợp chính sách; đừng coi mẫu này là hệ quan sát mọi JVM failure.
+- `conversationId` is passed solely as a **data lookup argument**, never placed in any tag.
+- `operation` takes only four hardcoded strings, never user input.
+- `backend` passes a fixed allowlist, never identifying instances or customers.
+- `Timer.Sample` records latency for both success and error paths. Repository exceptions are preserved, never silently swallowed into "empty history".
+- Since this wraps a synchronous interface, measured duration covers **method return/throw time**, excluding async work continuing outside the method.
+- If a serious non-`RuntimeException` `Error` occurs, `finally` still stops the sample, though `outcome` may stay `success`. In production, classify errors/cancellations according to policy rather than treating this sample as covering all JVM failures.
 
-### 7.1. Đăng ký wrapper và tránh bọc hai lần
+### 7.1. Registering the Wrapper and Avoiding Double Wrapping
 
-Một cấu hình minh họa:
+An illustrative setup:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -432,40 +432,40 @@ ChatMemory memory = MessageWindowChatMemory.builder()
     .build();
 ```
 
-`createJdbcRepository()` ở đây là hàm **giả định** do ứng dụng cung cấp, không phải factory chuẩn của Spring AI. Trong Spring Boot thật, nên cấu hình bean để chọn repository chính xác, không gây dependency cycle hoặc vô tình có hai bean cùng type được inject nhầm.
+`createJdbcRepository()` here is a **hypothetical helper** provided by the application, not a standard Spring AI factory. In real Spring Boot apps, wire beans cleanly so the right repository is injected without dependency cycles or ambiguous duplicate beans.
 
-Nếu cả một wrapper custom và instrumentation tự động đều đo cùng phương thức, có thể bị **đếm hai lần** hoặc có hai metric mang ý nghĩa tương tự. Kiểm kê nguồn metric và đặt tên rõ phạm vi trước khi thêm.
+If both a custom wrapper and automatic instrumentation time the same method, you risk **double counting** or emitting duplicate metrics with overlapping meaning. Inventory metric sources and name scopes clearly before adding wrappers.
 
-### 7.2. Phân biệt số lượng message với số lượng conversation
+### 7.2. Distinguishing Message Counts from Conversation Counts
 
-Có thể đo tổng số message trả về mỗi lần `find` qua `DistributionSummary`:
+You can track message counts returned per `find` via `DistributionSummary`:
 
 ```java
 List<Message> history = repository.findByConversationId(id);
 
 DistributionSummary.builder("ai.memory.history.message_count")
-    .description("Số message đọc về ở mỗi lần lấy history")
+    .description("Number of messages read per history fetch")
     .tag("memory_kind", "message_window")
     .register(registry)
     .record(history.size());
 ```
 
-Đây là ví dụ đo **phân phối kích thước history**, không cần tag ID. Trong production, nên đăng ký summary một lần ở lúc khởi tạo để tránh thao tác lookup/builder không cần thiết trong hot path. Số message cũng **không tương đương số token**; muốn đo token phải dùng tokenizer/usage đúng model.
+This measures the **distribution of history sizes** without needing an ID tag. In production, register the summary once at initialization to avoid repeated builder lookups on hot paths. Message count is **not equivalent to token count**; measure tokens using a model-appropriate tokenizer or provider usage.
 
-## 8. Streaming metrics mà không gắn conversationId
+## 8. Streaming Metrics Without `conversationId`
 
-Streaming giữ nhiều request đang hoạt động trong thời gian dài. Những số đo hữu ích:
+Streaming holds many requests open over longer durations. Useful measurements include:
 
-- Số stream đang hoạt động **trên instance** hoặc toàn cụm (sau khi cộng đúng chiều).
-- Thời gian từ request tới chunk nội dung đầu tiên.
-- Tổng thời gian của stream, theo `complete/error/cancel`.
-- Tốc độ chunk/token theo nhóm model/mode hữu hạn.
-- Lượng stream bị admission control từ chối.
-- Số timeout, memory read/write failures, provider 429 và cancelled subscriptions.
+- Number of active streams **per instance** or cluster-wide (when summed properly).
+- Latency from request start to first content chunk.
+- Total stream duration, broken down by `complete/error/cancel`.
+- Chunk/token rates across bounded model/mode groups.
+- Streams rejected by admission control.
+- Timeouts, memory read/write failures, provider 429s, and cancelled subscriptions.
 
-Không cần một Gauge riêng cho từng `conversationId`. Một Gauge của **tổng active streams** có ích hơn và không làm tăng series theo từng người dùng.
+You do not need a separate `Gauge` per `conversationId`. A single `Gauge` for **total active streams** is far more actionable and adds zero per-user series.
 
-### 8.1. Mẫu Java: đo stream lifecycle
+### 8.1. Java Pattern: Measuring Stream Lifecycle
 
 ```java
 import java.time.Duration;
@@ -483,7 +483,7 @@ final class ChatStreamMetrics {
     ChatStreamMetrics(MeterRegistry registry) {
         this.registry = registry;
         Gauge.builder("ai.chat.stream.active", active, AtomicInteger::get)
-            .description("Số subscription stream hiện hoạt trên instance")
+            .description("Active stream subscriptions on this instance")
             .register(registry);
     }
 
@@ -521,59 +521,59 @@ final class ChatStreamMetrics {
 }
 ```
 
-`Flux.defer(...)` tạo trạng thái riêng cho mỗi subscription. `doFinally` thấy `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL` để ghi duration và trả bộ đếm hoạt động.
+`Flux.defer(...)` isolates state per subscription. `doFinally` observes `ON_COMPLETE`, `ON_ERROR`, or `CANCEL` to record total duration and decrement the active gauge.
 
-**Giới hạn ví dụ:**
+**Example limitations:**
 
-1. Giá trị `signal` đến từ tập enum Reactor có giới hạn; có thể chuẩn hóa về `complete/error/cancel/other` theo metric contract.
-2. `first_content` đo chunk content đầu tiên **được quan sát trong Flux này**, không nhất thiết trùng “token đầu tiên do provider sinh”, bởi có thể có thời gian ACL/memory ở upstream trước khi source được tạo.
-3. Nếu stream bị hủy mà chưa có chunk, Timer first-content không ghi sample; phải có metric khác cho tỷ lệ không nhận chunk.
-4. Nếu một lỗi xảy ra trước khi chuỗi có thể nhận `onSubscribe`, cần kiểm thử cleanup và metric; không dùng ví dụ như bảo đảm tất cả kiểu failure đều được xử lý.
-5. `active` đo trên **instance**, cần cộng qua instance nếu muốn tổng cluster. Không tạo một `AtomicInteger` mới trong mỗi request cho cùng tên Gauge.
-6. Không gọi `subscribe()` thủ công chỉ để “đo metrics”: giữ subscription dưới quyền WebFlux hoặc caller.
+1. `signal` comes from Reactor's bounded enum; you can normalize it to `complete/error/cancel/other` per your metric contract.
+2. `first_content` measures the first content chunk **observed in this `Flux`**, which may not match "first token generated by provider" due to upstream ACL/memory work prior to stream creation.
+3. If a stream cancels before emitting any chunk, the first-content timer records no sample; add a separate metric for zero-chunk rate.
+4. If an error fires before `onSubscribe`, test cleanup and metrics explicitly; do not treat this example as guaranteeing every failure mode is handled.
+5. `active` is measured **per instance** and must be summed across instances for cluster totals. Never allocate a new `AtomicInteger` per request for the same `Gauge` name.
+6. Never call `subscribe()` manually just to "collect metrics": leave subscription under WebFlux or the caller.
 
-### 8.2. Số stream không bằng số thread
+### 8.2. Stream Count Is Not Thread Count
 
-Một hệ thống WebFlux có thể phục vụ nhiều streaming connections trên ít event-loop thread nếu I/O non-blocking. Ngược lại, đọc JDBC trong Memory Advisor có thể chặn thread không phù hợp nếu scheduling sai.
+A WebFlux service can handle many streaming connections on a few event-loop threads if I/O is non-blocking. Conversely, JDBC reads in a Memory Advisor can block unsuitable threads if scheduling is misconfigured.
 
-Các chỉ số cần kết hợp:
+Metrics to combine:
 
-| Chỉ số | Nói lên điều gì? |
+| Metric | What It Shows |
 | --- | --- |
-| `activeStreams` | Số subscription còn sống |
-| `admissionRejected` | Hệ thống bảo vệ sức chứa trước khi gọi provider |
-| `repository.duration` | Độ trễ đọc/ghi memory |
-| Time-to-first-content | Tổng thời gian chờ trước khi UI thấy nội dung |
-| Connection pool pending | Database thiếu connection hay không |
-| Provider 429/timeout | Hạn mức hoặc lỗi nhà cung cấp model |
-| In-flight theo **nhóm tenant tier** | Phân bố tài nguyên theo gói dịch vụ đã duyệt |
+| `activeStreams` | Currently open subscriptions |
+| `admissionRejected` | Capacity protection rejecting load before calling providers |
+| `repository.duration` | Memory read/write latency |
+| Time-to-first-content | Wait before UI displays content |
+| Connection pool pending | Whether the database is short on connections |
+| Provider 429/timeouts | Model provider rate limits or outages |
+| In-flight by **tenant tier group** | Resource distribution across approved service tiers |
 
-Không dùng tag từng ID để đo concurrency theo conversation. Nếu chính sách chỉ cho **một stream/conversation**, một keyed gate có thể theo dõi state nội bộ; metric chỉ cần đếm số lượt bị từ chối do `reason=conversation_busy`.
+Never use per-ID tags to measure per-conversation concurrency. If policy allows **only one stream per conversation**, a keyed gate tracks state internally, while metrics simply count rejections with `reason=conversation_busy`.
 
-## 9. Quan sát VectorStore và memory ngữ nghĩa
+## 9. Observing VectorStore and Semantic Memory
 
-`VectorStoreChatMemoryAdvisor` tìm theo ngữ nghĩa, có thể áp dụng filter theo `conversationId`. Để giám sát hiệu năng, có thể đo:
+`VectorStoreChatMemoryAdvisor` searches semantically and can filter by `conversationId`. To monitor performance, track:
 
-| Metric minh họa | Tag thích hợp | Điều cần tránh |
+| Illustrative Metric | Appropriate Tags | What to Avoid |
 | --- | --- | --- |
-| `ai.vector.search.duration` | `store=pgvector/redis/other`, `outcome` | `conversationId` hoặc raw query text |
-| `ai.vector.search.results` | `memory_kind=semantic` | `documentId` trên mỗi kết quả |
-| `ai.vector.embedding.duration` | `model_group` theo allowlist | Payload, user ID |
-| `ai.vector.filter.failures` | `error_kind=unsupported/invalid/other` | Metadata filter expression có ID nguyên văn |
-| `ai.vector.documents.write_count` | `operation=upsert/delete` | Document ID hoặc source URL nguyên văn |
+| `ai.vector.search.duration` | `store=pgvector/redis/other`, `outcome` | `conversationId` or raw query text |
+| `ai.vector.search.results` | `memory_kind=semantic` | `documentId` per result |
+| `ai.vector.embedding.duration` | Allowlisted `model_group` | Payloads, user IDs |
+| `ai.vector.filter.failures` | `error_kind=unsupported/invalid/other` | Metadata filter expressions containing raw IDs |
+| `ai.vector.documents.write_count` | `operation=upsert/delete` | Document IDs or raw source URLs |
 
-**Quan trọng:** chỉ số `filter.failures` không thay kiểm tra phân quyền. Một backend có thể trả kết quả mà không áp dụng filter; lúc đó không nhất thiết có exception. Phải có test integration đối chiếu metadata từng document, đặc biệt với hai conversation khác nhau có text rất giống nhau.
+**Important:** `filter.failures` does not replace authorization testing. A backend might return results while silently ignoring a filter without throwing an exception. Write integration tests asserting per-document metadata, especially across two distinct conversations with nearly identical text.
 
-Với một yêu cầu bị từ chối do owner ACL, nên có Counter `reason=forbidden` với nhãn hữu hạn, nhưng **không** ghi `conversationId` bị truy cập trái phép vào metric. Thông tin chi tiết có thể nằm trong audit event bảo mật được truy cập theo quyền.
+When a request is rejected by owner ACLs, increment a `Counter` with `reason=forbidden` using bounded tags, **never placing the targeted `conversationId` in the metric**. Specifics belong in an access-controlled security audit event.
 
-## 10. Observations và traces: high-cardinality không phải “miễn phí”
+## 10. Observations and Traces: High Cardinality Is Not "Free"
 
-Micrometer Observation phân biệt *low-cardinality key values* và *high-cardinality key values* cho các handler như metrics/tracing. Ý định phổ biến là:
+Micrometer `Observation` distinguishes *low-cardinality key values* from *high-cardinality key values* for metrics vs. tracing handlers. The common convention is:
 
-- Low-cardinality keys được dùng cho metric tags khi Observation đi qua meter handler.
-- High-cardinality keys có thể được trình bày trong tracing/span context tùy handler/cấu hình, **không nên được đưa vào metric tags**.
+- Low-cardinality keys become metric tags when an `Observation` passes through meter handlers.
+- High-cardinality keys may appear in tracing/span contexts depending on handlers/config, **never in metric tags**.
 
-Ví dụ **không chứa định danh cá nhân**:
+Example **containing zero personal identifiers**:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -586,11 +586,11 @@ String result = Observation
     .observe(() -> chatService.handleAuthorizedTurn());
 ```
 
-`observationRegistry`, `chatService` ở đây là thành phần đã có của ứng dụng. Ví dụ thể hiện **low-cardinality metric dimensions**, không giả định framework tự động bảo vệ mọi thuộc tính được các instrumentation khác ghi.
+`observationRegistry` and `chatService` here are existing application components. This shows **low-cardinality metric dimensions**, without assuming the framework automatically sanitizes attributes recorded by other instrumentations.
 
-### 10.1. Nếu cần liên hệ tới một hội thoại cụ thể
+### 10.1. When You Need to Link to a Specific Conversation
 
-Một hệ tracing có thể lưu **mã tham chiếu nội bộ** làm span attribute nếu chính sách cho phép, với mức sampling và thời hạn phù hợp:
+A tracing system can record an **internal reference token** as a span attribute if policy permits, paired with appropriate sampling and retention:
 
 ```text
 Span:
@@ -605,18 +605,18 @@ Metrics:
   labels:
     mode = "stream"
     memory_kind = "message_window"
-  // KHÔNG có conversation.ref
+  // NO conversation.ref
 ```
 
-Một trace chứa correlation ID vẫn có thể bị truy xuất hoặc export; không ghi raw conversation ID, email, prompt và tool payload chỉ vì nó là “high-cardinality trace attribute”. Dùng audit store có ACL nếu cần tra cứu nghiệp vụ chính xác, thay vì tận dụng trace làm kho lưu vô hạn.
+Traces containing correlation IDs can still be queried or exported; never record raw conversation IDs, emails, prompts, or tool payloads just because they sit in a "high-cardinality trace attribute". Use an ACL-protected audit store for exact business lookups rather than abusing traces as an unbounded archive.
 
-**Traces cũng có chi phí và cardinality riêng.** Sampling, span limit, attribute limit, storage retention và quản lý quyền vẫn cần được cấu hình theo mục đích.
+**Traces carry their own costs and cardinality limits too.** Sampling, span limits, attribute limits, storage retention, and access controls must all be configured intentionally.
 
-## 11. Guardrail: chặn high-cardinality tag bằng MeterFilter
+## 11. Guardrail: Blocking High-Cardinality Tags with MeterFilter
 
-**Biện pháp tốt nhất vẫn là sửa code sinh meter.** Nhưng một lớp phòng thủ nữa có thể ngăn vô tình export những metric bị gắn ID.
+**Fixing the code that creates meters remains the primary fix.** Still, a defensive guardrail prevents accidental export of ID-tagged metrics.
 
-Ví dụ một bean Micrometer `MeterFilter` từ chối meter có tag key thuộc danh sách cấm:
+Example Micrometer `MeterFilter` bean rejecting meters with forbidden tag keys:
 
 ```java
 import java.util.Locale;
@@ -658,60 +658,60 @@ class MetricCardinalityPolicy {
 }
 ```
 
-**Giới hạn của filter:**
+**Filter limitations:**
 
-1. Nó bảo vệ một số **tên tag** đã biết, không nhận diện mọi biến thể như `conv` hoặc ID bị nhét vào tag khác/tên metric.
-2. Các meter bị từ chối có thể **biến mất** khỏi dashboard; phải cảnh báo và sửa nguồn đăng ký meter, không âm thầm coi “metric không có lỗi”.
-3. Không thay thế allowlist tag và giới hạn giá trị ở cấp instrumentation.
-4. Không thay thế cardinality limit/sampling ở collector/TSDB và các chính sách về PII.
-5. Phải kiểm thử việc filter được áp dụng ở registry/bean thực sự được exporter sử dụng; môi trường có nhiều `MeterRegistry` có thể khác nhau.
+1. It blocks only **known tag names**, missing variants like `conv` or IDs smuggled into other tags or meter names.
+2. Denied meters **vanish** from dashboards; alert and fix the registration source rather than silently treating missing metrics as "zero errors".
+3. It does not replace instrumentation-level tag allowlists and value bounds.
+4. It does not replace collector/TSDB cardinality caps, sampling, or PII policies.
+5. Verify the filter attaches to the actual registry/bean used by your exporter; setups with multiple `MeterRegistry` beans can behave differently.
 
-### 11.1. Giới hạn số giá trị của một tag
+### 11.1. Capping Distinct Values of a Tag
 
-Micrometer còn có một số cơ chế `MeterFilter` hỗ trợ giới hạn số giá trị tag, như `maximumAllowableTags(...)` ở các phiên bản phù hợp. Có thể dùng làm **cầu chì an toàn** cho một metric family và tag được giám sát, ví dụ một tag `model_group` đột nhiên tăng ngoài danh mục.
+Micrometer also provides `MeterFilter` mechanisms to cap tag values, such as `maximumAllowableTags(...)` in supported versions. This works well as a **circuit breaker** on a monitored metric family and tag—for instance, if `model_group` unexpectedly expands beyond its catalog.
 
-Nhưng “cho phép tối đa 100 conversation IDs đầu tiên rồi từ chối phần còn lại” **không** là thiết kế quan sát tốt: kết quả metric sẽ thiên lệch, khó giải thích và có thể bỏ lỡ traffic thật. Hãy **loại bỏ ID khỏi labels ngay từ nguồn**.
+However, "allow the first 100 conversation IDs and drop the rest" is **not** good observability design: metrics become biased, hard to interpret, and blind to live traffic. Always **strip IDs from labels at the source**.
 
-### 11.2. Guardrail ở collector/exporter
+### 11.2. Guardrails at the Collector/Exporter
 
-Tùy stack, có thể bổ sung:
+Depending on your stack, add:
 
-- Giới hạn samples/series cho mỗi scrape hoặc mỗi tenant observability.
-- Allowlist các metric family quan trọng.
-- Drop/relabel những labels nguy hiểm trước khi remote write (nếu chắc chắn không làm gộp/đếm sai series).
-- Alert khi scrape size, số series mới, rejected samples hoặc remote-write backlog tăng bất thường.
+- Per-scrape or per-tenant series/sample limits.
+- Allowlists for critical metric families.
+- Dropping/relabeling dangerous tags before remote write (when guaranteed not to collide/miscount series).
+- Alerts when scrape size, new series rate, rejected samples, or remote-write backlogs spike unexpectedly.
 
-**Cẩn trọng:** xóa một label high-cardinality **sau khi** ứng dụng đã phát nhiều series giống nhau có thể tạo ra va chạm label set ở collector. Cần hiểu semantics của relabeling/aggregation và exporter; ưu tiên sửa instrumentation để tạo **một meter tổng hợp đúng ngay từ đầu**.
+**Caution:** stripping a high-cardinality label **after** the app emitted multiple otherwise-identical series can cause label-set collisions in the collector. Understand relabeling/aggregation semantics and fix instrumentation so it emits **one proper aggregated meter from the start**.
 
-## 12. Dự toán cardinality trước khi triển khai
+## 12. Budgeting Cardinality Before Deployment
 
-Một bảng ngân sách đủ đơn giản cho review:
+A simple budget table for design reviews:
 
-| Metric family | Tập tags định dùng | Trần tổ hợp ước tính | Owner duyệt |
+| Metric Family | Planned Tag Set | Estimated Ceiling | Approving Owner |
 | --- | --- | ---: | --- |
-| `ai.memory.repository.duration` | operation(4) × outcome(2) × backend(3) | 24 / instance | Nhóm backend |
-| `ai.chat.stream.duration` | signal(4) × mode(2) | 8 / instance | Nhóm API |
-| `ai.vector.search.duration` | store(3) × outcome(2) | 6 / instance | Nhóm AI platform |
-| `ai.model.calls` | model_group(4) × outcome(3) | 12 / instance | Nhóm AI platform |
-| `ai.chat.stream.active` | Không có custom tags | 1 / instance | Nhóm API |
+| `ai.memory.repository.duration` | operation(4) × outcome(2) × backend(3) | 24 / instance | Backend team |
+| `ai.chat.stream.duration` | signal(4) × mode(2) | 8 / instance | API team |
+| `ai.vector.search.duration` | store(3) × outcome(2) | 6 / instance | AI platform team |
+| `ai.model.calls` | model_group(4) × outcome(3) | 12 / instance | AI platform team |
+| `ai.chat.stream.active` | No custom tags | 1 / instance | API team |
 
-Các con số là **kịch bản minh họa**, chưa kể `job`, `instance`, cluster labels hoặc các chuỗi phụ của Timer/histogram. Khi publish histogram, phải tính **bucket count + sum + count** cho mỗi tổ hợp.
+Numbers are **illustrative**, before adding `job`, `instance`, cluster labels, or Timer/histogram series. When publishing histograms, multiply by **bucket count + `_sum` + `_count`** per combination.
 
-### 12.1. Ngân sách theo tầng
+### 12.1. Layered Budgets
 
-Đặt trần ở ba tầng:
+Set ceilings across three layers:
 
-1. **Tại code:** danh mục tag cho từng meter, kiểm tra không có ID tùy ý.
-2. **Tại registry/exporter:** metric allowlist, meter filter, giới hạn thời gian/chi phí scraping.
-3. **Tại TSDB:** dự báo số active series và churn, quota ingestion, retention, remote-write budget.
+1. **In code:** per-meter tag catalogs, asserting zero arbitrary IDs.
+2. **In registry/exporter:** metric allowlists, meter filters, scrape time/cost limits.
+3. **In TSDB:** active series and churn projections, ingestion quotas, retention, and remote-write budgets.
 
-Một giới hạn tổng số series vẫn hữu ích để phát hiện sự cố, nhưng nếu vượt quota và hệ thống drop metrics thì observability suy giảm. Tốt hơn là phát hiện cardinality mới ngay trong test/CI trước khi ảnh hưởng production.
+A global series cap still helps contain incidents, yet hitting a cap and dropping metrics blinds operations. Catching new cardinality in tests/CI before reaching production is far better.
 
-## 13. Prometheus/PromQL: điều tra bằng chiều ít giá trị
+## 13. Prometheus/PromQL: Investigating with Low-Cardinality Dimensions
 
-Các truy vấn sau giả định Timer `ai.memory.repository.duration` được export qua Prometheus với tên mẫu `ai_memory_repository_duration_seconds_count`, `_sum` và, **nếu đã bật histogram**, `_bucket`. Tên export cuối cùng phụ thuộc registry/naming convention và cấu hình; luôn xem endpoint metrics của ứng dụng thực tế.
+The queries below assume `ai.memory.repository.duration` exports to Prometheus as `ai_memory_repository_duration_seconds_count`, `_sum`, and—**if histograms are enabled**—`_bucket`. Exact exported names depend on registry naming conventions and configuration; always verify against your live metrics endpoint.
 
-### 13.1. Tốc độ gọi repository theo thao tác
+### 13.1. Repository Call Rate by Operation
 
 ```promql
 sum by (operation, outcome) (
@@ -719,9 +719,9 @@ sum by (operation, outcome) (
 )
 ```
 
-Query trả tốc độ request/giây của các operation/outcome. Nó không cần conversation ID và đủ để biết `find`, `save` hay `delete` đang bị lỗi nhiều hơn.
+Returns operations/second grouped by operation and outcome. No conversation ID is needed to tell whether `find`, `save`, or `delete` is failing more frequently.
 
-### 13.2. Độ trễ trung bình
+### 13.2. Mean Latency
 
 ```promql
 sum(rate(ai_memory_repository_duration_seconds_sum[5m]))
@@ -729,9 +729,9 @@ sum(rate(ai_memory_repository_duration_seconds_sum[5m]))
 sum(rate(ai_memory_repository_duration_seconds_count[5m]))
 ```
 
-Đây là **mean latency**, không phải p95. Cần chú ý mẫu số bằng 0 khi không có traffic; dashboard/alert nên xử lý tình huống no data.
+This is **mean latency**, not p95. Watch out for divide-by-zero when traffic is zero; dashboards/alerts should handle empty intervals cleanly.
 
-### 13.3. P95 khi histogram được cấu hình
+### 13.3. P95 When Histograms Are Configured
 
 ```promql
 histogram_quantile(
@@ -742,9 +742,9 @@ histogram_quantile(
 )
 ```
 
-Đây là phép ước lượng p95 **theo operation** từ các bucket. Nó chỉ hoạt động nếu histogram đã thực sự được xuất; một Timer chỉ xuất count và sum thì không thể tính p95 toàn hệ thống bằng công thức trên.
+This estimates p95 **per operation** from histogram buckets. It works only if histograms are actually exported; a Timer emitting only count and sum cannot compute cluster-wide p95 with this formula.
 
-Trong Spring Boot/Micrometer, bạn có thể cân nhắc cấu hình histogram cho **những timer SLO thực sự cần**:
+In Spring Boot/Micrometer, enable histograms selectively for **timers tied to actual SLOs**:
 
 ```yaml
 management:
@@ -754,11 +754,11 @@ management:
         ai.memory.repository.duration: true
 ```
 
-Property và naming theo bản Spring Boot đang dùng phải được đối chiếu. Bật histogram cho **mọi** timer với quá nhiều labels có thể tăng lượng series đáng kể; budget từ mục 12 càng quan trọng.
+Verify exact property and naming syntax against your Spring Boot version. Enabling histograms on **every** timer with many labels multiplies series counts rapidly—making the section 12 budget essential.
 
-### 13.4. Nhìn số series đang có
+### 13.4. Inspecting Current Series Counts
 
-Một số truy vấn khám phá:
+Exploratory queries:
 
 ```promql
 count({__name__=~"ai_memory_.*"})
@@ -773,82 +773,82 @@ topk(
 )
 ```
 
-Chúng giúp ước lượng số chuỗi thuộc các nhóm metric đang có trong Prometheus, nhưng không thay thế dashboard/metadata do hệ TSDB cung cấp về active series, churn và remote-write ingestion. Đừng chạy truy vấn regex quá rộng trên cụm rất lớn một cách liên tục.
+These help estimate series counts in Prometheus, though they do not replace TSDB-native metrics on active series, churn, and remote-write ingestion. Avoid running broad regex queries continuously across massive clusters.
 
-### 13.5. Không dùng group by conversationId
+### 13.5. Never Depend on `group by (conversationId)`
 
 ```promql
-# Tránh thiết kế metric buộc phải query như thế này:
+# Avoid metric designs forcing queries like this:
 sum by (conversationId) (
   rate(ai_memory_repository_duration_seconds_count[5m])
 )
 ```
 
-Không chỉ query có thể tốn chi phí: **vấn đề gốc đã xảy ra từ lúc label conversationId được đăng ký/export**. Việc bỏ `group by` trong dashboard không xóa những series đã tạo.
+Beyond slow query costs, **the root problem already happened when `conversationId` was registered and exported**. Removing `group by` from a dashboard never deletes existing series.
 
-## 14. Đo cost và token mà không biến mỗi lượt thành một series
+## 14. Measuring Cost and Tokens Without Turning Every Turn into a Series
 
-Một số số đo AI quan trọng nhưng dễ bị thiết kế sai:
+Key AI measurements are easy to misdesign:
 
-| Chỉ số | Loại đo gợi ý | Tags an toàn hơn |
+| Metric | Suggested Meter Type | Safer Tags |
 | --- | --- | --- |
-| Số model calls | Counter | mode, model_group, outcome |
-| Token input/output | DistributionSummary hoặc Counter theo loại token | model_group, token_type |
-| Tổng chi phí ước tính | Counter/tổng hợp tài chính | model_group, environment |
-| Time-to-first-content | Timer | mode, provider_group |
-| Vector search latency | Timer | store, outcome |
-| Số RAG chunks | DistributionSummary | memory_kind, retrieval_mode |
-| Độ dài history | DistributionSummary | memory_kind |
-| Số lượt retry | Counter | retry_reason, stage |
-| Số lời gọi tool | Counter | tool_category, outcome |
-| Lượt xử lý idempotency conflict | Counter | reason |
+| Model call count | Counter | `mode`, `model_group`, `outcome` |
+| Input/output tokens | DistributionSummary or Counter per token type | `model_group`, `token_type` |
+| Estimated total cost | Counter/financial aggregator | `model_group`, `environment` |
+| Time-to-first-content | Timer | `mode`, `provider_group` |
+| Vector search latency | Timer | `store`, `outcome` |
+| RAG chunk count | DistributionSummary | `memory_kind`, `retrieval_mode` |
+| History length | DistributionSummary | `memory_kind` |
+| Retry count | Counter | `retry_reason`, `stage` |
+| Tool call count | Counter | `tool_category`, `outcome` |
+| Idempotency conflict handling | Counter | `reason` |
 
-**Lưu ý:** nếu giá model thay đổi hoặc có nhiều hợp đồng tính phí, “estimated cost” là số liệu dự toán; billing chuẩn cần nguồn tính phí và đối soát riêng. Không gắn `turnId` vào Counter để tạo hóa đơn. Nếu cần chi phí **theo khách hàng**, tính ở service nghiệp vụ hoặc event/usage ledger có ACL và khả năng truy vấn theo tenant; metric tổng hợp phục vụ SLO và capacity.
+**Note:** because model prices change and contracts vary, "estimated cost" is a projection; authoritative billing requires dedicated usage and reconciliation pipelines. Never attach `turnId` to a Counter to generate invoices. When **per-customer** cost is needed, compute it in an ACL-protected business service or usage ledger queryable by tenant; keep aggregated metrics for SLOs and capacity.
 
-### 14.1. Tool name có chắc ít giá trị?
+### 14.1. Are Tool Names Always Low-Cardinality?
 
-Với ứng dụng có 8 tool được đăng ký cứng, tag `tool_name` có thể quản lý được. Nhưng nếu cho tenant định nghĩa hàng nghìn tool với tên tùy ý, tên tool trở thành high-cardinality. Khi đó dùng `tool_category` theo phân loại cố định và giữ tên chi tiết trong hệ truy vấn sự kiện có quyền.
+In an app with 8 hardcoded tools, a `tool_name` tag is manageable. If tenants register thousands of custom tools with arbitrary names, `tool_name` becomes high-cardinality. In that case, use a fixed `tool_category` and keep exact tool names inside an authorized event query store.
 
-### 14.2. Đếm token cũng có sai số
+### 14.2. Token Counting Also Has Inaccuracy
 
-Số message của `MessageWindowChatMemory` không tương đương số token; memory vector có thể đưa vào prompt nhiều đoạn dài. Một chỉ số token nên dựa trên usage của model/provider hoặc tokenizer phù hợp, và phải phân biệt input, output, prompt bổ sung, tool/media khi API tính phí.
+`MessageWindowChatMemory` message counts do not equal token counts; vector memory can inject many long passages into a prompt. Token metrics should come from provider/model usage or an appropriate tokenizer, distinguishing input, output, prompt additions, and tool/media charges when billed.
 
-Không đưa nguyên văn prompt hoặc retrieved documents vào metrics. Đo độ dài, số lượng và thời gian giúp đánh giá chi phí mà không cần lưu nội dung nhạy cảm.
+Never put verbatim prompts or retrieved documents into metrics. Measuring lengths, counts, and durations evaluates cost without storing sensitive content.
 
-## 15. Giám sát tính nhất quán và an toàn dữ liệu
+## 15. Monitoring Consistency and Data Safety
 
-Trong Spring AI Memory Advisors, hiệu năng chỉ là một phần. Hệ thống còn cần nhận biết:
+In Spring AI Memory Advisors, performance is only half the picture. Systems must also detect:
 
-- Lượt user/assistant bị ghi trùng sau retry.
-- Hai lượt đồng thời cùng `conversationId` gây lost update.
-- Stream bị cancel nhưng history bị coi là đã hoàn tất.
-- Conversation đã xóa bị request cũ ghi lại.
-- Vector memory tìm nhầm tài liệu khác tenant do filter/ACL sai.
-- Repository lỗi giải mã/timeout nhưng app trả lời như không có memory.
+- Duplicate user/assistant writes after retries.
+- Concurrent turns on the same `conversationId` causing lost updates.
+- Cancelled streams mistakenly marked as complete history.
+- Deleted conversations overwritten by stale in-flight requests.
+- Vector memory retrieving another tenant's documents due to faulty filters/ACLs.
+- Repository decode/timeout errors silently treated as empty memory.
 
-Những sự kiện này có thể đo bằng **Counter theo loại vi phạm** và báo cáo chi tiết vào audit log/traces đã kiểm soát:
+Track these via **violation-type Counters** while logging details to controlled audit logs/traces:
 
-| Counter minh họa | Tags hữu hạn | Dữ liệu cần ở nơi khác |
+| Illustrative Counter | Bounded Tags | Data Kept Elsewhere |
 | --- | --- | --- |
-| `ai.memory.consistency.violations` | kind=duplicate/lost_update/other | Turn ID, bằng chứng snapshot trong audit |
-| `ai.memory.write.rejected` | reason=deleting/conflict/unauthorized | Conversation/owner liên quan trong hệ được phân quyền |
-| `ai.chat.turn.retries` | stage=ingress/model/tool | Correlation và source request |
-| `ai.vector.filter.validation_failure` | reason=wrong_scope/no_filter | Document metadata giả/test fixture |
-| `ai.chat.stream.terminated` | result=complete/cancel/error | State của từng turn trong ledger |
+| `ai.memory.consistency.violations` | `kind=duplicate/lost_update/other` | Turn ID, snapshot evidence in audit |
+| `ai.memory.write.rejected` | `reason=deleting/conflict/unauthorized` | Affected conversation/owner in authorized store |
+| `ai.chat.turn.retries` | `stage=ingress/model/tool` | Correlation and source request |
+| `ai.vector.filter.validation_failure` | `reason=wrong_scope/no_filter` | Synthetic document metadata/test fixture |
+| `ai.chat.stream.terminated` | `result=complete/cancel/error` | Per-turn state in ledger |
 
-**Không dùng metrics như bằng chứng duy nhất** rằng không còn dữ liệu nhạy cảm: cần test/đối soát với repository, Vector Store, media, cache và bản sao theo chính sách. Counter chỉ cho biết hệ thống **đã phát hiện** điều gì, không bảo đảm mọi lỗi đã được phát hiện.
+**Never use metrics as sole proof** that sensitive data is gone: validate and reconcile directly against repositories, Vector Stores, media, caches, and backups per policy. Counters show only what the system **detected**, not a guarantee every bug was caught.
 
-### 15.1. Một lỗi bảo mật có nên gắn conversationId để điều tra nhanh?
+### 15.1. Should Security Errors Attach `conversationId` for Fast Triage?
 
-Không. Tạo label per conversation cho lỗi bảo mật vẫn tạo cardinality và có thể lộ ID bị tấn công. Ghi một metric `reason=unauthorized` để cảnh báo tổng thể; chi tiết có thể nằm trong một **security audit event** với ACL, tenant scope, masking và thời hạn lưu phù hợp.
+No. Adding per-conversation labels to security errors still creates cardinality explosions and exposes targeted IDs. Emit an aggregate `reason=unauthorized` metric for alerting; place specifics inside a **security audit event** with ACLs, tenant scoping, masking, and appropriate retention.
 
-Một kẻ tấn công có thể gửi vô số conversation ID giả. Nếu mỗi ID trở thành một nhãn, chính hệ giám sát có thể bị gây quá tải thông qua input không đáng tin — một dạng **cardinality attack**.
+An attacker can flood arbitrary fake conversation IDs. If every ID becomes a label, untrusted input can overload your monitoring stack—a **cardinality attack**.
 
-## 16. Kiểm thử tự động: 10.000 conversation nhưng số meter vẫn ổn định
+## 16. Automated Testing: 10,000 Conversations with Constant Meter Count
 
-Điều quan trọng là test theo **số lượng ID duy nhất**, không chỉ chạy lại một hội thoại nhiều lần.
+Testing across **many unique IDs**—not just repeating one conversation—is essential.
 
-### 16.1. JUnit với SimpleMeterRegistry
+### 16.1. JUnit with SimpleMeterRegistry
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -888,180 +888,180 @@ class MemoryMetricCardinalityTest {
 }
 ```
 
-Mã này giả định dependency Micrometer, JUnit 5, AssertJ và một repository in-memory phù hợp phiên bản Spring AI đã chọn. Trên một số version, tên implementation/package hoặc cách cung cấp repository test có thể khác. **Test dùng in-memory chỉ để xác nhận cardinality của instrumentation**, không kiểm tra durability hay concurrency của persistence backend.
+This snippet assumes Micrometer, JUnit 5, AssertJ, and an in-memory repository matching your Spring AI version. Package names or test repository constructors may vary across versions. **In-memory tests verify instrumentation cardinality only**, not durability or backend concurrency.
 
-**Kỳ vọng:** 10.000 IDs khác nhau nhưng tất cả lần đọc thành công đều đi vào **một Meter.Id** vì operation, outcome và backend không đổi. Nếu test thêm find/save/delete và success/error, số Meter.Id tăng theo **danh mục hữu hạn đã thiết kế**, không theo số IDs.
+**Expectation:** 10,000 distinct IDs all fold into **one `Meter.Id`** because `operation`, `outcome`, and `backend` stay constant. Adding `find`/`save`/`delete` and `success`/`error` grows `Meter.Id` count solely by your **bounded catalog**, never by ID count.
 
-### 16.2. Test trường hợp error và filter cấm
+### 16.2. Testing Error Cases and Forbidden-Tag Filters
 
-Viết thêm các trường hợp:
+Add tests covering:
 
-1. Delegate ném một lỗi test; wrapper phải ghi `outcome=error` thay vì tạo label theo message của exception.
-2. Một đoạn instrumentation cố tình đăng ký tag `conversationId`; `MeterFilter` phải từ chối meter đó.
-3. Các tag `user_id`, `requestId`, `session_id` cũng bị chặn theo chính sách.
-4. Đổi backendTag sang giá trị tùy ý như `"jdbc-user-42"` phải bị từ chối bởi allowlist.
-5. Dù đọc 10.000 IDs, memory meter count không tăng tuyến tính theo IDs.
-6. Trường hợp có nhiều MeterRegistry, filter phải gắn vào đúng registry exporter.
+1. Delegate throws a test exception; wrapper records `outcome=error` without turning the exception message into a label.
+2. Deliberately registering a metric with `conversationId`; `MeterFilter` rejects it.
+3. `user_id`, `requestId`, and `session_id` tags are likewise blocked by policy.
+4. Passing an arbitrary `backendTag` like `"jdbc-user-42"` is rejected by the allowlist.
+5. Reading 10,000 IDs does not grow memory meter counts linearly.
+6. With multiple `MeterRegistry` beans, the filter attaches to the actual exported registry.
 
-Đừng chỉ test tổng số metrics nếu framework còn tự tạo meter hệ thống trong background; lọc đúng **metric family** được giao và kiểm tra tag set thực tế.
+Never assert against total global meter counts if the framework creates background meters; filter for your specific **metric family** and assert its actual tag set.
 
-### 16.3. Test từ một request thật
+### 16.3. Testing from a Real Request Path
 
-Sau unit test, tích hợp một `ChatClient` với `MessageChatMemoryAdvisor`, `MessageWindowChatMemory` và repository wrapper. Tạo N conversation riêng, gửi hai lượt mỗi ID bằng fake model để tránh phí thật:
+After unit tests, wire a `ChatClient` with `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, and the repository wrapper. Create `N` distinct conversations and send two turns each using a fake model to avoid API spend:
 
-- Kiểm tra history đúng conversation, không trộn memory.
-- Kiểm tra số meter không tăng cùng N.
-- Quan sát Timer count tăng theo số **thao tác repository**, không phải số conversation.
-- Test một request bị timeout/error: outcome được phân loại, không log raw user text.
-- Nếu có streaming, kiểm tra active Gauge trở về 0 sau complete/error/cancel.
+- Verify history stays isolated per conversation with zero cross-talk.
+- Verify meter counts do not scale with `N`.
+- Verify Timer counts increment per **repository operation**, not per conversation.
+- Test a timed-out/errored request: outcome is categorized without logging raw user text.
+- If streaming, verify the active `Gauge` returns to 0 after complete/error/cancel.
 
-Hai mục tiêu phải cùng đạt: **memory vẫn chính xác theo ID**, nhưng **metrics chỉ tổng hợp theo các loại thao tác hữu hạn**.
+Both goals must hold simultaneously: **memory remains accurate per ID**, while **metrics aggregate strictly across bounded operation dimensions**.
 
-## 17. Runbook xử lý sự cố cardinality trong production
+## 17. Production Cardinality Incident Runbook
 
-### 17.1. Dấu hiệu cảnh báo
+### 17.1. Warning Signs
 
-Các biểu hiện có thể liên quan:
+Related indicators:
 
-- Số active series/new series tăng đột ngột sau một deployment.
-- Scrape size hoặc scrape duration tăng; một số target mất metric.
-- Remote write backlog tăng, storage cost tăng.
-- Query p95/SLO dashboard timeout.
-- Heap của ứng dụng hoặc Micrometer registry tăng cùng số user/conversation mới.
-- Một endpoint nhận input ID tùy ý tạo số meter mới bất thường.
+- Active series or new series rate spikes right after a deployment.
+- Scrape payload size or duration jumps; some targets drop metrics.
+- Remote-write backlogs grow and storage bills climb.
+- P95/SLO dashboard queries time out.
+- App heap or Micrometer registry grows alongside new users/conversations.
+- An endpoint accepting arbitrary input IDs spawns unexpected new meters.
 
-### 17.2. Điều tra theo trình tự an toàn
+### 17.2. Safe Triage Order
 
-1. Kiểm tra các **metric family mới** và thay đổi tag schema sau bản phát hành.
-2. So sánh số unique tag values trên staging/production nếu tooling hỗ trợ, tránh xuất dữ liệu nhạy cảm ra ngoài.
-3. Xác định tag nào tăng theo input: `conversationId`, `userId`, raw URI, exception message…
-4. Tìm **điểm đăng ký meter** trong code hoặc auto-instrumentation; xác minh hệ thống không đang biến một trường high-cardinality thành tag.
-5. Áp dụng biện pháp giảm tác động ở exporter/TSDB **có kiểm soát** nếu cần, đồng thời sửa instrumentation nguồn.
-6. Triển khai bản sửa có thử nghiệm cardinality, kiểm tra đồ thị series mới và độ trễ giám sát.
-7. Đánh giá lại dashboard/alert nếu có series bị drop hoặc tên tag thay đổi.
+1. Check **new metric families** and tag schema changes since the last release.
+2. Compare unique tag value counts in staging/production where tooling permits, without exporting sensitive payloads.
+3. Identify which tag scales with input: `conversationId`, `userId`, raw URI, exception message…
+4. Find the **meter registration site** in code or auto-instrumentation; verify no high-cardinality field is turning into a tag.
+5. Apply **controlled** exporter/TSDB mitigations if urgent while fixing source instrumentation.
+6. Ship the fix with cardinality tests and verify new-series charts and scrape latency stabilize.
+7. Update dashboards/alerts if any series were dropped or tag names changed.
 
-### 17.3. Vì sao “xóa tag ở Grafana” không sửa được?
+### 17.3. Why "Removing the Tag in Grafana" Does Not Fix It
 
-Khi Grafana chỉ hiển thị tổng theo operation, Prometheus vẫn phải **lưu/index** các series có ID vì label đã được xuất từ nguồn. Một query `sum without(conversationId)(...)` có thể gộp kết quả hiển thị, nhưng không loại bỏ chi phí ingestion và storage đã phát sinh.
+Even when Grafana charts aggregate by operation, Prometheus still **stores and indexes** every ID-tagged series emitted from the source. A `sum without(conversationId)(...)` query hides the tag visually without reducing ingestion or storage costs.
 
-Sửa đúng là **ngừng tạo/đăng ký meter theo từng conversation**, kết hợp chính sách tags và cơ chế observability phù hợp.
+The real fix is **stopping per-conversation meter registration**, paired with proper tag governance and observability separation.
 
-### 17.4. Chuyển ID từ metric tag sang trace/log cần làm gì?
+### 17.4. Moving IDs from Metric Tags to Traces/Logs Requires Care
 
-Đừng sao chép nguyên label sang mọi trace/log. Hãy xác định:
+Never blindly copy the label into every trace/log. Define:
 
-- Người dùng/điều tra viên nào có quyền xem?
-- ID có lộ thông tin riêng tư hay có thể nối với PII không?
-- Thời gian lưu bao lâu, có cơ chế xóa theo yêu cầu không?
-- Cần lấy mẫu bao nhiêu phần trăm request?
-- Có thể điều tra qua `traceId`, `turnId` mã hóa/pseudonymized hoặc audit reference không?
-- Có cần truy vấn theo từng hội thoại thường xuyên đến mức nên làm một kho analytics riêng không?
+- Which operators/investigators have permission to read it?
+- Could the ID expose private details or link to PII?
+- How long is it retained, and is on-demand deletion supported?
+- What percentage of requests should be sampled?
+- Can triage use `traceId`, encrypted/pseudonymized `turnId`, or an audit reference?
+- Are per-conversation queries frequent enough to justify a separate analytics store?
 
-**Quyền riêng tư vẫn là một phần của thiết kế observability**, không phải việc xử lý sau khi hệ giám sát đã được triển khai.
+**Privacy belongs in observability design from day one**, not bolted on after monitoring is already live.
 
-## 18. Năm bài thực hành
+## 18. Five Hands-On Labs
 
-### Bài A — Tái hiện cardinality explosion
+### Lab A — Reproducing Cardinality Explosion
 
-1. Dùng `SimpleMeterRegistry` trong một test độc lập.
-2. Tạo 5.000 ID giả `conv-1…conv-5000`.
-3. Đăng ký Timer với tag `conversationId` ở mỗi lượt rồi đếm `Meter.Id`.
-4. Chạy phiên bản không có tag ID, chỉ có `operation=find` và `outcome=success`.
-5. So số meter, thời gian tạo và dùng bộ nhớ theo môi trường test; không dùng dữ liệu người dùng thật.
+1. Use `SimpleMeterRegistry` in an isolated test.
+2. Generate 5,000 synthetic IDs `conv-1…conv-5000`.
+3. Register a `Timer` with a `conversationId` tag on each turn and count `Meter.Id`s.
+4. Run the ID-free version using only `operation=find` and `outcome=success`.
+5. Compare meter counts, creation time, and heap usage in the test environment; never use real user data.
 
-**Đạt khi:** giải thích được vì sao một tag mới có thể tăng series gần tương ứng số ID khác nhau và vì sao hash ID không giải quyết bản chất.
+**Pass:** explain why one dynamic tag grows series linearly with distinct IDs and why hashing IDs fails to solve it.
 
-### Bài B — Bọc ChatMemoryRepository bằng metrics ít nhãn
+### Lab B — Wrapping `ChatMemoryRepository` with Low-Cardinality Metrics
 
-1. Tạo wrapper `MeteredChatMemoryRepository` như mục 7.
-2. Cấu hình `MessageWindowChatMemory` với wrapper.
-3. Gửi nhiều lượt trên ít nhất 100 conversation bằng fake model.
-4. Kiểm tra `operation/find/save/delete` và `outcome/success/error` có giá trị hữu hạn.
-5. So readback của từng history và Meter.Id count.
+1. Implement `MeteredChatMemoryRepository` from section 7.
+2. Wire `MessageWindowChatMemory` with the wrapper.
+3. Send multiple turns across at least 100 conversations using a fake model.
+4. Verify `operation/find/save/delete` and `outcome/success/error` stay bounded.
+5. Compare per-conversation history readbacks against `Meter.Id` counts.
 
-**Đạt khi:** history không trộn ID nhưng số meter không tỷ lệ với số conversation.
+**Pass:** histories remain isolated per ID while meter count never scales with conversation count.
 
-### Bài C — Xây guardrail không làm mất số đo quan trọng
+### Lab C — Building Guardrails Without Losing Critical Metrics
 
-1. Cấu hình `MeterFilter` chặn các key `conversationId`, `user_id` và `request_id`.
-2. Thêm test cố tình đăng ký metric sai.
-3. Xác nhận meter sai bị từ chối, meter hợp lệ vẫn được thu thập.
-4. Sửa source code để không sinh metric sai; không xem filter là giải pháp duy nhất.
-5. Tạo checklist review tag schema áp dụng khi thêm metric mới.
+1. Configure a `MeterFilter` blocking `conversationId`, `user_id`, and `request_id`.
+2. Add a negative test intentionally registering a bad metric.
+3. Confirm the bad meter is rejected while valid meters still record.
+4. Fix the source code rather than treating the filter as the only safeguard.
+5. Create a tag schema review checklist for every new metric.
 
-**Đạt khi:** không chỉ drop series mà còn có quy trình phát hiện/sửa instrumentation vi phạm từ đầu.
+**Pass:** guardrails reject bad series and process catches/fixes violations at the source.
 
-### Bài D — Dựng dashboard memory và streaming
+### Lab D — Building Memory and Streaming Dashboards
 
-1. Đo thời gian `find/save/delete` qua Timer, bật histogram cho metric mục tiêu khi cần.
-2. Dùng PromQL tính rate theo operation, error ratio và p95 theo operation.
-3. Thêm Gauge active streams và Counter terminate/cancel hoặc metrics tương đương.
-4. Tạo dashboard báo tăng error/latency/active, nhưng không hiện per-ID labels.
-5. Dùng một trace hoặc log test có quyền để điều tra một yêu cầu cụ thể.
+1. Measure `find/save/delete` via `Timer`, enabling histograms on target SLO metrics as needed.
+2. Write PromQL for operation rates, error ratios, and p95 by operation.
+3. Add an active-streams `Gauge` and terminate/cancel `Counter` (or equivalents).
+4. Build a dashboard highlighting error/latency/active spikes with zero per-ID labels.
+5. Use an authorized trace or test log to drill down into a single request.
 
-**Đạt khi:** dashboard trả lời được hệ thống chậm/lỗi ở giai đoạn nào mà không cần nhãn conversation ID.
+**Pass:** dashboards pinpoint which stage slowed or failed without needing conversation ID labels.
 
-### Bài E — Bảo mật, scale và ngân sách series
+### Lab E — Security, Scale, and Series Budgets
 
-1. Mô phỏng 10.000 conversation và hai tenant tier khác nhau.
-2. Tạo ngân sách cardinality cho từng metric family và tính thêm histogram buckets, pod labels.
-3. Thử input ác ý gửi nhiều conversation ID ngẫu nhiên; số meter không được tăng theo input.
-4. Bật tracing/logging theo chính sách, kiểm tra không lộ prompt, raw `conversationId`, token và tool payload ra hệ không được cấp quyền.
-5. So active series, scrape duration, remote-write backlog và chi phí giám sát trước/sau sửa.
+1. Simulate 10,000 conversations across two tenant tiers.
+2. Build a cardinality budget per metric family, factoring in histogram buckets and pod labels.
+3. Send adversarial inputs with thousands of random conversation IDs; verify meter count stays flat.
+4. Enable policy-compliant tracing/logging and verify zero prompts, raw `conversationId`s, tokens, or tool payloads leak to unauthorized systems.
+5. Compare active series, scrape duration, remote-write backlog, and monitoring cost before/after fixes.
 
-**Đạt khi:** có test bảo vệ trước cardinality attack và vẫn truy vết được sự cố theo cách an toàn.
+**Pass:** tests defend against cardinality attacks while preserving safe incident investigation.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Ngộ nhận hoặc lỗi | Hậu quả | Cách sửa |
+| Misconception or Bug | Consequence | Fix |
 | --- | --- | --- |
-| “Mỗi conversation có Timer riêng sẽ dễ debug hơn.” | Series tăng theo số conversation | Metric tổng hợp; trace/log/audit cho từng ID |
-| “Hash conversationId rồi dùng làm tag là ổn.” | Số giá trị gần như không đổi | Bỏ ID khỏi metric labels |
-| “Chỉ gắn ID vào error metric nên ít.” | Kẻ tấn công có thể tạo nhiều lỗi/ID | Tag error type hữu hạn |
-| “Đã dùng `maxMessages=10` thì cardinality thấp.” | Window size khác số conversation | Kiểm soát tags độc lập với policy memory |
-| “Tag `tenantId` luôn ít giá trị.” | Tenant count có thể tăng rất lớn | Dùng tier hoặc hệ analytics có ACL |
-| “`requestId` chỉ xuất hiện một lần nên không đáng lo.” | Mỗi request tạo series mới | Correlation trong trace/log |
-| “Metric name gắn ID khác tag gắn ID.” | Cả hai tạo nhiều time series | Giữ tên/tags cố định theo schema |
-| “Bật histogram miễn phí.” | Nhân số series theo buckets | Chỉ bật cho SLO cần thiết và dự toán |
-| “Group by ít nhãn ở Grafana là đủ.” | Ingestion vẫn chứa mọi chuỗi có ID | Sửa instrumentation từ nguồn |
-| “MeterFilter deny xong là đã sửa.” | Có thể mất metric, chưa sửa code nguồn | Test/alert và giảm cardinality từ nguồn |
-| “Có thể đưa mọi ID sang traces vô hạn.” | Trace cost và privacy tăng | Sampling, retention và ACL |
-| “Counter metric cho biết sự cố an toàn đã hết.” | Counter chỉ ghi trường hợp phát hiện | Đối soát dữ liệu và kiểm thử scope |
-| “Số message bằng số token.” | Context cost không được đo đúng | Tokenizer/provider usage |
-| “Log nguyên prompt để điều tra nhanh.” | Lộ dữ liệu cá nhân/bí mật | Synthetic data, masking và access control |
+| "A dedicated Timer per conversation makes debugging easier." | Series grow with conversation count | Aggregate metrics; use traces/logs/audit per ID |
+| "Hashing `conversationId` makes it safe as a tag." | Distinct value count stays virtually unchanged | Remove IDs from metric labels |
+| "Only putting IDs on error metrics keeps counts small." | Attackers can trigger errors across endless IDs | Use bounded error-type tags |
+| "Using `maxMessages=10` guarantees low cardinality." | Window size ≠ conversation count | Govern tags independently of memory policy |
+| "`tenantId` always has few values." | Tenant count can grow huge | Use tiers or ACL-protected analytics |
+| "`requestId` appears once so it's harmless." | Every request creates a brand-new series | Correlate in traces/logs |
+| "Putting IDs in metric names differs from tag IDs." | Both explode time series | Keep names and tags fixed per schema |
+| "Histograms are free." | Multiplies series by bucket count | Enable only for needed SLOs and budget them |
+| "Dropping labels in Grafana `group by` is enough." | Ingestion still stores every ID series | Fix instrumentation at the source |
+| "Denying with `MeterFilter` finishes the fix." | Metrics silently vanish; source still misbehaves | Alert/test and fix source code |
+| "We can dump infinite IDs into traces." | Trace costs and privacy exposure climb | Enforce sampling, retention, and ACLs |
+| "Zero violation counters prove safety bugs are gone." | Counters record only detected cases | Run data reconciliation and scope tests |
+| "Message count equals token count." | Context cost is mismeasured | Use tokenizers/provider usage |
+| "Log raw prompts for faster triage." | Leaks personal/secret data | Use synthetic fixtures, masking, and ACLs |
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-1. Một time series được xác định bởi những yếu tố nào trong mô hình metric có labels?
-2. Vì sao `conversationId` thường có cardinality tăng theo quy mô sản phẩm?
-3. Điều gì xảy ra khi nhân operation, outcome, backend, pod và conversation ID?
-4. Churn khác active cardinality như thế nào?
-5. Vì sao giới hạn `MessageWindowChatMemory.maxMessages` không giới hạn số meter?
-6. Hash conversation ID rồi làm tag có giải quyết vấn đề cardinality không?
-7. Vì sao `userId`, `turnId`, raw URI và exception message cũng có rủi ro?
-8. Nêu năm tag hữu hạn phù hợp khi đo `ChatMemoryRepository`.
-9. Cần đo những gì để biết memory repository chậm mà không cần biết từng ID?
-10. Traces và logs hỗ trợ điều tra một cuộc hội thoại thế nào mà metrics không làm tốt?
-11. Vì sao raw ID trong traces vẫn cần quy định privacy, sampling và retention?
-12. Trong wrapper repository, phải đo `success/error` ở thời điểm nào?
-13. Vì sao p95 qua PromQL histogram đòi có chuỗi `_bucket`?
-14. Làm sao đo active streams mà không tạo một Gauge cho mỗi conversation?
-15. Vì sao backpressure/provider latency cần metric riêng ngoài memory repository?
-16. Tại sao label `conversationId` có thể bị khai thác thành cardinality attack?
-17. `MeterFilter` có lợi ích và giới hạn gì trong bảo vệ tag schema?
-18. Làm sao kiểm thử 10.000 ID mà số Meter.Id không tăng tuyến tính?
-19. Vì sao bỏ `group by (conversationId)` trên dashboard không sửa được TSDB?
-20. Khi có yêu cầu đo chi phí **theo tenant cụ thể**, vì sao không mặc định gắn mọi tenantId vào mọi metric?
+1. What defines a single time series in a labeled metrics model?
+2. Why does `conversationId` cardinality typically grow with product scale?
+3. What happens when you multiply operation, outcome, backend, pod, and conversation ID?
+4. How does series churn differ from active cardinality?
+5. Why doesn't `MessageWindowChatMemory.maxMessages` cap meter counts?
+6. Does hashing a conversation ID before attaching it as a tag solve cardinality?
+7. Why are `userId`, `turnId`, raw URIs, and exception messages also dangerous tags?
+8. Name five bounded tags suited for measuring `ChatMemoryRepository`.
+9. What should you measure to diagnose a slow memory repository without knowing individual IDs?
+10. How do traces and logs support single-conversation triage where metrics fall short?
+11. Why do raw IDs in traces still require privacy, sampling, and retention rules?
+12. In a repository wrapper, when must `success/error` outcomes be recorded?
+13. Why does PromQL histogram p95 require `_bucket` series?
+14. How do you measure active streams without creating one `Gauge` per conversation?
+15. Why do backpressure and provider latency need dedicated metrics outside the memory repository?
+16. How can a `conversationId` label be exploited as a cardinality attack?
+17. What are the benefits and limits of `MeterFilter` for enforcing tag schemas?
+18. How do you test 10,000 IDs while asserting `Meter.Id` count does not grow linearly?
+19. Why doesn't removing `group by (conversationId)` on a dashboard fix the TSDB?
+20. When per-tenant cost reporting is requested, why avoid putting every `tenantId` on every metric by default?
 
-**Ghi nhớ:** `conversationId` là một **khóa nghiệp vụ có rất nhiều giá trị**, cần giữ đúng trong `ChatMemory` và kiểm tra quyền ở backend, nhưng **không phù hợp làm nhãn metric**. Hãy đo repository, Advisor, streaming, model và `VectorStore` theo operation, outcome, mode và các chiều **ít giá trị được kiểm soát**; tính ngân sách series cả khi dùng histogram và nhiều instance. Khi phải điều tra một hội thoại, dùng trace/log hoặc audit có ACL và retention phù hợp. Kiểm thử Meter.Id count với hàng nghìn conversation giả, đặt guardrail ở source/registry/TSDB và bảo vệ luôn privacy để hệ giám sát vẫn đáng tin ngay khi ứng dụng tăng trưởng hoặc gặp sự cố.
+**Key Takeaway:** `conversationId` is a **high-cardinality business key** that must be preserved accurately in `ChatMemory` and checked for authorization in the backend, yet it is **unsuitable as a metric label**. Measure repositories, Advisors, streaming, models, and `VectorStore` by operation, outcome, mode, and **controlled low-cardinality dimensions**; budget series across histograms and instances. When investigating a specific conversation, use traces/logs or an audit store with proper ACLs and retention. Test `Meter.Id` counts against thousands of synthetic conversations, enforce guardrails across source/registry/TSDB, and protect privacy so monitoring stays reliable during both growth and incidents.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts/meters.html): identity, tag và các loại meter.
-- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): chấp nhận/từ chối, chuẩn hóa tag và giới hạn giá trị.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation/components.html): phân biệt low/high-cardinality key values và handler.
-- [Spring Boot — Metrics (Actuator)](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registry, histogram và cấu hình observation/metrics.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): vai trò `ChatMemory`, repository và Memory Advisor.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): quan sát model, ChatClient và các thành phần AI theo phiên bản.
-- [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/): thiết kế tên/label có thể truy vấn và duy trì.
-- [Prometheus — Histogram and Summary](https://prometheus.io/docs/practices/histograms/): bucket, quantile và chi phí/độ chính xác của histogram.
+- [Micrometer — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts/meters.html): meter identities, tags, and meter types.
+- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): accept/deny filters, tag normalization, and value caps.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation/components.html): low- vs. high-cardinality key values and handlers.
+- [Spring Boot — Metrics (Actuator)](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registries, histograms, and observation/metric configuration.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): role of `ChatMemory`, repositories, and Memory Advisors.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model, `ChatClient`, and AI component observations by version.
+- [Prometheus — Metric and Label Naming](https://prometheus.io/docs/practices/naming/): designing queryable, maintainable names and labels.
+- [Prometheus — Histogram and Summary](https://prometheus.io/docs/practices/histograms/): buckets, quantiles, and histogram cost/accuracy.

@@ -1,12 +1,12 @@
-# Thuộc tính quan hệ và các giới hạn kiểu dữ liệu trong projection
+# Relationship Properties and Data Type Limitations in Projections
 
-Trong Neo4j, dữ liệu nghiệp vụ không chỉ nằm trên node. Một relationship cũng có thể mang các thuộc tính riêng như vai trò, trạng thái, điểm số, ngày tham gia hoặc số lượng. Khi dùng Spring Data Neo4j, các thuộc tính này thường được ánh xạ bằng `@RelationshipProperties` và `@TargetNode`. Nếu API chỉ cần một phần dữ liệu, projection hoặc DTO có thể trả về đúng phần cần thiết mà không phải đưa toàn bộ entity graph ra ngoài.
+In Neo4j, business data does not reside solely on nodes. A relationship can also carry its own properties such as role, status, score, enrollment date, or quantity. When using Spring Data Neo4j, these properties are typically mapped using `@RelationshipProperties` and `@TargetNode`. If an API only needs a subset of data, a projection or DTO can return exactly what is required without exposing the entire entity graph.
 
-Tuy nhiên, projection có quy tắc ánh xạ riêng. Interface projection phải trỏ đến property có trong mô hình domain; DTO projection có thể nhận thêm giá trị từ custom query nhưng alias và kiểu dữ liệu phải tương thích. Một số cấu trúc như `Map` không được hỗ trợ trong cơ chế bổ sung thuộc tính DTO của Spring Data Neo4j. Hiểu rõ các giới hạn này giúp chọn đúng hình dạng kết quả và tránh lỗi khi ánh xạ thuộc tính relationship.
+However, projections have their own mapping rules. Interface projections must point to properties present in the domain model; DTO projections can receive additional values from custom queries, provided aliases and data types are compatible. Certain structures like `Map` are not supported in Spring Data Neo4j's DTO additional-property mechanism. Understanding these limits helps you choose the right result shape and avoid errors when mapping relationship properties.
 
-## 1. Mô hình hóa thuộc tính trên relationship
+## 1. Modeling properties on relationships
 
-Giả sử hệ thống đào tạo quản lý sinh viên và khóa học. Một sinh viên đăng ký nhiều khóa học; mỗi lần đăng ký có trạng thái, điểm và ngày đăng ký riêng:
+Suppose a training system manages students and courses. A student enrolls in multiple courses; each enrollment has its own status, score, and enrollment date:
 
 ```text
 (Student)-[ENROLLED_IN {
@@ -16,9 +16,9 @@ Giả sử hệ thống đào tạo quản lý sinh viên và khóa học. Một
 }]->(Course)
 ```
 
-`status`, `score` và `enrolledOn` mô tả mối quan hệ đăng ký giữa một sinh viên và một khóa học. Chúng không phải thuộc tính chung của `Student` hoặc `Course`: cùng một sinh viên có thể đạt điểm khác nhau ở từng khóa học.
+`status`, `score`, and `enrolledOn` describe the enrollment relationship between a student and a course. They are not general attributes of `Student` or `Course`: the same student can earn different scores across different courses.
 
-Spring Data Neo4j dùng `@RelationshipProperties` để ánh xạ lớp đại diện cho relationship và `@TargetNode` để xác định node đích:
+Spring Data Neo4j uses `@RelationshipProperties` to map the class representing the relationship and `@TargetNode` to identify the target node:
 
 ```java
 @RelationshipProperties
@@ -33,7 +33,7 @@ public class Enrollment {
 }
 ```
 
-Entity nguồn chứa collection các đối tượng relationship:
+The source entity holds a collection of relationship objects:
 
 ```java
 @Node("Student")
@@ -49,7 +49,7 @@ public class Student {
 }
 ```
 
-`Course` là node entity riêng:
+`Course` is a separate node entity:
 
 ```java
 @Node("Course")
@@ -62,13 +62,13 @@ public class Course {
 }
 ```
 
-Khi đọc `Student`, collection `enrollments` chứa các đối tượng `Enrollment`. Mỗi đối tượng vừa có property của relationship (`status`, `score`, `enrolledOn`), vừa tham chiếu node đích qua `course`.
+When reading `Student`, the `enrollments` collection contains `Enrollment` objects. Each object holds both the relationship properties (`status`, `score`, `enrolledOn`) and a reference to the target node via `course`.
 
-## 2. Interface projection nhiều cấp cho relationship properties
+## 2. Multi-level interface projections for relationship properties
 
-Interface projection là proxy dựa trên entity domain. Các accessor thông thường phải tương ứng với property trong mô hình domain. Với relationship properties, Spring Data Neo4j xem lớp được đánh dấu `@RelationshipProperties` như một entity ở cấp trung gian của projection nhiều tầng.
+An interface projection is a proxy backed by the domain entity. Regular accessors must correspond to properties in the domain model. For relationship properties, Spring Data Neo4j treats the class annotated with `@RelationshipProperties` as an entity at the intermediate level of a multi-level projection.
 
-Có thể định nghĩa projection theo đúng cấu trúc `Student → Enrollment → Course`:
+You can define a projection matching the exact `Student → Enrollment → Course` structure:
 
 ```java
 public interface StudentEnrollmentView {
@@ -91,7 +91,7 @@ public interface StudentEnrollmentView {
 }
 ```
 
-Repository có thể trả về projection thay cho entity đầy đủ:
+The repository can return the projection instead of the full entity:
 
 ```java
 public interface StudentRepository extends Neo4jRepository<Student, String> {
@@ -100,30 +100,30 @@ public interface StudentRepository extends Neo4jRepository<Student, String> {
 }
 ```
 
-Đường đi của projection khớp với mô hình domain:
+The projection path matches the domain model:
 
-| Accessor projection | Property domain | Nguồn dữ liệu |
+| Projection accessor | Domain property | Data source |
 |---|---|---|
-| `getStudentId()` | `Student.studentId` | Property trên node `Student` |
-| `getEnrollments()` | `Student.enrollments` | Collection relationship `ENROLLED_IN` |
-| `getStatus()` | `Enrollment.status` | Property trên relationship |
-| `getScore()` | `Enrollment.score` | Property trên relationship |
-| `getCourse()` | `Enrollment.course` | Node đích của relationship |
-| `getTitle()` | `Course.title` | Property trên node `Course` |
+| `getStudentId()` | `Student.studentId` | Property on `Student` node |
+| `getEnrollments()` | `Student.enrollments` | `ENROLLED_IN` relationship collection |
+| `getStatus()` | `Enrollment.status` | Property on relationship |
+| `getScore()` | `Enrollment.score` | Property on relationship |
+| `getCourse()` | `Enrollment.course` | Target node of relationship |
+| `getTitle()` | `Course.title` | Property on `Course` node |
 
-Projection nhiều cấp giúp giới hạn các trường cần đọc ở từng tầng. Nếu màn hình chỉ cần trạng thái, điểm và tiêu đề khóa học, không cần mở rộng thêm các quan hệ khác của `Course`.
+Multi-level projections limit the fields read at each level. If a screen only needs status, score, and course title, there is no need to expand other relationships on `Course`.
 
-### Lưu ý về ranh giới của projection
+### Notes on projection boundaries
 
-Tên accessor phải đi theo property của lớp tương ứng. Ví dụ `EnrollmentView.getScore()` ánh xạ `Enrollment.score`, không phải `Student.score`. Nếu khai báo một getter ở sai cấp, framework không thể tự suy luận rằng getter đó thuộc relationship bên dưới.
+Accessor names must follow the properties of their corresponding class. For instance, `EnrollmentView.getScore()` maps `Enrollment.score`, not `Student.score`. If you declare a getter at the wrong level, the framework cannot infer that it belongs to a nested relationship underneath.
 
-Các projection lồng nhau cũng bị giới hạn theo entity mà chúng đại diện. `RelationshipProperties` là một phần của chuỗi entity đó, nên cần có projection trung gian cho relationship nếu muốn truy cập các property trên cạnh và node đích.
+Nested projections are also bounded by the entity they represent. `RelationshipProperties` is part of that entity chain, so an intermediate projection is needed for the relationship if you want to access properties on the edge as well as the target node.
 
-## 3. DTO projection cho kết quả phẳng từ custom Cypher
+## 3. DTO projections for flat results from custom Cypher
 
-Khi API cần một hàng dữ liệu phẳng, chẳng hạn một dòng cho mỗi lần đăng ký, DTO thường dễ sử dụng hơn projection lồng nhau.
+When an API needs a flat data row—such as one row per enrollment—a DTO is often easier to use than a nested projection.
 
-Ví dụ DTO bằng Java record:
+Example DTO as a Java record:
 
 ```java
 public record EnrollmentRow(
@@ -137,7 +137,7 @@ public record EnrollmentRow(
 ) {}
 ```
 
-Custom query trả các property của node và relationship thành các cột có alias tương ứng:
+A custom query returns node and relationship properties as columns with matching aliases:
 
 ```java
 public interface StudentRepository extends Neo4jRepository<Student, String> {
@@ -160,15 +160,15 @@ public interface StudentRepository extends Neo4jRepository<Student, String> {
 }
 ```
 
-Trong truy vấn, `e` là biến relationship `ENROLLED_IN`. Vì vậy `e.status`, `e.score` và `e.enrolledOn` lấy dữ liệu trên cạnh. Các alias như `enrollmentStatus` và `score` phải khớp chính xác với tên component của record. Mỗi dòng kết quả được chuyển thành một `EnrollmentRow`.
+In the query, `e` is the `ENROLLED_IN` relationship variable. Thus `e.status`, `e.score`, and `e.enrolledOn` read data from the edge. Aliases such as `enrollmentStatus` and `score` must match the record component names exactly. Each result row is converted into an `EnrollmentRow`.
 
-DTO phù hợp khi dữ liệu trả về là một hình dạng riêng của API hoặc báo cáo. DTO không cần giống hệt entity domain và custom query có thể bổ sung các giá trị được tính trong Cypher.
+DTOs fit well when the returned data has a custom API or reporting shape. A DTO does not need to mirror the domain entity, and custom queries can supply values computed in Cypher.
 
-## 4. DTO có thể nhận thêm thuộc tính từ kết quả query
+## 4. DTOs can receive additional properties from query results
 
-Khác với interface projection thông thường, DTO projection của Spring Data Neo4j linh hoạt hơn khi dùng với custom query. Framework trước hết ánh xạ các property của domain type. Với thuộc tính bổ sung trong DTO, SDN tìm giá trị tương ứng trong record kết quả.
+Unlike regular interface projections, DTO projections in Spring Data Neo4j are more flexible when used with custom queries. The framework first maps properties of the domain type. For additional properties in the DTO, SDN looks up corresponding values in the result record.
 
-Ví dụ cần thêm tổng số khóa học và điểm trung bình của sinh viên:
+For example, suppose you also need the student's total course count and average score:
 
 ```java
 public record StudentEnrollmentStats(
@@ -191,48 +191,48 @@ Optional<StudentEnrollmentStats> findEnrollmentStats(
 );
 ```
 
-`enrollmentCount` và `averageScore` không phải property được lưu trực tiếp trên node `Student`; chúng là giá trị tổng hợp của custom query. Alias trong record kết quả phải khớp tên component `enrollmentCount` và `averageScore`.
+`enrollmentCount` and `averageScore` are not properties stored directly on the `Student` node; they are aggregated values from the custom query. The aliases in the result record must match the `enrollmentCount` and `averageScore` component names.
 
-Khi sinh viên tồn tại nhưng chưa có đăng ký, `OPTIONAL MATCH` giữ lại dòng của sinh viên: `count(e)` là `0`, còn `avg(e.score)` là `null`. Khi sinh viên không tồn tại, không có dòng kết quả và `Optional` là empty. Vì vậy, `Long` và `Double` trong DTO là kiểu wrapper phù hợp với trường hợp có thể null; không nên dùng primitive `double` nếu cột có thể không có giá trị.
+When the student exists but has no enrollments yet, `OPTIONAL MATCH` preserves the student row: `count(e)` is `0`, while `avg(e.score)` is `null`. When the student does not exist, there is no result row and `Optional` is empty. Therefore, `Long` and `Double` in the DTO are appropriate wrapper types for nullable cases; avoid primitive `double` if a column can lack a value.
 
-## 5. Giới hạn kiểu dữ liệu trong DTO projection
+## 5. Data type limitations in DTO projections
 
-Với các thuộc tính bổ sung mà custom query trả về cho DTO, Spring Data Neo4j yêu cầu kiểu dữ liệu phải thuộc nhóm có thể ánh xạ:
+For additional properties returned by a custom query into a DTO, Spring Data Neo4j requires the data types to belong to mappable groups:
 
-- **Simple types:** các kiểu đơn giản được SDN nhận diện trong `Neo4jSimpleTypes`, có thể chuyển đổi từ giá trị Neo4j.
-- **Persistent entities đã biết:** các kiểu entity được Spring Data Neo4j nhận diện trong metadata mapping.
-- **Collection của các kiểu được hỗ trợ:** có thể dùng collection chứa simple type hoặc persistent entity phù hợp.
-- **Map:** không được hỗ trợ như một thuộc tính bổ sung của DTO theo cơ chế projection này.
+- **Simple types:** simple types recognized by SDN in `Neo4jSimpleTypes`, which can be converted from Neo4j values.
+- **Known persistent entities:** entity types recognized by Spring Data Neo4j in mapping metadata.
+- **Collections of supported types:** collections containing compatible simple types or persistent entities can be used.
+- **Map:** not supported as an additional property of a DTO under this projection mechanism.
 
-Tên thuộc tính bổ sung phải khớp chính xác với tên cột trong record. Nếu DTO khai báo `averageScore`, query phải trả `AS averageScore`; alias `avgScore` không tự động được coi là cùng tên.
+Additional property names must match column names in the record exactly. If the DTO declares `averageScore`, the query must return `AS averageScore`; an alias `avgScore` is not automatically treated as the same name.
 
-| Hình dạng kết quả | Hướng ánh xạ phù hợp |
+| Result shape | Suitable mapping approach |
 |---|---|
-| `String`, `Long`, `Double`, kiểu thời gian được hỗ trợ | Component scalar trong DTO hoặc getter projection tương ứng |
-| Node entity đã biết | Thuộc tính DTO có kiểu entity hoặc nested projection theo mô hình |
-| Collection scalar/entity được hỗ trợ | Collection có generic type rõ ràng |
-| Map tùy ý như `Map<String, Object>` | Không dùng làm thuộc tính bổ sung DTO projection; cân nhắc `Neo4jClient` và ánh xạ thủ công |
-| Cấu trúc lồng nhiều cấp | Interface projection nhiều cấp hoặc DTO có cấu trúc persistent entity được hỗ trợ |
+| `String`, `Long`, `Double`, supported temporal types | Scalar component in a DTO or matching projection getter |
+| Known node entity | DTO property of the entity type or nested projection following the model |
+| Collection of supported scalars/entities | Collection with explicit generic type |
+| Arbitrary map such as `Map<String, Object>` | Do not use as an additional DTO projection property; consider `Neo4jClient` and manual mapping |
+| Multi-level nested structure | Multi-level interface projection or DTO with supported persistent entity structure |
 
-Không nên khai báo `Object` hoặc `Map<String, Object>` với kỳ vọng SDN tự suy luận một cấu trúc động bất kỳ. Nếu kết quả có nhiều hình dạng hoặc cần giữ các key tùy ý, hãy đọc record bằng `Neo4jClient` và tự chuyển đổi theo hợp đồng API.
+Do not declare `Object` or `Map<String, Object>` expecting SDN to infer an arbitrary dynamic structure. If results have varying shapes or need to retain arbitrary keys, read the records with `Neo4jClient` and convert them according to the API contract.
 
-## 6. Giới hạn của interface projection
+## 6. Limitations of interface projections
 
-Interface projection thông thường là proxy trên entity domain. Các getter phải phân giải được thành property của entity tương ứng. Ví dụ, nếu `Student` không có property `averageScore`, việc thêm `Double getAverageScore()` vào interface không tự khiến SDN tính trung bình điểm đăng ký.
+Regular interface projections are proxies over domain entities. Getters must resolve to properties of the corresponding entity. For example, if `Student` has no `averageScore` property, adding `Double getAverageScore()` to the interface will not make SDN compute the average enrollment score automatically.
 
-Với dữ liệu tổng hợp hoặc cột mới được tạo trong custom Cypher, dùng DTO projection hoặc `Neo4jClient` sẽ phù hợp hơn. Cần phân biệt:
+For aggregated data or new columns generated in custom Cypher, a DTO projection or `Neo4jClient` is more appropriate. Distinguish carefully:
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Đọc một phần property đã có trên node | Interface projection |
-| Đọc relationship properties đã có trong entity mapping | Interface projection lồng qua lớp `@RelationshipProperties` |
-| Đọc một phần node đích liên kết | Nested interface projection |
-| Thêm cột tổng hợp không có trong entity | DTO projection với `@Query` |
-| Ánh xạ map hoặc kiểu kết quả tùy chỉnh | `Neo4jClient` với mapper thủ công |
+| Read a subset of existing node properties | Interface projection |
+| Read relationship properties present in entity mapping | Interface projection nested through the `@RelationshipProperties` class |
+| Read a subset of linked target nodes | Nested interface projection |
+| Add aggregated columns absent from the entity | DTO projection with `@Query` |
+| Map maps or custom result types | `Neo4jClient` with a manual mapper |
 
-## 7. Xử lý null và kiểu Java tương ứng
+## 7. Handling null and corresponding Java types
 
-Các property trên relationship có thể không tồn tại. Ví dụ, đăng ký mới có thể chưa có điểm; do đó `e.score` là null. Projection cần phản ánh khả năng này:
+Properties on relationships may not exist. For instance, a new enrollment may not have a score yet, so `e.score` is null. The projection should reflect this possibility:
 
 ```java
 public interface EnrollmentView {
@@ -242,9 +242,9 @@ public interface EnrollmentView {
 }
 ```
 
-`Double` và `LocalDate` là kiểu tham chiếu, có thể biểu diễn null. Nếu dùng `double`, giá trị null không thể được biểu diễn tự nhiên và có thể dẫn đến lỗi chuyển đổi hoặc giá trị mặc định không đúng ý nghĩa nghiệp vụ.
+`Double` and `LocalDate` are reference types capable of representing null. Using `double` cannot naturally represent null and can lead to conversion errors or default values with incorrect business meaning.
 
-Khi dùng `Neo4jClient` để ánh xạ thủ công, kiểm tra null trước khi gọi hàm chuyển đổi:
+When using `Neo4jClient` for manual mapping, check for null before calling conversion methods:
 
 ```java
 Double score = record.get("score").isNull()
@@ -252,17 +252,17 @@ Double score = record.get("score").isNull()
     : record.get("score").asDouble();
 ```
 
-Với kết quả tổng hợp:
+For aggregated results:
 
-- `count(e)` trả số đếm dạng số nguyên 64-bit, thường ánh xạ vào `Long`.
-- `avg(e.score)` trả giá trị trung bình dạng số thực và có thể null khi không có giá trị hợp lệ.
-- `collect(e.status)` trả collection các giá trị khác null; cần khai báo kiểu collection và kiểu phần tử tương thích.
+- `count(e)` returns a 64-bit integer count, typically mapped to `Long`.
+- `avg(e.score)` returns a floating-point average and can be null when there are no valid values.
+- `collect(e.status)` returns a collection of non-null values; declare a compatible collection type and element type.
 
-Không thay null bằng `0` nếu nghiệp vụ cần phân biệt “chưa có điểm” với “điểm bằng 0”. Nếu muốn giá trị mặc định, hãy thể hiện rõ trong Cypher bằng `coalesce()` hoặc trong service theo quy tắc nghiệp vụ.
+Do not replace null with `0` if the business logic needs to distinguish "no score yet" from "score of 0". If a default value is desired, express it explicitly in Cypher with `coalesce()` or in the service according to business rules.
 
-## 8. Alias là hợp đồng giữa Cypher và DTO
+## 8. Aliases as a contract between Cypher and DTOs
 
-Với DTO projection, alias là một phần của hợp đồng ánh xạ. Ví dụ:
+For DTO projections, aliases are part of the mapping contract. For example:
 
 ```cypher
 MATCH (s:Student)-[e:ENROLLED_IN]->(c:Course)
@@ -271,7 +271,7 @@ RETURN s.studentId AS studentId,
        e.score AS score
 ```
 
-phải tương ứng với DTO:
+must correspond to the DTO:
 
 ```java
 public record EnrollmentSummary(
@@ -281,24 +281,24 @@ public record EnrollmentSummary(
 ) {}
 ```
 
-Nếu đổi alias `enrollmentStatus` thành `status` mà không đổi DTO, framework không có cơ sở để tự đoán rằng hai tên này đồng nghĩa. Tương tự, kiểu dữ liệu trả về cần phù hợp với kiểu component. Hãy kiểm tra alias và kiểu của từng cột khi gặp lỗi mapping.
+If you rename the `enrollmentStatus` alias to `status` without changing the DTO, the framework has no basis to guess that the two names are synonymous. Likewise, returned data types must align with component types. Inspect column aliases and types whenever encountering mapping errors.
 
-## 9. Projection là hình dạng đọc, không mặc nhiên là entity đầy đủ
+## 9. Projections are a read shape, not implicitly a full entity
 
-Projection giúp giảm lượng dữ liệu truyền từ Neo4j và giới hạn phần object graph được dựng. Nhưng projection không nhất thiết chứa toàn bộ dữ liệu của aggregate. Nếu dùng projection như blueprint để ghi qua `Neo4jTemplate`, chỉ các property và relationship được khai báo trong projection mới được cập nhật.
+Projections reduce the amount of data transferred from Neo4j and restrict the constructed object graph. However, a projection does not necessarily contain all data of an aggregate. If you use a projection as a blueprint to write via `Neo4jTemplate`, only the properties and relationships declared in the projection are updated.
 
-Ví dụ, projection chỉ tải hai trong số năm relationship của một node. Nếu sau đó dùng chính projection đó để lưu như trạng thái đầy đủ, những relationship không có trong projection có thể bị loại khỏi trạng thái được ghi. Tài liệu Spring Data Neo4j khuyến cáo cần tải ít nhất toàn bộ dữ liệu sẽ được lưu lại để tránh xóa dữ liệu, đặc biệt là relationship.
+For example, a projection loads only two out of five relationships of a node. If that projection is later used to save as though it were the full state, relationships absent from the projection may be removed from the persisted state. Spring Data Neo4j documentation advises loading at least all data to be retained to avoid data loss, especially for relationships.
 
-Vì vậy:
+Therefore:
 
-- Dùng projection đọc cho API và báo cáo khi chỉ cần một phần dữ liệu.
-- Không chuyển interface projection thành entity có thể ghi nếu chưa bổ sung đủ dữ liệu cần bảo toàn.
-- Khi muốn lưu theo projection blueprint, xác định rõ các field và relationship được phép cập nhật.
-- Với thao tác cập nhật nghiệp vụ, cân nhắc đọc aggregate đầy đủ theo đúng ranh giới cần ghi rồi mới lưu.
+- Use read projections for APIs and reports when only a subset of data is needed.
+- Do not turn an interface projection into a writable entity without first supplying all data that must be preserved.
+- When saving with a projection blueprint, explicitly define which fields and relationships may be updated.
+- For business update operations, consider loading the full aggregate along the required write boundary before saving.
 
-## 10. Dùng Neo4jClient khi cần kiểu kết quả linh hoạt
+## 10. Using Neo4jClient when flexible result types are needed
 
-Khi custom query trả về cấu trúc không phù hợp với giới hạn DTO projection, `Neo4jClient` cho phép đọc từng record và ánh xạ thủ công. Ví dụ, cần trả về một map kết quả để xây dựng báo cáo động:
+When a custom query returns a structure that does not fit DTO projection limits, `Neo4jClient` lets you read each record and map manually. For example, returning a result map to build a dynamic report:
 
 ```java
 var rows = neo4jClient.query("""
@@ -315,57 +315,57 @@ var rows = neo4jClient.query("""
     .all();
 ```
 
-Ở đây, kết quả được đọc thành các map theo alias cột thay vì yêu cầu DTO projection tự ánh xạ một thuộc tính Map bổ sung. Với ứng dụng có schema response cố định, DTO vẫn dễ kiểm soát kiểu hơn; map chỉ nên dùng khi cấu trúc thực sự cần linh hoạt.
+Here, results are read as maps keyed by column aliases rather than asking a DTO projection to automatically map an extra `Map` property. For applications with a fixed response schema, DTOs remain easier to type-check; use maps only when the structure genuinely requires flexibility.
 
-Nếu cần xử lý chuyển đổi riêng, có thể dùng `fetchAs(...).mappedBy(...)` để đọc từng `Record`, kiểm tra null, chuyển kiểu và tạo DTO theo logic của ứng dụng.
+If custom conversion handling is needed, use `fetchAs(...).mappedBy(...)` to read each `Record`, check for nulls, convert types, and construct the DTO using application logic.
 
-Với DTO class thông thường, hãy cung cấp một constructor mà Spring Data có thể dùng để xác định input properties. Nếu class có nhiều constructor, đánh dấu constructor mong muốn bằng `@PersistenceCreator`. Java record thường thuận tiện vì có canonical constructor tương ứng trực tiếp với các record component.
+For regular DTO classes, provide a constructor that Spring Data can use to identify input properties. If the class has multiple constructors, mark the desired constructor with `@PersistenceCreator`. Java records are often convenient because their canonical constructor directly matches the record components.
 
-## 11. Kiểm thử projection có relationship properties
+## 11. Testing projections with relationship properties
 
-Integration test nên xác minh cả dữ liệu trên node, relationship và node đích. Một kịch bản phù hợp:
+Integration tests should verify data on the source node, the relationship, and the target node. A good test scenario:
 
-1. Tạo một `Student` và hai `Course`.
-2. Tạo hai relationship `ENROLLED_IN` với trạng thái, điểm và ngày đăng ký khác nhau.
-3. Đọc bằng interface projection và xác nhận collection `enrollments` có đủ hai phần tử.
-4. Xác nhận mỗi phần tử chứa đúng `status`, `score`, `enrolledOn` và projection `course`.
-5. Đọc bằng DTO custom query và xác nhận alias, thứ tự dòng, kiểu số và kiểu ngày.
-6. Tạo một enrollment chưa có điểm để xác nhận `score` là null mà không gây lỗi.
-7. Kiểm tra trường hợp student không tồn tại và trường hợp student tồn tại nhưng không có enrollment.
-8. Kiểm tra DTO projection với alias sai hoặc kiểu không tương thích để phát hiện lỗi mapping trong quá trình phát triển.
+1. Create one `Student` and two `Course` nodes.
+2. Create two `ENROLLED_IN` relationships with different statuses, scores, and enrollment dates.
+3. Read using the interface projection and verify the `enrollments` collection contains both elements.
+4. Verify each element has the correct `status`, `score`, `enrolledOn`, and `course` projection.
+5. Read using the custom query DTO and verify aliases, row ordering, numeric types, and date types.
+6. Create an enrollment without a score yet to confirm `score` is null without error.
+7. Test both a non-existent student and an existing student with no enrollments.
+8. Test a DTO projection with a mismatched alias or incompatible type to catch mapping errors during development.
 
-Test nên chạy trên Neo4j cô lập. Không chỉ kiểm tra số lượng phần tử; hãy xác nhận từng property thuộc đúng relationship, tránh nhầm `score` của enrollment này với enrollment khác.
+Tests should run against an isolated Neo4j instance. Do not only assert element counts; verify every property belongs to the right relationship so the `score` of one enrollment is never confused with another.
 
-## 12. Lỗi thường gặp
+## 12. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Projection không đọc được điểm trên relationship | Getter được khai báo ở cấp `Student` thay vì projection trung gian `Enrollment` | Tạo nested projection cho lớp `@RelationshipProperties`. |
-| Nested projection không đọc được node đích | Tên accessor không khớp property `@TargetNode` | Khai báo getter theo property node đích, ví dụ `getCourse()`. |
-| DTO có trường mới luôn null | Custom query thiếu alias hoặc alias không khớp chính xác tên DTO | Đặt `AS` trùng tên component/property DTO. |
-| DTO projection báo kiểu không hỗ trợ | Thuộc tính bổ sung dùng Map hoặc kiểu không thuộc nhóm được SDN hỗ trợ | Dùng simple type, persistent entity/collection phù hợp hoặc tự map bằng `Neo4jClient`. |
-| Lỗi khi ánh xạ điểm null | Dùng primitive `double` hoặc gọi chuyển đổi mà không kiểm tra null | Dùng `Double` và xử lý null rõ ràng. |
-| Kết quả collection thiếu relationship | Query không trả đủ dữ liệu cần cho mapping hoặc pattern chỉ match một phần | Kiểm tra Cypher, biến relationship và dữ liệu được trả về. |
-| Lưu projection làm mất relationship | Dùng projection một phần như blueprint ghi toàn bộ aggregate | Tải đủ dữ liệu cần bảo toàn hoặc giới hạn rõ phần được phép ghi. |
+| Projection cannot read score on relationship | Getter declared at the `Student` level instead of the intermediate `Enrollment` projection | Create a nested projection for the `@RelationshipProperties` class. |
+| Nested projection cannot read target node | Accessor name does not match the `@TargetNode` property | Declare a getter matching the target node property, e.g., `getCourse()`. |
+| New DTO field is always null | Custom query is missing an alias or the alias does not match the DTO name exactly | Set `AS` to match the DTO component/property name. |
+| DTO projection reports unsupported type | Additional property uses `Map` or a type outside SDN's supported group | Use simple types, compatible persistent entities/collections, or map manually with `Neo4jClient`. |
+| Error when mapping a null score | Using primitive `double` or invoking conversion without a null check | Use `Double` and handle null explicitly. |
+| Collection result is missing relationships | Query does not return enough data for mapping or pattern matches only partially | Check Cypher, relationship variables, and returned data. |
+| Saving a projection loses relationships | Using a partial projection as a blueprint to write the full aggregate | Load all data to preserve or explicitly restrict what may be written. |
 
-## 13. Quy trình chọn projection
+## 13. Projection selection workflow
 
-1. Xác định kết quả cần biểu diễn theo cấu trúc domain hay theo hàng báo cáo phẳng.
-2. Nếu cần đọc entity graph, ánh xạ relationship bằng `@RelationshipProperties` và tạo nested interface projection theo từng cấp.
-3. Nếu cần cột tính toán hoặc alias mới, dùng DTO projection với custom `@Query`.
-4. Kiểm tra mỗi alias có khớp chính xác với getter hoặc tên component DTO.
-5. Chọn kiểu Java tương ứng với kiểu Neo4j; dùng wrapper cho giá trị có thể null.
-6. Tránh Map trong thuộc tính bổ sung của DTO projection; dùng `Neo4jClient` nếu cần kết quả dạng map.
-7. Kiểm tra số dòng, collection rỗng, null, relationship lặp và dữ liệu không tồn tại.
-8. Nếu projection được dùng để ghi, bảo đảm đã tải đủ property và relationship cần giữ lại.
+1. Decide whether the result should follow the domain structure or a flat report row.
+2. If reading the entity graph, map relationships with `@RelationshipProperties` and create nested interface projections per level.
+3. If computed columns or new aliases are needed, use a DTO projection with a custom `@Query`.
+4. Verify each alias matches the getter or DTO component name exactly.
+5. Choose Java types matching Neo4j types; use wrappers for nullable values.
+6. Avoid `Map` in additional DTO projection properties; use `Neo4jClient` if map-shaped results are needed.
+7. Verify row counts, empty collections, nulls, repeated relationships, and missing data.
+8. If the projection is used for writing, ensure all properties and relationships to retain are loaded.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-Với Spring Data Neo4j, thuộc tính trên relationship được ánh xạ thành lớp `@RelationshipProperties`. Interface projection nhiều cấp có thể đi qua entity nguồn, lớp relationship properties và node đích bằng các accessor khớp với property của từng cấp.
+With Spring Data Neo4j, properties on a relationship are mapped to a `@RelationshipProperties` class. Multi-level interface projections can traverse the source entity, the relationship properties class, and the target node using accessors matching each level's properties.
 
-DTO projection phù hợp với kết quả phẳng hoặc giá trị tổng hợp từ custom Cypher. Thuộc tính bổ sung trong DTO phải khớp chính xác alias và dùng simple type, persistent entity hoặc collection được hỗ trợ; Map không được hỗ trợ trong cơ chế này. Khi cần kết quả linh hoạt, hãy dùng `Neo4jClient` để tự ánh xạ record. Luôn kiểm tra null, kiểu dữ liệu và số dòng, đồng thời nhớ rằng projection đọc một phần không tự động là dữ liệu đầy đủ để ghi lại aggregate.
+DTO projections fit flat results or aggregated values from custom Cypher queries. Additional properties in a DTO must match aliases exactly and use supported simple types, persistent entities, or collections; `Map` is not supported in this mechanism. When flexible results are required, use `Neo4jClient` to map records manually. Always check nulls, data types, and row counts, and remember that a partial read projection is not automatically complete enough to rewrite the entire aggregate.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Commons – Projections](https://docs.spring.io/spring-data/neo4j/reference/repositories/projections.html)

@@ -1,12 +1,12 @@
-# Điều kiện repository hỗ trợ và xử lý ID không tồn tại
+# Eligible Repository Requirements and Handling Nonexistent IDs
 
-Một endpoint nhận `/articles/42` có thể yêu cầu Spring MVC đưa thẳng một đối tượng `Article` vào phương thức controller. Cú pháp đó ngắn gọn, nhưng chỉ hoạt động khi hạ tầng chuyển đổi kiểu tìm được repository phù hợp, chuyển được chuỗi `42` thành kiểu ID và thực hiện được việc tìm đối tượng. Khi không có bản ghi, kết quả chuyển đổi cũng không tự mang theo đầy đủ chính sách lỗi HTTP của ứng dụng.
+An endpoint accepting `/articles/42` can ask Spring MVC to pass an `Article` object directly into the controller method. That syntax is concise, but it only works when the type conversion infrastructure finds an eligible repository, converts the string `42` into the ID type, and succeeds in looking up the object. When no record exists, the conversion result also does not automatically carry the application's full HTTP error policy.
 
-Trong chương **Tham số web** của **Spring Data Commons**, bài học này giải thích điều kiện dùng repository để phân giải domain object từ ID và cách xử lý trường hợp không tìm thấy. Commons cung cấp abstraction và cơ chế tích hợp; mapping, derived query, projection, quyền truy cập và khả năng truy vấn vẫn cần được đối chiếu với module lưu trữ đang dùng.
+In the **Web Parameters** chapter of **Spring Data Commons**, this lesson explains the conditions for using a repository to resolve a domain object from an ID and how to handle not-found cases. Commons provides the abstraction and integration mechanism; mapping, derived queries, projections, access permissions, and query capabilities still must be verified against the storage module in use.
 
-## 1. Hai cách nhận một ID ở ranh giới web
+## 1. Two Ways to Accept an ID at the Web Boundary
 
-Với cùng URL, controller có thể nhận ID rõ ràng:
+With the same URL, a controller can accept the ID explicitly:
 
 ```java
 @GetMapping("/articles/{id}")
@@ -15,7 +15,7 @@ ArticleView get(@PathVariable("id") Long id) {
 }
 ```
 
-Hoặc nhận domain object thông qua cơ chế chuyển đổi của Spring Data Web:
+Or accept the domain object via Spring Data Web's conversion mechanism:
 
 ```java
 @GetMapping("/articles/{id}")
@@ -24,44 +24,44 @@ ArticleView get(@PathVariable("id") Article article) {
 }
 ```
 
-Đây là hai phương án thay thế, không phải hai mapping cần đăng ký đồng thời. `ArticleService`, `ArticleView` và entity `Article` thuộc ứng dụng minh họa. Ví dụ giả định entity có ID kiểu `Long` cùng các thuộc tính thích hợp.
+These are two alternatives, not two mappings to register simultaneously. `ArticleService`, `ArticleView`, and the `Article` entity belong to the illustrative application. The example assumes the entity has a `Long` ID and appropriate properties.
 
-Ở cách đầu, controller/service chủ động quyết định lúc nào truy vấn và làm gì khi không có dữ liệu. Ở cách sau, việc tìm entity có thể xảy ra trong lúc Spring MVC phân giải đối số, trước khi vào thân phương thức controller.
+In the first approach, the controller/service explicitly decides when to query and what to do when no data is found. In the second approach, the entity lookup may occur while Spring MVC resolves arguments, before entering the controller method body.
 
-Sự khác biệt này ảnh hưởng đến khả năng quan sát truy vấn, ranh giới transaction, kiểm tra quyền và cách biểu diễn lỗi.
+This difference affects query observability, transaction boundaries, permission checks, and how errors are represented.
 
-## 2. DomainClassConverter thực hiện chuỗi chuyển đổi nào?
+## 2. What Conversion Chain Does DomainClassConverter Execute?
 
-Trong hạ tầng Spring Data Web của Spring MVC, `DomainClassConverter` có thể dùng metadata repository và conversion service để chuyển một giá trị đầu vào sang domain object.
+In Spring MVC's Spring Data Web infrastructure, `DomainClassConverter` can use repository metadata and the conversion service to convert an input value into a domain object.
 
-Đường đi khái niệm:
+Conceptual path:
 
 ```text
-Chuỗi trên URL: "42"
-    ↓ chuyển sang kiểu ID của Article
+String in URL: "42"
+    ↓ convert to Article's ID type
 Long: 42
-    ↓ gọi thao tác tìm theo ID qua repository phù hợp
+    ↓ invoke find-by-ID via eligible repository
 Optional<Article>
-    ↓ lấy đối tượng hoặc không có giá trị
-Article hoặc kết quả chuyển đổi null
-    ↓ Spring MVC tiếp tục phân giải đối số
-Đối số controller hoặc lỗi binding theo khai báo và cấu hình
+    ↓ extract object or no value
+Article or null conversion result
+    ↓ Spring MVC continues resolving the argument
+Controller argument or binding error per declaration and configuration
 ```
 
-Có hai câu hỏi độc lập:
+There are two independent questions:
 
-1. Đầu vào có chuyển được sang kiểu ID không?
-2. Repository có tìm thấy domain object mang ID đó không?
+1. Can the input be converted to the ID type?
+2. Does the repository find a domain object with that ID?
 
-`abc` không phải một `Long` hợp lệ. Ngược lại, `999999` có thể là một `Long` hoàn toàn hợp lệ nhưng không tương ứng với bản ghi nào. Hai tình huống cần có hợp đồng xử lý riêng.
+`abc` is not a valid `Long`. Conversely, `999999` can be a completely valid `Long` that corresponds to no record. The two situations need distinct handling contracts.
 
-Converter không tự chạy mọi truy vấn nghiệp vụ mà ứng dụng đã định nghĩa. Ví dụ, việc có phương thức `findByIdAndPublishedTrue(...)` không khiến converter tự thay thao tác tìm theo ID thông thường bằng phương thức đó.
+The converter does not automatically run arbitrary business queries defined by the application. For instance, having a `findByIdAndPublishedTrue(...)` method does not cause the converter to replace the standard find-by-ID operation with that method.
 
-## 3. Điều kiện để repository tham gia phân giải domain object
+## 3. Conditions for a Repository to Participate in Domain Object Resolution
 
-### 3.1. Hạ tầng Spring Data Web phải được bật
+### 3.1. Spring Data Web Infrastructure Must Be Enabled
 
-Các ví dụ trong bài dùng Spring MVC và Spring Data Web. Với cấu hình chủ động, có thể bật hỗ trợ bằng:
+The examples in this lesson use Spring MVC and Spring Data Web. With explicit configuration, support can be enabled via:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -73,15 +73,15 @@ class DataWebConfiguration {
 }
 ```
 
-Một ứng dụng Spring Boot phù hợp có thể đã được auto-configure. Cần hiểu cấu hình đang sử dụng trước khi thêm cấu hình trùng lặp hoặc tự thay conversion service.
+An appropriate Spring Boot application may already be auto-configured. Understand the active configuration before adding duplicate configuration or replacing the conversion service manually.
 
-Việc chỉ thêm `@PathVariable` hoặc khai báo một interface repository không đủ để bảo đảm toàn bộ đường chuyển đổi đã được đăng ký trong Spring MVC.
+Simply adding `@PathVariable` or declaring a repository interface is not enough to guarantee the full conversion path is registered in Spring MVC.
 
-### 3.2. Repository phải được tạo và có thể được phát hiện
+### 3.2. The Repository Must Be Created and Discoverable
 
-Interface cần được module Spring Data phù hợp tạo thành repository bean trong application context. Một interface nằm ngoài phạm vi repository scanning, thiếu cấu hình module hoặc chỉ là base interface chưa có bean cụ thể sẽ không tự trở thành nguồn tìm entity.
+The interface must be instantiated by the appropriate Spring Data module as a repository bean in the application context. An interface outside repository scanning scope, missing module configuration, or merely a base interface without a concrete bean will not automatically become a source for entity lookups.
 
-Ví dụ hợp đồng cơ bản:
+Basic contract example:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -90,67 +90,67 @@ interface ArticleRepository extends CrudRepository<Article, Long> {
 }
 ```
 
-Mapping của `Article` phải hợp lệ với module persistence của ứng dụng. Không dùng annotation mapping của một module rồi mặc định mọi module khác đều hiểu nó.
+The mapping of `Article` must be valid for the application's persistence module. Do not use one module's mapping annotations and assume every other module understands them.
 
-`CrudRepository<Article, Long>` cung cấp thông tin domain type, ID type và hợp đồng CRUD có thao tác `findById`. Đây là hợp đồng được tài liệu Spring Data Web dùng cho repository tham gia cơ chế chuyển đổi domain class.
+`CrudRepository<Article, Long>` supplies domain type metadata, ID type metadata, and the CRUD contract featuring `findById`. This is the contract referenced by Spring Data Web documentation for repositories participating in domain class conversion.
 
-### 3.3. Cần có khả năng tìm theo ID phù hợp
+### 3.3. Appropriate Find-by-ID Capability Is Required
 
-Một repository chỉ phục vụ sắp xếp hoặc phân trang không tự cung cấp đầy đủ hợp đồng CRUD. Trong các dòng Spring Data hiện đại, `PagingAndSortingRepository` không tự kế thừa `CrudRepository`.
+A repository serving only sorting or pagination does not automatically provide the full CRUD contract. In modern Spring Data generations, `PagingAndSortingRepository` does not extend `CrudRepository`.
 
-Nếu ứng dụng cần cả hai khả năng, phải chọn hoặc kết hợp các interface thích hợp theo phiên bản đang dùng. Riêng với converter, không suy luận rằng có `findAll(Pageable)` là đã có đầy đủ khả năng tìm domain object theo ID.
+If the application needs both capabilities, choose or combine appropriate interfaces for the version in use. Specifically for the converter, do not infer that having `findAll(Pageable)` gives you full capability to look up domain objects by ID.
 
-Một interface tùy biến chỉ khai báo một phương thức trông giống `findById` cũng cần được kiểm tra theo cơ chế repository và invoker của phiên bản tương ứng. Không lấy sự giống nhau về tên làm bằng chứng rằng mọi cơ chế Spring Data Web sẽ phát hiện và sử dụng nó như một `CrudRepository` tiêu chuẩn.
+A custom interface declaring only a method that looks like `findById` must also be checked against the repository and invoker mechanisms of the corresponding version. Do not treat name similarity as proof that every Spring Data Web mechanism will discover and use it like a standard `CrudRepository`.
 
-### 3.4. Kiểu ID phải chuyển đổi được từ đầu vào
+### 3.4. The ID Type Must Be Convertible from Input
 
-Nếu repository dùng ID kiểu `Long`, conversion service cần chuyển được chuỗi sang `Long`. Với `UUID`, chuỗi phải phù hợp định dạng UUID. Với value object hoặc ID tổng hợp, ứng dụng có thể cần converter hoặc một cách phân giải đối số riêng.
+If the repository uses a `Long` ID, the conversion service must be able to convert strings to `Long`. With `UUID`, the string must match UUID format. With value objects or composite IDs, the application may need a custom converter or a separate argument resolution strategy.
 
-Một URL nhìn giống ID không chứng minh kiểu ID của repository là chuỗi. Metadata domain/ID của repository mới là cơ sở cho đường chuyển đổi.
+A URL that looks like an ID does not prove the repository's ID type is `String`. Repository domain/ID metadata is the basis for the conversion path.
 
-## 4. Phân biệt các loại repository liên quan
+## 4. Distinguishing Related Repository Types
 
-| Loại hợp đồng hoặc thành phần | Điều cần xác nhận |
+| Contract or component kind | What to verify |
 |---|---|
-| `CrudRepository<T, ID>` đồng bộ | Có repository bean hợp lệ, metadata đúng và thao tác tìm theo ID hoạt động |
-| Interface đồng bộ kế thừa CRUD của module | Kiểm tra quan hệ kế thừa và cấu hình thực tế của module |
-| `PagingAndSortingRepository<T, ID>` đứng riêng | Không tự suy ra có CRUD hoặc đủ điều kiện cho đường chuyển đổi này |
-| Base repository có `@NoRepositoryBean` | Cần repository cụ thể được tạo; base interface không phải bean truy cập dữ liệu độc lập |
-| DAO/service do ứng dụng tự viết | Không tự được dùng chỉ vì có phương thức nhận ID |
-| `ReactiveCrudRepository<T, ID>` | Không xem là thay thế đồng bộ tương đương cho cơ chế MVC đang minh họa |
-| Coroutine repository | Không suy ra converter MVC sẽ tự gọi hàm suspend hoặc collect Flow |
+| Synchronous `CrudRepository<T, ID>` | Valid repository bean exists, metadata is right, and find-by-ID works |
+| Synchronous interface extending a module's CRUD contract | Check inheritance hierarchy and actual module configuration |
+| Standalone `PagingAndSortingRepository<T, ID>` | Do not assume it has CRUD or qualifies for this conversion path |
+| Base repository with `@NoRepositoryBean` | Needs a concrete repository created; base interface is not an independent data access bean |
+| Application-written DAO/service | Not automatically used just because it has a method taking an ID |
+| `ReactiveCrudRepository<T, ID>` | Do not treat as a synchronous equivalent replacement for the MVC mechanism illustrated |
+| Coroutine repository | Do not assume MVC converter will call suspend functions or collect Flow |
 
-Bài học không yêu cầu đổi ứng dụng reactive sang repository đồng bộ. Với WebFlux hoặc một đường truy cập coroutine/reactive, cần dùng cơ chế phân giải và cách hợp thành bất đồng bộ phù hợp. Không đưa `block()` vào chỉ để ép một luồng reactive giống ví dụ MVC.
+This lesson does not ask you to switch a reactive application to synchronous repositories. With WebFlux or a coroutine/reactive access path, use the appropriate resolution mechanism and asynchronous composition approach. Do not insert `block()` just to force a reactive flow to look like the MVC example.
 
-Spring Data Commons tạo các abstraction dùng chung, nhưng không làm transaction, driver, truy vấn hay khả năng web của mọi module trở nên đồng nhất.
+Spring Data Commons creates shared abstractions, but it does not make transactions, drivers, queries, or web capabilities uniform across all modules.
 
-## 5. ID không tồn tại đi qua converter như thế nào?
+## 5. How Does a Nonexistent ID Travel Through the Converter?
 
-Hợp đồng `CrudRepository.findById(id)` trả `Optional<T>`:
+The `CrudRepository.findById(id)` contract returns `Optional<T>`:
 
 ```java
 Optional<Article> result = repository.findById(id);
 ```
 
-Khi không có đối tượng, kết quả là `Optional.empty()`. Trong đường chuyển đổi domain class, việc không có entity có thể trở thành kết quả chuyển đổi `null`.
+When no object exists, the result is `Optional.empty()`. In the domain class conversion path, the absence of an entity can become a `null` conversion result.
 
-Từ đó, Spring MVC còn phải áp dụng hợp đồng đối số, bao gồm việc đối số có bắt buộc hay không. Với một `@PathVariable` bắt buộc, kết quả `null` sau chuyển đổi có thể được xử lý như tình huống thiếu giá trị sau chuyển đổi, chẳng hạn đi qua `MissingPathVariableException` trong các phiên bản Spring MVC có cơ chế này.
+From there, Spring MVC must still apply the argument contract, including whether the argument is required. For a required `@PathVariable`, a `null` result after conversion can be treated as a missing value after conversion, such as going through `MissingPathVariableException` in Spring MVC versions with this mechanism.
 
-Vì vậy, không dùng sự hiện diện của `DomainClassConverter` làm bằng chứng rằng ID không tồn tại luôn nhận HTTP 404 theo đúng cấu trúc lỗi của ứng dụng. Cần xác định chính sách rõ ràng thay vì phụ thuộc ngầm vào lỗi binding.
+Therefore, do not use the presence of `DomainClassConverter` as proof that a nonexistent ID always receives HTTP 404 matching the application's error structure. Define an explicit policy rather than relying implicitly on binding errors.
 
-Ba lớp cần tách biệt:
+Three layers to separate:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Chuyển đổi kiểu | Chuỗi đầu vào có biểu diễn được kiểu ID không? |
-| Truy cập repository | Có đối tượng tương ứng hoặc đối tượng thuộc phạm vi truy vấn không? |
-| Hợp đồng HTTP | Tình huống đó được trả với status và nội dung lỗi nào? |
+| Type conversion | Can the input string represent the ID type? |
+| Repository access | Is there a matching object or an object within query scope? |
+| HTTP contract | Which status code and error payload represent that situation? |
 
-Repository không trả HTTP status. Converter cũng không thể tự biết toàn bộ chính sách tồn tại, quyền truy cập và công bố tài nguyên của API.
+Repositories do not return HTTP status codes. Nor can the converter know the API's full existence, authorization, and resource exposure policies on its own.
 
-## 6. Cách tường minh: nhận ID và tìm trong service
+## 6. The Explicit Approach: Accepting the ID and Looking Up in a Service
 
-Với endpoint cần hợp đồng lỗi rõ ràng, nhận ID rồi truy vấn trong service là cách dễ theo dõi.
+For endpoints requiring a clear error contract, accepting the ID and querying in a service is easy to follow.
 
 Controller:
 
@@ -202,13 +202,13 @@ class ArticleQueryService {
 }
 ```
 
-Các kiểu phụ trợ minh họa:
+Supporting illustrative types:
 
 ```java
 final class ArticleNotFoundException extends RuntimeException {
 
     ArticleNotFoundException(Long id) {
-        super("Không tìm thấy bài viết có ID " + id);
+        super("Article not found with ID " + id);
     }
 }
 
@@ -220,13 +220,13 @@ record ArticleView(Long id, String title) {
 }
 ```
 
-Ví dụ giả định `Article` có `getId()` và `getTitle()`, và một transaction manager phù hợp đã được cấu hình. `readOnly = true` diễn tả chính sách/hint cho giao dịch theo hạ tầng đang dùng; không phải cơ chế kiểm tra quyền và không bảo đảm mọi kho dữ liệu có cùng cách tối ưu.
+The example assumes `Article` has `getId()` and `getTitle()`, and a suitable transaction manager is configured. `readOnly = true` expresses a transaction policy/hint for the active infrastructure; it is not an authorization check and does not guarantee every data store optimizes identically.
 
-Chuyển sang DTO trong service giúp giới hạn dữ liệu trả về và xác định rõ nơi truy cập thuộc tính. Nếu entity có quan hệ lazy, cần chủ động chọn truy vấn, fetch hoặc projection thích hợp; DTO hai trường ở trên không tự giải quyết mọi vấn đề lazy loading.
+Converting to a DTO inside the service bounds the returned data and clarifies where properties are accessed. If the entity has lazy associations, actively choose an appropriate query, fetch strategy, or projection; the two-field DTO above does not automatically solve all lazy loading issues.
 
-## 7. Ánh xạ lỗi không tìm thấy sang HTTP 404
+## 7. Mapping Not-Found Errors to HTTP 404
 
-Một advice có thể ánh xạ exception nghiệp vụ sang response ổn định:
+An advice can map business exceptions to a stable response:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -243,7 +243,7 @@ class ArticleErrorAdvice {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(new ApiError(
                         "ARTICLE_NOT_FOUND",
-                        "Không tìm thấy bài viết"));
+                        "Article not found"));
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
@@ -252,7 +252,7 @@ class ArticleErrorAdvice {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(new ApiError(
                         "INVALID_PARAMETER",
-                        "Tham số không đúng định dạng yêu cầu"));
+                        "Parameter does not match required format"));
     }
 }
 
@@ -260,27 +260,27 @@ record ApiError(String code, String message) {
 }
 ```
 
-Handler thứ hai có phạm vi các lỗi mismatch mà advice nhận được, không chỉ riêng ID của bài viết. Trong ứng dụng lớn, cần đặt nó trong chính sách lỗi chung hoặc giới hạn phạm vi advice phù hợp.
+The second handler covers mismatch errors received within the advice's scope, not solely article IDs. In a larger application, place it in a shared error policy or scope the advice appropriately.
 
-Với mô hình này:
+With this model:
 
 ```http
 GET /api/articles/abc
 ```
 
-Không chuyển được `abc` sang `Long`, nên service chưa được gọi thành công với một ID hợp lệ. Hợp đồng lỗi của ví dụ là HTTP 400.
+`abc` cannot be converted to `Long`, so the service is never called with a valid ID. The example's error contract is HTTP 400.
 
 ```http
 GET /api/articles/999999
 ```
 
-ID chuyển đổi hợp lệ nhưng repository trả rỗng, nên service phát sinh `ArticleNotFoundException`; advice trả HTTP 404.
+The ID converts validly but the repository returns empty, so the service throws `ArticleNotFoundException`; the advice returns HTTP 404.
 
-Không cần trả nguyên văn thông báo exception chứa chi tiết nội bộ trong response. Mã lỗi và thông báo công khai nên là hợp đồng do ứng dụng kiểm soát.
+Do not return raw exception messages containing internal details in responses. Error codes and public messages should be a contract controlled by the application.
 
-## 8. Nếu vẫn muốn nhận domain object trong controller
+## 8. If You Still Want to Accept the Domain Object in the Controller
 
-Với phiên bản Spring MVC hỗ trợ giá trị `null` sau chuyển đổi cho đối số không bắt buộc, có thể cho phép `null` và tự ánh xạ lỗi:
+In Spring MVC versions that support a `null` post-conversion value for non-required arguments, you can allow `null` and map the error yourself:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -295,33 +295,33 @@ ArticleView getConverted(
     if (article == null) {
         throw new ResponseStatusException(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy bài viết");
+                "Article not found");
     }
 
     return ArticleView.from(article);
 }
 ```
 
-Đây là phương án thay thế trong một controller đã có Spring Data Web và repository phù hợp. Không đăng ký trùng mapping với controller ở phần 6.
+This is an alternative inside a controller that already has Spring Data Web and an eligible repository. Do not register a duplicate mapping alongside the controller in Section 6.
 
-`required = false` ở đây cho phép xử lý giá trị đối số không có sau phân giải/chuyển đổi; nó không tự làm đoạn `/{id}` của route trở thành tùy chọn. Request `/api/articles` có khớp handler khác hay không vẫn do các mapping của ứng dụng quyết định.
+`required = false` here allows handling a missing argument value after resolution/conversion; it does not make the `/{id}` segment of the route optional. Whether `/api/articles` matches another handler is still determined by the application's mappings.
 
-Cách này còn các giới hạn:
+This approach still has limitations:
 
-- Nếu chuỗi ID sai định dạng, lỗi chuyển đổi có thể xảy ra trước khi vào thân controller; khối `if (article == null)` không xử lý mọi lỗi đầu vào.
-- Việc tìm entity đã diễn ra khi phân giải đối số. Ranh giới transaction của một service được gọi sau đó không tự bao phủ ngược thao tác tìm này.
-- Kiểm tra tenant, trạng thái công bố và quyền truy cập cần được thiết kế riêng.
-- Việc nhận được entity không tự tạo snapshot tồn tại cho các thao tác ghi tiếp theo.
+- If the ID string is malformed, conversion fails before entering the controller body; the `if (article == null)` block does not handle all input errors.
+- The entity lookup already ran during argument resolution. The transaction boundary of a service called afterward does not retroactively cover that lookup.
+- Tenant checks, publication status, and access permissions must be designed separately.
+- Receiving the entity does not create an existence snapshot for subsequent write operations.
 
-Nếu endpoint có nhiều chính sách nghiệp vụ, nhận ID rõ ràng rồi truy vấn theo phạm vi trong service thường dễ kiểm soát hơn.
+If an endpoint has multiple business policies, accepting the ID explicitly and performing a scoped query in a service is usually easier to control.
 
-Không viết handler toàn cục biến mọi `MissingPathVariableException` thành 404. Một exception cùng nhóm cũng có thể phản ánh lỗi khai báo mapping hoặc cách phân giải đối số. Cần phân biệt đúng nguyên nhân, kể cả cờ thiếu sau chuyển đổi nếu cơ chế của phiên bản đang dùng cung cấp nó.
+Do not write a global handler turning every `MissingPathVariableException` into 404. Another exception in the same family can reflect a mapping declaration mistake or argument resolution bug. Distinguish the actual cause, including post-conversion missing flags if your version provides them.
 
-## 9. Tenant và quyền truy cập làm thay đổi ý nghĩa của không tìm thấy
+## 9. Tenancy and Access Permissions Change What "Not Found" Means
 
-Một bản ghi có thể tồn tại trong cơ sở dữ liệu nhưng không thuộc tenant hiện tại. Nếu ứng dụng chỉ gọi `findById(id)` rồi trả entity, đường chuyển đổi ngắn gọn có thể làm mất điều kiện phạm vi quan trọng.
+A record may exist in the database yet not belong to the current tenant. If the application only calls `findById(id)` and returns the entity, the shorthand conversion path can drop a critical scoping condition.
 
-Một hợp đồng repository theo tenant có thể là:
+A tenant-scoped repository contract might be:
 
 ```java
 import java.util.Optional;
@@ -335,38 +335,38 @@ interface ArticleRepository extends CrudRepository<Article, Long> {
 }
 ```
 
-Ví dụ giả định domain có thuộc tính `tenantId` kiểu `UUID` và module hỗ trợ derived query tương ứng. Service cần lấy tenant từ ngữ cảnh danh tính đã được xác định, rồi thực hiện truy vấn có phạm vi:
+The example assumes the domain has a `tenantId` property of type `UUID` and the module supports the corresponding derived query. The service must obtain the tenant from the resolved identity context, then execute the scoped query:
 
 ```java
 Article article = repository.findByIdAndTenantId(id, currentTenantId)
         .orElseThrow(() -> new ArticleNotFoundException(id));
 ```
 
-`currentTenantId` phải đến từ cơ chế xác định tenant của ứng dụng. Không coi một tenant ID tùy ý trong request là bằng chứng quyền truy cập.
+`currentTenantId` must come from the application's tenant resolution mechanism. Do not treat an arbitrary tenant ID in the request as proof of access permission.
 
-Tùy hợp đồng API, tài nguyên ngoài phạm vi có thể được trả như không tìm thấy để tránh công bố sự tồn tại, hoặc đi theo chính sách từ chối truy cập khác. Điều cần giữ là chính sách nhất quán và truy vấn đúng phạm vi.
+Depending on the API contract, an out-of-scope resource may be returned as not found to avoid disclosing its existence, or follow a different access-denial policy. What matters is keeping a consistent policy and a properly scoped query.
 
-Việc khai báo thêm `findByIdAndTenantId` không khiến `DomainClassConverter` tự chọn phương thức đó. Nếu muốn phân giải domain object theo tenant ngay ở tầng web, cần cơ chế tùy biến có chủ đích hoặc một thiết kế khác; không mặc định repository metadata đã chứa chính sách tenant.
+Declaring `findByIdAndTenantId` does not make `DomainClassConverter` choose that method automatically. If you want tenant-scoped domain object resolution right at the web layer, you need a deliberate customization mechanism or a different design; do not assume repository metadata already contains tenant policy.
 
-Các bộ lọc bảo mật web có thể chạy trước bước phân giải đối số. Tuy vậy, một kiểm tra quyền chỉ viết trong thân controller chắc chắn xảy ra sau khi converter đã tìm entity cho đối số ấy. Cần xác định nơi chính sách được thực thi, thay vì nhìn annotation trên controller rồi suy ra chưa có truy vấn nào xảy ra trước đó.
+Web security filters may run before argument resolution. Even so, an authorization check written only inside the controller body definitely executes after the converter has already looked up the entity for that argument. Identify where policies are enforced rather than looking at annotations on the controller and assuming no query ran earlier.
 
-## 10. Các lỗi không được gom thành 404
+## 10. Errors That Must Not Be Lumped Into 404
 
-| Tình huống | Bản chất | Hướng xử lý |
+| Situation | Nature | How to handle |
 |---|---|---|
-| `abc` cho ID `Long` | Không chuyển đổi được kiểu ID | Lỗi đầu vào theo hợp đồng, thường là 400 |
-| ID hợp lệ, không có bản ghi | Không có đối tượng trong phạm vi truy vấn | 404 nếu API chọn chính sách đó |
-| Chuỗi UUID không hợp lệ | Sai biểu diễn ID | Lỗi đầu vào, chưa kết luận có hay không có entity |
-| Repository bean chưa được tạo | Lỗi cấu hình/hạ tầng | Sửa cấu hình; không giả làm tài nguyên không tồn tại |
-| Không có converter cho ID tùy biến | Thiếu đường chuyển đổi | Bổ sung chuyển đổi hoặc nhận ID theo hợp đồng rõ ràng |
-| Database timeout hoặc mất kết nối | Không truy vấn được | Chính sách lỗi hạ tầng; không biến thành 404 |
-| Có entity nhưng không được phép xem | Quyết định truy cập | Theo chính sách 403/404 của ứng dụng |
-| Entity bị xóa trước thao tác ghi sau đó | Cạnh tranh dữ liệu | Xử lý theo kết quả thao tác và yêu cầu nhất quán |
+| `abc` for a `Long` ID | Cannot convert ID type | Input error per contract, usually 400 |
+| Valid ID, no record | No object within query scope | 404 if the API chooses that policy |
+| Invalid UUID string | Malformed ID representation | Input error, without concluding entity existence |
+| Repository bean not created | Configuration/infrastructure error | Fix configuration; do not disguise as nonexistent resource |
+| No converter for custom ID | Missing conversion path | Add conversion or accept ID under an explicit contract |
+| Database timeout or lost connection | Unable to query | Infrastructure error policy; do not turn into 404 |
+| Entity exists but user lacks permission | Access decision | Follow application's 403/404 policy |
+| Entity deleted before later write | Data contention | Handle per operation result and consistency requirements |
 
-Không dùng cách bắt mọi exception rồi trả không tìm thấy:
+Do not catch every exception and return not found:
 
 ```java
-// Mẫu cần tránh.
+// Anti-pattern to avoid.
 try {
     return repository.findById(id)
             .map(ArticleView::from)
@@ -376,13 +376,13 @@ try {
 }
 ```
 
-Mẫu này biến lỗi kết nối, mapping hoặc lỗi lập trình thành thông báo sai rằng bài viết không tồn tại. Nó cũng làm mất tín hiệu cần thiết để giám sát và xử lý sự cố.
+This pattern turns connection failures, mapping bugs, or programming errors into a false claim that the article does not exist. It also destroys signals needed for monitoring and incident response.
 
-Chỉ ánh xạ trường hợp không có kết quả theo hợp đồng `Optional`; xử lý các nhóm lỗi khác bằng chính sách tương ứng.
+Only map empty results per the `Optional` contract; handle other error categories with their corresponding policies.
 
-## 11. Không kiểm tra existsById rồi mới findById một cách máy móc
+## 11. Do Not Mechanically Call existsById Before findById
 
-Một cách triển khai thường gặp:
+A common implementation pattern:
 
 ```java
 if (!repository.existsById(id)) {
@@ -393,106 +393,106 @@ Article article = repository.findById(id)
         .orElseThrow(() -> new ArticleNotFoundException(id));
 ```
 
-Nếu mục tiêu cuối cùng là đọc entity, bước kiểm tra tồn tại riêng có thể tạo thêm công việc truy vấn mà không loại bỏ khả năng kết quả thay đổi giữa hai bước.
+If the ultimate goal is to read the entity, a separate existence check can add extra query work without eliminating the chance that the result changes between the two steps.
 
-Đối tượng có thể bị xóa sau `existsById` nhưng trước `findById`. Ngược lại, dữ liệu có thể xuất hiện sau lần kiểm tra đầu tiên. Cách thông thường cho đường đọc là thực hiện truy vấn cần thiết một lần rồi xử lý kết quả rỗng:
+The object could be deleted after `existsById` but before `findById`. Conversely, data could appear after the first check. The standard approach for a read path is running the needed query once and handling an empty result:
 
 ```java
 Article article = repository.findById(id)
         .orElseThrow(() -> new ArticleNotFoundException(id));
 ```
 
-`existsById` vẫn có vai trò khi nghiệp vụ thực sự chỉ cần kiểm tra tồn tại. Nó không phải một khóa bảo đảm entity tiếp tục tồn tại và không thay thế transaction, constraint hoặc cơ chế kiểm soát cạnh tranh của kho dữ liệu.
+`existsById` still has a role when business logic genuinely only needs an existence check. It is not a lock guaranteeing the entity continues to exist and does not replace transactions, constraints, or the data store's concurrency controls.
 
-Khi cập nhật hoặc xóa, việc đã đọc thành công trước đó cũng không chứng minh thao tác sau chắc chắn thành công. Cần xử lý kết quả ghi, optimistic locking và chính sách lỗi theo module.
+When updating or deleting, having read successfully beforehand also does not prove the subsequent operation will succeed. Handle write outcomes, optimistic locking, and error policies per module.
 
-## 12. Metadata, nhiều repository và nhiều module
+## 12. Metadata, Multiple Repositories, and Multiple Modules
 
-Đường chuyển đổi dựa vào mối liên hệ giữa domain type, ID type và repository được application context cung cấp. Vì vậy, các lỗi generic hoặc scanning không chỉ là vấn đề cú pháp.
+The conversion path relies on the link between domain type, ID type, and repository provided by the application context. Therefore, generic or scanning errors are not merely syntax issues.
 
-Cần xác nhận:
+Verify:
 
-| Thành phần | Điều phải khớp |
+| Component | What must match |
 |---|---|
-| Đối số controller | Domain type mà ứng dụng muốn phân giải |
-| Repository metadata | Domain type và ID type đúng |
-| Entity mapping | Quy tắc nhận diện ID và dữ liệu của module |
-| Conversion service | Chuyển được giá trị web sang ID |
-| Repository bean | Được tạo bởi đúng module và có thể được lựa chọn |
+| Controller argument | The domain type the application intends to resolve |
+| Repository metadata | Correct domain type and ID type |
+| Entity mapping | Module's rules for recognizing IDs and data |
+| Conversion service | Able to convert web value to ID |
+| Repository bean | Created by the right module and selectable |
 
-Nếu nhiều repository cùng quản lý một domain type, cần cấu hình lựa chọn phù hợp với cơ chế của phiên bản/module. Không dựa vào tên biến controller để quyết định repository.
+If multiple repositories manage the same domain type, configure selection according to your version/module mechanism. Do not rely on the controller variable name to pick the repository.
 
-`@Qualifier` dùng để phân biệt dependency injection hoặc các nhóm `Pageable`/`Sort` không tự tạo quy tắc chọn repository cho mọi đối số domain của `DomainClassConverter`. Những annotation cùng tên có thể được các thành phần framework đọc trong ngữ cảnh khác nhau; cần xác định thành phần nào đang thực hiện việc chọn.
+`@Qualifier` used to distinguish dependency injection or `Pageable`/`Sort` groups does not automatically define repository selection rules for all `DomainClassConverter` domain arguments. Annotations with the same name may be read by different framework components in different contexts; identify which component is performing the selection.
 
-Trong ứng dụng nhiều module Spring Data, cần giữ ranh giới repository và mapping rõ ràng. Không suy ra một domain type có thể được tự động tải từ bất kỳ kho nào chỉ vì Commons dùng chung interface `Repository`.
+In multi-module Spring Data applications, keep repository and mapping boundaries clear. Do not infer that a domain type can be automatically loaded from any store just because Commons shares the `Repository` interface.
 
-## 13. Domain object được tải không phải projection tùy ý
+## 13. A Loaded Domain Object Is Not an Arbitrary Projection
 
-Một controller nhận `Article` qua converter đang yêu cầu phân giải domain object. Điều đó không tự biến lời gọi thành projection đã tối ưu hoặc một derived query trả đúng DTO cho màn hình.
+A controller accepting `Article` via the converter is asking to resolve a domain object. That does not automatically turn the call into an optimized projection or a derived query returning the exact DTO for the screen.
 
-Nếu màn hình chỉ cần một số trường và ứng dụng đã có truy vấn projection, nên cân nhắc nhận ID rồi gọi truy vấn đó rõ ràng trong service. Khả năng projection, truy vấn tùy biến và hành vi tải dữ liệu phụ thuộc module, kiểu truy vấn cùng cách mapping được cấu hình.
+If the screen only needs a few fields and the application already has a projection query, consider accepting the ID and invoking that query explicitly in a service. Projection capabilities, custom queries, and data loading behavior depend on the module, query type, and how mapping is configured.
 
-Cũng không nên trả thẳng entity chỉ vì nó đã có sẵn ở tham số controller. Response DTO giúp xác định dữ liệu công khai và giảm phụ thuộc vào cách entity được serialize.
+Also do not return an entity directly just because it is already available in the controller parameter. A response DTO defines public data and reduces coupling to how entities get serialized.
 
-Đối với endpoint sửa dữ liệu, entity được phân giải từ ID không thay thế request DTO. ID của tài nguyên, dữ liệu yêu cầu cập nhật, quyền thao tác và kết quả persistence là các thành phần cần được xử lý rõ ràng. Việc Spring MVC đã tạo đối số không tự gọi `save` hay hoàn tất nghiệp vụ cập nhật.
+For data-modifying endpoints, an entity resolved from an ID does not replace a request DTO. The resource ID, update payload, permissions, and persistence result are components that must be handled explicitly. Having Spring MVC populate the argument does not call `save` or complete the update workflow.
 
-## 14. Tình huống kiểm chứng hợp đồng
+## 14. Contract Verification Scenarios
 
-Có thể dùng các tình huống sau khi tích hợp endpoint:
+You can use the following scenarios when integrating endpoints:
 
-| Request hoặc điều kiện | Điều cần quan sát |
+| Request or condition | What to observe |
 |---|---|
-| ID đúng định dạng, entity tồn tại | Response thành công và DTO đúng |
-| ID đúng định dạng, entity không tồn tại | 404 tường minh với mã lỗi đã công bố |
-| ID sai định dạng | Lỗi đầu vào, không lẫn với không tìm thấy |
-| ID không hợp lệ theo nghiệp vụ, ví dụ số âm nếu bị cấm | Kiểm tra ràng buộc theo hợp đồng, không chỉ kiểm tra chuyển kiểu |
-| Thiếu đoạn ID trong URL | Kiểm tra route thực tế, không nhầm với repository trả rỗng |
-| Entity thuộc tenant khác | Đúng chính sách truy cập và không trả dữ liệu ngoài phạm vi |
-| Repository không được scan | Phát hiện lỗi cấu hình, không trả 404 giả |
-| Kho dữ liệu không truy cập được | Phân biệt lỗi hạ tầng với dữ liệu không tồn tại |
-| Có nhiều repository cho domain | Xác nhận lựa chọn repository đúng thiết kế |
-| Entity bị xóa giữa đọc và ghi | Xử lý cạnh tranh theo kết quả persistence |
+| Well-formed ID, entity exists | Successful response and correct DTO |
+| Well-formed ID, entity does not exist | Explicit 404 with published error code |
+| Malformed ID | Input error, not confused with not found |
+| Business-invalid ID, e.g., negative if forbidden | Constraint checked per contract, not just type conversion |
+| Missing ID segment in URL | Check actual routing, do not confuse with empty repository result |
+| Entity belongs to another tenant | Follows access policy and returns no out-of-scope data |
+| Repository not scanned | Detect configuration error, do not fake a 404 |
+| Data store unreachable | Distinguish infrastructure error from nonexistent data |
+| Multiple repositories for domain | Confirm repository selection matches design |
+| Entity deleted between read and write | Handle contention per persistence outcome |
 
-Đây là các tình huống học tập và kiểm chứng hợp đồng; chúng không thay thế việc lựa chọn cấu hình, transaction manager hay module lưu trữ phù hợp.
+These are learning and contract verification scenarios; they do not substitute for choosing proper configuration, transaction managers, or storage modules.
 
-Khi chẩn đoán, nên lần theo chuỗi: route có khớp không, chuyển ID có thành công không, repository nào được chọn, kết quả có rỗng không, rồi exception nào được ánh xạ thành HTTP response. Cách lần theo từng ranh giới giúp tránh sửa nhầm query khi nguyên nhân thực sự là conversion hoặc advice.
+When diagnosing, trace the chain in order: did the route match, did ID conversion succeed, which repository was chosen, was the result empty, and which exception mapped to the HTTP response? Tracing boundary by boundary avoids fixing the wrong query when the real cause is conversion or advice.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Tình huống 1: Repository chỉ kế thừa PagingAndSortingRepository
+### Scenario 1: Repository Only Extends PagingAndSortingRepository
 
-Controller muốn nhận `Article` từ path variable và cho rằng repository có phân trang nên tự có mọi thao tác CRUD.
+A controller wants to accept `Article` from a path variable and assumes that because the repository supports pagination, it automatically has all CRUD operations.
 
-**Phân tích:** không suy ra khả năng tìm theo ID từ khả năng phân trang. Cần kiểm tra quan hệ kế thừa của phiên bản, hợp đồng repository thích hợp, bean được tạo và metadata của domain/ID.
+**Analysis:** Do not infer ID lookup capability from pagination capability. Check the version's inheritance hierarchy, the right repository contract, created beans, and domain/ID metadata.
 
-### Tình huống 2: ID hợp lệ nhưng không có entity
+### Scenario 2: Valid ID but No Entity Exists
 
-Endpoint nhận domain object và không có chính sách lỗi rõ ràng. Client nhận lỗi binding thay vì response 404 mong muốn.
+An endpoint accepts a domain object and lacks an explicit error policy. Clients receive a binding error instead of the expected 404 response.
 
-**Phân tích:** converter tìm theo ID có thể trả kết quả chuyển đổi `null`; Spring MVC còn áp dụng quy tắc đối số bắt buộc. Nên nhận ID và xử lý `Optional.empty()` trong service, hoặc thiết kế rõ cách chấp nhận giá trị rỗng rồi trả 404.
+**Analysis:** The converter looking up by ID can return a `null` conversion result; Spring MVC also applies required-argument rules. Either accept the ID and handle `Optional.empty()` in a service, or explicitly design null acceptance and return 404.
 
-### Tình huống 3: Có findByIdAndTenantId nhưng converter vẫn dùng tìm theo ID
+### Scenario 3: findByIdAndTenantId Exists, Yet Converter Still Uses Find by ID
 
-Ứng dụng khai báo thêm derived query theo tenant và cho rằng mọi lần phân giải `Article` đã được giới hạn tenant.
+The application adds a tenant-scoped derived query and assumes every `Article` resolution is now tenant-restricted.
 
-**Phân tích:** converter không tự chọn phương thức nghiệp vụ theo tên. Cần gọi truy vấn theo tenant rõ ràng hoặc xây dựng cơ chế phân giải tùy biến có chính sách phù hợp.
+**Analysis:** The converter does not pick business methods automatically by name. Explicitly invoke the tenant-scoped query or build a custom resolution mechanism with an appropriate policy.
 
-### Tình huống 4: Bắt mọi lỗi repository và trả 404
+### Scenario 4: Catching All Repository Errors and Returning 404
 
-Database đang mất kết nối nhưng API trả `ARTICLE_NOT_FOUND`.
+The database lost connection, yet the API returns `ARTICLE_NOT_FOUND`.
 
-**Phân tích:** ứng dụng đã đánh đồng không có kết quả với không thể thực hiện truy vấn. Chỉ trường hợp rỗng theo hợp đồng được ánh xạ thành không tìm thấy; lỗi hạ tầng phải giữ ý nghĩa riêng.
+**Analysis:** The application conflated "no result" with "unable to execute query". Only empty results per contract should map to not found; infrastructure errors must preserve their own semantics.
 
-### Tình huống 5: Đặt transaction trên service được gọi từ controller nhận entity
+### Scenario 5: Placing Transaction on a Service Called from an Entity-Accepting Controller
 
-Controller nhận `Article` qua converter rồi truyền entity sang một service có transaction.
+The controller receives `Article` via the converter and passes the entity to a transactional service.
 
-**Phân tích:** transaction bắt đầu ở service không tự bao phủ ngược việc converter đã tải entity trước khi vào controller. Nếu thao tác đọc cần cùng transaction với nghiệp vụ, hãy đưa việc tìm theo ID vào ranh giới service thích hợp.
+**Analysis:** A transaction starting in the service does not retroactively wrap the converter's entity load that happened before entering the controller. If the read needs the same transaction as business logic, move ID lookup inside the appropriate service boundary.
 
-### Tình huống 6: Đã existsById nên cho rằng ghi chắc chắn thành công
+### Scenario 6: Assuming Writes Will Succeed Because existsById Passed
 
-Một bước kiểm tra tồn tại thành công, sau đó entity bị xóa bởi request khác.
+An existence check passes, then the entity is deleted by another request.
 
-**Phân tích:** kiểm tra tồn tại là quan sát tại một thời điểm. Cần xử lý kết quả thao tác tiếp theo và dùng cơ chế nhất quán/cạnh tranh phù hợp với module, không xem `existsById` là sự bảo đảm tồn tại lâu dài.
+**Analysis:** An existence check is an observation at a single point in time. Handle the outcome of the subsequent operation and use consistency/concurrency mechanisms appropriate to the module, rather than treating `existsById` as a long-lived existence guarantee.
 
-Khi dùng repository để phân giải tham số web, cần giữ rõ điều kiện kỹ thuật và chính sách nghiệp vụ: repository phải phù hợp, ID phải chuyển đổi được, truy vấn phải đúng phạm vi, và kết quả rỗng phải được ánh xạ thành hợp đồng HTTP có chủ đích. Nhận ID tường minh trong service là một lựa chọn hữu ích khi endpoint cần kiểm soát đồng thời quyền truy cập, transaction và lỗi không tìm thấy.
+When using repositories to resolve web parameters, keep technical prerequisites and business policies clear: the repository must be eligible, the ID must be convertible, the query must be properly scoped, and empty results must map to an intentional HTTP contract. Accepting the ID explicitly in a service is a helpful choice when an endpoint needs simultaneous control over authorization, transactions, and not-found errors.

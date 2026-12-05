@@ -1,33 +1,33 @@
-# @EnableRedisWebSession và cấu hình kết nối Lettuce phù hợp
+# @EnableRedisWebSession and Appropriate Lettuce Connection Configuration
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Session Reactive cho phép ứng dụng Spring WebFlux lưu WebSession trong Redis để nhiều instance cùng khôi phục trạng thái phiên. Để bật tích hợp này, ứng dụng có thể dùng annotation `EnableRedisWebSession`. Repository reactive cần một kết nối Redis hỗ trợ reactive; Lettuce là client phổ biến vì cung cấp API non-blocking và tích hợp với Spring Data Redis.
+Spring Session Reactive allows Spring WebFlux applications to store `WebSession` in Redis so multiple instances can restore session state together. To enable this integration, an application can use the `EnableRedisWebSession` annotation. The reactive repository requires a Redis connection that supports reactive operations; Lettuce is a popular client because it provides a non-blocking API and integrates with Spring Data Redis.
 
-Bài học tập trung vào cách kết hợp WebFlux, Spring Session Redis và Lettuce, cách cấu hình kết nối theo môi trường, cách truy cập WebSession trong pipeline reactive và cách kiểm thử phiên được chia sẻ giữa các instance.
+This lesson focuses on how to combine WebFlux, Spring Session Redis, and Lettuce, how to configure connections per environment, how to access `WebSession` in a reactive pipeline, and how to test sessions shared across instances.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt WebSession của WebFlux với HttpSession của Servlet.
-- Giải thích vai trò của `EnableRedisWebSession` và repository Redis reactive.
-- Cấu hình `ReactiveRedisConnectionFactory` bằng Lettuce.
-- Dùng Spring Boot properties hoặc cấu hình factory tường minh theo nhu cầu.
-- Thiết lập timeout, xác thực, TLS và topology Redis phù hợp.
-- Tránh gọi API blocking trong luồng reactive.
-- Kiểm thử tạo, đọc, cập nhật, invalidate và chia sẻ WebSession qua Redis.
+- Distinguish WebFlux's `WebSession` from Servlet's `HttpSession`.
+- Explain the role of `EnableRedisWebSession` and the reactive Redis repository.
+- Configure `ReactiveRedisConnectionFactory` using Lettuce.
+- Use Spring Boot properties or explicit factory configuration as needed.
+- Set appropriate timeouts, authentication, TLS, and Redis topology.
+- Avoid calling blocking APIs in reactive flows.
+- Test creating, reading, updating, invalidating, and sharing `WebSession` via Redis.
 
-## 1. Vì sao cần Spring Session Reactive với Redis?
+## 1. Why Use Spring Session Reactive with Redis?
 
-Trong WebFlux, mỗi request được xử lý qua pipeline reactive. Một ứng dụng vẫn có thể cần trạng thái giữa các request, chẳng hạn thông tin người dùng đã xác thực, giỏ hàng tạm hoặc tiến trình nhiều bước.
+In WebFlux, each request is processed through a reactive pipeline. An application may still need state across requests, such as authenticated user details, a temporary shopping cart, or multi-step workflow progress.
 
-Nếu session chỉ nằm trong bộ nhớ của một instance, request tiếp theo được load balancer chuyển đến instance khác có thể không tìm thấy trạng thái. Spring Session Redis lưu session ở kho dùng chung để các instance cùng đọc và ghi.
+If sessions live only in a single instance's memory, the next request routed by a load balancer to another instance may not find the state. Spring Session Redis stores sessions in a shared store so instances can read and write together.
 
-Ví dụ triển khai:
+Deployment example:
 
 ~~~text
 Browser / API client
        |
-       | Cookie chứa WebSession ID
+       | Cookie containing WebSession ID
        v
 Load balancer
     /       \
@@ -43,38 +43,38 @@ Reactive Redis Session Repository
       Redis
 ~~~
 
-Mỗi instance cần dùng cùng Redis deployment, namespace và định dạng dữ liệu tương thích. Khi request đến instance nào, instance đó đọc Session ID từ request, truy xuất WebSession trong Redis và tiếp tục xử lý.
+Each instance must use the same Redis deployment, namespace, and compatible data format. When a request reaches an instance, that instance reads the Session ID from the request, retrieves the `WebSession` from Redis, and continues processing.
 
-Redis là nơi lưu trạng thái chia sẻ. Lettuce là client quản lý kết nối và gửi lệnh đến Redis. Spring Session là lớp quản lý vòng đời WebSession. Ba thành phần có vai trò khác nhau.
+Redis is where shared state is stored. Lettuce is the client that manages connections and sends commands to Redis. Spring Session is the layer that manages the `WebSession` lifecycle. The three components have distinct responsibilities.
 
-## 2. WebSession khác HttpSession như thế nào?
+## 2. How Does WebSession Differ from HttpSession?
 
-Spring WebFlux sử dụng `WebSession` thay cho Servlet `HttpSession`.
+Spring WebFlux uses `WebSession` instead of Servlet `HttpSession`.
 
-| Nội dung | Servlet | WebFlux |
+| Aspect | Servlet | WebFlux |
 |---|---|---|
-| API session | `HttpSession` | `WebSession` |
+| Session API | `HttpSession` | `WebSession` |
 | Request abstraction | `HttpServletRequest` | `ServerWebExchange` |
-| Lấy session | `request.getSession()` | `exchange.getSession()` trả về Mono |
-| Cách xử lý | Servlet/filter thread model | Reactive pipeline |
-| Repository Redis | Servlet Redis session repository | Reactive Redis session repository |
-| Annotation Redis | `EnableRedisHttpSession` | `EnableRedisWebSession` |
+| Obtaining session | `request.getSession()` | `exchange.getSession()` returning a Mono |
+| Processing model | Servlet/filter thread model | Reactive pipeline |
+| Redis repository | Servlet Redis session repository | Reactive Redis session repository |
+| Redis annotation | `EnableRedisHttpSession` | `EnableRedisWebSession` |
 
-Không dùng `EnableRedisHttpSession` cho ứng dụng WebFlux. Annotation đó dành cho Servlet. Tương tự, không đưa `HttpSession` vào controller reactive để quản lý phiên.
+Do not use `EnableRedisHttpSession` for a WebFlux application. That annotation is for Servlet. Similarly, do not inject `HttpSession` into a reactive controller to manage sessions.
 
-`ServerWebExchange` cung cấp `getSession()` trả về `Mono<WebSession>`. Việc lấy session nằm trong pipeline, nên có thể kết hợp với các thao tác reactive khác mà không phải chặn thread để chờ kết quả.
+`ServerWebExchange` provides `getSession()`, which returns `Mono<WebSession>`. Obtaining the session stays inside the pipeline, so it can be combined with other reactive operations without blocking a thread to wait for the result.
 
-### Session được tạo theo cách lazy
+### Sessions Are Created Lazily
 
-Trong WebFlux, việc lấy đối tượng WebSession không nhất thiết đồng nghĩa với việc một session mới đã được lưu ngay. Session thường được bắt đầu khi ứng dụng thay đổi thuộc tính hoặc thực hiện thao tác khiến phiên cần được lưu. Điều này giúp endpoint chỉ đọc hoặc request không dùng session tránh tạo dữ liệu không cần thiết.
+In WebFlux, obtaining a `WebSession` object does not necessarily mean a new session has already been saved. A session is typically started when the application modifies attributes or performs an action that requires the session to be persisted. This helps read-only endpoints or requests that do not use sessions avoid creating unnecessary data.
 
-Nếu endpoint chỉ cần biết trạng thái đăng nhập, hãy đọc thuộc tính hiện có và tránh thay đổi session ngoài ý muốn. Nếu ứng dụng ghi thuộc tính mới, WebSession được đánh dấu cần lưu theo cơ chế của repository.
+If an endpoint only needs to check login state, read existing attributes and avoid modifying the session unintentionally. If the application writes a new attribute, `WebSession` is marked as needing persistence according to the repository's mechanism.
 
-## 3. Vai trò của @EnableRedisWebSession
+## 3. Role of @EnableRedisWebSession
 
-`EnableRedisWebSession` bật tích hợp Spring Session Redis cho WebFlux. Annotation được đặt trên một class cấu hình Spring.
+`EnableRedisWebSession` enables Spring Session Redis integration for WebFlux. The annotation is placed on a Spring configuration class.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -86,30 +86,30 @@ public class ReactiveSessionConfiguration {
 }
 ~~~
 
-Trong ví dụ, thời gian không hoạt động tối đa được đặt là 1.800 giây, tương đương 30 phút. Hãy chọn giá trị phù hợp với chính sách bảo mật và trải nghiệm sản phẩm.
+In the example, the maximum inactive interval is set to 1,800 seconds, or 30 minutes. Choose a value that fits your security policy and product experience.
 
-Annotation này kích hoạt hạ tầng quản lý WebSession dựa trên Redis reactive. Repository cần một bean `ReactiveRedisConnectionFactory` để giao tiếp với Redis. Với Lettuce, `LettuceConnectionFactory` cung cấp API reactive phù hợp.
+This annotation activates the reactive Redis-based `WebSession` management infrastructure. The repository requires a `ReactiveRedisConnectionFactory` bean to communicate with Redis. With Lettuce, `LettuceConnectionFactory` provides the appropriate reactive API.
 
-### Các thành phần trong cấu hình
+### Components in the Configuration
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `EnableRedisWebSession` | Bật WebSession repository Redis cho WebFlux |
-| `ReactiveRedisConnectionFactory` | Cung cấp kết nối Redis reactive |
-| `LettuceConnectionFactory` | Factory dùng Lettuce, hỗ trợ cả API imperative và reactive |
-| `ReactiveRedisSessionRepository` | Quản lý dữ liệu WebSession trong Redis |
-| `WebSessionManager` | Tích hợp WebSession vào request/response WebFlux |
-| `WebSessionIdResolver` | Đọc và gửi định danh session theo giao thức HTTP |
+| `EnableRedisWebSession` | Enables the Redis `WebSession` repository for WebFlux |
+| `ReactiveRedisConnectionFactory` | Provides reactive Redis connections |
+| `LettuceConnectionFactory` | Lettuce-based factory supporting both imperative and reactive APIs |
+| `ReactiveRedisSessionRepository` | Manages `WebSession` data in Redis |
+| `WebSessionManager` | Integrates `WebSession` into WebFlux request/response processing |
+| `WebSessionIdResolver` | Reads and sends session identifiers over HTTP |
 
-Không cần tự tạo một repository thứ hai nếu annotation đã đăng ký repository cần thiết. Tạo thêm bean hoặc bật một cơ chế session khác có thể khiến ứng dụng có cấu hình trùng hoặc làm auto-configuration lùi lại.
+You do not need to create a second repository manually if the annotation already registers the required repository. Creating extra beans or enabling another session mechanism can cause duplicate configuration or cause auto-configuration to back off.
 
-### Chọn một cơ chế cấu hình
+### Choose One Configuration Mechanism
 
-Có thể để Spring Boot quản lý kết nối Redis bằng properties, hoặc tự khai báo Lettuce factory khi cần cấu hình client chi tiết. Không nên khai báo nhiều `RedisConnectionFactory` cạnh tranh nhau nếu không có yêu cầu định tuyến rõ ràng.
+You can let Spring Boot manage Redis connections via properties, or declare a Lettuce factory explicitly when detailed client configuration is required. Do not declare multiple competing `RedisConnectionFactory` beans unless there is an explicit routing requirement.
 
-## 4. Dependency cho WebFlux, Spring Session và Redis
+## 4. Dependencies for WebFlux, Spring Session, and Redis
 
-Với Gradle, dependency thường gồm:
+With Gradle, dependencies typically include:
 
 ~~~gradle
 dependencies {
@@ -119,21 +119,21 @@ dependencies {
 }
 ~~~
 
-Với Maven, khai báo các starter tương ứng và để Spring Boot dependency management quản lý phiên bản tương thích.
+With Maven, declare the corresponding starters and let Spring Boot dependency management manage compatible versions.
 
-Không tự pin version của Spring Session hoặc Spring Data Redis khác với BOM của Boot nếu chưa kiểm tra ma trận tương thích. Phiên bản Spring Framework, Spring Data Redis và Spring Session cần thuộc tập phiên bản hỗ trợ lẫn nhau.
+Do not pin versions of Spring Session or Spring Data Redis differently from Boot's BOM without checking the compatibility matrix. The versions of Spring Framework, Spring Data Redis, and Spring Session must belong to a mutually supported set.
 
-### Kiểm tra loại ứng dụng
+### Verify the Application Type
 
-Ứng dụng cần chạy trên WebFlux. Nếu đồng thời thêm Spring MVC starter, Spring Boot có thể chọn application type Servlet theo quy tắc auto-configuration. Hãy giữ classpath phù hợp với WebFlux hoặc cấu hình application type có chủ đích và xác minh runtime thực tế.
+The application must run on WebFlux. If the Spring MVC starter is also present, Spring Boot may choose the Servlet application type according to auto-configuration rules. Keep the classpath aligned with WebFlux or configure the application type intentionally and verify the actual runtime behavior.
 
-Không dùng cả hai annotation `EnableRedisWebSession` và `EnableRedisHttpSession` trong cùng một ứng dụng chỉ để thử nghiệm. Chọn đúng web stack và một cơ chế session tương ứng.
+Do not put both `EnableRedisWebSession` and `EnableRedisHttpSession` in the same application just to experiment. Choose the right web stack and its corresponding session mechanism.
 
-## 5. Cấu hình Lettuce qua Spring Boot
+## 5. Configuring Lettuce via Spring Boot
 
-Lettuce là Redis client được Spring Boot thường dùng mặc định khi có mặt trên classpath. Lettuce hỗ trợ giao tiếp reactive, do đó connection factory do Boot tạo có thể được sử dụng như `ReactiveRedisConnectionFactory`.
+Lettuce is the Redis client Spring Boot typically uses by default when present on the classpath. Lettuce supports reactive communication, so the connection factory created by Boot can be used as a `ReactiveRedisConnectionFactory`.
 
-Ví dụ cấu hình trong `application.properties`:
+Configuration example in `application.properties`:
 
 ~~~properties
 spring.data.redis.host=localhost
@@ -142,33 +142,33 @@ spring.data.redis.connect-timeout=2s
 spring.data.redis.timeout=2s
 ~~~
 
-Các thuộc tính thường gặp:
+Common properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.data.redis.host` | Host Redis |
-| `spring.data.redis.port` | Cổng Redis |
-| `spring.data.redis.username` | ACL username nếu Redis yêu cầu |
-| `spring.data.redis.password` | Mật khẩu hoặc ACL password |
-| `spring.data.redis.database` | Logical database được sử dụng |
-| `spring.data.redis.connect-timeout` | Thời gian chờ thiết lập kết nối |
-| `spring.data.redis.timeout` | Timeout lệnh theo cấu hình Boot/client |
+| `spring.data.redis.host` | Redis host |
+| `spring.data.redis.port` | Redis port |
+| `spring.data.redis.username` | ACL username if required by Redis |
+| `spring.data.redis.password` | Password or ACL password |
+| `spring.data.redis.database` | Logical database to use |
+| `spring.data.redis.connect-timeout` | Time allowed to establish a connection |
+| `spring.data.redis.timeout` | Command timeout per Boot/client configuration |
 
-Prefix properties có thể khác giữa các dòng Spring Boot. Với các dòng Boot hiện đại, nhóm property kết nối Redis thường nằm dưới `spring.data.redis.*`. Khi nâng cấp, đối chiếu configuration metadata của đúng release thay vì giữ nguyên prefix cũ một cách máy móc.
+Property prefixes can differ across Spring Boot lines. On modern Boot lines, Redis connection properties usually live under `spring.data.redis.*`. When upgrading, check the configuration metadata for that exact release instead of mechanically keeping old prefixes.
 
-Không ghi mật khẩu trực tiếp vào source control. Hãy cấp giá trị qua environment variable, secret manager hoặc hệ thống cấu hình bảo mật của nền tảng triển khai. Chỉ cấp ACL quyền truy cập database/key namespace mà ứng dụng cần.
+Do not commit passwords directly to source control. Supply values via environment variables, a secret manager, or your deployment platform's secure configuration system. Grant ACL permissions only for the database/key namespace the application needs.
 
-### Boot auto-configuration cung cấp gì?
+### What Does Boot Auto-Configuration Provide?
 
-Khi dependency và properties phù hợp, Boot có thể tạo `LettuceConnectionFactory` và expose nó dưới các interface connection factory của Spring Data Redis. `EnableRedisWebSession` sử dụng bean reactive phù hợp để tạo repository.
+When dependencies and properties are in place, Boot can create a `LettuceConnectionFactory` and expose it under Spring Data Redis's connection factory interfaces. `EnableRedisWebSession` uses the appropriate reactive bean to create the repository.
 
-Trong trường hợp này, không cần tự tạo một factory thứ hai. Trước khi thêm cấu hình Java, hãy kiểm tra application context đã có factory chưa.
+In that case, you do not need to create a second factory manually. Before adding Java configuration, check whether the application context already has a factory.
 
-## 6. Cấu hình Lettuce tường minh khi cần kiểm soát client
+## 6. Explicit Lettuce Configuration When Client Control Is Needed
 
-Nếu cần cấu hình command timeout hoặc một topology Redis cụ thể, có thể tự khai báo `LettuceConnectionFactory`.
+If you need to configure a command timeout or a specific Redis topology, you can declare `LettuceConnectionFactory` yourself.
 
-Ví dụ cho Redis standalone trong môi trường phát triển:
+Example for standalone Redis in a development environment:
 
 ~~~java
 import java.time.Duration;
@@ -197,51 +197,51 @@ public class LettuceConfiguration {
 }
 ~~~
 
-`LettuceConnectionFactory` triển khai cả `RedisConnectionFactory` và `ReactiveRedisConnectionFactory`. Điều đó cho phép cùng factory được sử dụng bởi thành phần imperative và reactive nếu ứng dụng có nhu cầu và cấu hình được thiết kế rõ.
+`LettuceConnectionFactory` implements both `RedisConnectionFactory` and `ReactiveRedisConnectionFactory`. This allows the same factory to be used by both imperative and reactive components if the application needs both and the configuration is designed clearly.
 
-Ví dụ này không đặt username hoặc password. Trong môi trường có xác thực, cấu hình chúng từ secret an toàn vào `RedisStandaloneConfiguration` hoặc dùng Boot properties. Không đặt credential cố định trong source code.
+This example does not set a username or password. In environments with authentication, configure them from a secure secret into `RedisStandaloneConfiguration` or use Boot properties. Do not hardcode credentials in source code.
 
-### Không trộn auto-config và custom factory một cách vô ý
+### Do Not Accidentally Mix Auto-Config and a Custom Factory
 
-Khi khai báo bean factory thủ công, auto-configuration của Boot có thể back off do đã có bean phù hợp. Vì vậy:
+When you declare a factory bean manually, Boot's auto-configuration may back off because a matching bean already exists. Therefore:
 
-- Chỉ tạo custom factory khi thật sự cần.
-- Dùng một bean factory rõ ràng cho repository session.
-- Nếu có nhiều Redis deployment, xác định factory nào được repository sử dụng.
-- Dùng qualifier hoặc cấu hình repository tường minh khi nhiều factory là yêu cầu thật.
-- Kiểm tra context sau khi khởi động để xác nhận factory đúng.
+- Create a custom factory only when genuinely needed.
+- Use one clear factory bean for the session repository.
+- If there are multiple Redis deployments, specify which factory the repository uses.
+- Use qualifiers or explicit repository configuration when multiple factories are a real requirement.
+- Inspect the context after startup to confirm the right factory is used.
 
-Đừng để một cache Redis dùng factory A còn session repository vô tình dùng factory B vì bean mặc định hoặc @Primary thay đổi.
+Do not let a Redis cache use factory A while the session repository accidentally uses factory B because the default bean or `@Primary` changed.
 
-## 7. Cấu hình timeout và thời hạn session
+## 7. Configuring Timeouts and Session Expiration
 
-Timeout của kết nối Redis và thời hạn session là hai loại thời gian khác nhau.
+Redis connection timeouts and session expiration are two different types of durations.
 
-| Thời hạn | Ý nghĩa |
+| Duration | Meaning |
 |---|---|
-| Connect timeout | Thời gian tối đa chờ thiết lập kết nối đến Redis |
-| Command timeout | Thời gian chờ một lệnh Redis hoàn tất |
-| Session idle timeout | Thời gian không hoạt động tối đa của WebSession |
-| Redis key TTL | Thời gian tồn tại vật lý của key session |
-| Cookie expiration | Thời gian client giữ cookie định danh |
+| Connect timeout | Maximum time to wait when establishing a connection to Redis |
+| Command timeout | Time to wait for a Redis command to complete |
+| Session idle timeout | Maximum inactive time for a `WebSession` |
+| Redis key TTL | Physical lifetime of the session key |
+| Cookie expiration | How long the client retains the identifier cookie |
 
-Trong ví dụ annotation:
+In the annotation example:
 
 ~~~java
 @EnableRedisWebSession(maxInactiveIntervalInSeconds = 1800)
 ~~~
 
-thời hạn không hoạt động của session là 30 phút. Repository dùng chính sách này để quản lý thời hạn dữ liệu. Không tăng command timeout để kéo dài session; hai cấu hình giải quyết hai vấn đề khác nhau.
+the session idle timeout is 30 minutes. The repository uses this policy to manage data expiration. Do not increase the command timeout to make sessions last longer; the two settings solve completely different problems.
 
-Một command timeout quá dài có thể khiến request giữ tài nguyên lâu khi Redis gặp sự cố. Một timeout quá ngắn có thể tạo lỗi giả khi mạng có độ trễ bình thường. Hãy đặt giá trị theo latency thực tế, SLA và chính sách retry.
+A command timeout that is too long can cause requests to hold resources for too long when Redis has issues. A timeout that is too short can trigger false failures under normal network latency. Set values based on actual latency, SLAs, and retry policies.
 
-Không dùng cookie expiration làm cơ chế duy nhất để kết thúc session. Dữ liệu phía server phải hết hạn theo repository, ngay cả khi client giữ cookie cũ.
+Do not use cookie expiration as the sole mechanism to end a session. Server-side data must expire according to the repository, even if the client retains an old cookie.
 
-## 8. WebSession trong reactive controller
+## 8. WebSession in a Reactive Controller
 
-Controller WebFlux thao tác session trong pipeline reactive.
+WebFlux controllers interact with sessions inside the reactive pipeline.
 
-Ví dụ tăng số lần truy cập:
+Example incrementing a visit counter:
 
 ~~~java
 import java.util.Map;
@@ -270,21 +270,21 @@ public class ReactiveSessionController {
 }
 ~~~
 
-Mỗi request gửi cùng cookie session sẽ đọc giá trị trước đó, tăng lên rồi ghi lại. Session được lưu thông qua repository khi WebFlux hoàn tất việc xử lý response và quá trình lưu session được thực hiện.
+Each request sending the same session cookie reads the previous value, increments it, and writes it back. The session is saved via the repository when WebFlux finishes processing the response and session persistence runs.
 
-Không gọi `block()` trong controller reactive để chờ session. Việc chặn event-loop thread làm giảm khả năng phục vụ đồng thời và có thể gây nghẽn toàn ứng dụng.
+Do not call `block()` in a reactive controller to wait for the session. Blocking an event-loop thread reduces concurrency and can stall the entire application.
 
-### Đọc session mà không tạo dữ liệu không cần thiết
+### Reading Sessions Without Creating Unnecessary Data
 
-Nếu chỉ cần đọc thuộc tính, không thay đổi session. Hãy tránh thêm thuộc tính mặc định hoặc cập nhật timestamp phụ trong mọi request nếu không cần thiết.
+If you only need to read attributes, do not modify the session. Avoid adding default attributes or updating auxiliary timestamps on every request if unnecessary.
 
-Một endpoint public không nên gọi session chỉ để kiểm tra một thông tin không liên quan. Mỗi lần sử dụng session đều có thể tạo thêm công việc truy xuất Redis.
+A public endpoint should not touch the session just to check unrelated information. Every session access can generate additional Redis operations.
 
-## 9. Invalidate và thay đổi Session ID
+## 9. Invalidating and Changing the Session ID
 
-WebFlux `WebSession` cung cấp các thao tác reactive để kết thúc hoặc thay đổi định danh phiên.
+WebFlux `WebSession` provides reactive operations to terminate or rotate the session identifier.
 
-Ví dụ logout:
+Logout example:
 
 ~~~java
 import org.springframework.web.server.ServerWebExchange;
@@ -297,9 +297,9 @@ public Mono<Void> logout(ServerWebExchange exchange) {
 }
 ~~~
 
-Thao tác invalidate trả về `Mono<Void>`. Hãy trả publisher đó về cho framework để quá trình kết thúc phiên nằm trong pipeline. Không gọi block để chờ.
+The invalidate operation returns `Mono<Void>`. Return that publisher to the framework so session termination stays inside the pipeline. Do not call `block` to wait.
 
-Khi cần thay Session ID sau xác thực, `WebSession` có phương thức `changeSessionId()` trả về publisher. Ví dụ:
+When the Session ID needs to be rotated after authentication, `WebSession` has a `changeSessionId()` method that returns a publisher. Example:
 
 ~~~java
 @PostMapping("/api/session/rotate-id")
@@ -311,19 +311,19 @@ public Mono<String> rotateId(ServerWebExchange exchange) {
 }
 ~~~
 
-Đổi ID thường được dùng để giảm nguy cơ session fixation sau khi người dùng đăng nhập hoặc thay đổi mức đặc quyền. Trong ứng dụng dùng Spring Security WebFlux, ưu tiên cấu hình session fixation protection của framework và tránh thực hiện thay đổi ID chồng lấn với cơ chế đó.
+ID rotation is commonly used to reduce session fixation risk after a user logs in or changes privilege levels. In applications using Spring Security WebFlux, prefer the framework's session fixation protection configuration and avoid performing overlapping ID changes on top of that mechanism.
 
-### Cookie và resolver trong WebFlux
+### Cookies and Resolvers in WebFlux
 
-WebFlux sử dụng `WebSessionIdResolver` thay cho `HttpSessionIdResolver` của Servlet. Cấu hình mặc định thường truyền WebSession ID qua cookie. Nếu tùy chỉnh cookie, hãy dùng API resolver dành cho WebFlux và thống nhất cookie name, path, domain và thuộc tính bảo mật giữa các instance.
+WebFlux uses `WebSessionIdResolver` instead of Servlet's `HttpSessionIdResolver`. The default configuration typically passes the `WebSession` ID via a cookie. If customizing the cookie, use the WebFlux resolver API and keep cookie name, path, domain, and security attributes consistent across instances.
 
-Không dùng `CookieHttpSessionIdResolver` của Servlet trong WebFlux. Đây là hai API thuộc hai web stack khác nhau.
+Do not use Servlet's `CookieHttpSessionIdResolver` in WebFlux. These are two APIs belonging to two different web stacks.
 
-## 10. Lettuce và mô hình non-blocking
+## 10. Lettuce and the Non-Blocking Model
 
-Lettuce dựa trên Netty và hỗ trợ reactive API của Spring Data Redis. Khi sử dụng trong WebFlux, thao tác Redis có thể được biểu diễn thành publisher và phối hợp với các publisher khác.
+Lettuce is built on Netty and supports Spring Data Redis's reactive API. When used in WebFlux, Redis operations can be represented as publishers and composed with other publishers.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 HTTP request
@@ -344,119 +344,119 @@ Lettuce reactive API
 Redis server
 ~~~
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Không gọi API blocking trong event-loop.
-- Không dùng `RedisTemplate` hoặc JDBC blocking trực tiếp trong reactive chain.
-- Với dữ liệu Redis nghiệp vụ cần thao tác reactive, cân nhắc `ReactiveRedisTemplate`.
-- Không tự tạo connection mới cho mỗi request nếu factory đã quản lý connection.
-- Đặt timeout cho kết nối và command.
-- Giới hạn concurrency ở các luồng downstream có năng lực hữu hạn.
+- Do not call blocking APIs on the event loop.
+- Do not use blocking `RedisTemplate` or JDBC directly inside a reactive chain.
+- For business Redis data requiring reactive operations, consider `ReactiveRedisTemplate`.
+- Do not create a new connection per request if the factory already manages connections.
+- Set timeouts for connections and commands.
+- Limit concurrency on downstream flows with finite capacity.
 
-Spring Session repository tự quản lý các thao tác session. Không tự ghi key session bằng `ReactiveRedisTemplate` vì có thể phá cấu trúc key, serialization, expiration hoặc metadata mà repository quản lý.
+The Spring Session repository manages session operations itself. Do not manually write session keys with `ReactiveRedisTemplate`, as this can break key structure, serialization, expiration, or metadata managed by the repository.
 
-### Vì sao không dùng Jedis blocking?
+### Why Not Use Blocking Jedis?
 
-Jedis chủ yếu cung cấp API imperative/blocking. Trong ứng dụng WebFlux, gọi lệnh blocking trên event-loop có thể giữ thread trong lúc chờ mạng và làm chậm nhiều request khác.
+Jedis primarily provides an imperative/blocking API. In a WebFlux application, calling blocking commands on the event loop can hold the thread while waiting on the network and slow down many other requests.
 
-Lettuce có reactive support và phù hợp với pipeline non-blocking. Nếu một ứng dụng vẫn cần thư viện blocking cho công việc riêng, hãy cô lập công việc đó trên scheduler phù hợp và không để nó chặn event-loop. Đối với session reactive, dùng factory hỗ trợ `ReactiveRedisConnectionFactory`.
+Lettuce has reactive support and fits a non-blocking pipeline. If an application still needs a blocking library for specific work, isolate that work on an appropriate scheduler and do not let it block the event loop. For reactive sessions, use a factory supporting `ReactiveRedisConnectionFactory`.
 
-## 11. Standalone, Sentinel và Cluster
+## 11. Standalone, Sentinel, and Cluster
 
-Lettuce có thể kết nối Redis standalone, Sentinel hoặc Cluster. Cần chọn cấu hình phù hợp với topology thật.
+Lettuce can connect to Redis standalone, Sentinel, or Cluster. Choose the configuration matching the actual topology.
 
-| Topology | Khi dùng | Điểm cần lưu ý |
+| Topology | When to Use | Points to Watch |
 |---|---|---|
-| Standalone | Phát triển hoặc hệ thống Redis đơn giản | Một endpoint; cần kế hoạch HA riêng |
-| Sentinel | Redis primary/replica có failover được Sentinel quản lý | Cấu hình danh sách Sentinel và master name |
-| Cluster | Phân mảnh dữ liệu và mở rộng theo shard | Client cần xử lý topology và redirect |
+| Standalone | Development or simple Redis setups | Single endpoint; requires separate HA plan |
+| Sentinel | Redis primary/replica with Sentinel-managed failover | Configure Sentinel list and master name |
+| Cluster | Data sharding and horizontal scaling | Client must handle topology and redirects |
 
-Ví dụ cấu hình Sentinel hoặc Cluster cần dùng class cấu hình tương ứng của Spring Data Redis. Không dùng cấu hình standalone rồi chỉ đổi host thành một node bất kỳ trong cluster nếu không hiểu topology.
+Sentinel or Cluster configurations require using the corresponding Spring Data Redis configuration classes. Do not use a standalone configuration and simply point the host at an arbitrary node in a cluster without understanding the topology.
 
-Với môi trường production:
+For production environments:
 
-- Dùng DNS/service discovery hoặc endpoint ổn định.
-- Bật TLS nếu kết nối đi qua mạng không tin cậy.
-- Dùng ACL username/password có quyền tối thiểu.
-- Kiểm tra failover và reconnect behavior.
-- Theo dõi latency, connection errors, command timeout và pool usage nếu có pool.
-- Kiểm thử session vẫn được tải sau failover.
+- Use DNS/service discovery or a stable endpoint.
+- Enable TLS if traffic crosses untrusted networks.
+- Use ACL username/password with least privilege.
+- Test failover and reconnect behavior.
+- Monitor latency, connection errors, command timeouts, and pool usage if pooling is enabled.
+- Verify that sessions remain readable after failover.
 
-### Connection pooling
+### Connection Pooling
 
-Lettuce connection có thể được chia sẻ và an toàn cho nhiều thao tác theo cách Spring Data Redis quản lý. Không mặc định rằng mọi ứng dụng reactive đều cần pool lớn.
+Lettuce connections can be shared and are safe for concurrent operations as managed by Spring Data Redis. Do not assume every reactive application needs a large pool.
 
-Chỉ cấu hình pool khi có yêu cầu đo đạc hoặc loại thao tác cần connection riêng. Nếu dùng pool, kiểm tra dependency hỗ trợ pool, giới hạn active/idle, thời gian chờ mượn connection và hành vi khi Redis chậm. Pool quá nhỏ có thể tạo hàng đợi; pool quá lớn có thể làm Redis chịu quá nhiều kết nối.
+Configure a pool only when measurements or specific operation types require dedicated connections. If pooling is used, check pool dependency support, active/idle limits, borrow wait times, and behavior when Redis is slow. Too small a pool can cause queueing; too large a pool can overload Redis with too many connections.
 
-## 12. Cấu hình namespace và nhiều instance
+## 12. Namespace Configuration and Multiple Instances
 
-Các instance WebFlux phải dùng chung cấu hình session tương thích. Nếu mỗi instance dùng namespace khác nhau, request chuyển instance sẽ không tìm thấy session.
+WebFlux instances must share a compatible session configuration. If each instance uses a different namespace, requests switching instances will not find the session.
 
-Ví dụ, một ứng dụng có thể dùng namespace riêng theo môi trường:
+For example, an application might use separate namespaces per environment:
 
 ~~~text
 shop:dev:web-session
 shop:prod:web-session
 ~~~
 
-Cấu hình namespace có thể được đặt qua thuộc tính annotation hoặc extension point mà phiên bản Spring Session hỗ trợ. Hãy kiểm tra API của đúng release trước khi thêm thuộc tính. Không dùng cùng namespace cho các ứng dụng không chia sẻ cùng định dạng session.
+Namespace configuration can be set via annotation attributes or extension points supported by your Spring Session version. Check the exact release API before adding attributes. Do not use the same namespace for applications that do not share the same session format.
 
-Các yếu tố cần thống nhất:
+Items that must match:
 
-- Redis endpoint và database/cluster.
-- Namespace session.
-- Serializer và định dạng thuộc tính.
+- Redis endpoint and database/cluster.
+- Session namespace.
+- Serializer and attribute format.
 - Session idle timeout.
-- Cookie resolver và thuộc tính cookie.
-- Phiên bản Spring Session tương thích trong rolling deployment.
+- Cookie resolver and cookie attributes.
+- Compatible Spring Session versions during rolling deployments.
 
-Nếu một instance dùng serializer khác, instance còn lại có thể tìm thấy session nhưng không khôi phục được thuộc tính. Nếu cookie name khác, client có thể không gửi đúng Session ID cho một instance.
+If one instance uses a different serializer, another instance may find the session but fail to restore its attributes. If the cookie name differs, clients may fail to send the right Session ID to an instance.
 
-## 13. Bảo mật và xử lý lỗi kết nối
+## 13. Security and Connection Error Handling
 
-Session ID là thông tin nhạy cảm dạng bearer. Người có ID và gửi lại được ID có thể tiếp tục phiên nếu repository còn dữ liệu hợp lệ.
+A Session ID is sensitive bearer data. Anyone who possesses and sends the ID can continue the session while valid data remains in the repository.
 
-Các biện pháp cần áp dụng:
+Measures to apply:
 
-- Dùng HTTPS.
-- Cookie session bật Secure và HttpOnly; chọn SameSite theo luồng ứng dụng.
-- Không đưa Session ID vào URL hoặc log.
-- Không log Redis password hoặc URI chứa credential.
-- Dùng Redis ACL với quyền tối thiểu.
-- Bảo vệ Redis khỏi truy cập công khai.
-- Giữ DTO session nhỏ và không lưu secret không cần thiết.
-- Kiểm soát CORS nếu frontend khác origin.
+- Use HTTPS.
+- Enable `Secure` and `HttpOnly` on session cookies; choose `SameSite` based on application flows.
+- Do not place Session IDs in URLs or logs.
+- Do not log Redis passwords or URIs containing credentials.
+- Use Redis ACLs with least privilege.
+- Protect Redis from public access.
+- Keep session DTOs small and avoid storing unnecessary secrets.
+- Control CORS if the frontend is on a different origin.
 
-### Khi Redis không khả dụng
+### When Redis Is Unavailable
 
-Nếu Redis mất kết nối, repository reactive không thể tải hoặc lưu session. Request sử dụng session có thể nhận lỗi từ pipeline. Không nên âm thầm tạo một session mới trong bộ nhớ local để giả lập trạng thái cũ; điều đó làm mất tính nhất quán giữa các instance.
+If Redis loses connectivity, the reactive repository cannot load or save sessions. Requests using sessions may receive errors from the pipeline. Do not silently create a new in-memory local session to mimic old state; that breaks consistency across instances.
 
-Hãy xác định chính sách lỗi:
+Define an error policy:
 
-- Endpoint nào có thể trả lỗi tạm thời và cho client retry.
-- Endpoint nào không được xử lý nếu không đọc được session.
-- Timeout và circuit breaker ở các dịch vụ downstream.
-- Cách báo lỗi không tiết lộ hạ tầng nội bộ.
-- Cách giám sát connection failure và latency.
+- Which endpoints can return temporary errors for the client to retry.
+- Which endpoints must not proceed if the session cannot be read.
+- Timeouts and circuit breakers for downstream services.
+- How to report errors without leaking internal infrastructure details.
+- How to monitor connection failures and latency.
 
-Không retry vô hạn trong reactive pipeline. Retry cần giới hạn số lần, backoff và chỉ áp dụng cho lỗi có thể hồi phục. Với thao tác ghi, phải xem xét khả năng lệnh đã được thực hiện ở Redis nhưng response bị mất; retry có thể cần idempotency.
+Do not retry infinitely in a reactive pipeline. Retries must have bounded attempts, backoff, and apply only to recoverable errors. For write operations, consider the possibility that the command executed on Redis but the response was lost; retries may require idempotency.
 
-## 14. Kiểm thử WebSession với Redis và WebTestClient
+## 14. Testing WebSession with Redis and WebTestClient
 
-Một test chỉ xác minh endpoint trả HTTP 200 chưa chứng minh session đã được lưu trong Redis. Cần kiểm tra cookie, thuộc tính session và việc khôi phục ở request tiếp theo.
+A test that only verifies an endpoint returns HTTP 200 does not prove the session was saved in Redis. You must check cookies, session attributes, and restoration on the next request.
 
-### Kiểm thử cùng client qua nhiều request
+### Testing Multiple Requests with the Same Client
 
-Một quy trình kiểm thử:
+A test workflow:
 
-1. Gửi request đến endpoint tăng counter.
-2. Nhận cookie WebSession ID trong response.
-3. Gửi request tiếp theo với cookie đó.
-4. Xác minh counter tăng từ giá trị trước đó.
-5. Gọi endpoint logout.
-6. Gửi lại ID cũ và xác minh session không còn được khôi phục.
+1. Send a request to the endpoint that increments the counter.
+2. Receive the `WebSession` ID cookie in the response.
+3. Send the next request with that cookie.
+4. Verify the counter incremented from the previous value.
+5. Call the logout endpoint.
+6. Resend the old ID and verify the session is no longer restored.
 
-Ví dụ kiểm thử với WebTestClient:
+Example testing with WebTestClient:
 
 ~~~java
 EntityExchangeResult<String> first = webTestClient.get()
@@ -479,111 +479,110 @@ webTestClient.get()
         .jsonPath("$.visits").isEqualTo(2);
 ~~~
 
-Ví dụ giả định cookie tên `SESSION` và endpoint trả JSON. Nếu ứng dụng dùng tên cookie khác, thay bằng tên đã cấu hình. Trong test đầy đủ, cần kiểm tra cookie không null trước khi lấy giá trị.
+The example assumes the cookie is named `SESSION` and the endpoint returns JSON. If the application uses a different cookie name, substitute the configured name. In full tests, check that the cookie is non-null before reading its value.
 
-### Kiểm thử bằng Redis thật
+### Testing with Real Redis
 
-Dùng Testcontainers hoặc Redis test instance để xác minh:
+Use Testcontainers or a test Redis instance to verify:
 
-- Repository reactive thực sự kết nối Redis.
-- Session được lưu sau request.
-- Session được khôi phục qua request tiếp theo.
-- Invalidate làm session không còn hợp lệ.
-- TTL được đặt theo cấu hình.
-- Serializer hoạt động với DTO được lưu.
+- The reactive repository actually connects to Redis.
+- Sessions are saved after requests.
+- Sessions are restored on subsequent requests.
+- Invalidation renders the session invalid.
+- TTL is set according to configuration.
+- The serializer works with stored DTOs.
 
-Mock WebSession không kiểm tra Redis connection, serialization hoặc TTL.
+Mocking `WebSession` does not test Redis connections, serialization, or TTL.
 
-### Kiểm thử nhiều instance
+### Multi-Instance Testing
 
-Khởi động hai application context hoặc hai instance cùng Redis, namespace và serializer:
+Start two application contexts or two instances sharing the same Redis, namespace, and serializer:
 
-1. Request tạo session đến instance A.
-2. Lấy cookie từ response.
-3. Gửi request đến instance B với cùng cookie.
-4. Xác minh B đọc được thuộc tính do A lưu.
-5. Cập nhật session tại B và đọc lại tại A.
+1. Send a session-creating request to instance A.
+2. Extract the cookie from the response.
+3. Send a request to instance B with the same cookie.
+4. Verify B reads the attributes saved by A.
+5. Update the session on B and read it back on A.
 
-Test này chứng minh dữ liệu session nằm ở kho chia sẻ thay vì bộ nhớ local của một instance.
+This test proves session data lives in the shared store rather than one instance's local memory.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-**Dùng @EnableRedisHttpSession trong WebFlux.**  
-Đó là annotation Servlet. Dùng `EnableRedisWebSession` cho reactive WebSession.
+**Using @EnableRedisHttpSession in WebFlux.**  
+That is a Servlet annotation. Use `EnableRedisWebSession` for reactive `WebSession`.
 
-**Không tìm thấy ReactiveRedisConnectionFactory.**  
-Kiểm tra Lettuce dependency, Redis starter, custom factory bean và điều kiện auto-configuration.
+**ReactiveRedisConnectionFactory not found.**  
+Check the Lettuce dependency, Redis starter, custom factory beans, and auto-configuration conditions.
 
-**Ứng dụng có RedisConnectionFactory nhưng session reactive không khởi động.**  
-Kiểm tra factory có triển khai `ReactiveRedisConnectionFactory` hay không. Factory imperative-only không đủ cho repository reactive.
+**The app has RedisConnectionFactory, but reactive sessions fail to start.**  
+Verify whether the factory implements `ReactiveRedisConnectionFactory`. An imperative-only factory is not enough for the reactive repository.
 
-**RedisTemplate hoạt động nhưng WebSession không lưu được.**  
-RedisTemplate chỉ chứng minh một đường kết nối/serializer khác hoạt động. Kiểm tra reactive factory và Spring Session repository.
+**RedisTemplate works, but WebSession fails to save.**  
+RedisTemplate only proves a different connection/serializer path works. Check the reactive factory and Spring Session repository.
 
-**Request reactive bị chậm hoặc nghẽn.**  
-Tìm lời gọi `block()`, Jedis blocking, JDBC hoặc HTTP client blocking trong event-loop. Chuyển sang reactive API hoặc cô lập blocking work.
+**Reactive requests are slow or stalled.**  
+Look for `block()`, blocking Jedis, JDBC, or blocking HTTP clients on the event loop. Switch to reactive APIs or isolate blocking work.
 
-**Mỗi request tạo một session mới.**  
-Kiểm tra cookie có được trả và gửi lại không, domain/path/SameSite/Secure, resolver và proxy.
+**Every request creates a new session.**  
+Check whether the cookie is returned and sent back, domain/path/SameSite/Secure settings, the resolver, and proxies.
 
-**Instance A đọc được nhưng B không đọc được.**  
-Kiểm tra Redis endpoint, namespace, serializer, cookie và phiên bản thư viện.
+**Instance A can read it, but B cannot.**  
+Check the Redis endpoint, namespace, serializer, cookie settings, and library versions.
 
-**Logout trả response nhưng session cũ vẫn tồn tại.**  
-Đảm bảo publisher từ `invalidate()` được trả về và hoàn tất; xác minh repository và cookie resolver.
+**Logout returns a response, but the old session still exists.**  
+Ensure the publisher returned by `invalidate()` is returned and completes; verify the repository and cookie resolver.
 
-**Redis timeout bị hiểu nhầm là session timeout.**  
-Connect/command timeout là thời gian chờ mạng/lệnh; session idle timeout là chính sách vòng đời WebSession.
+**Confusing Redis timeout with session timeout.**  
+Connect/command timeouts are network/command wait limits; session idle timeout is the `WebSession` lifecycle policy.
 
-## 16. Checklist cấu hình trước production
+## 16. Pre-Production Configuration Checklist
 
-- Ứng dụng được khởi chạy ở reactive WebFlux mode.
-- Có dependency Spring Session Redis và Lettuce tương thích.
-- Có đúng một Redis connection factory phù hợp với reactive API.
-- `EnableRedisWebSession` được bật đúng một lần nếu dùng cấu hình annotation.
-- Redis endpoint, ACL, password và TLS được cấu hình từ nguồn bảo mật.
-- Connect timeout và command timeout phù hợp latency thực tế.
-- Session idle timeout được chọn theo chính sách.
-- Cookie resolver có thuộc tính bảo mật phù hợp.
-- Namespace và serializer thống nhất giữa các instance.
-- Không có blocking call trong reactive event-loop.
-- Có metric về Redis latency, lỗi kết nối và session request.
-- Có integration test tạo, tải, cập nhật, invalidate và chia sẻ session.
-- Có kiểm thử failover hoặc reconnect theo topology Redis.
+- Application runs in reactive WebFlux mode.
+- Compatible Spring Session Redis and Lettuce dependencies are present.
+- Exactly one appropriate Redis connection factory for the reactive API is configured.
+- `EnableRedisWebSession` is enabled once if using annotation configuration.
+- Redis endpoint, ACL, password, and TLS are configured from secure sources.
+- Connect timeout and command timeout match real-world latency.
+- Session idle timeout is chosen per policy.
+- Cookie resolver has appropriate security attributes.
+- Namespace and serializer are consistent across instances.
+- No blocking calls exist on the reactive event loop.
+- Metrics exist for Redis latency, connection errors, and session requests.
+- Integration tests cover creating, loading, updating, invalidating, and sharing sessions.
+- Failover or reconnect behavior is tested according to the Redis topology.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. `EnableRedisWebSession` dùng cho Servlet hay WebFlux?
-2. Vì sao WebFlux dùng `WebSession` thay vì `HttpSession`?
-3. Repository reactive cần interface connection factory nào?
-4. Vì sao Lettuce phù hợp với WebFlux?
-5. `LettuceConnectionFactory` có thể cung cấp những loại connection factory nào?
-6. Connect timeout khác session idle timeout ở đâu?
-7. Vì sao không nên gọi `block()` trong controller reactive?
-8. Khi nào cần khai báo Lettuce factory thủ công thay vì dùng Boot auto-configuration?
-9. Vì sao nhiều instance cần cùng namespace và serializer?
-10. Cần kiểm thử những gì để xác minh WebSession được chia sẻ qua Redis?
-11. Vì sao RedisTemplate hoạt động không chứng minh reactive session repository đã được cấu hình đúng?
-12. Khi Redis không khả dụng, vì sao không nên âm thầm chuyển sang session local?
+1. Is `EnableRedisWebSession` used for Servlet or WebFlux?
+2. Why does WebFlux use `WebSession` instead of `HttpSession`?
+3. Which connection factory interface does the reactive repository require?
+4. Why is Lettuce a good fit for WebFlux?
+5. What connection factory types can `LettuceConnectionFactory` provide?
+6. How does connect timeout differ from session idle timeout?
+7. Why should you avoid calling `block()` in a reactive controller?
+8. When should you declare a Lettuce factory manually instead of relying on Boot auto-configuration?
+9. Why do multiple instances need the same namespace and serializer?
+10. What should you test to verify `WebSession` is shared via Redis?
+11. Why does a working `RedisTemplate` not prove the reactive session repository is configured properly?
+12. When Redis is unavailable, why should you not silently fall back to local sessions?
 
-### Gợi ý trả lời
+### Answer Key
 
 1. WebFlux.
-2. WebFlux dùng request/response reactive và quản lý session bằng publisher; WebSession phù hợp với mô hình đó.
+2. WebFlux uses reactive requests/responses and manages sessions with publishers; `WebSession` fits that model.
 3. `ReactiveRedisConnectionFactory`.
-4. Lettuce hỗ trợ API reactive/non-blocking thông qua Spring Data Redis.
-5. Nó triển khai cả `RedisConnectionFactory` và `ReactiveRedisConnectionFactory`.
-6. Connect timeout giới hạn thời gian mở kết nối; session idle timeout giới hạn thời gian phiên không hoạt động.
-7. Vì block giữ event-loop thread và làm giảm khả năng xử lý đồng thời.
-8. Khi cần cấu hình client hoặc topology riêng mà Boot properties không đáp ứng.
-9. Để instance khác tìm đúng session và deserialize được dữ liệu.
-10. Tạo session ở A, gửi cookie đến B, xác minh thuộc tính, cập nhật và kiểm tra invalidate.
-11. RedisTemplate có thể dùng imperative factory và serializer khác với repository reactive.
-12. Vì session local không chia sẻ giữa instance và làm sai trạng thái xác thực hoặc dữ liệu người dùng.
+4. Lettuce supports a reactive/non-blocking API through Spring Data Redis.
+5. It implements both `RedisConnectionFactory` and `ReactiveRedisConnectionFactory`.
+6. Connect timeout limits how long opening a connection may take; session idle timeout limits how long an inactive session remains valid.
+7. Because blocking holds an event-loop thread and reduces concurrency.
+8. When you need custom client or topology settings that Boot properties cannot express.
+9. So other instances can locate the right session and deserialize the data.
+10. Create a session on A, send the cookie to B, verify attributes, update them, and test invalidation.
+11. `RedisTemplate` may use an imperative factory and a different serializer than the reactive repository.
+12. Because local sessions are not shared across instances and corrupt authentication state or user data.
 
-## Kết luận
+## Conclusion
 
-`EnableRedisWebSession` bật Spring Session cho WebFlux và cần kết nối Redis reactive. Lettuce là lựa chọn phù hợp vì `LettuceConnectionFactory` cung cấp `ReactiveRedisConnectionFactory` cùng API Redis imperative. Có thể dùng Boot auto-configuration với properties hoặc khai báo factory tường minh khi cần kiểm soát client; cần tránh tạo factory trùng hoặc chọn sai bean.
+`EnableRedisWebSession` enables Spring Session for WebFlux and requires a reactive Redis connection. Lettuce is a suitable choice because `LettuceConnectionFactory` provides `ReactiveRedisConnectionFactory` alongside the imperative Redis API. You can use Boot auto-configuration with properties or declare a factory explicitly when client control is needed; avoid creating duplicate factories or selecting the wrong bean.
 
-WebFlux thao tác qua `WebSession` và publisher, vì vậy không chặn event-loop bằng API blocking. Session timeout, Redis command timeout và cookie expiration là các chính sách khác nhau. Trong môi trường nhiều instance, Redis endpoint, namespace, serializer và resolver phải tương thích. Hãy xác minh bằng WebTestClient và Redis thật các luồng tạo, đọc, cập nhật, invalidate, TTL và chia sẻ session trước khi triển khai production.
-
+WebFlux operates via `WebSession` and publishers, so do not block the event loop with blocking APIs. Session timeout, Redis command timeout, and cookie expiration are separate policies. In multi-instance environments, the Redis endpoint, namespace, serializer, and resolver must be compatible. Verify creation, reading, updating, invalidation, TTL, and session sharing using `WebTestClient` and real Redis before deploying to production.

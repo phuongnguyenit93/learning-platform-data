@@ -1,47 +1,47 @@
-# Giới hạn việc dùng danh tính người dùng để đọc–ghi dữ liệu thư mục
+# Restricting User Identities When Reading and Writing Directory Data
 
-> **Chương:** Spring Security  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP bằng mô hình repository và Spring LDAP `LdapTemplate`; ánh xạ entry phân cấp sang Java, hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Spring Security  
+> **Module:** SPRING_DATA_LDAP — accessing an LDAP directory service through Spring Data LDAP via the repository model and Spring LDAP `LdapTemplate`; mapping hierarchical entries to Java, understanding DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and testing with a directory.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt danh tính đã xác thực của người dùng với danh tính bind mà ứng dụng dùng để kết nối LDAP.
-2. Giải thích vì sao Spring Security LDAP bind thành công không làm cho các truy vấn LdapTemplate tiếp theo tự chạy dưới quyền của người dùng đó.
-3. Chọn giữa service account, bind theo người dùng và cơ chế delegated/proxy authorization.
-4. Thiết kế quyền đọc/ghi tối thiểu cho từng luồng nghiệp vụ.
-5. Bảo vệ ứng dụng khỏi confused-deputy khi service account có quyền rộng hơn người gọi.
-6. Dùng Spring Security method authorization để kiểm tra người dùng, tenant, resource và operation trước khi gọi LDAP.
-7. Giữ DN, filter, attribute và target OU trong phạm vi được kiểm soát.
-8. Xử lý credentials, connection pooling, async jobs, audit và revoke đúng cách.
-9. Kiểm thử quyền truy cập bằng cả application identity và user identity trên directory test.
+1. Distinguish the user's authenticated identity from the bind identity the application uses to connect to LDAP.
+2. Explain why a successful Spring Security LDAP bind does not make subsequent `LdapTemplate` queries automatically execute under that user's privileges.
+3. Choose among a service account, per-user bind, and delegated/proxy authorization mechanisms.
+4. Design least-privilege read/write permissions for each business flow.
+5. Protect the application from confused-deputy vulnerabilities when a service account holds broader permissions than the caller.
+6. Use Spring Security method authorization to verify user, tenant, resource, and operation before calling LDAP.
+7. Keep DNs, filters, attributes, and target OUs within controlled bounds.
+8. Handle credentials, connection pooling, async jobs, auditing, and revocation properly.
+9. Test access permissions using both the application identity and user identities against a test directory.
 
-## 1. Bài toán: ứng dụng xác thực người dùng nhưng kết nối LDAP bằng ai?
+## 1. The Problem: The App Authenticates Users, but Under Whose Identity Does It Connect to LDAP?
 
-Một ứng dụng quản lý nhân viên có endpoint cho phép người dùng:
+An employee management application exposes endpoints allowing users to:
 
-- Xem hồ sơ của chính mình;
-- Cập nhật số điện thoại của chính mình;
-- Tìm nhân viên trong danh bạ;
-- Quản trị thông tin của nhân viên trong phạm vi được giao.
+- View their own profile;
+- Update their own telephone number;
+- Search employees in the directory;
+- Administer employee data within an assigned scope.
 
-Ứng dụng dùng Spring Security để xác thực qua LDAP. Sau khi đăng nhập, code gọi `LdapTemplate` để đọc và cập nhật entry.
+The application uses Spring Security to authenticate via LDAP. After login, code invokes `LdapTemplate` to read and update entries.
 
-Một hiểu nhầm thường gặp là: “Người dùng đã đăng nhập bằng DN của họ, vậy `LdapTemplate` chắc chắn đang thao tác bằng quyền LDAP của người dùng đó.”
+A common misconception is: "The user logged in with their DN, so `LdapTemplate` must be operating with that user's LDAP permissions."
 
-Điều này **không tự động đúng**.
+This is **not automatically true**.
 
-Có thể hình dung hai danh tính riêng:
+Picture two separate identities:
 
-- **End-user identity:** người đang thực hiện request, được Spring Security biểu diễn bằng `Authentication`.
-- **LDAP bind identity:** danh tính thực sự dùng để mở LDAP context cho một operation, ví dụ `cn=app-reader,ou=services,...`.
+- **End-user identity:** the person making the request, represented in Spring Security by `Authentication`.
+- **LDAP bind identity:** the identity actually used to open an LDAP context for an operation, e.g., `cn=app-reader,ou=services,...`.
 
-Nếu `LdapTemplate` được cấu hình với service account, các operation của nó chạy dưới service account. LDAP server đánh giá ACL theo service account đó, không tự biết người dùng HTTP nào đang đứng sau request.
+If `LdapTemplate` is configured with a service account, its operations run under that service account. The LDAP server evaluates ACLs against that service account and does not automatically know which HTTP user is behind the request.
 
-## 2. Phân biệt authentication identity và LDAP operation identity
+## 2. Distinguishing Authentication Identity from LDAP Operation Identity
 
-Luồng thông thường khi dùng Spring Security LDAP bind authentication:
+Typical flow when using Spring Security LDAP bind authentication:
 
 ```mermaid
 sequenceDiagram
@@ -62,33 +62,33 @@ sequenceDiagram
     Template-->>App: Entry/result
 ```
 
-Ở giai đoạn authentication, Spring Security có thể dùng user DN và password để thực hiện bind. Context được dùng để xác thực không mặc nhiên trở thành context dùng cho mọi thao tác sau đó.
+During authentication, Spring Security may use the user DN and password to bind. The context used to authenticate does not by default become the context used for all subsequent operations.
 
-Một `LdapTemplate` được cấu hình với `ContextSource` dùng bind DN/password riêng sẽ mở context bằng danh tính đã cấu hình. Nó không tự lấy `Authentication.getName()` để bind lại, và cũng không tự kế thừa ACL của end user.
+An `LdapTemplate` configured with a `ContextSource` using a dedicated bind DN/password opens contexts under that configured identity. It does not pull `Authentication.getName()` to re-bind, nor does it automatically inherit the end user's ACLs.
 
-| Thành phần | Danh tính điển hình | Mục đích |
+| Component | Typical identity | Purpose |
 | --- | --- | --- |
-| Spring Security authentication | User DN + credentials tại thời điểm đăng nhập | Xác minh người dùng |
-| `SecurityContext` | Principal, authorities và authentication details | Xác định ai gọi ứng dụng |
-| Read `LdapTemplate` | LDAP read-only service account | Đọc dữ liệu trong phạm vi được cấp |
-| Write `LdapTemplate` | LDAP writer service account riêng | Thực hiện các thay đổi ứng dụng được phép |
-| Delegated user context | DN và credentials/token delegation của người dùng | Để directory áp dụng ACL theo end user nếu có yêu cầu |
+| Spring Security authentication | User DN + credentials at login time | Verify the user |
+| `SecurityContext` | Principal, authorities, and authentication details | Identify who called the app |
+| Read `LdapTemplate` | LDAP read-only service account | Read data within the granted scope |
+| Write `LdapTemplate` | Separate LDAP writer service account | Execute changes allowed by the app |
+| Delegated user context | User's DN and delegation credentials/tokens | Let the directory enforce per-user ACLs when required |
 
-**Authentication trả lời “ai đã đăng nhập?”. LDAP bind identity trả lời “directory đang thực thi operation dưới danh tính nào?”.** Hai câu hỏi liên quan nhưng không thể thay thế nhau.
+**Authentication answers "who logged in?". LDAP bind identity answers "under which identity is the directory executing this operation?".** Both questions are related, yet neither replaces the other.
 
-## 3. Spring Security LDAP bind không cấp một LDAP session lâu dài cho request
+## 3. Spring Security LDAP Bind Does Not Grant a Long-Lived LDAP Session to Requests
 
-Với bind authentication, Spring Security LDAP provider (thường dùng `BindAuthenticator`) tìm user DN theo cấu hình search rồi thử bind bằng credentials của người dùng. Nếu bind thành công, người dùng được xác thực. Bind này là bước xác minh credentials; ứng dụng không nhận một `DirContext` lâu dài để tái sử dụng cho các service call.
+With bind authentication, the Spring Security LDAP provider (typically using `BindAuthenticator`) resolves the user DN per search config and attempts a bind with the user's credentials. If the bind succeeds, the user is authenticated. This bind is a credential-verification step; the application does not receive a long-lived `DirContext` to reuse across service calls.
 
-Sau bước này:
+After this step:
 
-- Context phục vụ authentication có vòng đời riêng và được đóng/giải phóng theo flow của provider.
-- `SecurityContext` lưu principal và authorities; nó không phải một `DirContext` đang mở.
-- Credentials thường được xóa khỏi authentication sau khi xác thực thành công nếu credential erasure được bật.
-- Ứng dụng không nên đọc `Authentication.getCredentials()` để tìm lại password.
-- `LdapTemplate` dùng `ContextSource` của nó cho operation mới.
+- The authentication context has its own lifecycle and is closed/released per the provider's flow.
+- `SecurityContext` stores the principal and authorities; it is not an open `DirContext`.
+- Credentials are typically erased from `Authentication` after successful login when credential erasure is enabled.
+- The application should not read `Authentication.getCredentials()` to recover the password.
+- `LdapTemplate` uses its own `ContextSource` for new operations.
 
-Ví dụ cấu hình service account:
+Service account configuration example:
 
 ```yaml
 spring:
@@ -99,11 +99,11 @@ spring:
     password: "${LDAP_READ_BIND_PASSWORD}"
 ```
 
-Các repository và `LdapTemplate` dùng `ContextSource` do cấu hình này tạo ra sẽ truy cập directory theo service account tương ứng.
+Repositories and `LdapTemplate` instances using the `ContextSource` built from this config access the directory under that service account.
 
-Nếu application có writer account riêng, cấu hình một `ContextSource`/`LdapTemplate` khác với credentials và ACL write hẹp hơn. Không dùng một tài khoản directory có quyền quản trị rộng cho mọi luồng đọc và ghi.
+If the application has a separate writer account, configure a distinct `ContextSource`/`LdapTemplate` with separate credentials and narrower write ACLs. Never use one broadly privileged directory admin account for all read and write flows.
 
-### Không lấy password từ SecurityContext để tái sử dụng
+### Do Not Pull Passwords from `SecurityContext` for Reuse
 
 Anti-pattern:
 
@@ -111,77 +111,77 @@ Anti-pattern:
 Authentication authentication =
     SecurityContextHolder.getContext().getAuthentication();
 
-// Không làm: credentials có thể đã bị erase, không nên được dùng lại.
+// Do not do this: credentials may have been erased and should not be reused.
 String password = (String) authentication.getCredentials();
 ```
 
-Không lưu password trong session, JWT, cache hoặc object domain. Không cố bật lại việc giữ credentials chỉ để `LdapTemplate` có thể bind theo user sau login.
+Never store passwords in sessions, JWTs, caches, or domain objects. Never re-enable retaining credentials solely so `LdapTemplate` can bind as the user after login.
 
-Nếu cần delegated access, thiết kế một flow xác thực/delegation riêng có chủ đích, thời hạn và bảo vệ credentials phù hợp.
+If delegated access is required, design an explicit authentication/delegation flow with bounded lifetime and proper credential protection.
 
-## 4. Chọn mô hình danh tính cho từng use case
+## 4. Choosing an Identity Model per Use Case
 
-Không có một mô hình bind duy nhất phù hợp mọi thao tác.
+No single bind model fits every operation.
 
-| Mô hình | Directory nhìn thấy ai? | Dùng khi nào? | Điểm cần kiểm soát |
+| Model | Who does the directory see? | When to use? | What to control |
 | --- | --- | --- | --- |
-| **Service account** | Ứng dụng/service principal | Đọc danh bạ, đồng bộ, cập nhật dữ liệu do ứng dụng quản lý | Application authorization, ACL hẹp, audit actor riêng |
-| **Bind theo user** | Chính end user | Directory phải áp dụng ACL riêng của từng người | Credentials chỉ dùng tạm, không giữ context, TLS, chống pool reuse |
-| **Delegated/proxy authorization** | Danh tính được ủy quyền theo cơ chế server hỗ trợ | Tổ chức có hạ tầng delegation/SASL/proxy authorization | Cấu hình server, authz identity, audit và giới hạn delegation |
-| **Service account + policy ứng dụng** | Service account | Phần lớn ứng dụng web cần quyền nghiệp vụ có kiểm soát | Kiểm tra quyền của caller trước mọi operation |
+| **Service account** | Application/service principal | Reading directories, syncs, updating app-managed data | Application authorization, narrow ACLs, separate actor auditing |
+| **Per-user bind** | The end user themselves | Directory must enforce individual user ACLs | Ephemeral credentials only, never retain contexts, TLS, prevent pool reuse |
+| **Delegated/proxy authorization** | Delegated identity via server-supported mechanism | Organization has delegation/SASL/proxy authz infrastructure | Server config, authz identity, auditing, delegation limits |
+| **Service account + app policy** | Service account | Most web apps needing controlled business permissions | Check caller permissions before every operation |
 
-### 4.1. Service account cho dữ liệu ứng dụng quản lý
+### 4.1. Service Account for Application-Managed Data
 
-Đây là lựa chọn phổ biến cho web application:
+This is the common choice for web applications:
 
-1. Người dùng đăng nhập và được xác thực.
-2. Ứng dụng lấy subject/authorities từ `SecurityContext`.
-3. Application policy xác định người đó được đọc/ghi đối tượng nào.
-4. LDAP adapter dùng service account để thực hiện operation trong base/attribute allowlist.
-5. Audit lưu cả actor là end user và technical principal là service account.
+1. The user logs in and is authenticated.
+2. The application reads the subject/authorities from `SecurityContext`.
+3. Application policy determines which objects that user may read or write.
+4. The LDAP adapter uses a service account to execute the operation within a base/attribute allowlist.
+5. Auditing logs both the end-user actor and the technical principal (service account).
 
-Ưu điểm là không cần giữ password người dùng và có thể quản lý quyền LDAP theo một service identity ổn định. Rủi ro là service account thường nhìn thấy nhiều dữ liệu hơn từng end user. Vì vậy ứng dụng phải enforce authorization trước khi gọi LDAP.
+The upside is avoiding holding user passwords and managing LDAP access under a stable service identity. The risk is that the service account typically sees more data than any single end user. Therefore, the application must enforce authorization before calling LDAP.
 
-### 4.2. Bind theo user khi cần ACL của directory
+### 4.2. Per-User Bind When Directory ACLs Are Needed
 
-Nếu directory phải tự đánh giá quyền theo từng người dùng, application có thể mở một context bằng user DN và credentials được cung cấp trong một flow hợp lệ.
+If the directory itself must evaluate permissions per user, the application can open a context using the user's DN and credentials provided in a valid flow.
 
-Ví dụ, người dùng thực hiện một thao tác nhạy cảm và nhập lại password; ứng dụng dùng credentials đó cho đúng operation rồi đóng context.
+For example, a user performs a sensitive operation and re-enters their password; the application uses those credentials for that exact operation and then closes the context.
 
-Không phải mọi hệ thống dùng OIDC/SAML đều có password LDAP của người dùng. Access token không thể tự động đổi thành simple-bind password. Nếu đăng nhập qua Kerberos, SASL hoặc cơ chế delegation khác, cần dùng đúng cơ chế mà directory và identity provider hỗ trợ.
+Not every system using OIDC/SAML has the user's LDAP password. An access token cannot automatically be converted into a simple-bind password. If logging in via Kerberos, SASL, or another delegation scheme, use the exact mechanism supported by the directory and identity provider.
 
-### 4.3. Delegated/proxy authorization
+### 4.3. Delegated/Proxy Authorization
 
-Một số directory hỗ trợ proxy authorization control hoặc cơ chế SASL/Kerberos delegation. Client xác thực bằng một identity được phép ủy quyền rồi yêu cầu server thực thi operation dưới authorization identity khác.
+Some directories support a proxy authorization control or SASL/Kerberos delegation. The client authenticates with an identity permitted to delegate and asks the server to run the operation under another authorization identity.
 
-Đây là khả năng phụ thuộc server và cấu hình. Ví dụ LDAP Proxy Authorization Control được mô tả trong RFC 4370; không thể giả định mọi LDAP server đều hỗ trợ hoặc cho phép mọi bind identity dùng nó.
+This capability depends on server support and configuration. For instance, the LDAP Proxy Authorization Control is defined in RFC 4370; you cannot assume every LDAP server supports it or allows every bind identity to use it.
 
-Không giả lập delegation bằng cách ghi user DN vào log, đổi principal trong Java object hoặc tự đặt một field `actingAs`. Server phải thực sự xác minh và áp dụng authorization identity.
+Never simulate delegation by logging a user DN, swapping principals in a Java object, or setting a custom `actingAs` field. The server itself must verify and enforce the authorization identity.
 
-## 5. Quy tắc chọn service account hay user bind
+## 5. Rules for Choosing a Service Account vs. User Bind
 
-Hãy trả lời các câu hỏi sau trước khi triển khai:
+Answer these questions before implementing:
 
-1. Dữ liệu này thuộc quyền quản lý của ứng dụng hay thuộc quyền cá nhân trong directory?
-2. Directory ACL có yêu cầu operation phải chạy dưới chính user DN không?
-3. User đăng nhập bằng LDAP password, OIDC token, Kerberos hay SAML?
-4. Ứng dụng có được phép giữ credentials đủ lâu để thực hiện operation không?
-5. Có cần hỗ trợ delegated identity xuyên qua job/asynchronous workflow không?
-6. Nếu service account được dùng, policy ứng dụng có thể xác định target user/resource một cách đáng tin cậy không?
+1. Is this data application-managed or governed by personal rights in the directory?
+2. Do directory ACLs require operations to execute under the user's own DN?
+3. Do users log in with LDAP passwords, OIDC tokens, Kerberos, or SAML?
+4. Is the application permitted to hold credentials long enough to perform the operation?
+5. Must delegated identity carry across background jobs or async workflows?
+6. If using a service account, can application policy reliably determine the target user/resource?
 
-Gợi ý lựa chọn:
+Selection guidelines:
 
-- Danh bạ nhân viên read-only: service account chỉ đọc đúng OU và attributes.
-- Người dùng cập nhật số điện thoại trong hồ sơ do ứng dụng quản lý: service writer account hẹp + kiểm tra subject ownership.
-- Người dùng cần directory ACL trực tiếp quyết định quyền sửa entry: bind theo user hoặc delegated authorization đã được directory phê duyệt.
-- Job đồng bộ ban đêm: service account riêng cho job; không mang password của người dùng đã khởi tạo request vào job.
-- Quản trị OU: writer identity riêng, scope và attributes giới hạn, có approval/audit.
+- Read-only employee directory: service account reading only the target OU and attributes.
+- Users updating phone numbers in an app-managed profile: narrow writer service account + subject ownership check.
+- Users requiring directory ACLs to govern entry edits directly: per-user bind or directory-approved delegated authorization.
+- Nightly sync jobs: dedicated service account for the job; never carry initiating users' passwords into jobs.
+- OU administration: separate writer identity, constrained scope and attributes, with approval/auditing.
 
-## 6. Ngăn confused-deputy khi dùng service account
+## 6. Preventing Confused-Deputy Issues When Using a Service Account
 
-Một confused-deputy xảy ra khi ứng dụng có quyền LDAP rộng hơn người gọi và vô tình dùng quyền đó để thực hiện một yêu cầu mà người gọi không được phép.
+A confused-deputy vulnerability happens when the application holds broader LDAP privileges than the caller and unwittingly uses them to carry out a request the caller is not permitted to perform.
 
-Ví dụ endpoint:
+Endpoint example:
 
 ```http
 PATCH /api/directory/users/{subjectId}
@@ -190,9 +190,9 @@ PATCH /api/directory/users/{subjectId}
 }
 ```
 
-Nếu endpoint chuyển DN và attribute từ request thẳng vào `LdapTemplate` đang bind bằng service account có quyền sửa toàn bộ directory, caller có thể sửa entry mà họ không sở hữu.
+If the endpoint forwards the DN and attributes from the request straight to an `LdapTemplate` bound with a directory-wide writer service account, a caller can modify entries they do not own.
 
-### Ranh giới tin cậy
+### Trust Boundary
 
 ```mermaid
 flowchart TD
@@ -208,23 +208,23 @@ flowchart TD
     J --> K["Result + audit"]
 ```
 
-Không để HTTP caller tự quyết định:
+Never let the HTTP caller choose:
 
-- Bind DN hoặc LDAP principal;
-- Base DN hoặc search scope;
-- Target DN tùy ý;
-- Attribute name tùy ý;
-- `objectClass`, operational attributes hoặc password attributes;
-- Có được ghi/xóa entry hay không;
-- Tenant/resource scope của role.
+- The Bind DN or LDAP principal;
+- The Base DN or search scope;
+- An arbitrary target DN;
+- Arbitrary attribute names;
+- `objectClass`, operational attributes, or password attributes;
+- Whether writing/deleting an entry is allowed;
+- The role's tenant/resource scope.
 
-### 6.1. Resolve target từ stable subject ID
+### 6.1. Resolving Targets from a Stable Subject ID
 
-Request nên nhận một business identifier, ví dụ `employeeNumber`, user ID nội bộ hoặc subject key có namespace. Server-side resolver tìm DN trong base được phép.
+Requests should accept a business identifier such as `employeeNumber`, an internal user ID, or a namespaced subject key. A server-side resolver locates the DN within the permitted base.
 
-Không lấy `Authentication.getName()` rồi giả định nó luôn là DN. Principal có thể là username, email, OIDC subject hoặc object `UserDetails`, tùy authentication provider.
+Never take `Authentication.getName()` and assume it is always a DN. The principal may be a username, email, OIDC subject, or `UserDetails` object depending on the authentication provider.
 
-Nếu cần map current caller sang directory entry, dùng một resolver tin cậy dựa trên principal đã được xác thực:
+To map the current caller to a directory entry, use a trusted resolver grounded in the authenticated principal:
 
 ```java
 public record UserSubject(
@@ -237,11 +237,11 @@ public interface AuthenticatedSubjectResolver {
 }
 ```
 
-Resolver cần xác định chính xác claim/principal nào là stable subject và issuer/source nào đã xác thực nó. Không lấy subject ID từ body để thay thế caller identity.
+The resolver must define which claim/principal is the stable subject and which issuer/source authenticated it. Never accept a subject ID from the request body as a substitute for caller identity.
 
-### 6.2. Cố định base DN và attribute allowlist
+### 6.2. Fixing the Base DN and Attribute Allowlist
 
-Ví dụ policy ghi:
+Write policy example:
 
 ```java
 import java.util.Set;
@@ -263,20 +263,20 @@ public final class PersonWritePolicy {
 }
 ```
 
-Trong ứng dụng thật, policy có thể phụ thuộc operation/role/tenant, nhưng attribute name vẫn phải đến từ allowlist server-side. Không nhận tên attribute tùy ý từ request rồi đưa vào `LdapName`/`ModificationItem`.
+In a real application, the policy may also depend on operation, role, or tenant, yet attribute names must still come from a server-side allowlist. Never take arbitrary attribute names from requests and pass them into `LdapName`/`ModificationItem`.
 
-Không cho endpoint thông thường sửa:
+Never let regular endpoints edit:
 - `objectClass`;
-- `entryUUID`, `objectGUID` hoặc operational attributes;
-- `member`, `memberOf` hay group membership nếu use case không phải quản trị group;
-- `userPassword`, password hash hoặc authentication metadata;
-- DN/RDN nếu không có workflow rename/move riêng.
+- `entryUUID`, `objectGUID`, or operational attributes;
+- `member`, `memberOf`, or group memberships unless the use case is explicit group administration;
+- `userPassword`, password hashes, or authentication metadata;
+- DN/RDN outside dedicated rename/move workflows.
 
-## 7. Authorization trước khi gọi LdapTemplate
+## 7. Authorization Before Calling `LdapTemplate`
 
-Spring Security nên kiểm tra quyền ở tầng service, gần với thao tác dữ liệu. URL rule hữu ích nhưng không đủ để bảo vệ object-level access.
+Spring Security should check permissions at the service layer, close to data operations. URL rules are helpful but insufficient to protect object-level access.
 
-Ví dụ bật method security:
+Enabling method security example:
 
 ```java
 @Configuration
@@ -285,7 +285,7 @@ class SecurityConfiguration {
 }
 ```
 
-Một policy service có thể kiểm tra caller có quyền sửa subject đích hay không:
+A policy service can verify whether the caller is permitted to modify the target subject:
 
 ```java
 @Component("directoryPolicy")
@@ -313,7 +313,7 @@ public class DirectoryPolicy {
 }
 ```
 
-Áp dụng policy tại service:
+Enforcing policy on the service:
 
 ```java
 import javax.naming.Name;
@@ -343,7 +343,7 @@ public class PersonDirectoryService {
     public void updateTelephone(String subjectId, String telephone) {
         Name targetDn = dnResolver.requirePersonDn(subjectId);
 
-        // Attribute cố định bởi method; caller không chọn tên attribute.
+        // Attribute is fixed by the method; caller cannot choose the attribute name.
         ModificationItem change = new ModificationItem(
             DirContext.REPLACE_ATTRIBUTE,
             new BasicAttribute("telephoneNumber", telephone)
@@ -354,36 +354,36 @@ public class PersonDirectoryService {
 }
 ```
 
-Đoạn code minh họa cần các import JNDI/Spring phù hợp. `PersonDnResolver` phải tìm trong base DN cố định và trả DN tương đối với `ContextSource` base mà `LdapTemplate` đang dùng, đồng thời xác minh DN thuộc phạm vi ứng dụng quản lý.
+This illustrative code requires the appropriate JNDI/Spring imports. `PersonDnResolver` must search inside a fixed base DN, return a DN relative to the `ContextSource` base used by `LdapTemplate`, and verify that the DN falls within the application-managed scope.
 
-### Vì sao không chỉ dùng hasRole?
+### Why Is `hasRole` Alone Not Enough?
 
-`hasRole("DIRECTORY_ADMIN")` có thể chứng minh caller có một authority tổng quát, nhưng chưa chứng minh caller được sửa đúng subject/tenant/OU cụ thể.
+`hasRole("DIRECTORY_ADMIN")` can prove the caller holds a broad authority, but not that the caller may edit a specific subject, tenant, or OU.
 
-Đối với dữ liệu thuộc người dùng:
-- Kiểm tra self-service bằng stable subject ID;
-- Kiểm tra tenant ownership;
-- Kiểm tra admin scope có bao phủ target;
-- Kiểm tra operation cụ thể;
-- Kiểm tra field có được phép sửa;
-- Kiểm tra trạng thái nghiệp vụ (ví dụ account locked/terminated).
+For user-owned data:
+- Check self-service ownership using a stable subject ID;
+- Check tenant ownership;
+- Check whether the admin scope covers the target;
+- Check the exact operation;
+- Check whether the field is writable;
+- Check business status (such as locked or terminated accounts).
 
-Không cho role admin toàn cục tự động vượt qua mọi tenant boundary nếu nghiệp vụ không yêu cầu.
+Never let a global admin role cross tenant boundaries automatically unless business rules explicitly require it.
 
-## 8. Thiết kế reader và writer identity riêng
+## 8. Designing Separate Reader and Writer Identities
 
-Một ứng dụng có thể khai báo hai `LdapTemplate` với quyền khác nhau.
+An application can declare two `LdapTemplate` beans with distinct permissions.
 
-| Bean | LDAP identity | Quyền ví dụ |
+| Bean | LDAP identity | Example permissions |
 | --- | --- | --- |
-| `personReadLdapTemplate` | `cn=app-reader,...` | Search/read `uid`, `cn`, `mail`, `telephoneNumber` trong `ou=people` |
-| `personWriteLdapTemplate` | `cn=app-profile-writer,...` | Chỉ replace `telephoneNumber`/`mobile` trong phạm vi được giao |
-| `directorySyncLdapTemplate` | `cn=directory-sync,...` | Read attributes cần cho job đồng bộ |
-| User-bound context | DN người dùng | ACL cá nhân khi operation bắt buộc chạy dưới end user |
+| `personReadLdapTemplate` | `cn=app-reader,...` | Search/read `uid`, `cn`, `mail`, `telephoneNumber` in `ou=people` |
+| `personWriteLdapTemplate` | `cn=app-profile-writer,...` | Replace only `telephoneNumber`/`mobile` within assigned scope |
+| `directorySyncLdapTemplate` | `cn=directory-sync,...` | Read attributes needed by sync jobs |
+| User-bound context | User DN | Individual ACLs when an operation must run under the end user |
 
-Cấu hình reader/writer nên dùng các `ContextSource` riêng, credentials riêng và ACL riêng. Không chỉ đổi tên bean mà dùng chung một bind DN có quyền rộng.
+Reader and writer configurations should use separate `ContextSource` instances, separate credentials, and separate ACLs. Never merely rename beans while sharing one broadly privileged bind DN.
 
-Ví dụ cấu hình minh họa:
+Configuration example:
 
 ```java
 @Bean
@@ -403,15 +403,15 @@ LdapTemplate personReadLdapTemplate(
 }
 ```
 
-Tạo writer bean tương tự với writer DN/password và policy ACL riêng. Không truyền reader credentials sang writer bean.
+Create the writer bean similarly with writer DN/password and a dedicated ACL policy. Never pass reader credentials into the writer bean.
 
-Nếu ứng dụng có Spring Boot auto-configuration, đặt tên bean và `@Qualifier` rõ ràng để repository/adapter không vô tình inject nhầm template.
+If the application uses Spring Boot auto-configuration, use explicit bean names and `@Qualifier` annotations so repositories and adapters never inject the wrong template accidentally.
 
-## 9. Bind theo người dùng: chỉ dùng credentials trong một operation hẹp
+## 9. Per-User Bind: Using Credentials Only Within a Narrow Operation
 
-Có những use case cần directory áp dụng ACL theo user. `ContextSource` của Spring LDAP cung cấp `getContext(principal, credentials)` để mở context với principal/credentials được truyền cho lần gọi đó. Trong ví dụ, `fullUserDn` là DN đầy đủ dùng làm bind principal; search base rỗng `""` trỏ tới base context do `ContextSource` cấu hình.
+Some use cases require the directory to enforce per-user ACLs. Spring LDAP's `ContextSource` provides `getContext(principal, credentials)` to open a context with the principal/credentials passed for that call. In this example, `fullUserDn` is the full DN used as the bind principal; an empty search base `""` points to the base context configured on `ContextSource`.
 
-Ví dụ minh họa một operation đọc entry gốc của chính người dùng:
+Example reading the user's own root entry:
 
 ```java
 import javax.naming.NamingEnumeration;
@@ -451,7 +451,7 @@ public class UserBoundDirectoryProbe {
             try {
                 while (results.hasMore()) {
                     SearchResult result = results.next();
-                    // Map đúng các attribute đã allowlist.
+                    // Map strictly the allowlisted attributes.
                 }
             } finally {
                 results.close();
@@ -463,54 +463,54 @@ public class UserBoundDirectoryProbe {
 }
 ```
 
-Đây là ví dụ JNDI tối giản để thể hiện bind identity. Trong ứng dụng thực tế:
+This is a minimal JNDI example showing bind identity. In production applications:
 
-- `fullUserDn` phải được resolve từ danh tính đã xác thực hoặc directory lookup tin cậy; không nhận DN tùy ý từ caller.
-- Password phải được cung cấp lại qua flow bảo mật phù hợp; không lấy từ JWT hoặc giữ trong `SecurityContext`.
-- Chỉ thực hiện operation cần thiết rồi đóng `DirContext`.
-- Không đưa context vào field singleton, session, cache hoặc asynchronous task.
-- Không chia sẻ context giữa hai user.
-- Dùng LDAPS/StartTLS và kiểm tra certificate/hostname.
-- Xử lý bind failure, account lockout và throttling phù hợp.
+- `fullUserDn` must be resolved from an authenticated identity or trusted directory lookup; never accept an arbitrary DN from callers.
+- The password must be re-supplied through an appropriate security flow; never extract it from a JWT or keep it in `SecurityContext`.
+- Perform only the needed operation and close `DirContext` immediately.
+- Never store the context in singleton fields, sessions, caches, or async tasks.
+- Never share a context between two users.
+- Use LDAPS/StartTLS and verify certificates/hostnames.
+- Handle bind failures, account lockouts, and throttling appropriately.
 
-Một context đã bind bằng user chỉ có thể thực hiện những operation mà directory ACL cho user đó. Application authorization vẫn cần kiểm tra business rules; directory ACL không thay thế tenant/resource policy của ứng dụng.
+A user-bound context can perform only operations permitted to that user by directory ACLs. Application authorization must still enforce business rules; directory ACLs do not replace application tenant/resource policies.
 
-### Khi nào không nên bind lại bằng user?
+### When Should You Not Re-Bind as the User?
 
-- Ứng dụng đăng nhập bằng OIDC access token và không có user password LDAP;
-- Authentication provider đã xóa credentials sau login;
-- Operation được thực hiện bởi job sau khi HTTP request kết thúc;
-- Directory không cho phép simple bind hoặc user bind qua cơ chế hiện tại;
-- Hệ thống cần một service principal ổn định để audit và kiểm soát quyền.
+- The app logs in via OIDC access tokens and lacks the user's LDAP password;
+- The authentication provider erased credentials after login;
+- The operation executes in a background job after the HTTP request finishes;
+- The directory forbids simple bind or user bind under the current mechanism;
+- The system needs a stable service principal for auditing and access control.
 
-Trong những trường hợp đó, dùng service account với application policy hoặc triển khai delegated authentication được directory hỗ trợ.
+In those scenarios, use a service account with application policies or directory-supported delegated authentication.
 
-## 10. Connection pooling và nguy cơ trộn danh tính
+## 10. Connection Pooling and Identity Mixing Risks
 
-Connection pooling giúp giảm chi phí mở kết nối, nhưng phải giữ đúng ranh giới identity.
+Connection pooling reduces connection-opening overhead, but identity boundaries must stay intact.
 
-- Pool cho service account có thể dùng nếu toàn bộ context trong pool dùng cùng một principal và cấu hình bảo mật.
-- Không dùng chung một context đã bind cho user A để phục vụ user B.
-- Không đặt user-specific principal/credentials vào một pool dùng chung mà không có cơ chế phân vùng identity đã được kiểm chứng.
-- Không lưu `DirContext` trong singleton hoặc thread-local kéo dài qua request.
-- Khi rotate secret, cần làm mới hoặc drain các pooled connections đang dùng credential cũ.
-- Kiểm tra pool health và validation; một connection đã idle có thể bị server đóng.
+- A pool for a service account is safe if every context in the pool uses the exact same principal and security configuration.
+- Never reuse a context bound as user A to serve user B.
+- Never place user-specific principals/credentials into a shared pool without verified identity partitioning.
+- Never store a `DirContext` in a singleton or thread-local spanning requests.
+- When rotating secrets, refresh or drain pooled connections holding old credentials.
+- Configure pool health and validation; idle connections may be closed by the server.
 
-Nếu cần user bind, cách đơn giản và an toàn hơn thường là tạo context cho một operation/session ngắn, đóng ngay sau khi dùng, thay vì cố tối ưu bằng một pool đa danh tính.
+When per-user bind is necessary, creating a context for a short operation/session and closing it immediately is usually simpler and safer than attempting a multi-identity pool.
 
-## 11. Đọc và ghi theo quyền ứng dụng
+## 11. Reading and Writing Under Application Permissions
 
-### 11.1. Self-service read
+### 11.1. Self-Service Read
 
-Một user có thể được xem một số trường của chính họ. Luồng:
+A user may be permitted to view certain fields of their own profile. Flow:
 
-1. Resolve current subject từ `Authentication`;
-2. Resolve DN từ stable subject ID;
-3. Kiểm tra target chính là caller hoặc nằm trong delegated scope;
-4. Dùng reader account chỉ đọc attributes cần thiết;
-5. Map sang DTO không chứa field nhạy cảm.
+1. Resolve the current subject from `Authentication`;
+2. Resolve the DN from a stable subject ID;
+3. Verify the target is the caller or falls within a delegated scope;
+4. Use the reader account to fetch only required attributes;
+5. Map into a DTO containing no sensitive fields.
 
-Không trả toàn bộ LDAP entry ra API. Dùng projection có field allowlist:
+Never return the raw LDAP entry in API responses. Use a projection with allowlisted fields:
 
 ```java
 public record PersonProfileView(
@@ -520,23 +520,23 @@ public record PersonProfileView(
 ) {}
 ```
 
-Không đưa `userPassword`, group membership nội bộ, operational attributes hoặc thông tin nhạy cảm vào DTO chỉ vì LDAP search trả về chúng.
+Never include `userPassword`, internal group memberships, operational attributes, or sensitive metadata in DTOs simply because the LDAP search returned them.
 
-### 11.2. Self-service write
+### 11.2. Self-Service Write
 
-Một user chỉ được sửa một số thuộc tính, ví dụ `telephoneNumber`.
+A user may edit only specific attributes, such as `telephoneNumber`.
 
-Luồng:
+Flow:
 
-1. Xác thực caller;
-2. So sánh stable subject ID của caller với target;
-3. Validate giá trị theo domain rule;
-4. Chọn fixed target DN trong base OU;
-5. Chọn fixed attribute name từ allowlist;
-6. Gọi writer account có ACL chỉ cho phép sửa attribute đó;
-7. Audit actor, target, operation và kết quả.
+1. Authenticate the caller;
+2. Compare the caller's stable subject ID against the target;
+3. Validate the value against domain rules;
+4. Select the fixed target DN within the base OU;
+5. Select the fixed attribute name from an allowlist;
+6. Invoke the writer account whose ACL permits editing only that attribute;
+7. Audit actor, target, operation, and outcome.
 
-Ví dụ `ModificationItem`:
+`ModificationItem` example:
 
 ```java
 ModificationItem change = new ModificationItem(
@@ -547,32 +547,32 @@ ModificationItem change = new ModificationItem(
 writer.modifyAttributes(targetDn, new ModificationItem[] { change });
 ```
 
-Không dùng `REPLACE_ATTRIBUTE` cho attribute mà ứng dụng không sở hữu. Không cho caller truyền `ModificationItem[]` tùy ý.
+Never use `REPLACE_ATTRIBUTE` on attributes the application does not own. Never let callers pass arbitrary `ModificationItem[]` arrays.
 
-### 11.3. Admin write
+### 11.3. Admin Write
 
-Admin write cần policy bổ sung:
-- Role admin được cấp từ mapping allowlist có owner;
-- Target thuộc OU/tenant mà admin quản lý;
-- Operation nằm trong permission cụ thể;
-- Attribute nằm trong write allowlist;
-- Có audit và có thể cần approval;
-- Xóa entry hoặc đổi DN phải là workflow riêng.
+Admin writes need additional policies:
+- Admin role granted via an owned allowlist mapping;
+- Target resides in an OU/tenant managed by that admin;
+- Operation matches a specific permission;
+- Attribute is in the write allowlist;
+- Auditing and potentially approval workflows;
+- Deleting entries or changing DNs must be separate workflows.
 
-Đối với nhiều hệ thống, disable account hoặc đặt trạng thái inactive an toàn hơn delete vật lý. Việc disable phải tuân theo schema và policy của directory server.
+In many systems, disabling an account or marking it inactive is safer than physical deletion. Disabling must follow the directory server's schema and policies.
 
-## 12. LDAP filter và DN: tránh để caller điều khiển truy vấn
+## 12. LDAP Filters and DNs: Keep Callers from Controlling Queries
 
-Khi service account có quyền search rộng, filter injection có thể làm lộ nhiều entry hơn dự kiến.
+When a service account has broad search permissions, filter injection can expose far more entries than intended.
 
-Không nối chuỗi:
+Never concatenate strings:
 
 ```java
-// Không làm: input có thể thay đổi cấu trúc LDAP filter.
+// Do not do this: input can alter the LDAP filter structure.
 String filter = "(&(objectClass=inetOrgPerson)(uid=" + userInput + "))";
 ```
 
-Dùng query builder:
+Use the query builder:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -587,140 +587,140 @@ LdapQuery query = query()
     .and("uid").is(userInput);
 ```
 
-`LdapQueryBuilder` xử lý encoding giá trị assertion của filter. Tên attribute và base DN vẫn nên là hằng số/allowlist do ứng dụng quản lý.
+`LdapQueryBuilder` encodes filter assertion values. Attribute names and base DNs should still be application-controlled constants/allowlists.
 
-DN escaping và LDAP filter escaping là hai cú pháp khác nhau. Không dùng `LdapNameBuilder` để escape filter value và không dùng filter encoder để tạo DN.
+DN escaping and LDAP filter escaping are two different syntaxes. Never use `LdapNameBuilder` to escape filter values, and never use a filter encoder to build DNs.
 
-Không dùng target DN từ URL path nếu người gọi không được phép chọn tùy ý. Tốt hơn là nhận subject ID nghiệp vụ rồi resolve DN bên trong adapter.
+Never accept a target DN straight from a URL path unless callers are explicitly permitted to pick arbitrarily. Prefer accepting a business subject ID and resolving the DN inside the adapter.
 
-## 13. Async jobs và request context
+## 13. Async Jobs and Request Context
 
-Một job nền có thể chạy sau khi HTTP request kết thúc. `SecurityContext` không phải nơi lưu credentials LDAP cho job.
+A background job may run after the HTTP request has ended. `SecurityContext` is not a place to store LDAP credentials for jobs.
 
-Khi enqueue một công việc:
+When enqueueing work:
 
-- Ghi actor subject ID, source system và correlation ID;
-- Ghi target resource và operation đã được phê duyệt;
-- Không enqueue password, access token hoặc `DirContext`;
-- Job chạy bằng technical service account riêng;
-- Job re-check policy nếu quyền có thể thay đổi giữa lúc enqueue và lúc thực thi;
-- Audit cả requester và technical executor.
+- Record the actor subject ID, source system, and correlation ID;
+- Record the approved target resource and operation;
+- Never enqueue passwords, access tokens, or `DirContext` objects;
+- Run the job under a dedicated technical service account;
+- Have the job re-check policies if permissions could change between enqueue and execution;
+- Audit both the requester and the technical executor.
 
-Không tin rằng thread pool tự mang đúng `SecurityContext`. Nếu cần truyền security context, dùng cơ chế propagation có chủ đích và chỉ truyền thông tin cần thiết. Với job dài hạn, re-authorize bằng policy hiện tại hoặc approval snapshot đã được ký/ghi nhận theo business design.
+Never assume thread pools automatically carry the right `SecurityContext`. If security context propagation is needed, use explicit propagation carrying only necessary metadata. For long-running jobs, re-authorize against current policy or a signed/recorded approval snapshot per business design.
 
-## 14. Audit: ghi cả actor và technical principal
+## 14. Auditing: Record Both the Actor and the Technical Principal
 
-Khi `person-profile-writer` cập nhật entry cho Linh, directory server có thể chỉ thấy writer account. Ứng dụng cần audit bổ sung để trả lời ai yêu cầu thay đổi.
+When `person-profile-writer` updates Linh's entry, the directory server may see only the writer account. The application needs supplemental auditing to answer who requested the change.
 
-Một audit event có thể gồm:
+An audit event can include:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `actor_subject` | `CORP_LDAP:EMP-1001` | End user đã gọi ứng dụng |
-| `technical_principal` | `cn=app-profile-writer,...` | LDAP bind identity thực hiện operation |
-| `operation` | `REPLACE telephoneNumber` | Hành động |
-| `target_subject` | `CORP_LDAP:EMP-1002` | Đối tượng bị tác động |
-| `target_dn_ref` | DN đã mask hoặc reference nội bộ | Trace target mà không lộ dữ liệu không cần thiết |
+| `actor_subject` | `CORP_LDAP:EMP-1001` | End user who called the app |
+| `technical_principal` | `cn=app-profile-writer,...` | LDAP bind identity executing the operation |
+| `operation` | `REPLACE telephoneNumber` | Action performed |
+| `target_subject` | `CORP_LDAP:EMP-1002` | Affected target |
+| `target_dn_ref` | Masked DN or internal reference | Traces target without leaking unnecessary data |
 | `authorization_decision` | `ALLOW` | Policy result |
-| `correlation_id` | UUID | Nối log giữa service |
-| `timestamp` | UTC timestamp | Thời điểm |
-| `result` | `SUCCESS` / `DENIED` / `FAILED` | Kết quả |
+| `correlation_id` | UUID | Links logs across services |
+| `timestamp` | UTC timestamp | Event time |
+| `result` | `SUCCESS` / `DENIED` / `FAILED` | Outcome |
 
-Không log password, bind credentials, token, raw user attributes hoặc toàn bộ LDAP entry. Audit log cần chống sửa đổi và có retention policy.
+Never log passwords, bind credentials, tokens, raw user attributes, or full LDAP entries. Audit logs should be tamper-resistant with a defined retention policy.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Issues and Fixes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| User đăng nhập thành công nhưng LdapTemplate đọc bằng service account | ContextSource cấu hình service DN | Đây là hành vi dự kiến; thêm application authorization hoặc dùng delegated identity có chủ đích |
-| User có quyền LDAP nhưng app nhận insufficientAccessRights | App đang bind bằng service account khác | Kiểm tra bind identity thực tế; quyết định dùng service account ACL hay user bind |
-| App đọc được entry mà user không được xem | Service account có quyền rộng, thiếu object-level authorization | Kiểm tra subject ownership/tenant trước LDAP call |
-| `Authentication.getCredentials()` là null | Credentials đã bị erase sau authentication | Không phụ thuộc password sau login; dùng service account hoặc delegation |
-| Request sửa được DN của người khác | Target DN lấy trực tiếp từ caller | Resolve target từ stable ID và authorize trước operation |
-| Role đúng nhưng vẫn sửa được attribute nhạy cảm | Writer ACL quá rộng hoặc field allowlist thiếu | Giới hạn LDAP ACL và application writable attributes |
-| User A nhìn thấy dữ liệu của user B sau request trước | Context/pool bị chia sẻ sai giữa identities | Không chia sẻ user-bound context; phân vùng pool đã kiểm chứng |
-| Job nền chạy mà không có SecurityContext | Request thread kết thúc hoặc context không propagate | Truyền actor ID/correlation ID, re-authorize và dùng job service identity |
-| Filter trả quá nhiều entries | Nối filter input thô hoặc base quá rộng | Query builder, fixed base/scope và result limits |
-| Writer account có thể xóa toàn OU | ACL cấp quyền rộng hơn use case | Tạo writer account/ACL hẹp và tách delete workflow |
-| Secret rotate nhưng LDAP operation vẫn dùng secret cũ | Pooled context hoặc bean chưa refresh | Drain pool/rollout cấu hình và kiểm tra credential version |
-| Directory audit chỉ thấy app account | Operation chạy bằng service identity | Ghi application audit có actor và technical principal |
+| User logs in successfully, yet `LdapTemplate` reads using a service account | `ContextSource` configured with service DN | Expected behavior; add app authorization or use intentional delegated identity |
+| User has LDAP rights, yet app gets `insufficientAccessRights` | App is binding with a different service account | Check actual bind identity; decide between service-account ACL or user bind |
+| App reads entries the user shouldn't see | Broad service account permissions, missing object-level authz | Enforce subject ownership/tenant checks before LDAP calls |
+| `Authentication.getCredentials()` is null | Credentials erased after authentication | Do not rely on passwords post-login; use service account or delegation |
+| Request modifies another person's DN | Target DN taken directly from caller | Resolve target from stable ID and authorize before operating |
+| Valid role still edits sensitive attributes | Overly broad writer ACL or missing field allowlist | Restrict LDAP ACLs and application writable attributes |
+| User A sees User B's data after prior request | Context/pool wrongly shared across identities | Never share user-bound contexts; use verified pool isolation |
+| Background job runs without `SecurityContext` | Request thread ended or context not propagated | Pass actor ID/correlation ID, re-authorize, use job service identity |
+| Filter returns too many entries | Raw filter concatenation or overly broad base | Use query builder, fixed base/scope, and result limits |
+| Writer account can delete an entire OU | ACL broader than the use case | Create narrow writer account/ACL and separate delete workflows |
+| Secret rotated, yet LDAP ops still use old secret | Pooled contexts or beans not refreshed | Drain pools/roll out config and check credential version |
+| Directory audit shows only the app account | Operation ran under service identity | Emit app audits recording both actor and technical principal |
 
-## 16. Ma trận kiểm thử bảo mật
+## 16. Security Test Matrix
 
-Dùng directory test với các tài khoản riêng: reader, profile-writer, user A, user B và directory admin. Không thử quyền ghi/xóa trên production.
+Use a test directory with dedicated accounts: reader, profile-writer, user A, user B, and directory admin. Never test write/delete permissions in production.
 
-| Test | Setup | Kỳ vọng |
+| Test | Setup | Expected outcome |
 | --- | --- | --- |
-| **T1 — End-user authentication** | User A bind credentials đúng | Spring Security xác thực A |
-| **T2 — Service account identity** | LdapTemplate dùng reader DN | Directory thấy reader principal |
-| **T3 — Authentication does not delegate** | User A login, sau đó gọi LdapTemplate | Operation vẫn chạy bằng configured service account |
-| **T4 — Self read** | A đọc profile của A | Cho phép đúng các field được phép |
-| **T5 — Cross-user read** | A yêu cầu profile của B | Deny nếu không có delegated/admin scope |
-| **T6 — Self update** | A cập nhật telephone của A | Writer chỉ sửa attribute allowlist |
-| **T7 — Cross-user update** | A cập nhật telephone của B | Deny trước LDAP operation |
-| **T8 — Forbidden attribute** | Caller yêu cầu userPassword hoặc member | Request bị từ chối |
-| **T9 — Target DN tampering** | Caller gửi DN của executive OU | Server-side resolver không dùng DN tùy ý |
-| **T10 — Filter injection** | UID chứa ký tự LDAP filter đặc biệt | Query builder encode value, không mở rộng kết quả |
-| **T11 — User-bound bind** | A cung cấp credentials qua flow hợp lệ | Directory áp dụng ACL của A; context được đóng |
-| **T12 — Wrong user credentials** | Password A sai | Bind fail; không fallback sang service account để thực hiện thay A |
-| **T13 — Credentials erased** | Authentication đã hoàn tất | Code không đọc/reuse Authentication.getCredentials() |
-| **T14 — Pool isolation** | Hai user thực hiện bind riêng liên tiếp | Không dùng nhầm context/identity giữa user |
-| **T15 — Async operation** | Job chạy sau request | Job dùng service identity riêng và audit actor |
-| **T16 — Tenant boundary** | Admin tenant A sửa entry tenant B | Deny |
-| **T17 — Writer ACL** | Writer thử modify/delete OU ngoài scope | Directory từ chối |
-| **T18 — Audit attribution** | Service account cập nhật thay user | Audit có cả actor và technical principal |
-| **T19 — Secret rotation** | Reader/writer credentials được rotate | Pool/context cũ được drain và operation dùng secret mới |
-| **T20 — LDAP unavailable** | Directory timeout | Không báo update thành công; không bỏ qua lỗi authorization |
+| **T1 — End-user authentication** | User A binds with valid credentials | Spring Security authenticates A |
+| **T2 — Service account identity** | `LdapTemplate` uses reader DN | Directory sees reader principal |
+| **T3 — Authentication does not delegate** | User A logs in, then calls `LdapTemplate` | Operation still runs under configured service account |
+| **T4 — Self read** | A reads A's profile | Returns only permitted fields |
+| **T5 — Cross-user read** | A requests B's profile | Denied without delegated/admin scope |
+| **T6 — Self update** | A updates A's telephone | Writer edits only allowlisted attribute |
+| **T7 — Cross-user update** | A updates B's telephone | Denied before LDAP operation |
+| **T8 — Forbidden attribute** | Caller requests `userPassword` or `member` | Request rejected |
+| **T9 — Target DN tampering** | Caller sends DN of executive OU | Server-side resolver ignores arbitrary DN |
+| **T10 — Filter injection** | UID contains LDAP filter metacharacters | Query builder encodes value; results not expanded |
+| **T11 — User-bound bind** | A supplies credentials via valid flow | Directory applies A's ACL; context closed |
+| **T12 — Wrong user credentials** | A's password is wrong | Bind fails; never falls back to service account on A's behalf |
+| **T13 — Credentials erased** | Authentication completed | Code never reads/reuses `Authentication.getCredentials()` |
+| **T14 — Pool isolation** | Two users bind sequentially | No mis-used context/identity across users |
+| **T15 — Async operation** | Job runs after request | Job uses separate service identity and audits actor |
+| **T16 — Tenant boundary** | Tenant A admin edits tenant B entry | Denied |
+| **T17 — Writer ACL** | Writer tries modifying/deleting out-of-scope OU | Directory rejects |
+| **T18 — Audit attribution** | Service account updates on user's behalf | Audit records both actor and technical principal |
+| **T19 — Secret rotation** | Reader/writer credentials rotated | Old pools/contexts drained; operations use new secret |
+| **T20 — LDAP unavailable** | Directory times out | Never reports update succeeded; never bypasses authorization errors |
 
-Ngoài mock service, cần integration test xác nhận bind DN thực tế. Mock `LdapOperations` không thể chứng minh server đang nhìn thấy user identity hay service identity.
+Beyond mocked services, write integration tests verifying actual bind DNs. Mocking `LdapOperations` cannot prove whether the server sees a user identity or a service identity.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Đã phân biệt `Authentication` principal với LDAP bind principal.
-- [ ] Đã xác định `ContextSource` nào được dùng cho từng `LdapTemplate`.
-- [ ] Không giả định bind authentication tạo session LDAP dùng lại sau login.
-- [ ] Không lấy password từ `Authentication.getCredentials()` sau authentication.
-- [ ] Reader và writer service accounts có quyền tối thiểu và credentials riêng.
-- [ ] Application authorization kiểm tra subject, target, tenant và operation trước LDAP call.
-- [ ] Target DN được resolve từ stable subject ID trong fixed base DN.
-- [ ] Attribute write được allowlist; cấm field nhạy cảm/operational.
-- [ ] Query dùng `LdapQueryBuilder` hoặc filter encoder đúng chuẩn.
-- [ ] User-bound context chỉ sống trong operation hẹp và luôn được đóng.
-- [ ] Không chia sẻ user-bound `DirContext` qua request/user/thread.
-- [ ] Delegated/proxy authorization chỉ dùng khi server support và policy cho phép.
-- [ ] Async job dùng technical identity và audit actor riêng.
-- [ ] Audit ghi actor, technical principal, target, operation và correlation ID.
-- [ ] Cache/pool được làm mới khi secret rotate.
-- [ ] Có integration test chứng minh identity và ACL thực tế.
-- [ ] Có quy trình revoke, disable và review quyền writer.
+- [ ] Distinguished `Authentication` principal from LDAP bind principal.
+- [ ] Identified which `ContextSource` backs each `LdapTemplate`.
+- [ ] Never assumed bind authentication creates a reusable post-login LDAP session.
+- [ ] Never retrieved passwords from `Authentication.getCredentials()` after authentication.
+- [ ] Reader and writer service accounts have least-privilege rights and separate credentials.
+- [ ] Application authorization checks subject, target, tenant, and operation before LDAP calls.
+- [ ] Target DNs are resolved from stable subject IDs within a fixed base DN.
+- [ ] Writable attributes are allowlisted; sensitive/operational fields are forbidden.
+- [ ] Queries use `LdapQueryBuilder` or standard filter encoding.
+- [ ] User-bound contexts live only for the narrow operation and are always closed.
+- [ ] User-bound `DirContext` instances are never shared across requests/users/threads.
+- [ ] Delegated/proxy authorization is used only when server-supported and policy-approved.
+- [ ] Async jobs use a separate technical identity and audit actor.
+- [ ] Audits record actor, technical principal, target, operation, and correlation ID.
+- [ ] Caches/pools are refreshed when secrets rotate.
+- [ ] Integration tests verify real identities and ACLs.
+- [ ] Processes exist to revoke, disable, and review writer permissions.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-**Câu 1.** Người dùng bind LDAP thành công khi đăng nhập. `LdapTemplate` dùng service account sẽ thực hiện operation dưới danh tính nào?  
-**Đáp án:** Service account cấu hình trong `ContextSource` của `LdapTemplate`. Authentication context không tự trở thành LDAP context cho các operation tiếp theo.
+**Question 1.** A user binds to LDAP successfully at login. Under which identity will an `LdapTemplate` configured with a service account run operations?  
+**Answer:** The service account configured in `LdapTemplate`'s `ContextSource`. The authentication context does not automatically become the LDAP context for subsequent operations.
 
-**Câu 2.** Vì sao không đọc `Authentication.getCredentials()` để bind lại sau login?  
-**Đáp án:** Credentials có thể đã bị erase, không nên lưu hoặc tái sử dụng password. Cần service account hoặc flow delegation được thiết kế riêng.
+**Question 2.** Why shouldn't you read `Authentication.getCredentials()` to re-bind after login?  
+**Answer:** Credentials may have been erased, and passwords should not be retained or reused. Use a service account or a purpose-built delegation flow.
 
-**Câu 3.** Nếu service account đọc được mọi user entry, ứng dụng có thể cho caller đọc DN bất kỳ không?  
-**Đáp án:** Không. Phải kiểm tra subject ownership, tenant/resource scope và permission trước khi gọi LDAP; nếu không ứng dụng trở thành confused deputy.
+**Question 3.** If a service account can read every user entry, may the application let callers read any DN?  
+**Answer:** No. Check subject ownership, tenant/resource scope, and permissions before calling LDAP; otherwise the application becomes a confused deputy.
 
-**Câu 4.** Khi nào nên bind theo user?  
-**Đáp án:** Khi directory ACL cần áp dụng trực tiếp cho user và ứng dụng có credentials/delegation hợp lệ trong một operation có kiểm soát.
+**Question 4.** When should you bind as the user?  
+**Answer:** When directory ACLs must apply directly to the user and the application holds valid credentials or delegation inside a controlled operation.
 
-**Câu 5.** Có thể dùng OIDC access token làm password cho LDAP simple bind không?  
-**Đáp án:** Không mặc định. Token chỉ dùng được nếu directory hỗ trợ một cơ chế token/SASL tương ứng và đã cấu hình; không thể coi token là password LDAP.
+**Question 5.** Can an OIDC access token be used as the password for an LDAP simple bind?  
+**Answer:** Not by default. A token works only if the directory supports and is configured for a matching token/SASL mechanism; never treat an OIDC token as an LDAP password.
 
-**Câu 6.** Vì sao phải tách reader và writer service account?  
-**Đáp án:** Để giới hạn blast radius và chỉ cấp quyền ghi cho đúng operation/attribute cần thiết.
+**Question 6.** Why must reader and writer service accounts be separated?  
+**Answer:** To limit blast radius and grant write permissions solely to the necessary operations and attributes.
 
-**Câu 7.** Vì sao không nhận target DN trực tiếp từ HTTP request?  
-**Đáp án:** Caller có thể thay DN để nhắm tới entry ngoài phạm vi. Hãy resolve DN từ stable subject ID và policy server-side.
+**Question 7.** Why must you never accept a target DN directly from an HTTP request?  
+**Answer:** Callers could substitute a DN targeting an out-of-scope entry. Resolve DNs from stable subject IDs and server-side policies.
 
-**Câu 8.** Directory log chỉ ghi writer service account. Làm sao biết ai yêu cầu thay đổi?  
-**Đáp án:** Application audit phải ghi end-user actor cùng technical principal, target, operation, thời điểm và correlation ID.
+**Question 8.** Directory logs record only the writer service account. How do you know who requested a change?  
+**Answer:** Application audits must record the end-user actor alongside the technical principal, target, operation, timestamp, and correlation ID.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — ContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextSource.html)
 - [Spring LDAP — LdapContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/LdapContextSource.html)
@@ -732,4 +732,3 @@ Ngoài mock service, cần integration test xác nhận bind DN thực tế. Moc
 - [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html)
 - [RFC 4370 — LDAP Proxied Authorization Control](https://www.rfc-editor.org/rfc/rfc4370.html)
 - [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515.html)
-

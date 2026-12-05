@@ -1,30 +1,30 @@
-# Bảo toàn liên kết từ đoạn truy xuất về tài liệu nguồn
+# Preserving Links from Retrieved Segments Back to Source Documents
 
-Trong ứng dụng tìm kiếm ngữ nghĩa, vector store thường trả về các `Document` đã được chia nhỏ để embedding và truy xuất. Người dùng cần biết mỗi đoạn đến từ tài liệu nào, phiên bản nào, trang hoặc mục nào, và có thể mở đúng nguồn để kiểm chứng nội dung. Nếu chỉ lưu văn bản chunk mà không giữ quan hệ với tài liệu gốc, kết quả tìm kiếm sẽ khó trích dẫn, khó kiểm tra và khó cập nhật khi nguồn thay đổi.
+In a semantic search application, the vector store usually returns `Document` objects that were split into smaller pieces for embedding and retrieval. Users need to know which document, version, page, or section each segment came from, and be able to open the exact source to verify the content. Storing only chunk text without preserving its relationship to the original document makes search results hard to cite, hard to verify, and hard to update when the source changes.
 
-Với Spring AI, `Document` chứa nội dung, ID và metadata. Khi nạp dữ liệu, hãy gắn một định danh nguồn ổn định và thông tin vị trí vào metadata của từng chunk. Khi tìm kiếm bằng `VectorStore.similaritySearch(...)`, các metadata này được trả lại cùng `Document`, giúp ứng dụng xây dựng liên kết đến tài liệu gốc.
+With Spring AI, `Document` holds content, an ID, and metadata. During ingestion, attach a stable source identifier and location metadata to every chunk. When searching with `VectorStore.similaritySearch(...)`, that metadata is returned alongside each `Document`, enabling the application to build links back to the source document.
 
-## 1. Vì sao cần giữ liên kết nguồn?
+## 1. Why Preserve Source Links?
 
-Giả sử một file hướng dẫn có 40 trang được chia thành nhiều chunk. Người dùng hỏi “Làm thế nào để xoay vòng khóa API?” và vector store tìm thấy một đoạn ở trang 17. Ứng dụng cần hiển thị đoạn trích cùng tiêu đề tài liệu và liên kết mở đúng trang 17. Nếu chỉ giữ nội dung chunk, ứng dụng không thể xác định đáng tin cậy trang hoặc nguồn ban đầu.
+Suppose a 40-page guide is split into many chunks. A user asks “How do I rotate an API key?” and the vector store finds a passage on page 17. The application needs to display the excerpt together with the document title and a link that opens page 17 directly. Storing only chunk text leaves the application unable to reliably determine the original page or source.
 
-Liên kết từ chunk về nguồn hỗ trợ nhiều chức năng:
+Links from chunks back to sources support several capabilities:
 
-- **Trích dẫn có thể kiểm chứng:** người đọc mở tài liệu gốc để xác nhận đoạn trả lời.
-- **Hiển thị ngữ cảnh:** cung cấp tiêu đề, trang, chương, mục hoặc vị trí của đoạn trích.
-- **Quản lý phiên bản:** xác định chunk thuộc phiên bản tài liệu nào khi nội dung nguồn thay đổi.
-- **Cập nhật và xóa:** tìm tất cả chunk thuộc một nguồn để thay thế hoặc thu hồi.
-- **Phân quyền:** kiểm tra người dùng có quyền đọc tài liệu nguồn trước khi tạo liên kết hoặc hiển thị nội dung.
+- **Verifiable citations:** readers can open the original document to confirm the answer passage.
+- **Context display:** provides title, page, chapter, section, or position of the excerpt.
+- **Version management:** identifies which document version a chunk belongs to when source content changes.
+- **Updates and deletions:** locates all chunks belonging to a source for replacement or revocation.
+- **Authorization:** verifies whether the user has permission to read the source document before generating links or displaying content.
 
-Liên kết nguồn là một phần của mô hình dữ liệu ingestion. Không nên đợi đến lúc truy vấn mới tìm cách suy đoán tài liệu gốc từ nội dung chunk.
+Source linking is part of the ingestion data model. Do not wait until query time to try guessing the source document from chunk text.
 
-## 2. Mô hình quan hệ giữa nguồn, trang và chunk
+## 2. Relationship Model Across Source, Page, and Chunk
 
-Một cách tổ chức phổ biến là quản lý ba cấp:
+A common organization manages three levels:
 
-1. **Source:** tài liệu gốc, có ID ổn định, tên, vị trí lưu trữ, phiên bản và quyền truy cập.
-2. **Page hoặc Section:** vị trí bên trong nguồn, chẳng hạn số trang PDF, tiêu đề mục hoặc đường dẫn heading.
-3. **Chunk:** đoạn văn bản nhỏ được embedding và lưu trong vector store. Mỗi chunk tham chiếu đến source và vị trí tương ứng.
+1. **Source:** the original document, with a stable ID, name, storage location, version, and access permissions.
+2. **Page or Section:** the location inside the source, such as a PDF page number, section title, or heading path.
+3. **Chunk:** a small text segment embedded and stored in the vector store. Each chunk references its corresponding source and location.
 
 ```mermaid
 flowchart TD
@@ -40,41 +40,41 @@ flowchart TD
     R --> L[Source link: handbook.pdf#page=17]
 ```
 
-Quan hệ có thể được biểu diễn bằng metadata của `Document`:
+This relationship can be expressed via `Document` metadata:
 
-| Metadata | Ví dụ | Mục đích |
+| Metadata | Example | Purpose |
 |---|---|---|
-| `sourceId` | `handbook-01` | Định danh tài liệu gốc trong hệ thống |
-| `sourceVersion` | `3` | Phiên bản nguồn đã tạo ra chunk |
-| `sourceTitle` | `Engineering Handbook` | Tiêu đề hiển thị |
-| `pageNumber` | `17` | Trang chứa nội dung chunk |
-| `section` | `API Key Rotation` | Mục hoặc heading của nội dung |
-| `chunkIndex` | `1` | Vị trí chunk trong trang hoặc section |
-| `chunkCount` | `4` | Tổng số chunk thuộc phạm vi chia tương ứng |
-| `chunkingVersion` | `token-800-v1` | Quy tắc chia đoạn đã dùng |
-| `tenantId` | `tenant-a` | Phạm vi dữ liệu cần áp dụng khi truy xuất |
+| `sourceId` | `handbook-01` | Identifies the original document in the system |
+| `sourceVersion` | `3` | Source version that produced the chunk |
+| `sourceTitle` | `Engineering Handbook` | Display title |
+| `pageNumber` | `17` | Page containing the chunk content |
+| `section` | `API Key Rotation` | Section or heading of the content |
+| `chunkIndex` | `1` | Position of the chunk within the page or section |
+| `chunkCount` | `4` | Total number of chunks in the corresponding split scope |
+| `chunkingVersion` | `token-800-v1` | Chunking rule set used |
+| `tenantId` | `tenant-a` | Data scope to enforce during retrieval |
 
-Tên trường metadata là quy ước của ứng dụng. Reader hoặc vector store có thể có metadata mặc định riêng; hãy chuẩn hóa chúng thành một bộ khóa nhất quán trước khi lưu.
+Metadata field names follow application conventions. Readers or vector stores may have their own default metadata; normalize them into a consistent key set before storing.
 
-## 3. Phân biệt ID của chunk và ID của tài liệu nguồn
+## 3. Distinguishing Chunk ID from Source Document ID
 
-`Document.getId()` định danh một `Document` được lưu hoặc trả về trong pipeline. Khi đã chia tài liệu thành nhiều đoạn, mỗi chunk cần một ID riêng để vector store phân biệt các bản ghi. `sourceId` là metadata do ứng dụng quản lý, dùng để liên kết nhiều chunk về cùng tài liệu gốc.
+`Document.getId()` identifies a `Document` stored or returned in the pipeline. Once a document is split into multiple segments, each chunk needs its own ID so the vector store can distinguish individual records. `sourceId` is application-managed metadata used to link multiple chunks back to the same source document.
 
-Ví dụ:
+Example:
 
-| Trường | Giá trị | Ý nghĩa |
+| Field | Value | Meaning |
 |---|---|---|
-| `Document.id` | `chunk-7f...` | ID duy nhất của một chunk |
-| `metadata.sourceId` | `handbook-01` | ID của tài liệu nguồn |
-| `metadata.sourceVersion` | `3` | Phiên bản tài liệu nguồn |
-| `metadata.pageNumber` | `17` | Trang của chunk |
-| `metadata.chunkIndex` | `1` | Thứ tự chunk trong trang |
+| `Document.id` | `chunk-7f...` | Unique ID of a single chunk |
+| `metadata.sourceId` | `handbook-01` | ID of the source document |
+| `metadata.sourceVersion` | `3` | Version of the source document |
+| `metadata.pageNumber` | `17` | Page of the chunk |
+| `metadata.chunkIndex` | `1` | Chunk index within the page |
 
-Không dùng chung một ID cho tất cả chunk của một tài liệu. Ngược lại, cũng không dùng ID chunk làm ID tài liệu nguồn vì một nguồn có thể có hàng trăm chunk. Quan hệ này cho phép truy vấn nhiều chunk nhưng vẫn gom chúng về đúng nguồn.
+Do not reuse one shared ID across all chunks of a document. Conversely, do not use a chunk ID as the source document ID because a single source can have hundreds of chunks. This relationship allows querying individual chunks while grouping them back to the right source.
 
-## 4. Gắn metadata nguồn ngay khi tạo Document
+## 4. Attaching Source Metadata When Creating Documents
 
-Khi đọc một trang hoặc một section, hãy tạo `Document` có metadata mô tả nguồn và vị trí. Ví dụ sau minh họa một trang đã được trích xuất từ PDF:
+When reading a page or section, create a `Document` with metadata describing the source and location. The following example illustrates a page extracted from a PDF:
 
 ```java
 import java.util.Map;
@@ -82,7 +82,7 @@ import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document pageDocument = new Document(
-    "Quản trị viên cần luân chuyển API key định kỳ và thu hồi khóa cũ sau khi xác nhận khóa mới hoạt động.",
+    "Administrators must rotate API keys periodically and revoke old keys after confirming the new key works.",
     Map.of(
         "sourceId", "handbook-01",
         "sourceVersion", "3",
@@ -94,13 +94,13 @@ Document pageDocument = new Document(
 );
 ```
 
-Nếu reader tạo `Document` từ PDF, metadata có thể đã chứa số trang hoặc tên file. Không giả định mọi reader dùng cùng tên khóa, cùng kiểu dữ liệu hoặc cùng cách đánh số trang. Hãy kiểm tra metadata reader trả về rồi ánh xạ về quy ước nội bộ, chẳng hạn thống nhất `pageNumber` là số nguyên bắt đầu từ 1.
+If a reader produces `Document` instances from a PDF, metadata may already contain a page number or file name. Do not assume every reader uses the same key names, data types, or page numbering scheme. Inspect what the reader returns and map it to internal conventions—for example, standardizing `pageNumber` as a 1-based integer.
 
-Đối với nguồn không có số trang như HTML hoặc bản ghi cơ sở dữ liệu, dùng thông tin vị trí phù hợp: URL chuẩn, heading, JSON path, record key hoặc ID của mục nội dung. Mục tiêu là mở được đúng nội dung gốc, không phải ép mọi nguồn vào mô hình trang PDF.
+For sources without page numbers such as HTML or database records, use appropriate location data: canonical URL, heading, JSON path, record key, or content section ID. The goal is opening the exact original content, not forcing every source into a PDF page model.
 
-## 5. Giữ metadata khi chia chunk
+## 5. Preserving Metadata During Chunking
 
-Khi chia một tài liệu thành nhiều chunk, từng chunk phải giữ lại metadata nguồn. Có thể bổ sung thêm `chunkIndex`, `chunkCount` và phiên bản quy tắc chia đoạn. Ví dụ sau dùng `TokenTextSplitter`, sau đó tạo lại `Document` cho từng chunk với metadata được sao chép tường minh:
+When splitting a document into multiple chunks, every chunk must retain source metadata. You can add `chunkIndex`, `chunkCount`, and the chunking rule version. The following example uses `TokenTextSplitter`, then recreates a `Document` for each chunk with explicitly copied metadata:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -149,22 +149,22 @@ public class SourceAwareChunker {
 }
 ```
 
-Đoạn code minh họa một trang được chia riêng, vì vậy mọi chunk sinh ra từ trang đó kế thừa `pageNumber` chính xác. Với tài liệu gồm nhiều trang, hãy tạo `pageDocument` cho từng trang rồi gọi `splitPage` cho từng trang. Nếu chia toàn bộ văn bản PDF thành một chuỗi duy nhất, không thể tự gán số trang chính xác cho chunk nếu reader hoặc splitter không cung cấp thông tin vị trí.
+This snippet illustrates splitting a single page independently, so every chunk produced from that page inherits the exact `pageNumber`. For multi-page documents, create a `pageDocument` per page and call `splitPage` on each. If you concatenate an entire PDF's text into a single string, you cannot accurately assign page numbers to chunks unless the reader or splitter provides location tracking.
 
-ID trong ví dụ được tạo ổn định từ source, version, page, quy tắc chia và index. Nếu nội dung nguồn thay đổi, tăng `sourceVersion`; nếu thay đổi quy tắc chunking, đổi `chunkingVersion`. Khi đó ID chunk mới không đè lên dữ liệu thuộc phiên bản hoặc cách chia cũ. Trong hệ thống thực tế, có thể dùng hash nội dung kết hợp các thành phần định danh thay cho UUID tên.
+IDs in this example are deterministically derived from source, version, page, chunking rule, and index. When source content changes, increment `sourceVersion`; when chunking rules change, update `chunkingVersion`. That way new chunk IDs do not overwrite data belonging to older versions or chunking schemes. In production systems, a content hash combined with identity components can be used instead of a name-based UUID.
 
-Không phải splitter nào cũng bảo toàn metadata tùy chỉnh theo cùng một cách. Vì vậy, hãy xác nhận metadata đầu ra hoặc sao chép từ `pageDocument` như ví dụ. Nếu cần trích dẫn chính xác theo đoạn ký tự, cần lưu thêm `startOffset` và `endOffset` do bước chia đoạn cung cấp; không tự suy ra offset từ `chunkIndex`.
+Not every splitter preserves custom metadata identically. Verify output metadata or explicitly copy it from `pageDocument` as shown. If exact character-range citations are required, also store `startOffset` and `endOffset` supplied by the splitting step; never infer character offsets from `chunkIndex`.
 
-## 6. Lưu chunk và truy xuất metadata cùng kết quả
+## 6. Storing Chunks and Retrieving Metadata With Results
 
-Sau khi tạo chunk, thêm chúng vào vector store:
+After creating chunks, add them to the vector store:
 
 ```java
 List<Document> chunks = sourceAwareChunker.splitPage(pageDocument);
 vectorStore.add(chunks);
 ```
 
-Khi tìm kiếm, mỗi `Document` được trả về có nội dung và metadata đã lưu:
+When searching, each returned `Document` includes its stored content and metadata:
 
 ```java
 import java.util.List;
@@ -173,7 +173,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 
 SearchRequest request = SearchRequest.builder()
-    .query("Làm thế nào để luân chuyển API key?")
+    .query("How do I rotate an API key?")
     .topK(5)
     .build();
 
@@ -190,18 +190,18 @@ for (Document match : matches) {
 }
 ```
 
-Ví dụ cho thấy cách đọc metadata của kết quả. Ở ứng dụng thật, không nên chỉ in ID và trang ra log; hãy chuyển chúng thành một đối tượng trích dẫn có cấu trúc để frontend hiển thị tiêu đề, đoạn trích và liên kết mở nguồn.
+This example shows how to read metadata from results. In a real application, do not just log IDs and pages; transform them into a structured citation object so the frontend can display the title, excerpt, and link to open the source.
 
-## 7. Xây dựng liên kết mở đúng tài liệu và vị trí
+## 7. Building Links to the Exact Document and Location
 
-Có hai cách phổ biến để tạo liên kết:
+There are two common approaches to building links:
 
-- **Nguồn có URL ổn định và được phép công khai:** lưu URL chuẩn trong metadata hoặc catalog, sau đó thêm fragment hoặc tham số vị trí theo khả năng của hệ thống nguồn. Với PDF viewer hỗ trợ fragment, liên kết có thể có dạng `https://docs.example.org/handbook.pdf#page=17`.
-- **Nguồn nằm trong hệ thống nội bộ:** lưu `sourceId` trong metadata, sau đó dùng service/catalog để tìm vị trí lưu trữ và tạo route nội bộ. Route phải kiểm tra quyền của người dùng trước khi trả file hoặc redirect.
+- **Sources with stable, publicly accessible URLs:** store the canonical URL in metadata or a catalog, then append a fragment or location parameter as supported by the source system. For a PDF viewer supporting fragments, the link might look like `https://docs.example.org/handbook.pdf#page=17`.
+- **Sources residing in internal systems:** store `sourceId` in metadata, then use a service/catalog to resolve storage location and build an internal route. That route must check user permissions before serving the file or redirecting.
 
-Với dữ liệu riêng tư, nên lưu `sourceId` và thông tin vị trí trong vector store, còn URL nội bộ, object key hoặc quyền truy cập được quản lý trong source catalog. Không lưu signed URL ngắn hạn như định danh lâu dài vì nó sẽ hết hạn. Khi trả kết quả, backend xác thực người dùng rồi mới tạo URL tải xuống hoặc liên kết có thời hạn.
+For private data, store `sourceId` and location details in the vector store while managing internal URLs, object keys, or access permissions in a source catalog. Never store short-lived signed URLs as long-term identifiers because they expire. When returning results, the backend authenticates the user first and then mints a download URL or time-bounded link.
 
-Ví dụ DTO cho kết quả tìm kiếm:
+Example DTO for search results:
 
 ```java
 public record SearchCitation(
@@ -214,7 +214,7 @@ public record SearchCitation(
 ) {}
 ```
 
-Service có thể chuyển kết quả vector thành citation bằng cách tra source catalog:
+A service can map vector results into citations by querying the source catalog:
 
 ```java
 List<SearchCitation> citations = matches.stream()
@@ -241,90 +241,90 @@ List<SearchCitation> citations = matches.stream()
     .toList();
 ```
 
-`SourceRecord`, `sourceCatalog` và `sourceLinkService` là các thành phần nghiệp vụ minh họa cần được triển khai trong ứng dụng. `findReadableSource` phải xác thực quyền đọc trước khi trả thông tin nguồn. Không tạo liên kết chỉ dựa trên `sourceId` do client gửi lên và không cho phép metadata tùy ý trở thành URL redirect để tránh lỗi truy cập trái phép hoặc open redirect.
+`SourceRecord`, `sourceCatalog`, and `sourceLinkService` are illustrative domain components to be implemented in the application. `findReadableSource` must verify read permissions before returning source details. Never construct links solely from a client-supplied `sourceId`, and never allow arbitrary metadata to become a redirect URL to avoid unauthorized access or open redirect vulnerabilities.
 
-Với nguồn công khai, có thể dùng `sourceUri` trong metadata nếu URL là địa chỉ chuẩn, bền vững và đã được kiểm soát. Với nguồn nội bộ hoặc nhiều tenant, tra catalog ở backend thường dễ quản lý quyền, phiên bản, URL hết hạn và thay đổi nơi lưu trữ hơn.
+For public sources, `sourceUri` can be used in metadata if the URL is canonical, durable, and validated. For internal or multi-tenant sources, resolving via a backend catalog makes it much easier to manage permissions, versions, expiring URLs, and storage location changes.
 
-## 8. Hiển thị nhiều chunk cùng một tài liệu
+## 8. Displaying Multiple Chunks from the Same Document
 
-Một truy vấn có thể trả về nhiều chunk từ cùng một tài liệu. Nếu hiển thị mỗi chunk như một kết quả độc lập, giao diện có thể lặp lại tiêu đề và liên kết nguồn. Có thể nhóm kết quả theo `sourceId`, đồng thời vẫn giữ từng chunk làm citation riêng.
+A single query may return multiple chunks from the same document. Displaying each chunk as an independent result can clutter the UI with repeated titles and source links. You can group results by `sourceId` while keeping each chunk as a distinct citation.
 
-Ví dụ kết quả tìm kiếm:
+Example search results:
 
-| Chunk | Nguồn | Trang | Nội dung |
+| Chunk | Source | Page | Content |
 |---|---|---:|---|
-| `c-101` | `handbook-01` | 17 | Quy trình tạo API key mới |
-| `c-102` | `handbook-01` | 17 | Cách kiểm tra key mới hoạt động |
-| `c-203` | `security-policy-02` | 6 | Yêu cầu thu hồi key cũ |
+| `c-101` | `handbook-01` | 17 | Procedure for creating a new API key |
+| `c-102` | `handbook-01` | 17 | How to verify the new key works |
+| `c-203` | `security-policy-02` | 6 | Requirement to revoke old keys |
 
-Giao diện có thể hiển thị hai tài liệu nguồn, mỗi tài liệu có một hoặc nhiều đoạn trích. Khi gom, đừng xóa thông tin `chunkId`, trang và nội dung của từng đoạn; mô hình ngôn ngữ hoặc người đọc cần biết bằng chứng cụ thể nào hỗ trợ câu trả lời. Nếu dùng RAG, hãy truyền citation ID cùng từng đoạn vào ngữ cảnh để có thể đối chiếu câu trả lời với nguồn.
+The UI can display two source documents, each with one or more excerpts. When grouping, do not discard each segment's `chunkId`, page, and text; the language model or reader needs to know which specific piece of evidence supports an answer. In RAG, pass a citation ID alongside each segment in the context so answers can be traced back to sources.
 
-## 9. Filter và phân quyền trên nguồn
+## 9. Filtering and Source-Level Authorization
 
-Metadata như `tenantId`, `classification`, `ownerId` hoặc `visibility` có thể được dùng để giới hạn phạm vi tìm kiếm:
+Metadata such as `tenantId`, `classification`, `ownerId`, or `visibility` can be used to constrain search scope:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-    .query("Quy trình luân chuyển API key")
+    .query("API key rotation procedure")
     .topK(5)
     .filterExpression("tenantId == 'tenant-a'")
     .build();
 ```
 
-Điều kiện filter phải được tạo từ ngữ cảnh đã xác thực ở phía server. Không nhận `tenantId` hoặc quyền truy cập tùy ý từ query string rồi dùng trực tiếp. Metadata filter giúp thu hẹp dữ liệu, nhưng không tự thay thế kiểm tra ACL ở source catalog hoặc tầng nghiệp vụ. Trước khi tạo link, backend vẫn phải xác nhận người dùng được đọc tài liệu nguồn và phiên bản được trích dẫn.
+Filter conditions must be built from server-side authenticated context. Never take an arbitrary `tenantId` or permission value from a query string and use it directly. Metadata filters narrow the dataset, but they do not replace ACL checks in the source catalog or business layer. Before creating a link, the backend must still confirm the user is authorized to read the source document and the cited version.
 
-Nếu quyền của một tài liệu thay đổi, cần cập nhật quyền tương ứng cho tất cả chunk của nguồn đó hoặc áp dụng cơ chế kiểm tra quyền động ở tầng truy xuất. Không để chunk cũ tiếp tục hiển thị chỉ vì metadata quyền chưa được đồng bộ.
+If permissions on a document change, update permissions across all chunks of that source or enforce dynamic permission checks at retrieval time. Never let stale chunks remain visible merely because permission metadata has not been synchronized.
 
-## 10. Cập nhật phiên bản và xóa chunk cũ
+## 10. Updating Versions and Deleting Old Chunks
 
-Khi tài liệu gốc thay đổi, các chunk cũ có thể không còn phản ánh nội dung hiện tại. Một quy trình cập nhật có kiểm soát nên:
+When a source document changes, old chunks may no longer reflect current content. A controlled update workflow should:
 
-1. Tạo phiên bản mới của nguồn và ghi trạng thái đang xử lý.
-2. Đọc lại nguồn, chuẩn hóa metadata và tạo chunk mới.
-3. Thêm chunk mới vào vector store với ID gắn với phiên bản mới.
-4. Kiểm tra số lượng chunk và khả năng truy xuất của phiên bản mới.
-5. Chuyển source catalog sang phiên bản mới được phép truy cập.
-6. Xóa chunk thuộc phiên bản cũ theo ID hoặc filter được adapter hỗ trợ.
+1. Create a new version of the source and record an in-progress status.
+2. Re-read the source, normalize metadata, and generate new chunks.
+3. Add new chunks to the vector store with IDs tied to the new version.
+4. Verify the chunk count and retrievability of the new version.
+5. Switch the source catalog to make the new version accessible.
+6. Delete chunks belonging to the old version by ID or adapter-supported filter.
 
-Nếu cần tính sẵn sàng cao, có thể giữ phiên bản cũ trong thời gian chuyển đổi nhưng phải bảo đảm truy vấn chỉ chọn phiên bản được công bố. Không để cả hai phiên bản cùng xuất hiện vô tình trong kết quả.
+If high availability is required, you can retain the old version during transition while ensuring queries select only the published version. Never let both versions appear accidentally in search results.
 
-Khi xóa nguồn, cần xóa các chunk tương ứng trong vector store và xử lý bản gốc trong hệ thống lưu trữ theo chính sách dữ liệu. API xóa cụ thể và cách filter theo metadata khác nhau giữa các adapter; kiểm tra khả năng của vector store đang dùng, đồng thời lưu danh sách ID chunk ở source catalog nếu cần xóa chính xác.
+When deleting a source, remove the corresponding chunks from the vector store and handle the original copy in storage according to data retention policies. Specific deletion APIs and metadata filter support vary across adapters; check your vector store's capabilities and maintain a list of chunk IDs in the source catalog if exact deletion is required.
 
-## 11. Kiểm thử khả năng truy nguyên
+## 11. Testing Traceability
 
-Không chỉ kiểm tra việc tìm được nội dung phù hợp. Hãy xác nhận mỗi kết quả có thể dẫn về đúng nguồn và vị trí.
+Do not test only whether relevant content is retrieved. Verify that every result resolves back to the right source and location.
 
-| Trường hợp kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Tìm một đoạn trong PDF nhiều trang | Citation có đúng `sourceId` và số trang |
-| Một trang tạo ra nhiều chunk | Mọi chunk giữ cùng source/version/page và có `chunkIndex` khác nhau |
-| Hai tài liệu có nội dung giống nhau | Mỗi chunk vẫn trỏ về ID nguồn riêng |
-| Tài liệu có phiên bản mới | Kết quả công bố trỏ tới phiên bản mới; chunk cũ được ẩn hoặc xóa theo quy trình |
-| Người dùng không có quyền đọc nguồn | Không trả nội dung nhạy cảm hoặc liên kết tải nguồn |
-| Metadata thiếu `sourceId` | Bản ghi bị phát hiện trong kiểm tra ingestion hoặc không được công bố |
-| URL nguồn hết hạn hoặc thay đổi | Backend tạo link mới từ source catalog, không phụ thuộc signed URL cũ |
+| Search a passage in a multi-page PDF | Citation has the exact `sourceId` and page number |
+| One page produces multiple chunks | All chunks preserve the same source/version/page and have distinct `chunkIndex` values |
+| Two documents have identical content | Each chunk still points to its own source ID |
+| Document has a new version | Published results point to the new version; old chunks are hidden or deleted per workflow |
+| User lacks permission to read source | No sensitive content or download link is returned |
+| Metadata missing `sourceId` | Record is caught during ingestion validation or blocked from publishing |
+| Source URL expired or changed | Backend mints a fresh link from the source catalog, independent of stale signed URLs |
 
-Nên có bước kiểm tra sau ingestion để phát hiện chunk thiếu `sourceId`, `sourceVersion` hoặc thông tin vị trí bắt buộc theo loại nguồn. Có thể lưu số lượng chunk theo nguồn và đối chiếu với số bản ghi thực tế sau khi nạp.
+Include a post-ingestion validation step to detect chunks missing `sourceId`, `sourceVersion`, or required location fields for the source type. You can record expected chunk counts per source and reconcile them against actual stored records after ingestion.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Kết quả có nội dung nhưng không có link | Chunk thiếu `sourceId` hoặc catalog không có nguồn | Bổ sung metadata lúc ingestion và kiểm tra source catalog |
-| Link mở sai trang | Reader đánh số trang từ 0 nhưng ứng dụng hiểu từ 1, hoặc metadata không được chuẩn hóa | Chuẩn hóa page number tại ranh giới reader và kiểm thử bằng tài liệu mẫu |
-| Nhiều chunk dùng chung một ID | ID được gán theo source thay vì từng chunk | Tạo chunk ID duy nhất, đồng thời giữ `sourceId` trong metadata |
-| Chunk không giữ metadata nguồn | Splitter hoặc bước biến đổi làm rơi metadata | Sao chép metadata nguồn vào từng chunk và readback trước khi add |
-| Kết quả trỏ tới nội dung cũ | Chunk của phiên bản cũ chưa được thu hồi hoặc filter phiên bản thiếu | Quản lý `sourceVersion`, trạng thái công bố và xóa chunk cũ |
-| Người dùng thấy nguồn không có quyền truy cập | Chỉ dựa vào metadata filter hoặc link được tạo trực tiếp | Kiểm tra ACL ở backend trước khi trả excerpt và source link |
-| URL tải xuống không còn hiệu lực | Lưu signed URL hết hạn trong metadata | Lưu source ID/object key và tạo link mới sau khi xác thực |
+| Results have content but no link | Chunk missing `sourceId` or catalog lacks source | Attach metadata during ingestion and verify source catalog |
+| Link opens the wrong page | Reader indexes pages from 0 while app expects 1, or metadata wasn't normalized | Normalize page numbers at the reader boundary and test with sample documents |
+| Multiple chunks share the same ID | ID assigned per source instead of per chunk | Generate unique chunk IDs while keeping `sourceId` in metadata |
+| Chunks lose source metadata | Splitter or transformation step drops metadata | Copy source metadata into each chunk and read back before adding |
+| Results point to outdated content | Old version chunks weren't revoked or version filter is missing | Manage `sourceVersion`, publication status, and delete old chunks |
+| Users see unauthorized sources | Relying solely on metadata filters or directly generated links | Enforce backend ACL checks before returning excerpts and source links |
+| Download URL is no longer valid | Stored an expiring signed URL in metadata | Store source ID/object key and mint a fresh link after authentication |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Mỗi chunk có ID riêng; `sourceId` liên kết chunk về tài liệu gốc.
-- Giữ phiên bản nguồn và vị trí như trang, section hoặc offset để citation có thể kiểm chứng.
-- Sao chép metadata nguồn khi chia đoạn; kiểm tra metadata thực tế sau splitter và trước khi lưu.
-- Tạo link từ nguồn đã được xác thực. Với dữ liệu nội bộ, ưu tiên tra source catalog bằng `sourceId`.
-- Nhóm các chunk theo nguồn khi hiển thị nhưng vẫn giữ citation cho từng chunk.
-- Khi cập nhật hoặc xóa tài liệu, xử lý toàn bộ chunk liên quan để tránh kết quả lỗi thời.
+- Every chunk has its own ID; `sourceId` links the chunk back to the original document.
+- Preserve source version and location such as page, section, or offset so citations are verifiable.
+- Copy source metadata when splitting; inspect actual metadata after the splitter and before storage.
+- Build links from verified sources. For internal data, prefer resolving a source catalog by `sourceId`.
+- Group chunks by source when displaying while keeping individual chunk citations.
+- When updating or deleting a document, process all associated chunks to avoid stale results.
 
-Khi bảo toàn được quan hệ giữa chunk và tài liệu nguồn, kết quả tìm kiếm của Spring AI có thể trở thành bằng chứng có thể truy nguyên, trích dẫn và quản lý xuyên suốt vòng đời tài liệu.
+When the relationship between chunks and source documents is preserved, Spring AI search results become verifiable evidence that can be cited and managed throughout the entire document lifecycle.

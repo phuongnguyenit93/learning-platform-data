@@ -1,69 +1,69 @@
-# Khi nào cần tùy chỉnh factory thay vì thêm fragment?
+# When Should You Customize a Factory Instead of Adding a Fragment?
 
-Cần tùy chỉnh repository factory khi yêu cầu tác động tới **cách repository được tạo và lắp ráp**: chọn implementation nền, xử lý metadata, cài đặt cơ chế can thiệp vào proxy hoặc thay đổi chiến lược tạo truy vấn. Nếu yêu cầu chủ yếu là thêm một thao tác nghiệp vụ, repository fragment thường là điểm mở rộng phù hợp hơn.
+Customizing a repository factory is needed when a requirement affects **how repositories are created and assembled**: choosing the backing implementation, processing metadata, installing proxy interception mechanisms, or changing the query creation strategy. If the requirement is primarily about adding a business operation, a repository fragment is usually the more appropriate extension point.
 
-Giữa hai lựa chọn đó còn có một mức quan trọng: **custom base repository**. Nếu chỉ cần thay implementation chung cho nhiều repository và module đã có cấu hình chọn base class, chưa cần tự viết factory.
+Between those two options lies an important middle layer: a **custom base repository**. If you only need to replace a shared implementation across multiple repositories and the module already provides configuration for choosing the base class, there is no need to write a custom factory yet.
 
-Bài học thuộc chương **Factory và metadata** của **SPRING_DATA_COMMONS**. Mục tiêu là chọn đúng tầng mở rộng của abstraction Spring Data, giữ các khả năng CRUD, truy vấn, phân trang và projection hoạt động theo hợp đồng của module lưu trữ.
+This lesson belongs to the **Factory and Metadata** chapter of **SPRING_DATA_COMMONS**. The goal is to choose the right extension layer of the Spring Data abstraction while keeping CRUD, query, pagination, and projection capabilities working according to the store module's contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt fragment, base repository, factory và factory bean.
-- Nhận diện yêu cầu thay đổi hành vi nghiệp vụ hay cơ chế tạo repository.
-- Giải thích vai trò của repository metadata trong quá trình lắp ráp proxy.
-- Tùy chỉnh một hook của factory mà vẫn giữ cấu hình mặc định của store.
-- Đánh giá phạm vi ảnh hưởng và cách kiểm chứng một thay đổi hạ tầng repository.
+- Distinguish between a fragment, base repository, factory, and factory bean.
+- Identify whether a requirement changes business behavior or the repository creation mechanism.
+- Explain the role of repository metadata during proxy assembly.
+- Customize a factory hook while preserving the store's default configuration.
+- Assess the blast radius and verification approach for a repository infrastructure change.
 
-## 1. Nhìn repository như một đối tượng được lắp ráp
+## 1. Viewing a Repository as an Assembled Object
 
-Một interface repository không tự có implementation chỉ vì nó khai báo `extends Repository`. Spring Data cần đọc thông tin kiểu, chọn implementation và tạo proxy.
+A repository interface does not automatically get an implementation just because it declares `extends Repository`. Spring Data needs to read type information, choose an implementation, and create a proxy.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~text
-Interface repository
+Repository interface
         |
-        | scan và đăng ký bean
+        | scan and register bean
         v
-Factory bean của module
+Module factory bean
         |
-        | khởi tạo/cấu hình
+        | initialize/configure
         v
 Repository factory
         |
-        +--> đọc metadata
-        +--> chọn implementation nền
-        +--> kết hợp các fragment
-        +--> tạo cơ chế thực thi query method
-        +--> cấu hình proxy và interceptor
+        +--> read metadata
+        +--> select backing implementation
+        +--> compose fragments
+        +--> create query method execution mechanism
+        +--> configure proxy and interceptors
         |
         v
-Repository proxy được inject vào ứng dụng
+Repository proxy injected into the application
 ~~~
 
-Khi caller gọi một phương thức, proxy có thể chuyển tới:
+When a caller invokes a method, the proxy can dispatch to:
 
-- Implementation nền, chẳng hạn các thao tác CRUD.
-- Một fragment do ứng dụng cung cấp.
-- Implementation của query method.
-- Default method trên interface, theo cơ chế hỗ trợ của framework.
+- The backing implementation, such as CRUD operations.
+- An application-provided fragment.
+- A query method implementation.
+- A default method on the interface, according to the framework's support mechanism.
 
-Đây là sơ đồ trách nhiệm, không phải thứ tự nội bộ cố định cho mọi phiên bản. Chi tiết lắp ráp và thứ tự interceptor phải được xác nhận trong module đang dùng.
+This is a responsibility diagram, not a fixed internal order across all versions. Assembly details and interceptor ordering must be verified in the module being used.
 
-Vì vậy, cần hỏi trước: **yêu cầu nằm ở một phương thức được gọi, hay nằm ở quá trình quyết định phương thức ấy được thực thi thế nào?**
+Therefore, ask first: **does the requirement belong to a method being called, or to the process of deciding how that method gets executed?**
 
-## 2. Bốn thành phần dễ bị nhầm
+## 2. Four Easily Confused Components
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary Responsibility | Example |
 |---|---|---|
-| Repository fragment | Đóng gói một nhóm thao tác tùy chỉnh và implementation của chúng | Tạo báo cáo khách hàng |
-| Base repository | Implementation dùng chung cho một tập repository | Bổ sung thao tác đặc thù JPA hoặc thay hành vi chung |
-| Repository factory | Tạo và cấu hình repository từ metadata, implementation và các thành phần hỗ trợ | Cài hook cho proxy theo loại repository |
-| Repository factory bean | Cầu nối với Spring container để tạo/cấu hình factory và cung cấp repository | Factory bean riêng cho một vùng scan |
+| Repository fragment | Encapsulate a group of custom operations and their implementation | Generate customer reports |
+| Base repository | Shared implementation for a set of repositories | Add JPA-specific operations or replace shared behavior |
+| Repository factory | Create and configure repositories from metadata, implementations, and supporting components | Install a proxy hook by repository type |
+| Repository factory bean | Bridge to the Spring container to create/configure the factory and provide repositories | Dedicated factory bean for a scan scope |
 
-Ví dụ các kiểu thường gặp trong ứng dụng JPA:
+Examples of common types in a JPA application:
 
-| Phạm vi | Kiểu minh họa |
+| Scope | Illustrative Type |
 |---|---|
 | Commons | `RepositoryFactorySupport` |
 | Commons | `RepositoryFactoryBeanSupport` |
@@ -71,26 +71,26 @@ Ví dụ các kiểu thường gặp trong ứng dụng JPA:
 | JPA | `JpaRepositoryFactoryBean` |
 | JPA | `SimpleJpaRepository` |
 
-Không nên thay factory của store bằng một factory Commons chung mà bỏ qua phần tích hợp store. JPA, MongoDB và các module khác cần những thành phần thực thi và metadata riêng.
+You should not replace a store's factory with a generic Commons factory while bypassing store integration. JPA, MongoDB, and other modules require their own execution and metadata components.
 
-### 2.1. “Factory” không phải phương thức tạo entity
+### 2.1. A "Factory" Is Not an Entity Creation Method
 
-Repository factory tạo đối tượng repository và cơ chế dispatch của nó. Nó không phải constructor của `Customer`, không phải nơi tạo mỗi entity mới và cũng không phải service xử lý nghiệp vụ.
+A repository factory creates the repository object and its dispatch mechanism. It is not the constructor of `Customer`, not the place where each new entity is created, and not a business-logic service.
 
-Tương tự, factory bean trong Spring là thành phần cung cấp đối tượng repository cho container. Nó không đồng nghĩa một bean bất kỳ có phương thức tên `createRepository`.
+Similarly, a factory bean in Spring is a component that provides the repository object to the container. It does not mean any arbitrary bean with a method named `createRepository`.
 
-## 3. Khi nào fragment đã đủ?
+## 3. When Is a Fragment Enough?
 
-Dùng fragment khi có một hợp đồng phương thức rõ ràng và có thể triển khai bằng API store hiện có.
+Use a fragment when there is a clear method contract that can be implemented using existing store APIs.
 
-Các ví dụ phù hợp:
+Suitable examples:
 
-- Một báo cáo dùng join, aggregate hoặc projection riêng.
-- Một thao tác tìm kiếm cần Querydsl, JPQL hoặc API template.
-- Một nhóm thao tác của riêng phân hệ khách hàng.
-- Một hành vi có thể tái sử dụng có chọn lọc qua interface fragment.
+- A report using custom joins, aggregates, or projections.
+- A search operation requiring Querydsl, JPQL, or a template API.
+- A group of operations specific to the customer subsystem.
+- Behavior that can be selectively reused via a fragment interface.
 
-Ví dụ hợp đồng:
+Example contract:
 
 ~~~java
 import java.time.Instant;
@@ -105,7 +105,7 @@ public interface CustomerReports {
 }
 ~~~
 
-Repository ghép fragment:
+Repository composing the fragment:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -116,41 +116,41 @@ public interface CustomerRepository
 }
 ~~~
 
-Implementation có thể là `CustomerReportsImpl`, được phát hiện theo quy ước và cấu hình fragment của ứng dụng. Trong đó, bạn có thể dùng `EntityManager` hoặc query API phù hợp để tạo báo cáo.
+The implementation can be `CustomerReportsImpl`, discovered according to the application's fragment conventions and configuration. Inside it, you can use `EntityManager` or an appropriate query API to build the report.
 
-Ví dụ này giả định `CustomerRevenue` là kiểu kết quả của báo cáo; không cần thay factory chỉ để thêm nó.
+This example assumes `CustomerRevenue` is the report's result type; you do not need to replace the factory just to add it.
 
-### 3.1. Truy vấn phức tạp chưa phải lý do viết factory
+### 3.1. A Complex Query Is Not Yet a Reason to Write a Factory
 
-Một query có nhiều join, GROUP BY hoặc một pipeline aggregation phức tạp vẫn có thể nằm trong fragment. Độ phức tạp của câu truy vấn không đồng nghĩa độ phức tạp của cơ chế tạo repository.
+A query with multiple joins, GROUP BY, or a complex aggregation pipeline can still live inside a fragment. Query complexity does not equate to complexity in the repository creation mechanism.
 
-Nếu có thể diễn đạt yêu cầu thành:
+If you can express the requirement as:
 
 ~~~text
-Khi gọi phương thức X, dùng API store Y để trả kết quả Z.
+When method X is called, use store API Y to return result Z.
 ~~~
 
-thì nên xem xét fragment trước.
+then consider a fragment first.
 
-### 3.2. Fragment có thể can thiệp phương thức đã tồn tại
+### 3.2. A Fragment Can Intercept an Existing Method
 
-Fragment không chỉ dành cho tên phương thức mới. Với cấu trúc interface và chữ ký phù hợp, cơ chế composition có thể cho phép fragment cung cấp implementation cho phương thức đã được repository kế thừa.
+Fragments are not only for new method names. With an appropriate interface structure and signature, the composition mechanism can allow a fragment to provide an implementation for a method already inherited by the repository.
 
-Vì vậy, không kết luận “muốn thay save thì chắc chắn phải viết factory”.
+Therefore, do not conclude "if I want to replace `save`, I definitely have to write a factory."
 
-Tuy nhiên, phải kiểm tra độ ưu tiên dispatch, generic signature và phạm vi các repository ghép fragment đó. Một override cho một nhóm repository khác với chính sách implementation nền cho toàn bộ vùng cấu hình.
+However, you must check dispatch precedence, generic signatures, and the scope of repositories composing that fragment. An override for a group of repositories differs from a backing implementation policy across an entire configuration scope.
 
-### 3.3. Fragment không tự kiểm soát mọi phương thức khác
+### 3.3. A Fragment Does Not Automatically Control All Other Methods
 
-Nếu fragment triển khai `summarizeRevenue`, nó không tự bao quanh mọi lời gọi `save`, `findById`, query method hoặc fragment khác.
+If a fragment implements `summarizeRevenue`, it does not automatically wrap every call to `save`, `findById`, query methods, or other fragments.
 
-Muốn tác động xuyên suốt proxy cần một cơ chế can thiệp phù hợp. Đừng thêm một fragment rồi kỳ vọng nó nhận được mọi invocation của repository.
+Affecting invocations across the proxy requires an appropriate interception mechanism. Do not add a fragment and expect it to receive every repository invocation.
 
-## 4. Base repository: mức mở rộng cần cân nhắc trước factory
+## 4. Base Repository: The Extension Layer to Consider Before a Factory
 
-Giả sử ứng dụng JPA cần một thao tác `refresh` dùng chung cho nhiều repository.
+Suppose a JPA application needs a shared `refresh` operation across multiple repositories.
 
-Có thể định nghĩa một interface nền:
+You can define a base interface:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -164,7 +164,7 @@ public interface RefreshableRepository<T, ID>
 }
 ~~~
 
-`@NoRepositoryBean` cho biết đây là interface nền, không phải repository cụ thể để tạo bean trực tiếp.
+`@NoRepositoryBean` indicates that this is a base interface, not a concrete repository for which a bean should be created directly.
 
 Implementation:
 
@@ -196,9 +196,9 @@ public class RefreshableJpaRepository<T, ID>
 }
 ~~~
 
-Ví dụ chọn hệ `jakarta.persistence`. Dự án dùng hệ persistence khác cần bộ dependency và cấu hình tương thích.
+The example chooses the `jakarta.persistence` stack. Projects using a different persistence stack need compatible dependencies and configuration.
 
-Cấu hình JPA:
+JPA configuration:
 
 ~~~java
 @Configuration
@@ -210,7 +210,7 @@ public class CustomerRepositoryConfiguration {
 }
 ~~~
 
-Repository cụ thể:
+Concrete repository:
 
 ~~~java
 public interface CustomerRepository
@@ -218,93 +218,93 @@ public interface CustomerRepository
 }
 ~~~
 
-Trong ví dụ, factory mặc định của module vẫn được sử dụng. Cấu hình chỉ thay base class trong phạm vi scan.
+In this example, the module's default factory is still used. The configuration only changes the base class within the scan scope.
 
-`refresh` có ngữ nghĩa JPA: đối tượng phải thỏa điều kiện quản lý của persistence context và lời gọi phải ở phạm vi thực thi phù hợp. Nó có thể nạp lại trạng thái từ store. Không coi đây là một thao tác chung áp dụng nguyên vẹn cho mọi kho dữ liệu.
+`refresh` has JPA semantics: the object must satisfy the persistence context's management conditions and the call must occur within an appropriate execution scope. It can reload state from the store. Do not treat this as a generic operation applicable unchanged to every data store.
 
-Điểm thiết kế cần rút ra: nếu hook cấu hình hiện có đã chọn được implementation mong muốn, việc viết thêm factory có thể không cần thiết.
+Key design takeaway: if an existing configuration hook can already select the desired implementation, writing an additional factory may be unnecessary.
 
-## 5. Những trường hợp thực sự cần tác động tới factory
+## 5. Cases That Truly Require Modifying the Factory
 
-Factory phù hợp khi yêu cầu nằm ở cơ chế lắp ráp repository và các điểm cấu hình đơn giản chưa đủ.
+A factory is appropriate when the requirement lies in the repository assembly mechanism and simple configuration points are not enough.
 
-### 5.1. Chọn implementation theo metadata của từng repository
+### 5.1. Choosing Implementations Based on Per-Repository Metadata
 
-Một chính sách có thể cần đọc annotation hoặc kiểu repository để quyết định base implementation.
+A policy may need to read annotations or repository types to decide the base implementation.
 
-Nếu toàn bộ vùng scan chỉ cần cùng một base class, `repositoryBaseClass` thường đủ. Nếu quyết định thay đổi theo từng repository và không thể phân tách hợp lý bằng cấu hình, hook của factory có thể cần thiết.
+If the entire scan scope only needs the same base class, `repositoryBaseClass` is usually sufficient. If the decision varies per repository and cannot be cleanly separated through configuration, a factory hook may be necessary.
 
-Việc chọn class phải đi cùng cách tạo target, constructor và composition tương thích. Chỉ trả về tên một class khác mà không bảo đảm các phần còn lại sẽ không tạo được một repository đúng.
+Choosing the class must be paired with compatible target creation, constructors, and composition. Merely returning a different class name without ensuring the rest is compatible will not produce a valid repository.
 
-### 5.2. Thêm thành phần vào proxy trong quá trình tạo
+### 5.2. Adding Components to the Proxy During Creation
 
-Một integration library có thể muốn cài interceptor cho các repository được tạo, đồng thời lấy metadata như interface repository và domain type ngay lúc lắp ráp.
+An integration library might want to install an interceptor on created repositories while retrieving metadata such as the repository interface and domain type at assembly time.
 
-Đây là công việc của proxy/factory hook, không phải một phương thức fragment đơn lẻ.
+This is a job for a proxy/factory hook, not a single fragment method.
 
-Tuy nhiên, nếu yêu cầu chỉ là logging hoặc metrics thông thường, cơ chế AOP hay observation hiện có của ứng dụng có thể đã đủ. Factory không phải lựa chọn bắt buộc cho mọi hành vi xuyên suốt.
+However, if the requirement is simply standard logging or metrics, the application's existing AOP or observation mechanisms may already be enough. A factory is not a mandatory choice for every cross-cutting behavior.
 
-### 5.3. Thay đổi cách tạo và giải quyết query method
+### 5.3. Changing How Query Methods Are Created and Resolved
 
-Một extension hạ tầng có thể cần tích hợp một cơ chế query riêng, tham gia query lookup strategy hoặc quá trình tạo repository query.
+An infrastructure extension may need to integrate a custom query mechanism, participate in the query lookup strategy, or participate in repository query creation.
 
-Trường hợp này liên quan tới cách một phương thức trên interface được chuyển thành đối tượng thực thi. Nó khác với việc viết một truy vấn thủ công trong fragment.
+This case involves how a method on an interface is turned into an executable object. It differs from writing a manual query inside a fragment.
 
-Đây là vùng phụ thuộc sâu vào SPI và module store. Nếu chỉ có vài query đặc biệt, fragment hoặc query được khai báo thường có phạm vi nhỏ hơn.
+This is an area with deep dependencies on SPIs and the store module. If there are only a few special queries, a fragment or declared query usually has a smaller scope.
 
-### 5.4. Tích hợp cơ chế repository của một store hoặc thư viện hạ tầng
+### 5.4. Integrating Repository Mechanics for a Store or Infrastructure Library
 
-Khi phát triển adapter hoặc thư viện repository, có thể cần phối hợp metadata, target, composition và các thành phần thực thi ở cấp hệ thống.
+When developing an adapter or repository library, you may need to coordinate metadata, targets, composition, and execution components at the system level.
 
-Đối tượng sử dụng điểm mở rộng này thường là code hạ tầng. Logic “tổng doanh thu của khách hàng” vẫn nên nằm ở phương thức nghiệp vụ hoặc fragment, dù hạ tầng phía dưới có factory tùy chỉnh.
+Consumers of this extension point are typically infrastructure code. Business logic such as "total customer revenue" should still live in a business method or fragment, even when the underlying infrastructure has a custom factory.
 
-## 6. Metadata nào được dùng ở thời điểm tạo?
+## 6. What Metadata Is Used at Creation Time?
 
-Hai abstraction cần phân biệt:
+Two abstractions need to be distinguished:
 
-| Kiểu | Thông tin điển hình |
+| Type | Typical Information |
 |---|---|
-| `RepositoryMetadata` | Interface repository, kiểu domain, kiểu định danh và thông tin liên quan đến hợp đồng repository |
-| `RepositoryInformation` | Bổ sung thông tin implementation nền, phân loại hoặc ánh xạ phương thức phục vụ thực thi |
+| `RepositoryMetadata` | Repository interface, domain type, identifier type, and information related to the repository contract |
+| `RepositoryInformation` | Adds backing implementation info, method classification, or method mappings for execution |
 
-Metadata này giúp trả lời:
+This metadata helps answer:
 
 ~~~text
-Repository này quản lý kiểu miền nào?
-Kiểu ID là gì?
-Interface repository cụ thể là interface nào?
-Một phương thức được xử lý bởi base implementation hay đường thực thi khác?
+Which domain type does this repository manage?
+What is the ID type?
+Which concrete repository interface is this?
+Is a method handled by the base implementation or another execution path?
 ~~~
 
-Nó không phải dữ liệu của một bản ghi và không phải schema của toàn bộ database.
+It is not the data of a single record and not the schema of the entire database.
 
-Với JPA, `JpaEntityInformation` là một abstraction khác, phục vụ metadata entity cho module, chẳng hạn thông tin định danh và xác định entity mới. Không hoán đổi repository metadata với entity information chỉ vì cả hai đều có chữ “information”.
+In JPA, `JpaEntityInformation` is a different abstraction serving entity metadata for the module, such as identifier info and new-entity detection. Do not confuse repository metadata with entity information just because both contain the word "information."
 
-### 6.1. Metadata cấu trúc không phải ngữ cảnh từng request
+### 6.1. Structural Metadata Is Not Per-Request Context
 
-Factory thường được cấu hình khi repository được khởi tạo. Nó không chạy lại toàn bộ cho mỗi lời gọi service.
+A factory is typically configured when the repository is initialized. It does not re-run in full for every service call.
 
-Vì vậy, các quyết định phụ thuộc người dùng, tenant hoặc tham số hiện tại không nên bị chụp cố định vào một repository tại thời điểm khởi tạo.
+Therefore, decisions that depend on the current user, tenant, or parameters should not be permanently captured into a repository at initialization time.
 
-Ví dụ, nếu interceptor cần một ngữ cảnh thay đổi theo từng lời gọi, nó phải tra cứu ngữ cảnh ở lúc invocation theo thiết kế phù hợp. Đọc một giá trị tại startup rồi giữ mãi không tạo ra hành vi động.
+For example, if an interceptor needs a context that changes per call, it must look up that context at invocation time using an appropriate design. Reading a value at startup and holding onto it forever does not create dynamic behavior.
 
-Cũng không nên chia sẻ trong factory những đối tượng tích lũy điều kiện truy vấn có thể bị sửa qua nhiều request.
+Nor should you share mutable query-condition accumulator objects inside the factory across multiple requests.
 
-### 6.2. Metadata không bảo đảm mọi đường thực thi tương đương
+### 6.2. Metadata Does Not Guarantee All Execution Paths Are Equivalent
 
-Một repository có thể kết hợp CRUD, derived query, query được khai báo, default method và fragment.
+A repository can combine CRUD, derived queries, declared queries, default methods, and fragments.
 
-Thay base class chưa chắc thay mọi query method. Thêm một interceptor chưa chắc tạo được thứ tự mong muốn với transaction advice. Can thiệp query lookup cũng chưa chắc ảnh hưởng phương thức do fragment triển khai.
+Replacing the base class does not necessarily replace every query method. Adding an interceptor does not necessarily produce the desired ordering with transaction advice. Intervening in query lookup does not necessarily affect methods implemented by a fragment.
 
-Mỗi hook phải được đánh giá theo những loại phương thức mà nó thực sự tác động.
+Each hook must be evaluated against the categories of methods it actually affects.
 
-## 7. Ví dụ: cấu hình proxy qua factory đã được module tạo
+## 7. Example: Configuring the Proxy via the Module-Created Factory
 
-Ví dụ sau minh họa một thư viện muốn gắn thông tin interface repository vào phép đo thời gian invocation.
+The following example illustrates a library that wants to attach repository interface information to invocation timing measurements.
 
-Mục tiêu là học cách dùng hook của factory. Trong ứng dụng chỉ cần đo thời gian đơn giản, hãy đánh giá cơ chế quan sát sẵn có trước khi chọn mức tùy chỉnh này.
+The goal is to learn how to use a factory hook. In an application that only needs simple timing, evaluate built-in observability mechanisms before choosing this level of customization.
 
-### 7.1. Factory bean tùy chỉnh
+### 7.1. Custom Factory Bean
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -376,20 +376,20 @@ public class TimedJpaRepositoryFactoryBean<
 }
 ~~~
 
-Những điểm cần chú ý:
+Points to note:
 
-- Factory bean vẫn kế thừa `JpaRepositoryFactoryBean`.
-- Gọi `super.createRepositoryFactory(...)` để giữ cách tạo và cấu hình factory của module.
-- Hook được thêm trước khi repository proxy được tạo.
-- Metadata repository được dùng để tạo thông tin gắn với proxy.
-- Interceptor gọi `invocation.proceed()` và trả lại kết quả gốc.
-- Khối `finally` ghi thời gian dù lời gọi thành công hay ném ngoại lệ.
+- The factory bean still extends `JpaRepositoryFactoryBean`.
+- It calls `super.createRepositoryFactory(...)` to preserve how the module creates and configures the factory.
+- The hook is added before the repository proxy is created.
+- Repository metadata is used to build information attached to the proxy.
+- The interceptor calls `invocation.proceed()` and returns the original result.
+- The `finally` block records elapsed time whether the call succeeds or throws an exception.
 
-Đây là một dạng **tùy chỉnh factory**, dù không tự viết subclass của `JpaRepositoryFactory`. Không phải mọi yêu cầu đều cần thay cả lớp factory.
+This is a form of **factory customization**, even without writing a subclass of `JpaRepositoryFactory`. Not every requirement requires replacing the entire factory class.
 
-Nếu viết lại factory từ đầu, người triển khai phải tự bảo đảm những cấu hình module vốn đã thiết lập. Việc giữ factory do superclass tạo giúp giảm phần cơ chế phải tự tái tạo trong ví dụ này.
+If you rewrite the factory from scratch, the implementer must personally ensure all module configurations that were previously set up. Keeping the factory created by the superclass reduces the machinery you have to recreate in this example.
 
-### 7.2. Đăng ký trong cấu hình repository
+### 7.2. Registration in Repository Configuration
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -404,250 +404,250 @@ public class CustomerRepositoryConfiguration {
 }
 ~~~
 
-Thay đổi cấu hình scan hiện có cho phạm vi mong muốn. Không thêm nhiều cấu hình quét trùng một vùng chỉ để bật từng tùy chọn.
+Modify the existing scan configuration for the desired scope. Do not add multiple configurations scanning the same area just to toggle individual options.
 
-Nếu cần cả custom base class ở mục trước, các thuộc tính cấu hình có thể được xem xét cùng nhau trong một cấu hình repository, với điều kiện implementation và constructor tương thích. Các ví dụ trong bài là các lựa chọn minh họa, không phải yêu cầu tạo hai bean cấu hình cùng quét `com.example.customer`.
+If you also need the custom base class from the previous section, the configuration attributes can be considered together in one repository configuration, provided the implementation and constructors are compatible. The examples in this lesson are illustrative choices, not a requirement to create two configuration beans both scanning `com.example.customer`.
 
-### 7.3. Phép đo này đo điều gì?
+### 7.3. What Does This Measurement Measure?
 
-Nó đo khoảng thời gian lời gọi đi qua vị trí interceptor được cài đặt.
+It measures the duration the call spends passing through the point where the interceptor is installed.
 
-Nó không mặc nhiên bằng:
+It is not automatically equal to:
 
-- Thời gian thực thi SQL thuần.
-- Thời gian commit của toàn bộ giao dịch service.
-- Thời gian caller tiêu thụ xong một `Stream`.
-- Thời gian xử lý bất đồng bộ sau khi phương thức đã trả về.
+- Pure SQL execution time.
+- The commit time of the entire service transaction.
+- The time for the caller to finish consuming a `Stream`.
+- Asynchronous processing time after the method has returned.
 
-Thứ tự với các advice khác cũng cần được xác nhận. Ví dụ này không đặt tên phép đo là “database time”, vì nó chưa có bằng chứng ở cấp truy vấn store.
+Ordering with other advice also needs to be confirmed. This example does not label the measurement as "database time," because it lacks evidence at the store query level.
 
-Nếu phương thức trả stream, kết quả có thể được tiêu thụ sau khi interceptor đã kết thúc. Logic đóng stream và phạm vi tài nguyên vẫn là trách nhiệm của đường đọc tương ứng.
+If a method returns a stream, results may be consumed after the interceptor has exited. Stream closing logic and resource scoping remain the responsibility of the consuming read path.
 
-## 8. Khi nào cần subclass factory thực sự?
+## 8. When Do You Actually Need to Subclass the Factory?
 
-Nếu hook công khai trên factory hiện có đã giải quyết được yêu cầu, có thể chưa cần tạo một lớp factory mới.
+If a public hook on the existing factory already solves the requirement, creating a new factory class may not be necessary.
 
-Subclass factory trở nên cần thiết hơn khi phải thay một quyết định nội bộ được cung cấp qua protected hook, chẳng hạn cách chọn base class hoặc tạo thành phần thực thi query.
+Subclassing the factory becomes more necessary when you must change an internal decision exposed via a protected hook, such as how the base class is chosen or how query execution components are created.
 
-Khi đó, thường có ba phần:
+When doing so, there are usually three parts:
 
 ~~~text
-Factory bean tùy chỉnh
+Custom factory bean
     |
-    | tạo
+    | creates
     v
-Factory của store được mở rộng
+Extended store factory
     |
-    | dùng các hook phù hợp
+    | uses appropriate hooks
     v
-Repository được lắp ráp theo chính sách mới
+Repository assembled according to the new policy
 ~~~
 
-Không sao chép implementation factory của một phiên bản rồi duy trì như code ứng dụng nếu chỉ cần thay một hook. Hãy giữ phần mặc định và mở rộng ở điểm có hợp đồng rõ.
+Do not copy a version's factory implementation and maintain it as application code if you only need to change one hook. Keep the defaults and extend at a point with a clear contract.
 
-Các protected method và constructor là SPI phụ thuộc phiên bản/module. Trước khi áp dụng, xác nhận đúng chữ ký và trách nhiệm của hook trong dependency đang dùng.
+Protected methods and constructors are version/module-dependent SPIs. Before applying them, verify the exact signature and responsibility of the hook in the dependency you are using.
 
-Nếu phiên bản có một callback hoặc customizer chính thức đáp ứng đầy đủ yêu cầu, nó cũng là lựa chọn cần cân nhắc trước khi tăng mức phụ thuộc bằng subclass.
+If your version provides an official callback or customizer that fully meets the requirement, that is also an option to consider before increasing coupling through subclassing.
 
-## 9. Bảng quyết định theo yêu cầu
+## 9. Requirement-Based Decision Table
 
-| Yêu cầu thực tế | Điểm mở rộng nên xem xét trước | Khi nào mới cần factory? |
+| Practical Requirement | Extension Point to Consider First | When Is a Factory Needed? |
 |---|---|---|
-| Thêm báo cáo riêng của Customer | Fragment | Khi còn cần thay cơ chế lắp ráp hoặc thực thi ở cấp hạ tầng |
-| Viết query nhiều join, aggregate | Fragment với query API của store | Độ phức tạp query tự nó chưa đủ |
-| Thêm một phương thức chung cho nhiều repository | Fragment tái sử dụng hoặc base repository | Khi cách chọn/khởi tạo implementation không diễn đạt được bằng cấu hình sẵn có |
-| Thay hành vi CRUD chung trong một phạm vi | Base repository hoặc cơ chế module phù hợp | Khi cần quyết định động theo metadata cấu trúc |
-| Ghi nhận invocation trên repository | AOP, observation hoặc proxy hook | Khi integration cần cấu hình ở lúc tạo repository và dùng metadata tương ứng |
-| Chọn target khác nhau theo loại repository | Cấu hình scan/base class nếu tách được | Khi chính sách thật sự cần hook của factory |
-| Tạo cơ chế query method riêng | SPI của module | Khi phải tham gia quá trình tạo/giải quyết query |
-| Bổ sung auditing cho entity | Cơ chế auditing của module | Auditing thông thường không đòi thay repository factory |
-| Đổi cách sắp xếp hoặc phân trang một query | Hợp đồng repository, fragment hoặc query API | Khi có yêu cầu hạ tầng bổ sung vượt các API đó |
+| Add a Customer-specific report | Fragment | When you also need to change assembly or execution mechanics at the infrastructure level |
+| Write a multi-join, aggregate query | Fragment with store query API | Query complexity alone is not enough |
+| Add a shared method for multiple repositories | Reusable fragment or base repository | When implementation selection/instantiation cannot be expressed via built-in configuration |
+| Change shared CRUD behavior within a scope | Base repository or appropriate module mechanism | When dynamic decisions based on structural metadata are needed |
+| Record invocations on repositories | AOP, observation, or proxy hook | When integration needs configuration at repository creation time using corresponding metadata |
+| Choose different targets by repository type | Scan/base class configuration if separable | When the policy genuinely needs a factory hook |
+| Create a custom query method mechanism | Module SPI | When you must participate in query creation/resolution |
+| Add auditing for entities | Module auditing mechanism | Standard auditing does not require replacing the repository factory |
+| Change sorting or pagination of a query | Repository contract, fragment, or query API | When there are additional infrastructure requirements beyond those APIs |
 
-Một cách tự kiểm tra hữu ích:
+A useful self-check:
 
-> Nếu bỏ yêu cầu nghiệp vụ cụ thể đi, phần tùy chỉnh này có còn là một chính sách về cách tạo repository không?
+> If you strip away the specific business requirement, is this customization still a policy about how repositories are created?
 
-Nếu câu trả lời là không, nó có thể đang thuộc fragment, service hoặc một cơ chế domain/store khác.
+If the answer is no, it probably belongs in a fragment, service, or another domain/store mechanism.
 
-Nếu câu trả lời là có, tiếp tục kiểm tra liệu cấu hình hoặc hook hiện có đã đủ trước khi viết subclass.
+If the answer is yes, continue checking whether existing configuration or hooks suffice before writing a subclass.
 
-## 10. Phạm vi ảnh hưởng khác nhau như thế nào?
+## 10. How Does the Blast Radius Differ?
 
-### 10.1. Fragment có phạm vi ghép vào repository
+### 10.1. Fragments Have Repository-Composition Scope
 
-Một repository không kế thừa fragment thì không tự có hợp đồng của fragment đó.
+A repository that does not inherit a fragment does not automatically acquire that fragment's contract.
 
-Có thể tái sử dụng một fragment ở nhiều repository, nhưng việc ghép phải có chủ đích. Với fragment generic, cần bảo đảm implementation nhận được metadata hoặc thành phần store thích hợp theo cơ chế mà phiên bản hỗ trợ.
+A fragment can be reused across multiple repositories, but composition must be deliberate. With generic fragments, ensure the implementation receives appropriate metadata or store components according to the mechanism supported by your version.
 
-Không tự suy generic type bằng vài thao tác reflection đơn giản rồi giả định đúng cho mọi chuỗi kế thừa interface. Spring Data đã có abstraction metadata cho mục đích hạ tầng.
+Do not infer generic types with a few naive reflection calls and assume it works across all interface inheritance chains. Spring Data already provides metadata abstractions for infrastructure purposes.
 
-### 10.2. Base class có phạm vi cấu hình
+### 10.2. Base Classes Have Configuration Scope
 
-`repositoryBaseClass` có thể tác động tới các repository trong vùng cấu hình đó, rộng hơn một fragment chỉ ghép vào một interface.
+`repositoryBaseClass` can affect all repositories within that configuration scope, which is broader than a fragment composed into a single interface.
 
-Đặt base class không tự thêm phương thức vào mọi interface tại thời điểm biên dịch. Muốn caller gọi `refresh`, repository cụ thể vẫn phải kế thừa một interface khai báo phương thức, như ví dụ `RefreshableRepository`.
+Setting a base class does not automatically add methods to every interface at compile time. For callers to invoke `refresh`, a concrete repository must still extend an interface declaring the method, such as `RefreshableRepository` in the example.
 
-Implementation và hợp đồng công khai phải khớp nhau.
+The implementation and public contract must match.
 
-### 10.3. Factory customization tác động tới quá trình tạo cả nhóm proxy
+### 10.3. Factory Customization Affects the Creation of an Entire Group of Proxies
 
-Một lỗi trong factory có thể làm nhiều repository không khởi tạo được hoặc thay cách thực thi nhiều nhóm phương thức.
+A bug in the factory can prevent many repositories from initializing or alter how multiple method groups execute.
 
-Vì vậy, phạm vi scan và cấu hình factory bean là một phần của thiết kế, không phải chi tiết phụ.
+Therefore, scan scope and factory bean configuration are part of the design, not minor details.
 
-Trong ứng dụng có nhiều module hoặc nhiều persistence unit, cần xác định repository nào dùng factory nào và thành phần store nào được inject. Một cấu hình factory JPA không tự áp dụng cho repository của MongoDB.
+In applications with multiple modules or multiple persistence units, you must determine which repositories use which factory and which store components get injected. A JPA factory configuration does not automatically apply to MongoDB repositories.
 
-### 10.4. Không đặt logic nghiệp vụ cụ thể vào khởi tạo proxy
+### 10.4. Do Not Put Specific Business Logic Into Proxy Initialization
 
-Giả sử chỉ Customer cần tính doanh thu, không nên làm factory biết chi tiết `CustomerRevenue`, khoảng báo cáo và các trạng thái đơn hàng.
+Suppose only Customer needs revenue calculation; the factory should not know details of `CustomerRevenue`, report ranges, and order statuses.
 
-Đặt chúng trong fragment giữ hợp đồng gần với nghiệp vụ và dễ kiểm tra độc lập. Factory chỉ nên biết những chính sách hạ tầng thực sự cần cho việc lắp ráp repository.
+Placing them in a fragment keeps the contract close to the business domain and easy to test independently. The factory should only know infrastructure policies genuinely needed for repository assembly.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### 11.1. Viết factory chỉ để thêm một phương thức
+### 11.1. Writing a Factory Just to Add One Method
 
-Một thao tác như `summarizeRevenue` không cần thay quá trình tạo mọi repository. Đưa nó vào factory khiến hạ tầng phụ thuộc chi tiết nghiệp vụ và làm phạm vi thay đổi lớn hơn hợp đồng cần thêm.
+An operation like `summarizeRevenue` does not require changing how every repository is created. Putting it in the factory couples infrastructure to business details and makes the scope of change larger than the added contract.
 
-### 11.2. Viết factory chỉ để thay một base class cố định
+### 11.2. Writing a Factory Just to Replace a Fixed Base Class
 
-Nếu cấu hình module đã cung cấp `repositoryBaseClass`, hãy dùng điểm mở rộng đó khi phù hợp.
+If module configuration already provides `repositoryBaseClass`, use that extension point when appropriate.
 
-Một factory mới chỉ trả về cùng một base class cố định có thể đang lặp lại cơ chế cấu hình đã có.
+A new factory that merely returns the same fixed base class may just be duplicating an existing configuration mechanism.
 
-### 11.3. Thay factory của store bằng code lắp ráp thiếu thành phần
+### 11.3. Replacing a Store Factory With Incomplete Assembly Code
 
-Factory của module phối hợp nhiều phần như metadata, query strategy, composition và các cấu hình tích hợp.
+A module's factory coordinates many parts such as metadata, query strategies, composition, and integration configurations.
 
-Một implementation tự tạo target rồi dựng proxy sơ sài có thể chạy được vài phương thức nhưng làm mất các khả năng khác của repository.
+An implementation that creates a target manually and builds a bare-bones proxy may run a few methods while breaking other repository capabilities.
 
-Ưu tiên giữ lại implementation của store và mở rộng một hook có trách nhiệm rõ.
+Prefer preserving the store's implementation and extending a hook with clear responsibilities.
 
-### 11.4. Chọn phương thức bằng tên quá đơn giản
+### 11.4. Selecting Methods Too Simplistically by Name
 
-Một interceptor hoặc cơ chế dispatch không nên chỉ kiểm tra:
+An interceptor or dispatch mechanism should not simply check:
 
 ~~~text
 methodName == "save"
 ~~~
 
-rồi giả định đã nhận diện đúng mọi chữ ký, generic type, overload hoặc đường gọi.
+and assume it has accurately identified all signatures, generic types, overloads, or call paths.
 
-Metadata và method mapping của framework tồn tại để xử lý những khác biệt này. Nếu viết cơ chế hạ tầng tùy chỉnh, phải xác nhận phương thức thực sự được ánh xạ tới đâu.
+Framework metadata and method mappings exist to handle these differences. If writing custom infrastructure mechanics, you must verify where a method is actually mapped.
 
-### 11.5. Nghĩ rằng custom base class bao phủ mọi query
+### 11.5. Assuming a Custom Base Class Covers Every Query
 
-Các phương thức được suy từ tên hoặc được khai báo query có đường thực thi riêng. Chúng không tự đi qua một phương thức bạn vừa override trong base class.
+Methods derived from names or declared queries have their own execution paths. They do not automatically pass through a method you just overrode in the base class.
 
-Tương tự, một fragment có thể ảnh hưởng ưu tiên dispatch. Cần quan sát từng nhóm phương thức khi đánh giá phạm vi thay đổi.
+Similarly, a fragment can affect dispatch precedence. Observe each category of methods when assessing the scope of a change.
 
-### 11.6. Tự tạo repository mới trong mỗi lời gọi service
+### 11.6. Creating a New Repository on Every Service Call
 
-Khởi tạo factory và repository thủ công ở tầng service có thể bỏ qua những cấu hình container mà ứng dụng đang dựa vào.
+Manually instantiating factories and repositories in the service layer can bypass container configurations the application relies on.
 
-Trong ứng dụng Spring Data thông thường, đăng ký repository theo cơ chế cấu hình của module rồi inject repository đã được tạo. Việc tạo thủ công thuộc những ngữ cảnh hạ tầng riêng và cần hợp đồng đầy đủ về các thành phần hỗ trợ.
+In a typical Spring Data application, register repositories using the module's configuration mechanism and inject the created repository. Manual creation belongs to specialized infrastructure contexts and requires a complete contract for supporting components.
 
-### 11.7. Đo được thời gian rồi kết luận về truy vấn
+### 11.7. Measuring Time and Drawing Conclusions About Queries
 
-Một interceptor ở proxy đo invocation. Nếu query trả về đối tượng đọc lười hoặc stream, công việc thực tế có thể tiếp tục sau thời điểm đó.
+A proxy interceptor measures the invocation. If a query returns a lazy object or stream, actual work may continue after that point.
 
-Muốn đo SQL, cursor hoặc thời gian giao dịch phải quan sát đúng lớp tương ứng. Factory hook không tự cung cấp các bằng chứng đó.
+To measure SQL, cursors, or transaction time, observe the corresponding layer directly. A factory hook does not automatically supply that evidence.
 
-## 12. Kiểm chứng thay đổi ở tầng factory
+## 12. Verifying Changes at the Factory Layer
 
-Một thay đổi factory cần kiểm tra nhiều đường thực thi hơn một phương thức fragment.
+A factory change needs to test more execution paths than a single fragment method.
 
-Ví dụ tập tình huống tích hợp:
+Example integration test scenarios:
 
-| Nhóm | Điều cần xác nhận |
+| Group | What to Verify |
 |---|---|
-| Khởi tạo | Repository được tạo với đúng factory bean và store component |
-| CRUD | Các thao tác kế thừa vẫn đi tới implementation đúng |
-| Derived query | Phương thức suy từ tên vẫn được giải quyết đúng |
-| Query được khai báo | Cơ chế tạo và thực thi query vẫn hoạt động |
-| Fragment | Phương thức custom vẫn được phát hiện và dispatch đúng |
-| Default method | Đường gọi được hỗ trợ vẫn hoạt động theo hợp đồng |
-| Generic base interface | Domain type và ID type được xác định đúng |
-| Giao dịch | Ranh giới, ngoại lệ và advice không bị thay đổi ngoài ý định |
-| Kiểu kết quả đặc biệt | Projection, page hoặc stream vẫn giữ hợp đồng tương ứng |
-| Phạm vi cấu hình | Repository ngoài vùng áp dụng giữ đúng cấu hình riêng |
+| Initialization | Repositories are created with the expected factory bean and store components |
+| CRUD | Inherited operations still route to the right implementation |
+| Derived query | Name-derived methods still resolve properly |
+| Declared query | Query creation and execution mechanisms still work |
+| Fragment | Custom methods are still discovered and dispatched properly |
+| Default method | Supported call paths still operate per contract |
+| Generic base interface | Domain type and ID type are resolved accurately |
+| Transaction | Boundaries, exceptions, and advice are not unintentionally altered |
+| Special return types | Projections, pages, or streams preserve their respective contracts |
+| Configuration scope | Repositories outside the target scope retain their own configuration |
 
-Không cần mọi ứng dụng có tất cả các nhóm trên. Chọn những nhóm mà cấu hình thực tế đang sử dụng.
+Not every application needs all of the groups above. Choose the groups that the actual configuration uses.
 
-Với ví dụ interceptor thời gian, cần xác nhận thêm:
+For the timing interceptor example, also verify:
 
-- Kết quả trả về không bị đổi.
-- Ngoại lệ gốc vẫn được truyền ra.
-- Không đăng ký trùng interceptor.
-- Metadata gắn đúng interface repository.
-- Log không làm bạn diễn giải sai phạm vi thời gian được đo.
-- Stream vẫn có cơ chế đóng tài nguyên ở đường tiêu thụ.
+- Return values are not modified.
+- Original exceptions are still propagated.
+- Interceptors are not registered multiple times.
+- Metadata attaches the correct repository interface.
+- Logs do not mislead you about the scope of time being measured.
+- Streams still have resource-closing mechanics on the consuming path.
 
-### 12.1. Khởi tạo thành công chưa chứng minh đủ
+### 12.1. Successful Initialization Does Not Prove Enough
 
-Một số lỗi xảy ra khi repository được tạo; một số chỉ xuất hiện khi gọi phương thức cụ thể, tùy chế độ bootstrap và cách tạo query.
+Some errors occur when the repository is created; others only surface when calling specific methods, depending on bootstrap mode and query creation.
 
-Vì vậy, kiểm tra “Spring context đã lên” chưa đủ để kết luận mọi đường dispatch đều đúng. Cần gọi những loại phương thức mà thay đổi có thể ảnh hưởng.
+Therefore, checking that "the Spring context started" is not enough to conclude all dispatch paths are correct. You must invoke the types of methods the change could affect.
 
-### 12.2. Giữ kiểm tra theo hợp đồng thay vì phụ thuộc cấu trúc nội bộ
+### 12.2. Keep Tests Contract-Based Rather Than Coupled to Internal Structure
 
-Nên xác nhận kết quả, ngoại lệ, dispatch và giao dịch quan sát được.
+Verify observable results, exceptions, dispatch, and transactions.
 
-Nếu kiểm tra chỉ dựa trên tên lớp proxy hoặc một thứ tự nội bộ không thuộc hợp đồng, nó có thể dễ vỡ khi nâng phiên bản mà không phản ánh lỗi chức năng thực sự.
+If tests rely only on proxy class names or an internal ordering that is not part of the contract, they may break across version upgrades without reflecting an actual functional bug.
 
-Khi một hook yêu cầu thứ tự cụ thể với advice khác, hãy ghi rõ đó là một yêu cầu của integration và xác nhận bằng hành vi tương ứng.
+When a hook requires a specific ordering relative to other advice, document that explicitly as an integration requirement and verify it through corresponding behavior.
 
-## 13. Chẩn đoán sự cố theo đúng tầng
+## 13. Layer-Appropriate Troubleshooting
 
-| Hiện tượng | Nơi cần kiểm tra trước |
+| Symptom | Where to Check First |
 |---|---|
-| Không gọi được phương thức mới khi biên dịch | Interface công khai đã khai báo/kế thừa phương thức chưa |
-| Fragment không được dùng | Interface ghép, tên implementation và package discovery |
-| Base class mới không có hiệu lực | Phạm vi cấu hình và thuộc tính `repositoryBaseClass` |
-| Không tạo được base implementation | Constructor mà factory store cần có tương thích không |
-| Factory bean tùy chỉnh không khởi tạo được | Constructor nhận interface repository và cấu hình đăng ký |
-| Một repository bị đăng ký nhiều lần | Vùng scan chồng lấn |
-| CRUD chạy nhưng query method lỗi | Query lookup, metadata và phần cấu hình module được giữ lại |
-| Metadata domain/ID sai | Generic interface, resolver và cách code tùy chỉnh đọc metadata |
-| Advice không bao phủ như mong muốn | Vị trí hook, thứ tự interceptor và đường dispatch |
-| Một store khác bị ảnh hưởng ngoài ý định | Phân tách cấu hình module và phạm vi scan |
+| Cannot call new method at compile time | Does the public interface declare/inherit the method? |
+| Fragment is not used | Composed interface, implementation name, and package discovery |
+| New base class has no effect | Configuration scope and `repositoryBaseClass` attribute |
+| Cannot instantiate base implementation | Are the constructors required by the store factory compatible? |
+| Custom factory bean fails to initialize | Constructor accepting repository interface and registration configuration |
+| A repository is registered multiple times | Overlapping scan scopes |
+| CRUD works but query methods fail | Query lookup, metadata, and preserved module configuration |
+| Wrong domain/ID metadata | Generic interfaces, resolvers, and how custom code reads metadata |
+| Advice does not cover as expected | Hook location, interceptor ordering, and dispatch paths |
+| Another store is unintentionally affected | Module configuration separation and scan scopes |
 
-Bắt đầu ở tầng phù hợp giúp tránh sửa query nghiệp vụ trong khi lỗi thực tế nằm ở cơ chế tạo repository.
+Starting at the right layer avoids editing business queries when the actual error lies in the repository creation mechanism.
 
-## 14. Bài thực hành lựa chọn điểm mở rộng
+## 14. Practice Exercise: Choosing the Extension Point
 
-Với mỗi yêu cầu, chọn phương án nhỏ nhất đáp ứng đầy đủ và giải thích phạm vi ảnh hưởng:
+For each requirement, pick the smallest option that fully satisfies it and explain the blast radius:
 
-1. Thêm báo cáo doanh thu chỉ cho Customer.
-2. Bổ sung `refresh` cho một nhóm repository JPA.
-3. Thêm thông tin repository interface vào một interceptor được cài khi tạo proxy.
-4. Dùng hai base implementation tùy annotation trên từng repository.
-5. Bổ sung một derived query tìm theo email.
-6. Thay cơ chế tạo query method để tích hợp một ngôn ngữ truy vấn riêng.
-7. Bật auditing theo khả năng chuẩn của module.
-8. Đọc tenant hiện tại cho mỗi lời gọi dữ liệu.
+1. Add a revenue report solely for Customer.
+2. Add `refresh` to a group of JPA repositories.
+3. Attach repository interface info to an interceptor installed during proxy creation.
+4. Use two base implementations depending on an annotation on each repository.
+5. Add a derived query to find by email.
+6. Replace the query method creation mechanism to integrate a custom query language.
+7. Enable auditing using the module's standard capability.
+8. Read the current tenant for every data call.
 
-Gợi ý phân tích:
+Analysis hints:
 
-- Yêu cầu 1 thường thuộc fragment.
-- Yêu cầu 2 có thể dùng base repository hoặc fragment tái sử dụng theo thiết kế.
-- Yêu cầu 3 có thể dùng proxy hook nếu đó là hợp đồng integration; logging thông thường có thể có cách cấu hình đơn giản hơn.
-- Yêu cầu 4 cần xem cấu hình có tách được không, rồi mới cân nhắc factory theo metadata.
-- Yêu cầu 5 thuộc hợp đồng query method.
-- Yêu cầu 6 có thể thật sự cần SPI/factory.
-- Yêu cầu 7 nên bắt đầu từ cơ chế auditing của store.
-- Yêu cầu 8 là ngữ cảnh runtime; không chụp một giá trị tại startup rồi dùng như ngữ cảnh mọi request.
+- Requirement 1 typically belongs to a fragment.
+- Requirement 2 can use a base repository or a reusable fragment depending on the design.
+- Requirement 3 can use a proxy hook if it is an integration contract; standard logging may have simpler configuration options.
+- Requirement 4 requires checking whether configurations can be split, before considering a metadata-driven factory.
+- Requirement 5 belongs to the query method contract.
+- Requirement 6 may genuinely require an SPI/factory.
+- Requirement 7 should start with the store's auditing mechanism.
+- Requirement 8 is runtime context; do not capture a value at startup and use it as the context for every request.
 
-Lập bảng quyết định cho một tình huống của ứng dụng:
+Create a decision table for an application scenario:
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 |---|---|
-| Hợp đồng cần thêm hoặc thay đổi là gì? | Ghi hành vi cụ thể |
-| Repository nào bị ảnh hưởng? | Một, một nhóm hay toàn bộ vùng cấu hình |
-| Fragment có diễn đạt đủ không? | Có/Không và lý do |
-| Base class hoặc cấu hình sẵn có có đủ không? | Có/Không và lý do |
-| Metadata/hook nào thật sự cần? | Ghi chính xác trách nhiệm |
-| Đường thực thi nào phải kiểm chứng? | CRUD, query, fragment, giao dịch... |
-| Phụ thuộc module/phiên bản nào? | Ghi cấu hình thực tế |
+| What contract needs to be added or changed? | State the specific behavior |
+| Which repositories are affected? | One, a group, or the entire configuration scope |
+| Is a fragment expressive enough? | Yes/No and why |
+| Is a base class or built-in configuration enough? | Yes/No and why |
+| Which metadata/hook is actually needed? | State the exact responsibility |
+| Which execution paths must be verified? | CRUD, queries, fragments, transactions... |
+| Which module/version dependencies exist? | Record actual configuration |
 
-Chọn đúng điểm mở rộng giữ logic ở nơi có trách nhiệm rõ: fragment cho thao tác cụ thể, base repository cho implementation dùng chung và factory cho cơ chế tạo repository. Chỉ tăng mức tùy chỉnh khi yêu cầu thực sự vượt khả năng của tầng hiện tại.
+Choosing the right extension point keeps logic where responsibility is clear: fragments for specific operations, base repositories for shared implementations, and factories for repository creation mechanics. Only escalate customization level when the requirement truly exceeds the capabilities of the current layer.

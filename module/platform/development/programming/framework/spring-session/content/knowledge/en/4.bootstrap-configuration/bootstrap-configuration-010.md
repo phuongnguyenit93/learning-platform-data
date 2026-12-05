@@ -1,43 +1,43 @@
-# Kiểm tra các bean thực tế và xác nhận phiên được lưu đúng nơi
+# Inspecting Actual Beans and Verifying That Sessions Are Stored in the Right Place
 
-Khai báo dependency hoặc đặt thuộc tính trong `application.yml` chưa đủ để chứng minh ứng dụng đang dùng đúng kho session. Một ứng dụng có thể chứa cả starter Redis và JDBC, chạy với nhiều profile, có cấu hình tự động của Spring Boot hoặc có bean do ứng dụng tự khai báo. Khi đó điều cần xác nhận là **repository nào thực sự được tạo trong ApplicationContext, filter session có tham gia vào request hay không, và dữ liệu của một phiên HTTP thực tế xuất hiện ở kho mong muốn hay không**.
+Declaring dependencies or setting properties in `application.yml` is not enough to prove an application is using the expected session store. An application may include both Redis and JDBC starters, run with multiple profiles, rely on Spring Boot auto-configuration, or define custom application beans. What you need to verify is **which repository is actually created in the ApplicationContext, whether the session filter participates in requests, and whether data from a real HTTP session appears in the intended store**.
 
-Bài học này hướng dẫn kiểm tra các bean Spring Session khi ứng dụng khởi động, xem điều kiện auto-configuration, kiểm tra filter Servlet, tạo một phiên thử qua HTTP và đối chiếu dữ liệu trong Redis/JDBC. Quy trình cũng chỉ ra cách nhận biết khi ứng dụng vẫn dùng `MapSessionRepository`, khi cấu hình bị ghi đè bởi profile, hoặc khi session chưa được lưu do request chưa kết thúc.
+This lesson walks through inspecting Spring Session beans at application startup, checking auto-configuration conditions, inspecting the Servlet filter, creating a test session via HTTP, and verifying the data in Redis/JDBC. The workflow also shows how to detect when an application falls back to `MapSessionRepository`, when configuration is overridden by a profile, or when a session is not saved because the request has not finished.
 
-## 1. Phân biệt cấu hình khai báo và trạng thái runtime
+## 1. Distinguish Declared Configuration from Runtime State
 
-Spring Boot có thể tạo repository dựa trên dependency, thuộc tính cấu hình, loại ứng dụng và các bean đã tồn tại. Ví dụ, có dependency Spring Session Redis không tự chứng minh Redis repository đang hoạt động: một bean repository tự khai báo có thể khiến auto-configuration tương ứng không chạy, hoặc profile hiện tại có thể cung cấp cấu hình khác.
+Spring Boot can create a repository based on dependencies, configuration properties, application type, and existing beans. For example, having the Spring Session Redis dependency does not by itself prove the Redis repository is active: an application-declared repository bean might prevent the corresponding auto-configuration from running, or the active profile might supply a different setting.
 
-Các lớp cần phân biệt:
+Layers to distinguish:
 
-| Thành phần | Vai trò | Điều cần kiểm tra |
+| Component | Role | What to Verify |
 | --- | --- | --- |
-| Dependency | Đưa implementation và auto-configuration vào classpath | Có đúng starter và phiên bản tương thích không? |
-| `SessionRepository` | Đọc, lưu, tìm và xóa session | Bean runtime thuộc implementation nào? |
-| `SessionRepositoryFilter` | Nối Servlet API với repository | Filter có được đăng ký trong Servlet container và chạy trên request không? |
-| `CookieSerializer` | Đọc và ghi cookie mang session ID | Tên, domain, path và thuộc tính bảo mật có đúng không? |
-| Kho dữ liệu | Lưu session thực tế | Có key Redis hoặc bản ghi JDBC tương ứng sau request không? |
+| Dependency | Brings implementation and auto-configuration onto the classpath | Are the right starter and compatible version present? |
+| `SessionRepository` | Reads, saves, finds, and deletes sessions | Which implementation class is the runtime bean? |
+| `SessionRepositoryFilter` | Connects the Servlet API to the repository | Is the filter registered in the Servlet container and invoked on requests? |
+| `CookieSerializer` | Reads and writes the cookie carrying the session ID | Are the name, domain, path, and security attributes correct? |
+| Data store | Stores the actual session | Does the corresponding Redis key or JDBC row appear after the request? |
 
-Luồng kiểm tra nên đi từ ApplicationContext đến HTTP request rồi đến kho dữ liệu. Mỗi bước trả lời một câu hỏi khác nhau: bean cho biết ứng dụng chọn implementation nào; filter cho biết request có đi qua Spring Session; cookie cho biết trình duyệt gửi lại đúng định danh; dữ liệu trong kho cho biết phiên đã được ghi vào nơi cần dùng.
+The verification flow should move from the ApplicationContext to the HTTP request and then to the data store. Each step answers a different question: the bean shows which implementation the application selected; the filter shows whether requests pass through Spring Session; the cookie shows whether the browser returns the right identifier; the data in the store shows whether the session was persisted where intended.
 
 ```mermaid
 flowchart TD
-    A[Dependency và profile cấu hình] --> B[ApplicationContext]
-    B --> C{SessionRepository runtime}
-    C -->|Map| M[Chỉ lưu trong heap JVM]
+    A[Dependencies and profile config] --> B[ApplicationContext]
+    B --> C{Runtime SessionRepository}
+    C -->|Map| M[Stored only in JVM heap]
     C -->|Redis| R[Redis repository]
     C -->|JDBC| J[JDBC repository]
-    B --> F[SessionRepositoryFilter đã đăng ký?]
-    F --> H[Gửi request tạo session]
-    H --> K[Kiểm tra Set-Cookie và request kế tiếp]
-    K --> V[Đối chiếu key hoặc row trong kho]
+    B --> F[SessionRepositoryFilter registered?]
+    F --> H[Send request to create session]
+    H --> K[Inspect Set-Cookie and follow-up request]
+    K --> V[Verify key or row in store]
 ```
 
-Không kết luận chỉ từ một dấu hiệu. Chẳng hạn, thấy Redis có key không chứng minh request hiện tại đã dùng key đó; key có thể thuộc ứng dụng khác hoặc session cũ. Ngược lại, thấy bean Redis repository không chứng minh response đã lưu thay đổi nếu filter không được đăng ký đúng hoặc request bị lỗi trước khi hoàn tất.
+Do not draw conclusions from a single signal. For instance, seeing a key in Redis does not prove the current request used that key; the key might belong to another application or an older session. Conversely, seeing a Redis repository bean does not prove responses save changes if the filter is misregistered or the request fails before completing.
 
-## 2. Kiểm tra `SessionRepository` trong ApplicationContext
+## 2. Inspect `SessionRepository` in the ApplicationContext
 
-Cách trực tiếp là hỏi Spring container những bean có kiểu `SessionRepository`. Có thể thêm một `ApplicationRunner` tạm thời trong profile chẩn đoán để ghi tên bean và lớp runtime:
+The most direct approach is querying the Spring container for beans of type `SessionRepository`. You can add a temporary `ApplicationRunner` under a diagnostic profile to log bean names and runtime classes:
 
 ```java
 import org.slf4j.Logger;
@@ -77,23 +77,23 @@ public class SessionBeanDiagnostics {
 }
 ```
 
-Ví dụ này chỉ ghi tên bean và tên lớp, không ghi session ID, cookie, thông tin xác thực Redis hoặc thuộc tính session. Sau khi xác định được implementation, so sánh với mục tiêu cấu hình:
+This example logs only the bean name and class name—never session IDs, cookies, Redis credentials, or session attributes. Once the implementation is identified, compare it against your configuration target:
 
-- Nếu lớp runtime là `MapSessionRepository`, session đang nằm trong một map trong heap của JVM. Thêm dependency Redis mà vẫn nhận được lớp này có thể là dấu hiệu cấu hình Redis chưa được kích hoạt hoặc một bean khác đã thay thế lựa chọn mặc định.
-- Nếu lớp runtime thuộc nhóm Redis repository, kiểm tra tiếp connection factory, namespace và kết nối đến đúng Redis database/cluster.
-- Nếu lớp runtime thuộc nhóm JDBC repository, kiểm tra `DataSource`, schema và database thực tế.
+- If the runtime class is `MapSessionRepository`, sessions live in an in-memory map on the JVM heap. Adding the Redis dependency yet still getting this class usually signals that Redis configuration was not activated or another bean replaced the default choice.
+- If the runtime class belongs to the Redis repository family, check the connection factory, namespace, and connectivity to the right Redis database/cluster next.
+- If the runtime class belongs to the JDBC repository family, check the `DataSource`, schema, and actual database next.
 
-Tên lớp cụ thể có thể thay đổi theo phiên bản Spring Session và loại repository được chọn, ví dụ repository có hỗ trợ tra cứu theo principal/index hoặc implementation đơn giản hơn. Hãy ghi nhận tên lớp thực tế từ tiến trình đang chạy thay vì đoán từ tên dependency.
+The exact class name may vary by Spring Session version and chosen repository type—for example, a repository supporting principal/index lookups versus a simpler implementation. Record the actual class name from the running process instead of guessing from dependency names.
 
-Nếu có nhiều bean `SessionRepository`, kiểm tra bean nào được chọn để tạo filter. Một số cấu hình có thể gặp lỗi không xác định được bean phù hợp; cấu hình khác có thể dùng `@Primary` hoặc wiring tùy chỉnh. Một danh sách bean không tự nói lên bean nào đang được request sử dụng. Cần kiểm tra cấu hình filter và thử request end-to-end.
+If multiple `SessionRepository` beans exist, check which bean is wired into the filter. Some configurations may fail to resolve a unique bean; others may rely on `@Primary` or custom wiring. A list of beans alone does not show which bean handles requests. Inspect the filter configuration and run an end-to-end request test.
 
-Đặt lớp chẩn đoán dưới profile riêng, ví dụ `session-diagnostics`, và chỉ bật trong môi trường phát triển hoặc kiểm thử. Không nhất thiết giữ runner này trong production sau khi hoàn tất điều tra.
+Place the diagnostic class under a dedicated profile, such as `session-diagnostics`, and enable it only in development or testing environments. You do not need to keep this runner active in production once investigation is complete.
 
-## 3. Kiểm tra `SessionRepositoryFilter` và thứ tự filter
+## 3. Inspect `SessionRepositoryFilter` and Filter Ordering
 
-`SessionRepositoryFilter` là cầu nối giữa `HttpSession` của Servlet và repository. Nếu filter không được đăng ký trong Servlet container, controller có thể tiếp tục dùng session mặc định của container dù trong ApplicationContext có một repository Spring Session.
+`SessionRepositoryFilter` is the bridge between Servlet `HttpSession` and the repository. If the filter is not registered in the Servlet container, controllers may continue using the container's default session even when a Spring Session repository exists in the ApplicationContext.
 
-Có thể kiểm tra bean filter tương tự:
+You can inspect the filter bean similarly:
 
 ```java
 import org.springframework.session.web.http.SessionRepositoryFilter;
@@ -106,24 +106,24 @@ for (String name : filterNames) {
 }
 ```
 
-Trong ứng dụng Spring Boot Servlet, auto-configuration thường đăng ký filter khi có repository phù hợp. Với ứng dụng WAR hoặc cấu hình Servlet thủ công, cần kiểm tra cơ chế initializer/registration của ứng dụng để bảo đảm filter được đưa vào chuỗi filter của container. Tránh đăng ký cùng filter hai lần bằng cả auto-configuration và cấu hình thủ công.
+In a Spring Boot Servlet application, auto-configuration normally registers the filter when a matching repository exists. For WAR deployments or manual Servlet configuration, check the application's initializer/registration mechanism to verify the filter is added to the container's filter chain. Avoid registering the same filter twice through both auto-configuration and manual configuration.
 
-Spring Session filter cần chạy trước các filter cần đọc hoặc ghi `HttpSession`, đặc biệt là Spring Security filter chain. Nếu filter chạy sau thành phần bảo mật, Spring Security có thể đọc session theo cơ chế khác trước khi Spring Session bọc request. Khi chẩn đoán, kiểm tra thứ tự filter trong Servlet container và kiểm tra hành vi xác thực thực tế.
+The Spring Session filter must run before filters that read or write `HttpSession`, especially the Spring Security filter chain. If it runs after the security layer, Spring Security may read the session from the underlying container before Spring Session wraps the request. During diagnosis, check filter ordering in the Servlet container and test actual authentication behavior.
 
-Một bean filter có mặt trong context vẫn chưa chứng minh filter đã được container gọi. Dấu hiệu mạnh hơn là request HTTP đi qua filter, cookie session được phát hành và request kế tiếp dùng cookie đó đọc được cùng trạng thái. Vì vậy cần kết hợp kiểm tra bean với phép thử HTTP ở phần 6.
+A filter bean existing in the context still does not prove the container invokes the filter. Stronger evidence is an HTTP request passing through the filter, issuing a session cookie, and a follow-up request with that cookie reading the same state. Therefore, combine bean inspection with the HTTP test in Section 6.
 
-## 4. Dùng Spring Boot Actuator để xem điều kiện cấu hình
+## 4. Use Spring Boot Actuator to Inspect Configuration Conditions
 
-Nếu dự án đã dùng Spring Boot Actuator, các endpoint sau hỗ trợ điều tra:
+If the project already uses Spring Boot Actuator, the following endpoints aid investigation:
 
-| Endpoint | Thông tin hữu ích |
+| Endpoint | Useful Information |
 | --- | --- |
-| `/actuator/beans` | Danh sách bean, tên và quan hệ phụ thuộc trong ApplicationContext |
-| `/actuator/conditions` | Các điều kiện auto-configuration đã khớp hoặc không khớp, kèm lý do |
-| `/actuator/configprops` | Các thuộc tính cấu hình đã bind vào bean `@ConfigurationProperties` |
-| `/actuator/env` | Giá trị property và nguồn cấu hình, hữu ích để tìm profile hoặc biến môi trường ghi đè |
+| `/actuator/beans` | List of beans, names, and dependency relationships in the ApplicationContext |
+| `/actuator/conditions` | Auto-configuration conditions that matched or did not match, with reasons |
+| `/actuator/configprops` | Configuration properties bound to `@ConfigurationProperties` beans |
+| `/actuator/env` | Property values and configuration sources, useful for spotting profile or environment variable overrides |
 
-Chỉ bật các endpoint thực sự cần trong môi trường chẩn đoán. Ví dụ:
+Expose only the endpoints actually needed in a diagnostic environment. For example:
 
 ```yaml
 management:
@@ -133,25 +133,25 @@ management:
         include: health,info,beans,conditions,configprops,env
 ```
 
-Các endpoint có thể chứa tên bean nội bộ, đường dẫn, giá trị cấu hình và thông tin hạ tầng. Hạn chế truy cập bằng Spring Security, mạng quản trị hoặc cấu hình Actuator riêng; không công khai `/beans`, `/env` hay `/configprops` ra Internet. Tránh đưa mật khẩu, token hoặc session ID vào cấu hình hiển thị.
+These endpoints can expose internal bean names, paths, configuration values, and infrastructure details. Restrict access with Spring Security, an administrative network, or dedicated Actuator settings; never expose `/beans`, `/env`, or `/configprops` to the public Internet. Avoid placing passwords, tokens, or session IDs into exposed configuration.
 
-Trong `/actuator/conditions`, tìm các auto-configuration liên quan đến Spring Session và Redis/JDBC. Nếu một cấu hình không được áp dụng, đọc lý do như thiếu class trên classpath, thiếu bean cần thiết, property không phù hợp hoặc đã có bean do ứng dụng khai báo. `/actuator/env` có thể giúp xác định profile nào cung cấp giá trị `spring.session.*`, `spring.data.redis.*` hoặc `spring.datasource.*`.
+In `/actuator/conditions`, search for auto-configurations related to Spring Session and Redis/JDBC. If a configuration was not applied, read the reason—such as a missing class on the classpath, missing required bean, non-matching property, or an existing application-declared bean. `/actuator/env` helps identify which profile supplied `spring.session.*`, `spring.data.redis.*`, or `spring.datasource.*`.
 
-Actuator hỗ trợ giải thích vì sao cấu hình được chọn; nó không thay thế phép thử lưu phiên. Sau khi đọc điều kiện, vẫn cần xác minh repository runtime và dữ liệu được ghi trong kho.
+Actuator helps explain why a configuration was chosen; it does not replace testing session persistence. After reading the conditions, still verify the runtime repository and data persisted in the store.
 
-## 5. Kiểm tra cấu hình theo từng loại repository
+## 5. Verify Configuration by Repository Type
 
-### 5.1. Khi mục tiêu là Redis
+### 5.1. When Targeting Redis
 
-Kiểm tra những điểm sau:
+Check the following points:
 
-1. Dependency Spring Session Redis và Spring Data Redis có trong runtime classpath.
-2. Profile đang chạy chứa host/port hoặc cấu hình cluster đúng; giá trị cuối cùng sau khi bind không bị biến môi trường hoặc profile khác ghi đè.
-3. `RedisConnectionFactory` được tạo và có thể kết nối đến đúng máy chủ/database.
-4. Bean `SessionRepository` runtime là implementation Redis mong muốn.
-5. Namespace riêng cho ứng dụng và môi trường được cấu hình thống nhất trên mọi instance.
+1. Spring Session Redis and Spring Data Redis dependencies are on the runtime classpath.
+2. The active profile specifies the right host/port or cluster configuration; final bound values are not overridden by environment variables or another profile.
+3. `RedisConnectionFactory` is created and can connect to the target server/database.
+4. The runtime `SessionRepository` bean is the expected Redis implementation.
+5. The application- and environment-specific namespace is configured consistently across all instances.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spring:
@@ -165,29 +165,29 @@ spring:
       namespace: orders:session:prod
 ```
 
-Nếu ứng dụng có nhiều môi trường hoặc nhiều module dùng chung Redis, namespace giúp tách key. Mọi instance thuộc cùng một cụm ứng dụng phải dùng cùng namespace, cùng kiểu serializer tương thích và cùng cấu hình cookie. Hai instance dùng namespace khác nhau sẽ không tìm thấy cùng session dù kết nối đến cùng Redis.
+If multiple environments or modules share Redis, namespaces separate keys. Every instance in the same application cluster must use the same namespace, compatible serializer, and matching cookie settings. Two instances using different namespaces will not find each other's sessions even when connected to the same Redis server.
 
-Sau khi tạo session qua HTTP và để response hoàn tất, dùng `SCAN` hoặc công cụ quản trị Redis để tìm key theo namespace. Với namespace ví dụ ở trên, có thể bắt đầu bằng:
+After creating a session via HTTP and letting the response complete, use `SCAN` or a Redis administration tool to look up keys by namespace. With the example namespace above, you can start with:
 
 ```bash
 redis-cli --scan --pattern 'orders:session:prod:sessions:*'
 ```
 
-Không dùng `KEYS *` trên Redis production vì thao tác đó có thể chặn server khi keyspace lớn. Cấu trúc key chính xác là chi tiết implementation và có thể thay đổi theo phiên bản; dùng namespace và hướng dẫn của phiên bản đang chạy. Khi cần kiểm tra TTL, lấy một key session từ kết quả scan rồi xem thời gian còn lại bằng `PTTL`. Không in toàn bộ giá trị session ra terminal hoặc log vì thuộc tính có thể chứa thông tin nhạy cảm.
+Do not run `KEYS *` against production Redis because that command can block the server when the keyspace is large. Exact key structure is an implementation detail that can change across versions; consult the namespace and documentation for your running version. When checking TTL, pick one session key from the scan output and inspect remaining lifetime with `PTTL`. Do not dump entire session payloads to terminals or logs because attributes may hold sensitive data.
 
-Nếu không có key, kiểm tra request đã tạo session hay chưa, response đã hoàn tất chưa, filter có chạy không, repository có kết nối đúng Redis không và namespace có trùng với nơi đang quan sát không. Nếu có key nhưng TTL hoặc dữ liệu không như mong đợi, kiểm tra timeout, flush mode, save mode và cách ứng dụng thay đổi thuộc tính.
+If no keys appear, check whether the request actually created a session, whether the response finished, whether the filter ran, whether the repository connects to the right Redis instance, and whether the namespace matches where you are looking. If keys exist yet TTL or contents are unexpected, check timeout, flush mode, save mode, and how the application mutates attributes.
 
-### 5.2. Khi mục tiêu là JDBC
+### 5.2. When Targeting JDBC
 
-Kiểm tra:
+Check:
 
-1. Spring Session JDBC, Spring JDBC và driver của database có trong runtime classpath.
-2. `DataSource` đang kết nối đúng database/schema theo profile hiện tại.
-3. Bean `SessionRepository` runtime là implementation JDBC mong muốn.
-4. Schema Spring Session đã được tạo đúng phiên bản, có các bảng session và thuộc tính session.
-5. Quyền database cho phép đọc, ghi và dọn session hết hạn.
+1. Spring Session JDBC, Spring JDBC, and the database driver are on the runtime classpath.
+2. `DataSource` connects to the right database/schema for the active profile.
+3. The runtime `SessionRepository` bean is the expected JDBC implementation.
+4. The version-matched Spring Session schema is deployed, including both session and attribute tables.
+5. Database privileges allow reading, writing, and cleaning up expired sessions.
 
-Spring Session JDBC thường dùng các bảng `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Sau khi tạo session bằng request thử nghiệm, có thể kiểm tra metadata bằng truy vấn có tham số:
+Spring Session JDBC typically uses the `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES` tables. After creating a session with a test request, inspect metadata using a parameterized query:
 
 ```sql
 SELECT SESSION_ID, EXPIRY_TIME, MAX_INACTIVE_INTERVAL
@@ -195,31 +195,31 @@ FROM SPRING_SESSION
 WHERE SESSION_ID = :session_id;
 ```
 
-`:session_id` là tham số bind chứa session ID thô của phiên thử nghiệm; không nối chuỗi trực tiếp từ đầu vào HTTP vào câu SQL. Giá trị cookie có thể được `CookieSerializer` encode, vì vậy không mặc định dùng nguyên chuỗi cookie làm `SESSION_ID` trong database. Lấy ID thô qua instrumentation chỉ dùng trong test hoặc giải mã theo đúng serializer, và không ghi ID đó vào log. Truy vấn chỉ lấy metadata cần thiết để xác minh phiên. Không xuất nội dung attribute hoặc thông tin người dùng nếu không cần.
+`:session_id` is a bind parameter containing the raw session ID of the test session; never concatenate raw HTTP input into SQL strings. Cookie values may be encoded by `CookieSerializer`, so do not assume the raw cookie string equals `SESSION_ID` in the database. Obtain the raw ID via test-only instrumentation or decode it per the active serializer, and do not log that ID. Query only the metadata needed to verify the session. Do not dump attribute payloads or user information unnecessarily.
 
-Nếu không có row, kiểm tra database/schema đang quan sát có đúng với `DataSource` runtime hay không, schema có tương thích phiên bản Spring Session không và request đã hoàn tất để ghi session chưa. Nếu row xuất hiện nhưng thời gian hết hạn sai, xem lại idle timeout, thời điểm truy cập và cấu hình timeout.
+If no rows appear, verify that the database/schema you are inspecting matches the runtime `DataSource`, that the schema matches the Spring Session version, and that the request completed to persist the session. If rows appear with unexpected expiration times, check idle timeout, last access time, and timeout configuration.
 
-Trong production, nên quản lý schema bằng công cụ migration. Không bật tự khởi tạo schema một cách tùy tiện trên mọi instance production; nhiều instance cùng khởi động có thể tạo xung đột DDL hoặc phụ thuộc quyền quá rộng.
+In production, manage the schema via a migration tool. Do not indiscriminately enable automatic schema initialization on every production instance; multiple instances starting concurrently can cause DDL conflicts or require overly broad privileges.
 
-### 5.3. Khi runtime vẫn là `MapSessionRepository`
+### 5.3. When Runtime Is Still `MapSessionRepository`
 
-`MapSessionRepository` lưu session trong bộ nhớ của JVM. Không có key Redis hoặc row JDBC nào được mong đợi cho phiên đó. Đây có thể là lựa chọn đúng trong unit test hoặc prototype, nhưng không đáp ứng yêu cầu chia sẻ session giữa các instance độc lập hay giữ phiên qua restart.
+`MapSessionRepository` stores sessions in JVM memory. No Redis keys or JDBC rows are expected for those sessions. This may be appropriate for unit tests or prototypes, but does not satisfy requirements for sharing sessions across independent instances or surviving restarts.
 
-Nếu production dự kiến dùng Redis/JDBC nhưng runtime lại là Map, rà soát:
+If production expects Redis/JDBC yet runtime uses Map, check:
 
-- Profile thực tế (`spring.profiles.active`) và các file cấu hình được nạp.
-- Dependency có bị khai báo ở scope chỉ dùng khi test hoặc bị loại khỏi runtime artifact không.
-- Có bean `SessionRepository` tự khai báo hoặc cấu hình `@EnableSpringHttpSession` nào đang thay auto-configuration không.
-- Điều kiện auto-configuration có bị vô hiệu bởi property hoặc bean khác không.
-- Ứng dụng đang chạy đúng artifact/container image vừa build hay vẫn là phiên bản cũ.
+- Active profiles (`spring.profiles.active`) and which configuration files were loaded.
+- Whether dependencies were placed in a test-only scope or excluded from the runtime artifact.
+- Whether a custom `SessionRepository` bean or `@EnableSpringHttpSession` configuration is replacing auto-configuration.
+- Whether auto-configuration conditions were disabled by another property or bean.
+- Whether the application is running the newly built artifact/container image rather than an older build.
 
-Sau khi điều chỉnh, khởi động lại ứng dụng và xác minh lại tên lớp bean runtime. Không chỉ nhìn file YAML đã sửa rồi kết luận tiến trình đang chạy đã nhận cấu hình mới.
+After making adjustments, restart the application and re-verify the runtime bean class name. Do not look only at an edited YAML file and assume the running process picked up the new settings.
 
-## 6. Tạo một phiên HTTP thử nghiệm và xác minh cookie
+## 6. Create a Test HTTP Session and Verify the Cookie
 
-Một phép thử end-to-end nên tạo một thuộc tính có giá trị ngẫu nhiên, gửi cookie trở lại trong request kế tiếp và xác nhận server đọc được đúng giá trị. Chỉ dùng endpoint chẩn đoán này trong profile phát triển hoặc kiểm thử; không để endpoint ghi/đọc tùy ý session tồn tại trong production.
+An end-to-end check should write an attribute with a random value, send the cookie back on the next request, and verify the server reads the exact value. Only enable such a diagnostic endpoint under a development or test profile; never leave an arbitrary session read/write endpoint deployed in production.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 import java.util.Map;
@@ -261,84 +261,84 @@ public class SessionDiagnosticsController {
 }
 ```
 
-Endpoint `/write` gọi `getSession()` để tạo hoặc lấy session, rồi đặt một marker thử nghiệm. Endpoint `/read` dùng `getSession(false)` để không vô tình tạo session mới khi cookie thiếu hoặc không hợp lệ. Marker không đại diện dữ liệu người dùng và chỉ tồn tại để đối chiếu.
+The `/write` endpoint calls `getSession()` to create or retrieve a session and sets a test marker. The `/read` endpoint uses `getSession(false)` so it does not inadvertently create a new session when the cookie is missing or invalid. The marker does not represent user data and exists solely for verification.
 
-Gửi hai request bằng cùng cookie jar:
+Send two requests using the same cookie jar:
 
 ```bash
 curl -i -c cookies.txt -X POST http://localhost:8080/_test/session/write
 curl -i -b cookies.txt http://localhost:8080/_test/session/read
 ```
 
-Ở response đầu, kiểm tra header `Set-Cookie`: tên cookie phải khớp với `CookieSerializer` đã cấu hình, ví dụ `SESSION` theo mặc định Spring Session hoặc tên tùy chỉnh của ứng dụng. Kiểm tra các thuộc tính `Path`, `HttpOnly`, `Secure`, `SameSite` theo yêu cầu. Request thứ hai phải gửi lại cookie đó và trả về cùng marker. Không sao chép cookie thật của người dùng vào ticket, chat hoặc log.
+On the first response, inspect the `Set-Cookie` header: the cookie name must match the configured `CookieSerializer`, such as Spring Session's default `SESSION` or your application's custom name. Verify `Path`, `HttpOnly`, `Secure`, and `SameSite` attributes against requirements. The second request must send that cookie back and return the same marker. Never copy real user cookies into tickets, chats, or logs.
 
-Nếu request đầu trả marker nhưng không có `Set-Cookie`, kiểm tra session có thực sự được tạo và response có bị thay thế bởi redirect/proxy không. Nếu request thứ hai không thấy marker, kiểm tra cookie có được gửi lại, host/path/domain có khớp, session có hết hạn, filter có chạy và repository có lưu thay đổi hay không. Cũng cần chờ request đầu kết thúc trước khi kiểm tra key hoặc row, vì một số chế độ lưu ghi thay đổi ở cuối request.
+If the first request returns the marker without `Set-Cookie`, check whether a session was actually created and whether the response was altered by a redirect/proxy. If the second request misses the marker, check whether the cookie was sent back, whether host/path/domain match, whether the session expired, whether the filter ran, and whether the repository persisted changes. Also wait for the first request to finish before inspecting keys or rows, since some save modes write changes at the end of the request.
 
-## 7. Xác minh hai instance dùng chung đúng một session
+## 7. Verify Two Instances Share the Exact Same Session
 
-Khi triển khai nhiều instance, cần chứng minh request có thể đi qua hai tiến trình khác nhau mà vẫn đọc được cùng phiên. Chạy instance A và B trên hai cổng, cùng repository, cùng namespace, cùng cookie serializer và cùng cấu hình timeout. Tạo session ở A rồi dùng cùng cookie để đọc ở B.
+In multi-instance deployments, prove that requests can hit two separate processes and still read the same session. Run instances A and B on two ports with the same repository, namespace, cookie serializer, and timeout configuration. Create a session on A, then use the same cookie to read it on B.
 
-Ví dụ nếu A chạy ở cổng 8081 và B ở 8082:
+For example, if A listens on port 8081 and B on 8082:
 
 ```bash
 curl -i -c shared-cookies.txt -X POST http://localhost:8081/_test/session/write
 curl -i -b shared-cookies.txt http://localhost:8082/_test/session/read
 ```
 
-Kết quả đọc ở B phải trả `stored: true` và marker giống kết quả A. Bảo đảm hai request thực sự đến hai tiến trình; có thể dùng log instance ID không nhạy cảm hoặc gọi trực tiếp từng cổng trong môi trường test. Cookie không gắn với port, nhưng phải dùng cùng host, path và domain hợp lệ.
+The read response from B must return `stored: true` with the same marker returned by A. Make sure the two requests actually hit two distinct processes; use non-sensitive instance ID logs or call each port directly in a test environment. Cookies are not bound to ports, though both requests must use the same valid host, path, and domain.
 
-Nếu A đọc được nhưng B không đọc được, kiểm tra lần lượt:
+If A reads it yet B fails, check in order:
 
-1. Hai tiến trình có thực sự dùng cùng loại repository và cùng Redis/database không?
-2. Namespace Redis hoặc schema/database JDBC có giống nhau không?
-3. Cookie có cùng tên, domain, path và serializer không?
-4. Hai tiến trình có dùng serializer/định dạng dữ liệu tương thích không?
-5. Request đến B có dùng đúng cookie được A phát hành không?
-6. Session có bị xóa, hết hạn hoặc bị logout giữa hai request không?
+1. Are both processes actually using the same repository type and the same Redis/database?
+2. Do the Redis namespace or JDBC schema/database match?
+3. Do the cookie name, domain, path, and serializer match?
+4. Are both processes using compatible serializers/data formats?
+5. Did the request to B send the exact cookie issued by A?
+6. Was the session deleted, expired, or logged out between the two requests?
 
-Nếu hai instance cùng dùng `MapSessionRepository`, phép thử này sẽ thất bại vì mỗi JVM có map riêng. Sticky session có thể che giấu vấn đề khi mọi request tình cờ về A; kiểm thử trực tiếp A rồi B sẽ làm rõ việc chia sẻ dữ liệu thực sự.
+If both instances use `MapSessionRepository`, this test will fail because each JVM has its own map. Sticky sessions can hide this problem when requests happen to land on A; testing A then B directly exposes whether data is truly shared.
 
-## 8. Đối chiếu cấu hình, cookie và dữ liệu kho khi có lỗi
+## 8. Cross-Check Configuration, Cookies, and Store Data When Troubleshooting
 
-Bảng sau giúp khoanh vùng nguyên nhân theo dấu hiệu quan sát được:
+The following table helps narrow down root causes from observed symptoms:
 
-| Dấu hiệu | Nguyên nhân có thể | Bước xác minh tiếp theo |
+| Symptom | Possible Cause | Next Verification Step |
 | --- | --- | --- |
-| Không có `SessionRepository` bean | Chưa kích hoạt cấu hình Spring Session hoặc dependency không có ở runtime | Kiểm tra classpath, điều kiện auto-configuration và cấu hình Servlet |
-| Repository runtime là Map nhưng mong đợi Redis/JDBC | Profile/bean tùy chỉnh ghi đè, auto-configuration không khớp hoặc artifact cũ | Xem `/actuator/conditions`, profile và lớp runtime |
-| Có repository nhưng không có filter | Filter chưa được đăng ký hoặc cấu hình Servlet bị trùng/sai | Kiểm tra registration, initializer và thứ tự filter |
-| Có `Set-Cookie` nhưng không có key/row | Cookie chỉ chứng minh server phát ID; session có thể chưa được lưu hoặc đang quan sát nhầm kho | Đợi request hoàn tất, kiểm tra repository, namespace/schema và connection runtime |
-| Có key/row nhưng request kế tiếp tạo session mới | Cookie không được gửi lại, sai tên/path/domain, serializer không tương thích hoặc session đã hết hạn | Kiểm tra request header `Cookie`, response `Set-Cookie`, TTL và cấu hình cookie |
-| A đọc được, B không đọc được | Hai node dùng kho/namespace khác nhau hoặc một node đang dùng Map | So sánh bean runtime, cấu hình cuối cùng và kho dữ liệu của cả hai node |
-| Session mất sau restart | Đang dùng Map hoặc kho dùng chung không có độ bền như yêu cầu | Kiểm tra repository runtime và cấu hình persistence/failover của kho |
+| No `SessionRepository` bean | Spring Session configuration not activated or dependency missing at runtime | Check classpath, auto-configuration conditions, and Servlet configuration |
+| Runtime repository is Map when expecting Redis/JDBC | Profile/custom bean override, unmatched auto-configuration, or stale artifact | Inspect `/actuator/conditions`, active profiles, and runtime bean class |
+| Repository exists but no filter | Filter not registered or duplicate/broken Servlet configuration | Inspect filter registration, initializers, and filter ordering |
+| `Set-Cookie` present but no key/row | Cookie only proves the server issued an ID; session not saved yet or checking wrong store | Wait for request completion, check repository, namespace/schema, and runtime connection |
+| Key/row exists but next request creates a new session | Cookie not sent back, mismatched name/path/domain, incompatible serializer, or expired session | Inspect request `Cookie` header, response `Set-Cookie`, TTL, and cookie config |
+| A can read, B cannot read | Two nodes use different stores/namespaces or one node uses Map | Compare runtime beans, effective config, and data stores across both nodes |
+| Session lost after restart | Using Map or shared store lacks expected persistence | Check runtime repository and store persistence/failover settings |
 
-Lưu ý rằng cookie mang session ID và serializer có thể encode giá trị này; không mặc định rằng cookie được mã hóa hoặc ký để bảo vệ nội dung. Dữ liệu session thực tế nằm ở server-side repository. Không ghi log hoặc gửi cookie thật cho người khác để chẩn đoán. Khi cần chia sẻ bằng chứng, chỉ gửi tên bean, loại repository, tên profile, trạng thái kết nối và marker thử nghiệm không nhạy cảm.
+Note that cookies carry session IDs and serializers may encode the value; do not assume cookies are encrypted or signed to protect contents. Actual session data resides in the server-side repository. Never log or send real cookies to others for troubleshooting. When sharing evidence, share only bean names, repository types, profile names, connection statuses, and non-sensitive test markers.
 
-## 9. Checklist xác nhận trước khi triển khai
+## 9. Pre-Deployment Verification Checklist
 
-Trước khi đưa cấu hình session vào production, hãy xác nhận từng điểm sau:
+Before releasing session configuration to production, verify every item below:
 
-- [ ] Profile và nguồn property đang hoạt động đúng môi trường.
-- [ ] Có đúng một repository được lựa chọn cho ứng dụng và tên lớp runtime đúng mục tiêu.
-- [ ] `SessionRepositoryFilter` được đăng ký một lần và chạy trước các filter cần `HttpSession`.
-- [ ] Cookie có tên, domain, path, `HttpOnly`, `Secure` và `SameSite` phù hợp.
-- [ ] Request tạo session phát cookie; request kế tiếp gửi lại cookie và đọc được marker đã lưu.
-- [ ] Redis key hoặc JDBC row xuất hiện trong đúng kho dữ liệu, đúng namespace/schema và có thời hạn phù hợp.
-- [ ] Hai instance độc lập có thể đọc cùng session bằng cùng cookie.
-- [ ] Logout và hết hạn làm session không còn được chấp nhận trên mọi instance.
-- [ ] Endpoint chẩn đoán và Actuator nhạy cảm được tắt hoặc giới hạn truy cập sau khi hoàn tất điều tra.
-- [ ] Log và báo cáo không chứa cookie, session ID, mật khẩu hoặc payload session.
+- [ ] Active profile and property sources match the target environment.
+- [ ] Exactly one repository is selected for the application and its runtime class matches the target.
+- [ ] `SessionRepositoryFilter` is registered once and runs before filters requiring `HttpSession`.
+- [ ] Cookie has appropriate name, domain, path, `HttpOnly`, `Secure`, and `SameSite` settings.
+- [ ] A session-creating request issues a cookie; a follow-up request returns it and reads the stored marker.
+- [ ] Redis keys or JDBC rows appear in the target data store under the right namespace/schema with the expected expiration.
+- [ ] Two independent instances can read the same session using the same cookie.
+- [ ] Logout and expiration ensure the session is no longer accepted on any instance.
+- [ ] Diagnostic endpoints and sensitive Actuator endpoints are disabled or access-restricted after investigation.
+- [ ] Logs and reports contain no cookies, session IDs, passwords, or session payloads.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-Bạn đã hiểu cách xác nhận cấu hình khi có thể trả lời:
+You know how to verify configuration once you can answer:
 
-- Vì sao dependency Redis và thuộc tính `spring.session.*` chưa chứng minh Redis repository đang được dùng?
-- Làm thế nào lấy tên và lớp runtime của `SessionRepository` từ ApplicationContext?
-- Vì sao có bean `SessionRepositoryFilter` vẫn chưa đủ chứng minh filter được Servlet container gọi?
-- `/actuator/conditions` giúp tìm nguyên nhân auto-configuration không khớp như thế nào?
-- Cần quan sát những gì ở `Set-Cookie`, request `Cookie`, Redis hoặc bảng JDBC để xác nhận cùng một phiên?
-- Vì sao cần thử request qua A rồi B thay vì chỉ thử qua load balancer với sticky session?
-- Làm thế nào chia sẻ kết quả chẩn đoán mà không để lộ session ID hoặc dữ liệu nhạy cảm?
+- Why do Redis dependencies and `spring.session.*` properties not guarantee the Redis repository is in use?
+- How do you retrieve the bean name and runtime class of `SessionRepository` from the ApplicationContext?
+- Why is having a `SessionRepositoryFilter` bean not enough to prove the Servlet container invokes the filter?
+- How does `/actuator/conditions` help identify why an auto-configuration did not match?
+- What should you inspect across `Set-Cookie`, request `Cookie`, Redis, or JDBC tables to confirm the same session?
+- Why should you test requests across A and then B rather than testing only through a load balancer with sticky sessions?
+- How do you share diagnostic results without exposing session IDs or sensitive data?
 
-Một cấu hình Spring Session chỉ được xác nhận khi implementation runtime đúng, filter thực sự xử lý request, cookie duy trì cùng định danh và kho dữ liệu mục tiêu chứa trạng thái có thể đọc lại. Kiểm tra đủ các lớp này giúp phân biệt lỗi cấu hình bean, lỗi tích hợp Servlet, lỗi cookie và lỗi lưu trữ, đồng thời xác nhận rằng nhiều instance đang sử dụng cùng một nguồn session như thiết kế.
+A Spring Session configuration is only verified when the runtime implementation is right, the filter actually processes requests, cookies preserve the same identifier, and the target data store holds readable state. Checking all of these layers separates bean configuration errors, Servlet integration errors, cookie errors, and storage errors, while confirming that multiple instances share a single session source as designed.

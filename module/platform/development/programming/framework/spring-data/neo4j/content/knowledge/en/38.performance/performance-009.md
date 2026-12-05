@@ -1,25 +1,25 @@
-# Pool, fetch size và backpressure khi có nhiều yêu cầu
+# Connection Pooling, Fetch Size, and Backpressure Under High Concurrency
 
-Bài học này thuộc chương **Hiệu năng** của module **SPRING_DATA_NEO4J**. Khi nhiều request cùng truy cập Neo4j, hiệu năng phụ thuộc vào số kết nối đang được sử dụng, thời gian mỗi truy vấn giữ kết nối, số record được kéo về mỗi đợt và tốc độ ứng dụng xử lý kết quả. Spring Data Neo4j dùng Neo4j Java Driver để quản lý kết nối; Driver cung cấp connection pool, còn giao thức Bolt và reactive API hỗ trợ lấy kết quả theo đợt và điều tiết luồng dữ liệu.
+This lesson belongs to the **Performance** chapter of the **SPRING_DATA_NEO4J** module. When many requests access Neo4j concurrently, performance depends on how many connections are in use, how long each query holds a connection, how many records are pulled per batch, and how quickly the application processes results. Spring Data Neo4j uses the Neo4j Java Driver to manage connections; the Driver provides the connection pool, while the Bolt protocol and reactive APIs support batched result pulling and flow control.
 
-Ba khái niệm cần phân biệt:
+Distinguish these three concepts:
 
-- **Connection pool** giới hạn số kết nối Bolt mà một Driver có thể sử dụng đồng thời và thời gian phải chờ khi pool đã hết chỗ.
-- **Fetch size** quy định số record trong mỗi đợt kéo dữ liệu đối với API đồng bộ/bất đồng bộ của Driver.
-- **Backpressure** cho phép consumer điều khiển tốc độ nhận record trong reactive flow để nguồn không đẩy dữ liệu nhanh hơn khả năng xử lý.
+- **Connection pool** caps how many Bolt connections a Driver can use simultaneously and how long callers wait when the pool is exhausted.
+- **Fetch size** defines the number of records per pull batch for the Driver's synchronous/asynchronous APIs.
+- **Backpressure** lets consumers control the rate at which records arrive in a reactive flow so the source does not push data faster than it can be processed.
 
-Ba cơ chế này giải quyết các nút thắt khác nhau. Tăng pool không làm query nặng chạy nhanh hơn; giảm fetch size không giới hạn số request đồng thời; và backpressure của một `Flux` không tự đặt giới hạn tổng số request đang chạy trong toàn ứng dụng.
+These three mechanisms address different bottlenecks. Enlarging the pool does not speed up heavy queries; shrinking fetch size does not cap concurrent requests; and backpressure on a single `Flux` does not automatically limit total active requests across the application.
 
-## 1. Luồng tài nguyên khi có nhiều request
+## 1. Resource Flow Under Concurrent Requests
 
-Một request dùng repository thường đi qua các bước:
+A request using a repository typically flows through these steps:
 
-1. Controller hoặc service gọi repository.
-2. Spring Data Neo4j tạo session/transaction thông qua Driver.
-3. Driver mượn một kết nối phù hợp từ pool hoặc tạo kết nối mới nếu còn chỗ.
-4. Cypher được gửi tới Neo4j và kết quả được trả về theo giao thức Bolt.
-5. Ứng dụng ánh xạ và xử lý record.
-6. Khi transaction/session và kết quả hoàn tất, kết nối được trả về pool để request khác dùng.
+1. A controller or service invokes the repository.
+2. Spring Data Neo4j creates a session/transaction via the Driver.
+3. The Driver borrows an eligible connection from the pool or opens a new one if capacity allows.
+4. Cypher is sent to Neo4j and results return over the Bolt protocol.
+5. The application maps and processes records.
+6. Once the transaction/session and result complete, the connection returns to the pool for another request.
 
 ~~~text
 HTTP requests
@@ -33,26 +33,26 @@ Neo4j Java Driver
      +---- connection pool ----------------------+
      |     idle connections                      |
      |     in-use connections                     |
-     |     waiters khi pool đã đầy                |
+     |     waiters when the pool is full          |
      +--------------------------------------------+
      |
      v
 Neo4j server
      |
      v
-records theo batch hoặc theo reactive demand
+records in batches or by reactive demand
      |
      v
-mapping / xử lý / HTTP response
+mapping / processing / HTTP response
 ~~~
 
-Nếu tất cả kết nối đang được giữ bởi query hoặc transaction dài, request mới phải đợi. Nếu kết quả lớn và ứng dụng đọc chậm, kết nối có thể bị giữ lâu hơn. Vì vậy, phải xem cả pool, thời gian query và vòng đời tiêu thụ kết quả khi điều tra hiện tượng chờ kết nối.
+If all connections are held by long-running queries or transactions, new requests must wait. If results are large and the application reads slowly, connections stay occupied longer. Therefore, examine pool configuration, query duration, and result consumption lifecycles together when investigating connection waits.
 
-## 2. Driver, Session và connection pool
+## 2. Driver, Session, and Connection Pool
 
-`Driver` là đối tượng quản lý cấu hình kết nối, routing và pool. Neo4j Java Driver thiết kế `Driver` để dùng chung giữa các thread; đối tượng này thread-safe, immutable và tốn chi phí khởi tạo. Ứng dụng nên dùng một bean `Driver` dùng chung trong application context.
+`Driver` manages connection settings, routing, and pooling. The Neo4j Java Driver designs `Driver` to be shared across threads; it is thread-safe, immutable, and expensive to initialize. An application should share one `Driver` bean across its application context.
 
-`Session` đại diện cho một kênh làm việc với database. Tạo session là thao tác nhẹ, nhưng session không thread-safe và phải được đóng sau khi dùng. Trong code imperative, dùng try-with-resources nếu tự làm việc trực tiếp với Driver:
+`Session` represents a logical channel to the database. Creating a session is lightweight, yet sessions are not thread-safe and must be closed after use. In imperative code, use try-with-resources when working directly with the Driver:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -77,60 +77,60 @@ public class PersonQuery {
 }
 ~~~
 
-Với Spring Data Neo4j, repository và template quản lý session theo hạ tầng của SDN. Không tự mở thêm `Driver` hoặc `Session` trong mỗi request nếu không có lý do rõ ràng. Nếu tự mở session, phải bảo đảm session và result được tiêu thụ, đóng đúng vòng đời.
+With Spring Data Neo4j, repositories and templates manage sessions via SDN infrastructure. Do not open extra `Driver` or `Session` instances per request without a clear reason. If you open a session manually, ensure both the session and its result are consumed and closed properly.
 
-Không lưu `Session` vào field của singleton service hoặc chia sẻ một session cho nhiều request. Chia sẻ bean `Driver`; để mỗi thao tác tạo session riêng thông qua SDN hoặc Driver.
+Do not store a `Session` in a singleton service field or share one session across multiple requests. Share the `Driver` bean; let each operation create its own session through SDN or the Driver.
 
-## 3. Pool chứa kết nối đang dùng và kết nối rảnh
+## 3. Pools Hold In-Use and Idle Connections
 
-Connection pool giữ các kết nối Bolt để tái sử dụng. Pool có giới hạn tối đa, bao gồm cả kết nối đang được dùng và kết nối đang rảnh. Khi query kết thúc và session giải phóng tài nguyên, kết nối có thể trở lại trạng thái idle để request tiếp theo sử dụng.
+The connection pool keeps Bolt connections for reuse. The pool has a maximum capacity covering both active and idle connections. When a query finishes and the session releases resources, the connection can return to the idle state for subsequent requests.
 
-Neo4j Java Driver 6.3 có các giá trị mặc định quan trọng:
+Neo4j Java Driver 6.3 uses these important defaults:
 
-| Cấu hình | Mặc định | Ý nghĩa |
+| Setting | Default | Meaning |
 |---|---:|---|
-| `maxConnectionPoolSize` | `100` | Số kết nối tối đa trong pool theo phạm vi endpoint/database |
-| `connectionAcquisitionTimeout` | `60 giây` | Thời gian tối đa chờ lấy được kết nối phù hợp |
-| `connectionTimeout` | `30 giây` | Thời gian thiết lập socket connection |
-| `maxConnectionLifetime` | `1 giờ` | Tuổi tối đa của một kết nối trước khi được loại khỏi pool khi acquisition |
+| `maxConnectionPoolSize` | `100` | Maximum connections in the pool per endpoint/database scope |
+| `connectionAcquisitionTimeout` | `60 seconds` | Maximum time to wait for an available connection |
+| `connectionTimeout` | `30 seconds` | Timeout for establishing a socket connection |
+| `maxConnectionLifetime` | `1 hour` | Maximum age of a connection before eviction upon acquisition |
 
-Với URI `bolt://`, giới hạn pool áp dụng cho tổng số kết nối tới endpoint trực tiếp. Với routing URI `neo4j://`, giới hạn `maxConnectionPoolSize` áp dụng theo từng cluster member. Vì vậy, không được diễn giải `100` là tổng số kết nối của cả cụm trong mọi cấu hình.
+With a `bolt://` URI, the pool limit applies to total connections to that direct endpoint. With a routing `neo4j://` URI, `maxConnectionPoolSize` applies per cluster member. Therefore, do not interpret `100` as the cluster-wide total connection cap across all topologies.
 
-Khi pool đạt giới hạn, Driver chờ kết nối được trả về trong khoảng `connectionAcquisitionTimeout`. Nếu hết thời gian mà không lấy được kết nối, thao tác phát lỗi. Đặt acquisition timeout bằng `0` sẽ tắt giới hạn thời gian chờ; điều đó có thể khiến request chờ vô thời hạn khi pool bị nghẽn.
+When the pool reaches capacity, the Driver waits for a connection to return up to `connectionAcquisitionTimeout`. If the timeout expires without acquiring a connection, the operation fails. Setting acquisition timeout to `0` disables the wait limit, which can leave requests waiting indefinitely under pool saturation.
 
-## 4. Tính pool theo concurrency và thời gian giữ kết nối
+## 4. Sizing Pools from Concurrency and Connection Hold Time
 
-Pool nên được chọn dựa trên tải thực tế và khả năng xử lý của Neo4j, không dựa đơn thuần vào số thread của web server.
+Pool size should be chosen from real workload characteristics and Neo4j's processing capacity, not simply web server thread counts.
 
-Một ước lượng hữu ích là định luật Little:
+A helpful estimate is Little's Law:
 
 \[
 L \approx \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số thao tác đang hoạt động trung bình.
-- `\lambda` là số thao tác database bắt đầu mỗi giây.
-- `W` là thời gian trung bình một thao tác giữ tài nguyên kết nối, tính bằng giây.
+- `L` is the average number of concurrently active operations.
+- `\lambda` is the number of database operations started per second.
+- `W` is the average time in seconds an operation holds a connection.
 
-Ví dụ, nếu ứng dụng phát sinh trung bình 40 thao tác DB mỗi giây và mỗi thao tác giữ kết nối khoảng 0,15 giây, concurrency trung bình xấp xỉ 6 kết nối. Đây chỉ là ước lượng trung bình; giờ cao điểm, độ lệch latency và truy vấn dài tạo ra nhu cầu cao hơn. Hãy đo p95/p99 và kiểm tra tải đỉnh trước khi chọn giới hạn.
+For example, if an application averages 40 DB operations per second and each holds a connection for ~0.15 seconds, average concurrency is roughly 6 connections. This is only a mean estimate; peak bursts, latency variance, and long queries create higher demand. Measure p95/p99 and test peak load before choosing a cap.
 
-Các nguyên tắc:
+Guiding principles:
 
-- Pool quá nhỏ tạo hàng chờ và tăng acquisition latency.
-- Pool quá lớn có thể đẩy quá nhiều query đồng thời sang Neo4j, làm tăng CPU, memory, lock contention và thời gian query.
-- Query chậm giữ kết nối lâu hơn, khiến pool trông như thiếu kết nối dù nguyên nhân gốc là query plan hoặc dữ liệu.
-- Một transaction kéo dài qua nhiều bước ứng dụng làm kết nối bị giữ lâu hơn cần thiết.
-- Khi tăng số replica ứng dụng, mỗi replica có Driver và pool riêng; tổng kết nối có thể tăng theo số replica.
+- Too small a pool causes queuing and elevates acquisition latency.
+- Too large a pool can push too many concurrent queries into Neo4j, raising CPU, memory, lock contention, and query latency.
+- Slow queries hold connections longer, making the pool appear starved even when the root cause is a query plan or data skew.
+- A transaction spanning multiple application steps holds connections longer than necessary.
+- Scaling application replicas gives each replica its own Driver and pool; total connections scale with replica count.
 
-Ví dụ, 5 replica cùng dùng pool tối đa 80 có thể mở ra quy mô kết nối tiềm năng lớn hơn nhiều so với một replica. Với routing driver, còn phải tính giới hạn theo từng cluster member. Luôn đối chiếu tổng tải kết nối với giới hạn và năng lực của Neo4j cluster.
+For instance, 5 replicas each configured with a max pool of 80 can open far more connections than a single replica. With routing drivers, also account for limits per cluster member. Always compare aggregate connection demand against the limits and capacity of your Neo4j cluster.
 
-## 5. Tùy chỉnh pool qua Spring Boot
+## 5. Customizing the Pool Through Spring Boot
 
-Spring Boot tự cấu hình `Driver` khi dùng `spring-boot-starter-data-neo4j`. Có thể giữ auto-configuration và tinh chỉnh `Config.ConfigBuilder` bằng bean `ConfigBuilderCustomizer`.
+Spring Boot auto-configures `Driver` when `spring-boot-starter-data-neo4j` is on the classpath. You can preserve auto-configuration and tune `Config.ConfigBuilder` via a `ConfigBuilderCustomizer` bean.
 
-Ví dụ dưới đây dùng package của Spring Boot 3.x:
+The example below uses the Spring Boot 3.x package:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -153,15 +153,15 @@ public class Neo4jDriverConfiguration {
 }
 ~~~
 
-Các số `80`, `5 giây`, `3 giây` và `500` chỉ minh họa cách cấu hình, không phải khuyến nghị chung cho production. Hãy bắt đầu từ giá trị mặc định, đo tải, sau đó thay đổi từng tham số và so sánh kết quả.
+The numbers `80`, `5 seconds`, `3 seconds`, and `500` merely illustrate configuration syntax, not universal production recommendations. Start from defaults, measure load, then change one parameter at a time and compare results.
 
-Spring Boot 4 chuyển package `ConfigBuilderCustomizer` sang `org.springframework.boot.neo4j.autoconfigure`. Hãy dùng package tương ứng với major version Spring Boot của ứng dụng.
+Spring Boot 4 moves `ConfigBuilderCustomizer` to the `org.springframework.boot.neo4j.autoconfigure` package. Use the package matching your application's Spring Boot major version.
 
-Nếu tự tạo `Driver` bằng `GraphDatabase.driver(...)`, truyền `Config` được tạo từ `Config.builder()` và chịu trách nhiệm quản lý vòng đời/đóng Driver. Trong ứng dụng Boot thông thường, ưu tiên customizer để không vô tình thay thế bean Driver mà SDN đang dùng.
+If instantiating `Driver` manually with `GraphDatabase.driver(...)`, pass a `Config` built from `Config.builder()` and take responsibility for closing the Driver. In standard Boot applications, prefer the customizer so you do not inadvertently replace the Driver bean SDN relies on.
 
-## 6. Không tạo Driver hoặc Session mới cho từng request
+## 6. Do Not Create a New Driver or Session Per Request
 
-Một lỗi thường gặp là tạo Driver mỗi lần xử lý request:
+A common anti-pattern is creating a Driver per request:
 
 ~~~java
 import java.util.Map;
@@ -171,7 +171,7 @@ import org.neo4j.driver.Driver;
 import org.neo4j.driver.GraphDatabase;
 import org.neo4j.driver.Session;
 
-// Không nên: mỗi lần gọi lại tạo một Driver và một pool mới.
+// Avoid: every call creates a brand-new Driver and pool.
 public String findPersonName(String uri, AuthToken authToken, String id) {
     Driver driver = GraphDatabase.driver(uri, authToken);
     try {
@@ -189,7 +189,7 @@ public String findPersonName(String uri, AuthToken authToken, String id) {
 }
 ~~~
 
-Mỗi Driver có pool, event loop và tài nguyên mạng riêng. Tạo Driver liên tục làm tăng chi phí handshake, connection churn và số socket. Hãy inject một bean Driver dùng chung:
+Every Driver creates its own pool, event loops, and network resources. Repeatedly constructing Drivers drives up handshake overhead, connection churn, and open sockets. Inject a shared Driver bean instead:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -206,11 +206,11 @@ public class PersonLookup {
 }
 ~~~
 
-Nếu cần truy cập nhiều database hoặc user, cấu hình session/database selection hoặc impersonation theo API Driver/SDN thay vì tạo một Driver mới cho mỗi request.
+If you need to access multiple databases or users, configure session/database selection or impersonation via Driver/SDN APIs rather than creating a new Driver per request.
 
-## 7. Session và result phải được giải phóng
+## 7. Sessions and Results Must Be Released
 
-Một session đang làm việc gắn với tài nguyên kết nối. Nếu không đóng session, ứng dụng có thể làm cạn pool hoặc rò rỉ socket. Với API đồng bộ, luôn tiêu thụ kết quả trong phạm vi session và đóng session:
+An active session ties up connection resources. Failing to close sessions can exhaust the pool or leak sockets. With synchronous APIs, always consume results within the session scope and close the session:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -239,42 +239,42 @@ public void streamNames(Driver driver) {
 }
 ~~~
 
-Không trả một `Result` chưa tiêu thụ ra ngoài rồi đóng session ngay. Hãy đọc hết kết quả hoặc dùng API reactive với vòng đời resource gắn trong publisher. Khi kết quả lớn, tránh gọi `list()` nếu không cần giữ toàn bộ record trong bộ nhớ.
+Do not return an unconsumed `Result` outside and immediately close the session. Read the entire result or use reactive APIs with resource lifecycles bound inside the publisher. For large results, avoid calling `list()` unless you genuinely need all records in memory.
 
-Trong Spring Data Neo4j, để repository/template quản lý session. Không cần tự đóng tài nguyên nội bộ do SDN quản lý.
+In Spring Data Neo4j, let repositories/templates manage sessions. You do not need to manually close internal resources managed by SDN.
 
-## 8. Fetch size là gì?
+## 8. What Is Fetch Size?
 
-Từ Bolt 4 trở đi, Driver có thể kéo record theo nhiều batch thay vì yêu cầu toàn bộ kết quả trong một lần. `fetchSize` là số record tối đa được yêu cầu trong mỗi batch đối với kết quả từ API `Session` và `AsyncSession`.
+Since Bolt 4, the Driver can pull records in batches rather than requesting the entire result at once. `fetchSize` specifies the maximum number of records requested per batch for results from `Session` and `AsyncSession` APIs.
 
-Neo4j Java Driver 6.3 đặt mặc định `fetchSize` là `1000`. Có thể thay đổi mặc định bằng `Config.ConfigBuilder.withFetchSize(...)` hoặc ghi đè cho một session bằng `SessionConfig.Builder.withFetchSize(...)`.
+Neo4j Java Driver 6.3 defaults `fetchSize` to `1000`. You can change the default with `Config.ConfigBuilder.withFetchSize(...)` or override it per session via `SessionConfig.Builder.withFetchSize(...)`.
 
-Fetch size ảnh hưởng đến:
+Fetch size affects:
 
-- Số lần trao đổi mạng cần để tiêu thụ toàn bộ kết quả.
-- Số record mà Driver giữ trong buffer khi consumer chưa xử lý xong.
-- Bộ nhớ phía client dùng cho kết quả chưa tiêu thụ.
-- Độ trễ và throughput khi truy vấn trả nhiều record.
+- Number of network exchanges required to consume the full result.
+- Number of records buffered by the Driver while the consumer processes prior ones.
+- Client-side memory held for unconsumed records.
+- Latency and throughput when queries return many records.
 
-Fetch size không phải giới hạn tổng số record trả về, không giới hạn số query đồng thời và không làm giảm công việc Cypher phải thực hiện trên server. Một query vẫn có thể quét hoặc mở rộng nhiều node trước khi trả record đầu tiên.
+Fetch size does not cap total returned records, does not cap concurrent queries, and does not reduce Cypher work on the server. A query can still scan or expand many nodes before emitting its first record.
 
-## 9. Chọn fetch size lớn hay nhỏ
+## 9. Choosing a Large vs. Small Fetch Size
 
-Fetch size tạo ra một đánh đổi:
+Fetch size introduces a trade-off:
 
-| Fetch size | Lợi ích | Chi phí/rủi ro |
+| Fetch Size | Benefits | Costs / Risks |
 |---|---|---|
-| Nhỏ | Buffer phía client nhỏ hơn; consumer có thể điều tiết dữ liệu thường xuyên hơn | Nhiều lần pull/round trip hơn, tăng overhead mạng khi kết quả lớn |
-| Lớn | Ít lần pull hơn; có thể tăng throughput khi mạng và consumer xử lý nhanh | Buffer lớn hơn, tăng memory; có thể tải nhiều record về trước khi ứng dụng xử lý xong |
-| `-1` (sync/async) | Driver kéo toàn bộ kết quả sau mỗi query run | Tắt batching/backpressure theo fetch size; không phù hợp với kết quả lớn nếu bộ nhớ có hạn |
+| Small | Smaller client buffer; consumer throttles data more granularly | More pulls/round trips, higher network overhead on large results |
+| Large | Fewer pulls; can raise throughput when network and consumer are fast | Larger buffer, higher memory; may prefetch many records before processing finishes |
+| `-1` (sync/async) | Driver pulls all results immediately after query run | Disables fetch-size batching/backpressure; risky for large results under limited memory |
 
-Không có một giá trị tối ưu cho mọi query. Kết quả vài chục record thường không cần tinh chỉnh. Với hàng trăm nghìn record, cần đo memory, thời gian tiêu thụ, round trip và tốc độ xử lý downstream.
+No single value is optimal for every query. Results of a few dozen records rarely need tuning. For hundreds of thousands of records, measure memory, consumption time, round trips, and downstream processing speed.
 
-Một nguyên tắc an toàn là bắt đầu ở mặc định `1000`, sau đó thử các mức thấp hơn hoặc cao hơn với tập dữ liệu đại diện. Không đặt `-1` để “tăng tốc” khi chưa biết kích thước kết quả và giới hạn heap.
+A safe rule is starting at the default `1000`, then testing lower or higher values with representative datasets. Do not set `-1` to "speed things up" without knowing result sizes and heap limits.
 
-## 10. Đặt fetch size toàn Driver hoặc theo Session
+## 10. Setting Fetch Size Driver-Wide or Per Session
 
-Đặt mặc định ở Driver:
+Set the Driver-wide default:
 
 ~~~java
 import org.neo4j.driver.Config;
@@ -284,7 +284,7 @@ Config config = Config.builder()
     .build();
 ~~~
 
-Ghi đè ở một session đồng bộ:
+Override on a synchronous session:
 
 ~~~java
 import org.neo4j.driver.Session;
@@ -295,19 +295,19 @@ try (Session session = driver.session(
             .withDatabase("neo4j")
             .withFetchSize(200)
             .build())) {
-    // Các kết quả từ Session này dùng fetch size 200.
+    // Results from this Session use a fetch size of 200.
 }
 ~~~
 
-Session-level fetch size ghi đè giá trị mặc định của Driver cho session đó. Cách này hữu ích khi một số tác vụ batch đọc lượng dữ liệu lớn, trong khi truy vấn request thông thường cần hành vi khác.
+Session-level fetch size overrides the Driver default for that session. This is useful when certain batch jobs read huge volumes while typical request queries need different behavior.
 
-Lưu ý quan trọng: `withFetchSize` áp dụng cho result từ `Session` và `AsyncSession`. Với reactive session, batch pulling được điều khiển bởi subscription requests; không dùng fetch size như một nút điều khiển reactive backpressure.
+Important note: `withFetchSize` applies to results from `Session` and `AsyncSession`. With reactive sessions, batch pulling is governed by subscription demand; do not treat fetch size as a reactive backpressure knob.
 
-## 11. Backpressure trong Reactive Streams
+## 11. Backpressure in Reactive Streams
 
-Trong reactive flow, subscriber quyết định số phần tử mình sẵn sàng nhận bằng demand. Driver điều chỉnh tốc độ yêu cầu record từ Neo4j theo demand đó. Nếu downstream xử lý chậm, nguồn có thể tạm dừng kéo batch tiếp theo thay vì đẩy một lượng record không giới hạn vào bộ nhớ client.
+In a reactive flow, the subscriber signals how many items it is ready to receive via demand. The Driver paces record requests to Neo4j according to that demand. If downstream processing slows down, the source pauses pulling subsequent batches instead of flooding client memory with unbounded records.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~text
 Reactor subscriber
@@ -319,23 +319,23 @@ Spring Data Neo4j reactive publisher
       v
 Neo4j Driver ReactiveSession
       |
-      | pull record theo demand
+      | pull records by demand
       v
 Neo4j server
       |
       v
-onNext(record) -> xử lý -> request tiếp
+onNext(record) -> process -> request next
 ~~~
 
-Backpressure đặc biệt hữu ích khi ứng dụng đọc nhiều record và phải xử lý mỗi record bằng bước tốn thời gian. Consumer có thể yêu cầu dữ liệu theo tốc độ xử lý thay vì nhận toàn bộ kết quả ngay lập tức.
+Backpressure is especially helpful when reading many records where each record requires slow downstream processing. Consumers pull data at their own processing pace instead of receiving the entire result immediately.
 
-Reactive session không sử dụng `fetchSize` như session đồng bộ. Kích thước batch và nhịp kéo dữ liệu reactive được quản lý qua subscription requests.
+Reactive sessions do not use `fetchSize` the way synchronous sessions do. Reactive batch sizes and pull cadence are controlled through subscription requests.
 
-## 12. Giữ vòng đời ReactiveSession trong publisher
+## 12. Keeping ReactiveSession Lifecycle Inside the Publisher
 
-Khi dùng `ReactiveNeo4jRepository`, `ReactiveNeo4jTemplate` hoặc `ReactiveNeo4jClient`, SDN quản lý session và resource. Nếu tích hợp trực tiếp Neo4j Java Driver reactive API, session phải được tạo khi subscription bắt đầu và đóng khi publisher hoàn tất, lỗi hoặc bị hủy.
+When using `ReactiveNeo4jRepository`, `ReactiveNeo4jTemplate`, or `ReactiveNeo4jClient`, SDN manages sessions and resources. If integrating directly with the Neo4j Java Driver reactive API, the session must be created upon subscription and closed upon completion, error, or cancellation.
 
-Neo4j Driver hướng dẫn dùng `Flux.usingWhen(...)` để gắn vòng đời session với reactive chain:
+The Neo4j Driver guides using `Flux.usingWhen(...)` to bind session lifetime to the reactive chain:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -362,15 +362,15 @@ public Flux<Record> streamPeople(Driver driver) {
 }
 ~~~
 
-Không tạo `ReactiveSession` bên ngoài pipeline rồi giữ nó chờ publisher được subscribe. Một session chưa chạy query nhưng đã mở có thể giữ tài nguyên và làm cạn số session/kết nối khả dụng. Trong ứng dụng SDN, ưu tiên `ReactiveNeo4jClient` hoặc repository reactive để framework quản lý vòng đời.
+Do not create a `ReactiveSession` outside the pipeline and hold it open waiting for a subscription. An open idle session still ties up resources and can exhaust available sessions/connections. In SDN applications, favor `ReactiveNeo4jClient` or reactive repositories so the framework handles lifecycles.
 
-Cancellation cũng cần được xử lý: khi HTTP client ngắt kết nối hoặc subscriber hủy, cleanup của reactive resource phải chạy để giải phóng session và kết nối.
+Cancellation must also be handled: when an HTTP client disconnects or a subscriber cancels, reactive resource cleanup must run to release the session and connection.
 
-## 13. Backpressure không phải giới hạn tổng số request
+## 13. Backpressure Does Not Cap Total Requests
 
-Backpressure hoạt động trong từng reactive subscription. Nếu có 500 HTTP request đồng thời và mỗi request subscribe một query, mỗi pipeline vẫn có thể tạo nhu cầu truy cập database. Backpressure giúp mỗi pipeline không nhận record nhanh hơn consumer của chính nó, nhưng không tự giới hạn 500 pipeline thành 50 query đồng thời.
+Backpressure operates per reactive subscription. If 500 concurrent HTTP requests each subscribe to a query, every pipeline can still issue database demand. Backpressure prevents a single pipeline from receiving records faster than its consumer handles them, yet does not throttle 500 pipelines down to 50 concurrent queries.
 
-Muốn giới hạn fan-out trong một pipeline, đặt concurrency cho `flatMap`:
+To cap fan-out inside a pipeline, set concurrency on `flatMap`:
 
 ~~~java
 import com.example.graph.domain.Person;
@@ -384,13 +384,13 @@ public Flux<Person> loadPeople(Flux<String> ids) {
 }
 ~~~
 
-Tham số `32` giới hạn số inner publisher được subscribe đồng thời trong pipeline này. Nó không phải giới hạn toàn cục cho mọi HTTP request trong ứng dụng.
+The parameter `32` caps how many inner publishers are subscribed to concurrently within this pipeline. It is not a global cap across all HTTP requests in the application.
 
-Nếu cần giới hạn tổng số truy vấn từ toàn service, dùng cơ chế bulkhead/semaphore hoặc giới hạn concurrency tại ingress/service layer. Đặt giới hạn theo năng lực database và kiểm thử tải thực tế.
+If you need to cap total queries across a service, use a bulkhead/semaphore or concurrency limit at the ingress/service layer. Set limits based on database capacity and real load tests.
 
-## 14. limitRate, buffer và collectList
+## 14. limitRate, Buffering, and collectList
 
-`limitRate(n)` điều chỉnh cách Reactor yêu cầu dữ liệu upstream theo các đợt. Nó hữu ích để kiểm soát demand của một pipeline:
+`limitRate(n)` shapes how Reactor requests elements upstream in chunks. It is helpful for regulating demand on a single pipeline:
 
 ~~~java
 import com.example.graph.domain.Person;
@@ -402,22 +402,22 @@ public Flux<Person> streamPeople() {
 }
 ~~~
 
-`limitRate` không thay thế pool size và cũng không đặt giới hạn tổng request trên toàn ứng dụng.
+`limitRate` does not replace pool size and does not enforce a global request limit across the application.
 
-`onBackpressureBuffer()` tạo buffer để giữ dữ liệu khi downstream không theo kịp. Buffer có thể tăng bộ nhớ nếu nguồn liên tục phát nhanh hơn consumer; nên đặt giới hạn và chính sách xử lý overflow nếu thật sự cần buffer. Với Neo4j reactive driver có khả năng phản hồi demand, ưu tiên truyền backpressure ngược tới nguồn thay vì đệm không giới hạn.
+`onBackpressureBuffer()` creates a buffer when downstream lags behind. Buffers can grow memory usage if the source continuously outpaces the consumer; configure bounds and an overflow policy if buffering is truly necessary. Since the Neo4j reactive driver respects demand, prefer propagating backpressure upstream to the source rather than buffering unboundedly.
 
-Tránh gom một `Flux` lớn thành `List`:
+Avoid collecting a large `Flux` into a `List`:
 
 ~~~java
 Mono<List<Person>> allPeople = personRepository.findAll()
     .collectList();
 ~~~
 
-`collectList()` chờ toàn bộ kết quả và giữ tất cả entity trong heap. Với tập kết quả lớn, xử lý từng record, dùng phân trang hoặc xuất theo luồng. Nếu API bắt buộc trả JSON array rất lớn, cần đánh giá memory và thời gian giữ kết nối; streaming response hoặc endpoint phân trang thường phù hợp hơn.
+`collectList()` waits for the entire result and holds every entity in the heap. For large result sets, process records incrementally, paginate, or stream responses. If an API must return a massive JSON array, evaluate memory and connection hold times; streaming responses or paginated endpoints are usually better fits.
 
-## 15. Fetch size không thay thế LIMIT hoặc pagination
+## 15. Fetch Size Does Not Replace LIMIT or Pagination
 
-Fetch size kiểm soát cách Driver kéo record theo batch. Nó không giới hạn tổng số record mà query trả về. Nếu endpoint chỉ cần 50 kết quả, hãy giới hạn ngay trong Cypher hoặc dùng pagination:
+Fetch size governs how the Driver pulls batches of records. It does not limit how many total records a query returns. If an endpoint only needs 50 results, limit directly in Cypher or use pagination:
 
 ~~~cypher
 MATCH (p:Person)
@@ -427,7 +427,7 @@ ORDER BY p.id
 LIMIT $limit
 ~~~
 
-Với dữ liệu lớn, dùng keyset pagination theo một thuộc tính ổn định thay vì tăng `SKIP` quá lớn:
+For large datasets, use keyset pagination on a stable property instead of large `SKIP` offsets:
 
 ~~~cypher
 MATCH (p:Person)
@@ -437,32 +437,32 @@ ORDER BY p.id
 LIMIT $pageSize
 ~~~
 
-Phân trang giảm số record được trả và thời gian giữ tài nguyên. Fetch size sau đó chỉ quyết định cách kéo từng batch trong phạm vi kết quả đã giới hạn.
+Pagination shrinks returned record counts and resource hold times. Fetch size then simply controls how batches are pulled within that bounded result.
 
-## 16. Transaction dài làm pool nhanh đầy
+## 16. Long Transactions Exhaust the Pool Quickly
 
-Một transaction thường giữ kết nối trong suốt thời gian cần thiết để thực thi và hoàn tất. Nếu transaction bao trùm cả xử lý nghiệp vụ, gọi HTTP service khác hoặc chờ người dùng, pool có thể bị chiếm dụng lâu hơn mức cần thiết.
+A transaction typically holds a connection for the entire duration needed to execute and finish. If a transaction wraps business logic, external HTTP calls, or user waits, the pool stays occupied far longer than necessary.
 
-Ví dụ nên tránh:
+Example to avoid:
 
-Đây là đoạn minh họa ranh giới transaction; các dependency đã được inject vào service:
+This snippet illustrates transaction boundaries; dependencies are injected into the service:
 
 ~~~java
 @Transactional
 public void processOrder(Order order) {
     orderRepository.save(order);
-    paymentGateway.charge(order);  // I/O ngoài database trong transaction
-    notificationClient.send(order); // tiếp tục chờ dịch vụ khác
+    paymentGateway.charge(order);  // External I/O inside the database transaction
+    notificationClient.send(order); // Waiting on another remote service
 }
 ~~~
 
-Nếu gọi dịch vụ ngoài mất vài giây, transaction Neo4j có thể giữ tài nguyên trong toàn bộ thời gian đó. Hãy thu hẹp transaction vào phần đọc/ghi graph cần tính nguyên tử; thực hiện các I/O bên ngoài ở ranh giới phù hợp và thiết kế retry/outbox khi nghiệp vụ cần.
+If external service calls take several seconds, the Neo4j transaction may hold resources the entire time. Shrink transactions to the graph reads/writes requiring atomicity; execute external I/O at appropriate boundaries and use retries/outbox patterns when business rules require reliability.
 
-Với reactive transaction, giữ các thao tác database cần tính nguyên tử trong một pipeline, nhưng tránh nối các tác vụ chậm không cần thiết vào cùng transaction. Backpressure có thể làm chậm việc tiêu thụ record; nếu transaction còn mở trong suốt quá trình xử lý chậm, connection cũng có thể bị giữ lâu hơn.
+With reactive transactions, keep atomic database operations inside one pipeline while avoiding chaining slow unrelated tasks into the same transaction. Backpressure can slow record consumption; if a transaction stays open throughout slow processing, the connection can also remain held longer.
 
-## 17. Nhiều replica ứng dụng và tổng kết nối tới cluster
+## 17. Multiple Application Replicas and Total Cluster Connections
 
-Pool thuộc về mỗi instance Driver trong mỗi process ứng dụng. Khi scale ngang, mỗi replica có pool riêng:
+Each Driver instance in each application process owns a pool. When scaling horizontally, every replica has its own pool:
 
 ~~~text
 Application replica A -> Driver A -> pool A
@@ -473,103 +473,103 @@ Application replica C -> Driver C -> pool C
                     Neo4j cluster
 ~~~
 
-Với URI routing `neo4j://`, Driver có thể có pool kết nối theo cluster member. Vì vậy, tổng kết nối tiềm năng phụ thuộc vào:
+With a routing `neo4j://` URI, a Driver may maintain connection pools per cluster member. Hence total potential connections depend on:
 
-- Số replica ứng dụng.
-- `maxConnectionPoolSize` mỗi Driver.
-- Số cluster member mà Driver cần kết nối.
-- Vai trò của member và loại query (read/write).
-- Các ứng dụng, worker và công cụ khác cùng truy cập Neo4j.
+- Number of application replicas.
+- `maxConnectionPoolSize` per Driver.
+- Number of cluster members each Driver connects to.
+- Member roles and query types (read/write).
+- Other applications, workers, and tools accessing Neo4j simultaneously.
 
-Không tăng pool riêng lẻ trên từng replica mà không tính tổng. Ví dụ 10 replica với pool 100 có thể tạo ra tải kết nối tiềm năng rất lớn; trong routing driver, số kết nối có thể được nhân theo member. Đối chiếu với giới hạn kết nối, CPU, memory và khả năng xử lý của từng server.
+Do not raise per-replica pool sizes without calculating the total. For example, 10 replicas with a pool of 100 can generate substantial potential connection load; with a routing driver, connections may multiply per member. Cross-check against connection limits, CPU, memory, and capacity on each server.
 
-## 18. Điều tiết tải khi có nhiều yêu cầu
+## 18. Shedding Load Under Heavy Concurrency
 
-Pool là giới hạn cuối ở tầng kết nối. Để bảo vệ database trong giờ cao điểm, ứng dụng nên có thêm kiểm soát concurrency ở tầng request:
+The connection pool is the final boundary at the connection layer. To protect the database during traffic spikes, also enforce concurrency controls at the request layer:
 
-- Đặt giới hạn số tác vụ DB đồng thời theo endpoint hoặc use case.
-- Dùng bulkhead để một truy vấn nặng không chiếm hết năng lực phục vụ của các request quan trọng.
-- Đặt timeout request phù hợp với acquisition timeout và query timeout.
-- Dùng rate limit hoặc queue cho tác vụ batch/import thay vì bắn hàng nghìn query cùng lúc.
-- Trả lỗi quá tải có kiểm soát khi hệ thống đã đạt giới hạn thay vì giữ request trong hàng đợi vô hạn.
-- Tách workload đọc nặng, báo cáo hoặc export khỏi workload tương tác có latency thấp khi kiến trúc yêu cầu.
+- Cap concurrent DB tasks per endpoint or use case.
+- Use bulkheads so one heavy query cannot starve capacity for critical requests.
+- Align request timeouts with acquisition timeouts and query timeouts.
+- Rate-limit or queue batch/import jobs instead of firing thousands of queries at once.
+- Return controlled overload errors once limits are reached instead of queuing requests indefinitely.
+- Isolate heavy analytical reads, reporting, or exports from low-latency interactive workloads when architecture demands it.
 
-Không đặt acquisition timeout quá dài chỉ để giảm số lỗi hiển thị. Chờ lâu làm request và thread giữ tài nguyên lâu hơn, có thể tạo hiệu ứng dây chuyền khi tải tăng.
+Do not set an overly long acquisition timeout merely to hide errors. Longer waits keep requests and threads holding resources longer, creating cascading failures as load rises.
 
-## 19. Theo dõi pool, query và consumer
+## 19. Monitoring Pools, Queries, and Consumers
 
-Khi điều tra hiệu năng, theo dõi ít nhất ba lớp:
+When investigating performance, monitor at least three layers:
 
-| Lớp | Chỉ số cần quan sát | Dấu hiệu nghẽn |
+| Layer | Metrics to Watch | Bottleneck Signs |
 |---|---|---|
-| Ứng dụng | Request rate, concurrency, p95/p99 latency, timeout, queue/bulkhead rejection | Request tăng nhanh hơn tốc độ hoàn thành |
-| Driver/pool | Telemetry/log về connection đang dùng/rảnh (nếu có), acquisition latency, acquisition timeout, session leak | Pool thường xuyên chạm trần hoặc chờ lâu |
-| Neo4j/query | Query duration, CPU, memory, lock wait, số record, execution plan | Query chậm hoặc server không xử lý thêm được |
-| Consumer | Thời gian xử lý record, buffer size, cancellation, số phần tử được gom vào bộ nhớ | Downstream chậm, buffer tăng hoặc result bị giữ lâu |
+| Application | Request rate, concurrency, p95/p99 latency, timeouts, queue/bulkhead rejections | Requests arrive faster than they complete |
+| Driver/pool | Telemetry/logs for active/idle connections (if enabled), acquisition latency, acquisition timeouts, session leaks | Pool frequently hits cap or waits grow long |
+| Neo4j/query | Query duration, CPU, memory, lock waits, record counts, execution plans | Slow queries or server saturation |
+| Consumer | Per-record processing time, buffer size, cancellations, items buffered in memory | Slow downstream, growing buffers, or long-held results |
 
-Đừng kết luận pool thiếu chỉ vì thấy acquisition timeout. Kiểm tra query đang giữ kết nối bao lâu, có session không được đóng, có `collectList()` trên dữ liệu lớn hay transaction mở quá rộng không. Một query chậm do thiếu index có thể khiến pool bão hòa dù số request không thay đổi.
+Do not assume the pool is too small just because acquisition timeouts occur. Check how long queries hold connections, whether sessions are leaking, whether `collectList()` buffers huge data, or whether transactions stay open too broadly. One slow query missing an index can saturate the pool even when request volume hasn't changed.
 
-Khi dùng `EXPLAIN`/`PROFILE`, xác định query plan trước khi tăng concurrency. Tối ưu Cypher, index, số traversal và projection thường đem lại hiệu quả lớn hơn việc chỉ tăng pool.
+Using `EXPLAIN`/`PROFILE`, inspect query plans before raising concurrency. Optimizing Cypher, indexes, traversal scope, and projections usually yields far greater gains than simply enlarging the pool.
 
-## 20. Kiểm thử tải và chọn cấu hình
+## 20. Load Testing and Choosing Configuration
 
-Một quy trình tuning có thể thực hiện theo các bước:
+A tuning workflow can follow these steps:
 
-1. Đo baseline với pool và fetch size mặc định.
-2. Chạy workload gần thực tế, gồm request đọc đơn giản, query graph nhiều bước và truy vấn trả nhiều record.
-3. Ghi nhận throughput, p50/p95/p99, acquisition latency, timeout, CPU, memory và heap.
-4. Xác định bottleneck là query/server, pool acquisition, network, mapping hay consumer.
-5. Chỉ thay đổi một tham số mỗi lần: pool size, acquisition timeout, fetch size hoặc concurrency.
-6. Lặp lại cùng workload và so sánh kết quả.
-7. Kiểm tra khi scale số replica và khi có tác vụ batch chạy đồng thời.
+1. Measure a baseline with default pool and fetch size settings.
+2. Run a realistic workload mixing simple reads, multi-hop graph queries, and multi-record queries.
+3. Record throughput, p50/p95/p99 latency, acquisition latency, timeouts, CPU, memory, and heap.
+4. Identify whether the bottleneck is query/server, pool acquisition, network, mapping, or consumer.
+5. Change only one parameter at a time: pool size, acquisition timeout, fetch size, or concurrency.
+6. Re-run the exact same workload and compare results.
+7. Test replica scaling and concurrent batch jobs running alongside interactive traffic.
 
-Một ma trận kiểm thử hữu ích:
+A helpful test matrix:
 
-| Thử nghiệm | Pool | Fetch size | Consumer | Điều cần quan sát |
-|---|---:|---:|---|---|
-| Baseline | Mặc định | 1000 | Xử lý nhanh | Throughput và latency nền |
-| Pool nhỏ | Thấp hơn baseline | 1000 | Xử lý nhanh | Acquisition wait và timeout |
-| Pool lớn | Cao hơn baseline | 1000 | Xử lý nhanh | Server CPU/latency có tăng không |
-| Batch nhỏ | Giữ nguyên | 200 | Xử lý chậm | Memory, round trip và thời gian hoàn tất |
-| Batch lớn | Giữ nguyên | 2000 | Xử lý chậm | Buffer/heap và throughput |
-| Reactive demand | Giữ nguyên | Theo subscription | Yêu cầu từng đợt | Backpressure, cancellation và session lifetime |
+| Test | Pool | Fetch Size | Consumer | What to Observe |
+|---|---|---:|---|---|
+| Baseline | Default | 1000 | Fast processing | Baseline throughput and latency |
+| Small pool | Lower than baseline | 1000 | Fast processing | Acquisition waits and timeouts |
+| Large pool | Higher than baseline | 1000 | Fast processing | Whether server CPU/latency rises |
+| Small batch | Unchanged | 200 | Slow processing | Memory, round trips, and total completion time |
+| Large batch | Unchanged | 2000 | Slow processing | Buffer/heap usage and throughput |
+| Reactive demand | Unchanged | Subscription-driven | Chunked requests | Backpressure, cancellations, and session lifetime |
 
-Không chọn cấu hình chỉ dựa vào throughput tối đa. Hãy ưu tiên latency ổn định, mức sử dụng tài nguyên có headroom và hành vi có thể dự đoán khi tải vượt ngưỡng.
+Do not pick a configuration solely for peak throughput. Prioritize steady latency, resource headroom, and predictable behavior under overload.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| `Connection acquisition timed out` | Pool đầy, query giữ kết nối lâu, transaction dài hoặc session leak | Kiểm tra acquisition latency, query duration và vòng đời session trước khi tăng pool |
-| Tăng pool nhưng query càng chậm | Neo4j nhận quá nhiều query đồng thời | Giảm concurrency, tối ưu query và đo năng lực server |
-| Heap tăng khi đọc graph lớn | Fetch size quá cao, `collectList()` hoặc giữ result trong bộ nhớ | Giảm batch, streaming hoặc phân trang |
-| Nhiều round trip khi đọc kết quả | Fetch size quá nhỏ so với kích thước record và mạng | Thử tăng fetch size với phép đo memory |
-| Reactive request vẫn làm pool đầy | Backpressure từng subscription không giới hạn tổng request | Thêm bulkhead hoặc concurrency cap ở tầng ứng dụng |
-| Session bị rò rỉ | Không đóng session hoặc không gắn cleanup vào reactive pipeline | Dùng try-with-resources hoặc `usingWhen` |
-| Query result không hoàn tất | Result không được tiêu thụ hết hoặc không xử lý cancellation | Tiêu thụ/đóng result đúng vòng đời |
-| Tăng replica làm số kết nối tăng đột biến | Mỗi replica có Driver và pool riêng | Tính tổng pool theo replica và cluster member |
-| `fetchSize` không tác động reactive query | Reactive session dùng subscription demand để điều khiển batch | Điều chỉnh Reactor demand/operator, không dùng `withFetchSize` |
-| Chờ kết nối lâu rồi request timeout | Acquisition timeout dài hơn ngân sách latency của request | Căn chỉnh timeout và giới hạn tải sớm hơn |
+| `Connection acquisition timed out` | Pool full, slow queries holding connections, long transactions, or session leaks | Inspect acquisition latency, query duration, and session lifecycle before enlarging pool |
+| Enlarging pool makes queries even slower | Neo4j receives too many concurrent queries | Lower concurrency, optimize queries, and measure server capacity |
+| Heap spikes on large graph reads | Fetch size too high, `collectList()`, or holding results in memory | Shrink batches, stream, or paginate |
+| Excessive round trips reading results | Fetch size too small relative to record size and network | Test larger fetch sizes alongside memory metrics |
+| Reactive requests still exhaust the pool | Per-subscription backpressure does not limit total requests | Add bulkheads or concurrency caps at the application layer |
+| Leaked sessions | Unclosed sessions or missing cleanup in reactive pipelines | Use try-with-resources or `usingWhen` |
+| Query results fail to complete | Result not fully consumed or cancellation mishandled | Consume/close results according to lifecycle |
+| Adding replicas causes connection spikes | Each replica creates its own Driver and pool | Calculate total pools across replicas and cluster members |
+| `fetchSize` has no effect on reactive queries | Reactive sessions pull batches via subscription demand | Tune Reactor demand/operators instead of `withFetchSize` |
+| Long wait ending in request timeout | Acquisition timeout exceeds request latency budget | Align timeouts and shed load earlier |
 
-## 22. Nguyên tắc cần nhớ
+## 22. Key Principles to Remember
 
-- Dùng một bean `Driver` dùng chung; không tạo Driver cho từng request.
-- Không chia sẻ `Session` giữa thread hoặc request; luôn giải phóng session và result.
-- Pool giới hạn số kết nối đồng thời; mặc định Driver 6.3 là 100.
-- Acquisition timeout mặc định là 60 giây; pool đầy sẽ chờ đến timeout rồi phát lỗi.
-- Với `bolt://`, pool size giới hạn tổng kết nối tới endpoint; với `neo4j://`, giới hạn áp dụng theo cluster member.
-- Tính pool theo concurrency và thời gian giữ kết nối, đồng thời tính tổng khi scale nhiều replica.
-- `fetchSize` mặc định là 1000 cho kết quả từ Session/AsyncSession; có thể ghi đè theo session.
-- `fetchSize` không giới hạn tổng số record, số query đồng thời hoặc công việc server phải làm.
-- `fetchSize = -1` tắt batching/backpressure cho API đồng bộ/bất đồng bộ; tránh dùng với kết quả lớn.
-- Reactive session điều tiết việc kéo record theo subscription demand; không dùng fetch size như cấu hình backpressure reactive.
-- Backpressure từng pipeline không phải giới hạn tổng request; dùng concurrency cap/bulkhead khi cần.
-- Giữ transaction ngắn, tối ưu Cypher và tránh gom kết quả lớn vào heap.
-- Đo pool acquisition, query duration, consumer speed và tài nguyên Neo4j trước khi tuning.
+- Share one `Driver` bean; never create a Driver per request.
+- Never share a `Session` across threads or requests; always release sessions and results.
+- The pool caps concurrent connections; Driver 6.3 defaults to 100.
+- Default acquisition timeout is 60 seconds; a full pool waits up to the timeout and then errors.
+- With `bolt://`, pool size limits total connections to the endpoint; with `neo4j://`, it applies per cluster member.
+- Size pools from concurrency and connection hold time, and compute totals when scaling replicas.
+- `fetchSize` defaults to 1000 for Session/AsyncSession results and can be overridden per session.
+- `fetchSize` does not limit total records, concurrent queries, or server work.
+- `fetchSize = -1` disables batching/backpressure for sync/async APIs; avoid on large results.
+- Reactive sessions pace record pulling via subscription demand; do not use fetch size for reactive backpressure.
+- Per-pipeline backpressure is not a global request cap; apply concurrency caps/bulkheads as needed.
+- Keep transactions short, tune Cypher, and avoid buffering huge results into heap.
+- Measure pool acquisition, query duration, consumer speed, and Neo4j resources before tuning.
 
-Khi nhiều request cùng truy cập Neo4j, pool quyết định số kết nối có thể hoạt động đồng thời, fetch size điều chỉnh cách Driver lấy kết quả theo batch, còn backpressure cho phép reactive consumer điều khiển tốc độ nhận dữ liệu. Tách bạch ba cơ chế, quản lý session đúng vòng đời và giới hạn concurrency theo năng lực database sẽ giúp ứng dụng duy trì latency ổn định khi tải tăng.
+When many requests access Neo4j concurrently, the pool governs how many connections operate simultaneously, fetch size tunes how the Driver pulls result batches, and backpressure lets reactive consumers pace incoming data. Keeping these three mechanisms distinct, managing session lifecycles properly, and capping concurrency to match database capacity keeps latency stable under rising load.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Java Driver 6.3 – Config.ConfigBuilder API](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/Config.ConfigBuilder.html)
 - [Neo4j Java Driver 6.3 – SessionConfig.Builder API](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/SessionConfig.Builder.html)

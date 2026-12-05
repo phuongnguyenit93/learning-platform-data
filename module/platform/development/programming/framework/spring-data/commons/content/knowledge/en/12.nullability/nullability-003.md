@@ -1,54 +1,54 @@
-# Ràng buộc null của tham số và kiểu trả về
+# Null Constraints on Parameters and Return Types
 
-Một lời gọi repository có thể nhận `null`, không tìm thấy bản ghi, trả collection rỗng hoặc trả một đối tượng có property bằng `null`. Đây là những tình huống khác nhau. Nếu gộp chúng thành một khái niệm “không có dữ liệu”, chữ ký method rất dễ trở nên mơ hồ.
+A repository call may receive `null`, find no record, return an empty collection, or return an object whose property is `null`. These are distinct situations. Collapsing them into a single notion of “no data” makes method signatures ambiguous.
 
-Trong chương **Null và nullability** của module `SPRING_DATA_COMMONS`, bài này giải thích cách công bố và sử dụng ràng buộc null ở biên repository: giá trị nào hợp lệ ở đầu vào, kết quả nào hợp lệ ở đầu ra, khi nào dùng `Optional`, và vì sao annotation không tự quyết định ngữ nghĩa query của từng store.
+In the **Null and nullability** chapter of the `SPRING_DATA_COMMONS` module, this lesson explains how to declare and apply null constraints at the repository boundary: which values are valid as input, which results are valid as output, when to use `Optional`, and why annotations do not automatically dictate each store's query semantics.
 
-## 1. Nullability là một phần của hợp đồng method
+## 1. Nullability Is Part of the Method Contract
 
-Xét chữ ký Java:
+Consider the Java signature:
 
 ```java
 Customer findByEmail(String email);
 ```
 
-Chỉ nhìn kiểu tham chiếu Java thông thường, chưa thể trả lời chắc chắn:
+Looking only at ordinary Java reference types, you cannot yet answer with certainty:
 
-- Caller có được truyền `null` cho `email` không?
-- Nếu không có dữ liệu, method trả `null` hay ném exception?
-- Khi có kết quả, bản thân `Customer` có chắc khác `null` không?
+- Is the caller allowed to pass `null` for `email`?
+- If there is no data, does the method return `null` or throw an exception?
+- When a result is returned, is `Customer` itself guaranteed to be non-`null`?
 
-Nullability bổ sung những câu trả lời đó. Nó khác với việc query có hợp lệ, dữ liệu có duy nhất hoặc database có cho phép lưu giá trị null hay không.
+Nullability supplies those answers. It is distinct from whether the query is valid, whether data is unique, or whether the database allows storing null values.
 
-| Tình huống | Câu hỏi đúng cần đặt |
+| Situation | The right question to ask |
 | --- | --- |
-| Đối số `email` bằng `null` | Hợp đồng đầu vào có cho phép không? |
-| Query không tìm thấy bản ghi | Hợp đồng đầu ra biểu diễn sự vắng mặt thế nào? |
-| Trả `Customer` với `customer.getEmail() == null` | Property email có hợp đồng riêng nào? |
-| Query trả `List<Customer>` không có phần tử | Collection rỗng có phải kết quả hợp lệ không? |
-| Một phần tử trong collection bằng `null` | Hợp đồng phần tử có cho phép null không? |
-| Cột email trong store bằng NULL hoặc bị thiếu | Query và mapping của store diễn giải ra sao? |
+| Argument `email` is `null` | Does the input contract permit it? |
+| Query finds no record | How does the output contract represent absence? |
+| Returns `Customer` with `customer.getEmail() == null` | Does the email property have its own contract? |
+| Query returns `List<Customer>` with zero elements | Is an empty collection a valid result? |
+| An element in the collection is `null` | Does the element contract allow null? |
+| Email column in the store is NULL or missing | How do the store's query and mapping interpret it? |
 
-Một ràng buộc đặt lên method không tự thay thế tất cả các hợp đồng còn lại.
+One constraint placed on a method does not automatically replace all the other contracts.
 
-## 2. Xác định mô hình annotation trước khi đọc ví dụ
+## 2. Identify the Annotation Model Before Reading Examples
 
-Các thế hệ Spring có thể dùng những mô hình annotation null-safety khác nhau. Không nên trộn import chỉ vì annotation đều mang tên `Nullable`.
+Different Spring generations may use different null-safety annotation models. Do not mix imports simply because the annotations share the name `Nullable`.
 
-Bài sử dụng hai phạm vi rõ ràng:
+This lesson uses two clear scopes:
 
-| Phạm vi | Annotation minh họa | Cách dùng trong bài |
+| Scope | Illustrative annotations | Usage in this lesson |
 | --- | --- | --- |
-| Mô hình Spring quen thuộc ở Spring Data 3.x | `org.springframework.lang.NonNullApi`, `Nullable` | Ví dụ repository và runtime validation cụ thể |
-| Mô hình JSpecify trong stack có hỗ trợ | `org.jspecify.annotations.NullMarked`, `Nullable` | Phân biệt nullability của reference và phần tử generic |
+| Familiar Spring model in Spring Data 3.x | `org.springframework.lang.NonNullApi`, `Nullable` | Concrete repository and runtime validation examples |
+| JSpecify model in supporting stacks | `org.jspecify.annotations.NullMarked`, `Nullable` | Distinguishing nullability of references and generic elements |
 
-Những kết luận về runtime validation ở phần ví dụ Spring áp dụng cho cấu hình hỗ trợ mô hình đó. Khi dự án dùng mô hình khác, phải đối chiếu khả năng nhận diện của đúng phiên bản Spring Data, Spring Framework và công cụ phân tích.
+Conclusions about runtime validation in the Spring examples apply to configurations supporting that model. When a project uses a different model, verify recognition by the exact versions of Spring Data, Spring Framework, and analysis tools.
 
-Annotation mô tả một hợp đồng; mức độ được kiểm tra còn phụ thuộc công cụ và hạ tầng. Đổi một import từ Spring sang JSpecify không phải bằng chứng rằng mọi hành vi runtime tự động giữ nguyên.
+Annotations describe a contract; the degree of enforcement also depends on tooling and infrastructure. Swapping an import from Spring to JSpecify is not proof that all runtime behavior remains unchanged automatically.
 
-## 3. Đặt mặc định non-null cho package theo mô hình Spring
+## 3. Setting a Non-Null Package Default Under the Spring Model
 
-Với mô hình Spring ở trên, package có thể công bố mặc định non-null bằng nội dung `package-info.java` như sau:
+With the Spring model above, a package can declare a non-null default with the following `package-info.java` content:
 
 ```java
 @NonNullApi
@@ -57,27 +57,27 @@ package com.example.customer;
 import org.springframework.lang.NonNullApi;
 ```
 
-Đây là đoạn mã minh họa cấu hình, không phải một file bổ sung được tạo cho bài học.
+This is a configuration snippet for illustration, not an extra file created for the lesson.
 
-Mặc định này áp dụng cho tham số và giá trị trả về trong phạm vi package mà annotation điều khiển. Một vị trí được đánh dấu `@Nullable` cho phép ngoại lệ tương ứng.
+This default applies to parameters and return values within the package scope governed by the annotation. A position marked `@Nullable` permits the corresponding exception.
 
-### 3.1. Package con cần được xem riêng
+### 3.1. Subpackages Must Be Considered Separately
 
-`com.example.customer` và `com.example.customer.query` là các package Java khác nhau. Không mặc định annotation trên package cha tự áp dụng đệ quy cho mọi package con.
+`com.example.customer` and `com.example.customer.query` are distinct Java packages. Do not assume an annotation on a parent package applies recursively to every subpackage.
 
-Khi repository nằm trong package con, cần kiểm tra mặc định tại đúng package đó theo mô hình annotation được sử dụng.
+When a repository lives in a subpackage, verify the default on that exact package according to the annotation model in use.
 
-### 3.2. Non-null mặc định không có nghĩa dữ liệu luôn tồn tại
+### 3.2. Non-Null Default Does Not Mean Data Always Exists
 
-Một kết quả đơn được công bố non-null diễn đạt rằng method không được hoàn tất bình thường bằng cách trả `null`.
+A single result declared non-null states that the method must not complete normally by returning `null`.
 
-Nếu query không có dữ liệu, hạ tầng có thể phải báo vi phạm hợp đồng thay vì trả `null`. Mặc định non-null không tạo thêm bản ghi, không tạo một entity rỗng và không tự chọn một kết quả khác.
+If a query yields no data, the infrastructure may have to report a contract violation instead of returning `null`. A non-null default does not create an extra record, fabricate an empty entity, or automatically pick a different result.
 
-## 4. Một repository với bốn hợp đồng khác nhau
+## 4. One Repository with Four Distinct Contracts
 
-Giả sử domain type `Customer` có các property `id`, `email` và `active`. Với các method trả tối đa một entity theo email, giả định dữ liệu và điều kiện bảo đảm số lượng phù hợp; nullability không thay cho tính duy nhất.
+Assume a `Customer` domain type with properties `id`, `email`, and `active`. For methods returning at most one entity by email, assume data and conditions ensure appropriate cardinality; nullability does not substitute for uniqueness.
 
-Repository nằm trong package đã có `@NonNullApi`:
+Repository in a package already annotated with `@NonNullApi`:
 
 ```java
 package com.example.customer;
@@ -101,115 +101,115 @@ interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ví dụ giả định module store hỗ trợ các derived query và kiểu kết quả tương ứng. Các từ mô tả `Nullable` và `Optional` trong subject giúp người đọc phân biệt method; chính annotation, kiểu trả về và cấu hình mới công bố hợp đồng nullability, không phải các từ đó tự trở thành keyword null-safety.
+The example assumes the store module supports the corresponding derived queries and return types. Descriptive words like `Nullable` and `Optional` in the subject help readers tell methods apart; it is the annotations, return types, and configuration that declare the nullability contract—those words do not themselves become null-safety keywords.
 
-### 4.1. getByEmail: đầu vào bắt buộc, kết quả bắt buộc
+### 4.1. getByEmail: Required Input, Required Result
 
 ```java
 Customer getByEmail(String email);
 ```
 
-Với mặc định package đã bật:
+With the package default enabled:
 
-- `email` không được bằng `null`.
-- Kết quả method không được bằng `null`.
+- `email` must not be `null`.
+- The method result must not be `null`.
 
-Trong mô hình runtime validation của Spring Data tương ứng, truyền `null` có thể bị từ chối bằng `IllegalArgumentException`; không tìm được kết quả cho một query đơn bắt buộc có thể dẫn đến `EmptyResultDataAccessException`.
+In the corresponding Spring Data runtime validation model, passing `null` can be rejected with `IllegalArgumentException`; finding no result for a required single query can lead to `EmptyResultDataAccessException`.
 
-Những exception này biểu đạt hai lỗi khác nhau: đối số không hợp lệ và kết quả vắng mặt không đáp ứng hợp đồng. Không nên bắt chung rồi diễn giải tất cả thành “database không có dữ liệu”.
+These exceptions express two distinct errors: an invalid argument and an absent result violating the contract. Do not catch them together and interpret all of them as “the database has no data”.
 
-### 4.2. findNullableByEmail: cho phép null ở hai vị trí độc lập
+### 4.2. findNullableByEmail: Permitting Null at Two Independent Positions
 
 ```java
 @Nullable
 Customer findNullableByEmail(@Nullable String email);
 ```
 
-Hai annotation có hai ý nghĩa:
+The two annotations have two separate meanings:
 
-| Vị trí | Ý nghĩa |
+| Position | Meaning |
 | --- | --- |
-| Trên method | Giá trị trả về có thể là `null` |
-| Trên tham số | Caller được phép truyền `null` cho tham số đó theo hợp đồng nullability |
+| On the method | The return value may be `null` |
+| On the parameter | Callers are permitted to pass `null` for that parameter under the nullability contract |
 
-Nếu chỉ muốn kết quả nullable nhưng tham số vẫn bắt buộc, chỉ đánh dấu vị trí trả về. Nếu chỉ muốn tham số nullable nhưng kết quả bắt buộc, không đánh dấu return là nullable.
+If you only want a nullable result while keeping the parameter required, annotate only the return position. If you only want a nullable parameter while keeping the result required, do not mark the return nullable.
 
-Cho phép đầu vào `null` không đồng nghĩa query phải bỏ qua điều kiện email. Ngữ nghĩa điều kiện còn được phân tích ở phần sau.
+Permitting a `null` input does not mean the query must ignore the email condition. Condition semantics are analyzed in a later section.
 
-### 4.3. findOptionalByEmail: wrapper không-null cho kết quả có thể vắng
+### 4.3. findOptionalByEmail: Non-Null Wrapper for a Potentially Absent Result
 
 ```java
 Optional<Customer> findOptionalByEmail(String email);
 ```
 
-`email` vẫn bắt buộc. Wrapper `Optional` thể hiện một kết quả có thể có hoặc không:
+`email` remains required. The `Optional` wrapper represents a result that may or may not exist:
 
 ```text
-Có kết quả phù hợp       -> Optional chứa Customer
-Không có kết quả         -> Optional.empty()
-Đối số email bằng null   -> đầu vào không hợp lệ theo hợp đồng này
+Matching result exists   -> Optional containing Customer
+No result                -> Optional.empty()
+Null email argument      -> invalid input under this contract
 ```
 
-`Optional.empty()` không phải cách hợp thức hóa một đối số không hợp lệ. Một method trả `Optional` vẫn có thể từ chối `null` ở đầu vào.
+`Optional.empty()` is not a way to legitimize an invalid argument. A method returning `Optional` can still reject `null` on input.
 
-### 4.4. findByActiveTrue: rỗng khác null
+### 4.4. findByActiveTrue: Empty Differs from Null
 
 ```java
 List<Customer> findByActiveTrue();
 ```
 
-Theo hợp đồng kết quả collection của Spring Data repository, không có phần tử được biểu diễn bằng collection rỗng, thay vì cần trả `null`.
+Under the Spring Data repository collection result contract, having no elements is represented by an empty collection rather than returning `null`.
 
-Caller có thể xử lý danh sách như một collection thông thường mà không thêm một nhánh chỉ để phân biệt “không có danh sách” với “danh sách không có phần tử”. Điều này không tự bảo đảm mọi property của từng entity đều khác `null`.
+Callers can process the list as a normal collection without adding a branch just to distinguish “no list” from “a list with no elements”. This does not automatically guarantee that every property of each entity is non-`null`.
 
-## 5. Ma trận hành vi ở biên repository
+## 5. Behavior Matrix at the Repository Boundary
 
-Bảng sau áp dụng cho repository ví dụ với mô hình Spring đã bật runtime validation; giả định query chạy bình thường và không có lỗi số lượng kết quả:
+The following table applies to the example repository under the Spring model with runtime validation enabled; assuming queries run normally without result-count errors:
 
-| Lời gọi/tình huống | Hành vi cần mong đợi |
+| Call / scenario | Expected behavior |
 | --- | --- |
-| `getByEmail(null)` | Từ chối đối số null theo hợp đồng non-null |
-| `getByEmail(email)` nhưng không có bản ghi | Báo kết quả vắng mặt vi phạm hợp đồng non-null |
-| `findNullableByEmail(null)` | Qua được ràng buộc null của tham số; query quyết định ngữ nghĩa |
-| `findNullableByEmail(email)` nhưng không có bản ghi | Có thể trả `null` |
-| `findOptionalByEmail(null)` | Đối số vẫn bị từ chối |
-| `findOptionalByEmail(email)` nhưng không có bản ghi | `Optional.empty()` |
-| `findByActiveTrue()` nhưng không có bản ghi | Collection rỗng |
+| `getByEmail(null)` | Rejects the null argument per the non-null contract |
+| `getByEmail(email)` with no record | Reports an absent result violating the non-null contract |
+| `findNullableByEmail(null)` | Passes parameter null constraints; query determines semantics |
+| `findNullableByEmail(email)` with no record | May return `null` |
+| `findOptionalByEmail(null)` | Argument is still rejected |
+| `findOptionalByEmail(email)` with no record | `Optional.empty()` |
+| `findByActiveTrue()` with no record | Empty collection |
 
-Nếu query trả nhiều dòng cho một method chỉ chấp nhận một kết quả, đó là vấn đề cardinality riêng. `@Nullable` và `Optional` không yêu cầu framework tự chọn dòng đầu.
+If a query returns multiple rows for a method accepting only one result, that is a separate cardinality issue. `@Nullable` and `Optional` do not tell the framework to pick the first row automatically.
 
-Nếu chưa bật hoặc không được hỗ trợ runtime validation, không suy rằng chỉ có annotation là mọi lời gọi chắc chắn bị chặn tại proxy. Các precondition do implementation tự kiểm tra vẫn là một lớp hợp đồng khác cần giữ nguyên.
+If runtime validation is disabled or unsupported, do not assume the presence of an annotation alone guarantees every call is intercepted at the proxy. Preconditions checked by implementations themselves remain another layer of contract that must be upheld.
 
-## 6. Cho phép null ở tham số không quyết định ý nghĩa truy vấn
+## 6. Allowing Null on a Parameter Does Not Decide Query Meaning
 
-Annotation nullable nói rằng giá trị `null` được chấp nhận tại vị trí đó. Nó không tự chọn một trong các ý nghĩa sau:
+A nullable annotation states that `null` is accepted at that position. It does not automatically choose among the following meanings:
 
 ```text
-Tìm bản ghi có email null
-Bỏ qua hoàn toàn điều kiện email
-Không tìm bản ghi nào
-Dùng một giá trị mặc định
+Find records with null email
+Skip the email condition altogether
+Find no records
+Use a default value
 ```
 
-Cần thiết kế ngữ nghĩa query riêng và công bố rõ cho caller.
+You must design the query semantics separately and make them explicit to callers.
 
-### 6.1. Derived query JPA với điều kiện bằng
+### 6.1. JPA Derived Query with Equality Condition
 
-Ví dụ riêng cho Spring Data JPA, vẫn dùng mô hình annotation Spring:
+An example specific to Spring Data JPA, still using the Spring annotation model:
 
 ```java
 List<Customer> findByEmail(@Nullable String email);
 ```
 
-Với một derived query so sánh bằng đơn giản của JPA, truyền `null` có thể được diễn giải thành điều kiện tìm property email là null, thay vì bind như một phép so sánh bằng giá trị thông thường.
+With a simple JPA equality derived query, passing `null` can be interpreted as a condition checking that the email property is null, rather than binding as an ordinary value equality comparison.
 
-Vì vậy, nếu có ba khách hàng chưa có email, query có thể trả ba kết quả. Dùng collection ở ví dụ giúp biểu đạt số lượng đó; đổi thành một kết quả đơn nullable không làm dữ liệu tự trở nên duy nhất.
+Therefore, if three customers have no email, the query can return three results. Using a collection in the example helps express that count; changing it to a single nullable result does not magically make the data unique.
 
-Đây là quy tắc query của module JPA trong tình huống đã nêu, không phải hệ quả phổ quát của annotation `@Nullable` cho mọi store và mọi toán tử.
+This is a query rule of the JPA module in the stated scenario, not a universal consequence of `@Nullable` across all stores and operators.
 
-### 6.2. Query khai báo bằng dấu bằng không tự đổi thành IS NULL
+### 6.2. Declared Query with Equals Does Not Automatically Become IS NULL
 
-Ví dụ JPA:
+JPA example:
 
 ```java
 import org.springframework.data.jpa.repository.Query;
@@ -222,13 +222,13 @@ List<Customer> findDeclaredByEmail(
 );
 ```
 
-Method này nằm trong một repository JPA của `Customer`. Với ngữ nghĩa JPQL/SQL thông thường, bind null vào vế so sánh `=` không tương đương điều kiện `IS NULL` để tìm mọi dòng có email null.
+This method lives in a `Customer` JPA repository. Under standard JPQL/SQL semantics, binding null into an `=` comparison is not equivalent to an `IS NULL` condition to find all rows with a null email.
 
-Đừng lấy hành vi của derived query làm bằng chứng rằng một query khai báo với `= :email` cũng được viết lại như vậy.
+Do not take derived query behavior as proof that a declared query with `= :email` is rewritten in the same way.
 
-### 6.3. Nếu null nghĩa là bỏ qua bộ lọc, thể hiện điều đó trong query
+### 6.3. If Null Means Skip the Filter, Express It in the Query
 
-Một cách biểu đạt tường minh trong JPQL:
+An explicit way to express this in JPQL:
 
 ```java
 @Query("""
@@ -240,78 +240,78 @@ List<Customer> searchWithOptionalEmail(
 );
 ```
 
-Ở đây, chính biểu thức `:email is null or ...` định nghĩa rằng null làm điều kiện email không còn hạn chế kết quả. Annotation cho phép caller truyền giá trị đó; nó không sinh biểu thức thay caller.
+Here, the expression `:email is null or ...` itself defines that null causes the email condition to stop restricting results. The annotation permits callers to pass that value; it does not generate the expression for them.
 
-Đây là ví dụ về ngữ nghĩa, không khẳng định một query có nhiều điều kiện tùy chọn bằng `OR` là lựa chọn hiệu năng phù hợp cho mọi dữ liệu. Các API điều kiện động hoặc custom repository fragment có thể phù hợp hơn tùy store và độ phức tạp.
+This is an example of semantics, not a claim that a query with many optional `OR` conditions is the right performance choice for every dataset. Dynamic criteria APIs or custom repository fragments may be more suitable depending on the store and complexity.
 
-### 6.4. Mỗi loại kho dữ liệu có quy tắc riêng
+### 6.4. Each Data Store Type Has Its Own Rules
 
-Một document store có thể phân biệt trường bị thiếu với trường có giá trị null theo những cách khác với cột SQL. Query by Example cũng có quy tắc matcher và xử lý property null riêng trong phạm vi hỗ trợ.
+A document store may distinguish missing fields from fields with a null value differently from SQL columns. Query by Example also has its own matcher and null-property handling rules within its supported scope.
 
-Không suy rằng đánh dấu một tham số nullable sẽ làm mọi store đồng nhất “không có trường”, “trường null” và “bỏ qua tiêu chí”. Những khái niệm đó thuộc hợp đồng query/mapping cần được xác định riêng.
+Do not assume that marking a parameter nullable makes every store treat “missing field”, “null field”, and “skip criterion” identically. Those concepts belong to the query/mapping contract and must be determined separately.
 
-## 7. Precondition của CRUD và tham số điều khiển vẫn phải được giữ
+## 7. CRUD Preconditions and Control Parameters Must Still Be Preserved
 
-Nullability annotation không xóa những điều kiện đã được API công bố.
+Nullability annotations do not erase preconditions already declared by the API.
 
-### 7.1. findById nhận định danh hợp lệ, không dùng null để biểu diễn vắng mặt
+### 7.1. findById Takes a Valid Identifier, Not Null to Represent Absence
 
-Với `CrudRepository<Customer, Long>`:
+With `CrudRepository<Customer, Long>`:
 
 ```java
-repository.findById(101L);  // định danh hợp lệ, có thể không có entity
-repository.findById(null); // vi phạm precondition của hợp đồng CRUD
+repository.findById(101L);  // valid identifier, entity may not exist
+repository.findById(null); // violates the precondition of the CRUD contract
 ```
 
-`findById` trả `Optional` để biểu diễn không tìm được entity cho một định danh hợp lệ. Nó không nhận null như một cách yêu cầu `Optional.empty()`.
+`findById` returns `Optional` to represent failing to find an entity for a valid identifier. It does not accept null as a way of asking for `Optional.empty()`.
 
-Phương thức CRUD chuẩn công bố định danh không được null và implementation có thể tự kiểm tra điều đó. Không đánh dấu một method khai báo lại là `@Nullable` ở tham số rồi mặc định đã làm `findById(null)` trở thành thao tác hợp lệ.
+Standard CRUD methods declare identifiers as non-null, and implementations may verify this themselves. Do not redeclare a method with `@Nullable` on the parameter and assume that makes `findById(null)` a valid operation.
 
-### 7.2. Một container đầu vào và các phần tử của nó có hợp đồng riêng
+### 7.2. An Input Container and Its Elements Have Separate Contracts
 
-Các API như `findAllById` yêu cầu iterable đầu vào không-null và không chứa định danh null. Phân biệt:
+APIs such as `findAllById` require the input iterable to be non-null and not contain null identifiers. Distinguish:
 
 ```text
-Iterable bằng null
-Iterable rỗng
-Iterable có phần tử null
-Iterable chỉ gồm các định danh hợp lệ
+Null Iterable
+Empty Iterable
+Iterable containing null elements
+Iterable containing only valid identifiers
 ```
 
-Đây là bốn trạng thái khác nhau. Một annotation non-null đặt lên tham số container không tự chứng minh mọi phần tử bên trong đều đã được kiểm tra, nhưng precondition cụ thể của API vẫn phải được tuân thủ.
+These are four distinct states. A non-null annotation on the container parameter does not itself prove every element inside has been checked, yet the API's specific precondition must still be obeyed.
 
-Với một method tự định nghĩa nhận collection, hãy công bố cả việc có chấp nhận tập rỗng và phần tử null hay không. Đừng để caller phải suy luận từ một annotation đặt trên reference của collection.
+For custom methods taking a collection, declare both whether an empty set and null elements are accepted. Do not leave callers inferring that from an annotation on the collection reference.
 
-### 7.3. Dùng giá trị điều khiển thay thế đã được API cung cấp
+### 7.3. Use Control Substitute Values Already Provided by the API
 
-Đối với các API repository yêu cầu `Pageable` hoặc `Sort` không-null, dùng giá trị thích hợp khi không có yêu cầu phân trang/sắp xếp:
+For repository APIs requiring a non-null `Pageable` or `Sort`, use the appropriate value when no pagination/sorting is requested:
 
 ```java
 Pageable.unpaged();
 Sort.unsorted();
 ```
 
-Những giá trị này biểu đạt ý định trong hợp đồng Commons. Truyền null không phải cách thay thế chung cho “không phân trang” hoặc “không sắp xếp”, dù một đoạn implementation cụ thể có thể tình cờ chưa chặn nó ngay.
+These values express intent within the Commons contract. Passing null is not a general substitute for “no pagination” or “no sorting”, even if a specific implementation fragment happens not to reject it immediately.
 
-## 8. Null của kết quả, property và scalar cần được tách riêng
+## 8. Null on Results, Properties, and Scalars Must Be Separated
 
-### 8.1. Entity không-null vẫn có thể chứa property nullable
+### 8.1. A Non-Null Entity Can Still Contain Nullable Properties
 
-Một method trả `Customer` non-null chỉ bảo đảm reference của kết quả theo hợp đồng method. Nó không có nghĩa mọi getter của entity đều trả giá trị không-null.
+A method returning non-null `Customer` only guarantees the result reference under the method contract. It does not mean every getter on the entity returns a non-null value.
 
-Ví dụ:
+For example:
 
 ```java
 Customer customer = repository.getByEmail("an@example.test");
 ```
 
-Kết quả `customer` và từng giá trị như `customer.getDisplayName()` cần được xem theo các hợp đồng khác nhau, nếu mô hình có property `displayName`.
+The `customer` result and individual values like `customer.getDisplayName()` must be evaluated under separate contracts if the model has a `displayName` property.
 
-Không dùng mặc định non-null của package chứa repository để suy ra nullability của mọi property trong package entity khác.
+Do not use the non-null default of the repository's package to infer the nullability of every property in a different entity package.
 
-### 8.2. Projection công bố hợp đồng accessor riêng
+### 8.2. Projections Declare Separate Accessor Contracts
 
-Một projection có thể biểu đạt property được phép thiếu:
+A projection can express a property permitted to be missing:
 
 ```java
 interface CustomerEmailView {
@@ -322,21 +322,21 @@ interface CustomerEmailView {
 }
 ```
 
-Nếu store và cơ chế projection hỗ trợ wrapper tương ứng, một lựa chọn khác là accessor trả `Optional<String>`.
+If the store and projection mechanism support the corresponding wrapper, another option is an accessor returning `Optional<String>`.
 
-Điều cần nhớ là: một projection có mặt và một giá trị bên trong projection vắng mặt là hai trạng thái khác nhau. Annotation trên accessor cũng không phải lời bảo đảm rằng hạ tầng runtime sẽ tự quét và kiểm tra sâu tất cả property của mọi đối tượng được trả về.
+Keep in mind: a present projection and an absent value inside the projection are two distinct states. An annotation on an accessor is also not a guarantee that the runtime infrastructure will automatically traverse and deeply check every property of every returned object.
 
-### 8.3. Scalar nullable không giống count bằng không
+### 8.3. A Nullable Scalar Is Not the Same as Zero Count
 
-Một query count có thể trả số `0` khi không có dữ liệu. Một query aggregate như SUM hoặc MAX có thể trả null khi không có giá trị đầu vào phù hợp, tùy ngữ nghĩa query của store.
+A count query can return `0` when there is no data. An aggregate query such as SUM or MAX can return null when there are no matching input values, depending on the store's query semantics.
 
-Vì vậy, primitive như `long` phù hợp khi query bảo đảm trả một giá trị số hợp lệ; nó không biểu diễn được kết quả null. Với scalar có thể thiếu, cần chọn boxed type, `Optional` hoặc giá trị mặc định được định nghĩa rõ trong nghiệp vụ và query.
+Therefore, a primitive like `long` fits when the query guarantees returning a valid numeric value; it cannot represent a null result. For scalars that may be missing, choose a boxed type, `Optional`, or a default value explicitly defined in both business logic and query.
 
-Một kết quả `Optional<String>` lấy một property nullable có thể không phân biệt được “không có dòng” với “có dòng nhưng property null”. Nếu cần phân biệt, hãy trả cấu trúc giữ thêm thông tin về dòng, chẳng hạn một DTO chứa định danh cùng property đó.
+An `Optional<String>` result selecting one nullable property may not distinguish “no row” from “row exists, property is null”. If you need that distinction, return a structure carrying additional row information, such as a DTO containing the identifier alongside that property.
 
-### 8.4. Đừng trả null thay cho Optional hoặc collection rỗng
+### 8.4. Do Not Return Null Instead of Optional or an Empty Collection
 
-Trong code ứng dụng tự viết quanh repository, giữ nguyên hợp đồng đã chọn:
+In application code written around repositories, preserve the chosen contract:
 
 ```java
 Optional<Customer> lookup(String email) {
@@ -344,196 +344,196 @@ Optional<Customer> lookup(String email) {
 }
 ```
 
-Không thay trường hợp vắng mặt bằng `return null` trong một method công bố trả `Optional`. Tương tự, một adapter hoặc custom fragment cần giữ hợp đồng collection nhất quán thay vì buộc caller xử lý thêm một trạng thái null không được công bố.
+Do not replace the absent case with `return null` in a method declared to return `Optional`. Likewise, an adapter or custom fragment must maintain a consistent collection contract rather than forcing callers to handle an undeclared null state.
 
-Runtime có thể có cơ chế bọc hoặc chuyển đổi kết quả, nhưng đó không phải lý do viết implementation cố ý vi phạm hợp đồng public rồi trông chờ được sửa tự động.
+The runtime may have wrapping or conversion mechanisms, but that is no reason to write an implementation that intentionally violates its public contract and hope it gets fixed automatically.
 
-## 9. Nullability của generic và giới hạn kiểm tra sâu
+## 9. Generic Nullability and Limits of Deep Checking
 
-Các annotation Spring theo mô hình khai báo truyền thống cần được phân biệt với annotation type-use của JSpecify. Một ràng buộc trên reference không tự diễn đạt toàn bộ ràng buộc bên trong một kiểu generic.
+Traditional declaration-site Spring annotations must be distinguished from JSpecify type-use annotations. A constraint on a reference does not automatically express all constraints inside a generic type.
 
-Trong một phạm vi JSpecify đã đánh dấu `@NullMarked`, có thể phân biệt:
+Within a JSpecify scope marked `@NullMarked`, you can distinguish:
 
-| Kiểu minh họa | Ý nghĩa hợp đồng kiểu |
+| Illustrative type | Type contract meaning |
 | --- | --- |
-| `List<String>` | List không-null với phần tử String không-null |
-| `@Nullable List<String>` | Reference list có thể null; phần tử nếu có vẫn non-null |
-| `List<@Nullable String>` | List không-null; phần tử có thể null |
+| `List<String>` | Non-null list with non-null String elements |
+| `@Nullable List<String>` | List reference may be null; elements if present remain non-null |
+| `List<@Nullable String>` | Non-null list; elements may be null |
 
-Bảng này minh họa ý nghĩa type-use trong một API Java. Nó không khuyến khích khai báo query repository trả list nullable, vì hợp đồng collection của repository thường dùng collection rỗng.
+This table illustrates type-use meaning in a Java API. It does not encourage declaring repository queries that return nullable lists, because repository collection contracts normally use empty collections.
 
-Ví dụ phạm vi package JSpecify:
+Example JSpecify package scope:
 
 ```java
 @org.jspecify.annotations.NullMarked
 package com.example.customer;
 ```
 
-Nếu dùng `@Nullable` trong ví dụ generic của phần này, import tương ứng là `org.jspecify.annotations.Nullable`, khác với import Spring dùng ở các phần trước.
+If `@Nullable` is used in this section's generic examples, the corresponding import is `org.jspecify.annotations.Nullable`, different from the Spring import used in earlier sections.
 
-Các kiểu trong bảng giúp checker hiểu ý định. Chúng không tự sinh một vòng lặp runtime kiểm tra từng phần tử. Runtime validation ở biên method có thể chỉ kiểm tra reference tham số và reference kết quả; mức kiểm tra sâu phải được xác định theo công cụ và implementation thực tế.
+The types in the table help checkers understand intent. They do not generate a runtime loop checking every element. Runtime validation at a method boundary may check only parameter references and result references; the depth of checking must be determined by the actual tooling and implementation.
 
-Khi chuyển mô hình annotation, cần rà cả mặc định package, import, generic type-use và khả năng hỗ trợ runtime. Không thay annotation theo tên mà bỏ qua thay đổi ý nghĩa.
+When migrating annotation models, review package defaults, imports, generic type-use sites, and runtime support. Do not swap annotations by name while ignoring semantic changes.
 
-## 10. Phân biệt các tầng thực thi ràng buộc
+## 10. Distinguishing Enforcement Layers
 
-| Tầng | Trách nhiệm | Điều không tự bảo đảm |
+| Layer | Responsibility | What it does not guarantee by itself |
 | --- | --- | --- |
-| Công cụ static analysis/IDE | Phát hiện đường đi có thể đưa null vào vị trí không-null | Chặn mọi dữ liệu null xuất hiện ở runtime |
-| Runtime validation của repository | Kiểm tra những hợp đồng nullability hạ tầng nhận diện | Kiểm tra sâu mọi property và phần tử |
-| Implementation API | Kiểm tra precondition cụ thể, như ID không-null | Tự sinh mọi kiểm tra chỉ từ chữ ký Java |
-| Method validation với Bean Validation | Kiểm tra constraint khi được cấu hình và gọi đúng cơ chế | Tự hoạt động ở mọi lời gọi chỉ vì có `@NotNull` |
-| Mapping và constraint store thực tế | Bảo vệ tính hợp lệ của dữ liệu được lưu | Kiểm tra mọi tham số tìm kiếm ở biên repository |
+| Static analysis / IDE tools | Detect paths that could pass null into non-null positions | Blocking all null data from appearing at runtime |
+| Repository runtime validation | Check nullability contracts recognized by the infrastructure | Deeply validating every property and element |
+| API implementation | Check specific preconditions, such as non-null ID | Generating all checks solely from Java signatures |
+| Method validation with Bean Validation | Validate constraints when configured and invoked via the right mechanism | Running automatically on every call just because `@NotNull` is present |
+| Actual store mapping and constraints | Protect validity of persisted data | Checking all search parameters at the repository boundary |
 
-`jakarta.validation.constraints.NotNull` và các annotation null-safety như Spring `@Nullable` phục vụ những cơ chế khác nhau. Method validation cần hạ tầng, cấu hình và đường gọi phù hợp; không coi `@NotNull` là một cách viết khác của mặc định package Spring Data.
+`jakarta.validation.constraints.NotNull` and null-safety annotations like Spring `@Nullable` serve different mechanisms. Method validation requires the proper infrastructure, configuration, and invocation path; do not treat `@NotNull` as an alternate way of writing Spring Data's package default.
 
-Tương tự, một metadata mapping như `@Column(nullable = false)` không tự chứng minh database hiện tại đã có đúng constraint, và cũng không thay việc công bố hợp đồng null của tham số repository.
+Similarly, mapping metadata such as `@Column(nullable = false)` does not prove the current database already has that exact constraint, nor does it replace declaring the null contract of repository parameters.
 
-Một API rõ ràng phối hợp các tầng cần thiết, đồng thời không gán cho một annotation trách nhiệm của tất cả các tầng.
+A clear API coordinates the necessary layers without assigning one annotation the responsibility of every layer.
 
-## 11. Hợp đồng kế thừa và đường gọi runtime
+## 11. Inheritance Contracts and Runtime Call Paths
 
-### 11.1. Khai báo lại method không tự viết lại hợp đồng cơ sở
+### 11.1. Redeclaring a Method Does Not Rewrite the Base Contract
 
-Khi kế thừa repository hoặc một interface nghiệp vụ, cần giữ nullability tương thích với hợp đồng đã công bố.
+When extending a repository or a business interface, keep nullability compatible with the declared contract.
 
-Về nguyên tắc thay thế:
+By substitution principles:
 
-- Một implementation không nên bắt caller tuân theo đầu vào chặt hơn hợp đồng cơ sở mà caller được phép dựa vào.
-- Một kết quả đã được hứa non-null không nên bị implementation âm thầm nới thành nullable.
+- An implementation should not force callers to obey stricter input constraints than the base contract callers are allowed to rely on.
+- A result already promised non-null should not be silently relaxed to nullable by an implementation.
 
-Công cụ null-safety có thể cảnh báo những khai báo không tương thích. Mặc định package của interface con không phải giấy phép thay đổi precondition của CRUD hoặc của một interface đã công bố.
+Null-safety tools may warn on incompatible declarations. A sub-interface's package default is not a license to alter CRUD preconditions or an already-published interface contract.
 
-Với `findById`, precondition ID không-null vẫn cần được giữ. Với một query tự định nghĩa cho phép email null, hãy giữ ý nghĩa đó nhất quán nếu đưa nó qua nhiều interface và adapter.
+For `findById`, the non-null ID precondition must still be preserved. For a custom query allowing null email, keep that meaning consistent if passed through multiple interfaces and adapters.
 
-### 11.2. Annotation và việc đi qua đúng hạ tầng là hai điều khác nhau
+### 11.2. Annotations and Routing Through the Right Infrastructure Are Two Different Things
 
-Runtime validation của repository gắn với cách hạ tầng repository xử lý lời gọi. Gọi qua repository proxy được quản lý và gọi trực tiếp một đối tượng implementation tự tạo không phải hai tình huống tương đương.
+Repository runtime validation is tied to how the repository infrastructure intercepts calls. Calling through a managed repository proxy and calling a self-instantiated implementation object directly are not equivalent situations.
 
-Tương tự, method validation bằng một cơ chế proxy khác có đường áp dụng riêng. Nếu một kiểm tra được kỳ vọng không chạy, cần kiểm tra cấu hình, đối tượng được gọi và đường gọi, thay vì chỉ nhìn annotation trên source.
+Similarly, method validation using another proxy mechanism has its own application path. If an expected check does not run, inspect configuration, the target object invoked, and the call path rather than only looking at annotations in source code.
 
-### 11.3. Đừng biến lỗi hợp đồng thành một kết quả vắng mặt bình thường
+### 11.3. Do Not Turn Contract Errors into Normal Empty Results
 
-Không nên bắt mọi `IllegalArgumentException` rồi trả `Optional.empty()` cho caller. Cách đó có thể làm một đầu vào không hợp lệ trông giống một truy vấn hợp lệ nhưng không có dữ liệu.
+Do not catch every `IllegalArgumentException` and return `Optional.empty()` to callers. That can make invalid input look like a valid query with no data.
 
-Cũng không nên bắt mọi lỗi query rồi trả collection rỗng. Timeout, lỗi mapping và vi phạm cardinality không phải những cách biểu diễn thay thế của “không có kết quả”.
+Nor should you catch every query failure and return an empty collection. Timeouts, mapping errors, and cardinality violations are not alternate representations of “no results”.
 
-Hợp đồng null rõ ràng giúp giữ được sự khác nhau giữa các tình huống, thay vì làm tất cả hội tụ về một giá trị rỗng.
+Clear null contracts help preserve the differences between situations instead of collapsing everything to an empty value.
 
-## 12. Thiết kế biên service nhất quán với repository
+## 12. Designing Service Boundaries Consistent with Repositories
 
-Service thường quyết định việc không có kết quả là một tình huống bình thường hay một lỗi nghiệp vụ.
+The service layer typically decides whether having no result is a normal situation or a business error.
 
-Ví dụ một đoạn method service:
+Example service method snippet:
 
 ```java
 Customer requireCustomerByEmail(String email) {
     if (email == null) {
-        throw new IllegalArgumentException("email phải có giá trị");
+        throw new IllegalArgumentException("email must have a value");
     }
 
     return repository.findOptionalByEmail(email)
         .orElseThrow(() -> new java.util.NoSuchElementException(
-            "Không tìm thấy khách hàng theo email"
+            "Customer not found by email"
         ));
 }
 ```
 
-Đoạn này giả định `repository` là dependency của service và có method đã khai báo ở phần trước. Service tách hai quyết định:
+This snippet assumes `repository` is a dependency of the service and has the method declared earlier. The service separates two decisions:
 
 ```text
-Đầu vào null     -> từ chối đầu vào
-Đầu vào hợp lệ nhưng không có dữ liệu -> xử lý vắng mặt theo nghiệp vụ
+Null input     -> reject input
+Valid input but no data -> handle absence per business logic
 ```
 
-Ứng dụng có thể dùng exception nghiệp vụ riêng thay cho `NoSuchElementException`. Điều quan trọng là nơi quyết định và ý nghĩa kết quả phải rõ ràng, không để việc chọn một kiểu trả về ngẫu nhiên quyết định hành vi.
+An application may use a custom domain exception instead of `NoSuchElementException`. What matters is making the decision point and result semantics explicit, rather than letting an arbitrary return type choice dictate behavior.
 
-### 12.1. Khi sự vắng mặt là bình thường, giữ wrapper phù hợp
+### 12.1. When Absence Is Normal, Keep the Appropriate Wrapper
 
-Một chức năng tra cứu có thể công bố trả `Optional<Customer>` hoặc chuyển sang một kết quả ứng dụng khác biểu đạt được không tìm thấy.
+A lookup feature can declare `Optional<Customer>` or translate to another application result capable of expressing not found.
 
-Một chức năng danh sách thường dùng collection rỗng. Không thêm `Optional<List<Customer>>` chỉ để biểu diễn lại cùng trạng thái danh sách không có phần tử, nếu nghiệp vụ không có thêm một trạng thái riêng cần phân biệt.
+A listing feature typically uses an empty collection. Do not add `Optional<List<Customer>>` just to re-express the same zero-element list state unless the domain has an extra distinct state to differentiate.
 
-### 12.2. Non-null không đồng nghĩa dữ liệu hợp lệ về nghiệp vụ
+### 12.2. Non-Null Does Not Mean Business-Valid Data
 
-Chuỗi `""` và `"   "` khác `null`. Một annotation non-null không tự kiểm tra email đúng định dạng, chuỗi không rỗng hoặc độ dài nằm trong giới hạn.
+The strings `""` and `"   "` differ from `null`. A non-null annotation does not automatically validate email format, non-blank strings, or length limits.
 
-Nếu yêu cầu đó tồn tại, hãy dùng validation hoặc logic nghiệp vụ thích hợp. Nullability chỉ là một phần của hợp đồng đầu vào, không thay thế tất cả các constraint khác.
+If such requirements exist, use validation or appropriate business logic. Nullability is only one part of the input contract and does not replace all other constraints.
 
-Tương tự, một ID không-null chưa chứng minh entity tồn tại; một collection không-null chưa chứng minh nó có phần tử.
+Likewise, a non-null ID does not prove the entity exists; a non-null collection does not prove it has elements.
 
-## 13. Kotlin và reactive: cách biểu diễn khác, câu hỏi hợp đồng vẫn giữ nguyên
+## 13. Kotlin and Reactive: Different Representations, Same Contract Questions
 
-### 13.1. Kotlin thể hiện nullability trong hệ thống kiểu
+### 13.1. Kotlin Expresses Nullability in the Type System
 
-Ví dụ ý nghĩa kiểu Kotlin:
+Example of Kotlin type meaning:
 
 ```kotlin
 fun findByEmail(email: String): Customer?
 ```
 
-Tham số không-null và kết quả nullable là hai lựa chọn độc lập. Đổi tham số thành `String?` mới cho phép null theo hợp đồng Kotlin của vị trí đó.
+A non-null parameter and a nullable result are two independent choices. Changing the parameter to `String?` is what allows null under that position's Kotlin contract.
 
-Compiler Kotlin giúp phát hiện nhiều lỗi ở phía caller Kotlin, nhưng tương tác với Java và nhận diện metadata ở runtime còn phụ thuộc annotation, dependency và phiên bản stack. Ở các cấu hình Spring Data dùng Kotlin reflection để kiểm tra nullability, cần có hỗ trợ reflection tương ứng; không coi hệ thống kiểu của source là bằng chứng rằng mọi đường gọi Java đã được runtime kiểm tra.
+The Kotlin compiler helps catch many errors on Kotlin callers, while Java interop and runtime metadata recognition still depend on annotations, dependencies, and stack version. In Spring Data configurations that use Kotlin reflection for nullability checks, the corresponding reflection support must be present; do not treat source-level types as proof that every Java call path is checked at runtime.
 
-### 13.2. Reactive biểu diễn vắng mặt bằng tín hiệu hoàn tất không có phần tử
+### 13.2. Reactive Represents Absence with a Completion Signal Without Elements
 
-Trong API dùng Reactor, một query đơn có thể trả `Mono<Customer>`. Không tìm thấy dữ liệu thường được biểu diễn bằng `Mono.empty()` theo hợp đồng query, không phải trả một reference `Mono` bằng null hoặc phát một giá trị null.
+In Reactor-based APIs, a single query may return `Mono<Customer>`. Not finding data is normally represented by `Mono.empty()` per the query contract, not by returning a null `Mono` reference or emitting a null value.
 
-Một luồng nhiều phần tử có thể hoàn tất mà không phát phần tử nào. Điều đó khác với tham số repository bằng null và khác với một đối tượng được phát ra có property nullable.
+A multi-element stream can complete without emitting any elements. That differs from a null repository parameter and differs from an emitted object having nullable properties.
 
-Các wrapper reactive phải được module hỗ trợ; không suy từ ví dụ `Optional` đồng bộ rằng mọi validation và thời điểm phát sinh lỗi đều diễn ra ở cùng một thời điểm trong pipeline reactive.
+Reactive wrappers must be supported by the module; do not infer from synchronous `Optional` examples that all validation and error emission happen at the same point in a reactive pipeline.
 
-## 14. Kịch bản thực hành kiểm chứng hợp đồng
+## 14. Practical Scenarios for Contract Verification
 
-Với mô hình Spring của các phần đầu, hãy bố trí repository trong đúng package được đánh dấu và có dữ liệu phân biệt các tình huống:
+With the Spring model from earlier sections, place the repository in the properly annotated package with data that distinguishes these scenarios:
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Gọi method có tham số non-null bằng null | Bị từ chối theo cơ chế đang được bật |
-| Query đơn trả non-null nhưng không có bản ghi | Báo vi phạm kết quả bắt buộc, không tự tạo entity rỗng |
-| Query đơn trả nullable nhưng không có bản ghi | Trả null theo hợp đồng |
-| Query trả Optional nhưng không có bản ghi | Wrapper rỗng, không phải reference wrapper null |
-| Query collection không có bản ghi | Collection rỗng |
-| Nullable parameter nhận null trong derived query JPA bằng | Tìm theo ngữ nghĩa null được JPA query creation hỗ trợ |
-| Nullable parameter nhận null trong query `= :email` | Không mặc định có hành vi giống derived query |
-| Nullable parameter nhận null trong query tùy chọn có `OR` | Hành vi bỏ lọc đến từ biểu thức query đã viết |
-| Query đơn gặp nhiều dòng | Lỗi số lượng không bị che bởi `@Nullable` hoặc `Optional` |
-| `findById(null)` | Vẫn vi phạm precondition CRUD |
-| Kết quả entity non-null có property nullable | Phân biệt ràng buộc reference kết quả với property |
+| Calling a method with a non-null parameter using null | Rejected per the active enforcement mechanism |
+| Single query returning non-null with no record | Reports required-result violation; does not fabricate an empty entity |
+| Single query returning nullable with no record | Returns null per the contract |
+| Query returning Optional with no record | Empty wrapper, not a null wrapper reference |
+| Collection query with no record | Empty collection |
+| Nullable parameter receiving null in a JPA equality derived query | Queries using null semantics supported by JPA query creation |
+| Nullable parameter receiving null in a `= :email` query | Does not automatically behave like a derived query |
+| Nullable parameter receiving null in an optional `OR` query | Filter-skipping behavior comes from the written query expression |
+| Single query encountering multiple rows | Cardinality error is not hidden by `@Nullable` or `Optional` |
+| `findById(null)` | Still violates the CRUD precondition |
+| Non-null entity result with nullable property | Distinguishes result reference constraints from property constraints |
 
-Đây là các kịch bản thiết kế thực hành, không phải kết quả của một bộ test đã được chạy trong bài. Khi hiện thực, cần xác định module, phiên bản annotation, dữ liệu, cơ chế proxy và cấu hình validation tương ứng.
+These are practical design scenarios, not results of a test suite executed within this article. When implementing them, identify the corresponding module, annotation version, data, proxy mechanism, and validation configuration.
 
-Một kiểm tra chỉ gọi method với dữ liệu tìm thấy chưa đủ kiểm chứng nullability. Cần đi qua cả đầu vào null, kết quả vắng mặt và trường hợp vi phạm số lượng, vì ba loại này đi qua các nhánh hợp đồng khác nhau.
+A test that only calls methods with matching data does not sufficiently verify nullability. You must exercise null inputs, absent results, and cardinality violations, as these three cases traverse different contract branches.
 
-Đối với phần tử generic, đừng mặc định runtime sẽ kiểm tra sâu chỉ vì checker có thể mô tả `List<@Nullable String>` hoặc `List<String>`. Nếu có yêu cầu kiểm tra nội dung, cần xác định cơ chế thực hiện cụ thể.
+For generic elements, do not assume the runtime performs deep validation just because a checker can describe `List<@Nullable String>` or `List<String>`. If content validation is required, specify the concrete enforcement mechanism.
 
-## 15. Chẩn đoán khi hành vi khác kỳ vọng
+## 15. Diagnosing Unexpected Behavior
 
-| Dấu hiệu | Điểm cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Truyền null nhưng không bị chặn như mong đợi | Phiên bản hỗ trợ annotation, mặc định đúng package và đường gọi qua proxy |
-| Query không có dữ liệu nhưng nhận exception thay vì null | Return có được công bố non-null và runtime validation có đang bật không |
-| Method trả Optional vẫn từ chối null đầu vào | Hợp đồng tham số độc lập với hợp đồng vắng mặt của kết quả |
-| Đánh dấu Nullable nhưng query không bỏ qua bộ lọc | Annotation không định nghĩa ngữ nghĩa điều kiện |
-| Collection có mặt nhưng getter trên phần tử trả null | Hợp đồng phần tử/property khác hợp đồng container |
-| ID null vẫn lỗi dù method khai báo lại cho nullable | Precondition CRUD không được thay bằng annotation tùy ý |
-| Annotation giống tên nhưng hành vi khác | Kiểm tra đúng import và mô hình annotation |
-| Chuyển package làm mất mặc định | Mỗi package cần được xem theo phạm vi annotation của nó |
+| Passing null is not blocked as expected | Version support for annotations, exact package default, and proxy call path |
+| Query has no data and throws an exception instead of returning null | Whether return is declared non-null and runtime validation is enabled |
+| Method returning Optional still rejects null input | Parameter contract is independent of result-absence contract |
+| Marked Nullable yet query does not skip filter | Annotations do not define condition semantics |
+| Collection is present, but getter on element returns null | Element/property contract differs from container contract |
+| Null ID still fails despite redeclaring method as nullable | CRUD preconditions are not overridden by arbitrary annotations |
+| Same-named annotation behaves differently | Check exact import and annotation model |
+| Moving packages loses the default | Each package must be inspected for its own annotation scope |
 
-Khi đọc exception, xác định lỗi xuất hiện ở bước kiểm tra tham số, thực thi query, kiểm tra kết quả hay mapping. Không chỉ dựa vào việc có chữ “null” trong thông báo để kết luận tất cả là một loại lỗi.
+When reading an exception, identify whether the failure occurred during parameter checking, query execution, result checking, or mapping. Do not rely solely on seeing the word “null” in a message to conclude everything is one kind of error.
 
-Nếu dùng mô hình annotation mới hoặc di chuyển từ mô hình cũ, cần xác nhận cả nhận diện của công cụ static và hỗ trợ runtime. Hai cơ chế bổ sung cho nhau nhưng không đồng nhất.
+If using a new annotation model or migrating from an old one, verify both static tool recognition and runtime support. The two mechanisms complement each other but are not identical.
 
-## 16. Tự kiểm tra mức độ hiểu
+## 16. Check Your Understanding
 
-1. Một method trả `Optional<Customer>` có tự cho phép tham số null không?
-2. `@Nullable` trên tham số khác `@Nullable` trên return ở điểm nào?
-3. Vì sao collection rỗng khác với reference collection bằng null?
-4. Trong ví dụ JPA, vì sao derived query bằng và query khai báo `= :email` có thể xử lý null khác nhau?
-5. Vì sao `findById(null)` không phải một cách tìm kiếm bình thường không có kết quả?
-6. Một `Customer` non-null có bảo đảm mọi property đều non-null không?
-7. `@Nullable List<String>` khác `List<@Nullable String>` thế nào trong phạm vi JSpecify tương ứng?
-8. Annotation null-safety, Bean Validation và constraint store thực tế kiểm tra các tầng nào?
+1. Does a method returning `Optional<Customer>` automatically allow null parameters?
+2. How does `@Nullable` on a parameter differ from `@Nullable` on a return value?
+3. Why does an empty collection differ from a null collection reference?
+4. In the JPA example, why can an equality derived query and a declared `= :email` query handle null differently?
+5. Why is `findById(null)` not a normal search with no results?
+6. Does a non-null `Customer` guarantee that every property is non-null?
+7. How does `@Nullable List<String>` differ from `List<@Nullable String>` in the corresponding JSpecify scope?
+8. Which layers do null-safety annotations, Bean Validation, and actual store constraints check?
 
-Với mỗi method repository, hãy công bố riêng **giá trị đầu vào hợp lệ**, **cách biểu diễn kết quả vắng mặt** và **ngữ nghĩa query khi chấp nhận null**. Sau đó chọn annotation và cơ chế kiểm tra mà stack thực sự hỗ trợ, để caller dựa được vào một hợp đồng nhất quán khi dùng repository trên từng loại kho dữ liệu.
+For each repository method, declare **valid input values**, **how absent results are represented**, and **query semantics when null is accepted** separately. Then choose the annotations and checking mechanisms actually supported by your stack so callers can rely on a consistent contract across each data store type.

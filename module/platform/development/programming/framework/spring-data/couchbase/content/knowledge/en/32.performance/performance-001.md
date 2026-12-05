@@ -1,77 +1,77 @@
-# Chọn truy cập theo khóa khi đã có định danh tài liệu
+# Choosing Key-Based Access When the Document Identifier Is Known
 
-## 1. Khi đã có document ID, vì sao vẫn có người viết SQL++?
+## 1. When the Document ID Is Already Known, Why Do People Still Write SQL++?
 
-Một endpoint nhận mã đơn hàng `O-2026-001`. Dữ liệu thật nằm tại key `order::O-2026-001` trong bucket `commerce`, scope `sales`, collection `orders`. Nếu service đã biết chính xác key này, cách đọc tự nhiên là **Key-Value (KV)**, không phải một câu truy vấn lọc theo ID.
+An endpoint receives an order code `O-2026-001`. The actual data resides at key `order::O-2026-001` in bucket `commerce`, scope `sales`, collection `orders`. If the service already knows this exact key, the natural read path is **Key-Value (KV)**, not a query filtering by ID.
 
-Trong **Spring Data Couchbase**, có thể đi qua `CouchbaseRepository.findById`, API `CouchbaseTemplate.findById` hoặc `Collection.get` của Couchbase Java SDK. Cả ba hướng này phù hợp hơn một câu SQL++ thông thường khi yêu cầu chỉ là lấy document bằng định danh đã biết.
+In **Spring Data Couchbase**, you can go through `CouchbaseRepository.findById`, the `CouchbaseTemplate.findById` API, or `Collection.get` from the Couchbase Java SDK. All three options are more suitable than a typical SQL++ query when the requirement is simply to fetch a document by a known identifier.
 
-Bài **“Chọn truy cập theo khóa khi đã có định danh tài liệu”** nằm trong chương **Hiệu năng** của module **SPRING_DATA_COUCHBASE**. Module hướng tới xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để đảm bảo hiệu năng, nhất quán và vận hành.
+The lesson **"Choosing Key-Based Access When the Document Identifier Is Known"** belongs to the **Performance** chapter of the **SPRING_DATA_COUCHBASE** module. The module aims to build a Couchbase data access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries; and to design buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cấu trúc chi phí KV lookup và SQL++ query.
-2. Lựa chọn API đọc theo ID trong Spring Data và SDK.
-3. Phân biệt document ID với business ID, không nhầm keyspace.
-4. Chọn `get`, `exists`, `lookupIn` hay một mutation theo ID tùy nhu cầu.
-5. Xử lý nhiều ID bằng concurrency giới hạn, đặc biệt khi dùng Reactor.
-6. Giữ semantics CAS, expiry, authorization và converter khi tối ưu.
-7. Đo p95/p99, network bytes và tải cluster trước khi kết luận một cách đọc nhanh hơn.
+1. Explain the cost structure of a KV lookup versus a SQL++ query.
+2. Choose an ID-based read API in Spring Data and the SDK.
+3. Distinguish a document ID from a business ID without mixing up keyspaces.
+4. Choose `get`, `exists`, `lookupIn`, or an ID-based mutation depending on the requirement.
+5. Handle multiple IDs with bounded concurrency, especially when using Reactor.
+6. Preserve CAS, expiry, authorization, and converter semantics when optimizing.
+7. Measure p95/p99, network bytes, and cluster load before concluding that one read path is faster.
 
-Ví dụ theo hướng Spring Boot 3.x, Spring Data Couchbase 5.x và Couchbase Java SDK 3.x tương thích. Chi tiết chữ ký template, derived query và options có thể khác giữa các release; phải xác minh với dependency và server đang chạy.
+Examples follow compatible Spring Boot 3.x, Spring Data Couchbase 5.x, and Couchbase Java SDK 3.x patterns. Details of template signatures, derived queries, and options may vary across releases; always verify against the resolved dependencies and running server.
 
-## 2. Hai đường truy cập có mục tiêu khác nhau
+## 2. Two Access Paths with Different Goals
 
 ~~~mermaid
 flowchart LR
-    A["Spring service"] --> B{"Có chính xác key và collection?"}
-    B -- "Có" --> C["KV: get / exists / lookupIn / replace"]
+    A["Spring service"] --> B{"Exact key and collection known?"}
+    B -- "Yes" --> C["KV: get / exists / lookupIn / replace"]
     C --> D["Data service"]
-    B -- "Chưa" --> E["SQL++ Query"]
+    B -- "No" --> E["SQL++ Query"]
     E --> F["Query service"]
-    F --> G["Index hoặc query plan"]
+    F --> G["Index or query plan"]
     G --> D
-    D --> H["Document hoặc kết quả"]
+    D --> H["Document or result"]
 ~~~
 
-Đây là sơ đồ khái niệm; Query optimizer có thể chọn cách truy cập theo key cho SQL++ khi được cung cấp key. Điểm khác biệt chính: **KV request không cần gửi câu SQL++ qua Query service và không phụ thuộc secondary index** cho một lookup theo key.
+This is a conceptual diagram; the Query optimizer can select a key-based access path for SQL++ when keys are provided. The main difference: **a KV request does not need to send a SQL++ statement through the Query service and does not depend on a secondary index** for a key lookup.
 
-SQL++ được thiết kế để tìm nhiều document theo predicate, join, aggregate, order và projection. Nếu việc cần làm chỉ là đọc một key đã biết, chi phí parse/plan/execute của Query service có thể là công việc thêm không cần thiết.
+SQL++ is designed to find multiple documents by predicates, joins, aggregations, ordering, and projections. If all you need to do is read a known key, the parse/plan/execute overhead of the Query service can be unnecessary extra work.
 
-### 2.1. Đừng tuyên bố hiệu năng bằng một con số chung
+### 2.1. Do Not Claim Performance with a Single Generic Number
 
-KV thường đơn giản hơn cho exact-key lookup, nhưng không có cam kết “nhanh gấp N lần” trong mọi môi trường. Độ trễ còn chịu:
+KV is usually simpler for exact-key lookups, but there is no guarantee of being "N times faster" in every environment. Latency also depends on:
 
-- Số round trip và vị trí client so với cluster.
-- Kích thước JSON và chi phí decode/conversion.
-- Mức cạnh tranh trên key và Data service.
-- TLS, connection reuse và thời gian chờ.
-- Query plan, index, workload và topology.
-- Cách đo p50, p95, p99 cùng warm-up.
+- Number of round trips and client placement relative to the cluster.
+- JSON payload size and decode/conversion cost.
+- Contention on the key and the Data service.
+- TLS, connection reuse, and wait times.
+- Query plan, index, workload, and topology.
+- How p50, p95, p99, and warm-up are measured.
 
-**Bắt đầu bằng KV theo ID, sau đó benchmark trên workload thật.**
+**Start with KV by ID, then benchmark on the real workload.**
 
-## 3. Quy tắc chọn API từ yêu cầu nghiệp vụ
+## 3. Rules for Choosing an API from Business Requirements
 
-| Yêu cầu | API ưu tiên đánh giá | Lý do |
+| Requirement | Preferred API to Evaluate | Reason |
 | --- | --- | --- |
-| Đọc một order theo document ID | `repository.findById` hoặc SDK `get` | KV lookup theo key |
-| Lấy entity đã map và converter | Repository/template find-by-ID | Giữ Spring Data mapping |
-| Chỉ cần biết key còn tồn tại | SDK `exists` | Không cần tải content |
-| Chỉ đọc vài field của document lớn | SDK `lookupIn` | Subdocument lookup theo key |
-| Thay JSON theo CAS | SDK `replace` hoặc mapper optimistic locking | Mutation theo key/version |
-| Xóa theo ID | SDK `remove` hoặc repository `deleteById` | Không cần query lọc |
-| Danh sách 100 IDs | Nhiều KV reads có concurrency giới hạn | Không cần tìm kiếm ID qua index |
-| Order của customer theo status | SQL++/derived query | Chưa biết các document IDs |
-| Top order theo số tiền | SQL++ và index | Có predicate, sort và limit |
-| Tổng hợp doanh thu | SQL++ hoặc Analytics theo nhu cầu | Không phải một lookup |
-| Read session và làm mới TTL | `getAndTouch` khi policy **cho phép renew** | Có side effect lên expiry |
+| Read an order by document ID | `repository.findById` or SDK `get` | KV lookup by key |
+| Get mapped entity with converters | Repository/template find-by-ID | Preserves Spring Data mapping |
+| Only need to know if key exists | SDK `exists` | Avoids fetching content |
+| Read only a few fields of a large document | SDK `lookupIn` | Subdocument lookup by key |
+| Replace JSON with CAS | SDK `replace` or mapper optimistic locking | Mutation by key/version |
+| Delete by ID | SDK `remove` or repository `deleteById` | No filter query needed |
+| List of 100 IDs | Multiple KV reads with bounded concurrency | No need to search IDs via index |
+| Customer orders by status | SQL++/derived query | Document IDs not yet known |
+| Top orders by amount | SQL++ and index | Involves predicate, sort, and limit |
+| Revenue aggregation | SQL++ or Analytics as needed | Not a single-document lookup |
+| Read session and refresh TTL | `getAndTouch` when policy **allows renewal** | Has side effect on expiry |
 
-Câu hỏi đầu tiên không phải “repository hay SDK nhanh hơn”, mà là **“đã biết document key và collection hay mới biết một thuộc tính?”**
+The first question is not "is repository or SDK faster", but **"are the document key and collection already known, or only an attribute?"**
 
-## 4. Document ID chỉ có nghĩa trong đúng keyspace
+## 4. A Document ID Only Has Meaning in the Right Keyspace
 
-Ví dụ:
+Example:
 
 ~~~text
 Bucket: commerce
@@ -87,11 +87,11 @@ Bucket: commerce
         └── session::opaque-id
 ~~~
 
-Cùng chuỗi ID có thể nằm trong nhiều collection. Vì vậy lookup chính xác cần **bucket + scope + collection + document ID**.
+The same ID string can exist in multiple collections. Therefore, an exact lookup requires **bucket + scope + collection + document ID**.
 
-Nếu client gọi `commerce.checkout.carts.get("order::O-2026-001")` thì not-found không chứng minh đơn hàng bị xóa hay TTL hết hạn. Có thể chỉ đọc sai collection.
+If a client calls `commerce.checkout.carts.get("order::O-2026-001")`, a not-found result does not prove the order was deleted or its TTL expired. It may simply be reading the wrong collection.
 
-### 4.1. Business ID chưa chắc là document ID
+### 4.1. A Business ID Is Not Necessarily the Document ID
 
 JSON:
 
@@ -104,7 +104,7 @@ JSON:
 }
 ~~~
 
-Document key có thể là `order::O-2026-001` hoặc một UUID khác. Nếu dùng tiền tố ổn định, tạo key bằng một hàm rõ ràng:
+The document key might be `order::O-2026-001` or a different UUID. If using a stable prefix, construct the key via an explicit function:
 
 ~~~java
 public final class OrderKeys {
@@ -119,23 +119,23 @@ public final class OrderKeys {
 }
 ~~~
 
-Trong thực tế cần validate định dạng ID, tenant và normalization. Nếu entity sử dụng `@GeneratedValue`, custom converter hoặc mapping key đặc biệt, đừng tự đoán key chỉ dựa trên field `orderId`.
+In production, you must validate ID format, tenant, and normalization. If the entity uses `@GeneratedValue`, a custom converter, or special key mapping, do not guess the key solely from the `orderId` field.
 
-## 5. Thiết kế key cho những access pattern chính
+## 5. Designing Keys for Primary Access Patterns
 
-| Thiết kế | Lợi ích | Cần chú ý |
+| Design | Benefit | Caveats |
 | --- | --- | --- |
-| `order::<orderId>` | Lookup order trực tiếp | Unique ID, validate quyền |
-| `cart::<userId>` | Một cart đang hoạt động theo user | Đa tenant, cập nhật cạnh tranh |
-| `session::<randomId>` | Lookup token/ID | Entropy cao, bảo vệ bearer token |
-| UUID độc lập | Không lộ business ID | Cần mapping/index để tìm theo ID nghiệp vụ |
-| `tenant::<tenantId>::order::<orderId>` | Key gắn tenant rõ ràng | Không thay thế authorization |
+| `order::<orderId>` | Direct order lookup | Unique ID, validate permissions |
+| `cart::<userId>` | One active cart per user | Multi-tenant, concurrent updates |
+| `session::<randomId>` | Token/ID lookup | High entropy, protect bearer token |
+| Independent UUID | Does not expose business ID | Needs mapping/index to search by business ID |
+| `tenant::<tenantId>::order::<orderId>` | Explicit tenant-bound key | Does not replace authorization |
 
-Nếu phần lớn request tìm theo customerId nhưng document key chỉ chứa orderId, cần index theo customerId. Không nên ép một key chứa mọi trường và biến thành một chuỗi khó bảo trì.
+If most requests search by `customerId` while the document key only contains `orderId`, an index on `customerId` is needed. Do not force every field into a key and turn it into a hard-to-maintain string.
 
-Document ID phục vụ định danh; **nó không cấp quyền truy cập**. Một endpoint biết order ID vẫn phải xác minh caller có quyền đọc đơn hàng hoặc thuộc đúng tenant.
+A document ID serves identification; **it does not grant access permission**. An endpoint that knows an order ID must still verify that the caller has permission to read the order or belongs to the right tenant.
 
-## 6. Mapping một entity cho keyspace xác định
+## 6. Mapping an Entity to a Specific Keyspace
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -173,9 +173,9 @@ public class OrderDocument {
 }
 ~~~
 
-`@Id` là thuộc tính ánh xạ tới **document key**. `@Scope` và `@Collection` chọn namespace trong bucket mặc định; chúng không tự tạo keyspace trên server.
+`@Id` is the property mapped to the **document key**. `@Scope` and `@Collection` select the namespace within the default bucket; they do not automatically create the keyspace on the server.
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 spring:
@@ -188,9 +188,9 @@ spring:
       bucket-name: commerce
 ~~~
 
-Cấu hình chỉ minh họa kết nối. Production cần secret injection, TLS/trust đúng cluster và RBAC tối thiểu.
+This configuration only illustrates connectivity. Production requires secret injection, proper cluster TLS/trust, and least-privilege RBAC.
 
-## 7. `CouchbaseRepository.findById`: lựa chọn mặc định khi cần entity
+## 7. `CouchbaseRepository.findById`: Default Choice When You Need the Entity
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -222,17 +222,17 @@ public final class OrderReadService {
 }
 ~~~
 
-Với lookup theo document ID, `findById` của Spring Data Couchbase thường đi qua **key-based access**. Nó có lợi khi cần mapping entity, converter và repository abstraction.
+For lookups by document ID, Spring Data Couchbase `findById` normally goes through **key-based access**. It is advantageous when you need entity mapping, converters, and the repository abstraction.
 
-**Sai lầm:** gọi `findById(customerId)` khi `customerId` là field JSON chứ không phải document key. Kết quả `Optional.empty()` chỉ cho biết không tìm được theo key đã truyền, không chứng minh khách hàng chưa có order.
+**Mistake:** calling `findById(customerId)` when `customerId` is a JSON field rather than the document key. `Optional.empty()` only indicates that nothing was found for the passed key; it does not prove the customer has no orders.
 
-### 7.1. Không nhầm “empty” với lỗi hạ tầng
+### 7.1. Do Not Confuse "Empty" with Infrastructure Errors
 
-`Optional.empty()` có thể do key không tồn tại, bị xóa, đã hết hạn hoặc sai namespace. Nhưng timeout, lỗi xác thực và lỗi mapping là **những tình huống khác**. Không catch mọi exception rồi trả empty để tạo 404 giả lúc cluster outage.
+`Optional.empty()` can happen because the key does not exist, was deleted, expired, or used the wrong namespace. However, timeouts, authentication failures, and mapping errors are **different situations**. Do not catch every exception and return empty to produce fake 404s during a cluster outage.
 
-## 8. `existsById` và `deleteById`
+## 8. `existsById` and `deleteById`
 
-Repository hỗ trợ các thao tác theo ID:
+Repositories support ID-based operations:
 
 ~~~java
 boolean exists = orders.existsById(
@@ -244,24 +244,24 @@ orders.deleteById(
 );
 ~~~
 
-Chúng thường có đường xử lý theo key trong những phiên bản phù hợp, nhưng phải kiểm tra behavior chính xác nếu ứng dụng dùng mapping đặc biệt.
+They generally use key-based execution paths in compatible versions, though you should verify exact behavior if the application uses custom mapping.
 
-**Không gọi EXISTS trước GET chỉ để lấy content**:
+**Do not call EXISTS before GET just to fetch content**:
 
 ~~~java
-// Không cần thiết nếu mục tiêu cuối là lấy entity.
+// Unnecessary if the ultimate goal is to retrieve the entity.
 if (orders.existsById(key)) {
     return orders.findById(key);
 }
 ~~~
 
-Hai thao tác thêm network round trip và có race: document có thể hết hạn hoặc bị xóa giữa EXISTS và GET. Nếu cần entity, gọi trực tiếp `findById`. Nếu chỉ cần boolean, EXISTS là đầu ra thích hợp.
+Two operations add a network round trip and introduce a race condition: the document could expire or be deleted between EXISTS and GET. If you need the entity, call `findById` directly. If you only need a boolean, EXISTS is the appropriate output.
 
-Delete by ID cũng không tự xác minh quyền sở hữu hoặc trạng thái nghiệp vụ; authorization cần xử lý riêng.
+Delete by ID also does not automatically verify ownership or business state; authorization must be handled separately.
 
 ## 9. `CouchbaseTemplate.findById`
 
-Khi dùng template thay repository, vẫn có API đọc entity theo key ở các phiên bản Spring Data phù hợp:
+When using the template instead of a repository, an ID-based entity read API is still available in compatible Spring Data versions:
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -281,13 +281,13 @@ public final class OrderTemplateReader {
 }
 ~~~
 
-Đây là ví dụ theo fluent API `findById(...).one(...)` trong nhánh Spring Data Couchbase 5.x. Nếu bản đang dùng có chữ ký hoặc kiểu trả về khác, dùng Javadoc của dependency resolved để điều chỉnh.
+This example follows the fluent `findById(...).one(...)` API in the Spring Data Couchbase 5.x line. If the version you are using has a different signature or return type, consult the Javadoc of the resolved dependency and adjust accordingly.
 
-**Không đổi sang SQL++ chỉ vì đã chọn template.** Template có thao tác theo ID và thao tác truy vấn theo điều kiện, phục vụ hai mục đích khác nhau.
+**Do not switch to SQL++ just because you chose the template.** The template provides both ID-based operations and condition-based query operations, serving two different purposes.
 
-## 10. SDK `Collection.get`: đọc KV trực tiếp
+## 10. SDK `Collection.get`: Direct KV Read
 
-Spring Data có thể cung cấp SDK handles qua `CouchbaseClientFactory`:
+Spring Data can expose SDK handles through `CouchbaseClientFactory`:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -305,7 +305,7 @@ public final class OrderKvGateway {
 }
 ~~~
 
-Đọc bằng key:
+Reading by key:
 
 ~~~java
 import com.couchbase.client.java.kv.GetResult;
@@ -318,15 +318,15 @@ String status = json.getString("status");
 Long total = json.getLong("total");
 ~~~
 
-`Collection.get` là **KV lookup**, không chạy SQL++ và không cần secondary index trên `status` hoặc `orderId` khi đã biết key.
+`Collection.get` is a **KV lookup**—it does not execute SQL++ and does not need a secondary index on `status` or `orderId` when the key is already known.
 
-### 10.1. Cảnh báo khi refactor repository sang SDK
+### 10.1. Caveats When Refactoring from Repository to SDK
 
-SDK `JsonObject` trực tiếp không tự chạy Spring Data converter, `@Id`, `@Field`, `@Version` hay `@Document(expiry)`. Một update SDK có thể làm mất type metadata, reset expiry hoặc không đồng bộ schema nếu code chỉ ghi một phần JSON.
+Using SDK `JsonObject` directly does not automatically run Spring Data converters, `@Id`, `@Field`, `@Version`, or `@Document(expiry)`. An SDK update can drop type metadata, reset expiry, or cause schema drift if the code writes only partial JSON.
 
-Vì vậy, tối ưu hot path bằng SDK cần **test chéo**: repository tạo entity, SDK GET đọc đúng content, SDK update giữ metadata quan trọng và repository vẫn decode được entity sau đó.
+Therefore, optimizing a hot path with the SDK requires **cross-testing**: the repository creates the entity, SDK GET reads the expected content, SDK updates preserve critical metadata, and the repository can still decode the entity afterward.
 
-## 11. Trường hợp không tìm thấy: `DocumentNotFoundException`
+## 11. Not-Found Case: `DocumentNotFoundException`
 
 ~~~java
 import com.couchbase.client.core.error.DocumentNotFoundException;
@@ -345,24 +345,24 @@ public Optional<JsonObject> findJson(
 }
 ~~~
 
-Đây là một cách diễn giải not-found thành optional. **Đừng catch `Exception` chung** rồi trả empty, vì có thể biến timeout, RBAC, network outage hoặc dữ liệu lỗi thành “không tồn tại”.
+This is one way to translate not-found into an optional. **Do not catch generic `Exception`** and return empty, because that can turn timeouts, RBAC errors, network outages, or corrupted data into "does not exist."
 
-Not-found không tự phân biệt document chưa từng tồn tại, đã `remove`, đã hết hạn TTL hay lookup sai collection.
+Not-found alone does not distinguish between a document that never existed, one that was `remove`d, one whose TTL expired, or a lookup against the wrong collection.
 
-## 12. SDK `exists` khi chỉ cần boolean
+## 12. SDK `exists` When Only a Boolean Is Needed
 
 ~~~java
 var result = orders.exists("order::O-2026-001");
 boolean present = result.exists();
 ~~~
 
-EXISTS có thể tránh việc tải và decode cả JSON nếu đầu ra nghiệp vụ chỉ là boolean. Nhưng nó không khóa document: ngay sau lần gọi, key vẫn có thể bị thay đổi hoặc xóa.
+EXISTS can avoid transferring and decoding the entire JSON payload if the business output is just a boolean. However, it does not lock the document: immediately after the call, the key can still be modified or deleted.
 
-Nếu phải kiểm tra trạng thái `PAID` rồi sửa order, EXISTS **không đủ**. Cần đọc content và dùng CAS/transaction phù hợp với nghiệp vụ.
+If you must check that the status is `PAID` and then modify the order, EXISTS is **not enough**. You need to read the content and use CAS/transactions appropriate for the business logic.
 
-## 13. `lookupIn` khi chỉ cần một vài field của JSON lớn
+## 13. `lookupIn` When Only a Few Fields of a Large JSON Document Are Needed
 
-Couchbase Java SDK hỗ trợ subdocument lookup theo key và JSON path:
+The Couchbase Java SDK supports subdocument lookups by key and JSON path:
 
 ~~~java
 import java.util.List;
@@ -381,20 +381,20 @@ String status = read.contentAs(0, String.class);
 Long total = read.contentAs(1, Long.class);
 ~~~
 
-Nó có thể giảm băng thông so với tải một order lớn chỉ để lấy status/total. Tuy nhiên, trường thiếu/path sai có thể tạo lỗi; phải kiểm tra schema và xử lý theo SDK version.
+This can reduce bandwidth compared to fetching a large order just to extract status/total. However, missing fields or invalid paths can produce errors; check the schema and handle results according to your SDK version.
 
-**Đừng lạm dụng subdocument** cho document nhỏ hoặc khi cần hầu hết field. Subdocument cũng có chi phí; nên benchmark theo kích thước thực.
+**Do not overuse subdocument operations** for small documents or when most fields are needed. Subdocument operations also have overhead; benchmark with realistic sizes.
 
-### 13.1. Khác biệt với SQL++ projection
+### 13.1. Difference from SQL++ Projection
 
-- `lookupIn`: biết một document ID và một số path.
-- SQL++ projection: có thể tìm nhiều document theo predicate rồi chọn một số field.
+- `lookupIn`: knows one document ID and a few paths.
+- SQL++ projection: can find multiple documents by predicate and select a subset of fields.
 
-Cả hai giảm dữ liệu trả về theo cách khác nhau, nhưng không đi cùng đường Query/Index.
+Both reduce returned payload size in different ways, but they do not take the same Query/Index path.
 
-## 14. SQL++ theo `META().id`: có thể làm được, chưa chắc cần thiết
+## 14. SQL++ by `META().id`: Possible, Not Always Necessary
 
-Ví dụ SQL++:
+SQL++ example:
 
 ~~~sql
 SELECT o.*
@@ -402,7 +402,7 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE META(o).id = "order::O-2026-001";
 ~~~
 
-Query optimizer có thể nhận ra predicate theo ID và sử dụng một plan đọc key hiệu quả, không nhất thiết full scan. Nhưng request vẫn đi qua Query service và SQL++ execution. Nếu chỉ cần document đã biết key, KV GET thường đơn giản hơn.
+The Query optimizer can recognize the ID predicate and use an efficient key-reading plan, avoiding a full scan. Still, the request goes through the Query service and SQL++ execution. If you only need a document whose key is already known, KV GET is typically simpler.
 
 ### 14.1. SQL++ `USE KEYS`
 
@@ -412,21 +412,21 @@ FROM `commerce`.`sales`.`orders` AS o
 USE KEYS ["order::O-2026-001", "order::O-2026-002"];
 ~~~
 
-`USE KEYS` cho phép chỉ định key trong query, thường tránh việc tìm key qua secondary index. Dù vậy đây **vẫn là SQL++**. Nó phù hợp nếu còn cần projection/kết hợp cấu trúc truy vấn; không nên nhầm với SDK KV GET.
+`USE KEYS` allows specifying keys directly in a query, usually avoiding key lookup via a secondary index. Even so, this is **still SQL++**. It is appropriate if you also need projections or query constructs; do not confuse it with an SDK KV GET.
 
-## 15. Khi SQL++ mới là lựa chọn đúng
+## 15. When SQL++ Is the Right Choice
 
-| Yêu cầu | Vì sao không giải quyết bằng một GET |
+| Requirement | Why a Single GET Does Not Solve It |
 | --- | --- |
-| Tìm order theo customerId và status | Không biết key từng order |
-| Lấy 20 đơn hàng mới nhất | Filter, sort, limit nhiều records |
-| Thống kê doanh thu tháng | Aggregation |
-| Join order và shipment | Kết hợp nhiều document |
-| Truy vấn nhiều thuộc tính tìm kiếm | Cần predicate và index |
-| Tìm full-text hoặc vector | Cần khả năng tìm kiếm chuyên dụng |
-| Báo cáo tập dữ liệu lớn | Cân nhắc Query/Analytics/batch |
+| Find orders by customerId and status | Individual order keys are unknown |
+| Get the 20 latest orders | Filter, sort, and limit across many records |
+| Monthly revenue statistics | Aggregation |
+| Join order and shipment | Combine multiple documents |
+| Multi-attribute search query | Requires predicates and indexes |
+| Full-text or vector search | Requires specialized search capabilities |
+| Large dataset reporting | Consider Query/Analytics/batch processing |
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT META(o).id AS id, o.status, o.total
@@ -437,9 +437,9 @@ ORDER BY o.total DESC
 LIMIT 20;
 ~~~
 
-Đây là query cần index phù hợp với predicate/sort. Không thể thay bằng KV GET khi caller chưa có danh sách document IDs.
+This query needs an index matching the predicate/sort. It cannot be replaced by KV GET when the caller does not yet have the list of document IDs.
 
-### 15.1. Derived method khác `findById`
+### 15.1. Derived Methods Other Than `findById`
 
 ~~~java
 import java.util.List;
@@ -453,11 +453,11 @@ public interface OrderSearchRepository
 }
 ~~~
 
-Method tìm theo field thường dùng SQL++/index; `findById` truy cập document key. Cùng một repository nhưng hai đường truy cập khác nhau, không thể suy thời gian phản hồi từ method này sang method kia.
+Field-based finder methods typically use SQL++/indexes; `findById` accesses by document key. Even on the same repository, these are two different access paths, so you cannot infer the response time of one method from the other.
 
-## 16. Có nhiều document IDs: tránh GET tuần tự nếu chi phí lớn
+## 16. Multiple Document IDs: Avoid Sequential GETs When Costly
 
-Một vòng lặp GET blocking 100 keys sẽ tạo nhiều thao tác tuần tự:
+A blocking loop performing GET on 100 keys creates many sequential operations:
 
 ~~~java
 for (String id : orderIds) {
@@ -466,18 +466,18 @@ for (String id : orderIds) {
 }
 ~~~
 
-Nếu network latency chiếm tỷ trọng đáng kể, tổng thời gian có thể cao. Một lựa chọn là dùng **nhiều KV operations đồng thời với giới hạn**.
+If network latency makes up a significant share, total duration can be high. One option is to run **multiple concurrent KV operations with a bound**.
 
-### 16.1. `findAllById` qua repository
+### 16.1. `findAllById` via Repository
 
 ~~~java
 Iterable<OrderDocument> found =
         repository.findAllById(orderIds);
 ~~~
 
-Spring Data cung cấp abstraction này, nhưng **không tự giả định một network round trip**. Cần đo implementation version thực tế và batch size điển hình.
+Spring Data provides this abstraction, but **do not assume a single network round trip**. Measure the actual implementation version and typical batch sizes.
 
-### 16.2. Reactor với concurrency được khống chế
+### 16.2. Reactor with Controlled Concurrency
 
 ~~~java
 import java.util.List;
@@ -506,15 +506,15 @@ Flux<JsonObject> documents =
                 );
 ~~~
 
-`flatMap(..., 16)` là ví dụ giới hạn số inner publishers đang hoạt động, không phải ngưỡng tối ưu được công bố cho mọi cluster.
+`flatMap(..., 16)` is an example limiting the number of active inner publishers, not a universally optimal threshold for every cluster.
 
-Nếu cần giữ thứ tự đầu vào, `flatMap` không bảo đảm thứ tự; xét `flatMapSequential` hoặc gắn ID vào kết quả. Không nuốt timeout thành `Mono.empty()` để cho batch trông như hoàn tất dù có sự cố.
+If input order must be preserved, `flatMap` does not guarantee ordering; consider `flatMapSequential` or attaching the ID to the result. Do not swallow timeouts into `Mono.empty()` and make a batch look complete despite failures.
 
-### 16.3. Đừng flooding Data service
+### 16.3. Do Not Flood the Data Service
 
-Concurrency 16 trên một request không có nghĩa 1000 requests đồng thời đều có thể phát thêm 16 operations mà không ảnh hưởng cluster. Cần xem **tổng concurrency qua mọi instance**, timeout, CPU, rate limit và tải node.
+Concurrency of 16 per request does not mean 1,000 concurrent requests can each fan out 16 extra operations without impacting the cluster. Consider **total concurrency across all instances**, timeouts, CPU, rate limits, and node load.
 
-## 17. Reactive repository theo ID
+## 17. Reactive Repository by ID
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -536,11 +536,11 @@ Mono<OrderDocument> load(
 }
 ~~~
 
-Một `Mono` thể hiện pipeline bất đồng bộ; khi chưa subscribe thì operation chưa nhất thiết thực thi. Reactive không tự làm server xử lý một key nhanh hơn, nhưng có thể giúp quản lý I/O/concurrency khi workload phù hợp.
+A `Mono` represents an asynchronous pipeline; before subscription, the operation does not necessarily execute. Reactive does not automatically make the server process a single key faster, but it can help manage I/O and concurrency under suitable workloads.
 
-Không gọi `block()` trên WebFlux event loop. Trong Spring MVC đồng bộ, blocking access vẫn có thể phù hợp nếu thread budget và latency được đo hợp lý.
+Do not call `block()` on a WebFlux event loop. In synchronous Spring MVC, blocking access can still be appropriate if thread budgets and latencies are properly measured.
 
-## 18. CAS: đọc theo key rồi ghi có điều kiện
+## 18. CAS: Read by Key Then Conditionally Write
 
 ~~~java
 import com.couchbase.client.java.kv.GetResult;
@@ -560,18 +560,18 @@ orders.replace(
 );
 ~~~
 
-CAS giúp ngăn ghi đè dữ liệu dựa trên một phiên bản cũ. Nếu writer khác đã thay đổi document, replace có thể báo conflict.
+CAS prevents overwriting data based on a stale version. If another writer has modified the document, `replace` can report a conflict.
 
-**Hai lưu ý:**
+**Two caveats:**
 
-1. `replace` gửi lại **toàn bộ JSON**; cần bảo toàn field, metadata mapping và type information.
-2. Nếu document có TTL, replace không chỉ định expiry có thể đổi expiry theo semantics server/operation. Cần dùng `preserveExpiry(true)` hoặc option phù hợp khi nghiệp vụ yêu cầu giữ hạn.
+1. `replace` sends back the **entire JSON**; preserve all fields, mapping metadata, and type information.
+2. If the document has a TTL, a `replace` without specifying expiry may alter the expiry depending on server/operation semantics. Use `preserveExpiry(true)` or the appropriate option when business rules require keeping the expiration.
 
-Spring Data `@Version` có thể xử lý optimistic locking qua mapper, nhưng SDK raw JSON không tự đọc annotation Java đó.
+Spring Data `@Version` can handle optimistic locking through the mapper, whereas raw SDK JSON does not automatically inspect that Java annotation.
 
-## 19. Một GET không tạo giao dịch nhiều document
+## 19. A GET Does Not Create a Multi-Document Transaction
 
-Một nghiệp vụ có thể cần đồng thời cập nhật:
+A business workflow might need to update simultaneously:
 
 ~~~text
 order::O-2026-001
@@ -579,15 +579,15 @@ inventory::SKU-001
 payment::P-001
 ~~~
 
-Đã biết cả ba key không có nghĩa ba mutation KV sẽ tự là một transaction. Cần đánh giá transaction Couchbase, outbox hoặc saga theo mức nhất quán/side effects.
+Knowing all three keys does not mean three KV mutations automatically form a transaction. Evaluate Couchbase transactions, outbox, or saga patterns based on consistency requirements and side effects.
 
-Không chọn SQL++ chỉ vì muốn “transaction” và cũng không chọn KV chỉ vì “nhanh”. Atomicity và consistency là yêu cầu khác với đường lookup.
+Do not choose SQL++ just because you want "transactions," and do not choose KV just because it is "fast." Atomicity and consistency are separate requirements from the lookup path.
 
-## 20. TTL, not-found và GET-AND-TOUCH
+## 20. TTL, Not-Found, and GET-AND-TOUCH
 
-KV GET không bỏ qua expiry metadata. Khi document hết hạn logic, kết quả có thể là `DocumentNotFoundException`. Một key không thấy không nhất thiết do TTL: có thể chưa tạo, đã remove hoặc trỏ sai collection.
+KV GET does not ignore expiry metadata. When a document has logically expired, the result can be `DocumentNotFoundException`. A missing key is not necessarily due to TTL: it could be uncreated, `remove`d, or queried in the wrong collection.
 
-Không thay `get` bằng `getAndTouch` nếu chỉ muốn tối ưu read:
+Do not replace `get` with `getAndTouch` if you only intend to optimize reads:
 
 ~~~java
 var cart = carts.getAndTouch(
@@ -596,19 +596,19 @@ var cart = carts.getAndTouch(
 );
 ~~~
 
-GET-AND-TOUCH vừa đọc vừa **đặt lại expiry**, có thể gia hạn document ngoài ý định. Với OTP, session hoặc reservation có deadline cố định, đây có thể là lỗi bảo mật/logic nghiệp vụ.
+GET-AND-TOUCH both reads and **resets expiry**, which can unintentionally extend document lifetime. For OTPs, sessions, or reservations with fixed deadlines, this can become a security or business-logic bug.
 
-Bucket/collection `maxTTL` vẫn có hiệu lực dù dữ liệu được đọc qua KV thay vì SQL++.
+Bucket/collection `maxTTL` still applies even when data is read via KV instead of SQL++.
 
-## 21. KV không phải đợi secondary index
+## 21. KV Does Not Wait for Secondary Indexes
 
-Một lookup theo document key được thực hiện qua KV/Data service và không cần GSI phản ánh mutation mới. Đây là điểm quan trọng khi so sánh với một SQL++ query theo field, nhất là ngay sau upsert.
+A lookup by document key runs through the KV/Data service and does not need GSI to reflect recent mutations. This is an important distinction when comparing with a field-based SQL++ query, especially right after an upsert.
 
-SQL++ có các lựa chọn scan consistency như `NOT_BOUNDED` và `REQUEST_PLUS` để điều khiển yêu cầu index visibility, có thể làm tăng latency của query. **Không cần áp scan consistency của SQL++ cho một SDK KV GET**, vì nó không đi qua cùng đường index.
+SQL++ provides scan consistency options such as `NOT_BOUNDED` and `REQUEST_PLUS` to control index visibility requirements, which can increase query latency. **There is no need to apply SQL++ scan consistency to an SDK KV GET**, because it does not go through the same index path.
 
-Tuy vậy, vẫn phải xét hợp đồng đọc cụ thể nếu hệ thống dùng replica reads, transaction, failover hoặc result cache. Không tuyên bố mọi đường đọc luôn nhìn thấy trạng thái giống hệt nhau tại cùng một mili giây.
+However, you still need to consider exact read contracts if the system uses replica reads, transactions, failover, or result caches. Do not claim that every read path always observes the exact same state at the same millisecond.
 
-## 22. Lúc đã dùng SQL++, hãy xem query plan
+## 22. When You Do Use SQL++, Inspect the Query Plan
 
 ~~~sql
 EXPLAIN
@@ -617,114 +617,114 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE o.customerId = "u-42";
 ~~~
 
-Kiểm tra:
+Check:
 
-- Index nào được sử dụng?
-- Có primary/full scan ngoài ý định không?
-- Predicate có thể dùng index không?
-- Có fetch content sau index scan không?
-- Sorting và LIMIT được thực thi thế nào?
-- Có join/aggregation làm tăng lượng dữ liệu trung gian không?
+- Which index is used?
+- Is there an unintended primary/full scan?
+- Can the predicate use the index?
+- Does it fetch document content after the index scan?
+- How are sorting and LIMIT executed?
+- Are joins/aggregations increasing intermediate data volume?
 
-Đừng tạo secondary index chỉ để hỗ trợ một use case có thể giải quyết bằng KV key lookup.
+Do not create a secondary index solely to support a use case that can be solved with a KV key lookup.
 
-## 23. Document lớn: KV GET cũng phải trả giá truyền dữ liệu
+## 23. Large Documents: KV GET Still Pays Transfer Costs
 
-Một KV GET document 1 MB vẫn tốn network và deserialization, dù không qua Query service.
+A KV GET of a 1 MB document still costs network bandwidth and deserialization, even without going through the Query service.
 
-Tối ưu có thể là:
+Possible optimizations:
 
-- Dùng `lookupIn` nếu chỉ cần status hoặc một path.
-- Tách metadata hay đọc khỏi payload lớn ít đọc.
-- Tránh lưu toàn bộ lịch sử giao dịch vào một document quá lớn.
-- Không GET cùng document lặp lại không cần thiết trong một request.
-- Cân nhắc cache an toàn nếu đọc lặp và dữ liệu ít đổi.
+- Use `lookupIn` if only `status` or a single path is needed.
+- Split frequently read metadata from large, rarely read payloads.
+- Avoid storing entire transaction histories inside a single oversized document.
+- Avoid repeatedly calling GET on the same document unnecessarily within a single request.
+- Consider safe caching if reads repeat and data rarely changes.
 
-Không áp một tối ưu subdocument lên mọi document 200 byte; benchmark trước.
+Do not apply subdocument optimization blindly to 200-byte documents; benchmark first.
 
-## 24. Hot key: đường KV nhanh nhưng cạnh tranh có thể cao
+## 24. Hot Keys: Fast KV Path, Yet High Contention
 
-Một key như:
+A key such as:
 
 ~~~text
 counter::global-checkouts
 ~~~
 
-nếu bị hàng nghìn writer cập nhật đồng thời có thể trở thành điểm nóng, gây CAS conflict và tail latency, dù truy cập hoàn toàn bằng KV.
+if updated concurrently by thousands of writers can become a hotspot, causing CAS conflicts and tail latency even though access is purely KV.
 
-Giải pháp cần cân nhắc theo yêu cầu nhất quán:
+Solutions to consider based on consistency requirements:
 
-1. Shard counter/aggregate theo key hoặc time bucket.
-2. Giảm số mutation lên cùng document.
-3. Dùng counter operation hoặc mô hình event phù hợp.
-4. Gom kết quả batch khi chấp nhận eventual consistency.
-5. Theo dõi CAS retries và tỷ lệ phân bố tải.
+1. Shard counters/aggregates by key or time bucket.
+2. Reduce the number of mutations to the same document.
+3. Use counter operations or an appropriate event model.
+4. Batch results when eventual consistency is acceptable.
+5. Monitor CAS retries and load distribution.
 
-Không thiết kế một giant document toàn cầu chỉ vì “đọc theo một key rất đơn giản”.
+Do not design a single global giant document just because "reading by one key is very simple."
 
-## 25. Tái sử dụng kết nối và collection handle
+## 25. Reuse Connections and Collection Handles
 
-Không `Cluster.connect()` cho mỗi request rồi `disconnect()` ngay sau GET. Việc khởi tạo client mới có overhead kết nối, TLS, resource management và có thể làm giảm throughput.
+Do not call `Cluster.connect()` per request and `disconnect()` right after GET. Creating a new client incurs connection, TLS, and resource management overhead and can degrade throughput.
 
-Trong Spring Boot, dùng client/factory do Spring quản lý, lấy `Collection` handle một lần để dùng chung, để ApplicationContext xử lý vòng đời tài nguyên.
+In Spring Boot, use the Spring-managed client/factory, obtain a `Collection` handle once for reuse, and let `ApplicationContext` manage resource lifecycles.
 
-Tuning KV timeout, retry strategy và môi trường SDK phải dựa trên metrics/SDK version, không chỉ tăng timeout thật lớn để che giấu cluster quá tải.
+Tuning KV timeouts, retry strategies, and SDK environments must be driven by metrics and SDK version—do not simply set huge timeouts to mask an overloaded cluster.
 
-## 26. Cache theo ID: tăng tốc nhưng không được trả dữ liệu sai
+## 26. Caching by ID: Speed Up Without Returning Stale or Wrong Data
 
-Dữ liệu product ít đổi có thể cache; trạng thái order hoặc session cần xem consistency, revoke và deadline.
+Rarely changing product data can be cached; order status or session state requires attention to consistency, revocation, and deadlines.
 
-Một cache key chỉ dựa vào `orderId` có thể sai nếu order ID không duy nhất trên nhiều tenant hoặc response phụ thuộc quyền người đọc. Cần gắn tenant/authorization context hợp lý và thiết kế invalidation.
+A cache key based solely on `orderId` can be wrong if order IDs are not unique across tenants or if the response depends on caller permissions. Include appropriate tenant/authorization context and design invalidation.
 
-Cache hit không phải KV GET mới. Một cached session hết hạn hoặc bị revoke trên Couchbase vẫn có thể bị trả lại nếu cache TTL dài hơn business deadline. Tối ưu hit rate không thay thế quyền truy cập và tính đúng đắn.
+A cache hit is not a fresh KV GET. A cached session that has expired or been revoked in Couchbase can still be served if the cache TTL exceeds the business deadline. Optimizing hit rate never replaces access control and correctness.
 
-## 27. Đo trước và sau tối ưu
+## 27. Measure Before and After Optimization
 
-| Metric | Đọc theo key | SQL++ |
+| Metric | Key-Based Read | SQL++ |
 | --- | --- | --- |
-| p50/p95/p99 latency | Theo KV operation | Theo query và consistency |
-| Throughput | KV req/s | Query req/s, cùng các service liên quan |
-| Bytes truyền | Theo JSON/subdocument | Theo projection/result |
-| App CPU | Decode và mapping | Parse result và mapping |
-| Server load | Data service | Query/Index/Data tùy plan |
+| p50/p95/p99 latency | Per KV operation | Per query and consistency |
+| Throughput | KV req/s | Query req/s, plus involved services |
+| Bytes transferred | Per JSON/subdocument | Per projection/result |
+| App CPU | Decode and mapping | Parse result and mapping |
+| Server load | Data service | Query/Index/Data depending on plan |
 | Error rate | Not-found, KV timeout | Query timeout, index errors |
-| Concurrency | Số KV operations đang chạy | Query concurrency, queueing |
-| Index dependency | Không cho GET theo key | Có thể cần cho predicate |
+| Concurrency | In-flight KV operations | Query concurrency, queueing |
+| Index dependency | None for key-based GET | May be required for predicates |
 
-Kịch bản benchmark nên tách:
+Benchmark scenarios should be separated:
 
 ~~~text
-A. KV GET một document 2 KB
-B. KV GET một document 100 KB
-C. KV LOOKUP_IN hai field của document 100 KB
-D. SQL++ WHERE META().id = một key
-E. SQL++ USE KEYS danh sách 20 key
-F. 20 KV GET với concurrency 4/16/32
-G. SQL++ tìm theo customerId có index
+A. KV GET of a 2 KB document
+B. KV GET of a 100 KB document
+C. KV LOOKUP_IN of two fields in a 100 KB document
+D. SQL++ WHERE META().id = single key
+E. SQL++ USE KEYS with a list of 20 keys
+F. 20 KV GETs with concurrency 4/16/32
+G. SQL++ search by customerId with index
 ~~~
 
-Thử với cùng dataset, topology, TLS, số clients, warm-up và lượng request hợp lý. Không so một query trả 1000 rows với một GET trả một document rồi tuyên bố tỷ lệ chênh lệch là do framework.
+Test with the same dataset, topology, TLS, client count, warm-up, and realistic request volume. Do not compare a query returning 1,000 rows against a GET returning one document and claim the difference ratio comes from the framework.
 
-### 27.1. Vì sao cần p95/p99?
+### 27.1. Why Are p95/p99 Needed?
 
-Average thấp có thể che tail latency cao khi server chịu tải, mạng dao động hoặc một key nóng bị tranh chấp. Với hot endpoint, p95/p99, tỷ lệ timeout và throughput theo tải là chỉ số hữu ích hơn một lần chạy local.
+A low average can hide high tail latency when the server is under load, the network fluctuates, or a hot key is contended. For hot endpoints, p95/p99, timeout rate, and throughput under load are more useful metrics than a single local run.
 
-## 28. Kiểm thử sau khi đổi repository sang SDK
+## 28. Testing After Switching from Repository to SDK
 
-Một integration test nên:
+An integration test should:
 
-1. Tạo unique document key trong collection test.
-2. Lưu entity bằng repository, qua converter thật.
-3. `repository.findById(key)` đọc ra đúng entity.
-4. SDK `Collection.get(key)` đọc đúng JSON ở cùng keyspace.
-5. Nếu SDK update, đảm bảo repository còn deserialize được entity.
-6. Xác minh CAS/`@Version` nếu entity có optimistic locking.
-7. Xác minh TTL/`@Document(expiry)` nếu document có expiry.
-8. Cleanup chỉ key test của bài.
+1. Generate a unique document key in the test collection.
+2. Save the entity via the repository, going through real converters.
+3. Verify `repository.findById(key)` reads back the exact entity.
+4. Verify SDK `Collection.get(key)` reads the expected JSON in the same keyspace.
+5. If using SDK updates, ensure the repository can still deserialize the entity.
+6. Verify CAS/`@Version` if the entity uses optimistic locking.
+7. Verify TTL/`@Document(expiry)` if the document has an expiry.
+8. Clean up only the test's own keys.
 
-Không tạo raw JSON bằng SDK rồi mặc định mọi entity mapper sẽ đọc được: Spring Data có thể yêu cầu type information và field conversion mà JSON tự viết chưa cung cấp.
+Do not create raw JSON with the SDK and assume every entity mapper can read it: Spring Data may require type information and field conversions that hand-written JSON does not include.
 
-### 28.1. Unit test key factory
+### 28.1. Unit Testing the Key Factory
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -740,36 +740,36 @@ class OrderKeysTest {
 }
 ~~~
 
-Đơn giản nhưng hiệu quả: key prefix sai làm lookup thất bại mà không phải lỗi hiệu năng.
+Simple yet effective: a wrong key prefix causes lookups to fail rather than being a performance bug.
 
-### 28.2. Test SQL++ riêng với KV
+### 28.2. Test SQL++ Separately from KV
 
-Test repository `findById` không chứng minh derived query hoạt động. Nếu cần `findByCustomerIdAndStatus`, phải provision index phù hợp, chọn scan consistency theo yêu cầu và kiểm tra query plan độc lập.
+Testing repository `findById` does not prove derived queries work. If `findByCustomerIdAndStatus` is needed, you must provision an appropriate index, choose scan consistency per requirements, and verify the query plan independently.
 
-## 29. Bảng chẩn đoán vấn đề thường gặp
+## 29. Common Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Có ID nhưng query chậm | Dùng SQL++ không cần thiết | Thử KV GET theo key |
-| `findById` trả empty | Truyền business ID thay vì document key | Xác minh key factory |
-| SDK GET báo not-found | Sai bucket/scope/collection hoặc key đã mất | Kiểm tra namespace, expiry và delete |
-| EXISTS đúng nhưng GET ngay sau fail | Race giữa hai operation | Bỏ check thừa, xử lý not-found |
-| SDK đọc được nhưng repository decode lỗi | Thiếu type metadata/field mapping | Thống nhất converter/schema |
-| SDK update làm mất TTL | Không preserve hoặc sai options | Kiểm tra expiry metadata |
-| Derived query không thấy data vừa ghi | Index consistency | Kiểm tra Query plan, REQUEST_PLUS khi phù hợp |
-| Truy vấn theo customerId rất chậm | Thiếu index hoặc plan không tốt | EXPLAIN và index phù hợp |
-| Đọc 100 keys tuần tự chậm | Tổng network latency | Bounded concurrency |
-| Reactive GET không chạy | Chưa subscribe | Kiểm tra pipeline và signal |
-| API chỉ đọc mà làm mới TTL | Dùng getAndTouch | Chuyển GET thuần |
-| Update mất dữ liệu | Replace JSON thiếu field hoặc không CAS | Full content + CAS |
-| Chỉ một key có latency cao | Hot key/CAS conflict | Xem data model và mutation rate |
-| p50 đẹp nhưng người dùng than chậm | Tail latency cao | Đo p95/p99, timeout, load |
-| Cache trả sai user | Cache key/authorization thiếu tenant | Cô lập cache và kiểm tra quyền |
-| Cluster outage bị báo 404 | Catch mọi exception thành empty | Phân loại not-found và timeout |
+| Have ID but query is slow | Unnecessary use of SQL++ | Try KV GET by key |
+| `findById` returns empty | Passed business ID instead of document key | Verify key factory |
+| SDK GET reports not-found | Wrong bucket/scope/collection or key gone | Check namespace, expiry, and deletes |
+| EXISTS is true but immediate GET fails | Race condition between two operations | Remove redundant check, handle not-found |
+| SDK reads OK but repository decode fails | Missing type metadata/field mapping | Align converter/schema |
+| SDK update loses TTL | Not preserved or wrong options | Check expiry metadata |
+| Derived query misses newly written data | Index consistency | Check Query plan, REQUEST_PLUS where appropriate |
+| Query by customerId is very slow | Missing index or poor plan | Run EXPLAIN and add proper index |
+| Reading 100 keys sequentially is slow | Cumulative network latency | Bounded concurrency |
+| Reactive GET never runs | Not subscribed | Check pipeline and signals |
+| Read-only API refreshes TTL | Used getAndTouch | Switch to plain GET |
+| Update loses data | Replaced JSON missing fields or no CAS | Full content + CAS |
+| Only one key has high latency | Hot key/CAS conflict | Review data model and mutation rate |
+| Good p50 but users complain of slowness | High tail latency | Measure p95/p99, timeouts, load |
+| Cache returns wrong user's data | Cache key/authorization lacks tenant | Isolate cache and verify permissions |
+| Cluster outage reported as 404 | Caught all exceptions as empty | Distinguish not-found from timeouts |
 
-## 30. Tình huống thực hành
+## 30. Practice Scenario
 
-Ứng dụng checkout có:
+A checkout application has:
 
 ~~~text
 GET /orders/{orderId}
@@ -780,7 +780,7 @@ GET /carts/{userId}
 GET /reports/revenue?month=2026-11
 ~~~
 
-Keyspace:
+Keyspaces:
 
 ~~~text
 commerce.sales.orders
@@ -788,53 +788,52 @@ commerce.checkout.carts
 commerce.reporting.daily_totals
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Với GET một order, khi nào dùng repository `findById` và khi nào dùng SDK `get`?
-2. Nếu field `orderId` khác document ID, vì sao `findById(orderId)` có thể rỗng?
-3. Danh sách order theo customerId cần SQL++/index như thế nào?
-4. Chỉ đọc status trên document lớn có thể dùng `lookupIn` không?
-5. Khi cập nhật status cùng lúc ở hai request, CAS giúp giải quyết gì?
-6. Vì sao không dùng `exists` rồi `get` để giảm lỗi?
-7. Nếu có 50 keys, nên giới hạn `flatMap` concurrency ra sao?
-8. Query `USE KEYS` có được coi là SDK KV GET không?
-9. Vì sao `REQUEST_PLUS` không cần cho một GET trực tiếp theo key?
-10. Đổi repo sang SDK cần kiểm tra converter, expiry và `@Version` nào?
-11. Nếu order ID dễ đoán, tối ưu theo key có làm giảm nhu cầu kiểm tra quyền không?
-12. Hãy đề xuất benchmark đo latency p95/p99, CPU, network bytes và index dependency.
+1. For getting a single order, when should you use repository `findById` and when should you use SDK `get`?
+2. If the `orderId` field differs from the document ID, why might `findById(orderId)` return empty?
+3. What kind of SQL++/index does listing orders by `customerId` require?
+4. Can reading only `status` from a large document use `lookupIn`?
+5. When updating `status` concurrently across two requests, what does CAS solve?
+6. Why should you not use `exists` followed by `get` to reduce errors?
+7. If there are 50 keys, how should `flatMap` concurrency be bounded?
+8. Is a `USE KEYS` query considered an SDK KV GET?
+9. Why is `REQUEST_PLUS` unnecessary for a direct GET by key?
+10. When switching from repository to SDK, what converter, expiry, and `@Version` aspects must be checked?
+11. If order IDs are predictable, does key-based optimization reduce the need for authorization checks?
+12. Propose a benchmark measuring p95/p99 latency, CPU, network bytes, and index dependency.
 
-**Định hướng:** khi đã biết keyspace + document ID thì ưu tiên KV; SQL++ dùng cho predicate/join/aggregate. Tối ưu cần đảm bảo mapping, CAS, TTL, authorization, concurrency và được chứng minh bằng benchmark.
+**Guidance:** when the keyspace + document ID are known, prefer KV; use SQL++ for predicates/joins/aggregations. Optimizations must preserve mapping, CAS, TTL, authorization, and concurrency, and be validated with benchmarks.
 
-## 31. Checklist production
+## 31. Production Checklist
 
-- [ ] Phân biệt document ID với business ID/field JSON.
-- [ ] Đã xác định chính xác bucket/scope/collection.
-- [ ] Chọn `findById`/template theo ID khi muốn entity mapping.
-- [ ] Dùng SDK `get` khi cần KV JSON/options trực tiếp.
-- [ ] `exists` chỉ dùng khi thật sự cần boolean.
-- [ ] Không EXISTS rồi GET nếu mục tiêu cuối là lấy content.
-- [ ] Đánh giá `lookupIn` khi document lớn, chỉ cần vài field.
-- [ ] Không dùng SQL++ chỉ để tìm một key đã biết nếu KV đủ.
-- [ ] Dùng SQL++ đúng chỗ: predicate, sort, join, aggregate.
-- [ ] Kiểm tra Query index/EXPLAIN nếu dùng derived query.
-- [ ] Nhiều keys được đọc bằng concurrency có giới hạn.
-- [ ] Reactive pipeline không block event loop.
-- [ ] Khi update, CAS/`@Version` được xử lý đúng.
-- [ ] Mapping/type metadata không mất khi dùng SDK raw JSON.
-- [ ] Không thay TTL/`maxTTL` ngoài chính sách nghiệp vụ.
-- [ ] Getter read-only không gọi getAndTouch trái ý định.
-- [ ] Phân biệt document-not-found với timeout/outage/RBAC error.
-- [ ] Kiểm tra tenant/authorization dù caller đã biết ID.
-- [ ] Reuse Spring-managed client và collection handle.
-- [ ] Cache theo key có invalidation và isolation phù hợp.
-- [ ] Đo p95/p99, throughput, bytes và server load trên workload thật.
-- [ ] Regression test đường repository, SDK, SQL++ liên quan.
+- [ ] Distinguish document ID from business ID/JSON fields.
+- [ ] Identify exact bucket/scope/collection.
+- [ ] Choose ID-based `findById`/template when entity mapping is wanted.
+- [ ] Use SDK `get` when direct KV JSON/options are needed.
+- [ ] Use `exists` only when a boolean is genuinely all that is required.
+- [ ] Never call EXISTS then GET if the end goal is retrieving content.
+- [ ] Evaluate `lookupIn` when documents are large and only a few fields are needed.
+- [ ] Do not use SQL++ solely to look up a single known key when KV suffices.
+- [ ] Use SQL++ where appropriate: predicates, sorting, joins, aggregations.
+- [ ] Check Query indexes/EXPLAIN when using derived queries.
+- [ ] Read multiple keys with bounded concurrency.
+- [ ] Reactive pipelines do not block the event loop.
+- [ ] Handle CAS/`@Version` properly during updates.
+- [ ] Mapping/type metadata is not lost when using raw SDK JSON.
+- [ ] Do not alter TTL/`maxTTL` outside business policy.
+- [ ] Read-only getters do not call `getAndTouch` unintentionally.
+- [ ] Distinguish document-not-found from timeout/outage/RBAC errors.
+- [ ] Enforce tenant/authorization checks even when the caller already knows the ID.
+- [ ] Reuse Spring-managed client and collection handles.
+- [ ] Key-based caches have proper invalidation and isolation.
+- [ ] Measure p95/p99, throughput, bytes, and server load on realistic workloads.
+- [ ] Regression-test the relevant repository, SDK, and SQL++ paths.
 
-## 32. Tổng kết
+## 32. Summary
 
-Khi đã biết **document key và collection chính xác**, đường **Key-Value** là lựa chọn ưu tiên cho những thao tác một document: `CouchbaseRepository.findById`, `CouchbaseTemplate.findById`, SDK `Collection.get`, `exists` hoặc `lookupIn`. Không cần đưa một lookup đơn giản qua Query service hoặc secondary index khi KV đáp ứng đầy đủ.
+When the **exact document key and collection** are already known, the **Key-Value** path is the preferred choice for single-document operations: `CouchbaseRepository.findById`, `CouchbaseTemplate.findById`, or SDK `Collection.get`, `exists`, or `lookupIn`. There is no need to route a simple lookup through the Query service or a secondary index when KV fulfills it completely.
 
-SQL++ vẫn là công cụ đúng khi caller chỉ biết **điều kiện tìm kiếm**, cần đọc nhiều document, lọc/sắp xếp, join hay tổng hợp. Tối ưu hiệu năng không chỉ là chọn API: còn phải thiết kế key, giữ converter, CAS/TTL, bảo đảm quyền, giới hạn reactive concurrency và tránh hot key.
+SQL++ remains the right tool when the caller only knows **search criteria**, needs to read multiple documents, filter/sort, join, or aggregate. Performance optimization is not just picking an API: it also involves key design, preserving converters, CAS/TTL, enforcing permissions, bounding reactive concurrency, and avoiding hot keys.
 
-Bằng cách đo các luồng truy cập thực và kiểm thử sau refactor, tầng Spring Data Couchbase có thể tận dụng ưu điểm KV theo ID mà vẫn duy trì đúng tính nhất quán, hiệu năng và khả năng vận hành của hệ thống.
-
+By measuring real access flows and testing after refactoring, the Spring Data Couchbase layer can leverage the advantages of ID-based KV access while maintaining system consistency, performance, and operability.

@@ -1,70 +1,70 @@
-# Viết kiểm thử để xác nhận thứ tự ưu tiên của dự án
+# Writing Tests to Verify Your Project's Precedence Order
 
-## Mục tiêu và tình huống thực tế
+## Objective and Real-World Scenario
 
-Trong module SPRING_CLOUD_KUBERNETES, ứng dụng Spring tích hợp với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Khi một thuộc tính xuất hiện trong nhiều nguồn, giá trị được ứng dụng sử dụng phụ thuộc cơ chế nạp, profile, tập nguồn và thứ tự ưu tiên của phiên bản đang chạy.
+In the `SPRING_CLOUD_KUBERNETES` module, a Spring application integrates with Kubernetes through DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher. When a property appears in multiple sources, the value the application uses depends on the loading mechanism, active profiles, source set, and precedence rules of the running version.
 
-Giả sử `orders-service` có giá trị mặc định trong image, cấu hình theo profile, ConfigMap, Secret và một biến môi trường dùng cho vận hành. Một kiểm thử chỉ xác nhận “ứng dụng khởi động được” không chứng minh nguồn mong muốn đã thắng. Cần chủ động tạo xung đột bằng dữ liệu giả, rồi kiểm tra giá trị có hiệu lực và việc các nguồn liên quan thực sự được nạp.
+Suppose `orders-service` has defaults inside the image, profile-specific configuration, a ConfigMap, a Secret, and an environment variable used for operations. A test that merely confirms "the application starts" does not prove the intended source won. You must deliberately introduce conflicts with dummy data, then verify both the effective value and that all participating sources actually loaded.
 
-Bài này dùng ví dụ **Spring Boot 3.5.x**, **Spring Cloud Kubernetes 3.3.x**, JUnit Jupiter và AssertJ. Dependency phải theo BOM của dự án. Các đoạn mã là nội dung để đưa vào dự án thực hành; chúng không phải báo cáo rằng bộ kiểm thử đã được chạy trong môi trường của bạn.
+This lesson uses examples with **Spring Boot 3.5.x**, **Spring Cloud Kubernetes 3.3.x**, JUnit Jupiter, and AssertJ. Dependencies must follow your project's BOM. Code snippets are material to place into your practice project; they are not a claim that the test suite has already been executed in your environment.
 
-## 1. Chuyển quy tắc ưu tiên thành hợp đồng kiểm thử
+## 1. Turning Precedence Rules into a Test Contract
 
-Một trường hợp kiểm thử cần trả lời bốn câu:
+A test case should answer four questions:
 
-1. Những nguồn nào đang tham gia?
-2. Mỗi nguồn cung cấp giá trị giả khác nhau nào cho cùng key?
-3. Nguồn nào được yêu cầu thắng trong cấu hình dự án?
-4. Bằng chứng nào xác nhận các nguồn còn lại đã được đọc, thay vì bị bỏ qua?
+1. Which sources are participating?
+2. Which distinct dummy value does each source supply for the same key?
+3. Which source is required to win in the project's configuration?
+4. What evidence confirms the remaining sources were actually read rather than skipped?
 
-Ví dụ hợp đồng:
+Example contract:
 
 ```text
-Key kiểm thử: lab.value
-Nguồn A: file application.yaml, giá trị from-base
-Nguồn B: file imported.yaml, giá trị from-import
-Kỳ vọng: from-import
-Bằng chứng nạp nguồn B: lab.marker-import = import-loaded
-Đối tượng nhận: Environment và LabProperties
+Test key: lab.value
+Source A: application.yaml file, value from-base
+Source B: imported.yaml file, value from-import
+Expected: from-import
+Evidence source B loaded: lab.marker-import = import-loaded
+Target consumers: Environment and LabProperties
 ```
 
-Các marker là dữ liệu giả không nhạy cảm. Không dùng password hoặc token thật: thông báo assertion thất bại thường chứa cả expected và actual.
+Markers are non-sensitive dummy data. Never use real passwords or tokens: assertion failure messages commonly print both expected and actual values.
 
-### Ma trận kiểm thử ban đầu
+### Initial Test Matrix
 
-| Quan hệ cần kiểm tra | Nguồn cạnh tranh | Kỳ vọng trong ví dụ |
+| Relationship to verify | Competing sources | Expectation in example |
 | --- | --- | --- |
-| Import và tài liệu khai báo nó | `application.yaml`, `imported.yaml` | Giá trị từ import |
-| Profile và cấu hình nền | Tài liệu nền, `application-prod.yaml` | Giá trị profile cho key được khai báo |
-| Môi trường và Config Data | `LAB_VALUE`, file cấu hình | Giá trị môi trường |
-| Java system property và môi trường | `lab.value`, `LAB_VALUE` | Giá trị system property |
-| Đối số và các nguồn trên | `--lab.value`, system property, môi trường, file | Giá trị đối số |
-| ConfigMap và Secret | Cùng key giả ở hai nguồn đã bật | Theo cơ chế và phiên bản đã chốt |
-| Nguồn bắt buộc không đọc được | Thiếu tài nguyên hoặc thiếu quyền | Hành vi lỗi đã quy định, không thành công nhờ mặc định |
+| Import and declaring document | `application.yaml`, `imported.yaml` | Value from import |
+| Profile and base configuration | Base document, `application-prod.yaml` | Profile value for declared keys |
+| Environment and Config Data | `LAB_VALUE`, config files | Environment value |
+| Java system property and environment | `lab.value`, `LAB_VALUE` | System property value |
+| Arguments and the sources above | `--lab.value`, system property, env, files | Argument value |
+| ConfigMap and Secret | Same dummy key in both enabled sources | Follows pinned mechanism and version |
+| Unreadable required source | Missing resource or missing permissions | Defined error behavior; never succeed via defaults |
 
-Đây là ma trận theo những nguồn cụ thể đang kiểm tra, không phải toàn bộ thứ tự của mọi loại PropertySource. Spring Boot có thêm các nguồn dành cho test và các tình huống triển khai khác. Xem [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+This matrix covers the specific sources under test, not the complete ordering of every `PropertySource` type. Spring Boot includes additional sources for testing and other deployment setups. See [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-## 2. Tách kiểm thử nạp file khỏi kiểm thử Kubernetes
+## 2. Separating File-Loading Tests from Kubernetes Tests
 
 ```mermaid
 flowchart TB
-    A["Hợp đồng cấu hình dự án"] --> B["Kiểm thử Config Data local"]
-    A --> C["Kiểm thử tích hợp Kubernetes"]
-    A --> D["Kiểm thử tiến trình hoặc image triển khai"]
-    B --> B1["File, import, profile, binding"]
-    C --> C1["Resolver thật, client thật, namespace và RBAC"]
-    D --> D1["Biến môi trường thật, JVM args, command và entrypoint"]
+    A["Project configuration contract"] --> B["Local Config Data tests"]
+    A --> C["Kubernetes integration tests"]
+    A --> D["Process or deployed image tests"]
+    B --> B1["Files, imports, profiles, binding"]
+    C --> C1["Real resolver, real client, namespace, and RBAC"]
+    D --> D1["Real env vars, JVM args, command, and entrypoint"]
 ```
 
-Tầng local chạy nhanh và dễ cô lập. Nó không chứng minh resolver Kubernetes đã đọc ConfigMap hay Secret.
+The local tier runs fast and isolates easily. It does not prove the Kubernetes resolver read a ConfigMap or Secret.
 
-Tầng tích hợp chạy đúng thư viện và client với nguồn dữ liệu có kiểm soát. Nó không thay thế kiểm tra entrypoint của image hoặc cách nền tảng cấp biến môi trường.
+The integration tier exercises the real library and client against controlled data sources. It does not substitute for testing the image's entrypoint or how the platform injects environment variables.
 
-Tầng tiến trình kiểm tra môi trường thực tế của chương trình được triển khai. Không nên gọi một `MapPropertySource` tự tạo là bằng chứng đã thử biến môi trường thật của container.
+The process tier verifies the actual runtime environment of the deployed program. Do not treat a hand-crafted `MapPropertySource` as proof that real container environment variables were tested.
 
-## 3. Tạo fixture Config Data có xung đột quan sát được
+## 3. Creating Config Data Fixtures with Observable Conflicts
 
-Dependency test phổ biến:
+Common test dependency:
 
 ```xml
 <dependency>
@@ -74,7 +74,7 @@ Dependency test phổ biến:
 </dependency>
 ```
 
-Dùng thư mục fixture riêng để tránh vô tình đọc cấu hình ứng dụng thật:
+Use a dedicated fixture directory to avoid accidentally reading real application configuration:
 
 ```text
 src/test/resources/precedence-lab/
@@ -114,15 +114,15 @@ lab:
   marker-profile: "prod-loaded"
 ```
 
-Ba giá trị của `lab.value` khác nhau để nhận diện nguồn thắng. Các marker riêng giúp chứng minh nguồn đã nạp mà không phụ thuộc key đang bị ghi đè.
+Three distinct values for `lab.value` identify the winning source. Separate marker keys prove each source loaded without depending on the overridden key.
 
-Không đặt cùng một chuỗi ở mọi nguồn. Nếu tất cả đều là `expected`, kiểm thử không phát hiện được việc đổi thứ tự.
+Do not put the same string in every source. If all sources say `expected`, tests cannot detect an order change.
 
-## 4. Viết kiểm thử local bằng đường khởi động Config Data thật
+## 4. Writing Local Tests Through the Real Config Data Startup Path
 
-Ví dụ dưới dùng JUnit thông thường và `SpringApplicationBuilder`. Nó không dùng `@SpringBootTest(properties = "lab.value=...")` để cấp chính giá trị đang kiểm tra.
+The example below uses plain JUnit and `SpringApplicationBuilder`. It does not use `@SpringBootTest(properties = "lab.value=...")` to inject the very value under test.
 
-Mỗi lần khởi động có một `StandardEnvironment` mới. Hai nguồn môi trường và system property được thay bằng dữ liệu có kiểm soát trong context thử nghiệm, không sửa trạng thái global của JVM.
+Each launch creates a fresh `StandardEnvironment`. The environment and system-property sources are replaced with controlled data inside the test context without mutating global JVM state.
 
 ```java
 package example.precedence;
@@ -305,64 +305,64 @@ class PrecedenceContractTest {
 }
 ```
 
-### Những điều bộ kiểm thử này xác nhận
+### What This Test Suite Verifies
 
-`spring.config.location` được cấp qua đối số để chọn đúng thư mục fixture và thay tập vị trí mặc định. Các file được nạp bởi Config Data, không phải đọc YAML thủ công rồi tự sắp xếp.
+`spring.config.location` is passed via argument to select the fixture directory and replace the default location set. Files are loaded by Config Data rather than manually reading YAML and sorting it yourself.
 
-`ProbeConfiguration` là cấu hình nhỏ cho kiểm thử local. Nó không bật toàn bộ auto-configuration của ứng dụng và không gọi Kubernetes. Vì vậy bộ kiểm thử này xác nhận phần Config Data local và binding, chưa chứng minh cấu hình triển khai đầy đủ của `orders-service`.
+`ProbeConfiguration` is a minimal configuration for local testing. It does not enable the application's full auto-configuration and does not call Kubernetes. Therefore, this test suite verifies local Config Data loading and binding, not the full deployment configuration of `orders-service`.
 
-`SystemEnvironmentPropertySource` mô hình hóa cách ánh xạ `LAB_VALUE`. Nó không thay đổi biến môi trường của hệ điều hành. Muốn kiểm tra biến được entrypoint hoặc container cấp thật, cần tầng tiến trình.
+`SystemEnvironmentPropertySource` models how `LAB_VALUE` maps. It does not alter OS environment variables. To test variables supplied by a real entrypoint or container, use the process tier.
 
-Cặp assertion trên `Environment` và `LabProperties` giúp phát hiện việc kết quả phân giải và kết quả binding không giống giả định. Với list, map hoặc kiểu dữ liệu phức tạp của dự án, bổ sung assertion trên đối tượng đã bind thay vì chỉ đọc một key chuỗi.
+The pair of assertions on `Environment` and `LabProperties` catches mismatches between resolution outcomes and binding outcomes. For project lists, maps, or complex types, add assertions on the bound object rather than reading a single string key.
 
-### Kiểm tra origin mà không khóa toàn bộ chuỗi mô tả
+### Checking Origin Without Hardcoding the Full Description String
 
-`ConfigurationProperty` có thể chứa thông tin origin. Ví dụ chỉ kiểm tra tên tài nguyên liên quan, không so khớp toàn bộ chuỗi có đường dẫn tuyệt đối và số dòng.
+`ConfigurationProperty` can carry origin metadata. The example checks only the relevant resource name instead of matching an entire string containing absolute paths and line numbers.
 
-Không phải nguồn nào cũng cung cấp origin giống nhau. Với nguồn không có origin, dùng marker và metadata của adapter phù hợp thay vì bịa một origin cố định. Xem API [ConfigurationProperty](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/source/ConfigurationProperty.html) và [ConfigurationPropertySources](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/source/ConfigurationPropertySources.html).
+Not every source supplies origins in the same format. For sources without origin metadata, use markers and appropriate adapter metadata rather than assuming a fixed origin string. See the API docs for [ConfigurationProperty](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/source/ConfigurationProperty.html) and [ConfigurationPropertySources](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/source/ConfigurationPropertySources.html).
 
-## 5. Tránh để framework test tự cấp giá trị thắng
+## 5. Avoid Letting the Test Framework Supply the Winning Value
 
-Một cách viết không chứng minh quan hệ ConfigMap và Secret:
+An approach that fails to prove the ConfigMap/Secret relationship:
 
 ```java
 @SpringBootTest(properties = "lab.value=from-configmap")
 class MisleadingPrecedenceTest {
-    // Assertion lab.value == from-configmap chỉ chứng minh giá trị test có hiệu lực.
+    // Asserting lab.value == from-configmap only proves the test property took effect.
 }
 ```
 
-Tương tự, nếu `@TestPropertySource`, `@DynamicPropertySource` hoặc một helper `addFirst` tự chèn `lab.value`, kết quả có thể bị quyết định bởi lớp test thay vì các nguồn cần kiểm chứng.
+Similarly, if `@TestPropertySource`, `@DynamicPropertySource`, or an `addFirst` helper inserts `lab.value`, the outcome can be decided by the test harness rather than the sources being verified.
 
-Phân biệt hai loại thuộc tính:
+Distinguish two categories of properties:
 
-| Vai trò | Ví dụ | Có thể cấp từ harness? |
+| Role | Example | May be supplied by harness? |
 | --- | --- | --- |
-| Điều khiển môi trường kiểm thử | Namespace, tên fixture, địa chỉ server giả | Có, khi phù hợp mục tiêu |
-| Giá trị đang được kiểm chứng | `lab.value` | Chỉ cấp theo đúng nguồn mà trường hợp đó chủ động kiểm tra |
-| Kỳ vọng của kiểm thử | `from-configmap` trong assertion | Có, nhưng không chèn nó trở lại Environment dưới key đang kiểm tra |
+| Controlling the test environment | Namespace, fixture name, mock server address | Yes, when aligned with the goal |
+| Value being verified | `lab.value` | Supply only from the exact source that test case targets |
+| Test expectation | `from-configmap` in assertions | Yes, but never inject it back into `Environment` under the tested key |
 
-Một `@DynamicPropertySource` dùng để truyền địa chỉ server test có thể hợp lệ. Dùng nó để truyền luôn kết quả mong đợi của key đang so sánh sẽ làm mất ý nghĩa phép thử. Framework mô tả độ ưu tiên cao của dynamic properties trong [tài liệu DynamicPropertySource](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/test/context/DynamicPropertySource.html).
+Using `@DynamicPropertySource` to pass a test server address can be valid. Using it to also inject the expected value of the competing key defeats the test. The framework documents the high precedence of dynamic properties in [DynamicPropertySource documentation](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/test/context/DynamicPropertySource.html).
 
-Nếu dùng `ApplicationContextRunner`, đừng mặc định một context nhỏ tự chạy toàn bộ đường nạp Config Data như ứng dụng. Khi cần nạp file, phải cấu hình initializer hoặc đường khởi động phù hợp. `ConfigDataApplicationContextInitializer` là một công cụ được Spring Boot cung cấp; chức năng và giới hạn của nó được trình bày trong [Test Utilities](https://docs.spring.io/spring-boot/3.5/reference/testing/test-utilities.html).
+If using `ApplicationContextRunner`, do not assume a minimal context automatically runs the full Config Data pipeline like the application. When file loading is needed, configure an appropriate initializer or startup path. `ConfigDataApplicationContextInitializer` is a tool provided by Spring Boot; its capabilities and limits are covered in [Test Utilities](https://docs.spring.io/spring-boot/3.5/reference/testing/test-utilities.html).
 
-## 6. Tạo kiểm thử tích hợp với ConfigMap và Secret thật
+## 6. Writing Integration Tests with Real ConfigMaps and Secrets
 
-Đối với dự án dùng Config Data, kiểm thử phải đi qua resolver `kubernetes:`, client thực tế và nguồn Kubernetes có kiểm soát. Một mock trả lại map thuộc tính chỉ kiểm tra được phần bạn đã mô phỏng.
+For projects using Config Data, integration tests must exercise the `kubernetes:` resolver, the real client, and controlled Kubernetes resources. A mock returning a property map tests only what you simulated.
 
-### 6.1. Điều kiện của môi trường tích hợp
+### 6.1. Integration Environment Prerequisites
 
-Chuẩn bị trước:
+Prepare beforehand:
 
-- Cùng họ client và phiên bản Spring Cloud Kubernetes với dự án.
-- Namespace thực hành hoặc namespace riêng cho mỗi job CI.
-- ConfigMap và Secret fixture trong namespace ấy.
-- Danh tính có đúng quyền và đường kết nối API mà client cần.
-- Một tiến trình test không được cấp thêm `lab.value` ngoài những nguồn đang kiểm tra.
+- The same client family and Spring Cloud Kubernetes version as the project.
+- A practice namespace or an isolated namespace per CI job.
+- Fixture ConfigMap and Secret inside that namespace.
+- An identity holding the exact permissions and API connectivity the client needs.
+- A test process that injects no extra `lab.value` outside the sources under test.
 
-Ví dụ chọn namespace `precedence-lab-001`. Trong CI, nên tạo một namespace riêng cho mỗi lượt chạy, áp dụng fixture và dọn tài nguyên của lượt chạy đó khi kết thúc, kể cả khi kiểm thử thất bại.
+The example chooses namespace `precedence-lab-001`. In CI, create a fresh namespace per run, apply fixtures, and clean up that run's resources on completion, even when tests fail.
 
-Starter minh họa:
+Sample starter:
 
 ```xml
 <dependency>
@@ -371,11 +371,11 @@ Starter minh họa:
 </dependency>
 ```
 
-Nếu dự án dùng Kubernetes Java Client, giữ đúng starter của họ client ấy cho kiểm thử. Không đổi sang client khác chỉ để bài test dễ chạy hơn rồi coi kết quả tương đương triển khai.
+If your project uses Kubernetes Java Client, keep that exact client family's starter for testing. Do not switch clients just to make a test easier to run and treat the result as equivalent to deployment.
 
-### 6.2. Tài liệu cấu hình tích hợp riêng
+### 6.2. Dedicated Integration Configuration Document
 
-Tạo fixture `src/test/resources/kubernetes-contract/application.yaml` trong dự án thực hành:
+Create fixture `src/test/resources/kubernetes-contract/application.yaml` in your practice project:
 
 ```yaml
 spring:
@@ -406,9 +406,9 @@ lab:
   value: "from-local"
 ```
 
-Namespace sẽ được harness cấp như đầu vào điều khiển. Việc tắt nguồn theo profile giữ trường hợp cơ bản chỉ tập trung vào hai tài nguyên đã đặt tên. Không trộn cơ chế legacy bootstrap với `spring.config.import`. Xem [Kubernetes PropertySource implementations 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+The namespace will be supplied by the harness as a control input. Disabling profile-specific sources keeps the baseline case focused strictly on the two named resources. Do not mix legacy bootstrap with `spring.config.import`. See [Kubernetes PropertySource implementations 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-### 6.3. Hai tài nguyên có cùng key và marker riêng
+### 6.3. Two Resources Sharing a Key with Distinct Markers
 
 ```yaml
 apiVersion: v1
@@ -431,15 +431,15 @@ stringData:
   lab.marker-secret: "secret-loaded"
 ```
 
-Đây là Secret fixture chứa dữ liệu giả, không phải credential thật.
+This is a fixture Secret containing dummy data, not real credentials.
 
-Tài liệu Spring Cloud Kubernetes 3.3 nêu rằng khi ConfigMap và Secret cùng bật và có chung thuộc tính, giá trị ConfigMap có độ ưu tiên cao hơn. Vì vậy trường hợp dưới kỳ vọng `from-configmap`, không suy luận rằng Secret phải thắng vì nhạy cảm hơn. Xem [Order of ConfigMaps and Secrets 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html).
+Spring Cloud Kubernetes 3.3 documentation specifies that when both ConfigMaps and Secrets are enabled and share a property, the ConfigMap value has higher precedence. Therefore, the test below expects `from-configmap`, rather than assuming Secrets must win because they are more sensitive. See [Order of ConfigMaps and Secrets 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html).
 
-Kỳ vọng này gắn với cơ chế và phiên bản đã chọn. Khi nâng phiên bản hoặc đổi cách nạp, chạy lại hợp đồng thay vì áp một bảng ưu tiên chung cho mọi dự án.
+This expectation is tied to the chosen mechanism and version. When upgrading versions or changing loading modes, re-run the contract rather than applying one universal precedence table across every project.
 
-### 6.4. Lớp kiểm thử tích hợp
+### 6.4. Integration Test Class
 
-Đặt cùng package với `PrecedenceContractTest` để tái sử dụng record `LabProperties`:
+Place in the same package as `PrecedenceContractTest` to reuse the `LabProperties` record:
 
 ```java
 package example.precedence;
@@ -558,21 +558,21 @@ class KubernetesPrecedenceIT {
 }
 ```
 
-Tầng này giữ môi trường thật để client có thể dùng kubeconfig hoặc danh tính workload đã chuẩn bị. Vì vậy CI cần kiểm soát cả những nguồn khác như `SPRING_APPLICATION_JSON`, JVM arguments và profile được kế thừa. Hai kiểm tra đầu vào trong mã không thay thế việc cô lập toàn bộ tiến trình.
+This tier keeps the real environment so the client can use kubeconfig or a prepared workload identity. Consequently, CI must also control other sources such as `SPRING_APPLICATION_JSON`, JVM arguments, and inherited profiles. The two guard checks in code do not replace full process isolation.
 
-`ClusterProbeConfiguration` kiểm tra đường nạp cấu hình và binding với auto-configuration cần thiết. Nó chưa khởi động toàn bộ cấu hình nghiệp vụ của ứng dụng thật. Nếu classpath dự án có thêm database, messaging hoặc các thành phần cần hạ tầng, chuẩn bị fixture tương ứng hoặc một module probe có dependency được kiểm soát. Đừng bỏ chính resolver, client hoặc nguồn đang được kiểm tra để làm test vượt qua.
+`ClusterProbeConfiguration` verifies the config-loading path and binding with the necessary auto-configuration. It does not start all business configuration of the real application. If the project classpath also includes databases, messaging, or infrastructure-dependent components, provide matching fixtures or a probe module with controlled dependencies. Never strip out the very resolver, client, or source under test just to make tests pass.
 
-### Vì sao cần trường hợp tắt ConfigMap?
+### Why Is the ConfigMap-Disabled Case Needed?
 
-Nếu chỉ assert `from-configmap`, một cấu hình quên bật Secret vẫn có thể cho kết quả đó. Marker Secret và trường hợp tắt ConfigMap bổ sung bằng chứng rằng nguồn Secret tham gia và có thể cung cấp giá trị khi nguồn ConfigMap không còn.
+If you only assert `from-configmap`, a configuration that forgot to enable Secrets can still pass that check. The Secret marker and the ConfigMap-disabled test case add proof that the Secret source participated and can supply the value when the ConfigMap source is absent.
 
-Trường hợp CLI cũng cần marker của cả hai nguồn. Nếu thiếu marker, việc nhận `from-cli` có thể chỉ chứng minh ứng dụng chạy bằng đối số mà chưa đọc Kubernetes.
+The CLI case also requires markers from both sources. Without markers, receiving `from-cli` might only prove the app ran with command-line arguments without reading Kubernetes at all.
 
-## 7. Chạy từng tầng trong pipeline và báo cáo đúng phạm vi
+## 7. Running Each Tier in the Pipeline and Reporting Accurate Scope
 
-Một cách tổ chức Maven là đặt test local tên `*Test` và test tích hợp tên `*IT`. Maven Failsafe cần được cấu hình để chạy nhóm tích hợp; chỉ thêm `@Tag` không tự tạo ra một job CI.
+One Maven convention names local tests `*Test` and integration tests `*IT`. Maven Failsafe must be configured to run the integration group; merely adding `@Tag` does not create a CI job by itself.
 
-Nếu dự án dùng Maven, khai báo goals Failsafe theo quản lý plugin của dự án:
+If the project uses Maven, declare Failsafe goals per your project's plugin management:
 
 ```xml
 <plugin>
@@ -589,121 +589,121 @@ Nếu dự án dùng Maven, khai báo goals Failsafe theo quản lý plugin củ
 </plugin>
 ```
 
-Version plugin phải được quản lý bởi parent/plugin management hoặc được chốt tường minh theo dự án. Ví dụ không áp đặt version ngoài hệ thống quản lý dependency đang dùng.
+The plugin version should be governed by parent/plugin management or pinned explicitly by the project. The example avoids imposing a version outside your active dependency management system.
 
-Lệnh minh họa cho dự án đã có Maven Wrapper trên Windows:
+Illustrative commands for a project with Maven Wrapper on Windows:
 
 ```powershell
 .\mvnw.cmd '-Dtest=PrecedenceContractTest' test
 ```
 
-Sau khi chuẩn bị cluster và fixture:
+Once the cluster and fixtures are ready:
 
 ```powershell
 $env:CONTRACT_NAMESPACE = 'precedence-lab-001'
 .\mvnw.cmd '-Dit.test=KubernetesPrecedenceIT' verify
 ```
 
-Không ghi “kiểm thử Kubernetes đạt” nếu chỉ chạy lệnh thứ nhất. Với job tích hợp bắt buộc, thiếu namespace, thiếu quyền hoặc không kết nối cluster phải được báo là lỗi hạ tầng hoặc lỗi kiểm thử; không âm thầm skip rồi coi pipeline đã xác nhận hợp đồng.
+Do not report "Kubernetes tests passed" if only the first command ran. For mandatory integration jobs, a missing namespace, missing permissions, or cluster connectivity failure must be reported as an infrastructure or test failure—never silently skipped while claiming the pipeline verified the contract.
 
-Nếu dự án dùng công cụ build khác, cấu hình nhóm test tương đương và vẫn kiểm tra số trường hợp thực sự đã chạy.
+If your project uses another build tool, configure an equivalent test group and still verify the count of test cases that actually executed.
 
-## 8. Bổ sung kiểm thử tiến trình cho cách khởi chạy thật
+## 8. Adding Process-Level Tests for Real Launch Behavior
 
-Các test local đã mô hình hóa hai nguồn hệ thống mà không sửa biến môi trường global. Cần thêm kiểm thử tiến trình khi hợp đồng liên quan đến:
+Local tests modeled the two system sources without mutating global environment variables. Add process-level tests when the contract involves:
 
-- Biến môi trường do Kubernetes hoặc entrypoint cấp.
-- Java system property được script đưa vào qua `-D`.
-- Đối số ứng dụng sau `-jar`.
-- Đường dẫn file mount và vị trí làm việc của tiến trình.
-- Image đã đóng gói cùng tài liệu cấu hình đúng phiên bản.
+- Environment variables injected by Kubernetes or an entrypoint.
+- Java system properties passed by a launch script via `-D`.
+- Application arguments after `-jar`.
+- Mounted file paths and the process working directory.
+- Images packaged with exact-version configuration documents.
 
-Một test tiến trình nên có giao thức kết quả rõ ràng: chạy artifact hoặc image của dự án, chờ ứng dụng sẵn sàng trong thời hạn xác định, đọc một kết quả chẩn đoán chỉ chứa marker giả và xác minh exit code hoặc trạng thái kết thúc.
+A process test should have a clear result protocol: launch the project artifact or image, wait for readiness within a bounded timeout, read a diagnostic result containing only dummy markers, and check the exit code or termination status.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Giá trị file/remote | Biến môi trường | JVM property | Đối số ứng dụng | Kỳ vọng |
+| File/remote value | Environment variable | JVM property | Application arg | Expected |
 | --- | --- | --- | --- | --- |
-| `from-configmap` | `LAB_VALUE=from-env` | Không cấp | Không cấp | `from-env` |
-| `from-configmap` | `LAB_VALUE=from-env` | `-Dlab.value=from-system` | Không cấp | `from-system` |
+| `from-configmap` | `LAB_VALUE=from-env` | Omitted | Omitted | `from-env` |
+| `from-configmap` | `LAB_VALUE=from-env` | `-Dlab.value=from-system` | Omitted | `from-system` |
 | `from-configmap` | `LAB_VALUE=from-env` | `-Dlab.value=from-system` | `--lab.value=from-cli` | `from-cli` |
 
-Với JUnit, có thể dùng `ProcessBuilder.environment()` để cấp biến cho **tiến trình con**. Điều đó khác với cố sửa biến môi trường của JVM đang chạy bằng reflection.
+With JUnit, you can use `ProcessBuilder.environment()` to supply variables to a **child process**. That differs from trying to mutate the running JVM's environment variables via reflection.
 
-JVM property đặt trước `-jar`; đối số ứng dụng đặt sau tên jar. Kiểm thử nên chạy đúng câu lệnh mà dự án triển khai sử dụng, vì entrypoint có thể thêm hoặc biến đổi đối số.
+JVM properties go before `-jar`; application arguments go after the JAR filename. Tests should run the exact command your deployment uses, because entrypoints may append or transform arguments.
 
-Harness cần dọn tiến trình/container trong `finally`, có timeout và giữ lại bằng chứng không nhạy cảm khi thất bại. Nếu job dùng biến môi trường kế thừa, loại bỏ những override ngoài ma trận trước khi chạy. Không dùng sleep cố định rồi mặc định ứng dụng đã sẵn sàng.
+The harness must clean up processes/containers in `finally`, enforce timeouts, and retain non-sensitive evidence on failure. If the job inherits environment variables, strip any overrides outside the matrix before running. Never use fixed sleeps and assume the application is ready.
 
-## 9. Mở rộng từ ví dụ sang hợp đồng cấu hình của dự án
+## 9. Extending from Examples to Your Project's Configuration Contract
 
-Khi các quan hệ nền đã rõ, chọn những xung đột có thể xảy ra trong dự án thật:
+Once the foundational relationships are clear, pick conflicts that can occur in your real project:
 
-| Đặc điểm dự án | Kiểm thử nên có |
+| Project characteristic | Tests to include |
 | --- | --- |
-| Nhiều nguồn ConfigMap có tên | Trùng key giữa các nguồn và marker xác nhận từng nguồn |
-| Nguồn được chọn bằng label | Cách xử lý trùng key; tránh phụ thuộc vào thứ tự tài nguyên không được bảo đảm |
-| Nguồn theo profile | Profile active, tài nguyên nền, tài nguyên theo profile và nguồn thắng |
-| Prefix cho từng nguồn | Key cuối cùng sau khi thêm prefix, tránh trùng hoặc thêm prefix hai lần |
-| Tài liệu YAML/properties nhúng | Key trực tiếp và key từ tài liệu đã phân tích |
-| List hoặc map trong `@ConfigurationProperties` | Kết quả binding đầy đủ theo hợp đồng, không chỉ một phần tử |
-| Nguồn bắt buộc | Hành vi khi thiếu nguồn, thiếu key, lỗi parse hoặc bị từ chối quyền |
-| Configuration Watcher | Trạng thái trước/sau cập nhật và bean/client nào thực sự nhận thay đổi |
+| Multiple named ConfigMap sources | Key collisions across sources and markers confirming each source |
+| Sources selected by labels | Key-collision behavior; avoid relying on unguaranteed resource ordering |
+| Profile-specific sources | Active profiles, base resource, profile resource, and winning source |
+| Per-source prefixes | Final keys after prefixing; avoid collisions or double-prefixing |
+| Embedded YAML/properties documents | Direct keys and keys parsed from documents |
+| Lists or maps in `@ConfigurationProperties` | Full bound structure per contract, not just one element |
+| Mandatory sources | Behavior on missing source, missing key, parse error, or denied permissions |
+| Configuration Watcher | Before/after update state and which beans/clients actually receive changes |
 
-Không gộp tất cả vào một test khổng lồ. Một test nên làm rõ quan hệ cụ thể; khi thất bại, tên test và fixture đủ giúp tìm nguồn thay đổi.
+Do not lump everything into one giant test. Each test should isolate a specific relationship; on failure, the test name and fixture alone should point toward the changed source.
 
-Với kiểm thử nâng phiên bản, giữ nguyên kỳ vọng đã được dự án chấp nhận rồi chạy với dependency mới. Nếu kết quả khác, điều tra thay đổi cơ chế trước khi sửa expected. Thay expected theo actual ngay lập tức chỉ biến lỗi hồi quy thành test xanh.
+For version-upgrade testing, keep the project-approved expectations unchanged and run against the new dependencies. If results differ, investigate the mechanism change before editing expected values. Immediately updating expected values to match actual turns regressions into green tests.
 
-Nếu dự án chọn một hợp đồng khác với mặc định framework, phải có cấu hình hoặc extension thực hiện lựa chọn ấy. Một assertion đơn thuần không làm thay đổi thứ tự thực tế.
+If your project adopts a contract different from framework defaults, an explicit configuration or extension must implement that choice. An assertion alone never changes runtime precedence.
 
-## 10. Những dạng kiểm thử xanh nhưng chưa chứng minh được ưu tiên
+## 10. Tests That Pass Green Yet Prove Nothing About Precedence
 
-### Cấp chính giá trị kỳ vọng từ một nguồn test ưu tiên cao
+### Supplying the Expected Value from a High-Precedence Test Source
 
-Test nhận đúng giá trị nhưng không qua hai nguồn muốn so sánh. Sửa bằng cách bỏ override trên key đích và tạo xung đột ở fixture thật.
+The test gets the right value without going through the two sources being compared. Fix this by removing the override on the target key and creating the conflict inside real fixtures.
 
-### Tự sắp thứ tự PropertySource rồi kiểm tra thứ tự vừa tạo
+### Sorting `PropertySource`s Manually and Testing the Order You Built
 
-Một test gọi `addFirst` cho nguồn A rồi assert A thắng chỉ xác nhận hành vi cấu trúc bạn tự dựng. Nó có thể hữu ích khi kiểm tra extension sắp thứ tự do dự án viết, nhưng không chứng minh adapter Kubernetes tự đăng ký nguồn đúng như giả định.
+A test calling `addFirst` for source A and asserting A wins only verifies a structure you assembled yourself. That can help when testing a custom ordering extension your project wrote, yet does not prove the Kubernetes adapter registers sources as assumed.
 
-### Không xác nhận nguồn thua đã được nạp
+### Failing to Verify the Losing Source Actually Loaded
 
-Nếu nguồn B lỗi kết nối và bị bỏ qua, A thắng không chứng minh A có ưu tiên cao hơn B. Dùng marker hoặc bằng chứng nạp tương ứng.
+If source B fails to connect and gets skipped, A winning does not prove A has higher precedence than B. Use markers or corresponding loading evidence.
 
-### Chỉ đọc Environment khi nghiệp vụ dùng đối tượng đã bind
+### Reading Only `Environment` When Business Logic Uses a Bound Object
 
-Một bean có thể được tạo ở thời điểm khác, dùng prefix khác hoặc giữ dữ liệu cũ. Khi hành vi dự án phụ thuộc bean, assertion cần chạm đúng đối tượng ấy.
+A bean may be instantiated at a different time, use a different prefix, or hold stale data. When project behavior depends on a bean, assertions must touch that exact object.
 
-### Dùng một context đã bị thay đổi qua nhiều test
+### Reusing a Mutated Context Across Multiple Tests
 
-Profile, nguồn thuộc tính hoặc trạng thái refresh từ test trước có thể ảnh hưởng test sau. Ví dụ trong bài tạo và đóng context cho từng trường hợp. Nếu dùng Spring TestContext cache, xác định rõ sự khác nhau của cấu hình và chỉ làm bẩn context khi thật sự cần.
+Profiles, property sources, or refresh state from an earlier test can bleed into later tests. Examples in this lesson create and close a context per test case. If using Spring TestContext caching, keep configuration differences explicit and dirty the context only when truly necessary.
 
-### Sửa system property global khi test chạy song song
+### Mutating Global System Properties During Parallel Test Runs
 
-Việc gọi `System.setProperty` rồi quên khôi phục gây nhiễu cả test khác. Ưu tiên environment riêng cho test logic hoặc tiến trình con cho kiểm thử thực tế. Nếu bắt buộc dùng trạng thái global, phải khôi phục trong `finally` và kiểm soát việc chạy đồng thời.
+Calling `System.setProperty` and forgetting to restore it pollutes other tests. Prefer isolated environments for logic tests or child processes for realistic tests. If global state is unavoidable, restore it in `finally` and control concurrent execution.
 
-### So khớp toàn bộ chuỗi tên nguồn
+### Matching the Entire Source Name String
 
-Đường dẫn máy CI, tên namespace, định dạng origin và số dòng có thể thay đổi mà hợp đồng giá trị không đổi. Chọn assertion đủ mạnh về nguồn liên quan nhưng không khóa chi tiết không thuộc hợp đồng.
+CI machine paths, namespace names, origin formatting, and line numbers can vary while the value contract stays identical. Write assertions strong enough to verify the relevant source without coupling to details outside the contract.
 
-## 11. Ghi nhận kết quả để người khác có thể tái lập
+## 11. Recording Results So Others Can Reproduce Them
 
-Một báo cáo kiểm thử hữu ích có thể gồm:
+A useful test report can include:
 
 ```text
-Cơ chế: Config Data
-Phiên bản: lấy từ dependency lock/BOM của lượt chạy
-Client Kubernetes: họ client đang dùng trong dự án
-Profile: danh sách của trường hợp kiểm thử
-Key: lab.value, dữ liệu giả
-Nguồn cạnh tranh: ConfigMap precedence-cm và Secret precedence-secret
-Marker ConfigMap: quan sát được
-Marker Secret: quan sát được
-Kỳ vọng: from-configmap
+Mechanism: Config Data
+Versions: taken from the run's dependency lock/BOM
+Kubernetes client: client family used by the project
+Profiles: list for the test case
+Key: lab.value, dummy data
+Competing sources: ConfigMap precedence-cm and Secret precedence-secret
+ConfigMap marker: observed
+Secret marker: observed
+Expected: from-configmap
 Actual: from-configmap
-Binding LabProperties: khớp
-Phạm vi: tích hợp resolver/client; chưa kiểm tra entrypoint image
+LabProperties binding: matched
+Scope: resolver/client integration; image entrypoint not yet verified
 ```
 
-Nếu chỉ chạy fixture local, ghi đúng phạm vi local. Nếu job tích hợp chưa chạy hoặc bị chặn bởi hạ tầng, báo điều đó riêng thay vì suy ra từ các test khác.
+If only local fixtures ran, record the scope strictly as local. If the integration job did not run or was blocked by infrastructure, report that separately rather than inferring cluster behavior from other tests.
 
-Kết quả cần bảo vệ là một hợp đồng có thể chạy lại: cùng nguồn, cùng điều kiện kích hoạt, cùng cơ chế nạp và cùng cách nhận cấu hình phải cho kết quả đã được dự án chấp nhận. Marker và assertion trên đối tượng thực sự sử dụng giúp phát hiện thay đổi trước khi nó trở thành lỗi triển khai.
+What needs protecting is a repeatable contract: the same sources, the same activation conditions, the same loading mechanism, and the same binding must reproduce the project-approved outcome. Markers and assertions on the actual consuming object catch regressions before they turn into deployment incidents.

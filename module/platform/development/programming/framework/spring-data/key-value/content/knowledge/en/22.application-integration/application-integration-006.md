@@ -1,33 +1,33 @@
-# Kết hợp nhiều mô-đun Spring Data và tách phạm vi repository
+# Combining Multiple Spring Data Modules and Scoping Repositories
 
-Một ứng dụng Spring Boot có thể dùng nhiều công nghệ lưu trữ cùng lúc: JPA cho dữ liệu nghiệp vụ quan hệ, Redis cho cache hoặc dữ liệu truy cập nhanh, và Spring Data KeyValue với Map adapter cho dữ liệu tạm trong bộ nhớ. Mỗi mô-đun Spring Data cung cấp repository abstraction riêng, nhưng tất cả đều được phát hiện và đăng ký trong cùng Spring ApplicationContext.
+A Spring Boot application may use multiple storage technologies at the same time: JPA for relational business data, Redis for caching or fast-access data, and Spring Data KeyValue with the Map adapter for transient in-memory data. Each Spring Data module provides its own repository abstraction, yet all of them are discovered and registered inside the same Spring `ApplicationContext`.
 
-Khi kết hợp nhiều mô-đun, cần tổ chức package và cấu hình repository scan rõ ràng để mỗi repository được gắn với đúng store. Entity cũng cần metadata phù hợp với mô-đun lưu trữ. Ở tầng ứng dụng, service có thể điều phối nhiều repository, nhưng transaction của một store không tự động bao phủ các store còn lại.
+When combining multiple modules, you must organize packages and configure repository scanning clearly so each repository is bound to the proper store. Entities also need metadata matching their storage module. At the application layer, a service can coordinate multiple repositories, but a transaction on one store does not automatically cover the others.
 
-## 1. Vì sao cần tách phạm vi repository?
+## 1. Why Scope Repositories?
 
-Giả sử một ứng dụng quản lý khách hàng, phiên làm việc và cache:
+Suppose an application manages customers, user sessions, and cached entries:
 
-- Customer được lưu trong relational database qua Spring Data JPA.
-- Session tạm được lưu trong Map adapter của Spring Data KeyValue.
-- CacheEntry được lưu trong Redis qua Spring Data Redis.
+- `Customer` is stored in a relational database via Spring Data JPA.
+- Transient `Session` instances are stored in Spring Data KeyValue's Map adapter.
+- `CacheEntry` is stored in Redis via Spring Data Redis.
 
-Các repository đều là Spring bean và có thể được inject vào cùng một service. Tuy nhiên, chúng có mapping, query engine, adapter và vòng đời dữ liệu khác nhau.
+All repositories are Spring beans and can be injected into the same service. However, they differ in mapping, query engines, adapters, and data lifecycles.
 
-Nếu cấu hình quét repository quá rộng hoặc không xác định rõ mô-đun, ứng dụng có thể gặp các vấn đề như:
+If repository scan configuration is overly broad or does not clearly identify each module, the application can run into issues such as:
 
-- Repository bị phát hiện bởi cấu hình store không phù hợp.
-- Một repository CRUD chung không có đủ metadata để xác định store.
-- Entity được gắn nhầm annotation hoặc dùng chung metadata ngoài ý muốn.
-- Hai repository có tên bean trùng nhau.
-- Query method được diễn giải khác nhau giữa các mô-đun.
-- Service hiểu nhầm transaction của một store bảo vệ toàn bộ thao tác đa store.
+- A repository being picked up by the wrong store configuration.
+- A generic CRUD repository lacking enough metadata to determine its store.
+- An entity carrying mismatched annotations or sharing unintended metadata.
+- Two repositories colliding on the same bean name.
+- Query methods being interpreted differently across modules.
+- A service mistakenly assuming one store's transaction protects an entire multi-store operation.
 
-Giải pháp nền tảng là tách package repository theo store và giới hạn phạm vi scan bằng cấu hình cụ thể của từng mô-đun.
+The foundational solution is to separate repository packages by store and restrict scan scopes using module-specific configuration.
 
-## 2. Tổ chức package theo store
+## 2. Organizing Packages by Store
 
-Một cấu trúc package có thể như sau:
+A package structure can look like this:
 
 ```text
 com.example.application
@@ -48,21 +48,21 @@ com.example.application
         └── CacheEntryRepository.java
 ```
 
-Việc tách package repository giúp mỗi cấu hình chỉ quét đúng interface thuộc store của nó. Có thể đặt entity trong package domain riêng; điều quan trọng là repository scan và mapping metadata phải được cấu hình rõ.
+Separating repository packages ensures each configuration scans only the interfaces belonging to its store. Entities can live in their own domain packages; what matters is that repository scanning and mapping metadata are explicitly configured.
 
-Một nguyên tắc dễ duy trì là:
+An easy-to-maintain rule of thumb is:
 
-- Repository JPA nằm trong package persistence.jpa.
-- Repository KeyValue nằm trong package persistence.keyvalue.
-- Repository Redis nằm trong package persistence.redis.
-- Mỗi entity dùng annotation và ID type phù hợp với store.
-- Service phụ thuộc vào repository interface, không thao tác trực tiếp với adapter nếu không có nhu cầu đặc biệt.
+- JPA repositories live in package `persistence.jpa`.
+- KeyValue repositories live in package `persistence.keyvalue`.
+- Redis repositories live in package `persistence.redis`.
+- Each entity uses annotations and an ID type suited to its store.
+- Services depend on repository interfaces and do not interact directly with adapters unless specifically required.
 
-## 3. Entity cho từng mô-đun
+## 3. Entities for Each Module
 
-### Entity JPA
+### JPA Entity
 
-JPA dùng annotation persistence của Jakarta Persistence:
+JPA uses Jakarta Persistence annotations:
 
 ```java
 import jakarta.persistence.Entity;
@@ -96,9 +96,9 @@ public class Customer {
 }
 ```
 
-### Entity Spring Data KeyValue
+### Spring Data KeyValue Entity
 
-KeyValue entity dùng `@KeySpace` để xác định vùng logic và `@Id` để xác định key trong keyspace:
+A KeyValue entity uses `@KeySpace` to designate the logical region and `@Id` to identify the key inside the keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -128,9 +128,9 @@ public class Session {
 }
 ```
 
-### Entity Spring Data Redis
+### Spring Data Redis Entity
 
-Redis repository thường dùng `@RedisHash` để xác định vùng lưu trữ cho aggregate:
+A Redis repository typically uses `@RedisHash` to specify the storage region for the aggregate:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -157,11 +157,11 @@ public class CacheEntry {
 }
 ```
 
-`@KeySpace`, `@Entity` và `@RedisHash` phục vụ các mapping context khác nhau. Không nên gắn nhiều annotation store-specific lên cùng một entity chỉ để tái sử dụng một class cho mọi backend. Khi cần dùng chung dữ liệu giữa các store, thường nên dùng DTO/domain model chung và các entity persistence riêng để tránh ràng buộc mapping giữa các mô-đun.
+`@KeySpace`, `@Entity`, and `@RedisHash` serve different mapping contexts. Avoid placing multiple store-specific annotations on the same entity just to reuse one class across every backend. When data needs to be shared across stores, it is usually better to use shared DTOs/domain models with dedicated persistence entities to avoid coupling mappings across modules.
 
-## 4. Khai báo repository riêng cho từng store
+## 4. Declaring Separate Repositories per Store
 
-Repository JPA:
+JPA repository:
 
 ```java
 package com.example.application.persistence.jpa;
@@ -173,7 +173,7 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
 }
 ```
 
-Repository KeyValue:
+KeyValue repository:
 
 ```java
 package com.example.application.persistence.keyvalue;
@@ -185,7 +185,7 @@ public interface SessionRepository extends KeyValueRepository<Session, String> {
 }
 ```
 
-Repository Redis:
+Redis repository:
 
 ```java
 package com.example.application.persistence.redis;
@@ -197,11 +197,11 @@ public interface CacheEntryRepository extends CrudRepository<CacheEntry, String>
 }
 ```
 
-`JpaRepository` là abstraction riêng của JPA; `KeyValueRepository` là abstraction của Spring Data KeyValue. Redis repository có thể dùng `CrudRepository` cùng metadata Redis trên domain type và cấu hình Redis repository scan. Trong ứng dụng có nhiều Spring Data module, cần giúp infrastructure nhận diện rõ repository thuộc store nào thay vì dựa vào một interface CRUD chung không có chỉ dấu.
+`JpaRepository` is JPA's dedicated abstraction; `KeyValueRepository` is Spring Data KeyValue's abstraction. A Redis repository can use `CrudRepository` together with Redis metadata on the domain type and Redis repository scan configuration. In an application with multiple Spring Data modules, help the infrastructure clearly identify which store a repository belongs to instead of relying on a bare generic CRUD interface without markers.
 
-## 5. Giới hạn repository scan bằng cấu hình cụ thể
+## 5. Scoping Repository Scans with Explicit Configuration
 
-Khai báo mỗi repository scan với package hoặc marker class riêng:
+Declare each repository scan with its own package or marker class:
 
 ```java
 import com.example.application.persistence.keyvalue.SessionRepository;
@@ -236,29 +236,29 @@ public class RedisRepositoryConfiguration {
 }
 ```
 
-`basePackageClasses` dùng package chứa class được chỉ định làm phạm vi quét. Có thể dùng `basePackages` với tên package dạng chuỗi; marker class giúp refactor package an toàn hơn vì compiler có thể kiểm tra class tham chiếu.
+`basePackageClasses` uses the package containing the specified class as its scan scope. You can use `basePackages` with string package names; marker classes make package refactoring safer because the compiler checks the class reference.
 
-`@EnableMapRepositories` là cấu hình repository cho Map adapter của Spring Data KeyValue. Nếu ứng dụng dùng một KeyValue adapter khác, hãy dùng cấu hình repository tương ứng với adapter/module đó và kiểm tra tài liệu phiên bản đang dùng.
+`@EnableMapRepositories` configures repositories for Spring Data KeyValue's Map adapter. If the application uses another KeyValue adapter, use the repository configuration for that adapter/module and consult the documentation for the version in use.
 
-Tránh đặt cả ba repository trong cùng một package gốc rồi để nhiều cấu hình scan cùng quét toàn bộ package đó. Khi scan chồng lấn, repository có thể bị đăng ký sai hoặc tạo xung đột infrastructure.
+Avoid placing all three repositories in one root package and letting multiple scan configurations scan that entire package. When scans overlap, repositories can be misregistered or trigger infrastructure conflicts.
 
-## 6. Strict repository configuration mode
+## 6. Strict Repository Configuration Mode
 
-Khi classpath có nhiều Spring Data module, Spring Data có thể sử dụng strict repository configuration mode để xác định repository thuộc store nào. Việc nhận diện có thể dựa trên:
+When multiple Spring Data modules are on the classpath, Spring Data can use strict repository configuration mode to determine which store a repository belongs to. Identification can rely on:
 
-- Repository kế thừa interface đặc thù của module, ví dụ `JpaRepository` hoặc `KeyValueRepository`.
-- Domain type mang annotation đặc thù của store, ví dụ `@Entity` hoặc `@RedisHash`.
-- Phạm vi repository scan được cấu hình cho module cụ thể.
+- The repository extending a module-specific interface, such as `JpaRepository` or `KeyValueRepository`.
+- The domain type carrying a store-specific annotation, such as `@Entity` or `@RedisHash`.
+- The repository scan scope configured for a specific module.
 
-Không nên giả định một interface chỉ kế thừa `CrudRepository<T, ID>` luôn đủ để Spring xác định duy nhất store khi có nhiều module cùng hiện diện. Hãy dùng interface đặc thù hoặc metadata domain thích hợp, đồng thời giới hạn scan.
+Do not assume an interface extending only `CrudRepository<T, ID>` is always enough for Spring to uniquely identify the store when multiple modules are present. Use a store-specific interface or appropriate domain metadata while scoping scans.
 
-Nếu Spring log cảnh báo không xác định được store assignment, kiểm tra lần lượt repository interface, annotation domain và package scan. Đừng giải quyết bằng cách thêm annotation store một cách tùy tiện lên entity.
+If Spring logs a warning that store assignment could not be determined, check the repository interface, domain annotations, and package scans in order. Do not fix it by arbitrarily adding store annotations onto an entity.
 
-## 7. Tránh xung đột tên bean và injection
+## 7. Avoiding Bean Name and Injection Conflicts
 
-Repository được đăng ký thành Spring bean. Nếu các package khác nhau có repository interface cùng tên đơn giản, tên bean mặc định có thể xung đột. Nên đặt tên interface có ngữ nghĩa rõ, chẳng hạn `CustomerJpaRepository`, `SessionRepository` và `CacheEntryRedisRepository`, hoặc cấu hình bean naming khi thực sự cần.
+Repositories are registered as Spring beans. If different packages contain repository interfaces with the same simple name, default bean names can collide. Give interfaces clear, semantic names—such as `CustomerJpaRepository`, `SessionRepository`, and `CacheEntryRedisRepository`—or configure bean naming when genuinely needed.
 
-Service có thể inject từng repository theo kiểu:
+A service can inject each repository by type:
 
 ```java
 @Service
@@ -279,11 +279,11 @@ public class SessionApplicationService {
 }
 ```
 
-Trong ví dụ, tên interface khác nhau nên constructor injection không cần qualifier. Nếu có nhiều bean cùng kiểu hoặc nhiều transaction manager, dùng `@Qualifier` để chỉ rõ bean mong muốn thay vì phụ thuộc vào thứ tự khởi tạo.
+In this example, interface types are distinct so constructor injection needs no qualifier. If multiple beans of the same type or multiple transaction managers exist, use `@Qualifier` to specify the intended bean rather than relying on initialization order.
 
-## 8. Điều phối nhiều repository ở tầng service
+## 8. Coordinating Multiple Repositories in the Service Layer
 
-Service có thể kết hợp các store trong một use case:
+A service can combine stores within a single use case:
 
 ```java
 import java.util.UUID;
@@ -325,55 +325,55 @@ public class RegistrationService {
 }
 ```
 
-Service chịu trách nhiệm điều phối use case và chuyển dữ liệu cần thiết giữa các store. Entity JPA, KeyValue và Redis vẫn có mapping riêng; không nên truyền entity persistence của một store trực tiếp vào repository của store khác.
+The service is responsible for orchestrating the use case and passing required data across stores. JPA, KeyValue, and Redis entities retain separate mappings; never pass a persistence entity from one store directly into another store's repository.
 
-Ví dụ trên minh họa luồng điều phối đơn giản. Trong ứng dụng thực tế, cần xác định cách xử lý nếu lưu Customer thành công nhưng lưu Session hoặc CacheEntry thất bại. Có thể cần bù trừ thao tác đã hoàn tất, retry idempotent hoặc phát sự kiện qua một cơ chế bền vững phù hợp.
+The example above illustrates a simple orchestration flow. In a real application, decide how to handle cases where saving `Customer` succeeds while saving `Session` or `CacheEntry` fails. You may need compensating actions for completed steps, idempotent retries, or event publishing via an appropriate durable mechanism.
 
-## 9. Transaction không tự bao phủ nhiều store
+## 9. Transactions Do Not Automatically Span Multiple Stores
 
-`@Transactional` áp dụng transaction manager được chọn cho method. Nếu method gọi JPA repository, KeyValue repository và Redis repository, không có nghĩa cả ba thao tác tự động tham gia cùng một transaction.
+`@Transactional` applies the selected transaction manager to a method. If the method calls a JPA repository, a KeyValue repository, and a Redis repository, that does not mean all three operations automatically join the same transaction.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(transactionManager = "jpaTransactionManager")
 public RegistrationResult register(...) {
-    // JPA operation có thể tham gia JPA transaction.
-    // Map KeyValue operation không tự động tham gia transaction đó.
-    // Redis operation cũng cần cơ chế transaction riêng nếu được hỗ trợ.
+    // JPA operations can participate in the JPA transaction.
+    // Map KeyValue operations do not automatically join that transaction.
+    // Redis operations also require their own transaction mechanism if supported.
 }
 ```
 
-Các điểm cần xác định:
+Points to determine:
 
-- Transaction manager nào được dùng cho method?
-- Adapter nào thực sự tham gia transaction manager đó?
-- Các store có hỗ trợ transaction không, và phạm vi transaction là gì?
-- Nếu store thứ hai thất bại sau khi store thứ nhất commit, ứng dụng phục hồi thế nào?
-- Side effect bên ngoài như gửi email hoặc gọi HTTP có được thực hiện sau commit không?
+- Which transaction manager is bound to the method?
+- Which adapters actually participate in that transaction manager?
+- Do the stores support transactions, and what is the transaction scope?
+- If the second store fails after the first store commits, how does the application recover?
+- Are external side effects such as sending emails or making HTTP calls deferred until after commit?
 
-Map adapter trong bộ nhớ không mặc nhiên có transaction manager để rollback. Redis transaction cũng cần cấu hình và có semantics riêng; không nên coi nó tương đương JPA transaction. Transaction phân tán giữa nhiều resource đòi hỏi hạ tầng và cấu hình chuyên biệt, không tự xuất hiện chỉ vì các repository cùng nằm trong một service method.
+The in-memory Map adapter does not by default have a transaction manager to roll back changes. Redis transactions also require configuration and carry distinct semantics; do not equate them with JPA transactions. Distributed transactions across multiple resources require dedicated infrastructure and configuration—they do not appear just because repositories share a service method.
 
-Với use case cần nhất quán giữa nhiều store, cân nhắc thiết kế saga/compensation hoặc transactional outbox trên một store bền vững. Outbox không nên chỉ lưu trong Map nếu mục tiêu là khôi phục thông điệp sau khi tiến trình dừng.
+For use cases requiring cross-store consistency, consider a saga/compensation design or a transactional outbox on a durable store. Do not store an outbox solely in a Map if the goal is recovering messages after a process stops.
 
-## 10. Khác biệt query và mapping giữa các module
+## 10. Query and Mapping Differences Across Modules
 
-Không nên giả định cùng một query method hoặc cùng một annotation có ý nghĩa giống nhau trên mọi store:
+Do not assume the same query method or annotation has identical meaning across all stores:
 
-| Khía cạnh | Spring Data JPA | Spring Data KeyValue | Spring Data Redis |
+| Aspect | Spring Data JPA | Spring Data KeyValue | Spring Data Redis |
 |---|---|---|---|
-| Metadata entity | `@Entity`, mapping JPA | `@KeySpace`, `@Id` | `@RedisHash`, `@Id` |
-| Repository phổ biến | `JpaRepository` | `KeyValueRepository` | `CrudRepository` với Redis mapping |
-| Store | Relational database | KeyValue adapter, ví dụ Map | Redis |
+| Entity metadata | `@Entity`, JPA mapping | `@KeySpace`, `@Id` | `@RedisHash`, `@Id` |
+| Common repository | `JpaRepository` | `KeyValueRepository` | `CrudRepository` with Redis mapping |
+| Store | Relational database | KeyValue adapter, e.g., Map | Redis |
 | Query execution | JPA provider/database | KeyValue query engine/adapter | Redis repository query support |
-| Transaction | JPA transaction manager | Phụ thuộc adapter | Phụ thuộc Redis transaction configuration |
-| Durability | Theo database | Map trong JVM thường không bền | Theo cấu hình Redis persistence |
+| Transactions | JPA transaction manager | Depends on adapter | Depends on Redis transaction configuration |
+| Durability | Per database | In-JVM Map is typically volatile | Per Redis persistence configuration |
 
-Ví dụ, derived query trong JPA có thể được dịch thành SQL bởi provider; query trong KeyValue được xử lý bởi query engine và adapter; Redis repository có những giới hạn riêng theo cách mapping và index của Redis. Cần đọc tài liệu của module tương ứng khi thiết kế truy vấn phức tạp.
+For example, a derived query in JPA is translated to SQL by the provider; a query in KeyValue is processed by the KeyValue query engine and adapter; Redis repositories have their own limits tied to Redis mapping and indexing. Consult each module's documentation when designing complex queries.
 
-## 11. Kiểm thử repository scan và cách ly store
+## 11. Testing Repository Scans and Store Isolation
 
-Một integration test của ứng dụng đa store nên xác nhận mỗi repository hoạt động với đúng backend và không bị scan chéo:
+An integration test for a multi-store application should confirm that each repository works with its intended backend and is not cross-scanned:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -415,46 +415,46 @@ class MultiStoreRepositoryIntegrationTest {
 }
 ```
 
-Test này cần test infrastructure cho cả ba backend: relational database, Map adapter và Redis. Nếu môi trường test không có Redis, có thể thay bằng test container hoặc profile integration phù hợp; không nên thay bằng mock rồi kết luận repository scan và mapping backend đã đúng.
+This test requires test infrastructure for all three backends: relational database, Map adapter, and Redis. If the test environment lacks Redis, substitute a test container or an appropriate integration profile; do not replace it with a mock and conclude that repository scanning and backend mapping are correct.
 
-Các test nên bổ sung:
+Additional tests to include:
 
-1. Application context khởi động mà không có lỗi repository assignment hoặc bean name conflict.
-2. Mỗi repository ghi và đọc được entity qua đúng store.
-3. KeyValue repository dùng đúng keyspace và ID.
-4. Entity JPA và Redis không bị KeyValue mapping xử lý nhầm.
-5. Transaction manager được chọn đúng cho thao tác thuộc store tương ứng.
-6. Lỗi một store được xử lý theo chính sách bù trừ/retry đã định.
-7. Test cleanup không xóa nhầm dữ liệu store khác.
+1. The application context starts without repository assignment errors or bean name conflicts.
+2. Each repository writes and reads entities through its proper store.
+3. The KeyValue repository uses the expected keyspace and ID.
+4. JPA and Redis entities are not mistakenly processed by KeyValue mapping.
+5. The right transaction manager is chosen for operations on the corresponding store.
+6. A failure in one store is handled according to the defined compensation/retry policy.
+7. Test cleanup does not accidentally delete data in another store.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-**Để mọi repository trong một package scan chung.** Nhiều module có thể cùng phát hiện repository; hãy giới hạn scan theo package hoặc marker class.
+**Putting every repository in a single shared scan package.** Multiple modules may detect the same repository; restrict scans by package or marker class.
 
-**Dùng một `CrudRepository` chung cho tất cả store mà không có metadata.** Trong strict mode, Spring có thể không xác định được store. Dùng interface đặc thù hoặc domain annotation phù hợp.
+**Using a bare `CrudRepository` for all stores without metadata.** In strict mode, Spring may fail to identify the store. Use store-specific interfaces or appropriate domain annotations.
 
-**Gắn nhiều annotation persistence lên cùng entity để tái sử dụng.** Điều này làm mapping khó đoán và gắn chặt domain với nhiều store. Tách persistence model khi cần.
+**Stacking multiple persistence annotations on one entity for reuse.** This makes mapping unpredictable and tightly couples the domain to multiple stores. Separate persistence models when needed.
 
-**Cho rằng `@Transactional` bảo vệ mọi repository được gọi trong method.** Transaction manager chỉ quản lý resource tham gia vào nó.
+**Assuming `@Transactional` covers every repository called in the method.** A transaction manager governs only resources enlisted in it.
 
-**Cho rằng Map KeyValue có durability như database.** Map adapter trong JVM thường mất dữ liệu khi tiến trình kết thúc.
+**Assuming Map KeyValue has database-like durability.** An in-JVM Map adapter typically loses data when the process exits.
 
-**Dùng query method giống nhau mà không xét semantics từng store.** Query engine và khả năng backend khác nhau.
+**Using identical query methods without checking store semantics.** Query engines and backend capabilities vary.
 
-**Không kiểm tra bean name và transaction manager.** Nhiều mô-đun có thể tạo bean cùng tên hoặc nhiều manager cùng kiểu; dùng tên/qualifier tường minh.
+**Overlooking bean names and transaction managers.** Multiple modules may create beans with colliding names or multiple managers of the same type; use explicit names and qualifiers.
 
-## 13. Checklist tích hợp nhiều Spring Data module
+## 13. Multi-Module Spring Data Integration Checklist
 
-- Mỗi store có package repository riêng.
-- Mỗi mô-đun dùng cấu hình repository scan riêng và phạm vi rõ ràng.
-- Repository dùng abstraction đặc thù hoặc metadata domain giúp nhận diện store.
-- Entity dùng annotation và ID type đúng với module.
-- Không gắn nhiều mapping annotation store-specific lên cùng persistence entity nếu không có thiết kế rõ.
-- Repository bean có tên phân biệt và được inject đúng.
-- Transaction manager được chỉ định rõ khi có nhiều manager.
-- Không giả định transaction một store bao phủ store khác.
-- Có chiến lược xử lý partial failure, retry và compensation.
-- Integration test xác minh từng repository ghi/đọc đúng backend.
-- Đã đánh giá durability và khả năng query riêng của từng store.
+- Each store has its own repository package.
+- Each module uses its own repository scan configuration with a clear scope.
+- Repositories use store-specific abstractions or domain metadata to identify the store.
+- Entities use annotations and ID types appropriate to their module.
+- Store-specific mapping annotations are not stacked on the same persistence entity without an explicit design.
+- Repository beans have distinct names and are injected cleanly.
+- Transaction managers are specified explicitly when multiple managers exist.
+- Never assume one store's transaction covers another store.
+- A strategy exists for partial failures, retries, and compensation.
+- Integration tests verify that each repository reads/writes against the right backend.
+- Durability and query capabilities are evaluated individually per store.
 
-Kết hợp nhiều mô-đun Spring Data hiệu quả khi ranh giới repository, entity mapping và transaction được thể hiện rõ trong cấu hình. Tách package scan theo store, dùng repository abstraction phù hợp và để service điều phối các use case sẽ giúp ứng dụng tận dụng nhiều backend mà vẫn kiểm soát được hành vi và giới hạn của từng mô-đun.
+Combining multiple Spring Data modules works cleanly when repository boundaries, entity mappings, and transaction scopes are explicit in configuration. Separating scan packages per store, choosing appropriate repository abstractions, and letting services orchestrate use cases lets an application leverage multiple backends while staying in control of each module's behavior and limits.

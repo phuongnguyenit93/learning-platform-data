@@ -1,145 +1,145 @@
-# Xử lý lỗi và giải phóng tài nguyên trong Advisor tùy biến
+# Error Handling and Resource Cleanup in Custom Advisors
 
-Khi phát triển `ChatClient` trong Spring AI, một `Advisor` tùy biến có thể kiểm tra quyền truy cập hội thoại, bổ sung lịch sử từ `ChatMemory`, gọi `VectorStore`, đo chi phí hoặc ngăn request không hợp lệ. Nhưng điều gì xảy ra nếu **mô hình lỗi ở giữa phản hồi, database không ghi được, người dùng hủy stream, hoặc một công cụ đã thực hiện tác vụ rồi kết nối bị ngắt**?
+When developing with `ChatClient` in Spring AI, a custom `Advisor` may check conversation access permissions, enrich history from `ChatMemory`, call `VectorStore`, measure costs, or reject invalid requests. Yet what happens if **the model fails mid-response, the database write fails, the user cancels the stream, or a tool executes a side effect and then the connection drops**?
 
-Một implementation hoạt động đúng ở trường hợp thành công vẫn có thể làm **rò tài nguyên**, giữ khóa conversation mãi mãi, lưu nửa lời đáp như một kết quả hoàn chỉnh, hoặc âm thầm gọi mô hình lần thứ hai khi retry. Vì vậy, xử lý lỗi và dọn tài nguyên là một phần của **hợp đồng vòng đời Advisor**, không chỉ là thêm `try/catch` vào cuối method.
+An implementation that works cleanly on the success path can still **leak resources**, hold a conversation lock forever, store half an answer as a complete result, or silently call the model a second time on retry. Therefore, error handling and resource cleanup are part of the **Advisor lifecycle contract**, not merely adding a `try/catch` at the end of a method.
 
-Bài học thuộc chương **Tùy biến Advisor** của module **SPRING_AI_MEMORY_ADVISORS**. Ta sẽ so sánh `BaseAdvisor`, `CallAdvisor` và `StreamAdvisor`, thực hành `try-with-resources` và Reactor `Flux.usingWhen`, phân loại lỗi, đo trạng thái hoàn tất/hủy, kiểm soát side effect của memory/RAG/tools, và thiết kế bộ test bảo đảm tài nguyên được nhả ở đúng phạm vi.
+This lesson belongs to the **Advisor Customization** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. We will compare `BaseAdvisor`, `CallAdvisor`, and `StreamAdvisor`, practice `try-with-resources` and Reactor `Flux.usingWhen`, classify errors, record completion/cancellation states, control memory/RAG/tool side effects, and design tests verifying resources are released in the proper scope.
 
-> **Phiên bản:** các ví dụ sử dụng API `ChatClientRequest`, `ChatClientResponse` và Advisor chain của Spring AI **2.1.0**. Các chỉ dẫn về `Flux` dựa trên Reactor. Nhóm `ChatMemory`/`MessageChatMemoryAdvisor` đã deprecated từ Spring AI 2.1.0 và được định hướng thay bằng **Session Memory**, nhưng nguyên tắc tài nguyên và lỗi vẫn áp dụng. Code service mang tên `PermitService`, `Metrics` hay `ConversationAccessService` trong bài là **abstraction của ứng dụng**, không phải lớp có sẵn trong Spring AI.
+> **Version:** examples use the `ChatClientRequest`, `ChatClientResponse`, and Advisor chain APIs of Spring AI **2.1.0**. `Flux` guidance is based on Reactor. `ChatMemory`/`MessageChatMemoryAdvisor` are deprecated as of Spring AI 2.1.0 in favor of **Session Memory**, yet resource and error principles still apply. Service types named `PermitService`, `Metrics`, or `ConversationAccessService` in this lesson are **application abstractions**, not built-in Spring AI classes.
 
-## 1. Hiểu đúng “một Advisor hoàn tất” nghĩa là gì
+## 1. Understanding What “an Advisor Completes” Actually Means
 
-Một lời gọi thông thường có các giai đoạn:
+A normal call passes through these stages:
 
 ```mermaid
 flowchart LR
-    A["Controller + xác thực"] --> B["Advisor ngoài: before"]
+    A["Controller + auth"] --> B["Outer Advisor: before"]
     B --> C["Memory / RAG / Tool Advisor"]
     C --> D["ChatModel / provider"]
-    D --> E["Response đi ngược chain"]
-    E --> F["Advisor ngoài: after"]
-    F --> G["Trả kết quả tới caller"]
+    D --> E["Response returning up chain"]
+    E --> F["Outer Advisor: after"]
+    F --> G["Return result to caller"]
 ```
 
-Nhưng ở đường lỗi, không phải mọi ô trên đều chạy. Ví dụ `before` ném exception thì `after` có thể không được gọi; provider lỗi thì response bình thường không xuất hiện; client hủy streaming thì không có `onComplete`.
+On the error path, however, not every box runs. For instance, if `before` throws an exception, `after` may not be invoked; if the provider errors, a normal response never appears; if the client cancels streaming, `onComplete` never fires.
 
-| Sự kiện | Ý nghĩa chắc chắn | Không nên suy diễn |
+| Event | Certain meaning | Do not infer |
 | --- | --- | --- |
-| `before(...)` chạy | Advisor bắt đầu xử lý request. | Model đã được gọi hoặc đã có phản hồi. |
-| `chain.nextCall(request)` trả về | Phần còn lại của chain trả một `ChatClientResponse` ở chế độ đồng bộ. | Tất cả kho/audit ngoài chain đã commit. |
-| `after(...)` chạy | Advisor đang xử lý response theo đường hợp lệ của `BaseAdvisor`. | Không có lỗi nào từng xảy ra ở tool/repository, hoặc browser đã nhận kết quả. |
-| `Flux.onNext` | Một phần tử đã đi qua publisher tại vị trí quan sát. | Browser đã hiển thị hoặc assistant đã lưu. |
-| `Flux.onComplete` | Publisher kết thúc thành công tại vị trí quan sát. | Mọi cleanup bất đồng bộ ở hệ thống khác đã xong. |
-| `Flux.onError` | Chuỗi kết thúc bằng lỗi. | Không có side effect nào đã commit trước đó. |
-| `Flux.CANCEL` | Subscriber đã hủy subscription. | Model, tool và mọi thao tác backend chắc chắn đã ngừng ngay. |
+| `before(...)` runs | The Advisor began processing the request. | The model was called or a response exists. |
+| `chain.nextCall(request)` returns | The rest of the chain returned a `ChatClientResponse` in synchronous mode. | All external stores/audits committed. |
+| `after(...)` runs | The Advisor is processing a response along `BaseAdvisor`'s valid path. | No errors occurred in tools/repository, or the browser received the result. |
+| `Flux.onNext` | An element passed through the publisher at the observation point. | The browser rendered it or the assistant message was saved. |
+| `Flux.onComplete` | The publisher finished normally at the observation point. | All asynchronous cleanup in other systems has finished. |
+| `Flux.onError` | The stream terminated with an error. | No side effects were previously committed. |
+| `Flux.CANCEL` | The subscriber cancelled the subscription. | The model, tools, and all backend operations immediately halted. |
 
-**Kết luận:** cần phân biệt **request được nhận**, **model sinh xong**, **dữ liệu memory được lưu**, **client nhận kết quả** và **tài nguyên được nhả**. Đây là các trạng thái khác nhau.
+**Takeaway:** distinguish **request received**, **model finished generating**, **memory data persisted**, **client received result**, and **resources released**. These are distinct states.
 
-## 2. Inventory tài nguyên trước khi viết code
+## 2. Inventory Resources Before Writing Code
 
-Không phải đối tượng nào xuất hiện trong Advisor cũng nên được `close()`.
+Not every object appearing inside an Advisor should be `close()`d.
 
-| Loại tài nguyên | Phạm vi sở hữu phổ biến | Ai đóng hoặc giải phóng? |
+| Resource type | Typical ownership scope | Who closes or releases? |
 | --- | --- | --- |
-| `ChatModel`, `ChatClient`, `VectorStore` bean | Toàn ứng dụng; nhiều request dùng chung. | Spring container / cấu hình bean lifecycle; **không đóng mỗi request**. |
-| `DataSource`, HTTP connection pool, embedding client | Dùng chung toàn ứng dụng. | Framework/pool quản lý vòng đời. |
-| JDBC `Connection`/`ResultSet` được mượn trực tiếp | Một thao tác DB riêng. | Service/repository; `try-with-resources` hoặc Spring transaction. |
-| File tạm, stream đọc file, cursor, file descriptor | Một request/attempt. | Component đã tạo và sở hữu nó. |
-| Semaphore permit, lock, slot quota in-flight | Một request/subscription hoặc một phần critical section. | Bên acquire phải release ở cả thành công/lỗi/hủy. |
-| Subscription Reactor, task timeout | Một stream/attempt. | Reactive lifecycle/cancellation; kiểm tra release riêng. |
-| Bản ghi memory/history đã commit | Dữ liệu bền vững, không phải tài nguyên RAM tạm. | Workflow retention/delete; không “close” bằng `finally`. |
-| Scheduler `Schedulers.boundedElastic()` dùng chung | Scheduler được Reactor quản lý. | Không gọi `dispose()` sau từng stream. |
-| Scheduler được ứng dụng tự tạo | Theo scope khai báo của ứng dụng. | Chủ sở hữu scheduler, thường khi bean shutdown. |
+| `ChatModel`, `ChatClient`, `VectorStore` beans | Application-wide; shared across requests. | Spring container / bean lifecycle config; **never close per request**. |
+| `DataSource`, HTTP connection pool, embedding client | Application-wide shared. | Framework/pool manages lifecycle. |
+| Directly borrowed JDBC `Connection`/`ResultSet` | One specific DB operation. | Service/repository; `try-with-resources` or Spring transaction. |
+| Temp files, file streams, cursors, file descriptors | One request/attempt. | Component that created and owns it. |
+| Semaphore permits, locks, in-flight quota slots | One request/subscription or critical section. | Whoever acquires must release on success/error/cancel. |
+| Reactor subscription, timeout task | One stream/attempt. | Reactive lifecycle/cancellation; check release separately. |
+| Committed memory/history records | Durable data, not transient RAM resources. | Retention/delete workflow; never “close” in `finally`. |
+| Shared `Schedulers.boundedElastic()` | Reactor-managed scheduler. | Never call `dispose()` after each stream. |
+| Application-created custom Scheduler | Per application declaration scope. | Scheduler owner, usually on bean shutdown. |
 
-Một lỗi dễ gặp là tạo `ChatClient`/HTTP client mới trong `adviseCall` và cố đóng nó ở cuối method. Thông thường hãy **inject bean đã cấu hình**, tận dụng connection pool, để Spring quản lý shutdown. Chỉ tự đóng tài nguyên **thực sự được tạo hoặc mượn có ownership riêng**.
+A common mistake is creating a fresh `ChatClient`/HTTP client inside `adviseCall` and closing it at the end of the method. Normally, **inject configured beans**, leverage connection pools, and let Spring manage shutdown. Only close resources **actually created or borrowed with explicit ownership**.
 
-### Ba câu hỏi quyết định cleanup
+### Three Questions Governing Cleanup
 
-1. **Ai sở hữu?** Nếu service trả về `AutoCloseable` do caller phải đóng, Advisor có trách nhiệm đó. Nếu service tự quản lý transaction/pool, không đóng lại ở Advisor.
-2. **Tồn tại đến lúc nào?** Trong `.call()` là trước khi method trả về; trong `.stream()` thường phải đến khi subscription **complete/error/cancel**, không phải khi method trả `Flux`.
-3. **Cleanup có thể lỗi hay block?** Nếu có, phải chọn đúng cơ chế, scheduler, log/metric và chính sách khi cleanup thất bại.
+1. **Who owns it?** If a service returns an `AutoCloseable` that callers must close, the Advisor carries that responsibility. If the service manages transactions/pools itself, do not close them in the Advisor.
+2. **How long must it live?** In `.call()`, until before the method returns; in `.stream()`, usually until the subscription **completes/errors/cancels**, not when the method returns the `Flux`.
+3. **Can cleanup fail or block?** If so, pick the right mechanism, scheduler, logs/metrics, and policy for cleanup failures.
 
-## 3. Phân loại lỗi trước khi chọn catch, fallback hoặc retry
+## 3. Classify Errors Before Choosing Catch, Fallback, or Retry
 
-| Nhóm lỗi | Ví dụ | Cách xử lý ưu tiên | Có nên retry toàn lời gọi? |
+| Error category | Example | Preferred handling | Should you retry the whole call? |
 | --- | --- | --- | --- |
-| Input không hợp lệ | `conversationId` rỗng, tham số `topK` âm. | Từ chối sớm, trả lỗi nghiệp vụ an toàn. | **Không**. |
-| Không đủ quyền | User A yêu cầu history/tài liệu tenant B. | Fail closed trước memory/RAG/tool; audit metadata tối thiểu. | **Không**. |
-| Hết ngân sách | Context quá dài, quota request đã đạt. | Giảm context theo chính sách hoặc từ chối rõ ràng. | Không retry cùng payload. |
-| Transient I/O | Timeout khi tìm tài liệu công khai, kết nối DB tạm lỗi. | Giới hạn thời gian, retry **đúng thao tác an toàn**, quan sát. | Có điều kiện nếu thao tác idempotent. |
-| Model/provider | Rate limit, service unavailable, lỗi model. | Propagate/mapping hợp lệ, giới hạn retry và chi phí. | Chỉ khi chưa tạo side effect hoặc có idempotency. |
-| Tool thực hiện tác vụ rồi response lỗi | Đã gửi email/thay đổi đơn hàng nhưng phản hồi bị ngắt. | Tra cứu trạng thái nghiệp vụ bằng idempotency key. | **Không** tự gọi lại tool. |
-| Lưu history thất bại | Repository thêm user nhưng không lưu assistant; Session event write lỗi. | Ghi trạng thái không chắc chắn, đồng bộ/khôi phục có kiểm soát. | Không giả định toàn bộ transaction đã rollback. |
-| Stream bị cancel | Browser đóng tab, `take(n)` hủy upstream. | Nhả tài nguyên, ghi metric `CANCEL`, xử lý response partial. | Không khởi động lại stream tự động. |
-| Cleanup thất bại | `close()` lỗi, hủy giao dịch lỗi. | Ghi nhận, giữ nguyên nguyên nhân chính khi có thể, tạo cảnh báo vận hành. | Chỉ retry cleanup nếu được thiết kế an toàn. |
+| Invalid input | Empty `conversationId`, negative `topK`. | Reject early, return safe business error. | **No**. |
+| Unauthorized | User A requests tenant B's history/docs. | Fail closed before memory/RAG/tools; minimal audit metadata. | **No**. |
+| Budget exhausted | Context too long, request quota reached. | Trim context per policy or reject clearly. | Do not retry the same payload. |
+| Transient I/O | Timeout searching public docs, brief DB connection blip. | Bound duration, retry **only safe operations**, observe. | Conditionally if operation is idempotent. |
+| Model/provider | Rate limit, service unavailable, model error. | Propagate/map properly, cap retries and cost. | Only if no side effects occurred or idempotency holds. |
+| Tool ran action then response failed | Email sent or order updated, then connection dropped. | Query business status via idempotency key. | **Do not** auto-reinvoke tool. |
+| History persistence failed | Repository added user yet failed assistant; Session event write errored. | Record uncertain state, reconcile/recover with control. | Do not assume the whole transaction rolled back. |
+| Stream cancelled | Browser closed tab, `take(n)` cancelled upstream. | Release resources, record `CANCEL` metric, handle partial reply. | Do not restart stream automatically. |
+| Cleanup failed | `close()` errored, lock release errored. | Record, preserve primary cause when possible, raise ops alert. | Retry cleanup only if designed safely. |
 
-Không dùng một `catch (Exception e) { return "Thử lại sau"; }` duy nhất cho mọi trường hợp. Cách đó che mất lỗi phân quyền, biến lỗi lưu memory thành thành công giả và khiến caller không thể phân biệt tình huống đã được commit hay chưa.
+Never use a single `catch (Exception e) { return "Try again later"; }` across every case. That hides authorization failures, turns memory-save errors into fake successes, and leaves callers unable to tell whether actions committed.
 
-## 4. Chọn đúng điểm xử lý: service, Advisor hay repository?
+## 4. Pick the Right Handling Point: Service, Advisor, or Repository?
 
-**Không phải mọi lỗi trong quá trình chat đều nên được bắt tại Advisor.**
+**Not every error during chat should be caught inside an Advisor.**
 
-| Điểm | Nhiệm vụ thích hợp |
+| Layer | Appropriate responsibilities |
 | --- | --- |
-| Controller/Spring Security | Xác thực principal, xác định tenant, kiểm tra input và request ID. |
-| Service nghiệp vụ | ACL, quota, quản lý conversation/session, idempotency và transaction. |
-| Custom Advisor | Áp chính sách xuyên các lời gọi `ChatClient`, tăng observability, kiểm tra context, giới hạn việc gọi downstream. |
-| Memory/Session repository | Giao dịch và tính nhất quán của thao tác lưu/truy xuất message. |
-| RAG retrieval service | Enforce metadata/ACL filter, timeout và lỗi vector backend. |
-| Tool service | Xác nhận quyền, kiểm tra tham số, idempotency cho side effect. |
-| HTTP/SSE gateway/client | Gửi tín hiệu hoàn tất/lỗi, phát lại event theo request ID nếu được thiết kế. |
+| Controller/Spring Security | Principal authentication, tenant resolution, input and request ID validation. |
+| Business service | ACLs, quotas, conversation/session management, idempotency, and transactions. |
+| Custom Advisor | Cross-cutting `ChatClient` policies, observability enrichment, context checks, downstream call limits. |
+| Memory/Session repository | Transactions and consistency of message reads/writes. |
+| RAG retrieval service | Metadata/ACL filter enforcement, timeouts, and vector backend errors. |
+| Tool service | Permission checks, argument validation, idempotency for side effects. |
+| HTTP/SSE gateway/client | Completion/error signaling, event replay by request ID if designed. |
 
-Ví dụ, nếu `VectorStore` không tìm được tài liệu vì timeout, một **RAG tùy chọn** có thể cho phép trả lời không có tài liệu và gắn nhãn thiếu căn cứ, nếu chính sách sản phẩm cho phép. Nhưng **không bao giờ** biến lỗi lọc tenant thành tìm kiếm không filter để “có câu trả lời”.
+For instance, if `VectorStore` fails to find documents due to a timeout, an **optional RAG** setup may permit answering without documents and labeling the answer as ungrounded if product policy allows. Yet **never** turn a tenant-filter failure into an unfiltered search just to “produce an answer”.
 
-Advisor phù hợp để **điều phối** những quyết định đó; việc đóng `Connection` thuộc repository nên để repository xử lý, thay vì rải cleanup ở nhiều Advisor.
+An Advisor is well-suited to **orchestrate** those decisions; closing a repository `Connection` belongs in the repository rather than scattering cleanup across multiple Advisors.
 
-## 5. Ba interface ảnh hưởng trực tiếp đến đường lỗi
+## 5. Three Interfaces Directly Affecting Error Paths
 
-Spring AI 2.1 cung cấp ba lựa chọn quen thuộc:
+Spring AI 2.1 offers three familiar choices:
 
-| Interface | Hành vi | Liên quan đến xử lý lỗi |
+| Interface | Behavior | Relation to error handling |
 | --- | --- | --- |
-| `BaseAdvisor` | Tự điều phối `before(request, chain)`, `after(response, chain)` và hỗ trợ `call/stream`. | Tiện để biến đổi request/response **thành công**; `after` không thay `finally`. |
-| `CallAdvisor` | Tự gọi `chain.nextCall(request)`, có thể short-circuit hoặc điều phối nhiều lời gọi. | Có thể bọc downstream bằng `try/catch/finally` / `try-with-resources`. |
-| `StreamAdvisor` | Trả `Flux<ChatClientResponse>` từ `chain.nextStream(request)`. | Dùng `doOnError`, `doFinally`, `using` hoặc `usingWhen` theo **subscription**. |
+| `BaseAdvisor` | Orchestrates `before(request, chain)`, `after(response, chain)`, and supports `call/stream`. | Convenient for transforming **successful** requests/responses; `after` does not replace `finally`. |
+| `CallAdvisor` | Explicitly calls `chain.nextCall(request)`, can short-circuit or coordinate multiple calls. | Can wrap downstream in `try/catch/finally` / `try-with-resources`. |
+| `StreamAdvisor` | Returns `Flux<ChatClientResponse>` from `chain.nextStream(request)`. | Use `doOnError`, `doFinally`, `using`, or `usingWhen` per **subscription**. |
 
-`BaseAdvisor` trong đường streaming chạy `before(...)` trên scheduler do `getScheduler()` quy định (mặc định bounded elastic). `after(...)` chỉ chạy trên chunk chứa **finish reason**, thường là cuối stream. Khi upstream lỗi, bị cancel hoặc không có finish reason như dự kiến, `after` **không phải callback cleanup đáng tin cậy**.
+On the streaming path, `BaseAdvisor` runs `before(...)` on the scheduler specified by `getScheduler()` (bounded elastic by default). `after(...)` runs only on chunks containing a **finish reason**, typically the end of the stream. When upstream errors, cancels, or lacks an expected finish reason, `after` **is not a reliable cleanup callback**.
 
-Một thiết kế sai:
+A broken design:
 
 ```java
-// Phản ví dụ: không sở hữu tài nguyên theo vòng đời stream.
+// Anti-pattern: does not own resources per stream lifecycle.
 @Override
 public ChatClientRequest before(ChatClientRequest req, AdvisorChain chain) {
-    this.permit = permits.acquire(); // field dùng chung, sai cả concurrency
+    this.permit = permits.acquire(); // shared field, also broken under concurrency
     return req;
 }
 
 @Override
 public ChatClientResponse after(ChatClientResponse res, AdvisorChain chain) {
-    this.permit.close(); // có thể không được gọi khi stream lỗi/cancel
+    this.permit.close(); // may never run on stream error/cancel
     return res;
 }
 ```
 
-Ngoài chuyện `after` bị bỏ qua, bean Advisor thường dùng chung giữa các request, nên field `permit` có thể bị request khác ghi đè. Hãy thiết kế **tài nguyên theo lần gọi/subscription**, không theo instance Advisor.
+Beyond `after` being skipped, Advisor beans are usually shared across requests, so the `permit` field can be overwritten by another request. Scope **resources per call/subscription**, not per Advisor instance.
 
-## 6. Đường đồng bộ: try-with-resources quanh nextCall
+## 6. Synchronous Path: try-with-resources Around nextCall
 
-Khi tài nguyên phải sống trong toàn bộ một `.call()`, `try-with-resources` của Java là lựa chọn tự nhiên.
+When a resource must live for an entire `.call()`, Java's `try-with-resources` is the natural choice.
 
-Giả sử ứng dụng có một dịch vụ cấp permit để giới hạn **một lượt ChatClient cho mỗi conversation**. Các interface sau do ứng dụng tự định nghĩa:
+Suppose the application has a permit service limiting **one active ChatClient turn per conversation**. These interfaces are application-defined:
 
 ```java
-// Hai interface đặt trong các file Java thích hợp của ứng dụng.
+// Two interfaces placed in appropriate application Java files.
 public interface CallPermit extends AutoCloseable {
     @Override
-    void close(); // Override bỏ checked Exception.
+    void close(); // Override to drop checked Exception.
 }
 
 public interface PermitService {
-    // Kiểm tra ACL và acquisition tại đây, có thể ném lỗi.
+    // Check ACL and acquire here; may throw.
     CallPermit acquire(String conversationId);
 }
 ```
@@ -179,30 +179,30 @@ public final class PerConversationPermitCallAdvisor implements CallAdvisor {
 
         String id = Objects.requireNonNull(
                 (String) request.context().get(MemoryAdvisor.CONVERSATION_ID),
-                "Thiếu conversationId");
+                "Missing conversationId");
 
         try (CallPermit permit = permitService.acquire(id)) {
-            // Chỉ khi downstream hoàn tất hoặc ném lỗi, scope mới kết thúc.
+            // Scope ends only after downstream completes or throws.
             return chain.nextCall(request);
         }
     }
 }
 ```
 
-**Điều được bảo đảm bởi Java:** nếu `acquire` trả về một permit, `close()` sẽ được gọi khi rời block, dù downstream trả về hay ném exception. Nếu cả lời gọi chính và `close()` cùng ném lỗi, `try-with-resources` ưu tiên lỗi chính và đưa lỗi đóng vào `suppressed exceptions`. Vì thế không cần tự viết `finally` dài và dễ sai.
+**Guaranteed by Java:** if `acquire` returns a permit, `close()` is called when leaving the block whether downstream returns or throws. If both the main call and `close()` throw, `try-with-resources` preserves the primary exception and attaches the close error as a `suppressed exception`. That removes the need for verbose, error-prone manual `finally` blocks.
 
-**Điều chưa được bảo đảm:**
+**Not automatically guaranteed:**
 
-- Nếu một tool đã cập nhật database hoặc gửi email trước khi downstream lỗi, `close()` permit **không rollback** side effect đó.
-- Nếu `acquire` thất bại trước khi trả permit, chưa có permit để đóng; implementation `PermitService` phải tự xử lý việc acquire thất bại nửa chừng.
-- Nếu `chain.nextCall` phát sinh luồng phụ/async work vượt khỏi lời gọi, permit có thể được nhả khi method trả về dù công việc phụ vẫn chạy. Scope cần khớp vòng đời thật.
-- `CallAdvisor` ở trên chỉ hỗ trợ **`.call()`**, không tự bảo vệ `.stream()`.
+- If a tool already updated a database or sent an email before downstream failed, `close()` on the permit **does not roll back** that side effect.
+- If `acquire` fails before returning a permit, there is no permit to close; `PermitService` must handle partial-acquisition failures itself.
+- If `chain.nextCall` spawns background threads/async work outliving the call, the permit may be released when the method returns even while background work keeps running. Scope must match the real lifecycle.
+- The `CallAdvisor` above only protects **`.call()`**, not `.stream()`.
 
-Tránh khóa global không có giới hạn thời gian. Một request bị treo hoặc exception bất ngờ không nên giữ permit mãi mãi. `PermitService` cần timeout, metrics và nếu khóa phân tán thì cơ chế lease expiration/fencing token theo kiến trúc của backend.
+Avoid unbounded global locks. A hung request or unexpected exception must never hold a permit forever. `PermitService` needs timeouts, metrics, and for distributed locks, lease expiration/fencing tokens matching your backend architecture.
 
-## 7. Đừng chuyển lỗi gốc thành “thành công” giả
+## 7. Do Not Turn Original Errors into Fake “Successes”
 
-Một custom Advisor có thể thêm quan sát lỗi mà vẫn giữ exception cho caller xử lý:
+A custom Advisor can add error observability while still letting callers handle the exception:
 
 ```java
 @Override
@@ -214,38 +214,38 @@ public ChatClientResponse adviseCall(
     }
     catch (RuntimeException ex) {
         metrics.countFailure("chatclient", classify(ex));
-        // Không ghi raw prompt, API key, token xác thực hay plaintext memory.
+        // Never log raw prompts, API keys, auth tokens, or plaintext memory.
         throw ex;
     }
 }
 ```
 
-`metrics` và `classify` là các thành phần của ứng dụng. Nếu muốn chuyển thành lỗi nghiệp vụ có mã ổn định, có thể bọc exception và giữ `cause`, nhưng **không** để response HTTP lộ stack trace hoặc nội dung nhạy cảm.
+`metrics` and `classify` are application components. If translating to a business error with a stable code, wrap the exception preserving `cause`, yet **never** let HTTP responses leak stack traces or sensitive contents.
 
 ```java
-// Chỉ minh họa mapping một lỗi đã xác định.
+// Illustrates mapping a recognized error only.
 catch (TransientBackendException ex) {
     throw new ChatBackendUnavailableException(
-            "Hệ thống lưu trữ tạm thời không sẵn sàng", ex);
+            "Storage backend temporarily unavailable", ex);
 }
 ```
 
-Hai exception ở ví dụ trên là **loại nghiệp vụ tự định nghĩa**, không phải class mặc định Spring AI. Chỉ retry lỗi tạm thời khi thao tác an toàn và trạng thái commit đã rõ. Lỗi `SecurityException` hoặc lỗi validation phải được trả về đúng nhóm, không gắn nhãn `5xx` tùy tiện.
+Both exception types in the example are **application-defined business types**, not default Spring AI classes. Retry transient errors only when operations are safe and commit state is clear. `SecurityException` or validation failures must map to their proper categories, never arbitrarily labeled `5xx`.
 
-### Nếu muốn trả lời từ chối thay vì ném exception?
+### What If You Want a Refusal Reply Instead of Throwing?
 
-`CallAdvisor` có thể **không gọi `nextCall`**, và trả một `ChatClientResponse` chứa `GuardrailRefusal.generation(...)`. Đó là đường xử lý **refusal có chủ đích** cho một policy cho phép từ chối bằng câu trả lời, khác với lỗi mất kết nối/ghi database.
+A `CallAdvisor` can **skip `nextCall`** and return a `ChatClientResponse` containing `GuardrailRefusal.generation(...)`. That is an **intentional refusal** path for policies allowing an in-chat refusal message, distinct from dropped connections or database write errors.
 
-Không dùng refusal để che lỗi quyền dữ liệu hoặc sự cố integrity. Với yêu cầu trái quyền, service nên từ chối ở boundary bảo mật **trước khi** bất cứ Advisor memory/RAG nào có thể đọc dữ liệu.
+Never use refusals to mask data authorization bugs or integrity incidents. For unauthorized requests, the service should reject at the security boundary **before** any memory/RAG Advisor can read data.
 
-## 8. Đường streaming: tạo Flux chưa đồng nghĩa tài nguyên đã được dùng
+## 8. Streaming Path: Creating a Flux Does Not Mean Resources Are Active Yet
 
-`ChatClient.prompt().stream().content()` trả về một `Flux<String>`, còn `StreamAdvisor.adviseStream(...)` trả `Flux<ChatClientResponse>`. Một `Flux` thường **lười thực thi (cold)**: phần lớn công việc chỉ diễn ra khi có subscriber.
+`ChatClient.prompt().stream().content()` returns a `Flux<String>`, and `StreamAdvisor.adviseStream(...)` returns `Flux<ChatClientResponse>`. A `Flux` is usually **lazy (cold)**: most work happens only when subscribed.
 
-Nếu tạo permit **trước khi** trả `Flux`:
+If you acquire a permit **before** returning the `Flux`:
 
 ```java
-// PHẢN VÍ DỤ:
+// ANTI-PATTERN:
 @Override
 public Flux<ChatClientResponse> adviseStream(
         ChatClientRequest request, StreamAdvisorChain chain) {
@@ -253,13 +253,13 @@ public Flux<ChatClientResponse> adviseStream(
     CallPermit permit = permits.acquire(id);
     Flux<ChatClientResponse> result = chain.nextStream(request);
     permit.close();
-    return result; // permit bị đóng trước khi stream phát chunk!
+    return result; // permit closed before the stream emits a single chunk!
 }
 ```
 
-Tệ hơn, nếu không ai subscribe, việc acquire có thể đã xảy ra dù model chưa được gọi. Nếu có nhiều subscriber, một permit duy nhất có thể bị chia sẻ sai.
+Worse, if nobody subscribes, acquisition happened even though the model was never called. With multiple subscribers, one permit could be shared improperly.
 
-**Nguyên tắc:** tài nguyên thuộc stream phải được **acquire theo subscription** và giải phóng khi subscription **hoàn tất, lỗi hoặc bị hủy**.
+**Rule:** stream-owned resources must be **acquired per subscription** and released when that subscription **completes, errors, or is cancelled**.
 
 ```mermaid
 sequenceDiagram
@@ -273,23 +273,23 @@ sequenceDiagram
     loop onNext
         Down-->>UI: ChatClientResponse chunk
     end
-    alt Hoàn tất
+    alt Complete
         Down-->>Adv: onComplete
         Adv->>P: cleanup
-    else Lỗi
+    else Error
         Down-->>Adv: onError
         Adv->>P: cleanup
-    else Client hủy
+    else Client cancels
         UI->>Adv: cancel
         Adv->>P: cleanup
     end
 ```
 
-Sơ đồ biểu diễn **vòng đời một subscription trong cùng tiến trình còn hoạt động**, không cam kết cleanup vẫn chạy nếu máy bị kill, JVM crash hoặc hạ tầng gặp sự cố nghiêm trọng.
+The diagram shows **one subscription's lifecycle within a healthy process**; it does not promise cleanup runs if the host is killed, the JVM crashes, or infrastructure suffers a hard outage.
 
-## 9. Quan sát terminal signal bằng doOnError và doFinally
+## 9. Observing Terminal Signals with doOnError and doFinally
 
-Nếu chỉ cần **metric nhẹ** mà không có tài nguyên bất đồng bộ cần chờ release, `doFinally` rất phù hợp.
+When you only need **lightweight metrics** with no async resource awaiting release, `doFinally` fits well.
 
 ```java
 import org.springframework.ai.chat.client.advisor.api.ChatClientRequest;
@@ -322,7 +322,7 @@ public final class StreamLifecycleMetricsAdvisor implements StreamAdvisor {
             ChatClientRequest request, StreamAdvisorChain chain) {
 
         return Flux.defer(() -> {
-            long started = System.nanoTime(); // mỗi subscription một biến
+            long started = System.nanoTime(); // one variable per subscription
             return chain.nextStream(request)
                     .doOnNext(chunk -> metrics.countChunk())
                     .doOnError(error -> metrics.countFailure(classify(error)))
@@ -333,24 +333,24 @@ public final class StreamLifecycleMetricsAdvisor implements StreamAdvisor {
 }
 ```
 
-`StreamMetrics` và `classify(...)` là API nghiệp vụ do ứng dụng tự xây. Chúng phải **nhanh, thread-safe và không log raw output**. `Flux.defer` đặt `started` trong scope của **mỗi subscription**, không lưu ở field singleton.
+`StreamMetrics` and `classify(...)` are application-defined APIs. They must be **fast, thread-safe, and never log raw output**. `Flux.defer` scopes `started` to **each subscription** rather than storing it in a singleton field.
 
-| Reactor operator | Khi nào chạy | Có phù hợp cho cleanup? |
+| Reactor operator | When it runs | Suitable for cleanup? |
 | --- | --- | --- |
-| `doOnNext` | Mỗi chunk qua vị trí operator. | Không; chunk không phải terminal signal. |
-| `doOnComplete` | Chuỗi hoàn tất bình thường. | Không đủ vì bỏ qua error/cancel. |
-| `doOnError` | Một lỗi đi qua. | Để đo lỗi; không tự chặn/khôi phục lỗi. |
-| `doOnCancel` | Subscriber hủy upstream. | Tín hiệu quan sát cancel; cleanup vẫn cần ownership rõ. |
-| `doFinally` | Complete, error hoặc cancel. | Tốt cho metric/cleanup đồng bộ nhỏ, **không await I/O async**. |
-| `onErrorResume` | Chuyển đường lỗi sang publisher fallback. | Không phải cleanup; có thể che lỗi thật. |
-| `Flux.using` | Tạo resource cho subscriber và cleanup đồng bộ. | Phù hợp với resource có `close()` nhanh. |
-| `Flux.usingWhen` | Tạo resource/cleanup bằng publisher, hỗ trợ ba đường terminal. | Phù hợp cho I/O hoặc cleanup bất đồng bộ. |
+| `doOnNext` | Every chunk passing the operator. | No; chunks are not terminal signals. |
+| `doOnComplete` | Stream completes normally. | Insufficient because it misses errors/cancellations. |
+| `doOnError` | An error passes through. | For measuring errors; does not intercept/recover errors. |
+| `doOnCancel` | Subscriber cancels upstream. | Observation signal for cancel; cleanup still needs clear ownership. |
+| `doFinally` | Complete, error, or cancel. | Good for small synchronous metrics/cleanup; **never await async I/O**. |
+| `onErrorResume` | Switches error path to fallback publisher. | Not cleanup; can hide real errors. |
+| `Flux.using` | Creates resource per subscriber and cleans up synchronously. | Fits resources with a fast `close()`. |
+| `Flux.usingWhen` | Acquires/cleans up via publishers across all three terminal paths. | Fits I/O or asynchronous cleanup. |
 
-`doFinally` là callback sau termination tại vị trí operator; nó không phải một transaction coordinator. Nếu code cần **chờ xác nhận release** trước khi báo request thành công, hãy dùng một publisher cleanup được quản lý bởi `usingWhen` hoặc giao dịch cụ thể thay vì một `doFinally` chứa lời gọi bất đồng bộ fire-and-forget.
+`doFinally` is a post-termination callback at the operator's position; it is not a transaction coordinator. If code must **await release confirmation** before reporting success, use a cleanup publisher managed by `usingWhen` or a proper transaction rather than a fire-and-forget async call inside `doFinally`.
 
-## 10. Flux.using cho tài nguyên đồng bộ nhẹ
+## 10. Flux.using for Lightweight Synchronous Resources
 
-Một permit có `close()` nhanh, không block và không làm I/O có thể dùng `Flux.using`:
+A permit whose `close()` is fast, non-blocking, and performs no I/O can use `Flux.using`:
 
 ```java
 @Override
@@ -360,34 +360,34 @@ public Flux<ChatClientResponse> adviseStream(
     String id = requiredConversationId(request);
 
     return Flux.using(
-            () -> permitService.acquireFast(id),   // cấp permit theo subscribe
-            permit -> chain.nextStream(request),    // stream còn sống khi permit tồn tại
+            () -> permitService.acquireFast(id),   // acquire permit on subscribe
+            permit -> chain.nextStream(request),    // stream lives while permit held
             CallPermit::close                       // complete/error/cancel
     );
 }
 ```
 
-`requiredConversationId(...)` và `acquireFast` là helper tự triển khai; **`acquireFast` phải thực sự không block** nếu đoạn này chạy trên event-loop. Nếu `acquire` phải gọi JDBC, Redis, khóa phân tán hoặc chờ semaphore, chuyển sang `usingWhen` và scheduler phù hợp.
+`requiredConversationId(...)` and `acquireFast` are custom helpers; **`acquireFast` must be genuinely non-blocking** if this runs on an event loop. If `acquire` must call JDBC, Redis, a distributed lock, or wait on a semaphore, switch to `usingWhen` and an appropriate scheduler.
 
-Ưu điểm:
+Advantages:
 
-- Mỗi subscription có resource riêng.
-- Khi publisher nguồn kết thúc hoặc bị cancel, cleanup chạy.
-- `chain.nextStream(request)` được gọi trong scope đã cấp permit.
-- Không cần lưu permit vào state của singleton Advisor.
+- Each subscription gets its own resource.
+- When the source publisher terminates or is cancelled, cleanup runs.
+- `chain.nextStream(request)` executes within the permit-holding scope.
+- No need to store the permit on singleton Advisor state.
 
-**Không nên** đặt resource acquisition ở constructor của Advisor, `defaultAdvisors` builder hoặc ở method tạo `Flux` nếu nó thuộc mỗi lần thực thi. Những nơi đó không khớp vòng đời subscription.
+**Do not** place per-execution resource acquisition in the Advisor constructor, the `defaultAdvisors` builder, or directly inside the `Flux`-returning method body outside deferred operators. Those scopes do not match subscription lifecycles.
 
-## 11. Flux.usingWhen cho acquisition và cleanup bất đồng bộ
+## 11. Flux.usingWhen for Asynchronous Acquisition and Cleanup
 
-Với một `PermitService.acquire(...)` có thể block (ví dụ Redis lock hoặc database), ứng dụng có thể chuyển thao tác này sang `Schedulers.boundedElastic()`. `Flux.usingWhen` có overload riêng cho **cleanup khi hoàn tất**, **cleanup khi lỗi** và **cleanup khi cancel**.
+With a `PermitService.acquire(...)` that can block (such as a Redis lock or database), the application can offload it to `Schedulers.boundedElastic()`. `Flux.usingWhen` provides separate handlers for **cleanup on completion**, **cleanup on error**, and **cleanup on cancellation**.
 
-Giả định hai abstraction tự viết:
+Assume two custom abstractions:
 
 ```java
-// Định nghĩa trong các file Java của ứng dụng:
+// Defined in application Java files:
 public interface CallPermit {
-    void release(); // có thể chạm hệ thống ngoài
+    void release(); // may touch external systems
 }
 
 public interface PermitService {
@@ -395,7 +395,7 @@ public interface PermitService {
 }
 ```
 
-Ví dụ một custom `StreamAdvisor`:
+Example custom `StreamAdvisor`:
 
 ```java
 import org.springframework.ai.chat.client.advisor.api.ChatClientRequest;
@@ -434,10 +434,10 @@ public final class StreamPermitAdvisor implements StreamAdvisor {
                 .get(MemoryAdvisor.CONVERSATION_ID);
         if (id == null || id.isBlank()) {
             return Flux.error(new IllegalArgumentException(
-                    "Thiếu conversationId"));
+                    "Missing conversationId"));
         }
 
-        // Mỗi subscriber lấy permit mới; không chặn event-loop.
+        // Each subscriber acquires a fresh permit; does not block event loop.
         Mono<CallPermit> acquire = Mono.fromCallable(
                 () -> permits.acquireBlocking(id))
                 .subscribeOn(Schedulers.boundedElastic());
@@ -459,187 +459,187 @@ public final class StreamPermitAdvisor implements StreamAdvisor {
 }
 ```
 
-Trong code trên, `Mono.fromCallable` chạy khi có subscribe, còn `Mono.fromRunnable` thực thi cleanup khi `usingWhen` đăng ký cleanup publisher. `Schedulers.boundedElastic()` xử lý đoạn blocking và tránh giữ luồng phát chunk.
+In this code, `Mono.fromCallable` runs on subscription, and `Mono.fromRunnable` executes cleanup when `usingWhen` subscribes to the cleanup publisher. `Schedulers.boundedElastic()` handles blocking work without stalling chunk emission threads.
 
-**Lưu ý ownership:** hai interface `CallPermit` ở ví dụ `try-with-resources` và ví dụ `usingWhen` minh họa **hai kiểu API thay thế**, không yêu cầu định nghĩa đồng thời hai interface trùng tên trong cùng package. Trong dự án thật, dùng một abstraction duy nhất, ví dụ `PermitLease extends AutoCloseable` với `close()` được triển khai theo hợp đồng đã chọn.
+**Ownership note:** the two `CallPermit` interfaces in the `try-with-resources` example and the `usingWhen` example illustrate **two alternative API styles**, not a requirement to define two identically named interfaces in the same package. In a real project, use one unified abstraction, such as `PermitLease extends AutoCloseable` with `close()` implemented per your chosen contract.
 
-### Cleanup lỗi ảnh hưởng kết quả ra sao?
+### How Do Cleanup Errors Affect Outcomes?
 
-Khác `doFinally` vốn là side effect, `usingWhen` **chờ publisher cleanup** trước khi chuyển một số tín hiệu terminal xuống downstream. Nếu cleanup itself bị lỗi, lỗi cleanup có thể thay thế hoặc bổ sung trạng thái lỗi nguồn, tùy overload và đường kết thúc.
+Unlike `doFinally` which is a side effect, `usingWhen` **awaits the cleanup publisher** before propagating certain terminal signals downstream. If cleanup itself fails, the cleanup error can replace or supplement the source error depending on the overload and termination path.
 
-Vì vậy:
+Therefore:
 
-- Giới hạn thời gian cleanup nếu backend có thể treo; bảo vệ không giữ request vô hạn.
-- Ghi metric riêng `resource.cleanup.failure` và tạo cảnh báo.
-- Không log khóa, token, prompt, contents của memory để debug.
-- Với lỗi nguồn trước đó, giữ được cause/suppressed exception trong telemetry nội bộ nếu có thể; không trả raw exception message cho user.
-- Viết cleanup theo hướng **idempotent** khi có thể, để retry khôi phục trạng thái mà không gây hại.
+- Cap cleanup duration if the backend can hang; protect against holding requests indefinitely.
+- Emit a dedicated `resource.cleanup.failure` metric and alert.
+- Never log locks, tokens, prompts, or memory contents for debugging.
+- For prior source errors, preserve cause/suppressed exceptions in internal telemetry where possible; never return raw exception messages to users.
+- Write cleanup to be **idempotent** where possible so retries recover state harmlessly.
 
-Không tuyên bố `usingWhen` sẽ “đảm bảo 100% close ngay cả khi JVM chết”; trong tình huống crash cần thêm **lease TTL/expiration** hoặc cơ chế sửa trạng thái khi khởi động lại.
+Never claim `usingWhen` “guarantees 100% close even if the JVM dies”; crashes require **lease TTL/expiration** or startup recovery mechanisms.
 
-## 12. Dùng Reactor operator đúng để không nuốt lỗi
+## 12. Using Reactor Operators Properly Without Swallowing Errors
 
-Các toán tử xử lý lỗi có khác biệt quan trọng:
+Error-handling operators differ in critical ways:
 
 ```java
 Flux<ChatClientResponse> original = chain.nextStream(request);
 
-// Quan sát lỗi rồi chuyển tiếp lỗi:
+// Observe the error and re-emit it:
 Flux<ChatClientResponse> observed = original
         .doOnError(ex -> metrics.recordFailure(classify(ex)));
 ```
 
-`doOnError` **không** biến lỗi thành thành công. Nếu cần map một lỗi backend đã nhận biết:
+`doOnError` **does not** convert an error into success. To map a recognized backend error:
 
 ```java
 Flux<ChatClientResponse> mapped = original
         .onErrorMap(
                 KnownBackendTimeout.class,
                 ex -> new ChatDependencyUnavailableException(
-                        "Backend tạm thời không sẵn sàng", ex));
+                        "Backend temporarily unavailable", ex));
 ```
 
-Hai loại exception minh họa là **class tự định nghĩa của ứng dụng**, cần import/triển khai trong project thật. Chỉ map lỗi đã nhận biết và giữ nguyên cause.
+Both exception types shown are **application-defined classes** to import/implement in a real project. Map only recognized errors and preserve the cause.
 
-Cẩn thận với:
+Be careful with:
 
 ```java
-// Phản ví dụ: mọi lỗi trở thành hoàn tất bình thường.
+// Anti-pattern: every error turns into normal completion.
 Flux<ChatClientResponse> dangerous = original.onErrorComplete();
 ```
 
-Nếu đặt `onErrorComplete` **bên trong** memory Advisor hoặc trước điểm tổng hợp assistant, một stream lỗi giữa chừng có thể trông như **hoàn tất bình thường**; logic lưu/quan sát có thể diễn giải sai. `onErrorResume` cũng tạo publisher fallback mới, chứ không “hồi sinh” stream nguồn đã lỗi.
+If `onErrorComplete` sits **inside** a memory Advisor or before assistant aggregation, a mid-stream failure can look like **normal completion**; persistence/observability logic may misinterpret it. `onErrorResume` also creates a new fallback publisher rather than “resurrecting” the failed source stream.
 
-Nếu giao diện cần thông báo thất bại sau khi đã nhận vài delta, thường nên trả **một sự kiện lỗi riêng ở tầng HTTP/SSE** với trạng thái nghiệp vụ, không biến các delta dở dang thành `AssistantMessage` hoàn chỉnh trong `ChatMemory`.
+If the UI needs a failure notification after already receiving several deltas, prefer emitting **a dedicated error event at the HTTP/SSE layer** with business state rather than turning half-finished deltas into a complete `AssistantMessage` inside `ChatMemory`.
 
-## 13. Timeout, retry và cancellation: ai đang được hủy?
+## 13. Timeouts, Retries, and Cancellation: What Is Actually Being Cancelled?
 
-Một request có thể timeout ở nhiều tầng: HTTP gateway, WebFlux, Vector Store, embedding client, ChatModel provider, tool service hoặc repository. Vì chúng có vòng đời riêng, **timeout bên ngoài không chắc đã hủy ngay tác vụ bên trong**.
+A request can time out at multiple layers: HTTP gateway, WebFlux, Vector Store, embedding client, ChatModel provider, tool service, or repository. Because each has its own lifecycle, **an outer timeout does not guarantee inner work stops immediately**.
 
 ```mermaid
 flowchart TD
-    I["Stream / model call"] --> T{"Kết thúc bằng gì?"}
-    T -- "Complete" --> C["Cleanup + commit theo policy"]
-    T -- "Error" --> E["Cleanup + ghi trạng thái lỗi"]
-    T -- "Cancel/timeout" --> X["Cleanup + hủy upstream khi có thể"]
-    C --> S["Đối chiếu persistence / metric"]
+    I["Stream / model call"] --> T{"How did it end?"}
+    T -- "Complete" --> C["Cleanup + commit per policy"]
+    T -- "Error" --> E["Cleanup + record error state"]
+    T -- "Cancel/timeout" --> X["Cleanup + cancel upstream when possible"]
+    C --> S["Reconcile persistence / metrics"]
     E --> S
     X --> S
-    S --> R["Caller nhận trạng thái thích hợp"]
+    S --> R["Caller receives appropriate status"]
 ```
 
-**Timeout** trên một `Flux` thường có thể dẫn tới cancellation upstream. Nhưng provider đã có thể tạo token hoặc tool đã gửi side effect trước khi hủy. Không dùng “request timeout” làm bằng chứng “chắc chắn không có thay đổi nào”.
+A **timeout** on a `Flux` typically triggers upstream cancellation. Yet the provider may already have generated tokens or a tool may already have emitted side effects before cancellation arrives. Never treat “request timed out” as proof that “definitely nothing changed”.
 
-### Retry có thể tạo lượt chat trùng
+### Retries Can Duplicate Chat Turns
 
-`retry()`/`retryWhen()` trong Reactor hoạt động bằng cách **subscribe lại** upstream. Nếu upstream bao gồm `MessageChatMemoryAdvisor`/`SessionAdvisors`/tool-calling, lần subscribe tiếp theo có thể:
+Reactor `retry()`/`retryWhen()` works by **re-subscribing** to upstream. If upstream includes `MessageChatMemoryAdvisor`/`SessionAdvisors`/tool calling, the next subscription can:
 
-- Ghi `UserMessage` một lần nữa.
-- Gọi model và tính phí thêm.
-- Chạy tool hoặc ghi session events thêm.
-- Cấp/release một permit mới.
-- Phát lại các delta mà browser đã thấy, tạo output lặp.
+- Write `UserMessage` a second time.
+- Call the model and incur extra charges.
+- Run tools or write session events again.
+- Acquire/release a fresh permit.
+- Replay deltas the browser already saw, duplicating output.
 
-Không đặt `.retry(3)` mù quáng ngoài toàn bộ `ChatClient.stream()`. Chỉ retry **từng thao tác phụ** mà bạn kiểm soát được tính idempotent (ví dụ một truy vấn read-only), hoặc dùng request ID/attempt ID và trạng thái bền vững để quyết định một attempt có thể lặp hay không.
+Never slap `.retry(3)` blindly around an entire `ChatClient.stream()`. Retry **only isolated sub-operations** whose idempotency you control (such as a read-only query), or use request/attempt IDs and durable state to decide whether an attempt may safely repeat.
 
-### Cách giữ khóa và trạng thái khi hủy
+### Managing Locks and State on Cancellation
 
-Khi client hủy trong lúc model đang trả về:
+When a client cancels while the model is streaming back:
 
-1. `usingWhen` ở ứng dụng còn sống sẽ nhận cancellation để chạy cleanup.
-2. Nếu `chain.nextStream(...)` đang làm một I/O bất đồng bộ thật, cancellation có thể đến downstream provider.
-3. Nếu bên trong là thao tác blocking không hỗ trợ interruption, nó có thể vẫn chạy và phát side effect dù downstream đã hủy.
-4. Trước khi cấp một lượt mới trên cùng `conversationId`, cần biết request cũ đã hoàn tất/được vô hiệu hóa generation nào.
-5. Không để cleanup release một khóa quá sớm trong khi một tool cũ vẫn có thể commit. Với tính nhất quán nghiêm ngặt, dùng **fencing token, version/lease và commit validation**.
+1. `usingWhen` in a live app receives cancellation and runs cleanup.
+2. If `chain.nextStream(...)` performs genuinely asynchronous I/O, cancellation can propagate to the downstream provider.
+3. If blocking work inside does not support interruption, it may keep running and emitting side effects even after downstream cancelled.
+4. Before granting a new turn on the same `conversationId`, know which generation completed or was invalidated for the old request.
+5. Do not let cleanup release a lock too early while a stale tool can still commit. For strict consistency, use **fencing tokens, version/lease checks, and commit validation**.
 
-Một semaphore trong JVM chỉ giới hạn các request đến cùng process; khi scale nhiều instance, cần coordination chung ở database/queue/lock service hoặc thiết kế per-conversation serialization.
+An in-JVM semaphore only limits requests hitting the same process; when scaling across multiple instances, use shared coordination in a database/queue/lock service or per-conversation serialization.
 
-## 14. Tác động đến ChatMemory, Session Memory và VectorStore
+## 14. Impact on ChatMemory, Session Memory, and VectorStore
 
-### ChatMemory API cũ
+### Legacy ChatMemory API
 
-`MessageChatMemoryAdvisor` có thể ghi `UserMessage` trước khi gọi model, sau đó thêm `AssistantMessage` khi có phản hồi. Với streaming, Advisor tổng hợp các chunk rồi mới lưu assistant. Nếu downstream lỗi/hủy, history có thể **đã có user mà chưa có assistant**.
+`MessageChatMemoryAdvisor` may write `UserMessage` before calling the model, then add `AssistantMessage` once a response arrives. With streaming, the Advisor aggregates chunks before saving the assistant message. If downstream errors/cancels, history may **already contain the user message without an assistant reply**.
 
 ```text
-Memory trước request:       [U1, A1]
-Request U2 bắt đầu:         [U1, A1, U2]      (có thể đã lưu)
-LLM trả vài chunk rồi lỗi:  [U1, A1, U2]      (chưa có A2 hoàn chỉnh)
-Request mới:                phải hiểu U2 là lượt lỗi/dở dang
+Memory before request:          [U1, A1]
+Request U2 starts:              [U1, A1, U2]      (may already be saved)
+LLM emits a few chunks, errors: [U1, A1, U2]      (no complete A2 yet)
+Next request:                   must treat U2 as a failed/incomplete turn
 ```
 
-Một custom Advisor có `finally` không thể tự “rollback” các entry đã lưu trong repository khác. Hành vi chính xác còn tùy version, order và callback. Đừng ghi `AssistantMessage` giả “Hoàn tất” để che lỗi.
+A custom Advisor's `finally` cannot automatically “roll back” entries saved in another repository. Exact behavior depends on version, order, and callbacks. Never write a fake `"Completed"` `AssistantMessage` to mask errors.
 
 ### Session Memory 2.1
 
-`SessionService` và `SessionRepository` giữ event log append-only; `SessionAdvisors` gồm hai Advisor có nhiệm vụ khác nhau:
+`SessionService` and `SessionRepository` maintain an append-only event log; `SessionAdvisors` comprises two Advisors with distinct roles:
 
-- `SessionTurnAdvisor` nằm **ngoài** tool loop; quản lý cả lượt và compaction.
-- `SessionMemoryAdvisor` nằm **trong** vòng tool; lưu event của từng model round và thông điệp công cụ.
+- `SessionTurnAdvisor` sits **outside** the tool loop; it manages the full turn and compaction.
+- `SessionMemoryAdvisor` sits **inside** the tool loop; it records events for each model round and tool messages.
 
-Vì vậy một custom Advisor đặt **sau** `ToolCallingAdvisor` có thể chạy nhiều lần và phải xử lý cleanup/metrics theo **model round**, không nhầm thành một lượt người dùng. Hướng dẫn Session Memory yêu cầu **mỗi session chỉ có một ChatClient call đang hoạt động tại một thời điểm** để tránh event tool xen kẽ.
+Therefore, a custom Advisor placed **after** `ToolCallingAdvisor` may run multiple times and must handle cleanup/metrics per **model round**, not mistake each round for a user turn. Session Memory guidelines require **at most one active `ChatClient` call per session at a time** to prevent interleaved tool events.
 
-**Đừng coi compaction là rollback.** Compaction thay active view nhưng event log vẫn có thể giữ sự kiện cũ; khi cần xóa session hoặc thực hiện erasure, dùng workflow riêng.
+**Do not treat compaction as rollback.** Compaction alters the active view while the event log may still retain old events; to delete a session or perform erasure, use a dedicated workflow.
 
-### VectorStoreChatMemoryAdvisor và RAG
+### VectorStoreChatMemoryAdvisor and RAG
 
-Một `VectorStoreChatMemoryAdvisor` có thể phát sinh embedding/write phía sau câu trả lời; một `QuestionAnswerAdvisor`/`RetrievalAugmentationAdvisor` có thể gọi vector search. Lỗi ở các bước này không nhất thiết giống lỗi model:
+A `VectorStoreChatMemoryAdvisor` may trigger embeddings/writes behind an answer; a `QuestionAnswerAdvisor`/`RetrievalAugmentationAdvisor` may invoke vector search. Failures here differ from model errors:
 
-| Lỗi | Quy tắc gợi ý |
+| Error | Suggested rule |
 | --- | --- |
-| Truy hồi RAG không tìm thấy tài liệu | Nếu câu hỏi cần nguồn chắc chắn, trả “không đủ dữ liệu”; nếu RAG tùy chọn, fallback có thông báo rõ. |
-| Vector Store timeout | Giới hạn timeout/retry thao tác read-only, không bỏ ACL. |
-| Metadata filter không có hiệu lực | **Fail closed**, không truy vấn lại toàn bộ corpus. |
-| Embedding/write memory thất bại | Đánh dấu memory chưa được lưu; không hứa lượt sau sẽ nhớ. |
-| Tool đã sửa dữ liệu rồi trả lỗi | Tra trạng thái operation ID trước retry, không thực thi lại mù quáng. |
+| RAG retrieval finds no documents | If the question requires verified sources, reply “insufficient data”; if RAG is optional, fall back with clear notice. |
+| Vector Store timeout | Cap timeouts/retries for read-only ops; never drop ACLs. |
+| Metadata filter fails to apply | **Fail closed**; never re-query the entire corpus unfiltered. |
+| Embedding/memory write fails | Mark memory as unpersisted; do not promise the next turn will remember. |
+| Tool mutated data then returned error | Check operation ID status before retrying; never re-execute blindly. |
 
-Một custom Advisor không nên đồng thời gọi `chatMemory.add(...)` cho lượt do memory Advisor đã ghi, vì có thể nhân đôi lịch sử. Thiết kế rõ **một owner cho mỗi thao tác ghi**.
+A custom Advisor must never call `chatMemory.add(...)` concurrently for a turn already written by a memory Advisor, as that duplicates history. Define **one clear owner per write operation**.
 
-## 15. Resource pooling, connection và scheduler: tránh leak âm thầm
+## 15. Resource Pooling, Connections, and Schedulers: Avoiding Silent Leaks
 
-Các nhóm tài nguyên thường bị quản lý sai:
+Commonly mismanaged resource groups:
 
-**Connection pool.** Khi dùng Spring Data JDBC, MongoDB, Redis hoặc WebClient, inject bean/pool. Không tạo connection client riêng mỗi chunk; không đóng pool trong `doFinally`.
+**Connection pools.** When using Spring Data JDBC, MongoDB, Redis, or WebClient, inject beans/pools. Never create a dedicated connection client per chunk; never close the pool in `doFinally`.
 
-**File tạm.** Nếu request tạo file tạm cho upload tài liệu, phải có ownership rõ: file cần sống tới khi tool đọc xong, sau đó được xóa dù response thành công hay lỗi. Với streaming, nên đặt xóa file vào `usingWhen`/tầng service có vòng đời được await, không đặt ngay trước `return Flux`.
+**Temporary files.** If a request creates temp files for document uploads, assign clear ownership: the file must live until tools finish reading it, then be deleted whether the response succeeds or fails. For streaming, place file deletion inside `usingWhen` or a service layer whose lifecycle is awaited, never right before `return Flux`.
 
-**Buffer lớn.** Không giữ toàn bộ chat history và RAG document trong field singleton. Nếu dùng `collectList()` để tổng hợp stream, số chunk chưa biết trước có thể tạo OOM; sử dụng `ChatClientMessageAggregator` khi thực sự cần response tổng hợp và kiểm soát kích thước/timeout.
+**Large buffers.** Never keep entire chat histories or RAG documents in singleton fields. If using `collectList()` to aggregate a stream, an unbounded chunk count can trigger OOM; use `ChatClientMessageAggregator` when an aggregated response is genuinely needed and enforce size/timeout bounds.
 
-**Schedulers.** `Schedulers.boundedElastic()` mặc định được chia sẻ. Không gọi `dispose()` trên scheduler chung sau mỗi request. Nếu tự tạo `Schedulers.newBoundedElastic(...)`, gắn lifecycle vào bean/application chứ không phải chặn/hủy bừa theo từng chunk.
+**Schedulers.** The default `Schedulers.boundedElastic()` is shared. Never call `dispose()` on the shared scheduler after each request. If creating custom `Schedulers.newBoundedElastic(...)`, bind its lifecycle to a bean/application rather than shutting it down per chunk.
 
-**Lock.** Phân biệt release lock tài nguyên sau request với tính hợp lệ của một write đã phát sinh. Nếu lock có TTL và request vượt TTL, có thể có hai writer cùng lúc; fencing/version checks ở điểm commit mới bảo vệ dữ liệu.
+**Locks.** Distinguish releasing a resource lock after a request from the validity of a write already in flight. If a lock has a TTL and a request exceeds the TTL, two writers may overlap; fencing/version checks at commit time are what protect data.
 
-**Context.** `Advisor context` là state theo request; các entry được tạo ở một vòng tool có thể không tồn tại ở vòng tiếp theo. Không dùng context làm một kho idempotency bền vững hoặc nơi giữ resource lâu hơn request.
+**Context.** `Advisor context` is per-request state; entries created in one tool round may not survive into the next round. Never use context as a durable idempotency store or to hold resources longer than a single request.
 
-## 16. Bảo mật và quyền riêng tư khi báo lỗi
+## 16. Security and Privacy When Reporting Errors
 
-Lỗi là nơi dễ rò rỉ dữ liệu nhất. Một exception của LLM, SQL, vector DB hoặc tool có thể chứa query, tham số hoặc một phần nội dung người dùng.
+Errors are one of the easiest places to leak data. Exceptions from an LLM, SQL, vector DB, or tool can contain queries, parameters, or parts of user content.
 
-Nên ghi:
+Good to log:
 
-- Mã lỗi nội bộ, tên component, trạng thái `complete/error/cancel`.
-- Loại request đã được rút gọn, model/provider, thời gian xử lý, retry count.
-- Số message, token ước lượng, số tài liệu RAG, số resource đang giữ.
-- `requestId`/`conversationId` ở dạng cho phép truy vết nhưng không công khai danh tính nếu không cần.
-- Cleanup success/failure và duration để phát hiện leak.
+- Internal error codes, component names, `complete/error/cancel` status.
+- Normalized request type, model/provider, processing duration, retry count.
+- Message count, estimated tokens, RAG document count, active held resource count.
+- `requestId`/`conversationId` in traceable form without exposing identities unnecessarily.
+- Cleanup success/failure and duration to spot leaks.
 
-Không nên ghi:
+Avoid logging:
 
-- Plaintext chat history, prompt/system secrets, API key, access token.
-- Nội dung tài liệu RAG mà người xem log không có quyền.
-- Full HTTP headers hoặc tool arguments chứa dữ liệu riêng tư.
-- Stack trace từ provider vào response trả browser.
+- Plaintext chat history, prompt/system secrets, API keys, access tokens.
+- Contents of RAG documents that log viewers are not authorized to see.
+- Full HTTP headers or tool arguments containing private data.
+- Provider stack traces returned in browser responses.
 
-Nếu lỗi xảy ra khi truy cập conversation của người khác, **không gửi nội dung history vào prompt rồi mới kiểm tra quyền**. Authorization phải được thực thi trước khi memory Advisor đọc dữ liệu; custom Advisor chỉ là một lớp bảo vệ bổ sung, không phải hệ thống ACL duy nhất.
+If an error occurs accessing someone else's conversation, **never send history contents into the prompt and check permissions afterward**. Authorization must be enforced before the memory Advisor reads data; a custom Advisor is only an extra defensive layer, not the sole ACL system.
 
-### Phân biệt cleanup và xóa dữ liệu
+### Distinguishing Cleanup from Data Erasure
 
-`permit.release()` hoặc `Connection.close()` **không** xóa `ChatMemory`, Session events, embedding trong `VectorStore`, log, cache hay backup. Khi người dùng yêu cầu xóa dữ liệu, cần workflow erasure và xác nhận phạm vi riêng; không cố “dọn history” trong `finally` sau mỗi request.
+`permit.release()` or `Connection.close()` does **not** delete `ChatMemory`, Session events, embeddings in `VectorStore`, logs, caches, or backups. When a user requests data deletion, run a dedicated erasure workflow and confirm scope separately; never try to “wipe history” in `finally` after every request.
 
-## 17. Kiểm thử ba đường terminal: complete, error và cancel
+## 17. Testing All Three Terminal Paths: Complete, Error, and Cancel
 
-Chỉ viết test happy path là chưa đủ. Một custom `StreamAdvisor` cần đi qua các tình huống **stream hoàn tất, lỗi từ upstream, hủy subscription, lỗi trong cleanup, retry và nhiều subscriber**.
+Testing only the happy path is insufficient. A custom `StreamAdvisor` must pass **stream completion, upstream error, subscription cancellation, cleanup error, retry, and multiple subscriber** scenarios.
 
-Một bài test Reactor nhỏ minh họa cách kiểm tra release khi cancel. Đây là test **cơ chế tài nguyên**, không đòi model/API key và không thay thế integration test Advisor thật.
+A small Reactor test illustrates verifying release on cancellation. This tests the **resource mechanism** only, requires no model/API key, and does not replace real Advisor integration tests.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -682,116 +682,115 @@ class LeaseCleanupTest {
 }
 ```
 
-Đối với Reactor test, cần dependency `reactor-test` trong test scope. **Không dùng `Thread.sleep` để đo chính xác cancellation**; `StepVerifier` dễ tái lập và có thể dùng virtual time khi cần.
+For Reactor tests, include `reactor-test` in test scope. **Never use `Thread.sleep` to measure cancellation timing**; `StepVerifier` is reproducible and supports virtual time when needed.
 
-### Các ca test tiếp theo
+### Additional Test Cases
 
-| Ca | Đầu vào | Kỳ vọng |
+| Case | Input | Expectation |
 | --- | --- | --- |
-| T1 — complete | `Flux.just(...)` rồi `onComplete`. | Release một lần, metric `ON_COMPLETE`. |
-| T2 — error | `Flux.concat(Flux.just(...), Flux.error(...))`. | Release một lần, lỗi được propagate, không bị giả thành success. |
-| T3 — cancel | `Flux.never()` rồi `thenCancel()`. | Release được gọi, không còn permit đang giữ. |
-| T4 — acquire fail | `Mono.error(...)` ở resource supplier. | Không gọi downstream; không cleanup resource chưa được cấp. |
-| T5 — cleanup fail | Publisher cleanup ném lỗi. | Test lỗi cleanup được quan sát, không lặng lẽ trả trạng thái sai. |
-| T6 — nhiều subscription | Hai lần subscribe cùng cold Flux. | Mỗi subscription acquire/release resource riêng; tránh gọi model lần hai không chủ đích. |
-| T7 — retry | Retry sau lỗi upstream. | Nhận biết attempt mới, không ghi memory/tool side effect trùng. |
-| T8 — multi-tenant | Hai principal/conversation chạy song song. | Không trộn permit/context, không đọc chéo memory/RAG. |
-| T9 — reset giữa stream | Gọi `ChatMemory.clear(id)` hoặc xóa session khi model vẫn chạy. | Ngăn late write hoặc đổi generation/ID theo policy. |
-| T10 — timeout | Hết thời gian chờ provider. | Hủy upstream khi khả thi, release permit, metric timeout/cancel đúng. |
+| T1 — complete | `Flux.just(...)` then `onComplete`. | Released once, `ON_COMPLETE` metric. |
+| T2 — error | `Flux.concat(Flux.just(...), Flux.error(...))`. | Released once, error propagates, never faked as success. |
+| T3 — cancel | `Flux.never()` then `thenCancel()`. | Release runs, zero permits left held. |
+| T4 — acquire fails | `Mono.error(...)` in resource supplier. | Downstream not called; unacquired resource not cleaned up. |
+| T5 — cleanup fails | Cleanup publisher throws. | Cleanup error observed; does not silently return wrong state. |
+| T6 — multiple subscriptions | Subscribe twice to same cold `Flux`. | Each subscription acquires/releases its own resource; avoid unintended second model call. |
+| T7 — retry | Retry after upstream failure. | Recognizes new attempt; no duplicate memory/tool side effects. |
+| T8 — multi-tenant | Two principals/conversations run concurrently. | No mixing of permits/context, no cross-reading memory/RAG. |
+| T9 — reset mid-stream | Call `ChatMemory.clear(id)` or delete session while model still runs. | Blocks late writes or switches generation/ID per policy. |
+| T10 — timeout | Provider wait exceeds limit. | Cancels upstream when feasible, releases permit, accurate timeout/cancel metrics. |
 
-Một test integration quan trọng: đăng ký Advisor trước `SessionAdvisors` hoặc `MessageChatMemoryAdvisor`, làm model lỗi sau vài chunk, sau đó **đọc lại repository**. Ghi nhận cả trạng thái bộ nhớ, số lần release và số lần model call; không chỉ dựa vào UI.
+One critical integration test: register the Advisor before `SessionAdvisors` or `MessageChatMemoryAdvisor`, make the model fail after a few chunks, then **read back the repository**. Record memory state, release count, and model call count; never rely on UI alone.
 
-## 18. Bài thực hành: xây một Advisor không rò permit
+## 18. Lab Exercise: Build an Advisor That Never Leaks Permits
 
-**Bối cảnh:** chatbot hỗ trợ học Java với memory, RAG và một tool đọc tài liệu. Mỗi conversation chỉ được có **một lời gọi ChatClient đang chạy** tại một thời điểm, nhưng người dùng có thể hủy streaming.
+**Scenario:** a Java learning chatbot with memory, RAG, and a document-reading tool. Each conversation may have at most **one active `ChatClient` call** at a time, while users can cancel streaming.
 
-### Phần A — xác định ownership
+### Part A — Define Ownership
 
-1. Dùng `ChatClient` với `SessionAdvisors` ở Spring AI 2.1, hoặc `MessageChatMemoryAdvisor` cho dự án cũ.
-2. Định nghĩa `PermitService` quản lý đồng thời theo conversation ID.
-3. Đảm bảo conversation ID được xác thực ở service **trước** khi cấp permit.
-4. Chọn kiểu permit có `close()/release()` idempotent và thống kê số permit đang hoạt động.
-5. Kiểm tra bean `ChatModel`, `VectorStore`, `DataSource` là tài nguyên dùng chung, **không** đóng trong Advisor.
+1. Use `ChatClient` with `SessionAdvisors` in Spring AI 2.1, or `MessageChatMemoryAdvisor` for legacy projects.
+2. Define `PermitService` managing concurrency per conversation ID.
+3. Ensure conversation ID is authorized in the service **before** acquiring a permit.
+4. Pick a permit type with idempotent `close()/release()` and track active permit counts.
+5. Verify `ChatModel`, `VectorStore`, and `DataSource` beans are shared resources and **never** closed inside the Advisor.
 
-### Phần B — hỗ trợ call và stream
+### Part B — Support Call and Stream
 
-1. Viết `PerConversationPermitCallAdvisor` với `try-with-resources` cho `.call()`.
-2. Viết `StreamPermitAdvisor` với `Flux.usingWhen` cho `.stream()`.
-3. Đăng ký hai Advisor ở đúng chain; nếu ứng dụng dùng cả `call` và `stream`, đảm bảo chúng cùng chính sách acquire/release.
-4. Thử `.call()` thành công rồi lỗi; permit luôn trở về 0 khi scope kết thúc.
-5. Với `.stream()`, dùng `StepVerifier` cho complete, error, cancel; quan sát cleanup tương ứng.
-6. Không gọi `chain.nextCall` trên nhánh stream hoặc `chain.nextStream` trên nhánh call.
+1. Write `PerConversationPermitCallAdvisor` with `try-with-resources` for `.call()`.
+2. Write `StreamPermitAdvisor` with `Flux.usingWhen` for `.stream()`.
+3. Register both Advisors in the right chain; if the app uses both `call` and `stream`, ensure they share the same acquire/release policy.
+4. Test `.call()` succeeding and then failing; permits always return to 0 when scope exits.
+5. For `.stream()`, use `StepVerifier` for complete, error, and cancel; verify matching cleanup.
+6. Never call `chain.nextCall` on the stream branch or `chain.nextStream` on the call branch.
 
-### Phần C — failure injection và retry
+### Part C — Failure Injection and Retries
 
-1. Giả lập Vector Store timeout trước model: kiểm tra không bỏ filter tenant để retry.
-2. Giả lập provider trả 3 chunk rồi `onError`: xác minh UI partial không bị đánh dấu assistant hoàn tất.
-3. Giả lập cleanup thất bại: log error code, giữ nguyên causal context, kiểm tra không giữ permit vĩnh viễn nếu có TTL.
-4. Thử hai subscription trên cùng stream; giải thích vì sao có thể tạo hai model calls và hai lần ghi memory.
-5. Thử retry sau timeout khi tool trước đó đã có side effect; dùng operation ID để tra trạng thái thay vì thực thi lại.
-6. Thử cancel sau khi đã gọi `ChatMemory.add` hoặc lưu Session event; phân biệt việc hủy model với rollback dữ liệu.
+1. Simulate a Vector Store timeout before the model: verify tenant filters are never dropped on retry.
+2. Simulate the provider emitting 3 chunks then `onError`: confirm partial UI text is never marked as a completed assistant message.
+3. Simulate cleanup failure: log an error code, preserve causal context, and verify permits are not held forever if TTL exists.
+4. Try two subscriptions on the same stream; explain why this can cause two model calls and two memory writes.
+5. Test retrying after a timeout when an earlier tool already caused a side effect; use an operation ID to look up status instead of re-executing.
+6. Test cancelling after `ChatMemory.add` or Session event writes already occurred; distinguish cancelling the model from rolling back persisted data.
 
-### Phần D — đánh giá hiệu năng và an toàn
+### Part D — Evaluating Performance and Safety
 
-1. Đo latency `.call()` và streaming time-to-first-token; `usingWhen` không được block luồng phát chunk.
-2. Xác minh không có resource leak khi chạy nhiều request song song đến các conversation khác nhau.
-3. Giới hạn tối đa request đồng thời, thời gian giữ permit và số lần retry.
-4. Đối chiếu token usage/cost thực tế; streaming hủy không mặc nhiên miễn phí.
-5. Kiểm tra lỗi HTTP không trả stack trace, history, tool result hoặc secret.
-6. Kiểm tra người dùng B không thể tự cấp `conversationId` của A để lấy permit rồi đọc memory của A.
+1. Measure `.call()` latency and streaming time-to-first-token; `usingWhen` must never block chunk emission threads.
+2. Verify zero resource leaks while running many concurrent requests across different conversations.
+3. Cap maximum concurrent requests, permit hold duration, and retry counts.
+4. Reconcile actual token usage/costs; cancelled streaming is not automatically free.
+5. Verify HTTP errors never return stack traces, history, tool results, or secrets.
+6. Verify User B cannot supply User A's `conversationId` to acquire a permit and read A's memory.
 
-**Tiêu chí đạt:** trong mọi đường complete/error/cancel, permit được nhả khi có resource đã cấp và process vẫn hoạt động; lỗi không bị che thành assistant thành công; request không ghi trùng side effect; có bằng chứng từ metrics, test và readback repository. Chỉ sau các kiểm tra đó custom Advisor mới đủ điều kiện đưa vào luồng production.
+**Pass criteria:** across all complete/error/cancel paths, permits are released whenever acquired and the process stays healthy; errors are never masked as successful assistant replies; requests do not duplicate side effects; metrics, tests, and repository readbacks provide proof. Only after passing these checks is a custom Advisor ready for production flows.
 
-## 19. Checklist vận hành và xử lý sự cố
+## 19. Operations and Troubleshooting Checklist
 
-| Dấu hiệu | Nguyên nhân có thể | Chẩn đoán và biện pháp |
+| Symptom | Possible cause | Diagnosis and fix |
 | --- | --- | --- |
-| Số permit tăng mà không giảm | Acquire trước khi tạo Flux, chỉ release ở `BaseAdvisor.after`. | Chuyển về `using/usingWhen` theo subscription; thêm metrics. |
-| Người dùng hủy mà permit vẫn bị giữ | Dọn chỉ trong `doOnComplete`. | Bổ sung cancel cleanup và test `thenCancel()`. |
-| `.call()` ổn, `.stream()` rò | Chỉ implement `CallAdvisor` hoặc stream có acquire ngoài subscription. | Kiểm thử hai interface và ownership riêng. |
-| Stream treo khi gọi RAG/JDBC | Blocking trên event-loop. | Chuyển thao tác blocking sang boundedElastic hoặc dùng driver reactive. |
-| Cleanup lỗi làm mất dấu lỗi model | Cleanup không có telemetry hoặc thay thế lỗi upstream. | Theo dõi cả upstream failure và cleanup failure, giữ cause/suppressed. |
-| Client thấy câu trả lời nhưng lần sau model “quên” | Memory/Session/VectorStore write lỗi sau khi phát output. | Đọc lại repository, đánh dấu `PERSISTED` riêng với `DELIVERED`. |
-| `onErrorComplete` biến lỗi thành thành công | Recovery đặt sai vị trí. | Không nuốt lỗi persistence/authorization; dùng status nghiệp vụ rõ. |
-| Hai lần subscribe gọi LLM hai lần | Cold publisher và retry/reconnect. | Dùng request/attempt ID, một subscription mỗi attempt. |
-| Email gửi hai lần | Retry hoặc Advisor trong tool loop. | Đưa email vào tool/service với idempotency key bền vững. |
-| Memory trộn message hai người | `conversationId` không được xác minh owner. | AuthZ trước memory, tenant filter ở kho và test cross-tenant. |
-| Memory ghi user nhưng thiếu assistant | Provider lỗi hoặc stream cancel sau `before`. | Giữ trạng thái PARTIAL/FAILED ở history nghiệp vụ, không tự tạo assistant giả. |
-| Lỗi cleanup chỉ khi high load | Close/blocking trong event-loop hoặc pool exhaustion. | Đo pool, scheduler, timeout cleanup, load test. |
-| Quy trình xóa lịch sử không đầy đủ | Nhầm resource cleanup với data erasure. | Workflow riêng cho memory, Session, VectorStore, cache và backup. |
+| Permit count rises and never drops | Acquired before creating `Flux`, released only in `BaseAdvisor.after`. | Move to `using/usingWhen` per subscription; add metrics. |
+| User cancels yet permit stays held | Cleanup only in `doOnComplete`. | Add cancel cleanup and test with `thenCancel()`. |
+| `.call()` works, `.stream()` leaks | Implemented only `CallAdvisor` or stream acquires outside subscription. | Test both interfaces and separate ownership. |
+| Stream hangs calling RAG/JDBC | Blocking on the event loop. | Move blocking ops to `boundedElastic` or use reactive drivers. |
+| Cleanup error obscures model error | Cleanup lacks telemetry or overwrites upstream error. | Track both upstream and cleanup failures; preserve cause/suppressed. |
+| Client sees reply yet model “forgets” next turn | Memory/Session/VectorStore write failed after emitting output. | Read back repository; track `PERSISTED` separately from `DELIVERED`. |
+| `onErrorComplete` turns error into success | Recovery placed in the wrong spot. | Never swallow persistence/authorization errors; use clear business status. |
+| Two subscriptions invoke LLM twice | Cold publisher and retry/reconnect. | Use request/attempt IDs, one subscription per attempt. |
+| Email sent twice | Retries or Advisor inside tool loop. | Move email to tool/service with durable idempotency key. |
+| Memory mixes two users' messages | `conversationId` ownership unverified. | AuthZ before memory, tenant filters at stores, cross-tenant tests. |
+| Memory saves user without assistant | Provider failed or stream cancelled after `before`. | Keep `PARTIAL/FAILED` status in business history; never fabricate fake assistant replies. |
+| Cleanup fails only under high load | Blocking close on event loop or pool exhaustion. | Measure pools, schedulers, cleanup timeouts, load tests. |
+| Incomplete history deletion | Confused resource cleanup with data erasure. | Dedicated workflow for memory, Session, VectorStore, caches, and backups. |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao `BaseAdvisor.after` không nên dùng làm nơi duy nhất để nhả một permit khi streaming?
-2. Khi `chain.nextCall(request)` ném exception, `try-with-resources` xử lý `close()` ra sao?
-3. Nếu cả lỗi model và lỗi `close()` xảy ra, Java giữ lỗi nào làm lỗi chính?
-4. Vì sao tạo `Flux` mà chưa có subscriber là lý do không acquire tài nguyên ngay trong `adviseStream(...)`?
-5. `doOnComplete` và `doFinally` khác nhau thế nào khi browser đóng tab?
-6. Vì sao `doFinally` không phù hợp để chờ một thao tác giải phóng khóa bất đồng bộ lâu?
-7. `Flux.using` và `Flux.usingWhen` khác nhau ở loại cleanup nào?
-8. Một lần `retryWhen` có thể làm gì với ChatMemory/Session Memory và tool side effect?
-9. Vì sao không coi `onErrorComplete` là cách “sửa” lỗi từ Memory Advisor?
-10. Cần bảo vệ thông tin nào khi log exception từ RAG hoặc model provider?
-11. Vì sao cleanup permit không tự rollback `ChatMemory.add` hay xóa embedding?
-12. Khi nào nên đặt Advisor trước, khi nào nên đặt sau `ToolCallingAdvisor`?
-13. Làm sao dùng `StepVerifier` chứng minh tài nguyên được nhả sau cancellation?
-14. Nếu resource supplier lỗi trước khi cấp permit, callback cleanup có phải được gọi không?
-15. Vì sao hai request đồng thời cùng conversation ID đòi hỏi coordination mà bản thân Advisor context không cung cấp?
-16. Một request stream kết thúc bình thường nhưng save memory thất bại thì UI nên thể hiện điều gì?
-17. Khi đổi từ Chat Memory sang Session Memory 2.1, những nguyên tắc xử lý lỗi và tài nguyên nào vẫn không đổi?
-18. Tại sao không được đóng `ChatModel` hoặc `DataSource` bean trong `finally` của mỗi request?
+1. Why should `BaseAdvisor.after` not be used as the sole place to release a permit during streaming?
+2. When `chain.nextCall(request)` throws an exception, how does `try-with-resources` handle `close()`?
+3. If both a model error and a `close()` error occur, which one does Java keep as the primary exception?
+4. Why is creating a `Flux` without a subscriber yet a reason not to acquire resources immediately inside `adviseStream(...)`?
+5. How do `doOnComplete` and `doFinally` differ when a browser closes its tab?
+6. Why is `doFinally` unsuitable for awaiting a slow asynchronous lock-release operation?
+7. In what kind of cleanup do `Flux.using` and `Flux.usingWhen` differ?
+8. What can a single `retryWhen` do to `ChatMemory`/Session Memory and tool side effects?
+9. Why is `onErrorComplete` not a valid way to “fix” errors from a Memory Advisor?
+10. Which information must be protected when logging exceptions from RAG or a model provider?
+11. Why does permit cleanup not automatically roll back `ChatMemory.add` or delete embeddings?
+12. When should an Advisor sit before vs. after `ToolCallingAdvisor`?
+13. How do you use `StepVerifier` to prove a resource is released after cancellation?
+14. If the resource supplier fails before issuing a permit, should the cleanup callback be invoked?
+15. Why do two concurrent requests sharing a conversation ID require coordination that Advisor context alone cannot provide?
+16. If a streaming request completes normally yet saving memory fails, what should the UI reflect?
+17. When migrating from Chat Memory to Session Memory 2.1, which error-handling and resource principles stay unchanged?
+18. Why must you never close a `ChatModel` or `DataSource` bean inside a per-request `finally` block?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisor chain, order, memory/RAG/tools và interface mở rộng.
-- [Spring AI — Writing an Advisor (2.1-SNAPSHOT)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): `BaseAdvisor`, `CallAdvisor`, `StreamAdvisor`, scheduler, xử lý response và các vòng tool; đối chiếu với bản dependency ổn định.
-- [Spring AI — BaseAdvisor Javadoc (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/api/BaseAdvisor.html): `before`, `after`, `getScheduler` và `adviseStream`.
-- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `call()`, `stream()`, memory và advisor context.
-- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, scheduler, event writes, tool loop và concurrency.
-- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): custom Advisor đặt cạnh Session Memory, order và trạng thái session.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và cảnh báo deprecated.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, tool execution và recursion.
-- [Project Reactor — Handling Errors](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `doOnError`, `doFinally`, `using` và retry.
-- [Project Reactor — Flux Javadoc](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): `usingWhen`, async cleanup khi complete/error/cancel, `doOnCancel` và `doFinally`.
-- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` và kiểm thử terminal/cancel.
-
+- [Spring AI 2.1 — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisor chain, order, memory/RAG/tools, and extension interfaces.
+- [Spring AI — Writing an Advisor (2.1-SNAPSHOT)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): `BaseAdvisor`, `CallAdvisor`, `StreamAdvisor`, schedulers, response handling, and tool loops; cross-check against stable dependency versions.
+- [Spring AI — BaseAdvisor Javadoc (2.1.x)](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/api/BaseAdvisor.html): `before`, `after`, `getScheduler`, and `adviseStream`.
+- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `call()`, `stream()`, memory, and advisor context.
+- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, schedulers, event writes, tool loops, and concurrency.
+- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): placing custom Advisors alongside Session Memory, ordering, and session state.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and deprecation warnings.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, tool execution, and recursion.
+- [Project Reactor — Handling Errors](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `doOnError`, `doFinally`, `using`, and retries.
+- [Project Reactor — Flux Javadoc](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): `usingWhen`, async cleanup on complete/error/cancel, `doOnCancel`, and `doFinally`.
+- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` and terminal/cancellation testing.

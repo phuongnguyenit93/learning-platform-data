@@ -1,21 +1,21 @@
-# Origin gồm scheme, host và port
+# Origin Consists of Scheme, Host, and Port
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định origin của một URL bằng ba thành phần **scheme, host và port**; nhận ra thành phần nào của URL không làm thay đổi origin.
-- Phân biệt **same-origin**, **cross-origin** và **same-site** qua các tình huống thực tế.
-- Giải thích vì sao **Same-Origin Policy (SOP)**, **CORS**, **CSRF** và cookie có liên quan nhưng giải quyết các vấn đề khác nhau.
-- Áp dụng cách hiểu về origin để cấu hình CORS trong Spring Security (Servlet và Reactive), đọc yêu cầu preflight và xử lý lỗi trong trình duyệt.
+- Identify the origin of a URL using the three components **scheme, host, and port**; recognize which parts of a URL do not change the origin.
+- Distinguish **same-origin**, **cross-origin**, and **same-site** through practical scenarios.
+- Explain why **Same-Origin Policy (SOP)**, **CORS**, **CSRF**, and cookies are related yet solve different problems.
+- Apply an understanding of origin to configure CORS in Spring Security (Servlet and Reactive), inspect preflight requests, and troubleshoot browser errors.
 
-## 1. Origin là gì?
+## 1. What Is an Origin?
 
-Đối với các URL HTTP/HTTPS thông thường, **origin** là bộ ba:
+For regular HTTP/HTTPS URLs, an **origin** is the tuple:
 
 **Origin = (scheme, host, port)**
 
-Xét địa chỉ:
+Consider the address:
 
 ~~~text
 https://shop.example.com:8443/orders/42?view=full#payment
@@ -23,20 +23,20 @@ https://shop.example.com:8443/orders/42?view=full#payment
 scheme        host       port      path, query, fragment
 ~~~
 
-| Thành phần | Giá trị trong ví dụ | Ý nghĩa đối với origin |
+| Component | Value in example | Meaning for origin |
 | --- | --- | --- |
-| **Scheme** | https | Giao thức hoặc lược đồ URL; http và https tạo ra hai origin khác nhau. |
-| **Host** | shop.example.com | Tên miền hoặc địa chỉ IP mà URL hướng tới. |
-| **Port** | 8443 | Cổng của dịch vụ; khác cổng nghĩa là khác origin. |
-| Path | /orders/42 | Không tham gia xác định origin. |
-| Query | view=full | Không tham gia xác định origin. |
-| Fragment | payment | Không tham gia xác định origin; fragment cũng không được gửi trong yêu cầu HTTP. |
+| **Scheme** | https | Protocol or URL scheme; http and https produce two different origins. |
+| **Host** | shop.example.com | Domain name or IP address that the URL points to. |
+| **Port** | 8443 | Service port; a different port means a different origin. |
+| Path | /orders/42 | Does not participate in determining the origin. |
+| Query | view=full | Does not participate in determining the origin. |
+| Fragment | payment | Does not participate in determining the origin; fragments are also not sent in HTTP requests. |
 
-Vì vậy, origin của URL trên là **https://shop.example.com:8443**. Hai tài nguyên ở các đường dẫn khác nhau vẫn có thể thuộc cùng origin.
+Therefore, the origin of the URL above is **https://shop.example.com:8443**. Two resources at different paths can still belong to the same origin.
 
-### Cổng mặc định và chuẩn hóa
+### Default Ports and Normalization
 
-Với HTTP, cổng mặc định là **80**; với HTTPS, cổng mặc định là **443**. Trình duyệt chuẩn hóa cổng mặc định khi xác định và biểu diễn origin:
+For HTTP, the default port is **80**; for HTTPS, the default port is **443**. Browsers normalize default ports when determining and representing an origin:
 
 ~~~text
 http://example.com           ≡ http://example.com:80
@@ -44,115 +44,115 @@ https://example.com          ≡ https://example.com:443
 https://example.com:8443     ≠ https://example.com
 ~~~
 
-Tên host trong URL HTTP/HTTPS không phân biệt chữ hoa/chữ thường sau khi chuẩn hóa: **APP.example.com** và **app.example.com** là cùng host. Tuy nhiên, **localhost**, **127.0.0.1** và **[::1]** vẫn là các host khác nhau, dù có thể cùng trỏ về máy của bạn. Không nên suy ra same-origin chỉ vì hai tên miền cùng trỏ đến một địa chỉ IP.
+The host name in an HTTP/HTTPS URL is case-insensitive after normalization: **APP.example.com** and **app.example.com** are the same host. However, **localhost**, **127.0.0.1**, and **[::1]** are still different hosts, even if they all point to your machine. Do not infer same-origin just because two domain names resolve to the same IP address.
 
-Trong JavaScript chạy trong trình duyệt, có thể quan sát origin như sau:
+In JavaScript running in a browser, you can observe the origin as follows:
 
 ~~~javascript
 console.log(window.location.origin);
-// Ví dụ: "https://shop.example.com:8443"
+// Example: "https://shop.example.com:8443"
 
 console.log(new URL("https://api.example.com/v1/users").origin);
 // "https://api.example.com"
 
 console.log(new URL("https://example.com:443/a").origin);
-// "https://example.com": cổng HTTPS mặc định được lược bỏ
+// "https://example.com": the default HTTPS port is omitted
 ~~~
 
-**Lưu ý phạm vi:** Công thức ba thành phần là mô hình phù hợp với HTTP/HTTPS thông thường. Các trường hợp như URL data:, tài liệu trong iframe có sandbox đặc biệt, hoặc một số ngữ cảnh file: có thể có **opaque origin** (origin không thể biểu diễn bằng bộ ba HTTP/HTTPS quen thuộc). Không được coi mọi chuỗi URL đều có origin có thể so sánh đơn giản bằng cách cắt văn bản.
+**Scope note:** The three-component formula is the model for standard HTTP/HTTPS. Cases such as data: URLs, documents inside specially sandboxed iframes, or certain file: contexts can have an **opaque origin** (an origin that cannot be represented by the familiar HTTP/HTTPS tuple). Do not assume every URL string has an origin that can be compared simply by string slicing.
 
-## 2. Khi nào hai URL cùng origin?
+## 2. When Do Two URLs Have the Same Origin?
 
-Giả sử trang hiện tại được tải từ:
+Suppose the current page is loaded from:
 
 **https://app.example.com:443/dashboard**
 
-| URL được truy cập | Same-origin? | Lý do |
+| Accessed URL | Same-origin? | Reason |
 | --- | --- | --- |
-| https://app.example.com/profile | **Có** | Cùng scheme, host và cổng HTTPS mặc định; path khác không ảnh hưởng. |
-| https://APP.example.com:443/api/me | **Có** | Host không phân biệt hoa/thường; port vẫn là 443. |
-| https://app.example.com:8443/profile | **Không** | Port 8443 khác port 443. |
-| http://app.example.com/profile | **Không** | Scheme http khác https. |
-| https://api.example.com/profile | **Không** | Subdomain khác nghĩa là host khác. |
-| https://example.com/profile | **Không** | Host gốc khác app.example.com. |
-| https://app.example.com.evil.test/profile | **Không** | Đây là một host khác hoàn toàn, dù chứa chuỗi app.example.com. |
-| https://app.example.com/profile?tab=security#top | **Có** | Query và fragment không thay đổi origin. |
-| https://127.0.0.1:443/profile | **Không** | Địa chỉ IP không phải host app.example.com. |
+| https://app.example.com/profile | **Yes** | Same scheme, host, and default HTTPS port; a different path has no effect. |
+| https://APP.example.com:443/api/me | **Yes** | Host is case-insensitive; port is still 443. |
+| https://app.example.com:8443/profile | **No** | Port 8443 differs from port 443. |
+| http://app.example.com/profile | **No** | Scheme http differs from https. |
+| https://api.example.com/profile | **No** | Different subdomain means a different host. |
+| https://example.com/profile | **No** | Apex host differs from app.example.com. |
+| https://app.example.com.evil.test/profile | **No** | This is a completely different host, even though it contains the string app.example.com. |
+| https://app.example.com/profile?tab=security#top | **Yes** | Query and fragment do not change the origin. |
+| https://127.0.0.1:443/profile | **No** | An IP address is not the host app.example.com. |
 
-Phép kiểm tra thực chất là **so sánh từng thành phần đã được trình duyệt chuẩn hóa**, không phải kiểm tra hai URL có chung tiền tố, chung IP hoặc chung tên tổ chức.
+The check is essentially a **component-by-component comparison after browser normalization**, not checking whether two URLs share a prefix, IP address, or organization name.
 
-Một ứng dụng frontend tại **http://localhost:3000** gọi API tại **http://localhost:8080** là **cross-origin** dù cả hai chạy trên cùng máy. Đây là tình huống thường gặp khi phát triển Spring Boot và SPA (React, Vue hoặc Angular).
+A frontend application at **http://localhost:3000** calling an API at **http://localhost:8080** is **cross-origin** even though both run on the same machine. This is a common situation when developing with Spring Boot and an SPA (React, Vue, or Angular).
 
-## 3. Origin khác site và khác phạm vi cookie
+## 3. Origin Differs from Site and Cookie Scope
 
-Ba khái niệm thường dễ bị nhầm lẫn:
+Three concepts are often confused:
 
-| Khái niệm | Dùng để xét điều gì? | Ví dụ |
+| Concept | What does it evaluate? | Example |
 | --- | --- | --- |
-| **Origin** | Scheme + host + port; là cơ sở của Same-Origin Policy và CORS. | https://app.example.com và https://api.example.com khác origin. |
-| **Site** | Trong cách xét *schemeful same-site* hiện đại, gồm scheme và miền có thể đăng ký (registrable domain, dựa trên Public Suffix List); không xét port. | https://app.example.com và https://api.example.com thường cùng site example.com. |
-| **Phạm vi cookie** | Các quy tắc riêng như Domain, Path, Secure, SameSite, HttpOnly và thuộc tính cookie khác. | Một cookie có Domain=example.com có thể phù hợp với nhiều subdomain; cookie host-only thì không. |
+| **Origin** | Scheme + host + port; the basis of the Same-Origin Policy and CORS. | https://app.example.com and https://api.example.com have different origins. |
+| **Site** | In modern *schemeful same-site* evaluation, consists of scheme and registrable domain (based on the Public Suffix List); ignores port. | https://app.example.com and https://api.example.com are typically same-site under example.com. |
+| **Cookie scope** | Separate rules such as Domain, Path, Secure, SameSite, HttpOnly, and other cookie attributes. | A cookie with Domain=example.com can match multiple subdomains; a host-only cookie does not. |
 
-Ví dụ:
+Example:
 
 ~~~text
 https://app.example.com  ──────┐
-                               ├── same-site (thường cùng example.com)
+                               ├── same-site (typically both under example.com)
 https://api.example.com  ──────┘
-        Nhưng: CROSS-ORIGIN vì host khác.
+        However: CROSS-ORIGIN because the hosts differ.
 
 http://app.example.com
-https://app.example.com  ─────── CROSS-ORIGIN vì scheme khác.
-                                Với schemeful same-site, cũng khác site.
+https://app.example.com  ─────── CROSS-ORIGIN because the schemes differ.
+                                With schemeful same-site, also different sites.
 ~~~
 
-**Same-site không đồng nghĩa same-origin.** Thuộc tính cookie SameSite dựa trên ngữ cảnh site, trong khi CORS dựa trên origin. Cookie có thể được gửi trong một yêu cầu cross-origin nếu các quy tắc cookie, loại yêu cầu và chế độ credentials cho phép. Ngược lại, một yêu cầu same-origin cũng không nhất thiết gửi mọi cookie nếu Domain, Path hoặc các thuộc tính khác không phù hợp.
+**Same-site does not mean same-origin.** The SameSite cookie attribute is based on site context, whereas CORS is based on origin. A cookie can be sent in a cross-origin request if cookie rules, request type, and credentials mode permit it. Conversely, a same-origin request does not necessarily send every cookie if Domain, Path, or other attributes do not match.
 
-Không nên dùng cookie Domain, SameSite hay CORS như cách viết khác của một chính sách duy nhất; mỗi cơ chế quyết định một phần hành vi khác nhau.
+Do not treat cookie Domain, SameSite, or CORS as alternative ways of writing a single policy; each mechanism controls a different part of browser behavior.
 
-## 4. Same-Origin Policy bảo vệ những gì?
+## 4. What Does the Same-Origin Policy Protect?
 
-**Same-Origin Policy (SOP)** là chính sách quan trọng của trình duyệt, giới hạn khả năng mã chạy từ một origin tương tác với dữ liệu thuộc origin khác. Mục tiêu điển hình là ngăn JavaScript trên trang không đáng tin cậy đọc nội dung riêng tư từ một website khác mà người dùng đã đăng nhập.
+The **Same-Origin Policy (SOP)** is a core browser policy that restricts how code running from one origin can interact with data belonging to another origin. A typical goal is to prevent JavaScript on an untrusted page from reading private content from another website where the user is logged in.
 
-Giả sử người dùng đã đăng nhập tại **https://bank.example**, sau đó mở **https://evil.test**. Script trên evil.test không thể tự do đọc DOM hay nội dung phản hồi từ bank.example chỉ vì người dùng đang đăng nhập.
+Suppose a user is logged in at **https://bank.example**, then opens **https://evil.test**. Scripts on evil.test cannot freely read the DOM or response body from bank.example simply because the user is logged in.
 
-Tuy nhiên, SOP **không cấm mọi yêu cầu cross-origin**:
+However, SOP **does not forbid all cross-origin requests**:
 
-- Trình duyệt vẫn hỗ trợ nhiều hình thức nhúng hoặc điều hướng cross-origin như liên kết, ảnh, biểu mẫu và các tài nguyên khác theo những quy tắc riêng.
-- JavaScript có thể khởi tạo yêu cầu fetch cross-origin, nhưng việc đọc phản hồi phụ thuộc vào SOP và **CORS**; một số yêu cầu cần preflight trước khi gửi yêu cầu thực tế.
-- Việc trình duyệt chặn JavaScript **đọc phản hồi** không có nghĩa máy chủ **không hề nhận yêu cầu**. Đây là lý do SOP/CORS tự chúng không giải quyết được CSRF.
+- Browsers still allow many forms of cross-origin embedding or navigation such as links, images, forms, and other resources under their own rules.
+- JavaScript can initiate cross-origin fetch requests, but reading the response depends on SOP and **CORS**; some requests require a preflight before sending the actual request.
+- The browser blocking JavaScript from **reading the response** does not mean the server **never received the request**. This is why SOP/CORS alone cannot solve CSRF.
 
-Ví dụ một trang chạy trên **https://app.example.com**:
+Example of a page running on **https://app.example.com**:
 
 ~~~javascript
-// Cùng origin với trang: không cần CORS.
+// Same origin as the page: CORS is not needed.
 await fetch("/api/profile");
 
-// Khác origin vì host khác: trình duyệt sẽ áp dụng CORS
-// nếu JavaScript cần truy cập phản hồi.
+// Different origin because the host differs: the browser applies CORS
+// if JavaScript needs to access the response.
 await fetch("https://api.example.com/profile");
 ~~~
 
-Khi cần giao tiếp chủ động giữa hai cửa sổ hoặc iframe khác origin, có thể dùng **window.postMessage** nhưng phải kiểm tra origin của bên gửi và chỉ định đích đáng tin cậy:
+When active communication between two cross-origin windows or iframes is needed, **window.postMessage** can be used, but you must verify the sender's origin and specify a trusted target:
 
 ~~~javascript
-// Phía nhận thông điệp:
+// Message receiver:
 window.addEventListener("message", (event) => {
   if (event.origin !== "https://app.example.com") return;
-  // Chỉ xử lý cấu trúc và nội dung thông điệp đã kiểm tra.
+  // Only process message structure and content that have been validated.
 });
 
-// Phía gửi thông điệp: chỉ gửi tới origin cụ thể đã biết.
+// Message sender: send only to a specific known origin.
 // iframe.contentWindow.postMessage(payload, "https://app.example.com");
 ~~~
 
-Không coi origin chỉ chứa chuỗi tên miền tương tự là đáng tin cậy. Khi gửi dữ liệu nhạy cảm, tránh dùng target origin "*" vì bất kỳ origin nào của cửa sổ nhận cũng có thể nhận thông điệp.
+Do not trust an origin just because it contains a similar domain substring. When sending sensitive data, avoid using target origin "*" because any origin of the receiving window could receive the message.
 
-## 5. CORS: cho phép đọc phản hồi cross-origin theo chính sách máy chủ
+## 5. CORS: Allowing Cross-Origin Response Reads by Server Policy
 
-**Cross-Origin Resource Sharing (CORS)** là cơ chế dựa trên các HTTP header để máy chủ thông báo cho trình duyệt những origin nào được phép đọc phản hồi qua các API như fetch.
+**Cross-Origin Resource Sharing (CORS)** is an HTTP header-based mechanism for a server to inform the browser which origins are allowed to read responses through APIs such as fetch.
 
-Ví dụ frontend đặt tại **https://app.example.com** yêu cầu API tại **https://api.example.com**:
+For example, a frontend hosted at **https://app.example.com** requests an API at **https://api.example.com**:
 
 ~~~http
 GET /api/products HTTP/1.1
@@ -160,7 +160,7 @@ Host: api.example.com
 Origin: https://app.example.com
 ~~~
 
-Nếu máy chủ cho phép origin này, phản hồi có thể chứa:
+If the server allows this origin, the response may contain:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -171,11 +171,11 @@ Content-Type: application/json
 {"items":[]}
 ~~~
 
-Trình duyệt đối chiếu Origin của yêu cầu với header phản hồi để quyết định mã JavaScript có đọc được dữ liệu hay không. **Origin header chứa scheme, host và port**, không chứa path hoặc query. Header này có thể vắng mặt trong một số loại yêu cầu; không được giả định nó luôn hiện diện.
+The browser compares the request's Origin against the response headers to decide whether JavaScript can read the data. **The Origin header contains scheme, host, and port**, without path or query. This header may be absent in certain types of requests; do not assume it is always present.
 
-### Preflight (yêu cầu kiểm tra trước)
+### Preflight Requests
 
-Với một số yêu cầu cross-origin, trình duyệt gửi **OPTIONS preflight** trước. Chẳng hạn, POST với Content-Type: application/json và header X-CSRF-TOKEN thường cần preflight:
+For certain cross-origin requests, the browser sends an **OPTIONS preflight** first. For instance, a POST with Content-Type: application/json and an X-CSRF-TOKEN header typically requires a preflight:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -185,7 +185,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Máy chủ chấp nhận chính sách có thể trả về:
+A server that accepts the policy may return:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -196,11 +196,11 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Trình duyệt chỉ tiếp tục theo quy tắc CORS nếu kết quả preflight phù hợp. **Preflight không đồng nghĩa xác thực người dùng**, không bảo đảm mã gọi API là đáng tin cậy, và không thay thế kiểm tra quyền truy cập tại máy chủ.
+The browser only proceeds under CORS rules if the preflight result matches. **Preflight does not mean user authentication**, does not guarantee that the caller code is trustworthy, and does not replace server-side authorization checks.
 
-### Credentials và các lỗi cấu hình nguy hiểm
+### Credentials and Dangerous Misconfigurations
 
-Khi frontend cross-origin cần gửi cookie/session trong fetch, thường phải sử dụng tùy chọn credentials thích hợp và máy chủ phải trả về chính sách CORS cho phép credentials:
+When a cross-origin frontend needs to send cookies/sessions in fetch, it usually must use the appropriate credentials option and the server must return a CORS policy allowing credentials:
 
 ~~~javascript
 await fetch("https://api.example.com/api/orders", {
@@ -214,28 +214,28 @@ await fetch("https://api.example.com/api/orders", {
 });
 ~~~
 
-Đoạn trên giả định biến csrfToken đã được lấy hợp lệ từ ứng dụng. Cookie vẫn chỉ được gửi khi quy tắc cookie và chính sách trình duyệt cho phép; việc đặt credentials: "include" không vượt qua SameSite hoặc những giới hạn cookie khác.
+The snippet above assumes the variable csrfToken has been legitimately obtained from the application. Cookies are still sent only when cookie rules and browser policies permit; setting credentials: "include" does not bypass SameSite or other cookie restrictions.
 
-**Không kết hợp** Access-Control-Allow-Origin: * với Access-Control-Allow-Credentials: true cho yêu cầu có credentials: trình duyệt không chấp nhận tổ hợp này. Cũng không nên phản chiếu tùy tiện mọi Origin do client gửi rồi cho phép credentials, vì điều đó có thể cho phép website không đáng tin cậy đọc dữ liệu có xác thực.
+**Do not combine** Access-Control-Allow-Origin: * with Access-Control-Allow-Credentials: true for credentialed requests: browsers reject this combination. Also avoid blindly reflecting any client-supplied Origin while allowing credentials, as that can let untrusted websites read authenticated data.
 
-Nếu phản hồi CORS phụ thuộc vào Origin của yêu cầu, cần xem xét header **Vary: Origin** để cache trung gian không dùng nhầm phản hồi CORS giữa các origin.
+If CORS responses depend on the request's Origin, consider the **Vary: Origin** header so intermediate caches do not mistakenly reuse CORS responses across origins.
 
-> **Ranh giới bảo mật:** CORS là cơ chế do trình duyệt thực thi. curl, script backend hoặc ứng dụng không phải trình duyệt có thể tự gửi HTTP request và không bị SOP/CORS ngăn việc đọc phản hồi. API vẫn phải xác thực, phân quyền và kiểm tra dữ liệu đầu vào như bình thường.
+> **Security boundary:** CORS is enforced by the browser. curl, backend scripts, or non-browser applications can send HTTP requests directly and are not prevented by SOP/CORS from reading responses. APIs must still perform authentication, authorization, and input validation as usual.
 
-## 6. Origin, CORS và CSRF trong Spring Security
+## 6. Origin, CORS, and CSRF in Spring Security
 
-Đây là khác biệt rất quan trọng đối với module bảo vệ HTTP:
+This is a critical distinction for the HTTP protection module:
 
-- **SOP** hạn chế việc một origin đọc dữ liệu của origin khác trong trình duyệt.
-- **CORS** là chính sách mở quyền truy cập phản hồi cross-origin một cách có kiểm soát.
-- **CSRF** là việc lợi dụng trình duyệt của người dùng đã đăng nhập để thực hiện yêu cầu thay đổi trạng thái ngoài ý muốn, thường thông qua thông tin xác thực tự động gắn vào yêu cầu như cookie.
-- **SameSite cookie**, **CSRF token**, và khi phù hợp là **kiểm tra Origin/Referer** có thể hỗ trợ phòng vệ CSRF. Chỉ cấu hình CORS không đủ để chống CSRF.
+- **SOP** restricts one origin from reading data of another origin in the browser.
+- **CORS** is a policy that selectively opens cross-origin response access.
+- **CSRF** exploits a logged-in user's browser to perform unintended state-changing requests, typically via credentials automatically attached to requests such as cookies.
+- **SameSite cookies**, **CSRF tokens**, and where appropriate **Origin/Referer checks** can help defend against CSRF. Configuring CORS alone is not enough to prevent CSRF.
 
-Ví dụ một form HTML trên website khác có thể khiến trình duyệt gửi POST đến endpoint dùng cookie phiên nếu các quy tắc cookie cho phép. CORS có thể ngăn script của website đó đọc kết quả, nhưng không chắc ngăn được tác dụng phụ của POST. Với ứng dụng Spring Security sử dụng session/cookie, hãy giữ và tích hợp bảo vệ CSRF phù hợp cho các thao tác thay đổi trạng thái.
+For example, an HTML form on another website can cause the browser to send a POST to an endpoint using a session cookie if cookie rules allow. CORS may stop that website's script from reading the result, but it will not necessarily prevent the side effects of the POST. For Spring Security applications using sessions/cookies, keep and integrate appropriate CSRF protection for state-changing operations.
 
-### 6.1. Ví dụ cấu hình Servlet (Spring Security 6.x)
+### 6.1. Servlet Configuration Example (Spring Security 6.x)
 
-API dự kiến được gọi từ ứng dụng frontend **https://app.example.com**, có thể dùng cấu hình CORS cụ thể thay vì mở toàn bộ origin:
+An API intended to be called from the frontend application **https://app.example.com** can use a specific CORS configuration instead of opening all origins:
 
 ~~~java
 import java.util.List;
@@ -257,7 +257,7 @@ class SecurityConfig {
                 .cors(Customizer.withDefaults())
                 .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
                 .build();
-        // Bảo vệ CSRF mặc định vẫn được giữ.
+        // Default CSRF protection is preserved.
     }
 
     @Bean
@@ -277,18 +277,18 @@ class SecurityConfig {
 }
 ~~~
 
-Điểm cần hiểu:
+Key takeaways:
 
-1. Origin trong allowedOrigins là **https://app.example.com**, không phải URL trang như https://app.example.com/dashboard; path không thuộc origin.
-2. Với source được đăng ký cho /api/**, các endpoint ở đường dẫn khác không tự nhiên nhận cùng chính sách CORS.
-3. Phương thức POST chỉ vượt qua **kiểm tra CORS** nếu được phép; request vẫn có thể bị chặn bởi xác thực, phân quyền hoặc CSRF.
-4. Spring Security cần xử lý CORS **trước các bước xác thực bảo mật có thể từ chối preflight**, vì preflight thường không kèm cookie phiên. Tích hợp cors trong security filter chain giúp xử lý yêu cầu này.
+1. The origin in allowedOrigins is **https://app.example.com**, not a page URL like https://app.example.com/dashboard; paths are not part of an origin.
+2. With the source registered for /api/**, endpoints on other paths do not automatically receive the same CORS policy.
+3. The POST method only passes the **CORS check** if allowed; the request can still be blocked by authentication, authorization, or CSRF.
+4. Spring Security needs to process CORS **before security authentication steps that might reject a preflight**, since preflight requests usually do not carry session cookies. Integrating cors into the security filter chain handles this requirement.
 
-Nếu bạn dùng mô hình authentication khác, cấu hình allowed headers, credentials, cookie và CSRF phải điều chỉnh theo cách hệ thống thật sự hoạt động. Ví dụ trên minh họa chính sách origin, không phải một cấu hình bảo mật đầy đủ cho mọi ứng dụng.
+If you use a different authentication model, allowed headers, credentials, cookies, and CSRF configuration must be adjusted to match how your system actually works. The example above illustrates origin policy, not a complete security configuration for every application.
 
-### 6.2. Ví dụ cấu hình Reactive (Spring WebFlux)
+### 6.2. Reactive Configuration Example (Spring WebFlux)
 
-Trong stack Reactive, dùng API thuộc gói **org.springframework.web.cors.reactive** cho CorsConfigurationSource và UrlBasedCorsConfigurationSource:
+In the Reactive stack, use APIs from the **org.springframework.web.cors.reactive** package for CorsConfigurationSource and UrlBasedCorsConfigurationSource:
 
 ~~~java
 import java.util.List;
@@ -328,35 +328,35 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Về mặt trình duyệt, cách xác định origin là như nhau trong Servlet và WebFlux. Điểm khác là API cấu hình và chuỗi xử lý request trong Spring Security; không được trộn nhầm hai gói CorsConfigurationSource của Servlet và Reactive.
+From the browser's perspective, origin determination is the same in Servlet and WebFlux. The difference lies in the configuration API and request processing chain in Spring Security; do not mix up the Servlet and Reactive CorsConfigurationSource packages.
 
-## 7. Chẩn đoán lỗi cross-origin theo đúng nguyên nhân
+## 7. Diagnosing Cross-Origin Errors by Root Cause
 
-Một lỗi quen thuộc trong DevTools là:
+A familiar error in DevTools is:
 
 ~~~text
 Access to fetch at 'https://localhost:8443/api/data'
 from origin 'http://localhost:3000' has been blocked by CORS policy.
 ~~~
 
-Trước hết hãy so sánh **đủ ba thành phần**:
+First, compare **all three components**:
 
 ~~~text
 Frontend: http://localhost:3000
 API:      https://localhost:8443
           ^^^^              ^^^^
-          scheme khác       port khác
+          different scheme  different port
 ~~~
 
-Quy trình kiểm tra thực tế:
+Practical inspection checklist:
 
-1. Mở **DevTools → Network**, lọc request bị lỗi, kiểm tra URL đích, Request Headers và Origin.
-2. Nếu có **OPTIONS**, xem preflight được trả về 2xx thích hợp hay bị 401/403/redirect; đối chiếu Access-Control-Request-Method/Headers với các header cho phép từ server.
-3. Kiểm tra Access-Control-Allow-Origin có khớp **chính xác origin** của frontend hay không; nếu có credentials, kiểm tra thêm Access-Control-Allow-Credentials và cách cookie được gửi.
-4. Nếu request thực tế đã tới server nhưng trả 401/403, kiểm tra **authentication, authorization và CSRF** bên cạnh CORS; lỗi 403 không mặc nhiên là lỗi CORS.
-5. Kiểm tra reverse proxy hoặc gateway có thêm/xóa/nhân đôi CORS header, thay đổi scheme/host/port, hoặc chuyển hướng đến origin khác không. Chỉ tin cậy Forwarded/X-Forwarded-* khi đến từ proxy đã cấu hình tin cậy.
+1. Open **DevTools → Network**, filter for the failing request, and inspect the target URL, Request Headers, and Origin.
+2. If there is an **OPTIONS** request, check whether the preflight returned an appropriate 2xx or got 401/403/redirect; compare Access-Control-Request-Method/Headers with the server's allowed headers.
+3. Verify whether Access-Control-Allow-Origin matches the **exact origin** of the frontend; if credentials are used, also check Access-Control-Allow-Credentials and how cookies are sent.
+4. If the actual request reached the server but returned 401/403, inspect **authentication, authorization, and CSRF** in addition to CORS; a 403 error is not automatically a CORS error.
+5. Check whether a reverse proxy or gateway adds/removes/duplicates CORS headers, alters scheme/host/port, or redirects to another origin. Only trust Forwarded/X-Forwarded-* when coming from a proxy configured as trusted.
 
-Có thể kiểm tra phản hồi preflight ở mức HTTP bằng lệnh:
+You can inspect the preflight response at the HTTP level using the command:
 
 ~~~bash
 curl -i -X OPTIONS "http://localhost:8080/api/orders" \
@@ -365,45 +365,45 @@ curl -i -X OPTIONS "http://localhost:8080/api/orders" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Nếu triển khai trên PowerShell, hãy dùng **curl.exe** để tránh việc bí danh curl trỏ đến lệnh PowerShell khác. Lệnh trên chỉ giúp **xem cách máy chủ trả header**; curl không tự thực thi SOP/CORS như trình duyệt. Hãy kiểm tra thêm cả trường hợp Origin không nằm trong danh sách được phép để xác nhận server không mở quyền nhầm.
+If running on PowerShell, use **curl.exe** to avoid the curl alias pointing to another PowerShell cmdlet. The command above only lets you **observe how the server returns headers**; curl does not enforce SOP/CORS like a browser. Also test with an Origin not on the allowed list to confirm the server does not grant access by mistake.
 
-### Các sai lầm dễ gặp
+### Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Pitfall | Consequence | Correct Approach |
 | --- | --- | --- |
-| Chỉ so host, bỏ scheme và port. | Cho rằng HTTP/HTTPS hoặc hai cổng khác nhau là same-origin. | So đủ scheme, host, port đã chuẩn hóa. |
-| Cấu hình origin có path: https://app.example.com/home. | Không khớp Origin header của trình duyệt. | Ghi https://app.example.com. |
-| Dùng dấu * rồi bật credentials. | Trình duyệt từ chối đọc phản hồi có credentials. | Chỉ định origin được tin cậy một cách rõ ràng. |
-| Mở CORS cho mọi origin vì thấy 403. | Tăng nguy cơ lộ dữ liệu hoặc làm mờ lỗi thật. | Xác định 403 đến từ CORS, CSRF hay phân quyền. |
-| Tin rằng CORS ngăn mọi request độc hại. | Bỏ sót CSRF và các HTTP client ngoài trình duyệt. | Kết hợp CSRF, xác thực, phân quyền và kiểm tra đầu vào. |
-| Cho phép Origin: null như một origin nội bộ tin cậy. | Có thể vô tình tin cậy các tài liệu opaque origin. | Chỉ hỗ trợ trường hợp đó khi có yêu cầu rõ và đánh giá rủi ro riêng. |
+| Comparing only host, ignoring scheme and port. | Assuming HTTP/HTTPS or two different ports are same-origin. | Compare all normalized scheme, host, and port components. |
+| Configuring an origin with a path: https://app.example.com/home. | Does not match the browser's Origin header. | Specify https://app.example.com. |
+| Using * and enabling credentials. | The browser refuses to read credentialed responses. | Specify trusted origins explicitly. |
+| Opening CORS to all origins upon seeing 403. | Increases data exposure risk or masks the real error. | Determine whether 403 comes from CORS, CSRF, or authorization. |
+| Believing CORS blocks all malicious requests. | Leaves gaps for CSRF and non-browser HTTP clients. | Combine CSRF protection, authentication, authorization, and input validation. |
+| Allowing Origin: null as a trusted internal origin. | May accidentally trust opaque-origin documents. | Support that case only with a clear requirement and separate risk assessment. |
 
-## 8. Bài tập tình huống
+## 8. Scenario Exercises
 
-**Tình huống A — Cùng máy khác cổng.** Giao diện chạy tại http://localhost:5173, API Spring Boot tại http://localhost:8080. Chúng có same-origin không? Khi gọi fetch từ giao diện cần kiểm tra điều gì?
+**Scenario A — Same machine, different port.** The frontend runs at http://localhost:5173 and the Spring Boot API at http://localhost:8080. Are they same-origin? What needs to be checked when calling fetch from the frontend?
 
-**Đáp án:** Không, vì port 5173 khác 8080. Nếu frontend gọi trực tiếp API cross-origin từ trình duyệt thì cần chính sách CORS phù hợp trên API; request vẫn chịu các quy tắc xác thực và CSRF tương ứng.
+**Answer:** No, because port 5173 differs from 8080. If the frontend calls the API directly cross-origin from the browser, the API needs an appropriate CORS policy; the request is still subject to the corresponding authentication and CSRF rules.
 
-**Tình huống B — Cùng tên miền nhưng khác giao thức.** Ứng dụng chuyển từ http://portal.example.com sang https://portal.example.com. Hai origin có như nhau không? HSTS giúp ích thế nào?
+**Scenario B — Same domain, different protocol.** An application migrates from http://portal.example.com to https://portal.example.com. Are the two origins the same? How does HSTS help?
 
-**Đáp án:** Không, vì scheme khác. HSTS chỉ thị trình duyệt ưu tiên HTTPS cho host đã được áp dụng chính sách, giúp hạn chế kết nối HTTP không an toàn; nó **không** làm HTTP và HTTPS trở thành cùng origin.
+**Answer:** No, because the schemes differ. HSTS instructs the browser to prefer HTTPS for a host where the policy applies, helping limit insecure HTTP connections; it does **not** make HTTP and HTTPS the same origin.
 
-**Tình huống C — Cùng site, khác origin.** Trang https://app.example.com gọi https://api.example.com với cookie đăng nhập. Hai địa chỉ có same-site và same-origin không? Bật CORS có chắc gửi được cookie không?
+**Scenario C — Same site, different origin.** The page https://app.example.com calls https://api.example.com with a login cookie. Are the two addresses same-site and same-origin? Does enabling CORS guarantee the cookie is sent?
 
-**Đáp án:** Thường cùng site example.com theo cách xét schemeful site, nhưng khác origin vì host khác. CORS phải cho phép origin cụ thể và credentials nếu cần đọc phản hồi có xác thực; việc cookie được gửi còn phụ thuộc fetch credentials, cookie Domain/Path/Secure/SameSite và quy tắc trình duyệt.
+**Answer:** Typically same-site under example.com according to schemeful site rules, but different origins because the hosts differ. CORS must allow the specific origin and credentials if authenticated responses need to be read; whether the cookie is sent also depends on fetch credentials, cookie Domain/Path/Secure/SameSite attributes, and browser rules.
 
-**Tình huống D — Form trên website lạ.** Một website ngoài hệ thống gửi form POST sang endpoint chuyển tiền có dùng cookie phiên. Website đó không được CORS cho phép. Có thể kết luận endpoint không có rủi ro CSRF không?
+**Scenario D — Form on an unfamiliar website.** An external website submits a POST form to a money transfer endpoint that uses a session cookie. That website is not allowed by CORS. Can you conclude the endpoint has no CSRF risk?
 
-**Đáp án:** Không. Việc gửi form và việc đọc kết quả là hai việc khác nhau. Nếu cookie được gửi và endpoint không kiểm tra CSRF hay các điều kiện bảo vệ phù hợp, thao tác vẫn có thể xảy ra dù JavaScript trên website lạ không đọc được phản hồi.
+**Answer:** No. Submitting a form and reading the result are two separate things. If the cookie is sent and the endpoint does not validate CSRF or other appropriate protections, the action can still happen even though JavaScript on the external site cannot read the response.
 
-**Tình huống E — Origin giả mạo.** Một HTTP client ngoài trình duyệt tự gửi Origin: https://app.example.com đến API. Máy chủ có nên coi Origin này là bằng chứng client đã đăng nhập hợp lệ?
+**Scenario E — Spoofed Origin.** A non-browser HTTP client manually sends Origin: https://app.example.com to the API. Should the server treat this Origin as proof that the client is validly logged in?
 
-**Đáp án:** Không. Header Origin không phải thông tin xác thực; client ngoài trình duyệt có thể tự đặt header. Hãy xác thực và phân quyền độc lập với CORS.
+**Answer:** No. The Origin header is not authentication information; non-browser clients can set headers themselves. Perform authentication and authorization independently of CORS.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- Với HTTP/HTTPS thông thường: **Origin = scheme + host + port**. Path, query và fragment không tham gia so sánh.
-- **Khác scheme, khác host hoặc khác port ⇒ khác origin**. Cổng mặc định được chuẩn hóa khi so sánh.
-- **Same-origin** khác **same-site**; cookie SameSite và CORS kiểm soát các khía cạnh khác nhau.
-- **SOP** giới hạn quyền truy cập giữa các origin; **CORS** cho phép một số truy cập cross-origin theo quyết định của máy chủ.
-- **CORS không thay thế CSRF, xác thực hoặc phân quyền**. Đây là nền tảng để triển khai nhất quán lớp bảo vệ HTTP trong Spring Security ở cả Servlet và Reactive.
+- For standard HTTP/HTTPS: **Origin = scheme + host + port**. Path, query, and fragment do not participate in the comparison.
+- **Different scheme, different host, or different port ⇒ different origin**. Default ports are normalized during comparison.
+- **Same-origin** differs from **same-site**; SameSite cookies and CORS control different aspects.
+- **SOP** restricts access across origins; **CORS** permits controlled cross-origin access as decided by the server.
+- **CORS does not replace CSRF protection, authentication, or authorization**. This is the foundation for consistently implementing the HTTP protection layer in Spring Security across both Servlet and Reactive stacks.

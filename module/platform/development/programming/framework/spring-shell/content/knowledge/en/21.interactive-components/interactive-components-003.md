@@ -1,44 +1,44 @@
-# `StringInput` cho chuỗi và giá trị mặc định
+# `StringInput` for Strings and Default Values
 
-Một command đôi khi cần hỏi thêm thông tin sau khi người dùng đã gọi lệnh. Ví dụ, command tạo hồ sơ có thể yêu cầu nhập tên hiển thị; command cấu hình có thể hỏi tên môi trường hoặc nhãn của một tài nguyên. Nếu giá trị thường dùng đã biết, ứng dụng có thể đưa ra giá trị mặc định để người dùng chấp nhận hoặc chỉnh sửa.
+A command sometimes needs to ask for additional information after the user has invoked it. For example, a profile creation command might ask for a display name; a configuration command might ask for an environment name or a resource label. If a commonly used value is already known, the application can provide a default value for the user to accept or edit.
 
-Spring Shell 3.x cung cấp component `StringInput` để nhận một chuỗi trong terminal. Component hiển thị tên trường, giá trị mặc định nếu có, cho phép người dùng nhập hoặc sửa nội dung và trả kết quả qua `StringInputContext`. Với một quy trình gồm nhiều câu hỏi, `ComponentFlow` có thể kết hợp nhiều component và lưu kết quả theo ID.
+Spring Shell 3.x provides the `StringInput` component to read a string in the terminal. The component displays the field name, the default value if any, allows the user to enter or edit the text, and returns the result via `StringInputContext`. For a workflow with multiple questions, `ComponentFlow` can combine multiple components and store results by ID.
 
-Bài viết dùng API Spring Shell 3.4.x trong package `org.springframework.shell.component`. Đây là component nhập liệu tương tác trong lúc command đang chạy, không phải annotation khai báo option của command.
+This article uses the Spring Shell 3.4.x API in the `org.springframework.shell.component` package. This is an interactive input component used while a command is running, not an annotation declaring a command option.
 
-## `StringInput` dùng để làm gì?
+## What is `StringInput` used for?
 
-`StringInput` là component dành cho một giá trị văn bản. Nó phù hợp với các dữ liệu như:
+`StringInput` is a component for a single text value. It is suitable for data such as:
 
-- Tên hiển thị hoặc tên dự án.
-- Mô tả ngắn, nhãn hoặc ghi chú.
-- Tên môi trường hoặc vùng triển khai.
-- Một chuỗi cấu hình mà người dùng có thể thay đổi trước khi lưu.
+- Display name or project name.
+- Short description, label, or note.
+- Environment name or deployment region.
+- A configuration string that the user can modify before saving.
 
-Luồng sử dụng cơ bản:
+Basic usage flow:
 
 ```mermaid
 flowchart TD
-    A[Người dùng gọi command] --> B[Command tạo StringInput]
-    B --> C[Đặt tên trường và giá trị mặc định]
-    C --> D[Component hiển thị prompt]
-    D --> E[Người dùng nhập hoặc giữ giá trị]
+    A[User invokes command] --> B[Command creates StringInput]
+    B --> C[Set field name and default value]
+    C --> D[Component displays prompt]
+    D --> E[User enters or keeps value]
     E --> F[StringInputContext]
     F --> G[getResultValue()]
-    G --> H[Kiểm tra và xử lý nghiệp vụ]
+    G --> H[Validate and handle business logic]
 ```
 
-Component có vòng lặp nhận phím riêng. Sau khi người dùng hoàn tất, `run(...)` trả về một `StringInputContext` chứa thông tin của lần nhập. Command đọc giá trị cuối cùng từ context rồi chuyển sang bước nghiệp vụ.
+The component has its own key-reading loop. After the user finishes, `run(...)` returns a `StringInputContext` containing information from that input session. The command reads the final value from the context and proceeds to the business logic step.
 
-## Tạo một `StringInput` đơn giản
+## Creating a simple `StringInput`
 
-Trong Spring Shell 3.x, `StringInput` nằm trong package `org.springframework.shell.component`. Constructor phổ biến nhận terminal, tên trường và giá trị mặc định:
+In Spring Shell 3.x, `StringInput` resides in the `org.springframework.shell.component` package. The common constructor accepts the terminal, field name, and default value:
 
 ```java
 new StringInput(terminal, name, defaultValue)
 ```
 
-Ví dụ command yêu cầu người dùng nhập tên hiển thị:
+Example command prompting the user to enter a display name:
 
 ```java
 import org.springframework.shell.component.StringInput;
@@ -51,10 +51,10 @@ import org.springframework.util.StringUtils;
 @ShellComponent
 public class ProfileCommands extends AbstractShellComponent {
 
-    @ShellMethod(key = "profile ask-name", value = "Nhập tên hiển thị")
+    @ShellMethod(key = "profile ask-name", value = "Enter display name")
     public String askName() {
         StringInput input = new StringInput(
-                getTerminal(), "Tên hiển thị", "Nguyen Van An");
+                getTerminal(), "Display name", "John Doe");
         input.setResourceLoader(getResourceLoader());
         input.setTemplateExecutor(getTemplateExecutor());
 
@@ -62,103 +62,103 @@ public class ProfileCommands extends AbstractShellComponent {
         String name = context.getResultValue();
 
         if (!StringUtils.hasText(name)) {
-            return "Tên hiển thị không được để trống.";
+            return "Display name must not be blank.";
         }
 
-        return "Tên đã chọn: " + name;
+        return "Selected name: " + name;
     }
 }
 ```
 
-`AbstractShellComponent` cung cấp các tài nguyên mà component cần dùng:
+`AbstractShellComponent` provides the resources that the component needs:
 
-- `getTerminal()` trả về JLine `Terminal` hiện tại.
-- `getResourceLoader()` cung cấp bộ nạp template.
-- `getTemplateExecutor()` cung cấp bộ thực thi template của Spring Shell.
+- `getTerminal()` returns the current JLine `Terminal`.
+- `getResourceLoader()` provides the template loader.
+- `getTemplateExecutor()` provides Spring Shell's template execution engine.
 
-Sau khi tạo component, hãy thiết lập `ResourceLoader` và `TemplateExecutor` trước khi gọi `run(...)`. `StringInputContext.empty()` tạo context ban đầu chưa có giá trị nhập. Khi component kết thúc, `getResultValue()` trả về chuỗi kết quả để command kiểm tra và sử dụng.
+After creating the component, set `ResourceLoader` and `TemplateExecutor` before calling `run(...)`. `StringInputContext.empty()` creates an initial context with no entered value. When the component finishes, `getResultValue()` returns the result string for the command to validate and use.
 
-## Đặt giá trị mặc định
+## Setting a default value
 
-Giá trị mặc định được truyền vào constructor:
-
-```java
-StringInput input = new StringInput(
-        getTerminal(), "Tên môi trường", "development");
-```
-
-Giá trị này giúp người dùng nhận biết lựa chọn thường dùng và có thể giữ nguyên hoặc chỉnh sửa trước khi hoàn tất. Nếu không có giá trị phù hợp để đề xuất, truyền `null`:
+The default value is passed into the constructor:
 
 ```java
 StringInput input = new StringInput(
-        getTerminal(), "Mô tả", null);
+        getTerminal(), "Environment name", "development");
 ```
 
-`StringInputContext` cũng có factory method để khởi tạo context:
+This value helps the user recognize a common choice and either keep it unchanged or edit it before finishing. If there is no suitable value to suggest, pass `null`:
+
+```java
+StringInput input = new StringInput(
+        getTerminal(), "Description", null);
+```
+
+`StringInputContext` also has factory methods to initialize a context:
 
 ```java
 StringInputContext.empty();
 StringInputContext.of("development", null);
 ```
 
-`empty()` tạo context rỗng. `of(defaultValue, maskCharacter)` tạo context với giá trị mặc định và ký tự che nếu cần. Khi component đã được tạo với default value trong constructor, cách dùng thường gặp là truyền `StringInputContext.empty()` vào `run(...)`, như ví dụ chính thức.
+`empty()` creates an empty context. `of(defaultValue, maskCharacter)` creates a context with a default value and a mask character if needed. When the component has already been created with a default value in the constructor, the common pattern is to pass `StringInputContext.empty()` to `run(...)`, as shown in the official examples.
 
-Giá trị mặc định nên là một gợi ý an toàn và có ý nghĩa. Không đặt mật khẩu, token, API key hoặc bí mật vào default value vì component có thể hiển thị giá trị đó trên terminal hoặc trong template.
+A default value should be a safe and meaningful suggestion. Do not put passwords, tokens, API keys, or secrets into the default value because the component may display that value in the terminal or in templates.
 
-### Phân biệt giá trị mặc định, input và kết quả
+### Distinguishing default value, input, and result
 
-`StringInputContext` kế thừa `TextComponentContext`, do đó có thể đọc các thông tin sau:
+`StringInputContext` extends `TextComponentContext`, so you can read the following information:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `getName()` | Tên hoặc nhãn của trường nhập |
-| `getDefaultValue()` | Giá trị mặc định đã cấu hình |
-| `getInput()` | Nội dung người dùng đang nhập trong quá trình tương tác |
-| `getResultValue()` | Giá trị cuối cùng sau khi component hoàn tất |
-| `getMaskedInput()` | Nội dung nhập đã được che theo mask, nếu có |
-| `getMaskedResultValue()` | Kết quả đã được che theo mask, nếu có |
+| `getName()` | Name or label of the input field |
+| `getDefaultValue()` | Configured default value |
+| `getInput()` | Content the user is typing during the interaction |
+| `getResultValue()` | Final value after the component completes |
+| `getMaskedInput()` | Input content masked with the mask character, if any |
+| `getMaskedResultValue()` | Result masked with the mask character, if any |
 
-Trong command nghiệp vụ, thường chỉ cần `getResultValue()`. `getInput()` hữu ích khi viết renderer tùy chỉnh vì nó phản ánh phần đang được nhập trước khi có kết quả cuối.
+In business commands, you usually only need `getResultValue()`. `getInput()` is useful when writing a custom renderer because it reflects what is currently being typed before a final result exists.
 
-Không nên lấy `getDefaultValue()` làm kết quả nghiệp vụ một cách trực tiếp. Hãy đọc `getResultValue()` sau `run(...)`, rồi áp dụng validation cho giá trị thực tế mà component trả về.
+Do not treat `getDefaultValue()` directly as the business result. Read `getResultValue()` after `run(...)`, and then apply validation to the actual value returned by the component.
 
-## Nhận biết và kiểm tra chuỗi rỗng
+## Detecting and validating empty strings
 
-`StringInput` nhận dữ liệu dạng `String`; component không tự biết chuỗi đó có hợp lệ theo quy tắc nghiệp vụ hay không. Sau khi nhập, command cần kiểm tra các điều kiện như:
+`StringInput` reads data as a `String`; the component itself does not know whether that string is valid according to business rules. After input, the command needs to check conditions such as:
 
-- Không được null hoặc rỗng.
-- Không được chỉ chứa khoảng trắng.
-- Có giới hạn độ dài.
-- Phải tuân theo định dạng hoặc tập ký tự cho phép.
+- Must not be null or empty.
+- Must not contain only whitespace.
+- Length constraints.
+- Must conform to an allowed format or character set.
 
-Ví dụ kiểm tra tên trước khi lưu:
+Example validating a name before saving:
 
 ```java
 String name = context.getResultValue();
 
 if (!StringUtils.hasText(name)) {
-    return "Vui lòng nhập tên có ít nhất một ký tự khác khoảng trắng.";
+    return "Please enter a name with at least one non-whitespace character.";
 }
 
 String normalizedName = name.trim();
 if (normalizedName.length() > 80) {
-    return "Tên không được vượt quá 80 ký tự.";
+    return "Name must not exceed 80 characters.";
 }
 
 profileService.rename(normalizedName);
 ```
 
-`StringUtils.hasText(...)` kiểm tra chuỗi có ít nhất một ký tự không phải whitespace. `trim()` chuẩn hóa khoảng trắng ở hai đầu nếu quy tắc dữ liệu của ứng dụng yêu cầu. Hãy giữ nguyên khoảng trắng bên trong nếu nó có ý nghĩa với tên hoặc mô tả.
+`StringUtils.hasText(...)` checks whether the string has at least one non-whitespace character. `trim()` normalizes leading and trailing whitespace if your application's data rules require it. Preserve internal whitespace if it is meaningful for names or descriptions.
 
-Ở Spring Shell 3.4.x, API `StringInput` độc lập không thay thế Bean Validation. Hãy kiểm tra kết quả trong command hoặc application service. Với `ComponentFlow`, có thể dùng `preHandler` và `postHandler` để bổ sung xử lý trước và sau một component; quy tắc nghiệp vụ quan trọng vẫn nên được bảo vệ trong service.
+In Spring Shell 3.4.x, the standalone `StringInput` API does not replace Bean Validation. Validate the result in the command or application service. With `ComponentFlow`, you can use `preHandler` and `postHandler` to add processing before and after a component; critical business rules should still be enforced in the service.
 
-## Che ký tự khi nhập dữ liệu nhạy cảm
+## Masking characters when entering sensitive data
 
-`StringInput` hỗ trợ `setMaskCharacter(Character)` để che phần nhập và kết quả hiển thị:
+`StringInput` supports `setMaskCharacter(Character)` to mask the typed input and displayed result:
 
 ```java
 StringInput input = new StringInput(
-        getTerminal(), "Mã truy cập", null);
+        getTerminal(), "Access code", null);
 input.setResourceLoader(getResourceLoader());
 input.setTemplateExecutor(getTemplateExecutor());
 input.setMaskCharacter('*');
@@ -167,31 +167,31 @@ StringInputContext context = input.run(StringInputContext.empty());
 String accessCode = context.getResultValue();
 ```
 
-Context cung cấp các phương thức:
+The context provides these methods:
 
-- `hasMaskCharacter()` cho biết có thiết lập ký tự che hay không.
-- `getMaskCharacter()` trả về ký tự che.
-- `getMaskedInput()` trả về phần nhập đã che.
-- `getMaskedResultValue()` trả về kết quả đã che.
+- `hasMaskCharacter()` indicates whether a mask character is set.
+- `getMaskCharacter()` returns the mask character.
+- `getMaskedInput()` returns the masked input.
+- `getMaskedResultValue()` returns the masked result.
 
-Mask chỉ điều khiển cách hiển thị. `getResultValue()` vẫn là giá trị thật để ứng dụng xử lý; việc che ký tự không mã hóa hay bảo vệ chuỗi trong bộ nhớ. Vì vậy:
+Masking only controls display. `getResultValue()` still holds the real value for the application to process; masking characters does not encrypt or protect the string in memory. Therefore:
 
-- Không nối `accessCode` vào thông báo kết quả.
-- Không ghi giá trị thật vào log hoặc lịch sử command.
-- Không đưa bí mật vào template tùy chỉnh.
-- Chỉ giữ giá trị trong phạm vi cần thiết và chuyển giao an toàn cho service.
+- Do not concatenate `accessCode` into the output message.
+- Do not write the real value into logs or command history.
+- Do not expose secrets in custom templates.
+- Keep the value only within the necessary scope and pass it securely to the service.
 
-Nếu ứng dụng xử lý mật khẩu hoặc token, hãy cân nhắc một cơ chế nhập bí mật chuyên dụng và không lưu `String` lâu hơn cần thiết. `StringInput` hữu ích cho trường nhập cần che ký tự, nhưng không thay thế secret management.
+If the application handles passwords or tokens, consider a dedicated secret input mechanism and do not retain the `String` longer than necessary. `StringInput` is useful for fields needing masked display, but it does not replace secret management.
 
-## Tùy chỉnh cách hiển thị bằng renderer
+## Customizing presentation with a renderer
 
-Constructor thứ tư nhận một renderer có kiểu:
+The fourth constructor accepts a renderer of type:
 
 ```java
 Function<StringInputContext, List<AttributedString>>
 ```
 
-Renderer nhận context và trả về danh sách `AttributedString` để component hiển thị. Có thể dùng renderer mặc định nếu giao diện đã phù hợp. Khi cần thay đổi cách trình bày, tạo một hàm riêng:
+The renderer takes the context and returns a list of `AttributedString` for the component to display. You can use the default renderer if the built-in UI already fits. When you need to change the presentation, create a dedicated function:
 
 ```java
 import java.util.List;
@@ -218,7 +218,7 @@ public class NameInputRenderer
             builder.append(context.getInput());
         }
         else if (context.getDefaultValue() != null) {
-            builder.append("[Mặc định: ");
+            builder.append("[Default: ");
             builder.append(context.getDefaultValue());
             builder.append("]");
         }
@@ -228,13 +228,13 @@ public class NameInputRenderer
 }
 ```
 
-Gắn renderer khi tạo component:
+Attach the renderer when creating the component:
 
 ```java
 StringInput input = new StringInput(
         getTerminal(),
-        "Tên hiển thị",
-        "Nguyen Van An",
+        "Display name",
+        "John Doe",
         new NameInputRenderer());
 input.setResourceLoader(getResourceLoader());
 input.setTemplateExecutor(getTemplateExecutor());
@@ -242,13 +242,13 @@ input.setTemplateExecutor(getTemplateExecutor());
 StringInputContext context = input.run(StringInputContext.empty());
 ```
 
-Renderer nên chỉ chịu trách nhiệm trình bày. Không đặt truy vấn database, gọi API mạng hoặc thay đổi dữ liệu nghiệp vụ trong `apply(...)`, vì renderer có thể được gọi nhiều lần trong quá trình nhập. Với trường nhạy cảm, không hiển thị `getResultValue()` hoặc `getDefaultValue()` dạng rõ; dùng `getMaskedInput()` và `getMaskedResultValue()` khi cần hiển thị trạng thái đã che.
+A renderer should only be responsible for presentation. Do not put database queries, network API calls, or business data mutations inside `apply(...)`, because the renderer may be invoked many times during input. For sensitive fields, do not display `getResultValue()` or `getDefaultValue()` in plaintext; use `getMaskedInput()` and `getMaskedResultValue()` when displaying the masked state.
 
-## Dùng `StringInput` trong `ComponentFlow`
+## Using `StringInput` in `ComponentFlow`
 
-Khi command cần hỏi nhiều trường, có thể tạo từng component độc lập, nhưng việc quản lý thứ tự và kết quả sẽ trở nên rời rạc. `ComponentFlow` gom các component thành một wizard. Trong flow, `withStringInput(id)` tạo một trường nhập chuỗi; `.name(...)` đặt nhãn và `.defaultValue(...)` đặt giá trị mặc định.
+When a command needs to ask for multiple fields, you can create each component independently, but managing order and results becomes fragmented. `ComponentFlow` groups components into a wizard. Inside a flow, `withStringInput(id)` creates a string input field; `.name(...)` sets the label and `.defaultValue(...)` sets the default value.
 
-Ví dụ flow hỏi tên hiển thị và ghi chú:
+Example flow asking for display name and note:
 
 ```java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -269,17 +269,17 @@ public class ProfileWizardCommands extends AbstractShellComponent {
         this.profileService = profileService;
     }
 
-    @ShellMethod(key = "profile create", value = "Tạo hồ sơ bằng wizard")
+    @ShellMethod(key = "profile create", value = "Create profile using a wizard")
     public String create() {
         ComponentFlow flow = componentFlowBuilder.clone()
                 .reset()
                 .withStringInput("displayName")
-                    .name("Tên hiển thị")
-                    .defaultValue("Nguyen Van An")
+                    .name("Display name")
+                    .defaultValue("John Doe")
                     .and()
                 .withStringInput("note")
-                    .name("Ghi chú")
-                    .defaultValue("Khách hàng mới")
+                    .name("Note")
+                    .defaultValue("New customer")
                     .and()
                 .build();
 
@@ -290,132 +290,132 @@ public class ProfileWizardCommands extends AbstractShellComponent {
                 .get("note", String.class);
 
         profileService.create(displayName, note);
-        return "Đã tạo hồ sơ cho " + displayName;
+        return "Created profile for " + displayName;
     }
 }
 ```
 
-Trong ví dụ, mỗi component có một ID (`displayName`, `note`). Mặc định `storeResult` của `StringInputSpec` là `true`, nên kết quả được lưu vào `ComponentContext` theo ID tương ứng. `flow.run()` trả về `ComponentFlowResult`; command lấy context bằng `getContext()` và đọc giá trị theo key cùng kiểu dữ liệu.
+In the example, each component has an ID (`displayName`, `note`). By default, `storeResult` on `StringInputSpec` is `true`, so results are stored into `ComponentContext` under the corresponding ID. `flow.run()` returns a `ComponentFlowResult`; the command obtains the context via `getContext()` and reads values by key along with their data types.
 
-Builder được inject từ Spring Shell. Gọi `clone().reset()` trước khi khai báo một flow mới để tạo cấu hình độc lập từ builder được cung cấp. Các component chạy theo thứ tự khai báo, trừ khi dùng `next(...)` để chuyển hướng hoặc kết thúc flow có điều kiện.
+The builder is injected by Spring Shell. Call `clone().reset()` before declaring a new flow to create an independent configuration from the provided builder. Components run in declaration order unless `next(...)` is used to branch or terminate the flow conditionally.
 
-## Phân biệt `defaultValue`, `resultValue` và `ResultMode`
+## Distinguishing `defaultValue`, `resultValue`, and `ResultMode`
 
-Trong `ComponentFlow`, giá trị mặc định và kết quả đã có là hai khái niệm khác nhau:
+In `ComponentFlow`, a default value and an already-known result are two different concepts:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `defaultValue(value)` | Đưa ra giá trị khởi đầu để người dùng có thể giữ hoặc sửa |
-| `resultValue(value)` | Cung cấp một kết quả đã có cho component |
-| `resultMode(ResultMode.VERIFY)` | Chạy component để người dùng xác nhận hoặc chỉnh sửa kết quả đã cung cấp; component thường dùng result làm giá trị mặc định |
-| `resultMode(ResultMode.ACCEPT)` | Chấp nhận ngay `resultValue` và bỏ qua việc chạy component |
+| `defaultValue(value)` | Provides an initial value that the user can keep or edit |
+| `resultValue(value)` | Supplies an existing result for the component |
+| `resultMode(ResultMode.VERIFY)` | Runs the component so the user confirms or edits the supplied result; the component typically uses the result as the default value |
+| `resultMode(ResultMode.ACCEPT)` | Immediately accepts `resultValue` and skips running the component |
 
-`ResultMode` có hai giá trị trong API 3.4.x:
+`ResultMode` has two values in the 3.4.x API:
 
-- `VERIFY`: xác minh `resultValue` qua giao diện component. Component thường đặt kết quả đó làm giá trị mặc định để người dùng tiếp tục.
-- `ACCEPT`: chấp nhận trực tiếp `resultValue`, bỏ qua vòng nhập và đặt kết quả đó vào context.
+- `VERIFY`: verifies `resultValue` through the component UI. The component typically sets that result as the default value for the user to continue.
+- `ACCEPT`: directly accepts `resultValue`, skipping the input loop and placing that result into the context.
 
-Ví dụ xác nhận lại tên đã lưu:
+Example re-confirming a saved name:
 
 ```java
 import org.springframework.shell.component.flow.ResultMode;
 
 builder.withStringInput("displayName")
-        .name("Tên hiển thị")
+        .name("Display name")
         .resultValue(existingName)
         .resultMode(ResultMode.VERIFY)
         .and();
 ```
 
-Nếu muốn bỏ qua câu hỏi và dùng kết quả đã có:
+If you want to skip the prompt and use the existing result:
 
 ```java
 builder.withStringInput("displayName")
-        .name("Tên hiển thị")
+        .name("Display name")
         .resultValue(existingName)
         .resultMode(ResultMode.ACCEPT)
         .and();
 ```
 
-Không dùng `resultValue(...)` thay cho `defaultValue(...)` khi mục tiêu chỉ là gợi ý một giá trị ban đầu. `resultValue` thể hiện rằng ứng dụng đã có kết quả và muốn xác minh hoặc chấp nhận nó theo `ResultMode`.
+Do not use `resultValue(...)` in place of `defaultValue(...)` when the goal is only to suggest an initial value. `resultValue` indicates that the application already has a result and wants to verify or accept it according to `ResultMode`.
 
-## Xử lý kết quả và trường hợp người dùng không nhập
+## Handling results and cases where the user enters nothing
 
-Sau khi component chạy, hãy xử lý kết quả trước khi gọi service:
+After the component runs, process the result before calling the service:
 
 ```java
 String value = context.getResultValue();
 
 if (!StringUtils.hasText(value)) {
-    return "Bạn cần nhập giá trị trước khi tiếp tục.";
+    return "You need to enter a value before continuing.";
 }
 
 String normalized = value.trim();
 if (normalized.length() > 120) {
-    return "Giá trị không được vượt quá 120 ký tự.";
+    return "Value must not exceed 120 characters.";
 }
 
 configurationService.updateLabel(normalized);
 ```
 
-Trong flow nhiều bước, có thể dùng `preHandler(...)` để chuẩn bị context trước khi chạy và `postHandler(...)` để xử lý context sau khi component kết thúc. `next(...)` cho phép quyết định component tiếp theo dựa trên giá trị vừa nhập; trả `null` hoặc ID không tồn tại sẽ kết thúc flow.
+In a multi-step flow, you can use `preHandler(...)` to prepare the context before running and `postHandler(...)` to process the context after the component finishes. `next(...)` allows deciding the next component based on the value just entered; returning `null` or a nonexistent ID terminates the flow.
 
-Với Spring Shell 3.4.x, `StringInputSpec` cung cấp `defaultValue`, `maskCharacter`, `renderer`, `template`, `preHandler`, `postHandler`, `resultValue`, `resultMode`, `storeResult` và `next`. Không nên mặc định có builder method `required()` trong mọi bản 3.4.x; nếu trường bắt buộc, hãy kiểm tra chuỗi sau khi nhập và trả thông báo phù hợp.
+In Spring Shell 3.4.x, `StringInputSpec` provides `defaultValue`, `maskCharacter`, `renderer`, `template`, `preHandler`, `postHandler`, `resultValue`, `resultMode`, `storeResult`, and `next`. Do not assume a `required()` builder method exists in every 3.4.x release; if a field is required, check the string after input and return an appropriate message.
 
-## Giới hạn trong non-interactive mode
+## Limitations in non-interactive mode
 
-`StringInput` cần terminal có khả năng nhận tương tác từ người dùng. Khi command chạy trong CI, script hoặc tiến trình không có TTY, không thể giả định người dùng sẽ trả lời prompt.
+`StringInput` requires a terminal capable of receiving user interaction. When a command runs in CI, a script, or a process without a TTY, you cannot assume a user will answer prompts.
 
-`AbstractComponent.hasTty()` là phương thức `protected`, dành cho logic nội bộ của component; command bên ngoài không thể gọi trực tiếp để kiểm tra. Với command cần hỗ trợ cả người dùng lẫn automation, hãy thiết kế nhánh non-interactive rõ ràng theo cấu hình runner của ứng dụng và cung cấp option command-line để truyền giá trị trong script. Chỉ mở `StringInput` trong nhánh tương tác khi người dùng có thể trả lời prompt.
+`AbstractComponent.hasTty()` is a `protected` method intended for internal component logic; external commands cannot call it directly to check. For commands that need to support both interactive users and automation, design a clear non-interactive branch according to the application's runner configuration and provide command-line options to pass values in scripts. Only open `StringInput` in the interactive branch when the user can answer prompts.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Quên `setResourceLoader` hoặc `setTemplateExecutor` | Template mặc định có thể không được nạp đúng | Thiết lập hai dependency trước `run(...)` |
-| Đọc `getInput()` sau khi component kết thúc để lấy kết quả | Có thể đọc nội dung trung gian thay vì kết quả cuối | Dùng `getResultValue()` |
-| Coi default value là kết quả đã xác thực | Dữ liệu mặc định có thể không còn phù hợp với quy tắc hiện tại | Kiểm tra kết quả sau khi nhập |
-| Dùng `resultValue` thay cho `defaultValue` | Component có thể chạy theo chế độ xác minh hoặc chấp nhận kết quả | Chọn đúng API và `ResultMode` |
-| Không kiểm tra chuỗi trắng | Dữ liệu rỗng được lưu như tên hoặc nhãn hợp lệ | Dùng `StringUtils.hasText` và chuẩn hóa theo quy tắc |
-| Nghĩ `maskCharacter` mã hóa dữ liệu | Giá trị thật vẫn có trong context và bộ nhớ | Chỉ xem mask là bảo vệ hiển thị; không log hoặc echo dữ liệu thật |
-| Gọi `StringInput` trong CI không có TTY | Command có thể không nhận được input | Dùng option hoặc nhánh xử lý non-interactive |
-| Dùng một `ComponentFlow.Builder` mutable cho nhiều flow mà không reset | Cấu hình component trước có thể ảnh hưởng flow sau | Clone và reset builder trước khi khai báo flow mới |
-| Ghi đè kết quả bằng custom renderer | Người dùng thấy dữ liệu không phản ánh trạng thái thực | Chỉ trình bày context; để component quản lý input/result |
+| Forgetting `setResourceLoader` or `setTemplateExecutor` | Default template may fail to load properly | Set both dependencies before `run(...)` |
+| Reading `getInput()` after component completion to get the result | May read intermediate content instead of the final result | Use `getResultValue()` |
+| Treating the default value as a validated result | Default data may no longer satisfy current rules | Validate the result after input |
+| Using `resultValue` instead of `defaultValue` | Component may run in verify or accept mode for an existing result | Choose the right API and `ResultMode` |
+| Not checking blank strings | Empty data is saved as a valid name or label | Use `StringUtils.hasText` and normalize per rules |
+| Thinking `maskCharacter` encrypts data | Real value remains in context and memory | Treat masking as display protection only; do not log or echo the real data |
+| Invoking `StringInput` in CI without a TTY | Command may fail to receive input | Use options or a non-interactive handling branch |
+| Using one mutable `ComponentFlow.Builder` for multiple flows without resetting | Previous component config may affect later flows | Clone and reset the builder before declaring a new flow |
+| Overwriting results with a custom renderer | User sees data that does not reflect actual state | Only render the context; let the component manage input/result |
 
-## Kiểm thử `StringInput`
+## Testing `StringInput`
 
-Kiểm thử nên bao gồm giá trị mặc định, dữ liệu người dùng nhập và cách command xử lý kết quả:
+Testing should cover default values, user-entered data, and how the command processes results:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Có default value | Context nhận đúng giá trị mặc định và renderer hiển thị phù hợp |
-| Không có default value | `getDefaultValue()` trả `null` |
-| Người dùng thay đổi giá trị | `getResultValue()` chứa giá trị cuối cùng |
-| Người dùng giữ giá trị gợi ý | Kết quả theo đúng hành vi mặc định của component |
-| Chuỗi rỗng hoặc whitespace | Command từ chối nếu nghiệp vụ yêu cầu nội dung |
-| Mask bật | Input/result được hiển thị bằng ký tự che |
-| Renderer tùy chỉnh | Nhãn, input, default và result được trình bày đúng |
-| Flow nhiều trường | Kết quả được lưu theo từng ID trong `ComponentContext` |
-| `ResultMode.VERIFY` | Giá trị đã có được đưa vào bước xác minh |
-| `ResultMode.ACCEPT` | Component bỏ qua nhập liệu và chấp nhận kết quả |
-| Không có TTY | Command dùng fallback hoặc báo cần terminal tương tác |
+| With default value | Context receives the default value properly and renderer displays it appropriately |
+| Without default value | `getDefaultValue()` returns `null` |
+| User modifies value | `getResultValue()` contains the final value |
+| User keeps suggested value | Result follows the component's default behavior |
+| Empty string or whitespace | Command rejects if business rules require content |
+| Masking enabled | Input/result is rendered with the mask character |
+| Custom renderer | Label, input, default, and result are presented properly |
+| Multi-field flow | Results are stored under each ID in `ComponentContext` |
+| `ResultMode.VERIFY` | Existing value is passed into the verification step |
+| `ResultMode.ACCEPT` | Component skips input and accepts the result |
+| No TTY | Command uses fallback or reports that an interactive terminal is required |
 
-Đối với unit test, có thể kiểm tra renderer và phần kiểm tra chuỗi bằng context tạo sẵn. Với hành vi nhập phím, default value và TTY, nên dùng test harness terminal của Spring Shell để chạy component trong môi trường terminal mô phỏng. Unit test chỉ tạo context không chứng minh người dùng thực sự có thể sửa hoặc chấp nhận giá trị trong REPL.
+For unit tests, you can test the renderer and string validation using a pre-constructed context. For key input, default value, and TTY behavior, use Spring Shell's terminal test harness to run the component in a simulated terminal environment. A unit test that merely constructs a context does not prove the user can actually edit or accept values in the REPL.
 
-## Quy trình sử dụng `StringInput`
+## Workflow for using `StringInput`
 
-1. Xác định dữ liệu cần hỏi là một chuỗi đơn hay một phần của wizard nhiều trường.
-2. Với một trường đơn, tạo `StringInput` bằng terminal, tên trường và default value.
-3. Thiết lập `ResourceLoader` và `TemplateExecutor`, sau đó gọi `run(StringInputContext.empty())`.
-4. Đọc `getResultValue()` và kiểm tra null, chuỗi trắng, độ dài hoặc định dạng.
-5. Nếu cần che ký tự, dùng `setMaskCharacter()` và không echo giá trị thật.
-6. Nếu cần nhiều trường, dùng `ComponentFlow.Builder`, đặt ID và `defaultValue()` cho từng `StringInputSpec`.
-7. Phân biệt `defaultValue`, `resultValue` và `ResultMode` khi xác minh dữ liệu đã có.
-8. Kiểm thử cả terminal tương tác lẫn trường hợp không có TTY.
+1. Determine whether the data to ask is a single string or part of a multi-field wizard.
+2. For a single field, create `StringInput` with the terminal, field name, and default value.
+3. Set `ResourceLoader` and `TemplateExecutor`, then call `run(StringInputContext.empty())`.
+4. Read `getResultValue()` and validate null, blank string, length, or format.
+5. If character masking is needed, use `setMaskCharacter()` and do not echo the real value.
+6. If multiple fields are needed, use `ComponentFlow.Builder`, setting the ID and `defaultValue()` for each `StringInputSpec`.
+7. Distinguish `defaultValue`, `resultValue`, and `ResultMode` when verifying existing data.
+8. Test both interactive terminal sessions and non-TTY scenarios.
 
-`StringInput` giúp command hỏi một chuỗi ngay trong terminal và đưa ra giá trị mặc định để giảm thao tác nhập. Khi cần nhiều câu hỏi, `ComponentFlow` gom các trường thành một luồng và lưu kết quả theo ID. Hãy luôn kiểm tra kết quả trước khi lưu dữ liệu, dùng mask đúng mục đích và cung cấp đường chạy khác cho script không có terminal tương tác.
+`StringInput` enables commands to ask for a string directly in the terminal and suggest a default value to reduce typing. When multiple questions are needed, `ComponentFlow` combines fields into one flow and stores results by ID. Always validate results before saving data, use masking for its intended purpose, and provide an alternate path for scripts without an interactive terminal.
 
-## Tài liệu tham khảo
+## References
 
 - [StringInput API – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/StringInput.html)
 - [StringInputContext API – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/StringInput.StringInputContext.html)

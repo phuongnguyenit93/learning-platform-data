@@ -1,49 +1,49 @@
-# Chia sẻ `SecurityContext` và yêu cầu tương thích kiểu principal
+# Sharing `SecurityContext` and Principal Type Compatibility Requirements
 
-Khi nhiều ứng dụng Spring dùng chung session repository, một ứng dụng có thể tạo session sau đăng nhập và ứng dụng khác đọc lại session đó qua cùng session ID. Nếu session chứa `SecurityContext`, ứng dụng thứ hai có thể khôi phục `Authentication` và nhận diện người dùng đã đăng nhập. Cách làm này chỉ hoạt động ổn định khi các ứng dụng thống nhất cách lưu session, cookie, serializer và kiểu dữ liệu principal được lưu trong `SecurityContext`.
+When multiple Spring applications share a session repository, one application can create a session after login and another application can read that session back using the same session ID. If the session contains a `SecurityContext`, the second application can restore `Authentication` and recognize the logged-in user. This approach only works reliably when the applications agree on session storage, cookies, serializer, and the principal data type stored inside `SecurityContext`.
 
-Chia sẻ Redis/JDBC không tự làm cho mọi `SecurityContext` tương thích. Session có thể được tìm thấy nhưng quá trình deserialize thất bại vì thiếu class principal, `serialVersionUID` khác nhau hoặc cấu trúc object thay đổi. Ngay cả khi deserialize thành công, code ứng dụng vẫn có thể lỗi nếu ứng dụng B ép kiểu principal sang một class riêng mà ứng dụng A đã lưu. Cần thiết kế một hợp đồng principal ổn định, triển khai cùng phiên bản tương thích ở mọi ứng dụng và kiểm thử round-trip giữa các ứng dụng thật.
+Sharing Redis/JDBC does not automatically make every `SecurityContext` compatible. The session may be found while deserialization fails due to a missing principal class, differing `serialVersionUID`, or changed object structure. Even if deserialization succeeds, application code can still fail if application B casts the principal to its own class instead of the one application A stored. You must design a stable principal contract, deploy compatible versions across all applications, and test round-trips between real applications.
 
-## 1. `SecurityContext` nằm trong session như thế nào?
+## 1. How Does `SecurityContext` Live in the Session?
 
-Spring Security dùng `SecurityContext` để giữ thông tin xác thực hiện tại. Đối tượng này chứa `Authentication`, thường gồm principal, authorities, details và trạng thái xác thực. Trong mô hình Servlet stateful, `HttpSessionSecurityContextRepository` là implementation phổ biến để lưu và tải `SecurityContext` từ `HttpSession`.
+Spring Security uses `SecurityContext` to hold the current authentication information. This object contains `Authentication`, which typically includes principal, authorities, details, and authenticated status. In the stateful Servlet model, `HttpSessionSecurityContextRepository` is the standard implementation for saving and loading `SecurityContext` from `HttpSession`.
 
 ```mermaid
 flowchart TD
-    A[Application A: đăng nhập] --> B[Authentication]
+    A[Application A: login] --> B[Authentication]
     B --> C[SecurityContext]
     C --> D[HttpSessionSecurityContextRepository]
     D --> E[Spring Session HttpSession]
     E --> F[(Shared Redis/JDBC repository)]
-    G[Application B: request cùng cookie] --> F
-    F --> H[Session và SecurityContext]
+    G[Application B: request with same cookie] --> F
+    F --> H[Session and SecurityContext]
     H --> I[HttpSessionSecurityContextRepository]
     I --> J[Authentication principal + authorities]
-    J --> K[Authorization trong Application B]
+    J --> K[Authorization in Application B]
 ```
 
-Trong Spring Session, `HttpSession` là abstraction được lưu ở kho dùng chung. Cookie thường mang session ID để các ứng dụng tìm cùng session. Nếu ứng dụng A và B cùng truy cập repository và cùng nhận diện session ID, B có thể tải attribute `SPRING_SECURITY_CONTEXT` do A lưu.
+In Spring Session, `HttpSession` is an abstraction backed by the shared store. A cookie usually carries the session ID so applications locate the same session. If applications A and B access the same repository and recognize the same session ID, B can load the `SPRING_SECURITY_CONTEXT` attribute saved by A.
 
-Điều này không có nghĩa ứng dụng B tự động tin cậy A. B đang nhận một đối tượng xác thực được lưu trong kho dùng chung. Nếu hai ứng dụng không cùng trust boundary hoặc không có cùng chính sách xác thực, chia sẻ SecurityContext có thể mở rộng quyền vượt quá thiết kế ban đầu.
+This does not mean application B automatically trusts A. B is receiving an authentication object stored in the shared store. If the two applications do not share the same trust boundary or authentication policy, sharing `SecurityContext` can grant privileges beyond the original design.
 
-## 2. Điều kiện để hai ứng dụng nhìn thấy cùng session
+## 2. Conditions for Two Applications to See the Same Session
 
-Trước khi xem xét kiểu principal, cần bảo đảm hai ứng dụng thực sự trỏ đến cùng một session:
+Before examining the principal type, ensure both applications actually point to the same session:
 
-- Cùng Redis deployment hoặc cùng database/schema chứa Spring Session.
-- Cùng Redis namespace hoặc cùng tên bảng/schema JDBC.
-- Cùng session ID cookie name và cookie scope phù hợp.
-- Cùng hiểu về serialization và phiên bản cấu trúc session.
-- Cùng chính sách timeout, invalidate và session ID rotation.
-- Các filter của Spring Session được đăng ký đúng trong cả hai ứng dụng.
+- Same Redis deployment or same database/schema hosting Spring Session.
+- Same Redis namespace or same JDBC table/schema name.
+- Same session ID cookie name and matching cookie scope.
+- Shared understanding of serialization and session structure version.
+- Consistent timeout, invalidation, and session ID rotation policies.
+- Spring Session filters properly registered in both applications.
 
-Ví dụ hai ứng dụng `portal.example.com` và `billing.example.com` có thể dùng cookie chung tên `APPSESSION`, domain `example.com`, path `/` và một Redis namespace chung. Trình duyệt gửi cookie đó đến cả hai host theo domain scope; mỗi ứng dụng dùng session ID để đọc cùng session trong Redis.
+For example, two applications `portal.example.com` and `billing.example.com` can use a shared cookie named `APPSESSION`, domain `example.com`, path `/`, and a shared Redis namespace. The browser sends that cookie to both hosts according to domain scope; each application uses the session ID to read the same session in Redis.
 
-Cookie domain chỉ quyết định trình duyệt gửi cookie đến host nào. Nó không kết nối hai repository khác nhau và không bảo đảm ứng dụng B có thể deserialize dữ liệu của A.
+The cookie domain only decides which hosts receive the cookie from the browser. It does not connect two different repositories and does not guarantee application B can deserialize A's data.
 
-### Ví dụ cấu hình cookie
+### Cookie Configuration Example
 
-Với Servlet Spring Session, có thể cấu hình `DefaultCookieSerializer`:
+With Servlet Spring Session, you can configure `DefaultCookieSerializer`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -68,13 +68,13 @@ class SharedSessionCookieConfiguration {
 }
 ```
 
-Đây là cấu hình minh họa cho hai ứng dụng cùng miền gốc và chạy HTTPS. Chỉ chia sẻ cookie trên domain cha nếu tất cả subdomain được phép nhận credential này và nằm trong cùng trust boundary. Nếu một subdomain ít tin cậy bị chiếm quyền, cookie domain rộng có thể làm tăng phạm vi ảnh hưởng.
+This is an illustrative configuration for two applications under the same root domain running HTTPS. Only share cookies across a parent domain if all subdomains are permitted to receive this credential and reside within the same trust boundary. If a less-trusted subdomain is compromised, a domain-wide cookie can expand the blast radius.
 
-## 3. `SecurityContextRepository` phải tương thích
+## 3. `SecurityContextRepository` Must Be Compatible
 
-Trong Servlet stack, `HttpSessionSecurityContextRepository` lưu `SecurityContext` vào `HttpSession` và tải lại ở request sau. Hai ứng dụng muốn chia sẻ cùng SecurityContext cần có cấu hình lưu trữ tương thích.
+In the Servlet stack, `HttpSessionSecurityContextRepository` saves `SecurityContext` to `HttpSession` and reloads it on subsequent requests. Two applications aiming to share the same `SecurityContext` must have compatible storage configurations.
 
-Có thể khai báo repository rõ ràng:
+You can declare the repository explicitly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -92,51 +92,51 @@ class SecurityContextConfiguration {
 }
 ```
 
-Sau đó gắn repository vào cấu hình security chain theo API của phiên bản Spring Security đang dùng:
+Then attach the repository to the security chain configuration according to the API of your Spring Security version:
 
 ```java
 http.securityContext(context -> context
         .securityContextRepository(securityContextRepository));
 ```
 
-Ví dụ trên thể hiện ý tưởng dùng cùng loại repository. Ứng dụng thực tế cần kiểm tra quy tắc bean và filter chain, đặc biệt nếu có nhiều `SecurityFilterChain`, custom authentication filter hoặc cấu hình explicit-save. Trong các phiên bản Spring Security hiện đại, thành phần xác thực tùy chỉnh có thể cần gọi `SecurityContextRepository.saveContext(...)` rõ ràng; chỉ đặt `SecurityContextHolder` không bảo đảm context đã được lưu cho request tiếp theo.
+The example above illustrates using the same repository type. Real applications must check bean and filter chain rules, especially when there are multiple `SecurityFilterChain` beans, custom authentication filters, or explicit-save configurations. In modern Spring Security versions, custom authentication components may need to call `SecurityContextRepository.saveContext(...)` explicitly; merely setting `SecurityContextHolder` does not guarantee the context is persisted for the next request.
 
-Nếu một ứng dụng dùng `NullSecurityContextRepository`, `RequestAttributeSecurityContextRepository` hoặc một repository stateless khác, nó sẽ không có cùng hành vi lưu SecurityContext vào session. Cần kiểm tra repository thực tế của từng filter chain thay vì suy luận từ việc cả hai ứng dụng đều có Spring Security.
+If one application uses `NullSecurityContextRepository`, `RequestAttributeSecurityContextRepository`, or another stateless repository, it will not share the behavior of saving `SecurityContext` to the session. Inspect the actual repository of each filter chain instead of assuming it from the fact that both applications include Spring Security.
 
-## 4. Principal là phần dễ gây lỗi tương thích nhất
+## 4. The Principal Is the Most Error-Prone Compatibility Point
 
-Principal thường được truy cập qua `Authentication.getPrincipal()`. Kiểu thực tế phụ thuộc cơ chế xác thực:
+The principal is typically accessed via `Authentication.getPrincipal()`. Its runtime type depends on the authentication mechanism:
 
-| Cơ chế | Principal thường gặp |
+| Mechanism | Typical principal |
 |---|---|
-| Username/password | `UserDetails` implementation hoặc username `String` |
+| Username/password | `UserDetails` implementation or username `String` |
 | OAuth2 Login | `OAuth2User` implementation |
 | OpenID Connect | `OidcUser` implementation |
-| JWT resource server | `Jwt` hoặc principal wrapper tương ứng |
-| Custom authentication | Class do ứng dụng tự định nghĩa |
+| JWT resource server | `Jwt` or corresponding principal wrapper |
+| Custom authentication | Application-defined class |
 
-Giả sử ứng dụng A lưu `com.acme.portal.PortalUserPrincipal`, nhưng ứng dụng B chỉ có class `com.acme.billing.BillingUserPrincipal`. B không thể tự chuyển object A thành class B chỉ vì hai class có cùng field `id`, `username` và `roles`.
+Suppose application A stores `com.acme.portal.PortalUserPrincipal`, while application B only has the class `com.acme.billing.BillingUserPrincipal`. B cannot automatically convert A's object into class B simply because both classes happen to have `id`, `username`, and `roles` fields.
 
-Nếu dùng Java serialization, class name và cấu trúc serialized object có ý nghĩa. Nếu dùng JSON serializer, type metadata và mapping cấu trúc cũng phải được định nghĩa rõ. Tương thích không chỉ là hai class có field giống nhau; cần hợp đồng serialization ổn định và cách ánh xạ sang kiểu mà ứng dụng B hiểu.
+With Java serialization, the class name and serialized object structure matter. With a JSON serializer, type metadata and structural mapping must also be explicitly defined. Compatibility is not merely two classes having similar fields; it requires a stable serialization contract and a mapping to types that application B understands.
 
-## 5. Các dạng lỗi khi principal không tương thích
+## 5. Failure Modes When Principals Are Incompatible
 
-| Tình huống | Lỗi có thể gặp | Nguyên nhân |
+| Scenario | Possible error | Cause |
 |---|---|---|
-| Ứng dụng B không có class principal của A | `ClassNotFoundException` khi deserialize | Class chỉ tồn tại trong artifact A |
-| Cùng tên class nhưng serialized form không tương thích | `InvalidClassException` | `serialVersionUID` hoặc cấu trúc serialized thay đổi |
-| Deserialize thành công nhưng code ép kiểu sang class khác | `ClassCastException` | Principal runtime không phải kiểu B mong đợi |
-| B dùng interface chung nhưng principal A không triển khai | `ClassCastException` hoặc lỗi kiểm tra kiểu | Hợp đồng principal không thống nhất |
-| Authority được serialize nhưng B hiểu role khác | Truy cập bị từ chối hoặc cấp quyền sai | Quy ước authority không tương thích |
-| JSON type metadata trỏ đến class không có ở B | Lỗi mapping/deserialization | Serializer và type registry không đồng nhất |
+| Application B lacks A's principal class | `ClassNotFoundException` on deserialization | Class exists only in artifact A |
+| Same class name but incompatible serialized form | `InvalidClassException` | `serialVersionUID` or serialized structure changed |
+| Deserialization succeeds but code casts to another class | `ClassCastException` | Runtime principal is not the type B expects |
+| B uses a shared interface but A's principal does not implement it | `ClassCastException` or type check failure | Inconsistent principal contract |
+| Authorities serialize but B interprets roles differently | Access denied or incorrect privilege grant | Incompatible authority conventions |
+| JSON type metadata points to a class missing in B | Mapping/deserialization error | Desynchronized serializer and type registry |
 
-Các lỗi này có thể chỉ xuất hiện khi request được load ở ứng dụng B, nên một ứng dụng đơn lẻ vẫn chạy bình thường. Cần kiểm thử chéo ứng dụng trước khi rollout.
+These errors may appear only when a request is loaded in application B, so either application in isolation still runs fine. Perform cross-application testing before rollout.
 
-## 6. Dùng một principal contract ổn định
+## 6. Use a Stable Principal Contract
 
-Một giải pháp là đặt kiểu principal dùng chung trong một thư viện contract nhỏ, được các ứng dụng cùng phụ thuộc. Hợp đồng nên chứa dữ liệu định danh và thuộc tính cần thiết, không chứa entity persistence hoặc object phụ thuộc framework cụ thể.
+One solution is to place the shared principal type in a small contract library that all applications depend on. The contract should contain only the identity data and required attributes, without persistence entities or framework-specific objects.
 
-Ví dụ:
+For example:
 
 ```java
 import java.io.Serializable;
@@ -150,15 +150,15 @@ public record SharedPrincipal(
 }
 ```
 
-Các ứng dụng A và B cùng sử dụng một phiên bản tương thích của thư viện contract. Cả hai hiểu `subjectId` là định danh ổn định, `tenantId` xác định phạm vi tenant và `authorities` là tập quyền theo một quy ước thống nhất.
+Applications A and B depend on compatible versions of the contract library. Both interpret `subjectId` as the stable identifier, `tenantId` as the tenant scope, and `authorities` as the permission set following a unified convention.
 
-Nếu dùng Java serialization, phải quản lý khả năng tương thích serialized form, gồm `serialVersionUID` nếu class không phải record hoặc khi cần kiểm soát rõ. Với record và Java serialization, vẫn cần quản lý thay đổi schema/field và kiểm thử giữa các phiên bản JDK/runtime được hỗ trợ. `Serializable` chỉ cho phép serialize theo cơ chế Java; nó không tự bảo đảm tương thích phiên bản hoặc an toàn khi deserialize dữ liệu không tin cậy.
+If using Java serialization, you must manage serialized-form compatibility, including `serialVersionUID` for non-record classes or where explicit control is required. Even with records and Java serialization, schema/field changes must be managed and tested across supported JDK/runtime versions. `Serializable` only enables Java serialization; it does not automatically guarantee version compatibility or safety when deserializing untrusted data.
 
-Không đưa password, refresh token, private key hoặc credential thô vào principal contract. Nếu `Authentication` có credential tạm thời, cần bảo đảm credential được xóa sau xác thực theo chính sách của Spring Security.
+Do not include passwords, refresh tokens, private keys, or raw credentials in the principal contract. If `Authentication` holds temporary credentials, ensure they are erased after authentication according to Spring Security policy.
 
-## 7. Dùng interface chung không tự giải quyết serialization
+## 7. Using a Shared Interface Does Not Solve Serialization by Itself
 
-Có thể định nghĩa interface:
+You might define an interface:
 
 ```java
 public interface SharedPrincipalView {
@@ -168,214 +168,214 @@ public interface SharedPrincipalView {
 }
 ```
 
-Interface giúp code nghiệp vụ phụ thuộc abstraction thay vì class cụ thể. Tuy nhiên, nếu session chứa object `PortalPrincipal` thì ứng dụng B vẫn cần deserialize class `PortalPrincipal` trước khi ép kiểu sang `SharedPrincipalView`. Vì vậy, interface không thay thế việc chia sẻ class implementation hoặc dùng serializer có mapping rõ ràng.
+An interface decouples business code from a concrete class. However, if the session contains a `PortalPrincipal` object, application B still has to deserialize the `PortalPrincipal` class before casting it to `SharedPrincipalView`. Therefore, an interface does not replace sharing the implementation class or using a serializer with explicit mapping.
 
-Các lựa chọn thường dùng:
+Common options:
 
-1. **Chia sẻ cùng class principal:** các ứng dụng phụ thuộc cùng thư viện và phiên bản tương thích.
-2. **Dùng principal chuẩn của Spring Security:** chỉ khi mọi ứng dụng thực sự dùng cùng implementation và cùng semantics.
-3. **Lưu DTO/claim ổn định:** serializer ánh xạ một schema chung thành kiểu nội bộ của từng ứng dụng, thay vì deserialize class ứng dụng A trực tiếp.
-4. **Không chia sẻ SecurityContext:** dùng OIDC/OAuth2 hoặc cơ chế SSO để mỗi ứng dụng tự xác thực token và tạo Authentication riêng.
+1. **Share the same principal class:** applications depend on the same library and compatible versions.
+2. **Use a standard Spring Security principal:** only when every application genuinely uses the same implementation and semantics.
+3. **Store stable DTOs/claims:** the serializer maps a shared schema into each application's internal type instead of deserializing application A's class directly.
+4. **Do not share `SecurityContext`:** use OIDC/OAuth2 or an SSO mechanism so each application validates tokens and builds its own `Authentication`.
 
-Lựa chọn cuối thường giảm coupling khi các ứng dụng có vòng đời phát hành và quyền truy cập khác nhau. Chia sẻ session phù hợp hơn khi các ứng dụng thuộc cùng một hệ thống, cùng trust boundary và có thể phối hợp nâng cấp.
+The last option usually reduces coupling when applications have independent release lifecycles and access models. Session sharing fits better when applications belong to one system, share a trust boundary, and can coordinate upgrades.
 
-## 8. Tương thích `Authentication` và `GrantedAuthority`
+## 8. `Authentication` and `GrantedAuthority` Compatibility
 
-Không chỉ principal cần tương thích. Toàn bộ object graph của `SecurityContext` có thể chứa:
+More than just the principal needs to be compatible. The entire `SecurityContext` object graph may contain:
 
-- Implementation `Authentication`.
+- `Authentication` implementation.
 - Principal.
-- Collection các `GrantedAuthority`.
+- Collection of `GrantedAuthority` instances.
 - Authentication details.
-- Các attribute của principal như OAuth2 claims.
-- Object tùy chỉnh do authentication provider hoặc filter tạo.
+- Principal attributes such as OAuth2 claims.
+- Custom objects created by authentication providers or filters.
 
-Nếu `GrantedAuthority` implementation tùy chỉnh chỉ có trong ứng dụng A, ứng dụng B cũng cần class đó hoặc serializer mapping phù hợp. Nếu ứng dụng A dùng authority `ROLE_BILLING_ADMIN` nhưng B dùng `BILLING_ADMIN`, deserialize có thể thành công nhưng authorization decision khác nhau.
+If a custom `GrantedAuthority` implementation exists only in application A, application B also needs that class or an appropriate serializer mapping. If application A uses authority `ROLE_BILLING_ADMIN` while B expects `BILLING_ADMIN`, deserialization may succeed while authorization decisions diverge.
 
-Nên thống nhất:
+You should standardize:
 
-- Tên authority và quy tắc tiền tố `ROLE_`.
-- Cách biểu diễn scope, permission và tenant role.
-- Kiểu dữ liệu authority trong serialized form.
-- Cách xử lý authority không còn tồn tại sau khi quyền người dùng thay đổi.
-- Phiên bản contract và quy trình rollout khi thêm/bỏ quyền.
+- Authority names and `ROLE_` prefix conventions.
+- How scopes, permissions, and tenant roles are represented.
+- Authority data types in the serialized form.
+- How stale authorities are handled after user permissions change.
+- Contract versioning and rollout steps when adding/removing permissions.
 
-Ứng dụng B không nên tin mọi authority chỉ vì chúng được lưu trong session chung. Cần xác định liệu B có chấp nhận authority do A cấp hay phải ánh xạ/kiểm tra lại theo policy riêng.
+Application B should not blindly trust every authority just because it was stored in the shared session. Decide whether B accepts A-issued authorities or re-maps/re-validates them under its own policy.
 
-## 9. Java serialization và yêu cầu classpath
+## 9. Java Serialization and Classpath Requirements
 
-Nếu repository dùng Java serialization, ứng dụng đọc session cần có class tương ứng trên classpath và tương thích với serialized form được ghi. Một số nguyên nhân lỗi phổ biến:
+If the repository uses Java serialization, the reading application must have the corresponding classes on its classpath matching the written serialized form. Common failure causes include:
 
-- Class principal được đổi package hoặc tên.
-- Field bị xóa/đổi kiểu mà không có chiến lược tương thích.
-- `serialVersionUID` thay đổi.
-- Một field tham chiếu tới class chỉ có trong ứng dụng A.
-- Ứng dụng A và B chạy phiên bản thư viện principal khác nhau trong rolling deployment.
-- Class có `readObject`/custom serialization thay đổi hành vi.
+- Principal class moved to another package or renamed.
+- Fields removed or retyped without a compatibility strategy.
+- `serialVersionUID` changed.
+- A field referencing a class that exists only in application A.
+- Applications A and B running different versions of the principal library during a rolling deployment.
+- Classes with `readObject`/custom serialization changing behavior.
 
-Không nên serialize trực tiếp JPA entity hoặc object graph lớn làm principal. Entity có thể chứa lazy proxy, quan hệ vòng, class enhancement hoặc field không cần thiết. Hãy ánh xạ sang một principal DTO nhỏ, ổn định và có dữ liệu tối thiểu.
+Do not serialize JPA entities or large object graphs directly as the principal. Entities may contain lazy proxies, circular references, class enhancements, or unnecessary fields. Map them to a small, stable principal DTO with minimal data.
 
-### Rolling deployment và mixed versions
+### Rolling Deployments and Mixed Versions
 
-Trong thời gian rollout, node A có thể ghi session bằng phiên bản contract mới trong khi node B vẫn chạy phiên bản cũ. Nếu B không hiểu serialized form mới, request được load trên B sẽ lỗi.
+During rollout, node A may write sessions using the new contract version while node B is still running the old version. If B cannot understand the new serialized form, requests routed to B will fail.
 
-Quy trình an toàn nên dùng expand/contract:
+A safe process should follow expand/contract:
 
-1. Phát hành phiên bản có thể đọc cả schema cũ và mới nếu cần.
-2. Triển khai thư viện contract tương thích lên toàn bộ node.
-3. Chỉ sau khi mọi node đọc được định dạng mới, bắt đầu ghi field/type mới.
-4. Theo dõi session cũ và chờ chúng hết hạn hoặc migrate có kiểm soát.
-5. Gỡ hỗ trợ định dạng cũ trong release sau khi không còn session cũ.
+1. Release a version capable of reading both old and new schemas if necessary.
+2. Deploy the compatible contract library across all nodes.
+3. Only after every node can read the new format, start writing new fields/types.
+4. Monitor old sessions and wait for them to expire or perform a controlled migration.
+5. Remove support for the old format in a subsequent release once no old sessions remain.
 
-Nếu không thể bảo đảm đọc chéo phiên bản, chọn chiến lược invalidate session trong thời gian nâng cấp và yêu cầu người dùng đăng nhập lại. Đây là quyết định sản phẩm/bảo mật cần thông báo trước, không nên để lỗi deserialize xảy ra ngẫu nhiên.
+If cross-version readability cannot be maintained, adopt a strategy to invalidate sessions during the upgrade and require users to log in again. This is a product/security decision that should be communicated upfront rather than letting random deserialization failures occur.
 
-## 10. JSON serializer và type metadata
+## 10. JSON Serializers and Type Metadata
 
-JSON có thể giúp chia sẻ dữ liệu qua schema rõ ràng hơn, nhưng không tự giải quyết tương thích. Nếu JSON serializer ghi class metadata đầy đủ, ứng dụng B vẫn cần biết cách ánh xạ type đó. Nếu serializer dùng default typing quá rộng, dữ liệu deserialize có thể mở ra rủi ro polymorphic deserialization và gadget chain khi kho lưu trữ bị ghi bởi nguồn không tin cậy.
+JSON can make data sharing more explicit through clear schemas, but it does not automatically solve compatibility. If the JSON serializer embeds full class metadata, application B still needs to know how to map that type. If the serializer enables overly broad default typing, deserialization can expose polymorphic deserialization and gadget chain risks when the store can be written by untrusted sources.
 
-Khi chọn serializer:
+When choosing a serializer:
 
-- Ưu tiên schema/DTO rõ ràng và allowlist type cần thiết.
-- Không bật polymorphic default typing rộng mà không hiểu rủi ro.
-- Không deserialize session data từ Redis/database mà nhiều ứng dụng hoặc người dùng không tin cậy có thể ghi tùy ý.
-- Phiên bản serializer và module Java/Jackson phải tương thích giữa ứng dụng.
-- Kiểm thử dữ liệu được ghi bởi phiên bản cũ và đọc bởi phiên bản mới, cũng như ngược lại trong giai đoạn rollout.
-- Có kế hoạch khi thay serializer vì dữ liệu cũ có thể không đọc được bằng serializer mới.
+- Prefer explicit schemas/DTOs and allowlist required types.
+- Do not enable broad polymorphic default typing without understanding the risks.
+- Do not deserialize session data from Redis/databases where multiple untrusted applications or users can write arbitrarily.
+- Keep serializer versions and Java/Jackson modules compatible across applications.
+- Test payloads written by the old version and read by the new version, and vice versa, during rollout.
+- Plan ahead when changing serializers because existing data may not be readable by the new serializer.
 
-Spring Session Redis cho phép cấu hình serializer riêng theo extension point của phiên bản đang dùng. Tên bean và API cấu hình có thể khác theo Spring Session/Spring Data Redis version; cần dùng tài liệu đúng release train thay vì sao chép cấu hình cũ một cách máy móc.
+Spring Session Redis allows configuring a custom serializer via the extension point of your version. Bean names and configuration APIs can vary across Spring Session/Spring Data Redis versions; follow the documentation for your exact release train instead of copying old configurations blindly.
 
-## 11. Không chia sẻ principal chứa framework hoặc application object
+## 11. Do Not Share Principals Containing Framework or Application Objects
 
-Các kiểu sau thường tạo coupling không cần thiết:
+The following types create unnecessary coupling:
 
-- JPA entity hoặc Hibernate proxy.
-- Principal class nằm trong package riêng của một ứng dụng.
-- OAuth2 client object chứa token hoặc cấu trúc phụ thuộc provider.
-- Object có reference tới service, repository, servlet request hoặc application context.
-- Collection chứa implementation không ổn định hoặc không serializable.
+- JPA entities or Hibernate proxies.
+- Principal classes inside an application-specific package.
+- OAuth2 client objects holding tokens or provider-specific structures.
+- Objects holding references to services, repositories, servlet requests, or application contexts.
+- Collections backed by unstable or non-serializable implementations.
 
-Principal chia sẻ nên nhỏ, bất biến và chứa dữ liệu định danh tối thiểu. Ví dụ `subjectId`, `tenantId`, `authorities` và `contractVersion` thường đủ cho nhiều luồng. Ứng dụng cần thông tin hồ sơ chi tiết nên truy vấn user service bằng ID ổn định, thay vì nhét toàn bộ hồ sơ vào session.
+A shared principal should be small, immutable, and contain minimal identity data. For example, `subjectId`, `tenantId`, `authorities`, and `contractVersion` are often enough for many flows. Applications needing detailed profile data should query a user service using the stable ID rather than stuffing the entire profile into the session.
 
-## 12. Tách biệt trust boundary giữa các ứng dụng
+## 12. Isolating Trust Boundaries Between Applications
 
-Chia sẻ SecurityContext có nghĩa ứng dụng B chấp nhận danh tính và authority mà ứng dụng A đã lưu. Nếu A có lỗ hổng cho phép ghi hoặc sửa session, B có thể chịu ảnh hưởng. Nếu một ứng dụng chỉ cần biết user ID nhưng không nên nhận toàn bộ quyền quản trị của ứng dụng khác, không nên chia sẻ nguyên SecurityContext.
+Sharing `SecurityContext` means application B accepts the identity and authorities stored by application A. If A has a vulnerability allowing session writes or tampering, B can be impacted. If an application only needs a user ID and should not inherit administrative permissions from another application, do not share the full `SecurityContext`.
 
-Trước khi chia sẻ, cần xác định:
+Before sharing, verify:
 
-- Các ứng dụng có cùng chủ sở hữu và mức độ tin cậy không?
-- Mọi ứng dụng có cùng yêu cầu MFA, authentication freshness và session timeout không?
-- Authority của A có ý nghĩa tương đương ở B không?
-- Một ứng dụng có thể ghi attribute hoặc principal tùy ý vào session dùng chung không?
-- Có cần phân vùng namespace, quyền Redis ACL hoặc quyền SQL theo ứng dụng không?
-- Khi một ứng dụng bị xâm nhập, phạm vi session nào bị ảnh hưởng?
+- Do the applications share the same owner and trust level?
+- Do all applications enforce the same MFA, authentication freshness, and session timeout requirements?
+- Do A's authorities carry equivalent meaning in B?
+- Can one application arbitrarily write attributes or principals into the shared session?
+- Should namespaces, Redis ACLs, or SQL permissions be partitioned per application?
+- If one application is compromised, which sessions are affected?
 
-Không cấp quyền ghi toàn bộ Redis hoặc schema session cho ứng dụng chỉ cần đọc một phần dữ liệu. Dùng network policy, TLS, ACL và secret riêng theo nguyên tắc least privilege. Tuy nhiên, nếu cả hai ứng dụng cùng cần ghi cùng session thì quyền phải đủ cho các thao tác repository; cần đánh giá đây là một trust boundary chung.
+Do not grant write access to all of Redis or the session schema to an application that only needs to read a subset of data. Use network policies, TLS, ACLs, and dedicated credentials following least privilege. Still, if both applications must write to the same session, permissions must cover repository operations; treat this as a single shared trust boundary.
 
-## 13. Tên attribute và xung đột giữa ứng dụng
+## 13. Attribute Names and Cross-Application Collisions
 
-Hai ứng dụng dùng chung session cũng chia sẻ namespace attribute. Nếu cả hai cùng ghi attribute tên `user`, `context`, `locale` hoặc `cart`, chúng có thể ghi đè dữ liệu của nhau hoặc diễn giải cùng dữ liệu theo kiểu khác.
+Two applications sharing a session also share the attribute namespace. If both write attributes named `user`, `context`, `locale`, or `cart`, they may overwrite each other's data or interpret the same data differently.
 
-Để giảm xung đột:
+To reduce collisions:
 
-- Dùng tên attribute có namespace, ví dụ `portal.preferences` và `billing.workflow`.
-- Dành riêng tên `SPRING_SECURITY_CONTEXT` cho Spring Security; không tự ghi object không tương thích vào key này.
-- Định nghĩa rõ ứng dụng nào sở hữu attribute nào.
-- Tránh lưu object application-specific nếu không cần chia sẻ.
-- Phiên bản hóa schema attribute khi cần chuyển đổi.
-- Không để một ứng dụng ghi đè SecurityContext của ứng dụng khác ngoài luồng xác thực được kiểm soát.
+- Use namespaced attribute names, such as `portal.preferences` and `billing.workflow`.
+- Reserve `SPRING_SECURITY_CONTEXT` for Spring Security; never manually write incompatible objects under this key.
+- Explicitly define which application owns which attributes.
+- Avoid storing application-specific objects unless sharing is required.
+- Version attribute schemas when transitions are needed.
+- Never allow one application to overwrite another application's `SecurityContext` outside a controlled authentication flow.
 
-Ngay cả khi principal type tương thích, một ứng dụng có thể ghi `SecurityContext` mới với authorities khác và ảnh hưởng đến request của ứng dụng còn lại. Cần xác định một nguồn xác thực có thẩm quyền và quy trình cập nhật context thống nhất.
+Even when the principal type is compatible, one application could write a new `SecurityContext` with different authorities and affect requests in the other application. Establish a single authoritative authentication source and a unified context update flow.
 
-## 14. Logout và thay đổi quyền giữa các ứng dụng
+## 14. Logout and Permission Changes Across Applications
 
-Khi A và B dùng chung một session repository và cùng session ID, invalidate session từ A có thể làm B không còn tìm thấy session ở request tiếp theo. Nhưng một request B đã tải SecurityContext trước khi A logout có thể tiếp tục xử lý đến khi request kết thúc. Việc xóa session không tự hủy request đang chạy.
+When A and B share a session repository and session ID, invalidating the session from A can prevent B from finding the session on subsequent requests. However, a request in B that already loaded `SecurityContext` before A logged out may continue executing until the request finishes. Deleting the session does not automatically abort in-flight requests.
 
-Các điểm cần kiểm thử:
+Items to test:
 
-- Logout ở A rồi gửi request mới đến B với cookie cũ.
-- Thu hồi session từ trang quản lý thiết bị và kiểm tra mọi ứng dụng từ chối ID cũ.
-- Thay đổi role/authority ở user service và xác định khi nào session context được cập nhật.
-- Thay đổi mật khẩu hoặc thu hồi tài khoản có làm vô hiệu hóa các session trên mọi ứng dụng không.
-- Request đang chạy đồng thời với logout có thể hoàn tất hay phải bị từ chối ở bước nghiệp vụ nhạy cảm.
+- Log out at A, then send a new request to B with the old cookie.
+- Revoke a session from a device management page and verify every application rejects the old ID.
+- Change roles/authorities in the user service and verify when the session context updates.
+- Verify whether password changes or account revocation invalidate sessions across all applications.
+- Determine whether requests running concurrently with logout may complete or must be rejected at sensitive business steps.
 
-Nếu quyền có thể bị thu hồi khẩn cấp, không nên chỉ dựa vào SecurityContext cache trong session. Có thể cần kiểm tra trạng thái tài khoản hoặc version quyền ở một nguồn có thẩm quyền trong các thao tác nhạy cảm.
+If permissions may require urgent revocation, do not rely solely on a `SecurityContext` cached in the session. You may need to re-check account status or permission versions against an authoritative source for sensitive operations.
 
-## 15. Cookie chung và CSRF giữa các ứng dụng
+## 15. Shared Cookies and CSRF Across Applications
 
-Cookie session domain rộng có thể được gửi tới nhiều subdomain. Điều này tạo điều kiện chia sẻ session nhưng cũng mở rộng phạm vi cookie. Các ứng dụng phải thống nhất `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain` và tên cookie.
+A domain-wide session cookie can be sent to multiple subdomains. This enables session sharing while expanding cookie scope. Applications must agree on `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`, and the cookie name.
 
-CSRF token không nhất thiết được chia sẻ đúng cách chỉ vì session được chia sẻ. Mỗi ứng dụng có thể có CSRF repository, token format hoặc request matcher riêng. Không giả định token CSRF do A phát hành luôn hợp lệ ở B.
+CSRF tokens are not automatically shared correctly just because the session is shared. Each application may have its own CSRF repository, token format, or request matchers. Never assume a CSRF token issued by A is always valid at B.
 
-Nếu frontend gọi cross-origin API, CORS và cookie credentials cần được cấu hình riêng. CORS không thay thế CSRF protection. Chỉ cho phép origin cụ thể, không dùng wildcard với credentials và không bật cookie cross-site rộng hơn nhu cầu.
+If a frontend makes cross-origin API calls, CORS and cookie credentials must be configured explicitly. CORS does not replace CSRF protection. Allow only specific origins, never combine wildcards with credentials, and do not enable cross-site cookies more broadly than required.
 
-## 16. Cách tổ chức hai ứng dụng dùng chung principal contract
+## 16. Organizing Two Applications Around a Shared Principal Contract
 
-Một cách triển khai có thể gồm:
+A typical implementation may follow these steps:
 
-1. Thư viện `identity-contract` định nghĩa `SharedPrincipal` và quy ước authorities.
-2. Ứng dụng A xác thực người dùng, ánh xạ danh tính sang `SharedPrincipal`.
-3. Spring Security lưu `SecurityContext` vào `HttpSession` thông qua `HttpSessionSecurityContextRepository`.
-4. Spring Session ghi session vào Redis/JDBC repository dùng chung.
-5. Ứng dụng B nhận cùng cookie, tải session và deserialize bằng contract tương thích.
-6. B kiểm tra kiểu principal, tenant và authorities theo policy của chính B trước khi cấp quyền.
-7. Hai ứng dụng triển khai version contract theo quy trình tương thích.
+1. An `identity-contract` library defines `SharedPrincipal` and authority conventions.
+2. Application A authenticates the user and maps identity to `SharedPrincipal`.
+3. Spring Security saves `SecurityContext` into `HttpSession` via `HttpSessionSecurityContextRepository`.
+4. Spring Session persists the session to the shared Redis/JDBC repository.
+5. Application B receives the same cookie, loads the session, and deserializes using the compatible contract.
+6. B checks the principal type, tenant, and authorities against B's own policy before granting access.
+7. Both applications roll out contract versions using a compatible upgrade process.
 
-Không nên để B tin mọi role mà A gửi nếu hai ứng dụng có mô hình quyền khác nhau. Có thể ánh xạ shared authority sang permission nội bộ hoặc kiểm tra thêm tại service có thẩm quyền.
+Do not let B blindly trust every role A sends if the two applications have different permission models. Map shared authorities to internal permissions or perform additional checks at an authoritative service.
 
-## 17. Kiểm thử tương thích chéo ứng dụng
+## 17. Cross-Application Compatibility Testing
 
-Unit test trong từng ứng dụng không đủ để chứng minh chia sẻ SecurityContext hoạt động. Cần integration test dùng đúng serializer, repository, cookie và phiên bản contract của cả A lẫn B.
+Unit tests inside individual applications cannot prove that `SecurityContext` sharing works. Write integration tests using the real serializers, repositories, cookies, and contract versions of both A and B.
 
-### Kiểm thử round-trip A ghi, B đọc
+### Round-Trip Test: A Writes, B Reads
 
-1. Khởi chạy Redis/JDBC test repository dùng chung.
-2. Khởi chạy ứng dụng A với cấu hình Spring Session và SecurityContextRepository production-like.
-3. Đăng nhập qua A và nhận session cookie.
-4. Xác nhận A lưu SecurityContext với principal contract dự kiến.
-5. Gửi cookie đó tới ứng dụng B trên cùng domain scope trong test client.
-6. Xác nhận B khôi phục được `Authentication` và principal đúng kiểu/hợp đồng.
-7. Xác nhận B đọc đúng `subjectId`, `tenantId` và authorities.
-8. Kiểm tra endpoint B thực hiện authorization đúng theo policy của B.
-9. Logout tại A và gửi lại cookie cũ tới B; xác nhận B không khôi phục context cũ.
+1. Start the shared test Redis/JDBC repository.
+2. Start application A with production-like Spring Session and `SecurityContextRepository` settings.
+3. Log in through A and capture the session cookie.
+4. Verify A stores `SecurityContext` with the expected principal contract.
+5. Send that cookie to application B on the same domain scope in the test client.
+6. Verify B restores `Authentication` and a principal matching the expected type/contract.
+7. Verify B reads `subjectId`, `tenantId`, and authorities accurately.
+8. Test that B endpoints enforce authorization according to B's policy.
+9. Log out at A and resend the old cookie to B; confirm B does not restore the old context.
 
-### Kiểm thử tương thích phiên bản
+### Version Compatibility Tests
 
-- A ghi bằng contract version N, B đọc bằng version N.
-- A ghi bằng version N, B đọc bằng version N+1.
-- A và B cùng chạy mixed version trong rolling deployment.
-- Test class bị thiếu, field đổi kiểu, authority mới và serializer metadata không hợp lệ.
-- Xác nhận lỗi deserialize được xử lý an toàn, không biến thành xác thực anonymous một cách im lặng nếu policy yêu cầu báo lỗi.
+- A writes with contract version N, B reads with version N.
+- A writes with version N, B reads with version N+1.
+- A and B run mixed versions during a rolling deployment.
+- Test missing classes, retyped fields, new authorities, and invalid serializer metadata.
+- Verify deserialization errors are handled safely without silently degrading into anonymous authentication if policy requires failing loudly.
 
-Test phải kiểm tra response cookie, session repository và SecurityContext. Một test chỉ khởi tạo `MockHttpSession` không xác minh serializer thực tế của Redis/JDBC.
+Tests must inspect response cookies, the session repository, and `SecurityContext`. A test that merely instantiates `MockHttpSession` does not verify real Redis/JDBC serialization.
 
-## 18. Chẩn đoán lỗi thường gặp
+## 18. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| B không thấy người dùng đăng nhập ở A | Cookie không được gửi, repository/namespace khác hoặc B dùng stateless context repository | Kiểm tra cookie, Redis namespace/JDBC schema và `SecurityContextRepository` |
-| B tìm thấy session nhưng deserialize lỗi | Thiếu principal class, class version hoặc serializer không tương thích | Xem nguyên nhân gốc `ClassNotFoundException`, `InvalidClassException` hoặc mapping error |
-| Deserialize thành công nhưng controller lỗi ép kiểu | B cast sang principal class riêng | Kiểm tra runtime class của `Authentication.getPrincipal()` |
-| B nhận principal nhưng thiếu role | Authority contract khác nhau hoặc resolver/mapping không thống nhất | So sánh authority names và mapping |
-| B không lưu context sau custom login | Filter chỉ đặt `SecurityContextHolder` nhưng không save repository | Kiểm tra explicit-save và lời gọi `saveContext` |
-| Logout A nhưng B vẫn xử lý request đang chạy | B đã tải context trước khi invalidate | Xác định semantics request in-flight và kiểm tra lại quyền ở bước nhạy cảm |
-| Sau deploy mới, chỉ một số session lỗi | Mixed versions không đọc được serialized form cũ/mới | Kiểm tra contract version và rollout sequence |
-| Cookie được gửi nhưng session không tìm thấy | Domain/path/name hoặc repository không đồng nhất | So sánh Set-Cookie, namespace và schema |
+| B does not see user logged in at A | Cookie not sent, different repository/namespace, or B uses a stateless context repository | Check cookies, Redis namespace/JDBC schema, and `SecurityContextRepository` |
+| B finds session but deserialization fails | Missing principal class, class version, or incompatible serializer | Inspect root cause for `ClassNotFoundException`, `InvalidClassException`, or mapping error |
+| Deserialization succeeds but controller fails casting | B casts to its own principal class | Check the runtime class of `Authentication.getPrincipal()` |
+| B receives principal but lacks roles | Differing authority contracts or inconsistent resolvers/mappings | Compare authority names and mappings |
+| B does not persist context after custom login | Filter only sets `SecurityContextHolder` without saving to repository | Check explicit-save and `saveContext` calls |
+| A logs out yet B finishes an in-flight request | B already loaded context before invalidation | Define in-flight request semantics and re-verify permissions on sensitive actions |
+| After a new deployment, only some sessions fail | Mixed versions cannot read old/new serialized forms | Check contract versions and rollout sequence |
+| Cookie is sent yet session is not found | Mismatched Domain/path/name or repositories | Compare `Set-Cookie`, namespace, and schema |
 
-Không log toàn bộ serialized SecurityContext, cookie hoặc session ID để điều tra. Ghi nhận class name đã được allowlist, contract version, loại lỗi và correlation ID; che principal identifier theo chính sách dữ liệu.
+Never log full serialized `SecurityContext` objects, cookies, or session IDs during investigation. Log allowlisted class names, contract versions, error types, and correlation IDs; mask principal identifiers per data policy.
 
-## 19. Checklist thiết kế
+## 19. Design Checklist
 
-- Xác định rõ các ứng dụng có cùng trust boundary và có được phép chia sẻ Authentication hay không.
-- Cùng dùng session repository, namespace/schema và cookie scope phù hợp.
-- Cấu hình `SecurityContextRepository` tương thích trong từng filter chain.
-- Xác định kiểu principal runtime và toàn bộ object graph được serialize.
-- Ưu tiên principal DTO nhỏ, ổn định, bất biến và dùng chung contract.
-- Quản lý classpath, serializer, type metadata và phiên bản contract.
-- Chuẩn hóa authorities, tenant và semantics quyền giữa ứng dụng.
-- Không lưu entity JPA, proxy hoặc credential nhạy cảm trong principal.
-- Phân vùng quyền Redis/JDBC và cookie domain theo least privilege.
-- Kiểm thử round-trip A ghi/B đọc, mixed-version rollout, logout và thu hồi quyền.
-- Có kế hoạch xử lý session cũ khi thay đổi principal schema hoặc serializer.
-- Nếu các ứng dụng không cùng trust boundary, cân nhắc OIDC/OAuth2 SSO thay vì chia sẻ nguyên SecurityContext.
+- Confirm clearly whether applications share the same trust boundary and are permitted to share `Authentication`.
+- Use the same session repository, namespace/schema, and appropriate cookie scope.
+- Configure compatible `SecurityContextRepository` instances in every filter chain.
+- Identify the runtime principal type and the entire serialized object graph.
+- Prefer a small, stable, immutable principal DTO using a shared contract.
+- Manage classpath, serializer, type metadata, and contract versions.
+- Standardize authorities, tenants, and permission semantics across applications.
+- Never store JPA entities, proxies, or sensitive credentials inside the principal.
+- Partition Redis/JDBC permissions and cookie domains according to least privilege.
+- Test round-trip A-write/B-read, mixed-version rollout, logout, and permission revocation.
+- Prepare a plan to handle old sessions when changing the principal schema or serializer.
+- If applications do not share a trust boundary, consider OIDC/OAuth2 SSO instead of sharing the full `SecurityContext`.
 
-Chia sẻ `SecurityContext` giữa các ứng dụng Spring đòi hỏi nhiều hơn việc trỏ chúng đến cùng Redis hoặc JDBC. Cả hai phải dùng cùng session ID, repository, `SecurityContextRepository` và một hợp đồng principal/authority có thể deserialize và diễn giải nhất quán. Principal DTO ổn định, serializer được quản lý phiên bản, quyền truy cập kho dữ liệu tối thiểu và integration test chéo ứng dụng giúp giảm lỗi classpath, ép kiểu và cấp quyền sai. Nếu các ứng dụng có mức tin cậy hoặc vòng đời khác nhau, cơ chế SSO dựa trên OIDC/OAuth2 thường tạo ranh giới rõ hơn so với việc chia sẻ trực tiếp toàn bộ SecurityContext.
+Sharing `SecurityContext` across Spring applications requires more than pointing them to the same Redis or JDBC store. Both must share the same session ID, repository, `SecurityContextRepository`, and a principal/authority contract that can be deserialized and interpreted consistently. A stable principal DTO, versioned serializer, least-privilege datastore access, and cross-application integration tests reduce classpath, casting, and mis-authorization errors. When applications have different trust levels or lifecycles, OIDC/OAuth2-based SSO typically provides cleaner boundaries than directly sharing the entire `SecurityContext`.

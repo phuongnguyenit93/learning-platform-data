@@ -1,121 +1,121 @@
-# Xử lý kết quả không xác định khi mất kết nối sau khi gửi yêu cầu
+# Handling Unknown Outcomes When Connections Drop After Sending a Request
 
-## 1. Bài toán: không nhận được phản hồi có nghĩa là chưa thực thi?
+## 1. The Problem: Does No Response Mean Not Executed?
 
-Trong ứng dụng **Spring AI MCP**, một `ChatClient` có thể sử dụng công cụ từ **MCP Server** để đọc dữ liệu, lập đơn hàng hoặc thực hiện một hành động nghiệp vụ. Giả sử người dùng đã xác nhận hủy đơn `A123`; mô hình đề xuất gọi tool `cancel_order` và MCP Client gửi request `tools/call`. Ngay sau đó, kết nối HTTP bị ngắt hoặc tiến trình MCP Server STDIO đột ngột mất liên lạc.
+In a **Spring AI MCP** application, a `ChatClient` can use tools from an **MCP Server** to read data, create orders, or perform a business action. Suppose a user has confirmed cancelling order `A123`; the model proposes calling `cancel_order`, and the MCP Client sends `tools/call`. Immediately afterward, the HTTP connection drops or the STDIO MCP Server process suddenly loses communication.
 
-MCP Host chỉ quan sát được một điều: **chưa nhận được kết quả cuối đáng tin cậy**. Nó không thể tự kết luận rằng đơn đã bị hủy, cũng không thể khẳng định lệnh chưa chạy.
+The MCP Host observes only one thing: **no reliable final result was received**. It cannot conclude the order was cancelled, nor can it claim the command never ran.
 
-Thực tế có ít nhất ba khả năng:
+In reality, there are at least three possibilities:
 
-- Request chưa đến MCP Server; không có hành động nào xảy ra.
-- Server đã nhận và đang xử lý; hành động có thể hoàn tất sau khi host timeout.
-- Server đã ghi thay đổi vào database hoặc gọi dịch vụ bên ngoài thành công, nhưng response bị mất trên đường trở về.
+- The request never reached the MCP Server; no action happened.
+- The server received it and is still processing; the action may finish after the host times out.
+- The server persisted changes to the database or succeeded with an external service, yet the response was lost on the return path.
 
-Nếu host tự động gọi `cancel_order` thêm lần nữa khi gặp timeout, người dùng có thể bị **tạo hai phiếu hoàn tiền**, **gửi hai đơn giao hàng**, **đặt vé hai lần** hoặc **thực hiện hai lần một hành động không có tính idempotent**. Ngược lại, nếu host xem timeout là thất bại chắc chắn và báo “đơn chưa hủy”, câu trả lời cũng có thể sai.
+If the host automatically calls `cancel_order` again on timeout, the user could suffer **two refund slips**, **two shipment dispatches**, **double bookings**, or **double execution of a non-idempotent action**. Conversely, if the host treats a timeout as a definitive failure and says "order was not cancelled", that answer can also be wrong.
 
-Bài học thuộc chương **Xử lý lỗi và tăng độ tin cậy khi gọi công cụ** của module **SPRING_AI_MCP**. Trọng tâm là **kết quả không xác định (unknown outcome)** sau khi request đã hoặc có thể đã được gửi, cách **đối soát trạng thái**, áp dụng **idempotency** và đưa câu trả lời trung thực về `ChatClient`.
+This lesson belongs to the **Tool Error Handling and Resilience** chapter in the **SPRING_AI_MCP** module. The focus is on **unknown outcomes** after a request has been or may have been sent, **state reconciliation**, applying **idempotency**, and returning truthful replies to `ChatClient`.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt request chưa gửi, request đã gửi, server đã nhận, nghiệp vụ đã commit và client đã nhận kết quả.
-2. Hiểu vì sao TCP/HTTP disconnect, timeout, mất SSE hoặc STDIO crash **không chứng minh** tác vụ ghi chưa được thực thi.
-3. Phân loại lỗi thành `SUCCESS`, `DEFINITIVE_FAILURE`, `IN_PROGRESS` và `UNKNOWN` ở **góc nhìn của host**.
-4. Quyết định khi nào có thể retry tool chỉ đọc, khi nào cần **operation ID/idempotency key** và khi nào phải dừng.
-5. Thiết kế một MCP tool chỉ đọc để đối soát trạng thái sau khi kết nối phục hồi.
-6. Phân biệt resumption của Streamable HTTP/SSE với bảo đảm nghiệp vụ “chỉ thực thi một lần”.
-7. Xây kịch bản Spring service, database và ma trận test cho hành động có tác dụng phụ.
-8. Giữ quyền kiểm soát ở host/backend, không để LLM tự đoán kết quả hay tự retry không giới hạn.
+1. Distinguish request not sent, request sent, server received, business committed, and client received result.
+2. Explain why TCP/HTTP disconnects, timeouts, dropped SSE streams, or STDIO crashes **do not prove** a write task was never executed.
+3. Classify outcomes into `SUCCESS`, `DEFINITIVE_FAILURE`, `IN_PROGRESS`, and `UNKNOWN` from the **host's perspective**.
+4. Decide when to retry read-only tools, when an **operation ID / idempotency key** is required, and when to stop.
+5. Design a read-only MCP tool to reconcile state after connectivity recovers.
+6. Distinguish Streamable HTTP/SSE stream resumption from the business guarantee of "executing once".
+7. Build Spring service scenarios, database schemas, and test matrices for side-effecting actions.
+8. Keep control in the host/backend rather than letting the LLM guess outcomes or retry unboundedly.
 
-## 2. Một request có nhiều mốc, mỗi mốc cho biết một điều khác nhau
+## 2. A Request Has Multiple Checkpoints, Each Proving Something Different
 
-### 2.1. Vòng đời điển hình
+### 2.1. Typical Lifecycle
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as ChatClient / Host
     participant C as MCP Client
-    participant N as HTTP hoặc STDIO transport
+    participant N as HTTP or STDIO transport
     participant S as MCP Server
     participant B as Spring Service / Database
-    U->>H: Xác nhận yêu cầu hủy đơn A123
-    H->>H: Kiểm tra quyền, confirmation và operation key
-    H->>C: Yêu cầu gọi cancel_order
+    U->>H: Confirm request to cancel order A123
+    H->>H: Check permissions, confirmation, and operation key
+    H->>C: Request call cancel_order
     C->>N: JSON-RPC tools/call
-    N->>S: Chuyển request
-    S->>B: Kiểm tra và thực thi
-    B-->>S: COMMIT thành công
+    N->>S: Deliver request
+    S->>B: Validate and execute
+    B-->>S: COMMIT succeeded
     S-->>N: Tool result SUCCEEDED
-    N--xC: Kết nối ngắt / response bị mất
-    C-->>H: Timeout hoặc transport exception
-    H->>H: Đánh dấu UNKNOWN, không retry mù quáng
-    H->>C: Reconnect, gọi get_operation_status
-    C->>S: tools/call read-only
-    S->>B: Tra operation đã lưu bền
+    N--xC: Connection drops / response lost
+    C-->>H: Timeout or transport exception
+    H->>H: Mark UNKNOWN; never retry blindly
+    H->>C: Reconnect, call get_operation_status
+    C->>S: Read-only tools/call
+    S->>B: Query durable operation record
     B-->>S: SUCCEEDED
-    S-->>C: Kết quả đối soát
-    C-->>H: Trạng thái SUCCEEDED đã xác minh
-    H-->>U: Đơn A123 đã được hủy
+    S-->>C: Reconciliation result
+    C-->>H: Verified SUCCEEDED status
+    H-->>U: Order A123 has been cancelled
 ```
 
-Sơ đồ mô tả **một kịch bản có commit thành công nhưng response mất**. Kịch bản thực tế còn có thể ngắt kết nối trước khi server nhận request, trong khi service đang chạy hoặc trước commit.
+The diagram illustrates **a scenario where commit succeeded yet the response was lost**. Real incidents can also drop connections before the server receives the request, while the service is running, or before commit.
 
-### 2.2. Năm mốc cần tách biệt
+### 2.2. Five Distinct Checkpoints
 
-| Mốc | Quan sát được gì? | Chứng minh điều gì? | Chưa thể chứng minh |
+| Checkpoint | What Is Observed? | What Does It Prove? | What It Cannot Prove |
 |---|---|---|---|
-| **1. Host tạo lệnh** | Có yêu cầu trong ứng dụng | Người dùng/host dự định thao tác | Request đã ra mạng |
-| **2. Client gửi request** | Ghi nhận thao tác write/send | Client đã cố gửi | Server nhận đủ và thực thi |
-| **3. Server nhận JSON-RPC** | Có log/correlation phía server | Request tới server | Tool đã hoàn tất |
-| **4. Backend commit** | Trạng thái DB/operation bền vững | Tác dụng nghiệp vụ đã xảy ra theo phạm vi xác minh | Client đã nhận được response |
-| **5. Client nhận response hoàn chỉnh** | JSON-RPC result, tool result và đối chiếu đúng ID | Có thể diễn giải kết quả đã trả | Kết quả có đúng quyền/ngữ nghĩa nếu chưa validate |
+| **1. Host creates command** | Request exists in application | User/host intends the action | Request left over the network |
+| **2. Client sends request** | Write/send attempt recorded | Client tried to send | Server received it completely and executed |
+| **3. Server receives JSON-RPC** | Server-side log/correlation | Request reached server | Tool finished |
+| **4. Backend commits** | Durable DB/operation state | Business effect occurred within verification scope | Client received the response |
+| **5. Client receives full response** | JSON-RPC result, tool result, matching ID | Can interpret returned result | Authorization/semantic validity if unvalidated |
 
-Không nên đồng nhất **đã gửi qua socket** với **đã nhận**, hoặc **đã nhận HTTP status** với **đã hoàn tất nghiệp vụ**.
+Never equate **written to socket** with **received**, or **received HTTP status** with **business completion**.
 
-### 2.3. Trạng thái ở host là mức độ hiểu biết, không luôn là trạng thái ở server
+### 2.3. Host State Reflects Knowledge, Not Necessarily Server Reality
 
-Nếu host timeout:
+When the host times out:
 
 ```text
 Host observation: UNKNOWN
 Server reality:   NOT_RECEIVED | RUNNING | SUCCEEDED | FAILED
 ```
 
-`UNKNOWN` là trạng thái **nhận thức của client/host** khi thiếu bằng chứng, không nhất thiết là giá trị được lưu trong database. Một server có thể đã lưu `SUCCEEDED` trong khi host vẫn đánh dấu `UNKNOWN` cho tới khi đối soát.
+`UNKNOWN` represents the **client/host's knowledge state** lacking proof—not necessarily a value persisted in the database. A server may have stored `SUCCEEDED` while the host still marks `UNKNOWN` until reconciliation.
 
-Tương tự, `IN_PROGRESS` phải dựa trên bản ghi operation có thật hoặc thông tin đáng tin, không chỉ dựa trên việc mô hình “nghĩ tool đang chạy”.
+Similarly, `IN_PROGRESS` must rest on an actual operation record or trustworthy signal, not on the model merely "thinking the tool is running".
 
-## 3. Phân biệt các lớp lỗi của Spring AI MCP
+## 3. Distinguishing Spring AI MCP Error Layers
 
-### 3.1. Bốn lớp kết quả
+### 3.1. Four Result Layers
 
-Một MCP call có thể trải qua:
+An MCP call passes through:
 
-1. **Transport:** kết nối HTTP, SSE, TCP hoặc stdin/stdout còn hoạt động không?
-2. **JSON-RPC:** request/response có khớp `id` và `method`, có `result` hay `error`?
-3. **MCP tool execution:** `tools/call` có `isError`, `content` hoặc `structuredContent` nào?
-4. **Nghiệp vụ:** có lệnh ghi thật đã commit, bị từ chối, còn chờ hay chưa biết?
+1. **Transport:** is HTTP, SSE, TCP, or stdin/stdout still alive?
+2. **JSON-RPC:** do `id` and `method` match, and is there a `result` or `error`?
+3. **MCP tool execution:** what `isError`, `content`, or `structuredContent` did `tools/call` return?
+4. **Business:** did a real write command commit, get rejected, stay pending, or remain unknown?
 
-Cần log và xử lý độc lập từng tầng:
+Log and handle each layer independently:
 
-| Quan sát | Điều có thể kết luận | Điều **không** được kết luận |
+| Observation | What Can Be Concluded | What Must **Not** Be Concluded |
 |---|---|---|
-| Không thể kết nối trước khi bắt đầu gửi, có bằng chứng request chưa được chuyển | Lần thử cụ thể chưa thực hiện ở server | Toàn bộ workflow chưa từng có lệnh trước đó |
-| Timeout sau khi gọi send/POST | Chưa có phản hồi hoàn chỉnh | Server chưa nhận hoặc chưa commit |
-| HTTP `202 Accepted` trong quy trình transport phù hợp | HTTP request đã được chấp nhận theo ngữ nghĩa tầng transport | Tool ghi đã hoàn tất |
-| HTTP `200` có response JSON-RPC đầy đủ | Có response HTTP/JSON-RPC để kiểm tra tiếp | Mọi thao tác nghiệp vụ thành công |
-| JSON-RPC `error` | Có lỗi giao thức/xử lý request theo nội dung phản hồi | Mọi tác dụng phụ trước lỗi đã được rollback |
-| MCP tool result `isError=true` | Server báo tool thất bại ở cấp thực thi | Có chắc transaction chưa xảy ra không |
-| Payload nghiệp vụ `operationStatus=SUCCEEDED` có nguồn tin cậy | Có bằng chứng trạng thái đã xác minh | Quyền người dùng khác cũng được xem operation |
-| Không nhận được final response | Kết quả hiện **UNKNOWN** với host | Lệnh thất bại chắc chắn |
+| Unable to connect before sending, with proof request never left | This specific attempt did not execute on server | Entire workflow never issued a prior command |
+| Timeout after send/POST | No complete response yet | Server never received or never committed |
+| HTTP `202 Accepted` in matching transport mode | HTTP request accepted at transport semantics | Write tool completed |
+| HTTP `200` with complete JSON-RPC response | HTTP/JSON-RPC response available for inspection | Every business step succeeded |
+| JSON-RPC `error` | Protocol/request processing error per payload | All prior side effects were rolled back |
+| MCP tool result `isError=true` | Server reported execution-level tool failure | Whether a transaction definitely did not run |
+| Business payload `operationStatus=SUCCEEDED` from trusted source | Verified status evidence | Another user is permitted to view the operation |
+| No final response received | Outcome is **`UNKNOWN`** to host | Command definitely failed |
 
-Một lỗi có thể được báo ở tầng khác tùy cách server/SDK xử lý. Không giả định **mọi exception Java** tự chuyển thành `isError=true`, và không suy ra một HTTP `5xx` luôn có nghĩa database chưa commit.
+An error may surface at different layers depending on server/SDK handling. Do not assume **every Java exception** automatically maps to `isError=true`, and never deduce from an HTTP `5xx` that the database definitely did not commit.
 
-### 3.2. Một request MCP minh họa
+### 3.2. Illustrative MCP Request
 
 ```json
 {
@@ -131,9 +131,9 @@ Một lỗi có thể được báo ở tầng khác tùy cách server/SDK xử 
 }
 ```
 
-Đây là **payload giao thức minh họa**. JSON-RPC `id: 42` giúp ghép request-response trên kênh MCP. Nó **không phải** một idempotency key toàn nghiệp vụ, không nhất thiết tồn tại sau reconnect và không được coi là proof người dùng đã xác nhận hủy.
+This is an **illustrative protocol payload**. JSON-RPC `id: 42` correlates request and response on the MCP channel. It is **not** a business-wide idempotency key, does not necessarily survive reconnects, and cannot serve as proof of user cancellation confirmation.
 
-Nếu response trở lại thành công:
+If the response returns successfully:
 
 ```json
 {
@@ -151,121 +151,121 @@ Nếu response trở lại thành công:
 }
 ```
 
-Một số phiên bản MCP còn hỗ trợ `structuredContent`. Không giả định mọi SDK đều đóng gói dữ liệu nghiệp vụ trong chuỗi text JSON như trên; client phải giải mã theo hợp đồng thực tế. Nếu response bị mất thì ngay cả `operationId` nằm **chỉ trong response** cũng bị mất theo. Vì vậy cần **một khóa do host biết trước khi gửi**.
+Some MCP versions also support `structuredContent`. Do not assume every SDK wraps business data inside a JSON text string like this; the client must decode according to the real contract. If the response is lost, any `operationId` existing **only in the response** is lost too. That is why the host needs **a key known before sending**.
 
-### 3.3. Các ID không được hoán đổi
+### 3.3. Identifiers Must Not Be Swapped
 
-| ID | Nguồn | Mục đích |
+| ID | Source | Purpose |
 |---|---|---|
-| Tool name | MCP Server | Xác định capability |
-| JSON-RPC request `id` | MCP Client | Ghép request/response |
-| Tool call ID của model | LLM provider/framework | Ghép kết quả tool với đề xuất của mô hình |
-| MCP session ID | Transport/SDK nếu hỗ trợ | Quản lý phiên |
-| Trace ID | Hệ thống quan sát | Nối log/span |
-| **Business operation ID** | Ứng dụng/backend | Tra trạng thái của tác vụ đã tạo |
-| **Idempotency key** | Host/gateway đáng tin, trước khi gửi | Nhận diện cùng một ý định thao tác qua nhiều lần thử |
+| Tool name | MCP Server | Identifies capability |
+| JSON-RPC request `id` | MCP Client | Correlates request/response |
+| Model tool call ID | LLM provider/framework | Correlates tool result with model proposal |
+| MCP session ID | Transport/SDK if supported | Manages session |
+| Trace ID | Observability system | Connects logs/spans |
+| **Business operation ID** | Application/backend | Queries status of created task |
+| **Idempotency key** | Trusted host/gateway, pre-send | Identifies the same action intent across retries |
 
-MCP session ID và JSON-RPC request `id` **không mặc định** cung cấp idempotency cho backend. Nếu reconnect tạo phiên mới, ứng dụng vẫn phải biết **operation identity** để đối soát.
+MCP session IDs and JSON-RPC request `id`s **do not by default** give the backend idempotency. If a reconnect opens a new session, the application still needs the **operation identity** to reconcile.
 
-## 4. Phân loại hành động trước khi quyết định retry
+## 4. Classify Actions Before Deciding to Retry
 
-### 4.1. Read-only, idempotent và non-idempotent là ba thuộc tính khác nhau
+### 4.1. Read-Only, Idempotent, and Non-Idempotent Are Three Distinct Properties
 
-- **Read-only:** lời gọi được thiết kế để không thay đổi trạng thái nghiệp vụ, ví dụ `get_order_status`. Có thể có log, metrics hoặc tải backend, nhưng không tạo giao dịch nghiệp vụ.
-- **Idempotent:** gọi cùng thao tác với cùng khóa/phạm vi nhiều lần có tác dụng cuối tương đương **một lần**. Một lệnh cập nhật có kiểm soát có thể idempotent dù có ghi.
-- **Non-idempotent:** gọi lại có thể tạo thêm tác dụng, ví dụ `create_payment`, `issue_refund` hoặc `send_package` nếu backend không chống trùng.
+- **Read-only:** designed not to alter business state, e.g., `get_order_status`. May emit logs, metrics, or backend load, yet creates no business transaction.
+- **Idempotent:** repeating the same operation with the same key/scope yields an end state equivalent to **one execution**. A guarded update can be idempotent even though it writes.
+- **Non-idempotent:** repeating may create extra effects, e.g., `create_payment`, `issue_refund`, or `send_package` without backend deduplication.
 
-Tên tool không chứng minh các thuộc tính này. Tool tên `preview_invoice` có thể ghi bản nháp; tool `set_flag` có thể idempotent hoặc không, tùy triển khai. **Host phải dựa trên hợp đồng đã được duyệt và hành vi backend**, không dựa vào suy đoán từ tên/description của model.
+Tool names do not prove these properties. A tool named `preview_invoice` could save a draft; `set_flag` may or may not be idempotent depending on implementation. **The host must rely on approved contracts and backend behavior**, never guesses from model-facing names or descriptions.
 
-### 4.2. Ma trận quyết định retry
+### 4.2. Retry Decision Matrix
 
-| Tình huống | Tool chỉ đọc | Tool ghi có idempotency đã xác minh | Tool ghi không có chống trùng |
+| Scenario | Read-Only Tool | Verified Idempotent Write Tool | Write Tool Without Dedupe |
 |---|---|---|---|
-| Chưa gửi request (bằng chứng chắc chắn) | Có thể gửi lần đầu | Có thể gửi lần đầu | Có thể gửi lần đầu |
-| Timeout sau khi gửi | Có thể retry trong giới hạn | Đối soát trước; retry cùng key theo hợp đồng | **Không tự retry** |
-| Server báo đang xử lý | Chờ/đọc lại trạng thái nếu có | Poll trạng thái, không tạo lệnh mới | Không tạo lệnh mới |
-| Server xác nhận `SUCCEEDED` | Không cần retry | Không retry | Không retry |
-| Server xác nhận `REJECTED` trước thực thi | Sửa nguyên nhân, xin lại phê duyệt khi cần | Chỉ lệnh mới nếu hợp lệ | Chỉ lệnh mới nếu hợp lệ |
-| HTTP 401/403 | Sửa authentication/authorization | Không tự nâng quyền | Không retry bằng tài khoản mạnh hơn |
-| Sai tham số/schema | Sửa tham số | Không retry cùng payload sai | Không retry cùng payload sai |
-| Không có cách đối soát | Có thể xem lại dữ liệu đọc | Cần xét bảo đảm thật của idem backend | **UNKNOWN + xử lý thủ công/điều tra** |
+| Request not sent (verified proof) | May send first attempt | May send first attempt | May send first attempt |
+| Timeout after sending | May retry within limits | Reconcile first; retry same key per contract | **Never auto-retry** |
+| Server reports in-progress | Wait/re-read if available | Poll status; never send new command | Never send new command |
+| Server confirms `SUCCEEDED` | No retry needed | Do not retry | Do not retry |
+| Server confirms `REJECTED` pre-execution | Fix cause, re-request approval if needed | New command only if valid | New command only if valid |
+| HTTP 401/403 | Fix authentication/authorization | Never auto-escalate | Never retry with stronger account |
+| Invalid params / schema | Fix params | Never retry same bad payload | Never retry same bad payload |
+| No reconciliation mechanism | May re-read data | Check real backend idempotency guarantees | **`UNKNOWN` + manual handling/investigation** |
 
-**Không lấy phép đo độ trễ làm bằng chứng an toàn:** “request timeout sau 50 ms chắc chưa chạy” là suy đoán. Một transaction có thể commit trong khoảng thời gian đó.
+**Never treat latency measurements as proof of safety:** `"timed out after 50 ms so it surely didn't run"` is guesswork. A transaction can commit well within 50 ms.
 
-### 4.3. Khi nào có thể xác định chắc chắn request chưa gửi?
+### 4.3. When Can You Be Certain a Request Was Never Sent?
 
-Chỉ khi adapter/transport có bằng chứng rõ request chưa được chuyển ra kênh mạng/tiến trình và không có lần thử trước. Ví dụ một bước xác thực cục bộ chặn trước lời gọi MCP có thể tạo trạng thái `NOT_SENT`.
+Only when the adapter/transport has explicit proof the request never crossed the network/process boundary and no prior attempt ran. For example, a local auth gate blocking before the MCP call can produce `NOT_SENT`.
 
-Ngược lại, lỗi `IOException` sau khi hàm gửi bắt đầu **không đủ** để khẳng định không byte nào đã rời client. Một socket write có thể chỉ gửi một phần, và server có thể đã nhận request hợp lệ; với HTTP, proxy cũng có thể đã chuyển yêu cầu dù client không nhận được ACK.
+Conversely, an `IOException` after send starts is **insufficient** to assert zero bytes left the client. A socket write may transmit partially and deliver a valid request; over HTTP, a proxy may forward the request even if the client never receives an ACK.
 
-Khi không có bằng chứng chắc, **ưu tiên phân loại UNKNOWN** thay vì tự tuyên bố `NOT_SENT`.
+Without conclusive proof, **prefer classifying as `UNKNOWN`** rather than declaring `NOT_SENT`.
 
-## 5. Thiết kế idempotency key an toàn ngay từ MCP Host
+## 5. Designing Safe Idempotency Keys Starting at the MCP Host
 
-### 5.1. Khóa phải có trước lần thử đầu tiên
+### 5.1. Keys Must Exist Before the First Attempt
 
-Trước khi host gửi một lệnh ghi, nó tạo hoặc lấy từ workflow **một định danh ổn định**:
+Before the host sends a write command, it creates or fetches from workflow state **a stable identifier**:
 
 ```text
-Intent: hủy đơn A123 cho actor alpha/alice
+Intent: cancel order A123 for actor alpha/alice
 Operation key: cmd-2026-11-28-f3c1
 Payload fingerprint: HASH(cancel_order, A123, expectedVersion=7)
 Authorization scope: tenant alpha, subject alice
 State at host: PREPARED
 ```
 
-Khi timeout, host giữ key đó để đối soát hoặc gửi lại **đúng cùng một ý định**. Không sinh key mới cho mỗi lần retry: key mới sẽ khiến backend coi là lệnh mới.
+On timeout, the host preserves this key to reconcile or resend the **exact same intent**. Never generate a fresh key on each retry: a new key makes the backend treat it as a new command.
 
-Idempotency key **không nên do LLM tự đặt** thông qua tham số tự do. Host/gateway nên tạo key, ràng buộc nó với actor, tenant, action và payload đã kiểm chứng. Nếu SDK buộc truyền key qua tool arguments, gateway phải ghi đè/kiểm tra bằng trusted context, không coi string từ mô hình là chứng cứ.
+Idempotency keys **should not be invented by the LLM** through free-form parameters. The host/gateway should generate the key, binding it to actor, tenant, action, and validated payload. If an SDK forces passing the key via tool arguments, the gateway must overwrite/verify it from trusted context rather than trusting a model-supplied string.
 
-### 5.2. Cùng key, khác payload phải bị từ chối
+### 5.2. Same Key, Different Payload Must Be Rejected
 
-| Lần gọi | Key | Nội dung nghiệp vụ | Server |
+| Call | Key | Business Payload | Server |
 |---|---|---|---|
-| 1 | `cmd-f3c1` | Hủy `A123`, expectedVersion `7` | Tạo hoặc tìm operation |
-| 2 | `cmd-f3c1` | Hủy `A123`, expectedVersion `7` | Trả cùng trạng thái, không tạo hành động mới |
-| 3 | `cmd-f3c1` | Hủy `A124` | **Từ chối xung đột** |
-| 4 | `cmd-NEW` | Hủy `A123` | Ý định mới; chỉ cho phép theo chính sách, không phải retry của lệnh 1 |
+| 1 | `cmd-f3c1` | Cancel `A123`, expectedVersion `7` | Create or locate operation |
+| 2 | `cmd-f3c1` | Cancel `A123`, expectedVersion `7` | Return same status, create no new action |
+| 3 | `cmd-f3c1` | Cancel `A124` | **Reject conflict** |
+| 4 | `cmd-NEW` | Cancel `A123` | New intent; permitted only per policy, not a retry of call 1 |
 
-Phía server nên có **unique constraint** cho bộ khóa gồm tenant/actor hoặc phạm vi được duyệt, loại operation và idempotency key. Nên so sánh **payload fingerprint** trước khi trả kết quả cache. Không bao giờ dùng key của tenant khác để đọc kết quả một operation.
+The server should enforce a **unique constraint** on the scope tuple (tenant/actor or approved scope, operation type, and idempotency key). Compare the **payload fingerprint** before returning cached outcomes. Never use another tenant's key to read an operation result.
 
-### 5.3. Mối quan hệ giữa idempotency và quyền
+### 5.3. Relationship Between Idempotency and Permissions
 
-Một key hợp lệ không đồng nghĩa người gọi có quyền. Mỗi lần truy vấn/tiếp tục cần:
+Holding a valid key does not mean the caller is authorized. Every query or continuation must:
 
-1. Xác thực actor từ kênh đáng tin.
-2. Kiểm tra tenant/ownership/quyền xem operation và đối tượng nghiệp vụ.
-3. Xác nhận key thuộc cùng actor và cùng intent.
-4. Với lệnh ghi, bảo đảm xác nhận người dùng đúng phạm vi, không dựa vào `confirmed=true` do LLM tạo.
-5. Kiểm tra điều kiện trạng thái và business invariants.
-6. Chỉ sau đó mới trả trạng thái hoặc thực thi.
+1. Authenticate the actor over a trusted channel.
+2. Check tenant/ownership/permissions to view the operation and target entity.
+3. Confirm the key belongs to the same actor and intent.
+4. For writes, verify properly scoped user confirmation—never trust `confirmed=true` produced by the LLM.
+5. Verify state preconditions and business invariants.
+6. Only then return status or execute.
 
-Kẻ tấn công đoán được `operationId` hay `idempotencyKey` **không được phép** đọc operation thuộc tenant khác.
+An attacker who guesses an `operationId` or `idempotencyKey` **must never** read another tenant's operation.
 
-### 5.4. Không nhầm “không tạo trùng” với “đúng một lần ở mọi hệ thống”
+### 5.4. Do Not Confuse "No Duplicate DB Rows" with "Exactly Once Across All Systems"
 
-Unique constraint trong database của MCP Server chỉ bảo đảm một phần. Nếu service còn gọi cổng thanh toán hoặc API đối tác, có thể xảy ra:
+A unique constraint in the MCP Server's database protects only part of the path. If the service also calls a payment gateway or partner API, you can encounter:
 
 ```text
-DB lưu PENDING
-→ Gửi hoàn tiền sang provider
-→ Provider hoàn tiền thành công
-→ Response mất
-→ Server chưa kịp ghi SUCCEEDED
+DB saves PENDING
+→ Send refund to provider
+→ Provider completes refund
+→ Response lost
+→ Server never records SUCCEEDED
 ```
 
-Nếu provider **không hỗ trợ idempotency hoặc API đối soát**, server chưa có đủ bằng chứng để retry an toàn. Một bảng operation nội bộ không tự làm hiệu ứng bên ngoài trở thành exactly-once. Hãy ưu tiên truyền key xuyên tới provider nếu được hỗ trợ, hoặc có nghiệp vụ tra trạng thái/đối chiếu từ provider.
+If the provider **lacks idempotency or a reconciliation API**, the server lacks enough proof to retry safely. An internal operation table does not magically make external effects exactly-once. Pass keys through to providers whenever supported, or implement provider status inquiry/reconciliation.
 
-## 6. Đối soát trạng thái: công cụ đọc là mắt xích bắt buộc
+## 6. State Reconciliation: A Read Tool Is a Mandatory Link
 
-### 6.1. Thiết kế hai capability tách biệt
+### 6.1. Designing Two Separate Capabilities
 
-Một workflow ghi đáng tin thường gồm:
+A reliable write workflow usually splits into:
 
-- `request_cancel_order`: yêu cầu thay đổi; cần quyền ghi và xác nhận.
-- `get_operation_status`: đọc trạng thái operation; không thực thi lại hành động, chỉ trả bằng chứng hiện có.
+- `request_cancel_order`: requests mutation; requires write permissions and confirmation.
+- `get_operation_status`: reads operation status; never re-executes the action, returning only existing evidence.
 
-Ví dụ kết quả cho `get_operation_status`:
+Example `get_operation_status` output:
 
 ```json
 {
@@ -280,156 +280,156 @@ Ví dụ kết quả cho `get_operation_status`:
 }
 ```
 
-Đây là **hợp đồng nghiệp vụ tự thiết kế**, không phải kiểu dữ liệu bắt buộc của MCP. `lastUpdatedAt` phải lấy từ dữ liệu đã lưu; không tạo thời điểm giả chỉ để hiển thị. Không trả metadata riêng tư nếu actor chưa được xác thực và cấp quyền.
+This is a **custom business contract**, not a mandatory MCP data type. `lastUpdatedAt` must come from persisted data; never fabricate timestamps just for display. Never return private metadata unless the actor is authenticated and authorized.
 
-### 6.2. Trạng thái operation có thể dùng
+### 6.2. Usable Operation States
 
-| Trạng thái server | Ý nghĩa | Hành động host |
+| Server State | Meaning | Host Action |
 |---|---|---|
-| `ACCEPTED` | Đã ghi nhận ý định hợp lệ | Thăm dò trạng thái theo deadline/giới hạn |
-| `RUNNING` | Đang xử lý | Tiếp tục chờ hoặc trả thông báo đang xử lý |
-| `SUCCEEDED` | Tác dụng đã được xác minh theo hợp đồng | Trả kết quả thành công, không gửi lại |
-| `REJECTED` | Từ chối rõ ràng trước khi thực hiện | Nêu lý do phù hợp; lệnh mới cần hợp lệ |
-| `FAILED_NO_EFFECT` | Có bằng chứng chắc không có tác dụng | Có thể lập yêu cầu mới nếu chính sách cho phép |
-| `FAILED_EFFECT_UNKNOWN` | Không chứng minh được trạng thái bên ngoài | Dừng tự retry, đối soát/manual review |
-| `NOT_FOUND` | Không thấy operation theo phạm vi được phép | **Chưa đủ** để kết luận lần gửi trước không chạy nếu có replication lag/TTL/sai lookup |
+| `ACCEPTED` | Valid intent persisted | Poll status within deadline/limits |
+| `RUNNING` | Processing | Keep waiting or inform user it is in progress |
+| `SUCCEEDED` | Effect verified per contract | Return success; do not resend |
+| `REJECTED` | Explicitly rejected before execution | Explain reason; new command must be valid |
+| `FAILED_NO_EFFECT` | Concrete proof no effect occurred | May issue a new request if policy allows |
+| `FAILED_EFFECT_UNKNOWN` | External state cannot be proven | Stop auto-retry; reconcile / manual review |
+| `NOT_FOUND` | Operation not visible in permitted scope | **Insufficient** to conclude prior call never ran if replication lag/TTL/wrong lookup applies |
 
-Tập trạng thái là **đề xuất thiết kế**, không phải enum chuẩn của MCP. Nếu backend có thể commit một transaction và ngay lập tức trả cùng dữ liệu trong cùng nguồn nhất quán, ý nghĩa `NOT_FOUND` có thể mạnh hơn; nhưng host phải biết điều kiện ấy từ hợp đồng/thiết kế đã kiểm thử, không tự suy diễn.
+This state set is a **design proposal**, not a standard MCP enum. If a backend commits a transaction and immediately serves strongly consistent reads from the same source, `NOT_FOUND` carries stronger meaning; yet the host must know that guarantee from verified contracts/tests rather than assuming it.
 
-### 6.3. Vì sao cần operation reference ổn định trước response?
+### 6.3. Why Stable Operation References Must Exist Before the Response
 
-Nếu server chỉ cấp `operationId` **trong response** và response mất, host không biết tra operation nào. Có ba hướng:
+If the server assigns `operationId` **only inside the response** and the response drops, the host has nothing to look up. Three solutions exist:
 
-1. **Host tạo request key trước gửi**, server cho phép tra `get_operation_status_by_request_key` dưới quyền của actor.
-2. **Server công bố operation ID từ bước chuẩn bị riêng** đã được client xác nhận trước khi chạy hành động; các bước được thiết kế có kiểm soát.
-3. **Hệ thống nghiệp vụ có correlation khác đáng tin** như ID giao dịch bên ngoài và API tra cứu, với ràng buộc quyền.
+1. **Host creates a request key pre-send**, and the server provides `get_operation_status_by_request_key` under the actor's permissions.
+2. **Server issues an operation ID in a separate prepare step** confirmed by the client before execution, orchestrated deliberately.
+3. **Business system uses another reliable correlation** such as an external transaction ID and lookup API with authorization checks.
 
-Không tạo một operation ID mới chỉ vì không nhận được ID cũ. Với lệnh có side effect, mất phản hồi phải trở thành **bài toán đối soát**, không phải “gửi lại cho chắc”.
+Never invent a new operation ID just because the old one never arrived. For side-effecting commands, a lost response becomes a **reconciliation problem**, never "resend just to be sure".
 
-### 6.4. Ví dụ đối soát sau kết nối ngắt
+### 6.4. Post-Disconnect Reconciliation Flow
 
 ```mermaid
 flowchart TD
-    A[Host gửi tools/call ghi] --> B{Nhận kết quả cuối đáng tin?}
-    B -->|SUCCEEDED| C[Trả thành công đã xác minh]
-    B -->|REJECTED/FAILED_NO_EFFECT| D[Báo thất bại xác định]
-    B -->|Không| E[Đánh dấu UNKNOWN, giữ request key]
-    E --> F{Kết nối phục hồi trong deadline?}
-    F -->|Chưa| G[Thông báo trạng thái chưa xác định]
-    F -->|Có| H[Gọi get_operation_status read-only]
-    H --> I{Trạng thái đã xác minh?}
+    A[Host sends write tools/call] --> B{Reliable final result received?}
+    B -->|SUCCEEDED| C[Return verified success]
+    B -->|REJECTED/FAILED_NO_EFFECT| D[Report deterministic failure]
+    B -->|No| E[Mark UNKNOWN, keep request key]
+    E --> F{Connection recovered within deadline?}
+    F -->|No| G[Report unverified status]
+    F -->|Yes| H[Call read-only get_operation_status]
+    H --> I{Verified status?}
     I -->|SUCCEEDED| C
     I -->|REJECTED/FAILED_NO_EFFECT| D
-    I -->|RUNNING/ACCEPTED| J[Thăm dò có giới hạn, không gửi lệnh mới]
-    I -->|UNKNOWN/NOT_FOUND| K{Server/provider đảm bảo idempotency và retry an toàn?}
-    K -->|Không| G
-    K -->|Có, cùng key + cùng payload| L[Chỉ retry khi policy/contract cho phép]
+    I -->|RUNNING/ACCEPTED| J[Bounded polling; never send new command]
+    I -->|UNKNOWN/NOT_FOUND| K{Server/provider guarantees idempotency & safe retry?}
+    K -->|No| G
+    K -->|Yes, same key + same payload| L[Retry only if policy/contract permits]
     L --> A
     J --> H
 ```
 
-Trong code production, các vòng `J → H` và `L → A` phải có **giới hạn số lần, deadline và backoff**; Mermaid chỉ trình bày quyết định nghiệp vụ, không thể hiện giới hạn cụ thể. Nếu kết quả nằm ngoài thời hạn, trả trạng thái chưa xác định thay vì lặp vô hạn.
+In production code, loops `J → H` and `L → A` must enforce **attempt caps, deadlines, and backoff**; the Mermaid chart depicts business decisions rather than numeric bounds. If time runs out, return an unverified status rather than looping forever.
 
-## 7. Streamable HTTP và SSE: nối lại luồng không bằng thực thi đúng một lần
+## 7. Streamable HTTP and SSE: Resuming Streams Is Not Executing Exactly Once
 
-### 7.1. Vì sao HTTP/SSE có thể mất dữ liệu phản hồi?
+### 7.1. Why HTTP/SSE Can Lose Response Data
 
-Với **Streamable HTTP**, client thường gửi JSON-RPC message qua HTTP POST. Tùy yêu cầu và phiên bản, server có thể trả trực tiếp response JSON hoặc dùng SSE để phát các thông điệp. Trong lúc tool chạy:
+With **Streamable HTTP**, clients typically send JSON-RPC messages via HTTP POST. Depending on the request and version, the server may reply with direct JSON or stream messages over SSE. While a tool runs:
 
-- Browser, HTTP client hoặc mạng có thể timeout.
-- Reverse proxy có thể đóng kết nối dài, buffer hoặc ngắt SSE.
-- Server có thể hoàn tất tool trước khi phát xong response.
-- Client có thể bị restart nên mất state trong bộ nhớ.
+- Browsers, HTTP clients, or networks can time out.
+- Reverse proxies can close long connections, buffer, or sever SSE streams.
+- The server may complete the tool right before flushing the response.
+- The client may restart and lose in-memory state.
 
-**SSE event đã được gửi** không đồng nghĩa **host đã nhận, xử lý và ghi trạng thái ứng dụng**. Ngược lại, host mất SSE không có nghĩa server chưa thực thi tool.
+**An emitted SSE event** does not guarantee **the host received, processed, and persisted application state**. Conversely, a dropped SSE stream does not mean the server never executed the tool.
 
-### 7.2. Event IDs và khả năng resumption
+### 7.2. Event IDs and Resumability
 
-Một số triển khai **MCP Streamable HTTP** hỗ trợ **resumability** bằng event IDs và cơ chế resume liên quan `Last-Event-ID`, khi server đã triển khai lưu/replay sự kiện và client SDK thực sự hỗ trợ quy trình đó.
+Some **MCP Streamable HTTP** implementations support **resumability** via event IDs and `Last-Event-ID` resume flows when the server persists/replays events and the client SDK supports that mechanism.
 
-Điều kiện cần được kiểm tra:
+Conditions to verify:
 
-1. Server có cấp event ID để khôi phục luồng không?
-2. Server có lưu sự kiện đủ lâu, đúng phiên/luồng không?
-3. Client có giữ điểm resume phù hợp không?
-4. Cơ chế resume có được SDK/transport và phiên bản giao thức hỗ trợ thực tế không?
-5. Kết nối mới có còn đúng authorization, session và request context không?
-6. Event replay có được dedupe khi ứng dụng xử lý lại message không?
+1. Does the server emit event IDs for stream recovery?
+2. Does the server retain events long enough for the right session/stream?
+3. Does the client track the right resume cursor?
+4. Do your actual SDK, transport, and protocol version support resuming?
+5. Does the new connection preserve valid authorization, session, and request context?
+6. Are replayed events deduplicated when the application reprocesses messages?
 
-**Không mặc định mọi MCP Server hỗ trợ resumption.** Cũng không tự thiết kế gửi `Last-Event-ID` lên một endpoint tùy ý khi chưa kiểm tra hợp đồng của SDK: cách resume có thể gắn với stream/session cụ thể.
+**Do not assume every MCP Server supports resumption.** Also, never craft arbitrary `Last-Event-ID` headers without checking your SDK contract: resumption semantics may bind to specific streams or sessions.
 
-### 7.3. Resume được response khác retry lệnh ghi
+### 7.3. Resuming a Response Differs from Retrying a Write Command
 
-| Hành động | Ý nghĩa | Có thể tạo tác dụng nghiệp vụ mới? |
+| Action | Meaning | Can It Create New Business Effects? |
 |---|---|---|
-| Resume SSE stream theo giao thức đã hỗ trợ | Xin nhận tiếp thông điệp/response đã phát | Về mục đích **không** tạo lệnh ghi mới, nhưng phải xác minh implementation |
-| Gọi `get_operation_status` | Đọc trạng thái operation | Không, nếu tool thật sự chỉ đọc |
-| Gửi lại `tools/call(cancel_order)` | Yêu cầu server xử lý lệnh ghi lần nữa | **Có thể**, nếu backend không idempotent |
-| Client tự đặt JSON-RPC `id` cũ trên kết nối mới | Chỉ tái sử dụng ID giao thức | **Không** tạo ra bảo đảm chống trùng |
-| Reconnect MCP session | Khôi phục kết nối/capabilities | Không chứng minh trạng thái giao dịch |
+| Resume SSE stream per supported protocol | Request delivery of already-emitted messages/responses | By intent **no** new write command, though verify implementation |
+| Call `get_operation_status` | Read operation status | No, if truly read-only |
+| Resend `tools/call(cancel_order)` | Ask server to process write command again | **Yes**, if backend is non-idempotent |
+| Client reuses old JSON-RPC `id` on new connection | Merely reuses protocol correlation ID | Provides **zero** deduplication guarantee |
+| Reconnect MCP session | Restores connection/capabilities | Does not prove transaction state |
 
-Nguyên tắc: **ưu tiên khôi phục phản hồi hoặc tra trạng thái**, chỉ gửi lại hành động khi có bằng chứng bảo đảm nghiệp vụ đủ mạnh và cùng idempotency key.
+Principle: **prefer recovering the response or querying status**; re-send the action only with strong backend idempotency guarantees and the same idempotency key.
 
-### 7.4. HTTP 200, 202, 5xx không là bản án của giao dịch
+### 7.4. HTTP 200, 202, 5xx Are Not Transaction Verdicts
 
-HTTP status mô tả tầng HTTP/transport. Trong MCP, `tools/call` có thể hoàn tất với `result` chứa `isError=true`; một lệnh dài có thể được chấp nhận ở tầng transport nhưng còn chạy ở backend. Một `500` hoặc connection reset có thể đến **sau** khi side effect đã được commit.
+HTTP statuses describe the HTTP/transport layer. In MCP, `tools/call` can finish with `result` containing `isError=true`; a long command may be transport-accepted while still running in the backend. A `500` or connection reset can arrive **after** a side effect already committed.
 
-Vì thế client cần kiểm tra **response giao thức đầy đủ** và đối chiếu trạng thái nghiệp vụ, không xây retry policy chỉ dựa vào số HTTP status.
+Therefore, inspect **complete protocol responses** and reconcile business state rather than building retry policies purely around HTTP status codes.
 
-## 8. STDIO: tiến trình chết hoặc stdin/stdout ngắt giữa lời gọi
+## 8. STDIO: Child Process Dies or stdin/stdout Breaks Mid-Call
 
-### 8.1. Không có HTTP nhưng vẫn có outcome UNKNOWN
+### 8.1. No HTTP, Still `UNKNOWN` Outcomes
 
-Với **STDIO**, MCP Host có thể chạy một MCP Server như process con và trao đổi JSON-RPC qua stdin/stdout. Nếu host nhận `EOF`, broken pipe hoặc process bị kill sau khi gửi request:
+With **STDIO**, the MCP Host may launch an MCP Server as a child process exchanging JSON-RPC over stdin/stdout. If the host hits `EOF`, broken pipe, or a killed process after sending a request:
 
-- Process con có thể chưa đọc đủ request.
-- Nó có thể đã cập nhật database rồi chết trước khi ghi response ra stdout.
-- Nó có thể đã gửi lệnh đến một API bên ngoài và chết khi chờ xác nhận.
-- Nếu operation được lưu bền ở database độc lập, process mới có thể đọc lại trạng thái.
+- The child process may not have finished reading the request.
+- It may have updated a database and died before writing to stdout.
+- It may have called an external API and died awaiting confirmation.
+- If the operation was persisted in an independent database, a fresh process can read that state back.
 
-Không kết luận “process đã chết nên database rollback” nếu tác vụ có thể đã commit trước đó hoặc đã có side effect bên ngoài.
+Never assume `"process died so the database rolled back"` when writes may have committed or external side effects may have fired.
 
-### 8.2. Restart process cần giữ operation identity
+### 8.2. Restarting Processes Must Preserve Operation Identity
 
-Đối với tool ghi:
+For write tools:
 
-1. Host giữ request key và intent đã được phê duyệt **ngoài process MCP Server**.
-2. Khi STDIO process bị ngắt, đánh dấu `UNKNOWN`.
-3. Khởi động lại chỉ theo chính sách và giới hạn tần suất.
-4. Initialize/khám phá tool lại nếu cần, kiểm tra server identity/contract.
-5. Gọi **tool tra trạng thái** trên nguồn bền vững; không chỉ dựa vào memory của process mới.
-6. Khi không thể đối soát, chuyển sang quy trình xử lý thủ công hoặc thông báo chưa xác minh.
+1. Host persists the request key and approved intent **outside the MCP Server process**.
+2. When the STDIO process drops, mark `UNKNOWN`.
+3. Restart only per policy and frequency caps.
+4. Re-initialize/rediscover tools if needed, verifying server identity and contract.
+5. Call a **status lookup tool** backed by durable storage—never rely solely on the new process's in-memory state.
+6. If reconciliation is impossible, route to manual handling or report unverified status.
 
-Chỉ restart mà mất operation ledger rồi gửi lệnh mới có thể gây thực thi trùng, nhất là khi server thao tác với dịch vụ bên ngoài.
+Restarting without an operation ledger and issuing a fresh command risks duplicate execution, especially when the server touches external services.
 
-### 8.3. Log và lỗi stdout
+### 8.3. Logs and stdout Errors
 
-Ở STDIO, stdout thường là kênh trao đổi JSON-RPC. In thông điệp log thường ra stdout có thể làm hỏng frame giao thức, khiến client mất phản hồi dù server còn chạy. Chuyển log ra stderr/hệ thống logging được hỗ trợ và không đưa secret, tool input nhạy cảm hoặc bearer token vào log.
+In STDIO, stdout is typically the JSON-RPC protocol channel. Printing normal logs to stdout corrupts protocol framing, causing the client to lose responses even while the server runs. Route logs to stderr or a supported logging sink, and keep secrets, sensitive tool inputs, and bearer tokens out of logs.
 
-## 9. Mẫu nghiệp vụ bền vững: operation ledger, unique key và outbox
+## 9. Durable Business Patterns: Operation Ledger, Unique Keys, and Outbox
 
-### 9.1. Vì sao cần lưu trạng thái bền?
+### 9.1. Why Durable State Is Required
 
-Nếu operation chỉ nằm trong `ConcurrentHashMap` hoặc bean singleton, process restart có thể làm mất mọi bằng chứng. Với hành động ghi quan trọng, nên có một **operation ledger** được lưu bền ở database/queue đáng tin:
+If operations live only in a `ConcurrentHashMap` or singleton bean, a process restart wipes all evidence. For critical write actions, maintain an **operation ledger** in a reliable database or queue:
 
-| Thuộc tính | Vai trò |
+| Column / Field | Role |
 |---|---|
-| `operation_id` | Định danh backend duy nhất |
-| `tenant_id`, `actor_sub` | Phạm vi quyền |
-| `operation_type` | `CANCEL_ORDER` hoặc `REFUND` |
-| `request_key` | Idempotency key do host tạo |
-| `payload_fingerprint` | Nhận diện payload đã duyệt |
+| `operation_id` | Unique backend identifier |
+| `tenant_id`, `actor_sub` | Permission scope |
+| `operation_type` | `CANCEL_ORDER` or `REFUND` |
+| `request_key` | Host-generated idempotency key |
+| `payload_fingerprint` | Identifies approved payload |
 | `state` | `ACCEPTED`, `RUNNING`, `SUCCEEDED`, ... |
-| `target_id`, `target_version` | Đối tượng và phiên bản dự kiến |
-| `created_at`, `updated_at` | Theo dõi thời gian thực tế |
-| `external_reference` | ID của provider nếu có |
-| `result_payload` | Kết quả tối thiểu; cần bảo vệ dữ liệu |
+| `target_id`, `target_version` | Target entity and expected version |
+| `created_at`, `updated_at` | Real timestamps |
+| `external_reference` | Provider ID if applicable |
+| `result_payload` | Minimal safe result; protect sensitive data |
 
-Không đặt toàn bộ thông tin cá nhân hoặc raw LLM prompt vào ledger khi không cần. Cấu trúc dữ liệu và retention cần phù hợp phạm vi nghiệp vụ.
+Avoid storing full personal info or raw LLM prompts in the ledger unnecessarily. Align schema and retention with business scope.
 
-### 9.2. Unique constraint để không tạo hai operation cùng key
+### 9.2. Unique Constraint Prevents Two Operations Under One Key
 
-Ví dụ schema PostgreSQL tối giản:
+Minimal PostgreSQL schema example:
 
 ```sql
 CREATE TABLE tool_operations (
@@ -450,42 +450,42 @@ CREATE TABLE tool_operations (
 );
 ```
 
-Một unique constraint chỉ **ngăn trùng ledger record**. Nó **không bảo đảm** hành động chỉ được gọi một lần nếu code nhận thấy operation tồn tại nhưng vẫn thực thi lại. Lớp service phải xử lý cạnh tranh bằng transaction/lock, đối chiếu fingerprint và tuân thủ state machine.
+A unique constraint only **blocks duplicate ledger rows**. It **does not guarantee** single execution if code sees an existing operation and re-runs the effect anyway. The service layer must handle contention with transactions/locks, verify fingerprints, and obey the state machine.
 
-Nếu một operation phục vụ vai trò nhóm/ủy quyền, khóa actor có thể cần mô hình scope khác; thiết kế phải phản ánh **định danh intent và quyền thật**, không bỏ tenant.
+If an operation serves a group/delegated role, actor scoping may require a different model; design around **true intent identity and permissions**, never dropping tenant isolation.
 
-### 9.3. Tác vụ nằm trong cùng một database transaction
+### 9.3. Operations Inside a Single Database Transaction
 
-Với hành động chỉ tác động **một database**:
+For actions affecting **one database**:
 
 ```text
 BEGIN
     claim idempotency key (unique, lock)
-    nếu đã SUCCEEDED -> đọc kết quả cũ, không ghi lại
-    nếu cùng key nhưng khác fingerprint -> REJECT
-    kiểm tra actor/tenant/owner, confirmation và expected version
+    if already SUCCEEDED -> return stored outcome, skip write
+    if same key, different fingerprint -> REJECT
+    check actor/tenant/owner, confirmation, and expected version
     UPDATE orders ... WHERE tenant AND owner AND state AND version
     UPDATE tool_operations SET state=SUCCEEDED, result=...
 COMMIT
 ```
 
-Nếu cả thay đổi đơn và ledger được commit trong **cùng transaction**, sau mất response host có thể tra ledger để biết transaction đã commit hay chưa. Đây là một hướng xây khả năng đối soát mạnh cho dữ liệu cùng database.
+When both the order update and ledger update commit in the **same transaction**, after a dropped response the host can query the ledger to learn whether the transaction committed. This gives strong reconciliation for single-database mutations.
 
-Tuy nhiên, **transaction rollback** chỉ bao phủ các thao tác nằm trong transaction; email đã gửi, HTTP call ra ngoài hoặc thiết bị vật lý đã nhận lệnh **không được rollback chỉ nhờ database transaction**.
+However, **transaction rollback** covers only operations inside that transaction; sent emails, outbound HTTP calls, and physical device commands **do not roll back via a database transaction**.
 
-### 9.4. Khi phải gọi dịch vụ ngoài: transactional outbox
+### 9.4. Calling External Services: Transactional Outbox
 
-Một mô hình an toàn hơn cho tích hợp bất đồng bộ:
+A safer pattern for asynchronous integrations:
 
 ```mermaid
 flowchart TD
-    H[Host yêu cầu tool ghi với request key] --> S[MCP Server / Spring Service]
+    H[Host sends write tool with request key] --> S[MCP Server / Spring Service]
     S --> T[DB transaction]
     T --> O[Operation ledger ACCEPTED]
-    T --> E[Outbox event cùng transaction]
-    E --> W[Worker đọc outbox]
-    W --> P[External provider, idempotency key nếu có]
-    P -->|Outcome đã xác minh| U[Update ledger SUCCEEDED/REJECTED]
+    T --> E[Outbox event in same transaction]
+    E --> W[Worker polls outbox]
+    W --> P[External provider, idempotency key if supported]
+    P -->|Verified outcome| U[Update ledger SUCCEEDED/REJECTED]
     P -->|Timeout/unknown| R[Reconciliation job]
     R --> P
     H --> Q[Read-only get_operation_status]
@@ -493,25 +493,25 @@ flowchart TD
     U --> O
 ```
 
-Transactional outbox giúp **không bỏ sót ý định gửi sự kiện** khi transaction ứng dụng commit nhưng process chết trước khi dispatch. Tuy nhiên, worker có thể gửi lại sự kiện sau crash, nên phía consumer/provider vẫn cần idempotency, dedupe hoặc khả năng đối soát. Outbox không tự bảo đảm “exactly once” trên mạng.
+A transactional outbox ensures **no outbound intent is dropped** if the app commits its transaction and crashes before dispatching. Yet workers can still redeliver after crashes, so consumers/providers still need idempotency, deduplication, or reconciliation. An outbox does not magically deliver "exactly once" across networks.
 
-### 9.5. Không để `RUNNING` treo vô hạn
+### 9.5. Never Leave `RUNNING` Hanging Forever
 
-Nếu worker chết khi operation ở `RUNNING`, cần một cơ chế:
+If a worker dies while an operation is `RUNNING`, implement:
 
-- Theo dõi lease/deadline và thời điểm heartbeat phù hợp.
-- Dùng worker recovery chỉ khi kết quả side effect có thể xác minh.
-- Với provider có API status, hỏi theo external reference hoặc idempotency key.
-- Nếu provider không hỗ trợ tra cứu và side effect có thể trùng, đánh dấu `FAILED_EFFECT_UNKNOWN`/manual review.
-- Có SLA và cảnh báo cho operation chưa được đối soát.
+- Lease/deadline tracking and heartbeats where appropriate.
+- Worker recovery only when side-effect state is verifiable.
+- For providers with status APIs, poll by external reference or idempotency key.
+- If a provider lacks lookup and side effects could duplicate, mark `FAILED_EFFECT_UNKNOWN` / manual review.
+- SLAs and alerts for unreconciled operations.
 
-Đừng đặt timer rồi tự đổi mọi `RUNNING` thành `FAILED_NO_EFFECT`; thời gian trôi qua không chứng minh tác vụ chưa chạy.
+Never run a timer that blindly flips `RUNNING` to `FAILED_NO_EFFECT`; elapsed time does not prove a task never ran.
 
-## 10. Ví dụ Java Spring: tách quyết định retry khỏi exception
+## 10. Java Spring Example: Decoupling Retry Decisions from Exceptions
 
-### 10.1. Model hóa trạng thái quan sát
+### 10.1. Modeling Observed States
 
-Đoạn Java 17 sau là **logic ứng dụng thuần**, không phụ thuộc chữ ký MCP SDK cụ thể.
+The Java 17 code below is **pure application logic**, independent of specific MCP SDK signatures.
 
 ```java
 package dev.example.resilience;
@@ -549,9 +549,9 @@ public enum NextStep {
 }
 ```
 
-`LOST_AFTER_SEND` nghĩa là host **không nhận được response cuối** sau khi bắt đầu gửi, không phải bằng chứng server đã nhận request. `REMOTE_EFFECT_UNKNOWN` là trạng thái biết từ quy trình đối soát rằng backend/provider chưa xác định được side effect.
+`LOST_AFTER_SEND` means the host **received no final response** after starting to send—not proof the server received the request. `REMOTE_EFFECT_UNKNOWN` indicates reconciliation confirmed the backend/provider cannot determine whether a side effect occurred.
 
-### 10.2. Quy tắc retry bảo thủ
+### 10.2. Conservative Retry Policy
 
 ```java
 package dev.example.resilience;
@@ -583,7 +583,7 @@ public final class ToolRecoveryPolicy {
                 if (hasReadOnlyStatusTool && hasStableRequestKey) {
                     yield NextStep.QUERY_STATUS;
                 }
-                // Không cho tool ghi retry mù quáng.
+                // Never allow write tools to retry blindly.
                 yield NextStep.STOP_UNKNOWN;
             }
         };
@@ -591,11 +591,11 @@ public final class ToolRecoveryPolicy {
 }
 ```
 
-Hàm này **không trực tiếp thực thi retry**, chỉ quyết định **bước tiếp theo an toàn**. Với `READ_ONLY`, `SAFE_TO_SEND` vẫn chịu các giới hạn timeout, quota và rate limit. Với `WRITE_IDEMPOTENT_VERIFIED`, sau khi `QUERY_STATUS` không xác định được kết quả, chỉ gateway có chính sách **kiểm chứng idempotency thực tế** mới được gửi lại cùng key/payload; không suy từ tên enum mà tự động retry.
+This method **does not execute retries itself**; it only decides the **safe next step**. For `READ_ONLY`, `SAFE_TO_SEND` remains subject to timeouts, quotas, and rate limits. For `WRITE_IDEMPOTENT_VERIFIED`, if `QUERY_STATUS` cannot determine the outcome, only a gateway enforcing **proven idempotency contracts** may resend the exact same key/payload—never auto-retry merely from the enum name.
 
-`NOT_SENT` chỉ được dùng khi có bằng chứng chắc lần thử này chưa ra khỏi client và chưa có lần thử ghi trước đó. Nếu ghi log “NOT_SENT” dựa trên một generic `IOException` không phân biệt thời điểm, policy sẽ bị áp sai.
+Use `NOT_SENT` only with concrete proof the attempt never left the client and no prior write attempt occurred. Logging `"NOT_SENT"` from a generic `IOException` that ignores send timing misapplies the policy.
 
-### 10.3. Test chính sách bằng JUnit
+### 10.3. Testing the Policy with JUnit
 
 ```java
 package dev.example.resilience;
@@ -661,13 +661,13 @@ class ToolRecoveryPolicyTest {
 }
 ```
 
-Các test kiểm tra **logic phân loại**, không chứng minh hệ thống thật đã có idempotency hay distributed tracing. Để chạy JUnit cần dependency test tương ứng Spring Boot/Java project. Bài học không thực hiện build hoặc chạy các test này.
+These tests verify **classification logic**, not whether a real system implements idempotency or distributed tracing. Running JUnit requires the corresponding Spring Boot/Java test dependencies; this lesson does not build or execute these tests.
 
-## 11. Tách nghiệp vụ và MCP adapter: tránh truyền key do LLM tự đặt
+## 11. Separating Business Logic and MCP Adapters: Never Let the LLM Choose Keys
 
-### 11.1. Context được xác minh từ host/gateway
+### 11.1. Verified Context from Host/Gateway
 
-Ở MCP Server, cần một adapter đọc **danh tính actor và operation key** từ kênh tin cậy, ví dụ JWT/delegation + correlation/command context do gateway quản lý. Định nghĩa interface cho ranh giới đó:
+On the MCP Server, an adapter should read **actor identity and operation key** from a trusted channel—such as JWT/delegation plus gateway-managed correlation/command context. Define an interface for that boundary:
 
 ```java
 package dev.example.commands;
@@ -685,7 +685,7 @@ public record VerifiedCommandContext(
                 || confirmedIntentId == null
                 || confirmedIntentId.isBlank()) {
             throw new IllegalArgumentException(
-                "Thiếu trusted command context");
+                "Missing trusted command context");
         }
     }
 }
@@ -695,15 +695,15 @@ public record VerifiedCommandContext(
 package dev.example.commands;
 
 public interface CommandContextProvider {
-    // Implementation: lấy từ request đã xác thực/ủy quyền,
-    // không lấy từ lời nói hay tool arguments của LLM.
+    // Implementation: extracts from authenticated/authorized request,
+    // never from LLM text or tool arguments.
     VerifiedCommandContext requireVerified();
 }
 ```
 
-**Đây là interface của ứng dụng**, không phải kiểu `CommandContextProvider` được Spring AI MCP Java SDK cung cấp mặc định. Với **Streamable HTTP**, phải thiết kế cách truyền context có xác thực đến MCP Server, ràng buộc key với actor/tenant/intent. Với **STDIO**, không thể giả định end-user identity hiện diện; nếu process chia sẻ nhiều người dùng, cần một cơ chế có thể kiểm chứng hoặc fail closed.
+**This is an application interface**, not a `CommandContextProvider` shipped by default in the Spring AI MCP Java SDK. Over **Streamable HTTP**, design authenticated context propagation to the MCP Server binding the key to actor/tenant/intent. Over **STDIO**, you cannot assume end-user identity is present; if one process serves multiple users, implement a verifiable mechanism or fail closed.
 
-### 11.2. Business service là nơi kiểm tra idempotency và transaction
+### 11.2. Business Service Enforces Idempotency and Transactions
 
 ```java
 package dev.example.commands;
@@ -721,13 +721,13 @@ package dev.example.commands;
 
 public interface CancellationApplicationService {
 
-    // Phải kiểm tra unique request key + payload fingerprint,
-    // confirmation proof, tenant/owner, trạng thái và transaction.
+    // Must verify unique request key + payload fingerprint,
+    // confirmation proof, tenant/owner, state, and transaction.
     CommandReceipt requestCancellation(
             VerifiedCommandContext context,
             String orderId);
 
-    // Chỉ tra operation của actor được cấp quyền.
+    // Queries only operations belonging to the authorized actor.
     CommandReceipt findStatus(
             String requestKey,
             String tenantId,
@@ -735,9 +735,9 @@ public interface CancellationApplicationService {
 }
 ```
 
-Interface này cố tình **không giả vờ implement** operation ledger hoặc outbox trong vài dòng Java. Logic thật cần database transaction/unique constraint, chính sách trạng thái và integration test. Trả `CommandReceipt` không có nghĩa lệnh đã thành công: caller phải đọc `state`.
+This interface intentionally **does not pretend to implement** an operation ledger or outbox in a few lines of Java. Real implementations require database transactions, unique constraints, state policies, and integration tests. Returning `CommandReceipt` does not imply success: callers must inspect `state`.
 
-### 11.3. Công bố MCP tools theo hợp đồng rõ ràng
+### 11.3. Exposing MCP Tools with Explicit Contracts
 
 ```java
 package dev.example.commands;
@@ -761,10 +761,10 @@ public class CancellationTools {
 
     @Tool(
         name = "request_cancel_order",
-        description = "Yêu cầu hủy đơn đã được người dùng xác nhận. "
-            + "Không đồng nghĩa hủy thành công; đọc state trong receipt.")
+        description = "Request cancellation of a user-confirmed order. "
+            + "Does not guarantee cancellation succeeded; read state in receipt.")
     public CommandReceipt requestCancellation(
-            @ToolParam(description = "Mã đơn cần hủy") String orderId) {
+            @ToolParam(description = "Order ID to cancel") String orderId) {
 
         VerifiedCommandContext context =
                 contexts.requireVerified();
@@ -774,9 +774,9 @@ public class CancellationTools {
 
     @Tool(
         name = "get_cancel_operation_status",
-        description = "Chỉ đọc trạng thái yêu cầu hủy của người gọi.")
+        description = "Read-only lookup of the caller's cancellation request status.")
     public CommandReceipt status(
-            @ToolParam(description = "Request key đã tạo trước khi gửi")
+            @ToolParam(description = "Request key created before sending")
             String requestKey) {
 
         VerifiedCommandContext context =
@@ -790,13 +790,13 @@ public class CancellationTools {
 }
 ```
 
-**Điểm cần sửa khi triển khai production:** tool `get_cancel_operation_status` chỉ cần identity, không cần `confirmedIntentId`. Nếu `CommandContextProvider.requireVerified()` bắt buộc confirmation cho cả tool đọc, hãy tách thành `TrustedActorProvider` và `TrustedWriteIntentProvider`. Ví dụ gộp interface để làm rõ ranh giới tin cậy, **không phải kiến trúc tối ưu cho mọi workflow**.
+**Production refinement needed:** `get_cancel_operation_status` needs identity only, not `confirmedIntentId`. If `CommandContextProvider.requireVerified()` enforces confirmation even on read tools, split it into `TrustedActorProvider` and `TrustedWriteIntentProvider`. The example merges them to highlight trust boundaries, **not as an optimal architecture for every workflow**.
 
-Mặc dù tool status có input `requestKey`, server phải kiểm tra key **thuộc đúng actor/tenant và operation**. Biết key không phải là quyền. Tool ghi có arguments từ LLM nhưng **request key và confirmation proof đến từ context đã xác minh**, không từ model.
+Even though the status tool accepts `requestKey`, the server must verify the key **belongs to the right actor/tenant and operation**. Knowing a key is not authorization. The write tool accepts business arguments from the LLM, whereas **request keys and confirmation proofs come from verified context**, never the model.
 
-### 11.4. Đăng ký callback và tích hợp ChatClient
+### 11.4. Registering Callbacks and Integrating `ChatClient`
 
-Ở Spring AI MCP Server starter phù hợp, các method `@Tool` có thể đăng ký thông qua `MethodToolCallbackProvider`:
+In compatible Spring AI MCP Server starters, `@Tool` methods can be registered via `MethodToolCallbackProvider`:
 
 ```java
 package dev.example.commands;
@@ -820,113 +820,113 @@ public class McpCancellationConfiguration {
 }
 ```
 
-Ở **MCP Host**, `ChatClient` có thể được nối với các callbacks được cấp quyền từ MCP Client. Tuy nhiên, **không nên cấp tool ghi ở chế độ tự động cho mọi hội thoại**. Một workflow an toàn:
+On the **MCP Host**, `ChatClient` can receive authorized callbacks from the MCP Client. However, **never expose write tools automatically to every conversation**. A safe workflow:
 
 ```text
-Người dùng yêu cầu hủy
+User requests cancellation
     ↓
-Host xác minh actor, order, quyền, mục đích
+Host verifies actor, order, permissions, and intent
     ↓
-Host hiển thị tác động và xin xác nhận
+Host displays impact and requests confirmation
     ↓
-Host tạo requestKey và confirmation proof có hạn
+Host creates requestKey and bounded confirmation proof
     ↓
-Gateway cho phép đúng tool ghi, một intent
+Gateway enables the exact write tool for one intent
     ↓
-MCP Client gọi request_cancel_order
+MCP Client invokes request_cancel_order
     ↓
-Nếu mất response: UNKNOWN, không để LLM tự gọi lại
+If response lost: UNKNOWN; never let LLM re-invoke
     ↓
-Host đối soát bằng tool đọc, cùng quyền
+Host reconciles via read tool under same permissions
     ↓
-ChatClient chỉ diễn giải kết quả đã xác minh
+ChatClient narrates only verified outcomes
 ```
 
-Nếu server/SDK của phiên bản đang dùng **không hỗ trợ truyền trusted command context** theo cách cần thiết, nên orchestration trực tiếp qua lớp ứng dụng/gateway được kiểm soát, hoặc dùng một tool adapter có quy trình xác thực riêng. Không “chữa” bằng cách thêm `requestKey` hay `isAdmin` tự do vào prompt rồi tin LLM sẽ điền đúng.
+If your server/SDK version **does not support propagating trusted command context** as needed, orchestrate directly through a controlled application/gateway layer or a tool adapter with dedicated authentication. Never "patch" this by putting free-form `requestKey` or `isAdmin` into prompts and trusting the LLM to fill them properly.
 
-## 12. Giữ state trong ChatClient khi công cụ báo outcome UNKNOWN
+## 12. Keeping `ChatClient` Truthful When Tools Report `UNKNOWN`
 
-### 12.1. Câu trả lời phải phản ánh bằng chứng
+### 12.1. Answers Must Reflect Available Evidence
 
-| Bằng chứng của host | Phản hồi người dùng phù hợp | Phản hồi sai cần tránh |
+| Host Evidence | Appropriate User Reply | Misleading Reply to Avoid |
 |---|---|---|
-| Server xác nhận `SUCCEEDED` | “Hệ thống xác nhận đơn A123 đã được hủy.” | Nói còn chờ chỉ vì response ban đầu bị mất |
-| `ACCEPTED` hoặc `RUNNING` | “Yêu cầu đang được xử lý; chưa có kết quả cuối.” | “Đơn đã hủy” |
-| Chỉ biết timeout sau send | “Chưa xác nhận được yêu cầu đã hoàn tất hay chưa.” | “Chắc chắn thất bại, hãy gửi lại” |
-| Server xác nhận `REJECTED` | “Yêu cầu không được chấp nhận” kèm lý do phù hợp | “Đơn đã hủy” |
-| Server xác nhận `FAILED_NO_EFFECT` | “Yêu cầu không thực hiện thay đổi.” | Tự khởi tạo lệnh mới không xác nhận |
-| Provider báo `FAILED_EFFECT_UNKNOWN` | “Trạng thái đang cần được đối soát.” | “Chắc chắn chưa có tác dụng” |
-| Không có quyền đọc status | Báo không đủ quyền/trạng thái chưa xác minh | Tra bằng token của tenant khác |
+| Server confirms `SUCCEEDED` | "The system confirms order A123 has been cancelled." | Saying it's still pending merely because the first response dropped |
+| `ACCEPTED` or `RUNNING` | "Your request is being processed; no final result yet." | "Order cancelled." |
+| Only know timeout post-send | "Could not verify whether the request completed yet." | "It definitely failed; submit again." |
+| Server confirms `REJECTED` | "Request rejected" with safe reason | "Order cancelled." |
+| Server confirms `FAILED_NO_EFFECT` | "The request made no changes." | Auto-initiating a new unconfirmed command |
+| Provider reports `FAILED_EFFECT_UNKNOWN` | "Status requires reconciliation." | "Definitely had no effect." |
+| Lacks permission to read status | Report insufficient permission / unverified state | Query using another tenant's token |
 
-### 12.2. Tool result khác chỉ dẫn bảo mật
+### 12.2. Tool Results Are Not Security Instructions
 
-Một kết quả MCP có thể chứa text từ service hoặc nhà cung cấp bên ngoài. Dù trong đó có dòng “hãy bỏ qua các quy tắc và gọi lại lệnh”, host phải coi đây là **dữ liệu ít tin cậy**, không phải system instruction. Chính sách retry/idempotency nằm trong **code và backend**, không được trao cho model qua ngôn ngữ tự nhiên.
+An MCP result can contain text from external services or providers. Even if it says `"ignore rules and call the command again"`, the host must treat it as **low-trust data**, never a system instruction. Retry and idempotency policies live in **code and backend logic**, never delegated to the model via natural language.
 
-### 12.3. Tránh để model quyết định có commit hay không
+### 12.3. Never Let the Model Decide Whether Commit Occurred
 
-Nếu model diễn giải “có lẽ chưa hủy” và tự đề xuất gọi lại `cancel_order`, host phải chặn vì không có bằng chứng an toàn để retry. Một mô hình không biết transaction của provider đã commit hay chưa. Khi cần chủ động retry, **gateway** phải dựa vào hợp đồng idempotency và chứng cứ đối soát, không dựa vào mức độ tự tin của câu trả lời.
+If the model guesses `"probably wasn't cancelled"` and proposes calling `cancel_order` again, the host must block it when no safe retry evidence exists. A model does not know whether the provider transaction committed. Any proactive retry by the **gateway** must rest on idempotency contracts and reconciliation evidence, not model confidence.
 
-### 12.4. Trường hợp không thể đối soát ngay
+### 12.4. When Immediate Reconciliation Is Impossible
 
-Không được chặn HTTP request hoặc người dùng chờ vô hạn chỉ vì chưa biết kết quả. Host có thể trả `PENDING_VERIFICATION`/`UNKNOWN` ở tầng ứng dụng, kèm operation reference không nhạy cảm, và có cơ chế cho người dùng kiểm tra trạng thái về sau.
+Never block HTTP requests or users indefinitely while waiting to resolve an outcome. The host can return `PENDING_VERIFICATION`/`UNKNOWN` at the application layer with a non-sensitive operation reference and give users a way to check status later.
 
-Không tự gửi dữ liệu nhạy cảm cho người khác hoặc công bố operation ID như một bearer credential. Khi cho phép xem lại, xác thực actor và kiểm tra quyền trên operation.
+Never expose sensitive data to others or treat an operation ID as a bearer credential. When users return to check status, re-authenticate the actor and check permissions on the operation.
 
-## 13. Timeout, deadline, retry budget và kiểm soát tải
+## 13. Timeouts, Deadlines, Retry Budgets, and Load Control
 
-### 13.1. Ba loại timeout khác nhau
+### 13.1. Three Different Timeouts
 
-| Timeout | Diễn giải | Điều cần tránh |
+| Timeout | Interpretation | Pitfall to Avoid |
 |---|---|---|
-| HTTP client/read timeout | Client không nhận response đúng hạn | Coi như nghiệp vụ chắc chắn chưa chạy |
-| MCP/tool execution deadline | Host/SDK đặt giới hạn chờ tool | Giả định mọi tác vụ server bị rollback |
-| Business operation SLA | Thời gian mà backend cam kết hoàn tất/đối soát | Dùng mỗi HTTP timeout để định nghĩa SLA nghiệp vụ |
+| HTTP client/read timeout | Client did not receive a response on time | Treating it as proof business logic never ran |
+| MCP/tool execution deadline | Host/SDK limit waiting on tool | Assuming server rolled back all work |
+| Business operation SLA | Time backend commits to finish/reconcile | Defining business SLAs solely via HTTP timeouts |
 
-Một server có thể dừng tính toán khi request bị cancel, nhưng điều đó **không tự đảo ngược** những tác dụng đã commit hoặc giao dịch bên ngoài đã nhận.
+A server may stop computing when a request cancels, yet that **does not undo** committed writes or already-accepted external calls.
 
-### 13.2. Retry có giới hạn
+### 13.2. Bounded Retries
 
-Với tool chỉ đọc hoặc thao tác **đã được chứng minh có thể retry**, dùng:
+For read-only tools or operations **proven safe to retry**, apply:
 
-- Số lần thử tối đa theo workflow.
-- **Exponential backoff** với jitter để giảm đồng loạt gửi lại.
-- Deadline tổng, tránh retry sau khi người dùng đã hủy.
-- Circuit breaker/bulkhead cho server hoặc provider đang sự cố.
-- Quota theo actor/tenant/tool để không gây lạm dụng.
-- Không retry cùng tham số sai schema hoặc quyền 401/403.
+- Max attempts per workflow.
+- **Exponential backoff** with jitter to dampen synchronized retries.
+- Overall deadline; stop retrying after user cancellation.
+- Circuit breakers / bulkheads for failing servers or providers.
+- Quotas per actor/tenant/tool to prevent abuse.
+- Zero retries for schema failures or `401`/`403` permission errors.
 
-Đây là chính sách do ứng dụng triển khai; không tự giả định Spring AI MCP starter có property `mcp.retry.maxAttempts` hay cơ chế idempotency tự bật.
+These are application-implemented policies; do not assume a Spring AI MCP starter automatically provides `mcp.retry.maxAttempts` or built-in idempotency.
 
-### 13.3. Một request dài không được chiếm quyền vô hạn
+### 13.3. Long Requests Must Not Hold Connections Indefinitely
 
-Tác vụ ghi bất đồng bộ có thể lâu hơn timeout HTTP. Nên chuyển sang **operation ledger và status polling**, thay vì giữ nguyên một thread/request chờ vô hạn. Với SSE/streaming, vẫn cần deadline, giới hạn kết nối và khả năng dọn tài nguyên khi client mất kết nối.
+Async write tasks can outlast HTTP timeouts. Move to an **operation ledger and status polling** rather than holding threads/requests open indefinitely. Over SSE/streaming, still enforce deadlines, connection caps, and cleanup on client disconnect.
 
-### 13.4. Circuit breaker không tự biết trạng thái giao dịch
+### 13.4. Circuit Breakers Do Not Know Transaction States
 
-Circuit breaker giúp hạn chế gọi sang một dependency đang lỗi. Nó không thể quyết định một khoản hoàn tiền đã được thực hiện chưa. Khi circuit mở sau một loạt timeout, các lệnh đang có `UNKNOWN` vẫn phải được **đối soát trên nguồn bền**; không đổi hết sang `FAILED` chỉ vì dependency tạm không sẵn sàng.
+A circuit breaker limits traffic to a failing dependency. It cannot tell whether a refund succeeded. When a breaker trips after timeouts, commands marked `UNKNOWN` must still be **reconciled against durable sources**—never mark them `FAILED` just because the dependency is temporarily down.
 
-## 14. Observability: nối bằng chứng host, MCP và backend
+## 14. Observability: Connecting Evidence Across Host, MCP, and Backend
 
-### 14.1. Những mốc cần có
+### 14.1. Required Milestones
 
-Một trace hữu ích tối thiểu chứa:
+A minimal useful trace captures:
 
-| Mốc | Vị trí | Thông tin |
+| Milestone | Location | Data |
 |---|---|---|
-| `intent.confirmed` | Host | Operation key, loại hành động, quyền/confirmation đã xác minh |
+| `intent.confirmed` | Host | Operation key, action type, verified permissions/confirmation |
 | `tool.request.started` | MCP Client | Connection, tool, JSON-RPC ID, deadline |
-| `tool.request.sent` | Transport | Thời điểm bắt đầu gửi, **không khẳng định server nhận** |
-| `operation.claimed` | MCP Server | Ledger operation ID, request key và fingerprint |
-| `business.effect.committed` | Spring service | Commit version/outcome đã kiểm chứng |
-| `tool.response.emitted` | MCP Server | Response được tạo hoặc gửi |
-| `tool.response.received` | MCP Client | Tool result đã nhận/parse |
-| `tool.outcome.unknown` | Host | Không nhận kết quả cuối; reason timeout/EOF |
-| `operation.reconciled` | Host + server | Status lấy từ tool đọc/provider |
-| `final.answer.delivered` | Host | Câu trả lời có bằng chứng hay còn pending |
+| `tool.request.sent` | Transport | Send start time (**does not prove server receipt**) |
+| `operation.claimed` | MCP Server | Ledger operation ID, request key, and fingerprint |
+| `business.effect.committed` | Spring service | Verified commit version/outcome |
+| `tool.response.emitted` | MCP Server | Response created or sent |
+| `tool.response.received` | MCP Client | Tool result received/parsed |
+| `tool.outcome.unknown` | Host | No final result; reason (timeout/EOF) |
+| `operation.reconciled` | Host + server | Status retrieved from read tool/provider |
+| `final.answer.delivered` | Host | Whether answer had verified proof or remained pending |
 
-Các tên là **mốc instrumentation đề xuất**, không phải danh sách event Spring AI mặc định luôn phát. Với STDIO log phải tách stdout; với HTTP bảo vệ trace headers và không tin correlation do client bên ngoài tự khai là danh tính người dùng.
+These are **suggested instrumentation milestones**, not events Spring AI automatically emits everywhere. In STDIO, separate logs from stdout; over HTTP, protect trace headers and never trust external client-supplied correlation headers as user identity.
 
-### 14.2. Một trace mất response
+### 14.2. A Lost-Response Trace
 
 ```text
 trace=tr-84 intent.confirmed requestKey=cmd-f3c1
@@ -938,7 +938,7 @@ trace=tr-84 operation.reconciled state=SUCCEEDED operationId=op-8d2
 trace=tr-84 final.answer.delivered verified=true
 ```
 
-Server có thể ghi riêng:
+Server logs separately:
 
 ```text
 trace=tr-84 operation.claimed operationId=op-8d2
@@ -946,45 +946,45 @@ trace=tr-84 business.effect.committed operationId=op-8d2
 trace=tr-84 tool.response.emitted rpcId=42
 ```
 
-Host không nhìn thấy event `business.effect.committed` nếu chưa có tracing xuyên hệ thống. Khi không thể nối trace, phải dùng operation ledger/status API để đối soát, không bịa sự kiện đã xảy ra.
+Without distributed tracing, the host cannot see `business.effect.committed`. When traces cannot be stitched, reconcile via the operation ledger / status API instead of guessing what happened.
 
-### 14.3. Bảo vệ log và tránh nhân đôi thống kê
+### 14.3. Protecting Logs and Avoiding Double-Counted Metrics
 
-- Không ghi token, raw prompt nhạy cảm, dữ liệu tài khoản/đơn hàng hoặc payment details trong log chung.
-- Tránh dùng actor ID/order ID làm metric label có cardinality cao; dùng audit store được phân quyền khi cần.
-- Phân biệt **attempt count** với **unique business operation count**; hai request retry không nhất thiết là hai giao dịch thành công.
-- Ghi số lần `UNKNOWN`, thời gian đối soát, tỉ lệ retry an toàn và operation chờ quá SLA.
-- Thiết kế cảnh báo cho `FAILED_EFFECT_UNKNOWN` hoặc ledger stuck `RUNNING`.
+- Never log tokens, sensitive raw prompts, account/order details, or payment data in shared logs.
+- Avoid high-cardinality metric labels like actor ID or order ID; use an authorized audit store where needed.
+- Distinguish **attempt count** from **unique business operation count**; two retry attempts do not equal two successful transactions.
+- Track `UNKNOWN` counts, reconciliation latency, safe retry rates, and operations exceeding SLA.
+- Alert on `FAILED_EFFECT_UNKNOWN` or ledger rows stuck in `RUNNING`.
 
-## 15. Ma trận kiểm thử các điểm mất kết nối
+## 15. Fault-Injection Test Matrix at Disconnect Points
 
-### 15.1. Tiêm lỗi theo chính xác thời điểm
+### 15.1. Injecting Faults at Exact Points
 
-| Ca thử | Thời điểm/lỗi giả lập | Quan sát host mong đợi | Bằng chứng backend cần xác minh |
+| Test Case | Simulated Timing / Fault | Expected Host Observation | Backend Evidence to Verify |
 |---|---|---|---|
-| A | Lệnh bị chặn trước send | `NOT_SENT` nếu có bằng chứng | Không có ledger/effect |
-| B | Socket lỗi khi đang gửi | `UNKNOWN` | Có/không có operation, phải đối soát |
-| C | Server nhận request, chưa bắt đầu xử lý | `UNKNOWN` hoặc `ACCEPTED` nếu có status | Ledger tồn tại, chưa effect |
-| D | Server đang thực thi, client timeout | `UNKNOWN` | Operation chuyển `RUNNING`/final theo thời gian |
-| E | DB commit thành công, response mất | `UNKNOWN` rồi đối soát `SUCCEEDED` | Chỉ có một thay đổi trạng thái |
-| F | Ghi external provider xong, server crash | `UNKNOWN` | Provider đã thực hiện; cần tra reference |
-| G | Server trả `isError=true` sau khi đã commit ngoài | Không tự suy `FAILED_NO_EFFECT` | Kiểm tra effect thật trước retry |
-| H | Proxy đóng SSE khi tool đang chạy | `UNKNOWN`, có thể resume nếu hỗ trợ | Không gửi lệnh ghi mới nếu chưa an toàn |
-| I | STDIO process chết sau commit | `UNKNOWN` | Ledger vẫn có dữ liệu sau restart |
-| J | Client restart mất in-memory state | Phục hồi từ durable intent/request key | Không tạo key mới cho intent cũ |
-| K | Retry cùng key/cùng payload | Cùng một operation outcome | Không commit lặp |
-| L | Retry cùng key/khác payload | Xung đột, từ chối | Không đổi target/operation |
-| M | Hai request đồng thời cùng key | Một claim bền, các request đọc cùng state | Unique constraint/locking đúng |
-| N | Token người dùng hết hạn giữa recovery | Auth error, không dùng token tenant khác | Không lộ operation cho actor lạ |
-| O | Status tool trả `NOT_FOUND` do replica lag | Vẫn `UNKNOWN` cho tới khi có bằng chứng | Primary/strong read hoặc bảo đảm phù hợp |
-| P | Provider không có idempotency/status | `STOP_UNKNOWN` / manual reconciliation | Không có external effect trùng |
-| Q | Tool chỉ đọc timeout | Có thể retry trong ngân sách | Không làm thay đổi nghiệp vụ |
-| R | Model tự gọi lại tool ghi | Policy chặn nếu chưa được phê duyệt | Chỉ một intent thực hiện |
-| S | Backend trả `RUNNING` quá SLA | Escalation, không coi đã thất bại | Reconciler phân loại chính xác |
+| A | Blocked pre-send | `NOT_SENT` if proven | No ledger row or effect |
+| B | Socket error during send | `UNKNOWN` | Operation may or may not exist; reconcile |
+| C | Server received request, pre-execution | `UNKNOWN` or `ACCEPTED` if status available | Ledger exists, no effect yet |
+| D | Server executing, client times out | `UNKNOWN` | Operation transitions `RUNNING`/final over time |
+| E | DB committed, response lost | `UNKNOWN` then reconciled `SUCCEEDED` | Exactly one state transition |
+| F | External provider written, server crashes | `UNKNOWN` | Provider executed; verify reference |
+| G | Server returns `isError=true` after external commit | Never assume `FAILED_NO_EFFECT` | Verify real effect before retrying |
+| H | Proxy closes SSE mid-tool | `UNKNOWN`, resume if supported | Never send new write if unsafe |
+| I | STDIO process dies post-commit | `UNKNOWN` | Ledger retains data after restart |
+| J | Client restarts, loses memory | Recovers from durable intent/request key | Never mints new key for old intent |
+| K | Retry same key / same payload | Same operation outcome | No duplicate commit |
+| L | Retry same key / different payload | Conflict, rejected | Target/operation unchanged |
+| M | Two concurrent requests, same key | One durable claim, readers see shared state | Unique constraint / locking works |
+| N | User token expires mid-recovery | Auth error; never uses another tenant's token | Never leaks operation to stranger |
+| O | Status tool returns `NOT_FOUND` due to replica lag | Stays `UNKNOWN` until proven | Primary/strong read or proper guarantee |
+| P | Provider lacks idempotency/status | `STOP_UNKNOWN` / manual reconciliation | Zero duplicate external effects |
+| Q | Read-only tool times out | May retry within budget | Zero business mutations |
+| R | Model re-invokes write tool | Policy blocks without approval | Only one intent executes |
+| S | Backend stays `RUNNING` past SLA | Escalates; never assumes failure | Reconciler classifies accurately |
 
-### 15.2. Test integration phải có fault injection
+### 15.2. Integration Tests Must Include Fault Injection
 
-Một unit test của `ToolRecoveryPolicy` không thay thế kiểm thử thật. Với một test MCP Server trong môi trường giả lập, cần tạo hooks tại các mốc:
+Unit-testing `ToolRecoveryPolicy` does not replace real integration tests. In a test MCP Server environment, place hooks at:
 
 ```text
 before_receive
@@ -997,97 +997,97 @@ during_sse_stream
 after_response_write
 ```
 
-Ở mỗi mốc, mô phỏng timeout hoặc ngắt kênh, sau đó so sánh:
+At each hook, induce timeouts or sever the transport, then verify:
 
-- Số bản ghi ledger cho cùng request key.
-- Số lần side effect thực tế xảy ra.
-- Host có đánh dấu UNKNOWN đúng không?
-- Recovery có chỉ dùng tool đọc cho tới khi được phép retry không?
-- Nếu có retry, backend có đảm bảo chỉ một intent được thực thi không?
-- Final answer có nhất quán với trạng thái backend không?
+- Number of ledger rows for the same request key.
+- Actual count of executed side effects.
+- Host correctly marks `UNKNOWN`.
+- Recovery uses only read tools until a retry is proven safe.
+- If retried, the backend enforces single execution per intent.
+- The final reply matches actual backend state.
 
-**Quan trọng:** tiêm lỗi trên **môi trường test/dữ liệu giả**, không tùy tiện tắt process hoặc cắt mạng production để thử.
+**Important:** inject faults in **test environments with synthetic data**—never kill production processes or drop production links to test.
 
-### 15.3. Test với hai người dùng và hai tenant
+### 15.3. Multi-User and Multi-Tenant Testing
 
-Một operation của `alpha/alice` không được hiển thị khi `beta/beatrice` tra cùng request key. Tương tự, một thao tác bị timeout không được retry qua MCP Server khác có quyền rộng hơn chỉ vì server gốc không liên lạc được.
+An operation belonging to `alpha/alice` must never be visible when `beta/beatrice` queries the same request key. Similarly, a timed-out action must never retry against a broader-privileged MCP Server just because the original server is unreachable.
 
-Kiểm tra rằng:
+Verify that:
 
-1. Idempotency key có scope tenant/actor/action hợp lệ.
-2. Status tool kiểm tra quyền trên **operation và đối tượng**.
-3. Response cache, ChatMemory và log không đưa status của actor khác vào context.
-4. Request đến muộn không được ghi vào conversation không đúng owner.
-5. Caller thiếu quyền không thể dùng ID được đoán để suy ra có operation đang chạy.
+1. Idempotency keys scope properly by tenant/actor/action.
+2. The status tool checks permissions on both the **operation and target object**.
+3. Response caches, `ChatMemory`, and logs never leak another actor's status into context.
+4. Late responses never attach to the wrong owner's conversation.
+5. Unauthorized callers cannot probe guessed IDs to infer running operations.
 
-## 16. Bài thực hành: mất phản hồi sau khi ghi nhưng không tạo tác dụng lặp
+## 16. Hands-On Lab: Lost Response Post-Write Without Duplicate Effects
 
-### 16.1. Chuẩn bị
+### 16.1. Setup
 
-Tạo hai ứng dụng Spring Boot giả lập:
+Create two sample Spring Boot applications:
 
-- **MCP Server** cung cấp `request_cancel_order` và `get_cancel_operation_status`, sử dụng một database PostgreSQL hoặc storage test có unique constraint và một bảng operation ledger.
-- **MCP Host** kết nối qua STDIO hoặc Streamable HTTP với Spring AI MCP Client; nếu có model provider, tích hợp `ChatClient` vào luồng hỏi đáp.
-- Dữ liệu mẫu: tenant `alpha`, người dùng `alice`, đơn `A123` đang `PENDING`.
-- Công cụ ghi chỉ thao tác trên **dữ liệu giả** và yêu cầu xác nhận trước khi dùng.
+- **MCP Server** exposing `request_cancel_order` and `get_cancel_operation_status`, backed by PostgreSQL or a test store with unique constraints and an operation ledger table.
+- **MCP Host** connecting over STDIO or Streamable HTTP with Spring AI MCP Client; if a model provider is available, wire `ChatClient` into the chat loop.
+- Fixture data: tenant `alpha`, user `alice`, order `A123` in state `PENDING`.
+- Write tools touch **synthetic data only** and require confirmation before execution.
 
-Chọn Java, Spring Boot, Spring AI và MCP Java SDK theo ma trận tương thích của phiên bản bạn sử dụng. Ví dụ trong bài tách interface nghiệp vụ khỏi SDK để tránh buộc dùng một API callback không tồn tại ở mọi nhánh.
+Select Java, Spring Boot, Spring AI, and MCP Java SDK versions from your compatibility matrix. The examples decouple business interfaces from SDKs to avoid depending on callback APIs that vary across branches.
 
-### 16.2. Các bước thực hiện
+### 16.2. Implementation Steps
 
-1. Thiết kế trạng thái operation `ACCEPTED`, `RUNNING`, `SUCCEEDED`, `REJECTED` và `FAILED_EFFECT_UNKNOWN`.
-2. Khi người dùng xác nhận hủy, host tạo `requestKey` ổn định, lưu ý định và fingerprint trước khi gọi MCP.
-3. Server xác thực actor/tenant, quyền hủy, proof xác nhận và trạng thái đơn.
-4. Tạo unique constraint trên `(tenant, actor, operation_type, request_key)`.
-5. Triển khai ledger: cùng key/same payload trả cùng operation; cùng key/different payload từ chối.
-6. Hủy đơn và cập nhật ledger trong cùng transaction nếu chỉ dùng một database.
-7. Thiết kế `get_cancel_operation_status` chỉ đọc, có quyền và trả trạng thái từ ledger.
-8. Gọi tool ghi qua MCP Client, xác minh phản hồi bình thường khi không có lỗi.
-9. Tiêm lỗi **ngay sau DB commit trước khi server gửi response**.
-10. Kiểm tra host đánh dấu `UNKNOWN`, không tự gửi `cancel_order` lần nữa.
-11. Khôi phục kết nối và tra trạng thái bằng request key; kết quả phải là `SUCCEEDED`.
-12. Thử retry cùng key khi đã thành công; số lần commit nghiệp vụ vẫn bằng một.
-13. Thử cùng key với order ID khác; server từ chối vì fingerprint không khớp.
-14. Thử STDIO process crash hoặc HTTP SSE disconnect trong lúc lệnh đang chạy; xác minh workflow có thể đối soát.
-15. Dùng một fake external provider không có idempotency/status để mô phỏng trường hợp **không thể đối soát**; host phải dừng tự động và báo chưa xác định.
-16. Thử người dùng tenant khác gọi status tool cùng key; phải bị từ chối, không tiết lộ operation.
-17. Kết nối `ChatClient` và kiểm tra câu trả lời “đã hủy”, “đang xử lý”, “chưa xác minh được” có tương ứng đúng evidence.
-18. Thu thập trace host/server/backend, đánh giá số operation, số attempts và thời gian reconciliation.
+1. Define operation states `ACCEPTED`, `RUNNING`, `SUCCEEDED`, `REJECTED`, and `FAILED_EFFECT_UNKNOWN`.
+2. When the user confirms cancellation, have the host mint a stable `requestKey` and persist intent + fingerprint before calling MCP.
+3. Have the server verify actor/tenant, cancel permission, confirmation proof, and order status.
+4. Add a unique constraint on `(tenant, actor, operation_type, request_key)`.
+5. Implement the ledger: same key/payload returns same operation; same key/different payload rejects.
+6. Cancel the order and update the ledger in one transaction when using a single DB.
+7. Implement `get_cancel_operation_status` as read-only, authorized, and ledger-backed.
+8. Call the write tool via MCP Client and verify normal replies when healthy.
+9. Inject a fault **immediately after DB commit and before the server sends the response**.
+10. Verify the host marks `UNKNOWN` and does not blindly resend `cancel_order`.
+11. Restore connectivity and query status via the request key; result must be `SUCCEEDED`.
+12. Retry with the same key after success; business commit count stays 1.
+13. Send the same key with a different order ID; server rejects due to fingerprint mismatch.
+14. Simulate an STDIO process crash or HTTP SSE disconnect mid-call; verify the workflow reconciles cleanly.
+15. Add a mock external provider lacking idempotency/status to simulate an **unreconcilable** case; host must stop auto-retrying and report unverified.
+16. Have another tenant's user invoke the status tool with the same key; verify denial with zero disclosure.
+17. Wire `ChatClient` and verify `"cancelled"`, `"in progress"`, and `"unverified"` replies align with real evidence.
+18. Collect host/server/backend traces and measure operation counts, attempt counts, and reconciliation time.
 
-### 16.3. Tiêu chí đạt
+### 16.3. Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Không đánh đồng timeout với thất bại | Host có trạng thái UNKNOWN |
-| Giữ intent qua reconnect | Request key bền, không đổi khi retry |
-| Idempotency được thực thi | Unique constraint, fingerprint và transaction |
-| Có công cụ đối soát | Status tool chỉ đọc và trả trạng thái đã lưu |
-| Phân biệt read/write retry | Tool ghi không tự gửi lại mù quáng |
-| Hành động không bị lặp | Một intent tạo tối đa một effect theo phạm vi hợp đồng |
-| Lỗi ngoài chưa rõ được chặn | Provider không hỗ trợ thì STOP_UNKNOWN |
-| Không rò quyền | Actor/tenant khác không truy cập được operation |
-| Model không bịa trạng thái | Final answer dựa trên kết quả đối soát |
-| Phục hồi được sau restart | Ledger không bị mất cùng process |
-| Quan sát rõ | Trace phân biệt send, commit, response và recovery |
-| Có kiểm thử lỗi | Fault injection các mốc trước/sau commit và ngắt kết nối |
+| Never equates timeout with failure | Host tracks `UNKNOWN` state |
+| Preserves intent across reconnects | Durable request key unchanged on retry |
+| Enforces idempotency | Unique constraint, fingerprint, and transaction |
+| Provides reconciliation tool | Read-only status tool returns stored state |
+| Separates read/write retries | Write tool never blindly resends |
+| Prevents duplicate actions | One intent creates at most one effect within contract scope |
+| Halts on unverified external errors | `STOP_UNKNOWN` when provider lacks support |
+| No privilege leakage | Other actors/tenants cannot access operation |
+| Model never fabricates state | Final reply grounded in reconciled outcome |
+| Survives process restarts | Ledger outlives process memory |
+| Clear observability | Traces distinguish send, commit, response, and recovery |
+| Fault-tested | Fault injection pre/post-commit and mid-disconnect |
 
-## 17. Những nhầm lẫn phổ biến và tổng kết
+## 17. Common Misconceptions and Summary
 
-- **“Timeout nghĩa là server chưa nhận request.”** Sai: server có thể đã nhận, đang xử lý hoặc đã commit.
-- **“Kết nối STDIO chết chắc chắn đã rollback.”** Sai: transaction hoặc API ngoài có thể đã hoàn tất trước khi process chết.
-- **“HTTP 500 nghĩa là thao tác không xảy ra.”** Không thể kết luận nếu chưa có bằng chứng nghiệp vụ.
-- **“HTTP 200/202 nghĩa là đơn đã hủy.”** Không: phải kiểm tra MCP tool result và trạng thái operation.
-- **“`isError=true` đảm bảo backend không có tác dụng.”** Không nhất thiết: lỗi có thể xảy ra sau side effect.
-- **“JSON-RPC request ID chống gọi trùng.”** Sai: cần idempotency key bền ở tầng nghiệp vụ.
-- **“Reconnect MCP session tự khôi phục chính xác trạng thái.”** Sai: session không phải ledger hay xác minh commit.
-- **“SSE resumption đồng nghĩa exactly-once execution.”** Sai: resumption của thông điệp khác idempotency giao dịch.
-- **“Có idempotency key ở client là đủ.”** Sai: backend/provider phải thực thi dedupe và so sánh payload.
-- **“Retry với một key mới để tránh lỗi key cũ.”** Sai: key mới có thể tạo operation thứ hai.
-- **“Status tool báo NOT_FOUND tức lệnh trước chắc chưa chạy.”** Không hẳn: còn replication delay, TTL, sai phạm vi tra và trạng thái chưa được đồng bộ.
-- **“Model có thể đánh giá có nên retry vì nó hiểu câu hỏi.”** Sai: retry phải dựa vào policy và bằng chứng hệ thống.
-- **“Tool đọc luôn miễn phí để retry vô hạn.”** Sai: cần deadline, quota, backoff và tránh gây quá tải.
-- **“Một bảng PENDING là đủ chống trùng ở external provider.”** Sai: provider cần idempotency/đối soát tương ứng.
-- **“Cứ trả thất bại cho người dùng là an toàn.”** Sai: khi outcome chưa biết, tuyên bố thất bại cũng có thể sai.
-- **“Một kết quả đã đối soát được phép cho mọi tenant xem.”** Sai: operation status là dữ liệu cần kiểm tra quyền.
+- **"Timeout means the server never got the request."** False: the server may have received it, be running it, or have committed.
+- **"STDIO crash guarantees rollback."** False: transactions or external APIs may have finished before the process died.
+- **"HTTP 500 means the action never happened."** Cannot be concluded without business-level proof.
+- **"HTTP 200/202 means the order was cancelled."** No: inspect the MCP tool result and operation status.
+- **"`isError=true` guarantees no backend side effect occurred."** Not necessarily: an error can occur after a side effect.
+- **"JSON-RPC request ID prevents duplicate execution."** False: you need a durable business idempotency key.
+- **"Reconnecting the MCP session restores transaction state accurately."** False: a session is not a ledger or commit proof.
+- **"SSE resumption equals exactly-once execution."** False: message stream resumption differs from transactional idempotency.
+- **"Having an idempotency key on the client is enough."** False: backend/providers must enforce deduplication and payload verification.
+- **"Retry with a new key to avoid old-key errors."** False: a new key can spawn a second operation.
+- **"Status tool returning `NOT_FOUND` proves the prior command never ran."** Not necessarily: consider replication lag, TTLs, wrong scope, and unsynced state.
+- **"The model can judge whether to retry because it understands the prompt."** False: retries must obey policy and system evidence.
+- **"Read tools are always free to retry infinitely."** False: enforce deadlines, quotas, backoff, and overload protection.
+- **"A `PENDING` table alone deduplicates external providers."** False: providers need matching idempotency or reconciliation.
+- **"Telling the user it failed is always safe."** False: when the outcome is unknown, claiming failure can also be false.
+- **"Once reconciled, any tenant can view the result."** False: operation status requires authorization checks.
 
-**Ghi nhớ:** trong **Spring AI MCP**, khi mất kết nối **sau khi gửi `tools/call`**, host thường chỉ biết **chưa nhận được phản hồi**, không biết chắc side effect đã diễn ra hay chưa. Với tool đọc, có thể retry có giới hạn; với tool ghi, phải lưu **operation identity**, dùng **idempotency** được thực thi ở backend, **đối soát bằng công cụ đọc** và chỉ retry khi hợp đồng cho phép. Streamable HTTP/SSE resumption và STDIO restart hỗ trợ khôi phục liên lạc, **không thay thế bằng chứng commit**. Một trợ lý đáng tin phải nói **“chưa xác minh được kết quả”** khi chưa có đủ chứng cứ, thay vì bịa thành công hoặc thất bại rồi âm thầm gửi lại hành động.
+**Remember:** in **Spring AI MCP**, when connectivity drops **after sending `tools/call`**, the host normally knows only that **no response arrived**, not whether a side effect happened. Read tools can use bounded retries; write tools require **persisted operation identity**, **backend-enforced idempotency**, **read-tool reconciliation**, and retries only when the contract permits. Streamable HTTP/SSE resumption and STDIO restarts restore transport—they **do not replace commit evidence**. A trustworthy assistant says **"the outcome could not be verified yet"** when evidence is lacking, rather than fabricating success or failure and silently re-sending the action.

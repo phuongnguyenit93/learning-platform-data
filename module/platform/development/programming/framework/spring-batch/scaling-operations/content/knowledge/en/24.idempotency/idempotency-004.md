@@ -1,52 +1,52 @@
-# Đánh dấu bản ghi đã xử lý trong Spring Batch: Idempotency và xử lý lại an toàn
+# Marking Processed Records in Spring Batch: Idempotency and Safe Reprocessing
 
-> **Chương:** Idempotency  
-> **Phạm vi:** Thiết kế dấu đã xử lý (*processed marker*) hoặc bảng ghi nhận xử lý (*processing ledger*) để tránh tác dụng nghiệp vụ lặp khi Spring Batch retry/restart, multi-threaded step, partitioning, remote chunking và remote partitioning. Ví dụ sử dụng **Spring Batch 5.2.x**, Java 17, Spring JDBC và PostgreSQL.
+> **Chapter:** Idempotency  
+> **Scope:** Designing a processed marker (*processed marker*) or processing ledger (*processing ledger*) to prevent duplicate business effects across Spring Batch retries/restarts, multi-threaded steps, partitioning, remote chunking, and remote partitioning. Examples use **Spring Batch 5.2.x**, Java 17, Spring JDBC, and PostgreSQL.
 
-## 1. Vì sao cần đánh dấu bản ghi đã xử lý?
+## 1. Why mark processed records?
 
-Một job nhận 1 triệu sự kiện hóa đơn từ file hoặc message queue, chuẩn hóa rồi ghi vào database. Trong lần chạy đầu:
+A job receives 1 million invoice events from a file or message queue, normalizes them, and writes them to a database. During the initial run:
 
-1. Chunk A đã ghi thành công 100 hóa đơn và commit.
-2. Chunk B gặp lỗi hạ tầng; step chuyển sang `FAILED`.
-3. Khi restart, reader có thể đọc lại một số hóa đơn đã ghi trước đó, tùy nguồn, checkpoint, transaction và cách chia dữ liệu.
-4. Nếu sử dụng remote chunking, một worker khác còn có thể nhận lại **đúng request chunk cũ** khi worker trước chết sau DB commit nhưng trước reply/ACK.
+1. Chunk A successfully writes 100 invoices and commits.
+2. Chunk B hits an infrastructure failure; the step transitions to `FAILED`.
+3. On restart, the reader may re-read some previously written invoices, depending on source, checkpoints, transactions, and data partitioning.
+4. Under remote chunking, another worker may even receive the **exact same old chunk request** if the previous worker crashed after DB commit but before sending its reply/ACK.
 
-Nếu writer đơn thuần gọi `INSERT` với khóa mới mỗi lần hoặc thực hiện `UPDATE balance = balance + amount`, cùng dữ liệu nguồn có thể tạo **tác dụng lặp**. Cơ chế retry/restart của framework đảm bảo điều phối xử lý, **không tự bảo đảm exactly-once effect ở mọi nguồn và hệ thống đích**.
+If the writer naively executes `INSERT` with a new key every time or runs `UPDATE balance = balance + amount`, the same source data can produce **duplicate effects**. Framework retry/restart mechanics orchestrate execution; they **do not automatically guarantee an exactly-once effect across all sources and target systems**.
 
-Giải pháp được học trong bài này là **đánh dấu một bản ghi/sự kiện nghiệp vụ đã xử lý**, đồng thời dùng dấu ấy để quyết định có nên thực hiện lại tác dụng ghi hay không.
+The solution covered in this lesson is **marking a processed record/business event**, and using that marker to decide whether to re-apply the write effect.
 
-Ví dụ:
+Example:
 
 ```text
-Sự kiện nguồn:  sourceSystem=ERP, eventId=INV-2026-00042
-Lần xử lý #1:  chưa có marker → ghi hóa đơn → commit marker + dữ liệu
-Lần xử lý #2:  thấy marker cùng nội dung → không ghi thêm lần nữa
-Lần xử lý #3:  cùng eventId nhưng nội dung khác → báo lỗi xung đột
+Source event:   sourceSystem=ERP, eventId=INV-2026-00042
+Processing #1:  no marker yet → write invoice → commit marker + data
+Processing #2:  marker exists with same payload → do not write again
+Processing #3:  same eventId with different payload → raise conflict error
 ```
 
-**Định nghĩa làm việc:** Một thao tác idempotent có thể được gọi nhiều lần với **cùng dữ liệu và cùng định danh logic** mà không nhân đôi **tác dụng nghiệp vụ**. Đây là tính chất của **kết quả**, không phải tính chất “writer được gọi đúng một lần”.
+**Working definition:** An idempotent operation can be invoked multiple times with **the same data and logical identity** without duplicating **business effects**. This is a property of **outcomes**, not a guarantee that "the writer is invoked only once".
 
-## 2. Phân biệt marker, checkpoint và metadata Batch
+## 2. Distinguishing markers, checkpoints, and Batch metadata
 
-| Khái niệm | Chứa gì? | Phạm vi | Có đủ để chống ghi trùng? |
+| Concept | What does it hold? | Scope | Sufficient to prevent duplicate writes? |
 | --- | --- | --- | --- |
-| **Processed marker** | Khóa nghiệp vụ ổn định, dấu đã áp dụng, fingerprint nội dung | Theo event/record ở hệ thống đích | Có thể, nếu transaction và dedup được thiết kế đúng |
-| **`ExecutionContext`** | Vị trí reader, trạng thái restart, tham số partition | Theo `StepExecution` hoặc `JobExecution` | **Không**; không biết mọi side effect đã commit |
-| **`StepExecution` counts** | `readCount`, `writeCount`, `skipCount`, `commitCount`... | Lượt thực thi step | **Không**; là số liệu tổng hợp |
-| **`JobInstance`** | Danh tính một job theo identifying parameters | Một logical run của job | **Không**; input có thể replay ở instance mới |
-| **Broker ACK / message ID** | Thông tin giao nhận message | Tầng middleware | **Không**; ACK và DB commit thường khác transaction |
-| **Unique constraint** | Không cho hai row trùng cùng business key | Tầng database | Ngăn duplicate theo khóa; không tự chống mọi side effect |
+| **Processed marker** | Stable business key, applied flag, payload fingerprint | Per event/record at destination | Can be, if transactions and deduplication are designed properly |
+| **`ExecutionContext`** | Reader position, restart state, partition parameters | Per `StepExecution` or `JobExecution` | **No**; unaware of every committed side effect |
+| **`StepExecution` counts** | `readCount`, `writeCount`, `skipCount`, `commitCount`... | Step execution run | **No**; aggregate counters only |
+| **`JobInstance`** | Job identity by identifying parameters | One logical job run | **No**; input can be replayed under a new instance |
+| **Broker ACK / message ID** | Message delivery metadata | Middleware layer | **No**; ACKs and DB commits usually span different transactions |
+| **Unique constraint** | Prevents two rows with the same business key | Database layer | Prevents key duplicates; does not cover all side effects by itself |
 
-Trong multi-threaded step, nhiều chunk có thể thuộc cùng một `StepExecution` nhưng commit độc lập. Trong partitioning, mỗi partition có `StepExecution` riêng và checkpoint riêng. Vì vậy **không dùng `stepExecutionId` làm khóa duy nhất để đánh dấu từng bản ghi**.
+In a multi-threaded step, multiple chunks belong to the same `StepExecution` yet commit independently. In partitioning, each partition has its own `StepExecution` and checkpoint. Therefore, **never use `stepExecutionId` as the unique key to mark individual records**.
 
-Tương tự, `JobExecution ID` thay đổi sau restart, nên khóa dạng `jobExecutionId + itemIndex` không nhận ra cùng record được xử lý lại trong JobExecution mới. Marker cần dựa trên **danh tính nghiệp vụ ổn định của event**, không dựa vào thread, partition hay lượt chạy.
+Similarly, `JobExecution ID` changes on restart, so keys like `jobExecutionId + itemIndex` fail to recognize the same record reprocessed in a new `JobExecution`. Markers must rely on the **event's stable business identity**, not thread, partition, or run IDs.
 
-## 3. Chọn khóa idempotency đúng trước khi viết code
+## 3. Choosing the right idempotency key before writing code
 
-Khóa phải trả lời: **Hai lần xuất hiện nào thực chất là cùng một thao tác nghiệp vụ?**
+The key must answer: **Which two occurrences actually represent the same business operation?**
 
-Ví dụ hệ thống đa tenant nhận hóa đơn từ hai nguồn:
+Example multi-tenant system receiving invoices from two sources:
 
 ```text
 tenantId      = tenant-a
@@ -54,85 +54,85 @@ sourceSystem  = erp
 sourceEventId = invoice-created-20261126-00042
 ```
 
-Bộ ba `(tenantId, sourceSystem, sourceEventId)` có thể là khóa dedup phù hợp nếu upstream cam kết mỗi `sourceEventId` đại diện **đúng một sự kiện bất biến**.
+The tuple `(tenantId, sourceSystem, sourceEventId)` can serve as a valid deduplication key if upstream guarantees each `sourceEventId` represents **exactly one immutable event**.
 
-Không nên mặc định dùng:
+Avoid defaulting to:
 
-- `Thread.currentThread().getName()`: thread pool tái sử dụng thread.
-- `StepExecution ID` hoặc `JobExecution ID`: thay đổi theo partition/restart.
-- `System.currentTimeMillis()` hoặc UUID mới ở mỗi attempt: lần replay có khóa mới.
-- Chỉ `invoiceId` nếu một invoice có nhiều sự kiện cập nhật hợp lệ.
-- Hash của payload **mà không có danh tính nguồn** khi hai bản ghi trùng nội dung nhưng là hai sự kiện hợp lệ khác nhau.
+- `Thread.currentThread().getName()`: thread pools reuse threads.
+- `StepExecution ID` or `JobExecution ID`: change across partitions/restarts.
+- `System.currentTimeMillis()` or a fresh UUID per attempt: replays generate new keys.
+- `invoiceId` alone if an invoice undergoes multiple valid update events.
+- Payload hash **without source identity** when two records happen to share identical payloads yet represent two distinct valid events.
 
-### Khóa cho dữ liệu có phiên bản
+### Keys for versioned data
 
-Nếu cùng hóa đơn có các sự kiện `created`, `adjusted` và `cancelled`, một `invoiceId` cố định không thể đại diện cho toàn bộ lịch sử. Một số phương án:
+If the same invoice receives `created`, `adjusted`, and `cancelled` events, a static `invoiceId` cannot represent the entire history. Common approaches:
 
-| Loại nguồn | Khóa phù hợp | Điều kiện |
+| Source type | Suitable key | Condition |
 | --- | --- | --- |
-| Event stream có event ID bất biến | `tenant + source + eventId` | Upstream không tái sử dụng event ID cho payload khác |
-| Snapshot theo version | `tenant + source + businessId + version` | Version tăng đúng và không bị dùng lại |
-| File CSV immutable | `sourceSnapshotId + recordIndex` hoặc business ID ổn định | Snapshot bất biến, record index được tính thống nhất |
-| CDC/outbox event | `source + aggregateId + eventSequence` | Sequence là duy nhất trong aggregate |
-| API có idempotency key | `tenant + operation + idempotencyKey` | Key ổn định qua retry, payload xung đột được phát hiện |
+| Event stream with immutable event ID | `tenant + source + eventId` | Upstream never reuses an event ID for a different payload |
+| Versioned snapshot | `tenant + source + businessId + version` | Version increments monotonically and is never reused |
+| Immutable CSV file | `sourceSnapshotId + recordIndex` or stable business ID | Snapshot is immutable; record index is computed consistently |
+| CDC/outbox event | `source + aggregateId + eventSequence` | Sequence is unique within the aggregate |
+| API with idempotency key | `tenant + operation + idempotencyKey` | Key stays stable across retries; conflicting payloads are detected |
 
-**Quyết định nghiệp vụ bắt buộc:** Đánh dấu “cùng **event** đã xử lý” khác với “invoice hiện ở trạng thái mới nhất”. Ledger theo event ngăn áp dụng lặp một event, nhưng **không tự giải quyết thứ tự** giữa event version 3 và version 4. Khi cần projection theo version, phải kiểm tra version tại bảng kết quả.
+**Mandatory business decision:** Marking "the same **event** was processed" differs from "the invoice is now in its latest state". An event-level ledger prevents applying one event twice, yet **does not automatically enforce ordering** between event version 3 and version 4. When maintaining a versioned projection, verify version order on the target projection table.
 
-## 4. Kiến trúc: Marker và dữ liệu phải commit nguyên tử
+## 4. Architecture: marker and data must commit atomically
 
-Mẫu căn bản:
+Core pattern:
 
 ```mermaid
 flowchart TD
-    I["Đọc event nguồn"] --> V["Validate ID + hash + nghiệp vụ"]
-    V --> T["BEGIN transaction trên worker"]
+    I["Read source event"] --> V["Validate ID + hash + business rules"]
+    V --> T["BEGIN worker transaction"]
     T --> M{"INSERT marker<br/>unique business key"}
-    M -->|Inserted = 1| B["Thực hiện business write"]
-    B -->|Thành công| C["COMMIT marker + business data"]
-    B -->|Lỗi| RB["ROLLBACK cả marker và business data"]
-    M -->|Already exists| H{"Hash payload có trùng?"}
-    H -->|Có| N["No-op / ghi nhận duplicate delivery"]
-    H -->|Không| X["FAIL / quarantine conflict"]
+    M -->|Inserted = 1| B["Perform business write"]
+    B -->|Success| C["COMMIT marker + business data"]
+    B -->|Error| RB["ROLLBACK both marker and business data"]
+    M -->|Already exists| H{"Payload hash matches?"}
+    H -->|Yes| N["No-op / record duplicate delivery"]
+    H -->|No| X["FAIL / quarantine conflict"]
     N --> C
     X --> RB
 ```
 
-Dấu đã xử lý không nên được commit **trước** khi dữ liệu nghiệp vụ hoàn thành. Nếu marker và business write nằm **trong cùng transaction cùng database**, hai kết quả xảy ra cùng nhau:
+The processed marker should never commit **before** business data completes. If the marker and business write share **the same transaction in the same database**, both outcomes happen together:
 
-- **Commit:** marker tồn tại **và** tác dụng dữ liệu đã được áp dụng.
-- **Rollback:** marker không tồn tại **và** tác dụng dữ liệu chưa commit cũng bị hủy.
+- **Commit:** the marker exists **and** the data effect has been applied.
+- **Rollback:** the marker does not exist **and** the uncommitted data effect is also reverted.
 
-Điều này tạo một bất biến cần duy trì:
+This establishes an invariant to uphold:
 
-> Nếu marker cho biết event X đã xử lý thành công, phải có bằng chứng rằng toàn bộ tác dụng nghiệp vụ bắt buộc của X cũng được commit.
+> Whenever a marker indicates event X succeeded, there must be proof that all required business effects of X also committed.
 
-### Hai cách sai thường gặp
+### Two common anti-patterns
 
-**Sai A — Đánh dấu trước trong transaction riêng:**
+**Mistake A — Marking first in a separate transaction:**
 
 ```text
 INSERT marker(X); COMMIT;
-writeBusinessData(X);    // lỗi, ROLLBACK
+writeBusinessData(X);    // fails, ROLLBACK
 
-Khi retry: marker(X) đã có → bỏ qua
-Kết quả: thất lạc tác dụng nghiệp vụ của X
+On retry: marker(X) already exists → skipped
+Result: business effect of X is lost
 ```
 
-**Sai B — Ghi dữ liệu rồi đánh dấu ở transaction khác:**
+**Mistake B — Writing data first, then marking in a separate transaction:**
 
 ```text
 writeBusinessData(X); COMMIT;
-INSERT marker(X);          // process chết trước lệnh INSERT
+INSERT marker(X);          // process crashes before INSERT
 
-Khi retry: chưa có marker(X) → thực hiện lại business write
-Kết quả: có thể ghi trùng/cộng tiền hai lần
+On retry: marker(X) missing → business write runs again
+Result: duplicate rows / double-credited amounts
 ```
 
-Nếu hai thao tác nằm ở **hai database hoặc hai transaction manager khác nhau**, không thể mặc định đạt tính nguyên tử. Phải chọn kiến trúc như transactional outbox, saga/compensation hoặc idempotent endpoint để xử lý cửa sổ lỗi.
+If the two operations span **two databases or two transaction managers**, atomicity is not automatic. Choose an architecture such as transactional outbox, saga/compensation, or idempotent endpoints to close the failure window.
 
-## 5. Thiết kế schema processed marker trong PostgreSQL
+## 5. Designing the processed marker schema in PostgreSQL
 
-Một schema tối thiểu cho các event bất biến:
+A minimal schema for immutable events:
 
 ```sql
 CREATE TABLE batch_processed_event (
@@ -156,28 +156,28 @@ CREATE TABLE imported_invoice_event (
 );
 ```
 
-Trong bài này, mỗi event hợp lệ tạo **một row hiệu ứng** ở `imported_invoice_event`. Production có thể dùng nhiều bảng nghiệp vụ, nhưng tất cả các thao tác bắt buộc phải tham gia **cùng transaction** của marker nếu muốn bất biến nguyên tử.
+In this lesson, each valid event creates **one effect row** in `imported_invoice_event`. Production may touch multiple business tables, yet all mandatory writes must join **the same transaction** as the marker to maintain the atomic invariant.
 
-**Tại sao dùng unique/primary key?** Bởi vì hai worker chạy song song có thể cùng thấy “chưa có marker” nếu chỉ kiểm tra bằng `SELECT` trước. Unique constraint là điểm đồng bộ ở database, có hiệu lực giữa nhiều thread/JVM.
+**Why use a unique/primary key?** Because two concurrent workers can both observe "no marker yet" if checking with `SELECT` beforehand. A unique constraint acts as the database synchronization point across multiple threads and JVMs.
 
-`payload_sha256` được tính từ **biểu diễn canonical, ổn định** của nội dung nguồn có ý nghĩa nghiệp vụ (ví dụ chuẩn hóa field và thứ tự thuộc tính, encoding). Nó giúp phát hiện một ID xuất hiện lại với payload khác. Không dùng hash tự tạo bằng `String.hashCode()`, không đưa raw PII vào log và không giả định hash sửa được mọi lỗi upstream.
+`payload_sha256` is computed from a **canonical, deterministic representation** of business-relevant source content (for example normalized fields, property ordering, and encoding). It detects when an ID reappears with a different payload. Never hash with `String.hashCode()`, never log raw PII, and never assume hashing fixes upstream bugs.
 
-**Bảng không có cột `IN_PROGRESS`** vì ví dụ này chỉ lưu dấu **thành công** trong cùng transaction. Nếu dùng trạng thái `PENDING`/`PROCESSING` đã commit trước, cần thêm timeout, lease/fencing, cleanup và quy tắc phục hồi riêng — đây là kiến trúc khác.
+**The table has no `IN_PROGRESS` column** because this example records only **completion** within the same transaction. Pre-committing `PENDING`/`PROCESSING` states requires timeouts, leases/fencing, cleanup, and recovery rules—a different architecture.
 
-### Tránh lưu payload quá lớn trong marker
+### Avoid storing oversized payloads in the marker
 
-Marker thường cần key, fingerprint, timestamp và metadata phục vụ audit. Không nên copy toàn bộ 10 KB–10 MB payload mỗi record vào bảng dedup vì:
+A marker typically needs keys, fingerprints, timestamps, and audit metadata. Avoid copying full 10 KB–10 MB payloads per record into the deduplication table because doing so:
 
-- làm tăng kích thước index và I/O;
-- gây khó quản trị PII/retention;
-- khiến chi phí lookup/backup tăng;
-- làm tăng contention trong workload lớn.
+- inflates index size and I/O;
+- complicates PII and retention governance;
+- increases lookup and backup costs;
+- heightens contention under heavy load.
 
-Nếu cần raw payload để replay, lưu ở kho nguồn hoặc quarantine riêng theo một tham chiếu có phân quyền.
+If raw payloads are needed for replay, store them in a source archive or separate quarantine referenced by authorized IDs.
 
-## 6. Concurrent insert: Một worker thắng, worker kia được trả lời an toàn
+## 6. Concurrent inserts: one worker wins, the other gets a safe answer
 
-Xét cùng event X được hai worker nhận gần như cùng lúc:
+Consider the same event X arriving at two workers nearly simultaneously:
 
 ```mermaid
 sequenceDiagram
@@ -189,30 +189,30 @@ sequenceDiagram
     A->>DB: INSERT marker(X) ON CONFLICT DO NOTHING
     DB-->>A: 1 row inserted
     B->>DB: INSERT marker(X) ON CONFLICT DO NOTHING
-    Note over B,DB: Có thể chờ kết quả transaction A
+    Note over B,DB: May block waiting on Transaction A
     A->>DB: INSERT business(X)
     A->>DB: COMMIT
-    DB-->>B: Conflict; 0 row inserted
+    DB-->>B: Conflict; 0 rows inserted
     B->>DB: SELECT hash marker(X)
-    DB-->>B: Hash trùng
+    DB-->>B: Matching hash
     B->>DB: COMMIT (no-op)
 ```
 
-Nếu A **rollback**, B có thể được phép insert marker sau khi A rút lui và tự thực hiện business write. Nếu A commit nhưng B nhận conflict, B chỉ bỏ qua sau khi **kiểm tra marker cùng nội dung**.
+If A **rolls back**, B can proceed to insert the marker once A aborts and execute the business write itself. If A commits and B encounters a conflict, B skips only after **verifying the marker carries the same payload hash**.
 
-Điểm cần hiểu:
+Key points:
 
-1. `INSERT ... ON CONFLICT ... DO NOTHING` là thao tác nguyên tử ở database, khác với `SELECT EXISTS` rồi mới `INSERT`.
-2. PostgreSQL có thể làm lần insert thứ hai **chờ** transaction đang giữ khóa unique conflict; không giả định cả hai đều chạy không chờ.
-3. `SELECT` sau conflict nên đọc cùng primary database trong transaction phù hợp. Với isolation level cao, có thể xảy ra serialization/concurrent update failure và cần retry **toàn transaction** theo policy.
-4. Nếu marker đã tồn tại nhưng business row bị xóa/sửa thủ công từ trước, việc bỏ qua có thể che giấu thiếu dữ liệu. Cần reconciliation.
-5. Với các database khác PostgreSQL, dùng cú pháp và khóa thích hợp (`MERGE`, upsert, unique constraint) theo semantics thật, không sao chép nguyên `ON CONFLICT`.
+1. `INSERT ... ON CONFLICT ... DO NOTHING` is an atomic database operation, unlike `SELECT EXISTS` followed by `INSERT`.
+2. PostgreSQL may make the second insert **wait** on the transaction currently holding the conflicting unique lock; do not assume both run lock-free.
+3. The post-conflict `SELECT` should read from the same primary database in the appropriate transaction. Under stricter isolation levels, serialization/concurrent update failures can occur and require retrying the **entire transaction** per policy.
+4. If the marker exists while the business row was manually deleted/edited earlier, skipping can hide missing data. Reconciliation is required.
+5. On databases other than PostgreSQL, use native syntax and locking (`MERGE`, upsert, unique constraints) according to actual semantics rather than copying `ON CONFLICT` verbatim.
 
-## 7. Mã Java: ItemWriter đánh dấu và ghi trong cùng chunk transaction
+## 7. Java code: ItemWriter marking and writing in the same chunk transaction
 
-Ví dụ Spring Batch **5.2.x** dùng `ItemWriter<InvoiceEvent>`. `JdbcTemplate` phải dùng `DataSource` mà `PlatformTransactionManager` của worker step đang quản lý.
+Spring Batch **5.2.x** example using `ItemWriter<InvoiceEvent>`. `JdbcTemplate` must use the `DataSource` managed by the worker step's `PlatformTransactionManager`.
 
-**Quy tắc cho ví dụ:** `eventId` là duy nhất trong phạm vi tenant + source; payload bất biến; mỗi event tạo một bản ghi `imported_invoice_event`.
+**Example assumptions:** `eventId` is unique per tenant + source; payloads are immutable; each event inserts one `imported_invoice_event` row.
 
 ```java
 package com.example.batch.idempotency;
@@ -250,7 +250,7 @@ public class IdempotentInvoiceWriterConfig {
             JdbcTemplate jdbc) {
 
         return chunk -> {
-            // Fail closed: ví dụ dựa vào transaction do Step mở.
+            // Fail closed: this example relies on the transaction opened by the Step.
             if (!TransactionSynchronizationManager
                     .isActualTransactionActive()) {
                 throw new IllegalStateException(
@@ -273,8 +273,8 @@ public class IdempotentInvoiceWriterConfig {
                     event.sourceEventId(), event.payloadSha256());
 
                 if (inserted == 0) {
-                    // Đã có marker: chỉ cho phép no-op
-                    // nếu ID chỉ cùng một nội dung canonical.
+                    // Marker already exists: allow no-op only
+                    // when the ID refers to the same canonical content.
                     String previousHash = jdbc.queryForObject("""
                         SELECT payload_sha256
                         FROM batch_processed_event
@@ -292,7 +292,7 @@ public class IdempotentInvoiceWriterConfig {
                                 event.sourceEventId());
                     }
 
-                    // Duplicate delivery đã commit: không ghi lặp.
+                    // Already committed duplicate delivery: do not write again.
                     continue;
                 }
 
@@ -301,7 +301,7 @@ public class IdempotentInvoiceWriterConfig {
                             "Unexpected marker insert count: " + inserted);
                 }
 
-                // Dấu và tác dụng nghiệp vụ dùng cùng JDBC transaction.
+                // Marker and business effect share the same JDBC transaction.
                 jdbc.update("""
                     INSERT INTO imported_invoice_event
                         (tenant_id, source_system, source_event_id,
@@ -330,18 +330,18 @@ public class IdempotentInvoiceWriterConfig {
 }
 ```
 
-**Lưu ý quan trọng về code:**
+**Important code notes:**
 
-- `JdbcTemplate` là thành phần an toàn dùng chung sau cấu hình. Lambda writer không giữ bộ đệm mutable, phù hợp việc được gọi từ các partition/worker thread khác nhau nếu các dependency phù hợp.
-- Spring Batch chunk step mở transaction trên worker thread; `TransactionSynchronizationManager` chỉ kiểm tra **thread hiện tại** có transaction imperative. Nó **không** chứng minh `JdbcTemplate` đang dùng đúng datasource — điều này phải được cấu hình và kiểm thử.
-- Không đặt `@Transactional(REQUIRES_NEW)` quanh phần tạo marker; nó có thể làm marker commit trước transaction nghiệp vụ.
-- Nếu `imported_invoice_event` insert thất bại, exception làm chunk rollback: marker vừa insert cũng rollback **nếu cùng datasource/transaction**.
-- Nếu cùng event đã commit, writer bỏ qua tác dụng ghi mới. Trường hợp duplicate **không phải lỗi**, không làm tăng `writeSkipCount` của Spring Batch.
-- Nếu cùng ID nhưng hash khác, exception fail chunk/step theo mặc định. Production nên đưa xung đột vào quarantine/alert và không skip một cách vô điều kiện.
-- `payloadSha256` là giá trị **đã được tính/kiểm chứng trước khi writer nhận item**; ví dụ không trình bày thuật toán canonicalization. Hash phải thống nhất giữa các lần replay.
-- Không dùng `ON CONFLICT DO NOTHING` trên bảng nghiệp vụ để che một lỗi khác rồi tự đánh dấu đã xử lý; phải kiểm tra đầy đủ điều kiện nghiệp vụ của từng effect.
+- `JdbcTemplate` is safe to share once configured. The writer lambda holds no mutable buffer, making it suitable for invocation across different partition/worker threads when dependencies are thread-safe.
+- A Spring Batch chunk step opens a transaction on the worker thread; `TransactionSynchronizationManager` only verifies that the **current thread** has an active imperative transaction. It **does not** prove `JdbcTemplate` targets the right datasource—verify that via configuration and integration tests.
+- Never place `@Transactional(REQUIRES_NEW)` around marker creation; it would commit the marker ahead of the business transaction.
+- If inserting into `imported_invoice_event` fails, the exception rolls back the chunk: the newly inserted marker also rolls back **when sharing the datasource/transaction**.
+- If the same event already committed, the writer skips the new write. A legitimate duplicate **is not an error** and does not increment Spring Batch's `writeSkipCount`.
+- If the same ID arrives with a different hash, the exception fails the chunk/step by default. Production systems should route conflicts to quarantine/alerts rather than skipping unconditionally.
+- `payloadSha256` is assumed **computed/verified before the writer receives the item**; the example omits canonicalization logic. Hashing must be deterministic across replays.
+- Never apply `ON CONFLICT DO NOTHING` on a business table to hide an unrelated failure and still mark the event processed; verify every business invariant for each effect.
 
-### Một Step Spring Batch gắn writer
+### A Spring Batch Step wiring the writer
 
 ```java
 import org.springframework.batch.core.Step;
@@ -372,98 +372,98 @@ Step invoiceImportStep(
 }
 ```
 
-Đoạn bean step là **mảnh cấu hình** đặt trong class `@Configuration` của ứng dụng; cần có bean `invoiceEventReader`, `JobRepository`, transaction manager, nguồn dữ liệu, job launcher và database schema. Reader có con trỏ chia sẻ cần được cấu hình đúng scope nếu dùng concurrency.
+This step bean is a **configuration snippet** placed in an application `@Configuration` class; you also need `invoiceEventReader`, `JobRepository`, transaction manager, datasource, job launcher, and database schema beans. Readers holding shared cursors must use proper scoping when concurrency is enabled.
 
-**Quan trọng về remote chunking:** `RemoteChunkingWorkerBuilder` xử lý request qua Spring Integration flow; **không mặc định suy rằng worker đang có chunk transaction tương tự local step**. Nếu remote worker không có transaction-bound context, code writer trên sẽ báo lỗi. Phải đặt một transaction boundary thích hợp **trên worker**, ví dụ dùng `TransactionTemplate` bao trùm cả việc ghi marker và business data, và thiết kế ACK/reply của middleware riêng.
+**Important for remote chunking:** `RemoteChunkingWorkerBuilder` processes requests via a Spring Integration flow; **do not assume the worker automatically runs inside a local-step chunk transaction**. If the remote worker lacks a transaction-bound context, the writer code above will fail. Establish an explicit transaction boundary **on the worker**, such as wrapping both marker and business writes in `TransactionTemplate`, and handle middleware ACK/reply semantics separately.
 
-## 8. Vì sao không nên đánh dấu ở ItemProcessor hoặc ItemReader?
+## 8. Why not mark in ItemProcessor or ItemReader?
 
-Nghe có vẻ tối ưu khi kiểm tra marker ngay ở reader/processor rồi trả `null` cho record đã xử lý. Có thể **tra cứu** để loại bớt chi phí, nhưng không nên dựa riêng vào “đã kiểm tra marker” để bảo đảm chống trùng.
+Checking the marker early in the reader/processor and returning `null` for already-processed records can sound optimal. Pre-**checking** can save work, yet you must never rely on "already checked the marker" alone to prevent duplicates.
 
-### Thời điểm kiểm tra và thời điểm commit có thể cách xa nhau
+### Check time and commit time can be far apart
 
 ```text
-Worker A: SELECT marker(X) → chưa có
-Worker B: SELECT marker(X) → chưa có
-Worker A: ghi business(X), INSERT marker(X)
-Worker B: ghi business(X), INSERT marker(X) → conflict quá muộn
+Worker A: SELECT marker(X) → not found
+Worker B: SELECT marker(X) → not found
+Worker A: write business(X), INSERT marker(X)
+Worker B: write business(X), INSERT marker(X) → conflict too late
 ```
 
-Nếu tác dụng nghiệp vụ của B **không tham gia cùng transaction** hoặc đã gọi API bên ngoài, marker conflict không đảo ngược được tác dụng ấy.
+If B's business effect **does not share the same transaction** or already called an external API, the marker conflict arrives too late to undo that effect.
 
-Vì vậy **unique insert tại điểm transaction ghi** phải là tuyến phòng thủ cuối. Có thể preload marker để tối ưu nhưng cần coi kết quả preload là *advisory*, không thay thế khóa/transaction.
+Therefore, a **unique insert inside the write transaction** must serve as the final line of defense. Preloading markers can optimize reads, provided preload hits are treated as *advisory* rather than replacing locks/transactions.
 
-### Vì sao trả null từ processor chưa phải là skip?
+### Why returning null from a processor is not a skip
 
-Spring Batch xem `ItemProcessor.process(...)` trả về `null` là **filter**, không phải `skip` do exception. Do đó:
+Spring Batch treats `null` returned by `ItemProcessor.process(...)` as a **filter**, not an exception-driven `skip`. Consequently:
 
-- `filterCount` có thể tăng, còn `skipCount` không tăng.
-- Nếu muốn thống kê duplicate delivery, nên có metric/audit riêng.
-- Không đánh dấu marker trước khi processor trả về `null` nếu thao tác xử lý nghiệp vụ chưa thật sự commit.
-- Khi processor có side effect, việc gọi lại sau rollback/retry có thể tạo lặp.
+- `filterCount` increments, whereas `skipCount` does not.
+- If you want metrics on duplicate deliveries, maintain dedicated counters/audits.
+- Never persist a marker before returning `null` from a processor if business processing has not truly committed.
+- When a processor emits side effects, re-invoking it after rollback/retry can duplicate them.
 
-**Khuyến nghị:** Với bài toán nhiều worker, quyết định final đã xử lý nên nằm **bên trong transaction thực hiện effect** tại writer/service, không nằm trong thao tác check-then-act đơn thuần.
+**Recommendation:** For multi-worker workloads, the final processed-state gate belongs **inside the effect-committing transaction** at the writer/service layer, not in a standalone check-then-act step.
 
-## 9. Những cửa sổ crash và kết quả kỳ vọng
+## 9. Crash windows and expected outcomes
 
-Bảng sau giả định marker + business write cùng transaction PostgreSQL:
+The following table assumes marker + business write share a single PostgreSQL transaction:
 
-| Worker chết ở đâu? | Trạng thái marker sau phục hồi | Trạng thái business effect | Retry nên làm gì? |
+| Where does the worker crash? | Marker state after recovery | Business effect state | What should retry do? |
 | --- | --- | --- | --- |
-| Trước BEGIN | Chưa có | Chưa có | Thực hiện bình thường |
-| Sau INSERT marker nhưng trước business write, **chưa commit** | Rollback → chưa có | Chưa có | Thực hiện lại |
-| Sau business INSERT nhưng trước COMMIT | Rollback → chưa có | Rollback → chưa có | Thực hiện lại |
-| **Ngay sau COMMIT** nhưng trước broker ACK/reply | Có marker | Có dữ liệu | Nhận lại và no-op nếu cùng hash |
-| Sau khi ACK/reply hoàn tất | Có marker | Có dữ liệu | Không cần retry, duplicate vẫn no-op |
-| Một phần side effect gọi API ngoài DB trước COMMIT | Phụ thuộc giao dịch DB | API có thể đã thành công | Cần idempotency API/outbox, không chỉ marker |
+| Before BEGIN | Absent | Absent | Execute normally |
+| After marker INSERT, before business write, **uncommitted** | Rolled back → absent | Absent | Re-execute |
+| After business INSERT, before COMMIT | Rolled back → absent | Rolled back → absent | Re-execute |
+| **Right after COMMIT**, before broker ACK/reply | Marker present | Data present | Receive again and no-op if hash matches |
+| After ACK/reply completes | Marker present | Data present | No retry needed; duplicates still no-op |
+| Partial side effect called external API before COMMIT | Depends on DB tx | API may have succeeded | Requires API idempotency/outbox, not marker alone |
 
-Một lỗi **timeout khi COMMIT** có thể khiến client không biết transaction đã commit hay rollback. Khi retry, unique marker + business key giúp xác định kết quả mà không cần tin vào thông báo lỗi đơn lẻ.
+A **timeout during COMMIT** leaves the client uncertain whether the transaction committed or rolled back. On retry, the unique marker + business key resolves the outcome without trusting a transient error message alone.
 
-**Không kết luận** “job FAILED nghĩa là toàn bộ output chưa được ghi”. Nhiều chunk/partition đã commit trước đó có thể tồn tại khi job bị lỗi. Một marker đã commit cho biết effect gắn với nó được thực hiện, trong phạm vi transaction đã được thiết kế.
+**Never conclude** "job `FAILED` means no output was written". Previously committed chunks/partitions may persist when a job fails. A committed marker certifies that its associated effect executed within the designed transaction boundary.
 
-## 10. Retry, skip và restart: Marker có thay thế các cơ chế đó không?
+## 10. Retry, skip, and restart: do markers replace them?
 
-**Không.** Marker chỉ giải quyết **tác dụng lặp** theo khóa đã chọn; Spring Batch vẫn cần lifecycle và chính sách fault tolerance.
+**No.** Markers prevent **duplicate effects** for a chosen key; Spring Batch still needs lifecycle management and fault-tolerance policies.
 
-| Tình huống | Cơ chế Spring Batch/middleware | Marker hỗ trợ thế nào? |
+| Scenario | Spring Batch / middleware mechanism | How does the marker help? |
 | --- | --- | --- |
-| SQL deadlock hoặc timeout có thể phục hồi | `faultTolerant().retry(...)` hoặc retry hợp lý | Khi thao tác bị chạy lại, không tạo effect trùng |
-| Item dữ liệu thật sự không hợp lệ | Skip policy có giới hạn, quarantine | Không nên tạo marker `SUCCESS` cho item bị skip nếu chưa tạo effect |
-| Chunk đã commit, job crash trước khi hoàn tất metadata | Restart từ `JobRepository`, reader replay tùy thiết kế | Record đã commit gặp lại sẽ no-op |
-| Remote request được broker redeliver | Redelivery/backoff/DLQ | Cùng event key ngăn tạo effect trùng |
-| Partition bị giao lại sau timeout | Partition handler/restart protocol | Ngăn lặp effect; vẫn cần quản lý duplicate worker |
-| Cùng business event ở hai JobInstance khác nhau | Identity của event độc lập với batch run | Marker vẫn nhận diện event trùng |
-| Event mới cùng invoice nhưng version khác | Business event/version identity | Marker mới cho event mới, không chặn cập nhật hợp lệ |
+| Recoverable SQL deadlock or timeout | `faultTolerant().retry(...)` or bounded retry | When re-executed, avoids duplicating effects |
+| Truly invalid data item | Bounded skip policy, quarantine | Never create a `SUCCESS` marker for skipped items without effects |
+| Chunk committed; job crashed before metadata flush | Restart via `JobRepository`, reader replay per design | Re-encountered committed records become no-ops |
+| Broker redelivers remote request | Redelivery/backoff/DLQ | Same event key blocks duplicate effects |
+| Partition reassigned after timeout | Partition handler / restart protocol | Blocks duplicate effects; duplicate workers still need coordination |
+| Same business event across two different `JobInstance`s | Event identity independent of batch run | Marker still detects the duplicate event |
+| New event for same invoice with newer version | Business event/version identity | New marker for new event; does not block valid updates |
 
-### Không biến lỗi metadata thành skip
+### Do not turn metadata errors into skips
 
-`OptimisticLockingFailureException` từ `JobRepository` không phải “event đã xử lý rồi”. Lỗi metadata báo có khả năng cạnh tranh/stale execution; cần điều tra ownership và restart. Marker trong DB nghiệp vụ không làm các bản `StepExecution` tự trở nên nhất quán.
+`OptimisticLockingFailureException` from `JobRepository` does not mean "event already processed". Metadata errors signal contention or stale executions; investigate ownership and restarts. Markers in the business DB do not automatically make `StepExecution` records consistent.
 
-### Restart phải dùng nguồn bất biến
+### Restarts require immutable sources
 
-Nếu file bị sửa giữa lần chạy và restart, cùng `sourceEventId` có thể mang nội dung khác. Khi đó marker phải **phát hiện conflict** thay vì bỏ qua bừa. Dùng manifest/snapshot ID, checksum và input version được lưu ổn định qua restart.
+If an input file is modified between initial run and restart, the same `sourceEventId` might carry different content. The marker must **detect the conflict** rather than silently ignoring it. Persist manifest/snapshot IDs, checksums, and input versions stably across restarts.
 
-## 11. Ghi marker cho toàn chunk hay từng item?
+## 11. Marking per chunk vs. per item
 
-Có hai mức hạt khác nhau:
+Two granularities exist:
 
-| Tiêu chí | Marker theo **item/event** | Marker theo **chunk/request** |
+| Criterion | Marker per **item/event** | Marker per **chunk/request** |
 | --- | --- | --- |
-| Khóa | Stable business event ID | StepExecution ID + chunk sequence hoặc request ID |
-| Phát hiện broker redelivery cùng chunk | Có, theo từng item | Có, nếu request ID ổn định |
-| Phát hiện item được xếp vào chunk mới khi restart | **Có** | Không chắc, vì request/chunk ID mới |
-| Chi phí lưu | Một row marker mỗi event | Một row marker mỗi chunk |
-| Độ linh hoạt | Xử lý duplicate xen giữa item hợp lệ | Đơn giản cho whole-chunk atomic effect |
-| Phù hợp với skip item lỗi | Dễ phân biệt đã xử lý từng item | Cần biết chunk nào hoàn tất và item nào bị skip |
-| Khi thay chunk size | Vẫn nhận diện event cũ | Có thể thay identity và làm mất dedup |
+| Key | Stable business event ID | `StepExecution` ID + chunk sequence or request ID |
+| Detects broker redelivery of same chunk | Yes, item by item | Yes, if request ID is stable |
+| Detects item regrouped into a new chunk on restart | **Yes** | Unlikely, as request/chunk IDs change |
+| Storage cost | One marker row per event | One marker row per chunk |
+| Flexibility | Handles duplicates mixed with valid items | Simple for whole-chunk atomic effects |
+| Compatibility with item-level skip | Easy to distinguish each processed item | Must track which chunks completed and which items skipped |
+| When chunk size changes | Still recognizes prior events | Can change identity and break deduplication |
 
-**Mặc định thực tế cho workload có restart, replay hoặc nhiều nguồn:** Ưu tiên **business item/event key**. Chunk ledger hữu ích để tối ưu việc nhận lại **cùng request**, nhưng **không thay thế** item key nếu input có thể được chia chunk khác trong lần chạy mới.
+**Practical default for workloads with restarts, replays, or multiple sources:** Prefer **business item/event keys**. A chunk ledger helps optimize duplicate delivery of **the exact same request**, yet **cannot replace** item keys if inputs can be re-chunked in a later run.
 
-Nếu dùng chunk ledger, marker và mọi effect của chunk phải commit nguyên tử; cần kiểm tra fingerprint của danh sách item, không chỉ sequence, và biết cách xử lý chunk chưa hoàn tất. Đừng sử dụng `chunkIndex` chỉ theo thứ tự đọc vì thứ tự này không chắc ổn định trong multi-threaded step.
+If using a chunk ledger, commit the marker and every chunk effect atomically; verify a fingerprint of the item list rather than just a sequence number, and define recovery for incomplete chunks. Never rely on `chunkIndex` purely by read order, as read order is not guaranteed stable in multi-threaded steps.
 
-## 12. Nhiều tài nguyên: DB, HTTP, Kafka và outbox
+## 12. Multiple resources: DB, HTTP, Kafka, and outbox
 
-Một ví dụ nghiệp vụ cần vừa lưu invoice vừa phát event `InvoiceImported` ra Kafka:
+Suppose a business case must both save an invoice and publish an `InvoiceImported` event to Kafka:
 
 ```text
 Worker:
@@ -473,46 +473,46 @@ Worker:
   COMMIT database
 ```
 
-Nếu publish Kafka trước DB commit, có thể phát event dù DB rollback. Nếu DB commit trước rồi publish, worker có thể chết và event không được phát. Marker trong DB **không tự làm Kafka publish nguyên tử**.
+Publishing to Kafka before DB commit risks emitting events even if the DB rolls back. Committing the DB first and publishing afterwards risks the worker crashing before publishing. A DB marker **does not automatically make Kafka publishing atomic**.
 
-Mẫu **transactional outbox**:
+The **transactional outbox** pattern:
 
 ```mermaid
 flowchart LR
-    W["Spring Batch worker"] --> TX["Một DB transaction"]
+    W["Spring Batch worker"] --> TX["Single DB transaction"]
     TX --> M["processed_event"]
     TX --> B["invoice_import"]
     TX --> O["outbox_event"]
-    O --> P["Publisher riêng<br/>retry hữu hạn"]
+    O --> P["Separate publisher<br/>bounded retry"]
     P --> K[("Kafka / broker")]
-    K --> C["Consumer idempotent"]
+    K --> C["Idempotent consumer"]
 ```
 
-Trong cùng DB transaction, worker lưu marker, effect và bản ghi outbox. Publisher độc lập đọc outbox rồi phát. Publisher có thể publish **lặp** khi chết sau publish nhưng trước cập nhật trạng thái; vì vậy consumer vẫn phải có dedup/idempotency.
+Within one DB transaction, the worker saves the marker, business effect, and outbox record. An independent publisher reads the outbox and dispatches events. Because the publisher may emit **duplicates** if it crashes after publishing before marking sent, consumers still need deduplication/idempotency.
 
-Đối với HTTP payment API, cần end-to-end idempotency key do phía payment provider hỗ trợ hoặc quy trình reconciliation/compensation. **Không gọi charge hai lần chỉ vì marker transaction của Spring Batch rollback**.
+For HTTP payment APIs, use an end-to-end idempotency key supported by the payment provider or reconciliation/compensation workflows. **Never charge twice just because a Spring Batch marker transaction rolled back.**
 
-Một số kiến trúc dùng saga hoặc distributed transaction (XA), nhưng đây là lựa chọn phức tạp cần đánh giá throughput và vận hành; không phải tính năng tự động của `StepBuilder.chunk(...)`.
+Some architectures adopt sagas or distributed transactions (XA), which add complexity and require careful throughput and operational evaluation; they are not automatic features of `StepBuilder.chunk(...)`.
 
-## 13. Trạng thái PROCESSING/FAILED có nên lưu trong marker?
+## 13. Should PROCESSING/FAILED states be stored in the marker?
 
-Có hai kiến trúc phải phân biệt.
+Distinguish two architectures:
 
-### Mẫu A — Chỉ ghi dấu thành công trong cùng transaction
+### Pattern A — Record only completion inside the same transaction
 
-Đây là mẫu của bài:
+This is the pattern presented in this lesson:
 
 ```text
-Không có row                 → chưa commit hiệu ứng
-Có row, hash trùng           → đã commit hiệu ứng
-Có row, hash khác            → xung đột dữ liệu
+No row                      → effect not yet committed
+Row present, matching hash  → effect already committed
+Row present, different hash → data conflict
 ```
 
-Ưu điểm: đơn giản, không phải dọn marker `IN_PROGRESS` bị kẹt. Nhược điểm: một giao dịch dài giữ unique-key contention; không phù hợp với công việc kéo dài hàng phút hoặc HTTP call bên trong transaction.
+Pros: simple, no stuck `IN_PROGRESS` markers to clean up. Cons: long transactions hold unique-key contention; unsuitable for multi-minute tasks or HTTP calls inside transactions.
 
-### Mẫu B — State machine với claim/lease
+### Pattern B — State machine with claim/lease
 
-Với tác vụ dài hoặc chạy ngoài transaction, có thể thiết kế:
+For long-running or out-of-transaction tasks, design:
 
 ```text
 NEW → CLAIMED(owner, leaseUntil, attempt) → APPLIED
@@ -520,51 +520,51 @@ NEW → CLAIMED(owner, leaseUntil, attempt) → APPLIED
                  RETRYABLE / FAILED
 ```
 
-Cần bổ sung:
+Required additions:
 
-1. `ownerId` và `leaseUntil` để xác định quyền xử lý tạm thời;
-2. `fencingToken` đơn điệu để worker cũ không ghi sau khi mất lease;
-3. Retry/backoff và quyết định thế nào là `FAILED` vĩnh viễn;
-4. Reconciliation khi owner chết;
-5. Contract để hoàn thành effect và cập nhật `APPLIED` mà không báo thành công giả;
-6. Idempotency ở hệ thống đích khi không thể có một DB transaction bao trùm.
+1. `ownerId` and `leaseUntil` to track temporary ownership;
+2. Monotonic `fencingToken` so stale workers cannot write after losing a lease;
+3. Retry/backoff rules and criteria for terminal `FAILED`;
+4. Reconciliation when an owner crashes;
+5. A contract to complete the effect and transition to `APPLIED` without false positives;
+6. Target-system idempotency whenever a single DB transaction cannot span everything.
 
-**Đừng nhầm:** Chỉ thêm cột `status='PROCESSING'` rồi commit trước khi chạy business logic **không giải quyết idempotency**. Nó tạo rủi ro marker mắc kẹt khi worker chết và cần recovery protocol nghiêm ngặt hơn.
+**Do not confuse them:** Simply adding `status='PROCESSING'` and committing before business logic **does not solve idempotency**. It introduces stuck markers on worker crashes and demands a stricter recovery protocol.
 
-## 14. Retention và dọn bảng marker đúng cách
+## 14. Retention and proper cleanup of marker tables
 
-Nếu job có 20 triệu events/ngày, bảng `batch_processed_event` có thể rất lớn. Không giữ mãi mọi marker mà không tính dung lượng, nhưng **xóa quá sớm cũng làm mất khả năng dedup**.
+At 20 million events/day, `batch_processed_event` grows rapidly. Keeping every marker forever without capacity planning is unsustainable, yet **purging too early breaks deduplication**.
 
-### Chọn retention từ cửa sổ replay thực tế
+### Derive retention from the actual replay window
 
-Cần xem:
+Evaluate:
 
-- JobInstance có thể restart sau bao lâu?
-- Broker giữ message tối đa bao lâu, có DLQ replay không?
-- Đối tác có thể gửi lại file/event cũ sau bao lâu?
-- Có yêu cầu audit và đối soát bao nhiêu ngày/năm?
-- Dữ liệu đích có unique business key **vĩnh viễn** hay không?
-- Nếu xóa marker, việc replay cũ có thể gây side effect không thể đảo ngược không?
+- How late can a `JobInstance` still be restarted?
+- How long does the broker retain messages, including DLQ replays?
+- How late can partners retransmit old files/events?
+- How many days/years are required for audit and reconciliation?
+- Does destination data enforce **permanent** unique business keys?
+- If markers are purged, could an old replay trigger irreversible side effects?
 
-Ví dụ nếu broker có thể phát lại event sau 90 ngày, xóa marker sau 7 ngày là không an toàn trừ khi tầng đích có cơ chế khác bảo vệ vĩnh viễn.
+For instance, if a broker can replay events after 90 days, purging markers after 7 days is unsafe unless the target layer maintains another permanent safeguard.
 
-### Các chiến lược thường gặp
+### Common strategies
 
-| Chiến lược | Lợi ích | Rủi ro/điều kiện |
+| Strategy | Benefit | Risks / preconditions |
 | --- | --- | --- |
-| Giữ marker dài hạn | Dễ phát hiện replay cũ | Tốn index/storage, cần privacy policy |
-| Partition marker table theo ngày | Dễ quản trị retention | Khóa unique toàn cục có thể phức tạp tùy partition key |
-| Archive marker và lookup tầng lạnh | Giảm nóng index | Lookup tăng latency, phải chống race giữa hot/cold |
-| Dựa thêm unique key ở bảng nghiệp vụ | Bảo vệ bền vững hơn | Không chống mọi side effect ngoài bảng ấy |
-| Xóa theo watermark đã xác nhận | Bounded retention có lý do | Phải chứng minh không còn replay cũ vượt watermark |
+| Long-term marker retention | Easily catches old replays | Index/storage cost, privacy policies |
+| Partition marker table by date | Easy retention management (drop partitions) | Global uniqueness can be complex depending on partition key |
+| Archive markers with cold-tier lookup | Keeps hot index small | Higher lookup latency; must prevent races across hot/cold |
+| Rely additionally on target business unique keys | Stronger durable protection | Does not block side effects outside that table |
+| Purge by confirmed watermark | Bounded retention with rationale | Must prove no older replays can bypass the watermark |
 
-Không xóa marker đang cần cho job chưa hoàn tất, partition/restart hoặc các message còn ở DLQ. Trước cleanup, đối chiếu trạng thái source, queue và JobRepository.
+Never delete markers still needed by incomplete jobs, restarts, or messages sitting in DLQs. Before cleanup, reconcile source, queue, and `JobRepository` states.
 
-## 15. Quan sát và đối soát: Marker đã đủ chứng minh thành công chưa?
+## 15. Observability and reconciliation: are markers alone proof of success?
 
-Một marker là **cam kết nghiệp vụ theo thiết kế**, nhưng hệ thống vẫn cần đối soát để phát hiện lỗi cấu hình, cập nhật SQL thủ công hoặc các sự cố không thuộc transaction.
+A marker represents a **design-level business commitment**, yet systems still need reconciliation to catch misconfigurations, manual SQL edits, or out-of-transaction incidents.
 
-Ví dụ phát hiện marker không có row effect (với bài này giả định một marker phải đi kèm đúng một invoice effect):
+Example query detecting orphaned markers without effect rows (assuming one marker maps to one invoice effect here):
 
 ```sql
 SELECT p.tenant_id, p.source_system, p.source_event_id
@@ -576,122 +576,122 @@ LEFT JOIN imported_invoice_event i
 WHERE i.source_event_id IS NULL;
 ```
 
-Nếu query trả về row, dữ liệu đã vi phạm invariant **marker ↔ effect** của ví dụ. Cần điều tra:
+If rows are returned, data violates the **marker ↔ effect** invariant. Investigate:
 
-- writer có dùng hai datasource/transaction manager khác nhau không?
-- ai đó đã xóa/sửa row nghiệp vụ thủ công?
-- marker đã được insert bằng transaction riêng?
-- job chuyển sang bước khác và ghi marker `SUCCESS` dù chưa có effect?
-- bảng result có được archive/di chuyển theo quy trình mà reconciliation chưa biết không?
+- Did the writer use two different datasources or transaction managers?
+- Did someone manually delete or alter business rows?
+- Was the marker inserted in a separate transaction?
+- Did another step write a `SUCCESS` marker without applying the effect?
+- Were result rows archived/moved by a process unknown to reconciliation?
 
-Tùy ứng dụng, một event có thể tạo **nhiều** effects hoặc một số event hợp lệ bị lọc; khi đó query phải phản ánh chính xác business contract, không mặc định mọi marker luôn tương ứng một row.
+Depending on the domain, one event might produce **multiple** effects or valid events might be filtered; write reconciliation queries matching the exact business contract rather than assuming a 1:1 row ratio everywhere.
 
-### Các số liệu nên theo dõi
+### Metrics to monitor
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `processed_new_total` | Event mới thật sự áp dụng effect |
-| `duplicate_delivery_total` | Event replay có cùng ID và hash |
-| `conflicting_event_total` | Cùng ID nhưng nội dung khác, cần điều tra |
-| `marker_tx_rollback_total` | Transaction ghi marker/effect bị rollback |
-| DB unique conflict wait/lock wait | Marker insert gây tranh chấp |
-| Job/Step `readCount`, `writeCount` | Thống kê input/đầu ra theo semantics Batch |
-| `commitCount`, `rollbackCount`, `skipCount` | Sức khỏe processing/retry |
-| Quarantine/DLQ backlog | Đơn vị công việc chưa thể hoàn thành |
-| Reconciliation mismatch count | Vi phạm invariant cần xử lý ngay |
+| `processed_new_total` | New events that actually applied an effect |
+| `duplicate_delivery_total` | Replayed events with matching ID and hash |
+| `conflicting_event_total` | Same ID with differing payload; requires investigation |
+| `marker_tx_rollback_total` | Transactions writing marker/effect that rolled back |
+| DB unique conflict wait / lock wait | Contention during marker inserts |
+| Job/Step `readCount`, `writeCount` | Input/output stats per Batch semantics |
+| `commitCount`, `rollbackCount`, `skipCount` | Processing and retry health |
+| Quarantine / DLQ backlog | Work units unable to complete |
+| Reconciliation mismatch count | Invariant violations requiring immediate attention |
 
-**Lưu ý số liệu Batch:** `StepExecution.writeCount` không phải lúc nào cũng bằng số **row mới insert**. Một writer idempotent có thể nhận 200 item, bỏ qua 30 duplicate đã commit và chỉ insert 170 row. Framework vẫn có thể tính `writeCount=200` dựa trên số item được chuyển đến writer thành công. Vì vậy dùng counter **newlyApplied** riêng hoặc SQL reconciliation để biết chính xác số effect mới.
+**Batch metric caveat:** `StepExecution.writeCount` does not always equal **newly inserted rows**. An idempotent writer may receive 200 items, skip 30 committed duplicates, and insert only 170 rows, while the framework still records `writeCount=200` for items handed to the writer successfully. Track a dedicated **newlyApplied** counter or use SQL reconciliation to know the exact count of new effects.
 
-Đừng đưa `tenantId` có cardinality rất lớn, `sourceEventId`, `stepExecutionId` hoặc payload hash vào metric label kiểu Prometheus. Giữ các ID cần đối soát trong structured logs/traces có phân quyền, metric chỉ nên có tag ổn định như job, step, outcome.
+Avoid putting high-cardinality `tenantId`, `sourceEventId`, `stepExecutionId`, or payload hashes into Prometheus metric labels. Keep fine-grained IDs in access-controlled structured logs/traces, and keep metrics tagged with bounded dimensions like job, step, and outcome.
 
-## 16. Hiệu năng và bottleneck của bảng dấu xử lý
+## 16. Performance and bottlenecks of the marker table
 
-Đánh dấu từng event có chi phí:
+Marking every event has a cost:
 
-- một unique index lookup/insert mỗi event;
-- một số đọc thêm khi phát hiện duplicate;
-- tăng WAL/redo log và storage;
-- có thể gây hotspot nếu mọi worker tranh một dải key/index;
-- tăng thời gian transaction khi marker và effect cùng được xử lý.
+- one unique index lookup/insert per event;
+- an extra read upon duplicate detection;
+- higher WAL/redo log and storage usage;
+- potential hotspots if workers contend on one key/index range;
+- longer transaction duration when marker and effect execute together.
 
-Ví dụ số liệu giả định với 100.000 events:
+Illustrative hypothetical numbers for 100,000 events:
 
-| Kịch bản | Worker threads | Duplicate rate | Thời gian giả định | Nhận xét |
+| Scenario | Worker threads | Duplicate rate | Hypothetical duration | Observation |
 | --- | ---: | ---: | ---: | --- |
-| Chưa dedup, chỉ demo tuần tự | 1 | 0% | 90 s | Không chịu được replay an toàn |
-| Ledger transaction | 1 | 0% | 125 s | Thêm chi phí ghi/index |
-| Ledger transaction | 4 | 0% | 52 s | Có thể được lợi khi DB còn dư |
-| Ledger transaction | 8 | 0% | 60 s | DB contention/pool trở thành nút thắt |
-| Ledger transaction | 4 | 40% | 45 s | No-op giảm business write nhưng vẫn lookup |
+| No dedup, sequential demo only | 1 | 0% | 90 s | Not replay-safe |
+| Ledger transaction | 1 | 0% | 125 s | Added write/index overhead |
+| Ledger transaction | 4 | 0% | 52 s | Scales well while DB has headroom |
+| Ledger transaction | 8 | 0% | 60 s | DB contention/pool becomes bottleneck |
+| Ledger transaction | 4 | 40% | 45 s | No-ops skip business writes, still do lookups |
 
-Các số chỉ minh họa xu hướng, **không phải benchmark Spring Batch**. Không vì thấy duplicate nhiều mà bỏ unique constraint.
+These figures illustrate trends only and are **not a Spring Batch benchmark**. Never drop unique constraints just because duplicate rates are high.
 
-### Quy trình tuning có kiểm soát
+### Controlled tuning workflow
 
-1. Lấy baseline tuần tự và dữ liệu sạch, rồi thêm tỷ lệ duplicate mô phỏng 1%, 10%, 40%.
-2. Đo transaction duration, insert latency, unique-conflict wait, DB pool pending, read/write throughput và job elapsed time.
-3. Chọn chunk size 50/200/500 phù hợp bộ nhớ và chi phí rollback; chunk quá lớn có thể giữ transaction/lock lâu.
-4. Tăng concurrency 1 → 2 → 4, giữ nguyên workload và phân bố key; dừng khi DB waits tăng nhanh.
-5. Kiểm tra table/index bloat, auto-vacuum/analyze và retention theo chính sách DB thực tế.
-6. Thử fault injection khi worker crash trước/sau commit, khi message redelivery và khi restart reader.
-7. Đối chiếu tập business keys sau mỗi run, không chỉ nhìn `BatchStatus.COMPLETED`.
+1. Capture a sequential baseline on clean data, then simulate 1%, 10%, and 40% duplicate rates.
+2. Measure transaction duration, insert latency, unique-conflict waits, DB pool pending requests, read/write throughput, and job elapsed time.
+3. Choose chunk sizes (50/200/500) balancing memory and rollback cost; oversized chunks hold transactions/locks longer.
+4. Scale concurrency 1 → 2 → 4 with identical workload and key distribution; stop when DB waits spike.
+5. Check table/index bloat, autovacuum/analyze, and retention under realistic DB policies.
+6. Run fault injection for worker crashes before/after commit, message redelivery, and reader restarts.
+7. Reconcile business key sets after every run rather than checking `BatchStatus.COMPLETED` alone.
 
-Khi xử lý rất nhiều item, cân nhắc **batching các marker inserts** hoặc staging merge có unique constraint, nhưng phải giữ invariant marker + effect trong cùng commit. Đừng gom nhiều worker cùng cập nhật một danh sách marker mutable trong RAM rồi hy vọng chống duplicate liên tiến trình.
+At very high item volumes, consider **batching marker inserts** or staging merges with unique constraints, keeping marker + effect in the same commit. Never aggregate markers across workers in a shared mutable in-memory list hoping to deduplicate across processes.
 
-## 17. Lỗi thường gặp và cách khắc phục
+## 17. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Marker tồn tại nhưng thiếu business row | Marker được commit trước effect hoặc transaction khác | Gộp cùng datasource/transaction, đối soát và sửa dữ liệu |
-| Duplicate vẫn được ghi vào bảng đích | Khóa marker dùng `JobExecutionId` hoặc UUID mới mỗi lần | Chọn business event ID ổn định qua retry/restart |
-| Hai worker cùng thực hiện side effect | Chỉ kiểm tra `SELECT EXISTS` rồi xử lý | Dùng unique insert/claim nguyên tử trước effect |
-| Duplicate được bỏ nhưng payload khác | Không lưu/kiểm tra fingerprint hoặc version | Validate hash/version, báo conflict/quarantine |
-| Duplicate rate tăng nhưng `skipCount=0` | Writer no-op không phải Batch skip | Đo riêng `duplicate_delivery_total` |
-| Lỗi `DuplicateKeyException` tại business table | Marker uniqueness và business uniqueness có phạm vi khác hoặc dữ liệu mâu thuẫn | Kiểm tra constraint và nghiệp vụ trước khi retry |
-| Remote worker nhận lại chunk và tạo row mới | Marker theo chunk ID thay đổi hoặc writer không idempotent | Dùng event key, kiểm thử redelivery/crash window |
-| Sau restart event mới bị bỏ nhầm | Input thay đổi nhưng ID được tái sử dụng | Snapshot/version, so hash, không silent ignore |
-| DB chậm khi tăng worker | Unique index/connection pool/lock contention | Đo waits, điều chỉnh concurrency/chunk và partition key |
-| `IN_PROGRESS` tồn tại mãi | Claim được commit riêng, worker chết chưa release | Lease/fencing/recovery; hoặc chọn mẫu marker thành công nguyên tử |
-| Chạy lại khiến email gửi hai lần | Email không thuộc DB transaction | Outbox + consumer idempotent, hoặc provider idempotency |
-| Cleanup marker làm replay tạo effect cũ | Retention ngắn hơn replay window | Thiết kế retention theo nguồn/broker/DLQ và output uniqueness |
-| Job COMPLETED nhưng số row ít hơn writeCount | Duplicate no-op hoặc filter/skip | Đối soát dữ liệu và đo newlyApplied riêng |
-| Metadata optimistic lock lỗi | Hai updater ghi `StepExecution` stale | Xử lý quyền sở hữu JobRepository; marker không sửa được lỗi metadata |
+| Marker exists, business row missing | Marker committed ahead of effect or in separate tx | Share datasource/transaction, reconcile and repair data |
+| Duplicates still written to target table | Marker key used `JobExecutionId` or per-attempt UUID | Choose a business event ID stable across retries/restarts |
+| Two workers both apply side effect | Checked `SELECT EXISTS` before processing | Use atomic unique insert/claim before the effect |
+| Duplicate skipped despite different payload | Fingerprint/version not stored or checked | Validate hash/version; raise conflict/quarantine |
+| Duplicate rate rises while `skipCount=0` | Writer no-ops are not Batch skips | Measure `duplicate_delivery_total` separately |
+| `DuplicateKeyException` on business table | Marker uniqueness and business uniqueness have different scopes or conflicting data | Verify constraints and domain rules before retrying |
+| Remote worker re-receives chunk and inserts new row | Marker used changing chunk ID or non-idempotent writer | Key by event ID; test redelivery/crash windows |
+| New event wrongly ignored after restart | Input mutated while reusing old ID | Snapshot/version, compare hashes, never silently ignore |
+| DB slows down when adding workers | Unique index / connection pool / lock contention | Measure waits, tune concurrency/chunk size and partition keys |
+| `IN_PROGRESS` stays stuck forever | Claim committed separately; worker died without releasing | Add lease/fencing/recovery, or use atomic completion markers |
+| Rerun sends duplicate emails | Email sits outside DB transaction | Use outbox + idempotent consumer, or provider idempotency |
+| Marker cleanup lets old replays re-apply | Retention shorter than replay window | Size retention to source/broker/DLQ windows and target uniqueness |
+| Job COMPLETED, row count lower than writeCount | Duplicate no-ops or filters/skips | Reconcile data and track `newlyApplied` separately |
+| Metadata optimistic locking failure | Two updaters writing stale `StepExecution` | Fix `JobRepository` ownership; markers do not fix metadata races |
 
-## 18. Bài thực hành và kiểm thử phục hồi
+## 18. Practice labs and recovery tests
 
-**Bài A — Ghi lần đầu và replay.** Tạo 5 `InvoiceEvent` duy nhất, gọi writer qua chunk step. Sau khi commit, chạy lại đúng 5 event với cùng khóa/hash. Kiểm tra bảng effect còn đúng 5 row, bảng marker 5 row và không có event trùng được áp dụng lại.
+**Lab A — Initial write and replay.** Create 5 unique `InvoiceEvent` items and run the writer via a chunk step. After commit, replay the exact 5 events with identical keys/hashes. Verify the effect table holds exactly 5 rows, the marker table holds 5 rows, and no duplicate event re-applied.
 
-**Bài B — Xung đột nội dung.** Gửi lại `sourceEventId=E-1` nhưng đổi `amount` và tạo hash tương ứng. Kiểm tra writer ném `ConflictingEventException`, không âm thầm ghi đè dữ liệu trước và transaction của chunk được rollback theo policy.
+**Lab B — Payload conflict.** Resend `sourceEventId=E-1` with a modified `amount` and matching hash. Verify the writer throws `ConflictingEventException`, does not silently overwrite prior data, and rolls back the chunk transaction per policy.
 
-**Bài C — Rollback sau marker insert.** Cố tình tạo một constraint failure ở `imported_invoice_event` sau khi marker insert thành công. Kiểm tra transaction rollback và **không còn** marker cho event ấy. Sửa lỗi và retry; event phải được xử lý bình thường.
+**Lab C — Rollback after marker insert.** Intentionally trigger a constraint failure on `imported_invoice_event` after the marker insert succeeds. Verify the transaction rolls back and **no marker remains** for that event. Fix the error and retry; the event should succeed normally.
 
-**Bài D — Hai worker đua cùng key.** Dùng hai thread độc lập, mỗi thread có transaction riêng và cùng xử lý event X. Bắt đầu gần như đồng thời; kiểm tra unique constraint chỉ cho phép **một** marker/effect commit. Worker thua conflict được no-op hoặc chờ/retry theo isolation phù hợp.
+**Lab D — Two workers racing on the same key.** Launch two independent threads, each with its own transaction, processing event X nearly simultaneously. Verify the unique constraint lets only **one** marker/effect commit. The losing worker either no-ops or waits/retries per isolation level.
 
-**Bài E — Crash sau commit trước ACK.** Với remote chunking test, kill worker ngay sau khi DB commit nhưng trước broker ACK/reply. Để broker redeliver cùng `ChunkRequest` cho worker mới. Kiểm tra output không tăng thêm, manager vẫn có recovery path hợp lệ.
+**Lab E — Crash after commit before ACK.** In a remote chunking test, kill the worker right after DB commit but before broker ACK/reply. Let the broker redeliver the same `ChunkRequest` to a new worker. Verify output does not grow and the manager retains a valid recovery path.
 
-**Bài F — Restart và chunk boundary khác.** Chạy job với chunk size 100, để job fail sau vài chunk; sau đó replay nguồn theo kịch bản có chunk boundary khác trong môi trường test cô lập. Đảm bảo marker theo **item ID** vẫn nhận diện dữ liệu đã xử lý, không phụ thuộc chunk sequence.
+**Lab F — Restart with altered chunk boundaries.** Run a job with chunk size 100 and fail it after a few chunks; then replay the source under a test setup with a different chunk boundary. Confirm **item ID**-based markers still recognize processed items regardless of chunk sequence.
 
-**Bài G — Hai phiên bản cùng invoice.** Gửi hai sự kiện hợp lệ `invoice-updated-v3` và `invoice-updated-v4`. Chứng minh ledger cho phép cả hai, nhưng phép ghi projection “trạng thái mới nhất” vẫn phải kiểm soát version/order, không chỉ dựa vào marker.
+**Lab G — Two versions of the same invoice.** Send two valid events `invoice-updated-v3` and `invoice-updated-v4`. Demonstrate that the ledger accepts both, whereas a "latest state" projection write still requires version/ordering checks beyond event markers.
 
-**Bài H — Side effect ngoài DB.** Giả lập worker gửi notification rồi chunk rollback. Quan sát notification có thể đã phát; chuyển notification sang outbox transactional và thiết kế consumer dedup.
+**Lab H — External side effect.** Simulate a worker sending a notification before a chunk rollback. Observe that the notification may already have been sent; refactor notifications into a transactional outbox with consumer deduplication.
 
-**Bài I — Đối soát và retention.** Xây truy vấn left join phát hiện marker không có effect. Mô phỏng xóa marker quá sớm rồi replay event cũ; đưa ra retention tối thiểu dựa trên cửa sổ replay/SLA.
+**Lab I — Reconciliation and retention.** Write a `LEFT JOIN` query detecting markers lacking effects. Simulate purging markers too early followed by replaying old events; derive minimum retention from replay windows/SLAs.
 
-### Checklist nghiệm thu
+### Acceptance checklist
 
-- [ ] Khóa idempotency được chọn theo **event identity nghiệp vụ** và ổn định qua restart.
-- [ ] Có unique constraint ở database làm điểm phân xử khi xử lý đồng thời.
-- [ ] Marker `SUCCESS` và business effect tham gia **cùng transaction** khi cùng DB.
-- [ ] Khi duplicate cùng ID, có kiểm tra fingerprint/version chứ không bỏ qua mọi conflict.
-- [ ] Writer chịu được retry/restart và không nuốt exception nghiệp vụ quan trọng.
-- [ ] Có phương án cho HTTP/Kafka/email ngoài DB: outbox hoặc idempotency độc lập.
-- [ ] Reader/processor/writer phù hợp concurrency, partition và transaction boundary.
-- [ ] `writeCount` không bị hiểu nhầm là số row mới insert sau dedup.
-- [ ] Có đối soát marker ↔ effect, log/counter cho duplicate/conflict và cảnh báo.
-- [ ] Retention marker dài hơn cửa sổ replay hoặc có tuyến phòng thủ bền vững khác.
-- [ ] Đã diễn tập crash trước/sau commit, duplicate delivery, lost reply và restart.
+- [ ] Idempotency key is derived from **business event identity** and stays stable across restarts.
+- [ ] Database unique constraint arbitrates concurrent processing.
+- [ ] `SUCCESS` marker and business effect participate in the **same transaction** when sharing a DB.
+- [ ] Duplicates with the same ID validate fingerprint/version instead of ignoring conflicts blindly.
+- [ ] Writer tolerates retries/restarts without swallowing critical business exceptions.
+- [ ] External HTTP/Kafka/email side effects use an outbox or independent idempotency mechanism.
+- [ ] Reader/processor/writer align with concurrency, partitioning, and transaction boundaries.
+- [ ] `writeCount` is never mistaken for newly inserted rows after deduplication.
+- [ ] Marker ↔ effect reconciliation, duplicate/conflict logs/counters, and alerts are in place.
+- [ ] Marker retention exceeds the replay window or another durable guardrail exists.
+- [ ] Crashes before/after commit, duplicate deliveries, lost replies, and restarts have been rehearsed.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official references
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Batch 5.2 — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html)
@@ -705,6 +705,6 @@ Khi xử lý rất nhiều item, cân nhắc **batching các marker inserts** ho
 - [PostgreSQL — INSERT ... ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html)
 - [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
 
-> **Giới hạn phiên bản và kiến trúc:** Code dùng Spring Batch **5.2.x**, Spring transaction imperative và PostgreSQL. Cú pháp `ON CONFLICT` phụ thuộc PostgreSQL; API Spring Batch 6 có thể đổi package/builder. Mẫu này cung cấp **exactly-once effect có điều kiện trong phạm vi các business writes cùng transaction DB**, không hứa exactly-once end-to-end cho mọi nguồn, broker hoặc side effect bên ngoài. Cần xác minh bằng integration test trên datasource/transaction manager đang dùng.
+> **Version and architecture boundaries:** Code uses Spring Batch **5.2.x**, imperative Spring transactions, and PostgreSQL. `ON CONFLICT` syntax is PostgreSQL-specific; Spring Batch 6 APIs may adjust packages/builders. This pattern provides **conditional exactly-once effects within DB-transactional business writes**; it does not promise end-to-end exactly-once across all sources, brokers, or external side effects. Verify with integration tests against your actual datasource and transaction manager.
 
-**Ghi nhớ:** Đánh dấu bản ghi đã xử lý phải dựa vào **business event key ổn định**, có **unique constraint** và được commit **nguyên tử cùng tác dụng nghiệp vụ**. Sau retry, restart hoặc remote redelivery, marker cho phép nhận biết đã commit và no-op đối với cùng payload; marker khác nội dung phải được coi là xung đột. Đúng idempotency không chỉ là một cột `processed=true`: nó còn bao gồm transaction boundary, concurrency, xử lý lỗi, retention, reconciliation và bảo vệ side effect ngoài database.
+**Takeaway:** Marking processed records must rely on a **stable business event key**, guarded by a **unique constraint**, and committed **atomically alongside the business effect**. After retries, restarts, or remote redeliveries, markers let workers detect prior commits and no-op for identical payloads while treating mismatched payloads as conflicts. True idempotency goes beyond a `processed=true` column: it spans transaction boundaries, concurrency, error handling, retention, reconciliation, and protecting non-DB side effects.

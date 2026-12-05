@@ -1,16 +1,16 @@
-# Ứng dụng stateless và kiểm chứng không phát sinh phiên ngoài dự kiến
+# Stateless Applications and Verifying No Unexpected Sessions Are Created
 
-Spring Security có thể xác thực từng request mà không cần duy trì HttpSession giữa các request. Đây là mô hình stateless thường dùng cho REST API xác thực bằng access token trong header Authorization. Mỗi request mang thông tin xác thực của chính nó; server kiểm tra token, tạo Authentication cho request hiện tại và kết thúc request mà không lưu SecurityContext vào session.
+Spring Security can authenticate each request without maintaining an `HttpSession` across requests. This is the stateless model commonly used for REST APIs authenticating via access tokens in the `Authorization` header. Each request carries its own credentials; the server validates the token, creates `Authentication` for the current request, and finishes the request without storing `SecurityContext` in a session.
 
-Tuy nhiên, đặt SessionCreationPolicy.STATELESS không tự động bảo đảm toàn bộ ứng dụng không tạo session. Controller, filter tùy chỉnh, CSRF token repository, request cache, luồng đăng nhập form, OAuth2 login hoặc thư viện khác vẫn có thể gọi getSession(). Muốn kiểm chứng ứng dụng thật sự không phát sinh session ngoài dự kiến, cần kiểm tra toàn bộ security chain, mã ứng dụng và kho Spring Session.
+However, setting `SessionCreationPolicy.STATELESS` does not automatically guarantee the entire application never creates a session. Controllers, custom filters, CSRF token repositories, request caches, form login flows, OAuth2 login, or other libraries can still call `getSession()`. To verify an application genuinely creates no unexpected sessions, you must inspect the full security chain, application code, and Spring Session store.
 
-Bài này giải thích ý nghĩa của stateless trong Spring Security, cách cấu hình API không dùng HttpSession, các thành phần có thể vô tình tạo session, cách phân biệt STATELESS với NEVER, và phương pháp kiểm thử nhiều lớp để chứng minh không có session hoặc cookie session được tạo.
+This lesson explains what stateless means in Spring Security, how to configure an API without `HttpSession`, components that can accidentally create sessions, how `STATELESS` differs from `NEVER`, and a multi-layer testing approach to prove no sessions or session cookies are created.
 
-## 1. Stateful và stateless khác nhau ở đâu?
+## 1. Where Do Stateful and Stateless Differ?
 
-Trong mô hình stateful, server lưu trạng thái đăng nhập giữa các request. Trình duyệt thường gửi cookie session ID; Spring Session dùng ID đó để tìm SecurityContext và các thuộc tính khác trong Redis hoặc JDBC.
+In a stateful model, the server stores login state across requests. The browser typically sends a session ID cookie; Spring Session uses that ID to look up `SecurityContext` and other attributes in Redis or JDBC.
 
-Luồng stateful:
+Stateful flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -18,20 +18,20 @@ sequenceDiagram
     participant A as Application
     participant S as Spring Session
     participant R as Redis/JDBC
-    B->>A: Request đăng nhập
-    A->>S: Tạo HttpSession
-    S->>R: Lưu session và SecurityContext
+    B->>A: Login request
+    A->>S: Create HttpSession
+    S->>R: Save session and SecurityContext
     A-->>B: Set-Cookie session ID
-    B->>A: Request tiếp theo kèm cookie
-    A->>S: Tải session theo ID
-    S->>R: Đọc SecurityContext
+    B->>A: Subsequent request with cookie
+    A->>S: Load session by ID
+    S->>R: Read SecurityContext
     R-->>S: Session data
     S-->>A: Authentication context
 ~~~
 
-Trong mô hình stateless, server không dùng HttpSession để duy trì trạng thái xác thực giữa các request. Client gửi token trên từng request; server xác minh token và dựng Authentication cho request hiện tại.
+In a stateless model, the server does not use `HttpSession` to maintain authentication state across requests. The client sends a token on every request; the server validates the token and constructs `Authentication` for the current request.
 
-Luồng stateless với bearer token:
+Stateless flow with bearer tokens:
 
 ~~~mermaid
 sequenceDiagram
@@ -39,39 +39,39 @@ sequenceDiagram
     participant A as API
     participant V as Token Validator
     C->>A: Request + Authorization: Bearer token
-    A->>V: Kiểm tra chữ ký, issuer, audience, expiry
-    V-->>A: Claims hợp lệ
-    A->>A: Tạo Authentication cho request
+    A->>V: Verify signature, issuer, audience, expiry
+    V-->>A: Valid claims
+    A->>A: Create Authentication for request
     A-->>C: Response
-    Note over A: Không lưu SecurityContext vào HttpSession
+    Note over A: Do not save SecurityContext into HttpSession
 ~~~
 
-| Tiêu chí | Stateful | Stateless |
+| Criterion | Stateful | Stateless |
 |---|---|---|
-| Trạng thái xác thực giữa request | Lưu ở session/repository | Được gửi lại trong token hoặc credential mỗi request |
-| Định danh phía client | Thường là session cookie | Thường là Authorization bearer token |
-| Lưu SecurityContext | Có thể lưu trong HttpSession | Không lưu trong HttpSession |
-| Logout | Có thể invalidate session | Thường thu hồi token, chờ token hết hạn hoặc dùng denylist/rotation |
-| Chia sẻ trạng thái giữa instance | Cần session repository dùng chung | Mỗi node xác minh token theo cùng trust configuration |
-| Khả năng thu hồi tức thời | Xóa session ở repository | Cần cơ chế thu hồi riêng nếu token chưa hết hạn |
-| Tác động khi dùng Spring Session | Tạo, đọc, cập nhật và xóa session | Không cần tạo session cho API stateless |
+| Auth state across requests | Stored in session/repository | Resent in token or credential on every request |
+| Client-side identifier | Typically a session cookie | Typically an Authorization bearer token |
+| Saving SecurityContext | Can be stored in HttpSession | Not stored in HttpSession |
+| Logout | Can invalidate session | Typically revoke token, wait for token expiry, or use denylist/rotation |
+| Sharing state across instances | Needs shared session repository | Each node validates tokens with the same trust configuration |
+| Immediate revocation capability | Delete session in repository | Requires separate revocation mechanism if token has not expired |
+| Impact when using Spring Session | Creates, reads, updates, and deletes sessions | No need to create sessions for stateless APIs |
 
-Stateless không có nghĩa server không giữ bất kỳ trạng thái nào. Server vẫn có thể ghi audit, rate limit, refresh token, denylist hoặc dữ liệu nghiệp vụ. Ý nghĩa ở đây là request không phụ thuộc HttpSession để khôi phục SecurityContext.
+Stateless does not mean the server holds no state whatsoever. The server can still store audit logs, rate limits, refresh tokens, denylists, or business data. What it means here is that requests do not depend on `HttpSession` to restore `SecurityContext`.
 
-## 2. SessionCreationPolicy.STATELESS có ý nghĩa gì?
+## 2. What Does SessionCreationPolicy.STATELESS Mean?
 
-Spring Security cung cấp các chính sách tạo session trong SessionCreationPolicy:
+Spring Security provides session creation policies in `SessionCreationPolicy`:
 
-| Chính sách | Hành vi |
+| Policy | Behavior |
 |---|---|
-| ALWAYS | Luôn tạo HttpSession |
-| IF_REQUIRED | Tạo HttpSession khi Spring Security cần |
-| NEVER | Không chủ động tạo HttpSession, nhưng có thể dùng HttpSession đã tồn tại |
-| STATELESS | Không tạo HttpSession và không dùng HttpSession để lấy SecurityContext |
+| ALWAYS | Always create an HttpSession |
+| IF_REQUIRED | Create an HttpSession when Spring Security needs one |
+| NEVER | Do not proactively create an HttpSession, but may use an existing HttpSession |
+| STATELESS | Do not create an HttpSession and do not use an HttpSession to obtain SecurityContext |
 
-Điểm phân biệt giữa NEVER và STATELESS rất quan trọng. NEVER có thể dùng một session đã tồn tại, do đó SecurityContext có thể vẫn được lấy từ session cũ. STATELESS không dùng HttpSession để khôi phục SecurityContext.
+The distinction between `NEVER` and `STATELESS` is critical. `NEVER` can still use an existing session, so `SecurityContext` may still be loaded from an old session. `STATELESS` does not use `HttpSession` to restore `SecurityContext`.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -79,25 +79,25 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-Với API xác thực bearer token, đây thường là chính sách phù hợp. Tuy nhiên, chính sách này mô tả hành vi của Spring Security. Nó không cấm code ứng dụng hoặc thư viện tùy chỉnh gọi request.getSession() một cách độc lập.
+For bearer-token-authenticated APIs, this is typically the right policy. However, this policy describes Spring Security's behavior. It does not forbid application code or custom libraries from independently calling `request.getSession()`.
 
-Nếu controller gọi:
+If a controller calls:
 
 ~~~java
 request.getSession();
 ~~~
 
-Servlet container hoặc Spring Session có thể tạo session dù security policy là STATELESS. Do đó, cần kiểm tra cả mã ngoài Spring Security.
+the Servlet container or Spring Session can still create a session even if the security policy is `STATELESS`. Therefore, you must also audit code outside Spring Security.
 
-### STATELESS không đồng nghĩa tắt toàn bộ Spring Session
+### STATELESS Does Not Mean Disabling All of Spring Session
 
-Nếu ứng dụng có Spring Session filter, filter có thể vẫn được đăng ký cho các request. Chỉ sự hiện diện của filter không nhất thiết tạo session. Session thường chỉ được tạo khi một thành phần yêu cầu getSession(true) hoặc sử dụng API làm phát sinh session.
+If an application has the Spring Session filter, the filter may still be registered for requests. The mere presence of the filter does not necessarily create a session. A session is usually created only when a component requests `getSession(true)` or uses an API that triggers session creation.
 
-Một ứng dụng có thể dùng Spring Session cho phần giao diện stateful và dùng một security chain stateless riêng cho /api/**. Trong trường hợp này, cần bảo đảm request API không bị các filter hoặc controller dùng session ngoài ý muốn.
+An application may use Spring Session for a stateful UI section while using a separate stateless security chain for `/api/**`. In this case, verify that API requests do not trigger filters or controllers that unintentionally use sessions.
 
-## 3. Cấu hình API stateless bằng Spring Security
+## 3. Configuring a Stateless API with Spring Security
 
-Ví dụ dưới đây minh họa một REST API sử dụng OAuth2 Resource Server với JWT bearer token:
+The example below illustrates a REST API using OAuth2 Resource Server with JWT bearer tokens:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -143,52 +143,52 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Ví dụ này giả định API dùng bearer token trong Authorization header, token không được trình duyệt tự động gửi như cookie và không dựa vào cookie để xác thực. Khi API dùng cookie authentication hoặc credential tự động được trình duyệt đính kèm, phải đánh giá CSRF trước khi tắt bảo vệ CSRF.
+This example assumes the API uses a bearer token in the `Authorization` header, the token is not automatically sent by the browser like a cookie, and authentication does not rely on cookies. When an API uses cookie authentication or credentials automatically attached by the browser, evaluate CSRF before disabling CSRF protection.
 
-Các cấu hình chính:
+Key configurations:
 
-- securityMatcher giới hạn chain này cho /api/**.
-- STATELESS chỉ ra Spring Security không dùng HttpSession cho SecurityContext.
-- NullSecurityContextRepository không lưu hoặc tải SecurityContext qua session.
-- NullRequestCache không lưu request cần tiếp tục sau đăng nhập.
-- oauth2ResourceServer xác thực bearer token cho từng request.
-- CSRF được tắt trong ví dụ với giả định API chỉ dùng bearer token không tự động gửi bởi trình duyệt.
+- `securityMatcher` limits this chain to `/api/**`.
+- `STATELESS` indicates Spring Security does not use `HttpSession` for `SecurityContext`.
+- `NullSecurityContextRepository` neither saves nor loads `SecurityContext` via session.
+- `NullRequestCache` does not store requests to continue after login.
+- `oauth2ResourceServer` validates bearer tokens per request.
+- CSRF is disabled in the example under the assumption that the API strictly uses bearer tokens not automatically sent by the browser.
 
-Nếu ứng dụng có cả web UI stateful và API stateless, có thể khai báo chain riêng cho mỗi phạm vi. Chain có @Order cao hơn được xét trước; request phải khớp đúng matcher. Cần có chain fallback cho các URL còn lại nếu ứng dụng yêu cầu bảo vệ chúng.
+If an application has both a stateful web UI and a stateless API, declare separate chains for each scope. Higher-priority `@Order` chains are evaluated first; requests must match the right matcher. Ensure a fallback chain exists for remaining URLs if the application requires protecting them.
 
-Không sao chép nguyên cấu hình trên nếu API đang dùng cookie, HTTP Basic với browser-managed credentials, form login hoặc cơ chế xác thực khác có thể tự động gửi credential. Hãy xác định cách client mang credential trước khi quyết định CSRF và session policy.
+Do not copy the configuration above verbatim if your API uses cookies, HTTP Basic with browser-managed credentials, form login, or other mechanisms that can automatically send credentials. Determine how clients transmit credentials before deciding CSRF and session policies.
 
-## 4. SecurityContext được tạo và xóa trong mỗi request
+## 4. SecurityContext Is Created and Cleared on Every Request
 
-Trong mô hình stateless, Spring Security vẫn cần SecurityContext trong lúc xử lý request. Khi bearer token hợp lệ, resource server tạo Authentication và đặt vào SecurityContextHolder để authorization kiểm tra principal và authorities.
+In a stateless model, Spring Security still needs `SecurityContext` while processing a request. When a bearer token is valid, the resource server creates an `Authentication` and places it in `SecurityContextHolder` so authorization can inspect the principal and authorities.
 
-Điều đó không yêu cầu lưu SecurityContext vào HttpSession. SecurityContext được dùng trong phạm vi request và được dọn khi request hoàn tất.
+That does not require saving `SecurityContext` into `HttpSession`. `SecurityContext` is used within request scope and cleared when the request completes.
 
-Với NullSecurityContextRepository, context không được lưu vào session để request kế tiếp tải lại. Request kế tiếp phải gửi token và được xác thực lại.
+With `NullSecurityContextRepository`, the context is not saved to a session for the next request to reload. The next request must send the token and be authenticated anew.
 
-Một số cơ chế tùy chỉnh có thể thay đổi hành vi:
+Several custom mechanisms can alter this behavior:
 
-- SecurityContextRepository tùy chỉnh có thể lưu context vào HttpSession.
-- Filter tự viết có thể gọi getSession() để lưu principal.
-- AuthenticationSuccessHandler có thể tạo session hoặc lưu thông tin đăng nhập.
-- RequestCache có thể lưu request trước khi chuyển tới trang login.
-- Một filter chạy ngoài chain có thể tạo session trước khi Spring Security xử lý request.
+- A custom `SecurityContextRepository` might store the context in `HttpSession`.
+- A custom filter might call `getSession()` to store the principal.
+- An `AuthenticationSuccessHandler` might create a session or store login state.
+- `RequestCache` might save a request before redirecting to a login page.
+- A filter running outside the chain might create a session before Spring Security processes the request.
 
-Khi kiểm tra stateless, hãy tìm mọi nơi tạo hoặc lưu SecurityContext, không chỉ nhìn SessionCreationPolicy.
+When auditing statelessness, inspect every place that creates or saves `SecurityContext`, not just `SessionCreationPolicy`.
 
 ### RequestAttributeSecurityContextRepository
 
-Trong một số ứng dụng, context có thể cần tồn tại giữa các dispatch của cùng một request, ví dụ ERROR dispatch. RequestAttributeSecurityContextRepository lưu context ở request attribute thay vì HttpSession. Đây vẫn là trạng thái trong phạm vi request, không phải session giữa nhiều request.
+In some applications, the context may need to survive across dispatches of the same request, such as an `ERROR` dispatch. `RequestAttributeSecurityContextRepository` stores the context in a request attribute rather than `HttpSession`. This remains request-scoped state, not a cross-request session.
 
-Nếu cần persistence qua nhiều request, phải chọn một cơ chế khác và hiểu rõ nó có tạo session hay không. Đối với bearer token stateless, thông thường mỗi request xác thực token lại.
+If persistence across multiple requests is needed, choose a different mechanism and understand whether it creates a session. For stateless bearer tokens, each request normally re-authenticates the token.
 
-## 5. RequestCache có thể tạo session
+## 5. RequestCache Can Create a Session
 
-RequestCache lưu request gốc khi người dùng truy cập tài nguyên được bảo vệ nhưng chưa đăng nhập, để chuyển họ trở lại sau khi xác thực.
+`RequestCache` saves the original request when an unauthenticated user accesses a protected resource, so they can be redirected back after authentication.
 
-Trong ứng dụng web stateful, lưu request trong HttpSession là hành vi hữu ích. Trong API stateless, không có trang đăng nhập tương tác để quay lại URL cũ; lưu request có thể không cần thiết.
+In a stateful web app, saving requests in `HttpSession` is helpful behavior. In a stateless API, there is no interactive login page to return to an old URL; saving the request is unnecessary.
 
-Dùng NullRequestCache:
+Use `NullRequestCache`:
 
 ~~~java
 http.requestCache(cache -> cache
@@ -196,55 +196,55 @@ http.requestCache(cache -> cache
 );
 ~~~
 
-Nếu API trả 401, client tự xử lý quy trình lấy token rồi gửi lại request. Server không cần giữ request ban đầu trong HttpSession.
+If the API returns 401, the client handles obtaining a token and retries the request. The server does not need to keep the original request in `HttpSession`.
 
-Hãy kiểm tra cả RequestCache tùy chỉnh và các handler chuyển hướng. Một request cache tự viết có thể lưu dữ liệu trong session ngay cả khi SessionCreationPolicy là STATELESS.
+Inspect custom `RequestCache` implementations and redirect handlers too. A hand-written request cache can store data in the session even when `SessionCreationPolicy` is `STATELESS`.
 
-## 6. CSRF và session: không tắt bảo vệ một cách máy móc
+## 6. CSRF and Sessions: Do Not Disable Protection Mechanically
 
-CSRF phụ thuộc vào cách browser gửi credential. Nếu trình duyệt tự động đính kèm cookie xác thực, một trang bên ngoài có thể kích hoạt request mang cookie đó tới ứng dụng. Khi ấy, CSRF vẫn là mối quan tâm dù ứng dụng đặt SessionCreationPolicy.STATELESS.
+CSRF depends on how browsers send credentials. If a browser automatically attaches an authentication cookie, an external site can trigger a request carrying that cookie to the application. In that case, CSRF remains a concern even when the application sets `SessionCreationPolicy.STATELESS`.
 
-Một số trường hợp:
+Several scenarios:
 
-| Cách xác thực | Credential có tự động gửi theo request cross-site không? | Hướng xem xét |
+| Authentication Method | Are Credentials Automatically Sent on Cross-Site Requests? | Evaluation Direction |
 |---|---|---|
-| Bearer token trong Authorization header do JavaScript/client chủ động thêm | Thông thường không tự động | Có thể cấu hình CSRF khác cho API thuần bearer, sau khi kiểm tra toàn bộ credential |
-| Session cookie | Có, theo cookie policy của trình duyệt | Cần CSRF protection |
-| JWT đặt trong cookie | Có, nếu cookie được gửi tự động | Vẫn cần CSRF protection |
-| HTTP Basic được browser lưu và tự gửi | Có thể tự động | Cần đánh giá CSRF |
-| API key trong header do client tự thêm | Thông thường không tự động | Đánh giá theo cách client lưu và gửi key |
+| Bearer token in Authorization header explicitly attached by JS/client | Usually not automatic | May configure CSRF differently for pure bearer APIs after auditing all credentials |
+| Session cookie | Yes, per browser cookie policy | Requires CSRF protection |
+| JWT stored in cookie | Yes, if cookie is sent automatically | Still requires CSRF protection |
+| HTTP Basic cached and auto-sent by browser | Can be automatic | Must evaluate CSRF |
+| API key in header explicitly added by client | Usually not automatic | Evaluate based on how client stores and sends key |
 
-Nếu API chỉ dùng bearer token trong Authorization header, không dùng cookie xác thực và không có cơ chế credential tự động khác, có thể cấu hình CSRF disabled cho chain API. Nhưng nếu token được lưu trong cookie, STATELESS không loại bỏ nguy cơ CSRF.
+If the API strictly uses bearer tokens in the `Authorization` header, does not use authentication cookies, and has no other automatic credential mechanism, you can disable CSRF for the API chain. However, if tokens are stored in cookies, `STATELESS` does not eliminate CSRF risk.
 
-Nếu cần CSRF token nhưng muốn tránh HttpSession, có thể dùng một repository khác như CookieCsrfTokenRepository theo mô hình double-submit cookie, kết hợp kiểm tra header token và cấu hình cookie phù hợp. Cookie CSRF và cookie xác thực có mục đích khác nhau; cần thiết kế cẩn thận để không tạo lỗ hổng.
+If you need CSRF tokens while avoiding `HttpSession`, you can use another repository such as `CookieCsrfTokenRepository` under the double-submit cookie pattern, combined with header token verification and proper cookie settings. CSRF cookies and authentication cookies serve different purposes; design carefully so no vulnerability is introduced.
 
-CORS cũng không thay thế CSRF. CORS quyết định browser có cho JavaScript đọc response cross-origin hay không; CSRF liên quan tới việc request có thể được gửi kèm credential tự động hay không.
+CORS also does not replace CSRF. CORS decides whether the browser allows JavaScript to read cross-origin responses; CSRF concerns whether requests can be dispatched with automatically attached credentials.
 
-## 7. Các tính năng Spring Security thường cần session
+## 7. Spring Security Features That Commonly Need Sessions
 
-Một API được đánh dấu STATELESS vẫn có thể gặp session nếu bật các tính năng được thiết kế cho luồng stateful.
+An API marked `STATELESS` can still encounter sessions if features designed for stateful flows are enabled.
 
-| Thành phần/tính năng | Vì sao có thể dùng session | Cách xử lý cho API stateless |
+| Component/Feature | Why It May Use a Session | Handling for Stateless APIs |
 |---|---|---|
-| Form login | Lưu SecurityContext, request đã lưu và trạng thái đăng nhập | Dùng bearer/resource server cho API hoặc tách chain |
-| RequestCache mặc định | Lưu request cần quay lại sau login | Dùng NullRequestCache |
-| HttpSessionSecurityContextRepository | Lưu SecurityContext trong HttpSession | Dùng NullSecurityContextRepository cho chain stateless |
-| CSRF với HttpSessionCsrfTokenRepository | Lưu CSRF token trong session | Chỉ tắt nếu credential không tự động gửi; nếu cần token, chọn repository phù hợp |
-| OAuth2 Login | Authorization request/state thường cần được lưu qua redirect | Dùng chain riêng stateful cho browser login; không ép luồng redirect thành stateless nếu không có cơ chế lưu thay thế |
-| SAML2 login | Request/relay state cần được duy trì giữa redirect | Tách khỏi API bearer stateless hoặc dùng cơ chế persistence phù hợp |
-| Concurrent session control | Theo dõi và giới hạn session đăng nhập | Dùng token/session revocation strategy riêng cho API stateless |
-| Session fixation protection | Thay ID session sau xác thực | Không cần cho bearer-only stateless nếu không có session |
-| Saved request / redirect handler | Lưu đích đến sau login | Trả 401 cho API và để client quản lý |
-| Custom filter | Có thể gọi getSession() để ghi trạng thái | Rà soát và bỏ phụ thuộc session trong API |
-| Controller/service | Có thể gọi getSession() hoặc lưu thuộc tính | Dùng principal/request-scoped data thay vì session |
+| Form login | Saves SecurityContext, saved requests, and login state | Use bearer/resource server for API or split chains |
+| Default RequestCache | Saves request to return to after login | Use NullRequestCache |
+| HttpSessionSecurityContextRepository | Stores SecurityContext in HttpSession | Use NullSecurityContextRepository for stateless chain |
+| CSRF with HttpSessionCsrfTokenRepository | Stores CSRF token in session | Disable only if credentials are not auto-sent; if token needed, choose suitable repository |
+| OAuth2 Login | Authorization request/state usually saved across redirects | Use a separate stateful chain for browser login; do not force redirect flow stateless without alternative storage |
+| SAML2 login | Request/relay state maintained across redirects | Separate from stateless bearer API or use suitable persistence |
+| Concurrent session control | Tracks and limits login sessions | Use dedicated token/session revocation strategy for stateless APIs |
+| Session fixation protection | Rotates session ID after auth | Not needed for bearer-only stateless if no session exists |
+| Saved request / redirect handler | Stores post-login destination | Return 401 for APIs and let client manage |
+| Custom filter | May call getSession() to write state | Audit and remove session dependencies in API |
+| Controller/service | May call getSession() or save attributes | Use principal/request-scoped data instead of session |
 
-OAuth2 Login và SAML2 browser flow có những yêu cầu state qua redirect. Không nên đơn giản tắt session policy của chain đang xử lý browser login nếu chưa có cơ chế thay thế an toàn để lưu authorization request và kiểm tra state. Tách URL/API chain thường dễ kiểm soát hơn.
+OAuth2 Login and SAML2 browser flows have state requirements across redirects. Do not simply turn off the session policy on the chain handling browser login without a safe alternative for storing authorization requests and checking state. Splitting URL/API chains is usually easier to control.
 
-## 8. Tách chain stateful và stateless
+## 8. Separating Stateful and Stateless Chains
 
-Một ứng dụng có thể vừa phục vụ trang web dùng session vừa cung cấp API stateless.
+An application can serve both session-based web pages and stateless APIs.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 @Bean
@@ -279,25 +279,25 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Ví dụ này chỉ minh họa phân chia trách nhiệm; cần cấu hình CSRF và logout phù hợp cho web chain. Chain đầu tiên khớp /api/**; chain thứ hai xử lý phần còn lại. Nếu không có matcher phù hợp hoặc chain fallback, một số request có thể không được bảo vệ như dự kiến.
+This example only illustrates separating responsibilities; configure appropriate CSRF and logout for the web chain. The first chain matches `/api/**`; the second handles the rest. Without proper matchers or a fallback chain, some requests could remain unprotected unintentionally.
 
-Đừng cấu hình STATELESS toàn ứng dụng nếu web UI vẫn cần form login, saved request hoặc OAuth2 login dựa trên session. Hãy phân định theo URL, host hoặc security matcher.
+Do not configure `STATELESS` application-wide if the web UI still needs form login, saved requests, or session-based OAuth2 login. Separate by URL, host, or security matcher.
 
-## 9. Những nơi ngoài Spring Security có thể tạo session
+## 9. Places Outside Spring Security That Can Create Sessions
 
-Session có thể được tạo bởi bất kỳ thành phần nào gọi API Servlet session. Một số nguồn thường bị bỏ sót:
+A session can be created by any component calling the Servlet session API. Commonly overlooked sources include:
 
-- Controller gọi request.getSession() để lưu thông báo hoặc trạng thái UI.
-- Service nhận HttpServletRequest và gọi getSession() sâu bên trong.
-- Filter hoặc HandlerInterceptor tự ghi thuộc tính vào session.
-- Framework MVC sử dụng flash attributes hoặc redirect workflow.
-- Thư viện CAPTCHA, wizard nhiều bước hoặc upload tạm lưu trạng thái session.
-- Template/view engine hoặc custom tag truy cập session.
-- Error handler lưu thông tin request để hiển thị trang lỗi.
-- CSRF token repository hoặc request cache tùy chỉnh.
-- Test helper vô tình tạo session trước khi gửi request.
+- Controllers calling `request.getSession()` to store messages or UI state.
+- Services accepting `HttpServletRequest` and calling `getSession()` deep inside.
+- Filters or `HandlerInterceptor`s manually writing attributes into the session.
+- MVC framework features using flash attributes or redirect workflows.
+- CAPTCHA libraries, multi-step wizards, or temporary upload handlers storing session state.
+- Template/view engines or custom tags accessing the session.
+- Error handlers storing request details to render error pages.
+- Custom CSRF token repositories or request caches.
+- Test helpers inadvertently creating a session before sending a request.
 
-Cách tìm trong mã nguồn là tìm các lời gọi và kiểu phụ thuộc như:
+In source code, search for calls and dependencies such as:
 
 ~~~text
 getSession(
@@ -310,23 +310,23 @@ HttpSessionRequestCache
 HttpSessionCsrfTokenRepository
 ~~~
 
-Không phải mọi setAttribute đều liên quan tới session; cần xem đối tượng được gọi là gì. Hãy truy vết caller và kiểm tra đường đi từ controller tới repository.
+Not every `setAttribute` relates to a session; check what object it is called on. Trace callers and inspect the path from controller down to repository.
 
-Đặc biệt, nếu Spring Session được cấu hình toàn ứng dụng, một session được tạo ở bất kỳ filter hoặc controller nào cũng có thể được lưu vào Redis/JDBC và cookie session được phát. SessionCreationPolicy.STATELESS không chặn code ứng dụng chủ động tạo session.
+Specifically, if Spring Session is configured application-wide, a session created in any filter or controller can be persisted to Redis/JDBC and trigger a session cookie. `SessionCreationPolicy.STATELESS` does not block application code from actively creating sessions.
 
-## 10. Kiểm chứng không tạo session bằng nhiều lớp bằng chứng
+## 10. Verifying No Session Creation with Multi-Layer Evidence
 
-Một kiểm thử đáng tin cậy nên kết hợp ít nhất ba loại bằng chứng:
+A reliable test should combine at least three kinds of evidence:
 
-1. **Request-level:** request không có HttpSession sau khi chạy qua filter chain, khi kiểm tra bằng getSession(false).
-2. **Response-level:** response không phát Set-Cookie cho SESSION/JSESSIONID hoặc cookie session tùy chỉnh.
-3. **Repository-level:** repository không tạo/lưu session mới cho request API stateless và kho dữ liệu không xuất hiện record/key session mới ngoài dự kiến.
+1. **Request-level:** the request has no `HttpSession` after passing through the filter chain, when checked with `getSession(false)`.
+2. **Response-level:** the response does not emit `Set-Cookie` for `SESSION`/`JSESSIONID` or any custom session cookie.
+3. **Repository-level:** the repository does not create/save a new session for the stateless API request, and no unexpected session records/keys appear in the store.
 
-Mỗi loại bằng chứng phát hiện một nhóm lỗi khác nhau. Không có Set-Cookie chưa đủ chứng minh không tạo session: session có thể được lưu mà resolver không phát cookie. Request không thấy session cũng chưa đủ nếu một filter khác tạo session sau khi request wrapper được kiểm tra. Repository-level observation giúp xác nhận dữ liệu thực tế.
+Each kind of evidence catches a different class of bugs. Absence of `Set-Cookie` alone does not prove no session was created: a session could be saved without the resolver emitting a cookie. Seeing no session on the request wrapper alone is also insufficient if another filter creates a session after the inspected wrapper. Repository-level observation confirms real persistence state.
 
-### Kiểm tra request trong MockMvc
+### Checking Requests in MockMvc
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @Test
@@ -348,15 +348,15 @@ void bearerApiDoesNotCreateHttpSession() throws Exception {
 }
 ~~~
 
-Test này cần chạy với filter chain và Spring Session filter thật. Không gắn MockHttpSession vào request khi kiểm tra. Nếu ứng dụng dùng cookie name tùy chỉnh, thêm tên cookie đó vào assertion. Nếu dùng HeaderWebSessionIdResolver, kiểm tra header tương ứng.
+This test must run with the real filter chain and Spring Session filter. Do not attach `MockHttpSession` to the request when checking. If the application uses a custom cookie name, add that cookie name to the assertion. If using `HeaderWebSessionIdResolver`, check the corresponding header.
 
-Tùy cấu trúc MockMvc và filter wrapper, result.getRequest() có thể là request được wrap hoặc request gốc. Nếu kiểm tra không phản ánh đầy đủ đường đi, bổ sung counting repository hoặc test qua embedded server thật.
+Depending on MockMvc and filter wrapper setup, `result.getRequest()` may be the wrapped request or the original request. If the check does not reflect the full path, supplement with a counting repository or test against a real embedded server.
 
-### Theo dõi lệnh tạo session ở repository
+### Tracking Session Creation Commands at the Repository
 
-Có thể bọc SessionRepository bằng decorator đếm số lần createSession() và save(). Trong test, reset bộ đếm trước request API và xác nhận không có create/save mới do request đó.
+You can wrap `SessionRepository` with a decorator that counts `createSession()` and `save()` invocations. In tests, reset the counter before the API request and verify no new create/save occurs due to that request.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 AtomicInteger createdSessions = new AtomicInteger();
@@ -364,7 +364,7 @@ AtomicInteger createdSessions = new AtomicInteger();
 SessionRepository<?> countingRepository =
         new CountingSessionRepository(delegate, createdSessions);
 
-// Gửi request API qua filter chain thật.
+// Send API request through the real filter chain.
 mockMvc.perform(get("/api/me")
         .header(HttpHeaders.AUTHORIZATION, "Bearer " + validToken))
     .andExpect(status().isOk());
@@ -372,58 +372,58 @@ mockMvc.perform(get("/api/me")
 assertThat(createdSessions.get()).isZero();
 ~~~
 
-Đây là cấu trúc minh họa; decorator cần triển khai đúng generic SessionRepository của phiên bản đang dùng và được đăng ký làm repository mà SessionRepositoryFilter thực sự sử dụng. Chỉ spy một bean không nằm trong đường xử lý không tạo ra bằng chứng có giá trị.
+This is an illustrative structure; the decorator must implement the exact generic `SessionRepository` for your version and be registered as the repository actually used by `SessionRepositoryFilter`. Spying on a bean outside the execution path produces no valid evidence.
 
-Nếu dùng Redis hoặc JDBC thật, kiểm tra key/bản ghi trong namespace/schema test riêng trước và sau request. Không dùng wildcard delete trên kho dùng chung để dọn dữ liệu test.
+If using real Redis or JDBC, inspect keys/records in a dedicated test namespace/schema before and after the request. Never run wildcard deletes on a shared store to clean up test data.
 
-## 11. Kiểm thử cả request thành công, thất bại và đường dẫn phụ
+## 11. Testing Success, Failure, and Secondary Paths
 
-Một ứng dụng có thể không tạo session trong request thành công nhưng lại tạo session trong nhánh lỗi hoặc redirect. Bộ test nên bao phủ nhiều trường hợp:
+An application might avoid creating sessions on successful requests yet create sessions in error or redirect branches. Test suites should cover multiple cases:
 
-| Ca kiểm thử | Request | Điều cần xác nhận |
+| Test Case | Request | What to Verify |
 |---|---|---|
-| Token hợp lệ | GET API được bảo vệ | Authentication đúng, không tạo session |
-| Không có token | GET API được bảo vệ | 401, không lưu saved request vào session |
-| Token hết hạn | GET API được bảo vệ | 401, không tạo session mới |
-| Token sai chữ ký/audience | GET API được bảo vệ | Từ chối xác thực, không tạo session |
-| Không đủ quyền | Request trả 403 | Không lưu trạng thái lỗi vào session |
-| Endpoint công khai | GET public API | Không tạo session |
-| OPTIONS preflight | CORS preflight | Không tạo session ngoài dự kiến |
-| Error dispatch | Handler phát sinh lỗi | Không tạo session để lưu lỗi |
-| Logout API | Thu hồi token hoặc xử lý logout | Không tạo HttpSession |
-| API sau nhiều request | Gửi token lặp lại | Mỗi request tự xác thực, không phụ thuộc session |
+| Valid token | GET protected API | Correct authentication, no session created |
+| Missing token | GET protected API | 401, no saved request stored in session |
+| Expired token | GET protected API | 401, no new session created |
+| Invalid signature/audience token | GET protected API | Authentication rejected, no session created |
+| Insufficient permissions | Request returning 403 | No error state saved in session |
+| Public endpoint | GET public API | No session created |
+| OPTIONS preflight | CORS preflight | No unexpected session created |
+| Error dispatch | Handler throws error | No session created to store error |
+| API logout | Revoke token or handle logout | No HttpSession created |
+| API across multiple requests | Repeat token | Each request authenticates independently without session reliance |
 
-Đối với API stateless, request không có token thường trả 401 thay vì redirect tới form login. Redirect tới trang login có thể kéo theo request cache hoặc session state nếu chain không được cấu hình phù hợp.
+For stateless APIs, requests without tokens typically return 401 instead of redirecting to form login. Redirecting to a login page can pull in request caching or session state if the chain is misconfigured.
 
-Kiểm tra response headers trên cả đường thành công và lỗi. Một session cookie có thể chỉ xuất hiện khi lỗi, redirect hoặc CSRF token được truy cập.
+Inspect response headers on both success and error paths. A session cookie may only appear on errors, redirects, or when a CSRF token is accessed.
 
-## 12. Kiểm tra cookie và repository khi chạy Spring Session
+## 12. Checking Cookies and Repository When Running Spring Session
 
-Nếu ứng dụng có Spring Session Redis/JDBC, hãy kiểm tra theo namespace/schema dành riêng cho test.
+If the application runs Spring Session Redis/JDBC, inspect within a test-dedicated namespace/schema.
 
-Với Redis:
+With Redis:
 
-- Dùng namespace test riêng.
-- Đếm key trước và sau request.
-- Kiểm tra key session được tạo mới, không chỉ tìm cookie.
-- Không in session ID hoặc nội dung hash ra report.
-- Không dùng KEYS hoặc FLUSHDB trên Redis dùng chung.
+- Use a dedicated test namespace.
+- Count keys before and after the request.
+- Check for newly created session keys, not just cookies.
+- Never print session IDs or hash contents into reports.
+- Never run `KEYS` or `FLUSHDB` on shared Redis.
 
-Với JDBC:
+With JDBC:
 
-- Dùng schema hoặc database test riêng.
-- Đếm số dòng session trước và sau request.
-- Kiểm tra cả bảng attributes.
-- Không truy vấn hoặc xuất nội dung ATTRIBUTE_BYTES chứa SecurityContext.
-- Xác nhận cleanup không làm nhiễu kết quả test.
+- Use a dedicated test schema or database.
+- Count session rows before and after the request.
+- Check the attributes table too.
+- Never query or output `ATTRIBUTE_BYTES` contents containing `SecurityContext`.
+- Verify cleanup does not skew test results.
 
-Nếu request stateless đi qua Spring Session filter nhưng không gọi getSession(true), thông thường không nên có session mới. Tuy nhiên, request vẫn có thể mang cookie cũ từ một luồng stateful trước đó. Hãy xác định API chain có bỏ qua cookie đó và không dùng nó để khôi phục SecurityContext hay không.
+If a stateless request passes through the Spring Session filter without calling `getSession(true)`, normally no new session should be created. However, the request might still carry an old cookie from a prior stateful flow. Verify whether the API chain ignores that cookie and does not use it to restore `SecurityContext`.
 
-Không nên kết luận stateless chỉ từ việc response không phát Set-Cookie. Một request có thể dùng session đã tồn tại mà không cần phát cookie mới nếu thành phần nào đó vẫn đọc nó. Cần xác nhận cả việc không đọc session và không tạo session.
+Do not conclude statelessness solely from the absence of `Set-Cookie`. A request can still use an existing session without emitting a new cookie if some component reads it. Confirm both that no session is read and no session is created.
 
-## 13. Xác thực bearer token không lưu trạng thái đăng nhập vào session
+## 13. Bearer Token Authentication Does Not Store Login State in Sessions
 
-Với OAuth2 Resource Server JWT, mỗi request gửi token trong header:
+With OAuth2 Resource Server JWT, each request sends the token in a header:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -431,110 +431,109 @@ Host: api.example.com
 Authorization: Bearer eyJ...
 ~~~
 
-Resource Server xác minh các yếu tố như chữ ký, issuer, audience, thời điểm hết hạn và các claim cần thiết. Sau đó, Spring Security tạo Authentication cho request.
+Resource Server verifies factors such as signature, issuer, audience, expiration time, and required claims. Spring Security then creates `Authentication` for the request.
 
-Không lưu token hoặc SecurityContext vào HttpSession. Token nên được bảo vệ ở client và gửi qua TLS. Không ghi token vào log, URL, trace hoặc metric.
+Do not store tokens or `SecurityContext` in `HttpSession`. Tokens must be protected on the client and transmitted over TLS. Never log tokens in logs, URLs, traces, or metrics.
 
-JWT thường tự chứa claims và có thể được xác minh mà không truy vấn session store. Tuy nhiên, nếu ứng dụng cần thu hồi token trước thời hạn, có thể cần denylist, introspection hoặc token version. Những cơ chế đó là trạng thái riêng của token, không đồng nghĩa với việc dùng HttpSession.
+JWTs are typically self-contained with claims and can be verified without querying a session store. However, if the application needs to revoke tokens before expiration, you may need a denylist, introspection, or token versioning. Those mechanisms are token-specific state, not equivalent to using `HttpSession`.
 
-Nếu dùng opaque token với introspection, server có thể gọi authorization server để kiểm tra token. Đây vẫn có thể là stateless theo nghĩa không dùng HttpSession; nhưng request phụ thuộc dịch vụ xác thực từ xa và cần timeout/cache phù hợp.
+If using opaque tokens with introspection, the server may call the authorization server to validate the token. This can still be stateless in the sense of not using `HttpSession`; however, requests depend on the remote validation service and require appropriate timeouts/caching.
 
-## 14. Logout trong mô hình stateless
+## 14. Logout in a Stateless Model
 
-Trong mô hình session, logout thường invalidate HttpSession và xóa cookie session. Với bearer token stateless, server không có session chung để invalidate.
+In a session model, logout typically invalidates `HttpSession` and deletes the session cookie. With stateless bearer tokens, the server has no shared session to invalidate.
 
-Các chiến lược logout có thể gồm:
+Logout strategies can include:
 
-- Client xóa access token khỏi bộ nhớ hoặc nơi lưu an toàn.
-- Dùng access token có thời hạn ngắn.
-- Thu hồi refresh token ở authorization server.
-- Dùng token introspection hoặc denylist cho trường hợp cần thu hồi access token trước hạn.
-- Xoay vòng token và phát hiện refresh token reuse.
+- The client removes the access token from memory or secure storage.
+- Using short-lived access tokens.
+- Revoking refresh tokens at the authorization server.
+- Using token introspection or a denylist when access tokens must be revoked before expiry.
+- Rotating tokens and detecting refresh token reuse.
 
-Chỉ xóa token ở client không thu hồi bản sao token đã bị đánh cắp. Nếu yêu cầu bảo mật cần thu hồi ngay, phải có cơ chế server-side kiểm tra trạng thái thu hồi. Không tạo HttpSession chỉ để ghi trạng thái logout nếu mục tiêu là API stateless; hãy dùng kho token revocation chuyên biệt.
+Deleting the token only on the client does not revoke a stolen copy of the token. If security requirements demand immediate revocation, you must have a server-side mechanism checking revocation status. Do not create an `HttpSession` just to record logout state if the goal is a stateless API; use a dedicated token revocation store.
 
-Endpoint logout của API nên trả kết quả rõ ràng và không phụ thuộc session cookie. Nếu ứng dụng cũng có web UI stateful, logout của web chain có thể invalidate session trong khi logout API xử lý token riêng.
+The API's logout endpoint should return a clear result without depending on a session cookie. If the app also has a stateful web UI, the web chain's logout can invalidate the session while API logout handles tokens separately.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Đặt STATELESS là toàn ứng dụng không thể tạo session | Chỉ định chính sách Spring Security; code khác vẫn có thể gọi getSession() |
-| NEVER giống STATELESS | NEVER có thể dùng session đã tồn tại; STATELESS không dùng session để lấy SecurityContext |
-| Không có Set-Cookie nghĩa là không có session | Session có thể được tạo/lưu mà cookie không được phát trong response đó |
-| Có Spring Session filter nghĩa là mọi request tạo session | Filter có thể wrap request mà không tạo session mới |
-| Tắt CSRF vì API stateless luôn an toàn | Credential trong cookie vẫn được browser gửi tự động và có thể chịu CSRF |
-| JWT nghĩa là không có bất kỳ trạng thái server-side nào | Denylist, refresh token, audit và rate limit vẫn có thể là state |
-| Không dùng HttpSession nghĩa là không cần security context | Authentication vẫn tồn tại trong SecurityContextHolder trong request |
-| Test controller không thấy session chứng minh toàn hệ thống stateless | Filter, error dispatch và repository cần được kiểm tra riêng |
+| Setting STATELESS prevents the entire app from creating sessions | Only sets Spring Security's policy; other code can still call getSession() |
+| NEVER is the same as STATELESS | NEVER can use an existing session; STATELESS does not use sessions to get SecurityContext |
+| No Set-Cookie means no session | A session can be created/saved without emitting a cookie in that response |
+| Having Spring Session filter means every request creates a session | The filter can wrap requests without creating a new session |
+| Disabling CSRF is always safe for stateless APIs | Credentials in cookies are still auto-sent by browsers and vulnerable to CSRF |
+| JWT means zero server-side state | Denylists, refresh tokens, audits, and rate limits can still be state |
+| Not using HttpSession means no security context is needed | Authentication still exists in SecurityContextHolder during the request |
+| A controller test seeing no session proves the whole system is stateless | Filters, error dispatches, and the repository must be checked separately |
 
-## 16. Chẩn đoán khi API stateless vẫn tạo session
+## 16. Diagnosing When a Stateless API Still Creates Sessions
 
-Khi phát hiện cookie SESSION/JSESSIONID hoặc dữ liệu session mới sau request API, kiểm tra theo thứ tự:
+When discovering a `SESSION`/`JSESSIONID` cookie or new session data after an API request, check in order:
 
-1. Request có đi vào đúng SecurityFilterChain stateless không?
-2. Có chain khác được chọn do matcher hoặc thứ tự @Order sai không?
-3. SessionCreationPolicy có thật sự là STATELESS cho chain đó không?
-4. SecurityContextRepository có phải HttpSessionSecurityContextRepository hoặc custom repository ghi vào session không?
-5. RequestCache có lưu request vào HttpSession không?
-6. CSRF token repository có dùng HttpSession không?
-7. Có bật formLogin, OAuth2 Login hoặc SAML2 login trong cùng chain không?
-8. Custom filter, controller, interceptor hoặc service có gọi getSession() không?
-9. Thư viện UI, flash attribute, error handler hoặc workflow có dùng session không?
-10. Có một filter chạy trước Spring Security tạo session không?
-11. Có request redirect/error dispatch nào tạo session sau response ban đầu không?
-12. Spring Session filter có đang lưu session được tạo bởi thành phần ngoài security không?
+1. Did the request enter the right stateless `SecurityFilterChain`?
+2. Was a different chain chosen due to wrong matcher or `@Order` ordering?
+3. Is `SessionCreationPolicy` genuinely `STATELESS` for that chain?
+4. Is `SecurityContextRepository` set to `HttpSessionSecurityContextRepository` or a custom repository writing to the session?
+5. Is `RequestCache` saving requests into `HttpSession`?
+6. Is the CSRF token repository using `HttpSession`?
+7. Are `formLogin`, OAuth2 Login, or SAML2 login enabled in the same chain?
+8. Does any custom filter, controller, interceptor, or service call `getSession()`?
+9. Does a UI library, flash attribute, error handler, or workflow use the session?
+10. Does a filter running before Spring Security create a session?
+11. Does a redirect or error dispatch create a session after the initial response?
+12. Is the Spring Session filter saving a session created by a component outside security?
 
-Tìm nơi gọi getSession(true), getSession() và các wrapper tương đương. Nếu có thể, thêm instrumentation tạm thời quanh SessionRepository.createSession() để ghi stack trace đã loại bỏ dữ liệu nhạy cảm trong môi trường test/staging. Không ghi cookie hoặc session ID thật.
+Search for calls to `getSession(true)`, `getSession()`, and equivalent wrappers. If possible, temporarily instrument around `SessionRepository.createSession()` to record sanitized stack traces in test/staging environments. Never log real cookies or session IDs.
 
-Nếu chỉ có cookie trong request nhưng không có record mới, đó có thể là cookie cũ từ một luồng stateful. Cần xác minh API stateless không sử dụng cookie đó để khôi phục SecurityContext. Nếu API không cần cookie, có thể cấu hình resolver/route phù hợp để tránh chia sẻ cookie giữa web và API.
+If only a request cookie is present with no new record created, it may be a stale cookie from an earlier stateful flow. Confirm the stateless API ignores that cookie and does not use it to restore `SecurityContext`. If the API does not need cookies, configure resolvers/routes accordingly to avoid sharing cookies between web and API.
 
-## 17. Ma trận kiểm thử stateless trước khi phát hành
+## 17. Pre-Release Stateless Testing Matrix
 
-Một bộ kiểm thử hoàn chỉnh nên kiểm tra:
+A complete test suite should verify:
 
-| Lớp | Bằng chứng | Tiêu chí đạt |
+| Layer | Evidence | Pass Criteria |
 |---|---|---|
-| Security configuration | Đúng chain matcher và SessionCreationPolicy | API được xử lý bởi chain STATELESS |
-| SecurityContext | NullSecurityContextRepository hoặc cơ chế không dùng HttpSession | Không lưu context giữa request |
-| Request cache | NullRequestCache | Không lưu saved request vào session |
-| CSRF | Chính sách phù hợp với cách gửi credential | Không tắt CSRF khi browser tự gửi cookie xác thực |
-| Request | getSession(false) sau filter chain | Không có session mới |
-| Response | Set-Cookie headers | Không phát session cookie ngoài dự kiến |
-| Repository | Counting decorator hoặc store test | Không tạo/lưu session mới |
-| Error path | 401, 403, redirect/error dispatch | Không phát sinh session trong nhánh lỗi |
-| Nhiều instance | Gửi request qua các node khác nhau | Mỗi node xác thực token độc lập, không phụ thuộc session |
-| Quan sát production | Metric và log | Không ghi session ID/token; theo dõi createSession bất thường |
+| Security configuration | Correct chain matcher and SessionCreationPolicy | API is handled by the STATELESS chain |
+| SecurityContext | NullSecurityContextRepository or non-HttpSession mechanism | Context is not persisted across requests |
+| Request cache | NullRequestCache | Saved requests are not stored in session |
+| CSRF | Policy aligned with how credentials are sent | CSRF not disabled when browsers auto-send auth cookies |
+| Request | getSession(false) after filter chain | No new session |
+| Response | Set-Cookie headers | No unexpected session cookie emitted |
+| Repository | Counting decorator or store check | No new session created/saved |
+| Error path | 401, 403, redirect/error dispatch | No session generated in error branches |
+| Multiple instances | Send requests across different nodes | Each node validates tokens independently with no session dependency |
+| Production observability | Metrics and logs | No session IDs/tokens logged; monitor abnormal createSession activity |
 
-Kiểm thử với MockMvc rất hữu ích nhưng cần chạy cùng filter chain thật. Bổ sung integration test với embedded server và repository thật để xác nhận behavior của cookie, filter order và persistence. Nếu dùng Spring Session, nên có test namespace/schema riêng và đếm record/key trước/sau.
+Testing with MockMvc is valuable, yet must run with the real filter chain. Supplement with integration tests using an embedded server and real repository to verify cookies, filter order, and persistence. When using Spring Session, use a dedicated test namespace/schema and count records/keys before and after.
 
-## 18. Checklist cấu hình và vận hành
+## 18. Configuration and Operations Checklist
 
-Trước khi tuyên bố một API stateless, xác nhận:
+Before declaring an API stateless, confirm:
 
-- API dùng credential được client gửi rõ ràng, thường là bearer token trong Authorization header.
-- SecurityFilterChain matcher chọn đúng API chain.
-- SessionCreationPolicy.STATELESS được áp dụng.
-- SecurityContextRepository không lưu/lấy context từ HttpSession.
-- RequestCache không lưu saved request vào session.
-- CSRF được quyết định dựa trên cách browser gửi credential, không chỉ dựa vào tên stateless.
-- Không bật form login/OAuth2 login/SAML flow trong chain API nếu chúng cần session mà chưa có cơ chế lưu thay thế.
-- Custom filter, controller, interceptor và service không gọi getSession() ngoài dự kiến.
-- API trả 401/403 thay vì redirect tương tác nếu đó là hợp đồng API.
-- Không phát SESSION/JSESSIONID hoặc cookie session tùy chỉnh.
-- Repository không tạo session record/key mới do request API.
-- Test bao gồm success, missing token, invalid token, 401, 403, OPTIONS và error dispatch.
-- Nhiều instance dùng cùng trust configuration và không dựa vào sticky session.
-- Logout/token revocation có chính sách riêng.
-- Log, trace và metric không chứa token, cookie hoặc session ID.
+- The API uses explicitly client-sent credentials, typically a bearer token in the `Authorization` header.
+- The `SecurityFilterChain` matcher selects the right API chain.
+- `SessionCreationPolicy.STATELESS` is applied.
+- `SecurityContextRepository` neither saves nor loads context from `HttpSession`.
+- `RequestCache` does not store saved requests in the session.
+- CSRF is decided based on how the browser sends credentials, not merely the "stateless" label.
+- Form login/OAuth2 login/SAML flows are not enabled on the API chain if they require sessions without alternative storage.
+- Custom filters, controllers, interceptors, and services do not unexpectedly call `getSession()`.
+- The API returns 401/403 instead of interactive redirects if that is the API contract.
+- Neither `SESSION`/`JSESSIONID` nor custom session cookies are emitted.
+- The repository does not create new session records/keys due to API requests.
+- Tests cover success, missing token, invalid token, 401, 403, OPTIONS, and error dispatches.
+- Multiple instances share the same trust configuration and do not rely on sticky sessions.
+- Logout/token revocation has a dedicated policy.
+- Logs, traces, and metrics contain no tokens, cookies, or session IDs.
 
-Stateless là một thuộc tính của toàn bộ đường đi request, không chỉ một dòng cấu hình. SessionCreationPolicy.STATELESS và NullSecurityContextRepository giúp Spring Security không dùng HttpSession cho xác thực; NullRequestCache loại bỏ việc lưu request cần quay lại. Nhưng mọi filter, controller, CSRF mechanism và thư viện khác vẫn cần được rà soát. Chỉ khi request, response và repository cùng chứng minh không có session được tạo hoặc sử dụng ngoài dự kiến, ứng dụng mới có thể tin cậy rằng API đang vận hành stateless.
+Statelessness is a property of the entire request path, not a single configuration line. `SessionCreationPolicy.STATELESS` and `NullSecurityContextRepository` prevent Spring Security from using `HttpSession` for authentication; `NullRequestCache` eliminates storing requests to return to. Still, every filter, controller, CSRF mechanism, and library must be audited. Only when request, response, and repository evidence together prove no unexpected sessions are created or used can an application trust that its API operates statelessly.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Security — SecurityContext Persistence](https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html)
 - [Spring Security — CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
 - [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
-

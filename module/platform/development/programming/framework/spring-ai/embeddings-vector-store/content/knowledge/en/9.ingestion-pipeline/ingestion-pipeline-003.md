@@ -1,88 +1,88 @@
-# Bổ sung metadata nguồn và kiểm tra chất lượng trước khi ghi
+# Enriching Source Metadata and Validating Quality Before Writing
 
-Một vector được tạo từ một đoạn văn bản chỉ hữu ích khi ứng dụng biết đoạn đó đến từ đâu, thuộc phiên bản tài liệu nào và có đủ chất lượng để đưa vào kho tìm kiếm hay không. Nếu chỉ lưu nội dung cùng vector, hệ thống sẽ khó trích dẫn nguồn, cập nhật tài liệu, xóa dữ liệu cũ, giới hạn kết quả theo tenant hoặc điều tra vì sao một đoạn bị thiếu.
+A vector generated from a text passage is only useful when the application knows where that passage came from, which document version it belongs to, and whether it meets quality standards for entering the search index. Storing only text alongside vectors makes it difficult to cite sources, update documents, purge stale data, restrict results by tenant, or investigate why a passage is missing.
 
-Trong Spring AI, **Document** đóng gói nội dung văn bản và metadata; **EmbeddingModel** tạo vector từ nội dung; **VectorStore** lưu và truy xuất tài liệu theo mức tương đồng. Metadata nguồn giúp quản lý và truy vết từng chunk. Các bước kiểm tra chất lượng trước khi ghi giúp ngăn dữ liệu rỗng, sai định dạng, thiếu nguồn, trùng lặp hoặc vượt giới hạn token đi vào kho vector.
+In Spring AI, **Document** encapsulates text content and metadata; **EmbeddingModel** generates vectors from text; **VectorStore** stores and retrieves documents by similarity. Source metadata enables managing and tracing individual chunks. Pre-write quality checks prevent empty, malformed, unsourced, duplicate, or over-token-limit data from entering the vector store.
 
-Bài học này tập trung vào hai việc cần thực hiện trước lệnh ghi: xây dựng metadata có cấu trúc cho nguồn và chunk, sau đó xác nhận nội dung cùng metadata đáp ứng các điều kiện chất lượng của ứng dụng.
+This lesson focuses on two tasks to perform before writing: building structured source and chunk metadata, and verifying that both content and metadata satisfy the application's quality criteria.
 
-## 1. Vì sao cần metadata nguồn?
+## 1. Why Is Source Metadata Needed?
 
-Khi một tài liệu được chia thành nhiều chunk, mỗi chunk trở thành một đơn vị có thể được tìm thấy độc lập. Kết quả tìm kiếm cần trả lời được những câu hỏi:
+When a document is split into multiple chunks, each chunk becomes an independently retrievable unit. Search results need to answer questions such as:
 
-- Chunk này đến từ file, URL, bản ghi hay hệ thống nào?
-- Nó nằm ở trang, mục, dòng hoặc vị trí nào trong nguồn?
-- Tài liệu thuộc tenant hoặc phạm vi truy cập nào?
-- Nguồn đã được cập nhật phiên bản nào?
-- Chunk được tạo bởi phiên bản parser và quy tắc chunking nào?
-- Khi nguồn thay đổi, cần cập nhật hoặc xóa những vector nào?
+- Which file, URL, record, or system did this chunk come from?
+- Which page, section, line, or position in the source does it occupy?
+- Which tenant or access scope does the document belong to?
+- Which version of the source was indexed?
+- Which parser version and chunking rule produced this chunk?
+- When the source changes, which vectors must be updated or deleted?
 
-Metadata nguồn cung cấp câu trả lời cho những câu hỏi đó. Khi RAG trả lời người dùng, ứng dụng có thể dùng metadata để hiển thị tên tài liệu, liên kết nguồn, số trang hoặc mục liên quan. Khi tài liệu thay đổi, định danh và phiên bản giúp xác định các chunk cần thay thế.
+Source metadata provides the answers to those questions. When RAG responds to users, the application can use metadata to display the document title, source link, page number, or relevant section. When a document changes, identifiers and versions pinpoint the chunks that need replacement.
 
-Metadata cũng hỗ trợ lọc kết quả. Ví dụ, một truy vấn có thể chỉ tìm trong tài liệu chính sách tiếng Việt của tenant hiện tại. Điều kiện lọc phải được tạo từ ngữ cảnh đã xác thực ở phía máy chủ; không dùng giá trị tenant hoặc quyền truy cập do người dùng tự khai báo làm căn cứ phân quyền.
+Metadata also supports filtering results. For example, a query might search only within Vietnamese-language policy documents for the current tenant. Filter conditions must be constructed from an authenticated server-side context; never rely on self-reported tenant or access permissions from the client as an authorization boundary.
 
-## 2. Phân biệt metadata cấp nguồn và cấp chunk
+## 2. Distinguishing Source-Level and Chunk-Level Metadata
 
-Một tài liệu nguồn có thể tạo ra nhiều chunk. Một số thuộc tính giống nhau ở tất cả chunk, trong khi một số thuộc tính thay đổi theo vị trí của từng đoạn.
+A single source document can produce many chunks. Some attributes are shared across all chunks, while others vary with each passage's position.
 
-| Phạm vi | Trường thường gặp | Mục đích |
+| Scope | Common Fields | Purpose |
 |---|---|---|
-| Nguồn | sourceId, sourceType, sourceUri, title | Nhận diện và mở lại nguồn |
-| Nguồn | sourceVersion, contentHash, updatedAt | Phát hiện thay đổi và quản lý phiên bản |
-| Nguồn | tenantId, accessScope, documentType | Xác định phạm vi dữ liệu và điều kiện lọc |
-| Nguồn | ingestedAt, parserVersion | Theo dõi lần nạp và công cụ trích xuất |
-| Chunk | chunkId, chunkIndex | Định danh và xác định thứ tự chunk |
-| Chunk | pageStart, pageEnd hoặc startLine, endLine | Truy vết vị trí trong nguồn |
-| Chunk | startOffset, endOffset | Xác định đoạn ký tự trong văn bản chuẩn hóa |
-| Chunk | headingPath, section | Giữ ngữ cảnh cấu trúc |
-| Chunk | chunkerVersion, embeddingModel | Xác định cách tạo nội dung và vector |
+| Source | `sourceId`, `sourceType`, `sourceUri`, `title` | Identify and reopen the source |
+| Source | `sourceVersion`, `contentHash`, `updatedAt` | Detect changes and manage versions |
+| Source | `tenantId`, `accessScope`, `documentType` | Define data scope and filter conditions |
+| Source | `ingestedAt`, `parserVersion` | Track ingestion run and extraction tool |
+| Chunk | `chunkId`, `chunkIndex` | Identify and order chunks |
+| Chunk | `pageStart`, `pageEnd` or `startLine`, `endLine` | Trace position in the source |
+| Chunk | `startOffset`, `endOffset` | Identify character span in normalized text |
+| Chunk | `headingPath`, `section` | Preserve structural context |
+| Chunk | `chunkerVersion`, `embeddingModel` | Identify how content and vectors were produced |
 
-Không phải mọi loại nguồn đều có trang hoặc dòng. Với Markdown, có thể lưu startLine và endLine; với PDF, thường có pageStart và pageEnd; với bản ghi cơ sở dữ liệu, có thể dùng recordId và trường định danh nghiệp vụ.
+Not every source type has pages or lines. For Markdown, you can store `startLine` and `endLine`; for PDFs, `pageStart` and `pageEnd` are common; for database records, you can use `recordId` and business identifier fields.
 
-Nên dùng tên trường và kiểu dữ liệu nhất quán trong toàn pipeline. Nếu cùng một ý nghĩa nhưng nơi lưu sourceId, nơi lưu source_id, các bộ lọc, báo cáo và thao tác cập nhật sẽ khó duy trì.
+Use consistent field names and data types across the entire pipeline. If the same concept is stored as `sourceId` in one place and `source_id` in another, filters, reports, and update operations become hard to maintain.
 
-## 3. Thiết kế schema metadata có chủ đích
+## 3. Designing a Purposeful Metadata Schema
 
-Một schema tham khảo cho tài liệu hướng dẫn:
+A reference schema for a guide document:
 
 ~~~json
 {
   "sourceId": "spring-ai-guide",
   "sourceType": "markdown",
   "sourceUri": "docs/embedding-guide.md",
-  "title": "Hướng dẫn EmbeddingModel",
+  "title": "EmbeddingModel Guide",
   "sourceVersion": "v3",
   "contentHash": "sha256:...",
   "tenantId": "tenant-a",
   "documentType": "technical-guide",
-  "language": "vi",
+  "language": "en",
   "ingestedAt": "2026-11-28T08:30:00Z",
   "parserVersion": "markdown-parser-2",
   "chunkId": "spring-ai-guide-v3-0004",
   "chunkIndex": 4,
   "startLine": 42,
   "endLine": 58,
-  "headingPath": "EmbeddingModel > Tạo vector",
+  "headingPath": "EmbeddingModel > Generating vectors",
   "chunkerVersion": "semantic-chunker-2",
   "embeddingModel": "configured-embedding-model"
 }
 ~~~
 
-Các giá trị trong ví dụ chỉ minh họa cấu trúc. Trong ứng dụng thật:
+The values in this example only illustrate the structure. In a real application:
 
-- **sourceId** phải ổn định qua các lần ingest của cùng một nguồn.
-- **sourceUri** nên là đường dẫn hoặc định danh có thể truy vết, không chứa token, mật khẩu hoặc query string nhạy cảm.
-- **sourceVersion** có thể là version nghiệp vụ, revision từ hệ thống nguồn hoặc mã phiên bản do pipeline quản lý.
-- **contentHash** nên được tính từ nội dung nguồn đã chuẩn hóa theo quy tắc nhất quán, để nhận biết nội dung có thay đổi.
-- **tenantId** và access scope phải đến từ nguồn tin cậy hoặc ngữ cảnh xác thực phía máy chủ.
-- **ingestedAt** là thời điểm pipeline nạp dữ liệu, khác với updatedAt của nguồn.
-- **chunkId** cần phân biệt từng chunk trong một phiên bản nguồn.
+- **sourceId** must remain stable across ingestion runs of the same source.
+- **sourceUri** should be a traceable path or identifier free of tokens, passwords, or sensitive query strings.
+- **sourceVersion** can be a business version, a revision from the source system, or a version code managed by the pipeline.
+- **contentHash** should be computed from source content normalized under consistent rules to detect content changes.
+- **tenantId** and access scope must come from a trusted source or authenticated server-side context.
+- **ingestedAt** is the time the pipeline ingested the data, distinct from the source's `updatedAt`.
+- **chunkId** must uniquely distinguish each chunk within a source version.
 
-Chỉ lưu metadata thực sự cần cho truy xuất, phân quyền, vận hành hoặc kiểm toán. Metadata được lặp trên nhiều chunk sẽ làm tăng dung lượng lưu trữ. Không đưa toàn bộ văn bản nguồn, dữ liệu cá nhân không cần thiết, khóa API hoặc bí mật vận hành vào metadata.
+Store only metadata genuinely needed for retrieval, authorization, operations, or auditing. Metadata repeated across many chunks increases storage footprint. Never put full source text, unnecessary personal data, API keys, or operational secrets into metadata.
 
-## 4. Tạo metadata cho Document trong Spring AI
+## 4. Creating Document Metadata in Spring AI
 
-Spring AI dùng Document để kết hợp nội dung và metadata. Có thể tạo một Document sau khi pipeline đã trích xuất, chia chunk và xác định nguồn:
+Spring AI uses `Document` to pair text content with metadata. A `Document` can be built after the pipeline extracts, chunks, and resolves the source:
 
 ~~~java
 import java.time.Instant;
@@ -93,25 +93,25 @@ import org.springframework.ai.document.Document;
 
 String chunkId = "spring-ai-guide-v3-0004";
 String chunkText = """
-    EmbeddingModel tạo vector từ văn bản đầu vào.
-    VectorStore lưu vector cùng nội dung và metadata để truy xuất.
+    EmbeddingModel generates vectors from input text.
+    VectorStore stores vectors along with content and metadata for retrieval.
     """;
 
 Map<String, Object> metadata = new LinkedHashMap<>();
 metadata.put("sourceId", "spring-ai-guide");
 metadata.put("sourceType", "markdown");
 metadata.put("sourceUri", "docs/embedding-guide.md");
-metadata.put("title", "Hướng dẫn EmbeddingModel");
+metadata.put("title", "EmbeddingModel Guide");
 metadata.put("sourceVersion", "v3");
 metadata.put("contentHash", "sha256:example-hash");
 metadata.put("tenantId", "tenant-a");
-metadata.put("language", "vi");
+metadata.put("language", "en");
 metadata.put("ingestedAt", Instant.now().toString());
 metadata.put("chunkId", chunkId);
 metadata.put("chunkIndex", 4);
 metadata.put("startLine", 42);
 metadata.put("endLine", 58);
-metadata.put("headingPath", "EmbeddingModel > Tạo vector");
+metadata.put("headingPath", "EmbeddingModel > Generating vectors");
 metadata.put("chunkerVersion", "semantic-chunker-2");
 
 Document document = Document.builder()
@@ -121,97 +121,97 @@ Document document = Document.builder()
     .build();
 ~~~
 
-Đây là ví dụ tạo Document cho một chunk Markdown. Các nguồn khác có thể dùng metadata vị trí tương ứng. Kiểm tra API Document của phiên bản Spring AI trong dự án nếu chữ ký builder hoặc kiểu dữ liệu metadata khác với ví dụ.
+This example builds a `Document` for a Markdown chunk. Other sources can use their respective location metadata. Check the `Document` API of your project's Spring AI version if the builder signature or metadata types differ from this example.
 
-Metadata không tự động trở thành nội dung embedding. Nếu tiêu đề hoặc tên mục cần ảnh hưởng đến ý nghĩa vector, hãy ghép chúng vào chunkText trước khi tạo Document. Các trường như sourceUri, chunkIndex và ingestedAt thường chỉ cần phục vụ truy vết hoặc quản lý.
+Metadata does not automatically become part of the embedded content. If titles or section names should influence vector semantics, prepend or combine them into `chunkText` before creating the `Document`. Fields such as `sourceUri`, `chunkIndex`, and `ingestedAt` typically serve only traceability or management.
 
-## 5. Kiểm tra metadata bắt buộc
+## 5. Validating Required Metadata
 
-Trước khi ghi, xác định trường nào bắt buộc cho từng loại nguồn. Ví dụ:
+Before writing, define which fields are required for each source type. For example:
 
-| Trường | Markdown | PDF | Bản ghi dữ liệu |
+| Field | Markdown | PDF | Data Record |
 |---|---|---|---|
-| sourceId | Bắt buộc | Bắt buộc | Bắt buộc |
-| sourceType | Bắt buộc | Bắt buộc | Bắt buộc |
-| sourceUri hoặc source reference | Bắt buộc | Bắt buộc | Tùy nguồn |
-| sourceVersion hoặc contentHash | Nên có | Nên có | Nên có |
-| tenantId | Nếu hệ thống đa tenant | Nếu hệ thống đa tenant | Nếu hệ thống đa tenant |
-| chunkIndex | Bắt buộc khi chia chunk | Bắt buộc khi chia chunk | Bắt buộc khi chia chunk |
-| startLine, endLine | Hữu ích | Không áp dụng | Không áp dụng |
-| pageStart, pageEnd | Không áp dụng | Hữu ích | Không áp dụng |
-| recordId | Không áp dụng | Không áp dụng | Bắt buộc nếu có định danh bản ghi |
+| `sourceId` | Required | Required | Required |
+| `sourceType` | Required | Required | Required |
+| `sourceUri` or source reference | Required | Required | Source-dependent |
+| `sourceVersion` or `contentHash` | Recommended | Recommended | Recommended |
+| `tenantId` | If multi-tenant | If multi-tenant | If multi-tenant |
+| `chunkIndex` | Required when chunked | Required when chunked | Required when chunked |
+| `startLine`, `endLine` | Useful | N/A | N/A |
+| `pageStart`, `pageEnd` | N/A | Useful | N/A |
+| `recordId` | N/A | N/A | Required if record ID exists |
 
-Không nên áp một schema bắt buộc giống hệt cho mọi loại nguồn. Hãy định nghĩa schema theo sourceType, nhưng giữ các trường chung như sourceId, sourceVersion và chunkId nhất quán để các thao tác quản lý có thể dùng chung.
+Do not enforce an identical required schema for every source type. Define schemas per `sourceType`, while keeping common fields like `sourceId`, `sourceVersion`, and `chunkId` consistent so shared management operations work uniformly.
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-1. Trường bắt buộc có mặt và không rỗng.
-2. Giá trị có đúng kiểu dữ liệu.
-3. Định danh nguồn và chunk có định dạng hợp lệ.
-4. Vị trí bắt đầu không lớn hơn vị trí kết thúc.
-5. chunkIndex không âm và không bị lặp trong cùng phiên bản nguồn.
-6. Tenant hoặc access scope được lấy từ ngữ cảnh tin cậy.
-7. Giá trị metadata nằm trong giới hạn kích thước và kiểu dữ liệu mà backend hỗ trợ.
+1. Required fields are present and non-empty.
+2. Values match expected data types.
+3. Source and chunk identifiers follow valid formats.
+4. Start position is not greater than end position.
+5. `chunkIndex` is non-negative and unique within the same source version.
+6. Tenant or access scope is derived from a trusted context.
+7. Metadata values fall within the size and type limits supported by the backend.
 
-Tránh dùng Map.of khi một trường có thể null vì Map.of không chấp nhận giá trị null. Hãy chuẩn hóa dữ liệu đầu vào hoặc bỏ trường tùy chọn trước khi tạo metadata.
+Avoid using `Map.of` when a field may be null because `Map.of` rejects null values. Normalize input data or omit optional fields before constructing metadata.
 
-## 6. Kiểm tra chất lượng nội dung trước khi ghi
+## 6. Validating Content Quality Before Writing
 
-Metadata đúng chưa đủ nếu nội dung chunk rỗng, bị cắt hoặc không còn ngữ cảnh. Kiểm tra nội dung theo nhiều lớp:
+Valid metadata is not enough if chunk content is empty, truncated, or missing context. Check content across multiple layers:
 
-### 6.1. Nội dung cơ bản
+### 6.1. Basic Content
 
-- Văn bản không null hoặc blank.
-- Nội dung có ký tự hữu ích sau khi trim và chuẩn hóa.
-- Không chứa ký tự null hoặc chuỗi lỗi mã hóa bất thường.
-- Không chỉ gồm header/footer lặp, menu điều hướng hoặc ký tự định dạng.
-- Không chứa bí mật như mật khẩu, token, private key trước khi lưu và nhúng.
+- Text is neither null nor blank.
+- Content retains meaningful characters after trimming and normalization.
+- Contains no null characters or abnormal encoding corruption sequences.
+- Does not consist solely of repeated headers/footers, navigation menus, or formatting characters.
+- Contains no secrets such as passwords, tokens, or private keys before storing and embedding.
 
-Không xóa số liệu, điều kiện, ngoại lệ hoặc thuật ngữ chỉ vì chúng có vẻ khó đọc. Những chi tiết đó có thể quyết định ý nghĩa của tài liệu.
+Do not strip numbers, conditions, exceptions, or technical terms simply because they look hard to read. Those details can determine the meaning of the document.
 
-### 6.2. Tính đầy đủ sau trích xuất
+### 6.2. Post-Extraction Completeness
 
-Đối chiếu kết quả trích xuất với nguồn:
+Cross-check extraction results against the source:
 
-- Số trang hoặc số bản ghi có khớp kỳ vọng không?
-- Có trang rỗng bất thường hoặc đoạn kết thúc đột ngột không?
-- Bảng, tiêu đề, danh sách và chú thích có được giữ lại không?
-- Có ký tự thay thế hoặc lỗi Unicode không?
-- Với tài liệu có cấu trúc, số mục hoặc hàng quan trọng có giảm bất thường không?
+- Do page counts or record counts match expectations?
+- Are there unexpectedly blank pages or abruptly cut-off passages?
+- Are tables, headings, lists, and footnotes preserved?
+- Are there replacement characters or Unicode errors?
+- For structured documents, has the count of important sections or rows dropped unexpectedly?
 
-Nếu nguồn là PDF scan, cần OCR khi phần chữ trong ảnh thuộc phạm vi tìm kiếm. Một parser chỉ đọc text có thể trả về nội dung rỗng dù trang nhìn thấy có chữ.
+If the source is a scanned PDF, OCR is required whenever text inside images falls within the search scope. A text-only parser may return empty content even when text is visually present on the page.
 
-### 6.3. Giới hạn độ dài và token
+### 6.3. Length and Token Limits
 
-Embedding provider thường giới hạn đầu vào theo token, không phải số ký tự. Đếm token bằng tokenizer phù hợp với mô hình và bảo đảm chunk nằm dưới giới hạn có khoảng dự phòng cho tiêu đề hoặc ngữ cảnh được ghép thêm.
+Embedding providers typically enforce input limits in tokens rather than characters. Count tokens using a tokenizer matching the model and ensure chunks stay below the limit with headroom for prepended titles or context.
 
-Nếu chunk vượt giới hạn, chia theo ranh giới ngữ nghĩa hoặc đưa vào trạng thái cần xử lý. Không âm thầm cắt N ký tự đầu tiên vì có thể bỏ mất điều kiện hoặc ngoại lệ ở cuối đoạn.
+If a chunk exceeds the limit, split along semantic boundaries or route it to a review/reprocessing state. Never silently truncate to the first N characters, as doing so can drop conditions or exceptions at the end of a passage.
 
-### 6.4. Chất lượng cấu trúc chunk
+### 6.4. Chunk Structural Quality
 
-- Chunk giữ đủ tiêu đề hoặc ngữ cảnh cần thiết.
-- Danh sách giữ thứ tự và quan hệ cha-con.
-- Code block giữ cú pháp, thụt lề và nhãn ngôn ngữ.
-- Bảng giữ đúng quan hệ giữa tên cột và giá trị.
-- Các offset hoặc số trang phản ánh đúng vị trí nguồn.
-- Không có khoảng trống bất thường hoặc chunk trùng lặp ngoài chủ đích overlap.
+- Chunks preserve necessary headings or context.
+- Lists preserve ordering and parent-child relationships.
+- Code blocks preserve syntax, indentation, and language tags.
+- Tables preserve mappings between column headers and cell values.
+- Offsets or page numbers accurately reflect source positions.
+- There are no abnormal gaps or unintended duplicate chunks outside intentional overlap.
 
-## 7. Kiểm tra tính nhất quán giữa metadata và nội dung
+## 7. Checking Consistency Between Metadata and Content
 
-Một số lỗi chỉ xuất hiện khi đối chiếu hai nhóm dữ liệu:
+Some errors only surface when comparing the two datasets:
 
-- Metadata ghi language là vi nhưng nội dung được trích xuất lại thuộc ngôn ngữ khác.
-- Metadata ghi page là 5 nhưng chunk thực tế lấy từ trang 6.
-- Metadata headingPath chỉ tới một mục, trong khi nội dung thuộc mục khác.
-- chunkIndex bị lặp hoặc thứ tự chunk không khớp vị trí nguồn.
-- sourceVersion đã thay đổi nhưng contentHash vẫn trỏ tới nội dung cũ.
-- Metadata tenant không khớp tenant của nguồn đã xác thực.
+- Metadata records `language` as `vi`, yet the extracted content belongs to another language.
+- Metadata records `page` as 5, yet the chunk actually comes from page 6.
+- Metadata `headingPath` points to one section while the content belongs to another.
+- `chunkIndex` is duplicated or chunk ordering does not match source positions.
+- `sourceVersion` changed, yet `contentHash` still points to the old content.
+- Metadata `tenant` does not match the authenticated tenant of the source.
 
-Nên kiểm tra những quan hệ có thể xác minh tự động. Với các thuộc tính mang tính mô tả như title hoặc language, có thể dùng quy tắc hoặc bước rà soát riêng; không cần giả định mọi trường đều xác minh được chỉ bằng so khớp chuỗi.
+Validate relationships that can be verified automatically. For descriptive attributes such as `title` or `language`, use dedicated rules or review steps; do not assume every field can be verified by simple string matching.
 
-## 8. Xây dựng bộ kiểm tra trước khi ghi
+## 8. Building a Pre-Write Validator
 
-Có thể gom các quy tắc thành một validator để pipeline chỉ chuyển các chunk hợp lệ sang bước lưu:
+Rules can be grouped into a validator so the pipeline only forwards valid chunks to the storage step:
 
 ~~~java
 import java.util.ArrayList;
@@ -241,12 +241,12 @@ public class ChunkQualityValidator {
 
         if (text == null || text.isBlank()) {
             issues.add(new ValidationIssue(
-                "EMPTY_CONTENT", "text", "Chunk không có nội dung"));
+                "EMPTY_CONTENT", "text", "Chunk has no content"));
         }
 
         if (metadata == null) {
             issues.add(new ValidationIssue(
-                "MISSING_METADATA", "metadata", "Thiếu metadata"));
+                "MISSING_METADATA", "metadata", "Missing metadata"));
             return issues;
         }
 
@@ -258,7 +258,7 @@ public class ChunkQualityValidator {
             issues.add(new ValidationIssue(
                 "MISSING_SOURCE_REVISION",
                 "sourceVersion/contentHash",
-                "Cần sourceVersion hoặc contentHash"));
+                "Requires sourceVersion or contentHash"));
         }
 
         Object chunkIndex = metadata.get("chunkIndex");
@@ -266,21 +266,21 @@ public class ChunkQualityValidator {
             issues.add(new ValidationIssue(
                 "INVALID_CHUNK_INDEX",
                 "chunkIndex",
-                "chunkIndex phải là số nguyên không âm"));
+                "chunkIndex must be a non-negative integer"));
         }
 
         if (tokenCount <= 0 || tokenCount > maxInputTokens) {
             issues.add(new ValidationIssue(
                 "TOKEN_LIMIT",
                 "text",
-                "Số token không hợp lệ hoặc vượt giới hạn"));
+                "Token count is invalid or exceeds limit"));
         }
 
         if (text != null && text.indexOf(0) >= 0) {
             issues.add(new ValidationIssue(
                 "NULL_CHARACTER",
                 "text",
-                "Nội dung chứa ký tự null"));
+                "Content contains null character"));
         }
 
         return issues;
@@ -297,7 +297,7 @@ public class ChunkQualityValidator {
             issues.add(new ValidationIssue(
                 "REQUIRED_METADATA",
                 key,
-                "Thiếu giá trị chuỗi bắt buộc"));
+                "Missing required string value"));
         }
     }
 
@@ -308,25 +308,25 @@ public class ChunkQualityValidator {
 }
 ~~~
 
-Validator trên minh họa một tập quy tắc cơ bản. Trong ứng dụng thực tế, **tokenCount** phải được tính bằng TokenCounter tương thích với embedding model; **maxInputTokens** phải lấy từ cấu hình của model. Có thể bổ sung kiểm tra sourceUri, tenantId, kiểu page hoặc line range, contentHash và các quy tắc riêng của từng sourceType.
+This validator illustrates a basic rule set. In a production application, **tokenCount** must be calculated using a `TokenCounter` compatible with the embedding model; **maxInputTokens** must come from the model's configuration. You can add checks for `sourceUri`, `tenantId`, page or line range types, `contentHash`, and `sourceType`-specific rules.
 
-Kết quả validator là danh sách lỗi, không phải chỉ một boolean. Điều này giúp pipeline biết chính xác trường nào sai và có thể trả lỗi có thể hành động cho người vận hành.
+The validator returns a list of issues rather than a plain boolean. This lets the pipeline know exactly which field failed and return actionable errors to operators.
 
-## 9. Chỉ ghi những chunk đã qua quality gate
+## 9. Writing Only Chunks That Pass the Quality Gate
 
-Sau khi kiểm tra, pipeline có thể phân loại kết quả:
+After validation, the pipeline can classify outcomes:
 
-| Kết quả | Hành động |
+| Outcome | Action |
 |---|---|
-| Hợp lệ hoàn toàn | Cho phép chuyển sang bước ghi vector |
-| Thiếu metadata tùy chọn | Bổ sung giá trị nếu có nguồn tin cậy hoặc ghi nhận thiếu theo chính sách |
-| Thiếu metadata bắt buộc | Từ chối chunk và ghi lý do |
-| Nội dung rỗng hoặc lỗi trích xuất | Đưa nguồn vào hàng đợi xử lý lại |
-| Vượt giới hạn token | Chia chunk lại hoặc từ chối |
-| Trùng lặp theo định danh và phiên bản | Bỏ qua nếu không thay đổi hoặc thực hiện cập nhật có kiểm soát |
-| Không xác minh được tenant/quyền | Từ chối ghi cho tới khi có ngữ cảnh tin cậy |
+| Fully valid | Allow forwarding to the vector write step |
+| Missing optional metadata | Populate from a trusted source if available, or log missing field per policy |
+| Missing required metadata | Reject chunk and record the reason |
+| Empty content or extraction error | Route source to reprocessing queue |
+| Exceeds token limit | Re-chunk or reject |
+| Duplicate by ID and version | Skip if unchanged or perform controlled update |
+| Unverified tenant/permissions | Reject write until a trusted context is available |
 
-Ví dụ luồng ghi:
+Example write flow:
 
 ~~~java
 List<ValidationIssue> issues =
@@ -346,22 +346,22 @@ Document document = Document.builder()
 vectorStore.add(List.of(document));
 ~~~
 
-Đoạn mã thể hiện nguyên tắc quality gate: chỉ tạo lệnh ghi khi không còn lỗi xác thực. **ingestionFailureStore** là thành phần do ứng dụng xây dựng để lưu trạng thái và lý do thất bại; đây không phải API có sẵn của Spring AI.
+This snippet demonstrates the quality gate principle: only issue a write when zero validation errors remain. **ingestionFailureStore** is an application-built component for persisting failure states and reasons; it is not a built-in Spring AI API.
 
-Với batch lớn, nên ghi nhận trạng thái theo từng chunk hoặc theo từng batch để có thể xử lý lại phần thất bại. Không mặc định rằng một lệnh add cho danh sách tài liệu luôn có tính nguyên tử trên mọi vector store. Nếu cần công bố toàn bộ phiên bản tài liệu cùng lúc, hãy thiết kế cơ chế staging/version và chuyển trạng thái active sau khi xác nhận đủ chunk.
+For large batches, record status per chunk or per batch so failed portions can be reprocessed. Do not assume an `add` call for a list of documents is atomic across every vector store. If an entire document version must be published together, design a staging/version mechanism and flip its active status only after confirming all chunks succeeded.
 
-## 10. Phát hiện trùng lặp và hỗ trợ ingest lặp an toàn
+## 10. Detecting Duplicates and Supporting Safe Re-Ingestion
 
-Một nguồn có thể được nạp nhiều lần do lịch đồng bộ, retry hoặc người dùng tải lại. Nếu không có định danh và hash, vector store có thể chứa nhiều bản sao của cùng một chunk.
+A source may be ingested multiple times due to sync schedules, retries, or user re-uploads. Without identifiers and hashes, a vector store can end up with multiple copies of the same chunk.
 
-Có thể tạo khóa định danh ổn định từ:
+A stable identifier key can be constructed from:
 
-- sourceId;
-- sourceVersion hoặc contentHash;
-- chunkerVersion;
-- chunkIndex hoặc vị trí nguồn.
+- `sourceId`;
+- `sourceVersion` or `contentHash`;
+- `chunkerVersion`;
+- `chunkIndex` or source position.
 
-Ví dụ khóa logic:
+Example logical key:
 
 ~~~text
 sourceId = spring-ai-guide
@@ -372,86 +372,86 @@ chunkIndex = 4
 chunkId = spring-ai-guide:v3:semantic-chunker-2:4
 ~~~
 
-Khi ingest lại:
+When re-ingesting:
 
-1. Nếu sourceVersion và contentHash không đổi, có thể bỏ qua việc tạo embedding lại.
-2. Nếu nguồn thay đổi, xác định các chunk mới, chunk thay đổi và chunk đã bị xóa.
-3. Tạo embedding cho các chunk cần cập nhật.
-4. Lưu phiên bản mới theo chiến lược nhất quán của hệ thống.
-5. Xóa hoặc vô hiệu hóa vector thuộc phiên bản cũ khi không còn được tham chiếu.
+1. If `sourceVersion` and `contentHash` are unchanged, skip re-generating embeddings.
+2. If the source changed, identify new chunks, modified chunks, and removed chunks.
+3. Generate embeddings for chunks requiring updates.
+4. Store the new version according to the system's consistency strategy.
+5. Delete or invalidate vectors belonging to the old version once no longer referenced.
 
-Không dùng riêng chunkIndex làm ID toàn cục vì nhiều tài liệu đều có chunk số 0. Cũng không dùng hash của văn bản làm định danh duy nhất nếu cùng nội dung có thể xuất hiện ở nhiều nguồn hoặc tenant khác nhau.
+Never use `chunkIndex` alone as a global ID because many documents have chunk 0. Also avoid using only the text hash as a unique identifier if identical content can appear across multiple sources or tenants.
 
-## 11. Theo dõi chất lượng ingest
+## 11. Monitoring Ingestion Quality
 
-Mỗi lần ingest nên có báo cáo giúp biết số lượng nội dung đã xử lý và lý do bị loại:
+Each ingestion run should produce a report showing how much content was processed and why items were dropped:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| sourceCount | Số nguồn được tiếp nhận |
-| extractedDocumentCount | Số nguồn trích xuất thành công |
-| chunkCount | Tổng số chunk được tạo |
-| validChunkCount | Số chunk qua quality gate |
-| rejectedChunkCount | Số chunk bị từ chối |
-| duplicateChunkCount | Số chunk được nhận diện trùng |
-| overLimitChunkCount | Số chunk vượt giới hạn token |
-| embeddedChunkCount | Số chunk đã nhận embedding |
-| storedChunkCount | Số chunk đã được ghi thành công |
-| processingDuration | Thời gian xử lý |
+| `sourceCount` | Number of sources received |
+| `extractedDocumentCount` | Number of sources extracted successfully |
+| `chunkCount` | Total chunks generated |
+| `validChunkCount` | Number of chunks passing the quality gate |
+| `rejectedChunkCount` | Number of rejected chunks |
+| `duplicateChunkCount` | Number of chunks identified as duplicates |
+| `overLimitChunkCount` | Number of chunks exceeding token limits |
+| `embeddedChunkCount` | Number of chunks embedded |
+| `storedChunkCount` | Number of chunks stored successfully |
+| `processingDuration` | Processing duration |
 
-Các số liệu cần được đối chiếu. Ví dụ, nếu validChunkCount lớn hơn embeddedChunkCount, cần có trạng thái giải thích những chunk chưa tạo được embedding. Nếu embeddedChunkCount lớn hơn storedChunkCount, cần điều tra lỗi lưu trữ. Không đánh dấu một nguồn hoàn tất khi vẫn còn chunk bắt buộc chưa được xử lý.
+Metrics must be reconciled. For example, if `validChunkCount` exceeds `embeddedChunkCount`, a state should explain the unembedded chunks. If `embeddedChunkCount` exceeds `storedChunkCount`, investigate storage failures. Never mark a source complete while required chunks remain unprocessed.
 
-Nên ghi lại model, tokenizer, parser, chunker và phiên bản schema metadata. Khi chất lượng truy xuất giảm sau một lần thay đổi, các thông tin này giúp xác định pipeline nào đã tạo ra vector đang được sử dụng.
+Record the model, tokenizer, parser, chunker, and metadata schema versions. When retrieval quality drops after a change, this information pinpoints which pipeline configuration produced the active vectors.
 
-## 12. Bảo vệ metadata và dữ liệu nguồn
+## 12. Protecting Metadata and Source Data
 
-Metadata có thể chứa đường dẫn nội bộ, định danh tenant, thông tin phân loại hoặc liên kết tới hệ thống nguồn. Áp dụng các nguyên tắc:
+Metadata can contain internal paths, tenant IDs, classification tags, or links to source systems. Apply these principles:
 
-- Chỉ lưu trường cần thiết cho truy xuất và vận hành.
-- Không lưu token, mật khẩu, khóa API hoặc bí mật trong metadata.
-- Không tin tenantId, accessScope hoặc quyền truy cập do client gửi.
-- Tạo điều kiện lọc từ danh tính và quyền đã xác thực ở phía máy chủ.
-- Kiểm tra quyền ở mọi đường truy xuất, kể cả truy vấn theo ID.
-- Làm sạch URL để tránh lưu thông tin xác thực trong query string.
-- Áp dụng chính sách lưu giữ và xóa cho cả vector lẫn metadata.
-- Giới hạn log; ưu tiên ID, hash, số liệu và mã lỗi thay vì ghi toàn bộ văn bản nhạy cảm.
+- Store only fields required for retrieval and operations.
+- Never store tokens, passwords, API keys, or secrets in metadata.
+- Never trust client-supplied `tenantId`, `accessScope`, or permissions.
+- Build filter conditions from authenticated server-side identities and permissions.
+- Enforce authorization on every retrieval path, including lookups by ID.
+- Sanitize URLs to avoid storing credentials in query strings.
+- Apply retention and deletion policies to both vectors and metadata.
+- Restrict logging; prefer IDs, hashes, counts, and error codes over logging full sensitive text.
 
-Metadata không phải cơ chế mã hóa hoặc ẩn danh. Việc lưu vector cũng không loại bỏ nghĩa vụ bảo vệ nội dung nguồn.
+Metadata is not an encryption or anonymization mechanism. Storing vectors does not remove the obligation to protect source content.
 
-## 13. Quy trình ingest có metadata và quality gate
+## 13. Ingestion Flow with Metadata and Quality Gate
 
-Một luồng xử lý có thể tổ chức như sau:
+A processing flow can be organized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Tiếp nhận nguồn"] --> B["Xác định sourceId và sourceVersion"]
-    B --> C["Trích xuất và chuẩn hóa nội dung"]
-    C --> D["Tạo chunk và vị trí nguồn"]
-    D --> E["Bổ sung metadata cấp nguồn và cấp chunk"]
-    E --> F["Kiểm tra nội dung, token và metadata"]
-    F --> G{"Quality gate đạt?"}
-    G -->|Không| H["Ghi lỗi và đưa vào xử lý lại"]
-    G -->|Có| I["Tạo embedding"]
-    I --> J["Ghi Document vào VectorStore"]
-    J --> K["Đối chiếu số chunk đã lưu"]
-    K --> L["Ghi nhận phiên bản ingest hoàn tất"]
+    A["Receive source"] --> B["Resolve sourceId and sourceVersion"]
+    B --> C["Extract and normalize content"]
+    C --> D["Create chunks and source positions"]
+    D --> E["Enrich source-level and chunk-level metadata"]
+    E --> F["Validate content, tokens, and metadata"]
+    F --> G{"Quality gate passed?"}
+    G -->|No| H["Record errors and queue for reprocessing"]
+    G -->|Yes| I["Generate embeddings"]
+    I --> J["Write Document to VectorStore"]
+    J --> K["Reconcile stored chunk count"]
+    K --> L["Mark ingestion version complete"]
 ~~~
 
-Giữ sourceId và phiên bản xuyên suốt mọi bước. Khi có lỗi, pipeline có thể xác định chính xác nguồn hoặc chunk cần xử lý lại. Khi lưu thành công, metadata cho phép ứng dụng truy xuất nội dung, áp dụng filter và dẫn người dùng về đúng vị trí nguồn.
+Preserve `sourceId` and version across every step. When errors occur, the pipeline can pinpoint the exact source or chunk to reprocess. When stored successfully, metadata lets the application retrieve content, apply filters, and navigate users back to the exact source location.
 
-## 14. Nguyên tắc áp dụng trong Spring AI
+## 14. Principles for Applying This in Spring AI
 
-Khi bổ sung metadata nguồn và kiểm tra chất lượng trước khi ghi, hãy áp dụng các nguyên tắc sau:
+When adding source metadata and pre-write quality checks, apply the following principles:
 
-1. Xác định schema metadata chung và schema riêng theo từng loại nguồn.
-2. Phân biệt thuộc tính cấp nguồn với thuộc tính cấp chunk.
-3. Dùng sourceId, sourceVersion, contentHash và chunkId để truy vết, cập nhật và chống ingest trùng.
-4. Giữ vị trí nguồn như trang, dòng hoặc offset để có thể dẫn chứng.
-5. Kiểm tra nội dung rỗng, lỗi trích xuất, cấu trúc chunk và giới hạn token.
-6. Kiểm tra kiểu dữ liệu, trường bắt buộc và kích thước metadata theo backend.
-7. Xây dựng tenant và quyền truy cập từ ngữ cảnh tin cậy ở phía máy chủ.
-8. Chỉ chuyển Document qua quality gate khi không còn lỗi bắt buộc.
-9. Ghi nhận trạng thái từng chunk và đối chiếu số lượng trước khi đánh dấu ingest hoàn tất.
-10. Theo dõi phiên bản parser, chunker, metadata schema và embedding model để có thể tái tạo dữ liệu.
+1. Define a shared metadata schema alongside schemas specific to each source type.
+2. Distinguish source-level attributes from chunk-level attributes.
+3. Use `sourceId`, `sourceVersion`, `contentHash`, and `chunkId` for tracing, updates, and preventing duplicate ingestion.
+4. Retain source positions such as page, line, or offset for citations.
+5. Check for empty content, extraction failures, chunk structure issues, and token limits.
+6. Validate data types, required fields, and metadata sizes against backend limits.
+7. Derive tenant and access permissions from a trusted server-side context.
+8. Only pass a `Document` through the quality gate when zero required errors remain.
+9. Track per-chunk status and reconcile counts before marking ingestion complete.
+10. Track parser, chunker, metadata schema, and embedding model versions so data can be reproduced.
 
-Trong Spring AI, **Document** là nơi kết hợp nội dung và metadata trước khi **VectorStore** lưu trữ. Metadata nguồn giúp kết quả có thể truy vết và quản lý theo phiên bản; quality gate giúp ngăn dữ liệu không đạt yêu cầu đi vào kho vector. Hai phần này tạo nền tảng cho một ingestion pipeline đáng tin cậy và dễ vận hành.
+In Spring AI, **Document** is where content and metadata are combined before **VectorStore** persists them. Source metadata makes results traceable and version-managed; quality gates stop invalid data from entering the vector store. Together, these two pieces form the foundation of a reliable and maintainable ingestion pipeline.

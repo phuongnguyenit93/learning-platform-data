@@ -1,24 +1,24 @@
-# Điều kiện số bản sao và cấu hình cụm đáp ứng độ bền trong Couchbase
+# Replica Count Conditions and Cluster Configuration for Write Durability in Couchbase
 
-> **Chương:** Độ bền ghi  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; phối hợp bucket/scope/collection, chỉ mục, TTL, CAS, transaction và lựa chọn API reactive để bảo đảm hiệu năng, tính nhất quán và khả năng vận hành.
+> **Chapter:** Write Durability  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++; coordinating buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive API choices to ensure performance, consistency, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **số replica cấu hình trên bucket**, **bản replica vBucket thực sự được đặt trên Data node** và **majority cần đạt** đối với Sync Writes.
-2. Nêu điều kiện để Couchbase đáp ứng `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE` và `PERSIST_TO_MAJORITY` trên từng loại bucket.
-3. Giải thích vì sao **một cluster có nhiều node không đồng nghĩa một document có nhiều bản sao**, và tại sao Query/Index nodes không thay Data replicas.
-4. Sử dụng đúng bảng giới hạn hiện hành: bucket có thể cấu hình 0–3 replica, nhưng **Sync Writes chỉ hỗ trợ 0–2 replica** trong Couchbase Server hiện hành.
-5. Phân tích ảnh hưởng của failover, replica thiếu, rebalance, server groups, network/disk và điều kiện quorum tới độ sẵn sàng ghi.
-6. Phân biệt **minimum replica count của cluster** với **minimum durability level của bucket**, tránh coi chúng là một thuộc tính.
-7. Kiểm tra topology, policy và ứng dụng Spring Data/Java SDK trước khi rollout một yêu cầu durability mới.
-8. Xây dựng kịch bản thử lỗi, xử lý kết quả ghi `ambiguous` bằng idempotency, và trao đổi được với DBA/SRE về RPO/RTO.
+1. Distinguish **bucket-configured replica count**, **vBucket replica copies actually placed on Data nodes**, and **required majority** for Sync Writes.
+2. State the conditions for Couchbase to satisfy `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, and `PERSIST_TO_MAJORITY` on each bucket type.
+3. Explain why **a cluster with many nodes does not mean a document has many copies**, and why Query/Index nodes do not replace Data replicas.
+4. Correctly use the current limits table: buckets can be configured with 0–3 replicas, yet **Sync Writes only support 0–2 replicas** in current Couchbase Server.
+5. Analyze the impact of failover, missing replicas, rebalance, server groups, network/disk, and quorum conditions on write availability.
+6. Distinguish **cluster minimum replica count** from **bucket minimum durability level**, avoiding treating them as the same attribute.
+7. Verify topology, policies, and Spring Data/Java SDK applications before rolling out a new durability requirement.
+8. Build fault-test scenarios, handle `ambiguous` write outcomes with idempotency, and collaborate effectively with DBA/SRE on RPO/RTO.
 
-## 2. Bài toán: ghi đơn hàng cần sống sót sau lỗi node
+## 2. Problem: Order Writes Must Survive Node Failures
 
-Một ứng dụng `order-service` dùng Spring Data Couchbase, với keyspace:
+An `order-service` application uses Spring Data Couchbase, with keyspace:
 
 ~~~text
 Bucket: commerce
@@ -27,7 +27,7 @@ Collection: orders
 Document ID: tenant::42::order::1001
 ~~~
 
-Document minh họa:
+Illustrative document:
 
 ~~~json
 {
@@ -39,32 +39,32 @@ Document minh họa:
 }
 ~~~
 
-Product đưa ra yêu cầu:
+Product specifies the requirement:
 
-> Sau khi API đã báo nhận đơn thành công, dữ liệu phải có cơ sở tồn tại khi một Data node gặp sự cố trong phạm vi bảo đảm đã chọn; nếu không thể xác nhận mức đó, API không được giả vờ thành công.
+> After the API reports the order was successfully received, the data must have a basis to survive when a Data node fails within the chosen guarantee scope; if that level cannot be confirmed, the API must not pretend success.
 
-Một developer thêm vào lệnh ghi:
+A developer adds to the write call:
 
 ~~~java
 insertOptions().durability(DurabilityLevel.MAJORITY)
 ~~~
 
-Nhưng code này **chưa tự giải quyết** các câu hỏi về hạ tầng:
+However, this code **does not automatically resolve** infrastructure questions:
 
-- Bucket `commerce` có bao nhiêu replica được cấu hình?
-- Có đủ **Data nodes** để đặt các bản lên các node khác nhau không?
-- Có replica nào đang missing hoặc bị failover không?
-- Bucket thuộc loại **Couchbase** hay **Ephemeral**; mức yêu cầu có cần persistence không?
-- Nếu một Data node lỗi, số bản còn hoạt động có thể tạo majority không?
-- Auto-failover có thể loại bỏ những node chứa các bản vừa commit không?
-- Bucket có minimum durability hoặc một cấu hình suy giảm bảo đảm như durability fallback không?
-- SDK có thể nhận `ambiguous` do timeout dù server đã commit không?
+- How many replicas are configured on the `commerce` bucket?
+- Are there enough **Data nodes** to place copies on distinct nodes?
+- Are any replicas currently missing or failed over?
+- Is the bucket **Couchbase** or **Ephemeral**; does the requested level require persistence?
+- If one Data node fails, can the remaining operational copies form a majority?
+- Could auto-failover remove the nodes holding newly committed copies?
+- Does the bucket have a minimum durability or a guarantee-relaxing setting such as durability fallback?
+- Can the SDK receive `ambiguous` on timeout even if the server already committed?
 
-Đây là lý do bài học tập trung vào **điều kiện hạ tầng làm cho durability thực sự khả thi**, thay vì chỉ lặp lại tên enum.
+This is why the lesson focuses on **the infrastructure conditions that make durability actually feasible**, rather than merely repeating enum names.
 
-## 3. Document được ghi vào active vBucket, không phải mọi Data node
+## 3. Documents Are Written to the Active vBucket, Not Every Data Node
 
-Couchbase phân vùng bucket thành những **vBucket**. Mỗi vBucket có một bản **active** và, tùy cấu hình, những bản **replica**. Các bản được bố trí trên những Data node khác nhau để phục vụ khả năng chịu lỗi.
+Couchbase partitions a bucket into **vBuckets**. Each vBucket has one **active** copy and, depending on configuration, **replica** copies. Copies are placed on different Data nodes for fault tolerance.
 
 ~~~mermaid
 flowchart LR
@@ -83,45 +83,45 @@ flowchart LR
     Q -.-> I
 ~~~
 
-Sơ đồ minh họa **hai replica** của vBucket V42. Các vBucket khác có active ở B hoặc C; **không có một “master node” của toàn cluster**.
+The diagram illustrates **two replicas** of vBucket V42. Other vBuckets have their active on B or C; **there is no single cluster-wide "master node."**
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-- KV theo `document ID` sử dụng **Data Service**, định tuyến tới active owner của vBucket.
-- Replica là bản sao của **vBucket**, không phải một copy đầy đủ độc lập trên mọi Data node.
-- Query Service và Index Service có nhiệm vụ khác; thêm một **Query-only node** không tạo thêm Data replica.
-- Index replica và Data replica là **hai cấu hình khác nhau**. Có GSI replica không làm `MAJORITY` dễ đạt hơn.
-- SDK chính thức nhận cluster map và quản lý routing; ứng dụng không nên tự tính node đích từ tiền tố tenant.
+- KV by `document ID` uses the **Data Service**, routing to the vBucket's active owner.
+- A replica is a copy of a **vBucket**, not an independent full copy on every Data node.
+- The Query Service and Index Service have different duties; adding a **Query-only node** does not add a Data replica.
+- Index replicas and Data replicas are **two different configurations**. Having GSI replicas does not make `MAJORITY` easier to satisfy.
+- The official SDK receives the cluster map and handles routing; applications should not compute target nodes manually from tenant prefixes.
 
-### 3.1. Bốn câu hỏi để hiểu số bản thực
+### 3.1. Four questions to understand actual copy count
 
-Đối với một vBucket liên quan đến đơn hàng, hãy hỏi:
+For a vBucket associated with orders, ask:
 
-1. Bucket mong muốn `replicaNumber` là bao nhiêu?
-2. Cluster hiện có bao nhiêu Data node đủ điều kiện bố trí bản?
-3. Active và từng replica **đã được đặt và khỏe** ở những node nào?
-4. Các node có thuộc những failure domain khác nhau không?
+1. What `replicaNumber` does the bucket desire?
+2. How many Data nodes in the cluster are currently eligible to place copies?
+3. On which nodes are the active and each replica **actually placed and healthy**?
+4. Do those nodes belong to different failure domains?
 
-Chỉ nhìn mục “Replicas: 2” trong cấu hình bucket mà bỏ qua các câu 2–4 là chưa đủ cho durability production.
+Looking only at "Replicas: 2" in bucket configuration while skipping questions 2–4 is insufficient for production durability.
 
-## 4. Replica count của bucket: giá trị mong muốn và trạng thái thực tế
+## 4. Bucket Replica Count: Desired Value vs. Actual State
 
-Couchbase Server hiện hành cho phép cấu hình `replicaNumber` trên bucket là **0, 1, 2 hoặc 3**. Giá trị này mô tả số bản replica mà hệ thống **muốn bố trí**, không phải bằng chứng tức thời rằng toàn bộ replica đã tồn tại và sẵn sàng.
+Current Couchbase Server allows configuring `replicaNumber` on a bucket as **0, 1, 2, or 3**. This value describes the number of replicas the system **wants to place**, not instant proof that all replicas already exist and are ready.
 
-Tài liệu Couchbase Server REST API nêu một chi tiết dễ bỏ qua: nếu số replica yêu cầu **vượt quá khả năng bố trí vì thiếu node**, thao tác cấu hình có thể vẫn được chấp nhận; hệ thống chỉ tạo số bản tối đa có thể và bổ sung bản còn thiếu khi có node mới.
+Couchbase Server REST API documentation notes an easily overlooked detail: if the requested replica count **exceeds placement capacity due to too few nodes**, the configuration change may still be accepted; the system creates as many copies as possible and adds the remaining copies when new nodes join.
 
-| Cấu hình mong muốn | Số Data node tối thiểu để bố trí đủ active + replica trên node riêng | Phải xác minh |
+| Desired configuration | Minimum Data nodes to place active + replicas on separate nodes | Must verify |
 |---|---:|---|
-| `replicaNumber=0` | 1 | Không có Data replica cho vBucket |
-| `replicaNumber=1` | 2 | Active và replica khác node, replica khỏe |
-| `replicaNumber=2` | 3 | Active và hai replica khác node, đủ tài nguyên |
-| `replicaNumber=3` | 4 | Có thể dùng replication thông thường, **Sync Writes không hỗ trợ** theo docs Server hiện hành |
+| `replicaNumber=0` | 1 | No Data replica for vBuckets |
+| `replicaNumber=1` | 2 | Active and replica on different nodes, replica healthy |
+| `replicaNumber=2` | 3 | Active and two replicas on different nodes, sufficient resources |
+| `replicaNumber=3` | 4 | Can use standard replication; **Sync Writes not supported** per current Server docs |
 
-**Điểm phân biệt quan trọng:** hệ thống có thể chấp nhận cấu hình `replicaNumber=2` khi cluster chưa có ba Data node, nhưng không nên hiểu như đã có ba bản dữ liệu an toàn và luôn sẵn sàng. Cần kiểm tra vBucket distribution, replica missing và trạng thái rebalance.
+**Key distinction:** the system may accept `replicaNumber=2` when the cluster does not yet have three Data nodes, yet you must not assume three safe, always-ready copies exist. Check vBucket distribution, missing replicas, and rebalance status.
 
-### 4.1. Ba node toàn cluster chưa chắc là ba Data node
+### 4.1. Three cluster nodes do not necessarily mean three Data nodes
 
-Ví dụ:
+Example:
 
 ~~~text
 Node A: Data Service
@@ -131,82 +131,82 @@ Node C: Index Service
 Bucket commerce: replicaNumber = 2
 ~~~
 
-Cluster có ba node nhưng chỉ **một Data node**. Đây không phải topology có đủ ba bản cho vBucket. Muốn đặt 1 active và 2 Data replicas, cần **ít nhất ba node chạy Data Service** đủ điều kiện.
+The cluster has three nodes yet only **one Data node**. This topology does not have three copies per vBucket. To place 1 active and 2 Data replicas, **at least three eligible nodes running the Data Service** are needed.
 
-### 4.2. Một Data node có thể giữ nhiều vai trò
+### 4.2. One Data node running multiple services
 
-Node chạy cả Data + Query/Index vẫn tính là **một Data node**, không phải hai hoặc ba bản sao khác failure domain. Điều quan trọng là số **host độc lập** có thể giữ active/replica, không phải số lượng service trên một host.
+A node running Data + Query/Index still counts as **one Data node**, not two or three copies across distinct failure domains. What matters is the number of **independent hosts** able to hold actives/replicas, not the number of services on a single host.
 
-## 5. Bảng majority và giới hạn Sync Writes hiện hành
+## 5. Majority Table and Current Sync Writes Limits
 
-**Couchbase Server hiện hành hỗ trợ Sync Writes trên bucket với tối đa hai replica.** Tài liệu chính thức công bố:
+**Current Couchbase Server supports Sync Writes on buckets with up to two replicas.** Official documentation states:
 
-| Replica đã cấu hình | Tổng bản active + replica dự kiến | Số Data node cần để đạt majority | Khả năng Sync Writes |
+| Configured replicas | Expected total active + replica copies | Data nodes needed for majority | Sync Writes support |
 |---|---:|---:|---|
-| **0** | 1 | **1** | Có, nhưng không bảo vệ khi Data node duy nhất mất hẳn |
-| **1** | 2 | **2** | Có |
-| **2** | 3 | **2** | Có |
-| **3** | 4 | Không áp dụng | **Không hỗ trợ Sync Writes** |
+| **0** | 1 | **1** | Yes, but no protection if the sole Data node is completely lost |
+| **1** | 2 | **2** | Yes |
+| **2** | 3 | **2** | Yes |
+| **3** | 4 | Not applicable | **Sync Writes not supported** |
 
-Về trực giác, majority với `N` thành viên có thể hiểu:
+Intuitively, majority with `N` members can be understood as:
 
 ~~~text
 majority(N) = floor(N / 2) + 1
 ~~~
 
-Nhưng **không áp dụng công thức này để suy ra `3 replicas → quorum 3/4` là một cấu hình durable write được hỗ trợ**. Couchbase Server hiện hành giới hạn Sync Writes ở 0, 1 hoặc 2 replica. Nếu cố Sync Write trên bucket có ba replica, server có thể trả lỗi `EDurabilityImpossible`.
+However, **do not apply this formula to infer that `3 replicas → 3/4 quorum` is a supported durable write configuration**. Current Couchbase Server limits Sync Writes to 0, 1, or 2 replicas. Attempting a Sync Write on a bucket with three replicas may return `EDurabilityImpossible`.
 
-### 5.1. Vì sao 0 replica vẫn có “majority = 1”?
+### 5.1. Why does 0 replicas still have "majority = 1"?
 
-Vì 1/1 là majority về toán học. Tuy nhiên, khi toàn bộ dữ liệu của vBucket chỉ ở **một Data node**, đạt majority không cung cấp bản sao để failover nếu node đó mất hẳn.
+Because 1/1 is a mathematical majority. Yet when a vBucket's entire data resides on **one Data node**, reaching majority provides no replica to fail over to if that node is lost completely.
 
-Do vậy:
+Therefore:
 
-> **“Đạt majority” chỉ có ý nghĩa bảo vệ lỗi khi kết hợp với topology/replica thực tế.**
+> **"Reaching majority" only provides fault-tolerance meaning when combined with actual topology/replicas.**
 
-Nếu nghiệp vụ đòi sống qua mất một Data node, không dùng một replica-less bucket chỉ vì `MAJORITY` trả success.
+If the business requires surviving a Data node loss, never use a replica-less bucket just because `MAJORITY` returns success.
 
-### 5.2. Một replica: điều kiện 2/2
+### 5.2. One replica: 2/2 condition
 
-Giả sử active trên A, replica trên B:
+Suppose active is on A and replica is on B:
 
 ~~~text
 vBucket V42: active A + replica B
 
-Cần MAJORITY = 2 bản.
-A khỏe, B khỏe → có thể đáp ứng.
-B không khả dụng → chỉ A còn; 1/2 chưa đủ.
+Required MAJORITY = 2 copies.
+A healthy, B healthy → can satisfy.
+B unavailable → only A remains; 1/2 is not enough.
 ~~~
 
-Ứng dụng có thể vẫn đọc/ghi một số KV thông thường, nhưng **durable write `MAJORITY` cho vBucket bị ảnh hưởng không thể mặc định tiếp tục thành công** trong khi thiếu quorum.
+The application may still read/write certain regular KV operations, yet **`MAJORITY` durable writes for the affected vBucket cannot by default continue succeeding** while quorum is missing.
 
-### 5.3. Hai replica: điều kiện 2/3
+### 5.3. Two replicas: 2/3 condition
 
-Giả sử A active, B và C là replica:
+Suppose A is active, and B and C are replicas:
 
 ~~~text
 vBucket V42: active A + replica B + replica C
 
-Cần MAJORITY = 2 bản.
-A và B sẵn sàng, C tạm lỗi → có thể đủ 2.
-A và C sẵn sàng, B tạm lỗi → có thể đủ 2.
-Chỉ A còn → không đủ 2.
+Required MAJORITY = 2 copies.
+A and B available, C temporarily down → can reach 2.
+A and C available, B temporarily down → can reach 2.
+Only A remains → not enough for 2.
 ~~~
 
-Đây là **mô hình quorum logic**, không phải lời hứa mọi thao tác sẽ thành công sau mọi failover. Nếu active bị mất, replica cần được promote, cluster map và membership phải được cập nhật; trạng thái các durable write đang chờ có thể khác.
+This is a **logical quorum model**, not a promise that all operations will succeed after every failover. If active is lost, a replica must be promoted, and the cluster map and membership must update; the state of pending durable writes may differ.
 
-### 5.4. Hai replica có lợi gì so với một?
+### 5.4. What advantage do two replicas have over one?
 
-Với cùng majority=2, hai replica tạo cơ hội còn **hai trong ba** bản khi một replica không khả dụng. Điều này cải thiện khả năng đáp ứng quorum trong một số failure scenario. Nhưng đổi lại:
+With the same majority=2, two replicas leave **two out of three** copies available when one replica becomes unavailable. This improves the ability to satisfy quorum in some failure scenarios. In return:
 
-- Cần ít nhất **ba Data node** để bố trí đầy đủ.
-- Tăng sử dụng disk/memory và lưu lượng replication.
-- Cần thiết kế placement trên các failure domain khác nhau.
-- Vẫn không đảm bảo chịu mất **hai bản chứa majority** ngay sau commit trước khi bản thứ ba bắt kịp.
+- Requires at least **three Data nodes** for full placement.
+- Increases disk/memory usage and replication traffic.
+- Requires placement design across distinct failure domains.
+- Still does not guarantee surviving the loss of **the two copies holding the majority** right after commit before the third catches up.
 
-## 6. Kiến thức nền: Sync Write chỉ nhìn thấy bản đã commit
+## 6. Background: Sync Writes Expose Only Committed Copies
 
-Ở mức khái niệm, durable write có các giai đoạn chuẩn bị, xác nhận và commit. Khi một mutation vẫn đang pending và chưa đạt điều kiện cần thiết, những client khác không được xem nó như đã commit.
+Conceptually, a durable write has prepare, acknowledge, and commit stages. While a mutation is still pending and has not met required conditions, other clients must not observe it as committed.
 
 ~~~mermaid
 sequenceDiagram
@@ -215,118 +215,118 @@ sequenceDiagram
     participant B as Replica B
     App->>A: replace(orderId, MAJORITY)
     A->>B: Prepare/replicate pending mutation
-    Note over A,B: Chờ majority theo protocol
-    B-->>A: Xác nhận
-    Note over A,B: Điều kiện đạt và commit
-    A-->>App: MutationResult thành công
+    Note over A,B: Wait for majority per protocol
+    B-->>A: Acknowledge
+    Note over A,B: Conditions met and commit
+    A-->>App: Successful MutationResult
 ~~~
 
-Trong khi durable write chưa hoàn tất:
+While a durable write has not completed:
 
-- Đọc document có thể thấy **giá trị cũ đã commit**.
-- Mutation khác tới cùng key có thể gặp trạng thái `SYNC_WRITE_IN_PROGRESS`.
-- Nếu quá timeout hoặc failure khiến không thể hoàn tất, server có cơ chế abort/rollback theo protocol.
-- Nếu client mất kết nối đúng thời điểm bất định, kết quả có thể là **ambiguous**.
+- Reading the document may see the **previous committed value**.
+- Another mutation on the same key may encounter `SYNC_WRITE_IN_PROGRESS`.
+- If timeout or failure prevents completion, the server has abort/rollback mechanisms per protocol.
+- If the client loses connectivity at the uncertain moment, the outcome may be **ambiguous**.
 
-Như vậy không nên “tự thêm polling để chờ replica” trong Spring application. Hãy sử dụng **DurabilityLevel chính thức** và xử lý lỗi.
+Thus, do not "manually add polling to wait for replicas" in a Spring application. Use an **official `DurabilityLevel`** and handle errors properly.
 
-## 7. Chọn bucket type phù hợp level
+## 7. Choosing a Bucket Type Compatible with the Level
 
-Couchbase Server hiện hành phân biệt **Couchbase bucket** (có persistence) và **Ephemeral bucket** (lưu trên bộ nhớ, không có persistence thông thường như Couchbase bucket).
+Current Couchbase Server distinguishes **Couchbase buckets** (with persistence) and **Ephemeral buckets** (in-memory, without conventional persistence like Couchbase buckets).
 
 | Bucket type | `NONE` | `MAJORITY` | `MAJORITY_AND_PERSIST_TO_ACTIVE` | `PERSIST_TO_MAJORITY` |
 |---|---|---|---|---|
-| **Couchbase** | Theo default/policy | Hỗ trợ khi đủ điều kiện | Hỗ trợ khi đủ điều kiện | Hỗ trợ khi đủ điều kiện |
-| **Ephemeral** | Theo default/policy | Hỗ trợ khi đủ điều kiện | **Không hỗ trợ vì yêu cầu disk persistence** | **Không hỗ trợ vì yêu cầu disk persistence** |
+| **Couchbase** | Per default/policy | Supported when conditions met | Supported when conditions met | Supported when conditions met |
+| **Ephemeral** | Per default/policy | Supported when conditions met | **Not supported because it requires disk persistence** | **Not supported because it requires disk persistence** |
 
-Điều này liên quan trực tiếp đến thiết kế môi trường:
+This directly impacts environment design:
 
-- Session/cache có thể phù hợp Ephemeral trong một số use case nhưng phải chấp nhận semantics dữ liệu.
-- Order/payment cần persistence theo RPO nghiêm ngặt thường đòi Couchbase bucket có storage phù hợp.
-- Chỉ đổi `DurabilityLevel` ở client **không biến Ephemeral bucket thành Couchbase bucket**.
-- Một bucket có thể có minimum durability; mức đó cũng phải hợp lệ cho bucket type.
+- Sessions/caches may fit Ephemeral in certain use cases if those data semantics are accepted.
+- Orders/payments requiring persistence per strict RPO typically require a Couchbase bucket with suitable storage.
+- Changing `DurabilityLevel` on the client alone **does not turn an Ephemeral bucket into a Couchbase bucket**.
+- A bucket may have minimum durability; that level must also be valid for the bucket type.
 
-Các tính năng, edition và storage engine thực tế cần kiểm tra theo phiên bản Couchbase Server/Capella đã chọn.
+Actual features, editions, and storage engines must be verified against the chosen Couchbase Server/Capella version.
 
-## 8. Phân biệt ba thuộc tính có tên dễ nhầm
+## 8. Distinguishing Three Easily Confused Attributes
 
-Một trong những lỗi cấu hình nguy hiểm là đồng nhất **replica count**, **replica minimum** và **durability minimum**.
+One dangerous configuration mistake is equating **replica count**, **replica minimum**, and **durability minimum**.
 
-| Thuộc tính | Phạm vi | Ý nghĩa | Không nên hiểu là |
+| Attribute | Scope | Meaning | Should NOT be confused with |
 |---|---|---|---|
-| `replicaNumber` | **Bucket** | Số Data replicas mong muốn của mỗi vBucket | Số replica đã thực sự được đặt/khỏe |
-| `minReplicasCount` | **Cluster policy** cho việc tạo bucket mới | Số replica tối thiểu được phép cấu hình **cho bucket tạo sau khi đổi policy** | Bắt mọi bucket cũ tự tăng replica, hoặc yêu cầu Sync Write |
-| `durabilityMinLevel` | **Bucket** | Level durability tối thiểu của các mutation thuộc bucket | Số replica hoặc số Data node tối thiểu |
+| `replicaNumber` | **Bucket** | Desired number of Data replicas per vBucket | Number of replicas actually placed/healthy |
+| `minReplicasCount` | **Cluster policy** for creating new buckets | Minimum allowed replica setting **for buckets created after the policy change** | Forcing existing buckets to auto-increase replicas, or requiring Sync Writes |
+| `durabilityMinLevel` | **Bucket** | Minimum durability level for mutations in the bucket | Minimum replica count or Data node count |
 
-### 8.1. `minReplicasCount` có thể gây bẫy với Sync Writes
+### 8.1. `minReplicasCount` can create a trap with Sync Writes
 
-Couchbase Server có policy tối thiểu số replica cho bucket mới, `minReplicasCount`, có thể nhận các giá trị trong phạm vi server hỗ trợ. Nếu tổ chức đặt minimum replica bằng **3** để tăng sao chép cho những bucket mới, thì bucket mới với ba replica **không thể dùng Sync Writes** theo giới hạn hiện hành.
+Couchbase Server has a minimum replica policy for new buckets, `minReplicasCount`, which can accept values within server-supported bounds. If an organization sets minimum replicas to **3** to increase replication for new buckets, then newly created three-replica buckets **cannot use Sync Writes** under current limits.
 
-Đây là hai quyết định khác nhau, phải phối hợp: **số bản sao nhiều hơn không phải lúc nào cũng tương thích với cơ chế durability đang chọn**.
+These are two separate decisions that must be coordinated: **more copies are not always compatible with the chosen durability mechanism**.
 
-### 8.2. Policy cluster không tự sửa bucket đã có
+### 8.2. Cluster policy does not auto-modify existing buckets
 
-Theo REST docs, thay `minReplicasCount` ảnh hưởng **bucket được tạo sau đó**; bucket hiện có không tự bị sửa theo policy mới.
+Per REST docs, changing `minReplicasCount` affects **subsequently created buckets**; existing buckets are not automatically altered to match the new policy.
 
-Ví dụ:
+Example:
 
 ~~~text
-Hôm qua:
-  bucket commerce đã có replicaNumber=1
+Yesterday:
+  bucket commerce already had replicaNumber=1
 
-Hôm nay:
+Today:
   cluster minReplicasCount=2
 
-Kết quả:
-  commerce không tự đổi thành replicaNumber=2.
-  Các bucket được tạo mới phải thỏa minimum=2.
+Result:
+  commerce does not automatically change to replicaNumber=2.
+  Newly created buckets must satisfy minimum=2.
 ~~~
 
-### 8.3. Policy bucket không tạo thêm bản sao
+### 8.3. Bucket policy does not create extra copies
 
-Nếu `durabilityMinLevel=persistToMajority` nhưng bucket thiếu replica hoặc disk không đáp ứng, policy không “tự tạo” điều kiện thành công. Mutation có thể lỗi hoặc timeout. Cần đủ topology, storage và network thực tế.
+If `durabilityMinLevel=persistToMajority` yet the bucket lacks replicas or disks cannot keep up, the policy does not "magically create" success conditions. Mutations may fail or time out. Actual topology, storage, and networking are required.
 
-## 9. Minimum durability và effective level
+## 9. Minimum Durability and Effective Level
 
-Couchbase Server cho phép đặt minimum durability ở bucket; các mutation Java SDK cũng có thể chỉ rõ level. **Server thực thi level mạnh hơn** giữa yêu cầu client và mức tối thiểu của bucket khi áp dụng.
+Couchbase Server allows setting minimum durability at the bucket; Java SDK mutations can also specify a level. **The server enforces the stronger level** between the client request and the bucket minimum when applicable.
 
-| SDK / Spring Data yêu cầu | Bucket minimum | Mức hiệu lực cần đánh giá |
+| SDK / Spring Data request | Bucket minimum | Effective level to evaluate |
 |---|---|---|
-| `NONE` | `MAJORITY` | Ít nhất `MAJORITY` |
+| `NONE` | `MAJORITY` | At least `MAJORITY` |
 | `MAJORITY` | `NONE` | `MAJORITY` |
 | `MAJORITY` | `PERSIST_TO_MAJORITY` | `PERSIST_TO_MAJORITY` |
 | `PERSIST_TO_MAJORITY` | `MAJORITY` | `PERSIST_TO_MAJORITY` |
 
-Mức mạnh hơn không thay thế điều kiện replica. **Một bucket có 1 replica và chỉ active còn khỏe không thể đạt 2/2 về quorum** trong điều kiện bình thường, dù minimum level đã được đặt.
+A stronger level does not replace replica conditions. **A bucket with 1 replica and only active healthy cannot reach 2/2 quorum** under normal conditions, even if a minimum level is set.
 
-### 9.1. Vì sao minimum level ở bucket cần review cùng ứng dụng?
+### 9.1. Why should bucket minimum levels be reviewed with applications?
 
-Một bucket có thể có nhiều collection và service dùng chung:
+A bucket may hold multiple collections shared across services:
 
 ~~~text
 commerce
 ├── sales.orders      (business critical)
-├── sales.sessions    (có thể tái tạo)
-└── catalog.cache     (tạm thời)
+├── sales.sessions    (regenerable)
+└── catalog.cache     (temporary)
 ~~~
 
-Nếu minimum durability mạnh áp dụng toàn bucket, mutation session/cache cũng có thể phải chờ mức mạnh đó. Có thể dẫn tới p99 latency và lỗi ghi nhiều hơn khi replica suy giảm. Ngược lại, nếu chỉ dùng per-operation config, một đường code quên truyền option có thể dùng mức yếu hơn.
+If a strong minimum durability applies bucket-wide, session/cache mutations may also have to wait for that strong level. This can cause higher p99 latency and more write failures when replicas degrade. Conversely, relying solely on per-operation configuration risks a code path forgetting to pass the option and using a weaker level.
 
-Quyết định giữa **bucket minimum** và **per-operation** phụ thuộc rủi ro dữ liệu, số service, workload và quy trình review.
+Deciding between **bucket minimum** and **per-operation** depends on data risk, service count, workloads, and code review processes.
 
-## 10. Khi nào cần ít nhất 2 hoặc 3 Data nodes?
+## 10. When Do You Need at Least 2 or 3 Data Nodes?
 
-### 10.1. Lab một Data node
+### 10.1. Single Data-node lab
 
 ~~~text
 Node A: Data Service
 Bucket: replicaNumber=0
-Durability: MAJORITY có thể đạt 1/1 theo semantics hỗ trợ
+Durability: MAJORITY can reach 1/1 per supported semantics
 ~~~
 
-Phù hợp để học API nhưng **không mô phỏng khả năng sống sót sau mất Data node**. Nếu node/hạ tầng duy nhất mất hoàn toàn, không có bản để promote.
+Good for learning the API, yet **does not simulate surviving a Data node loss**. If the sole node/host is completely lost, there is no copy to promote.
 
-### 10.2. Lab hai Data nodes
+### 10.2. Two Data-node lab
 
 ~~~text
 Node A: Data Service
@@ -335,9 +335,9 @@ Bucket: replicaNumber=1
 Durability majority: 2/2
 ~~~
 
-Có bản sao phục vụ failover, nhưng nếu A hoặc B không còn khả dụng với vBucket liên quan, durable writes yêu cầu majority có thể bị chặn. Và **automatic failover còn có các điều kiện cluster riêng**; không mặc định cluster hai node sẽ tự failover như ba node.
+Provides a replica for failover, yet if A or B becomes unavailable for the relevant vBucket, durable writes requiring majority may be blocked. Also, **automatic failover has its own cluster conditions**; do not assume a two-node cluster auto-fails over like a three-node cluster.
 
-### 10.3. Lab ba Data nodes
+### 10.3. Three Data-node lab
 
 ~~~text
 Node A: Data Service
@@ -347,23 +347,23 @@ Bucket: replicaNumber=2
 Durability majority: 2/3
 ~~~
 
-Cung cấp thêm một bản so với cấu hình một replica, có thể đạt quorum khi mất khả dụng một trong các bản trong một số tình huống. Tuy nhiên, trong production vẫn cần lưu ý:
+Provides an extra copy compared to a one-replica setup, allowing quorum to be met when one copy becomes unavailable in certain scenarios. Still, in production note:
 
-- Data node đủ CPU, RAM, disk, network để chịu **N-1 load**.
-- Active/replica được đặt ở những failure domain phù hợp.
-- Auto-failover settings không loại bỏ cả majority chứa mutation mới commit.
-- Rebalance hoàn tất sau thay topology để khôi phục distribution.
-- Latency và error rate có thể tăng trong maintenance/failure.
+- Data nodes must have enough CPU, RAM, disk, and network to handle **N-1 load**.
+- Active/replicas must be placed in appropriate failure domains.
+- Auto-failover settings must not remove an entire majority holding newly committed mutations.
+- Rebalance must finish after topology changes to restore distribution.
+- Latency and error rates may rise during maintenance/failures.
 
-### 10.4. Một node nhiều service không tăng số bản Data
+### 10.4. One node with multiple services does not increase Data copies
 
-Ví dụ A chạy Data+Query+Index, B chạy Data+Index, C chỉ Query: cluster có ba node nhưng **hai Data nodes**, nên không có ba host Data riêng cho 2 replicas của vBucket. Cần kiểm tra service assignment, không chỉ số ô hiển thị trên dashboard.
+For example, A runs Data+Query+Index, B runs Data+Index, and C runs Query only: the cluster has three nodes yet **two Data nodes**, so there are not three distinct Data hosts for 2 vBucket replicas. Check service assignments, not just node boxes on a dashboard.
 
-## 11. Server Groups và failure domains
+## 11. Server Groups and Failure Domains
 
-Một active và replica đặt trên **các Data nodes khác nhau** giúp chống lỗi của một node. Nhưng nếu cả hai cùng rack hoặc cùng vùng nguồn điện, một lỗi tập trung có thể mất cả hai.
+Placing active and replica on **different Data nodes** protects against single-node failure. Yet if both share the same rack or power source, a localized outage can knock out both.
 
-Couchbase Server hỗ trợ **Server Groups** để nâng cao awareness về failure domain. Theo tài liệu, active/replica của cùng vBucket có thể được đặt trên các nhóm riêng khi cấu hình phù hợp.
+Couchbase Server supports **Server Groups** to improve failure-domain awareness. Per documentation, active/replicas of the same vBucket can be placed across separate groups when properly configured.
 
 ~~~mermaid
 flowchart LR
@@ -376,143 +376,143 @@ flowchart LR
     G1 -->|"Replication"| G3
 ~~~
 
-Với 2 replicas, lý tưởng cần đủ các nhóm/failure domains phù hợp để đặt **mỗi bản ở vị trí độc lập**, trong phạm vi tính năng và topology được hỗ trợ.
+With 2 replicas, ideally have enough matching groups/failure domains to place **each copy in an independent location**, within supported features and topology.
 
-### 11.1. Đặt replica theo zone chưa đủ để có DR liên vùng
+### 11.1. Zone-aware replicas alone are not cross-region DR
 
-Server Groups tăng khả năng chống lỗi khu vực/host trong một cluster, nhưng không tự tạo **backup lịch sử**, transaction liên vùng hoặc zero-RPO DR. Khi mất toàn khu vực chứa cluster hoặc xóa nhầm dữ liệu, cần backup/restore, replication liên cluster/XDCR theo khả năng và diễn tập.
+Server Groups improve resilience against host/zone failures inside a single cluster, yet do not create **historical backups**, cross-region transactions, or zero-RPO DR. For losing an entire cluster zone or accidental deletion, you need backup/restore, cross-cluster replication/XDCR as supported, and drills.
 
-### 11.2. Cấu hình groups không thay majority
+### 11.2. Configuring groups does not change majority
 
-Dù active/replica nằm trên ba zone, với 2 replicas majority vẫn là **2** theo cấu hình. Server Groups tác động đến **loại lỗi độc lập có thể chịu**; nó không tự sửa quorum formula.
+Even if active/replicas span three zones, with 2 replicas the majority remains **2** per configuration. Server Groups affect **which independent failures can be tolerated**; they do not rewrite the quorum formula.
 
-### 11.3. Sizing có ảnh hưởng đến độ bền ghi
+### 11.3. Sizing affects write durability
 
-Nếu một nhóm chứa quá ít Data nodes, replica placement có thể tạo áp lực CPU/memory/disk và replication traffic không cân bằng. Một durable write `PERSIST_TO_MAJORITY` phải chờ storage ở số bản yêu cầu, nên bottleneck ở nhóm nhỏ có thể làm p99 tăng.
+If one group has too few Data nodes, replica placement can create uneven CPU/memory/disk pressure and replication traffic. A `PERSIST_TO_MAJORITY` durable write must wait on storage at the required copies, so a bottleneck in a small group can drive up p99.
 
-## 12. Kiểm tra Data replica, không nhầm Index replica
+## 12. Check Data Replicas, Do Not Confuse Them with Index Replicas
 
-Số bản liên quan durability là **Data replicas của bucket**. Những khái niệm khác không thay đổi số bản dữ liệu đang tham gia Sync Writes:
+The copy count relevant to durability is **the bucket's Data replicas**. Other concepts do not change the number of data copies participating in Sync Writes:
 
-| Cơ chế | Mục đích | Có tính vào majority Data durability không? |
+| Mechanism | Purpose | Counted toward Data durability majority? |
 |---|---|---|
-| Data vBucket replica | Sao chép document theo vBucket | **Có**, theo semantics và trạng thái |
-| GSI index replica | Bảo vệ availability của secondary index | **Không** |
-| View index replica (nếu dùng) | Bản sao cho hệ thống view index | **Không** |
-| XDCR sang cluster khác | Sao chép bất đồng bộ liên cluster | **Không** |
-| Backup snapshot | Khôi phục trạng thái từ điểm lưu | **Không** |
-| Client retry | Thử lại operation sau lỗi | **Không** |
+| Data vBucket replica | Replicates documents per vBucket | **Yes**, per semantics and state |
+| GSI index replica | Protects secondary index availability | **No** |
+| View index replica (if used) | Copy for the view index system | **No** |
+| XDCR to another cluster | Asynchronous cross-cluster replication | **No** |
+| Backup snapshot | Restores state from a saved point | **No** |
+| Client retry | Retries operation after error | **No** |
 
-Ví dụ một cluster có 1 Data replica và 2 index replicas vẫn cần **2 Data copies** để đạt `MAJORITY` trên một vBucket có 1 replica; index replicas không thể xác nhận mutation thay Data node.
+For instance, a cluster with 1 Data replica and 2 index replicas still needs **2 Data copies** to satisfy `MAJORITY` on a 1-replica vBucket; index replicas cannot acknowledge mutations on behalf of Data nodes.
 
-## 13. Thay số replica hoặc node cần rebalance và kiểm tra lại
+## 13. Changing Replica or Node Counts Requires Rebalance and Re-verification
 
-Couchbase Server cho phép chỉnh `replicaNumber` của bucket. Thay số bản mong muốn có thể đòi **rebalance** để bố trí vBucket mới hoặc phân phối lại.
+Couchbase Server lets you modify a bucket's `replicaNumber`. Changing the desired copy count may require a **rebalance** to lay out or redistribute vBuckets.
 
-Các bước kiểm tra có thể dùng trong review thay đổi:
+Checklist items for change reviews:
 
-1. Chụp trạng thái trước: danh sách Data nodes, server groups, bucket replica setting, vBucket availability.
-2. Xác nhận đủ node/capacity cho số replica dự kiến.
-3. Review bucket type, minimum durability và conflict với mức 3 replicas.
-4. Chọn maintenance window và dự trù chi phí data movement.
-5. Thực hiện theo runbook của DBA/SRE, không thao tác bừa trên production.
-6. Theo dõi rebalance tiến độ, active/replica vBuckets, KV p95/p99 và durability errors.
-7. Khi rebalance hoàn tất, xác nhận **số bản thực tế** và failure-domain placement.
-8. Chạy smoke/integration tests write theo level và kiểm tra không còn under-replicated vBuckets.
+1. Capture pre-change state: Data node list, server groups, bucket replica setting, vBucket availability.
+2. Confirm sufficient nodes/capacity for the planned replica count.
+3. Review bucket type, minimum durability, and the 3-replica Sync Writes conflict.
+4. Pick a maintenance window and budget for data movement cost.
+5. Execute following DBA/SRE runbooks; never improvise changes in production.
+6. Monitor rebalance progress, active/replica vBuckets, KV p95/p99, and durability errors.
+7. Once rebalance finishes, verify **actual copy counts** and failure-domain placement.
+8. Run smoke/integration write tests at the required level and verify zero under-replicated vBuckets remain.
 
-### 13.1. “Đổi replica count thành công” không phải “tất cả bản đã khỏe”
+### 13.1. "Changing replica count succeeded" does not mean "all copies are healthy"
 
-Theo tài liệu REST, khi thiếu node, Couchbase có thể chỉ bố trí **maximum số bản có thể** rồi đợi thêm node. Vì vậy kiểm tra response của thao tác quản trị hoặc UI setting chưa đủ. Cần kiểm tra cluster map/replica status sau rebalance.
+Per REST docs, when nodes are insufficient, Couchbase may place only the **maximum possible number of copies** and wait for more nodes. Checking an admin operation's response or UI setting is not enough. Verify the cluster map/replica status after rebalance.
 
-### 13.2. Rebalance và durable writes
+### 13.2. Rebalance and durable writes
 
-Couchbase duy trì phục vụ thao tác trong rebalance, nhưng có trường hợp hiếm khi một active vBucket được chuyển đúng lúc durable write đang chạy, client nhận **ambiguous result**. Ứng dụng phải xử lý như kết quả chưa xác minh, không tự tạo ID khác để thử lại.
+Couchbase continues serving operations during rebalance, yet in rare cases when an active vBucket moves right while a durable write is in flight, the client may receive an **ambiguous result**. The application must treat it as unverified rather than generating a new ID to retry.
 
-## 14. Failover: bảo toàn majority mới là mục tiêu
+## 14. Failover: Preserving the Majority Is the Goal
 
-Khi active node bị lỗi, cluster có thể promote replica phù hợp thành active. Cơ chế này hỗ trợ availability, nhưng những bảo đảm durable write còn phụ thuộc **bản sao nào giữ mutation** và hành vi failover.
+When an active node fails, the cluster can promote an eligible replica to active. This helps availability, yet durable write guarantees still depend on **which copies hold the mutation** and failover behavior.
 
-### 14.1. Một majority vừa commit có thể chưa tới replica thứ ba
+### 14.1. A newly committed majority may not have reached the third replica yet
 
-Ví dụ bucket với 2 replicas:
+Example bucket with 2 replicas:
 
 ~~~text
-A: active, đã có mutation M
-B: replica, đã có mutation M
-C: replica, chưa kịp nhận M
+A: active, has mutation M
+B: replica, has mutation M
+C: replica, has not received M yet
 
 MAJORITY = 2 (A + B)
-Client được báo durable write success.
+Client received durable write success.
 ~~~
 
-Nếu **cả A và B** bị failover trước khi C nhận M, dữ liệu có thể mất dù M đã từng được xác nhận majority. Đây là giới hạn được tài liệu Couchbase mô tả; **majority bảo vệ trước một số lỗi được định nghĩa, không phải mọi chuỗi nhiều node failover**.
+If **both A and B** are failed over before C receives M, data can be lost even though M previously reached majority acknowledgment. Couchbase documentation describes this limitation; **majority protects against defined failures, not every sequence of multi-node failovers**.
 
-### 14.2. Auto-failover và việc bảo vệ majority
+### 14.2. Auto-failover and preserving majority
 
-Couchbase Server Enterprise Edition cung cấp cơ chế kiểm soát auto-failover như:
+Couchbase Server Enterprise Edition provides auto-failover controls such as:
 
-- `maxCount`: giới hạn số lần/node auto-failover liên tiếp trước khi cần can thiệp quản trị.
-- `failoverPreserveDurabilityMajority`: ngăn auto-failover một Data node nếu có thể làm mất bảo đảm durable writes.
+- `maxCount`: limits consecutive auto-failovers/nodes before admin intervention is required.
+- `failoverPreserveDurabilityMajority`: prevents auto-failing over a Data node if doing so could lose durable write guarantees.
 
-Theo docs, cấu hình preserve-durable-writes áp giới hạn riêng cho **Data nodes** và có thể nghiêm ngặt hơn về failover để bảo vệ dữ liệu. Tùy chính sách, nó có thể **giảm availability tạm thời** bằng cách từ chối một failover đáng ngại.
+Per docs, the preserve-durable-writes setting applies specific restrictions to **Data nodes** and can be stricter about failover to protect data. Depending on policy, it may **temporarily reduce availability** by declining an unsafe failover.
 
-### 14.3. Trade-off giữa availability và dữ liệu mới commit
+### 14.3. Trade-off between availability and newly committed data
 
-| Chọn chính sách | Lợi ích | Rủi ro/chi phí |
+| Policy choice | Benefit | Risk/cost |
 |---|---|---|
-| Tích cực failover node lỗi | Có thể phục hồi khả năng phục vụ nhanh | Nếu failover nhiều bản chứa majority trước replication hoàn tất, có thể mất mutation |
-| Giới hạn auto-failover | Giữ được nhiều bản chứa mutation hơn | Một số node lỗi vẫn không được auto-failover |
-| Bật preserve durability majority | Ưu tiên không làm mất các bản giữ durable write | Có thể ngăn một số failover cần cho availability |
-| Manual failover thiếu review | Có thể can thiệp khẩn cấp | Có thể loại bỏ nhầm bản cuối chứa mutation mới |
+| Aggressively fail over faulty nodes | Can restore serving capability quickly | Failing over multiple majority-holding copies before replication finishes can lose mutations |
+| Limit auto-failover | Preserves more mutation-holding copies | Some failed nodes remain un-failed-over automatically |
+| Enable preserve durability majority | Prioritizes not losing copies holding durable writes | May block certain failovers needed for availability |
+| Unreviewed manual failover | Allows emergency intervention | May accidentally remove the last copy holding recent mutations |
 
-Đừng dựa vào một setting để khẳng định “không bao giờ mất dữ liệu”. Cần lập runbook cụ thể và diễn tập theo failure scenarios.
+Never rely on one setting to claim "never lose data." Build concrete runbooks and drill failure scenarios.
 
-## 15. Khi đa số không khả dụng: không hạ yêu cầu một cách âm thầm
+## 15. When Majority Is Unavailable: Never Silently Downgrade Requirements
 
-Nếu cluster không thể tạo majority, một durable write có thể lỗi hoặc có outcome ambiguous. Việc giảm level trong code ngay khi exception xuất hiện là thay đổi điều kiện mà API hứa với nghiệp vụ.
+If the cluster cannot form a majority, a durable write may fail or yield an ambiguous outcome. Lowering the level in code as soon as an exception occurs changes the contract the API promised the business.
 
-Couchbase Server hiện hành có tùy chọn đặc biệt `durabilityImpossibleFallback` ở bucket, với các giá trị kiểu `disabled` hoặc `fallbackToActiveAck` trong REST API. Khi bật fallback trong trường hợp được hỗ trợ, server có thể báo success dựa trên active ack dù majority không khả dụng.
+Current Couchbase Server provides a special bucket option `durabilityImpossibleFallback`, with REST API values such as `disabled` or `fallbackToActiveAck`. When fallback is enabled in supported cases, the server may report success based on active ack even when majority is unavailable.
 
-### 15.1. Fallback là tình huống suy giảm bảo đảm
+### 15.1. Fallback is a degraded-guarantee state
 
-Ví dụ bucket có một replica; một node failover khiến thiếu majority. Với fallback:
+Suppose a bucket has one replica; a node failover leaves majority unavailable. With fallback:
 
-- API có thể nhận báo success khi chỉ active đáp ứng.
-- Nhưng ghi được báo success lúc này **không còn có bảo đảm majority** như khi không suy giảm.
-- Những transaction dựa trên durable writes cũng bị ảnh hưởng về bảo đảm.
-- Phải xem đây là **thay đổi rủi ro dữ liệu**, không chỉ bật một công tắc “fix availability”.
+- The API may receive success when only active responds.
+- However, writes reporting success now **no longer carry majority guarantees** as in normal operation.
+- Transactions relying on durable writes also experience degraded guarantees.
+- Treat this as a **data-risk change**, not simply flipping a switch to "fix availability."
 
-Nên giữ mặc định **disabled** trừ khi quy trình tổ chức cho phép ngoại lệ, có owner RPO, cảnh báo, thời hạn áp dụng, reconciliation và cách tắt lại.
+Keep **disabled** by default unless organizational processes approve an exception with an RPO owner, alerts, a time limit, reconciliation, and a plan to turn it back off.
 
-### 15.2. Khi nào không có “khả năng cứu” bằng fallback?
+### 15.2. When can fallback NOT "save" operations?
 
-Nếu active owner của vBucket cũng không thể phục vụ hoặc cluster không có đường định tuyến Data Service hợp lệ, không thể suy ra fallback sẽ giúp mọi thao tác thành công. Đây là cơ chế ngoại lệ của điều kiện majority, **không phải giải pháp cho mọi sự cố hạ tầng**.
+If the vBucket's active owner is also unable to serve or the cluster lacks a valid Data Service route, you cannot assume fallback will make all operations succeed. It is an exceptional mechanism for majority conditions, **not a cure-all for infrastructure outages**.
 
-## 16. Couchbase Server tự quản lý và Capella: khác trách nhiệm, cùng yêu cầu
+## 16. Self-Managed Couchbase Server vs. Capella: Different Responsibilities, Same Requirements
 
-Dù dùng **Couchbase Server self-managed** hay **Couchbase Capella**, logic ứng dụng vẫn phải xác định yêu cầu durability và xử lý lỗi. Khác biệt chính nằm ở **ai cấu hình và vận hành cluster**.
+Whether running **self-managed Couchbase Server** or **Couchbase Capella**, application logic must still specify durability requirements and handle errors. The main difference is **who configures and operates the cluster**.
 
-| Công việc | Server tự quản lý | Capella |
+| Task | Self-managed Server | Capella |
 |---|---|---|
-| Số Data nodes và placement | DBA/SRE chủ động thiết kế, vận hành | Chọn cấu hình/tier/deployment được dịch vụ hỗ trợ |
-| Replica count trên bucket | DBA/SRE có quyền cấu hình theo phiên bản | Qua công cụ/API/tùy chọn mà deployment cung cấp |
-| Server Groups/failure domain | Nhóm vận hành cấu hình theo topology | Phụ thuộc mô hình HA và khả năng dịch vụ |
-| Rebalance/failover | DBA/SRE xử lý theo runbook | Nhà cung cấp quản lý nhiều tác vụ, ứng dụng vẫn theo dõi ảnh hưởng |
+| Data node count and placement | DBA/SRE proactively designs and operates | Choose service-supported configuration/tier/deployment |
+| Bucket replica count | DBA/SRE has permissions per version | Via tools/APIs/options exposed by deployment |
+| Server Groups/failure domains | Operations configures per topology | Depends on HA model and service capabilities |
+| Rebalance/failover | DBA/SRE executes per runbook | Provider manages many tasks; app still monitors impact |
 | Durability per mutation | Java SDK/Spring Data code | Java SDK/Spring Data code |
-| Minimum bucket durability | Chính sách bucket do admin quản lý | Theo tính năng và quyền của deployment |
-| Backup/RPO/RTO | Tự tổ chức và diễn tập | Chọn policy hỗ trợ, vẫn phải kiểm chứng restore |
+| Minimum bucket durability | Admin-managed bucket policy | Per deployment features and permissions |
+| Backup/RPO/RTO | Self-organized and drilled | Select supported policies; still must verify restores |
 
-Không mặc định mọi Capella deployment có cùng số replica, region, tính năng HA hoặc quyền chỉnh sâu; cần kiểm tra khả năng **được cung cấp cho tier hiện tại**.
+Do not assume every Capella deployment has identical replica counts, regions, HA features, or deep settings; verify what is **provided for your current tier**.
 
-### 16.1. Nguyên tắc quan trọng khi chuyển môi trường
+### 16.1. Key rule when switching environments
 
-Một ứng dụng dùng `MAJORITY` trên self-managed cluster 3 Data nodes với 2 replicas không thể chỉ đổi connection string sang deployment khác rồi coi **mức bảo vệ và khả năng ghi trong sự cố đã tương đương**.
+An application using `MAJORITY` on a self-managed 3-Data-node cluster with 2 replicas cannot simply swap the connection string to another deployment and assume **protection and failure-time write capability are equivalent**.
 
-Phải đối chiếu bucket type, replica settings, placement/failure domains, minimum durability, Java SDK version, latency và support matrix.
+Verify bucket type, replica settings, placement/failure domains, minimum durability, Java SDK version, latency, and support matrix.
 
-## 17. Spring Boot và Spring Data Couchbase: cấu hình đúng keyspace
+## 17. Spring Boot and Spring Data Couchbase: Configuring the Right Keyspace
 
-Ví dụ cấu hình `application.yml` trong Spring Boot hiện đại:
+Modern Spring Boot `application.yml` configuration example:
 
 ~~~yaml
 spring:
@@ -525,9 +525,9 @@ spring:
       bucket-name: "${CB_BUCKET}"
 ~~~
 
-Trong cấu hình thật, các placeholder được cung cấp qua môi trường hoặc secret manager. Không commit credentials trong source code. Với endpoint TLS, scheme có thể là `couchbases://` theo cấu hình cluster/Capella và truststore phù hợp.
+In real configurations, placeholders are injected via environment variables or a secret manager. Never commit credentials in source code. For TLS endpoints, the scheme may be `couchbases://` per cluster/Capella config with an appropriate truststore.
 
-### 17.1. Entity mặc định yêu cầu majority
+### 17.1. Entity defaulting to majority
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -552,7 +552,7 @@ public class OrderDocument {
     private String status;
     private Long total;
 
-    // Constructor và accessors được lược bỏ.
+    // Constructor and accessors omitted.
 }
 ~~~
 
@@ -570,22 +570,22 @@ public interface OrderRepository
 OrderDocument saved = orderRepository.save(order);
 ~~~
 
-Khi đường repository dùng metadata của entity, `@Document(durabilityLevel = MAJORITY)` mô tả yêu cầu mặc định. **Nhưng nó không tự thay số replica** trên bucket và không tạo Data node. Vì vậy:
+When the repository path uses entity metadata, `@Document(durabilityLevel = MAJORITY)` states the default requirement. **However, it does not change replica count** on the bucket and does not create Data nodes. Therefore:
 
-- Nếu bucket có 0 replicas, majority chỉ có 1 bản, không tự bảo vệ mất Data node.
-- Nếu bucket có 1 replica nhưng node giữ bản đó offline, write majority có thể không hoàn tất.
-- Nếu bucket có 3 replicas, Sync Writes không được hỗ trợ theo giới hạn hiện hành dù annotation vẫn hợp lệ Java.
-- Nếu bucket có minimum durability mạnh hơn, server áp chính sách hiệu lực đó.
+- If the bucket has 0 replicas, majority is only 1 copy, providing no Data-node loss protection.
+- If the bucket has 1 replica yet the node holding it is offline, majority writes may fail to complete.
+- If the bucket has 3 replicas, Sync Writes are unsupported per current limits even though the annotation is valid Java.
+- If the bucket has a stronger minimum durability, the server enforces that effective policy.
 
-`@Version`/CAS có tác dụng **phát hiện ghi dựa trên phiên bản cũ**, không phải xác nhận replication hoặc persistence.
+`@Version`/CAS serves to **detect writes based on stale versions**, not to confirm replication or persistence.
 
-### 17.3. Đừng xử lý bằng cách “bật durability trong mọi query”
+### 17.3. Do not "fix" by enabling durability on every query
 
-`@Document(durabilityLevel = ...)` liên quan **mutation**. SQL++ `findByStatus` đi qua Query/Index Service và có **scan consistency** riêng. Không chọn một durability level để khắc phục vấn đề index lag hoặc truy vấn thiếu GSI.
+`@Document(durabilityLevel = ...)` relates to **mutations**. SQL++ `findByStatus` goes through the Query/Index Service and has its own **scan consistency**. Never pick a durability level to fix index lag or missing GSI queries.
 
-## 18. Java SDK: mutation với DurabilityLevel
+## 18. Java SDK: Mutations with DurabilityLevel
 
-Dưới đây là ví dụ Java SDK 3.x. Giả định `orders` là `com.couchbase.client.java.Collection` trỏ tới `commerce.sales.orders`.
+Below is a Java SDK 3.x example. Assume `orders` is a `com.couchbase.client.java.Collection` pointing to `commerce.sales.orders`.
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -607,9 +607,9 @@ MutationResult result = orders.insert(
 );
 ~~~
 
-Lựa chọn `insert` thay `upsert` không phải vì durability, mà vì **create-only**. Nếu document ID đã tồn tại, ứng dụng cần kiểm tra liệu nó có khớp business command trước hay không.
+Choosing `insert` over `upsert` is not because of durability, but for **create-only** semantics. If the document ID already exists, the application must verify whether it matches the previous business command.
 
-### 18.1. Replace với CAS và persistence trên active
+### 18.1. Replace with CAS and active persistence
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -619,7 +619,7 @@ var previous = orders.get(orderId);
 var oldBody = previous.contentAsObject();
 
 if (!"NEW".equals(oldBody.getString("status"))) {
-    throw new IllegalStateException("Order không còn ở trạng thái NEW");
+    throw new IllegalStateException("Order is no longer in NEW status");
 }
 
 var next = oldBody.put("status", "PAID");
@@ -633,13 +633,13 @@ var saved = orders.replace(
 );
 ~~~
 
-Đoạn code minh họa **CAS** và **durability** là hai lựa chọn độc lập:
+The snippet shows **CAS** and **durability** are two independent options:
 
-- CAS kiểm tra không có writer khác đổi order sau lần đọc.
-- Durability yêu cầu điều kiện majority/persistence theo level.
-- Validation kiểm tra business invariant, cần logic nghiệp vụ đầy đủ hơn trong ứng dụng thực tế.
+- CAS checks that no other writer changed the order since it was read.
+- Durability requires majority/persistence conditions per the level.
+- Validation checks business invariants, which require fuller business logic in real applications.
 
-### 18.2. Persistence trên majority
+### 18.2. Persistence across majority
 
 ~~~java
 import static com.couchbase.client.java.kv.UpsertOptions.upsertOptions;
@@ -655,23 +655,23 @@ orders.upsert(
 );
 ~~~
 
-Ví dụ này yêu cầu bucket type/storage engine và replica topology hỗ trợ. `upsert` có thể thay body đã tồn tại, nên dùng cho checkpoint khi nghiệp vụ cho phép; không dùng tùy tiện cho create-once.
+This example requires a supporting bucket type/storage engine and replica topology. `upsert` can replace an existing body, so use it for checkpoints when business logic permits; never use it carelessly for create-once.
 
-### 18.3. Điều kiện hạ tầng vẫn quyết định thành công
+### 18.3. Infrastructure conditions still govern success
 
-Code với `PERSIST_TO_MAJORITY` không thể bắt disk của replica hoàn tất nếu:
+Code with `PERSIST_TO_MAJORITY` cannot force replica disks to complete if:
 
-- Replica chưa được đặt trên một Data node hoạt động.
-- Storage không hỗ trợ persistence level.
-- Network replication bị gián đoạn.
-- Data Service đang quá tải hoặc cluster thiếu majority.
-- Bucket không hỗ trợ Sync Writes với số replica hiện tại.
+- A replica is not placed on an active Data node.
+- Storage does not support persistence levels.
+- Replication networking is disrupted.
+- The Data Service is overloaded or the cluster lacks majority.
+- The bucket does not support Sync Writes with its current replica count.
 
-Khi đó ứng dụng phải xử lý lỗi, không coi compile thành công là đáp ứng RPO.
+In those cases the application must handle the error, rather than treating successful compilation as meeting RPO.
 
-## 19. CouchbaseTemplate override theo use case
+## 19. CouchbaseTemplate Override by Use Case
 
-Spring Data Couchbase fluent template hỗ trợ chỉ định durability cho operation trong các phiên bản phù hợp:
+The Spring Data Couchbase fluent template supports specifying durability per operation in compatible versions:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -694,27 +694,27 @@ public class CriticalOrderWriter {
 }
 ~~~
 
-Giả sử default entity là `MAJORITY`, operation này yêu cầu level khác. Tuy vậy:
+Assuming the entity default is `MAJORITY`, this operation requests a different level. Even so:
 
-- `upsertById` có semantics tạo-hoặc-thay, không tự chống duplicate.
-- `withDurability` chỉ điều chỉnh **mutation hiện tại** theo API, không sửa bucket `replicaNumber`.
-- Minimum durability tại bucket vẫn có hiệu lực.
-- Các API/template methods phụ thuộc Spring Data version; kiểm tra dependencies và integration test.
+- `upsertById` has create-or-replace semantics and does not prevent duplicates on its own.
+- `withDurability` only adjusts the **current mutation** per the API; it does not alter bucket `replicaNumber`.
+- Bucket minimum durability remains enforced.
+- Available APIs/template methods depend on Spring Data version; verify dependencies and integration tests.
 
-### 19.1. Chọn chính sách ở đâu?
+### 19.1. Where to set the policy?
 
-| Chiến lược | Khi phù hợp | Rủi ro |
+| Strategy | When appropriate | Risk |
 |---|---|---|
-| `@Document(durabilityLevel=MAJORITY)` | Entity có mức mặc định giống nhau | Đường SDK trực tiếp có thể bỏ qua annotation |
-| Template `withDurability(...)` | Một số operation cần khác mức mặc định | Có thể quên override trong một code path |
-| Java SDK `*Options.durability(...)` | Cần kiểm soát KV per-operation | Phải giữ mapping/CAS/TTL nhất quán với Spring Data |
-| Bucket `durabilityMinLevel` | Muốn policy bao trùm các client dùng chung bucket | Tăng latency/giảm write availability của mọi workload khi suy giảm |
+| `@Document(durabilityLevel=MAJORITY)` | Entity has a uniform default level | Direct SDK paths may bypass the annotation |
+| Template `withDurability(...)` | Certain operations need a different level from default | Easy to forget overriding in one code path |
+| Java SDK `*Options.durability(...)` | Need fine-grained per-operation KV control | Must keep mapping/CAS/TTL consistent with Spring Data |
+| Bucket `durabilityMinLevel` | Want a blanket policy across clients sharing the bucket | Increases latency / lowers write availability for all workloads during degradation |
 
-Nếu minimum ở bucket được nâng lên `PERSIST_TO_MAJORITY`, mọi mutation chịu chính sách đó có thể chờ storage dù code application gửi `NONE` hoặc không truyền option.
+If the bucket minimum is raised to `PERSIST_TO_MAJORITY`, all mutations subject to that policy may wait for storage even if application code sends `NONE` or passes no option.
 
-## 20. Reactive API không thay điều kiện majority
+## 20. Reactive APIs Do Not Change Majority Conditions
 
-Với reactive Java SDK, mutation vẫn được thực hiện theo level tương tự:
+With the reactive Java SDK, mutations still execute under the same levels:
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -729,40 +729,40 @@ Mono<MutationResult> pendingWrite = orders.reactive().insert(
 );
 ~~~
 
-Reactive cho phép không block thread trong lúc đợi I/O. Nhưng **không làm quorum dễ đạt hơn** khi thiếu Data replica, và không tự làm disk nhanh hơn.
+Reactive avoids blocking threads while waiting for I/O. Yet it **does not make quorum easier to reach** when Data replicas are missing, nor does it make disks faster.
 
-### 20.1. Resubscribe nguy hiểm với ambiguous outcome
+### 20.1. Dangerous resubscription with ambiguous outcomes
 
-Nếu dùng `retryWhen` mà response của một mutation đã commit bị mất, Reactor có thể thực hiện lại thao tác. Khi business ID được sinh mới trong mỗi lần retry, có thể tạo hai order.
+If `retryWhen` is used and a committed mutation's response is lost, Reactor may re-run the operation. When a new business ID is generated on each retry, two orders may be created.
 
-Quy tắc an toàn:
+Safety rules:
 
-1. Sinh order ID/idempotency key ổn định trước khi subscription.
-2. Chọn `insert` cho create-only.
-3. Phân loại lỗi duplicate, CAS conflict, durability impossible và timeout ambiguous.
-4. Giới hạn concurrency, backoff và retry budget.
-5. Khi outcome chưa rõ, đọc/đối soát document, không tự tạo ID mới.
-6. Giữ trạng thái business workflow rõ ràng khi chưa thể xác nhận ghi.
+1. Generate a stable order ID/idempotency key before subscription.
+2. Choose `insert` for create-only.
+3. Classify duplicate, CAS conflict, durability impossible, and ambiguous timeout errors.
+4. Bound concurrency, backoff, and retry budgets.
+5. When outcomes are unclear, read/reconcile the document rather than generating a new ID.
+6. Keep business workflow states explicit until the write can be confirmed.
 
-`ReactiveCouchbaseRepository` và template reactive cũng dựa trên cùng Data Service và điều kiện durability server-enforced.
+`ReactiveCouchbaseRepository` and reactive templates also rely on the same Data Service and server-enforced durability conditions.
 
-## 21. Phân loại lỗi khi replica/topology không đáp ứng
+## 21. Classifying Errors When Replicas/Topology Fail to Satisfy
 
-| Triệu chứng | Nguyên nhân có thể | Điều developer nên làm | DBA/SRE kiểm tra |
+| Symptom | Possible cause | What developers should do | What DBA/SRE checks |
 |---|---|---|---|
-| `EDurabilityImpossible` trên bucket 3 replicas | Sync Writes không hỗ trợ 3 replicas theo docs hiện hành | Đánh giá lại topology/policy, không retry vô hạn | Bucket config và phương án migration |
-| Durability impossible/not available | Thiếu replica, bucket không tương thích hoặc level không đáp ứng | Báo lỗi rõ, giữ level đã phê duyệt | Replica, storage, Data nodes, network |
-| Timeout/ambiguous | Response thất lạc, pending write hoặc node failover | ID/idempotency, reconciliation | Logs, failover/rebalance, durability timeout |
-| `SYNC_WRITE_IN_PROGRESS` | Key đang có durable write pending | Retry có điều kiện hoặc trả conflict | Contention/hot key nếu kéo dài |
-| CAS mismatch | Writer khác sửa document | Đọc lại, kiểm tra business state | Chỉ khi contention vượt thiết kế |
-| Ghi mặc định vẫn được nhưng `MAJORITY` lỗi | Active sống nhưng quorum không đủ | Đừng hạ level tự động | Replica health và quorum |
-| `MAJORITY` ổn, persist level chậm | Disk/persistence bottleneck | Đo p99, deadline, retry | Disk I/O/storage engine/placement |
-| `findById` được, SQL++ thiếu row | Index lag, filter, index status | Kiểm tra scan consistency | Query/Index Service |
-| Sau failover số bản ít hơn mong muốn | Under-replication hoặc chưa rebalance | Gửi metric, giới hạn traffic nếu policy cần | Recovery/rebalance và placement |
+| `EDurabilityImpossible` on a 3-replica bucket | Sync Writes do not support 3 replicas per current docs | Re-evaluate topology/policy; do not retry infinitely | Bucket config and migration plan |
+| Durability impossible/not available | Missing replicas, incompatible bucket, or level unmet | Return clear error, keep approved level | Replicas, storage, Data nodes, network |
+| Timeout/ambiguous | Lost response, pending write, or node failover | ID/idempotency, reconciliation | Logs, failover/rebalance, durability timeouts |
+| `SYNC_WRITE_IN_PROGRESS` | Key currently has a pending durable write | Conditional retry or return conflict | Contention/hot keys if prolonged |
+| CAS mismatch | Another writer modified the document | Re-read, verify business state | Only if contention exceeds design |
+| Default writes work, `MAJORITY` fails | Active is alive, yet quorum is insufficient | Do not auto-downgrade level | Replica health and quorum |
+| `MAJORITY` fine, persist levels slow | Disk/persistence bottleneck | Measure p99, deadlines, retries | Disk I/O/storage engine/placement |
+| `findById` works, SQL++ misses row | Index lag, filter, index status | Check scan consistency | Query/Index Service |
+| Fewer copies than expected after failover | Under-replication or pending rebalance | Emit metrics, throttle traffic if policy requires | Recovery/rebalance and placement |
 
-Tên exception chính xác phụ thuộc Java SDK/Spring Data exception translation. Không viết catch-all chuyển mọi lỗi thành success hoặc retry vô hạn.
+Exact exception names depend on Java SDK/Spring Data exception translation. Never write a catch-all converting all errors to success or retrying forever.
 
-### 21.1. Vì sao timeout không chứng minh thất bại?
+### 21.1. Why does a timeout not prove failure?
 
 ~~~mermaid
 sequenceDiagram
@@ -772,14 +772,14 @@ sequenceDiagram
     Client->>A: INSERT with MAJORITY
     A->>B: Replicate
     B-->>A: Majority condition reached
-    Note over A,B: Có thể đã commit
-    A--xClient: Response thất lạc
-    Note over Client: Timeout, trạng thái chưa rõ
+    Note over A,B: May have committed
+    A--xClient: Response lost
+    Note over Client: Timeout, state unclear
 ~~~
 
-Server có thể commit, nhưng client không nhận phản hồi. Nếu retry bằng ID mới, sẽ có nguy cơ duplicate. Nếu server chưa commit, có thể retry phù hợp; client phải xử lý **cả hai khả năng**.
+The server may commit while the client receives no response. If retrying with a new ID, duplicate risk arises. If the server has not committed, controlled retry may work; the client must handle **both possibilities**.
 
-### 21.2. Idempotency cho API tạo đơn
+### 21.2. Idempotency for order creation APIs
 
 ~~~text
 POST /orders
@@ -787,53 +787,53 @@ Idempotency-Key: checkout-abc
 
 orderId = tenant::42::checkout::checkout-abc
 
-Lần 1: insert với MAJORITY -> timeout ambiguous
-Lần 2: không tự tạo orderId khác
-       -> kiểm tra document cùng ID
-       -> nếu có, so fingerprint của yêu cầu
-       -> nếu không rõ, retry có kiểm soát / reconciliation
+Attempt 1: insert with MAJORITY -> ambiguous timeout
+Attempt 2: do not generate a different orderId
+           -> inspect document with the same ID
+           -> if present, compare request fingerprint
+           -> if unclear, controlled retry / reconciliation
 ~~~
 
-Nếu workflow có payment gateway, cần idempotency ở gateway theo khả năng dịch vụ. Durability của Couchbase không tự bảo đảm external payment được thực hiện đúng một lần.
+If the workflow involves a payment gateway, gateway idempotency is needed per the service's capabilities. Couchbase durability does not automatically guarantee an external payment ran only once.
 
-## 22. Read-only checks: kiểm tra cấu hình gì trước khi ghi code?
+## 22. Read-Only Checks: What Config to Verify Before Writing Code?
 
-Ứng dụng runtime không cần admin password; **DBA/SRE** hoặc một kênh monitoring có quyền phù hợp có thể lấy thông tin config để cung cấp cho developer.
+Runtime applications do not need admin passwords; **DBA/SRE** or an appropriately authorized monitoring channel can retrieve config information to share with developers.
 
-### 22.1. Danh sách dữ liệu cần thu thập
+### 22.1. Data checklist to collect
 
-| Thành phần | Giá trị cần xác nhận | Lý do |
+| Component | Value to confirm | Reason |
 |---|---|---|
-| Bucket `commerce` | `bucketType` | Có hỗ trợ persistence-level không? |
-| Bucket `commerce` | `replicaNumber` | Có 0, 1, 2 hay 3 replica? |
-| Bucket `commerce` | `durabilityMinLevel` | Mức tối thiểu mọi mutation |
-| Bucket `commerce` | `durabilityImpossibleFallback` | Có nguy cơ success bị downgrade khi mất quorum không? |
-| Cluster | Số node chạy Data Service | Có đủ host để đặt active + replicas? |
-| vBucket map/status | Active/replica thực sự khỏe | Bucket config có được hiện thực đầy đủ? |
-| Server Groups | Failure domain placement | Active và replica có thể cùng rủi ro không? |
-| Auto-failover | `maxCount` / `failoverPreserveDurabilityMajority` | Có bảo vệ khỏi loại bỏ cả majority chứa mutation không? |
-| Rebalance | Tiến độ, lỗi, thay đổi owner | Có đang trong giai đoạn data movement? |
-| Storage/network | Disk latency, utilization, inter-node reachability | Level persistence có đủ performance không? |
+| Bucket `commerce` | `bucketType` | Does it support persistence levels? |
+| Bucket `commerce` | `replicaNumber` | 0, 1, 2, or 3 replicas? |
+| Bucket `commerce` | `durabilityMinLevel` | Minimum level for all mutations |
+| Bucket `commerce` | `durabilityImpossibleFallback` | Risk of downgraded success when quorum is lost? |
+| Cluster | Number of nodes running Data Service | Enough hosts for active + replicas? |
+| vBucket map/status | Active/replicas actually healthy | Is the bucket config fully realized? |
+| Server Groups | Failure-domain placement | Could active and replica share the same risk? |
+| Auto-failover | `maxCount` / `failoverPreserveDurabilityMajority` | Protected against removing the entire majority holding mutations? |
+| Rebalance | Progress, errors, owner changes | Currently undergoing data movement? |
+| Storage/network | Disk latency, utilization, inter-node reachability | Enough performance for persistence levels? |
 
-### 22.2. Những REST endpoints để DBA/SRE tham khảo
+### 22.2. REST endpoints for DBA/SRE reference
 
-Các endpoint đọc cấu hình Couchbase Server tự quản lý (quyền và cách truy cập phụ thuộc triển khai):
+Configuration-reading endpoints for self-managed Couchbase Server (permissions and access depend on deployment):
 
 ~~~text
 GET /pools/default/buckets/commerce
     -> bucket settings, replicaNumber, durabilityMinLevel...
 
 GET /settings/dataService
-    -> minReplicasCount (policy cho bucket mới)
+    -> minReplicasCount (policy for new buckets)
 
 GET /settings/autoFailover
     -> enabled, timeout, maxCount,
        failoverPreserveDurabilityMajority...
 ~~~
 
-Không đưa mật khẩu admin vào mã hoặc log. Endpoint/response cụ thể cần được đối chiếu version. Trên Capella có thể phải dùng console/API managed được cho phép thay vì REST admin tương tự self-managed.
+Never put admin passwords into code or logs. Specific endpoints/responses must be verified per version. On Capella you may need authorized managed consoles/APIs instead of self-managed admin REST endpoints.
 
-### 22.3. Ví dụ báo cáo trạng thái giả lập
+### 22.3. Sample mock status report
 
 ~~~text
 Cluster:
@@ -845,7 +845,7 @@ Bucket commerce:
   replicaNumber: 2
   minimum durability: majority
   actual active/replica placement: 3 copies for sampled vBuckets
-  missing replica: 0 (trong mẫu kiểm tra)
+  missing replica: 0 (in sampled check)
   fallback: disabled
 
 Application:
@@ -854,99 +854,99 @@ Application:
   SDK/server compatible: verified in staging
 ~~~
 
-Các giá trị là **ví dụ**, không phải dữ liệu đã được đọc từ hệ thống thật. Production review cần đối chiếu toàn bucket, không chỉ lấy một vBucket mẫu rồi khẳng định mọi vBucket khỏe.
+These values are **examples**, not data read from a real system. Production reviews must inspect the entire bucket rather than sampling one vBucket and claiming all vBuckets are healthy.
 
-## 23. RPO, RTO và write availability: yêu cầu cần được viết rõ
+## 23. RPO, RTO, and Write Availability: Requirements Must Be Explicit
 
-Thay vì nói “cluster có nhiều replica nên an toàn”, hãy mô tả bằng kịch bản:
+Instead of saying "the cluster has many replicas so it's safe," describe scenarios:
 
-| Mục tiêu | Câu hỏi cần trả lời |
+| Goal | Question to answer |
 |---|---|
-| **RPO** | Trong lỗi nào cho phép mất bao nhiêu mutation đã được báo success? |
-| **RTO** | Khi Data node lỗi, API ghi khôi phục trong bao lâu? |
-| **Write SLO** | Bao nhiêu phần trăm writes với đúng durability level thành công? |
-| **Latency SLO** | p95/p99 của KV mutation và HTTP API là bao nhiêu? |
-| **Failure domains** | Chịu được mất host, rack/zone hay region? |
-| **Ambiguous outcome** | Mỗi request chưa xác nhận được sẽ đối soát thế nào? |
-| **DR** | Backup/restore hoặc XDCR xử lý mất cluster/site thế nào? |
+| **RPO** | Under which failure, how many mutations already reported as success may be lost? |
+| **RTO** | When a Data node fails, how soon does the write API recover? |
+| **Write SLO** | What percentage of writes succeed at the proper durability level? |
+| **Latency SLO** | What are KV mutation and HTTP API p95/p99? |
+| **Failure domains** | Tolerate losing a host, rack/zone, or region? |
+| **Ambiguous outcomes** | How is every unconfirmed request reconciled? |
+| **DR** | How do backup/restore or XDCR handle cluster/site loss? |
 
-### 23.1. Ví dụ tiêu chí chấp nhận ở staging
+### 23.1. Example staging acceptance criteria
 
-Một nhóm chọn bucket với **2 replicas** và `MAJORITY` cho đơn hàng. Test acceptance có thể gồm:
+A team selects a bucket with **2 replicas** and `MAJORITY` for orders. Acceptance tests might include:
 
-1. Khi cluster khỏe, request tạo đơn với ID ổn định trả success theo contract.
-2. Khi một replica không khả dụng, ghi trên những vBucket vẫn có đủ majority tiếp tục; nếu không đủ, lỗi phải được phân loại.
-3. Khi failover, không tạo duplicate do retry.
-4. Sau khi recovery/rebalance, số bản active/replica đạt cấu hình mong muốn.
-5. Không xuất hiện việc silently trả success ở level yếu hơn nếu fallback không được phê duyệt.
-6. HTTP p95/p99 đáp ứng SLO đã thống nhất hoặc có lý do không đáp ứng được ghi nhận.
-7. Sau restore/DR drill, dữ liệu quan trọng được đối soát theo RPO.
+1. When the cluster is healthy, order creation with a stable ID returns success per contract.
+2. When one replica is unavailable, writes on vBuckets still having majority continue; where insufficient, errors are properly classified.
+3. During failover, retries create zero duplicates.
+4. After recovery/rebalance, active/replica counts match desired configuration.
+5. No silent success at a weaker level occurs unless fallback was approved.
+6. HTTP p95/p99 meets agreed SLOs or misses are documented with cause.
+7. After restore/DR drills, critical data is reconciled against RPO.
 
-Đây là **mẫu acceptance criteria**, không phải đảm bảo kỹ thuật cho mọi Couchbase cluster.
+This is a **sample acceptance criteria template**, not a technical guarantee for every Couchbase cluster.
 
-## 24. Tài nguyên phải đủ để duy trì replica và durability
+## 24. Resources Must Be Sufficient to Sustain Replicas and Durability
 
-Chỉ tăng `replicaNumber` mà không dự trù RAM/disk/network có thể tạo áp lực lên hệ thống.
+Simply raising `replicaNumber` without budgeting RAM/disk/network can strain the system.
 
-### 24.1. Sizing theo dữ liệu
+### 24.1. Data-driven sizing
 
-Với nhiều replica, cluster phải lưu và duy trì nhiều bản dữ liệu. Điều này ảnh hưởng:
+With more replicas, the cluster must store and maintain more copies. This impacts:
 
-- **Disk capacity:** bản sao trên các node; cộng thêm index, tombstone, compaction và headroom.
-- **RAM:** active/replica metadata, cache và hoạt động Data Service.
-- **Network:** replication giữa Data nodes.
-- **Disk throughput:** persistence ở active/replica, đặc biệt `PERSIST_TO_MAJORITY`.
-- **Recovery/rebalance:** di chuyển nhiều dữ liệu hơn.
-- **Operational cost:** thêm Data nodes, vùng/host để phân bố failure domains.
+- **Disk capacity:** copies across nodes, plus indexes, tombstones, compaction, and headroom.
+- **RAM:** active/replica metadata, cache, and Data Service operations.
+- **Network:** inter-Data-node replication.
+- **Disk throughput:** persistence on active/replicas, especially `PERSIST_TO_MAJORITY`.
+- **Recovery/rebalance:** more data moved.
+- **Operational cost:** extra Data nodes and zones/hosts to separate failure domains.
 
-Không dùng một công thức đơn giản “dataSize × (replicas+1)” làm sizing production duy nhất, bởi compression, metadata, index, disk headroom, churn, storage engine và load làm thay đổi nhu cầu thật.
+Do not use a naive formula like "dataSize × (replicas+1)" as sole production sizing, because compression, metadata, indexes, disk headroom, churn, storage engines, and load alter actual needs.
 
 ### 24.2. N-1 capacity
 
-Nếu mục tiêu là hoạt động khi mất một Data node, hãy thử tải khi **mất node được phép mô phỏng**:
+If the goal is operating through a Data node loss, load-test under **authorized simulated node loss**:
 
-- Những Data nodes còn lại có chịu được active ownership tăng không?
-- Replica đủ điều kiện có còn sau failover/rebalance không?
-- Query/Index Service có nghẽn không (nếu app cần SQL++)?
-- KV write p99 có vượt deadline không?
-- Có backlog replication và under-replication không?
-- Khi khôi phục node và rebalance, latency có ổn định không?
+- Can remaining Data nodes handle increased active ownership?
+- Do eligible replicas remain after failover/rebalance?
+- Do Query/Index Services bottleneck (if the app needs SQL++)?
+- Does KV write p99 exceed deadlines?
+- Is there replication backlog or under-replication?
+- Upon node recovery and rebalance, does latency stabilize?
 
-Điều này nên được tính vào **capacity planning trước sự cố**, không đợi production down rồi mới đo.
+Factor this into **pre-incident capacity planning**, rather than waiting for production downtime to measure.
 
-## 25. Test matrix cho replica count và lỗi
+## 25. Test Matrix for Replica Counts and Failures
 
-Các bài test sau dùng **môi trường thử nghiệm được phê duyệt**, không hard failover production chỉ để học.
+The following tests use an **approved test environment**—never hard-failover production just to learn.
 
-| Test | Topology | Mục tiêu |
+| Test | Topology | Goal |
 |---|---|---|
-| 0 replica + `MAJORITY` | 1 Data node | Hiểu majority=1 nhưng không có failover copy |
-| 1 replica + `MAJORITY` | 2 Data nodes | Hiểu điều kiện 2/2 và cách báo lỗi khi thiếu replica |
-| 2 replicas + `MAJORITY` | 3 Data nodes | Hiểu điều kiện 2/3 và ảnh hưởng khi một replica không khả dụng |
-| 3 replicas + Sync Write | 4 Data nodes | Xác minh giới hạn không hỗ trợ trong Server hiện hành |
-| Couchbase bucket + persist level | Disk/persistence có hỗ trợ | Xác minh level và latency |
-| Ephemeral bucket + persist level | Không có persistence tương ứng | Xác minh từ chối level không hỗ trợ |
-| Bucket minimum mạnh hơn SDK | SDK yêu cầu `NONE` | Không thể bỏ qua policy |
-| Đổi `replicaNumber` khi thiếu node | Under-replicated deployment | Không suy ra từ config rằng mọi bản đã đặt |
-| Rebalance trong lúc durable write | Test cluster đang data movement | Phân loại ambiguous, không duplicate |
-| Failover nhiều Data nodes | Theo runbook có kiểm soát | Hiểu nguy cơ mất majority chứa mutation mới |
-| Fallback được bật theo test case | Test cluster với 1 replica | Đo suy giảm bảo đảm, không dùng như success an toàn |
-| Reactive retry / mất response | Mutation có thể đã commit | Một business command không tạo hai order |
-| Backup/restore | Khôi phục sang cluster riêng | RPO/RTO và dữ liệu sau restore |
+| 0 replicas + `MAJORITY` | 1 Data node | Understand majority=1 without failover copies |
+| 1 replica + `MAJORITY` | 2 Data nodes | Understand 2/2 condition and errors when a replica is missing |
+| 2 replicas + `MAJORITY` | 3 Data nodes | Understand 2/3 condition and impact when one replica is unavailable |
+| 3 replicas + Sync Write | 4 Data nodes | Verify unsupported limit in current Server |
+| Couchbase bucket + persist level | Disk/persistence supported | Verify level and latency |
+| Ephemeral bucket + persist level | No matching persistence | Verify rejection of unsupported level |
+| Bucket minimum stronger than SDK | SDK requests `NONE` | Cannot bypass policy |
+| Change `replicaNumber` with too few nodes | Under-replicated deployment | Do not infer from config that all copies are placed |
+| Rebalance during durable writes | Test cluster moving data | Classify ambiguous outcomes, zero duplicates |
+| Fail over multiple Data nodes | Per controlled runbook | Understand risk of losing majority holding new mutations |
+| Fallback enabled per test case | 1-replica test cluster | Measure guarantee degradation; do not treat as safe success |
+| Reactive retry / dropped response | Mutation may have committed | One business command does not create two orders |
+| Backup/restore | Restore to separate cluster | RPO/RTO and post-restore data |
 
-### 25.1. Không mô phỏng lỗi bằng cách chỉ dừng Java client
+### 25.1. Do not simulate failures solely by stopping the Java client
 
-Dừng client hoặc giảm HTTP timeout chủ yếu tạo **lỗi phía caller**. Nó không chứng minh cluster đã mất replica. Muốn kiểm tra quorum, phải có điều kiện hạ tầng được DBA/SRE điều phối và xác minh vBucket distribution.
+Stopping a client or shrinking HTTP timeouts primarily creates **caller-side failures**. It does not prove the cluster lost a replica. To test quorum, infrastructure conditions coordinated with DBA/SRE and vBucket distribution checks are required.
 
-### 25.2. Không dùng SQL++ làm bằng chứng đã persist
+### 25.2. Do not use SQL++ as proof of persistence
 
-Một query `SELECT WHERE status='PAID'` có thể chưa thấy write mới do GSI lag. Một query có thể thấy row nhưng vẫn không chứng minh điều kiện persistence majority nếu mutation trước không yêu cầu level đó.
+A `SELECT WHERE status='PAID'` query may miss a new write due to GSI lag. Conversely, seeing a row does not prove majority persistence if the prior mutation did not request that level.
 
-Hãy phân biệt **durability**, **KV visibility**, **GSI scan consistency** và **backup/restore**.
+Keep **durability**, **KV visibility**, **GSI scan consistency**, and **backup/restore** distinct.
 
-## 26. Case study A — cluster ba node nhưng thiếu Data replica
+## 26. Case Study A — Three-Node Cluster Missing Data Replicas
 
-**Bối cảnh:** dashboard cho thấy ba node:
+**Context:** the dashboard shows three nodes:
 
 ~~~text
 A: Data + Query
@@ -954,145 +954,143 @@ B: Query + Index
 C: Index
 
 commerce.replicaNumber = 2
-App yêu cầu MAJORITY
+App requests MAJORITY
 ~~~
 
-Một developer suy ra có ba node nên đã có active + 2 replicas. Nhưng chỉ A chạy **Data Service**, nên không có ba host để đặt đủ bản.
+A developer infers three nodes exist so active + 2 replicas are present. Yet only A runs the **Data Service**, so there are not three hosts to place all copies.
 
-**Phân tích và xử lý:**
+**Analysis and action:**
 
-1. Kiểm tra service assignment, không chỉ node count.
-2. Xem actual vBucket replica placement và cảnh báo under-replication.
-3. Thiết kế thêm Data nodes đủ capacity/failure domains với DBA/SRE.
-4. Rebalance và kiểm tra bản sao thực tế.
-5. Chạy lại integration/failure tests ở đúng topology.
+1. Check service assignments, not just node counts.
+2. Inspect actual vBucket replica placement and under-replication alerts.
+3. Plan additional Data nodes with sufficient capacity/failure domains alongside DBA/SRE.
+4. Rebalance and verify actual replicas.
+5. Re-run integration/failure tests on the proper topology.
 
-**Bài học:** số node cluster và replica setting **không thay thế bằng chứng placement**.
+**Lesson:** cluster node count and replica settings **do not substitute for placement proof**.
 
-## 27. Case study B — một replica làm durable writes ngừng trong bảo trì
+## 27. Case Study B — Single Replica Halts Durable Writes During Maintenance
 
-**Bối cảnh:** bucket có một replica, active A và replica B cho một số vBucket. Đội vận hành graceful failover B để bảo trì, app vẫn kết nối A.
+**Context:** a bucket has one replica, active A and replica B for some vBuckets. Operations gracefully fails over B for maintenance while the app stays connected to A.
 
-Với majority=2/2, durable writes ở những vBucket thiếu replica có thể không hoàn tất. Có người đề xuất bật fallback.
+With majority=2/2, durable writes on vBuckets missing a replica cannot complete. Someone proposes enabling fallback.
 
-Đánh giá:
+Evaluation:
 
-- Nếu bật `durabilityImpossibleFallback=fallbackToActiveAck`, một số writes có thể được báo success nhưng **không đạt quorum**.
-- Nếu sản phẩm hứa đơn không được mất sau node failure, fallback không phù hợp nếu chưa được duyệt rủi ro.
-- Có thể chủ động lên kế hoạch capacity/topology, tạm dừng ghi critical hoặc xếp hàng vào hệ thống bền độc lập đã được thiết kế trước.
-- Cần phục hồi replica và tắt fallback ngay sau thời gian ngoại lệ được phê duyệt.
+- If `durabilityImpossibleFallback=fallbackToActiveAck` is enabled, some writes may report success yet **do not achieve quorum**.
+- If product promised orders are not lost after a node failure, fallback is inappropriate without risk sign-off.
+- Teams can proactively plan capacity/topology, pause critical writes, or queue into a pre-designed independent durable system.
+- Replicas must be restored and fallback disabled right after the approved exception window.
 
-**Bài học:** bảo trì node phải tính đến **majority của từng vBucket**, không chỉ số Data nodes còn bật.
+**Lesson:** node maintenance must account for **each vBucket's majority**, not just how many Data nodes remain up.
 
-## 28. Case study C — hai replica nhưng failover hai node chứa mutation
+## 28. Case Study C — Two Replicas, Yet Failing Over Two Nodes Holding the Mutation
 
-**Bối cảnh:** bucket có hai replica; mutation M được xác nhận trên active A và replica B, nhưng chưa tới replica C. API được báo success theo `MAJORITY`.
+**Context:** a bucket has two replicas; mutation M is acknowledged on active A and replica B, but has not reached replica C yet. The API returns success under `MAJORITY`.
 
-Nếu A và B cùng bị failover trước khi C nhận M, bản cuối có thể chưa có mutation. Tài liệu Couchbase cảnh báo trường hợp này; đây là lý do auto-failover cần được cấu hình bảo vệ majority.
+If both A and B fail over before C receives M, the surviving copy may lack the mutation. Couchbase documentation warns about this case; this is why auto-failover must be configured to preserve majority.
 
-Cách đánh giá:
+Evaluation approach:
 
-1. Xác định scope bảo đảm yêu cầu: mất **một node** hay **nhiều node gần đồng thời**?
-2. Thiết lập policy auto-failover, chẳng hạn giới hạn `maxCount` và/hoặc `failoverPreserveDurabilityMajority` theo edition.
-3. Cấu hình failure domains sao cho lỗi tập trung ít khả năng cùng xóa cả majority.
-4. Có backup/DR cho lỗi vượt scope.
-5. Diễn tập các kịch bản được phép và đo RPO/RTO.
+1. Define the required guarantee scope: **single-node loss** or **near-simultaneous multi-node loss**?
+2. Configure auto-failover policies, such as `maxCount` limits and/or `failoverPreserveDurabilityMajority` where supported by edition.
+3. Configure failure domains so correlated faults are less likely to wipe out an entire majority.
+4. Maintain backups/DR for failures beyond scope.
+5. Drill authorized scenarios and measure RPO/RTO.
 
-**Bài học:** đạt majority không đồng nghĩa chịu mọi chuỗi failover, và chính sách failover có thể đánh đổi availability để tránh mất dữ liệu mới commit.
+**Lesson:** reaching majority does not mean surviving every failover sequence, and failover policies can trade off availability to avoid losing newly committed data.
 
-## 29. Bài tập thực hành
+## 29. Practice Exercises
 
-### Bài A — tính majority
+### Exercise A — Calculate majority
 
-Bucket `commerce` có 0, 1 hoặc 2 replica. Hãy xác định số Data copies và số bản để đạt majority. Với 3 replicas, tại sao không được chỉ áp công thức `floor(4/2)+1` rồi khẳng định Sync Write được hỗ trợ?
+Bucket `commerce` has 0, 1, or 2 replicas. Determine the number of Data copies and copies needed for majority. With 3 replicas, why can you not just apply `floor(4/2)+1` and claim Sync Writes are supported?
 
-### Bài B — số node thực tế
+### Exercise B — Actual node count
 
-Một cluster có bốn node, chỉ hai node chạy Data Service. Bucket mong muốn hai replicas. Có đủ nơi để đặt ba bản trên ba host độc lập không? Những số liệu nào cần xem để chứng minh?
+A cluster has four nodes, with only two running the Data Service. A bucket desires two replicas. Is there enough space to place three copies on three independent hosts? Which metrics prove it?
 
-### Bài C — phân biệt ba config
+### Exercise C — Distinguish three configs
 
-Giải thích `replicaNumber`, `minReplicasCount` và `durabilityMinLevel`. Policy `minReplicasCount=2` được bật hôm nay có tự tăng replica của bucket cũ hay không?
+Explain `replicaNumber`, `minReplicasCount`, and `durabilityMinLevel`. Does enabling `minReplicasCount=2` today automatically increase replicas on existing buckets?
 
-### Bài D — persistence và bucket type
+### Exercise D — Persistence and bucket type
 
-Một application yêu cầu `PERSIST_TO_MAJORITY` trên Ephemeral bucket. Tại sao đây là lựa chọn không hợp lệ? Cần đổi gì trong thiết kế storage/bucket thay vì retry?
+An application requests `PERSIST_TO_MAJORITY` on an Ephemeral bucket. Why is this invalid? What must change in storage/bucket design rather than retrying?
 
-### Bài E — failover
+### Exercise E — Failover
 
-Một write `MAJORITY` vừa được xác nhận ở A và B trong bucket hai replicas. C chưa nhận mutation, A và B bị failover. Rủi ro gì xảy ra? Cấu hình auto-failover nào giúp hạn chế tình huống này theo edition hỗ trợ?
+A `MAJORITY` write was just acknowledged on A and B in a two-replica bucket. C has not received the mutation, and A and B fail over. What risk occurs? Which auto-failover setting helps mitigate this in supported editions?
 
-### Bài F — Spring Data
+### Exercise F — Spring Data
 
-Entity `@Document(durabilityLevel = MAJORITY)` đã được lưu bằng `repository.save`. Từ đó có thể suy ra node B có mặt và khỏe không? Cần kiểm tra gì từ topology và bucket policy?
+An entity `@Document(durabilityLevel = MAJORITY)` is saved with `repository.save`. From that alone, can you infer node B is present and healthy? What must be checked in topology and bucket policy?
 
-### Bài G — Java SDK
+### Exercise G — Java SDK
 
-Viết `orders.insert(..., insertOptions().durability(MAJORITY))` và `orders.replace(..., replaceOptions().cas(...).durability(MAJORITY_AND_PERSIST_TO_ACTIVE))`. Giải thích hai điều kiện CAS và durability giải quyết hai vấn đề nào.
+Write `orders.insert(..., insertOptions().durability(MAJORITY))` and `orders.replace(..., replaceOptions().cas(...).durability(MAJORITY_AND_PERSIST_TO_ACTIVE))`. Explain which two problems CAS and durability solve.
 
-### Bài H — phản ứng với lỗi
+### Exercise H — Error reaction
 
-Một mutation timeout sau khi active có thể đã commit. Tại sao retry với ID mới nguy hiểm? Thiết kế idempotency key, readback và reconciliation.
+A mutation times out after active may have committed. Why is retrying with a new ID dangerous? Design an idempotency key, readback, and reconciliation.
 
-### Bài I — performance
+### Exercise I — Performance
 
-Với cùng workload, so p99 của `MAJORITY` và `PERSIST_TO_MAJORITY`. Nếu mức persistence chậm hơn, có nên giảm level ngay không? Liệt kê dữ liệu về disk/network/replica và RPO cần xem trước.
+Under the same workload, compare p99 of `MAJORITY` vs. `PERSIST_TO_MAJORITY`. If persistence is slower, should you immediately lower the level? List the disk/network/replica and RPO data to inspect first.
 
-### Bài J — cùng một bucket nhiều service
+### Exercise J — Multiple services sharing one bucket
 
-Order, cache và session cùng bucket có `durabilityMinLevel=persistToMajority`. Phân tích tác động tới p99 và availability của cache/session. Khi nào nên phân chia keyspace hoặc policy?
+Orders, caches, and sessions share a bucket with `durabilityMinLevel=persistToMajority`. Analyze the impact on p99 and cache/session availability. When should keyspaces or policies be separated?
 
-### Bài K — server groups
+### Exercise K — Server groups
 
-Một active và hai replicas được đặt lên ba Data nodes nhưng cùng rack/nguồn điện. Đây có bảo vệ tốt trước mất rack không? Đề xuất bố trí failure domains và kiểm tra quota.
+One active and two replicas are placed on three Data nodes yet share the same rack/power supply. Does this protect well against a rack outage? Propose failure-domain placement and verify quotas.
 
-### Bài L — change management
+### Exercise L — Change management
 
-Thiết kế kế hoạch nâng bucket từ một replica lên hai replicas: trước, trong, sau rebalance cần kiểm tra gì; rollback ra sao; ai có quyền quyết định và test failure nào cần chạy?
+Design a plan to upgrade a bucket from one replica to two replicas: what to check before, during, and after rebalance; how to roll back; who holds decision authority; and which failure tests to run?
 
-## 30. Checklist trước production
+## 30. Pre-Production Checklist
 
-- [ ] Xác nhận số replicas trong bucket **và** số Data nodes đủ điều kiện đặt bản.
-- [ ] Đọc actual vBucket distribution; không chỉ tin `replicaNumber`.
-- [ ] Với Sync Writes theo docs Server hiện hành, chỉ dùng bucket 0–2 replicas; tránh 3 replicas.
-- [ ] Hiểu majority 1/1, 2/2, 2/3 và khả năng ghi khi thiếu bản.
-- [ ] Không dùng majority với 0 replicas để hứa bảo vệ mất cả Data node.
-- [ ] Kiểm tra bucket type: Couchbase vs Ephemeral trước khi chọn persist level.
-- [ ] Phân biệt `minReplicasCount` (cluster policy cho bucket mới) và `durabilityMinLevel` (bucket policy).
-- [ ] Đối chiếu mức client và bucket minimum theo quy tắc level hiệu lực.
-- [ ] Kiểm tra Server Groups/failure domains và placement active/replica trên các host riêng.
-- [ ] Có N-1 capacity, disk/network headroom, monitoring dưới-replication.
-- [ ] Bảo đảm rebalance sau đổi node/replica count và xác minh kết quả.
-- [ ] Review auto-failover `maxCount`/`failoverPreserveDurabilityMajority` theo edition và RPO.
-- [ ] Không bật `durabilityImpossibleFallback` để che lỗi khi chưa được phê duyệt.
-- [ ] Dùng ID ổn định, CAS và idempotency cho critical writes.
-- [ ] Xử lý `ambiguous` bằng xác minh/reconciliation, không retry tạo ID mới.
-- [ ] Với Spring Data, kiểm tra `@Document` và template/SDK options thực sự có hiệu lực.
-- [ ] Với reactive, hạn chế concurrent durable writes/retry storms.
-- [ ] Đo KV write p95/p99, failures, replica health, disk I/O và business errors.
-- [ ] Phân biệt Data replicas với Index replicas, XDCR và backup.
-- [ ] Có restore/DR plan cho xóa nhầm, mất nhiều node hoặc toàn region.
-- [ ] Thử failure cases ở staging/test cluster được phép, không hard failover production để học.
+- [ ] Confirm bucket replica count **and** number of eligible Data nodes for placement.
+- [ ] Read actual vBucket distribution; do not trust `replicaNumber` alone.
+- [ ] For Sync Writes per current Server docs, use only 0–2 replica buckets; avoid 3 replicas.
+- [ ] Understand 1/1, 2/2, 2/3 majorities and write behavior when copies are missing.
+- [ ] Never use majority with 0 replicas to promise survival of a full Data-node loss.
+- [ ] Check bucket type: Couchbase vs. Ephemeral before picking persistence levels.
+- [ ] Distinguish `minReplicasCount` (cluster policy for new buckets) from `durabilityMinLevel` (bucket policy).
+- [ ] Cross-check client level and bucket minimum per effective-level rules.
+- [ ] Check Server Groups/failure domains and active/replica placement on separate hosts.
+- [ ] Ensure N-1 capacity, disk/network headroom, and under-replication monitoring.
+- [ ] Ensure rebalance completes after node/replica count changes and verify results.
+- [ ] Review auto-failover `maxCount`/`failoverPreserveDurabilityMajority` per edition and RPO.
+- [ ] Do not enable `durabilityImpossibleFallback` to mask errors without approval.
+- [ ] Use stable IDs, CAS, and idempotency for critical writes.
+- [ ] Handle `ambiguous` via verification/reconciliation, never by retrying with a new ID.
+- [ ] With Spring Data, verify `@Document` and template/SDK options actually taking effect.
+- [ ] With reactive, bound concurrent durable writes and retry storms.
+- [ ] Measure KV write p95/p99, failures, replica health, disk I/O, and business errors.
+- [ ] Distinguish Data replicas from Index replicas, XDCR, and backups.
+- [ ] Maintain restore/DR plans for accidental deletion, multi-node loss, or full-region loss.
+- [ ] Test failure cases in authorized staging/test clusters; never hard-failover production to learn.
 
-## 31. Tổng kết
+## 31. Summary
 
-**Điều kiện số bản sao và cấu hình cụm là một phần của hợp đồng độ bền ghi**, không chỉ là chi tiết hậu trường. Trong Couchbase, mutation đi đến active vBucket và có thể được sao chép tới những Data replicas. Theo tài liệu Server hiện hành, Sync Writes hỗ trợ bucket có **0, 1 hoặc 2 replicas** với majority tương ứng **1, 2 hoặc 2**; bucket cấu hình **3 replicas không hỗ trợ Sync Writes**.
+**Replica count conditions and cluster configuration are part of the write durability contract**, not just background details. In Couchbase, mutations go to the active vBucket and can replicate to Data replicas. Per current Server documentation, Sync Writes support buckets with **0, 1, or 2 replicas** with corresponding majorities of **1, 2, or 2**; buckets configured with **3 replicas do not support Sync Writes**.
 
-Một bucket có `replicaNumber=2` nhưng không đủ ba Data nodes hoặc chưa hoàn tất rebalance **không tự có ba bản khỏe**. Tương tự, minimum durability không tự tạo replica, auto-failover không tự bảo vệ mọi chuỗi lỗi và server groups không thay thế backup/DR.
+A bucket with `replicaNumber=2` that lacks three Data nodes or has not finished rebalancing **does not automatically have three healthy copies**. Likewise, minimum durability does not create replicas, auto-failover does not protect against every fault sequence, and server groups do not replace backups/DR.
 
-Với **Spring Data Couchbase**, `@Document(durabilityLevel=...)`, `CouchbaseTemplate.withDurability(...)` hoặc Java SDK mutation options chỉ là một phần. Để thật sự đạt RPO và SLO, hãy kiểm tra **bucket type, actual replica placement, failure domains, quorum, disk/network, auto-failover, retry/idempotency và cách đối soát kết quả ambiguous**. Đó là cách biến yêu cầu “ghi bền” thành điều kiện kỹ thuật có thể chứng minh, đo đạc và vận hành.
+With **Spring Data Couchbase**, `@Document(durabilityLevel=...)`, `CouchbaseTemplate.withDurability(...)`, or Java SDK mutation options are only part of the picture. To truly achieve RPO and SLOs, verify **bucket type, actual replica placement, failure domains, quorum, disk/network, auto-failover, retries/idempotency, and ambiguous outcome reconciliation**. That turns "durable write" into a provable, measurable, and operable engineering contract.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): majority table 0/1/2 replicas, giới hạn 3 replicas, Sync Writes, failure scenarios và failover protection.
-2. [Couchbase Server — Creating and Editing Buckets (REST)](https://docs.couchbase.com/server/current/rest-api/rest-bucket-create.html): `replicaNumber`, `durabilityMinLevel`, `durabilityImpossibleFallback` và cảnh báo không đủ node để đặt replicas.
-3. [Couchbase Server — Setting a Replica-Minimum](https://docs.couchbase.com/server/current/rest-api/setting-minimum-replicas.html): `minReplicasCount` áp dụng cho bucket mới.
-4. [Couchbase Server — Server Group Awareness](https://docs.couchbase.com/server/current/learn/clusters-and-availability/groups.html): placement theo failure domains.
-5. [Couchbase Server — Cluster Manager](https://docs.couchbase.com/server/current/learn/clusters-and-availability/cluster-manager.html): vBucket map và active/replica placement.
-6. [Couchbase Server — Auto-Failover Settings](https://docs.couchbase.com/server/current/rest-api/rest-cluster-autofailover-enable.html): `maxCount` và `failoverPreserveDurabilityMajority`.
-7. [Couchbase Java SDK — Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `DurabilityLevel` trong mutation options.
-8. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity default và `withDurability(...)`.
+1. [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): 0/1/2-replica majority table, 3-replica limit, Sync Writes, failure scenarios, and failover protection.
+2. [Couchbase Server — Creating and Editing Buckets (REST)](https://docs.couchbase.com/server/current/rest-api/rest-bucket-create.html): `replicaNumber`, `durabilityMinLevel`, `durabilityImpossibleFallback`, and warnings when nodes are insufficient for replicas.
+3. [Couchbase Server — Setting a Replica-Minimum](https://docs.couchbase.com/server/current/rest-api/setting-minimum-replicas.html): `minReplicasCount` applied to new buckets.
+4. [Couchbase Server — Server Group Awareness](https://docs.couchbase.com/server/current/learn/clusters-and-availability/groups.html): placement by failure domains.
+5. [Couchbase Server — Cluster Manager](https://docs.couchbase.com/server/current/learn/clusters-and-availability/cluster-manager.html): vBucket map and active/replica placement.
+6. [Couchbase Server — Auto-Failover Settings](https://docs.couchbase.com/server/current/rest-api/rest-cluster-autofailover-enable.html): `maxCount` and `failoverPreserveDurabilityMajority`.
+7. [Couchbase Java SDK — Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `DurabilityLevel` in mutation options.
+8. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity defaults and `withDurability(...)`.
 
-Các mô hình node, mã và con số độ trễ trong bài là ví dụ giáo dục. Khi thiết kế production cần đối chiếu **version Couchbase Server hoặc Capella, bucket type, edition, SDK, Spring Data và topology thực tế**.
-
-
+Node models, code, and latency figures in this lesson are educational examples. In production design, cross-check against your **actual Couchbase Server or Capella version, bucket type, edition, SDK, Spring Data version, and topology**.

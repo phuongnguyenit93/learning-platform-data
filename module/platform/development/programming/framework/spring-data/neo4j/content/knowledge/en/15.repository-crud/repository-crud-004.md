@@ -1,14 +1,14 @@
-# findById, findAllById và findAll
+# findById, findAllById, and findAll
 
-Spring Data Neo4j cung cấp các phương thức đọc cơ bản thông qua `Neo4jRepository`, trong đó `findById`, `findAllById` và `findAll` là ba cách lấy entity thường dùng nhất. Chúng khác nhau ở số lượng định danh đầu vào, hình dạng kết quả và lượng dữ liệu có thể phải tải từ Neo4j.
+Spring Data Neo4j provides basic read methods through `Neo4jRepository`, among which `findById`, `findAllById`, and `findAll` are the three most commonly used ways to fetch entities. They differ in the number of input identifiers, the shape of the result, and the amount of data that may have to be loaded from Neo4j.
 
-Trong module `SPRING_DATA_NEO4J`, repository là điểm truy cập tầng dữ liệu cho các node entity. Hiểu đúng hợp đồng của ba phương thức giúp xử lý trường hợp không tìm thấy dữ liệu, đọc nhiều entity theo lô và tránh tải toàn bộ graph ngoài nhu cầu của use case.
+In the `SPRING_DATA_NEO4J` module, repositories serve as the data-layer entry point for node entities. Properly understanding the contracts of these three methods helps you handle missing data, read multiple entities in batches, and avoid loading the entire graph beyond what a use case needs.
 
-## 1. Khai báo repository và ID của entity
+## 1. Repository Declaration and Entity ID
 
-Các phương thức CRUD nhận diện entity thông qua trường được đánh dấu `@Id`. Kiểu ID trong khai báo repository phải khớp với kiểu của trường đó.
+CRUD methods identify an entity via the field annotated with `@Id`. The ID type in the repository declaration must match the type of that field.
 
-Ví dụ dùng ID do ứng dụng cấp và lưu thành property `id` trên node:
+Example using an application-assigned ID stored as the `id` property on the node:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -51,7 +51,7 @@ public class Person {
 }
 ```
 
-Repository tương ứng:
+Corresponding repository:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -60,9 +60,9 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Tham số kiểu thứ nhất là entity `Person`; tham số kiểu thứ hai là kiểu ID `String`. Khi dùng ID nội bộ do Neo4j cấp, entity thường khai báo `@Id @GeneratedValue` với kiểu phù hợp, chẳng hạn `Long`, và repository khi đó phải khai báo `Neo4jRepository<Person, Long>`. Trong cả hai trường hợp, các phương thức dưới đây làm việc với ID mà Spring Data Neo4j ánh xạ cho entity.
+The first type parameter is the `Person` entity; the second type parameter is the `String` ID type. When using a Neo4j-assigned internal ID, the entity typically declares `@Id @GeneratedValue` with an appropriate type such as `Long`, and the repository must then declare `Neo4jRepository<Person, Long>`. In both cases, the methods below operate on the ID that Spring Data Neo4j maps for the entity.
 
-Vì `id` là khóa do ứng dụng cấp, database nên bảo vệ tính duy nhất bằng constraint:
+Because `id` is an application-assigned key, the database should protect uniqueness with a constraint:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -70,11 +70,11 @@ FOR (p:Person)
 REQUIRE p.id IS UNIQUE;
 ```
 
-`findById` không phải truy vấn theo một property bất kỳ. Nếu muốn tìm theo email, tên hoặc mã ngoài không phải trường `@Id`, hãy khai báo phương thức truy vấn theo property hoặc viết Cypher bằng `@Query`.
+`findById` is not a lookup by an arbitrary property. If you want to search by email, name, or an external code that is not the `@Id` field, declare a property-derived query method or write Cypher with `@Query`.
 
-## 2. findById: tìm một entity theo ID
+## 2. findById: Finding a Single Entity by ID
 
-`findById(ID id)` nhận một ID và trả về `Optional<T>`:
+`findById(ID id)` accepts one ID and returns `Optional<T>`:
 
 ```java
 import java.util.Optional;
@@ -82,12 +82,12 @@ import java.util.Optional;
 Optional<Person> result = personRepository.findById("person-001");
 ```
 
-Kết quả có hai trạng thái:
+The result has two states:
 
-- Có node phù hợp: `Optional` chứa entity `Person` đã được ánh xạ.
-- Không có node phù hợp: trả về `Optional.empty()`.
+- A matching node exists: the `Optional` contains the mapped `Person` entity.
+- No matching node exists: `Optional.empty()` is returned.
 
-Không nên giả định ID luôn tồn tại hoặc gọi `get()` mà chưa kiểm tra. Có thể xử lý rõ ràng bằng `orElseThrow`:
+Do not assume an ID always exists or call `get()` without checking. You can handle this explicitly with `orElseThrow`:
 
 ```java
 public Person getRequiredPerson(String id) {
@@ -96,7 +96,7 @@ public Person getRequiredPerson(String id) {
 }
 ```
 
-Hoặc nếu trường hợp không tồn tại là bình thường trong use case:
+Or if absence is normal in the use case:
 
 ```java
 public Optional<Person> findPerson(String id) {
@@ -104,18 +104,18 @@ public Optional<Person> findPerson(String id) {
 }
 ```
 
-ID truyền vào không được `null`; hãy xác thực dữ liệu đầu vào trước khi gọi repository. Với ID do ứng dụng quản lý, cần bảo đảm property đó ổn định và có unique constraint phù hợp trong Neo4j để một ID chỉ nhận diện một node theo quy tắc domain.
+The passed ID must not be `null`; validate the input before calling the repository. With application-managed IDs, ensure that the property is stable and has an appropriate unique constraint in Neo4j so one ID identifies a single node per domain rules.
 
-### Khi nào dùng findById?
+### When to Use findById?
 
-Phương thức này phù hợp khi ứng dụng đã biết ID của một entity, ví dụ:
+This method fits when the application already knows the ID of a single entity, for example:
 
-- Mở trang chi tiết người dùng từ URL chứa ID.
-- Kiểm tra một node trước khi cập nhật hoặc tạo relationship.
-- Kiểm tra entity có tồn tại trước khi thực hiện một quy tắc nghiệp vụ.
-- Lấy một aggregate root để xử lý trong service.
+- Opening a user detail page from a URL containing an ID.
+- Verifying a node before updating it or creating a relationship.
+- Checking whether an entity exists before executing a business rule.
+- Loading an aggregate root for processing in a service.
 
-Ví dụ kiểm tra trước khi liên kết hai người:
+Example checking before linking two people:
 
 ```java
 Person source = personRepository.findById(sourceId)
@@ -128,11 +128,11 @@ source.addRelation(target);
 personRepository.save(source);
 ```
 
-Đoạn mã minh họa cách xử lý hai ID đầu vào rồi thêm relationship `KNOWS` từ `source` đến `target`. Nếu use case cần lấy nhiều entity theo danh sách ID, `findAllById` thường phù hợp hơn việc gọi `findById` lặp lại từng lần.
+This snippet illustrates handling two input IDs and then adding a `KNOWS` relationship from `source` to `target`. If a use case needs to fetch multiple entities from a list of IDs, `findAllById` is usually better suited than repeatedly calling `findById` one by one.
 
-## 3. findAllById: tìm nhiều entity theo danh sách ID
+## 3. findAllById: Finding Multiple Entities by a List of IDs
 
-`findAllById(Iterable<ID> ids)` nhận một `Iterable` các ID và trả về các entity tìm thấy:
+`findAllById(Iterable<ID> ids)` takes an `Iterable` of IDs and returns the entities found:
 
 ```java
 List<String> ids = List.of("person-001", "person-002", "person-003");
@@ -140,11 +140,11 @@ List<String> ids = List.of("person-001", "person-002", "person-003");
 Iterable<Person> people = personRepository.findAllById(ids);
 ```
 
-Phương thức này hữu ích khi một use case đã có danh sách ID, chẳng hạn danh sách thành viên của một nhóm, các node được chọn từ một sự kiện hoặc những người tham gia một phiên làm việc.
+This method is useful when a use case already has a list of IDs, such as members of a group, nodes selected from an event, or participants in a session.
 
-### Xử lý ID không tồn tại
+### Handling Missing IDs
 
-Kết quả có thể ít phần tử hơn số ID đầu vào. Những ID không tìm thấy không tạo ra placeholder `null` trong kết quả; chúng đơn giản không có entity tương ứng.
+The result may contain fewer elements than the input IDs. IDs that are not found do not produce `null` placeholders in the result; they simply have no corresponding entity.
 
 ```java
 import java.util.ArrayList;
@@ -163,11 +163,11 @@ List<String> requestedIds = List.of(
 List<Person> found = new ArrayList<>();
 personRepository.findAllById(requestedIds).forEach(found::add);
 
-System.out.println("Yêu cầu: " + requestedIds.size());
-System.out.println("Tìm thấy: " + found.size());
+System.out.println("Requested: " + requestedIds.size());
+System.out.println("Found: " + found.size());
 ```
 
-Không nên giả định `found.size()` luôn bằng `requestedIds.size()`. Nếu nghiệp vụ cần thông báo chính xác ID nào bị thiếu, hãy đối chiếu tập ID yêu cầu với ID của các entity trả về:
+Do not assume `found.size()` always equals `requestedIds.size()`. If business logic needs to report exactly which IDs are missing, compare the requested ID set against the IDs of the returned entities:
 
 ```java
 Set<String> foundIds = found.stream()
@@ -179,17 +179,17 @@ List<String> missingIds = requestedIds.stream()
     .toList();
 ```
 
-Đoạn ví dụ dùng `Stream.toList()` của Java 16 trở lên. Với phiên bản Java cũ hơn, có thể thu kết quả vào `ArrayList` bằng `Collectors.toCollection(ArrayList::new)`.
+This example uses `Stream.toList()` from Java 16 and later. On older Java versions, you can collect into an `ArrayList` using `Collectors.toCollection(ArrayList::new)`.
 
-### Không dựa vào thứ tự đầu vào
+### Do Not Rely on Input Order
 
-Hợp đồng của `findAllById` không bảo đảm thứ tự các entity trả về trùng với thứ tự ID đầu vào. Ví dụ, dù đầu vào là:
+The contract of `findAllById` does not guarantee that returned entities match the order of the input IDs. For example, even if the input is:
 
 ```text
 [person-003, person-001, person-002]
 ```
 
-kết quả không được bảo đảm theo thứ tự đó. Không nên dùng vị trí phần tử trong kết quả để suy ra vị trí ID tương ứng trong danh sách ban đầu. Nếu cần giữ thứ tự yêu cầu, hãy lập map theo ID rồi dựng lại danh sách:
+the result is not guaranteed to follow that order. Do not use an element's index in the result to infer the corresponding ID position in the original list. If you need to preserve the requested order, build a map by ID and reconstruct the list:
 
 ```java
 Map<String, Person> peopleById = found.stream()
@@ -208,27 +208,27 @@ for (String id : requestedIds) {
 }
 ```
 
-Cách này giữ thứ tự của ID đầu vào và bỏ qua ID không tồn tại. Nếu danh sách đầu vào có ID lặp, vòng lặp cũng sẽ thêm entity tương ứng theo số lần ID xuất hiện; hãy quyết định rõ nghiệp vụ có cho phép lặp hay cần loại trùng trước khi gọi repository.
+This preserves the order of the input IDs and skips missing IDs. If the input list contains duplicate IDs, the loop will also add the corresponding entity as many times as the ID appears; explicitly decide whether the business logic allows duplicates or needs deduplication before calling the repository.
 
-### Dùng findAllById thay cho nhiều lần findById
+### Using findAllById Instead of Multiple findById Calls
 
-Nếu đã có một danh sách ID, gọi `findAllById` thường diễn đạt rõ mục đích đọc theo lô và giúp tránh viết vòng lặp gọi repository cho từng ID:
+When you already have a list of IDs, calling `findAllById` clearly expresses batch reading intent and avoids writing a loop that calls the repository for each ID:
 
 ```java
-// Không cần gọi repository một lần cho từng ID.
+// No need to call the repository once per ID.
 for (String id : requestedIds) {
     personRepository.findById(id).ifPresent(found::add);
 }
 
-// Có thể lấy theo lô bằng một lời gọi repository.
+// Fetch in batch with a single repository call.
 personRepository.findAllById(requestedIds).forEach(found::add);
 ```
 
-Không nên coi đây là bảo đảm tuyệt đối về số round-trip hoặc kế hoạch thực thi của mọi phiên bản. Nếu hiệu năng quan trọng, hãy đo truy vấn thực tế, kích thước danh sách ID và graph được ánh xạ. Với danh sách rất lớn, chia thành các batch vừa phải để kiểm soát kích thước tham số, bộ nhớ và lượng dữ liệu trả về.
+Do not treat this as an absolute guarantee on network round-trip count or execution plan across all versions. When performance matters, measure the actual queries, ID list size, and mapped graph. For very large lists, split into moderate batches to control parameter size, memory, and returned data volume.
 
-## 4. findAll: lấy toàn bộ entity
+## 4. findAll: Retrieving All Entities
 
-`findAll()` không nhận tham số và trả về tất cả entity thuộc kiểu repository:
+`findAll()` takes no parameters and returns all entities belonging to the repository's type:
 
 ```java
 Iterable<Person> people = personRepository.findAll();
@@ -238,19 +238,19 @@ for (Person person : people) {
 }
 ```
 
-Với repository `PersonRepository`, phương thức này tìm các node phù hợp với entity `Person` theo metadata mapping. Nó không giới hạn kết quả theo người dùng hiện tại, nhóm cụ thể hay điều kiện nghiệp vụ nào nếu không có truy vấn bổ sung.
+With `PersonRepository`, this method finds nodes matching the `Person` entity according to mapping metadata. It does not restrict results by current user, specific group, or any business condition without an additional query.
 
-`findAll()` phù hợp khi:
+`findAll()` is appropriate when:
 
-- Dữ liệu có quy mô nhỏ và use case thực sự cần toàn bộ entity.
-- Tác vụ quản trị hoặc đồng bộ cần quét tất cả entity.
-- Công việc nền cần xử lý toàn bộ tập dữ liệu và đã có chiến lược kiểm soát tài nguyên.
+- The dataset is small and the use case genuinely requires all entities.
+- An administrative or synchronization task needs to scan all entities.
+- A background job needs to process the entire dataset and already has a resource control strategy.
 
-Không nên dùng `findAll()` cho màn hình danh sách có thể tăng trưởng không giới hạn hoặc API chỉ cần một phần dữ liệu. Việc lấy toàn bộ entity có thể làm tăng bộ nhớ JVM, lượng dữ liệu truyền giữa ứng dụng và Neo4j, chi phí ánh xạ node/relationship và thời gian phản hồi.
+Avoid using `findAll()` for list screens that may grow unboundedly or APIs that only need a subset of data. Fetching every entity can increase JVM memory usage, data transfer between the application and Neo4j, node/relationship mapping overhead, and response time.
 
-### findAll không bảo đảm thứ tự
+### findAll Does Not Guarantee Ordering
 
-Không dựa vào thứ tự tự nhiên của kết quả `findAll()`. Nếu giao diện cần sắp xếp theo tên, thời gian tạo hoặc ID, hãy chỉ định thứ tự trong truy vấn. Với Cypher tùy chỉnh, ví dụ:
+Do not rely on any natural order of `findAll()` results. If the UI needs sorting by name, creation time, or ID, specify ordering in the query. With custom Cypher, for example:
 
 ```java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -271,11 +271,11 @@ List<Person> findPeoplePage(
 );
 ```
 
-`ORDER BY` tạo thứ tự xác định; thêm ID làm tiêu chí phụ giúp các entity có cùng tên vẫn có thứ tự ổn định. `SKIP` và `LIMIT` giới hạn số node trả về. Với tập dữ liệu thay đổi thường xuyên, phân trang offset có thể dịch chuyển kết quả giữa các lần gọi; các use case cần phân trang ổn định trên dữ liệu lớn có thể cân nhắc keyset pagination dựa trên khóa sắp xếp.
+`ORDER BY` establishes a deterministic order; adding the ID as a tie-breaker keeps ordering stable for entities with the same name. `SKIP` and `LIMIT` bound the number of returned nodes. For datasets that change frequently, offset pagination can shift results across calls; use cases needing stable pagination over large datasets can consider keyset pagination based on the sort key.
 
-### Giảm dữ liệu cần đọc
+### Reducing the Data Read
 
-Nếu màn hình chỉ cần ID và tên, không nhất thiết trả về entity đầy đủ. Có thể dùng projection để trả đúng trường cần thiết:
+If a screen only needs IDs and names, there is no need to return full entities. You can use a projection to return only the required fields:
 
 ```java
 public interface PersonSummary {
@@ -293,27 +293,27 @@ public interface PersonSummary {
 List<PersonSummary> findAllSummaries();
 ```
 
-Projection giúp giới hạn dữ liệu ứng dụng nhận và ánh xạ. Khi dùng custom query, tên alias trong `RETURN` phải khớp với property mà projection khai báo.
+Projections limit the data the application receives and maps. When using custom queries, aliases in `RETURN` must match the properties declared by the projection.
 
-## 5. So sánh ba phương thức
+## 5. Comparing the Three Methods
 
-| Phương thức | Đầu vào | Kết quả | Khi dùng |
+| Method | Input | Result | When to use |
 |---|---|---|---|
-| `findById(id)` | Một ID | `Optional<T>` | Tìm một entity và xử lý rõ trường hợp không tồn tại |
-| `findAllById(ids)` | Một `Iterable<ID>` | `Iterable<T>` (hoặc kiểu collection cụ thể tùy API Spring Data đang dùng) | Đọc theo lô từ danh sách ID đã biết |
-| `findAll()` | Không có | `Iterable<T>` (hoặc kiểu collection cụ thể tùy API Spring Data đang dùng) | Đọc toàn bộ entity khi quy mô và use case cho phép |
+| `findById(id)` | A single ID | `Optional<T>` | Finding one entity and explicitly handling the missing case |
+| `findAllById(ids)` | An `Iterable<ID>` | `Iterable<T>` (or a concrete collection type depending on the Spring Data API used) | Batch reading from a known list of IDs |
+| `findAll()` | None | `Iterable<T>` (or a concrete collection type depending on the Spring Data API used) | Reading all entities when data size and use case permit |
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `findById` trả về `Optional`, không trả `null` để biểu diễn trường hợp không tìm thấy.
-- `findAllById` có thể trả ít entity hơn số ID yêu cầu; không bảo đảm thứ tự đầu ra theo thứ tự đầu vào.
-- `findAll` lấy toàn bộ entity của kiểu repository và không tự áp dụng điều kiện lọc hay sắp xếp nghiệp vụ.
-- Cả ba phương thức làm việc với ID và metadata của entity; chúng không thay thế truy vấn theo property khác.
-- Entity có relationship được ánh xạ có thể kéo theo chi phí đọc graph lớn hơn chỉ một node. Hãy xem xét kiểu trả về, mapping và truy vấn khi hiệu năng là yêu cầu quan trọng.
+- `findById` returns `Optional`, not `null`, to represent the not-found case.
+- `findAllById` may return fewer entities than requested IDs; output order is not guaranteed to match input order.
+- `findAll` retrieves all entities of the repository's type and does not automatically apply business filtering or sorting.
+- All three methods operate on entity IDs and metadata; they do not replace queries by other properties.
+- Entities with mapped relationships can incur higher graph-loading costs than a single node. Review return types, mapping, and queries when performance is critical.
 
-## 6. Ví dụ service kết hợp ba cách đọc
+## 6. Service Example Combining the Three Read Methods
 
-Service có thể đóng gói cách xử lý kết quả để controller không phải biết chi tiết repository:
+A service can encapsulate result handling so controllers do not need to know repository details:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -349,29 +349,29 @@ public class PersonQueryService {
 }
 ```
 
-Service trên chuyển kết quả dạng `Iterable` thành `List` để tầng gọi dễ sử dụng. Với tập dữ liệu lớn, không nên chuyển toàn bộ kết quả `findAll()` thành `List` nếu use case không cần giữ tất cả trong bộ nhớ; hãy dùng truy vấn có giới hạn, projection hoặc xử lý theo batch.
+This service converts `Iterable` results into `List` for convenience at the call site. For large datasets, avoid converting the entire `findAll()` result into a `List` if the use case does not need everything in memory; use bounded queries, projections, or batch processing instead.
 
-## 7. Những lỗi thường gặp
+## 7. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `findById` không tìm thấy dù node tồn tại | Truyền nhầm kiểu/giá trị ID hoặc nhầm ID property với `elementId` hay ID nội bộ | Kiểm tra `@Id`, generator và kiểu ID trong `Neo4jRepository` |
-| Phát sinh lỗi khi gọi `findById(null)` | ID đầu vào không hợp lệ | Kiểm tra null trước khi gọi repository |
-| Code giả định luôn có kết quả | Không xử lý `Optional.empty()` | Dùng `orElse`, `orElseGet` hoặc `orElseThrow` theo nghiệp vụ |
-| `findAllById` trả ít phần tử hơn đầu vào | Một số ID không tồn tại | Đối chiếu ID yêu cầu với ID tìm thấy nếu cần báo phần tử thiếu |
-| Entity trả về không theo thứ tự ID đầu vào | Hợp đồng phương thức không bảo đảm thứ tự | Dựng lại thứ tự bằng map theo ID hoặc dùng truy vấn có `ORDER BY` phù hợp |
-| `findAll()` chậm hoặc tốn bộ nhớ | Tập node lớn hoặc mapping kéo theo nhiều relationship | Dùng truy vấn có điều kiện, `SKIP`/`LIMIT`, projection hoặc xử lý batch |
-| Kết quả hiển thị thay đổi thứ tự giữa các lần gọi | Không có `ORDER BY` | Chỉ định thứ tự rõ ràng và thêm khóa phụ duy nhất |
-| Tìm theo email bằng `findById` không đúng | Email không phải trường ID được ánh xạ | Dùng query method theo property hoặc `@Query` |
+| `findById` finds nothing even though the node exists | Passing the wrong ID type/value or confusing the ID property with `elementId` or internal ID | Check `@Id`, the generator, and the ID type in `Neo4jRepository` |
+| Error thrown when calling `findById(null)` | Invalid `null` ID input | Check for `null` before calling the repository |
+| Code assumes a result always exists | Not handling `Optional.empty()` | Use `orElse`, `orElseGet`, or `orElseThrow` per business rules |
+| `findAllById` returns fewer items than input | Some IDs do not exist | Compare requested IDs with found IDs if missing items must be reported |
+| Returned entities do not match input ID order | Method contract does not guarantee ordering | Reconstruct order using an ID map or use a query with an appropriate `ORDER BY` |
+| `findAll()` is slow or memory-heavy | Large node set or mapping pulls in many relationships | Use filtered queries, `SKIP`/`LIMIT`, projections, or batch processing |
+| Displayed results change order across calls | Missing `ORDER BY` | Specify explicit ordering and add a unique tie-breaker key |
+| Searching by email with `findById` fails | Email is not the mapped ID field | Use a property-derived query method or `@Query` |
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Vì sao `findById` trả về `Optional<T>` thay vì một entity có thể `null`?
-2. Nếu truyền năm ID vào `findAllById` nhưng chỉ ba ID tồn tại, ứng dụng cần xử lý kết quả như thế nào?
-3. Có thể giả định `findAllById` trả kết quả theo đúng thứ tự danh sách ID đầu vào không? Vì sao?
-4. `findAll()` có tự sắp xếp theo tên hoặc ID không?
-5. Khi repository dùng `Neo4jRepository<Person, Long>`, kiểu ID đó phải tương ứng với thành phần nào trong entity?
-6. Vì sao projection và truy vấn có giới hạn phù hợp hơn `findAll()` cho màn hình danh sách lớn?
-7. Khi cần tìm `Person` theo email, nên dùng `findById` hay một query method khác?
+1. Why does `findById` return `Optional<T>` instead of a nullable entity?
+2. If you pass five IDs to `findAllById` and only three exist, how should the application handle the result?
+3. Can you assume `findAllById` returns results in the exact order of the input ID list? Why or why not?
+4. Does `findAll()` automatically sort by name or ID?
+5. When a repository uses `Neo4jRepository<Person, Long>`, what part of the entity must that ID type correspond to?
+6. Why are projections and bounded queries better suited than `findAll()` for large list views?
+7. When you need to find a `Person` by email, should you use `findById` or another query method?
 
-Ba phương thức đọc cơ bản có phạm vi rõ ràng: `findById` lấy một entity theo ID, `findAllById` lấy các entity ứng với một tập ID, còn `findAll` lấy toàn bộ entity thuộc repository. Hãy xử lý `Optional`, ID bị thiếu và thứ tự kết quả một cách tường minh; đồng thời kiểm soát lượng dữ liệu graph được tải để repository CRUD hoạt động phù hợp với quy mô ứng dụng.
+The three basic read methods have clear scopes: `findById` fetches a single entity by ID, `findAllById` fetches entities matching a set of IDs, and `findAll` fetches all entities belonging to the repository. Handle `Optional`, missing IDs, and result ordering explicitly, while controlling how much graph data is loaded so repository CRUD operations scale appropriately for your application.

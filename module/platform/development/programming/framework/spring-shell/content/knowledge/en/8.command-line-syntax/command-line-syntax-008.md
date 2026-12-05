@@ -1,28 +1,28 @@
-# Giới hạn gộp tùy chọn ngắn theo từng phiên bản Spring Shell
+# Short-Option Grouping Limits Across Spring Shell Versions
 
-Trong nhiều công cụ dòng lệnh, người dùng có thể viết `-abc` thay cho ba tùy chọn ngắn `-a -b -c`. Cách viết này thường được gọi là gộp tùy chọn ngắn (short-option grouping hoặc stacking). Tuy nhiên, parser của Spring Shell không giữ nguyên quy tắc đó qua mọi phiên bản: Spring Shell 3.x hỗ trợ gộp các tùy chọn ngắn kiểu boolean, còn Spring Shell 4.x không hỗ trợ gộp và yêu cầu mỗi option có giá trị tường minh, kể cả option boolean.
+In many command-line tools, users can write `-abc` instead of three separate short options `-a -b -c`. This syntax is commonly called short-option grouping or stacking. However, Spring Shell's parser does not preserve that rule across all versions: Spring Shell 3.x supports grouping boolean short options, whereas Spring Shell 4.x does not support grouping and requires an explicit value for every option, including boolean options.
 
-Khác biệt này ảnh hưởng trực tiếp đến command đã có trong script, tài liệu hướng dẫn và thói quen nhập lệnh của người dùng. Bài học này giải thích cách parser diễn giải cú pháp ở từng nhánh phiên bản, cách viết lệnh tương thích và cách kiểm thử khi nâng cấp.
+This difference directly affects existing commands in scripts, user guides, and user typing habits. This lesson explains how the parser interprets syntax in each version branch, how to write compatible commands, and how to test when upgrading.
 
-## 1. Phân biệt option ngắn và gộp option ngắn
+## 1. Distinguishing short options and short-option grouping
 
-Option ngắn là tên tùy chọn gồm một ký tự, có dấu gạch ngang đơn ở trước. Ví dụ `-a`, `-b`, `-v`. Option dài thường có nhiều ký tự và dùng hai dấu gạch ngang, chẳng hạn `--all`, `--brief`, `--verbose`.
+A short option is a single-character option name prefixed with a single hyphen, such as `-a`, `-b`, or `-v`. Long options usually have multiple characters and use two hyphens, such as `--all`, `--brief`, or `--verbose`.
 
-Ba cách viết sau có ý nghĩa khác nhau:
+The following three forms have different meanings:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `-a -b -c` | Ba option ngắn được viết tách biệt |
-| `-abc` | Một chuỗi ngắn được gộp; cách diễn giải phụ thuộc phiên bản và kiểu option |
-| `--all --brief --color` | Ba option dài được viết tách biệt |
+| `-a -b -c` | Three separate short options |
+| `-abc` | A grouped short string; interpretation depends on version and option types |
+| `--all --brief --color` | Three separate long options |
 
-Không nên mặc định rằng mọi parser CLI đều hỗ trợ `-abc`. Đây là quy tắc của parser cụ thể. Spring Shell 3.x và 4.x có hành vi khác nhau, vì vậy cần kiểm tra phiên bản Spring Shell thực tế mà ứng dụng đang sử dụng.
+Do not assume that every CLI parser supports `-abc`. This is a rule of the specific parser. Spring Shell 3.x and 4.x behave differently, so check the actual Spring Shell version your application uses.
 
-## 2. Hành vi gộp option ngắn trong Spring Shell 3.x
+## 2. Short-option grouping behavior in Spring Shell 3.x
 
-Tài liệu Spring Shell 3.4.1 mô tả short option có thể dùng dạng kết hợp. Nếu các option `a`, `b` và `c` đều được khai báo là cờ boolean, người dùng có thể viết `-abc` để bật cả ba.
+Spring Shell 3.4.1 documentation describes that short options can be used in combined form. If options `a`, `b`, and `c` are all declared as boolean flags, users can write `-abc` to enable all three.
 
-Ví dụ theo annotation model của Spring Shell 3.x:
+Example using the Spring Shell 3.x annotation model:
 
 ```java
 @Component
@@ -41,39 +41,39 @@ public class InspectCommands {
 }
 ```
 
-Với ba option boolean đã khai báo, cách gọi:
+With the three boolean options declared, invoking:
 
 ```text
 inspect -abc
 ```
 
-có thể dùng dạng gộp tương đương ba cờ ngắn. Tài liệu 3.x cũng minh họa dạng `-abc true` và `-abc false` cho nhóm cờ boolean.
+can use the grouped form equivalent to three short flags. The 3.x documentation also illustrates `-abc true` and `-abc false` for groups of boolean flags.
 
-Gộp option phù hợp với các cờ boolean ngắn, độc lập và dễ nhớ. Không áp dụng máy móc cho option cần nhận một chuỗi hoặc số làm giá trị. Ví dụ `-o` có thể là option nhận đường dẫn file; khi đó hãy truyền giá trị theo cú pháp option có giá trị như `-o report.csv` hoặc `-o=report.csv`, thay vì gộp nó với các cờ khác.
+Option grouping fits short, independent, easy-to-remember boolean flags. Do not apply it mechanically to options that accept a string or number value. For example, `-o` might accept a file path; in that case, pass its value with value-taking option syntax like `-o report.csv` or `-o=report.csv` rather than grouping it with other flags.
 
-Điểm quan trọng là phải khai báo từng short name trong command. Parser không thể suy ra ý nghĩa của `a`, `b` hoặc `c` nếu command không đăng ký các option tương ứng.
+Crucially, each short name must be declared on the command. The parser cannot infer the meaning of `a`, `b`, or `c` if the command has not registered the corresponding options.
 
-## 3. Spring Shell 4.x không hỗ trợ gộp short options
+## 3. Spring Shell 4.x does not support short-option grouping
 
-Spring Shell 4 thay đổi quy tắc phân tích dòng lệnh. Tài liệu 4.0.3 nêu rõ short option không thể được gộp; ví dụ `-abc` không được hỗ trợ như ba cờ `-a`, `-b`, `-c`.
+Spring Shell 4 changes the command-line parsing rules. The 4.0.3 documentation explicitly states that short options cannot be grouped; for example, `-abc` is not supported as three flags `-a`, `-b`, `-c`.
 
-Một short option trong Spring Shell 4 là một ký tự và có thể nhận giá trị theo một trong hai dạng:
+A short option in Spring Shell 4 is a single character and can take a value in one of two forms:
 
 ```text
 -k=value
 -k value
 ```
 
-Option dài có dạng:
+Long options take the form:
 
 ```text
 --key=value
 --key value
 ```
 
-Khác biệt quan trọng khác là khi một option xuất hiện, parser luôn mong đợi giá trị của option đó, kể cả khi kiểu Java là `boolean`. Vì vậy, không viết `-a` như một cờ bật độc lập theo thói quen từ 3.x. Hãy truyền `true` hoặc `false` rõ ràng.
+Another important difference is that whenever an option appears, the parser always expects a value for that option, even when the Java type is `boolean`. Therefore, do not write `-a` as a standalone toggle flag out of habit from 3.x. Pass `true` or `false` explicitly.
 
-Ví dụ annotation model Spring Shell 4.x:
+Example using the Spring Shell 4.x annotation model:
 
 ```java
 @Component
@@ -92,7 +92,7 @@ public class InspectCommands {
 }
 ```
 
-Các cách gọi rõ ràng trong 4.x:
+Explicit invocations in 4.x:
 
 ```text
 inspect -a=true -b=true -c=true
@@ -100,27 +100,27 @@ inspect -a true -b true -c true
 inspect --all=true --brief=true --color=true
 ```
 
-Nếu muốn dùng giá trị mặc định `false`, có thể không truyền option tương ứng. Khi muốn bật hoặc tắt, truyền rõ giá trị boolean. `-abc` không phải cú pháp thay thế cho ba option boolean trong nhánh 4.x.
+If you want to use the default value `false`, you can omit the corresponding option. When you want to turn it on or off, pass the boolean value explicitly. `-abc` is not an alternative syntax for three boolean options in the 4.x branch.
 
-## 4. So sánh nhanh giữa hai phiên bản
+## 4. Quick comparison between the two versions
 
-| Nội dung | Spring Shell 3.x (ví dụ 3.4.1) | Spring Shell 4.x (ví dụ 4.0.3) |
+| Aspect | Spring Shell 3.x (e.g., 3.4.1) | Spring Shell 4.x (e.g., 4.0.3) |
 | --- | --- | --- |
-| Short name | Một ký tự, ví dụ `-a` | Một ký tự, ví dụ `-a` |
-| Gộp nhiều short boolean options | Có, ví dụ `-abc` | Không hỗ trợ |
-| Boolean option khi được truyền | Có thể dùng dạng cờ gộp theo quy tắc 3.x | Luôn phải có giá trị `true` hoặc `false` |
-| Option có giá trị | Dùng short hoặc long option kèm giá trị | `-k=value`, `-k value`, `--key=value` hoặc `--key value` |
-| Cách viết dễ chuyển phiên bản | Dùng option dài và giá trị tường minh | Dùng option dài và giá trị tường minh |
+| Short name | Single character, e.g., `-a` | Single character, e.g., `-a` |
+| Grouping multiple short boolean options | Yes, e.g., `-abc` | Not supported |
+| Boolean option when passed | Can use grouped flag form per 3.x rules | Must always have a value `true` or `false` |
+| Option taking a value | Use short or long option with value | `-k=value`, `-k value`, `--key=value`, or `--key value` |
+| Portable syntax across versions | Use long options and explicit values | Use long options and explicit values |
 
-Đây là thay đổi của Spring Shell parser, không phải một quy tắc có thể suy ra chỉ từ tên hệ điều hành hoặc từ POSIX. Khi nâng phiên bản, hãy đọc cú pháp của đúng release thay vì dựa vào hành vi của một CLI khác.
+This is a change in the Spring Shell parser, not a rule you can infer solely from the operating system name or from POSIX. When upgrading versions, read the syntax of the exact release rather than relying on the behavior of another CLI.
 
-## 5. Option boolean không đồng nghĩa với option không có giá trị
+## 5. A boolean option is not the same as a valueless option
 
-Một nhầm lẫn phổ biến là xem mọi option kiểu `boolean` như cờ chỉ cần xuất hiện là bật. Hành vi này phụ thuộc parser và cách option được khai báo.
+A common misconception is to treat every `boolean` option as a flag enabled merely by its presence. That behavior depends on the parser and how the option is declared.
 
-Trong Spring Shell 3.x, tài liệu short format minh họa nhóm boolean options có thể gộp thành `-abc`. Đây là khả năng riêng được tài liệu mô tả cho short flags.
+In Spring Shell 3.x, the short-format documentation illustrates how boolean options can be grouped into `-abc`. This is a specific capability documented for short flags.
 
-Trong Spring Shell 4.x, parser cần phân biệt giá trị option với positional argument, vì vậy mọi option được truyền vào đều cần một giá trị. Ví dụ:
+In Spring Shell 4.x, the parser needs to distinguish option values from positional arguments, so every passed option requires a value. For example:
 
 ```text
 export --overwrite=true
@@ -129,15 +129,15 @@ export -o=true
 export -o false
 ```
 
-Nếu khai báo `defaultValue = "false"`, command có thể nhận `false` khi người dùng bỏ qua option. Khi người dùng truyền option, vẫn phải đưa giá trị tường minh theo quy tắc parser 4.x.
+If `defaultValue = "false"` is declared, the command can receive `false` when the user omits the option. When the user passes the option, an explicit value must still be provided per 4.x parser rules.
 
-Với option boolean trong 4.x, nên viết `--overwrite=true` trong script để ý định rõ ràng và tránh nhầm giá trị option với positional argument kế tiếp.
+For boolean options in 4.x, write `--overwrite=true` in scripts so the intent is unmistakable and the option value cannot be confused with the next positional argument.
 
-## 6. Option ngắn có giá trị và option dài
+## 6. Value-taking short options and long options
 
-Không phải option ngắn nào cũng là boolean. Một số option nhận chuỗi, số hoặc đường dẫn. Ví dụ `-o` nhận đường dẫn output, `-n` nhận số lượng bản ghi.
+Not every short option is boolean. Some options accept strings, numbers, or paths. For instance, `-o` takes an output path and `-n` takes a record count.
 
-Các dạng sau thể hiện một option ngắn nhận một giá trị:
+The following forms represent a short option accepting a single value:
 
 ```text
 report -o=summary.csv
@@ -146,119 +146,119 @@ report --output=summary.csv
 report --output summary.csv
 ```
 
-Trong Spring Shell 4, cú pháp `-abc` không được dùng để gom ba option. Nếu muốn truyền ba giá trị khác nhau, hãy viết tách:
+In Spring Shell 4, the `-abc` syntax is not used to bundle three options. If you want to pass three different values, write them separately:
 
 ```text
 search -a=active -b=before -c=created
 ```
 
-hoặc dùng option dài dễ đọc hơn:
+or use more readable long options:
 
 ```text
 search --status=active --sort=before --field=created
 ```
 
-Không gán các short name dễ gây hiểu nhầm hoặc trùng lặp trong cùng command. Với command có nhiều tham số, tên dài thường giúp người dùng đọc lịch sử lệnh và script dễ hơn.
+Do not assign confusing or duplicate short names within the same command. For commands with many parameters, long names usually help users read command history and scripts more easily.
 
-## 7. Viết cú pháp tương thích giữa 3.x và 4.x
+## 7. Writing syntax compatible between 3.x and 4.x
 
-Nếu ứng dụng cần hỗ trợ nhiều phiên bản Spring Shell hoặc có script được dùng qua giai đoạn nâng cấp, hãy chọn cú pháp chung an toàn. Cách đơn giản nhất là tránh gộp short options và dùng option dài kèm giá trị rõ ràng.
+If an application must support multiple Spring Shell versions or has scripts used across an upgrade period, pick a safe common syntax. The simplest approach is to avoid grouping short options and use long options with explicit values.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ```text
 inspect -abc
 ```
 
-hướng dẫn người dùng viết:
+instruct users to write:
 
 ```text
 inspect --all=true --brief=true --color=true
 ```
 
-Hoặc nếu command sử dụng short aliases:
+Or if the command uses short aliases:
 
 ```text
 inspect -a=true -b=true -c=true
 ```
 
-Khi viết tài liệu, hãy ưu tiên cú pháp option dài vì ý nghĩa tự mô tả tốt hơn. Nếu dự án vẫn hỗ trợ Spring Shell 3.x và muốn giữ trải nghiệm gộp `-abc`, cần ghi rõ đó là cú pháp chỉ dùng cho phiên bản 3.x và cập nhật ví dụ khi chuyển sang 4.x.
+When writing documentation, prefer long option syntax because its meaning is self-describing. If a project still supports Spring Shell 3.x and wants to preserve the `-abc` grouping experience, clearly note that it applies only to 3.x and update examples when moving to 4.x.
 
-Đừng cố dùng cùng một mã nguồn annotation cho cả hai nhánh nếu thuộc tính API đã đổi tên. Ví dụ annotation model 3.x dùng `shortNames` và `command`, trong khi Spring Shell 4 dùng `shortName` và `name`. Phần cần tương thích giữa phiên bản nên tập trung vào cú pháp người dùng nhập; phần khai báo Java vẫn cần theo API của dependency đang build.
+Do not try to reuse the exact same annotation source code for both branches when API attributes have been renamed. For example, the 3.x annotation model uses `shortNames` and `command`, whereas Spring Shell 4 uses `shortName` and `name`. Cross-version compatibility should focus on the user-entered syntax; Java declarations must still follow the API of the dependency being built.
 
-## 8. Tùy biến parser trong Spring Shell 4
+## 8. Customizing the parser in Spring Shell 4
 
-Spring Shell 4 cung cấp `CommandParser` để tùy biến quy tắc phân tích dòng lệnh. Nếu một sản phẩm có yêu cầu cú pháp riêng, có thể triển khai interface này và đăng ký implementation thành bean trong application context để Spring Shell dùng parser tùy chỉnh.
+Spring Shell 4 provides `CommandParser` to customize command-line parsing rules. If a product has custom syntax requirements, you can implement this interface and register the implementation as a bean in the application context for Spring Shell to use a custom parser.
 
-Chỉ nên tùy biến parser khi có yêu cầu rõ ràng, chẳng hạn cần tương thích với một cú pháp CLI cũ đã được công bố rộng rãi. Một parser riêng phải xử lý nhất quán:
+Only customize the parser when there is a clear requirement, such as maintaining compatibility with a widely published legacy CLI syntax. A custom parser must handle consistently:
 
-- Tách tên command và subcommand.
-- Nhận diện option dài, option ngắn và giá trị tương ứng.
-- Xử lý boolean, positional arguments và chuỗi có dấu cách.
-- Báo lỗi khi option không tồn tại, thiếu giá trị hoặc trùng lặp không hợp lệ.
-- Không diễn giải nhầm giá trị option thành đối số vị trí.
-- Giữ help, completion và command execution cùng hiểu một cú pháp.
+- Splitting command names and subcommands.
+- Recognizing long options, short options, and their corresponding values.
+- Handling booleans, positional arguments, and strings with spaces.
+- Reporting errors when an option does not exist, lacks a value, or has invalid duplicates.
+- Avoiding misinterpreting an option value as a positional argument.
+- Keeping help, completion, and command execution aligned on the same syntax.
 
-Nếu tự hỗ trợ `-abc` trong parser 4.x, cần xác định chính xác từng ký tự có phải boolean flag hay không. Không nên coi mọi chuỗi bắt đầu bằng dấu gạch ngang đơn là một nhóm cờ, vì một short option có thể nhận một giá trị bắt đầu bằng chữ cái. Tài liệu và test phải ghi rõ quy tắc phân giải trường hợp mơ hồ.
+If you implement support for `-abc` yourself in a 4.x parser, you must determine precisely whether each character is a boolean flag. Do not treat every string starting with a single hyphen as a group of flags, because a short option might accept a value starting with a letter. Documentation and tests must clearly specify resolution rules for ambiguous cases.
 
-## 9. Kiểm thử cú pháp khi nâng cấp
+## 9. Testing syntax during an upgrade
 
-Kiểm thử parser ở cấp command giúp phát hiện khác biệt mà unit test của phương thức Java không thể thấy. Hãy chạy các lệnh qua shell test client của đúng phiên bản Spring Shell hoặc qua tiến trình JAR nếu cần kiểm tra hành vi cuối cùng.
+Testing the parser at the command level uncovers differences that unit tests on Java methods cannot catch. Run commands through the shell test client of the exact Spring Shell version or via the packaged JAR process when verifying final behavior.
 
-Ma trận kiểm thử đề xuất:
+Recommended test matrix:
 
-| Trường hợp | Spring Shell 3.x | Spring Shell 4.x |
+| Case | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- | --- |
-| Ba boolean short options tách biệt | `-a -b -c` | `-a=true -b=true -c=true` |
-| Ba boolean short options gộp | `-abc` được hỗ trợ theo tài liệu 3.x | Không hỗ trợ grouping |
-| Boolean option có giá trị rõ ràng | Kiểm tra theo cách khai báo option | `-a=true` hoặc `--all=true` |
-| Short option nhận chuỗi | `-o report.csv` | `-o report.csv` hoặc `-o=report.csv` |
-| Long option nhận chuỗi | `--output report.csv` | `--output=report.csv` hoặc `--output report.csv` |
-| Thiếu giá trị option | Xác nhận lỗi binding phù hợp | Xác nhận parser báo thiếu giá trị |
-| Giá trị boolean sai định dạng | Xác nhận lỗi chuyển đổi | Xác nhận lỗi chuyển đổi |
-| Positional argument đứng cạnh option | Kiểm tra đúng thứ tự bind | Kiểm tra đúng thứ tự bind |
+| Three separate boolean short options | `-a -b -c` | `-a=true -b=true -c=true` |
+| Three grouped boolean short options | `-abc` supported per 3.x documentation | Grouping not supported |
+| Boolean option with explicit value | Verify per option declaration | `-a=true` or `--all=true` |
+| Short option accepting a string | `-o report.csv` | `-o report.csv` or `-o=report.csv` |
+| Long option accepting a string | `--output report.csv` | `--output=report.csv` or `--output report.csv` |
+| Missing option value | Confirm appropriate binding error | Confirm parser reports missing value |
+| Malformed boolean value | Confirm conversion error | Confirm conversion error |
+| Positional argument next to option | Verify binding order | Verify binding order |
 
-Với script hiện có, tìm các lần gọi dạng `-abc`, `-xyz` hoặc những chuỗi short flags tương tự. Phân loại từng trường hợp: nhóm boolean, option có giá trị hay cú pháp không còn phù hợp. Sau đó chạy regression test với cả lệnh thành công và lệnh sai để xác nhận thông báo lỗi và exit code.
+In existing scripts, search for invocations like `-abc`, `-xyz`, or similar short-flag strings. Classify each occurrence: boolean group, value-taking option, or syntax that is no longer valid. Then run regression tests with both valid and invalid commands to confirm error messages and exit codes.
 
-## 10. Lỗi thường gặp và cách khắc phục
+## 10. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `-abc` không chạy sau khi nâng lên 4.x | Spring Shell 4 không hỗ trợ nhóm short options | Tách thành `-a=true -b=true -c=true` |
-| Boolean option báo thiếu giá trị | Parser 4.x yêu cầu mọi option có giá trị | Truyền `true` hoặc `false` rõ ràng |
-| `-o=file` bị bind sai | Short name hoặc kiểu option khai báo không khớp | Kiểm tra `shortName` và kiểu dữ liệu; thử `-o file` |
-| `-abc` được hiểu sai khi `a` nhận chuỗi | Nhầm nhóm flags với một option có giá trị | Không dùng cú pháp mơ hồ; viết `-a=bc` nếu thực sự muốn option `a` nhận chuỗi `bc` |
-| Ví dụ tài liệu không biên dịch | Dùng annotation property của phiên bản khác | Kiểm tra `shortNames` ở 3.x và `shortName` ở 4.x |
-| Script chạy được trên máy cũ nhưng lỗi trên CI | Máy dùng dependency Spring Shell khác nhau | Khóa version dependency và test trên artifact build thực tế |
+| `-abc` fails after upgrading to 4.x | Spring Shell 4 does not support short-option grouping | Split into `-a=true -b=true -c=true` |
+| Boolean option reports missing value | 4.x parser requires a value for every option | Pass `true` or `false` explicitly |
+| `-o=file` binds incorrectly | Declared short name or option type does not match | Check `shortName` and data type; try `-o file` |
+| `-abc` is misinterpreted when `a` takes a string | Confusing flag grouping with a value-taking option | Avoid ambiguous syntax; write `-a=bc` if you actually intend option `a` to receive string `bc` |
+| Documentation examples fail to compile | Using annotation properties from a different version | Check `shortNames` in 3.x vs. `shortName` in 4.x |
+| Script works on an old machine but fails in CI | Machines use different Spring Shell dependency versions | Pin dependency version and test against the actual built artifact |
 
-Khi xử lý lỗi, xác định phiên bản dependency trước, sau đó xem cách khai báo option và cách gọi command. Không nên sửa parser trước khi xác nhận cú pháp người dùng thực sự cần.
+When troubleshooting, identify the dependency version first, then inspect the option declarations and command invocation. Do not modify the parser before confirming the exact syntax users actually need.
 
-## 11. Bài thực hành tổng hợp
+## 11. Comprehensive hands-on exercise
 
-Tạo command `inspect` có ba boolean options `all`, `brief` và `color`, mỗi option có short name `a`, `b`, `c` và long name tương ứng.
+Create an `inspect` command with three boolean options `all`, `brief`, and `color`, each having short names `a`, `b`, `c` and corresponding long names.
 
-1. Trong nhánh Spring Shell 3.x, kiểm tra `inspect -abc` và xác nhận ba giá trị boolean được bật.
-2. Thử `inspect -a -b -c` để quan sát cách viết tách biệt.
-3. Trong nhánh Spring Shell 4.x, chạy `inspect -abc` và xác nhận cú pháp gộp không được hỗ trợ.
-4. Thay bằng `inspect -a=true -b=true -c=true` và `inspect --all=true --brief=true --color=true`.
-5. Thêm option `-o` / `--output` nhận đường dẫn file và kiểm tra các dạng `-o=report.csv` và `--output=report.csv`.
-6. Viết integration test cho lệnh hợp lệ, lệnh gộp short options, boolean thiếu giá trị và option có giá trị.
-7. Cập nhật README để ghi rõ cú pháp áp dụng cho phiên bản Spring Shell mà dự án đang dùng.
+1. In the Spring Shell 3.x branch, test `inspect -abc` and confirm all three boolean values are enabled.
+2. Try `inspect -a -b -c` to observe the separated form.
+3. In the Spring Shell 4.x branch, run `inspect -abc` and confirm grouped syntax is not supported.
+4. Replace it with `inspect -a=true -b=true -c=true` and `inspect --all=true --brief=true --color=true`.
+5. Add an `-o` / `--output` option taking a file path and test `-o=report.csv` and `--output=report.csv`.
+6. Write integration tests for valid commands, grouped short options, missing boolean values, and value-taking options.
+7. Update the README to explicitly document the syntax applicable to the Spring Shell version the project uses.
 
-## 12. Tiêu chí hoàn thành
+## 12. Completion criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Nhận diện cú pháp | Phân biệt option ngắn, option dài và nhóm short options |
-| Spring Shell 3.x | Hiểu cách gộp các short boolean options như `-abc` |
-| Spring Shell 4.x | Biết grouping không được hỗ trợ và option luôn cần giá trị |
-| Boolean | Truyền `true`/`false` rõ ràng trong 4.x |
-| Option có giá trị | Dùng đúng dạng `-k value`, `-k=value`, `--key value` hoặc `--key=value` |
-| Tương thích | Chọn cú pháp chung rõ ràng cho script chạy qua nhiều phiên bản |
-| Parser tùy chỉnh | Biết khi nào cần `CommandParser` và các trường hợp phải kiểm thử |
-| Nâng cấp | Có regression test cho những lệnh cũ dùng short-option grouping |
+| Syntax recognition | Distinguish short options, long options, and short-option grouping |
+| Spring Shell 3.x | Understand how short boolean options such as `-abc` are grouped |
+| Spring Shell 4.x | Know that grouping is unsupported and options always require a value |
+| Booleans | Pass `true`/`false` explicitly in 4.x |
+| Value-taking options | Properly use `-k value`, `-k=value`, `--key value`, or `--key=value` |
+| Compatibility | Choose clear common syntax for scripts running across multiple versions |
+| Custom parser | Know when `CommandParser` is needed and which cases must be tested |
+| Upgrades | Have regression tests for legacy commands using short-option grouping |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.1 — Short Format](https://docs.spring.io/spring-shell/reference/options/short.html)
 - [Spring Shell 4.0.3 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)

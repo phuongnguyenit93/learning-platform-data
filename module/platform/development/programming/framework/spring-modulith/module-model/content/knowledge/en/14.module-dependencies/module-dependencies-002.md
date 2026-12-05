@@ -1,14 +1,14 @@
-# Direct dependency và transitive dependency
+# Direct Dependencies and Transitive Dependencies
 
-Trong một modular monolith, mỗi application module có thể sử dụng API của một số module khác. Có module được sử dụng trực tiếp trong mã nguồn; cũng có module chỉ xuất hiện ở phía sau một chuỗi phụ thuộc. Hai trường hợp này được gọi là **direct dependency** (phụ thuộc trực tiếp) và **transitive dependency** (phụ thuộc bắc cầu).
+In a modular monolith, each application module may use the API of several other modules. Some modules are used directly in the source code; others only appear further down a dependency chain. These two cases are called **direct dependencies** and **transitive dependencies**.
 
-Spring Modulith xây dựng mô hình phụ thuộc từ các tham chiếu giữa những kiểu thuộc các application module. Từ mô hình đó, có thể xem các module mà một module phụ thuộc trực tiếp và toàn bộ các module có thể đi tới qua nhiều bước. Phân biệt hai phạm vi giúp đọc đúng coupling, thiết kế API và đánh giá tác động khi thay đổi một module.
+Spring Modulith builds the dependency model from references between types belonging to application modules. From that model, you can inspect the modules that a module depends on directly and all the modules reachable across multiple hops. Distinguishing these two scopes helps read coupling accurately, design APIs, and assess the impact when changing a module.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, dependency được hiểu ở cấp application module trong cùng ứng dụng Spring Boot. Đây là quan hệ kiến trúc giữa các module, khác với dependency thư viện Maven hoặc Gradle được khai báo trong build file.
+In `SPRING_MODULITH_MODULE_MODEL`, a dependency is understood at the application module level within the same Spring Boot application. This is an architectural relationship between modules, distinct from Maven or Gradle library dependencies declared in a build file.
 
-## 1. Dependency giữa hai application module
+## 1. Dependencies between two application modules
 
-Một module có dependency tới module khác khi mã thuộc module nguồn tham chiếu đến kiểu hoặc hợp đồng thuộc module đích. Ví dụ, `order` sử dụng `InventoryAvailability` của `inventory` để kiểm tra tồn kho trước khi tạo đơn hàng:
+A module has a dependency on another module when code in the source module references types or contracts belonging to the target module. For example, `order` uses `InventoryAvailability` from `inventory` to check stock before creating an order:
 
 ```java
 package com.example.shop.order.internal;
@@ -30,25 +30,25 @@ class PlaceOrderService {
             throw new IllegalStateException("Insufficient stock");
         }
 
-        // Tiếp tục xử lý đơn hàng.
+        // Continue processing the order.
     }
 }
 ```
 
-Trong ví dụ, `order` là module nguồn (consumer), còn `inventory` là module đích (provider). Hướng dependency được đọc từ module đang sử dụng sang module được sử dụng:
+In this example, `order` is the source module (consumer), and `inventory` is the target module (provider). The dependency direction is read from the consuming module to the used module:
 
 ```mermaid
 flowchart LR
     Order["order"] -->|uses InventoryAvailability| Inventory["inventory"]
 ```
 
-Mũi tên `order → inventory` có nghĩa là thay đổi hợp đồng mà `order` sử dụng ở `inventory` có thể ảnh hưởng tới `order`.
+The arrow `order → inventory` means that changes to the contract `order` uses from `inventory` can affect `order`.
 
-## 2. Direct dependency là gì?
+## 2. What is a direct dependency?
 
-Direct dependency là quan hệ phụ thuộc trực tiếp giữa hai module. Mã của module nguồn tham chiếu đến kiểu thuộc module đích mà không cần đi qua module trung gian.
+A direct dependency is a direct dependency relationship between two modules. Code in the source module references types belonging to the target module without going through an intermediate module.
 
-Ví dụ, `order` sử dụng trực tiếp API của cả `inventory` và `payment`:
+For example, `order` directly uses the APIs of both `inventory` and `payment`:
 
 ```java
 package com.example.shop.order.internal;
@@ -70,20 +70,20 @@ class PlaceOrderService {
 }
 ```
 
-Ở cấp module, hai quan hệ trực tiếp là:
+At the module level, the two direct relationships are:
 
 - `order → inventory`
 - `order → payment`
 
-Tập direct dependencies của `order` gồm `inventory` và `payment`. Đây là các module mà `order` trực tiếp biết đến thông qua những tham chiếu được Spring Modulith nhận diện trong mô hình.
+The set of direct dependencies of `order` consists of `inventory` and `payment`. These are the modules that `order` directly knows about through references recognized by Spring Modulith in the model.
 
-Direct dependency thường là nơi cần xem xét đầu tiên khi đánh giá coupling. Mỗi quan hệ trực tiếp làm module nguồn phụ thuộc vào hợp đồng do module đích sở hữu.
+Direct dependencies are usually the first place to look when evaluating coupling. Each direct relationship makes the source module depend on a contract owned by the target module.
 
-## 3. Transitive dependency là gì?
+## 3. What is a transitive dependency?
 
-Transitive dependency là quan hệ có thể đi tới gián tiếp bằng cách lần theo một hoặc nhiều direct dependency. Module nguồn không nhất thiết tham chiếu trực tiếp tới module cuối của chuỗi.
+A transitive dependency is a relationship reachable indirectly by following one or more direct dependencies. The source module does not necessarily reference the final module in the chain directly.
 
-Giả sử ứng dụng có các quan hệ:
+Suppose the application has the following relationships:
 
 ```mermaid
 flowchart LR
@@ -93,26 +93,26 @@ flowchart LR
     Payment --> Fraud["fraud"]
 ```
 
-Từ `order`, ta có hai đường phụ thuộc:
+From `order`, we have two dependency paths:
 
 - `order → inventory → catalog`
 - `order → payment → fraud`
 
-`catalog` là dependency bắc cầu của `order` qua `inventory`. `fraud` là dependency bắc cầu của `order` qua `payment`. Trong ví dụ này, `order` không tham chiếu trực tiếp API của `catalog` hoặc `fraud`.
+`catalog` is a transitive dependency of `order` via `inventory`. `fraud` is a transitive dependency of `order` via `payment`. In this example, `order` does not directly reference the APIs of `catalog` or `fraud`.
 
-Có thể phân biệt các tập như sau:
+We can distinguish the sets as follows:
 
-| Phạm vi nhìn từ `order` | Các module |
+| Scope seen from `order` | Modules |
 |---|---|
 | Direct dependencies | `inventory`, `payment` |
 | Transitive-only dependencies | `catalog`, `fraud` |
-| All dependencies (trực tiếp và gián tiếp) | `inventory`, `payment`, `catalog`, `fraud` |
+| All dependencies (direct and indirect) | `inventory`, `payment`, `catalog`, `fraud` |
 
-Trong cách dùng API của Spring Modulith, `getAllDependencies()` biểu diễn toàn bộ dependency có thể đi tới, bao gồm direct và transitive. Khi cần nói riêng phần transitive-only, hãy hiểu đó là phần nằm trong all dependencies nhưng không nằm trong direct dependencies.
+In Spring Modulith's API usage, `getAllDependencies()` represents all reachable dependencies, including direct and transitive ones. When referring specifically to the transitive-only portion, understand it as the part present in all dependencies that is not in direct dependencies.
 
-## 4. Đọc direct và all dependencies bằng `ApplicationModule`
+## 4. Reading direct and all dependencies using `ApplicationModule`
 
-`ApplicationModules` tạo mô hình từ lớp ứng dụng. Sau đó, tìm module cần phân tích bằng logical name và đọc các quan hệ phụ thuộc:
+`ApplicationModules` creates the model from the application class. Then, look up the module to analyze by its logical name and read the dependency relationships:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -135,16 +135,16 @@ class ModuleDependencyReport {
 }
 ```
 
-Hai phương thức trả lời hai câu hỏi khác nhau:
+The two methods answer two different questions:
 
-- `getDirectDependencies()` cho biết các quan hệ đi trực tiếp từ module đang xét.
-- `getAllDependencies()` cho biết các quan hệ trực tiếp và những quan hệ gián tiếp có thể đi tới qua các module trung gian.
+- `getDirectDependencies()` shows the relationships going directly out from the module under inspection.
+- `getAllDependencies()` shows the direct relationships as well as the indirect relationships reachable through intermediate modules.
 
-Các phần tử được trả về là thông tin dependency trong mô hình Spring Modulith, không chỉ là tên package. Có thể duyệt chúng để in báo cáo hoặc dùng trong công cụ phân tích kiến trúc.
+The returned elements are dependency descriptors in the Spring Modulith model, not just package names. You can iterate over them to print reports or use them in architectural analysis tools.
 
-### Đọc dependency của module trung gian
+### Reading dependencies of an intermediate module
 
-Với cùng mô hình, có thể đọc riêng module `inventory`:
+With the same model, you can inspect the `inventory` module separately:
 
 ```java
 ApplicationModule inventory = modules.getModuleByName("inventory")
@@ -157,13 +157,13 @@ System.out.println("All dependencies of inventory:");
 inventory.getAllDependencies().forEach(System.out::println);
 ```
 
-Trong đồ thị ví dụ, `inventory` phụ thuộc trực tiếp vào `catalog`. Nếu `catalog` không phụ thuộc module nào khác, direct và all dependencies của `inventory` cùng thể hiện quan hệ tới `catalog`.
+In the example graph, `inventory` directly depends on `catalog`. If `catalog` does not depend on any other module, both direct and all dependencies of `inventory` show the relationship to `catalog`.
 
-## 5. Đường đi bắc cầu không tạo ra tham chiếu trực tiếp
+## 5. A transitive path does not create a direct reference
 
-Một điểm quan trọng khi đọc dependency là không suy ra rằng module nguồn có thể sử dụng trực tiếp mọi module xuất hiện trong all dependencies.
+An important point when reading dependencies is not to infer that the source module may directly use every module that appears in all dependencies.
 
-Với đồ thị:
+With the graph:
 
 ```mermaid
 flowchart LR
@@ -171,17 +171,17 @@ flowchart LR
     Inventory --> Catalog["catalog"]
 ```
 
-`order` có thể đi tới `catalog` theo đường `order → inventory → catalog`. Điều đó không có nghĩa mã trong `order` được phép import `catalog` trực tiếp. Nếu `order` cần một khả năng thuộc `catalog`, hãy xác định hợp đồng và khai báo một dependency trực tiếp có chủ đích.
+`order` can reach `catalog` along the path `order → inventory → catalog`. That does not mean code in `order` is allowed to import `catalog` directly. If `order` needs a capability belonging to `catalog`, define the contract and declare an intentional direct dependency.
 
-Ví dụ, `order` nên gọi API được công bố của `inventory`; `inventory` chịu trách nhiệm phối hợp với `catalog`. Khi `order` import trực tiếp kiểu từ `catalog`, mô hình có thêm cạnh `order → catalog`, và dependency đó cần tuân theo quy tắc kiến trúc của `order`.
+For example, `order` should call the exposed API of `inventory`; `inventory` is responsible for coordinating with `catalog`. When `order` directly imports types from `catalog`, the model gains an additional edge `order → catalog`, and that dependency must comply with the architectural rules of `order`.
 
-Transitive dependency mô tả đường đi trong đồ thị, không phải quyền truy cập được kế thừa từ module trung gian.
+A transitive dependency describes a path in the graph, not access permission inherited from an intermediate module.
 
-## 6. Direct dependency phải đi qua API được công bố
+## 6. Direct dependencies must go through exposed APIs
 
-Một direct dependency được phát hiện không đồng nghĩa nó đã hợp lệ về encapsulation. Module tiêu thụ phải sử dụng package gốc hoặc named interface được module cung cấp expose, trừ trường hợp provider được cấu hình open.
+A detected direct dependency does not mean it is valid with respect to encapsulation. The consuming module must use the root package or a named interface exposed by the providing module, unless the provider is configured as open.
 
-Ví dụ, module `inventory` có:
+For example, the `inventory` module has:
 
 ```text
 com.example.shop.inventory
@@ -191,15 +191,15 @@ com.example.shop.inventory
     └── InventoryRepository.java
 ```
 
-Module `order` nên tham chiếu `InventoryAvailability` ở package gốc. Nếu `order` import `InventoryRepository` trong `inventory.internal`, dependency vẫn là direct, nhưng truy cập có thể vi phạm ranh giới module đóng.
+The `order` module should reference `InventoryAvailability` in the root package. If `order` imports `InventoryRepository` in `inventory.internal`, the dependency is still direct, but the access can violate the closed module boundary.
 
-Nếu một package con thực sự cần được chia sẻ, module cung cấp có thể đánh dấu nó bằng `@NamedInterface`. Module tiêu thụ khai báo dependency tới named interface tương ứng, ví dụ `inventory::spi`. Nếu chỉ muốn dùng API package gốc, dependency có thể là `inventory`.
+If a subpackage genuinely needs to be shared, the providing module can mark it with `@NamedInterface`. The consuming module declares a dependency on the corresponding named interface, such as `inventory::spi`. If it only wants to use the root package API, the dependency can be `inventory`.
 
-## 7. `allowedDependencies` kiểm soát dependency trực tiếp
+## 7. `allowedDependencies` controls direct dependencies
 
-Khi module khai báo `allowedDependencies`, danh sách này mô tả các module hoặc named interface mà module hiện tại được phép phụ thuộc. Đây là whitelist cho các quan hệ dependency của chính module đó.
+When a module declares `allowedDependencies`, this list describes the modules or named interfaces that the current module is permitted to depend on. This is an allowlist for the dependency relationships of that module itself.
 
-Ví dụ, `order` trực tiếp sử dụng `inventory` và `payment`:
+For example, `order` directly uses `inventory` and `payment`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -208,36 +208,36 @@ Ví dụ, `order` trực tiếp sử dụng `inventory` và `payment`:
 package com.example.shop.order;
 ```
 
-Nếu `inventory` phụ thuộc `catalog` và `payment` phụ thuộc `fraud`, `order` không cần khai báo `catalog` hoặc `fraud` chỉ vì chúng xuất hiện trong all dependencies. Chúng là dependency bắc cầu qua các module trung gian, không phải dependency trực tiếp của `order`.
+If `inventory` depends on `catalog` and `payment` depends on `fraud`, `order` does not need to declare `catalog` or `fraud` just because they appear in all dependencies. They are transitive dependencies through intermediate modules, not direct dependencies of `order`.
 
-Nếu sau này mã của `order` bắt đầu tham chiếu trực tiếp một kiểu thuộc `catalog`, đồ thị thay đổi thành có cạnh `order → catalog`. Khi dùng whitelist, cần đánh giá và khai báo dependency trực tiếp này nếu đó là quan hệ kiến trúc được chấp nhận.
+If later the code in `order` starts referencing a type in `catalog` directly, the graph changes to include the edge `order → catalog`. When using an allowlist, you must evaluate and declare this direct dependency if it is an accepted architectural relationship.
 
-Điều này giúp whitelist thể hiện các hợp đồng mà module thực sự sử dụng, thay vì liệt kê tất cả module có thể xuất hiện ở cuối một chuỗi phụ thuộc.
+This keeps the allowlist expressing the contracts a module actually uses, rather than listing every module that might appear at the end of a dependency chain.
 
-## 8. Tác động khi một module trung gian thay đổi
+## 8. Impact when an intermediate module changes
 
-Transitive dependencies rất hữu ích khi đánh giá phạm vi ảnh hưởng. Với chuỗi:
+Transitive dependencies are very useful when assessing impact scope. Given the chain:
 
 ```text
 order → inventory → catalog
 ```
 
-`order` không gọi `catalog` trực tiếp, nhưng thay đổi trong `catalog` có thể tác động tới `order` nếu nó làm thay đổi hợp đồng mà `inventory` sử dụng và ảnh hưởng tới kết quả API mà `inventory` cung cấp cho `order`.
+`order` does not call `catalog` directly, but changes in `catalog` can affect `order` if they alter the contract that `inventory` uses and impact the API output that `inventory` provides to `order`.
 
-Tuy nhiên, không phải mọi thay đổi trong `catalog` đều lan tới `order`. Nếu `catalog` chỉ thay đổi phần nội bộ và vẫn giữ nguyên hợp đồng mà `inventory` sử dụng, tác động có thể được chặn bên trong `inventory`.
+However, not every change in `catalog` propagates to `order`. If `catalog` only changes internal implementation while preserving the contract used by `inventory`, the impact can be contained inside `inventory`.
 
-Vì vậy, khi phân tích tác động:
+Therefore, when performing impact analysis:
 
-1. Dùng direct dependencies để tìm module sử dụng hợp đồng trực tiếp của module đang thay đổi.
-2. Dùng all dependencies hoặc lần ngược đồ thị để tìm các module ở xa hơn có thể bị ảnh hưởng qua trung gian.
-3. Xem xét hợp đồng cụ thể thay đổi và đường phụ thuộc có sử dụng hợp đồng đó hay không.
-4. Chọn kiểm thử phù hợp cho module trực tiếp và các luồng nghiệp vụ đầu cuối liên quan.
+1. Use direct dependencies to find modules that directly use the contract of the changing module.
+2. Use all dependencies or traverse the graph backward to find further upstream modules that might be affected indirectly.
+3. Examine the specific contract changing and whether the dependency path uses that contract.
+4. Choose appropriate tests for the direct modules and related end-to-end business flows.
 
-All dependencies là phạm vi có thể tiếp cận trong đồ thị, không phải kết luận rằng mọi module trong tập đều chắc chắn bị ảnh hưởng bởi mọi thay đổi.
+All dependencies represent the reachable scope in the graph, not a conclusion that every module in the set will definitely be affected by every change.
 
-## 9. Nhiều đường đi tới cùng một module
+## 9. Multiple paths to the same module
 
-Một module có thể được tiếp cận qua nhiều chuỗi phụ thuộc. Ví dụ:
+A module can be reached through multiple dependency chains. For example:
 
 ```mermaid
 flowchart LR
@@ -247,18 +247,18 @@ flowchart LR
     Shipping --> Catalog
 ```
 
-`order` có hai đường đi tới `catalog`:
+`order` has two paths to `catalog`:
 
 - `order → inventory → catalog`
 - `order → shipping → catalog`
 
-`catalog` vẫn là dependency gián tiếp đối với `order` nếu không có tham chiếu trực tiếp từ `order`. Khi phân tích ảnh hưởng, hai đường đi cho thấy thay đổi ở `catalog` có thể tác động tới `order` thông qua hai module trung gian khác nhau.
+`catalog` remains an indirect dependency for `order` if there is no direct reference from `order`. When analyzing impact, the two paths show that changes in `catalog` can affect `order` through two different intermediate modules.
 
-Nếu `order` bắt đầu tham chiếu trực tiếp `catalog`, quan hệ đó trở thành direct dependency bổ sung, dù trước đó `catalog` đã có thể tiếp cận theo đường bắc cầu.
+If `order` starts directly referencing `catalog`, that relationship becomes an additional direct dependency, even though `catalog` was already transitively reachable before.
 
-## 10. Tránh dependency cycle
+## 10. Avoiding dependency cycles
 
-Direct và transitive dependencies cũng giúp nhận ra chu trình phụ thuộc. Ví dụ:
+Direct and transitive dependencies also help reveal dependency cycles. For example:
 
 ```mermaid
 flowchart LR
@@ -267,34 +267,34 @@ flowchart LR
     Catalog --> Order
 ```
 
-Chuỗi này tạo thành vòng `order → inventory → catalog → order`. Khi các module phụ thuộc vòng, việc thay đổi một hợp đồng có thể lan qua nhiều hướng và ranh giới sở hữu nghiệp vụ trở nên khó hiểu.
+This chain forms the cycle `order → inventory → catalog → order`. When modules depend on each other in a cycle, changing a contract can propagate in multiple directions and business ownership boundaries become hard to understand.
 
-Hãy xem xét:
+Consider:
 
-- Chuyển hợp đồng dùng chung về module thực sự sở hữu nó.
-- Đảo chiều dependency thông qua một abstraction phù hợp.
-- Dùng sự kiện nghiệp vụ khi module cần phản ứng với kết quả của module khác mà không cần gọi ngược trực tiếp.
-- Tách một trách nhiệm đang bị chia sẻ sai ranh giới thành module hoặc hợp đồng có chủ sở hữu rõ ràng.
+- Moving the shared contract to the module that actually owns it.
+- Inverting the dependency direction through an appropriate abstraction.
+- Using business events when a module needs to react to another module's outcome without a direct reverse call.
+- Extracting a responsibility shared across improper boundaries into a module or contract with a clear owner.
 
-Spring Modulith có thể phát hiện các dependency cycle khi kiểm tra cấu trúc module. Hãy xử lý nguyên nhân thiết kế thay vì chỉ thêm ngoại lệ để bỏ qua lỗi.
+Spring Modulith can detect dependency cycles when verifying module structure. Address the design root cause instead of just adding exceptions to ignore the error.
 
-## 11. Phân biệt dependency module với dependency Maven/Gradle
+## 11. Distinguishing module dependencies from Maven/Gradle dependencies
 
-Hai thuật ngữ direct và transitive cũng xuất hiện trong Maven và Gradle, nhưng phạm vi ở đây khác nhau.
+The terms direct and transitive also appear in Maven and Gradle, but the scope here is different.
 
-| Khía cạnh | Dependency giữa application module | Dependency Maven/Gradle |
+| Aspect | Dependency between application modules | Maven/Gradle dependency |
 |---|---|---|
-| Đối tượng | Các package/module bên trong ứng dụng | Artifact hoặc project dependency |
-| Nguồn hình thành | Tham chiếu kiểu và quan hệ được mô hình kiến trúc nhận diện | Khai báo trong build file và đồ thị dependency của build tool |
-| Direct | Module nguồn trực tiếp sử dụng module đích | Project khai báo trực tiếp một artifact/project dependency |
-| Transitive | Có thể đi tới module đích qua module trung gian trong đồ thị module | Artifact được kéo vào qua dependency của một dependency |
-| Công cụ kiểm tra | Spring Modulith và `ApplicationModules` | Maven hoặc Gradle dependency reports |
+| Subject | Packages/modules inside the application | Artifacts or project dependencies |
+| Origin | Type references and relationships recognized by the architectural model | Declarations in build files and the build tool's dependency graph |
+| Direct | Source module directly uses target module | Project directly declares an artifact/project dependency |
+| Transitive | Target module is reachable via intermediate modules in the module graph | Artifact pulled in through a dependency of a dependency |
+| Inspection tool | Spring Modulith and `ApplicationModules` | Maven or Gradle dependency reports |
 
-Một ứng dụng có thể chỉ là một Maven/Gradle project nhưng bên trong vẫn có nhiều application module. `ApplicationModules.getAllDependencies()` không phải báo cáo dependency thư viện Maven/Gradle.
+An application may be a single Maven/Gradle project while still containing multiple application modules inside. `ApplicationModules.getAllDependencies()` is not a Maven/Gradle library dependency report.
 
-## 12. Kiểm chứng dependency bằng `ApplicationModules.verify()`
+## 12. Verifying dependencies with `ApplicationModules.verify()`
 
-Sau khi tổ chức package và khai báo các dependency được phép, hãy kiểm tra mô hình:
+After organizing packages and declaring allowed dependencies, verify the model:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -309,49 +309,49 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc mà Spring Modulith hỗ trợ, bao gồm các dependency không được cho phép, truy cập package nội bộ và dependency cycle. Việc đọc direct/all dependencies giúp hiểu đồ thị; `verify()` thực thi các ràng buộc đã thiết kế.
+`verify()` checks the architectural rules supported by Spring Modulith, including disallowed dependencies, internal package access, and dependency cycles. Reading direct/all dependencies helps you understand the graph; `verify()` enforces the designed constraints.
 
-Khi test thất bại, hãy xác định module nguồn, module đích và kiểu được tham chiếu. Sau đó kiểm tra:
+When a test fails, identify the source module, target module, and referenced type. Then check:
 
-1. Đây là dependency trực tiếp có chủ đích hay một tham chiếu không nên tồn tại?
-2. Module nguồn đã cho phép dependency tới module đích chưa?
-3. Kiểu được tham chiếu có nằm trong package API hoặc named interface được expose không?
-4. Có tạo ra chu trình phụ thuộc không?
-5. Có thể giữ quan hệ qua API ổn định hoặc chuyển sang sự kiện để giảm coupling không?
+1. Is this an intentional direct dependency or a reference that should not exist?
+2. Has the source module allowed the dependency on the target module?
+3. Is the referenced type in an exposed API package or named interface?
+4. Does it create a dependency cycle?
+5. Can the relationship be kept through a stable API or moved to events to reduce coupling?
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Transitive dependency có nghĩa module nguồn import trực tiếp module cuối | Nó chỉ có đường đi qua một hoặc nhiều module trung gian. |
-| `getAllDependencies()` chỉ trả về phần bắc cầu | Nó bao gồm direct và transitive dependencies. |
-| Module xuất hiện trong all dependencies thì được phép import | Sự hiện diện trong đồ thị không cấp quyền truy cập API trực tiếp. |
-| `allowedDependencies` phải liệt kê mọi module trong all dependencies | Whitelist thể hiện các dependency trực tiếp mà module nguồn được phép tạo. |
-| Dependency giữa module giống dependency Maven/Gradle | Một bên là quan hệ package/module trong ứng dụng; bên kia là quan hệ project/artifact trong build. |
-| Thay đổi module ở xa chắc chắn ảnh hưởng mọi module phía trên | Tác động phụ thuộc vào hợp đồng thay đổi và đường phụ thuộc thực sự sử dụng hợp đồng đó. |
-| Có direct dependency nghĩa là dependency hợp lệ | Còn phải tuân thủ API được expose, whitelist và quy tắc không tạo cycle. |
+| A transitive dependency means the source module directly imports the final module | It only has a path through one or more intermediate modules. |
+| `getAllDependencies()` only returns the transitive portion | It includes both direct and transitive dependencies. |
+| A module appearing in all dependencies is allowed to be imported | Presence in the graph does not grant direct API access permission. |
+| `allowedDependencies` must list every module in all dependencies | The allowlist specifies the direct dependencies that the source module is permitted to make. |
+| Module dependencies are the same as Maven/Gradle dependencies | One is a package/module relationship inside the app; the other is a project/artifact relationship in the build. |
+| Changing a distant module definitely affects all upstream modules | Impact depends on the changed contract and whether the dependency path actually uses that contract. |
+| Having a direct dependency means the dependency is valid | It must also comply with exposed APIs, the allowlist, and the acyclic rule. |
 
-## 14. Checklist phân tích direct và transitive dependency
+## 14. Checklist for analyzing direct and transitive dependencies
 
-- [ ] Xác định module nguồn cần phân tích.
-- [ ] Dùng `getDirectDependencies()` để đọc các module được tham chiếu trực tiếp.
-- [ ] Dùng `getAllDependencies()` để đọc toàn bộ module có thể đi tới.
-- [ ] Phân biệt phần direct với phần transitive-only.
-- [ ] Đọc hướng mũi tên từ consumer sang provider.
-- [ ] Không suy ra quyền import trực tiếp từ một dependency bắc cầu.
-- [ ] Xác nhận direct dependency đi qua API package hoặc named interface được expose.
-- [ ] Kiểm tra `allowedDependencies` ở module nguồn nếu đang dùng whitelist.
-- [ ] Xem xét các đường đi trùng và dependency cycle.
-- [ ] Dùng all dependencies để hỗ trợ đánh giá phạm vi ảnh hưởng, sau đó kiểm tra hợp đồng thực tế.
-- [ ] Chạy `ApplicationModules.verify()` để xác nhận các quy tắc kiến trúc.
+- [ ] Identify the source module to analyze.
+- [ ] Use `getDirectDependencies()` to inspect directly referenced modules.
+- [ ] Use `getAllDependencies()` to inspect all reachable modules.
+- [ ] Distinguish the direct subset from the transitive-only subset.
+- [ ] Read arrow direction from consumer to provider.
+- [ ] Do not infer direct import permission from a transitive dependency.
+- [ ] Confirm that direct dependencies go through exposed API packages or named interfaces.
+- [ ] Check `allowedDependencies` on the source module if an allowlist is used.
+- [ ] Inspect duplicate paths and dependency cycles.
+- [ ] Use all dependencies to support impact scope assessment, then check actual contracts.
+- [ ] Run `ApplicationModules.verify()` to confirm architectural rules.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Direct dependency là quan hệ mà module nguồn tham chiếu trực tiếp một module khác. Transitive dependency là quan hệ có thể đi tới qua một hoặc nhiều module trung gian. Trong Spring Modulith, `getDirectDependencies()` cho biết các quan hệ trực tiếp, còn `getAllDependencies()` cung cấp góc nhìn gồm cả direct và transitive dependencies.
+A direct dependency is a relationship where a source module directly references another module. A transitive dependency is a relationship reachable through one or more intermediate modules. In Spring Modulith, `getDirectDependencies()` shows the direct relationships, while `getAllDependencies()` provides a view that includes both direct and transitive dependencies.
 
-Hai phạm vi này giúp đánh giá coupling trực tiếp và hiểu đường phụ thuộc lan truyền. Tuy nhiên, dependency bắc cầu không tạo quyền import trực tiếp, không thay thế API được công bố và không tự được thêm vào whitelist của module nguồn. Hãy kết hợp việc đọc đồ thị với `allowedDependencies`, encapsulation và `ApplicationModules.verify()` để duy trì các ranh giới module rõ ràng.
+These two scopes help evaluate direct coupling and understand propagating dependency paths. However, a transitive dependency does not grant direct import permission, does not replace exposed APIs, and is not automatically added to the source module's allowlist. Combine graph inspection with `allowedDependencies`, encapsulation, and `ApplicationModules.verify()` to maintain clear module boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Module Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — `ApplicationModule` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)

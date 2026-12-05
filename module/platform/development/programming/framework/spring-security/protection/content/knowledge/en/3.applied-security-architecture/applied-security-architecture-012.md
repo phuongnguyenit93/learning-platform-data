@@ -1,27 +1,27 @@
-# Ranh giới giữa bộ lọc bảo mật với controller, service và proxy
+# Boundaries Between Security Filters and Controllers, Services, and Proxies
 
-> **Chương:** Kiến trúc áp dụng  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, Content Security Policy (CSP), HSTS, HTTP firewall đến bảo vệ session; triển khai trên Servlet và Reactive WebFlux, kiểm thử kịch bản tấn công web và chẩn đoán xung đột khi triển khai.  
-> **Câu hỏi trọng tâm:** Reverse proxy đã xác thực người dùng thì backend còn cần kiểm gì? Spring Security filter cho `GET /api/orders/42` đi tiếp có đồng nghĩa người dùng được xem đơn hàng số 42 không? Khi browser báo CORS, API trả 403 hoặc response thiếu HSTS, phải sửa ở tầng nào?
+> **Chapter:** Applied Security Architecture  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defenses in Spring Security, from CSRF, CORS, security headers, Content Security Policy (CSP), and HSTS to HTTP firewall and session protection; implemented on Servlet and Reactive WebFlux, with web attack testing and deployment conflict diagnostics.  
+> **Core question:** If a reverse proxy already authenticated the user, what must the backend still check? Does a Spring Security filter letting `GET /api/orders/42` pass mean the user is allowed to view order #42? When the browser reports CORS, an API returns 403, or a response lacks HSTS, which layer should you fix?
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Vẽ và giải thích đường đi từ browser/API client qua CDN, reverse proxy, gateway, HTTP server, Spring Security chain, controller và service/repository.
-2. Phân biệt **bảo vệ ở biên HTTP** (security filters, CORS, CSRF, headers, session) với **authorization theo nghiệp vụ** (quyền sở hữu đơn hàng, tenant, trạng thái tài nguyên).
-3. Nêu chính xác việc nên và không nên giao cho reverse proxy/gateway, Spring Security, controller, service, database và frontend.
-4. Phân biệt `securityMatcher` cấp chain, `requestMatchers`/`pathMatchers` cấp HTTP authorization và `@PreAuthorize`/kiểm tra nghiệp vụ ở tầng service.
-5. Thiết kế hai mô hình credential: API stateless dùng Bearer JWT và browser dùng form login/session cookie với CSRF.
-6. Xử lý ranh giới tin cậy của `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-User` hoặc tenant headers; không coi dữ liệu do client tự khai là danh tính đã xác minh.
-7. Dùng `@EnableMethodSecurity` hoặc `@EnableReactiveMethodSecurity`, truy vấn theo owner/tenant và tránh IDOR/BOLA, proxy self-invocation và lỗi SecurityContext khi async.
-8. Chẩn đoán HTTP 400/401/403/404/302, lỗi CORS, CSRF và security headers bị thiếu do gateway hay filter tạo response trước.
-9. Viết kiểm thử MockMvc, WebTestClient và tích hợp qua proxy để xác nhận **mỗi ranh giới bảo mật** chặn đúng loại tấn công.
-10. Tránh nhầm mô hình Servlet Filter với Reactive WebFilter và context truyền theo thread với Reactor Context.
+1. Diagram and explain the path from browser/API client through CDN, reverse proxy, gateway, HTTP server, Spring Security chain, controller, and service/repository.
+2. Distinguish **HTTP-edge protections** (security filters, CORS, CSRF, headers, sessions) from **business authorization** (order ownership, tenant, resource state).
+3. State precisely what should and should not be delegated to reverse proxies/gateways, Spring Security, controllers, services, databases, and frontends.
+4. Distinguish chain-level `securityMatcher`, HTTP authorization `requestMatchers`/`pathMatchers`, and `@PreAuthorize`/business checks in the service layer.
+5. Design two credential models: stateless Bearer JWT APIs and cookie-session form-login browsers with CSRF.
+6. Handle trust boundaries for `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-User`, or tenant headers; never treat client-asserted values as verified identity.
+7. Apply `@EnableMethodSecurity` or `@EnableReactiveMethodSecurity`, owner/tenant-scoped queries, and avoid IDOR/BOLA, proxy self-invocation, and async `SecurityContext` loss.
+8. Diagnose HTTP 400/401/403/404/302, CORS failures, CSRF failures, and missing security headers caused by gateways or filters responding early.
+9. Write MockMvc, WebTestClient, and through-proxy integration tests verifying that **each security boundary** blocks its intended attack class.
+10. Avoid confusing Servlet `Filter` with Reactive `WebFilter` and thread-bound context with Reactor Context.
 
-## 2. Một HTTP request đi qua nhiều ranh giới tin cậy
+## 2. An HTTP Request Crosses Multiple Trust Boundaries
 
-Ví dụ browser/SPA gọi:
+For example, a browser/SPA calls:
 
 ```http
 GET /shop/api/orders/42 HTTP/1.1
@@ -30,18 +30,18 @@ Origin: https://client.example.com
 Authorization: Bearer <access-token>
 ```
 
-Giả định gateway nhận `/shop/api/**` rồi xóa prefix `/shop` trước khi chuyển tới Spring Boot backend `/api/**`. Ứng dụng cần xác thực JWT, kiểm scope `orders.read` và kiểm rằng order 42 thuộc về principal/tenant đã xác thực.
+Assume the gateway receives `/shop/api/**` and strips `/shop` before forwarding to the Spring Boot backend at `/api/**`. The application must validate the JWT, check `orders.read` scope, and verify order 42 belongs to the authenticated principal/tenant.
 
 ```mermaid
 flowchart TD
     A["Browser / mobile / API client"] --> B["CDN / WAF / reverse proxy / TLS"]
     B --> C["Gateway routing, rewrite, edge policy"]
-    C --> D["Servlet FilterChainProxy hoặc Reactive WebFilterChainProxy"]
+    C --> D["Servlet FilterChainProxy or Reactive WebFilterChainProxy"]
     D --> E["Firewall, CORS, CSRF, authentication, headers, HTTP authorization"]
     E --> F["DispatcherServlet / WebFlux DispatcherHandler"]
-    F --> G["Controller: bind + validate input, gọi use case"]
+    F --> G["Controller: bind + validate input, invoke use case"]
     G --> H["Service: ownership, tenant, state, business permission"]
-    H --> I["Repository / database: truy vấn theo owner/tenant, transaction"]
+    H --> I["Repository / database: owner/tenant-scoped query, transaction"]
     I --> H
     H --> G
     G --> E
@@ -49,35 +49,35 @@ flowchart TD
     B --> A
 ```
 
-Không phải mọi ứng dụng có đủ tất cả hộp: có hệ thống không dùng CDN/gateway, có hệ thống chỉ Servlet hoặc chỉ WebFlux, và một số kiểm tra được hợp nhất. Nhưng **mỗi lớp vẫn có một loại trách nhiệm riêng**.
+Not every app has every box: some have no CDN/gateway, some are Servlet-only or WebFlux-only, and some checks are consolidated. Yet **every layer retains a distinct type of responsibility**.
 
-### 2.1. Phân biệt ba câu hỏi bảo mật
+### 2.1. Distinguishing Three Security Questions
 
-- **Request hợp lệ về HTTP và từ nguồn phù hợp không?** Gateway, HTTP parser, firewall và CORS xử lý những phần khác nhau của câu hỏi này.
-- **Client là ai, có quyền gọi nhóm endpoint này không?** Spring Security authentication/HTTP authorization và session/token policy.
-- **Client này có quyền đối với *tài nguyên cụ thể* hay hành động cụ thể không?** Service/domain authorization và truy vấn dữ liệu gắn principal/tenant, có thể thêm method security.
+- **Is the request valid HTTP from an acceptable source?** Gateways, HTTP parsers, firewalls, and CORS answer different parts of this question.
+- **Who is the client, and may they call this endpoint group?** Spring Security authentication/HTTP authorization and session/token policies.
+- **Is this client permitted to access *this specific resource* or perform this specific action?** Service/domain authorization and principal/tenant-scoped data queries, optionally reinforced with method security.
 
-Một user hợp lệ có `SCOPE_orders.read` vẫn có thể **không được phép xem order của người khác**. Một response 200 từ controller chưa chứng minh tất cả ba câu hỏi trên đã được kiểm đúng.
+A valid user holding `SCOPE_orders.read` may still **be forbidden from viewing someone else's order**. A 200 response from a controller does not prove all three questions were checked properly.
 
-## 3. Ma trận trách nhiệm theo tầng
+## 3. Layer-by-Layer Responsibility Matrix
 
-| Tầng | Nhiệm vụ thích hợp | Không được coi là trách nhiệm thay thế |
+| Layer | Appropriate responsibilities | Must NOT substitute for |
 |---|---|---|
-| **Browser/frontend** | Gửi CSRF token khi cần, quản lý luồng UX, không render nội dung nguy hiểm, tuân CSP | Không là nguồn quyết định quyền truy cập; có thể bị client sửa |
-| **CDN / reverse proxy** | TLS termination, host routing, rate limits/WAF, header forwarding tin cậy, HSTS ở edge, cache tĩnh | Không quyết định ownership của mọi order trừ khi có policy/backend authorization tương ứng |
-| **API gateway** | Routing, path rewrite, quotas, coarse-grained auth khi có thiết kế, loại bỏ spoofed identity headers | Không thay object-level authorization trong service hoặc HTTP protection của backend mở trực tiếp |
-| **Servlet HTTP server / WebFlux HTTP server** | Parse request, kiểm giới hạn protocol, dispatch request | Không biết resource order 42 thuộc tenant nào |
-| **Spring Security HTTP chain** | Chọn chain, authentication, session/security context, CORS, CSRF, HTTP authorization, headers | Không mặc nhiên biết quyền theo dữ liệu hoặc business workflow |
-| **Controller / router** | Bind/validate đầu vào, ánh xạ HTTP tới use case, status/DTO | Không nên là chỗ duy nhất kiểm ownership nếu service được gọi từ đường khác |
-| **Service / domain** | Quyền theo subject/tenant/resource, trạng thái, giao dịch, invariants và audit nghiệp vụ | Không tự phát CSP/HSTS hay xử lý browser preflight |
-| **Repository / database** | Truy vấn giới hạn owner/tenant, transaction, constraint, row-level policy nếu có | Không thay identity verification ở biên khi client gửi credentials |
-| **Observability / incident response** | Correlation ID, chain/request diagnostics, metrics, audit an toàn | Không sửa quyền bằng cách chỉ ghi log lỗi |
+| **Browser/frontend** | Submit CSRF tokens when needed, manage UX flows, avoid unsafe rendering, comply with CSP | Not an access-control authority; clients can modify anything client-side |
+| **CDN / reverse proxy** | TLS termination, host routing, rate limits/WAF, trusted header forwarding, edge HSTS, static caching | Does not determine per-order ownership without matching backend policy/authz |
+| **API gateway** | Routing, path rewrites, quotas, coarse-grained auth when designed, stripping spoofed identity headers | Does not replace service object-level authorization or HTTP protections if backend is directly reachable |
+| **Servlet / WebFlux HTTP server** | Parse requests, enforce protocol limits, dispatch requests | Does not know which tenant owns order 42 |
+| **Spring Security HTTP chain** | Chain selection, authentication, session/security context, CORS, CSRF, HTTP authorization, headers | Does not inherently know data-level ownership or business workflows |
+| **Controller / router** | Bind/validate inputs, map HTTP to use cases, DTOs/statuses | Should not be the sole ownership check if services have other callers |
+| **Service / domain** | Subject/tenant/resource permissions, state transitions, transactions, invariants, business audits | Does not emit CSP/HSTS or handle browser preflights itself |
+| **Repository / database** | Owner/tenant-scoped queries, transactions, constraints, row-level policies if used | Does not replace edge identity verification when clients send credentials |
+| **Observability / incident response** | Correlation IDs, chain/request diagnostics, metrics, safe auditing | Logging errors never fixes broken authorization |
 
-**“Defense in depth” không có nghĩa copy cùng một logic vào mọi lớp**. Cần phân chia rõ: filter biết HTTP credential, service biết dữ liệu/operation, database bảo vệ tính toàn vẹn; proxy biết kết nối/đường đi và chính sách edge.
+**"Defense in depth" does not mean duplicating the exact same logic in every layer.** Separate duties clearly: filters know HTTP credentials, services know data/operations, databases enforce integrity, and proxies handle connections, routing, and edge policies.
 
-## 4. Ranh giới đầu tiên: reverse proxy không phải chủ sở hữu mọi quyết định
+## 4. First Boundary: Reverse Proxies Do Not Own Every Decision
 
-Một reverse proxy thường nhận public URL và chuyển backend URL:
+A reverse proxy typically receives a public URL and forwards a backend URL:
 
 ```text
 Browser: https://app.example.com/shop/api/orders/42
@@ -87,22 +87,22 @@ Gateway: http://orders-service:8080/api/orders/42
 Backend: Spring Security /api/** chain
 ```
 
-Điều Spring Security nhìn thấy phụ thuộc **request đến backend**, không nhất thiết giống URL browser gõ. Nếu cấu hình chain `securityMatcher("/shop/api/**")` ở backend trong khi gateway đã bỏ `/shop`, API request có thể rơi vào browser fallback, nhận 302 form login hoặc CSRF 403 thay vì 401 Bearer.
+What Spring Security sees depends on **the request arriving at the backend**, not necessarily the URL typed in the browser. Configuring `securityMatcher("/shop/api/**")` on the backend when the gateway already stripped `/shop` causes API requests to fall into the browser fallback and get 302 form login or CSRF 403 instead of Bearer 401.
 
-### 4.1. TLS termination và HSTS
+### 4.1. TLS Termination and HSTS
 
-Gateway có thể là nơi kết thúc HTTPS; kết nối từ gateway tới backend đôi khi là HTTP trong mạng riêng. Khi đó:
+A gateway may terminate HTTPS while forwarding plain HTTP internally to the backend. In that topology:
 
-- Browser cần HSTS trên **response HTTPS cuối**; có thể cấu hình tại gateway.
-- Spring Security có thể thêm HSTS ở backend khi request được nhìn nhận là secure theo trusted forwarded scheme.
-- HSTS chỉ được browser ghi nhận qua HTTPS hợp lệ. Header ở backend HTTP không tự biến kết nối public thành HTTPS.
-- `includeSubDomains` cần kiểm tất cả subdomain của host trước khi bật.
+- Browsers require HSTS on **the final HTTPS response**; it can be configured at the gateway.
+- Spring Security can add HSTS on the backend when the request is recognized as secure via a trusted forwarded scheme.
+- Browsers honor HSTS only over valid HTTPS. An HSTS header from an internal HTTP backend does not magically turn public HTTP into HTTPS.
+- Audit all host subdomains before enabling `includeSubDomains`.
 
-Không đặt HSTS ở cả proxy và backend theo hai policy mâu thuẫn rồi đoán browser nhận cái nào. Quyết định **chủ sở hữu header** và test response cuối tại public origin.
+Never set conflicting HSTS policies at both proxy and backend and guess which one the browser sees. Designate **one header owner** and verify the final response at the public origin.
 
-### 4.2. Trusted forwarded headers
+### 4.2. Trusted Forwarded Headers
 
-Một số thông tin do gateway có thể chuyển:
+Gateways may forward metadata such as:
 
 ```http
 Forwarded: for=203.0.113.10;proto=https;host=app.example.com
@@ -111,37 +111,37 @@ X-Forwarded-Host: app.example.com
 X-Forwarded-For: 203.0.113.10
 ```
 
-Các giá trị này chỉ có thể tin khi **backend chỉ nhận từ proxy được cấu hình tin cậy**, và proxy đã xóa/ghi đè bản do client bên ngoài tự gửi.
+These values are trustworthy only when **the backend accepts them strictly from configured trusted proxies** and the proxy strips or overwrites client-supplied copies.
 
-Nếu backend nhận trực tiếp `X-Forwarded-Proto: https` do attacker gửi rồi dùng nó để xác định secure cookies/redirect/HSTS, trust boundary có thể bị sai.
+If a backend blindly accepts `X-Forwarded-Proto: https` directly from an attacker to decide secure cookies, redirects, or HSTS, the trust boundary breaks.
 
-Cấu hình Spring Boot `server.forward-headers-strategy=framework` là một lựa chọn có trong các phiên bản phù hợp, nhưng **không nên bật mà chưa kiểm topology tin cậy và sanitation ở ingress**. Tùy server/proxy, việc áp dụng forwarded headers có thể qua native server support thay vì framework filter. Tài liệu của bản Boot thực tế quyết định chi tiết.
+Spring Boot's `server.forward-headers-strategy=framework` is an option in supported versions, yet **never enable it without verifying trusted topology and ingress sanitization**. Depending on server/proxy, forwarded headers may be handled natively by the server rather than a framework filter; check your Boot version's documentation.
 
-### 4.3. Host-header, origin và cache poisoning
+### 4.3. Host-Header, Origin, and Cache Poisoning
 
-Một request có `Host` hoặc `X-Forwarded-Host` bị spoof có thể ảnh hưởng URL redirect, absolute links, link trong email, cache key hoặc origin validation nếu ứng dụng tin tùy tiện.
+Spoofed `Host` or `X-Forwarded-Host` headers can corrupt redirect URLs, absolute links, email links, cache keys, or origin checks if trusted blindly.
 
-Tách rõ:
+Keep distinct:
 
-- **Host validation:** public domains nào server chấp nhận.
-- **CORS:** những origin nào browser JavaScript được phép gọi/đọc API.
-- **CSRF:** các unsafe requests sử dụng browser auto-credentials có token hợp lệ không.
-- **Authentication:** token/session có hợp lệ không.
-- **Ownership:** subject có quyền với resource được gọi không.
+- **Host validation:** which public domains the server accepts.
+- **CORS:** which origins browser JavaScript may call/read APIs from.
+- **CSRF:** whether unsafe requests using browser auto-credentials carry valid tokens.
+- **Authentication:** whether tokens/sessions are valid.
+- **Ownership:** whether the subject is authorized for the requested resource.
 
-Không dùng so sánh origin/host đơn giản làm thay authentication hoặc CSRF.
+Never substitute simple `Origin`/`Host` string comparisons for authentication or CSRF.
 
-## 5. Gateway authentication và header danh tính: ai được tin?
+## 5. Gateway Authentication and Identity Headers: Who Is Trusted?
 
-Một số kiến trúc cho gateway xác thực token rồi truyền danh tính đã xác minh tới backend bằng headers. Điều này có thể hợp lệ nếu có **hợp đồng tin cậy rõ ràng**, ví dụ:
+Some architectures authenticate tokens at the gateway and pass verified identity to backends via headers. This can be sound only with **an explicit trust contract**, for example:
 
-- Backend không mở trực tiếp cho internet; chỉ nhận lưu lượng từ gateway qua mạng bị giới hạn.
-- Gateway **xóa mọi identity headers từ client** rồi tái tạo dựa trên authentication đã kiểm.
-- Kênh gateway → backend có xác thực/thực thi tính toàn vẹn phù hợp, chẳng hạn mTLS hoặc cơ chế service identity.
-- Backend có cách kiểm nguồn và/hoặc tính xác thực của identity assertion thay vì tin tùy tiện `X-User`.
-- Service vẫn thực hiện object/resource-level authorization.
+- Backends are unreachable directly from the internet and accept traffic exclusively from the gateway over a restricted network.
+- The gateway **strips all client-supplied identity headers** and regenerates them from verified authentication.
+- The gateway → backend channel enforces authentication/integrity, such as mTLS or service identity.
+- The backend verifies the source and/or authenticity of identity assertions rather than blindly trusting `X-User`.
+- Services still perform object/resource-level authorization.
 
-### 5.1. Cấu hình nguy hiểm
+### 5.1. A Dangerous Configuration
 
 ```http
 GET /api/admin/report HTTP/1.1
@@ -150,38 +150,38 @@ X-Role: ADMIN
 X-Tenant-Id: tenant-victim
 ```
 
-Nếu một custom filter backend biến các headers này thành authenticated principal mà không xác minh nguồn và chữ ký/kênh, attacker có thể giả danh admin. **Đừng chọn chain quyền cao chỉ vì client tự gửi `X-Internal-Request: true`.**
+If a backend custom filter promotes those headers into an authenticated principal without verifying source, signature, or channel, attackers can impersonate admins. **Never pick a privileged chain just because a client sent `X-Internal-Request: true`.**
 
-Một backend kiểm Bearer JWT trực tiếp thường có ranh giới authentication rõ hơn. Nếu cần tin gateway, hãy tài liệu hóa và kiểm thử gateway bypass, spoof headers, direct backend access và token/claim mapping.
+Backends validating Bearer JWTs directly usually maintain a cleaner authentication boundary. When trusting a gateway, explicitly document and test gateway bypasses, spoofed headers, direct backend access, and token/claim mapping.
 
-### 5.2. “Gateway đã cấp 200” không thay domain authorization
+### 5.2. "Gateway Returned 200" Does Not Replace Domain Authorization
 
-Gateway có thể xác thực JWT và biết `SCOPE_orders.read`. Nhưng gateway thường không biết order 42 hiện thuộc `tenant-a` hay `tenant-b`, hoặc user hiện có quyền đọc trạng thái nhạy cảm đó không. Đây là trách nhiệm service/domain, đôi khi database row-level security cũng hỗ trợ.
+A gateway may verify a JWT and see `SCOPE_orders.read`. Yet the gateway usually does not know whether order 42 belongs to `tenant-a` or `tenant-b`, or whether the user may read its current state. That belongs to the service/domain layer, optionally backed by database row-level security.
 
-**Đầu vào như tenant ID trong path/header là selector, không là bằng chứng quyền.** Cần so subject/tenant membership từ identity đã xác minh với resource ở database.
+**Inputs like a tenant ID in a path or header are selectors, not proof of permission.** Match the verified identity's subject/tenant memberships against the resource in the database.
 
-## 6. Servlet filter chain: phạm vi của Spring Security
+## 6. Servlet Filter Chain: Spring Security's Scope
 
-Trong Servlet stack, `DelegatingFilterProxy` đưa request vào `FilterChainProxy`. Proxy sử dụng `HttpFirewall` và các `SecurityFilterChain` đã cấu hình; chain đầu tiên có matcher khớp được chọn.
+On the Servlet stack, `DelegatingFilterProxy` hands requests to `FilterChainProxy`. The proxy applies `HttpFirewall` and configured `SecurityFilterChain` instances, selecting the first matching chain.
 
 ```mermaid
 flowchart TD
     R["Servlet HTTP request"] --> DP["DelegatingFilterProxy / FilterChainProxy"]
-    DP --> FW{"HttpFirewall cho qua?"}
-    FW -- "Không" --> FWR["Request rejection (thường 400, theo handler)"]
-    FW -- "Có" --> CH{"SecurityFilterChain nào khớp?"}
-    CH -- "Không chain" --> NONE["Không có security filters thuộc chain để bảo vệ"]
-    CH -- "Có" --> SF["CORS, CSRF, authentication, headers, ..."]
+    DP --> FW{"Accepted by HttpFirewall?"}
+    FW -- "No" --> FWR["Request rejection (usually 400, per handler)"]
+    FW -- "Yes" --> CH{"Which SecurityFilterChain matches?"}
+    CH -- "No chain" --> NONE["No chain security filters protecting request"]
+    CH -- "Chain found" --> SF["CORS, CSRF, authentication, headers, ..."]
     SF --> AUTHZ{"HTTP authorization?"}
-    AUTHZ -- "Cho phép" --> MVC["DispatcherServlet / controller"]
-    AUTHZ -- "Từ chối" --> ERR["Entry point / access denied"]
+    AUTHZ -- "Permitted" --> MVC["DispatcherServlet / controller"]
+    AUTHZ -- "Denied" --> ERR["Entry point / access denied"]
 ```
 
-Trong thực tế security context, exception translation, authentication filters, HTTP header writers và các custom filters được sắp theo framework. Sơ đồ chỉ biểu diễn các điểm quyết định chính, không tuyên bố thứ tự chạy của mọi filter.
+In practice, security context, exception translation, authentication filters, HTTP header writers, and custom filters are ordered by the framework. The diagram highlights major decision points rather than claiming the exact run order of every filter.
 
-### 6.1. Chain matcher không phải rule authorization
+### 6.1. Chain Matchers Are Not Authorization Rules
 
-Hai API khác nhau:
+Two distinct APIs:
 
 ```java
 http.securityMatcher("/api/**")
@@ -193,77 +193,77 @@ http.securityMatcher("/api/**")
         .anyRequest().denyAll());
 ```
 
-- `securityMatcher` giới hạn **toàn bộ chain** cho `/api/**`.
-- `requestMatchers` là **quyết định HTTP authorization** trong chain được chọn.
-- `GET /account` không vào chain API dù có `anyRequest().denyAll()` bên trong chain đó.
-- Nếu thiếu chain fallback, request ngoài API có thể không có Spring Security HTTP protection.
-- `permitAll()` cho public catalog vẫn giữ các filter hiện có của API chain, không đồng nghĩa bỏ xác thực cho token hỏng.
+- `securityMatcher` scopes **the entire chain** to `/api/**`.
+- `requestMatchers` makes **HTTP authorization decisions** inside the selected chain.
+- `GET /account` never enters the API chain despite `anyRequest().denyAll()` inside that chain.
+- Without a fallback chain, non-API requests may lack Spring Security HTTP protection.
+- `permitAll()` on public catalog keeps the API chain's active filters; it does not mean skipping validation for malformed tokens.
 
-### 6.2. Không dùng `web.ignoring` cho URL chỉ cần public
+### 6.2. Do Not Use `web.ignoring` for URLs That Simply Need Public Access
 
-Với `/assets/**` và `/login`, thường nên để request vào browser security chain và khai `permitAll()`. Servlet `web.ignoring()` hoặc không có chain khớp khiến các security filters của chain không chạy, bao gồm header writers/CORS/CSRF nếu chúng vốn nằm trong chain.
+For `/assets/**` and `/login`, normally route requests through the browser security chain with `permitAll()`. Servlet `web.ignoring()` or having no matching chain skips the chain's security filters, including header writers, CORS, and CSRF if configured in that chain.
 
-Các lớp khác như CDN/proxy/global filters có thể vẫn tham gia, và ignoring không nhất thiết né toàn bộ HTTP firewall của `FilterChainProxy` theo mọi cách đăng ký. Nhưng **không thể coi chúng tự động thay thế Spring Security**.
+Other layers like CDNs, proxies, or global filters may still run, and ignoring does not bypass every aspect of `FilterChainProxy`'s HTTP firewall in all registrations—yet **none of those can be treated as automatic replacements for Spring Security**.
 
-### 6.3. HTTP firewall không kiểm business ownership
+### 6.3. HTTP Firewall Does Not Check Business Ownership
 
-`StrictHttpFirewall` có thể từ chối URL không chuẩn hóa, encoded slash/semicolon đáng ngờ hay method không phù hợp tùy phiên bản/cấu hình. Nó giúp hạn chế matcher/router hiểu path không nhất quán.
+`StrictHttpFirewall` can reject unnormalized URLs, suspicious encoded slashes/semicolons, or disallowed methods depending on version/config, limiting path-interpretation mismatches between matchers and routers.
 
-Nhưng request chuẩn:
+Yet a completely well-formed request:
 
 ```http
 GET /api/orders/42 HTTP/1.1
-Authorization: Bearer <jwt-hop-le>
+Authorization: Bearer <valid-jwt>
 ```
 
-vẫn có thể đọc nhầm order của user khác nếu service chỉ truy vấn `findById(42)` mà không kiểm ownership. HTTP firewall và JWT **không giải quyết IDOR/BOLA**.
+can still read another user's order if the service runs `findById(42)` without an ownership check. HTTP firewalls and JWTs **do not stop IDOR/BOLA**.
 
-## 7. Reactive WebFlux: tương đồng về mục tiêu, khác về cơ chế
+## 7. Reactive WebFlux: Similar Goals, Different Mechanisms
 
-WebFlux dùng `WebFilterChainProxy`, `SecurityWebFilterChain`, `ServerHttpSecurity`, `ServerWebExchangeMatcher` và `ReactiveSecurityContextHolder`. Không đem `HttpServletRequest`, Servlet `Filter` hoặc `SecurityContextHolder` thread-bound vào reactive pipeline như giải pháp mặc định.
+WebFlux uses `WebFilterChainProxy`, `SecurityWebFilterChain`, `ServerHttpSecurity`, `ServerWebExchangeMatcher`, and `ReactiveSecurityContextHolder`. Never bring `HttpServletRequest`, Servlet `Filter`, or thread-bound `SecurityContextHolder` into reactive pipelines by default.
 
-| Công việc | Servlet | Reactive WebFlux |
+| Task | Servlet | Reactive WebFlux |
 |---|---|---|
-| Đối tượng HTTP | `HttpServletRequest/Response` | `ServerWebExchange` |
-| Security pipeline | `FilterChainProxy` và `SecurityFilterChain` | `WebFilterChainProxy` và `SecurityWebFilterChain` |
-| Cấu hình | `HttpSecurity` | `ServerHttpSecurity` |
+| HTTP exchange | `HttpServletRequest/Response` | `ServerWebExchange` |
+| Security pipeline | `FilterChainProxy` and `SecurityFilterChain` | `WebFilterChainProxy` and `SecurityWebFilterChain` |
+| Configuration | `HttpSecurity` | `ServerHttpSecurity` |
 | Matcher | `RequestMatcher` | `ServerWebExchangeMatcher` |
 | HTTP authorization | `authorizeHttpRequests` | `authorizeExchange` |
-| Context danh tính | `SecurityContextHolder` theo chiến lược Servlet | `ReactiveSecurityContextHolder` trong Reactor Context |
+| Identity context | `SecurityContextHolder` per Servlet strategy | `ReactiveSecurityContextHolder` in Reactor Context |
 | Session | `HttpSession` | `WebSession` |
 | Security headers | `HeaderWriterFilter` | `HttpHeaderWriterWebFilter` |
 | CSRF | `CsrfFilter` | `CsrfWebFilter` |
 | CORS | Servlet `CorsFilter` | Reactive `CorsWebFilter` |
 
-Một `Mono`/`Flux` được xử lý bất đồng bộ không đồng nghĩa Servlet `ASYNC` dispatch. Trên WebFlux, lỗi có thể do `WebExceptionHandler`/reactive pipeline tạo, không phát sinh Servlet `ERROR` dispatch như Servlet container.
+An asynchronously processed `Mono`/`Flux` is not a Servlet `ASYNC` dispatch. In WebFlux, errors can be handled by `WebExceptionHandler`/reactive pipelines without generating Servlet `ERROR` dispatches.
 
-### 7.1. Filter reactive phải không blocking
+### 7.1. Reactive Filters Must Be Non-Blocking
 
-Một WebFilter không nên gọi `block()` để đọc repository hoặc tự `subscribe()` riêng rồi tiếp tục chain. Làm vậy có thể phá reactive context, gây deadlock/latency và khiến response commit trước khi kiểm tra hoàn tất.
+A `WebFilter` must not call `.block()` to query a repository or call `.subscribe()` on its own before continuing the chain. Doing so breaks reactive context, causes deadlocks/latency, and can commit the response before checks finish.
 
-Business authorization theo resource thường thuộc service/repository, với R2DBC hoặc publisher tương ứng; chỉ đưa vào security filter khi thực sự là HTTP-scoped policy và có API reactive chuẩn.
+Resource-level business authorization normally belongs in services/repositories using R2DBC or reactive publishers; put logic in security filters only when it is genuinely an HTTP-scoped policy using standard reactive APIs.
 
-## 8. Controller chịu trách nhiệm gì?
+## 8. What Is the Controller Responsible For?
 
-Controller là adapter giữa HTTP và use case. Những nhiệm vụ phù hợp:
+The controller is the adapter between HTTP and use cases. Appropriate duties:
 
-- Bind `@PathVariable`, `@RequestParam`, JSON body vào kiểu dữ liệu có giới hạn.
-- Kiểm validation cấu trúc như required fields, length, format, range, chống mass assignment.
-- Lấy authenticated principal từ Spring Security ở đúng stack; **không** lấy identity từ query param/header do client tự khai.
-- Chuyển request sang service, ánh xạ kết quả nghiệp vụ thành HTTP status/DTO.
-- Không đưa entity nội bộ chứa password/secret/field riêng tư ra JSON response.
-- Giới hạn body size/content types theo HTTP server/app config; file upload phải được validate và bảo vệ trong use case.
+- Bind `@PathVariable`, `@RequestParam`, and JSON bodies into constrained types.
+- Validate structural constraints such as required fields, lengths, formats, ranges, and mass-assignment protection.
+- Obtain the authenticated principal from Spring Security for the active stack; **never** read identity from client-supplied query params or headers.
+- Delegate to services and map business outcomes to HTTP statuses/DTOs.
+- Never serialize internal entities exposing passwords, secrets, or private fields into JSON responses.
+- Enforce body-size/content-type limits via HTTP server/app config; validate and protect file uploads inside the use case.
 
-Những trách nhiệm không nên chỉ đặt ở controller:
+Responsibilities that must NOT live solely in controllers:
 
-- Quyền sở hữu tài nguyên cho mọi đường vào cùng use case.
-- Tenant isolation khi service được gọi từ HTTP controller khác, event consumer, scheduled job hay CLI.
-- Kiểm tra race/transaction và business invariants.
-- Chống CSRF/CORS/security headers: các policy này thuộc HTTP filter/edge, không nên tự gắn lẻ tẻ vào từng controller.
+- Resource ownership checks across all entry points to a use case.
+- Tenant isolation when services are also invoked by other HTTP controllers, event consumers, scheduled jobs, or CLIs.
+- Concurrency/transaction safety and business invariants.
+- CSRF/CORS/security headers: these policies belong in HTTP filters/edge layers, not scattered across controllers.
 
-### 8.1. Validation không thay authorization
+### 8.1. Validation Does Not Replace Authorization
 
-Giả sử controller:
+Consider a controller:
 
 ```java
 @GetMapping("/api/orders/{id}")
@@ -272,39 +272,39 @@ OrderDto get(@PathVariable String id) {
 }
 ```
 
-Ngay cả khi `id` đã được validate đúng format, một user có thể đoán ID của người khác. Cần service authorization hoặc query giới hạn theo owner/tenant. Giới hạn độ dài ID là input validation, **không** là bằng chứng user được đọc object đó.
+Even when `id` passes format validation, a user can still supply someone else's ID. You need service authorization or owner/tenant-scoped queries. Checking ID length is input validation, **not** proof the user may read that object.
 
-### 8.2. HTTP authorization hợp lệ vẫn chưa đủ
+### 8.2. Valid HTTP Authorization Is Still Insufficient
 
-Một API chain yêu cầu `SCOPE_orders.read` cho `GET /api/orders/**`. Nếu user A và user B đều có scope đó, filter sẽ cho **cả hai** tới controller. Nếu `OrderService` đọc theo ID trần, user A có thể đọc đơn hàng B. Đây là Broken Object Level Authorization/IDOR.
+An API chain requires `SCOPE_orders.read` for `GET /api/orders/**`. If both user A and user B hold that scope, the filter lets **both** reach the controller. If `OrderService` queries strictly by ID, user A can read user B's order—Broken Object Level Authorization / IDOR.
 
-**Nguyên tắc:** Authentication chứng minh principal; authority ở URL chứng minh nhóm hành động; service/domain phải xác minh quyền đối với **object cụ thể**.
+**Principle:** Authentication proves who the principal is; URL authority proves permission for the operation class; service/domain logic must verify permission for the **specific object**.
 
-## 9. Service là nơi nắm quy tắc quyền nghiệp vụ
+## 9. Services Own Business Authorization Rules
 
-Một service có thể thực thi các điều kiện mà filter không biết:
+A service enforces conditions filters cannot see:
 
-- User là owner, thành viên dự án hoặc được chia sẻ quyền?
-- Principal thuộc tenant nào, có quyền truy cập order thuộc tenant đó không?
-- Order có trạng thái cho phép huỷ/sửa không?
-- Quyền có hết hạn hoặc bị thu hồi trong lúc thực hiện không?
-- Một operation có yêu cầu maker/checker, approval hoặc đa bước không?
-- Dữ liệu trả về có fields khác nhau theo role/tenant không?
+- Is the user the owner, a project member, or a shared collaborator?
+- Which tenant does the principal belong to, and may they access orders in that tenant?
+- Is the order in a state permitting cancellation or edits?
+- Was permission revoked or expired mid-flight?
+- Does the operation require maker/checker, approval, or multi-step workflows?
+- Should returned fields differ by role or tenant?
 
-Có hai lớp hỗ trợ:
+Two supporting layers:
 
-1. **Spring Method Security** với `@PreAuthorize`, `@PostAuthorize` hoặc authorization manager phù hợp, kiểm principal/authority/condition ở ranh giới method.
-2. **Business authorization và query constraints trong service/repository**, thường quan trọng nhất đối với object-level rules và transaction.
+1. **Spring Method Security** with `@PreAuthorize`, `@PostAuthorize`, or custom authorization managers checking principal/authorities/conditions at method boundaries.
+2. **Business authorization and query constraints in services/repositories**, typically most critical for object-level rules and transactions.
 
-### 9.1. Không thiết kế service chỉ cho mỗi một HTTP controller
+### 9.1. Do Not Design Services for Only One HTTP Controller
 
-Service có thể được gọi từ job/event/GraphQL/gRPC/REST handler mới trong tương lai. Nếu ownership check chỉ nằm ở REST controller A, đường vào B có thể bỏ qua nó.
+A service may later be invoked by jobs, event consumers, GraphQL, gRPC, or new REST handlers. If ownership checks live only in REST controller A, entry point B bypasses them.
 
-Đặt quyền theo tài nguyên ở service/repository hoặc domain policy đã kiểm tra tất cả entry points. Nếu lựa chọn method security, lưu ý bean proxy và việc tự gọi nội bộ có thể bỏ qua interceptor; không coi annotation là rào chắn tuyệt đối khi không hiểu hình thức invocation.
+Place resource authorization in services/repositories or domain policies covering every entry point. When using method security, watch out for bean proxies and internal self-invocation bypassing interceptors; never treat annotations as an absolute barrier without understanding proxy invocation.
 
-### 9.2. Kiểm quyền tại query thường giảm rò rỉ
+### 9.2. Scoped Queries Reduce Data Leakage
 
-Thay vì:
+Instead of:
 
 ```java
 OrderRecord order = repository.findById(orderId).orElseThrow();
@@ -313,7 +313,7 @@ if (!order.getOwnerSubject().equals(currentSubject)) {
 }
 ```
 
-có thể giới hạn truy vấn:
+scope the query directly:
 
 ```java
 OrderRecord order = repository
@@ -322,13 +322,13 @@ OrderRecord order = repository
         new ResponseStatusException(HttpStatus.NOT_FOUND));
 ```
 
-Cách truy vấn theo owner giúp **tránh tải toàn bộ bản ghi ngoài phạm vi** vào service và có thể trả 404 để không xác nhận sự tồn tại của tài nguyên ngoài quyền. Tuy nhiên 404 hay 403 là một lựa chọn API/threat model; phải giữ nhất quán và không rò qua timing, search/list hay các API khác.
+Querying by owner **avoids loading out-of-scope records** into the service and can return 404 to avoid confirming existence of unauthorized resources. Whether to return 404 or 403 is an API/threat-model choice—keep it consistent and prevent leaks through timing, search/list endpoints, or other APIs.
 
-Với multi-tenant, filter query cần điều kiện cả tenant và principal/membership theo model, không chỉ owner string. Nếu owner subject là string của JWT, phải mapping đúng sang domain principal và tenant đáng tin cậy.
+In multi-tenant systems, filter queries by both tenant and principal/membership per model, not just an owner string. If the owner subject comes from a JWT string, map it reliably to trusted domain principals and tenants.
 
-## 10. SecurityContext là nguồn danh tính, không phải tùy ý client input
+## 10. SecurityContext Is the Source of Identity, Not Arbitrary Client Input
 
-Trong Servlet, controller có thể nhận đối tượng `Authentication` đã được Spring Security xác minh:
+In Servlet, controllers can accept Spring Security's verified `Authentication`:
 
 ```java
 @GetMapping("/api/orders/{orderId}")
@@ -341,12 +341,12 @@ OrderDto get(
 }
 ```
 
-Với JWT resource server mặc định, `Authentication.getName()` thường liên hệ subject của JWT, nhưng có thể thay đổi nếu custom principal/name converter được cấu hình. Service phải sử dụng **định danh ổn định được đối chiếu đúng với database**, không dựa vào tên hiển thị hoặc header do client nhập.
+With the default JWT resource server, `Authentication.getName()` typically maps to the JWT subject, though custom principal/name converters can change it. Services must use **a stable identifier mapped accurately to the database**, never a display name or client-supplied header.
 
-Không làm:
+Never do this:
 
 ```java
-// KHÔNG an toàn: client tự chọn owner để đọc.
+// UNSAFE: client chooses which owner to read.
 @GetMapping("/api/orders/{id}")
 OrderDto get(
         @PathVariable String id,
@@ -355,17 +355,17 @@ OrderDto get(
 }
 ```
 
-Một attacker có thể gửi owner khác. Dù gateway thêm header user, backend chỉ có thể tin nó khi ranh giới gateway được bảo vệ và header đã xác minh theo thiết kế; dùng Spring Security principal là đường rõ ràng hơn trong ví dụ JWT.
+An attacker can send another owner's ID. Even if a gateway injects a user header, the backend may trust it only when the gateway boundary is locked down and headers are verified per design; reading Spring Security's principal is far clearer in JWT setups.
 
-### 10.1. Truyền danh tính vào service hay đọc global context?
+### 10.1. Passing Identity into Services vs. Reading Global Context
 
-Truyền subject từ `Authentication` đã xác thực vào service làm dependency dễ kiểm thử, nhưng method có tham số subject **phải chống người gọi truyền subject tùy ý**, ví dụ method security so sánh subject với principal và query theo subject, hoặc service có cơ chế authorization trung tâm.
+Passing the subject from verified `Authentication` into services makes dependencies easy to test, yet methods accepting a subject parameter **must prevent callers from passing arbitrary subjects**—for instance via method security comparing the parameter to the authenticated principal alongside scoped queries or centralized authorization.
 
-Đọc trực tiếp `SecurityContextHolder` trong service Servlet có thể giảm tham số, nhưng tăng coupling với HTTP/security context và cần đặc biệt chú ý background tasks/thread propagation. Với WebFlux, không được thay bằng truy cập ThreadLocal trong reactive service; dùng Reactor Context hoặc truyền identity đã được xác minh.
+Reading `SecurityContextHolder` directly inside a Servlet service reduces parameters yet increases coupling to HTTP/security context and demands care around background tasks and thread propagation. On WebFlux, never replace it with ThreadLocal lookups in reactive services; use Reactor Context or pass verified identity.
 
-## 11. Spring Method Security: thêm ranh giới, không thay service logic
+## 11. Spring Method Security: Adds a Boundary, Never Replaces Service Logic
 
-Trên Spring Security Servlet, có thể bật method security:
+On Spring Security Servlet, enable method security:
 
 ```java
 @Configuration
@@ -374,7 +374,7 @@ class MethodSecurityConfig {
 }
 ```
 
-Khi service bean được gọi qua Spring AOP proxy, `@PreAuthorize` có thể kiểm authority và principal trước khi thực thi method:
+When a service bean is invoked through its Spring AOP proxy, `@PreAuthorize` checks authorities and principal before executing the method:
 
 ```java
 @Service
@@ -403,7 +403,7 @@ public class OrderService {
 }
 ```
 
-Các imports tiêu biểu:
+Typical imports:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -415,27 +415,27 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 ```
 
-Các interface `OrderRepository`, `OrderRecord` và `OrderDto` là domain fixtures cần tự triển khai. Ví dụ giả định `ownerSubject` đã được lấy từ `Authentication.getName()` trong controller, **không** từ request header/param. Annotation `@P("ownerSubject")` giúp SpEL nhận tên tham số nhất quán ngay cả khi metadata tên parameter không có; ứng dụng có thể dùng hỗ trợ tên tham số khác tùy build/version.
+`OrderRepository`, `OrderRecord`, and `OrderDto` are domain fixtures to implement yourself. This assumes `ownerSubject` came from `Authentication.getName()` in the controller, **not** from request headers/params. `@P("ownerSubject")` ensures SpEL resolves parameter names reliably even without compiler parameter-name metadata; newer builds/versions may support parameter names automatically.
 
-**Hai bước quyền riêng biệt:**
+**Two independent permission checks:**
 
-- `@PreAuthorize` yêu cầu scope read và subject truyền vào phải trùng principal hiện tại.
-- Repository chỉ trả record thuộc subject ấy. Cả khi HTTP URL rule quá rộng, service vẫn hạn chế quyền theo object.
+- `@PreAuthorize` requires `SCOPE_orders.read` and that the supplied subject matches the active principal.
+- The repository returns records owned only by that subject. Even if an HTTP URL rule is too broad, the service still enforces object-level bounds.
 
-### 11.1. Proxy self-invocation và background entry points
+### 11.1. Proxy Self-Invocation and Background Entry Points
 
-Spring AOP method security thường chặn khi method được gọi **qua Spring-managed proxy**. Nếu một method trong cùng object gọi `this.readOwned(...)`, lời gọi nội bộ có thể không qua interceptor; method security annotation **có thể không được thực thi**.
+Spring AOP method security intercepts calls **passing through the Spring-managed proxy**. If another method in the same class calls `this.readOwned(...)`, that internal call bypasses the interceptor and **method security annotations may not execute**.
 
-Vì vậy:
+Therefore:
 
-- Không thiết kế một protected service chỉ dựa trên annotation rồi để các method khác trong cùng class gọi thẳng vào nó.
-- Giữ checks owner/tenant bên trong query/use case như trong ví dụ, không chỉ dựa vào annotation.
-- Kiểm method được gọi qua Spring bean/proxy trong test service, không tự `new OrderService(...)` rồi kết luận annotation bảo vệ.
-- Background jobs với service principal cần chính sách quyền riêng và context đúng, không chạy với identity giả hoặc lạm dụng system/admin role.
+- Never build a protected service relying solely on annotations while letting sibling methods in the same class call it directly.
+- Keep owner/tenant predicates inside queries/use cases as shown, not only in annotations.
+- Invoke services through Spring beans/proxies in service tests rather than `new OrderService(...)` and assuming annotations protected it.
+- Background jobs using a service principal need explicit authorization policies and proper context, never forged user identities or abused system/admin roles.
 
-### 11.2. Transaction/race conditions và mutation
+### 11.2. Transactions, Race Conditions, and Mutations
 
-Khi cập nhật order, chỉ kiểm quyền trên một read rồi update theo ID trần có thể tạo TOCTOU nếu owner/tenant/status thay đổi trong quá trình. Tùy DB, cần transaction, optimistic locking hoặc update có điều kiện:
+When updating an order, checking ownership on a read and then updating solely by ID creates a TOCTOU race if owner/tenant/status changes in between. Depending on your DB, use transactions, optimistic locking, or conditional updates:
 
 ```sql
 UPDATE orders
@@ -445,60 +445,60 @@ WHERE id = :orderId
   AND status = :expectedStatus
 ```
 
-Kiểm số hàng bị cập nhật và xử lý conflict/denial nhất quán. Tenant-aware schema cần bổ sung tenant predicate. Method-level annotation không tự bảo đảm atomicity hoặc isolation của dữ liệu.
+Check the updated row count and handle conflicts/denials consistently. Tenant-aware schemas must add the tenant predicate too. Method annotations do not guarantee data atomicity or isolation.
 
-## 12. HTTP filter vs controller/service: nơi xử lý lỗi
+## 12. HTTP Filters vs. Controllers/Services: Where Errors Are Handled
 
-Một lỗi giống status có thể phát sinh ở nhiều tầng:
+A similar status code can originate in several layers:
 
-| Dấu hiệu | Nguồn có thể | Chủ thể xử lý phù hợp |
+| Symptom | Possible source | Appropriate handler |
 |---|---|---|
-| `400` path encode lạ | Gateway/HTTP parser/`HttpFirewall` | Request rejection handler hoặc server/proxy |
-| `401` thiếu/sai Bearer | Authentication filter / entry point | `AuthenticationEntryPoint`, reactive tương ứng |
-| `403` thiếu CSRF | `CsrfFilter` / `CsrfWebFilter` | CSRF failure handling trong security pipeline |
-| `403` principal thiếu role/scope | Authorization filter/method security | `AccessDeniedHandler` hoặc handler phù hợp |
-| `404` order ngoài quyền | Service/domain query theo owner | Business response mapping/handler |
-| `400/422` JSON invalid | Controller validation | `@ControllerAdvice`/WebFlux exception handling |
-| `503/429` do gateway | Edge/gateway | Gateway error policy và headers |
-| `5xx` do DB/service | Handler/service exception | Error mapping, không tiết lộ stack trace |
+| `400` abnormally encoded path | Gateway/HTTP parser/`HttpFirewall` | Request rejection handler or server/proxy |
+| `401` missing/invalid Bearer | Authentication filter / entry point | `AuthenticationEntryPoint`, reactive counterpart |
+| `403` missing CSRF | `CsrfFilter` / `CsrfWebFilter` | CSRF failure handling in security pipeline |
+| `403` principal lacks role/scope | Authorization filter/method security | `AccessDeniedHandler` or matching handler |
+| `404` out-of-scope order | Service/domain owner query | Business response mapping/handler |
+| `400/422` invalid JSON | Controller validation | `@ControllerAdvice`/WebFlux exception handling |
+| `503/429` from gateway | Edge/gateway | Gateway error policy and headers |
+| `5xx` from DB/service | Handler/service exception | Error mapping without leaking stack traces |
 
-Servlet `ExceptionTranslationFilter` hỗ trợ chuyển các exception authentication/access denied từ downstream theo filter pipeline thành HTTP response; nhưng **không phải catch-all** cho HTTP firewall rejection trước chain hoặc tất cả lỗi do CSRF filter tự xử lý. `@ControllerAdvice` cũng không phải catch-all cho security filter phát lỗi trước DispatcherServlet.
+Servlet `ExceptionTranslationFilter` translates downstream authentication/access-denied exceptions in the filter pipeline into HTTP responses; yet **it is not a catch-all** for pre-chain HTTP firewall rejections or errors handled directly by the CSRF filter. `@ControllerAdvice` is likewise not a catch-all for security filter rejections ahead of `DispatcherServlet`.
 
-Trên WebFlux, `ExceptionTranslationWebFilter`, `ServerAuthenticationEntryPoint`, `ServerAccessDeniedHandler` và `WebExceptionHandler` đảm nhận các vai trò tương ứng theo reactive contract, không gắn Servlet `AccessDeniedHandler` vào `ServerHttpSecurity`.
+On WebFlux, `ExceptionTranslationWebFilter`, `ServerAuthenticationEntryPoint`, `ServerAccessDeniedHandler`, and `WebExceptionHandler` play the corresponding reactive roles; never wire a Servlet `AccessDeniedHandler` into `ServerHttpSecurity`.
 
-### 12.1. Không đổi mọi lỗi thành 200
+### 12.1. Do Not Convert Every Error to 200
 
-Một API có thể dùng JSON error envelope thống nhất nhưng vẫn cần status đúng:
+An API can expose a consistent JSON error envelope while preserving accurate HTTP status codes:
 
 ```json
 {
   "code": "ORDER_NOT_FOUND",
-  "message": "Không tìm thấy đơn hàng",
+  "message": "Order not found",
   "requestId": "example-correlation-id"
 }
 ```
 
-Đừng trả `HTTP 200` với `{"success":false}` cho mọi lỗi: browser, client, cache, metrics, gateways và security monitors cần HTTP semantics chuẩn. Error body không nên lộ JWT, cookie, CSRF token, filesystem path, stack trace hoặc chi tiết role nội bộ.
+Never return `HTTP 200` with `{"success":false}` for all errors: browsers, clients, caches, metrics, gateways, and security monitors rely on standard HTTP semantics. Error bodies must never leak JWTs, cookies, CSRF tokens, filesystem paths, stack traces, or internal role names.
 
-### 12.2. Response đã commit và security headers
+### 12.2. Committed Responses and Security Headers
 
-Security header writers có cơ hội ghi headers khi response đi qua chain và **trước commit**. Một gateway tạo 403 trước backend, Servlet container từ chối URL trước chain hoặc một streaming handler đã flush body sẽ không cho filter phía sau tự sửa headers đã gửi.
+Security header writers can attach headers while a response traverses the chain **before commit**. A gateway emitting 403 ahead of the backend, a Servlet container rejecting a URL before the chain, or a streaming handler flushing the body leaves downstream filters unable to modify already-sent headers.
 
-Vì vậy phải xác định **response owner** và **thời điểm commit**, đặc biệt với 401/403, redirect, CORS errors và HTML error pages.
+Always identify the **response owner** and **commit point**, especially for 401/403, redirects, CORS errors, and HTML error pages.
 
-## 13. Cấu hình Servlet: hai security chain đúng vai trò
+## 13. Servlet Configuration: Two Security Chains in Their Right Roles
 
-Giả sử ứng dụng Spring MVC có các nhóm URL:
+Assume a Spring MVC app with these URL groups:
 
-- `GET /api/catalog/**`: public, không cần JWT.
-- `GET /api/orders/{id}`: JWT có `SCOPE_orders.read`, service còn phải kiểm owner/tenant.
-- `POST /api/orders`: JWT có `SCOPE_orders.write`.
-- `/account/**`: browser session/form login, unsafe methods cần CSRF.
-- `/admin/**`: role ADMIN, service vẫn kiểm business invariants.
-- `/login` và `/assets/**`: anonymous được phép nhưng vẫn đi qua security chain.
-- Request khác ngoài API: browser fallback yêu cầu authentication.
+- `GET /api/catalog/**`: public, no JWT required.
+- `GET /api/orders/{id}`: JWT with `SCOPE_orders.read`; service must also verify owner/tenant.
+- `POST /api/orders`: JWT with `SCOPE_orders.write`.
+- `/account/**`: browser session/form login; unsafe methods require CSRF.
+- `/admin/**`: role ADMIN; service still verifies business invariants.
+- `/login` and `/assets/**`: anonymous permitted while traversing the security chain.
+- Other non-API requests: browser fallback requiring authentication.
 
-Ví dụ dùng Spring Security Servlet DSL tương ứng với phiên bản có `HttpSecurity`, `authorizeHttpRequests` và OAuth2 Resource Server:
+Example using Spring Security Servlet DSL with `HttpSecurity`, `authorizeHttpRequests`, and OAuth2 Resource Server:
 
 ```java
 package example.security;
@@ -531,11 +531,11 @@ public class ServletBoundarySecurityConfig {
             throws Exception {
 
         return http
-            // Chỉ path backend nhận SAU gateway rewrite.
+            // Only paths backend receives AFTER gateway rewrite.
             .securityMatcher("/api/**")
             .cors(cors -> cors.configurationSource(apiCors()))
-            // Chỉ khi API xác thực hoàn toàn bằng Bearer header;
-            // không sử dụng cookie/session tự gửi từ browser.
+            // Only when API authenticates strictly via Bearer headers;
+            // not using auto-sent browser cookies/sessions.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -546,7 +546,7 @@ public class ServletBoundarySecurityConfig {
                     .hasAuthority("SCOPE_orders.read")
                 .requestMatchers(HttpMethod.POST, "/api/orders")
                     .hasAuthority("SCOPE_orders.write")
-                // API method/path chưa khai báo phải bị từ chối.
+                // Undeclared API methods/paths must be denied.
                 .anyRequest().denyAll())
             .oauth2ResourceServer(oauth2 -> oauth2
                 .jwt(Customizer.withDefaults()))
@@ -559,7 +559,7 @@ public class ServletBoundarySecurityConfig {
             throws Exception {
 
         return http
-            // Fallback; không đặt securityMatcher.
+            // Fallback; no securityMatcher set.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/login", "/assets/**")
                     .permitAll()
@@ -595,33 +595,33 @@ public class ServletBoundarySecurityConfig {
 }
 ```
 
-### 13.1. Vì sao hai chain?
+### 13.1. Why Two Chains?
 
-Hai nhóm URL **khác authentication credential và CSRF/session policy**, nên tách chain là có cơ sở. Nếu mọi API chỉ khác role nhưng đều dùng JWT, một API chain với nhiều authorization rules thường đủ.
+The two URL groups **differ in authentication credentials and CSRF/session policies**, justifying separate chains. When APIs differ only by role while sharing JWTs, one API chain with multiple authorization rules usually suffices.
 
-**Không nhầm**:
+**Keep distinct:**
 
-- API chain chọn theo `/api/**`.
-- Rule `GET /api/orders/**` chỉ xác nhận scope **nhóm thao tác**.
-- Service `readOwned(...)` vẫn kiểm object-level access.
-- Browser fallback không được đứng trước API chain, nếu không API có thể redirect login 302 hay CSRF 403.
-- `CorsFilter` của API cần xử lý OPTIONS preflight trước authentication; chain matcher chỉ theo path, **không giới hạn POST**.
+- The API chain selects `/api/**`.
+- `GET /api/orders/**` checks only the **operation-group** scope.
+- Service `readOwned(...)` still enforces object-level access.
+- The browser fallback must never precede the API chain, or APIs could get 302 login redirects or CSRF 403.
+- The API's `CorsFilter` must handle OPTIONS preflights before authentication; the chain matcher covers the path **without restricting to POST**.
 
-### 13.2. Vì sao `anyRequest().denyAll()` ở API?
+### 13.2. Why `anyRequest().denyAll()` on the API?
 
-Các method/path chưa được inventory không được tự động coi là authorized. Nếu controller sau này thêm `DELETE /api/orders/{id}`, rule mới phải khai báo quyền `orders.delete` trước khi endpoint được mở.
+Uninventoried methods/paths are never implicitly authorized. If a controller later adds `DELETE /api/orders/{id}`, an explicit `orders.delete` rule must be declared before opening the endpoint.
 
-Dù `denyAll` là chặt, nó chỉ áp trong chain API. Những URL không khớp chain cần fallback riêng. Tương tự, một filter bên trong chain có thể trả response trước khi `denyAll` được xét (CORS, authentication, CSRF nếu bật).
+Strict as `denyAll` is, it applies only inside the API chain. Non-matching URLs still need a fallback. Likewise, earlier filters inside the chain (CORS, authentication, or CSRF if enabled) can terminate a request before `denyAll` is reached.
 
-### 13.3. Điều kiện chạy code
+### 13.3. Prerequisites to Run the Code
 
-Cần dependencies Spring Security, OAuth2 Resource Server/JWT, `JwtDecoder`/issuer configuration, authorities converter khi claims khác convention, user store cho browser login và controllers. Cần kiểm audience của token nếu service cần ràng buộc audience; xác minh chữ ký và issuer **không mặc định đồng nghĩa token dành cho đúng API** trong mọi thiết kế.
+Requires Spring Security, OAuth2 Resource Server/JWT dependencies, `JwtDecoder`/issuer config, an authorities converter if claims deviate from convention, a browser user store, and controllers. Check token `audience` if your service requires audience binding; validating signature and issuer **does not automatically prove a token was intended for this specific API** in every design.
 
-Mẫu này **không tự tạo** user, JWT, database hoặc HTML form. Thực tế nên bổ sung session fixation policy, cookie Secure/HttpOnly/SameSite, CSP phù hợp frontend, kiểm HSTS tại HTTPS edge và CSRF repository/request handler cho SPA cookie nếu có.
+This sample **does not generate** users, JWTs, databases, or HTML forms. Real apps should add session fixation policy, `Secure`/`HttpOnly`/`SameSite` cookies, frontend-tailored CSP, edge HTTPS HSTS checks, and SPA cookie CSRF repositories/handlers if applicable.
 
-## 14. Một controller và service Servlet có ranh giới quyền rõ
+## 14. A Servlet Controller and Service with Clear Permission Boundaries
 
-Controller chỉ lấy identity đã được xác thực từ Spring Security rồi chuyển tới use case; service bảo vệ quyền theo principal và truy vấn theo owner:
+The controller extracts only the verified identity from Spring Security and delegates to the use case; the service enforces principal permissions and owner-scoped queries:
 
 ```java
 @RestController
@@ -638,8 +638,8 @@ public class ServletOrderController {
             @PathVariable String orderId,
             Authentication authentication) {
 
-        // authentication được Spring Security cung cấp;
-        // không dùng client-supplied X-User-Id.
+        // authentication is provided by Spring Security;
+        // do not use client-supplied X-User-Id.
         return service.readOwned(orderId, authentication.getName());
     }
 }
@@ -654,43 +654,43 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Với `OrderService` ở mục 11, hai ràng buộc bổ sung cho nhau:
+Paired with `OrderService` from section 11, two constraints reinforce each other:
 
-- Method security không cho gọi `readOwned(id, subjectKhac)` nếu `subjectKhac` không trùng `authentication.name`.
-- Query repository chỉ tìm record `WHERE id = id AND owner_subject = principalSubject`.
+- Method security forbids calling `readOwned(id, otherSubject)` unless `otherSubject` matches `authentication.name`.
+- Repository queries fetch records strictly `WHERE id = id AND owner_subject = principalSubject`.
 
-**Nếu bỏ annotation method security:** query theo owner vẫn ngăn một subject đọc record không phải của mình, nhưng service có tham số subject vẫn cần bảo đảm chỉ các callers được tin cậy truyền identity đúng. Nếu bỏ owner-filter trong repository: chỉ có role/scope không đủ chống IDOR nếu subject được xác định sai hoặc có code path bypass method security.
+**If method security annotations are removed:** owner-scoped queries still stop a subject from reading someone else's record, yet any service taking a subject parameter must still ensure only trusted callers supply verified identity. If owner filtering in the repository is removed: roles/scopes alone cannot stop IDOR if a subject is misresolved or a code path bypasses method security.
 
-### 14.1. Chỗ đặt validation
+### 14.1. Where Validation Belongs
 
-Controller có thể validate ID đúng format, JSON body đúng schema, enum trạng thái và giới hạn kích thước. Service validate trạng thái nghiệp vụ và quyền. Database giữ constraints/transactions.
+Controllers can validate ID format, JSON schemas, status enums, and size limits. Services validate business state and permissions. Databases enforce constraints and transactions.
 
-Nếu một user gửi `orderId` hợp lệ về cú pháp nhưng không thuộc mình, đó không phải lỗi format để trả 400; đó là **từ chối quyền hoặc không tìm thấy trong phạm vi user**. Trả 404/403 theo contract và tránh xác nhận sự tồn tại của đối tượng ở ngoài quyền khi không cần.
+If a user submits a syntactically valid `orderId` they do not own, that is not a 400 format error; it is **permission denial or not-found within the user's scope**. Return 404/403 per contract and avoid confirming out-of-scope object existence unnecessarily.
 
-### 14.2. “Ẩn” endpoint bằng frontend không bảo mật dữ liệu
+### 14.2. "Hiding" an Endpoint in the Frontend Does Not Secure Data
 
-Nếu SPA không hiển thị nút “Xem đơn hàng” của người khác, attacker vẫn có thể gửi HTTP GET trực tiếp hoặc đổi path parameter. Backend phải kiểm quyền ngay cả khi UI không gửi nút/route đó.
+Even if an SPA hides the "View order" button for other users, attackers can still send direct HTTP GETs or alter path parameters. Backends must check permissions regardless of what buttons or routes the UI exposes.
 
-Tương tự, CORS chỉ hạn chế JavaScript ở browser đọc response cross-origin; nó không chặn curl/mobile/backend client gọi URL public. Không dựa CORS để bảo vệ order 42.
+Similarly, CORS only stops browser JavaScript from reading cross-origin responses; it never blocks `curl`, mobile apps, or backend clients from calling a public URL. Never rely on CORS to protect order 42.
 
-## 15. Ranh giới CORS, CSRF, CSP và HSTS: chọn đúng “owner”
+## 15. Boundaries of CORS, CSRF, CSP, and HSTS: Pick the Right "Owner"
 
-Các cơ chế này cùng thuộc HTTP/browser protection nhưng khác mục đích:
+All of these provide HTTP/browser protection, yet serve different goals:
 
-| Lớp | Câu hỏi bảo mật | Nơi nên cấu hình |
+| Layer | Security question | Where to configure |
 |---|---|---|
-| **CORS** | Browser origin này có được gọi/đọc cross-origin API theo method/headers không? | Gateway hoặc Spring Security CORS, có owner rõ ràng |
-| **CSRF** | Unsafe request dùng browser auto-credentials có token chống giả mạo không? | Spring Security CSRF theo chain/threat model, tích hợp frontend token |
-| **Authentication** | Credential có hợp lệ; principal là ai? | Spring Security hoặc gateway+trusted identity contract |
-| **HTTP authorization** | Principal có quyền gọi nhóm route/method không? | Security chain rule |
-| **Object authorization** | Principal/tenant có quyền với object này không? | Service/method security/repository |
-| **CSP** | HTML document được dùng nguồn script/style/frame nào? | Security header writer hoặc edge; policy gắn frontend |
-| **HSTS** | Browser có ép HTTPS cho host trong tương lai không? | HTTPS edge hoặc writer với trusted scheme |
-| **HTTP firewall** | Path/method request có cấu trúc gây mismatch/bypass không? | Server/gateway và Servlet `HttpFirewall` |
-| **Session/cookies** | Context browser được lưu và cookie có thuộc tính an toàn không? | Spring Security/session config, server và TLS edge |
-| **Rate limit** | Một source/principal vượt quota không? | Gateway/WAF và app-level quota khi cần theo user/tenant |
+| **CORS** | May this browser origin call/read cross-origin APIs with these methods/headers? | Gateway or Spring Security CORS, with one clear owner |
+| **CSRF** | Do unsafe requests using browser auto-credentials carry an anti-forgery token? | Spring Security CSRF per chain/threat model, integrated with frontend |
+| **Authentication** | Are credentials valid; who is the principal? | Spring Security or gateway + trusted identity contract |
+| **HTTP authorization** | May the principal call this route/method group? | Security chain rules |
+| **Object authorization** | May the principal/tenant access this specific object? | Service/method security/repository |
+| **CSP** | Which script/style/frame sources may an HTML document load? | Security header writer or edge; policy aligned with frontend |
+| **HSTS** | Should browsers force HTTPS for this host in the future? | HTTPS edge or writer with trusted scheme |
+| **HTTP firewall** | Do request path/method shapes risk mismatches or bypasses? | Server/gateway and Servlet `HttpFirewall` |
+| **Sessions/cookies** | Is browser context persisted safely with secure cookie attributes? | Spring Security/session config, server, and TLS edge |
+| **Rate limiting** | Did a source/principal exceed quota? | Gateway/WAF plus app-level quotas per user/tenant where needed |
 
-### 15.1. CORS preflight là một request riêng
+### 15.1. CORS Preflight Is a Separate Request
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -699,31 +699,31 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Preflight thường không có Bearer token của request thật. CORS filter phải có cơ hội xử lý sớm trong API chain (hoặc tại gateway nếu gateway là owner preflight), không bị browser form-login chain bắt trước.
+Preflights normally lack the main request's Bearer token. The CORS filter must run early in the API chain (or at the gateway if the gateway owns preflights), rather than falling into a browser form-login chain.
 
-Nếu gateway trả preflight sớm, Spring Security sẽ **không nhìn thấy preflight đó**. Phải bảo đảm gateway allowlist/method/header policy khớp contract của backend; request POST thật vẫn đi qua authentication, authorization và service checks.
+If the gateway answers preflights early, Spring Security **never sees them**. Ensure the gateway's origin/method/header allowlists match the backend's contract; the real POST still passes through authentication, authorization, and service checks.
 
-### 15.2. CSRF không phải validation controller
+### 15.2. CSRF Is Not Controller Validation
 
-Với browser dùng session cookie, `POST /account/profile` cần CSRF token theo policy. Nếu thiếu, Spring Security có thể trả 403 trước controller, nên `@Valid` hoặc `@ControllerAdvice` trong controller không chạy.
+For session-cookie browsers, `POST /account/profile` requires a CSRF token per policy. When missing, Spring Security returns 403 before the controller, so `@Valid` and `@ControllerAdvice` never run.
 
-Với API chỉ nhận Bearer header do client chủ động gửi (không dùng cookie/credential browser tự gửi), có thể tắt CSRF **sau khi kiểm threat model**. Nếu cùng `/api/**` cũng dùng session cookie hoặc Basic authentication browser tự gửi, giả định này không còn đúng.
+For APIs authenticating strictly via client-attached Bearer headers (no browser auto-sent cookies/credentials), CSRF can be disabled **after verifying the threat model**. If the same `/api/**` path also accepts session cookies or browser-cached Basic auth, that assumption fails.
 
-Một form POST cross-site đơn giản có thể gây CSRF mà không cần CORS preflight; CORS không thay CSRF.
+A simple cross-site form POST can trigger CSRF without a CORS preflight; CORS never replaces CSRF.
 
-### 15.3. CSP là browser document policy, không phải service policy
+### 15.3. CSP Is a Browser Document Policy, Not a Service Policy
 
-CSP của HTML document giúp hạn chế nguồn active content; không biết order owner là ai. CSP header trên JSON 403 hoặc CSS riêng không tự thay CSP trên document đang render.
+An HTML document's CSP restricts active content sources; it does not know who owns an order. A CSP header on a JSON 403 or standalone CSS file does not replace CSP on the rendered document.
 
-Trang `/login` hoặc SPA shell nên có CSP phù hợp script/style/nonce/hash của frontend thật. Một chính sách quá chặt có thể chặn frontend; một chính sách quá lỏng có thể không giảm rủi ro XSS mong muốn.
+The `/login` page or SPA shell needs a CSP matching real frontend scripts/styles/nonces/hashes. Too strict breaks the frontend; too loose fails to mitigate XSS.
 
-### 15.4. HSTS và 401/403 do edge tạo
+### 15.4. HSTS and Edge-Generated 401/403 Responses
 
-Nếu gateway tự trả 401 hoặc 429, Spring Security header writer của backend không chạy. Khi đó HSTS/nosniff và header policy trên response edge phải do gateway quản lý. Trên HTTPS host công khai, kiểm response cuối cho success **và** error, không chỉ response 200 backend.
+When a gateway emits 401 or 429 directly, the backend's Spring Security header writer never runs. HSTS/nosniff and header policies on edge responses must therefore be managed at the gateway. On public HTTPS hosts, verify final responses for both successes **and** errors, not only backend 200s.
 
-## 16. Reactive WebFlux: cấu hình Bearer API và browser đúng stack
+## 16. Reactive WebFlux: Configuring Bearer APIs and Browsers for the Reactive Stack
 
-Một ứng dụng WebFlux tương ứng sử dụng `ServerHttpSecurity`, `SecurityWebFilterChain` và reactive CORS types:
+An equivalent WebFlux application uses `ServerHttpSecurity`, `SecurityWebFilterChain`, and reactive CORS types:
 
 ```java
 package example.security;
@@ -756,7 +756,7 @@ public class ReactiveBoundarySecurityConfig {
             .securityMatcher(
                 ServerWebExchangeMatchers.pathMatchers("/api/**"))
             .cors(cors -> cors.configurationSource(apiCors()))
-            // API chỉ Bearer header; không auto-cookie auth.
+            // API uses Bearer headers only; no auto-cookie auth.
             .csrf(ServerHttpSecurity.CsrfSpec::disable)
             .securityContextRepository(
                 NoOpServerSecurityContextRepository.getInstance())
@@ -777,7 +777,7 @@ public class ReactiveBoundarySecurityConfig {
     @Order(2)
     SecurityWebFilterChain browser(ServerHttpSecurity http) {
         return http
-            // Fallback cho URLs ngoài /api/**.
+            // Fallback for URLs outside /api/**.
             .authorizeExchange(auth -> auth
                 .pathMatchers("/login", "/assets/**").permitAll()
                 .pathMatchers("/admin/**").hasRole("ADMIN")
@@ -811,19 +811,19 @@ public class ReactiveBoundarySecurityConfig {
 }
 ```
 
-### 16.1. Đừng chép Servlet API sang WebFlux
+### 16.1. Do Not Copy Servlet APIs into WebFlux
 
-- Không dùng `HttpSecurity`, `SecurityFilterChain` hay `HttpServletRequest` cho reactive security chain.
-- Không dùng Servlet `CorsConfigurationSource`, vì reactive source thuộc package `org.springframework.web.cors.reactive`.
-- Không dùng `SecurityContextHolder` thread-bound làm nguồn danh tính mặc định trong reactive service; dùng `ReactiveSecurityContextHolder` hoặc principal được inject trong handler.
-- Không gọi `block()` trong WebFilter/reactive service để biến DB reactive thành đồng bộ.
-- `NoOpServerSecurityContextRepository` ngăn lưu/đọc context qua repository ấy, **không** cấm tất cả WebSession được tạo bởi component khác.
+- Never use `HttpSecurity`, `SecurityFilterChain`, or `HttpServletRequest` for reactive security chains.
+- Never use Servlet `CorsConfigurationSource`; reactive sources belong to `org.springframework.web.cors.reactive`.
+- Never use thread-bound `SecurityContextHolder` as the default identity source in reactive services; use `ReactiveSecurityContextHolder` or handler-injected principals.
+- Never call `.block()` in a WebFilter or reactive service to turn a reactive DB call synchronous.
+- `NoOpServerSecurityContextRepository` avoids reading/saving context via that repository, yet **does not** forbid other components from creating a `WebSession`.
 
-Cần dependencies WebFlux Security, Resource Server/JWT, reactive JWT decoder, user store nếu có form login, và handlers/repositories test. API DSL hoặc deprecations có thể thay đổi theo version; phải đối chiếu với Spring Security đang dùng.
+Requires WebFlux Security, Resource Server/JWT, reactive JWT decoder, user store if using form login, and test handlers/repositories. DSL APIs and deprecations vary by version; verify against your Spring Security release.
 
-## 17. Reactive controller và service: object authorization trong publisher
+## 17. Reactive Controllers and Services: Object Authorization Inside Publishers
 
-WebFlux có thể inject JWT đã xác minh vào controller:
+WebFlux can inject the verified JWT into the controller:
 
 ```java
 @RestController
@@ -840,14 +840,14 @@ public class ReactiveOrderController {
             @PathVariable String orderId,
             @AuthenticationPrincipal Jwt jwt) {
 
-        // Jwt đến từ Resource Server authentication,
-        // không phải từ request parameter/header tự khai.
+        // Jwt comes from Resource Server authentication,
+        // not from a self-asserted request parameter/header.
         return service.readOwned(orderId, jwt.getSubject());
     }
 }
 ```
 
-Service reactive bảo vệ method và query theo owner:
+The reactive service guards the method and queries by owner:
 
 ```java
 @Service
@@ -876,7 +876,7 @@ public class ReactiveOrderService {
 }
 ```
 
-Imports tiêu biểu:
+Typical imports:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -892,73 +892,73 @@ import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 ```
 
-`ReactiveOrderRepository` là một repository trả `Mono<OrderRecord>` khi ID **và** owner subject khớp. `OrderRecord`/`OrderDto` là domain types cần tự triển khai. Với R2DBC, dùng reactive transaction manager khi cần; không tự đem JDBC blocking vào event loop.
+`ReactiveOrderRepository` returns `Mono<OrderRecord>` when both ID **and** owner subject match. `OrderRecord`/`OrderDto` are domain types to implement. With R2DBC, use a reactive transaction manager when needed; never put blocking JDBC on the event loop.
 
-### 17.1. Method security reactive khác Servlet
+### 17.1. Reactive Method Security Differs from Servlet
 
-`@EnableReactiveMethodSecurity` áp method authorization theo reactive return types như `Mono`/`Flux`; phải gọi qua Spring-managed bean proxy và giữ đúng Reactor Context. Nếu service trả một object trực tiếp, gọi `subscribe()` tách rời hoặc làm mất Reactor Context, chính sách method security có thể không hoạt động theo kỳ vọng; thiết kế theo reactive contract của framework/version.
+`@EnableReactiveMethodSecurity` applies method authorization around reactive return types like `Mono`/`Flux`; calls must pass through the Spring-managed proxy while preserving Reactor Context. Returning raw objects directly, calling `.subscribe()` in isolation, or losing Reactor Context can break method security expectations; follow your framework version's reactive contract.
 
-Tương tự Servlet, self-invocation có thể bỏ qua Spring AOP proxy. Query theo owner/tenant giúp duy trì ranh giới dữ liệu ngay cả khi một caller sai đường.
+Just like Servlet, self-invocation can bypass Spring AOP proxies. Owner/tenant-scoped queries maintain data boundaries even when a caller takes a wrong path.
 
-### 17.2. Không suy `jwt.getSubject()` là domain user ID
+### 17.2. Do Not Assume `jwt.getSubject()` Equals Domain User ID
 
-Một JWT subject có thể là external IdP identifier, còn database dùng một nội bộ user ID. Cần mapping được kiểm soát và ổn định, không so tên hiển thị/email không chuẩn hóa. Với tenant, user có thể có nhiều memberships; cần kiểm quan hệ subject→tenant→resource chứ không chỉ dùng tenant ID từ URL.
+A JWT subject may be an external IdP identifier while the database uses an internal user ID. Maintain a controlled, stable mapping rather than comparing unnormalized display names or emails. For tenants, users can hold multiple memberships; check `subject → tenant → resource` rather than trusting a tenant ID from the URL alone.
 
-## 18. Context propagation và các công việc không xuất phát từ HTTP
+## 18. Context Propagation and Non-HTTP Entry Points
 
-### 18.1. Servlet async/executor
+### 18.1. Servlet Async / Executors
 
-Servlet authentication thường liên quan `SecurityContextHolder` theo thread. Spring Security có tích hợp như `WebAsyncManagerIntegrationFilter` cho `Callable` do MVC quản lý, nhưng context **không tự bảo đảm** lan tới mọi `CompletableFuture`, thread pool, scheduled job hoặc event consumer.
+Servlet authentication usually binds to `SecurityContextHolder` per thread. Spring Security integrates via `WebAsyncManagerIntegrationFilter` for MVC-managed `Callable`s, yet context **does not automatically** propagate into every `CompletableFuture`, thread pool, scheduled job, or event consumer.
 
-Nếu logic nghiệp vụ cần principal trong background task, chọn rõ:
+When background tasks need a principal, choose explicitly:
 
-- Truyền một **identity snapshot đã xác minh** chứa các claims cần thiết nhưng không chứa raw token.
-- Hoặc dùng wrapper phù hợp như `DelegatingSecurityContextExecutor` với context lifecycle/copy/cleanup.
-- Xác định quyền của system jobs thay vì giả lập user tùy tiện.
-- Tránh giữ user context lâu sau khi quyền bị thu hồi; với operation dài cần revalidate theo business policy.
+- Pass a **verified identity snapshot** containing needed claims without raw tokens, or
+- Use a suitable wrapper like `DelegatingSecurityContextExecutor` with controlled copy/cleanup lifecycle.
+- Define explicit permissions for system jobs instead of fabricating arbitrary user identities.
+- Avoid holding user context long after permissions are revoked; revalidate for long-running operations per business policy.
 
 ### 18.2. WebFlux Reactor Context
 
-Reactor Context đi theo subscription pipeline, không phải mọi thread. Khi dùng `publishOn`/`subscribeOn` đúng cách trong cùng reactive chain, context được quản lý theo Reactor semantics; nhưng tạo subscription rời hoặc kết hợp blocking code/threadlocal có thể khiến danh tính không ở nơi cần.
+Reactor Context follows the subscription pipeline, not threads. When `publishOn`/`subscribeOn` are composed properly within the same reactive chain, Reactor preserves context; creating detached subscriptions or mixing blocking code/ThreadLocals causes identity to disappear where needed.
 
-Không tự gọi `subscribe()` trong controller/filter để bắt đầu một authorization check rồi trả response trước khi check hoàn tất. Compose publisher và trả nó cho WebFlux.
+Never call `.subscribe()` inside a controller or filter to kick off an authorization check and return a response before the check finishes. Compose the publisher and return it to WebFlux.
 
-### 18.3. Non-HTTP entry point
+### 18.3. Non-HTTP Entry Points
 
-Một service được gọi từ RabbitMQ/Kafka consumer hoặc scheduled job không đi qua HTTP security filters. Method security có thể yêu cầu một principal/context; domain authorization vẫn phải dùng identity/service capability rõ ràng. Các sự kiện từ nguồn bên ngoài cũng cần kiểm schema, signature/ACL của message broker và authorization theo resource, không dựa vào việc “event không đi qua internet”.
+A service called from a RabbitMQ/Kafka consumer or scheduled job never traverses HTTP security filters. Method security may demand a principal/context; domain authorization still needs explicit identity or service capabilities. External events must also validate schemas, broker signatures/ACLs, and resource permissions rather than assuming "events don't travel over the public internet."
 
-## 19. Ma trận tình huống: ai phải chặn request?
+## 19. Scenario Matrix: Which Layer Must Block the Request?
 
-| Kịch bản | Lớp chặn chính | Bằng chứng cần kiểm |
+| Scenario | Primary blocking layer | Evidence to verify |
 |---|---|---|
-| Public URL có encoded path nguy hiểm | Proxy/server/HTTP firewall | Raw URL, normalization, firewall rejection |
-| Preflight OPTIONS từ origin không tin cậy | Gateway CORS hoặc Spring Security CORS | Không có allow-origin cho origin lạ |
-| Browser `POST /account/profile` không CSRF | Spring Security CSRF | 403 trước controller; token hợp lệ làm thay đổi kết quả |
-| API private không Bearer token | Authentication entry point/authorization | 401 Bearer, không browser login 302 |
-| API có Bearer token hỏng | Authentication filter/JWT decoder | 401 trước HTTP authorization hoặc controller |
-| JWT hợp lệ không có `orders.read` | HTTP authorization/method security | 403; không chạy service nghiệp vụ |
-| JWT có scope nhưng order thuộc người khác | Service/repository owner query | 404/403; không trả fields của order |
-| Client giả `X-User-Id: admin` | Ingress sanitation/backend identity policy | Không thay authenticated principal |
-| Request thỏa owner nhưng order không thể huỷ | Service/domain state rule | Business conflict/denial có contract rõ |
-| Update status race | Transaction/database conditional update | Không cập nhật sai owner/state sau cạnh tranh |
-| Controller nhận JSON không hợp lệ | Controller binding/validation | 400/422, không giả làm CSRF/authz |
-| Browser tải HTML chứa script không phù hợp CSP | CSP của document/browser | Violation log/console, headers ở HTML |
-| Response 401 do gateway thiếu HSTS | Gateway/edge header policy | HTTPS response cuối có HSTS phù hợp |
-| Cache hit CDN trả dữ liệu của người khác | Edge cache key/policy, origin headers | Vary/Cache-Control, không cache private response sai |
-| Handler streaming cố sửa header quá muộn | Response lifecycle | Headers được viết trước commit |
-| Route mới nằm ngoài security chain | Chain matcher/fallback | Negative test anonymous phải bị chặn |
+| Public URL with dangerous encoded path | Proxy/server/HTTP firewall | Raw URL, normalization, firewall rejection |
+| OPTIONS preflight from untrusted origin | Gateway CORS or Spring Security CORS | No allow-origin for untrusted origin |
+| Browser `POST /account/profile` missing CSRF | Spring Security CSRF | 403 before controller; valid token changes outcome |
+| Private API without Bearer token | Authentication entry point/authorization | 401 Bearer, not browser 302 login |
+| API with malformed Bearer token | Authentication filter/JWT decoder | 401 before HTTP authorization or controller |
+| Valid JWT lacking `orders.read` | HTTP authorization/method security | 403; business service never runs |
+| Valid scope yet order owned by someone else | Service/repository owner query | 404/403; order fields never returned |
+| Client spoofs `X-User-Id: admin` | Ingress sanitization/backend identity policy | Does not alter authenticated principal |
+| Owner matches yet order cannot be canceled | Service/domain state rules | Explicit business conflict/denial contract |
+| Concurrent status update race | Transaction/DB conditional update | Wrong owner/state never updated under race |
+| Controller receives invalid JSON | Controller binding/validation | 400/422, not disguised as CSRF/authz |
+| Browser loads HTML with script violating CSP | Document/browser CSP | Console/violation reports and HTML headers |
+| Gateway-emitted 401 lacks HSTS | Gateway/edge header policy | Final HTTPS response carries appropriate HSTS |
+| CDN cache hit serves another user's data | Edge cache key/policy, origin headers | `Vary`/`Cache-Control`; never cache private responses wrongly |
+| Streaming handler tries adding headers too late | Response lifecycle | Headers written before commit |
+| New route outside any security chain | Chain matcher/fallback | Negative test confirms anonymous callers are blocked |
 
-Có thể có nhiều lớp cùng tác động một request. Bảng chỉ nêu nơi **nên sở hữu quyết định chính**; không khẳng định mọi deployment đều trả cùng HTTP status.
+Multiple layers can interact on a single request. This table shows where **primary decision ownership belongs**, not a claim that every deployment emits identical HTTP status codes.
 
-## 20. Kiểm thử Servlet bằng MockMvc: ranh giới filter và service
+## 20. Testing Servlet with MockMvc: Filter and Service Boundaries
 
-Giả sử dùng Servlet config mục 13, controller và service mục 11/14, cùng test data:
+Assumes section 13's Servlet config, controllers/services from sections 11 and 14, and test data:
 
-- User `alice` có order `order-a`; `bob` có `order-b`.
-- `GET /api/catalog/items` có controller trả 200.
-- `GET /api/orders/{id}` trả DTO chỉ khi owner/tenant khớp.
-- `POST /account/profile` trả 204 khi user đăng nhập và CSRF hợp lệ.
-- Public `/assets/app.css` có static resource fixture.
+- User `alice` owns `order-a`; `bob` owns `order-b`.
+- `GET /api/catalog/items` controller returns 200.
+- `GET /api/orders/{id}` returns DTO only when owner/tenant matches.
+- `POST /account/profile` returns 204 when logged in with valid CSRF.
+- Public `/assets/app.css` has a static resource fixture.
 
 ```java
 @SpringBootTest
@@ -1056,7 +1056,7 @@ class ServletSecurityBoundaryTest {
 }
 ```
 
-Imports gợi ý:
+Suggested imports:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1070,27 +1070,27 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-**Điều kiện:** Cần `spring-security-test`, MVC Test, JWT decoder bean, các handler và repository fixtures. `with(jwt())` là test authentication mock, **không kiểm JWT signature/issuer/audience/expiry**. Nó hữu ích để xác minh HTTP rules, method security và object authorization. Bổ sung integration tests decoder thật khi kiểm authentication boundary.
+**Prerequisites:** Requires `spring-security-test`, MVC Test, JWT decoder bean, handlers, and repository fixtures. `with(jwt())` mocks authentication and **does not verify JWT signature/issuer/audience/expiry**. It is well suited for verifying HTTP rules, method security, and object authorization; pair with real-decoder integration tests to verify authentication boundaries.
 
-### 20.1. Test thiếu scope khác test IDOR
+### 20.1. Missing-Scope Tests Differ from IDOR Tests
 
-- Token `alice` **thiếu scope** bị 403 ở HTTP/method authorization; service có thể không chạy.
-- Token `alice` **có scope** nhưng gọi `order-b` cần 404/403 do service/repository owner check.
-- Token `alice` **có scope** gọi `order-a` cần vào handler và trả 200 với DTO được phép.
+- `alice`'s token **missing scope** returns 403 at HTTP/method authorization; the service need not run.
+- `alice`'s token **with scope** requesting `order-b` must return 404/403 from service/repository ownership checks.
+- `alice`'s token **with scope** requesting `order-a` reaches the handler and returns 200 with the permitted DTO.
 
-Nếu chỉ test anonymous 401, hệ thống vẫn có thể chứa IDOR dù toàn bộ filter hoạt động đúng.
+Testing only anonymous 401 leaves the app exposed to IDOR even when every filter works properly.
 
-### 20.2. Test CORS không thay test CSRF
+### 20.2. CORS Tests Do Not Replace CSRF Tests
 
-Preflight OPTIONS từ allowlisted origin có thể trả 200 không JWT. Điều này không chứng minh request POST thật được phép hoặc tránh CSRF. Browser session POST thiếu CSRF phải bị chặn dù route là public ở lớp authorization (khi chính sách CSRF vẫn áp).
+OPTIONS preflights from allowlisted origins returning 200 without a JWT do not prove real POSTs pass or bypass CSRF. Browser session POSTs without CSRF must still be blocked even if the route is public at authorization (when CSRF policy applies).
 
-### 20.3. Test spoof header chỉ chứng minh backend trong context này
+### 20.3. Header-Spoofing Tests Prove Only Backend Behavior in This Context
 
-MockMvc cho request kèm `X-User-Id` mà service vẫn dùng JWT principal giúp bắt lỗi backend tin header tự khai. Nhưng nó **không chứng minh gateway đã xóa headers độc hại**; cần test qua ingress/proxy thực để kiểm trust boundary phía trước.
+A MockMvc test sending `X-User-Id` while the service still honors the JWT principal catches backends trusting self-asserted headers. Yet it **does not prove the gateway strips malicious headers**; test through your actual ingress/proxy to verify the upstream trust boundary.
 
-## 21. Kiểm thử Reactive bằng WebTestClient
+## 21. Testing Reactive with WebTestClient
 
-Giả sử Reactive config mục 16, controller/service mục 17 và reactive repository có cùng dữ liệu Alice/Bob.
+Assumes section 16's Reactive config, section 17's controller/service, and a reactive repository containing the same Alice/Bob fixtures.
 
 ```java
 @SpringBootTest
@@ -1204,7 +1204,7 @@ class ReactiveSecurityBoundaryTest {
 }
 ```
 
-Imports gợi ý:
+Suggested imports:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -1217,86 +1217,86 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.*;
 ```
 
-**Điều kiện:** WebFlux Test, Spring Security Test, `ReactiveJwtDecoder`, reactive handlers/repositories. `mockJwt()` không kiểm chữ ký JWT; các route 200/204 và dữ liệu ownership cần fixtures. Nếu browser fallback tùy biến auth entry point, status anonymous có thể khác 302.
+**Prerequisites:** WebFlux Test, Spring Security Test, `ReactiveJwtDecoder`, reactive handlers/repositories. `mockJwt()` does not verify JWT signatures; 200/204 routes and ownership data require fixtures. If the browser fallback customizes the auth entry point, anonymous status may differ from 302.
 
-### 21.1. Kiểm reactive context ở service
+### 21.1. Verifying Reactive Context in Services
 
-Có thể bổ sung test service dùng `ReactiveSecurityContextHolder.getContext()` để đọc Authentication trong **cùng publisher pipeline**. Tránh tự `subscribe()` trong test hoặc dùng ThreadLocal để suy context đã propagate. Test cả trường hợp no context nếu service là entry point non-HTTP.
+Add service tests using `ReactiveSecurityContextHolder.getContext()` to read `Authentication` within **the same publisher pipeline**. Avoid manual `.subscribe()` calls in tests or ThreadLocal checks to infer propagation. Also test the no-context case if the service has non-HTTP entry points.
 
-## 22. Integration test qua gateway: phần mock HTTP không kiểm được
+## 22. Integration Testing Through a Gateway: What Mock HTTP Tests Miss
 
-MockMvc/WebTestClient bind-to-context chưa xác minh:
+Context-bound MockMvc/WebTestClient do not verify:
 
-- TLS termination, scheme forwarding và host allowlist.
-- Gateway đã xóa hoặc ghi đè `X-User-Id`, `X-Role`, `X-Tenant-Id` do client bên ngoài gửi.
-- Gateway rewrite `/shop/api/**` thành `/api/**` đúng.
-- Backend có bị truy cập trực tiếp từ internet để bỏ qua gateway authentication/rate limits hay không.
-- CDN cache có lưu riêng tư user data hoặc làm rơi security headers không.
-- `X-Forwarded-Proto` có bị client spoof hay không.
-- Error do gateway tạo có HSTS/CORS/nosniff thích hợp không.
-- HTTP parser/firewall có hiểu URL encoding giống routing layer không.
-- JWT issuer/audience/expiry/signature có được xác thực với IdP thật hoặc test key không.
+- TLS termination, scheme forwarding, and host allowlists.
+- Whether the gateway strips or overwrites client-sent `X-User-Id`, `X-Role`, and `X-Tenant-Id`.
+- Whether the gateway rewrites `/shop/api/**` to `/api/**` accurately.
+- Whether the backend is directly reachable from the internet, bypassing gateway auth or rate limits.
+- Whether a CDN caches private user data or strips security headers.
+- Whether clients can spoof `X-Forwarded-Proto`.
+- Whether gateway-emitted errors carry proper HSTS/CORS/nosniff headers.
+- Whether HTTP parsers/firewalls interpret URL encodings consistently with routing.
+- Whether JWT issuer/audience/expiry/signature are validated against a real IdP or test keys.
 
-### 22.1. Các request HTTP mẫu
+### 22.1. Sample HTTP Requests
 
 ```bash
-# API private không token: kỳ vọng Bearer challenge, không phải form redirect.
+# Private API without token: expect Bearer challenge, not form redirect.
 curl -i https://app.example.com/shop/api/orders/order-a
 
-# Preflight từ origin được phép:
+# Preflight from allowed origin:
 curl -i -X OPTIONS \
   https://app.example.com/shop/api/orders \
   -H 'Origin: https://client.example.com' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 
-# Preflight từ origin lạ:
+# Preflight from unknown origin:
 curl -i -X OPTIONS \
   https://app.example.com/shop/api/orders \
   -H 'Origin: https://untrusted.example' \
   -H 'Access-Control-Request-Method: POST'
 
-# Kiểm CSP/HSTS/redirect ở browser URL, không follow redirects:
+# Check CSP/HSTS/redirect on browser URL without following redirects:
 curl -i https://app.example.com/login
 ```
 
-Tên miền và IDs là ví dụ; lệnh không có Bearer token thật. Không đưa token/session cookie vào console output hoặc logs công khai. `curl` không thực thi CORS giống browser; dùng DevTools để đối chiếu preflight, actual request, CSP và cookie behavior.
+Domains and IDs are illustrative; commands carry no real Bearer tokens. Never leak tokens/session cookies into console output or public logs. `curl` does not enforce CORS like a browser; use DevTools to verify preflights, actual requests, CSP, and cookie behavior.
 
-### 22.2. Thử identity spoofing tại edge
+### 22.2. Testing Identity Spoofing at the Edge
 
-Ở staging có quyền kiểm thử, gửi request với `X-User-Id: admin` hoặc `X-Tenant-Id: other` từ client bên ngoài, kèm JWT/identity của user thường. Kiểm response và backend logs: principal/tenant **không bị thay bởi headers tự khai**, gateway phải sanitize chúng nếu backend dùng trusted assertion.
+In an authorized staging environment, send `X-User-Id: admin` or `X-Tenant-Id: other` from an external client alongside a normal user's JWT/identity. Inspect responses and backend logs: principal/tenant **must not be altered by self-asserted headers**, and the gateway must sanitize them if the backend relies on trusted assertions.
 
-Không coi một bài test trong unit MockMvc là đủ để chứng minh ranh giới giữa internet và gateway. Cần test cả đường đi ingress thật, mạng riêng/backend listener và IAM/network policy.
+Never treat a MockMvc unit test as sufficient proof of the internet-to-gateway trust boundary. Test real ingress paths, private backend listeners, and IAM/network policies.
 
-### 22.3. Kiểm Content-Type/Cache-Control/HSTS trên response cuối
+### 22.3. Inspecting Content-Type, Cache-Control, and HSTS on Final Responses
 
-Một backend có thể trả đúng `Cache-Control: no-store` cho private JSON nhưng CDN có misconfiguration và cache theo path không xét Authorization. Hoặc HSTS do backend viết bị proxy loại bỏ trên 401/403. Test end-to-end phải xem response cuối với cache hit và miss, và tránh cache credentials/private data.
+A backend may emit `Cache-Control: no-store` on private JSON while a misconfigured CDN caches strictly by path, ignoring `Authorization`. Or a proxy may strip backend-written HSTS on 401/403 responses. End-to-end tests must inspect final responses on both cache hits and misses while ensuring credentials and private data are never cached.
 
-## 23. Chẩn đoán: nhìn lỗi ở đúng ranh giới
+## 23. Diagnosis: Finding Errors at the Right Boundary
 
-| Triệu chứng | Khả năng chính | Thao tác kiểm |
+| Symptom | Primary possibilities | Verification action |
 |---|---|---|
-| API trả 302 login | Backend path rewrite/chain order sai, request vào browser fallback | Ghi public URL vs backend URL và selected chain |
-| API GET có JWT hợp lệ nhưng 403 | Thiếu scope hoặc method security rule | So JWT authorities với required authority; test owner khác |
-| API GET có scope nhưng đọc được order user khác | Service query không lọc owner/tenant | Test IDOR với hai principals và hai records |
-| API trả 404 cho order của user khác | Service owner query từ chối như thiết kế | Xác minh principal, database filter, API contract |
-| API 401 khi route `permitAll` có token hỏng | Authentication filter kiểm token trước authorization | Thử không token và invalid token |
-| Browser POST bị 403 dù đã login | Thiếu/sai CSRF token | Test cùng request thêm CSRF hợp lệ |
-| Browser báo CORS error dù backend 403 | Response thiếu allow-origin phù hợp hoặc gateway tạo lỗi | So preflight, actual, Network tab và backend logs |
-| HSTS thiếu chỉ trên 401 do edge | Response do gateway tạo trước app | Kiểm header policy edge, scheme HTTPS |
-| CSP không có ở HTML login | Không qua browser chain/edge override hoặc CSP chưa bật | Kiểm document response và header writer |
-| Static asset trả 200 không nosniff | Asset bị ignore/no chain hoặc CDN remove headers | So origin/edge và static matcher |
-| Request `/api2/**` bị cho là API | Matcher tự `startsWith("/api")` | Dùng path matcher framework và boundary tests |
-| `X-Role: ADMIN` tự nâng quyền | Backend tin client-supplied header | Xác minh gateway sanitation và principal source |
-| Service gọi trực tiếp không qua `@PreAuthorize` | Self-invocation hoặc bean không proxy | Test service qua Spring bean và query owner |
-| WebFlux service thấy SecurityContext trống | Subscription/context propagation sai | Compose publisher, kiểm `ReactiveSecurityContextHolder` |
-| Request malformed URL 400 trước app | Proxy/server/firewall | Kiểm raw path và response owner; không nới firewall vội |
-| Một role có thể đổi order trái trạng thái | Service thiếu domain invariant/atomic update | Test state transitions và conditional database update |
-| Trả 200 cho mọi lỗi | Error mapper sai HTTP semantics | Giữ 401/403/404/409/429 phù hợp contract |
+| API returns 302 login | Wrong backend path rewrite/chain order; hit browser fallback | Compare public URL vs. backend URL and selected chain |
+| API GET with valid JWT returns 403 | Missing scope or method security rule | Compare JWT authorities with required authority; test other owner |
+| API GET with scope reads another user's order | Service query lacks owner/tenant filter | Test IDOR using two principals and two records |
+| API returns 404 for another user's order | Service owner query rejected as designed | Verify principal, DB filter, and API contract |
+| `permitAll` API returns 401 on bad token | Authentication filter validates token before authz | Compare tokenless vs. invalid-token requests |
+| Logged-in browser POST returns 403 | Missing/invalid CSRF token | Re-test identical request with valid CSRF |
+| Browser shows CORS error while backend logs 403 | Missing allow-origin on response or gateway error | Compare preflight, actual, Network tab, and backend logs |
+| HSTS absent only on edge 401 | Response emitted by gateway ahead of app | Check edge header policy and HTTPS scheme |
+| Login HTML lacks CSP | Bypassed browser chain/edge override or CSP off | Inspect document response and header writer |
+| Static asset returns 200 without nosniff | Ignored/unmatched or CDN stripped headers | Compare origin vs. edge and static matchers |
+| `/api2/**` treated as API | Custom matcher used `startsWith("/api")` | Use framework path matchers and boundary tests |
+| `X-Role: ADMIN` escalates privileges | Backend trusts client-supplied header | Audit gateway sanitization and principal source |
+| Direct service call skips `@PreAuthorize` | Self-invocation or non-proxied bean | Call through Spring bean in tests and keep owner queries |
+| WebFlux service sees empty SecurityContext | Broken subscription/context propagation | Compose publishers and inspect `ReactiveSecurityContextHolder` |
+| Malformed URL returns 400 before app | Proxy/server/firewall | Check raw path and response owner; don't relax firewall hastily |
+| Role can mutate order in illegal state | Service lacks domain invariants/atomic update | Test state transitions and conditional DB updates |
+| Every error returns 200 | Error mapper breaks HTTP semantics | Return 401/403/404/409/429 per contract |
 
-### 23.1. Log an toàn, có ngữ cảnh
+### 23.1. Safe, Contextual Logging
 
-Ở môi trường phát triển có thể bật ngắn hạn:
+In development environments, enable temporarily:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
@@ -1305,117 +1305,117 @@ logging.level.org.springframework.security.web.csrf=DEBUG
 logging.level.org.springframework.security.web.server=TRACE
 ```
 
-Kết hợp request ID xuyên proxy/backend, log **đã chọn chain nào**, subject ID đã được pseudonymize khi cần, authority check result, tenant/resource decision và status. Không log raw Bearer token, cookie, CSRF token, private payload, password hoặc thông tin user khác.
+Correlate request IDs across proxy and backend, logging **which chain was selected**, pseudonymized subject IDs when needed, authority check outcomes, tenant/resource decisions, and status codes. Never log raw Bearer tokens, cookies, CSRF tokens, private payloads, passwords, or sensitive user PII.
 
-Bật TRACE có kiểm soát vì có thể lộ nhiều metadata; giảm log sau điều tra và hạn chế quyền truy cập logs. Logger availability/chi tiết tùy phiên bản Spring Security.
+Enable TRACE carefully since it exposes detailed metadata; lower log levels after troubleshooting and restrict log access. Exact logger availability and detail depend on Spring Security version.
 
-### 23.2. Quy trình truy lỗi bảy bước
+### 23.2. Seven-Step Troubleshooting Workflow
 
-1. **Tìm response owner:** CDN/gateway/server/filter/controller/service? Có backend access log không?
-2. **Khôi phục request thật:** method, URI sau rewrite, Origin, credential, content type và các forwarded headers tin cậy.
-3. **Kiểm HTTP chain:** firewall, chain matcher, `@Order`, CORS, CSRF, authentication/HTTP authorization.
-4. **Kiểm principal:** subject/tenant đã xác minh từ token/session hay từ header do client tự khai?
-5. **Kiểm business operation:** service method authorization, ownership query, domain state rule, transaction.
-6. **Kiểm response headers:** security headers, CORS allow-origin, HSTS trên HTTPS, cache policy, commit.
-7. **Ghi hồi quy:** cả request được phép và negative case; thêm test qua ingress nếu lỗi liên quan proxy.
+1. **Find the response owner:** CDN, gateway, server, filter, controller, or service? Are there backend access logs?
+2. **Reconstruct the actual request:** method, post-rewrite URI, Origin, credentials, content type, and trusted forwarded headers.
+3. **Check the HTTP chain:** firewall, chain matchers, `@Order`, CORS, CSRF, authentication/HTTP authorization.
+4. **Check the principal:** was subject/tenant derived from verified token/session or from a client-supplied header?
+5. **Check the business operation:** service method authorization, ownership queries, domain state rules, and transactions.
+6. **Check response headers:** security headers, CORS allow-origin, HSTS over HTTPS, cache policy, and commit timing.
+7. **Add regression coverage:** both allowed paths and negative cases; add through-ingress tests if proxies were involved.
 
-Chỉ sửa nơi có **bằng chứng**. Một lỗi 403 của CSRF không nên “chữa” bằng cách tắt toàn bộ CSRF; lỗi 404 do owner check không nên “chữa” bằng repository `findById` không giới hạn; CORS error không nên “chữa” bằng wildcard credentials.
+Fix issues only where **evidence** points. Never "fix" a CSRF 403 by disabling CSRF globally, a 404 from an owner check by switching to an unrestricted `findById`, or a CORS error by enabling wildcard credentials.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-### Bài A — Phân tầng trách nhiệm
+### Exercise A — Partition Responsibilities by Layer
 
-Vẽ luồng HTTP từ browser tới `GET /shop/api/orders/42` qua gateway rewrite rồi Servlet backend. Ghi ít nhất bảy quyết định: TLS, host/path, firewall, CORS (nếu có), JWT, scope, owner/tenant và response headers.
+Trace an HTTP request from browser to `GET /shop/api/orders/42` through a gateway rewrite to a Servlet backend. Document at least seven decisions: TLS, host/path, firewall, CORS (if present), JWT, scope, owner/tenant, and response headers.
 
-**Yêu cầu:** nêu tầng nào có thể chặn mà controller chưa chạy, tầng nào bắt buộc cần dữ liệu database, và nơi đặt test tương ứng.
+**Task:** state which layers can block before the controller runs, which require database data, and where corresponding tests belong.
 
-### Bài B — Phát hiện IDOR dù JWT đúng
+### Exercise B — Catch IDOR Even with a Valid JWT
 
-Tạo hai users Alice/Bob và hai orders riêng. Cùng JWT scope `orders.read`, gọi `GET /api/orders/{id}` cho order của bản thân và của người kia.
+Create two users Alice/Bob and two distinct orders. Using the same `orders.read` JWT scope, call `GET /api/orders/{id}` for their own order and the other user's order.
 
-**Yêu cầu:** self-owned 200; other-owned không trả data, theo contract 403/404. Thay repository `findById` bằng query giới hạn owner/tenant. Giải thích vì sao HTTP filter alone không đủ.
+**Task:** self-owned returns 200; other-owned leaks no data under a 403/404 contract. Replace repository `findById` with an owner/tenant-scoped query. Explain why HTTP filters alone are insufficient.
 
-### Bài C — Kiểm tra method security proxy
+### Exercise C — Test the Method Security Proxy
 
-Tạo `OrderService.readOwned(...)` với `@PreAuthorize`. Gọi nó qua Spring bean và qua một lời gọi nội bộ `this.readOwned(...)` trong cùng service; quan sát interceptor có được gọi hay không.
+Create `OrderService.readOwned(...)` with `@PreAuthorize`. Invoke it through the Spring bean and via an internal `this.readOwned(...)` call inside the same service; observe whether the interceptor runs.
 
-**Yêu cầu:** không dùng self-invocation như căn cứ để miễn authorization; tiếp tục giữ owner predicates trong query.
+**Task:** never rely on self-invocation or skip ownership predicates in queries.
 
-### Bài D — Proxy identity spoofing
+### Exercise D — Proxy Identity Spoofing
 
-Gateway đang thêm `X-User-Id`. Từ client gửi `X-User-Id: admin` cùng JWT Alice. Kiểm ingress có loại header gốc không, backend có chỉ tin asserted identity sau khi xác thực nguồn không, và service có ngăn Alice đọc dữ liệu của admin không.
+Suppose the gateway injects `X-User-Id`. From an external client, send `X-User-Id: admin` alongside Alice's JWT. Verify whether ingress strips original headers, whether the backend trusts asserted identities only after source authentication, and whether the service stops Alice from reading admin data.
 
-### Bài E — Browser CSRF đối lập API Bearer
+### Exercise E — Browser CSRF vs. Bearer API
 
-Một endpoint browser `POST /account/profile` dùng session cookie và một API `POST /api/orders` chỉ dùng Bearer header. Thiết kế hai chain phù hợp; test browser POST thiếu CSRF bị 403 và API Bearer không nhận session cookie làm credential.
+A browser endpoint `POST /account/profile` uses session cookies while `POST /api/orders` uses Bearer headers exclusively. Design two matching chains; verify browser POST without CSRF returns 403 and Bearer API rejects session cookies as credentials.
 
-**Yêu cầu:** giải thích chính xác vì sao có thể miễn CSRF cho API theo threat model, không dựa vào tên REST hay JSON.
+**Task:** explain accurately why the API may omit CSRF per its threat model rather than because of "REST" or "JSON" labels.
 
-### Bài F — CORS và response từ gateway
+### Exercise F — CORS and Gateway Responses
 
-Tạo preflight từ `https://client.example.com` rồi từ `https://untrusted.example` tới `/shop/api/orders`. Nếu gateway trả preflight, backend CORS filter có chạy không? Kiểm allow-origin, requested method/header và xác thực trên request POST thật.
+Send preflights from `https://client.example.com` and `https://untrusted.example` to `/shop/api/orders`. If the gateway answers the preflight, does the backend CORS filter run? Verify allow-origin, requested method/headers, and authentication on the subsequent real POST.
 
-### Bài G — WebFlux non-blocking owner lookup
+### Exercise G — WebFlux Non-Blocking Owner Lookup
 
-Viết `ReactiveOrderService.readOwned(...)` bằng reactive repository với owner predicate. Dùng `mockJwt()` cho Alice và Bob, assert other-owned không rò dữ liệu. Không dùng `block()`/self `subscribe()` trong controller, WebFilter hay service.
+Write `ReactiveOrderService.readOwned(...)` using a reactive repository with an owner predicate. Use `mockJwt()` for Alice and Bob, asserting other-owned records never leak. Never use `.block()` or detached `.subscribe()` inside controllers, WebFilters, or services.
 
-### Bài H — Response 401/403/404 và HSTS
+### Exercise H — 401/403/404 Responses and HSTS
 
-Tạo 401 ở gateway, 403 CSRF trong browser security chain và 404 owner query trong service. So `Strict-Transport-Security`, `Content-Security-Policy` (đối với HTML document), `X-Content-Type-Options` và CORS headers ở response cuối. Chỉ rõ lớp sở hữu từng header.
+Trigger a 401 at the gateway, a CSRF 403 in the browser security chain, and a 404 from the service owner query. Compare `Strict-Transport-Security`, `Content-Security-Policy` (for HTML documents), `X-Content-Type-Options`, and CORS headers on the final responses. Identify which layer owns each header.
 
-### Bài I — Race condition sau authorization
+### Exercise I — Race Condition After Authorization
 
-Một order đang ở trạng thái PENDING. Hai request đồng thời muốn chuyển thành CANCELLED/SHIPPED. Thiết kế conditional update với owner, tenant và expectedStatus; kiểm số row updated hoặc optimistic version để tránh cập nhật sai sau khi quyền/trạng thái thay đổi.
+An order is in state `PENDING`. Two concurrent requests attempt to transition it to `CANCELLED`/`SHIPPED`. Design a conditional update checking owner, tenant, and `expectedStatus`; verify updated row count or optimistic locking version to prevent stale updates after permission or state changes.
 
-### Bài J — Gateway bypass và fallback chain
+### Exercise J — Gateway Bypass and Fallback Chains
 
-Đảm bảo backend không mở cổng trực tiếp cho internet khi hệ thống dựa vào gateway auth. Kiểm một route mới `/internal/debug` không bị public ngoài ý muốn. Chứng minh fallback chain và service authorization vẫn bảo vệ theo mô hình đã định.
+Ensure the backend exposes no direct internet port when relying on gateway authentication. Verify a newly added `/internal/debug` route is not accidentally public. Prove the fallback chain and service authorization still protect it as designed.
 
-## 25. Câu hỏi tự kiểm
+## 25. Self-Check Questions
 
-**1. Gateway đã xác thực JWT thì service có cần kiểm quyền sở hữu order không?**  
-Có. JWT/HTTP authority thường chỉ cho biết principal được gọi nhóm thao tác; order ownership/tenant phải được kiểm theo dữ liệu.
+**1. Once a gateway validates a JWT, must the service still check order ownership?**  
+Yes. JWT/HTTP authorities generally tell only whether the principal may invoke that operation group; order ownership/tenant must be verified against data.
 
-**2. CORS cho phép origin có làm API private trở thành an toàn trước curl từ origin khác không?**  
-Không. CORS là policy của browser, không phải access control cho mọi HTTP client.
+**2. Does allowing an origin in CORS secure a private API against `curl` from another origin?**  
+No. CORS is a browser policy, not access control for arbitrary HTTP clients.
 
-**3. `securityMatcher("/api/**")` có tự bảo vệ `/account/**` không?**  
-Không. Cần chain khác hoặc fallback, vì rule bên trong API chain không mở rộng scope của chain.
+**3. Does `securityMatcher("/api/**")` automatically protect `/account/**`?**  
+No. Another chain or fallback is required, because rules inside the API chain do not widen the chain's scope.
 
-**4. Vì sao `permitAll()` không chắc trả 200 khi Bearer token hỏng?**  
-Authentication filter có thể từ chối credential trước authorization.
+**4. Why isn't `permitAll()` guaranteed to return 200 when a malformed Bearer token is sent?**  
+An authentication filter can reject the invalid credentials ahead of authorization.
 
-**5. Rủi ro của `X-User-Id` do client khai báo là gì?**  
-Attacker có thể spoof danh tính nếu backend tin header mà không xác minh/không có ingress sanitation.
+**5. What is the risk of trusting a client-supplied `X-User-Id` header?**  
+Attackers can spoof identities if the backend trusts the header without verification and ingress sanitization.
 
-**6. `@PreAuthorize` có thay query theo owner/tenant không?**  
-Không hoàn toàn. Method check có thể bị bỏ qua bởi self-invocation/entry points sai; query theo owner bảo vệ phạm vi dữ liệu và làm authorization cụ thể hơn.
+**6. Does `@PreAuthorize` replace owner/tenant-scoped queries?**  
+Not completely. Method checks can be bypassed via self-invocation or unintended entry points; owner-scoped queries constrain data access and deepen authorization.
 
-**7. Controller `@Valid` có thay CSRF và role check không?**  
-Không. Validation kiểm định dạng dữ liệu; CSRF và authorization kiểm hai loại rủi ro khác.
+**7. Does controller `@Valid` replace CSRF and role checks?**  
+No. Validation checks data shape; CSRF and authorization mitigate completely different risks.
 
-**8. WebFlux có dùng `SecurityContextHolder` ThreadLocal như Servlet mặc định không?**  
-Không. Dùng Reactor Context/`ReactiveSecurityContextHolder` hoặc principal được inject đúng reactive stack.
+**8. Does WebFlux use ThreadLocal `SecurityContextHolder` like default Servlet?**  
+No. Use Reactor Context/`ReactiveSecurityContextHolder` or principals injected cleanly for the reactive stack.
 
-**9. Vì sao backend response có HSTS nhưng browser public response không có?**  
-Proxy/CDN có thể xóa/ghi đè header hoặc response được tạo ở edge trước backend; cần kiểm HTTPS response cuối.
+**9. Why might a backend response include HSTS while the public browser response lacks it?**  
+A proxy/CDN may strip/overwrite the header or synthesize responses at the edge ahead of the backend; verify the final HTTPS response.
 
-**10. Khi API trả 404 cho resource của user khác, có nên đổi service thành `findById` để hiển thị 200 không?**  
-Không. 404 có thể là intentional anti-enumeration behavior; không được nới owner constraint để “sửa lỗi”.
+**10. When an API returns 404 for another user's resource, should you change the service to `findById` so it returns 200?**  
+No. Returning 404 is often intentional anti-enumeration behavior; never relax ownership constraints just to "fix" an error.
 
-**11. Một 403 có luôn do `AuthorizationFilter` không?**  
-Không. CSRF, CORS, method security hoặc business handler cũng có thể tạo 403.
+**11. Does a 403 always come from `AuthorizationFilter`?**  
+No. CSRF, CORS, method security, or business handlers can also return 403.
 
-**12. Vì sao MockMvc test không chứng minh gateway đã chặn direct backend access?**  
-Vì MockMvc chạy trong app context, không mô phỏng ingress, TLS, network policy hoặc reverse proxy routing thật.
+**12. Why don't MockMvc tests prove a gateway blocks direct backend access?**  
+Because MockMvc runs inside the app context without simulating real ingress, TLS, network policies, or reverse proxy routing.
 
-## 26. Ghi nhớ kiến trúc
+## 26. Architectural Takeaways
 
-- **Reverse proxy biết kết nối, routing, edge policy; Spring Security biết HTTP credential và chain; service biết quyền theo resource.** Phân rõ owner của mỗi quyết định.
-- **Xác thực JWT hợp lệ và scope đúng vẫn chưa đủ chống IDOR/BOLA.** Service/repository phải kiểm owner/tenant và business state trên từng object.
-- **Controller là adapter HTTP**, không phải nơi duy nhất bảo vệ operation được gọi từ nhiều entry points; method security hỗ trợ nhưng không thay domain authorization và atomic database constraints.
-- **Headers `X-User`, `X-Role`, `Forwarded` không tự đáng tin**; chỉ tin sau khi ingress/proxy đã kiểm và backend xác minh trust boundary đúng thiết kế.
-- **Servlet và WebFlux thực hiện cùng mục tiêu bằng API khác nhau.** Không trộn `HttpSecurity`/`HttpServletRequest` với `ServerHttpSecurity`/Reactor Context.
-- **CSRF, CORS, CSP, HSTS, HTTP firewall và session giải quyết những vấn đề riêng**; lỗi ở tầng này không nên “chữa” bằng cách tắt bảo vệ ở tầng khác.
-- **Kiểm thử theo từng ranh giới:** 401 thiếu token, 403 thiếu scope/CSRF, 404/403 do owner, preflight được phép/từ chối, spoof identity header, gateway rewrite, HTTPS headers và cache policy.
-- **Một response thành công chỉ thực sự đáng tin khi cả HTTP boundary lẫn business boundary đều được kiểm.** Ghi rõ chính sách, source of truth và negative regression tests để ngăn mở lỗ hổng khi ứng dụng phát triển.
+- **Reverse proxies know connections, routing, and edge policies; Spring Security knows HTTP credentials and chains; services know resource-level permissions.** Assign each decision a clear owner.
+- **Valid JWT authentication and matching scopes are still insufficient against IDOR/BOLA.** Services and repositories must check owner, tenant, and business state per object.
+- **Controllers are HTTP adapters**, not the sole guard for operations reachable from multiple entry points; method security helps but does not replace domain authorization and atomic database constraints.
+- **Headers like `X-User`, `X-Role`, and `Forwarded` are not inherently trustworthy**; trust them only after ingress/proxy sanitization and verified backend trust boundaries.
+- **Servlet and WebFlux pursue the same goals with different APIs.** Never mix `HttpSecurity`/`HttpServletRequest` with `ServerHttpSecurity`/Reactor Context.
+- **CSRF, CORS, CSP, HSTS, HTTP firewalls, and sessions solve distinct problems**; never "fix" a failure in one layer by disabling protection in another.
+- **Test every boundary:** 401 missing tokens, 403 missing scopes/CSRF, 404/403 ownership denials, allowed/rejected preflights, spoofed identity headers, gateway rewrites, HTTPS headers, and cache policies.
+- **A successful response is trustworthy only when both HTTP boundaries and business boundaries are enforced.** Document policies, sources of truth, and negative regression tests so the app does not open holes as it evolves.

@@ -1,55 +1,55 @@
-# Kiểm thử integration bằng LDAP server cô lập
+# Integration Testing with an Isolated LDAP Server
 
-## 1. Đề bài và kết quả cần đạt
+## 1. Problem Statement and Target Outcomes
 
-Trong một ứng dụng **SPRING_LDAP**, mã `LdapTemplate` hoặc `LdapClient` có thể vượt qua unit test giả lập nhưng vẫn thất bại khi kết nối một directory thực: DN được ghép sai, filter không escape dữ liệu, `SearchControls` chọn sai scope, schema từ chối thuộc tính, bind dùng DN không tồn tại, hoặc thay đổi entry vi phạm quyền. Vì vậy, trước khi triển khai cần **integration test chạy với một LDAP server riêng biệt, có dữ liệu xác định và được hủy sau khi thử nghiệm**.
+In a **SPRING_LDAP** application, `LdapTemplate` or `LdapClient` code may pass mocked unit tests yet fail against a real directory: DNs constructed incorrectly, filters failing to escape input, `SearchControls` using the wrong scope, schema rejecting attributes, binds using non-existent DNs, or entry modifications violating permissions. Therefore, before deploying, you need **integration tests running against an isolated LDAP server with deterministic data that is torn down after testing**.
 
-Đây là bài **Thực hành tổng hợp** kết nối nhiều kỹ năng trong Spring LDAP: cấu hình `ContextSource`, DN và schema, tìm kiếm theo filter, bind, thao tác entry, TLS, pooling, timeout, xử lý lỗi và kiểm tra quyền tối thiểu.
+This **Integrated Practice** lesson brings together multiple Spring LDAP skills: configuring `ContextSource`, DNs and schemas, filter searches, binds, entry operations, TLS, pooling, timeouts, error handling, and least-privilege permission checks.
 
-**Nhiệm vụ:** xây dựng một bộ kiểm thử integration tự động cho service tra cứu và chỉnh sửa thông tin thư mục, kết nối tới **OpenLDAP chạy trong Testcontainers**, không dùng LDAP production, không dùng máy chủ chia sẻ giữa nhiều người và không để dữ liệu test tồn tại sau phiên chạy.
+**Task:** build an automated integration test suite for a service that looks up and updates directory information, connecting to **OpenLDAP running in Testcontainers**—never touching production LDAP, never using a server shared across developers, and leaving no test data behind after the run.
 
-Sau khi hoàn thành, người học phải chứng minh được:
+After completing this lab, learners must demonstrate that:
 
-1. Spring Boot khởi tạo `ContextSource`/`LdapTemplate` với URL và credential được cung cấp từ **container do test quản lý**.
-2. Test thiết lập fixture LDAP có DN, objectClass và thuộc tính hợp lệ; tìm đúng một entry, phân biệt không tìm thấy với lỗi mạng.
-3. Filter được dựng bằng API encode phù hợp, chống LDAP filter injection ở giá trị đầu vào.
-4. Một user bind hợp lệ thành công, credential sai bị từ chối và lỗi không bị chuyển thành kết quả tìm kiếm rỗng.
-5. Thao tác modify lên **entry test** được xác minh bằng cách đọc lại, không tác động dữ liệu thật.
-6. Kiểm thử là độc lập với môi trường của lập trình viên, chạy được trong CI có Docker và thu hồi server/dữ liệu khi hoàn tất.
-7. Người học biết **giới hạn** của bộ test LDAP thuần, đồng thời bổ sung kiểm thử riêng cho LDAPS/StartTLS, ACL, pooling và fault injection.
+1. Spring Boot initializes `ContextSource`/`LdapTemplate` with the URL and credentials supplied by a **test-managed container**.
+2. The test seeds LDAP fixtures with valid DNs, `objectClass` values, and attributes; finds a single entry; and distinguishes not-found from network failures.
+3. Filters are built with an appropriate encoding API, preventing LDAP filter injection in user input.
+4. A valid user bind succeeds, wrong credentials are rejected, and bind errors are not turned into empty search results.
+5. Modifications on a **test entry** are verified by reading it back without touching real data.
+6. Tests are independent of the developer's local environment, run in Docker-enabled CI, and tear down the server/data on completion.
+7. Learners understand the **limitations** of plain LDAP container tests and add separate tests for LDAPS/StartTLS, ACLs, pooling, and fault injection.
 
-### 1.1. Bối cảnh nghiệp vụ giả định
+### 1.1. Assumed Business Context
 
-Một ứng dụng quản lý danh bạ có các chức năng:
+A directory management application provides:
 
-- `findCommonName(uid)`: tìm thuộc tính `cn` của người dùng trong `ou=people`.
-- `replaceDescription(uid, description)`: cập nhật thuộc tính `description` của một entry cho phép chỉnh sửa.
-- `bind(userDn, password)`: xác minh credential của một người dùng trên directory.
+- `findCommonName(uid)`: looks up a user's `cn` attribute under `ou=people`.
+- `replaceDescription(uid, description)`: updates the `description` attribute on an editable entry.
+- `bind(userDn, password)`: verifies a user's credentials against the directory.
 
-Các giá trị DN, user/password và endpoint ở đây đều là **fixture giả**. Môi trường test dùng kết nối LDAP thuần tới container cô lập để đơn giản hóa bước đầu; **production phải dùng LDAPS hoặc StartTLS bắt buộc, có kiểm tra chứng chỉ và hostname**. Bài thực hành có phần mở rộng TLS riêng, không đánh đồng việc test LDAP thuần thành chứng minh kết nối TLS an toàn.
+All DNs, users/passwords, and endpoints here are **synthetic fixtures**. The test environment uses plain LDAP against an isolated container to keep the initial setup simple; **production must enforce LDAPS or StartTLS with certificate and hostname verification**. This lab has a dedicated TLS extension section—never treat plain LDAP container tests as proof of a secure TLS connection.
 
-## 2. Chọn mức kiểm thử: mock, embedded hay container?
+## 2. Choosing the Testing Level: Mock, Embedded, or Container?
 
-| Loại test | Điều đang được kiểm tra | Ưu điểm | Giới hạn |
+| Test Type | What Is Tested | Pros | Limitations |
 | --- | --- | --- | --- |
-| Unit test dùng mock `LdapOperations` | Nhánh logic và cách xử lý exception trong service | Rất nhanh, không cần server | Không kiểm tra protocol, schema, bind, filter thật |
-| LDAP **in-memory** như UnboundID | Kết nối LDAP thật trong tiến trình test, thao tác và một phần schema | Khởi động nhanh, không cần Docker | Không đại diện mặc định cho ACL/TLS/replication của OpenLDAP/AD |
-| **Testcontainers OpenLDAP** | Tương tác qua network, server LDAP thực, bind, search, modify, schema | Gần hệ thống thật hơn, có vòng đời cô lập | Tốn tài nguyên Docker, image/config khác production |
-| Staging directory chuyên dụng | TLS, ACL, topology, referral, policy của loại server đang dùng | Gần production nhất | Phức tạp, dễ bị dùng chung/ô nhiễm nếu thiếu cô lập |
+| Unit tests mocking `LdapOperations` | Service branching logic and exception handling | Very fast, no server needed | Does not test protocol, schema, bind, or real filters |
+| **In-memory** LDAP such as UnboundID | Real LDAP protocol inside the test process, operations, partial schema | Fast startup, no Docker needed | Does not natively represent OpenLDAP/AD ACLs, TLS, or replication |
+| **Testcontainers OpenLDAP** | Network communication, real LDAP server, bind, search, modify, schema | Closer to real systems, isolated lifecycle | Consumes Docker resources; image/config differs from production |
+| Dedicated staging directory | TLS, ACLs, topology, referrals, vendor-specific policies | Closest to production | Complex; prone to sharing/pollution without strict isolation |
 
-**Lựa chọn chính của bài:** Testcontainers + OpenLDAP cho integration test tự động. Nếu production chạy Microsoft Active Directory, 389 Directory Server hoặc directory đặc thù, cần thêm test tương thích với chính sản phẩm đó; OpenLDAP không bảo đảm hành vi giống nhau về schema, paging, control, password policy, referral và ACL.
+**Primary choice in this lab:** Testcontainers + OpenLDAP for automated integration testing. If production runs Microsoft Active Directory, 389 Directory Server, or another directory product, add compatibility tests against that product; OpenLDAP does not guarantee identical behavior for schemas, paging, controls, password policies, referrals, or ACLs.
 
-Một server “cô lập” phải thỏa **cả ba yếu tố**:
+An "isolated" server must satisfy **all three factors**:
 
-- **Cách ly kết nối:** test lấy địa chỉ từ container, không tái sử dụng `ldap://production-host` hay một `spring.ldap.urls` được người khác cấu hình thủ công.
-- **Cách ly dữ liệu:** fixture chỉ tồn tại trong container của test; không dùng dữ liệu nhân viên, nhóm hay mật khẩu thật.
-- **Cách ly vòng đời:** test khởi động server riêng, tạo dữ liệu dự đoán được, hủy container sau khi chạy; không dùng chung dữ liệu có thể bị test khác sửa.
+- **Connection isolation:** tests obtain the address from the container, never reusing `ldap://production-host` or a manually configured `spring.ldap.urls`.
+- **Data isolation:** fixtures exist only inside the test container; never use real employee data, groups, or passwords.
+- **Lifecycle isolation:** tests start a dedicated server, seed predictable data, and destroy the container afterward; never share mutable data across tests.
 
-## 3. Kiến trúc kiểm thử và luồng dữ liệu
+## 3. Test Architecture and Data Flow
 
 ~~~mermaid
 flowchart TD
-    A["JUnit 5 + Spring Boot Test"] --> B["Testcontainers quản lý OpenLDAP"]
+    A["JUnit 5 + Spring Boot Test"] --> B["Testcontainers manages OpenLDAP"]
     B --> C["Docker container: LDAP port 389 (lab only)"]
     A --> D["DynamicPropertySource: URL, base, bind credential"]
     D --> E["Spring Boot LDAP AutoConfiguration"]
@@ -60,12 +60,12 @@ flowchart TD
     H --> I["DirectoryService"]
     I --> F
     F --> C
-    A --> J["Kết thúc test → hủy container/fixture"]
+    A --> J["Test finishes → destroy container/fixture"]
 ~~~
 
-### 3.1. Quy ước DIT trong lab
+### 3.1. Lab DIT Conventions
 
-Chọn base DN `dc=example,dc=org` và một OU dành riêng cho người dùng:
+Use base DN `dc=example,dc=org` and a dedicated OU for users:
 
 ~~~text
 dc=example,dc=org
@@ -82,22 +82,22 @@ dc=example,dc=org
         └── description: initial
 ~~~
 
-DN đầy đủ của Alice là `uid=alice,ou=people,dc=example,dc=org`. Trong Spring LDAP, khi `ContextSource.setBase("dc=example,dc=org")` được cấu hình, các DN truyền vào `LdapTemplate` có thể là **DN tương đối**, chẳng hạn `uid=alice,ou=people`. Việc dùng DN đầy đủ để bind một người dùng khác `ContextSource.getContext(userDn, password)` cần được xét theo đúng API của context source đang dùng.
+Alice's full DN is `uid=alice,ou=people,dc=example,dc=org`. In Spring LDAP, when `ContextSource.setBase("dc=example,dc=org")` is configured, DNs passed to `LdapTemplate` can be **relative DNs**, such as `uid=alice,ou=people`. Passing a full DN to bind another user via `ContextSource.getContext(userDn, password)` must follow the exact contract of the `ContextSource` in use.
 
-### 3.2. Tiêu chí một fixture hợp lệ
+### 3.2. Criteria for a Valid Fixture
 
-- Entry gốc có `objectClass: domain` và `dc: example`.
-- OU có `objectClass: organizationalUnit` và `ou: people`.
-- Entry người dùng có `objectClass: inetOrgPerson`, kèm các lớp cha phù hợp với schema, `cn`, `sn` và `uid`.
-- `userPassword` chỉ là giá trị giả dùng ở môi trường test; không được dùng lại trong production.
-- Test dùng **một entry cho tra cứu** và **một entry riêng cho modify** để tránh phụ thuộc thứ tự chạy.
-- Chạy cùng bộ test nhiều lần phải có kết quả giống nhau; fixture không bị tích lũy qua các lần chạy.
+- Root entry has `objectClass: domain` and `dc: example`.
+- OU has `objectClass: organizationalUnit` and `ou: people`.
+- User entries have `objectClass: inetOrgPerson` along with required ancestor classes, `cn`, `sn`, and `uid`.
+- `userPassword` is a dummy test-only value; never reuse it in production.
+- Tests use **one entry for lookup** and **a separate entry for modify** to avoid execution-order coupling.
+- Running the same suite repeatedly must yield identical results; fixtures must not accumulate across runs.
 
-## 4. Phụ thuộc và cấu hình chạy test
+## 4. Dependencies and Test Configuration
 
-### 4.1. Maven với Spring Boot 3.x
+### 4.1. Maven with Spring Boot 3.x
 
-Trong một dự án Spring Boot đã quản lý phiên bản bằng BOM phù hợp, bổ sung các dependency cần thiết:
+In a Spring Boot project managed by an appropriate BOM, add the required dependencies:
 
 ~~~xml
 <dependencies>
@@ -120,29 +120,29 @@ Trong một dự án Spring Boot đã quản lý phiên bản bằng BOM phù h�
 </dependencies>
 ~~~
 
-Các ví dụ giả định Java 17+, Spring Boot 3.x, Spring LDAP, JUnit Jupiter và Testcontainers tương thích. Cần cấu hình Docker Engine hoặc môi trường container tương thích cho CI. Không để test bị **skip im lặng** khi CI không có Docker nếu integration test là tiêu chí bắt buộc của pipeline.
+The examples assume compatible Java 17+, Spring Boot 3.x, Spring LDAP, JUnit Jupiter, and Testcontainers versions. Docker Engine or a compatible container runtime must be configured in CI. Never let tests **silently skip** when CI lacks Docker if integration testing is a required pipeline gate.
 
-**Về image:** ví dụ dùng `osixia/openldap:1.5.0` để thể hiện cách cấu hình server LDAP trong lab. Đây là một image minh họa thuộc dòng phát hành cũ, **không phải khuyến nghị bảo mật cho môi trường chạy thật**. Trước khi áp dụng trong CI tổ chức, hãy thay bằng image LDAP đã được kiểm duyệt, kiểm tra nguồn gốc và khóa phiên bản bằng digest để tránh thay đổi ngoài ý muốn. Biến môi trường khởi tạo và cơ chế seed khác nhau giữa các image: cần điều chỉnh đoạn test tương ứng.
+**About the image:** the example uses `osixia/openldap:1.5.0` to illustrate lab LDAP server setup. That is an older illustrative image, **not a security recommendation for live environments**. Before adopting in organizational CI, replace it with an approved LDAP image, verify provenance, and pin the version by digest to prevent unexpected changes. Initialization environment variables and seeding mechanisms vary across images; adjust the test setup accordingly.
 
-### 4.2. Vì sao không ghi URL và credential test cố định trong application.yml?
+### 4.2. Why Not Hard-Code Test URLs and Credentials in application.yml?
 
-Nếu một dự án có property `spring.ldap.urls` trỏ đến directory staging hoặc production, việc chạy nhầm integration test có thể sửa dữ liệu thật. Thay vì ghi URL trong YAML chung, test sẽ **tự đăng ký property từ container đã khởi động** bằng `@DynamicPropertySource`.
+If a project has `spring.ldap.urls` pointing to a staging or production directory, accidentally running an integration test could alter live data. Instead of putting URLs in shared YAML, tests **register properties dynamically from the running container** via `@DynamicPropertySource`.
 
-Property được dùng trong ví dụ:
+Properties used in this example:
 
-| Property Spring Boot | Giá trị lấy từ | Mục đích |
+| Spring Boot Property | Value Source | Purpose |
 | --- | --- | --- |
-| `spring.ldap.urls` | Host + port được Testcontainers ánh xạ | Bắt buộc kết nối container |
-| `spring.ldap.base` | `dc=example,dc=org` | Base DN của lab |
-| `spring.ldap.username` | `cn=admin,dc=example,dc=org` | Account để seed fixture; **không dùng làm service account production** |
-| `spring.ldap.password` | Secret giả cài khi tạo container | Chỉ sử dụng trong lab |
-| `spring.ldap.base-environment.*` (tùy phiên bản/cách cấu hình) | Timeout JNDI nếu được hỗ trợ | Tránh test kẹt vô hạn |
+| `spring.ldap.urls` | Host + port mapped by Testcontainers | Forces connection to the container |
+| `spring.ldap.base` | `dc=example,dc=org` | Lab base DN |
+| `spring.ldap.username` | `cn=admin,dc=example,dc=org` | Account to seed fixtures; **never use as a production service account** |
+| `spring.ldap.password` | Dummy secret configured at container startup | Lab use only |
+| `spring.ldap.base-environment.*` (version/config dependent) | JNDI timeouts if supported | Prevents tests from hanging indefinitely |
 
-Trong code mẫu, chúng ta tạo một test application context riêng. Khi chuyển sang dự án hiện hữu, có thể dùng `@SpringBootTest` với cấu hình ứng dụng thật, nhưng **phải** bảo đảm property test ghi đè mọi LDAP endpoint ngoài lab và các bean `ContextSource` custom không bỏ qua `spring.ldap.urls`.
+In the sample code, we define an isolated test application context. When adapting to an existing project, you can use `@SpringBootTest` with the real app configuration, **provided** test properties override every non-lab LDAP endpoint and no custom `ContextSource` bean ignores `spring.ldap.urls`.
 
-## 5. Mã thực hành: service dùng LdapTemplate
+## 5. Practice Code: Service Using LdapTemplate
 
-Service dưới đây không chứa bất kỳ địa chỉ LDAP nào. Nó nhận `LdapTemplate` do Spring tạo, dùng `EqualsFilter` để encode input và `LdapNameBuilder` để tạo DN an toàn.
+The service below contains no LDAP addresses. It accepts a Spring-managed `LdapTemplate`, uses `EqualsFilter` to encode inputs, and uses `LdapNameBuilder` to build safe DNs.
 
 ~~~java
 import java.util.List;
@@ -175,7 +175,7 @@ public class DirectoryService {
         controls.setSearchScope(SearchControls.ONELEVEL_SCOPE);
         controls.setReturningAttributes(new String[] {"cn"});
         controls.setCountLimit(2);
-        controls.setTimeLimit(1200);  // ms, chỉ giới hạn search
+        controls.setTimeLimit(1200);  // ms, search limit only
 
         String filter = new EqualsFilter("uid", uid).encode();
 
@@ -199,8 +199,8 @@ public class DirectoryService {
     }
 
     public void replaceDescription(String uid, String description) {
-        // Đây là chính sách cho mã định danh của use case ví dụ;
-        // không cho phép caller cung cấp DN hoặc tên thuộc tính tùy ý.
+        // Policy for the identifier in this example use case;
+        // do not allow callers to supply arbitrary DNs or attribute names.
         if (uid == null || !uid.matches("[a-z0-9_-]{1,32}")) {
             throw new IllegalArgumentException("invalid uid");
         }
@@ -221,21 +221,21 @@ public class DirectoryService {
 }
 ~~~
 
-**Điểm kỹ thuật cần hiểu:**
+**Technical details to understand:**
 
-- `SearchControls.ONELEVEL_SCOPE` chỉ xét entry con trực tiếp của `ou=people`. Nó không tìm trong mọi OU lồng nhau; nếu DIT thực tế khác, thiết kế query phải thay đổi có chủ đích.
-- `EqualsFilter` escape dữ liệu đầu vào theo cú pháp LDAP filter, không nối `"(uid=" + uid + ")"` trực tiếp.
-- `setCountLimit(2)` cho phép phát hiện các kết quả trùng `uid` không hợp lệ theo yêu cầu nghiệp vụ; không nên âm thầm lấy phần tử đầu khi dữ liệu bất nhất.
-- `setTimeLimit(1200)` là giới hạn tìm kiếm từ JNDI/server, **không phải deadline tuyệt đối** bao gồm DNS, TCP, bind và mapping.
-- `LdapNameBuilder` xây DN bằng RDN, tránh nối các phần tử của DN bằng chuỗi nhận từ người dùng.
-- `replaceDescription` chỉ cho phép sửa thuộc tính được viết cố định trong code. Quyền thật vẫn do ACL trên directory quyết định; kiểm tra input không thay thế kiểm tra quyền.
-- Lỗi LDAP không bị chuyển thành `Optional.empty()`. Kết quả trống của tìm kiếm hợp lệ và exception do LDAP unavailable là hai tình huống khác nhau.
+- `SearchControls.ONELEVEL_SCOPE` inspects only direct children of `ou=people`. It does not descend into nested OUs; if your actual DIT differs, adjust the query intentionally.
+- `EqualsFilter` escapes input according to LDAP filter syntax instead of concatenating `"(uid=" + uid + ")"` directly.
+- `setCountLimit(2)` detects invalid duplicate `uid` entries per business rules rather than silently picking the first element on inconsistent data.
+- `setTimeLimit(1200)` is a JNDI/server search time limit, **not an overall deadline** covering DNS, TCP, bind, and mapping.
+- `LdapNameBuilder` builds DNs from RDNs, avoiding concatenating user-supplied strings into DN segments.
+- `replaceDescription` allows modifying only the hard-coded attribute. Actual permissions still come from directory ACLs; input validation does not replace authorization.
+- LDAP errors are not converted into `Optional.empty()`. An empty result from a valid search and an exception due to LDAP unavailability are two distinct situations.
 
-## 6. Bộ integration test dùng Testcontainers và JUnit 5
+## 6. Integration Test Suite Using Testcontainers and JUnit 5
 
-Ví dụ sau trình bày **một test class tự chứa**. Nó tạo LDAP container, đăng ký các property cho Spring Boot, seed fixture sau khi Spring context sẵn sàng, chạy các assertions rồi để Testcontainers hủy container.
+The following example presents **a self-contained test class**. It starts the LDAP container, registers Spring Boot properties, seeds fixtures once the Spring context is ready, runs assertions, and lets Testcontainers destroy the container.
 
-Khai báo một lớp test ở `src/test/java/.../DirectoryIntegrationTest.java`; thay package và imports cho phù hợp dự án.
+Declare a test class at `src/test/java/.../DirectoryIntegrationTest.java`; adjust package and imports for your project.
 
 ~~~java
 import java.util.List;
@@ -274,7 +274,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DirectoryIntegrationTest {
 
-    // Chỉ dùng cho container giả lập, không tái sử dụng ở môi trường khác.
+    // Used only for the mock container; never reuse in other environments.
     private static final String LAB_ADMIN_PASSWORD =
             "lab-only-admin-password";
     private static final String LAB_USER_PASSWORD =
@@ -289,7 +289,7 @@ class DirectoryIntegrationTest {
                     .withEnv("LDAP_ORGANISATION", "Example Lab")
                     .withEnv("LDAP_DOMAIN", "example.org")
                     .withEnv("LDAP_ADMIN_PASSWORD", LAB_ADMIN_PASSWORD)
-                    .withEnv("LDAP_TLS", "false") // Chỉ dành cho lab cô lập!
+                    .withEnv("LDAP_TLS", "false") // Isolated lab only!
                     .withExposedPorts(389)
                     .waitingFor(Wait.forListeningPort());
 
@@ -312,7 +312,7 @@ class DirectoryIntegrationTest {
 
     @BeforeAll
     void seedDirectory() {
-        // Image test tạo sẵn dc=example,dc=org từ LDAP_DOMAIN.
+        // The test image pre-creates dc=example,dc=org from LDAP_DOMAIN.
         ldapTemplate.bind(
                 LdapNameBuilder.newInstance("ou=people").build(),
                 null,
@@ -345,7 +345,7 @@ class DirectoryIntegrationTest {
 
     @Test
     void escapesFilterInjectionPayload() {
-        // Giá trị được coi là một uid literal, không thành OR/AND filter.
+        // Value is treated as a literal uid, not turned into an OR/AND filter.
         assertEquals(
                 Optional.empty(),
                 directoryService.findCommonName("alice)(uid=*)"));
@@ -425,154 +425,154 @@ class DirectoryIntegrationTest {
 }
 ~~~
 
-**Lưu ý khi áp dụng:** đoạn code `DirectoryService` ở mục trước phải nằm trong source path mà test truy cập được; `@Import(DirectoryService.class)` đăng ký nó cho test application context. `@SpringBootTest` nạp cấu hình LDAP auto-configuration nhờ các dependency và `spring.ldap.*`. Nếu ứng dụng đã tự khai báo `LdapContextSource` hoặc `LdapTemplate`, hãy kiểm tra thực tế bean nào được inject: **custom bean có thể không sử dụng các property động của test**.
+**Application notes:** `DirectoryService` from the previous section must reside on the source path accessible to tests; `@Import(DirectoryService.class)` registers it in the test application context. `@SpringBootTest` loads LDAP auto-configuration via the dependencies and `spring.ldap.*`. If your application defines custom `LdapContextSource` or `LdapTemplate` beans, verify which beans actually get injected: **custom beans might ignore dynamic test properties**.
 
-### 6.1. Điều kiện đúng và hạn chế của mẫu code
+### 6.1. Valid Conditions and Limitations of the Sample Code
 
-- Docker cần được khởi động trước khi test. `@Container` quản lý vòng đời LDAP container trong phạm vi test class.
-- `@DynamicPropertySource` lấy host và port đã được Testcontainers cấp, tránh xung đột cổng 389 trên máy chạy test.
-- `@BeforeAll` với `@TestInstance(PER_CLASS)` cho phép seed fixture bằng `LdapTemplate` được Spring inject.
-- Image OpenLDAP mẫu sẽ tạo base suffix từ `LDAP_DOMAIN`. Nếu chọn image khác, phải xác nhận suffix và cấu hình admin account thực tế.
-- Test modify chỉ sửa entry `bob`; các test còn lại không phụ thuộc thuộc tính `description` của Bob. Khi thêm test khác, cần tránh fixture dùng chung bị thay đổi theo thứ tự chạy.
-- `Wait.forListeningPort()` chỉ xác minh TCP listener, không chứng minh LDAP server đã **sẵn sàng bind**. Trong CI nghiêm ngặt, nên dùng readiness check bằng **LDAP bind/search có timeout hữu hạn** hoặc wait strategy phù hợp image để tránh flakiness khi server còn khởi tạo.
-- Đoạn test dùng admin DN để seed và thao tác ví dụ. Điều này chỉ phù hợp cho **lab**; test ACL phải sử dụng một tài khoản read-only/least-privilege khác, không lấy thành công dưới admin làm bằng chứng phân quyền đúng.
-- Không chạy class này song song với class khác dùng chung state nếu chuyển sang chiến lược tái sử dụng container; bài mẫu mặc định tạo một server riêng cho class.
+- Docker must be running before tests start. `@Container` manages the LDAP container lifecycle per test class.
+- `@DynamicPropertySource` pulls the host and port assigned by Testcontainers, avoiding port 389 conflicts on the test machine.
+- `@BeforeAll` with `@TestInstance(PER_CLASS)` allows seeding fixtures using the Spring-injected `LdapTemplate`.
+- The sample OpenLDAP image creates the base suffix from `LDAP_DOMAIN`. If you use a different image, verify the actual suffix and admin account configuration.
+- The modify test edits only `bob`; the remaining tests do not depend on Bob's `description` attribute. When adding more tests, avoid shared mutable fixtures that introduce order sensitivity.
+- `Wait.forListeningPort()` only checks the TCP listener, not whether the LDAP server is **ready to bind**. In strict CI, prefer a readiness check performing a **bounded-timeout LDAP bind/search** or an image-appropriate wait strategy to avoid startup flakiness.
+- The sample test uses the admin DN to seed and run operations. That is appropriate **only for the lab**; ACL tests must use separate read-only/least-privilege accounts rather than treating admin success as proof of proper authorization.
+- Do not run this class in parallel with another class sharing state if you switch to a reusable-container strategy; the sample creates a dedicated server per class by default.
 
-### 6.2. Kết quả kiểm thử mong đợi
+### 6.2. Expected Test Results
 
-| Ca | Input/kịch bản | Kết quả cần khẳng định |
+| Case | Input / Scenario | Expected Assertion |
 | --- | --- | --- |
-| I1 | `uid=alice` | Tìm đúng `cn=Alice Example` |
-| I2 | `uid=unknown` | Trả `Optional.empty()`, không ném lỗi |
-| I3 | `uid=alice)(uid=*)` | Không tìm thấy; không làm filter bị biến nghĩa |
-| I4 | Bind Alice bằng password sai | LDAP từ chối, test bắt exception xác thực |
-| I5 | Bind Alice bằng password giả hợp lệ | Context được tạo thành công và được đóng |
-| I6 | Modify `description` của Bob | Giá trị đọc lại khớp dữ liệu mới |
-| I7 | Gọi method với `uid` rỗng | Validation từ chối sớm, không gửi LDAP request |
-| I8 | Gửi giá trị `uid` chứa dấu phân cách DN cho modify | Validation từ chối, không sửa entry khác |
-| I9 | Test chạy lại từ đầu | Fixture mới và kết quả giống nhau |
-| I10 | Test kết thúc | Container và dữ liệu test được thu hồi |
+| I1 | `uid=alice` | Finds exact `cn=Alice Example` |
+| I2 | `uid=unknown` | Returns `Optional.empty()`, throws no error |
+| I3 | `uid=alice)(uid=*)` | Finds nothing; does not alter filter semantics |
+| I4 | Bind Alice with wrong password | LDAP rejects; test catches authentication exception |
+| I5 | Bind Alice with valid dummy password | Context created successfully and closed |
+| I6 | Modify Bob's `description` | Re-read value matches new data |
+| I7 | Call method with blank `uid` | Validation rejects early without sending LDAP request |
+| I8 | Pass `uid` containing DN separator for modify | Validation rejects; no other entry altered |
+| I9 | Re-run tests from scratch | Fresh fixture and identical results |
+| I10 | Test completes | Container and test data are destroyed |
 
-Ở mức integration, nên bổ sung assertion có ý nghĩa theo nghiệp vụ và mã lỗi, thay vì chỉ kiểm tra “không có exception”. Khi bắt exception, không kiểm tra text message nguyên vẹn vì nội dung message có thể khác theo JNDI provider/LDAP server và chứa dữ liệu cần tránh log.
+At the integration level, add meaningful business and error-code assertions instead of merely checking "no exception thrown". When catching exceptions, avoid asserting exact message strings, as messages vary across JNDI providers/LDAP servers and may contain data you should avoid logging.
 
-## 7. Phân biệt positive test, negative test và test an toàn
+## 7. Distinguishing Positive Tests, Negative Tests, and Security Tests
 
-### 7.1. Search và LDAP filter injection
+### 7.1. Search and LDAP Filter Injection
 
-Hai kiểm thử tối thiểu cho search phải có:
+At minimum, search tests must include two cases:
 
-1. **Positive:** một giá trị `uid` hợp lệ trả đúng entry duy nhất.
-2. **Negative:** một giá trị chứa các ký tự điều khiển filter như `*`, `(`, `)` hoặc `\` được encode thành **giá trị dữ liệu literal**, không chuyển thành một phần cấu trúc filter mới.
+1. **Positive:** a valid `uid` returns the single matching entry.
+2. **Negative:** a value containing filter control characters like `*`, `(`, `)`, or `\` is encoded as **literal data**, never turned into a new filter structure.
 
-Không kiểm tra an toàn chỉ bằng cách tìm trong log xem filter có ký tự escape; phải thực hiện query trên server và **khẳng định không trả dữ liệu ngoài ý muốn**. Đặt fixture khác `alice` giúp phát hiện một filter độc hại vô tình chuyển thành wildcard hoặc OR query.
+Do not verify safety merely by checking logs for escaped characters; execute the query against the server and **assert no unintended entries are returned**. Seeding an entry other than `alice` helps catch malicious filters that accidentally turn into wildcards or OR queries.
 
-Ví dụ nguy hiểm cần tránh:
+Dangerous example to avoid:
 
 ~~~java
-// Sai: ghép thẳng giá trị do người dùng nhập vào cú pháp filter.
+// Wrong: concatenating user-supplied value directly into filter syntax.
 String unsafe = "(uid=" + untrustedUid + ")";
 
-// Đúng: builder sẽ encode ký tự đặc biệt của giá trị.
+// Right: builder encodes special characters in the value.
 String safe = new org.springframework.ldap.filter.EqualsFilter(
         "uid", untrustedUid).encode();
 ~~~
 
-**Phân biệt filter với DN:** `EqualsFilter` giải quyết việc escape **giá trị filter**, không dùng để xây DN. Nếu code nhận RDN từ input, dùng `LdapNameBuilder`/`LdapName` và kiểm tra scope nghiệp vụ; không ghép raw DN bằng dấu phẩy.
+**Distinguishing filters from DNs:** `EqualsFilter` handles **filter value** escaping; never use it to build DNs. If code receives an RDN from input, use `LdapNameBuilder`/`LdapName` and validate business scope; never concatenate raw DNs with commas.
 
-### 7.2. Bind và xác thực
+### 7.2. Bind and Authentication
 
-Một lần bind là kiểm chứng credential đối với danh tính trên directory. Đối với credential sai, Spring LDAP có thể ánh xạ `javax.naming.AuthenticationException` thành `org.springframework.ldap.AuthenticationException`; test cần kiểm tra đúng lớp exception thực tế của stack đang dùng hoặc nhóm lỗi đã chuẩn hóa tại adapter.
+A bind verifies credentials against a directory identity. For wrong credentials, Spring LDAP may translate `javax.naming.AuthenticationException` into `org.springframework.ldap.AuthenticationException`; tests should assert the exact exception class of your stack or the normalized error category at your adapter boundary.
 
-Không retry credential sai trong test hoặc production: retry có thể kích hoạt account lockout, tạo tải và che giấu lỗi nhập liệu. Khi test bind, **không ghi password hoặc DN thực** vào metric label, trace hoặc log. Các hằng số trong code mẫu là secret giả chỉ dành cho container.
+Never retry wrong credentials in tests or production: retries can trigger account lockouts, add load, and mask user typos. During bind tests, **never log passwords or real DNs** in metric labels, traces, or logs. The constants in the sample code are dummy container-only secrets.
 
-### 7.3. Modify và trạng thái không chắc chắn
+### 7.3. Modify and Indeterminate State
 
-Test modify thành công phải:
+A successful modify test must:
 
-1. Chỉ tác động entry giả đã seed trong container.
-2. Gửi thay đổi tới đúng DN dự kiến.
-3. Đọc lại thuộc tính bằng một truy vấn khác và so sánh.
-4. Không tự động retry nếu xảy ra timeout sau khi đã gửi modify: server có thể đã commit nhưng client mất response.
+1. Touch only the dummy entry seeded inside the container.
+2. Target the exact expected DN.
+3. Re-read the attribute via a separate query and compare.
+4. Never auto-retry if a timeout occurs after sending modify: the server may have committed while the client lost the response.
 
-Nếu muốn kiểm tra idempotency hoặc optimistic concurrency, cần bổ sung cơ chế/version phù hợp server và schema. Test thành công dưới admin **không** chứng minh một tài khoản dịch vụ có quyền tối thiểu cũng được phép modify.
+To test idempotency or optimistic concurrency, add mechanisms/versioning supported by your server and schema. Passing as admin **does not** prove a least-privilege service account can perform the modify.
 
-## 8. Kiểm tra phân quyền tối thiểu: cần cấu hình ACL riêng
+## 8. Testing Least-Privilege Permissions: Separate ACL Configuration Required
 
-OpenLDAP container chạy bằng admin DN cho phép tạo fixture thuận tiện, nhưng **không thể dùng admin để khẳng định ACL của ứng dụng**. Một test quyền tối thiểu phải tạo ít nhất:
+An OpenLDAP container running as admin DN makes fixture seeding easy, but **admin cannot validate application ACLs**. A least-privilege test suite must set up at least:
 
-- **Service reader:** có thể search/lookup những thuộc tính cần thiết dưới `ou=people`.
-- **Service writer:** chỉ được modify một thuộc tính trên subtree/entry test được duyệt.
-- **Unauthorized identity:** không được đọc thuộc tính nhạy cảm hoặc sửa entry vượt quyền.
+- **Service reader:** can search/lookup only required attributes under `ou=people`.
+- **Service writer:** can modify only one attribute on approved test subtrees/entries.
+- **Unauthorized identity:** cannot read sensitive attributes or modify out-of-scope entries.
 
-Có thể dùng LDIF/ACL config được cung cấp cho **LDAP server test** khi khởi tạo container. Cách khai báo ACL phụ thuộc image và server, nên không tự giả định một image mặc định đã có chính sách này.
+You can pass LDIF/ACL config to the **test LDAP server** at container startup. ACL syntax varies by image and server, so never assume a default image includes these policies.
 
-| Test ACL | Bind identity | Operation | Kỳ vọng |
+| ACL Test | Bind Identity | Operation | Expectation |
 | --- | --- | --- | --- |
-| A1 | Reader | Search `uid` trong `ou=people` | Thành công |
-| A2 | Reader | Modify `description` | Bị từ chối quyền |
-| A3 | Writer giới hạn | Modify `description` của entry test được phép | Thành công |
-| A4 | Writer giới hạn | Modify `userPassword` hoặc entry ngoài phạm vi | Bị từ chối quyền |
-| A5 | Anonymous | Search thuộc tính nhạy cảm | Bị chặn theo ACL test |
-| A6 | Sai password | Bind | Authentication failure |
+| A1 | Reader | Search `uid` under `ou=people` | Succeeds |
+| A2 | Reader | Modify `description` | Permission denied |
+| A3 | Restricted writer | Modify `description` on allowed test entry | Succeeds |
+| A4 | Restricted writer | Modify `userPassword` or out-of-scope entry | Permission denied |
+| A5 | Anonymous | Search sensitive attributes | Blocked per test ACL |
+| A6 | Wrong password | Bind | Authentication failure |
 
-**Lưu ý LDAP ACL:** một số directory có thể che entry/attribute bị cấm bằng cách trả “không tìm thấy” hoặc thuộc tính bị bỏ qua, thay vì ném luôn lỗi `insufficientAccessRights`. Vì vậy, assertion phải dựa vào **chính sách đã cấu hình và trạng thái dữ liệu quan sát được**, không chỉ mong đợi một exception code 50 ở mọi tình huống.
+**LDAP ACL note:** some directories hide forbidden entries/attributes by returning "not found" or omitting attributes instead of throwing `insufficientAccessRights`. Therefore, base assertions on the **configured policy and observed data state**, not just expecting result code 50 in every situation.
 
-### 8.1. Cách nâng cấp bộ test ACL
+### 8.1. Upgrading Your Suite with ACL Tests
 
-1. Tạo LDIF test với account reader/writer dưới OU service riêng.
-2. Cấu hình ACL của test server cho các mục tiêu và thuộc tính cụ thể.
-3. Tạo `ContextSource`/`LdapTemplate` riêng cho reader hoặc writer, dùng bind DN/password của chúng.
-4. Thử các phép đọc/ghi được phép và bị cấm; đọc lại dữ liệu bằng identity kiểm chứng có thẩm quyền.
-5. Nếu test thay đổi ACL, chạy trên container mới hoặc reset cấu hình, không phụ thuộc test khác.
+1. Create test LDIF with reader/writer accounts under a dedicated service OU.
+2. Configure test server ACLs for specific targets and attributes.
+3. Create separate `ContextSource`/`LdapTemplate` instances for reader or writer using their bind DNs/passwords.
+4. Exercise allowed and forbidden reads/writes; re-read data with an authorized verification identity.
+5. If a test alters ACLs, run it against a fresh container or reset configuration so other tests are unaffected.
 
-Không cho account thử nghiệm reader/writer quyền admin chỉ để test “xanh”. Nếu ACL production chạy trên Active Directory hoặc sản phẩm khác, cần thêm môi trường test cùng loại để kiểm chứng semantics thật.
+Never grant reader/writer test accounts admin privileges just to make tests "green". If production ACLs run on Active Directory or another directory product, add a matching test environment to verify real semantics.
 
-## 9. Kiểm thử LDAPS/StartTLS: cô lập vẫn phải xác minh TLS
+## 9. Testing LDAPS/StartTLS: Isolated Environments Still Must Verify TLS
 
-Bài mẫu dùng `ldap://...:389` trong container lab, **chưa kiểm chứng TLS**. Để kiểm thử bảo mật kết nối, cần tạo một **test suite riêng** với directory được cấu hình TLS hợp lệ.
+The sample uses `ldap://...:389` in the lab container, **without verifying TLS**. To test connection security, build a **separate test suite** against a directory configured with valid TLS.
 
-### 9.1. Các thành phần cần chuẩn bị
+### 9.1. Components to Prepare
 
-| Thành phần | Chức năng |
+| Component | Role |
 | --- | --- |
-| Test CA / root certificate | Ký server certificate của LDAP lab |
-| Server certificate | Có SAN/hostname phù hợp endpoint mà client dùng |
-| Server private key | Nằm trong container/server test, không đưa vào ứng dụng |
-| JVM truststore hoặc SSL context test | Chỉ tin CA lab đã chuẩn bị |
-| LDAPS endpoint hoặc StartTLS listener | Buộc tạo kênh TLS trước khi bind |
-| Client config | Không cho phép fallback sang bind không mã hóa |
+| Test CA / root certificate | Signs the lab LDAP server certificate |
+| Server certificate | Includes SAN/hostname matching the endpoint used by the client |
+| Server private key | Stays inside the test server/container, never inside the application |
+| JVM truststore or test SSL context | Trusts only the prepared lab CA |
+| LDAPS endpoint or StartTLS listener | Enforces TLS channel creation before binding |
+| Client config | Disallows falling back to unencrypted binds |
 
-Testcontainers thường ánh xạ cổng và hostname khác DNS gốc. Nếu certificate chỉ có SAN `ldap.example.org` nhưng JVM thực sự kết nối tới `localhost` hoặc tên host khác, hostname verification có thể thất bại. **Không sửa bằng cách tắt hostname verification.** Thay vào đó, cấu hình test hostname/SAN và đường kết nối sao cho khớp, hoặc dùng một mạng/alias DNS dành cho lab với certificate hợp lệ.
+Testcontainers often maps ports and hostnames differently from production DNS. If a certificate only lists SAN `ldap.example.org` while the JVM connects to `localhost` or another host name, hostname verification will fail. **Do not fix this by disabling hostname verification.** Instead, configure the test hostname/SAN and connection endpoint to match, or use a lab DNS network/alias with a valid certificate.
 
-### 9.2. Ma trận test TLS
+### 9.2. TLS Test Matrix
 
-| Ca | Điều kiện | Kỳ vọng |
+| Case | Condition | Expectation |
 | --- | --- | --- |
-| T1 | CA test được JVM tin, SAN khớp | LDAPS handshake + bind/search thành công |
-| T2 | CA không được tin | TLS handshake bị từ chối |
-| T3 | Chứng chỉ hết hạn/chưa hiệu lực | Kết nối mới bị từ chối theo cơ chế validation |
-| T4 | SAN không khớp hostname | Hostname verification không chấp nhận |
-| T5 | StartTLS thành công | TLS upgrade hoàn tất **trước** khi gửi credential |
-| T6 | StartTLS không được hỗ trợ hoặc handshake lỗi | Fail closed; không thực hiện simple bind không mã hóa |
-| T7 | TLS connection cũ còn trong pool sau cert rotation | Probe tạo **kết nối mới** phát hiện chính xác trust/certificate mới |
+| T1 | Test CA trusted by JVM, SAN matches | LDAPS handshake + bind/search succeeds |
+| T2 | Untrusted CA | TLS handshake rejected |
+| T3 | Expired / not-yet-valid certificate | New connection rejected by validation |
+| T4 | SAN mismatches hostname | Hostname verification rejects |
+| T5 | StartTLS succeeds | TLS upgrade completes **before** sending credentials |
+| T6 | StartTLS unsupported or handshake fails | Fails closed; never performs unencrypted simple bind |
+| T7 | Old TLS connection remains in pool after cert rotation | Probe opening a **new connection** detects new trust/certificate accurately |
 
-**Một khác biệt quan trọng:** đổi `spring.ldap.urls` thành `ldaps://...` không tự cung cấp CA hoặc truststore đúng. Với StartTLS, cách cấu hình/khởi tạo của Spring LDAP phụ thuộc vào chiến lược authentication/context và server; không mặc định rằng URL `ldap://` tự kích hoạt StartTLS. Test phải xác minh thực tế handshake và không có credential gửi trước TLS.
+**An important distinction:** changing `spring.ldap.urls` to `ldaps://...` does not automatically supply the right CA or truststore. For StartTLS, Spring LDAP setup depends on the authentication/context strategy and server; never assume an `ldap://` URL enables StartTLS automatically. Tests must confirm the handshake actually occurs and no credentials are sent before TLS.
 
-## 10. Timeout, pooling và lỗi mạng: mở rộng integration test
+## 10. Timeouts, Pooling, and Network Faults: Extending Integration Tests
 
-Một server cô lập cho phép mô phỏng lỗi một cách an toàn mà không làm ảnh hưởng directory thật. Tuy nhiên, bài test thường quy chỉ nên kiểm tra nghiệp vụ chính; những test fault injection và performance có thể chạy ở suite riêng, có timeout tổng thể và cleanup chắc chắn.
+An isolated server lets you simulate failures safely without affecting a real directory. However, routine test runs should focus on core business paths; fault injection and performance tests can live in a separate suite with overall timeouts and reliable cleanup.
 
-### 10.1. Timeout theo tầng
+### 10.1. Layered Timeouts
 
-| Tầng | Biện pháp thường dùng | Chú ý |
+| Layer | Common Mechanism | Caveat |
 | --- | --- | --- |
-| TCP connect | JNDI `com.sun.jndi.ldap.connect.timeout`, mili giây | Không phải deadline toàn request |
-| LDAP response/read | JNDI `com.sun.jndi.ldap.read.timeout`, mili giây | Một search nhiều response có thể kéo dài hơn một read timeout |
-| Search | `SearchControls.setTimeLimit(ms)` | Search limit không gồm toàn bộ setup/conversion |
-| Pool borrow | Timeout của pool đang dùng | Không được kiểm soát chỉ bằng JNDI read timeout |
-| Test method | JUnit `@Timeout` hoặc timeout của build/CI | Có thể không hủy được mọi blocking I/O bên dưới ngay lập tức |
+| TCP connect | JNDI `com.sun.jndi.ldap.connect.timeout`, milliseconds | Not a full-request deadline |
+| LDAP response/read | JNDI `com.sun.jndi.ldap.read.timeout`, milliseconds | A multi-response search can exceed a single read timeout |
+| Search | `SearchControls.setTimeLimit(ms)` | Search limit excludes full setup/conversion |
+| Pool borrow | Configured pool borrow timeout | Not bounded by JNDI read timeout alone |
+| Test method | JUnit `@Timeout` or build/CI timeout | May not interrupt blocking underlying I/O immediately |
 
-Ví dụ cấu hình JNDI ở `LdapContextSource` cho một môi trường test tùy chỉnh:
+Example JNDI configuration on `LdapContextSource` for a custom test setup:
 
 ~~~java
 LdapContextSource source = new LdapContextSource();
@@ -589,167 +589,167 @@ source.afterPropertiesSet();
 LdapTemplate ldapTemplate = new LdapTemplate(source);
 ~~~
 
-`containerLdapUrl` và `testOnlyPassword` là các biến do test lấy từ môi trường container/fixture; **không đặt endpoint production vào đây**. Mẫu cấu hình này dùng trực tiếp `LdapContextSource` khi không có Spring container quản lý lifecycle; nếu trong `@SpringBootTest` đã có bean tương ứng, nên dùng cấu hình bean test thay vì tạo context source trùng mà không rõ instance nào đang dùng.
+`containerLdapUrl` and `testOnlyPassword` come from the test container/fixture environment; **never place production endpoints here**. This snippet instantiates `LdapContextSource` directly outside Spring lifecycle management; inside `@SpringBootTest`, configure the test beans instead of creating duplicate context sources with unclear injection precedence.
 
-### 10.2. Các bài thử lỗi mạng có điều kiện
+### 10.2. Conditional Network Fault Tests
 
-- **Container bị ngắt trước connect:** xác minh lỗi kết nối được phân loại là network failure và test không chờ vô hạn.
-- **Proxy giữ socket nhưng trì hoãn response:** xác minh read timeout thực sự được kích hoạt theo provider đang dùng.
-- **Pool trả connection cũ sau idle:** thử cơ chế validation, eviction và reconnect của đúng pool.
-- **Search theo filter thiếu index trong dữ liệu giả:** ghi nhận latency và giới hạn tìm kiếm, nhưng không đoán năng lực production server từ số liệu lab.
-- **Read-only retry:** dùng backoff, jitter, max attempts và deadline; mỗi attempt phải qua giới hạn tải.
-- **Modify khi mất response:** **không tự động gửi lại**; kiểm tra trạng thái entry theo phương án rõ ràng.
+- **Container stopped before connect:** verify the failure is classified as a network error and tests do not hang indefinitely.
+- **Proxy holds socket open and delays responses:** verify the read timeout triggers according to the provider in use.
+- **Pool returns stale connection after idle:** exercise validation, eviction, and reconnect on your exact pool.
+- **Unindexed filter search on dummy data:** observe latency and search limits, without extrapolating production capacity from lab timings.
+- **Read-only retries:** use backoff, jitter, max attempts, and a deadline; every attempt must respect load limits.
+- **Modify with lost response:** **never auto-retry**; inspect entry state explicitly.
 
-Có thể đặt proxy lỗi mạng như Toxiproxy trước container trong một suite nâng cao, nhưng không cần đưa mọi fault injection vào class kiểm thử smoke ở mục 6. **Không dùng cổng thật hoặc firewall production** để tạo điều kiện lỗi.
+You can place a fault-injecting proxy like Toxiproxy in front of the container in an advanced suite without crowding the smoke tests in Section 6. **Never use live ports or production firewalls** to induce errors.
 
-### 10.3. Kiểm thử pooling
+### 10.3. Testing Pooling
 
-Test `setPooled(true)` của JNDI và `PoolingContextSource` là hai trường hợp khác nhau. Với pool có API đo được, khẳng định giới hạn active/idle, borrow timeout và hành vi loại connection stale. Không suy ra rằng tìm kiếm thành công nhiều lần đồng nghĩa pool đã tái sử dụng context.
+Testing JNDI `setPooled(true)` and `PoolingContextSource` are two distinct scenarios. With an observable pool API, assert active/idle limits, borrow timeouts, and stale-connection eviction. Never infer from repeated successful searches that the pool actually reused contexts.
 
-Một test pool tốt phải có:
+A solid pool test should include:
 
-1. Capacity và borrow wait có giới hạn;
-2. Nhiều client tasks cùng mượn connection;
-3. Lỗi do connection chết hoặc bị server đóng;
-4. Assertion connection được trả/loại bỏ đúng cách và không vượt số lượng đã cấu hình;
-5. Timeout test hữu hạn, cleanup executor và container sau khi chạy.
+1. Bounded capacity and borrow wait time;
+2. Concurrent client tasks borrowing connections;
+3. Failures from dead or server-closed connections;
+4. Assertions that connections are returned/evicted properly and never exceed configured bounds;
+5. Finite test timeouts and executor/container cleanup afterward.
 
-Không tăng số threads vô hạn để “kiểm tra tải”. Với StartTLS, cần kiểm chứng riêng khả năng tương thích của cơ chế pool và vòng đời TLS.
+Do not spawn unbounded threads for "load testing". For StartTLS, separately verify compatibility between pooling and TLS lifecycle.
 
-## 11. Phân lớp kiểm thử để tránh flakiness
+## 11. Layering Tests to Prevent Flakiness
 
-Một bộ test integration chất lượng thường có nhiều cấp:
+A high-quality test suite usually spans multiple tiers:
 
-| Nhóm | Mục đích | Khi nào chạy |
+| Tier | Purpose | When It Runs |
 | --- | --- | --- |
-| **Fast unit** | Validation, filter builder, mapping lỗi, policy retry | Mọi commit |
-| **Container smoke** | ContextSource, schema, bind, search, modify với OpenLDAP | PR/merge, CI có Docker |
-| **Security/TLS/ACL** | LDAPS/StartTLS, chứng chỉ, quyền tối thiểu, negative tests | PR nhạy cảm, CI bảo mật hoặc trước release |
-| **Failure/pool** | Timeout, retry, idle reconnect, connection churn | Pipeline định kỳ hoặc trước release |
-| **Staging compatibility** | Kiểm chứng server/vendor và topology gần production | Trước nâng version, rotation, thay schema |
-| **Performance/soak** | Saturation, p95/p99, pool utilization | Kế hoạch kiểm thử có kiểm soát |
+| **Fast unit** | Validation, filter builders, error mapping, retry policies | Every commit |
+| **Container smoke** | `ContextSource`, schema, bind, search, modify with OpenLDAP | PR/merge, Docker-enabled CI |
+| **Security/TLS/ACL** | LDAPS/StartTLS, certificates, least privilege, negative tests | Sensitive PRs, security CI, pre-release |
+| **Failure/pool** | Timeouts, retries, idle reconnect, connection churn | Scheduled pipeline or pre-release |
+| **Staging compatibility** | Vendor/server and topology parity with production | Before upgrades, rotation, schema changes |
+| **Performance/soak** | Saturation, p95/p99, pool utilization | Controlled test plans |
 
-**Không nhầm tính ổn định với việc bỏ assertion.** Test có thể flaky vì server chưa sẵn sàng, port chưa mở, fixture dùng chung, timeout quá gắt hoặc container không đủ tài nguyên. Hãy khắc phục tại ranh giới tương ứng thay vì thêm `Thread.sleep(10000)` tùy tiện vào mọi test.
+**Do not confuse stability with removing assertions.** Tests flake due to unready servers, closed ports, shared fixtures, overly tight timeouts, or starved containers. Fix the issue at the right boundary rather than sprinkling arbitrary `Thread.sleep(10000)` calls across tests.
 
-### 11.1. Chiến lược fixture
+### 11.1. Fixture Strategy
 
-- Seed fixture theo test class/container và không chia sẻ dữ liệu mutable giữa các class.
-- Nếu nhiều test thay đổi cùng một entry, dùng **entry riêng theo từng ca** hoặc reset trạng thái trước mỗi ca.
-- Gắn ID fixture bằng tên cố định trong container mới, không dùng `uid` của người dùng thật.
-- Cleanup qua vòng đời Testcontainers; khi CI mất kết nối Docker hoặc tiến trình bị kill, cần cơ chế dọn container của runner và chính sách tài nguyên phù hợp.
-- Khi cần debug thất bại, có thể giữ log và dump đã làm sạch thông tin nhạy cảm; **không xuất raw LDAP entry, password hoặc JNDI BER trace**.
+- Seed fixtures per test class/container and never share mutable data across classes.
+- If multiple tests mutate the same entry, use **dedicated entries per case** or reset state before each case.
+- Use fixed synthetic IDs inside a fresh container, never real user `uid` values.
+- Rely on Testcontainers lifecycle cleanup; if CI loses Docker connectivity or kills processes, configure runner container cleanup and resource policies.
+- When debugging failures, keep logs and dumps scrubbed of sensitive details; **never output raw LDAP entries, passwords, or JNDI BER traces**.
 
-### 11.2. Anti-pattern cần tránh
+### 11.2. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Cách thay |
+| Anti-Pattern | Consequence | Replacement |
 | --- | --- | --- |
-| Test dùng LDAP staging hoặc production | Thao tác ghi gây hỏng dữ liệu thật | Testcontainers và endpoint động |
-| Test chỉ mock `LdapTemplate` rồi gọi là integration | Không xác minh schema/bind/network | Thêm ít nhất một real LDAP server test |
-| Test đặt URL cứng ở `application.yml` chung | Có thể kết nối sai môi trường | `@DynamicPropertySource` hoặc profile test cách ly |
-| Dùng admin để khẳng định ACL tối thiểu | Kết quả “xanh” sai ý nghĩa | Tài khoản thử riêng với policy ACL rõ |
-| Bỏ xác minh TLS vì certificate test tự ký | Che lỗi cấu hình chứng chỉ | Test CA/SAN/truststore đúng |
-| Bắt mọi `Exception` rồi trả danh sách rỗng | Che lỗi mạng và auth | Phân loại lỗi; kết quả rỗng chỉ khi search hợp lệ |
-| Retry mọi LDAP write sau timeout | Có thể thực thi thay đổi hai lần | Xác minh trạng thái/thiết kế idempotency |
-| Chạy Testcontainers theo một Docker image `latest` | Kết quả CI thay đổi khó kiểm soát | Chốt image digest và cập nhật chủ động |
-| Bật `com.sun.jndi.ldap.trace.ber` trong CI log mặc định | Có thể lộ credential và dữ liệu entry | Log loại thao tác và nhóm lỗi an toàn |
-| Dùng `Thread.sleep` cố định để chờ LDAP | Flaky, tăng thời gian pipeline | Readiness probe thực và timeout hữu hạn |
+| Testing against staging or production LDAP | Writes corrupt live data | Testcontainers and dynamic endpoints |
+| Mocking `LdapTemplate` and calling it integration | Fails to verify schema/bind/network | Add at least one real LDAP server test |
+| Hard-coding URLs in shared `application.yml` | Risks connecting to wrong environment | `@DynamicPropertySource` or isolated test profile |
+| Using admin to verify least-privilege ACLs | Misleading "green" result | Separate test accounts with explicit ACL policies |
+| Disabling TLS verification for self-signed test certs | Masks certificate misconfigurations | Test CA/SAN/truststore properly |
+| Catching all `Exception`s and returning empty lists | Hides network and auth failures | Classify errors; return empty only on valid searches |
+| Retrying all LDAP writes after timeouts | Can apply changes twice | Inspect state / design idempotency |
+| Running Testcontainers with `latest` Docker tag | Unpredictable CI drift | Pin image digest and update deliberately |
+| Enabling `com.sun.jndi.ldap.trace.ber` in default CI logs | Can leak credentials and entry data | Log safe operation categories and error classes |
+| Fixed `Thread.sleep` waiting for LDAP | Flaky and slows pipelines | Real readiness probes and finite timeouts |
 
-## 12. Chạy trong CI và thu thập bằng chứng
+## 12. Running in CI and Collecting Evidence
 
-### 12.1. Lệnh chạy kiểm thử
+### 12.1. Commands to Run Tests
 
-Với dự án Maven có Docker Engine sẵn sàng và dependency đã khai báo:
+In a Maven project with Docker Engine ready and dependencies configured:
 
 ~~~bash
-# Chạy riêng test class, không chạy thử trên directory thật.
+# Run only this test class; never run against a real directory.
 mvn -Dtest=DirectoryIntegrationTest test
 
-# Chạy toàn bộ test suite đã cấu hình.
+# Run the entire configured test suite.
 mvn test
 ~~~
 
-Các lệnh trên là hướng dẫn cho môi trường dự án của người học; **bài viết không thực thi những lệnh này trên workspace được giao**. Nếu dùng Gradle, cấu hình JUnit Platform và dependency tương đương rồi chạy task test của dự án.
+These commands are instructions for the learner's project environment; **this guide does not execute them on the assigned workspace**. If using Gradle, configure JUnit Platform and equivalent dependencies, then run the project's test task.
 
-Trong CI, runner phải có quyền Docker hoặc một Testcontainers environment được tổ chức cho phép. Không tự bật privileged container nếu chính sách CI không chấp nhận. Kiểm tra giới hạn CPU/RAM, thời gian pull image, nguồn image đáng tin cậy, chế độ dọn tài nguyên và chính sách network egress.
+In CI, runners need Docker access or an organization-approved Testcontainers environment. Do not enable privileged containers if CI policy forbids it. Check CPU/RAM limits, image pull times, trusted registries, cleanup policies, and network egress rules.
 
-### 12.2. Giới hạn bảo mật cho container test
+### 12.2. Security Boundaries for Test Containers
 
-- Không mount credential production hoặc host directory vào LDAP test container.
-- Không expose cổng LDAP lab ra mạng công cộng; chỉ dùng cổng được ánh xạ cho runner có quyền.
-- Không mở anonymous write hoặc TLS insecure trong bất kỳ môi trường ngoài lab.
-- Không ghi secret giả và fixture nhạy cảm vào console nếu log sẽ lưu lâu dài.
-- Nếu cần chạy test trong một môi trường nhiều tenant, sử dụng Docker daemon/runner được cách ly phù hợp và policy image scan.
-- Một Docker container được quản lý không đồng nghĩa cấu hình directory luôn an toàn; vẫn phải quản lý lifecycle, ACL và dữ liệu giả.
+- Never mount production credentials or host directories into an LDAP test container.
+- Never expose lab LDAP ports to public networks; bind mapped ports only for authorized runners.
+- Never allow anonymous writes or insecure TLS outside isolated labs.
+- Never print dummy secrets or sensitive fixtures to console logs retained long-term.
+- In multi-tenant CI environments, use properly isolated Docker daemons/runners and image scanning policies.
+- A managed Docker container does not guarantee a secure directory configuration by itself; lifecycle, ACLs, and synthetic data must still be governed.
 
-### 12.3. Bằng chứng cần nộp
+### 12.3. Evidence to Submit
 
-Người học có thể trình bày một báo cáo ngắn gồm:
+Learners can present a brief report containing:
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Server cô lập | Testcontainers container ID tạm hoặc log khởi tạo đã làm sạch |
-| Config động | URL test được lấy từ mapped port; không có production host |
-| Fixture | Sơ đồ DIT và các objectClass/attribute cần thiết |
-| Search | Kết quả Alice và zero-result case |
-| Filter injection | Test case với dấu ngoặc và wildcard vẫn không trả entry trái ý |
-| Bind | Positive/negative test, không ghi password |
-| Modify | Entry Bob thay đổi, đọc lại chính xác |
-| Security extensions | Ma trận TLS/ACL, trạng thái các ca đã chạy hoặc chưa chạy |
-| Pipeline | Kết quả test pass/fail, thời gian và cách cleanup |
-| Điều tra lỗi | Nguyên nhân, fix, test tái hiện (nếu có) |
+| Isolated server | Ephemeral Testcontainers container ID or redacted startup log |
+| Dynamic config | Test URL obtained from mapped port; no production hosts |
+| Fixtures | DIT diagram and required `objectClass`/attributes |
+| Search | Alice result and zero-result case |
+| Filter injection | Test cases with parentheses and wildcards returning no unintended entries |
+| Bind | Positive/negative tests without logging passwords |
+| Modify | Bob entry updated and verified on re-read |
+| Security extensions | TLS/ACL matrix showing which cases ran vs. pending |
+| Pipeline | Pass/fail results, duration, and cleanup behavior |
+| Failure investigation | Root cause, fix, and regression test (if applicable) |
 
-**Không ghi nhận PASS cho TLS/ACL chỉ vì các test mục 6 chạy thành công**: class đó cố ý dùng LDAP thuần và admin để tập trung vào logic integration cơ bản. Báo cáo phải phân biệt rõ **đã kiểm chứng** với **bài thử mở rộng được đề xuất**.
+**Do not mark TLS/ACL as PASS merely because Section 6 tests succeeded**: that class intentionally used plain LDAP and admin to focus on core integration mechanics. The report must clearly separate **verified items** from **recommended extension tests**.
 
-## 13. Bài tập nâng cao
+## 13. Advanced Exercises
 
-### 13.1. Chuyển sang LdapClient hoặc ODM
+### 13.1. Switching to LdapClient or ODM
 
-Giữ nguyên LDAP container và fixture, thay adapter truy cập:
+Keep the same LDAP container and fixtures, and swap the access adapter:
 
-- Dùng `LdapClient` để xây query với API builder an toàn.
-- Dùng ODM để ánh xạ entry `inetOrgPerson` thành object và kiểm tra mapping attribute, DN và objectClass.
-- Giữ nguyên những assertion cấp nghiệp vụ: tìm đúng uid, không tìm thấy, chống injection, cập nhật đúng entry, phân loại lỗi.
+- Use `LdapClient` to build queries with its safe fluent builder API.
+- Use ODM to map `inetOrgPerson` entries to objects and verify attribute, DN, and `objectClass` mappings.
+- Keep the exact same business-level assertions: find by uid, not-found, injection resistance, targeted updates, and error classification.
 
-**Không viết lại cả fixture chỉ để đổi API** nếu hành vi directory mong muốn không đổi. Bằng cách giữ chung kịch bản và chuyển adapter, có thể so sánh API mới với `LdapTemplate` một cách khách quan.
+**Do not rewrite the entire fixture just to switch APIs** when expected directory behavior is unchanged. Keeping the scenarios constant across adapters lets you compare the new API objectively against `LdapTemplate`.
 
-### 13.2. Thêm kiểm thử thay đổi schema và objectClass
+### 13.2. Adding Schema and objectClass Violation Tests
 
-Tạo một ca cố ghi entry thiếu thuộc tính bắt buộc như `sn` đối với `person/inetOrgPerson`, sau đó khẳng định OpenLDAP từ chối theo schema. Dùng negative assertion trên server test thực tế và xác minh không có entry bị thêm dở dang.
+Add a case that attempts to create an entry missing a required attribute such as `sn` for `person/inetOrgPerson`, then assert OpenLDAP rejects it per schema. Use negative assertions against the real test server and verify no partial entry was added.
 
-Một ca khác có thể cố modify một attribute bị giới hạn theo schema hoặc ACL. Phân biệt rõ **schema violation** với **access denied**; hai loại lỗi yêu cầu hành động xử lý khác nhau.
+Another case can attempt to modify an attribute restricted by schema or ACL. Clearly distinguish **schema violation** from **access denied**; the two failures require different remediation.
 
-### 13.3. Tạo test time budget
+### 13.3. Building a Time-Budget Test
 
-Một API danh bạ có ngân sách 3 giây. Thiết kế test fault proxy tạo độ trễ ở một LDAP search:
+Suppose a directory API has a 3-second budget. Design a fault-proxy test that injects latency into an LDAP search:
 
-- `connect.timeout` ví dụ 700 ms;
-- `read.timeout` ví dụ 1200 ms;
-- `SearchControls.setTimeLimit` ví dụ 900 ms;
-- retry tối đa 2 lần cho phép đọc, với backoff có jitter;
-- xác nhận phương thức không bắt đầu attempt mới khi không đủ ngân sách.
+- `connect.timeout` e.g. 700 ms;
+- `read.timeout` e.g. 1200 ms;
+- `SearchControls.setTimeLimit` e.g. 900 ms;
+- at most 2 retries for read-only calls, using backoff with jitter;
+- verify the method does not start a new attempt when remaining budget is insufficient.
 
-**Không coi các timeout này là đảm bảo tổng thời gian chính xác**: một attempt có thể gồm nhiều giai đoạn hoặc response. Cần đo end-to-end bằng clock đơn điệu và phân biệt timeout do LDAP provider với deadline của request/test.
+**Do not treat these timeouts as a strict guarantee of total elapsed time**: a single attempt can span multiple phases or responses. Measure end-to-end duration using a monotonic clock and distinguish LDAP provider timeouts from request/test deadlines.
 
-### 13.4. So sánh container với directory thật
+### 13.4. Comparing Containers Against a Real Directory
 
-Sau khi bộ test OpenLDAP ổn định, tổ chức có thể duy trì một **staging directory riêng cùng sản phẩm với production**, có chứng chỉ, ACL, index, replication và referral tương tự. Chạy những kịch bản đã chuẩn hóa ở môi trường đó nhưng **không ghi vào dữ liệu sản xuất**. Điều này phát hiện khác biệt server/vendor mà OpenLDAP container đơn giản không mô phỏng.
+Once the OpenLDAP suite is stable, an organization can maintain a **dedicated staging directory running the same product as production**, with matching certificates, ACLs, indexes, replication, and referrals. Run the standardized scenarios there **without touching production data**. This surfaces vendor/server differences that a basic OpenLDAP container cannot emulate.
 
-## 14. Checklist hoàn thành
+## 14. Completion Checklist
 
-- [ ] Có LDAP server **cô lập**, vòng đời được Testcontainers quản lý.
-- [ ] `spring.ldap.urls` và credential lấy từ container/test fixture; không trỏ tới server thật.
-- [ ] Base DN, OU, objectClass, `cn`, `sn`, `uid` và credential test hợp lệ.
-- [ ] `LdapTemplate` được tạo với `ContextSource` thực và thực hiện search qua network.
-- [ ] Search theo uid có positive, no-result và filter injection negative tests.
-- [ ] Bind có cả credential đúng và sai, context được đóng sau khi dùng.
-- [ ] Modify chỉ sửa entry lab cho phép và **đọc lại** để kiểm chứng.
-- [ ] Test không phụ thuộc thứ tự thực thi, dữ liệu mutable không bị dùng chung sai cách.
-- [ ] Đã kiểm tra readiness bằng LDAP operation hữu hạn nếu startup listener chưa đủ ổn định.
-- [ ] Không dùng admin để kết luận ACL tối thiểu đã đúng; có suite ACL riêng nếu cần.
-- [ ] Không coi LDAP thuần trong container là bằng chứng LDAPS/StartTLS an toàn; có test TLS riêng.
-- [ ] Với pool, timeout hoặc retry, có suite riêng để kiểm thử lỗi mạng và quản lý tài nguyên.
-- [ ] CI dùng image và phiên bản được kiểm duyệt, container được dọn sau test.
-- [ ] Log, metric và trace không chứa user DN, LDAP filter thực, password hoặc entry attributes nhạy cảm.
-- [ ] Báo cáo PASS/FAIL ghi rõ ca đã chạy, ca chưa triển khai và giới hạn của môi trường giả lập.
+- [ ] **Isolated** LDAP server whose lifecycle is managed by Testcontainers.
+- [ ] `spring.ldap.urls` and credentials come from the container/test fixture; never point to a live server.
+- [ ] Base DN, OU, `objectClass`, `cn`, `sn`, `uid`, and test credentials are valid.
+- [ ] `LdapTemplate` is backed by a real `ContextSource` and executes searches over the network.
+- [ ] Search by `uid` includes positive, zero-result, and filter-injection negative tests.
+- [ ] Bind tests cover both valid and invalid credentials, and contexts are closed after use.
+- [ ] Modify touches only the permitted lab entry and **re-reads** it to verify.
+- [ ] Tests are order-independent, with no improperly shared mutable data.
+- [ ] Readiness verified with a bounded LDAP operation if port-listening alone is unstable.
+- [ ] Admin is never used to claim least-privilege ACLs work; dedicated ACL suite exists where needed.
+- [ ] Plain LDAP in a container is never treated as proof of secure LDAPS/StartTLS; dedicated TLS tests exist.
+- [ ] Pooling, timeouts, and retries have dedicated suites testing network faults and resource management.
+- [ ] CI uses approved images and pinned versions, and cleans up containers afterward.
+- [ ] Logs, metrics, and traces contain no user DNs, real LDAP filters, passwords, or sensitive entry attributes.
+- [ ] PASS/FAIL report states executed cases, unimplemented cases, and mock-environment limitations.
 
-**Kết luận:** integration test có giá trị khi nó thực sự đi qua **Spring LDAP → network → LDAP server độc lập → dữ liệu fixture → assertions**. Testcontainers đem lại môi trường tái tạo được cho search, bind và modify; các bước mở rộng về TLS, ACL, pooling và lỗi mạng giúp hoàn thiện bằng chứng an toàn. Nhờ tách biệt dữ liệu và vòng đời, người học có thể thử cả tình huống thành công lẫn thất bại mà không tác động directory của tổ chức.
+**Conclusion:** an integration test proves real value when it traverses **Spring LDAP → network → isolated LDAP server → fixture data → assertions**. Testcontainers provides a reproducible environment for searches, binds, and modifications; extending it with TLS, ACL, pooling, and network-fault suites completes the safety evidence. By isolating both data and lifecycle, learners can exercise both success and failure scenarios without risking organizational directories.

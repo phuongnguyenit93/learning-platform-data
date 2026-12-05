@@ -1,35 +1,35 @@
-# Vượt cửa sổ ngữ cảnh hoặc mất bằng chứng khi cắt token
+# Exceeding the Context Window or Losing Evidence During Token Truncation
 
-Một ứng dụng RAG có thể truy xuất được tài liệu đúng nhưng vẫn trả lời thiếu, sai hoặc không có citation vì prompt cuối vượt giới hạn context window. Khi đó, ứng dụng, framework hoặc provider có thể từ chối request, tự cắt một phần đầu vào, hoặc dành quá ít token cho câu trả lời. Một lỗi khó nhận ra hơn là prompt vẫn được chấp nhận nhưng phần bằng chứng quan trọng đã bị loại trong bước chọn context hoặc nằm ở vị trí mô hình khó sử dụng.
+A RAG application may retrieve the right documents yet still return an incomplete, wrong, or uncited answer because the final prompt exceeds the context window limit. When that happens, the application, framework, or provider may reject the request, silently truncate part of the input, or leave too few tokens for the response. A subtler bug is when the prompt is accepted yet critical evidence was dropped during context selection or placed in a position the model struggles to use.
 
-Trong module **SPRING_AI_RAG**, việc xử lý context window cần được xem là một vấn đề về ngân sách và bảo toàn bằng chứng. Ứng dụng phải tính token cho toàn bộ request, dành chỗ cho output, chọn context theo mức độ hỗ trợ câu hỏi, giữ quan hệ giữa claim và nguồn, rồi kiểm tra lại prompt cuối trước khi gọi model. Khi phát hiện thiếu bằng chứng, hệ thống cần xác định đó là lỗi truy xuất, lỗi cắt context hay giới hạn của model để chọn cách khắc phục phù hợp.
+In the **SPRING_AI_RAG** module, context window management must be treated as a budget and evidence-preservation problem. The application must count tokens across the entire request, reserve space for output, select context based on how well it supports the question, preserve claim-to-source relationships, and verify the final prompt before calling the model. When missing evidence is detected, the system must determine whether it is a retrieval bug, a context-truncation bug, or a model limit in order to choose the right fix.
 
-Bài học này trình bày dấu hiệu và nguyên nhân của context overflow, cách chẩn đoán token truncation, thiết kế context budget, lựa chọn evidence-aware, tích hợp với Spring AI, theo dõi token usage và kiểm thử các tình huống biên.
+This lesson covers symptoms and causes of context overflow, how to diagnose token truncation, context budget design, evidence-aware selection, Spring AI integration, token usage observability, and edge-case testing.
 
-## 1. Cửa sổ ngữ cảnh giới hạn điều gì?
+## 1. What Does the Context Window Limit?
 
-Context window là lượng token tối đa mà một lần gọi model có thể xử lý theo giới hạn của model và cách triển khai provider. Trong nhiều API, tổng input và output cùng tiêu thụ ngân sách của cửa sổ này. Một số provider có cách tính riêng cho message, tool schema, hình ảnh hoặc nội dung đa phương thức; cần kiểm tra contract của model đang dùng.
+The context window is the maximum number of tokens a single model invocation can process under the model's and provider implementation's limits. In many APIs, total input and output share this window's budget. Some providers account separately for messages, tool schemas, images, or multimodal content; verify the contract of the exact model in use.
 
-Một request RAG thường gồm nhiều phần:
+A RAG request typically comprises multiple parts:
 
-- System instruction và policy.
-- Câu hỏi hiện tại.
-- Lịch sử hội thoại hoặc summary.
-- Các truy vấn đã contextualize nếu được đưa vào prompt.
-- Tài liệu truy xuất và metadata nguồn.
-- Hướng dẫn citation hoặc định dạng JSON.
-- Tool definitions hoặc schema đầu ra có cấu trúc.
-- Token dự phòng để model sinh câu trả lời.
+- System instructions and policies.
+- The current question.
+- Conversation history or summaries.
+- Contextualized queries if placed into the prompt.
+- Retrieved documents and source metadata.
+- Citation instructions or JSON formatting rules.
+- Tool definitions or structured output schemas.
+- Reserved tokens for the model to generate the answer.
 
-Do đó, giới hạn context không đồng nghĩa với số token tối đa dành cho tài liệu. Nếu model có giới hạn 16.000 token, ứng dụng không thể mặc định đưa 16.000 token tài liệu vào prompt rồi yêu cầu model viết câu trả lời dài.
+Therefore, the context limit does not equal the maximum tokens available for documents. If a model has a 16,000-token limit, the application cannot naively put 16,000 tokens of documents into the prompt and ask the model to write a long response.
 
-Có thể mô hình hóa ngân sách:
+The budget can be modeled as:
 
 \[
 T_{request} = T_{input} + T_{reserved\_output}
 \]
 
-Trong đó:
+Where:
 
 \[
 T_{input} =
@@ -37,69 +37,69 @@ T_{system} + T_{question} + T_{history} +
 T_{context} + T_{format} + T_{tools} + T_{overhead}
 \]
 
-Để an toàn:
+For safety:
 
 \[
 T_{request} \leq T_{model\_limit} - T_{safety\_margin}
 \]
 
-Các thành phần không phải lúc nào cũng được provider tính giống nhau. Vì vậy, đây là mô hình ngân sách ở cấp ứng dụng; con số cuối cùng cần được đối chiếu với tokenizer và usage metadata của provider.
+Components are not always counted identically across providers. Accordingly, this is an application-level budget model; final numbers must be reconciled against the provider's tokenizer and usage metadata.
 
-## 2. Phân biệt context overflow, truncation và mất bằng chứng
+## 2. Distinguishing Context Overflow, Truncation, and Evidence Loss
 
-Ba hiện tượng này có liên quan nhưng cần chẩn đoán riêng.
+These three phenomena are related yet require separate diagnosis.
 
-| Hiện tượng | Dấu hiệu | Ý nghĩa |
+| Phenomenon | Symptom | Meaning |
 |---|---|---|
-| Context overflow | Request bị từ chối vì vượt giới hạn | Payload vượt giới hạn cứng hoặc giới hạn được cấu hình |
-| Input truncation | Request được chấp nhận nhưng một phần prompt không đến model | Một lớp trung gian hoặc ứng dụng đã cắt input |
-| Evidence loss | Prompt không chứa đủ đoạn hỗ trợ câu trả lời | Selector, chunking, ranking hoặc truncation đã loại bằng chứng |
-| Output truncation | Câu trả lời dừng giữa câu hoặc JSON không hoàn chỉnh | Output reservation hoặc max output quá thấp |
-| Context dilution | Bằng chứng có trong prompt nhưng bị chìm trong nhiều nội dung ít liên quan | Context quá rộng hoặc sắp xếp kém |
-| Position-related loss | Model bỏ qua thông tin nằm giữa một context dài | Khả năng sử dụng context phụ thuộc vị trí và nội dung |
+| Context overflow | Request is rejected for exceeding limits | Payload exceeds hard limit or configured limit |
+| Input truncation | Request succeeds, yet part of the prompt never reaches the model | An intermediary layer or application truncated the input |
+| Evidence loss | Prompt lacks enough passages to support the answer | Selector, chunking, ranking, or truncation dropped evidence |
+| Output truncation | Answer cuts off mid-sentence or JSON is incomplete | Output reservation or max output is too low |
+| Context dilution | Evidence exists in the prompt but is buried in irrelevant text | Context is too broad or poorly ordered |
+| Position-related loss | Model misses information sitting in the middle of a long context | Context utilization depends on position and content |
 
-Một request không báo lỗi vẫn có thể mất bằng chứng. Ví dụ, ứng dụng chủ động cắt chuỗi để vừa giới hạn token nhưng cắt mất đoạn chứa ngoại lệ. Đây là lỗi logic của context assembly, không phải lỗi kết nối model.
+A request that throws no error can still lose evidence. For instance, the application may proactively truncate a string to fit the token limit yet chop off the passage containing an exception. This is a context assembly logic bug, not a model connectivity failure.
 
-Cũng cần phân biệt model không sử dụng bằng chứng với bằng chứng không được đưa vào prompt. Muốn biết trường hợp nào xảy ra, phải lưu lại danh sách evidence được chọn và thống kê token trước khi gọi model.
+You must also distinguish the model failing to use evidence from the evidence never entering the prompt. To tell which occurred, record the selected evidence list and token statistics before calling the model.
 
-## 3. Dấu hiệu nhận biết trong câu trả lời và log
+## 3. Symptoms in Answers and Logs
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-- Câu trả lời đúng chủ đề nhưng bỏ qua một điều kiện hoặc ngoại lệ.
-- Mô hình trích dẫn một nguồn nhưng không nhắc đến đoạn có giới hạn áp dụng.
-- Câu trả lời chỉ dùng các tài liệu ở đầu danh sách.
-- Citation ID được tạo ở retrieval nhưng không xuất hiện trong prompt cuối.
-- JSON hoặc câu trả lời dài bị dừng giữa chừng.
-- Provider trả lỗi context length, maximum input tokens hoặc invalid request.
-- Token usage thấp bất thường so với lượng context dự kiến.
-- Số Document truy xuất cao nhưng số Document được đưa vào prompt rất thấp.
-- Context selector trả kết quả rỗng sau khi áp dụng budget.
-- Cùng một câu hỏi cho kết quả khác nhau khi thay đổi thứ tự các đoạn.
+- The answer addresses the right topic yet omits a condition or exception.
+- The model cites a source without mentioning the clause that limits applicability.
+- The answer relies only on documents near the top of the list.
+- A citation ID was produced during retrieval yet never appears in the final prompt.
+- JSON or a long answer cuts off mid-stream.
+- The provider returns a context length, maximum input tokens, or invalid request error.
+- Token usage is unusually low compared to expected context size.
+- Many documents are retrieved, yet very few enter the prompt.
+- The context selector returns empty after applying the budget.
+- The same question produces different answers when passage ordering changes.
 
-Không kết luận context overflow chỉ từ câu trả lời ngắn. Câu trả lời có thể ngắn vì model đã trả lời đủ, vì prompt yêu cầu ngắn hoặc vì retrieval chỉ tìm được một nguồn. Cần kết hợp provider error, token estimate, request metadata, context manifest và output finish reason nếu provider cung cấp.
+Do not conclude context overflow solely from a short answer. An answer can be short because the model answered concisely, the prompt requested brevity, or retrieval found only one source. Combine provider errors, token estimates, request metadata, context manifests, and output finish reasons when provided.
 
-## 4. Chẩn đoán theo từng lớp pipeline
+## 4. Diagnosing Layer by Layer Through the Pipeline
 
-Hãy lần theo dữ liệu từ retrieval tới lời gọi model:
+Trace data from retrieval through the model call:
 
 ~~~text
-Câu hỏi
+Question
    |
    v
-Retriever trả candidate Documents
+Retriever returns candidate Documents
    |
    v
 Filter / dedup / rerank
    |
    v
-Context selector theo token budget
+Context selector per token budget
    |
    v
-Prompt composer ghép system + history + context
+Prompt composer combines system + history + context
    |
    v
-Ước lượng token prompt cuối
+Estimate final prompt tokens
    |
    v
 ChatClient / provider
@@ -108,43 +108,43 @@ ChatClient / provider
 Generation response + usage metadata
 ~~~
 
-Ở mỗi bước cần lưu số lượng và định danh:
+At each checkpoint, record counts and identifiers:
 
-| Điểm kiểm tra | Dữ liệu cần quan sát |
+| Checkpoint | Data to Observe |
 |---|---|
-| Sau retrieval | Candidate count, document/chunk ID, score |
-| Sau ACL filter | Số item còn lại, lý do loại ở dạng mã |
-| Sau dedup/rerank | Số item duy nhất, thứ hạng và nguồn |
-| Sau context selection | Evidence ID được giữ và token estimate |
-| Sau prompt composition | Token của từng message và tổng input estimate |
-| Sau provider call | Input/output usage, finish reason, lỗi |
-| Sau generation | Claim coverage và citation validation |
+| After retrieval | Candidate count, document/chunk IDs, scores |
+| After ACL filter | Remaining item count, coded exclusion reasons |
+| After dedup/rerank | Unique item count, ranks, and sources |
+| After context selection | Retained evidence IDs and token estimate |
+| After prompt composition | Per-message tokens and total input estimate |
+| After provider call | Input/output usage, finish reason, errors |
+| After generation | Claim coverage and citation validation |
 
-Nếu candidate set có bằng chứng nhưng context selection loại bỏ nó, vấn đề nằm ở budget hoặc selection. Nếu candidate set chưa có bằng chứng, cần xử lý retrieval. Nếu prompt có bằng chứng nhưng model vẫn bỏ qua, cần kiểm tra cấu trúc prompt, thứ tự, độ dài, độ rõ ràng và khả năng suy luận của model.
+If the candidate set has the evidence yet context selection drops it, the issue lies in the budget or selection. If the candidate set lacks the evidence, fix retrieval. If the prompt includes the evidence yet the model still ignores it, inspect prompt structure, ordering, length, clarity, and model reasoning capability.
 
-## 5. Nguyên nhân thường gặp
+## 5. Common Causes
 
-Context overflow và evidence loss thường xuất phát từ một hoặc nhiều nguyên nhân:
+Context overflow and evidence loss commonly originate from one or more of the following:
 
-- Lấy top K cố định mà không ước lượng độ dài token.
-- Chỉ tính token của tài liệu, bỏ qua system prompt, history và tool schema.
-- Dùng tokenizer hoặc hệ số ước lượng không phù hợp model.
-- Lịch sử hội thoại tăng không giới hạn.
-- Chunk quá lớn hoặc overlap quá cao.
-- Nhiều chunk trùng nội dung cùng được đưa vào context.
-- Query expansion tạo nhiều nhánh retrieval nhưng không có giới hạn tổng.
-- Reranker xếp hạng toàn cục khiến một yêu cầu bằng chứng bị bỏ trống.
-- Truncation theo ký tự hoặc cắt phần cuối danh sách.
-- Prompt template thêm nội dung lặp qua nhiều advisor.
-- Dùng max output quá lớn, làm giảm ngân sách input.
-- Đưa cả metadata, debug trace hoặc source text không cần thiết vào prompt.
-- Thay model nhưng giữ nguyên budget của model cũ.
+- Taking a fixed top K without estimating token length.
+- Counting tokens only for documents while ignoring system prompt, history, and tool schemas.
+- Using a tokenizer or estimation ratio mismatched to the model.
+- Allowing conversation history to grow unbounded.
+- Chunks that are too large or overlap that is too high.
+- Including multiple duplicate-content chunks in context together.
+- Query expansion spawning many retrieval branches with no global cap.
+- Global reranker ranking leaving one evidence requirement unaddressed.
+- Character-based truncation or slicing off the end of the list.
+- Prompt templates adding repeated content across multiple advisors.
+- Setting max output too high, shrinking the input budget.
+- Dumping unnecessary metadata, debug traces, or raw source fields into the prompt.
+- Switching models while keeping the old model's budget.
 
-Cần xác định nguyên nhân gốc trước khi tăng context window hoặc giảm top K. Tăng giới hạn có thể làm request đắt hơn và chậm hơn nhưng không khắc phục được việc chọn sai bằng chứng.
+Identify the root cause before expanding the context window or shrinking top K. Raising limits can make requests more expensive and slower without fixing bad evidence selection.
 
-## 6. Tính token cho toàn bộ prompt
+## 6. Counting Tokens for the Entire Prompt
 
-Ngân sách phải được tính sau khi đã biết tất cả thành phần sẽ gửi tới model. Cách làm thực tế là chia ngân sách thành phần cố định và phần có thể co giãn.
+The budget must be computed once all components sent to the model are known. A practical method is splitting the budget into fixed and elastic parts.
 
 \[
 T_{context\_budget} =
@@ -152,45 +152,45 @@ T_{model\_limit} - T_{output} -
 T_{fixed\_input} - T_{margin}
 \]
 
-Trong đó fixed input gồm system instruction, câu hỏi, history được giữ, định dạng đầu ra và tool schema. Context budget là phần còn lại dành cho tài liệu.
+Here, fixed input covers system instructions, the question, retained history, output formatting, and tool schemas. Context budget is what remains for documents.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | Token dự kiến |
+| Component | Expected Tokens |
 |---|---:|
-| Giới hạn model | 16.000 |
-| Dự phòng output | 2.000 |
-| System và policy | 900 |
-| Câu hỏi hiện tại | 150 |
-| History | 1.400 |
-| Format và tool schema | 350 |
+| Model limit | 16,000 |
+| Output reservation | 2,000 |
+| System and policy | 900 |
+| Current question | 150 |
+| History | 1,400 |
+| Format and tool schemas | 350 |
 | Safety margin | 500 |
-| Ngân sách context còn lại | 10.700 |
+| Remaining context budget | 10,700 |
 
-Các giá trị chỉ nhằm minh họa cách tính. Không dùng một con số cố định cho mọi model hoặc mọi request. Prompt có thể thay đổi theo ngôn ngữ, lịch sử, số tool và cấu trúc đầu ra.
+These figures only illustrate the calculation. Never hardcode one fixed number for all models or all requests. Prompts vary with language, history, tool count, and output structure.
 
-Nếu ngân sách context âm hoặc bằng zero, không nên cố chọn một đoạn tài liệu bằng cách ép budget về một giá trị âm. Hãy rút gọn history theo policy, chọn prompt template gọn hơn hoặc trả trạng thái budget exceeded.
+If the context budget is negative or zero, do not try to force a document passage by clamping a negative budget. Condense history per policy, pick a leaner prompt template, or return a budget-exceeded state.
 
-## 7. Chọn tokenizer và ước lượng có sai số
+## 7. Choosing a Tokenizer and Accounting for Estimation Error
 
-Tokenization phụ thuộc model và provider. Đếm ký tự, số từ hoặc dùng tỷ lệ cố định như “4 ký tự bằng 1 token” chỉ là ước lượng thô và dễ sai với tiếng Việt, mã nguồn, JSON, URL, bảng và nội dung đa phương thức.
+Tokenization depends on the model and provider. Counting characters, counting words, or using a fixed heuristic like "4 characters per token" is only a rough estimate and easily errs on Vietnamese text, source code, JSON, URLs, tables, and multimodal content.
 
-Nên phân biệt:
+Distinguish between:
 
-- **Token estimate:** số token ước lượng trước request để lập ngân sách.
-- **Provider usage:** số token input/output provider báo sau request.
-- **Model limit:** giới hạn thực tế của model/API.
-- **Application limit:** giới hạn thấp hơn do ứng dụng đặt để kiểm soát chi phí và latency.
+- **Token estimate:** pre-request token count used for budgeting.
+- **Provider usage:** input/output token count reported by the provider after the request.
+- **Model limit:** actual model/API limit.
+- **Application limit:** a lower cap enforced by the application to control cost and latency.
 
-Ưu tiên tokenizer tương ứng model nếu có thể dùng. Nếu provider không cung cấp tokenizer phù hợp, tạo abstraction riêng và hiệu chỉnh bằng dữ liệu usage thực tế. Safety margin phải đủ để hấp thụ sai số ước lượng và overhead.
+Prefer the tokenizer matching the model whenever available. If the provider does not offer a suitable tokenizer, create an internal abstraction and calibrate it against real usage data. The safety margin must be large enough to absorb estimation error and overhead.
 
-Không nên dùng usage của một model để hiệu chỉnh trực tiếp cho model khác chỉ vì chúng có cùng context window danh nghĩa. Cách tokenize và cách tính overhead có thể khác.
+Do not use usage data from one model to calibrate another directly merely because they share the same nominal context window. Tokenization and overhead accounting may differ.
 
-## 8. Đo token theo message thay vì chỉ nối chuỗi
+## 8. Measuring Tokens by Message Rather Than Concatenated Strings
 
-Chat request thường có cấu trúc message với role, content và metadata. Một số provider tính thêm overhead cho mỗi message, tool definition hoặc structured output. Vì vậy, đếm token trên một chuỗi đã nối có thể thấp hơn payload thực tế.
+Chat requests typically use structured messages with roles, content, and metadata. Some providers add per-message, tool-definition, or structured-output overhead. Consequently, counting tokens on a flat concatenated string can undercount the actual payload.
 
-Một abstraction ứng dụng có thể là:
+An application abstraction might look like:
 
 ~~~java
 public interface PromptTokenEstimator {
@@ -204,186 +204,186 @@ public record PromptOptions(
 ) {}
 ~~~
 
-PromptTokenEstimator và PromptOptions là contract do ứng dụng định nghĩa. Implementation cần biết model/provider và cách biểu diễn message tương ứng. Không giả định số token của nội dung text bằng tổng token của request wire format.
+`PromptTokenEstimator` and `PromptOptions` are application-defined contracts. Implementations must understand the target model/provider and message representation. Do not assume text token count equals total wire-format request tokens.
 
-Khi dùng tool calling hoặc output schema, cần đưa các định nghĩa đó vào phép ước lượng nếu provider tính chúng vào context. Nếu estimator không hỗ trợ một loại payload, hãy dành margin bổ sung hoặc từ chối request có cấu trúc chưa được kiểm soát.
+When using tool calling or output schemas, include those definitions in the estimate if the provider counts them toward context. If the estimator does not support a payload type, reserve extra margin or reject uncontrolled payload structures.
 
-## 9. Đặt ngân sách trước khi chọn context
+## 9. Setting the Budget Before Selecting Context
 
-Không nên truy xuất top K lớn rồi cắt chuỗi sau cùng. Nên tính ngân sách trước khi chọn context để selector có thể tối ưu tập evidence ngay từ đầu.
+Do not retrieve a large top K and truncate the string at the very end. Compute the budget before selecting context so the selector can optimize the evidence set from the start.
 
-Quy trình:
+Workflow:
 
-1. Xây dựng phần prompt cố định.
-2. Ước lượng token của system, câu hỏi, history và format.
-3. Trừ output reservation và safety margin.
-4. Nhận context budget.
-5. Chọn các evidence item trong budget.
-6. Ghép prompt cuối và ước lượng lại.
-7. Nếu vượt, điều chỉnh selection theo policy và thử lại có giới hạn.
+1. Construct the fixed prompt components.
+2. Estimate tokens for system, question, history, and format.
+3. Subtract output reservation and safety margin.
+4. Obtain the context budget.
+5. Select evidence items within that budget.
+6. Compose the final prompt and re-estimate.
+7. If over budget, adjust selection per policy and retry with a bounded attempt cap.
 
-Việc ước lượng lại ở bước 6 rất quan trọng vì citation label, separator, tiêu đề nguồn và format có thể làm tăng token. Không được coi tổng token của các chunk là tổng token chính xác của prompt cuối.
+Re-estimating at step 6 is vital because citation labels, separators, source titles, and formatting add tokens. Never treat the sum of chunk tokens as the exact token count of the final prompt.
 
-## 10. Dùng evidence-aware selection thay cho cắt tùy tiện
+## 10. Using Evidence-Aware Selection Instead of Arbitrary Truncation
 
-Selector nên tối ưu khả năng trả lời câu hỏi trong ngân sách, thay vì chỉ giữ các đoạn có điểm similarity cao nhất.
+The selector should optimize answerability within budget rather than simply keeping the highest-similarity passages.
 
-Mỗi câu hỏi có thể được phân rã thành các yêu cầu bằng chứng (evidence requirements). Ví dụ:
+Each question can be decomposed into evidence requirements. For example:
 
-| Requirement | Nội dung cần hỗ trợ |
+| Requirement | Supporting Content Needed |
 |---|---|
-| R1 | Điều kiện áp dụng |
-| R2 | Ngoại lệ |
-| R3 | Người hoặc vai trò phê duyệt |
-| R4 | Thời hạn xử lý |
+| R1 | Applicability conditions |
+| R2 | Exceptions |
+| R3 | Approver person or role |
+| R4 | Processing SLA / deadline |
 
-Một candidate Document có thể hỗ trợ một hoặc nhiều requirement. Selector cần giữ tối thiểu bằng chứng cho từng phần quan trọng khi có thể, sau đó dùng ngân sách còn lại cho các đoạn bổ sung.
+A candidate `Document` may support one or more requirements. The selector should retain at least minimal evidence for each critical part whenever possible, then spend remaining budget on supplemental passages.
 
-Có thể chấm candidate theo nhiều yếu tố:
+Candidates can be scored across multiple factors:
 
-- Relevance với câu hỏi và requirement.
-- Authority và effective date của nguồn.
-- Coverage mà đoạn đó đóng góp.
-- Độ mới so với các đoạn đã chọn.
+- Relevance to the question and requirement.
+- Source authority and effective date.
+- Coverage contributed by the passage.
+- Novelty relative to already-selected passages.
 - Token cost.
 - Citation completeness.
-- Quan hệ phụ thuộc với chunk lân cận.
+- Dependency on neighboring chunks.
 
-Điểm similarity không chứng minh đoạn đó có thẩm quyền hoặc đủ hỗ trợ claim. Với tài liệu chính sách, cần xét version và phạm vi áp dụng.
+Similarity scores do not prove a passage is authoritative or sufficient to support a claim. For policy documents, check version and applicability scope.
 
-## 11. Ví dụ chọn bằng chứng trong ngân sách
+## 11. Example of Selecting Evidence Within Budget
 
-Giả sử câu hỏi cần ba nội dung: điều kiện hoàn tiền, vai trò phê duyệt và SLA. Retrieval trả về:
+Suppose a question needs three pieces of content: refund conditions, approval role, and SLA. Retrieval returns:
 
-| Chunk | Nội dung | Token | Requirement |
+| Chunk | Content | Tokens | Requirement |
 |---|---|---:|---|
-| C1 | Quy trình gửi yêu cầu | 500 | R1 một phần |
-| C2 | Ngoại lệ sản phẩm lỗi | 350 | R1 |
-| C3 | Vai trò phê duyệt ngoại lệ | 280 | R2 |
-| C4 | SLA xử lý | 300 | R3 |
-| C5 | FAQ chung lặp lại quy trình | 450 | Không thêm coverage |
-| C6 | Ví dụ cũ hết hiệu lực | 250 | Không dùng |
+| C1 | Submission procedure | 500 | Partial R1 |
+| C2 | Defective product exception | 350 | R1 |
+| C3 | Exception approval role | 280 | R2 |
+| C4 | Processing SLA | 300 | R3 |
+| C5 | General FAQ repeating procedure | 450 | Adds no coverage |
+| C6 | Deprecated old example | 250 | Do not use |
 
-Nếu context budget là 1.200 token, chọn C2, C3, C4 và có thể C1 nếu cần làm rõ quy trình. Chọn C1, C5 và C6 chỉ vì chúng có similarity cao sẽ làm mất bằng chứng cho R2 hoặc R3.
+If the context budget is 1,200 tokens, pick C2, C3, C4, and optionally C1 if procedure clarity is needed. Picking C1, C5, and C6 merely because they have high similarity scores loses evidence for R2 or R3.
 
-Selector nên ghi lại lý do giữ hoặc loại từng candidate. Điều này giúp điều tra vì sao một claim không được hỗ trợ sau generation.
+The selector should log why each candidate was kept or dropped. This helps investigate why a claim lacked support after generation.
 
-## 12. Giữ nguyên ranh giới chunk và citation
+## 12. Preserving Chunk Boundaries and Citations
 
-Khi cắt context, không nên cắt tùy ý giữa câu, bảng hoặc điều khoản. Một đoạn có thể chứa mệnh đề chính ở đầu và điều kiện ngoại lệ ở cuối. Cắt mất phần cuối có thể đảo nghĩa.
+When trimming context, never slice arbitrarily mid-sentence, mid-table, or mid-clause. A paragraph may state the main rule at the beginning and an exception at the end. Slicing off the tail can invert the meaning.
 
-Ví dụ:
+Example:
 
 ~~~text
-Yêu cầu truy cập được phê duyệt trong vòng 2 ngày làm việc,
-trừ trường hợp quyền truy cập production cần phê duyệt bổ sung
-của Security Owner.
+Access requests are approved within 2 business days,
+except for production access which requires additional approval
+from the Security Owner.
 ~~~
 
-Nếu chỉ giữ câu đầu, câu trả lời có thể bỏ sót điều kiện production. Vì vậy:
+Keeping only the first sentence makes the answer omit the production condition. Therefore:
 
-- Ưu tiên chọn chunk đã được tạo theo ranh giới nội dung.
-- Giữ chunk lân cận khi cần để hiểu điều kiện hoặc tham chiếu.
-- Không tách bảng khỏi tiêu đề và đơn vị.
-- Giữ citation label cùng source version.
-- Nếu phải rút gọn, đánh dấu đó là excerpt và giữ locator tới nguồn.
-- Không tạo citation cho phần nội dung đã bị loại khỏi prompt.
+- Prefer selecting chunks already aligned to content boundaries.
+- Keep neighboring chunks when needed to understand conditions or cross-references.
+- Never split tables from their headers and units.
+- Keep citation labels paired with source versions.
+- If shortening is unavoidable, mark it as an excerpt and preserve source locators.
+- Never emit citations for content that was dropped from the prompt.
 
-Citation metadata có thể tiêu tốn token nhưng không nên bỏ nếu ứng dụng yêu cầu dẫn nguồn. Hãy rút gọn format citation, không loại bỏ định danh nguồn cần thiết.
+Citation metadata consumes tokens, yet should not be omitted when the application requires grounding. Compact the citation format rather than dropping essential source identifiers.
 
-## 13. Tránh mất bằng chứng do vị trí trong context
+## 13. Avoiding Position-Related Evidence Loss in Context
 
-Một prompt dài có thể chứa bằng chứng nhưng model không sử dụng tốt mọi vị trí. Hiệu quả có thể thay đổi theo độ dài, cấu trúc và vị trí của đoạn liên quan.
+A long prompt may contain the evidence while the model fails to use all positions equally well. Effectiveness can vary with length, structure, and where relevant passages sit.
 
-Một số cách giảm rủi ro:
+Ways to mitigate the risk:
 
-- Nhóm evidence theo requirement hoặc chủ đề.
-- Đặt hướng dẫn trả lời và câu hỏi rõ ràng.
-- Tránh chèn quá nhiều nội dung không liên quan giữa các đoạn hỗ trợ.
-- Giữ nguồn có thẩm quyền và điều kiện quan trọng dễ nhận biết.
-- Dùng tiêu đề ngắn cho từng nguồn.
-- Không lặp nguyên văn cùng một chunk nhiều lần.
-- Kiểm thử thứ tự evidence trên tập query chuẩn.
+- Group evidence by requirement or topic.
+- State answer instructions and the question clearly.
+- Avoid inserting excessive irrelevant text between supporting passages.
+- Keep authoritative sources and key conditions prominent.
+- Use short headers for each source.
+- Never repeat the exact same chunk verbatim multiple times.
+- Test evidence ordering against a standard query suite.
 
-Không có một quy tắc thứ tự duy nhất đúng cho mọi model. Có thể thử đặt evidence quan trọng ở đầu hoặc nhóm theo câu hỏi con, nhưng phải đo trên model thực tế. Đừng coi việc đưa đoạn quan trọng xuống cuối luôn là tốt hơn hoặc xấu hơn.
+No single ordering rule fits every model. You can test putting critical evidence first or grouping by subquestion, but measure on the actual model. Never assume putting important passages at the end is universally better or worse.
 
-## 14. Rút gọn history trước khi hy sinh evidence
+## 14. Condensing History Before Sacrificing Evidence
 
-Trong conversational RAG, lịch sử có thể chiếm phần lớn ngân sách. Trước khi loại tài liệu hỗ trợ câu trả lời hiện tại, hãy xem history nào thực sự cần thiết.
+In conversational RAG, history can consume most of the budget. Before dropping documents that support the current answer, examine which history turns are truly needed.
 
-Một thứ tự xử lý có thể là:
+A reasonable order of operations:
 
-1. Giữ câu hỏi hiện tại nguyên vẹn.
-2. Giữ các lượt gần nhất có liên quan trực tiếp.
-3. Giữ thực thể, điều kiện và tham chiếu cần để hiểu câu hỏi.
-4. Rút gọn các lượt cũ thành summary có cấu trúc nếu đã kiểm chứng.
-5. Loại các lượt không liên quan.
-6. Sau đó mới điều chỉnh context tài liệu theo budget.
+1. Keep the current question intact.
+2. Keep the most recent turns directly relevant to it.
+3. Keep entities, conditions, and references required to understand the question.
+4. Condense older turns into a verified structured summary.
+5. Drop irrelevant turns.
+6. Only then adjust document context to fit the budget.
 
-Không nên tóm tắt history bằng cách bỏ phủ định, con số, đơn vị, mốc thời gian hoặc điều kiện đang có hiệu lực. Nếu summary không đủ để giải quyết tham chiếu như “trường hợp thứ hai”, nên hỏi người dùng làm rõ.
+Never summarize history by dropping negations, numbers, units, timestamps, or active conditions. If the summary is insufficient to resolve a reference like "the second case", ask the user for clarification.
 
-Summary là dữ liệu dẫn xuất và có thể sai. Cần giữ conversation ID, thời điểm và nguồn lượt hội thoại; không trộn history giữa các người dùng hoặc tenant.
+A summary is derived data and can be wrong. Keep conversation ID, timestamp, and turn provenance; never mix history across users or tenants.
 
-## 15. Khi nào nên chia nhỏ tài liệu hoặc thay đổi chunking?
+## 15. When Should You Split Documents Smaller or Change Chunking?
 
-Nếu chunk quá lớn, một đoạn chứa nhiều nội dung không liên quan và tốn nhiều token. Nếu chunk quá nhỏ, điều kiện, định nghĩa hoặc ngoại lệ có thể bị tách rời.
+If chunks are too large, a single passage carries irrelevant content and wastes tokens. If chunks are too small, conditions, definitions, or exceptions get split apart.
 
-Dấu hiệu chunking chưa phù hợp:
+Signs chunking is poorly tuned:
 
-- Context bị chiếm bởi nhiều câu không hỗ trợ câu hỏi.
-- Các đoạn chứa đại từ hoặc tham chiếu nhưng thiếu phần giải thích.
-- Một claim quan trọng luôn bị tách khỏi điều kiện đi kèm.
-- Nhiều chunk gần giống nhau do overlap quá lớn.
-- Citation không xác định được trang hoặc section.
-- Selector phải cắt nhiều chunk thêm lần nữa mới vừa budget.
+- Context is filled with sentences irrelevant to the question.
+- Passages contain pronouns or references without their explanation.
+- A key claim is consistently separated from its accompanying conditions.
+- Many chunks look nearly identical due to excessive overlap.
+- Citations cannot identify the page or section.
+- The selector has to re-cut many chunks just to fit the budget.
 
-Có thể thử thay đổi chunk size, overlap, separator hoặc semantic chunking, nhưng phải đánh giá lại recall, precision, evidence coverage và token cost. Không chọn chunk size chỉ theo một con số token cố định mà bỏ qua cấu trúc tài liệu.
+You can adjust chunk size, overlap, separators, or semantic chunking, but must re-evaluate recall, precision, evidence coverage, and token cost. Never pick a chunk size purely from one fixed token count while ignoring document structure.
 
-Trong Spring AI, **TokenTextSplitter** có thể hỗ trợ chia tài liệu theo kích thước token và các tùy chọn liên quan. Tuy nhiên, chia tài liệu khi ingestion không thay thế việc tính ngân sách prompt cuối: system prompt, history, citation và output reservation vẫn cần được tính riêng.
+In Spring AI, **TokenTextSplitter** supports splitting documents by token size and related options. However, splitting documents during ingestion does not replace final prompt budgeting: system prompts, history, citations, and output reservations still need separate accounting.
 
-## 16. Giới hạn top K và fan-out retrieval
+## 16. Limiting Top K and Fan-Out Retrieval
 
-Top K quá lớn làm tăng candidate pool và chi phí rerank; top K quá nhỏ có thể bỏ lỡ bằng chứng. Cần chọn K theo loại câu hỏi và ngân sách.
+A `topK` that is too large inflates the candidate pool and reranking cost; a `topK` that is too small misses evidence. Choose K based on question type and budget.
 
-Với query expansion hoặc multi-query retrieval, số ứng viên có thể tăng theo số truy vấn:
+With query expansion or multi-query retrieval, candidate counts can scale with query count:
 
 \[
 N_{candidates} \approx K \times N_{queries}
 \]
 
-Đây chỉ là ước lượng trước dedup. Nếu mỗi câu hỏi sinh nhiều truy vấn, cần có giới hạn tổng candidate, tổng token và concurrency.
+This is only a pre-dedup estimate. If each question spawns multiple queries, enforce limits on total candidates, total tokens, and concurrency.
 
-Có thể:
+You can:
 
-- Dùng K nhỏ cho vòng đầu.
-- Chạy truy vấn con độc lập song song trong giới hạn.
-- Dedup theo document/chunk ID trước rerank.
-- Dùng reranker để xếp hạng tập đã giới hạn.
-- Chỉ mở rộng retrieval khi có requirement chưa được hỗ trợ.
-- Dừng khi vòng mới không tăng evidence coverage.
+- Use a smaller K for the initial pass.
+- Run independent sub-queries in parallel within bounds.
+- Deduplicate by document/chunk ID before reranking.
+- Use a reranker to rank the bounded pool.
+- Expand retrieval only when a requirement remains unsupported.
+- Stop when a new pass adds no evidence coverage.
 
-Không nên giảm K toàn cục để xử lý một loại query dài. Có thể dùng policy budget theo use case, miễn là có giới hạn trên và được kiểm thử.
+Do not reduce K globally just to handle one long query type. Use per-use-case budget policies as long as upper bounds exist and are tested.
 
-## 17. Tích hợp với Spring AI
+## 17. Integrating with Spring AI
 
-Spring AI cung cấp **ChatClient**, **PromptTemplate**, **Document**, các document transformer và abstraction **VectorStore**. Ứng dụng có thể dùng các thành phần này để tạo prompt và truy xuất, đồng thời xây dựng lớp điều phối ngân sách riêng ở cấp use case.
+Spring AI provides **ChatClient**, **PromptTemplate**, **Document**, document transformers, and the **VectorStore** abstraction. Applications can use these components for prompt building and retrieval while adding a dedicated budget-orchestration layer at the use-case level.
 
-Nên phân tách:
+Separate responsibilities clearly:
 
-- **PromptComposer:** ghép system, user, history, context và citation.
-- **TokenEstimator:** ước lượng token theo model/provider.
-- **ContextBudgeter:** tính phần token dành cho tài liệu.
-- **EvidenceSelector:** chọn Document/chunk theo coverage và token cost.
-- **ContextManifest:** lưu ID các đoạn đã chọn và lý do.
-- **ChatModelGateway:** gửi request và thu thập usage/error metadata.
+- **PromptComposer:** assembles system, user, history, context, and citations.
+- **TokenEstimator:** estimates tokens per model/provider.
+- **ContextBudgeter:** calculates the token share available for documents.
+- **EvidenceSelector:** selects `Document`/chunks by coverage and token cost.
+- **ContextManifest:** records selected passage IDs and rationale.
+- **ChatModelGateway:** dispatches the request and collects usage/error metadata.
 
-Các interface này là contract do ứng dụng định nghĩa, không phải API chuẩn bắt buộc của Spring AI. Chúng giúp kiểm thử từng phần mà không phải gọi model thật trong mọi unit test.
+These interfaces are application-defined contracts, not mandatory Spring AI APIs. They allow testing each piece without calling a real model in every unit test.
 
-Nếu dùng **RetrievalAugmentationAdvisor**, cần xác định context nào thực sự được advisor đưa vào generation. Nếu ứng dụng thêm selector hoặc prompt composer riêng, hãy lưu context cuối ở orchestration state để dùng cho logging, citation validation và evaluation.
+If using **RetrievalAugmentationAdvisor**, verify which context the advisor actually passes into generation. If the application adds its own selector or prompt composer, store the final context in orchestration state for logging, citation validation, and evaluation.
 
-## 18. Ví dụ thiết kế budget và selector
+## 18. Example Budget and Selector Design
 
-Một cấu trúc ứng dụng có thể biểu diễn ngân sách:
+An application structure can model the budget:
 
 ~~~java
 public record ContextBudget(
@@ -414,7 +414,7 @@ public record SelectedContext(
 ) {}
 ~~~
 
-Selector có thể chọn candidate theo requirement coverage trước, rồi dùng relevance và authority để giải quyết các lựa chọn còn lại. Cần tránh greedy selection đơn giản nếu một đoạn có thể hỗ trợ nhiều requirement và có giá trị cao hơn tổng các đoạn riêng lẻ.
+The selector can pick candidates by requirement coverage first, then use relevance and authority to break remaining ties. Avoid naive greedy selection if one passage supports multiple requirements and offers greater value than individual snippets combined.
 
 Pseudo-code:
 
@@ -452,13 +452,13 @@ SelectedContext select(
 }
 ~~~
 
-Đây là mã minh họa logic, không phải implementation tối ưu hoặc API Spring AI. Trong production, cần kiểm tra lại tổng token sau khi thêm citation và separator, đồng thời đánh giá authority, version, ACL và mối liên hệ giữa các chunk. Nếu không đủ coverage, trả trạng thái thiếu evidence thay vì giả định đã đủ vì selector đã hết candidate.
+This is illustrative logic, not an optimal implementation or a Spring AI API. In production, re-check total tokens after adding citations and separators, and evaluate authority, version, ACLs, and inter-chunk dependencies. If coverage is insufficient, return an insufficient-evidence status rather than assuming sufficiency just because the selector ran out of candidates.
 
-## 19. Ước lượng lại prompt cuối trước khi gọi model
+## 19. Re-Estimating the Final Prompt Before Calling the Model
 
-Sau khi selector trả context, PromptComposer vẫn có thể thêm token qua tiêu đề, source locator, history, schema hoặc hướng dẫn bổ sung.
+After the selector returns context, `PromptComposer` may still add tokens via headers, source locators, history, schemas, or extra instructions.
 
-Một service có thể thực hiện:
+A service might execute:
 
 ~~~java
 PromptMessages messages = promptComposer.compose(
@@ -485,247 +485,247 @@ ChatResponse response = chatClient.prompt()
     .chatResponse();
 ~~~
 
-PromptMessages, tokenEstimator, modelConfiguration và PromptBudgetExceededException là các abstraction minh họa của ứng dụng. Cách chuyển message sang ChatClient cần điều chỉnh theo phiên bản Spring AI đang dùng.
+`PromptMessages`, `tokenEstimator`, `modelConfiguration`, and `PromptBudgetExceededException` are illustrative application abstractions. How messages are passed to `ChatClient` must be adapted to the exact Spring AI version in use.
 
-Nếu prompt vượt budget, không nên cắt chuỗi cuối cùng trong adapter mà không cập nhật context manifest. Hãy quay lại selector, giảm thành phần có thể co giãn theo policy, dựng lại prompt và ước lượng lại. Đặt số lần điều chỉnh tối đa để tránh vòng lặp không kết thúc.
+If the prompt exceeds budget, do not slice the final string inside the adapter without updating the context manifest. Return to the selector, trim elastic components per policy, recompose the prompt, and re-estimate. Cap adjustment iterations to prevent unbounded loops.
 
-## 20. Phân biệt input overflow với output bị cắt
+## 20. Distinguishing Input Overflow from Output Truncation
 
-Không phải mọi lỗi “response bị thiếu” đều do context đầu vào quá dài.
+Not every "incomplete response" error comes from an overly long input context.
 
-| Dấu hiệu | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| Provider từ chối trước generation | Input vượt giới hạn | Error code và estimated input |
-| Response dừng giữa câu | Output token limit hoặc finish reason | Max output và provider usage |
-| JSON thiếu dấu đóng | Output reservation thấp hoặc schema quá dài | Completion token và structured output |
-| Câu trả lời bỏ đoạn giữa context | Context dilution hoặc position effect | Prompt manifest và evidence order |
-| Citation được nhắc nhưng không có source ID | Citation metadata bị cắt hoặc prompt không đưa vào | Context manifest |
-| Model trả lời chung chung | Evidence không có trong prompt hoặc instruction yếu | Candidate vs selected context |
+| Provider rejects before generation | Input exceeds limit | Error code and estimated input |
+| Response cuts off mid-sentence | Output token limit or finish reason | Max output and provider usage |
+| JSON missing closing braces | Low output reservation or long schema | Completion tokens and structured output |
+| Answer skips middle of context | Context dilution or position effect | Prompt manifest and evidence order |
+| Citation mentioned without source ID | Citation metadata truncated or omitted by prompt | Context manifest |
+| Model gives a generic answer | Evidence absent from prompt or weak instructions | Candidates vs. selected context |
 
-Nếu provider trả finish reason như length/max tokens, xử lý output budget. Nếu provider báo input length exceeded, xử lý input budget. Không giảm context khi thực tế vấn đề là output reservation quá thấp; điều đó có thể làm mất bằng chứng mà không giải quyết đúng nguyên nhân.
+If the provider returns a finish reason like `length`/`max_tokens`, adjust the output budget. If the provider reports input length exceeded, adjust the input budget. Do not shrink context when the real issue is an under-provisioned output reservation; doing so can drop evidence without fixing the cause.
 
-## 21. Khi nào nên tóm tắt, khi nào nên loại bỏ?
+## 21. When to Summarize vs. When to Drop
 
-Tóm tắt có thể giảm token nhưng tạo ra một lớp dữ liệu dẫn xuất có nguy cơ bỏ mất chi tiết.
+Summarization can save tokens, yet introduces a derived data layer that risks losing details.
 
-Có thể tóm tắt:
+Safe to summarize:
 
-- History dài nhưng có cấu trúc và cần giữ ý định hội thoại.
-- Tài liệu nền chỉ cung cấp bối cảnh chung.
-- Các đoạn lặp có thể hợp nhất mà không mất điều kiện.
-- Kết quả phân tích trung gian đã được kiểm chứng và có provenance.
+- Long structured history needed to preserve conversational intent.
+- Background documents providing only general context.
+- Repeated passages that can be consolidated without losing conditions.
+- Verified intermediate analysis results with provenance.
 
-Nên giữ nguyên hoặc truy xuất lại:
+Preserve verbatim or re-retrieve:
 
-- Con số, đơn vị, ngưỡng và ngày hiệu lực.
-- Điều kiện, ngoại lệ và phủ định.
-- Quy tắc có thẩm quyền hoặc ràng buộc pháp lý.
-- Bằng chứng cần trích dẫn nguyên văn.
-- Nội dung có thể thay đổi nghĩa khi diễn đạt lại.
-- Các claim quan trọng mà summary chưa được kiểm chứng.
+- Numbers, units, thresholds, and effective dates.
+- Conditions, exceptions, and negations.
+- Authoritative rules or legal obligations.
+- Evidence requiring verbatim quotation.
+- Content whose meaning shifts when paraphrased.
+- Critical claims where the summary has not been verified.
 
-Một summary nên lưu source references và version. Nếu summary được dùng làm context, cần đánh giá nó như một evidence artifact riêng; không coi bản tóm tắt là nguồn gốc có thẩm quyền cao hơn tài liệu gốc.
+A summary should preserve source references and versions. If a summary enters context, evaluate it as a separate evidence artifact; never treat a summary as carrying higher authority than the source document.
 
-## 22. Xử lý khi không thể giữ đủ bằng chứng
+## 22. Handling Cases Where Enough Evidence Cannot Fit
 
-Có những câu hỏi yêu cầu nhiều bằng chứng hơn khả năng context hiện tại. Không nên ép tất cả vào prompt hoặc âm thầm bỏ các phần còn thiếu.
+Some questions demand more evidence than the current context window can hold. Never cram everything into the prompt or silently omit the missing pieces.
 
-Các lựa chọn:
+Options:
 
-- Trả lời từng phần đã được hỗ trợ và nêu rõ phần thiếu.
-- Chia câu hỏi thành các bước generation có kiểm soát, giữ kết quả trung gian kèm citation.
-- Dùng iterative retrieval để tìm nguồn chính xác hơn và loại nội dung nhiễu.
-- Hỏi người dùng thu hẹp phạm vi.
-- Dùng model có context window lớn hơn nếu policy và chi phí cho phép.
-- Abstain khi thiếu bằng chứng bắt buộc.
+- Answer the supported parts and explicitly note what is missing.
+- Split the question into controlled generation steps, retaining intermediate results with citations.
+- Use iterative retrieval to find more targeted sources and drop noisy content.
+- Ask the user to narrow the scope.
+- Use a model with a larger context window if policy and cost permit.
+- Abstain when mandatory evidence is missing.
 
-Với câu hỏi nhiều phần, có thể tạo câu trả lời theo từng requirement rồi hợp nhất. Tuy nhiên, phải giữ nguồn cho từng claim và tránh để bước hợp nhất tạo ra kết luận mới không có bằng chứng.
+For multi-part questions, you can generate answers per requirement and then synthesize. However, preserve sources for every claim and prevent the synthesis step from inventing unsupported conclusions.
 
-## 23. Bảo vệ ACL khi chọn và cắt context
+## 23. Protecting ACLs When Selecting and Trimming Context
 
-Token selector không được làm suy yếu kiểm soát truy cập. Candidate set phải được lọc ACL trước khi đi vào prompt composer hoặc model evaluator.
+The token selector must never weaken access control. Candidate sets must undergo ACL filtering before reaching the prompt composer or model evaluator.
 
-Cần bảo đảm:
+Ensure:
 
-- Tenant và principal lấy từ security context đã xác thực.
-- ACL filter được áp dụng ở retriever hoặc tầng kiểm soát server.
-- Selector chỉ nhận các candidate đã được phép sử dụng.
-- Cache key có security scope và policy version.
-- Context manifest không tiết lộ metadata ngoài quyền.
-- Khi ACL thay đổi, request đang chạy được kiểm tra lại theo policy.
-- Citation chỉ trỏ tới nguồn người dùng có quyền xem.
+- Tenant and principal come from the authenticated security context.
+- ACL filters are enforced in the retriever or server control layer.
+- The selector receives only already-authorized candidates.
+- Cache keys include security scope and policy version.
+- Context manifests never expose unauthorized metadata.
+- When ACLs change, in-flight requests are re-checked per policy.
+- Citations point only to sources the user is allowed to view.
 
-Không dùng việc “cắt context cho vừa” để thay cho ACL. Nếu context budget khiến một đoạn bị loại, đó là quyết định lựa chọn bằng chứng; nếu ACL loại đoạn, đó là quyết định quyền truy cập. Cần giữ hai lý do riêng trong trace để tránh chẩn đoán sai.
+Never use "trimming context to fit" as a substitute for ACLs. When the context budget excludes a passage, that is an evidence-selection decision; when an ACL excludes a passage, that is an access-control decision. Keep both reasons distinct in traces to avoid misdiagnosis.
 
-## 24. Quan sát token và context trong production
+## 24. Observing Tokens and Context in Production
 
-Các metric nên được ghi theo request và model version:
+Metrics to record per request and model version:
 
-- Model ID và context limit cấu hình.
-- Estimated input token và reserved output.
+- Model ID and configured context limit.
+- Estimated input tokens and reserved output.
 - Provider-reported input/output usage.
-- Safety margin và budget còn lại.
-- Candidate count và selected count.
-- Token estimate theo system, history, context, format và tool.
-- Số chunk bị loại theo từng lý do.
-- Evidence requirement coverage trước và sau selection.
-- Context truncation count và loại truncation.
-- Provider error/finish reason.
-- Output completeness và citation validation.
-- Latency, retry và cost.
+- Safety margin and remaining budget.
+- Candidate count and selected count.
+- Token estimates across system, history, context, format, and tools.
+- Count of dropped chunks by reason.
+- Evidence requirement coverage before and after selection.
+- Context truncation count and truncation type.
+- Provider errors and finish reasons.
+- Output completeness and citation validation.
+- Latency, retries, and cost.
 
-Không cần log toàn bộ prompt hoặc tài liệu nhạy cảm. Có thể ghi document/chunk ID được bảo vệ, hash, số token, source version và selection reason. Nếu cần payload phục vụ điều tra, phải tuân theo quyền truy cập, retention và redaction policy.
+There is no need to log full prompts or sensitive documents. Log protected document/chunk IDs, hashes, token counts, source versions, and selection reasons. If payloads are ever needed for investigation, enforce strict access controls, retention, and redaction policies.
 
-Một trace hữu ích cần cho phép trả lời: retrieval đã tìm thấy gì, selector đã bỏ gì, prompt cuối chứa những gì, provider nhận bao nhiêu token và vì sao một evidence requirement không được hỗ trợ.
+A useful trace should answer: what retrieval found, what the selector dropped, what the final prompt contained, how many tokens the provider received, and why an evidence requirement went unsupported.
 
-## 25. Phân biệt lỗi token estimator với lỗi provider
+## 25. Distinguishing Token Estimator Bugs from Provider Errors
 
-Nếu estimator báo prompt nằm trong giới hạn nhưng provider từ chối, có thể do:
+If the estimator reports the prompt fits within limits yet the provider rejects it, possible causes include:
 
-- Tokenizer không khớp model.
-- Provider tính thêm message/tool overhead.
-- Request chứa hình ảnh hoặc payload đa phương thức.
-- Tool schema hoặc response format chưa được tính.
-- Model alias trỏ tới revision có giới hạn khác.
-- Provider có giới hạn riêng thấp hơn model context window.
-- Một advisor thêm message sau bước estimate.
+- Tokenizer mismatch for the model.
+- Provider adds extra message/tool overhead.
+- Request includes images or multimodal payloads.
+- Tool schemas or response formats were omitted from estimation.
+- Model alias points to a revision with a different limit.
+- Provider imposes a cap lower than the model's nominal context window.
+- An advisor appends messages after the estimation step.
 
-Khi gặp trường hợp này:
+When this happens:
 
-1. Ghi model/provider và cấu hình thực tế.
-2. Thu thập usage hoặc error details được phép lưu.
-3. So sánh prompt estimate với provider-reported usage.
-4. Kiểm tra mọi advisor và middleware sau bước estimate.
-5. Tăng safety margin tạm thời nếu cần để phục hồi dịch vụ.
-6. Cập nhật estimator bằng dữ liệu đo và regression test.
+1. Record the actual model/provider and effective configuration.
+2. Collect permitted usage or error details.
+3. Compare prompt estimates against provider-reported usage.
+4. Inspect every advisor and middleware running after estimation.
+5. Temporarily raise the safety margin if needed to restore service.
+6. Update the estimator using measured data and add regression tests.
 
-Không tăng margin vô hạn để che lỗi. Cần tìm thành phần chưa được tính hoặc khác biệt tokenizer để sửa đúng.
+Never inflate the margin indefinitely to mask a bug. Find the unaccounted component or tokenizer discrepancy and fix it properly.
 
-## 26. Kiểm thử các trường hợp biên
+## 26. Testing Edge Cases
 
-Bộ test nên bao phủ:
+The test suite should cover:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Prompt nhỏ hơn budget | Được gửi |
-| Prompt đúng ngưỡng | Xử lý theo quy tắc inclusive/exclusive đã định |
-| Vượt một token | Selector điều chỉnh hoặc từ chối rõ ràng |
-| Fixed input đã vượt limit | Không thêm context |
-| History quá dài | Rút gọn theo policy và giữ câu hỏi hiện tại |
-| Chunk quá dài | Bỏ/chia lại theo ranh giới, giữ source locator |
-| Evidence quan trọng ở cuối | Không bị cắt mù quáng |
-| Nhiều chunk trùng | Dedup trước khi tính context |
-| Một requirement không có evidence | Đánh dấu thiếu, không giả vờ đủ |
-| Tool schema lớn | Được tính vào estimate |
-| Estimator không hỗ trợ payload | Fail closed hoặc dùng margin đã kiểm chứng |
-| Provider trả input-too-long | Ghi nhận đúng lỗi và không lặp retry vô ích |
-| Provider trả output-length | Điều chỉnh output budget |
-| ACL loại hết candidate | Không gọi model với dữ liệu bị từ chối |
+| Prompt under budget | Dispatched |
+| Prompt at exact threshold | Handled per defined inclusive/exclusive rule |
+| Over by one token | Selector adjusts or rejects explicitly |
+| Fixed input already exceeds limit | No context added |
+| History too long | Condensed per policy while keeping current question |
+| Chunk too long | Dropped or re-split on boundaries while preserving source locator |
+| Critical evidence at the end | Not blindly truncated |
+| Many duplicate chunks | Deduplicated prior to context budgeting |
+| One requirement lacks evidence | Flagged as missing, never pretended sufficient |
+| Large tool schema | Included in token estimation |
+| Estimator does not support payload | Fails closed or applies a verified margin |
+| Provider returns input-too-long | Logs accurate error without futile retries |
+| Provider returns output-length | Output budget adjusted |
+| ACL excludes all candidates | Model is never called with rejected data |
 
-Các test xác định nên dùng tokenizer giả lập hoặc estimator fixture để kiểm tra logic ngân sách. Integration test dùng provider thật cần giới hạn số lượng và theo dõi chi phí.
+Deterministic tests should use a mock tokenizer or estimator fixture to verify budget logic. Integration tests against live providers should be limited in count and cost-monitored.
 
-## 27. Kiểm thử bảo toàn bằng chứng
+## 27. Testing Evidence Preservation
 
-Ngoài kiểm thử token count, cần kiểm tra các bất biến về evidence:
+In addition to token-count tests, assert evidence invariants:
 
-- Mọi claim quan trọng có requirement ID.
-- Mỗi requirement được hỗ trợ có ít nhất một evidence ID trong context cuối.
-- Evidence ID giữ document version và citation locator.
-- Không có evidence ngoài ACL.
-- Không có chunk đã bị xóa hoặc revoke.
-- Nội dung điều kiện/ngoại lệ không bị cắt khỏi đoạn được chọn.
-- Context manifest phản ánh đúng message đã gửi.
-- Nếu selector không thể giữ đủ coverage, response state thể hiện rõ incomplete.
+- Every major claim has a requirement ID.
+- Each supported requirement has at least one evidence ID in the final context.
+- Evidence IDs preserve document version and citation locators.
+- No out-of-ACL evidence is present.
+- No deleted or revoked chunks are present.
+- Conditions/exceptions are not sliced away from selected passages.
+- Context manifest accurately reflects dispatched messages.
+- If the selector cannot maintain sufficient coverage, the response state explicitly indicates incomplete.
 
-Có thể tạo test fixture với các đoạn hỗ trợ từng requirement rồi cố tình đặt budget thấp. Test cần xác minh selector giữ bằng chứng có coverage cao và trả INSUFFICIENT_EVIDENCE nếu không thể giữ mọi requirement bắt buộc.
+You can build a test fixture with passages supporting each requirement and intentionally set a tight budget. Tests should assert that the selector prioritizes high-coverage evidence and returns `INSUFFICIENT_EVIDENCE` when mandatory requirements cannot all fit.
 
-Không nên chỉ kiểm tra tổng token nhỏ hơn giới hạn. Một prompt có thể vừa budget nhưng vẫn không chứa bằng chứng cần thiết.
+Do not verify only that total tokens stay under the limit. A prompt can fit within budget while still missing the necessary evidence.
 
-## 28. Quy trình khắc phục sự cố
+## 28. Troubleshooting Workflow
 
-Khi nhận báo cáo “RAG trả lời thiếu sau khi tăng tài liệu”, thực hiện theo thứ tự:
+When receiving a report of "RAG answers incompletely after adding documents", proceed in order:
 
-1. Ghi lại request ID, model ID, prompt version và provider.
-2. Kiểm tra provider error hoặc finish reason.
-3. So sánh token estimate với provider usage.
-4. Kiểm tra candidate documents và ACL filter.
-5. Kiểm tra context selector giữ/bỏ các chunk nào.
-6. Đối chiếu selected evidence với từng requirement của câu hỏi.
-7. Kiểm tra prompt cuối có chứa đầy đủ nội dung và citation không.
-8. Kiểm tra history, tool schema và output reservation.
-9. Chạy lại bằng fixture nhỏ có cùng evidence.
-10. Thử thay đổi một yếu tố mỗi lần: budget, chunking, selector hoặc prompt order.
-11. Đánh giá lại coverage và answer quality.
-12. Triển khai thay đổi có metric và rollback.
+1. Record request ID, model ID, prompt version, and provider.
+2. Inspect provider error or finish reason.
+3. Compare token estimates against provider usage.
+4. Inspect candidate documents and ACL filters.
+5. Check which chunks the context selector kept vs. dropped.
+6. Cross-check selected evidence against every requirement of the question.
+7. Verify the final prompt contains full content and citations.
+8. Check history, tool schemas, and output reservations.
+9. Rerun using a small fixture with the same evidence.
+10. Vary one factor at a time: budget, chunking, selector, or prompt ordering.
+11. Re-evaluate coverage and answer quality.
+12. Roll out changes with metrics and rollback capability.
 
-Không thay đồng thời top K, chunk size, prompt và model vì sẽ khó xác định thay đổi nào khắc phục vấn đề hoặc làm chất lượng suy giảm.
+Do not change `topK`, chunk size, prompt, and model simultaneously, as it becomes impossible to determine which change fixed the issue or degraded quality.
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đếm token context | Prompt cuối vẫn vượt giới hạn | Đếm mọi message và schema |
-| Cắt theo ký tự | Mất điều kiện hoặc citation | Chọn theo token và ranh giới chunk |
-| Giữ top K cố định | Request dài ngắn không được kiểm soát | Chọn theo token budget |
-| Chỉ xếp hạng theo similarity | Bỏ sót requirement ít từ khóa | Evidence-aware selection |
-| Bỏ metadata nguồn để tiết kiệm | Citation không thể xác minh | Rút gọn format nhưng giữ locator |
-| Dùng tokenizer chung cho mọi model | Estimate sai | Tokenizer theo model/provider |
-| Không dành output reservation | Response bị cắt | Tách input và output budget |
-| Cắt history tùy tiện | Mất tham chiếu và phủ định | Tóm tắt có cấu trúc, giữ lượt liên quan |
-| Gộp context rỗng với overflow | Chẩn đoán sai | Phân biệt retrieval, selection và provider error |
-| Retry request quá dài | Tăng chi phí nhưng không thành công | Điều chỉnh budget trước retry |
-| Đưa candidate ngoài ACL vào selector | Rò rỉ dữ liệu | Filter quyền trước prompt assembly |
-| Không lưu context manifest | Không tái hiện được lỗi | Ghi ID, version, token và lý do selection |
+| Counting only context tokens | Final prompt still exceeds limit | Count all messages and schemas |
+| Truncating by characters | Drops conditions or citations | Select by tokens and chunk boundaries |
+| Keeping fixed top K | Request lengths go uncontrolled | Select according to token budget |
+| Ranking solely by similarity | Misses low-keyword requirements | Evidence-aware selection |
+| Dropping source metadata to save tokens | Citations become unverifiable | Compact format while keeping locators |
+| Using one tokenizer for all models | Inaccurate estimates | Model/provider-specific tokenizer |
+| Omitting output reservation | Responses get truncated | Separate input and output budgets |
+| Truncating history arbitrarily | Loses references and negations | Structured summary, keep relevant turns |
+| Conflating empty context with overflow | Misdiagnosis | Separate retrieval, selection, and provider errors |
+| Retrying oversized requests | Increases cost without succeeding | Adjust budget before retrying |
+| Passing out-of-ACL candidates to selector | Data leakage | Filter permissions before prompt assembly |
+| Not saving context manifests | Failures cannot be reproduced | Record IDs, versions, tokens, and selection reasons |
 
-## 30. Quy trình triển khai
+## 30. Implementation Workflow
 
-Có thể triển khai theo trình tự:
+You can roll this out in sequence:
 
-1. Xác định model/provider và context limit thực tế.
-2. Tách prompt assembly khỏi lời gọi model.
-3. Tạo token estimator theo model và đo sai số với usage thực.
-4. Xây dựng budget gồm fixed input, context, output reservation và safety margin.
-5. Giới hạn history, tool schema và output format.
-6. Tạo evidence requirements cho câu hỏi nhiều phần.
-7. Xây dựng selector theo coverage, authority, relevance và token cost.
-8. Giữ chunk boundary, citation và provenance.
-9. Ước lượng lại prompt cuối sau khi ghép.
-10. Từ chối hoặc điều chỉnh request vượt budget theo policy.
-11. Thu thập provider usage, finish reason và context manifest.
-12. Kiểm thử token boundary, evidence coverage, ACL và output truncation.
-13. Chạy regression trên tập query đại diện.
-14. Triển khai có metric, cảnh báo và khả năng rollback.
+1. Identify the actual model/provider and context limit.
+2. Decouple prompt assembly from model invocation.
+3. Build a per-model token estimator and measure drift against actual usage.
+4. Construct a budget covering fixed input, context, output reservation, and safety margin.
+5. Bound history, tool schemas, and output formats.
+6. Define evidence requirements for multi-part questions.
+7. Build a selector prioritizing coverage, authority, relevance, and token cost.
+8. Preserve chunk boundaries, citations, and provenance.
+9. Re-estimate the final prompt after composition.
+10. Reject or adjust over-budget requests per policy.
+11. Capture provider usage, finish reasons, and context manifests.
+12. Test token boundaries, evidence coverage, ACLs, and output truncation.
+13. Run regressions on a representative query suite.
+14. Deploy with metrics, alerts, and rollback capability.
 
-Nên bắt đầu với một tập query có ground truth evidence. Đo token usage và coverage trước khi tối ưu chunking hoặc tăng giới hạn model. Điều này giúp phân biệt việc giảm token thực sự cải thiện hiệu quả với việc chỉ làm prompt ngắn hơn.
+Start with a query set that has ground-truth evidence. Measure token usage and coverage before tuning chunking or expanding model limits. This distinguishes changes that genuinely improve efficiency from changes that merely shorten prompts.
 
-## 31. Checklist trước khi phát hành
+## 31. Pre-Release Checklist
 
-- Context limit được xác định theo model/provider thực tế.
-- Token estimate bao gồm system, question, history, context, tools và format.
-- Output reservation và safety margin được dành trước.
-- Tokenizer phù hợp model hoặc có sai số được đo.
-- Budget được tính trước khi chọn context.
-- Prompt cuối được estimate lại sau khi ghép.
-- Candidate được lọc ACL trước selector.
-- Evidence selection giữ coverage theo requirement.
-- Chunk boundary, điều kiện và ngoại lệ không bị cắt tùy tiện.
-- Citation và provenance vẫn gắn với mọi đoạn được chọn.
-- History được rút gọn theo cấu trúc và giữ câu hỏi hiện tại.
-- Có giới hạn top K, fan-out, context tokens và số lần điều chỉnh.
-- Phân biệt input overflow với output truncation.
-- Provider usage và finish reason được thu thập.
-- Context manifest cho phép tái hiện quyết định selection.
-- Có test cho đúng ngưỡng, vượt ngưỡng và estimator sai lệch.
-- Có test cho evidence loss và requirement coverage.
-- Có test cho ACL, document revoke và context rỗng.
-- Không retry vô ích request vượt giới hạn cứng.
-- Metric theo dõi token, latency, cost và citation completeness.
-- Log không làm lộ nội dung nhạy cảm.
-- Có runbook chẩn đoán và rollback.
+- Context limits are determined per actual model/provider.
+- Token estimates include system, question, history, context, tools, and format.
+- Output reservation and safety margin are deducted upfront.
+- Tokenizers match the model or have measured error bounds.
+- Budgets are calculated before selecting context.
+- Final prompts are re-estimated after composition.
+- Candidates undergo ACL filtering before reaching the selector.
+- Evidence selection preserves requirement coverage.
+- Chunk boundaries, conditions, and exceptions are never truncated arbitrarily.
+- Citations and provenance remain attached to every selected passage.
+- History is condensed structurally while keeping the current question intact.
+- Caps exist for top K, fan-out, context tokens, and adjustment passes.
+- Input overflow is distinguished from output truncation.
+- Provider usage and finish reasons are collected.
+- Context manifests enable reproducing selection decisions.
+- Tests cover exact threshold, over-threshold, and estimator drift cases.
+- Tests cover evidence loss and requirement coverage.
+- Tests cover ACLs, document revocation, and empty context.
+- Requests exceeding hard limits are never retried futilely.
+- Metrics monitor tokens, latency, cost, and citation completeness.
+- Logs never expose sensitive content.
+- Diagnostic and rollback runbooks are in place.
 
-Vượt context window và mất bằng chứng khi cắt token là hai vấn đề cần được xử lý cùng nhau. Spring AI cung cấp các thành phần để tạo prompt, chia tài liệu và truy xuất; ứng dụng cần thêm một lớp quản lý ngân sách để tính toàn bộ request, chọn evidence theo mức độ hỗ trợ câu hỏi và xác minh prompt cuối. Khi selector giữ ranh giới chunk, citation và ACL, còn telemetry ghi lại token usage cùng context manifest, nhóm vận hành có thể xác định chính xác bằng chứng bị mất ở đâu và khôi phục chất lượng mà không phải cắt tài liệu một cách tùy tiện.
+Exceeding the context window and losing evidence during token truncation are twin issues that must be solved together. Spring AI provides components for prompt creation, document splitting, and retrieval; the application must add a budget-management layer to account for the full request, select evidence by how well it supports the question, and verify the final prompt. When the selector preserves chunk boundaries, citations, and ACLs—and telemetry captures token usage alongside context manifests—operations teams can pinpoint exactly where evidence was lost and restore quality without arbitrarily chopping documents.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI — Prompt Templates](https://docs.spring.io/spring-ai/reference/api/prompt.html)

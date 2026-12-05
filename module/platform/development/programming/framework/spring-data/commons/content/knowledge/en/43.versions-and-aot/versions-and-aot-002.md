@@ -1,27 +1,27 @@
-# Chuyển giao diện CRUD/sorting cũ sang hệ phân cấp hiện hành
+# Migrating Legacy CRUD/Sorting Interfaces to the Current Hierarchy
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một thay đổi quan trọng khi chuyển từ Spring Data đời cũ sang hệ phân cấp từ Spring Data 3.0 là các giao diện sorting không còn mặc nhiên kế thừa CRUD như trước.
+An important change when moving from older Spring Data versions to the hierarchy introduced in Spring Data 3.0 is that sorting interfaces no longer implicitly extend CRUD interfaces as before.
 
-Hệ quả dễ thấy: một repository chỉ kế thừa PagingAndSortingRepository có thể vẫn có phương thức phân trang nhưng không còn công khai save hoặc findById qua hợp đồng đó.
+An obvious consequence: a repository that only extends `PagingAndSortingRepository` may still have paging methods, but no longer exposes `save` or `findById` through that contract.
 
-Spring Data Commons cũng cung cấp các biến thể trả List cho nhóm phương thức phù hợp. Việc chuyển đổi cần xem cả superinterface, kiểu biến ở service, implementation tùy biến và các consumer đã biên dịch.
+Spring Data Commons also provides `List`-returning variants for the corresponding method groups. Migration requires checking superinterfaces, variable types in services, custom implementations, and already-compiled consumers.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện giả định CRUD/sorting từ hệ phân cấp cũ.
-- Ghép các interface đúng với năng lực cần dùng.
-- Chọn Iterable hay List một cách có chủ đích.
-- Chuyển repository cơ sở generic và các kiểu inject.
-- Phân biệt lỗi biên dịch, lỗi liên kết thư viện và lỗi cấu hình repository.
-- Hiểu phần cần kiểm tra thêm khi dự án có AOT hoặc native image.
+- Identify CRUD/sorting assumptions from the legacy hierarchy.
+- Combine interfaces that match the capabilities actually needed.
+- Choose `Iterable` or `List` intentionally.
+- Migrate generic base repositories and injected types.
+- Distinguish compilation errors, library linkage errors, and repository configuration errors.
+- Understand what extra checks are needed when a project uses AOT or native image.
 
-Bài tập trung vào cấu trúc API và hợp đồng. Không đưa ra một số phiên bản mới nhất làm đích mặc định; dự án cần chọn bộ phiên bản Spring Data và module store tương thích theo nền tảng đang dùng.
+This lesson focuses on API structure and contracts. It does not prescribe a specific latest version as a default target; projects should choose a compatible Spring Data and store module version set for their platform.
 
-## 1. Thay đổi cốt lõi của hệ phân cấp
+## 1. Core Hierarchy Change
 
-Trong hệ phân cấp trước Spring Data 3.0, mô hình quen thuộc là:
+In the hierarchy prior to Spring Data 3.0, the familiar model was:
 
 ```text
 Repository<T, ID>
@@ -31,9 +31,9 @@ CrudRepository<T, ID>
 PagingAndSortingRepository<T, ID>
 ```
 
-Vì vậy, mã kế thừa PagingAndSortingRepository thường sử dụng được cả CRUD lẫn sorting/paging thông qua quan hệ kế thừa.
+Because of that, code extending `PagingAndSortingRepository` could normally use both CRUD and sorting/paging through inheritance.
 
-Trong hệ phân cấp từ Spring Data 3.0, hai nhóm được tách:
+In the hierarchy from Spring Data 3.0 onward, the two groups are separated:
 
 ```text
 Repository<T, ID>
@@ -43,33 +43,33 @@ Repository<T, ID>
     +-- PagingAndSortingRepository<T, ID>
 ```
 
-Muốn có cả hai nhóm năng lực, repository cụ thể hoặc repository cơ sở do ứng dụng định nghĩa cần kết hợp cả hai.
+To have both groups of capabilities, a concrete repository or application-defined base repository needs to combine both.
 
-Thay đổi này không có nghĩa CRUD đã bị xóa khỏi Spring Data. Nó làm quan hệ kế thừa trở nên rõ ràng hơn: có sorting không tự đồng nghĩa có CRUD.
+This change does not mean CRUD was removed from Spring Data. It makes the inheritance relationship explicit: having sorting does not automatically imply having CRUD.
 
-## 2. Bảng năng lực của các interface imperative
+## 2. Capability Matrix of Imperative Interfaces
 
-| Interface | CRUD thông thường | findAll(Sort) | findAll(Pageable) | Đặc điểm kiểu collection |
+| Interface | Standard CRUD | findAll(Sort) | findAll(Pageable) | Collection Type Characteristics |
 |---|---|---|---|---|
-| CrudRepository | Có | Không từ interface này | Không từ interface này | Các method nhiều phần tử tương ứng trả Iterable |
-| PagingAndSortingRepository | Không mặc nhiên có | Có | Có, trả Page | findAll(Sort) trả Iterable |
-| ListCrudRepository | Có | Không từ interface này | Không từ interface này | Các method CRUD nhiều phần tử được đổi covariant sang List |
-| ListPagingAndSortingRepository | Không mặc nhiên có | Có | Có, trả Page | findAll(Sort) trả List |
+| CrudRepository | Yes | Not from this interface | Not from this interface | Corresponding multi-element methods return Iterable |
+| PagingAndSortingRepository | Not by default | Yes | Yes, returns Page | findAll(Sort) returns Iterable |
+| ListCrudRepository | Yes | Not from this interface | Not from this interface | Multi-element CRUD methods are covariantly narrowed to List |
+| ListPagingAndSortingRepository | Not by default | Yes | Yes, returns Page | findAll(Sort) returns List |
 
-Những điểm cần lưu ý:
+Key points to note:
 
-- ListCrudRepository kế thừa CrudRepository.
-- ListPagingAndSortingRepository kế thừa PagingAndSortingRepository.
-- ListPagingAndSortingRepository không tự cung cấp CRUD.
-- ListCrudRepository không tự cung cấp sorting/paging.
-- Kiểu Page của findAll(Pageable) không biến thành List chỉ vì dùng biến thể List.
-- Một Page có thể có total, nhưng điều đó không có nghĩa interface sorting công khai method count() như CrudRepository.
+- `ListCrudRepository` extends `CrudRepository`.
+- `ListPagingAndSortingRepository` extends `PagingAndSortingRepository`.
+- `ListPagingAndSortingRepository` does not automatically provide CRUD.
+- `ListCrudRepository` does not automatically provide sorting/paging.
+- The `Page` return type of `findAll(Pageable)` does not become `List` merely because a `List` variant is used.
+- A `Page` can have a total, but that does not mean the sorting interface exposes a `count()` method like `CrudRepository`.
 
-Đây là bảng về API được kế thừa. Khả năng tạo implementation và hỗ trợ truy vấn vẫn thuộc module store cùng cấu hình thực tế.
+This table covers inherited APIs. Implementation generation and query support still belong to the store module and actual configuration.
 
-## 3. Chuyển repository cũ sang hợp đồng CRUD và sorting rõ ràng
+## 3. Migrating a Legacy Repository to Explicit CRUD and Sorting Contracts
 
-Khai báo cũ thường gặp:
+Common legacy declaration:
 
 ```java
 import org.springframework.data.repository.PagingAndSortingRepository;
@@ -79,7 +79,7 @@ public interface ProductRepository
 }
 ```
 
-Nếu ứng dụng cần cả save, findById, delete và phân trang, có thể chuyển thành:
+If the application needs `save`, `findById`, `delete`, as well as pagination, it can be migrated to:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -91,7 +91,7 @@ public interface ProductRepository
 }
 ```
 
-Sau thay đổi, hợp đồng thể hiện rõ cả hai nhóm phương thức:
+After the change, the contract explicitly exposes both method groups:
 
 ```java
 Product saved = products.save(draft);
@@ -108,15 +108,15 @@ var page = products.findAll(
                 Sort.by(Sort.Order.asc("id"))));
 ```
 
-Các import Sort và PageRequest thuộc org.springframework.data.domain.
+The `Sort` and `PageRequest` imports belong to `org.springframework.data.domain`.
 
-Ghép hai superinterface trên một repository cụ thể không có nghĩa tạo hai repository bean riêng. Nó mô tả một hợp đồng repository bao gồm hai nhóm năng lực, để factory của module thực hiện theo cấu hình tương ứng.
+Combining two superinterfaces on a concrete repository does not mean creating two separate repository beans. It describes a single repository contract encompassing two capability groups for the module's factory to implement according to the corresponding configuration.
 
-Không tạo thêm hai repository cho cùng domain chỉ để lấy lại CRUD và sorting nếu ứng dụng chỉ cần một hợp đồng kết hợp.
+Do not create two repositories for the same domain just to regain CRUD and sorting when the application only needs one combined contract.
 
-## 4. Khi nào chọn các biến thể List?
+## 4. When to Choose the List Variants?
 
-Nếu ứng dụng muốn các phương thức collection tương ứng trả List:
+If the application wants the corresponding collection methods to return `List`:
 
 ```java
 import org.springframework.data.repository.ListCrudRepository;
@@ -128,7 +128,7 @@ public interface ProductRepository
 }
 ```
 
-Khi đó có thể viết:
+Then you can write:
 
 ```java
 List<Product> all = products.findAll();
@@ -143,26 +143,26 @@ Page<Product> page = products.findAll(
         PageRequest.of(0, 20));
 ```
 
-Các dòng trên minh họa kiểu trả về. Với một query không có sort, không tự suy ra thứ tự của List. findAllById cũng không nên được coi là cam kết giữ thứ tự ID đầu vào nếu hợp đồng cụ thể không bảo đảm.
+These lines illustrate the return types. For a query without a sort, do not assume an ordering for the `List`. Nor should `findAllById` be treated as guaranteeing preservation of input ID order unless the specific contract guarantees it.
 
-### List không có nghĩa là truy vấn đã được giới hạn
+### List Does Not Mean the Query Is Bounded
 
-findAll() trả List vẫn có thể tải toàn bộ tập kết quả. Đổi từ Iterable sang List không tạo paging, backpressure hoặc giới hạn bộ nhớ.
+`findAll()` returning `List` can still load the entire result set. Switching from `Iterable` to `List` does not add paging, backpressure, or memory limits.
 
-Nếu nhu cầu là chỉ đọc một phần dữ liệu, hãy chọn phương thức phân trang, giới hạn hoặc scrolling mà store hỗ trợ.
+If the requirement is to read only part of the data, choose pagination, limiting, or scrolling methods supported by the store.
 
-### Không dùng cast để đổi hợp đồng
+### Do Not Use Casting to Change the Contract
 
-Cách dễ sai:
+An error-prone approach:
 
 ```java
 List<Product> result =
         (List<Product>) products.findAll();
 ```
 
-Nếu kiểu tĩnh chỉ cam kết Iterable, implementation không bắt buộc trả một List có thể cast theo cách đó.
+If the static type only promises `Iterable`, the implementation is not required to return a `List` that can be cast that way.
 
-Có thể chọn ListCrudRepository khi phù hợp hoặc chuyển đổi có chủ đích:
+You can choose `ListCrudRepository` when appropriate or convert intentionally:
 
 ```java
 List<Product> result = new ArrayList<>();
@@ -170,21 +170,21 @@ List<Product> result = new ArrayList<>();
 products.findAll().forEach(result::add);
 ```
 
-Cách chuyển đổi này materialize dữ liệu vào bộ nhớ, không phải giải pháp cho một tập quá lớn.
+This conversion materializes data into memory and is not a solution for an overly large dataset.
 
-## 5. Sửa cả kiểu phụ thuộc ở service
+## 5. Also Update Dependency Types in Services
 
-Chỉ thêm CrudRepository vào ProductRepository chưa đủ nếu service vẫn khai báo biến theo interface sorting.
+Simply adding `CrudRepository` to `ProductRepository` is not enough if a service still declares its field using the sorting interface.
 
-Ví dụ:
+For example:
 
 ```java
 private final PagingAndSortingRepository<Product, Long> products;
 ```
 
-Qua kiểu tĩnh đó, mã không có quyền gọi save theo quan hệ kế thừa đã tách, dù bean cụ thể có thể thực hiện nhiều interface hơn.
+Through that static type, the code is not allowed to call `save` under the separated inheritance hierarchy, even though the concrete bean may implement more interfaces.
 
-Cách thường phù hợp là phụ thuộc vào repository cụ thể:
+The usually appropriate approach is to depend on the concrete repository:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -204,15 +204,15 @@ public class ProductService {
 }
 ```
 
-Nếu có service generic dùng chung, hãy định nghĩa một hợp đồng generic bao gồm đúng năng lực cần thiết.
+If there is a shared generic service, define a generic contract that includes the exact capabilities needed.
 
-Không cast một PagingAndSortingRepository thành CrudRepository ở từng điểm sử dụng để tránh sửa kiểu. Cast che mất yêu cầu thật của service và có thể tạo lỗi runtime với implementation khác.
+Do not cast a `PagingAndSortingRepository` to `CrudRepository` at every call site to avoid updating the type. Casting hides the service's true requirement and can cause runtime errors with another implementation.
 
-Cũng không thêm method save rải rác vào mọi service adapter chỉ để giữ một kiểu phụ thuộc đã không còn phù hợp.
+Likewise, do not scatter `save` adapter methods across every service just to keep a dependency type that is no longer appropriate.
 
-## 6. Chuyển repository cơ sở generic
+## 6. Migrating Generic Base Repositories
 
-Repository cơ sở kiểu cũ:
+Legacy-style base repository:
 
 ```java
 @NoRepositoryBean
@@ -221,7 +221,7 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Nếu các consumer từng dựa vào CRUD được kế thừa gián tiếp, cần bổ sung rõ:
+If consumers previously relied on indirectly inherited CRUD, add it explicitly:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -235,7 +235,7 @@ public interface CrudSortingRepository<T, ID>
 }
 ```
 
-Repository cụ thể:
+Concrete repository:
 
 ```java
 public interface ProductRepository
@@ -243,7 +243,7 @@ public interface ProductRepository
 }
 ```
 
-Nếu muốn List cho toàn bộ hợp đồng tương ứng:
+If `List` is desired for the entire corresponding contract:
 
 ```java
 import org.springframework.data.repository.ListCrudRepository;
@@ -257,24 +257,24 @@ public interface ListCrudSortingRepository<T, ID>
 }
 ```
 
-Hai base interface trên là hai phương án hợp đồng. Không bắt buộc một dự án phải có cả hai.
+These two base interfaces represent two contract options. A project does not have to maintain both.
 
-NoRepositoryBean biểu đạt rằng interface generic cơ sở không phải đích tạo bean độc lập. Không gắn nó lên repository cụ thể cần inject chỉ để tránh lỗi scan.
+`@NoRepositoryBean` indicates that the generic base interface is not a target for standalone bean creation. Do not place it on a concrete repository that needs to be injected just to suppress scanning errors.
 
-Mọi tầng generic cũng phải giữ T và ID đúng. Chuyển sang raw type để vượt lỗi biên dịch làm mất thông tin metadata mà framework cần.
+Every generic layer must also preserve `T` and `ID` properly. Switching to raw types to bypass compilation errors strips metadata needed by the framework.
 
-## 7. Không thêm năng lực ghi khi ứng dụng chỉ cần đọc
+## 7. Do Not Add Write Capabilities When the Application Only Needs Reads
 
-Tách CRUD và sorting tạo cơ hội kiểm tra lại hợp đồng thay vì luôn ghép mọi thứ.
+Separating CRUD and sorting gives an opportunity to review contracts rather than always combining everything.
 
-Nếu một thành phần chỉ cần:
+If a component only needs to:
 
-- Đọc một trang.
-- Đọc danh sách đã sort.
+- Read a page.
+- Read a sorted list.
 
-thì một interface chỉ công khai sorting/paging có thể là lựa chọn hợp lệ.
+then an interface exposing only sorting/paging can be a valid choice.
 
-Nếu cần chọn lọc một số phương thức khác, có thể định nghĩa hợp đồng đọc phù hợp với khả năng routing của store:
+If a few other methods are selectively needed, you can define a read contract suitable for the store's routing capabilities:
 
 ```java
 import java.util.Optional;
@@ -290,17 +290,17 @@ public interface ReadRepository<T, ID>
 }
 ```
 
-Đoạn mã thể hiện ý định không công khai toàn bộ CRUD ghi. Module store cần hỗ trợ việc thực hiện chữ ký đã khai báo.
+This snippet expresses the intent not to expose all write CRUD methods. The store module must support executing the declared signature.
 
-Tên ReadRepository không tự cấu hình database chỉ đọc, transaction readOnly hay authorization. Đây là kiểm soát API ở mức Java.
+The name `ReadRepository` does not automatically configure a read-only database, `readOnly` transactions, or authorization. It is Java-level API control.
 
-Khi chuyển đổi, hãy quyết định consumer nào thật sự cần save/delete và consumer nào chỉ cần đọc, thay vì thêm CrudRepository theo quán tính ở mọi nơi.
+During migration, decide which consumers actually need `save`/`delete` and which only need reads, instead of adding `CrudRepository` everywhere out of habit.
 
-## 8. Interface riêng của store có thể đã kết hợp sẵn
+## 8. Store-Specific Interfaces May Already Combine Capabilities
 
-Một module store có thể cung cấp repository interface bao gồm nhiều năng lực.
+A store module may provide repository interfaces that include multiple capabilities.
 
-Ví dụ trong hệ phân cấp phù hợp của Spring Data JPA, JpaRepository kết hợp các hợp đồng CRUD và sorting dạng List, cùng khả năng khác của JPA.
+For example, in the corresponding Spring Data JPA hierarchy, `JpaRepository` combines `List`-based CRUD and sorting contracts along with other JPA capabilities.
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -310,31 +310,31 @@ public interface ProductRepository
 }
 ```
 
-Nếu dự án đã dùng JpaRepository, không mặc định mọi repository đều bị mất CRUD khi nâng hệ phân cấp Commons.
+If a project already uses `JpaRepository`, do not assume every repository loses CRUD when upgrading the Commons hierarchy.
 
-Tuy nhiên, không đổi một repository MongoDB, JDBC hoặc reactive sang JpaRepository chỉ để làm phương thức save xuất hiện. Đó là thay đổi phụ thuộc store và hạ tầng thực thi, không phải cách sửa trung lập.
+However, do not switch a MongoDB, JDBC, or reactive repository to `JpaRepository` just to make `save` appear. That changes store dependencies and execution infrastructure, not a store-neutral fix.
 
-Khi chọn interface riêng của module, cần xem:
+When choosing a module-specific interface, check:
 
-- Domain được store nào quản lý.
-- Ứng dụng có chủ đích phụ thuộc API riêng của store không.
-- Có nhiều nhóm repository cùng classpath không.
-- Package scan và factory đang tạo bean nào.
-- Những năng lực bổ sung có thật sự cần được công khai không.
+- Which store manages the domain.
+- Whether the application intentionally depends on store-specific APIs.
+- Whether multiple repository groups coexist on the classpath.
+- Which beans package scanning and factories are creating.
+- Whether the extra capabilities genuinely need to be exposed.
 
-Một abstraction Commons vẫn hữu ích nếu ứng dụng muốn hạn chế phụ thuộc store. Nhưng nó không tự làm mọi đặc tính của các store trở nên tương đương.
+A Commons abstraction remains useful if the application wants to limit store coupling. However, it does not make all characteristics of different stores equivalent by itself.
 
-## 9. Reactive và coroutine cũng phải ghép đúng họ interface
+## 9. Reactive and Coroutine Repositories Must Also Combine the Right Interface Family
 
-Việc tách sorting khỏi CRUD không chỉ liên quan PagingAndSortingRepository imperative.
+Separating sorting from CRUD does not apply only to imperative `PagingAndSortingRepository`.
 
-Trong các họ tương ứng, cần xem các interface như:
+In the respective families, inspect interfaces such as:
 
-- ReactiveCrudRepository và ReactiveSortingRepository.
-- RxJava3CrudRepository và RxJava3SortingRepository.
-- CoroutineCrudRepository và CoroutineSortingRepository.
+- `ReactiveCrudRepository` and `ReactiveSortingRepository`.
+- `RxJava3CrudRepository` and `RxJava3SortingRepository`.
+- `CoroutineCrudRepository` and `CoroutineSortingRepository`.
 
-Ví dụ reactive:
+Reactive example:
 
 ```java
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
@@ -346,7 +346,7 @@ public interface ReactiveProductRepository
 }
 ```
 
-Ví dụ coroutine:
+Coroutine example:
 
 ```kotlin
 import org.springframework.data.repository.kotlin.CoroutineCrudRepository
@@ -357,131 +357,131 @@ interface CoroutineProductRepository :
     CoroutineSortingRepository<Product, String>
 ```
 
-Các ví dụ giả định module store hỗ trợ mô hình repository đã chọn.
+These examples assume the store module supports the chosen repository model.
 
-Không ghép CrudRepository imperative với ReactiveCrudRepository chỉ để có thêm phương thức. Các chữ ký có thể xung đột, và việc ghép interface không biến I/O đồng bộ thành non-blocking.
+Do not mix imperative `CrudRepository` with `ReactiveCrudRepository` just to get extra methods. Signatures can conflict, and combining interfaces does not turn blocking I/O into non-blocking I/O.
 
-Cũng không suy rằng một interface reactive sorting tự cung cấp findAll(Pageable) hoặc Page giống interface imperative. Cần dùng đúng API và khả năng phân trang của module.
+Nor should you assume a reactive sorting interface automatically provides `findAll(Pageable)` or `Page` like the imperative interface. Use the module's actual API and pagination capabilities.
 
-Nếu client cần total với một pipeline reactive, đó còn là thiết kế truy vấn và hợp đồng tổng số riêng; thêm một superinterface không tự tạo toàn bộ hành vi đó.
+If the client needs a total count with a reactive pipeline, that is also a separate query design and total-count contract; adding a superinterface does not generate all of that behavior on its own.
 
-## 10. Kiểm tra chữ ký trả về khi có implementation tùy biến
+## 10. Check Return Signatures When Custom Implementations Exist
 
-Một interface trả List là một hợp đồng mạnh hơn so với Iterable.
+An interface returning `List` is a stronger contract than `Iterable`.
 
-Nếu có class trực tiếp implement interface, việc đổi superinterface có thể yêu cầu sửa chữ ký.
+If a class directly implements the interface, changing the superinterface may require updating signatures.
 
-Ví dụ một chữ ký cũ:
+For example, a legacy signature:
 
 ```java
 public Iterable<Product> findAll() {
-    // implementation tùy biến
+    // custom implementation
 }
 ```
 
-không tự thỏa một hợp đồng mới yêu cầu:
+does not automatically satisfy a new contract requiring:
 
 ```java
 public List<Product> findAll() {
-    // implementation phù hợp
+    // appropriate implementation
 }
 ```
 
-Tương tự, saveAll có generic riêng:
+Similarly, `saveAll` has its own generics:
 
 ```java
 <S extends Product> List<S> saveAll(
         Iterable<S> entities)
 ```
 
-Không thay bằng một method mất generic như `List<Product> saveAll(Iterable<Product>)` rồi cho rằng mọi quan hệ override vẫn đúng. Có thể phát sinh name clash hoặc không thỏa hợp đồng.
+Do not replace it with a non-generic method such as `List<Product> saveAll(Iterable<Product>)` and assume every override relationship remains valid. Name clashes or contract violations may occur.
 
-Cần kiểm tra:
+Check:
 
-- Custom repository base class.
-- Repository fragment.
-- Test fake hoặc adapter tự viết.
-- Interface do một thư viện nội bộ công khai.
-- Method tham chiếu từ code generic.
-- Các phương thức default gọi method được kế thừa.
+- Custom repository base classes.
+- Repository fragments.
+- Hand-written test fakes or adapters.
+- Interfaces exposed by an internal library.
+- Method references from generic code.
+- Default methods calling inherited methods.
 
-Nếu implementation đã có List ở kiểu trả về thì thay đổi có thể nhỏ hơn, nhưng vẫn cần kiểm tra routing và kiểu của mọi consumer.
+If the implementation already uses `List` as the return type, the change may be smaller, yet routing and types across all consumers still need checking.
 
-Một phương thức mới được khai báo lại cũng phải được framework nhận diện đúng là thao tác cơ sở hoặc phương thức tùy biến có implementation, không vô tình bị xử lý như một derived query.
+A newly re-declared method must also be recognized by the framework as a base operation or a custom method with an implementation, rather than accidentally being processed as a derived query.
 
-## 11. Phân biệt lỗi biên dịch với lỗi liên kết runtime
+## 11. Distinguishing Compilation Errors from Runtime Linkage Errors
 
-### Lỗi biên dịch
+### Compilation Errors
 
-Ví dụ:
+For example:
 
 ```text
-Không tìm thấy phương thức save trên kiểu
+Method save not found on type
 PagingAndSortingRepository<Product, Long>
 ```
 
-Điều cần kiểm tra đầu tiên là hợp đồng của kiểu tĩnh và quan hệ kế thừa.
+The first thing to check is the contract of the static type and the inheritance relationship.
 
-Không cần sửa entity mapping để giải quyết việc compiler không thấy method.
+You do not need to modify entity mapping to solve the compiler not seeing a method.
 
-### Lỗi liên kết runtime
+### Runtime Linkage Errors
 
-Các triệu chứng như NoSuchMethodError hoặc AbstractMethodError có thể cho thấy:
+Symptoms such as `NoSuchMethodError` or `AbstractMethodError` can indicate:
 
-- Consumer được biên dịch với một hệ phân cấp hoặc chữ ký khác.
-- Runtime đang nạp phiên bản thư viện không tương thích.
-- Một implementation tự viết chưa đáp ứng hợp đồng mới.
-- Có artifact cũ hoặc dependency chồng chéo trong ứng dụng.
+- Consumers were compiled against a different hierarchy or signature.
+- Runtime is loading an incompatible library version.
+- A custom implementation does not satisfy the new contract yet.
+- Stale artifacts or overlapping dependencies exist in the application.
 
-Không sửa bằng cách thêm một bản Spring Data Commons bất kỳ vào classpath.
+Do not fix this by adding an arbitrary version of Spring Data Commons to the classpath.
 
-Cần đồng bộ bộ phiên bản của Commons, module store, Spring Framework và nền tảng quản lý dependency tương ứng. Sau khi thay API, các module consumer và artifact liên quan cần được biên dịch lại theo quy trình của dự án.
+Align the versions of Commons, store modules, Spring Framework, and the corresponding dependency management platform. After changing APIs, consumer modules and related artifacts must be rebuilt according to the project workflow.
 
-### Lỗi tạo repository
+### Repository Creation Errors
 
-Nếu compiler đã thấy method nhưng context thất bại, cần đọc cause theo nhóm khác:
+If the compiler sees the method yet the context fails, read the cause along a different track:
 
-- Không xác định được domain type.
-- Base repository bị tạo độc lập.
-- Domain chưa được store quản lý.
-- Query method không có đường thực thi phù hợp.
-- Fragment hoặc cấu hình factory không đúng.
+- Unable to determine the domain type.
+- A base repository is being instantiated standalone.
+- The domain is not managed by the store.
+- A query method lacks a valid execution path.
+- Fragment or factory configuration is incorrect.
 
-Thêm cả CRUD và sorting không tự sửa các lỗi cấu hình đó.
+Adding both CRUD and sorting does not fix those configuration errors automatically.
 
-## 12. Những gì thay đổi interface không tự thay đổi
+## 12. What Interface Changes Do Not Automatically Change
 
-| Khía cạnh | Không thể suy ra chỉ từ superinterface |
+| Aspect | Cannot Be Inferred Solely from Superinterfaces |
 |---|---|
-| Transaction | save, delete và nhiều repository có cùng transaction hay không |
-| Mapping | Domain có thuộc persistence unit hoặc collection đúng không |
-| Query support | Store có hỗ trợ mọi return type và query method mong muốn không |
-| Hiệu năng | List, Page hoặc Slice có phù hợp workload không |
-| Thứ tự | List có thứ tự đúng khi query chưa yêu cầu sort không |
-| Auditing | Hạ tầng auditing đã được bật và đường ghi có đi qua nó không |
-| Metadata | Generic, projection và ID type có được mô tả đúng không |
-| Nhiều store | Repository được gán đúng factory và tài nguyên chưa |
+| Transactions | Whether save, delete, and multiple repositories share the same transaction |
+| Mapping | Whether the domain belongs to the right persistence unit or collection |
+| Query support | Whether the store supports all desired return types and query methods |
+| Performance | Whether List, Page, or Slice fits the workload |
+| Ordering | Whether List has a deterministic order when the query does not request a sort |
+| Auditing | Whether auditing infrastructure is enabled and the write path goes through it |
+| Metadata | Whether generics, projections, and ID types are described properly |
+| Multiple stores | Whether repositories are assigned to the right factories and resources |
 
-Đặc biệt, ListCrudRepository không làm saveAll trở thành một bulk command duy nhất hoặc bảo đảm một transaction xuyên mọi store.
+In particular, `ListCrudRepository` does not turn `saveAll` into a single bulk command or guarantee one transaction across stores.
 
-Tương tự, thêm PagingAndSortingRepository không tự làm count rẻ hơn hay tránh offset sâu.
+Likewise, adding `PagingAndSortingRepository` does not automatically make `count` cheaper or avoid deep offsets.
 
-Khi nâng phiên bản, các thay đổi về namespace, JDK baseline, driver hoặc cấu hình framework là những đầu việc liên quan nhưng riêng biệt. Không kết luận rằng sửa superinterface đã hoàn tất toàn bộ quá trình nâng nền tảng.
+During a version upgrade, changes to namespaces, JDK baselines, drivers, or framework configuration are related but separate tasks. Do not conclude that fixing superinterfaces completes the entire platform upgrade.
 
-## 13. Kiểm thử hồi quy theo năng lực đang công khai
+## 13. Regression Testing According to Exposed Capabilities
 
-Một bộ kiểm thử phù hợp cần xác nhận các thao tác mà consumer thực sự sử dụng:
+An appropriate test suite needs to verify the operations consumers actually use:
 
-- CRUD được thừa kế đúng.
-- findAll(Sort) áp dụng đúng thứ tự.
-- findAll(Pageable) trả nội dung và metadata đúng.
-- Các method dạng List có đúng chữ ký.
-- Custom method và fragment vẫn được route đúng.
-- Context tạo repository thực thành công.
+- CRUD is inherited properly.
+- `findAll(Sort)` applies the right ordering.
+- `findAll(Pageable)` returns the right content and metadata.
+- `List`-returning methods have the expected signatures.
+- Custom methods and fragments still route properly.
+- The context creates the real repository successfully.
 
-Ví dụ sau dùng phương án ProductRepository kế thừa ListCrudRepository và ListPagingAndSortingRepository.
+The following example uses the option where `ProductRepository` extends `ListCrudRepository` and `ListPagingAndSortingRepository`.
 
-Entity tối thiểu:
+Minimal entity:
 
 ```java
 import jakarta.persistence.Entity;
@@ -515,7 +515,7 @@ public class Product {
 }
 ```
 
-Test minh họa với JPA:
+Illustrative test with JPA:
 
 ```java
 import java.util.List;
@@ -618,116 +618,116 @@ class ProductRepositoryMigrationTest {
 }
 ```
 
-Các ví dụ giả định profile repository-test dùng database kiểm thử riêng, entity và repository scan đúng, schema phù hợp và dữ liệu được cô lập.
+The examples assume the `repository-test` profile uses a dedicated test database, entity and repository scanning are configured properly, the schema matches, and data is isolated.
 
-Không chạy phần xóa fixture trên dữ liệu ứng dụng thật. Với store khác, dùng cách chuẩn bị và kiểm tra tương ứng thay vì EntityManager.
+Do not run the fixture cleanup on real application data. With another store, use the corresponding setup and assertion mechanisms instead of `EntityManager`.
 
-Mock repository không kiểm tra được toàn bộ việc tạo proxy, routing phương thức và thực thi query của module. Nó vẫn hữu ích cho service test, nhưng không thay thế nhóm kiểm thử tích hợp này.
+Mocked repositories cannot verify proxy creation, method routing, and query execution by the module. They remain useful for service tests, but do not replace this integration test group.
 
-## 14. Tác động với thư viện nội bộ và mã đã biên dịch
+## 14. Impact on Internal Libraries and Compiled Code
 
-Repository interface có thể được công khai từ một module dùng chung. Khi đổi superinterface hoặc kiểu trả về, cần xem cả consumer ngoài module đó.
+Repository interfaces may be exposed from a shared module. When changing superinterfaces or return types, inspect consumers outside that module as well.
 
-Ví dụ:
+For example:
 
 ```text
-Module persistence:
+Persistence module:
     ProductRepository
 
-Module application:
-    ProductService gọi save và findAll
+Application module:
+    ProductService calls save and findAll
 
-Module integration:
-    adapter hoặc fake implement một phần hợp đồng
+Integration module:
+    adapter or fake implements part of the contract
 ```
 
-Nếu chỉ cập nhật persistence nhưng giữ application hoặc adapter từ artifact cũ, ứng dụng có thể biên dịch hoặc liên kết không nhất quán.
+If only persistence is updated while application or adapter remains from an older artifact, the application may compile or link inconsistently.
 
-Những câu hỏi cần giải quyết:
+Questions to resolve:
 
-- Hợp đồng nào được công khai ra ngoài module?
-- Consumer nào phụ thuộc vào CrudRepository qua quan hệ kế thừa cũ?
-- Có method reference hoặc generic bound cũ không?
-- Có implementation trả Iterable cần chuyển sang List không?
-- Mọi artifact liên quan đã được dựng từ cùng bộ dependency chưa?
+- Which contracts are exposed outside the module?
+- Which consumers depended on `CrudRepository` through legacy inheritance?
+- Are there legacy method references or generic bounds?
+- Are there implementations returning `Iterable` that must switch to `List`?
+- Have all related artifacts been built from the same dependency set?
 
-Nếu cần giữ tương thích trong một thời gian, có thể dùng một hợp đồng ứng dụng trung gian ổn định hoặc adapter có chủ đích. Không trộn tùy tiện hai thế hệ Commons để giữ cả hai hình dạng API.
+If compatibility must be maintained temporarily, use an intentional intermediate application contract or adapter. Do not arbitrarily mix two Commons generations to preserve both API shapes.
 
-## 15. AOT và native image cần metadata đúng ngay từ cấu hình
+## 15. AOT and Native Image Need Accurate Metadata from Configuration
 
-Thay đổi hierarchy ảnh hưởng tập phương thức, generic metadata và kiểu proxy mà hạ tầng repository xử lý.
+Changing the hierarchy affects the method set, generic metadata, and proxy types processed by repository infrastructure.
 
-Trong dự án có AOT:
+In projects using AOT:
 
-- Repository cụ thể cần generic rõ ràng.
-- Base interface cần vai trò đúng, thường có NoRepositoryBean nếu không được tạo độc lập.
-- Các method tùy biến phải có đường thực thi phù hợp.
-- Store và dependency phải tương thích.
-- Artifact sinh từ cấu hình cũ cần được tái tạo theo quy trình build của dự án.
+- Concrete repositories need explicit generics.
+- Base interfaces need proper roles, typically annotated with `@NoRepositoryBean` if not instantiated standalone.
+- Custom methods must have valid execution paths.
+- Stores and dependencies must be compatible.
+- Artifacts generated from older configurations must be regenerated according to the project build workflow.
 
-Không sửa trực tiếp generated source hoặc thêm runtime hint như cách vá một interface thiếu CrudRepository. Hints không bổ sung một phương thức không tồn tại trong hợp đồng Java.
+Do not edit generated sources directly or add runtime hints as a workaround for an interface missing `CrudRepository`. Hints do not add a method that does not exist in the Java contract.
 
-Cũng không giả định một JVM integration test đã xác minh đầy đủ native image. Nếu native là mục tiêu triển khai, cần kiểm tra artifact native theo phạm vi chức năng quan trọng của dự án.
+Nor should you assume a JVM integration test fully validates a native image. If native is the deployment target, test the native artifact across the project's critical functional scope.
 
-Việc ghép interface đúng là nền tảng cho metadata chính xác; nó không tự bảo đảm mọi feature động hoặc mọi custom implementation đều được AOT hỗ trợ.
+Combining interfaces properly is the foundation for accurate metadata; it does not by itself guarantee that every dynamic feature or custom implementation is AOT-supported.
 
-## 16. Quy trình chuyển đổi có thể kiểm soát
+## 16. A Controllable Migration Process
 
-Có thể thực hiện theo thứ tự:
+You can proceed in this order:
 
-1. Chọn bộ phiên bản mục tiêu tương thích cho toàn bộ nền tảng.
-2. Liệt kê repository đang chỉ kế thừa sorting interface.
-3. Xác định nơi consumer đang dùng CRUD nhờ quan hệ cũ.
-4. Chọn giữ Iterable hay dùng các biến thể List.
-5. Cập nhật base interface và repository cụ thể.
-6. Cập nhật kiểu inject, generic bound và adapter liên quan.
-7. Kiểm tra custom base class, fragment và fake.
-8. Biên dịch lại các consumer cùng bộ dependency.
-9. Khởi tạo context thật và kiểm tra CRUD, sort, paging.
-10. Nếu có AOT/native, tái tạo và kiểm tra artifact tương ứng.
+1. Select a compatible target version set for the entire platform.
+2. List repositories currently extending only a sorting interface.
+3. Identify where consumers use CRUD via legacy inheritance.
+4. Decide whether to keep `Iterable` or adopt `List` variants.
+5. Update base interfaces and concrete repositories.
+6. Update injected types, generic bounds, and related adapters.
+7. Check custom base classes, fragments, and fakes.
+8. Rebuild consumers against the same dependency set.
+9. Boot a real context and verify CRUD, sorting, and paging.
+10. If using AOT/native, regenerate and verify the corresponding artifacts.
 
-Không cần đổi mọi repository sang một superinterface lớn nhất. Mục tiêu là mỗi repository công khai đúng năng lực mà ứng dụng cần và store hỗ trợ.
+You do not need to change every repository to the broadest superinterface. The goal is for each repository to expose the exact capabilities the application needs and the store supports.
 
-Nếu gặp lỗi mới, phân loại nó theo compile, linkage, bootstrap hoặc thực thi query trước khi sửa. Một thông báo ở giai đoạn khác thường đòi hỏi giả thuyết khác.
+If new errors appear, classify them by compile, linkage, bootstrap, or query execution before fixing. A message at a different stage usually calls for a different hypothesis.
 
-## 17. Các lỗi chuyển đổi thường gặp
+## 17. Common Migration Mistakes
 
-| Lỗi | Hướng xử lý |
+| Mistake | Resolution |
 |---|---|
-| Chỉ giữ PagingAndSortingRepository nhưng vẫn gọi save | Ghép CRUD nếu hợp đồng cần, đồng thời sửa kiểu consumer |
-| Dùng ListPagingAndSortingRepository để mong có CRUD | Ghép ListCrudRepository hoặc hợp đồng phù hợp |
-| Dùng ListCrudRepository để mong có findAll(Pageable) | Ghép sorting/paging interface nếu cần |
-| ProductRepository đã sửa nhưng service vẫn khai báo kiểu sorting | Cập nhật kiểu phụ thuộc |
-| Cast Iterable thành List | Chọn hợp đồng List hoặc chuyển đổi có chủ đích |
-| Custom implementation giữ return type quá rộng | Sửa chữ ký đáp ứng hợp đồng mới |
-| Gắn NoRepositoryBean lên repository cụ thể | Giữ annotation ở tầng cơ sở không được tạo độc lập |
-| Đổi mọi store sang JpaRepository | Chọn đúng họ interface theo store |
-| Trộn Commons và module store khác thế hệ | Đồng bộ dependency theo nền tảng tương thích |
-| Sửa generated AOT source để thêm method | Sửa hợp đồng nguồn rồi sinh lại theo quy trình |
-| Dùng raw type để compiler bớt báo lỗi | Giữ generic đầy đủ và sửa nguyên nhân |
-| Cho rằng List tự có thứ tự ổn định | Yêu cầu Sort khi thứ tự là hợp đồng |
+| Keeping only PagingAndSortingRepository while still calling save | Combine CRUD if the contract needs it, and update consumer types |
+| Using ListPagingAndSortingRepository expecting CRUD | Combine ListCrudRepository or an appropriate contract |
+| Using ListCrudRepository expecting findAll(Pageable) | Combine sorting/paging interface if needed |
+| Fixing ProductRepository while service still declares the sorting type | Update the dependency type |
+| Casting Iterable to List | Choose the List contract or convert intentionally |
+| Keeping a return type too broad in a custom implementation | Update the signature to satisfy the new contract |
+| Placing NoRepositoryBean on a concrete repository | Keep the annotation at the base layer not instantiated standalone |
+| Switching every store to JpaRepository | Choose the right interface family for the store |
+| Mixing Commons and store modules from different generations | Align dependencies to a compatible platform set |
+| Editing generated AOT sources to add methods | Fix the source contract and regenerate via the build process |
+| Using raw types to silence compiler errors | Keep full generics and fix the underlying cause |
+| Assuming List automatically has stable ordering | Request Sort when ordering is part of the contract |
 
-## 18. Bài thực hành
+## 18. Practice Exercise
 
-Với một repository cũ đang dựa vào quan hệ sorting kế thừa CRUD:
+Given a legacy repository currently relying on sorting inheriting CRUD:
 
-1. Ghi lại các phương thức service đang gọi.
-2. Vẽ hierarchy trước và sau khi tách CRUD/sorting.
-3. Chuyển repository sang hợp đồng kết hợp đúng.
-4. Tìm một consumer khai báo kiểu PagingAndSortingRepository và sửa yêu cầu phụ thuộc của nó.
-5. Chọn các biến thể List nếu ứng dụng cần kiểu List.
-6. Kiểm tra một method tùy biến hoặc fake có chịu ảnh hưởng chữ ký không.
-7. Viết integration test xác nhận save, findById, sort và paging.
-8. Kiểm tra một query không sort mà không áp đặt thứ tự ngầm.
-9. Với dự án reactive hoặc coroutine, chọn đúng hai interface trong cùng họ.
-10. Mô tả việc cần làm thêm khi repository được công khai qua thư viện hoặc được xử lý bằng AOT.
+1. Record the methods services are calling.
+2. Draw the hierarchy before and after separating CRUD/sorting.
+3. Migrate the repository to the appropriate combined contract.
+4. Find a consumer declaring `PagingAndSortingRepository` and update its dependency requirement.
+5. Choose the `List` variants if the application needs `List` types.
+6. Check whether a custom method or fake is affected by signature changes.
+7. Write an integration test verifying `save`, `findById`, sorting, and paging.
+8. Verify an unsorted query without imposing an implicit order.
+9. For a reactive or coroutine project, pick the right two interfaces from the same family.
+10. Describe what extra steps are required when the repository is exposed via a library or processed by AOT.
 
-Mục tiêu là giải thích năng lực của từng interface và điểm mà consumer đang dựa vào, không chỉ sửa cho một dòng code hết báo lỗi.
+The goal is to explain the capabilities of each interface and what consumers rely on, rather than just editing one line so code stops reporting errors.
 
-## 19. Những điều cần nắm vững
+## 19. Key Takeaways
 
-Trong hệ phân cấp từ Spring Data 3.0, sorting và CRUD là các hợp đồng được tách riêng. Muốn có cả hai, hãy kết hợp rõ ràng hoặc dùng interface của module đã cung cấp đúng tổ hợp cần thiết.
+In the hierarchy from Spring Data 3.0 onward, sorting and CRUD are separated contracts. To have both, combine them explicitly or use a module interface that provides the needed combination.
 
-Các biến thể List thay đổi kiểu collection của những method tương ứng, nhưng không tự thêm CRUD cho sorting, thêm paging cho CRUD hoặc giới hạn số dữ liệu được tải.
+The `List` variants change the collection return type of the corresponding methods, without adding CRUD to sorting, adding paging to CRUD, or bounding the amount of loaded data.
 
-Một chuyển đổi đầy đủ cần cập nhật cả base repository, kiểu consumer, implementation tùy biến, bộ dependency và các artifact được biên dịch hoặc sinh từ metadata. Kiểm thử với store thật giúp xác nhận hợp đồng mới được thực hiện đúng.
+A complete migration updates base repositories, consumer types, custom implementations, dependency sets, and artifacts compiled or generated from metadata. Testing against a real store confirms that the new contract is fulfilled properly.

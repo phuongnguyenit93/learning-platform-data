@@ -1,85 +1,85 @@
-# Thuộc tính chỉ được đọc lúc khởi tạo và phần cần tái tạo
+# Initialization-Time Properties and What Must Be Recreated
 
-Trong chương **Cập nhật cấu hình** của module **SPRING_CLOUD_KUBERNETES**, câu hỏi quan trọng sau khi sửa ConfigMap không chỉ là “ứng dụng đã nhận sự kiện chưa?”, mà còn là “thành phần nào đã đọc giá trị này, đọc vào lúc nào và có đọc lại không?”.
+In the **Configuration Updates** chapter of the **SPRING_CLOUD_KUBERNETES** module, the key question after modifying a ConfigMap is not merely “did the application receive the event?”, but also “which component read this value, when did it read it, and does it re-read it?”
 
-Một HTTP client có thể đã chép timeout vào cấu trúc riêng khi được tạo. Một executor có thể đã tạo số luồng từ cấu hình ban đầu. Một bean có thể đã chọn chiến lược xử lý trong constructor. Dù nguồn cấu hình hiện tại chứa giá trị mới, các đối tượng này vẫn có thể tiếp tục dùng trạng thái cũ.
+An HTTP client may have copied a timeout into its internal structure when created. An executor may have sized its thread pool from initial configuration. A bean may have selected a processing strategy in its constructor. Even though the current configuration source holds a new value, these objects can continue running with old state.
 
-Bài học tập trung vào điểm giá trị cấu hình được chuyển thành trạng thái của đối tượng và cách xác định phần cần tái tạo. Nội dung liên hệ ConfigMap, Secret, Configuration Watcher, DiscoveryClient và Spring Cloud LoadBalancer, nhưng không giả định mọi ứng dụng phải bật tất cả các tính năng đó.
+This lesson focuses on the point where a configuration value turns into object state and how to identify what must be recreated. It connects to ConfigMap, Secret, Configuration Watcher, `DiscoveryClient`, and Spring Cloud LoadBalancer, without assuming every application enables all of those features.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện cấu hình chỉ được đọc khi tạo bean hoặc tài nguyên.
-- Phân biệt cập nhật nguồn, rebind dữ liệu và tái tạo consumer.
-- Chọn phạm vi thay đổi giữa một snapshot, một nhóm bean, một tài nguyên hoặc toàn bộ Pod.
-- Dùng thí nghiệm để chứng minh consumer đã chuyển sang thế hệ cấu hình mới.
-- Nhận ra giới hạn của `@RefreshScope` và yêu cầu quản lý tài nguyên khi thay thế đối tượng.
+- Identify configuration read only when creating a bean or resource.
+- Distinguish source updates, data rebinding, and consumer recreation.
+- Choose change scope among a snapshot, a bean group, a resource, or an entire Pod.
+- Use an experiment to prove a consumer switched to a new configuration generation.
+- Recognize the limits of `@RefreshScope` and resource-management requirements when replacing objects.
 
-## 1. “Đọc lúc khởi tạo” là hành vi của consumer
+## 1. “Read at initialization” is consumer behavior
 
-Một thuộc tính không tự mang đặc tính “động” hay “tĩnh”. Đặc tính đó phụ thuộc vào cách thành phần sử dụng giá trị.
+A property is not inherently “dynamic” or “static.” That trait depends on how the component uses the value.
 
-Xét hai cách dùng cùng một key:
+Consider two ways of using the same key:
 
 ```java
-// Chỉ chụp giá trị khi tạo đối tượng.
+// Captures the value only when the object is created.
 this.timeout = environment.getProperty("partner.timeout", Duration.class);
 
-// Đọc từ Environment tại mỗi lần gọi phương thức.
+// Reads from Environment on every method invocation.
 Duration timeout = environment.getProperty(
         "partner.timeout", Duration.class
 );
 ```
 
-Cách thứ hai chỉ có cơ hội thấy giá trị mới khi `Environment` đã thực sự được cập nhật. Nó cũng chưa làm thay đổi một HTTP client được tạo từ timeout cũ ở nơi khác.
+The second approach has a chance to see the new value only after `Environment` has actually been updated. It still does not alter an HTTP client created elsewhere from the old timeout.
 
-“Khởi tạo” không nhất thiết xảy ra lúc JVM bắt đầu chạy. Bean lazy có thể được tạo muộn; client có thể được tạo ở lần gọi đầu tiên; một cache có thể được làm đầy sau startup. Khi một giá trị đã được chép vào trạng thái sống lâu, cần tìm đúng thời điểm chụp đó.
+“Initialization” does not necessarily happen when the JVM starts. A lazy bean can be created later; a client can be created on the first call; a cache can be populated after startup. Whenever a value has been copied into long-lived state, locate that exact capture point.
 
-| Cách sử dụng | Thời điểm chụp giá trị | Điều không được tự suy ra |
+| Usage pattern | Time value is captured | What must not be assumed |
 | --- | --- | --- |
-| `@Value` trên singleton thông thường | Khi tạo/inject bean | Nguồn đổi sẽ tự inject lại |
-| Đọc trong constructor hoặc phương thức `@Bean` | Khi tạo đối tượng | Factory sẽ tự chạy lại sau refresh |
-| Đọc trong `@PostConstruct` rồi xây cache | Khi khởi tạo bean | Dữ liệu đầu vào đổi sẽ tự xây lại cache |
-| Bind lớp cấu hình rồi tạo client riêng | Khi client được tạo | Rebind lớp cấu hình sẽ sửa client |
-| Đọc qua một provider ở mỗi thao tác | Theo hợp đồng của provider | Provider luôn trả snapshot mới hoặc nhất quán |
-| Đọc file mỗi lần xử lý | Khi truy cập file | File đã lan truyền đồng thời đến mọi Pod |
+| `@Value` on a regular singleton | At bean creation/injection | Source changes will re-inject automatically |
+| Read in constructor or `@Bean` method | At object creation | Factory will re-run automatically after refresh |
+| Read in `@PostConstruct` to build a cache | At bean initialization | Input data changes will rebuild the cache |
+| Bind a config class then build a dedicated client | When the client is created | Rebinding the config class fixes the client |
+| Read via a provider on each operation | Per the provider's contract | Provider always returns a fresh or consistent snapshot |
+| Read a file on each operation | When accessing the file | File propagated simultaneously to all Pods |
 
-Singleton của Spring có phạm vi trong container và bean definition tương ứng. Bình thường Spring dùng lại instance đó; đổi một property source không phải yêu cầu tạo lại tất cả singleton. [Spring Framework: bean scopes](https://docs.spring.io/spring-framework/reference/6.2/core/beans/factory-scopes.html).
+Spring singletons are scoped to the container and corresponding bean definition. Normally Spring reuses that instance; changing a property source is not a command to recreate every singleton. [Spring Framework: bean scopes](https://docs.spring.io/spring-framework/reference/6.2/core/beans/factory-scopes.html).
 
-## 2. Bốn trạng thái cần phân biệt
+## 2. Four states to distinguish
 
-Khi chẩn đoán một lần cập nhật, tách bốn trạng thái:
+When diagnosing an update, separate four states:
 
-1. **Nguồn mong muốn**: ConfigMap/Secret trên API server hoặc bản cấu hình được phê duyệt.
-2. **Dữ liệu tiến trình nhìn thấy**: file volume hoặc property source trong ứng dụng.
-3. **Trạng thái consumer đã xây dựng**: giá trị trong bean, client, pool, cache hoặc executor.
-4. **Hành vi thực tế**: request dùng timeout nào, task chạy qua executor nào, phép tính dùng chính sách nào.
+1. **Desired source:** ConfigMap/Secret on the API server or the approved configuration revision.
+2. **Data seen by the process:** Volume file or property source inside the application.
+3. **Constructed consumer state:** Values inside beans, clients, pools, caches, or executors.
+4. **Actual behavior:** Which timeout requests use, which executor runs tasks, and which policy calculations apply.
 
 ```mermaid
 flowchart LR
-    A["ConfigMap hoặc Secret mới"] --> B["File hoặc PropertySource mới"]
-    B --> C["Environment và dữ liệu bind"]
-    C --> D["Consumer hoặc tài nguyên được cập nhật"]
-    D --> E["Hành vi nghiệp vụ đổi"]
+    A["New ConfigMap or Secret"] --> B["New file or PropertySource"]
+    B --> C["Environment and bound data"]
+    C --> D["Updated consumer or resource"]
+    D --> E["Business behavior changes"]
 ```
 
-Mỗi mũi tên cần một cơ chế riêng. Configuration Watcher có thể tham gia đường thông báo; nó không thay thế hợp đồng cập nhật bên trong từng consumer.
+Each arrow requires its own mechanism. Configuration Watcher can participate in the notification path; it does not replace the update contract inside each consumer.
 
-Ví dụ một lỗi thường gặp:
+Example of a common failure:
 
 ```text
 Environment: partner.timeout = 800ms
 PartnerSettings: timeout = 800ms
-HttpClient đã tạo: connect timeout = 3s
-Request thực: vẫn chờ theo client cũ
+Created HttpClient: connect timeout = 3s
+Actual request: still waits using the old client
 ```
 
-Đây không nhất thiết là lỗi Kubernetes hay lỗi đọc ConfigMap. Nút cần xử lý có thể chính là client đã giữ cấu hình ban đầu.
+This is not necessarily a Kubernetes bug or a ConfigMap read failure. The bottleneck to address may be the client itself holding its initial configuration.
 
-Ngược lại, nếu file mount còn cũ thì tái tạo bean cũng có thể tạo ra một đối tượng mới với cùng cấu hình cũ. Hãy xác định trạng thái nào đang dừng lại trước khi chọn cách sửa.
+Conversely, if the mounted file is still stale, recreating beans will simply construct a new object with the same old configuration. Identify which state has stalled before choosing a fix.
 
-## 3. Tìm phần cần tái tạo bằng đường phụ thuộc
+## 3. Finding what must be recreated via the dependency chain
 
-Giả sử ứng dụng có chuỗi:
+Suppose the application has the chain:
 
 ```text
 PartnerSettings
@@ -88,38 +88,38 @@ PartnerSettings
             -> OrderService
 ```
 
-Thay đổi timeout có thể dẫn đến các quyết định khác nhau:
+A timeout change can lead to different decisions:
 
-| Tình huống | Phạm vi thay đổi có thể phù hợp |
+| Scenario | Scope of change likely appropriate |
 | --- | --- |
-| Transport hỗ trợ timeout theo từng request | Cập nhật chính sách request, giữ transport |
-| Transport có API cập nhật an toàn cho đúng tham số | Gọi API được hỗ trợ và kiểm tra tác động |
-| Timeout chỉ nhận trong builder của transport | Tạo transport/client mới |
-| PartnerClient giữ tham chiếu trực tiếp tới transport cũ | Thay cả client hoặc chuyển sang một điểm truy cập có thể thay target |
-| OrderService đã chép một giá trị từ client vào field riêng | Cập nhật/tái tạo thêm phần đã chép đó |
-| Đổi thuộc tính quyết định bean nào được đăng ký | Thường cần quy trình khởi động lại phù hợp |
+| Transport supports per-request timeouts | Update request policy; keep the transport |
+| Transport exposes a safe update API for that parameter | Call the supported API and verify the effect |
+| Timeout is accepted only in the transport builder | Create a new transport/client |
+| PartnerClient holds a direct reference to the old transport | Replace the client too or switch to a replaceable access point |
+| OrderService copied a value from the client into its own field | Update/recreate that copied part as well |
+| Changed property decides which bean gets registered | Usually requires an appropriate restart workflow |
 
-Không cần tái tạo `OrderService` chỉ vì nó phụ thuộc client nếu nó giữ đúng proxy/provider và truy cập target hiện tại qua đó. Nhưng nếu nó giữ một bản sao dữ liệu hoặc tham chiếu tới đối tượng cũ, ranh giới thay thế đã bị vượt qua.
+You do not need to recreate `OrderService` merely because it depends on the client if it holds a proper proxy/provider and reaches the active target through it. However, if it holds a copied value or a direct reference to the old object, the replacement boundary has been crossed.
 
-Một câu hỏi hữu ích khi đọc mã là:
+A useful question when reading code is:
 
-> Nếu đối tượng phía dưới được thay mới, mọi đường gọi nghiệp vụ có đi tới đối tượng mới không?
+> If the underlying object is replaced, do all business call paths route to the new object?
 
-Tìm các vị trí `new`, builder, constructor, `@Bean`, `@PostConstruct`, biến `static`, cache và các closure giữ giá trị cũ. Với thư viện ngoài, đọc hợp đồng của đúng phiên bản thay vì suy từ tên property.
+Search for `new`, builders, constructors, `@Bean`, `@PostConstruct`, `static` fields, caches, and closures capturing old values. For external libraries, read the contract of your exact version rather than guessing from property names.
 
-## 4. Phân biệt ba thao tác trong Spring
+## 4. Distinguishing three operations in Spring
 
-### 4.1. Cập nhật Environment
+### 4.1. Updating Environment
 
-`Environment` là nơi tra cứu property. Nếu nó đổi, những lần tra cứu sau có thể thấy dữ liệu mới theo thứ tự nguồn hiện hành.
+`Environment` is a property lookup layer. If it changes, subsequent lookups can see the new data according to the current source precedence order.
 
-Điều này không tự sửa những giá trị đã chép vào field. Đọc `environment.getProperty(...)` trong constructor vẫn là đọc một lần.
+This does not retroactively fix values already copied into fields. Reading `environment.getProperty(...)` in a constructor remains a one-time read.
 
-### 4.2. Rebind dữ liệu cấu hình
+### 4.2. Rebinding configuration data
 
-Một số bean cấu hình mutable có thể được rebind qua cơ chế Spring Cloud. Nhưng rebind thay đổi dữ liệu trên bean cấu hình, không phải một lệnh tổng quát để xây lại mọi đối tượng đã được tạo từ bean đó.
+Some mutable configuration beans can be rebound through Spring Cloud mechanisms. However, rebinding updates data on the configuration bean, not a blanket command to rebuild every object built from that bean.
 
-Ví dụ:
+For example:
 
 ```java
 @Bean
@@ -128,23 +128,23 @@ PartnerClient partnerClient(PartnerSettings settings) {
 }
 ```
 
-Nếu `PartnerClient` chép timeout vào field hoặc xây một transport trong constructor, thay `settings` chưa làm transport đó đổi theo. Đoạn mã trên không tự trở thành refreshable.
+If `PartnerClient` copies `timeout` into a field or constructs a transport in its constructor, updating `settings` does not update that transport. The snippet above does not automatically become refreshable.
 
-### 4.3. Tái tạo target qua RefreshScope
+### 4.3. Recreating targets via RefreshScope
 
-Với bean thuộc refresh scope, điểm inject thường là proxy. Khi refresh làm mất target hiện có, lần gọi tiếp theo qua proxy có thể tạo target mới bằng factory và dependency tương ứng. Proxy giúp bean sử dụng tiếp tục gọi qua một điểm truy cập ổn định. [Triển khai annotation RefreshScope 4.3.x](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/config/annotation/RefreshScope.java).
+For beans in refresh scope, the injected point is typically a proxy. When a refresh invalidates the current target, the next invocation through the proxy can create a new target using the corresponding factory and dependencies. The proxy lets callers continue invoking a stable access point. [RefreshScope annotation implementation 4.3.x](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/config/annotation/RefreshScope.java).
 
-Trong Spring Cloud Commons 4.3.x, `ContextRefresher` cập nhật môi trường, phát sự kiện thay đổi rồi yêu cầu refresh scope làm mới. Đây là chuỗi trong một tiến trình, không phải một transaction bao phủ Kubernetes và mọi replica. [Mã nguồn ContextRefresher](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java).
+In Spring Cloud Commons 4.3.x, `ContextRefresher` updates the environment, publishes a change event, and then triggers refresh scope renewal. This is an in-process sequence, not a transaction spanning Kubernetes and every replica. [ContextRefresher source](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java).
 
-Chọn đúng phạm vi target quan trọng hơn việc thêm annotation vào nhiều lớp.
+Picking the right target scope matters more than scattering annotations across many classes.
 
-## 5. Thí nghiệm: hai bean đọc cùng cấu hình lúc tạo
+## 5. Experiment: two beans reading the same configuration at creation
 
-Thí nghiệm dùng một bộ tính giá không giữ kết nối hay thread riêng. Nhờ vậy, có thể quan sát việc tái tạo đối tượng trước khi xử lý vòng đời tài nguyên phức tạp.
+The experiment uses a price calculator without its own connections or threads. That lets you observe object recreation before tackling complex resource lifecycles.
 
-Dùng ứng dụng JVM với Java 17 trở lên, Spring Boot 3.5.x và Spring Cloud release train 2025.0.x tương ứng. Khóa patch version theo dự án; bảng tương thích chính thức ghép train này với Boot 3.5.x. Phần cơ chế refresh trong bài tham chiếu Commons 4.3.x. [Spring Cloud: tương thích release train](https://spring.io/projects/spring-cloud/).
+Use a JVM application with Java 17 or newer, Spring Boot 3.5.x, and the matching Spring Cloud 2025.0.x release train. Lock patch versions per project; the official compatibility matrix pairs this train with Boot 3.5.x. The refresh mechanics in this lesson reference Commons 4.3.x. [Spring Cloud: release train compatibility](https://spring.io/projects/spring-cloud/).
 
-Các dependency cần có, version do parent/BOM phù hợp quản lý:
+Required dependencies, with versions managed by the appropriate parent/BOM:
 
 ```xml
 <dependency>
@@ -161,11 +161,11 @@ Các dependency cần có, version do parent/BOM phù hợp quản lý:
 </dependency>
 ```
 
-Mẫu đọc file mount nên chưa cần Kubernetes API client trong ứng dụng. Các tệp Java dưới đây cùng package `com.example.pricing`.
+The sample reads a mounted file, so no Kubernetes API client is needed in the application yet. The Java files below share package `com.example.pricing`.
 
-### 5.1. Snapshot chỉ có hiệu lực cho một thế hệ đối tượng
+### 5.1. A snapshot valid only for one object generation
 
-Tệp `PricingSettings.java`:
+File `PricingSettings.java`:
 
 ```java
 package com.example.pricing;
@@ -205,13 +205,13 @@ public record PricingSettings(
 }
 ```
 
-Ở đây record là snapshot được factory tạo bằng `Binder`, không phải bean `@ConfigurationProperties` được kỳ vọng rebind tại chỗ. Mỗi snapshot đi cùng một target. [Spring Boot: API Binder](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/bind/Binder.html).
+Here the record is a snapshot constructed by a factory via `Binder`, not a `@ConfigurationProperties` bean expected to rebind in place. Each snapshot accompanies one target. [Spring Boot: Binder API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/bind/Binder.html).
 
-Các ràng buộc nằm trong constructor nên dữ liệu mới phải hợp lệ trước khi một instance `PricingSettings` được tạo thành công.
+Constraints reside in the constructor, so new data must be valid before a `PricingSettings` instance can be constructed.
 
-### 5.2. Consumer chụp snapshot trong constructor
+### 5.2. Consumer capturing the snapshot in its constructor
 
-Tệp `PricingEngine.java`:
+File `PricingEngine.java`:
 
 ```java
 package com.example.pricing;
@@ -266,13 +266,13 @@ public class PricingEngine {
 }
 ```
 
-`PricingEngine` không đọc lại `Environment` ở mỗi lần tính. Nó chỉ dùng snapshot đã nhận. Hook hủy trong mẫu ghi log để quan sát vòng đời; không có pool hay tài nguyên ngoài cần đóng.
+`PricingEngine` does not re-read `Environment` on each calculation. It uses only the snapshot it received. The destroy hook in the sample logs lifecycle transitions; there is no pool or external resource to close.
 
-Lớp và phương thức `quote` không khai báo `final` để phù hợp với proxy theo lớp trong mẫu. Record kết quả chỉ là dữ liệu trả về, không phải target của proxy. Proxy theo lớp có giới hạn với lớp hoặc phương thức `final`. [Spring Framework: proxying](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html).
+The class and `quote` method are not declared `final` so they work with class-based proxying in the sample. The result record is just returned data, not a proxied target. Class-based proxying has limitations with `final` classes or methods. [Spring Framework: proxying](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html).
 
-### 5.3. Một factory singleton và một factory refresh scope
+### 5.3. One singleton factory and one refresh-scope factory
 
-Tệp `PricingApplication.java`:
+File `PricingApplication.java`:
 
 ```java
 package com.example.pricing;
@@ -303,16 +303,16 @@ public class PricingApplication {
 }
 ```
 
-Hai factory đọc cùng prefix. Khác biệt là vòng đời target:
+Both factories read the same prefix. The difference is target lifecycle:
 
-- `startupPricingEngine` là singleton thông thường.
-- `refreshablePricingEngine` có thể mất target hiện tại khi refresh và tạo target mới cho lần gọi sau.
+- `startupPricingEngine` is an ordinary singleton.
+- `refreshablePricingEngine` can drop its current target on refresh and create a new target for the next call.
 
-Không thêm `@ConfigurationProperties` lên record để mong record tự đổi. Ranh giới cập nhật của ví dụ nằm ở bean `PricingEngine` được tạo lại, cùng snapshot mới của nó.
+Do not add `@ConfigurationProperties` onto the record expecting the record to change itself. The update boundary of the example lies at the recreated `PricingEngine` bean along with its new snapshot.
 
-### 5.4. Quan sát nguồn và hai consumer riêng biệt
+### 5.4. Observing the source and two separate consumers
 
-Tệp `PricingController.java`:
+File `PricingController.java`:
 
 ```java
 package com.example.pricing;
@@ -371,13 +371,13 @@ public class PricingController {
 }
 ```
 
-Controller giữ reference được Spring inject và gọi phương thức mỗi request. Nó không lấy target ra khỏi proxy và không chép multiplier vào một field khác.
+The controller holds the Spring-injected references and invokes methods on every request. It does not unwrap the target from the proxy and does not copy the multiplier into another field.
 
-Endpoint `/environment` chỉ hiển thị hai thuộc tính công khai của lab. Không thay nó bằng một endpoint trả toàn bộ môi trường, nhất là khi có Secret.
+The `/environment` endpoint displays only the two public lab properties. Never replace it with an endpoint returning the entire environment, especially when Secrets are present.
 
-### 5.5. Cấu hình đóng gói trong ứng dụng
+### 5.5. Configuration packaged inside the application
 
-Tệp `src/main/resources/application.yaml`:
+File `src/main/resources/application.yaml`:
 
 ```yaml
 spring:
@@ -395,15 +395,15 @@ management:
         enabled: true
 ```
 
-Không đặt giá trị pricing mặc định trong tệp này để việc thiếu nguồn bắt buộc dễ quan sát. Các giá trị pricing sẽ đến từ file ngoài ứng dụng.
+Do not put default pricing values in this file so missing required sources are easy to spot. Pricing values will come from an external file.
 
-Mẫu giả định lab chưa có Spring Security chặn endpoint. Khi áp dụng vào hệ thống thật, giới hạn quyền gọi refresh và bảo vệ tuyến quản trị; chỉ expose endpoint không phải cấu hình phân quyền.
+The sample assumes the lab does not yet have Spring Security blocking endpoints. When applying to a real system, restrict refresh permissions and protect management routes; exposing an endpoint alone is not authorization configuration.
 
-## 6. Đưa thí nghiệm lên một Pod để quan sát vòng đời
+## 6. Deploying the experiment to a Pod to observe lifecycles
 
-Các manifest và lệnh sau dành cho cluster lab. Chuẩn bị namespace `config-init-lab` trước, thay context `lab` bằng context thực và thay image minh họa bằng image chứa ứng dụng vừa dựng.
+The following manifests and commands target a lab cluster. Prepare namespace `config-init-lab` first, replace context `lab` with your real context, and replace the illustrative image with the image containing the app you just built.
 
-Tệp `pricing-config.yaml`:
+File `pricing-config.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -418,7 +418,7 @@ data:
       multiplier: "1.10"
 ```
 
-Tệp `pricing-deployment.yaml`:
+File `pricing-deployment.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -461,11 +461,11 @@ spec:
             name: pricing-demo
 ```
 
-Đường dẫn file cụ thể không dùng `optional:`. Spring Boot nhận thêm vị trí cấu hình qua `spring.config.additional-location`; hãy kiểm tra không có biến môi trường hoặc argument ưu tiên cao hơn đang ghi đè pricing. [Spring Boot: externalized configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+The explicit file path omits `optional:`. Spring Boot accepts additional configuration locations via `spring.config.additional-location`; verify that no higher-precedence environment variable or argument overrides `pricing`. [Spring Boot: externalized configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Trong thiết kế mount file này, Java không cần token ServiceAccount để gọi Kubernetes API. Token và quyền API sẽ cần được xem xét lại nếu bổ sung một tính năng thực sự dùng API.
+In this file-mount design, Java needs no ServiceAccount token to call the Kubernetes API. Tokens and API permissions must be revisited if you add a feature that actually calls the API.
 
-Áp dụng trong lab:
+Apply in the lab:
 
 ```bash
 kubectl --context lab apply -f pricing-config.yaml
@@ -474,16 +474,16 @@ kubectl --context lab -n config-init-lab rollout status deployment/pricing-demo 
 kubectl --context lab -n config-init-lab get pods -l app=pricing-demo
 ```
 
-Chọn tên Pod cụ thể từ kết quả và dùng tên đó cho các lệnh `<pod-name>` bên dưới. Ghi nhận UID và restart count:
+Select a concrete Pod name from the output and substitute it for `<pod-name>` below. Record UID and restart count:
 
 ```bash
 kubectl --context lab -n config-init-lab get pod <pod-name> -o jsonpath='{.metadata.uid}{" "}{.status.containerStatuses[0].restartCount}{"\n"}'
 kubectl --context lab -n config-init-lab port-forward pod/<pod-name> 8080:8080
 ```
 
-Giữ port-forward ở terminal riêng. Truy cập đúng Pod giúp tránh việc hai request đi tới hai replica khác nhau.
+Keep port-forward running in a separate terminal. Targeting the exact Pod avoids two requests hitting two different replicas.
 
-### 6.1. Xác lập trạng thái ban đầu
+### 6.1. Establishing the baseline
 
 ```bash
 curl http://localhost:8080/lab/pricing/environment
@@ -491,13 +491,13 @@ curl "http://localhost:8080/lab/pricing/startup?base=100"
 curl "http://localhost:8080/lab/pricing/refreshable?base=100"
 ```
 
-Hai consumer dự kiến cùng báo `revision = price-r1`, `multiplier = 1.10` và `amount = 110.00`. Mỗi consumer có `targetId` riêng; ghi lại chúng.
+Both consumers are expected to report `revision = price-r1`, `multiplier = 1.10`, and `amount = 110.00`. Each consumer has its own `targetId`; record them.
 
-ID trong kết quả là ID của target do chính target trả về. Đo identity của proxy sẽ không chứng minh target bên dưới đã được thay.
+The ID in the output is the target's ID returned by the target itself. Measuring proxy identity would not prove the underlying target was replaced.
 
-### 6.2. Đổi ConfigMap, chưa refresh
+### 6.2. Changing ConfigMap without refreshing yet
 
-Sửa nội dung pricing trong `pricing-config.yaml`:
+Edit the pricing content in `pricing-config.yaml`:
 
 ```yaml
 pricing:
@@ -505,27 +505,27 @@ pricing:
   multiplier: "1.20"
 ```
 
-Giữ phần wrapper ConfigMap và áp dụng lại:
+Keep the ConfigMap wrapper and reapply:
 
 ```bash
 kubectl --context lab apply -f pricing-config.yaml
 ```
 
-Chờ file volume của chính Pod nhận dữ liệu mới. Nếu image lab có lệnh `cat` và người thực hành có quyền exec:
+Wait for that Pod's volume file to receive the new data. If the lab image has `cat` and the practitioner has `exec` permissions:
 
 ```bash
 kubectl --context lab -n config-init-lab exec <pod-name> -- cat /etc/pricing/application.yaml
 ```
 
-Nếu image không có công cụ đọc file, dùng phương thức chẩn đoán được cho phép trong môi trường lab; không giả định image tối giản có shell hoặc `cat`.
+If the image lacks a file-reading utility, use the diagnostic method allowed in your lab environment; do not assume minimal images include a shell or `cat`.
 
-Kubernetes cập nhật dữ liệu ConfigMap volume theo cơ chế lan truyền có độ trễ; mount bằng `subPath` không nhận các cập nhật này. Biến môi trường từ ConfigMap cũng không tự đổi trong container đang chạy. [Kubernetes: cập nhật ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Kubernetes updates ConfigMap volume data via delayed propagation; `subPath` mounts do not receive these updates. Environment variables from ConfigMaps also do not change automatically in running containers. [Kubernetes: ConfigMap updates](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Khi chỉ file đã đổi mà chưa có cơ chế reload ứng dụng, hai consumer của thí nghiệm vẫn dùng `price-r1`. `@RefreshScope` không tự theo dõi file.
+When only the file has changed without an application reload mechanism, both consumers in the experiment still use `price-r1`. `@RefreshScope` does not watch files automatically.
 
-### 6.3. Refresh rồi quan sát target mới
+### 6.3. Refreshing and observing the new target
 
-Sau khi xác nhận file có `price-r2`:
+After confirming the file has `price-r2`:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/refresh
@@ -534,27 +534,27 @@ curl "http://localhost:8080/lab/pricing/startup?base=100"
 curl "http://localhost:8080/lab/pricing/refreshable?base=100"
 ```
 
-Với đúng các thành phần của mẫu và không có nguồn ghi đè, kết quả dự kiến:
+With the exact sample components and no override sources, expected results:
 
-| Quan sát | Trước thay đổi | Sau file đổi, trước refresh | Sau refresh và gọi lại |
+| Observation | Before change | After file change, before refresh | After refresh and re-call |
 | --- | --- | --- | --- |
-| File mount | `price-r1` | `price-r2` | `price-r2` |
+| Mounted file | `price-r1` | `price-r2` | `price-r2` |
 | Environment | `price-r1` | `price-r1` | `price-r2` |
-| Singleton startup | `110.00` | `110.00` | `110.00` |
-| Target refreshable | `110.00` | `110.00` | `120.00` |
-| ID target startup | ID ban đầu | Giữ nguyên | Giữ nguyên |
-| ID target refreshable | ID ban đầu | Giữ nguyên | ID mới |
-| UID Pod, restart count | Ban đầu | Không đổi do thí nghiệm | Không đổi do thí nghiệm |
+| Startup singleton | `110.00` | `110.00` | `110.00` |
+| Refreshable target | `110.00` | `110.00` | `120.00` |
+| Startup target ID | Initial ID | Unchanged | Unchanged |
+| Refreshable target ID | Initial ID | Unchanged | New ID |
+| Pod UID, restart count | Initial | Unchanged by experiment | Unchanged by experiment |
 
-Cơ chế Config Data refresher của Commons 4.3.x chạy lại xử lý nguồn cấu hình để cập nhật môi trường. Bước này độc lập với việc factory tạo consumer mới. [Mã nguồn ConfigDataContextRefresher](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ConfigDataContextRefresher.java).
+Commons 4.3.x's Config Data refresher reprocesses configuration sources to update the environment. This step is independent of the factory creating a new consumer. [ConfigDataContextRefresher source](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ConfigDataContextRefresher.java).
 
-Refresh scope hủy target đã có và cho phép khởi tạo lại khi được gọi tiếp. Log `destroyed` và `created`, cùng `targetId` và kết quả tính giá, giúp xác nhận vòng đời này. [Mã nguồn RefreshScope](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
+Refresh scope destroys the existing target and allows re-initialization on the next call. The `destroyed` and `created` logs, together with `targetId` and quote output, confirm this lifecycle. [RefreshScope source](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
 
-Nếu kết quả khác dự kiến, kiểm tra lần lượt file, nguồn ghi đè, dependency refresh, endpoint, log tạo target và đường gọi qua proxy. Không thêm rollout ngay để che mất việc cần xác định tầng nào chưa đổi.
+If your output differs from expectations, inspect in order: file, overriding sources, refresh dependency, endpoint, target creation logs, and proxy call path. Do not immediately trigger a rollout to mask the need to identify which layer did not change.
 
-## 7. Refresh thành công chưa chứng minh target mới dùng được
+## 7. Refresh succeeding does not prove the new target is usable
 
-Trong lab, thử một ứng viên có cú pháp YAML hợp lệ nhưng vi phạm hợp đồng:
+In the lab, try a candidate with valid YAML syntax that violates the contract:
 
 ```yaml
 pricing:
@@ -562,165 +562,165 @@ pricing:
   multiplier: "-1"
 ```
 
-Áp dụng ConfigMap, chờ file đổi rồi gọi refresh. Với mẫu này, validation pricing nằm trong factory tạo target, không phải một bước validation toàn bộ ứng viên trước refresh.
+Apply the ConfigMap, wait for the file to change, and call refresh. In this sample, pricing validation lives inside the target-creation factory, not in a pre-refresh whole-candidate validation step.
 
-Vì vậy có thể xuất hiện chuỗi:
+Consequently, the following sequence can occur:
 
-1. `Environment` nhận `price-invalid`.
-2. Refresh bỏ target refreshable cũ.
-3. Endpoint refresh trả kết quả.
-4. Request gọi `/lab/pricing/refreshable` mới kích hoạt tạo target.
-5. Constructor snapshot từ chối multiplier, request lỗi.
+1. `Environment` receives `price-invalid`.
+2. Refresh drops the old refreshable target.
+3. The refresh endpoint returns a result.
+4. A request to `/lab/pricing/refreshable` triggers target creation.
+5. The snapshot constructor rejects the multiplier, and the request fails.
 
-Singleton startup có thể vẫn phục vụ bằng `price-r1`. Trong khi đó endpoint môi trường đã báo ứng viên mới. Đây là trạng thái khác nhau giữa nguồn và consumer, không phải một bản cập nhật nguyên tử.
+The startup singleton may continue serving `price-r1`. Meanwhile, the environment endpoint already reports the new candidate. This is divergence between source and consumer, not an atomic update.
 
-`/actuator/refresh` trả danh sách key từ thao tác refresh, không trả báo cáo kiểm thử mọi consumer nghiệp vụ. [Mã nguồn RefreshEndpoint](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/endpoint/RefreshEndpoint.java).
+`/actuator/refresh` returns the list of keys from the refresh operation, not a verification report covering every business consumer. [RefreshEndpoint source](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/endpoint/RefreshEndpoint.java).
 
-Khôi phục lab bằng cấu hình hợp lệ, ví dụ `price-r3` với multiplier `"1.05"`, chờ volume nhận dữ liệu và refresh lại. Endpoint refreshable dự kiến trở lại với `105.00`; singleton vẫn giữ thế hệ ban đầu.
+Restore the lab with valid configuration, such as `price-r3` with multiplier `"1.05"`, wait for the volume to receive the data, and refresh again. The refreshable endpoint should return `105.00`; the singleton still retains the initial generation.
 
-Bài học vận hành:
+Operational takeaways:
 
-- Kiểm tra schema, kiểu và ràng buộc trước khi phát hành cấu hình.
-- Sau refresh, gọi một thao tác đại diện để buộc target cần thiết được tạo và xác nhận hành vi.
-- Nếu cần giữ bản hợp lệ trước đó khi ứng viên lỗi, phải thiết kế cơ chế đó rõ ràng.
-- Không mặc định coi `@RefreshScope` là cơ chế tạo mới thành công rồi mới bỏ bản cũ.
+- Validate schemas, types, and constraints before releasing configuration.
+- After refresh, invoke a representative operation to force required target creation and confirm behavior.
+- If retaining the previous valid version on candidate failure is required, design that mechanism explicitly.
+- Do not assume `@RefreshScope` builds the new version successfully before discarding the old one.
 
-Readiness của lab chỉ dùng health group có sẵn, không gọi `PricingEngine.quote`. Nó có thể vẫn thành công trong khi target pricing tạo lỗi. Hệ thống thực cần quyết định điều kiện sẵn sàng theo yêu cầu phục vụ và bổ sung tín hiệu phù hợp.
+The lab's readiness probe uses only built-in health groups and does not call `PricingEngine.quote`. It can remain passing while the pricing target throws errors. Real systems must define readiness conditions around actual serving requirements and add appropriate signals.
 
-## 8. Khi consumer giữ tài nguyên, việc tái tạo còn có nghĩa là chuyển quyền sở hữu
+## 8. When consumers hold resources, recreation also means transferring ownership
 
-Ví dụ pricing chỉ giữ dữ liệu bất biến. Thay bằng một pool, transport hoặc consumer nhận message sẽ phát sinh thêm câu hỏi:
+The pricing example holds only immutable data. Replacing it with a pool, transport, or message-receiving consumer raises additional questions:
 
-| Tài nguyên | Cần làm rõ khi thay thế |
+| Resource | What to clarify on replacement |
 | --- | --- |
-| HTTP transport/client | Ai giữ connection pool, có dùng chung hay không, ai được đóng? |
-| DataSource | Transaction và connection đang được mượn xử lý thế nào? |
-| Executor | Task đang chạy, task xếp hàng và task mới chuyển đi đâu? |
-| Message consumer | Subscription cũ dừng lúc nào, offset/ack thuộc thế hệ nào? |
-| Cache | Có phải xây lại, dữ liệu cũ có còn tương thích không? |
-| Stream hoặc tác vụ async | Tài nguyên còn được dùng sau khi phương thức trả về không? |
+| HTTP transport/client | Who owns the connection pool, is it shared, and who may close it? |
+| DataSource | How are active transactions and checked-out connections handled? |
+| Executor | Where do running tasks, queued tasks, and new tasks go? |
+| Message consumer | When does the old subscription stop, and which generation owns offsets/acks? |
+| Cache | Must it be rebuilt, and is cached data still compatible? |
+| Stream or async task | Is the resource still used after the method returns? |
 
-Không chỉ thêm `@PreDestroy` để đóng ngay mọi thứ. Hook hủy là nơi thực hiện hợp đồng kết thúc vòng đời đã xác định; đóng tài nguyên dùng chung có thể làm hỏng các consumer vẫn còn sống.
+Do not simply add `@PreDestroy` to close everything immediately. The destroy hook executes an agreed-upon lifecycle termination contract; closing a shared resource can break consumers that are still alive.
 
-Với yêu cầu chuyển đổi nghiêm ngặt, một thiết kế riêng có thể cần các bước:
+For strict cutover requirements, a custom design may require these steps:
 
 ```text
-Đọc và validate ứng viên
-  -> tạo tài nguyên thế hệ mới
-  -> kiểm tra khả năng sử dụng
-  -> công bố thế hệ mới cho thao tác mới
-  -> cho thế hệ cũ hoàn thành công việc được phép
-  -> đóng tài nguyên cũ trong giới hạn thời gian
+Read and validate candidate
+  -> create new-generation resource
+  -> verify usability
+  -> publish new generation for new operations
+  -> allow old generation to finish permitted work
+  -> close old resources within time limit
 ```
 
-Đây là mô hình thiết kế, không phải trình tự được đảm bảo tự động bởi `@RefreshScope`. Cần xử lý lỗi tạo mới, giới hạn tài nguyên khi hai thế hệ cùng tồn tại, đồng bộ thao tác và giới hạn drain.
+This is a design pattern, not a sequence guaranteed automatically by `@RefreshScope`. You must handle creation errors, resource headroom while two generations coexist, operation synchronization, and drain timeouts.
 
-Trong triển khai refresh scope có cơ chế khóa cho lời gọi qua proxy. Tuy vậy, không thể suy từ phạm vi một lời gọi đồng bộ rằng stream trả về, future, transaction ngoài phương thức hoặc task đã đưa vào executor đều đã kết thúc. [Mã nguồn GenericScope](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/GenericScope.java).
+The refresh-scope implementation uses locking around proxy method calls. Even so, you cannot infer from the scope of one synchronous call that returned streams, futures, external transactions, or tasks submitted to an executor have all completed. [GenericScope source](https://github.com/spring-cloud/spring-cloud-commons/blob/4.3.x/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/GenericScope.java).
 
-Một phép gán `AtomicReference` chỉ giải quyết công bố một reference. Nó chưa giải quyết việc ngừng nhận việc mới, đợi người dùng cũ trả tài nguyên hay đóng đúng một lần.
+An `AtomicReference` assignment solves only publishing a reference. It does not solve stopping new work, waiting for existing callers to release resources, or closing exactly once.
 
-Nếu chi phí xây và kiểm chứng cơ chế chuyển thế hệ lớn hơn lợi ích reload, rollout Pod với graceful shutdown có thể là lựa chọn phù hợp hơn.
+If the cost of building and verifying a generation-handoff mechanism outweighs reload benefits, a Pod rollout with graceful shutdown may be the better option.
 
-## 9. Chọn cấp tái tạo theo hợp đồng của thuộc tính
+## 9. Choosing recreation level by property contract
 
-| Nhóm thuộc tính | Cách xử lý cần đánh giá | Phạm vi mặc định khi chưa có bằng chứng hỗ trợ |
+| Property group | Handling to evaluate | Default scope without supporting evidence |
 | --- | --- | --- |
-| Chính sách thuần dữ liệu đọc mỗi thao tác | Thay snapshot đã validate | Snapshot chính sách |
-| Timeout truyền theo từng request | Cấp giá trị mới cho request mới | Đường tạo request |
-| Timeout chỉ nhận qua builder | Tạo lại client/transport và các bản sao liên quan | Nhóm consumer giữ transport |
-| Giới hạn executor/pool | API resize được thư viện hỗ trợ hoặc thay tài nguyên | Theo hợp đồng của đúng implementation |
-| URL, credential, TLS material | Rotation/rebuild và xử lý kết nối đang tồn tại | Quy trình tài nguyên hoặc rollout |
-| Bean chọn qua profile/conditional | Khởi tạo lại bố cục ứng dụng phù hợp | Rollout Pod |
-| Cổng web server | Đồng bộ server, Service, probe và tuyến truy cập | Rollout Pod |
-| JVM option, agent, tham số bộ nhớ JVM | Tạo tiến trình với tham số mới | Thay JVM/container |
+| Pure data policy read per operation | Swap validated snapshot | Policy snapshot |
+| Per-request timeout | Supply new value to new requests | Request creation path |
+| Timeout accepted only via builder | Recreate client/transport and related copies | Consumer group holding transport |
+| Executor/pool limits | Library-supported resize API or replace resource | Per the exact implementation's contract |
+| URL, credentials, TLS material | Rotation/rebuild and handling existing connections | Resource workflow or rollout |
+| Beans selected via profile/conditional | Reinitialize appropriate application layout | Pod rollout |
+| Web server port | Align server, Service, probes, and access routes | Pod rollout |
+| JVM options, agents, JVM memory flags | Start process with new flags | Replace JVM/container |
 
-Không khẳng định mọi timeout đều động hoặc mọi credential đều cần restart. Một SDK có thể hỗ trợ credential provider cập nhật; SDK khác có thể chụp credential trong client. Cùng tên thuộc tính nhưng hợp đồng consumer khác nhau sẽ dẫn đến quyết định khác nhau.
+Do not claim every timeout is dynamic or every credential requires a restart. One SDK may support an updatable credential provider; another may capture credentials inside the client. Identical property names with different consumer contracts lead to different decisions.
 
-Cũng không dùng refresh để mong Spring tự chạy lại mọi điều kiện `@ConditionalOnProperty` hoặc đăng ký lại toàn bộ tập bean như một lần khởi động mới.
+Also do not use refresh expecting Spring to re-evaluate every `@ConditionalOnProperty` condition or re-register the entire bean set as on a fresh startup.
 
-Các giới hạn cần ghi nhớ ở Commons 4.3.x: record `@ConfigurationProperties` không được refresh theo cách rebind tại chỗ; `HikariDataSource` thuộc danh sách mặc định không refreshable; refresh context không hỗ trợ mô hình AOT/native theo tài liệu của dòng này. Gắn `@RefreshScope` lên lớp `@Configuration` cũng không tự đặt mọi bean do lớp đó tạo vào refresh scope. [Spring Cloud Context: giới hạn refresh](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
+Limitations to remember in Commons 4.3.x: `@ConfigurationProperties` records are not refreshed via in-place rebinding; `HikariDataSource` is on the default non-refreshable list; context refresh is not supported for AOT/native models per this release line's docs. Putting `@RefreshScope` on a `@Configuration` class also does not automatically place every bean it creates into refresh scope. [Spring Cloud Context: refresh limitations](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Với Hikari hoặc thư viện tương tự, phân biệt API quản trị hỗ trợ chỉnh một tham số với việc yêu cầu Spring Cloud tái tạo toàn bộ bean. Không xóa giới hạn bảo vệ chỉ để làm một ví dụ refresh chạy được.
+For Hikari or similar libraries, distinguish management APIs that adjust a single parameter from asking Spring Cloud to recreate the whole bean. Never strip protective exclusions merely to make a refresh demo run.
 
-## 10. Đặt Configuration Watcher và RBAC đúng chỗ
+## 10. Placing Configuration Watcher and RBAC in the right spot
 
-Thí nghiệm dùng refresh thủ công để tách việc phát hiện thay đổi khỏi việc tái tạo consumer. Khi tự động hóa bằng Spring Cloud Kubernetes Configuration Watcher, vẫn giữ nguyên ranh giới đó.
+The experiment used manual refresh to separate change detection from consumer recreation. When automating with Spring Cloud Kubernetes Configuration Watcher, preserve that same boundary.
 
-Với dòng 3.3.x, kiểm tra namespace, label nguồn, đích nhận thông báo, cơ chế HTTP hoặc Bus và quyền của controller. Với file volume, cần tính độ trễ lan truyền trước khi thông báo refresh. Nếu thông báo đến khi file còn cũ, target mới có thể lại chụp dữ liệu cũ. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+In the 3.3.x line, check namespaces, source labels, notification targets, HTTP or Bus transport, and controller permissions. For volume files, account for propagation latency before sending refresh notifications. If a notification arrives while the file is still stale, the new target can capture old data again. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Vai trò của các thành phần trong một thiết kế có thể là:
+Component responsibilities in a design can look like:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Kubernetes | Lưu nguồn và cấp dữ liệu theo cách tiêu thụ được chọn |
-| Configuration Watcher | Phát hiện thay đổi đủ điều kiện, gửi tín hiệu theo cấu hình |
-| Cơ chế refresh của ứng dụng | Nạp lại nguồn và tác động tới phạm vi bean hỗ trợ |
-| Consumer nghiệp vụ | Sử dụng snapshot/tài nguyên đúng thế hệ |
-| Hệ thống quan sát | Xác nhận revision được chấp nhận và hành vi thực tế |
+| Kubernetes | Store sources and deliver data via the chosen consumption method |
+| Configuration Watcher | Detect eligible changes and emit signals as configured |
+| App refresh mechanism | Reload sources and act on supported bean scopes |
+| Business consumer | Use the right generation of snapshot/resource |
+| Observability system | Confirm accepted revisions and actual behavior |
 
-Không cấp quyền API cho ứng dụng chỉ vì watcher cần quyền. Controller và ứng dụng có thể dùng danh tính khác nhau với nhu cầu khác nhau. Secret phải có phạm vi quyền riêng; không ghi nội dung bí mật vào log tạo target hoặc endpoint quan sát.
+Do not grant API permissions to the application merely because the watcher needs permissions. Controller and application can use distinct identities with distinct needs. Secrets must have separate permission scopes; never log secret contents in target-creation logs or diagnostic endpoints.
 
-Nếu dùng DiscoveryClient hoặc Spring Cloud LoadBalancer, kiểm tra cụ thể consumer của chúng:
+If using `DiscoveryClient` or Spring Cloud LoadBalancer, examine their consumers specifically:
 
-- Tính năng nào giữ danh sách instance hoặc cache?
-- Thuộc tính nào được đọc mỗi lần và thuộc tính nào dùng khi tạo client?
-- Những request đang chọn instance có thể dùng thế hệ cũ trong bao lâu?
-- Một thay đổi namespace, bộ lọc hoặc chiến lược có đòi hỏi tái tạo thành phần không?
+- Which feature caches or holds the instance list?
+- Which properties are read on every call vs. only at client creation?
+- How long can requests selecting instances keep using an old generation?
+- Does changing a namespace, filter, or strategy require recreating components?
 
-Không suy ra rằng mọi bean tích hợp đều cập nhật chỉ vì cùng thuộc Spring Cloud. Nếu chỉ cần gọi một Kubernetes Service qua DNS, hãy đánh giá nhu cầu trước khi bổ sung cơ chế lấy danh sách instance trong Java.
+Do not assume every integration bean updates simply because it belongs to Spring Cloud. If you only need to call a Kubernetes Service via DNS, evaluate whether Java-side instance discovery is even needed.
 
-Tính năng `PropertySource Reload` cũ được tài liệu Spring Cloud Kubernetes đánh dấu deprecated. Tránh dùng một cờ reload cũ như lời giải thay cho việc xác định consumer và vòng đời. [Spring Cloud Kubernetes: PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
+The legacy `PropertySource Reload` feature is marked deprecated in Spring Cloud Kubernetes documentation. Avoid using an old reload flag as a substitute for identifying consumers and lifecycles. [Spring Cloud Kubernetes: PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
 
-## 11. Khi nào nên rollout Pod?
+## 11. When should you roll out Pods?
 
-Chọn rollout khi thay đổi thuộc phần chỉ khởi tạo ở cấp ứng dụng/JVM, hoặc khi chưa có cơ chế thay thế tài nguyên an toàn được kiểm chứng.
+Choose a rollout when changes belong to application/JVM-level initialization only, or when no verified safe resource-replacement mechanism exists.
 
-Trong lab, sau khi đã khôi phục file hợp lệ `price-r3`, có thể thử:
+In the lab, after restoring the valid `price-r3` file, you can try:
 
 ```bash
 kubectl --context lab -n config-init-lab rollout restart deployment/pricing-demo
 kubectl --context lab -n config-init-lab rollout status deployment/pricing-demo --timeout=180s
 ```
 
-Kết nối lại port-forward tới Pod mới và kiểm tra cả hai consumer. Khi Pod mới đã đọc đúng `price-r3`, cả singleton và refreshable đều được tạo từ bản đó. UID Pod mới giúp phân biệt với thí nghiệm refresh trong cùng Pod.
+Reconnect port-forward to the new Pod and test both consumers. Once the new Pod has read `price-r3`, both singleton and refreshable beans are built from that version. The new Pod UID distinguishes this from the in-Pod refresh experiment.
 
-Trong hệ thống thực, ưu tiên gắn cấu hình khởi động với một bản phát hành rõ ràng, chẳng hạn ConfigMap theo phiên bản và thay tham chiếu trong Pod template. Deployment rollout khi Pod template đổi; rollback Deployment khôi phục template, không tự phục hồi nội dung một ConfigMap mutable đã bị sửa dưới cùng tên. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
+In real systems, prefer coupling startup configuration to an explicit release, such as versioned ConfigMaps with updated references in the Pod template. Deployments roll out when the Pod template changes; Deployment rollback restores the template, not the contents of a mutable ConfigMap edited under the same name. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
 
-Cần tính cả:
+Also account for:
 
-- Readiness của Pod mới và kiểm tra nghiệp vụ đại diện.
-- Graceful shutdown và thời gian hoàn thành công việc trên Pod cũ.
-- Khả năng hai revision cùng phục vụ trong rolling update.
-- Bản cấu hình cũ còn tồn tại và còn hợp lệ khi rollback.
-- Credential cũ còn dùng được hay đã bị thu hồi.
+- Readiness of new Pods and representative business checks.
+- Graceful shutdown and completion time for work on old Pods.
+- The possibility of two revisions serving concurrently during a rolling update.
+- Whether old configuration versions still exist and remain valid on rollback.
+- Whether old credentials still work or have been revoked.
 
-Restart Spring ApplicationContext và thay tiến trình JVM là hai phạm vi khác nhau. Đừng chọn restart context cho một thay đổi chỉ có hiệu lực khi JVM được tạo mới.
+Restarting the Spring `ApplicationContext` and replacing the JVM process are two different scopes. Do not choose a context restart for a change that only takes effect when a new JVM starts.
 
-## 12. Bằng chứng cần thu thập cho mỗi lần thay đổi
+## 12. Evidence to collect for each change
 
-Một bảng quan sát nhỏ thường đủ tìm lỗi nhanh hơn việc bật nhiều cơ chế reload cùng lúc:
+A small observation table usually finds bugs faster than enabling multiple reload mechanisms simultaneously:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Revision mong muốn | Bản cấu hình người vận hành muốn áp dụng |
-| Revision của nguồn tiến trình đọc | Dữ liệu đã đến Pod hay chưa |
-| Revision được consumer chấp nhận | Target nào đang phục vụ bằng bộ dữ liệu nào |
-| ID/thế hệ target | Đối tượng có được tái tạo không |
-| Pod UID và restart count | Refresh trong tiến trình hay đã thay Pod/container |
-| Lỗi tạo target, thời điểm áp dụng | Có ứng viên bị từ chối hoặc áp dụng chậm không |
-| Hành vi nghiệp vụ | Thay đổi có thực sự tác động tới đường xử lý mong đợi không |
+| Desired revision | Configuration version the operator intends to apply |
+| Source revision read by process | Whether data has reached the Pod |
+| Revision accepted by consumer | Which target is serving with which data set |
+| Target ID/generation | Whether the object was recreated |
+| Pod UID and restart count | In-process refresh vs. Pod/container replacement |
+| Target creation errors, apply timestamp | Whether a candidate was rejected or applied late |
+| Business behavior | Whether the change actually affected the expected processing path |
 
-ID target chỉ nên phục vụ chẩn đoán có kiểm soát; không biến mỗi UUID thành nhãn metric không giới hạn. Revision và thời điểm áp dụng có thể ghi vào log vận hành không chứa bí mật.
+Target IDs should serve controlled diagnostics only; do not turn every UUID into an unbounded metric label. Revisions and apply timestamps can be recorded in operational logs free of secrets.
 
-Trên nhiều replica, một lần cập nhật không tạo ra thời điểm chuyển đồng loạt. Nếu P1 đã dùng revision mới còn P2 đang giữ target cũ, cần đánh giá khoảng giao nhau đó theo hợp đồng nghiệp vụ.
+Across multiple replicas, a single update does not produce an instantaneous switchover. If P1 already uses the new revision while P2 still holds the old target, evaluate that overlap window against the business contract.
 
-Với nhiều thuộc tính liên quan, ưu tiên một snapshot và một thao tác nghiệp vụ trên cùng target. Nếu đọc hai bean được refresh độc lập ở hai thời điểm khác nhau, request có thể trộn hai thế hệ ngay cả trong cùng JVM.
+For multiple related properties, prefer one snapshot and one business operation on the same target. Reading two independently refreshed beans at different moments can let a request mix two generations even within the same JVM.
 
-Trước khi tuyên bố cập nhật thành công, trả lời được bốn câu:
+Before declaring an update successful, answer four questions:
 
-1. Dữ liệu mới đã đến đúng nguồn của đúng tiến trình chưa?
-2. Consumer nào chỉ đọc lúc khởi tạo và consumer nào đã được cập nhật/tái tạo?
-3. Tài nguyên cũ đã được kết thúc theo hợp đồng nào?
-4. Có bằng chứng hành vi cho từng replica thuộc phạm vi triển khai chưa?
+1. Did the new data reach the right source of the right process?
+2. Which consumers read only at initialization and which were updated/recreated?
+3. Under what contract were old resources terminated?
+4. Do you have behavioral evidence for every replica in the deployment scope?
 
-Một cấu hình có thể đổi trên API server trong vài thao tác, nhưng khả năng áp dụng an toàn được quyết định bởi toàn bộ đường đi từ giá trị đó tới đối tượng đang phục vụ request.
+A configuration can change on the API server in a couple of commands, yet safe adoption is determined by the entire path from that value to the object serving requests.

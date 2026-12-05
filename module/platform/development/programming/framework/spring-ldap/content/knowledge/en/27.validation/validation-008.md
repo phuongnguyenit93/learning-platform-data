@@ -1,14 +1,14 @@
-# Trả lỗi theo hợp đồng API mà không lộ cấu hình LDAP
+# Returning API-Contract Errors Without Exposing LDAP Configuration
 
-Ứng dụng dùng **Spring LDAP** thường đứng giữa người gọi HTTP API và một dịch vụ thư mục. Khi LDAP từ chối thao tác, exception có thể chứa Distinguished Name (DN), search filter, tên máy chủ, thông tin bind, mã phản hồi hoặc diagnostic message. Nếu API trả trực tiếp `exception.getMessage()` cho client, ứng dụng có thể vô tình để lộ cấu trúc thư mục, danh tính tài khoản dịch vụ, chính sách phân quyền hay thông tin người dùng.
+Applications using **Spring LDAP** typically sit between HTTP API callers and a directory service. When LDAP rejects an operation, exceptions may contain Distinguished Names (DNs), search filters, hostnames, bind details, result codes, or diagnostic messages. If the API returns `exception.getMessage()` directly to the client, the application can inadvertently leak directory structure, service account identities, authorization policies, or user data.
 
-Bài học thuộc chương **Validation** của module **SPRING_LDAP**, giải quyết yêu cầu **trả lỗi theo hợp đồng API mà không lộ cấu hình LDAP**. Ta sẽ xây một hợp đồng lỗi ổn định, phân biệt lỗi input với lỗi directory, ánh xạ exception tại ranh giới `LdapTemplate`/`LdapClient`/ODM, tạo phản hồi HTTP an toàn và kiểm thử rằng dữ liệu nội bộ không xuất hiện trong phản hồi. Ví dụ dùng Java 17+, Spring LDAP và Spring Web hiện đại với `ProblemDetail`; giả định `ContextSource` đã có base DN `dc=example,dc=org`.
+This lesson belongs to the **Validation** chapter of the **SPRING_LDAP** module and addresses **returning errors per the API contract without exposing LDAP configuration**. We will design a stable error contract, separate input errors from directory errors, map exceptions at the `LdapTemplate`/`LdapClient`/ODM boundary, build safe HTTP responses, and test that internal data never appears in responses. Examples use Java 17+, Spring LDAP, and modern Spring Web with `ProblemDetail`; assume `ContextSource` already has base DN `dc=example,dc=org`.
 
-## 1. Hợp đồng lỗi API là gì?
+## 1. What Is an API Error Contract?
 
-Một hợp đồng lỗi API cho client biết **điều gì đã xảy ra ở mức nghiệp vụ, client có thể làm gì tiếp theo và cách liên hệ hỗ trợ**, thông qua những trường có nghĩa ổn định. Nó không bắt client hiểu LDAP result code hay cấu hình directory.
+An API error contract tells the client **what happened at a business level, what the client can do next, and how to contact support**, using fields with stable meanings. It does not force clients to understand LDAP result codes or directory configuration.
 
-Ví dụ, khi `uid` sai định dạng:
+For example, when `uid` has an invalid format:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -18,109 +18,109 @@ Content-Type: application/problem+json
 ```json
 {
   "type": "about:blank",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid input data",
   "status": 400,
-  "detail": "Vui lòng kiểm tra các trường được chỉ ra.",
+  "detail": "Please check the indicated fields.",
   "code": "INPUT_INVALID",
   "requestId": "req-7c21",
   "invalidParams": [
     {
       "name": "uid",
-      "reason": "Mã tài khoản không đúng định dạng cho phép"
+      "reason": "Account identifier is not in the allowed format"
     }
   ]
 }
 ```
 
-Nếu directory không sẵn sàng, client nhận thông báo khác nhưng vẫn cùng cấu trúc:
+If the directory is unavailable, the client receives a different message using the same structure:
 
 ```json
 {
   "type": "about:blank",
-  "title": "Dịch vụ tạm thời gián đoạn",
+  "title": "Service temporarily unavailable",
   "status": 503,
-  "detail": "Chưa thể xác nhận kết quả xử lý. Hãy kiểm tra trạng thái trước khi gửi lại yêu cầu ghi.",
+  "detail": "Unable to confirm processing result. Check state before retrying a write request.",
   "code": "DIRECTORY_UNAVAILABLE",
   "requestId": "req-7c22"
 }
 ```
 
-`requestId` chỉ là giá trị minh họa; ứng dụng phải tạo/kiểm soát mã truy vết thay vì sao chép tùy ý từ thông điệp lỗi LDAP. Với JSON theo mẫu `ProblemDetail`, `type`, `title`, `status`, `detail` là các trường chuẩn; `code`, `requestId`, `invalidParams` là **extension fields** do API quy định. Nếu API chọn cấu trúc JSON khác, nguyên tắc tách lỗi vẫn giữ nguyên.
+`requestId` is purely illustrative; the application must generate/control its own trace ID instead of copying arbitrarily from LDAP error messages. With JSON following `ProblemDetail`, `type`, `title`, `status`, and `detail` are standard fields; `code`, `requestId`, and `invalidParams` are API-defined **extension fields**. Even if an API uses a different JSON format, the same error-separation principles apply.
 
-### 1.1. Phân biệt thông tin được phép công bố và thông tin nội bộ
+### 1.1. Distinguishing Publicly Disclosable Data from Internal Details
 
-| Loại thông tin | Có thể trả cho client? | Ví dụ |
+| Information Type | Safe to Return to Client? | Examples |
 | --- | --- | --- |
-| Mã lỗi API ổn định | Có | `INPUT_INVALID`, `ENTRY_CONFLICT` |
-| Thông điệp nghiệp vụ đã kiểm soát | Có | “Mã tài khoản không đúng định dạng” |
-| Tên field trong allowlist | Có, nếu đã được phép tiết lộ | `uid`, `cn`, `sn` |
-| Mã truy vết độc lập với cấu hình LDAP | Có | `requestId` do ứng dụng gán |
-| Hostname, port, URL LDAP | Không | `ldaps://directory.internal:636` |
-| Base DN, bind DN, parent DN nhạy cảm | Không | `ou=staff,dc=internal,dc=example` |
-| Toàn bộ search filter hoặc lỗi parser | Không | `(&(uid=...)(objectClass=...))` |
-| Mật khẩu, bind secret, token, certificate private key | Tuyệt đối không | `userPassword`, mật khẩu service |
-| Thông điệp thô của LDAP/JNDI exception | Không | `exception.getMessage()`, `rootCause.toString()` |
-| LDAP result code và diagnostic message | Thường giữ nội bộ | `objectClassViolation (65)`, chi tiết schema |
+| Stable API error codes | Yes | `INPUT_INVALID`, `ENTRY_CONFLICT` |
+| Controlled business messages | Yes | "Account identifier is not in the allowed format" |
+| Allowlisted field names | Yes, if disclosure is permitted | `uid`, `cn`, `sn` |
+| Trace ID independent of LDAP config | Yes | `requestId` assigned by the application |
+| Hostname, port, LDAP URL | No | `ldaps://directory.internal:636` |
+| Base DN, bind DN, sensitive parent DNs | No | `ou=staff,dc=internal,dc=example` |
+| Full search filter or parser errors | No | `(&(uid=...)(objectClass=...))` |
+| Passwords, bind secrets, tokens, certificate private keys | Never | `userPassword`, service password |
+| Raw LDAP/JNDI exception messages | No | `exception.getMessage()`, `rootCause.toString()` |
+| LDAP result codes and diagnostic messages | Usually kept internal | `objectClassViolation (65)`, schema details |
 
-Ngay cả khi một DN hoặc tên nhóm có vẻ “không bí mật”, chúng có thể tiết lộ cấu trúc phòng ban, môi trường triển khai hoặc sự tồn tại tài khoản. Chính sách trả lỗi cần đánh giá **caller đang được phép biết gì**.
+Even when a DN or group name looks "non-secret," it can disclose organizational structure, deployment environments, or account existence. Error-disclosure policies must evaluate **what the caller is authorized to know**.
 
-## 2. Tách nguồn lỗi khỏi hành động mà client cần thực hiện
+## 2. Separating Error Source from Client Action
 
-Đặc biệt quan trọng là phân biệt **lỗi được phát hiện trước I/O** với **lỗi do directory trả về sau I/O**. Một LDAP result code không tự quyết định HTTP status; ngữ cảnh thao tác và danh tính LDAP được dùng mới quyết định cách giải thích.
+It is especially important to separate **errors detected before I/O** from **errors returned by the directory after I/O**. An LDAP result code alone does not dictate the HTTP status; the operation context and active LDAP identity determine the proper interpretation.
 
-| Tình huống | Phân loại ứng dụng | HTTP gợi ý | Hành động phù hợp |
+| Scenario | Application Classification | Suggested HTTP Status | Appropriate Action |
 | --- | --- | --- | --- |
-| `uid` rỗng, `cn` quá dài | `INPUT_INVALID` | 400 hoặc 422 | Client sửa field |
-| Caller vi phạm quy tắc nghiệp vụ | `BUSINESS_RULE_VIOLATION` | 409 hoặc 422 tùy trường hợp | Client sửa yêu cầu hoặc chờ trạng thái hợp lệ |
-| Tạo DN đã tồn tại | `ENTRY_CONFLICT` | 409 nếu được phép tiết lộ | Điều phối create, không ghi đè |
-| Tra cứu thành công nhưng không có entry | Kết quả nghiệp vụ, có thể `ENTRY_NOT_FOUND` | 404 nếu phù hợp endpoint | Không nhầm với lỗi kết nối |
-| Server trả `objectClassViolation` | `DIRECTORY_SCHEMA_MISMATCH` | Thường 500 nếu mapper/profile sai | Nhóm phát triển/vận hành điều tra |
-| Tài khoản service không có quyền ghi LDAP | `DIRECTORY_PERMISSION_FAILURE` | Thường 500 | Vận hành kiểm tra ACL/service identity |
-| Bind của tài khoản service sai mật khẩu | `DIRECTORY_AUTHENTICATION_FAILURE` | Thường 500 | Vận hành xử lý credential |
-| Directory bận, mất kết nối hoặc timeout | `DIRECTORY_UNAVAILABLE` | Thường 503 | Xử lý phụ thuộc; xem khả năng ghi đã hoàn tất |
-| Lỗi directory chưa phân loại | `DIRECTORY_OPERATION_FAILED` | 500 hoặc 502 theo kiến trúc | Điều tra bằng mã truy vết |
+| `uid` empty, `cn` too long | `INPUT_INVALID` | 400 or 422 | Client fixes fields |
+| Caller violates business rule | `BUSINESS_RULE_VIOLATION` | 409 or 422 depending on case | Client adjusts request or waits for valid state |
+| Creating an existing DN | `ENTRY_CONFLICT` | 409 if disclosure allowed | Coordinate creation; do not overwrite |
+| Lookup succeeds with no entry | Business result, possibly `ENTRY_NOT_FOUND` | 404 if appropriate for endpoint | Do not confuse with connection error |
+| Server returns `objectClassViolation` | `DIRECTORY_SCHEMA_MISMATCH` | Usually 500 if mapper/profile is wrong | Developers/operations investigate |
+| Service account lacks LDAP write permission | `DIRECTORY_PERMISSION_FAILURE` | Usually 500 | Operations checks ACLs/service identity |
+| Service account bind has wrong password | `DIRECTORY_AUTHENTICATION_FAILURE` | Usually 500 | Operations fixes credentials |
+| Directory busy, disconnected, or timed out | `DIRECTORY_UNAVAILABLE` | Usually 503 | Handle dependency; assess whether write may have completed |
+| Unclassified directory error | `DIRECTORY_OPERATION_FAILED` | 500 or 502 per architecture | Investigate using trace ID |
 
-Mã HTTP trong bảng là **gợi ý thiết kế**. API cần nhất quán với hợp đồng bảo mật và nghiệp vụ. Ví dụ, một endpoint nhạy cảm có thể cố tình không cho người ngoài phân biệt “entry tồn tại” với “entry không tồn tại”.
+HTTP codes in the table are **design guidelines**. APIs must stay consistent with security and business contracts. For instance, a sensitive endpoint may intentionally prevent outsiders from distinguishing "entry exists" from "entry does not exist."
 
-### 2.1. Cùng LDAP result code nhưng hai kết quả API khác nhau
+### 2.1. Same LDAP Result Code, Two Different API Outcomes
 
-LDAP `invalidCredentials` (49) có thể xuất hiện ở:
+LDAP `invalidCredentials` (49) can occur in:
 
-- **Luồng đăng nhập:** ứng dụng thử xác thực người dùng bằng cơ chế LDAP phù hợp. Kết quả có thể là HTTP 401 với thông báo trung tính “Thông tin xác thực không hợp lệ”.
-- **Luồng tạo người dùng:** `ContextSource` dùng tài khoản kỹ thuật để ghi entry, nhưng bind service thất bại. Đây là vấn đề cấu hình hoặc trạng thái dịch vụ, **không phải** lý do để trả 401 và yêu cầu caller nhập mật khẩu LDAP của tài khoản kỹ thuật.
+- **Login flow:** the application attempts to authenticate a user via the appropriate LDAP mechanism. The outcome may be HTTP 401 with a neutral message like "Invalid credentials."
+- **User creation flow:** `ContextSource` uses a technical account to write an entry, and the service bind fails. This is a service configuration or state problem—**not** a reason to return 401 asking the caller to re-enter the technical account's LDAP password.
 
-Tương tự, LDAP `insufficientAccessRights` (50) trong thao tác bằng service account không nhất thiết là HTTP 403 dành cho người dùng API. **Quyền HTTP caller và ACL của LDAP service account là hai phạm vi kiểm tra khác nhau.**
+Similarly, LDAP `insufficientAccessRights` (50) during a service-account operation is not automatically HTTP 403 for the API user. **HTTP caller permissions and LDAP service account ACLs are two separate authorization domains.**
 
-## 3. Các ranh giới không được để lộ thông tin LDAP
+## 3. Boundaries That Must Not Leak LDAP Details
 
 ```mermaid
 flowchart TD
     A["HTTP client / caller"] --> B["Controller + input validation"]
     B --> C["Business service + authorization"]
-    C --> D["Directory adapter dùng Spring LDAP"]
-    D --> E["LDAP server qua TLS"]
+    C --> D["Directory adapter using Spring LDAP"]
+    D --> E["LDAP server over TLS"]
     E --> D
-    D --> F["Map LDAP exception thành mã lỗi nội bộ"]
+    D --> F["Map LDAP exception to internal error code"]
     F --> G["API exception handler"]
-    G --> H["ProblemDetail an toàn + requestId"]
-    F --> I["Log/metrics nội bộ có kiểm soát"]
+    G --> H["Safe ProblemDetail + requestId"]
+    F --> I["Controlled internal logs/metrics"]
 ```
 
-Ở mỗi ranh giới:
+At each boundary:
 
-1. **Controller** xác minh dữ liệu đầu vào và danh tính caller; không nhận trực tiếp DN/filter/object class tùy ý cho một API chỉ tạo người dùng.
-2. **Business service** thực thi quyền và quy tắc nghiệp vụ trước khi gửi `LdapTemplate`.
-3. **Directory adapter** thực hiện I/O với `ContextSource`; hiểu exception của Spring LDAP và chuyển chúng thành **mã lỗi ứng dụng** có ý nghĩa.
-4. **API exception handler** chọn HTTP status và thông điệp cố định, **không đưa nguyên nhân exception lên response**.
-5. **Observability** giữ metadata an toàn phục vụ điều tra. Nếu cần lưu chi tiết kỹ thuật nhạy cảm, dùng kênh log hạn chế quyền truy cập và chính sách dữ liệu phù hợp.
+1. **Controller** validates input data and caller identity; never accepts arbitrary DNs/filters/object classes for a user creation API.
+2. **Business service** enforces authorization and business rules before invoking `LdapTemplate`.
+3. **Directory adapter** handles I/O with `ContextSource`; understands Spring LDAP exceptions and maps them to meaningful **application error codes**.
+4. **API exception handler** selects HTTP status and fixed messages, **without copying exception causes into the response**.
+5. **Observability** keeps safe metadata for investigation. If sensitive technical diagnostics must be retained, store them in restricted-access log channels under appropriate data policies.
 
-Mô hình này không đòi hỏi tất cả dự án phải có đúng năm class. Điều quan trọng là controller **không** tự phân tích chuỗi `LDAP: error code 65`, và lớp repository LDAP **không** tự quyết định mọi thông điệp hiển thị cho người dùng.
+This structure does not require every project to have exactly five classes. What matters is that controllers **do not** parse `"LDAP: error code 65"` strings themselves, and the LDAP repository layer **does not** dictate user-facing messages directly.
 
-## 4. Ví dụ: chuyển lỗi Spring LDAP thành lỗi ứng dụng có mã ổn định
+## 4. Example: Translating Spring LDAP Errors into Stable Application Error Codes
 
-Ví dụ dưới đây tạo `inetOrgPerson` dưới `ou=people`. Các giới hạn `uid/cn/sn` là chính sách ứng dụng mẫu, không phải mặc định của LDAP. Giả sử `ContextSource` có base DN `dc=example,dc=org`, và parent `ou=people` đã tồn tại.
+The example below creates an `inetOrgPerson` under `ou=people`. The `uid/cn/sn` limits are sample application policies, not LDAP defaults. Assume `ContextSource` has base DN `dc=example,dc=org` and parent `ou=people` already exists.
 
-### 4.1. Adapter LDAP giữ cause nội bộ nhưng chỉ xuất mã lỗi
+### 4.1. LDAP Adapter Preserves Internal Cause While Exposing Only Error Codes
 
 ```java
 import java.util.regex.Pattern;
@@ -152,7 +152,7 @@ final class DirectoryFailure extends RuntimeException {
     private final DirectoryErrorCode code;
 
     DirectoryFailure(DirectoryErrorCode code, Throwable cause) {
-        super(code.name(), cause); // Cause chỉ dùng nội bộ.
+        super(code.name(), cause); // Cause is for internal use only.
         this.code = code;
     }
 
@@ -179,7 +179,7 @@ public final class PersonDirectoryGateway {
     public record NewPerson(String uid, String cn, String sn) {}
 
     public void create(NewPerson input) {
-        validate(input); // Hoàn toàn không thực hiện I/O.
+        validate(input); // Performs no I/O at all.
 
         LdapName relativeDn = LdapNameBuilder.newInstance()
                 .add("ou", "people")
@@ -209,7 +209,7 @@ public final class PersonDirectoryGateway {
             throw new DirectoryFailure(
                     DirectoryErrorCode.DIRECTORY_PERMISSION_FAILURE, ex);
         } catch (AuthenticationException ex) {
-            // Đây là bind tài khoản service cho CRUD, không phải login API.
+            // This is a service account bind for CRUD, not a login API.
             throw new DirectoryFailure(
                     DirectoryErrorCode.DIRECTORY_AUTHENTICATION_FAILURE, ex);
         } catch (CommunicationException ex) {
@@ -239,21 +239,21 @@ public final class PersonDirectoryGateway {
 }
 ```
 
-`InvalidPersonInput` phản ánh một lỗi do ứng dụng tự phát hiện **trước I/O**. `DirectoryFailure` phản ánh kết quả đã được nhận biết sau khi dùng Spring LDAP; nó giữ `cause` để chẩn đoán bên trong nhưng chỉ công bố `code` cho lớp web.
+`InvalidPersonInput` represents an error detected by the application **before I/O**. `DirectoryFailure` represents a recognized outcome after calling Spring LDAP; it keeps `cause` for internal diagnostics while exposing only `code` to the web layer.
 
-Với những lỗi timeout, TLS, referral hoặc từ connection pool, exception cụ thể phụ thuộc phiên bản Spring LDAP và provider. Bảng `catch` chỉ là ví dụ nền tảng: cần kiểm tra những lỗi được bọc khác trong môi trường thực tế và phân loại chúng theo bản chất. Không dò `exception.getMessage().contains("error code 49")` vì chuỗi thông báo dễ thay đổi và có thể chứa thông tin nhạy cảm.
+For timeout, TLS, referral, or connection pool errors, exact exception types depend on the Spring LDAP version and provider. The `catch` block above is only a baseline example: verify other wrapped exceptions in your real environment and classify them by root nature. Never probe `exception.getMessage().contains("error code 49")` because message strings can change and may contain sensitive data.
 
-### 4.2. Gọi qua `LdapClient` hoặc ODM vẫn cần cùng hợp đồng lỗi
+### 4.2. Calling via `LdapClient` or ODM Still Requires the Same Error Contract
 
-Nếu thay `LdapTemplate` bằng `LdapClient` hoặc ODM, nghiệp vụ và cấu trúc API error vẫn giữ nguyên. Chỉ adapter thay đổi cách đọc/ghi và cách bắt ngoại lệ phù hợp. Mapper ODM không biến các exception từ schema/ACL hoặc connection thành lỗi input một cách tự động; tầng ứng dụng vẫn phải xác định nguyên nhân và phản hồi an toàn.
+If you replace `LdapTemplate` with `LdapClient` or ODM, business rules and the API error structure remain identical. Only the adapter changes how it reads/writes and catches exceptions. ODM mappers do not automatically turn schema/ACL or connection exceptions into input errors; the application layer must still identify the cause and respond safely.
 
-Khi cần xác thực người dùng bằng LDAP, nên thiết kế đường xử lý riêng với quy tắc công bố lỗi riêng, tránh trộn exception từ **user authentication bind** với **service-account bind** cho CRUD.
+When authenticating users via LDAP, design a separate path with its own error-disclosure rules, avoiding mixing **user authentication bind** exceptions with **service-account bind** exceptions for CRUD.
 
-## 5. Trả ProblemDetail bằng Spring Web
+## 5. Returning `ProblemDetail` with Spring Web
 
-Spring Web hỗ trợ `ProblemDetail` để trả dữ liệu lỗi có cấu trúc. Controller có thể dùng `@Valid` cho DTO HTTP; service vẫn phải kiểm tra những lời gọi đến từ job hoặc message consumer không đi qua controller.
+Spring Web supports `ProblemDetail` for returning structured error payloads. Controllers can use `@Valid` on HTTP DTOs; services must still validate calls coming from jobs or message consumers that bypass controllers.
 
-### 5.1. DTO cho HTTP và annotation validation
+### 5.1. HTTP DTO and Annotation Validation
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -269,7 +269,7 @@ public record CreatePersonRequest(
 ) {}
 ```
 
-Ví dụ controller sau chỉ minh họa đường đi của dữ liệu. Trong ứng dụng thực, kiểm tra **authentication, authorization, tenant scope** và các quy tắc nghiệp vụ phải nằm ở các tầng phù hợp trước khi gọi gateway:
+The controller example below illustrates only the data flow. In a real application, **authentication, authorization, tenant scope**, and business rules must sit at appropriate layers before calling the gateway:
 
 ```java
 import jakarta.validation.Valid;
@@ -298,7 +298,7 @@ public final class PeopleController {
 }
 ```
 
-### 5.2. Exception handler: HTTP chỉ thấy mã lỗi đã được chọn trước
+### 5.2. Exception Handler: HTTP Sees Only Pre-Selected Error Codes
 
 ```java
 import java.util.ArrayList;
@@ -319,8 +319,8 @@ public final class DirectoryApiExceptionHandler {
     @ExceptionHandler(InvalidPersonInput.class)
     public ResponseEntity<ProblemDetail> invalid(
             InvalidPersonInput ex, HttpServletRequest request) {
-        return respond(HttpStatus.BAD_REQUEST, "Dữ liệu không hợp lệ",
-                "Vui lòng kiểm tra thông tin gửi lên.",
+        return respond(HttpStatus.BAD_REQUEST, "Invalid input data",
+                "Please check the submitted information.",
                 "INPUT_INVALID", request);
     }
 
@@ -330,19 +330,19 @@ public final class DirectoryApiExceptionHandler {
             HttpServletRequest request) {
         var response = respond(
                 HttpStatus.BAD_REQUEST,
-                "Dữ liệu không hợp lệ",
-                "Vui lòng kiểm tra các trường được chỉ ra.",
+                "Invalid input data",
+                "Please check the indicated fields.",
                 "INPUT_INVALID", request);
 
-        // Chỉ công bố field/reason do ứng dụng định nghĩa, không lấy
-        // rejectedValue hoặc thông điệp provider chứa input nhạy cảm.
+        // Only expose application-defined field/reason; never include
+        // rejectedValue or provider messages containing sensitive input.
         List<Map<String, String>> invalidParams = new ArrayList<>();
         ex.getBindingResult().getFieldErrors().forEach(fieldError -> {
             String field = fieldError.getField();
             String safeReason = switch (field) {
-                case "uid" -> "Mã tài khoản không đúng định dạng cho phép";
-                case "cn" -> "Tên hiển thị không hợp lệ";
-                case "sn" -> "Họ không hợp lệ";
+                case "uid" -> "Account identifier is not in the allowed format";
+                case "cn" -> "Invalid display name";
+                case "sn" -> "Invalid surname";
                 default -> null;
             };
             if (safeReason != null) {
@@ -360,22 +360,22 @@ public final class DirectoryApiExceptionHandler {
         return switch (ex.code()) {
             case ENTRY_CONFLICT -> respond(
                     HttpStatus.CONFLICT,
-                    "Không thể tạo mục",
-                    "Định danh đã được sử dụng.",
+                    "Unable to create item",
+                    "Identifier is already in use.",
                     "ENTRY_CONFLICT", request);
             case DIRECTORY_UNAVAILABLE -> respond(
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "Dịch vụ tạm thời gián đoạn",
-                    "Chưa thể xác nhận kết quả xử lý. "
-                        + "Hãy kiểm tra trạng thái trước khi gửi lại yêu cầu ghi.",
+                    "Service temporarily unavailable",
+                    "Unable to confirm processing result. "
+                        + "Check state before retrying a write request.",
                     "DIRECTORY_UNAVAILABLE", request);
             case DIRECTORY_SCHEMA_MISMATCH,
                  DIRECTORY_PERMISSION_FAILURE,
                  DIRECTORY_AUTHENTICATION_FAILURE,
                  DIRECTORY_OPERATION_FAILED -> respond(
                     HttpStatus.INTERNAL_SERVER_ERROR,
-                    "Không thể xử lý yêu cầu",
-                    "Đã xảy ra lỗi khi xử lý yêu cầu.",
+                    "Unable to process request",
+                    "An error occurred while processing the request.",
                     "DIRECTORY_OPERATION_FAILED", request);
         };
     }
@@ -389,7 +389,7 @@ public final class DirectoryApiExceptionHandler {
         problem.setTitle(title);
         problem.setProperty("code", code);
 
-        // Chỉ lấy ID do middleware tin cậy tạo/xác minh.
+        // Only read IDs generated/verified by trusted middleware.
         Object trustedRequestId =
                 request.getAttribute("verifiedRequestId");
         if (trustedRequestId instanceof String requestId
@@ -401,57 +401,57 @@ public final class DirectoryApiExceptionHandler {
 }
 ```
 
-Lớp handler không đọc `ex.getCause()`, `ex.getMessage()`, `DN`, `LDAP URL` hoặc nội dung diagnostic response để tạo body. `DirectoryFailure` vẫn giữ nguyên cause nội bộ để adapter hoặc middleware quan sát qua kênh an toàn. Với các lỗi không được handler này bao phủ, cần cấu hình error handling chung của ứng dụng bảo đảm **không tự động lộ stacktrace, exception message hoặc binding value**.
+The handler never reads `ex.getCause()`, `ex.getMessage()`, `DN`, `LDAP URL`, or diagnostic response text to build the body. `DirectoryFailure` still retains the internal cause so the adapter or middleware can observe it via a secure channel. For errors not covered by this handler, configure global application error handling to ensure it **never automatically exposes stack traces, exception messages, or binding values**.
 
-Trong ví dụ này, `ENTRY_CONFLICT` trả `409` vì endpoint tạo tài khoản được giả định **đã kiểm tra quyền và được phép tiết lộ sự tồn tại của định danh**. Với endpoint đăng nhập, tra cứu tài khoản hoặc tài nguyên đa tenant, có thể cần thông điệp khác hoặc không công bố sự tồn tại.
+In this example, `ENTRY_CONFLICT` returns `409` because the account creation endpoint is assumed to **have already checked permissions and be allowed to disclose identifier existence**. For login endpoints, account lookups, or multi-tenant resources, different messaging or hiding existence may be required.
 
-## 6. Phân loại LDAP result code nhưng không phát tán chúng
+## 6. Classifying LDAP Result Codes Without Broadcasting Them
 
-LDAP có các result code hữu ích cho chẩn đoán. Chúng giúp adapter hiểu tình huống, song thường không phải dữ liệu client cần biết.
+LDAP provides result codes useful for diagnostics. They help the adapter understand what happened, yet are generally not meant for clients.
 
-| LDAP result code | Mã số | Ý nghĩa kỹ thuật | Cách API nên nhìn nhận |
+| LDAP result code | Numeric Code | Technical Meaning | How the API Should View It |
 | --- | ---: | --- | --- |
-| `invalidDNSyntax` | 34 | DN có cú pháp không hợp lệ | Có thể là input không được kiểm tra hoặc lỗi dựng DN; xem nguồn trước khi trả lỗi |
-| `objectClassViolation` | 65 | Entry vi phạm class/MUST/MAY | Thường điều tra mapper hoặc schema profile của service |
-| `constraintViolation` | 19 | Vi phạm constraint server | Chưa đủ thông tin để mặc định coi là lỗi field |
-| `entryAlreadyExists` | 68 | DN mới đã tồn tại | Có thể là xung đột nghiệp vụ, tùy quyền tiết lộ |
-| `noSuchObject` | 32 | DN mục tiêu/ancestor không tồn tại | Có thể là 404 hoặc lỗi cấu hình parent DN |
-| `insufficientAccessRights` | 50 | LDAP identity không đủ quyền | Nếu là service identity, lỗi nội bộ; không tự chuyển thành HTTP 403 |
-| `invalidCredentials` | 49 | Bind không hợp lệ | Phụ thuộc là user-login hay service bind |
-| `busy`, `unavailable` | 51, 52 | Server bận/không sẵn sàng | Cân nhắc 503, tránh retry ghi thiếu kiểm soát |
-| `timeLimitExceeded`, `sizeLimitExceeded` | 3, 4 | Giới hạn truy vấn phía server | Chỉnh truy vấn/paging; không mặc định input sai |
+| `invalidDNSyntax` | 34 | DN has invalid syntax | May be unvalidated input or DN construction bug; check source before returning error |
+| `objectClassViolation` | 65 | Entry violates class/MUST/MAY | Usually investigate service mapper or schema profile |
+| `constraintViolation` | 19 | Violates server constraint | Insufficient detail to automatically blame an input field |
+| `entryAlreadyExists` | 68 | New DN already exists | May be a business conflict, depending on disclosure policy |
+| `noSuchObject` | 32 | Target DN/ancestor does not exist | May be 404 or parent DN misconfiguration |
+| `insufficientAccessRights` | 50 | LDAP identity lacks permission | If service identity, internal error; do not automatically turn into HTTP 403 |
+| `invalidCredentials` | 49 | Invalid bind | Depends on whether user login or service bind |
+| `busy`, `unavailable` | 51, 52 | Server busy/unavailable | Consider 503; avoid uncontrolled write retries |
+| `timeLimitExceeded`, `sizeLimitExceeded` | 3, 4 | Server-side query limits | Tune query/paging; do not assume invalid input |
 
-Các mã này phụ thuộc kết quả server thực tế; lỗi TLS handshake, DNS, TCP hoặc connection pool có thể xảy ra **trước khi nhận được LDAP result code**. Nếu không có mã LDAP đáng tin cậy, đừng suy đoán bằng cách tìm chữ số trong exception message. Ghi nhận nhóm lỗi đã chuẩn hóa và dữ liệu quan sát phù hợp.
+These codes depend on actual server responses; TLS handshake, DNS, TCP, or connection pool errors can happen **before receiving an LDAP result code**. When no reliable LDAP code is available, do not guess by scanning digits in exception messages. Record the normalized error category and appropriate observability data.
 
-### 6.1. Search rỗng và lỗi `noSuchObject` khác nhau
+### 6.1. Empty Search Results Differ from `noSuchObject`
 
-Một `LdapTemplate.search(...)` trả danh sách rỗng có thể là truy vấn thành công nhưng không khớp entry nào. Điều đó **khác với** LDAP result code `noSuchObject` do search base không tồn tại. Với API tra cứu, kết quả rỗng có thể được chuyển thành `404` hoặc danh sách rỗng theo hợp đồng, nhưng không ghi log sai thành lỗi directory.
+An `LdapTemplate.search(...)` returning an empty list can be a successful query that matched no entries. That **differs from** an LDAP `noSuchObject` result code caused by a non-existent search base. For a lookup API, an empty result may become `404` or an empty list per contract, without misleadingly logging a directory error.
 
-### 6.2. Schema violation là cơ hội bổ sung validation phía ứng dụng
+### 6.2. Schema Violations Are a Cue to Strengthen Application Validation
 
-Nếu server từ chối vì `inetOrgPerson` thiếu `sn`, lỗi có thể xuất phát từ DTO, mapper hoặc schema directory thay đổi. Sau khi điều tra nguyên nhân, nên bổ sung:
+If the server rejects an `inetOrgPerson` for missing `sn`, the bug may come from the DTO, mapper, or a changed directory schema. After investigating the cause, add:
 
-- Input validation cho trường do caller cung cấp.
-- Kiểm tra profile `objectClass` và attribute bắt buộc trước lời gọi LDAP.
-- Integration test với schema thực để phát hiện sai lệch.
+- Input validation for caller-supplied fields.
+- `objectClass` profile and required attribute checks before the LDAP call.
+- Integration tests against the real schema to catch drift.
 
-Trong lúc chưa xác minh nguồn gốc, **không** tự chuyển `objectClassViolation` thành `400 INPUT_INVALID` rồi trả diagnostic thô cho client.
+Before confirming the root cause, **do not** blindly convert `objectClassViolation` into `400 INPUT_INVALID` and return raw diagnostics to the client.
 
-## 7. Bảo vệ khỏi rò rỉ cấu hình và thông tin người dùng
+## 7. Preventing Configuration and User Data Leaks
 
-### 7.1. Những trường thường vô tình rò rỉ
+### 7.1. Fields That Commonly Leak by Accident
 
-| Nguồn | Dữ liệu có thể bị lộ | Giải pháp |
+| Source | Data That Can Leak | Mitigation |
 | --- | --- | --- |
-| `exception.getMessage()` | DN, hostname, provider message, filter | Trả message cố định theo mã lỗi ứng dụng |
-| Stacktrace đưa vào JSON | Class/package nội bộ, đường xử lý, endpoint directory | Tắt hiển thị stacktrace trong response production |
-| Validation error lấy `rejectedValue` | Email, số điện thoại, thậm chí secret | Chỉ trả tên field và lý do an toàn |
-| Log đầy đủ `Attributes` | `userPassword`, mail, member DN, dữ liệu cá nhân | Không log toàn bộ attributes; dùng allowlist |
-| Log raw search filter | Identifier, input truy vấn và cấu trúc thư mục | Log tên thao tác và loại truy vấn thay vì filter |
-| Header/error có LDAP URL | `ldap://...` hoặc `ldaps://...` | Không đưa endpoint nội bộ vào public response |
-| Khác biệt lỗi cho tồn tại/không tồn tại user | Cho phép dò tài khoản | Dùng phản hồi trung tính trong luồng nhạy cảm |
+| `exception.getMessage()` | DN, hostname, provider message, filter | Return fixed messages keyed off application error codes |
+| Stack trace in JSON | Internal classes/packages, execution path, directory endpoints | Disable stack traces in production responses |
+| Validation error exposing `rejectedValue` | Email, phone number, even secrets | Return only field name and safe reason |
+| Logging full `Attributes` | `userPassword`, mail, member DNs, personal data | Never log full attributes; use an allowlist |
+| Logging raw search filters | Identifiers, query inputs, directory structure | Log operation name and query kind instead of raw filter |
+| Headers/errors containing LDAP URLs | `ldap://...` or `ldaps://...` | Never include internal endpoints in public responses |
+| Different errors for existing vs. missing users | Enables account enumeration | Use neutral responses in sensitive flows |
 
-Khi cấu hình Spring Boot, cần kiểm tra chế độ trả lỗi mặc định và bảo đảm không công bố exception message, binding errors hoặc stacktrace. Các setting ví dụ (cần đối chiếu phiên bản và tầng error handling):
+When configuring Spring Boot, check default error-handling settings and ensure exception messages, binding errors, and stack traces are never exposed. Example settings (verify against your framework version and error-handling setup):
 
 ```properties
 server.error.include-message=never
@@ -459,11 +459,11 @@ server.error.include-binding-errors=never
 server.error.include-stacktrace=never
 ```
 
-Các setting trên không thay thế được một `@ExceptionHandler` tự xây nhưng trả `ex.getMessage()`. Phải kiểm tra **toàn bộ đường sinh response**, kể cả lỗi ở filter bảo mật, gateway, controller và xử lý lỗi chung.
+Those settings do not rescue a custom `@ExceptionHandler` that explicitly returns `ex.getMessage()`. Audit the **entire response generation path**, including security filters, gateways, controllers, and global error handlers.
 
-### 7.2. Log gì để điều tra mà vẫn giữ bí mật?
+### 7.2. What to Log for Investigation While Keeping Secrets Safe
 
-Log có cấu trúc có thể chứa:
+Structured logs can contain:
 
 ```json
 {
@@ -475,31 +475,31 @@ Log có cấu trúc có thể chứa:
 }
 ```
 
-`ldapResultCode` là thuộc tính **chỉ ghi khi lấy được một cách đáng tin cậy** và log đã được phân quyền; đừng đưa nó sang response. Để điều tra sâu, có thể lưu cause/stacktrace trong kênh log nội bộ được bảo vệ, có thời hạn lưu giữ và lọc thông tin nhạy cảm. Không mặc định mọi trace đều an toàn: exception từ provider có thể mang cả DN, filter, hostname hoặc dữ liệu cụ thể.
+`ldapResultCode` should **only be logged when reliably extracted** and logs are access-controlled; never copy it to the HTTP response. For deep troubleshooting, causes/stack traces can go to a protected internal log channel with retention limits and sensitive-data scrubbing. Never assume all traces are safe: provider exceptions may carry DNs, filters, hostnames, or concrete values.
 
-`requestId` nên là định danh do middleware tin cậy sinh hoặc xác minh. Nếu chấp nhận một header từ client, cần giới hạn độ dài, ký tự và cách dùng trong log để tránh log injection. Không dùng mật khẩu, email hoặc DN làm mã tương quan.
+`requestId` should be an identifier generated or verified by trusted middleware. If accepting a header from clients, bound length, characters, and log formatting to prevent log injection. Never use passwords, emails, or DNs as correlation IDs.
 
-## 8. Xử lý tình huống đặc biệt: đăng nhập, phân quyền, xung đột và timeout
+## 8. Handling Special Cases: Login, Authorization, Conflicts, and Timeouts
 
-### 8.1. Xác thực không được tiết lộ người dùng có tồn tại hay không
+### 8.1. Authentication Must Not Disclose Account Existence
 
-Với API đăng nhập, phân biệt công khai “không có tài khoản” và “mật khẩu sai” tạo cơ hội dò danh sách tài khoản. Thông điệp nên trung tính, ví dụ “Thông tin xác thực không hợp lệ”. Tùy kiến trúc, các tín hiệu phụ như thời gian phản hồi, mã HTTP hoặc hạn mức thử đăng nhập cũng cần kiểm tra để tránh lộ trạng thái. Không log nguyên mật khẩu hoặc filter chứa secret.
+For login APIs, publicly distinguishing "account does not exist" from "wrong password" enables account enumeration. Messages should remain neutral, such as "Invalid credentials." Depending on architecture, side channels like response timing, HTTP codes, or login attempt throttling must also be reviewed to avoid leaking state. Never log raw passwords or filters containing secrets.
 
-### 8.2. Quyền HTTP caller khác LDAP ACL
+### 8.2. HTTP Caller Permissions Differ from LDAP ACLs
 
-Nếu caller không đủ quyền theo chính sách API, service có thể trả `403` hoặc `404` theo thiết kế bảo mật. Nhưng nếu **tài khoản service** không đủ quyền ghi `jpegPhoto` hay `member`, việc trả `403` sẽ làm caller tưởng họ bị từ chối vì tài khoản của mình. Đây là lỗi kết nối giữa ứng dụng với directory và cần được xử lý như sự cố cấu hình/quyền nội bộ.
+If a caller lacks authorization under API policy, the service can return `403` or `404` per security design. However, if the **service account** lacks permission to write `jpegPhoto` or `member`, returning `403` tricks callers into thinking their own account was denied. That is an application-to-directory integration failure and must be handled as an internal configuration/permission incident.
 
-### 8.3. Tạo trùng DN và nguy cơ lộ sự tồn tại
+### 8.3. Duplicate DN Creation and Existence Disclosure Risk
 
-`entryAlreadyExists` có thể chuyển thành `409 ENTRY_CONFLICT` khi người gọi được phép quản lý tài khoản đó. Với endpoint không cho phép kiểm tra user tồn tại, phải cân nhắc phản hồi trung tính. Nếu cần tính idempotency, ứng dụng phải thiết kế một cách xác định ý nghĩa yêu cầu lặp, tránh coi mọi `entryAlreadyExists` là “lệnh trước đó đã thành công”.
+`entryAlreadyExists` can map to `409 ENTRY_CONFLICT` when the caller is authorized to manage that account. On endpoints where probing user existence is disallowed, consider a neutral response. If idempotency is needed, design a deterministic way to identify repeated requests rather than assuming every `entryAlreadyExists` means "the prior command succeeded."
 
-### 8.4. Sau timeout ghi, kết quả có thể không xác định
+### 8.4. After a Write Timeout, Outcome May Be Uncertain
 
-Nếu mất kết nối sau khi gửi `bind`, `modify` hoặc `modifyDN`, server **có thể đã hoàn tất thao tác** dù client không nhận được xác nhận. API nên diễn đạt trạng thái chưa chắc chắn và khuyến nghị kiểm tra trạng thái theo quy trình của hệ thống. Không tự động gắn `Retry-After` hay retry ghi mù quáng nếu chưa có cơ chế idempotency/đối chiếu kết quả. Ngược lại, nhiều thao tác đọc có thể retry theo giới hạn đã định.
+If the connection drops after sending `bind`, `modify`, or `modifyDN`, the server **may have completed the operation** even though the client never received acknowledgment. The API should convey the uncertain state and advise checking state per system workflow. Do not automatically attach `Retry-After` or blindly retry writes without idempotency/state reconciliation. Conversely, many read operations can be retried within defined limits.
 
-## 9. Kiểm thử hợp đồng lỗi và chống rò rỉ
+## 9. Testing Error Contracts and Leak Prevention
 
-### 9.1. Unit test: input sai không gọi LDAP
+### 9.1. Unit Test: Invalid Input Never Calls LDAP
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -525,7 +525,7 @@ class PersonDirectoryGatewayTest {
 }
 ```
 
-### 9.2. Unit test: exception LDAP được chuyển thành mã ổn định
+### 9.2. Unit Test: LDAP Exceptions Map to Stable Codes
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -547,7 +547,7 @@ class DirectoryExceptionMappingTest {
     void duplicateDnMapsToConflictAndPreservesCause() {
         LdapTemplate template = mock(LdapTemplate.class);
         var ldapCause = new NameAlreadyBoundException(
-                "Nội dung nội bộ giả lập: dc=secret,dc=internal");
+                "Simulated internal message: dc=secret,dc=internal");
         doThrow(ldapCause).when(template).bind(
                 any(Name.class), isNull(), any(Attributes.class));
 
@@ -564,11 +564,11 @@ class DirectoryExceptionMappingTest {
 }
 ```
 
-Test trên chỉ xác nhận **adapter** giữ cause và tạo đúng mã. Cần test riêng lớp web để bảo đảm cause, DN và thông điệp thô **không xuất hiện trong JSON**. Một mã nghiệp vụ đúng nhưng handler trả thẳng `failure.getCause().getMessage()` vẫn là lỗi bảo mật.
+The test above only verifies that the **adapter** retains the cause and produces the right error code. Test the web layer separately to guarantee causes, DNs, and raw messages **never appear in JSON**. A correct domain error code still becomes a security bug if a handler returns `failure.getCause().getMessage()`.
 
-### 9.3. Kiểm thử handler với exception chứa dữ liệu nhạy cảm giả
+### 9.3. Testing the Handler with Exceptions Containing Fake Sensitive Data
 
-Trong cùng package của handler, có thể kiểm tra trực tiếp giá trị `ProblemDetail` được tạo ra từ lỗi đã map:
+Within the handler's package, you can directly inspect the `ProblemDetail` produced from a mapped failure:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -603,42 +603,42 @@ class DirectoryApiExceptionHandlerTest {
                 body.getProperties().get("requestId"));
         assertFalse(body.getDetail().contains("secret.internal"));
         assertFalse(body.getDetail().contains("cn=service"));
-        assertTrue(body.getDetail().contains("xử lý yêu cầu"));
+        assertTrue(body.getDetail().contains("processing the request"));
     }
 }
 ```
 
-Ở test đầy đủ với `MockMvc`, nên kiểm tra **JSON serialized thực** và các header, không chỉ `getDetail()`: tất cả field trong body (kể cả extension) không được chứa hostname, DN, filter hoặc secret giả. Đồng thời xác minh `Content-Type` và HTTP status phù hợp.
+In full `MockMvc` tests, verify the **actual serialized JSON** and headers, not just `getDetail()`: every field in the body (including extensions) must be free of hostnames, DNs, filters, or fake secrets. Also assert `Content-Type` and HTTP status.
 
-### 9.4. Ma trận kiểm thử cần có
+### 9.4. Recommended Test Matrix
 
-| Tình huống | Phản hồi API mong đợi | Bằng chứng cần kiểm tra |
+| Scenario | Expected API Response | Evidence to Verify |
 | --- | --- | --- |
-| `uid` sai định dạng | `400 INPUT_INVALID` | Không có I/O LDAP; không echo input nhạy cảm |
-| Request không có `sn` | `400 INPUT_INVALID` | Chỉ tên field/lý do an toàn |
-| Tạo trùng DN khi được phép tiết lộ | `409 ENTRY_CONFLICT` | Không có DN/raw diagnostic trong response |
-| Mapper tạo entry sai schema | `500 DIRECTORY_OPERATION_FAILED` ra ngoài | Log nội bộ có thể giữ mã nguyên nhân; response trung tính |
-| Bind tài khoản service sai | Lỗi vận hành nội bộ | Không trả 401 yêu cầu client đổi mật khẩu |
-| Service account thiếu quyền LDAP | Lỗi vận hành nội bộ | Không biến thành HTTP 403 của caller |
-| Directory mất kết nối/TLS lỗi | `503 DIRECTORY_UNAVAILABLE` nếu phân loại được | Không trả hostname, port, truststore |
-| Search thành công nhưng 0 kết quả | Empty/404 tùy API | Không dựng lỗi `noSuchObject` giả |
-| Timeout sau yêu cầu ghi | Trạng thái không chắc chắn | Không hứa thao tác đã rollback; không retry mù quáng |
-| Tài khoản không được phép biết entry tồn tại | Phản hồi trung tính | Không dò tồn tại qua mã lỗi/thời gian |
-| Lỗi với cause chứa chuỗi `ldaps://...` hoặc `dc=internal` | JSON không có các chuỗi đó | Kiểm tra serialized body trong kiểm thử web |
+| Malformed `uid` | `400 INPUT_INVALID` | Zero LDAP I/O; does not echo sensitive input |
+| Request missing `sn` | `400 INPUT_INVALID` | Only safe field name/reason |
+| Duplicate DN create when disclosure permitted | `409 ENTRY_CONFLICT` | No DN or raw diagnostics in response |
+| Mapper builds schema-invalid entry | `500 DIRECTORY_OPERATION_FAILED` externally | Internal logs may capture cause code; response stays neutral |
+| Wrong service account bind | Internal operational error | Never returns 401 asking client to change password |
+| Service account lacks LDAP permission | Internal operational error | Never turns into caller HTTP 403 |
+| Directory disconnected / TLS failure | `503 DIRECTORY_UNAVAILABLE` if classified | Never exposes hostname, port, truststore |
+| Search succeeds with 0 results | Empty/404 per API | Does not fabricate `noSuchObject` error |
+| Timeout after write request | Uncertain state | Does not promise rollback; avoids blind retry |
+| Account unauthorized to learn entry existence | Neutral response | No enumeration via error code or timing |
+| Error with cause containing `ldaps://...` or `dc=internal` | JSON omits those strings | Verify serialized body in web tests |
 
-## 10. Checklist trước khi phát hành
+## 10. Pre-Release Checklist
 
-- [ ] Có bộ mã lỗi API ổn định độc lập với LDAP provider và tên exception.
-- [ ] Phân biệt input/domain validation trước I/O với directory error sau I/O.
-- [ ] Xác định HTTP status theo **ngữ cảnh thao tác và quyền của caller**.
-- [ ] Tách lỗi bind người dùng khi đăng nhập khỏi lỗi bind tài khoản kỹ thuật.
-- [ ] Chặn hoặc biên tập exception message, DN, filter, LDAP URL, bind DN, stacktrace và dữ liệu nhạy cảm trước response.
-- [ ] Chỉ trả tên field từ allowlist và reason do API kiểm soát; không trả `rejectedValue`.
-- [ ] Dùng `ProblemDetail` hoặc một JSON schema lỗi nhất quán; extension fields phải có ý nghĩa ổn định.
-- [ ] Dùng mã truy vết do middleware tin cậy gán, kiểm soát dữ liệu đưa vào log.
-- [ ] Không công khai sự tồn tại của tài khoản/entry trong endpoint nhạy cảm.
-- [ ] Không giả định timeout ghi đồng nghĩa rollback; tránh retry thiếu kiểm soát.
-- [ ] Quan sát lỗi trong nội bộ bằng code/operation/correlation ID, bảo vệ và giới hạn log chứa cause.
-- [ ] Kiểm thử adapter map exception, handler trả JSON và kiểm thử tích hợp với schema/ACL của directory mục tiêu.
+- [ ] Defined a stable API error code set independent of LDAP providers and exception names.
+- [ ] Separated pre-I/O input/domain validation from post-I/O directory errors.
+- [ ] Determined HTTP statuses from **operation context and caller authorization**.
+- [ ] Separated user login bind errors from technical service account bind errors.
+- [ ] Stripped or suppressed exception messages, DNs, filters, LDAP URLs, bind DNs, stack traces, and sensitive data before responses.
+- [ ] Returned only allowlisted field names and API-controlled reasons; never returned `rejectedValue`.
+- [ ] Used `ProblemDetail` or a consistent error JSON schema; extension fields have stable semantics.
+- [ ] Used trace IDs generated by trusted middleware and sanitized data written to logs.
+- [ ] Avoided disclosing account/entry existence on sensitive endpoints.
+- [ ] Never assumed write timeouts imply rollback; avoided uncontrolled retries.
+- [ ] Monitored failures internally by code/operation/correlation ID, protecting and restricting logs that retain causes.
+- [ ] Tested adapter exception mapping, JSON handler output, and integration against target directory schema/ACLs.
 
-**Điểm cần nhớ:** LDAP exception là nguồn **chẩn đoán kỹ thuật**; API error là **hợp đồng giao tiếp và bảo mật** với client. Spring LDAP giúp truy cập directory, nhưng ứng dụng cần chủ động xác định nguyên nhân, mã lỗi và thông điệp phù hợp. Một phản hồi tốt cho biết người gọi cần làm gì tiếp theo mà không tiết lộ DN, search filter, tài khoản dịch vụ, cấu hình TLS hay chi tiết nội bộ của thư mục.
+**Key takeaway:** LDAP exceptions are a source of **technical diagnostics**; API errors are a **communication and security contract** with clients. Spring LDAP connects to the directory, while the application must actively classify root causes, error codes, and safe messages. A well-designed error response tells callers what to do next without revealing DNs, search filters, service accounts, TLS setup, or internal directory details.

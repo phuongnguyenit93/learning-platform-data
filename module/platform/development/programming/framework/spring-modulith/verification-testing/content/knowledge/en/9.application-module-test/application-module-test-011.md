@@ -1,32 +1,32 @@
-# Khi nào dùng module test thay vì `@SpringBootTest`?
+# When to Use Module Tests Instead of `@SpringBootTest`?
 
-## 1. Vấn đề: một thay đổi nhỏ có cần khởi động toàn bộ ứng dụng?
+## 1. The Question: Does a Small Change Need to Boot the Entire Application?
 
-Ứng dụng Spring Boot dạng **modular monolith** có thể gồm các application module `order`, `inventory`, `payment`, `notification` và `reporting`. Khi sửa quy tắc đặt hàng, nhóm phát triển cần chứng minh `OrderService` xử lý đúng, phát đúng domain event và không phụ thuộc sai vào module khác. Nếu mỗi bài kiểm thử đều khởi tạo toàn bộ ứng dụng, lỗi datasource hoặc cấu hình của `reporting` có thể khiến test của `order` thất bại trước khi thực thi assertion.
+A **modular monolith** Spring Boot application might comprise application modules `order`, `inventory`, `payment`, `notification`, and `reporting`. When updating order-placement rules, the team needs to prove `OrderService` processes properly, emits the right domain event, and does not illegally depend on other modules. If every test boots the entire application, a datasource or configuration issue in `reporting` could fail `order` tests before assertions even execute.
 
-`@SpringBootTest` và `@ApplicationModuleTest` đều làm việc với **Spring `ApplicationContext` thực**, nhưng chúng có phạm vi khác nhau:
+`@SpringBootTest` and `@ApplicationModuleTest` both work with a **real Spring `ApplicationContext`**, yet they differ in scope:
 
-- **`@SpringBootTest`**: thông thường bootstrap cấu hình của **toàn ứng dụng**, phù hợp khi muốn kiểm thử các thành phần phối hợp trên phạm vi hệ thống hoặc cấu hình khởi động tổng thể.
-- **`@ApplicationModuleTest`**: bootstrap một **lát cắt dọc theo application module** bằng cơ chế Spring Boot Test, mặc định chỉ nạp module chứa lớp test. Nó phù hợp để kiểm tra wiring và hành vi thật **trong ranh giới một module** mà không phải kéo theo mọi module nghiệp vụ.
+- **`@SpringBootTest`**: typically bootstraps the configuration of the **entire application**, suitable for testing components collaborating system-wide or verifying overall startup configuration.
+- **`@ApplicationModuleTest`**: bootstraps a **vertical slice along an application module** using Spring Boot Test mechanisms, loading only the module containing the test class by default. It fits verifying real wiring and behavior **within one module's boundaries** without dragging in every business module.
 
-Không có annotation nào “tốt hơn trong mọi trường hợp”. **Chọn theo bằng chứng mà bài test phải cung cấp**, không chỉ theo mong muốn rút ngắn thời gian chạy.
+Neither annotation is "universally better." **Choose based on the evidence the test must provide**, not merely the desire to shorten execution time.
 
-Bài học này thuộc chương **ApplicationModuleTest** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Nội dung hỗ trợ mục tiêu xác minh ranh giới với `ApplicationModules`, kiểm thử `@ApplicationModuleTest`, event, database và tích hợp, đồng thời xây dựng quality gate CI ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **ApplicationModuleTest** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** curriculum. The content supports verifying boundaries with `ApplicationModules`, testing with `@ApplicationModuleTest`, event, database, and integration testing, and building CI quality gates to prevent invalid dependencies and regressions.
 
-Sau bài học, bạn có thể lựa chọn giữa unit test, Spring Boot slice test, module integration test và full-application integration test; xử lý dependency ngoài module; phân biệt kiểm thử phát sự kiện với kiểm thử cả event flow; và kết hợp các tầng kiểm thử trong CI.
+After this lesson, you will be able to choose among unit tests, Spring Boot slice tests, module integration tests, and full-application integration tests; handle external module dependencies; distinguish testing event publication from testing an entire event flow; and combine test layers in CI.
 
-## 2. Khác nhau về phạm vi bootstrap
+## 2. Differences in Bootstrap Scope
 
-Giả sử package ứng dụng và các quan hệ phụ thuộc được tổ chức như sau:
+Suppose application packages and dependencies are organized as follows:
 
 ```text
 com.example.shop
 ├── ShopApplication.java   # @SpringBootApplication
-├── order/                 # application module order
-├── inventory/             # application module inventory
-├── payment/               # application module payment
-├── notification/          # application module notification
-└── reporting/             # application module reporting
+├── order/                 # order application module
+├── inventory/             # inventory application module
+├── payment/               # payment application module
+├── notification/          # notification application module
+└── reporting/             # reporting application module
 ```
 
 ```mermaid
@@ -37,96 +37,96 @@ flowchart LR
     R[reporting]
 ```
 
-Mũi tên `A → B` có nghĩa **A phụ thuộc vào B**. Ở đây `order` phụ thuộc vào `inventory` và `payment`; `notification` phụ thuộc vào `order`. `reporting` không nằm trong các quan hệ được vẽ.
+Arrow `A → B` means **A depends on B**. Here `order` depends on `inventory` and `payment`; `notification` depends on `order`. `reporting` participates in none of the drawn relationships.
 
-Nếu lớp kiểm thử đặt trong `com.example.shop.order`, phạm vi có thể là:
+If a test class sits in `com.example.shop.order`, its scope can be:
 
-| Annotation | Application module dự kiến được bootstrap | Điều muốn chứng minh |
+| Annotation | Expected bootstrapped application modules | What it aims to prove |
 | --- | --- | --- |
-| `@ApplicationModuleTest` | `order` (mặc định `STANDALONE`) | Module `order` có thể khởi tạo với các dependency bên ngoài được kiểm soát |
-| `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` | `order`, `inventory`, `payment` | Tích hợp thật với các dependency trực tiếp của `order` |
-| `@ApplicationModuleTest(mode = ALL_DEPENDENCIES)` | `order` và toàn bộ cây dependency đi ra từ `order` | Tương tác qua nhiều tầng phụ thuộc, nếu có |
-| `@SpringBootTest` | Các bean ứng dụng thông thường từ `order`, `inventory`, `payment`, `notification`, `reporting` | Cấu hình và hành vi phối hợp của ứng dụng đầy đủ |
+| `@ApplicationModuleTest` | `order` (default `STANDALONE`) | The `order` module can initialize with external dependencies under control |
+| `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` | `order`, `inventory`, `payment` | Real integration with `order`'s direct dependencies |
+| `@ApplicationModuleTest(mode = ALL_DEPENDENCIES)` | `order` and the entire outgoing dependency tree from `order` | Interaction across multiple dependency layers, if present |
+| `@SpringBootTest` | Standard application beans from `order`, `inventory`, `payment`, `notification`, `reporting` | Configuration and collaborative behavior of the full application |
 
-Đây là **tập application module nghiệp vụ**, không phải danh sách mọi Spring bean. Ngay ở `STANDALONE`, Spring Boot vẫn có thể tạo datasource, transaction manager, event publisher, security/filter hoặc bean hạ tầng khác theo dependency, profile và auto-configuration.
+This is the **set of business application modules**, not a list of every Spring bean. Even in `STANDALONE`, Spring Boot may still instantiate datasources, transaction managers, event publishers, security filters, or other infrastructure beans based on dependencies, profiles, and auto-configuration.
 
-Theo Reference của Spring Modulith, `@ApplicationModuleTest` giới hạn **component scanning**, các **auto-configuration packages** và **entity scanning packages** theo module được chọn. Nó không loại các class khỏi classpath và không biến kiểm thử thành unit test thuần Mockito.
+According to the Spring Modulith Reference, `@ApplicationModuleTest` restricts **component scanning**, **auto-configuration packages**, and **entity scanning packages** to the selected modules. It does not remove classes from the classpath or turn tests into pure Mockito unit tests.
 
-### Tương quan với `@SpringBootTest`
+### Relationship with `@SpringBootTest`
 
-`@ApplicationModuleTest` được **meta-annotate bằng `@SpringBootTest`** và được Spring Modulith tùy biến để thực hiện module slicing. Vì vậy, cả hai đều sử dụng Spring TestContext và có thể kiểm tra dependency injection, configuration, transaction hoặc web layer, tùy cấu hình thực tế. Khác biệt chủ chốt là **bạn chủ động hạn chế application module nào tham gia vào context**.
+`@ApplicationModuleTest` is **meta-annotated with `@SpringBootTest`** and customized by Spring Modulith to perform module slicing. Both therefore use Spring TestContext and can verify dependency injection, configuration, transactions, or the web layer depending on configuration. The key difference is that **you actively restrict which application modules enter the context**.
 
-`@SpringBootTest` mặc định dùng môi trường web `MOCK`, **không** tự khởi động server trên cổng thật. Khi cần HTTP qua socket, dùng `webEnvironment = RANDOM_PORT` hoặc `DEFINED_PORT`. Tương tự, `@ApplicationModuleTest` cũng hỗ trợ thuộc tính `webEnvironment` trong API hiện hành; **module test không có nghĩa là không thể kiểm thử controller**.
+`@SpringBootTest` defaults to the `MOCK` web environment and does **not** automatically start a server on a real port. When HTTP over sockets is needed, use `webEnvironment = RANDOM_PORT` or `DEFINED_PORT`. Likewise, `@ApplicationModuleTest` supports the `webEnvironment` attribute in current APIs; **module tests do not preclude testing controllers**.
 
-## 3. Bảng quyết định: nên chọn loại kiểm thử nào?
+## 3. Decision Table: Which Test Type Should You Choose?
 
-| Câu hỏi cần trả lời | Lựa chọn thường phù hợp | Lý do |
+| Question to answer | Typically suitable choice | Rationale |
 | --- | --- | --- |
-| Hàm Java thuần tính tổng tiền có đúng không? | **JUnit unit test** | Không cần tạo Spring context |
-| Controller ánh xạ JSON/status/validation đúng không? | **`@WebMvcTest`** hoặc slice test tương ứng | Chỉ nạp lát cắt web; mock use case nếu cần |
-| Repository JPA mapping/query đúng không? | **`@DataJpaTest`** | Tập trung vào persistence slice và database test |
-| Service của `order` cùng bean thật trong module hoạt động đúng không? | **`@ApplicationModuleTest` `STANDALONE`** | Kiểm tra wiring và hành vi trong một module |
-| `order` gọi được API thật của `inventory` không? | **`@ApplicationModuleTest(DIRECT_DEPENDENCIES)`** | Kiểm tra phối hợp với module phụ thuộc trực tiếp |
-| Event phát từ `order` có đúng payload không? | **Module test + `PublishedEvents`** | Không cần nạp listener ở module khác chỉ để kiểm tra việc phát |
-| Listener ở module khác đã xử lý và ghi dữ liệu chưa? | **Module test có phạm vi listener phù hợp + `Scenario`**, hoặc integration test xuyên module | Phải quan sát kết quả sau xử lý, không chỉ event nguồn |
-| Toàn ứng dụng có khởi động được với mọi cấu hình production-like không? | **`@SpringBootTest`** | Cần độ phủ toàn bộ cấu hình và dependency được bật |
-| Luồng end-to-end đi qua nhiều module, web, security, DB hoặc broker có chạy không? | **`@SpringBootTest`** với hạ tầng thích hợp; một số trường hợp có thể dùng module test mở rộng | Cần kiểm chứng phối hợp thực qua các thành phần liên quan |
-| Các module có vi phạm ranh giới kiến trúc không? | **`ApplicationModules.verify()`** | Đây là kiểm chứng cấu trúc, không chỉ bootstrap context |
+| Is a pure Java total-calculation function correct? | **JUnit unit test** | No Spring context required |
+| Does a controller map JSON/status/validation properly? | **`@WebMvcTest`** or matching slice test | Loads only the web slice; mocks use cases if needed |
+| Are JPA repository mappings/queries right? | **`@DataJpaTest`** | Focuses on the persistence slice and test database |
+| Do `order`'s service and real beans inside the module work together? | **`@ApplicationModuleTest` `STANDALONE`** | Verifies wiring and behavior within a single module |
+| Does `order` call `inventory`'s real API properly? | **`@ApplicationModuleTest(DIRECT_DEPENDENCIES)`** | Verifies collaboration with a direct dependency module |
+| Does an event emitted by `order` carry the right payload? | **Module test + `PublishedEvents`** | No need to load listeners in other modules just to check publication |
+| Did a listener in another module handle it and persist data? | **Module test scoping the listener + `Scenario`**, or cross-module integration test | Must observe post-processing outcomes, not just the source event |
+| Does the whole application start with all production-like configs? | **`@SpringBootTest`** | Needs coverage across all enabled configurations and dependencies |
+| Does an end-to-end flow across modules, web, security, DB, or broker work? | **`@SpringBootTest`** with proper infrastructure; some cases can use expanded module tests | Must verify real collaboration across involved components |
+| Do modules violate architectural boundaries? | **`ApplicationModules.verify()`** | Structural verification, not merely context startup |
 
-Để kiểm tra một controller **vừa** thuộc một module cụ thể **vừa** dùng web slice, Spring Modulith hiện có `@ModuleSlicing` phối hợp với slice annotations của Spring Boot trên phiên bản hỗ trợ. Tuy nhiên, chỉ thêm công cụ này khi bạn thực sự cần cả hai chiều cắt; với test service nội bộ của module, `@ApplicationModuleTest` thường dễ hiểu hơn.
+To test a controller that **both** belongs to a specific module **and** uses a web slice, Spring Modulith provides `@ModuleSlicing` paired with Spring Boot slice annotations on supported versions. However, only add this tool when you genuinely need both slices; for testing internal module services, `@ApplicationModuleTest` is usually simpler.
 
-### Sơ đồ chọn nhanh
+### Quick selection diagram
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu từ mục tiêu assertion] --> B{Có cần Spring context?}
-    B -->|Không| U[JUnit unit test]
-    B -->|Có| C{Chỉ cần một tầng MVC/JPA?}
-    C -->|Có| H[Spring Boot slice test]
-    C -->|Không| D{Cần startup và wiring toàn ứng dụng?}
-    D -->|Có| F[@SpringBootTest]
-    D -->|Không| M[@ApplicationModuleTest]
-    M --> E{Cần bean thật ngoài module mục tiêu?}
-    E -->|Không| S[STANDALONE + mock/fake ở ranh giới]
-    E -->|Có| G[Chọn DIRECT/ALL DEPENDENCIES hoặc extraIncludes]
-    U --> V[Assertion phù hợp với mục tiêu]
+    A[Start from the assertion goal] --> B{Need a Spring context?}
+    B -->|No| U[JUnit unit test]
+    B -->|Yes| C{Need only one MVC/JPA layer?}
+    C -->|Yes| H[Spring Boot slice test]
+    C -->|No| D{Need full-app startup and wiring?}
+    D -->|Yes| F[@SpringBootTest]
+    D -->|No| M[@ApplicationModuleTest]
+    M --> E{Need real beans outside the target module?}
+    E -->|No| S[STANDALONE + boundary mocks/fakes]
+    E -->|Yes| G[Choose DIRECT/ALL DEPENDENCIES or extraIncludes]
+    U --> V[Assertions aligned with goal]
     H --> V
     F --> V
     S --> V
     G --> V
 ```
 
-## 4. Khi nào nên ưu tiên `@ApplicationModuleTest`?
+## 4. When Should You Prefer `@ApplicationModuleTest`?
 
-**Trường hợp 1 — kiểm tra tính độc lập của một module.** Bạn cần bảo đảm các bean của `order` khởi tạo được ngay cả khi `reporting` đang cấu hình lỗi hoặc chưa sẵn sàng. `STANDALONE` bộc lộ dependency bắt buộc ra ngoài module và giảm ảnh hưởng của những module không tham gia kịch bản.
+**Case 1 — Verifying module independence.** You want to ensure `order` beans initialize even when `reporting` is misconfigured or not ready. `STANDALONE` surfaces mandatory outgoing dependencies and minimizes noise from uninvolved modules.
 
-**Trường hợp 2 — kiểm tra hành vi nhiều tầng trong một module.** Một use case gọi repository cùng module, ghi dữ liệu, phát event: bạn cần injection, transaction và event publisher thật, nhưng không cần toàn bộ hệ thống. Module integration test thích hợp hơn unit test thuần mock và ít rộng hơn full-application test.
+**Case 2 — Testing multiple layers inside a module.** A use case calls a repository in the same module, writes data, and emits an event: you need real injection, transactions, and event publisher without booting the whole system. A module integration test fits better than pure mock unit tests while staying narrower than a full-application test.
 
-**Trường hợp 3 — phát hiện coupling sớm.** Nếu `OrderService` phải inject nhiều bean nằm ở các module khác, bài test `STANDALONE` sẽ buộc người viết xác định rõ dependency nào được mock và dependency nào thực sự cần nạp. Quá nhiều mock có thể là tín hiệu cần xem lại API hoặc chuyển giao tiếp sang domain event. **Lỗi thiếu bean không tự chứng minh vi phạm kiến trúc**; cần đối chiếu quy tắc module và mục tiêu test.
+**Case 3 — Catching coupling early.** If `OrderService` injects many beans from other modules, `STANDALONE` forces the author to specify which dependencies are mocked and which truly need loading. Too many mocks can signal a need to review APIs or switch to domain events. **A missing-bean error does not automatically prove an architecture violation**; check module rules and test goals.
 
-**Trường hợp 4 — kiểm tra hợp đồng giữa hai module liền kề.** Nếu `order` phụ thuộc trực tiếp vào API công khai của `inventory`, `DIRECT_DEPENDENCIES` cho phép dùng implementation thật của `inventory`. Độ phủ rộng hơn `STANDALONE`, nhưng vẫn không cần những module không nằm trong cây dependency của `order`.
+**Case 4 — Testing contracts between adjacent modules.** When `order` directly depends on `inventory`'s public API, `DIRECT_DEPENDENCIES` lets you use `inventory`'s real implementation. Coverage is broader than `STANDALONE` without loading modules outside `order`'s dependency tree.
 
-**Trường hợp 5 — chạy kiểm thử tập trung khi phát triển một module.** Bài test với phạm vi nhỏ hơn thường có ít cấu hình và bean phải khởi tạo hơn, giúp lỗi gần nguyên nhân hơn. Tuy nhiên, **không hứa hẹn luôn nhanh hơn**: Spring context cache, database, auto-configuration và số module được nạp có thể làm chi phí thực tế khác nhau.
+**Case 5 — Focused testing while developing a module.** Narrower-scope tests typically initialize fewer configurations and beans, bringing failures closer to root causes. Still, **there is no guarantee it is always faster**: Spring context caching, databases, auto-configuration, and loaded module counts all influence actual cost.
 
-## 5. Khi nào nên giữ `@SpringBootTest`?
+## 5. When Should You Keep `@SpringBootTest`?
 
-**Khởi động toàn hệ thống.** Một bản phát hành cần chứng minh tất cả module thông thường có thể tạo chung một Spring context, không xảy ra xung đột tên bean, cấu hình auto-configuration hay migration khi các module cùng hiện diện. Một bài `@ApplicationModuleTest` cô lập không đại diện cho tình huống này.
+**Full-system startup.** A release must verify that all standard modules can share one Spring context without bean name collisions, auto-configuration conflicts, or migration clashes when loaded together. An isolated `@ApplicationModuleTest` does not represent that scenario.
 
-**Luồng xuyên nhiều module không trùng cây dependency tĩnh.** Ví dụ `order` phát event mà `notification` lắng nghe: do `notification → order` là chiều phụ thuộc ngược, `ALL_DEPENDENCIES` của test thuộc `order` không tự thêm listener `notification`. Có thể dùng `extraIncludes = "notification"` hoặc test trong module `notification`; nhưng để chứng minh **toàn bộ luồng hệ thống**, `@SpringBootTest` đôi khi đơn giản và bao quát hơn.
+**Flows crossing modules outside the static dependency tree.** For instance, `order` emits an event listened to by `notification`: since `notification → order` points the opposite way, `ALL_DEPENDENCIES` on an `order` test will not add the `notification` listener. You can use `extraIncludes = "notification"` or test in `notification`; yet to prove **full-system flows**, `@SpringBootTest` is sometimes simpler and more comprehensive.
 
-**Hạ tầng/phối hợp ở cấp ứng dụng.** Khi mục tiêu là tính đúng đắn của security chain chung, nhiều datasource, startup listener, external adapters hoặc một luồng HTTP→DB→event broker theo cấu hình production-like, full-application integration test có thể đem lại bằng chứng phù hợp hơn. Dù vậy, `@SpringBootTest` **không tự cấp** database, Kafka, RabbitMQ hay hạ tầng ngoài; bạn vẫn phải cấu hình Testcontainers/fake phù hợp.
+**Application-wide infrastructure and coordination.** When verifying a shared security filter chain, multiple datasources, startup listeners, external adapters, or an HTTP→DB→broker flow under production-like config, a full-application integration test can yield stronger evidence. Even then, `@SpringBootTest` **does not automatically supply** databases, Kafka, RabbitMQ, or external infrastructure; you must still configure Testcontainers or fakes accordingly.
 
-**Phát hiện lỗi do các module cùng tồn tại.** Một cấu hình `@Configuration` chỉ gây vấn đề khi module `payment` và `reporting` đều có mặt sẽ không được phát hiện bằng test `order` ở `STANDALONE`. Full context test được thiết kế để bắt loại lỗi tích hợp này.
+**Catching bugs caused by modules coexisting.** A `@Configuration` conflict that only triggers when both `payment` and `reporting` are present will not appear in an `order` `STANDALONE` test. Full-context tests are designed to catch these integration issues.
 
-**Yêu cầu xác minh startup thật hoặc HTTP server thật.** Dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` khi cần socket HTTP và server nhúng. `@ApplicationModuleTest(webEnvironment = RANDOM_PORT)` cũng có thể kiểm tra server trong phạm vi module, nhưng nếu tiêu chí thành công đòi hỏi *mọi* module ứng dụng, hãy ưu tiên full context.
+**Verifying real startup or a real HTTP server.** Use `@SpringBootTest(webEnvironment = RANDOM_PORT)` when real HTTP sockets and an embedded server are required. `@ApplicationModuleTest(webEnvironment = RANDOM_PORT)` can also test the server within module scope, yet if acceptance requires *every* application module, prefer the full context.
 
-**Không đánh đồng `@SpringBootTest` với end-to-end test production.** Một bài full context dùng H2 in-memory và mock broker vẫn chưa chứng minh môi trường thật vận hành đúng. Phạm vi test và **độ trung thực của hạ tầng** là hai chiều quyết định độc lập.
+**Do not equate `@SpringBootTest` with production end-to-end tests.** A full-context test backed by in-memory H2 and a mocked broker still does not prove live production infrastructure works. Test scope and **infrastructure fidelity** are two independent dimensions.
 
-## 6. Ví dụ đầy đủ: cùng một use case, hai phạm vi kiểm thử
+## 6. Complete Example: Same Use Case, Two Test Scopes
 
-Ví dụ Java sau dùng ba module `order`, `inventory`, `reporting`. Mục tiêu là so sánh **module test có mock** với **full-application test dùng bean thật**. Dữ liệu cố định và không cần database giúp tập trung vào khác biệt bootstrap; phần 9 giải thích khi bổ sung persistence.
+The Java example below uses three modules: `order`, `inventory`, and `reporting`. The goal is comparing a **mocked module test** with a **full-application test using real beans**. Hardcoded data without a database keeps the focus on bootstrap differences; section 9 addresses adding persistence.
 
-### 6.1. Dependency và cấu trúc
+### 6.1. Dependencies and structure
 
 ```text
 src/
@@ -148,7 +148,7 @@ src/
     └── ModuleArchitectureTests.java
 ```
 
-Các dependency cần có (Maven; dùng BOM Spring Boot/Spring Modulith **tương thích** để quản lý phiên bản):
+Required dependencies (Maven; use a **compatible** Spring Boot / Spring Modulith BOM to manage versions):
 
 ```xml
 <dependency>
@@ -167,9 +167,9 @@ Các dependency cần có (Maven; dùng BOM Spring Boot/Spring Modulith **tươn
 </dependency>
 ```
 
-Mẫu dưới đây dùng `@MockitoBean` (Spring Framework 6.2+, ví dụ Spring Boot 3.4+ với phiên bản tương thích). Nếu dự án dùng Spring Boot cũ hơn, có thể cần `@MockBean` thay cho annotation này; hãy kiểm tra BOM trước khi sao chép code.
+The sample below uses `@MockitoBean` (Spring Framework 6.2+, e.g., Spring Boot 3.4+ with compatible versions). On older Spring Boot versions, you may need `@MockBean` instead; check your BOM before copying code.
 
-### 6.2. Tạo lớp cấu hình ứng dụng
+### 6.2. Create the application configuration class
 
 File `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -187,7 +187,7 @@ public class ShopApplication {
 }
 ```
 
-### 6.3. Tạo API và bean thật của `inventory`
+### 6.3. Create the `inventory` API and real bean
 
 File `src/main/java/com/example/shop/inventory/InventoryAvailability.java`:
 
@@ -211,15 +211,15 @@ public class InventoryAvailabilityService implements InventoryAvailability {
 
     @Override
     public boolean available(String sku, int quantity) {
-        // Dữ liệu mẫu thay vì truy vấn tồn kho thật.
+        // Sample data instead of a real inventory query.
         return "SKU-READY".equals(sku) && quantity <= 3;
     }
 }
 ```
 
-Interface nằm ở package gốc của `inventory`, là **API công khai mặc định** trong cách nhận diện module thông thường. `order` không nên phụ thuộc trực tiếp vào lớp thuộc `inventory.internal`.
+The interface lives in the root package of `inventory`, serving as the **default public API** under standard module detection. `order` must not depend directly on classes inside `inventory.internal`.
 
-### 6.4. Bean nghiệp vụ thật của `order` và event
+### 6.4. Real `order` business bean and event
 
 File `src/main/java/com/example/shop/order/OrderSubmitted.java`:
 
@@ -268,9 +268,9 @@ public class OrderService {
 }
 ```
 
-Đoạn code có một dependency module hợp lệ `order → inventory`, một dependency hạ tầng `ApplicationEventPublisher` và không có datasource. Nó cho phép quan sát rõ việc nạp bean thật so với tạo mock.
+The code has one valid module dependency `order → inventory`, one infrastructure dependency `ApplicationEventPublisher`, and no datasource. This makes it easy to observe loading real beans versus mocking.
 
-Tạo thêm bean độc lập ở module `reporting`:
+Add an independent bean in the `reporting` module:
 
 ```java
 package com.example.shop.reporting;
@@ -285,7 +285,7 @@ public class ReportingHeartbeat {
 }
 ```
 
-### 6.5. Chạy `@ApplicationModuleTest` với mock API ngoài module
+### 6.5. Run `@ApplicationModuleTest` with a mocked external API
 
 File `src/test/java/com/example/shop/order/OrderModuleTests.java`:
 
@@ -305,7 +305,7 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.modulith.test.PublishedEvents;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-@ApplicationModuleTest // Mặc định: BootstrapMode.STANDALONE
+@ApplicationModuleTest // Default: BootstrapMode.STANDALONE
 class OrderModuleTests {
 
     @Autowired OrderService orders;
@@ -336,11 +336,11 @@ class OrderModuleTests {
 }
 ```
 
-**Bài test này xác minh:** Spring tạo bean thật `OrderService` thuộc module `order`; API ngoài module `InventoryAvailability` được cung cấp bằng mock; các quy tắc chấp nhận/từ chối và event phát ra đúng. Nó **không** xác minh thuật toán tồn kho trong `InventoryAvailabilityService`.
+**This test verifies:** Spring instantiates the real `OrderService` bean in `order`; the external `InventoryAvailability` API is supplied by a mock; accept/reject rules and emitted events behave properly. It **does not** verify the stock algorithm inside `InventoryAvailabilityService`.
 
-Tại sao `@MockitoBean` hoạt động ở `STANDALONE`? Spring Test có thể tạo bean mock cho type chưa có trong context, đáp ứng constructor dependency của `OrderService`. `@MockitoBean(enforceOverride = true)` **không** phù hợp trong trường hợp bean thật ngoài module chủ đích vắng mặt, vì tùy chọn đó yêu cầu bean đã tồn tại để thay.
+Why does `@MockitoBean` work in `STANDALONE`? Spring Test creates a mock bean for a type not yet present in the context, satisfying `OrderService`'s constructor dependency. `@MockitoBean(enforceOverride = true)` is **unsuitable** when the external real bean is intentionally absent, because that option requires an existing bean to override.
 
-### 6.6. Nếu muốn integration thật nhưng vẫn chỉ trong cây dependency
+### 6.6. When you want real integration strictly along the dependency tree
 
 File `src/test/java/com/example/shop/order/OrderWithInventoryTests.java`:
 
@@ -368,9 +368,9 @@ class OrderWithInventoryTests {
 }
 ```
 
-Ở ví dụ này, implementation thật thuộc `inventory` được đưa vào context vì `order` phụ thuộc trực tiếp vào `inventory`. Không có `@MockitoBean`. `reporting` vẫn không được nạp theo đồ thị phụ thuộc đã mô tả. Cách này trả lời câu hỏi **“`order` và `inventory` phối hợp thật có hoạt động không?”**, khác câu hỏi trong test cô lập.
+In this example, the real implementation from `inventory` is loaded because `order` directly depends on `inventory`. There is no `@MockitoBean`. `reporting` remains excluded per the dependency graph. This answers **"Do `order` and `inventory` collaborate properly in reality?"**—a different question from the isolated test.
 
-### 6.7. Chạy full-application test để kiểm tra toàn bộ bean ứng dụng
+### 6.7. Running a full-application test to verify all application beans
 
 File `src/test/java/com/example/shop/FullApplicationIntegrationTests.java`:
 
@@ -402,51 +402,51 @@ class FullApplicationIntegrationTests {
 }
 ```
 
-Trong context toàn ứng dụng, Spring có thể tạo `InventoryAvailabilityService` và `ReportingHeartbeat` thật. Bài test đồng thời phát hiện lỗi wiring/cấu hình khiến một module độc lập như `reporting` không khởi tạo được. So với `OrderModuleTests`, độ phủ về **startup toàn hệ thống** cao hơn, nhưng tín hiệu về lỗi nằm trong riêng `order` có thể kém tập trung hơn.
+In the full-application context, Spring creates real `InventoryAvailabilityService` and `ReportingHeartbeat` beans. The test also catches wiring/configuration issues preventing an independent module like `reporting` from starting. Compared with `OrderModuleTests`, coverage of **system-wide startup** is higher, while error signals inside `order` itself can be less focused.
 
-Lưu ý đây là full-application **integration test**, chưa phải end-to-end test qua HTTP, database hoặc broker. Dữ liệu của ví dụ được cố tình giữ đơn giản để so sánh hai cơ chế bootstrap mà không cần chuẩn bị hạ tầng ngoài.
+Note this is a full-application **integration test**, not an end-to-end test over HTTP, database, or broker. Sample data was kept simple intentionally to compare both bootstrap mechanisms without provisioning external infrastructure.
 
-## 7. Cách xử lý dependency khi module test không khởi động được
+## 7. Handling Dependencies When a Module Test Fails to Start
 
-Một lỗi phổ biến ở `STANDALONE` là:
+A common failure in `STANDALONE` is:
 
 ```text
 UnsatisfiedDependencyException: ... OrderService ...
 No qualifying bean of type 'InventoryAvailability' available
 ```
 
-Không nên lập tức thay mọi `@ApplicationModuleTest` bằng `@SpringBootTest` hoặc đổi tất cả sang `ALL_DEPENDENCIES`. Hãy xác định mục tiêu rồi chọn cách xử lý:
+Do not immediately replace every `@ApplicationModuleTest` with `@SpringBootTest` or switch everything to `ALL_DEPENDENCIES`. Identify the goal first, then choose the fix:
 
-| Nguyên nhân / mục tiêu | Hướng xử lý | Điều được kiểm chứng |
+| Cause / Goal | Resolution | What gets verified |
 | --- | --- | --- |
-| Module cần một API ngoài nhưng chỉ kiểm tra logic của chính nó | `@MockitoBean`/fake ở API công khai | Hành vi module mục tiêu với phản hồi giả lập |
-| Test cần implementation thật của dependency trực tiếp | `DIRECT_DEPENDENCIES` | Wiring và giao tiếp thực với module liền kề |
-| Test cần chuỗi dependency bắc cầu | `ALL_DEPENDENCIES` có chủ đích | Một phần luồng tích hợp nhiều module |
-| Module nhận event phụ thuộc ngược chiều vào module nguồn | `extraIncludes` hoặc test riêng tại module consumer | Listener thực sự được nạp và có thể quan sát kết quả |
-| Bean thiếu thuộc chính module mục tiêu | Kiểm tra `@Component`, `@Bean`, profile, conditional configuration | Sửa wiring thật, không che lỗi bằng mock ngoài module |
-| Phụ thuộc đi vào package `internal` của module khác | Sửa thiết kế/API, chạy `ApplicationModules.verify()` | Hợp lệ kiến trúc; đổi mode không làm phụ thuộc sai thành đúng |
+| Module needs an external API, but test only checks its own logic | `@MockitoBean`/fake on public API | Target module behavior against simulated responses |
+| Test needs real implementation of a direct dependency | `DIRECT_DEPENDENCIES` | Real wiring and interaction with adjacent module |
+| Test needs a transitive dependency chain | Intentional `ALL_DEPENDENCIES` | Part of a multi-module integration flow |
+| Event-consuming module depends backward on source module | `extraIncludes` or dedicated test in consumer module | Listener actually loads and outcomes can be observed |
+| Missing bean belongs to the target module itself | Check `@Component`, `@Bean`, profiles, conditional config | Fix real wiring instead of hiding bugs with mocks |
+| Dependency reaches into another module's `internal` package | Fix design/API, run `ApplicationModules.verify()` | Architectural validity; changing mode never fixes bad dependencies |
 
-`STANDALONE` dùng để **cô lập phạm vi**; nó không phủ nhận rằng ứng dụng production có dependency hợp lệ sang module khác. Nếu một module cần quá nhiều mock bên ngoài, đó là tín hiệu nên đánh giá độ coupling và ranh giới nghiệp vụ, chứ không chỉ tối ưu test.
+`STANDALONE` is meant to **isolate scope**; it does not deny that production code has valid dependencies on other modules. If a module requires too many external mocks, take it as a signal to evaluate coupling and business boundaries, not just test performance.
 
-## 8. Event, persistence và web layer: tránh chọn sai phạm vi
+## 8. Events, Persistence, and Web Layer: Avoiding the Wrong Scope
 
-### 8.1. Event: phát thành công khác với xử lý thành công
+### 8.1. Events: successful publication differs from successful processing
 
-Trong ví dụ, `PublishedEvents` cho biết `OrderSubmitted` được phát đúng `orderId`. Nó **không** chứng minh listener thuộc `notification` đã nhận hoặc cập nhật dữ liệu.
+In the example, `PublishedEvents` confirms `OrderSubmitted` was emitted with the right `orderId`. It **does not** prove a listener in `notification` received it or updated data.
 
-Nếu mục tiêu là kiểm tra **consumer** và kết quả bất đồng bộ, phải nạp module chứa listener. Có thể dùng `@ApplicationModuleTest(extraIncludes = "notification")` khi tên logic module chính xác, rồi sử dụng `Scenario` để chờ event kết quả hoặc trạng thái database thay đổi. Nếu mục tiêu là kiểm tra việc **toàn ứng dụng** nhận và xử lý chuỗi event qua nhiều module, `@SpringBootTest` cùng assertion/hạ tầng phù hợp cũng có giá trị.
+If the goal is testing the **consumer** and asynchronous outcomes, load the module containing the listener. Use `@ApplicationModuleTest(extraIncludes = "notification")` when the logical module name matches, then use `Scenario` to await the result event or database state change. If the goal is verifying the **entire application** receives and processes event chains across modules, `@SpringBootTest` with appropriate assertions and infrastructure is also valuable.
 
-Với `@TransactionalEventListener(AFTER_COMMIT)`, listener chỉ được kích hoạt theo đường xử lý sau commit khi có transaction thực. Một test `Scenario` phải có transaction manager và hạ tầng phù hợp; chỉ dùng `PublishedEvents` không thay thế kiểm chứng transaction và delivery.
+With `@TransactionalEventListener(AFTER_COMMIT)`, listeners only fire along the after-commit path when a real transaction exists. A `Scenario` test must have an active transaction manager and matching infrastructure; using `PublishedEvents` alone does not replace transaction and delivery verification.
 
-### 8.2. Database: module test không đồng nghĩa test không có database
+### 8.2. Databases: module test does not mean database-free test
 
-Nếu `order` có JPA repository, `@ApplicationModuleTest` vẫn có thể nạp repository/entity thuộc module và kiểm tra ghi/đọc với **H2 hoặc Testcontainers**. Bạn vẫn phải cung cấp datasource, schema/migration và fixture thích hợp. Lỗi thiếu bảng, cấu hình datasource hoặc transaction manager là lỗi hạ tầng; không thể sửa chỉ bằng đổi bootstrap mode.
+If `order` has a JPA repository, `@ApplicationModuleTest` can still load the module's repositories/entities and test reads/writes with **H2 or Testcontainers**. You must still supply a datasource, schema/migrations, and appropriate fixtures. Missing tables, datasource config, or transaction manager errors are infrastructure failures; changing bootstrap modes alone will not resolve them.
 
-Chọn **module test** khi muốn chứng minh persistence của module `order` tự hoạt động đúng. Chọn **full-app test** khi cần chứng minh migration, quan hệ dữ liệu hoặc các repository của nhiều module cùng cấu hình chạy đúng. Những bài thử với server/broker hoặc listener chạy transaction khác cần chiến lược dọn dữ liệu riêng, không giả định mọi side effect sẽ rollback theo transaction của phương thức JUnit.
+Choose a **module test** when proving `order`'s own persistence works. Choose a **full-app test** when proving migrations, cross-module data relationships, or repositories across modules work together under shared configuration. Tests involving servers/brokers or listeners in separate transactions need explicit cleanup strategies rather than assuming every side effect rolls back with the JUnit method's transaction.
 
-### 8.3. Web: một module test vẫn có thể thử HTTP adapter
+### 8.3. Web: a module test can still test HTTP adapters
 
-Nếu controller thuộc package `order.web`, `@ApplicationModuleTest` có thể khởi tạo controller và service của module `order`. Với Spring MVC và Spring Boot Test phù hợp:
+If a controller resides in package `order.web`, `@ApplicationModuleTest` can initialize `order`'s controller and service. With Spring MVC and matching Spring Boot Test support:
 
 ```java
 @ApplicationModuleTest(
@@ -454,17 +454,17 @@ Nếu controller thuộc package `order.web`, `@ApplicationModuleTest` có thể
 )
 @AutoConfigureMockMvc
 class OrderWebModuleTests {
-    // Inject MockMvc rồi assert HTTP status, JSON và interaction.
+    // Inject MockMvc then assert HTTP status, JSON, and interactions.
 }
 ```
 
-Đây là đoạn minh họa cấu hình; cần import `SpringBootTest`, `ApplicationModuleTest` và `AutoConfigureMockMvc` đúng với phiên bản Spring Boot đang dùng, cùng controller thực tế. Ở Spring Boot 3.x, `@AutoConfigureMockMvc` nằm trong `org.springframework.boot.test.autoconfigure.web.servlet`; ở Spring Boot 4.x, package kiểm thử MVC được tổ chức lại. Nếu chỉ cần test controller và giả lập service, `@WebMvcTest` thường nhẹ và rõ mục tiêu hơn.
+This is a configuration illustration; import `SpringBootTest`, `ApplicationModuleTest`, and `AutoConfigureMockMvc` matching your Spring Boot version along with a real controller. In Spring Boot 3.x, `@AutoConfigureMockMvc` lives in `org.springframework.boot.test.autoconfigure.web.servlet`; in Spring Boot 4.x, MVC test packages were reorganized. If you only want to test the controller with mocked services, `@WebMvcTest` is usually lighter and sharper.
 
-Khi cần HTTP server thật, có thể dùng `webEnvironment = RANDOM_PORT`. Nếu cần kiểm tra **full application** qua HTTP, kết hợp `@SpringBootTest(webEnvironment = RANDOM_PORT)` với client phù hợp; nếu chỉ cần module đang thử, module test với server cũng là một lựa chọn.
+When a real HTTP server is needed, use `webEnvironment = RANDOM_PORT`. To test the **full application** over HTTP, combine `@SpringBootTest(webEnvironment = RANDOM_PORT)` with an appropriate client; if only the target module is needed, a module test with a server is also an option.
 
-## 9. Xác minh kiến trúc: thứ mà không annotation bootstrap nào thay thế được
+## 9. Architecture Verification: What No Bootstrap Annotation Can Replace
 
-Một `@SpringBootTest` thành công không chứng minh `order` chỉ gọi API công khai của `inventory`. Tương tự, module test khởi động được với mock chưa chứng minh toàn bộ phụ thuộc tuân thủ kiến trúc. Spring Modulith cung cấp mô hình `ApplicationModules` để xác minh quy tắc cấu trúc:
+A passing `@SpringBootTest` does not prove `order` only calls `inventory`'s public API. Likewise, a module test starting with mocks does not prove all dependencies conform to architecture rules. Spring Modulith provides the `ApplicationModules` model to verify structural constraints:
 
 ```java
 package com.example.shop;
@@ -481,77 +481,77 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra những quy tắc kiến trúc mà Spring Modulith áp dụng, trong đó có ranh giới package/module và phụ thuộc hợp lệ. `@ApplicationModuleTest` trong API hiện hành còn có `verifyAutomatically = true` theo mặc định. Tuy nhiên, một bài architecture test **riêng** khiến quality gate CI tường minh và không phụ thuộc vào việc pipeline có chạy nhóm module integration test hay không.
+`ApplicationModules.verify()` enforces Spring Modulith's architectural rules, including package/module boundaries and valid dependencies. `@ApplicationModuleTest` in current APIs also sets `verifyAutomatically = true` by default. Still, a **dedicated** architecture test keeps the CI quality gate explicit and independent of whether the pipeline runs a given group of module integration tests.
 
-Nếu dự án cần thêm giới hạn phụ thuộc đặc thù, hãy khai báo rõ các quy tắc đó trong mô hình kiến trúc và/hoặc các test kiến trúc phù hợp. Không nên dựa vào “có khởi động được Spring context” để kết luận kiến trúc đúng.
+If your project needs stricter custom dependency constraints, declare those rules explicitly in the architectural model and/or matching architecture tests. Never rely on "Spring context starts" to conclude the architecture is sound.
 
-## 10. Chẩn đoán lỗi và đánh giá hiệu năng một cách thực tế
+## 10. Troubleshooting and Assessing Performance Realistically
 
-| Triệu chứng | Loại vấn đề cần xem xét | Hành động |
+| Symptom | Issue category to check | Action |
 | --- | --- | --- |
-| Module test báo thiếu bean ở module ngoài | Phạm vi `STANDALONE` không nạp dependency | Mock API công khai hoặc dùng mode tích hợp phù hợp |
-| Module test không tìm được module mục tiêu | Lớp test ngoài package module hoặc mô hình module tùy chỉnh | Đặt test trong package module; phiên bản hỗ trợ có `module` và `classes` |
-| Full-app test lỗi vì cấu hình module không liên quan | Khởi động toàn bộ ứng dụng | Sửa lỗi hệ thống; giữ module test độc lập để tiếp tục phát triển từng module |
-| Module test xanh nhưng full-app test đỏ | Có xung đột hoặc dependency chỉ xuất hiện khi toàn ứng dụng khởi tạo | Điều tra cấu hình/bean/migration liên module; giữ cả hai loại test |
-| Module test chậm bất ngờ | Auto-configuration, database, web server, context cache | Đo startup, xem bean/hạ tầng được tạo, thu hẹp `mode` và test configuration |
-| Test event timeout | Listener không được nạp, transaction chưa commit hoặc listener lỗi | Xác nhận module listener, transaction, executor và correlation ID |
-| Test HTTP nhận `401`/`403` | Security filter/CSRF, không hẳn là lỗi module | Cấu hình xác thực/CSRF trong test đúng yêu cầu |
-| `ApplicationModules.verify()` báo lỗi | Mã nguồn có phụ thuộc trái ranh giới | Sửa module/API; không chữa bằng `@SpringBootTest` hoặc `ALL_DEPENDENCIES` |
+| Module test reports missing bean in another module | `STANDALONE` scope omits dependencies | Mock the public API or choose an appropriate integration mode |
+| Module test cannot resolve target module | Test sits outside module packages or uses custom module model | Place test inside module package; supported versions offer `module` and `classes` |
+| Full-app test fails due to unrelated module config | Full application startup | Fix the system issue; keep module tests isolated to continue module work |
+| Module test is green but full-app test is red | Conflict or dependency only triggers when whole app initializes | Investigate cross-module config/beans/migrations; keep both test types |
+| Module test is unexpectedly slow | Auto-configuration, database, web server, context cache | Measure startup, inspect created beans/infra, narrow `mode` and test config |
+| Event test times out | Listener not loaded, transaction uncommitted, or listener error | Verify listener module, transactions, executor, and correlation ID |
+| HTTP test gets `401`/`403` | Security filter/CSRF, not necessarily a module bug | Configure authentication/CSRF in test as required |
+| `ApplicationModules.verify()` reports error | Source code violates boundary dependencies | Fix module/API; do not mask with `@SpringBootTest` or `ALL_DEPENDENCIES` |
 
-Để xem các module đang được nạp trong bài `@ApplicationModuleTest`, cấu hình:
+To see which modules load in an `@ApplicationModuleTest`, configure:
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Log Spring Modulith thường cho biết module được chọn và cách giới hạn scanning. Câu chữ có thể khác theo phiên bản. Khi cần chứng minh bean nào có mặt/vắng mặt, inject `ApplicationContext` và kiểm tra bằng `getBeansOfType(...)`, nhưng tránh cố định **tổng số Spring bean** vì những bean hạ tầng có thể thay đổi sau nâng cấp.
+Spring Modulith logs typically report the selected module and how scanning is restricted. Exact wording varies by version. When proving bean presence or absence, inject `ApplicationContext` and inspect `getBeansOfType(...)`, while avoiding hardcoding **total Spring bean counts** since infrastructure beans can shift across upgrades.
 
-**Không mặc định module test luôn nhanh hơn.** Nếu hai lớp test khởi tạo context khác nhau do profile, mock, `mode` hoặc `@Import`, Spring Test có thể phải tạo thêm context thay vì dùng lại cache. Thời gian chạy nên được đo trong pipeline thật; lợi ích chính của module test còn là **giới hạn phạm vi lỗi và ranh giới kiểm chứng**, không chỉ tốc độ.
+**Never assume module tests are always faster.** If two test classes create different contexts due to profiles, mocks, `mode`, or `@Import`, Spring Test may spin up additional contexts instead of reusing cached ones. Measure runtimes in your real pipeline; the primary benefit of module tests is **scoping failures and verifying boundaries**, not speed alone.
 
-## 11. Gợi ý thiết kế bộ kiểm thử và quality gate CI
+## 11. Suggested Test Suite Design and CI Quality Gates
 
-Một bộ kiểm thử cân bằng có thể chia thành các tầng, mỗi tầng trả lời một câu hỏi khác nhau:
+A balanced test suite can be organized into layers, each answering a different question:
 
-1. **Unit test nhanh:** quy tắc tính toán Java thuần, validation thuần và các hàm không cần Spring container.
-2. **Slice test có mục tiêu:** controller (`@WebMvcTest`), repository (`@DataJpaTest`) hoặc lát cắt hẹp khác.
-3. **Module integration test (`STANDALONE`):** bean thật trong module, mock các API module ngoài, assertion nghiệp vụ và `PublishedEvents`.
-4. **Selected cross-module tests:** dùng `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`, `extraIncludes` hoặc `Scenario` khi mục tiêu thật sự cần nhiều module.
-5. **Full-application smoke/integration tests:** ít nhất một số bài `@SpringBootTest` chứng minh startup và đường đi quan trọng của toàn hệ thống, với hạ tầng test thực tế khi cần.
-6. **Architecture quality gate:** `ApplicationModules.verify()` chạy bắt buộc để chặn phụ thuộc sai kể cả khi các bài nghiệp vụ xanh.
+1. **Fast unit tests:** pure Java calculations, pure validation, and functions needing no Spring container.
+2. **Targeted slice tests:** controllers (`@WebMvcTest`), repositories (`@DataJpaTest`), or other narrow slices.
+3. **Module integration tests (`STANDALONE`):** real module beans, mocked external module APIs, business assertions, and `PublishedEvents`.
+4. **Selected cross-module tests:** `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`, `extraIncludes`, or `Scenario` when the goal genuinely spans modules.
+5. **Full-application smoke/integration tests:** at least a few `@SpringBootTest` tests proving startup and critical end-to-end paths, backed by real test infrastructure where needed.
+6. **Architecture quality gate:** mandatory `ApplicationModules.verify()` to block invalid dependencies even when business tests are green.
 
-Với dự án Maven/Gradle dùng JUnit, có thể cấu hình CI chạy `./mvnw test` hoặc `./gradlew test` cùng các stage integration test/quality gate theo cách tổ chức của project. Nếu cần Testcontainers hoặc broker, runner CI phải cung cấp hạ tầng tương ứng; không gộp tất cả test nặng vào vòng phản hồi nhanh của lập trình viên mà thiếu cơ chế phân tầng.
+For Maven/Gradle JUnit projects, configure CI to run `./mvnw test` or `./gradlew test` alongside integration/quality-gate stages matching project layout. If Testcontainers or brokers are required, CI runners must supply that infrastructure; avoid mixing every heavy test into developers' fast feedback loop without layering.
 
-Khi một lỗi xuất hiện, nhờ phân tầng, nhóm có thể nhanh chóng biết đó là **quy tắc nghiệp vụ nội bộ**, **wiring giữa module**, **startup toàn hệ thống**, **event/database**, hay **quy tắc kiến trúc**. Đó là mục đích thực tế của việc dùng module test *bên cạnh*, chứ không phải loại bỏ hoàn toàn, `@SpringBootTest`.
+When a failure occurs, layering lets the team quickly identify whether it involves **internal business rules**, **cross-module wiring**, **full-system startup**, **events/databases**, or **architectural rules**. That is the practical purpose of using module tests *alongside*, rather than completely replacing, `@SpringBootTest`.
 
-## 12. Bài tập tự thực hành và câu hỏi ôn tập
+## 12. Practice Exercises and Review Questions
 
-1. Tạo ứng dụng `order → inventory` và `reporting` độc lập. Chạy `OrderModuleTests` ở `STANDALONE` và `FullApplicationIntegrationTests` với `@SpringBootTest`. Giải thích bean nào được nạp và điều gì được kiểm chứng trong mỗi bài.
-2. Gỡ `@MockitoBean` khỏi `OrderModuleTests` rồi chạy lại. Đọc nguyên nhân thiếu bean và đề xuất hai cách sửa khác nhau theo **hai mục tiêu kiểm thử**.
-3. Dùng `DIRECT_DEPENDENCIES` với implementation `InventoryAvailabilityService` thật. Tạo một lỗi có chủ đích trong `inventory`; so sánh test nào phát hiện lỗi và test nào vẫn xanh.
-4. Thêm `OrderSubmitted` listener vào module `notification`. Vì sao `ALL_DEPENDENCIES` trong lớp test thuộc `order` không tự bảo đảm listener được nạp? Viết kịch bản tích hợp phù hợp.
-5. Thêm JPA repository vào `order` và datasource H2 hoặc Testcontainers. Khi nào module test đủ bằng chứng, khi nào nên chạy full-application test để kiểm tra nhiều repository/migration cùng nhau?
-6. Viết một web adapter `POST /orders`. So sánh `@WebMvcTest`, `@ApplicationModuleTest` + `MockMvc` và `@SpringBootTest(webEnvironment = RANDOM_PORT)` về ranh giới và tầng đang được kiểm chứng.
-7. Tạo một phụ thuộc vào package `inventory.internal`, rồi chạy `ApplicationModules.verify()`. Tại sao việc chuyển từ module test sang full `@SpringBootTest` không giải quyết vi phạm đó?
-8. Đo thời gian thực tế khi chạy một lớp module test và một lớp full-app test trong CI. Phân tích tác động của context cache, profile, database và auto-configuration thay vì kết luận chỉ từ tên annotation.
+1. Create `order → inventory` and an independent `reporting` module. Run `OrderModuleTests` in `STANDALONE` and `FullApplicationIntegrationTests` with `@SpringBootTest`. Explain which beans load and what each test verifies.
+2. Remove `@MockitoBean` from `OrderModuleTests` and re-run. Read the missing-bean root cause and propose two different fixes matching **two distinct test goals**.
+3. Use `DIRECT_DEPENDENCIES` with the real `InventoryAvailabilityService` implementation. Introduce an intentional bug in `inventory`; compare which tests catch it and which stay green.
+4. Add an `OrderSubmitted` listener in `notification`. Why doesn't `ALL_DEPENDENCIES` on an `order` test automatically load that listener? Write an appropriate integration test scenario.
+5. Add a JPA repository to `order` and an H2 or Testcontainers datasource. When is a module test sufficient evidence, and when should you run a full-application test checking multiple repositories/migrations together?
+6. Write a `POST /orders` web adapter. Compare `@WebMvcTest`, `@ApplicationModuleTest` + `MockMvc`, and `@SpringBootTest(webEnvironment = RANDOM_PORT)` regarding boundaries and layers verified.
+7. Introduce a dependency on `inventory.internal`, then run `ApplicationModules.verify()`. Why does switching from a module test to full `@SpringBootTest` fail to resolve that violation?
+8. Measure actual execution time for a module test class and a full-app test class in CI. Analyze the impact of context caching, profiles, databases, and auto-configuration instead of guessing from annotation names alone.
 
-### Checklist chọn trước khi viết test
+### Pre-Test Selection Checklist
 
-| Câu hỏi tự kiểm tra | Nếu câu trả lời là “có” |
+| Self-check question | If the answer is "yes" |
 | --- | --- |
-| Chỉ cần kiểm tra logic không phụ thuộc Spring? | Chọn JUnit unit test |
-| Cần một slice MVC/JPA, không cần toàn bộ use case thật? | Chọn slice test |
-| Cần bean thật và hành vi của một application module? | Bắt đầu bằng `@ApplicationModuleTest` `STANDALONE` |
-| Cần bean thật ở các dependency trực tiếp/bắc cầu? | Mở rộng module test **có chủ đích** |
-| Cần chứng minh cấu hình mọi module cùng khởi động? | Thêm `@SpringBootTest` |
-| Cần chứng minh luồng xử lý event/database cuối cùng? | Thêm test quan sát kết quả và hạ tầng phù hợp |
-| Cần bảo đảm không vi phạm dependency giữa module? | Bắt buộc chạy `ApplicationModules.verify()` |
+| Only need to test logic independent of Spring? | Choose a JUnit unit test |
+| Need only an MVC/JPA slice without full real use cases? | Choose a slice test |
+| Need real beans and behavior of a single application module? | Start with `@ApplicationModuleTest` `STANDALONE` |
+| Need real beans from direct or transitive dependencies? | Widen the module test **deliberately** |
+| Need to prove all modules' configurations boot together? | Add `@SpringBootTest` |
+| Need to prove end-to-end event/database processing outcomes? | Add outcome-observing tests and matching infrastructure |
+| Need to ensure no cross-module dependency violations? | Require `ApplicationModules.verify()` |
 
-**Ghi nhớ:** `@ApplicationModuleTest` là lựa chọn tốt khi muốn kiểm thử tích hợp **bên trong ranh giới module** với Spring bean thật và dependency ngoài được kiểm soát. `@SpringBootTest` phù hợp khi bằng chứng cần bao phủ **cấu hình và sự phối hợp của toàn ứng dụng**. Hai loại test bổ sung cho nhau; hãy kết hợp với unit/slice test, event/database integration test và `ApplicationModules.verify()` để xây dựng quality gate CI vừa nhanh, vừa phát hiện được lỗi kiến trúc và hồi quy.
+**Takeaway:** `@ApplicationModuleTest` is the right choice when testing integration **inside module boundaries** with real Spring beans and controlled external dependencies. `@SpringBootTest` fits when evidence must cover **configuration and coordination across the entire application**. The two complement each other; combine them with unit/slice tests, event/database integration tests, and `ApplicationModules.verify()` to build a CI quality gate that is both fast and effective at catching architectural errors and regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
-- [Spring Modulith API — `ApplicationModuleTest` và `BootstrapMode`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)
+- [Spring Modulith API — `ApplicationModuleTest` and `BootstrapMode`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)
 - [Spring Modulith Reference — Testing Published Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Boot Reference — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)

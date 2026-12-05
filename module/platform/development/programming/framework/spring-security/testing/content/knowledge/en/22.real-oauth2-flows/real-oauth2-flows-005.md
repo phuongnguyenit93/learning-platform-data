@@ -1,12 +1,12 @@
-# Đổi authorization code lấy token và kiểm tra yêu cầu gửi đến token endpoint
+# Exchanging an Authorization Code for Tokens and Inspecting the Token Endpoint Request
 
-Một bài kiểm thử đăng nhập OAuth2 có thể trả về `302` ở endpoint `/oauth2/authorization/{registrationId}` nhưng vẫn chưa chứng minh ứng dụng **đã đổi authorization code lấy access token đúng cách**. Chuyển hướng sang Authorization Server mới chỉ là giai đoạn khởi tạo. Phần quan trọng tiếp theo diễn ra giữa backend và **token endpoint**: ứng dụng gửi HTTP POST chứa `grant_type=authorization_code`, authorization code, redirect URI và thông tin xác thực client phù hợp; nếu dùng PKCE còn phải có `code_verifier`. Authorization Server xác minh những giá trị này rồi mới trả token.
+An OAuth2 login test may get a `302` at `/oauth2/authorization/{registrationId}` and still fail to prove that the application **exchanged the authorization code for an access token properly**. Redirecting to the Authorization Server is only the initiation phase. The next critical part happens between the backend and the **token endpoint**: the application sends an HTTP POST containing `grant_type=authorization_code`, the authorization code, the redirect URI, and the appropriate client authentication; if PKCE is used, it must also include `code_verifier`. Only after verifying those values does the Authorization Server return tokens.
 
-Bài thuộc chương **Luồng OAuth2 thực** của **SPRING_SECURITY_TESTING**. Trong module này, người học dùng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP thật trên cả **Servlet** với `MockMvc` và **Reactive** với `WebTestClient`. Ta cũng sử dụng `SecurityContext`, `@WithMockUser`, OAuth2/OIDC/JWT giả lập để kiểm tra quyền. Tuy nhiên, khi yêu cầu là **kiểm tra request thật gửi đến token endpoint**, phải cho Spring Security thực sự thực hiện Authorization Code flow trong một môi trường thử nghiệm có Authorization Server giả lập.
+This lesson belongs to the **Real OAuth2 Flows** chapter of **SPRING_SECURITY_TESTING**. In this module, learners use `spring-security-test` to verify authentication, authorization, and real HTTP protection on both **Servlet** with `MockMvc` and **Reactive** with `WebTestClient`. We also use `SecurityContext`, `@WithMockUser`, and mocked OAuth2/OIDC/JWT principals to test permissions. However, when the requirement is to **inspect the real request sent to the token endpoint**, Spring Security must actually execute the Authorization Code flow in a test environment with a simulated Authorization Server.
 
-## 1. Authorization Code flow có những giai đoạn nào?
+## 1. What Are the Phases of the Authorization Code Flow?
 
-OAuth2 Authorization Code là luồng cho phép OAuth2 Client nhận token sau khi người dùng được chuyển sang Authorization Server để xác thực và chấp thuận quyền. Trong ứng dụng Spring Security đóng vai trò OAuth2 Client:
+OAuth2 Authorization Code is the flow that allows an OAuth2 Client to obtain tokens after the user is sent to the Authorization Server to authenticate and grant consent. In a Spring Security application acting as an OAuth2 Client:
 
 ```mermaid
 sequenceDiagram
@@ -15,34 +15,34 @@ sequenceDiagram
     participant Store as AuthorizationRequestRepository
     participant AS as Authorization Server
     Browser->>Client: GET /oauth2/authorization/portal
-    Client->>Store: Lưu state, redirect_uri, PKCE verifier (nếu có)
+    Client->>Store: Save state, redirect_uri, PKCE verifier (if any)
     Client-->>Browser: 302 /authorize?response_type=code&client_id=...&state=...
-    Browser->>AS: GET /authorize (người dùng đăng nhập)
+    Browser->>AS: GET /authorize (user logs in)
     AS-->>Browser: 302 callback?code=abc&state=xyz
     Browser->>Client: GET /login/oauth2/code/portal?code=abc&state=xyz
-    Client->>Store: Tìm request theo state và session
+    Client->>Store: Look up request by state and session
     Client->>AS: POST /token, grant_type=authorization_code
     AS-->>Client: JSON access_token, token_type, expires_in, ...
-    opt OIDC hoặc OAuth2 UserInfo
-        Client->>AS: Xác minh ID token / lấy UserInfo nếu cần
-        AS-->>Client: Claims hoặc UserInfo
+    opt OIDC or OAuth2 UserInfo
+        Client->>AS: Verify ID token / fetch UserInfo if needed
+        AS-->>Client: Claims or UserInfo
     end
-    Client->>Client: Tạo Authentication + lưu SecurityContext
-    Client-->>Browser: 302 đến trang sau đăng nhập
+    Client->>Client: Create Authentication + store SecurityContext
+    Client-->>Browser: 302 to post-login page
 ```
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- **Authorization endpoint**: browser gửi request, mang `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state` và có thể `code_challenge`.
-- **Callback của ứng dụng**: browser chuyển `code` và `state` về URL đã đăng ký. Việc có code trên URL chưa chứng minh code hợp lệ.
-- **Token endpoint**: **backend** gửi POST để đổi code lấy token. Đây là request riêng, không phải browser tự gửi đến token endpoint.
-- **Resource endpoint**: ứng dụng mới dùng access token để gọi API hoặc chuyển nó cho authorized-client service; chỉ khi xác thực/đăng nhập thành công mới tạo SecurityContext thích hợp.
+- **Authorization endpoint**: the browser sends the request, carrying `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, and possibly `code_challenge`.
+- **Application callback**: the browser carries `code` and `state` back to the registered URL. Having a code in the URL does not prove the code is valid.
+- **Token endpoint**: the **backend** sends a POST to exchange the code for tokens. This is a separate request; the browser does not send it directly to the token endpoint.
+- **Resource endpoint**: only then does the application use the access token to call APIs or pass it to the authorized-client service; only when authentication/login succeeds is the appropriate SecurityContext created.
 
-Trong OIDC Login, token response còn có **ID token** và ứng dụng phải xác minh issuer, audience, thời hạn, nonce/chữ ký theo cấu hình. Trong OAuth2 Login không dùng OIDC, ứng dụng thường cần UserInfo endpoint và mapping `OAuth2User` để có danh tính người dùng. Hai cách này không thay đổi yêu cầu cốt lõi của Authorization Code token request.
+In OIDC Login, the token response also includes an **ID token**, and the application must verify issuer, audience, expiration, and nonce/signature per configuration. In OAuth2 Login without OIDC, the application usually needs the UserInfo endpoint and `OAuth2User` mapping to obtain user identity. These differences do not alter the core requirements of the Authorization Code token request.
 
-## 2. HTTP POST đến token endpoint có hình dạng gì?
+## 2. What Does the HTTP POST to the Token Endpoint Look Like?
 
-Với một **confidential client** sử dụng `client_secret_basic`, request thường có dạng:
+For a **confidential client** using `client_secret_basic`, the request typically looks like:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -53,22 +53,22 @@ Authorization: Basic <base64-of-client-credentials>
 grant_type=authorization_code&code=code-123&redirect_uri=https%3A%2F%2Fapp.example.test%2Flogin%2Foauth2%2Fcode%2Fportal
 ```
 
-Đây là mẫu minh họa. Giá trị trong header `Authorization` phải được tạo đúng theo quy tắc **HTTP Basic cho OAuth2 client authentication**, không chép một chuỗi Base64 giả làm thông tin xác thực.
+The snippet above is illustrative. The value in the `Authorization` header must be constructed according to **HTTP Basic rules for OAuth2 client authentication**; do not copy a fake Base64 string as real credentials.
 
-| Thành phần | Ý nghĩa | Kiểm tra nên viết |
+| Component | Meaning | Assertions to Write |
 |---|---|---|
-| HTTP method `POST` | Token exchange là yêu cầu backend-to-backend | Assert method đúng `POST` |
-| Đường dẫn/token URL | Nơi client đã đăng ký để đổi code | Assert endpoint được gọi đúng |
-| `Content-Type: application/x-www-form-urlencoded` | Các tham số nằm trong request body theo form encoding | Assert media type và parse form body |
-| `grant_type=authorization_code` | Phân biệt với client credentials/refresh token/password grant | Assert bằng nhau |
-| `code` | Authorization code trả về từ callback | Assert code đúng giá trị test và chỉ dùng trong bước này |
-| `redirect_uri` | Phải nhất quán với redirect URI đã dùng khi xin code, khi được yêu cầu | Assert giá trị đã giải mã, gồm scheme/host/path |
-| Client authentication | Chứng minh client được phép đổi code; cách truyền tùy registration | Assert Basic/form/mTLS theo method |
-| `code_verifier` | Bằng chứng PKCE ràng buộc authorization request với token request | Assert khi flow sử dụng PKCE |
+| HTTP method `POST` | Token exchange is a backend-to-backend request | Assert method equals `POST` |
+| Path/token URL | Where the client is registered to exchange codes | Assert the right endpoint is called |
+| `Content-Type: application/x-www-form-urlencoded` | Parameters are in the request body using form encoding | Assert media type and parse the form body |
+| `grant_type=authorization_code` | Distinguishes from client credentials/refresh token/password grants | Assert exact equality |
+| `code` | Authorization code returned from the callback | Assert code equals the test value and is only used in this step |
+| `redirect_uri` | Must be consistent with the redirect URI used when requesting the code, when required | Assert decoded value, including scheme/host/path |
+| Client authentication | Proves the client is allowed to exchange the code; transmission depends on registration | Assert Basic/form/mTLS according to method |
+| `code_verifier` | PKCE proof binding the authorization request to the token request | Assert when the flow uses PKCE |
 
-**Không mặc định rằng `client_id` và `client_secret` luôn có trong body.** Khi dùng `client_secret_basic`, thông tin client thường đi trong Basic header. Với `client_secret_post`, credential nằm trong form body. Với public client dùng `none`, không có client secret, và `client_id` thường được gửi trong body. Với `private_key_jwt` hoặc mTLS, phương thức xác thực lại khác.
+**Do not assume `client_id` and `client_secret` are always in the body.** With `client_secret_basic`, client credentials typically travel in the Basic header. With `client_secret_post`, credentials reside in the form body. With a public client using `none`, there is no client secret, and `client_id` is typically sent in the body. With `private_key_jwt` or mTLS, the authentication mechanism differs again.
 
-Token response thành công thường có:
+A successful token response typically looks like:
 
 ```http
 HTTP/1.1 200 OK
@@ -84,11 +84,11 @@ Pragma: no-cache
 }
 ```
 
-Trong response HTTP thực, phần JSON trên cần là body JSON hợp lệ. Những field không phải lúc nào cũng xuất hiện: `refresh_token` phụ thuộc policy/grant, `id_token` xuất hiện trong OIDC khi đúng ngữ cảnh, và scope có thể được lược bớt khi giống scope yêu cầu. **Không log hoặc phát tán access token thật**; giá trị trên chỉ dành cho bài test.
+In a real HTTP response, the JSON above must be a valid JSON body. Fields that do not always appear: `refresh_token` depends on policy/grant, `id_token` appears in OIDC in the appropriate context, and `scope` may be omitted when identical to the requested scope. **Do not log or distribute real access tokens**; the value above is for testing only.
 
-## 3. ClientRegistration quyết định request được tạo như thế nào
+## 3. How ClientRegistration Determines the Generated Request
 
-Giả sử ứng dụng Servlet cần đăng nhập qua client `portal`:
+Suppose a Servlet application needs to log in through client `portal`:
 
 ```java
 ClientRegistration registration =
@@ -110,21 +110,21 @@ ClientRegistration registration =
                 .build();
 ```
 
-Đây là ví dụ **OAuth2 Login không yêu cầu OIDC** vì scope không có `openid`. Ta dùng cấu hình này để tập trung vào body POST token endpoint, tránh phải dựng ID token ký RSA, JWKS, issuer và nonce ngay từ bài kiểm thử đầu tiên. Đường dẫn `localhost`/HTTP chỉ dùng trong test cục bộ; production phải dùng TLS cho giao tiếp đến token endpoint.
+This is an example of **OAuth2 Login without OIDC** because the scope does not contain `openid`. We use this configuration to focus on the token endpoint POST body, avoiding the need to set up RSA-signed ID tokens, JWKS, issuer, and nonce in our first test. `localhost`/HTTP paths are for local tests only; production must use TLS when communicating with the token endpoint.
 
-Các thuộc tính liên quan trực tiếp:
+Directly relevant properties:
 
-- `tokenUri` quyết định URL nhận POST đổi code.
-- `clientAuthenticationMethod` quyết định header/body chứa thông tin xác thực client.
-- `clientId` và `clientSecret` được dùng theo phương thức xác thực đã chọn.
-- `redirectUri` thường được expand thành callback URI; token exchange phải dùng URI nhất quán với authorization request ban đầu.
-- `scope` được yêu cầu ở bước authorization, **không phải mặc nhiên gửi lại trong form POST đổi code**.
+- `tokenUri` determines the URL receiving the code-exchange POST.
+- `clientAuthenticationMethod` determines which header/body carries client credentials.
+- `clientId` and `clientSecret` are used according to the selected authentication method.
+- `redirectUri` is typically expanded into the callback URI; the token exchange must use a URI consistent with the initial authorization request.
+- `scope` is requested in the authorization step and **is not automatically resent in the code-exchange POST form**.
 
-`registrationId` xác định client trong Spring Security; nó không phải giá trị bắt buộc của trường `client_id` bên token endpoint. Sai callback hoặc dùng nhầm registration có thể khiến Authorization Server trả `invalid_grant` hoặc `invalid_client` dù authorization redirect trước đó trông đúng.
+`registrationId` identifies the client within Spring Security; it is not necessarily the value of the `client_id` field at the token endpoint. A wrong callback or wrong registration can cause the Authorization Server to return `invalid_grant` or `invalid_client` even when the preceding authorization redirect looked right.
 
-## 4. Vì sao @WithMockUser, oauth2Login() và oidcLogin() không đủ?
+## 4. Why @WithMockUser, oauth2Login(), and oidcLogin() Are Not Enough
 
-Spring Security Test cung cấp các shortcut để kiểm tra controller và authorization:
+Spring Security Test provides shortcuts to test controllers and authorization:
 
 ```java
 mockMvc.perform(get("/me")
@@ -136,45 +136,45 @@ mockMvc.perform(get("/me")
         .andExpect(status().isOk());
 ```
 
-Hai post-processor này **đưa Authentication giả lập vào request**. Chúng hữu ích khi kiểm tra vai trò, claims và `SecurityContext`, nhưng **không khởi tạo authorization redirect, không có authorization code thật, không gọi token endpoint**. `@WithMockUser` cũng có giới hạn tương tự: tạo principal giả, không thực hiện Authorization Code flow.
+These two post-processors **attach a mocked Authentication to the request**. They are useful when testing roles, claims, and `SecurityContext`, but they **do not initiate an authorization redirect, produce a real authorization code, or call the token endpoint**. `@WithMockUser` has the same limitation: it creates a mocked principal and does not execute the Authorization Code flow.
 
-| Kiểu kiểm thử | Kiểm chứng chính | Có HTTP POST đến token endpoint? |
+| Test Type | Primary Verification | HTTP POST to Token Endpoint? |
 |---|---|---|
-| `@WithMockUser` | Role/authority của user giả | Không |
-| `oauth2Login()` / `oidcLogin()` | Controller và policy với OAuth2/OIDC principal giả | Không |
-| `GET /oauth2/authorization/portal` | Spring chọn registration, tạo state và redirect sang AS | Chưa |
-| Callback qua filter chain cùng session + mock AS | Tra authorization request, đổi code, xử lý token/UserInfo | **Có**, khi flow đi tới bước đổi code |
-| Test HTTP đầy đủ với IdP thử nghiệm | Tương tác đầu cuối của browser/backend/provider | Có, kèm behavior của IdP thật hoặc test IdP |
+| `@WithMockUser` | Mocked user's roles/authorities | No |
+| `oauth2Login()` / `oidcLogin()` | Controllers and policies with a mocked OAuth2/OIDC principal | No |
+| `GET /oauth2/authorization/portal` | Spring selects the registration, generates state, and redirects to the AS | Not yet |
+| Callback through filter chain with session + mock AS | Looks up authorization request, exchanges code, handles token/UserInfo | **Yes**, when the flow reaches the exchange step |
+| Full HTTP test with a test IdP | End-to-end interaction across browser/backend/provider | Yes, along with real or test IdP behavior |
 
-Mục tiêu bài này là hàng thứ tư: gửi callback qua Spring Security OAuth2 Login **thật** nhưng thay Authorization Server bằng HTTP mock server để có thể quan sát và kiểm soát token request.
+This lesson targets the fourth row: sending the callback through the **real** Spring Security OAuth2 Login filter chain while replacing the Authorization Server with an HTTP mock server so we can observe and control the token request.
 
-## 5. Chiến lược kiểm thử: AS giả lập, client thật
+## 5. Testing Strategy: Mocked AS, Real Client
 
-Một test đáng tin cần điều khiển ba đối tượng:
+A reliable test must control three things:
 
-1. **Spring Security filter chain thật**: `OAuth2AuthorizationRequestRedirectFilter` xử lý login start; `OAuth2LoginAuthenticationFilter` xử lý callback; token response client thực sự gửi HTTP.
-2. **Phiên của browser**: bước khởi tạo lưu authorization request chứa `state`, redirect URI và nếu có thì PKCE verifier. Callback phải trở lại **cùng phiên**.
-3. **HTTP mock server**: trả token response và UserInfo/ID token theo test; ghi lại HTTP method, URL, headers và raw body của request gửi đến token endpoint.
+1. **The real Spring Security filter chain**: `OAuth2AuthorizationRequestRedirectFilter` handles login initiation; `OAuth2LoginAuthenticationFilter` handles the callback; the token response client actually sends HTTP requests.
+2. **The browser session**: the initiation step saves the authorization request containing `state`, redirect URI, and PKCE verifier if enabled. The callback must return with **the same session**.
+3. **An HTTP mock server**: returns test-controlled token and UserInfo/ID token responses; records the HTTP method, URL, headers, and raw body sent to the token endpoint.
 
 ```mermaid
 flowchart TD
-    A["MockMvc: GET /oauth2/authorization/portal"] --> B["302 authorizationUri; tạo session + state"]
-    B --> C["Đọc state từ Location, giữ MockHttpSession"]
-    C --> D["MockMvc: GET callback?code=abc&state=... cùng session"]
+    A["MockMvc: GET /oauth2/authorization/portal"] --> B["302 authorizationUri; create session + state"]
+    B --> C["Read state from Location, keep MockHttpSession"]
+    C --> D["MockMvc: GET callback?code=abc&state=... with same session"]
     D --> E["OAuth2LoginAuthenticationFilter"]
-    E --> F["POST /token đến MockWebServer"]
-    F --> G["Ghi lại headers và form body"]
-    G --> H["MockWebServer trả access_token"]
-    H --> I["Spring gọi /userinfo (OAuth2 Login)"]
-    I --> J["Session chứa Authentication hợp lệ"]
-    J --> K["Assert endpoint /me có thể truy cập"]
+    E --> F["POST /token to MockWebServer"]
+    F --> G["Record headers and form body"]
+    G --> H["MockWebServer returns access_token"]
+    H --> I["Spring calls /userinfo (OAuth2 Login)"]
+    I --> J["Session contains valid Authentication"]
+    J --> K["Assert /me endpoint is accessible"]
 ```
 
-**Không cần gọi authorization endpoint của IdP thật trong test này.** Bước đầu được thực hiện qua filter Spring Security để tạo authorization request và state; ta giả lập việc provider trả lại `code` ở callback. Bài test vẫn kiểm chứng **đường backend đổi code lấy token và lưu security context**, còn tính hợp lệ/one-time của code tại Authorization Server được kiểm chứng riêng ở AS hoặc bằng mock có logic tương ứng.
+**There is no need to call a real IdP's authorization endpoint in this test.** The first step executes through Spring Security's filter to create the authorization request and state; we simulate the provider returning `code` on callback. The test still verifies the **backend path for exchanging the code for tokens and saving the security context**, while code validity/single-use enforcement at the Authorization Server is verified separately on the AS or via a mock with corresponding logic.
 
-## 6. Dependency và lớp test Servlet
+## 6. Dependencies and Servlet Test Class
 
-Một ứng dụng Spring Boot Servlet dùng OAuth2 Client và MockMvc cần các dependency tương ứng:
+A Spring Boot Servlet application using OAuth2 Client and MockMvc needs the corresponding dependencies:
 
 ```kotlin
 dependencies {
@@ -186,9 +186,9 @@ dependencies {
 }
 ```
 
-Thay `<compatible-version>` bằng phiên bản MockWebServer tương thích với OkHttp/BOM của dự án; ví dụ sử dụng package `okhttp3.mockwebserver`. JUnit 5 và AssertJ thường có sẵn từ `spring-boot-starter-test`.
+Replace `<compatible-version>` with a MockWebServer version compatible with your project's OkHttp/BOM; for example, using the `okhttp3.mockwebserver` package. JUnit 5 and AssertJ are typically provided by `spring-boot-starter-test`.
 
-Dưới đây là cấu trúc một **integration test tự chứa**. Nó tạo một application context Servlet tối giản dành cho thử nghiệm; `MockWebServer` được khởi động trước khi bean repository cần địa chỉ endpoint. Ta sử dụng cả token endpoint và UserInfo endpoint trên cùng server:
+Below is the structure of a **self-contained integration test**. It creates a minimal Servlet application context for testing; `MockWebServer` is started before repository beans need the endpoint address. We use both the token endpoint and the UserInfo endpoint on the same server:
 
 ```java
 import java.io.IOException;
@@ -305,24 +305,24 @@ class OAuth2CodeExchangeMvcTest {
         }
     }
 
-    // Test methods ở phần tiếp theo.
+    // Test methods in the next section.
 }
 ```
 
-Với nhiều test chạy song song, không dùng chung hàng đợi của một `MockWebServer` nếu các response có thể bị tiêu thụ nhầm. Ví dụ tối giản này phù hợp để chạy tuần tự; khi mở rộng, nên tạo server/context riêng cho từng fixture hoặc dùng dispatcher phân tuyến theo request để chủ động xử lý nhiều kịch bản.
+When running multiple tests in parallel, do not share the queue of a single `MockWebServer` if responses could be consumed by the wrong test. This minimal example suits sequential execution; when scaling up, create a separate server/context per fixture or use a request-routing dispatcher to handle multiple scenarios deterministically.
 
-Trong code thực tế có sẵn `@SpringBootApplication`, thay vì sao chép `TestApp`, có thể cấu hình `@TestConfiguration` và `@Import` để thêm registration/IdP dành cho test. Phải bảo đảm ứng dụng không còn một `ClientRegistrationRepository` hoặc `SecurityFilterChain` khác ghi đè hành vi đang kiểm chứng.
+In real projects that already have `@SpringBootApplication`, instead of duplicating `TestApp`, configure `@TestConfiguration` and `@Import` to add test registrations/IdP settings. Ensure the application does not have another `ClientRegistrationRepository` or `SecurityFilterChain` overriding the behavior under test.
 
-## 7. Test thành công: kiểm tra HTTP token request bằng RecordedRequest
+## 7. Positive Test: Inspecting the HTTP Token Request with RecordedRequest
 
-Thêm method sau **bên trong class `OAuth2CodeExchangeMvcTest`**:
+Add the following methods **inside `OAuth2CodeExchangeMvcTest`**:
 
 ```java
 @Test
 void exchangesAuthorizationCodeAtTheConfiguredTokenEndpoint()
         throws Exception {
-    // Browser không trực tiếp gọi token endpoint.
-    // Callback sẽ khiến backend gọi /token, rồi /userinfo.
+    // The browser does not directly call the token endpoint.
+    // The callback causes the backend to call /token, then /userinfo.
     IDP.enqueue(new MockResponse()
             .setResponseCode(200)
             .setHeader("Content-Type", "application/json")
@@ -345,7 +345,7 @@ void exchangesAuthorizationCodeAtTheConfiguredTokenEndpoint()
                     }
                     """));
 
-    // Giai đoạn 1: Spring tạo state và lưu authorization request.
+    // Phase 1: Spring generates state and saves the authorization request.
     MvcResult start = mvc.perform(
                     get("/oauth2/authorization/portal"))
             .andExpect(status().is3xxRedirection())
@@ -367,14 +367,14 @@ void exchangesAuthorizationCodeAtTheConfiguredTokenEndpoint()
             (MockHttpSession) start.getRequest().getSession(false);
     assertThat(session).isNotNull();
 
-    // Giai đoạn 2: giả lập browser quay lại với một code và state đúng.
+    // Phase 2: simulate the browser returning with a valid code and state.
     mvc.perform(get("/login/oauth2/code/portal")
                     .param("code", "code-123")
                     .param("state", state)
                     .session(session))
             .andExpect(status().is3xxRedirection());
 
-    // Kiểm tra request backend thật đã gửi đến token endpoint.
+    // Verify the actual backend request sent to the token endpoint.
     RecordedRequest tokenRequest =
             IDP.takeRequest(3, TimeUnit.SECONDS);
     assertThat(tokenRequest).isNotNull();
@@ -399,7 +399,7 @@ void exchangesAuthorizationCodeAtTheConfiguredTokenEndpoint()
     assertThat(tokenRequest.getHeader("Authorization"))
             .isEqualTo("Basic " + basicCredentials);
 
-    // Không dừng ở việc có token: chứng minh user service lấy thông tin user.
+    // Do not stop at getting a token: prove the user service fetches user info.
     RecordedRequest userInfoRequest =
             IDP.takeRequest(3, TimeUnit.SECONDS);
     assertThat(userInfoRequest).isNotNull();
@@ -408,7 +408,7 @@ void exchangesAuthorizationCodeAtTheConfiguredTokenEndpoint()
     assertThat(userInfoRequest.getHeader("Authorization"))
             .isEqualTo("Bearer local-access-token");
 
-    // Cùng session đã được login nên endpoint bảo vệ có thể truy cập.
+    // The same session is now logged in, so the protected endpoint is accessible.
     mvc.perform(get("/me").session(session))
             .andExpect(status().isOk());
 }
@@ -428,34 +428,34 @@ private static Map<String, String> parseForm(String raw) {
 }
 ```
 
-`parseForm` minh họa việc đọc **form đã được percent-encode** để assertion không phụ thuộc thứ tự tham số. Đây là parser cho các field duy nhất trong test; nếu muốn phát hiện các field trùng tên, dùng cấu trúc `MultiValueMap` hoặc parser giữ toàn bộ giá trị thay vì `Map` ghi đè.
+`parseForm` illustrates reading a **percent-encoded form** so assertions do not depend on parameter order. This is a parser for unique fields in tests; if you need to detect duplicate field names, use `MultiValueMap` or a parser that retains all values rather than an overwriting `Map`.
 
-### Tại sao test này có giá trị?
+### Why Is This Test Valuable?
 
-- `GET /oauth2/authorization/portal` đã đi qua filter chain thật và tạo authorization request có `state`.
-- Callback gửi **cùng session**, nên Spring Security có thể xác minh nó tương ứng với lần bắt đầu đăng nhập.
-- `RecordedRequest` chứng minh phía client đã thực sự gửi **POST đến `/token`**, không chỉ tạo một authentication giả.
-- Request body kiểm tra `authorization_code`, code và redirect URI; header kiểm tra đúng phương thức xác thực client.
-- `/userinfo` chứng minh kết quả token được dùng tiếp trong OAuth2 Login.
-- Request tiếp theo đến `/me` có thể đi qua policy nhờ SecurityContext đã được tạo trong phiên.
+- `GET /oauth2/authorization/portal` went through the real filter chain and created an authorization request with `state`.
+- The callback was sent with **the same session**, allowing Spring Security to verify it corresponds to the login initiation.
+- `RecordedRequest` proves the client actually sent a **POST to `/token`**, rather than merely creating a mocked authentication.
+- The request body checks `authorization_code`, code, and redirect URI; the header checks the right client authentication method.
+- `/userinfo` proves the resulting token is used further in OAuth2 Login.
+- The follow-up request to `/me` passes policy checks thanks to the SecurityContext established in the session.
 
-Trong môi trường production, không assert trực tiếp một secret trong log. Ở test cô lập, `local-secret` là giá trị giả có thể kiểm chứng; **không in toàn bộ header Authorization hoặc raw token request vào console CI**.
+In production, never assert or expose a secret directly in logs. In isolated tests, `local-secret` is a dummy value safe to verify; **do not print full Authorization headers or raw token requests to CI console logs**.
 
-## 8. Kiểm tra đúng điều gì trong redirect trước token exchange?
+## 8. What Should Be Checked in the Redirect Before Token Exchange?
 
-Giữa authorization redirect và token request phải có quan hệ chặt chẽ. Ngoài `state`, test nên phân tích các query parameter từ `Location` ban đầu:
+There must be a tight relationship between the authorization redirect and the token request. Beyond `state`, the test should parse query parameters from the initial `Location`:
 
-| Trường trong authorization request | Giá trị cần kiểm |
+| Field in Authorization Request | Value to Check |
 |---|---|
 | `response_type` | `code` |
-| `client_id` | Đúng `ClientRegistration.clientId` |
-| `redirect_uri` | Đúng callback URI mà token request sẽ sử dụng |
-| `scope` | Bao gồm những scope mà login yêu cầu |
-| `state` | Không rỗng, khớp state gửi về callback |
-| `code_challenge`/`code_challenge_method` | Có khi PKCE được bật |
-| `nonce` | Cần kiểm tra khi dùng OIDC theo cấu hình/phương thức flow |
+| `client_id` | Matching `ClientRegistration.clientId` |
+| `redirect_uri` | Exact callback URI that the token request will use |
+| `scope` | Includes the scopes required by login |
+| `state` | Non-empty, matches the state sent back to callback |
+| `code_challenge`/`code_challenge_method` | Present when PKCE is enabled |
+| `nonce` | Must be checked when using OIDC per configuration/flow |
 
-Ví dụ lưu redirect URI để so với form token request:
+Example storing the redirect URI to compare against the token request form:
 
 ```java
 var authorizationParams = UriComponentsBuilder
@@ -470,7 +470,7 @@ assertThat(authorizationParams.getFirst("client_id"))
 assertThat(authorizationParams.getFirst("state"))
         .isEqualTo(state);
 
-// Nếu các giá trị đang percent-encoded, giải mã trước khi so sánh.
+// If values are percent-encoded, decode them before comparing.
 String authorizationRedirectUri = URLDecoder.decode(
         authorizationParams.getFirst("redirect_uri"),
         StandardCharsets.UTF_8);
@@ -478,31 +478,31 @@ assertThat(form.get("redirect_uri"))
         .isEqualTo(authorizationRedirectUri);
 ```
 
-Đoạn này nối vào test ở mục 7 khi đã có `redirectToIdp`, `state` và `form`. Tùy cách parser xử lý query encoded, phải tránh **giải mã hai lần**. Ví dụ với ký tự `+` hoặc percent encoding, nên chọn một parser thống nhất và so sánh URL chuẩn hóa theo hợp đồng. Không chỉ assert `redirect_uri` “chứa callback” vì token endpoint có thể từ chối sai scheme, host, port hoặc path.
+This snippet connects to the test in section 7 once `redirectToIdp`, `state`, and `form` are available. Depending on how your parser handles encoded queries, avoid **double-decoding**. For example, with `+` characters or percent encoding, pick one consistent parser and compare normalized URLs per contract. Do not merely assert that `redirect_uri` "contains callback", because the token endpoint may reject a mismatched scheme, host, port, or path.
 
-## 9. PKCE: code_verifier chỉ xuất hiện ở token request
+## 9. PKCE: code_verifier Only Appears in the Token Request
 
-PKCE (Proof Key for Code Exchange) ngăn một kẻ chỉ đánh cắp được authorization code sử dụng code đó nếu không sở hữu `code_verifier` gốc. Khi khởi tạo:
+PKCE (Proof Key for Code Exchange) prevents an attacker who only intercepts the authorization code from using that code without possessing the original `code_verifier`. During initiation:
 
-1. Client tạo `code_verifier` ngẫu nhiên đủ độ mạnh và lưu an toàn cùng authorization request.
-2. Client tạo `code_challenge`, thường bằng SHA-256 rồi Base64url không padding (phương thức `S256`).
-3. Authorization request mang `code_challenge` và `code_challenge_method=S256`; **không mang `code_verifier`**.
-4. Token request gửi `code_verifier`, để Authorization Server tính lại challenge và đối chiếu.
+1. The client generates a sufficiently strong random `code_verifier` and stores it securely alongside the authorization request.
+2. The client derives `code_challenge`, typically via SHA-256 followed by unpadded Base64url encoding (`S256` method).
+3. The authorization request carries `code_challenge` and `code_challenge_method=S256`; it **does not carry `code_verifier`**.
+4. The token request sends `code_verifier` so the Authorization Server can recompute the challenge and compare.
 
 ```mermaid
 flowchart LR
-    A["code_verifier ngẫu nhiên"] --> B["SHA-256"]
-    B --> C["Base64url không padding"]
-    C --> D["code_challenge trên /authorize"]
-    A --> E["code_verifier trên POST /token"]
+    A["Random code_verifier"] --> B["SHA-256"]
+    B --> C["Unpadded Base64url"]
+    C --> D["code_challenge on /authorize"]
+    A --> E["code_verifier on POST /token"]
     D --> F["Authorization Server"]
     E --> F
-    F --> G{"Challenge khớp?"}
-    G -->|"Có"| H["Có thể cấp token khi các điều kiện khác hợp lệ"]
-    G -->|"Không"| I["Từ chối token request"]
+    F --> G{"Challenge matches?"}
+    G -->|"Yes"| H["May issue token if other checks pass"]
+    G -->|"No"| I["Reject token request"]
 ```
 
-Trên Servlet, một cách bật PKCE qua authorization request resolver là:
+On Servlet, one way to enable PKCE via the authorization request resolver is:
 
 ```java
 DefaultOAuth2AuthorizationRequestResolver resolver =
@@ -517,9 +517,9 @@ http.oauth2Login(login -> login
                 endpoint.authorizationRequestResolver(resolver)));
 ```
 
-Đây là đoạn **cấu hình bổ sung** trong security configuration có biến `registrations` và `http` phù hợp. Sử dụng import `DefaultOAuth2AuthorizationRequestResolver`/`OAuth2AuthorizationRequestCustomizers` của Spring Security OAuth2 Client tương ứng. Tùy phiên bản và loại client, Spring Security có thể đã tự áp dụng PKCE; xác minh behavior thực tế trước khi thêm config mới.
+This is an **additional configuration snippet** inside a security configuration that has suitable `registrations` and `http` variables. Use the corresponding Spring Security OAuth2 Client imports for `DefaultOAuth2AuthorizationRequestResolver`/`OAuth2AuthorizationRequestCustomizers`. Depending on version and client type, Spring Security may already apply PKCE automatically; verify actual behavior before adding new configuration.
 
-Khi PKCE được bật, mở rộng test ở mục 7:
+When PKCE is enabled, extend the test in section 7:
 
 ```java
 String challenge = authorizationParams.getFirst("code_challenge");
@@ -539,30 +539,30 @@ String recalculated = Base64.getUrlEncoder()
 assertThat(recalculated).isEqualTo(challenge);
 ```
 
-Thêm imports `java.security.MessageDigest` và `java.nio.charset.StandardCharsets`. Cần parse đúng các query fields có encode trước khi so sánh. Không dùng `code_challenge` làm `code_verifier`: chúng có vai trò khác nhau. Trong flow này, client secret (nếu là confidential client) và PKCE có thể **cùng tồn tại**, mỗi cơ chế giải quyết một rủi ro khác nhau.
+Add imports `java.security.MessageDigest` and `java.nio.charset.StandardCharsets`. Make sure to parse encoded query fields properly before comparing. Never use `code_challenge` as `code_verifier`: they play different roles. In this flow, a client secret (for a confidential client) and PKCE can **coexist**, each addressing a different threat.
 
-### Kiểm thử PKCE thất bại
+### Testing PKCE Failure
 
-Để chứng minh Authorization Server thực sự áp dụng PKCE, mock server không thể luôn trả `200` bất kể `code_verifier`. Cần cho mock token endpoint lưu challenge theo code rồi tự kiểm tra verifier hoặc dùng Authorization Server thử nghiệm có hỗ trợ PKCE; khi verifier sai/thiếu phải trả lỗi, chẳng hạn `invalid_grant` theo policy. Nếu mock chỉ ghi nhận request và trả response cố định, test xác nhận **client đã gửi verifier** nhưng chưa xác nhận **AS đã thực sự từ chối verifier sai**.
+To prove that the Authorization Server actually enforces PKCE, the mock server cannot always return `200` regardless of `code_verifier`. Either have the mock token endpoint store the challenge keyed by code and validate the verifier itself, or use a test Authorization Server that supports PKCE; when the verifier is wrong/missing, it must return an error such as `invalid_grant` per policy. If the mock only records requests and returns a fixed response, the test confirms **the client sent a verifier** but does not confirm **the AS actually rejected a wrong verifier**.
 
-## 10. Client authentication: Basic, POST và public client
+## 10. Client Authentication: Basic, POST, and Public Clients
 
-Token endpoint thường phân biệt **xác thực client** với **xác thực người dùng**. Client secret dùng để chứng minh danh tính confidential client; authorization code gắn với ủy quyền của người dùng; PKCE ràng buộc code với request gốc.
+The token endpoint typically distinguishes **client authentication** from **user authentication**. A client secret proves the identity of a confidential client; an authorization code ties to the user's authorization; PKCE binds the code to the original request.
 
-| Client configuration | Header/body điển hình | Test cần khẳng định |
+| Client Configuration | Typical Header/Body | What the Test Needs to Assert |
 |---|---|---|
-| `CLIENT_SECRET_BASIC` | `Authorization: Basic ...`; form gồm grant/code/redirect | Basic đúng client ID + secret test, form không phụ thuộc vào credential body |
-| `CLIENT_SECRET_POST` | Form có `client_id` và `client_secret` | Field có giá trị test, tránh xuất hiện ngoài kênh an toàn |
-| `NONE` (public client) | Không có client secret; form thường gồm `client_id`, code, redirect và PKCE verifier | Không gửi secret/Basic; kiểm tra `code_verifier` |
-| `private_key_jwt` hoặc mTLS | Client assertion hoặc chứng chỉ TLS | Kiểm chứng theo chính xác phương thức IdP yêu cầu |
+| `CLIENT_SECRET_BASIC` | `Authorization: Basic ...`; form has grant/code/redirect | Basic matches test client ID + secret; form does not rely on body credentials |
+| `CLIENT_SECRET_POST` | Form contains `client_id` and `client_secret` | Fields have test values; avoid exposing outside secure channels |
+| `NONE` (public client) | No client secret; form typically contains `client_id`, code, redirect, and PKCE verifier | Does not send secret/Basic; verify `code_verifier` |
+| `private_key_jwt` or mTLS | Client assertion or TLS certificate | Verify exact method required by the IdP |
 
-Với HTTP Basic theo OAuth2, tên/secret chứa ký tự đặc biệt phải được mã hóa phù hợp trước khi ghép Base64. Test ở mục 7 dùng chuỗi ASCII đơn giản `portal-client:local-secret` để kết quả dễ quan sát, không phải triển khai lại quy tắc encoding cho mọi secret. Nên để Spring Security xử lý header trong code thực.
+For OAuth2 HTTP Basic, names/secrets containing special characters must be encoded properly before Base64-encoding. The test in section 7 uses a simple ASCII string `portal-client:local-secret` so results are easy to observe, rather than re-implementing encoding rules for every secret. Let Spring Security construct the header in production code.
 
-Đổi `ClientAuthenticationMethod.CLIENT_SECRET_BASIC` sang `CLIENT_SECRET_POST` trong fixture sẽ làm **hình dạng token request thay đổi**. Nếu test vẫn cố assert Basic header, đó là lỗi test expectation. Không dùng cả Basic và body secret đồng thời trừ khi đặc tả/phương thức auth cụ thể yêu cầu, vì gửi nhiều phương thức có thể bị Authorization Server từ chối.
+Switching `ClientAuthenticationMethod.CLIENT_SECRET_BASIC` to `CLIENT_SECRET_POST` in the fixture will **change the shape of the token request**. If the test still insists on asserting a Basic header, that is a bug in test expectations. Never send both Basic and body secrets simultaneously unless a specific spec/auth method requires it, because sending multiple methods may be rejected by the Authorization Server.
 
-## 11. Thử lỗi token endpoint một cách có kiểm soát
+## 11. Testing Token Endpoint Errors in a Controlled Way
 
-Một kịch bản thành công chưa đủ. Cần biết Spring Security làm gì khi AS trả lỗi tiêu chuẩn:
+A single happy-path scenario is not enough. You need to know what Spring Security does when the AS returns standard errors:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -575,21 +575,21 @@ Cache-Control: no-store
 }
 ```
 
-Các mã cần phân biệt:
+Error codes to distinguish:
 
-| Mã OAuth2 | Tình huống điển hình | Điều cần kiểm tra |
+| OAuth2 Code | Typical Situation | What to Check |
 |---|---|---|
-| `invalid_grant` | Code hết hạn, đã dùng, không được cấp cho client, redirect URI không khớp, hoặc PKCE verifier không hợp lệ | Không tạo authentication; code/redirect/verifier từ request có đúng không? |
-| `invalid_client` | Client authentication thất bại: secret sai, Basic sai, client ID sai | Client method/credential thực tế đã gửi |
-| `unauthorized_client` | Client không được phép dùng grant này | Grant type và policy đăng ký client |
-| `unsupported_grant_type` | AS không hỗ trợ grant_type được gửi | `grant_type` trong form và cấu hình AS |
-| `invalid_request` | Thiếu field bắt buộc hoặc field không hợp lệ | Form encoding và field từng request |
+| `invalid_grant` | Expired or already-used code, issued to another client, mismatched redirect URI, or invalid PKCE verifier | No authentication created; are code/redirect/verifier from the request right? |
+| `invalid_client` | Client authentication failed: wrong secret, wrong Basic header, wrong client ID | Actual client method/credentials sent |
+| `unauthorized_client` | Client is not allowed to use this grant | Grant type and client registration policy |
+| `unsupported_grant_type` | AS does not support the sent `grant_type` | `grant_type` in form and AS configuration |
+| `invalid_request` | Missing required field or malformed field | Form encoding and fields per request |
 
-Theo OAuth2, `invalid_client` có thể dẫn tới HTTP `401` (đặc biệt khi dùng HTTP Authorization header), trong khi nhiều lỗi khác dùng HTTP `400`. **Không mặc định mọi lỗi token endpoint đều là HTTP 400.** Mặt khác, HTTP status từ IdP không nhất thiết được trả nguyên vẹn ra browser: Spring Security thường chuyển lỗi đăng nhập sang một failure handler, ví dụ redirect đến trang login lỗi.
+Per OAuth2, `invalid_client` can result in HTTP `401` (especially when using an HTTP Authorization header), whereas many other errors use HTTP `400`. **Do not assume every token endpoint error is HTTP 400.** Moreover, the HTTP status from the IdP is not necessarily passed verbatim back to the browser: Spring Security typically routes login errors to a failure handler, such as redirecting to a login error page.
 
-### Test kịch bản invalid_grant
+### Testing the invalid_grant Scenario
 
-Tái sử dụng phần bắt đầu login của mục 7 để lấy `state` và `session`, nhưng thay response đầu tiên từ mock server:
+Reuse the login initiation from section 7 to obtain `state` and `session`, but replace the first response from the mock server:
 
 ```java
 IDP.enqueue(new MockResponse()
@@ -616,20 +616,20 @@ assertThat(request.getPath()).isEqualTo("/token");
 assertThat(parseForm(request.getBody().readUtf8()))
         .containsEntry("code", "rejected-code");
 
-// Theo cấu hình login thất bại mặc định, handler thường redirect sang login?error.
+// Under default login failure configuration, the handler typically redirects to login?error.
 assertThat(callback.getResponse().getRedirectedUrl())
         .contains("error");
 
-// Cùng session không được truy cập tài nguyên bảo vệ như người đã đăng nhập.
+// The same session must not access protected resources as an authenticated user.
 mvc.perform(get("/me").session(session))
         .andExpect(status().is3xxRedirection());
 ```
 
-Đây là **phần tiếp nối trong một test riêng**: cần tạo state/session mới theo mục 7 trước khi dùng, và chưa queue response thành công từ test khác. Assert redirect `error` đúng cho cấu hình failure handler mặc định của fixture; nếu ứng dụng dùng custom handler, phải assert hợp đồng riêng. Không kết luận “AS có chống replay” chỉ vì mock server trả body lỗi cố định: để kiểm tra code một lần sử dụng, token endpoint giả lập phải **ghi nhớ code đã đổi** hoặc dùng AS test thật.
+This is a **continuation inside a separate test**: create a fresh state/session per section 7 before using it, and ensure no leftover success response is queued from another test. Asserting the `error` redirect applies to the fixture's default failure handler configuration; if the application uses a custom handler, assert its specific contract. Do not conclude "the AS prevents replay" merely because a mock server returns a hardcoded error body: to test single-use codes, the mock token endpoint must **track exchanged codes** or use a real test AS.
 
-### State sai phải bị chặn trước token exchange
+### Wrong State Must Be Blocked Before Token Exchange
 
-Khi client không tìm thấy authorization request phù hợp trong session, không nên gửi code tới AS:
+When the client cannot find a matching authorization request in the session, it should not send the code to the AS:
 
 ```java
 MvcResult start = mvc.perform(
@@ -646,40 +646,40 @@ mvc.perform(get("/login/oauth2/code/portal")
                 .session(session))
         .andExpect(status().is3xxRedirection());
 
-// Chỉ dùng assert không có request khi hàng đợi request đã được làm sạch,
-// test chạy độc lập và mock server không có traffic song song.
+// Only assert no request was made when the request queue has been drained,
+// the test runs in isolation and the mock server has no concurrent traffic.
 assertThat(IDP.takeRequest(200, TimeUnit.MILLISECONDS)).isNull();
 ```
 
-Nếu nhận request token ở test này, hãy điều tra cơ chế lưu authorization request và xác minh state. Với nhiều test dùng chung mock server, phải đảm bảo những request cũ đã được đọc hết trước khi khẳng định `takeRequest() == null`. Mã `302` của callback sai chỉ phản ánh failure handler; điều cần chứng minh là **không tạo authenticated session và không thực hiện token exchange**.
+If a token request arrives in this test, investigate the authorization request storage mechanism and state verification. When multiple tests share a mock server, ensure prior requests have been drained before asserting `takeRequest() == null`. A `302` on a bad callback only reflects the failure handler; what must be proved is that **no authenticated session is created and no token exchange occurs**.
 
-## 12. HTTP request có thể khác theo PKCE, OIDC và version Spring Security
+## 12. HTTP Requests Can Differ by PKCE, OIDC, and Spring Security Version
 
-Một số yếu tố làm form/header thay đổi hợp lệ:
+Several factors validly change the form/headers:
 
-- **PKCE**: thêm `code_verifier` vào form.
-- **Public client**: không gửi `client_secret`; cách đưa `client_id` phụ thuộc authentication method và đặc tả.
-- **OIDC Authorization Code**: token response có `id_token` và app kiểm tra OIDC ID token, issuer, audience, nonce, thời gian, chữ ký; token request vẫn sử dụng grant `authorization_code`.
-- **Provider-specific extensions**: IdP có thể yêu cầu tham số bổ sung được định nghĩa trong profile/extensions; không tùy tiện đưa chúng vào mọi provider.
-- **Thư viện HTTP và phiên bản Spring Security**: có thể thay thứ tự field, casing header, cách encoding và thông điệp exception.
+- **PKCE**: adds `code_verifier` to the form.
+- **Public client**: does not send `client_secret`; how `client_id` is sent depends on the authentication method and specification.
+- **OIDC Authorization Code**: the token response contains `id_token` and the app validates the OIDC ID token, issuer, audience, nonce, timestamps, and signature; the token request still uses the `authorization_code` grant.
+- **Provider-specific extensions**: the IdP may require extra parameters defined in profiles/extensions; do not arbitrarily apply them to every provider.
+- **HTTP libraries and Spring Security versions**: may change field order, header casing, encoding details, and exception messages.
 
-**Cách assert tốt** là parse form body rồi kiểm tra các field có ý nghĩa, parse `Location` thay vì so nguyên chuỗi query, và kiểm header theo chuẩn của từng authentication method. Không cố định thứ tự `code`, `redirect_uri` và `grant_type`; thứ tự không có ý nghĩa giao thức.
+A **good assertion strategy** parses the form body and checks meaningful fields, parses `Location` rather than comparing raw query strings, and checks headers per each authentication method's standard. Never lock down the order of `code`, `redirect_uri`, and `grant_type`; order has no protocol significance.
 
-Đối với `OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest>`, Spring Security cho phép tùy chỉnh client gửi token request theo những API của phiên bản đang dùng. Khi thay HTTP client hoặc interceptor, viết lại test ghi nhận request để phát hiện:
+For `OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest>`, Spring Security lets you customize the client sending the token request using the APIs of the version in use. When replacing the HTTP client or adding an interceptor, rewrite request-recording tests to catch:
 
-1. Token URL bị thay đổi ngoài ý muốn.
-2. Thiếu `redirect_uri` hoặc gửi URI khác với authorization request.
-3. Quên `code_verifier` khi PKCE đã bật.
-4. Secret đi sai chỗ hoặc bị đưa vào URL/query.
-5. Header `Content-Type` hay form encoding không đúng.
+1. Token URL accidentally changed.
+2. Missing `redirect_uri` or sending a URI different from the authorization request.
+3. Missing `code_verifier` when PKCE is enabled.
+4. Secret placed in the wrong location or leaked into URL/query parameters.
+5. Incorrect `Content-Type` header or form encoding.
 
-Không tạo token response client giả luôn trả access token nếu mục tiêu chính là kiểm chứng request HTTP. Fake response client có thể hữu ích ở unit test, nhưng nó **bỏ qua hoàn toàn đường gửi POST mà bài này cần quan sát**.
+Do not create a fake token response client that always returns an access token if the main goal is to verify the HTTP request. A fake response client can be useful in unit tests, but it **completely bypasses the POST dispatch that this lesson aims to observe**.
 
-## 13. Kiểm thử tương đương trên WebFlux bằng WebTestClient
+## 13. Equivalent Testing on WebFlux with WebTestClient
 
-Trong **Reactive**, Spring Security dùng `ReactiveClientRegistrationRepository` và luồng `SecurityWebFilterChain`. Đường khởi tạo/callback OAuth2 Login về mặt ý tưởng giống Servlet, nhưng session là **`WebSession`**, token exchange là reactive và test client khác.
+In **Reactive**, Spring Security uses `ReactiveClientRegistrationRepository` and a `SecurityWebFilterChain` flow. The OAuth2 Login initiation/callback paths are conceptually similar to Servlet, but the session is **`WebSession`**, token exchange is reactive, and the test client differs.
 
-Cấu hình tối thiểu:
+Minimal configuration:
 
 ```java
 @Bean
@@ -697,9 +697,9 @@ SecurityWebFilterChain webFluxSecurity(ServerHttpSecurity http) {
 }
 ```
 
-`clientRegistrationForLocalIdp()` là helper dựng `ClientRegistration` như ở mục 3 nhưng trỏ endpoint tới mock server cục bộ. Đây là cấu hình **WebFlux thay thế Servlet**, không ghép cả hai loại security chain vào một context.
+`clientRegistrationForLocalIdp()` is a helper building a `ClientRegistration` as in section 3, but pointing endpoints to the local mock server. This is a **WebFlux configuration replacing Servlet**, not combining both security chain types in one context.
 
-Với `WebTestClient` được bind đến WebFlux application context **đã áp dụng Spring Security**, kiểm tra redirect khởi tạo:
+With a `WebTestClient` bound to the WebFlux application context **with Spring Security applied**, verify the initiation redirect:
 
 ```java
 var start = webTestClient.get()
@@ -738,53 +738,53 @@ assertThat(parseForm(tokenRequest.getBody().readUtf8()))
         .containsEntry("code", "reactive-code-123");
 ```
 
-Đây là **đoạn ghép vào test WebFlux có fixture**: trước callback phải queue token/UserInfo responses trên `mockIdp`, cung cấp bean registration và controller tương ứng, và import `ResponseCookie`/`RecordedRequest`/AssertJ. Tên cookie phiên thường là `SESSION` trong WebFlux mặc định; nếu ứng dụng dùng cookie khác, lấy đúng tên từ response thay vì hardcode. Client có thể dùng cookie jar tùy setup; cần bảo đảm callback về **cùng WebSession**.
+This is a **snippet to plug into a WebFlux test with a fixture**: before the callback, queue token/UserInfo responses on `mockIdp`, provide the corresponding registration bean and controller, and import `ResponseCookie`/`RecordedRequest`/AssertJ. The session cookie name is typically `SESSION` in default WebFlux; if the application uses a different cookie, read its exact name from the response rather than hardcoding. Clients may use a cookie jar depending on setup; ensure the callback returns with **the same WebSession**.
 
-Tương tự Servlet, `mockOAuth2Login()`/`mockOidcLogin()` được dùng để kiểm tra authorization với principal giả; chúng **không khiến WebTestClient gửi token request**. Muốn xác minh HTTP POST, phải đi qua callback filter và dùng token response client thật (hoặc test riêng chính implementation của nó) với mock server.
+As with Servlet, `mockOAuth2Login()`/`mockOidcLogin()` are used to test authorization with a mocked principal; they **do not cause `WebTestClient` to send a token request**. To verify the HTTP POST, go through the callback filter and use the real token response client (or separately test its implementation directly) with a mock server.
 
-Trong một số môi trường, test phản ứng có thể cần cấu hình bổ sung để `WebTestClient` gắn đúng filter chain hoặc live server. Một test 200 không có security filters không chứng minh OAuth2 Login hoạt động.
+In some environments, reactive tests may need additional setup so `WebTestClient` attaches the right filter chain or live server. A 200 test without security filters does not prove that OAuth2 Login works.
 
-## 14. Các dấu hiệu dễ gây chẩn đoán sai
+## 14. Signs That Commonly Cause Misdiagnosis
 
-| Triệu chứng | Có thể do | Phép kiểm chứng cần làm |
+| Symptom | Possible Cause | Verification to Perform |
 |---|---|---|
-| Authorization redirect đúng nhưng không có request `POST /token` | Callback không chạy filter; state/session sai; callback URL/registration ID sai | Check cùng session, URL callback và failure handler |
-| Token request có `code` nhưng AS trả `invalid_grant` | Code hết hạn/dùng lại, redirect URI khác, PKCE verifier sai | Assert form và challenge/verifier, đối chiếu AS |
-| Token endpoint trả `invalid_client` | Secret, Basic encoding, method xác thực client hoặc client ID sai | Assert `Authorization`/form theo registration |
-| Server trả access token nhưng OAuth2 Login vẫn fail | Thiếu UserInfo, field `sub`/username attribute sai, token response lỗi format | Quan sát tiếp `/userinfo`, response JSON và exception |
-| OIDC callback fail dù token endpoint 200 | ID token thiếu/không hợp lệ; issuer/audience/nonce/JWKS sai | Test OIDC validators và JWKS riêng |
-| `oauth2Login()` mock pass nhưng token exchange test fail | Post-processor tạo Authentication giả, không gọi AS | Bắt HTTP request thật bằng mock server |
-| Header đúng nhưng redirect URI khác dự kiến | Base URL/proxy/forwarded headers cấu hình sai | So `redirect_uri` ở authorization và token request |
-| Test token lỗi vẫn được đăng nhập | Response queue lẫn nhau, session cũ có SecurityContext, mock token client bị bypass | Tạo session/context mới, kiểm request log và filter thật |
-| Code gọi được hai lần trong mock test | Mock luôn trả token cho mọi code | Dùng stateful mock AS hoặc test AS có quản lý one-time code |
+| Authorization redirect is right, but no `POST /token` request occurs | Callback misses the filter; wrong state/session; wrong callback URL/registration ID | Check same session, callback URL, and failure handler |
+| Token request has `code`, but AS returns `invalid_grant` | Expired/reused code, mismatched redirect URI, wrong PKCE verifier | Assert form and challenge/verifier; cross-check AS |
+| Token endpoint returns `invalid_client` | Wrong secret, Basic encoding, client auth method, or client ID | Assert `Authorization`/form against registration |
+| Server returns access token, yet OAuth2 Login still fails | Missing UserInfo, wrong `sub`/username attribute field, malformed token response | Inspect `/userinfo`, response JSON, and exception |
+| OIDC callback fails despite token endpoint 200 | Missing/invalid ID token; wrong issuer/audience/nonce/JWKS | Test OIDC validators and JWKS separately |
+| `oauth2Login()` mock passes, but token exchange test fails | Post-processor builds a fake Authentication without calling AS | Capture real HTTP requests with a mock server |
+| Headers are right, yet redirect URI differs from expected | Base URL/proxy/forwarded headers misconfigured | Compare `redirect_uri` across authorization and token requests |
+| Error-token test still ends up logged in | Response queues mixed up, stale session had SecurityContext, mock token client bypassed | Use fresh session/context, inspect request log and real filters |
+| Code can be exchanged twice in mock test | Mock always returns tokens for any code | Use a stateful mock AS or a test AS enforcing single-use codes |
 
-Riêng phản hồi `401`/`403` của **token endpoint** không đồng nghĩa `401`/`403` của **API ứng dụng**. Token endpoint từ chối client/token exchange ở phía server-to-server; ứng dụng có thể hiển thị lỗi login hoặc redirect browser. Cần log và assert hai lớp phản hồi độc lập.
+Note that a `401`/`403` response from the **token endpoint** does not equate to a `401`/`403` from the **application API**. The token endpoint rejects client/token exchange on the server-to-server leg; the application may render a login error or redirect the browser. Log and assert both response layers independently.
 
-## 15. Bảo vệ bí mật và ranh giới an toàn
+## 15. Protecting Secrets and Security Boundaries
 
-- **Không dùng authorization code thật trong log.** Code là credential ngắn hạn, có thể bị lộ qua URL callback, browser history, reverse proxy logs hoặc trace.
-- **Không gửi client secret ở query string.** Dùng authentication method đúng, truyền qua TLS, bảo vệ secret trong config và CI.
-- **Luôn kiểm tra `state` và lưu authorization request theo phiên.** Không dùng một code bất kỳ gửi tới callback rồi bỏ qua state/session chỉ để test pass.
-- **Sử dụng PKCE khi phù hợp**, đặc biệt với public clients, và xác minh code verifier/challenge đi đúng hai giai đoạn.
-- **Không tái sử dụng code.** Trong AS thật, authorization code phải có vòng đời ngắn và bị tiêu thụ một lần; mock trả response cố định không tự mô phỏng ràng buộc này.
-- **Xác minh `redirect_uri` chính xác**, bao gồm public scheme/host/path sau reverse proxy, và đăng ký allowlist chặt tại AS.
-- **Kiểm soát các request phụ của login.** OAuth2 UserInfo/OIDC JWKS có thể dùng cùng mock server hoặc server khác; phải ghi nhận và stub đúng các endpoint client thật sẽ gọi.
-- **Phân biệt Authentication và Authorization.** Có access token thành công không đồng nghĩa có quyền truy cập mọi endpoint. Sau login, test tiếp quyền được phép/bị từ chối bằng SecurityContext/authorities.
+- **Never put real authorization codes in logs.** Codes are short-lived credentials that can leak via callback URLs, browser history, reverse proxy logs, or traces.
+- **Never send a client secret in a query string.** Use the proper authentication method, transmit over TLS, and protect secrets in config and CI.
+- **Always validate `state` and store authorization requests per session.** Never pass an arbitrary code to the callback while bypassing state/session just to make tests pass.
+- **Use PKCE when appropriate**, especially for public clients, and verify that the code verifier/challenge spans both stages properly.
+- **Never reuse codes.** In a real AS, authorization codes must be short-lived and single-use; a mock returning fixed responses does not simulate this constraint automatically.
+- **Verify `redirect_uri` accurately**, including public scheme/host/path behind reverse proxies, and register a strict allowlist at the AS.
+- **Control secondary login requests.** OAuth2 UserInfo/OIDC JWKS may share the mock server or use another server; account for and stub all endpoints the real client will call.
+- **Distinguish Authentication from Authorization.** Successfully obtaining an access token does not mean access to every endpoint. After login, continue testing allowed/denied permissions via SecurityContext/authorities.
 
-## 16. Bài thực hành và tiêu chí đánh giá
+## 16. Practice Exercise and Evaluation Criteria
 
-Cho ứng dụng Spring Boot OAuth2 Client có registration `billing`. Người dùng bắt đầu đăng nhập qua `/oauth2/authorization/billing`, callback ở `/login/oauth2/code/billing`, token endpoint đặt tại một mock HTTP server.
+Given a Spring Boot OAuth2 Client application with registration `billing`. Users initiate login at `/oauth2/authorization/billing`, callback is at `/login/oauth2/code/billing`, and the token endpoint is hosted on a mock HTTP server.
 
-Hãy xây dựng các test độc lập:
+Build independent tests:
 
-1. Khởi tạo login bằng `MockMvc`, lấy `state` và `MockHttpSession`, xác nhận authorization redirect chứa `response_type=code`, `client_id`, `redirect_uri` và scope.
-2. Gửi callback có `code=auth-code-42` và đúng `state`, giữ nguyên session. Stub token response thành công rồi dùng `RecordedRequest` khẳng định **POST**, `Content-Type`, `grant_type=authorization_code`, `code` và `redirect_uri`.
-3. Kiểm tra client authentication cho `client_secret_basic`. Đổi riêng fixture sang `client_secret_post` rồi xác minh sự thay đổi header/body.
-4. Bật PKCE. Assert redirect có `code_challenge_method=S256` và token request có `code_verifier` sinh ra đúng challenge.
-5. Mock token endpoint trả `invalid_grant`. Xác nhận login thất bại và request tiếp theo đến endpoint bảo vệ vẫn không được phép.
-6. Gửi callback với state sai. Chứng minh không có token request mới đến AS.
-7. Mock AS yêu cầu authorization code chỉ được sử dụng một lần; thử dùng code lại và xác minh AS từ chối.
-8. Nếu ứng dụng WebFlux, viết lại bằng `WebTestClient`, giữ cookie WebSession và kiểm tra `POST /token` tương tự.
-9. Nếu chuyển sang OIDC, thêm ID token/JWKS test với issuer, audience và nonce đúng/sai; phân biệt lỗi đổi code với lỗi xác minh ID token.
+1. Initiate login with `MockMvc`, extract `state` and `MockHttpSession`, and confirm the authorization redirect contains `response_type=code`, `client_id`, `redirect_uri`, and scope.
+2. Send a callback with `code=auth-code-42` and the matching `state`, preserving the session. Stub a successful token response, then use `RecordedRequest` to assert **POST**, `Content-Type`, `grant_type=authorization_code`, `code`, and `redirect_uri`.
+3. Verify client authentication for `client_secret_basic`. Separately switch the fixture to `client_secret_post` and verify the header/body changes.
+4. Enable PKCE. Assert the redirect contains `code_challenge_method=S256` and the token request contains the `code_verifier` matching the challenge.
+5. Mock the token endpoint returning `invalid_grant`. Confirm login fails and subsequent requests to protected endpoints remain denied.
+6. Send a callback with a wrong state. Prove no new token request reaches the AS.
+7. Mock the AS to require single-use authorization codes; attempt to reuse the code and verify the AS rejects it.
+8. If the application uses WebFlux, rewrite with `WebTestClient`, preserve the WebSession cookie, and inspect `POST /token` similarly.
+9. If migrating to OIDC, add ID token/JWKS tests with valid/invalid issuer, audience, and nonce; distinguish code-exchange errors from ID token verification errors.
 
-**Tiêu chí hoàn thành:** Bài test có bằng chứng ở **cả hai giai đoạn**: authorization request được tạo đúng trên browser redirect và backend thực sự gửi token request đúng giao thức. Thành công của `oauth2Login()` hoặc `@WithMockUser` chỉ chứng minh principal giả; thành công của `GET /oauth2/authorization/...` chỉ chứng minh redirect. Muốn kết luận **Authorization Code exchange hoạt động**, phải quan sát request POST đến token endpoint, response được xử lý và SecurityContext sau đăng nhập.
+**Completion criteria:** The test suite provides evidence for **both phases**: the authorization request is properly built on the browser redirect and the backend actually sends a protocol-compliant token request. Passing `oauth2Login()` or `@WithMockUser` only proves a mocked principal; passing `GET /oauth2/authorization/...` only proves the redirect. To conclude that **Authorization Code exchange works**, you must observe the POST request to the token endpoint, the processed response, and the post-login SecurityContext.

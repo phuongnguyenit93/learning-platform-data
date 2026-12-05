@@ -1,135 +1,135 @@
-# LDAP không mã hóa và nguy cơ truyền thông tin
+# Unencrypted LDAP and Information Transmission Risks
 
-## 1. Vì sao kết nối LDAP cần được bảo vệ?
+## 1. Why Do LDAP Connections Need Protection?
 
-LDAP (Lightweight Directory Access Protocol) là giao thức truy vấn và quản lý dịch vụ thư mục. Một ứng dụng Java dùng **Spring LDAP** có thể kết nối máy chủ thư mục để xác thực tài khoản, tìm người dùng hoặc nhóm, đọc thuộc tính và cập nhật entry. Đằng sau `LdapTemplate`, `LdapClient` hay ánh xạ đối tượng thư mục (ODM), các yêu cầu này vẫn phải đi qua một kết nối mạng.
+LDAP (Lightweight Directory Access Protocol) is a protocol for querying and managing directory services. A Java application using **Spring LDAP** can connect to a directory server to authenticate accounts, search for users or groups, read attributes, and update entries. Behind `LdapTemplate`, `LdapClient`, or Object-Directory Mapping (ODM), these requests still have to travel over a network connection.
 
-**LDAP không tự động mã hóa dữ liệu chỉ vì ứng dụng có xác thực.** Khi sử dụng kết nối LDAP thông thường trên TCP mà không có TLS hoặc lớp bảo vệ tương đương, dữ liệu LDAP được đóng gói để truyền nhưng không được che giấu khỏi bên có khả năng quan sát đường truyền. Đặc biệt, nếu dùng **simple bind** (đăng nhập bằng DN và mật khẩu) trên kết nối này, mật khẩu có thể xuất hiện trực tiếp trong dữ liệu giao thức.
+**LDAP does not automatically encrypt data simply because the application authenticates.** When using a plain LDAP connection over TCP without TLS or an equivalent protection layer, LDAP data is packaged for transmission but is not concealed from parties capable of observing the network path. In particular, if **simple bind** (logging in with a DN and password) is used over this connection, the password can appear directly in the protocol data.
 
-Trong phạm vi chương **TLS và bảo mật kết nối**, bài học tập trung vào: dữ liệu nào bị lộ khi LDAP không mã hóa, các kiểu tấn công có thể xảy ra, dấu hiệu nhận biết cấu hình không an toàn và cách áp dụng nguyên tắc **thiết lập kênh TLS trước khi gửi thông tin nhạy cảm** trong Spring LDAP.
+Within the scope of the **TLS and Connection Security** chapter, this lesson focuses on: what data is exposed when LDAP is unencrypted, the types of attacks that can occur, indicators of an insecure configuration, and how to apply the principle of **establishing a TLS channel before sending sensitive information** in Spring LDAP.
 
-### Phân biệt giao thức, xác thực và mã hóa
+### Distinguishing Protocol, Authentication, and Encryption
 
-| Khái niệm | Vai trò | Điều cần nhớ |
+| Concept | Role | Key Takeaway |
 | --- | --- | --- |
-| LDAP | Định dạng và xử lý thao tác `Bind`, `Search`, `Add`, `Modify`, `Delete`… | Bản thân thao tác LDAP không bảo đảm bí mật đường truyền. |
-| Simple bind | Chứng minh danh tính bằng DN và mật khẩu | Nếu kênh truyền không được bảo vệ, thông tin bind có thể bị đọc trên mạng. |
-| TLS | Bảo vệ tính bí mật, toàn vẹn và xác thực máy chủ qua chứng chỉ | Phải hoàn tất và kiểm tra hợp lệ **trước** thao tác bind hoặc truy vấn nhạy cảm. |
-| SASL | Cơ chế xác thực có thể thương lượng thêm lớp bảo vệ | Tùy cơ chế và cấu hình; không được mặc định xem mọi phiên SASL đều mã hóa. |
-| Spring LDAP | Thư viện Java giúp quản lý kết nối và thao tác với thư mục | An toàn của `LdapTemplate`/`LdapClient` phụ thuộc vào cấu hình `ContextSource` và máy chủ. |
+| LDAP | Formats and processes `Bind`, `Search`, `Add`, `Modify`, `Delete`… operations | LDAP operations themselves do not guarantee transmission confidentiality. |
+| Simple bind | Proves identity using a DN and password | If the transport channel is unprotected, bind credentials can be read on the network. |
+| TLS | Protects confidentiality, integrity, and authenticates the server via certificates | Must complete and validate **before** bind operations or sensitive queries. |
+| SASL | Authentication mechanism that can negotiate an additional security layer | Depends on the mechanism and configuration; do not assume all SASL sessions are encrypted. |
+| Spring LDAP | Java library for managing connections and interacting with directories | The security of `LdapTemplate`/`LdapClient` depends on `ContextSource` and server configuration. |
 
-Một kết nối có thể xác thực thành công nhưng **vẫn truyền dữ liệu dưới dạng có thể đọc được**. Ngược lại, mã hóa TLS bảo vệ đường truyền nhưng không tự cấp quyền truy cập: máy chủ vẫn cần xác thực và phân quyền LDAP.
+A connection can authenticate successfully and **still transmit data in readable form**. Conversely, TLS encryption protects the transport channel but does not grant access permissions by itself: the server still needs LDAP authentication and authorization.
 
-## 2. Điều gì thực sự đi qua mạng?
+## 2. What Actually Travels Over the Network?
 
-LDAP thường hoạt động trên TCP. Hai kiểu thiết lập kết nối phổ biến là:
+LDAP typically operates over TCP. Two common connection setup styles are:
 
-- `ldap://directory.example.org:389`: kết nối LDAP khởi đầu không có TLS; chỉ được bảo vệ nếu client chủ động nâng cấp bằng **StartTLS** thành công trước khi trao đổi dữ liệu nhạy cảm (hoặc có một lớp bảo vệ phù hợp khác).
-- `ldaps://directory.example.org:636`: TLS được thương lượng ngay khi bắt đầu kết nối, trước các yêu cầu LDAP; đây là cách triển khai LDAP qua TLS được dùng phổ biến.
+- `ldap://directory.example.org:389`: an LDAP connection that starts without TLS; it is protected only if the client actively upgrades via **StartTLS** successfully before exchanging sensitive data (or another appropriate protection layer is present).
+- `ldaps://directory.example.org:636`: TLS is negotiated immediately at the start of the connection, before any LDAP requests; this is the commonly used deployment model for LDAP over TLS.
 
-Các cổng 389 và 636 là **giá trị quy ước**, không phải chứng cứ về trạng thái mã hóa. Máy chủ có thể được cấu hình cổng khác. Để xác nhận an toàn, cần kiểm tra quá trình thương lượng TLS, chứng chỉ, tên máy chủ và cách ứng dụng xử lý lỗi.
+Ports 389 and 636 are **conventional values**, not proof of encryption status. A server can be configured to use different ports. To confirm security, you need to verify the TLS handshake, certificate, hostname, and how the application handles errors.
 
-Một phiên LDAP không mã hóa có thể làm lộ:
+An unencrypted LDAP session can expose:
 
-| Thành phần | Ví dụ minh họa | Rủi ro |
+| Component | Illustrative Example | Risk |
 | --- | --- | --- |
-| DN của tài khoản bind | `cn=app-reader,ou=services,dc=example,dc=org` | Tiết lộ cấu trúc thư mục và tài khoản dịch vụ. |
-| Mật khẩu simple bind | Mật khẩu của `app-reader` | Kẻ nghe lén có thể chiếm quyền truy cập tương ứng với tài khoản đó. |
-| Base DN, phạm vi và bộ lọc tìm kiếm | `(uid=an.nguyen)`, `ou=people,dc=example,dc=org` | Cho biết ai đang được tra cứu, cấu trúc và cách ứng dụng sử dụng thư mục. |
-| Thuộc tính và giá trị trong kết quả | `mail`, `telephoneNumber`, `memberOf` | Làm lộ dữ liệu cá nhân, thông tin tổ chức, nhóm hoặc quyền. |
-| Dữ liệu cập nhật | Thay đổi thuộc tính entry hay thành viên nhóm | Có thể lộ nội dung cập nhật; nếu không có bảo vệ toàn vẹn, còn có nguy cơ bị can thiệp. |
-| Phản hồi của máy chủ | `BindResponse`, `SearchResultEntry`, mã lỗi | Có thể tiết lộ sự tồn tại của tài khoản, trạng thái yêu cầu và thông tin phục vụ dò tìm. |
+| Bind account DN | `cn=app-reader,ou=services,dc=example,dc=org` | Reveals directory structure and service account identity. |
+| Simple bind password | Password of `app-reader` | An eavesdropper can hijack access corresponding to that account. |
+| Base DN, scope, and search filter | `(uid=an.nguyen)`, `ou=people,dc=example,dc=org` | Reveals who is being looked up, the structure, and how the application uses the directory. |
+| Attributes and values in results | `mail`, `telephoneNumber`, `memberOf` | Exposes personal data, organizational info, groups, or permissions. |
+| Update data | Changes to entry attributes or group members | Can expose update contents; without integrity protection, also risks tampering. |
+| Server responses | `BindResponse`, `SearchResultEntry`, error codes | Can reveal account existence, request status, and information useful for enumeration. |
 
-**Ví dụ:** Ứng dụng nội bộ dùng tài khoản dịch vụ để tìm người dùng rồi kiểm tra `memberOf`. Nếu ứng dụng dùng simple bind qua `ldap://` và không bật StartTLS, một bên có quyền quan sát luồng mạng có thể đọc mật khẩu của tài khoản dịch vụ, tên người dùng được tìm kiếm và nhóm do máy chủ trả về.
+**Example:** An internal application uses a service account to look up users and then check `memberOf`. If the application uses simple bind over `ldap://` without enabling StartTLS, a party able to observe the network stream can read the service account password, the searched username, and the groups returned by the server.
 
-### Minh họa một phiên không có TLS
+### Illustrating a Session Without TLS
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Spring LDAP
-    participant Network as Điểm quan sát trên mạng
-    participant Dir as Máy chủ LDAP
-    App->>Dir: TCP đến cổng 389
-    App->>Dir: BindRequest (DN, mật khẩu)
-    Note over Network: Có thể đọc nội dung LDAP khi truyền không mã hóa
+    participant App as Spring LDAP Application
+    participant Network as Network Observer
+    participant Dir as LDAP Server
+    App->>Dir: TCP to port 389
+    App->>Dir: BindRequest (DN, password)
+    Note over Network: LDAP content can be read when transmitted unencrypted
     Dir-->>App: BindResponse
     App->>Dir: SearchRequest (base DN, filter, attributes)
-    Dir-->>App: SearchResultEntry (các thuộc tính)
-    Note over App,Dir: Chưa có kênh bảo mật nếu không thiết lập TLS hoặc lớp bảo vệ khác
+    Dir-->>App: SearchResultEntry (attributes)
+    Note over App,Dir: No secure channel if TLS or another protection layer is not established
 ~~~
 
-LDAP sử dụng cơ chế mã hóa cấu trúc dữ liệu ASN.1/BER để biểu diễn thông điệp. **Encoding không phải encryption**: bộ bắt gói tin có thể phân tích các trường của thông điệp LDAP ở dạng không có TLS. Với simple bind, mật khẩu nằm trong trường xác thực của thông điệp bind, không phải một hàm băm bí mật được tạo tự động bởi LDAP.
+LDAP uses the ASN.1/BER data encoding mechanism to represent messages. **Encoding is not encryption**: a packet sniffer can parse LDAP message fields in a session without TLS. With simple bind, the password sits inside the credentials field of the bind message, not as a secret hash automatically generated by LDAP.
 
-## 3. Các mối đe dọa khi LDAP không mã hóa
+## 3. Threats When LDAP Is Unencrypted
 
-### 3.1. Nghe lén thụ động
+### 3.1. Passive Eavesdropping
 
-Người có quyền truy cập lưu lượng trên cùng phân đoạn mạng, thiết bị trung gian hoặc hệ thống giám sát có thể ghi lại phiên LDAP và giải mã cấu trúc thông điệp. Họ không cần thay đổi gói tin để thu thập DN, bộ lọc, kết quả tìm kiếm hoặc thông tin simple bind.
+Anyone with access to traffic on the same network segment, an intermediate device, or a monitoring system can capture an LDAP session and decode its message structure. They do not need to alter packets to collect DNs, filters, search results, or simple bind credentials.
 
-Điều này vẫn có thể xảy ra trên mạng nội bộ, giữa các container, từ ứng dụng đến proxy, hoặc trên liên kết giữa hai trung tâm dữ liệu. Nhãn “internal” của một địa chỉ IP không làm dữ liệu tự mã hóa.
+This can still happen on internal networks, between containers, from an application to a proxy, or over a link between two data centers. An “internal” label on an IP address does not automatically encrypt data.
 
-### 3.2. Giả mạo máy chủ và tấn công xen giữa (MITM)
+### 3.2. Server Impersonation and Man-in-the-Middle (MITM) Attacks
 
-Nếu ứng dụng không xác thực máy chủ bằng chứng chỉ TLS hợp lệ, kẻ tấn công kiểm soát một điểm trên đường truyền có thể tìm cách đứng giữa ứng dụng và dịch vụ thư mục. Trên kết nối LDAP hoàn toàn không được bảo vệ, kẻ tấn công còn có thể can thiệp nội dung yêu cầu/phản hồi, chẳng hạn trả về kết quả nhóm sai để ảnh hưởng quyết định phân quyền của ứng dụng.
+If the application does not authenticate the server with a valid TLS certificate, an attacker controlling a point along the transmission path can position themselves between the application and the directory service. On a completely unprotected LDAP connection, the attacker can also tamper with request/response contents, such as returning incorrect group results to influence the application’s authorization decisions.
 
-TLS giúp bảo vệ khỏi kiểu tấn công này khi **xác thực chuỗi chứng chỉ, kiểm tra tên máy chủ và không bỏ qua lỗi TLS**. Chỉ đổi tiền tố URL sang `ldaps://` là chưa đủ nếu ứng dụng cố ý tin mọi chứng chỉ.
+TLS protects against this type of attack when **validating the certificate chain, verifying the hostname, and not ignoring TLS errors**. Simply changing the URL prefix to `ldaps://` is not enough if the application intentionally trusts all certificates.
 
-### 3.3. Lộ tài khoản dịch vụ kéo theo rủi ro lớn hơn
+### 3.3. Service Account Exposure Amplifies Risk
 
-Một ứng dụng thường bind bằng tài khoản kỹ thuật có thể đọc nhiều entry. Nếu mật khẩu tài khoản này bị lộ, phạm vi tác động phụ thuộc quyền LDAP thực tế: đọc dữ liệu hàng loạt, tìm nhóm hoặc sửa entry nếu tài khoản có quyền ghi. Việc cấp quyền tối thiểu giảm thiệt hại nhưng không thay thế mã hóa kết nối.
+An application typically binds using a technical account that can read many entries. If that account’s password is exposed, the blast radius depends on its actual LDAP permissions: bulk data reading, querying groups, or modifying entries if the account has write privileges. Granting least privilege reduces impact but does not replace connection encryption.
 
-### 3.4. Downgrade và fallback không an toàn
+### 3.4. Downgrade and Insecure Fallback
 
-Với StartTLS, client bắt đầu bằng kết nối `ldap://` rồi yêu cầu nâng cấp lên TLS. Nếu máy chủ từ chối, mạng gây lỗi hoặc có can thiệp trên đường truyền, client **phải dừng phiên** khi chính sách yêu cầu TLS. Tiếp tục simple bind qua kết nối chưa nâng cấp sẽ biến sự cố TLS thành lộ thông tin xác thực.
+With StartTLS, the client begins with an `ldap://` connection and requests an upgrade to TLS. If the server rejects it, the network fails, or there is interference on the path, the client **must abort the session** when policy requires TLS. Continuing with simple bind over an un-upgraded connection turns a TLS failure into credential exposure.
 
-Một lỗi cấu hình tương tự là thử `ldaps://` thất bại rồi tự động chuyển sang `ldap://` để “duy trì dịch vụ”. Trong hệ thống yêu cầu kênh an toàn, hành vi đúng là **fail closed**: từ chối kết nối đến khi TLS hoạt động hợp lệ.
+A similar misconfiguration is attempting `ldaps://`, failing, and automatically falling back to `ldap://` to “keep the service running.” In a system that requires a secure channel, the correct behavior is **fail closed**: refuse the connection until TLS operates validly.
 
-### Bảng đối chiếu tình huống và ảnh hưởng
+### Scenario and Impact Comparison Table
 
-| Tình huống | Khả năng bị ảnh hưởng | Biện pháp chính |
+| Scenario | Potential Impact | Key Mitigation |
 | --- | --- | --- |
-| Simple bind qua `ldap://` không StartTLS | Lộ mật khẩu và DN | Bắt buộc TLS trước khi bind; máy chủ từ chối simple bind không được bảo vệ. |
-| Tìm kiếm thuộc tính nhạy cảm trên kênh rõ | Lộ nội dung truy vấn và kết quả | Mã hóa toàn bộ phiên LDAP, kể cả các thao tác đọc. |
-| Tin mọi chứng chỉ hoặc bỏ qua hostname | Có thể kết nối nhầm máy chủ giả mạo | Kiểm tra CA tin cậy, tên máy chủ, thời hạn chứng chỉ. |
-| StartTLS lỗi rồi client vẫn gửi bind | Rò rỉ do fallback xuống kết nối rõ | Dừng kết nối khi TLS không thành công; kiểm thử nhánh lỗi. |
-| TLS kết thúc ở proxy, chặng sau đi rõ | Dữ liệu lộ trên chặng proxy–LDAP | Bảo vệ từng chặng cần thiết, đánh giá điểm kết thúc TLS. |
+| Simple bind over `ldap://` without StartTLS | Exposure of password and DN | Require TLS before bind; server rejects unprotected simple bind. |
+| Searching sensitive attributes over a clear channel | Exposure of query contents and results | Encrypt the entire LDAP session, including read operations. |
+| Trusting all certificates or skipping hostname check | Risk of connecting to an impersonated server | Validate trusted CA, hostname, and certificate validity period. |
+| StartTLS fails and client still sends bind | Leakage via fallback to cleartext connection | Abort connection when TLS fails; test error paths. |
+| TLS terminates at proxy, next hop is cleartext | Data exposed on the proxy–LDAP hop | Protect every necessary hop; evaluate TLS termination points. |
 
-## 4. Các lựa chọn bảo vệ đường truyền
+## 4. Transport Protection Options
 
-| Cách kết nối | Thời điểm bảo vệ dữ liệu | Lưu ý khi dùng Spring LDAP |
+| Connection Mode | When Data Is Protected | Notes When Using Spring LDAP |
 | --- | --- | --- |
-| `ldap://` không StartTLS | Không có bảo vệ TLS | Không dùng cho simple bind và dữ liệu nhạy cảm. |
-| `ldap://` + StartTLS | Sau khi yêu cầu StartTLS và bắt tay TLS **thành công** | Phải cấu hình chiến lược StartTLS, không thực hiện bind trước TLS; kiểm tra hành vi khi nâng cấp thất bại. |
-| `ldaps://` | TLS được bắt tay ngay sau TCP, trước thông điệp LDAP | Thường là lựa chọn đơn giản khi máy chủ hỗ trợ LDAPS và chứng chỉ hợp lệ. |
-| SASL có lớp bảo vệ thương lượng | Phụ thuộc cơ chế và chất lượng bảo vệ đã thương lượng | Cần kiểm chứng cụ thể; không dùng tên cơ chế xác thực như bằng chứng rằng kênh đã mã hóa. |
+| `ldap://` without StartTLS | No TLS protection | Do not use for simple bind or sensitive data. |
+| `ldap://` + StartTLS | After the StartTLS request and TLS handshake **succeed** | Must configure a StartTLS strategy and perform no bind before TLS; verify behavior on upgrade failure. |
+| `ldaps://` | TLS handshake happens right after TCP, before LDAP messages | Usually the simplest choice when the server supports LDAPS and has a valid certificate. |
+| SASL with negotiated security layer | Depends on the mechanism and negotiated quality of protection | Must be specifically verified; do not treat the authentication mechanism name as proof of an encrypted channel. |
 
-### Trình tự đúng với StartTLS
+### Proper Sequence with StartTLS
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
-    participant Dir as Máy chủ LDAP
-    App->>Dir: Mở TCP/389
-    App->>Dir: Yêu cầu mở rộng StartTLS
-    Dir-->>App: Chấp nhận StartTLS
-    App->>Dir: Bắt tay TLS và kiểm tra chứng chỉ
-    Note over App,Dir: Chỉ tiếp tục nếu TLS và xác thực máy chủ thành công
-    App->>Dir: BindRequest bên trong TLS
-    Dir-->>App: BindResponse bên trong TLS
-    App->>Dir: SearchRequest bên trong TLS
-    Dir-->>App: SearchResultEntry bên trong TLS
+    participant App as Application
+    participant Dir as LDAP Server
+    App->>Dir: Open TCP/389
+    App->>Dir: StartTLS extended request
+    Dir-->>App: Accept StartTLS
+    App->>Dir: TLS handshake and certificate verification
+    Note over App,Dir: Proceed only if TLS and server authentication succeed
+    App->>Dir: BindRequest inside TLS
+    Dir-->>App: BindResponse inside TLS
+    App->>Dir: SearchRequest inside TLS
+    Dir-->>App: SearchResultEntry inside TLS
 ~~~
 
-Khi yêu cầu StartTLS bị từ chối, bắt tay TLS lỗi hoặc chứng chỉ không hợp lệ, client phải ngừng quy trình trước thao tác bind. Một cấu hình `ldap://` đơn thuần **không có nghĩa StartTLS đã được kích hoạt**.
+When a StartTLS request is rejected, the TLS handshake fails, or the certificate is invalid, the client must terminate the flow before any bind operation. A plain `ldap://` configuration **does not mean StartTLS is enabled**.
 
-TLS còn phải đủ mạnh theo chính sách hệ thống (ví dụ cho phép TLS 1.2/1.3 nếu phù hợp với thành phần triển khai), dùng chứng chỉ hợp lệ, bảo vệ khóa riêng và quản lý vòng đời gia hạn chứng chỉ. Không vô hiệu hóa kiểm tra chứng chỉ để “sửa nhanh” lỗi kết nối.
+TLS must also be sufficiently strong per system policy (for example allowing TLS 1.2/1.3 where supported by deployment components), use valid certificates, protect private keys, and manage certificate renewal lifecycles. Do not disable certificate verification as a “quick fix” for connection errors.
 
-## 5. Ví dụ cấu hình an toàn trong Spring LDAP
+## 5. Secure Configuration Example in Spring LDAP
 
-Giả sử một ứng dụng Spring Boot dùng Spring LDAP để tra cứu người dùng. Thay vì khởi tạo kết nối từ URL `ldap://directory.example.org:389` rồi bind ngay, cấu hình URL **LDAPS** và lấy mật khẩu từ biến môi trường:
+Suppose a Spring Boot application uses Spring LDAP to look up users. Instead of initializing the connection from `ldap://directory.example.org:389` and binding immediately, configure the **LDAPS** URL and retrieve the password from an environment variable:
 
 ~~~yaml
-# application.yml - minh họa; tên miền và DN là giả định
+# application.yml - illustrative; domain and DN are hypothetical
 spring:
   ldap:
     urls: ldaps://directory.example.org:636
@@ -138,9 +138,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Với cấu hình tự động tương ứng của Spring Boot, những thao tác qua `LdapTemplate`, `LdapClient` hoặc ODM dùng chung `ContextSource` sẽ đi qua kết nối LDAPS đã cấu hình. Chứng chỉ phía máy chủ phải được Java/JNDI tin cậy qua cấu hình truststore thích hợp, và tên máy chủ trong URL phải phù hợp với chứng chỉ.
+With Spring Boot’s corresponding auto-configuration, operations via `LdapTemplate`, `LdapClient`, or ODM sharing that `ContextSource` will go over the configured LDAPS connection. The server certificate must be trusted by Java/JNDI via an appropriate truststore configuration, and the hostname in the URL must match the certificate.
 
-Ví dụ một truy vấn Spring LDAP sau khi cấu hình kết nối:
+Example of a Spring LDAP query after configuring the connection:
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -166,54 +166,54 @@ public class DirectoryLookup {
 }
 ~~~
 
-Đoạn truy vấn dùng bộ xây dựng filter của Spring LDAP, nhưng **filter an toàn không thay thế TLS**. Các DN, bộ lọc và kết quả vẫn cần được bảo vệ trên mạng. Mọi API truy cập thư mục trong ứng dụng phải sử dụng `ContextSource` được cấu hình đúng; nếu có nhiều `ContextSource`, cần rà soát từng cái.
+This query uses Spring LDAP’s filter builder, but **safe filters do not replace TLS**. DNs, filters, and results still need to be protected on the network. All directory access APIs in the application must use a properly configured `ContextSource`; if there are multiple `ContextSource` beans, inspect each one.
 
-**Lưu ý khi dùng StartTLS với Spring LDAP:** cần cấu hình chiến lược xác thực/kết nối có khả năng nâng cấp TLS và bảo đảm thao tác nâng cấp diễn ra trước khi bind. Việc quản lý lại kết nối và pooling phải tương thích với vòng đời StartTLS; không mặc định rằng đặt URL `ldap://` hay bật connection pool đã đủ để mã hóa. Khi muốn giảm độ phức tạp ban đầu, sử dụng LDAPS với cấu hình chứng chỉ đầy đủ thường dễ kiểm chứng hơn.
+**Note when using StartTLS with Spring LDAP:** you must configure an authentication/connection strategy capable of upgrading to TLS and ensure the upgrade occurs before binding. Reconnection and connection pooling must also be compatible with the StartTLS lifecycle; do not assume that setting an `ldap://` URL or enabling a connection pool is enough to encrypt traffic. When aiming to reduce initial complexity, using LDAPS with full certificate configuration is generally easier to verify.
 
-## 6. Cách kiểm tra có thực sự dùng TLS hay không
+## 6. How to Verify Whether TLS Is Actually Used
 
-### 6.1. Rà soát ứng dụng và máy chủ
+### 6.1. Reviewing the Application and Server
 
-1. Tìm tất cả URL LDAP ứng dụng sử dụng. Với mỗi URL `ldap://`, xác nhận có nâng cấp StartTLS và thành công **trước** bind/truy vấn; không suy đoán từ số cổng.
-2. Kiểm tra CA tin cậy, tên máy chủ, thời hạn chứng chỉ, phiên bản TLS được thương lượng và nhánh xử lý lỗi xác thực chứng chỉ.
-3. Xác minh máy chủ áp dụng chính sách từ chối simple bind không được bảo vệ và tài khoản ứng dụng chỉ có quyền cần thiết.
-4. Kiểm tra cấu hình fallback, kết nối qua proxy/load balancer, kết nối dự phòng, pool và các đường đi khác có thể bỏ qua cấu hình an toàn.
-5. Kiểm tra ứng dụng không ghi mật khẩu bind, secret, kết quả nhạy cảm hoặc thông tin xác thực đầy đủ vào log.
+1. Find every LDAP URL used by the application. For each `ldap://` URL, confirm that a StartTLS upgrade occurs and succeeds **before** any bind/query; do not infer from the port number.
+2. Check the trusted CA, hostname, certificate expiration, negotiated TLS version, and certificate validation error-handling branch.
+3. Verify that the server enforces a policy rejecting unprotected simple binds and that the application account has only the required permissions.
+4. Check fallback settings, connections through proxies/load balancers, backup servers, pools, and any other paths that might bypass secure configuration.
+5. Verify that the application does not log bind passwords, secrets, sensitive results, or full authentication credentials.
 
-### 6.2. Quan sát bắt tay TLS trong môi trường thử nghiệm
+### 6.2. Observing the TLS Handshake in a Test Environment
 
-Nếu có `openssl`, có thể kiểm tra dịch vụ LDAPS và khả năng nâng cấp StartTLS bằng những lệnh minh họa sau (thay tên miền bằng hostname thật của môi trường thử nghiệm):
+If `openssl` is available, you can check an LDAPS service and StartTLS upgrade capability using the following illustrative commands (replace the domain with the actual hostname of your test environment):
 
 ~~~bash
-# TLS ngay từ đầu kết nối, thường qua cổng 636
+# TLS from the start of the connection, typically on port 636
 openssl s_client -connect directory.example.org:636 -servername directory.example.org -verify_hostname directory.example.org -verify_return_error
 
-# Nâng cấp LDAP sang TLS, thường qua cổng 389
+# Upgrade LDAP to TLS, typically on port 389
 openssl s_client -starttls ldap -connect directory.example.org:389 -verify_hostname directory.example.org -verify_return_error
 ~~~
 
-Cần kiểm tra **bắt tay thành công, chuỗi chứng chỉ đáng tin cậy và hostname phù hợp**. Lệnh kiểm tra công cụ không thay thế thử nghiệm kết nối thực tế từ tiến trình Java với truststore và cấu hình của ứng dụng.
+You must verify a **successful handshake, trusted certificate chain, and matching hostname**. CLI tool checks do not replace testing an actual connection from the Java process with the application’s truststore and configuration.
 
-Trong một môi trường lab dùng **tài khoản giả**, có thể quan sát gói tin trên đường truyền:
+In a lab environment using **dummy accounts**, you can observe packets on the wire:
 
-- Phiên LDAP không TLS: bộ phân tích gói tin có thể đọc các cấu trúc `BindRequest`, `SearchRequest` và `SearchResultEntry`; simple bind có thể để lộ mật khẩu.
-- Phiên LDAPS hoặc phiên đã nâng cấp StartTLS: các thông điệp LDAP được đặt bên trong dữ liệu TLS; có thể còn quan sát metadata kết nối như địa chỉ IP, cổng và đặc điểm bắt tay, nhưng không đọc được nội dung LDAP nếu TLS hoạt động đúng.
+- Non-TLS LDAP session: a packet analyzer can read `BindRequest`, `SearchRequest`, and `SearchResultEntry` structures; simple bind can expose the password.
+- LDAPS session or StartTLS-upgraded session: LDAP messages are encapsulated inside TLS records; connection metadata such as IP addresses, ports, and handshake characteristics may still be observable, but LDAP content cannot be read if TLS is functioning properly.
 
-Không bắt gói tin mang mật khẩu thật hoặc dữ liệu sản xuất nếu không có quy trình bảo vệ và thẩm quyền phù hợp. Không đưa mật khẩu vào lệnh kiểm tra, ảnh chụp màn hình hay báo cáo.
+Do not capture packets carrying real passwords or production data without proper safeguards and authorization. Do not include passwords in test commands, screenshots, or reports.
 
-### 6.3. Các trường hợp lỗi cần thử
+### 6.3. Failure Cases to Test
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| Máy chủ trả chứng chỉ do CA không tin cậy ký | Ứng dụng từ chối kết nối. |
-| Chứng chỉ không khớp tên máy chủ | Ứng dụng từ chối kết nối. |
-| Máy chủ từ chối StartTLS hoặc không thể bắt tay TLS | Không có bind hay truy vấn nhạy cảm trên phiên rõ. |
-| Một node dự phòng chỉ hỗ trợ LDAP không TLS | Ứng dụng báo lỗi, không âm thầm chuyển sang kết nối rõ. |
-| Xác thực hợp lệ qua LDAPS | Truy vấn hoạt động và toàn bộ các yêu cầu LDAP nhạy cảm nằm trong kênh TLS. |
+| Server returns a certificate signed by an untrusted CA | Application rejects the connection. |
+| Certificate does not match the hostname | Application rejects the connection. |
+| Server rejects StartTLS or TLS handshake fails | No bind or sensitive query occurs over a cleartext session. |
+| A backup node only supports non-TLS LDAP | Application reports an error and does not silently fall back to cleartext. |
+| Valid authentication over LDAPS | Queries succeed and all sensitive LDAP requests stay within the TLS channel. |
 
-## 7. Bài tập tình huống
+## 7. Case Study Exercise
 
-**Bối cảnh:** Một dịch vụ quản lý nhân sự dùng Spring LDAP, có cấu hình:
+**Scenario:** An HR management service uses Spring LDAP with the following configuration:
 
 ~~~yaml
 spring:
@@ -224,20 +224,20 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Ứng dụng xác thực bằng simple bind, sau đó tìm `(department=HR)` và lấy `mail`, `telephoneNumber`. Nhóm phát triển cho rằng hệ thống an toàn vì chỉ chạy trên mạng nội bộ và mật khẩu nằm trong biến môi trường.
+The application authenticates with simple bind, then searches `(department=HR)` and retrieves `mail` and `telephoneNumber`. The development team assumes the system is secure because it only runs on the internal network and the password is stored in an environment variable.
 
-**Yêu cầu phân tích:**
+**Analysis Questions:**
 
-1. Dữ liệu nào có thể bị đọc trên đường truyền nếu ứng dụng không dùng StartTLS?
-2. Chuyển mật khẩu sang biến môi trường đã giải quyết được rủi ro truyền mạng chưa?
-3. Cần đổi cấu hình và bổ sung kiểm thử nào để tránh tái diễn?
+1. What data can be read on the wire if the application does not use StartTLS?
+2. Does moving the password into an environment variable solve the network transmission risk?
+3. What configuration changes and tests should be added to prevent recurrence?
 
-**Gợi ý lời giải:** DN/mật khẩu simple bind, bộ lọc tìm kiếm và các thuộc tính trả về đều có nguy cơ bị quan sát. Biến môi trường giúp tránh ghi cứng mật khẩu trong mã nguồn nhưng không mã hóa thông điệp LDAP. Cần bật LDAPS hoặc StartTLS bắt buộc trước bind, xác minh chứng chỉ/hostname, chặn fallback không mã hóa, giới hạn quyền tài khoản `hr-reader` và kiểm tra nhánh lỗi TLS.
+**Suggested Solution:** The simple bind DN/password, search filter, and returned attributes are all at risk of observation. Environment variables prevent hardcoding passwords in source code, but they do not encrypt LDAP messages. You need to enable LDAPS or mandatory StartTLS before bind, verify certificates/hostnames, block unencrypted fallbacks, restrict `hr-reader` account permissions, and test TLS failure branches.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-- **LDAP simple bind thành công không chứng minh đường truyền đã mã hóa.** Một phiên `ldap://` không StartTLS có thể làm lộ mật khẩu, DN, truy vấn, thuộc tính và kết quả.
-- **Bảo vệ cả bí mật lẫn toàn vẹn:** TLS hỗ trợ chống nghe lén, giả mạo và sửa đổi thông điệp khi được triển khai và xác thực máy chủ đúng.
-- **Mã hóa trước khi bind:** dùng LDAPS hoặc StartTLS bắt buộc và dừng khi TLS thất bại; không tự động fallback sang LDAP rõ.
-- **Đúng một đường đi chưa đủ:** rà soát mọi `ContextSource`, server dự phòng, proxy, pool và chặng mạng có chứa dữ liệu LDAP.
-- **Kiểm chứng bằng hành vi:** cấu hình, bắt tay TLS, kiểm tra chứng chỉ và thử nghiệm lỗi có giá trị hơn việc chỉ nhìn thấy `:636` hoặc chữ “secure” trong tên biến.
+- **A successful LDAP simple bind does not prove the transport is encrypted.** An `ldap://` session without StartTLS can expose passwords, DNs, queries, attributes, and results.
+- **Protect both confidentiality and integrity:** TLS helps prevent eavesdropping, impersonation, and message tampering when properly deployed with server validation.
+- **Encrypt before binding:** use LDAPS or mandatory StartTLS and abort when TLS fails; never automatically fall back to cleartext LDAP.
+- **Getting one path right is not enough:** audit every `ContextSource`, backup server, proxy, pool, and network hop carrying LDAP data.
+- **Verify by behavior:** configuration, TLS handshakes, certificate checks, and failure tests matter more than just seeing `:636` or the word “secure” in a variable name.

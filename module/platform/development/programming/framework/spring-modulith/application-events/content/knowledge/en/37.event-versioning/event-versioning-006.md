@@ -1,51 +1,51 @@
-# Tương thích tiến
+# Forward Compatibility
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, event là hợp đồng giao tiếp giữa producer và consumer. Khi producer thay đổi cấu trúc event, consumer đang chạy phiên bản cũ vẫn có thể nhận message mới. **Tương thích tiến (forward compatibility)** mô tả khả năng một consumer hoặc reader cũ tiếp tục đọc và xử lý dữ liệu được tạo theo schema mới hơn.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, events serve as the communication contract between producers and consumers. When a producer alters an event's structure, consumers running an older version can still receive new messages. **Forward compatibility** describes the ability of an older consumer or reader to continue reading and processing data produced under a newer schema.
 
-Khả năng này đặc biệt quan trọng khi các module được triển khai độc lập, event được externalize qua broker hoặc message được lưu để retry và replay. Producer có thể phát event mới trong khi một số consumer chưa được nâng cấp. Nếu consumer cũ không chịu được field mới, enum value mới hoặc event type mới, thay đổi tưởng như chỉ bổ sung schema có thể làm gián đoạn toàn bộ luồng xử lý.
+This capability is especially critical when modules are deployed independently, events are externalized through a broker, or messages are persisted for retry and replay. A producer may emit new events while some consumers have not yet been upgraded. If old consumers cannot tolerate a new field, a new enum value, or a new event type, an apparently additive schema change can disrupt the entire processing flow.
 
-Tương thích tiến không chỉ là deserialize thành công. Consumer cũ phải hiểu đủ ý nghĩa nghiệp vụ để tiếp tục xử lý an toàn. Một parser bỏ qua field lạ nhưng lại áp dụng sai quy tắc khi gặp giá trị mới vẫn có thể tạo dữ liệu sai. Vì vậy, cần kiểm tra cả khả năng đọc, cách xử lý giá trị chưa biết và semantics của event.
+Forward compatibility is not merely succeeding at deserialization. Old consumers must understand enough business meaning to continue processing safely. A parser that ignores unknown fields yet applies wrong rules upon encountering new values can still corrupt data. Thus, you must verify readability, handling of unknown values, and event semantics.
 
-## 1. Xác định đúng chiều tương thích
+## 1. Determining the Right Compatibility Direction
 
-Các thuật ngữ backward và forward compatibility thường được xác định theo chiều reader và writer:
+Backward and forward compatibility are typically defined in terms of reader and writer directions:
 
-- **Backward compatibility:** reader mới đọc được dữ liệu do writer cũ tạo ra.
-- **Forward compatibility:** reader cũ đọc được dữ liệu do writer mới tạo ra.
-- **Full compatibility:** cả reader cũ và reader mới đều đọc được dữ liệu do writer ở phiên bản còn lại tạo ra, theo phạm vi chính sách đã chọn.
+- **Backward compatibility:** a new reader can read data created by an old writer.
+- **Forward compatibility:** an old reader can read data created by a new writer.
+- **Full compatibility:** both old and new readers can read data created by writers of the other version, within the chosen policy scope.
 
-Với event, forward compatibility có nghĩa consumer phiên bản cũ vẫn xử lý được event do producer phiên bản mới phát. Ví dụ producer v2 bổ sung field deliveryNote vào OrderConfirmed; consumer v1 vẫn phải đọc và xử lý được event đó nếu field mới không ảnh hưởng tới hành vi mà consumer v1 chịu trách nhiệm.
+For events, forward compatibility means an old-version consumer can still process events emitted by a new-version producer. For example, producer v2 adds a `deliveryNote` field to `OrderConfirmed`; consumer v1 must still read and process that event if the new field does not affect the behavior consumer v1 is responsible for.
 
-| Writer | Reader | Câu hỏi tương thích |
+| Writer | Reader | Compatibility Question |
 |---|---|---|
-| Producer cũ | Consumer mới | Consumer mới có đọc được event lịch sử không? |
-| Producer mới | Consumer cũ | Consumer cũ có đọc và xử lý event mới không? |
-| Producer mới | Consumer mới | Hai phiên bản có hiểu cùng contract không? |
-| Event lịch sử được replay | Consumer hiện tại | Consumer hiện tại có đọc được dữ liệu đã lưu từ trước không? |
+| Old producer | New consumer | Can the new consumer read historical events? |
+| New producer | Old consumer | Can the old consumer read and process new events? |
+| New producer | New consumer | Do both versions understand the same contract? |
+| Replayed historical event | Current consumer | Can the current consumer read previously persisted data? |
 
-Trong một hệ thống event-driven, cả hai chiều đều quan trọng. Consumer mới thường phải đọc được event cũ vì broker, registry hoặc archive có thể phát lại dữ liệu lịch sử. Consumer cũ phải chịu được event mới trong thời gian rollout có nhiều phiên bản chạy song song.
+In an event-driven system, both directions matter. New consumers typically must read old events because brokers, registries, or archives may replay historical data. Old consumers must tolerate new events during rollouts when multiple versions run concurrently.
 
-## 2. Phân biệt tương thích cú pháp và tương thích ngữ nghĩa
+## 2. Distinguishing Syntactic and Semantic Compatibility
 
-Tương thích cú pháp là khả năng parse hoặc deserialize message. Tương thích ngữ nghĩa là khả năng hiểu và xử lý message mà không vi phạm nghiệp vụ.
+Syntactic compatibility is the ability to parse or deserialize a message. Semantic compatibility is the ability to understand and process the message without violating business rules.
 
-Ví dụ, producer mới bổ sung field priority với giá trị EXPRESS. Consumer cũ bỏ qua field mới và deserialize thành công. Nhưng nếu consumer cũ mặc định mọi đơn hàng đều STANDARD, nó có thể vẫn chạy mà không thực hiện hành vi cần thiết cho đơn EXPRESS. Message tương thích cú pháp nhưng không tương thích nghiệp vụ đối với consumer đó.
+For example, a new producer adds a `priority` field with value `EXPRESS`. An old consumer ignores the new field and deserializes successfully. Yet if the old consumer defaults all orders to `STANDARD`, it may continue running without executing the required behavior for `EXPRESS` orders. The message is syntactically compatible but semantically incompatible for that consumer.
 
-Trước khi thay đổi event, hãy xác định:
+Before changing an event, identify:
 
-- Consumer nào đọc event và field nào consumer thực sự sử dụng.
-- Field mới có làm thay đổi quyết định nghiệp vụ của consumer cũ không.
-- Giá trị mặc định có giữ đúng semantics cũ không.
-- Consumer có thể bỏ qua thông tin mới một cách an toàn không.
-- Trường hợp không hiểu được phải từ chối, cách ly hay chuyển manual review.
+- Which consumers read the event and which fields each consumer actually uses.
+- Whether new fields change business decisions made by old consumers.
+- Whether default values preserve legacy semantics.
+- Whether consumers can safely ignore the new information.
+- Whether unrecognized cases must be rejected, quarantined, or routed to manual review.
 
-Không đánh giá tương thích chỉ bằng việc JSON deserialize không ném exception. Cần kiểm thử hành vi của consumer cũ với payload mới và xác nhận kết quả nghiệp vụ.
+Do not judge compatibility solely by whether JSON deserialization throws no exception. Test old consumer behavior against new payloads and verify business outcomes.
 
-## 3. Bắt đầu từ hợp đồng event ổn định
+## 3. Starting from a Stable Event Contract
 
-Event tích hợp nên có contract rõ ràng và độc lập với implementation nội bộ. Không nên dùng trực tiếp entity JPA, object graph hoặc tên class Java làm hợp đồng lâu dài giữa module hay hệ thống.
+Integration events should have an explicit contract independent of internal implementation. Never use JPA entities, object graphs, or Java class names directly as a long-term contract across modules or systems.
 
-Một envelope có thể gồm:
+An envelope might contain:
 
 ~~~json
 {
@@ -56,29 +56,29 @@ Một envelope có thể gồm:
   "orderId": "ORD-10025",
   "total": 450000,
   "currency": "VND",
-  "deliveryNote": "Giao tại quầy lễ tân"
+  "deliveryNote": "Deliver to reception desk"
 }
 ~~~
 
-Các trường định danh và version giúp consumer phân biệt event type, phiên bản contract và lần xảy ra cụ thể. Producer có thể thêm field theo quy tắc tương thích đã công bố.
+Identifier and version fields help consumers distinguish event types, contract versions, and specific occurrences. Producers can add fields according to published compatibility rules.
 
-Một contract tốt xác định:
+A good contract defines:
 
-- Tên event type ổn định và ý nghĩa nghiệp vụ.
-- Field bắt buộc, tùy chọn, nullable và đơn vị đo.
-- Cách biểu diễn thời gian, tiền tệ và định danh.
-- Quy tắc cho field hoặc enum value chưa biết.
-- Quy tắc versioning và thời gian hỗ trợ phiên bản cũ.
-- Owner chịu trách nhiệm thay đổi contract.
-- Consumer và use case bị ảnh hưởng.
+- A stable event type name and business meaning.
+- Required, optional, and nullable fields along with units of measurement.
+- Representations for timestamps, currencies, and identifiers.
+- Rules for unknown fields or enum values.
+- Versioning rules and support duration for older versions.
+- The owner responsible for contract changes.
+- Impacted consumers and use cases.
 
-Không đổi tên event type hoặc field chỉ để phản ánh refactor class. Tên package và class nội bộ có thể thay đổi; event contract công bố cần ổn định theo semantics nghiệp vụ.
+Do not rename event types or fields merely to reflect class refactorings. Internal packages and classes may change; the published event contract must stay stable around business semantics.
 
-## 4. Thêm field tùy chọn theo cách tương thích tiến
+## 4. Adding Optional Fields in a Forward-Compatible Way
 
-Bổ sung field thường là thay đổi dễ tương thích tiến nhất nếu consumer cũ bỏ qua field chưa biết và field đó không làm thay đổi cách hiểu dữ liệu cũ.
+Adding a field is usually the easiest change to keep forward-compatible if old consumers ignore unknown fields and the new field does not alter how existing data is interpreted.
 
-Ví dụ producer v1 phát:
+For example, producer v1 emits:
 
 ~~~json
 {
@@ -89,7 +89,7 @@ Ví dụ producer v1 phát:
 }
 ~~~
 
-Producer v2 bổ sung field tùy chọn:
+Producer v2 adds an optional field:
 
 ~~~json
 {
@@ -97,93 +97,93 @@ Producer v2 bổ sung field tùy chọn:
   "schemaVersion": 2,
   "orderId": "ORD-10025",
   "total": 450000,
-  "deliveryNote": "Giao tại quầy lễ tân"
+  "deliveryNote": "Deliver to reception desk"
 }
 ~~~
 
-Consumer v1 có thể tiếp tục đọc nếu parser được cấu hình bỏ qua field chưa biết và logic của nó không cần deliveryNote. Consumer v2 có thể sử dụng field mới khi có mặt.
+Consumer v1 can keep reading if its parser is configured to ignore unknown fields and its logic does not require `deliveryNote`. Consumer v2 can use the new field when present.
 
-Khi thêm field:
+When adding fields:
 
-- Giữ nguyên tên và kiểu của field cũ.
-- Không làm field mới trở thành bắt buộc đối với consumer cũ.
-- Chọn giá trị mặc định có semantics rõ ràng.
-- Xác định cách xử lý khi field bị thiếu hoặc null.
-- Giới hạn độ dài và kích thước nếu field chứa nội dung tự do.
-- Kiểm thử consumer cũ với payload có field mới.
+- Keep the names and types of existing fields unchanged.
+- Do not make the new field mandatory for old consumers.
+- Choose default values with clear semantics.
+- Define handling when the field is missing or null.
+- Bound length and size if the field contains free-form content.
+- Test old consumers with payloads containing the new field.
 
-Không mặc định mọi serializer đều bỏ qua field lạ. Cấu hình Jackson có thể bật chế độ fail khi gặp unknown property; schema decoder khác cũng có quy tắc riêng. Hãy xác nhận hành vi của serializer thực tế ở từng consumer.
+Do not assume every serializer ignores unknown fields. Jackson can be configured to fail on unknown properties; other schema decoders have their own rules. Verify the actual serializer behavior in every consumer.
 
-## 5. Không thay đổi ý nghĩa field hiện có
+## 5. Never Changing the Meaning of Existing Fields
 
-Một thay đổi nguy hiểm là giữ nguyên tên field nhưng thay đổi semantics. Consumer cũ vẫn parse được nhưng diễn giải sai.
+A dangerous change is keeping the same field name while changing its semantics. Old consumers still parse it yet interpret it wrongly.
 
-Ví dụ:
+Examples:
 
-- Trước đây total là số tiền tính bằng VND, sau đó producer gửi số tiền theo đơn vị minor unit.
-- Trước đây occurredAt là thời điểm UTC, sau đó gửi local time không có offset.
-- Trước đây quantity là số lượng đã xác nhận, sau đó đổi thành số lượng yêu cầu.
-- Trước đây status=PAID có nghĩa đã capture, sau đó dùng cho trạng thái authorize.
-- Trước đây discount là giá trị dương, sau đó dùng số âm để biểu diễn giảm trừ.
+- Previously `total` was the amount in VND; later the producer sends the amount in minor units.
+- Previously `occurredAt` was a UTC timestamp; later local time without an offset is sent.
+- Previously `quantity` was confirmed quantity; later it changes to requested quantity.
+- Previously `status=PAID` meant captured; later it is used for authorized status.
+- Previously `discount` was a positive value; later negative numbers represent deductions.
 
-Những thay đổi này không phải bổ sung field. Chúng thay đổi ý nghĩa contract và có thể phá vỡ consumer cũ mà không có lỗi deserialize.
+These are not additive changes. They alter contract meaning and can break old consumers without throwing any deserialization error.
 
-Nếu semantics cần thay đổi, hãy tạo field mới hoặc event type/version mới với tên diễn đạt đúng ý nghĩa. Duy trì field cũ trong giai đoạn chuyển tiếp, công bố quy tắc chuyển đổi và chỉ ngừng phát field cũ khi không còn consumer cần nó.
+If semantics must change, create a new field or a new event type/version whose name expresses the right meaning. Retain the old field during the transition period, publish conversion rules, and stop emitting the old field only when no consumer needs it.
 
-## 6. Giá trị mặc định, null và field bị thiếu
+## 6. Default Values, Nulls, and Missing Fields
 
-Field tùy chọn cần phân biệt ba trạng thái: field không xuất hiện, field xuất hiện với null và field có giá trị. Không phải serializer hay domain model nào cũng xử lý ba trường hợp này giống nhau.
+Optional fields must distinguish three states: field absent, field present as null, and field present with a value. Not every serializer or domain model handles all three identically.
 
-Ví dụ, thiếu deliveryNote có thể có nghĩa chưa cung cấp ghi chú. Null có thể biểu thị giá trị đã bị xóa. Chuỗi rỗng có thể là người dùng chủ động gửi nội dung rỗng. Nếu consumer gộp các trường hợp này thành một, nó có thể làm mất thông tin nghiệp vụ.
+For instance, a missing `deliveryNote` may mean no note was provided. `null` may indicate a value was cleared. An empty string may mean the user intentionally submitted blank content. If a consumer collapses these cases into one, it may lose business information.
 
-Khi thêm field:
+When adding a field:
 
-- Quy định field có thể vắng mặt hay không.
-- Quy định null có hợp lệ hay không.
-- Chọn default khi deserialize hoặc mapping vào domain model.
-- Không dùng default giả định một sự kiện nghiệp vụ đã xảy ra nếu producer không gửi dữ liệu đó.
-- Với update/patch event, phân biệt “không thay đổi” với “xóa giá trị”.
-- Giữ hành vi cũ khi field mới không có trong event lịch sử.
+- Specify whether the field may be omitted.
+- Specify whether `null` is valid.
+- Choose defaults during deserialization or mapping into the domain model.
+- Do not use defaults that assume a business event occurred if the producer did not send that data.
+- For update/patch events, distinguish "unchanged" from "value cleared".
+- Preserve legacy behavior when the new field is absent in historical events.
 
-Nếu field mới là bắt buộc để consumer thực hiện một quyết định an toàn, thay đổi đó không tương thích tiến với consumer cũ. Cần nâng cấp consumer hoặc công bố một event/command mới có contract rõ ràng.
+If the new field is mandatory for a consumer to make a safe decision, that change is not forward-compatible with old consumers. Upgrade consumers or publish a new event/command with an explicit contract.
 
-## 7. Enum và giá trị chưa biết
+## 7. Enums and Unknown Values
 
-Thêm enum value có thể phá vỡ consumer cũ. Ví dụ producer mới phát paymentStatus=PARTIALLY_REFUNDED trong khi consumer cũ chỉ biết CAPTURED, DECLINED và REFUNDED.
+Adding an enum value can break old consumers. For instance, a new producer emits `paymentStatus=PARTIALLY_REFUNDED` while old consumers only know `CAPTURED`, `DECLINED`, and `REFUNDED`.
 
-Một số parser có thể ném exception khi gặp enum value không nhận diện. Một số runtime có thể giữ giá trị numeric chưa biết nhưng application code vẫn không biết phải xử lý ra sao. Tương thích tiến đòi hỏi quy tắc rõ ràng cho giá trị mới.
+Some parsers throw an exception upon encountering an unrecognized enum value. Some runtimes retain an unknown numeric value, leaving application code unsure how to react. Forward compatibility requires explicit rules for new values.
 
-Các lựa chọn:
+Options:
 
-- Dùng string code trong integration contract và có nhánh UNKNOWN/UNSUPPORTED.
-- Giữ nguyên raw value để log hoặc lưu lại khi cần điều tra.
-- Bỏ qua giá trị mới chỉ khi hành vi đó thực sự an toàn.
-- Cách ly event hoặc chuyển manual review nếu giá trị mới ảnh hưởng tới invariant.
-- Không mặc định giá trị chưa biết là một trạng thái thành công.
-- Kiểm thử consumer cũ với enum value chưa từng xuất hiện.
+- Use string codes in the integration contract with an `UNKNOWN`/`UNSUPPORTED` branch.
+- Preserve the raw value for logging or storage during investigation.
+- Ignore new values only when doing so is genuinely safe.
+- Quarantine the event or route to manual review if the new value affects invariants.
+- Never default an unknown value to a success state.
+- Test old consumers with previously unseen enum values.
 
-Không dùng ordinal của Java enum làm contract. Thứ tự enum có thể thay đổi và ordinal không mang ý nghĩa ổn định giữa các phiên bản. Dùng mã chuỗi hoặc numeric code được công bố rõ ràng.
+Do not use Java enum ordinals as a contract. Enum declaration order can change, and ordinals carry no stable meaning across versions. Use explicitly published string or numeric codes.
 
-## 8. Event type mới và consumer cũ
+## 8. New Event Types and Old Consumers
 
-Bổ sung một event type mới khác với bổ sung field vào event type hiện tại. Consumer cũ có thể không đăng ký listener cho event type mới hoặc có thể nhận message nhưng không có handler tương ứng.
+Adding a new event type differs from adding a field to an existing event type. Old consumers might not subscribe to the new event type, or might receive the message without having a corresponding handler.
 
-Cần xác định transport và adapter xử lý unknown event type thế nào:
+Define how the transport and adapter handle unknown event types:
 
-- Không subscribe event type mới: consumer cũ không nhận message đó.
-- Nhận qua wildcard/topic chung: deserializer hoặc router có thể từ chối.
-- Có generic envelope: consumer có thể ghi nhận và bỏ qua event không thuộc phạm vi.
-- Event type bắt buộc phải được xử lý: consumer cũ cần được nâng cấp trước khi producer phát.
+- Not subscribed to the new event type: old consumers never receive that message.
+- Received via a wildcard/shared topic: the deserializer or router might reject it.
+- Using a generic envelope: consumers can record and skip out-of-scope events.
+- Mandatory event type that must be processed: old consumers must be upgraded before producers emit it.
 
-Không được bỏ qua event type lạ một cách mù quáng nếu nó đại diện cho một thay đổi cần thiết để giữ invariant. Với consumer chỉ tạo projection không quan trọng, có thể bỏ qua có kiểm soát và phát metric. Với consumer thực hiện thanh toán, cấp quyền hoặc thay đổi tồn kho, cần từ chối hoặc cách ly để tránh mất tác dụng nghiệp vụ.
+Never blindly ignore an unknown event type if it represents a change necessary to preserve invariants. For consumers building non-critical projections, controlled skipping with metrics may be acceptable. For consumers handling payments, authorizations, or inventory changes, reject or quarantine to avoid losing business effects.
 
-## 9. Tương thích tiến trong Jackson và JSON
+## 9. Forward Compatibility in Jackson and JSON
 
-Với JSON, consumer cũ thường có thể đọc payload mới nếu parser bỏ qua property chưa biết. Tuy nhiên, hành vi phụ thuộc cấu hình và DTO.
+With JSON, old consumers can typically read new payloads if the parser ignores unknown properties. However, behavior depends on configuration and DTOs.
 
-Ví dụ cấu hình hoặc annotation có thể điều khiển unknown property ở phạm vi phù hợp. Không nên thay đổi cấu hình toàn ứng dụng chỉ để làm một event tương thích nếu điều đó che giấu lỗi contract ở các API khác.
+Configuration or annotations can control unknown-property handling at an appropriate scope. Do not alter application-wide configuration just to make one event compatible if that hides contract errors in other APIs.
 
-Một DTO integration có thể giữ field tùy chọn và default rõ ràng:
+An integration DTO can hold optional fields with clear defaults:
 
 ~~~java
 public record OrderConfirmedV2(
@@ -195,129 +195,129 @@ public record OrderConfirmedV2(
 ) {}
 ~~~
 
-Nếu consumer v1 dùng DTO không có deliveryNote, cần xác nhận ObjectMapper của consumer có bỏ qua property lạ. Nếu bật fail-on-unknown-properties, consumer sẽ ném lỗi khi deserialize payload v2.
+If consumer v1 uses a DTO without `deliveryNote`, verify that the consumer's `ObjectMapper` ignores unknown properties. If `fail-on-unknown-properties` is enabled, the consumer will throw an error when deserializing v2 payloads.
 
-Không dùng một DTO nội bộ thay đổi tùy ý cho nhiều contract khác nhau. Có thể dùng adapter chuyển external event schema sang command/domain model riêng. Như vậy, consumer kiểm soát cách xử lý field mới mà không để schema transport lan vào toàn bộ domain.
+Do not share a single arbitrarily mutated internal DTO across multiple differing contracts. Use an adapter to convert external event schemas into dedicated command/domain models. This lets consumers control how new fields are handled without letting transport schemas leak throughout the domain.
 
-## 10. Tương thích tiến với Avro và Protobuf
+## 10. Forward Compatibility with Avro and Protobuf
 
-Các format schema-based có quy tắc tương thích riêng. Không nên suy luận quy tắc từ JSON rồi áp dụng nguyên xi.
+Schema-based formats have their own compatibility rules. Do not infer rules from JSON and apply them verbatim.
 
-**Avro** dùng writer schema và reader schema để giải quyết dữ liệu. Trong chính sách forward compatibility, reader cũ phải có thể đọc dữ liệu được ghi theo schema mới. Thêm field mới thường cần default phù hợp để reader cũ có thể resolve khi writer schema có field mới mà reader không khai báo; cần xác nhận theo quy tắc schema resolution và công cụ đang dùng.
+**Avro** uses a writer schema and a reader schema to resolve data. Under a forward compatibility policy, an old reader must be able to read data written under a new schema. Adding a new field generally requires a suitable default so an old reader can resolve when the writer schema includes a field the reader does not declare; confirm this against schema resolution rules and the tooling in use.
 
-**Protocol Buffers** cho phép parser cũ bỏ qua field number chưa biết. Khi xóa field, không tái sử dụng field number hoặc tên đã dùng; hãy reserve chúng trong schema để tránh dữ liệu cũ bị diễn giải thành field mới. Giá trị enum mới cũng cần được xử lý có chủ đích trong code consumer cũ.
+**Protocol Buffers** allows old parsers to skip unknown field numbers. When deleting fields, never reuse previously used field numbers or names; reserve them in the schema to prevent old data from being misinterpreted as the new field. New enum values must also be handled intentionally in old consumer code.
 
-Với Schema Registry, chế độ FORWARD thường kiểm tra khả năng schema cũ đọc dữ liệu được ghi bởi schema mới theo quy tắc format. Cần xác nhận policy đang cấu hình cho subject cụ thể và cách registry kiểm tra version. Một schema pass compatibility check không chứng minh logic nghiệp vụ của consumer xử lý đúng giá trị mới.
+With a Schema Registry, `FORWARD` mode typically verifies that old schemas can read data written by new schemas per format rules. Confirm the policy configured for the specific subject and how the registry checks versions. A schema passing compatibility checks does not prove consumer business logic handles the new values properly.
 
-## 11. Mở rộng rồi thu hẹp contract (expand-contract)
+## 11. Expand-and-Contract Evolution
 
-Một rollout an toàn thường chia thay đổi thành giai đoạn mở rộng và giai đoạn thu hẹp.
+A safe rollout typically splits changes into an expand phase and a contract phase.
 
-Ví dụ cần thay field customerName bằng customerReference:
+For example, when replacing `customerName` with `customerReference`:
 
-1. **Mở rộng schema:** thêm customerReference tùy chọn, giữ customerName.
-2. **Nâng cấp consumer:** consumer mới đọc cả customerName và customerReference; ưu tiên reference khi có.
-3. **Nâng cấp producer:** bắt đầu phát cả hai field trong thời gian chuyển tiếp.
-4. **Quan sát:** xác nhận mọi consumer đã đọc được customerReference và không còn phụ thuộc field cũ.
-5. **Ngừng phụ thuộc cũ:** cập nhật consumer để không cần customerName.
-6. **Thu hẹp schema:** ngừng phát và sau đó loại bỏ customerName theo chính sách versioning, replay và retention.
+1. **Expand schema:** add optional `customerReference` while keeping `customerName`.
+2. **Upgrade consumers:** new consumers read both `customerName` and `customerReference`, preferring the reference when present.
+3. **Upgrade producers:** start emitting both fields during the transition period.
+4. **Observe:** confirm all consumers read `customerReference` and no longer depend on the old field.
+5. **Drop dependency on old field:** update consumers so they no longer require `customerName`.
+6. **Contract schema:** stop emitting and later remove `customerName` according to versioning, replay, and retention policies.
 
-Trình tự này cho phép nhiều phiên bản producer và consumer cùng tồn tại. Không xóa field cũ ngay khi producer mới đã phát field mới; consumer cũ hoặc event lịch sử vẫn có thể cần field đó.
+This sequence allows multiple producer and consumer versions to coexist. Do not remove the old field immediately after new producers start emitting the new field; old consumers or historical events may still need it.
 
-Nếu field cũ chứa dữ liệu nhạy cảm cần xóa, phải kết hợp migration với chính sách retention/deletion. Không giữ dữ liệu cá nhân vô thời hạn chỉ để tương thích; hãy dùng reference, mapping chuyển tiếp hoặc event version mới theo quy định.
+If the old field contains sensitive data requiring deletion, align the migration with retention/deletion policies. Do not retain personal data indefinitely solely for compatibility; use references, transitional mappings, or a compliant new event version.
 
-## 12. Kế hoạch rollout khi có nhiều phiên bản consumer
+## 12. Rollout Planning with Multiple Consumer Versions
 
-Trong hệ thống triển khai rolling hoặc nhiều service độc lập, producer và consumer có thể không được nâng cấp đồng thời. Trước khi producer phát schema mới, cần biết consumer nào đang chạy và khả năng đọc của chúng.
+In rolling deployments or across independent services, producers and consumers may not upgrade simultaneously. Before a producer emits a new schema, know which consumers are running and what they can read.
 
-Một kế hoạch rollout điển hình:
+A typical rollout plan:
 
 ~~~mermaid
 flowchart TD
-    A["Consumer cũ đang chạy"] --> B["Nâng consumer để chấp nhận schema cũ và mới"]
-    B --> C["Xác nhận consumer mới đã sẵn sàng"]
-    C --> D["Producer phát schema mới theo contract"]
-    D --> E["Theo dõi lỗi deserialize và xử lý nghiệp vụ"]
-    E --> F["Ngừng field cũ sau khi hết consumer phụ thuộc"]
-    F --> G["Loại bỏ field cũ theo thời hạn replay"]
+    A["Old consumers running"] --> B["Upgrade consumers to accept old and new schemas"]
+    B --> C["Confirm new consumers are ready"]
+    C --> D["Producer emits new schema per contract"]
+    D --> E["Monitor deserialization errors and business processing"]
+    E --> F["Deprecate old field once no consumer depends on it"]
+    F --> G["Remove old field per replay horizon"]
 ~~~
 
-Nếu consumer cũ không thể bỏ qua field mới, cần triển khai consumer tương thích trước producer. Nếu producer không thể giữ đồng thời schema cũ và mới, cân nhắc event type/version mới và routing theo subscription để tránh gửi message không thể đọc tới consumer cũ.
+If old consumers cannot ignore new fields, deploy compatible consumers before producers. If producers cannot carry both old and new schemas simultaneously, consider a new event type/version and subscription-based routing to avoid sending unreadable messages to old consumers.
 
-Không dựa vào thời điểm deploy hoàn tất để kết luận tất cả consumer đã nâng cấp. Có thể có instance cũ chưa restart, consumer group bị pause hoặc một hệ thống đối tác triển khai ngoài lịch. Dùng telemetry phiên bản consumer, contract test và xác nhận vận hành trước khi thu hẹp schema.
+Do not rely on deployment completion timestamps to conclude all consumers have upgraded. Unrestarted instances, paused consumer groups, or partner systems on separate schedules may still exist. Use consumer version telemetry, contract tests, and operational verification before contracting the schema.
 
-## 13. Event version và schema version
+## 13. Event Version and Schema Version
 
-Event version có thể chỉ phiên bản semantics của event; schema version mô tả cấu trúc payload. Hai khái niệm có thể trùng nhau nhưng không bắt buộc.
+Event version can indicate the semantic version of an event; schema version describes the payload structure. The two concepts may coincide, though they do not have to.
 
-Ví dụ thêm một field optional không làm thay đổi semantics có thể chỉ tăng schema version. Nếu thay đổi ý nghĩa OrderConfirmed hoặc cách hiểu trạng thái thanh toán, có thể cần event version mới hoặc event type mới.
+For example, adding an optional field without changing semantics may only increment the schema version. Changing the meaning of `OrderConfirmed` or how payment statuses are interpreted may call for a new event version or a new event type.
 
-Một số trường metadata hữu ích:
+Useful metadata fields:
 
-- eventType: loại sự kiện nghiệp vụ ổn định.
-- schemaVersion: phiên bản cấu trúc payload.
-- eventId: định danh lần xảy ra.
-- occurredAt: thời điểm nghiệp vụ xảy ra.
-- producerName/producerVersion: nguồn và phiên bản producer để điều tra.
-- correlationId/causationId: liên kết quy trình và nguyên nhân.
+- `eventType`: stable business event type.
+- `schemaVersion`: payload structure version.
+- `eventId`: occurrence identifier.
+- `occurredAt`: business occurrence timestamp.
+- `producerName`/`producerVersion`: producer source and version for investigation.
+- `correlationId`/`causationId`: process and causal linking.
 
-Không tăng version cho mọi lần release ứng dụng nếu contract không thay đổi. Cũng không giữ version cố định khi semantics đã đổi. Version phải giúp consumer chọn cách diễn giải, không chỉ là số build.
+Do not increment the version on every application release if the contract has not changed. Nor should you keep the version fixed when semantics have changed. Versions must help consumers choose how to interpret payloads, not merely reflect build numbers.
 
-## 14. Upcasting event cũ cho consumer mới
+## 14. Upcasting Old Events for New Consumers
 
-Consumer mới có thể cần đọc event lịch sử với schema cũ. **Upcasting** chuyển payload cũ thành representation mới trước khi logic hiện tại xử lý.
+New consumers may need to read historical events with older schemas. **Upcasting** transforms old payloads into the new representation before current logic processes them.
 
-Ví dụ event v1 chỉ có total và currency, trong khi model nội bộ mới có thêm taxAmount. Upcaster có thể tạo representation mới với taxAmount mặc định chỉ khi semantics cũ cho phép suy ra giá trị đó. Nếu không thể suy ra an toàn, phải giữ trạng thái unknown hoặc dùng nhánh xử lý riêng.
+For example, v1 events only have `total` and `currency`, whereas the new internal model adds `taxAmount`. An upcaster can build the new representation with a default `taxAmount` only if legacy semantics allow deriving that value. If it cannot be safely derived, preserve an unknown state or use a dedicated handling branch.
 
-Nguyên tắc:
+Principles:
 
-- Upcast theo chuỗi version rõ ràng, chẳng hạn v1 → v2 → v3.
-- Không sửa payload gốc trong event store hoặc archive.
-- Upcaster phải deterministic và có thể chạy lại.
-- Kiểm thử dữ liệu lịch sử thực tế hoặc fixture đại diện.
-- Không tạo ra giá trị mặc định làm thay đổi ý nghĩa nghiệp vụ.
-- Ghi nhận version đầu vào và version representation sau chuyển đổi.
+- Upcast along an explicit version chain, e.g., v1 → v2 → v3.
+- Do not mutate original payloads in the event store or archive.
+- Upcasters must be deterministic and repeatable.
+- Test against real historical data or representative fixtures.
+- Do not invent default values that alter business meaning.
+- Record input version and post-conversion representation version.
 
-Upcasting thường phục vụ backward compatibility cho reader mới đọc event cũ. Nó bổ sung cho forward compatibility nhưng không thay thế việc consumer cũ chịu được payload mới.
+Upcasting typically serves backward compatibility for new readers consuming old events. It complements forward compatibility rather than replacing an old consumer's ability to tolerate new payloads.
 
-## 15. Replay và event lịch sử
+## 15. Replay and Historical Events
 
-Event có thể được replay sau nhiều tháng để rebuild projection hoặc khôi phục consumer. Vì vậy, một thay đổi schema cần xét cả event mới và dữ liệu lịch sử.
+Events may be replayed months later to rebuild projections or recover consumers. Consequently, a schema change must consider both new events and historical data.
 
-Consumer hiện tại có thể phải đọc:
+Current consumers may have to read:
 
-- Event cũ được lưu trong broker hoặc event store.
-- Event mới do producer hiện tại phát.
-- Event đã qua upcasting.
-- Event được replay từ archive.
-- Event từ producer khác đang chạy phiên bản cũ.
+- Old events stored in a broker or event store.
+- New events emitted by current producers.
+- Upcasted events.
+- Events replayed from archives.
+- Events from another producer running an older version.
 
-Hãy giữ fixture của các schema version được hỗ trợ và kiểm thử consumer mới với chúng. Nếu consumer cũ vẫn có thể được khởi động trong môi trường replay, kiểm tra rằng nó không nhận event type hoặc payload vượt khả năng của nó.
+Retain fixtures of supported schema versions and test new consumers against them. If old consumers can still be started in a replay environment, verify they do not receive event types or payloads beyond their capabilities.
 
-Khi ngừng hỗ trợ schema cũ, xác định rõ thời điểm không còn replay hợp lệ, dữ liệu lịch sử đã được migrate hoặc consumer có upcaster. Không xóa schema version khỏi registry chỉ vì producer không còn phát nó; consumer và archive có thể vẫn cần schema để deserialize dữ liệu cũ.
+When retiring an old schema, confirm when replays are no longer valid, historical data has been migrated, or consumers have upcasters. Do not delete a schema version from a registry just because producers stopped emitting it; consumers and archives may still need that schema to deserialize old data.
 
-## 16. Contract test cho forward compatibility
+## 16. Contract Testing for Forward Compatibility
 
-Contract test phải kiểm tra đúng chiều: payload được producer mới tạo ra được consumer cũ đọc và xử lý đúng.
+Contract tests must test the right direction: payloads created by new producers are read and processed accurately by old consumers.
 
-Một ma trận test nên có:
+A test matrix should cover:
 
-| Producer fixture | Consumer implementation | Điều cần xác nhận |
+| Producer Fixture | Consumer Implementation | What to Verify |
 |---|---|---|
-| Schema v1 | Consumer v1 | Hành vi hiện tại không đổi |
-| Schema v2 có field mới | Consumer v1 | Deserialize và xử lý an toàn |
-| Schema v2 có enum mới | Consumer v1 | Fallback, reject hoặc quarantine theo policy |
-| Event type mới | Consumer v1 | Ignore có kiểm soát hoặc từ chối rõ ràng |
-| Schema v1 lịch sử | Consumer v2 | Backward compatibility/upcasting |
-| Schema v2 | Consumer v2 | Hành vi mới theo contract |
+| Schema v1 | Consumer v1 | Existing behavior unchanged |
+| Schema v2 with new field | Consumer v1 | Deserializes and processes safely |
+| Schema v2 with new enum | Consumer v1 | Fallback, reject, or quarantine per policy |
+| New event type | Consumer v1 | Controlled ignore or explicit rejection |
+| Historical schema v1 | Consumer v2 | Backward compatibility/upcasting |
+| Schema v2 | Consumer v2 | New behavior per contract |
 
-Các test cần kiểm tra cả parser và kết quả nghiệp vụ. Nếu consumer v1 bỏ qua field deliveryNote, hãy xác nhận các hành vi cũ vẫn đúng. Nếu gặp enum value mới, xác nhận consumer không vô tình coi nó là trạng thái thành công.
+Tests must validate both parsing and business results. If consumer v1 ignores `deliveryNote`, verify existing behaviors remain intact. If encountering a new enum value, verify the consumer does not accidentally treat it as a success state.
 
-Có thể lưu payload fixture theo từng schema version và chạy trong CI khi contract thay đổi. Với Avro/Protobuf và Schema Registry, thêm bước compatibility check ở registry policy. Với JSON, test ObjectMapper/converter thực tế của consumer.
+Store payload fixtures per schema version and run them in CI whenever contracts change. With Avro/Protobuf and a Schema Registry, add registry policy compatibility checks. With JSON, test the consumer's actual `ObjectMapper`/converter.
 
-## 17. Kiểm tra consumer cũ với payload mới
+## 17. Testing Old Consumers Against New Payloads
 
-Một test minh họa cho JSON có thể deserialize payload v2 bằng cấu hình mapper của consumer v1:
+An illustrative JSON test can deserialize a v2 payload using consumer v1's mapper configuration:
 
 ~~~java
 @Test
@@ -329,7 +329,7 @@ void oldConsumerReadsPayloadWithAdditionalField() throws Exception {
           "orderId": "ORD-10025",
           "total": 450000,
           "currency": "VND",
-          "deliveryNote": "Giao tại quầy lễ tân"
+          "deliveryNote": "Deliver to reception desk"
         }
         """;
 
@@ -341,93 +341,92 @@ void oldConsumerReadsPayloadWithAdditionalField() throws Exception {
 }
 ~~~
 
-Test này chỉ chứng minh deserialization và mapping field cũ. Cần thêm test gọi handler của consumer cũ và xác nhận kết quả nghiệp vụ không thay đổi ngoài dự kiến.
+This test only proves deserialization and mapping of old fields. Add tests that invoke consumer v1's handler and verify business outcomes do not change unexpectedly.
 
-Với enum hoặc event type mới, tạo fixture riêng. Không chỉ test field bổ sung vì những thay đổi này thường gây lỗi ở nhánh switch, router hoặc handler registry.
+For new enums or event types, create dedicated fixtures. Do not test only added fields, since enum/type changes often break switch branches, routers, or handler registries.
 
-## 18. Xử lý consumer không tương thích
+## 18. Handling Incompatible Consumers
 
-Nếu consumer cũ không thể đọc event mới, cần có chính sách xử lý thay vì để message retry vô hạn.
+If an old consumer cannot read a new event, define a handling policy instead of letting messages retry infinitely.
 
-Các lựa chọn:
+Options:
 
-- **Retry:** chỉ dùng khi lỗi tạm thời, không phải khi contract chắc chắn không tương thích.
-- **Quarantine/DLQ:** giữ message cùng metadata để điều tra và replay sau khi consumer được nâng cấp.
-- **Version-specific routing:** gửi event version mới tới consumer đã hỗ trợ.
-- **Compatibility adapter:** chuyển schema mới về contract cũ nếu có thể bảo toàn semantics.
-- **Manual review:** dùng khi không thể tự động diễn giải an toàn.
+- **Retry:** use only for transient errors, never for deterministic contract incompatibility.
+- **Quarantine/DLQ:** retain the message with metadata for investigation and replay after the consumer is upgraded.
+- **Version-specific routing:** deliver new-version events only to consumers that support them.
+- **Compatibility adapter:** translate the new schema back to the old contract if semantics can be preserved.
+- **Manual review:** use when safe automatic interpretation is impossible.
 
-Không chuyển event mới thành event cũ bằng cách bỏ field hoặc đổi enum một cách tùy tiện. Adapter phải biết rõ field nào có thể bỏ, giá trị nào có thể ánh xạ và trường hợp nào cần từ chối.
+Do not convert a new event into an old event by arbitrarily dropping fields or rewriting enums. An adapter must know exactly which fields may be omitted, which values map cleanly, and which cases must be rejected.
 
-Khi message bị quarantine, lưu eventId, eventType, schemaVersion, producer, thời điểm, lỗi deserialize và consumer version. Hạn chế lưu payload nhạy cảm ngoài chính sách retention. Có quy trình replay sau khi consumer tương thích được triển khai.
+When a message is quarantined, record `eventId`, `eventType`, `schemaVersion`, producer, timestamp, deserialization error, and consumer version. Avoid retaining sensitive payloads beyond retention policies. Establish a replay procedure once a compatible consumer is deployed.
 
-## 19. Tương thích tiến trong Spring Modulith
+## 19. Forward Compatibility in Spring Modulith
 
-Trong cùng một ứng dụng Spring Modulith, các module thường được biên dịch và triển khai cùng artifact. Thay đổi class event có thể làm compile-time consumer phát hiện lỗi sớm. Tuy nhiên, vẫn có các trường hợp cần forward compatibility:
+Within a single Spring Modulith application, modules are typically compiled and deployed in the same artifact. Event class changes catch compile-time consumer mismatches early. However, forward compatibility is still required in several scenarios:
 
-- Event được externalize qua broker tới service triển khai độc lập.
-- Application event hoặc publication được lưu bền vững rồi xử lý sau khi ứng dụng nâng cấp.
-- Consumer và producer chạy nhiều phiên bản trong rolling deployment.
-- Event được replay từ broker, archive hoặc dead-letter queue.
-- Module khác nhận integration event theo contract công khai.
+- Events are externalized through a broker to independently deployed services.
+- Application events or publications are durably persisted and processed after an application upgrade.
+- Producers and consumers run multiple versions during a rolling deployment.
+- Events are replayed from a broker, archive, or dead-letter queue.
+- Other modules consume integration events according to a public contract.
 
-Dùng event DTO công khai và adapter giữa internal domain event với integration event. Internal event có thể phản ánh chi tiết domain trong ứng dụng; integration event cần contract ổn định, có version và data minimization.
+Use public event DTOs and adapters between internal domain events and integration events. Internal events can reflect in-application domain details; integration events need stable, versioned contracts with data minimization.
 
-Với **@ApplicationModuleListener**, kiểm tra listener ở ranh giới module và semantics transaction của nó. Với event externalization, kiểm tra serializer, message converter, destination và consumer version. Không giả định việc compile thành công chứng minh payload đã lưu hoặc message trên broker tương thích với phiên bản ứng dụng mới.
+With **@ApplicationModuleListener**, verify listeners at module boundaries and their transaction semantics. With event externalization, verify serializers, message converters, destinations, and consumer versions. Never assume a successful compile proves persisted payloads or broker messages are compatible with a new application version.
 
-Event Publication Registry có thể giữ publication chưa hoàn tất để phục hồi. Khi ứng dụng nâng cấp, cần xác nhận event đã lưu có thể deserialize và listener mới xử lý được. Nếu representation cũ không còn tương thích, cần upcasting hoặc migration có kiểm soát trước khi resubmit.
+The Event Publication Registry can retain incomplete publications for recovery. When upgrading the application, verify that stored events can still be deserialized and handled by new listeners. If legacy representations are no longer compatible, apply upcasting or a controlled migration before resubmitting.
 
-## 20. Observability và quản trị vòng đời version
+## 20. Observability and Version Lifecycle Governance
 
-Tương thích tiến cần được quan sát trong production. Nên ghi nhận event type, schema version, producer version, consumer version, kết quả deserialize và kết quả xử lý.
+Forward compatibility must be observable in production. Record event type, schema version, producer version, consumer version, deserialization outcomes, and processing outcomes.
 
-Các metrics hữu ích:
+Useful metrics:
 
-- Số event theo eventType và schemaVersion.
-- Tỷ lệ deserialize failure theo consumer version.
-- Số event bị quarantine hoặc dead-letter do schema không tương thích.
-- Số consumer instance còn chạy phiên bản cũ.
-- Tỷ lệ event bị xử lý qua fallback/unknown enum.
-- Số publication incomplete và tuổi publication.
-- Thời gian từ khi producer phát version mới tới khi mọi consumer xác nhận hỗ trợ.
+- Event count by `eventType` and `schemaVersion`.
+- Deserialization failure rate by consumer version.
+- Events quarantined or dead-lettered due to schema incompatibility.
+- Consumer instances still running legacy versions.
+- Rate of events processed via fallback/unknown enum paths.
+- Incomplete publication count and publication age.
+- Time from when a producer starts emitting a new version until all consumers confirm support.
 
-Không dùng eventId, orderId hoặc customerId làm metric tag vì cardinality cao. Dùng các định danh đó trong log và trace có kiểm soát. Tránh log toàn bộ payload nếu chứa dữ liệu nhạy cảm.
+Do not use `eventId`, `orderId`, or `customerId` as metric tags due to high cardinality. Keep those identifiers in controlled logs and traces. Avoid logging full payloads if they contain sensitive data.
 
-Một compatibility dashboard nên trả lời: producer nào đang phát schema version nào, consumer nào đã hỗ trợ, consumer nào còn lỗi và còn bao nhiêu event lịch sử cần xử lý. Chỉ thu hẹp contract sau khi có bằng chứng consumer cũ không còn được sử dụng và replay horizon đã được xử lý.
+A compatibility dashboard should answer: which producers emit which schema versions, which consumers support them, which consumers still error, and how many historical events remain to be processed. Contract the schema only after proving legacy consumers are no longer active and the replay horizon has passed.
 
-## 21. Những thay đổi thường phá vỡ forward compatibility
+## 21. Changes That Commonly Break Forward Compatibility
 
-Các thay đổi sau cần được xem là breaking hoặc cần phân tích kỹ:
+Treat the following changes as breaking or requiring thorough analysis:
 
-- Xóa field mà consumer cũ vẫn đọc.
-- Đổi tên field hoặc đổi kiểu dữ liệu.
-- Đổi đơn vị đo hoặc semantics mà không đổi contract.
-- Thêm field bắt buộc khiến consumer mới không đọc được event cũ.
-- Thêm enum value mà consumer cũ không có fallback.
-- Thêm event type vào routing chung khiến consumer cũ không có handler.
-- Đổi event type hoặc discriminator.
-- Đổi cách serialize ngày giờ, decimal hoặc null.
-- Tăng kích thước payload vượt giới hạn broker/consumer.
-- Thay đổi encryption hoặc compression mà consumer cũ không hiểu.
+- Removing a field still read by old consumers.
+- Renaming a field or changing its data type.
+- Changing units or semantics without changing the contract.
+- Adding a required field that prevents new consumers from reading old events.
+- Adding an enum value for which old consumers have no fallback.
+- Adding an event type to shared routing where old consumers lack a handler.
+- Changing event type or discriminator values.
+- Changing how dates/times, decimals, or nulls are serialized.
+- Increasing payload size beyond broker/consumer limits.
+- Changing encryption or compression that old consumers do not understand.
 
-Không phải mọi thay đổi đều phải tạo event type mới. Field optional có semantics độc lập thường có thể được thêm vào contract hiện tại. Nhưng khi consumer cũ không thể xử lý an toàn hoặc meaning thay đổi, cần một version mới hoặc adapter chuyển đổi.
+Not every change requires a new event type. An optional field with independent semantics can often be added to the existing contract. Yet when old consumers cannot process safely or meaning changes, introduce a new version or a conversion adapter.
 
-## 22. Quy trình thay đổi event tương thích tiến
+## 22. Workflow for Forward-Compatible Event Changes
 
-Khi cần bổ sung hoặc thay đổi event contract, thực hiện theo thứ tự:
+When adding to or modifying an event contract, follow this order:
 
-1. Liệt kê producer, consumer, phiên bản đang chạy và event history cần replay.
-2. Xác định field, enum hoặc semantics sẽ thay đổi.
-3. Phân loại thay đổi là additive, optional hay breaking.
-4. Kiểm tra consumer cũ có bỏ qua field mới và xử lý giá trị chưa biết an toàn không.
-5. Bổ sung contract test với payload mới chạy qua consumer cũ.
-6. Chạy compatibility check của schema registry nếu sử dụng schema-based format.
-7. Triển khai consumer có khả năng đọc cả schema cũ và mới.
-8. Xác nhận consumer đã sẵn sàng trước khi producer phát dữ liệu mới.
-9. Triển khai producer và theo dõi deserialize failure, DLQ, fallback cùng consumer lag.
-10. Duy trì field/event cũ trong thời gian chuyển tiếp.
-11. Kiểm thử replay event lịch sử và upcasting nếu cần.
-12. Chỉ loại bỏ contract cũ khi consumer, archive, registry và replay policy không còn phụ thuộc.
+1. List producers, consumers, running versions, and event history needing replay.
+2. Identify the fields, enums, or semantics that will change.
+3. Classify the change as additive, optional, or breaking.
+4. Verify whether old consumers safely ignore new fields and handle unknown values.
+5. Add contract tests running new payloads through old consumers.
+6. Run schema registry compatibility checks if using a schema-based format.
+7. Deploy consumers capable of reading both old and new schemas.
+8. Confirm consumers are ready before producers emit new data.
+9. Deploy producers and monitor deserialization failures, DLQs, fallback counts, and consumer lag.
+10. Keep legacy fields/events throughout the transition period.
+11. Test historical event replay and upcasting if needed.
+12. Remove old contracts only when consumers, archives, registries, and replay policies no longer depend on them.
 
-Tương thích tiến giúp consumer cũ tiếp tục hoạt động khi producer phát event theo schema mới. Để đạt được điều đó, hãy giữ ổn định semantics cũ, thêm field tùy chọn có default rõ ràng, xử lý giá trị chưa biết có chủ đích và kiểm thử payload mới bằng consumer cũ. Kết hợp expand-contract rollout, contract testing, version metadata, upcasting và observability sẽ giúp Spring Modulith application events tiến hóa theo thời gian mà không làm gián đoạn các module hoặc service đang chạy phiên bản cũ.
-
+Forward compatibility keeps old consumers working when producers emit events under newer schemas. To achieve it, keep existing semantics stable, add optional fields with explicit defaults, handle unknown values intentionally, and test new payloads against old consumers. Combining expand-contract rollouts, contract testing, version metadata, upcasting, and observability lets Spring Modulith application events evolve over time without disrupting modules or services running older versions.

@@ -1,77 +1,77 @@
-# Phân biệt ước lượng phía ứng dụng với hóa đơn nhà cung cấp
+# Distinguishing Application Estimates from Provider Invoices
 
-## 1. Hai con số trả lời hai câu hỏi khác nhau
+## 1. Two Numbers Answering Two Different Questions
 
-Một ứng dụng Spring AI có thể tự tính chi phí cho từng request bằng usage metadata và bảng giá. Sau đó, nhà cung cấp gửi usage export hoặc invoice cho cả project/account trong một kỳ billing. Hai con số thường không trùng tuyệt đối.
+A Spring AI application can calculate its own per-request cost using usage metadata and a price table. Later, the provider sends a usage export or invoice for the entire project/account over a billing period. Those two numbers rarely match down to the exact cent.
 
-**Ước lượng phía ứng dụng (application estimate)** trả lời: “Theo usage mà ứng dụng quan sát được và bảng giá đã cấu hình, request/case/run này dự kiến tốn bao nhiêu?”
+**Application estimate** answers: "Based on the usage observed by the application and the configured price table, how much is this request/case/run expected to cost?"
 
-**Chi phí nhà cung cấp (provider billed cost)** trả lời: “Nhà cung cấp ghi nhận và tính tiền những dịch vụ nào trong kỳ billing, sau tier, discount, credit, phí và thuế theo hợp đồng?”
+**Provider billed cost** answers: "Which services did the provider record and charge for in the billing period after contractual tiers, discounts, credits, fees, and taxes?"
 
-Estimate hữu ích cho cost per request, cost per successful task, phân tích prompt/model và giới hạn ngân sách gần thời gian thực. Billing export/invoice hữu ích cho đối soát và số tiền thực phải trả. Invoice thường không có đủ chi tiết để biết chính xác từng request ứng dụng gây ra khoản phí nào.
+Estimates are useful for cost per request, cost per successful task, prompt/model analysis, and near-real-time budget limits. Billing exports/invoices are useful for reconciliation and determining the actual amount payable. Invoices usually lack enough granularity to trace exactly which application request caused each charge.
 
-Trong module SPRING_AI_EVALUATION_OBSERVABILITY, cần giữ hai góc nhìn này để giải thích cost regression giữa các phiên bản prompt, model, RAG, tool và evaluator. Một estimate thấp hơn invoice không tự động có nghĩa cost engine sai; một invoice cao hơn tháng trước cũng không tự động có nghĩa mỗi request đắt hơn.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, keeping both perspectives is essential to explain cost regressions across prompt, model, RAG, tool, and evaluator versions. An estimate lower than the invoice does not automatically mean the cost engine is broken; an invoice higher than last month does not automatically mean each request got more expensive.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt application estimate, provider usage export, billing export và invoice.
-2. Xác định phạm vi và độ tin cậy của từng nguồn dữ liệu.
-3. Chuẩn hóa invoice lines và provider usage về schema nội bộ.
-4. Ghép billing data với request/case/tenant khi có đủ bằng chứng.
-5. Tách usage variance, rate variance, discount, credit, tax, FX và timing variance.
-6. Xử lý các hoạt động thiếu request mapping và chi phí dùng chung.
-7. Tạo reconciliation ledger có trạng thái, audit trail và quy trình điều chỉnh.
-8. Đọc variance report và tìm nguyên nhân thay vì ép hai tổng số bằng nhau.
+1. Distinguish application estimates, provider usage exports, billing exports, and invoices.
+2. Identify the scope and reliability of each data source.
+3. Normalize invoice lines and provider usage into an internal schema.
+4. Match billing data to requests/cases/tenants when sufficient evidence exists.
+5. Separate usage variance, rate variance, discounts, credits, taxes, FX, and timing variance.
+6. Handle unmapped activities and shared costs.
+7. Build a reconciliation ledger with statuses, an audit trail, and an adjustment workflow.
+8. Read variance reports and investigate root causes instead of forcing two totals to match.
 
-## 2. Phân biệt các nguồn dữ liệu chi phí
+## 2. Distinguishing Cost Data Sources
 
-Không phải mọi file tải từ trang billing đều là invoice. Nhà cung cấp có thể cung cấp nhiều loại export với mức độ chi tiết và trạng thái khác nhau.
+Not every file downloaded from a billing portal is an invoice. Providers can offer several export types with different levels of granularity and finality.
 
-| Nguồn | Nội dung thường có | Dùng để |
+| Source | Typical contents | Used for |
 |---|---|---|
-| Application usage event | Token, model call, tool call, vector operation mà app quan sát | Gắn hoạt động với request/case |
-| Application cost estimate | Usage event × rate catalog | Ước lượng nhanh và phân tích nội bộ |
-| Provider request/usage API | Usage theo request hoặc theo model, tùy dịch vụ | Đối chiếu usage gần nguồn |
-| Provider billing export | SKU, project, region, quantity, rate/amount theo billing dimension | Phân tích chi phí theo dịch vụ |
-| Invoice | Gross charges, discounts, credits, taxes, fees, amount due | Đối soát số tiền phải trả |
-| Payment/credit statement | Thanh toán, số dư, credits và adjustments | Đối chiếu công nợ/tiền đã thanh toán |
+| Application usage event | Tokens, model calls, tool calls, vector operations observed by the app | Attributing activities to requests/cases |
+| Application cost estimate | Usage event × catalog rate | Fast estimation and internal analysis |
+| Provider request/usage API | Per-request or per-model usage, depending on service | Checking usage close to the source |
+| Provider billing export | SKU, project, region, quantity, rate/amount by billing dimension | Analyzing costs by service |
+| Invoice | Gross charges, discounts, credits, taxes, fees, amount due | Reconciling the amount payable |
+| Payment/credit statement | Payments, balances, credits, and adjustments | Reconciling payables/settled cash |
 
-Provider usage API có thể chưa bao gồm discount hoặc tax. Billing export có thể tổng hợp theo SKU/ngày/project thay vì request. Invoice có thể chỉ hiển thị tổng theo service hoặc dòng phí lớn. Cần ghi chính xác loại nguồn thay vì gọi tất cả là “actual”.
+Provider usage APIs may exclude discounts or taxes. Billing exports may aggregate by SKU/day/project rather than by request. Invoices may show only service-level totals or large fee lines. Record the exact source type rather than labeling everything `actual`.
 
-### Một invoice không phải lúc nào cũng là nguồn phân bổ tốt nhất
+### An Invoice Is Not Always the Best Allocation Source
 
-Invoice có thể là nguồn xác nhận số tiền phải trả, nhưng thường không chứa request ID, case ID hay trace ID. Do đó:
+An invoice confirms the amount payable, but it typically lacks request IDs, case IDs, or trace IDs. Therefore:
 
-- Dùng usage events để phân tích hành vi từng request.
-- Dùng provider usage/billing export để xác minh lượng tài nguyên provider ghi nhận.
-- Dùng invoice để xác minh gross/net amount và điều chỉnh thương mại.
-- Dùng reconciliation ledger để nối các nguồn và ghi rõ phần nào chưa thể phân bổ.
+- Use usage events to analyze per-request behavior.
+- Use provider usage/billing exports to verify the resource quantities recorded by the provider.
+- Use invoices to verify gross/net amounts and commercial adjustments.
+- Use a reconciliation ledger to connect the sources and clearly mark what cannot yet be attributed.
 
-Không tạo request-level actual cost bằng cách chia invoice tổng cho số request nếu usage/cost mix giữa các request khác nhau. Phép chia đều chỉ là allocation rule và phải được gắn nhãn.
+Do not manufacture request-level actual costs by dividing the total invoice by request count when usage and cost mix vary across requests. Even division is merely an allocation rule and must be labeled as such.
 
-## 3. Vì sao estimate và invoice khác nhau?
+## 3. Why Do Estimates and Invoices Differ?
 
-Hai nguồn có thể khác nhau ở cả usage, giá và phạm vi tính tiền.
+The two sources can differ in usage, pricing, and billing scope.
 
-| Nhóm nguyên nhân | Ví dụ |
+| Cause category | Example |
 |---|---|
-| Usage không quan sát được | Request timeout hoặc client disconnect sau khi provider đã xử lý |
-| Usage semantics | Cached tokens là subset của input hay bucket riêng |
-| Retry/async | Provider ghi nhận lần thử mà ứng dụng không lưu được response usage |
-| Billing unit | Token, request, image, audio minute, read unit hoặc GB-month |
-| Rate | Region, service tier, batch, model alias hoặc giá hợp đồng khác |
-| Tier/commitment | Volume tier hoặc committed spend áp dụng ở cấp account/kỳ |
-| Commercial adjustment | Discount, credits, minimum spend, surcharge |
-| Tax/FX | Thuế, tỷ giá và ngày quy đổi khác |
-| Time boundary | Usage phát sinh cuối kỳ nhưng provider ghi sang kỳ khác |
-| Shared resource | Cluster, storage, observability hoặc support plan dùng chung |
-| Rounding | Làm tròn từng line, từng request hoặc tổng invoice |
+| Unobserved usage | Request timed out or client disconnected after the provider already processed it |
+| Usage semantics | Whether cached tokens are a subset of input or a separate bucket |
+| Retry/async | Provider recorded an attempt whose response usage the app failed to persist |
+| Billing unit | Token, request, image, audio minute, read unit, or GB-month |
+| Rate | Different region, service tier, batch, model alias, or contract price |
+| Tier/commitment | Volume tiers or committed spend applied at account/period level |
+| Commercial adjustments | Discounts, credits, minimum spend, surcharges |
+| Tax/FX | Different taxes, exchange rates, and conversion dates |
+| Time boundary | Usage occurred near period end but provider recorded it in the next period |
+| Shared resources | Shared clusters, storage, observability, or support plans |
+| Rounding | Per-line, per-request, or invoice-total rounding |
 
-Trước khi sửa cost engine, hãy phân loại variance. Nếu usage quantity đúng nhưng invoice có discount cấp account, thay đổi công thức token cost sẽ làm sai dữ liệu request.
+Before modifying the cost engine, classify the variance. If usage quantities match but the invoice includes an account-level discount, altering the token cost formula will corrupt request-level data.
 
-## 4. Bản đồ đối soát từ request đến invoice
+## 4. Reconciliation Map from Request to Invoice
 
 ~~~mermaid
 flowchart TD
@@ -92,41 +92,41 @@ flowchart TD
     M --> N["Reconciled cost report"]
 ~~~
 
-Đối soát có hai tầng:
+Reconciliation has two layers:
 
-1. **Usage reconciliation:** ứng dụng quan sát bao nhiêu usage, provider ghi nhận bao nhiêu usage?
-2. **Amount reconciliation:** với usage/rate và commercial adjustments đó, số tiền estimate khác invoice bao nhiêu?
+1. **Usage reconciliation:** how much usage did the application observe versus how much usage did the provider record?
+2. **Amount reconciliation:** given that usage/rate and commercial adjustments, how much does the estimated amount differ from the invoice?
 
-Nếu chỉ so hai tổng tiền, không thể biết chênh lệch đến từ usage thiếu, rate sai, discount, tax hay khoản phí không thuộc request.
+If you only compare two dollar totals, you cannot tell whether the gap comes from missing usage, wrong rates, discounts, taxes, or non-request charges.
 
-## 5. Chọn phạm vi so sánh trước khi tính variance
+## 5. Align Scope Before Computing Variance
 
-Một so sánh hợp lệ phải có cùng:
+A valid comparison must align:
 
-- Provider/account/project hoặc billing profile.
-- Billing period và timezone/cutoff.
-- Service/SKU/model/region khi có thể.
-- Unit và usage type.
-- Currency và cơ sở gross/net.
-- Phạm vi discount, credit, tax và commitment.
+- Provider/account/project or billing profile.
+- Billing period and timezone/cutoff.
+- Service/SKU/model/region where available.
+- Unit and usage type.
+- Currency and gross/net basis.
+- Scope of discounts, credits, taxes, and commitments.
 
-Không so application estimate chỉ gồm token usage với invoice net gồm compute, tax và support fee rồi kết luận model estimate thấp. Hãy tạo một bridge để giải thích các lớp chi phí.
+Do not compare an application estimate containing only token usage against a net invoice containing compute, tax, and support fees and conclude that the model estimate is too low. Build a bridge to explain each cost layer.
 
-### Ba tổng số nên báo cáo
+### Three Totals to Report
 
-| Tổng số | Nội dung |
+| Total | Contents |
 |---|---|
-| Application estimated gross | Tổng usage app quan sát × rate catalog, trước invoice-level adjustments |
-| Provider billed gross usage | Gross usage charges theo billing export/invoice lines trước discount/tax nếu nguồn cho phép |
-| Provider invoice net | Số tiền sau discount/credit/fees/tax theo định nghĩa invoice |
+| Application estimated gross | Sum of app-observed usage × catalog rate, before invoice-level adjustments |
+| Provider billed gross usage | Gross usage charges from billing export/invoice lines before discounts/taxes if supported by source |
+| Provider invoice net | Final amount after discounts/credits/fees/taxes per invoice definition |
 
-Tên cột phải phản ánh đúng nguồn. Nếu billing export đã net discount hoặc không có gross amount, ghi rõ semantics và không tự suy ra gross.
+Column names must reflect the source accurately. If a billing export is already net of discounts or lacks a gross amount, document the semantics and do not back-calculate gross arbitrarily.
 
-## 6. Chuẩn hóa billing export và invoice line
+## 6. Normalizing Billing Exports and Invoice Lines
 
-Mỗi provider có schema khác nhau. Hãy giữ raw source artifact có kiểm soát, sau đó chuyển từng line sang schema nội bộ.
+Every provider has a different schema. Retain the controlled raw source artifact, then map each line to an internal schema.
 
-Ví dụ normalized billing line:
+Example normalized billing line:
 
 ~~~yaml
 providerBillingLine:
@@ -165,135 +165,135 @@ providerBillingLine:
   billingCategory: usage
 ~~~
 
-Đây là schema minh họa. Một số export không có unit price, model, request ID hoặc breakdown discount/tax ở từng line. Cho phép các trường đó null và lưu completeness/source metadata; không điền bằng suy đoán.
+This schema is illustrative. Some exports omit unit price, model, request ID, or per-line discount/tax breakdowns. Allow those fields to be `null` and store completeness/source metadata; never fill them in by guessing.
 
-### Giữ nguyên raw source
+### Preserve the Raw Source
 
-Lưu các thông tin cần thiết để quay lại bản gốc:
+Store the metadata needed to trace back to the original file:
 
-- Provider, account/project và document/export ID.
-- Invoice number hoặc billing period.
+- Provider, account/project, and document/export ID.
+- Invoice number or billing period.
 - Row/line reference.
-- Import timestamp và file checksum.
+- Import timestamp and file checksum.
 - Parser/schema version.
-- Currency và timezone gốc.
+- Original currency and timezone.
 
-Raw billing export có thể chứa account identifiers và thông tin thương mại. Giới hạn quyền truy cập, mã hóa và retention theo chính sách tổ chức.
+Raw billing exports can contain account identifiers and sensitive commercial terms. Restrict access, encrypt, and enforce retention according to organizational policy.
 
-## 7. Chuẩn hóa application estimate để so sánh
+## 7. Normalizing Application Estimates for Comparison
 
-Application estimate cần giữ chi tiết tương đương ở mức có thể:
+Application estimates should retain comparable detail whenever possible:
 
-| Dimension | Trường |
+| Dimension | Fields |
 |---|---|
-| Ownership | requestId, taskId, caseId, attemptId, runId, tenant |
+| Ownership | `requestId`, `taskId`, `caseId`, `attemptId`, `runId`, `tenant` |
 | Operation | model call, embedding, vector query, tool, judge |
 | Resource | provider, SKU/model, region, service tier |
-| Usage | quantity, unit, usage type, occurredAt |
-| Pricing | priceVersion, rateId, unit price, currency |
+| Usage | quantity, unit, usage type, `occurredAt` |
+| Pricing | `priceVersion`, `rateId`, unit price, currency |
 | Amount | gross estimate, precision, estimate status |
 | Evidence | provider request ID, trace ID, usage source |
 
-Không gộp mọi model calls trong request thành một record không có call ID. Một request có thể gọi nhiều model, nhiều tier hoặc fallback provider. Mỗi billable operation nên có usage event riêng.
+Do not collapse all model calls in a request into a single record without call IDs. One request can invoke multiple models, multiple tiers, or a fallback provider. Each billable operation should have its own usage event.
 
-### Estimate phải có status
+### Estimates Must Have a Status
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| complete | Đã thu đủ usage cần thiết cho các operation được hỗ trợ |
-| partial | Một số operation/usage chưa có dữ liệu hoặc chưa có giá |
-| estimated | Có một phần usage do client ước lượng, chưa có provider confirmation |
-| unpriced | Có usage nhưng không tìm được rate |
-| unknown | Không xác định được usage semantics hoặc amount |
+| `complete` | Collected all required usage for supported operations |
+| `partial` | Some operations/usage lack data or pricing |
+| `estimated` | Some usage estimated client-side without provider confirmation |
+| `unpriced` | Usage exists, no matching rate found |
+| `unknown` | Usage semantics or amount cannot be determined |
 
-Đừng đưa partial hoặc unknown vào tổng estimate đầy đủ mà không gắn nhãn.
+Do not roll `partial` or `unknown` items into a complete estimate total without explicit labeling.
 
-## 8. Xác định billing period và timezone
+## 8. Determining Billing Periods and Timezones
 
-Application thường ghi timestamp UTC cho request; invoice có thể dùng billing timezone hoặc cutoff riêng. Hai mốc cần phân biệt:
+Applications usually log request timestamps in UTC; invoices may use a specific billing timezone or cutoff. Two timestamps must be distinguished:
 
-- occurredAt: hoạt động phát sinh ở ứng dụng/provider.
-- billingPeriod: kỳ provider phân bổ usage và charge vào invoice.
+- `occurredAt`: when the activity happened in the application/provider.
+- `billingPeriod`: the period into which the provider buckets usage and charges on the invoice.
 
-Không tự giả định billing period luôn là tháng UTC từ ngày đầu đến ngày cuối. Provider có thể dùng account timezone, daily aggregation, invoice anniversary hoặc delayed settlement.
+Do not assume the billing period is always a calendar UTC month from the first to the last day. Providers may use account timezones, daily aggregation, invoice anniversary dates, or delayed settlement.
 
-### Quy tắc thực hành
+### Practical Rules
 
-1. Giữ timestamp UTC của application usage.
-2. Giữ nguyên billing period và timezone do provider cung cấp.
-3. Lưu invoiceDate, servicePeriodStart, servicePeriodEnd riêng.
-4. Ghi nhận late-arriving events và adjustment lines.
-5. Không ép usage event vào kỳ theo receivedAt nếu provider dùng occurredAt hoặc service period khác.
+1. Keep UTC timestamps on application usage.
+2. Preserve the billing period and timezone supplied by the provider.
+3. Store `invoiceDate`, `servicePeriodStart`, and `servicePeriodEnd` separately.
+4. Record late-arriving events and adjustment lines.
+5. Do not force a usage event into a period by `receivedAt` when the provider uses `occurredAt` or another service period.
 
-Một request lúc 23:59 theo giờ Việt Nam có thể thuộc ngày UTC trước đó. Chỉ dùng timezone của billing account khi tổng hợp invoice; không sửa timestamp gốc.
+A request at 23:59 Vietnam time may fall on the previous UTC day. Apply the billing account timezone only when aggregating for invoice matching; never alter the original timestamp.
 
-## 9. Những trường hợp usage phía ứng dụng bị thiếu
+## 9. Cases Where Application-Side Usage Is Missing
 
-Application usage capture có thể bỏ sót chi phí trong các tình huống:
+Application usage capture can miss costs in scenarios such as:
 
-- App timeout trong khi provider tiếp tục xử lý.
-- Client đóng kết nối khi streaming chưa kết thúc.
-- Process crash trước khi persist usage metadata.
-- Retry được thực hiện ở SDK, gateway hoặc provider mà app không nhìn thấy từng attempt.
-- Batch job được gửi async và kết quả usage đến muộn.
-- Fallback hoặc secondary model được gọi ở tầng proxy.
-- Provider tính phí cho input processing dù response cuối không được trả về.
-- Embedding/re-index chạy bởi worker hoặc pipeline khác.
+- App timeout while the provider continues processing.
+- Client closes the connection before streaming finishes.
+- Process crashes before persisting usage metadata.
+- Retries performed in the SDK, gateway, or provider that the app does not observe individually.
+- Async batch jobs where usage results arrive later.
+- Fallback or secondary models invoked at the proxy layer.
+- Provider charges for input processing even when no final response is returned.
+- Embeddings/re-indexing executed by another worker or pipeline.
 
-### Cách giảm thiếu hụt
+### How to Reduce Capture Gaps
 
-- Persist provider request ID và operation start event trước khi gọi provider.
-- Ghi trạng thái started, completed, failed, timed_out, usage_pending.
-- Dùng outbox/event persistence để giảm nguy cơ mất usage khi process crash.
-- Reconcile định kỳ với provider usage/billing API.
-- Đối chiếu tổng usage theo SKU/project/time bucket.
-- Giữ estimate chưa hoàn chỉnh ở trạng thái partial cho tới khi có dữ liệu.
+- Persist the provider request ID and operation start event before calling the provider.
+- Record statuses: `started`, `completed`, `failed`, `timed_out`, `usage_pending`.
+- Use outbox/event persistence to reduce the risk of losing usage on process crashes.
+- Reconcile periodically against the provider usage/billing API.
+- Cross-check total usage by SKU/project/time bucket.
+- Keep incomplete estimates in `partial` status until data arrives.
 
-Không giả định mọi timeout đều bị tính phí hoặc không bị tính phí. Provider usage/billing là bằng chứng xác nhận.
+Do not assume every timeout is billed or not billed. Provider usage/billing is the authoritative proof.
 
-## 10. Ghép application events với provider records
+## 10. Matching Application Events with Provider Records
 
-Độ chính xác của attribution phụ thuộc các khóa có sẵn.
+Attribution accuracy depends on available keys.
 
-| Phương pháp ghép | Độ tin cậy thường gặp | Điều kiện |
+| Matching method | Typical confidence | Condition |
 |---|---|---|
-| Provider request ID | Cao | Cùng ID được lưu ở app và provider export |
-| Batch/job ID | Cao đến trung bình | Provider export có batch ID, app giữ mapping item |
-| Resource/project tag | Trung bình | Tài nguyên hoặc request được gắn tag ổn định |
-| SKU + region + time bucket | Thấp đến trung bình | Có thể chỉ ghép aggregate, không xác định request |
-| Tổng invoice / tổng application estimate | Thấp cho attribution | Chỉ so được tổng trong cùng scope |
+| Provider request ID | High | Same ID stored in app and provider export |
+| Batch/job ID | High to medium | Provider export has batch ID, app keeps item mapping |
+| Resource/project tag | Medium | Resources or requests carry stable tags |
+| SKU + region + time bucket | Low to medium | May only match in aggregate, cannot identify individual requests |
+| Total invoice / total app estimate | Low for attribution | Can only compare totals within the same scope |
 
-Không ép một billing line tổng hợp thành danh sách request cụ thể. Nếu chỉ có project/SKU/day aggregate, kết quả attribution đúng là project-level hoặc day-level.
+Do not force an aggregate billing line onto a list of individual requests. If only project/SKU/day aggregates exist, the proper attribution level is project-level or day-level.
 
-### Matching confidence
+### Matching Confidence
 
-Mỗi match nên ghi:
+Each match should record:
 
-- matchMethod: provider_request_id, batch_id, resource_tag, aggregate_bucket hoặc manual.
-- confidence: direct, strong, aggregate, weak, unmatched.
-- matchedDimensions: provider, project, SKU, region, period, unit.
-- unmatchedReason: thiếu request ID, unit mismatch, time window mismatch...
-- reviewStatus: pending, accepted, rejected.
+- `matchMethod`: `provider_request_id`, `batch_id`, `resource_tag`, `aggregate_bucket`, or `manual`.
+- `confidence`: `direct`, `strong`, `aggregate`, `weak`, `unmatched`.
+- `matchedDimensions`: provider, project, SKU, region, period, unit.
+- `unmatchedReason`: missing request ID, unit mismatch, time window mismatch, etc.
+- `reviewStatus`: `pending`, `accepted`, `rejected`.
 
-Confidence là chất lượng bằng chứng ghép, không phải xác suất thống kê trừ khi có mô hình được hiệu chuẩn riêng.
+Confidence reflects the strength of the matching evidence, not a statistical probability unless a dedicated calibrated model is used.
 
-## 11. Khi nào không thể phân bổ invoice về từng request?
+## 11. When Can an Invoice Not Be Attributed to Individual Requests?
 
-Một invoice line có thể tổng hợp 4 triệu tokens cho model X trong cả tháng. Nếu provider không cung cấp request-level usage, app có thể có 3,9 triệu tokens đã quan sát. Chênh lệch 100.000 tokens chưa thể gán chính xác cho một request nào.
+An invoice line might aggregate 4 million tokens for model X over an entire month. If the provider does not supply request-level usage, the app might have 3.9 million observed tokens. The 100,000-token difference cannot be pinpointed to any specific request.
 
-Trong trường hợp này:
+In this case:
 
-1. Ghi usage variance ở scope SKU/project/billing period.
-2. Kiểm tra app usage capture có bỏ sót provider calls hay không.
-3. Nếu cần showback, phân bổ phần variance theo một policy được công bố.
-4. Gắn nhãn phần được phân bổ là allocated, không phải direct actual.
-5. Giữ nguyên aggregate invoice line để audit.
+1. Record the usage variance at the SKU/project/billing period scope.
+2. Check whether app usage capture is missing provider calls.
+3. If showback is needed, allocate the variance using a published policy.
+4. Label the allocated portion `allocated`, not `direct actual`.
+5. Keep the raw aggregate invoice line intact for auditing.
 
-Các policy phân bổ có thể dựa trên usage observed, token share, request count, tenant resource share hoặc workload units. Chọn policy theo cost driver phù hợp. Không dùng request count cho mọi dịch vụ nếu cost chủ yếu phụ thuộc token/compute/storage.
+Allocation policies can be based on observed usage, token share, request count, tenant resource share, or workload units. Choose the policy matching the actual cost driver. Do not use request count for every service if costs depend primarily on tokens, compute, or storage.
 
-## 12. Bảng variance: đo chênh lệch có ý nghĩa
+## 12. Variance Table: Measuring Meaningful Differences
 
-Với cùng scope và currency:
+Within the same scope and currency:
 
 \[
 \Delta C = C_{\mathrm{provider}} - C_{\mathrm{application}}
@@ -307,30 +307,30 @@ Relative variance:
 {C_{\mathrm{application}}} \times 100\%
 \]
 
-Nếu application estimate bằng 0, không chia cho 0; hiển thị variance tuyệt đối và trạng thái not_applicable cho percentage.
+If the application estimate is 0, never divide by 0; display the absolute variance and a `not_applicable` status for the percentage.
 
-Đừng chỉ hiển thị variance tổng. Cần breakdown theo:
+Do not display only a single total variance. Break it down by:
 
 - Provider/SKU/model/region.
-- Usage type và unit.
-- Project/tenant nếu attribution đủ tin cậy.
+- Usage type and unit.
+- Project/tenant if attribution is sufficiently reliable.
 - Billing period.
 - Variance category.
 - Match confidence.
 
-### Ví dụ phân loại nhanh
+### Quick Classification Examples
 
-| Kết quả | Khả năng cần kiểm tra |
+| Outcome | Likely cause to check |
 |---|---|
-| Provider usage > app usage, rate giống nhau | Missing events, retry/async, usage semantics |
-| Usage bằng nhau, provider gross > estimate | Rate, tier, minimum fee hoặc SKU mapping |
-| Gross gần bằng, invoice net thấp hơn | Discount/credit |
-| Invoice net cao hơn gross estimate | Tax, fee, shared resource hoặc adjustment |
-| Tổng tháng đúng nhưng ngày lệch | Timezone, late arrival, billing cutoff |
-| Một project lệch, project khác bù lại | Mapping account/project/tenant hoặc cross-project resource |
-## 13. Phân rã variance thành usage và rate
+| Provider usage > app usage, same rate | Missing events, retries/async, usage semantics |
+| Same usage, provider gross > estimate | Rate, tier, minimum fee, or SKU mapping |
+| Gross nearly equal, invoice net lower | Discounts/credits |
+| Invoice net higher than gross estimate | Taxes, fees, shared resources, or adjustments |
+| Monthly total matches but daily totals differ | Timezones, late arrivals, billing cutoffs |
+| One project over, another project under | Account/project/tenant mapping or cross-project resources |
+## 13. Decomposing Variance into Usage and Rate
 
-Khi application và provider dùng cùng đơn vị, cùng scope và cùng gross basis, có thể tách chênh lệch:
+When the application and provider share the same unit, scope, and gross basis, the difference can be decomposed:
 
 \[
 C_{\mathrm{app}} = Q_{\mathrm{app}} \times P_{\mathrm{app}}
@@ -340,7 +340,7 @@ C_{\mathrm{app}} = Q_{\mathrm{app}} \times P_{\mathrm{app}}
 C_{\mathrm{provider}} = Q_{\mathrm{provider}} \times P_{\mathrm{provider}}
 \]
 
-Một phép phân rã:
+One decomposition:
 
 \[
 \Delta C =
@@ -348,29 +348,29 @@ Một phép phân rã:
 +Q_{\mathrm{provider}}(P_{\mathrm{provider}}-P_{\mathrm{app}})
 \]
 
-Thành phần đầu là usage variance được định giá theo app rate; thành phần sau là rate variance trên provider quantity. Cách phân rã này có tính phụ thuộc thứ tự. Có thể dùng một thứ tự khác, nhưng phải thống nhất và ghi trong report.
+The first term is usage variance valued at the app rate; the second term is rate variance over provider quantity. This decomposition is order-dependent. Another ordering may be used, provided it is consistent and documented in the report.
 
-Nếu đơn vị, SKU hoặc service tier khác nhau, không áp dụng công thức trực tiếp. Trước hết phải normalize về cùng billable unit và scope. Nếu không thể normalize, phân loại là mapping/unit variance.
+If units, SKUs, or service tiers differ, do not apply the formula directly. Normalize to the same billable unit and scope first. If normalization is impossible, classify it as a mapping/unit variance.
 
-### Ví dụ
+### Example
 
-Application ghi nhận 10 triệu input tokens với rate 2 USD/1M, nên estimate là 20 USD. Provider ghi nhận 10,2 triệu tokens ở cùng rate:
+The application records 10 million input tokens at 2 USD/1M, giving an estimate of 20 USD. The provider records 10.2 million tokens at the same rate:
 
-- Usage variance: (10,2M - 10M) × 2 / 1M = 0,40 USD.
+- Usage variance: (10.2M - 10M) × 2 / 1M = 0.40 USD.
 - Rate variance: 0 USD.
-- Provider gross: 20,40 USD.
+- Provider gross: 20.40 USD.
 
-Nếu provider quantity vẫn là 10,2M nhưng rate thực tế là 2,10 USD/1M:
+If provider quantity remains 10.2M while the actual rate is 2.10 USD/1M:
 
-- Usage variance: 0,40 USD.
-- Rate variance: 10,2M × (2,10 - 2,00) / 1M = 1,02 USD.
-- Provider gross: 21,42 USD.
+- Usage variance: 0.40 USD.
+- Rate variance: 10.2M × (2.10 - 2.00) / 1M = 1.02 USD.
+- Provider gross: 21.42 USD.
 
-Phân rã này giúp xác định có cần sửa usage capture hay price catalog.
+This decomposition clarifies whether to fix usage capture or update the price catalog.
 
-## 14. Tách gross usage khỏi invoice net
+## 14. Separating Gross Usage from Invoice Net
 
-Invoice net thường bao gồm nhiều lớp:
+Invoice net typically includes multiple layers:
 
 \[
 C_{\mathrm{invoice\ net}} =
@@ -382,63 +382,63 @@ C_{\mathrm{gross\ usage}}
 + A_{\mathrm{adjustments}}
 \]
 
-Các dấu và tên component phải khớp semantics của provider. Một số invoice ghi discount thành số âm, một số ghi thành khoản giảm riêng. Không cộng/trừ lần nữa nếu amount line đã là net.
+Signs and component names must match the provider's semantics. Some invoices express discounts as negative numbers, while others list them as separate deduction items. Do not add or subtract them a second time if the line amount is already net.
 
-### Invoice bridge
+### Invoice Bridge
 
-| Bước | Khoản | Ý nghĩa |
+| Step | Line item | Meaning |
 |---|---|---|
-| 1 | Application estimated gross | Usage app × rate catalog |
-| 2 | Usage/rate variance | Chênh lệch so với provider gross usage |
-| 3 | Provider gross usage | Gross charges theo provider |
-| 4 | Discounts/credits | Giảm trừ cấp SKU/project/account |
-| 5 | Fees/commitment/minimum | Khoản cố định hoặc thương mại |
-| 6 | Tax/FX | Thuế và chuyển đổi tiền tệ theo invoice |
-| 7 | Invoice net | Số tiền cuối cùng theo định nghĩa invoice |
+| 1 | Application estimated gross | App usage × catalog rate |
+| 2 | Usage/rate variance | Difference versus provider gross usage |
+| 3 | Provider gross usage | Gross charges per provider |
+| 4 | Discounts/credits | SKU/project/account-level reductions |
+| 5 | Fees/commitments/minimums | Fixed or commercial charges |
+| 6 | Tax/FX | Taxes and currency conversion per invoice |
+| 7 | Invoice net | Final amount per invoice definition |
 
-Nếu invoice có support subscription, reserved capacity hoặc fixed fee, không phân bổ vào token rate. Giữ thành fixed/shared charge và chọn allocation policy riêng.
+If the invoice includes support subscriptions, reserved capacity, or fixed fees, do not fold them into token rates. Keep them as fixed/shared charges with a separate allocation policy.
 
-## 15. Ví dụ đầy đủ: estimate khác invoice vì nhiều nguyên nhân
+## 15. Complete Example: Estimate Differs from Invoice for Multiple Reasons
 
-Giả sử ứng dụng ước lượng cho một billing period:
+Suppose the application estimates for a billing period:
 
-| Dịch vụ | Application usage | Rate | Estimate |
+| Service | Application usage | Rate | Estimate |
 |---|---:|---:|---:|
-| Chat input | 12,0M tokens | 2,00 USD / 1M | 24,00 USD |
-| Chat output | 1,5M tokens | 8,00 USD / 1M | 12,00 USD |
-| Embedding | 2,0M tokens | 0,10 USD / 1M | 0,20 USD |
-| Vector query | 80.000 operations | 0,0002 USD | 16,00 USD |
-| Tool API | 5.000 calls | 0,001 USD | 5,00 USD |
-| **Tổng** | | | **57,20 USD** |
+| Chat input | 12.0M tokens | 2.00 USD / 1M | 24.00 USD |
+| Chat output | 1.5M tokens | 8.00 USD / 1M | 12.00 USD |
+| Embedding | 2.0M tokens | 0.10 USD / 1M | 0.20 USD |
+| Vector query | 80,000 operations | 0.0002 USD | 16.00 USD |
+| Tool API | 5,000 calls | 0.001 USD | 5.00 USD |
+| **Total** | | | **57.20 USD** |
 
-Provider billing export ghi nhận:
+The provider billing export records:
 
-| Dịch vụ | Provider usage | Rate | Provider gross |
+| Service | Provider usage | Rate | Provider gross |
 |---|---:|---:|---:|
-| Chat input | 12,3M tokens | 2,00 USD / 1M | 24,60 USD |
-| Chat output | 1,55M tokens | 8,00 USD / 1M | 12,40 USD |
-| Embedding | 2,0M tokens | 0,10 USD / 1M | 0,20 USD |
-| Vector query | 82.000 operations | 0,0002 USD | 16,40 USD |
-| Tool API | 5.100 calls | 0,001 USD | 5,10 USD |
-| **Tổng** | | | **58,70 USD** |
+| Chat input | 12.3M tokens | 2.00 USD / 1M | 24.60 USD |
+| Chat output | 1.55M tokens | 8.00 USD / 1M | 12.40 USD |
+| Embedding | 2.0M tokens | 0.10 USD / 1M | 0.20 USD |
+| Vector query | 82,000 operations | 0.0002 USD | 16.40 USD |
+| Tool API | 5,100 calls | 0.001 USD | 5.10 USD |
+| **Total** | | | **58.70 USD** |
 
-Usage/rate variance là 1,50 USD:
+The usage/rate variance is 1.50 USD:
 
-- Chat input: +0,60 USD.
-- Chat output: +0,40 USD.
+- Chat input: +0.60 USD.
+- Chat output: +0.40 USD.
 - Embedding: 0 USD.
-- Vector query: +0,40 USD.
-- Tool API: +0,10 USD.
+- Vector query: +0.40 USD.
+- Tool API: +0.10 USD.
 
-Invoice sau đó ghi:
+The invoice later states:
 
-| Khoản | Amount |
+| Line item | Amount |
 |---|---:|
-| Provider gross usage | 58,70 USD |
-| Account discount | -2,00 USD |
-| Promotional credit | -0,50 USD |
-| Tax 10% trên 56,20 USD | +5,62 USD |
-| **Invoice net** | **61,82 USD** |
+| Provider gross usage | 58.70 USD |
+| Account discount | -2.00 USD |
+| Promotional credit | -0.50 USD |
+| 10% tax on 56.20 USD | +5.62 USD |
+| **Invoice net** | **61.82 USD** |
 
 Bridge:
 
@@ -446,50 +446,50 @@ Bridge:
 57.20 + 1.50 - 2.00 - 0.50 + 5.62 = 61.82\ \mathrm{USD}
 \]
 
-Application estimate thấp hơn invoice net 4,62 USD. Nhưng chỉ 1,50 USD là usage/rate variance; 3,12 USD còn lại đến từ discount/credit/tax bridge so với gross estimate. Không nên sửa token pricing để bù khoản thuế hoặc discount cấp account.
+The application estimate is 4.62 USD lower than the invoice net. Yet only 1.50 USD is usage/rate variance; the remaining 3.12 USD comes from the discount/credit/tax bridge relative to the gross estimate. Do not tweak token pricing to absorb account-level taxes or discounts.
 
-Các số liệu và đơn giá trong ví dụ hoàn toàn giả định, dùng để minh họa cách phân loại variance; không phải bảng giá của nhà cung cấp.
+The numbers and unit prices in this example are purely hypothetical to illustrate variance classification; they are not provider pricing.
 
-## 16. Nhận diện các loại invoice line
+## 16. Recognizing Invoice Line Categories
 
-Billing export có thể chứa nhiều category. Chuẩn hóa category trước khi tính:
+Billing exports can contain multiple categories. Normalize categories before calculating:
 
-| Category | Ví dụ | Xử lý |
+| Category | Example | Handling |
 |---|---|---|
-| Usage | Token, embedding, vector query, API call | So với usage events |
-| Fixed subscription | Support plan, reserved capacity, base fee | Shared/fixed cost |
-| Discount | Volume discount, contract discount | Adjustment giảm |
-| Credit | Promotional/committed credit | Credit balance/adjustment |
+| Usage | Tokens, embeddings, vector queries, API calls | Compare against usage events |
+| Fixed subscription | Support plans, reserved capacity, base fees | Shared/fixed cost |
+| Discount | Volume discounts, contract discounts | Reduction adjustment |
+| Credit | Promotional/committed credits | Credit balance/adjustment |
 | Tax | VAT/GST/sales tax | Financial layer |
-| Refund/credit memo | Hoàn tiền hoặc điều chỉnh kỳ trước | Adjustment có reference |
-| Overage | Vượt quota/commitment | Usage hoặc surcharge tùy contract |
-| Unclassified | SKU chưa nhận diện | Quarantine để review |
+| Refund/credit memo | Refunds or prior-period adjustments | Referenced adjustment |
+| Overage | Quota/commitment overages | Usage or surcharge per contract |
+| Unclassified | Unrecognized SKU | Quarantine for review |
 
-Không bỏ dòng lạ chỉ vì không map được về model. Một khoản phí chưa nhận diện cần xuất hiện trong report dưới dạng unclassified/unattributed, kèm owner xử lý.
+Never drop an unfamiliar line simply because it does not map to a model. Any unrecognized charge must appear in reports as `unclassified`/`unattributed` with an assigned owner.
 
-## 17. Ingest billing export an toàn và có thể chạy lại
+## 17. Safe and Rerunnable Billing Export Ingestion
 
-Billing exports thường được tải định kỳ hoặc nhận từ object storage/API. Ingestion cần idempotent để import lại file không nhân đôi cost.
+Billing exports are typically downloaded periodically or received from object storage/APIs. Ingestion must be idempotent so re-importing a file never duplicates costs.
 
-### Các bước ingestion
+### Ingestion Steps
 
-1. Lưu raw file/response vào vùng staging có kiểm soát.
-2. Tính checksum và ghi source document ID.
-3. Xác định schema/version của provider export.
-4. Parse và validate currency, period, SKU, unit, quantity, amount.
-5. Chuẩn hóa về provider billing line.
-6. Dedupe theo provider line ID hoặc composite key được xác định.
-7. Ghi line mới và revision/correction riêng.
-8. Gửi record không hợp lệ vào quarantine.
-9. Ghi import report: rows read, accepted, rejected, duplicates, corrected.
+1. Save the raw file/response into controlled staging.
+2. Compute the checksum and record the source document ID.
+3. Identify the schema/version of the provider export.
+4. Parse and validate currency, period, SKU, unit, quantity, and amount.
+5. Normalize to provider billing lines.
+6. Deduplicate by provider line ID or a defined composite key.
+7. Write new lines and revisions/corrections separately.
+8. Send invalid records to quarantine.
+9. Write an import report: `rowsRead`, `accepted`, `rejected`, `duplicates`, `corrected`.
 
-### Idempotency key
+### Idempotency Key
 
-Ưu tiên provider line ID ổn định. Nếu không có, tạo composite key từ source document, row identity, account, SKU, period, quantity và amount theo schema. Không dùng riêng amount làm khóa vì nhiều lines có thể có cùng giá trị.
+Prefer a stable provider line ID. If unavailable, construct a composite key from source document, row identity, account, SKU, period, quantity, and amount according to schema. Never use `amount` alone as a key, since many lines can share the same value.
 
-Nếu provider gửi file điều chỉnh thay thế file cũ, phải nhận diện document revision và quy tắc replace/correction. Không cộng cả bản cũ và bản thay thế như hai khoản mới.
+If a provider sends a revised file replacing an earlier file, detect the document revision and apply replace/correction rules. Do not sum both the old file and the replacement file as two new charges.
 
-### Import report
+### Import Report
 
 ~~~yaml
 billingImport:
@@ -508,37 +508,37 @@ billingImport:
   status: partial
 ~~~
 
-Checksum và số liệu trong ví dụ chỉ minh họa cấu trúc. Nếu một phần row bị reject, import status phải phản ánh partial thay vì báo complete.
+The checksum and numbers in this example only illustrate the structure. If any rows are rejected, the import status must reflect `partial` instead of reporting `complete`.
 
-## 18. Quản lý late-arriving usage và invoice adjustments
+## 18. Managing Late-Arriving Usage and Invoice Adjustments
 
-Provider có thể cập nhật usage sau khi request kết thúc hoặc phát hành credit memo ở kỳ sau. Vì vậy, reconciliation cần hỗ trợ trạng thái mở và revision.
+Providers may update usage after a request completes or issue a credit memo in the following period. Therefore, reconciliation needs open states and revisions.
 
-### Các trạng thái gợi ý
+### Suggested Statuses
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| pending | Chưa đủ provider data hoặc invoice |
-| matched | Usage/amount khớp trong tolerance |
-| variance_open | Có chênh lệch chưa phân loại |
-| explained | Chênh lệch đã có nguyên nhân và bằng chứng |
-| adjusted | Đã ghi adjustment/revision |
-| closed | Kỳ được chốt theo policy |
+| `pending` | Insufficient provider data or invoice |
+| `matched` | Usage/amount matches within tolerance |
+| `variance_open` | Unclassified variance exists |
+| `explained` | Variance has an identified cause and evidence |
+| `adjusted` | Adjustment/revision recorded |
+| `closed` | Period closed per policy |
 
-Không xóa variance khi kỳ đã close. Nếu provider phát hành adjustment sau đó, mở một reconciliation revision mới liên kết kỳ gốc.
+Never erase variances once a period is closed. If a provider issues a subsequent adjustment, open a new reconciliation revision linked to the original period.
 
-### Cutoff và grace period
+### Cutoffs and Grace Periods
 
-Đặt grace period để chờ usage export/invoice hoàn tất trước khi chốt. Ví dụ:
+Set a grace period to wait for usage exports/invoices to settle before closing. For example:
 
-- Daily usage report: tạm chốt sau 48 giờ.
-- Monthly invoice: chốt sau khi invoice và adjustment window đã hoàn tất.
+- Daily usage reports: provisionally closed after 48 hours.
+- Monthly invoices: closed after the invoice and adjustment window have completed.
 
-Các khoảng thời gian này chỉ là policy ví dụ. Chọn theo độ trễ thực tế của provider. Báo cáo trước cutoff cần mang nhãn provisional.
+These timeframes are only example policies. Choose them based on actual provider latency. Reports generated before the cutoff must carry a `provisional` label.
 
-## 19. Reconciliation ledger và audit trail
+## 19. Reconciliation Ledger and Audit Trail
 
-Một reconciliation item nên giữ quan hệ tới cả estimate và provider line:
+A reconciliation item should maintain links to both the estimate and the provider line:
 
 ~~~yaml
 reconciliationItem:
@@ -569,36 +569,36 @@ reconciliationItem:
     method: aggregate_bucket
     confidence: aggregate
   status: explained
-  explanation: Provider ghi nhận thêm usage chưa có request mapping.
+  explanation: Provider recorded additional usage without request mapping.
   reviewedBy: finance-ops
   reviewedAt: 2026-12-03T09:00:00Z
 ~~~
 
-Đây là schema minh họa. Không đưa thông tin cá nhân hoặc credential vào explanation. Có thể dùng owner/team alias và link đến hệ thống chứng từ có phân quyền.
+This schema is illustrative. Do not include personal data or credentials in `explanation`. Use owner/team aliases and links to an access-controlled document system.
 
-### Audit trail phải trả lời
+### What the Audit Trail Must Answer
 
-- Ai import và ai review?
-- Dữ liệu nguồn nào được sử dụng?
-- Parser và matching rule version nào chạy?
-- Estimate được tính bằng rate/calculation version nào?
-- Variance ban đầu là bao nhiêu?
-- Adjustment nào đã được thêm, ai phê duyệt và vì sao?
-- Kỳ nào đã được chốt, có revision sau chốt hay không?
+- Who imported and who reviewed?
+- Which source data was used?
+- Which parser and matching rule versions ran?
+- Which rate/calculation version computed the estimate?
+- What was the initial variance?
+- Which adjustments were added, who approved them, and why?
+- Which period was closed, and were there any post-close revisions?
 
-## 20. Tolerance và ngưỡng variance
+## 20. Tolerances and Variance Thresholds
 
-Không phải mọi chênh lệch nhỏ đều cần điều tra thủ công. Nhưng tolerance phải dựa trên đơn vị, mức tiền và risk.
+Not every tiny discrepancy warrants manual investigation. However, tolerances must reflect units, dollar amounts, and risk.
 
-Có thể định nghĩa:
+You can define:
 
-- Absolute tolerance: số tiền chênh lệch tối đa.
-- Relative tolerance: phần trăm chênh lệch so với estimate/provider amount.
-- Quantity tolerance: usage delta tối đa theo unit.
-- Timing tolerance: chấp nhận late usage trong grace period.
-- Attribution tolerance: mức độ match cần có trước khi phân bổ.
+- Absolute tolerance: maximum monetary difference.
+- Relative tolerance: percentage difference relative to the estimate/provider amount.
+- Quantity tolerance: maximum usage delta by unit.
+- Timing tolerance: accepting late usage within the grace period.
+- Attribution tolerance: minimum match strength required before allocating.
 
-Ví dụ policy:
+Example policy:
 
 ~~~yaml
 reconciliationPolicy:
@@ -614,67 +614,67 @@ reconciliationPolicy:
       - batch_item_mapping
 ~~~
 
-Đây là policy minh họa. Không áp dụng một ngưỡng tiền nhỏ cho mọi tenant/service nếu volume và rủi ro khác nhau. Với khoản thuế, credit hoặc fixed fee, dùng category-specific rules.
+This policy is illustrative. Do not apply a single small monetary threshold to every tenant/service when volumes and risks differ. For taxes, credits, or fixed fees, use category-specific rules.
 
-### Đừng dùng tolerance để che lỗi hệ thống
+### Do Not Use Tolerances to Hide Systemic Bugs
 
-Nếu 5% provider usage luôn thiếu do SDK retry không được ghi nhận, variance dưới ngưỡng có thể vẫn tích lũy thành khoản lớn. Theo dõi trend theo ngày/kỳ và số lượng unmatched events, không chỉ đóng từng line dưới tolerance.
+If 5% of provider usage is consistently missing due to unrecorded SDK retries, per-line variances below a small threshold can still accumulate into a large sum. Track daily/periodic trends and unmatched event counts rather than blindly closing every line below tolerance.
 
-## 21. Phân bổ shared cost sau khi đối soát
+## 21. Allocating Shared Costs After Reconciliation
 
-Invoice có thể chứa fixed fee, storage, support plan, cluster capacity hoặc observability platform dùng chung. Các khoản này không có một request cụ thể gây ra.
+Invoices may include fixed fees, storage, support plans, cluster capacity, or shared observability platforms. These charges are not caused by a single specific request.
 
-Một số driver:
+Some drivers:
 
-| Shared cost | Allocation driver phù hợp |
+| Shared cost | Appropriate allocation driver |
 |---|---|
-| Vector storage | GB-month hoặc vectors/tenant |
-| Dedicated compute | CPU/GPU hours hoặc reserved capacity share |
-| Shared cluster | Query/read/write units hoặc workload share |
-| Observability ingest | Span/log bytes hoặc service share |
-| Support plan | Theo project/contract hoặc phân bổ cố định |
-| Network egress | GB transfer theo tenant/service |
+| Vector storage | GB-month or vectors/tenant |
+| Dedicated compute | CPU/GPU hours or reserved capacity share |
+| Shared cluster | Query/read/write units or workload share |
+| Observability ingest | Span/log bytes or service share |
+| Support plan | By project/contract or fixed split |
+| Network egress | GB transferred by tenant/service |
 
-Allocation cần ghi policy version, kỳ, denominator và source. Khi tenant mới được thêm hoặc dữ liệu lịch sử thay đổi, không âm thầm sửa các kỳ đã chốt; tạo restatement nếu policy cho phép.
+Allocations must record the policy version, period, denominator, and source. When a new tenant is added or historical data changes, never silently alter closed periods; create a restatement if policy allows.
 
-### Direct, matched aggregate và allocated
+### Direct, Matched Aggregate, and Allocated
 
-Giữ ba loại attribution riêng:
+Keep three attribution types separate:
 
-- `direct`: provider line ghép được với request/provider request ID.
-- `aggregate`: ghép được ở project/SKU/period nhưng không có request-level mapping.
-- `allocated`: chi phí dùng chung được phân bổ theo policy.
+- `direct`: provider line matched to a request/provider request ID.
+- `aggregate`: matched at project/SKU/period level without request-level mapping.
+- `allocated`: shared costs distributed by policy.
 
-Không cộng chúng vào cùng một cột mà không có nhãn. Một report có thể hiển thị tổng cost theo tenant, nhưng cần cho người đọc biết phần nào direct và phần nào allocated.
-## 22. Quy trình reconciliation theo từng kỳ
+Do not sum them into one column without labels. A report can show total cost per tenant, provided readers can see how much is direct versus allocated.
+## 22. Period-by-Period Reconciliation Workflow
 
-Một quy trình có thể chạy hàng ngày ở mức provisional và chạy lại khi invoice được phát hành:
+A workflow can run daily as provisional and rerun once the invoice is issued:
 
-1. Chọn provider account/project và billing period.
-2. Chờ provider export đến cutoff/grace period đã định nghĩa.
-3. Import application usage/cost events và provider billing lines.
-4. Chuẩn hóa dimensions, units, timestamps và currencies.
-5. Ghép trực tiếp theo provider request ID/batch ID khi có.
-6. Ghép aggregate theo SKU, project, region, usage type và period.
-7. So usage quantities trước, amount sau.
-8. Phân loại usage/rate/unit/timing/discount/credit/tax/FX/shared variance.
-9. Ghi adjustment và review các khoản vượt tolerance.
-10. Publish report provisional hoặc closed cùng source/version metadata.
+1. Select provider account/project and billing period.
+2. Wait for provider exports up to the defined cutoff/grace period.
+3. Import application usage/cost events and provider billing lines.
+4. Normalize dimensions, units, timestamps, and currencies.
+5. Match directly by provider request ID/batch ID when present.
+6. Match in aggregate by SKU, project, region, usage type, and period.
+7. Compare usage quantities first, amounts second.
+8. Classify usage/rate/unit/timing/discount/credit/tax/FX/shared variances.
+9. Record adjustments and review items exceeding tolerance.
+10. Publish provisional or closed reports with source/version metadata.
 
-### Không bắt đầu bằng invoice total
+### Do Not Start with the Invoice Total
 
-Hãy đối chiếu từ chi tiết lên tổng:
+Reconcile from the details up to the total:
 
-- Usage quantity theo SKU/unit.
+- Usage quantity by SKU/unit.
 - Gross usage amount.
 - Commercial adjustments.
-- Invoice net và tax.
+- Invoice net and taxes.
 
-Nếu tổng không khớp, drill-down theo category. Điều này giảm nguy cơ một khoản credit lớn che mất usage event bị thiếu ở một model.
+If totals disagree, drill down by category. This reduces the risk of a large credit masking missing usage events on a model.
 
-## 23. Pseudocode cho matching và reconciliation
+## 23. Pseudocode for Matching and Reconciliation
 
-Ví dụ quy trình tổng quát:
+General workflow example:
 
 ~~~text
 for each providerBillingLine:
@@ -699,203 +699,203 @@ for each providerBillingLine:
   persist reconciliation item and source references
 ~~~
 
-Đây là pseudocode. Hệ thống thật cần xử lý partial matches, một provider line bao phủ nhiều app events, một app event được chia thành nhiều provider lines, late events, corrections và duplicated source documents.
+This is pseudocode. A real system must handle partial matches, a single provider line spanning multiple app events, a single app event split across multiple provider lines, late events, corrections, and duplicate source documents.
 
-### Matching cardinality
+### Matching Cardinality
 
-Không mặc định quan hệ luôn là một-một:
+Do not assume the relationship is always one-to-one:
 
-- Một app request có thể tạo nhiều provider calls.
-- Một provider batch line có thể đại diện nhiều items.
-- Một invoice line có thể tổng hợp nhiều ngày hoặc nhiều project.
-- Một app event có thể có nhiều adjustment lines.
+- One app request can produce multiple provider calls.
+- One provider batch line can represent multiple items.
+- One invoice line can aggregate multiple days or multiple projects.
+- One app event can have multiple adjustment lines.
 
-Thiết kế matching table dạng many-to-many khi nguồn dữ liệu yêu cầu. Lưu allocated quantity/amount và quy tắc phân bổ; tổng phân bổ phải bằng lượng/amount của parent line trong tolerance.
+Design a many-to-many matching table when the data sources require it. Store allocated quantities/amounts and allocation rules; the sum of allocations must equal the parent line's quantity/amount within tolerance.
 
-## 24. Kiểm tra tính đầy đủ và chất lượng dữ liệu
+## 24. Data Completeness and Quality Checks
 
-Trước khi chốt report, kiểm tra:
+Before finalizing a report, verify:
 
-| Kiểm tra | Phát hiện |
+| Check | Detects |
 |---|---|
-| Source coverage | Thiếu file hoặc billing account |
-| Period coverage | Thiếu ngày/giờ trong kỳ |
-| SKU coverage | SKU mới chưa được map |
-| Unit consistency | Token/item/GB/GiB bị nhầm |
-| Currency consistency | Cộng nhiều currency mà chưa quy đổi |
-| Duplicate lines | Import lặp hoặc file revision bị cộng hai lần |
-| Negative quantities | Credit/refund bị hiểu sai thành usage âm |
-| Missing price | Không có unit rate hoặc amount |
-| Unmatched usage | App/provider không ghép được |
-| Unexplained variance | Có delta chưa phân loại |
-| Invoice completeness | Chưa có tax/credit/final invoice lines |
+| Source coverage | Missing files or billing accounts |
+| Period coverage | Missing days/hours within the period |
+| SKU coverage | New unmapped SKUs |
+| Unit consistency | Confused tokens/items/GB/GiB |
+| Currency consistency | Summing multiple currencies without conversion |
+| Duplicate lines | Repeated imports or revision files double-counted |
+| Negative quantities | Credits/refunds misinterpreted as negative usage |
+| Missing price | Missing unit rate or amount |
+| Unmatched usage | Unpaired app/provider records |
+| Unexplained variance | Unclassified deltas |
+| Invoice completeness | Missing tax/credit/final invoice lines |
 
-### Negative amount không nhất thiết là lỗi
+### Negative Amounts Are Not Necessarily Errors
 
-Credit memo, refund và adjustment có thể có amount âm. Đừng áp validation quantity/amount >= 0 cho mọi invoice category. Validate theo billing category và semantics của provider.
+Credit memos, refunds, and adjustments can carry negative amounts. Do not enforce `quantity/amount >= 0` validation across every invoice category. Validate according to billing category and provider semantics.
 
-## 25. Đối soát khi provider không cung cấp request-level usage
+## 25. Reconciling When Providers Do Not Supply Request-Level Usage
 
-Nhiều dịch vụ chỉ cung cấp usage aggregate. Khi đó, mục tiêu là chứng minh tổng usage/cost ở đúng scope, không tạo mapping giả.
+Many services provide only aggregate usage. In that case, the goal is to prove total usage/cost at the right scope rather than fabricating mappings.
 
-Ví dụ provider chỉ cung cấp:
+For example, the provider supplies only:
 
-- Model X, project A, region global, tháng 11: 12,3M input tokens.
-- Model X, project A, region global, tháng 11: 1,55M output tokens.
+- Model X, project A, region global, November: 12.3M input tokens.
+- Model X, project A, region global, November: 1.55M output tokens.
 
-Application có thể tổng hợp usage theo cùng dimensions:
+The application can aggregate usage over the same dimensions:
 
-- 12,0M input tokens.
-- 1,50M output tokens.
+- 12.0M input tokens.
+- 1.50M output tokens.
 
-Có thể kết luận app capture thiếu 0,3M input và 0,05M output trong scope tháng đó, nếu unit/semantics/time window khớp. Không thể kết luận request cụ thể nào thiếu usage.
+You can conclude that app capture missed 0.3M input and 0.05M output tokens in that monthly scope, provided units, semantics, and time windows align. You cannot conclude which specific requests lacked usage.
 
-### Điều tra aggregate variance
+### Investigating Aggregate Variance
 
-1. Chia theo ngày để xác định ngày bắt đầu lệch.
-2. Chia theo model/SKU/region/service tier.
-3. Kiểm tra retries, streaming disconnects và SDK-level retry.
-4. Kiểm tra worker/background jobs ngoài HTTP request.
-5. Kiểm tra provider proxy/gateway hoặc deployment alias.
-6. Kiểm tra app event persistence và late arrivals.
-7. Ghi phần còn lại là unattributed nếu không đủ evidence.
+1. Break down by day to pinpoint when divergence started.
+2. Break down by model/SKU/region/service tier.
+3. Check retries, streaming disconnects, and SDK-level retries.
+4. Check worker/background jobs outside HTTP requests.
+5. Check provider proxies/gateways or deployment aliases.
+6. Check app event persistence and late arrivals.
+7. Mark any remainder as `unattributed` if evidence is insufficient.
 
-Nếu cần chargeback request-level, phân bổ aggregate variance theo policy. Báo cáo phải cho biết đó là allocation, không phải provider direct match.
+If request-level chargeback is required, allocate the aggregate variance by policy. The report must state that it is an allocation, not a direct provider match.
 
-## 26. Xử lý account-level discount và commitment
+## 26. Handling Account-Level Discounts and Commitments
 
-Discount có thể không gắn với một SKU cụ thể. Ví dụ provider áp dụng committed spend discount trên toàn account hoặc cấp credit vào cuối tháng.
+Discounts might not tie to a specific SKU. For example, a provider may apply an account-wide committed-spend discount or issue end-of-month credits.
 
-Tách:
+Separate:
 
-- Public/list rate estimate.
-- Contract rate theo SKU/service.
-- Account-level discount.
-- Commitment fee hoặc unused commitment.
-- Credit balance/credit memo.
+- Public/list rate estimates.
+- Contract rates per SKU/service.
+- Account-level discounts.
+- Commitment fees or unused commitments.
+- Credit balances/credit memos.
 - Net invoice.
 
-Nếu hợp đồng đã có discounted unit rate, dùng contract rate trong provider gross estimate và không trừ lại discount lần nữa. Nếu discount chỉ xuất hiện ở invoice tổng, giữ thành adjustment cấp account và phân bổ riêng nếu business cần showback.
+If the contract already provides discounted unit rates, use contract rates in the provider gross estimate and do not subtract the discount again. If the discount appears only on the invoice total, keep it as an account-level adjustment and allocate it separately if the business needs showback.
 
-### Unused commitment
+### Unused Commitments
 
-Committed spend có thể tạo chi phí cố định dù usage thấp hơn cam kết. Phần unused commitment không phải token usage của một request. Ghi thành fixed commercial cost, sau đó phân bổ theo project/tenant policy nếu cần.
+Committed spend can create a fixed cost even when usage falls below the commitment. Unused commitment is not token usage for any request. Record it as a fixed commercial cost, then allocate it according to project/tenant policy if needed.
 
-## 27. Report cho kỹ thuật và tài chính
+## 27. Technical and Financial Reports
 
-Hai nhóm cần góc nhìn khác nhau nhưng phải dùng cùng ledger và source references.
+The two teams need different views but must rely on the same ledger and source references.
 
-| Báo cáo kỹ thuật | Báo cáo tài chính/FinOps |
+| Technical report | Finance/FinOps report |
 |---|---|
-| Usage observed vs provider usage | Invoice gross/net |
-| Cost per request/case/run | Actual spend theo account/project |
+| Observed usage vs. provider usage | Invoice gross/net |
+| Cost per request/case/run | Actual spend by account/project |
 | Cost by model/operation | Cost by SKU/service/region |
 | Missing usage events | Unattributed invoice lines |
-| Retry/streaming/tool variance | Discount, credit, tax, fees |
+| Retry/streaming/tool variance | Discounts, credits, taxes, fees |
 | Cost per successful task | Budget, commitment, variance to forecast |
 | Estimate confidence | Reconciliation status and approval |
 
-### Những chỉ số nên theo dõi
+### Metrics to Monitor
 
 - Application estimate / provider gross ratio.
-- Usage capture coverage theo provider/SKU/unit.
+- Usage capture coverage by provider/SKU/unit.
 - Unmatched billing amount.
 - Unpriced usage amount.
-- Variance absolute và relative.
-- Variance theo category.
+- Absolute and relative variance.
+- Variance by category.
 - Late-arriving usage volume.
 - Duplicate/rejected billing rows.
-- Tỷ lệ cost direct / aggregate / allocated.
-- Số ngày từ billing period end đến close.
+- Ratio of direct / aggregate / allocated costs.
+- Days from billing period end to close.
 
-Đừng chỉ theo dõi tổng variance %. Một tỷ lệ nhỏ trên account lớn có thể là khoản tiền đáng kể; một tỷ lệ cao trên dịch vụ nhỏ có thể chỉ là rounding hoặc minimum fee.
+Do not monitor only total variance %. A small percentage on a large account can represent substantial money; a high percentage on a tiny service might simply be rounding or a minimum fee.
 
-## 28. Bảo vệ dữ liệu và phân quyền trong reconciliation
+## 28. Data Protection and Access Control in Reconciliation
 
-Billing exports có thể chứa account ID, project, contract SKU, negotiated rate, invoice number và thông tin thương mại nhạy cảm.
+Billing exports can contain account IDs, projects, contract SKUs, negotiated rates, invoice numbers, and sensitive commercial terms.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ người có quyền FinOps/Finance mới đọc invoice và negotiated rates.
-- Kỹ sư có thể xem normalized usage/variance đã được giới hạn theo project.
-- Không đưa API keys, payment credentials hoặc raw request payload vào billing ledger.
-- Giữ raw invoice/export ở storage có encryption, access logging và retention phù hợp.
-- Tách PII/customer identity khỏi billing identifiers nếu không cần.
-- Audit mọi lần export report, điều chỉnh và phê duyệt kỳ.
+- Only users with FinOps/Finance permissions may read invoices and negotiated rates.
+- Engineers can view normalized usage/variances scoped to their projects.
+- Do not store API keys, payment credentials, or raw request payloads in the billing ledger.
+- Store raw invoices/exports in storage with encryption, access logging, and appropriate retention.
+- Separate PII/customer identities from billing identifiers when unnecessary.
+- Audit all report exports, adjustments, and period approvals.
 
-Không cần đưa prompt/completion vào reconciliation. Provider request ID, SKU, quantity, time bucket và cost owner thường đủ để ghép usage.
+Prompts/completions do not belong in reconciliation. Provider request ID, SKU, quantity, time bucket, and cost owner are usually enough to match usage.
 
-## 29. Bài thực hành: đối soát một tháng usage Spring AI
+## 29. Practice Exercise: Reconciling One Month of Spring AI Usage
 
-Chuẩn bị dữ liệu tổng hợp:
+Prepare synthetic data:
 
-- Application usage events cho chat input/output, embedding, vector query và tool calls.
-- Application estimate dùng price catalog có version.
-- Provider billing export theo project/SKU/region/period.
-- Invoice có discount, credit, tax và một fixed fee.
-- Một số event timeout, retry hoặc đến muộn.
+- Application usage events for chat input/output, embeddings, vector queries, and tool calls.
+- Application estimates using a versioned price catalog.
+- Provider billing export by project/SKU/region/period.
+- An invoice with discounts, credits, taxes, and a fixed fee.
+- Several events that timed out, retried, or arrived late.
 
-Thực hiện:
+Steps:
 
-1. Import raw billing export với checksum và idempotency key.
-2. Chuẩn hóa application usage và provider lines.
-3. Ghép request-level bằng provider request ID khi có.
-4. Ghép aggregate theo project/SKU/region/unit/period khi không có request ID.
-5. Kiểm tra usage quantity trước khi so amount.
-6. Tính gross usage variance và phân loại usage/rate/unit variance.
-7. Tạo invoice bridge cho discount, credit, fixed fee và tax.
-8. Đánh dấu unpriced/unmatched/allocated lines.
-9. Chạy import lần hai và xác nhận không duplicate.
-10. Nhập một correction/credit memo và tạo reconciliation revision.
-11. Chốt report provisional rồi closed sau grace period.
-12. Xuất hai view: kỹ thuật (cost per task/model) và tài chính (invoice by account/SKU).
+1. Import the raw billing export with checksum and idempotency key.
+2. Normalize application usage and provider lines.
+3. Match at the request level using provider request ID where available.
+4. Match in aggregate by project/SKU/region/unit/period when request IDs are absent.
+5. Verify usage quantities before comparing amounts.
+6. Calculate gross usage variance and classify usage/rate/unit variances.
+7. Build an invoice bridge for discounts, credits, fixed fees, and taxes.
+8. Flag unpriced/unmatched/allocated lines.
+9. Run the import a second time and verify no duplicates are created.
+10. Enter a correction/credit memo and create a reconciliation revision.
+11. Close the report provisionally, then close it after the grace period.
+12. Export two views: technical (cost per task/model) and financial (invoice by account/SKU).
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Application estimate 100 USD, invoice net 95 USD. Có thể kết luận app tính thừa 5 USD không?
+**Question 1:** Application estimate is 100 USD, invoice net is 95 USD. Can we conclude the app overestimated by 5 USD?
 
-Chưa. Invoice net có thể đã trừ discount/credit hoặc chưa gồm một khoản estimate phân bổ. So sánh application gross với provider gross trước, sau đó mới bridge commercial adjustments.
+Not yet. Invoice net may already deduct discounts/credits or exclude an allocated item. Compare application gross to provider gross first, then bridge commercial adjustments.
 
-**Câu 2:** Provider billing export chỉ có usage theo SKU/tháng. Có thể phân bổ chính xác cho từng request không?
+**Question 2:** The provider billing export only provides usage by SKU/month. Can it be attributed accurately to individual requests?
 
-Không. Chỉ có thể đối soát ở aggregate scope; request-level allocation cần policy và phải được gắn nhãn allocated.
+No. You can only reconcile at aggregate scope; request-level allocation requires a policy and must be labeled `allocated`.
 
-**Câu 3:** Request timeout trước khi nhận usage metadata. Có thể bỏ request khỏi cost report không?
+**Question 3:** A request timed out before receiving usage metadata. Can we exclude the request from cost reporting?
 
-Không nên bỏ. Ghi operation và provider request ID/status, đánh dấu usage pending/partial rồi đối chiếu provider usage/billing.
+No. Record the operation and provider request ID/status, mark usage as `pending`/`partial`, and reconcile against provider usage/billing.
 
-**Câu 4:** Invoice có một dòng discount cấp account. Có nên trừ đều discount vào từng model call?
+**Question 4:** The invoice has an account-level discount line. Should we subtract the discount evenly from every model call?
 
-Chỉ khi tổ chức định nghĩa allocation policy. Discount gốc vẫn là adjustment cấp account; phần chia cho request là allocated.
+Only if the organization defines an allocation policy. The original discount remains an account-level adjustment; the per-request share is `allocated`.
 
-**Câu 5:** Import lại cùng billing export có được cộng lại amount không?
+**Question 5:** Should re-importing the same billing export add the amounts again?
 
-Không. Ingestion phải idempotent theo provider line/document revision; import lại cùng source không được tạo charge duplicate.
+No. Ingestion must be idempotent by provider line/document revision; re-importing the same source must never create duplicate charges.
 
-## 30. Checklist trước khi chốt reconciliation
+## 30. Pre-Close Reconciliation Checklist
 
-- [ ] Phân biệt application estimate, provider usage export, billing export và invoice.
-- [ ] So sánh cùng account/project, billing period, SKU, region, unit, currency và gross/net basis.
-- [ ] Giữ raw source reference, checksum, parser version và import timestamp.
-- [ ] Ingestion idempotent; duplicate/revision được nhận diện.
-- [ ] Application usage có provider request ID/call ID khi nguồn cung cấp.
-- [ ] Usage event late/timeout/streaming/batch có status riêng.
-- [ ] Provider lines được normalize; field thiếu để null thay vì đoán.
-- [ ] Usage variance được tính trước amount variance.
-- [ ] Rate variance chỉ tính sau khi unit/scope khớp.
-- [ ] Discount, credit, commitment, fixed fee, tax và FX được tách riêng.
-- [ ] Shared cost có allocation policy/version/denominator.
-- [ ] Direct, aggregate, allocated và unmatched được phân biệt.
-- [ ] Matching confidence phản ánh chất lượng bằng chứng.
-- [ ] Tolerance theo amount, quantity, timing và category được định nghĩa.
-- [ ] Unpriced/unmatched variance được hiển thị, không đổi thành zero.
-- [ ] Correction/credit memo tạo revision, không ghi đè lịch sử.
-- [ ] Invoice net được đối chiếu với invoice document và period.
-- [ ] Báo cáo provisional/closed được phân biệt.
-- [ ] Có audit actor, source, rule version, explanation và approval.
-- [ ] Báo cáo kỹ thuật và tài chính dùng chung nguồn reconciliation.
+- [ ] Distinguishes application estimates, provider usage exports, billing exports, and invoices.
+- [ ] Compares matching account/project, billing period, SKU, region, unit, currency, and gross/net basis.
+- [ ] Retains raw source reference, checksum, parser version, and import timestamp.
+- [ ] Ingestion is idempotent; duplicates/revisions are detected.
+- [ ] Application usage captures provider request ID/call ID when supplied by the source.
+- [ ] Late/timeout/streaming/batch usage events have explicit statuses.
+- [ ] Provider lines are normalized; missing fields stay `null` rather than guessed.
+- [ ] Usage variance is calculated before amount variance.
+- [ ] Rate variance is calculated only after unit/scope alignment.
+- [ ] Discounts, credits, commitments, fixed fees, taxes, and FX are separated.
+- [ ] Shared costs have a defined allocation policy/version/denominator.
+- [ ] `direct`, `aggregate`, `allocated`, and `unmatched` are distinguished.
+- [ ] Matching confidence reflects evidence quality.
+- [ ] Tolerances by amount, quantity, timing, and category are defined.
+- [ ] Unpriced/unmatched variances are surfaced, never turned into zero.
+- [ ] Corrections/credit memos create revisions without overwriting history.
+- [ ] Invoice net is reconciled against the invoice document and period.
+- [ ] Provisional and closed reports are distinguished.
+- [ ] Audit trail includes actor, source, rule version, explanation, and approval.
+- [ ] Technical and financial reports share the same reconciliation source.
 
-### Tài liệu tham khảo để triển khai
+### Implementation Reference Resources
 
 - OpenCost Specification: https://opencost.io/docs/specification/
 - FinOps Framework: https://www.finops.org/framework/
@@ -903,4 +903,4 @@ Không. Ingestion phải idempotent theo provider line/document revision; import
 - OpenTelemetry GenAI semantic conventions: https://opentelemetry.io/docs/specs/semconv/gen-ai/
 - Spring AI Observability: https://docs.spring.io/spring-ai/reference/observability/
 
-**Kết luận:** application estimate giúp giải thích chi phí ở cấp request và pipeline; provider billing/invoice xác nhận usage và số tiền ở phạm vi mà nhà cung cấp hỗ trợ. Hãy đối chiếu usage trước, amount sau; tách gross usage khỏi discount, credit, tax và fixed fees; chỉ ghép request khi có bằng chứng. Với dữ liệu aggregate hoặc shared, ghi rõ allocation và confidence. Cách làm này giúp cost report vừa hữu ích cho kỹ thuật vừa có thể audit và đối soát với tài chính.
+**Conclusion:** application estimates help explain costs at the request and pipeline levels; provider billing/invoices confirm usage and monetary amounts at the granularity the provider supports. Reconcile usage first and amounts second; separate gross usage from discounts, credits, taxes, and fixed fees; and match to individual requests only when evidence supports it. For aggregate or shared data, explicitly mark allocations and confidence. This makes cost reports both actionable for engineering and auditable for finance.

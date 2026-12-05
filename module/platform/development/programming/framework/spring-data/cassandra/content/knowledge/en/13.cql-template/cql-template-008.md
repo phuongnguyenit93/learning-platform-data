@@ -1,62 +1,62 @@
-# RowMapper, ResultSetExtractor và trích xuất kết quả
+# RowMapper, ResultSetExtractor, and Result Extraction
 
-## 1. Vì sao cần tự trích xuất kết quả CQL?
+## 1. Why Extract CQL Results Manually?
 
-Với **Spring Data Cassandra**, hai cách truy cập dữ liệu thường gặp là repository và `CassandraTemplate`: chúng sử dụng metadata entity để ánh xạ các hàng Cassandra sang đối tượng Java. Tuy nhiên, có những truy vấn không phù hợp để trả về một entity đầy đủ:
+With **Spring Data Cassandra**, two common data-access approaches are repositories and `CassandraTemplate`: they rely on entity metadata to map Cassandra rows into Java objects. However, some queries do not fit returning a full entity:
 
-- API chỉ cần ba cột của một bảng có nhiều thuộc tính.
-- Một tác vụ báo cáo muốn **tính tổng, đếm và nhóm** kết quả trong phạm vi một partition.
-- Một câu CQL trả về cấu trúc khác entity, ví dụ bảng tổng hợp hoặc một DTO chỉ đọc.
-- Ứng dụng cần kiểm soát cách xử lý `null`, `decimal`, `timestamp`, hoặc muốn giảm chi phí khởi tạo các entity không cần thiết.
+- An API only needs three columns from a table with many attributes.
+- A reporting job wants to **sum, count, and group** results within a single partition.
+- A CQL query returns a non-entity shape, such as a summary table or a read-only DTO.
+- The application needs control over handling `null`, `decimal`, or `timestamp`, or wants to avoid instantiating unnecessary entity objects.
 
-Khi đó, **`CqlTemplate`** cung cấp lớp truy cập CQL tương đối thấp của Spring Data Cassandra; **`RowMapper<T>`** và **`ResultSetExtractor<T>`** là hai chiến lược trích xuất kết quả thường dùng.
+In those cases, **`CqlTemplate`** provides Spring Data Cassandra's relatively low-level CQL access layer; **`RowMapper<T>`** and **`ResultSetExtractor<T>`** are two commonly used result-extraction strategies.
 
-Mục tiêu bài học:
+Lesson goals:
 
-1. Phân biệt `CqlTemplate`, `CassandraTemplate` và `CqlSession` của Java Driver.
-2. Dùng `RowMapper` để chuyển từng `Row` của driver thành DTO có kiểu.
-3. Dùng `ResultSetExtractor` để chuyển **cả tập kết quả** thành một giá trị tổng hợp.
-4. Hiểu `ResultSet` Cassandra khác với JDBC, nhất là khi kết quả được phân trang.
-5. Dùng CQL có bind parameters, partition key, giới hạn kết quả và consistency level phù hợp.
-6. Tránh mất dữ liệu do chuyển kiểu, tải toàn bộ kết quả vào bộ nhớ hoặc tổng hợp dữ liệu phân tán không kiểm soát.
+1. Distinguish `CqlTemplate`, `CassandraTemplate`, and the Java Driver's `CqlSession`.
+2. Use `RowMapper` to convert each driver `Row` into a typed DTO.
+3. Use `ResultSetExtractor` to convert **the entire result set** into an aggregated value.
+4. Understand how Cassandra's `ResultSet` differs from JDBC, especially when results are paginated.
+5. Use CQL with bound parameters, partition keys, result limits, and appropriate consistency levels.
+6. Avoid data loss from type conversions, loading entire result sets into memory, or uncontrolled distributed aggregations.
 
-Bài thuộc chương **CQL và CqlTemplate** của module `SPRING_DATA_CASSANDRA`. Ví dụ dùng Spring Boot 3.x, Spring Data Cassandra 4.x và Java Driver 4.x để minh họa; khi dùng phiên bản khác cần đối chiếu đúng chữ ký API đang có.
+This lesson belongs to the **CQL and CqlTemplate** chapter of the `SPRING_DATA_CASSANDRA` module. Examples use Spring Boot 3.x, Spring Data Cassandra 4.x, and Java Driver 4.x for illustration; when using other versions, verify the exact available API signatures.
 
-> **Ranh giới quan trọng:** `RowMapper` và `ResultSetExtractor` quyết định **Java xử lý kết quả như thế nào**. Chúng không thay đổi cách Cassandra chọn replica theo partition key, không bảo đảm một truy vấn quét nhiều partition trở nên nhanh và không thay thế thiết kế bảng theo truy vấn.
+> **Important boundary:** `RowMapper` and `ResultSetExtractor` govern **how Java processes results**. They do not alter how Cassandra selects replicas by partition key, do not guarantee a multi-partition scan becomes fast, and do not replace query-driven table design.
 
-## 2. Vị trí của CqlTemplate trong kiến trúc
+## 2. Where CqlTemplate Fits in the Architecture
 
 ```mermaid
 flowchart TD
-    A["Service / API"] --> B{"Cách truy cập"}
+    A["Service / API"] --> B{"Access approach"}
     B --> C["CassandraRepository / CassandraTemplate"]
     B --> D["CqlTemplate"]
     B --> E["CqlSession / Java Driver"]
-    C --> F["Mapping metadata / converter"]
-    D --> G["RowMapper: từng Row → DTO"]
-    D --> H["ResultSetExtractor: ResultSet → kết quả tổng hợp"]
+    C --> F["Mapping metadata / converters"]
+    D --> G["RowMapper: each Row → DTO"]
+    D --> H["ResultSetExtractor: ResultSet → aggregated result"]
     E --> I["Prepared / BoundStatement"]
     G --> E
     H --> E
     F --> E
-    I --> J["Coordinator Cassandra"]
-    J --> K["Replica theo partition key và CL"]
+    I --> J["Cassandra Coordinator"]
+    J --> K["Replicas by partition key and CL"]
 ```
 
-Các lớp có trách nhiệm khác nhau:
+Different classes carry distinct responsibilities:
 
-| Thành phần | Chức năng | Khi nào phù hợp? |
+| Component | Function | When Appropriate? |
 | --- | --- | --- |
-| `CqlSession` | Phiên Java Driver để gửi CQL, chuẩn bị/bind statement và nhận `ResultSet`. | Cần kiểm soát driver API, execution profile, paging state hoặc truy vấn đặc thù. |
-| `CqlTemplate` | Cung cấp các thao tác CQL theo phong cách template, tích hợp exception handling của Spring Data. | Viết truy vấn CQL có DTO mapping hoặc extractor riêng, không cần entity converter. |
-| `RowMapper<T>` | Ánh xạ **một** `Row` thành **một** đối tượng kiểu `T`. | Danh sách DTO, projection thủ công, chuyển đổi cột có kiểm soát. |
-| `ResultSetExtractor<T>` | Xử lý **một** `ResultSet` và trả về một giá trị `T` tùy ý. | Tổng hợp nhỏ có giới hạn, kiểm tra trạng thái kết quả, cấu trúc đầu ra không phải một-dòng-một-đối-tượng. |
-| `CassandraTemplate` | API Spring Data có entity mapping và conversion. | `select`/`insert`/`update` theo đối tượng và metadata entity. |
-| `CassandraRepository` | Abstraction repository, CRUD và các phương thức query khai báo. | Truy cập dữ liệu ứng dụng theo entity và mẫu truy vấn ổn định. |
+| `CqlSession` | Java Driver session to send CQL, prepare/bind statements, and receive `ResultSet`. | Need control over driver APIs, execution profiles, paging state, or specialized queries. |
+| `CqlTemplate` | Provides template-style CQL operations integrated with Spring Data exception handling. | Writing CQL queries with DTO mapping or custom extractors, without needing entity converters. |
+| `RowMapper<T>` | Maps **one** `Row` into **one** object of type `T`. | DTO lists, manual projections, controlled column conversions. |
+| `ResultSetExtractor<T>` | Processes **one** `ResultSet` and returns an arbitrary value `T`. | Small bounded aggregations, inspecting result status, non-row-for-row output shapes. |
+| `CassandraTemplate` | Spring Data API with entity mapping and conversion. | `select`/`insert`/`update` using objects and entity metadata. |
+| `CassandraRepository` | Repository abstraction, CRUD, and declarative query methods. | Entity-based application data access with stable query patterns. |
 
-**Đừng nhầm tên:** `CqlTemplate` trong Spring Data Cassandra sử dụng **CQL**, không phải `JdbcTemplate`. Hai thư viện có các interface trùng ý tưởng như `RowMapper` nhưng **khác package, khác kiểu `Row` và `ResultSet`**.
+**Do not confuse names:** `CqlTemplate` in Spring Data Cassandra uses **CQL**, not `JdbcTemplate`. Both libraries have conceptually parallel interfaces like `RowMapper`, yet **they belong to different packages and use different `Row` and `ResultSet` types**.
 
-Các import thường gặp với Java Driver 4.x:
+Common imports with Java Driver 4.x:
 
 ```java
 import org.springframework.data.cassandra.core.cql.CqlTemplate;
@@ -68,16 +68,16 @@ import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.cql.ResultSet;
 ```
 
-Không dùng `java.sql.ResultSet` hoặc `org.springframework.jdbc.core.RowMapper` trong đoạn mã Cassandra này.
+Do not use `java.sql.ResultSet` or `org.springframework.jdbc.core.RowMapper` in this Cassandra code.
 
-## 3. Một bảng mẫu theo truy vấn
+## 3. A Query-Driven Sample Table
 
-Giả sử sản phẩm cần hiển thị **các hoạt động gần nhất của một tài khoản theo ngày**, đồng thời có một màn hình thống kê nhỏ cho đúng ngày đó.
+Suppose a product needs to display **an account's latest activities by day**, along with a small statistics view for that same day.
 
-Trong một lab Cassandra một node tại data center `dc1`, tạo:
+In a single-node Cassandra lab in data center `dc1`, create:
 
 ```sql
--- RF=1 chỉ dùng cho môi trường học một node.
+-- RF=1 is only for a single-node learning environment.
 CREATE KEYSPACE IF NOT EXISTS learning
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -99,13 +99,13 @@ CREATE TABLE IF NOT EXISTS learning.activity_by_account_day (
 );
 ```
 
-Đọc hai lớp khóa:
+Reading the two key layers:
 
-- **Partition key:** `(account_id, activity_day)`. Hai giá trị xác định một partition để coordinator tìm replica.
-- **Clustering columns:** `(occurred_at, activity_id)`. Chúng phân biệt và sắp xếp hàng **trong** partition; thời điểm mới hơn xuất hiện trước.
-- **Các cột dữ liệu:** `activity_type`, `amount`, `description`. Chúng không thể thay thế partition key trong truy vấn được định tuyến hiệu quả.
+- **Partition key:** `(account_id, activity_day)`. Both values identify a partition so the coordinator can locate replicas.
+- **Clustering columns:** `(occurred_at, activity_id)`. They distinguish and order rows **within** the partition; newer timestamps appear first.
+- **Data columns:** `activity_type`, `amount`, `description`. They cannot substitute for the partition key in efficiently routed queries.
 
-Tạo vài dòng dữ liệu mẫu:
+Insert a few sample rows:
 
 ```sql
 INSERT INTO learning.activity_by_account_day (
@@ -118,7 +118,7 @@ INSERT INTO learning.activity_by_account_day (
     22222222-2222-2222-2222-222222222222,
     'PURCHASE',
     125000.75,
-    'Thanh toán đơn hàng'
+    'Order payment'
 );
 
 INSERT INTO learning.activity_by_account_day (
@@ -130,7 +130,7 @@ INSERT INTO learning.activity_by_account_day (
     '2026-11-25T07:00:00Z',
     33333333-3333-3333-3333-333333333333,
     'LOGIN',
-    'Đăng nhập tài khoản'
+    'Account login'
 );
 
 INSERT INTO learning.activity_by_account_day (
@@ -143,13 +143,13 @@ INSERT INTO learning.activity_by_account_day (
     44444444-4444-4444-4444-444444444444,
     'PURCHASE',
     49999.25,
-    'Mua gói dịch vụ'
+    'Service package purchase'
 );
 ```
 
-Bản ghi `LOGIN` không có `amount` nên giá trị cột đó được đọc là `null`; nó **không tự động bằng 0**.
+The `LOGIN` record omits `amount`, so that column reads back as `null`; it **does not default to 0**.
 
-Câu truy vấn chính:
+Primary query:
 
 ```sql
 SELECT activity_id, occurred_at, activity_type, amount, description
@@ -159,11 +159,11 @@ WHERE account_id = 11111111-1111-1111-1111-111111111111
 LIMIT 100;
 ```
 
-Kỳ vọng có ba hàng trong một partition, theo thứ tự `08:00`, `07:00`, `06:00`. `LIMIT 100` đặt trần số hàng cho bài lab; ứng dụng vẫn phải định nghĩa số bản ghi tối đa và cách phân trang khi tải dữ liệu thực.
+Expect three rows in one partition, ordered `08:00`, `07:00`, `06:00`. `LIMIT 100` sets a row ceiling for the lab; production applications must still define maximum record counts and pagination under real traffic.
 
-## 4. Khởi tạo CqlTemplate và cấu hình kết nối
+## 4. Initializing CqlTemplate and Connection Configuration
 
-Với ứng dụng **Spring Boot 3.x** có dependency `spring-boot-starter-data-cassandra`, một cấu hình cơ bản là:
+In a **Spring Boot 3.x** application with the `spring-boot-starter-data-cassandra` dependency, a basic configuration is:
 
 ```yaml
 spring:
@@ -175,9 +175,9 @@ spring:
     schema-action: NONE
 ```
 
-`schema-action: NONE` thể hiện ý định dùng schema đã được tạo bằng CQL hoặc migration. Tên `dc1` phải trùng data center Cassandra thực tế công bố; ứng dụng chạy trong **cùng Docker network** với service Cassandra thường phải dùng hostname của service, không dùng `127.0.0.1` trỏ về container ứng dụng.
+`schema-action: NONE` signals intent to use a schema already created via CQL or migrations. The name `dc1` must match the datacenter actually advertised by Cassandra; an application running inside the **same Docker network** as the Cassandra service typically uses the service hostname rather than `127.0.0.1` pointing to the app container itself.
 
-`CqlTemplate` cần một `CqlSession` được quản lý vòng đời bởi Spring. Khi ứng dụng chưa có bean `CqlTemplate`, có thể khai báo:
+`CqlTemplate` needs a `CqlSession` whose lifecycle is managed by Spring. When the application does not already have a `CqlTemplate` bean, you can declare:
 
 ```java
 package com.example.activity.config;
@@ -198,31 +198,31 @@ public class CqlAccessConfig {
 }
 ```
 
-Nếu dự án đã có bean `CqlTemplate`, **không tạo thêm một bean trùng tên/vai trò**. Điều quan trọng là dùng lại `CqlSession` của ứng dụng thay vì khởi tạo một session mới cho mỗi truy vấn. Khi lựa chọn giữa Boot auto-configuration và Java configuration như `AbstractCassandraConfiguration`, cần thống nhất **một nguồn cấu hình session**.
+If the project already has a `CqlTemplate` bean, **do not create another bean with a duplicate name/role**. The critical rule is reusing the application's `CqlSession` rather than creating a new session per query. When choosing between Boot auto-configuration and Java configuration such as `AbstractCassandraConfiguration`, keep **a single source of session configuration**.
 
-`CqlTemplate` chủ yếu làm việc với CQL và các kiểu của driver. Nó **không tự dựa trên `@Table`/`@PrimaryKey`** để dựng DTO như `CassandraTemplate`. Vì vậy, khi trích xuất kết quả thủ công, code phải biết chính xác tên cột CQL và kiểu Java phù hợp.
+`CqlTemplate` works primarily with CQL and driver types. It **does not rely on `@Table`/`@PrimaryKey`** to build DTOs like `CassandraTemplate`. Thus, when extracting results manually, code must know the exact CQL column names and matching Java types.
 
-## 5. RowMapper: ánh xạ từng hàng thành một DTO
+## 5. RowMapper: Mapping Each Row to One DTO
 
-### 5.1. Hợp đồng của RowMapper
+### 5.1. The RowMapper Contract
 
-Về ý tưởng, `RowMapper<T>` có phương thức:
+Conceptually, `RowMapper<T>` defines:
 
 ```java
 T mapRow(Row row, int rowNum);
 ```
 
-Mỗi lần được gọi, mapper nhận:
+On each invocation, the mapper receives:
 
-- `row`: một `com.datastax.oss.driver.api.core.cql.Row` của Cassandra Driver.
-- `rowNum`: chỉ số hàng mà template đang xử lý. Đây là **thông tin trong lượt xử lý kết quả**, không phải primary key hay chỉ số lưu trữ bền vững.
-- Giá trị trả về: đối tượng `T` đại diện cho hàng đó.
+- `row`: a `com.datastax.oss.driver.api.core.cql.Row` from the Cassandra Driver.
+- `rowNum`: the row index currently processed by the template. This is **per-extraction iteration metadata**, not a primary key or persistent storage index.
+- Return value: an object `T` representing that row.
 
-`RowMapper` thường nên **không giữ trạng thái biến đổi giữa các lần gọi**. Nếu code chỉ đọc cột và tạo DTO mới, nó dễ tái sử dụng, dễ kiểm thử và không phụ thuộc thứ tự gọi của các thread khác nhau.
+A `RowMapper` should generally **hold no mutable state across calls**. When code simply reads columns and instantiates a fresh DTO, it stays reusable, easy to test, and independent of call order across threads.
 
-### 5.2. DTO không phụ thuộc entity mapping
+### 5.2. DTO Independent of Entity Mapping
 
-Vì truy vấn chỉ cần một số cột, dùng DTO Java 17:
+Because the query only needs a few columns, use a Java 17 DTO:
 
 ```java
 package com.example.activity.dto;
@@ -241,9 +241,9 @@ public record ActivityView(
 }
 ```
 
-DTO không cần `@Table`, `@PrimaryKey` hoặc các annotation mapping của Spring Data Cassandra; đây chỉ là hình dạng dữ liệu mà API cần trả về.
+The DTO needs no `@Table`, `@PrimaryKey`, or Spring Data Cassandra mapping annotations; it simply defines the shape the API returns.
 
-### 5.3. Triển khai RowMapper
+### 5.3. Implementing RowMapper
 
 ```java
 package com.example.activity.query;
@@ -268,19 +268,19 @@ public final class ActivityRowMapper implements RowMapper<ActivityView> {
 }
 ```
 
-Những điểm quan trọng:
+Key points:
 
-1. `getUuid` khớp CQL `uuid`; `getInstant` khớp `timestamp`; `getBigDecimal` khớp `decimal`.
-2. `row.isNull("amount")` phân biệt giá trị chưa có với số tiền bằng 0. Việc API trả `null`, bỏ field hay chuyển thành 0 cần hợp đồng nghiệp vụ riêng.
-3. DTO tạo mới mỗi lần; không lưu `Row` của driver vào cache hoặc trả trực tiếp cho controller.
-4. Mapper chỉ đọc đúng các cột trong `SELECT`. Nếu thêm một getter cho cột chưa được chọn, driver có thể báo lỗi tìm cột trong metadata của kết quả.
-5. `rowNum` không nên dùng làm ID hoặc cursor; thứ tự trong partition được định nghĩa bởi **clustering order**, còn phân trang được điều khiển bởi driver.
+1. `getUuid` matches CQL `uuid`; `getInstant` matches `timestamp`; `getBigDecimal` matches `decimal`.
+2. `row.isNull("amount")` distinguishes an absent value from an amount of 0. Whether the API returns `null`, omits the field, or defaults to 0 requires an explicit business contract.
+3. A fresh DTO is created every time; never cache driver `Row` instances or return them directly to controllers.
+4. The mapper only reads columns present in `SELECT`. Calling a getter for an unselected column can cause the driver to report a missing column in result metadata.
+5. Never use `rowNum` as an ID or cursor; ordering within a partition is defined by **clustering order**, and pagination is controlled by the driver.
 
-Nếu mỗi truy vấn đều cần mapping giống nhau, tách `ActivityRowMapper` thành một class tái sử dụng là hợp lý. Với DTO rất nhỏ, có thể dùng lambda `(row, rowNum) -> new ActivityView(...)`.
+If multiple queries share the exact same mapping, extracting `ActivityRowMapper` into a reusable class makes sense. For very small DTOs, a lambda `(row, rowNum) -> new ActivityView(...)` works cleanly.
 
-### 5.4. Dùng RowMapper với CqlTemplate
+### 5.4. Using RowMapper with CqlTemplate
 
-Một ví dụ truy vấn CQL **cố định để kiểm thử lab**:
+A **fixed CQL query example for lab testing**:
 
 ```java
 import java.util.List;
@@ -297,15 +297,15 @@ List<ActivityView> activity = cqlTemplate.query(
 );
 ```
 
-`CqlTemplate.query(...)` ở ví dụ này thực hiện truy vấn rồi áp dụng mapper cho từng hàng, trả về một `List<ActivityView>`. Với ba bản ghi mẫu, danh sách có ba DTO; trường `amount` của hoạt động `LOGIN` là `null`.
+`CqlTemplate.query(...)` here runs the query, applies the mapper to each row, and returns a `List<ActivityView>`. With the three sample rows, the list has three DTOs; the `LOGIN` activity's `amount` field is `null`.
 
-**Đừng ghép đầu vào người dùng trực tiếp vào chuỗi CQL.** Câu truy vấn chứa UUID/ngày cố định ở đây chỉ để người học kiểm thử mapper. Ở service thực tế, hãy dùng **prepared/bound statement** như phần tiếp theo.
+**Never concatenate user input directly into CQL strings.** The hardcoded UUID/date query here is only for testing the mapper in the lab. In production services, use **prepared/bound statements** as shown next.
 
-## 6. Truy vấn động an toàn với prepared statement
+## 6. Safe Dynamic Queries with Prepared Statements
 
-Cassandra tối ưu truy vấn khi có partition key. Với truy vấn danh sách theo ngày, hai tham số `account_id` và `activity_day` cần được bind theo kiểu, không nối chuỗi từ HTTP request.
+Cassandra optimizes queries when the partition key is provided. For daily list queries, both `account_id` and `activity_day` must be type-bound rather than concatenated from HTTP requests.
 
-Ví dụ repository CQL ở tầng thấp:
+Example low-level CQL repository:
 
 ```java
 package com.example.activity.query;
@@ -347,15 +347,15 @@ public class ActivityCqlQueryService {
 }
 ```
 
-Trong một ứng dụng Spring, hãy đăng ký class này bằng `@Service` hoặc một `@Bean` để có constructor injection; đoạn trên tập trung vào API truy vấn.
+In a Spring application, register this class with `@Service` or a `@Bean` for constructor injection; the snippet focuses on the query API.
 
-- `PreparedStatement` có thể tái sử dụng, trong khi mỗi lần gọi `bind(...)` tạo statement chứa các giá trị của request đó.
-- `LocalDate` là kiểu tương ứng với CQL `date`, `UUID` tương ứng `uuid`.
-- Đủ cả hai thành phần partition key giúp Java Driver có khả năng **token-aware routing** và Cassandra chỉ cần truy cập partition đã chỉ định.
-- `setPageSize(25)` là kích thước **fetch page**; `LIMIT 100` giới hạn tổng số hàng của truy vấn. Hai tham số giải quyết hai nhu cầu khác nhau.
-- Đối với các phiên bản Spring Data có API template khác về overload cho `Statement<?>`, giữ nguyên nguyên tắc: bind tham số với Java Driver và dùng API `CqlTemplate` được phiên bản đó hỗ trợ; kiểm thử trong ứng dụng của bạn.
+- `PreparedStatement` is reusable, whereas each `bind(...)` call creates a statement carrying that request's values.
+- `LocalDate` corresponds to CQL `date`, and `UUID` corresponds to `uuid`.
+- Providing both partition key components enables **token-aware routing** in the Java Driver so Cassandra only accesses the targeted partition.
+- `setPageSize(25)` controls **fetch page** size; `LIMIT 100` caps total rows returned by the query. These two parameters solve different problems.
+- For Spring Data versions with different `CqlTemplate` overloads for `Statement<?>`, keep the same principle: bind parameters with the Java Driver and use the `CqlTemplate` API supported by your version; verify in your application.
 
-Một phương án thuần Java Driver khi cần điều khiển sâu paging state:
+Pure Java Driver alternative when fine-grained paging state control is needed:
 
 ```java
 import java.util.ArrayList;
@@ -374,28 +374,28 @@ for (Row row : resultSet) {
 }
 ```
 
-Với đường thuần driver, bạn **tự chịu trách nhiệm** giới hạn dữ liệu, xử lý exceptions, mapping và cách tổ chức kết quả. Đường template giúp giảm boilerplate nhưng không thay thế cơ chế paging/thống kê của Cassandra.
+With the raw driver path, you are **personally responsible** for bounding data, handling exceptions, mapping, and organizing results. The template layer cuts boilerplate but does not replace Cassandra's paging or aggregation mechanics.
 
-## 7. ResultSetExtractor: trích xuất cả kết quả thành một đối tượng
+## 7. ResultSetExtractor: Extracting the Entire Result into One Object
 
-### 7.1. Sự khác nhau về hợp đồng
+### 7.1. Contract Differences
 
-`ResultSetExtractor<T>` nhận **toàn bộ `ResultSet` của một truy vấn** rồi trả về một `T`:
+`ResultSetExtractor<T>` receives **a query's entire `ResultSet`** and returns a single `T`:
 
 ```java
 T extractData(ResultSet resultSet);
 ```
 
-Nó phù hợp khi kết quả **không** có dạng “mỗi hàng sinh một DTO”:
+It fits when the output **is not** “one DTO per row”:
 
-- Tạo một đối tượng summary gồm tổng tiền và số lượng hoạt động.
-- Nhóm kết quả thành `Map<String, Long>` theo `activity_type`.
-- Kiểm tra các trường metadata/trạng thái của kết quả khi API tương ứng hỗ trợ.
-- Duyệt dữ liệu đã giới hạn và tạo một cấu trúc không phải `List<Row>`.
+- Building a summary object holding total amount and activity counts.
+- Grouping results into `Map<String, Long>` by `activity_type`.
+- Inspecting result metadata/status fields when supported by the API.
+- Iterating bounded data to build a structure other than `List<Row>`.
 
-Đây là điểm khác với `RowMapper`: mapper được gọi cho **từng hàng**, còn extractor được gọi **một lần cho kết quả** và tự quyết định có duyệt các hàng hay không.
+This differs from `RowMapper`: the mapper runs **once per row**, whereas the extractor runs **once for the result set** and decides whether and how to iterate rows.
 
-### 7.2. Định nghĩa summary DTO
+### 7.2. Defining the Summary DTO
 
 ```java
 package com.example.activity.dto;
@@ -412,18 +412,18 @@ public record ActivitySummary(
 }
 ```
 
-Theo dữ liệu lab, ta mong đợi:
+From the lab data, we expect:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | `activityCount` | `3` |
 | `totalPurchaseAmount` | `175000.00` |
-| `missingAmounts` | `1`, do hàng `LOGIN` không có `amount` |
+| `missingAmounts` | `1`, because the `LOGIN` row has no `amount` |
 | `countByType` | `PURCHASE: 2`, `LOGIN: 1` |
 
-Kết quả trên có ý nghĩa vì **truy vấn được giới hạn vào một partition/ngày và tối đa 100 hàng**. Nó không phải số liệu toàn hệ thống hoặc toàn bộ lịch sử tài khoản.
+This result is meaningful because **the query is scoped to a single partition/day and at most 100 rows**. It is not a system-wide or full-account-history total.
 
-### 7.3. Triển khai extractor
+### 7.3. Implementing the Extractor
 
 ```java
 package com.example.activity.query;
@@ -475,18 +475,18 @@ public final class ActivitySummaryExtractor
 }
 ```
 
-Những quyết định nghiệp vụ phải được nói rõ:
+Business decisions that must be explicit:
 
-1. `totalPurchaseAmount` chỉ tính hàng có `activity_type = PURCHASE`; không cộng giá trị `amount` của loại khác.
-2. `null` không bị mặc định là 0: code đếm riêng số hàng thiếu `amount`.
-3. `BigDecimal` phù hợp CQL `decimal` để không đưa sai số nhị phân của `double` vào phép cộng tiền.
-4. Extractor không gọi `resultSet.all()` để materialize toàn bộ các hàng thành `List<Row>` trước khi xử lý.
-5. `Map.copyOf` tạo map không thể sửa qua API thông thường. Nếu đầu ra cần thứ tự hiển thị cố định, hãy chuẩn hóa thứ tự một cách tường minh, thay vì trông chờ iteration order của `Map.copyOf`.
-6. Với kết quả **không có hàng**, hàm vẫn tạo `ActivitySummary` có count bằng 0 và tổng bằng 0. Đây là một hợp đồng có chủ đích, không phải kết luận Cassandra có bản ghi tổng bằng 0.
+1. `totalPurchaseAmount` only includes rows with `activity_type = PURCHASE`; it does not sum `amount` from other types.
+2. `null` is not silently treated as 0: the code counts rows missing `amount` separately.
+3. `BigDecimal` matches CQL `decimal` so binary floating-point errors from `double` never enter monetary sums.
+4. The extractor does not call `resultSet.all()` to materialize every row into `List<Row>` before processing.
+5. `Map.copyOf` returns an unmodifiable map. If the output needs deterministic display order, normalize ordering explicitly instead of relying on `Map.copyOf` iteration order.
+6. When **zero rows** match, the method still constructs an `ActivitySummary` with count 0 and sum 0. That is a deliberate contract, not an assertion that Cassandra stored a zero-sum record.
 
-Nếu `activity_type` có thể là `null`, cần thiết kế cách xử lý riêng: `Map.copyOf` không cho phép key `null`, nên ở ví dụ schema nên có quy tắc nghiệp vụ bắt buộc loại hoạt động; hoặc mapper phải chuẩn hóa `null` thành một giá trị phân loại.
+If `activity_type` can be `null`, design explicit handling: `Map.copyOf` forbids `null` keys, so the example schema should enforce a non-null activity type rule, or the mapper must normalize `null` into a placeholder category.
 
-### 7.4. Gọi extractor qua CqlTemplate
+### 7.4. Calling the Extractor via CqlTemplate
 
 ```java
 import org.springframework.data.cassandra.core.cql.ResultSetExtractor;
@@ -504,7 +504,7 @@ ActivitySummary summary = cqlTemplate.query(
 );
 ```
 
-Giá trị trả về là **một `ActivitySummary`**, không phải `List<ActivitySummary>`. Với input động, dùng prepared/bound statement tương tự phần 6:
+The return value is **a single `ActivitySummary`**, not `List<ActivitySummary>`. For dynamic inputs, use a prepared/bound statement as in Section 6:
 
 ```java
 PreparedStatement prepared = session.prepare(
@@ -519,33 +519,33 @@ ActivitySummary summary = cqlTemplate.query(
 );
 ```
 
-**Giới hạn quan trọng:** Nếu số hoạt động một ngày vượt `100`, summary này chỉ tổng hợp **những hàng được trả về của truy vấn có `LIMIT 100`**. Không đặt tên kết quả là “tổng doanh thu cả ngày” nếu nó không đọc đủ toàn bộ dữ liệu hoặc không có bảng tổng hợp riêng. Truy vấn CQL có `LIMIT` không tự làm phép tính tổng chính xác trên mọi partition.
+**Important limitation:** If a day's activities exceed `100`, this summary only aggregates **the rows returned by the `LIMIT 100` query**. Never label the result “total daily revenue” unless all data is read or a dedicated summary table is used. A CQL query with `LIMIT` does not automatically compute exact sums across all partitions.
 
-## 8. So sánh RowMapper, ResultSetExtractor và RowCallbackHandler
+## 8. Comparing RowMapper, ResultSetExtractor, and RowCallbackHandler
 
-| Tiêu chí | `RowMapper<T>` | `ResultSetExtractor<T>` | `RowCallbackHandler` |
+| Criterion | `RowMapper<T>` | `ResultSetExtractor<T>` | `RowCallbackHandler` |
 | --- | --- | --- | --- |
-| Đơn vị nhận | Một `Row` và `rowNum` | Một `ResultSet` | Một `Row` |
-| Giá trị trả về từ callback | Một `T` cho mỗi hàng | Một `T` cho cả truy vấn | Không trả đối tượng cho từng hàng |
-| Dạng kết quả thường gặp | `List<DTO>` | Summary/map/kết quả tổng hợp | Ghi log/đếm/xử lý từng hàng có side effect có kiểm soát |
-| Ai duyệt hàng? | Template duyệt và gọi mapper | Extractor tự duyệt | Template duyệt và gọi callback |
-| Rủi ro chính | Tạo danh sách quá lớn | Quét quá nhiều hàng hoặc tích lũy state quá lớn | Side effect lặp khi retry, khó xử lý transactional consistency |
-| Khi dùng | Danh sách kết quả có mapping một-dòng-một-đối-tượng | Hình dạng đầu ra tùy biến, thống kê giới hạn | Xử lý từng hàng không cần danh sách |
+| Input unit | One `Row` and `rowNum` | One `ResultSet` | One `Row` |
+| Return value from callback | One `T` per row | One `T` for the whole query | Returns nothing per row |
+| Common output form | `List<DTO>` | Summary/map/aggregated result | Logging/counting/controlled per-row side effects |
+| Who iterates rows? | Template iterates and invokes mapper | Extractor iterates itself | Template iterates and invokes callback |
+| Main risk | Building an oversized list | Scanning too many rows or accumulating huge state | Repeated side effects on retry; hard transactional consistency |
+| When to use | Result lists with one-to-one row mapping | Custom output shapes, bounded statistics | Per-row processing without needing a list |
 
-`RowCallbackHandler` là một lựa chọn khác trong hệ CQL của Spring Data, nhưng bài này tập trung vào hai chiến lược đầu. Dù dùng callback nào, nếu query yêu cầu nhiều trang thì driver có thể phải tiếp tục fetch; không được hiểu “đọc từng hàng” là “database chỉ đọc một hàng” hay không gây áp lực mạng/CPU.
+`RowCallbackHandler` is another option in Spring Data's CQL layer, though this lesson focuses on the first two strategies. Regardless of callback choice, if a query spans multiple pages, the driver may keep fetching; never interpret “reading row by row” as “the database only reads one row” or avoids network/CPU pressure.
 
-**Cách chọn nhanh:**
+**Quick selection guide:**
 
-- API trả danh sách bản ghi: bắt đầu với `RowMapper` hoặc projection/template có entity mapping.
-- API trả summary nhỏ từ một partition có giới hạn: cân nhắc `ResultSetExtractor`.
-- API cần tổng hợp hàng triệu bản ghi hoặc nhiều tenant: **thiết kế lại bảng tổng hợp/pipeline xử lý**, không dùng extractor để quét toàn bộ cluster từ một request HTTP.
-- API trả entity cần write-back: `CassandraTemplate`/repository có mapping rõ ràng thường dễ bảo trì hơn DTO trích xuất thủ công.
+- API returns a list of records: start with `RowMapper` or a projection/template with entity mapping.
+- API returns a small summary from a bounded partition: consider `ResultSetExtractor`.
+- API needs to aggregate millions of records or many tenants: **redesign a summary table or processing pipeline**; do not scan the whole cluster with an extractor from an HTTP request.
+- API returns entities needing write-back: `CassandraTemplate`/repositories with clear mapping are usually easier to maintain than manually extracted DTOs.
 
-## 9. ResultSet Cassandra và paging: không giống JDBC
+## 9. Cassandra ResultSet and Paging: Not Like JDBC
 
-### 9.1. Một ResultSet có thể bao gồm nhiều lần fetch
+### 9.1. A Single ResultSet Can Span Multiple Fetches
 
-Trong Java Driver 4.x, `ResultSet` của truy vấn đồng bộ đại diện kết quả và có thể **tự lấy thêm trang** khi bạn duyệt iterator. `setPageSize(25)` điều khiển kích thước fetch page, không có nghĩa `for (Row row : resultSet)` chỉ xử lý 25 hàng rồi dừng.
+In Java Driver 4.x, a synchronous query's `ResultSet` represents the result and can **automatically fetch additional pages** as you iterate. `setPageSize(25)` controls the fetch page size—it does not mean `for (Row row : resultSet)` stops after 25 rows.
 
 ```mermaid
 sequenceDiagram
@@ -554,66 +554,66 @@ sequenceDiagram
     participant DB as Cassandra Cluster
     App->>Driver: query (pageSize=25)
     Driver->>DB: Fetch page 1
-    DB-->>Driver: Tối đa 25 hàng + paging state
+    DB-->>Driver: Up to 25 rows + paging state
     Driver-->>App: ResultSet / iterator
-    App->>Driver: Tiếp tục duyệt
-    Driver->>DB: Fetch trang tiếp theo nếu còn
-    DB-->>Driver: Các hàng tiếp theo
-    Driver-->>App: Row tiếp theo
+    App->>Driver: Continue iterating
+    Driver->>DB: Fetch next page if more remain
+    DB-->>Driver: Next rows
+    Driver-->>App: Next Row
 ```
 
-Vì vậy:
+Therefore:
 
-- `ResultSetExtractor` có thể tiêu thụ **toàn bộ kết quả** khi vòng `for` chạy đến hết.
-- `CqlTemplate.query(..., RowMapper)` thường trả về danh sách các DTO của các hàng được duyệt; với truy vấn không giới hạn, danh sách này có thể tốn nhiều bộ nhớ.
-- `ResultSet.all()` thường materialize tất cả các hàng còn lại; cần thận trọng nếu kết quả lớn.
-- Truy vấn có `LIMIT 100` sẽ không trả quá 100 hàng cho lần truy vấn ấy; một request muốn đọc trang tiếp theo của **toàn bộ tập dữ liệu** phải thiết kế đúng hợp đồng paging, không chỉ đổi page size.
-- Cassandra không cung cấp `OFFSET` như một cách hiệu quả để nhảy qua hàng nghìn bản ghi của một partition.
-- Paging state của driver là opaque token gắn với statement/bind values; không nên tự sửa hoặc coi nó là một cursor bền vững không đổi theo thời gian.
+- `ResultSetExtractor` can consume **the entire result** if its `for` loop runs to completion.
+- `CqlTemplate.query(..., RowMapper)` typically returns a list of DTOs for all traversed rows; on unbounded queries, that list can exhaust memory.
+- `ResultSet.all()` materializes all remaining rows; use extreme caution on large results.
+- A query with `LIMIT 100` returns at most 100 rows for that invocation; an endpoint wanting the next page of **the full dataset** must design a proper paging contract, not merely change page size.
+- Cassandra has no efficient `OFFSET` to jump past thousands of records in a partition.
+- The driver's paging state is an opaque token tied to the statement and bind values; never edit it or treat it as a durable immutable cursor over time.
 
-### 9.2. Nên dùng ResultSetExtractor để tính tổng toàn partition không?
+### 9.2. Should ResultSetExtractor Sum an Entire Partition?
 
-Chỉ khi partition có **giới hạn đã biết** và chi phí quét chấp nhận được. Với dữ liệu tăng theo thời gian, cách làm `SELECT ... LIMIT 100` rồi cộng kết quả thường tạo **số liệu không đầy đủ**; bỏ `LIMIT` rồi đọc hàng triệu dòng lại có nguy cơ cao về latency và tài nguyên.
+Only when the partition has a **known bound** and scan cost is acceptable. For time-growing data, running `SELECT ... LIMIT 100` and summing produces **incomplete numbers**; dropping `LIMIT` to read millions of rows risks severe latency and resource spikes.
 
-Các lựa chọn thực tế hơn:
+More realistic options:
 
-1. **Bảng tổng hợp theo truy vấn**: lưu số liệu đã tổng hợp theo tài khoản/ngày nếu nghiệp vụ yêu cầu phản hồi nhanh.
-2. **Xử lý bất đồng bộ/stream**: cập nhật bảng báo cáo từ sự kiện với cơ chế idempotency và reconciliation.
-3. **Cửa sổ nhỏ**: chỉ cho phép tổng hợp trong khoảng dữ liệu có giới hạn, ví dụ một vài chục hoặc vài trăm sự kiện mới nhất.
-4. **Bài toán phân tích lớn**: dùng công cụ/kiến trúc analytics phù hợp thay vì truy vấn OLTP Cassandra quét toàn cluster.
+1. **Query-driven summary table:** store pre-aggregated figures by account/day when fast responses are required.
+2. **Async/stream processing:** update reporting tables from event streams with idempotency and reconciliation.
+3. **Small windows:** allow aggregation only over a bounded slice, such as a few dozen or hundred latest events.
+4. **Large-scale analytics:** use dedicated analytics tools/architectures instead of cluster-wide OLTP Cassandra scans.
 
-Nếu sử dụng Cassandra counter cho thống kê, phải nghiên cứu semantics riêng của counter, đặc biệt việc retry và idempotency. Không tự suy luận rằng `counter` tương đương phép cộng nguyên tử có transaction đa partition kiểu RDBMS.
+If using Cassandra counters for statistics, study counter-specific semantics carefully, especially retries and idempotency. Never assume `counter` equals atomic multi-partition addition with RDBMS transactions.
 
-### 9.3. Đọc nhanh hơn không đồng nghĩa đọc đúng hơn
+### 9.3. Faster Java Mapping Does Not Mean Correct Reading
 
-`RowMapper` hoặc extractor là code **chạy sau khi Cassandra đã xử lý request**. Nếu partition key không phù hợp, query chạm nhiều partition hoặc có nhiều tombstone, mapping nhanh hơn cũng không loại bỏ chi phí đọc của cluster.
+A `RowMapper` or extractor is code that **runs after Cassandra has already processed the request**. If the partition key is wrong, the query hits many partitions, or tombstones abound, faster mapping will not remove cluster read costs.
 
-Ưu tiên tối ưu theo thứ tự: **mẫu truy vấn → partition key → giới hạn/paging → consistency level → tải node → hiệu quả mapper**. Đo latency p95/p99 trước và sau thay đổi; không tối ưu số lượng cấp phát DTO trong khi bottleneck là I/O hoặc coordinator.
+Prioritize optimization in order: **query pattern → partition key → limits/paging → consistency level → node load → mapper efficiency**. Measure p95/p99 latency before and after changes; do not micro-optimize DTO allocations while the bottleneck is I/O or the coordinator.
 
-## 10. Kiểu dữ liệu và xử lý null
+## 10. Data Types and Null Handling
 
-Trích xuất thủ công giúp rõ ràng về dữ liệu, nhưng cũng mang rủi ro chuyển kiểu. Bảng sau dùng Java Driver 4.x:
+Manual extraction makes data explicit, yet introduces type-conversion risks. The table below uses Java Driver 4.x:
 
-| Kiểu CQL | API đọc thường dùng của Row | Java |
+| CQL Type | Common Row Getter | Java Type |
 | --- | --- | --- |
 | `uuid` | `row.getUuid("activity_id")` | `UUID` |
 | `text`, `varchar` | `row.getString("activity_type")` | `String` |
 | `timestamp` | `row.getInstant("occurred_at")` | `Instant` |
 | `date` | `row.getLocalDate("activity_day")` | `LocalDate` |
 | `decimal` | `row.getBigDecimal("amount")` | `BigDecimal` |
-| `int` | `row.getInt("some_count")` | `int`/`Integer` theo quy tắc null |
-| `bigint` | `row.getLong("some_count")` | `long`/`Long` theo quy tắc null |
+| `int` | `row.getInt("some_count")` | `int`/`Integer` per null rules |
+| `bigint` | `row.getLong("some_count")` | `long`/`Long` per null rules |
 
-### Nguyên tắc bảo toàn ý nghĩa dữ liệu
+### Principles for Preserving Data Semantics
 
-- **`decimal` → `BigDecimal`:** tiền và các giá trị cần thập phân chính xác không nên chuyển qua `double` rồi cộng; scale và rounding phải do nghiệp vụ quy định.
-- **`timestamp` → `Instant`:** giá trị Cassandra đại diện mốc thời gian, thông thường có độ chính xác tới mili giây. Zone hiển thị như `Asia/Ho_Chi_Minh` thuộc về tầng nghiệp vụ/UI, không được lưu kèm trong timestamp.
-- **`date` → `LocalDate`:** ngày lịch không mang timezone. Nếu ngày là một phần của partition key, tất cả writer/reader phải thống nhất quy tắc tính ngày.
-- **`null`:** dùng `row.isNull(column)` cho cột nullable, đặc biệt với getter trả primitive. Đừng biến dữ liệu vắng mặt thành 0 một cách vô thức.
-- **Tên cột:** `row.getX("name")` phải khớp tên hoặc alias của cột **được chọn** trong `SELECT`, không nhất thiết khớp tên field Java camelCase.
-- **Không truyền Row ra ngoài:** `Row` gắn với dữ liệu và metadata driver, không phải DTO ổn định của API. Chuyển về object Java rõ ràng tại repository/query layer.
+- **`decimal` → `BigDecimal`:** money and exact decimal quantities must not pass through `double` before summing; scale and rounding must be governed by business rules.
+- **`timestamp` → `Instant`:** Cassandra timestamps represent an instant in time, typically at millisecond precision. Display zones such as `Asia/Ho_Chi_Minh` belong to the business/UI layer, not stored inside the timestamp.
+- **`date` → `LocalDate`:** calendar dates carry no timezone. When a date forms part of a partition key, all writers and readers must agree on the date-calculation rule.
+- **`null`:** use `row.isNull(column)` for nullable columns, especially with primitive-returning getters. Never silently turn missing data into 0.
+- **Column names:** `row.getX("name")` must match the column name or alias **selected** in `SELECT`, not necessarily a camelCase Java field name.
+- **Do not leak `Row` outward:** `Row` is coupled to driver buffers and metadata, not a stable API DTO. Convert to clean Java objects at the repository/query layer.
 
-Ví dụ với alias:
+Example with aliases:
 
 ```sql
 SELECT activity_id AS id,
@@ -625,24 +625,24 @@ WHERE account_id = 11111111-1111-1111-1111-111111111111
 LIMIT 10;
 ```
 
-Khi query đặt alias `id` và `happened_time`, mapper cần dùng `row.getUuid("id")` và `row.getInstant("happened_time")`; không tiếp tục truy cập tên cột gốc trên kết quả chỉ công bố alias mới.
+When the query defines aliases `id` and `happened_time`, the mapper must call `row.getUuid("id")` and `row.getInstant("happened_time")`; do not keep accessing original column names when the result exposes only the new aliases.
 
-### Khi mapping lỗi có nên trả kết quả rỗng?
+### Should Mapping Errors Return Empty Results?
 
-Không. Nếu cột bị thiếu, kiểu dữ liệu không khớp hoặc query thay đổi schema ngoài dự kiến, việc bắt mọi exception rồi trả `List.of()` khiến API nhìn giống “không có dữ liệu”. Nó che khuất lỗi triển khai.
+No. If a column is missing, a type mismatches, or the schema drifted unexpectedly, catching every exception and returning `List.of()` makes the API look like “no data.” It hides deployment bugs.
 
-Nên tách:
+Distinguish clearly:
 
-- **Không có hàng**: kết quả hợp lệ và rỗng.
-- **Có hàng nhưng giá trị nullable**: mapper áp dụng hợp đồng null.
-- **Schema/codec/conversion error**: lỗi phải được ghi nhận với query fingerprint, tên bảng/cột và trace phù hợp, không log dữ liệu nhạy cảm.
-- **Cassandra timeout/unavailable**: trả lỗi/fallback theo hợp đồng nghiệp vụ, không giả định cơ sở dữ liệu đang trống.
+- **No rows:** valid empty result.
+- **Row exists with nullable value:** mapper applies the null contract.
+- **Schema/codec/conversion error:** log with query fingerprint, table/column names, and trace context, without logging sensitive data.
+- **Cassandra timeout/unavailable:** return an error or fallback per business contract; never pretend the database is empty.
 
-## 11. Trích xuất kết quả có điều kiện: phân biệt truy vấn đọc và LWT
+## 11. Extracting Conditional Results: Distinguishing Reads from LWT
 
-Một `ResultSet` không phải lúc nào cũng là kết quả `SELECT` thông thường. Cassandra có **lightweight transaction (LWT)** cho `INSERT ... IF NOT EXISTS` hoặc `UPDATE ... IF ...`. Kết quả câu lệnh điều kiện thường có cột trạng thái `[applied]`.
+A `ResultSet` is not always from a regular `SELECT`. Cassandra supports **lightweight transactions (LWT)** for `INSERT ... IF NOT EXISTS` or `UPDATE ... IF ...`. Conditional statement results typically include the `[applied]` status column.
 
-Ví dụ CQL:
+CQL example:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.request_by_id (
@@ -657,7 +657,7 @@ VALUES (
 ) IF NOT EXISTS;
 ```
 
-Với Java Driver 4.x, ví dụ:
+With Java Driver 4.x, for example:
 
 ```java
 import java.util.UUID;
@@ -678,100 +678,100 @@ Row row = session.execute(
 boolean applied = row != null && row.getBoolean("[applied]");
 ```
 
-Không dùng `RowMapper<ActivityView>` của `SELECT` để xử lý kết quả LWT: cột và semantics khác nhau. Nếu cần xử lý cả result set điều kiện, có thể tạo extractor riêng, nhưng **không suy luận thành công chỉ vì không có exception**; phải kiểm tra trạng thái `[applied]`. LWT có thêm chi phí coordination/latency và semantics riêng so với ghi thông thường.
+Do not reuse a `SELECT` `RowMapper<ActivityView>` for LWT results: columns and semantics differ. If processing conditional result sets, create a dedicated extractor, and **never infer success just from the absence of an exception**; check `[applied]`. LWTs carry extra coordination/latency overhead and distinct semantics compared to normal writes.
 
-**Lưu ý:** Kết quả khi write timeout vẫn có thể không chắc chắn đối với client; khi retry cần ID ổn định và chính sách idempotency phù hợp. `ResultSetExtractor` không giải quyết trạng thái bất định của mutation nếu coordinator hết thời gian chờ.
+**Note:** After a write timeout, the outcome remains uncertain to the client; retries require stable IDs and an appropriate idempotency policy. `ResultSetExtractor` cannot resolve uncertain mutation outcomes when the coordinator times out.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Import nhầm `RowMapper` của JDBC | `org.springframework.jdbc.core.RowMapper` dùng `java.sql.ResultSet`. | Import `org.springframework.data.cassandra.core.cql.RowMapper` và `com.datastax...Row`. |
-| Mapper báo không tìm thấy cột | `SELECT` không chọn cột, alias đổi tên, schema drift. | Đối chiếu các getter với cột/alias trong truy vấn; tránh `SELECT *` nếu DTO cần schema ổn định. |
-| `amount` bất ngờ thành 0 | Code gán mặc định cho `null` mà không có hợp đồng. | Dùng `isNull`, lưu ý missing amount khác số tiền 0. |
-| Tiền tổng bị lệch vài chữ số | Chuyển `decimal` sang `double` và cộng xấp xỉ. | Dùng `BigDecimal`, quy tắc scale/rounding và kiểm thử. |
-| Mapper đúng nhưng API chậm | Partition lớn, tombstone, truy vấn nhiều partition hoặc CL cao. | Kiểm tra query, partition key, page size/`LIMIT`, latency và metrics. |
-| Extractor cho ra tổng thiếu dữ liệu | Query giới hạn `LIMIT` hoặc chỉ duyệt một trang. | Công bố phạm vi summary hoặc dùng bảng tổng hợp; kiểm thử nhiều trang. |
-| Bộ nhớ tăng mạnh | `query(..., RowMapper)` trả danh sách rất lớn, hoặc extractor gọi `all()`. | Giới hạn kết quả; chia trang; tránh quét/đưa mọi hàng vào RAM. |
-| `NoSuchBeanDefinitionException` cho `CqlTemplate` | Ứng dụng chưa đăng ký bean hoặc config không được scan. | Tạo bean từ `CqlSession` đang được quản lý; kiểm tra Spring context. |
-| Kết quả rỗng dù có dữ liệu | Sai keyspace, partition key, DC, bound value hoặc loại thời gian/ngày. | Kiểm tra schema, hai thành phần partition key, kiểu `LocalDate`, local DC. |
-| `ReadTimeout`, `Unavailable` | Không đủ phản hồi hợp lệ theo CL hoặc node/replica chậm. | Kiểm tra trạng thái cluster, RF/CL, retry và tải; không chỉ sửa mapper. |
-| Query tham số bị lỗi hoặc không an toàn | Nối chuỗi đầu vào người dùng thành CQL. | Dùng prepared/bound statement, validate đầu vào, tránh ghép CQL tùy ý. |
-| LWT không áp dụng nhưng không có exception | Điều kiện `IF NOT EXISTS`/`IF` không thỏa. | Đọc `[applied]`, xử lý xung đột theo nghiệp vụ. |
+| Wrongly imported JDBC `RowMapper` | `org.springframework.jdbc.core.RowMapper` uses `java.sql.ResultSet`. | Import `org.springframework.data.cassandra.core.cql.RowMapper` and `com.datastax...Row`. |
+| Mapper reports column not found | `SELECT` omits column, alias renamed it, or schema drift. | Match getters against selected columns/aliases; avoid `SELECT *` when DTOs need stability. |
+| `amount` unexpectedly becomes 0 | Code defaults `null` without a contract. | Use `isNull`; remember missing amount differs from 0. |
+| Summed money is off by a few digits | Converted `decimal` to `double` and added approximately. | Use `BigDecimal`, explicit scale/rounding rules, and tests. |
+| Mapper is fine yet API is slow | Large partitions, tombstones, multi-partition queries, or high CL. | Inspect query, partition key, page size/`LIMIT`, latency, and metrics. |
+| Extractor returns incomplete totals | Query capped by `LIMIT` or only processed one page. | Document summary scope or use a summary table; test across pages. |
+| Memory spikes sharply | `query(..., RowMapper)` returns a huge list, or extractor calls `all()`. | Bound results; paginate; avoid scanning/loading all rows into RAM. |
+| `NoSuchBeanDefinitionException` for `CqlTemplate` | Bean not registered or config not scanned. | Declare bean from managed `CqlSession`; inspect Spring context. |
+| Empty results despite existing data | Wrong keyspace, partition key, DC, bound value, or date/time type. | Verify schema, both partition key components, `LocalDate` type, and local DC. |
+| `ReadTimeout`, `Unavailable` | Insufficient valid responses for CL or slow node/replica. | Check cluster health, RF/CL, retries, and load; don't just tweak the mapper. |
+| Parameterized query fails or is unsafe | Concatenated user input strings into CQL. | Use prepared/bound statements, validate inputs, avoid raw CQL concatenation. |
+| LWT not applied yet no exception | `IF NOT EXISTS`/`IF` condition was false. | Read `[applied]` and handle conflicts per business rules. |
 
-### Một quy trình khoanh vùng
+### An Isolation Workflow
 
-1. **Xác nhận CQL:** cùng statement và bind values có trả hàng trong `cqlsh` hoặc Java Driver không?
-2. **Xác nhận routing:** query có đủ partition key, đúng keyspace/DC và kiểu bind không?
-3. **Xác nhận mapper:** các cột/alias có đủ, các getter có dùng đúng kiểu và hợp đồng null không?
-4. **Xác nhận giới hạn:** `LIMIT`, page size và paging state có khiến dữ liệu trả về ít hơn nghiệp vụ yêu cầu không?
-5. **Xác nhận tải:** đo latency theo query và trạng thái node/replica; tối ưu schema nếu partition quá lớn.
-6. **Xác nhận semantics:** nếu là LWT, đọc `[applied]`; nếu là ghi timeout, không giả định thao tác chưa xảy ra.
+1. **Verify CQL:** do the same statement and bind values return rows in `cqlsh` or the Java Driver?
+2. **Verify routing:** does the query provide the full partition key, right keyspace/DC, and right bind types?
+3. **Verify mapper:** are all columns/aliases present, and do getters use the right types and null contract?
+4. **Verify limits:** are `LIMIT`, page size, and paging state returning fewer rows than business logic expects?
+5. **Verify load:** measure per-query latency and node/replica health; optimize schema if partitions grow too large.
+6. **Verify semantics:** for LWT, inspect `[applied]`; on write timeouts, never assume the mutation did not occur.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercises
 
-Dùng bảng `learning.activity_by_account_day` và ba dòng mẫu từ phần 3.
+Use `learning.activity_by_account_day` and the three sample rows from Section 3.
 
-### Bài 1 — RowMapper trả danh sách DTO
+### Exercise 1 — RowMapper Returning a DTO List
 
-Viết `ActivityRowMapper` với `getUuid`, `getInstant`, `getString`, `getBigDecimal`. Dùng `CqlTemplate.query(...)` để lấy hoạt động theo account/ngày.
+Write `ActivityRowMapper` using `getUuid`, `getInstant`, `getString`, and `getBigDecimal`. Use `CqlTemplate.query(...)` to fetch activities by account/day.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Danh sách có **3 DTO**, theo `occurred_at DESC`.
-- `activityType` lần lượt là `PURCHASE`, `LOGIN`, `PURCHASE`.
-- Hoạt động `LOGIN` có `amount == null`; không tự điền 0 nếu API không yêu cầu.
+- List has **3 DTOs**, ordered by `occurred_at DESC`.
+- `activityType` values are `PURCHASE`, `LOGIN`, `PURCHASE`.
+- The `LOGIN` activity has `amount == null`; do not fill in 0 unless required by the API.
 
-### Bài 2 — ResultSetExtractor trả summary
+### Exercise 2 — ResultSetExtractor Returning a Summary
 
-Dùng `ActivitySummaryExtractor` để đếm và tổng hợp ba hàng.
+Use `ActivitySummaryExtractor` to count and summarize the three rows.
 
-Kết quả mong đợi:
+Expected outcome:
 
 - `activityCount = 3`.
-- `totalPurchaseAmount` so giá trị số với `175000.00` bằng `BigDecimal.compareTo(...) == 0` (không phụ thuộc scale).
+- `totalPurchaseAmount` compares numerically equal to `175000.00` via `BigDecimal.compareTo(...) == 0` (independent of scale).
 - `missingAmounts = 1`.
-- `countByType` gồm `PURCHASE = 2` và `LOGIN = 1`.
+- `countByType` contains `PURCHASE = 2` and `LOGIN = 1`.
 
-Thử chuyển `LIMIT 100` thành `LIMIT 2`: summary chỉ phản ánh **hai hàng được truy vấn trả về**, không phản ánh toàn bộ partition. Đây là bằng chứng cho việc cần định nghĩa rõ phạm vi tổng hợp.
+Try changing `LIMIT 100` to `LIMIT 2`: the summary reflects **only the two returned rows**, not the entire partition. This demonstrates why aggregation scope must be explicitly defined.
 
-### Bài 3 — Prepared statement và paging
+### Exercise 3 — Prepared Statements and Paging
 
-Thay UUID/ngày hardcoded bằng `PreparedStatement` và `bind(accountId, day)`. Thêm khoảng 60 dòng mẫu với ID riêng trong cùng partition, đặt `pageSize = 20` và `LIMIT 100`.
+Replace hardcoded UUID/date literals with a `PreparedStatement` and `bind(accountId, day)`. Insert roughly 60 sample rows with distinct IDs in the same partition, setting `pageSize = 20` and `LIMIT 100`.
 
-Xác minh:
+Verify:
 
-1. Khi dùng iterator đầy đủ, các trang tiếp theo vẫn được fetch khi cần.
-2. `pageSize = 20` không giới hạn cả query còn 20 hàng.
-3. Nếu API chỉ muốn trả đúng 20 hàng cho một page, phải dùng cơ chế paging và contract riêng, thay vì vô tình trả danh sách 60 dòng.
-4. Một query có `LIMIT 100` không thể chứng minh tổng số hoạt động vượt quá 100.
+1. Iterating completely still fetches subsequent pages as needed.
+2. `pageSize = 20` does not cap the entire query at 20 rows.
+3. If an API should return strictly 20 rows per page, it needs a dedicated paging contract rather than accidentally returning 60 rows.
+4. A query with `LIMIT 100` cannot prove total activities exceed 100.
 
-### Bài 4 — Lựa chọn API phù hợp
+### Exercise 4 — Picking the Right API
 
-Với mỗi yêu cầu, chọn công cụ:
+For each requirement, choose the right tool:
 
-| Yêu cầu | Lựa chọn hợp lý |
+| Requirement | Sensible Choice |
 | --- | --- |
-| Trả 20 hoạt động mới nhất cho UI | `RowMapper` + CqlTemplate, hoặc projection/repository phù hợp |
-| Trả summary từ tối đa 100 hoạt động gần nhất | `ResultSetExtractor` + giới hạn được công bố |
-| Trả toàn bộ doanh thu của hàng triệu hoạt động | Bảng tổng hợp/pipeline chuyên dụng, **không** quét hết bằng extractor |
-| Tạo record chỉ khi chưa tồn tại | LWT điều kiện, kiểm tra `[applied]` |
-| Cập nhật entity có mapping và vòng đời rõ ràng | `CassandraTemplate`/repository theo schema và yêu cầu nghiệp vụ |
+| Return 20 newest activities to UI | `RowMapper` + `CqlTemplate`, or matching projection/repository |
+| Return summary from up to 100 recent activities | `ResultSetExtractor` + documented bound |
+| Return total revenue across millions of activities | Dedicated summary table/pipeline, **never** full-scan with an extractor |
+| Create record only if absent | Conditional LWT, checking `[applied]` |
+| Update entity with clear mapping and lifecycle | `CassandraTemplate`/repository matching schema and business rules |
 
-## 14. Checklist trước khi đưa vào dự án
+## 14. Pre-Production Checklist
 
-- [ ] Đã phân biệt `RowMapper` và `ResultSetExtractor` theo hình dạng kết quả cần trả.
-- [ ] Import đúng các interface Spring Data Cassandra và các kiểu `Row`/`ResultSet` của Java Driver.
-- [ ] `SELECT` chỉ lấy các cột DTO cần dùng; mapper không truy cập cột hoặc alias bị thiếu.
-- [ ] Bind giá trị bằng prepared/bound statement, tránh nối chuỗi input người dùng vào CQL.
-- [ ] Có đủ partition key; truy vấn phù hợp clustering order và thiết kế bảng theo query pattern.
-- [ ] Trường nullable được xử lý đúng; `decimal` dùng `BigDecimal`, `timestamp` dùng `Instant` khi phù hợp.
-- [ ] Đã đặt giới hạn kết quả, page size và hợp đồng paging; không vô tình materialize tập rất lớn.
-- [ ] Summary có định nghĩa phạm vi rõ ràng; không coi kết quả `LIMIT` là tổng toàn bộ dữ liệu.
-- [ ] Không dùng CqlTemplate để che lỗi schema, replica timeout hoặc partition quá lớn.
-- [ ] Có xử lý phân biệt empty result, mapping error, timeout/unavailable và conditional write không áp dụng.
-- [ ] Repository/template và CQL trực tiếp không vô tình dùng keyspace, CL hoặc converter khác với dự định.
-- [ ] Có integration test trên Cassandra với dữ liệu `null`, nhiều trang, dữ liệu lớn trong phạm vi kiểm soát.
-- [ ] Đã đo latency, lượng dữ liệu truyền và bộ nhớ; cân nhắc bảng tổng hợp cho tác vụ báo cáo.
+- [ ] Distinguished `RowMapper` vs. `ResultSetExtractor` according to desired result shape.
+- [ ] Imported the right Spring Data Cassandra interfaces and Java Driver `Row`/`ResultSet` types.
+- [ ] Selected only columns needed by the DTO in `SELECT`; mapper never reads missing columns or aliases.
+- [ ] Bound values via prepared/bound statements; avoided concatenating user input into CQL.
+- [ ] Provided full partition key; queries match clustering order and query-driven table design.
+- [ ] Handled nullable fields properly; used `BigDecimal` for `decimal` and `Instant` for `timestamp` where appropriate.
+- [ ] Configured result limits, page size, and paging contracts; avoided accidentally materializing huge datasets.
+- [ ] Defined explicit summary scope; never treated `LIMIT` results as totals across all data.
+- [ ] Avoided using `CqlTemplate` to mask schema errors, replica timeouts, or oversized partitions.
+- [ ] Distinguished empty results, mapping errors, timeouts/unavailability, and unapplied conditional writes.
+- [ ] Ensured repositories/templates and direct CQL do not accidentally use different keyspaces, CLs, or converters than intended.
+- [ ] Written Cassandra integration tests covering `null` values, multi-page reads, and controlled larger datasets.
+- [ ] Measured latency, bytes transferred, and memory usage; considered summary tables for reporting workloads.
 
-**Kết luận:** `RowMapper` phù hợp khi cần chuyển **mỗi hàng CQL thành một DTO**, còn `ResultSetExtractor` phù hợp khi cần chuyển **tập kết quả thành một giá trị tổng hợp hoặc cấu trúc khác**. Dù dùng cách nào, chất lượng truy vấn Spring Data Cassandra vẫn bắt đầu từ **partition key, thiết kế bảng theo truy vấn, consistency level, paging và kiểm soát hiệu năng**. Trích xuất kết quả đúng nghĩa nghiệp vụ quan trọng hơn việc chỉ biến một `ResultSet` thành object Java thành công.
+**Conclusion:** `RowMapper` fits when converting **each CQL row into a DTO**, whereas `ResultSetExtractor` fits when converting **a result set into an aggregated value or custom structure**. Either way, Spring Data Cassandra query quality still starts with **partition keys, query-driven table design, consistency levels, paging, and performance controls**. Extracting results with accurate business semantics matters far more than merely turning a `ResultSet` into Java objects.

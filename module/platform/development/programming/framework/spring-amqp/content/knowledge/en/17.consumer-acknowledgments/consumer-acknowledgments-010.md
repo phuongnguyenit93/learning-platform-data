@@ -1,22 +1,22 @@
-# Manual ack khi xử lý bất đồng bộ và tránh xác nhận quá sớm
+# Manual ACK in Asynchronous Processing and Avoiding Premature Acknowledgement
 
-Một ứng dụng **Spring AMQP** có thể nhận message bằng **@RabbitListener** rồi gọi database, REST API, service thanh toán hoặc một tác vụ chạy trong thread pool. Nếu listener **xác nhận ACK trước khi công việc bất đồng bộ thật sự hoàn tất**, RabbitMQ sẽ coi message đã xử lý xong. Khi ứng dụng crash sau ACK nhưng trước khi ghi dữ liệu, broker **không còn message đó để tự giao lại**. Đây là một lỗi nghiêm trọng dù phần publish bằng **RabbitTemplate** và định tuyến qua exchange, queue, binding đều đúng.
+A **Spring AMQP** application may receive a message with **@RabbitListener** and then invoke a database, REST API, payment service, or task running on a thread pool. If the listener **sends ACK before the asynchronous work actually finishes**, RabbitMQ considers the message done. When the app crashes after ACK yet before persisting data, the broker **no longer holds that message to redeliver**. This is a critical bug even if **RabbitTemplate** publishing and exchange/queue/binding routing were completely correct.
 
-Bài học thuộc chương **Xác nhận tiêu thụ** của module **SPRING_AMQP**: thực hành consumer acknowledgement (ACK/NACK), xử lý bất đồng bộ, retry/dead-letter, giao dịch, idempotency và quan sát hệ thống để xây các luồng RabbitMQ đáng tin cậy.
+This lesson belongs to the **Consumer Acknowledgments** chapter of the **SPRING_AMQP** module: practicing consumer acknowledgements (ACK/NACK), async processing, retry/dead-lettering, transactions, idempotency, and observability to build reliable RabbitMQ flows.
 
-**Nguyên tắc trung tâm:** ACK phải phản ánh **kết quả hoàn tất mà ứng dụng đã cam kết xử lý**, không chỉ phản ánh việc listener **đã khởi động** một tác vụ.
+**Core principle:** ACK must reflect **a completed outcome the application committed to**, not merely that the listener **started** a task.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **AUTO**, **MANUAL** và **NONE** của Spring listener container.
-2. Chỉ ra anti-pattern **fire-and-forget** gây ACK quá sớm.
-3. Dùng **CompletableFuture** hoặc **Mono** làm kết quả trả về của @RabbitListener để container ACK/NACK theo kết quả bất đồng bộ.
-4. Thực hiện **Channel.basicAck/basicNack** thủ công đúng delivery tag khi cần chủ động điều khiển ACK.
-5. Xử lý thất bại, backpressure, consumer timeout, redelivery và dead-letter mà không làm mất hoặc lặp side effect nghiệp vụ ngoài ý muốn.
+1. Distinguish Spring listener container **AUTO**, **MANUAL**, and **NONE**.
+2. Spot **fire-and-forget** anti-patterns that trigger premature ACKs.
+3. Return **CompletableFuture** or **Mono** from `@RabbitListener` so the container ACKs/NACKs upon async completion.
+4. Perform manual **Channel.basicAck/basicNack** with the right delivery tag when explicit ACK control is required.
+5. Handle failures, backpressure, consumer timeouts, redelivery, and dead-lettering without losing or duplicating business side effects unintentionally.
 
-## 1. ACK xác nhận điều gì?
+## 1. What does ACK confirm?
 
-RabbitMQ phân biệt **publisher confirm** ở chiều gửi với **consumer acknowledgement** ở chiều nhận.
+RabbitMQ separates **publisher confirms** on the sending side from **consumer acknowledgements** on the receiving side.
 
 ~~~mermaid
 sequenceDiagram
@@ -24,31 +24,31 @@ sequenceDiagram
     participant B as RabbitMQ
     participant C as @RabbitListener
     participant DB as Database / API
-    P->>B: Publish qua exchange và binding
-    B-->>P: Publisher confirm (nếu bật)
-    B->>C: Delivery từ queue
-    C->>DB: Xử lý nghiệp vụ
-    DB-->>C: Commit / kết quả thành công
+    P->>B: Publish via exchange and binding
+    B-->>P: Publisher confirm (if enabled)
+    B->>C: Delivery from queue
+    C->>DB: Business processing
+    DB-->>C: Commit / success outcome
     C-->>B: Consumer basic.ack
 ~~~
 
-**Consumer ACK** xác nhận rằng lần delivery với **delivery tag** cụ thể trên một AMQP channel đã được consumer chấp nhận hoàn tất. Khi broker nhận ACK hợp lệ, message được loại khỏi trạng thái chưa xác nhận của queue.
+**Consumer ACK** confirms that the delivery carrying a specific **delivery tag** on an AMQP channel has been accepted as complete by the consumer. Once the broker receives a valid ACK, the message leaves the queue's unacknowledged state.
 
-ACK **không phải** một distributed transaction giữa RabbitMQ và database. Nếu database commit nhưng ACK bị thất lạc vì connection đóng, broker có thể **redeliver** message. Vì vậy, ngay cả khi ACK đúng thời điểm, hệ thống vẫn phải sẵn sàng xử lý duplicate.
+ACK **is not** a distributed transaction between RabbitMQ and the database. If the DB commits yet the ACK is lost due to a closed connection, the broker can **redeliver** the message. Thus, even with properly timed ACKs, the system must remain ready for duplicates.
 
-### Ba loại kết quả cần phân biệt
+### Three outcome states to distinguish
 
-| Trạng thái | Điều đã xảy ra | Nên ACK chưa? |
+| State | What happened | Should you ACK yet? |
 | --- | --- | --- |
-| Listener **nhận được** message | Broker giao bytes đến consumer | **Chưa** nếu nghiệp vụ chưa xong |
-| Listener **lên lịch** tác vụ vào executor | Một Future/Mono được tạo, công việc có thể chưa chạy | **Chưa** |
-| Tác vụ **hoàn tất thành công**, side effect cần thiết đã commit | Ứng dụng có bằng chứng hoàn tất theo hợp đồng nghiệp vụ | **Có thể ACK** |
-| Tác vụ thất bại trước khi hoàn tất | Message chưa xử lý thành công | Cần **NACK/requeue hoặc reject/dead-letter** theo loại lỗi |
-| Database commit nhưng connection chết trước ACK | Broker có thể giao lại | Dùng **idempotency** để xử lý lại an toàn |
+| Listener **received** message | Broker delivered bytes to consumer | **Not yet** if business work isn't done |
+| Listener **scheduled** task on executor | A Future/Mono was created; work may not have run yet | **Not yet** |
+| Task **succeeded**, required side effects committed | Application has proof of completion per business contract | **Safe to ACK** |
+| Task failed before finishing | Message was not processed successfully | Needs **NACK/requeue or reject/dead-letter** per error type |
+| Database committed yet connection died before ACK | Broker can redeliver | Use **idempotency** to reprocess safely |
 
-## 2. Anti-pattern: listener trả về trước khi tác vụ hoàn thành
+## 2. Anti-pattern: listener returns before task completes
 
-Giả sử một listener nhận sự kiện tạo đơn hàng rồi lập lịch ghi database:
+Suppose a listener receives an order-creation event and schedules a DB write:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -64,18 +64,18 @@ public class UnsafeOrderListener {
 
     @RabbitListener(queues = "lab.orders.unsafe")
     public void onOrder(String payload) {
-        dispatcher.process(OrderEvent.parse(payload)); // Future bị bỏ qua!
+        dispatcher.process(OrderEvent.parse(payload)); // Future is ignored!
     }
 }
 ~~~
 
-Ở chế độ Spring **AUTO acknowledge** thông thường:
+In standard Spring **AUTO acknowledge** mode:
 
-1. Container gọi **onOrder(...)**.
-2. **dispatcher.process(...)** trả về nhanh một **CompletableFuture** đang chạy.
-3. Method listener **void** kết thúc mà không ném exception.
-4. Container xem lượt gọi listener đã thành công và **có thể ACK** delivery.
-5. Tác vụ async tiếp tục chạy, hoặc có thể thất bại/crash **sau khi broker đã nhận ACK**.
+1. The container invokes **onOrder(...)**.
+2. **dispatcher.process(...)** quickly returns an in-progress **CompletableFuture**.
+3. The **void** listener method finishes without throwing an exception.
+4. The container considers the listener invocation successful and **can ACK** the delivery.
+5. The async task keeps running—or fails/crashes **after the broker already received the ACK**.
 
 ~~~mermaid
 sequenceDiagram
@@ -85,60 +85,60 @@ sequenceDiagram
     participant DB as Database
     B->>L: Deliver M1
     L->>W: Submit process(M1)
-    W-->>L: CompletableFuture chưa hoàn tất
-    L-->>B: AUTO ACK vì method void đã return
+    W-->>L: CompletableFuture still incomplete
+    L-->>B: AUTO ACK because void method returned
     W->>DB: Write M1
-    DB--xW: Lỗi / ứng dụng crash
-    Note over B,DB: M1 đã ACK, RabbitMQ không tự redeliver M1
+    DB--xW: Error / app crash
+    Note over B,DB: M1 already ACKed; RabbitMQ will not auto-redeliver M1
 ~~~
 
-**Lỗi không nằm ở CompletableFuture hay RabbitMQ**; lỗi là ở việc **không liên kết vòng đời completion của task với vòng đời acknowledgement của delivery**.
+**The bug isn't CompletableFuture or RabbitMQ**; the bug is **failing to bind task completion lifecycle to delivery acknowledgement lifecycle**.
 
-### Các biến thể cũng dễ gây ACK quá sớm
+### Variants that also cause premature ACKs
 
 ~~~java
 @RabbitListener(queues = "lab.orders.unsafe")
 public void wrong1(String payload) {
     executor.execute(() -> writeDatabase(payload));
-    // return ngay; Spring AUTO có thể ACK
+    // returns immediately; Spring AUTO may ACK
 }
 
 @RabbitListener(queues = "lab.orders.unsafe")
 public void wrong2(String payload) {
     remoteApi.callAsync(payload);
-    // không theo dõi kết quả callAsync
+    // ignores callAsync outcome
 }
 
 @RabbitListener(queues = "lab.orders.unsafe", ackMode = "MANUAL")
 public void wrong3(String payload, Channel channel, long deliveryTag)
         throws IOException {
-    channel.basicAck(deliveryTag, false); // ACK trước
+    channel.basicAck(deliveryTag, false); // ACKs upfront
     executor.execute(() -> writeDatabase(payload));
 }
 ~~~
 
-Ba đoạn này là **anti-pattern minh họa**, không phải mã hoàn chỉnh để chạy. Ngoài việc ACK sớm, ví dụ cuối còn phải truyền đúng delivery tag bằng **@Header(AmqpHeaders.DELIVERY_TAG)**; không được giả định một tham số long bất kỳ tự được ánh xạ thành delivery tag.
+These three snippets are **illustrative anti-patterns**, not runnable complete code. Beyond early ACKing, the last example would also need **@Header(AmqpHeaders.DELIVERY_TAG)** to inject the delivery tag properly; never assume an arbitrary `long` parameter automatically binds to the delivery tag.
 
-**Quy tắc:** nếu công việc chạy async và method listener không chờ kết quả, cần một cơ chế **deferred acknowledgement**. Hai hướng được hỗ trợ:
+**Rule:** if work runs asynchronously and the listener method doesn't wait for the result, you need a **deferred acknowledgement** mechanism. Two supported paths exist:
 
-- **Ưu tiên:** method @RabbitListener **trả về CompletableFuture/Mono** để Spring AMQP tự ACK/NACK theo trạng thái completion.
-- **Kiểm soát thấp tầng:** dùng **AcknowledgeMode.MANUAL**, lưu đúng channel/delivery tag và tự ACK/NACK **chỉ khi task đã hoàn tất**.
+- **Preferred:** the `@RabbitListener` method **returns CompletableFuture/Mono** so Spring AMQP automatically ACKs/NACKs based on completion state.
+- **Low-level control:** use **AcknowledgeMode.MANUAL**, retain the exact channel and delivery tag, and manually ACK/NACK **only once the task completes**.
 
-## 3. AUTO, MANUAL và NONE không tương đương
+## 3. AUTO, MANUAL, and NONE are not equivalent
 
-Spring AMQP cung cấp **AcknowledgeMode** tại listener container:
+Spring AMQP exposes **AcknowledgeMode** on the listener container:
 
-| Chế độ | Ai gửi ACK? | Ứng dụng nên làm gì? | Rủi ro |
+| Mode | Who sends ACK? | What should the app do? | Risk |
 | --- | --- | --- | --- |
-| **AUTO** | Container ACK khi listener hoàn tất thành công và xử lý exception theo cấu hình | Method đồng bộ phải hoàn tất công việc trước khi return | Void fire-and-forget làm ACK trước khi task async xong |
-| **MANUAL** | Listener hoặc cơ chế async-aware của framework gửi ACK/NACK | Bảo đảm mọi delivery có kết quả xác nhận rõ ràng | Quên ACK khiến message Unacked; ACK sớm gây mất xử lý |
-| **NONE** | Không dùng consumer acknowledgement; broker coi đã xác nhận khi giao (*auto-ack/no-ack*) | Chỉ dùng khi chấp nhận nguy cơ mất message | Không có cơ chế redelivery khi ứng dụng chết sau delivery |
+| **AUTO** | Container ACKs when listener completes normally and handles exceptions per config | Synchronous method must finish work before returning | Void fire-and-forget ACKs before async task finishes |
+| **MANUAL** | Listener or framework's async-aware mechanism sends ACK/NACK | Ensure every delivery gets a clear settlement outcome | Forgetting ACK leaves messages Unacked; early ACK loses work |
+| **NONE** | No consumer acknowledgement; broker marks settled on dispatch (*auto-ack/no-ack*) | Use only when losing messages is acceptable | No redelivery mechanism if app dies after delivery |
 
-**Điểm dễ nhầm:** Spring **AUTO** nghĩa là **container tự xác nhận sau khi method xử lý thành công**, không giống AMQP **autoAck=true** (Spring **NONE**). Khi method trả về **Future/Mono được framework nhận diện**, việc ACK có thể được trì hoãn tới lúc Future/Mono hoàn tất theo cơ chế async listener, thay vì ACK ngay khi method return.
+**Common confusion:** Spring **AUTO** means **the container acknowledges automatically after the method succeeds**, unlike AMQP **autoAck=true** (Spring **NONE**). When a method returns a framework-recognized **Future/Mono**, ACKing can be deferred until the Future/Mono completes via async listener mechanics rather than right when the method returns.
 
-### Cấu hình global trong Spring Boot
+### Global configuration in Spring Boot
 
-Ví dụ **application.yml** cho các **simple listener container**:
+Example **application.yml** for **simple listener containers**:
 
 ~~~yaml
 spring:
@@ -150,27 +150,27 @@ spring:
         concurrency: 2
 ~~~
 
-Nếu dùng **DirectRabbitListenerContainerFactory**, cấu hình nằm ở **spring.rabbitmq.listener.direct** thay vì simple. Khi cần duy nhất một listener manual, nên dùng factory riêng hoặc thuộc tính **ackMode = "MANUAL"** của chính annotation để tránh vô tình buộc tất cả listener dùng manual acknowledgement.
+If using **DirectRabbitListenerContainerFactory**, configuration sits under **spring.rabbitmq.listener.direct** instead of simple. When only one listener needs manual mode, use a dedicated factory or the annotation's **ackMode = "MANUAL"** attribute instead of forcing every listener into manual acknowledgement.
 
-## 4. Hai cách trì hoãn ACK trong Spring AMQP
+## 4. Two ways to defer ACK in Spring AMQP
 
-| Cách | Ai ACK khi async complete? | Ưu điểm | Điểm cần thận trọng |
+| Approach | Who ACKs when async completes? | Pros | Caveats |
 | --- | --- | --- | --- |
-| **@RabbitListener trả CompletableFuture<?>** | **Spring AMQP container/adapter** | Ngắn gọn, phù hợp API async, không tự dùng Channel | Future phải phản ánh kết quả thật; không nuốt exception |
-| **@RabbitListener trả Mono<?>** | **Spring AMQP** khi kết quả reactive hoàn tất | Phù hợp Reactor và pipeline reactive | Đừng tự subscribe trong void listener; quản lý subscription/lỗi |
-| **@RabbitListener void + Channel.basicAck/Nack** | **Code của bạn**, trong callback hoàn tất | Kiểm soát trực tiếp delivery tag và ACK | Thread safety, ACK trùng, channel đóng, xử lý mọi nhánh lỗi |
+| **@RabbitListener returns CompletableFuture<?>** | **Spring AMQP container/adapter** | Concise, idiomatic async API, no direct Channel handling | Future must reflect real work; never swallow exceptions |
+| **@RabbitListener returns Mono<?>** | **Spring AMQP** when reactive result completes | Fits Reactor and reactive pipelines | Never call `.subscribe()` inside a void listener; manage subscriptions/errors |
+| **@RabbitListener void + Channel.basicAck/Nack** | **Your code**, inside completion callback | Direct control over delivery tag and ACK | Thread safety, double ACKs, closed channels, covering every error branch |
 
-**Khuyến nghị:** khi nghiệp vụ được biểu diễn tự nhiên bằng **CompletableFuture** hoặc **Mono**, hãy để Spring AMQP quản lý ACK/NACK của async result. Chỉ tự gọi Channel.basicAck/basicNack khi thật sự cần điều khiển ở cấp giao thức và có cơ chế đảm bảo chỉ gửi **một kết quả** cho mỗi delivery.
+**Recommendation:** when business logic naturally returns **CompletableFuture** or **Mono**, let Spring AMQP manage ACK/NACK on the async result. Call `Channel.basicAck/basicNack` manually only when protocol-level control is genuinely needed and you guarantee **exactly one settlement** per delivery.
 
-### Về phiên bản Spring AMQP
+### Spring AMQP version notes
 
-Theo tài liệu Spring AMQP, async listener hỗ trợ **CompletableFuture<?>** và **Mono<?>**. Các bản từ **2.2.21, 2.3.13 và 2.4.1** bắt đầu tự điều chỉnh acknowledge mode sang **MANUAL** khi phát hiện async return type; trên các phiên bản hiện đại, hành vi này đã có sẵn. Tuy vậy, **cấu hình MANUAL rõ ràng** giúp người đọc và người vận hành thấy hợp đồng ACK trong code.
+Per Spring AMQP documentation, async listeners support **CompletableFuture<?>** and **Mono<?>**. Releases starting from **2.2.21, 2.3.13, and 2.4.1** began automatically switching acknowledge mode to **MANUAL** upon detecting async return types; in modern releases, this behavior is built in. Still, **explicit MANUAL configuration** makes the ACK contract unmistakable during code review and operations.
 
-**Kotlin suspend** cũng được hỗ trợ trong các bản Spring AMQP hiện đại (từ 3.0.5 với dependency coroutine phù hợp). Bài này dùng **Java 17 và CompletableFuture** để tập trung vào nguyên tắc chính.
+**Kotlin suspend** functions are also supported in modern Spring AMQP releases (from 3.0.5 with matching coroutine dependencies). This lesson uses **Java 17 and CompletableFuture** to focus on the core principles.
 
-## 5. Chuẩn bị project và topology cho bài thực hành
+## 5. Setting up the project and topology for hands-on practice
 
-Ví dụ sử dụng **Spring Boot 3.x, Java 17, Spring AMQP 3.x, RabbitMQ AMQP 0-9-1**. Dùng dependency:
+The example uses **Spring Boot 3.x, Java 17, Spring AMQP 3.x, RabbitMQ AMQP 0-9-1**. Dependencies:
 
 ~~~groovy
 dependencies {
@@ -180,9 +180,9 @@ dependencies {
 }
 ~~~
 
-Hai dependency JDBC/PostgreSQL chỉ cần cho ví dụ lưu bền và **idempotency** ở phần sau. Nếu chỉ muốn thử timing của ACK, có thể dùng service mô phỏng delay thay vì kết nối DB.
+The JDBC/PostgreSQL dependencies are needed only for durable persistence and **idempotency** later. If you only want to observe ACK timing, you can simulate delays in a service without a DB connection.
 
-Ví dụ kết nối RabbitMQ trong **application.yml**:
+Example RabbitMQ connection in **application.yml**:
 
 ~~~yaml
 spring:
@@ -198,11 +198,11 @@ spring:
     password: local_db_password
 ~~~
 
-Các tài khoản là **ví dụ môi trường lab**, cần tạo hoặc thay theo cấu hình thực tế. Không commit mật khẩu production vào repository; sử dụng secret manager hoặc biến môi trường.
+These credentials are **lab examples**—create or replace them for your environment. Never commit production passwords to repositories; use a secret manager or environment variables.
 
-### 5.1. Exchange, queue, binding và dead-letter
+### 5.1. Exchange, queue, binding, and dead-letter
 
-Ta khai báo một queue chính nhận các sự kiện **order.created** và một DLQ cho thông điệp lỗi không requeue:
+We declare a primary queue for **order.created** events and a DLQ for non-requeued failing messages:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -265,13 +265,13 @@ public class AsyncAckTopology {
 }
 ~~~
 
-Bean Java là **định nghĩa topology**, còn RabbitMQ phải thật sự được khai báo thông qua **RabbitAdmin** hoặc cơ chế quản lý hạ tầng khác. Nếu queue đã tồn tại với argument khác, khai báo lại có thể bị broker từ chối bằng **PRECONDITION_FAILED**; không tự xóa queue chứa dữ liệu quan trọng để sửa lỗi.
+Java beans are **topology definitions**, while RabbitMQ itself must declare them via **RabbitAdmin** or infrastructure provisioning. If a queue already exists with mismatched arguments, redeclaration can be rejected with **PRECONDITION_FAILED**; never delete queues holding important data just to fix a mismatch.
 
-**DLQ không tự hoạt động chỉ vì có bean tên DLQ.** Cần cả DLX, binding phù hợp, quyền publish đến DLX và điều kiện dead-letter xảy ra. Queue chính ở ví dụ dùng argument DLX để minh họa; trong hệ thống vận hành, policy do quản trị RabbitMQ quản lý cũng là một lựa chọn.
+**A DLQ does not work just because a bean named DLQ exists.** You need the DLX, matching binding, DLX publish permissions, and a dead-letter trigger. The main queue here uses DLX queue arguments for illustration; in operational systems, RabbitMQ admin policies are also a strong option.
 
-### 5.2. Publisher gửi sự kiện có ID ổn định
+### 5.2. Publisher sending events with stable IDs
 
-Để dễ quan sát, body lab có dạng **eventId|orderId** thay vì JSON:
+For easy observation, the lab payload uses **eventId|orderId** instead of JSON:
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -300,13 +300,13 @@ public class AsyncOrderPublisher {
 }
 ~~~
 
-**eventId được tạo khi sự kiện nghiệp vụ hình thành**, không tạo mới trong một lần publish retry. Nếu gửi lại cùng sự kiện do confirm timeout, vẫn dùng eventId cũ. RabbitMQ không tự khử trùng các bản publish có cùng messageId; consumer phải idempotent.
+**eventId is generated when the business event is created**, not regenerated on a publish retry. If resending the same event after a confirm timeout, keep the original `eventId`. RabbitMQ does not automatically deduplicate publishes sharing a `messageId`; the consumer must be idempotent.
 
-Khi dùng JSON thực tế, có thể định nghĩa event envelope chứa **eventId, eventType, schemaVersion, occurredAt và data** rồi dùng converter tương ứng. Quy tắc ACK bất đồng bộ **không thay đổi** theo định dạng body.
+With real JSON payloads, define an event envelope containing **eventId, eventType, schemaVersion, occurredAt, and data** with an appropriate converter. Async ACK rules **do not change** with body format.
 
-## 6. Cách ưu tiên: @RabbitListener trả CompletableFuture
+## 6. Preferred approach: `@RabbitListener` returning `CompletableFuture`
 
-Với kiểu trả về **CompletableFuture<?>**, Spring AMQP có thể trì hoãn ACK đến khi future hoàn tất. Khi future **complete thành công**, adapter/container tiến hành ACK; khi future **complete exceptionally**, framework quyết định NACK/requeue/reject theo ngoại lệ và chính sách listener.
+With a **CompletableFuture<?>** return type, Spring AMQP defers ACK until the future completes. When the future **completes normally**, the adapter/container ACKs; when it **completes exceptionally**, the framework decides NACK/requeue/reject per exception type and listener policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -315,19 +315,19 @@ sequenceDiagram
     participant W as Async worker
     participant DB as Database
     B->>L: Deliver M1
-    L->>W: Submit task và lấy CompletableFuture
-    L-->>B: Chưa ACK, listener return future
-    W->>DB: Ghi và commit
-    DB-->>W: Thành công
-    W-->>L: Future complete successfully
-    L-->>B: Spring AMQP ACK M1
+    L->>W: Submit task and obtain CompletableFuture
+    L-->>B: Not yet ACKed; listener returns future
+    W->>DB: Write and commit
+    DB-->>W: Success
+    W-->>L: Future completes successfully
+    L-->>B: Spring AMQP ACKs M1
 ~~~
 
-**Phần quyết định khác anti-pattern:** listener **trả lại chính future đại diện công việc thật**, không gọi async service rồi bỏ qua kết quả trong method **void**.
+**The key difference from the anti-pattern:** the listener **returns the actual future representing real work**, rather than kicking off an async service and discarding the result in a **void** method.
 
-### 6.1. Cấu hình factory MANUAL và prefetch
+### 6.1. Configuring MANUAL factory and prefetch
 
-Bạn có thể dùng thuộc tính **ackMode="MANUAL"** trực tiếp trên annotation hoặc một factory rõ mục đích. Ví dụ factory cho Spring Boot 3.x:
+You can set **ackMode="MANUAL"** directly on the annotation or configure a purpose-built factory. Example factory for Spring Boot 3.x:
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -358,13 +358,13 @@ public class AsyncAckContainerConfig {
 }
 ~~~
 
-Cấu hình **MANUAL** là bắt buộc về mặt ngữ nghĩa: container **không được ACK lúc method mới trả future**. Với kiểu trả về async được hỗ trợ ở Spring AMQP hiện đại, framework cũng có khả năng tự chọn MANUAL. Cấu hình tường minh giúp khi review không nhầm rằng code đang chạy AUTO cho method void.
+Setting **MANUAL** is semantically essential: the container **must not ACK as soon as the method returns the future**. With supported async return types in modern Spring AMQP, the framework can also auto-select MANUAL. Explicit configuration ensures reviewers don't mistake it for a void AUTO method.
 
-**Quan trọng:** khi dùng future return này, **không tự gọi Channel.basicAck** trong listener. Spring AMQP sẽ quản lý ACK/NACK dựa trên completion; tự ACK thêm có thể dẫn tới **double ACK / unknown delivery tag**.
+**Important:** when returning a future this way, **never also call `Channel.basicAck`** in the listener. Spring AMQP manages ACK/NACK upon completion; manually ACKing too triggers **double ACK / unknown delivery tag**.
 
-### 6.2. Tách executor của công việc khỏi listener container
+### 6.2. Separating the work executor from the listener container
 
-Sử dụng thread pool có giới hạn thay vì tạo thread mới vô hạn:
+Use a bounded thread pool rather than creating unbounded threads:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -386,9 +386,9 @@ public class OrderWorkExecutorConfig {
 }
 ~~~
 
-Trong lab, pool có **4 worker threads** và **16 vị trí chờ**. Khi quá tải, submit có thể bị từ chối; vì vậy cần xử lý **RejectedExecutionException** hoặc ngoại lệ submit phù hợp, giám sát backlog và điều chỉnh concurrency/prefetch theo số liệu thật.
+In the lab, the pool has **4 worker threads** and **16 queue slots**. Under overload, submissions can be rejected; handle **RejectedExecutionException** or submission errors properly, monitor backlog, and tune concurrency/prefetch from real measurements.
 
-### 6.3. Tạo đối tượng sự kiện để validate đầu vào
+### 6.3. Event record for input validation
 
 ~~~java
 import java.util.UUID;
@@ -406,11 +406,11 @@ public record OrderEvent(UUID eventId, String orderId) {
 }
 ~~~
 
-Đây là định dạng minh họa rất nhỏ. Trong hệ thống thật cần validation hợp đồng JSON, schemaVersion, tenant và các giới hạn độ dài/kiểu dữ liệu. Lỗi dữ liệu đầu vào **không thể khắc phục bằng cách requeue vô hạn**.
+This is a minimal illustrative format. Production systems need JSON schema validation, `schemaVersion`, tenant checks, and field length/type bounds. Input data errors **cannot be cured by infinite requeuing**.
 
-### 6.4. Business service thực hiện transaction ở đúng thread
+### 6.4. Business service running transactions on the right thread
 
-Ví dụ PostgreSQL dùng **eventId** chống duplicate trong **cùng DB transaction** với việc cập nhật projection:
+PostgreSQL example using **eventId** for deduplication inside **the same DB transaction** as updating the projection:
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -426,7 +426,7 @@ CREATE TABLE order_projection (
 );
 ~~~
 
-Service nghiệp vụ:
+Business service:
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -452,7 +452,7 @@ public class OrderWriteService {
                 "order-projection", event.eventId());
 
         if (inserted == 0) {
-            return; // Đã commit cùng eventId trước đó
+            return; // Same eventId already committed previously
         }
 
         jdbc.update(
@@ -467,11 +467,11 @@ public class OrderWriteService {
 }
 ~~~
 
-**Transaction có tác dụng:** nếu cập nhật projection thất bại, dòng **processed_event** cũng rollback; nếu commit thành công nhưng consumer mất connection trước ACK, lần nhận lại sẽ thấy eventId đã xử lý và có thể ACK mà không lặp side effect.
+**The transaction works together:** if updating the projection fails, the **processed_event** row rolls back too; if commit succeeds yet the consumer loses connection before ACK, redelivery sees the eventId already processed and ACKs without repeating side effects.
 
-Ví dụ này chỉ lưu event cuối trong một projection tối giản; nghiệp vụ có thứ tự cập nhật phức tạp cần thêm **aggregateVersion** hoặc điều kiện cập nhật trạng thái. PostgreSQL **ON CONFLICT** là cú pháp riêng; database khác cần cách tương ứng.
+This snippet keeps only the latest event in a minimal projection; domains with complex ordering requirements need **aggregateVersion** or state-transition guards. PostgreSQL **ON CONFLICT** is vendor-specific; adapt for other databases.
 
-### 6.5. Dispatcher chạy việc ở executor và trả đúng future
+### 6.5. Dispatcher running work on the executor and returning the real future
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -500,21 +500,21 @@ public class AsyncOrderDispatcher {
 }
 ~~~
 
-Future chỉ **complete thành công sau khi applyOnce(...) trả về**. Vì **OrderWriteService** là bean Spring được gọi qua proxy từ worker thread, **@Transactional** có thể mở/commit DB transaction **trong chính thread thực thi**. Không giả định một transaction ở thread listener tự động được truyền sang thread executor.
+The future **completes successfully only after `applyOnce(...)` returns**. Because **OrderWriteService** is a Spring bean invoked via its proxy from the worker thread, **@Transactional** starts and commits the DB transaction **on the executing worker thread**. Never assume a transaction on the listener thread automatically propagates onto an executor thread.
 
-Một điều cần tránh:
+What to avoid:
 
 ~~~java
 public CompletableFuture<Void> wrong(OrderEvent event) {
     CompletableFuture.runAsync(
             () -> orderWriteService.applyOnce(event), executor);
-    return CompletableFuture.completedFuture(null); // Hoàn tất giả!
+    return CompletableFuture.completedFuture(null); // Fake completion!
 }
 ~~~
 
-Đây là **anti-pattern**: future trả về báo thành công ngay dù công việc thật chưa xong. Với async return listener, Spring sẽ ACK theo **future giả**, tạo ra lỗi tương tự void fire-and-forget.
+This is an **anti-pattern**: the returned future immediately reports success even though real work hasn't finished. With an async-return listener, Spring ACKs on the **fake future**, reproducing the exact void fire-and-forget bug.
 
-### 6.6. Listener trả future đã nối với business completion
+### 6.6. Listener returning the future linked to business completion
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -538,36 +538,36 @@ public class AsyncOrderListener {
         try {
             event = OrderEvent.parse(payload);
         } catch (IllegalArgumentException ex) {
-            // Poison message: cho framework reject không requeue.
+            // Poison message: instruct framework to reject without requeue.
             return CompletableFuture.failedFuture(
                     new AmqpRejectAndDontRequeueException(
                             "Invalid order event", ex));
         }
 
         try {
-            // Spring giữ delivery Unacked đến khi future này hoàn tất.
+            // Spring keeps delivery Unacked until this future completes.
             return dispatcher.process(event);
         } catch (RuntimeException ex) {
-            // Kể cả lỗi submit executor trước khi future được tạo,
-            // vẫn trả một async result thất bại để framework NACK.
+            // Even if executor submission fails before creating a future,
+            // return a failed async result so the framework NACKs.
             return CompletableFuture.failedFuture(ex);
         }
     }
 }
 ~~~
 
-**Vì sao phải có try/catch ở biên tạo future?** Tài liệu Spring AMQP lưu ý rằng nếu có exception **ngay trong method** khiến async result **chưa được tạo**, ứng dụng phải xử lý để trả về một đối tượng async result thất bại phù hợp. Với ví dụ trên:
+**Why wrap future creation in `try/catch`?** Spring AMQP docs note that if an exception occurs **synchronously inside the method** before an async result is returned, the application should catch and return an appropriate failed async result. In the example above:
 
-- Sai định dạng event → **failed future** chứa **AmqpRejectAndDontRequeueException**, framework có thể reject không requeue để vào DLQ khi DLX được khai báo.
-- Work task thành công và DB commit → future hoàn tất thành công → framework ACK.
-- Work task lỗi → future hoàn tất exceptionally → framework áp dụng requeue/reject theo loại exception và error policy.
-- Executor không nhận task → caller nhận failed future, **không tự đánh dấu đã xử lý thành công**.
+- Malformed event → **failed future** wrapping **AmqpRejectAndDontRequeueException**, so the framework rejects without requeue into the DLQ when DLX is configured.
+- Work task succeeds and DB commits → future completes normally → framework ACKs.
+- Work task fails → future completes exceptionally → framework applies requeue/reject per exception type and error policy.
+- Executor rejects task → caller returns a failed future, **never falsely marking work successful**.
 
-**Không gọi** channel.basicAck/basicNack bên trong method này hoặc trong dispatcher. Cơ chế ACK chính thức là **Spring AMQP async-return completion**.
+**Do not call** `channel.basicAck`/`basicNack` inside this method or the dispatcher. The official ACK mechanism is **Spring AMQP async-return completion**.
 
-### 6.7. Khi trả về Mono<?> thay cho CompletableFuture<?>
+### 6.7. Returning `Mono<?>` instead of `CompletableFuture<?>`
 
-Nếu ứng dụng dùng Reactor, method **@RabbitListener** có thể trả **Mono<?>**. Hãy để Spring subscribe và nhận completion:
+If your app uses Reactor, the **@RabbitListener** method can return **Mono<?>**. Let Spring subscribe and observe completion:
 
 ~~~java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -600,9 +600,9 @@ public class ReactiveStyleOrderListener {
 }
 ~~~
 
-Đây là **phương án thay thế** cho listener trả CompletableFuture, **không chạy cả hai listener cùng queue** nếu chỉ muốn kiểm tra một luồng xử lý. Để dùng Mono cần có **Reactor** tương ứng trên classpath; cấu hình này hợp với tác vụ blocking JDBC nhờ **boundedElastic**, nhưng các giới hạn capacity của scheduler vẫn cần được giám sát.
+This is an **alternative** to the CompletableFuture listener—**do not run both listeners on the same queue** if testing one flow cleanly. Using `Mono` requires matching **Reactor** artifacts on the classpath; `boundedElastic` fits blocking JDBC work, though scheduler capacity limits still require monitoring.
 
-**Không làm thế này:**
+**Never do this:**
 
 ~~~java
 @RabbitListener(queues = AsyncAckTopology.QUEUE)
@@ -610,25 +610,25 @@ public void wrongReactive(String payload) {
     Mono.fromRunnable(() -> writeService.applyOnce(
             OrderEvent.parse(payload)))
         .subscribe();
-    // void return có thể được AUTO ACK trước khi Mono hoàn tất.
+    // void return can AUTO ACK before the Mono finishes.
 }
 ~~~
 
-**Sự khác biệt:** **return Mono** chuyển completion cho Spring AMQP quản lý; **subscribe trong void method rồi return** làm mất mối liên hệ giữa completion và ACK.
+**The difference:** **returning Mono** hands completion tracking to Spring AMQP; **subscribing inside a void method and returning** breaks the link between completion and ACK.
 
-### 6.8. Không nuốt lỗi bằng exceptionally/onErrorResume
+### 6.8. Never swallow errors with `exceptionally`/`onErrorResume`
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 return dispatcher.process(event)
         .exceptionally(ex -> {
             log.error("Failed", ex);
-            return null; // Future đã chuyển thành COMPLETED SUCCESSFULLY!
+            return null; // Future has now become COMPLETED SUCCESSFULLY!
         });
 ~~~
 
-Khi future sau xử lý exception trở thành **thành công**, Spring AMQP có thể ACK dù DB chưa commit. Nếu chỉ muốn log mà giữ trạng thái lỗi, dùng **whenComplete**:
+Once the post-error future resolves as **successful**, Spring AMQP may ACK even though the DB never committed. To log while preserving failure state, use **whenComplete**:
 
 ~~~java
 return dispatcher.process(event)
@@ -639,29 +639,29 @@ return dispatcher.process(event)
         });
 ~~~
 
-Đây là các đoạn minh họa nằm trong listener có biến **dispatcher**, **event**, **log** phù hợp; riêng các đoạn không có đầy đủ class/import là ví dụ so sánh hành vi.
+These snippets illustrate logic inside a listener having `dispatcher`, `event`, and `log`; standalone fragments omit class/import boilerplate to compare behavior.
 
-Tương tự, với Reactor, **onErrorResume(error -> Mono.empty())** biến kết quả lỗi thành completion thành công. Chỉ làm vậy nếu chính sách nghiệp vụ **cố ý coi lỗi đó là đã xử lý** (ví dụ duplicate đã được xác định chắc chắn), không dùng như cách “ẩn lỗi khỏi log”.
+Likewise, in Reactor, **onErrorResume(error -> Mono.empty())** turns an error into successful completion. Do so only when business policy **intentionally treats that case as handled** (for example, a confirmed duplicate), never to "hide errors from logs."
 
-## 7. Cách kiểm soát thấp tầng: ACK thủ công bằng Channel
+## 7. Low-level control: manual ACK using `Channel`
 
-Một số hệ thống cần tự quyết định ACK/NACK theo callback có sẵn của thư viện, hoặc không thể thay method signature sang future/Mono. Khi đó có thể dùng **@RabbitListener trả void + AcknowledgeMode.MANUAL** và lưu **Channel + deliveryTag** của **chính delivery đó**.
+Some systems must decide ACK/NACK inside a library callback or cannot change a method signature to Future/Mono. In those cases, use **void `@RabbitListener` + `AcknowledgeMode.MANUAL`** and retain **Channel + deliveryTag** for **that specific delivery**.
 
-### 7.1. API RabbitMQ Java client
+### 7.1. RabbitMQ Java client API
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 | --- | --- |
-| **channel.basicAck(tag, false)** | ACK đúng một delivery của tag tương ứng |
-| **channel.basicNack(tag, false, true)** | NACK một delivery, **requeue=true** |
-| **channel.basicNack(tag, false, false)** | NACK một delivery, **không requeue**; vào DLX khi đã cấu hình phù hợp |
-| **channel.basicReject(tag, false)** | Reject một delivery và không requeue |
-| **channel.basicAck(tag, true)** | ACK nhiều delivery tới tag đó trên **cùng channel**, không phù hợp cho async callback thông thường |
+| **channel.basicAck(tag, false)** | ACKs strictly the delivery with that tag |
+| **channel.basicNack(tag, false, true)** | NACKs one delivery, **requeue=true** |
+| **channel.basicNack(tag, false, false)** | NACKs one delivery, **no requeue**; routes to DLX if configured |
+| **channel.basicReject(tag, false)** | Rejects one delivery without requeue |
+| **channel.basicAck(tag, true)** | ACKs multiple deliveries up to that tag on **the same channel**; unsuitable for typical async callbacks |
 
-Delivery tag **không phải** messageId hay eventId. Nó do RabbitMQ cấp cho delivery trên một channel và có thể thay đổi khi message bị redeliver. Phải ACK/NACK bằng **đúng channel đã nhận delivery**, không dùng một RabbitTemplate channel tùy ý.
+A delivery tag **is not** a `messageId` or `eventId`. RabbitMQ assigns it per delivery on a channel and it changes on redelivery. You must ACK/NACK on **the exact channel that received the delivery**, never an arbitrary `RabbitTemplate` channel.
 
-### 7.2. Manual ACK sau future completion
+### 7.2. Manual ACK after future completion
 
-Đây là **phương án thay thế** cho AsyncOrderListener ở phần 6.6; không triển khai cả hai cùng một queue trong cùng bài thử:
+This is an **alternative** to `AsyncOrderListener` in section 6.6; never deploy both on the same queue in the same test:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -708,7 +708,7 @@ public class ChannelManagedAsyncListener {
         try {
             result = dispatcher.process(event);
         } catch (RuntimeException submitFailure) {
-            // Executor chưa nhận task: chưa có kết quả nghiệp vụ.
+            // Executor didn't accept the task: no business result occurred.
             channel.basicNack(deliveryTag, false, true);
             return;
         }
@@ -732,72 +732,72 @@ public class ChannelManagedAsyncListener {
                         "ACK/NACK failed on original channel; tag={}",
                         deliveryTag,
                         ackFailure);
-                // Không ACK lại trên một channel mới với tag cũ.
+                // Do not re-ACK on a new channel with the old tag.
             }
         });
     }
 }
 ~~~
 
-**Lợi ích:** container ở **MANUAL**, nên khi method void return sau khi đăng ký callback, RabbitMQ vẫn giữ delivery **Unacked**. Chỉ khi callback nhận kết quả cuối, mã mới ACK/NACK.
+**Benefit:** because the container is in **MANUAL** mode, when the void method returns after registering the callback, RabbitMQ keeps the delivery **Unacked**. Only when the callback receives the final result does the code ACK/NACK.
 
-**Giới hạn thực tế của ví dụ:**
+**Practical limitations of this example:**
 
-- Đoạn minh họa requeue lỗi tạm thời bằng **basicNack(..., true)**. Trong production cần **retry có backoff và giới hạn**, nếu không broker có thể tạo vòng requeue nóng liên tục.
-- Khi channel/connection chết trước callback, lệnh ACK có thể thất bại. Broker sẽ requeue message chưa ACK khi phát hiện channel đóng; phải chịu được redelivery bằng idempotency.
-- Đây là code dùng **Channel từ completion callback có thể chạy ở thread khác**. RabbitMQ Java client không khuyến khích dùng chung Channel tùy tiện giữa threads. ACK **từng delivery với multiple=false** có thể an toàn trong những điều kiện được tài liệu nêu, nhưng cần tránh gọi nhiều thao tác Channel không được đồng bộ hoặc kết hợp ACK hàng loạt trong callback khác thread.
-- Nếu ứng dụng có cơ chế đồng thời phức tạp, nên **ưu tiên async return type do Spring quản lý** thay vì tự viết coordination cho ACK từ nhiều worker threads.
+- This sample requeues transient errors via **basicNack(..., true)**. Production needs **bounded retries with backoff**, otherwise the broker can spin a hot requeue loop.
+- If the channel/connection dies before the callback runs, the ACK call fails. The broker requeues unacked messages upon detecting channel closure; redelivery must be handled via idempotency.
+- This code accesses **Channel from a completion callback that may run on another thread**. The RabbitMQ Java client discourages sharing Channels arbitrarily across threads. Single-delivery ACKs with `multiple=false` can be safe under documented constraints, yet you must avoid unsynchronized multi-operation Channel usage or batch ACKs from cross-thread callbacks.
+- For complex concurrency, **prefer Spring-managed async return types** over hand-rolling ACK coordination across worker threads.
 
-### 7.3. Không dùng multiple=true trong callback async
+### 7.3. Never use `multiple=true` inside async callbacks
 
-Giả sử một channel có ba delivery chưa xác nhận:
+Suppose a channel has three unacknowledged deliveries:
 
 ~~~text
-tag=11 -> task rất chậm (chưa hoàn tất)
-tag=12 -> task nhanh (đã hoàn tất)
-tag=13 -> task trung bình (chưa hoàn tất)
+tag=11 -> very slow task (not yet complete)
+tag=12 -> fast task (completed)
+tag=13 -> medium task (not yet complete)
 ~~~
 
-Nếu callback của tag 12 gọi:
+If tag 12's callback calls:
 
 ~~~java
 channel.basicAck(12L, true);
 ~~~
 
-Broker sẽ ACK các delivery chưa ACK **tới tag 12 trên cùng channel**, bao gồm **tag 11** dù tác vụ của nó chưa hoàn tất. Đây chính là xác nhận quá sớm.
+The broker ACKs all unacked deliveries **up to tag 12 on that channel**, including **tag 11** even though its task hasn't finished. That is premature acknowledgement.
 
-Trong callback hoàn tất độc lập, hãy dùng:
+Inside independent completion callbacks, always use:
 
 ~~~java
 channel.basicAck(12L, false);
 ~~~
 
-Với nhiều threads thao tác cùng Channel, **multiple=true còn có nguy cơ double-ack**, dẫn đến channel-level exception. Không áp dụng batch-ACK khi không quản lý chặt thứ tự hoàn tất và trạng thái mọi tag trên cùng channel.
+With multiple threads touching the same `Channel`, **`multiple=true` also risks double-ACKs**, causing channel-level exceptions. Never use batch ACKs without strictly controlling completion order and the state of every tag on that channel.
 
-## 8. Khi async task thất bại: ACK, requeue hay dead-letter?
+## 8. When an async task fails: ACK, requeue, or dead-letter?
 
-Kết quả lỗi cần được phân loại; không thể xử lý mọi exception bằng cách ACK cho khỏi kẹt, cũng không nên requeue mọi exception mãi mãi.
+Errors must be classified; you cannot ACK every exception just to clear the queue, nor should you requeue every exception forever.
 
-| Loại kết quả | Hành vi mong muốn | Vì sao |
+| Outcome type | Desired behavior | Why |
 | --- | --- | --- |
-| Công việc thành công và đã commit side effect cần thiết | **ACK** | Delivery có thể kết thúc |
-| Event đã được xác nhận xử lý trước đó bằng khóa idempotency | **ACK** | Bản giao lại không tạo tác dụng phụ mới |
-| JSON sai hoặc thiếu field bắt buộc, không thể sửa bằng retry | **Reject/NACK không requeue**; DLQ nếu có | Tránh poison-message loop |
-| API phụ thuộc lỗi tạm thời, có khả năng hồi phục | Retry **có giới hạn + backoff**, có thể qua retry queue | Tránh retry nóng, tránh nghẽn |
-| Executor đầy hoặc hạ tầng quá tải | Giảm nhận tải, retry an toàn theo chính sách | Không ACK khi công việc chưa được nhận để xử lý |
-| Connection/channel mất trước ACK | Không thể kết luận broker đã nhận ACK | Chấp nhận redelivery; consumer idempotent |
-| Future không bao giờ complete | Delivery tiếp tục Unacked đến khi bị timeout/đóng channel | Cần timeout và giám sát |
+| Work succeeded and required side effects committed | **ACK** | Delivery can finish |
+| Event confirmed already processed via idempotency key | **ACK** | Redelivery creates no new side effect |
+| Malformed JSON or missing required field, unfixable by retry | **Reject/NACK without requeue**; DLQ if configured | Prevents poison-message loops |
+| Dependent API temporarily failing, recoverable | **Bounded retry + backoff**, optionally via retry queue | Avoids hot retries and congestion |
+| Executor full or infrastructure overloaded | Shed load, retry safely per policy | Never ACK when work wasn't even accepted |
+| Connection/channel lost before ACK | Cannot prove broker received ACK | Accept redelivery; idempotent consumer |
+| Future never completes | Delivery stays Unacked until timeout/channel close | Requires timeouts and monitoring |
 
-### 8.1. Spring AMQP phân loại failed async result
+### 8.1. How Spring AMQP classifies failed async results
 
-Theo tài liệu **Asynchronous @RabbitListener Return Types**, khi async result complete exceptionally:
+Per **Asynchronous @RabbitListener Return Types**, when an async result completes exceptionally:
 
-- Với chính sách mặc định (**defaultRequeueRejected=true**), message thường được **requeue**.
-- **AmqpRejectAndDontRequeueException** yêu cầu **không requeue**, bất kể defaultRequeueRejected.
-- Khi **defaultRequeueRejected=false**, có thể dùng **ImmediateRequeueException** để ép requeue trong trường hợp phù hợp.
-- Kết quả còn chịu ảnh hưởng từ exception type, error handler và cấu hình listener container.
+- Under default policy (**defaultRequeueRejected=true**), the message is normally **requeued**.
+- **AmqpRejectAndDontRequeueException** requests **no requeue**, regardless of `defaultRequeueRejected`.
+- When **defaultRequeueRejected=false**, **ImmediateRequeueException** can force requeue in appropriate cases.
+- Final behavior also depends on exception type, error handler, and listener container settings.
 
-Ví dụ trả failed future rõ ràng khi message sai hợp đồng:
+Example returning an explicit failed future for contract-violating messages:
 
 ~~~java
 return CompletableFuture.failedFuture(
@@ -805,55 +805,55 @@ return CompletableFuture.failedFuture(
                 "Invalid message, send to DLQ"));
 ~~~
 
-Để tránh lặp vô hạn với lỗi tạm thời, có thể sử dụng retry advice với giới hạn/backoff, retry queue qua dead-letter/TTL hoặc một scheduler retry có trạng thái. Lựa chọn nào phù hợp tùy yêu cầu thứ tự, latency và độ bền dữ liệu.
+To avoid infinite loops on transient errors, use bounded retry advice with backoff, a dead-letter/TTL retry queue, or a stateful retry scheduler. Which fits best depends on ordering, latency, and durability needs.
 
-**Không làm điều này một cách vô thức:** gặp exception thì trả `CompletableFuture.completedFuture(null)` chỉ để container ACK. Đó là cách đánh dấu thành công sai sự thật, có thể làm mất nhiệm vụ chưa thực hiện.
+**Never blindly do this:** returning `CompletableFuture.completedFuture(null)` on exception just so the container ACKs. That falsely marks failure as success and loses unexecuted work.
 
-### 8.2. Dead-letter cần topology đúng
+### 8.2. Dead-lettering requires valid topology
 
-Với queue chính **lab.orders.async** đã có:
+Given primary queue **lab.orders.async** configured with:
 
 ~~~text
 x-dead-letter-exchange = lab.orders.dlx
 x-dead-letter-routing-key = order.failed
 ~~~
 
-Khi một message được reject/nack **không requeue** và broker dead-letter thành công, nó có thể đi tới **lab.orders.async.dlq** thông qua DLX và binding.
+When a message is rejected/nacked **without requeue** and the broker dead-letters successfully, it lands in **lab.orders.async.dlq** via the DLX and binding.
 
 ~~~mermaid
 flowchart TD
     IN[("lab.orders.async")] --> H["Async @RabbitListener"]
-    H -->|"Complete success"| ACK["ACK -> kết thúc delivery"]
+    H -->|"Complete success"| ACK["ACK -> ends delivery"]
     H -->|"Permanent failure"| NACK["Reject / NACK requeue=false"]
     NACK --> DLX{"lab.orders.dlx"}
     DLX --> DLQ[("lab.orders.async.dlq")]
-    H -->|"Transient failure"| RET["Retry/backoff có giới hạn"]
+    H -->|"Transient failure"| RET["Bounded retry/backoff"]
 ~~~
 
-**Không coi DLQ là biện pháp đảm bảo mọi message chắc chắn được lưu**: DLX/binding/queue đích phải tồn tại và có quyền; chính sách dead-letter, loại queue và cơ chế confirm nội bộ có thể ảnh hưởng mức bảo đảm. Cần theo dõi **DLQ Ready**, lỗi khai báo và chỉ số dead-letter.
+**Do not treat DLQ as an unconditional storage guarantee**: DLX, bindings, target queue, and permissions must all exist; dead-letter policies, queue types, and internal confirm mechanics affect guarantees. Monitor **DLQ Ready**, declaration errors, and dead-letter rates.
 
-### 8.3. Đừng để future lỗi bị “biến thành thành công”
+### 8.3. Never let failed futures turn into "success"
 
-Các phép biến đổi trên CompletableFuture/Reactor có thể thay đổi trạng thái cuối:
+Transformations on CompletableFuture/Reactor can alter the final state:
 
-| Biến đổi | Có giữ lỗi không? | Ảnh hưởng tới ACK |
+| Transformation | Preserves error? | Effect on ACK |
 | --- | --- | --- |
-| **whenComplete(...)** chỉ log, không throw mới | Thường **giữ** trạng thái thất bại ban đầu | Framework vẫn thấy lỗi |
-| **exceptionally(ex -> null)** | **Không**; biến failure thành success | Có thể ACK dù nhiệm vụ lỗi |
-| **handle((x,ex) -> defaultValue)** | Phụ thuộc callback; dễ nuốt lỗi | Có thể ACK nhầm |
-| **onErrorResume(ex -> Mono.empty())** | **Không**, nếu trả Mono thành công | Có thể ACK nhầm |
-| **CompletableFuture.failedFuture(ex)** | **Có** | Framework có cơ sở NACK/reject |
-| **Mono.error(ex)** | **Có** | Framework có cơ sở NACK/reject |
+| **whenComplete(...)** logging only, no new throw | Usually **preserves** original failure state | Framework still sees failure |
+| **exceptionally(ex -> null)** | **No**; turns failure into success | Can ACK despite task failure |
+| **handle((x,ex) -> defaultValue)** | Depends on callback; easily swallows errors | Can mistakenly ACK |
+| **onErrorResume(ex -> Mono.empty())** | **No**, if returning successful Mono | Can mistakenly ACK |
+| **CompletableFuture.failedFuture(ex)** | **Yes** | Framework can NACK/reject |
+| **Mono.error(ex)** | **Yes** | Framework can NACK/reject |
 
-Chỉ phục hồi thành “success” nếu chính sách nghiệp vụ cho phép, ví dụ khi phát hiện **event đã được xử lý và commit** bằng khóa idempotency.
+Recover to "success" only when business rules permit—such as confirming **the event was already processed and committed** via an idempotency key.
 
-## 9. Backpressure: prefetch và executor phải tương thích
+## 9. Backpressure: prefetch and executor must match
 
-ACK muộn làm message nằm **Unacked** lâu hơn. Đó là hành vi mong đợi khi giữ đúng ngữ nghĩa hoàn tất công việc, nhưng nếu không giới hạn năng lực xử lý, hệ thống có thể tích tụ task ở executor hoặc để broker gửi quá nhiều delivery.
+Deferred ACKs keep messages **Unacked** longer. That is expected when honoring real work completion, yet without capacity bounds, the app can pile up queued executor tasks or let the broker push too many deliveries.
 
-### 9.1. Prefetch giới hạn message chưa ACK
+### 9.1. Prefetch limits unacked messages
 
-RabbitMQ hỗ trợ **basic.qos/prefetch**; ở Spring Boot dùng:
+RabbitMQ supports **basic.qos/prefetch**; in Spring Boot:
 
 ~~~yaml
 spring:
@@ -865,111 +865,111 @@ spring:
         concurrency: 2
 ~~~
 
-Với hai SMLC consumer và prefetch 4, một trường hợp bình thường là có tới khoảng **8 delivery chưa ACK** trên những consumer đó (trong điều kiện không có giới hạn/chính sách khác). Broker thường ngừng giao thêm tới consumer đã đạt giới hạn cho đến khi có ACK.
+With two SMLC consumers and prefetch 4, typically up to around **8 unacked deliveries** stay in flight across those consumers (absent other limits/policies). The broker stops pushing further deliveries to a consumer at its limit until an ACK frees a slot.
 
-Đây là **giới hạn delivery đang bay (in flight)**, không phải giới hạn tuyệt đối số task mà toàn bộ ứng dụng có thể tạo từ nguồn khác. Với nhiều instance, số delivery có thể nhân lên theo consumer count.
+This bounds **in-flight deliveries**, not the total tasks the entire app could create from other sources. Across multiple instances, total deliveries multiply by consumer count.
 
-### 9.2. Phối hợp worker pool và prefetch
+### 9.2. Coordinating worker pool and prefetch
 
-Trong ví dụ:
+In our example:
 
 ~~~text
-Listener container: 2 consumers x prefetch 4 ≈ 8 Unacked tối đa
-Work executor:       4 worker threads + hàng đợi 16 task
+Listener container: 2 consumers x prefetch 4 ≈ 8 max Unacked
+Work executor:       4 worker threads + 16-task queue
 
-Message chỉ được ACK khi task đã hoàn tất.
+Messages are ACKed only once tasks finish.
 ~~~
 
-Nếu mỗi task xử lý vài giây, tỷ lệ ACK chậm làm broker giữ delivery Unacked; Ready có thể tăng khi publisher gửi nhanh hơn consumer. Tăng prefetch lên 100 không tự làm database nhanh hơn; nó có thể chỉ chuyển backlog từ broker vào client, tăng thời gian chờ và memory.
+If each task takes several seconds, slow ACKs keep deliveries Unacked; Ready can grow if publishers outpace consumers. Raising prefetch to 100 won't speed up the database; it merely shifts backlog from the broker into client memory, increasing wait times and memory usage.
 
-**Quy trình điều chỉnh:**
+**Tuning workflow:**
 
-1. Đo p50/p95/p99 thời gian xử lý nghiệp vụ.
-2. Đo số worker đang bận, kích thước hàng đợi executor và tỷ lệ task bị từ chối.
-3. Đo Ready, Unacked, deliver rate, ACK rate và redelivery rate ở RabbitMQ.
-4. Bắt đầu với prefetch nhỏ khi tác vụ chậm, rồi tăng từng bước dựa trên số liệu throughput/latency.
-5. Cân nhắc thêm consumer hoặc instance nếu bottleneck nằm ở CPU và hệ thống đích còn sức chịu tải; nếu DB/API đã nghẽn, tăng consumer có thể làm tình hình tệ hơn.
+1. Measure p50/p95/p99 business processing latency.
+2. Measure active workers, executor queue size, and task rejection rate.
+3. Measure Ready, Unacked, deliver rate, ACK rate, and redelivery rate in RabbitMQ.
+4. Start with small prefetch for slow tasks, raising incrementally based on throughput/latency data.
+5. Add consumers or instances only if the bottleneck is CPU and downstream can handle it; if DB/APIs are saturated, adding consumers can worsen things.
 
-**Nếu dùng Single Active Consumer (SAC):** dù có nhiều listener đang đăng ký, broker chỉ giao delivery cho một active consumer của queue. Mở rộng số standby không làm cùng queue xử lý song song nhanh hơn; vẫn cần kiểm soát prefetch, task concurrency và phạm vi thứ tự.
+**If using Single Active Consumer (SAC):** even with multiple registered listeners, the broker delivers only to the single active consumer on the queue. Scaling standby listeners won't parallelize that queue; still control prefetch, task concurrency, and ordering scope.
 
-### 9.3. Executor bị từ chối task
+### 9.3. Executor task rejection
 
-Khi **ThreadPoolTaskExecutor** đầy, **CompletableFuture.runAsync(...)** có thể ném exception ngay lúc submit, **trước khi Future được tạo**. Đó là lý do **AsyncOrderListener.onOrder(...)** ở phần 6 bắt RuntimeException và trả **failedFuture(ex)**.
+When **ThreadPoolTaskExecutor** fills up, **CompletableFuture.runAsync(...)** can throw immediately on submit, **before any Future is created**. That is why **AsyncOrderListener.onOrder(...)** in section 6 catches `RuntimeException` and returns **failedFuture(ex)**.
 
-Điều đó **không tự làm retry an toàn**: nếu broker requeue ngay khi hệ thống vẫn quá tải, message có thể quay lại lập tức, gây vòng lặp nóng. Cần cơ chế giảm nhận tải, retry với backoff, giới hạn số consumer hoặc một retry queue có độ trễ; xem biểu đồ áp lực executor trước khi chỉnh lại prefetch.
+That alone **does not make retries safe**: if the broker requeues immediately while the system remains overloaded, the message bounces straight back into a hot loop. Add load shedding, retries with backoff, consumer caps, or a delayed retry queue; inspect executor pressure charts before adjusting prefetch.
 
-## 10. Timeout, hủy tác vụ và thay đổi connection
+## 10. Timeouts, task cancellation, and connection changes
 
-Async không có deadline là một điểm yếu vận hành. Một Future không complete khiến message còn Unacked, chiếm prefetch và có thể gây timeout phía RabbitMQ nếu quá thời gian cho phép của broker.
+Async work without deadlines is an operational hazard. A Future that never completes leaves a message Unacked, consumes prefetch credit, and can trigger broker-side timeouts.
 
-### 10.1. Xác định timeout nghiệp vụ
+### 10.1. Defining a business timeout
 
-Ví dụ có deadline ở tầng async:
+Example adding an async deadline:
 
 ~~~java
 return dispatcher.process(event)
         .orTimeout(30, java.util.concurrent.TimeUnit.SECONDS);
 ~~~
 
-Đoạn trên minh họa trong listener trả CompletableFuture. Nếu future không hoàn tất trong **30 giây**, nó có thể complete exceptionally; framework xử lý thất bại theo error policy. **Tuy nhiên, CompletableFuture timeout không bảo đảm công việc nền bị hủy**. Task có thể tiếp tục ghi DB hoặc gọi API sau khi message đã bị requeue cho consumer khác.
+This snippet illustrates a listener returning `CompletableFuture`. If the future hasn't finished within **30 seconds**, it completes exceptionally; the framework handles the failure per error policy. **However, a CompletableFuture timeout does not cancel underlying background work.** The task may still write to the DB or call an API after the message was requeued to another consumer.
 
-Điều này tạo rủi ro:
+This creates a race:
 
 ~~~text
-Worker A bắt đầu tác vụ M1
+Worker A starts task M1
     |
-    +-- Deadline 30 giây hết
-    +-- Future báo lỗi -> broker requeue M1
-    +-- Worker B nhận lại M1
+    +-- 30s deadline expires
+    +-- Future fails -> broker requeues M1
+    +-- Worker B picks up M1
     |
-    +-- Worker A vẫn có thể tiếp tục gọi DB/API
+    +-- Worker A may still continue calling DB/API
 ~~~
 
-Do đó, khi dùng timeout:
+Therefore, when using timeouts:
 
-- Phối hợp **timeout thực tế** của JDBC/HTTP/transaction và quy tắc hủy tác vụ, không chỉ timeout của CompletableFuture.
-- Dùng **idempotency key** và điều kiện cập nhật DB, hoặc cơ chế fencing/versioning khi công việc có thể còn chạy sau thời điểm mất quyền nhận message.
-- Tránh retry ngay nếu hệ thống đích chưa thoát khỏi trạng thái lỗi hoặc tải cao.
-- Kiểm tra hậu quả nếu task cũ và task được redeliver cùng thực hiện side effect ngoài DB.
+- Align **real timeouts** on JDBC/HTTP/transactions and cancellation hooks—not just `CompletableFuture` timeouts.
+- Use **idempotency keys** and conditional DB updates, or fencing/versioning if stale tasks can outlive message ownership.
+- Avoid immediate retries if downstream hasn't recovered from failure or overload.
+- Assess consequences if an old task and a redelivered task both trigger external non-DB side effects.
 
-### 10.2. Broker có consumer delivery acknowledgement timeout
+### 10.2. Broker consumer delivery acknowledgement timeout
 
-RabbitMQ có cơ chế giám sát delivery chưa ACK quá lâu theo cấu hình broker/queue. Nếu consumer giữ message Unacked vượt ngưỡng và broker đóng channel, các delivery chưa ACK có thể được **requeue**. Tên và ngưỡng cấu hình phụ thuộc phiên bản/triển khai RabbitMQ; không giả định luôn là một số phút cố định.
+RabbitMQ monitors deliveries left Unacked too long per broker/queue settings. If a consumer holds a message Unacked beyond the threshold and the broker closes the channel, unacked deliveries can **requeue**. Exact config names and thresholds depend on RabbitMQ version/deployment; never assume one fixed minute count universally.
 
-**Phân biệt**:
+**Distinguish:**
 
-- **Heartbeat** phát hiện sự cố connection.
-- **Application task timeout** giới hạn thời gian thực hiện nghiệp vụ.
-- **Consumer acknowledgement timeout** bảo vệ broker khỏi delivery nằm Unacked quá lâu.
+- **Heartbeat** detects dead connections.
+- **Application task timeout** bounds business execution time.
+- **Consumer acknowledgement timeout** protects the broker from deliveries stuck Unacked indefinitely.
 
-Đặt các giới hạn này có chủ đích; không chọn timeout async quá ngắn so với thời gian xử lý thực tế rồi liên tục phát sinh duplicate.
+Set these limits deliberately; never pick an async timeout shorter than real execution time and cause constant duplicates.
 
-### 10.3. Connection mất trước hoặc sau ACK
+### 10.3. Connection drops before or after ACK
 
 ~~~mermaid
 flowchart TD
-    S["Task đã commit DB"] --> A{"Broker có nhận ACK?"}
-    A -->|"Có"| OK["Message kết thúc trên queue"]
-    A -->|"Không / không rõ"| RE["Connection mất -> có thể redelivery"]
-    RE --> D["Kiểm tra eventId đã xử lý"]
-    D -->|"Đã commit"| SKIP["Bỏ qua side effect, ACK lần mới"]
-    D -->|"Chưa commit"| PROCESS["Xử lý/commit rồi ACK"]
+    S["Task committed DB"] --> A{"Did broker receive ACK?"}
+    A -->|"Yes"| OK["Message finishes on queue"]
+    A -->|"No / uncertain"| RE["Connection drops -> possible redelivery"]
+    RE --> D["Check eventId already processed"]
+    D -->|"Already committed"| SKIP["Skip side effect, ACK new delivery"]
+    D -->|"Not yet committed"| PROCESS["Process/commit then ACK"]
 ~~~
 
-**Delivery tag không sống qua lần giao mới.** Khi message redeliver, broker cấp tag phù hợp channel mới. Không lưu tag cũ để ACK một delivery mới, không ACK bằng channel khác, và không giả định một lỗi gửi ACK luôn có thể khắc phục bằng cách gọi lại trên channel mới.
+**Delivery tags do not survive across new deliveries.** When a message redelivers, the broker issues a tag scoped to the new channel. Never save an old tag to ACK a new delivery, never ACK on another channel, and never assume an ACK send error can be fixed by retrying on a new channel.
 
-## 11. Manual ACK không phải exactly-once
+## 11. Manual ACK is not exactly-once
 
-Có hai cửa sổ lỗi quan trọng:
+Two critical failure windows exist:
 
-| Cửa sổ lỗi | Nếu không phòng vệ | Cách khắc phục |
+| Failure window | Without protection | Remediation |
 | --- | --- | --- |
-| **ACK trước DB commit**, rồi crash | Broker không redeliver; cập nhật nghiệp vụ bị mất | Chỉ ACK sau khi future có bằng chứng hoàn tất/commit |
-| **DB commit trước ACK**, rồi mất connection | Broker có thể redeliver; side effect lặp | Idempotency trong transaction với side effect |
+| **ACK before DB commit**, then crash | Broker doesn't redeliver; business updates lost | Only ACK once future proves completion/commit |
+| **DB commit before ACK**, then connection drops | Broker can redeliver; side effects repeat | Idempotency inside transaction with side effect |
 
-Không có thứ tự ACK/commit đơn giản nào tự tạo **atomic commit qua RabbitMQ và DB**. Ngay cả khi bật **channelTransacted** cho AMQP hoặc dùng @Transactional ở Java, cần hiểu phạm vi từng transaction. Một transaction database độc lập không tự biến thành distributed transaction ACID với broker.
+No simple ACK/commit ordering creates an **atomic commit across RabbitMQ and the DB**. Even with AMQP **channelTransacted** or Java `@Transactional`, understand each transaction's boundary. A standalone database transaction never turns into a distributed ACID transaction with the broker.
 
-### Mẫu xử lý an toàn theo eventId
+### Safe processing pattern by `eventId`
 
 ~~~text
 Delivery M1 (eventId = E-1001)
@@ -978,49 +978,49 @@ Delivery M1 (eventId = E-1001)
 BEGIN DB TRANSACTION
   INSERT processed_event(consumer, eventId)
       ON CONFLICT DO NOTHING
-  Nếu INSERT mới:
-      ghi side effect nghiệp vụ
-  Nếu đã tồn tại:
-      không làm side effect lần hai
+  If INSERT succeeded:
+      write business side effects
+  If already exists:
+      skip repeating side effects
 COMMIT
     |
     v
-Future complete successfully
+Future completes successfully
     |
     v
 Consumer ACK
 ~~~
 
-Khi side effect là **API thanh toán bên ngoài**, DB transaction của consumer không tự kiểm soát tính nguyên tử của HTTP request. Cần dùng **idempotency key ở hệ thống đích**, durable outbox hoặc đối soát phù hợp với API.
+When the side effect is an **external payment API**, the consumer's DB transaction does not make the HTTP call atomic. Use **downstream idempotency keys**, a durable outbox, or API reconciliation.
 
-### Producer và consumer cùng phải tin cậy
+### Both producer and consumer must be reliable
 
-Ngược lại chiều consume, publisher cũng có thể bị mất kết quả confirm, gửi lại sự kiện và tạo bản sao. Vì vậy luồng hoàn chỉnh có thể cần:
+On the sending side, a publisher can also lose confirm results, resend events, and produce duplicates. A complete pipeline may need:
 
-- **RabbitTemplate** publish với publisher confirms/returns và định tuyến đúng exchange/binding.
-- **Transactional outbox** ở producer nếu sự kiện cần tồn tại bền cùng transaction nghiệp vụ.
-- **eventId ổn định** xuyên retry/publish lại và redelivery.
-- **Consumer async acknowledgement** chỉ sau khi xử lý hoàn tất.
-- **Idempotent consumer** và retry/dead-letter có kiểm soát.
+- **RabbitTemplate** publishing with publisher confirms/returns and proper exchange/binding routing.
+- **Transactional outbox** on the producer if events must persist atomically with business transactions.
+- **Stable eventId** across publish retries and consumer redeliveries.
+- **Consumer async acknowledgement** strictly after processing finishes.
+- **Idempotent consumers** and controlled retry/dead-lettering.
 
-## 12. Bài thực hành: chứng minh ACK chỉ xuất hiện sau khi task hoàn tất
+## 12. Hands-on lab: proving ACK appears only after task completion
 
-Mục tiêu là quan sát thông điệp đi qua ba giai đoạn:
+The goal is observing a message pass through three stages:
 
 ~~~text
-Ready -> Unacked (worker đang xử lý) -> ACK, rời queue
+Ready -> Unacked (worker processing) -> ACK, leaves queue
 ~~~
 
-**Các thành phần của bài thực hành:**
+**Lab components:**
 
-1. RabbitMQ có plugin **Management** (thường ở cổng **15672** trong lab).
-2. PostgreSQL có bảng **processed_event**, **order_projection** như phần 6.
-3. Các bean **AsyncAckTopology**, **AsyncAckContainerConfig**, **OrderWorkExecutorConfig**, **OrderWriteService**, **AsyncOrderDispatcher**, **AsyncOrderListener** và **AsyncOrderPublisher**.
-4. Chỉ bật **một implementation listener** tại một thời điểm; không bật đồng thời listener trả future, listener reactive và listener tự ACK channel trên cùng queue.
+1. RabbitMQ with the **Management** plugin (typically port **15672** in labs).
+2. PostgreSQL with `processed_event` and `order_projection` tables from section 6.
+3. Beans **AsyncAckTopology**, **AsyncAckContainerConfig**, **OrderWorkExecutorConfig**, **OrderWriteService**, **AsyncOrderDispatcher**, **AsyncOrderListener**, and **AsyncOrderPublisher**.
+4. Enable **only one listener implementation** at a time; never run the future-returning listener, reactive listener, and manual-channel listener concurrently on the same queue.
 
-### 12.1. Tạo một delay có kiểm soát để quan sát Unacked
+### 12.1. Adding a controlled delay to observe Unacked
 
-Trong môi trường lab, có thể tạm thay đổi hàm dispatcher để **đợi 5 giây trước khi bắt đầu DB transaction**:
+In a lab environment, temporarily modify the dispatcher to **wait 5 seconds before starting the DB transaction**:
 
 ~~~java
 public CompletableFuture<Void> process(OrderEvent event) {
@@ -1036,11 +1036,11 @@ public CompletableFuture<Void> process(OrderEvent event) {
 }
 ~~~
 
-Chỉ dùng `Thread.sleep` để **mô phỏng xử lý chậm** trong lab; không dùng sleep làm chiến lược retry hay rate limiting production. Đoạn này chạy trên executor thread, **không giữ DB transaction đang mở trong lúc sleep**.
+Use `Thread.sleep` strictly to **simulate slow work** in a lab; never use sleep as a production retry or rate-limiting strategy. This runs on an executor thread, **without holding an open DB transaction while sleeping**.
 
-### 12.2. Phát một message bằng RabbitTemplate
+### 12.2. Publishing a message via `RabbitTemplate`
 
-Để gọi publisher trong lab mà không xây API riêng, có thể thêm ApplicationRunner có cờ tắt mặc định:
+To invoke the publisher in a lab without building an API endpoint, add an `ApplicationRunner` gated by a default-off flag:
 
 ~~~java
 import java.util.UUID;
@@ -1069,76 +1069,76 @@ class LabSenderConfig {
 }
 ~~~
 
-Khi bật **demo.publish-on-start=true**, runner tạo **một sự kiện logic mới** để thử. Đối với **retry của cùng sự kiện**, phải giữ eventId đã tạo và **không chạy lại runner để giả lập publish retry**, vì lần chạy mới sẽ có UUID mới. Để kiểm tra dedupe, dùng cùng eventId và gọi **publisher.publish(eventId, "O-1001")** hai lần trong một luồng lab có chủ đích.
+Enabling **demo.publish-on-start=true** makes the runner generate **a brand-new logical event**. To test **retries of the same event**, keep the generated `eventId` and **do not rerun the runner to simulate a publish retry**, since a new run creates a new UUID. To test deduplication, pass the same `eventId` and call **publisher.publish(eventId, "O-1001")** twice intentionally in a lab flow.
 
-### 12.3. Quan sát broker từng thời điểm
+### 12.3. Observing the broker over time
 
-1. Khởi động RabbitMQ, PostgreSQL và ứng dụng; xác minh queue **lab.orders.async**, DLQ và binding tồn tại.
-2. Gửi một message qua **AsyncOrderPublisher**.
-3. Trong khoảng 5 giây chờ task, mở **RabbitMQ Management → Queues → lab.orders.async**.
-4. Quan sát **Unacked** có thể tăng trong khi worker đang chạy; message chưa bị ACK chỉ vì listener trả **CompletableFuture**.
-5. Sau khi workService commit và future complete, kiểm tra **Unacked giảm**, **ACK rate tăng** và bảng **processed_event** có eventId.
-6. Dùng cùng eventId publish thêm một bản, xác nhận service bỏ qua side effect trùng nhưng listener vẫn complete thành công, broker vẫn ACK lần delivery mới.
+1. Start RabbitMQ, PostgreSQL, and the app; verify **lab.orders.async**, the DLQ, and bindings exist.
+2. Publish one message via **AsyncOrderPublisher**.
+3. During the 5-second worker wait, open **RabbitMQ Management → Queues → lab.orders.async**.
+4. Observe **Unacked** staying elevated while the worker runs; the message was not ACKed merely because the listener returned **CompletableFuture**.
+5. Once `workService` commits and the future completes, verify **Unacked drops**, **ACK rate ticks up**, and **processed_event** contains the `eventId`.
+6. Publish another copy with the same `eventId` and confirm the service skips duplicate side effects while the listener still completes normally and the broker ACKs the new delivery.
 
-Số liệu Management có độ trễ cập nhật và message có thể được giao/ACK nhanh hơn kỳ lấy mẫu. Với delay 5 giây sẽ dễ quan sát hơn; nếu khó, kết hợp log và biểu đồ rates.
+Management metrics have sampling lag, and fast messages can deliver and ACK faster than the UI refresh interval. The 5-second delay makes observation clear; combine with logs and rate charts if needed.
 
-### 12.4. Mô phỏng message vĩnh viễn không hợp lệ
+### 12.4. Simulating a permanently invalid message
 
-Gửi một body không đúng mẫu `eventId|orderId`, ví dụ:
+Send a body that doesn't match `eventId|orderId`, for example:
 
 ~~~text
 not-an-event
 ~~~
 
-Listener ở phần 6.6 sẽ trả **failed future** chứa **AmqpRejectAndDontRequeueException**. Với DLX hợp lệ, message có thể xuất hiện ở **lab.orders.async.dlq** thay vì được requeue mãi.
+The listener in section 6.6 returns a **failed future** containing **AmqpRejectAndDontRequeueException**. With a valid DLX, the message appears in **lab.orders.async.dlq** instead of requeuing endlessly.
 
-Kiểm tra:
+Verify:
 
-- Handler không ghi projection cho body không hợp lệ.
-- Consumer không tự sinh eventId mới cho message lỗi.
-- DLQ nhận message và có metadata dead-letter để chẩn đoán.
-- Message không quay lại queue gốc liên tục.
+- The handler writes no projection for the invalid body.
+- The consumer never invents a new `eventId` for a malformed message.
+- The DLQ receives the message with dead-letter metadata for diagnosis.
+- The message doesn't cycle back to the main queue repeatedly.
 
-Nếu không thấy DLQ, kiểm tra binding/queue arguments, quyền, phiên bản broker, logs và error handler. Không được kết luận message đã vào DLQ chỉ vì listener ném một exception.
+If nothing reaches the DLQ, inspect bindings/queue arguments, permissions, broker version, logs, and the error handler. Never assume a message reached the DLQ solely because the listener threw an exception.
 
-### 12.5. Mô phỏng mất connection khi còn Unacked
+### 12.5. Simulating connection loss while Unacked
 
-Thử nghiệm trong **lab**:
+Test in the **lab**:
 
-1. Gửi một message hợp lệ và chờ đến khi thấy **Unacked**.
-2. Dừng mạnh instance consumer hoặc đóng connection phục vụ consumer từ Management, chỉ trong môi trường không có dữ liệu quan trọng.
-3. Sau khi broker phát hiện channel/connection đóng, message **chưa ACK** có thể trở lại Ready hoặc được giao cho consumer khác.
-4. Chạy lại consumer, quan sát **redelivered** và trạng thái idempotency.
+1. Send a valid message and wait until **Unacked** appears.
+2. Force-stop the consumer instance or close its connection from Management—strictly in an environment with no critical data.
+3. Once the broker detects channel/connection closure, **unacked** messages return to Ready or move to another consumer.
+4. Restart the consumer and check **redelivered** and idempotency state.
 
-Nếu task đã commit trước khi connection mất nhưng ACK chưa tới broker, lần giao lại vẫn phải an toàn. Đừng kỳ vọng Spring AMQP có thể gửi ACK qua channel cũ sau khi mất connection.
+If the task committed before connection loss yet ACK never reached the broker, redelivery must remain safe. Never expect Spring AMQP to send an ACK over an old channel after connection loss.
 
-## 13. Quan sát async acknowledgement trong môi trường vận hành
+## 13. Observing async acknowledgements in operations
 
-Trong RabbitMQ Management, các chỉ số quan trọng:
+In RabbitMQ Management, key metrics are:
 
-| Chỉ số | Ý nghĩa đối với manual/async ACK |
+| Metric | Meaning for manual/async ACK |
 | --- | --- |
-| **Messages Ready** | Bao nhiêu message chưa được broker giao |
-| **Messages Unacked** | Bao nhiêu delivery đã giao nhưng chưa được ACK |
-| **Deliver rate** | Tốc độ broker giao message cho consumer |
-| **Ack rate** | Tốc độ broker nhận ACK |
-| **Redelivered rate** | Tần suất có delivery được giao lại |
-| **Consumers** | Số subscription, cần đối chiếu concurrency/replica |
-| **Connection/Channel status** | Phát hiện reconnect, channel exception, consumer timeout |
-| **DLQ Ready / dead-letter rate** | Mức lỗi bị reject/dead-letter |
+| **Messages Ready** | Messages not yet dispatched by the broker |
+| **Messages Unacked** | Deliveries dispatched yet awaiting ACK |
+| **Deliver rate** | Rate broker pushes messages to consumers |
+| **Ack rate** | Rate broker receives ACKs |
+| **Redelivered rate** | Frequency of redeliveries |
+| **Consumers** | Subscription count; verify against concurrency/replicas |
+| **Connection/Channel status** | Detects reconnects, channel exceptions, consumer timeouts |
+| **DLQ Ready / dead-letter rate** | Rate of rejected/dead-lettered failures |
 
-Nếu RabbitMQ chạy bằng Docker Compose có service tên **rabbitmq**, dùng:
+If RabbitMQ runs under Docker Compose as service **rabbitmq**, use:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_queues -p / name consumers messages_ready messages_unacknowledged
 docker compose exec rabbitmq rabbitmqctl list_channels connection number consumer_count
 ~~~
 
-Các lệnh này chỉ thể hiện trạng thái broker và có thể khác tên cột theo phiên bản. Để chứng minh **side effect đã commit**, phải quan sát thêm database hoặc hệ thống đích; **Unacked=0** không tự nói mọi công việc nghiệp vụ thành công vì message có thể đã bị reject/loại hoặc đưa vào DLQ.
+These commands reflect broker state only, and column names can vary across versions. To prove **side effects committed**, inspect the database or downstream system; **Unacked=0** alone never proves all business work succeeded because messages could have been rejected, discarded, or dead-lettered.
 
-### Log và metric của ứng dụng
+### Application logs and metrics
 
-Log nên có:
+Logs should capture:
 
 ~~~text
 eventId=e5b8... queue=lab.orders.async
@@ -1148,92 +1148,92 @@ eventId=e5b8... phase=business_committed durationMs=5030
 eventId=e5b8... phase=async_completed outcome=SUCCESS
 ~~~
 
-Với async-return listener, framework là bên gửi ACK; log **async_completed** không phải xác nhận broker đã thực sự nhận ACK qua network. Nếu cần kiểm toán end-to-end, theo dõi trạng thái DB cùng số liệu broker và log connection.
+With async-return listeners, the framework sends the ACK; an **async_completed** log does not guarantee the broker received the ACK over the network. For end-to-end auditing, correlate DB state alongside broker metrics and connection logs.
 
-Các metric hữu ích:
+Useful metrics:
 
-- **In-flight async task count** và tuổi của task lâu nhất.
+- **In-flight async task count** and oldest active task age.
 - **Executor active threads, task queue size, rejected tasks**.
-- **Business processing latency** theo queue/eventType.
-- **Listener failures** phân loại lỗi transient/permanent.
+- **Business processing latency** by queue/eventType.
+- **Listener failures** split by transient vs. permanent.
 - **RabbitMQ Ready/Unacked, consumer disconnects, dead-letter backlog**.
 
-Không nên đặt **eventId** duy nhất của mọi message vào metric labels do cardinality rất cao. EventId thích hợp để truy vết trong log/trace có kiểm soát dữ liệu nhạy cảm.
+Never put every message's unique **eventId** into metric labels due to extreme cardinality. Keep `eventId` in logs/traces with sensitive-data masking.
 
-## 14. Khắc phục lỗi thường gặp
+## 14. Troubleshooting common issues
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng khắc phục |
+| Symptom | Typical cause | Fix |
 | --- | --- | --- |
-| Listener void return ngay, queue Unacked giảm nhanh dù DB chưa ghi | **AUTO ACK** sau method return | Trả **CompletableFuture/Mono** hoặc dùng MANUAL ACK sau completion |
-| Dùng CompletableFuture nhưng message vẫn ACK trước task thật | Trả **completedFuture(null)** hoặc future không đại diện công việc thật | Return chính future của DB/API operation |
-| Future lỗi mà broker vẫn ACK | **exceptionally/onErrorResume** nuốt lỗi | Giữ exceptional completion hoặc xử lý lỗi có chủ đích |
-| Đã cấu hình MANUAL nhưng Unacked cứ tăng | Một nhánh handler không ACK/NACK; Future không complete | Bảo đảm mọi nhánh kết thúc, có timeout/giám sát |
-| basicAck gây **unknown delivery tag** | ACK trùng, dùng tag sai channel hoặc dùng multiple=true ngoài ý muốn | Mỗi delivery ACK một lần, đúng channel, **multiple=false** |
-| DB commit rồi message bị xử lý lại | ACK thất lạc hoặc connection đóng trước ACK | Dedupe **consumer+eventId** cùng DB transaction |
-| Lỗi parse tạo vòng requeue | Không phân loại poison message | **AmqpRejectAndDontRequeueException**, DLQ và retry policy |
-| Lỗi API tạm thời gây requeue nóng | Requeue=true không có backoff | Retry có độ trễ và giới hạn; kiểm tra external dependency |
-| Executor đầy, task chưa chạy nhưng listener báo success | Bỏ qua lỗi submit hoặc trả future thành công | Trả failed future và thiết kế backpressure |
-| Timeout làm hai worker cùng ghi | Task cũ chưa dừng, message đã redeliver | Timeout thực của side effect, idempotency/fencing |
-| Dùng AUTO và tự basicAck | Double ACK, channel có thể bị đóng | Chọn một cơ chế ACK nhất quán |
-| Đã bật MANUAL nhưng không thấy DLQ | Queue chưa có DLX/binding hoặc lỗi route dead-letter | Kiểm tra topology và Management |
-| Channel bị đóng do delivery ACK timeout | Task mất quá lâu hoặc future kẹt | Đặt deadline hợp lý, đo latency và cấu hình timeout |
-| Chuyển từ SMLC sang DMLC nhưng cấu hình không có hiệu lực | Listener dùng factory khác | Kiểm tra **containerFactory** trên annotation và properties tương ứng |
+| Void listener returns immediately, queue Unacked drops fast despite empty DB | **AUTO ACK** on method return | Return **CompletableFuture/Mono** or use MANUAL ACK after completion |
+| Using CompletableFuture yet message still ACKs before real task finishes | Returning **completedFuture(null)** or a future not tied to real work | Return the actual future of the DB/API operation |
+| Future fails yet broker still ACKs | **exceptionally/onErrorResume** swallowed the error | Preserve exceptional completion or handle failure intentionally |
+| MANUAL configured yet Unacked grows endlessly | A handler branch skips ACK/NACK; Future never completes | Ensure every branch settles, add timeouts and monitoring |
+| `basicAck` throws **unknown delivery tag** | Double ACK, wrong channel tag, or unintended `multiple=true` | ACK each delivery once, on its exact channel, with **multiple=false** |
+| DB committed yet message processed again | Lost ACK or connection closed before ACK | Deduplicate **consumer+eventId** in the same DB transaction |
+| Parse error triggers requeue loop | Poison messages unclassified | **AmqpRejectAndDontRequeueException**, DLQ, and retry policy |
+| Transient API error causes hot requeue loop | `requeue=true` with no backoff | Delayed bounded retries; inspect external dependency |
+| Executor full, task never ran yet listener reports success | Ignored submit error or returned completed future | Return failed future and design backpressure |
+| Timeout causes two workers to write concurrently | Old task kept running after message redelivered | Enforce real side-effect timeouts, idempotency/fencing |
+| Using AUTO while calling `basicAck` manually | Double ACK; channel may close | Pick one consistent ACK mechanism |
+| MANUAL enabled yet DLQ stays empty | Queue lacks DLX/binding or dead-letter routing fails | Inspect topology and Management |
+| Channel closed due to delivery ACK timeout | Task ran too long or future hung | Set sensible deadlines, measure latency, configure timeouts |
+| Switched SMLC to DMLC yet settings had no effect | Listener uses a different factory | Check **containerFactory** on annotation and matching properties |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Listener có chữ ký `void handle(String payload)`, gọi `CompletableFuture.runAsync(...)` rồi return bình thường. Trong AUTO ACK, chuyện gì có thể xảy ra trước khi async task hoàn tất?
+**Question 1.** A listener has signature `void handle(String payload)`, calls `CompletableFuture.runAsync(...)`, and returns normally. Under AUTO ACK, what can happen before the async task finishes?
 
-**Câu 2.** Trong Spring AMQP hiện đại, @RabbitListener trả **CompletableFuture<Void>**. Khi Future chưa complete, container có nên ACK ngay sau khi listener return không?
+**Question 2.** In modern Spring AMQP, `@RabbitListener` returns **CompletableFuture<Void>**. While the Future is incomplete, should the container ACK right after the listener returns?
 
-**Câu 3.** Tại sao không nên dùng **exceptionally(ex -> null)** chỉ để log lỗi của Future trả cho listener?
+**Question 3.** Why shouldn't you use **exceptionally(ex -> null)** just to log errors on a listener's returned Future?
 
-**Câu 4.** Có ba delivery tag 11, 12, 13 trên cùng channel. Task của tag 12 xong trước tag 11. Có nên gọi **basicAck(12,true)** không? Vì sao?
+**Question 4.** Three delivery tags—11, 12, and 13—exist on the same channel. Tag 12's task finishes before tag 11. Should you call **basicAck(12,true)**? Why or why not?
 
-**Câu 5.** DB commit thành công nhưng connection mất trước ACK. Broker có thể redeliver không? Cần bảo vệ gì?
+**Question 5.** DB commit succeeds yet connection drops before ACK. Can the broker redeliver? What protection is required?
 
-**Câu 6.** Future không complete và broker giữ message Unacked nhiều phút. Bạn phải theo dõi những loại timeout nào?
+**Question 6.** A Future never completes and the broker holds the message Unacked for minutes. Which timeouts must you monitor?
 
-**Câu 7.** Với async-return listener, khi message sai cấu trúc vĩnh viễn, làm sao để tránh requeue vô hạn và đưa nó về DLQ?
+**Question 7.** With an async-return listener, when a message is permanently malformed, how do you avoid infinite requeuing and route it to a DLQ?
 
-**Câu 8.** Một Future báo timeout sau 30 giây. Điều đó có chắc worker đang chạy JDBC/API call đã dừng không?
+**Question 8.** A Future times out after 30 seconds. Does that guarantee the worker running the JDBC/API call stopped?
 
-**Câu 9.** Có thể vừa trả CompletableFuture để Spring ACK theo completion, vừa tự basicAck trên cùng message không?
+**Question 9.** Can you both return a CompletableFuture for Spring completion-based ACK and also call `basicAck` manually on the same message?
 
-**Câu 10.** Tại sao tăng prefetch từ 4 lên 100 không đảm bảo ứng dụng xử lý nhanh hơn khi database đã đạt giới hạn?
+**Question 10.** Why doesn't raising prefetch from 4 to 100 guarantee faster processing when the database is already saturated?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Container có thể **ACK quá sớm** vì method void kết thúc trước khi async task hoàn tất.
-2. **Không.** Spring dùng async completion để ACK/NACK; container cần **MANUAL** về mặt ngữ nghĩa.
-3. Vì phép biến đổi đó biến exceptional Future thành **success**, dẫn đến ACK khi nghiệp vụ chưa hoàn tất.
-4. **Không.** multiple=true ACK cả tag 11 còn chưa xong; dùng **basicAck(12,false)**.
-5. **Có.** Dedupe theo eventId với side effect trong cùng transaction phù hợp.
-6. **Application task timeout**, **consumer acknowledgement timeout**, connection/heartbeat và timeout của DB/API bên ngoài.
-7. Trả failed future chứa **AmqpRejectAndDontRequeueException** và bảo đảm DLX/binding/DLQ hợp lệ.
-8. **Không.** CompletableFuture timeout có thể không hủy công việc thực; cần cancellation/deadline của tác vụ và idempotency.
-9. **Không.** Hai cơ chế ACK trên cùng delivery gây double ACK và channel exception.
-10. Prefetch chỉ mở rộng lượng message **in flight**; bottleneck DB vẫn giữ nguyên, Unacked/memory còn có thể tăng.
+1. The container can **ACK prematurely** because the void method ended before the async task completed.
+2. **No.** Spring ties ACK/NACK to async completion; the container must semantically operate in **MANUAL** mode.
+3. Because that turns an exceptional Future into **success**, triggering ACK even though business logic didn't complete.
+4. **No.** `multiple=true` also ACKs unfinished tag 11; call **basicAck(12,false)**.
+5. **Yes.** Deduplicate by `eventId` alongside side effects inside the matching DB transaction.
+6. **Application task timeout**, **consumer acknowledgement timeout**, connection/heartbeat timeouts, and external DB/API timeouts.
+7. Return a failed future wrapping **AmqpRejectAndDontRequeueException** and ensure valid DLX/binding/DLQ setup.
+8. **No.** A `CompletableFuture` timeout may not cancel real execution; add task-level cancellation/deadlines and idempotency.
+9. **No.** Two ACK mechanisms on the same delivery cause double ACK and channel exceptions.
+10. Prefetch only widens the **in-flight** message window; the DB bottleneck remains, while Unacked and memory climb.
 
-## 16. Checklist trước khi triển khai
+## 16. Pre-deployment checklist
 
-Trước khi đưa manual/async ACK vào production, hãy kiểm tra:
+Before shipping manual/async ACK to production, verify:
 
-1. **Ai sở hữu ACK?** Spring AMQP async-return adapter hay code dùng Channel? Chỉ chọn **một**.
-2. **Điều gì là hoàn tất?** Future/Mono có complete **sau khi** commit/call cần thiết thành công không?
-3. **Có nuốt exception không?** Kiểm tra exceptionally, handle, onErrorResume và mọi fallback.
-4. **Lỗi synchronous trước khi tạo Future?** Có trả failed future phù hợp thay vì ném lỗi không được kiểm soát không?
-5. **Manual Channel ACK:** dùng đúng delivery tag/channel và **multiple=false** khi callback bất đồng bộ không?
-6. **Backpressure:** prefetch × consumer count, executor size/queue và hệ thống đích có tương thích không?
-7. **Timeout/cancellation:** Task quá lâu, ACK timeout và connection recovery đã được kiểm thử chưa?
-8. **Retry/dead-letter:** lỗi permanent có bị loại khỏi vòng lặp, lỗi transient có backoff và giới hạn không?
-9. **Idempotency:** eventId có ổn định qua publish retry và consumer redelivery, side effect có dedupe atomic chưa?
-10. **Observability:** có Ready/Unacked, ACK/redelivery, DLQ, executor saturation và business latency không?
-11. **Topology:** exchange, queue, binding, DLX và quyền RabbitMQ đã được khai báo đúng chưa?
-12. **Recovery:** đã thử DB commit rồi mất ACK, future không complete và consumer restart chưa?
+1. **Who owns ACK?** Spring AMQP's async-return adapter or manual `Channel` code? Pick **only one**.
+2. **What defines completion?** Does the Future/Mono complete **only after** required commits/calls succeed?
+3. **Are any exceptions swallowed?** Audit `exceptionally`, `handle`, `onErrorResume`, and all fallbacks.
+4. **Synchronous errors before creating the Future?** Return an appropriate failed future rather than letting uncontrolled errors slip?
+5. **Manual Channel ACK:** using the exact delivery tag/channel and **multiple=false** in async callbacks?
+6. **Backpressure:** are `prefetch × consumer count`, executor size/queue, and downstream capacity aligned?
+7. **Timeouts/cancellation:** tested long tasks, ACK timeouts, and connection recovery?
+8. **Retry/dead-letter:** permanent errors routed out of loops, transient errors bounded with backoff?
+9. **Idempotency:** `eventId` stable across publish retries and redeliveries, side effects atomically deduplicated?
+10. **Observability:** monitoring Ready/Unacked, ACK/redeliveries, DLQ, executor saturation, and business latency?
+11. **Topology:** exchanges, queues, bindings, DLX, and RabbitMQ permissions properly declared?
+12. **Recovery:** tested DB commit followed by lost ACK, hung futures, and consumer restarts?
 
-**Kết luận:** mục tiêu của **manual ACK khi xử lý bất đồng bộ** không phải “tự gửi ACK bằng tay bằng mọi giá”, mà là bảo đảm **RabbitMQ chỉ nhận ACK sau khi công việc thực sự hoàn tất**. Với Spring AMQP, **@RabbitListener trả CompletableFuture/Mono** thường là cách rõ ràng nhất để trì hoãn ACK; **Channel.basicAck/basicNack** là lựa chọn thấp tầng cần quản lý delivery tag, callback và thread safety kỹ hơn. Kết hợp đúng thời điểm ACK với **RabbitTemplate, exchange/queue/binding, retry, dead-letter, idempotency, giao dịch và quan sát** mới giúp pipeline xử lý bất đồng bộ bền vững.
+**Conclusion:** the goal of **manual ACK in async processing** is not "calling ACK by hand at all costs," but ensuring **RabbitMQ receives ACK only after the real work is finished**. With Spring AMQP, **@RabbitListener returning CompletableFuture/Mono** is usually the cleanest way to defer ACK; **Channel.basicAck/basicNack** is the low-level option requiring careful management of delivery tags, callbacks, and thread safety. Combining proper ACK timing with **RabbitTemplate, exchanges/queues/bindings, retries, dead-lettering, idempotency, transactions, and observability** yields a resilient async pipeline.
 
-### Tài liệu đọc thêm
+### Further reading
 
 - [Spring AMQP – Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html)
 - [Spring AMQP – Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html)

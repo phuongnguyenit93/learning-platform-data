@@ -1,12 +1,12 @@
-# Nạp bí mật bằng spring.config.import=vault://
+# Loading Secrets with spring.config.import=vault://
 
-Spring Cloud Vault cho phép ứng dụng Spring Boot nạp bí mật từ HashiCorp Vault như một nguồn cấu hình trong Spring Environment. Với Config Data API, ứng dụng khai báo `spring.config.import: "vault://"`; Spring Cloud Vault kết nối Vault, đọc các context được cấu hình theo application và profile, rồi đưa các key/value vào quá trình binding của Spring Boot.
+Spring Cloud Vault enables a Spring Boot application to load secrets from HashiCorp Vault as a configuration source in the Spring Environment. With the Config Data API, the application declares `spring.config.import: "vault://"`; Spring Cloud Vault connects to Vault, reads the configured contexts by application and profile, and feeds the key/value pairs into Spring Boot's binding process.
 
-Điểm quan trọng của cách tích hợp này là Config Client kết nối trực tiếp tới Vault để lấy secret. Đây là đường nạp cấu hình riêng của Spring Cloud Vault, khác với việc cấu hình Spring Cloud Config Server dùng Vault làm backend. Có thể dùng Vault cùng Config Server, nhưng cần phân định rõ dữ liệu nào lấy từ Config Server và dữ liệu bí mật nào lấy trực tiếp từ Vault, đồng thời kiểm tra thứ tự ưu tiên khi hai nguồn cùng khai báo một key.
+The key point of this integration is that the Config Client connects directly to Vault to fetch secrets. This is Spring Cloud Vault's own configuration-loading path, different from configuring Spring Cloud Config Server to use Vault as a backend. Vault can be used alongside Config Server, but you must clearly separate which data comes from Config Server and which secret data comes directly from Vault, and verify precedence order when both sources define the same key.
 
-## 1. Luồng nạp secret bằng Config Data API
+## 1. Secret-Loading Flow with the Config Data API
 
-Khi ứng dụng khởi động, Spring Boot đọc các Config Data locations. Location `vault://` yêu cầu Spring Cloud Vault tạo property source từ Vault:
+When the application starts up, Spring Boot reads the Config Data locations. The `vault://` location instructs Spring Cloud Vault to create property sources from Vault:
 
 ~~~mermaid
 flowchart LR
@@ -18,20 +18,20 @@ flowchart LR
     F --> G[ConfigurationProperties / Value]
 ~~~
 
-Luồng cơ bản:
+Basic flow:
 
-1. Ứng dụng xác định Vault URI, phương thức xác thực, backend và context cần đọc.
-2. Spring Cloud Vault xác thực với Vault bằng token hoặc danh tính workload.
-3. Vault kiểm tra policy của danh tính và chỉ trả về các secret được phép đọc.
-4. Spring Cloud Vault đọc các context phù hợp với application và profile.
-5. Các property source được đưa vào Spring Environment.
-6. Spring Boot bind property vào bean hoặc cho phép ứng dụng đọc qua Environment.
+1. The application determines the Vault URI, authentication method, backend, and contexts to read.
+2. Spring Cloud Vault authenticates to Vault using a token or workload identity.
+3. Vault checks the identity's policy and returns only the secrets it is permitted to read.
+4. Spring Cloud Vault reads the contexts matching the application and profile.
+5. The property sources are added to the Spring Environment.
+6. Spring Boot binds properties to beans or allows the application to read them via the Environment.
 
-Giá trị không được mã hóa lại bởi Config Server trong luồng này. Vault là nơi lưu trữ và kiểm soát truy cập secret; Spring Cloud Vault là thành phần lấy secret vào process của ứng dụng.
+Values are not re-encrypted by Config Server in this flow. Vault is where secrets are stored and access-controlled; Spring Cloud Vault is the component that retrieves secrets into the application process.
 
-## 2. Thêm dependency Spring Cloud Vault
+## 2. Adding the Spring Cloud Vault Dependency
 
-Với Maven, thêm starter:
+With Maven, add the starter:
 
 ~~~xml
 <dependency>
@@ -40,9 +40,9 @@ Với Maven, thêm starter:
 </dependency>
 ~~~
 
-Project cần quản lý phiên bản Spring Boot và Spring Cloud bằng các BOM tương thích. Starter này cung cấp tích hợp Vault Config Data và các thành phần cần thiết để đọc secret. Nếu ứng dụng còn dùng Config Server, giữ thêm dependency Config Client tương ứng.
+The project must manage Spring Boot and Spring Cloud versions using compatible BOMs. This starter provides the Vault Config Data integration and the components required to read secrets. If the application also uses Config Server, keep the corresponding Config Client dependency as well.
 
-Ví dụ một ứng dụng vừa lấy cấu hình thông thường từ Config Server vừa lấy secret trực tiếp từ Vault có thể khai báo:
+For example, an application that retrieves standard configuration from Config Server while loading secrets directly from Vault can declare:
 
 ~~~xml
 <dependencies>
@@ -57,11 +57,11 @@ Ví dụ một ứng dụng vừa lấy cấu hình thông thường từ Config
 </dependencies>
 ~~~
 
-Không tự ghép các phiên bản starter độc lập. Hãy dùng Spring Cloud release train tương thích với phiên bản Spring Boot của ứng dụng.
+Do not mix standalone starter versions manually. Use the Spring Cloud release train compatible with your application's Spring Boot version.
 
-## 3. Khai báo vault:// trong application.yml
+## 3. Declaring vault:// in application.yml
 
-Ví dụ ứng dụng tên orders-service đọc secret từ Vault KV version 2:
+Example of an application named orders-service reading secrets from Vault KV version 2:
 
 ~~~yaml
 spring:
@@ -88,47 +88,47 @@ spring:
         profile-separator: "_"
 ~~~
 
-Ý nghĩa các thuộc tính:
+Meaning of the properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| spring.config.import | Đăng ký Vault như một Config Data location |
-| spring.cloud.vault.uri | Địa chỉ Vault server, nên dùng HTTPS ngoài môi trường local |
-| spring.cloud.vault.authentication | Phương thức xác thực |
-| spring.cloud.vault.token | Token được cấp cho ứng dụng; ví dụ lấy từ biến môi trường |
-| spring.cloud.vault.kv.enabled | Bật tích hợp KV secrets engine |
-| spring.cloud.vault.kv.backend | Tên mount của KV engine, ví dụ secret |
-| spring.cloud.vault.kv.backend-version | Phiên bản KV engine, ví dụ 2 |
-| spring.cloud.vault.kv.default-context | Context dùng chung, thường là application |
-| spring.cloud.vault.kv.application-name | Context riêng cho ứng dụng |
-| spring.cloud.vault.kv.profile-separator | Ký tự nối tên context và profile; ví dụ dùng dấu gạch dưới |
+| spring.config.import | Registers Vault as a Config Data location |
+| spring.cloud.vault.uri | Address of the Vault server; should use HTTPS outside local environments |
+| spring.cloud.vault.authentication | Authentication method |
+| spring.cloud.vault.token | Token issued to the application; for example, read from an environment variable |
+| spring.cloud.vault.kv.enabled | Enables the KV secrets engine integration |
+| spring.cloud.vault.kv.backend | Mount name of the KV engine, e.g., secret |
+| spring.cloud.vault.kv.backend-version | Version of the KV engine, e.g., 2 |
+| spring.cloud.vault.kv.default-context | Shared context, usually application |
+| spring.cloud.vault.kv.application-name | Application-specific context |
+| spring.cloud.vault.kv.profile-separator | Character joining the context name and profile; e.g., using an underscore |
 
-`application-name` được đặt tường minh để đường dẫn Vault không phụ thuộc vào việc tên ứng dụng runtime có bị thay đổi ở môi trường khác hay không. Trong hệ thống đơn giản, có thể đồng bộ giá trị này với `spring.application.name`.
+`application-name` is set explicitly so that the Vault path does not depend on whether the runtime application name is changed in another environment. In simple setups, this value can be kept aligned with `spring.application.name`.
 
-Không ghi token thật vào application.yml, Config Repository hoặc image container. Placeholder `${VAULT_TOKEN}` chỉ đọc giá trị được cấp ở runtime; bản thân biến môi trường cũng cần được bảo vệ bằng secret management của nền tảng.
+Do not put real tokens into application.yml, the Config Repository, or container images. The `${VAULT_TOKEN}` placeholder only reads the value supplied at runtime; the environment variable itself must also be protected by the platform's secret management.
 
-## 4. Tổ chức KV theo application và profile
+## 4. Organizing KV by Application and Profile
 
-Spring Cloud Vault có thể đọc các context chung và context riêng theo application/profile. Với cấu hình ví dụ:
+Spring Cloud Vault can read shared contexts and application/profile-specific contexts. With the example configuration:
 
 - Backend: secret
 - Default context: application
 - Application name: orders-service
 - Active profile: prod
-- Profile separator: dấu gạch dưới
+- Profile separator: underscore
 
-Các logical context thường dùng có dạng:
+Commonly used logical contexts take the form:
 
-| Phạm vi | Logical path trong KV mount |
+| Scope | Logical path in the KV mount |
 |---|---|
-| Cấu hình dùng chung | application |
-| Cấu hình dùng chung cho prod | application_prod |
-| Cấu hình riêng của orders-service | orders-service |
-| Cấu hình riêng của orders-service cho prod | orders-service_prod |
+| Shared configuration | application |
+| Shared configuration for prod | application_prod |
+| Configuration specific to orders-service | orders-service |
+| Configuration specific to orders-service for prod | orders-service_prod |
 
-Với KV v2 được mount tại secret, Vault API lưu dữ liệu dưới endpoint có thành phần data, ví dụ `secret/data/orders-service`. Tuy nhiên, khi dùng Vault CLI, đường dẫn logical thường không cần tự thêm `data` vì CLI và Spring Cloud Vault xử lý chi tiết API KV v2.
+With KV v2 mounted at secret, the Vault API stores data under an endpoint containing a data segment, such as `secret/data/orders-service`. However, when using the Vault CLI, the logical path typically does not need `data` added manually because the CLI and Spring Cloud Vault handle KV v2 API details.
 
-Ví dụ ghi dữ liệu bằng Vault CLI:
+Example writing data with the Vault CLI:
 
 ~~~bash
 vault kv put -mount=secret application \
@@ -141,13 +141,13 @@ vault kv put -mount=secret orders-service_prod \
   secrets.database.password="replace-with-secret-value"
 ~~~
 
-Đây là ví dụ dữ liệu minh họa; không dùng password mẫu trong môi trường thật. Tên key có thể dùng dấu chấm để biểu diễn property phân cấp của Spring. Cần thống nhất cách đặt key giữa người quản lý secret và mã nguồn ứng dụng.
+These are illustrative sample data; do not use sample passwords in real environments. Key names can use dots to represent hierarchical Spring properties. Key naming conventions must be aligned between secret administrators and application source code.
 
-Spring Cloud Vault xây dựng các property source theo context chung, application và profile. Thứ tự ưu tiên giữa các context cần được xác minh bằng Environment thực tế của phiên bản đang dùng; không nên suy ra chỉ từ thứ tự ghi secret vào Vault.
+Spring Cloud Vault builds property sources across the shared context, application, and profile. Precedence among contexts should be verified against the actual Environment of the version in use; do not infer it solely from the order secrets were written into Vault.
 
-## 5. Đọc secret trong ứng dụng
+## 5. Reading Secrets in the Application
 
-Sau khi Vault property source được nạp, ứng dụng có thể bind secret bằng `@ConfigurationProperties`. Ví dụ:
+Once the Vault property source is loaded, the application can bind secrets using `@ConfigurationProperties`. For example:
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -159,7 +159,7 @@ public record DatabaseSecretProperties(
 }
 ~~~
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Sau đó inject vào cấu hình DataSource hoặc thành phần cần dùng:
+Register the properties with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. Then inject them into the DataSource configuration or the component that needs them:
 
 ~~~java
 import javax.sql.DataSource;
@@ -181,9 +181,9 @@ public class DatabaseConfiguration {
 }
 ~~~
 
-Ví dụ trên minh họa cách bind, không phải cấu hình DataSource production đầy đủ. Trong ứng dụng thực tế, nên dùng Spring Boot DataSource auto-configuration hoặc cấu hình connection pool phù hợp thay vì tự tạo DataSource đơn giản như ví dụ.
+The example above illustrates binding, not a complete production DataSource configuration. In real applications, use Spring Boot DataSource auto-configuration or properly configure a connection pool instead of manually building a simple DataSource as shown in the example.
 
-Cũng có thể dùng `@Value`:
+You can also use `@Value`:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -201,22 +201,22 @@ public class PartnerService {
 }
 ~~~
 
-Chỉ đọc secret ở thành phần cần dùng. Tránh tạo một object tổng hợp chứa tất cả secret của ứng dụng rồi truyền rộng khắp hệ thống.
+Only read secrets in the components that actually need them. Avoid creating an aggregate object containing all application secrets and passing it broadly throughout the system.
 
-## 6. Xác thực với Vault
+## 6. Authenticating to Vault
 
-Ứng dụng phải xác thực trước khi đọc secret. Chọn phương thức xác thực dựa trên môi trường chạy:
+The application must authenticate before reading secrets. Choose an authentication method based on the runtime environment:
 
-| Môi trường | Phương thức phù hợp | Lưu ý |
+| Environment | Suitable method | Notes |
 |---|---|---|
-| Local development | Token có TTL ngắn, cấp riêng cho developer | Không dùng root token hoặc token production |
-| Kubernetes | Kubernetes auth | Vault xác minh service account token và role của workload |
-| VM hoặc workload có danh tính cloud | AWS IAM, Azure hoặc GCP auth theo nền tảng | Dùng identity của workload thay cho secret tĩnh nếu có thể |
-| CI/CD hoặc hệ thống triển khai | AppRole hoặc cơ chế workload identity được phê duyệt | Role và secret ID phải được giới hạn, luân chuyển và bảo vệ |
+| Local development | Short-TTL token issued individually to a developer | Do not use a root token or production token |
+| Kubernetes | Kubernetes auth | Vault verifies the service account token and the workload's role |
+| VM or workload with cloud identity | AWS IAM, Azure, or GCP auth depending on platform | Use workload identity instead of static secrets whenever possible |
+| CI/CD or deployment systems | AppRole or an approved workload identity mechanism | Roles and secret IDs must be scoped, rotated, and protected |
 
-### 6.1. Token cho môi trường phát triển
+### 6.1. Token for Development Environments
 
-Ví dụ cấu hình token:
+Example token configuration:
 
 ~~~yaml
 spring:
@@ -227,11 +227,11 @@ spring:
       token: ${VAULT_TOKEN}
 ~~~
 
-Token phải có policy chỉ đọc đúng các path cần thiết. Không dùng token có quyền quản trị toàn Vault. Không truyền token qua command line nếu có nguy cơ bị lưu trong process list hoặc shell history.
+The token must have a policy granting read-only access to the exact paths needed. Do not use a token with Vault-wide administrative privileges. Do not pass tokens via command line arguments if there is a risk of exposure in the process list or shell history.
 
-### 6.2. Kubernetes authentication
+### 6.2. Kubernetes Authentication
 
-Trong Kubernetes, ứng dụng thường dùng service account identity để xác thực với Vault. Cấu hình khái niệm:
+In Kubernetes, applications typically use a service account identity to authenticate with Vault. Conceptual configuration:
 
 ~~~yaml
 spring:
@@ -243,11 +243,11 @@ spring:
         role: orders-service
 ~~~
 
-Vault cần được cấu hình Kubernetes auth method, reviewer role và policy gắn với service account/namespace tương ứng. Ứng dụng không nên đóng gói token dài hạn vào image. Spring Cloud Vault dùng service account token theo cấu hình và đường dẫn mặc định hoặc đường dẫn được chỉ định cho phiên bản đang dùng.
+Vault must be configured with the Kubernetes auth method, reviewer role, and a policy bound to the corresponding service account/namespace. Applications should not bake long-lived tokens into container images. Spring Cloud Vault uses the service account token according to the configuration and the default or specified path for the version in use.
 
-## 7. Policy giới hạn quyền đọc
+## 7. Policies Restricting Read Permissions
 
-Vault policy quyết định một workload được đọc path nào. Với KV v2 mount tên secret, API data path chứa segment data. Ví dụ policy HCL giới hạn quyền đọc các context cần thiết:
+A Vault policy determines which paths a workload can read. With a KV v2 mount named secret, the API data path contains the data segment. Example HCL policy restricting read permissions to the required contexts:
 
 ~~~hcl
 path "secret/data/application" {
@@ -267,29 +267,29 @@ path "secret/data/orders-service_prod" {
 }
 ~~~
 
-Gắn policy này vào role hoặc token của orders-service theo cơ chế xác thực đang dùng. Nếu ứng dụng không cần đọc cấu hình dùng chung, bỏ các path application tương ứng. Nếu dùng KV v1, đường dẫn policy khác vì không có segment data của KV v2; không sao chép policy KV v2 sang mount KV v1 mà không điều chỉnh.
+Attach this policy to the role or token of orders-service according to the authentication mechanism in use. If the application does not need to read shared configuration, remove the corresponding application paths. If using KV v1, policy paths differ because KV v2's data segment is absent; do not copy a KV v2 policy to a KV v1 mount without adjusting it.
 
-Không cấp quyền list hoặc read toàn bộ mount chỉ để làm cho ứng dụng chạy được. Cấp đúng path cần thiết và kiểm tra policy bằng một danh tính thử nghiệm có cùng role với workload.
+Do not grant list or read permissions across the entire mount just to get the application running. Grant only the exact paths needed and verify the policy using a test identity with the same role as the workload.
 
-## 8. KV v1 và KV v2
+## 8. KV v1 and KV v2
 
-KV v1 và KV v2 có API path và khả năng versioning khác nhau:
+KV v1 and KV v2 have different API paths and versioning capabilities:
 
-| Đặc điểm | KV v1 | KV v2 |
+| Characteristic | KV v1 | KV v2 |
 |---|---|---|
-| Dữ liệu | Giá trị key/value tại path | Dữ liệu có version và metadata |
+| Data | Key/value pairs at path | Versioned data with metadata |
 | API data path | Mount/path | Mount/data/path |
-| API metadata path | Không có metadata version như KV v2 | Mount/metadata/path |
-| Khôi phục version | Thường cần backup riêng | Có thể đọc version trước theo chính sách engine |
-| Khai báo Spring Cloud Vault | backend-version: 1 | backend-version: 2 |
+| API metadata path | No version metadata like KV v2 | Mount/metadata/path |
+| Version recovery | Usually requires separate backups | Can read previous versions per engine policy |
+| Spring Cloud Vault setting | backend-version: 1 | backend-version: 2 |
 
-KV v2 hữu ích khi cần version history và khả năng khôi phục dữ liệu. Tuy nhiên, versioning không thay thế backup, audit hoặc quy trình phê duyệt. Quyền truy cập API data và metadata cần được cân nhắc riêng theo nhu cầu của ứng dụng.
+KV v2 is useful when version history and data recovery are required. However, versioning does not replace backups, auditing, or approval workflows. Read access to data and metadata APIs should be considered separately based on application needs.
 
-Nếu backend đã được mount dưới dạng KV v2 nhưng ứng dụng khai báo backend-version là 1, request có thể sai endpoint và bị lỗi. Hãy xác nhận mount thực tế bằng công cụ quản trị Vault và cấu hình Spring Cloud Vault khớp với phiên bản engine.
+If the backend is mounted as KV v2 but the application declares backend-version as 1, requests may hit the wrong endpoint and fail. Confirm the actual mount using Vault administration tools and configure Spring Cloud Vault to match the engine version.
 
-## 9. Kết hợp Vault với Config Server
+## 9. Combining Vault with Config Server
 
-Một ứng dụng có thể lấy cấu hình không nhạy cảm từ Spring Cloud Config Server và secret từ Vault. Ví dụ:
+An application can load non-sensitive configuration from Spring Cloud Config Server and secrets from Vault. For example:
 
 ~~~yaml
 spring:
@@ -313,19 +313,19 @@ spring:
         application-name: orders-service
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Config Server cung cấp cấu hình dịch vụ được quản trị tập trung như timeout, feature policy và endpoint không bí mật.
-- Vault cung cấp database password, API token, private integration secret và credential cần kiểm soát truy cập.
-- Client có hai kết nối độc lập: tới Config Server và tới Vault.
+- Config Server provides centrally managed service configuration such as timeouts, feature policies, and non-secret endpoints.
+- Vault provides database passwords, API tokens, private integration secrets, and credentials requiring access control.
+- The client has two independent connections: one to Config Server and one to Vault.
 
-Thứ tự property source khi có nhiều Config Data imports cần được kiểm tra trong ứng dụng. Tránh khai báo cùng một key ở cả Config Server và Vault nếu không có chủ đích. Nếu buộc phải trùng, ghi rõ nguồn nào là nguồn có thẩm quyền và xác minh giá trị hiệu lực bằng Spring Environment.
+Property source ordering when using multiple Config Data imports must be checked in the application. Avoid defining the same key in both Config Server and Vault unless intentional. If overlap is unavoidable, document which source is authoritative and verify the effective value using the Spring Environment.
 
-Đây là mô hình client đọc trực tiếp từ Vault. Nếu muốn Config Server đứng giữa và cung cấp Vault như backend cho nhiều client, đó là cách triển khai khác với cấu hình backend Vault của Config Server; không đồng nhất hai cơ chế chỉ vì đều sử dụng Vault.
+This is the model where the client reads directly from Vault. If you want Config Server in the middle exposing Vault as a backend to multiple clients, that is a different deployment pattern using Config Server's Vault backend configuration; do not conflate the two mechanisms simply because both use Vault.
 
-## 10. Vault không truy cập được: fail-fast hay optional?
+## 10. Vault Unreachable: fail-fast or optional?
 
-Khi khai báo:
+When declaring:
 
 ~~~yaml
 spring:
@@ -333,9 +333,9 @@ spring:
     import: "vault://"
 ~~~
 
-Vault là nguồn cấu hình bắt buộc. Nếu không thể kết nối hoặc xác thực/đọc path cần thiết, quá trình khởi động có thể thất bại. Đây thường là lựa chọn phù hợp nếu secret là điều kiện để ứng dụng hoạt động an toàn.
+Vault is a mandatory configuration source. If connecting, authenticating, or reading the required paths fails, startup can fail. This is usually the right choice when secrets are required for the application to operate safely.
 
-Nếu môi trường phát triển có fallback an toàn và chấp nhận chạy khi Vault tạm thời không khả dụng, có thể dùng:
+If a development environment has a safe fallback and tolerates running when Vault is temporarily unavailable, you can use:
 
 ~~~yaml
 spring:
@@ -343,28 +343,28 @@ spring:
     import: "optional:vault://"
 ~~~
 
-Không dùng optional chỉ để che giấu lỗi xác thực hoặc policy. Nếu password database bắt buộc nhưng không nạp được, ứng dụng nên dừng khởi động thay vì chạy với chuỗi rỗng, credential mẫu hoặc cấu hình yếu.
+Do not use optional just to mask authentication or policy errors. If a database password is required but fails to load, the application should fail startup rather than running with an empty string, sample credentials, or weak configuration.
 
-Có thể phân biệt các tình huống:
+You can distinguish the following situations:
 
-- Vault không thể kết nối: kiểm tra DNS, network, TLS và health của Vault.
-- Authentication thất bại: kiểm tra auth method, role, token và TTL.
-- Permission denied: kiểm tra policy và path KV v1/v2.
-- Không tìm thấy secret: kiểm tra backend mount, context, application name và profile.
-- Giá trị bind sai kiểu: kiểm tra tên key, format và validation phía ứng dụng.
+- Cannot connect to Vault: check DNS, network, TLS, and Vault health.
+- Authentication failed: check auth method, role, token, and TTL.
+- Permission denied: check policies and KV v1/v2 paths.
+- Secret not found: check backend mount, context, application name, and profile.
+- Bound value has wrong type: check key names, format, and application-side validation.
 
-## 11. Xác minh secret đã được nạp
+## 11. Verifying That Secrets Were Loaded
 
-Không cần in giá trị bí mật ra console để xác nhận tích hợp. Có thể kiểm tra theo nhiều tầng:
+There is no need to print secret values to the console to verify integration. You can verify at multiple layers:
 
-1. Kiểm tra log startup để xác nhận Vault Config Data location được xử lý.
-2. Xác nhận Vault audit log có request từ workload identity đúng.
-3. Dùng một property không nhạy cảm trong context kiểm thử để xác minh path và profile.
-4. Kiểm tra bean configuration đã bind và validation thành công.
-5. Kiểm tra ứng dụng kết nối được tới database hoặc dịch vụ cần secret.
-6. Kiểm tra policy bằng cách thử đọc một path ngoài phạm vi và xác nhận bị từ chối.
+1. Check startup logs to confirm the Vault Config Data location was processed.
+2. Confirm Vault audit logs show requests from the right workload identity.
+3. Use a non-sensitive property in a test context to verify paths and profiles.
+4. Verify configuration beans bound and passed validation.
+5. Verify the application can connect to the database or service requiring the secret.
+6. Verify policies by attempting to read an out-of-scope path and confirming denial.
 
-Ví dụ kiểm tra bean mà không in password:
+Example bean check without printing the password:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -387,78 +387,78 @@ public class SecretReadiness {
 }
 ~~~
 
-Chỉ expose trạng thái readiness phù hợp; không trả secret hoặc độ dài secret ra endpoint công khai. Tốt hơn nữa, kiểm tra kết nối thực tế tới hệ thống đích bằng health indicator được thiết kế an toàn.
+Only expose an appropriate readiness status; do not return secrets or secret lengths from public endpoints. Better yet, check actual connectivity to target systems via a safely designed health indicator.
 
-Actuator endpoint env có thể hiển thị tên property source và giá trị tùy cấu hình. Nếu dùng để chẩn đoán, giới hạn quyền, đặt chế độ che giá trị và không bật hiển thị plaintext trong production. Secret sau khi được nạp vào Environment vẫn là dữ liệu nhạy cảm trong memory của process.
+The Actuator env endpoint can display property source names and values depending on configuration. If used for diagnostics, restrict access, keep value masking enabled, and do not enable plaintext display in production. Once loaded into the Environment, secrets remain sensitive data in process memory.
 
-## 12. Lease và dynamic secrets
+## 12. Leases and Dynamic Secrets
 
-KV thường lưu secret tĩnh theo context. Vault còn có các secrets engine tạo credential động, ví dụ database secrets engine. Credential động thường có lease duration và có thể được gia hạn hoặc thu hồi theo vòng đời lease.
+KV usually stores static secrets per context. Vault also has secrets engines that generate dynamic credentials, such as the database secrets engine. Dynamic credentials typically have a lease duration and can be renewed or revoked along the lease lifecycle.
 
-Không nên coi mọi giá trị đọc qua Vault KV là dynamic secret. KV versioning và lease renewal là hai cơ chế khác nhau:
+Do not treat every value read through Vault KV as a dynamic secret. KV versioning and lease renewal are two distinct mechanisms:
 
-- KV v2 lưu nhiều version của secret nhưng giá trị thường tồn tại cho đến khi bị cập nhật/xóa theo chính sách.
-- Dynamic secrets được tạo theo request, có TTL/lease và có thể hết hạn hoặc bị revoke.
+- KV v2 stores multiple versions of a secret, but values generally persist until updated or deleted according to policy.
+- Dynamic secrets are generated per request, have a TTL/lease, and can expire or be revoked.
 
-Nếu ứng dụng dùng dynamic database credentials, phải kiểm tra Spring Cloud Vault có module và cấu hình tương ứng cho secrets engine đó, đồng thời xác định connection pool xử lý khi credential được gia hạn hoặc thay mới như thế nào. Việc lấy được credential lúc startup chưa đủ chứng minh pool sẽ tự đổi password khi lease hết hạn.
+If an application uses dynamic database credentials, you must verify that Spring Cloud Vault has the corresponding module and configuration for that secrets engine, and determine how the connection pool handles credential renewal or replacement. Simply obtaining credentials at startup is not enough to prove the pool will automatically rotate passwords when the lease expires.
 
-## 13. Bảo vệ secret sau khi nạp
+## 13. Protecting Secrets After Loading
 
-Vault kiểm soát việc đọc secret ở phía server, nhưng sau khi client nhận secret, ứng dụng phải bảo vệ dữ liệu trong process và trên đường truyền:
+Vault controls secret reads on the server side, but once the client receives secrets, the application must protect the data in memory and in transit:
 
-- Dùng HTTPS và xác minh certificate của Vault.
-- Cấp danh tính riêng cho từng workload; không chia sẻ token quản trị.
-- Giới hạn policy theo application, profile và path thực sự cần.
-- Không log secret, không đưa vào exception message, tracing tag hoặc metric label.
-- Bảo vệ Actuator env/configprops và các endpoint chẩn đoán tương tự.
-- Không truyền secret qua command line nếu có thể bị ghi trong process list hoặc shell history.
-- Hạn chế quyền đọc environment variables và filesystem của container.
-- Không ghi secret vào heap dump hoặc diagnostic bundle có quyền truy cập rộng.
-- Có quy trình rotation credential và xử lý khi token/secret bị lộ.
+- Use HTTPS and verify Vault certificates.
+- Issue a separate identity per workload; never share administrative tokens.
+- Restrict policies to the application, profile, and paths genuinely required.
+- Do not log secrets or include them in exception messages, tracing tags, or metric labels.
+- Protect Actuator env/configprops and similar diagnostic endpoints.
+- Do not pass secrets via command line arguments if they could be captured in the process list or shell history.
+- Restrict read permissions on environment variables and the container filesystem.
+- Do not write secrets into heap dumps or diagnostic bundles with broad access.
+- Maintain procedures for credential rotation and handling compromised tokens/secrets.
 
-Nếu Config Server và Vault cùng được dùng, không đưa secret vào Git chỉ để Config Server phân phối lại. Hãy giữ secret ở Vault và để client có danh tính riêng đọc đúng path. Nếu cần proxy secret qua một service trung gian, phải thiết kế authorization và audit theo từng client.
+If both Config Server and Vault are used, do not put secrets into Git just so Config Server can distribute them. Keep secrets in Vault and let clients with their own identities read the appropriate paths. If secrets must be proxied through an intermediary service, design per-client authorization and auditing.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không nhận diện vault:// | Thiếu spring-cloud-starter-vault-config hoặc BOM không tương thích | Kiểm tra dependency và phiên bản Spring Cloud |
-| Không kết nối được Vault | Sai URI, DNS, port, TLS hoặc network policy | Kiểm tra từ đúng container/host chạy ứng dụng |
-| 401 từ Vault | Token hết hạn hoặc auth method sai | Kiểm tra authentication, role và TTL |
-| 403 permission denied | Policy không cho đọc path | So sánh KV logical path với API path trong policy |
-| Không tìm thấy property | Sai backend, default context, application name hoặc profile separator | Kiểm tra cấu hình KV và path trong Vault |
-| KV v2 trả lỗi path | Khai báo backend-version sai hoặc policy thiếu segment data | Xác nhận mount version và policy path |
-| Client đọc nhầm secret context | Tên application/profile không như dự kiến | Kiểm tra spring.application.name, active profiles và property sources |
-| Secret bị giá trị local ghi đè | Trùng key giữa Vault và Config Data source khác | Kiểm tra Environment và thứ tự imports |
-| Ứng dụng khởi động dù thiếu secret | Dùng optional:vault:// hoặc có default không an toàn | Xác định secret bắt buộc và validation startup |
-| Credential động hết hạn | Chưa xử lý lease renewal hoặc pool không đổi credential | Kiểm tra lease lifecycle và tích hợp secrets engine |
+| vault:// not recognized | Missing spring-cloud-starter-vault-config or incompatible BOM | Check dependencies and Spring Cloud version |
+| Cannot connect to Vault | Wrong URI, DNS, port, TLS, or network policy | Check from the exact container/host running the application |
+| 401 from Vault | Expired token or wrong auth method | Check authentication, role, and TTL |
+| 403 permission denied | Policy does not allow reading the path | Compare KV logical path with the API path in the policy |
+| Property not found | Wrong backend, default context, application name, or profile separator | Check KV config and paths in Vault |
+| KV v2 returns path error | Wrong backend-version declared or policy missing data segment | Confirm mount version and policy paths |
+| Client reads wrong secret context | Application/profile names not as expected | Check spring.application.name, active profiles, and property sources |
+| Secret overridden by local value | Duplicate key between Vault and another Config Data source | Check Environment and import order |
+| App starts despite missing secret | Using optional:vault:// or an unsafe default | Identify mandatory secrets and startup validation |
+| Dynamic credentials expired | Lease renewal not handled or pool does not swap credentials | Check lease lifecycle and secrets engine integration |
 
-## 15. Quy trình đưa Vault Config vào môi trường thật
+## 15. Production Rollout Workflow
 
-1. Chọn KV v1 hoặc KV v2 và xác nhận mount path.
-2. Quy định default context, application name, profile separator và naming convention.
-3. Tạo policy chỉ đọc các path mà ứng dụng cần.
-4. Cấu hình auth method theo workload identity; tránh token tĩnh dài hạn.
-5. Cấu hình Vault URI bằng HTTPS và triển khai trust chain.
-6. Thêm spring-cloud-starter-vault-config và import vault://.
-7. Ghi secret vào context dùng chung hoặc context riêng theo ứng dụng/profile.
-8. Bind secret bằng ConfigurationProperties và validation.
-9. Kiểm tra startup, audit log, kết nối hệ thống đích và quyền bị từ chối ngoài phạm vi.
-10. Bảo vệ endpoint Actuator và log; thiết lập quy trình rotation và thu hồi.
+1. Choose KV v1 or KV v2 and confirm the mount path.
+2. Standardize default context, application name, profile separator, and naming conventions.
+3. Create policies granting read access only to the paths the application needs.
+4. Configure an auth method based on workload identity; avoid long-lived static tokens.
+5. Configure the Vault URI with HTTPS and deploy the trust chain.
+6. Add spring-cloud-starter-vault-config and import vault://.
+7. Write secrets into shared or application/profile-specific contexts.
+8. Bind secrets using ConfigurationProperties and validation.
+9. Verify startup, audit logs, target system connectivity, and denial of out-of-scope access.
+10. Secure Actuator endpoints and logs; establish rotation and revocation procedures.
 
-## 16. Checklist vận hành
+## 16. Operational Checklist
 
-- [ ] Dependency Spring Cloud Vault tương thích với Spring Boot/Spring Cloud.
-- [ ] spring.config.import có vault:// hoặc optional:vault:// theo chính sách rõ ràng.
-- [ ] Vault URI dùng HTTPS và certificate được xác minh.
-- [ ] Authentication dùng danh tính workload phù hợp.
-- [ ] Không có root token hoặc credential production trong source code.
-- [ ] KV backend và backend-version khớp mount thực tế.
-- [ ] Application name, default context và profile separator đã thống nhất.
-- [ ] Policy chỉ cho phép đọc các path cần thiết.
-- [ ] Secret bắt buộc được validate khi khởi động.
-- [ ] Không log hoặc expose secret qua Actuator.
-- [ ] Đã kiểm tra property source và giá trị bind mà không in plaintext.
-- [ ] Có kế hoạch rotation, revoke và xử lý lease nếu dùng dynamic secrets.
+- [ ] Spring Cloud Vault dependency is compatible with Spring Boot/Spring Cloud.
+- [ ] spring.config.import uses vault:// or optional:vault:// per an explicit policy.
+- [ ] Vault URI uses HTTPS and certificates are verified.
+- [ ] Authentication uses an appropriate workload identity.
+- [ ] No root tokens or production credentials exist in source code.
+- [ ] KV backend and backend-version match the actual mount.
+- [ ] Application name, default context, and profile separator are standardized.
+- [ ] Policies only allow reading the required paths.
+- [ ] Mandatory secrets are validated at startup.
+- [ ] Secrets are not logged or exposed via Actuator.
+- [ ] Property sources and bound values were verified without printing plaintext.
+- [ ] Rotation, revocation, and lease-handling plans exist if using dynamic secrets.
 
-`spring.config.import=vault://` đưa Vault vào quy trình nạp cấu hình của Spring Boot. Khi backend, context application/profile, authentication và policy được cấu hình đúng, ứng dụng có thể lấy secret trực tiếp từ Vault và bind vào các thành phần cần dùng. Để vận hành an toàn, hãy giữ secret ngoài Git, cấp quyền theo workload, kiểm tra giá trị mà không hiển thị plaintext và quản lý riêng vòng đời của KV secret với dynamic credentials có lease.
+`spring.config.import=vault://` brings Vault into Spring Boot's configuration loading pipeline. When the backend, application/profile contexts, authentication, and policies are properly configured, applications can fetch secrets directly from Vault and bind them into the components that need them. For safe operations, keep secrets out of Git, scope permissions per workload, verify values without exposing plaintext, and manage the lifecycle of KV secrets separately from leased dynamic credentials.

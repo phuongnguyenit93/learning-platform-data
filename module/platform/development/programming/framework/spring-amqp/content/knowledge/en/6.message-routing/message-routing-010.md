@@ -1,31 +1,31 @@
-# Đối chiếu định tuyến đúng, không định tuyến được và exchange không tồn tại
+# Comparing Successful Routing, Unroutable Messages, and Non-Existent Exchanges
 
-Trong một ứng dụng tích hợp RabbitMQ bằng **Spring AMQP**, việc gọi `RabbitTemplate.convertAndSend(...)` không tự chứng minh message đã tới đúng queue, càng không có nghĩa `@RabbitListener` đã xử lý thành công. Message có thể được **định tuyến đúng**, được publish vào exchange **nhưng không có queue nào khớp**, hoặc được gửi đến **exchange không tồn tại**. Ba trường hợp này có cơ chế và tín hiệu lỗi rất khác nhau.
+In an application integrating RabbitMQ with **Spring AMQP**, calling `RabbitTemplate.convertAndSend(...)` does not by itself prove the message reached the intended queue, nor does it mean `@RabbitListener` processed it successfully. A message may be **routed properly**, published to an exchange **with no matching queue**, or sent to a **non-existent exchange**. These three outcomes have very different mechanisms and failure signals.
 
-Bài học thuộc chương **Định tuyến thông điệp** của module **SPRING_AMQP**. Việc phân biệt chính xác ba kết quả publish là nền tảng để thiết kế exchange, queue, binding, `RabbitTemplate`, `@RabbitListener`, publisher confirms/returns, retry, dead-letter, giao dịch và giám sát hệ thống bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Message Routing** chapter of the **SPRING_AMQP** module. Accurately distinguishing these three publish outcomes is foundational for designing exchanges, queues, bindings, `RabbitTemplate`, `@RabbitListener`, publisher confirms/returns, retries, dead-lettering, transactions, and monitoring in reliable asynchronous systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **publish**, **route**, **enqueue**, **deliver**, **acknowledge** và **hoàn tất xử lý nghiệp vụ**.
-- Dự đoán kết quả khi exchange tồn tại có hoặc không có binding khớp, và khi exchange không tồn tại.
-- Hiểu ý nghĩa của `mandatory`, `basic.return`, publisher confirm (`basic.ack`/`basic.nack`) và lỗi `404 NOT_FOUND` đóng channel.
-- Bật và quan sát publisher confirms/returns trong Spring AMQP; không kết luận sai từ callback `ack=true`.
-- Thiết kế phép thử và quy trình chẩn đoán lỗi routing, bao gồm alternate exchange, default exchange và dead-letter.
+- Distinguish **publish**, **route**, **enqueue**, **deliver**, **acknowledge**, and **business processing completion**.
+- Predict outcomes when an exchange exists with or without a matching binding, and when an exchange does not exist.
+- Understand the meaning of `mandatory`, `basic.return`, publisher confirms (`basic.ack`/`basic.nack`), and channel-closing `404 NOT_FOUND` errors.
+- Enable and observe publisher confirms/returns in Spring AMQP without misinterpreting an `ack=true` callback.
+- Design experiments and diagnostic procedures for routing errors, including alternate exchanges, the default exchange, and dead-lettering.
 
-## 2. Đường đi của một message
+## 2. The path of a message
 
 ~~~mermaid
 flowchart LR
     P["Producer<br/>RabbitTemplate"] -->|"basic.publish<br/>exchange + routing key"| E["Exchange"]
-    E -->|"Có binding khớp"| Q["Queue"]
+    E -->|"Matching binding exists"| Q["Queue"]
     Q -->|"Delivery"| C["Consumer<br/>@RabbitListener"]
-    E -->|"Không có đường đến queue"| U["Unroutable"]
-    P -.->|"Exchange không tồn tại"| X["Channel error<br/>404 NOT_FOUND"]
+    E -->|"No path to queue"| U["Unroutable"]
+    P -.->|"Exchange does not exist"| X["Channel error<br/>404 NOT_FOUND"]
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -35,49 +35,49 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-hai chuỗi đầu tiên có vai trò riêng:
+the first two strings have distinct roles:
 
-| Tham số | Giá trị ví dụ | Broker dùng để làm gì? |
+| Parameter | Example value | What does the broker use it for? |
 |---|---|---|
-| **Exchange** | `orders.events` | Tìm exchange đích trong đúng virtual host |
-| **Routing key** | `order.created` | So khớp binding theo loại exchange |
-| **Message body** | JSON chứa `orderId` | Dữ liệu được chuyển vào queue; broker không tự phân tích JSON để route bằng direct/topic exchange |
+| **Exchange** | `orders.events` | Locate the target exchange inside the active virtual host |
+| **Routing key** | `order.created` | Match bindings according to the exchange type |
+| **Message body** | JSON containing `orderId` | Data placed into the queue; the broker does not parse JSON to route via direct/topic exchanges |
 
-Một exchange phải tồn tại trước khi broker có thể định tuyến thông qua nó. Nếu exchange tồn tại, routing phụ thuộc **loại exchange, các binding và routing key/headers**. Nếu route khớp, message được đưa tới queue; sau đó mới có bước broker giao message cho consumer.
+An exchange must exist before the broker can route through it. Once the exchange exists, routing depends on **exchange type, bindings, and routing key/headers**. If a route matches, the message enters a queue; only afterward does the broker deliver the message to a consumer.
 
-Các trạng thái cần tách biệt:
+States to separate clearly:
 
-1. **Published:** producer đã thực hiện thao tác gửi trên kết nối/client; có thể chưa biết broker xử lý ra sao.
-2. **Accepted/confirmed:** publisher nhận kết quả xử lý publish từ broker qua confirm (nếu bật).
-3. **Routed/enqueued:** ít nhất một queue đã được chọn làm đích và broker xử lý việc enqueue theo đặc tính queue.
-4. **Delivered:** broker chuyển một delivery cho consumer.
-5. **Consumer acknowledged:** consumer/container gửi acknowledgement đối với delivery.
-6. **Business completed:** logic nghiệp vụ thật sự đã hoàn tất theo hợp đồng của ứng dụng, có thể còn gồm commit database hoặc gọi hệ thống ngoài.
+1. **Published:** the producer executed the send operation on the client/connection; how the broker handled it may still be unknown.
+2. **Accepted/confirmed:** the publisher received the broker's publish outcome via confirm (if enabled).
+3. **Routed/enqueued:** at least one queue was selected as a destination and the broker handled enqueuing according to queue properties.
+4. **Delivered:** the broker handed a delivery to a consumer.
+5. **Consumer acknowledged:** the consumer/container sent an acknowledgement for that delivery.
+6. **Business completed:** actual business logic finished per the application contract, potentially including database commits or external calls.
 
-Các bước này **không tương đương**. Ví dụ, một message được route vào queue nhưng chưa có consumer vẫn thuộc trường hợp định tuyến đúng; một callback publisher confirm `ack=true` cũng không chứng minh nghiệp vụ đã chạy.
+These steps are **not equivalent**. For instance, a message routed into a queue without an active consumer is still a successful route; a publisher confirm callback with `ack=true` also does not prove business logic ran.
 
-## 3. Bảng đối chiếu ba trường hợp bắt buộc
+## 3. Comparison table of the three mandatory cases
 
-Giả sử broker không cấu hình alternate exchange cho exchange đang thử, và queue không áp dụng chính sách loại bỏ tức thời. Với `mandatory` và publisher confirms được cấu hình đúng:
+Assume the broker has no alternate exchange configured on the test exchange and the queue applies no immediate eviction policy. With `mandatory` and publisher confirms properly configured:
 
-| Tình huống publish | Broker nhìn thấy gì? | `basic.return` khi `mandatory=true` | Publisher confirm | Kết quả về queue |
+| Publish scenario | What does the broker see? | `basic.return` when `mandatory=true` | Publisher confirm | Queue outcome |
 |---|---|---|---|---|
-| **A. Exchange tồn tại, routing khớp** | Exchange tìm được ít nhất một queue theo binding | Không trả về do thiếu route | Thường `ack` khi broker đã xử lý publish | Message được định tuyến tới queue phù hợp |
-| **B. Exchange tồn tại, không có route** | Không tìm được queue đích | `basic.return`, thường mã `312 NO_ROUTE` | Vẫn có thể `ack` vì exchange đã xử lý publish | Không queue nào nhận message theo route đó |
-| **C. Exchange không tồn tại** | Không tìm thấy exchange được chỉ định | **Không** phải trường hợp `NO_ROUTE`; không có return thông thường | Không dựa vào confirm bình thường để nhận dạng; channel bị lỗi/đóng | Message không được định tuyến bởi exchange đó |
+| **A. Exchange exists, routing matches** | Exchange finds at least one queue via bindings | Not returned for missing route | Usually `ack` once broker processed publish | Message is routed to matching queue(s) |
+| **B. Exchange exists, no route** | Finds no destination queue | `basic.return`, typically code `312 NO_ROUTE` | Can still `ack` because the exchange handled the publish | No queue receives the message via that route |
+| **C. Exchange does not exist** | Specified exchange cannot be found | **Not** a `NO_ROUTE` case; no normal return | Do not rely on normal confirms to identify it; channel errors/closes | Message is not routed by that exchange |
 
-Hai biến thể quan trọng của **B**:
+Two key variants of **B**:
 
-- **`mandatory=false` (thường là mặc định khi chưa cấu hình):** broker có thể bỏ message không có route mà **không gửi basic.return**; nếu có publisher confirms, publish đó vẫn có thể được `ack`.
-- **`mandatory=true`:** nếu cuối cùng không có queue phù hợp, broker có thể gửi `basic.return` để trả message về publisher. Để Spring AMQP quan sát được return, cần bật publisher returns và đăng ký callback hoặc dùng cơ chế trả kết quả tương ứng.
+- **`mandatory=false` (often default when unconfigured):** the broker may drop unroutable messages **without sending `basic.return`**; if publisher confirms are enabled, the publish may still be `ack`ed.
+- **`mandatory=true`:** if no matching queue is found in the end, the broker can send `basic.return` back to the publisher. For Spring AMQP to observe returns, enable publisher returns and register the callback or use the corresponding return-handling mechanism.
 
-**C không phải là “unroutable do binding sai”.** Publish tới exchange không tồn tại là lỗi giao thức cấp **channel**; RabbitMQ thường phản hồi `channel.close` với mã `404 NOT_FOUND`. Đây không phải tín hiệu `basic.return` với `312 NO_ROUTE`.
+**Case C is not "unroutable due to a wrong binding."** Publishing to a non-existent exchange is a **channel-level** protocol error; RabbitMQ typically responds with `channel.close` and code `404 NOT_FOUND`. This is not a `basic.return` signal with `312 NO_ROUTE`.
 
-> **Quy tắc xử lý:** `ack=true` của publisher confirm không đồng nghĩa message đã đến queue mục tiêu. Muốn phát hiện không định tuyến được, cần xem **publisher return**; muốn phát hiện exchange không tồn tại, cần xem **lỗi channel/exception/log** và trạng thái publisher confirm liên quan.
+> **Diagnostic rule:** `ack=true` on a publisher confirm does not mean the message reached the target queue. To detect unroutable messages, inspect **publisher returns**; to detect a missing exchange, inspect **channel errors/exceptions/logs** and associated publisher confirm state.
 
-## 4. Trường hợp A — Định tuyến đúng
+## 4. Case A — Successful routing
 
-Định nghĩa topology:
+Topology definition:
 
 ~~~text
 Exchange: orders.events
@@ -91,27 +91,27 @@ Publish:
   body       = {"orderId":"O-1001"}
 ~~~
 
-Với **direct exchange**, binding key `order.created` khớp chính xác routing key `order.created`. Exchange có thể route message đến `orders.created.q`. Nếu có nhiều queue cùng binding key, broker có thể định tuyến một bản đến **mỗi queue phù hợp**. Nếu một queue có nhiều binding cùng khớp một message, queue đó không vì thế nhận nhiều bản của cùng một publish chỉ do các binding trùng.
+With a **direct exchange**, binding key `order.created` matches routing key `order.created` verbatim. The exchange can route the message to `orders.created.q`. If multiple queues share the same binding key, the broker can route one copy to **each matching queue**. If a single queue has multiple bindings matching the same message, that queue does not receive duplicate copies of one publish solely from overlapping bindings.
 
 ~~~mermaid
 flowchart TD
     P["basic.publish<br/>orders.events / order.created"] --> E["Direct exchange<br/>orders.events"]
     E -->|"Binding order.created"| Q1["orders.created.q"]
-    E -->|"Nếu có binding trùng key<br/>trên queue khác"| Q2["orders.audit.q"]
+    E -->|"If another queue also binds<br/>with the same key"| Q2["orders.audit.q"]
 ~~~
 
-Điều kiện “định tuyến đúng” là **exchange có đường đến queue đích phù hợp**, không phải ngay lập tức `@RabbitListener` chạy. Có thể xảy ra:
+"Successful routing" requires **the exchange having a path to a matching destination queue**, not immediate `@RabbitListener` execution. Possible situations include:
 
-- Listener chưa khởi động nên message nằm trong queue.
-- Listener đang bận, có prefetch hoặc consumer chưa xác nhận message.
-- Queue áp dụng TTL, maximum length hoặc overflow policy khiến message bị hết hạn/loại bỏ về sau; routing ban đầu vẫn có thể đúng.
-- Consumer nhận message rồi exception, requeue hoặc dead-letter. Lúc này vấn đề thuộc **xử lý delivery**, không phải tìm binding.
+- The listener has not started yet, so the message rests in the queue.
+- The listener is busy, prefetch is full, or the consumer has not acknowledged yet.
+- The queue enforces TTL, max-length, or overflow policies causing the message to expire or drop later; initial routing was still valid.
+- The consumer receives the message and then throws an exception, requeues, or dead-letters it. That is a **delivery processing** issue, not a binding lookup issue.
 
-**Tín hiệu quan sát:** không có `basic.return` do `NO_ROUTE`; publisher confirm thường `ack=true` nếu broker xử lý publish thành công. Để xác minh đích cụ thể, kiểm tra binding và queue hoặc gắn message ID/correlation ID rồi đối chiếu nhận thực tế.
+**Observable signals:** no `basic.return` for `NO_ROUTE`; publisher confirm is usually `ack=true` if the broker accepted the publish. To confirm the exact target, inspect bindings and queues or attach message ID/correlation ID and reconcile against actual receipts.
 
-## 5. Trường hợp B — Exchange tồn tại nhưng không định tuyến được
+## 5. Case B — Exchange exists, yet message is unroutable
 
-Giả sử queue vẫn chỉ có binding key `order.created`, nhưng producer publish:
+Suppose the queue only has binding key `order.created`, yet the producer publishes:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -121,15 +121,15 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Routing key `order.cancelled` **không khớp** binding `order.created` của direct exchange. Khi không có queue nào khác khớp và không có alternate exchange route được message, đây là tình huống **unroutable**.
+Routing key `order.cancelled` **does not match** the direct exchange binding `order.created`. When no other queue matches and no alternate exchange routes the message, this is an **unroutable** situation.
 
 ### 5.1. mandatory=false
 
-Với `mandatory=false`, RabbitMQ có thể loại message không định tuyến được mà không trả payload về publisher. Producer gọi `send` xong không có exception đồng bộ rõ ràng, và publisher confirm có thể vẫn `ack=true`. Vì vậy một hệ thống chỉ kiểm tra exception hoặc chỉ log confirm `ack=true` **có thể bỏ sót mất message do sai routing key**.
+With `mandatory=false`, RabbitMQ may discard unroutable messages without returning the payload to the publisher. The producer's `send` finishes with no obvious synchronous exception, and publisher confirm can still report `ack=true`. Thus, a system that checks only exceptions or logs only confirm `ack=true` **can silently lose messages from wrong routing keys**.
 
 ### 5.2. mandatory=true
 
-Với `mandatory=true` và publisher returns được cấu hình, broker trả lại message bằng `basic.return`. Tín hiệu thường thấy:
+With `mandatory=true` and publisher returns enabled, the broker returns the message via `basic.return`. Typical signal details:
 
 ~~~text
 Reply code: 312
@@ -139,24 +139,24 @@ Routing key: order.cancelled
 Returned body: {"orderId":"O-1001"}
 ~~~
 
-Code `312 NO_ROUTE` nói rằng broker không tìm được route phù hợp; không chứng minh exchange bị thiếu. Cần ghi cả exchange, routing key, message ID/correlation ID và thông tin retry để chẩn đoán.
+Code `312 NO_ROUTE` states that the broker found no matching route; it does not mean the exchange is missing. Log the exchange, routing key, message ID/correlation ID, and retry metadata for diagnostics.
 
-Với publisher confirms, `basic.return` và `basic.ack` có thể xuất hiện cho **cùng một publish**: broker trả lại vì không route được nhưng vẫn `ack` việc đã xử lý publish. Do đó, **return và confirm mang hai ý nghĩa độc lập**. RabbitMQ phát tín hiệu return trước publisher confirm tương ứng; phía ứng dụng nên tương quan hai kết quả theo message/correlation ID thay vì xem callback theo thứ tự thời gian là đủ.
+With publisher confirms, both `basic.return` and `basic.ack` can arrive for **the same publish**: the broker returns it because it could not route, yet still `ack`s having processed the publish. Hence, **returns and confirms carry two independent meanings**. RabbitMQ emits the return before the corresponding publisher confirm; applications should correlate both results by message/correlation ID rather than relying solely on callback arrival order.
 
-### 5.3. Vì sao không tự retry liên tục cùng routing key?
+### 5.3. Why not blindly retry with the same routing key?
 
-Nếu message thất bại vì typo `order.cancelled` hoặc thiếu binding, gửi lại với **cùng exchange và routing key, trên cùng topology** sẽ tiếp tục thất bại. Hãy xử lý nguyên nhân:
+If a message failed due to a typo like `order.cancelled` or a missing binding, resending with **the exact same exchange and routing key on the same topology** will keep failing. Address the root cause:
 
-1. Xác nhận exchange, virtual host và loại exchange.
-2. Kiểm tra binding key/arguments thực tế.
-3. Quyết định cần sửa routing key, tạo binding đúng hay chuyển message sang kênh xử lý sự cố.
-4. Chỉ retry sau khi đã có bằng chứng điều kiện định tuyến thay đổi hoặc có chiến lược retry có giới hạn.
+1. Verify the exchange, virtual host, and exchange type.
+2. Inspect actual binding keys/arguments.
+3. Decide whether to fix the routing key, add the proper binding, or divert the message to an incident queue.
+4. Retry only after confirming routing conditions changed or under a bounded retry strategy.
 
-**Quan trọng:** Dead-letter exchange (DLX) của **queue** không tự thu gom message chưa từng được route vào queue. Nếu message bị loại ngay tại exchange vì thiếu route, nó không trải qua cơ chế dead-letter của queue.
+**Important:** A **queue's** dead-letter exchange (DLX) does not collect messages that never entered the queue. If a message is dropped at the exchange for lacking a route, it never enters the queue's dead-letter lifecycle.
 
-## 6. Trường hợp C — Publish đến exchange không tồn tại
+## 6. Case C — Publishing to a non-existent exchange
 
-Giả sử broker **không có** exchange `orders.missing` trong virtual host của kết nối:
+Suppose the broker **does not have** exchange `orders.missing` in the connection's virtual host:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -166,7 +166,7 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-RabbitMQ không thể áp dụng direct/topic/fanout/header routing vì tên exchange **không trỏ tới tài nguyên có thật**. Với AMQP 0-9-1, publish vào exchange không tồn tại gây lỗi cấp channel, thường mang nội dung tương tự:
+RabbitMQ cannot run direct/topic/fanout/headers routing because the exchange name **points to no real resource**. In AMQP 0-9-1, publishing to a non-existent exchange triggers a channel-level error, typically carrying a message similar to:
 
 ~~~text
 reply-code=404
@@ -174,29 +174,29 @@ reply-text=NOT_FOUND - no exchange 'orders.missing' in vhost '/'
 class-id=60, method-id=40
 ~~~
 
-`class-id=60, method-id=40` tương ứng thao tác `basic.publish` của AMQP 0-9-1. Dòng lỗi minh họa có thể thay đổi theo bản RabbitMQ/client và virtual host thực tế.
+`class-id=60, method-id=40` corresponds to AMQP 0-9-1's `basic.publish` operation. Exact wording may vary across RabbitMQ/client versions and actual virtual hosts.
 
-Tác động:
+Impact:
 
-- Broker đóng **channel** phát sinh lỗi; kết nối TCP không nhất thiết bị đóng theo.
-- Thao tác publish có thể sinh exception trong ứng dụng hoặc lỗi được quan sát qua callback/log do phản hồi đóng channel đến **bất đồng bộ**. Không giả định mọi lần `convertAndSend` đều ném exception đồng bộ ngay tại dòng gọi.
-- Channel đã bị đóng không còn dùng được; client/framework có thể tạo channel mới cho lần gửi tiếp theo, nhưng việc khôi phục channel **không sửa** tên exchange sai.
-- Message publish đó không được route; đừng diễn giải sự kiện thành `312 NO_ROUTE`.
+- The broker closes the **channel** that caused the error; the underlying TCP connection is not necessarily closed.
+- The publish call may raise an exception in the application, or the error may be observed via callbacks/logs because channel closure arrives **asynchronously**. Never assume every `convertAndSend` throws synchronously on that exact line.
+- A closed channel can no longer be used; the client/framework can open a fresh channel for subsequent sends, yet channel recovery **does not fix** a wrong exchange name.
+- That published message was never routed; do not misinterpret the event as `312 NO_ROUTE`.
 
-Nếu có publisher confirms, lỗi channel có thể ảnh hưởng các confirm còn chờ. Cần xử lý **trạng thái publish thất bại/không chắc chắn**, lỗi channel và khả năng gửi lại có kiểm soát; đừng coi việc không thấy return là bằng chứng thành công.
+If publisher confirms are active, a channel error can affect pending confirms. Handle **failed/uncertain publish states**, channel errors, and controlled resending properly; never treat the absence of a return as proof of success.
 
-### So sánh hai mã hay bị nhầm
+### Comparing the two frequently confused codes
 
-| Mã | Điều kiện điển hình | Phạm vi lỗi | Ý nghĩa xử lý |
+| Code | Typical condition | Error scope | Remediation focus |
 |---|---|---|---|
-| **312 NO_ROUTE** | Exchange có thật, message không đến queue nào, `mandatory=true` | `basic.return` của publish | Kiểm tra binding/routing key và đường đi thay thế |
-| **404 NOT_FOUND** | Publish tới exchange không tồn tại trong virtual host | Lỗi giao thức dẫn đến đóng channel | Kiểm tra khai báo exchange, virtual host, thứ tự khởi tạo và quyền/configuration |
+| **312 NO_ROUTE** | Exchange exists, message reached zero queues, `mandatory=true` | `basic.return` on publish | Check bindings/routing key and fallback routes |
+| **404 NOT_FOUND** | Published to an exchange that does not exist in the virtual host | Protocol error closing the channel | Check exchange declaration, virtual host, startup ordering, and permissions/config |
 
-Mã 404 cũng có thể xuất hiện ở những thao tác AMQP khác khi tài nguyên không tồn tại; luôn đọc **operation và log cụ thể** trước khi kết luận lỗi xuất phát từ `basic.publish`.
+Code 404 can also appear in other AMQP operations when a resource is missing; always read the **specific operation and logs** before concluding the error came from `basic.publish`.
 
-## 7. Thực hành Spring AMQP: khai báo topology tối thiểu
+## 7. Spring AMQP hands-on: declaring a minimal topology
 
-Ví dụ sau sử dụng **Spring Boot với spring-boot-starter-amqp**, broker RabbitMQ hoạt động và cấu hình kết nối phù hợp. Ta tạo một direct exchange, một durable queue và một binding để chủ động tạo cả ba tình huống.
+The following example uses **Spring Boot with `spring-boot-starter-amqp`**, a running RabbitMQ broker, and valid connection settings. We create one direct exchange, one durable queue, and one binding to reproduce all three scenarios deliberately.
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -230,13 +230,13 @@ public class RoutingTopology {
 }
 ~~~
 
-Một `RabbitAdmin` được cấu hình phù hợp có thể khai báo các bean exchange, queue và binding khi ứng dụng kết nối RabbitMQ. Spring Boot thường hỗ trợ auto-configuration cho trường hợp cơ bản, nhưng cần xác minh có `AmqpAdmin` và quyền khai báo trên đúng virtual host.
+A properly configured `RabbitAdmin` can declare these exchange, queue, and binding beans when the app connects to RabbitMQ. Spring Boot normally auto-configures basic setups, though you should verify an `AmqpAdmin` exists with declare permissions on the target virtual host.
 
-Để phép thử C hợp lệ, **không** khai báo `orders.missing` ở bất cứ đâu trong môi trường test. Các tên trong ví dụ chỉ dành cho môi trường thực hành, tránh vô tình dùng tên trùng tài nguyên production.
+For test C to remain valid, do **not** declare `orders.missing` anywhere in the test environment. Names in this example are for practice only; avoid colliding with production resources.
 
-### 7.1. Bật publisher confirms và publisher returns
+### 7.1. Enabling publisher confirms and publisher returns
 
-Với các phiên bản Spring Boot hỗ trợ những property dưới đây, cấu hình ví dụ:
+For Spring Boot versions supporting the properties below, example config:
 
 ~~~properties
 spring.rabbitmq.publisher-confirm-type=correlated
@@ -244,15 +244,15 @@ spring.rabbitmq.publisher-returns=true
 spring.rabbitmq.template.mandatory=true
 ~~~
 
-- `publisher-confirm-type=correlated`: cho phép theo dõi confirm của publish thông qua correlation data/callback khi connection factory được cấu hình tương ứng.
-- `publisher-returns=true`: bật nhận các message trả về từ broker.
-- `template.mandatory=true`: yêu cầu return message nếu không được định tuyến đến queue theo điều kiện AMQP; có ý nghĩa khi kiểm tra trường hợp B.
+- `publisher-confirm-type=correlated`: enables tracking publish confirms via correlation data/callbacks when the connection factory is configured accordingly.
+- `publisher-returns=true`: enables receiving messages returned by the broker.
+- `template.mandatory=true`: requests returning messages if unrouted to any queue per AMQP rules; essential when testing Case B.
 
-Tên property và khả năng hỗ trợ phụ thuộc **phiên bản Spring Boot** đang dùng. Hãy đọc cấu hình được hỗ trợ bởi đúng phiên bản ứng dụng. Nếu tự tạo `ConnectionFactory` hoặc `RabbitTemplate`, cần đảm bảo các tùy chọn tương ứng thực sự được áp dụng, tránh tưởng đã bật theo properties nhưng bean tùy chỉnh không nhận cấu hình.
+Exact property names and support depend on your **Spring Boot version**. Check the configuration docs for your project's exact release. If you define a custom `ConnectionFactory` or `RabbitTemplate`, make sure the corresponding options are actually applied rather than assuming properties automatically configure custom beans.
 
-### 7.2. Cấu hình callbacks tập trung cho RabbitTemplate
+### 7.2. Centralized callback configuration on RabbitTemplate
 
-Ví dụ dưới đây tạo một template riêng với `mandatory=true` và callbacks cho publisher; connection factory do Spring Boot cung cấp phải được bật publisher confirms/returns như mục 7.1.
+The example below defines a dedicated template with `mandatory=true` and publisher callbacks; the Spring Boot-provided connection factory must have publisher confirms/returns enabled as in Section 7.1.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -299,16 +299,16 @@ public class RoutingPublisherConfiguration {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `ReturnsCallback` nhận thông tin do `basic.return` cung cấp. Đó là nguồn chứng cứ cho trường hợp message không có route khi `mandatory=true`.
-- `ConfirmCallback` xử lý publisher confirm; `ack` phản ánh việc broker xác nhận publish theo cơ chế confirm, **không** phản ánh việc consumer xử lý thành công hay chắc chắn có queue nhận message.
-- `RabbitTemplate` chỉ hỗ trợ một returns callback và một confirm callback chính cho template; hãy tổ chức đăng ký callbacks tại chỗ quản lý template để tránh component khác ghi đè.
-- In body ra log chỉ nhằm quan sát ở ví dụ thực hành; ứng dụng thực tế nên giới hạn thông tin nhạy cảm, kích thước payload và gắn các ID phù hợp.
+- `ReturnsCallback` receives information from `basic.return`. That is the evidence source for unroutable messages when `mandatory=true`.
+- `ConfirmCallback` handles publisher confirms; `ack` reflects the broker confirming publish handling under confirm semantics, **not** successful consumer execution or guaranteed queue entry.
+- `RabbitTemplate` supports only one primary returns callback and one confirm callback per template; register callbacks centrally where the template is managed so other components do not overwrite them.
+- Printing the body to logs is only for visibility in this lab example; real applications should restrict sensitive fields, payload sizes, and attach appropriate IDs.
 
-Khi tự khai báo `RabbitTemplate` bean, bạn đang tự chịu trách nhiệm các cấu hình template tùy chỉnh như converter, retry template và message post-processors nếu ứng dụng cần chúng. Các lựa chọn liên quan publisher confirms/returns vẫn phải được áp dụng trên connection factory. Không dùng bean thứ hai có cùng mục đích mà không xác định template nào producer thực sự sử dụng.
+When declaring your own `RabbitTemplate` bean, you become responsible for custom template settings such as converters, retry templates, and message post-processors if needed. Publisher confirm/return options must still be enabled on the connection factory. Do not declare a second bean for the same purpose without verifying which template the producer actually injects.
 
-### 7.3. Gửi ba message có correlation ID
+### 7.3. Sending three messages with correlation IDs
 
 ~~~java
 import java.util.UUID;
@@ -336,59 +336,59 @@ public class RoutingPublisher {
 }
 ~~~
 
-Gọi lần lượt ba phép thử trên môi trường test:
+Invoke the three tests sequentially in a test environment:
 
 ~~~java
-// A: Exchange có thật, routing khớp một queue.
+// A: Exchange exists, routing matches a queue.
 String routedId = publisher.publish(
         "orders.events", "order.created", "OrderCreated:O-1001"
 );
 
-// B: Exchange có thật nhưng không có binding nào khớp.
+// B: Exchange exists, yet no binding matches.
 String unroutableId = publisher.publish(
         "orders.events", "order.cancelled", "OrderCancelled:O-1001"
 );
 
-// C: Exchange chưa hề được khai báo.
+// C: Exchange has never been declared.
 String missingExchangeId = publisher.publish(
         "orders.missing", "order.created", "OrderCreated:O-1001"
 );
 ~~~
 
-Ba lời gọi minh họa các tình huống độc lập. Trong thực tế, cuộc gọi C có thể ném exception hoặc xuất hiện lỗi channel bất đồng bộ; **không** để phép thử C làm mất khả năng quan sát của A/B. Chạy riêng từng phép thử nếu cần và quan sát logs/callbacks tương ứng.
+These three calls demonstrate independent scenarios. In practice, call C can throw an exception or emit an asynchronous channel error; do **not** let test C obscure observation of A/B. Run each test separately if needed and inspect corresponding logs/callbacks.
 
-Để phân tích ở cấp từng message trong chương trình thực tế, thay vì chỉ in logs theo thời điểm, có thể dùng `CorrelationData` và cơ chế chờ confirm/returned result được Spring AMQP hỗ trợ ở phiên bản đang dùng. Cần thiết kế timeout, trạng thái không rõ kết quả và xử lý lỗi một cách tường minh.
+For per-message tracking in real applications, instead of merely printing timestamped logs, use `CorrelationData` and confirm/return futures supported by your Spring AMQP version. Design explicit timeouts, unknown outcome states, and error handling.
 
-## 8. Dự đoán và xác minh kết quả của từng phép thử
+## 8. Predicting and verifying results of each test
 
-Giả sử `orders.events` là direct exchange, **chỉ** có một binding `order.created` tới `orders.created.q`, không có alternate exchange và các cấu hình đã được áp dụng:
+Assume `orders.events` is a direct exchange with **only** one binding `order.created` to `orders.created.q`, no alternate exchange, and all settings applied:
 
-| Phép thử | ReturnsCallback | ConfirmCallback | Broker/queue |
+| Test | ReturnsCallback | ConfirmCallback | Broker/queue |
 |---|---|---|---|
-| **A. `orders.events` + `order.created`** | Không có `NO_ROUTE` | Thường `ack=true` | Queue nhận message, trừ các yếu tố lưu trữ/chính sách khác |
-| **B. `orders.events` + `order.cancelled`** | `312 NO_ROUTE` với mandatory | Có thể `ack=true` | Không queue nào được route bởi exchange đó |
-| **C. `orders.missing` + `order.created`** | Không có `312 NO_ROUTE` thông thường | Không được giả định có confirm thành công | Log/exception báo `404 NOT_FOUND`; channel đóng |
+| **A. `orders.events` + `order.created`** | No `NO_ROUTE` | Usually `ack=true` | Queue receives message, barring storage/policy rules |
+| **B. `orders.events` + `order.cancelled`** | `312 NO_ROUTE` with mandatory | May be `ack=true` | No queue routed by that exchange |
+| **C. `orders.missing` + `order.created`** | No normal `312 NO_ROUTE` | Never assume a successful confirm | Logs/exception report `404 NOT_FOUND`; channel closes |
 
-**Cách thử tái lập:** chỉ khai báo topology của mục 7, tạm dừng mọi listener đọc `orders.created.q` hoặc tạo một queue riêng để kiểm tra; ghi lại lượng message trước và sau publish A. Với B, quan sát return của publisher. Với C, xem log client/channel error của chính thao tác publish. Nếu listener đang chạy, queue depth có thể về 0 ngay do consumer đã nhận message, nên queue rỗng **không đủ chứng minh** routing thất bại.
+**Reproducing safely:** declare only the topology from Section 7, pause any listener reading `orders.created.q` or use a dedicated test queue; record message counts before and after publishing A. For B, observe the publisher return. For C, inspect client/channel error logs of that publish call. If a listener is running, queue depth may drop to 0 immediately as the consumer picks up messages, so an empty queue is **not sufficient proof** of routing failure.
 
-Trong RabbitMQ Management UI, kiểm tra đúng virtual host và các tab **Exchanges**, **Queues**, **Bindings**. Khi kiểm tra từ ứng dụng, gắn correlation ID ở publisher và message ID/header quan sát để so sánh các bước publish, enqueue, delivery và business log.
+In the RabbitMQ Management UI, inspect the right virtual host under **Exchanges**, **Queues**, and **Bindings**. From the application side, attach a publisher correlation ID and observable message ID/header to reconcile publish, enqueue, delivery, and business logs.
 
-### Khi muốn kết luận “consumer đã xử lý”
+### When you want to conclude "the consumer processed it"
 
-Callback publisher không đủ. Cần quan sát listener nhận message, kết quả xử lý nghiệp vụ và acknowledgement theo cơ chế cấu hình. Đối với hệ thống cập nhật database, bằng chứng hữu ích có thể là transaction đã commit và idempotency key đã lưu. Nếu consumer nhận rồi lỗi, redelivery hoặc DLQ có thể xảy ra sau khi routing ban đầu đã thành công.
+Publisher callbacks are not enough. You must observe the listener receiving the message, business processing outcomes, and acknowledgements per your configured mode. For systems updating a database, useful evidence is a committed transaction and persisted idempotency key. If a consumer receives and fails, redelivery or DLQ routing can happen after initial routing already succeeded.
 
-## 9. Mandatory, publisher returns, confirms và consumer ack
+## 9. Mandatory, publisher returns, confirms, and consumer ACKs
 
-Đây là bốn cơ chế khác nhau:
+These are four distinct mechanisms:
 
-| Cơ chế | Bên nào phát tín hiệu? | Trả lời câu hỏi nào? | Không chứng minh được |
+| Mechanism | Who emits the signal? | Which question does it answer? | What it cannot prove |
 |---|---|---|---|
-| **mandatory flag** | Producer đặt trong lệnh publish | “Nếu cuối cùng không route được thì broker có cần trả message lại không?” | Message đã route thành công |
-| **basic.return** | Broker gửi về publisher | “Message không có queue nhận theo điều kiện mandatory” | Exchange không tồn tại hoặc consumer lỗi |
-| **Publisher confirm ack/nack** | Broker gửi về publisher trên confirm channel | “Broker xử lý publish theo cơ chế confirm ra sao?” | Có consumer nhận và xử lý nghiệp vụ thành công |
-| **Consumer basic.ack/nack/reject** | Consumer gửi về broker | “Delivery này được xử lý/xác nhận hay yêu cầu xử lý tiếp ra sao?” | Producer đã biết kết quả nghiệp vụ |
+| **mandatory flag** | Set by producer in publish command | "If unroutable in the end, should the broker return the message?" | That the message routed successfully |
+| **basic.return** | Sent by broker to publisher | "Message had no matching queue under mandatory rules" | Missing exchange or consumer failure |
+| **Publisher confirm ack/nack** | Sent by broker to publisher on confirm channel | "How did the broker process the publish under confirm semantics?" | That a consumer received and processed business logic |
+| **Consumer basic.ack/nack/reject** | Sent by consumer to broker | "Was this delivery handled/acknowledged or does it need further handling?" | That the producer knows the business outcome |
 
-Publisher confirm `nack` thường chỉ xuất hiện trong tình huống broker không thể xử lý publish vì lý do nội bộ. **Không dùng `nack` làm tín hiệu chuẩn cho NO_ROUTE**; một message được trả bằng `basic.return` vẫn có thể có publisher confirm `ack`.
+Publisher confirm `nack` typically appears only when the broker cannot handle a publish due to an internal issue. **Never use `nack` as the standard signal for `NO_ROUTE`**; a message returned via `basic.return` can still carry a publisher confirm `ack`.
 
 ~~~mermaid
 sequenceDiagram
@@ -396,24 +396,24 @@ sequenceDiagram
     participant E as RabbitMQ Exchange
     participant Q as Queue
     P->>E: basic.publish (mandatory=true)
-    alt Route khớp
+    alt Route matches
         E->>Q: Enqueue message
-        E-->>P: Publisher confirm ack (khi xử lý thành công)
-    else Không có route
+        E-->>P: Publisher confirm ack (on successful processing)
+    else No route
         E-->>P: basic.return (312 NO_ROUTE)
-        E-->>P: Publisher confirm ack có thể vẫn xảy ra
-    else Exchange không tồn tại
+        E-->>P: Publisher confirm ack may still occur
+    else Exchange does not exist
         E-->>P: channel.close (404 NOT_FOUND)
     end
 ~~~
 
-Các callback xảy ra bất đồng bộ, vì vậy log từ nhiều lần publish có thể xen kẽ. Với publish số lượng lớn, cần nhận diện chính xác message/correlation data để không nhầm return của message B với confirm của message A.
+Callbacks arrive asynchronously, so logs from multiple publishes can interleave. Under high publish volume, identify messages/correlation data accurately so you never confuse message B's return with message A's confirm.
 
-## 10. Các biến thể ảnh hưởng kết luận
+## 10. Variants that affect conclusions
 
-### 10.1. Alternate exchange có thể cứu một message không khớp binding chính
+### 10.1. An alternate exchange can rescue a message missing primary bindings
 
-RabbitMQ hỗ trợ **alternate exchange (AE)**: nếu exchange chính không route được message, broker có thể chuyển message sang alternate exchange được cấu hình cho nó. Ví dụ:
+RabbitMQ supports **alternate exchanges (AE)**: if the primary exchange cannot route a message, the broker can forward it to the configured alternate exchange. For example:
 
 ~~~text
 orders.events (direct)
@@ -424,160 +424,160 @@ unrouted.events (fanout)
   binding -> orders.unrouted.q
 ~~~
 
-Khi publish `order.cancelled` vào `orders.events`, binding chính không khớp nhưng alternate exchange có thể chuyển message tới `orders.unrouted.q`. Nếu cuối cùng có queue nhận, đây **không còn là tình huống không được định tuyến đến bất kỳ queue nào**. Tùy tuyến AE và cấu hình, publisher có thể **không** nhận return, dù message không đến queue nghiệp vụ ban đầu.
+When publishing `order.cancelled` to `orders.events`, the primary binding misses, yet the alternate exchange can deliver the message to `orders.unrouted.q`. If a queue ends up receiving it, this is **no longer an unrouted-to-any-queue situation**. Depending on the AE path and settings, the publisher may **not** receive a return, even though the message never reached the original business queue.
 
-Vì vậy, `không có basic.return` không chứng minh message tới **queue dự kiến**; nó chỉ cho biết broker không thông báo một trường hợp return theo cấu hình quan sát. Luôn kiểm tra alternate exchange nếu message biến mất khỏi queue mong đợi.
+Therefore, `no basic.return` does not prove a message reached the **intended queue**; it only indicates the broker did not emit a return under the observed configuration. Always check for an alternate exchange if messages disappear from expected queues.
 
-Nếu alternate exchange cũng không route được đến queue nào và message được publish với `mandatory=true`, cần xem chính sách và đường routing cuối cùng để hiểu kết quả return. Khi có AE, không nên dùng ma trận A/B giản lược để kết luận mà không biết topology.
+If the alternate exchange also routes to zero queues and the message was published with `mandatory=true`, check policies and the final routing path to understand the return outcome. When an AE is present, never apply a simplified A/B matrix without knowing the full topology.
 
-### 10.2. Default exchange luôn có sẵn trong virtual host
+### 10.2. The default exchange is always present in a virtual host
 
-RabbitMQ có **default exchange** tên rỗng `""`, là một direct exchange đặc biệt. Queue thường có binding tự động với default exchange bằng đúng **tên queue**. Ví dụ:
+RabbitMQ provides the empty-named **default exchange** `""`, which is a special direct exchange. Queues normally have an automatic binding to the default exchange equal to the **exact queue name**. For example:
 
 ~~~java
 rabbitTemplate.convertAndSend(
         "",                    // Default exchange.
-        "orders.created.q",    // Routing key = tên queue.
+        "orders.created.q",    // Routing key = queue name.
         "OrderCreated:O-1001"
 );
 ~~~
 
-Nếu queue `orders.created.q` tồn tại, message có thể được route qua default exchange. Nếu tên queue sai hoặc queue chưa tồn tại, trường hợp này là **unroutable qua một exchange có thật**, không phải “exchange không tồn tại”. Khi dùng `mandatory=true`, có thể nhận `NO_ROUTE`.
+If `orders.created.q` exists, the message can route through the default exchange. If the queue name is misspelled or the queue does not exist yet, that is **unroutable through an existing exchange**, not "exchange does not exist." With `mandatory=true`, you can receive `NO_ROUTE`.
 
-### 10.3. Loại exchange thay đổi quy tắc so khớp
+### 10.3. Exchange type changes matching rules
 
-| Exchange | Điều kiện định tuyến cơ bản | Lỗi thường gặp |
+| Exchange | Basic routing condition | Common mistake |
 |---|---|---|
-| **direct** | Routing key khớp binding key | Gửi key `order.created.v2` khi binding chỉ `order.created` |
-| **topic** | Binding pattern dùng `*` và `#` trên routing key | Nhầm `order.*` có thể khớp `order.eu.created` |
-| **fanout** | Phát đến các queue đã binding, không dựa vào routing key | Exchange không có binding nhưng nghĩ rằng key đúng sẽ giúp route |
-| **headers** | So khớp header theo binding arguments, ví dụ `x-match` | Đặt routing key đúng nhưng thiếu header bắt buộc |
+| **direct** | Routing key equals binding key | Sending `order.created.v2` when binding is only `order.created` |
+| **topic** | Binding pattern applies `*` and `#` to routing key | Assuming `order.*` matches `order.eu.created` |
+| **fanout** | Delivers to bound queues regardless of routing key | Exchange has no bindings yet assuming the right key will route |
+| **headers** | Matches headers per binding arguments, e.g., `x-match` | Setting the right routing key while omitting a required header |
 
-Với topic exchange, `*` khớp **đúng một** segment; `#` khớp **không hoặc nhiều** segment. Với headers exchange, kiểu dữ liệu và giá trị header phải được tính đến. Không lấy một binding key của direct exchange để suy diễn quy tắc cho tất cả exchange.
+With topic exchanges, `*` matches **exactly one** segment; `#` matches **zero or more** segments. With headers exchanges, header data types and values matter. Do not generalize direct exchange binding rules to all exchange types.
 
-### 10.4. Sai virtual host giống “không tìm thấy tài nguyên”
+### 10.4. Wrong virtual host looks like "resource not found"
 
-Hai virtual host có thể đều có queue tên `orders.created.q` nhưng khác exchange/binding. Nếu ứng dụng kết nối vhost `/test` trong khi topology chỉ tồn tại tại vhost `/production`, broker **không tìm thấy exchange trong vhost hiện tại** và có thể đóng channel với 404. Kiểm tra connection URI/virtual host, quyền và môi trường trước khi tạo thêm topology.
+Two virtual hosts can both contain a queue named `orders.created.q` with different exchanges/bindings. If an app connects to vhost `/test` while the topology only exists in `/production`, the broker **cannot find the exchange in the active vhost** and may close the channel with 404. Verify connection URI/virtual host, permissions, and environment before creating extra topology.
 
-### 10.5. Exchange có thật nhưng topology bị lỗi khai báo
+### 10.5. Exchange exists, yet topology declaration fails
 
-Nếu ứng dụng khai báo exchange cùng tên nhưng **khác type/durability/arguments** so với exchange đã tồn tại, broker có thể phản hồi `PRECONDITION_FAILED` (thường mã `406`) trong lệnh declare. Đây là lỗi **khai báo tài nguyên**, không phải tín hiệu return `NO_ROUTE` của một message.
+If an app declares an exchange with the same name but **different type/durability/arguments** from the existing exchange, the broker can respond with `PRECONDITION_FAILED` (typically code `406`) on the declare command. This is a **resource declaration** error, not a per-message `NO_ROUTE` return signal.
 
-Một ứng dụng bị lỗi khai báo không thể suy ra publish đã đi qua topology mới. Cần xử lý migration topology có kiểm soát.
+An application hitting declaration errors cannot assume publishes went through a new topology. Perform controlled topology migrations.
 
-## 11. Đừng nhầm unroutable với retry và dead-letter
+## 11. Do not confuse unroutable messages with retries and dead-lettering
 
-Một ví dụ đối chiếu ba tầng lỗi:
+An example comparing three error layers:
 
 ~~~mermaid
 flowchart TD
-    P["Publish message"] --> EX{"Exchange tồn tại?"}
-    EX -->|Không| X["404 NOT_FOUND<br/>channel error"]
-    EX -->|Có| RT{"Có queue đích?"}
-    RT -->|Không| NR["Unroutable<br/>return nếu mandatory"]
-    RT -->|Có| Q["Enqueue tới queue"]
-    Q --> C["Consumer xử lý"]
-    C --> OK{"Xử lý thành công?"}
-    OK -->|Có| ACK["Ack delivery"]
-    OK -->|Không| RETRY["Nack/reject, retry/requeue/DLX<br/>tùy cấu hình"]
+    P["Publish message"] --> EX{"Does exchange exist?"}
+    EX -->|No| X["404 NOT_FOUND<br/>channel error"]
+    EX -->|Yes| RT{"Target queue exists?"}
+    RT -->|No| NR["Unroutable<br/>return if mandatory"]
+    RT -->|Yes| Q["Enqueue to queue"]
+    Q --> C["Consumer processes"]
+    C --> OK{"Processing succeeded?"}
+    OK -->|Yes| ACK["Ack delivery"]
+    OK -->|No| RETRY["Nack/reject, retry/requeue/DLX<br/>per configuration"]
 ~~~
 
-**Dead-letter** thường áp dụng khi một message **đã nằm trong queue** và sau đó bị reject/nack không requeue, hết TTL, vượt giới hạn queue hoặc gặp điều kiện được hỗ trợ khác. Một publish không route được vì thiếu binding chưa vào queue nên queue DLX không tự tiếp nhận nó.
+**Dead-lettering** normally applies when a message **has already entered a queue** and is subsequently rejected/nacked without requeue, hits TTL expiration, exceeds queue limits, or triggers another supported condition. A publish unroutable due to a missing binding never enters the queue, so the queue's DLX does not pick it up automatically.
 
-Nếu hệ thống cần xử lý các publish không có route, hãy cân nhắc:
+If the system needs to handle unroutable publishes, consider:
 
-- **Publisher returns + lưu sự kiện lỗi** để sửa routing hoặc gửi lại có kiểm soát.
-- **Alternate exchange** cho một tuyến xử lý các message không khớp trên exchange chính.
-- **Outbox/retry có trạng thái** khi tính bền vững đầu cuối là yêu cầu nghiệp vụ.
+- **Publisher returns + persisting failed events** to fix routing or resend under control.
+- **Alternate exchange** as a routing path for messages unmatched on the primary exchange.
+- **Stateful outbox/retry** when end-to-end durability is a business requirement.
 
-Nếu message đã route nhưng consumer xử lý lỗi, dùng cơ chế retry/requeue/DLX với giới hạn và idempotency. Không dùng vòng retry của producer để sửa lỗi của một consumer đã nhận message, vì publish lại có thể tạo thêm bản sao.
+If a message already routed yet the consumer failed processing, use bounded retry/requeue/DLX and idempotency. Do not use a producer retry loop to fix failures in a consumer that already received the message, since republishing can introduce extra copies.
 
-## 12. Thiết kế giám sát và phản ứng phù hợp từng tình huống
+## 12. Designing monitoring and responses per scenario
 
-| Tín hiệu quan sát | Cách hiểu | Hành động trước tiên |
+| Observed signal | How to interpret | First action |
 |---|---|---|
-| Confirm `ack=true`, không return | Broker đã xác nhận publish; chưa chứng minh tới queue dự kiến | Đối chiếu topology, queue và consumer nếu nghiệp vụ chưa chạy |
-| Return `312 NO_ROUTE` | Broker không route được và trả message theo mandatory | Kiểm tra exchange type, binding, routing key, AE và vhost |
-| Lỗi `404 NOT_FOUND` khi publish | Không có exchange chỉ định ở vhost của channel | Kiểm tra tên exchange, quyền/khai báo, thứ tự khởi tạo và cấu hình connection |
-| Lỗi `406 PRECONDITION_FAILED` khi declare | Định nghĩa tài nguyên không tương thích với broker | So sánh topology hiện có và lập kế hoạch migration |
-| Message tăng trong queue, consumer không xử lý | Routing có thể đúng, nhưng delivery/consumer bị nghẽn | Kiểm tra consumer count, unacked count, listener errors, prefetch |
-| DLQ tăng | Message đã vào queue rồi rơi vào luồng dead-letter | Điều tra exception, reject/nack, TTL, queue policy, vòng retry |
+| Confirm `ack=true`, no return | Broker confirmed publish; does not prove intended queue entry | Inspect topology, queues, and consumers if business logic did not run |
+| Return `312 NO_ROUTE` | Broker could not route and returned message per mandatory | Check exchange type, bindings, routing key, AE, and vhost |
+| `404 NOT_FOUND` error on publish | Specified exchange does not exist in channel's vhost | Check exchange name, permissions/declaration, startup order, and connection config |
+| `406 PRECONDITION_FAILED` on declare | Resource definition conflicts with broker | Compare existing topology and plan migration |
+| Messages pile up in queue, consumer idle | Routing likely succeeded, yet delivery/consumer is stalled | Check consumer count, unacked count, listener errors, prefetch |
+| DLQ grows | Message entered queue then entered dead-letter stream | Investigate exceptions, reject/nack, TTL, queue policies, retry loops |
 
-Những thông tin hữu ích cho log/metrics:
+Useful fields for logs/metrics:
 
-1. **publishId/messageId hoặc correlationId** ổn định để đối chiếu publisher với listener.
-2. **Exchange, routing key, virtual host, loại exchange** và tài nguyên đích dự kiến.
-3. **Publisher confirm status**, return code/reason và lỗi channel được ghi tách biệt.
-4. **Queue depth, consumer count, unacked count, DLQ depth**, cùng tỷ lệ lỗi ứng dụng.
-5. **Thời điểm và version cấu hình topology**, đặc biệt khi rolling deploy nhiều replica.
+1. Stable **publishId/messageId or correlationId** to match publishers with listeners.
+2. **Exchange, routing key, virtual host, exchange type**, and expected destination resources.
+3. **Publisher confirm status**, return code/reason, and channel errors logged separately.
+4. **Queue depth, consumer count, unacked count, DLQ depth**, along with application error rates.
+5. **Timestamp and topology config version**, especially during rolling deploys across replicas.
 
-Tránh log toàn bộ body hay headers nhạy cảm. Dùng ID, schema version và dữ liệu đã hạn chế để truy vết, đồng thời xử lý an toàn các kết quả publish **không chắc chắn** (ví dụ mất kết nối khi đang đợi confirm): retry có thể phát sinh bản sao, nên consumer cần idempotency.
+Avoid logging full bodies or sensitive headers. Use IDs, schema versions, and minimized metadata for tracing, while safely handling **uncertain** publish outcomes (e.g., losing connection while awaiting a confirm): retries may produce duplicates, so consumers must be idempotent.
 
-## 13. Thực hành kiểm thử theo kịch bản
+## 13. Scenario-based testing lab
 
-Các kiểm thử sau nên chạy trên RabbitMQ test có thể quan sát topology. Để tách kết quả, thực hiện **mỗi phép thử trên một lượt**, dùng correlation ID riêng và ghi logs/callbacks.
+Run the following tests on a test RabbitMQ broker where you can inspect topology. To isolate results, execute **one test per run**, use distinct correlation IDs, and capture logs/callbacks.
 
-| Kịch bản | Chuẩn bị | Publish | Kết quả mong đợi |
+| Scenario | Setup | Publish | Expected outcome |
 |---|---|---|---|
-| **A1. Direct route đúng** | Direct exchange + queue + binding `order.created` | Key `order.created` | Message vào queue; không return `NO_ROUTE` |
-| **A2. Nhiều queue cùng key** | Thêm queue audit với binding `order.created` | Key `order.created` | Mỗi queue được route một bản |
-| **B1. Unroutable, mandatory=true** | Không có binding cho `order.cancelled` | Key `order.cancelled` | Return `312 NO_ROUTE`; confirm vẫn có thể ack |
-| **B2. Unroutable, mandatory=false** | Giữ topology B1, tắt mandatory | Key `order.cancelled` | Không có return do mandatory; confirm có thể ack |
-| **C1. Exchange không tồn tại** | Xác nhận `orders.missing` không có trong vhost | Exchange `orders.missing` | Lỗi channel `404 NOT_FOUND`, không nhận `312 NO_ROUTE` |
-| **D1. Default exchange, queue có thật** | Queue `orders.created.q` tồn tại | Exchange rỗng; key bằng tên queue | Message vào queue |
-| **D2. Alternate exchange** | Đặt AE cho exchange chính, binding AE tới queue dự phòng | Key không khớp binding chính | Message có thể vào queue dự phòng; không mặc nhiên có return |
+| **A1. Direct route match** | Direct exchange + queue + binding `order.created` | Key `order.created` | Message enters queue; no `NO_ROUTE` return |
+| **A2. Multiple queues same key** | Add audit queue with binding `order.created` | Key `order.created` | Each queue receives one routed copy |
+| **B1. Unroutable, mandatory=true** | No binding for `order.cancelled` | Key `order.cancelled` | Return `312 NO_ROUTE`; confirm may still ack |
+| **B2. Unroutable, mandatory=false** | Keep B1 topology, disable mandatory | Key `order.cancelled` | No mandatory return; confirm may ack |
+| **C1. Non-existent exchange** | Confirm `orders.missing` absent in vhost | Exchange `orders.missing` | Channel error `404 NOT_FOUND`, no `312 NO_ROUTE` |
+| **D1. Default exchange, queue exists** | Queue `orders.created.q` exists | Empty exchange; key equals queue name | Message enters queue |
+| **D2. Alternate exchange** | Attach AE to primary exchange, bind AE to fallback queue | Key unmatched on primary | Message enters fallback queue; no automatic return |
 
-### Quy trình quan sát A/B/C
+### A/B/C observation procedure
 
-1. Tạo và xác nhận topology của mục 7 trong RabbitMQ Management UI.
-2. Tạm dừng listener để việc message vào queue không bị consumer lấy ngay, hoặc dùng queue test riêng.
-3. Bật confirms, returns và mandatory; bảo đảm callback được đăng ký vào **đúng RabbitTemplate** được producer gọi.
-4. Gửi A, quan sát queue nhận message và publisher confirm.
-5. Gửi B, quan sát callback return `312 NO_ROUTE`, đối chiếu confirm cùng correlation ID.
-6. Gửi C riêng, quan sát exception/log/channel closure, sau đó kiểm tra kết nối/channel mới nếu tiếp tục publish.
-7. Nếu kết quả khác dự đoán, kiểm tra alternate exchange, các bindings khác, vhost, policy và các listener đang chạy trước khi kết luận RabbitMQ hoạt động sai.
+1. Create and verify Section 7 topology in the RabbitMQ Management UI.
+2. Pause listeners so messages are not immediately consumed from queues, or use a dedicated test queue.
+3. Enable confirms, returns, and mandatory; verify callbacks are attached to the **exact RabbitTemplate** invoked by the producer.
+4. Send A; observe the queue receiving the message and the publisher confirm.
+5. Send B; observe the `312 NO_ROUTE` return callback and correlate with the confirm using the same correlation ID.
+6. Send C separately; observe the exception/log/channel closure, then verify fresh connection/channel recovery if continuing to publish.
+7. If outcomes differ from expectations, check alternate exchanges, other bindings, vhost, policies, and running listeners before blaming RabbitMQ.
 
-### Bài tập 1 — Confirm ack nhưng không có message
+### Exercise 1 — Confirm ACK yet no message
 
-Producer publish `order.cancelled` tới direct exchange chỉ có binding `order.created`. Publisher confirm báo `ack=true`, không có message trong queue. Giải thích vì sao và đề xuất cấu hình để phát hiện.
+A producer publishes `order.cancelled` to a direct exchange that only has binding `order.created`. Publisher confirm reports `ack=true`, yet no message appears in the queue. Explain why and propose configuration to detect it.
 
-**Đáp án gợi ý:** broker có thể ack một publish không route được. Bật `mandatory=true`, publisher returns và `ReturnsCallback`/cơ chế tương đương để quan sát `NO_ROUTE`; sửa binding/routing key hoặc thiết kế AE.
+**Suggested answer:** the broker can ack an unroutable publish. Enable `mandatory=true`, publisher returns, and `ReturnsCallback`/equivalent handling to observe `NO_ROUTE`; fix bindings/routing keys or design an AE.
 
-### Bài tập 2 — Phân biệt NO_ROUTE và NOT_FOUND
+### Exercise 2 — Distinguishing NO_ROUTE and NOT_FOUND
 
-Publisher gửi `orders.events` với key sai nhận `312 NO_ROUTE`; lần tiếp theo gửi `orders.evnts` nhận lỗi đóng channel `404 NOT_FOUND`.
+A publisher sends to `orders.events` with a wrong key and gets `312 NO_ROUTE`; next it sends to `orders.evnts` and gets a `404 NOT_FOUND` channel closure.
 
-**Đáp án gợi ý:** trường hợp đầu exchange tồn tại, route không khớp; trường hợp sau exchange sai tên hoặc không tồn tại trong virtual host. Không giải quyết lỗi 404 bằng cách thay binding key mà không kiểm tra exchange.
+**Suggested answer:** in the first case the exchange exists and no route matched; in the second case the exchange name is wrong or missing in that virtual host. Do not try fixing a 404 error by changing binding keys without checking the exchange.
 
-### Bài tập 3 — Default exchange
+### Exercise 3 — Default exchange
 
-Queue `reports.q` tồn tại nhưng exchange `reports.direct` không tồn tại. Publish tới `""` với routing key `reports.q` và publish tới `reports.direct` với cùng routing key có kết quả giống nhau không?
+Queue `reports.q` exists, while exchange `reports.direct` does not. Do publishing to `""` with routing key `reports.q` and publishing to `reports.direct` with the same routing key produce the same result?
 
-**Đáp án gợi ý:** không. Default exchange là exchange có thật và thường route được bằng tên queue; `reports.direct` chưa tồn tại gây lỗi channel nếu publish đến nó.
+**Suggested answer:** no. The default exchange exists built-in and normally routes by queue name; `reports.direct` does not exist and causes a channel error when published to.
 
-### Bài tập 4 — Vì sao không có return dù sai binding chính?
+### Exercise 4 — Why is there no return despite a wrong primary binding?
 
-Direct exchange có alternate exchange dạng fanout trỏ đến `orders.unrouted.q`. Producer dùng routing key không khớp binding chính nhưng không thấy `NO_ROUTE`.
+A direct exchange has a fanout alternate exchange pointing to `orders.unrouted.q`. The producer uses a routing key matching no primary binding yet sees no `NO_ROUTE`.
 
-**Đáp án gợi ý:** alternate exchange có thể đã route message tới queue dự phòng. Kiểm tra queue AE, không coi sự vắng mặt của return là bằng chứng đến queue chính.
+**Suggested answer:** the alternate exchange likely routed the message to the fallback queue. Inspect the AE queue rather than treating the absence of a return as proof it reached the primary queue.
 
-### Bài tập 5 — Phân định publish và consume failure
+### Exercise 5 — Separating publish and consume failures
 
-Message đã vào `orders.created.q`, listener ném exception và message xuất hiện trong DLQ. Publisher có cần gửi lại từ đầu không?
+A message entered `orders.created.q`, the listener threw an exception, and the message appeared in the DLQ. Must the producer re-send from scratch?
 
-**Đáp án gợi ý:** routing ban đầu đã thành công; đây là lỗi xử lý delivery và chính sách retry/DLX của consumer. Publisher gửi lại tùy yêu cầu nghiệp vụ và trạng thái hệ thống, nhưng làm vậy tùy tiện có thể tạo message trùng.
+**Suggested answer:** initial routing already succeeded; this is a delivery processing failure governed by consumer retry/DLX policies. Whether the producer re-sends depends on business requirements and system state, and doing so carelessly can create duplicates.
 
-## 14. Checklist trước khi triển khai producer
+## 14. Pre-deployment producer checklist
 
-- [ ] Xác định đúng **exchange name**, exchange type, virtual host và thời điểm resource được khai báo.
-- [ ] Kiểm tra queue/binding hoặc headers/alternate exchange thực tế; không suy chỉ từ code.
-- [ ] Bật publisher confirms khi cần bằng chứng broker xử lý publish.
-- [ ] Bật mandatory + publisher returns khi cần phát hiện message không route được.
-- [ ] Xử lý `312 NO_ROUTE` như lỗi routing, phân biệt với `404 NOT_FOUND` đóng channel do thiếu exchange.
-- [ ] Không coi `ack=true` của publisher confirm là ack từ consumer hoặc bằng chứng message vào queue dự kiến.
-- [ ] Với nhiều message đồng thời, dùng correlation data/ID để ghép return, confirm, exception và trạng thái nghiệp vụ.
-- [ ] Chọn retry hợp lý; lỗi routing cố định cần sửa topology hoặc routing key trước khi gửi lại.
-- [ ] Phân biệt unroutable với queue DLX, consumer exception và message expiration.
-- [ ] Kiểm thử A/B/C trên RabbitMQ test đúng version/configuration; theo dõi logs, queue, returns và confirms.
+- [ ] Verify exact **exchange name**, exchange type, virtual host, and when resources are declared.
+- [ ] Verify actual queues/bindings or headers/alternate exchanges; do not infer solely from code.
+- [ ] Enable publisher confirms when proof of broker publish handling is needed.
+- [ ] Enable mandatory + publisher returns when detecting unroutable messages is needed.
+- [ ] Handle `312 NO_ROUTE` as a routing error, distinct from channel-closing `404 NOT_FOUND` on missing exchanges.
+- [ ] Never treat publisher confirm `ack=true` as a consumer ACK or proof of entry into the intended queue.
+- [ ] Under concurrent publishing, use correlation data/IDs to link returns, confirms, exceptions, and business state.
+- [ ] Design sensible retries; persistent routing errors require fixing topology or routing keys before resending.
+- [ ] Distinguish unroutable messages from queue DLX, consumer exceptions, and message expiration.
+- [ ] Test A/B/C against RabbitMQ matching target version/configuration; monitor logs, queues, returns, and confirms.
 
-**Ghi nhớ:** **Định tuyến đúng** nghĩa exchange tìm được queue phù hợp; **không định tuyến được** nghĩa exchange tồn tại nhưng không có đường đến queue, có thể phát `basic.return` khi `mandatory=true`; **exchange không tồn tại** gây lỗi channel, thường là `404 NOT_FOUND`. Ba kết quả cần cơ chế quan sát và xử lý khác nhau. Nắm vững điểm này giúp hệ thống Spring AMQP tránh làm mất message một cách âm thầm, chẩn đoán lỗi topology nhanh và xây luồng xử lý bất đồng bộ có thể kiểm chứng.
+**Takeaway:** **Successful routing** means the exchange found matching queues; **unroutable** means the exchange exists yet has no path to any queue, potentially emitting `basic.return` when `mandatory=true`; **non-existent exchange** triggers a channel error, typically `404 NOT_FOUND`. These three outcomes require separate monitoring and handling mechanisms. Mastering this distinction prevents Spring AMQP systems from silently dropping messages, speeds up topology troubleshooting, and builds verifiable asynchronous workflows.

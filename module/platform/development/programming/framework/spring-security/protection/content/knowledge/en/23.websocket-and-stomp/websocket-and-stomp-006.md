@@ -1,95 +1,95 @@
-# CSRF token trong STOMP CONNECT
+# CSRF Token in STOMP CONNECT
 
-## 1. Vấn đề: WebSocket đã mở không có nghĩa STOMP CONNECT an toàn
+## 1. The Problem: An Open WebSocket Does Not Mean STOMP CONNECT Is Safe
 
-Giả sử Alice đăng nhập tại `https://app.example.com`. API ở `https://api.example.com` duy trì phiên qua session cookie; giao diện mở kết nối realtime tới `wss://api.example.com/ws` để nhận thông báo giao dịch. Trong nhiều ứng dụng Spring, principal Alice được kế thừa từ HTTP handshake vào WebSocket session.
+Suppose Alice logs in at `https://app.example.com`. The API at `https://api.example.com` maintains sessions via a session cookie; the frontend opens a realtime connection to `wss://api.example.com/ws` to receive transaction notifications. In many Spring applications, Alice's principal is inherited from the HTTP handshake into the WebSocket session.
 
-Một website không tin cậy có thể thử chạy:
+An untrusted website could try running:
 
 ~~~javascript
 const socket = new WebSocket("wss://api.example.com/ws");
 ~~~
 
-Trình duyệt **không thực hiện Fetch CORS preflight OPTIONS** trước native WebSocket như đối với một HTTP `PUT`. Nếu browser tự gửi cookie phiên của Alice và server chấp nhận handshake từ trang lạ, script của trang đó có cơ hội giao tiếp hai chiều với backend. Trong hệ thống dùng STOMP, attacker còn phải đi qua frame `CONNECT` rồi mới `SEND`/`SUBSCRIBE`. Đây là một bề mặt của **Cross-Site WebSocket Hijacking (CSWSH)**.
+The browser **does not perform a Fetch CORS OPTIONS preflight** before a native WebSocket as it does for an HTTP `PUT`. If the browser automatically sends Alice's session cookie and the server accepts handshakes from unfamiliar pages, scripts on that page have an opportunity to communicate bidirectionally with the backend. In a STOMP-based system, the attacker still has to pass the `CONNECT` frame before `SEND`/`SUBSCRIBE`. This is one surface of **Cross-Site WebSocket Hijacking (CSWSH)**.
 
-Spring Security WebSocket Messaging bảo vệ phần kết nối STOMP bằng cách yêu cầu **CSRF token hợp lệ trong inbound STOMP `CONNECT`** khi dùng tích hợp security phù hợp. Token chứng minh client có thể lấy một giá trị gắn với ngữ cảnh tin cậy/phiên từ ứng dụng, thay vì chỉ trông cậy vào việc browser tự đính cookie. Đó là cơ chế bổ sung cho kiểm tra Origin, không phải thay thế authentication hay message authorization.
+Spring Security WebSocket Messaging protects the STOMP connection part by requiring a **valid CSRF token in inbound STOMP `CONNECT`** when using the appropriate security integration. The token proves the client could obtain a value bound to a trusted context/session from the application, rather than merely relying on the browser attaching cookies automatically. It is a complementary mechanism to Origin validation, not a replacement for authentication or message authorization.
 
-**Thông điệp cốt lõi của bài:**
+**Core takeaways of this lesson:**
 
-- HTTP `GET /ws` (handshake) và STOMP `CONNECT` là **hai sự kiện ở hai lớp giao thức**.
-- CSRF token của STOMP `CONNECT` được truyền trong **native STOMP header bên trong WebSocket/SockJS message**, không phải header HTTP của GET Upgrade.
-- HTTP `101 Switching Protocols` không chứng minh STOMP CONNECT được chấp nhận.
-- Với `@EnableWebSocketSecurity` trong Spring Security Messaging hiện đại, cần cấp và gửi token CONNECT theo đúng security context; một `AuthorizationManager<Message<?>>` không thay nhiệm vụ kiểm tra CSRF.
-- Sau CONNECT, `SEND` và `SUBSCRIBE` còn cần phân quyền destination, principal và đối tượng nghiệp vụ.
-- Khi dùng SockJS XHR fallback, **HTTP CSRF của transport POST** là một vấn đề riêng với **CSRF trên STOMP CONNECT**.
+- HTTP `GET /ws` (handshake) and STOMP `CONNECT` are **two events at two protocol layers**.
+- The STOMP `CONNECT` CSRF token is transmitted in a **native STOMP header inside a WebSocket/SockJS message**, not an HTTP header of the GET Upgrade.
+- HTTP `101 Switching Protocols` does not prove STOMP CONNECT was accepted.
+- With `@EnableWebSocketSecurity` in modern Spring Security Messaging, you must issue and send the CONNECT token matching the right security context; an `AuthorizationManager<Message<?>>` does not replace CSRF verification.
+- After CONNECT, `SEND` and `SUBSCRIBE` still require destination, principal, and business-object authorization.
+- When using SockJS XHR fallback, **HTTP CSRF on POST transports** is a separate issue from **CSRF on STOMP CONNECT**.
 
-Bài thuộc chương **WebSocket và STOMP** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Phạm vi học bao gồm các lớp bảo vệ HTTP và trình duyệt (CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session) và so sánh Servlet với Reactive. Bài ưu tiên ví dụ **Spring MVC/Servlet + Spring WebSocket Message Broker**, đồng thời giải thích WebFlux native WebSocket để tránh sao chép sai cấu hình giữa hai stack.
+This lesson belongs to the **WebSocket and STOMP** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The scope covers HTTP and browser protection layers (CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, sessions) and compares Servlet with Reactive. The lesson prioritizes **Spring MVC/Servlet + Spring WebSocket Message Broker** examples while explaining WebFlux native WebSocket to avoid mis-copying configs between stacks.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả chính xác đường đi từ HTTP handshake tới STOMP CONNECT và vai trò của token.
-2. Giải thích mối liên hệ CSWSH, Origin, session cookie, SameSite và CONNECT CSRF.
-3. Phân biệt `CsrfTokenRepository`, endpoint HTTP cấp token và `CsrfChannelInterceptor` của Spring Messaging.
-4. Cấu hình `@EnableWebSocketSecurity` với các rule message authorization deny-by-default.
-5. Lấy token theo đúng phiên qua HTTP, rồi gửi qua `connectHeaders` của `@stomp/stompjs`.
-6. Xử lý reconnect, login/logout và token rotation mà không tái sử dụng token sai phiên.
-7. Chẩn đoán lỗi HTTP 401/403, handshake 101 nhưng STOMP không CONNECTED, và lỗi SockJS fallback.
-8. Kiểm thử CONNECT có token đúng/thiếu/sai/thuộc phiên khác và kiểm tra không có dữ liệu rò rỉ.
-9. Hiểu cách thiết kế cơ chế tương đương trên **WebFlux native WebSocket** mà không giả định nó có STOMP security mặc định.
+1. Accurately trace the path from HTTP handshake to STOMP CONNECT and the role of the token.
+2. Explain the relationship among CSWSH, Origin, session cookies, SameSite, and CONNECT CSRF.
+3. Distinguish `CsrfTokenRepository`, the token-issuing HTTP endpoint, and Spring Messaging's `CsrfChannelInterceptor`.
+4. Configure `@EnableWebSocketSecurity` with deny-by-default message authorization rules.
+5. Fetch the token for the right session over HTTP, then send it via `@stomp/stompjs` `connectHeaders`.
+6. Handle reconnects, login/logout, and token rotation without reusing tokens from the wrong session.
+7. Diagnose HTTP 401/403 errors, 101 handshakes failing STOMP CONNECTED, and SockJS fallback issues.
+8. Test CONNECT with valid/missing/wrong/cross-session tokens and verify no data leaks occur.
+9. Understand how to design equivalent protection on **WebFlux native WebSocket** without assuming it has default STOMP security.
 
-Các domain `example.com` và dữ liệu đơn hàng trong ví dụ chỉ dùng minh họa, không phải hệ thống thực.
+The `example.com` domains and order data in examples are illustrative only, not live systems.
 
-## 2. Bốn tầng cần tách bạch
+## 2. Four Layers to Keep Distinct
 
-| Tầng | Thời điểm | Dữ liệu kiểm tra | Cơ chế chính |
+| Layer | Timing | Inspected Data | Primary Mechanism |
 | --- | --- | --- | --- |
-| **HTTP handshake** | `GET /ws`, trước khi mở socket | Session cookie, HTTP credentials, URL | `SecurityFilterChain` / HTTP authentication |
-| **WebSocket Origin** | Cùng lúc handshake | `Origin` của website khởi tạo script | `setAllowedOrigins` / `setAllowedOriginPatterns` hoặc handshake guard |
-| **STOMP CONNECT** | Sau khi transport WebSocket/SockJS mở | STOMP native headers, principal, CSRF token | Spring Security Messaging; CSRF CONNECT và authorization |
-| **STOMP SEND/SUBSCRIBE** | Nhiều lần sau CONNECT | Message type, destination, principal, payload, object ID | `AuthorizationManager<Message<?>>` và business ACL |
+| **HTTP handshake** | `GET /ws`, before opening socket | Session cookie, HTTP credentials, URL | `SecurityFilterChain` / HTTP authentication |
+| **WebSocket Origin** | At handshake time | `Origin` of script-initiating website | `setAllowedOrigins` / `setAllowedOriginPatterns` or handshake guard |
+| **STOMP CONNECT** | After WebSocket/SockJS transport opens | STOMP native headers, principal, CSRF token | Spring Security Messaging; CONNECT CSRF and authorization |
+| **STOMP SEND/SUBSCRIBE** | Multiple times after CONNECT | Message type, destination, principal, payload, object ID | `AuthorizationManager<Message<?>>` and business ACLs |
 
-Khi backend dùng session cookie, browser có thể tự đính thông tin xác thực vào HTTP handshake. CSRF token trên CONNECT là một lớp phòng vệ giúp phân biệt một client hợp lệ có quyền truy cập token với một trang web lạ chỉ lợi dụng cookie.
+When the backend uses session cookies, the browser can automatically attach authentication info to the HTTP handshake. The CSRF token on CONNECT is a defense layer that distinguishes a legitimate client able to obtain the token from an unfamiliar site merely riding the cookie.
 
-**CSRF không xác định user là ai.** Danh tính đến từ authentication. **CSRF cũng không xác định user được xem order nào.** Điều đó thuộc authorization.
+**CSRF does not identify who the user is.** Identity comes from authentication. **CSRF also does not determine which orders the user can view.** That belongs to authorization.
 
-### 2.1. Luồng đầy đủ
+### 2.1. Complete Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant UI as Frontend tin cậy
+    participant UI as Trusted Frontend
     participant HTTP as HTTP Security + WebSocket handshake
-    participant CSRF as HTTP endpoint cấp CsrfToken
+    participant CSRF as HTTP CsrfToken endpoint
     participant MSG as STOMP inbound security
     participant SVC as Application service / broker
-    UI->>CSRF: GET /api/csrf + cookie phiên
-    CSRF->>CSRF: Xác thực HTTP; cung cấp token cho phiên
+    UI->>CSRF: GET /api/csrf + session cookie
+    CSRF->>CSRF: HTTP auth; supply token for session
     CSRF-->>UI: {headerName, token} + Cache-Control no-store
     UI->>HTTP: GET /ws + Upgrade + Origin + cookie
-    HTTP->>HTTP: Kiểm tra HTTP principal + Origin
+    HTTP->>HTTP: Check HTTP principal + Origin
     HTTP-->>UI: 101 Switching Protocols
     UI->>MSG: STOMP CONNECT + native X-CSRF-TOKEN
-    MSG->>MSG: Kiểm tra token CONNECT và principal
-    alt Token sai/thiếu
-        MSG-->>UI: Từ chối CONNECT / ERROR / đóng
-    else Token đúng
+    MSG->>MSG: Check CONNECT token and principal
+    alt Token wrong/missing
+        MSG-->>UI: Reject CONNECT / ERROR / close
+    else Token valid
         MSG-->>UI: CONNECTED
         UI->>MSG: SEND /app/orders.lookup
-        MSG->>MSG: Kiểm tra destination, role
+        MSG->>MSG: Check destination, role
         MSG->>SVC: Principal + orderId
         SVC->>SVC: Ownership/tenant authorization
-        SVC-->>UI: MESSAGE chỉ cho user/subscription hợp lệ
+        SVC-->>UI: MESSAGE only to valid user/subscription
     end
 ~~~
 
-Thứ tự lấy token và mở WebSocket có thể thay đổi theo client, miễn token có thể dùng được tại thời điểm CONNECT và gắn đúng ngữ cảnh phiên. Sơ đồ mô tả luồng logic, không áp đặt HTTP status cho lỗi STOMP: sau HTTP 101, lỗi CONNECT được biểu diễn bằng frame/đóng kết nối chứ không phải một response HTTP 403 mới.
+The order of fetching the token and opening the WebSocket can vary by client, provided the token is usable at CONNECT time and bound to the right session context. The diagram shows logical flow without forcing HTTP statuses onto STOMP errors: after HTTP 101, CONNECT errors are expressed via frames/connection closing rather than a new HTTP 403 response.
 
-## 3. HTTP Upgrade và STOMP CONNECT khác nhau về wire format
+## 3. HTTP Upgrade and STOMP CONNECT Differ in Wire Format
 
-### 3.1. HTTP WebSocket handshake
+### 3.1. HTTP WebSocket Handshake
 
-Một browser ở `https://app.example.com` mở `wss://api.example.com/ws` có thể gửi:
+A browser at `https://app.example.com` opening `wss://api.example.com/ws` may send:
 
 ~~~http
 GET /ws HTTP/1.1
@@ -102,7 +102,7 @@ Origin: https://app.example.com
 Cookie: SESSION=<cookie-if-browser-allows>
 ~~~
 
-Nếu được phép:
+If allowed:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -111,22 +111,22 @@ Connection: Upgrade
 Sec-WebSocket-Accept: <server-generated-value>
 ~~~
 
-Đây là ví dụ WebSocket qua HTTP/1.1; một số hạ tầng hỗ trợ WebSocket qua HTTP/2 theo cơ chế khác. Điểm bất biến là **HTTP handshake** có nhiệm vụ xác lập transport và xác thực/kiểm tra Origin theo policy server.
+This is WebSocket over HTTP/1.1; some infrastructures support WebSocket over HTTP/2 using a different mechanism. The invariant is that the **HTTP handshake** establishes transport and checks authentication/Origin per server policy.
 
-Browser WebSocket constructor không cho JavaScript đặt tùy ý một HTTP `X-CSRF-TOKEN` header như Fetch:
+The browser WebSocket constructor does not let JavaScript arbitrarily set an HTTP `X-CSRF-TOKEN` header like Fetch:
 
 ~~~javascript
-// KHÔNG PHẢI WebSocket constructor chuẩn của browser.
+// NOT the standard browser WebSocket constructor.
 new WebSocket("wss://api.example.com/ws", {
   headers: { "X-CSRF-TOKEN": "..." }
 });
 ~~~
 
-Giữ token trong **STOMP frame**, không tìm cách ép browser gửi arbitrary header ở HTTP Upgrade.
+Keep the token in the **STOMP frame**, rather than trying to force the browser to send arbitrary headers in HTTP Upgrade.
 
-### 3.2. STOMP CONNECT là frame trên transport đã mở
+### 3.2. STOMP CONNECT Is a Frame Over the Opened Transport
 
-Một frame kết nối STOMP điển hình:
+A typical STOMP connect frame:
 
 ~~~text
 CONNECT
@@ -137,9 +137,9 @@ X-CSRF-TOKEN:<valid-session-csrf-token>
 ^@
 ~~~
 
-`^@` là ký hiệu minh họa cho byte NUL kết thúc frame STOMP. Đây là **native header** do thư viện STOMP gửi bên trong WebSocket message, không phải HTTP header. Browser không thực hiện CORS preflight cho nội dung frame.
+`^@` denotes the NUL byte terminating a STOMP frame. This is a **native header** sent by the STOMP library inside a WebSocket message, not an HTTP header. The browser does not run CORS preflight for frame contents.
 
-Sau khi Spring Security chấp nhận CONNECT, STOMP server có thể gửi:
+Once Spring Security accepts CONNECT, the STOMP server may send:
 
 ~~~text
 CONNECTED
@@ -148,87 +148,87 @@ version:1.2
 ^@
 ~~~
 
-Ngược lại, nếu token không hợp lệ, client có thể nhận frame `ERROR` hoặc connection bị đóng tùy cấu hình và cách xử lý lỗi. **HTTP 101 vẫn có thể đã thành công** trước khi CONNECT bị từ chối.
+Conversely, if the token is invalid, the client may receive an `ERROR` frame or have the connection closed depending on configuration and error handling. **HTTP 101 may still have succeeded** before CONNECT was rejected.
 
 ### 3.3. STOMP CONNECT ≠ HTTP CONNECT ≠ HTTP GET Upgrade
 
-Ba từ gần giống nhưng khác nhiệm vụ:
+Three similar-looking terms with different roles:
 
-| Tên | Loại giao thức | Khi xảy ra | Có mang CSRF STOMP native header? |
+| Name | Protocol Type | When It Occurs | Carries STOMP Native CSRF Header? |
 | --- | --- | --- | --- |
-| HTTP GET Upgrade | HTTP/1.1 handshake WebSocket | Trước khi socket mở | Không phải nơi gửi token CONNECT chuẩn của browser |
-| HTTP CONNECT | HTTP method dùng trong các mục đích khác (ví dụ tunnel) | Không phải STOMP CONNECT | Không |
-| STOMP CONNECT | Một STOMP command/frame | **Sau khi** transport mở | **Có**, khi Spring Security yêu cầu |
-| STOMP SEND | STOMP command/frame | Sau CONNECT | Phân quyền message/destination, không phải một HTTP POST |
-| STOMP SUBSCRIBE | STOMP command/frame | Sau CONNECT | Phân quyền subscription, không phải một HTTP GET mới |
+| HTTP GET Upgrade | HTTP/1.1 WebSocket handshake | Before socket opens | Not where standard browser CONNECT tokens are sent |
+| HTTP CONNECT | HTTP method used for other purposes (e.g., tunnels) | Not STOMP CONNECT | No |
+| STOMP CONNECT | A STOMP command/frame | **After** transport opens | **Yes**, when Spring Security requires it |
+| STOMP SEND | STOMP command/frame | After CONNECT | Message/destination authorization, not an HTTP POST |
+| STOMP SUBSCRIBE | STOMP command/frame | After CONNECT | Subscription authorization, not a new HTTP GET |
 
-Một lệnh `curl -X OPTIONS` không kiểm thử STOMP CONNECT CSRF. Một test chỉ kiểm tra `GET /ws` trả 101 cũng chưa kiểm thử CONNECT CSRF.
+A `curl -X OPTIONS` command does not test STOMP CONNECT CSRF. A test checking only that `GET /ws` returns 101 has not tested CONNECT CSRF either.
 
-## 4. Vì sao Spring Security yêu cầu CSRF ở STOMP CONNECT?
+## 4. Why Does Spring Security Require CSRF on STOMP CONNECT?
 
-### 4.1. Threat model: cookie được browser tự quản lý
+### 4.1. Threat Model: Browser-Managed Cookies
 
-Alice đăng nhập API, browser có session cookie:
+Alice logs into the API; the browser holds a session cookie:
 
 ~~~http
 Set-Cookie: SESSION=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Một script từ origin khác có thể thử WebSocket handshake. Nếu cookie được gửi và server cho phép nguồn trang đó, script có thể tương tác với phiên Alice qua kênh realtime. **Cross-Site WebSocket Hijacking** xuất hiện khi backend coi việc có session cookie là đủ để mở đường đọc/ghi dữ liệu mà không có phòng vệ nguồn và message.
+A script from another origin can attempt a WebSocket handshake. If the cookie is sent and the server allows that page source, the script can interact with Alice's session over the realtime channel. **Cross-Site WebSocket Hijacking** occurs when the backend treats having a session cookie as sufficient to open read/write data access without source and message defenses.
 
-CSRF token CONNECT yêu cầu client có một giá trị được ứng dụng cấp trong ngữ cảnh xác thực thích hợp, thay vì chỉ dựa vào ambient cookie. Một trang khác origin không được CORS cho phép đọc endpoint cấp token sẽ không dễ lấy token đó bằng Fetch; nhưng điều này **không thay** kiểm soát Origin ở WebSocket handshake.
+The CONNECT CSRF token requires the client to supply a value issued by the app in an appropriate authenticated context, instead of relying solely on ambient cookies. A cross-origin page not permitted by CORS to read the token-issuing endpoint cannot easily retrieve that token via Fetch; however, this **does not replace** Origin checks at the WebSocket handshake.
 
-### 4.2. SameSite không phải đồng nghĩa same-origin
+### 4.2. SameSite Does Not Mean Same-Origin
 
-`https://app.example.com` và `https://api.example.com`:
+`https://app.example.com` and `https://api.example.com`:
 
-- Khác **origin** (host khác).
-- Thường cùng **site** (cùng scheme HTTPS và registrable domain).
-- Có thể gửi cookie same-site theo policy browser.
+- Have different **origins** (different hosts).
+- Are usually **same-site** (same HTTPS scheme and registrable domain).
+- May send same-site cookies per browser policy.
 
-Một subdomain do user quản lý, như `https://usercontent.example.com`, cũng có thể cùng site. Do đó `SameSite=Lax`/`Strict` không thể được dùng như một cách xác minh frontend cụ thể. Origin allowlist và CSRF CONNECT vẫn có giá trị.
+A user-managed subdomain, such as `https://usercontent.example.com`, can also be same-site. Thus `SameSite=Lax`/`Strict` cannot be used to identify a specific trusted frontend. Origin allowlists and CONNECT CSRF remain valuable.
 
-`HttpOnly` ngăn JavaScript đọc cookie, **không** ngăn browser gửi cookie vào handshake nếu điều kiện gửi cookie đáp ứng. `Secure` và TLS/WSS bảo vệ đường truyền; chúng không thay message authorization.
+`HttpOnly` stops JavaScript from reading cookies, **not** the browser from sending cookies in a handshake if cookie-sending rules match. `Secure` and TLS/WSS protect the transport; they do not replace message authorization.
 
-### 4.3. Origin check và CSRF CONNECT bổ sung nhau
+### 4.3. Origin Checks and CONNECT CSRF Complement Each Other
 
-| Phòng vệ | Ngăn/giảm nguy cơ | Không thay thế |
+| Defense | Prevents/Reduces Risk | Does Not Replace |
 | --- | --- | --- |
-| `setAllowedOrigins("https://app.example.com")` | Website không tin cậy mở browser WebSocket | Authentication của non-browser client giả Origin |
-| CSRF token trong CONNECT | Kẻ tấn công dùng ambient session cookie nhưng không có token hợp lệ | Role và ownership |
-| HTTP authentication | Nhận diện user tại handshake (mô hình session) | Message destination ACL |
-| STOMP message authorization | SEND/SUBSCRIBE trái type/destination/role | Object ID/tenant ACL nếu rule không xét tài nguyên |
-| Business authorization | Truy cập dữ liệu không thuộc quyền | Việc kết nối từ Origin lạ nếu endpoint mở quá rộng |
-| CSP `connect-src` | Frontend được kết nối tới những endpoints được chỉ định | Authorization của server |
+| `setAllowedOrigins("https://app.example.com")` | Untrusted websites opening browser WebSockets | Authentication of non-browser clients spoofing Origin |
+| CSRF token in CONNECT | Attackers riding ambient session cookies without a valid token | Roles and ownership |
+| HTTP authentication | Identifying user at handshake (session model) | Message destination ACLs |
+| STOMP message authorization | Unauthorized SEND/SUBSCRIBE by type/destination/role | Object ID/tenant ACLs if rules omit resources |
+| Business authorization | Accessing unauthorized data | Connecting from unfamiliar Origin if endpoint is too broad |
+| CSP `connect-src` | Restricts which endpoints frontend can connect to | Server-side authorization |
 
-Một client ngoài browser có thể giả Origin, nhưng vẫn cần identity và token phù hợp nếu backend yêu cầu. CSRF **không phải** cách chặn mọi non-browser clients; authentication/authorization mới xác định họ có quyền gì.
+A non-browser client can spoof Origin, yet still needs appropriate identity and tokens if required by the backend. CSRF is **not** a mechanism to block all non-browser clients; authentication/authorization decide what they are permitted to do.
 
-## 5. Spring Security Messaging kiểm tra CONNECT ở đâu?
+## 5. Where Does Spring Security Messaging Check CONNECT?
 
-Trong Spring Security WebSocket Messaging hiện đại, ví dụ với `@EnableWebSocketSecurity`, framework tích hợp những thành phần bảo vệ **client inbound channel** và yêu cầu token CSRF hợp lệ khi nhận **STOMP CONNECT**. Có thể gặp thành phần tên `CsrfChannelInterceptor` trong pipeline. Nó hoạt động **sau HTTP handshake** trên inbound messaging, không phải Servlet `CsrfFilter` xử lý một HTTP POST.
+In modern Spring Security WebSocket Messaging, e.g., with `@EnableWebSocketSecurity`, the framework integrates components protecting the **client inbound channel** and requiring a valid CSRF token on receiving **STOMP CONNECT**. You may encounter a component named `CsrfChannelInterceptor` in the pipeline. It operates **after the HTTP handshake** on inbound messaging, unlike Servlet's `CsrfFilter` processing an HTTP POST.
 
-### 5.1. Nguồn token và nơi kiểm tra
+### 5.1. Token Source and Verification Point
 
-Các vai trò:
+Responsibilities:
 
-- `CsrfTokenRepository` (HTTP/Servlet): chịu trách nhiệm lưu/cấp expected token theo cơ chế được cấu hình, ví dụ gắn session.
-- `CsrfToken`: mô tả header name, parameter name và token được cung cấp cho client.
-- `CsrfTokenRequestHandler`: có thể tham gia cách token được đưa vào request và cách token (đặc biệt masked/deferred token) được xử lý.
-- HTTP controller `GET /api/csrf`: **do ứng dụng triển khai**, trả token cho JavaScript của frontend tin cậy.
-- Client STOMP `connectHeaders`: chuyển token vào native STOMP CONNECT header.
-- Spring Security Messaging CONNECT CSRF handling: kiểm tra token nhận trên inbound STOMP CONNECT với expected token/ngữ cảnh phù hợp.
+- `CsrfTokenRepository` (HTTP/Servlet): stores/issues the expected token per configured mechanism, e.g., session-bound.
+- `CsrfToken`: describes header name, parameter name, and the token provided to the client.
+- `CsrfTokenRequestHandler`: can participate in how tokens are exposed on requests and how tokens (especially masked/deferred tokens) are resolved.
+- HTTP controller `GET /api/csrf`: **application-implemented**, returning the token to trusted frontend JavaScript.
+- STOMP client `connectHeaders`: places the token into a native STOMP CONNECT header.
+- Spring Security Messaging CONNECT CSRF handling: checks the token received on inbound STOMP CONNECT against the expected token/appropriate context.
 
-**Không nhầm hai loại interceptor:** Servlet HTTP `CsrfFilter` bảo vệ HTTP state-changing requests; messaging CSRF áp dụng cho STOMP CONNECT. Việc ghi `X-CSRF-TOKEN` trong một HTTP GET khác **không tự chuyển** giá trị đó sang CONNECT.
+**Do not confuse the two interceptors:** Servlet HTTP `CsrfFilter` protects state-changing HTTP requests; messaging CSRF applies to STOMP CONNECT. Putting `X-CSRF-TOKEN` on another HTTP GET **does not automatically carry** that value over to CONNECT.
 
-### 5.2. @EnableWebSocketSecurity và phạm vi phiên bản
+### 5.2. @EnableWebSocketSecurity and Version Scope
 
-Với cấu hình `@EnableWebSocketSecurity`, không nên giả định có một option trực tiếp giống `http.csrf(csrf -> csrf.disable())` để vô hiệu hóa CONNECT CSRF bằng chính lambda HTTP. Một số cách cấu hình hoặc extension point khác nhau theo phiên bản Spring Security và mô hình legacy; phải đánh giá cẩn thận trước khi đổi mặc định vì đây là lớp chống CSWSH.
+With `@EnableWebSocketSecurity` configuration, do not assume there is a direct option like `http.csrf(csrf -> csrf.disable())` to disable CONNECT CSRF using the same HTTP lambda. Certain configuration styles or extension points vary by Spring Security version and legacy models; evaluate carefully before changing defaults since this is a CSWSH defense layer.
 
-Nếu một ứng dụng không dùng Spring STOMP Messaging (chỉ WebFlux native WebSocket hoặc tự triển khai protocol khác), **không có STOMP CONNECT để framework kiểm tra** theo cơ chế trên. Khi đó phải thiết kế bảo vệ cookie-authenticated connection và từng message riêng.
+If an app does not use Spring STOMP Messaging (only WebFlux native WebSocket or a custom protocol), **there is no STOMP CONNECT for the framework to verify** via that mechanism. In that case, design dedicated protections for cookie-authenticated connections and individual messages.
 
-## 6. Cấu hình Spring WebSocket/STOMP trên Servlet
+## 6. Configuring Spring WebSocket/STOMP on Servlet
 
-### 6.1. Đăng ký STOMP endpoint và origin allowlist
+### 6.1. Registering the STOMP Endpoint and Origin Allowlist
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -257,17 +257,17 @@ class RealtimeStompConfiguration
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `/ws` là endpoint HTTP handshake/WebSocket.
-2. `setAllowedOrigins` chỉ cho trang tin cậy gửi handshake browser; origin frontend là `https://app.example.com`, không phải `wss://api.example.com/ws`.
-3. `/app` định tuyến client SEND tới `@MessageMapping`.
-4. `/topic`, `/queue` là broker destinations; client không nên tự phát thẳng vào những nơi cần server kiểm soát.
-5. `/user` hỗ trợ user destinations; không tự bảo vệ object ownership.
+1. `/ws` is the HTTP handshake/WebSocket endpoint.
+2. `setAllowedOrigins` lets only trusted pages perform browser handshakes; the frontend origin is `https://app.example.com`, not `wss://api.example.com/ws`.
+3. `/app` routes client SENDs to `@MessageMapping`.
+4. `/topic`, `/queue` are broker destinations; clients should not publish directly to server-controlled destinations.
+5. `/user` supports user destinations; it does not automatically protect object ownership.
 
-Chưa có authentication, CSRF CONNECT hoặc message authorization chỉ nhờ đoạn đăng ký endpoint này.
+There is no authentication, CONNECT CSRF, or message authorization yet from this endpoint registration alone.
 
-### 6.2. HTTP SecurityFilterChain dùng session/form login
+### 6.2. HTTP SecurityFilterChain Using Session/Form Login
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -290,25 +290,25 @@ class ServletHttpSecurityConfiguration {
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().denyAll())
             .formLogin(Customizer.withDefaults())
-            // Không tắt CSRF HTTP mặc định.
+            // Do not disable default HTTP CSRF.
             .build();
     }
 }
 ~~~
 
-Trong mô hình trên, Spring Security HTTP nhận session cookie hợp lệ trên `GET /ws`, rồi Spring WebSocket thường kế thừa principal đã xác thực vào WebSocket session/STOMP messages.
+In the model above, Spring Security HTTP accepts a valid session cookie on `GET /ws`, and Spring WebSocket typically inherits the authenticated principal into the WebSocket session/STOMP messages.
 
-**Cần hiểu giới hạn:**
+**Understand the limitations:**
 
-- `authenticated()` trên `/ws` yêu cầu credential được xác minh **ở HTTP handshake**. Nếu SPA chỉ gửi bearer token trong STOMP CONNECT, HTTP request chưa có token và sẽ bị chặn trước CONNECT; đó là mô hình xác thực khác phải thiết kế riêng.
-- `http.cors(...)` dành cho HTTP REST/XHR. Native WebSocket handshake phải có origin policy độc lập.
-- Ở ví dụ này form login, session management, user store và authentication entry point thực tế cần được hoàn thiện trong project.
-- `GET /api/csrf` cần được CORS cho phép khi frontend khác origin với API. Phần CORS này **không** tự có nhờ `setAllowedOrigins` của `/ws`.
-- Nếu bật SockJS và dùng HTTP POST fallback, có thể cần xử lý xung đột CSRF HTTP một cách hẹp; không mặc nhiên bỏ CSRF trên tất cả routes.
+- `authenticated()` on `/ws` requires credentials verified **at the HTTP handshake**. If an SPA sends a bearer token only inside STOMP CONNECT, the HTTP request lacks a token and will be blocked before CONNECT; that is a different authentication model that must be designed explicitly.
+- `http.cors(...)` is for HTTP REST/XHR. Native WebSocket handshakes must have an independent origin policy.
+- In this example, form login, session management, user store, and real authentication entry points must be completed in the project.
+- `GET /api/csrf` needs to be allowed by CORS when the frontend is cross-origin from the API. That CORS **does not** come automatically from `/ws`'s `setAllowedOrigins`.
+- If enabling SockJS and using HTTP POST fallbacks, you may need narrow HTTP CSRF conflict handling; never disable CSRF across all routes by default.
 
-### 6.3. HTTP CORS chỉ cho API lấy token
+### 6.3. HTTP CORS Only for the Token-Issuing API
 
-Ví dụ cấu hình CORS của Spring MVC dành cho frontend chính thức (không phải CORS của native WebSocket):
+Spring MVC CORS configuration example for the official frontend (not CORS for native WebSocket):
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -330,13 +330,13 @@ class CsrfEndpointCorsConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Vì frontend `https://app.example.com` và API `https://api.example.com` khác origin, Fetch cần CORS response header phù hợp để JavaScript đọc token. Với `credentials: "include"`, browser yêu cầu ACAO là origin cụ thể và ACAC nếu response được chia sẻ có credentials; `Access-Control-Allow-Origin: *` không phù hợp.
+Because frontend `https://app.example.com` and API `https://api.example.com` are cross-origin, Fetch requires appropriate CORS response headers for JavaScript to read the token. With `credentials: "include"`, the browser requires ACAO to be an explicit origin and ACAC when sharing credentialed responses; `Access-Control-Allow-Origin: *` is invalid.
 
-Chính sách này chỉ dành cho HTTP `/api/csrf`, không tự quyết định quyền handshake ở `/ws`.
+This policy applies only to HTTP `/api/csrf`, and does not determine handshake permission at `/ws`.
 
-## 7. @EnableWebSocketSecurity và message authorization
+## 7. @EnableWebSocketSecurity and Message Authorization
 
-Bật security cho client inbound STOMP messages bằng cấu hình:
+Enable security for client inbound STOMP messages with:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -356,22 +356,22 @@ class StompInboundSecurityConfiguration {
         MessageMatcherDelegatingAuthorizationManager.Builder messages
     ) {
         return messages
-            // CONNECT và các frame không có destination
-            // vẫn cần authenticated principal.
+            // CONNECT and destinationless frames
+            // still require an authenticated principal.
             .nullDestMatcher().authenticated()
 
-            // Không để client subscribe vào application destinations.
+            // Do not let clients subscribe to application destinations.
             .simpSubscribeDestMatchers("/app/**").denyAll()
 
-            // Cho một subscription theo user.
+            // Allow a per-user subscription.
             .simpSubscribeDestMatchers(
                 "/user/queue/order-results"
             ).authenticated()
 
-            // Chỉ cho client gửi lệnh này nếu có role USER.
+            // Allow clients to send this command only if they have role USER.
             .simpDestMatchers("/app/orders.lookup").hasRole("USER")
 
-            // Những MESSAGE/SUBSCRIBE còn lại đều bị chặn.
+            // All remaining MESSAGE/SUBSCRIBE frames are blocked.
             .simpTypeMatchers(
                 SimpMessageType.MESSAGE,
                 SimpMessageType.SUBSCRIBE
@@ -383,15 +383,15 @@ class StompInboundSecurityConfiguration {
 }
 ~~~
 
-### 7.1. CONNECT CSRF không phải một rule simpDestMatchers
+### 7.1. CONNECT CSRF Is Not a simpDestMatchers Rule
 
-STOMP CONNECT thường không mang destination, nên matcher `simpDestMatchers("/app/**")` không kiểm tra nó. `nullDestMatcher().authenticated()` yêu cầu một principal cho các frame không có destination trong cấu hình này, nhưng **không thay thế** bước xác minh token CSRF.
+STOMP CONNECT usually carries no destination, so `simpDestMatchers("/app/**")` does not inspect it. `nullDestMatcher().authenticated()` requires a principal for destinationless frames in this config, yet **does not replace** verifying the CSRF token.
 
-Khi `@EnableWebSocketSecurity` kích hoạt pipeline bảo vệ CONNECT, một CONNECT thiếu/sai token có thể bị từ chối **ngay cả khi** principal đã được kế thừa từ HTTP handshake và matcher authenticated cho phép principal đó.
+When `@EnableWebSocketSecurity` activates the CONNECT protection pipeline, a CONNECT missing/invalid token can be rejected **even when** a principal was inherited from the HTTP handshake and the authenticated matcher allows that principal.
 
-### 7.2. Quyền sau CONNECT vẫn phải được kiểm tra
+### 7.2. Permissions After CONNECT Must Still Be Checked
 
-Các lệnh:
+Commands:
 
 ~~~text
 SEND
@@ -402,7 +402,7 @@ content-type:application/json
 ^@
 ~~~
 
-và:
+and:
 
 ~~~text
 SUBSCRIBE
@@ -412,19 +412,19 @@ destination:/topic/admin
 ^@
 ~~~
 
-phải chịu message authorization riêng:
+must undergo separate message authorization:
 
-- `SEND /app/orders.lookup` chỉ cho user có role USER và còn phải kiểm tra order ID.
-- `SUBSCRIBE /topic/admin` bị fallback deny trong policy trên.
-- Client không được `SEND /topic/**` trực tiếp vào broker để giả mạo notification.
-- Subscription vào private topic cần ACL theo principal/tenant, không chỉ authenticated.
-- Khi quyền đổi giữa chừng, server cần revalidate hoặc thu hồi connection/subscriptions theo thiết kế.
+- `SEND /app/orders.lookup` allows only users with role USER and still must verify the order ID.
+- `SUBSCRIBE /topic/admin` is caught by the fallback deny in the policy above.
+- Clients cannot `SEND /topic/**` directly to the broker to spoof notifications.
+- Subscribing to private topics requires per-principal/tenant ACLs, not just authenticated.
+- When permissions change mid-connection, the server must revalidate or revoke connections/subscriptions per design.
 
-## 8. Cấp CSRF token cho JavaScript bằng HTTP
+## 8. Issuing the CSRF Token to JavaScript Over HTTP
 
-### 8.1. Endpoint HTTP minh họa
+### 8.1. Illustrative HTTP Endpoint
 
-Một controller Spring MVC có thể trả token hiện hành:
+A Spring MVC controller can return the current token:
 
 ~~~java
 import java.util.Map;
@@ -453,19 +453,19 @@ class CsrfTokenEndpoint {
 }
 ~~~
 
-**Lưu ý triển khai:**
+**Implementation notes:**
 
-- Endpoint `/api/csrf` do **ứng dụng tự định nghĩa**; Spring không tự cung cấp HTTP URL này cho mọi dự án.
-- Cấu hình HTTP Security phải bảo vệ endpoint theo mô hình login/token của ứng dụng. Với ví dụ này, `authenticated()` yêu cầu session hợp lệ.
-- Response chứa token không nên để proxy/CDN/shared cache lưu dùng chung; `Cache-Control: no-store` giúp giảm rủi ro đó.
-- Không ghi token, cookie hoặc JSON đầy đủ vào access logs/monitoring công khai.
-- Nếu frontend khác origin, cấu hình CORS ở mục 6.3 phải cho đúng origin tin cậy đọc response.
-- Dùng `csrf.getHeaderName()` thay vì hardcode header vì tên có thể được custom.
-- Nếu dùng custom `CsrfTokenRepository` hoặc `CsrfTokenRequestHandler`, nhất là token masked/deferred, phải bảo đảm giá trị trả về phù hợp cách Spring Messaging kiểm tra CONNECT; kiểm thử tích hợp bằng client STOMP thật.
+- The `/api/csrf` endpoint is **application-defined**; Spring does not automatically expose this HTTP URL for every project.
+- HTTP Security configuration must protect the endpoint per the app's login/token model. In this example, `authenticated()` requires a valid session.
+- Responses containing tokens must not be stored in shared proxies/CDNs/caches; `Cache-Control: no-store` helps mitigate that risk.
+- Never write tokens, cookies, or full JSON into public access logs/monitoring.
+- If the frontend is cross-origin, CORS config in section 6.3 must allow the exact trusted origin to read the response.
+- Use `csrf.getHeaderName()` instead of hardcoding the header name because it can be customized.
+- If using a custom `CsrfTokenRepository` or `CsrfTokenRequestHandler`, especially masked/deferred tokens, verify the returned value matches how Spring Messaging validates CONNECT; run integration tests with a real STOMP client.
 
-### 8.2. Mẫu HTTP request/response
+### 8.2. Sample HTTP Request/Response
 
-Frontend gửi:
+Frontend sends:
 
 ~~~http
 GET /api/csrf HTTP/1.1
@@ -474,7 +474,7 @@ Origin: https://app.example.com
 Cookie: SESSION=<alice-session>
 ~~~
 
-Server trả dữ liệu minh họa:
+Server returns illustrative data:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -487,37 +487,37 @@ Vary: Origin
 {"headerName":"X-CSRF-TOKEN","token":"<session-csrf-token>"}
 ~~~
 
-Đây là **HTTP JSON response**. JavaScript lấy token rồi tự chuyển sang **STOMP native CONNECT header**. Không trông chờ browser làm bước chuyển này tự động.
+This is an **HTTP JSON response**. JavaScript extracts the token and passes it into a **STOMP native CONNECT header** itself. Do not expect the browser to perform that transfer automatically.
 
-### 8.3. Vì sao không đưa token vào URL/query?
+### 8.3. Why Not Put the Token in the URL/Query?
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~javascript
-// Tránh: token nhạy cảm nằm trên URL có thể bị ghi log.
+// Avoid: sensitive token in URL can be logged.
 const url = "wss://api.example.com/ws?csrf=" + csrfToken;
 const socket = new WebSocket(url);
 ~~~
 
-URLs dễ bị lưu ở reverse proxy access logs, tracing, diagnostics và hệ thống giám sát. STOMP native header không đảm bảo “vô hình” với mọi log, nhưng tránh tạo URL chứa token ngay từ đầu. Cần redaction nhạy cảm cho cả STOMP frames khi bật debug logging.
+URLs are easily recorded in reverse proxy access logs, tracing, diagnostics, and monitoring tools. STOMP native headers are not guaranteed "invisible" to all logs either, yet avoiding putting tokens in URLs upfront is important. Apply sensitive redaction to STOMP frames as well when debug logging is enabled.
 
-### 8.4. Lấy token trước hay sau khi mở socket?
+### 8.4. Fetch the Token Before or After Opening the Socket?
 
-Không có yêu cầu rằng HTTP `GET /api/csrf` phải luôn chạy **trước** handshake. Điều bắt buộc là **trước khi STOMP CONNECT được kiểm tra**, client đã có token hợp lệ theo cơ chế Spring.
+There is no rule requiring HTTP `GET /api/csrf` to always run **before** the handshake. The strict requirement is that **before STOMP CONNECT is validated**, the client has obtained a valid token per Spring's mechanism.
 
-Cách dễ hiểu:
+A straightforward order:
 
-1. Login HTTP → cookie phiên được tạo.
-2. Fetch `/api/csrf` với cookie.
-3. Tạo WebSocket/SockJS transport.
-4. Gửi STOMP CONNECT kèm token.
-5. Chỉ khi CONNECTED, cho phép SEND/SUBSCRIBE.
+1. HTTP login → session cookie created.
+2. Fetch `/api/csrf` with cookie.
+3. Open WebSocket/SockJS transport.
+4. Send STOMP CONNECT with token.
+5. Only upon CONNECTED, allow SEND/SUBSCRIBE.
 
-Cách này giúp giảm số lần mở socket rồi nhận lỗi vì thiếu token và dễ chẩn đoán khi session chưa hợp lệ.
+This reduces opening sockets only to fail for a missing token and eases troubleshooting when the session is not yet valid.
 
-## 9. Frontend @stomp/stompjs: cách gửi token đúng
+## 9. Frontend @stomp/stompjs: Sending the Token Properly
 
-### 9.1. Client kết nối lần đầu
+### 9.1. Initial Client Connection
 
 ~~~javascript
 import { Client } from "@stomp/stompjs";
@@ -529,7 +529,7 @@ async function startRealtime() {
   );
 
   if (!response.ok) {
-    throw new Error("Không lấy được CSRF token");
+    throw new Error("Failed to fetch CSRF token");
   }
 
   const { headerName, token } = await response.json();
@@ -537,7 +537,7 @@ async function startRealtime() {
   const client = new Client({
     brokerURL: "wss://api.example.com/ws",
 
-    // Đây là NATIVE HEADER của STOMP CONNECT.
+    // This is a NATIVE HEADER of STOMP CONNECT.
     connectHeaders: {
       [headerName]: token
     },
@@ -549,7 +549,7 @@ async function startRealtime() {
         "/user/queue/order-results",
         message => {
           const result = JSON.parse(message.body);
-          console.log("Kết quả đơn hàng:", result);
+          console.log("Order result:", result);
         }
       );
 
@@ -565,7 +565,7 @@ async function startRealtime() {
     },
 
     onWebSocketClose: () => {
-      console.log("WebSocket đã đóng");
+      console.log("WebSocket closed");
     }
   });
 
@@ -574,13 +574,13 @@ async function startRealtime() {
 }
 ~~~
 
-**Quan trọng:** `connectHeaders` không thêm một HTTP request header tùy ý vào `GET /ws`. Nó đưa token vào STOMP CONNECT sau khi `new WebSocket` đã mở transport.
+**Important:** `connectHeaders` does not add an arbitrary HTTP request header to `GET /ws`. It puts the token inside STOMP CONNECT after `new WebSocket` opens the transport.
 
-Nếu client `fetch` dùng `credentials: "include"` nhưng browser không gửi cookie vì `SameSite`/third-party policy, có thể nhận 401/redirect ở `/api/csrf`; không nên chuyển sang bỏ authentication chỉ để lấy token.
+If `fetch` uses `credentials: "include"` yet the browser omits the cookie due to `SameSite`/third-party policy, `/api/csrf` may return 401/redirect; do not drop authentication just to fetch the token.
 
-### 9.2. Không nhầm with SockJS
+### 9.2. Do Not Confuse with SockJS
 
-Khi bật SockJS ở Spring:
+When SockJS is enabled in Spring:
 
 ~~~java
 registry.addEndpoint("/ws")
@@ -588,7 +588,7 @@ registry.addEndpoint("/ws")
     .withSockJS();
 ~~~
 
-frontend dùng URL **HTTP(S)** của SockJS:
+the frontend uses the **HTTP(S)** URL of SockJS:
 
 ~~~javascript
 import SockJS from "sockjs-client";
@@ -605,20 +605,20 @@ function createStompClient(csrfHeaderName, csrfToken) {
 }
 ~~~
 
-SockJS tự chọn WebSocket hoặc HTTP/XHR fallback transport. Dù transport là gì, STOMP CONNECT cần native header đúng theo policy Spring Messaging. HTTP POST fallback có thể cần xử lý **HTTP CSRF riêng** — không phải truyền token STOMP vào cùng chỗ với header HTTP.
+SockJS selects WebSocket or an HTTP/XHR fallback transport automatically. Regardless of transport, STOMP CONNECT needs the proper native header per Spring Messaging policy. HTTP POST fallbacks may need separate **HTTP CSRF** handling — not placing the STOMP token in the same place as HTTP headers.
 
-### 9.3. Reconnect và token có thể đổi
+### 9.3. Reconnects and Tokens That Can Change
 
-Một ví dụ tạo client rồi tự reconnect sau 3 giây với **token cũ** có thể thất bại khi:
+An example creating a client and auto-reconnecting after 3 seconds with an **old token** can fail when:
 
-- Session hết hạn hoặc được tái tạo.
-- User logout rồi login lại.
-- `CsrfTokenRepository` thay đổi token.
-- Security config đổi token handler/repository.
-- Browser thay đổi cookie policy.
-- Backend thu hồi phiên hoặc reconnect qua node khác với session store khác.
+- The session expires or is regenerated.
+- The user logs out and back in.
+- `CsrfTokenRepository` rotates the token.
+- Security config changes the token handler/repository.
+- Browser cookie policy changes.
+- Backend revokes the session or reconnects via another node with a different session store.
 
-Với thư viện STOMP có hook `beforeConnect`, có thể làm mới token mỗi lần CONNECT:
+With STOMP libraries providing a `beforeConnect` hook, you can refresh the token on each CONNECT:
 
 ~~~javascript
 import { Client } from "@stomp/stompjs";
@@ -635,12 +635,12 @@ client.beforeConnect = async () => {
   );
 
   if (!response.ok) {
-    throw new Error("Phiên hoặc CSRF token không hợp lệ");
+    throw new Error("Invalid session or CSRF token");
   }
 
   const { headerName, token } = await response.json();
 
-  // STOMP sẽ sử dụng headers mới cho lần CONNECT tiếp theo.
+  // STOMP will use the new headers on the next CONNECT attempt.
   client.connectHeaders = {
     [headerName]: token
   };
@@ -655,73 +655,73 @@ client.onConnect = () => {
 client.activate();
 ~~~
 
-Hook/khả năng xử lý async cần được xác minh theo **phiên bản @stomp/stompjs** dự án dùng. Trên production còn cần backoff, ngăn reconnect vô hạn khi logout, refresh auth đúng cách, lifecycle cleanup và xử lý lỗi lấy token.
+Hooks and async support must be verified against the **exact `@stomp/stompjs` version** your project uses. Production also needs backoff, stopping infinite reconnects on logout, proper auth refresh, lifecycle cleanup, and token fetch error handling.
 
-### 9.4. Logout nên ngắt kết nối có chủ đích
+### 9.4. Logout Should Intentionally Disconnect
 
-Khi user chủ động logout:
+When a user explicitly logs out:
 
-1. Gọi `client.deactivate()` để ngắt kết nối theo API thư viện.
-2. Gọi HTTP logout theo chính sách ứng dụng để invalidate/revoke session.
-3. Xóa state/identity phía frontend.
-4. Không tái sử dụng token hoặc subscription state của user cũ.
-5. Nếu application server cần thu hồi socket của cùng session ở những tab khác, phải có cơ chế đóng/revalidate phía server.
+1. Call `client.deactivate()` to disconnect via the library API.
+2. Call HTTP logout per app policy to invalidate/revoke the session.
+3. Clear frontend state/identity.
+4. Never reuse tokens or subscription state from the old user.
+5. If the application server needs to revoke sockets of the same session in other tabs, implement server-side closing/revalidation.
 
-**Đóng socket ở frontend không đủ** để đảm bảo một session khác vẫn tồn tại ở tab khác không được tiếp tục truy cập khi quyền đã bị thu hồi.
+**Closing the socket on the frontend alone is not enough** to ensure another session in another tab cannot keep accessing data once privileges are revoked.
 
-## 10. CONNECT sai token: điều gì xảy ra?
+## 10. CONNECT with Wrong Token: What Happens?
 
-### 10.1. Những kịch bản quan trọng
+### 10.1. Key Scenarios
 
-| Trường hợp | HTTP handshake | STOMP CONNECT | Kỳ vọng |
+| Case | HTTP Handshake | STOMP CONNECT | Expectation |
 | --- | --- | --- | --- |
-| Session hợp lệ, Origin hợp lệ, token hợp lệ | Có thể HTTP 101 | Token đúng phiên | CONNECTED |
-| Session hợp lệ, Origin hợp lệ, **thiếu token** | HTTP 101 vẫn có thể xảy ra | Không có CSRF header | CONNECT bị từ chối |
-| Session hợp lệ, token sai | HTTP 101 | Header có token không khớp | CONNECT bị từ chối |
-| Session Alice, token của session Bob | HTTP 101 với Alice | Token không thuộc Alice | CONNECT bị từ chối trong cơ chế token gắn session phù hợp |
-| Cookie session hết hạn | Bị HTTP auth từ chối nếu `/ws` đòi login | Không tới CONNECT | Không được sử dụng socket |
-| Origin lạ, session hợp lệ | Handshake bị Origin policy chặn | Không tới CONNECT | Không mở connection |
-| HTTP handshake anonymous được phép (theo kiến trúc khác) | Transport có thể mở | Phải có auth/CSRF strategy riêng | Không nhận message riêng trước xác thực |
-| STOMP token hợp lệ nhưng role thiếu | Có thể CONNECTED | SEND/SUBSCRIBE bị ACL chặn | Không truy cập nội dung trái quyền |
+| Valid session, valid Origin, valid token | May return HTTP 101 | Token matches session | CONNECTED |
+| Valid session, valid Origin, **missing token** | HTTP 101 can still occur | No CSRF header | CONNECT rejected |
+| Valid session, wrong token | HTTP 101 | Header has mismatched token | CONNECT rejected |
+| Alice's session, Bob's session token | HTTP 101 as Alice | Token does not belong to Alice | CONNECT rejected in proper session-bound token mechanism |
+| Expired session cookie | Rejected by HTTP auth if `/ws` requires login | Never reaches CONNECT | Socket cannot be used |
+| Unfamiliar Origin, valid session | Handshake blocked by Origin policy | Never reaches CONNECT | Connection does not open |
+| Anonymous HTTP handshake allowed (different architecture) | Transport can open | Must have dedicated auth/CSRF strategy | No private messages received pre-auth |
+| Valid STOMP token yet missing role | May become CONNECTED | SEND/SUBSCRIBE blocked by ACL | Cannot access unauthorized content |
 
-Một request bị chặn ở HTTP handshake **không chứng minh** CONNECT CSRF hoạt động. Cần test riêng mỗi tầng.
+A request blocked at the HTTP handshake **does not prove** CONNECT CSRF works. Each layer must be tested separately.
 
-### 10.2. Header name/case và masked token
+### 10.2. Header Name/Case and Masked Tokens
 
-Thông thường token được gửi qua tên header như `X-CSRF-TOKEN`, nhưng ứng dụng có thể đổi `CsrfTokenRepository`, token handler hoặc cách trình bày token. Để giảm sai sót:
+Usually the token is sent via a header name like `X-CSRF-TOKEN`, though applications may customize `CsrfTokenRepository`, token handlers, or token presentation. To reduce mistakes:
 
-- API trả đồng thời `headerName` và `token`.
-- Client dùng đúng `headerName` trong `connectHeaders`.
-- Token được lấy từ **đúng phiên**.
-- Không trim/encode/escape token một cách tự ý gây thay đổi giá trị.
-- Không so sánh token từ hai sessions như thể chúng phải giống nhau.
-- Nếu Spring Security dùng token masked/deferred hoặc thay handler, chạy integration test thực tế thay vì suy ra từ một unit test `CsrfTokenRepository`.
+- Have the API return both `headerName` and `token`.
+- Have the client use that exact `headerName` in `connectHeaders`.
+- Fetch the token from the **exact right session**.
+- Never arbitrarily trim/encode/escape the token in a way that alters its value.
+- Never compare tokens from two sessions as if they should match.
+- If Spring Security uses masked/deferred tokens or swaps handlers, run real integration tests rather than assuming from a `CsrfTokenRepository` unit test.
 
-Khi chẩn đoán, ghi nhận “CSRF mismatch” mà **không ghi token thô** trong log.
+When diagnosing, log “CSRF mismatch” without **writing raw tokens** to logs.
 
-### 10.3. Browser nhận thông báo lỗi gì?
+### 10.3. What Errors Does the Browser Observe?
 
-Sau HTTP 101, có thể quan sát:
+After HTTP 101, you may observe:
 
-- Frame `ERROR` với thông điệp từ STOMP server.
-- Callback `onStompError` được gọi, tùy client.
-- WebSocket đóng và `onWebSocketClose` chạy.
-- Không bao giờ nhận `CONNECTED`.
-- Client tự reconnect rồi lặp lỗi khi dùng token cũ.
+- An `ERROR` frame with a message from the STOMP server.
+- The `onStompError` callback invoked, depending on client.
+- WebSocket closing and `onWebSocketClose` running.
+- Never receiving `CONNECTED`.
+- Client auto-reconnecting and repeating errors when reusing an old token.
 
-Không khẳng định Spring luôn trả đúng cùng một status/code/reason cho mọi phiên bản hay interceptor order. Assertion quan trọng là **CONNECT bị từ chối và không có SEND/SUBSCRIBE/dữ liệu riêng tư được xử lý**.
+Do not claim Spring always returns the exact same status/code/reason across every version or interceptor order. The key assertion is that **CONNECT is rejected and no SEND/SUBSCRIBE/private data is processed**.
 
-## 11. Không nhầm HTTP CSRF với STOMP CONNECT CSRF
+## 11. Do Not Confuse HTTP CSRF with STOMP CONNECT CSRF
 
-### 11.1. HTTP CSRF trong Spring Security
+### 11.1. HTTP CSRF in Spring Security
 
-Với một HTTP form POST/PUT dùng session cookie, Spring Security Servlet `CsrfFilter` có thể yêu cầu token theo `CsrfTokenRepository` và request handler. Một HTTP request thay đổi trạng thái có thể mang `X-CSRF-TOKEN` trong **HTTP header**.
+For an HTTP form POST/PUT using a session cookie, Spring Security Servlet `CsrfFilter` may require a token per `CsrfTokenRepository` and request handler. A state-changing HTTP request can carry `X-CSRF-TOKEN` in an **HTTP header**.
 
-Đối với **native WebSocket**, STOMP SEND không phải HTTP POST mới; nó là frame trong connection. Vì vậy HTTP `CsrfFilter` không tự chạy lại cho từng STOMP frame.
+For **native WebSocket**, STOMP SEND is not a new HTTP POST; it is a frame inside the connection. Thus HTTP `CsrfFilter` does not automatically re-run for each STOMP frame.
 
-### 11.2. CONNECT CSRF ở Messaging
+### 11.2. CONNECT CSRF in Messaging
 
-STOMP CONNECT có thể chứa:
+STOMP CONNECT can contain:
 
 ~~~text
 CONNECT
@@ -730,34 +730,34 @@ X-CSRF-TOKEN:<valid-token>
 ^@
 ~~~
 
-Header này được xử lý ở **Spring Messaging inbound**, không bởi HTTP `CsrfFilter` như thể frame là một POST. Với Spring Security Messaging hiện đại, CONNECT CSRF là lớp phòng vệ trọng yếu cho kênh mang phiên browser.
+This header is handled in **Spring Messaging inbound**, not by HTTP `CsrfFilter` as if the frame were a POST. With modern Spring Security Messaging, CONNECT CSRF is an essential defense layer for channels carrying browser sessions.
 
-Một `.csrf(csrf -> csrf.disable())` ở `HttpSecurity` ảnh hưởng HTTP CSRF, **không phải thao tác đúng để giải quyết kiểm tra token CONNECT**. Ngoài ra, tắt CSRF HTTP bừa bãi có thể tạo lỗ hổng trên REST/form endpoints.
+Calling `.csrf(csrf -> csrf.disable())` on `HttpSecurity` affects HTTP CSRF, **not the right action to resolve CONNECT token checks**. Furthermore, carelessly disabling HTTP CSRF can open vulnerabilities on REST/form endpoints.
 
-### 11.3. CORS của endpoint cấp token là lớp khác
+### 11.3. CORS on the Token-Issuing Endpoint Is Another Layer
 
-`GET /api/csrf` từ `https://app.example.com` đến `https://api.example.com` là một **HTTP Fetch cross-origin**. Browser kiểm tra CORS headers của HTTP response trước khi cho JavaScript đọc token.
+`GET /api/csrf` from `https://app.example.com` to `https://api.example.com` is a **cross-origin HTTP Fetch**. The browser checks CORS headers on the HTTP response before letting JavaScript read the token.
 
-`new WebSocket("wss://api.example.com/ws")` không có Fetch CORS preflight/ACAO tương tự; server bảo vệ handshake bằng kiểm tra Origin. Khi mở transport rồi gửi STOMP CONNECT, token được kiểm tra riêng.
+`new WebSocket("wss://api.example.com/ws")` has no equivalent Fetch CORS preflight/ACAO; the server protects the handshake via Origin validation. Once the transport opens and STOMP CONNECT is sent, the token is checked separately.
 
-Nên vẽ ba câu hỏi:
+Think in three questions:
 
 ~~~text
 GET /api/csrf:
-  HTTP Authentication + HTTP CORS + cấp CsrfToken cho app được phép?
+  HTTP Authentication + HTTP CORS + issues CsrfToken to allowed app?
 
 GET /ws:
   HTTP Authentication + WebSocket Origin validation + TLS?
 
 STOMP CONNECT:
-  Principal hợp lệ + native CSRF token đúng + message security?
+  Valid principal + right native CSRF token + message security?
 ~~~
 
-Chỉ khi cả ba đáp ứng mới có cơ sở để bắt đầu hoạt động realtime an toàn.
+Only when all three are satisfied do you have a sound foundation for realtime operation.
 
-## 12. SockJS fallback: HTTP POST transport có thể gây xung đột CSRF
+## 12. SockJS Fallback: HTTP POST Transport Can Trigger CSRF Conflicts
 
-Nếu dùng `.withSockJS()`, client không luôn dùng native WebSocket. Trong vài môi trường, SockJS dùng XHR streaming/polling:
+If `.withSockJS()` is enabled, clients do not always use native WebSocket. In some environments, SockJS uses XHR streaming/polling:
 
 ~~~text
 GET  /ws/info
@@ -766,59 +766,59 @@ POST /ws/<server-id>/<session-id>/xhr_send
 ...
 ~~~
 
-Một số transports có HTTP POST và có thể bị Spring Security HTTP CSRF filter chặn nếu request transport không mang token HTTP như một form submission. Vì vậy có thể gặp:
+Some transports use HTTP POST and may be blocked by Spring Security's HTTP CSRF filter if transport requests do not carry an HTTP token the way form submissions do. Hence you may observe:
 
 ~~~text
 Native WebSocket: HTTP 101, STOMP CONNECTED.
-SockJS XHR: HTTP POST /ws/.../xhr_send trả 403 trước CONNECT.
+SockJS XHR: HTTP POST /ws/.../xhr_send returns 403 before CONNECT.
 ~~~
 
-### 12.1. Phân biệt nguyên nhân
+### 12.1. Distinguishing the Cause
 
-HTTP 403 trên XHR POST **không nhất thiết** là CONNECT CSRF mismatch. Nếu HTTP transport bị từ chối, STOMP CONNECT chưa tới messaging pipeline hoặc chưa hoàn tất.
+An HTTP 403 on XHR POST **is not necessarily** a CONNECT CSRF mismatch. If the HTTP transport is rejected, STOMP CONNECT has not reached the messaging pipeline or has not completed.
 
-Trong DevTools hãy kiểm tra:
+In DevTools, check:
 
-- Transport SockJS thực tế đang được chọn.
-- HTTP method và URL `/ws/...`.
-- CORS preflight OPTIONS nếu có.
-- HTTP response status và body của transport.
-- Header Origin và cookie.
-- HTTP CSRF matcher trong SecurityFilterChain.
-- Có STOMP `CONNECT` frame/`CONNECTED` hoặc `ERROR` sau khi transport mở không.
+- Which SockJS transport is actually selected.
+- The HTTP method and `/ws/...` URL.
+- CORS OPTIONS preflight if any.
+- Transport HTTP response status and body.
+- Origin header and cookies.
+- HTTP CSRF matchers in SecurityFilterChain.
+- Whether a STOMP `CONNECT` frame/`CONNECTED` or `ERROR` appears after the transport opens.
 
-### 12.2. Nếu phải loại trừ CSRF HTTP cho SockJS transport
+### 12.2. If You Must Exempt SockJS Transports from HTTP CSRF
 
-Khi framework/transport yêu cầu, có thể cấu hình **ngoại lệ HTTP CSRF hẹp** cho các SockJS POST transport paths được kiểm chứng. Nhưng:
+When required by the framework/transport, you can configure a **narrow HTTP CSRF exception** for verified SockJS POST transport paths. However:
 
-- Không tắt toàn bộ `http.csrf` cho ứng dụng.
-- Không bỏ CSRF cho các REST POST/PUT nghiệp vụ.
-- Không coi mọi `/ws/**` là an toàn nếu cùng namespace đó chứa HTTP endpoints nghiệp vụ.
-- Không loại bỏ CONNECT CSRF ở messaging.
-- Test toàn bộ paths thật của SockJS transport, kể cả reverse-proxy rewrite.
-- Nếu có thể chỉ dùng native WebSocket cho những browser mục tiêu, cân nhắc tránh fallback không cần thiết.
+- Never disable `http.csrf` for the entire application.
+- Never drop CSRF for business REST POST/PUT endpoints.
+- Never treat all of `/ws/**` as safe if that namespace holds business HTTP endpoints.
+- Never remove CONNECT CSRF in messaging.
+- Test all real SockJS transport paths, including reverse-proxy rewrites.
+- If target browsers allow native WebSocket only, consider avoiding unnecessary fallbacks.
 
-Một matcher ví dụ dạng **chính sách khái niệm**, không dùng nguyên văn trước khi xác minh transport routes:
+Conceptual **policy** matcher example (do not use verbatim before verifying transport routes):
 
 ~~~text
 HTTP CSRF exception:
-  chỉ POST tới những SockJS transport URLs được framework tạo
-  và được nhận diện bằng request matcher chặt.
+  only POST to framework-generated SockJS transport URLs
+  matched by a tight request matcher.
 
-HTTP CSRF vẫn bắt buộc:
-  POST/PUT/PATCH/DELETE của REST API hoặc business endpoints.
+HTTP CSRF still mandatory:
+  POST/PUT/PATCH/DELETE of REST APIs or business endpoints.
 
 STOMP CONNECT CSRF:
-  vẫn xác minh native header trong inbound STOMP CONNECT.
+  still verifies native header in inbound STOMP CONNECT.
 ~~~
 
-### 12.3. Framing headers, CORS và iframe transports
+### 12.3. Framing Headers, CORS, and Iframe Transports
 
-Một số SockJS iframe-based transports cũ có thể bị `X-Frame-Options` hoặc CSP `frame-ancestors` hạn chế. XHR fallback chịu CORS; native WebSocket lại chịu Origin handshake policy riêng. Không nới lỏng toàn bộ security headers hay mở Origin wildcard để sửa một transport cũ nếu nó không thực sự cần cho sản phẩm.
+Some legacy iframe-based SockJS transports can be blocked by `X-Frame-Options` or CSP `frame-ancestors`. XHR fallbacks are subject to CORS; native WebSocket is subject to its own Origin handshake policy. Never relax all security headers or open a wildcard Origin just to fix a legacy transport unless it is truly required for the product.
 
-## 13. Authentication bằng bearer token tại CONNECT: không đánh đồng với CSRF
+## 13. Bearer Token Authentication at CONNECT: Do Not Equate with CSRF
 
-Một SPA có thể chỉ giữ access token trong JavaScript mà không có session cookie. Browser không cho đặt arbitrary HTTP `Authorization` header qua WebSocket constructor, nên một kiến trúc khác là gửi bearer token trong native STOMP `CONNECT`:
+An SPA may hold only an access token in JavaScript without a session cookie. Browsers disallow setting an arbitrary HTTP `Authorization` header via the WebSocket constructor, so an alternative architecture sends the bearer token in native STOMP `CONNECT`:
 
 ~~~text
 CONNECT
@@ -828,32 +828,32 @@ Authorization:Bearer <access-token>
 ^@
 ~~~
 
-**Header STOMP tự khai không tự xác thực.** Application cần `ChannelInterceptor` xác minh token và gắn `Authentication` vào message/session theo cơ chế chính thức.
+**Self-declared STOMP headers do not auto-authenticate.** The application needs a `ChannelInterceptor` to verify the token and bind `Authentication` to the message/session via the official mechanism.
 
-### 13.1. Hai mô hình cần chọn nhất quán
+### 13.1. Choose One Consistent Model
 
-| Mô hình | Principal từ đâu? | Chính sách HTTP handshake | CONNECT |
+| Model | Where Principal Comes From | HTTP Handshake Policy | CONNECT |
 | --- | --- | --- | --- |
-| **Session-based / HTTP inheritance** | Authenticated HTTP `GET /ws`, WebSocket session kế thừa | `/ws` yêu cầu authenticated | Token CSRF gắn với session và message security |
-| **Bearer trong STOMP CONNECT** | Token verifier trong messaging inbound interceptor | Có thể phải cho một phạm vi handshake hẹp đi qua trước khi biết principal | Bắt buộc xác thực token trước SEND/SUBSCRIBE; CSRF strategy cần đánh giá theo phiên bản/framework/threat model |
-| **Non-browser client đã authenticated ở HTTP** | HTTP credentials/mTLS/token được xác minh ở handshake | Yêu cầu HTTP auth | Messaging policy tùy mô hình; không mặc nhiên bỏ CONNECT security |
+| **Session-based / HTTP inheritance** | Authenticated HTTP `GET /ws`, inherited by WebSocket session | `/ws` requires authenticated | Session-bound CSRF token and message security |
+| **Bearer in STOMP CONNECT** | Token verifier in messaging inbound interceptor | May need to allow a narrow handshake scope before principal is known | Mandatory token verification before SEND/SUBSCRIBE; CSRF strategy evaluated per version/framework/threat model |
+| **HTTP-authenticated non-browser client** | HTTP credentials/mTLS/token verified at handshake | Requires HTTP auth | Model-dependent messaging policy; never drop CONNECT security implicitly |
 
-Nếu HTTP `/ws` bắt buộc authenticated nhưng token chỉ đến trong STOMP CONNECT, handshake sẽ bị từ chối **trước khi token được gửi**. Không phải lỗi của Spring; đó là thiết kế chưa nhất quán.
+If HTTP `/ws` mandates authenticated while tokens arrive only inside STOMP CONNECT, the handshake will be rejected **before the token is sent**. That is not a Spring bug; it is an inconsistent design.
 
-### 13.2. Interceptor xác thực CONNECT phải chạy đúng thứ tự
+### 13.2. CONNECT Authentication Interceptor Must Run in the Right Order
 
-Một custom `ChannelInterceptor` có thể:
+A custom `ChannelInterceptor` can:
 
-1. Chỉ bắt `StompCommand.CONNECT`.
-2. Đọc native `Authorization` header.
-3. Kiểm tra signature/issuer/audience/expiry/revocation/scopes của bearer token.
-4. Tạo `Authentication` đã được xác minh.
-5. Gọi `StompHeaderAccessor#setUser(authentication)`.
-6. Được đăng ký **trước** Spring Security authorization interceptors.
-7. Từ chối token thiếu/sai.
-8. Xử lý hết hạn/thu hồi token khi connection dài hạn.
+1. Catch only `StompCommand.CONNECT`.
+2. Read the native `Authorization` header.
+3. Verify signature/issuer/audience/expiry/revocation/scopes of the bearer token.
+4. Construct a verified `Authentication`.
+5. Call `StompHeaderAccessor#setUser(authentication)`.
+6. Be registered **before** Spring Security authorization interceptors.
+7. Reject missing/invalid tokens.
+8. Handle token expiry/revocation on long-lived connections.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ~~~java
 import org.springframework.messaging.Message;
@@ -897,23 +897,23 @@ class ConnectAuthenticationInterceptor implements ChannelInterceptor {
 }
 ~~~
 
-Đây là **skeleton**, chưa có `StompBearerVerifier` thực, cách đăng ký, thứ tự interceptors, error handling hoặc reconnect/revocation. Quan trọng nhất: **bearer CONNECT không tự tắt CSRF CONNECT mặc định của `@EnableWebSocketSecurity`**. Nếu chọn mô hình stateless-token chỉ cho non-browser hoặc SPA, cần xác định policy phù hợp theo Spring Security version, không nới bảo mật ngầm định.
+This is a **skeleton** missing a real `StompBearerVerifier`, registration, interceptor ordering, error handling, and reconnect/revocation. Crucially: **bearer CONNECT does not automatically turn off `@EnableWebSocketSecurity`'s default CONNECT CSRF**. If choosing a stateless-token model for non-browsers or SPAs only, define a policy fitting your Spring Security version rather than weakening security implicitly.
 
-### 13.3. CSRF threat model thay đổi nhưng không tự biến mất
+### 13.3. The CSRF Threat Model Changes Yet Does Not Vanish
 
-Nếu server **không sử dụng ambient browser credentials**, và mọi CONNECT đều bắt buộc một bearer token mà website lạ không thể lấy, nguy cơ CSWSH khác với session-cookie model. Tuy nhiên:
+If the server **uses no ambient browser credentials**, and every CONNECT requires a bearer token an unfamiliar website cannot obtain, the CSWSH risk differs from the session-cookie model. However:
 
-- Origin validation vẫn hữu ích để giới hạn browser website được phép.
-- XSS trong frontend chính thức vẫn có thể dùng token trong JavaScript.
-- Token phải được xác minh và bảo vệ khỏi logs/leaks.
-- Với `@EnableWebSocketSecurity`, yêu cầu CSRF CONNECT có thể vẫn đang bật; không thể chỉ giả định “dùng JWT thì không cần gửi CSRF header”.
-- Thay đổi/chấm dứt kiểm tra CSRF cần có đánh giá bảo mật và cách cấu hình được framework hỗ trợ rõ ràng.
+- Origin validation remains helpful to restrict allowed browser websites.
+- XSS inside the official frontend can still access tokens in JavaScript.
+- Tokens must be verified and protected from logs/leaks.
+- With `@EnableWebSocketSecurity`, CONNECT CSRF checks may still be active; you cannot simply assume “using JWT means no CSRF header is needed.”
+- Changing/disabling CSRF checks requires a security review and explicit framework-supported configuration.
 
-## 14. Phân quyền SEND/SUBSCRIBE và object ownership sau CONNECT
+## 14. SEND/SUBSCRIBE Authorization and Object Ownership After CONNECT
 
-### 14.1. Ví dụ handler sử dụng principal
+### 14.1. Example Handler Using the Principal
 
-Khi STOMP CONNECTED, Alice gửi:
+Once STOMP CONNECTED, Alice sends:
 
 ~~~text
 SEND
@@ -924,7 +924,7 @@ content-type:application/json
 ^@
 ~~~
 
-Server dùng `Principal` đã được xác thực, không tin trường `userId` trong payload:
+The server uses the authenticated `Principal`, ignoring any `userId` field in the payload:
 
 ~~~java
 import java.security.Principal;
@@ -938,7 +938,7 @@ record OrderLookup(long orderId) {}
 record OrderResult(long orderId, String status) {}
 
 interface OrderService {
-    // Kiểm tra principal có quyền đối với orderId/tenant.
+    // Check principal has permission for orderId/tenant.
     OrderResult findVisible(String username, long orderId);
 }
 
@@ -971,37 +971,37 @@ class OrderRealtimeController {
 }
 ~~~
 
-`OrderService` là giao diện minh họa; implementation phải kiểm tra ownership/tenant/role thật. Dù CONNECT có CSRF token đúng, Alice không được đọc order của Bob. **CSRF ≠ authorization.**
+`OrderService` is an illustrative interface; implementations must enforce real ownership/tenant/role checks. Even with a valid CSRF token on CONNECT, Alice must not read Bob's order. **CSRF ≠ authorization.**
 
-### 14.2. SUBSCRIBE cũng là bề mặt nhạy cảm
+### 14.2. SUBSCRIBE Is Also a Sensitive Surface
 
-Nếu Alice được `SUBSCRIBE /topic/orders/2002` chỉ vì authenticated, cô có thể nhận dữ liệu Bob. Quyền phải được kiểm tra khi subscription tạo và/hoặc trước khi server phát dữ liệu, tùy kiến trúc.
+If Alice can `SUBSCRIBE /topic/orders/2002` solely because she is authenticated, she can receive Bob's data. Permissions must be checked when the subscription is created and/or before the server broadcasts data, depending on architecture.
 
-Không dùng rule rộng:
+Do not use broad rules:
 
 ~~~java
-// Rủi ro nếu mỗi topic là dữ liệu riêng tư:
+// Risky if each topic holds private data:
 messages.simpSubscribeDestMatchers("/topic/orders/**")
     .authenticated();
 ~~~
 
-Ưu tiên user destinations hoặc custom AuthorizationManager cho topic theo object/tenant. **Spring Security Messaging bảo vệ inbound**, không tự bảo đảm mọi outbound message chỉ đến đúng người nếu server routing sai.
+Prefer user destinations or a custom AuthorizationManager for per-object/tenant topics. **Spring Security Messaging protects inbound**, and does not automatically ensure outbound messages go only to the right person if server routing is wrong.
 
-## 15. WebFlux native WebSocket: không có STOMP CONNECT mặc định
+## 15. WebFlux Native WebSocket: No Default STOMP CONNECT
 
-Đây là chỗ dễ sao chép cấu hình sai giữa Servlet và Reactive.
+This is where configurations are easily mis-copied between Servlet and Reactive.
 
-Spring WebFlux có `WebSocketHandler`/`WebSocketSession` để xử lý text/binary frames. Một ứng dụng dùng native WebFlux WebSocket **không tự có** STOMP broker, `@EnableWebSocketMessageBroker` hoặc CONNECT CSRF interceptor của Spring Security Messaging Servlet.
+Spring WebFlux provides `WebSocketHandler`/`WebSocketSession` to process text/binary frames. An app using native WebFlux WebSocket **does not automatically include** a STOMP broker, `@EnableWebSocketMessageBroker`, or Servlet Spring Security Messaging's CONNECT CSRF interceptor.
 
-Nếu hệ thống WebFlux native dùng session cookie, cần tự thiết kế bảo vệ tương đương theo threat model:
+If a native WebFlux system uses session cookies, design equivalent protections matching the threat model:
 
-- Authentication tại HTTP handshake bằng `ServerHttpSecurity`.
-- Origin validation chặt.
-- Khi cần, token hoặc ràng buộc phiên ở handshake/first application message theo protocol đã chọn.
-- Per-message authorization và ownership checks.
-- Connection/session revocation và rate limits.
+- Authentication at the HTTP handshake via `ServerHttpSecurity`.
+- Strict Origin validation.
+- When needed, tokens or session binding at handshake/first application message per the chosen protocol.
+- Per-message authorization and ownership checks.
+- Connection/session revocation and rate limits.
 
-### 15.1. ServerHttpSecurity bảo vệ handshake
+### 15.1. ServerHttpSecurity Protects the Handshake
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -1023,9 +1023,9 @@ class ReactiveHandshakeConfiguration {
 }
 ~~~
 
-Code này chỉ yêu cầu principal ở HTTP handshake; nó **không tự kiểm tra Origin hoặc từng WebSocket frame**.
+This code only requires a principal on the HTTP handshake; it **does not automatically validate Origin or individual WebSocket frames**.
 
-### 15.2. Một Origin guard ở WebFlux
+### 15.2. An Origin Guard in WebFlux
 
 ~~~java
 import java.util.Set;
@@ -1067,9 +1067,9 @@ class ReactiveWebSocketOriginConfiguration {
 }
 ~~~
 
-Guard này minh họa policy **chỉ phục vụ browser** nên cố ý từ chối Origin vắng mặt. Với non-browser clients hợp lệ, thiết kế riêng authentication và Origin policy, không chỉ bỏ kiểm tra. Ứng dụng thật cần xét proxy path rewrite, request upgrade detection và thứ tự filters.
+This guard illustrates a **browser-only** policy, deliberately rejecting missing Origin. For valid non-browser clients, design separate authentication and Origin policies rather than dropping checks. Real apps must consider proxy path rewriting, upgrade request detection, and filter ordering.
 
-### 15.3. Handler kiểm tra từng message
+### 15.3. Handler Checking Each Message
 
 ~~~java
 import java.security.Principal;
@@ -1079,7 +1079,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.reactive.socket.WebSocketHandler;
 
 interface RealtimeCommandService {
-    // Kiểm tra loại lệnh, payload, principal, object/tenant ACL.
+    // Validate command type, payload, principal, object/tenant ACL.
     Mono<Void> validateAuthorizeAndHandle(
         Principal principal, String payload
     );
@@ -1104,80 +1104,80 @@ class SecureReactiveSocketHandler {
 }
 ~~~
 
-Ví dụ là skeleton chưa gồm handler mapping, sending/backpressure hoặc token-check cho first message. **Không gọi một JSON message là STOMP CONNECT** nếu application không hề dùng STOMP. Với WebFlux native, authorization per-message là việc của handler/service hoặc một security pipeline được triển khai riêng.
+The example is a skeleton lacking handler mapping, sending/backpressure, or first-message token checks. **Never call a JSON message STOMP CONNECT** if the application does not use STOMP. With native WebFlux, per-message authorization is the responsibility of the handler/service or a custom-built security pipeline.
 
-## 16. Ma trận kiểm thử CONNECT CSRF
+## 16. CONNECT CSRF Test Matrix
 
-Một bộ test nên tách ba điều kiện: **HTTP handshake/Origin**, **STOMP CONNECT token**, **message authorization**.
+A test suite should separate three conditions: **HTTP handshake/Origin**, **STOMP CONNECT token**, and **message authorization**.
 
 ### 16.1. Handshake
 
-| Mã | HTTP/WebSocket request | Kỳ vọng |
+| Code | HTTP/WebSocket Request | Expectation |
 | --- | --- | --- |
-| H1 | Origin app + session Alice hợp lệ | HTTP handshake được phép theo policy |
-| H2 | Origin lạ + session Alice hợp lệ | Bị Origin policy từ chối |
-| H3 | Origin app + không có session | HTTP authentication từ chối nếu `/ws` yêu cầu login |
-| H4 | Origin app + session hết hạn | Không được xem là authenticated |
-| H5 | Client ngoài browser giả Origin app, không auth | Không vượt qua HTTP authentication |
+| H1 | App Origin + valid Alice session | HTTP handshake allowed per policy |
+| H2 | Unfamiliar Origin + valid Alice session | Rejected by Origin policy |
+| H3 | App Origin + no session | HTTP authentication rejects if `/ws` requires login |
+| H4 | App Origin + expired session | Not treated as authenticated |
+| H5 | Non-browser client spoofing app Origin, no auth | Cannot bypass HTTP authentication |
 
-**Để chứng minh H2 là Origin check**, thử với session hợp lệ. Một 401 do thiếu cookie chưa xác nhận allowlist đã hoạt động.
+**To prove H2 is an Origin check**, test with a valid session. A 401 due to a missing cookie does not verify the allowlist works.
 
 ### 16.2. STOMP CONNECT
 
-| Mã | Principal từ HTTP | Native CSRF header | Kỳ vọng |
+| Code | Principal from HTTP | Native CSRF Header | Expectation |
 | --- | --- | --- | --- |
-| C1 | Alice | Token đúng session, đúng header name | CONNECTED |
-| C2 | Alice | Không có token | CONNECT bị từ chối |
-| C3 | Alice | Token ngẫu nhiên/sai | CONNECT bị từ chối |
-| C4 | Alice | Token lấy từ session khác (Bob) | Bị từ chối với repository gắn session đúng |
-| C5 | Alice | Token cũ sau khi session được đổi/rotate | Bị từ chối khi expected token đã thay đổi |
-| C6 | Alice | Token đúng nhưng không có quyền ở SEND sau đó | CONNECT có thể hợp lệ; SEND bị từ chối |
-| C7 | Không có authenticated principal trong mô hình bắt buộc HTTP login | Token có vẻ đúng | Không coi token là authentication thay principal |
-| C8 | Token gửi trên HTTP request khác nhưng không có trong STOMP CONNECT | Missing native header | CONNECT bị từ chối |
-| C9 | Đúng token nhưng client khai `login:admin` | Native header tự khai | Không tự cấp role ADMIN |
-| C10 | Reconnect sau logout/login mà dùng token phiên cũ | Token không thuộc phiên mới | Không CONNECTED nếu expected token khác |
+| C1 | Alice | Token matching session, right header name | CONNECTED |
+| C2 | Alice | Missing token | CONNECT rejected |
+| C3 | Alice | Random/wrong token | CONNECT rejected |
+| C4 | Alice | Token taken from another session (Bob) | Rejected under proper session-bound token repository |
+| C5 | Alice | Old token after session changed/rotated | Rejected once expected token changed |
+| C6 | Alice | Valid token yet lacking permission for subsequent SEND | CONNECT may succeed; SEND rejected |
+| C7 | No authenticated principal in HTTP-login-required model | Plausible-looking token | Never treat token as authentication replacing principal |
+| C8 | Token sent on another HTTP request yet absent from STOMP CONNECT | Missing native header | CONNECT rejected |
+| C9 | Valid token yet client declares `login:admin` | Self-declared native header | Does not automatically grant role ADMIN |
+| C10 | Reconnect after logout/login using old session's token | Token does not belong to new session | Not CONNECTED if expected token differs |
 
-### 16.3. Sau CONNECT
+### 16.3. After CONNECT
 
-| Mã | Message | Kỳ vọng |
+| Code | Message | Expectation |
 | --- | --- | --- |
-| M1 | SEND `/app/orders.lookup` với order Alice | Được xử lý nếu principal có role và quyền |
-| M2 | SEND thẳng `/topic/public` | Bị message authorization từ chối |
-| M3 | SUBSCRIBE `/topic/admin` khi chỉ role USER | Bị từ chối |
-| M4 | SEND lookup order Bob với Alice | Service từ chối, không phát dữ liệu Bob |
-| M5 | Logout/role revocation nhưng socket cũ tồn tại | Không tiếp tục thực hiện/nhận dữ liệu trái quyền |
+| M1 | SEND `/app/orders.lookup` with Alice's order | Processed if principal has role and permission |
+| M2 | Direct SEND `/topic/public` | Rejected by message authorization |
+| M3 | SUBSCRIBE `/topic/admin` with role USER only | Rejected |
+| M4 | SEND lookup Bob's order as Alice | Service rejects, no Bob data broadcast |
+| M5 | Logout/role revocation while old socket stays open | Stops executing/receiving unauthorized data |
 
-Nếu chỉ kiểm tra CONNECTED mà không có M2–M5, bài test chưa chứng minh các lớp phòng vệ của realtime application.
+Checking only CONNECTED without M2–M5 leaves the realtime application's defense layers unproven.
 
-## 17. Chiến lược kiểm thử tích hợp thực tế
+## 17. Practical Integration Testing Strategy
 
-### 17.1. MockMvc kiểm tra endpoint cấp token
+### 17.1. MockMvc Checks the Token-Issuing Endpoint
 
-Trong Servlet, `MockMvc` có thể kiểm tra `GET /api/csrf` có authenticated access, trả JSON `headerName`/`token` và `Cache-Control` phù hợp. Nhưng **MockMvc không mô phỏng đầy đủ WebSocket Upgrade và STOMP CONNECT**.
+In Servlet, `MockMvc` can verify `GET /api/csrf` enforces authenticated access, returns `headerName`/`token` JSON, and sets appropriate `Cache-Control`. However, **MockMvc does not fully simulate WebSocket Upgrade and STOMP CONNECT**.
 
-Các assertions nên có:
+Assertions should include:
 
 ~~~text
-Given user alice đã authenticated qua HTTP:
+Given user alice is authenticated via HTTP:
   GET /api/csrf
 Then:
   HTTP 200
-  JSON có headerName và token không rỗng
-  Cache-Control: no-store (hoặc policy tương đương)
-  CORS chỉ cho Origin app khi cross-origin
+  JSON has non-empty headerName and token
+  Cache-Control: no-store (or equivalent policy)
+  CORS allows app Origin only when cross-origin
 
-Given request không authenticated:
+Given unauthenticated request:
   GET /api/csrf
 Then:
-  Bị authentication entry point từ chối theo chính sách
-  (401, redirect login... tùy cấu hình)
+  Rejected by authentication entry point per policy
+  (401, login redirect, etc. depending on configuration)
 ~~~
 
-Không đưa token thực vào ảnh chụp/CI logs khi test.
+Never expose real tokens in screenshots/CI logs during testing.
 
-### 17.2. WebSocketStompClient kiểm tra CONNECT thật
+### 17.2. WebSocketStompClient Tests Real CONNECT
 
-Trong tích hợp Spring WebSocket/STOMP Servlet, có thể dùng `WebSocketStompClient` cùng `StandardWebSocketClient`:
+In Spring WebSocket/STOMP Servlet integration tests, `WebSocketStompClient` can be used with `StandardWebSocketClient`:
 
 ~~~java
 import org.springframework.http.HttpHeaders;
@@ -1186,7 +1186,7 @@ import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
-// Skeleton để minh họa test setup (chưa phải một test hoàn chỉnh):
+// Skeleton illustrating test setup (not a complete test):
 WebSocketStompClient client = new WebSocketStompClient(
     new StandardWebSocketClient()
 );
@@ -1202,237 +1202,237 @@ StompHeaders connectHeaders = new StompHeaders();
 connectHeaders.add(csrfHeaderName, validCsrfToken);
 
 // client.connectAsync(uri, handshakeHeaders, connectHeaders, handler);
-// Sau đó chờ CONNECTED/ERROR/close và assert trong timeout.
+// Then await CONNECTED/ERROR/close and assert within timeout.
 ~~~
 
-`validTestSessionCookie`/`validCsrfToken` phải được test setup lấy từ **cùng session**. Skeleton chưa có test server, bean configuration, STOMP session handler, asynchronous assertions hay protocol message converter. API client cần đối chiếu phiên bản Spring hiện có.
+`validTestSessionCookie`/`validCsrfToken` must be obtained by test setup from the **same session**. The skeleton omits the test server, bean configuration, STOMP session handler, asynchronous assertions, and protocol message converter. Check client APIs against your current Spring version.
 
-### 17.3. Kịch bản kiểm thử end-to-end
+### 17.3. End-to-End Test Scenario
 
 ~~~text
 Setup:
-  - Test server chạy random port.
-  - HTTP login user Alice, lưu session cookie.
-  - GET /api/csrf với cookie Alice, lấy token và header name.
-  - Spring endpoint /ws yêu cầu authenticated, chỉ cho Origin app.
-  - @EnableWebSocketSecurity bật CONNECT CSRF + message ACL.
+  - Test server running on a random port.
+  - HTTP login as user Alice, save session cookie.
+  - GET /api/csrf with Alice's cookie, retrieve token and header name.
+  - Spring /ws endpoint requires authenticated, allows app Origin only.
+  - @EnableWebSocketSecurity enables CONNECT CSRF + message ACL.
 
 Positive:
-  1) HTTP handshake Origin app + cookie Alice.
-  2) STOMP CONNECT có native CSRF token Alice.
-  3) Chờ CONNECTED.
+  1) HTTP handshake app Origin + Alice cookie.
+  2) STOMP CONNECT has Alice's native CSRF token.
+  3) Await CONNECTED.
   4) SUBSCRIBE /user/queue/order-results.
-  5) SEND /app/orders.lookup với order Alice được sở hữu.
-  6) Assert có phản hồi đúng Alice.
+  5) SEND /app/orders.lookup with Alice-owned order.
+  6) Assert response reaches Alice accurately.
 
 Negative:
-  A) Kết nối giống hệt nhưng bỏ CSRF native header.
-  B) Đổi token thành một chuỗi sai.
-  C) Gửi token từ session Bob.
-  D) Reconnect với token cũ sau khi đổi session.
-  E) CONNECT đúng rồi SEND trực tiếp /topic/public.
-  F) CONNECT đúng rồi SUBSCRIBE /topic/admin.
-  G) CONNECT đúng nhưng Alice yêu cầu order của Bob.
-  H) Origin evil + cookie Alice bị handshake chặn.
+  A) Identical connection omitting CSRF native header.
+  B) Replace token with wrong string.
+  C) Send token from Bob's session.
+  D) Reconnect with old token after session rotation.
+  E) Valid CONNECT then direct SEND /topic/public.
+  F) Valid CONNECT then SUBSCRIBE /topic/admin.
+  G) Valid CONNECT yet Alice requests Bob's order.
+  H) Evil Origin + Alice cookie blocked at handshake.
 
 Assertions:
-  - A–D không nhận CONNECTED; không xử lý business messages.
-  - E–G không phát dữ liệu trái quyền; không có side effect.
-  - H không mở transport.
+  - A–D never receive CONNECTED; no business messages processed.
+  - E–G never broadcast unauthorized data; no side effects.
+  - H never opens transport.
 ~~~
 
-Vì xử lý bất đồng bộ, phải quản lý timeout, `ERROR` frame, connection close, và kiểm tra message **không** được phát. Đừng dùng một HTTP `101` để kết luận các negative cases đã pass.
+Because processing is asynchronous, manage timeouts, `ERROR` frames, connection closes, and verify messages are **not** broadcast. Never use an HTTP `101` to conclude negative cases passed.
 
-### 17.4. Thử trong browser DevTools
+### 17.4. Testing in Browser DevTools
 
-Với frontend thử nghiệm:
+With a test frontend:
 
-1. Network → xem HTTP `GET /api/csrf` và response CORS, status, cookie.
-2. Network → WS → xem request `GET /ws`, header `Origin`, Cookie và HTTP status.
-3. Frames/Messages → tìm STOMP `CONNECT` và native `X-CSRF-TOKEN`.
-4. Xác nhận có `CONNECTED` khi token đúng; `ERROR`/close khi token sai.
-5. Gửi SEND/SUBSCRIBE đúng và sai policy.
-6. Test logout và reconnect.
-7. Nếu SockJS fallback, xem HTTP `/ws/info` và các XHR POST/OPTIONS riêng.
+1. Network → inspect HTTP `GET /api/csrf` and response CORS, status, cookies.
+2. Network → WS → inspect `GET /ws` request, `Origin` header, Cookie, and HTTP status.
+3. Frames/Messages → locate STOMP `CONNECT` and native `X-CSRF-TOKEN`.
+4. Confirm `CONNECTED` when token is right; `ERROR`/close when wrong.
+5. Send allowed and disallowed SEND/SUBSCRIBE frames.
+6. Test logout and reconnect.
+7. If SockJS fallback is used, inspect HTTP `/ws/info` and XHR POST/OPTIONS separately.
 
-Không dùng session/token thật của người dùng production. Khi chụp hình/thu thập traces, hãy che token và cookie.
+Never use real production user sessions/tokens. When taking screenshots or collecting traces, redact tokens and cookies.
 
-## 18. Bảng chẩn đoán lỗi phổ biến
+## 18. Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cần kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| HTTP handshake 401/302 | Không có session, cookie bị browser chặn, auth chain sai | Cookie, SameSite/Domain/Path, SecurityFilterChain |
-| HTTP handshake 403 từ website lạ | Origin policy từ chối | `setAllowedOrigins` và Origin thực |
-| Browser báo `connect-src` | CSP chặn trước khi gửi request | CSP frontend, đích `wss://` |
-| HTTP 101 nhưng không CONNECTED | CONNECT CSRF, principal hoặc protocol/frames | Native STOMP header và server messaging logs |
-| Token trong HTTP GET được trả nhưng CONNECT vẫn thiếu | Client không truyền qua `connectHeaders` | Kiểm tra STOMP frame thực |
-| CONNECT header là `X-CSRF-TOKEN` nhưng server đòi header khác | Custom `CsrfTokenRepository` | Dùng `csrf.getHeaderName()` từ response |
-| Token đúng dạng nhưng vẫn mismatch | Sai session, masked/deferred token handler, token rotation | So repository/request handler và cookie, test same-session |
-| CONNECT thành công lần đầu, reconnect liên tục thất bại | Session/token thay đổi nhưng client reuse token cũ | Refresh token trong beforeConnect |
-| Browser có cookie nhưng server không nhận user | Cookie sai domain/path, backend session store khác, proxy | HTTP authentication principal và Spring Session |
-| Lấy token trả 401 hoặc redirect | Chưa login, cookie không gửi | Authentication và CORS HTTP `/api/csrf` |
-| Fetch `/api/csrf` lỗi CORS | Origin/credentials HTTP CORS sai | ACAO cụ thể, ACAC, `Vary: Origin` |
-| Native WS 101 nhưng frontend bị CORS error trên token fetch | Hai cơ chế khác nhau | CORS ở GET token, Origin guard ở WS |
-| STOMP CONNECT từ non-browser bị từ chối | Thiếu token/CSRF CONNECT đúng policy | Phân biệt với HTTP Origin/auth |
-| SockJS XHR POST 403 trước CONNECT | HTTP CSRF transport hoặc gateway | XHR transport path, HTTP filter, CORS |
-| Tắt CSRF HTTP nhưng CONNECT vẫn bị từ chối | CONNECT được kiểm ở Messaging | Đừng vô hiệu hóa toàn hệ thống; cấp đúng STOMP token |
-| STOMP CONNECTED nhưng SEND trả lỗi | Destination/role hoặc business authorization | `AuthorizationManager<Message<?>>` và handler/service |
-| User nhận dữ liệu người khác | ACL subscription/outbound routing yếu | Kiểm tra object/tenant trước phát |
-| Sau logout socket cũ còn nhận message | Chưa thu hồi connection/subscriptions | Session lifecycle và revalidation |
-| Gateway thêm ACAO trùng ở SockJS XHR | Chồng CORS policies | Quy định một nơi phát chính sách phù hợp |
-| Nhiều nodes gây mismatch token | Session store/affinity không đồng nhất | Spring Session/shared store, LB routing |
-| Client khai `login:admin` nhưng không được auth | Native STOMP login không phải application auth mặc định | Principal HTTP hoặc verifier ở CONNECT |
-| Debug logs lộ token | Logging raw STOMP frames/headers | Redact token/cookie/Authorization |
-| WebFlux native không có CONNECT CSRF | Không có STOMP broker protocol | Thiết kế Origin/first-message auth riêng |
+| HTTP handshake 401/302 | No session, cookie blocked by browser, wrong auth chain | Cookies, SameSite/Domain/Path, SecurityFilterChain |
+| HTTP handshake 403 from unfamiliar site | Origin policy rejects | `setAllowedOrigins` and actual Origin |
+| Browser reports `connect-src` | CSP blocks before sending request | Frontend CSP, `wss://` target |
+| HTTP 101 yet not CONNECTED | CONNECT CSRF, principal, or protocol/frames | Native STOMP headers and server messaging logs |
+| Token returned on HTTP GET yet CONNECT still misses it | Client didn't pass via `connectHeaders` | Inspect actual STOMP frame |
+| CONNECT header is `X-CSRF-TOKEN` yet server expects another name | Custom `CsrfTokenRepository` | Use `csrf.getHeaderName()` from response |
+| Token well-formed yet still mismatches | Wrong session, masked/deferred token handler, token rotation | Compare repository/request handler and cookie; test same-session |
+| First CONNECT succeeds, repeated reconnects fail | Session/token rotated while client reuses old token | Refresh token in beforeConnect |
+| Browser has cookie yet server sees no user | Wrong cookie domain/path, different backend session store, proxy | HTTP auth principal and Spring Session |
+| Token fetch returns 401 or redirect | Not logged in, cookie not sent | Authentication and HTTP `/api/csrf` CORS |
+| Fetch `/api/csrf` fails CORS | Wrong HTTP CORS Origin/credentials | Specific ACAO, ACAC, `Vary: Origin` |
+| Native WS 101 yet frontend hits CORS error fetching token | Two different mechanisms | CORS on GET token, Origin guard on WS |
+| STOMP CONNECT from non-browser rejected | Missing CONNECT CSRF/token per policy | Distinguish from HTTP Origin/auth |
+| SockJS XHR POST 403 before CONNECT | Transport HTTP CSRF or gateway | XHR transport path, HTTP filter, CORS |
+| Disabled HTTP CSRF yet CONNECT still rejected | CONNECT is checked in Messaging | Never disable system-wide; issue right STOMP token |
+| STOMP CONNECTED yet SEND returns error | Destination/role or business authorization | `AuthorizationManager<Message<?>>` and handler/service |
+| User receives another user's data | Weak subscription ACL/outbound routing | Check object/tenant before broadcast |
+| Old socket still receives messages after logout | Connection/subscriptions not revoked | Session lifecycle and revalidation |
+| Gateway adds duplicate ACAO on SockJS XHR | Overlapping CORS policies | Designate a single policy emission point |
+| Multiple nodes cause token mismatch | Inconsistent session store/affinity | Spring Session/shared store, LB routing |
+| Client sends `login:admin` yet stays unauthenticated | Native STOMP login is not default app auth | HTTP principal or CONNECT verifier |
+| Debug logs leak token | Logging raw STOMP frames/headers | Redact tokens/cookies/Authorization |
+| Native WebFlux lacks CONNECT CSRF | No STOMP broker protocol | Design dedicated Origin/first-message auth |
 
-### 18.1. Chẩn đoán theo trạng thái kết nối
+### 18.1. Troubleshooting by Connection State
 
 ~~~mermaid
 flowchart TD
-    A["Không kết nối realtime"] --> B{"Có HTTP handshake thành công?"}
-    B -- "Không" --> C["TLS/CSP/Origin/Cookie/HTTP authentication"]
-    B -- "Có" --> D{"Nhận STOMP CONNECTED?"}
-    D -- "Không" --> E["Native CSRF header, session, @EnableWebSocketSecurity, interceptor order"]
-    D -- "Có" --> F{"SEND/SUBSCRIBE được phép?"}
-    F -- "Không" --> G["Message matcher, role/destination, business ACL"]
-    F -- "Có nhưng sai dữ liệu" --> H["Object/tenant ownership, outbound routing, lifecycle"]
+    A["No realtime connection"] --> B{"Did HTTP handshake succeed?"}
+    B -- "No" --> C["TLS/CSP/Origin/Cookie/HTTP authentication"]
+    B -- "Yes" --> D{"Received STOMP CONNECTED?"}
+    D -- "No" --> E["Native CSRF header, session, @EnableWebSocketSecurity, interceptor order"]
+    D -- "Yes" --> F{"Are SEND/SUBSCRIBE allowed?"}
+    F -- "No" --> G["Message matcher, role/destination, business ACL"]
+    F -- "Yes yet wrong data" --> H["Object/tenant ownership, outbound routing, lifecycle"]
 ~~~
 
-Đừng điều chỉnh HTTP `CorsFilter` khi nguyên nhân là STOMP CONNECT thiếu token. Đừng nới CSRF CONNECT khi nguyên nhân là client chưa có session cookie.
+Never tweak HTTP `CorsFilter` when the root cause is STOMP CONNECT missing a token. Never loosen CONNECT CSRF when the root cause is a client lacking a session cookie.
 
-## 19. Vận hành production: token, session, proxy và giới hạn tài nguyên
+## 19. Production Operations: Tokens, Sessions, Proxies, and Resource Limits
 
-### 19.1. Quản lý token và log an toàn
+### 19.1. Safe Token Management and Logging
 
-- Giữ CSRF token trong bộ nhớ frontend cần thiết, không đưa vào URL hoặc lưu lâu dài không cần.
-- Tránh log raw STOMP CONNECT frames, `Authorization`, `X-CSRF-TOKEN` hay session cookies.
-- Dùng HTTPS cho endpoint cấp token và WSS cho WebSocket qua TLS.
-- Không cache response chứa token trên shared CDN hoặc public proxy.
-- Với multi-node, token repository và session store phải nhất quán; hoặc thiết kế sticky sessions phù hợp.
-- Có cơ chế theo dõi lỗi CONNECT theo **loại lỗi**, không cần ghi token thực.
+- Keep the CSRF token in frontend memory only as needed; never put it in URLs or persist unnecessarily.
+- Avoid logging raw STOMP CONNECT frames, `Authorization`, `X-CSRF-TOKEN`, or session cookies.
+- Use HTTPS for token-issuing endpoints and WSS for WebSocket over TLS.
+- Never cache responses containing tokens on shared CDNs or public proxies.
+- In multi-node setups, token repositories and session stores must be consistent, or configure sticky sessions appropriately.
+- Track CONNECT error rates by **error category**, without logging actual tokens.
 
-### 19.2. Kết nối dài hạn và quyền thay đổi
+### 19.2. Long-Lived Connections and Changing Permissions
 
-CSRF CONNECT chỉ kiểm tra tại thời điểm client kết nối STOMP. Sau CONNECT, socket có thể tồn tại lâu:
+CONNECT CSRF only checks when the client connects to STOMP. After CONNECT, a socket can persist for a long time:
 
-- User logout hoặc session bị invalidate.
-- Token access hết hạn.
-- Role/tenant membership thay đổi.
-- User bị khóa hoặc bị thu hồi quyền đối tượng.
-- Subscription vẫn còn tồn tại sau khi user không còn được phép.
+- User logs out or session is invalidated.
+- Access token expires.
+- Role/tenant membership changes.
+- User is locked or object permission is revoked.
+- Subscriptions remain active after the user loses authorization.
 
-Cần chiến lược đóng connection, hủy subscription, revalidate quyền khi SEND/SUBSCRIBE và khi phát message nhạy cảm. **Token CSRF đúng lúc CONNECT không cấp quyền vĩnh viễn cho mọi message về sau.**
+You need strategies to close connections, cancel subscriptions, and revalidate permissions on SEND/SUBSCRIBE and when broadcasting sensitive messages. **A valid CSRF token at CONNECT does not grant perpetual permission for all subsequent messages.**
 
-### 19.3. Quotas và xử lý lạm dụng
+### 19.3. Quotas and Abuse Mitigation
 
-Bổ sung giới hạn:
+Add limits:
 
-- Số WebSocket connections đồng thời mỗi user/IP.
-- Kích thước STOMP frame/payload.
-- Số subscription mỗi session.
-- Tốc độ SEND/CONNECT/reconnect.
-- Heartbeat, inactivity timeout và send buffers.
-- Giới hạn broker fan-out.
-- Kiểm soát thông báo lỗi để không lộ chi tiết phiên/token.
+- Concurrent WebSocket connections per user/IP.
+- STOMP frame/payload size.
+- Subscriptions per session.
+- SEND/CONNECT/reconnect rates.
+- Heartbeats, inactivity timeouts, and send buffers.
+- Broker fan-out limits.
+- Controlled error messages that do not leak session/token details.
 
-Đây là những kiểm soát **ngoài CSRF**, nhưng cần thiết cho hệ thống realtime production.
+These are controls **beyond CSRF**, yet essential for production realtime systems.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] Nắm được HTTP handshake và STOMP CONNECT là hai bước khác nhau.
-- [ ] `@EnableWebSocketSecurity` đang áp dụng cho đúng Spring STOMP Messaging stack/phiên bản.
-- [ ] Origin allowlist của WebSocket endpoint chỉ cho frontend tin cậy, không dùng wildcard với session riêng tùy tiện.
-- [ ] HTTP `/ws` bảo vệ authentication theo đúng kiến trúc.
-- [ ] HTTP `/api/csrf` do ứng dụng triển khai và chỉ cho user/frontend hợp lệ lấy token.
-- [ ] Endpoint cấp token trả `headerName` và `token` đúng theo `CsrfTokenRepository`/handler của ứng dụng.
-- [ ] Response token có cache policy an toàn và không bị log.
-- [ ] HTTP CORS cho `/api/csrf` được cấu hình riêng với ACAO origin cụ thể khi có credentials.
-- [ ] STOMP client gửi token trong **native CONNECT header**, không ở URL hoặc tưởng là HTTP GET header.
-- [ ] CONNECT thiếu token, sai token, token phiên khác đều bị từ chối khi policy yêu cầu.
-- [ ] CONNECT hợp lệ đi với principal đã được xác thực; không dùng token CSRF thay identity.
-- [ ] Khi reconnect/login/logout/token rotation, client lấy token phù hợp với phiên hiện tại.
-- [ ] Inbound SEND/SUBSCRIBE được phân quyền deny-by-default và không cho SEND trực tiếp vào broker destinations.
-- [ ] Service kiểm tra object/tenant ACL trước khi trả dữ liệu, không tin userId trong payload.
-- [ ] User destinations và outbound routing không phát dữ liệu trái quyền.
-- [ ] SockJS XHR fallback, nếu sử dụng, được kiểm tra **HTTP CSRF/CORS** riêng với **CONNECT CSRF**.
-- [ ] Không tắt HTTP CSRF cho toàn ứng dụng chỉ để SockJS transport hoạt động.
-- [ ] Browser cookie `Secure`/`HttpOnly`/`SameSite`/Domain/Path phù hợp.
-- [ ] CSP `connect-src`, TLS/HSTS và HTTP firewall không bị nới lỏng để che lỗi CSRF.
-- [ ] Multi-node session/token repository và broker routing được kiểm thử.
-- [ ] WebFlux native WebSocket không bị nhầm với STOMP CONNECT security của Servlet.
-- [ ] Có test end-to-end xác minh **không nhận CONNECTED, không data leak và không side effect** khi bị từ chối.
-- [ ] Logs/metrics không chứa token/session IDs và có tỷ lệ lỗi CONNECT/reconnect để cảnh báo.
+- [ ] Understand HTTP handshake and STOMP CONNECT are two separate steps.
+- [ ] `@EnableWebSocketSecurity` applies to the right Spring STOMP Messaging stack/version.
+- [ ] WebSocket endpoint Origin allowlist includes trusted frontends only; no careless wildcards with private sessions.
+- [ ] HTTP `/ws` enforces authentication matching the architecture.
+- [ ] HTTP `/api/csrf` is implemented by the app and restricts token retrieval to valid users/frontends.
+- [ ] Token endpoint returns `headerName` and `token` matching the app's `CsrfTokenRepository`/handler.
+- [ ] Token response has a safe cache policy and is never logged.
+- [ ] HTTP CORS for `/api/csrf` is configured separately with an explicit ACAO origin when credentialed.
+- [ ] STOMP client sends token in a **native CONNECT header**, not in the URL or mistaken for an HTTP GET header.
+- [ ] CONNECT with missing token, wrong token, or another session's token is rejected when policy requires it.
+- [ ] Valid CONNECT pairs with an authenticated principal; never treat a CSRF token as identity.
+- [ ] On reconnect/login/logout/token rotation, the client fetches a token matching the current session.
+- [ ] Inbound SEND/SUBSCRIBE are authorized deny-by-default and forbid direct SEND to broker destinations.
+- [ ] Services enforce object/tenant ACLs before returning data, ignoring payload `userId`.
+- [ ] User destinations and outbound routing never broadcast unauthorized data.
+- [ ] SockJS XHR fallbacks, if used, are tested for **HTTP CSRF/CORS** separately from **CONNECT CSRF**.
+- [ ] HTTP CSRF is never disabled app-wide just to make SockJS transports work.
+- [ ] Browser cookies have appropriate `Secure`/`HttpOnly`/`SameSite`/Domain/Path.
+- [ ] CSP `connect-src`, TLS/HSTS, and HTTP firewall are not loosened to mask CSRF errors.
+- [ ] Multi-node session/token repository and broker routing are tested.
+- [ ] WebFlux native WebSocket is not confused with Servlet STOMP CONNECT security.
+- [ ] End-to-end tests confirm **no CONNECTED, no data leaks, and no side effects** when rejected.
+- [ ] Logs/metrics omit tokens/session IDs and alert on CONNECT/reconnect failure spikes.
 
-## 21. Câu hỏi vận dụng và đáp án
+## 21. Applied Questions and Answers
 
-**Tình huống 1 — HTTP 101 đã thành công.** Browser thấy `101 Switching Protocols`. Có thể kết luận CSRF token STOMP CONNECT đã được xác minh chưa?
+**Scenario 1 — HTTP 101 Succeeded.** The browser sees `101 Switching Protocols`. Can we conclude the STOMP CONNECT CSRF token was verified?
 
-**Đáp án:** Chưa. HTTP 101 thuộc transport. STOMP CONNECT và CSRF native header được kiểm tra sau đó.
+**Answer:** Not yet. HTTP 101 belongs to transport. STOMP CONNECT and the CSRF native header are verified afterward.
 
-**Tình huống 2 — Gửi token trong fetch trước đó.** Frontend đã gọi `GET /api/csrf` thành công nhưng STOMP CONNECT không có token. Có được CONNECTED không?
+**Scenario 2 — Token Fetched Earlier.** The frontend called `GET /api/csrf` successfully, yet STOMP CONNECT omits the token. Will it get CONNECTED?
 
-**Đáp án:** Không khi CONNECT CSRF được bật và yêu cầu token. Client phải đặt token vào `connectHeaders` để nó xuất hiện trên STOMP CONNECT.
+**Answer:** No, when CONNECT CSRF is enabled and requires a token. The client must put the token in `connectHeaders` so it appears on STOMP CONNECT.
 
-**Tình huống 3 — Token ở URL.** Lập trình viên đưa token vào `wss://api.example.com/ws?csrf=...` để khỏi dùng STOMP native headers. Có nên không?
+**Scenario 3 — Token in URL.** A developer appends the token to `wss://api.example.com/ws?csrf=...` to skip STOMP native headers. Should they do this?
 
-**Đáp án:** Không nên. URL dễ bị logging/tracing; Spring Messaging không mặc nhiên lấy query parameter để kiểm tra CSRF CONNECT. Dùng native header và API được hỗ trợ.
+**Answer:** No. URLs are prone to logging/tracing; Spring Messaging does not by default read query parameters for CONNECT CSRF. Use native headers and supported APIs.
 
-**Tình huống 4 — Token của Bob.** Alice mở socket bằng cookie của Alice nhưng gửi token Bob. Có hợp lệ không?
+**Scenario 4 — Bob's Token.** Alice opens a socket with Alice's cookie yet sends Bob's token. Is it valid?
 
-**Đáp án:** Không với mô hình repository token gắn theo phiên/ngữ cảnh Alice. Test cross-session để chứng minh.
+**Answer:** No, in a token repository bound to Alice's session/context. Run cross-session tests to prove it.
 
-**Tình huống 5 — Origin đúng.** Browser ở frontend tin cậy, cookie đúng, nhưng CONNECT thiếu token. Origin allowlist có thay CSRF không?
+**Scenario 5 — Right Origin.** The browser is on a trusted frontend with a valid cookie, yet CONNECT lacks a token. Does the Origin allowlist replace CSRF?
 
-**Đáp án:** Không. Origin validation và CONNECT CSRF là hai lớp bổ sung.
+**Answer:** No. Origin validation and CONNECT CSRF are two complementary layers.
 
-**Tình huống 6 — SameSite=Lax.** Một user-controlled subdomain cũng same-site với API. Có thể bỏ Origin/CSRF CONNECT vì cookie SameSite không?
+**Scenario 6 — SameSite=Lax.** A user-controlled subdomain is also same-site with the API. Can Origin/CONNECT CSRF be skipped due to the SameSite cookie?
 
-**Đáp án:** Không. Same-site không phải same-origin. Cookie có thể được gửi trong ngữ cảnh same-site; cần Origin allowlist hẹp và bảo vệ CONNECT.
+**Answer:** No. Same-site is not same-origin. Cookies may be sent in a same-site context; a narrow Origin allowlist and CONNECT protection are required.
 
-**Tình huống 7 — Bearer token ở CONNECT.** Gửi native `Authorization: Bearer ...` có tự xác thực và tắt CSRF mặc định không?
+**Scenario 7 — Bearer Token at CONNECT.** Sending native `Authorization: Bearer ...` automatically authenticates and disables default CSRF?
 
-**Đáp án:** Không. Phải có token verifier/interceptor thực và policy CONNECT CSRF được xác định rõ theo framework/threat model.
+**Answer:** No. You need a real token verifier/interceptor and an explicit CONNECT CSRF policy matching your framework/threat model.
 
-**Tình huống 8 — Socket kết nối trước login.** User login HTTP sau khi WebSocket đã mở anonymous. Socket có tự mang principal mới và CSRF token mới không?
+**Scenario 8 — Socket Connected Before Login.** A user logs in over HTTP after an anonymous WebSocket is already open. Does the socket automatically gain the new principal and new CSRF token?
 
-**Đáp án:** Không nên giả định như vậy. Thường phải reconnect hoặc dùng một reauthentication flow được thiết kế riêng.
+**Answer:** Do not assume so. Normally you must reconnect or use a custom-designed reauthentication flow.
 
-**Tình huống 9 — SockJS POST 403.** Native WebSocket hoạt động nhưng SockJS XHR POST bị 403 trước CONNECT. Đây chắc chắn là CONNECT CSRF thất bại không?
+**Scenario 9 — SockJS POST 403.** Native WebSocket works yet SockJS XHR POST gets 403 before CONNECT. Is this definitely a CONNECT CSRF failure?
 
-**Đáp án:** Không. Đó có thể là HTTP CSRF/CORS hoặc auth trên transport POST. Kiểm tra request path/method, xem đã tới Messaging chưa.
+**Answer:** No. It could be HTTP CSRF/CORS or auth on the transport POST. Check request path/method to see if it even reached Messaging.
 
-**Tình huống 10 — Tắt http.csrf.** Dev tắt CSRF HTTP toàn ứng dụng để sửa CONNECT error. Kết quả bảo mật?
+**Scenario 10 — Disabling http.csrf.** A dev turns off HTTP CSRF app-wide to fix a CONNECT error. What is the security result?
 
-**Đáp án:** Rủi ro mở các HTTP POST/PUT nghiệp vụ; CONNECT có thể vẫn bị Spring Messaging kiểm tra. Phải sửa cơ chế cấp/truyền token và tạo exception SockJS hẹp nếu cần.
+**Answer:** Risk of exposing business HTTP POST/PUT endpoints, while CONNECT may still be checked by Spring Messaging. Fix token issuance/delivery and create narrow SockJS exceptions if needed.
 
-**Tình huống 11 — Reconnect lỗi.** CONNECT đầu thành công, sau logout/login lại client auto-reconnect với token cũ rồi lỗi. Vì sao?
+**Scenario 11 — Reconnect Error.** Initial CONNECT succeeds, yet after logout/login the client auto-reconnects with the old token and fails. Why?
 
-**Đáp án:** Token và session đã thay đổi. Làm mới token theo phiên trước mỗi CONNECT và xử lý reconnect/logout phù hợp.
+**Answer:** The token and session changed. Refresh the session-bound token before every CONNECT and handle reconnect/logout appropriately.
 
-**Tình huống 12 — CONNECTED nhưng Alice đọc order Bob.** CSRF hoạt động đúng nhưng dữ liệu vẫn bị lộ. Thiếu gì?
+**Scenario 12 — CONNECTED Yet Alice Reads Bob's Order.** CSRF works properly yet data still leaks. What is missing?
 
-**Đáp án:** Object/tenant authorization và subscription/outbound routing. CSRF không thay kiểm tra quyền trên tài nguyên.
+**Answer:** Object/tenant authorization and subscription/outbound routing. CSRF does not replace resource permission checks.
 
-**Tình huống 13 — Client tự gửi login:admin.** Có thể lấy username từ STOMP header `login` thay cho principal được xác thực ở HTTP không?
+**Scenario 13 — Client Sends login:admin.** Can the username from the STOMP `login` header replace the HTTP-authenticated principal?
 
-**Đáp án:** Không. Header client tự khai không phải authentication của ứng dụng nếu không được xác minh bằng một cơ chế server-side.
+**Answer:** No. Client-declared headers are not application authentication unless verified by a server-side mechanism.
 
-**Tình huống 14 — CSRF endpoint CORS lỗi.** WebSocket `/ws` cho đúng Origin, nhưng Fetch `/api/csrf` bị browser chặn CORS. Có nên sửa `setAllowedOrigins` của `/ws` không?
+**Scenario 14 — CSRF Endpoint CORS Error.** WebSocket `/ws` allows the right Origin, yet Fetch `/api/csrf` is blocked by browser CORS. Should `/ws`'s `setAllowedOrigins` be changed?
 
-**Đáp án:** Không phải hướng chính. Cần cấu hình HTTP CORS riêng cho endpoint cấp token, cùng cookie/authentication và credentials mode thích hợp.
+**Answer:** That is not the primary fix. Configure separate HTTP CORS for the token endpoint, along with cookies/authentication and the proper credentials mode.
 
-**Tình huống 15 — WebFlux native.** Ứng dụng chỉ có `WebSocketHandler` text/binary của WebFlux, không có STOMP. Thêm `@EnableWebSocketSecurity` có tự tạo CONNECT CSRF không?
+**Scenario 15 — Native WebFlux.** An app has only WebFlux text/binary `WebSocketHandler` without STOMP. Does adding `@EnableWebSocketSecurity` create CONNECT CSRF automatically?
 
-**Đáp án:** Không. Không có STOMP CONNECT theo mô hình native này. Phải bảo vệ HTTP handshake, Origin và protocol/message riêng của ứng dụng.
+**Answer:** No. There is no STOMP CONNECT in that native model. Protect HTTP handshake, Origin, and the app's own protocol/messages.
 
-**Tình huống 16 — Lộ token qua debug log.** Server log toàn bộ CONNECT frame để điều tra CSRF. Đây có phải cách tốt không?
+**Scenario 16 — Token Leaked via Debug Log.** The server logs full CONNECT frames to investigate CSRF. Is this good practice?
 
-**Đáp án:** Không. Token có thể bị lộ qua log; chỉ ghi tên lỗi/trạng thái và metadata không nhạy cảm, redact native headers.
+**Answer:** No. Tokens can leak into logs; log only error names/statuses and non-sensitive metadata, redacting native headers.
 
-**Tình huống 17 — Kết quả âm chưa đủ.** Test thấy CONNECT bị từ chối nhưng vẫn có thông báo của Bob được gửi cho Alice trong lúc race. Có pass không?
+**Scenario 17 — Negative Result Insufficient.** A test sees CONNECT rejected yet a notification of Bob's was still sent to Alice during a race. Does it pass?
 
-**Đáp án:** Không. Phải chứng minh không có data leak/side effect, kể cả khi có xử lý bất đồng bộ và nhiều subscriptions.
+**Answer:** No. Prove there are no data leaks/side effects, even under asynchronous processing and multiple subscriptions.
 
 ---
 
-**Ghi nhớ:** **STOMP CONNECT CSRF được kiểm tra sau HTTP handshake** và yêu cầu **token hợp lệ trong native STOMP CONNECT header**, không phải HTTP GET Upgrade header. Với Spring WebSocket Messaging/`@EnableWebSocketSecurity`, hãy cấp token qua một HTTP endpoint được bảo vệ, truyền bằng `connectHeaders`, kiểm thử đúng session và làm mới khi reconnect. Giữ **Origin allowlist, HTTP authentication, CSRF HTTP của API, message authorization và object/tenant ACL** như những lớp riêng. Nếu dùng SockJS, phân biệt HTTP POST fallback CSRF với CONNECT CSRF; nếu dùng WebFlux native WebSocket, tự thiết kế bảo vệ tương ứng vì không có STOMP CONNECT mặc định.
+**Remember:** **STOMP CONNECT CSRF is verified after the HTTP handshake** and requires a **valid token in a native STOMP CONNECT header**, not an HTTP GET Upgrade header. With Spring WebSocket Messaging/`@EnableWebSocketSecurity`, issue the token via a protected HTTP endpoint, pass it via `connectHeaders`, test with the right session, and refresh on reconnect. Keep **Origin allowlist, HTTP authentication, API HTTP CSRF, message authorization, and object/tenant ACLs** as distinct layers. If using SockJS, separate HTTP POST fallback CSRF from CONNECT CSRF; if using WebFlux native WebSocket, design equivalent protection because there is no default STOMP CONNECT.

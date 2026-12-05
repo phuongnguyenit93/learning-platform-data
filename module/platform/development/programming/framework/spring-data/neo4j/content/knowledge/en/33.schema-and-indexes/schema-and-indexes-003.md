@@ -1,12 +1,12 @@
-# Ràng buộc tồn tại, kiểu property và node key theo edition/phiên bản
+# Existence, Property Type, and Node Key Constraints by Edition/Version
 
-Neo4j là cơ sở dữ liệu graph có schema linh hoạt, nhưng linh hoạt không có nghĩa dữ liệu phải thiếu quy tắc. Trong ứng dụng Spring Data Neo4j (SDN), nhiều node có thể được tạo từ repository, `Neo4jTemplate`, `Neo4jClient`, script import hoặc một dịch vụ khác. Nếu mỗi đường ghi tự áp dụng quy ước riêng, graph dễ xuất hiện property bị thiếu, sai kiểu hoặc khóa định danh trùng lặp.
+Neo4j is a graph database with a flexible schema, yet flexibility does not mean data should lack rules. In a Spring Data Neo4j (SDN) application, nodes may be created from repositories, `Neo4jTemplate`, `Neo4jClient`, import scripts, or another service. If each write path applies its own conventions, the graph can easily end up with missing properties, wrong data types, or duplicate identifiers.
 
-Neo4j cung cấp các **constraint** để database kiểm tra dữ liệu ngay tại thời điểm ghi. Bài này tập trung vào ba loại: **property existence constraint** bắt buộc property tồn tại, **property type constraint** giới hạn kiểu dữ liệu và **node key constraint** kết hợp tính bắt buộc với tính duy nhất. Các khả năng này phụ thuộc edition và phiên bản Neo4j, vì vậy cần xác minh môi trường triển khai trước khi viết migration.
+Neo4j provides **constraints** so the database validates data at write time. This lesson focuses on three types: **property existence constraints** requiring a property to be present, **property type constraints** restricting data types, and **node key constraints** combining requirement and uniqueness. These capabilities depend on Neo4j edition and version, so verify your deployment environment before writing migrations.
 
-## Constraint bảo vệ điều gì?
+## What Do Constraints Protect?
 
-Giả sử hệ thống quản lý nhân viên và phòng ban. Mỗi node `Person` cần có mã nhân viên, email và tuổi:
+Suppose a system manages employees and departments. Each `Person` node needs an employee code, email, and age:
 
 ~~~text
 (:Person {
@@ -16,63 +16,63 @@ Giả sử hệ thống quản lý nhân viên và phòng ban. Mỗi node `Perso
 })
 ~~~
 
-Các quy tắc dữ liệu có thể gồm:
+The data rules might include:
 
-- Mọi `Person` phải có `employeeCode`.
-- `employeeCode` phải duy nhất trong các node mang label `Person`.
-- `email`, nếu được lưu, phải là chuỗi.
-- `age`, nếu được lưu, phải là số nguyên.
-- Một node `Person` không được xóa thuộc tính bắt buộc hoặc cập nhật khóa thành giá trị đã được node khác sử dụng.
+- Every `Person` must have an `employeeCode`.
+- `employeeCode` must be unique among nodes carrying the `Person` label.
+- `email`, if stored, must be a string.
+- `age`, if stored, must be an integer.
+- A `Person` node must not have a required property removed or its key updated to a value already used by another node.
 
-Nếu chỉ kiểm tra ở tầng Java, một script Cypher hoặc dịch vụ khác vẫn có thể ghi dữ liệu vi phạm. Constraint được database thực thi nên áp dụng cho mọi client có quyền ghi vào database đó.
+If you only validate in Java, a Cypher script or another service can still write violating data. Constraints are enforced by the database, so they apply to every client with write access to that database.
 
-Trong SDN, annotation như `@Id`, kiểu Java như `String` hoặc kiểm tra Bean Validation có ích ở tầng ứng dụng. Chúng không tự thay thế các constraint schema của Neo4j. `@Id` xác định cách SDN nhận diện entity; node key constraint xác định quy tắc toàn vẹn mà database áp dụng cho tất cả thao tác ghi.
+In SDN, annotations like `@Id`, Java types like `String`, or Bean Validation checks are helpful at the application layer. They do not replace Neo4j schema constraints. `@Id` defines how SDN identifies an entity; a node key constraint defines the integrity rule that the database enforces on all write operations.
 
-## Phân biệt uniqueness, existence, type và node key
+## Distinguishing Uniqueness, Existence, Type, and Node Key
 
-Bốn quy tắc thường bị nhầm lẫn:
+Four rules are commonly confused:
 
-| Constraint | Điều kiện được bảo đảm | Có bắt buộc property tồn tại? |
+| Constraint | Condition guaranteed | Is property existence required? |
 |---|---|---|
-| Property uniqueness | Giá trị property hoặc tổ hợp property không trùng trong label/type được chỉ định | Không |
-| Property existence | Property phải có trên mọi node của label hoặc relationship của type | Có |
-| Property type | Nếu property có mặt, giá trị phải thuộc kiểu được khai báo | Không |
-| Node key | Tất cả property trong key phải có và tổ hợp giá trị phải duy nhất trên label | Có |
+| Property uniqueness | The property value or property combination is not duplicated within the specified label/type | No |
+| Property existence | The property must exist on every node of the label or relationship of the type | Yes |
+| Property type | If the property is present, its value must belong to the declared type | No |
+| Node key | All properties in the key must exist and their value combination must be unique on the label | Yes |
 
-Điểm quan trọng nhất là **uniqueness không đồng nghĩa với existence**. Với uniqueness constraint trên `Person.employeeCode`, các node `Person` không có `employeeCode` vẫn có thể tồn tại; constraint chỉ kiểm tra giá trị khi property được cung cấp. Node key constraint yêu cầu mỗi node `Person` phải có đủ các property trong key và không node nào có cùng tổ hợp giá trị.
+The most important point is that **uniqueness does not imply existence**. With a uniqueness constraint on `Person.employeeCode`, `Person` nodes without `employeeCode` can still exist; the constraint only checks values when the property is provided. A node key constraint requires every `Person` node to have all key properties and ensures no two nodes share the same combination of values.
 
-Property type constraint cũng không tự bắt buộc property phải xuất hiện. Nếu một node không có `age`, nó không vi phạm constraint kiểu `INTEGER` trên `age`. Muốn `age` vừa bắt buộc vừa đúng kiểu, cần kết hợp existence constraint với type constraint, hoặc dùng một node key nếu thuộc tính đó cũng phải duy nhất.
+A property type constraint also does not force the property to appear. If a node has no `age`, it does not violate an `INTEGER` type constraint on `age`. To make `age` both required and properly typed, combine an existence constraint with a type constraint, or use a node key if the property must also be unique.
 
-## Khả năng theo edition và phiên bản Neo4j
+## Capabilities by Neo4j Edition and Version
 
-Các constraint không có cùng mức hỗ trợ trên mọi edition. Bảng sau tóm tắt những mốc quan trọng trong dòng Neo4j 5.x:
+Constraints do not have the same level of support across all editions. The following table summarizes key milestones in the Neo4j 5.x series:
 
-| Khả năng | Community Edition | Enterprise Edition | Mốc phiên bản đáng chú ý |
+| Capability | Community Edition | Enterprise Edition | Notable version milestone |
 |---|---|---|---|
-| Node property uniqueness | Có | Có | Có từ các phiên bản Neo4j trước 5.x |
-| Relationship property uniqueness | Có từ 5.7 | Có từ 5.7 | Neo4j 5.7 bổ sung constraint uniqueness cho relationship |
-| Property existence | Không | Có | Có trong Neo4j 3.5 Enterprise và các bản sau |
-| Property type | Không | Có | Giới thiệu từ Neo4j 5.9 |
-| Node key | Không | Có | Có từ Neo4j 3.5 Enterprise |
-| Relationship key | Không | Có | Giới thiệu từ Neo4j 5.7 |
+| Node property uniqueness | Yes | Yes | Available in Neo4j versions prior to 5.x |
+| Relationship property uniqueness | Yes from 5.7 | Yes from 5.7 | Neo4j 5.7 added uniqueness constraints for relationships |
+| Property existence | No | Yes | Available in Neo4j 3.5 Enterprise and later |
+| Property type | No | Yes | Introduced in Neo4j 5.9 |
+| Node key | No | Yes | Available since Neo4j 3.5 Enterprise |
+| Relationship key | No | Yes | Introduced in Neo4j 5.7 |
 
-Bảng này nói về các khả năng của Neo4j DBMS, không phải về annotation của SDN. Sản phẩm cloud hoặc gói dịch vụ được quản lý có thể đặt tên tier và quyền sử dụng khác nhau; hãy kiểm tra chính xác edition, license và phiên bản DBMS của môi trường thực tế.
+This table describes Neo4j DBMS capabilities, not SDN annotations. Cloud offerings or managed service plans may use different tier names and entitlements; check the exact edition, license, and DBMS version of your target environment.
 
-Với Neo4j 5.x, property existence, property type và node key là các tính năng Enterprise. Community vẫn hỗ trợ property uniqueness constraint cho node và relationship; uniqueness cho relationship có từ Neo4j 5.7. Do đó, một migration tạo existence, type hoặc node key có thể chạy trên Enterprise nhưng thất bại trên Community. Tài liệu Neo4j 3.5 và 4.x nêu rõ database chứa existence constraint hoặc node key không thể mở bằng Community Edition; với bản 5.x hoặc dịch vụ managed, hãy xác nhận quy tắc tương thích trong hướng dẫn upgrade của phiên bản đích.
+In Neo4j 5.x, property existence, property type, and node key are Enterprise features. Community still supports property uniqueness constraints for nodes and relationships; relationship uniqueness arrived in Neo4j 5.7. Therefore, a migration creating existence, type, or node key constraints may succeed on Enterprise and fail on Community. Neo4j 3.5 and 4.x documentation notes that databases containing existence constraints or node keys cannot be opened with Community Edition; for 5.x or managed services, confirm compatibility rules in the target version's upgrade guide.
 
-Property type constraint được bổ sung ở Neo4j 5.9; các kiểu LIST được hỗ trợ từ 5.10 và closed dynamic union từ 5.11. Hàm `valueType()` được bổ sung ở 5.13. Relationship key và relationship uniqueness được bổ sung ở Neo4j 5.7. Nếu hệ thống còn chạy Neo4j 4.x hoặc cũ hơn, cần dùng đúng cú pháp và khả năng của phiên bản đó; không sao chép cú pháp `FOR ... REQUIRE` của Neo4j 5 vào migration cũ mà chưa kiểm tra.
+Property type constraints were added in Neo4j 5.9; `LIST` types gained support in 5.10 and closed dynamic unions in 5.11. The `valueType()` function was added in 5.13. Relationship keys and relationship uniqueness were added in Neo4j 5.7. If a system still runs Neo4j 4.x or earlier, use the exact syntax and features of that version; do not copy Neo4j 5 `FOR ... REQUIRE` syntax into older migrations without checking.
 
-Khi nâng cấp hoặc chuyển edition:
+When upgrading or switching editions:
 
-1. Xác định phiên bản DBMS đang chạy, không chỉ phiên bản dependency của Neo4j Java Driver.
-2. Xác nhận edition/license ở từng môi trường development, test, staging và production.
-3. Kiểm tra constraint hiện hữu bằng `SHOW CONSTRAINTS`.
-4. Xác minh target edition có thể mở database và hỗ trợ mọi constraint đã tạo.
-5. Chạy migration trên database thử nghiệm có dữ liệu đại diện trước khi triển khai.
+1. Identify the running DBMS version, not just the Neo4j Java Driver dependency version.
+2. Confirm the edition/license in each environment: development, test, staging, and production.
+3. Inspect existing constraints with `SHOW CONSTRAINTS`.
+4. Verify that the target edition can open the database and supports all created constraints.
+5. Run migrations on a test database with representative data before deploying.
 
-## Property existence constraint
+## Property Existence Constraint
 
-Property existence constraint yêu cầu một property xuất hiện trên mọi node có label được chỉ định hoặc mọi relationship có type được chỉ định. Ví dụ, mọi `Person` phải có `employeeCode`:
+A property existence constraint requires a property to appear on every node with the specified label or every relationship with the specified type. For example, every `Person` must have an `employeeCode`:
 
 ~~~cypher
 CREATE CONSTRAINT person_employee_code_exists
@@ -81,9 +81,9 @@ FOR (p:Person)
 REQUIRE p.employeeCode IS NOT NULL;
 ~~~
 
-Nếu một câu lệnh tạo `Person` không có `employeeCode`, database từ chối thao tác. Tương tự, thao tác xóa property này khỏi node cũng bị từ chối.
+If a statement attempts to create a `Person` without `employeeCode`, the database rejects the operation. Similarly, removing this property from the node is also rejected.
 
-Có thể đặt existence constraint cho property trên relationship:
+An existence constraint can be placed on a relationship property:
 
 ~~~cypher
 CREATE CONSTRAINT works_on_role_exists
@@ -92,13 +92,13 @@ FOR ()-[r:WORKS_ON]-()
 REQUIRE r.role IS NOT NULL;
 ~~~
 
-Mọi relationship `WORKS_ON` phải có property `role`. Constraint này không yêu cầu một node cụ thể phải có relationship `WORKS_ON`; nó chỉ áp dụng cho những relationship thuộc type đó khi chúng tồn tại.
+Every `WORKS_ON` relationship must have a `role` property. This constraint does not require a specific node to have a `WORKS_ON` relationship; it only applies to relationships of that type when they exist.
 
-Property existence constraint chỉ áp dụng cho một property trong mỗi constraint. Nếu cần bắt buộc nhiều property, tạo một constraint riêng cho từng property hoặc cân nhắc node key nếu các property cũng phải duy nhất theo tổ hợp.
+A property existence constraint applies to only one property per constraint. To require multiple properties, create a separate constraint for each property or consider a node key if those properties must also be unique together.
 
-### Kiểm tra dữ liệu trước khi thêm existence constraint
+### Checking Data Before Adding an Existence Constraint
 
-Constraint không tự điền dữ liệu còn thiếu. Trước khi tạo, hãy tìm node vi phạm:
+Constraints do not backfill missing data automatically. Before creating one, find violating nodes:
 
 ~~~cypher
 MATCH (p:Person)
@@ -106,7 +106,7 @@ WHERE p.employeeCode IS NULL
 RETURN p;
 ~~~
 
-Đếm số node thiếu property:
+Count nodes missing the property:
 
 ~~~cypher
 MATCH (p:Person)
@@ -114,13 +114,13 @@ WHERE p.employeeCode IS NULL
 RETURN count(p) AS missingEmployeeCode;
 ~~~
 
-Sau khi tìm được dữ liệu thiếu, cần xác định nguồn giá trị chính xác. Có thể bổ sung dữ liệu bằng migration dựa trên nguồn nghiệp vụ đáng tin cậy. Không tạo mã giả ngẫu nhiên chỉ để câu lệnh constraint chạy thành công nếu mã đó sẽ được dùng làm định danh nghiệp vụ.
+After finding missing data, determine the authoritative source of values. You can backfill data via a migration sourced from a trusted business system. Do not generate arbitrary dummy codes just to make the constraint statement succeed if that code will serve as a business identifier.
 
-Khi dữ liệu đã được làm sạch, chạy lại truy vấn kiểm tra và sau đó mới tạo constraint. Đây là bước cần thiết vì Neo4j kiểm tra dữ liệu hiện có khi xây dựng constraint; nếu dữ liệu vi phạm, lệnh tạo constraint sẽ thất bại.
+Once the data is cleaned, re-run the check query and only then create the constraint. This step is necessary because Neo4j validates existing data when building the constraint; if any data violates it, the constraint creation command will fail.
 
-## Property type constraint
+## Property Type Constraint
 
-Property type constraint yêu cầu giá trị của một property, khi property xuất hiện, phải có kiểu Cypher đã chỉ định. Ví dụ `Person.age` nếu có phải là số nguyên:
+A property type constraint requires a property's value, when present, to have the specified Cypher type. For example, `Person.age`, if present, must be an integer:
 
 ~~~cypher
 CREATE CONSTRAINT person_age_type
@@ -129,7 +129,7 @@ FOR (p:Person)
 REQUIRE p.age IS :: INTEGER;
 ~~~
 
-Ví dụ `Person.email` nếu có phải là chuỗi:
+For example, `Person.email`, if present, must be a string:
 
 ~~~cypher
 CREATE CONSTRAINT person_email_type
@@ -138,15 +138,15 @@ FOR (p:Person)
 REQUIRE p.email IS :: STRING;
 ~~~
 
-Cú pháp `IS :: INTEGER` là cú pháp property type constraint của Neo4j 5.9 trở lên. Tài liệu Cypher có thể mô tả các biến thể cú pháp tương đương theo phiên bản, chẳng hạn `IS TYPED`. Hãy dùng cú pháp được hỗ trợ bởi phiên bản target và giữ cú pháp thống nhất trong migration.
+The `IS :: INTEGER` syntax is the property type constraint syntax for Neo4j 5.9 and above. Cypher documentation may describe equivalent syntax variants depending on version, such as `IS TYPED`. Use the syntax supported by your target version and keep syntax consistent across migrations.
 
-Property type constraint không có nghĩa mọi `Person` phải có `age` hoặc `email`. Node không có property đó không bị constraint kiểu này từ chối. Nếu property xuất hiện với kiểu khác, ví dụ `age: "29"` thay vì `age: 29`, thao tác ghi sẽ thất bại.
+A property type constraint does not mean every `Person` must have `age` or `email`. A node without that property is not rejected by this type of constraint. If the property appears with a different type, such as `age: "29"` instead of `age: 29`, the write operation will fail.
 
-Các kiểu dữ liệu có thể dùng bao gồm những kiểu property của Cypher như `STRING`, `INTEGER`, `FLOAT`, `BOOLEAN`, các kiểu temporal, `POINT` và các dạng `LIST` được hỗ trợ. Danh sách kiểu và cấu trúc union phụ thuộc phiên bản. Đặc biệt, property type constraint có hỗ trợ thêm kiểu dữ liệu và closed union ở các bản Neo4j 5.x sau này; hãy tham chiếu tài liệu phiên bản cụ thể trước khi dùng cú pháp nâng cao.
+Supported data types include Cypher property types such as `STRING`, `INTEGER`, `FLOAT`, `BOOLEAN`, temporal types, `POINT`, and supported `LIST` forms. The list of supported types and union constructs depends on version. In particular, property type constraints gained additional types and closed unions in later Neo4j 5.x releases; consult the specific version's documentation before using advanced syntax.
 
-### Kết hợp existence và type
+### Combining Existence and Type
 
-Nếu `Person.email` vừa bắt buộc vừa phải là chuỗi, tạo cả hai constraint:
+If `Person.email` must both exist and be a string, create both constraints:
 
 ~~~cypher
 CREATE CONSTRAINT person_email_exists
@@ -160,22 +160,22 @@ FOR (p:Person)
 REQUIRE p.email IS :: STRING;
 ~~~
 
-Khi đó:
+Then:
 
-- Thiếu `email` vi phạm existence.
-- `email: 12345` vi phạm type.
-- `email: "lan@example.test"` thỏa cả hai điều kiện.
+- Missing `email` violates existence.
+- `email: 12345` violates type.
+- `email: "lan@example.test"` satisfies both conditions.
 
-Nếu chỉ cần `email` đúng kiểu khi có giá trị, không tạo existence constraint. Việc bắt buộc property nên xuất phát từ quy tắc nghiệp vụ, không phải vì mọi field Java đều có getter.
+If you only need `email` to have the right type when present, do not create an existence constraint. Making a property required should stem from business rules, not simply because every Java field has a getter.
 
-## Node key constraint
+## Node Key Constraint
 
-Node key constraint kết hợp hai điều kiện trên một label:
+A node key constraint combines two conditions on a label:
 
-1. Mọi node mang label đó phải có đủ các property thuộc key.
-2. Tổ hợp giá trị của các property đó phải duy nhất.
+1. Every node carrying that label must have all properties belonging to the key.
+2. The combination of values for those properties must be unique.
 
-Ví dụ, mã nhân viên phải có và không trùng:
+For example, an employee code must exist and never duplicate:
 
 ~~~cypher
 CREATE CONSTRAINT person_employee_code_key
@@ -184,9 +184,9 @@ FOR (p:Person)
 REQUIRE p.employeeCode IS NODE KEY;
 ~~~
 
-Nếu hai node `Person` có cùng `employeeCode`, database từ chối ghi node trùng. Nếu node không có `employeeCode`, database cũng từ chối.
+If two `Person` nodes share the same `employeeCode`, the database rejects writing the duplicate node. If a node lacks `employeeCode`, the database also rejects it.
 
-Node key có thể gồm nhiều property. Ví dụ một mã nhân viên chỉ duy nhất trong từng tenant, nên khóa là tổ hợp `tenantId` và `employeeCode`:
+A node key can consist of multiple properties. For instance, an employee code may only be unique per tenant, so the key is the combination of `tenantId` and `employeeCode`:
 
 ~~~cypher
 CREATE CONSTRAINT person_tenant_employee_key
@@ -195,13 +195,13 @@ FOR (p:Person)
 REQUIRE (p.tenantId, p.employeeCode) IS NODE KEY;
 ~~~
 
-Với composite node key, tất cả property trong tuple đều bắt buộc và tổ hợp giá trị phải duy nhất. Hai node có cùng `employeeCode` nhưng khác `tenantId` có thể cùng tồn tại; hai node có cùng cả `tenantId` và `employeeCode` thì không.
+With a composite node key, every property in the tuple is required and the value combination must be unique. Two nodes with the same `employeeCode` but different `tenantId` values can coexist; two nodes sharing both `tenantId` and `employeeCode` cannot.
 
-Node key thường phù hợp với định danh nghiệp vụ có phạm vi rõ ràng, đặc biệt khi hệ thống multi-tenant hoặc khi một node được định danh bởi nhiều thuộc tính. Nếu chỉ cần uniqueness mà property được phép vắng mặt, dùng uniqueness constraint. Nếu cần existence mà không cần uniqueness, dùng existence constraint.
+Node keys are typically well suited to clearly scoped business identifiers, especially in multi-tenant systems or when a node is identified by multiple attributes. If you only need uniqueness while allowing the property to be absent, use a uniqueness constraint. If you need existence without uniqueness, use an existence constraint.
 
-### Node key và @Id trong SDN
+### Node Key and @Id in SDN
 
-Trong entity SDN, `@Id` đánh dấu property Java mà repository dùng làm ID entity. Điều đó không tự tạo node key constraint trong Neo4j:
+In an SDN entity, `@Id` marks the Java property that repositories use as the entity ID. That does not automatically create a node key constraint in Neo4j:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -217,7 +217,7 @@ public class Person {
 }
 ~~~
 
-Nếu nghiệp vụ yêu cầu `employeeCode` phải tồn tại và duy nhất trong database, cần tạo constraint bằng Cypher migration:
+If the business requires `employeeCode` to exist and be unique in the database, create the constraint via a Cypher migration:
 
 ~~~cypher
 CREATE CONSTRAINT person_employee_code_key
@@ -226,11 +226,11 @@ FOR (p:Person)
 REQUIRE p.employeeCode IS NODE KEY;
 ~~~
 
-Constraint được database áp dụng cho cả thao tác từ SDN lẫn Cypher trực tiếp. Khi repository lưu entity có `employeeCode` thiếu hoặc trùng, thao tác có thể thất bại do vi phạm constraint. Tầng service nên chuyển lỗi đó thành phản hồi nghiệp vụ phù hợp, nhưng không được giả định rằng validation phía Java là lớp bảo vệ duy nhất.
+The constraint is enforced by the database for both SDN operations and direct Cypher. When a repository saves an entity with a missing or duplicate `employeeCode`, the operation can fail due to a constraint violation. The service layer should translate that error into an appropriate business response, and must never assume Java-side validation is the only line of defense.
 
-## Node key khác với uniqueness constraint như thế nào?
+## How Does a Node Key Differ from a Uniqueness Constraint?
 
-Ví dụ uniqueness constraint trên một property:
+Example of a single-property uniqueness constraint:
 
 ~~~cypher
 CREATE CONSTRAINT person_employee_code_unique
@@ -239,34 +239,34 @@ FOR (p:Person)
 REQUIRE p.employeeCode IS UNIQUE;
 ~~~
 
-Constraint này từ chối hai node `Person` có cùng giá trị `employeeCode`. Tuy nhiên, node `Person` không có property `employeeCode` vẫn không thuộc phạm vi kiểm tra uniqueness. Vì vậy, uniqueness phù hợp khi property có thể vắng mặt nhưng nếu có thì không được trùng.
+This constraint rejects two `Person` nodes with the same `employeeCode` value. However, a `Person` node without the `employeeCode` property falls outside uniqueness checking. Therefore, uniqueness fits when a property may be absent, yet must not duplicate when present.
 
-Ví dụ hai node:
+Consider two nodes:
 
 ~~~cypher
 CREATE (:Person {fullName: "Lan Nguyen"});
 CREATE (:Person {fullName: "Minh Tran"});
 ~~~
 
-Nếu chỉ có uniqueness constraint trên `employeeCode`, hai node không có property này không vi phạm uniqueness. Nếu có node key trên `employeeCode`, cả hai node đều vi phạm vì thiếu property.
+If only a uniqueness constraint exists on `employeeCode`, these two nodes without the property do not violate uniqueness. If a node key exists on `employeeCode`, both nodes violate it because the property is missing.
 
-Bảng sau tóm tắt:
+The following table summarizes:
 
-| Tình huống | Uniqueness | Node key |
+| Scenario | Uniqueness | Node key |
 |---|---|---|
-| Property bị thiếu | Có thể chấp nhận | Bị từ chối |
-| Property có giá trị trùng | Bị từ chối | Bị từ chối |
-| Property có giá trị khác | Chấp nhận | Chấp nhận |
-| Composite properties | Hỗ trợ | Hỗ trợ |
-| Có bảo đảm tồn tại và duy nhất cùng lúc | Không | Có |
+| Property is missing | Can be accepted | Rejected |
+| Property has duplicate value | Rejected | Rejected |
+| Property has distinct value | Accepted | Accepted |
+| Composite properties | Supported | Supported |
+| Guarantees both existence and uniqueness together | No | Yes |
 
-Cả uniqueness và node key constraint đều được hỗ trợ bởi index. Neo4j tạo index cần thiết cùng constraint; không tạo thêm một range index trùng lặp trên cùng schema chỉ vì đã có uniqueness hoặc key constraint. Property existence và property type constraint không phải là index-backed constraint.
+Both uniqueness and node key constraints are backed by an index. Neo4j creates the required index along with the constraint; do not create an extra duplicate range index on the same schema just because a uniqueness or key constraint exists. Property existence and property type constraints are not index-backed constraints.
 
-## Constraint trên relationship và node
+## Constraints on Relationships and Nodes
 
-Các constraint existence và type có thể áp dụng cho cả node và relationship. Node key được dùng để xác định danh tính node theo label và property; Neo4j 5.7 trở lên còn hỗ trợ relationship key cho định danh relationship theo type và property.
+Existence and type constraints can apply to both nodes and relationships. A node key identifies nodes by label and properties; Neo4j 5.7 and above also support relationship keys to identify relationships by type and properties.
 
-Ví dụ bắt buộc `role` trên relationship:
+Example requiring `role` on a relationship:
 
 ~~~cypher
 CREATE CONSTRAINT works_on_role_exists
@@ -275,7 +275,7 @@ FOR ()-[r:WORKS_ON]-()
 REQUIRE r.role IS NOT NULL;
 ~~~
 
-Ví dụ giới hạn kiểu của property trên relationship:
+Example restricting a relationship property's type:
 
 ~~~cypher
 CREATE CONSTRAINT works_on_since_type
@@ -284,7 +284,7 @@ FOR ()-[r:WORKS_ON]-()
 REQUIRE r.since IS :: DATE;
 ~~~
 
-Nếu hệ thống cần nhận diện duy nhất từng relationship `WORKS_ON` theo một mã, có thể cân nhắc relationship key trên Neo4j 5.7 Enterprise trở lên:
+If the system needs to uniquely identify each `WORKS_ON` relationship by a code, consider a relationship key on Neo4j 5.7 Enterprise or higher:
 
 ~~~cypher
 CREATE CONSTRAINT works_on_assignment_key
@@ -293,18 +293,18 @@ FOR ()-[r:WORKS_ON]-()
 REQUIRE r.assignmentId IS RELATIONSHIP KEY;
 ~~~
 
-Relationship key yêu cầu property `assignmentId` tồn tại và duy nhất trong các relationship thuộc type `WORKS_ON`. Không nhầm relationship key với node key; chúng áp dụng lên hai loại graph element khác nhau. Nếu target version chưa hỗ trợ relationship key, cần thiết kế định danh qua node trung gian hoặc một mô hình khác được phiên bản đó hỗ trợ.
+A relationship key requires `assignmentId` to exist and be unique among relationships of type `WORKS_ON`. Do not confuse a relationship key with a node key; they apply to two different types of graph elements. If the target version does not yet support relationship keys, model the identity via an intermediate node or another pattern supported by that version.
 
-## Tạo, liệt kê và xóa constraint
+## Creating, Listing, and Dropping Constraints
 
-Nên đặt tên rõ ràng cho constraint. Tên phải duy nhất trong phạm vi tên constraint và index của database. Ví dụ tên có thể chứa label/type, property và mục đích:
+Choose clear names for constraints. Names must be unique across all constraints and indexes in the database. For example, a name can include the label/type, property, and purpose:
 
 - `person_employee_code_key`
 - `person_email_exists`
 - `person_age_type`
 - `works_on_role_exists`
 
-`IF NOT EXISTS` giúp migration có thể chạy lại trong một số trường hợp:
+`IF NOT EXISTS` makes migrations re-runnable in certain situations:
 
 ~~~cypher
 CREATE CONSTRAINT person_email_exists
@@ -313,39 +313,39 @@ FOR (p:Person)
 REQUIRE p.email IS NOT NULL;
 ~~~
 
-Tuy nhiên, `IF NOT EXISTS` không sửa constraint cũ có định nghĩa khác. Nếu đã có constraint cùng tên hoặc constraint cùng loại trên cùng schema, Neo4j không tạo constraint mới; từ Neo4j 5.17, trường hợp không thay đổi này có thể kèm informational notification. Một số loại constraint không thể cùng tồn tại trên cùng schema, chẳng hạn property uniqueness và key constraint; xung đột với index cũng cần được xử lý riêng. Vì vậy, cần kiểm tra schema trước và sau migration thay vì coi `IF NOT EXISTS` là công cụ đồng bộ định nghĩa.
+However, `IF NOT EXISTS` does not alter an existing constraint that has a different definition. If a constraint with the same name or same type on the same schema already exists, Neo4j does not create a new one; starting in Neo4j 5.17, this no-op case may emit an informational notification. Some constraint types cannot coexist on the same schema, such as property uniqueness and key constraints; conflicts with indexes must also be handled separately. Therefore, inspect the schema before and after migration rather than treating `IF NOT EXISTS` as a definition-syncing tool.
 
-Liệt kê constraint:
+List constraints:
 
 ~~~cypher
 SHOW CONSTRAINTS;
 ~~~
 
-Xem đầy đủ cột kết quả:
+View full result columns:
 
 ~~~cypher
 SHOW CONSTRAINTS YIELD *;
 ~~~
 
-Có thể kiểm tra index được tạo kèm constraint bằng:
+You can check indexes created alongside constraints with:
 
 ~~~cypher
 SHOW INDEXES;
 ~~~
 
-Xóa constraint bằng tên:
+Drop a constraint by name:
 
 ~~~cypher
 DROP CONSTRAINT person_email_exists IF EXISTS;
 ~~~
 
-Xóa constraint có thể làm database chấp nhận dữ liệu mà trước đó bị ngăn chặn. Trước khi drop, xác định lý do thay đổi schema và bảo đảm ứng dụng không còn phụ thuộc quy tắc đó. Nếu constraint uniqueness hoặc key đang sở hữu index, index liên quan cũng được quản lý cùng constraint; hãy kiểm tra nhu cầu truy vấn trước khi thay thế bằng index độc lập.
+Dropping a constraint allows the database to accept data that was previously blocked. Before dropping, clarify the reason for the schema change and ensure the application no longer depends on that rule. If a uniqueness or key constraint owns an index, the associated index is managed alongside the constraint; check query needs before replacing it with a standalone index.
 
-## Chuẩn bị dữ liệu trước khi tạo constraint
+## Preparing Data Before Creating Constraints
 
-Tạo constraint trên graph đã có dữ liệu có thể thất bại nếu graph vi phạm quy tắc mới. Hãy chạy các truy vấn kiểm tra trước.
+Creating a constraint on an existing graph can fail if the graph violates the new rule. Run preflight checks first.
 
-### Tìm property bị thiếu
+### Finding Missing Properties
 
 ~~~cypher
 MATCH (p:Person)
@@ -353,7 +353,7 @@ WHERE p.employeeCode IS NULL
 RETURN p;
 ~~~
 
-### Tìm giá trị bị trùng
+### Finding Duplicate Values
 
 ~~~cypher
 MATCH (p:Person)
@@ -364,9 +364,9 @@ RETURN employeeCode, occurrences
 ORDER BY occurrences DESC;
 ~~~
 
-### Tìm sai kiểu dữ liệu
+### Finding Wrong Data Types
 
-Từ Neo4j 5.13, có thể kiểm tra giá trị trước migration bằng `valueType()`. Hàm trả về cả thông tin nullability, vì vậy một số nguyên có kiểu là `INTEGER NOT NULL`:
+Starting in Neo4j 5.13, you can check values prior to migration using `valueType()`. The function also returns nullability information, so an integer has the type `INTEGER NOT NULL`:
 
 ~~~cypher
 MATCH (p:Person)
@@ -375,26 +375,26 @@ WHERE p.age IS NOT NULL
 RETURN p.employeeCode, p.age, valueType(p.age);
 ~~~
 
-Nếu target thấp hơn Neo4j 5.13, không dùng truy vấn này; hãy kiểm tra kiểu bằng type predicate được hỗ trợ ở phiên bản đó hoặc đọc dữ liệu qua công cụ quản trị/script migration có kiểm soát. Với các kiểu phức tạp như LIST và union, kiểm tra cả kiểu phần tử theo đúng hợp đồng schema.
+If the target is older than Neo4j 5.13, do not use this query; check types using type predicates supported by that version or inspect data via controlled admin tools/migration scripts. For complex types such as `LIST` and unions, check element types against the exact schema contract.
 
-### Quy trình migration đề xuất
+### Recommended Migration Workflow
 
-1. **Inventory:** liệt kê constraint và index hiện tại bằng `SHOW CONSTRAINTS` và `SHOW INDEXES`.
-2. **Preflight:** tìm property thiếu, giá trị trùng và giá trị sai kiểu.
-3. **Data cleanup:** chuẩn hóa hoặc bổ sung dữ liệu dựa trên nguồn nghiệp vụ đáng tin cậy.
-4. **Create:** tạo constraint có tên rõ ràng bằng migration versioned.
-5. **Verify:** chạy lại truy vấn kiểm tra và `SHOW CONSTRAINTS`.
-6. **Application test:** thử ghi hợp lệ, ghi thiếu property, ghi sai kiểu và ghi trùng.
-7. **Deployment:** xác nhận edition và phiên bản ở môi trường đích hỗ trợ constraint trước khi triển khai.
-8. **Rollback plan:** chuẩn bị cách khôi phục schema và dữ liệu nếu migration cần được đảo ngược.
+1. **Inventory:** list current constraints and indexes with `SHOW CONSTRAINTS` and `SHOW INDEXES`.
+2. **Preflight:** find missing properties, duplicate values, and mistyped values.
+3. **Data cleanup:** normalize or backfill data from a trusted business source.
+4. **Create:** create clearly named constraints via versioned migrations.
+5. **Verify:** re-run check queries and `SHOW CONSTRAINTS`.
+6. **Application test:** test valid writes, missing-property writes, wrong-type writes, and duplicate writes.
+7. **Deployment:** confirm that the target environment's edition and version support the constraints before deploying.
+8. **Rollback plan:** prepare how to restore the schema and data if the migration needs to be reverted.
 
-Không xóa hoặc thay đổi dữ liệu vi phạm một cách tự động nếu chưa biết giá trị đúng. Ví dụ, hai nhân viên trùng mã có thể là dữ liệu import sai hoặc là hai người thuộc hai tenant khác nhau; giải pháp đúng có thể là composite node key chứ không phải xóa một node.
+Do not automatically delete or alter violating data before knowing the true values. For example, two employees sharing a code might be a bad import or two people belonging to different tenants; the proper fix may be a composite node key rather than deleting a node.
 
-## Tương tác với MERGE và thao tác ghi từ SDN
+## Interaction with MERGE and SDN Write Operations
 
-`MERGE` tìm hoặc tạo pattern, nhưng không thay thế constraint. Trong môi trường có nhiều transaction đồng thời, `MERGE` một pattern mà không có constraint phù hợp không tự bảo đảm dữ liệu không bị tạo trùng trong mọi tình huống cạnh tranh. Constraint uniqueness hoặc node key giúp database bảo vệ định danh và từ chối ghi trùng.
+`MERGE` matches or creates a pattern, but it does not replace constraints. In an environment with concurrent transactions, `MERGE` on a pattern without an appropriate constraint does not guarantee by itself that duplicate data cannot be created in all race conditions. A uniqueness or node key constraint lets the database guard identity and reject duplicate writes.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MERGE (p:Person {employeeCode: $employeeCode})
@@ -402,68 +402,68 @@ ON CREATE SET p.fullName = $fullName
 ON MATCH SET p.fullName = $fullName;
 ~~~
 
-Nếu `employeeCode` là định danh bắt buộc và duy nhất, tạo node key constraint tương ứng. Khi đó mọi đường ghi, kể cả repository SDN và Cypher trực tiếp, phải tuân theo cùng một quy tắc.
+If `employeeCode` is a required and unique identifier, create the corresponding node key constraint. Then every write path, including SDN repositories and direct Cypher, must obey the exact same rule.
 
-Trong SDN, một entity có thể được lưu qua repository:
+In SDN, an entity can be saved via a repository:
 
 ~~~java
 Person saved = personRepository.save(person);
 ~~~
 
-Nếu thao tác này tạo node không thỏa constraint, Neo4j từ chối transaction. Ứng dụng cần xử lý lỗi database một cách phù hợp. Không nên bắt lỗi rồi tiếp tục coi entity đã được lưu thành công. Đối với bulk import, hãy xác thực và làm sạch dữ liệu trước khi gửi nhiều batch để tránh một constraint violation khiến batch hoặc transaction thất bại.
+If this operation creates a node that violates a constraint, Neo4j rejects the transaction. The application must handle the database error appropriately. Do not catch the error and continue treating the entity as saved. For bulk imports, validate and clean data before sending multiple batches so a single constraint violation does not fail an entire batch or transaction.
 
-## Lựa chọn constraint theo quy tắc nghiệp vụ
+## Choosing Constraints Based on Business Rules
 
-| Quy tắc nghiệp vụ | Constraint nên xem xét |
+| Business rule | Constraint to consider |
 |---|---|
-| Mỗi Person phải có `employeeCode` | Existence |
-| `employeeCode` không được trùng nhưng có thể thiếu ở một số loại node | Uniqueness |
-| Mỗi Person bắt buộc có `employeeCode` và mã phải duy nhất | Node key |
-| `age`, nếu có, phải là INTEGER | Property type |
-| `email` bắt buộc và phải là STRING | Existence + property type |
-| Một Person được định danh bởi `tenantId` và `employeeCode` | Composite node key |
-| Mọi relationship `WORKS_IN` phải có `role` | Relationship existence |
-| `since`, nếu có trên `WORKS_IN`, phải là DATE | Relationship property type |
-| Mỗi assignment relationship có `assignmentId` duy nhất và bắt buộc | Relationship key nếu Neo4j 5.7+ Enterprise hỗ trợ |
+| Every Person must have `employeeCode` | Existence |
+| `employeeCode` must not duplicate, though it may be absent on some node kinds | Uniqueness |
+| Every Person must have `employeeCode` and the code must be unique | Node key |
+| `age`, if present, must be an INTEGER | Property type |
+| `email` is required and must be a STRING | Existence + property type |
+| A Person is identified by `tenantId` and `employeeCode` | Composite node key |
+| Every `WORKS_IN` relationship must have `role` | Relationship existence |
+| `since`, if present on `WORKS_IN`, must be a DATE | Relationship property type |
+| Each assignment relationship has a unique, required `assignmentId` | Relationship key if supported by Neo4j 5.7+ Enterprise |
 
-Chọn constraint theo yêu cầu dữ liệu thực tế. Không biến mọi property thành bắt buộc nếu domain cho phép giá trị chưa biết. Ví dụ `middleName` có thể không có; tạo existence constraint cho field này sẽ buộc mọi writer phải cung cấp một giá trị không có ý nghĩa.
+Select constraints based on real data requirements. Do not make every property mandatory if the domain allows unknown values. For example, `middleName` may legitimately be absent; placing an existence constraint on it would force every writer to supply a meaningless placeholder value.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Nhầm uniqueness với node key | Node thiếu property vẫn có thể được tạo | Dùng node key khi vừa cần tồn tại vừa cần duy nhất |
-| Cho rằng property type bắt buộc property xuất hiện | Node thiếu property vẫn không vi phạm type constraint | Kết hợp existence với type khi cần |
-| Tạo existence/type/key trên Community | Lệnh không được hỗ trợ | Kiểm tra edition/license; các loại này cần Enterprise trong Neo4j 5.x |
-| Dùng property type constraint trên Neo4j trước 5.9 | Phiên bản không hỗ trợ cú pháp | Nâng phiên bản hoặc kiểm tra dữ liệu ở tầng ứng dụng |
-| Dùng relationship key trước Neo4j 5.7 | Không có khả năng constraint tương ứng | Dùng mô hình khác hoặc nâng phiên bản |
-| Tạo constraint khi dữ liệu cũ còn vi phạm | Migration thất bại | Chạy preflight, sửa dữ liệu rồi tạo constraint |
-| Dùng `IF NOT EXISTS` như công cụ sửa schema | Constraint xung đột vẫn có thể còn nguyên | Kiểm tra `SHOW CONSTRAINTS` và so sánh định nghĩa |
-| Tạo index riêng trùng với index do key/uniqueness sở hữu | Schema dư thừa hoặc tạo index thất bại | Kiểm tra index được constraint quản lý |
-| Cho rằng `@Id` tự tạo node key | Database không được bảo vệ như mong đợi | Tạo constraint bằng Cypher migration |
-| Tin rằng `MERGE` thay thế uniqueness | Có nguy cơ duplicate dưới tải đồng thời | Kết hợp MERGE với constraint phù hợp |
-| Xóa constraint mà không đánh giá writer | Dữ liệu không hợp lệ có thể được ghi trở lại | Có kế hoạch thay thế và giám sát trước khi drop |
+| Confusing uniqueness with node key | Nodes missing the property can still be created | Use a node key when both existence and uniqueness are required |
+| Assuming property type forces property presence | Nodes missing the property do not violate the type constraint | Combine existence with type when needed |
+| Creating existence/type/key on Community | Command is not supported | Check edition/license; these require Enterprise in Neo4j 5.x |
+| Using property type constraints on Neo4j prior to 5.9 | Version does not support the syntax | Upgrade Neo4j or validate data at the application layer |
+| Using relationship keys prior to Neo4j 5.7 | Corresponding constraint capability does not exist | Use an alternative model or upgrade Neo4j |
+| Creating constraints while legacy data violates them | Migration fails | Run preflight checks, fix data, then create constraints |
+| Using `IF NOT EXISTS` as a schema repair tool | Conflicting constraints may remain unchanged | Inspect `SHOW CONSTRAINTS` and compare definitions |
+| Creating a separate index duplicating a key/uniqueness index | Redundant schema or index creation failure | Inspect indexes managed by constraints |
+| Assuming `@Id` auto-creates a node key | Database is not protected as expected | Create constraints via Cypher migrations |
+| Believing `MERGE` replaces uniqueness | Risk of duplicates under concurrent load | Pair `MERGE` with the appropriate constraint |
+| Dropping constraints without assessing writers | Invalid data can be written back into the graph | Plan replacements and monitoring before dropping |
 
-## Bài tập thực hành
+## Hands-on Exercise
 
-Với graph quản lý `Person`, `Department` và relationship `WORKS_IN`, hãy thực hiện:
+For a graph managing `Person`, `Department`, and `WORKS_IN` relationships, perform the following:
 
-1. Tạo node Person có `employeeCode`, `email`, `age`; thử ghi một node thiếu `employeeCode`.
-2. Tạo property uniqueness constraint cho `employeeCode` và thử tạo hai Person cùng mã.
-3. Tạo existence constraint cho `employeeCode`; so sánh hành vi với uniqueness constraint.
-4. Tạo property type constraint để `age`, nếu có, phải là INTEGER; thử ghi `age: "29"`.
-5. Kết hợp existence và type cho `email`; thử ghi node thiếu email và node có email dạng số.
-6. Tạo node key constraint trên `employeeCode` và xác nhận nó bảo đảm cả existence lẫn uniqueness.
-7. Tạo composite node key trên `(tenantId, employeeCode)`; thử hai node cùng employeeCode nhưng khác tenant.
-8. Tạo existence/type constraint cho property `role` và `since` của relationship `WORKS_IN`.
-9. Chạy `SHOW CONSTRAINTS` và `SHOW INDEXES`, xác định constraint nào có index đi kèm.
-10. Trên một database test có dữ liệu thiếu, trùng và sai kiểu, chạy preflight rồi làm sạch trước khi tạo constraint.
-11. Kiểm tra edition và phiên bản DBMS; ghi lại loại constraint nào chạy được trên Community và loại nào yêu cầu Enterprise.
-12. Lưu một Person bằng `Neo4jRepository` và một Person bằng Cypher trực tiếp; xác nhận database constraint áp dụng giống nhau cho cả hai.
+1. Create `Person` nodes with `employeeCode`, `email`, and `age`; try writing a node missing `employeeCode`.
+2. Create a property uniqueness constraint for `employeeCode` and try creating two `Person` nodes with the same code.
+3. Create an existence constraint for `employeeCode`; compare its behavior with the uniqueness constraint.
+4. Create a property type constraint so `age`, if present, must be `INTEGER`; try writing `age: "29"`.
+5. Combine existence and type for `email`; try writing a node missing email and a node with a numeric email.
+6. Create a node key constraint on `employeeCode` and confirm it guarantees both existence and uniqueness.
+7. Create a composite node key on `(tenantId, employeeCode)`; test two nodes sharing `employeeCode` across different tenants.
+8. Create existence/type constraints for the `role` and `since` properties of the `WORKS_IN` relationship.
+9. Run `SHOW CONSTRAINTS` and `SHOW INDEXES`, and identify which constraints have backing indexes.
+10. On a test database containing missing, duplicate, and mistyped data, run preflight checks and clean up the data before creating constraints.
+11. Check your DBMS edition and version; note which constraints run on Community and which require Enterprise.
+12. Save one `Person` via `Neo4jRepository` and another via direct Cypher; verify that the database constraints apply identically to both.
 
-Khi thiết kế schema cho ứng dụng SDN, hãy mô tả rõ property nào bắt buộc, property nào phải đúng kiểu và thuộc tính nào tạo thành định danh duy nhất. Dùng existence, type hoặc node key đúng với quy tắc nghiệp vụ; kiểm tra edition/phiên bản trước khi migration và làm sạch dữ liệu cũ trước khi bật constraint. Các quy tắc được thực thi ở Neo4j sẽ bảo vệ graph nhất quán qua repository, template, Cypher và những client khác.
+When designing a schema for an SDN application, clearly document which properties are mandatory, which must have specific types, and which form unique identifiers. Use existence, type, or node key constraints in line with business rules; check edition/version before running migrations and clean legacy data prior to enabling constraints. Rules enforced in Neo4j keep the graph consistent across repositories, templates, Cypher, and other clients.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
 - [Neo4j Cypher Manual - Constraints](https://neo4j.com/docs/cypher-manual/current/schema/constraints/)
 - [Create constraints](https://neo4j.com/docs/cypher-manual/current/schema/constraints/create-constraints/)
@@ -472,4 +472,3 @@ Tài liệu tham khảo chính thức:
 - [Neo4j 3.5 - Constraints](https://neo4j.com/docs/cypher-manual/3.5/schema/constraints/)
 - [Cypher scalar functions - valueType()](https://neo4j.com/docs/cypher-manual/current/functions/scalar/)
 - [Neo4j MERGE and constraints](https://neo4j.com/docs/cypher-manual/5/clauses/merge/)
-

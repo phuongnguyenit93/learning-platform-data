@@ -1,12 +1,12 @@
-# Cô lập cây dữ liệu và dọn tài nguyên kiểm thử
+# Isolating Directory Trees and Cleaning Up Test Resources
 
-LDAP lưu dữ liệu theo cây entry. Một entry được xác định bằng distinguished name (DN), trong đó DN của entry con chứa đường dẫn tới các entry cha. Vì vậy, hai bài kiểm thử cùng tạo `uid=alice,ou=people,dc=example,dc=test` trên một directory sẽ đụng nhau, dù chúng chạy ở hai lớp test khác nhau. Một bài test có thể đọc nhầm dữ liệu do bài khác tạo, hoặc thao tác dọn dẹp có thể xóa fixture mà bài khác đang dùng.
+LDAP stores data in an entry tree. Each entry is identified by a distinguished name (DN), where a child entry's DN contains the path to its parent entries. Consequently, two tests creating `uid=alice,ou=people,dc=example,dc=test` in the same directory collide, even if they live in separate test classes. One test might accidentally read data created by another, or cleanup might delete a fixture another test is actively using.
 
-Với Spring Data LDAP, kiểm thử đáng tin cậy cần quản lý cả vòng đời của LDAP server, namespace DN, dữ liệu fixture và kết nối. Cấu hình cô lập phải phù hợp với cách ứng dụng tạo DN qua `@Entry`, `ContextSource`, repository và `LdapTemplate`. Việc chỉ xóa dữ liệu sau khi test chạy xong là chưa đủ nếu các test vẫn dùng chung DN trong lúc chạy.
+With Spring Data LDAP, reliable testing requires managing the LDAP server lifecycle, DN namespaces, fixture data, and connections together. Isolation settings must align with how the application constructs DNs via `@Entry`, `ContextSource`, repositories, and `LdapTemplate`. Simply deleting data after a test completes is insufficient if tests still share the same DN while running.
 
-## Vì sao phải cô lập theo cây DN?
+## Why Isolate by DN Tree?
 
-Một directory có thể chứa nhiều nhánh nghiệp vụ, ví dụ:
+A directory can contain multiple business branches, for example:
 
 ```text
 dc=example,dc=test
@@ -17,28 +17,28 @@ dc=example,dc=test
     └── uid=alice
 ```
 
-`uid=alice` có thể xuất hiện ở hai nhánh khác nhau vì DN đầy đủ khác nhau. Nhưng nếu nhiều test cùng dùng một nhánh `ou=employees` và cùng DN của nhân viên Alice, các test có thể gặp lỗi entry đã tồn tại, ghi đè hoặc xóa dữ liệu của nhau. Xóa entry cha còn có thể thất bại khi entry con vẫn tồn tại, bởi thao tác LDAP Delete thông thường chỉ xóa được entry lá.
+`uid=alice` can appear in two different branches because the full DNs differ. Yet if multiple tests share one `ou=employees` branch and the same DN for employee Alice, tests can run into entry-already-exists errors, overwrites, or mutual deletion. Deleting a parent entry can also fail while child entries still exist, since standard LDAP Delete operations can only remove leaf entries.
 
-Một test nên có namespace riêng, có thể là một server riêng, một base DN riêng hoặc một nhánh con riêng dưới suffix kiểm thử. Namespace đó cần được tạo trước khi seed dữ liệu và dọn sau khi hoàn thành, kể cả khi assertion thất bại.
+Each test should own a dedicated namespace—whether a dedicated server, a dedicated base DN, or an isolated sub-branch under a test suffix. That namespace must be created before seeding data and cleaned up afterward, even when assertions fail.
 
-## Chọn mức cô lập phù hợp
+## Choosing the Right Isolation Level
 
-| Cách cô lập | Phạm vi phù hợp | Điểm cần lưu ý |
+| Isolation approach | Best-fit scope | Things to watch |
 |---|---|---|
-| LDAP server/container riêng cho từng test hoặc test class | Kiểm thử tích hợp cần cô lập mạnh, chạy song song hoặc thay đổi schema/cấu hình | Tốn thời gian khởi động và tài nguyên hơn; cần đóng container và kết nối đúng vòng đời. |
-| Base DN riêng cho từng test class | Nhiều test dùng cùng server nhưng cần tách cây dữ liệu | Tạo nhánh gốc trước khi repository hoạt động; cấu hình `ContextSource` với base DN tương ứng trước khi Spring tạo repository. |
-| OU riêng cho từng test method | Test dùng chung server và cùng `ContextSource` | Dùng DN có mã định danh duy nhất; mọi fixture phải nằm dưới OU đó để có thể dọn đúng phạm vi. |
-| Attribute hoặc RDN duy nhất cho từng fixture | Repository có `@Entry.base` cố định | Sinh khóa duy nhất cho mỗi test và xóa đúng các entry đã tạo; không dùng dữ liệu dùng chung có thể bị test khác sửa. |
+| Dedicated LDAP server/container per test or test class | Integration tests needing strong isolation, parallel runs, or schema/config changes | Higher startup time and resource cost; containers and connections must close with the lifecycle. |
+| Dedicated base DN per test class | Multiple tests sharing one server yet needing separate data trees | Create the root branch before repositories run; configure `ContextSource` with that base DN before Spring creates repositories. |
+| Dedicated OU per test method | Tests sharing one server and one `ContextSource` | Use DNs with unique identifiers; every fixture must live beneath that OU for scoped cleanup. |
+| Unique attribute or RDN per fixture | Repositories with a fixed `@Entry.base` | Generate a unique key per test and delete only created entries; never use shared data another test can mutate. |
 
-Đối với kiểm thử repository, server hoặc base DN riêng theo test class thường dễ quản lý hơn. Annotation `@Entry(base = "ou=employees")` khai báo nhánh tương đối cố định. Nếu muốn thay đổi base DN cho từng test method, cần một `ContextSource` và repository configuration riêng cho namespace đó; không nên thay đổi base DN của bean đang được nhiều test hoặc nhiều luồng sử dụng.
+For repository testing, a dedicated server or base DN per test class is usually easier to manage. `@Entry(base = "ou=employees")` declares a fixed relative branch. Changing the base DN per test method requires a dedicated `ContextSource` and repository configuration for that namespace; never mutate the base DN of a bean shared across multiple tests or threads.
 
-## Chuẩn bị LDAP server và suffix kiểm thử
+## Preparing the LDAP Server and Test Suffix
 
-Hãy dùng LDAP server có schema tương thích với directory đích. Embedded server phù hợp cho test nhanh, còn Testcontainers hoặc server thử nghiệm độc lập hữu ích khi cần xác minh hành vi của một sản phẩm LDAP cụ thể. Pin phiên bản image hoặc server để kết quả test có thể tái lập.
+Use an LDAP server whose schema is compatible with the target directory. Embedded servers suit fast tests, while Testcontainers or standalone test servers help verify behavior of a specific LDAP product. Pin the image or server version so test results stay reproducible.
 
-Suffix dành cho test nên tách khỏi dữ liệu phát triển và dữ liệu thật, ví dụ `dc=example,dc=test`. Khởi tạo suffix cùng các schema cần thiết trước khi chạy test. Tài khoản bind của test chỉ nên có quyền trên suffix này. Nếu kiểm thử ACL hoặc quyền bị từ chối, tạo một tài khoản và policy dành riêng cho tình huống đó.
+The test suffix should be separate from development and real data, such as `dc=example,dc=test`. Initialize the suffix and required schemas before running tests. The test bind account should hold permissions only on this suffix. When testing ACLs or denied permissions, create an account and policy dedicated to that scenario.
 
-Ví dụ cấu hình `ContextSource` trong test có thể nhận giá trị từ property riêng:
+For example, a test `ContextSource` configuration can read values from dedicated properties:
 
 ```yaml
 app:
@@ -49,13 +49,13 @@ app:
     password: ${TEST_LDAP_PASSWORD}
 ```
 
-Không trỏ test vào directory production. Dùng thông tin xác thực riêng cho môi trường test và đóng LDAP container sau khi Spring context đã ngừng sử dụng connection pool. Nếu ứng dụng tự tạo `ContextSource` hoặc pool, bảo đảm bean có lifecycle đóng tài nguyên tương ứng.
+Never point tests at a production directory. Use test-environment credentials and shut down the LDAP container after the Spring context finishes closing its connection pool. If the app manually creates a `ContextSource` or pool, ensure the bean has matching resource-closing lifecycle hooks.
 
-## Tạo nhánh riêng cho từng test method
+## Creating an Isolated Branch per Test Method
 
-Khi nhiều test dùng chung một `LdapTemplate` có base DN là `dc=example,dc=test`, có thể tạo OU có mã định danh riêng cho mỗi test. `LdapNameBuilder` giúp xây dựng DN và xử lý escaping cho giá trị RDN, thay vì nối chuỗi DN từ dữ liệu đầu vào.
+When multiple tests share one `LdapTemplate` configured with base DN `dc=example,dc=test`, you can create an OU with a unique identifier for each test. `LdapNameBuilder` constructs DNs and escapes RDN values safely instead of concatenating DN strings from raw inputs.
 
-Ví dụ dưới đây tạo một nhánh kiểm thử, thêm một OU con và một person entry. Sau test, `unbind` với `recursive = true` xóa toàn bộ cây bắt đầu từ nhánh riêng đó:
+The example below creates a test branch, adds a child OU and a person entry, and after the test calls `unbind` with `recursive = true` to delete the entire tree rooted at that isolated branch:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -154,13 +154,13 @@ class DirectoryTreeIntegrationTest {
 }
 ```
 
-Ví dụ giả định `ContextSource` đã cấu hình base DN `dc=example,dc=test` và suffix này đã tồn tại trên server. Các `Name` được truyền vào `LdapTemplate` là DN tương đối với base DN đó. Tên OU và UID có mã UUID để tránh va chạm khi JUnit chạy test song song. Schema server phải cho phép các objectClass và attribute được dùng trong fixture.
+This example assumes `ContextSource` is configured with base DN `dc=example,dc=test` and that suffix already exists on the server. `Name` instances passed to `LdapTemplate` are DNs relative to that base DN. OU and UID names embed a UUID to prevent collisions when JUnit runs tests in parallel. The server schema must allow the `objectClass` and attributes used in the fixture.
 
-`branchCreated` chỉ được đặt thành `true` sau khi bind nhánh gốc thành công. Nếu bước tạo nhánh lỗi, teardown không cố xóa một DN chưa được tạo. Khi test đã tạo nhánh, thao tác dọn dẹp xóa cả các entry con, kể cả khi assertion ném lỗi.
+`branchCreated` is set to `true` only after binding the branch root succeeds. If branch creation fails, teardown does not attempt to delete an uncreated DN. Once the test has created the branch, cleanup removes all child entries too, even if assertions throw.
 
-## Cô lập kiểm thử Spring Data repository
+## Isolating Spring Data Repository Tests
 
-Repository ODM ánh xạ entity theo `@Entry`. Ví dụ:
+Repository ODM maps entities according to `@Entry`. Example:
 
 ```java
 @Entry(base = "ou=employees", objectClasses = {"inetOrgPerson"})
@@ -177,93 +177,93 @@ public class Employee {
 }
 ```
 
-Với entity này, repository tìm entry dưới nhánh `ou=employees` tương đối với base DN của `ContextSource`. Có hai cách phổ biến để tránh xung đột:
+With this entity, the repository searches for entries under `ou=employees` relative to the `ContextSource` base DN. Two common ways avoid collisions:
 
-1. Cấu hình base DN riêng cho test class, chẳng hạn `ou=it-suite-a,dc=example,dc=test`, rồi tạo nhánh `ou=employees` bên dưới đó trước khi repository được dùng. Mỗi test class có namespace riêng và có thể seed dữ liệu theo LDIF hoặc fixture builder.
-2. Giữ base DN cố định nhưng tạo `uid` duy nhất cho mỗi test. Lưu lại DN hoặc ID đã tạo để xóa đúng entry đó sau test. Nếu test tạo thêm group hoặc OU con, gom tất cả entry dưới một nhánh có thể dọn riêng.
+1. Configure a dedicated base DN per test class, such as `ou=it-suite-a,dc=example,dc=test`, and create `ou=employees` underneath it before the repository runs. Each test class owns its own namespace and can seed data via LDIF or fixture builders.
+2. Keep a fixed base DN yet generate a unique `uid` per test. Track created DNs or IDs so teardown deletes only those entries. If tests also create groups or child OUs, group all entries beneath one isolated branch for cleanup.
 
-Không thay đổi `ContextSource` base DN giữa các test method khi repository và connection pool đang dùng chung application context. Spring Test có thể cache application context, vì vậy hai lớp test với property khác nhau cần có cấu hình context phân biệt rõ. Nếu cần namespace riêng theo class, hãy cung cấp property trước khi context và repository được khởi tạo.
+Never mutate the `ContextSource` base DN across test methods when repositories and connection pools share an application context. Spring Test can cache application contexts, so two test classes with differing properties need cleanly distinct context configurations. If you need per-class namespaces, supply properties before the context and repositories initialize.
 
-Một test repository nên xác minh cả đường đi DN lẫn dữ liệu trả về. Ví dụ, sau khi lưu entity, kiểm tra entry xuất hiện đúng dưới `ou=employees` của test base; sau khi xóa, kiểm tra DN đó không còn tồn tại. Điều này phát hiện trường hợp repository vô tình dùng nhầm `LdapTemplate` hoặc base DN.
+A repository test should verify both DN placement and returned data. For instance, after saving an entity, verify the entry appears directly beneath `ou=employees` of the test base; after deleting, verify that DN no longer exists. This catches cases where a repository accidentally uses the wrong `LdapTemplate` or base DN.
 
-## Dọn cây LDAP theo đúng thứ tự
+## Cleaning Up the LDAP Tree in the Right Order
 
-LDAP không cho phép xóa entry cha khi vẫn còn entry con bằng thao tác Delete thông thường. Một cây có `ou=employees` chứa nhiều person entry phải được dọn từ các entry lá trước, rồi mới xóa OU cha.
+LDAP forbids deleting a parent entry while child entries remain via a standard Delete operation. A tree with `ou=employees` holding multiple person entries must be cleaned up from the leaves upward before deleting the parent OU.
 
-Với Spring LDAP, `LdapTemplate` có overload `unbind(Name, boolean recursive)` để yêu cầu xóa đệ quy một nhánh. Chỉ gọi nó với DN gốc thuộc namespace test do test hiện tại sở hữu:
+With Spring LDAP, `LdapTemplate` provides the `unbind(Name, boolean recursive)` overload to delete a branch recursively. Call it only with a root DN belonging to a test namespace owned by the current test:
 
 ```java
 ldapTemplate.unbind(testBranch, true);
 ```
 
-Nếu cần tự kiểm soát thứ tự hoặc kiểm tra từng bước, hãy liệt kê các DN thuộc nhánh test, sắp xếp theo độ sâu giảm dần và xóa từng entry con trước entry cha. Sau khi xóa, xác minh nhánh gốc không còn tồn tại. Khi thao tác thủ công, không giữ `NamingEnumeration` hoặc `DirContext` mở lâu hơn cần thiết; đóng tài nguyên trong `finally` hoặc dùng API quản lý lifecycle phù hợp.
+If you need explicit step-by-step control or verification, list all DNs inside the test branch, sort by descending depth, and delete every child entry before its parent. Afterward, confirm the root branch no longer exists. When manipulating contexts manually, never hold `NamingEnumeration` or `DirContext` open longer than necessary; close resources in `finally` or use lifecycle-managed APIs.
 
-Một số nguyên tắc cần giữ:
+Rules to uphold:
 
-- Chỉ xóa DN nằm dưới suffix kiểm thử và có namespace do test hiện tại tạo.
-- Không xóa `dc=example,dc=test`, Root DSE hoặc nhánh fixture dùng chung của suite.
-- Không dùng filter rộng để xóa toàn bộ entry có objectClass phổ biến như `inetOrgPerson`.
-- Tạo parent entry trước child entry; xóa child entry trước parent entry.
-- Nếu cleanup thất bại, để test suite báo lỗi rõ ràng. Không nuốt ngoại lệ khiến dữ liệu tồn dư bị che giấu.
-- Với test cần xác minh hành vi xóa, đừng để teardown xóa fixture trước khi assertion kiểm tra kết quả nghiệp vụ hoàn tất.
+- Delete only DNs beneath the test suffix within a namespace created by the current test.
+- Never delete `dc=example,dc=test`, Root DSE, or shared suite fixture branches.
+- Never use broad filters to wipe all entries matching a common `objectClass` like `inetOrgPerson`.
+- Create parent entries before child entries; delete child entries before parent entries.
+- If cleanup fails, let the test suite report a clear failure. Never swallow exceptions and mask leftover data.
+- For tests verifying deletion behavior, ensure teardown does not delete the fixture before business assertions finish checking results.
 
-Đối với một số LDAP server, quyền xóa subtree có thể khác quyền xóa từng entry. Hãy dùng tài khoản test được cấp quyền đúng phạm vi và kiểm thử riêng trường hợp ACL từ chối xóa. Không giả định một thao tác recursive luôn được server thực hiện nguyên tử; một lỗi giữa quá trình có thể để lại một phần cây dữ liệu.
+On some LDAP servers, subtree deletion permissions can differ from single-entry deletion permissions. Use a test account granted properly scoped rights and test ACL-denied deletions separately. Never assume a recursive operation is executed atomically by the server; a mid-operation failure can leave a partial subtree behind.
 
-## Chạy test song song mà không tranh chấp dữ liệu
+## Running Tests in Parallel Without Data Contention
 
-Chạy song song giúp giảm thời gian suite, nhưng chỉ an toàn khi mỗi worker có namespace độc lập. UUID là cách đơn giản để sinh RDN riêng cho từng test. Với pipeline CI, có thể thêm run ID hoặc worker ID vào namespace để dễ truy vết dữ liệu còn sót sau một lần chạy bị hủy.
+Parallel execution cuts suite runtime, yet is safe only when every worker owns an independent namespace. UUIDs offer a simple way to generate unique RDNs per test. In CI pipelines, you can embed a run ID or worker ID in the namespace to trace leftover data after an aborted run.
 
-Nếu dùng một base DN cố định cho repository, tạo khóa duy nhất cho mỗi fixture và không tái sử dụng DN tĩnh như `uid=alice`. Nếu dùng namespace theo test class, mỗi class cần base DN riêng và teardown class chỉ xóa nhánh của chính class đó. Tránh một test dọn thư mục cha chứa dữ liệu của test khác.
+If using a fixed base DN for repositories, generate a unique key per fixture and never reuse static DNs like `uid=alice`. If using per-class namespaces, each class needs its own base DN and class teardown deletes only its own branch. Avoid letting one test clean up a parent directory holding another test's data.
 
-Một số tài nguyên cũng cần giới hạn song song:
+Some resources also require parallelism limits:
 
-- LDAP server/container có thể dùng chung nếu dữ liệu được tách biệt, nhưng schema hoặc cấu hình toàn server không nên bị nhiều test sửa đồng thời.
-- Không đổi schema, ACL hoặc cấu hình global trong một test chạy đồng thời với test khác.
-- Mỗi test phải đóng connection hoặc context do chính nó tạo; không đóng bean `ContextSource` dùng chung khi test method kết thúc.
-- Pool cần được đóng cùng application context hoặc container, sau khi các thao tác LDAP đã kết thúc.
+- An LDAP server/container can be shared when data is separated, yet schemas or global server settings must never be modified concurrently by multiple tests.
+- Never alter schemas, ACLs, or global config in a test running concurrently with others.
+- Each test must close connections or contexts it opened itself; never close a shared `ContextSource` bean at the end of a test method.
+- Connection pools must close alongside the application context or container after all LDAP operations finish.
 
-## Xử lý lỗi giữa setup, assertion và cleanup
+## Handling Errors Between Setup, Assertions, and Cleanup
 
-Setup có thể thất bại sau khi đã tạo một vài entry. Vì vậy, tạo một nhánh gốc trước, rồi đặt mọi fixture con dưới nhánh đó. Nếu bước seed tiếp theo thất bại, teardown chỉ cần xóa nhánh gốc để thu hồi phần dữ liệu đã tạo thành công.
+Setup can fail after creating a few entries. Therefore, create one root branch first and place every child fixture under it. If a subsequent seeding step fails, teardown simply deletes that root branch to reclaim the partially created data.
 
-Với fixture phức tạp, nên dùng helper hoặc JUnit extension quản lý tài nguyên. Helper cần ghi nhận DN gốc ngay khi nhánh được tạo thành công, cung cấp phương thức seed và luôn thực hiện cleanup khi kết thúc. Nếu test bị hủy do timeout hoặc JVM dừng đột ngột, teardown trong process có thể không chạy; namespace theo run ID giúp một bước dọn dẹp CI có thể nhận diện và xử lý dữ liệu tồn dư an toàn.
+For complex fixtures, use a helper or JUnit extension to manage resources. The helper should record the root DN as soon as the branch is created, provide seeding methods, and always run cleanup upon completion. If a test aborts from a timeout or abrupt JVM exit, in-process teardown might not run; run-ID-scoped namespaces let a CI cleanup step identify and purge leftover data safely.
 
-Không nên dựa vào `@Transactional` để rollback thao tác LDAP. Giao dịch Spring quản lý cho database không tự biến các thao tác LDAP thành giao dịch có rollback. Tương tự, `@DirtiesContext` chỉ loại bỏ hoặc làm mới Spring application context; nó không xóa entry đã ghi trên LDAP server bên ngoài context. Cần có cleanup dữ liệu rõ ràng.
+Never rely on `@Transactional` to roll back LDAP operations. Spring-managed database transactions do not automatically turn LDAP operations into rollbackable transactions. Likewise, `@DirtiesContext` only evicts or refreshes a Spring application context; it does not delete entries written to an LDAP server outside the context. Explicit data cleanup is mandatory.
 
-## Kiểm tra dữ liệu và tài nguyên sau test
+## Verifying Data and Resources After Tests
 
-Sau mỗi test hoặc test class, kiểm tra rằng:
+After each test or test class, verify that:
 
-1. DN gốc thuộc namespace test không còn tồn tại sau cleanup.
-2. Không còn child entry dưới nhánh test.
-3. Fixture của namespace khác vẫn tồn tại và không bị thay đổi.
-4. Không còn connection, context hoặc enumeration do test tự mở mà chưa đóng.
-5. LDAP server/container được dừng sau khi mọi client đã ngừng sử dụng nó.
+1. The root DN of the test namespace no longer exists after cleanup.
+2. No child entries remain under the test branch.
+3. Fixtures in other namespaces remain intact and unmodified.
+4. No test-opened connections, contexts, or enumerations remain unclosed.
+5. The LDAP server/container stops after all clients have finished using it.
 
-Trong CI, có thể ghi lại run ID, namespace DN và kết quả cleanup để truy vết. Nếu cleanup thất bại, báo DN gốc và lỗi LDAP result code để người bảo trì biết nhánh nào còn tồn tại. Tránh log mật khẩu bind hoặc dữ liệu nhạy cảm trong entry.
+In CI, log the run ID, namespace DN, and cleanup result for traceability. If cleanup fails, report the root DN and LDAP result code so maintainers know which branch remains. Avoid logging bind passwords or sensitive entry data.
 
-## Những lỗi thường gặp
+## Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| `EntryAlreadyExistsException` | Nhiều test dùng cùng DN hoặc cleanup lần trước chưa hoàn tất | Dùng namespace/UID duy nhất; kiểm tra DN tồn dư trước khi seed. |
-| `ContextNotEmptyException` hoặc lỗi không xóa được entry cha | Còn child entry trong nhánh | Xóa từ leaf lên hoặc dùng recursive unbind trong phạm vi an toàn. |
-| Test đọc thấy dữ liệu của test khác | Dùng chung base DN và fixture có khóa cố định | Tách server, base DN, OU hoặc khóa fixture. |
-| Test chạy riêng thì pass nhưng chạy song song thì fail | DN, schema hoặc cấu hình global bị chia sẻ | Dùng namespace riêng; không sửa schema/global state đồng thời. |
-| Dữ liệu còn lại sau `@DirtiesContext` | Context bị đóng nhưng LDAP server vẫn giữ entry | Thêm cleanup trên LDAP hoặc tái tạo server/container. |
-| Cleanup xóa nhầm fixture chung | DN cleanup quá rộng hoặc root DN không được kiểm tra | Ghi nhớ DN gốc do test tạo và giới hạn cleanup dưới suffix test. |
+| `EntryAlreadyExistsException` | Multiple tests share a DN or prior cleanup was incomplete | Use unique namespaces/UIDs; check for leftover DNs before seeding. |
+| `ContextNotEmptyException` or parent deletion failure | Child entries remain under the branch | Delete leaf-first or use recursive unbind within a safe scope. |
+| Test reads data from another test | Shared base DN and fixtures with hardcoded keys | Separate servers, base DNs, OUs, or fixture keys. |
+| Passes alone, fails in parallel | Shared DN, schema, or global configuration | Use isolated namespaces; never mutate schema/global state concurrently. |
+| Data remains after `@DirtiesContext` | Context closed while LDAP server retained entries | Add explicit LDAP cleanup or recreate the server/container. |
+| Cleanup accidentally deletes shared fixtures | Cleanup DN too broad or root DN unchecked | Track test-created root DN and restrict cleanup under the test suffix. |
 
-## Checklist thiết kế test
+## Test Design Checklist
 
-- [ ] LDAP server và suffix test được tách khỏi môi trường thật.
-- [ ] Schema và objectClass cần thiết được nạp trước khi tạo fixture.
-- [ ] Mỗi test hoặc test class sở hữu namespace DN riêng.
-- [ ] DN được xây bằng API hỗ trợ escaping, không nối chuỗi từ input tùy ý.
-- [ ] Fixture được tạo theo thứ tự parent trước child.
-- [ ] Cleanup chạy kể cả khi assertion thất bại và chỉ xóa namespace của test.
-- [ ] Cây được xóa từ leaf lên hoặc dùng recursive unbind trong phạm vi đã xác nhận.
-- [ ] Test song song không chia sẻ DN, fixture hoặc thay đổi cấu hình global.
-- [ ] Connection pool, context và container được đóng đúng lifecycle.
-- [ ] Không dựa vào `@Transactional` hoặc `@DirtiesContext` để xóa dữ liệu LDAP.
+- [ ] Test LDAP server and suffix are isolated from real environments.
+- [ ] Required schemas and `objectClass` definitions are loaded before creating fixtures.
+- [ ] Every test or test class owns a dedicated DN namespace.
+- [ ] DNs are built via escaping-aware APIs, never concatenated from arbitrary strings.
+- [ ] Fixtures are created parent-before-child.
+- [ ] Cleanup executes even when assertions fail and deletes only the test's namespace.
+- [ ] Trees are deleted leaf-first or via recursive unbind within a verified scope.
+- [ ] Parallel tests share no DNs, fixtures, or global configuration mutations.
+- [ ] Connection pools, contexts, and containers close with their lifecycles.
+- [ ] Neither `@Transactional` nor `@DirtiesContext` is relied upon to delete LDAP data.
 
-Cô lập cây dữ liệu là một phần của thiết kế test, không phải bước vệ sinh tùy chọn. Khi mỗi test sở hữu một namespace rõ ràng, có setup và cleanup theo DN gốc, các kiểm thử Spring Data LDAP sẽ ổn định hơn, chạy song song an toàn hơn và dễ truy tìm nguyên nhân khi có dữ liệu tồn dư.
+Isolating the directory tree is part of test design, not an optional housekeeping step. When every test owns a clear namespace with root-DN-scoped setup and cleanup, Spring Data LDAP tests become more stable, run safely in parallel, and make leftover data easy to trace.

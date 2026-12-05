@@ -1,27 +1,27 @@
-# Mô hình khi có package lồng nhau
+# Modeling Nested Packages
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **package con thông thường**, **named interface** và **nested application module** trong Spring Modulith.
-2. Dự đoán module sở hữu một kiểu Java hoặc package khi mã nguồn có nhiều tầng package.
-3. Khai báo nested module tường minh bằng `@ApplicationModule` và khám phá mô hình qua `ApplicationModules.of(...)`.
-4. Đọc quan hệ cha–con bằng `getParentOf(...)`, tra cứu theo kiểu/package, và kiểm tra danh sách nested module bằng API phù hợp phiên bản.
-5. Kiểm chứng quy tắc truy cập giữa module cha, module con, module con cùng cấp và module ngoài bằng `verify()`; bảo vệ cấu trúc bằng assertion trong CI.
+1. Distinguish between **ordinary sub-packages**, **named interfaces**, and **nested application modules** in Spring Modulith.
+2. Predict which module owns a Java type or package when source code has multiple package levels.
+3. Explicitly declare a nested module using `@ApplicationModule` and explore the model via `ApplicationModules.of(...)`.
+4. Read parent–child relationships with `getParentOf(...)`, look up by type/package, and inspect the list of nested modules using version-appropriate APIs.
+5. Verify access rules between parent module, child module, sibling child modules, and external modules using `verify()`; protect structure with assertions in CI.
 
-Trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**, mô hình package nhiều tầng là chủ đề dễ gây hiểu sai khi xây dựng quality gate. Thấy một thư mục `orders.pricing` trong IDE **chưa đủ** để kết luận `pricing` là module độc lập. Bài này đi từ cấu trúc package, nhận diện mô hình thực tế rồi thử các quy tắc phụ thuộc; các bài `@ApplicationModuleTest`, kiểm thử sự kiện và database tiếp tục kiểm tra hành vi ở runtime.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** track, multi-level package modeling is a common source of misunderstanding when building a quality gate. Seeing an `orders.pricing` directory in an IDE **is not enough** to conclude that `pricing` is an independent module. This lesson moves from package structure to discovering the actual model and testing dependency rules; subsequent `@ApplicationModuleTest`, event testing, and database lessons continue verifying runtime behavior.
 
-## 1. Vì sao cùng một cây package có thể tạo mô hình khác nhau?
+## 1. Why Can the Same Package Tree Produce Different Models?
 
-Spring Modulith phát hiện application module dựa trên **package gốc ứng dụng**, các package bên dưới và cấu hình phát hiện. Theo cơ chế mặc định, **mỗi package con trực tiếp** của package ứng dụng được xem là một application module.
+Spring Modulith detects application modules based on **the application root package**, the packages beneath it, and the detection configuration. Under the default mechanism, **each direct sub-package** of the application package is treated as an application module.
 
-Ví dụ:
+For example:
 
 ```text
-com.acme.store                      <- package gốc ứng dụng
+com.acme.store                      <- application root package
 ├── StoreApplication.java
-├── orders/                          <- module orders
+├── orders/                          <- orders module
 │   ├── OrderManagement.java
 │   ├── internal/
 │   │   └── OrderCoordinator.java
@@ -31,34 +31,34 @@ com.acme.store                      <- package gốc ứng dụng
 │       ├── PricingRules.java
 │       └── internal/
 │           └── PriceCalculator.java
-└── billing/                         <- module billing
+└── billing/                         <- billing module
     └── BillingManagement.java
 ```
 
-Nếu `orders.pricing` **chưa có khai báo module riêng**, mô hình mặc định chỉ gồm `orders` và `billing`. Các kiểu trong `orders.internal`, `orders.validation`, `orders.pricing` và `orders.pricing.internal` vẫn thuộc module `orders`.
+If `orders.pricing` **has no separate module declaration**, the default model contains only `orders` and `billing`. Types inside `orders.internal`, `orders.validation`, `orders.pricing`, and `orders.pricing.internal` still belong to the `orders` module.
 
-| Vị trí class/package | Module sở hữu nếu không cấu hình thêm | Vai trò mặc định |
+| Class/Package Location | Owning Module Without Extra Config | Default Role |
 | --- | --- | --- |
-| `com.acme.store.orders.OrderManagement` | `orders` | API ở package nền |
-| `com.acme.store.orders.internal.OrderCoordinator` | `orders` | Chi tiết nội bộ |
-| `com.acme.store.orders.validation.OrderValidator` | `orders` | Chi tiết nội bộ |
-| `com.acme.store.orders.pricing.PricingRules` | `orders` | Chi tiết nội bộ vì nằm trong package con |
-| `com.acme.store.orders.pricing.internal.PriceCalculator` | `orders` | Chi tiết nội bộ |
-| `com.acme.store.billing.BillingManagement` | `billing` | API module `billing` |
+| `com.acme.store.orders.OrderManagement` | `orders` | API in the base package |
+| `com.acme.store.orders.internal.OrderCoordinator` | `orders` | Internal detail |
+| `com.acme.store.orders.validation.OrderValidator` | `orders` | Internal detail |
+| `com.acme.store.orders.pricing.PricingRules` | `orders` | Internal detail because it sits in a sub-package |
+| `com.acme.store.orders.pricing.internal.PriceCalculator` | `orders` | Internal detail |
+| `com.acme.store.billing.BillingManagement` | `billing` | API of the `billing` module |
 
-Trong cấu trúc **module đóng** mặc định, code bên `billing` có thể phụ thuộc vào kiểu công khai tại `orders`, nhưng không mặc nhiên được tham chiếu các kiểu tại `orders.pricing` hoặc `orders.internal`, dù kiểu Java đó được khai báo `public`.
+In the default **closed module** structure, code in `billing` can depend on public types in `orders`, but is not automatically permitted to reference types in `orders.pricing` or `orders.internal`, even when those Java types are declared `public`.
 
-**Nguyên tắc:** Số tầng package Java và số tầng application module là hai đại lượng khác nhau. Spring Modulith không tự biến mọi package sâu thành module ngang hàng.
+**Principle:** Java package depth and application module hierarchy are two different concepts. Spring Modulith does not automatically turn every deeply nested package into a sibling module.
 
-## 2. Ba khái niệm rất dễ nhầm
+## 2. Three Concepts Often Confused
 
-| Khái niệm | Cách hình thành | Thay đổi gì trong mô hình? |
+| Concept | How It Is Formed | What Changes in the Model? |
 | --- | --- | --- |
-| **Package con thông thường** | Tạo `orders.internal` hoặc `orders.validation` | Thuộc module `orders`, không tạo module mới |
-| **Named interface** | Gắn `@NamedInterface("spi")` trong `orders.spi/package-info.java` | Công bố một nhóm API của **module `orders`**, không tạo application module mới |
-| **Nested application module** | Gắn `@ApplicationModule` tại `orders.pricing/package-info.java` | Tạo application module con có ranh giới và quan hệ phụ thuộc riêng |
+| **Ordinary sub-package** | Create `orders.internal` or `orders.validation` | Belongs to the `orders` module; creates no new module |
+| **Named interface** | Annotate `orders.spi/package-info.java` with `@NamedInterface("spi")` | Exposes an API group of **the `orders` module**; creates no new application module |
+| **Nested application module** | Annotate `orders.pricing/package-info.java` with `@ApplicationModule` | Creates a child application module with its own boundary and dependency rules |
 
-Ví dụ named interface:
+Named interface example:
 
 ```java
 // com/acme/store/orders/spi/package-info.java
@@ -66,9 +66,9 @@ Ví dụ named interface:
 package com.acme.store.orders.spi;
 ```
 
-Ở đây `orders.spi` vẫn thuộc module `orders`. Nó chỉ là một API được công bố có tên; không được phép suy rằng tồn tại module riêng `orders.spi`.
+Here `orders.spi` still belongs to the `orders` module. It is merely an explicitly named exposed API; you must not assume a separate `orders.spi` module exists.
 
-Ví dụ nested module:
+Nested module example:
 
 ```java
 // com/acme/store/orders/pricing/package-info.java
@@ -76,49 +76,49 @@ Ví dụ nested module:
 package com.acme.store.orders.pricing;
 ```
 
-Với khai báo trên, `orders.pricing` được nhận diện là **nested application module** của `orders` trong các phiên bản Spring Modulith hỗ trợ tính năng này (từ **1.3**).
+With the declaration above, `orders.pricing` is recognized as a **nested application module** of `orders` in Spring Modulith versions supporting this feature (since **1.3**).
 
-## 3. Dựng ví dụ có hai nested module cùng cấp
+## 3. Building an Example with Two Sibling Nested Modules
 
-Để thấy rõ quan hệ cha–con và sibling, ta xây dựng ứng dụng:
+To clearly observe parent–child and sibling relationships, build this application:
 
 ```text
 src/main/java/com/acme/store/
 ├── StoreApplication.java
-├── orders/                                <- module cha orders
-│   ├── OrderManagement.java              <- API module cha
+├── orders/                                <- parent module orders
+│   ├── OrderManagement.java              <- parent module API
 │   ├── internal/
-│   │   └── OrderState.java               <- nội bộ module cha
+│   │   └── OrderState.java               <- parent module internal
 │   ├── validation/
-│   │   └── OrderValidator.java           <- nội bộ module cha
+│   │   └── OrderValidator.java           <- parent module internal
 │   ├── pricing/                           <- nested module orders.pricing
 │   │   ├── package-info.java             <- @ApplicationModule
-│   │   ├── PricingRules.java             <- API của nested module pricing
+│   │   ├── PricingRules.java             <- API of nested module pricing
 │   │   └── internal/
-│   │       └── DefaultPricingRules.java  <- nội bộ của pricing
+│   │       └── DefaultPricingRules.java  <- internal to pricing
 │   └── fulfillment/                       <- nested module orders.fulfillment
 │       ├── package-info.java             <- @ApplicationModule
-│       ├── FulfillmentPolicy.java        <- API của fulfillment
+│       ├── FulfillmentPolicy.java        <- API of fulfillment
 │       └── internal/
-│           └── FulfillmentService.java   <- nội bộ của fulfillment
-└── billing/                               <- module top-level khác
+│           └── FulfillmentService.java   <- internal to fulfillment
+└── billing/                               <- another top-level module
     └── BillingManagement.java
 ```
 
 ```mermaid
 flowchart TD
     R["com.acme.store<br/>StoreApplication"]
-    R --> O["orders (module cha)"]
-    R --> B["billing (module độc lập)"]
-    O --> I["orders.internal<br/>package nội bộ"]
-    O --> V["orders.validation<br/>package nội bộ"]
+    R --> O["orders (parent module)"]
+    R --> B["billing (independent module)"]
+    O --> I["orders.internal<br/>internal package"]
+    O --> V["orders.validation<br/>internal package"]
     O --> P["orders.pricing<br/>nested module"]
     O --> F["orders.fulfillment<br/>nested module"]
-    P --> PI["pricing.internal<br/>nội bộ của pricing"]
-    F --> FI["fulfillment.internal<br/>nội bộ của fulfillment"]
+    P --> PI["pricing.internal<br/>internal to pricing"]
+    F --> FI["fulfillment.internal<br/>internal to fulfillment"]
 ```
 
-Lớp ứng dụng làm điểm quét:
+Application class as the scan entry point:
 
 ```java
 // src/main/java/com/acme/store/StoreApplication.java
@@ -136,7 +136,7 @@ public class StoreApplication {
 }
 ```
 
-Khai báo hai nested module bằng **hai file package-info.java riêng**:
+Declare the two nested modules using **two separate `package-info.java` files**:
 
 ```java
 // src/main/java/com/acme/store/orders/pricing/package-info.java
@@ -150,7 +150,7 @@ package com.acme.store.orders.pricing;
 package com.acme.store.orders.fulfillment;
 ```
 
-Tạo các hợp đồng công khai:
+Create the public contracts:
 
 ```java
 // src/main/java/com/acme/store/orders/pricing/PricingRules.java
@@ -181,11 +181,11 @@ public interface OrderManagement {
 }
 ```
 
-Trong cấu trúc này, kiểu `PricingRules` là API của **nested module `orders.pricing`**. Một kiểu ở `orders.pricing.internal` thuộc **pricing**, không còn là phần nội bộ của module cha `orders`.
+In this structure, `PricingRules` is the API of the **nested module `orders.pricing`**. A type in `orders.pricing.internal` belongs to **pricing**, and is no longer an internal part of the parent module `orders`.
 
-## 4. Khám phá kết quả bằng `ApplicationModules.of(...)`
+## 4. Discovering Results with `ApplicationModules.of(...)`
 
-Tạo bài kiểm thử JUnit 5 thuần kiến trúc:
+Create a pure architectural JUnit 5 test:
 
 ```java
 // src/test/java/com/acme/store/NestedModuleInspectionTests.java
@@ -206,9 +206,9 @@ class NestedModuleInspectionTests {
 }
 ```
 
-`ApplicationModules.of(...)` phân tích mô hình module từ các class/package đã biên dịch; **không cần `@SpringBootTest`** và không tự khởi động database hay broker. `forEach(System.out::println)` giúp nhìn tên, package nền, API công khai và các phụ thuộc trong mô hình.
+`ApplicationModules.of(...)` analyzes the module model from compiled classes/packages; **`@SpringBootTest` is not required**, and it does not start a database or broker. `forEach(System.out::println)` helps inspect names, base packages, public APIs, and dependencies in the model.
 
-Với cây package mẫu và chiến lược phát hiện mặc định, các định danh logic dự kiến là:
+With the sample package tree and default detection strategy, the expected logical identifiers are:
 
 ```text
 billing
@@ -217,9 +217,9 @@ orders.fulfillment
 orders.pricing
 ```
 
-Danh sách trên đã được **sắp xếp để minh họa**; không nên giả định thứ tự duyệt mặc định của framework. Nested module có định danh biểu diễn nhánh bên dưới package gốc; nếu dự án tùy chỉnh chiến lược đặt tên/phát hiện, cần đọc ID thực tế thay vì cố định tên theo thư mục.
+The list above is **sorted for illustration**; do not assume a default framework iteration order. A nested module has an identifier representing the branch under the root package; if the project customizes naming/detection strategies, read actual IDs rather than hardcoding folder-based names.
 
-Để xuất một inventory ổn định:
+To print a deterministic inventory:
 
 ```java
 ApplicationModules modules =
@@ -231,11 +231,11 @@ modules.stream()
         .forEach(System.out::println);
 ```
 
-**Chú ý:** Nếu bỏ `@ApplicationModule` trên `orders.pricing/package-info.java`, `pricing` có thể trở lại là một package con thông thường của `orders`. Đây là một thay đổi về **số lượng và ranh giới module** dù tên package Java của các class không đổi.
+**Note:** If you remove `@ApplicationModule` from `orders.pricing/package-info.java`, `pricing` reverts to an ordinary sub-package of `orders`. This changes **module count and boundaries** even though the Java package names of the classes remain unchanged.
 
-## 5. Xác định chính xác module sở hữu kiểu và package
+## 5. Identifying the Exact Owning Module of Types and Packages
 
-Trong cây nhiều tầng, việc chỉ nhìn tiền tố package có thể gây nhầm lẫn. Hãy hỏi chính mô hình:
+In a multi-level tree, looking only at package prefixes can be misleading. Ask the model directly:
 
 ```java
 ApplicationModules modules =
@@ -253,9 +253,9 @@ System.out.println(pricingOwner.getIdentifier());
 System.out.println(fulfillmentOwner.getIdentifier());
 ```
 
-Trong ví dụ, kết quả lần lượt là `orders.pricing` và `orders.fulfillment`.
+In this example, the results are `orders.pricing` and `orders.fulfillment`, respectively.
 
-Tra cứu theo **tên package đầy đủ** cũng có ích:
+Looking up by **fully qualified package name** is also helpful:
 
 ```java
 var packageOwner = modules.getModuleForPackage(
@@ -266,7 +266,7 @@ System.out.println(packageOwner.getIdentifier());
 // orders.pricing
 ```
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 var validationOwner = modules.getModuleForPackage(
@@ -277,9 +277,9 @@ System.out.println(validationOwner.getIdentifier());
 // orders
 ```
 
-Hai package `orders.pricing.internal` và `orders.validation` đều **nằm dưới chuỗi `orders`**, nhưng module sở hữu khác nhau vì nhánh `pricing` đã được công bố là nested module.
+Both `orders.pricing.internal` and `orders.validation` **lie under the `orders` prefix**, yet their owning modules differ because the `pricing` branch was declared as a nested module.
 
-| Kiểu/package được hỏi | Owner dự kiến khi có hai `@ApplicationModule` |
+| Queried Type/Package | Expected Owner with Both `@ApplicationModule` Annotations |
 | --- | --- |
 | `orders.OrderManagement` | `orders` |
 | `orders.internal.OrderState` | `orders` |
@@ -289,11 +289,11 @@ Hai package `orders.pricing.internal` và `orders.validation` đều **nằm dư
 | `orders.fulfillment.FulfillmentPolicy` | `orders.fulfillment` |
 | `billing.BillingManagement` | `billing` |
 
-Khi đổi một package thành nested module, cần xem lại **module sở hữu các kiểu**, không chỉ tên module được in ra. Đó là nguyên nhân một số import trước đây hợp lệ giữa các class cùng module có thể trở thành phụ thuộc xuyên module và bị kiểm chứng chặt hơn.
+When converting a package into a nested module, review **type ownership**, not just printed module names. That is why some previously valid imports between classes in the same module can become cross-module dependencies subject to stricter verification.
 
-## 6. Đọc quan hệ module cha–con bằng API
+## 6. Reading Parent–Child Module Relationships via API
 
-Khi đã nhận diện module `orders.pricing`, ta có thể hỏi module cha:
+Once `orders.pricing` is recognized, you can ask for its parent module:
 
 ```java
 ApplicationModules modules =
@@ -308,9 +308,9 @@ System.out.println(parent.getIdentifier()); // orders
 System.out.println(modules.hasParent(pricing)); // true
 ```
 
-`getParentOf(ApplicationModule)` trả `Optional<ApplicationModule>`, còn `hasParent(...)` cho biết module có cha hay không. Các API này có từ **Spring Modulith 1.3**, phù hợp với tính năng nested module.
+`getParentOf(ApplicationModule)` returns `Optional<ApplicationModule>`, and `hasParent(...)` indicates whether the module has a parent. These APIs were introduced in **Spring Modulith 1.3**, alongside nested module support.
 
-Để lấy **toàn bộ nested module bên dưới `orders`** trên phiên bản **Spring Modulith 1.4.2 trở lên**, dùng:
+To retrieve **all nested modules under `orders`** on **Spring Modulith 1.4.2 and above**, use:
 
 ```java
 import java.util.List;
@@ -327,9 +327,9 @@ System.out.println(nestedIds);
 // [orders.fulfillment, orders.pricing]
 ```
 
-`getNestedModules(orders)` trả về các module con, bao gồm những module ở cấp sâu hơn nếu mô hình có nhiều tầng nested. Đây là phương thức **công khai trên `ApplicationModules`**, khác với các phương thức xử lý nested module không công khai của `ApplicationModule` trên một số phiên bản.
+`getNestedModules(orders)` returns child modules, including deeper descendants if the model has multiple nesting levels. This is a **public method on `ApplicationModules`**, distinct from non-public nested-module helper methods on `ApplicationModule` in some versions.
 
-Với Spring Modulith **1.3 đến trước 1.4.2**, có thể dùng `modules.stream()` kết hợp `modules.getParentOf(module)` để lập danh sách con trực tiếp mà không phụ thuộc vào `getNestedModules(...)`:
+On Spring Modulith **1.3 prior to 1.4.2**, you can combine `modules.stream()` and `modules.getParentOf(module)` to list direct children without relying on `getNestedModules(...)`:
 
 ```java
 var orders = modules.getModuleByName("orders").orElseThrow();
@@ -343,41 +343,41 @@ modules.stream()
         .forEach(System.out::println);
 ```
 
-**Phân biệt:** `getNestedModules(orders)` cho mọi module con ở các cấp; lọc `getParentOf(module).equals(orders)` chỉ cho **con trực tiếp**. Ở mô hình ví dụ hai cấp, cả hai cách đều có `pricing` và `fulfillment`; nếu sau này xuất hiện `orders.pricing.tax`, kết quả sẽ khác.
+**Distinction:** `getNestedModules(orders)` returns all child modules across levels; filtering `getParentOf(module).equals(orders)` returns only **direct children**. In the two-level example model, both approaches yield `pricing` and `fulfillment`; if `orders.pricing.tax` is later introduced, the results will differ.
 
-## 7. Quy tắc truy cập khi có nested module
+## 7. Access Rules with Nested Modules
 
-Nested module không chỉ giúp phân nhóm package; nó tạo thêm ranh giới phụ thuộc cho `verify()`. Spring Modulith có những quy tắc đặc thù cho cây module:
+Nested modules do more than group packages; they introduce additional dependency boundaries for `verify()`. Spring Modulith applies specific rules to a module hierarchy:
 
-- **Module cha** có thể sử dụng API mà nested module trực tiếp của nó công bố.
-- **Module con** có thể sử dụng cả kiểu nội bộ của các module cha trong chuỗi chứa nó.
-- **Nested module cùng cha** có thể dùng các kiểu mà sibling công bố như API, nhưng không được mặc nhiên truy cập phần nội bộ của sibling.
-- **Module top-level bên ngoài cây cha** không mặc nhiên được truy cập trực tiếp kiểu của nested module.
-- Nested module vẫn có thể sử dụng API được công bố bởi các module top-level khác theo các quy tắc phụ thuộc chung.
+- **A parent module** can use the APIs exposed by its direct nested modules.
+- **A child module** can also use internal types of its ancestor modules in the containing chain.
+- **Sibling nested modules** can use types exposed as APIs by a sibling, but may not access a sibling's internal parts by default.
+- **Top-level modules outside the parent tree** may not directly access nested module types by default.
+- A nested module can still use APIs exposed by other top-level modules subject to general dependency rules.
 
-Đối chiếu một vài quan hệ:
+Compare several relationships:
 
-| Mã nguồn → kiểu được tham chiếu | Kết quả mong đợi trong mô hình đóng | Giải thích |
+| Source Code → Referenced Type | Expected Result in Closed Model | Explanation |
 | --- | --- | --- |
-| `orders.internal` → `orders.pricing.PricingRules` | Hợp lệ | Module cha dùng API nested module |
-| `orders.pricing.internal` → `orders.internal.OrderState` | Hợp lệ | Module con được truy cập nội bộ module cha |
-| `orders.fulfillment.internal` → `orders.pricing.PricingRules` | Hợp lệ | Sibling dùng API công khai của sibling |
-| `orders.fulfillment.internal` → `orders.pricing.internal.DefaultPricingRules` | Vi phạm | Sibling đi vào phần nội bộ của sibling |
-| `billing` → `orders.OrderManagement` | Có thể hợp lệ | API công khai của module top-level `orders` |
-| `billing` → `orders.pricing.PricingRules` | Vi phạm theo mặc định | Module ngoài cây cha truy cập trực tiếp nested module |
+| `orders.internal` → `orders.pricing.PricingRules` | Valid | Parent module uses nested module API |
+| `orders.pricing.internal` → `orders.internal.OrderState` | Valid | Child module is allowed to access parent module internals |
+| `orders.fulfillment.internal` → `orders.pricing.PricingRules` | Valid | Sibling uses sibling's public API |
+| `orders.fulfillment.internal` → `orders.pricing.internal.DefaultPricingRules` | Violation | Sibling reaches into sibling's internal part |
+| `billing` → `orders.OrderManagement` | Can be valid | Public API of top-level module `orders` |
+| `billing` → `orders.pricing.PricingRules` | Violation by default | Module outside parent tree directly accesses nested module |
 
-Những đánh giá “hợp lệ” giả định không có `allowedDependencies` hạn chế chặt hơn, không có chu trình phụ thuộc ngoài ý muốn và không dùng cấu hình module mở tùy chỉnh.
+The "Valid" assessments assume no stricter `allowedDependencies` constraints, no unintended dependency cycles, and no custom open-module configuration.
 
 ```mermaid
 flowchart LR
-    B["billing<br/>module top-level"] -->|"API orders"| O["orders<br/>cha"]
-    O -->|"API nested"| P["orders.pricing"]
-    O -->|"API nested"| F["orders.fulfillment"]
-    F -->|"API sibling"| P
-    P -.->|"được dùng nội bộ cha"| I["orders.internal"]
+    B["billing<br/>top-level module"] -->|"orders API"| O["orders<br/>parent"]
+    O -->|"nested API"| P["orders.pricing"]
+    O -->|"nested API"| F["orders.fulfillment"]
+    F -->|"sibling API"| P
+    P -.->|"allowed to use parent internal"| I["orders.internal"]
 ```
 
-### Ví dụ 1: Nested module sử dụng nội bộ của cha
+### Example 1: Nested Module Using Parent Internals
 
 ```java
 // src/main/java/com/acme/store/orders/internal/OrderState.java
@@ -409,9 +409,9 @@ class PricingContext {
 }
 ```
 
-Java cần `OrderState` được `public` để package khác import được; Spring Modulith có cơ chế ranh giới riêng cho phép nested module truy cập nội bộ module cha. Tuy vậy, việc module con phụ thuộc quá sâu vào chi tiết cài đặt của cha có thể khiến refactor khó khăn; quyền được phép không có nghĩa là lúc nào cũng nên sử dụng.
+Java requires `OrderState` to be `public` so another package can import it; Spring Modulith has its own boundary rules allowing a nested module to access its parent module's internals. Even so, a child module depending too heavily on parent implementation details can make refactoring harder; being permitted does not mean it should always be used.
 
-### Ví dụ 2: Sibling dùng API của sibling
+### Example 2: Sibling Using a Sibling's API
 
 ```java
 // src/main/java/com/acme/store/orders/fulfillment/internal/FulfillmentService.java
@@ -428,12 +428,12 @@ class FulfillmentService {
 }
 ```
 
-Quan hệ `orders.fulfillment → orders.pricing` sử dụng **API nằm trực tiếp ở package nền của nested module**. Nếu sửa `FulfillmentService` để import `orders.pricing.internal.DefaultPricingRules` và thực sự tham chiếu kiểu đó, `verify()` có thể báo vi phạm ranh giới.
+The relationship `orders.fulfillment → orders.pricing` uses **an API directly in the nested module's base package**. If you change `FulfillmentService` to import `orders.pricing.internal.DefaultPricingRules` and actually reference that type, `verify()` will report a boundary violation.
 
-### Ví dụ 3: Module ngoài cây truy cập nested module
+### Example 3: External Module Accessing a Nested Module
 
 ```java
-// MINH HỌA VI PHẠM, không giữ trong production
+// VIOLATION ILLUSTRATION, do not keep in production
 package com.acme.store.billing;
 
 import com.acme.store.orders.pricing.PricingRules;
@@ -447,13 +447,13 @@ public class BillingCalculator {
 }
 ```
 
-`billing` là module top-level bên ngoài cây `orders`. Dù `PricingRules` có modifier `public` và Java biên dịch được, Spring Modulith mặc định giới hạn việc truy cập nested module từ bên ngoài. Hợp đồng giữa `billing` và `orders` nên đi qua API module cha, ví dụ `orders.OrderManagement`, nếu đó là ranh giới nghiệp vụ mong muốn.
+`billing` is a top-level module outside the `orders` tree. Although `PricingRules` has the `public` modifier and Java compiles it, Spring Modulith restricts access to nested modules from the outside by default. The contract between `billing` and `orders` should go through the parent module API, such as `orders.OrderManagement`, if that is the intended business boundary.
 
-**Lưu ý về import:** Một dòng `import` không được sử dụng có thể không tạo dependency trong bytecode. Khi thử vi phạm kiến trúc, phải khai báo trường, constructor, phương thức hoặc lệnh gọi thực sự tham chiếu kiểu đó.
+**Note on imports:** An unused `import` statement may not create a dependency in bytecode. When testing an architectural violation, you must declare a field, constructor, method, or call that actually references the type.
 
-## 8. Đọc dependency để phát hiện ranh giới bị thay đổi
+## 8. Reading Dependencies to Detect Changed Boundaries
 
-Sau khi tách `pricing` thành nested module, những mũi tên từng nằm **bên trong `orders`** có thể trở thành dependency giữa các module:
+After extracting `pricing` into a nested module, edges that used to lie **inside `orders`** can become inter-module dependencies:
 
 ```java
 ApplicationModules modules =
@@ -469,9 +469,9 @@ fulfillment.getDirectDependencies(modules)
         .forEach(System.out::println);
 ```
 
-Nếu `FulfillmentService` đang dùng `PricingRules`, tập đích có `orders.pricing`. Các kiểu phụ thuộc khác được mô hình phát hiện cũng có thể bổ sung thêm đích.
+If `FulfillmentService` uses `PricingRules`, the target set contains `orders.pricing`. Other dependencies detected by the model may also add targets.
 
-Khi cần lần ra **class nguồn và class đích**, duyệt `ApplicationModuleDependencies`:
+When you need to trace **source and target classes**, iterate over `ApplicationModuleDependencies`:
 
 ```java
 fulfillment.getDirectDependencies(modules)
@@ -483,11 +483,11 @@ fulfillment.getDirectDependencies(modules)
                 dependency.getTargetModule().getIdentifier()));
 ```
 
-Đừng dựa chỉ vào `import` của file đang mở: phụ thuộc có thể đến từ chữ ký phương thức, trường, constructor, annotation hoặc những tham chiếu kiểu khác mà công cụ phân tích mã phát hiện.
+Do not rely solely on `import` statements in the currently open file: dependencies can arise from method signatures, fields, constructors, annotations, or other type references detected by the code analysis tool.
 
-## 9. Biến kỳ vọng về cây module thành assertion JUnit
+## 9. Turning Module Tree Expectations into JUnit Assertions
 
-Một quality gate hữu ích cần xác nhận **module cha, module con và owner của kiểu/package**, không chỉ kiểm đếm số lượng module.
+A useful quality gate needs to verify **parent modules, child modules, and type/package ownership**, not just count modules.
 
 ```java
 package com.acme.store;
@@ -541,13 +541,13 @@ class NestedModuleContractTests {
 }
 ```
 
-Test trên thể hiện các ràng buộc:
+The test above expresses these constraints:
 
-- `pricing` và `fulfillment` phải là **hai module con**, không được vô tình gộp lại với `orders`.
-- Một kiểu thuộc `orders.pricing` phải do `orders.pricing` sở hữu, dù package có tiền tố `orders`.
-- `orders.validation` vẫn là package nội bộ **không được tách module** nếu nhóm không có quyết định mới.
+- `pricing` and `fulfillment` must be **two child modules**, not accidentally merged back into `orders`.
+- A type belonging to `orders.pricing` must be owned by `orders.pricing`, even though the package starts with `orders`.
+- `orders.validation` remains an internal package **not extracted as a module** unless the team makes a new decision.
 
-Nếu muốn bảo vệ danh sách module con đầy đủ, với **Spring Modulith 1.4.2+**:
+If you want to protect the full list of child modules, with **Spring Modulith 1.4.2+**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -564,11 +564,11 @@ Set<String> children = modules.getNestedModules(orders)
 assertEquals(Set.of("orders.pricing", "orders.fulfillment"), children);
 ```
 
-Chỉ dùng assertion **đúng toàn bộ tập con** khi đó là một hợp đồng kiến trúc cố định. Nếu đội dự kiến thường xuyên bổ sung nested module, có thể kiểm tra `containsAll` để bảo vệ những module bắt buộc mà vẫn cho phép mở rộng.
+Only use an assertion on the **exact complete set of children** when that is a fixed architectural contract. If the team expects to add nested modules frequently, you can check `containsAll` to guard mandatory modules while still allowing growth.
 
-## 10. Kiểm chứng phụ thuộc với `verify()`
+## 10. Verifying Dependencies with `verify()`
 
-Sau khi khóa mô hình module, kiểm tra những dependency thực tế:
+After locking down the module model, verify actual dependencies:
 
 ```java
 package com.acme.store;
@@ -585,91 +585,91 @@ class NestedModuleArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra các ràng buộc kiến trúc, trong đó có:
+`verify()` checks architectural constraints, including:
 
-1. Không tạo **phụ thuộc vòng** ở cấp module.
-2. Không truy cập trái phép vào API nội bộ của module khác; nested module có các ngoại lệ cha–con được framework hỗ trợ.
-3. Tuân thủ `allowedDependencies` nếu module có khai báo giới hạn riêng.
+1. No **cyclic dependencies** at the module level.
+2. No unauthorized access to another module's internal API; nested modules have parent–child exceptions supported by the framework.
+3. Compliance with `allowedDependencies` if a module declares specific restrictions.
 
-Với nested module, một thử nghiệm hữu ích là cố ý tạo cạnh từ `orders.fulfillment.internal` sang `orders.pricing.internal`; sau đó chạy test và khôi phục bằng phụ thuộc vào `orders.pricing.PricingRules`. Một thử nghiệm khác là cho `billing` dùng `PricingRules` trực tiếp; so sánh thông báo vi phạm với chiều phụ thuộc từ API module cha.
+With nested modules, a useful experiment is intentionally creating an edge from `orders.fulfillment.internal` to `orders.pricing.internal`; then running the test and restoring it by depending on `orders.pricing.PricingRules`. Another experiment is having `billing` use `PricingRules` directly; compare the violation message against depending on the parent module API.
 
-**Cẩn thận với vòng phụ thuộc:** Hai nested module cùng cấp phụ thuộc ngược chiều nhau (`pricing → fulfillment` và `fulfillment → pricing`) có thể tạo chu trình bị từ chối. Nên tổ chức hợp đồng nghiệp vụ sao cho chiều phụ thuộc rõ ràng; việc cùng nằm dưới một module cha không tự hợp thức hóa vòng phụ thuộc.
+**Be careful with cyclic dependencies:** Two sibling nested modules depending on each other (`pricing → fulfillment` and `fulfillment → pricing`) can form a rejected cycle. Organize business contracts so dependency direction is clear; sharing a parent module does not automatically legitimize cyclic dependencies.
 
-## 11. Đưa kiểm tra package lồng nhau vào CI
+## 11. Integrating Nested Package Checks into CI
 
-Một pipeline bảo vệ tốt phần này nên có cả:
+A strong pipeline for this area should include:
 
-| Bài kiểm thử | Mục tiêu |
+| Test | Goal |
 | --- | --- |
-| **NestedModuleContractTests** | Kiểm tra ID, quan hệ cha–con và quyền sở hữu kiểu/package đã được thiết kế |
-| **NestedModuleArchitectureTests** | Kiểm tra các phụ thuộc thực tế có vi phạm ranh giới hoặc chu trình không |
-| **`@ApplicationModuleTest`** | Khi cần, kiểm thử Spring context và hành vi của module trong phạm vi đã chọn |
-| **Test sự kiện, database và tích hợp** | Bảo vệ luồng runtime, transaction và kết nối hệ thống ngoài |
+| **NestedModuleContractTests** | Verify IDs, parent–child relationships, and designed type/package ownership |
+| **NestedModuleArchitectureTests** | Verify whether actual dependencies violate boundaries or form cycles |
+| **`@ApplicationModuleTest`** | When needed, test the module's Spring context and behavior within the chosen scope |
+| **Event, database, and integration tests** | Protect runtime flows, transactions, and external system connections |
 
-Với dự án đã cấu hình Spring Modulith và JUnit 5 trong Gradle:
+In a project with Spring Modulith and JUnit 5 configured in Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc Maven Wrapper:
+Or Maven Wrapper:
 
 ```bash
 ./mvnw test
 ```
 
-Trong CI, giữ hai test kiến trúc là bước bắt buộc trước khi tích hợp thay đổi. Khi tách một package con thành nested module có chủ đích, cập nhật test mô hình cùng thay đổi code; xem lại mọi dependency đã trở thành xuyên module và bổ sung test runtime cho những dịch vụ thực sự cần chạy.
+In CI, keep both architectural tests mandatory before merging changes. When intentionally extracting a sub-package into a nested module, update the model tests alongside the code change; review all dependencies that became cross-module and add runtime tests for services that actually need to run.
 
-Đặc biệt, `@ApplicationModuleTest` có cơ chế chọn phạm vi module cùng những phụ thuộc được bootstrap theo chế độ test. **Sơ đồ package và kết quả `verify()` không chứng minh các Spring bean trong module con được wiring đúng**, cũng không chứng minh sự kiện được giao hay transaction database đã commit. Việc kiểm tra này thuộc lớp test runtime riêng.
+Specifically, `@ApplicationModuleTest` has mechanisms to choose module scope along with which dependencies are bootstrapped based on the test mode. **Package diagrams and `verify()` results do not prove that Spring beans in child modules are wired properly**, nor that events are delivered or database transactions commit. Those checks belong to a separate runtime test layer.
 
-## 12. Lỗi thường gặp khi có package lồng nhau
+## 12. Common Mistakes with Nested Packages
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `orders.pricing` không xuất hiện như module | Chưa gắn `@ApplicationModule` hoặc `package-info.java` chưa được biên dịch | Kiểm tra annotation, vị trí package và classpath |
-| `orders.internal` được tưởng là module con | Nhầm package con thông thường với nested application module | Dùng `getModuleForPackage` và `getParentOf` để đọc mô hình thực |
-| `billing` không được dùng `orders.pricing.PricingRules` | Module ngoài cây `orders` truy cập API nested module | Cung cấp hợp đồng ở API module cha nếu cần tương tác ngoài cây |
-| Sibling dùng `pricing.internal` bị từ chối | Kiểu đích không nằm trong API được nested module công bố | Dùng `PricingRules` hoặc một named interface phù hợp |
-| Mã trước đây hợp lệ nay bị `verify()` từ chối | Package đã tách thành module mới, chuyển tham chiếu nội bộ thành liên module | Rà soát chiều phụ thuộc và thiết kế lại API |
-| `getModuleByName("pricing")` trả rỗng | Định danh nested module có thể gồm đường dẫn logic cha, ví dụ `orders.pricing` | In `getIdentifier()` và dùng ID thực tế |
-| API `getNestedModules(module)` không tồn tại | Spring Modulith cũ hơn phiên bản cung cấp API này | Dùng `getParentOf` từ 1.3 hoặc nâng cấp phù hợp |
-| Kiểm thử kiến trúc xanh nhưng Spring bean không tạo được | Xác minh cấu trúc tĩnh không khởi tạo runtime | Bổ sung `@ApplicationModuleTest` hoặc integration test |
+| `orders.pricing` does not appear as a module | Missing `@ApplicationModule` or `package-info.java` not compiled | Check annotation, package placement, and classpath |
+| `orders.internal` is mistaken for a child module | Confusing ordinary sub-packages with nested application modules | Use `getModuleForPackage` and `getParentOf` to inspect the real model |
+| `billing` cannot use `orders.pricing.PricingRules` | Module outside `orders` tree accesses nested module API | Provide a contract on the parent module API if external interaction is needed |
+| Sibling using `pricing.internal` is rejected | Target type is not part of the API exposed by the nested module | Use `PricingRules` or an appropriate named interface |
+| Previously valid code is now rejected by `verify()` | Package was extracted into a new module, turning internal references into cross-module ones | Review dependency direction and redesign APIs |
+| `getModuleByName("pricing")` returns empty | Nested module ID may include parent logical path, such as `orders.pricing` | Print `getIdentifier()` and use the real ID |
+| `getNestedModules(module)` API does not exist | Spring Modulith version is older than the version providing this API | Use `getParentOf` from 1.3 or upgrade as appropriate |
+| Architecture tests pass, but Spring bean fails to instantiate | Static structure verification does not initialize runtime | Add `@ApplicationModuleTest` or integration tests |
 
-Một nguyên nhân khác là dự án dùng `spring.modulith.detection-strategy=explicitly-annotated` hoặc custom detection strategy. Khi đó cách nhận diện **top-level module** có thể khác mặc định; không nên áp cứng mọi quy tắc “package con trực tiếp của ứng dụng = module” mà không xem cấu hình thực tế.
+Another cause is a project using `spring.modulith.detection-strategy=explicitly-annotated` or a custom detection strategy. In that case, **top-level module** detection can differ from the default; do not rigidly apply the rule "direct sub-package of the app = module" without checking the actual configuration.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-**Bối cảnh:** `orders` đang trở thành một module lớn. Nhóm quyết định tách `pricing` và `fulfillment` thành hai nested module, giữ `validation` và `internal` là các package nội bộ của `orders`.
+**Context:** `orders` is growing into a large module. The team decides to extract `pricing` and `fulfillment` into two nested modules while keeping `validation` and `internal` as internal packages of `orders`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo cây package ở mục 3, đặt `StoreApplication` trong `com.acme.store`.
-2. Trước khi thêm annotation, in các module bằng `ApplicationModules.of(StoreApplication.class)`; ghi nhận ID và owner của `orders.pricing.PricingRules`.
-3. Thêm `@ApplicationModule` vào `pricing/package-info.java` và `fulfillment/package-info.java`; in lại danh sách module, giải thích sự thay đổi.
-4. Dùng `getModuleByType(PricingRules.class)`, `getModuleForPackage("com.acme.store.orders.pricing.internal")` và `getParentOf(...)` để xác nhận cây module cha–con.
-5. Dùng `getModuleForPackage("com.acme.store.orders.validation")` để xác nhận đây vẫn là package nội bộ của module cha.
-6. Viết `NestedModuleContractTests` và `NestedModuleArchitectureTests`; chạy cả hai trong lệnh test của dự án.
-7. Thử để module `fulfillment` phụ thuộc vào `PricingRules` rồi vào kiểu `pricing.internal` (trên nhánh thực hành); so sánh `verify()` và sửa vi phạm.
-8. Thử cho `billing` tham chiếu trực tiếp `PricingRules`; giải thích vì sao quyền truy cập API nested module khác quyền truy cập API của `orders`.
-9. Khi bổ sung xử lý tính giá có database hoặc sự kiện, tạo thêm `@ApplicationModuleTest` và test tích hợp tương ứng; không dùng kết quả kiểm tra tĩnh để suy diễn hành vi runtime.
+1. Create the package tree from section 3 and place `StoreApplication` in `com.acme.store`.
+2. Before adding annotations, print modules using `ApplicationModules.of(StoreApplication.class)`; note the ID and owner of `orders.pricing.PricingRules`.
+3. Add `@ApplicationModule` to `pricing/package-info.java` and `fulfillment/package-info.java`; reprint the module list and explain the change.
+4. Use `getModuleByType(PricingRules.class)`, `getModuleForPackage("com.acme.store.orders.pricing.internal")`, and `getParentOf(...)` to confirm the parent–child module tree.
+5. Use `getModuleForPackage("com.acme.store.orders.validation")` to confirm it remains an internal package of the parent module.
+6. Write `NestedModuleContractTests` and `NestedModuleArchitectureTests`; run both in the project's test command.
+7. Try making `fulfillment` depend on `PricingRules` and then on a `pricing.internal` type (on a practice branch); compare `verify()` results and fix the violation.
+8. Try having `billing` directly reference `PricingRules`; explain why access rules for a nested module's API differ from access rules for `orders`'s API.
+9. When adding pricing logic involving a database or events, create corresponding `@ApplicationModuleTest` and integration tests; do not use static test results to infer runtime behavior.
 
-**Tiêu chí hoàn thành:** Bạn xác định được owner của mỗi package nhiều tầng, chỉ ra chính xác module cha và các nested module, giải thích được quy tắc truy cập cha–con/sibling/bên ngoài, và có test bảo vệ ranh giới sau khi refactor.
+**Completion Criteria:** You can identify the owner of each multi-level package, accurately point out parent and nested modules, explain parent–child/sibling/external access rules, and maintain tests protecting boundaries after refactoring.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Nếu có `orders.internal.stock.StockService` nhưng không có `@ApplicationModule` ở bất kỳ package con nào, kiểu này thuộc module nào theo cấu hình mặc định?
-2. Điểm khác nhau về mô hình giữa `@NamedInterface("spi")` và `@ApplicationModule` đặt trên một package con là gì?
-3. Vì sao `getModuleForPackage("com.acme.store.orders.pricing.internal")` có thể trả về `orders.pricing`, còn `getModuleForPackage("com.acme.store.orders.validation")` trả về `orders`?
-4. Nested module được phép truy cập kiểu nội bộ của module cha trong điều kiện nào?
-5. Vì sao code `billing` có thể được dùng `orders.OrderManagement` nhưng mặc định không được gọi trực tiếp `orders.pricing.PricingRules`?
-6. `getNestedModules(orders)` khác danh sách lọc bằng `getParentOf(module) == orders` thế nào khi cây nested có nhiều tầng?
-7. Vì sao sau khi tách một package thành nested module cần chạy cả assertion cấu trúc và `verify()`, đồng thời vẫn cần test sự kiện/database khi có hành vi runtime?
+1. If `orders.internal.stock.StockService` exists with no `@ApplicationModule` on any sub-package, which module does this type belong to under default configuration?
+2. What is the modeling difference between `@NamedInterface("spi")` and `@ApplicationModule` placed on a sub-package?
+3. Why can `getModuleForPackage("com.acme.store.orders.pricing.internal")` return `orders.pricing`, while `getModuleForPackage("com.acme.store.orders.validation")` returns `orders`?
+4. Under what condition is a nested module allowed to access internal types of its parent module?
+5. Why can `billing` code use `orders.OrderManagement` while by default it cannot directly call `orders.pricing.PricingRules`?
+6. How does `getNestedModules(orders)` differ from filtering with `getParentOf(module) == orders` when the nested tree has multiple levels?
+7. Why is it necessary to run both structural assertions and `verify()` after extracting a package into a nested module, while still needing event/database tests for runtime behavior?
 
-## Tổng kết
+## Summary
 
-**Package lồng nhau không tự động tạo nested application module.** Mặc định, các package con thuộc application module gần nhất; để tách một module con có ranh giới riêng từ Spring Modulith 1.3, khai báo `@ApplicationModule` tại package con mong muốn. Dùng `ApplicationModules.of(...)`, `getModuleByType(...)`, `getModuleForPackage(...)` và `getParentOf(...)` để đọc đúng chủ sở hữu và cây module; với phiên bản 1.4.2+, có thể dùng thêm `getNestedModules(...)`. Chạy `verify()` và assertion trong CI để ngăn truy cập sai hoặc hồi quy khi refactor, kết hợp `@ApplicationModuleTest` cùng kiểm thử sự kiện/database cho các hành vi khi chạy ứng dụng.
+**Nested packages do not automatically create nested application modules.** By default, sub-packages belong to the nearest application module; to split off a child module with its own boundary starting in Spring Modulith 1.3, declare `@ApplicationModule` on the desired sub-package. Use `ApplicationModules.of(...)`, `getModuleByType(...)`, `getModuleForPackage(...)`, and `getParentOf(...)` to read the true owners and module tree; in version 1.4.2+, you can also use `getNestedModules(...)`. Run `verify()` and assertions in CI to prevent invalid access or regressions during refactoring, combined with `@ApplicationModuleTest` and event/database tests for runtime application behavior.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Fundamentals: Nested Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html#fundamentals.nested-application-modules)
 - [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

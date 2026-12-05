@@ -1,84 +1,84 @@
-# Kích hoạt @EnableSpringDataWebSupport
+# Enabling @EnableSpringDataWebSupport
 
-## 1. Vai trò trong chương Tham số web
+## 1. Role in the Web Parameters Chapter
 
-Một API danh sách sản phẩm thường nhận yêu cầu:
+A product listing API typically receives requests like:
 
 ```http
 GET /products?page=1&size=15&sort=name,asc&sort=id,asc
 ```
 
-Controller cần hiểu chỉ số trang, kích thước trang và thứ tự sắp xếp, rồi chuyển những yêu cầu đó xuống lớp truy vấn. Nếu mỗi controller tự đọc chuỗi, chuyển kiểu và dựng đối tượng phân trang, các endpoint dễ sử dụng quy ước khác nhau.
+The controller needs to understand the page index, page size, and sort order, then pass those requirements down to the query layer. If every controller manually parses strings, converts types, and constructs pagination objects, endpoints easily end up using inconsistent conventions.
 
-Trong module **SPRING_DATA_COMMONS**, `@EnableSpringDataWebSupport` là điểm kích hoạt tích hợp giữa **Spring MVC** và các abstraction của Spring Data. Annotation thuộc package:
+In the **SPRING_DATA_COMMONS** module, `@EnableSpringDataWebSupport` is the activation point for integration between **Spring MVC** and Spring Data abstractions. The annotation belongs to the package:
 
 ```java
 import org.springframework.data.web.config.EnableSpringDataWebSupport;
 ```
 
-Sau khi cấu hình được nạp, các thành phần tích hợp có thể chuyển tham số HTTP thành `Pageable`, `Sort` và hỗ trợ chuyển định danh thành đối tượng domain thông qua repository. Phạm vi kích hoạt được mô tả trong [API của EnableSpringDataWebSupport](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/web/config/EnableSpringDataWebSupport.html).
+Once the configuration is loaded, the integrated components can convert HTTP parameters into `Pageable` and `Sort`, and support converting identifiers into domain objects via repositories. The activation scope is described in [EnableSpringDataWebSupport API](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/web/config/EnableSpringDataWebSupport.html).
 
-Bài này tập trung vào cấu hình và hành vi ở ranh giới HTTP. Kiến thức về CRUD, derived queries, projection, Query by Example, metadata và auditing vẫn được áp dụng ở lớp dữ liệu theo khả năng của từng module lưu trữ. Annotation web không tự bổ sung các khả năng truy vấn đó cho repository.
+This lesson focuses on configuration and behavior at the HTTP boundary. Concepts such as CRUD, derived queries, projections, Query by Example, metadata, and auditing still apply at the data layer according to the capabilities of each storage module. The web annotation does not automatically add those query capabilities to repositories.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn cách kích hoạt phù hợp với MVC cấu hình thủ công hoặc Spring Boot.
-- Giải thích đường đi từ query parameter đến `Pageable` và `Sort`.
-- Thiết lập mặc định, giới hạn kích thước trang và quy ước đánh số trang.
-- Phân biệt binding tham số, truy vấn repository và biểu diễn response.
-- Nhận diện trường hợp cần kiểm tra sort hoặc nhận ID tường minh.
+- Choose the appropriate activation approach for manually configured MVC or Spring Boot.
+- Explain the path from query parameters to `Pageable` and `Sort`.
+- Configure defaults, page size limits, and page numbering conventions.
+- Distinguish between parameter binding, repository querying, and response representation.
+- Identify cases where sort validation or explicit ID handling is needed.
 
-## 2. Những thành phần được kích hoạt
+## 2. Enabled Components
 
-| Thành phần | Công việc tại lớp web | Điều kiện hoặc giới hạn |
+| Component | Role at the web layer | Conditions or limitations |
 | --- | --- | --- |
-| `PageableHandlerMethodArgumentResolver` | Dựng `Pageable` cho tham số controller từ request | Phải được đăng ký vào hạ tầng argument resolver của MVC |
-| `SortHandlerMethodArgumentResolver` | Dựng `Sort` từ tham số sắp xếp | Ứng dụng vẫn cần kiểm tra khóa sort theo hợp đồng API |
-| `DomainClassConverter` | Chuyển định danh sang đối tượng domain được repository quản lý | Cần repository phù hợp và khả năng chuyển kiểu ID |
-| Tích hợp Spring HATEOAS khi thư viện hiện diện | Hỗ trợ resolver và assembler cho biểu diễn có liên kết | Không tự thêm liên kết vào mọi response |
+| `PageableHandlerMethodArgumentResolver` | Builds `Pageable` for a controller parameter from the request | Must be registered into MVC's argument resolver infrastructure |
+| `SortHandlerMethodArgumentResolver` | Builds `Sort` from sort parameters | The application still needs to validate sort keys against the API contract |
+| `DomainClassConverter` | Converts an identifier into a repository-managed domain object | Requires an eligible repository and ID type conversion capability |
+| Spring HATEOAS integration when the library is present | Supports resolvers and assemblers for link-bearing representations | Does not automatically add links to every response |
 
-Các thành phần hỗ trợ JSON cũng có thể được đăng ký tùy dependency và module dữ liệu. Không nên hiểu rằng thêm annotation là mọi kiểu dữ liệu của mọi kho đều có thể được đọc hoặc ghi qua HTTP. Xem [Javadoc của annotation](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/web/config/EnableSpringDataWebSupport.html).
+JSON support components may also be registered depending on dependencies and data modules. Do not assume that adding the annotation makes every data type of every store readable or writable over HTTP. See the [annotation Javadoc](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/web/config/EnableSpringDataWebSupport.html).
 
-Luồng xử lý phân trang:
+Pagination processing flow:
 
 ```text
 HTTP request: page, size, sort
                |
                v
-Spring MVC chọn controller và giải quyết tham số phương thức
+Spring MVC selects controller and resolves method parameters
                |
                v
-Pageable resolver phối hợp với Sort resolver
+Pageable resolver coordinates with Sort resolver
                |
                v
 Pageable(pageNumber=1, pageSize=15, sort=name ASC)
                |
                v
-Controller -> service -> repository thích hợp
+Controller -> service -> appropriate repository
                |
                v
-Kết quả truy vấn -> DTO và metadata phân trang -> HTTP response
+Query result -> DTO and pagination metadata -> HTTP response
 ```
 
-Tạo `Pageable` chưa thực hiện truy vấn dữ liệu. Service hoặc repository phải nhận đối tượng này và áp dụng nó vào thao tác đọc.
+Creating a `Pageable` does not yet execute a data query. A service or repository must receive this object and apply it to a read operation.
 
-Có ba phần cấu hình riêng:
+There are three separate configuration parts:
 
-| Nhu cầu | Phần chịu trách nhiệm |
+| Responsibility | Responsible part |
 | --- | --- |
-| Nhận request và gọi controller | Spring MVC |
-| Đọc `Pageable`, `Sort` hoặc chuyển ID sang domain | Spring Data web support |
-| Tạo repository và truy cập cơ sở dữ liệu | Module lưu trữ cùng cấu hình persistence |
+| Receiving requests and invoking controllers | Spring MVC |
+| Reading `Pageable`, `Sort`, or converting IDs to domain objects | Spring Data web support |
+| Creating repositories and accessing the database | Storage module together with persistence configuration |
 
-Bật web support không tự tạo `DataSource`, `EntityManager`, kết nối MongoDB hay repository bean. Annotation cũng không tự xuất bản repository thành REST endpoint; ứng dụng vẫn cần controller hoặc cơ chế xuất bản API khác.
+Enabling web support does not automatically create a `DataSource`, `EntityManager`, MongoDB connection, or repository beans. The annotation also does not automatically expose repositories as REST endpoints; the application still needs controllers or another API publishing mechanism.
 
-## 3. Kích hoạt trong Spring MVC cấu hình thủ công
+## 3. Enabling in Manually Configured Spring MVC
 
-### 3.1. Dependency và application context
+### 3.1. Dependencies and Application Context
 
-Ứng dụng cần Spring MVC và Spring Data Commons ở các phiên bản tương thích. Nếu truy cập dữ liệu thật, cần thêm module lưu trữ tương ứng và cấu hình repository của module đó. Nên dùng dependency management của nền tảng để giữ các phiên bản đồng bộ.
+The application needs Spring MVC and Spring Data Commons in compatible versions. If accessing real data, you must add the corresponding storage module and configure its repositories. Use your platform's dependency management to keep versions aligned.
 
-Ví dụ dành cho ứng dụng quản lý cấu hình MVC tường minh:
+Example for an application that manages MVC configuration explicitly:
 
 ```java
 package example.catalog;
@@ -94,33 +94,33 @@ public class CatalogWebConfiguration {
 }
 ```
 
-Class phải được đăng ký trong application context phục vụ `DispatcherServlet`, chẳng hạn thông qua cơ chế import hoặc đăng ký cấu hình của ứng dụng. Một class nằm ngoài phạm vi được nạp vào context không kích hoạt chức năng nào.
+The class must be registered in the application context serving `DispatcherServlet`, such as through the application's import or configuration registration mechanism. A class outside the scope loaded into the context enables nothing.
 
-`@EnableWebMvc` thiết lập hạ tầng MVC tường minh; `@EnableSpringDataWebSupport` thêm tích hợp Spring Data vào hạ tầng đó. Đây là cách cấu hình được minh họa trong [tài liệu web support của Commons](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
+`@EnableWebMvc` sets up explicit MVC infrastructure; `@EnableSpringDataWebSupport` adds Spring Data integration to that infrastructure. This configuration approach is illustrated in the [Commons web support documentation](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
 
-Nếu ứng dụng đã có cấu hình MVC, tích hợp annotation vào cấu hình hiện hữu. Controller, service và repository vẫn phải được đăng ký riêng; class trên chỉ minh họa phần kích hoạt web support.
+If the application already has an MVC configuration, integrate the annotation into the existing configuration. Controllers, services, and repositories still must be registered separately; the class above only illustrates enabling web support.
 
-### 3.2. Phạm vi Spring MVC
+### 3.2. Spring MVC Scope
 
-Bài học nói về Spring MVC trên Servlet stack. Với WebFlux, phải sử dụng cơ chế resolver và cấu hình phù hợp với stack reactive của phiên bản đang dùng. Không thể suy rằng chỉ thêm annotation cấu hình MVC là ứng dụng reactive đã được thiết lập đúng.
+This lesson covers Spring MVC on the Servlet stack. For WebFlux, you must use the resolver and configuration mechanism appropriate for the reactive stack of your version. You cannot assume that simply adding an MVC configuration annotation properly configures a reactive application.
 
-Tương tự, việc resolve được `Pageable` không chứng minh một reactive repository có phương thức trả `Page<T>` giống repository đồng bộ. Cần kiểm tra hợp đồng truy vấn theo module lưu trữ.
+Similarly, being able to resolve `Pageable` does not prove that a reactive repository has a method returning `Page<T>` like a synchronous repository. Check the query contract for each storage module.
 
-## 4. Trường hợp Spring Boot
+## 4. The Spring Boot Case
 
-Trong ứng dụng Boot dùng Servlet MVC, khi có dependency cần thiết và thỏa điều kiện auto-configuration, Boot thường cấu hình Spring Data web support sẵn. Controller khi đó có thể nhận `Pageable` mà không cần thêm annotation thủ công. [SpringDataWebAutoConfiguration của Boot 3.x](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/autoconfigure/data/web/SpringDataWebAutoConfiguration.html) mô tả cấu hình tự động này tương đương việc bật web support của Spring Data.
+In a Boot application using Servlet MVC, when the required dependencies are present and auto-configuration conditions are met, Boot typically configures Spring Data web support out of the box. A controller can then receive `Pageable` without adding the annotation manually. [Boot 3.x SpringDataWebAutoConfiguration](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/autoconfigure/data/web/SpringDataWebAutoConfiguration.html) describes this auto-configuration as equivalent to enabling Spring Data web support.
 
-Cách lựa chọn:
+How to choose:
 
-1. Với MVC cấu hình thủ công, chủ động dùng `@EnableSpringDataWebSupport`.
-2. Với Boot có auto-configuration hoạt động, ưu tiên cấu hình do Boot cung cấp.
-3. Khi thay thế bằng cấu hình thủ công, kiểm tra resolver thực tế và những thiết lập còn được áp dụng.
+1. With manually configured MVC, explicitly use `@EnableSpringDataWebSupport`.
+2. With Boot where auto-configuration is active, prefer the configuration provided by Boot.
+3. When replacing with manual configuration, verify the actual resolvers and which settings remain applied.
 
-Không thêm `@EnableWebMvc` vào ứng dụng Boot chỉ để nhận `Pageable`. Annotation đó chuyển sang quản lý MVC tường minh và có thể làm thay đổi các tiện ích MVC mà Boot đang cấu hình.
+Do not add `@EnableWebMvc` to a Boot application just to receive `Pageable`. That annotation switches to explicit MVC management and can alter the MVC conveniences that Boot is configuring.
 
-Auto-configuration của Boot có điều kiện liên quan đến sự hiện diện của `PageableHandlerMethodArgumentResolver`. Nếu cấu hình thủ công tạo resolver, một phần cấu hình tự động có thể nhường quyền. Vì vậy không mặc định rằng property Boot vẫn điều khiển resolver tự đăng ký. Xem [các điều kiện auto-configuration](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/autoconfigure/data/web/SpringDataWebAutoConfiguration.html).
+Boot's auto-configuration has conditions related to the presence of `PageableHandlerMethodArgumentResolver`. If manual configuration creates the resolver, part of the auto-configuration may back off. Therefore, do not assume Boot properties still control a manually registered resolver. See the [auto-configuration conditions](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/autoconfigure/data/web/SpringDataWebAutoConfiguration.html).
 
-Ví dụ property khi dùng hướng auto-configuration:
+Example properties when using the auto-configuration approach:
 
 ```yaml
 spring:
@@ -134,21 +134,21 @@ spring:
         sort-parameter: sort
 ```
 
-Giới hạn `100` là chính sách ứng dụng trong ví dụ, không phải mặc định framework. Các tên property được mô tả trong [danh mục cấu hình Boot 3.5](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
+The limit `100` is an application policy in the example, not a framework default. Property names are described in the [Boot 3.5 configuration appendix](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html).
 
-Đoạn YAML này là ví dụ học tập; không phải nội dung của file metadata bài học.
+This YAML snippet is a learning example; it is not the content of a lesson metadata file.
 
-## 5. Từ query parameter đến Pageable và Sort
+## 5. From Query Parameters to Pageable and Sort
 
-### 5.1. Quy ước cơ bản
+### 5.1. Basic Conventions
 
-Khi chưa tùy biến resolver và chưa có annotation mặc định tại tham số phương thức:
+When the resolver has not been customized and there is no default annotation on the method parameter:
 
-| Tham số | Ý nghĩa | Quy ước cơ bản |
+| Parameter | Meaning | Basic convention |
 | --- | --- | --- |
-| `page` | Chỉ số trang | Bắt đầu từ `0`, mặc định `0` |
-| `size` | Số phần tử tối đa của trang | Mặc định `20` |
-| `sort` | Thuộc tính và hướng sắp xếp | Có thể lặp để diễn đạt nhiều thứ tự |
+| `page` | Page index | Starts at `0`, default `0` |
+| `size` | Maximum number of items per page | Default `20` |
+| `sort` | Property and sort direction | Can be repeated to express multiple orders |
 
 Request:
 
@@ -156,7 +156,7 @@ Request:
 GET /products?page=1&size=15&sort=name,asc&sort=id,desc
 ```
 
-Mang thông tin tương đương:
+Carries information equivalent to:
 
 ```java
 PageRequest.of(
@@ -169,15 +169,15 @@ PageRequest.of(
 );
 ```
 
-`PageRequest` và `Sort` thuộc package `org.springframework.data.domain`. Trang `1` là trang thứ hai. Với phân trang theo offset, vị trí bắt đầu tương ứng là `1 * 15 = 15`.
+`PageRequest` and `Sort` belong to package `org.springframework.data.domain`. Page `1` is the second page. With offset-based pagination, the corresponding starting position is `1 * 15 = 15`.
 
-Tham số `sort=name,id,asc` diễn đạt cùng hướng tăng dần cho hai thuộc tính. Khi cần hướng khác nhau, dùng các tham số `sort` riêng. Các quy ước được trình bày trong [phần argument resolver của tài liệu Commons](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
+The parameter `sort=name,id,asc` expresses the same ascending direction for both properties. When different directions are needed, use separate `sort` parameters. Conventions are presented in the [argument resolver section of the Commons documentation](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
 
-Trong chữ ký controller thông thường, không cần gắn `@RequestBody` hoặc `@RequestParam` lên `Pageable`. Đối tượng được resolver chuyên dụng dựng từ request, thay vì được đọc như một object JSON.
+In a typical controller signature, you do not need `@RequestBody` or `@RequestParam` on `Pageable`. The object is constructed from the request by a dedicated resolver rather than read as a JSON object.
 
-### 5.2. Mặc định tại endpoint
+### 5.2. Defaults at the Endpoint
 
-Đoạn chữ ký minh họa:
+Illustrative signature snippet:
 
 ```java
 @GetMapping("/products")
@@ -187,18 +187,18 @@ public Object list(
 }
 ```
 
-`productQueries` ở đây là dependency truy vấn đã được inject. Phần 7 trình bày lớp web đầy đủ hơn. `@PageableDefault` thuộc `org.springframework.data.web.PageableDefault`.
+`productQueries` here is an injected query dependency. Section 7 presents a fuller web layer. `@PageableDefault` belongs to `org.springframework.data.web.PageableDefault`.
 
-Annotation cung cấp mặc định khi request không có thông tin tương ứng, không bắt buộc mọi request phải dùng đúng kích thước đó. Ví dụ, client vẫn có thể gửi `size=5` nếu chính sách khác không ngăn lại.
+The annotation provides defaults when the request lacks corresponding information; it does not force every request to use that exact size. For example, a client can still send `size=5` unless another policy prevents it.
 
-Hai mặc định dễ nhầm:
+Two easily confused defaults:
 
-- Resolver thông thường không có annotation tại tham số dùng kích thước mặc định `20`.
-- Bản thân `@PageableDefault` không khai báo `size` có giá trị `10`.
+- A standard resolver without an annotation on the parameter uses a default size of `20`.
+- `@PageableDefault` itself without specifying `size` has a value of `10`.
 
-Do đó, `@PageableDefault(sort = "id")` có thể đồng thời làm kích thước mặc định thành `10`. Viết rõ `size` khi hợp đồng endpoint muốn dùng `20`. Xem [API của PageableDefault](https://docs.spring.io/spring-data/jpa/reference/data-commons/3.5/api/java/org/springframework/data/web/PageableDefault.html).
+Therefore, `@PageableDefault(sort = "id")` can simultaneously change the default size to `10`. Write `size` explicitly when the endpoint contract wants `20`. See the [PageableDefault API](https://docs.spring.io/spring-data/jpa/reference/data-commons/3.5/api/java/org/springframework/data/web/PageableDefault.html).
 
-Khi chỉ cần sắp xếp, có thể nhận `Sort` riêng:
+When only sorting is needed, you can accept `Sort` on its own:
 
 ```java
 @GetMapping("/product-options")
@@ -209,15 +209,15 @@ public Object options(
 }
 ```
 
-Đây là đoạn minh họa khác; `findOptions` là thao tác của ứng dụng, không phải phương thức Spring Data mặc định. Các import liên quan là `org.springframework.data.domain.Sort` và `org.springframework.data.web.SortDefault`.
+This is another illustrative snippet; `findOptions` is an application operation, not a default Spring Data method. The related imports are `org.springframework.data.domain.Sort` and `org.springframework.data.web.SortDefault`.
 
-`Sort` không chứa page number hoặc page size. `Pageable` đã có `getSort()`, nên thường không cần nhận thêm `Sort` cho cùng danh sách. Resolver đọc thông tin từ request hoặc annotation được mô tả trong [API của SortHandlerMethodArgumentResolver](https://docs.spring.io/spring-data/commons/reference/3.5/api/java/org/springframework/data/web/SortHandlerMethodArgumentResolver.html).
+`Sort` does not contain a page number or page size. `Pageable` already has `getSort()`, so you usually do not need to accept an extra `Sort` for the same list. The resolver reading information from the request or annotation is described in the [SortHandlerMethodArgumentResolver API](https://docs.spring.io/spring-data/commons/reference/3.5/api/java/org/springframework/data/web/SortHandlerMethodArgumentResolver.html).
 
-## 6. Tùy biến resolver và giới hạn đầu vào
+## 6. Customizing Resolvers and Input Limits
 
-### 6.1. Customizer khi chủ động dùng annotation
+### 6.1. Customizer When Explicitly Using the Annotation
 
-Có thể dùng customizer để điều chỉnh resolver được tích hợp sẵn:
+You can use a customizer to adjust the built-in resolver:
 
 ```java
 package example.catalog;
@@ -243,37 +243,37 @@ public class CatalogDataWebConfiguration {
 }
 ```
 
-Đây là phương án thay cho phần kích hoạt tối thiểu, được tích hợp vào một cấu hình MVC nhất quán. Nếu chọn Boot auto-configuration, bắt đầu từ các property tương ứng và thêm customizer khi có nhu cầu cụ thể.
+This is an alternative to the minimal activation section, integrated into a consistent MVC configuration. If choosing Boot auto-configuration, start with the corresponding properties and add a customizer when specific needs arise.
 
-| Thiết lập | Tác dụng |
+| Setting | Effect |
 | --- | --- |
-| `setFallbackPageable(...)` | Chọn phân trang dự phòng khi không có mặc định phù hợp tại tham số |
-| `setMaxPageSize(100)` | Giới hạn kích thước trang được resolver chấp nhận |
-| `setOneIndexedParameters(false)` | Giữ quy ước request bắt đầu từ trang `0` |
+| `setFallbackPageable(...)` | Chooses the fallback pagination when there is no suitable default on the parameter |
+| `setMaxPageSize(100)` | Limits the page size accepted by the resolver |
+| `setOneIndexedParameters(false)` | Keeps the convention that requests start at page `0` |
 
-API cũng cho phép đổi tên tham số và delimiter. Xem [PageableHandlerMethodArgumentResolverSupport](https://docs.spring.io/spring-data/commons/docs/3.5.5/api/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.html).
+The API also allows changing parameter names and the delimiter. See [PageableHandlerMethodArgumentResolverSupport](https://docs.spring.io/spring-data/commons/docs/3.5.5/api/org/springframework/data/web/PageableHandlerMethodArgumentResolverSupport.html).
 
-Giới hạn resolver chỉ tác động đến đầu vào đi qua resolver đó. Job hoặc service nội bộ tự tạo `PageRequest.of(0, 10000)` không được giới hạn bởi cấu hình HTTP này.
+Resolver limits only affect input passing through that resolver. Background jobs or internal services that manually construct `PageRequest.of(0, 10000)` are not constrained by this HTTP configuration.
 
-### 6.2. Quy ước bắt đầu từ 1 chỉ nằm ở đầu vào HTTP
+### 6.2. The 1-Indexed Convention Applies Only to HTTP Input
 
-Nếu chọn `setOneIndexedParameters(true)`, request `page=1` biểu thị trang đầu tiên. `Pageable` nội bộ vẫn có chỉ số bắt đầu từ `0`.
+If you choose `setOneIndexedParameters(true)`, a request with `page=1` represents the first page. The internal `Pageable` still has a `0`-based index.
 
-Không tự trừ `1` lần nữa trong controller khi resolver đã chuyển đổi. Cũng không giả định metadata response sẽ tự chuyển hết sang quy ước bắt đầu từ `1`; ứng dụng cần thiết kế rõ hợp đồng trả về.
+Do not subtract `1` again in the controller when the resolver has already converted it. Also do not assume response metadata will automatically switch entirely to a `1`-based convention; the application needs to explicitly design the response contract.
 
-### 6.3. Binding không thay thế validation
+### 6.3. Binding Does Not Replace Validation
 
-Resolver có thể dùng mặc định hoặc chuẩn hóa một số giá trị không phù hợp. Vì vậy không nên công bố rằng mọi giá trị `page` hay `size` sai đều tự động nhận `400 Bad Request`.
+The resolver may fall back to defaults or normalize certain unsuitable values. Therefore, you should not advertise that every invalid `page` or `size` value automatically receives `400 Bad Request`.
 
-Nếu hợp đồng yêu cầu trả `400` cho mọi `size` vượt `100`, cần lớp kiểm tra request rõ ràng. `setMaxPageSize(100)` nhằm khống chế kích thước được resolve; controller có thể chỉ thấy giá trị đã bị giới hạn thay vì giá trị gốc.
+If the contract requires returning `400` for any `size` exceeding `100`, an explicit request validation layer is required. `setMaxPageSize(100)` is intended to cap the resolved size; the controller may only see the capped value rather than the original value.
 
-Hãy quyết định hành vi với request sai trước, rồi xác minh ở mức HTTP. Không dùng lỗi nội bộ của persistence provider làm hợp đồng công khai.
+Decide on the behavior for invalid requests first, then verify it at the HTTP level. Do not use internal persistence provider errors as your public contract.
 
-## 7. Controller với chính sách sort rõ ràng
+## 7. Controller with an Explicit Sort Policy
 
-Ví dụ giả định ứng dụng có bean triển khai `ProductQueries`. Đây là cổng truy vấn của ứng dụng, được service hoặc adapter dữ liệu thực hiện; web support không tự tạo bean đó.
+The example assumes the application has a bean implementing `ProductQueries`. This is the application's query port, implemented by a service or data adapter; web support does not create that bean automatically.
 
-Adapter có thể dùng repository của JPA, MongoDB hoặc module khác, miễn thao tác được chọn hỗ trợ hợp đồng phân trang. Ví dụ sử dụng Java record và `org.springframework.data.web.PagedModel`, loại có từ Commons 3.3. Dự án cũ hơn cần DTO response riêng tương đương.
+The adapter can use a repository from JPA, MongoDB, or another module, as long as the chosen operation supports the pagination contract. The example uses a Java record and `org.springframework.data.web.PagedModel`, available since Commons 3.3. Older projects need an equivalent custom response DTO.
 
 ```java
 package example.catalog;
@@ -315,7 +315,7 @@ public class ProductController {
             if (!ALLOWED_SORTS.contains(order.getProperty())) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Thuộc tính sort không được hỗ trợ: "
+                        "Unsupported sort property: "
                                 + order.getProperty());
             }
         }
@@ -342,24 +342,24 @@ public class ProductController {
 }
 ```
 
-Bốn quyết định của ứng dụng trong ví dụ:
+Four application decisions in the example:
 
-1. Request không chỉ định thông tin phân trang dùng kích thước `20` và sort `id ASC`.
-2. API chỉ nhận ba khóa sort đã công bố.
-3. Nếu thiếu `id`, controller thêm `id ASC` để phân định các giá trị bằng nhau.
-4. Kết quả được bọc trong `PagedModel<ProductView>` để biểu diễn nội dung cùng metadata phân trang.
+1. Requests that do not specify pagination info use size `20` and sort `id ASC`.
+2. The API accepts only the three published sort keys.
+3. If `id` is missing, the controller appends `id ASC` to break ties among equal values.
+4. The result is wrapped in `PagedModel<ProductView>` to represent content alongside pagination metadata.
 
-`id` cần duy nhất trong tập dữ liệu để đóng vai trò phân định thứ tự. Điều này giúp phân trang ổn định hơn khi nhiều bản ghi trùng tên, nhưng không tạo snapshot xuyên suốt nhiều request. Dữ liệu thay đổi giữa hai lần đọc vẫn có thể làm kết quả offset pagination dịch chuyển.
+`id` must be unique in the dataset to act as a tie-breaker for ordering. This makes pagination more stable when many records share the same name, though it does not create a snapshot across multiple requests. Data changes between two reads can still cause offset pagination results to shift.
 
-Ví dụ giả định `id`, `name`, `createdAt` cũng là tên thuộc tính mà tầng truy vấn hiểu. Nếu API dùng tên khác, chẳng hạn `created_at`, adapter cần ánh xạ sang thuộc tính được hỗ trợ. Danh sách khóa cho phép và ánh xạ phải được duy trì cùng hợp đồng API.
+The example assumes `id`, `name`, and `createdAt` are also property names understood by the query layer. If the API uses different names, such as `created_at`, the adapter needs to map them to supported properties. The allowed key list and mapping must be maintained together with the API contract.
 
-`Sort` chỉ chứa chỉ dẫn sắp xếp. Nhận được nó không chứng minh thuộc tính có tồn tại, được phép truy cập hoặc được kho dữ liệu hỗ trợ hiệu quả. Kiểm tra sớm tránh đưa yêu cầu không được hỗ trợ xuống tầng truy vấn.
+`Sort` only contains sorting instructions. Receiving it does not prove that the property exists, is allowed to be accessed, or is efficiently supported by the data store. Validating early avoids passing unsupported requests down to the query layer.
 
-Nếu gọi phương thức controller trực tiếp thay vì qua HTTP, cần tự bảo đảm các tiền điều kiện về phân trang. Giới hạn page size ở phần trước nằm tại web resolver.
+If calling controller methods directly instead of over HTTP, you must ensure pagination preconditions yourself. The page size limit from the previous section resides in the web resolver.
 
-## 8. Nối Pageable xuống repository
+## 8. Connecting Pageable Down to the Repository
 
-Commons cung cấp hợp đồng chung; cách thực thi nằm ở module lưu trữ. Với repository đồng bộ hỗ trợ cả CRUD và phân trang, hình dạng interface có thể là:
+Commons provides the shared contract; execution resides in the storage module. For a synchronous repository supporting both CRUD and pagination, the interface shape can be:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -371,24 +371,24 @@ interface ProductRepository
 }
 ```
 
-`Product` đại diện cho domain model đã được ánh xạ theo kho dữ liệu. Khai báo interface chưa đủ để cấu hình persistence. Trong các dòng Spring Data hiện đại, nên khai báo rõ các hợp đồng cần dùng, thay vì suy rằng mọi interface phân trang đồng thời cung cấp toàn bộ CRUD.
+`Product` represents a domain model mapped to the data store. Declaring the interface is not enough to configure persistence. In modern Spring Data versions, explicitly declare the needed contracts rather than assuming every paging interface also provides all CRUD operations.
 
-Adapter triển khai `ProductQueries` có thể gọi `repository.findAll(pageable)`, rồi dùng `Page.map(...)` để chuyển domain object sang `ProductView`. Nếu dùng derived query có điều kiện, adapter phải chọn phương thức nhận `Pageable` và áp dụng điều kiện cùng phân trang.
+An adapter implementing `ProductQueries` can call `repository.findAll(pageable)`, then use `Page.map(...)` to convert domain objects to `ProductView`. If using a conditional derived query, the adapter must choose a method accepting `Pageable` and apply both the condition and pagination.
 
-Request có thêm `status=ACTIVE` không tự trở thành điều kiện repository chỉ vì controller có `Pageable`. Ứng dụng vẫn cần đọc bộ lọc, xác thực giá trị và chuyển xuống truy vấn thích hợp. Tương tự, web support không tự dựng Query by Example, chọn projection hay điền trường auditing.
+A request that also includes `status=ACTIVE` does not automatically become a repository condition just because the controller has `Pageable`. The application still needs to read the filter, validate its value, and pass it down to the appropriate query. Similarly, web support does not automatically build Query by Example, select projections, or populate auditing fields.
 
-Cần đánh giá riêng:
+Evaluate separately:
 
-- Truy vấn có áp dụng phân trang và sort tại tầng dữ liệu không?
-- Trả `Page<T>` có cần truy vấn đếm, và chi phí có phù hợp không?
-- Nếu chỉ cần biết còn dữ liệu hay không, hợp đồng `Slice<T>` có phù hợp hơn không?
-- Kho dữ liệu có hỗ trợ trường sort và cách xử lý chữ hoa/chữ thường mà API công bố không?
+- Does the query apply pagination and sorting at the data layer?
+- Does returning `Page<T>` require a count query, and is its cost acceptable?
+- If you only need to know whether more data exists, is the `Slice<T>` contract more suitable?
+- Does the data store support the sort fields and case-sensitivity handling advertised by the API?
 
-Binding thành công chỉ xác nhận phần đọc tham số. Tính đúng của kết quả còn phụ thuộc truy vấn, mapping và chính sách nghiệp vụ.
+Successful binding only confirms parameter reading. Correctness of the result also depends on querying, mapping, and business policies.
 
-## 9. DomainClassConverter: từ ID đến domain object
+## 9. DomainClassConverter: From ID to Domain Object
 
-Web support cũng có thể hỗ trợ chữ ký dạng:
+Web support can also support a signature like:
 
 ```java
 @GetMapping("/products/{id}")
@@ -397,15 +397,15 @@ public ProductView detail(@PathVariable("id") Product product) {
 }
 ```
 
-Đây là đoạn minh họa khác, giả định domain `Product`, DTO và repository phù hợp đã được khai báo. `@PathVariable` thuộc `org.springframework.web.bind.annotation.PathVariable`.
+This is another illustrative snippet, assuming the `Product` domain class, DTO, and matching repository have already been declared. `@PathVariable` belongs to `org.springframework.web.bind.annotation.PathVariable`.
 
-Với request `/products/42`, quá trình chuyển đổi về cơ bản cần chuyển chuỗi `"42"` sang kiểu ID, tìm repository cho `Product`, thực hiện tra cứu theo ID rồi cung cấp kết quả cho tham số MVC.
+With the request `/products/42`, the conversion process essentially needs to convert the string `"42"` to the ID type, locate the repository for `Product`, perform an ID lookup, and supply the result to the MVC parameter.
 
-Tài liệu hiện nêu repository phải triển khai `CrudRepository` để đủ điều kiện được converter phát hiện. Xem [phần DomainClassConverter trong tài liệu Commons](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
+Current documentation states the repository must implement `CrudRepository` to be eligible for discovery by the converter. See the [DomainClassConverter section in the Commons documentation](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
 
-Cách viết này giảm mã tra cứu trong tình huống phù hợp. Tuy nhiên, ứng dụng vẫn phải định nghĩa hành vi khi ID sai kiểu, đối tượng không tồn tại hoặc người dùng không có quyền đọc.
+This style reduces lookup boilerplate in suitable scenarios. However, the application still must define behavior when the ID has the wrong type, the object does not exist, or the user lacks read permission.
 
-Converter không bảo đảm tenant, quyền sở hữu tài nguyên hay quy tắc nghiệp vụ. Truy vấn chuyển đổi có thể xảy ra trước khi thân phương thức controller chạy. Khi cần truy vấn theo cả ID và tenant hoặc kiểm soát rõ `404` và `403`, thường nên nhận ID tường minh:
+The converter does not enforce tenant isolation, resource ownership, or business rules. The conversion query may run before the controller method body executes. When you need to query by both ID and tenant or explicitly control `404` and `403`, it is usually better to accept the ID explicitly:
 
 ```java
 @GetMapping("/products/{id}")
@@ -414,13 +414,13 @@ public ProductView detail(@PathVariable("id") Long id) {
 }
 ```
 
-`productService` là service của ứng dụng, nơi tra cứu đúng phạm vi và chuyển sang DTO. Cách này giúp luồng nghiệp vụ hiện rõ trong mã.
+`productService` is an application service that performs a properly scoped lookup and converts to a DTO. This keeps the business flow explicit in code.
 
-## 10. Nhiều Pageable và cách biểu diễn response
+## 10. Multiple Pageables and Response Representation
 
-### 10.1. Phân biệt nhiều bộ tham số
+### 10.1. Distinguishing Multiple Parameter Sets
 
-Một màn hình có hai danh sách có thể dùng `@Qualifier` thuộc `org.springframework.beans.factory.annotation.Qualifier`:
+A screen with two lists can use `@Qualifier` from `org.springframework.beans.factory.annotation.Qualifier`:
 
 ```java
 @GetMapping("/dashboard")
@@ -431,27 +431,27 @@ public Object dashboard(
 }
 ```
 
-`dashboardService` đại diện cho dependency ứng dụng. Request theo delimiter mặc định:
+`dashboardService` represents an application dependency. Request using the default delimiter:
 
 ```http
 GET /dashboard?products_page=0&products_size=5&products_sort=name,asc&orders_page=2&orders_size=10&orders_sort=id,desc
 ```
 
-Không thêm hai `Pageable` không được phân biệt rồi kỳ vọng resolver tự đoán chúng thuộc hai bảng. Quy tắc prefix theo qualifier được mô tả trong [tài liệu web support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
+Do not add two undistinguished `Pageable` parameters and expect the resolver to guess they belong to two tables. Qualifier prefix rules are described in the [web support documentation](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
 
-### 10.2. Tách đọc tham số khỏi ghi JSON
+### 10.2. Separating Parameter Reading from JSON Writing
 
-Argument resolver quyết định request được chuyển thành `Pageable` hoặc `Sort` như thế nào. Serialization quyết định dữ liệu và metadata được gửi lại ra sao. Hai chiều này có cấu hình riêng.
+Argument resolvers decide how a request is converted into `Pageable` or `Sort`. Serialization decides how data and metadata are sent back. These two directions are configured separately.
 
-Từ Commons 3.3, có thể bọc `Page<T>` bằng `org.springframework.data.web.PagedModel<T>`, như controller phần 7. Đây là DTO phân trang đơn giản, được mô tả trong [API của PagedModel](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/web/PagedModel.html).
+Since Commons 3.3, you can wrap `Page<T>` with `org.springframework.data.web.PagedModel<T>`, as in the controller in Section 7. This is a simple pagination DTO described in the [PagedModel API](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/web/PagedModel.html).
 
-Response minh họa với tổng cộng `37` bản ghi, page size `15`, đang đọc trang thứ hai:
+Illustrative response with `37` total records, page size `15`, reading the second page:
 
 ```json
 {
   "content": [
-    { "id": 21, "name": "Bàn phím" },
-    { "id": 35, "name": "Chuột" }
+    { "id": 21, "name": "Keyboard" },
+    { "id": 35, "name": "Mouse" }
   ],
   "page": {
     "size": 15,
@@ -462,9 +462,9 @@ Response minh họa với tổng cộng `37` bản ghi, page size `15`, đang đ
 }
 ```
 
-`content` chỉ liệt kê hai phần tử tiêu biểu để rút gọn ví dụ. Metadata phải được tạo từ kết quả truy vấn thực, không suy ra từ query parameter đơn thuần.
+`content` lists only two representative items to keep the example short. Metadata must be generated from actual query results, not inferred merely from query parameters.
 
-Với cấu hình annotation tường minh, có thể tự động chuyển biểu diễn `PageImpl`:
+With explicit annotation configuration, you can automatically convert `PageImpl` representation:
 
 ```java
 import static org.springframework.data.web.config.EnableSpringDataWebSupport
@@ -476,44 +476,44 @@ class CatalogWebConfiguration {
 }
 ```
 
-Đoạn này dùng lại import `Configuration` và `EnableSpringDataWebSupport` ở phần cấu hình trước; đây là phương án thay thế, không phải một class cấu hình thứ hai cần khai báo cùng tên.
+This snippet reuses the `Configuration` and `EnableSpringDataWebSupport` imports from the earlier configuration section; this is an alternative option, not a second configuration class to declare with the same name.
 
-`pageSerializationMode` có từ Commons 3.3. API mô tả mặc định tương thích ngược là `DIRECT` và khuyến nghị biểu diễn DTO hoặc chuyển đổi tường minh. Xem [API của annotation](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/web/config/EnableSpringDataWebSupport.html).
+`pageSerializationMode` has existed since Commons 3.3. The API describes the backward-compatible default as `DIRECT` and recommends DTO representation or explicit conversion. See the [annotation API](https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/web/config/EnableSpringDataWebSupport.html).
 
-Bọc tường minh bằng `PagedModel` giúp kiểu response hiện rõ tại endpoint và không yêu cầu thay cách kích hoạt chỉ vì một endpoint cần biểu diễn khác.
+Wrapping explicitly with `PagedModel` makes the response type clear at the endpoint and does not require changing the activation mode just because one endpoint needs a different representation.
 
-Không nhầm `org.springframework.data.web.PagedModel` với `org.springframework.hateoas.PagedModel`. Loại của Commons phục vụ biểu diễn đơn giản; loại của HATEOAS phục vụ mô hình hypermedia. Có HATEOAS trong dependency chưa đủ để mọi response tự có liên kết; cần model hoặc assembler thích hợp.
+Do not confuse `org.springframework.data.web.PagedModel` with `org.springframework.hateoas.PagedModel`. The Commons type serves simple representation; the HATEOAS type serves hypermedia models. Having HATEOAS in dependencies is not enough for every response to automatically include links; an appropriate model or assembler is needed.
 
-## 11. Thực hành quan sát hành vi HTTP
+## 11. Hands-on Observation of HTTP Behavior
 
-Với controller phần 7, bean `ProductQueries` hoạt động và giới hạn page size `100`, lần lượt gửi các request:
+With the controller from Section 7, an active `ProductQueries` bean, and a page size limit of `100`, send the following requests in turn:
 
-| Request | Điều cần quan sát |
+| Request | What to observe |
 | --- | --- |
-| `GET /products` | Trang `0`, kích thước `20`, sort `id ASC` |
-| `GET /products?page=1&size=5` | Trang thứ hai, tối đa `5` phần tử |
-| `GET /products?sort=name,desc` | Chính sách ứng dụng bổ sung `id ASC` |
-| `GET /products?sort=name,asc&sort=id,desc` | Giữ `name ASC`, rồi `id DESC` |
-| `GET /products?sort=internalCost,desc` | Controller ví dụ trả `400` trước khi gọi cổng truy vấn |
-| `GET /products?size=10000` | Quan sát giới hạn resolver; không mặc định kỳ vọng `400` |
+| `GET /products` | Page `0`, size `20`, sort `id ASC` |
+| `GET /products?page=1&size=5` | Second page, at most `5` items |
+| `GET /products?sort=name,desc` | Application policy appends `id ASC` |
+| `GET /products?sort=name,asc&sort=id,desc` | Keeps `name ASC`, then `id DESC` |
+| `GET /products?sort=internalCost,desc` | Example controller returns `400` before calling the query port |
+| `GET /products?size=10000` | Observe resolver cap; do not assume `400` by default |
 
-Trong môi trường học, đặt breakpoint ở đầu controller để xem `getPageNumber()`, `getPageSize()` và `getSort()`. Sau đó xem `effectivePageable` để thấy chính sách sort mà ứng dụng bổ sung.
+In a learning environment, set a breakpoint at the start of the controller to inspect `getPageNumber()`, `getPageSize()`, and `getSort()`. Then inspect `effectivePageable` to see the sort policy appended by the application.
 
-Để kiểm tra riêng phần kích hoạt, có thể dùng bean truy vấn giả trong cấu hình thực hành, trả một `Page` dựng từ dữ liệu cố định. Khi chuyển sang repository thực, cần kiểm tra thêm rằng phân trang và sort đến được tầng truy vấn.
+To test activation in isolation, you can use a dummy query bean in your practice configuration that returns a `Page` constructed from fixed data. When switching to a real repository, verify additionally that pagination and sorting reach the query layer.
 
-Quan sát binding giúp khoanh vùng lỗi MVC; nó không thay thế việc kiểm tra khả năng kho dữ liệu.
+Observing binding helps isolate MVC issues; it does not replace verifying data store capabilities.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | How to handle |
 | --- | --- | --- |
-| MVC không resolve được `Pageable` | Cấu hình chưa được nạp hoặc resolver chưa đăng ký | Kiểm tra context phục vụ `DispatcherServlet` |
-| Có annotation nhưng endpoint vẫn lỗi | Controller, service hoặc repository chưa được đăng ký | Kiểm tra riêng các bean và cấu hình persistence |
-| Property Boot không có tác dụng như mong đợi | Resolver thủ công hoặc auto-configuration đã nhường quyền | Xác định resolver thực tế và nguồn tùy biến |
-| Trang đầu lệch một đơn vị | Trộn quy ước bắt đầu từ `0` và `1` | Thống nhất hợp đồng; không chuyển đổi hai lần |
-| Kích thước mặc định thành `10` | `@PageableDefault` không khai báo `size` | Viết rõ giá trị tại endpoint |
-| Bind sort thành công nhưng truy vấn lỗi | Khóa sort không thuộc mô hình hoặc không được hỗ trợ | Kiểm tra khóa và ánh xạ trước truy vấn |
-| Chuyển ID sang domain thất bại | Thiếu repository đủ điều kiện hoặc không chuyển được kiểu ID | Kiểm tra mapping; cân nhắc nhận ID tường minh |
-| JSON phân trang thay đổi sau nâng cấp | Phụ thuộc cấu trúc implementation | Dùng `PagedModel` phù hợp hoặc DTO có hợp đồng rõ |
+| MVC cannot resolve `Pageable` | Configuration not loaded or resolver not registered | Check the context serving `DispatcherServlet` |
+| Annotation is present but endpoint still fails | Controller, service, or repository is not registered | Check beans and persistence configuration separately |
+| Boot properties do not take effect as expected | Manual resolver or auto-configuration backed off | Identify the active resolver and customization source |
+| First page is off by one | Mixing `0`-based and `1`-based conventions | Unify the contract; do not convert twice |
+| Default size becomes `10` | `@PageableDefault` without `size` declared | Specify the value explicitly at the endpoint |
+| Sort binds successfully but query fails | Sort key is not on the model or not supported | Validate keys and map before querying |
+| Converting ID to domain fails | Missing eligible repository or ID type cannot be converted | Check mapping; consider accepting ID explicitly |
+| Pagination JSON changes after upgrade | Depending on implementation structure | Use appropriate `PagedModel` or a DTO with a clear contract |
 
-Khi triển khai endpoint mới, hãy tự trả lời: ai kích hoạt resolver, tham số nào được chấp nhận, mặc định đến từ đâu, giới hạn nào được thực thi, sort được kiểm tra ở đâu, và repository nào thực sự nhận `Pageable`? Những câu hỏi này nối cấu hình `@EnableSpringDataWebSupport` với hành vi API mà người dùng quan sát được.
+When implementing a new endpoint, ask yourself: who activates the resolver, which parameters are accepted, where do defaults come from, which limits are enforced, where is sorting validated, and which repository actually receives `Pageable`? These questions connect `@EnableSpringDataWebSupport` configuration to the API behavior observed by users.

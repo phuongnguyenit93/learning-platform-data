@@ -1,50 +1,50 @@
-# Giới hạn tốc độ (backpressure)
+# Rate Limiting (Backpressure)
 
-*Điều tiết tốc độ phát và xử lý application event để consumer không bị quá tải*
+*Throttling application event emission and processing so consumers are not overloaded*
 
-Trong một ứng dụng Spring Modulith, một module có thể phát event nhanh hơn khả năng xử lý của listener. Ví dụ, module `orders` nhận một đợt lớn đơn hàng và phát `OrderPlaced`, trong khi listener của `billing` phải gọi dịch vụ thuế và ghi dữ liệu hóa đơn. Nếu event đến liên tục nhanh hơn tốc độ listener hoàn tất, hàng đợi tác vụ, bộ nhớ, connection pool hoặc broker backlog sẽ tăng dần. Cuối cùng, độ trễ tăng, timeout xuất hiện và các module khác cũng có thể bị ảnh hưởng.
+In a Spring Modulith application, a module can emit events faster than listeners can process them. For example, the `orders` module receives a large burst of orders and emits `OrderPlaced`, while a `billing` listener must call a tax service and write invoice data. If events continuously arrive faster than listeners complete, task queues, memory, connection pools, or broker backlogs grow steadily. Eventually, latency climbs, timeouts appear, and other modules can be affected as well.
 
-**Backpressure** là cách điều tiết luồng dữ liệu khi phía nhận không theo kịp phía phát. Thay vì tiếp tục đẩy công việc vào một vùng đệm không giới hạn, hệ thống giới hạn lượng công việc đang chờ hoặc đang chạy, làm chậm producer, tạm dừng consumer, giảm tốc độ nhận hoặc từ chối có kiểm soát khi đã hết năng lực.
+**Backpressure** is the practice of regulating data flow when the receiving side cannot keep pace with the emitting side. Instead of continuing to push work into an unbounded buffer, the system limits queued or in-flight work, slows down producers, pauses consumers, reduces intake rates, or rejects work in a controlled way once capacity is exhausted.
 
-Mục tiêu là giữ hệ thống trong vùng tải có thể phục hồi: bộ nhớ và tài nguyên có giới hạn, độ trễ không tăng vô hạn, event quan trọng không bị âm thầm loại bỏ và các module vẫn có thể hoạt động độc lập.
+The goal is to keep the system inside a recoverable load region: memory and resources stay bounded, latency does not grow indefinitely, critical events are not silently dropped, and modules continue operating independently.
 
-## 1. Nhận biết tình trạng consumer không theo kịp
+## 1. Recognizing When Consumers Cannot Keep Up
 
-Giả sử producer phát trung bình 500 event mỗi giây, còn listener chỉ xử lý được 350 event mỗi giây. Nếu chênh lệch kéo dài, backlog tăng khoảng 150 event mỗi giây. Tăng số thread có thể cải thiện throughput trong một khoảng, nhưng nếu listener bị giới hạn bởi database hoặc dịch vụ bên ngoài, thêm thread chỉ làm contention và timeout tăng.
+Suppose a producer emits an average of 500 events per second while the listener can process only 350 events per second. If that gap persists, the backlog grows by roughly 150 events per second. Adding threads may raise throughput up to a point, but if the listener is constrained by a database or external service, more threads only drive up contention and timeouts.
 
-Các dấu hiệu thường gặp:
+Common warning signs:
 
-- Số task chờ trong executor hoặc số message trong broker tăng liên tục.
-- Tuổi event chưa xử lý lâu nhất tăng, dù producer không tăng lưu lượng.
-- Consumer lag tăng hoặc queue depth không giảm sau giờ cao điểm.
-- Thread pool bão hòa, task bị từ chối hoặc thời gian chờ lấy thread tăng.
-- Database connection pool cạn, lock contention và query latency tăng.
-- Tỷ lệ timeout, retry và duplicate tăng theo tải.
-- Heap tăng do payload hoặc task chờ được giữ trong bộ nhớ lâu.
+- Queued tasks in the executor or messages in the broker climb continuously.
+- Age of the oldest unprocessed event grows even when producer traffic is steady.
+- Consumer lag rises or queue depth fails to drain after peak hours.
+- Thread pools saturate, tasks get rejected, or thread acquisition wait times rise.
+- Database connection pools deplete, while lock contention and query latency climb.
+- Timeout, retry, and duplicate rates grow with load.
+- Heap grows because payloads or waiting tasks remain buffered in memory longer.
 
-Backpressure cần được kích hoạt dựa trên tín hiệu về năng lực và backlog, không chỉ dựa vào số event phát ra. Một đợt tăng lưu lượng ngắn có thể được hấp thụ bởi capacity dự phòng; một backlog nhỏ nhưng già đi liên tục có thể báo hiệu sự cố nghiêm trọng hơn.
+Backpressure should trigger on capacity and backlog signals, not solely on emitted event counts. A brief traffic spike can be absorbed by spare capacity; a small backlog that steadily ages can signal a more serious issue.
 
-## 2. Phân biệt backpressure, buffering, throttling và load shedding
+## 2. Distinguish Backpressure, Buffering, Throttling, and Load Shedding
 
-Các kỹ thuật này liên quan nhưng giải quyết các phần khác nhau của vấn đề:
+These techniques are related but address different parts of the problem:
 
-| Kỹ thuật | Cách hoạt động | Khi phù hợp |
+| Technique | How It Works | When It Fits |
 |---|---|---|
-| Buffering | Giữ công việc trong queue hoặc executor để xử lý sau | Hấp thụ burst ngắn khi có giới hạn dung lượng rõ ràng |
-| Backpressure | Báo hoặc áp đặt giới hạn để nguồn giảm tốc độ theo năng lực phía nhận | Producer và consumer có cơ chế phối hợp hoặc có thể điều khiển tốc độ nhận |
-| Throttling / rate limiting | Giới hạn số lần phát hoặc xử lý trong một đơn vị thời gian | Bảo vệ listener, broker hoặc API phụ thuộc khỏi vượt quota |
-| Concurrency limiting | Giới hạn số tác vụ được xử lý đồng thời | Kiểm soát thread, connection và tài nguyên dùng chung |
-| Load shedding | Từ chối hoặc loại bỏ một phần tải khi hệ thống đã vượt khả năng | Bảo vệ dịch vụ trọng yếu khi không thể trì hoãn toàn bộ công việc |
+| Buffering | Holds work in a queue or executor for later processing | Absorbs short bursts when clear capacity bounds exist |
+| Backpressure | Signals or enforces limits so the source slows down to match receiver capacity | Producers and consumers coordinate or intake rate can be controlled |
+| Throttling / rate limiting | Caps emissions or operations per unit of time | Protects listeners, brokers, or downstream APIs from exceeding quotas |
+| Concurrency limiting | Caps how many tasks execute simultaneously | Controls threads, connections, and shared resources |
+| Load shedding | Rejects or drops part of the load when capacity is exceeded | Protects critical services when work cannot all be deferred |
 
-Buffer chỉ trì hoãn thời điểm quá tải nếu producer liên tục nhanh hơn consumer. Queue không giới hạn có thể biến một đợt quá tải thành lỗi bộ nhớ sau đó. Backpressure hiệu quả cần có giới hạn buffer và một hành vi rõ ràng khi giới hạn bị chạm tới.
+Buffering only delays overload if producers consistently outpace consumers. An unbounded queue can turn an overload spike into an out-of-memory failure later. Effective backpressure requires bounded buffers and explicit behavior when limits are reached.
 
-## 3. Xác định điểm giới hạn trong event flow
+## 3. Identifying Limit Points in the Event Flow
 
-Một event có thể đi qua nhiều tầng: transaction nghiệp vụ, publication registry, executor của listener, adapter externalization, broker và consumer. Mỗi tầng có giới hạn riêng.
+An event can cross multiple layers: business transaction, publication registry, listener executor, externalization adapter, broker, and consumer. Each layer has its own limits.
 
 ```mermaid
 flowchart LR
-    A[Producer module] --> B[Transaction và publication]
+    A[Producer module] --> B[Transaction and publication]
     B --> C[Listener executor]
     C --> D[Application listener]
     B --> E[Externalization adapter]
@@ -54,13 +54,13 @@ flowchart LR
     G --> H
 ```
 
-Hãy tìm tầng đang tạo backlog hoặc cạn tài nguyên trước khi chọn biện pháp. Nếu executor đầy vì listener chờ database, tăng queue capacity chỉ kéo dài thời gian chờ. Nếu broker nhận message nhanh nhưng consumer group không đọc kịp, giới hạn ở producer nội bộ có thể không giải quyết đúng điểm nghẽn. Nếu dịch vụ ngoài có quota, rate limit nên đặt gần lời gọi đến dịch vụ đó.
+Locate which layer is building backlog or exhausting resources before picking a remedy. If the executor fills because listeners wait on the database, enlarging queue capacity only extends wait times. If the broker accepts messages fast while a consumer group falls behind, throttling the internal producer may not fix the actual bottleneck. If an external service enforces a quota, place rate limits close to calls to that service.
 
-Đặt giới hạn cho từng nhóm listener theo đặc tính công việc. Listener cập nhật projection nhanh không nên bị chặn bởi listener gửi email chậm. Có thể dùng executor hoặc consumer group riêng cho các luồng có mức ưu tiên và tài nguyên khác nhau.
+Set limits per listener group based on workload profile. A fast projection-updating listener should not be blocked by a slow email-sending listener. Separate executors or consumer groups can isolate flows with different priorities and resources.
 
-## 4. Giới hạn executor và hàng đợi trong Spring
+## 4. Bounding Executors and Queues in Spring
 
-Với listener bất đồng bộ chạy qua `TaskExecutor`, cần cấu hình thread pool có giới hạn. `ThreadPoolTaskExecutor` cho phép đặt số thread, dung lượng queue và chính sách từ chối khi không còn chỗ.
+For asynchronous listeners running via `TaskExecutor`, configure a bounded thread pool. `ThreadPoolTaskExecutor` lets you set thread counts, queue capacity, and the rejection policy when full.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -89,19 +89,19 @@ class EventListenerExecutionConfig {
 }
 ```
 
-Các con số trên chỉ là ví dụ. Cần chọn pool size theo thời gian xử lý, số CPU, connection pool và giới hạn dịch vụ phụ thuộc. Queue capacity phải dựa trên mức burst có thể chấp nhận và thời gian tối đa event được phép chờ.
+The numbers above are illustrative only. Choose pool sizes based on processing time, CPU count, connection pools, and dependent service limits. Queue capacity should reflect acceptable burst size and the maximum time events are allowed to wait.
 
-Chính sách từ chối là một phần của thiết kế:
+The rejection policy is part of the design:
 
-- `AbortPolicy` từ chối task bằng exception khi executor đã đầy. Tầng gọi phải xử lý kết quả từ chối và bảo đảm publication có thể được phục hồi theo cơ chế đã cấu hình.
-- `CallerRunsPolicy` chạy task trên thread gọi submit, làm chậm nguồn phát một cách gián tiếp. Điều này có thể tạo backpressure, nhưng cũng có thể kéo listener chạy trên thread transaction hoặc request, làm thay đổi latency và ranh giới thực thi.
-- Chính sách loại bỏ task như `DiscardPolicy` hoặc `DiscardOldestPolicy` có thể làm mất công việc nếu không có cơ chế bền vững và đối soát riêng; không dùng cho event nghiệp vụ cần giao đáng tin cậy.
+- `AbortPolicy` rejects tasks with an exception when the executor is full. The caller must handle the rejection and ensure the publication can recover via the configured mechanism.
+- `CallerRunsPolicy` executes the task on the submitting thread, indirectly slowing the emitter. This creates backpressure, but can drag listeners onto transaction or request threads, altering latency and execution boundaries.
+- Task-dropping policies such as `DiscardPolicy` or `DiscardOldestPolicy` can lose work unless backed by independent persistence and reconciliation; never use them for business events requiring reliable delivery.
 
-Với Spring Modulith, `@ApplicationModuleListener` là listener bất đồng bộ thường dùng cho xử lý sau commit trong transaction riêng. Cần xác minh executor nào được integration và phiên bản Spring Modulith đang dùng chọn, cũng như hành vi khi task bị từ chối. Không giả định bean executor tùy ý sẽ tự động được dùng nếu chưa cấu hình đúng tên hoặc cơ chế liên kết.
+With Spring Modulith, `@ApplicationModuleListener` is commonly used for post-commit asynchronous handling in a dedicated transaction. Verify which executor your Spring Modulith version and integration select, as well as what happens when tasks are rejected. Do not assume an arbitrary executor bean will be picked automatically without proper naming or wiring.
 
-## 5. Backpressure ở ranh giới producer
+## 5. Backpressure at the Producer Boundary
 
-Nếu producer có thể kiểm soát tốc độ tiếp nhận yêu cầu, có thể giới hạn trước khi tạo thêm công việc. Ví dụ API tạo đơn hàng có thể kiểm tra capacity hoặc quota trước khi nhận một lệnh mới. Khi hệ thống đã chạm ngưỡng, trả phản hồi có thể retry như `429 Too Many Requests` hoặc `503 Service Unavailable`, kèm `Retry-After` nếu phù hợp.
+If producers control request intake rate, they can apply limits before creating new work. For instance, an order creation API can check capacity or quota before accepting a new command. When thresholds are reached, return a retryable response such as `429 Too Many Requests` or `503 Service Unavailable`, with `Retry-After` where appropriate.
 
 ```java
 if (!admissionController.tryAcquire()) {
@@ -115,142 +115,142 @@ try {
 }
 ```
 
-Đây là ví dụ admission control đơn giản; trong ứng dụng thực tế, quyền capacity cần được quản lý an toàn khi có nhiều instance và cần phân biệt tài nguyên được giữ trong suốt request với công việc bất đồng bộ sau commit.
+This is a simple admission control example; in production applications, capacity permits must be managed safely across multiple instances, distinguishing resources held during the request from asynchronous post-commit work.
 
-Điểm quan trọng: nếu transaction nghiệp vụ đã commit và event đã được phát, không thể trả lỗi cho client như thể lệnh chưa được chấp nhận chỉ vì listener phía sau đang quá tải. Khi cần từ chối tải, hãy thực hiện admission control trước khi commit hoặc thiết kế một trạng thái chấp nhận công việc rõ ràng, chẳng hạn `202 Accepted` cùng mã theo dõi. Không để client retry một command đã commit mà không có idempotency key.
+Key point: once the business transaction has committed and the event has been emitted, you cannot return an error to the client as though the command were rejected merely because downstream listeners are overloaded. When load must be rejected, enforce admission control before commit or adopt an explicit asynchronous acceptance status such as `202 Accepted` with a tracking ID. Never let clients retry an already-committed command without an idempotency key.
 
-## 6. Rate limit và concurrency limit ở listener
+## 6. Rate Limits and Concurrency Limits in Listeners
 
-Rate limit giới hạn số lần xử lý trong một khoảng thời gian; concurrency limit giới hạn số tác vụ chạy cùng lúc. Hai giới hạn bổ sung cho nhau.
+A rate limit caps operations per unit of time; a concurrency limit caps tasks running simultaneously. The two complement each other.
 
-Ví dụ, một dịch vụ định giá bên ngoài chỉ cho phép 100 request mỗi giây. Listener có thể dùng token bucket hoặc rate limiter để điều tiết lời gọi. Nếu chưa có token, handler cần chờ có giới hạn, lên lịch retry hoặc để message chưa được acknowledge tùy cơ chế vận chuyển. Không giữ transaction database và row lock trong lúc chờ token lâu.
+For example, an external pricing service allows only 100 requests per second. A listener can use a token bucket or rate limiter to pace calls. If no token is available, the handler should wait boundedly, schedule a retry, or leave the message unacknowledged depending on the transport. Do not hold database transactions and row locks while waiting long periods for tokens.
 
-Concurrency limit hữu ích khi mỗi listener chiếm một connection hoặc tài nguyên có giới hạn. Nếu connection pool chỉ dành 20 connection cho công việc event, đặt concurrency cao hơn nhiều có thể làm các request đồng bộ khác bị đói connection. Hãy phân bổ pool theo ngân sách tài nguyên của toàn ứng dụng.
+Concurrency limits help when each listener holds a connection or scarce resource. If the connection pool allocates only 20 connections to event work, setting concurrency much higher can starve synchronous requests of connections. Budget pools across the entire application.
 
-Khi nhiều instance cùng chạy, rate limit trong bộ nhớ chỉ giới hạn từng instance. Nếu cần giới hạn toàn hệ thống hoặc tuân thủ quota chung của dịch vụ ngoài, dùng rate limiter phân tán hoặc chia quota rõ ràng cho từng instance.
+When multiple instances run, in-memory rate limits govern only a single instance. When enforcing a global system limit or shared external service quota, use a distributed rate limiter or explicitly divide quotas across instances.
 
-## 7. Backpressure với broker
+## 7. Backpressure with Brokers
 
-Khi event được externalize sang broker, có thể dùng cơ chế điều tiết của broker và consumer:
+When events are externalized to a broker, broker and consumer throttling mechanisms can be used:
 
-- **RabbitMQ:** giới hạn `prefetch` để kiểm soát số message chưa được acknowledge mà broker giao trước cho mỗi consumer. Prefetch quá cao làm tăng lượng message bị giữ trong consumer; quá thấp có thể giảm throughput khi xử lý nhanh và có độ trễ mạng.
-- **Kafka:** consumer có thể pause/resume partition khi downstream đang quá tải, đồng thời tiếp tục poll theo yêu cầu của client để tránh rebalance không mong muốn. Cần quản lý offset chỉ sau khi record đã được xử lý bền vững.
-- **Queue retry:** đưa message chưa xử lý được vào luồng retry có backoff thay vì requeue liên tục.
-- **Consumer concurrency:** điều chỉnh số consumer theo partition, queue và năng lực hệ thống đích.
+- **RabbitMQ:** bound `prefetch` to control how many unacknowledged messages the broker delivers ahead to each consumer. Too high a prefetch buffers excessive messages in the consumer; too low can reduce throughput when processing is fast and network latency exists.
+- **Kafka:** consumers can pause/resume partitions when downstream is overloaded while continuing to poll as required by the client to avoid unwanted rebalances. Commit offsets only after records are durably processed.
+- **Retry queues:** route failed messages through backoff retry flows rather than continuously requeueing immediately.
+- **Consumer concurrency:** scale consumer count in line with partitions, queues, and target system capacity.
 
-Với Kafka, tăng số consumer trong một group chỉ tăng song song đến giới hạn số partition được gán. Với RabbitMQ, tăng consumer có thể tăng tải đồng thời lên database hoặc API phụ thuộc. Thêm consumer không tự động làm hệ thống nhanh hơn nếu điểm nghẽn nằm ở tài nguyên phía sau.
+With Kafka, adding consumers in a group increases parallelism only up to the assigned partition count. With RabbitMQ, adding consumers can raise concurrent load on databases or downstream APIs. Adding consumers does not automatically speed up the system if the bottleneck sits in downstream resources.
 
-## 8. Giới hạn buffer và dung lượng backlog
+## 8. Bounding Buffers and Backlog Capacity
 
-Mỗi buffer cần có giới hạn rõ ràng: số phần tử, dung lượng byte, tuổi tối đa hoặc kết hợp các giới hạn này. Chỉ giới hạn số event có thể chưa đủ nếu kích thước payload biến động mạnh. Một queue 10.000 event nhỏ khác với 10.000 event chứa payload lớn.
+Every buffer requires clear bounds: item count, byte volume, maximum age, or a combination thereof. Bounding event count alone may not suffice when payload sizes vary widely. A queue of 10,000 tiny events differs sharply from 10,000 events with huge payloads.
 
-Khi buffer đạt ngưỡng, hệ thống cần một hành vi xác định:
+When a buffer reaches its threshold, the system needs deterministic behavior:
 
-- Giảm tốc độ producer hoặc tạm dừng nhận thêm công việc.
-- Giữ event trong một kho bền vững có dung lượng và retention được quản lý.
-- Từ chối công việc mới trước khi transaction nghiệp vụ commit.
-- Chuyển công việc không khẩn cấp sang hàng đợi riêng hoặc xử lý theo batch.
-- Load shed các tác vụ có thể trì hoãn hoặc bỏ theo chính sách nghiệp vụ được phê duyệt.
+- Slow down producers or pause accepting new work.
+- Hold events in a durable store with managed capacity and retention.
+- Reject new work before business transactions commit.
+- Route non-urgent work to a separate queue or batch processor.
+- Load-shed deferrable or droppable tasks per an approved business policy.
 
-Không âm thầm bỏ event nghiệp vụ chỉ để giảm queue. Nếu buộc phải loại bỏ một loại telemetry hoặc thông báo có thể mất, phải xác định rõ loại dữ liệu, mức mất chấp nhận và metric đếm số phần tử bị loại.
+Never silently drop business events just to shrink queues. If a category of loss-tolerant telemetry or notifications must be dropped, explicitly define the data class, acceptable loss bounds, and metrics counting dropped items.
 
-## 9. Phối hợp backpressure với Event Publication Registry
+## 9. Coordinating Backpressure with the Event Publication Registry
 
-Spring Modulith event publication registry theo dõi publication cần được giao đến transactional listener hoặc externalization target. Registry giúp nhận diện publication chưa hoàn tất và hỗ trợ phục hồi việc giao sau lỗi. Nó không tự động điều tiết tốc độ producer, giới hạn executor queue hay tạo backpressure xuyên suốt hệ thống.
+The Spring Modulith Event Publication Registry tracks publications due to transactional listeners or externalization targets. The registry helps identify incomplete publications and recover delivery after failures. It does not automatically throttle producer rates, bound executor queues, or enforce end-to-end backpressure.
 
-Khi executor đầy hoặc listener xử lý chậm, cần hiểu rõ trạng thái publication được ghi nhận và hành vi khi submit task bị từ chối trong cấu hình đang dùng. Publication chưa hoàn tất có thể được retry/resubmit theo chính sách ứng dụng, nhưng resubmit quá nhanh sẽ làm tăng tải ở consumer vốn đã quá tải. Kết hợp backoff, giới hạn số lần thử và điều kiện capacity trước khi resubmit.
+When the executor fills or listeners run slowly, understand clearly what publication state is recorded and what happens when task submission is rejected under your active configuration. Incomplete publications can be retried/resubmitted per application policy, but resubmitting too aggressively adds load onto already-overloaded consumers. Combine backoff, attempt caps, and capacity checks before resubmitting.
 
-Không chạy một vòng resubmit liên tục để “xả backlog”. Hãy phục hồi dependency, xác nhận consumer có đủ năng lực, sau đó tăng dần tốc độ xử lý. Theo dõi publication age và completion rate để biết backlog đang giảm thực sự hay chỉ chuyển từ registry sang executor hoặc broker.
+Do not run a tight resubmission loop to "flush the backlog." Recover the dependency first, confirm consumer capacity is healthy, and then ramp processing speed gradually. Watch publication age and completion rate to verify the backlog is genuinely shrinking rather than merely shifting from the registry to the executor or broker.
 
-## 10. Bảo vệ module và dependency dùng chung
+## 10. Protecting Shared Modules and Dependencies
 
-Một listener chậm không nên làm cạn toàn bộ thread hoặc connection của ứng dụng. Có thể cô lập tài nguyên bằng:
+One slow listener must not exhaust all threads or connections in the application. Isolate resources using:
 
-- Executor riêng cho nhóm listener có đặc tính tải khác nhau.
-- Bulkhead hoặc semaphore giới hạn đồng thời khi gọi dependency.
-- Connection pool riêng hoặc quota cho tác vụ event nếu phù hợp với kiến trúc.
-- Queue riêng cho công việc quan trọng và công việc có thể trì hoãn.
-- Timeout cho từng dependency để thread không bị giữ vô hạn.
-- Ưu tiên xử lý theo mức độ nghiệp vụ, nhưng tránh starvation của nhóm ưu tiên thấp.
+- Separate executors for listener groups with distinct load profiles.
+- Bulkheads or semaphores capping concurrent calls to dependencies.
+- Dedicated connection pools or quotas for event tasks where architecture permits.
+- Separate queues for critical work versus deferrable work.
+- Per-dependency timeouts so threads are never held indefinitely.
+- Business priority scheduling while preventing starvation of lower-priority groups.
 
-Không tạo executor riêng cho mọi listener một cách máy móc. Quá nhiều pool nhỏ làm phân mảnh tài nguyên và khó vận hành. Chỉ tách khi có lý do về SLO, tải, dependency hoặc mức độ ưu tiên.
+Do not mechanically create a separate executor for every single listener. Too many tiny pools fragment resources and complicate operations. Split only when justified by SLOs, load, dependencies, or priority.
 
-## 11. Batch, coalescing và giảm công việc thừa
+## 11. Batching, Coalescing, and Eliminating Redundant Work
 
-Không phải mọi event đều cần một lần cập nhật read model riêng. Nếu một projection chỉ cần trạng thái mới nhất, có thể gộp nhiều thay đổi của cùng aggregate hoặc cập nhật theo batch. Ví dụ, một luồng đồng bộ chỉ cần biết `CustomerProfile` phiên bản mới nhất; các bản cập nhật trung gian có thể được coalesce nếu hợp đồng nghiệp vụ cho phép.
+Not every event requires its own read-model update. If a projection only needs the latest state, multiple changes for the same aggregate can be merged or applied in batches. For example, a sync flow may only need the latest version of `CustomerProfile`; intermediate updates can be coalesced if the business contract allows.
 
-Batch giúp giảm overhead database và network, nhưng làm tăng latency cho event đầu tiên trong batch. Chọn batch size và thời gian chờ tối đa dựa trên SLO. Coalescing chỉ phù hợp với event có semantics thay thế được; không gộp các sự kiện tài chính, kiểm toán hoặc chuyển trạng thái mà mỗi lần đều có ý nghĩa riêng.
+Batching reduces database and network overhead, at the cost of higher latency for the first event in a batch. Choose batch size and maximum wait time according to SLOs. Coalescing fits only events with replaceable semantics; never merge financial, audit, or state-transition events where each occurrence carries distinct meaning.
 
-Khi xử lý batch, chỉ đánh dấu hoàn tất các event đã được áp dụng bền vững. Nếu một phần batch thất bại, cần biết event nào thành công để retry đúng phạm vi và tránh lặp side effect.
+When processing batches, mark events complete only once durably applied. If part of a batch fails, track which events succeeded so retries target the right scope without repeating side effects.
 
-## 12. Retry và backoff không được khuếch đại quá tải
+## 12. Retries and Backoff Must Not Amplify Overload
 
-Khi consumer chậm, retry quá nhanh tạo thêm tải đúng lúc hệ thống đang thiếu năng lực. Dùng exponential backoff có jitter, giới hạn số lần thử và phân loại lỗi. Lỗi timeout do dependency quá tải không nên kích hoạt nhiều retry đồng thời từ mọi listener.
+When consumers are slow, aggressive retries inject extra load precisely when capacity is scarce. Use exponential backoff with jitter, cap retry attempts, and classify errors. Timeouts caused by an overloaded dependency should not trigger simultaneous immediate retries from every listener.
 
-Một chính sách có thể gồm:
+A policy can include:
 
-1. Retry nhanh một số ít lần cho lỗi thoáng qua.
-2. Tăng khoảng chờ theo backoff và thêm jitter.
-3. Giới hạn số lần thử hoặc tổng tuổi event.
-4. Chuyển event lỗi kéo dài sang trạng thái cần điều tra hoặc dead-letter theo hợp đồng.
-5. Chỉ resubmit khi dependency phục hồi và consumer có capacity.
+1. A small number of fast retries for brief transient errors.
+2. Increasing wait intervals via backoff plus jitter.
+3. Limiting total attempts or maximum event age.
+4. Moving persistently failing events to an investigation state or dead-letter queue per contract.
+5. Resubmitting only once dependencies recover and consumers have capacity.
 
-Khi mở lại một backlog lớn, dùng gradual ramp-up hoặc batch nhỏ. Nếu tăng concurrency đột ngột, database và dịch vụ ngoài có thể bị quá tải lần nữa.
+When reopening a large backlog, use a gradual ramp-up or small batches. Spiking concurrency abruptly can overload the database and external services all over again.
 
-## 13. Metric và alert cho backpressure
+## 13. Metrics and Alerts for Backpressure
 
-Để biết hệ thống có đang chịu áp lực hay không, theo dõi cả tốc độ và lượng công việc đang chờ:
+To tell whether the system is under pressure, monitor both flow rates and pending work:
 
-- Event created rate so với processing completion rate.
-- Executor active thread, queue size và task rejection count.
-- Incomplete publication count và tuổi publication lâu nhất.
-- Broker queue depth, consumer lag, unacknowledged messages và redelivery.
+- Event creation rate versus processing completion rate.
+- Executor active threads, queue size, and task rejection counts.
+- Incomplete publication count and age of the oldest publication.
+- Broker queue depth, consumer lag, unacknowledged messages, and redeliveries.
 - Listener processing duration p50/p95/p99.
-- Database connection utilization, pool wait time và timeout.
-- Retry rate, dead-letter count và số event bị load shed.
+- Database connection utilization, pool wait time, and timeouts.
+- Retry rate, dead-letter count, and load-shed event count.
 
-Alert nên dựa trên sự kết hợp giữa backlog, tuổi event và khả năng phục hồi. Queue đầy trong vài giây có thể là burst bình thường; queue liên tục tăng cùng với tuổi event vượt SLO là dấu hiệu consumer không theo kịp. Cần phân biệt queue đang tăng nhưng vẫn được xả nhanh với queue tăng không có dấu hiệu giảm.
+Alerts should combine backlog, event age, and recovery trends rather than firing on a single sample. A full queue for a few seconds can be a normal burst; a steadily growing queue paired with event age breaching SLO signals that consumers are falling behind. Distinguish a growing queue that is actively draining from a queue growing with no sign of draining.
 
-Không dùng `eventId`, `aggregateId` hoặc request ID làm tag metric vì cardinality cao. Dùng event type, listener, module, destination và outcome thuộc tập giá trị hữu hạn; ID cụ thể đặt trong log hoặc trace.
+Do not use `eventId`, `aggregateId`, or request IDs as metric tags due to high cardinality. Use bounded dimensions such as event type, listener, module, destination, and outcome; place specific IDs in logs or traces.
 
-## 14. Kiểm thử hành vi khi quá tải
+## 14. Testing Overload Behavior
 
-Kiểm thử backpressure cần tạo tải cao hơn năng lực xử lý trong một khoảng có kiểm soát và xác nhận hệ thống giữ được giới hạn:
+Backpressure testing should apply load above processing capacity for a controlled window and verify the system enforces its bounds:
 
-1. **Executor saturation:** làm listener chậm để queue đạt capacity; xác nhận task bị từ chối hoặc nguồn bị làm chậm theo chính sách.
-2. **No silent loss:** xác nhận event nghiệp vụ không bị loại bỏ âm thầm khi executor hoặc buffer đầy.
-3. **Producer admission:** khi capacity hết, command mới bị từ chối trước commit hoặc được trả trạng thái chấp nhận có theo dõi.
-4. **Concurrency limit:** xác nhận số lời gọi đồng thời đến dependency không vượt quota.
-5. **Broker flow control:** kiểm tra RabbitMQ prefetch hoặc Kafka pause/resume dưới tải.
-6. **Retry storm:** dependency lỗi kéo dài không làm retry tăng không giới hạn.
-7. **Recovery ramp-up:** sau khi dependency phục hồi, backlog giảm dần mà không tạo đợt quá tải mới.
-8. **Isolation:** listener chậm không làm cạn tài nguyên của listener hoặc request quan trọng khác.
-9. **Metrics:** queue size, rejection, lag, processing rate và event age phản ánh đúng trạng thái.
+1. **Executor saturation:** slow down listeners until the queue hits capacity; confirm tasks are rejected or the source is throttled per policy.
+2. **No silent loss:** confirm business events are not silently dropped when executors or buffers fill.
+3. **Producer admission:** once capacity is exhausted, new commands are rejected pre-commit or return a tracked accepted status.
+4. **Concurrency limit:** verify concurrent calls to dependencies never exceed quotas.
+5. **Broker flow control:** test RabbitMQ prefetch or Kafka pause/resume under load.
+6. **Retry storm:** prolonged dependency errors do not trigger unbounded retries.
+7. **Recovery ramp-up:** once dependencies recover, backlogs drain smoothly without creating a second overload wave.
+8. **Isolation:** a slow listener does not exhaust resources for critical listeners or requests.
+9. **Metrics:** queue size, rejections, lag, processing rate, and event age accurately reflect system state.
 
-Kiểm thử tải nên dùng môi trường gần với cấu hình production và có giới hạn rõ ràng. Không chạy thử nghiệm gây quá tải trên hệ thống thật nếu chưa có kế hoạch và phạm vi được phê duyệt.
+Run load tests in environments close to production settings with clear boundaries. Never run overload tests against live production without an approved plan and scope.
 
-## 15. Quy trình xử lý khi backlog tăng
+## 15. Procedure When Backlogs Grow
 
-Khi metric cho thấy consumer không theo kịp, xử lý theo thứ tự:
+When metrics show consumers falling behind, work in order:
 
-1. Xác định listener, destination hoặc dependency tạo backlog; so sánh producer rate với completion rate.
-2. Kiểm tra thread pool, queue capacity, connection pool, broker lag và thời gian xử lý.
-3. Phân loại nguyên nhân: burst ngắn, dependency chậm, lỗi lặp lại, cấu hình concurrency thấp hoặc payload quá lớn.
-4. Giảm tải đầu vào hoặc giới hạn concurrency phù hợp; tránh tăng thread khi dependency đã bão hòa.
-5. Khắc phục dependency và xác nhận consumer có thể xử lý ổn định.
-6. Tăng dần concurrency hoặc tốc độ resubmit để xả backlog.
-7. Theo dõi event age, completion rate, retry và tài nguyên cho đến khi trở về mức bình thường.
-8. Đối soát event lỗi hoặc bị dead-letter; xác nhận không có event nghiệp vụ bị mất.
+1. Identify the listener, destination, or dependency creating the backlog; compare producer rate against completion rate.
+2. Inspect thread pools, queue capacity, connection pools, broker lag, and processing times.
+3. Classify the cause: brief burst, slow dependency, recurring error, under-provisioned concurrency, or oversized payloads.
+4. Reduce incoming load or cap concurrency appropriately; avoid adding threads when dependencies are already saturated.
+5. Remediate the dependency and verify consumers can process steadily.
+6. Gradually increase concurrency or resubmission rate to drain the backlog.
+7. Monitor event age, completion rate, retries, and resources until back to normal.
+8. Reconcile failed or dead-lettered events; verify no business events were lost.
 
-## 16. Những điểm cần nhớ
+## 16. Key Takeaways
 
-- Backpressure điều tiết tốc độ khi producer nhanh hơn consumer; buffering không giới hạn chỉ trì hoãn quá tải.
-- Giới hạn thread, queue capacity, concurrency và rate ở đúng tầng đang nghẽn.
-- `ThreadPoolTaskExecutor` cần queue hữu hạn và rejection policy phù hợp; tránh chính sách âm thầm loại bỏ event nghiệp vụ.
-- Admission control phải diễn ra trước khi command commit hoặc dùng trạng thái chấp nhận có theo dõi.
-- RabbitMQ prefetch, Kafka pause/resume và consumer concurrency là các công cụ điều tiết ở tầng broker.
-- Event Publication Registry theo dõi publication chưa hoàn tất nhưng không tự cung cấp backpressure.
-- Retry cần backoff, jitter, giới hạn và ramp-up có kiểm soát khi phục hồi backlog.
-- Theo dõi producer rate, completion rate, queue size, event age, rejection và tài nguyên phụ thuộc.
+- Backpressure regulates rates when producers outpace consumers; unbounded buffering only postpones overload.
+- Bound threads, queue capacity, concurrency, and rates at the exact bottleneck layer.
+- `ThreadPoolTaskExecutor` needs bounded queues and suitable rejection policies; avoid policies that silently discard business events.
+- Admission control must run before commands commit or use a tracked accepted status.
+- RabbitMQ prefetch, Kafka pause/resume, and consumer concurrency are throttling tools at the broker layer.
+- The Event Publication Registry tracks incomplete publications but does not provide backpressure by itself.
+- Retries need backoff, jitter, caps, and controlled ramp-up when draining backlogs.
+- Monitor producer rate, completion rate, queue size, event age, rejections, and dependent resources.
 
-Khi mỗi tầng có giới hạn rõ ràng, producer được điều tiết trước khi nhận quá nhiều công việc và consumer chỉ chạy trong năng lực tài nguyên cho phép, event flow có thể hấp thụ burst mà không để backlog tăng vô hạn. Kết hợp backpressure với publication registry, retry có kiểm soát và metric giúp ứng dụng Spring Modulith duy trì giao sự kiện ổn định khi tải biến động.
+When every layer has explicit bounds, producers are throttled before accepting excessive work, and consumers run within resource capacity, the event flow can absorb bursts without letting backlogs grow unchecked. Combining backpressure with the publication registry, controlled retries, and metrics helps a Spring Modulith application sustain reliable event delivery under fluctuating load.

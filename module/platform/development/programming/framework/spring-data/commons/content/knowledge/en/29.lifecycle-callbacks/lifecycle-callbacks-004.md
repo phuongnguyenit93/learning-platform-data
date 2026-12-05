@@ -1,8 +1,8 @@
-# Kiểu generic xác định loại entity được xử lý
+# Generic Types Determine Which Entity Type Is Processed
 
-## 1. Generic là một phần của hợp đồng callback
+## 1. Generics Are Part of the Callback Contract
 
-Trong chương **Vòng đời và callback** của module **SPRING_DATA_COMMONS**, tham số generic của callback cho biết callback xử lý loại đối tượng domain nào. Ví dụ:
+In the **Lifecycle and Callbacks** chapter of the **SPRING_DATA_COMMONS** module, a callback's generic type parameter indicates which kind of domain object the callback handles. For example:
 
 ```java
 final class CustomerNameCallback implements BeforeConvertCallback<Customer> {
@@ -10,49 +10,49 @@ final class CustomerNameCallback implements BeforeConvertCallback<Customer> {
 }
 ```
 
-`Customer` ở đây là loại entity, không phải kiểu ID và cũng không phải tên repository. Khi hạ tầng xác định được thông tin generic này, nó có thể lọc callback theo các đối tượng domain tương thích. API `EntityCallback<T>` mô tả cơ chế domain type binding theo tính gán được, tức assignability. [API EntityCallback](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/EntityCallback.html)
+`Customer` here is the entity type, not the ID type and not the repository name. When the infrastructure resolves this generic information, it can filter callbacks for compatible domain objects. The `EntityCallback<T>` API describes domain type binding by assignability. [EntityCallback API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/EntityCallback.html)
 
-Trong bài, ví dụ chính dùng callback **đồng bộ của Spring Data JDBC** để có một chữ ký cụ thể. Commons cung cấp abstraction dùng chung; từng module cung cấp callback ở những điểm vòng đời mà nó hỗ trợ.
+In this lesson, the primary examples use **synchronous Spring Data JDBC** callbacks to provide a concrete signature. Commons provides the shared abstraction; each module supplies callbacks at the lifecycle points it supports.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Đọc khai báo generic để xác định phạm vi entity của một callback.
-- Chọn giữa kiểu domain cụ thể, interface chung và phạm vi rộng như `Object`.
-- Giải thích vì sao kiểu generic trong code nguồn cần được hạ tầng nhận diện khi chạy.
-- Kiểm chứng việc chọn callback qua dispatcher, thay vì chỉ gọi trực tiếp method callback.
-- Phân biệt lọc theo loại entity với đăng ký bean, thứ tự chạy và khả năng của từng store.
+- Read generic declarations to determine a callback's entity scope.
+- Choose between a concrete domain type, a shared interface, and a broad scope such as `Object`.
+- Explain why generic types in source code must be resolvable by infrastructure at runtime.
+- Verify callback selection via the dispatcher rather than only calling callback methods directly.
+- Distinguish entity-type filtering from bean registration, execution order, and store capabilities.
 
-## 2. Có nhiều điều kiện để callback thực sự chạy
+## 2. Multiple Conditions Determine Whether a Callback Actually Runs
 
-Khai báo `<Customer>` không tự tạo ra một điểm gọi persistence. Một callback muốn được dùng trong ứng dụng còn cần thỏa các điều kiện liên quan:
+Declaring `<Customer>` does not itself create a persistence invocation point. For a callback to be used in an application, it must satisfy all relevant conditions:
 
-| Điều kiện | Câu hỏi cần trả lời |
+| Condition | Question to Answer |
 | --- | --- |
-| Đúng loại callback | Luồng hiện tại gọi `BeforeConvertCallback`, `BeforeSaveCallback` hay một loại khác? |
-| Đúng module | Interface được import thuộc JDBC, R2DBC, MongoDB hay module nào? |
-| Đã đăng ký | Instance callback có nằm trong context hoặc dispatcher mà luồng này sử dụng không? |
-| Kiểu domain tương thích | Generic đã được nhận diện có chấp nhận entity hiện tại không? |
-| Đúng mô hình thực thi | Đây là API đồng bộ hay reactive? |
-| Đường thao tác có hỗ trợ | Thao tác đang chạy có đi qua checkpoint callback của module không? |
+| Right callback type | Does the current path invoke `BeforeConvertCallback`, `BeforeSaveCallback`, or another type? |
+| Right module | Does the imported interface belong to JDBC, R2DBC, MongoDB, or another module? |
+| Registered | Is the callback instance inside the context or dispatcher used by this path? |
+| Compatible domain type | Does the resolved generic accept the current entity? |
+| Right execution model | Is this the synchronous or reactive API? |
+| Supported operation path | Does the running operation pass through the module's callback checkpoint? |
 
-Có thể hình dung quá trình lựa chọn theo sơ đồ sau. Đây là mô hình giải thích các điều kiện, không phải cam kết về thứ tự tối ưu hóa nội bộ của mọi implementation.
+The selection process can be visualized by the following diagram. This is an explanatory model of the conditions, not a guarantee of internal optimization order in every implementation.
 
 ```mermaid
 flowchart TD
-    A[Thao tác của module tới một checkpoint] --> B[Chọn đúng interface callback]
-    B --> C[Nhận diện kiểu entity được hỗ trợ]
-    C --> D{Entity có tương thích không?}
-    D -->|Có| E[Đưa callback vào chuỗi thực thi]
-    D -->|Không| F[Bỏ qua callback này]
-    E --> G[Chạy theo thứ tự được cấu hình]
-    G --> H[Truyền entity kết quả cho bước tiếp theo]
+    A[Module operation reaches a checkpoint] --> B[Select the matching callback interface]
+    B --> C[Resolve supported entity type]
+    C --> D{Is the entity compatible?}
+    D -->|Yes| E[Include callback in execution chain]
+    D -->|No| F[Skip this callback]
+    E --> G[Run according to configured order]
+    G --> H[Pass resulting entity to the next step]
 ```
 
-Ví dụ, một bean `BeforeConvertCallback<Customer>` không trở thành callback trước xóa chỉ vì đối tượng bị xóa cũng là Customer. Generic trả lời câu hỏi **xử lý đối tượng nào**; interface callback trả lời câu hỏi **tham gia loại checkpoint nào**.
+For example, a `BeforeConvertCallback<Customer>` bean does not become a before-delete callback just because the deleted object is also a Customer. The generic answers **which object to handle**; the callback interface answers **which checkpoint type to participate in**.
 
-## 3. Phạm vi kiểu được chọn theo tính tương thích
+## 3. Type Scope Is Selected by Compatibility
 
-Giả sử mô hình domain có quan hệ:
+Suppose the domain model has the following relationships:
 
 ```text
 HasDisplayName
@@ -62,38 +62,38 @@ HasDisplayName
 Product
 ```
 
-`Customer` và `Supplier` triển khai `HasDisplayName`; `Product` không triển khai interface này.
+`Customer` and `Supplier` implement `HasDisplayName`; `Product` does not implement this interface.
 
-| Generic của callback | Customer | Supplier | Product |
+| Callback Generic | Customer | Supplier | Product |
 | --- | --- | --- | --- |
-| `BeforeConvertCallback<Customer>` | Phù hợp | Không phù hợp | Không phù hợp |
-| `BeforeConvertCallback<Supplier>` | Không phù hợp | Phù hợp | Không phù hợp |
-| `BeforeConvertCallback<HasDisplayName>` | Phù hợp | Phù hợp | Không phù hợp |
-| `BeforeConvertCallback<Object>` | Phù hợp | Phù hợp | Phù hợp |
+| `BeforeConvertCallback<Customer>` | Matches | Does not match | Does not match |
+| `BeforeConvertCallback<Supplier>` | Does not match | Matches | Does not match |
+| `BeforeConvertCallback<HasDisplayName>` | Matches | Matches | Does not match |
+| `BeforeConvertCallback<Object>` | Matches | Matches | Matches |
 
-Bảng giả định các callback được nhận diện kiểu đúng, đã đăng ký trong cùng luồng và cùng checkpoint. Việc phù hợp ở bảng chưa chứng minh thao tác database thực tế sẽ gọi checkpoint đó.
+This table assumes the callbacks have properly resolved types and are registered in the same path and checkpoint. Matching in the table does not prove an actual database operation will invoke that checkpoint.
 
-### 3.1. Interface chung là một quyết định domain
+### 3.1. A Shared Interface Is a Domain Decision
 
-Một interface như `HasDisplayName` có thể thể hiện khả năng chung mà callback thật sự cần: đọc tên hiển thị để kiểm tra. Callback không phải biết mọi thuộc tính riêng của Customer hoặc Supplier.
+An interface like `HasDisplayName` can represent a shared capability the callback truly needs: reading the display name for validation. The callback does not need to know every specific property of Customer or Supplier.
 
-Đừng gắn interface chỉ để vô tình kéo một entity vào quy tắc không thuộc về nó. Khi thêm `implements HasDisplayName` cho một root mới, phạm vi callback chung cũng có thể mở rộng. Thay đổi quan hệ kiểu cần được xem như thay đổi hành vi persistence liên quan.
+Do not attach an interface only to accidentally pull an entity into rules that do not belong to it. Adding `implements HasDisplayName` to a new root can also expand the scope of shared callbacks. Changing type relationships should be treated as changing related persistence behavior.
 
-### 3.2. Kiểu cha có thể bao phủ kiểu con
+### 3.2. Supertypes Can Cover Subtypes
 
-Nếu một domain class có lớp con, callback cho kiểu cha có thể tương thích với đối tượng của lớp con. Không thiết kế theo giả định bộ lọc chỉ so sánh `entity.getClass() == DeclaredType.class`.
+If a domain class has subclasses, a callback for the supertype can be compatible with instances of a subclass. Do not design under the assumption that the filter only checks `entity.getClass() == DeclaredType.class`.
 
-Điều này cũng làm tăng trách nhiệm của code trả kết quả: callback cho kiểu cha không nên dựng lại một instance kiểu cha rồi làm mất trạng thái riêng của kiểu con. Với dữ liệu immutable, cần giữ hợp đồng của loại domain thực tế đang được lưu.
+This also increases the responsibility of code returning results: a callback for a supertype must not reconstruct a supertype instance and drop subclass-specific state. For immutable data, preserve the contract of the actual domain type being persisted.
 
-### 3.3. Đây không phải phép gán giữa các kiểu generic Java
+### 3.3. This Is Not Java Generic Variance Assignment
 
-Việc dispatcher cho callback `HasDisplayName` nhận Customer không có nghĩa biến `BeforeConvertCallback<Customer>` có thể được gán tùy ý sang `BeforeConvertCallback<HasDisplayName>`. Một bên là lựa chọn callback theo entity tương thích; bên kia là quy tắc kiểu của Java đối với interface generic.
+The fact that the dispatcher passes a Customer to a `HasDisplayName` callback does not mean a `BeforeConvertCallback<Customer>` variable can be arbitrarily assigned to `BeforeConvertCallback<HasDisplayName>`. One is callback selection by compatible entity; the other is Java's type rules for generic interfaces.
 
-## 4. Ví dụ domain cho Spring Data JDBC
+## 4. Domain Example for Spring Data JDBC
 
-Các kiểu public bên dưới đặt trong các file Java tương ứng, cùng package `example.callbacks`. Ví dụ dùng record nên cần Java 17 trở lên trong dự án minh họa.
+The public types below are placed in corresponding Java files in the same package `example.callbacks`. The example uses records, so Java 17 or newer is required in the sample project.
 
-Interface domain chung:
+Shared domain interface:
 
 ```java
 package example.callbacks;
@@ -103,7 +103,7 @@ public interface HasDisplayName {
 }
 ```
 
-Aggregate Customer:
+Customer aggregate:
 
 ```java
 package example.callbacks;
@@ -117,7 +117,7 @@ public record Customer(@Id Long id, String displayName)
 }
 ```
 
-Aggregate Supplier:
+Supplier aggregate:
 
 ```java
 package example.callbacks;
@@ -131,7 +131,7 @@ public record Supplier(@Id Long id, String displayName)
 }
 ```
 
-Aggregate Product:
+Product aggregate:
 
 ```java
 package example.callbacks;
@@ -144,15 +144,15 @@ public record Product(@Id Long id, String sku) {
 }
 ```
 
-Quy tắc giả định của ví dụ là:
+The example's assumed rules are:
 
-- Customer được loại bỏ khoảng trắng ở hai đầu tên trước khi chuyển thành dữ liệu ghi.
-- Mọi aggregate triển khai HasDisplayName phải có tên hiển thị không trắng.
-- Product dùng SKU và không tham gia quy tắc tên hiển thị này.
+- Customer has leading and trailing whitespace stripped from its name before conversion to write data.
+- Every aggregate implementing HasDisplayName must have a non-blank display name.
+- Product uses SKU and does not participate in this display-name rule.
 
-Các annotation mapping cho biết bối cảnh lưu trữ; phạm vi callback vẫn được khai báo bằng generic, không suy ra từ tên bảng.
+Mapping annotations indicate the storage context; callback scope is still declared via generics, not inferred from table names.
 
-## 5. Callback cho riêng một entity
+## 5. Callback for a Single Entity
 
 ```java
 package example.callbacks;
@@ -177,15 +177,15 @@ public final class CustomerNameCallback
 }
 ```
 
-Import `org.springframework.data.relational.core.mapping.event.BeforeConvertCallback` là phần quan trọng của ví dụ. Với JDBC, method nhận aggregate root và trả về cùng instance hoặc instance đã điều chỉnh trước bước chuyển đổi thành database change. [JDBC API BeforeConvertCallback](https://docs.spring.io/spring-data/jdbc/docs/current/api/org/springframework/data/relational/core/mapping/event/BeforeConvertCallback.html)
+Importing `org.springframework.data.relational.core.mapping.event.BeforeConvertCallback` is the key part of the example. In JDBC, the method receives the aggregate root and returns the same or adjusted instance before conversion into database changes. [JDBC BeforeConvertCallback API](https://docs.spring.io/spring-data/jdbc/docs/current/api/org/springframework/data/relational/core/mapping/event/BeforeConvertCallback.html)
 
-Đối tượng immutable không được sửa tại chỗ. Callback trả Customer mới và giữ ID của Customer cũ. Lớp dịch vụ cũng nên sử dụng kết quả trả về từ thao tác persistence theo hợp đồng của repository, thay vì giả định instance đầu vào đã bị cập nhật.
+Immutable objects are not mutated in place. The callback returns a new Customer while preserving the old Customer's ID. The service layer should also use the return value from the persistence operation per the repository contract, rather than assuming the input instance was updated.
 
-Generic cụ thể giúp implementation không phải chứa nhánh `if (aggregate instanceof Customer)`. Code có thể tập trung vào quy tắc của Customer, còn việc chọn kiểu thuộc trách nhiệm dispatcher khi thông tin kiểu được cung cấp đúng.
+A concrete generic keeps the implementation free of `if (aggregate instanceof Customer)` branches. The code can focus on Customer rules, while type selection is the dispatcher's responsibility when type information is properly provided.
 
-Trong ví dụ này, null được giữ lại để callback kiểm tra dữ liệu phía sau đưa ra lỗi có ý nghĩa. Đây là lựa chọn của chuỗi xử lý minh họa, không phải quy tắc bắt buộc cho mọi domain.
+In this example, null is preserved so a subsequent validation callback produces a meaningful error. This is a choice for the illustrative processing chain, not a mandatory rule for every domain.
 
-## 6. Callback cho một nhóm entity qua interface
+## 6. Callback for a Group of Entities via an Interface
 
 ```java
 package example.callbacks;
@@ -210,9 +210,9 @@ public final class RequiredDisplayNameCallback
 }
 ```
 
-Callback này nhận Customer và Supplier theo mô hình đã định nghĩa. Nó trả lại đúng đối tượng nhận vào, nên không làm mất kiểu cụ thể của aggregate.
+This callback accepts both Customer and Supplier under the defined model. It returns the exact object received, so it does not lose the concrete aggregate type.
 
-Đối với Customer có tên `"  Lan  "`, luồng mong muốn là:
+For a Customer named `"  Lan  "`, the expected flow is:
 
 ```text
 Customer("  Lan  ")
@@ -220,24 +220,24 @@ Customer("  Lan  ")
 Customer("Lan")
     → RequiredDisplayNameCallback
 Customer("Lan")
-    → bước chuyển đổi và lưu của JDBC
+    → JDBC conversion and persistence step
 ```
 
-Đối với Supplier, chỉ callback chung phù hợp trong hai callback trên. Đối với Product, cả hai callback đều không phù hợp về domain type.
+For Supplier, only the shared callback matches out of the two callbacks above. For Product, neither callback matches by domain type.
 
-### 6.1. Thứ tự và generic giải quyết hai việc khác nhau
+### 6.1. Ordering and Generics Solve Two Different Problems
 
-`@Order(50)` và `@Order(100)` làm rõ thứ tự mong muốn giữa các callback phù hợp. Giá trị order nhỏ hơn có độ ưu tiên cao hơn; những callback có cùng order không nên được dùng để biểu đạt một quan hệ phụ thuộc bắt buộc. [Spring API Ordered](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/Ordered.html)
+`@Order(50)` and `@Order(100)` make the intended order among matching callbacks explicit. Lower order values have higher priority; callbacks with the same order should not be used to express a mandatory dependency. [Spring Ordered API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/Ordered.html)
 
-Generic không khiến callback Customer tự động chạy trước callback interface chung. Không dựa vào trực giác rằng “kiểu cụ thể hơn luôn được ưu tiên hơn”. Nếu quy tắc cần thứ tự, hãy cấu hình thứ tự rõ ràng.
+Generics do not automatically make a Customer callback run before a shared interface callback. Do not rely on an intuition that "more specific types always take precedence". If rules require an order, configure the order explicitly.
 
-Khi callback trả instance mới, các bước sau cần nhận instance kết quả đó. Không thiết kế một callback đổi sang loại domain không liên quan và kỳ vọng dispatcher tự xây lại một chuỗi hoàn toàn khác theo loại mới.
+When a callback returns a new instance, subsequent steps must receive that resulting instance. Do not design a callback that switches to an unrelated domain type expecting the dispatcher to rebuild an entirely different chain for the new type.
 
-## 7. Vì sao type erasure không có nghĩa mọi thông tin generic đều biến mất?
+## 7. Why Type Erasure Does Not Mean All Generic Information Disappears
 
-Java sử dụng type erasure: tham số kiểu được thay bằng bound hoặc Object trong những thành phần bytecode tương ứng, và compiler có thể thêm cast hoặc bridge method. Không có một lớp runtime riêng cho mỗi cách viết `GenericCallback<Customer>` hoặc `GenericCallback<Supplier>`. [Oracle: Type Erasure](https://docs.oracle.com/javase/tutorial/java/generics/erasure.html)
+Java uses type erasure: type parameters are replaced by bounds or Object in the corresponding bytecode elements, and the compiler may insert casts or bridge methods. There is no distinct runtime class for each syntax `GenericCallback<Customer>` or `GenericCallback<Supplier>`. [Oracle: Type Erasure](https://docs.oracle.com/javase/tutorial/java/generics/erasure.html)
 
-Tuy nhiên, khai báo một lớp cụ thể có thể cung cấp generic type signature để framework phân tích. Cần phân biệt:
+However, declaring a concrete class can provide a generic type signature for the framework to inspect. Distinguish:
 
 ```java
 final class CustomerNameCallback
@@ -246,7 +246,7 @@ final class CustomerNameCallback
 }
 ```
 
-với một lớp chỉ giữ biến kiểu chưa được ràng buộc:
+from a class that only keeps an unbound type variable:
 
 ```java
 class GenericCallback<T> implements BeforeConvertCallback<T> {
@@ -258,11 +258,11 @@ class GenericCallback<T> implements BeforeConvertCallback<T> {
 }
 ```
 
-Biểu thức `new GenericCallback<Customer>()` không tự tạo ra một class runtime tên GenericCallbackOfCustomer. Không nên giả định một biến được khai báo với `<Customer>` đã đủ cho mọi cơ chế đăng ký nhận diện domain type từ instance.
+The expression `new GenericCallback<Customer>()` does not automatically create a runtime class named GenericCallbackOfCustomer. Do not assume a variable declared with `<Customer>` is enough for every registration mechanism to resolve the domain type from an instance.
 
-### 7.1. Đóng biến kiểu trong lớp con cụ thể
+### 7.1. Closing Type Variables in a Concrete Subclass
 
-Có thể giữ lớp nền generic để tái sử dụng cấu trúc, rồi đóng kiểu ở lớp con:
+You can keep a generic base class for structural reuse, then close the type in a subclass:
 
 ```java
 package example.callbacks;
@@ -281,11 +281,11 @@ final class SupplierBeforeConvert extends TypedBeforeConvert<Supplier> {
 }
 ```
 
-Ở đây chuỗi kế thừa biểu đạt rõ `T = Supplier`. Khi dùng thêm proxy, factory hoặc wrapper, cần kiểm chứng metadata mà đường đăng ký thực tế nhìn thấy, thay vì chỉ nhìn biến cục bộ tại nơi tạo object.
+Here the inheritance chain explicitly expresses `T = Supplier`. When also using proxies, factories, or wrappers, verify the metadata actually seen by the registration path rather than only looking at the local variable where the object was created.
 
-### 7.2. Dùng ResolvableType để quan sát khai báo
+### 7.2. Using ResolvableType to Inspect Declarations
 
-Một đoạn chẩn đoán cho lớp cụ thể:
+A diagnostic snippet for a concrete class:
 
 ```java
 import org.springframework.core.ResolvableType;
@@ -298,29 +298,29 @@ Class<?> domainType = ResolvableType.forClass(CustomerNameCallback.class)
 System.out.println(domainType == Customer.class); // true
 ```
 
-`ResolvableType` cho phép đi qua supertype, interface và tham số generic. Đoạn trên minh họa khả năng đọc metadata khai báo; nó không thay thế một kiểm thử dispatcher của ứng dụng sau khi đã đăng ký bean và áp dụng các wrapper thực tế. [Spring API ResolvableType](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/ResolvableType.html)
+`ResolvableType` allows traversing supertypes, interfaces, and generic parameters. The snippet above demonstrates reading declared metadata; it does not replace an application dispatcher test after beans are registered and actual wrappers applied. [Spring ResolvableType API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/ResolvableType.html)
 
-Nếu việc resolve không cho ra domain type cụ thể như mong đợi, hãy xem lại nơi còn type variable chưa đóng, raw type hoặc lớp trung gian đã làm mất thông tin cần thiết.
+If resolution does not yield the expected concrete domain type, check where an unclosed type variable, raw type, or intermediate class dropped the required information.
 
-## 8. Lambda, raw type và Object
+## 8. Lambdas, Raw Types, and Object
 
-### 8.1. Lambda có kiểu ở compile time nhưng hạn chế metadata runtime
+### 8.1. Lambdas Are Typed at Compile Time but Have Limited Runtime Metadata
 
-Lambda là cú pháp hợp lệ vì BeforeConvertCallback là functional interface:
+A lambda is valid syntax because BeforeConvertCallback is a functional interface:
 
 ```java
 BeforeConvertCallback<Customer> callback =
         customer -> new Customer(customer.id(), customer.displayName().strip());
 ```
 
-Tuy nhiên, tài liệu Commons lưu ý callback triển khai bằng lambda không phơi bày thông tin kiểu để lọc như class hoặc enum; việc phải xét callback với entity không phù hợp có thể ảnh hưởng throughput. Khi cần lọc theo domain type rõ ràng, dùng lớp triển khai cụ thể. [Commons: Registering Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html#entity-callbacks.registering)
+However, Commons documentation notes that callbacks implemented as lambdas do not expose type information for filtering the way classes or enums do; having to evaluate a callback against incompatible entities can hurt throughput. When explicit domain-type filtering is needed, use a concrete implementation class. [Commons: Registering Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html#entity-callbacks.registering)
 
-Không khắc phục bằng cách dựa vào ClassCastException như một điều kiện nghiệp vụ. Một callback đã được chọn và chạy thật sự vẫn có thể ném lỗi do bug; việc nuốt mọi ClassCastException sẽ che mất lỗi đó.
+Do not work around this by relying on ClassCastException as a business condition. A callback that was legitimately selected and executed can still throw due to a bug; swallowing all ClassCastExceptions hides that bug.
 
-### 8.2. Raw type làm mất hợp đồng kiểu
+### 8.2. Raw Types Lose the Type Contract
 
 ```java
-// Thiếu generic domain type cụ thể.
+// Missing concrete generic domain type.
 class RawCallback implements BeforeConvertCallback {
 
     @Override
@@ -330,21 +330,21 @@ class RawCallback implements BeforeConvertCallback {
 }
 ```
 
-Khai báo này không nói được “chỉ xử lý Customer”. Nếu phần thân ép entity sang Customer, người đọc phải tự kiểm tra một giả định mà hợp đồng kiểu không còn biểu đạt.
+This declaration does not state "only handle Customer". If the body casts entity to Customer, readers must manually verify an assumption that the type contract no longer expresses.
 
-Đừng dùng raw type để làm compiler bỏ qua lỗi không khớp loại entity. Chọn đúng tham số generic và giữ kiểm tra kiểu ở điểm khai báo.
+Do not use raw types to make the compiler ignore entity-type mismatches. Pick the right generic parameter and keep type checking at the declaration site.
 
-### 8.3. Object là phạm vi rộng có chủ đích
+### 8.3. Object Is an Intentionally Broad Scope
 
-`BeforeConvertCallback<Object>` khác raw type về cách viết hợp đồng, nhưng vẫn bao phủ mọi đối tượng tương thích với Object ở checkpoint tương ứng. Nó phù hợp khi quy tắc thực sự chung và phần thân xử lý được toàn bộ phạm vi đó.
+`BeforeConvertCallback<Object>` differs from a raw type in how the contract is written, yet still covers every Object-compatible instance at the corresponding checkpoint. It fits when the rule is genuinely universal and the body handles that entire scope.
 
-Nếu implementation chứa một danh sách dài các nhánh theo Customer, Supplier, Product, cân nhắc chia thành callback theo domain hoặc dùng abstraction chung có ý nghĩa. Phạm vi hẹp giúp thay đổi một loại entity ít kéo theo hành vi không liên quan.
+If an implementation contains a long list of branches for Customer, Supplier, Product, consider splitting into per-domain callbacks or using a meaningful shared abstraction. Narrow scope ensures changing one entity type rarely drags in unrelated behavior.
 
-## 9. Đăng ký callback và giữ thông tin kiểu
+## 9. Registering Callbacks and Preserving Type Information
 
-Trong ví dụ chính, hai callback đã có `@Component`. Ứng dụng cần scan đúng package và dùng infrastructure JDBC có quyền truy cập các bean đó.
+In the primary example, the two callbacks had `@Component`. The application must scan the right package and use JDBC infrastructure that has access to those beans.
 
-Một cách đăng ký khác là khai báo bean trả về instance của lớp cụ thể:
+Another registration approach is declaring a bean that returns an instance of the concrete class:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -360,17 +360,17 @@ class CallbackConfiguration {
 }
 ```
 
-Khi chọn cách `@Bean` này cho ví dụ, bỏ đăng ký component tương ứng để tránh tạo hai bean cùng chức năng. Không đưa cả hai cấu hình vào rồi mặc định rằng callback chỉ chạy một lần.
+When choosing this `@Bean` approach for the example, remove the corresponding component registration to avoid creating two beans with the same function. Do not include both configurations and assume the callback only runs once.
 
-Tên bean như `customerCallback` không phải bộ lọc domain type. Một class trả về `CustomerNameCallback` vẫn cần khai báo generic đúng; ngược lại, một bean có tên chung vẫn có thể được lọc đúng nếu metadata kiểu và đường đăng ký phù hợp.
+A bean name such as `customerCallback` is not a domain-type filter. A method returning `CustomerNameCallback` still needs a proper generic declaration; conversely, a generically named bean can still be filtered accurately if type metadata and registration path match.
 
-Khi tự tạo dispatcher, API `EntityCallbacks` cũng cho phép thêm callback bằng instance; các method đăng ký sử dụng việc nhận diện generic để xác định loại được hỗ trợ. [API EntityCallbacks](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/EntityCallbacks.html)
+When constructing a dispatcher manually, the `EntityCallbacks` API also allows adding callbacks by instance; registration methods use generic resolution to determine supported types. [EntityCallbacks API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/EntityCallbacks.html)
 
-## 10. Kiểm thử selection qua dispatcher
+## 10. Testing Selection Through the Dispatcher
 
-Gọi trực tiếp `callback.onBeforeConvert(customer)` chỉ kiểm tra phần thân method. Nó không chứng minh hạ tầng sẽ bỏ qua callback đó khi gặp Product.
+Calling `callback.onBeforeConvert(customer)` directly only tests the method body. It does not prove the infrastructure will skip that callback when encountering Product.
 
-Ví dụ JUnit Jupiter dưới đây dùng các domain type ở phần trước. Probe có state chỉ để quan sát trong test; callback nghiệp vụ dạng singleton cần được thiết kế phù hợp với việc có nhiều thao tác đồng thời.
+The JUnit Jupiter example below uses the domain types from earlier. Stateful probes are strictly for test observation; singleton business callbacks must be designed for concurrent operations.
 
 ```java
 package example.callbacks;
@@ -453,76 +453,76 @@ class CallbackTypeSelectionTest {
 }
 ```
 
-Test đầu có cả trường hợp dương và trường hợp bị bỏ qua: CustomerProbe chỉ được gọi cho Customer, NamedProbe được gọi cho Customer và Supplier, còn Product đi qua mà không bị các probe thay đổi.
+The first test covers both positive and skipped cases: CustomerProbe is only called for Customer, NamedProbe is called for Customer and Supplier, while Product passes through unaltered by the probes.
 
-Test thứ hai đăng ký probe trước callback chuẩn hóa trong danh sách đầu vào, nhưng dùng order để biểu đạt thứ tự thực thi. Nó kiểm tra instance mới thật sự tới callback sau, đồng thời ID được giữ lại.
+The second test registers the probe before the normalization callback in the input list, yet uses order to express execution sequence. It verifies the new instance actually reaches the later callback while preserving the ID.
 
-Các ví dụ kiểm thử trong bài là mã minh họa. Trong dự án thực tế, bổ sung kiểm thử tích hợp để xác nhận context, module, repository và thao tác storage đang dùng thật sự đi qua checkpoint này. Một dispatcher tạo thủ công không tự kiểm tra component scanning hay cấu hình template của ứng dụng.
+The test examples in this lesson are illustrative code. In a real project, add integration tests to confirm the context, module, repository, and storage operations in use actually pass through this checkpoint. A manually constructed dispatcher does not test component scanning or application template configuration.
 
-## 11. Cùng tên callback nhưng khác module và mô hình thực thi
+## 11. Same Callback Name, Different Module and Execution Model
 
-Không chọn import chỉ dựa vào tên ngắn `BeforeConvertCallback`.
+Do not pick an import based solely on the short name `BeforeConvertCallback`.
 
-| Bối cảnh | Điều cần xem |
+| Context | What to Check |
 | --- | --- |
-| Spring Data JDBC trong ví dụ | Interface Relational nhận aggregate và trả entity trực tiếp. |
-| Spring Data R2DBC | Callback before-convert có thêm thông tin bảng và trả Publisher theo API reactive. |
-| Một document store | Chữ ký có thể có collection hoặc cấu trúc dữ liệu đặc thù. |
-| Module có cơ chế mapping riêng từ thư viện nền | Kiểm tra lifecycle API thực tế; không tự suy ra mọi callback Commons đều được áp dụng. |
+| Spring Data JDBC in example | Relational interface receives aggregate and returns entity directly. |
+| Spring Data R2DBC | Before-convert callback also receives table info and returns Publisher per reactive API. |
+| A document store | Signature may include collection or store-specific data structures. |
+| Module with its own mapping from underlying library | Inspect the actual lifecycle API; do not assume all Commons callbacks apply. |
 
-Ví dụ R2DBC mô tả callback `onBeforeConvert(T entity, SqlIdentifier table)`, gắn với chuyển đổi sang OutboundRow. Không sao chép nguyên method một tham số của JDBC vào callback R2DBC. [R2DBC: EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-callbacks.html)
+The R2DBC example describes the callback `onBeforeConvert(T entity, SqlIdentifier table)`, tied to conversion into OutboundRow. Do not copy JDBC's single-parameter method verbatim into an R2DBC callback. [R2DBC: EntityCallbacks](https://docs.spring.io/spring-data/relational/reference/r2dbc/entity-callbacks.html)
 
-Generic vẫn diễn đạt domain type, nhưng chữ ký callback và thời điểm thực thi do module quyết định. API `ReactiveEntityCallbacks` trả Mono và việc gọi các callback phù hợp diễn ra khi subscribe. [API ReactiveEntityCallbacks](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/ReactiveEntityCallbacks.html)
+Generics still express the domain type, while the callback signature and execution timing are determined by the module. The `ReactiveEntityCallbacks` API returns Mono and invocation of matching callbacks occurs upon subscription. [ReactiveEntityCallbacks API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/ReactiveEntityCallbacks.html)
 
-Một callback đồng bộ không tự trở thành reactive vì entity type giống nhau. Tài liệu Commons tách hai nhóm callback theo API thực thi. [Commons: Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html)
+A synchronous callback does not automatically become reactive because the entity type is the same. Commons documentation separates the two callback families by execution API. [Commons: Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html)
 
-## 12. Generic không xác định phạm vi thao tác database
+## 12. Generics Do Not Define Database Operation Scope
 
-### 12.1. Aggregate root và thành phần lồng nhau
+### 12.1. Aggregate Roots and Nested Components
 
-Trong Spring Data JDBC, lifecycle callback áp dụng cho aggregate root. Nếu Customer chứa nhiều Address, khai báo callback `<Address>` không tự bảo đảm nó chạy cho từng Address khi lưu Customer. Khi cần xử lý thành phần bên trong, đặt logic tại đúng callback của aggregate chứa nó hoặc cơ chế module hỗ trợ. [JDBC: Lifecycle Events](https://docs.spring.io/spring-data/relational/reference/jdbc/events.html)
+In Spring Data JDBC, lifecycle callbacks apply to the aggregate root. If Customer contains multiple Addresses, declaring an `<Address>` callback does not automatically guarantee it runs for each Address when saving Customer. When internal components need processing, place logic in the enclosing aggregate's callback or a module-supported mechanism. [JDBC: Lifecycle Events](https://docs.spring.io/spring-data/relational/reference/jdbc/events.html)
 
-Đây là hai điều kiện riêng: kiểu Address có thể được khai báo đúng, nhưng đường lưu hiện tại chưa từng đưa Address vào dispatcher như một root độc lập.
+These are two separate conditions: the Address type may be declared properly, yet the current save path never submits Address to the dispatcher as an independent root.
 
-### 12.2. Kiểu ID, danh sách và projection
+### 12.2. ID Types, Collections, and Projections
 
-| Nhầm lẫn | Cách xác định đúng |
+| Misconception | Accurate Determination |
 | --- | --- |
-| Repository dùng ID UUID nên callback cần `<UUID>` | Generic callback là kiểu entity, ví dụ Customer; ID là khái niệm khác. |
-| Gọi `saveAll` nên callback cần `<List<Customer>>` | Xem đơn vị entity mà checkpoint nhận; không suy từ kiểu container ở API gọi. |
-| Query trả DTO nên callback entity chắc chắn nhận DTO | Projection/materialization có đường xử lý riêng, phải kiểm tra module. |
-| Callback `<Customer>` thuộc riêng CustomerRepository | Callback không được gắn phạm vi theo tên repository bằng generic đó. |
-| Hai bảng đều có display_name nên callback chung tự nhận cả hai | Quan hệ kiểu và đăng ký quyết định selection, không phải tên cột giống nhau. |
+| Repository uses UUID ID so callback needs `<UUID>` | The callback generic is the entity type, e.g., Customer; ID is a different concept. |
+| Calling `saveAll` so callback needs `<List<Customer>>` | Look at the entity unit received by the checkpoint; do not infer from container types at the call API. |
+| Query returns DTO so entity callback surely receives DTO | Projection/materialization has its own processing path; must check the module. |
+| Callback `<Customer>` belongs exclusively to CustomerRepository | Callbacks are not scoped by repository name via that generic. |
+| Two tables both have display_name so shared callback accepts both | Type relationships and registration govern selection, not matching column names. |
 
-### 12.3. Truy vấn tùy biến và đường ghi trực tiếp
+### 12.3. Custom Queries and Direct Write Paths
 
-Repository fragment, bulk update, SQL viết tay hoặc API driver có thể đi theo những đường khác luồng lưu aggregate thông thường. Không dùng việc có bean `<Customer>` làm bằng chứng rằng mọi câu lệnh sửa bảng Customer đều thực thi quy tắc trong callback.
+Repository fragments, bulk updates, handwritten SQL, or driver APIs can take paths different from the standard aggregate save flow. Do not treat having a `<Customer>` bean as proof that every statement modifying the Customer table executes the rule in the callback.
 
-Khi quy tắc là invariant bắt buộc, cần xác định rõ nơi bảo đảm nó cho mọi đường ghi được phép. Callback có thể là một phần triển khai, nhưng mức bao phủ phải được kiểm chứng theo các thao tác thực tế.
+When a rule is a mandatory invariant, explicitly identify where it is enforced across all allowed write paths. A callback can be part of the implementation, yet coverage must be verified across actual operations.
 
-## 13. Kết nối với auditing và callback dùng chung
+## 13. Connecting with Auditing and Shared Callbacks
 
-Auditing của các module có thể sử dụng chính hạ tầng callback. Nếu viết thêm callback cho cùng entity hoặc interface chung, cần kiểm tra sự tương tác giữa các bước: callback nào chuẩn hóa trước, callback nào kiểm tra dữ liệu và callback nào điền metadata.
+Module auditing may use the callback infrastructure itself. If you write additional callbacks for the same entity or shared interface, verify the interaction among steps: which callback normalizes first, which validates data, and which populates metadata.
 
-Generic cụ thể giúp giới hạn phạm vi, nhưng không tự giải quyết xung đột khi hai callback cùng sửa một thuộc tính. Quy tắc thứ tự và trách nhiệm của từng callback cần được thể hiện rõ.
+Concrete generics help narrow scope, yet do not resolve conflicts when two callbacks modify the same property. Ordering rules and each callback's responsibility must be clearly expressed.
 
-Ví dụ, callback chuẩn hóa tên Customer không nên vô tình đặt lại ID, version hoặc thông tin auditing khi dựng bản sao immutable. Những giá trị không thuộc trách nhiệm thay đổi của nó cần được giữ đúng trong constructor hoặc phương thức tạo bản sao.
+For example, a Customer name normalization callback must not accidentally reset ID, version, or auditing info when constructing an immutable copy. Values outside its modification responsibility must be preserved in the constructor or copy method.
 
-Khi một entity mới bắt đầu triển khai interface chung, kiểm tra thêm callback auditing hoặc validation theo interface đó. Một thay đổi nhỏ trong khai báo class có thể làm entity tham gia nhiều bước persistence hơn trước.
+When an existing entity newly implements a shared interface, check auditing or validation callbacks targeting that interface as well. A small change in a class declaration can cause an entity to participate in more persistence steps than before.
 
-## 14. Chẩn đoán khi callback chạy sai phạm vi
+## 14. Diagnosing Out-of-Scope Callback Execution
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | Points to Check |
 | --- | --- |
-| Callback không chạy cho Customer | Đúng import, bean đăng ký, checkpoint và API đồng bộ/reactive hay chưa? |
-| Chạy cho nhiều loại hơn dự kiến | Generic có phải Object, kiểu cha quá rộng hoặc raw type không? |
-| Lambda khó lọc theo loại entity | Chuyển sang lớp cụ thể có generic rõ và kiểm tra qua dispatcher. |
-| Lớp nền generic không cho ra loại cụ thể | Type variable đã được đóng tại class triển khai chưa? |
-| ClassCastException khi gặp entity khác | Có raw type, ép kiểu thủ công hoặc wrapper làm sai hợp đồng không? |
-| Callback chung không nhận entity mới | Entity có thật sự triển khai interface chung và đi qua checkpoint không? |
-| Dữ liệu immutable đã sửa nhưng bước sau nhận giá trị cũ | Có trả và sử dụng đúng instance kết quả trong chuỗi không? |
-| Callback cùng chức năng chạy hai lần | Có tạo hai bean từ component scanning và cấu hình thủ công không? |
-| Test gọi trực tiếp đạt nhưng ứng dụng không chạy callback | Bổ sung test discovery và luồng repository/template thực tế. |
-| Callback cho entity con không chạy khi lưu root | Kiểm tra phạm vi aggregate root của module. |
+| Callback does not run for Customer | Are import, bean registration, checkpoint, and sync/reactive API all right? |
+| Runs for more types than expected | Is generic Object, an overly broad supertype, or a raw type? |
+| Lambda is hard to filter by entity type | Switch to a concrete class with an explicit generic and test via dispatcher. |
+| Generic base class fails to resolve concrete type | Has the type variable been closed on the implementing class? |
+| ClassCastException when encountering another entity | Is there a raw type, manual cast, or wrapper breaking the contract? |
+| Shared callback skips new entity | Does the entity truly implement the shared interface and pass through the checkpoint? |
+| Immutable data modified but next step gets old value | Is the resulting instance returned and used in the chain? |
+| Same-purpose callback runs twice | Were two beans created from component scanning and manual configuration? |
+| Direct call test passes but app does not run callback | Add tests for discovery and actual repository/template flows. |
+| Child entity callback does not run when saving root | Check the module's aggregate root scope. |
 
-Lựa chọn dễ đọc là khai báo callback bằng một lớp có domain type cụ thể, hoặc một interface domain hẹp khi có quy tắc thật sự chung. Sau đó kiểm chứng cả selection lẫn đường tích hợp. Trong Spring Data Commons, generic giúp hạ tầng biết callback dành cho loại entity nào; module, đăng ký và checkpoint quyết định callback đó có tham gia thao tác đang chạy hay không.
+The readable choice is declaring callbacks with a concrete domain-type class, or a narrow domain interface when a rule is genuinely shared. Then verify both selection and the integration path. In Spring Data Commons, generics tell the infrastructure which entity type a callback targets; the module, registration, and checkpoint determine whether that callback participates in the running operation.

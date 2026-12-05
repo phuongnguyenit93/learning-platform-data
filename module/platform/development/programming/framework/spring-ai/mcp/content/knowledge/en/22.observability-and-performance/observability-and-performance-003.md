@@ -1,44 +1,44 @@
-# Theo dõi số lần gọi, độ trễ, tỷ lệ lỗi và timeout theo công cụ
+# Tracking Call Counts, Latency, Error Rates, and Timeouts per Tool
 
-## 1. Vì sao cần quan sát theo từng MCP tool?
+## 1. Why Observe Each MCP Tool Individually?
 
-Trong module **SPRING_AI_MCP**, Spring AI cho phép ứng dụng AI tích hợp **Model Context Protocol (MCP)** để sử dụng **tools**, **resources** và **prompts** qua hợp đồng thống nhất. Khi một `ChatClient` cho model lựa chọn công cụ, yêu cầu có thể đi qua nhiều lớp: Host, model provider, Spring AI `ToolCallback`, MCP Client, transport STDIO hoặc HTTP, MCP Server, rồi dịch vụ nghiệp vụ.
+In the **SPRING_AI_MCP** module, Spring AI lets AI applications integrate the **Model Context Protocol (MCP)** to consume **tools**, **resources**, and **prompts** through a unified contract. When a `ChatClient` lets a model select tools, a request may cross multiple layers: Host, model provider, Spring AI `ToolCallback`, MCP Client, STDIO or HTTP transport, MCP Server, and then business services.
 
-Một hệ thống có thể trả câu trả lời đúng nhưng vẫn có vấn đề đáng kể:
+A system can return the right answer yet still suffer from serious hidden issues:
 
-- `orders.lookup` chậm vì Orders Service, dù tổng thời gian model trả lời có vẻ bình thường;
-- `shipping.quote` bị gọi ba lần cho cùng một câu hỏi do retry;
-- `payments.refund` đã thực thi nhưng MCP Client timeout, khiến Host chưa biết trạng thái giao dịch;
-- `catalog.search` trên Server bên ngoài có tỷ lệ lỗi cao nhưng tổng số request hệ thống vẫn đạt SLA;
-- sau khi Server cập nhật `tools/list`, một callback cũ tiếp tục gọi tool đã không còn tồn tại;
-- một tenant sử dụng quá nhiều công cụ, lấn át năng lực phục vụ các tenant khác.
+- `orders.lookup` is slow due to the Orders Service, even though overall model response time looks normal;
+- `shipping.quote` is called three times for the same question due to retries;
+- `payments.refund` executed, but the MCP Client timed out, leaving the Host unsure of transaction status;
+- `catalog.search` on an external Server has a high error rate even while overall system request SLAs appear green;
+- after a Server updates `tools/list`, a stale callback keeps calling a tool that no longer exists;
+- one tenant consumes excessive tool capacity, starving other tenants.
 
-Nếu chỉ đo `ChatClient.call().content()` mất bao lâu, ta không biết **tool nào đang được gọi, gọi bao nhiêu lần, chậm ở chặng nào, thất bại theo loại lỗi gì và timeout ở đâu**.
+If you only measure how long `ChatClient.call().content()` takes, you cannot tell **which tool is being called, how many times it ran, which stage was slow, what kind of error occurred, or where timeouts happened**.
 
-Bài học thuộc chương **Quan sát hệ thống và tối ưu hiệu năng**, tập trung xây bốn chỉ số cốt lõi **theo từng tool**:
+This lesson belongs to the **Observability and Performance Optimization** chapter and focuses on building four core **per-tool** metrics:
 
-1. **Số lần gọi (call count):** phân biệt một yêu cầu logic của người dùng với các lượt thử MCP và các lời gọi backend.
-2. **Độ trễ (latency):** đo từng giai đoạn, tỷ lệ phần trăm phân vị p50/p95/p99, và ngân sách end-to-end.
-3. **Tỷ lệ lỗi (error rate):** xác định tử số, mẫu số và lớp lỗi; không trộn `CallToolResult.isError` với JSON-RPC/HTTP hoặc timeout.
-4. **Timeout rate:** xác định timeout ở model, MCP Client, MCP Server và downstream; giữ trạng thái kết quả nghiệp vụ chưa rõ khi cần.
+1. **Call count:** distinguish one logical user request from MCP retry attempts and backend calls.
+2. **Latency:** measure each stage, p50/p95/p99 percentiles, and end-to-end budgets.
+3. **Error rate:** define exact numerators, denominators, and error classes; never mix `CallToolResult.isError` with JSON-RPC/HTTP errors or timeouts.
+4. **Timeout rate:** pinpoint timeouts across the model, MCP Client, MCP Server, and downstream services; preserve unknown business outcome states when required.
 
-Sau bài học, bạn có thể thiết kế metric, trace, log và test để biết **công cụ nào ảnh hưởng đến trải nghiệm**, đồng thời không làm lộ dữ liệu nhạy cảm khi quan sát.
+After this lesson, you will be able to design metrics, traces, logs, and tests that reveal **which tools affect user experience**, without leaking sensitive data through telemetry.
 
-> **Nguyên tắc:** đo tại đúng ranh giới, định nghĩa outcome không nhập nhằng, và không nhầm “Client hết thời gian chờ” với “Server chắc chắn chưa thực hiện hành động”.
+> **Guiding principle:** measure at exact boundaries, define unambiguous outcomes, and never confuse “the Client stopped waiting” with “the Server definitely did not execute the action.”
 
-## 2. Một lượt hội thoại có thể tạo nhiều loại lời gọi
+## 2. One Conversation Turn Can Generate Multiple Kinds of Calls
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
-> “Đơn DH-2048 đang ở trạng thái nào và phí vận chuyển tới khu vực của tôi là bao nhiêu?”
+> “What is the status of order DH-2048 and what is the shipping fee to my area?”
 
-Model có thể đề xuất hai tools: `orders.lookup` và `shipping.quote`. Phía Host có thể retry khi gặp lỗi mạng. Riêng `shipping.quote` lại gọi Orders Service và Shipping API.
+The model may propose two tools: `orders.lookup` and `shipping.quote`. The Host may retry on network errors. Meanwhile, `shipping.quote` itself calls both Orders Service and Shipping API.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> H[Host / ChatClient]
+    U[User] --> H[Host / ChatClient]
     H --> M[Model provider]
-    M -. đề xuất tool .-> H
+    M -. proposes tools .-> H
     H --> G[ToolCallback + Execution Gate]
     G --> C[MCP Client]
     C --> S[MCP Server]
@@ -51,23 +51,23 @@ flowchart LR
     H --> U
 ```
 
-Cần xác định rõ **đơn vị đếm**:
+We must define clear **units of counting**:
 
-| Đơn vị | Câu hỏi nó trả lời | Ví dụ |
+| Unit | Question It Answers | Example |
 | --- | --- | --- |
-| **User request / workflow** | Có bao nhiêu lượt yêu cầu người dùng? | Một câu hỏi về đơn DH-2048. |
-| **Model call** | Host gửi bao nhiêu request tới provider? | Một lượt chọn tool, một lượt tổng hợp cuối. |
-| **Logical tool invocation** | Có bao nhiêu lần Host quyết định thực thi một tool theo nhu cầu nghiệp vụ? | Một lần tra đơn, một lần tính giá. |
-| **MCP tool attempt** | Có bao nhiêu lần `tools/call` thực sự được gửi/chờ? | `shipping.quote` retry 1 lần: có 2 attempts. |
-| **MCP Server handler execution** | Server bắt đầu chạy handler bao nhiêu lần? | Có thể 2 nếu cả hai attempts tới Server. |
-| **Downstream attempt** | Backend nhận bao nhiêu lời gọi? | Shipping API được Server thử 3 lần. |
-| **Tool result seen by model** | Model nhận bao nhiêu kết quả tool? | Có thể chỉ nhận một kết quả cuối đã tổng hợp. |
+| **User request / workflow** | How many user request turns occurred? | One question about order DH-2048. |
+| **Model call** | How many requests did the Host send to the provider? | One turn to select tools, one turn to synthesize the final answer. |
+| **Logical tool invocation** | How many times did the Host decide to run a tool for a business need? | One order lookup, one shipping quote. |
+| **MCP tool attempt** | How many `tools/call` requests were actually sent/awaited? | `shipping.quote` retried once: 2 attempts. |
+| **MCP Server handler execution** | How many times did the Server start executing the handler? | Possibly 2 if both attempts reached the Server. |
+| **Downstream attempt** | How many calls did the backend receive? | Shipping API tried 3 times by the Server. |
+| **Tool result seen by model** | How many tool results did the model receive? | Possibly only one final aggregated result. |
 
-**Không cộng những loại đếm trên thành một “call count” duy nhất.** Chúng đo các lớp khác nhau. Một Client timeout không biết chắc Server đã bắt đầu handler; một Server có thể thực thi lại do retry của Client dù Host chỉ nhận một kết quả logic.
+**Never sum these distinct counters into one “call count.”** They measure different layers. A Client timeout does not tell you whether the Server started its handler; a Server may re-execute due to a Client retry even though the Host sees only one logical result.
 
-### 2.1. Ví dụ đếm khi có retry
+### 2.1. Counting Example with Retries
 
-Giả sử một workflow gọi `shipping.quote` một lần, MCP Client thử tối đa hai attempts; cả hai tới Server. Mỗi lần Server thử gọi Shipping API tối đa hai attempts. Kết quả lý thuyết nếu tất cả retry đều xảy ra:
+Suppose one workflow calls `shipping.quote` once, the MCP Client tries up to two attempts, and both reach the Server. On each execution, the Server tries calling the Shipping API up to two attempts. Theoretical counts if every retry triggers:
 
 ```text
 User workflow count          = 1
@@ -75,103 +75,103 @@ Logical shipping.quote count = 1
 MCP tools/call attempts      = 2
 Server handler executions    = 2
 Shipping API attempts        = 4
-Model calls                  = 2 (nếu có một lượt chọn tool và một lượt cuối)
+Model calls                  = 2 (one tool-selection call and one final call)
 ```
 
-Số thực tế phụ thuộc lỗi đến sớm/muộn, gateway retry, caching và Server xử lý idempotency. Chỉ có **instrumentation ở từng ranh giới** mới xác minh được thực tế; không suy luận số backend attempts bằng phép nhân trong mọi trường hợp.
+Actual counts depend on whether errors happen early or late, gateway retries, caching, and Server idempotency handling. Only **instrumentation at each boundary** verifies reality; never infer backend attempt counts by multiplication in general.
 
-### 2.2. Đếm request bắt đầu hay kết thúc?
+### 2.2. Count at Start or at Completion?
 
-Một counter tăng lúc **bắt đầu** cho biết lưu lượng được nhận. Một counter tăng khi **kết thúc** với nhãn outcome cho biết phân loại thành công/thất bại. Hai counter này không nhất thiết bằng nhau tại cùng thời điểm vì request có thể đang chạy.
+A counter incremented at **start** shows incoming demand. A counter incremented at **completion** with an `outcome` label shows the success/failure breakdown. These two counters need not match at any instant because requests may still be in flight.
 
-Mô hình dễ hiểu:
+An easy-to-follow model:
 
-- `app.mcp.tool.attempts.started`: tăng khi gateway bắt đầu một MCP attempt.
-- `app.mcp.tool.attempts.completed`: tăng đúng **một lần** khi attempt có terminal outcome.
-- `app.mcp.tool.inflight`: gauge số attempt đang chờ, tăng khi bắt đầu và giảm trong `finally`.
-- `app.mcp.tool.logical.calls`: tăng cho một yêu cầu tool logic của Host, **không** tăng ở mỗi retry.
-- `app.mcp.tool.retry.attempts`: đếm số attempts bổ sung, có thể suy từ attempts trừ logical calls nếu phạm vi so sánh giống nhau, nhưng nên ghi riêng khi policy cần.
+- `app.mcp.tool.attempts.started`: incremented when the gateway begins an MCP attempt.
+- `app.mcp.tool.attempts.completed`: incremented **exactly once** when an attempt reaches a terminal outcome.
+- `app.mcp.tool.inflight`: gauge of attempts currently waiting, incremented on start and decremented in `finally`.
+- `app.mcp.tool.logical.calls`: incremented once per logical Host tool need, **not** incremented on retries.
+- `app.mcp.tool.retry.attempts`: counts extra attempts; can be derived from attempts minus logical calls when scopes align, but better tracked explicitly when policy needs it.
 
-Đây là **tên metric do ứng dụng đề xuất**, không phải metric mặc định của Spring AI hay MCP Java SDK.
+These are **application-proposed metric names**, not default metrics built into Spring AI or the MCP Java SDK.
 
-## 3. Các ranh giới đo: Host, Client, Server và downstream
+## 3. Measurement Boundaries: Host, Client, Server, and Downstream
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as Host / Spring AI
     participant M as Model
     participant C as MCP Client
     participant S as MCP Server
     participant D as Backend
-    U->>H: Câu hỏi
-    Note over H: workflow span bắt đầu
-    H->>M: Model lượt 1
+    U->>H: Question
+    Note over H: workflow span starts
+    H->>M: Model turn 1
     M-->>H: Tool proposal
     H->>H: Policy/validation
     H->>C: Tool invocation
-    Note over H,C: Client attempt timer bắt đầu
+    Note over H,C: Client attempt timer starts
     C->>S: tools/call
-    Note over S: Server handler timer bắt đầu
+    Note over S: Server handler timer starts
     S->>D: Downstream attempt
-    D-->>S: Dữ liệu hoặc lỗi
-    S-->>C: CallToolResult hoặc error
-    Note over S: Server handler timer kết thúc
-    C-->>H: Kết quả hoặc exception
-    Note over H,C: Client attempt timer kết thúc
-    H->>M: Model lượt 2
-    M-->>H: Câu trả lời
+    D-->>S: Data or error
+    S-->>C: CallToolResult or error
+    Note over S: Server handler timer stops
+    C-->>H: Result or exception
+    Note over H,C: Client attempt timer stops
+    H->>M: Model turn 2
+    M-->>H: Answer
     H-->>U: Response
-    Note over H: workflow span kết thúc
+    Note over H: workflow span stops
 ```
 
-Một lời gọi có thể có các độ trễ khác nhau:
+A single call involves distinct latency intervals:
 
-| Điểm đo | Thời gian bao gồm | Không chắc bao gồm |
+| Measurement Point | Time Included | Not Guaranteed to Include |
 | --- | --- | --- |
-| **Host workflow duration** | Từ lúc nhận user request đến phản hồi/đóng stream. | Công việc backend tiếp tục chạy sau timeout của Host. |
-| **Model request duration** | Model/provider round trip, có thể có streaming. | Thời gian tool chạy trong ứng dụng. |
-| **Tool callback duration** | Policy, queue và gọi MCP, chuyển đổi response. | Model đã dùng trước khi đề xuất tool. |
-| **MCP Client attempt duration** | Gửi request qua transport, đợi response/lỗi/timeout. | Thời gian backend xử lý **sau** khi Client ngừng chờ. |
-| **MCP Server handler duration** | Validate, authorization, service calls, serialization gần handler. | Thời gian trước khi request vào handler hoặc sau response ở client. |
-| **Downstream call duration** | Đợi Orders/Shipping API, DB/gRPC. | Chi phí model hoặc callback khác. |
-| **Queue/acquire wait duration** | Chờ semaphore, worker, connection pool. | Bản thân xử lý nghiệp vụ sau khi được cấp tài nguyên. |
+| **Host workflow duration** | From receiving user request until response/stream close. | Backend work continuing after Host timeout. |
+| **Model request duration** | Model/provider round trip, including streaming if applicable. | Time tools execute inside the application. |
+| **Tool callback duration** | Policy checks, queueing, MCP call, and response mapping. | Model time spent before proposing the tool. |
+| **MCP Client attempt duration** | Sending request over transport and waiting for response/error/timeout. | Backend processing **after** the Client gives up waiting. |
+| **MCP Server handler duration** | Validation, authorization, service calls, and near-handler serialization. | Time before reaching the handler or after client receives response. |
+| **Downstream call duration** | Waiting for Orders/Shipping API, DB, or gRPC. | Model overhead or other callbacks. |
+| **Queue/acquire wait duration** | Waiting for a semaphore, worker, or connection pool. | Business logic after acquiring the resource. |
 
-Nếu Client thấy 12 giây nhưng Server handler chỉ chạy 2 giây, cần xem transport/proxy/queue/serialization. Nếu Server handler mất 11 giây, trong đó Shipping API mất 10 giây, cần tối ưu backend hoặc thay timeout/retry policy thay vì chỉ chỉnh prompt model.
+If the Client sees 12 seconds while the Server handler only took 2 seconds, inspect transport, proxies, queueing, and serialization. If the Server handler took 11 seconds with 10 seconds in the Shipping API, optimize the backend or tune timeout/retry policies instead of just tweaking the model prompt.
 
-### 3.1. Không khẳng định mọi span đều tự truyền qua MCP
+### 3.1. Do Not Assume Every Span Propagates Automatically Across MCP
 
-Spring Boot/Micrometer có thể tạo trace span trong cùng ứng dụng và qua những HTTP clients được instrument. Nhưng **MCP qua STDIO hoặc Streamable HTTP không mặc nhiên bảo đảm end-to-end trace context propagation** trong mọi phiên bản Spring AI/MCP Java SDK.
+Spring Boot/Micrometer can create trace spans within the same application and across instrumented HTTP clients. However, **MCP over STDIO or Streamable HTTP does not guarantee end-to-end trace context propagation by default** across every Spring AI/MCP Java SDK release.
 
-Nếu Host, Client và Server có hỗ trợ context propagation theo transport và instrumentation đang dùng, có thể có một trace xuyên thành phần. Nếu chưa có, cần tương quan bằng **correlation ID và span links** phù hợp, không tự thêm những trường JSON-RPC chuẩn không tồn tại hoặc nhồi trace headers vào `arguments` do model điều khiển.
+If the Host, Client, and Server support context propagation for your transport and instrumentation, you can get a cross-component trace. If not, link them via appropriate **correlation IDs and span links**, without inventing non-existent standard JSON-RPC fields or stuffing trace headers into model-controlled `arguments`.
 
-### 3.2. Nơi tạo trace gốc
+### 3.2. Where Root Traces Originate
 
-Một trace thường bắt đầu từ HTTP request ở Host hoặc từ job/message mà Host xử lý. Ghi rõ user workflow ID nội bộ và kết nối MCP Server theo `configuredServerId`. Một MCP Server có thể tự tạo trace gốc riêng nếu không nhận được context; không được giả định hai trace có cùng ID mà không có cơ chế truyền hợp lệ.
+A trace usually starts at the Host's inbound HTTP request or an internal job/message handled by the Host. Record internal user workflow IDs and identify the MCP Server connection via `configuredServerId`. An MCP Server may start its own root trace if it receives no incoming context; never assume both traces share an ID without a verified propagation mechanism.
 
-## 4. Định nghĩa outcome nhất quán trước khi đo tỷ lệ lỗi
+## 4. Defining Consistent Outcomes Before Measuring Error Rates
 
-Tỷ lệ lỗi chỉ có ý nghĩa khi mọi nhóm thống nhất thế nào là thành công, lỗi và timeout.
+Error rates only make sense when every team agrees on what constitutes success, error, and timeout.
 
-Một enum **của ứng dụng**:
+An **application-defined** enum:
 
-| Outcome | Nghĩa tại ranh giới MCP Client | Có phải thành công nghiệp vụ? |
+| Outcome | Meaning at the MCP Client Boundary | Is It Business Success? |
 | --- | --- | --- |
-| `success` | Client nhận `CallToolResult` không đánh dấu lỗi và dữ liệu đáp ứng contract. | Chỉ khi đã kiểm tra dữ liệu nghiệp vụ/authorization. |
-| `tool_error` | Nhận `CallToolResult.isError=true`. | Không; handler/tool báo lỗi. |
-| `rpc_error` | Nhận JSON-RPC `error` (ví dụ method/params sai). | Không. |
-| `transport_error` | HTTP/STDIO/streaming hỏng, session lỗi, không có response MCP hợp lệ. | Chưa xác định đối với thao tác ghi. |
-| `timeout` | Client hoặc deadline đo tại ranh giới này hết hạn. | Chưa xác định đối với thao tác ghi. |
-| `cancelled` | Host/Client có yêu cầu hủy và kết thúc chờ theo policy. | Không chứng minh Server rollback. |
-| `unknown` | Không đủ thông tin để phân loại hoặc còn tranh chấp kết quả. | Chưa thể kết luận. |
-| `denied` | Host policy chặn **trước** khi gửi `tools/call`. | Không có MCP attempt; nên ghi ở metric policy riêng. |
+| `success` | Client receives a non-error `CallToolResult` matching the expected contract. | Only after business/authorization checks pass. |
+| `tool_error` | Receives `CallToolResult.isError=true`. | No; handler/tool reported an error. |
+| `rpc_error` | Receives a JSON-RPC `error` (e.g., invalid method/params). | No. |
+| `transport_error` | Broken HTTP/STDIO/stream, session failure, no valid MCP response. | Unknown for write operations. |
+| `timeout` | Client or boundary deadline expired. | Unknown for write operations. |
+| `cancelled` | Host/Client requested cancellation and stopped waiting per policy. | Does not prove Server rollback. |
+| `unknown` | Insufficient information to classify or outcome disputed. | Cannot conclude yet. |
+| `denied` | Host policy blocked the call **before** sending `tools/call`. | No MCP attempt occurred; record in a separate policy metric. |
 
-**Quan trọng:** `denied` không nên đưa vào mẫu số `MCP attempts` nếu Host thực sự **không gửi request**. Nó thuộc một counter khác, ví dụ `app.mcp.tool.policy.decisions` với `decision=deny`. Nếu tính cả những lượt bị chặn trước khi gọi Server vào “MCP success rate”, mẫu số sẽ sai.
+**Important:** `denied` should not enter the `MCP attempts` denominator if the Host never **sent a request**. It belongs on a separate counter, such as `app.mcp.tool.policy.decisions` with `decision=deny`. Mixing pre-call policy blocks into “MCP success rate” distorts the denominator.
 
-### 4.1. Ba bề mặt lỗi MCP không giống nhau
+### 4.1. Three MCP Error Surfaces Are Not the Same
 
-Ví dụ **tool execution error**:
+Example **tool execution error**:
 
 ```json
 {
@@ -179,14 +179,14 @@ Ví dụ **tool execution error**:
   "id": 41,
   "result": {
     "content": [
-      {"type": "text", "text": "SHIPPING_API_TIMEOUT: chưa thể tính giá."}
+      {"type": "text", "text": "SHIPPING_API_TIMEOUT: unable to compute rate."}
     ],
     "isError": true
   }
 }
 ```
 
-Ví dụ **JSON-RPC error**:
+Example **JSON-RPC error**:
 
 ```json
 {
@@ -199,41 +199,41 @@ Ví dụ **JSON-RPC error**:
 }
 ```
 
-**Transport error** có thể không có JSON-RPC message nào, ví dụ STDIO process thoát hoặc HTTP connection bị đóng khi Client đang chờ. **Timeout** cũng có thể không tạo một `CallToolResult`.
+A **transport error** may produce no JSON-RPC message at all—for example, an STDIO process exiting or an HTTP connection closing while the Client waits. A **timeout** may also produce no `CallToolResult`.
 
-Vì vậy counter theo outcome phải được đặt ở tầng **biết chính xác bề mặt nào vừa nhận**. Không parse text `SHIPPING_API_TIMEOUT` như một protocol error chuẩn; đó chỉ là mã nghiệp vụ minh họa.
+Therefore, outcome counters must sit at a layer that **knows exactly which surface was received**. Do not parse text like `SHIPPING_API_TIMEOUT` as a standard protocol error; that is merely an illustrative business error code.
 
-### 4.2. Timeout thuộc tầng nào?
+### 4.2. Which Layer Timed Out?
 
-Một workflow có thể timeout ở:
+A workflow can time out at:
 
-- Model provider khi chọn công cụ;
-- Host overall deadline trước khi callback bắt đầu;
-- MCP Client khi chờ `tools/call`;
-- MCP Server khi đợi backend;
-- Shipping API HTTP client hoặc database;
-- Reverse proxy do stream idle.
+- the model provider while selecting tools;
+- the Host overall deadline before the callback even runs;
+- the MCP Client while waiting on `tools/call`;
+- the MCP Server while waiting on a backend;
+- the Shipping API HTTP client or database;
+- a reverse proxy due to stream idle limits.
 
-Các sự kiện này có thể **liên quan nhưng không được tự cộng như những MCP timeout độc lập**. Một downstream timeout có thể được Server trả thành `CallToolResult.isError=true` trước khi Client timeout. Ở phía Client, outcome khi đó là **`tool_error`**, còn tại Server sẽ có **downstream timeout**; cùng một sự cố có hai quan sát ở hai ranh giới.
+These events can be **causally related, so they must not be blindly summed as independent MCP timeouts**. A downstream timeout may be returned by the Server as `CallToolResult.isError=true` before the Client's deadline expires. At the Client, the outcome is **`tool_error`**, while the Server records a **downstream timeout**; the same incident yields two distinct boundary observations.
 
-Giải pháp: giữ **layer/source labels** và phân biệt metric của từng thành phần. Không ghi thêm `timeout` ở Client nếu Client đã nhận một `CallToolResult` lỗi đúng hạn.
+Solution: preserve **layer/source labels** and keep each component's metrics distinct. Do not also record `timeout` on the Client if the Client received an error `CallToolResult` within its own deadline.
 
-## 5. Công thức số lần gọi, tỷ lệ lỗi và tỷ lệ timeout
+## 5. Formulas for Call Counts, Error Rate, and Timeout Rate
 
-Giả sử chúng ta đang đo **MCP Client attempts đã kết thúc** trong một cửa sổ 5 phút, tại Server cấu hình `orders-prod`, tool `orders.lookup`.
+Suppose we are measuring **completed MCP Client attempts** over a 5-minute window for configured Server `orders-prod` and tool `orders.lookup`.
 
-**Số lần gọi:**
+**Call counts:**
 
 ```text
-attempts_started_total = số lần gửi attempt thực tế
-attempts_completed_total = số attempt có terminal outcome
-logical_calls_total = số lần nghiệp vụ Host yêu cầu tool logic
-retry_attempts_total = số attempts thêm sau attempt đầu
+attempts_started_total = actual attempts dispatched
+attempts_completed_total = attempts reaching a terminal outcome
+logical_calls_total = Host logical tool requests
+retry_attempts_total = additional attempts after the first
 ```
 
-Tại một thời điểm, `started - completed` có thể dương vì có requests đang chạy hoặc đã mất telemetry. Không dùng hiệu số như một inflight gauge vĩnh viễn khi process restart, counter reset hay dữ liệu từ nhiều pods chưa được cộng đúng.
+At any instant, `started - completed` can be positive due to in-flight requests or dropped telemetry. Never rely on that difference as a permanent in-flight gauge across process restarts, counter resets, or partially aggregated pods.
 
-**Tỷ lệ lỗi theo completed attempts:**
+**Error rate over completed attempts:**
 
 ```text
 error_rate =
@@ -241,9 +241,9 @@ error_rate =
   / all_completed_attempts
 ```
 
-Cần quyết định rõ `cancelled` và `unknown` có được tính vào **mẫu số** hay theo dõi riêng. Ví dụ này đưa **mọi terminal outcomes** vào mẫu số, nhưng **không tính cancelled/unknown vào tử số error rate**; chúng có các tỷ lệ riêng. Nếu sản phẩm coi cancellation do hệ thống là lỗi, hãy tạo **một SLI khác** và đặt tên rõ thay vì âm thầm sửa định nghĩa.
+Decide explicitly whether `cancelled` and `unknown` belong in the **denominator** or are tracked separately. This example includes **all terminal outcomes** in the denominator, while **excluding cancelled/unknown from the error-rate numerator** and tracking their own rates. If your product treats system-initiated cancellations as errors, create **a separate SLI** and name it explicitly rather than silently changing the definition.
 
-**Tỷ lệ timeout ở MCP Client:**
+**MCP Client timeout rate:**
 
 ```text
 client_timeout_rate =
@@ -255,13 +255,13 @@ client_timeout_share_of_failures =
     / completed_attempts{outcome in ERROR_OUTCOMES}
 ```
 
-Hai công thức khác nhau: tỷ lệ timeout trên **toàn lưu lượng** và tỷ trọng timeout trong **các lần thất bại**.
+These two formulas answer different questions: timeouts as a fraction of **total traffic** vs. timeouts as a share of **failures**.
 
-### 5.1. Ví dụ tính số cụ thể
+### 5.1. Concrete Calculation Example
 
-Trong 5 phút, một tool có:
+Over 5 minutes, a tool records:
 
-| Outcome | Số attempt |
+| Outcome | Attempts |
 | --- | ---: |
 | `success` | 920 |
 | `tool_error` | 30 |
@@ -270,119 +270,119 @@ Trong 5 phút, một tool có:
 | `timeout` | 25 |
 | `cancelled` | 8 |
 | `unknown` | 2 |
-| **Tổng completed** | **1.000** |
+| **Total completed** | **1,000** |
 
-Theo **định nghĩa trên**:
+Using the **definitions above**:
 
 - Error attempts = 30 + 5 + 10 + 25 = **70**.
-- Error rate = 70 / 1.000 = **7%**.
-- Timeout rate = 25 / 1.000 = **2,5%**.
-- Timeout share of failures = 25 / 70 ≈ **35,7%**.
-- Cancelled rate = 8 / 1.000 = **0,8%**.
-- Unknown rate = 2 / 1.000 = **0,2%**.
+- Error rate = 70 / 1,000 = **7%**.
+- Timeout rate = 25 / 1,000 = **2.5%**.
+- Timeout share of failures = 25 / 70 ≈ **35.7%**.
+- Cancelled rate = 8 / 1,000 = **0.8%**.
+- Unknown rate = 2 / 1,000 = **0.2%**.
 
-Nếu chỉ lấy `tool_error` làm lỗi, error rate sẽ thành 3%, **bỏ sót** JSON-RPC, transport và timeout. Ngược lại, nếu cộng downstream timeout vào số lỗi Client lần nữa sẽ **đếm đôi cùng một attempt**.
+Counting only `tool_error` would yield a 3% error rate, **missing** JSON-RPC, transport, and timeout failures. Conversely, adding downstream timeouts to the Client error count would **double-count the same attempt**.
 
-### 5.2. Cửa sổ và mẫu số phải nhất quán
+### 5.2. Windows and Denominators Must Align
 
-Không tính p95 theo một cửa sổ 1 giờ nhưng error rate theo cửa sổ 1 phút rồi suy diễn hai chỉ số diễn biến cùng lúc. Cần xác định:
+Do not compute p95 over a 1-hour window while computing error rate over a 1-minute window and then claim they moved together. Specify:
 
-- đơn vị thời gian (`1m`, `5m`, `1h`);
-- mỗi metric đo **logical calls**, **MCP attempts** hay **Server handler executions**;
-- phạm vi `configuredServerId`, tool, môi trường và region;
-- cách xử lý retry, cancellation, requests chưa hoàn tất;
-- cách xử lý counter reset khi process restart.
+- time window (`1m`, `5m`, `1h`);
+- whether each metric measures **logical calls**, **MCP attempts**, or **Server handler executions**;
+- scope across `configuredServerId`, tool, environment, and region;
+- handling of retries, cancellations, and in-flight requests;
+- handling of counter resets during process restarts.
 
-Trong hệ thống lưu lượng thấp, 1 lỗi trên 2 attempts tạo error rate 50% nhưng chưa đủ để khẳng định xu hướng dài hạn; alert cần thêm **ngưỡng lưu lượng tối thiểu** hoặc cửa sổ dài hơn.
+On low-traffic systems, 1 error out of 2 attempts yields a 50% error rate without proving a sustained trend; alerts need a **minimum volume threshold** or a longer evaluation window.
 
-## 6. Độ trễ: trung bình, phân vị và phân phối
+## 6. Latency: Averages, Percentiles, and Distributions
 
-### 6.1. Đo từ thời điểm nào đến thời điểm nào?
+### 6.1. From When to When Do We Measure?
 
-Một `MCP client attempt latency` nên có định nghĩa cụ thể:
+An `MCP client attempt latency` needs a crisp boundary:
 
-> Thời gian từ **ngay trước khi Client bắt đầu gửi `tools/call`** đến lúc Client nhận response hoàn chỉnh hoặc kết thúc chờ bằng timeout/exception.
+> Elapsed time from **right before the Client sends `tools/call`** until the Client receives a complete response or stops waiting due to timeout/exception.
 
-Nó có thể bao gồm serialize, transport, queue ở Server, handler và thời gian truyền response; nhưng **không bao gồm** thời gian model suy nghĩ trước khi đề xuất tool.
+It may include serialization, transport, Server queueing, handler execution, and response delivery, but **excludes** model thinking time before proposing the tool.
 
-Một `Server handler latency` bắt đầu khi Server xử lý request và kết thúc khi handler trả/throw theo SDK. Đo hai chặng để tìm phần chênh lệch, nhưng không đơn giản lấy hiệu giữa p95 Client và p95 Server để ước lượng p95 network; **phân vị không cộng/trừ được như thời gian của cùng một trace**.
+A `Server handler latency` begins when the Server dispatches the request to the handler and ends when the handler returns or throws per the SDK. Measuring both lets you inspect the gap, but do not simply subtract Server p95 from Client p95 to estimate p95 network latency; **percentiles do not add or subtract like durations of a single trace**.
 
-### 6.2. Vì sao cần p50/p95/p99?
+### 6.2. Why Do We Need p50/p95/p99?
 
-| Chỉ số | Cách hiểu | Hạn chế |
+| Metric | Interpretation | Limitation |
 | --- | --- | --- |
-| **Average (mean)** | Độ trễ trung bình toàn bộ observations. | Dễ bị đuôi phân phối che khuất, và không mô tả mức người dùng chậm nhất. |
-| **p50** | Khoảng 50% observations có latency ≤ giá trị này. | Không thấy tail latency. |
-| **p95** | Khoảng 95% observations ≤ giá trị này. | Cần đủ sample để có ý nghĩa. |
-| **p99** | Khoảng 99% observations ≤ giá trị này. | Nhạy với mẫu nhỏ, nhưng hữu ích cho tail latency. |
-| **Histogram bucket** | Đếm observations trong các ngưỡng thời gian. | Cần chọn buckets phù hợp với SLA. |
-| **Max** | Latency lớn nhất được ghi trong cửa sổ/kiểu aggregation. | Có thể bị phụ thuộc reset/window semantics của backend. |
+| **Average (mean)** | Mean latency across all observations. | Easily masked by skewed tails; hides the slowest user experience. |
+| **p50** | Roughly 50% of observations have latency ≤ this value. | Hides tail latency. |
+| **p95** | Roughly 95% of observations ≤ this value. | Requires enough samples to be meaningful. |
+| **p99** | Roughly 99% of observations ≤ this value. | Sensitive to small sample sizes, yet vital for tail latency. |
+| **Histogram bucket** | Counts observations within duration thresholds. | Buckets must be chosen to align with SLAs. |
+| **Max** | Highest latency observed in the window/aggregation. | Depends heavily on backend reset/window semantics. |
 
-Giả sử `orders.lookup` có p50 = 110 ms, p95 = 650 ms, p99 = 1,8 s. Nếu SLA tool là “95% trong 500 ms”, p50 đẹp **không bù được** p95 vượt mục tiêu.
+Suppose `orders.lookup` has p50 = 110 ms, p95 = 650 ms, p99 = 1.8 s. If the tool SLA is “95% within 500 ms,” a fast p50 **does not compensate** for missing the p95 target.
 
-### 6.3. Không làm tròn timeout thành latency thấp
+### 6.3. Never Collapse Timeouts into Low Latency
 
-Nếu MCP Client chờ 10 giây rồi timeout, latency của attempt đó là **khoảng 10 giây**, không phải 0. Nếu chỉ ghi `Timer` trong nhánh success, p95 đo được có thể rất thấp dù 10% requests timeout.
+If the MCP Client waits 10 seconds and times out, that attempt's latency is **around 10 seconds**, not 0. Recording the `Timer` only in the success branch can make measured p95 look artificially fast even while 10% of requests time out.
 
-Vì vậy timer nên được ghi trong `finally` cho **mọi terminal attempt**, bất kể success/tool error/timeout/transport failure. Đồng thời, nếu backend vẫn chạy sau Client timeout, `Client timer` dừng tại mốc Client hết hạn, còn `Server timer` có thể tiếp tục tới khi Server thực sự kết thúc. Hai chỉ số có phạm vi riêng.
+Therefore, record the timer in `finally` for **every terminal attempt**, regardless of success, tool error, timeout, or transport failure. Meanwhile, if the backend continues running after a Client timeout, the `Client timer` stops when the Client expires while the `Server timer` may keep running until the Server finishes. Each metric retains its own scope.
 
-### 6.4. Histogram hay client-side percentile?
+### 6.4. Histograms vs. Client-Side Percentiles
 
-Dùng histogram buckets nếu cần **tổng hợp nhiều instances/pods** và tính p95/p99 trên toàn cụm. Không nên lấy trung bình các giá trị p95 của từng pod; phép tính đó không cho p95 toàn hệ thống.
+Use histogram buckets when you need to **aggregate across multiple instances/pods** and compute cluster-wide p95/p99. Never average per-pod p95 values; that math does not produce the true system-wide p95.
 
-Micrometer Timer có thể tạo histogram/SLO buckets phù hợp registry. Cần cấu hình ngưỡng theo mục tiêu thực tế, ví dụ 100 ms, 300 ms, 1 s, 3 s, 10 s; đánh giá overhead/cardinality trước khi bật bucket rất chi tiết cho mọi tool.
+Micrometer `Timer` can publish histogram/SLO buckets tailored to your registry. Configure thresholds aligned with real targets—such as 100 ms, 300 ms, 1 s, 3 s, 10 s—and evaluate overhead/cardinality before enabling fine-grained buckets for every tool.
 
-## 7. Bộ metric đề xuất cho từng công cụ
+## 7. Recommended Per-Tool Metric Set
 
-Tên dưới đây là **quy ước đề xuất của ứng dụng**, không cam kết Spring AI/MCP SDK phát ra các metric này theo mặc định.
+The names below are **application-proposed conventions**, with no guarantee that Spring AI or the MCP Java SDK emits them by default.
 
-| Metric Micrometer | Loại | Labels ít cardinality | Mục đích |
+| Micrometer Metric | Type | Low-Cardinality Labels | Purpose |
 | --- | --- | --- | --- |
-| `app.mcp.tool.attempts.started` | Counter | `server_id`, `tool` | Tần suất bắt đầu MCP attempt. |
-| `app.mcp.tool.attempts.completed` | Counter | `server_id`, `tool`, `outcome` | Thành công/lỗi/timeout của mỗi attempt đã kết thúc. |
-| `app.mcp.tool.duration` | Timer + histogram | `server_id`, `tool` | Độ trễ Client attempts, tính cả lỗi. |
-| `app.mcp.tool.inflight` | Gauge/LongTaskTimer | `server_id`, `tool` | Số request đang chờ ở Client. |
-| `app.mcp.tool.logical.calls` | Counter | `server_id`, `tool` | Số nhu cầu tool logic do Host phát. |
-| `app.mcp.tool.policy.decisions` | Counter | `server_id`, `tool`, `decision` | Tool bị chặn trước khi MCP gửi đi. |
-| `app.mcp.server.handler.duration` | Timer | `server_id`, `tool` | Độ trễ thực thi Server handler. |
-| `app.mcp.downstream.duration` | Timer | `service`, `operation` | Độ trễ service phụ thuộc. |
-| `app.mcp.downstream.failures` | Counter | `service`, `failure_kind` | Lỗi backend riêng biệt. |
-| `app.mcp.tool.late_responses` | Counter | `server_id`, `tool` | Response nhận sau timeout/close. |
-| `app.mcp.catalog.refresh.duration` | Timer | `server_id`, `kind` | Độ trễ `tools/list`, `resources/list`, `prompts/list`. |
-| `app.mcp.connection.state` | Gauge | `server_id`, `state` theo thiết kế | Tình trạng ready/disconnected. |
+| `app.mcp.tool.attempts.started` | Counter | `server_id`, `tool` | Rate at which MCP attempts begin. |
+| `app.mcp.tool.attempts.completed` | Counter | `server_id`, `tool`, `outcome` | Success/error/timeout per finished attempt. |
+| `app.mcp.tool.duration` | Timer + histogram | `server_id`, `tool` | Client attempt latency, including errors. |
+| `app.mcp.tool.inflight` | Gauge/LongTaskTimer | `server_id`, `tool` | Requests currently waiting at Client. |
+| `app.mcp.tool.logical.calls` | Counter | `server_id`, `tool` | Host-initiated logical tool demand. |
+| `app.mcp.tool.policy.decisions` | Counter | `server_id`, `tool`, `decision` | Tools blocked before MCP dispatch. |
+| `app.mcp.server.handler.duration` | Timer | `server_id`, `tool` | Server handler execution latency. |
+| `app.mcp.downstream.duration` | Timer | `service`, `operation` | Dependent service latency. |
+| `app.mcp.downstream.failures` | Counter | `service`, `failure_kind` | Distinct backend errors. |
+| `app.mcp.tool.late_responses` | Counter | `server_id`, `tool` | Responses arriving after timeout/close. |
+| `app.mcp.catalog.refresh.duration` | Timer | `server_id`, `kind` | Latency of `tools/list`, `resources/list`, `prompts/list`. |
+| `app.mcp.connection.state` | Gauge | `server_id`, `state` per design | Ready vs. disconnected state. |
 
-**Không dùng tên metric giống nhau cho dữ liệu Client và Server nếu hai bên đo khác thứ tự/định nghĩa.** Bảng đã tách `app.mcp.tool.duration` (phía Client) khỏi `app.mcp.server.handler.duration`.
+**Never share the exact same metric name between Client and Server if they measure different boundaries or definitions.** The table explicitly separates `app.mcp.tool.duration` (Client side) from `app.mcp.server.handler.duration`.
 
-### 7.1. Chọn nhãn trước khi instrument
+### 7.1. Choosing Labels Before Instrumenting
 
-Labels hữu ích:
+Useful labels:
 
-- `server_id`: giá trị từ **Host configuration**/registry, không lấy một chuỗi tùy ý trong response.
-- `tool`: tên công cụ được ánh xạ từ **catalog đã duyệt**.
-- `outcome`: enum ổn định như `success`, `tool_error`, `rpc_error`, `transport_error`, `timeout`, `cancelled`, `unknown`.
-- `transport`: chỉ có nhóm giá trị nhỏ như `stdio`, `streamable_http` nếu có ý nghĩa.
-- `environment`: dev/staging/prod do deployment cấu hình.
-- `service` và `operation` ở downstream: tập hữu hạn.
+- `server_id`: value from **Host configuration**/registry, never an arbitrary string from a response.
+- `tool`: tool name mapped from an **approved catalog**.
+- `outcome`: stable enum such as `success`, `tool_error`, `rpc_error`, `transport_error`, `timeout`, `cancelled`, `unknown`.
+- `transport`: small closed set such as `stdio`, `streamable_http` when meaningful.
+- `environment`: dev/staging/prod configured by deployment.
+- `service` and `operation` downstream: finite sets.
 
-Không đưa `orderId`, `ticketId`, user ID, tenant ID chưa được giới hạn, raw URI, prompt, exception message, session ID, JSON-RPC ID, request ID hoặc tự do tool arguments thành **metric labels**. Những giá trị thay đổi theo request gây **high cardinality**, làm tăng số time series, bộ nhớ, chi phí và nguy cơ lộ dữ liệu.
+Never turn `orderId`, `ticketId`, user ID, unbounded tenant ID, raw URI, prompt, exception message, session ID, JSON-RPC ID, request ID, or free-form tool arguments into **metric labels**. Per-request values cause **high cardinality**, driving up time-series counts, memory, cost, and data exposure risks.
 
-### 7.2. Ví dụ bùng nổ cardinality
+### 7.2. Cardinality Explosion Example
 
-Nếu có:
+Suppose you have:
 
 ```text
 8 MCP Servers
 × 20 tools/server
 × 7 outcome values
 × 4 environments
-= 4.480 tổ hợp labels cho một counter
+= 4,480 label combinations for a single counter
 ```
 
-Đó còn chưa tính histogram buckets, regions, pods và labels khác. Nếu thêm một `orderId` khác nhau cho mỗi request, số time series có thể tăng theo số đơn hàng, **không còn bị chặn bởi danh mục tool hữu hạn**.
+And that is before counting histogram buckets, regions, pods, and other tags. Adding a per-request `orderId` lets time-series counts grow linearly with order volume, **no longer bounded by your finite tool catalog**.
 
-Hãy giới hạn Server/tool labels theo allowlist; nếu tool động chưa được phê duyệt, dùng tên gộp như `other` và ghi chi tiết có kiểm soát vào trace/log, thay vì tạo series tùy ý.
+Restrict Server/tool labels using an allowlist; for unapproved dynamic tools, group under `other` and log controlled details to traces/logs rather than creating unbounded series.
 
-## 8. Kiến trúc ba tín hiệu: metrics, traces, logs
+## 8. Three-Signal Architecture: Metrics, Traces, and Logs
 
 ```mermaid
 flowchart TD
@@ -400,136 +400,136 @@ flowchart TD
     G --> D
 ```
 
-Ba tín hiệu hỗ trợ nhau:
+The three signals complement each other:
 
-| Tín hiệu | Trả lời tốt câu hỏi | Điểm yếu nếu dùng riêng |
+| Signal | Best Question Answered | Weakness Alone |
 | --- | --- | --- |
-| **Metrics** | “5 phút qua tool nào lỗi nhiều? p95 có tăng không?” | Không luôn chỉ ra request cụ thể bị kẹt ở đâu. |
-| **Traces** | “Request này mất thời gian ở model hay Shipping API?” | Sampling có thể bỏ qua một số requests; không thay số đếm toàn hệ thống. |
-| **Logs** | “Tại sao policy từ chối/tool báo invalid args?” | Dễ lộ dữ liệu và khó tính SLI chính xác nếu log bị sampling. |
+| **Metrics** | “Which tool errored most in the last 5m? Did p95 rise?” | Does not always pinpoint where a specific request got stuck. |
+| **Traces** | “Did this request spend its time in the model or Shipping API?” | Sampling can omit requests; cannot replace full system counters. |
+| **Logs** | “Why did policy deny or the tool reject args?” | Easy to leak sensitive data and unreliable for SLIs if sampled. |
 
-### 8.1. Tracing span topology đề xuất
+### 8.1. Suggested Tracing Span Topology
 
 ```text
 host.workflow
   ├── model.call (tool selection)
   ├── tool.logical.invoke: orders.lookup
   │    └── mcp.client.tools_call: orders-prod / orders.lookup
-  │         └── mcp.server.tools_call (nếu context propagation có)
+  │         └── mcp.server.tools_call (if context propagation exists)
   │              └── downstream.orders.get
   ├── tool.logical.invoke: shipping.quote
   │    └── mcp.client.tools_call: shipping-prod / shipping.quote
-  │         └── mcp.server.tools_call (nếu context propagation có)
+  │         └── mcp.server.tools_call (if context propagation exists)
   │              ├── downstream.orders.get
   │              └── downstream.shipping.quote
   └── model.call (final response)
 ```
 
-Đây là **tên span minh họa**, không phải danh sách span Spring AI mặc định. Cần xác minh tracing instrumentation của release đang dùng; nếu MCP Server không nhận trace context, hai bên có thể có trace khác nhau và liên kết bằng correlation metadata được phép thay vì giả định quan hệ parent/child tự có.
+These are **illustrative span names**, not a default Spring AI span catalog. Verify the tracing instrumentation of your active release; if the MCP Server does not receive trace context, both sides will record separate traces that you link using permitted correlation metadata instead of assuming automatic parent/child hierarchy.
 
-### 8.2. Traces không thay counters khi có sampling
+### 8.2. Traces Do Not Replace Counters Under Sampling
 
-Nếu tracing sampling chỉ giữ 10% requests, không thể đếm số tools đã gọi bằng cách đếm spans rồi nhân 10 một cách mù quáng, đặc biệt khi sampling không đều theo loại lỗi. Số lần gọi/error rate chính thức nên đến từ **metrics được instrument cho mọi attempt**, trừ khi hệ thống thiết kế một cơ chế sampling có thống kê rõ ràng khác.
+If trace sampling retains only 10% of requests, you cannot count tool invocations by multiplying span counts by 10—especially when error sampling differs from success sampling. Official call counts and error rates must come from **metrics instrumented on every attempt**, unless your system explicitly designs statistically sound sampled estimators.
 
-## 9. Xây baseline dashboard trước khi tối ưu
+## 9. Building a Baseline Dashboard Before Optimizing
 
-Dashboard nên giúp nhóm vận hành đi từ tổng quan tới một tool cụ thể.
+Your dashboard should guide operators from system overview down to a specific tool.
 
-| Panel | Phạm vi | Phép đo |
+| Panel | Scope | Measurement |
 | --- | --- | --- |
-| **Calls/min theo tool** | `server_id` + `tool` | `rate(attempts.started)` hoặc tăng của counter trong cửa sổ. |
-| **Outcome breakdown** | Tool và outcome | Đếm `success`, `tool_error`, `rpc_error`, `transport_error`, `timeout`, v.v. |
-| **Error rate** | Tool | Tổng outcomes lỗi / mọi completed attempts. |
-| **Timeout rate** | Tool | `timeout` / mọi completed attempts. |
-| **p50/p95/p99 latency** | Tool | Từ histogram/SLI đã thống nhất. |
-| **In-flight requests** | Tool | Gauge requests đang đợi hoặc LongTaskTimer. |
-| **Retry amplification** | Tool | MCP attempts / logical tool calls, đúng cửa sổ. |
-| **Client vs Server latency** | Tool và Server | So sánh các phép đo cùng phạm vi với trace để phân tích chênh lệch. |
-| **Downstream errors/latency** | Service/operation | Phân biệt API/backend chậm với transport. |
-| **Top contributors** | Tool | Xếp theo tổng error attempts, timeout attempts hoặc latency budget. |
+| **Calls/min by tool** | `server_id` + `tool` | `rate(attempts.started)` or counter increase over window. |
+| **Outcome breakdown** | Tool and outcome | Counts of `success`, `tool_error`, `rpc_error`, `transport_error`, `timeout`, etc. |
+| **Error rate** | Tool | Sum of error outcomes / all completed attempts. |
+| **Timeout rate** | Tool | `timeout` / all completed attempts. |
+| **p50/p95/p99 latency** | Tool | Derived from agreed histogram/SLI. |
+| **In-flight requests** | Tool | Gauge of waiting requests or `LongTaskTimer`. |
+| **Retry amplification** | Tool | MCP attempts / logical tool calls over aligned windows. |
+| **Client vs. Server latency** | Tool and Server | Compare aligned measurements with traces to explain gaps. |
+| **Downstream errors/latency** | Service/operation | Separates slow backends/APIs from transport. |
+| **Top contributors** | Tool | Ranked by total error attempts, timeout attempts, or latency budget. |
 
-### 9.1. Hai cách xếp hạng lỗi mang ý nghĩa khác
+### 9.1. Two Error Rankings Mean Different Things
 
-- **Error rate cao:** tool A lỗi 50 trên 100 requests = 50%; nghiêm trọng theo tỷ lệ nhưng lưu lượng nhỏ.
-- **Số lỗi tuyệt đối cao:** tool B lỗi 1.000 trên 50.000 requests = 2%; có thể gây nhiều tác động người dùng hơn.
+- **High error rate:** tool A fails 50 of 100 requests = 50%; severe proportionally, small volume.
+- **High absolute error count:** tool B fails 1,000 of 50,000 requests = 2%; may impact far more users.
 
-Cần xem **cả tỷ lệ và số lượng**, thêm mức độ quan trọng nghiệp vụ. Tool hoàn tiền 2 lỗi có thể cần điều tra ưu tiên hơn tool tìm kiếm công khai 100 lỗi nếu hậu quả là giao dịch chưa rõ trạng thái.
+Inspect **both rates and absolute counts**, weighted by business criticality. Two failures on a refund tool may deserve higher priority than 100 failures on a public search tool if they leave transactions in an unknown state.
 
-### 9.2. Theo dõi việc tăng retry
+### 9.2. Watching for Retry Surges
 
-Nếu `logical_calls` ổn định nhưng `attempts.started` tăng đột ngột, có thể retry policy hoặc backend đã xấu đi. Tuy nhiên tỷ lệ giữa hai counter có thể không chính xác trên cửa sổ rất nhỏ nếu các logical calls và attempts chưa hoàn tất cùng cửa sổ. Để phân tích đáng tin, dùng cửa sổ đủ rộng, correlation trong trace, hoặc metric `retry_attempts` riêng.
+If `logical_calls` stays flat while `attempts.started` spikes, either the retry policy changed or backend health degraded. Note that the ratio of two counters can be skewed over very short windows if logical calls and attempts finish in different buckets. For reliable diagnosis, use wider windows, trace correlation, or a dedicated `retry_attempts` metric.
 
-## 10. SLI/SLO theo công cụ và error budget
+## 10. Per-Tool SLI/SLO and Error Budgets
 
-**SLI (service level indicator)** là phép đo về chất lượng dịch vụ; **SLO (service level objective)** là mục tiêu mong muốn theo một khoảng thời gian. SLA là cam kết ở cấp sản phẩm/hợp đồng, không đồng nghĩa SLO nội bộ.
+An **SLI (service level indicator)** measures service quality; an **SLO (service level objective)** sets the target over a time window. An SLA is a product/contract commitment, not synonymous with internal SLOs.
 
-Ví dụ SLO cho `orders.lookup` (minh họa, không phải mặc định MCP):
+Example SLOs for `orders.lookup` (illustrative, not MCP defaults):
 
-- **Availability SLI:** 99,5% completed MCP attempts là success, theo cửa sổ 30 ngày. Chính sách phải nói rõ cách tính cancellation và outcome unknown.
-- **Latency SLI:** 95% completed attempts trả kết quả hợp lệ trong ≤ 600 ms.
-- **Timeout SLI:** ≤ 0,2% completed attempts kết thúc vì timeout của MCP Client.
-- **Data integrity SLI:** 100% kết quả được dùng cho nghiệp vụ phải qua authorization và validation; đây không phải metric latency.
+- **Availability SLI:** 99.5% of completed MCP attempts succeed over a 30-day rolling window. Policy must specify how `cancelled` and `unknown` are treated.
+- **Latency SLI:** 95% of completed attempts return a valid result in ≤ 600 ms.
+- **Timeout SLI:** ≤ 0.2% of completed attempts end with an MCP Client timeout.
+- **Data integrity SLI:** 100% of business-consumed results pass authorization and validation; this is not a latency metric.
 
-Với `payments.refund`, SLI có thể phải ưu tiên **độ chính xác, số giao dịch trùng, số trạng thái UNKNOWN và thời gian reconciliation**, chứ không chỉ p95.
+For `payments.refund`, SLIs may prioritize **correctness, duplicate transaction rate, `UNKNOWN` outcome count, and reconciliation time** over raw p95 latency.
 
-### 10.1. Error budget
+### 10.1. Error Budget
 
-Nếu SLO success rate là 99,5% trên một cửa sổ có 100.000 completed attempts, ngân sách lỗi là:
+If the success-rate SLO is 99.5% over a window of 100,000 completed attempts, the error budget is:
 
 ```text
 Allowed unsuccessful attempts
 = total attempts × (1 − target success rate)
-= 100.000 × 0,005
+= 100,000 × 0.005
 = 500 attempts
 ```
 
-Công thức hữu ích cho đo “burn rate”, nhưng chỉ khi success/error được định nghĩa rõ. Nếu `cancelled` do người dùng chủ động không nên tính lỗi, phải tách nó theo chính sách SLI ngay từ đầu. Không đổi cách tính giữa chừng để dashboard đẹp hơn.
+This formula works for burn-rate tracking only when success and error are crisply defined. If user-initiated `cancelled` should not count as an error, exclude it in the SLI policy from day one. Never change the formula mid-window just to make a dashboard look greener.
 
-### 10.2. Alert theo tốc độ tiêu hao, không chỉ một spike nhỏ
+### 10.2. Alert on Burn Rate, Not Tiny Spikes
 
-Một tool ít lưu lượng có thể tạo error rate 100% trong 1 phút chỉ vì một request duy nhất. Nên cân nhắc:
+A low-traffic tool can hit a 100% 1-minute error rate from a single failed request. Consider:
 
-- Tối thiểu số completed attempts trong cửa sổ;
-- cửa sổ ngắn và dài để phân biệt burst với sự cố kéo dài;
-- nhiều mức độ nghiêm trọng theo loại tool;
-- theo dõi số errors tuyệt đối bên cạnh phần trăm;
-- SLO burn-rate thay vì threshold không có ngữ cảnh;
-- cảnh báo riêng cho `UNKNOWN` outcome của tool ghi.
+- a minimum completed-attempt count in the window;
+- paired short and long windows to separate brief bursts from sustained incidents;
+- severity tiers matched to tool criticality;
+- tracking absolute error counts alongside percentages;
+- SLO burn-rate alerts instead of context-free static thresholds;
+- dedicated alerts on `UNKNOWN` outcomes for write tools.
 
-Một ngưỡng latency nên dựa trên **baseline và nghiệp vụ**, không tùy tiện áp 500 ms cho cả tool tìm kiếm và công cụ chạy báo cáo vốn mất hàng chục giây.
+Latency thresholds should rest on **baselines and business context**, never arbitrarily applying 500 ms to both a lookup tool and a report generator that legitimately runs for tens of seconds.
 
-## 11. Cách đặt nhãn, bảo mật và giới hạn cardinality
+## 11. Labeling Hygiene, Security, and Cardinality Limits
 
-Observability có thể trở thành **kênh rò rỉ dữ liệu** nếu metrics/logs/traces lưu các giá trị do model hoặc Server bên ngoài cung cấp.
+Observability can become a **data exfiltration channel** if metrics, logs, or traces store values supplied by models or external Servers.
 
-### 11.1. Những giá trị tuyệt đối không dùng làm metric tag
+### 11.1. Values That Must Never Be Metric Tags
 
-- API key, Bearer token, OAuth session, mật khẩu và HTTP authorization headers;
-- `Mcp-Session-Id`, raw request ID/correlation ID, địa chỉ người dùng;
-- `orderId`, `customerId`, email, số điện thoại, mã ticket của cá nhân;
-- tool arguments và kết quả `CallToolResult.content[]` thô;
-- prompt text, resources, những URI chứa query parameters nhạy cảm;
-- exception message có thể lồng input/URL/token của người dùng.
+- API keys, Bearer tokens, OAuth sessions, passwords, and HTTP authorization headers;
+- `Mcp-Session-Id`, raw request/correlation IDs, user addresses;
+- `orderId`, `customerId`, emails, phone numbers, personal ticket IDs;
+- tool arguments and raw `CallToolResult.content[]` outputs;
+- prompt text, resources, and URIs containing sensitive query parameters;
+- exception messages that may embed user inputs, URLs, or tokens.
 
-Những giá trị đó có thể cần được **redact** hoặc không ghi cả trong logs/traces. Chỉ ghi correlation ID vào log có phân quyền và thời hạn lưu trữ phù hợp; không biến nó thành time-series label.
+Such values may need **redaction** or complete omission from logs/traces too. Only place correlation IDs into access-controlled logs with proper retention; never turn them into time-series labels.
 
-### 11.2. Tool name từ Server ngoài cũng cần kiểm soát
+### 11.2. Tool Names from External Servers Also Need Guardrails
 
-Tool metadata do MCP Server công bố có thể có tên bất thường hoặc tên mới liên tục. Đừng đưa **bất kỳ** tên nào Server trả về thành label không giới hạn. Host nên có registry/allowlist tên tool đã duyệt; tool khác được gộp thành `unknown_tool` hoặc `other` và ghi chi tiết vào log riêng có kiểm soát.
+Tool metadata advertised by an external MCP Server can contain unusual or ever-changing names. Never turn **arbitrary** server-returned names into unbounded labels. Maintain a Host registry/allowlist of approved tool names; fold unapproved names into `unknown_tool` or `other` and log controlled details separately.
 
-Nếu cần xem per-tenant, cân nhắc **bảng/trace truy vấn có phân quyền** thay vì gắn tenant ID của từng khách hàng vào Prometheus metrics. Có thể dùng nhóm tenant hữu hạn (`tier=enterprise/smb`), miễn đó là phân loại không nhạy cảm và có cardinality kiểm soát.
+If per-tenant visibility is needed, prefer **access-controlled log/trace queries** over embedding individual customer tenant IDs in Prometheus metrics. Coarse bounded tiers (`tier=enterprise/smb`) are acceptable only if non-sensitive and cardinality-bounded.
 
-### 11.3. Sampling, retention và quyền đọc dashboard
+### 11.3. Sampling, Retention, and Dashboard Access Control
 
-Tracing chi tiết có thể chứa metadata về resource path hoặc nghiệp vụ. Chính sách phải quy định quyền xem, TTL, redaction và sampling. Metric tổng hợp thường giữ lâu hơn raw traces, nhưng labels vẫn phải tránh nhận diện cá nhân.
+Detailed traces can reveal resource paths or business operations. Policy must govern viewer permissions, TTL, redaction, and sampling. Aggregated metrics typically live longer than raw traces, yet labels must still avoid personal identifiers.
 
-Một dashboard được xem bởi nhiều nhóm không nhất thiết được phép tiết lộ tên tool admin, danh sách khách hàng hoặc danh mục tài nguyên nội bộ. **Quyền xem observability cũng là một phần của bảo mật**.
+A dashboard shared across teams must not inadvertently expose admin tool names, customer lists, or internal resource catalogs. **Observability access control is part of security.**
 
-## 12. Spring Boot Actuator và Micrometer: phát metric bằng code
+## 12. Spring Boot Actuator and Micrometer: Emitting Metrics in Code
 
-Spring Boot có hệ sinh thái **Micrometer** và **Actuator** để đo counters, timers, gauges và xuất dữ liệu cho monitoring backend. Spring AI có thể cung cấp các observations/metrics riêng theo phiên bản; cần kiểm tra những gì release thực tế đã instrument, tránh **ghi trùng cùng một call** vì vừa bật auto-instrumentation vừa thêm wrapper tự chế.
+Spring Boot provides the **Micrometer** and **Actuator** ecosystem for counters, timers, gauges, and metric export. Depending on version, Spring AI may also publish built-in observations/metrics; inspect what your release already instruments so you avoid **double-recording the same call** by stacking custom wrappers over auto-instrumentation.
 
-Bộ dependencies minh họa cho một ứng dụng Spring Boot có endpoint Prometheus:
+Illustrative dependencies for a Spring Boot app exposing a Prometheus endpoint:
 
 ```xml
 <dependencies>
@@ -544,7 +544,7 @@ Bộ dependencies minh họa cho một ứng dụng Spring Boot có endpoint Pro
 </dependencies>
 ```
 
-Ví dụ `application.yml` trong một deployment đã được bảo vệ:
+Example `application.yml` in a secured deployment:
 
 ```yaml
 management:
@@ -557,24 +557,24 @@ management:
       show-details: never
 ```
 
-Trong môi trường production, **không công khai `/actuator/prometheus` ra Internet**. Cần giới hạn network, authentication/authorization và phạm vi truy cập phù hợp. Nếu dùng Kubernetes/Prometheus, có thể để scraper nội bộ lấy dữ liệu qua endpoint riêng theo chính sách.
+In production, **never expose `/actuator/prometheus` to the public Internet**. Restrict network access, authentication/authorization, and scope appropriately. In Kubernetes/Prometheus setups, let internal scrapers pull via a protected endpoint per policy.
 
-**Lưu ý phiên bản:** thuộc tính Spring Boot, tên registry, support của Spring AI observation và cách chuyển tên metric sang Prometheus có thể khác giữa các release. Những ví dụ dưới là **metrics custom** với tên do ứng dụng tự đặt; không phải cam kết các metric này xuất hiện chỉ nhờ thêm starter.
+**Version note:** Spring Boot properties, registry names, Spring AI observation support, and Prometheus metric name conversion can vary across releases. The examples below are **custom application metrics** with app-chosen names; adding starters alone does not guarantee these exact names appear.
 
-### 12.1. Phân biệt counter và timer
+### 12.1. Distinguishing Counter vs. Timer
 
-- **Counter:** chỉ tăng, hữu ích cho số attempts, số lỗi và số timeout. Một counter không nên bị giảm khi request kết thúc.
-- **Timer:** ghi thời lượng của một khoảng có điểm bắt đầu/kết thúc; thường có count và total time, có thể bật histogram.
-- **Gauge:** biểu diễn trạng thái hiện thời như số MCP calls đang chờ hoặc số connection READY; không dùng làm tổng số lần gọi.
-- **LongTaskTimer:** hữu ích cho tác vụ đang chạy lâu, nhưng phải xác minh cách registry và version hỗ trợ.
+- **Counter:** monotonically increasing; ideal for attempt counts, error counts, and timeouts. Never decrement a counter when a request finishes.
+- **Timer:** records duration of a bounded start/stop interval; usually provides count and total time, plus optional histograms.
+- **Gauge:** reflects current state, such as in-flight MCP calls or `READY` connections; never use a gauge for cumulative call counts.
+- **LongTaskTimer:** useful for long-running active tasks, though registry and version behavior must be verified.
 
-Khi muốn tính error rate bằng một counter có label `outcome`, hãy increment **đúng một lần trong nhánh terminal**. Tăng counter `timeout` lúc Client timeout rồi lại tăng `success` khi late response đến sẽ làm cùng attempt bị **đếm đôi**. Late response nên có **metric sự kiện riêng**, không sửa kết quả terminal đã ghi ở Client.
+When tracking error rates via a counter labeled by `outcome`, increment **exactly once in the terminal branch**. Incrementing `timeout` when the Client expires and then incrementing `success` if a late response arrives **double-counts the same attempt**. Late responses deserve **their own event metric**, never altering the Client's recorded terminal outcome.
 
-## 13. Java 17 + Micrometer: instrument một MCP attempt
+## 13. Java 17 + Micrometer: Instrumenting an MCP Attempt
 
-Mẫu sau đo **một attempt thực tế**, không đo toàn bộ logical tool invocation hay toàn bộ workflow. Nó có ba mục đích: giới hạn tool keys, ghi latency kể cả khi exception, và phân loại **một terminal outcome cho mỗi attempt**.
+The pattern below measures **one physical MCP attempt**, not the entire logical tool invocation or workflow. It serves three goals: bounding tool keys, recording latency even on exceptions, and assigning **one terminal outcome per attempt**.
 
-Các kiểu `ToolRef`, `ToolReply`, `McpRpcFailure` và `McpTransportFailure` dưới đây là **domain/adapter types do ứng dụng tự định nghĩa**. Chúng **không phải** tên class/exception bắt buộc của MCP Java SDK.
+Types like `ToolRef`, `ToolReply`, `McpRpcFailure`, and `McpTransportFailure` below are **application-defined domain/adapter types**. They are **not** mandatory classes or exceptions from the MCP Java SDK.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -593,7 +593,7 @@ record ToolRef(String configuredServerId, String originalToolName) {}
 record ToolReply(boolean isError, String safeSummary) {}
 
 interface ToolWireCaller {
-    // Adapter phải ánh xạ lỗi SDK sang các nhóm exception rõ ràng.
+    // Adapter must map SDK errors to clear exception categories.
     ToolReply send(ToolRef ref, Map<String, Object> arguments)
             throws Exception;
 }
@@ -625,11 +625,11 @@ final class MeteredMcpAttemptGateway {
             ToolRef tool,
             Map<String, Object> arguments) throws Exception {
 
-        // Không tạo metric series cho tool name tùy ý do model nhập.
-        // Chốt quyền thực thi theo caller/workflow vẫn phải có ở Host
-        // và kiểm tra lại ở MCP Server.
+        // Never create metric series for arbitrary model-supplied tool names.
+        // Per-caller/workflow authorization must still exist on the Host
+        // and be re-checked on the MCP Server.
         if (!approvedToolKeys.contains(tool)) {
-            throw new SecurityException("Tool không được Host duyệt");
+            throw new SecurityException("Tool not approved by Host");
         }
 
         String serverId = tool.configuredServerId();
@@ -646,11 +646,11 @@ final class MeteredMcpAttemptGateway {
         try {
             ToolReply result = wireCaller.send(tool, arguments);
             if (result == null) {
-                throw new IllegalStateException("MCP adapter trả null");
+                throw new IllegalStateException("MCP adapter returned null");
             }
 
-            // Adapter phải parse response hợp lệ/structuredContent
-            // trước khi xây ToolReply được xem là success.
+            // Adapter must validate response/structuredContent
+            // before constructing a ToolReply considered successful.
             outcome = result.isError() ? "tool_error" : "success";
             return result;
 
@@ -693,11 +693,11 @@ final class MeteredMcpAttemptGateway {
 }
 ```
 
-### 13.1. Vì sao đoạn Java không tự retry?
+### 13.1. Why Does This Java Snippet Not Retry Internally?
 
-`callOnce(...)` ghi **một physical MCP attempt**. Một orchestrator có thể thử lại tool đọc ở bên ngoài, khi đó mỗi lần gọi `callOnce(...)` tạo một observation mới. Nếu wrapper tự retry bên trong rồi chỉ ghi một counter, metric `attempts` sẽ **thiếu** những request thực tế gửi tới Server.
+`callOnce(...)` records **one physical MCP attempt**. An outer orchestrator may retry a read tool, making each `callOnce(...)` call produce a fresh observation. If the wrapper retried internally while incrementing only one counter, `attempts` would **undercount** actual requests sent to the Server.
 
-Ngược lại, nếu muốn đo một **logical invocation**, hãy có wrapper khác bên ngoài retry loop:
+Conversely, to measure a **logical invocation**, wrap outside the retry loop:
 
 ```text
 start logical invocation counter/timer
@@ -707,17 +707,17 @@ start logical invocation counter/timer
 end logical invocation with aggregate outcome
 ```
 
-Không gọi cả logical metric lẫn attempt metric bằng cùng một tên nếu có ý nghĩa khác nhau.
+Never give the logical metric and the attempt metric the same name when their meanings differ.
 
-### 13.2. Khi cần bổ sung outcome `cancelled`
+### 13.2. Adding the `cancelled` Outcome When Needed
 
-Ví dụ trên thể hiện các lỗi `TimeoutException`, RPC và transport; exception khác được ghi `unknown`. Nếu adapter có một loại cancellation riêng đã được xác minh, thêm `catch` trước `finally` để gán `outcome="cancelled"`. **Không tự coi mọi interruption/connection close là người dùng cancel**; có thể là lỗi kỹ thuật hoặc SDK shutdown.
+The example covers `TimeoutException`, RPC, and transport errors; other exceptions fall into `unknown`. If your adapter exposes a verified cancellation type, add a `catch` before `finally` setting `outcome="cancelled"`. **Never assume every interruption or closed connection means user cancellation**; it may be a technical failure or SDK shutdown.
 
-Adapter cũng phải phân biệt `CallToolResult.isError=true` với exception khi serialize/validate output. Một result `isError=false` nhưng thiếu `structuredContent` đã hứa có thể được phân loại **contract error** trong adapter riêng, không mặc nhiên là success.
+The adapter must also separate `CallToolResult.isError=true` from output serialization/validation failures. A result with `isError=false` that omits promised `structuredContent` can be classified as a **contract error** in your adapter rather than silently counted as `success`.
 
-### 13.3. Đo inflight gauge mà không tạo series vô hạn
+### 13.3. Tracking an In-Flight Gauge Without Unbounded Series
 
-Có thể quản lý `AtomicInteger` cho từng `ToolRef` đã duyệt. Khi một attempt bắt đầu, tăng gauge; khi kết thúc ở `finally`, giảm. Đăng ký một gauge **một lần cho mỗi tool**, không tạo một gauge mới cho mỗi request hoặc dùng `requestId` làm tag.
+You can maintain an `AtomicInteger` per approved `ToolRef`. Increment on attempt start and decrement in `finally`. Register the gauge **once per tool**—never create a new gauge per request or add `requestId` as a tag.
 
 ```java
 import io.micrometer.core.instrument.Gauge;
@@ -759,15 +759,15 @@ final class ToolInflightRegistry {
 }
 ```
 
-Đoạn này chỉ minh họa **registry cố định**; khi Server thêm/gỡ tools, phải quản lý lifecycle của gauge/meter và giới hạn cardinality. Không được để `finished` gọi hai lần hoặc gọi khi chưa `started`, vì gauge có thể thành số âm; production code cần theo dõi scope bằng cơ chế close/finally bảo đảm một lần.
+This snippet assumes a **static registry**; when Servers dynamically add or remove tools, manage gauge/meter lifecycles and cap cardinality. Never allow `finished` to run twice or without a matching `started`, or the gauge will turn negative; production code should tie scopes to a guaranteed once-only close/`finally` guard.
 
-### 13.4. Không đo latency bằng thời gian hệ thống
+### 13.4. Do Not Measure Latency with Wall-Clock System Time
 
-Sử dụng `System.nanoTime()` đo elapsed time **trong cùng tiến trình**. Không dùng `System.currentTimeMillis()` cho phép đo độ trễ ngắn nếu đồng hồ có thể bị chỉnh. Không truyền giá trị nanoTime thô từ Host sang Server để trừ trực tiếp, vì ticker của hai tiến trình không có cùng điểm gốc.
+Use `System.nanoTime()` for elapsed time **within the same process**. Avoid `System.currentTimeMillis()` for short durations where clock adjustments can skew readings. Never pass raw `nanoTime()` values from Host to Server to subtract them, as monotonic clocks across processes do not share an origin.
 
-## 14. Java/JUnit 5: kiểm tra metric không đếm đôi
+## 14. Java/JUnit 5: Verifying Metrics Never Double-Count
 
-Có thể kiểm thử instrumentation **không cần MCP Server hoặc model thật** bằng Micrometer `SimpleMeterRegistry` và một fake `ToolWireCaller`.
+You can test instrumentation **without a live MCP Server or model** using Micrometer's `SimpleMeterRegistry` and a fake `ToolWireCaller`.
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -875,21 +875,21 @@ class MeteredMcpAttemptGatewayTest {
 }
 ```
 
-Đây là JUnit mẫu và cần Micrometer/JUnit/Jackson/SDK dependencies phù hợp với project. Các class trong ví dụ là domain/test types của bài; nếu tách file Java thực tế, phải sắp xếp import, visibility và package theo cấu trúc dự án.
+This is a sample JUnit test and requires Micrometer/JUnit/Jackson/SDK dependencies aligned with your project. The example classes are lesson domain/test types; when splitting into real Java files, organize imports, visibility, and packages to match your project structure.
 
-**Giới hạn:** `SimpleMeterRegistry` chứng minh counters và Timer được cập nhật, **không chứng minh exporter Prometheus đã scrape, histogram buckets đã được xuất đúng hoặc traces xuyên MCP đã được nối**. Những việc đó cần integration test exporter và transport riêng.
+**Limitation:** `SimpleMeterRegistry` proves counters and timers update, **not that Prometheus scrapes them, histogram buckets export properly, or traces connect across MCP**. Those require dedicated exporter and transport integration tests.
 
-## 15. PromQL: đọc số lần gọi, error rate, timeout rate và p95
+## 15. PromQL: Querying Call Counts, Error Rate, Timeout Rate, and p95
 
-Khi dùng **Prometheus registry** với các metric custom trong bài, tên Micrometer thường được chuyển từ dấu chấm sang dấu gạch dưới và bổ sung hậu tố như `_total` cho counter hoặc `_seconds_bucket` cho timer histogram. **Phải xác minh tên thực tế ở endpoint được bảo vệ `/actuator/prometheus`**, vì quy tắc naming và exporter version có thể khác.
+When exporting the lesson's custom metrics through a **Prometheus registry**, Micrometer typically converts dots to underscores and appends suffixes like `_total` for counters or `_seconds_bucket` for timer histograms. **Verify actual metric names at the protected `/actuator/prometheus` endpoint**, as naming conventions and exporter versions can differ.
 
-Các truy vấn dưới đây giả định tên series:
+The queries below assume these series names:
 
 - `app_mcp_tool_attempts_started_total`
 - `app_mcp_tool_attempts_completed_total`
 - `app_mcp_tool_duration_seconds_bucket`
 
-### 15.1. Requests/giây và số lần trong 5 phút
+### 15.1. Requests/sec and 5-Minute Counts
 
 ```promql
 sum by (server_id, tool) (
@@ -903,9 +903,9 @@ sum by (server_id, tool) (
 )
 ```
 
-Truy vấn đầu là **attempts/giây trung bình trong cửa sổ 5 phút**; muốn đổi thành attempts/phút có thể nhân 60. Truy vấn thứ hai cho số attempts tăng trong cửa sổ, và Prometheus có thể ngoại suy giá trị fractional do sampling/counter reset; không nhất thiết là một số nguyên chính xác của log nghiệp vụ.
+The first query computes average **attempts/sec over a 5-minute window**; multiply by 60 for attempts/min. The second shows attempts increased over the window; Prometheus may extrapolate fractional values due to scraping alignment or counter resets, so it is not guaranteed to match exact integer business log counts.
 
-### 15.2. Error rate theo từng tool
+### 15.2. Per-Tool Error Rate
 
 ```promql
 sum by (server_id, tool) (
@@ -924,11 +924,11 @@ clamp_min(
 )
 ```
 
-Truy vấn phản ánh chính sách ở mục 5: `cancelled` và `unknown` nằm trong **mẫu số**, không nằm trong tử số. Nếu nhóm vận hành chọn một định nghĩa SLI khác, **đổi truy vấn và chú thích dashboard cùng lúc**.
+This query reflects the policy in section 5: `cancelled` and `unknown` are included in the **denominator** and excluded from the numerator. If your operations team adopts a different SLI definition, **update both the query and dashboard annotations together**.
 
-`clamp_min` tránh phép chia với mẫu số gần 0, **không khiến số liệu có ít sample trở nên đáng tin**. Với lưu lượng 0, có thể không xuất hiện một time series ở kết quả; alert cần xử lý thiếu dữ liệu theo policy.
+`clamp_min` prevents division by near-zero denominators, **but does not make low-sample metrics statistically reliable**. At zero traffic, a series may disappear entirely; configure alerts to handle missing data per policy.
 
-### 15.3. Timeout rate
+### 15.3. Timeout Rate
 
 ```promql
 sum by (server_id, tool) (
@@ -945,11 +945,11 @@ clamp_min(
 )
 ```
 
-Đây là **timeout của MCP Client attempt** được wrapper ghi, không phải toàn bộ timeout của model hay downstream. Nếu Shipping API timeout rồi Server trả `isError=true` đúng hạn, Client outcome là `tool_error`, không phải `timeout`.
+This measures **MCP Client attempt timeouts** recorded by the wrapper, not all model or downstream timeouts. If the Shipping API times out and the Server returns `isError=true` in time, the Client outcome is `tool_error`, not `timeout`.
 
-### 15.4. p95 latency từ histogram
+### 15.4. p95 Latency from Histograms
 
-Khi Timer/exporter phát các bucket đã cấu hình:
+When the Timer/exporter emits configured buckets:
 
 ```promql
 histogram_quantile(
@@ -960,11 +960,11 @@ histogram_quantile(
 )
 ```
 
-Kết quả đơn vị **giây** theo Prometheus Timer histogram. Để hiển thị ms, nhân 1.000 trong dashboard. Query phải có nhãn `le` cho classic histogram; nếu dùng native histogram/registry khác, cú pháp có thể khác.
+Results are in **seconds** per Prometheus Timer histograms. Multiply by 1,000 in dashboards to display milliseconds. Classic histograms require keeping the `le` label; native histograms or other registries use different syntax.
 
-**Không tính p95 toàn cụm bằng `avg(p95_của_từng_instance)`.** Phải tổng hợp buckets trước rồi mới tính quantile. Nếu histogram không được bật, `_bucket` có thể không tồn tại; metric counter/timer thông thường không tự cho phép suy ra p95.
+**Never compute cluster-wide p95 via `avg(per_instance_p95)`.** Aggregate histogram buckets first, then apply `histogram_quantile`. If histograms are not enabled, `_bucket` series will not exist; plain counter/timer metrics cannot yield true p95 on their own.
 
-### 15.5. Top công cụ nhiều lỗi tuyệt đối
+### 15.5. Top Tools by Absolute Errors
 
 ```promql
 topk(
@@ -979,26 +979,26 @@ topk(
 )
 ```
 
-Dùng cùng lúc với top error rates để tránh bỏ qua công cụ ít lưu lượng nhưng có tỷ lệ thất bại cao.
+Pair this with top error-rate panels so low-traffic tools with high failure rates are not overlooked.
 
-### 15.6. Query cần lọc theo môi trường thực tế
+### 15.6. Filter Queries by Environment
 
-Nếu monitoring chứa dev, staging, prod hoặc nhiều cụm, thêm nhãn `environment`/`cluster` của deployment (khi đã cấu hình) để không trộn môi trường. Không để dashboard “prod p95” vô tình tổng hợp cả load test staging.
+If monitoring covers dev, staging, prod, or multiple clusters, filter by your deployment's `environment`/`cluster` labels (when configured) so environments never mix. Never let a “prod p95” dashboard accidentally aggregate staging load tests.
 
-## 16. OpenTelemetry/tracing: tương quan model, MCP và backend
+## 16. OpenTelemetry/Tracing: Correlating Model, MCP, and Backend
 
-Một trace hữu ích cho phép khoanh vùng:
+A useful trace lets you isolate:
 
-- Model lượt đầu chậm hay tool phase chậm?
-- Tool callback đang chờ semaphore hay đã gửi `tools/call`?
-- MCP Server mất thời gian ở handler hay Shipping API?
-- Có retry nào tạo thêm attempts?
-- Timeout ở Host hay ở downstream?
-- Response tới muộn sau deadline hay trước khi Host ngừng chờ?
+- Was the first model turn slow or was the tool phase slow?
+- Was the tool callback waiting on a semaphore or had it already sent `tools/call`?
+- Did the MCP Server spend time in its handler or in the Shipping API?
+- Did retries generate extra attempts?
+- Did the timeout happen on the Host or downstream?
+- Did a response arrive late after the deadline or before the Host stopped waiting?
 
-### 16.1. Span names và thuộc tính được phép
+### 16.1. Span Names and Permitted Attributes
 
-Ví dụ các attributes **có cardinality hợp lý**:
+Example attributes with **sensible cardinality**:
 
 ```text
 span: app.mcp.client.tools_call
@@ -1011,17 +1011,17 @@ span: app.mcp.client.tools_call
   app.workflow.class = "shipping_quote"
 ```
 
-Tên span/attribute ở trên là **quy ước của ứng dụng**, không phải danh sách thuộc tính OpenTelemetry semantic conventions bắt buộc. Chỉ dùng `configuredServerId` tin cậy; không đặt raw order ID, customer email, token, prompt hoặc structured content vào span attributes.
+These span and attribute names are **application conventions**, not mandatory OpenTelemetry semantic conventions. Only use trusted `configuredServerId`; never place raw order IDs, customer emails, tokens, prompts, or structured content in span attributes.
 
-**Chú ý:** `attempt.number` chỉ nên là số nhỏ đã giới hạn trong span, không nhất thiết dùng làm metric tag; giá trị request ID và correlation có thể được đưa vào tracing metadata có phân quyền nếu policy cho phép, nhưng không được biến thành metric dimension.
+**Note:** `attempt.number` should stay a small bounded integer on spans rather than a metric tag; request IDs and correlation values can appear in access-controlled trace metadata if policy permits, but must never become metric dimensions.
 
-### 16.2. Gắn Observation quanh adapter
+### 16.2. Wrapping Adapters with Observation
 
-Micrometer Observation có thể dùng để tạo span/timer theo instrumentation và registry đã cấu hình. Một mô hình **giả mã Java theo API Observation**:
+Micrometer `Observation` can create spans and timers according to your configured instrumentation and registry. A **Java pseudocode sketch using the Observation API**:
 
 ```java
-// Ví dụ minh họa trong ứng dụng có ObservationRegistry đã cấu hình.
-// Đừng dùng cùng tên metric với Timer custom nếu điều đó đếm trùng.
+// Illustrative example in an app with a configured ObservationRegistry.
+// Do not reuse the same metric name as a custom Timer if it double-counts.
 
 Observation observation =
         Observation.createNotStarted("app.mcp.client.tools_call",
@@ -1040,35 +1040,35 @@ try (Observation.Scope scope = observation.openScope()) {
 }
 ```
 
-Cần đối chiếu **đúng Micrometer/Spring AI version**, cấu hình ObservationHandlers/tracing bridge, export sampling và cách MCP SDK chuyển context. Việc tạo một Observation ở Host **không tự làm span phía Server trở thành child** khi đi qua STDIO/HTTP.
+Check against your **exact Micrometer/Spring AI version**, `ObservationHandler`/tracing bridge setup, export sampling, and how the MCP SDK forwards context. Starting an `Observation` on the Host **does not automatically make the Server-side span a child** across STDIO or HTTP.
 
-### 16.3. Chuyển context qua MCP không được tự giả định
+### 16.3. Never Assume Context Automatically Crosses MCP
 
-Với HTTP, tracing có thể chuyển qua headers nếu instrumented HTTP client/server có hỗ trợ và header đó được phép. Với STDIO, cần cơ chế tương quan tương thích SDK/giao thức; không tự chèn `traceparent` vào `params.arguments` của tool nếu đó không phải tham số nghiệp vụ. Nếu dùng extension, phải ghi rõ hợp đồng và version.
+Over HTTP, tracing can travel via headers if an instrumented HTTP client/server supports it and the header is permitted. Over STDIO, use an SDK/protocol-compatible correlation mechanism; never inject `traceparent` into tool `params.arguments` unless it is an explicit business parameter. If you use an extension, document its contract and version clearly.
 
-Khi không có propagation, đo riêng hai phía và liên hệ bằng **timestamp, configured server ID, request correlation phù hợp và logs có kiểm soát**. Không tạo một trace graph giả khẳng định quan hệ parent/child mà hệ thống chưa truyền.
+When propagation is unavailable, instrument both sides independently and correlate via **timestamps, configured server IDs, appropriate request correlation, and controlled logs**. Never fabricate a trace graph claiming parent/child links the system never propagated.
 
-### 16.4. Span của model khác span tool
+### 16.4. Model Spans Differ from Tool Spans
 
-Một model call có thể cần nhiều tokens và thời gian, không phụ thuộc tốc độ MCP Server. Phải tách `model.provider.request` khỏi `mcp.client.tools_call`. Khi model lượt cuối timeout **sau khi tool ghi đã commit**, trace phải cho thấy tool thành công và model thất bại; ứng dụng không được tự retry tool vì nhìn thấy overall chat exception.
+A model call can consume many tokens and seconds regardless of MCP Server speed. Separate `model.provider.request` from `mcp.client.tools_call`. If the final model turn times out **after a write tool already committed**, the trace must show the tool succeeded and the model failed; the application must never automatically retry the write tool just because an overall chat exception occurred.
 
-## 17. Gắn metric với retry, cancellation và late response
+## 17. Tying Metrics to Retries, Cancellations, and Late Responses
 
-### 17.1. Một attempt chỉ có một terminal outcome
+### 17.1. One Attempt Has Exactly One Terminal Outcome
 
-Một mẫu state machine instrumentation:
+An instrumentation state machine pattern:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> STARTED: Gửi MCP attempt
-    STARTED --> SUCCESS: Nhận result isError!=true và hợp đồng hợp lệ
-    STARTED --> TOOL_ERROR: Nhận result isError=true
+    [*] --> STARTED: Send MCP attempt
+    STARTED --> SUCCESS: Result isError!=true & valid contract
+    STARTED --> TOOL_ERROR: Result isError=true
     STARTED --> RPC_ERROR: JSON-RPC error
-    STARTED --> TRANSPORT_ERROR: Disconnect/parse lỗi transport
+    STARTED --> TRANSPORT_ERROR: Disconnect/transport parse error
     STARTED --> TIMEOUT: Client deadline exceeded
-    STARTED --> CANCELLED: Cancellation được xác nhận ở Host
-    STARTED --> UNKNOWN: Không phân loại được
-    TIMEOUT --> LATE_RESULT: Response tới muộn (sự kiện riêng)
+    STARTED --> CANCELLED: Cancellation confirmed at Host
+    STARTED --> UNKNOWN: Unclassifiable
+    TIMEOUT --> LATE_RESULT: Late response (separate event)
     SUCCESS --> [*]
     TOOL_ERROR --> [*]
     RPC_ERROR --> [*]
@@ -1078,22 +1078,22 @@ stateDiagram-v2
     LATE_RESULT --> [*]
 ```
 
-**Đây là mô hình đo lường của ứng dụng**, không phải MCP protocol state machine. Một attempt đã được ghi terminal `TIMEOUT` không chuyển lại `SUCCESS` trong counter completed khi một response muộn tới: thay vào đó, ghi `late_response` và thực hiện reconciliation nếu có tác dụng phụ.
+**This is an application telemetry model**, not the MCP protocol state machine. An attempt that already recorded terminal `TIMEOUT` never flips to `SUCCESS` in the completed counter if a late response arrives; instead, emit `late_response` and reconcile if side effects occurred.
 
-### 17.2. Sự kiện late response phải được đo riêng
+### 17.2. Late Responses Must Be Measured Separately
 
-Nếu Server trả một result sau khi Client timeout, có thể đo:
+If the Server returns a result after the Client timed out, you can track:
 
-- `app.mcp.tool.late_responses` tăng một lần;
-- thời gian chênh giữa mốc timeout và lúc nhận late result, nếu transport còn quan sát được;
-- outcome thật của backend nếu được xác minh;
-- số thao tác cần reconciliation và thời gian xử lý.
+- `app.mcp.tool.late_responses` incremented once;
+- delta between timeout expiration and late-result arrival, if the transport still observes it;
+- actual backend outcome once verified;
+- count of operations needing reconciliation and reconciliation duration.
 
-Không phải mọi Client/transport đều giữ khả năng thấy late response sau khi pending request đã bị xóa. Khi không thấy nó, **không báo late_response=0 như bằng chứng Server không tiếp tục xử lý**; chỉ là Client không quan sát được event.
+Not every Client or transport retains visibility into late responses once the pending request is discarded. When absent, **never report `late_response=0` as proof the Server stopped working**; it only means the Client could not observe the event.
 
-### 17.3. Retry amplification
+### 17.3. Retry Amplification
 
-Một logical call có thể sinh nhiều attempts. Theo dõi:
+One logical call can spawn multiple attempts. Track:
 
 ```text
 retry_amplification =
@@ -1101,148 +1101,148 @@ retry_amplification =
     / logical_tool_calls_started
 ```
 
-Hệ số 1,0 thường là một attempt trên mỗi logical call. Hệ số 1,6 có thể là nhiều retry hoặc calls phụ thêm; cần kiểm tra đúng quan hệ mapping và cùng cửa sổ. Không dùng công thức đó nếu một logical call cố ý bao gồm nhiều MCP calls với nghĩa khác nhau mà chưa tách khái niệm.
+A ratio of 1.0 normally means one attempt per logical call. A ratio of 1.6 may reflect retries or extra calls; verify exact mapping and aligned windows. Do not apply this formula blindly if one logical operation intentionally fans out into multiple distinct MCP calls without separating the concepts.
 
-Một câu hỏi người dùng có thể gọi nhiều tools độc lập; đó **không tự là retry amplification**. Cần có `logicalInvocationId` trong trace nội bộ (không làm label) để xác nhận attempts nào thuộc cùng logical action.
+A single user question can invoke several independent tools; that is **not retry amplification**. Carry a `logicalInvocationId` in internal traces (never as a metric label) to confirm which attempts belong to the same logical action.
 
-### 17.4. Cancellation không chứng minh rollback
+### 17.4. Cancellation Does Not Prove Rollback
 
-Khi Host timeout và gửi `notifications/cancelled` (nếu SDK/phiên bản hỗ trợ), có thể đo hai chỉ số:
+When the Host times out and sends `notifications/cancelled` (if supported by your SDK/version), track two distinct signals:
 
-- Client yêu cầu cancel: `cancellation_requested`.
-- Backend có xác nhận dừng trước side effect hay không: `cancellation_effective` hoặc trạng thái nghiệp vụ tương ứng, chỉ khi có bằng chứng.
+- Client requested cancellation: `cancellation_requested`.
+- Backend confirmed stopping before side effects: `cancellation_effective` or equivalent business state, only when backed by evidence.
 
-Không gọi cả hai đều `cancelled` rồi cho rằng không có giao dịch được thực hiện. Với `orders.cancel`, `payments.refund` và `email.send`, trạng thái `UNKNOWN` có thể cần được reconcile bằng operation ID/idempotency thay vì retry mù.
+Never group both as `cancelled` and assume no transaction happened. For `orders.cancel`, `payments.refund`, and `email.send`, `UNKNOWN` outcomes must be reconciled via operation IDs/idempotency rather than blind retries.
 
-## 18. Quan sát khi danh mục, phiên và Server thay đổi
+## 18. Observing Catalog, Session, and Server Changes
 
-Lời gọi theo từng tool không chỉ có tên tool. Trong Host nhiều MCP Servers, cần giữ khóa:
+Per-tool tracking is not keyed by tool name alone. In a multi-Server Host, maintain explicit keys:
 
 ```text
 ToolKey = (configuredServerId, originalMcpToolName)
 ConnectionIdentity = (configuredServerId, connectionEpoch)
 ```
 
-Một Server có thể thay đổi tool list, schema hoặc phiên kết nối. Khi Client nhận `notifications/tools/list_changed` trong phiên có công bố `listChanged`:
+A Server may update its tool list, schemas, or session connection. When the Client receives `notifications/tools/list_changed` in a session that advertised `listChanged`:
 
-1. Ghi metric/event refresh (nếu Host xử lý).
-2. Gọi lại `tools/list` với toàn bộ pagination.
-3. Validate kết quả và publish snapshot mới nguyên tử.
-4. Rebuild/adjust callbacks cho request mới sau khi kiểm tra policy.
-5. Ghi `catalogGeneration` vào trace/log nội bộ khi cần.
-6. Không cho callbacks của epoch cũ vượt qua execution gate.
+1. Record a refresh metric/event (when the Host handles it).
+2. Re-fetch `tools/list` across all paginated pages.
+3. Validate results and atomically publish the new snapshot.
+4. Rebuild/adjust callbacks for subsequent requests after policy checks.
+5. Record `catalogGeneration` in internal traces/logs when needed.
+6. Prevent stale-epoch callbacks from passing the execution gate.
 
-**Không dùng `list_changed` để suy ra Server đã thương lượng lại capabilities**; phiên bản giao thức/capabilities thuộc handshake. Nếu Server reconnect/reinitialize, ghi `connection_epoch` mới trong telemetry **tracing/logs**, nhưng không tạo một metric label epoch tăng vô hạn.
+**Do not infer from `list_changed` that the Server renegotiated capabilities**; protocol versions and capabilities belong to the handshake. If the Server reconnects or reinitializes, log the new `connection_epoch` in **traces/logs**, never as an unbounded incrementing Prometheus label.
 
-### 18.1. Các metric bổ trợ cho lifecycle
+### 18.1. Supporting Lifecycle Metrics
 
-| Metric | Tại sao có ích? |
+| Metric | Why It Helps |
 | --- | --- |
-| `app.mcp.client.connections.ready` | Biết Server nào đang khả dụng. |
-| `app.mcp.client.reconnects` | Nhận diện flapping connection. |
-| `app.mcp.catalog.refresh.failures` | Danh mục có lỗi khi refresh/phân trang. |
-| `app.mcp.catalog.tools.count` | Số tools đã publish theo từng Server. |
-| `app.mcp.tool.policy.decisions` | Biết model/Host thường bị chặn công cụ nào. |
-| `app.mcp.tool.schema.violations` | Phát hiện contract drift sau deploy. |
+| `app.mcp.client.connections.ready` | Shows which Servers are currently available. |
+| `app.mcp.client.reconnects` | Detects flapping connections. |
+| `app.mcp.catalog.refresh.failures` | Surfaces catalog refresh or pagination errors. |
+| `app.mcp.catalog.tools.count` | Tracks published tool count per Server. |
+| `app.mcp.tool.policy.decisions` | Reveals which tools the Host/model tries and gets blocked on. |
+| `app.mcp.tool.schema.violations` | Catches contract drift after deployments. |
 
-Chỉ dùng số phiên/epoch làm **giá trị event log/trace** hoặc metric aggregate theo Server, không gắn epoch vào nhãn Prometheus nếu nó không bị giới hạn.
+Keep session/epoch numbers in **log/trace fields** or Server-level aggregate metrics; never attach an unbounded epoch as a Prometheus label.
 
-### 18.2. Nhiều Server và trùng tên tool
+### 18.2. Multiple Servers with Colliding Tool Names
 
-`orders-prod/search` và `catalog-external/search` là **hai tool khác nhau**. Nếu chỉ dùng label `tool="search"` và bỏ `server_id`, một Server có lỗi cao có thể bị che bởi Server còn lại. Trên dashboard, nên lọc/nhóm theo cả hai và thêm transport/environment khi cần.
+`orders-prod/search` and `catalog-external/search` are **two completely different tools**. If dashboards group only by `tool="search"` without `server_id`, one healthy Server can mask a failing one. Group and filter by both, adding transport/environment where useful.
 
-Không lấy `serverInfo.name` tự công bố để quyết định một Server có đặc quyền nội bộ; đó là metadata, không phải identity bảo mật.
+Never use a self-reported `serverInfo.name` to decide whether a Server has internal privileges; that is metadata, not a security identity.
 
-## 19. Load test và tìm nút thắt hiệu năng
+## 19. Load Testing and Identifying Bottlenecks
 
-Metric chỉ phát huy giá trị khi được dùng để quyết định tối ưu thật, không phải chạy theo một con số p95 mà không biết nguyên nhân.
+Metrics only pay off when they drive real optimization decisions, not blind chasing of a p95 number without understanding root cause.
 
-### 19.1. Ba kiểu tải cần thử
+### 19.1. Three Load Profiles to Test
 
-| Kiểu tải | Mục tiêu | Quan sát |
+| Load Profile | Goal | What to Watch |
 | --- | --- | --- |
-| **Steady state** | Lưu lượng tương đối ổn định. | Baseline throughput, p50/p95, error/timeout rate. |
-| **Burst traffic** | Tăng đột ngột số tool calls. | Queue wait, inflight, pool saturation, load shedding. |
-| **Fault/degradation** | Downstream tăng độ trễ hoặc lỗi. | Retry amplification, timeout classification, circuit breaker và recovery. |
+| **Steady state** | Relatively stable traffic. | Baseline throughput, p50/p95, error/timeout rates. |
+| **Burst traffic** | Sudden spike in tool calls. | Queue wait, in-flight counts, pool saturation, load shedding. |
+| **Fault/degradation** | Downstream latency or errors spike. | Retry amplification, timeout classification, circuit breakers, recovery. |
 
-Với Server dùng STDIO, số process, mức CPU/RAM và giới hạn concurrent requests có thể khác HTTP Server chạy tập trung. Không giả định mọi transport có cùng throughput hay cùng overhead.
+For STDIO Servers, process counts, CPU/RAM usage, and concurrent request limits behave very differently from centralized HTTP Servers. Never assume all transports share the same throughput or overhead profile.
 
-### 19.2. Một quy trình đo và tối ưu
+### 19.2. Measurement and Optimization Loop
 
-1. **Đặt baseline**: số calls/s, p50/p95/p99, success/timeout rate theo tool.
-2. **Tái hiện tải**: lượng requests/tenants phù hợp môi trường test, không dùng credential sản xuất hoặc dữ liệu nhạy cảm.
-3. **Đọc trace**: xác định chặng chậm nhất, phân biệt model/provider, callback queue, transport và downstream.
-4. **Tối ưu đúng tầng**: ví dụ giảm query DB, thêm index, giới hạn retry, điều chỉnh pool, cache an toàn, giảm số tool calls không cần thiết.
-5. **Chạy lại cùng workload**: so throughput, p95, lỗi, CPU/memory và tỷ lệ timeout.
-6. **Kiểm tra hậu quả**: cải thiện p95 nhưng tăng lỗi hoặc giảm tính nhất quán dữ liệu không phải tối ưu thành công.
+1. **Establish a baseline**: calls/s, p50/p95/p99, success/timeout rates per tool.
+2. **Reproduce load**: test-appropriate request/tenant volume without production credentials or sensitive data.
+3. **Inspect traces**: pinpoint the slowest segment across model/provider, callback queue, transport, and downstream.
+4. **Optimize the right layer**: reduce DB queries, add indexes, cap retries, tune pools, cache safely, or eliminate redundant tool calls.
+5. **Re-run the identical workload**: compare throughput, p95, errors, CPU/memory, and timeout rates.
+6. **Check side effects**: lowering p95 while raising error rates or hurting data consistency is not a successful optimization.
 
-### 19.3. Đừng tối ưu sai bằng cách giảm timeout quá mức
+### 19.3. Do Not Cheat Latency by Shrinking Timeouts Too Far
 
-Nếu `shipping.quote` p95 là 1,8 giây, đặt MCP Client timeout 500 ms có thể làm dashboard “response time” thấp hơn nhưng timeout rate tăng mạnh; đây là **cắt ngắn công việc**, không phải cải thiện hiệu năng.
+If `shipping.quote` has p95 = 1.8 seconds, setting the MCP Client timeout to 500 ms can make a success-only “response time” dashboard look faster while spiking the timeout rate; that is **truncating work**, not improving performance.
 
-Tối ưu hợp lệ nên cải thiện **tốc độ và tỷ lệ hoàn tất có ích**. Cần xem p95 **đi cùng success/error rate** và định nghĩa timeout. Nếu latency chỉ đo trên success mà bỏ timeout, dashboard có thể đưa ra kết luận sai.
+Valid optimization improves **both speed and useful completion rate**. Always evaluate p95 **alongside success/error rates** and timeout definitions. Measuring latency solely on successes misleads dashboards.
 
-### 19.4. Công cụ đọc và công cụ ghi có chính sách khác
+### 19.4. Read Tools and Write Tools Have Different Policies
 
-Một tool đọc như `catalog.search` có thể retry có giới hạn khi lỗi transient và còn deadline. Một tool ghi như `payments.refund` không được tự retry chỉ vì Client timeout. Với tool ghi, KPI quan trọng gồm:
+A read tool like `catalog.search` may tolerate bounded retries on transient errors while budget remains. A write tool like `payments.refund` must never automatically retry just because the Client timed out. Key KPIs for write tools include:
 
-- tỷ lệ outcome `unknown`;
-- thời gian reconciliation;
-- số lần idempotency dedupe;
-- số lỗi quyền/approval;
-- số side effect trùng (mục tiêu thường là 0);
-- p95 completion xác thực, không chỉ client timeout.
+- `unknown` outcome rate;
+- reconciliation duration;
+- idempotency deduplication hits;
+- permission/approval failures;
+- duplicate side effects (target is usually 0);
+- verified completion p95, not just client timeout duration.
 
-Đừng hy sinh tính đúng đắn giao dịch để tối ưu độ trễ tổng hợp.
+Never sacrifice transaction correctness to optimize aggregate latency.
 
-## 20. Ma trận kiểm thử metrics, tracing và timeout theo tool
+## 20. Per-Tool Metrics, Tracing, and Timeout Test Matrix
 
-Kiểm thử observability không cần phụ thuộc vào model tạo ngôn ngữ tự nhiên. Có thể dùng **fake MCP Client/Server**, scripted tool results, clock giả, `SimpleMeterRegistry` và spy ghi số lần gọi thật. Sau đó bổ sung integration test trên STDIO/Streamable HTTP để kiểm tra exporter và tracing.
+Observability tests do not need a live natural-language model. Use **fake MCP Clients/Servers**, scripted tool results, a fake clock, `SimpleMeterRegistry`, and call-counting spies. Then add STDIO/Streamable HTTP integration tests to verify exporters and trace propagation.
 
-| Mã | Tình huống | Chỉ số và assertion phải đúng |
+| ID | Scenario | Required Metrics and Assertions |
 | --- | --- | --- |
-| MET-01 | Một `tools/call` thành công. | Started +1, completed `success` +1, Timer count +1. |
-| MET-02 | Hai lần gọi tool khác nhau. | Phân tách `server_id`/`tool`, không gộp sai. |
-| MET-03 | Một logical call, hai MCP attempts do retry. | Logical calls +1, attempts started +2, mỗi attempt có outcome riêng. |
-| MET-04 | Server retry downstream ba lần. | Downstream attempts +3; MCP Client attempt không tự tăng thành +3. |
-| MET-05 | `CallToolResult.isError=true`. | `tool_error` +1, không ghi `success`. |
-| MET-06 | JSON-RPC `error`. | `rpc_error` +1, không ghi `tool_error` nếu không có CallToolResult. |
-| MET-07 | STDIO process EOF khi chờ. | `transport_error` +1, Timer count +1. |
-| MET-08 | HTTP session lỗi. | `transport_error` hoặc nhóm lỗi phù hợp; không giả business success. |
-| MET-09 | MCP Client deadline hết. | `timeout` +1, Timer record xấp xỉ thời gian chờ thật. |
-| MET-10 | Shipping API timeout nhưng Server trả lỗi tool đúng hạn. | Server downstream timeout +1; Client chỉ `tool_error` +1. |
-| MET-11 | Model lượt đầu timeout chưa gọi tool. | Model timeout metric tăng; MCP tool attempts không tăng. |
-| MET-12 | Model lượt cuối timeout sau tool thành công. | Tool `success` giữ nguyên; model timeout ghi riêng, không gọi lại tool ghi. |
-| MET-13 | Tool bị policy chặn trước MCP. | Policy deny +1; MCP attempt started/completed không tăng. |
-| MET-14 | Input/schema lỗi trước MCP call. | Validation metric tăng; không có MCP attempt nếu Host đã chặn. |
-| MET-15 | Tool Server handler lỗi validation sau MCP call. | Client đo đúng RPC hoặc tool error theo surface thực tế. |
-| MET-16 | Một attempt ném exception bất ngờ. | Completed `unknown` +1, Timer count +1, không làm mất exception. |
-| MET-17 | Host gửi cancellation. | Ghi cancel requested, không tự khẳng định backend rollback. |
-| MET-18 | Response tới muộn sau Client timeout. | Không tạo completed success lần hai; late response metric tăng nếu quan sát được. |
-| MET-19 | Late response không còn quan sát được vì transport đóng. | Không suy ra backend chưa chạy chỉ vì late response count = 0. |
-| MET-20 | Tool ghi timeout sau khi đã commit. | Trạng thái UNKNOWN/reconcile; không retry mù, audit ghi đúng. |
-| MET-21 | Hai Server cùng công bố `search`. | Metrics phân biệt theo `configuredServerId`. |
-| MET-22 | Server ngoài công bố tool name mới liên tục. | Không tạo label vô hạn; nhóm `other` hoặc chặn theo registry. |
-| MET-23 | User A/B cùng Host. | Không dùng user ID/order ID làm metric tag; không lộ nội dung trace. |
-| MET-24 | Host reconnect sau Server restart. | Metrics theo Server/tool tiếp tục; connection epoch không làm nổ labels. |
-| MET-25 | `tools/list_changed` khi refresh. | Catalog refresh metrics tách với tool execution attempts. |
-| MET-26 | Callback cũ bị gọi sau connection CLOSED. | Execution gate chặn; không có MCP attempt thực sự. |
-| MET-27 | Tool nhanh nhưng queue lâu. | Callback duration cao, Server handler duration thấp; trace hiện queue span. |
-| MET-28 | Histogram có 100 samples. | Tổng count đúng; p95 được tính từ buckets khi exporter hỗ trợ. |
-| MET-29 | Histogram chưa bật buckets. | Dashboard p95 không hiển thị số giả; cảnh báo thiếu series. |
-| MET-30 | Lưu lượng thấp chỉ một lỗi. | Alert dùng min-volume/window phù hợp, không bắn cảnh báo tùy tiện. |
-| MET-31 | Pod restart làm counter reset. | `rate`/`increase` dùng counter semantics; không trừ raw counters theo hai thời điểm. |
-| MET-32 | Deployment có vùng dev/staging/prod. | Query production không vô tình tổng hợp test environment. |
-| MET-33 | Trace sampling 10%. | Metrics vẫn đếm mọi attempt; không suy total requests từ raw spans. |
-| MET-34 | Prometheus scrape không thành công. | Test phân biệt không có dữ liệu với metric value 0. |
-| MET-35 | Endpoint `/actuator/prometheus` mở ra Internet. | Security test chặn truy cập trái phép, chỉ scraper có quyền đọc. |
-| MET-36 | Backend trả data nhạy cảm trong exception text. | Redaction/log policy chặn secret trong metrics, logs và traces. |
-| MET-37 | Caller bị thu hồi quyền giữa hai lượt. | Metrics policy phản ánh deny hiện tại, không có tool ghi ngoài quyền. |
-| MET-38 | Nhiều tool attempts song song. | Inflight gauge tăng/giảm đúng, không âm hoặc bị rò sau timeout. |
-| MET-39 | Test lỗi khi serialize structured output. | Không ghi success khi contract validation chưa đạt. |
-| MET-40 | Tool output chứa prompt injection. | Không biến dữ liệu bên ngoài thành metric label hoặc chính sách thực thi. |
+| MET-01 | One successful `tools/call`. | Started +1, completed `success` +1, Timer count +1. |
+| MET-02 | Calls to two distinct tools. | Separated by `server_id`/`tool`, never merged. |
+| MET-03 | One logical call, two MCP attempts via retry. | Logical calls +1, attempts started +2, each attempt gets its own outcome. |
+| MET-04 | Server retries downstream three times. | Downstream attempts +3; MCP Client attempt does not become +3. |
+| MET-05 | `CallToolResult.isError=true`. | `tool_error` +1, never `success`. |
+| MET-06 | JSON-RPC `error`. | `rpc_error` +1, not `tool_error` when no `CallToolResult` exists. |
+| MET-07 | STDIO process EOF while waiting. | `transport_error` +1, Timer count +1. |
+| MET-08 | HTTP session failure. | `transport_error` or appropriate class; never fake business success. |
+| MET-09 | MCP Client deadline expires. | `timeout` +1, Timer records roughly the actual wait time. |
+| MET-10 | Shipping API times out, Server returns tool error in time. | Server downstream timeout +1; Client records only `tool_error` +1. |
+| MET-11 | First model turn times out before calling tools. | Model timeout metric increments; MCP tool attempts stay unchanged. |
+| MET-12 | Final model turn times out after tool succeeds. | Tool `success` remains intact; model timeout recorded separately without re-invoking write tools. |
+| MET-13 | Tool blocked by policy before MCP. | Policy deny +1; MCP attempt started/completed stay unchanged. |
+| MET-14 | Input/schema fails before MCP call. | Validation metric increments; zero MCP attempts if Host blocked it. |
+| MET-15 | Server tool handler fails validation after MCP call. | Client records RPC or tool error matching the actual surface. |
+| MET-16 | Attempt throws an unexpected exception. | Completed `unknown` +1, Timer count +1, exception preserved. |
+| MET-17 | Host sends cancellation. | Logs `cancellation_requested`; never assumes backend rolled back. |
+| MET-18 | Response arrives late after Client timeout. | Does not record a second `success`; `late_response` increments if observable. |
+| MET-19 | Late response unobservable because transport closed. | Never infer backend never ran just because `late_response == 0`. |
+| MET-20 | Write tool times out after committing. | Marked `UNKNOWN`/reconciled; no blind retry; audit accurate. |
+| MET-21 | Two Servers expose `search`. | Metrics separated by `configuredServerId`. |
+| MET-22 | External Server advertises ever-changing tool names. | No unbounded labels; grouped as `other` or blocked by registry. |
+| MET-23 | Users A/B share one Host. | No user/order IDs in metric tags; no trace leakage. |
+| MET-24 | Host reconnects after Server restart. | Server/tool metrics continue; connection epoch does not explode labels. |
+| MET-25 | `tools/list_changed` triggers refresh. | Catalog refresh metrics stay separate from tool execution attempts. |
+| MET-26 | Stale callback invoked after connection `CLOSED`. | Execution gate blocks it; zero actual MCP attempts. |
+| MET-27 | Fast tool stuck in long queue. | High callback duration, low Server handler duration; trace shows queue span. |
+| MET-28 | Histogram has 100 samples. | Total count accurate; p95 derived from buckets when exporter supports it. |
+| MET-29 | Histogram buckets not enabled. | Dashboard p95 does not fabricate numbers; alerts warn on missing series. |
+| MET-30 | Low traffic with a single error. | Alert requires min volume/window instead of paging noisily. |
+| MET-31 | Pod restart resets counters. | `rate`/`increase` respect counter resets instead of subtracting raw counters across timestamps. |
+| MET-32 | Deployment spans dev/staging/prod. | Production queries never accidentally aggregate test environments. |
+| MET-33 | Trace sampling at 10%. | Metrics still count 100% of attempts; never estimate totals from raw spans. |
+| MET-34 | Prometheus scrape fails. | Tests distinguish missing data from metric value 0. |
+| MET-35 | `/actuator/prometheus` exposed to Internet. | Security test blocks unauthorized access; only permitted scrapers read it. |
+| MET-36 | Backend returns sensitive data inside exception text. | Redaction/log policy blocks secrets from metrics, logs, and traces. |
+| MET-37 | Caller loses permission between turns. | Policy metrics reflect current deny; no unauthorized write tools run. |
+| MET-38 | Concurrent tool attempts. | In-flight gauge increments/decrements accurately; never negative or leaked after timeout. |
+| MET-39 | Error serializing structured output. | Never marks `success` when contract validation fails. |
+| MET-40 | Tool output contains prompt injection. | External data never turns into metric labels or execution policy. |
 
-### 20.1. Test luồng retry ở đúng tầng
+### 20.1. Testing the Retry Flow at the Right Layer
 
 ```text
 given logicalInvocation = "shipping.quote"
@@ -1260,9 +1260,9 @@ and mcp_duration_timer_count == 2
 and model_final_result_uses_successful_second_attempt
 ```
 
-Test thực tế nên dùng **spy** để chứng minh hai `tools/call` đã thực sự được gửi, không chỉ thấy count +2 từ một bug tăng counter.
+Real tests should use a **spy** to verify two `tools/call` requests were actually dispatched, rather than merely seeing +2 from a counter bug.
 
-### 20.2. Test timeout + late response không đếm hai lần
+### 20.2. Testing Timeout + Late Response Without Double Counting
 
 ```text
 given MCP Client attempt id=41 and client timeout at t=10s
@@ -1281,172 +1281,172 @@ and late_response_event_count increases by 1
 and business reconciliation is performed if action had side effects
 ```
 
-Điểm đo lifecycle phải cho phép xác định **một attempt đã terminal**. Nếu SDK đã hủy pending response và không bao giờ đưa late result lên Host, integration test vẫn phải xác minh **không có double counting** tại Client; Server có thể có số liệu riêng về handler hoàn thành.
+Lifecycle tracking must recognize that **an attempt is already terminal**. Even if the SDK discards pending responses and never surfaces late results to the Host, integration tests must still verify **no double counting** on the Client; the Server can keep its own metrics on handler completions.
 
-### 20.3. Test histogram và Prometheus exporter thật
+### 20.3. Testing Histograms and a Real Prometheus Exporter
 
-`SimpleMeterRegistry` không tạo ra cùng kết quả export như Prometheus registry. Để kiểm tra p95 dashboard, nên có integration test:
+`SimpleMeterRegistry` does not emit the same export format as a Prometheus registry. To validate a p95 dashboard, write an integration test:
 
-1. Khởi tạo Spring Boot test context với Prometheus registry.
-2. Gọi vài MCP attempts giả có latency được kiểm soát.
-3. Scrape endpoint trong môi trường test có quyền truy cập.
-4. Kiểm tra series và labels thực tế: `_count`, `_sum` và các `_bucket` khi histogram được bật.
-5. Kiểm tra PromQL/dashboard có đúng tên metric/label sau conversion.
-6. Xác minh không xuất hiện `orderId`, `userId`, raw arguments hoặc tokens.
+1. Boot a Spring Boot test context with a Prometheus registry.
+2. Invoke several fake MCP attempts with controlled latencies.
+3. Scrape the endpoint in an authorized test environment.
+4. Inspect actual series and labels: `_count`, `_sum`, and `_bucket` series when histograms are enabled.
+5. Verify PromQL/dashboard queries against post-conversion metric and label names.
+6. Assert that no `orderId`, `userId`, raw arguments, or tokens appear.
 
-Không nên assert p95 chính xác bằng một phép tính tùy ý trên mẫu cực nhỏ: histogram p95 là **ước lượng từ buckets**, và time-series scrape/rate có tính chất cửa sổ.
+Never assert exact p95 via ad-hoc formulas on tiny samples: histogram p95 is **interpolated from buckets**, and `rate()` over time series follows window semantics.
 
-## 21. Kịch bản vận hành: theo dõi một đợt chậm và xác định nguyên nhân
+## 21. Operational Scenario: Investigating a Slowdown and Finding Root Cause
 
-Giả sử dashboard báo `shipping-prod / shipping.quote`:
+Suppose the dashboard reports for `shipping-prod / shipping.quote`:
 
-| Chỉ số | Trước deploy | Sau deploy |
+| Metric | Before Deploy | After Deploy |
 | --- | ---: | ---: |
-| MCP calls/giây | 20 | 20 |
+| MCP calls/sec | 20 | 20 |
 | p50 Client latency | 170 ms | 180 ms |
-| p95 Client latency | 800 ms | 3,5 s |
-| Timeout rate | 0,1% | 4,2% |
-| Tool error rate | 0,8% | 1,0% |
-| Retry amplification | 1,04 | 1,60 |
-| Downstream Shipping API p95 | 500 ms | 3,1 s |
+| p95 Client latency | 800 ms | 3.5 s |
+| Timeout rate | 0.1% | 4.2% |
+| Tool error rate | 0.8% | 1.0% |
+| Retry amplification | 1.04 | 1.60 |
+| Downstream Shipping API p95 | 500 ms | 3.1 s |
 | MCP Server queue p95 | 30 ms | 60 ms |
 
-Những số này là **dữ liệu minh họa**. Chúng gợi ý Shipping API chậm làm tăng timeout và retry; không chứng minh nguyên nhân tuyệt đối khi chưa xem traces/changes.
+These numbers are **illustrative data**. They suggest Shipping API slowness drove timeouts and retries up, though you still verify root cause using traces and change logs.
 
-### 21.1. Quy trình điều tra theo bằng chứng
+### 21.1. Evidence-Driven Investigation Workflow
 
-1. **Xác định phạm vi:** chỉ `shipping.quote` chậm hay mọi tools trên Server?
-2. **Kiểm tra thời điểm:** thay đổi có trùng lúc deploy, config timeout/retry, hoặc sự cố downstream?
-3. **So Client với Server:** nếu cả hai p95 tăng tương tự, nhiều khả năng nằm trong handler/downstream; nếu chỉ Client tăng, xét transport/queue/network.
-4. **Truy trace một số requests chậm:** xem thời gian model, callback wait, Server handler, Shipping API, retry.
-5. **Kiểm tra số attempts:** retry amplification tăng có khiến Shipping API quá tải hơn không?
-6. **Soạn hành động giảm tải:** giới hạn retry/concurrency, bật circuit breaker, thay timeout hợp lý hoặc rollback release nếu cần.
-7. **Kiểm chứng lại:** xem p95, timeout rate, error rate và completed business requests cùng cải thiện hay không.
+1. **Determine scope:** is only `shipping.quote` slow, or every tool on that Server?
+2. **Check timing:** did degradation coincide with a deployment, timeout/retry config change, or downstream incident?
+3. **Compare Client vs. Server:** if both p95s rose similarly, the cause likely lies in the handler/downstream; if only Client rose, check transport, queues, or network.
+4. **Inspect slow traces:** examine model time, callback wait, Server handler, Shipping API, and retries.
+5. **Check retry volume:** is rising retry amplification overloading the Shipping API further?
+6. **Mitigate safely:** cap retries/concurrency, trip circuit breakers, tune reasonable timeouts, or roll back if needed.
+7. **Verify recovery:** confirm p95, timeout rate, error rate, and completed business requests all improve together.
 
-### 21.2. Ba kết luận sai cần tránh
+### 21.2. Three Wrong Conclusions to Avoid
 
-- **“p50 không đổi, hệ thống vẫn ổn.”** p95 và timeout tăng có thể làm nhiều người dùng đợi lâu.
-- **“Giảm Client timeout sẽ sửa p95.”** Cắt request sớm có thể tăng tỷ lệ thất bại.
-- **“Nhiều tool errors tức là model chọn sai công cụ.”** Có thể backend timeout hoặc Server trả lỗi nghiệp vụ; trace/response surface quyết định nguyên nhân.
+- **“p50 didn't move, so the system is fine.”** Rising p95 and timeouts still hurt many users.
+- **“Lowering the Client timeout will fix p95.”** Cutting requests short simply turns latency into failures.
+- **“High tool errors mean the model chose the wrong tool.”** Backend timeouts or business rejections may be the real cause; traces and error surfaces tell you which.
 
-### 21.3. Báo cáo sau sự cố
+### 21.3. Post-Incident Report
 
-Một báo cáo tốt nên có: thời gian bắt đầu/kết thúc, Server/tool bị ảnh hưởng, sample counts, biểu đồ p95/error/timeout trước–sau, root cause có bằng chứng, mitigation, ảnh hưởng nghiệp vụ, số giao dịch có outcome UNKNOWN và kế hoạch test ngăn tái phát.
+A solid report covers: start/end timestamps, affected Servers/tools, sample counts, before/after p95/error/timeout charts, evidence-backed root cause, mitigation, business impact, count of `UNKNOWN` transactions, and regression tests to prevent recurrence.
 
-Không chụp/công bố raw tool results chứa dữ liệu người dùng khi chia sẻ báo cáo incident.
+Never include screenshots or raw tool results containing user data when sharing incident reports.
 
-## 22. Bài tập thực hành và thảo luận
+## 22. Exercises and Discussion
 
-### Bài 1. Số lần gọi tăng do retry
+### Exercise 1. Call Counts Inflated by Retries
 
-Một yêu cầu người dùng làm model chọn `orders.lookup` một lần. MCP Client gọi hai attempts vì lần đầu timeout; Server nhận cả hai. `logical_calls=1`, `client_attempts=2`, `server_handlers=2`.
+A user request causes the model to select `orders.lookup` once. The MCP Client makes two attempts because the first timed out; the Server receives both. `logical_calls=1`, `client_attempts=2`, `server_handlers=2`.
 
-Hãy phân biệt ba bộ đếm. Đâu là số hợp lý để đo **nhu cầu nghiệp vụ**, đâu là số để đo **lưu lượng tải lên MCP Server**?
+Distinguish all three counters. Which measures **business demand**, and which measures **load hitting the MCP Server**?
 
-### Bài 2. Tính error rate và timeout rate
+### Exercise 2. Computing Error Rate and Timeout Rate
 
-Trong một cửa sổ 10 phút của `catalog.search` có: 400 success, 20 tool errors, 5 RPC errors, 10 transport errors, 15 timeouts, 30 cancelled và 20 unknown. Hãy tính error rate và timeout rate theo quy tắc bài này (mọi terminal outcome nằm trong mẫu số; cancelled/unknown không nằm trong tử số lỗi).
+Over a 10-minute window, `catalog.search` records: 400 successes, 20 tool errors, 5 RPC errors, 10 transport errors, 15 timeouts, 30 cancelled, and 20 unknown. Compute the error rate and timeout rate using this lesson's rules (all terminal outcomes in the denominator; cancelled/unknown excluded from the error numerator).
 
-**Gợi ý:** tổng completed = 500; lỗi tính vào tử số = 50; error rate = 10%; timeout rate = 3%.
+**Hint:** total completed = 500; errors in numerator = 50; error rate = 10%; timeout rate = 3%.
 
-### Bài 3. Downstream timeout nhưng Client không timeout
+### Exercise 3. Downstream Timeout Without Client Timeout
 
-Shipping API hết hạn, Server trả `CallToolResult.isError=true` trước deadline Client. Team tăng `client_timeout_count` và `tool_error_count` cùng lúc cho một attempt.
+The Shipping API times out, and the Server returns `CallToolResult.isError=true` before the Client's deadline expires. The team increments both `client_timeout_count` and `tool_error_count` for that single attempt.
 
-Hãy chỉ ra lỗi đếm đôi. Cần đo downstream timeout và Client outcome ở hai nơi như thế nào?
+Explain the double-counting error. How should downstream timeouts and Client outcomes be measured separately across the two boundaries?
 
-### Bài 4. p95 tổng cụm
+### Exercise 4. Cluster-Wide p95
 
-Ba pods có số lượng requests khác nhau; mỗi pod xuất một giá trị p95. Nhóm vận hành tính trung bình p95 của ba pods làm p95 toàn hệ thống.
+Three pods handle different request volumes, and each pod exports its own p95 value. The ops team averages the three p95 numbers as the system-wide p95.
 
-Vì sao không đúng? Hãy mô tả cách dùng histogram buckets để tính p95 toàn cụm bằng `histogram_quantile`.
+Why is that mathematically wrong? Describe how to use histogram buckets and `histogram_quantile` to compute cluster-wide p95.
 
-### Bài 5. Giảm timeout nhưng tỷ lệ lỗi tăng
+### Exercise 5. Lowering Timeouts Raises Failure Rate
 
-`orders.lookup` có p95 là 1,2 giây. Một developer giảm MCP Client timeout xuống 500 ms; sau đó dashboard p95 của các request hoàn tất nhanh giảm nhưng timeout rate tăng từ 0,2% lên 15%.
+`orders.lookup` has p95 = 1.2 seconds. A developer lowers the MCP Client timeout to 500 ms; afterwards, the p95 dashboard for fast completed requests drops, while timeout rate jumps from 0.2% to 15%.
 
-Có thể kết luận ứng dụng nhanh hơn và đáng tin hơn không? Cần so SLO nào?
+Can we conclude the application got faster and more reliable? Which SLOs must be compared?
 
-### Bài 6. Tool name động tạo cardinality
+### Exercise 6. Dynamic Tool Names Causing Cardinality Explosion
 
-MCP Server bên ngoài liên tục công bố `report_001`, `report_002`, ... mỗi lượt chạy, và Host đưa nguyên tool name thành Prometheus label.
+An external MCP Server continuously advertises `report_001`, `report_002`, ... on every run, and the Host puts the raw tool name directly into a Prometheus label.
 
-Điều gì xảy ra với time-series cardinality? Hãy xây giới hạn catalog/allowlist và chính sách `other` để không gây bùng nổ labels.
+What happens to time-series cardinality? Design a catalog/allowlist bound and an `other` policy to prevent label explosion.
 
-### Bài 7. Kết quả tới muộn sau timeout
+### Exercise 7. Late Result After Timeout
 
-Client chờ `payments.refund` 10 giây rồi timeout; Server trả success ở giây 12. Có nên sửa bộ đếm `timeout` thành `success` khi response muộn? Phân biệt metric Client terminal outcome với kết quả nghiệp vụ đã reconcile.
+The Client waits 10 seconds on `payments.refund` and times out; the Server returns success at second 12. Should we flip the `timeout` counter to `success` when the late response arrives? Distinguish the Client's terminal outcome metric from the reconciled business outcome.
 
-### Bài 8. Model cuối lỗi sau tool thành công
+### Exercise 8. Final Model Call Fails After Tool Succeeds
 
-`orders.cancel` thành công và backend đã commit. Sau đó provider model lỗi khi sinh câu trả lời. Host ghi toàn workflow là failure rồi retry cả `orders.cancel`.
+`orders.cancel` succeeds and commits on the backend. Then the model provider fails while generating the final answer. The Host logs the whole workflow as failed and retries `orders.cancel` as well.
 
-Hãy đề xuất cách trace span riêng, lưu outcome của tool, ngăn retry thao tác ghi và báo trạng thái chính xác.
+Propose separate trace spans, persisting the tool outcome, blocking blind retries of write actions, and reporting accurate status.
 
-### Bài 9. Log chứa dữ liệu cá nhân
+### Exercise 9. Personal Data in Metric Tags
 
-Một developer gắn `orderId`, `customerEmail` và raw `arguments` vào `Counter.tags(...)` để debug. Vì sao nguy hiểm cả về bảo mật lẫn hiệu năng? Những giá trị nào nên nằm trong metrics, những gì chỉ được phép trong logs có redaction?
+A developer puts `orderId`, `customerEmail`, and raw `arguments` into `Counter.tags(...)` for debugging. Why is this dangerous for both security and performance? Which values belong in metrics, and which belong only in redacted logs?
 
-### Bài 10. Hai Server cùng công bố `search`
+### Exercise 10. Two Servers Both Expose `search`
 
-Host có `orders-prod/search` và `knowledge-external/search`. Dashboard chỉ nhóm theo `tool="search"`. Server ngoài lỗi 90% nhưng tổng error rate của `search` chỉ 3%.
+The Host has `orders-prod/search` and `knowledge-external/search`. The dashboard groups only by `tool="search"`. The external Server fails 90% of the time, yet the combined error rate for `search` shows only 3%.
 
-Cần đổi key/grouping như thế nào để tìm đúng Server có lỗi? Vì sao `serverInfo.name` không nên là identity bảo mật?
+How should keys and grouping change to surface the failing Server? Why shouldn't `serverInfo.name` be used as a security identity?
 
-### Bài 11. Đếm policy denial
+### Exercise 11. Counting Policy Denials
 
-Host chặn `admin.exportAllOrders` vì người dùng không có quyền và không gửi `tools/call`. Có nên tăng `MCP attempts` không? Hãy thiết kế counter policy riêng và test không phát request thực tế.
+The Host blocks `admin.exportAllOrders` because the user lacks permission and never sends `tools/call`. Should `MCP attempts` increment? Design a separate policy counter and a test proving no actual request is sent.
 
-### Bài 12. Không có dữ liệu và số 0
+### Exercise 12. Missing Data vs. Zero
 
-Một dashboard sau deploy không thấy metric p95 của `shipping.quote`. SRE diễn giải “latency = 0 ms”. Những khả năng khác là gì: exporter không scrape, tool không được gọi, histogram không bật, tên metric đổi, hoặc lỗi datasource?
+After a deploy, a dashboard shows no p95 data for `shipping.quote`. An SRE reads it as “latency = 0 ms.” What are the alternative explanations: broken scrape, tool never called, histograms disabled, renamed metric, or datasource failure?
 
-### Bài 13. Truyền trace qua STDIO
+### Exercise 13. Tracing Across STDIO
 
-Host có OpenTelemetry spans nhưng MCP Server chạy STDIO không nhận trace context. Có thể khẳng định trace Server là child của Host không? Hãy nêu cơ chế tương quan được kiểm chứng và những gì không được thêm vào tool arguments.
+The Host has OpenTelemetry spans, but the STDIO MCP Server receives no trace context. Can we claim the Server trace is a child of the Host trace? State verified correlation mechanisms and what must never be added to tool arguments.
 
-### Bài 14. Load test sau thay đổi retry
+### Exercise 14. Load Test After a Retry Change
 
-Sau một đợt tối ưu, p95 `shipping.quote` giảm nhẹ nhưng retry amplification tăng từ 1,1 lên 2,2, downstream CPU đạt 95% và timeout tăng. Bạn có nên kết luận tối ưu thành công? Hãy đề xuất cách so throughput hữu ích, p95, error/timeout rate và tài nguyên.
+After an optimization pass, `shipping.quote` p95 drops slightly, yet retry amplification rises from 1.1 to 2.2, downstream CPU hits 95%, and timeouts increase. Should you declare the optimization a success? Explain how to compare useful throughput, p95, error/timeout rates, and resource saturation.
 
-### Bài 15. Thiết kế SLO riêng cho tool ghi
+### Exercise 15. Designing Write-Tool SLOs
 
-`payments.refund` có p95 Client latency 300 ms nhưng 1% attempts timeout ở trạng thái UNKNOWN và có 2 giao dịch bị gửi lặp. Hãy chọn SLI/SLO ưu tiên cao hơn p95, đưa ra cách dùng idempotency/reconciliation và kiểm thử chống giao dịch trùng.
+`payments.refund` has 300 ms Client p95 latency, yet 1% of attempts time out in `UNKNOWN` state and 2 duplicate transactions occurred. Pick SLIs/SLOs that take priority over p95, explain how idempotency/reconciliation fit in, and describe tests against duplicate execution.
 
-## 23. Checklist triển khai quan sát MCP trong Spring AI
+## 23. Checklist for MCP Observability in Spring AI
 
-Trước khi phát hành một ứng dụng Spring AI + MCP có monitoring, hãy xác minh:
+Before releasing a Spring AI + MCP application with monitoring, verify:
 
-- [ ] Đã ghi rõ **logical calls**, MCP Client attempts, Server executions và downstream attempts là các đơn vị đếm khác nhau.
-- [ ] Counters started/completed và inflight gauge có định nghĩa, phạm vi và lifecycle nhất quán.
-- [ ] Mỗi terminal MCP attempt ghi **đúng một** outcome; late response là sự kiện riêng.
-- [ ] `CallToolResult.isError`, JSON-RPC error, transport error, timeout và cancellation được phân loại riêng.
-- [ ] Thời gian đo callback, Client, Server, downstream và model **không bị gộp** thành một metric mơ hồ.
-- [ ] Timers ghi **cả lỗi/timeout**, không chỉ những request thành công.
-- [ ] Có histogram/SLO buckets phù hợp để tính p95/p99 trên nhiều instances.
-- [ ] Dashboard phân biệt **error rate, timeout rate, cancelled rate, unknown rate** theo định nghĩa rõ.
-- [ ] PromQL đã được kiểm tra với **tên metric thực tế** sau exporter mapping.
-- [ ] Có dashboard số calls, lỗi tuyệt đối, tỷ lệ lỗi, p95, inflight và retry amplification theo tool.
-- [ ] Labels chỉ dùng `configuredServerId`, tool đã duyệt, outcome enum và những trường hữu hạn.
-- [ ] Không dùng user/order/ticket/transaction/session IDs, token hoặc raw arguments làm metric tags.
-- [ ] Tracing được xác minh ở từng tầng; không mặc định Spring AI/MCP SDK tự propagate qua mọi transport.
-- [ ] Traces/logs có quyền xem, redaction, sampling và retention theo chính sách dữ liệu.
-- [ ] Endpoint Actuator/Prometheus **không công khai** cho người không được phép.
-- [ ] Policy denial được đo riêng và **không bị đếm là MCP attempt** nếu chưa gửi request.
-- [ ] Metrics phản ánh retries, timeouts và cancellation theo ranh giới đúng.
-- [ ] Có cảnh báo cho tool ghi có `UNKNOWN` outcome và reconciliation bị chậm.
-- [ ] Khi Server reconnect hoặc catalog đổi, tool names/labels không vượt giới hạn cardinality.
-- [ ] Có unit tests Micrometer, integration tests exporter và transport, fault-injection tests.
-- [ ] Load test đo đồng thời latency, error rate, timeout rate, throughput và backend saturation.
-- [ ] Spring AI, MCP Java SDK, Spring Boot/Micrometer version và transport mode được ghi rõ khi so sánh trước–sau.
-- [ ] Mọi thay đổi instrumentation có owner và định nghĩa dashboard/SLI để tránh metric đếm đôi.
+- [ ] **Logical calls**, MCP Client attempts, Server executions, and downstream attempts are explicitly separated as distinct counting units.
+- [ ] Started/completed counters and in-flight gauges have consistent definitions, scopes, and lifecycles.
+- [ ] Every terminal MCP attempt records **exactly one** outcome; late responses are tracked as separate events.
+- [ ] `CallToolResult.isError`, JSON-RPC errors, transport errors, timeouts, and cancellations are classified distinctly.
+- [ ] Callback, Client, Server, downstream, and model timings are **never collapsed** into one ambiguous metric.
+- [ ] Timers record **failures and timeouts too**, not only successful requests.
+- [ ] Appropriate histogram/SLO buckets exist to compute p95/p99 across multiple instances.
+- [ ] Dashboards clearly separate **error rate, timeout rate, cancelled rate, and unknown rate** with explicit definitions.
+- [ ] PromQL queries are verified against **actual exported metric names**.
+- [ ] Dashboards show per-tool calls, absolute errors, error rate, p95, in-flight calls, and retry amplification.
+- [ ] Labels use only `configuredServerId`, approved tool names, outcome enums, and other bounded values.
+- [ ] User/order/ticket/transaction/session IDs, tokens, and raw arguments are never used as metric tags.
+- [ ] Tracing is verified at every layer; never assume Spring AI/MCP SDK propagates automatically across every transport.
+- [ ] Traces and logs enforce access control, redaction, sampling, and retention per data policy.
+- [ ] Actuator/Prometheus endpoints are **never exposed** to unauthorized callers.
+- [ ] Policy denials are metered separately and **never counted as MCP attempts** when no request was sent.
+- [ ] Metrics reflect retries, timeouts, and cancellations at their exact boundaries.
+- [ ] Alerts exist for write tools hitting `UNKNOWN` outcomes and delayed reconciliation.
+- [ ] Server reconnects and catalog refreshes cannot push tool names/labels past cardinality limits.
+- [ ] Micrometer unit tests, exporter/transport integration tests, and fault-injection tests are in place.
+- [ ] Load tests measure latency, error rate, timeout rate, throughput, and backend saturation together.
+- [ ] Spring AI, MCP Java SDK, Spring Boot/Micrometer versions, and transport modes are recorded in before/after comparisons.
+- [ ] Every instrumentation change has an owner and clear dashboard/SLI definitions to prevent double counting.
 
-## 24. Tổng kết
+## 24. Summary
 
-**Theo dõi số lần gọi, độ trễ, tỷ lệ lỗi và timeout theo công cụ** trong Spring AI + MCP đòi hỏi hiểu đúng **một tool invocation có thể đi qua nhiều lớp và nhiều lần thử**. Hãy đo logical calls ở Host, MCP attempts ở Client, handler executions ở Server và downstream attempts tại backend; không dùng một counter thay cho tất cả.
+**Tracking per-tool call counts, latency, error rates, and timeouts** in Spring AI + MCP requires understanding that **one logical tool invocation can span multiple layers and multiple attempts**. Measure logical calls on the Host, MCP attempts on the Client, handler executions on the Server, and downstream attempts on the backend; never substitute one counter for all of them.
 
-Đối với mỗi MCP attempt, ghi **một outcome terminal** như `success`, `tool_error`, `rpc_error`, `transport_error` hoặc `timeout`. Định nghĩa error rate và timeout rate bằng tử số/mẫu số rõ ràng; ghi Timer cho cả những attempts thất bại; dùng histogram buckets để tính p95/p99 trên nhiều instances thay vì trung bình phân vị của từng pod.
+For every MCP attempt, record **one terminal outcome** such as `success`, `tool_error`, `rpc_error`, `transport_error`, or `timeout`. Define error rates and timeout rates with crisp numerators and denominators; record Timers for failed attempts as well; and use histogram buckets to compute cluster-wide p95/p99 instead of averaging per-pod percentiles.
 
-Spring Boot Actuator/Micrometer có thể hỗ trợ xuất metrics; tracing/logging giúp tìm chặng chậm và lỗi cụ thể. Nhưng cần **xác minh instrumentation của đúng Spring AI/MCP Java SDK và transport**, vì không phải mọi span hoặc trace context tự truyền qua STDIO/HTTP. PromQL và dashboard cũng phải được xác minh bằng metric names thực tế sau export.
+Spring Boot Actuator and Micrometer handle metric emission well, while tracing and logging pinpoint slow segments and specific errors. Always **verify instrumentation for your exact Spring AI/MCP Java SDK release and transport**, because spans and trace contexts do not automatically propagate across every STDIO or HTTP boundary. Verify PromQL queries and dashboards against actual exported metric names too.
 
-Cuối cùng, metrics không chỉ là công cụ tối ưu hiệu năng mà còn phục vụ **độ tin cậy và an toàn**: phân biệt timeout Client với trạng thái nghiệp vụ, không retry mù tool ghi, đo late results/reconciliation, kiểm soát cardinality, không làm lộ dữ liệu qua labels/logs và kiểm thử chống double counting. Một hệ thống được quan sát tốt không chỉ biết **tool nào chậm hoặc lỗi**, mà còn biết **chậm ở đâu, có bao nhiêu lần gọi thật, tác động tới người dùng thế nào và cần sửa lớp nào**.
+Ultimately, metrics are not only for performance tuning—they also protect **reliability and safety**: distinguish Client timeouts from backend business state, never blindly retry write tools, track late results and reconciliation, control cardinality, keep sensitive data out of labels and logs, and test against double counting. A well-observed system knows not just **which tool is slow or failing**, but **where it is slow, how many real calls occurred, how users are affected, and which layer needs fixing**.

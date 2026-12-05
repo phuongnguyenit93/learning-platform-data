@@ -1,129 +1,129 @@
-# Thứ tự advisor và thành phần nằm trong hoặc ngoài vòng lặp
+# Advisor Order and Components Inside vs. Outside the Loop
 
-Khi dùng tool calling với `ChatClient`, một yêu cầu của người dùng có thể tạo ra nhiều lượt gọi mô hình: mô hình yêu cầu công cụ, ứng dụng thực thi công cụ, kết quả được gửi lại mô hình, rồi mô hình tiếp tục cho đến khi tạo câu trả lời cuối cùng. Trong Spring AI 2.0 trở đi, `ToolCallingAdvisor` quản lý chu trình này ngay trong advisor chain. Vì vậy, thứ tự advisor quyết định advisor nào chạy một lần cho toàn bộ request và advisor nào chạy lại ở từng lượt của vòng tool calling.
+When using tool calling with `ChatClient`, a single user request can produce multiple model invocation turns: the model requests a tool, the application executes the tool, the result is sent back to the model, and the model continues until it generates a final answer. From Spring AI 2.0 onward, `ToolCallingAdvisor` manages this cycle directly within the advisor chain. Therefore, advisor order determines which advisors run once for the entire request and which run again on each iteration of the tool-calling loop.
 
-Để đặt advisor đúng vị trí, cần hiểu `ToolCallingAdvisor` là ranh giới của vòng lặp. Advisor có order nhỏ hơn ranh giới chạy ở bên ngoài; advisor có order lớn hơn được đặt phía sau ranh giới và chạy trong mỗi iteration. Sự khác biệt này ảnh hưởng trực tiếp đến cách nạp/lưu memory, thực hiện RAG, ghi log, đo metric và bổ sung prompt.
+To position advisors properly, think of `ToolCallingAdvisor` as the loop boundary. Advisors with a lower order than the boundary run outside; advisors with a higher order sit after the boundary and run on every iteration. This distinction directly affects how memory is loaded/saved, how RAG executes, and how logging, metrics, and prompt augmentation behave.
 
-## Trước tiên cần phân biệt Spring AI 1.x và 2.0+
+## First, Distinguish Spring AI 1.x and 2.0+
 
-Kiến trúc tool calling thay đổi đáng kể giữa hai dòng phiên bản. Không thể áp dụng cùng một cách diễn giải advisor order cho cả hai.
+The tool-calling architecture changed substantially between these two release lines. You cannot apply the same advisor-order interpretation to both.
 
-| Phiên bản | Vòng tool calling nằm ở đâu? | Advisor có thể chạy giữa các lượt tool call không? |
+| Version | Where does the tool-calling loop live? | Can advisors run between tool-call iterations? |
 | --- | --- | --- |
-| Spring AI 1.0.x | Bên trong từng implementation của `ChatModel`, sử dụng `ToolCallingManager` | Không. Advisor chain của `ChatClient` bao quanh một lần gọi `ChatModel`; các lượt gọi mô hình nội bộ diễn ra bên trong lần gọi đó. |
-| Spring AI 2.0 trở đi | Trong advisor chain, do `ToolCallingAdvisor` quản lý | Có. Advisor nằm sau `ToolCallingAdvisor` được gọi lại khi advisor này lặp qua các lượt. |
+| Spring AI 1.0.x | Inside each `ChatModel` implementation, using `ToolCallingManager` | No. `ChatClient`'s advisor chain wraps a single `ChatModel` call; internal model calls occur inside that call. |
+| Spring AI 2.0 onward | In the advisor chain, managed by `ToolCallingAdvisor` | Yes. Advisors positioned after `ToolCallingAdvisor` are invoked again as it loops across iterations. |
 
-Ở Spring AI 1.x, `ChatModel` tự kiểm tra phản hồi có tool call, nhờ `ToolCallingManager` thực thi callback, thêm kết quả vào lịch sử và gọi mô hình tiếp. Advisor của `ChatClient` chỉ thấy request trước khi đi vào `ChatModel` và response sau khi toàn bộ vòng nội bộ kết thúc. Nếu cần quan sát từng lượt trong 1.x, phải dùng user-controlled tool execution hoặc một cơ chế điều phối riêng.
+In Spring AI 1.x, `ChatModel` checked responses for tool calls itself, asked `ToolCallingManager` to run callbacks, appended results to history, and called the model again. `ChatClient` advisors saw only the request entering `ChatModel` and the response after the entire internal loop finished. Observing individual turns in 1.x required user-controlled tool execution or a custom orchestrator.
 
-Từ Spring AI 2.0, `ToolCallingAdvisor` đưa vòng lặp vào advisor chain. `ChatClient` tự đăng ký advisor này khi có công cụ, trừ khi ứng dụng tắt auto-registration. Khi gọi `ChatModel` trực tiếp ở kiến trúc mới, model trả về phản hồi thô có thể chứa tool call; caller phải tự thực thi công cụ và gọi model tiếp, hoặc dùng `ChatClient` để có vòng lặp tự động.
+Starting in Spring AI 2.0, `ToolCallingAdvisor` brings the loop into the advisor chain. `ChatClient` auto-registers this advisor when tools are present, unless the application disables auto-registration. When calling `ChatModel` directly in the new architecture, the model returns a raw response that may contain tool calls; the caller must execute tools and invoke the model again manually, or use `ChatClient` for the automatic loop.
 
-Phần còn lại tập trung vào mô hình `ToolCallingAdvisor` của Spring AI 2.0+. Khi bảo trì dự án Spring AI 1.x, hãy dùng phần so sánh trên để hiểu vì sao advisor order không thể đặt một advisor vào giữa các lượt gọi nội bộ của `ChatModel`.
+The remainder focuses on Spring AI 2.0+'s `ToolCallingAdvisor` model. When maintaining a Spring AI 1.x project, use the comparison above to understand why advisor order cannot place an advisor between internal `ChatModel` calls.
 
-## Vòng lặp do ToolCallingAdvisor quản lý
+## The Loop Managed by ToolCallingAdvisor
 
-`ToolCallingAdvisor` là một recursive advisor. Nó gọi phần advisor chain nằm phía sau nó, kiểm tra phản hồi của mô hình, thực thi tool call nếu có và gọi lại phần chain phía sau với lịch sử đã cập nhật. Chu trình dừng khi phản hồi không còn tool call đủ điều kiện thực thi, hoặc khi có điều kiện kết thúc như công cụ `returnDirect`.
+`ToolCallingAdvisor` is a recursive advisor. It invokes the portion of the advisor chain positioned after it, inspects the model response, executes any tool calls, and re-invokes that downstream sub-chain with the updated history. The cycle ends when the response no longer has eligible tool calls, or when a termination condition such as a `returnDirect` tool applies.
 
-Một vòng điển hình:
+A typical cycle:
 
-1. `ChatClient` tạo request và bắt đầu advisor chain.
-2. Các advisor bên ngoài chuẩn bị request, chẳng hạn nạp memory hoặc kiểm tra metadata.
-3. `ToolCallingAdvisor` bắt đầu vòng lặp và gọi các advisor nằm phía sau nó.
-4. Advisor cuối cùng của framework gửi prompt đến `ChatModel`.
-5. Nếu mô hình trả về tool call, `ToolCallingAdvisor` chuyển yêu cầu cho `ToolCallingManager`.
-6. `ToolCallingManager` phân giải `ToolCallback`, thực thi callback và thu thập kết quả.
-7. `ToolCallingAdvisor` thêm yêu cầu gọi công cụ cùng kết quả vào lịch sử, rồi gọi lại phần advisor chain phía sau nó.
-8. Khi mô hình trả về câu trả lời không còn tool call, `ToolCallingAdvisor` kết thúc vòng và trả response về các advisor bên ngoài.
+1. `ChatClient` builds the request and starts the advisor chain.
+2. Outer advisors prepare the request, such as loading memory or inspecting metadata.
+3. `ToolCallingAdvisor` begins the loop and calls advisors positioned after it.
+4. The framework's terminal advisor sends the prompt to `ChatModel`.
+5. If the model returns tool calls, `ToolCallingAdvisor` forwards the requests to `ToolCallingManager`.
+6. `ToolCallingManager` resolves `ToolCallback`, executes the callback, and collects the result.
+7. `ToolCallingAdvisor` appends the tool call request and result to history, then invokes the downstream advisor sub-chain again.
+8. When the model returns an answer with no tool calls, `ToolCallingAdvisor` ends the loop and returns the response to outer advisors.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Client as ChatClient
-    participant Outer as Advisor ngoài vòng lặp
+    participant Outer as Advisor outside loop
     participant Loop as ToolCallingAdvisor
-    participant Inner as Advisor trong vòng lặp
+    participant Inner as Advisor inside loop
     participant Model as ChatModel
     participant Manager as ToolCallingManager
     participant Callback as ToolCallback
 
-    User->>Client: Gửi yêu cầu
+    User->>Client: Send request
     Client->>Outer: ChatClientRequest
-    Outer->>Loop: Request đã chuẩn bị
+    Outer->>Loop: Prepared request
     Loop->>Inner: Iteration 1
     Inner->>Model: Prompt + tool definitions
     Model-->>Inner: Tool call
     Inner-->>Loop: ChatClientResponse
-    Loop->>Manager: Thực thi tool call
-    Manager->>Callback: Gọi callback
+    Loop->>Manager: Execute tool call
+    Manager->>Callback: Invoke callback
     Callback-->>Manager: Tool result
     Manager-->>Loop: ToolExecutionResult
-    Loop->>Inner: Iteration 2 + lịch sử tool
-    Inner->>Model: Prompt đã cập nhật
-    Model-->>Inner: Câu trả lời cuối
+    Loop->>Inner: Iteration 2 + tool history
+    Inner->>Model: Updated prompt
+    Model-->>Inner: Final answer
     Inner-->>Loop: Final response
     Loop-->>Outer: Final response
     Outer-->>Client: ChatClientResponse
-    Client-->>User: Câu trả lời
+    Client-->>User: Answer
 ```
 
-`ToolCallingAdvisor` là ranh giới giữa hai vùng advisor. `ToolCallingManager` và `ToolCallback` được gọi bên trong chu trình, ở khoảng giữa hai lần gọi mô hình. Chúng không phải advisor trong chain, nhưng là thành phần thực thi được vòng lặp sử dụng.
+`ToolCallingAdvisor` is the boundary between the two advisor zones. `ToolCallingManager` and `ToolCallback` are called inside the cycle, between two model invocations. They are not advisors in the chain, but execution components used by the loop.
 
-## Quy tắc order: thấp hơn ở ngoài, cao hơn ở trong
+## The Order Rule: Lower Is Outside, Higher Is Inside
 
-Advisor chain của Spring AI được sắp xếp theo `getOrder()`:
+Spring AI's advisor chain is sorted by `getOrder()`:
 
-- Giá trị order nhỏ hơn có precedence cao hơn và xử lý request trước.
-- Advisor chain có cách hoạt động như stack: advisor vào trước xử lý response sau cùng.
-- Nếu hai advisor có cùng order, thứ tự thực thi không được bảo đảm.
+- A lower order value has higher precedence and processes the request earlier.
+- The advisor chain behaves like a stack: an advisor entered earlier handles the response last.
+- If two advisors share the same order, execution order is not guaranteed.
 
-Trong Spring AI 2.0+, `ToolCallingAdvisor` mặc định có order `Ordered.HIGHEST_PRECEDENCE + 300`. Vì nó tạo một chain con chỉ gồm các advisor đứng sau nó, có thể phân chia như sau:
+In Spring AI 2.0+, `ToolCallingAdvisor` defaults to order `Ordered.HIGHEST_PRECEDENCE + 300`. Because it builds a sub-chain containing only advisors after it, positions split as follows:
 
-| Order tương đối | Vị trí | Hành vi |
+| Relative order | Position | Behavior |
 | --- | --- | --- |
-| Nhỏ hơn `ToolCallingAdvisor` | Ngoài vòng lặp | Chạy một lần trước vòng; xử lý response cuối sau khi vòng kết thúc. |
-| Bằng `ToolCallingAdvisor` | Không nên dùng | Thứ tự không được bảo đảm khi các advisor có cùng order. |
-| Lớn hơn `ToolCallingAdvisor` | Trong vòng lặp | Chạy lại ở mỗi iteration của vòng tool calling. |
+| Lower than `ToolCallingAdvisor` | Outside the loop | Runs once before the loop; processes the final response after the loop ends. |
+| Equal to `ToolCallingAdvisor` | Avoid using | Ordering is non-deterministic when advisors share the same order. |
+| Higher than `ToolCallingAdvisor` | Inside the loop | Runs again on every iteration of the tool-calling loop. |
 
-Ví dụ với các offset mặc định:
+Example using default offsets:
 
 ```java
-Ordered.HIGHEST_PRECEDENCE + 200  // advisor ngoài vòng lặp
-Ordered.HIGHEST_PRECEDENCE + 300  // ToolCallingAdvisor mặc định
-Ordered.HIGHEST_PRECEDENCE + 400  // advisor trong vòng lặp
+Ordered.HIGHEST_PRECEDENCE + 200  // advisor outside the loop
+Ordered.HIGHEST_PRECEDENCE + 300  // default ToolCallingAdvisor
+Ordered.HIGHEST_PRECEDENCE + 400  // advisor inside the loop
 ```
 
-`HIGHEST_PRECEDENCE` có giá trị số nhỏ nhất. Do đó `+200` vẫn nhỏ hơn `+300`, còn `+400` lớn hơn `+300`. Không nên đọc các con số này như mức ưu tiên càng lớn càng chạy trước; trong Spring `Ordered`, số nhỏ hơn mới có precedence cao hơn.
+`HIGHEST_PRECEDENCE` is the lowest integer value (`Integer.MIN_VALUE`). Thus `+200` is lower than `+300`, and `+400` is higher than `+300`. Do not misread these numbers as higher numbers running first; in Spring `Ordered`, smaller numbers have higher precedence.
 
-Một advisor ngoài vòng có thể sửa prompt trước khi vòng bắt đầu và xử lý kết quả cuối cùng sau khi vòng kết thúc. Advisor trong vòng nhận request/response của từng iteration; nó có thể quan sát từng lần gọi mô hình, bổ sung dữ liệu theo từng lượt hoặc ghi metric riêng cho từng lượt.
+An outer advisor can modify the prompt before the loop begins and process the final outcome after the loop finishes. An inner advisor receives each iteration's request/response; it can observe individual model invocations, inject per-round data, or record per-round metrics.
 
-## Thành phần nào nằm trong và ngoài vòng lặp?
+## Which Components Are Inside and Outside the Loop?
 
-| Thành phần | Vị trí thường gặp | Lý do |
+| Component | Typical position | Reason |
 | --- | --- | --- |
-| `ChatClient` request và response | Bao ngoài toàn bộ chain | Đại diện cho một lượt tương tác của ứng dụng. |
-| Advisor có order nhỏ hơn `ToolCallingAdvisor` | Ngoài | Chuẩn bị request một lần và xử lý response cuối một lần. |
-| `ToolCallingAdvisor` | Ranh giới vòng lặp | Quyết định khi nào thực thi tool call và gọi iteration tiếp theo. |
-| Advisor có order lớn hơn `ToolCallingAdvisor` | Trong | Được gọi lại cho mỗi model iteration. |
-| Advisor cuối gửi request đến `ChatModel` | Trong | Mỗi iteration cần một lần gọi mô hình. |
-| `ToolCallingManager` | Trong, giữa các model iteration | Phân giải và thực thi tool call từ response. |
-| `ToolCallback` | Trong, khi có tool call | Chạy logic công cụ và trả kết quả cho manager. |
-| `ChatMemory` | Tùy order của memory advisor | Có thể chỉ nạp/lưu lịch sử cuối cùng hoặc xử lý cả tool transcript theo từng iteration. |
+| `ChatClient` request and response | Wraps the entire chain | Represents a single application interaction turn. |
+| Advisors with order lower than `ToolCallingAdvisor` | Outside | Prepare the request once and process the final response once. |
+| `ToolCallingAdvisor` | Loop boundary | Decides when to execute tool calls and trigger the next iteration. |
+| Advisors with order higher than `ToolCallingAdvisor` | Inside | Re-invoked for each model iteration. |
+| Terminal advisor sending requests to `ChatModel` | Inside | Each iteration requires a model call. |
+| `ToolCallingManager` | Inside, between model iterations | Resolves and executes tool calls from responses. |
+| `ToolCallback` | Inside, when tool calls occur | Runs tool logic and returns results to the manager. |
+| `ChatMemory` | Depends on memory advisor order | Can load/save only the final exchange or handle full tool transcripts per iteration. |
 
-Không phải mọi request đều chạy nhiều iteration. Nếu mô hình trả lời trực tiếp, advisor trong vòng chỉ chạy một lần. Nếu mô hình gọi công cụ nhiều lượt liên tiếp, advisor trong vòng sẽ được gọi lại theo từng lượt mô hình. Nếu công cụ có `returnDirect = true`, vòng có thể dừng ngay sau khi công cụ trả kết quả.
+Not every request executes multiple iterations. If the model answers directly, inner advisors run only once. If the model calls tools across multiple consecutive turns, inner advisors are re-invoked on each model turn. If a tool sets `returnDirect = true`, the loop can stop right after that tool returns its result.
 
-## Advisor ngoài vòng: nạp memory một lần, lưu kết quả cuối
+## Outer Advisor: Load Memory Once, Save Final Result
 
-`MessageChatMemoryAdvisor` mặc định có order `Ordered.HIGHEST_PRECEDENCE + 200`, nhỏ hơn order mặc định của `ToolCallingAdvisor` là `+300`. Vì vậy, memory advisor mặc định nằm ngoài vòng lặp.
+`MessageChatMemoryAdvisor` defaults to order `Ordered.HIGHEST_PRECEDENCE + 200`, which is lower than `ToolCallingAdvisor`'s default order of `+300`. Therefore, the default memory advisor sits outside the loop.
 
-Hành vi của memory ngoài vòng:
+Behavior of outer memory:
 
-1. Nạp lịch sử hội thoại trước khi model được gọi lần đầu.
-2. Chuyển prompt đã có lịch sử vào vòng tool calling.
-3. Không nhìn thấy các tool call request và tool response trung gian.
-4. Khi vòng lặp hoàn tất, lưu user message và assistant response cuối cùng.
+1. Loads conversation history before the model is called the first time.
+2. Passes the history-enriched prompt into the tool-calling loop.
+3. Does not see intermediate tool-call requests and tool responses.
+4. Once the loop completes, saves the user message and final assistant response.
 
-Trong cấu hình này, `ToolCallingAdvisor` tự quản lý lịch sử trung gian bên trong vòng. Đây là cấu hình phù hợp nếu repository của memory không cần lưu các message đặc biệt như `AssistantMessage` có tool call và `ToolResponseMessage`.
+In this setup, `ToolCallingAdvisor` manages intermediate history internally within the loop. This fits when your memory repository does not need to store specialized messages like `AssistantMessage` with tool calls and `ToolResponseMessage`.
 
-Ví dụ cấu hình để memory ở ngoài vòng:
+Example configuring memory outside the loop:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -155,13 +155,13 @@ class ChatClientConfiguration {
 }
 ```
 
-Đây là cách cấu hình tường minh để nhìn thấy ranh giới order. Trong ứng dụng Spring Boot, `ChatClient` thường tự đăng ký `ToolCallingAdvisor` khi có tool; phần lớn ứng dụng không cần tự tạo advisor này nếu chấp nhận mặc định. Khi tự cấu hình, hãy bảo đảm chỉ có một `ToolAdvisor` trong chain.
+This explicit configuration makes the order boundary visible. In Spring Boot applications, `ChatClient` normally auto-registers `ToolCallingAdvisor` when tools are used; most apps do not need to construct it manually if defaults suffice. When configuring manually, ensure only one `ToolAdvisor` exists in the chain.
 
-Ví dụ trên dùng builder API `.order(...)` của `MessageChatMemoryAdvisor` trong Spring AI 2.1. Một số bản 2.0 dùng tên `.advisorOrder(...)` cho builder này. Hãy dùng đúng tên phương thức của minor version trong dự án; quy tắc so sánh order với `ToolCallingAdvisor` không thay đổi.
+The example uses `MessageChatMemoryAdvisor`'s `.order(...)` builder API in Spring AI 2.1. Some 2.0 releases named this builder method `.advisorOrder(...)`. Use the method name matching your project's minor version; the order comparison rule against `ToolCallingAdvisor` stays the same.
 
-## Advisor trong vòng: quan sát từng iteration
+## Inner Advisor: Observing Each Iteration
 
-Đặt advisor với order lớn hơn `ToolCallingAdvisor` khi cần chạy logic ở từng lượt gọi mô hình. Ví dụ, một advisor audit có thể ghi nhận số iteration, thời gian gọi mô hình, số tool call được trả về hoặc trạng thái sau khi mỗi lượt kết thúc.
+Place an advisor with an order higher than `ToolCallingAdvisor` when logic must execute on each model call iteration. For example, an audit advisor can record iteration count, model call duration, number of returned tool calls, or status after each turn completes.
 
 ```java
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
@@ -206,23 +206,23 @@ public final class IterationAuditAdvisor implements CallAdvisor {
 }
 ```
 
-`ToolIterationAudit` là service audit do ứng dụng định nghĩa. Ví dụ chỉ minh họa vị trí advisor và điểm có thể quan sát request/response; khi triển khai cần tránh ghi prompt, arguments hoặc kết quả chứa dữ liệu nhạy cảm. Vì class chỉ triển khai `CallAdvisor`, nó áp dụng cho `.call()`. Nếu ứng dụng sử dụng `.stream()`, hãy triển khai thêm `StreamAdvisor` để quan sát luồng streaming tương ứng.
+`ToolIterationAudit` is an application-defined audit service. The snippet only illustrates advisor placement and where requests/responses can be observed; in real implementations, avoid logging prompts, arguments, or results containing sensitive data. Since the class implements only `CallAdvisor`, it applies to `.call()`. If the application uses `.stream()`, implement `StreamAdvisor` as well to observe the streaming path.
 
-Advisor trong vòng có thể dùng cho:
+Inner advisors can be used to:
 
-- Ghi metric và tracing riêng cho từng lần gọi mô hình.
-- Ghi nhận tool call request và tool response ở dạng đã lọc.
-- Bổ sung hoặc chuẩn hóa prompt trước mỗi iteration.
-- Cập nhật danh sách tool khả dụng theo trạng thái của workflow, nếu chính sách cho phép.
-- Kiểm tra response của từng lượt trước khi vòng lặp quyết định tiếp tục.
+- Record per-model-call metrics and tracing.
+- Log sanitized tool-call requests and tool responses.
+- Augment or normalize prompts before each iteration.
+- Update the list of available tools according to workflow state, if policy permits.
+- Inspect each turn's response before the loop decides to continue.
 
-Khi dùng advisor trong vòng, hãy nhớ nó có thể chạy nhiều lần trong một request. Không đặt thao tác chỉ được thực hiện một lần như tạo giao dịch, gửi email hoặc tăng bộ đếm nghiệp vụ không idempotent vào đoạn code sẽ bị gọi lại mỗi iteration.
+When using an inner advisor, remember it can run multiple times per request. Never place one-shot operations—such as creating transactions, sending emails, or incrementing non-idempotent business counters—in code that re-executes on every iteration.
 
-## Đặt memory vào trong vòng lặp
+## Placing Memory Inside the Loop
 
-Có trường hợp memory phải nhìn thấy toàn bộ tool transcript. Ví dụ, ứng dụng muốn lưu từng tool call và kết quả để lần hội thoại sau có thể xem lại công cụ nào đã được gọi, hoặc muốn memory advisor tự xây dựng prompt cho mỗi iteration.
+Sometimes memory must see the full tool transcript. For instance, the application wants to save every tool call and result so future conversations can review which tools were called, or wants the memory advisor to construct the prompt for each iteration.
 
-Để memory advisor chạy trong vòng, đặt order lớn hơn `ToolCallingAdvisor`, ví dụ `Ordered.HIGHEST_PRECEDENCE + 400`:
+To run the memory advisor inside the loop, set an order higher than `ToolCallingAdvisor`, such as `Ordered.HIGHEST_PRECEDENCE + 400`:
 
 ```java
 var toolCallingAdvisor = ToolCallingAdvisor.builder()
@@ -239,32 +239,32 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Khi memory advisor ở trong vòng, cần tránh để cả memory advisor và `ToolCallingAdvisor` cùng quản lý, ghi lại lịch sử iteration. Vì vậy, khi tự tạo `ToolCallingAdvisor`, gọi `.disableInternalConversationHistory()` để advisor chỉ chuyển phần thông điệp phù hợp xuống chain và để memory advisor quản lý lịch sử theo từng lượt.
+When a memory advisor sits inside the loop, avoid letting both the memory advisor and `ToolCallingAdvisor` manage and record iteration history. Therefore, when constructing `ToolCallingAdvisor` manually, call `.disableInternalConversationHistory()` so the advisor passes only the relevant messages down the chain and lets the memory advisor manage per-turn history.
 
-Nếu dùng `ToolCallingAdvisor` auto-registered bởi `DefaultChatClient`, framework có thể nhận biết `MemoryAdvisor` được đặt bên trong vòng và tự tắt internal history. Hành vi tự động này phụ thuộc phiên bản; nếu tự xây dựng advisor hoặc thay thế builder, hãy cấu hình rõ ràng và kiểm tra tài liệu của minor version đang dùng.
+When using the auto-registered `ToolCallingAdvisor` from `DefaultChatClient`, the framework can detect a `MemoryAdvisor` inside the loop and disable internal history automatically. This automatic behavior depends on the version; when manually building the advisor or replacing the builder, configure it explicitly and check the docs for your minor version.
 
-Memory repository cũng phải hỗ trợ lưu các message của tool calling. Nếu repository chỉ hỗ trợ user/assistant text đơn giản, việc đưa memory vào trong vòng có thể làm mất hoặc không xử lý đúng tool call request và tool response. Hãy xác nhận khả năng lưu các message này trước khi đổi order.
+The memory repository must also support storing tool-calling messages. If a repository only supports plain user/assistant text, moving memory inside the loop can drop or mishandle tool-call requests and tool responses. Verify repository support for these message types before changing the order.
 
-## Chọn vị trí cho các advisor phổ biến
+## Choosing Positions for Common Advisors
 
-| Loại advisor | Vị trí gợi ý | Khi nào chọn vị trí đó? |
+| Advisor type | Suggested position | When to choose that position |
 | --- | --- | --- |
-| Chat memory | Ngoài vòng theo mặc định | Chỉ cần nạp lịch sử trước request và lưu câu trả lời cuối. |
-| Chat memory | Trong vòng | Cần lưu và khôi phục từng tool call cùng tool response. |
-| Audit tổng thể request | Ngoài vòng | Cần một bản ghi cho toàn bộ yêu cầu và kết quả cuối cùng. |
-| Metric theo model iteration | Trong vòng | Cần đo riêng từng lần gọi mô hình. |
-| RAG/retrieval advisor | Ngoài vòng | Chỉ cần truy xuất một lần và dùng kết quả xuyên suốt vòng. |
-| RAG/retrieval advisor | Trong vòng | Mỗi iteration cần truy xuất lại dựa trên tool result hoặc ngữ cảnh mới. |
-| Prompt normalization | Ngoài vòng | Chuẩn hóa một lần trước khi bắt đầu xử lý. |
-| Prompt augmentation theo iteration | Trong vòng | Bổ sung hướng dẫn hoặc dữ liệu thay đổi sau từng tool call. |
-| Kiểm tra kết quả cuối | Ngoài vòng | Chỉ cần kiểm tra câu trả lời hoàn chỉnh. |
-| Kiểm tra từng model response | Trong vòng | Cần chặn hoặc sửa response ở mỗi iteration trước khi tiếp tục. |
+| Chat memory | Outside by default | Only need to load history before the request and save the final answer. |
+| Chat memory | Inside | Need to persist and restore individual tool calls and tool responses. |
+| Overall request audit | Outside | Need a single record for the entire request and final result. |
+| Per-model-iteration metrics | Inside | Need to measure each model invocation individually. |
+| RAG/retrieval advisor | Outside | Only need to retrieve once and reuse results throughout the loop. |
+| RAG/retrieval advisor | Inside | Each iteration needs fresh retrieval based on tool results or updated context. |
+| Prompt normalization | Outside | Normalize once before processing starts. |
+| Per-iteration prompt augmentation | Inside | Inject instructions or state that change after each tool call. |
+| Final output validation | Outside | Only need to validate the completed answer. |
+| Per-model-response inspection | Inside | Need to intercept or adjust responses on every iteration before continuing. |
 
-Không có vị trí tốt cho mọi advisor. Hãy xác định dữ liệu advisor cần quan sát và số lần nó phải chạy. Nếu advisor cần biết tool call trung gian, đặt nó trong vòng. Nếu advisor chỉ cần request đầu vào và kết quả cuối, đặt ngoài vòng để tránh chạy lặp không cần thiết.
+There is no single best position for every advisor. Determine what data the advisor needs to observe and how many times it should run. If an advisor needs visibility into intermediate tool calls, place it inside the loop. If it only needs the initial input request and final output, place it outside to avoid redundant executions.
 
-## Điều chỉnh ranh giới bằng cấu hình
+## Adjusting the Boundary via Configuration
 
-Spring Boot cho phép điều chỉnh vị trí auto-registered `ToolCallingAdvisor` bằng property:
+Spring Boot lets you adjust the position of the auto-registered `ToolCallingAdvisor` via property:
 
 ```yaml
 spring:
@@ -275,11 +275,11 @@ spring:
           advisor-order: -2147483348
 ```
 
-Giá trị trên tương đương `Ordered.HIGHEST_PRECEDENCE + 300` trong Java. Trong cấu hình thực tế, nên giữ một hằng số hoặc chú thích giải thích phép tính thay vì rải số âm khó đọc trong nhiều file. Advisor muốn chạy ngoài phải có order nhỏ hơn giá trị ranh giới; advisor muốn chạy trong phải có order lớn hơn.
+This value equals `Ordered.HIGHEST_PRECEDENCE + 300` in Java. In real configurations, maintain a constant or explanatory comment for the calculation instead of scattering hard-to-read negative numbers across multiple files. Advisors intended to run outside must have an order lower than the boundary; advisors intended to run inside must have a higher order.
 
-Nếu thay đổi `advisor-order`, hãy xem lại tất cả advisor đang có. Ví dụ, nếu chuyển ranh giới từ `+300` xuống `+100`, memory advisor mặc định `+200` sẽ từ vị trí ngoài chuyển vào trong vòng. Một thay đổi order có thể làm đổi số lần gọi advisor và cách memory lưu lịch sử dù không sửa code của advisor đó.
+If you change `advisor-order`, review every existing advisor. For example, moving the boundary from `+300` down to `+100` shifts the default `+200` memory advisor from outside to inside the loop. A single order change can alter advisor invocation counts and how memory stores history without changing a single line of that advisor's code.
 
-Có thể tắt auto-registration toàn cục:
+You can disable auto-registration globally:
 
 ```yaml
 spring:
@@ -290,21 +290,21 @@ spring:
           enabled: false
 ```
 
-Hoặc tắt cho một request:
+Or disable it for a single request:
 
 ```java
-String response = chatClient.prompt("Tra cứu đơn hàng")
+String response = chatClient.prompt("Look up order")
         .tools(orderTools)
         .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
         .call()
         .content();
 ```
 
-Khi tắt `ToolCallingAdvisor`, tool definitions vẫn có thể được gửi đến mô hình, nhưng các tool call trong response sẽ không tự được thực thi bởi advisor. Ứng dụng phải tự kiểm tra response, gọi `ToolCallingManager` và gửi kết quả trở lại mô hình, hoặc dùng một `ToolAdvisor` tùy chỉnh thay thế.
+When `ToolCallingAdvisor` is disabled, tool definitions can still be sent to the model, but tool calls in responses will not be executed automatically by the advisor. The application must inspect responses, invoke `ToolCallingManager`, and send results back to the model manually, or supply a custom `ToolAdvisor` replacement.
 
-## Trường hợp gọi ChatModel trực tiếp
+## Calling ChatModel Directly
 
-Khi ứng dụng gọi `ChatModel` trực tiếp, không có `ChatClient` advisor chain và cũng không có ranh giới order của `ToolCallingAdvisor`. Ứng dụng nhận `ChatResponse`, kiểm tra `hasToolCalls()`, gọi `ToolCallingManager.executeToolCalls(...)`, tạo prompt mới từ conversation history rồi gọi model tiếp.
+When an application calls `ChatModel` directly, there is no `ChatClient` advisor chain and no `ToolCallingAdvisor` order boundary. The application receives `ChatResponse`, checks `hasToolCalls()`, calls `ToolCallingManager.executeToolCalls(...)`, builds a new prompt from conversation history, and calls the model again.
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -321,7 +321,7 @@ ChatOptions options = ToolCallingChatOptions.builder()
         .toolCallbacks(ToolCallbacks.from(new OrderTools()))
         .build();
 
-Prompt prompt = new Prompt("Tra cứu đơn hàng ORD-100", options);
+Prompt prompt = new Prompt("Look up order ORD-100", options);
 ChatResponse response = chatModel.call(prompt);
 
 while (response.hasToolCalls()) {
@@ -333,50 +333,50 @@ while (response.hasToolCalls()) {
 String answer = response.getResult().getOutput().getText();
 ```
 
-Trong cách này, vòng lặp do code ứng dụng điều khiển. Ví dụ giả định các tool không dùng `returnDirect`; nếu có, ứng dụng cần kiểm tra `execution.returnDirect()` và trả kết quả tool theo hợp đồng của mình thay vì gọi model thêm. Nếu cần logging, memory hoặc validation ở từng iteration, hãy đặt các bước đó trực tiếp trong vòng `while` hoặc xây dựng một orchestrator riêng. Không thể mong đợi `getOrder()` của `ChatClient` advisor tác động đến lời gọi `ChatModel` độc lập.
+In this approach, application code drives the loop. The snippet assumes tools do not use `returnDirect`; if they do, the application must check `execution.returnDirect()` and return the tool result per its contract instead of calling the model again. If logging, memory, or validation is needed on each iteration, place those steps directly inside the `while` loop or build a dedicated orchestrator. Do not expect a `ChatClient` advisor's `getOrder()` to affect standalone `ChatModel` calls.
 
-## ReturnDirect và điều kiện kết thúc vòng
+## ReturnDirect and Loop Termination Conditions
 
-Mặc định, kết quả tool được gửi lại mô hình dưới dạng `ToolResponseMessage` để mô hình tiếp tục suy luận. Nếu tool có metadata `returnDirect = true`, `ToolCallingAdvisor` có thể trả kết quả tool trực tiếp về client và kết thúc vòng mà không gọi mô hình thêm.
+By default, tool results are sent back to the model as a `ToolResponseMessage` so the model can continue reasoning. If a tool sets metadata `returnDirect = true`, `ToolCallingAdvisor` can return the tool result directly to the client and terminate the loop without calling the model again.
 
-Điều này ảnh hưởng đến advisor trong vòng: advisor chỉ chạy ở các iteration thực sự được thực hiện. Không nên giả định luôn có một lượt mô hình sau callback. Nếu cần audit thao tác tool dù kết quả được trả trực tiếp, hãy ghi nhận ngay tại callback hoặc một thành phần quan sát tool execution, không chỉ dựa vào advisor xử lý response cuối.
+This affects inner advisors: inner advisors run only for iterations that actually execute. Never assume there is always a model turn following a callback. If you need to audit tool actions even when results return directly, record the audit inside the callback or a tool-execution observer rather than relying solely on an advisor handling the final response.
 
-`ToolCallingAdvisor` mặc định tiếp tục khi response có tool calls. Có thể tùy chỉnh `ToolExecutionEligibilityChecker` để áp dụng điều kiện bổ sung, chẳng hạn kiểm tra finish reason của provider. Khi thay đổi điều kiện, cần kiểm thử cả trường hợp response có tool call nhưng không được phép tiếp tục vòng.
+By default, `ToolCallingAdvisor` continues when a response has tool calls. You can customize `ToolExecutionEligibilityChecker` to apply additional rules, such as checking the provider's finish reason. Whenever changing this condition, also test responses that carry tool calls but are not eligible to continue the loop.
 
-## Streaming và advisor order
+## Streaming and Advisor Order
 
-`ToolCallingAdvisor` hỗ trợ cả `CallAdvisor` và `StreamAdvisor`. Nếu ứng dụng dùng `.stream()`, advisor quan sát từng iteration cần triển khai phần streaming tương ứng. Một class chỉ triển khai `CallAdvisor` sẽ không tự động quan sát đường stream.
+`ToolCallingAdvisor` implements both `CallAdvisor` and `StreamAdvisor`. If your application uses `.stream()`, any advisor observing individual iterations must implement the streaming counterpart as well. A class implementing only `CallAdvisor` will not observe the stream path automatically.
 
-Theo mặc định, ứng dụng thường chỉ nhận luồng kết quả cuối sau khi các iteration tool calling hoàn tất. Nếu cần phát các chunk trung gian của từng iteration, cấu hình streaming tool-call responses theo khả năng của phiên bản Spring AI đang dùng. Khi quan sát stream, cần phân biệt chunk của lần gọi mô hình với tool call/result; không coi mỗi chunk là một iteration hoàn chỉnh.
+By default, applications typically receive only the final result stream after tool-calling iterations finish. If you need to emit intermediate chunks for individual iterations, configure streaming tool-call responses according to the capabilities of your Spring AI version. When observing streams, distinguish model invocation chunks from tool calls/results; do not treat every chunk as a complete iteration.
 
-Với advisor stream, xử lý response thường cần aggregate các chunk của một iteration trước khi quyết định có tool call hay không. Điều này đặc biệt quan trọng khi tự điều khiển vòng lặp ở tầng `ChatModel`.
+In stream advisors, response handling generally requires aggregating an iteration's chunks before determining whether tool calls exist. This is especially important when controlling the loop manually at the `ChatModel` layer.
 
-## Kiểm thử thứ tự và số lần advisor chạy
+## Testing Advisor Order and Execution Counts
 
-Nên kiểm thử bằng một model giả hoặc một chuỗi response cố định để tránh phụ thuộc vào quyết định ngẫu nhiên của mô hình thật. Tạo kịch bản gồm hai tool call iteration rồi một response cuối:
+Test with a fake model or a fixed sequence of responses to avoid relying on nondeterministic live model decisions. Construct a scenario with two tool-call iterations followed by one final response:
 
-| Thành phần | Số lần mong đợi |
+| Component | Expected count |
 | --- | ---: |
-| Advisor ngoài vòng | 1 lần vào request và 1 lần xử lý response cuối |
-| `ToolCallingAdvisor` | 1 lần quản lý toàn bộ vòng |
-| Advisor trong vòng | 3 lần, tương ứng 3 lần gọi mô hình |
-| `ChatModel` | 3 lần |
-| `ToolCallingManager` | 2 lần nếu mỗi iteration đầu có tool call |
-| `ToolCallback` | Theo số tool call thực tế; ví dụ 2 lần |
+| Outer advisor | 1 time entering request and 1 time handling final response |
+| `ToolCallingAdvisor` | 1 time managing the overall loop |
+| Inner advisor | 3 times, corresponding to 3 model invocations |
+| `ChatModel` | 3 times |
+| `ToolCallingManager` | 2 times when each of the first two iterations has tool calls |
+| `ToolCallback` | Per actual tool calls; e.g., 2 times |
 
-Các kiểm thử quan trọng:
+Key tests to run:
 
-1. Xác nhận advisor có order thấp hơn `ToolCallingAdvisor` chỉ chạy một lần cho một request.
-2. Xác nhận advisor có order cao hơn chạy lại ở mỗi iteration.
-3. Xác nhận advisor cùng order không được dùng làm cơ sở cho thứ tự xác định.
-4. Xác nhận memory ngoài vòng chỉ lưu user message và assistant response cuối theo cấu hình.
-5. Xác nhận memory trong vòng nhận được tool call request và tool response; internal history của `ToolCallingAdvisor` được tắt khi cần.
-6. Xác nhận `returnDirect` kết thúc vòng và không phát sinh model iteration tiếp theo.
-7. Xác nhận tắt auto-registration khiến tool call không được thực thi tự động.
-8. Xác nhận đường `.stream()` dùng advisor triển khai `StreamAdvisor` và xử lý đúng response của từng iteration.
-9. Xác nhận gọi `ChatModel` trực tiếp không vô tình phụ thuộc vào `ChatClient` advisor chain.
+1. Verify advisors with order lower than `ToolCallingAdvisor` run only once per request.
+2. Verify advisors with higher order re-run on each iteration.
+3. Verify advisors sharing the same order are never relied upon for deterministic ordering.
+4. Verify outer memory saves only user message and final assistant response as configured.
+5. Verify inner memory receives tool-call requests and tool responses, with `ToolCallingAdvisor` internal history disabled when needed.
+6. Verify `returnDirect` terminates the loop and triggers no further model iterations.
+7. Verify disabling auto-registration prevents tool calls from executing automatically.
+8. Verify the `.stream()` path invokes advisors implementing `StreamAdvisor` and handles each iteration's response properly.
+9. Verify calling `ChatModel` directly does not accidentally depend on a `ChatClient` advisor chain.
 
-Một test đơn giản có thể dùng counter trong advisor:
+A simple test can use counters inside advisors:
 
 ```java
 AtomicInteger outerCalls = new AtomicInteger();
@@ -385,44 +385,44 @@ AtomicInteger innerCalls = new AtomicInteger();
 // Outer advisor: getOrder() = HIGHEST_PRECEDENCE + 200
 // Inner advisor: getOrder() = HIGHEST_PRECEDENCE + 400
 
-// Sau một request giả lập có hai tool-call rounds và một final response:
+// After a mocked request with two tool-call rounds and one final response:
 assertThat(outerCalls).hasValue(1);
 assertThat(innerCalls).hasValue(3);
 ```
 
-Counter chỉ là cách minh họa. Test tích hợp nên kiểm tra thêm prompt ở từng iteration, tool response được nối đúng lịch sử và các advisor không làm thay đổi thứ tự message ngoài dự kiến.
+Counters are just an illustration. Integration tests should also inspect prompts on each iteration, confirm tool responses are appended properly to history, and verify advisors do not unexpectedly alter message order.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Advisor logging chỉ ghi một response cuối | Advisor đang nằm ngoài `ToolCallingAdvisor` | Tăng order để đưa advisor vào phần chain được lặp, nếu cần quan sát từng iteration. |
-| Memory không lưu tool call message | Memory advisor nằm ngoài vòng | Đưa memory advisor vào trong vòng và dùng repository hỗ trợ tool messages. |
-| Memory ghi lịch sử trùng lặp | Memory advisor trong vòng cùng với internal history của `ToolCallingAdvisor` | Tắt internal conversation history khi memory advisor tự quản lý lịch sử từng lượt. |
-| Advisor bị gọi nhiều lần ngoài dự kiến | Order của advisor lớn hơn ranh giới loop | Kiểm tra lại `getOrder()` và giá trị `advisor-order`. |
-| Advisor không chạy trong một số request | Auto-registration hoặc tool calling advisor bị tắt; request không có tool | Kiểm tra cấu hình, tham số request và tập tool được gắn. |
-| Hai advisor chạy theo thứ tự không ổn định | Chúng có cùng order | Gán order khác nhau, có khoảng cách rõ ràng. |
-| Gọi ChatModel trực tiếp nhưng tool không chạy | Đang dùng đường low-level không có `ToolCallingAdvisor` | Tự thực thi vòng bằng `ToolCallingManager` hoặc chuyển sang `ChatClient`. |
-| Code xử lý stream không thấy từng iteration | Chỉ triển khai `CallAdvisor` hoặc stream mặc định chỉ phát kết quả cuối | Triển khai `StreamAdvisor` và bật phát intermediate responses nếu cần. |
+| Logging advisor only logs one final response | Advisor sits outside `ToolCallingAdvisor` | Increase order to move the advisor into the looped portion of the chain if per-iteration visibility is needed. |
+| Memory misses tool-call messages | Memory advisor sits outside the loop | Move memory advisor inside the loop and use a repository that supports tool messages. |
+| Memory records duplicate history | Memory advisor inside the loop alongside `ToolCallingAdvisor` internal history | Disable internal conversation history when the inner memory advisor manages per-turn history. |
+| Advisor invoked multiple times unexpectedly | Advisor order is higher than the loop boundary | Re-check `getOrder()` and the `advisor-order` value. |
+| Advisor does not run on some requests | Auto-registration or tool-calling advisor disabled; request has no tools | Check configuration, request parameters, and attached toolset. |
+| Two advisors execute in unstable order | They share the same order | Assign distinct orders with clear spacing. |
+| Calling ChatModel directly but tools don't run | Using low-level path without `ToolCallingAdvisor` | Drive the loop manually with `ToolCallingManager` or switch to `ChatClient`. |
+| Stream handler misses individual iterations | Only implemented `CallAdvisor` or default stream emits only final output | Implement `StreamAdvisor` and enable intermediate response emission if needed. |
 
-## Quy trình chọn order
+## Order Selection Workflow
 
-1. Xác định advisor cần chạy một lần hay ở mỗi lần gọi mô hình.
-2. Giữ `ToolCallingAdvisor` ở order mặc định `HIGHEST_PRECEDENCE + 300` nếu không có lý do thay đổi.
-3. Đặt advisor chạy một lần ở order nhỏ hơn `+300`, ví dụ `+200`.
-4. Đặt advisor chạy theo từng iteration ở order lớn hơn `+300`, ví dụ `+400`.
-5. Tránh dùng cùng order và tránh đổi `advisor-order` mà không rà soát các advisor hiện có.
-6. Nếu memory nằm trong vòng, bảo đảm memory repository lưu được tool messages và chỉ có một thành phần quản lý lịch sử.
-7. Kiểm thử số lần advisor chạy bằng response mô hình có thể kiểm soát.
-8. Nếu dùng `ChatModel` trực tiếp hoặc Spring AI 1.x, thiết kế vòng điều phối theo kiến trúc của phiên bản đó thay vì áp dụng quy tắc order của `ToolCallingAdvisor`.
+1. Decide whether an advisor needs to run once or on every model invocation.
+2. Keep `ToolCallingAdvisor` at its default `HIGHEST_PRECEDENCE + 300` unless there is a clear reason to move it.
+3. Place one-shot advisors at orders lower than `+300`, such as `+200`.
+4. Place per-iteration advisors at orders higher than `+300`, such as `+400`.
+5. Avoid duplicate orders and never change `advisor-order` without reviewing existing advisors.
+6. If memory sits inside the loop, ensure the memory repository supports tool messages and only one component manages history.
+7. Test advisor invocation counts using controllable mock model responses.
+8. When calling `ChatModel` directly or using Spring AI 1.x, design the orchestration loop for that version's architecture rather than applying `ToolCallingAdvisor` order rules.
 
-Khi hiểu rõ ranh giới của `ToolCallingAdvisor`, việc chọn advisor order trở nên có chủ đích: thành phần xử lý toàn bộ request đặt ngoài vòng, thành phần cần quan sát hoặc thay đổi từng model iteration đặt trong vòng. Điều này giúp memory không ghi trùng, advisor không chạy thừa và các tool call trung gian được quan sát đúng nơi.
+Once you clearly understand `ToolCallingAdvisor`'s boundary, choosing advisor order becomes intentional: components handling the overall request belong outside the loop, while components observing or modifying individual model iterations belong inside. This keeps memory free of duplicates, prevents redundant advisor runs, and ensures intermediate tool calls are observed at the exact right layer.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 1.0.9 Reference — Tool Calling (vòng lặp nội bộ trong ChatModel)](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
+- [Spring AI 1.0.9 Reference — Tool Calling (internal loop in ChatModel)](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI 2.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html)
-- [Spring AI 2.0 Reference — ChatClient API và advisor order](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
+- [Spring AI 2.0 Reference — ChatClient API and advisor order](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
 - [Spring AI 2.0 Reference — Advisors API](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html)
 - [Spring AI 2.1 Reference — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1 Reference — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html)

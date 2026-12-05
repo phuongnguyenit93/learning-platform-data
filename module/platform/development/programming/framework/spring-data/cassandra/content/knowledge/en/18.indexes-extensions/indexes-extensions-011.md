@@ -1,69 +1,69 @@
-# Tiêu chí tạo bảng mới thay vì dựa vào chỉ mục hoặc ALLOW FILTERING
+# Criteria for Creating a New Table Instead of Relying on Indexes or ALLOW FILTERING
 
-Trong **Spring Data Cassandra**, lập trình viên có thể truy cập Apache Cassandra qua **entity mapping**, `CassandraRepository`, `CassandraTemplate` và truy vấn CQL. Nhưng dù gọi bằng API nào, một câu truy vấn vẫn phải phù hợp với **mô hình dữ liệu phân tán**: Cassandra chia dữ liệu theo partition key, sắp các hàng trong partition theo clustering columns và phân phối partition qua các node.
+In **Spring Data Cassandra**, developers can access Apache Cassandra via **entity mapping**, `CassandraRepository`, `CassandraTemplate`, and CQL queries. Regardless of the API used, every query must still fit the **distributed data model**: Cassandra splits data by partition key, orders rows inside each partition by clustering columns, and distributes partitions across nodes.
 
-Khi xuất hiện yêu cầu mới như “liệt kê tất cả học viên đang học một khóa học”, có ba cách thường được cân nhắc:
+When a new requirement appears—such as "list all students currently enrolled in a course"—three approaches are typically considered:
 
-1. **Thiết kế thêm một bảng đọc theo truy vấn** (*query table*, *denormalized projection*), với partition key phù hợp.
-2. **Dùng secondary index**, chẳng hạn 2i truyền thống hoặc Storage-Attached Index (SAI) ở phiên bản/distribution hỗ trợ.
-3. **Dùng `ALLOW FILTERING`** để cho phép Cassandra thực hiện một số truy vấn mà bình thường hệ thống từ chối vì có thể phải lọc quá nhiều dữ liệu.
+1. **Design an additional query-driven read table** (*query table*, *denormalized projection*) with an appropriate partition key.
+2. **Use a secondary index**, such as traditional 2i or Storage-Attached Index (SAI) on supporting versions/distributions.
+3. **Use `ALLOW FILTERING`** to let Cassandra execute certain queries that it normally rejects because they may have to filter too much data.
 
-Không có lựa chọn nào luôn tốt trong mọi tình huống. Tuy nhiên, khi endpoint là luồng đọc chính, có lưu lượng cao, độ trễ phải dự đoán được và điều kiện tìm kiếm đã rõ, **tạo bảng mới theo truy vấn thường là giải pháp cần đánh giá trước**. Ngược lại, với các truy vấn phụ, độ chọn lọc cao và SAI được hỗ trợ, chỉ mục có thể là lựa chọn hợp lý. `ALLOW FILTERING` chỉ nên dùng khi đã **chứng minh phạm vi dữ liệu cần lọc được giới hạn và chi phí chấp nhận được**, không phải một cách sửa thiết kế bảng thiếu khóa.
+No single option is always best in every scenario. However, when an endpoint is a primary read path with high traffic, must deliver predictable latency, and has clear filter predicates, **creating a new query-driven table is usually the first option to evaluate**. Conversely, for secondary, highly selective queries where SAI is supported, an index can be a reasonable choice. `ALLOW FILTERING` should only be used when you have **proven that the filtered dataset scope is bounded and the cost is acceptable**, never as a patch for a table lacking the right key.
 
-Bài này thuộc chương **Chỉ mục và mở rộng** của module **SPRING_DATA_CASSANDRA**. Mục tiêu là giúp người học đưa ra quyết định kiến trúc dựa trên **query pattern, partition key, selectivity, fan-out, read/write SLA, paging và vận hành**, thay vì chỉ thử một câu CQL cho đến khi Cassandra không báo lỗi.
+This lesson belongs to the **Indexes and Extensions** chapter of the **SPRING_DATA_CASSANDRA** module. Its goal is to help learners make architectural decisions based on **query patterns, partition keys, selectivity, fan-out, read/write SLAs, paging, and operations**, instead of merely tweaking a CQL query until Cassandra stops throwing an error.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **truy vấn định vị partition bằng khóa**, truy vấn qua **secondary index**, và truy vấn phải **filter** nhiều hàng.
-- Đánh giá khi nào nên tạo **một bảng mới** để phục vụ query, thay vì thêm 2i/SAI hoặc `ALLOW FILTERING`.
-- Hiểu vì sao một câu `LIMIT 20` có thể vẫn tốn nhiều tài nguyên nếu Cassandra phải tìm trong quá nhiều dữ liệu.
-- Đọc đúng đặc điểm của **2i truyền thống**, **SAI** và sự khác nhau giữa Cassandra 4.x, 5.0 cùng các distribution khác.
-- Thiết kế bảng read model với **partition key**, **clustering order** và **bucket** theo lưu lượng dự kiến.
-- Ánh xạ bảng mới bằng Spring Data Cassandra và viết query theo đúng khóa của bảng.
-- Phân tích chi phí của **phi chuẩn hóa**, gồm write amplification, backfill, retry, idempotency, eventual consistency và đối soát dữ liệu.
-- Đo sự phù hợp bằng **p95/p99 latency, số partition được chạm, số hàng đọc, kích thước kết quả và chi phí lưu trữ**.
-- Thiết kế thử nghiệm chứng minh lựa chọn trên Cassandra thật trước khi đưa vào production.
+- Distinguish **key-based partition routing queries**, **secondary index** lookups, and queries that must **filter** many rows.
+- Evaluate when to create **a new table** to serve a query rather than adding 2i/SAI or `ALLOW FILTERING`.
+- Understand why `LIMIT 20` can still consume substantial resources if Cassandra must scan through too much data.
+- Accurately interpret characteristics of **traditional 2i**, **SAI**, and differences across Cassandra 4.x, 5.0, and other distributions.
+- Design read model tables with **partition keys**, **clustering order**, and **buckets** tailored to projected traffic.
+- Map a new table in Spring Data Cassandra and write queries aligned with that table's keys.
+- Analyze the costs of **denormalization**, including write amplification, backfills, retries, idempotency, eventual consistency, and data reconciliation.
+- Measure suitability via **p95/p99 latency, partitions touched, rows read, result size, and storage costs**.
+- Design experiments to prove your choice on real Cassandra before going to production.
 
-## 2. Ba chiến lược: định tuyến bằng khóa, tìm qua index và lọc
+## 2. Three Strategies: Key Routing, Index Lookup, and Filtering
 
-Trong Cassandra, partition key quyết định dữ liệu nằm ở những replica nào. Một query cung cấp đầy đủ partition key có thể định tuyến đến nhóm replica tương ứng, thay vì cần tìm kiếm rộng trên nhiều partition.
+In Cassandra, the partition key determines which replicas store the data. A query supplying the full partition key can route directly to the responsible replica group instead of searching broadly across many partitions.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu truy vấn mới"] --> B{"Có bảng với partition key và clustering phù hợp?"}
-    B -->|Có| C["Dùng bảng hiện có: query theo khóa"]
-    B -->|Không| D{"Query là luồng đọc chính, có SLA chặt, lặp lại nhiều?"}
-    D -->|Có| E["Ưu tiên thiết kế bảng đọc/projection mới"]
-    D -->|Không| F{"Index được hỗ trợ và đo hiệu năng đạt?"}
-    F -->|Có| G["Dùng 2i/SAI có kiểm soát"]
-    F -->|Không| H{"Tập dữ liệu phải lọc có giới hạn chắc chắn?"}
-    H -->|Có| I["Cân nhắc ALLOW FILTERING sau benchmark"]
-    H -->|Không| E
-    E --> J["Bổ sung cơ chế cập nhật, backfill và đối soát"]
+    A["New query requirement"] --> B{"Existing table with fitting partition key and clustering?"}
+    B -->|Yes| C["Use existing table: query by key"]
+    B -->|No| D{"Hot-path primary read, strict SLA, high frequency?"}
+    D -->|Yes| E["Prioritize designing a new read/projection table"]
+    D -->|No| F{"Supported index meets benchmarked performance?"}
+    F -->|Yes| G["Use 2i/SAI with controls"]
+    F -->|No| H{"Dataset to filter is strictly bounded?"}
+    H -->|Yes| I["Consider ALLOW FILTERING after benchmarking"]
+    H -->|No| E
+    E --> J["Add update flows, backfill, and reconciliation"]
 ```
 
-Đây là **cây quyết định định hướng**, không phải thuật toán mà Cassandra tự chạy.
+This is a **guiding decision tree**, not an algorithm Cassandra runs automatically.
 
-| Phương án | Thế mạnh | Chi phí/rủi ro | Phù hợp nhất khi |
+| Option | Strengths | Costs / Risks | Best Fit When |
 | --- | --- | --- | --- |
-| Bảng mới theo truy vấn | Đường đọc cố định, partition rõ, clustering tối ưu, độ trễ dễ giới hạn hơn | Lặp dữ liệu, thêm ghi, migration/backfill, đồng bộ projection | Query thường xuyên, quan trọng, tải lớn |
-| 2i truyền thống | Ít thay đổi mô hình ghi, DDL tương đối đơn giản | Chi phí duy trì index; query có thể phân tán rộng tùy predicate và cardinality | Query phụ có chọn lọc đủ tốt và được đo |
-| SAI | Hỗ trợ một số dạng lọc/index tối ưu hơn 2i trong phiên bản phù hợp | Chi phí index, memory/storage, build, giới hạn CQL; không thay clustering tùy ý | Workload lọc có độ chọn lọc phù hợp và phiên bản hỗ trợ |
-| `ALLOW FILTERING` | Dễ thử nghiệm, đôi khi chấp nhận được trong partition nhỏ/bounded | Có thể đọc rất nhiều dữ liệu để trả ít hàng; độ trễ khó dự đoán | Query nhỏ, ít dùng, phạm vi đọc được khống chế rõ |
+| New query-driven table | Fixed read path, clear partitions, optimal clustering, bounded latency | Data duplication, extra writes, migrations/backfills, projection sync | Frequent, critical, high-load queries |
+| Traditional 2i | Minimal write-model changes, relatively simple DDL | Index maintenance cost; queries may fan out widely depending on predicate/cardinality | Secondary queries with sufficient measured selectivity |
+| SAI | Supports some filtering/indexing more efficiently than 2i in fitting versions | Index cost, memory/storage, builds, CQL limits; no arbitrary clustering sort | Filtering workloads with fitting selectivity on supporting versions |
+| `ALLOW FILTERING` | Easy to test; sometimes acceptable inside small/bounded partitions | Can read huge data to return few rows; unpredictable latency | Small, infrequent queries with strictly bounded read scope |
 
-**Điểm cần nhớ:** Cassandra không bảo đảm rằng số hàng trả về bằng số hàng đã phải xử lý để tìm chúng. Khi so sánh giải pháp, hãy đo **công việc thực hiện** chứ không chỉ `response.size()`.
+**Key point:** Cassandra does not guarantee that the number of rows returned equals the number of rows processed to find them. When comparing options, measure **actual work performed**, not just `response.size()`.
 
-## 3. Ví dụ xuyên suốt: đăng ký khóa học
+## 3. Running Example: Course Enrollments
 
-Một hệ thống học tập có API:
+A learning platform has the API:
 
 ```text
 GET /tenants/{tenantId}/students/{studentId}/enrollments
 ```
 
-Bảng ban đầu được thiết kế để đọc các đăng ký của **một học viên trong một tenant**. Giả sử keyspace `learning` đã tồn tại:
+The initial table is designed to read enrollments for **one student inside a tenant**. Assume keyspace `learning` already exists:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -77,17 +77,17 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, enrollment_id ASC);
 ```
 
-Phân tích:
+Analysis:
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| `tenant_id`, `student_id` | **Partition key ghép**, dùng để định vị dữ liệu của một học viên |
-| `enrolled_at` | Clustering column đầu tiên, mới nhất trước |
-| `enrollment_id` | Clustering column thứ hai, phân biệt các hàng cùng timestamp |
+| `tenant_id`, `student_id` | **Composite partition key**, locating one student's data |
+| `enrolled_at` | First clustering column, newest first |
+| `enrollment_id` | Second clustering column, disambiguating rows with identical timestamps |
 | `course_id` | Regular column |
-| `enrollment_status` | Regular column, ví dụ `ACTIVE`, `COMPLETED`, `CANCELLED` |
+| `enrollment_status` | Regular column, e.g., `ACTIVE`, `COMPLETED`, `CANCELLED` |
 
-Câu query phù hợp:
+Matching query:
 
 ```sql
 SELECT enrolled_at, enrollment_id, course_id, enrollment_status
@@ -95,22 +95,22 @@ FROM learning.enrollments_by_student
 WHERE tenant_id = ? AND student_id = ?;
 ```
 
-Đường truy cập hợp lý vì query cung cấp đủ hai thành phần partition key.
+This access path is valid because the query provides both partition key components.
 
-### 3.1. Yêu cầu mới làm lộ giới hạn của bảng
+### 3.1. A New Requirement Exposes the Table's Limits
 
-Product muốn thêm endpoint:
+Product wants to add an endpoint:
 
 ```text
 GET /tenants/{tenantId}/courses/{courseId}/students?status=ACTIVE
 ```
 
-Mục tiêu: liệt kê **học viên đang ACTIVE trong một khóa học**, mới nhất trước, có nút “Xem thêm”.
+Goal: list **ACTIVE students in a course**, newest first, with a "Load more" button.
 
-Một người mới dùng Cassandra có thể thử:
+Someone new to Cassandra might try:
 
 ```sql
--- Không phải đường truy cập mà bảng đã được thiết kế.
+-- Not an access path the table was designed for.
 SELECT student_id, enrolled_at
 FROM learning.enrollments_by_student
 WHERE tenant_id = ?
@@ -118,29 +118,29 @@ WHERE tenant_id = ?
   AND enrollment_status = 'ACTIVE';
 ```
 
-Lệnh này không chứa đầy đủ partition key `(tenant_id, student_id)`. Cả `course_id` và `enrollment_status` là regular columns. Cassandra không tự tìm toàn bộ học viên phù hợp chỉ vì câu CQL trả rất ít cột.
+This statement omits the full partition key `(tenant_id, student_id)`. Both `course_id` and `enrollment_status` are regular columns. Cassandra will not magically locate all matching students simply because the CQL selects very few columns.
 
-Đây là một thay đổi **hướng truy vấn**: từ “học viên → các khóa học” sang “khóa học + trạng thái → các học viên”. Cần đánh giá lại access path, không chỉ đổi tên repository method.
+This represents a shift in **query direction**: from "student -> courses" to "course + status -> students." You must redesign the access path, not merely rename a repository method.
 
-### 3.2. Vì sao derived query không cứu được?
+### 3.2. Why Can Derived Queries Not Save This?
 
-Nếu entity là `EnrollmentByStudent`, method như:
+If the entity is `EnrollmentByStudent`, a method like:
 
 ```java
 List<EnrollmentByStudent> findByCourseIdAndEnrollmentStatus(
         UUID courseId, String enrollmentStatus);
 ```
 
-có thể mô tả một predicate rõ ràng ở tầng Java, nhưng không biến `course_id` thành partition key. Spring Data Cassandra chỉ tạo truy vấn tương ứng với metadata; **Cassandra vẫn xác nhận các điều kiện khóa và index**.
+expresses a clear predicate in Java, yet does not turn `course_id` into a partition key. Spring Data Cassandra only generates a query matching metadata; **Cassandra still enforces key and index rules**.
 
-Tương tự, `@Query`, `CassandraTemplate` hoặc `CqlSession` trực tiếp đều không làm query thiếu đường đọc trở nên tối ưu.
+Likewise, `@Query`, `CassandraTemplate`, or `CqlSession` directly cannot make a query lacking an access path optimal.
 
-## 4. ALLOW FILTERING: vì sao chạy được không có nghĩa là ổn?
+## 4. ALLOW FILTERING: Why Running Does Not Mean Sound
 
-Một query bị Cassandra từ chối vì có khả năng phải lọc nhiều dữ liệu đôi khi có thể chạy khi thêm `ALLOW FILTERING`.
+A query rejected by Cassandra because it risks filtering too much data can sometimes execute when `ALLOW FILTERING` is appended.
 
 ```sql
--- Ví dụ để minh họa rủi ro, không coi là query production mặc định.
+-- Illustrates risk; do not treat as a default production query.
 SELECT student_id, enrolled_at
 FROM learning.enrollments_by_student
 WHERE tenant_id = ?
@@ -149,28 +149,28 @@ WHERE tenant_id = ?
 ALLOW FILTERING;
 ```
 
-`ALLOW FILTERING` là sự cho phép Cassandra thực hiện **lọc dữ liệu không có access path thông thường**, không phải một secondary index mới và không phải trình tối ưu truy vấn có phép màu.
+`ALLOW FILTERING` permits Cassandra to perform **data filtering without a standard access path**—it is neither a new secondary index nor a magical query optimizer.
 
-### 4.1. Tại sao nguy hiểm?
+### 4.1. Why Is It Dangerous?
 
-Giả sử cluster có hàng chục triệu đăng ký, trong đó khóa học được yêu cầu chỉ có 100 học viên ACTIVE. Cassandra có thể vẫn phải xem một khối lượng dữ liệu lớn hơn rất nhiều để xác định đúng những hàng đó, vì query không có partition key phù hợp.
+Suppose the cluster holds tens of millions of enrollments, while the requested course has only 100 ACTIVE students. Cassandra may still have to inspect a vastly larger volume of data to pinpoint those rows because the query lacks an appropriate partition key.
 
-Lưu ý:
+Note:
 
-- **Kết quả ít** không chứng minh **công việc đọc ít**.
-- `LIMIT 20` giới hạn số hàng trả về, nhưng không đảm bảo hệ thống chỉ cần kiểm tra 20 hàng.
-- Page size nhỏ không giới hạn tổng số partition/hàng phải xét khi tìm page đầu.
-- Tải thực tế phụ thuộc phân phối dữ liệu, index, topology, consistency, số lượng tombstone và kích thước partition.
-- Query chấp nhận được trên dữ liệu development nhỏ có thể quá chậm trên production.
+- **Few results** do not prove **little read work**.
+- `LIMIT 20` caps returned rows, yet does not guarantee the system only checks 20 rows.
+- Small page size does not bound the total partitions/rows scanned to find the first page.
+- Actual load depends on data skew, indexes, topology, consistency, tombstone counts, and partition size.
+- A query that seems fast on tiny development data can time out in production.
 
-### 4.2. Khi nào có thể xem xét?
+### 4.2. When Can It Be Considered?
 
-Không nên tuyệt đối hóa rằng mọi `ALLOW FILTERING` đều sai. Ví dụ một bảng khác có **partition key đầy đủ** và cam kết mỗi partition có tối đa vài chục hàng, nhưng một regular column cần lọc hiếm khi dùng, chi phí lọc trong phạm vi đó có thể chấp nhận được.
+Avoid claiming every `ALLOW FILTERING` is wrong. For example, if another query provides the **full partition key** and guarantees each partition holds at most a few dozen rows, yet rarely needs to filter a regular column, filtering cost within that scope may be acceptable.
 
-CQL minh họa:
+Illustrative CQL:
 
 ```sql
--- Chỉ đánh giá khi đã biết partition rất nhỏ và bounded.
+-- Evaluate only when the partition is proven tiny and strictly bounded.
 SELECT course_id, enrollment_status
 FROM learning.enrollments_by_student
 WHERE tenant_id = ?
@@ -179,172 +179,172 @@ WHERE tenant_id = ?
 ALLOW FILTERING;
 ```
 
-Ở đây điều kiện `(tenant_id, student_id)` giới hạn truy vấn vào một partition. Nếu hệ thống **thật sự bảo đảm giới hạn số enrollment mỗi học viên**, query có thể khác đáng kể so với truy vấn chỉ biết tenant/course và phải tìm trên nhiều partition.
+Here `(tenant_id, student_id)` restricts the query to a single partition. If the system **genuinely enforces an upper bound on enrollments per student**, this query behaves very differently from one that knows only tenant/course and searches across many partitions.
 
-Để chấp nhận, cần có bằng chứng:
+To accept this, you must have evidence that:
 
-1. Có đầy đủ partition key hoặc phạm vi đọc khác đã được giới hạn chắc chắn.
-2. Giới hạn kích thước partition là một **invariant vận hành**, không phải “dữ liệu hiện tại có vẻ nhỏ”.
-3. Query không ở hot path hoặc p95/p99 đã được đo ở tải dự kiến.
-4. Có limit, deadline, giám sát và kế hoạch thay thế khi dữ liệu tăng.
-5. Không dùng `ALLOW FILTERING` để che thiếu partition key của một endpoint quan trọng.
+1. The full partition key is supplied or another read scope is strictly bounded.
+2. Partition size limits are an **operational invariant**, not "current data looks small."
+3. The query is not on a hot path, or p95/p99 has been measured at projected load.
+4. Limits, deadlines, monitoring, and a replacement plan exist as data grows.
+5. `ALLOW FILTERING` is never used to mask a missing partition key on a critical endpoint.
 
-**Sự có mặt của `ALLOW FILTERING` trong mã là lý do để code review hỏi: “Đã đo chi phí đọc bao nhiêu dữ liệu chưa?”**
+**Seeing `ALLOW FILTERING` in code is a prompt in code review to ask: "Have we measured how much data this actually reads?"**
 
-## 5. Secondary index truyền thống (2i): khi nào hữu ích?
+## 5. Traditional Secondary Index (2i): When Is It Useful?
 
-Một **secondary index** cho phép truy vấn theo một số cột không phải primary key, với điều kiện hỗ trợ của phiên bản Cassandra và đặc điểm workload.
+A **secondary index** allows querying by certain non-primary-key columns, subject to Cassandra version support and workload traits.
 
-Ví dụ minh họa 2i truyền thống:
+Traditional 2i example:
 
 ```sql
--- DDL minh họa cho Cassandra/distribution có hỗ trợ 2i.
+-- Illustrative DDL for Cassandra/distributions supporting 2i.
 CREATE INDEX IF NOT EXISTS enrollment_status_idx
 ON learning.enrollments_by_student (enrollment_status);
 ```
 
-Sau khi index đã được xây dựng và sẵn sàng, có thể thử các truy vấn có điều kiện trên `enrollment_status` theo khả năng phiên bản hỗ trợ.
+Once built and ready, queries filtering on `enrollment_status` can be tested within version capabilities.
 
-Nhưng đừng suy luận rằng chỉ cần index trạng thái là endpoint `course_id + status` tối ưu. Nếu `course_id` không được định tuyến/chỉ mục phù hợp, câu query vẫn cần một access path khác. Ngay cả khi có thể kết hợp index, hiệu năng phải được kiểm chứng với cardinality và phân phối dữ liệu thực tế.
+However, do not conclude that indexing status alone makes the `course_id + status` endpoint optimal. If `course_id` lacks proper routing/indexing, the query still needs another access path. Even when combining indexes is supported, performance must be verified against real cardinality and data skew.
 
-### 5.1. Cardinality và tính chọn lọc
+### 5.1. Cardinality and Selectivity
 
-- **Cardinality**: số giá trị khác nhau của cột, ví dụ `ACTIVE`, `COMPLETED`, `CANCELLED` có cardinality thấp.
-- **Selectivity**: tỷ lệ dữ liệu được lọc còn lại so với tập có thể tìm; một predicate trả rất ít hàng thường có tính chọn lọc cao, nhưng cần xét **phân phối theo partition/node**.
+- **Cardinality**: count of distinct values in a column; e.g., `ACTIVE`, `COMPLETED`, `CANCELLED` has low cardinality.
+- **Selectivity**: ratio of remaining filtered rows to the searchable set; a predicate matching very few rows has high selectivity, though **distribution across partitions/nodes** still matters.
 
-Một index trên cột `enrollment_status` có ba giá trị có thể dẫn đến tập kết quả rất lớn cho `ACTIVE`. Điều này đặc biệt đáng chú ý với truy vấn toàn cluster hay dữ liệu bị lệch phân phối.
+An index on `enrollment_status` with three values can produce a massive result set for `ACTIVE`. This is especially pronounced for cluster-wide queries or skewed data.
 
-Ngược lại, predicate trên một giá trị hiếm, có index hỗ trợ tốt, đôi khi đáng cân nhắc hơn. Không có công thức “cardinality cao là luôn tốt” cho mọi index Cassandra: cách kết hợp predicate và khả năng **định vị partition** vẫn quan trọng.
+Conversely, a predicate on a rare value with a well-supported index is sometimes more worth considering. There is no universal "high cardinality is always good" rule for Cassandra indexes: predicate combinations and the ability to **locate partitions** still dominate.
 
-### 5.2. Chi phí vận hành 2i
+### 5.2. Operational Costs of 2i
 
-Index không miễn phí:
+Indexes are not free:
 
-- Ghi và cập nhật giá trị indexed column cần duy trì index.
-- Có thể làm tăng dung lượng lưu trữ và công việc compaction.
-- Truy vấn có thể liên quan nhiều node/partition, tùy kế hoạch và điều kiện.
-- Khi dữ liệu lớn, tạo index mới cần thời gian build và phải giám sát trạng thái.
-- Số lượng index lớn làm tăng write amplification và chi phí vận hành.
+- Writing and updating indexed columns requires maintaining the index.
+- Storage footprint and compaction work can increase.
+- Queries may touch many nodes/partitions depending on plans and predicates.
+- On large tables, creating a new index takes build time and requires monitoring.
+- Having many indexes increases write amplification and operational overhead.
 
-**Không tạo index cho mọi cột mà product có thể lọc trong tương lai.** Điều đó chuyển chi phí truy vấn sang mọi thao tác ghi và giảm khả năng dự đoán hiệu năng.
+**Do not index every column product might filter on in the future.** That shifts query costs onto every write and reduces performance predictability.
 
-## 6. Storage-Attached Index (SAI) và ranh giới phiên bản
+## 6. Storage-Attached Index (SAI) and Version Boundaries
 
-**Storage-Attached Index (SAI)** là một cơ chế index được thiết kế gắn với cấu trúc lưu trữ Cassandra và có thể cải thiện các trường hợp truy vấn theo cột không phải primary key. Tuy nhiên, khả năng hỗ trợ **phụ thuộc bản Apache Cassandra và distribution**.
+**Storage-Attached Index (SAI)** is an indexing mechanism tied closely to Cassandra storage structures that can improve non-primary-key queries. However, support **depends on the Apache Cassandra version and distribution**.
 
-- **Apache Cassandra 5.0** có hỗ trợ SAI trong dòng upstream; cần kiểm tra phiên bản phát hành, syntax và giới hạn cụ thể.
-- **Apache Cassandra 4.0/4.1 upstream** không nên mặc định có SAI chỉ vì driver hoặc Spring Data phiên bản mới.
-- Một số distribution thương mại đã có biến thể SAI trước đó, nhưng cú pháp/khả năng có thể khác.
-- **SASI** là một extension/index legacy/experimental trong một số môi trường, không nên xem là giải pháp mặc định thay cho SAI hiện đại hoặc bảng truy vấn.
+- **Upstream Apache Cassandra 5.0** supports SAI; check exact release version, syntax, and limits.
+- **Upstream Apache Cassandra 4.0/4.1** must not be assumed to have SAI just because a new driver or Spring Data version is used.
+- Some commercial distributions included earlier SAI variants with differing syntax and capabilities.
+- **SASI** is a legacy/experimental index extension in certain environments and should not be treated as a default substitute for modern SAI or query tables.
 
-Ví dụ **định hướng** cho việc tạo SAI, chỉ dùng sau khi đối chiếu CQL documentation của cluster đang chạy:
+A **guiding example** for creating SAI, used only after verifying CQL docs for your running cluster:
 
 ```sql
--- Ví dụ cú pháp tham khảo cho môi trường hỗ trợ SAI;
--- xác minh chính xác bằng tài liệu phiên bản/distribution trước khi chạy.
+-- Reference syntax example for environments supporting SAI;
+-- verify exact version/distribution documentation before running.
 CREATE CUSTOM INDEX IF NOT EXISTS enrollments_course_sai_idx
 ON learning.enrollments_by_student (course_id)
 USING 'StorageAttachedIndex';
 ```
 
-Một số phiên bản/distribution có thể dùng dạng `USING 'sai'` hoặc cách đặt class name khác. DDL trên là **ví dụ giáo dục**, không phải migration dùng chung cho mọi cluster Cassandra.
+Some versions/distributions use `USING 'sai'` or a different class name. The DDL above is an **educational example**, not a universal migration script for every Cassandra cluster.
 
-### 6.1. SAI có thay thế bảng mới không?
+### 6.1. Does SAI Replace a New Table?
 
-**Không tự động.** SAI có thể phù hợp với truy vấn lọc chọn lọc và tổ hợp predicate mà phiên bản hỗ trợ, nhưng vẫn cần kiểm tra:
+**Not automatically.** SAI can fit selective filters and supported predicate combinations, yet you must still verify:
 
-1. Query có được index planner hỗ trợ không?
-2. Tập kết quả dự kiến chiếm bao nhiêu phần trăm dữ liệu?
-3. Query có giới hạn latency nghiêm ngặt ở p99 không?
-4. Hệ thống cần **thứ tự mới nhất trước** theo clustering/order hay không?
-5. Có nhiều người dùng cùng gọi một predicate phổ biến như `status = 'ACTIVE'` không?
-6. Index build, ghi, cập nhật/xóa và storage có phù hợp ngân sách không?
-7. Query có cần phân trang ổn định theo một bảng đã được thiết kế đúng thứ tự không?
+1. Does the index planner support the query?
+2. What percentage of data will the result set touch?
+3. Does the query have strict p99 latency bounds?
+4. Does the system require **newest-first ordering** by clustering/order?
+5. Will many concurrent users hit a common predicate like `status = 'ACTIVE'`?
+6. Do index build, writes, updates/deletes, and storage fit your budget?
+7. Does the query need stable pagination aligned with a pre-ordered table?
 
-SAI không biến CQL thành SQL có `JOIN` hoặc sort toàn cluster tùy ý. Nếu endpoint muốn trả học viên ACTIVE của một khóa học **theo enrolled_at DESC** với giới hạn latency chặt, một bảng có partition key theo course + status và clustering theo thời gian vẫn là phương án đáng đánh giá mạnh.
+SAI does not turn CQL into SQL with `JOIN`s or arbitrary cluster-wide sorting. If the endpoint must return ACTIVE students of a course **ordered by `enrolled_at DESC`** under tight latency limits, a table keyed by course + status with time clustering remains a strong candidate.
 
-### 6.2. Không dựa vào tài liệu của driver để suy ra khả năng index
+### 6.2. Do Not Infer Index Capabilities from Driver Docs
 
-Spring Data Cassandra và Java Driver chủ yếu quản lý truy vấn, mapping và kết nối. Chúng **không tự nâng cấp engine index** của Cassandra. Nếu Java code có thể viết câu `WHERE`, điều đó không có nghĩa cluster hỗ trợ đúng index hoặc operator.
+Spring Data Cassandra and the Java Driver primarily handle queries, mapping, and connections. They **do not upgrade Cassandra's index engine**. Just because Java code can express a `WHERE` clause does not mean the cluster supports the needed index or operator.
 
-Khi sử dụng SAI, bắt buộc xác nhận **server/distribution/version**, DDL có thể triển khai và query semantics thực tế.
+When using SAI, always verify **server/distribution/version**, deployable DDL, and real query semantics.
 
-## 7. Tiêu chí quyết định: tạo bảng mới hay dùng index?
+## 7. Decision Criteria: Create a New Table or Use an Index?
 
-Cách đánh giá đáng tin cậy nhất là xuất phát từ **hợp đồng đọc** và **đặc tính dữ liệu**.
+The most reliable evaluation starts from the **read contract** and **data characteristics**.
 
-### 7.1. Tần suất và SLA của truy vấn
+### 7.1. Query Frequency and SLAs
 
-Một endpoint hot path có hàng nghìn request/giây, được gọi trong luồng người dùng chính và cần p99 thấp sẽ ưu tiên **đường truy cập được thiết kế trước**. Một báo cáo vận hành gọi một lần mỗi giờ có thể chấp nhận scan/index tùy số liệu đo.
+A hot-path endpoint receiving thousands of requests per second inside the primary user flow and requiring low p99 favors a **pre-designed access path**. An operations report run once an hour may tolerate a scan or index depending on measurements.
 
-Các câu hỏi:
+Questions:
 
-- Query có chiếm phần lớn tải đọc không?
-- Có yêu cầu p95/p99 và giới hạn lỗi timeout không?
-- Có thể từ chối/giới hạn số request hoặc chạy async không?
-- Lượng dữ liệu và tốc độ tăng trưởng trong 6–12 tháng ra sao?
-- Chậm khi truy vấn một tenant lớn có ảnh hưởng đến tenant khác không?
+- Does this query represent a major share of read load?
+- Are there strict p95/p99 targets and timeout budgets?
+- Can requests be rate-limited or executed asynchronously?
+- What are data volume and growth over the next 6–12 months?
+- Could slow queries for a huge tenant impact other tenants?
 
-### 7.2. Độ chọn lọc, cardinality và skew
+### 7.2. Selectivity, Cardinality, and Skew
 
-Một cột như `status` thường có ít giá trị khác nhau. Nếu 70% enrollment là ACTIVE, index trên status không làm tập kết quả nhỏ đi nhiều.
+A column like `status` usually has few distinct values. If 70% of enrollments are ACTIVE, a status index does little to shrink the result set.
 
-Một trường như `course_id` có nhiều giá trị khác nhau, nhưng một khóa học nổi tiếng có thể có hàng triệu enrollment, còn các khóa khác chỉ có vài chục. **Phân phối lệch (skew)** khiến hiệu năng theo giá trị khác nhau rất lớn.
+A field like `course_id` has many distinct values, yet a popular course can hold millions of enrollments while others hold dozens. **Data skew** causes performance to vary dramatically across values.
 
-Đừng chỉ benchmark khóa học trung bình. Hãy kiểm tra cả **hot course**, **tenant lớn nhất** và điều kiện trả nhiều dữ liệu nhất.
+Never benchmark only an average course. Test the **hottest course**, **largest tenant**, and widest-matching condition.
 
-### 7.3. Yêu cầu sắp xếp và phân trang
+### 7.3. Sorting and Pagination Requirements
 
-Nếu API phải:
+If the API must:
 
 ```text
-Lấy 20 học viên mới nhất đang ACTIVE của course X.
-Sau đó tiếp tục bằng paging state.
+Fetch the 20 newest ACTIVE students for course X.
+Then continue via paging state.
 ```
 
-thì index tìm được các hàng matching không đồng nghĩa có thứ tự `enrolled_at DESC` trên tập đó. Một bảng mới với đúng partition/clustering giúp tiếp cận dữ liệu theo thứ tự cần thiết mà không phải sort một tập rất lớn ở Java.
+then an index locating matching rows does not imply those rows are ordered by `enrolled_at DESC`. A new table with the right partition/clustering keys lets you read in the exact order required without sorting a huge set in Java.
 
-**Paging state** gắn với câu CQL và các bind values. Nó không biến một scan/index query thành một danh sách ổn định có thể truy cập bằng offset; khi thay filter, partition hoặc query, phải reset cursor.
+**Paging state** is bound to a CQL statement and its bind values. It does not turn a scan/index query into an offset-addressable stable list; whenever filters, partitions, or queries change, reset the cursor.
 
-### 7.4. Giới hạn chi phí ghi và lưu trữ
+### 7.4. Write and Storage Cost Bounds
 
-Bảng mới có chi phí:
+A new table has costs:
 
-- Ghi thêm bản sao dữ liệu vào một hoặc nhiều read models.
-- Dùng thêm disk, cache, replication và compaction.
-- Backfill dữ liệu lịch sử.
-- Xử lý update/delete làm thay đổi khóa của projection.
-- Giám sát độ trễ đồng bộ và khắc phục khi ghi một phần.
-- Thực hiện migration schema, rollout và rollback có kiểm soát.
+- Writing extra copies of data to one or more read models.
+- Extra disk, cache, replication, and compaction load.
+- Backfilling historical data.
+- Handling updates/deletes that change a projection's keys.
+- Monitoring sync lag and recovering from partial writes.
+- Running controlled schema migrations, rollouts, and rollbacks.
 
-Nếu hệ thống ghi rất nhiều nhưng query bổ sung hiếm, index có thể kinh tế hơn. Nếu đọc nhiều, truy vấn lặp lại và quy tắc truy vấn ổn định, chi phí ghi thêm có thể đáng để đổi lấy đường đọc nhanh và dự đoán được.
+If writes are very heavy while the extra query is rare, an index may be more economical. If reads are heavy, repetitive, and query contracts are stable, extra write cost can be worth paying for fast, predictable reads.
 
-### 7.5. Bảng quyết định thực dụng
+### 7.5. Practical Decision Table
 
-| Dấu hiệu | Nghiêng về bảng mới | Nghiêng về index | `ALLOW FILTERING` có thể cân nhắc |
+| Signal | Favors New Table | Favors Index | `ALLOW FILTERING` Might Be Considered |
 | --- | --- | --- | --- |
-| Query trên hot path, p99 chặt | **Có** | Chỉ khi đo đạt SLA bền vững | Hiếm |
-| Có partition key theo truy vấn mới | **Có** | Không bắt buộc | Không |
-| Query cần thứ tự clustering rõ ràng | **Có** | Index có thể không đáp ứng thứ tự | Không |
-| Predicate chọn lọc cao, ít gọi | Không bắt buộc | **Có thể** | Nếu phạm vi đọc cực nhỏ |
-| Predicate phổ biến, trả rất nhiều hàng | **Thường có** | Dễ phải đánh giá rất kỹ | Không nên |
-| Dữ liệu được chứng minh nhỏ và bounded | Không bắt buộc | Có thể không cần | **Có thể** |
-| Dữ liệu tăng nhanh hoặc hot partitions | Thiết kế bảng và bucket | Phải benchmark worst case | Tránh |
-| Chi phí duy trì projection quá cao | Cần cân nhắc | **Có thể** | Chỉ với query nhỏ |
-| Server chưa hỗ trợ SAI | Vẫn có thể | Dùng khả năng index thực tế của phiên bản | Không thay được thiết kế |
-| Cần nhiều filter tùy ý như search engine | Có thể cần nhiều read models hoặc search system | SAI có thể hữu ích tùy workload | Không phải giải pháp mặc định |
+| Query on hot path, strict p99 | **Yes** | Only if benchmarks sustain SLA | Rarely |
+| New query supplies a natural partition key | **Yes** | Not needed | No |
+| Query needs explicit clustering order | **Yes** | Index may not satisfy ordering | No |
+| Highly selective predicate, rarely called | Not mandatory | **Possible** | If read scope is tiny |
+| Common predicate matching very many rows | **Usually yes** | Must evaluate very carefully | Avoid |
+| Proven small, bounded dataset | Not mandatory | May not be needed | **Possible** |
+| Rapid data growth or hot partitions | Design table and buckets | Must benchmark worst case | Avoid |
+| Projection maintenance cost too high | Weigh carefully | **Possible** | Only for tiny queries |
+| Server lacks SAI support | Still viable | Use version's actual index features | Does not replace design |
+| Needs many arbitrary search-engine filters | May need many read models or search system | SAI can help depending on workload | Not a default solution |
 
-Kết luận từ bảng không phải “luôn chọn bảng mới”; đó là **đặt quyết định trong bối cảnh query + SLA + vận hành**.
+The takeaway from this table is not "always build a new table"; it is **grounding the choice in query + SLA + operations**.
 
-## 8. Thiết kế bảng mới cho endpoint theo khóa học và trạng thái
+## 8. Designing a New Table for the Course-and-Status Endpoint
 
-Giả sử product muốn:
+Suppose product wants:
 
 ```text
 GET /tenants/{tenantId}/courses/{courseId}/students?status=ACTIVE&month=202611
 ```
 
-Yêu cầu: học viên mới nhất của **một khóa học**, theo trạng thái, trong một tháng. Ta có thể tạo một bảng đọc mới:
+Requirement: newest students in **one course**, by status, in a month. We can create a new read table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_course_status_month (
@@ -363,19 +363,19 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_course_status_month (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, enrollment_id ASC);
 ```
 
-Phân tích thiết kế:
+Design breakdown:
 
-| Cột | Vai trò | Lợi ích |
+| Column | Role | Benefit |
 | --- | --- | --- |
-| `tenant_id` | Partition component | Tách phạm vi tenant |
-| `course_id` | Partition component | Định vị khóa học |
-| `enrollment_status` | Partition component | Không cần lọc status sau khi đọc |
-| `month_bucket` | Partition component | Giới hạn kích thước partition theo thời gian |
-| `enrolled_at` | Clustering 1 | Đọc đăng ký mới nhất trước |
-| `enrollment_id` | Clustering 2 | Đảm bảo định danh mỗi enrollment khi timestamp trùng |
-| `student_id` | Regular column | Trả danh sách học viên |
+| `tenant_id` | Partition component | Isolates tenant scope |
+| `course_id` | Partition component | Targets the course |
+| `enrollment_status` | Partition component | Avoids post-read status filtering |
+| `month_bucket` | Partition component | Bounds partition size over time |
+| `enrolled_at` | Clustering 1 | Reads newest enrollments first |
+| `enrollment_id` | Clustering 2 | Uniquely identifies enrollments on matching timestamps |
+| `student_id` | Regular column | Returns student IDs |
 
-Truy vấn tương ứng:
+Matching query:
 
 ```sql
 SELECT student_id, enrollment_id, enrolled_at
@@ -387,34 +387,34 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Đây là đường truy vấn có **đầy đủ partition key**. Cassandra định vị một partition của một course/status/month, đọc theo clustering order và trả dữ liệu cần thiết.
+This query supplies the **full partition key**. Cassandra targets a single partition for one course/status/month, reads in clustering order, and returns the required data.
 
-### 8.1. Tại sao month_bucket nằm trong partition key?
+### 8.1. Why Is month_bucket Inside the Partition Key?
 
-Nếu một khóa học có lượng đăng ký lớn trong nhiều năm, partition chỉ theo `(tenant_id, course_id, status)` có thể lớn và nóng. Thêm tháng tạo nhiều partition nhỏ hơn.
+If a course accumulates large enrollments across many years, partitioning solely by `(tenant_id, course_id, status)` can grow huge and hot. Adding the month creates smaller partitions.
 
-Nhưng chọn tháng không phải quy tắc cứng: nếu một khóa học có hàng triệu đăng ký mỗi ngày, **bucket theo ngày hoặc thêm shard** có thể phù hợp hơn. Nếu một khóa học có rất ít dữ liệu, bucket theo tháng làm phức tạp việc đọc không cần thiết.
+Yet monthly bucketing is not a rigid rule: if one course sees millions of enrollments per day, **daily buckets or added sharding** may fit better. If courses have tiny data, monthly bucketing complicates reads unnecessarily.
 
-**Phải chọn bucket từ số liệu:** kích thước row, tốc độ phát sinh, retention, phân phối course, giới hạn partition và yêu cầu phân trang.
+**Choose buckets from numbers:** row size, creation rate, retention, course distribution, partition limits, and pagination needs.
 
-### 8.2. Nếu API không yêu cầu month thì sao?
+### 8.2. What If the API Does Not Require a Month?
 
-Khi truy vấn “tất cả tháng”, ứng dụng sẽ cần đi qua nhiều bucket theo thứ tự có kiểm soát. Không thể giả định Cassandra tự trả một danh sách toàn cục đã sắp từ nhiều partition chỉ bằng một câu `ORDER BY`.
+For "all months" queries, the application must step across multiple buckets in a controlled order. You cannot assume Cassandra returns a globally sorted list across multiple partitions from a single `ORDER BY`.
 
-Có thể thiết kế:
+Possible designs:
 
-- API yêu cầu một khoảng tháng xác định hoặc giới hạn số bucket được quét.
-- Service duyệt các bucket theo thời gian giảm dần và giữ **cursor gồm bucket hiện tại + paging state của query trong bucket**, nếu contract cho phép.
-- Kết quả cần định nghĩa thứ tự tổng quát và xử lý trường hợp dữ liệu thay đổi giữa hai trang.
-- Nếu fan-out qua bucket quá lớn, cân nhắc bảng khác phục vụ truy vấn top-N hoặc cơ chế tổng hợp.
+- The API requires a bounded month range or caps the number of buckets scanned.
+- The service iterates buckets in descending chronological order and maintains a **cursor holding current bucket + in-bucket paging state**, if the contract allows.
+- Define global ordering semantics and handle data changing between pages.
+- If fan-out across buckets grows too large, consider another top-N table or aggregation mechanism.
 
-Không dùng `ALLOW FILTERING` trên bảng cũ để tránh chi phí thiết kế cursor đa bucket khi yêu cầu đọc lớn và thường xuyên.
+Never fall back to `ALLOW FILTERING` on the old table just to avoid multi-bucket cursor design when reads are heavy and frequent.
 
-## 9. Spring Data Cassandra ánh xạ bảng đọc mới như thế nào?
+## 9. How Does Spring Data Cassandra Map the New Read Table?
 
-Khi tạo bảng CQL mới, ứng dụng thường bổ sung **entity riêng** tương ứng với read model. Không dùng cùng một entity cho hai bảng có primary key khác nhau chỉ bằng cách thay tên table động.
+When creating a new CQL table, applications usually add a **dedicated entity** for the read model. Never reuse one entity across two tables with different primary keys just by dynamically swapping table names.
 
-### 9.1. Mapping composite key
+### 9.1. Mapping the Composite Key
 
 ```java
 import java.io.Serializable;
@@ -454,13 +454,13 @@ public class CourseStatusMonthKey implements Serializable {
 
     protected CourseStatusMonthKey() {}
 
-    // Constructor, getters/setters, equals và hashCode theo toàn bộ khóa.
+    // Constructor, getters/setters, equals, and hashCode across the full key.
 }
 ```
 
-Ordinal trong class trên mô tả vai trò và thứ tự thành phần khóa. Khi mã thực thi dùng class này như repository ID, cần cung cấp `equals/hashCode` theo toàn bộ primary key và constructor/accessor phù hợp với Spring Data version.
+Ordinals in this class declare the role and order of key components. When runtime code uses this class as a repository ID, implement `equals`/`hashCode` over the entire primary key and provide constructors/accessors compatible with your Spring Data version.
 
-### 9.2. Entity riêng cho projection
+### 9.2. Dedicated Entity for the Projection
 
 ```java
 import java.util.UUID;
@@ -483,13 +483,13 @@ public class CourseStatusMonthEnrollment {
     public CourseStatusMonthKey getKey() { return key; }
     public UUID getStudentId() { return studentId; }
 
-    // Bổ sung constructor và setter theo cách mapping được chọn.
+    // Add constructor and setters matching your chosen mapping style.
 }
 ```
 
-Với cách này, repository đọc bảng `enrollments_by_course_status_month` có trách nhiệm riêng; nó không cần tự lọc `course_id` hoặc `enrollment_status` sau khi lấy toàn bộ `enrollments_by_student`.
+With this structure, the repository reading `enrollments_by_course_status_month` has a clear responsibility; it never filters `course_id` or `enrollment_status` in memory after loading `enrollments_by_student`.
 
-### 9.3. Repository với điều kiện khóa
+### 9.3. Repository with Key Conditions
 
 ```java
 import java.util.List;
@@ -507,13 +507,13 @@ public interface CourseStatusMonthRepository extends
 }
 ```
 
-Spring Data phân tích property path `key.tenantId`, `key.courseId`, `key.enrollmentStatus` và `key.monthBucket`. Sau đó mapping metadata chuyển chúng về các cột CQL tương ứng.
+Spring Data resolves the property paths `key.tenantId`, `key.courseId`, `key.enrollmentStatus`, and `key.monthBucket`, then mapping metadata maps them to the matching CQL columns.
 
-Method trên minh họa query derivation theo đầy đủ partition key. Nếu endpoint có nhiều hàng, **đừng dùng List không giới hạn trên production**; cân nhắc `Slice`/`Pageable` tương thích Spring Data Cassandra phiên bản đang dùng hoặc dùng `CqlSession` để điều khiển page size và paging state trực tiếp.
+This method illustrates query derivation using the full partition key. If an endpoint can return many rows, **never return an unbounded `List` in production**; consider `Slice`/`Pageable` compatible with your Spring Data Cassandra version or use `CqlSession` to control page size and paging state directly.
 
-### 9.4. CQL tường minh bằng @Query
+### 9.4. Explicit CQL with @Query
 
-Nếu muốn giới hạn cố định 20 hàng và tránh tên method quá dài:
+To enforce a fixed 20-row limit and avoid overly long method names:
 
 ```java
 import java.util.List;
@@ -531,53 +531,53 @@ List<CourseStatusMonthEnrollment> findRecentTwenty(
     UUID tenantId, UUID courseId, String status, int monthBucket);
 ```
 
-Đây là một **method để đặt trong repository interface**, không phải Java source top-level. Method dùng `@Query` vẫn phải tuân theo partition key; nó không tự tạo transaction hay đồng bộ bảng.
+This is a **method placed inside a repository interface**, not a top-level Java source file. `@Query` methods must still respect the partition key; they do not automatically create transactions or sync tables.
 
-Nếu có nhu cầu paging nhiều trang, tránh nhầm `LIMIT 20` với page size: LIMIT chặn tổng số hàng của truy vấn. Hãy dùng paging phù hợp thay vì gọi đi gọi lại cùng câu LIMIT rồi mong có trang thứ hai.
+If multi-page pagination is needed, do not confuse `LIMIT 20` with page size: `LIMIT` caps total rows returned by the query. Use proper paging rather than calling the same `LIMIT` query repeatedly expecting a second page.
 
-## 10. Cập nhật hai bảng: chi phí thật của phi chuẩn hóa
+## 10. Updating Two Tables: The Real Cost of Denormalization
 
-Tạo bảng mới giúp đọc nhanh theo hướng query mới nhưng đòi hỏi **ghi cùng một sự kiện vào nhiều biểu diễn dữ liệu**.
+Creating a new table accelerates reads along the new query direction, at the cost of **writing the same event into multiple data representations**.
 
-Ví dụ một học viên đăng ký khóa học:
+Example when a student enrolls in a course:
 
 ```mermaid
 flowchart TD
-    A["Enrollment command: tenant, student, course, time, id"] --> B["Ghi dữ liệu nguồn enrollments_by_student"]
-    A --> C["Tạo hoặc gửi sự kiện cập nhật projection"]
-    C --> D["Ghi enrollments_by_course_status_month"]
-    B --> E["Truy vấn theo học viên"]
-    D --> F["Truy vấn theo course/status/month"]
-    C --> G["Retry, reconciliation, monitoring"]
+    A["Enrollment command: tenant, student, course, time, id"] --> B["Write source data enrollments_by_student"]
+    A --> C["Create or publish projection update event"]
+    C --> D["Write enrollments_by_course_status_month"]
+    B --> E["Query by student"]
+    D --> F["Query by course/status/month"]
+    C --> G["Retries, reconciliation, monitoring"]
 ```
 
-Đây là một **kiến trúc khái niệm**. Không mặc định hai nhánh ghi là một transaction ACID xuyên bảng hoặc mọi dữ liệu đều đồng bộ ngay sau khi request trả về.
+This is a **conceptual architecture**. Never assume the two write branches form a cross-table ACID transaction or that all data is immediately synchronized the instant the request returns.
 
-### 10.1. Cùng enrollment phải có định danh ổn định
+### 10.1. The Same Enrollment Must Keep a Stable Identifier
 
-Mỗi đăng ký nên có `enrollment_id` được tạo **một lần**, và `enrolled_at` ổn định. Nếu retry lại sinh ID hoặc timestamp mới, Cassandra sẽ coi đó là **hàng khác** trong bảng clustering, gây trùng dữ liệu.
+Each enrollment should receive its `enrollment_id` **once**, with a stable `enrolled_at`. If retries generate new IDs or timestamps, Cassandra treats them as **different rows** in the clustering table, creating duplicates.
 
-Để đồng bộ hiệu quả:
+For reliable syncing:
 
-- Tạo event ID/enrollment ID ổn định trước khi ghi.
-- Ghi cùng khóa đích cho các lần retry có cùng sự kiện.
-- Tránh cập nhật các trường khóa bằng cách coi chúng như regular column.
-- Theo dõi version/sequence khi nhiều sự kiện cập nhật cạnh tranh.
-- Dùng write timestamp/điều kiện một cách có chủ đích nếu phải xử lý out-of-order events.
+- Generate stable event/enrollment IDs before writing.
+- Write to the exact same target key when retrying the same event.
+- Avoid mutating key fields as if they were regular columns.
+- Track version/sequence numbers when concurrent updates race.
+- Use write timestamps or conditions deliberately if handling out-of-order events.
 
-### 10.2. Chuyển trạng thái có thể đổi partition
+### 10.2. Status Transitions Can Change Partitions
 
-Trong bảng mới, `enrollment_status` là một thành phần partition key. Khi đăng ký chuyển từ `ACTIVE` sang `COMPLETED`, không thể chỉ `UPDATE enrollment_status` như một regular column của cùng primary key.
+In the new table, `enrollment_status` is part of the partition key. When an enrollment changes from `ACTIVE` to `COMPLETED`, you cannot simply run `UPDATE enrollment_status` as if it were a regular column on the same primary key.
 
-Cần một **quy trình di chuyển biểu diễn**:
+You need a **representation migration workflow**:
 
-1. Xác định khóa cũ: `(tenantId, courseId, ACTIVE, monthBucket, enrolledAt, enrollmentId)`.
-2. Ghi bản ghi ở khóa mới với `COMPLETED`.
-3. Xóa bản ghi cũ `ACTIVE` theo đúng primary key.
-4. Cập nhật bảng nguồn/record trạng thái theo thiết kế.
-5. Dùng retry/idempotency và reconciliation nếu một bước thất bại.
+1. Identify the old key: `(tenantId, courseId, ACTIVE, monthBucket, enrolledAt, enrollmentId)`.
+2. Insert the record under the new key with `COMPLETED`.
+3. Delete the old `ACTIVE` record by its exact primary key.
+4. Update the source table/status record per design.
+5. Apply retries/idempotency and reconciliation if a step fails.
 
-Ví dụ CQL mang tính minh họa:
+Illustrative CQL:
 
 ```sql
 INSERT INTO learning.enrollments_by_course_status_month (
@@ -594,27 +594,27 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-**Lưu ý:** thứ tự ghi mới/xóa cũ phải chọn theo hợp đồng eventual consistency của sản phẩm. Trong một khoảng thời gian, hai partition có thể đồng thời chứa enrollment hoặc không phản ánh cùng trạng thái. Retry chỉ an toàn nếu khóa, sự kiện và chính sách xử lý cập nhật trễ đã được thiết kế.
+**Note:** choose the order of inserting the new row vs. deleting the old row based on the product's eventual consistency contract. Temporarily, both partitions may hold the enrollment or reflect differing states. Retries are safe only if keys, events, and late-update policies are designed properly.
 
-### 10.3. Batch có thay transaction quan hệ không?
+### 10.3. Do Batches Replace Relational Transactions?
 
-Cassandra có batch và LWT, nhưng chúng **không phải transaction ACID có isolation tổng quát** giống một RDBMS qua mọi bảng/partition. Logged batch giúp phối hợp việc phát lại mutation theo ngữ nghĩa Cassandra, nhưng không nên dùng như công cụ tăng tốc mọi ghi hoặc để khẳng định các query đọc giữa chừng sẽ thấy một snapshot toàn cục.
+Cassandra offers batches and LWT, yet they **are not RDBMS-style ACID transactions with general isolation** across tables and partitions. Logged batches coordinate mutation replay under Cassandra semantics, but should not be used to speed up writes or to assume concurrent readers observe a global snapshot.
 
-Đối với đa projection, cần quyết định:
+For multiple projections, decide:
 
-- **Nguồn sự thật** là bảng/luồng sự kiện nào?
-- Endpoint cần **stronger read-after-write guarantee** hay chấp nhận eventual consistency?
-- Khi một write thất bại, hệ thống có retry bền vững không?
-- Có job đối soát các bảng đọc với trạng thái nguồn không?
-- Làm sao phát hiện bản ghi “ACTIVE ma” sau khi chuyển sang COMPLETED?
+- Which table or event stream is the **source of truth**?
+- Does the endpoint require **stronger read-after-write guarantees**, or is eventual consistency acceptable?
+- When a write fails, does the system have durable retries?
+- Is there a job reconciling read tables against source state?
+- How do you detect "ghost ACTIVE" rows after transitioning to COMPLETED?
 
-Đây là chi phí mà một benchmark chỉ đo SELECT sẽ không thể hiện.
+These are costs that a `SELECT`-only benchmark will never reveal.
 
-## 11. Ví dụ ghi projection bằng CqlSession
+## 11. Example: Writing a Projection with CqlSession
 
-Với CQL có keyspace và primary key rõ ràng, ứng dụng có thể ghi bản sao trực tiếp qua `CqlSession` hoặc qua Spring Data repository/template.
+With CQL having a clear keyspace and primary key, the application can write projection rows directly via `CqlSession` or via Spring Data repositories/templates.
 
-Đoạn sau là một phần của một service/DAO đã được inject `CqlSession`:
+The snippet below sits inside a service/DAO with an injected `CqlSession`:
 
 ```java
 import java.time.Instant;
@@ -642,13 +642,13 @@ public void writeCourseProjection(
 }
 ```
 
-Đây là minh họa phương pháp bind CQL, **không phải một workflow ghi hai bảng hoàn chỉnh**. Production cần quản lý `CqlSession` theo lifecycle ứng dụng, validate status, month bucket, quyền tenant, và thiết kế retry/đối soát.
+This illustrates CQL parameter binding, **not a complete two-table write workflow**. Production code must manage `CqlSession` over the application lifecycle, validate status, month bucket, and tenant permissions, and implement retries and reconciliation.
 
-`SimpleStatement.newInstance(...)` với các bind values tránh việc nối dữ liệu người dùng vào CQL. Không tạo một CqlSession mới cho mỗi request. Với đường ghi nóng, có thể sử dụng prepared statement được chuẩn bị một lần và tái sử dụng.
+`SimpleStatement.newInstance(...)` with bind values avoids interpolating user input into CQL. Never open a new `CqlSession` per request. On hot write paths, prepare a `PreparedStatement` once and reuse it.
 
-### 11.1. Tính month bucket nhất quán
+### 11.1. Computing Month Buckets Consistently
 
-Nếu `month_bucket` dựa trên tháng UTC của `enrolled_at`, mọi writer và reader phải sử dụng **cùng quy tắc**.
+If `month_bucket` is derived from the UTC month of `enrolled_at`, every writer and reader must apply **the exact same rule**.
 
 ```java
 import java.time.Instant;
@@ -661,108 +661,108 @@ public static int utcMonthBucket(Instant enrolledAt) {
 }
 ```
 
-Ví dụ `2026-11-25T10:00:00Z` cho `month_bucket=202611`. Khi nghiệp vụ quy định “tháng theo múi giờ địa phương”, không dùng UTC tùy tiện; hãy ghi rõ timezone trong contract và dùng thống nhất ở mọi writer/backfill/reader.
+For example, `2026-11-25T10:00:00Z` yields `month_bucket=202611`. When business rules specify "month in local timezone", never substitute UTC arbitrarily; document the timezone in the contract and use it uniformly across writers, backfills, and readers.
 
-Nếu người dùng thay đổi `enrolled_at` sau khi tạo enrollment, nó có thể đổi bucket/primary key; cần xem đó là một migration của row, không phải update thường.
+If a user modifies `enrolled_at` after creating an enrollment, that can alter the bucket/primary key; treat it as a row move, not a normal update.
 
-## 12. Quy trình rollout bảng mới an toàn
+## 12. Safe Rollout Process for a New Table
 
-Một bảng đọc mới thường cần backfill và triển khai nhiều phiên bản ứng dụng. Không nên chạy `CREATE TABLE` rồi lập tức chuyển tất cả lưu lượng khi bảng mới chưa có dữ liệu đầy đủ.
+A new read table typically requires backfilling and multi-stage deployment. Never run `CREATE TABLE` and immediately route all traffic before historical data is populated.
 
-### 12.1. Expand → backfill → verify → cutover
+### 12.1. Expand -> Backfill -> Verify -> Cutover
 
 ```mermaid
 flowchart LR
-    A["Thiết kế query + bảng mới"] --> B["Tạo schema/migration"]
-    B --> C["Bật writer/projection updater"]
-    C --> D["Backfill dữ liệu lịch sử có kiểm soát"]
-    D --> E["Đối soát và benchmark"]
-    E --> F["Đọc song song/shadow read"]
-    F --> G["Chuyển traffic theo tỷ lệ"]
-    G --> H["Giám sát và dọn hệ cũ khi an toàn"]
+    A["Design query + new table"] --> B["Create schema / migration"]
+    B --> C["Enable writer / projection updater"]
+    C --> D["Controlled historical backfill"]
+    D --> E["Reconcile and benchmark"]
+    E --> F["Parallel / shadow reads"]
+    F --> G["Gradual traffic cutover"]
+    G --> H["Monitor and clean up old paths safely"]
 ```
 
-Phân tích từng bước:
+Step-by-step breakdown:
 
-1. **Thiết kế:** viết rõ endpoint, điều kiện lọc, sort, giới hạn, tenant isolation và kích thước partition dự kiến.
-2. **Schema migration:** tạo keyspace/table và kiểm tra schema agreement trước khi code yêu cầu bảng mới; trên production không dựa vào entity auto-create tùy tiện.
-3. **Dual write hoặc projection updater:** bảo đảm sự kiện mới không bị mất trong lúc backfill. Nếu dùng event log, phải thiết kế tính bền vững của event; ghi bảng rồi “hy vọng gửi event” không tự bảo đảm atomicity.
-4. **Backfill:** đọc lịch sử theo token ranges/stream/batch có rate limit; tránh `SELECT *` quét toàn cluster bằng một request ứng dụng.
-5. **Reconciliation:** so sánh số lượng/khóa/giá trị giữa nguồn và bảng mới theo sample, bucket và thời gian; phát hiện bản ghi trùng/thiếu.
-6. **Shadow read:** gọi query mới ở nền có kiểm soát để so sánh kết quả, không ảnh hưởng phản hồi người dùng.
-7. **Cutover:** tăng traffic từng bước, theo dõi p95/p99, error rate và lag của projection.
-8. **Rollback:** giữ đường đọc cũ một thời gian hoặc chuyển lại khi phát hiện vấn đề; không xóa dữ liệu gốc sớm.
+1. **Design:** document endpoint, filters, sort order, limits, tenant isolation, and projected partition sizes.
+2. **Schema migration:** create keyspace/table and verify schema agreement before code queries the new table; in production, never rely on ad-hoc entity auto-creation.
+3. **Dual write or projection updater:** ensure new events are not lost during backfill. If using an event log, ensure event durability; writing a table and "hoping to send an event" does not guarantee atomicity.
+4. **Backfill:** read history by token ranges/streams/batches with rate limits; avoid scanning the whole cluster via a single application `SELECT *`.
+5. **Reconciliation:** compare counts/keys/values between source and new table across samples, buckets, and time ranges; catch duplicates and missing rows.
+6. **Shadow reads:** run the new query in the background under control to compare outputs without impacting user responses.
+7. **Cutover:** ramp traffic in steps while watching p95/p99, error rates, and projection lag.
+8. **Rollback:** retain the old read path for a grace period or switch back on anomalies; never drop source data prematurely.
 
-### 12.2. Backfill cần tránh điều gì?
+### 12.2. What Should Backfills Avoid?
 
-- Không dồn tất cả dữ liệu lịch sử vào một `INSERT`/batch khổng lồ.
-- Không giả định scan toàn bộ cluster bằng repository `findAll()` sẽ rẻ.
-- Không chạy backfill song song vô hạn gây hot partitions hoặc saturate disk/CPU.
-- Không thay khóa của một bản ghi mỗi lần retry.
-- Không coi số hàng của hai bảng nhất thiết giống nhau nếu domain có retention, TTL hoặc quy tắc lọc khác nhau.
-- Không bỏ qua các bản ghi đổi trạng thái trong khi backfill đang chạy.
+- Do not cram all historical data into one giant `INSERT`/batch.
+- Do not assume scanning the entire cluster with `repository.findAll()` is cheap.
+- Do not run unbounded parallel backfills that create hot partitions or saturate disk/CPU.
+- Do not assign new keys to records on retries.
+- Do not expect exact matching row counts across two tables if domain retention, TTLs, or filter rules differ.
+- Do not ignore records changing status while the backfill is in flight.
 
-Backfill phải có checkpoint, quan sát throughput/error và phương án resume.
+Backfills need checkpoints, throughput/error observability, and resume capability.
 
-## 13. Benchmark công bằng: đo index và bảng mới thế nào?
+## 13. Fair Benchmarking: Measuring Indexes vs. New Tables
 
-Một quyết định tốt cần **dữ liệu đại diện** thay vì chỉ chạy `SELECT` trên vài trăm row ở laptop.
+Sound decisions require **representative data** rather than running `SELECT` over a few hundred rows on a laptop.
 
-### 13.1. Tập dữ liệu để kiểm thử
+### 13.1. Test Dataset
 
-Mô phỏng:
+Simulate:
 
-- Tenant nhỏ, vừa và rất lớn.
-- Course bình thường và hot course có lượng enrollment cao.
-- Trạng thái ACTIVE phổ biến, COMPLETED/CANCELLED có tỷ lệ khác nhau.
-- Dữ liệu trải nhiều tháng/bucket.
-- Có insert/update/delete và tombstone theo vòng đời thực tế.
-- Có workload đọc/ghi đồng thời gần với sản phẩm.
-- Có giới hạn số lượng kết quả/page size như API thật.
+- Small, medium, and very large tenants.
+- Normal courses and hot courses with high enrollment volumes.
+- Common `ACTIVE` status alongside varying ratios of `COMPLETED`/`CANCELLED`.
+- Data spanning multiple months/buckets.
+- Inserts, updates, deletes, and tombstones reflecting realistic lifecycles.
+- Concurrent read/write workloads approximating production.
+- Production-like result limits and page sizes.
 
-So sánh từng phương án trên **cùng topology, workload và mức consistency**; nếu đổi đồng thời dữ liệu, RF và execution profile thì kết quả khó quy nguyên nhân.
+Compare options on the **same topology, workload, and consistency level**; changing dataset, RF, and execution profile simultaneously makes root-cause attribution impossible.
 
-### 13.2. Những phép đo tối thiểu
+### 13.2. Minimum Measurements
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| p50/p95/p99 latency | Có đạt SLA ở cả giá trị phổ biến và worst case không? |
-| Request throughput | Tải tối đa trước khi timeout/tail latency tăng là bao nhiêu? |
-| Số partition/node được chạm | Query có định tuyến gọn hay cần fan-out rộng? |
-| Số hàng/byte đọc so với trả về | Hệ thống có phải đọc nhiều dữ liệu rồi lọc bỏ không? |
-| Network và coordinator CPU | Index/filter query có tạo tải dồn vào coordinator không? |
-| Tombstone warnings/compaction | TTL, delete và thay status có gây áp lực đọc không? |
-| Storage overhead | Bảng mới và index tốn bao nhiêu dung lượng? |
-| Write latency/throughput | Tạo bảng mới hoặc index làm write path tăng chi phí bao nhiêu? |
-| Backfill/index build time | Triển khai/khôi phục cần bao lâu và ảnh hưởng cluster ra sao? |
-| Projection lag/mismatch | Dữ liệu nhân bản lệch nhau trong thời gian nào? |
+| p50/p95/p99 latency | Do SLAs hold on both common values and worst-case inputs? |
+| Request throughput | What is peak throughput before timeouts/tail latency spike? |
+| Partitions/nodes touched | Does the query route cleanly or fan out widely? |
+| Rows/bytes read vs. returned | Is the system reading far more data only to filter it away? |
+| Network and coordinator CPU | Does the index/filter query overload coordinators? |
+| Tombstone warnings / compaction | Do TTLs, deletes, and status transitions create read pressure? |
+| Storage overhead | How much disk do the new table and index consume? |
+| Write latency / throughput | How much does the new table or index add to write-path cost? |
+| Backfill / index build time | How long does deployment/recovery take and how does it affect the cluster? |
+| Projection lag / mismatch | How long can replicated projections diverge? |
 
-**Số lượng hàng trả về nhỏ không đủ để kết luận truy vấn hiệu quả.** Hãy quan sát metrics và nếu phù hợp sử dụng tracing/driver logging có kiểm soát để hiểu đường đọc mà không làm quá tải production.
+**Returning few rows is insufficient proof that a query is efficient.** Watch metrics and, where appropriate, use controlled tracing/driver logging to inspect read paths without overloading production.
 
-### 13.3. Ví dụ phép tính minh họa
+### 13.3. Illustrative Calculation Example
 
-Giả sử (chỉ là **số liệu giả định**, không phải benchmark Cassandra):
+Suppose (strictly **hypothetical numbers**, not a Cassandra benchmark):
 
-- Bảng chứa 10.000.000 enrollment.
-- Điều kiện course + ACTIVE trả 3.000 enrollment.
-- API chỉ muốn page đầu 20 enrollment mới nhất.
-- Mỗi ngày endpoint được gọi 500.000 lần.
+- The table holds 10,000,000 enrollments.
+- Condition course + `ACTIVE` matches 3,000 enrollments.
+- The API only wants the first page of the 20 newest enrollments.
+- The endpoint is called 500,000 times per day.
 
-Nếu giải pháp index/filter phải xét một tập dữ liệu lớn trước khi tìm 20 hàng theo đúng thứ tự, tải lặp lại có thể rất đắt. Bảng `enrollments_by_course_status_month` lại cho phép định vị trực tiếp một partition/bucket và đọc theo clustering order.
+If an index/filter approach must examine a large data set before ordering and returning those 20 rows, repeated load can be very expensive. By contrast, `enrollments_by_course_status_month` locates a single partition/bucket directly and reads in clustering order.
 
-Ngược lại, nếu query báo cáo chỉ chạy mỗi tháng một lần, index hỗ trợ chọn lọc tốt và benchmark đạt SLA, việc duy trì bảng mới suốt vòng đời có thể không xứng đáng.
+Conversely, if a reporting query runs only once a month, a selective index works well, and benchmarks meet SLAs, maintaining a new table continuously over its lifecycle may not be worth the operational cost.
 
-Mục đích phép so sánh là **chi phí dài hạn theo tần suất và đường truy cập**, không phải suy rằng Cassandra luôn scan đủ 10 triệu hàng khi có `ALLOW FILTERING`. Số hàng thực sự phải đọc phụ thuộc query, phân phối dữ liệu và phiên bản/engine.
+The purpose of comparing is **long-term cost by frequency and access path**, not claiming Cassandra always scans all 10 million rows under `ALLOW FILTERING`. Actual rows read depend on query, data distribution, and engine version.
 
-## 14. Quy tắc về paging và consistency
+## 14. Paging and Consistency Rules
 
-### 14.1. Paging state vẫn gắn với query
+### 14.1. Paging State Remains Bound to the Query
 
-Dù đọc bằng bảng mới hay index, paging state của Cassandra gắn với **cùng câu CQL, bind values và điều kiện truy vấn**. Không dùng token cho course A rồi chuyển sang course B hoặc từ `ACTIVE` sang `COMPLETED`.
+Whether reading from a new table or an index, Cassandra's paging state is tied to **the exact same CQL, bind values, and predicates**. Never take a token from course A and apply it to course B, or switch from `ACTIVE` to `COMPLETED`.
 
-Nếu API gộp nhiều month buckets, cursor ứng dụng phải mô tả đúng **bucket hiện tại và trạng thái continuation tương ứng**, không trộn paging state từ các partition khác nhau.
+If an API combines multiple month buckets, the application cursor must record **the current bucket and its corresponding continuation state**, never mixing paging states from different partitions.
 
-### 14.2. LIMIT không thay thế access path
+### 14.2. LIMIT Does Not Replace Access Paths
 
 ```sql
 SELECT student_id
@@ -774,38 +774,38 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-Trên bảng đã thiết kế, Cassandra đọc từ một partition theo clustering order. `LIMIT 20` giới hạn tổng kết quả. Nếu query dựa vào `ALLOW FILTERING` mà phải xem nhiều dữ liệu, `LIMIT 20` không bảo đảm công việc xử lý được giới hạn tương ứng.
+On the designed table, Cassandra reads one partition in clustering order, and `LIMIT 20` caps total results. If a query relies on `ALLOW FILTERING` and must scan large amounts of data, `LIMIT 20` does not bound the underlying work proportionally.
 
-Page size điều khiển số hàng được fetch theo page, **không phải** số hàng tối đa của toàn query.
+Page size controls rows fetched per page round trip, **not** the maximum rows returned by the overall query.
 
-### 14.3. Consistency theo replica không đồng bộ projection
+### 14.3. Per-Replica Consistency Does Not Sync Projections
 
-Mức như `LOCAL_ONE` hoặc `LOCAL_QUORUM` liên quan số replica cần trả lời theo replication factor và datacenter. Chúng **không làm hai bảng phi chuẩn hóa thành một transaction ACID**.
+Levels like `LOCAL_ONE` or `LOCAL_QUORUM` govern how many replicas must respond per replication factor and datacenter. They **do not turn two denormalized tables into one ACID transaction**.
 
-Khi một sự kiện được ghi vào bảng nguồn nhưng projection chưa cập nhật, query ở bảng đọc mới có thể trả thiếu dữ liệu dù consistency cao. Muốn xử lý phải thiết kế source-of-truth, event/retry và đối soát.
+When an event is written to the source table before the projection updates, querying the new read table can miss the record even at high consistency. Solve this via source-of-truth design, event retries, and reconciliation.
 
-## 15. Integration test bằng Spring Data Cassandra
+## 15. Integration Testing in Spring Data Cassandra
 
-Unit test mock `CassandraRepository` chỉ chứng minh service gọi một method Java. Nó **không kiểm chứng** CQL của bảng mới, tính hợp lệ của primary key hoặc hiệu năng index.
+Unit tests mocking `CassandraRepository` only verify that the service calls a Java method. They **do not verify** the new table's CQL, primary key validity, or index performance.
 
-### 15.1. Kịch bản chức năng
+### 15.1. Functional Scenarios
 
-Dùng Testcontainers Cassandra hoặc cluster test cô lập:
+Use Testcontainers Cassandra or an isolated test cluster:
 
-1. Tạo keyspace `learning` cùng cả hai bảng bằng CQL migration.
-2. Seed nhiều học viên vào một khóa học với các trạng thái và timestamp khác nhau.
-3. Seed cùng học viên vào khóa học khác để kiểm tra phân vùng theo course.
-4. Ghi bản ghi vào bảng mới theo `month_bucket` đúng quy tắc.
-5. Gọi repository của bảng mới theo đầy đủ partition key.
-6. Kiểm tra kết quả không chứa học viên/khóa học/status/tháng không khớp.
-7. Kiểm tra thứ tự `enrolled_at DESC` và trường hợp timestamp trùng.
-8. Chuyển trạng thái và xác minh projection cũ được xóa/new key được ghi.
-9. Test retry cùng event ID không tạo enrollment nhân bản.
-10. Test migration/backfill với bản ghi đang đổi trạng thái.
+1. Create the `learning` keyspace and both tables via CQL migrations.
+2. Seed multiple students into one course with differing statuses and timestamps.
+3. Seed the same students into another course to verify course-level partitioning.
+4. Write records into the new table following the exact `month_bucket` rule.
+5. Call the new table's repository using the full partition key.
+6. Assert results exclude mismatched students, courses, statuses, or months.
+7. Verify `enrolled_at DESC` ordering and tie-breaking on identical timestamps.
+8. Transition status and verify the old projection row is deleted and the new key is written.
+9. Test retrying the same event ID without creating duplicate enrollments.
+10. Test migrations/backfills with records actively changing status.
 
-### 15.2. Mẫu assertion qua repository
+### 15.2. Repository Assertion Pattern
 
-Đoạn sau giả định `repository` đã được inject, schema/fixture đã chuẩn bị và khóa đang truy vấn có đúng một enrollment:
+The snippet below assumes `repository` is injected, schemas/fixtures are ready, and the queried key matches exactly one enrollment:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -818,92 +818,92 @@ assertThat(rows).hasSize(1);
 assertThat(rows.get(0).getStudentId()).isEqualTo(studentId);
 ```
 
-Đây là đoạn test rút gọn, không phải Java class độc lập. Trong test thật cần import `List`, `UUID`, inject repository và seed dữ liệu đúng primary key.
+This is an abbreviated snippet, not a standalone Java class. In real tests, import `List` and `UUID`, inject the repository, and seed matching primary-key fixtures.
 
-### 15.3. Test truy vấn bằng index
+### 15.3. Testing Index-Based Queries
 
-Nếu cân nhắc 2i/SAI, viết test riêng xác nhận:
+If evaluating 2i/SAI, write dedicated tests confirming:
 
-- Cluster test **thực sự hỗ trợ** loại index và CQL DDL được chọn.
-- Index đã xây dựng xong trước khi benchmark.
-- Query thực tế được hỗ trợ, không yêu cầu `ALLOW FILTERING` ngoài ý muốn.
-- Kết quả đúng khi giá trị indexed column thay đổi hoặc bị xóa.
-- Tail latency vẫn ổn ở dữ liệu lớn và skew, không chỉ ở vài hàng.
-- Không có fan-out/cost không phù hợp dưới lưu lượng đồng thời.
+- The test cluster **actually supports** the chosen index type and CQL DDL.
+- The index finished building before benchmarking.
+- The real query is supported without unintended `ALLOW FILTERING`.
+- Results stay accurate when indexed column values change or are deleted.
+- Tail latency stays healthy on large, skewed data, not just a few rows.
+- No unacceptable fan-out or resource spikes occur under concurrent load.
 
-Testcontainers một node phù hợp để xác nhận cú pháp và chức năng, nhưng **không mô phỏng đầy đủ** fan-out, replica consistency hoặc tail latency của production nhiều node. Benchmark kiến trúc cần một môi trường có topology và dữ liệu đại diện.
+Single-node Testcontainers works well for validating syntax and functionality, yet **cannot fully simulate** multi-node fan-out, replica consistency, or production tail latency. Architectural benchmarks require a topology and dataset representative of production.
 
-## 16. Các tình huống quyết định cụ thể
+## 16. Concrete Decision Scenarios
 
-### Tình huống A: màn hình chính “học viên ACTIVE của khóa học”
+### Scenario A: Core Screen "ACTIVE Students in a Course"
 
-- Truy vấn gọi liên tục, cần mới nhất trước, phân trang.
-- Status có cardinality thấp; khóa học hot có rất nhiều bản ghi.
-- SLA p99 chặt; không chấp nhận scan toàn cluster.
+- Query is called continuously, needs newest first, and requires pagination.
+- Status has low cardinality; hot courses have huge row counts.
+- Strict p99 SLA; cluster-wide scans are unacceptable.
 
-**Ưu tiên đánh giá bảng theo course + status + bucket**, với cơ chế đồng bộ projection, clustering phù hợp và kiểm thử worst case. Index vẫn có thể được benchmark, nhưng không mặc định thay cho read model.
+**Prioritize evaluating a table keyed by course + status + bucket**, with projection syncing, matching clustering, and worst-case testing. An index can still be benchmarked, yet should not replace a read model by default.
 
-### Tình huống B: báo cáo hiếm, tìm một mã sự kiện hiếm
+### Scenario B: Rare Report Looking Up a Rare Event Code
 
-- Query gọi ít, predicate có chọn lọc cao.
-- Server có SAI hỗ trợ đúng kiểu dữ liệu/điều kiện.
-- Không cần ORDER BY toàn cluster theo một cột khác.
+- Query runs infrequently with a highly selective predicate.
+- Server has SAI supporting the exact data type and condition.
+- No cluster-wide `ORDER BY` on another column is needed.
 
-**Cân nhắc index trước**, benchmark và kiểm tra overhead ghi/lưu trữ. Tạo bảng mới có thể là chi phí vận hành không tương xứng với lợi ích.
+**Consider an index first**, benchmark, and inspect write/storage overhead. Maintaining a whole new table may carry operational costs disproportionate to the benefit.
 
-### Tình huống C: lọc vài chục hàng trong một partition nhỏ
+### Scenario C: Filtering a Few Dozen Rows Inside a Small Partition
 
-- Query đã có đầy đủ partition key.
-- Số hàng của partition được giới hạn bằng quy tắc dữ liệu rõ ràng.
-- Lọc regular column hiếm khi gọi; không có SLA chặt.
+- Query already provides the full partition key.
+- Partition row count is capped by an explicit data invariant.
+- Regular-column filtering runs rarely with no tight SLA.
 
-**Có thể xem xét lọc trong ứng dụng hoặc `ALLOW FILTERING` sau khi đo**, tùy semantics và giới hạn kết quả. Cần tránh lỗi lọc chỉ trên page đầu mà bỏ sót matching rows ở các page sau.
+**Consider application-side filtering or `ALLOW FILTERING` after measuring**, depending on semantics and result bounds. Avoid filtering only the first page and missing matching rows on later pages.
 
-### Tình huống D: người dùng muốn lọc 12 trường tùy ý
+### Scenario D: Users Want to Filter 12 Arbitrary Fields
 
-- Query combinations gần như vô hạn.
-- Dữ liệu lớn, nhiều trường text và nhiều kiểu sort.
-- Không có một vài query patterns ổn định.
+- Nearly infinite query combinations.
+- Large dataset, multiple text fields, and varied sort orders.
+- No small set of stable query patterns.
 
-**Không tạo 2^12 bảng và không tự động tạo index cho mọi cột.** Cần phân tích nhu cầu, tập filter được phép, SAI nếu phù hợp, hoặc một hệ thống search/analytics chuyên biệt. Cassandra nên tiếp tục phục vụ các truy vấn nghiệp vụ có access path rõ ràng.
+**Do not build 2^12 tables and do not automatically index every column.** Analyze requirements, permitted filter sets, SAI where appropriate, or a dedicated search/analytics engine. Keep Cassandra serving business queries with clear access paths.
 
-### Tình huống E: thêm SAI vào Cassandra 4.1 upstream
+### Scenario E: Adding SAI to Upstream Cassandra 4.1
 
-SAI không nên được giả định có sẵn trong upstream Cassandra 4.1. **Không dùng cú pháp index của Cassandra 5.0 như thể mọi cluster đều hỗ trợ.** Trước khi đưa migration, hãy xác nhận phiên bản/distribution; nếu chưa hỗ trợ, lựa chọn còn lại phải dựa vào 2i thực tế, bảng đọc khác hoặc công cụ phù hợp.
+SAI must not be assumed available in upstream Cassandra 4.1. **Never treat Cassandra 5.0 index syntax as supported on every cluster.** Before writing migrations, confirm exact version/distribution; if unsupported, choose among actual 2i capabilities, separate read tables, or suitable external tools.
 
-## 17. Anti-pattern và xử lý sự cố
+## 17. Anti-Patterns and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| `InvalidQueryException` vì thiếu partition key | Truy vấn khác access path của bảng | Thiết kế bảng theo query hoặc index được đánh giá |
-| Thêm `ALLOW FILTERING` thì chạy nhưng p99 tăng mạnh | Lọc nhiều dữ liệu trước khi trả ít kết quả | Bỏ filtering khỏi hot path, tạo read model |
-| `LIMIT 20` vẫn timeout | LIMIT chỉ giới hạn output, không bảo đảm chi phí tìm matching rows | Đo scanned/read work và chọn đường truy cập |
-| Index theo `status` rất chậm với ACTIVE | Predicate phổ biến, selectivity thấp/fan-out lớn | Benchmark worst case, đổi partition model |
-| SAI DDL bị từ chối | Version/distribution/syntax không hỗ trợ | Kiểm tra Cassandra server version và docs |
-| Bảng mới đọc nhanh nhưng dữ liệu thiếu | Writer/backfill/projection chưa đồng bộ | Retry, checkpoint, reconciliation, cutover dần |
-| Thay status tạo hai bản ghi | Projection chuyển partition chưa xóa khóa cũ hoặc retry sai | Quản lý chuyển trạng thái theo event ID và khóa cũ/mới |
-| Partition bảng mới quá lớn | Bucket không phù hợp, hot course quá nhiều dữ liệu | Đánh giá shard/bucket, retention và SLA |
-| API trả page 1 đúng nhưng page sau sai | Cursor đổi filter/bucket/CQL | Gắn paging state với query identity và bind values |
-| Đổi consistency không làm hai bảng giống nhau | Consistency level không phải đồng bộ projection | Thiết kế nguồn sự thật và đối soát |
-| Schema migration gây tải đột biến | Index build hoặc backfill không rate limit | Triển khai theo giai đoạn, giám sát và throttle |
-| Code dùng `findByStatus` trên entity cũ | Spring Data derived query không thay khả năng CQL | Thiết kế bảng/index theo workload |
-| Trùng enrollment khi retry | Tạo UUID/timestamp mới ở mỗi lần retry | Khóa sự kiện ổn định và idempotent writes |
-| Test local xanh, production lỗi | Dữ liệu/test node không đại diện skew/topology | Benchmark nhiều node và dữ liệu gần thực tế |
+| `InvalidQueryException` for missing partition key | Query does not match the table's access path | Design a query-driven table or evaluated index |
+| Adding `ALLOW FILTERING` makes it run, yet p99 spikes | Filtering lots of data before returning few rows | Remove filtering from hot paths; build a read model |
+| `LIMIT 20` still times out | `LIMIT` only caps output, not work to locate matches | Measure scanned/read work and fix the access path |
+| Status index is very slow for `ACTIVE` | Common predicate, low selectivity / huge fan-out | Benchmark worst case; redesign partition model |
+| SAI DDL is rejected | Unsupported version, distribution, or syntax | Check Cassandra server version and docs |
+| New table reads fast, yet data is missing | Writers/backfill/projection out of sync | Add retries, checkpoints, reconciliation, gradual cutover |
+| Changing status creates duplicate records | Partition-moving projection forgot old-key delete or retried badly | Track transitions by event ID and old/new keys |
+| New table partition grows too large | Poor bucket choice; hot course accumulates huge data | Evaluate sharding/bucketing, retention, and SLAs |
+| Page 1 is right, yet later pages break | Cursor reused across changed filters/buckets/CQL | Tie paging state to query identity and bind values |
+| Changing consistency does not align two tables | Consistency level does not sync projections | Establish source-of-truth and reconciliation |
+| Schema migration causes load spikes | Unthrottled index builds or backfills | Roll out in phases, monitor, and throttle |
+| Code calls `findByStatus` on old entity | Spring Data derived queries do not bypass CQL rules | Align tables/indexes with workload |
+| Retries duplicate enrollments | Generating fresh UUIDs/timestamps on each retry | Use stable event keys and idempotent writes |
+| Local tests pass, production fails | Test data/single node hides skew and topology | Benchmark multi-node clusters with realistic data |
 
-### Debug theo thứ tự
+### Debugging Order
 
-1. Viết ra **query pattern** thực sự của endpoint và thứ tự yêu cầu.
-2. Xác nhận **PRIMARY KEY** và clustering order của bảng đang truy vấn.
-3. Kiểm tra **CQL thực tế**, predicate nào dùng key, predicate nào lọc regular column.
-4. Xác nhận server có **2i/SAI** phù hợp và index đã sẵn sàng.
-5. Đo **partition size, số hàng đọc, p95/p99 và fan-out** dưới điều kiện worst case.
-6. Ước lượng chi phí bảng mới: disk, thêm ghi, backfill, projection lag.
-7. Chạy một proof-of-concept trên Cassandra thật, sau đó quyết định dựa vào số liệu.
-8. Nếu tạo bảng mới, lập kế hoạch migration, retry và đối soát ngay từ đầu.
+1. Write down the endpoint's real **query pattern** and required ordering.
+2. Confirm the queried table's **`PRIMARY KEY`** and clustering order.
+3. Inspect the **actual CQL**—which predicates use keys and which filter regular columns.
+4. Confirm whether the server has a suitable, ready **2i/SAI**.
+5. Measure **partition sizes, rows read, p95/p99, and fan-out** under worst-case inputs.
+6. Estimate new-table costs: disk, extra writes, backfills, and projection lag.
+7. Run a proof-of-concept on real Cassandra, then decide from numbers.
+8. If building a new table, plan migrations, retries, and reconciliation from day one.
 
-## 18. Bài tập tự thực hành
+## 18. Self-Guided Practice Exercises
 
-Cho bảng:
+Given the table:
 
 ```sql
 CREATE TABLE learning.orders_by_customer (
@@ -917,63 +917,63 @@ CREATE TABLE learning.orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Product có các yêu cầu:
+Product requirements:
 
-- **Q1:** Xem 20 đơn hàng mới nhất của một customer trong tenant.
-- **Q2:** Liệt kê tất cả đơn hàng `PENDING` của một tenant theo thời gian mới nhất.
-- **Q3:** Mỗi quý, kiểm tra một `order_id` hiếm trong bảng dữ liệu lịch sử.
-- **Q4:** Trong một customer chỉ có tối đa 25 đơn, lọc đơn có `total_amount >= 100` cho một màn hình nội bộ.
-- **Q5:** Xem tất cả đơn hàng của tenant với 15 loại filter động và sort tùy ý.
+- **Q1:** View the 20 newest orders for a customer within a tenant.
+- **Q2:** List all `PENDING` orders for a tenant sorted newest first.
+- **Q3:** Once per quarter, look up a rare `order_id` in the historical table.
+- **Q4:** Within a customer holding at most 25 orders, filter orders with `total_amount >= 100` for an internal screen.
+- **Q5:** View all tenant orders with 15 dynamic filters and arbitrary sorting.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao Q1 phù hợp trực tiếp với partition key `(tenant_id, customer_id)`?
-2. Q2 có phù hợp với bảng hiện tại không? Có nên chỉ thêm `ALLOW FILTERING`?
-3. Nếu tạo `orders_by_tenant_status_day` cho Q2, nên chọn partition key và clustering order nào?
-4. Vì sao `order_status` có thể là predicate index khó khăn khi `PENDING` chiếm phần lớn dữ liệu?
-5. Khi nào index cho `order_id` có thể hợp lý hơn một bảng mới?
-6. Q4 là trường hợp gì khiến `ALLOW FILTERING` hoặc lọc trong ứng dụng **có thể** chấp nhận sau benchmark?
-7. Vì sao Q5 không nên dẫn đến việc tạo hàng chục bảng hoặc index một cách máy móc?
-8. `LIMIT 20` có chứng minh Cassandra chỉ đọc 20 hàng trên Q2 không?
-9. Nếu trạng thái đơn hàng chuyển từ PENDING sang PAID, vì sao read model dùng status trong partition key cần xóa khóa cũ và ghi khóa mới?
-10. Nếu chọn bucket theo ngày nhưng tenant lớn có 10 triệu đơn/ngày, cần đánh giá thêm điều gì?
-11. Tại sao một integration test trên Cassandra một node không đủ kết luận p99 của index trên cluster nhiều node?
-12. Khi thêm bảng mới, thứ tự rollout/backfill/cutover an toàn là gì?
-13. Vì sao `LOCAL_QUORUM` không tự làm hai bảng read model đồng bộ tức thời?
-14. Phân biệt `Slice` với `Page` trong API phân trang nhiều bản ghi Cassandra.
-15. Những metric nào cần theo dõi sau khi chuyển traffic sang bảng mới?
+1. Why does Q1 map directly to partition key `(tenant_id, customer_id)`?
+2. Does Q2 fit the current table? Should you simply add `ALLOW FILTERING`?
+3. If creating `orders_by_tenant_status_day` for Q2, which partition key and clustering order should you choose?
+4. Why can `order_status` be a problematic indexed predicate if `PENDING` makes up most rows?
+5. When might an index on `order_id` make more sense than a new table?
+6. What characterizes Q4 such that `ALLOW FILTERING` or app-side filtering **might** be acceptable after benchmarking?
+7. Why should Q5 not mechanically lead to creating dozens of tables or indexes?
+8. Does `LIMIT 20` prove Cassandra reads only 20 rows for Q2?
+9. If an order transitions from `PENDING` to `PAID`, why must a read model using status in its partition key delete the old key and insert the new key?
+10. If choosing daily buckets while a large tenant generates 10 million orders/day, what else must you evaluate?
+11. Why is an integration test on a single-node Cassandra insufficient to prove index p99 on a multi-node cluster?
+12. When adding a new table, what is the safe rollout/backfill/cutover sequence?
+13. Why does `LOCAL_QUORUM` not automatically keep two read model tables synchronized instantaneously?
+14. Distinguish `Slice` from `Page` in multi-record Cassandra pagination APIs.
+15. Which metrics must be monitored after shifting traffic to the new table?
 
-**Gợi ý:** Q1 theo đúng partition key và clustering order. Q2 là hướng đọc mới; cần đánh giá bảng theo `(tenant_id, order_status, bucket)` hoặc mô hình phân phối phù hợp tải và dữ liệu, clustering theo `created_at DESC`. Q3 có thể cân nhắc index nếu selectivity/version/benchmark phù hợp, nhưng cũng có thể cần bảng lookup theo `order_id` nếu query phải cực nhanh. Q4 có tập bounded nhỏ. Q5 có thể cần search/analytics. Thay trạng thái làm đổi khóa partition; không có transaction ACID tự động giữa projections.
+**Hints:** Q1 aligns with the partition key and clustering order. Q2 is a new read direction; evaluate a table keyed by `(tenant_id, order_status, bucket)` or a distribution suited to load/data, clustered by `created_at DESC`. Q3 can consider an index if selectivity/version/benchmarks fit, though an `order_id` lookup table may still be needed if extreme speed is required. Q4 operates on a small bounded set. Q5 likely needs search/analytics. Changing status mutates the partition key; there is no automatic cross-projection ACID transaction.
 
-## 19. Checklist quyết định kiến trúc
+## 19. Architectural Decision Checklist
 
-- [ ] Đã viết rõ **đầu vào query**, điều kiện lọc, sort, kết quả và SLA.
-- [ ] Đã xác nhận partition key/clustering của bảng hiện tại.
-- [ ] Không suy luận “trả ít hàng = đọc ít hàng”.
-- [ ] Đã phân biệt `LIMIT`, page size, paging state và `ALLOW FILTERING`.
-- [ ] Đã kiểm tra loại index được server/distribution/version hỗ trợ.
-- [ ] Có benchmark cho selectivity, skew và hot partitions.
-- [ ] Đã so sánh read latency ở p95/p99, throughput và cost per query.
-- [ ] Đã so sánh write amplification, disk/compaction, backfill và vận hành projection.
-- [ ] Query quan trọng được thiết kế theo **partition key có chủ đích**.
-- [ ] Nếu tạo bảng mới, bucket/shard được chọn theo tăng trưởng dự báo.
-- [ ] Có CQL migration trước khi bật readers/writers.
-- [ ] Có định danh sự kiện ổn định, xử lý retry và cập nhật trạng thái.
-- [ ] Có backfill, shadow read, reconciliation, rollback và metrics.
-- [ ] Không dùng `ALLOW FILTERING` làm cách sửa thiếu access path của hot path.
-- [ ] Index được kiểm chứng với đúng phiên bản Cassandra và dữ liệu đại diện.
-- [ ] Không trộn paging state khi đổi table, filter, partition hoặc câu CQL.
-- [ ] Có test trên Cassandra thật và benchmark topology phù hợp production.
+- [ ] Documented exact **query inputs**, filters, sort order, output, and SLAs.
+- [ ] Confirmed partition key and clustering columns of existing tables.
+- [ ] Avoided assuming "few rows returned = few rows read."
+- [ ] Distinguished `LIMIT`, page size, paging state, and `ALLOW FILTERING`.
+- [ ] Verified index types supported by server/distribution/version.
+- [ ] Benchmarked selectivity, skew, and hot partitions.
+- [ ] Compared read latency at p95/p99, throughput, and cost per query.
+- [ ] Compared write amplification, disk/compaction, backfills, and projection operations.
+- [ ] Designed critical queries around **intentional partition keys**.
+- [ ] When creating new tables, sized buckets/shards for projected growth.
+- [ ] Applied CQL migrations before enabling readers and writers.
+- [ ] Established stable event IDs, retry handling, and state transitions.
+- [ ] Implemented backfill, shadow reads, reconciliation, rollback, and metrics.
+- [ ] Avoided using `ALLOW FILTERING` to patch missing access paths on hot paths.
+- [ ] Validated indexes on the exact Cassandra version and representative data.
+- [ ] Never mixed paging states across changed tables, filters, partitions, or CQL statements.
+- [ ] Tested on real Cassandra with production-representative topology benchmarks.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Tạo bảng mới khi cần một đường truy vấn có tải cao, điều kiện ổn định, thứ tự rõ và SLA khó đạt bằng index/filter.** Cassandra được thiết kế tốt khi partition key và clustering columns phản ánh cách dữ liệu được đọc, kể cả khi điều đó đòi hỏi lưu lặp có chủ đích.
+**Create a new table when you need a high-load query path with stable predicates, clear ordering, and SLAs that indexes or filters struggle to meet.** Cassandra works best when partition keys and clustering columns mirror how data is read, even when that requires intentional duplication.
 
-**Index là công cụ hữu ích khi workload phù hợp, không phải thay thế mặc định cho data modeling.** 2i và SAI có phạm vi khác nhau; SAI phải được xác nhận theo server/distribution/version. `ALLOW FILTERING` chỉ chấp nhận được sau khi hiểu rõ phạm vi lọc và đã đo chi phí.
+**Indexes are valuable tools for fitting workloads, not default replacements for data modeling.** 2i and SAI have distinct scopes; SAI must be verified against server, distribution, and version. `ALLOW FILTERING` is acceptable only after bounding the filter scope and measuring cost.
 
-**Bảng mới không miễn phí**: cần thêm ghi, backfill, quản lý trạng thái, eventual consistency, idempotency và đối soát. Quyết định tốt không dựa vào “CQL chạy được” mà dựa vào **tính đúng đắn của query, khả năng dự đoán p99, chi phí vận hành và mức độ ổn định khi dữ liệu tăng trưởng**.
+**New tables are not free:** they require extra writes, backfills, state transitions, eventual consistency, idempotency, and reconciliation. Good decisions rest not on "the CQL ran without errors," but on **query correctness, predictable p99, operational cost, and stability as data grows**.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/)
 - [Apache Cassandra — Secondary Indexes](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/indexing-concepts.html)

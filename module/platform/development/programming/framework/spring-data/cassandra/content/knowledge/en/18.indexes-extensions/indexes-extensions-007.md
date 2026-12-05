@@ -1,17 +1,17 @@
-# Materialized view và so sánh với bảng truy cập do ứng dụng duy trì
+# Materialized Views and Comparison with Application-Maintained Query Tables
 
-Apache Cassandra khuyến khích **thiết kế bảng theo truy vấn** (*query-driven data modeling*). Một thực thể nghiệp vụ có thể được lưu dưới nhiều hình dạng khác nhau: bảng tìm theo ID, bảng liệt kê theo tenant, bảng tìm các bản ghi mới nhất trong một ngày. Hai cách phổ biến để tạo đường truy cập bổ sung là **materialized view (MV)** do Cassandra duy trì và **bảng đọc/bảng truy cập (query table)** do ứng dụng hoặc pipeline dữ liệu tự duy trì.
+Apache Cassandra encourages **query-driven data modeling**. A single business entity may be stored in multiple shapes: a lookup table by ID, a listing table by tenant, or a table for the newest records in a day. Two common ways to add supplementary access paths are Cassandra-maintained **materialized views (MVs)** and **query tables** maintained directly by the application or a data pipeline.
 
-Hai giải pháp cùng giúp đọc dữ liệu theo một khóa khác, nhưng **không tương đương** về cấu trúc khóa, quyền kiểm soát dữ liệu, tính nhất quán, chi phí ghi, khả năng khôi phục và vận hành. Bài thuộc chương **Chỉ mục và mở rộng** của module **SPRING_DATA_CASSANDRA**, liên hệ trực tiếp với `CassandraRepository`, `CassandraTemplate`, `CqlTemplate`, mapping entity và các câu truy vấn CQL.
+Both solutions let you read data by a different key, yet they are **not equivalent** in key structure, data control, consistency, write cost, recoverability, and operations. This lesson belongs to the **Indexes and Extensions** chapter of the **SPRING_DATA_CASSANDRA** module, connecting directly to `CassandraRepository`, `CassandraTemplate`, `CqlTemplate`, entity mapping, and CQL queries.
 
-> **Giới hạn phiên bản:** Khả năng bật materialized view, trạng thái hỗ trợ, các ràng buộc schema và cơ chế đồng bộ có khác biệt giữa các phiên bản Apache Cassandra hoặc dịch vụ Cassandra được quản lý. Không mặc định MV được bật hoặc được khuyến nghị cho mọi cluster production. Trước khi triển khai, phải kiểm tra **phiên bản, tài liệu, cấu hình và chính sách hỗ trợ** của hệ thống cụ thể. Các ví dụ dưới đây dùng cú pháp MV thường gặp ở Apache Cassandra.
+> **Version boundary:** Whether materialized views can be enabled, support status, schema restrictions, and synchronization mechanics differ across Apache Cassandra versions and managed Cassandra services. Do not assume MVs are enabled or recommended for every production cluster. Before deploying, verify the **version, documentation, configuration, and support policy** of your specific system. The examples below use CQL MV syntax common in Apache Cassandra.
 
-## 1. Vì sao một bảng không đáp ứng được mọi truy vấn?
+## 1. Why Can One Table Not Serve Every Query?
 
-Xét dịch vụ đơn hàng với bảng chính `orders_by_id`. Truy vấn chủ đạo là “tìm đơn có mã `order_id`”:
+Consider an order service with primary table `orders_by_id`. Its main query is "find the order with `order_id`":
 
 ```sql
--- Giả sử keyspace commerce đã được tạo với replication strategy phù hợp.
+-- Assume the commerce keyspace has been created with a suitable replication strategy.
 CREATE TABLE commerce.orders_by_id (
     order_id uuid PRIMARY KEY,
     tenant_id text,
@@ -22,7 +22,7 @@ CREATE TABLE commerce.orders_by_id (
 );
 ```
 
-Bảng này tối ưu cho:
+This table is optimized for:
 
 ```sql
 SELECT *
@@ -30,51 +30,51 @@ FROM commerce.orders_by_id
 WHERE order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Nhưng sản phẩm còn muốn:
+However, the product also wants to:
 
-1. “Liệt kê **mọi đơn của tenant `shop-42`**.”
-2. “Lấy **20 đơn mới nhất của tenant `shop-42` trong ngày `2026-11-25`**.”
-3. “Tìm đơn đang ở trạng thái `PAID` của một tenant.”
+1. "List **all orders for tenant `shop-42`**."
+2. "Fetch the **20 newest orders for tenant `shop-42` on `2026-11-25`**."
+3. "Find orders currently in status `PAID` for a tenant."
 
-Không thể giả định các truy vấn sau sẽ hiệu quả:
+You cannot assume the following queries will be efficient:
 
 ```sql
--- tenant_id không phải partition key của orders_by_id.
+-- tenant_id is not the partition key of orders_by_id.
 SELECT * FROM commerce.orders_by_id
 WHERE tenant_id = 'shop-42';
 
--- status cũng không nằm trong primary key của bảng này.
+-- status is also not in this table's primary key.
 SELECT * FROM commerce.orders_by_id
 WHERE status = 'PAID';
 ```
 
-Tùy chỉ mục và điều kiện truy vấn, Cassandra có thể từ chối các câu CQL trên hoặc phải thực hiện đường truy cập đắt đỏ. `ALLOW FILTERING` không phải giải pháp mặc định cho workload lớn.
+Depending on indexes and predicates, Cassandra may reject these CQL statements or execute an expensive read path. `ALLOW FILTERING` is not a default solution for large workloads.
 
-**Nguyên tắc:** Để đáp ứng access pattern mới, hãy xem xét một cấu trúc đọc khác có khóa phù hợp, sau đó quyết định **ai chịu trách nhiệm cập nhật cấu trúc đó**.
+**Principle:** To support a new access pattern, consider a separate read structure with suitable keys, then decide **who owns updating that structure**.
 
-## 2. Materialized view là gì?
+## 2. What Is a Materialized View?
 
-Một **materialized view** trong Cassandra là cấu trúc dữ liệu được lưu trữ có **primary key khác bảng gốc**, được định nghĩa từ một base table. Sau khi MV được tạo và xây dựng, Cassandra chịu trách nhiệm duy trì các bản ghi view theo các thay đổi của bảng gốc trong phạm vi cơ chế và giới hạn của tính năng.
+A **materialized view** in Cassandra is a stored data structure with a **different primary key from the base table**, defined from that base table. Once an MV is created and built, Cassandra maintains view records as the base table changes, within the scope of the feature's mechanisms and limits.
 
-Không nhầm MV với view ảo của một số RDBMS: MV **tốn dung lượng lưu trữ thực tế và tài nguyên cập nhật**, giống một đường truy cập dữ liệu bổ sung.
+Do not confuse an MV with virtual views in some RDBMSs: an MV **consumes actual disk storage and update resources**, much like an additional data access path.
 
 ```mermaid
 flowchart LR
-    APP["Ứng dụng ghi orders_by_id"] --> BASE["Base table: orders_by_id"]
-    BASE -->|"Cassandra duy trì"| MV["Materialized view: orders_by_tenant_mv"]
-    READ1["Tra cứu theo order_id"] --> BASE
-    READ2["Tra cứu theo tenant_id"] --> MV
+    APP["Application writes orders_by_id"] --> BASE["Base table: orders_by_id"]
+    BASE -->|"Maintained by Cassandra"| MV["Materialized view: orders_by_tenant_mv"]
+    READ1["Lookup by order_id"] --> BASE
+    READ2["Lookup by tenant_id"] --> MV
 ```
 
-Tác dụng chính:
+Main effects:
 
-- Cho phép **đọc theo một primary key của view** thay vì primary key của base table.
-- Ứng dụng **không phải tự viết hai câu lệnh INSERT** chỉ để duy trì MV theo cơ chế của Cassandra.
-- Bản chất vẫn là **dữ liệu phi chuẩn hóa/nhân bản cho truy vấn**, nên phải tính đến hiệu năng và tính nhất quán khi vận hành.
+- Allows **reading by the view's primary key** instead of the base table's primary key.
+- The application **does not write two separate INSERT statements** just to keep the MV updated under Cassandra's mechanism.
+- Under the hood it is still **denormalized/duplicated data for queries**, so operational performance and consistency must be accounted for.
 
-### 2.1. Ví dụ tạo MV đọc đơn hàng theo tenant
+### 2.1. Example: Creating an MV to Read Orders by Tenant
 
-Với bảng `orders_by_id` có khóa gốc `order_id`, tạo MV đặt `tenant_id` vào khóa phân vùng:
+From `orders_by_id` keyed by `order_id`, create an MV placing `tenant_id` in the partition key:
 
 ```sql
 CREATE MATERIALIZED VIEW commerce.orders_by_tenant_mv AS
@@ -85,14 +85,14 @@ CREATE MATERIALIZED VIEW commerce.orders_by_tenant_mv AS
     PRIMARY KEY ((tenant_id), order_id);
 ```
 
-Giải thích:
+Explanation:
 
-| Cấu trúc | Partition key | Clustering column | Đường đọc |
+| Structure | Partition Key | Clustering Column | Read Path |
 | --- | --- | --- | --- |
-| Base table `orders_by_id` | `order_id` | Không | Tìm đúng một đơn bằng ID. |
-| View `orders_by_tenant_mv` | `tenant_id` | `order_id` | Tìm các đơn của tenant; phân biệt bằng ID. |
+| Base table `orders_by_id` | `order_id` | None | Find an exact order by ID. |
+| View `orders_by_tenant_mv` | `tenant_id` | `order_id` | Find a tenant's orders; distinguished by ID. |
 
-Truy vấn view:
+Querying the view:
 
 ```sql
 SELECT order_id, status, total_amount
@@ -101,13 +101,13 @@ WHERE tenant_id = 'shop-42'
 LIMIT 20;
 ```
 
-Đây là một truy vấn phù hợp với **partition key của view**. Tuy nhiên, **20 bản ghi đầu không đồng nghĩa 20 đơn mới nhất**: clustering column của view là `order_id uuid`, không phải `created_at`. Thêm `ORDER BY created_at DESC` không tự biến cột thường thành clustering column.
+This query matches the **view's partition key**. However, **the first 20 rows do not mean the 20 newest orders**: the view's clustering column is `order_id uuid`, not `created_at`. Adding `ORDER BY created_at DESC` does not turn a regular column into a clustering column.
 
-Điểm này rất quan trọng khi chọn giữa MV và bảng do ứng dụng duy trì.
+This point is crucial when choosing between an MV and an application-maintained table.
 
-### 2.2. Đọc và ghi diễn ra như thế nào?
+### 2.2. How Do Reads and Writes Happen?
 
-Sau khi tạo view, một lần ghi hợp lệ vào bảng gốc:
+After the view is created, a valid write to the base table:
 
 ```sql
 INSERT INTO commerce.orders_by_id (
@@ -122,77 +122,77 @@ INSERT INTO commerce.orders_by_id (
 );
 ```
 
-sẽ được Cassandra xử lý để phản ánh dữ liệu tương ứng trong view theo cơ chế duy trì MV. Ứng dụng **không gửi một `INSERT` thứ hai vào MV**.
+is processed by Cassandra to reflect the corresponding data in the view via its MV maintenance mechanism. The application **does not send a second `INSERT` to the MV**.
 
-Nếu `tenant_id` thay đổi, bản ghi cần được phản ánh ở vị trí khóa view mới và loại bỏ khỏi vị trí cũ. Nếu bản ghi gốc bị xóa hoặc các ô hết TTL, view cũng cần phản ánh thay đổi. **Không coi các bước duy trì đó là một giao dịch ACID xuyên hai cấu trúc mà client có thể đọc tức thời như một snapshot duy nhất.**
+If `tenant_id` changes, the record must be reflected at the new view key location and removed from the old location. If the base record is deleted or cells expire via TTL, the view must reflect those changes too. **Do not treat those maintenance steps as an ACID transaction across two structures that clients can immediately read as a single snapshot.**
 
-Đặc biệt, việc base write trả ACK **không đủ để khẳng định mọi truy vấn tới MV ở mọi replica đã thấy cùng trạng thái ngay lập tức**. Phải tính đến độ trễ đồng bộ, lỗi node, repair, tiến trình xây dựng view và mức consistency khi thiết kế SLA đọc.
+Specifically, receiving an ACK for the base write **does not guarantee every query to the MV on every replica immediately observes the exact same state**. Synchronization lag, node failures, repairs, view-build progress, and consistency levels must all be factored into read SLAs.
 
-## 3. Các giới hạn quan trọng của MV
+## 3. Crucial Limitations of MVs
 
-MV của Cassandra **không phải** công cụ “lấy bất kỳ câu `SELECT` rồi lưu thành view”.
+Cassandra MVs are **not** a tool to "take any `SELECT` statement and save it as a view."
 
-### 3.1. Primary key của MV bị ràng buộc với base table
+### 3.1. An MV's Primary Key Is Constrained by the Base Table
 
-Trong mô hình MV thông dụng của Cassandra:
+In Cassandra's standard MV model:
 
-- **Tất cả các cột thuộc primary key của base table phải có trong primary key của view.**
-- View có thể đổi vai trò partition/clustering để phục vụ một access pattern khác.
-- Thông thường **chỉ được đưa tối đa một cột không thuộc primary key của base table vào primary key của view**.
-- Các cột nằm trong khóa view cần đáp ứng điều kiện không `null` thích hợp; câu `WHERE` của định nghĩa view chịu những giới hạn riêng, không phải mệnh đề lọc tùy ý.
+- **Every column in the base table's primary key must appear in the view's primary key.**
+- The view can swap partition/clustering roles to serve a different access pattern.
+- Typically, **at most one non-base-primary-key column may be added to the view's primary key**.
+- Columns participating in the view key must satisfy appropriate non-`null` checks; the view definition's `WHERE` clause is subject to specific restrictions, not arbitrary filter predicates.
 
-Với `orders_by_id`, view `PRIMARY KEY ((tenant_id), order_id)` sử dụng đúng một cột ngoài khóa gốc (`tenant_id`), nên phù hợp mẫu này.
+For `orders_by_id`, the view `PRIMARY KEY ((tenant_id), order_id)` uses exactly one non-base-key column (`tenant_id`), fitting this rule.
 
-Ngược lại, cấu trúc MV sau **không phải cách hợp lệ để tự tạo bảng đọc theo tenant, ngày và thời gian** từ base key chỉ gồm `order_id`:
+Conversely, the following MV structure is **not a valid way to build a read table by tenant, day, and time** from a base key containing only `order_id`:
 
 ```sql
--- Ví dụ ý tưởng KHÔNG HỢP LỆ theo giới hạn MV thông thường:
--- tenant_id, order_day, created_at đều là cột ngoài khóa của base.
+-- Illustrates an INVALID idea under standard MV restrictions:
+-- tenant_id, order_day, and created_at are all outside the base primary key.
 --
 -- PRIMARY KEY ((tenant_id, order_day), created_at, order_id)
 ```
 
-Việc thêm ba cột ngoài khóa gốc vào primary key của MV vượt giới hạn trên. Nếu muốn query theo tenant/ngày và sắp xếp theo thời gian, **thiết kế một bảng query-driven do ứng dụng duy trì** thường là phương án trực tiếp hơn.
+Adding three non-base-key columns to the MV primary key violates the rule above. If you need to query by tenant/day and sort by time, **designing an application-maintained query-driven table** is usually the more direct approach.
 
-### 3.2. Không dùng MV như bộ lọc nghiệp vụ tùy ý
+### 3.2. Do Not Use MVs as Arbitrary Business Filters
 
-Một view có điều kiện:
+A view with conditions like:
 
 ```sql
--- Không giả định Cassandra MV hỗ trợ tùy ý:
+-- Do not assume Cassandra MVs arbitrarily support:
 -- WHERE status = 'PAID' AND created_at > ...
 ```
 
-không tương đương một materialized query tùy biến trong RDBMS. Những điều kiện `WHERE` được phép khi định nghĩa MV bị giới hạn theo yêu cầu key/`IS NOT NULL` và phiên bản Cassandra. Nếu muốn “đơn `PAID` trong 7 ngày gần nhất” với khả năng phân trang tối ưu, nên thiết kế đường đọc riêng thay vì nghĩ MV tự duy trì mọi bộ lọc và phép sắp xếp.
+is not equivalent to an arbitrary materialized query in an RDBMS. Allowed `WHERE` predicates when defining an MV are restricted by key/`IS NOT NULL` rules and Cassandra version. If you want "PAID orders from the last 7 days" with optimal pagination, design a dedicated read path rather than expecting an MV to maintain arbitrary filters and sorts.
 
-### 3.3. MV không thay thế thiết kế partition và clustering
+### 3.3. MVs Do Not Replace Partition and Clustering Design
 
-Từ `orders_by_tenant_mv`:
+From `orders_by_tenant_mv`:
 
-- `tenant_id` có ít giá trị hoặc một tenant quá lớn có thể tạo **hot/large partition**.
-- View không tự bucket tenant theo ngày.
-- Thứ tự trong partition được xác định bởi `order_id`, không phải thời gian tạo.
-- `SELECT ... LIMIT 20` không thay đổi bản chất partition size hoặc đảm bảo dữ liệu “mới nhất”.
+- `tenant_id` having few values or one huge tenant can create a **hot/large partition**.
+- The view does not automatically bucket tenants by day.
+- Ordering inside the partition is governed by `order_id`, not creation timestamp.
+- `SELECT ... LIMIT 20` does not change underlying partition size or guarantee "newest" records.
 
-Các yếu tố partition key, clustering order, số replica và cách truy vấn cần được đánh giá **như với một bảng Cassandra bình thường**.
+Partition keys, clustering order, replica counts, and query patterns must be evaluated **just like a regular Cassandra table**.
 
-### 3.4. Bật tính năng và giới hạn theo phiên bản
+### 3.4. Feature Flags and Version Limits
 
-Khi dùng MV, phải xác minh:
+When considering MVs, verify:
 
-1. Cluster Cassandra và dịch vụ quản lý có hỗ trợ **CREATE MATERIALIZED VIEW** không?
-2. Tính năng có được bật trong cấu hình vận hành của phiên bản đó không?
-3. Giới hạn về base schema, static columns, counter columns, TTL, quyền và thay đổi schema là gì?
-4. Có cơ chế kiểm tra **view build completion**, repair và xử lý sai lệch được hỗ trợ không?
-5. Tình trạng hỗ trợ/khuyến nghị sử dụng production có phù hợp quy định của tổ chức không?
+1. Do your Cassandra cluster and managed service support **`CREATE MATERIALIZED VIEW`**?
+2. Is the feature enabled in the operational configuration of that version?
+3. What are the limits regarding base schemas, static columns, counter columns, TTLs, permissions, and schema changes?
+4. Are there supported mechanisms for checking **view build completion**, repairs, and resolving divergence?
+5. Does production support/recommendation status align with your organization's policies?
 
-**Không nên suy ra MV luôn an toàn cho production chỉ vì câu `CREATE MATERIALIZED VIEW` chạy thành công trên môi trường dev.** Lịch sử và cơ chế sửa lỗi/đồng bộ MV của Cassandra phụ thuộc đáng kể vào phiên bản.
+**Never infer that MVs are safe for production just because `CREATE MATERIALIZED VIEW` succeeded in dev.** Cassandra's MV synchronization and bug-fix history varies heavily by version.
 
-## 4. Bảng truy cập do ứng dụng duy trì là gì?
+## 4. What Is an Application-Maintained Query Table?
 
-Một **application-maintained query table** là bảng Cassandra bình thường, có primary key được thiết kế cho một truy vấn cụ thể, nhưng **ứng dụng, consumer hoặc pipeline** chịu trách nhiệm ghi và đồng bộ dữ liệu vào đó.
+An **application-maintained query table** is a normal Cassandra table whose primary key is designed for a specific query, where **the application, a consumer, or a pipeline** is responsible for writing and syncing data into it.
 
-Thay vì yêu cầu Cassandra suy ra MV, ta chủ động tạo bảng đọc:
+Instead of asking Cassandra to derive an MV, we explicitly create the read table:
 
 ```sql
 CREATE TABLE commerce.orders_by_tenant_day (
@@ -206,7 +206,7 @@ CREATE TABLE commerce.orders_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Bảng này giải quyết trực tiếp truy vấn:
+This table directly solves the query:
 
 ```sql
 SELECT created_at, order_id, status, total_amount
@@ -216,67 +216,67 @@ WHERE tenant_id = 'shop-42'
 LIMIT 20;
 ```
 
-Vì đã có **đầy đủ composite partition key** và thứ tự clustering `created_at DESC`, Cassandra có thể đọc các đơn mới nhất của tenant trong ngày theo thiết kế mà không cần sort toàn bộ dữ liệu trong ứng dụng.
+Because it provides the **full composite partition key** and `created_at DESC` clustering order, Cassandra can read a tenant's newest orders for the day by design without sorting the entire dataset in the application.
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| `tenant_id` | Thành phần partition key thứ nhất. |
-| `order_day` | Thành phần partition key thứ hai, bucket theo ngày. |
-| `created_at` | Clustering column đầu, thứ tự giảm dần. |
-| `order_id` | Clustering column tiếp theo để phân biệt các đơn trùng timestamp. |
-| `status`, `total_amount` | Dữ liệu hiển thị trong danh sách. |
+| `tenant_id` | First partition key component. |
+| `order_day` | Second partition key component, daily bucket. |
+| `created_at` | First clustering column, descending order. |
+| `order_id` | Second clustering column to disambiguate orders sharing a timestamp. |
+| `status`, `total_amount` | Data displayed in the list. |
 
-**Lưu ý:** `order_day` cần được tính nhất quán với múi giờ/quy tắc ngày kinh doanh (ví dụ ngày UTC). Đây là quyết định nghiệp vụ, không phải tính năng Cassandra tự suy ra từ `created_at`.
+**Note:** `order_day` must be computed consistently with business timezone/day rules (e.g., UTC day). That is a business logic choice, not something Cassandra infers automatically from `created_at`.
 
-### 4.1. Quyền kiểm soát cao hơn, trách nhiệm cũng nhiều hơn
+### 4.1. Greater Control Means Greater Responsibility
 
-Bảng tự duy trì cho phép:
+A self-maintained table lets you:
 
-- Chọn **bao nhiêu cột** thuộc partition key và clustering key để thỏa truy vấn.
-- Chọn bucket ngày/giờ/hash để tránh partition quá lớn hoặc quá nóng.
-- Tạo projection chỉ chứa cột phục vụ UI, bỏ payload lớn.
-- Biểu diễn dữ liệu chuyển đổi từ nhiều nguồn nếu nghiệp vụ cần.
-- Kiểm soát lịch cập nhật, TTL, retry, backfill, reconciliation và quyền ghi.
+- Pick **as many columns as needed** for partition and clustering keys to satisfy the query.
+- Pick day/hour/hash buckets to prevent partitions from becoming too large or too hot.
+- Create projections holding only UI-needed fields, omitting large payloads.
+- Represent transformed data from multiple sources if business rules require it.
+- Control update schedules, TTLs, retries, backfills, reconciliation, and write permissions.
 
-Đổi lại, ứng dụng phải giải quyết **dual writes**, độ trễ đồng bộ, thứ tự sự kiện, xóa bản ghi cũ, nâng cấp schema và sửa dữ liệu sai lệch. Cassandra không tự biết bảng này được xây từ `orders_by_id` nếu application chưa tổ chức quy trình duy trì.
+In return, the application must handle **dual writes**, sync lag, event ordering, deleting stale rows, schema upgrades, and fixing divergent data. Cassandra will not know this table is derived from `orders_by_id` unless the application implements the maintenance flow.
 
 ```mermaid
 flowchart TB
     API["Order API"] --> CMD["Write workflow / domain event"]
-    CMD --> BASE["orders_by_id: nguồn dữ liệu theo ID"]
-    CMD --> PROJ["Projection worker / đồng bộ"]
-    PROJ --> QUERY["orders_by_tenant_day: bảng đọc"]
+    CMD --> BASE["orders_by_id: ID-based source"]
+    CMD --> PROJ["Projection worker / sync"]
+    PROJ --> QUERY["orders_by_tenant_day: read table"]
     READ["List API"] --> QUERY
     FIX["Reconciliation / backfill"] --> QUERY
 ```
 
-Sơ đồ là một mẫu logic. Một hệ thống có thể ghi đồng bộ cả hai bảng, hoặc phát event rồi để consumer cập nhật bảng đọc. **Không có một mẫu đúng cho mọi độ trễ và khả năng chịu lỗi.**
+This diagram is a logical pattern. A system might write synchronously to both tables or emit events for a consumer to update the read table. **There is no single pattern suited to every latency and fault-tolerance requirement.**
 
-## 5. So sánh MV với bảng ứng dụng duy trì
+## 5. Comparing MVs with Application-Maintained Tables
 
-| Tiêu chí | Materialized view | Bảng truy cập do ứng dụng duy trì |
+| Criterion | Materialized View | Application-Maintained Query Table |
 | --- | --- | --- |
-| Ai định nghĩa schema? | Cassandra MV DDL với các giới hạn primary key/WHERE. | Ứng dụng/nhóm dữ liệu thiết kế bảng CQL bình thường. |
-| Ai cập nhật khi base thay đổi? | Cassandra duy trì theo cơ chế MV. | Service, worker, CDC hoặc pipeline do hệ thống triển khai. |
-| Khả năng đổi partition/clustering key | Bị giới hạn bởi khóa gốc và quy tắc MV. | Linh hoạt hơn; chọn query-first. |
-| Có thể thêm bucket ngày/giờ? | Chỉ khi schema base và giới hạn MV cho phép. | Có; ứng dụng chịu trách nhiệm xác định và ghi bucket. |
-| Có thể biến đổi dữ liệu/aggregate tùy ý? | Hạn chế; không xem MV như engine tổng hợp tùy ý. | Có thể làm qua code/pipeline riêng. |
-| Độ tươi dữ liệu | Phụ thuộc quá trình duy trì view và hội tụ replica. | Phụ thuộc chiến lược dual write/event/worker. |
-| Ghi khuếch đại (*write amplification*) | Base write + cập nhật view và các thao tác nội bộ liên quan. | Base write + một hoặc nhiều ghi vào bảng đọc. |
-| Chi phí lập trình | Ít code dual-write; tăng trách nhiệm vận hành MV. | Nhiều code, retry, observability, backfill. |
-| Xử lý sai lệch | Phụ thuộc khả năng repair/rebuild view của phiên bản. | Do nhóm ứng dụng thiết kế reconciliation/replay. |
-| Đọc theo Spring Data Cassandra | Có thể truy vấn view như nguồn CQL nếu mapping và quyền phù hợp. | Dùng repository/template bình thường trên bảng đọc. |
-| Khả năng dùng production | Phải xác minh hỗ trợ và rủi ro của phiên bản/nhà cung cấp. | Mẫu query table phổ biến trong Cassandra, nhưng vẫn phải vận hành đúng. |
+| Who defines the schema? | Cassandra MV DDL within primary key/WHERE limits. | Application/data team designs a regular CQL table. |
+| Who updates when base changes? | Cassandra maintains via MV mechanics. | Service, worker, CDC, or pipeline implemented by the system. |
+| Ability to change partition/clustering keys | Constrained by base keys and MV rules. | More flexible; query-first design. |
+| Can add day/hour buckets? | Only if base schema and MV limits allow. | Yes; application computes and writes the bucket. |
+| Can transform data or aggregate arbitrarily? | Limited; do not treat MVs as arbitrary aggregation engines. | Possible via custom code/pipelines. |
+| Data freshness | Depends on MV maintenance and replica convergence. | Depends on dual-write/event/worker strategy. |
+| Write amplification | Base write + view updates and internal operations. | Base write + one or more writes to read tables. |
+| Development cost | Less dual-write code; higher MV operational responsibility. | More code, retries, observability, and backfills. |
+| Handling divergence | Depends on version's view repair/rebuild capabilities. | Application team designs reconciliation/replay. |
+| Reading via Spring Data Cassandra | Can query the view as a CQL source with matching mapping/permissions. | Uses normal repositories/templates on the read table. |
+| Production viability | Must verify version/provider support and risks. | Common Cassandra query-table pattern, though still requires proper operations. |
 
-**Điểm cốt lõi:** MV giảm lượng code đồng bộ **nhưng giảm quyền tùy biến mô hình khóa**. Bảng ứng dụng duy trì tăng tính linh hoạt **nhưng chuyển trách nhiệm nhất quán và phục hồi sang ứng dụng**.
+**Core point:** MVs reduce synchronization code **at the cost of key-modeling flexibility**. Application-maintained tables increase flexibility **while shifting consistency and recovery responsibility onto the application**.
 
-## 6. Spring Data Cassandra đọc materialized view như thế nào?
+## 6. How Does Spring Data Cassandra Read a Materialized View?
 
-Về phía CQL, view có tên, schema và primary key riêng. Spring Data Cassandra có thể đọc các hàng từ đó bằng câu `SELECT` hợp lệ.
+On the CQL side, a view has its own name, schema, and primary key. Spring Data Cassandra can read rows from it using valid `SELECT` statements.
 
-### 6.1. Truy vấn CQL qua CqlTemplate
+### 6.1. Querying CQL via CqlTemplate
 
-Ví dụ chỉ cần kết quả gồm `order_id` và `status`:
+Example returning only `order_id` and `status`:
 
 ```java
 import java.util.List;
@@ -305,26 +305,26 @@ public class TenantOrderViewReader {
 }
 ```
 
-Ở đây, `?` là **bind marker CQL của CqlTemplate/driver**, không phải placeholder `?0` của annotation `@Query` trong repository. Giá trị `tenantId` được truyền riêng, không nối vào chuỗi CQL.
+Here, `?` is a **CqlTemplate/driver CQL bind marker**, not the `?0` positional placeholder of repository `@Query` annotations. `tenantId` is passed separately rather than concatenated into the CQL string.
 
-Ví dụ trả `List<String>` chỉ để minh họa row mapping; trong dự án thật nên dùng DTO rõ kiểu như `OrderSummary(UUID id, String status)`. Quyền `SELECT` trên view phải được cấp cho danh tính ứng dụng phù hợp.
+Returning `List<String>` only illustrates row mapping; real projects should use strongly typed DTOs like `OrderSummary(UUID id, String status)`. `SELECT` privileges on the view must be granted to the appropriate application identity.
 
-### 6.2. Có thể dùng entity/repository không?
+### 6.2. Can You Use Entities and Repositories?
 
-Có thể ánh xạ một loại entity chỉ để **đọc view** bằng `@Table("orders_by_tenant_mv")` và metadata primary key của **view**, rồi khai báo repository hoặc `CassandraTemplate`. Tuy nhiên:
+You can map an entity solely for **reading the view** with `@Table("orders_by_tenant_mv")` and the **view's** primary key metadata, then declare a repository or use `CassandraTemplate`. However:
 
-- Metadata khóa phải theo **primary key của view** (`tenant_id, order_id`), không theo khóa của base table.
-- Truy vấn như `findById(...)` cần **full primary key của view**; để lấy tất cả đơn của tenant, dùng query theo `tenant_id`.
-- **Không thiết kế service ghi vào MV** bằng `repository.save(...)`, `CassandraTemplate.insert(...)` hoặc các lệnh CQL INSERT/UPDATE trực tiếp. Cơ chế duy trì view đến từ base table; view dùng như đường **đọc**.
-- Annotation mapping không tự bảo đảm view được tạo hoặc đã xây dựng xong; việc quản lý DDL và trạng thái build thuộc quá trình triển khai/vận hành.
+- Key metadata must match the **view's primary key** (`tenant_id, order_id`), not the base table's key.
+- Lookups like `findById(...)` require the **view's full primary key**; to fetch all orders for a tenant, write a query by `tenant_id`.
+- **Never design services to write to an MV** via `repository.save(...)`, `CassandraTemplate.insert(...)`, or direct CQL INSERT/UPDATE statements. View maintenance flows from the base table; the view is a **read** path.
+- Mapping annotations do not guarantee the view exists or has finished building; DDL management and build status belong to deployment/operations.
 
-Dùng `CqlTemplate` giúp ví dụ đọc view tránh nhầm view là một entity có quyền ghi. Nếu dùng repository, có thể giới hạn interface chỉ phơi bày phương thức đọc do nhóm thiết kế quy định, thay vì để API nghiệp vụ tùy ý gọi tất cả CRUD kế thừa.
+Using `CqlTemplate` in the view-reading example avoids mistaking the view for a writable entity. If you use a repository, restrict the interface to expose only designed read methods rather than letting business APIs arbitrarily invoke inherited CRUD write methods.
 
-## 7. Spring Data Cassandra ghi bảng truy cập riêng
+## 7. Spring Data Cassandra Writing to a Separate Query Table
 
-Với bảng `orders_by_tenant_day`, ứng dụng chủ động ghi một bản cho đường tra cứu theo ID và một bản cho đường liệt kê theo tenant/ngày.
+With `orders_by_tenant_day`, the application actively writes one record for the ID-lookup path and one for the tenant/day listing path.
 
-Ví dụ minh họa bằng `CqlTemplate`:
+Illustrative example with `CqlTemplate`:
 
 ```java
 import java.math.BigDecimal;
@@ -359,7 +359,7 @@ public class OrderWriteService {
     }
 
     public void createOrder(NewOrder order) {
-        // Ghi nguồn tra cứu theo ID.
+        // Write ID-based lookup source.
         cqlTemplate.execute(
             "INSERT INTO commerce.orders_by_id " +
             "(order_id, tenant_id, order_day, created_at, status, total_amount) " +
@@ -368,7 +368,7 @@ public class OrderWriteService {
             order.createdAt(), order.status(), order.totalAmount()
         );
 
-        // Ghi đường đọc theo tenant/ngày.
+        // Write tenant/day read path.
         cqlTemplate.execute(
             "INSERT INTO commerce.orders_by_tenant_day " +
             "(tenant_id, order_day, created_at, order_id, status, total_amount) " +
@@ -380,25 +380,25 @@ public class OrderWriteService {
 }
 ```
 
-Hai thao tác trên là **hai yêu cầu CQL**. Ví dụ chỉ dùng để mô tả trách nhiệm; **nó chưa đủ an toàn cho một workflow production** có yêu cầu nhất quán mạnh.
+The two operations above are **two separate CQL requests**. This example merely illustrates responsibility; **it is not safe enough for a production workflow** with strong consistency requirements.
 
-Nếu lệnh ghi vào `orders_by_id` thành công nhưng ghi vào `orders_by_tenant_day` thất bại, API có thể để lại một đơn có thể tìm bằng ID nhưng không xuất hiện trong danh sách tenant/ngày. **Đặt `@Transactional` lên hàm Java không biến hai lần ghi Cassandra thành một giao dịch ACID xuyên partition.**
+If the write to `orders_by_id` succeeds while writing to `orders_by_tenant_day` fails, the API can leave an order searchable by ID yet missing from the tenant/day list. **Putting `@Transactional` on a Java method does not turn two Cassandra writes into a cross-partition ACID transaction.**
 
-### 7.1. Tại sao không mặc định dùng BATCH?
+### 7.1. Why Not Use BATCH by Default?
 
-Cassandra có `BEGIN BATCH ... APPLY BATCH`, nhưng batch không phải transaction quan hệ đa bản ghi/đa partition. Batch được thiết kế cho những trường hợp mutation cụ thể; logged batch có thêm chi phí điều phối và không cung cấp isolation tổng quát cho các reader.
+Cassandra supports `BEGIN BATCH ... APPLY BATCH`, yet batches are not multi-record, multi-partition relational transactions. Batches are designed for specific mutation patterns; logged batches add coordinator overhead and do not provide general read isolation for readers.
 
-Với hai đường truy cập ở **những partition khác nhau**, việc gộp vào batch không tự bảo đảm **mọi reader luôn thấy cả hai cấu trúc cùng lúc**. Cần xác định tính chất atomicity mong muốn, giới hạn batch, kích thước và topology trước khi lựa chọn. Không dùng batch lớn chỉ để tối ưu throughput.
+Across two access paths in **different partitions**, grouping into a batch does not guarantee **all readers see both structures simultaneously**. Define desired atomicity semantics, batch limits, payload sizes, and topology before choosing batches. Never use large batches just to optimize throughput.
 
-### 7.2. Mẫu event-driven projection
+### 7.2. Event-Driven Projection Pattern
 
-Nếu chấp nhận **eventual consistency**, có thể:
+If **eventual consistency** is acceptable, you can:
 
-1. Xác định `orders_by_id` hoặc event log là nguồn sự thật.
-2. Ghi dữ liệu nghiệp vụ theo quy trình có thể phục hồi.
-3. Phát `OrderCreated`/`OrderUpdated` qua cơ chế đảm bảo event không bị mất theo thiết kế.
-4. Consumer cập nhật `orders_by_tenant_day` bằng câu lệnh idempotent theo primary key.
-5. Theo dõi độ trễ projection, lỗi consumer và khả năng replay/rebuild.
+1. Designate `orders_by_id` or an event log as the source of truth.
+2. Persist business data through a recoverable workflow.
+3. Publish `OrderCreated`/`OrderUpdated` via a mechanism designed not to lose events.
+4. Have a consumer update `orders_by_tenant_day` using idempotent primary-key statements.
+5. Monitor projection lag, consumer errors, and replay/rebuild capability.
 
 ```mermaid
 sequenceDiagram
@@ -407,22 +407,22 @@ sequenceDiagram
     participant EVENT as Durable event pipeline
     participant WORKER as Projection worker
     participant QUERY as orders_by_tenant_day
-    API->>BASE: Ghi đơn
-    API->>EVENT: Công bố sự kiện theo protocol tin cậy
-    EVENT-->>WORKER: OrderCreated (có thể retry)
-    WORKER->>QUERY: UPSERT theo khóa query table
-    WORKER-->>EVENT: Ack sau khi ghi thành công
+    API->>BASE: Write order
+    API->>EVENT: Publish event via reliable protocol
+    EVENT-->>WORKER: OrderCreated (retryable)
+    WORKER->>QUERY: UPSERT by query table key
+    WORKER-->>EVENT: Ack after successful write
 ```
 
-Sơ đồ diễn đạt mục tiêu, **không tự giải quyết khoảng trống giữa ghi base table và phát event**. Nếu hai thao tác đó không có cơ chế atomic/recoverable, có thể ghi base thành công nhưng mất event. Cần thiết kế một protocol tin cậy, CDC phù hợp, reconciliation hoặc một nguồn event bền vững mà ứng dụng có thể phát lại.
+This sequence illustrates the goal; **it does not by itself close the gap between writing the base table and publishing the event**. Without an atomic or recoverable mechanism linking those two steps, the base write can succeed while the event is lost. Design a reliable outbox/protocol, suitable CDC, reconciliation, or a durable event source the application can replay.
 
-## 8. Khi dữ liệu thay đổi: cập nhật, đổi khóa, xóa và TTL
+## 8. When Data Changes: Updates, Key Changes, Deletes, and TTLs
 
-Việc duy trì bảng đọc không chỉ là ghi một hàng khi tạo đơn.
+Maintaining read tables goes beyond inserting one row when creating an order.
 
-### 8.1. Cập nhật cột thường
+### 8.1. Updating Regular Columns
 
-Giả sử trạng thái đổi `PENDING` → `PAID`. Với bảng query table, ứng dụng có thể cập nhật hai bản ghi theo hai khóa khác nhau:
+Suppose status transitions `PENDING -> PAID`. With a query table, the application can update both records under their respective keys:
 
 ```sql
 UPDATE commerce.orders_by_id
@@ -437,25 +437,25 @@ WHERE tenant_id = 'shop-42'
   AND order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Ví dụ chủ động giữ `tenant_id`, `order_day` và `created_at` bất biến. Nếu chúng có thể thay đổi, ứng dụng cần biết **khóa cũ** để xóa bản ghi ở partition/hàng cũ rồi tạo bản ghi ở khóa mới.
+This example intentionally keeps `tenant_id`, `order_day`, and `created_at` immutable. If they can change, the application must know the **old key** to delete the record from the old partition/row before writing the new key.
 
-Với MV, một lần thay đổi cột của base table khiến Cassandra chịu trách nhiệm cập nhật view theo cơ chế của nó, nhưng **không bảo đảm ngay lập tức mọi replica trả một snapshot đồng bộ**.
+With an MV, updating a base table column leaves Cassandra responsible for updating the view per its mechanics, yet **does not immediately guarantee every replica returns a synchronized snapshot**.
 
-### 8.2. Đổi cột tham gia primary key của bảng đọc
+### 8.2. Changing a Column in the Read Table's Primary Key
 
-Trong Cassandra, **không thể UPDATE primary key tại chỗ** như một cột dữ liệu thường. Nếu tenant hoặc ngày của đơn thay đổi, bảng `orders_by_tenant_day` phải được xử lý như một **di chuyển bản ghi**:
+In Cassandra, **you cannot UPDATE a primary key in place** like a regular data column. If an order's tenant or day changes, `orders_by_tenant_day` must treat it as a **record move**:
 
-1. Biết đầy đủ old key của bản ghi đọc.
-2. Xóa hoặc tombstone bản ghi ở old key.
-3. Insert/upsert bản ghi tại new key.
-4. Chống duplicate và xử lý retry có kiểm soát.
-5. Nếu các bước thất bại một phần, đối soát để khôi phục trạng thái đúng.
+1. Know the full old key of the read record.
+2. Delete or tombstone the record at the old key.
+3. Insert/upsert the record at the new key.
+4. Prevent duplicates and handle retries safely.
+5. If steps partially fail, reconcile to restore the right state.
 
-Với MV, thay đổi giá trị của cột tham gia khóa view cũng khiến hệ thống phải xử lý vị trí view cũ/mới; đây là một nguồn phức tạp và chi phí duy trì, không phải thao tác miễn phí.
+With an MV, mutating a column participating in the view key also forces the system to manage old/new view positions—a source of complexity and maintenance overhead, not a free operation.
 
-### 8.3. Xóa và TTL
+### 8.3. Deletes and TTLs
 
-Khi xóa base row, MV phải phản ánh xóa theo cơ chế duy trì. Khi bảng do ứng dụng duy trì, **ứng dụng phải xóa/đánh dấu xóa ở cả query table** theo chính sách dữ liệu.
+When deleting a base row, an MV must reflect the deletion per its maintenance mechanics. When a table is application-maintained, **the application must delete or mark deleted rows in the query table as well** according to data policy.
 
 ```sql
 DELETE FROM commerce.orders_by_tenant_day
@@ -465,215 +465,215 @@ WHERE tenant_id = 'shop-42'
   AND order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Với TTL, cần quyết định bảng đọc có giữ dữ liệu cùng thời hạn với bảng gốc hay không. TTL áp dụng cho các giá trị được ghi, có thể tạo tombstone và làm tăng chi phí đọc/compaction. **Không chỉ gắn TTL ngắn cho một vài cột của query table rồi mặc định cả bản ghi sẽ biến mất theo cùng thời điểm.**
+For TTLs, decide whether the read table retains data for the exact same duration as the base table. TTLs apply per written cell value, generating tombstones and increasing read/compaction cost. **Never slap a short TTL onto a few columns of a query table and assume the entire record vanishes cleanly at the exact same moment.**
 
-### 8.4. Event trùng lặp và thứ tự sự kiện
+### 8.4. Duplicate Events and Event Ordering
 
-Consumer nhận event theo cơ chế at-least-once có thể gặp:
+Consumers receiving events under at-least-once delivery may encounter:
 
-- Cùng `OrderCreated` được phát lại nhiều lần.
-- `OrderUpdated(PAID)` đến trước `OrderCreated(PENDING)`.
-- Một sự kiện cũ đến trễ sau khi trạng thái đã đổi.
+- The same `OrderCreated` delivered multiple times.
+- `OrderUpdated(PAID)` arriving before `OrderCreated(PENDING)`.
+- A stale event arriving late after the status already changed.
 
-Vì vậy phải có chiến lược idempotency và thứ tự: event ID, version nghiệp vụ, timestamp hợp lý và/hoặc conditional write (`IF`/LWT) khi cần. Chỉ dựa vào “Cassandra INSERT là upsert” **không** ngăn một event cũ ghi đè trạng thái mới nếu timestamp/concurrency protocol không được kiểm soát.
+Therefore, implement an idempotency and ordering strategy: event IDs, business version numbers, appropriate timestamps, and/or conditional writes (`IF`/LWT) where necessary. Relying solely on "Cassandra INSERT is an upsert" **will not** prevent a stale event from overwriting newer state if timestamps/concurrency protocols are left unchecked.
 
-## 9. Tính nhất quán: vì sao hai cấu trúc có thể tạm thời khác nhau?
+## 9. Consistency: Why Can Two Structures Temporarily Diverge?
 
-So sánh một trường hợp đơn được tạo:
+Compare a newly created order across stages:
 
-| Giai đoạn | Base table | MV do Cassandra duy trì | Bảng đọc do ứng dụng duy trì |
+| Stage | Base Table | Cassandra-Maintained MV | Application-Maintained Read Table |
 | --- | --- | --- | --- |
-| Trước ghi | Không có đơn | Không có view row | Không có query row |
-| Vừa nhận base write | Có thể đọc theo ID tùy CL/replica | Việc duy trì/đọc MV có thể chưa hội tụ | Chưa chắc đã ghi query row |
-| Sau quá trình đồng bộ thành công | Có đơn | Có view row | Có query row |
-| Có lỗi node hoặc consumer | Cần kiểm tra replica/repair | Có thể cần view repair/rebuild theo phiên bản | Có thể cần retry, replay hoặc reconciliation |
-| Xóa/TTL | Base phản ánh mutation theo CQL | Phải được duy trì theo cơ chế MV | Ứng dụng/pipeline phải xử lý tương ứng |
+| Before write | No order | No view row | No query row |
+| Just received base write | Readable by ID depending on CL/replicas | MV maintenance/read may not have converged | Query row may not be written yet |
+| After sync completes | Order present | View row present | Query row present |
+| Node or consumer failure | Check replicas/repair | May require view repair/rebuild per version | May require retry, replay, or reconciliation |
+| Delete / TTL | Base reflects CQL mutation | Must be maintained by MV mechanics | Application/pipeline must handle accordingly |
 
-Một request `SELECT` trên MV hoặc query table **không đọc trực tiếp base table rồi JOIN ngầm với dữ liệu mới nhất**. Nó đọc cấu trúc mà câu query chỉ định, và kết quả phụ thuộc trạng thái của cấu trúc đó tại thời điểm đọc.
+A `SELECT` on an MV or query table **does not read the base table directly and implicitly JOIN with the latest state**. It reads whichever structure the query names, and results reflect that structure's state at read time.
 
-Chọn `LOCAL_QUORUM` cho các request có thể cải thiện bảo đảm hội tụ trong những điều kiện nhất định, nhưng **không biến quá trình cập nhật base + view/query table thành một transaction duy nhất**. Với bài toán cần đọc sau ghi, phải xác định rõ SLA freshness, timeout, retry và tín hiệu “projection đã bắt kịp”.
+Choosing `LOCAL_QUORUM` for requests can improve convergence guarantees under certain conditions, yet **does not merge base + view/query table updates into a single atomic transaction**. When read-after-write semantics matter, explicitly define freshness SLAs, timeouts, retries, and a "projection caught up" signal.
 
-### 9.1. Quan sát và sửa sai lệch
+### 9.1. Observing and Repairing Divergence
 
-Với MV, các hoạt động cần cân nhắc theo phiên bản và hướng dẫn của cluster:
+For MVs, consider version-specific operations and cluster guidance:
 
-- Theo dõi trạng thái xây dựng view ban đầu và sau sự cố.
-- Theo dõi lỗi write, timeout, view update và độ trễ.
-- Thực hiện repair/khôi phục theo quy trình được hỗ trợ.
-- Đối chiếu một mẫu hoặc toàn bộ dữ liệu base/view khi có dấu hiệu lệch.
+- Monitor initial view build status and post-incident builds.
+- Track write errors, timeouts, view update failures, and lag.
+- Run repairs/recovery using supported procedures.
+- Sample or fully reconcile base vs. view data when divergence is suspected.
 
-Với bảng do ứng dụng duy trì:
+For application-maintained tables:
 
-- Lưu/đo `projectionLag`, backlog event, retry count, dead-letter queue.
-- Có công cụ **rebuild** từ nguồn sự thật hoặc phát lại event đủ tin cậy.
-- Đối chiếu key có trong base nhưng thiếu ở query table, và ngược lại.
-- Đặt chính sách xử lý delete, expired record, version out-of-order.
-- Không chạy backfill quá nhanh đến mức tạo hot partitions hoặc làm nghẽn cluster.
+- Track/measure `projectionLag`, event backlogs, retry counts, and dead-letter queues.
+- Maintain a **rebuild** tool from the source of truth or reliable event replay.
+- Reconcile keys present in base yet missing from the query table, and vice versa.
+- Establish policies for deletes, expired records, and out-of-order versions.
+- Throttle backfills so they do not create hot partitions or overwhelm the cluster.
 
-Đừng lấy **số hàng tổng cộng bằng nhau** làm bằng chứng tính đúng đắn: một base row có thể không đủ điều kiện vào MV do key null; bảng query table có thể bucket hoặc lưu nhiều dạng dữ liệu khác. Đối soát phải theo **hợp đồng ánh xạ và khóa** cụ thể.
+Never take **matching total row counts** as proof of correctness: a base row might be excluded from an MV due to a null key, while a query table might bucket or store different row shapes. Reconcile by **exact mapping contracts and keys**.
 
-## 10. Hiệu năng: read cost đổi lấy write cost
+## 10. Performance: Trading Write Cost for Read Cost
 
-Cassandra tối ưu truy vấn khi biết partition key. Cả MV và bảng đọc đều đánh đổi **tài nguyên lưu trữ/ghi** lấy **đường đọc phù hợp**.
+Cassandra optimizes reads when the partition key is known. Both MVs and read tables trade **storage and write resources** for **suitable read paths**.
 
-### 10.1. Chi phí của MV
+### 10.1. Cost of an MV
 
-Duy trì view có thể làm tăng:
+Maintaining a view can increase:
 
-- Số mutation và dữ liệu lưu trên disk.
-- Công việc đọc-before-write/đối chiếu giá trị cũ trong một số trường hợp cập nhật khóa view.
-- Traffic giữa node, I/O, compaction và yêu cầu repair.
-- Độ phức tạp khi thay schema, rebuild view hoặc xử lý sự cố.
+- Mutations and disk storage usage.
+- Read-before-write/reconciliation work against old values when updating view key columns.
+- Inter-node traffic, I/O, compaction, and repair demands.
+- Complexity during schema changes, view rebuilds, or incident recovery.
 
-Một view có partition key mới **vẫn có thể bị hot partition**. Nếu hàng triệu đơn thuộc một tenant và MV dùng `tenant_id` làm một partition, việc bật MV không biến partition ấy thành nhiều bucket an toàn.
+A view with a new partition key **can still suffer hot partitions**. If millions of orders belong to one tenant and an MV partitions solely by `tenant_id`, enabling an MV does not split that partition into safe buckets.
 
-### 10.2. Chi phí của query table
+### 10.2. Cost of a Query Table
 
-Ứng dụng có thể chọn `(tenant_id, order_day)` để chia nhỏ dữ liệu, nhưng phải trả giá bằng:
+The application can choose `(tenant_id, order_day)` to keep data split, at the cost of:
 
-- Ít nhất một ghi bổ sung mỗi khi base thay đổi và projection cần cập nhật.
-- Hàng đợi/event pipeline, consumer, retry, checkpoint và khả năng replay.
-- Chi phí vận hành schema migration, dữ liệu stale và reconciliation.
-- Độ trễ giữa thời điểm base ghi xong và query table được cập nhật.
+- At least one extra write whenever base data changes and the projection must update.
+- Queues/event pipelines, consumers, retries, checkpoints, and replay support.
+- Operational costs for schema migrations, stale data, and reconciliation.
+- Lag between when the base write completes and when the query table reflects it.
 
-Nếu sử dụng nhiều bảng đọc cho các access pattern khác nhau, write amplification có thể tăng đáng kể. Không tạo bản sao cho mọi filter tùy ý; hãy xác định **truy vấn quan trọng**, đo tải và chọn số lượng bảng đọc hợp lý.
+If you maintain many read tables for different access patterns, write amplification grows substantially. Do not duplicate data for every ad-hoc filter; identify **critical queries**, measure load, and keep read table counts reasonable.
 
-### 10.3. Cách đo khi chọn phương án
+### 10.3. How to Measure When Choosing an Option
 
-Dùng workload thực tế để đánh giá:
+Evaluate using realistic workloads:
 
-| Nhóm chỉ số | Điều nên đo |
+| Metric Group | What to Measure |
 | --- | --- |
-| Đọc | p95/p99 latency, số partition bị chạm, rows/bytes trả về, paging. |
-| Ghi | p95/p99 latency, write timeouts, request throughput, retry. |
-| Lưu trữ | Dung lượng base, view, query table, compaction/tombstone. |
-| Vận hành | View build duration, projection lag, backlog, repair/backfill. |
-| Độ đúng dữ liệu | Số key thiếu/dư, version lệch, stale status theo SLA. |
-| Chi phí thay đổi | Tác động khi thêm access pattern, đổi khóa, schema migration. |
+| Reads | p95/p99 latency, partitions touched, rows/bytes returned, paging. |
+| Writes | p95/p99 latency, write timeouts, request throughput, retries. |
+| Storage | Sizes of base, view, and query tables, compaction/tombstones. |
+| Operations | View build duration, projection lag, backlog, repair/backfill. |
+| Data correctness | Missing/extra keys, version skew, stale status rates vs. SLA. |
+| Change cost | Impact of adding access patterns, changing keys, schema migrations. |
 
-Nếu yêu cầu thực tế là “20 đơn mới nhất của tenant/ngày”, hãy benchmark đúng câu `SELECT ... WHERE tenant_id=? AND order_day=? LIMIT 20` thay vì đo một truy vấn đơn theo `order_id` rồi suy ra độ tốt cho danh sách.
+If the actual requirement is "20 newest orders per tenant/day", benchmark `SELECT ... WHERE tenant_id=? AND order_day=? LIMIT 20` rather than measuring a single-order `order_id` lookup and extrapolating to list endpoints.
 
-## 11. Materialized view, secondary index và query table
+## 11. Materialized Views, Secondary Indexes, and Query Tables
 
-MV không phải giải pháp duy nhất để thêm access path. Cassandra có các biến thể **secondary index** (cơ chế và tính năng phụ thuộc phiên bản, ví dụ SAI ở các bản hỗ trợ), nhưng index khác cả MV lẫn bảng đọc:
+MVs are not the only way to add access paths. Cassandra offers **secondary index** variants (mechanics and features depend on version, e.g., SAI in supporting releases), yet indexes differ from both MVs and read tables:
 
-- **Secondary index** hỗ trợ tìm kiếm theo một số cột/điều kiện mà cơ chế index cho phép. Hiệu quả phụ thuộc selectivity, cách tổ chức dữ liệu, số partition và phiên bản.
-- **Materialized view** lưu một cấu trúc có **primary key riêng** và do Cassandra duy trì, nhưng ràng buộc chặt với base schema.
-- **Query table** là bảng thông thường do ứng dụng tự ghi, linh hoạt về partition/clustering, TTL và shape dữ liệu.
+- **Secondary indexes** support lookups on certain columns/predicates permitted by the index mechanism. Efficiency depends on selectivity, data layout, partition count, and version.
+- **Materialized views** store a structure with its **own primary key** maintained by Cassandra, tightly coupled to the base schema.
+- **Query tables** are standard tables written by the application, flexible in partitioning/clustering, TTLs, and data shape.
 
-| Nhu cầu | Cân nhắc ban đầu |
+| Need | Initial Consideration |
 | --- | --- |
-| Tìm đơn theo `order_id` | Base table `orders_by_id`, không cần index. |
-| Tìm đơn của `tenant_id`, không cần sắp theo thời gian | MV có thể là ứng viên nếu cluster hỗ trợ và các hạn chế/phân vùng phù hợp. |
-| Lấy đơn mới nhất theo `tenant_id + order_day` | Query table có composite partition key và clustering order đúng yêu cầu. |
-| Lọc chọn lọc theo cột ít dùng | Đánh giá index được hỗ trợ, nhưng đo chi phí và tránh scan lớn. |
-| Aggregate, biến đổi giá trị, bucketing, join dữ liệu ngoài | Pipeline/application-maintained read model, không kỳ vọng MV tự làm. |
+| Find an order by `order_id` | Base table `orders_by_id`, no index needed. |
+| Find orders by `tenant_id`, no time sorting needed | MV may be a candidate if cluster supports it and restrictions/partition sizing fit. |
+| Fetch newest orders by `tenant_id + order_day` | Query table with composite partition key and exact clustering order. |
+| Selective filter on an infrequently used column | Evaluate a supported index, measure cost, and avoid huge scans. |
+| Aggregations, transformations, bucketing, joining external data | Pipeline/application-maintained read model; do not expect an MV to handle it. |
 
-Không nên quyết định chỉ dựa trên chữ “index” hoặc “view”; cần đối chiếu **access pattern, schema, tính nhất quán mong muốn và mức độ vận hành chấp nhận được**.
+Do not decide based solely on the word "index" or "view"; cross-check **access pattern, schema, desired consistency, and acceptable operational complexity**.
 
-## 12. Chiến lược migration và lựa chọn an toàn
+## 12. Migration Strategies and Safe Choices
 
-### 12.1. Khi cân nhắc tạo MV
+### 12.1. When Considering Creating an MV
 
-Một quy trình cẩn trọng:
+A cautious workflow:
 
-1. Xác minh phiên bản Cassandra và việc bật hỗ trợ MV trên cluster mục tiêu.
-2. Chứng minh schema base cho phép khóa view mong muốn, không vi phạm quy tắc WHERE/primary key.
-3. Dự tính dung lượng, thêm chi phí write và các partition có nguy cơ nóng.
-4. Tạo MV trên môi trường thử nghiệm với dữ liệu đại diện, kiểm tra build/backfill.
-5. Kiểm thử insert, update, delete, TTL, node lỗi và phục hồi/repair theo quy trình được hỗ trợ.
-6. Đo read-after-write, độ trễ hội tụ, stale-result rate và hiệu năng.
-7. Chỉ mở traffic đọc sau khi xác minh view đã được build và dữ liệu đạt tiêu chí chấp nhận.
-8. Đặt runbook xử lý sai lệch và hướng rollback/đổi access path nếu MV không đáp ứng SLA.
+1. Verify the Cassandra version and confirm MV support is enabled on the target cluster.
+2. Prove the base schema permits the desired view key without violating `WHERE`/primary key rules.
+3. Estimate storage, added write costs, and potentially hot partitions.
+4. Create the MV in a test environment with representative data and observe build/backfill.
+5. Test inserts, updates, deletes, TTLs, node failures, and supported repair/recovery procedures.
+6. Measure read-after-write, convergence lag, stale-result rates, and performance.
+7. Enable read traffic only after verifying the view has finished building and meets acceptance criteria.
+8. Establish a divergence runbook and a rollback/access-path switch plan if the MV misses SLAs.
 
-Tạo MV trên bảng có dữ liệu lớn có thể kéo theo quá trình build tốn tài nguyên. **Không mặc định vừa chạy DDL xong là toàn bộ dữ liệu lịch sử đã sẵn sàng để truy vấn chính xác.**
+Creating an MV on a large populated table can trigger a resource-intensive build. **Never assume that as soon as DDL finishes, all historical data is immediately ready for accurate queries.**
 
-### 12.2. Khi tạo query table mới
+### 12.2. When Creating a New Query Table
 
-Với `orders_by_tenant_day`:
+For `orders_by_tenant_day`:
 
-1. Chốt khóa phân vùng và clustering theo **truy vấn sản phẩm**.
-2. Thiết kế schema migration và chỉ định dữ liệu cột nào là nguồn sự thật.
-3. Xây đường ghi/consumer có retry, idempotency, versioning và đo projection lag.
-4. Backfill dữ liệu lịch sử từ nguồn tin cậy, có giới hạn lưu lượng.
-5. Theo dõi khoảng cách giữa backfill và các ghi mới trong thời gian chuyển đổi; tránh mất/ghi đè sự kiện.
-6. Đối soát cả dữ liệu thiếu lẫn dữ liệu dư, kiểm tra trạng thái/timestamp/TTL.
-7. Chuyển dần traffic đọc sang query table; chuẩn bị fallback hoặc quy trình quay lại.
-8. Duy trì công cụ rebuild và runbook khắc phục lỗi consumer/projection.
+1. Finalize partition and clustering keys around **product queries**.
+2. Design the schema migration and designate which table/columns act as the source of truth.
+3. Build writers/consumers with retries, idempotency, versioning, and projection lag metrics.
+4. Backfill historical data from the trusted source with rate limits.
+5. Track the gap between backfill and live writes during cutover; avoid dropping or overwriting newer events.
+6. Reconcile both missing and extra records, checking statuses, timestamps, and TTLs.
+7. Gradually shift read traffic to the query table; prepare a fallback or rollback path.
+8. Keep rebuild tooling and runbooks for consumer/projection failures.
 
-**Chỉ tạo bảng mới rồi cho API đọc ngay** là thiếu một bước quan trọng: dữ liệu lịch sử và các cập nhật trong quá trình chuyển đổi phải được đồng bộ có thể kiểm chứng.
+**Simply creating the new table and pointing the API to read it immediately** skips a critical step: historical data and in-flight updates during cutover must be verifiably synchronized.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `CREATE MATERIALIZED VIEW` bị từ chối | Cluster/tài khoản không hỗ trợ, MV bị tắt, DDL vi phạm giới hạn. | Kiểm tra phiên bản/cấu hình, quyền schema và khóa/WHERE. |
-| MV query theo tenant nhưng không ra “đơn mới nhất” | Clustering theo `order_id`, không theo `created_at`. | Dùng query table với clustering order đúng use case. |
-| MV chứa thiếu dữ liệu ngay sau tạo | View build/backfill chưa hoàn tất. | Theo dõi trạng thái build trước khi chuyển traffic. |
-| View/base tạm khác nhau sau ghi | Quá trình duy trì và trạng thái replica chưa hội tụ. | Đánh giá SLA, CL, lỗi node và quy trình repair của version. |
-| Một tenant làm node/partition quá tải | View partition chỉ theo `tenant_id`, tenant quá lớn. | Thiết kế lại access path, bucket theo thời gian/hash ở bảng ứng dụng. |
-| API viết base thành công nhưng danh sách thiếu đơn | Ghi query table thứ hai thất bại hoặc consumer chậm. | Retry/replay, đối soát, đo projection lag. |
-| Sau khi đổi tenant/ngày, đơn hiện ở cả hai partition | Chưa xóa old query-table row. | Lưu old key, delete/tombstone và upsert new key có kiểm soát. |
-| Trạng thái đơn bị lùi từ PAID về PENDING | Event cũ đến muộn, timestamp/version không được kiểm soát. | Idempotency/version CAS và xử lý out-of-order. |
-| Tombstone/compaction tăng mạnh | TTL/delete nhiều ở các cấu trúc dữ liệu bổ sung. | Đánh giá vòng đời dữ liệu, compaction, repair và bucket. |
-| Repository `save` trên entity ánh xạ view lỗi | View không phải bảng ghi chủ động. | Chỉ đọc view; ghi base table. |
-| `LOCAL_QUORUM` nhưng vẫn thấy dữ liệu read model chậm | CL không tạo atomicity xuyên base/view/query table. | Đo và quản lý tiến trình đồng bộ, không chỉ đổi CL. |
-| Scan `ALLOW FILTERING` chạy chậm | Thiếu bảng/index phục vụ access pattern. | Thiết kế khóa đọc mới, hạn chế query quét. |
+| `CREATE MATERIALIZED VIEW` is rejected | Cluster/account unsupported, MV disabled, DDL violates limits. | Check version/config, schema privileges, and keys/WHERE. |
+| MV query by tenant does not return "newest orders" | Clustered by `order_id`, not `created_at`. | Use a query table with clustering order matching the use case. |
+| MV misses data right after creation | View build/backfill has not completed. | Monitor build status before shifting traffic. |
+| View/base temporarily differ after write | Maintenance and replica convergence not yet complete. | Assess SLA, CL, node failures, and version repair procedures. |
+| One tenant overloads a node/partition | View partitioned solely by `tenant_id` for a huge tenant. | Redesign access path; bucket by time/hash in an application table. |
+| API base write succeeds, yet list misses the order | Second query-table write failed or consumer lagged. | Retry/replay, reconcile, measure projection lag. |
+| After changing tenant/day, order appears in two partitions | Old query-table row was not deleted. | Track old key, delete/tombstone, and upsert new key safely. |
+| Order status regresses from PAID to PENDING | Stale event arrived late without timestamp/version checks. | Add idempotency/version CAS and out-of-order handling. |
+| Tombstones/compaction spike sharply | Heavy TTLs/deletes across auxiliary structures. | Evaluate data lifecycle, compaction, repair, and bucketing. |
+| Repository `save` on a view-mapped entity fails | Views are not actively writable tables. | Read only from views; write to base tables. |
+| `LOCAL_QUORUM` still sees stale read model data | CL does not create atomicity across base/view/query tables. | Measure and manage sync pipelines rather than just tweaking CL. |
+| `ALLOW FILTERING` scan runs slowly | Missing table/index serving the access pattern. | Design proper read keys and eliminate scan queries. |
 
-## 14. Checklist quyết định: chọn MV hay query table?
+## 14. Decision Checklist: MV or Query Table?
 
-Trước khi chọn, trả lời:
+Before choosing, answer:
 
-1. **Truy vấn cụ thể là gì?** Theo ID, tenant, ngày, trạng thái hay thời gian?
-2. Có thể biểu diễn primary key mong muốn của đường đọc bằng **giới hạn MV** trên base schema hiện tại không?
-3. Có cần bucket, sort theo timestamp, lọc nghiệp vụ, projection phức tạp hoặc dữ liệu từ nguồn khác không?
-4. Cluster thực tế có **hỗ trợ và cho phép dùng MV** với SLA/vận hành hiện tại không?
-5. Ứng dụng có chấp nhận **độ trễ hội tụ** từ base sang đường đọc không? Cần đo như thế nào?
-6. Có thể chấp nhận **tài nguyên write amplification**, dung lượng lưu trữ và compaction bổ sung không?
-7. Với query table, có cơ chế **event tin cậy, retry, idempotency, replay và reconciliation** không?
-8. Với MV, có quy trình **view build, repair, sự cố và phục hồi** phù hợp phiên bản không?
-9. Ai sở hữu dữ liệu, schema, runbook, quyền truy cập và các thay đổi khi nghiệp vụ phát triển?
-10. Đã có integration test và benchmark với **tenant lớn nhất, hot partition và failure scenario** chưa?
+1. **What is the exact query?** By ID, tenant, day, status, or time?
+2. Can the desired read path's primary key be expressed within **MV restrictions** on the existing base schema?
+3. Do you need bucketing, timestamp sorting, business filtering, complex projections, or multi-source data?
+4. Does the actual cluster **support and permit MVs** under current SLAs and operational policies?
+5. Can the application tolerate **convergence lag** from base to read path, and how will you measure it?
+6. Are the extra **write amplification, storage footprint, and compaction overhead** acceptable?
+7. For a query table, do you have **reliable events, retries, idempotency, replay, and reconciliation**?
+8. For an MV, do you have version-appropriate **view build, repair, incident, and recovery procedures**?
+9. Who owns the data, schemas, runbooks, access permissions, and future business changes?
+10. Have you run integration tests and benchmarks with **your largest tenant, hot partitions, and failure scenarios**?
 
-### Gợi ý chọn theo kịch bản
+### Scenario-Based Recommendations
 
-- **Kịch bản A:** Chỉ cần tìm đơn của tenant bằng `tenant_id`; base key là `order_id`. MV `orders_by_tenant_mv` có thể đáp ứng cú pháp nếu cluster hỗ trợ và phân vùng theo tenant không quá lớn. Nhưng vẫn cần kiểm tra mức độ phù hợp cho production và consistency.
-- **Kịch bản B:** Cần 20 đơn mới nhất theo tenant/ngày, paging ổn định và giới hạn partition. Bảng `orders_by_tenant_day` do ứng dụng duy trì hợp với mô hình query-first hơn.
-- **Kịch bản C:** Cần bản đọc được tổng hợp từ thanh toán, giao hàng và đơn hàng. MV Cassandra trên một bảng gốc không giải quyết luồng biến đổi nhiều nguồn; cần read model/pipeline riêng.
-- **Kịch bản D:** Đội ngũ chưa có hạ tầng event đáng tin cậy và cluster không hỗ trợ MV. Trước khi thêm đường đọc, phải xây kế hoạch đồng bộ/backfill hoặc cân nhắc phương án truy vấn khác; không chọn giải pháp không có cơ chế đảm bảo dữ liệu.
+- **Scenario A:** You only need to look up a tenant's orders by `tenant_id`; base key is `order_id`. `orders_by_tenant_mv` can satisfy the syntax if the cluster supports MVs and tenant partitions stay bounded. Still verify production suitability and consistency.
+- **Scenario B:** You need the 20 newest orders per tenant/day, stable paging, and bounded partitions. An application-maintained `orders_by_tenant_day` table fits the query-first model much better.
+- **Scenario C:** You need a read record combining payments, shipments, and orders. A Cassandra MV over a single base table cannot solve multi-source transformations; use a dedicated read model/pipeline.
+- **Scenario D:** The team lacks reliable event infrastructure and the cluster disables MVs. Before adding a read path, build a sync/backfill plan or revisit alternative query designs; never pick an option lacking data-integrity guarantees.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Bảng base có `PRIMARY KEY (order_id)`. Vì sao MV `PRIMARY KEY ((tenant_id), order_id)` có thể là ứng viên, trong khi MV `PRIMARY KEY ((tenant_id, order_day), created_at, order_id)` không đáp ứng giới hạn MV thông dụng?
+**Question 1.** A base table has `PRIMARY KEY (order_id)`. Why can an MV with `PRIMARY KEY ((tenant_id), order_id)` be a candidate, whereas an MV with `PRIMARY KEY ((tenant_id, order_day), created_at, order_id)` violates standard MV limits?
 
-**Câu 2.** MV `orders_by_tenant_mv` dùng `PRIMARY KEY ((tenant_id), order_id)`. Truy vấn `WHERE tenant_id = 'shop-42' LIMIT 20` có bảo đảm trả 20 đơn mới nhất theo `created_at` không?
+**Question 2.** MV `orders_by_tenant_mv` uses `PRIMARY KEY ((tenant_id), order_id)`. Does `WHERE tenant_id = 'shop-42' LIMIT 20` guarantee returning the 20 newest orders by `created_at`?
 
-**Câu 3.** Vì sao `CassandraRepository` ánh xạ một view không nên được ứng dụng dùng `save()` như bảng thường?
+**Question 3.** Why should an application not call `save()` on a `CassandraRepository` mapped to a view as if it were a regular table?
 
-**Câu 4.** Một lần ghi thành công vào `orders_by_id` có chứng minh chắc chắn query table đã có bản ghi tương ứng hay không? Nếu ứng dụng dùng hai câu INSERT riêng, điểm lỗi ở đâu?
+**Question 4.** Does a successful write to `orders_by_id` guarantee the query table already holds the corresponding record? If the application runs two separate INSERT statements, where is the failure point?
 
-**Câu 5.** Hai bảng có cùng `order_id` nhưng khác `status`. Nếu consumer nhận một event cũ, làm thế nào để tránh trạng thái bị lùi?
+**Question 5.** Two tables share `order_id` but show different `status`. If a consumer receives an old event, how do you prevent status regression?
 
-**Câu 6.** `LOCAL_QUORUM` có tạo giao dịch nguyên tử xuyên base và view hoặc query table không?
+**Question 6.** Does `LOCAL_QUORUM` create an atomic transaction across a base table and a view or query table?
 
-**Câu 7.** Khi tenant có hàng triệu bản ghi trong một partition MV, vì sao vấn đề không được giải quyết chỉ bằng `LIMIT 20`?
+**Question 7.** When a tenant has millions of records in a single MV partition, why does `LIMIT 20` not solve the problem?
 
-**Câu 8.** Sau khi tạo bảng đọc mới, tại sao phải backfill và đối soát dữ liệu trước khi chuyển traffic?
+**Question 8.** After creating a new read table, why must you backfill and reconcile data before switching read traffic?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. MV phải chứa mọi cột khóa gốc, và thường chỉ thêm tối đa một cột ngoài khóa gốc vào khóa MV. `tenant_id` là một cột thêm; ví dụ thứ hai cần thêm `tenant_id`, `order_day`, `created_at`.
-2. Không. Thứ tự clustering là `order_id`, không phải `created_at`; `LIMIT 20` chỉ giới hạn số hàng trả.
-3. MV được Cassandra duy trì từ base table; ứng dụng nên ghi base và dùng view chỉ để đọc.
-4. Không. Sau khi ghi base, lệnh ghi query table có thể thất bại hoặc consumer chưa xử lý. Cần retry, replay và reconciliation.
-5. Gắn version/sequence có ý nghĩa, áp dụng idempotent và/hoặc conditional write khi cần, tránh ghi sự kiện cũ đè trạng thái mới.
-6. Không. CL liên quan ACK/replica, không thay thế transaction xuyên những cấu trúc dữ liệu khác nhau.
-7. Partition vẫn lớn và nóng, gây chi phí ghi, compaction, tombstone và load mất cân đối. `LIMIT` không thay đổi phân bố partition.
-8. Dữ liệu cũ không tự đi vào query table, trong khi dữ liệu mới có thể tiếp tục thay đổi. Cần bảo đảm không có khoảng trống hoặc sự kiện bị ghi đè trong giai đoạn chuyển đổi.
+1. An MV must include all base primary key columns, and typically may add at most one non-base-key column to the MV primary key. `tenant_id` is one extra column; the second example attempts to add `tenant_id`, `order_day`, and `created_at`.
+2. No. Clustering order is `order_id`, not `created_at`; `LIMIT 20` only caps returned rows.
+3. MVs are maintained by Cassandra from the base table; the application should write to the base table and use the view strictly for reads.
+4. No. After writing to the base table, the query-table write can fail or the consumer can lag. Retries, replay, and reconciliation are needed.
+5. Attach meaningful versions/sequence numbers, apply idempotent writes and/or conditional writes when needed, and prevent stale events from overwriting newer state.
+6. No. CL governs replica acknowledgments, not transactions across distinct data structures.
+7. The partition remains huge and hot, driving write, compaction, tombstone, and load imbalance costs. `LIMIT` does not alter partition distribution.
+8. Historical data does not flow automatically into the query table, while live data continues changing. You must ensure no gaps or overwritten events occur during cutover.
 
-**Ghi nhớ:** **Materialized view** mang lại một đường đọc Cassandra tự duy trì nhưng bị ràng buộc chặt bởi **primary key và trạng thái hỗ trợ của phiên bản**. **Bảng truy cập do ứng dụng duy trì** cho phép tự chọn partition key, bucketing và clustering để phục vụ truy vấn, đổi lại phải xử lý **dual writes, eventual consistency, retry, idempotency và reconciliation**. Với Spring Data Cassandra, hãy bắt đầu từ access pattern và SLA dữ liệu, không chọn view hay index chỉ để tránh viết thêm một repository.
+**Key takeaway:** **Materialized views** provide a Cassandra-maintained read path tightly bound by **primary-key restrictions and version support status**. **Application-maintained query tables** give you full freedom over partition keys, bucketing, and clustering for queries, in exchange for handling **dual writes, eventual consistency, retries, idempotency, and reconciliation**. With Spring Data Cassandra, start from access patterns and data SLAs—never pick a view or index just to avoid writing one more repository.
 
-### Tài liệu tham khảo để đối chiếu theo phiên bản
+### Version-Specific References
 
 - [Apache Cassandra — CQL materialized views](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/mvs.html)
 - [Apache Cassandra — CQL data modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/index.html)

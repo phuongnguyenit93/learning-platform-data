@@ -1,33 +1,33 @@
-# Token hết hạn, clock skew hoặc cache khóa làm test không ổn định
+# Expired Tokens, Clock Skew, or Key Caching Making Tests Flaky
 
-Một ca kiểm thử Spring Security có thể xanh ở máy cá nhân nhưng thỉnh thoảng đỏ trên CI dù cùng mã nguồn: sáng sớm token được chấp nhận, vài phút sau lại nhận `401 Unauthorized`; một JWT vừa được ký bằng khóa mới có lúc hợp lệ, có lúc bị từ chối; hoặc test chỉ thất bại khi chạy cùng những lớp khác. Ba nhóm nguyên nhân thường bị gộp nhầm là **token hết hạn**, **đồng hồ của các thành phần lệch nhau (clock skew)** và **cache khóa công khai/JWKS chưa đồng bộ sau khi xoay khóa**.
+A Spring Security test can pass on a developer's machine yet intermittently fail on CI from the exact same source code: early in the morning the token is accepted, minutes later it returns `401 Unauthorized`; a JWT freshly signed with a new key is sometimes valid and sometimes rejected; or the test fails only when run alongside other classes. Three distinct root-cause groups are often lumped together: **expired tokens**, **component clock skew**, and **stale public-key/JWKS caches after key rotation**.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module **SPRING_SECURITY_TESTING**. Module dạy kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối. Nội dung dưới đây đi từ việc xác định lớp hỏng đến tạo fixture xác định, viết test JWT ký thật, mô phỏng JWKS/key rotation, kiểm tra trạng thái trên CI và tránh các “cách sửa” làm yếu chính sách bảo mật.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_SECURITY_TESTING** module. The module teaches how to verify real authentication, authorization, and HTTP protection using `spring-security-test` across Servlet and Reactive applications, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed or denied cases. The material below walks from identifying the failing layer to creating deterministic fixtures, writing genuinely signed JWT tests, simulating JWKS/key rotation, checking CI state, and avoiding "fixes" that weaken security policy.
 
-> **Quy tắc quan trọng:** Đừng làm test xanh bằng cách bỏ kiểm `exp`, tăng clock skew tùy tiện, tắt xác minh chữ ký hoặc thay `401` bằng `200`. Phải phân biệt **lỗi timestamp**, **lỗi tìm/xác minh khóa**, **lỗi claim** và **lỗi phân quyền**, rồi thiết kế test điều khiển chính xác nguyên nhân.
+> **Important rule:** Never make tests green by removing `exp` checks, inflating clock skew arbitrarily, disabling signature verification, or changing `401` to `200`. Separate **timestamp errors**, **key lookup/verification errors**, **claim errors**, and **authorization errors**, then design tests that control the exact cause.
 
-## 1. Ba nhóm sự cố với biểu hiện giống nhau
+## 1. Three Incident Groups with Similar Symptoms
 
-HTTP Resource Server thường trả cùng một status `401` cho nhiều lỗi xác thực. Vì vậy chỉ nhìn status không xác định được nguyên nhân.
+An HTTP Resource Server typically returns the same `401` status for many authentication failures. Therefore, status alone cannot pinpoint the cause.
 
-| Nhóm | Điều kiện kỹ thuật | Triệu chứng điển hình | Hướng kiểm chứng |
+| Group | Technical condition | Typical symptom | Verification path |
 |---|---|---|---|
-| **Token hết hạn** | `exp` nằm ngoài cửa sổ được validator chấp nhận | Test chạy muộn nhận `401`; fixture được dùng lại qua nhiều lần chạy | Kiểm `exp`, clock, thời điểm tạo fixture và validator thực |
-| **Token chưa có hiệu lực** | `nbf` ở tương lai so với đồng hồ verifier | CI nhận `401` ngay sau phát hành; chạy lại một lúc sau thì qua | Kiểm `nbf`, đồng hồ issuer/resource server, skew |
-| **Clock skew** | Authorization Server và Resource Server đọc thời gian khác nhau | Cùng token được chấp nhận ở node này nhưng bị từ chối ở node khác | Đối chiếu thời gian UTC và policy dung sai |
-| **JWKS cache cũ** | Decoder vẫn dùng bộ public keys cũ | JWT `kid=new` bị từ chối cho đến khi lấy JWKS mới | Kiểm JWKS URL, `kid`, public key, cache lifecycle |
-| **Key rotation sai thứ tự** | Issuer ký bằng key mới khi JWKS chưa công bố key mới | Token mới bị `401` hàng loạt sau deploy | Kiểm thứ tự publish key / bắt đầu ký / retire key |
-| **Sai chữ ký** | Token ký bằng private key không khớp public JWK | `401` ngay cả khi thời gian hợp lệ | Giữ các claims hợp lệ, thay duy nhất key ký |
-| **Sai `iss`/`aud`** | JWT không dành cho issuer/API được tin cậy | `401` dù JWKS và thời gian đều đúng | Test từng validator độc lập |
-| **Thiếu scope/role** | JWT đã xác thực nhưng thiếu authority | Thường `403` trên endpoint yêu cầu quyền | Kiểm converter, matcher và authority |
-| **Không có Bearer** | Header không được gửi/đã bị client mất | Thường `401` | Kiểm test client, `Authorization` scheme và chain |
+| **Expired token** | `exp` falls outside validator's accepted window | Delayed test gets `401`; fixture reused across runs | Check `exp`, clock, fixture creation time, and real validator |
+| **Not-yet-valid token** | `nbf` is in the future relative to verifier's clock | CI gets `401` right after issuance; retry passes shortly after | Check `nbf`, issuer/resource server clocks, skew |
+| **Clock skew** | Authorization Server and Resource Server read different times | Same token accepted on one node yet rejected on another | Compare UTC time and leeway policy |
+| **Stale JWKS cache** | Decoder still uses older public key set | JWT `kid=new` rejected until fresh JWKS fetched | Check JWKS URL, `kid`, public keys, cache lifecycle |
+| **Misordered key rotation** | Issuer signs with new key before JWKS publishes it | New tokens fail with `401` en masse after deploy | Check ordering of publish key / start signing / retire key |
+| **Bad signature** | Token signed with private key not matching public JWK | `401` even when timestamps are valid | Keep valid claims, vary only the signing key |
+| **Wrong `iss`/`aud`** | JWT not meant for trusted issuer/API | `401` despite valid JWKS and timestamps | Test each validator independently |
+| **Missing scope/role** | Authenticated JWT lacks required authority | Usually `403` on permission-gated endpoints | Check converter, matchers, and authorities |
+| **Missing Bearer** | Header never sent or dropped by client | Usually `401` | Check test client, `Authorization` scheme, and chain |
 
-Cùng một “`401` lúc có lúc không” cũng có thể do test harness, network/JWKS endpoint, lệch thời gian hệ điều hành, token cache của OAuth2 Client hoặc test chạy song song. Không kết luận chỉ từ một dòng log `invalid_token`.
+An intermittent "`401`" can also come from the test harness, network/JWKS endpoint, OS clock drift, OAuth2 Client token caching, or parallel test execution. Never draw conclusions from a single `invalid_token` log line alone.
 
-### 1.1. Hai đường kiểm thử không thể thay thế nhau
+### 1.1. Two Test Paths That Cannot Substitute for Each Other
 
 ```java
-// Kiểm authorization với Authentication đã được giả lập:
+// Testing authorization with a mocked Authentication:
 mvc.perform(get("/api/reports")
         .with(jwt()
             .authorities(
@@ -36,10 +36,10 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-`jwt()` của Spring Security Test **không kiểm chữ ký và thời hạn của raw JWT**. Test này có thể xanh ngay cả khi decoder/JWKS bị cấu hình sai.
+Spring Security Test's `jwt()` **does not verify raw JWT signatures or expiration**. This test can stay green even when the decoder/JWKS is misconfigured.
 
 ```java
-// Kiểm đường xác thực Bearer thật:
+// Testing the real Bearer authentication path:
 http.get()
     .uri("/api/reports")
     .headers(h -> h.setBearerAuth(signedJwt))
@@ -47,47 +47,47 @@ http.get()
     .expectStatus().isOk();
 ```
 
-Đoạn thứ hai chỉ thực sự kiểm decoder khi `http` gọi ứng dụng qua HTTP hoặc security stack đã nạp đúng, `signedJwt` là JWT ký thật, và **không mock** `JwtDecoder`/`ReactiveJwtDecoder`. Cần xác định rõ loại test trước khi chẩn đoán.
+The second snippet tests the decoder only when `http` calls the app over HTTP or a wired security stack, `signedJwt` is a genuinely signed JWT, and `JwtDecoder`/`ReactiveJwtDecoder` is **not mocked**. Identify the test type clearly before diagnosing.
 
-## 2. Dòng chảy xác thực và điểm hỏng có thể quan sát
+## 2. Authentication Flow and Observable Failure Points
 
 ```mermaid
 flowchart TD
     A["HTTP Authorization: Bearer JWT"] --> B["SecurityFilterChain / SecurityWebFilterChain"]
     B --> C["Bearer token extraction"]
     C --> D["JwtDecoder / ReactiveJwtDecoder"]
-    D --> E{"Có public key tin cậy cho alg/kid?"}
-    E -->|Không| J["401: key lookup / trust error"]
-    E -->|Có| F{"JWS signature đúng?"}
-    F -->|Không| J
-    F -->|Có| G{"iss, aud, exp, nbf... hợp lệ?"}
-    G -->|Không| H["401: claim/timestamp validation"]
-    G -->|Có| I["JWT thành Authentication + authorities"]
-    I --> K{"Có quyền với endpoint/resource?"}
-    K -->|Không| L["403 hoặc 404 theo policy"]
-    K -->|Có| M["Controller / Service"]
+    D --> E{"Trusted public key for alg/kid?"}
+    E -->|No| J["401: key lookup / trust error"]
+    E -->|Yes| F{"Valid JWS signature?"}
+    F -->|No| J
+    F -->|Yes| G{"iss, aud, exp, nbf... valid?"}
+    G -->|No| H["401: claim/timestamp validation"]
+    G -->|Yes| I["JWT becomes Authentication + authorities"]
+    I --> K{"Authorized for endpoint/resource?"}
+    K -->|No| L["403 or 404 per policy"]
+    K -->|Yes| M["Controller / Service"]
 ```
 
-Các lớp có chức năng khác nhau:
+Each layer has a distinct responsibility:
 
-1. **Bearer extraction**: Có nhận đúng header hay không?
-2. **JWS/key verification**: Có key tin cậy, thuật toán hợp lệ, chữ ký chính xác hay không?
-3. **JWT validation**: Issuer, audience, thời gian, token type và claims khác có đúng chính sách không?
-4. **Authority conversion**: Từ `scope`/`scp`/role sang `SCOPE_...` hoặc authority theo cấu hình.
-5. **Authorization**: Endpoint và object-level policy cho phép hay từ chối?
-6. **Business side effects**: Không có write/command trái phép nếu một bước trước đã từ chối.
+1. **Bearer extraction**: Was the header received properly?
+2. **JWS/key verification**: Is there a trusted key, valid algorithm, and valid signature?
+3. **JWT validation**: Do issuer, audience, timestamps, token type, and other claims satisfy policy?
+4. **Authority conversion**: From `scope`/`scp`/roles to `SCOPE_...` or configured authorities.
+5. **Authorization**: Do endpoint and object-level policies allow or deny?
+6. **Business side effects**: Zero unauthorized writes/commands if any earlier step rejected the request.
 
-`401` không cho phép suy ra “chắc chắn JWT hết hạn”; `403` không cho phép suy ra “chắc chắn scope sai”, vì CSRF hoặc custom handler cũng có thể tạo status này. Cần đối chứng dương và input chỉ sai **một điều kiện**.
+`401` does not imply "definitely an expired JWT"; `403` does not imply "definitely a wrong scope," as CSRF or custom handlers can also yield those statuses. Always keep a positive control and inputs that break **one condition at a time**.
 
-## 3. Hiểu đúng `exp`, `nbf`, `iat` và thời gian UTC
+## 3. Understanding exp, nbf, iat, and UTC Time Properly
 
-JWT dùng các NumericDate theo thời điểm Unix epoch, tính bằng **giây UTC**. Ba claim phổ biến:
+JWTs express NumericDates as Unix epoch timestamps in **UTC seconds**. Three common claims:
 
-- `exp` (*expiration time*): token không được chấp nhận sau hạn, trừ dung sai do verifier cho phép.
-- `nbf` (*not before*): token chưa có hiệu lực trước thời điểm này, có thể có dung sai.
-- `iat` (*issued at*): thời điểm phát hành; **không** mặc định thay thế `exp` và `nbf`, cũng không có nghĩa mọi validator đều từ chối một `iat` ở tương lai nếu chưa được cấu hình.
+- `exp` (*expiration time*): token must not be accepted after this instant, except for verifier-allowed leeway.
+- `nbf` (*not before*): token is not yet valid before this instant, potentially with leeway.
+- `iat` (*issued at*): issuance timestamp; does **not** automatically substitute for `exp` and `nbf`, nor do all validators reject a future `iat` unless configured.
 
-Ví dụ JWT payload đã giải mã để **đọc nội bộ trong test**, không phải raw token cần ghi vào log:
+Example decoded JWT payload for **internal test reading**, not a raw token to log:
 
 ```json
 {
@@ -101,23 +101,23 @@ Ví dụ JWT payload đã giải mã để **đọc nội bộ trong test**, kh�
 }
 ```
 
-Mốc số trên minh họa định dạng, **không** dùng làm token tĩnh cho một bộ integration test chạy nhiều tháng. Mỗi lần test cần một bộ thời gian được tạo từ clock kiểm soát được hoặc một `Clock.fixed(...)` tại unit validator test.
+These numbers illustrate format only; do **not** hardcode static timestamps in integration suites expected to run for months. Each test run should generate timestamps from a controllable clock or use `Clock.fixed(...)` in validator unit tests.
 
-### 3.1. Sai lệch đơn vị giây và mili giây
+### 3.1. Seconds vs. Milliseconds Unit Mismatch
 
-Đây là lỗi test fixture phổ biến:
+This is a frequent test-fixture bug:
 
 ```java
 long epochMilliseconds =
         System.currentTimeMillis();
 
-// Sai nếu claim NumericDate yêu cầu đơn vị giây:
+// Wrong if NumericDate claim expects seconds:
 claims.claim("exp", epochMilliseconds);
 ```
 
-Giá trị epoch milliseconds lớn hơn epoch seconds khoảng 1.000 lần, khiến token trông còn hạn rất lâu. Một lỗi ngược lại là dùng epoch seconds nơi parser mong milliseconds khi xây `Date`.
+Epoch milliseconds are ~1,000 times larger than epoch seconds, making tokens appear valid far into the future. The inverse bug passes epoch seconds where a parser expects milliseconds when constructing `Date`.
 
-Nên dùng API có kiểu thời gian rõ:
+Prefer explicitly typed time APIs:
 
 ```java
 Instant now = Instant.now();
@@ -127,67 +127,67 @@ Date expiresAt = Date.from(
         now.plus(Duration.ofMinutes(10)));
 ```
 
-Khi làm việc với JSON NumericDate, dùng `Instant.getEpochSecond()` hoặc thư viện JWT/JWS xử lý conversion đúng. Không thao tác bằng một số `long` không ghi rõ đơn vị.
+When handling JSON NumericDates, use `Instant.getEpochSecond()` or let the JWT/JWS library perform conversion. Never pass raw untyped `long` values without clear units.
 
-### 3.2. Múi giờ không trực tiếp đổi JWT epoch
+### 3.2. Time Zones Do Not Directly Alter JWT Epochs
 
-Một token `exp` ở epoch UTC không “hết hạn sớm” chỉ vì runner đang đặt timezone `Asia/Ho_Chi_Minh` thay vì UTC. Sự cố xuất hiện khi **code fixture tự parse chuỗi giờ local**, thiếu offset, hoặc chuyển `LocalDateTime` sang `Instant` bằng timezone khác nhau.
+A UTC epoch `exp` does not "expire early" simply because the runner uses timezone `Asia/Ho_Chi_Minh` instead of UTC. Failures occur when **fixture code parses local date-time strings**, omits offsets, or converts `LocalDateTime` to `Instant` using different time zones.
 
-Dùng:
+Use:
 
 ```java
 Instant fixedNow =
         Instant.parse("2032-01-15T10:00:00Z");
 ```
 
-thay vì:
+rather than:
 
 ```java
-// Giá trị này chưa có timezone/offset:
+// This value lacks a timezone/offset:
 LocalDateTime ambiguous =
         LocalDateTime.parse(
             "2032-01-15T10:00:00");
 ```
 
-Nếu cần lịch địa phương, chọn `ZoneId` tường minh trước khi chuyển sang `Instant`; nhưng token validation vẫn phải so sánh các thời điểm tuyệt đối.
+If local calendar formatting is needed, choose an explicit `ZoneId` before converting to `Instant`; token validation itself always compares absolute instants.
 
-## 4. Clock skew: dung sai là một chính sách, không phải cách sửa flaky
+## 4. Clock Skew: Leeway Is a Policy, Not a Flakiness Patch
 
-Một Resource Server có thể chạy đồng hồ nhanh hơn issuer 20 giây. Token vừa được issuer phát hành với `nbf=now` có thể bị node chậm/nhanh từ chối ở biên. `JwtTimestampValidator` của Spring Security hỗ trợ **clock skew** để cho phép sai lệch có giới hạn; tài liệu Spring Security mô tả mặc định khoảng **60 giây** trong các cấu hình Resource Server được tài liệu hóa. Hãy đối chiếu phiên bản cụ thể và validator đang được ứng dụng dùng, **đừng giả định mọi custom decoder đều giữ mặc định đó**.
+A Resource Server's clock might run 20 seconds ahead of the issuer. A token just issued with `nbf=now` could be rejected at the boundary by a faster/slower node. Spring Security's `JwtTimestampValidator` supports **clock skew** for bounded tolerance; Spring Security documentation notes a default of around **60 seconds** in documented Resource Server setups. Check your exact version and active validator—**never assume every custom decoder keeps that default**.
 
-Một mô hình minh họa với skew 30 giây:
+Illustrative model with a 30-second skew:
 
 ```text
-now của Resource Server = 10:00:00Z
-skew = 30 giây
+Resource Server now = 10:00:00Z
+skew = 30 seconds
 
-exp = 09:59:50Z  → có thể được chấp nhận do còn trong leeway
-exp = 09:58:00Z  → phải bị từ chối vì đã quá xa
+exp = 09:59:50Z  → may be accepted as within leeway
+exp = 09:58:00Z  → must be rejected as too far past
 
-nbf = 10:00:20Z  → có thể được chấp nhận do leeway
-nbf = 10:02:00Z  → phải bị từ chối vì chưa hiệu lực quá xa
+nbf = 10:00:20Z  → may be accepted as within leeway
+nbf = 10:02:00Z  → must be rejected as too far in the future
 ```
 
-Giá trị ranh giới chính xác phụ thuộc implementation và kiểu so sánh; **không viết test sát một mili giây ở biên trên clock thật**.
+Exact boundary comparisons depend on the implementation (`isBefore`/`isAfter`); **do not write wall-clock tests within one millisecond of the boundary**.
 
-### 4.1. Không tăng skew lên vài giờ để làm test hết đỏ
+### 4.1. Do Not Raise Skew to Hours Just to Turn Red Tests Green
 
-Một thay đổi như:
+A change like:
 
 ```java
 new JwtTimestampValidator(
         Duration.ofHours(24));
 ```
 
-có thể làm token đã hết hạn hoặc chưa có hiệu lực rất lâu vẫn được chấp nhận. Đây là **thay đổi phạm vi tin cậy**, không phải tối ưu test. Chọn skew theo yêu cầu bảo mật, hạ tầng đồng bộ thời gian và profile của identity provider. Nếu muốn kiểm token quá hạn thì tạo token hết hạn **xa hơn skew**, không nới skew.
+lets long-expired or premature tokens be accepted. That **widens the trust boundary** rather than fixing tests. Choose skew based on security requirements, time synchronization infrastructure, and your identity provider profile. To test expired tokens, construct tokens expired **well beyond the skew** rather than enlarging skew.
 
-### 4.2. Clock skew không sửa được clock drift không giới hạn
+### 4.2. Clock Skew Cannot Cure Unbounded Clock Drift
 
-Nếu hai node lệch nhau nhiều phút/giờ, cần sửa đồng hồ/NTP và health monitoring. Không dùng test fixture hoặc validator để che sai lệch hệ thống. Trong CI, ghi metadata về thời gian UTC, loại lỗi và build agent **không kèm raw credential** để tìm pattern lệch node.
+If two nodes drift apart by minutes or hours, fix clock/NTP synchronization and health monitoring. Never hide system drift with test fixtures or validators. In CI, log UTC metadata, error categories, and build agent IDs **without raw credentials** to spot node-drift patterns.
 
-## 5. Vì sao `Thread.sleep()` thường là cách chữa sai?
+## 5. Why Thread.sleep() Is Usually the Wrong Fix
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 String token = issueJwtExpiringInOneSecond();
@@ -200,27 +200,27 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isUnauthorized());
 ```
 
-Lý do kém ổn định:
+Why this is unstable:
 
-- Tốc độ CI/scheduler khác nhau.
-- `exp` có thể được chấp nhận trong khoảng clock skew.
-- Test tiêu tốn thời gian vô ích.
-- Một thay đổi validator skew làm kết quả đảo chiều.
-- Không tách được lỗi hết hạn khỏi lỗi signature/JWKS.
-- Nếu test dùng mock authentication, token có thể không được giải mã dù sleep đủ lâu.
+- CI/scheduler speeds vary.
+- `exp` may still fall inside clock skew.
+- Tests waste time needlessly.
+- Adjusting validator skew flips the outcome.
+- Cannot separate expiration bugs from signature/JWKS bugs.
+- If the test uses mock authentication, the token isn't decoded no matter how long you sleep.
 
-Cách tốt hơn:
+Better alternatives:
 
-- Với **unit test validator**, dùng `Clock.fixed()` và token object có `exp`/`nbf` rõ ràng.
-- Với **HTTP integration**, ký token test có `exp` nằm trong quá khứ đủ xa so với skew và `nbf` trong quá khứ; giữ chữ ký, issuer/audience đúng.
-- Với **OAuth2 Client refresh**, điều khiển authorized-client expiry qua fixture hoặc clock được cấu hình, kiểm token endpoint/stub thay vì chờ access token thật hết hạn.
-- Với **JWKS cache**, dùng cache lifecycle/clock hoặc isolate decoder theo test; không ngủ đoán thời gian refresh.
+- For **validator unit tests**, use `Clock.fixed()` and `Jwt` objects with explicit `exp`/`nbf`.
+- For **HTTP integration**, sign test tokens with `exp` well in the past beyond skew and `nbf` in the past; keep signature and issuer/audience valid.
+- For **OAuth2 Client refresh**, control authorized-client expiry via fixtures or configured clocks and test against a token endpoint/stub rather than waiting for real access tokens to expire.
+- For **JWKS caches**, use cache lifecycles/clocks or isolate decoders per test instead of sleeping to guess refresh timings.
 
-## 6. Unit test `JwtTimestampValidator` với đồng hồ cố định
+## 6. Unit Testing JwtTimestampValidator with a Fixed Clock
 
-Phép thử cấp thấp có thể xác định chính xác validator xử lý `exp` và `nbf` thế nào, không liên quan HTTP, chữ ký hay JWKS.
+Low-level checks verify precisely how the validator evaluates `exp` and `nbf`, decoupled from HTTP, signatures, and JWKS.
 
-Mã minh họa Java/JUnit 5 + AssertJ:
+Illustrative Java/JUnit 5 + AssertJ code:
 
 ```java
 class JwtTimestampValidatorTest {
@@ -296,7 +296,7 @@ class JwtTimestampValidatorTest {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import java.time.Clock;
@@ -312,23 +312,23 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import static org.assertj.core.api.Assertions.assertThat;
 ```
 
-**Giới hạn của test:** `Jwt` object do builder tạo trực tiếp, không phải chuỗi JWS đã ký. Test chỉ đo `JwtTimestampValidator`, không chứng minh `NimbusJwtDecoder` đã xác minh chữ ký hoặc issuer/audience. Đây là điều có chủ đích: cần **mỗi test sai một nguyên nhân**.
+**Test limitation:** `Jwt` objects come straight from the builder rather than signed JWS strings. This measures only `JwtTimestampValidator`; it does not prove `NimbusJwtDecoder` verified signatures or issuer/audience. That is intentional: **each test should fail for one reason**.
 
-### 6.1. Khi nào nên kiểm sát biên?
+### 6.1. When Should You Test Right at the Boundary?
 
-Có thể viết những ca ngay tại `exp ± skew` nếu **clock cố định** và biết implementation đang dùng so sánh `isBefore`/`isAfter` theo contract. Tuy nhiên, nếu không cần chứng minh chính xác ranh giới một nanosecond, nên đặt mốc **cách biên đáng kể** để tránh thay đổi kỹ thuật không mang ý nghĩa nghiệp vụ làm test đỏ.
+You can test right at `exp ± skew` when using a **fixed clock** and knowing the implementation's `isBefore`/`isAfter` contract. However, unless proving exact nanosecond boundary semantics, place timestamps **well away from the boundary** so non-business technical changes do not cause spurious failures.
 
-### 6.2. Lưu ý khi tự ghép validators
+### 6.2. Watch Out When Composing Validators Yourself
 
-Khi thay validator của decoder:
+When replacing a decoder's validator:
 
 ```java
 decoder.setJwtValidator(customValidator);
 ```
 
-bạn có thể **thay thế** bộ validators mặc định thay vì cộng thêm. Vì vậy, nếu thêm kiểm audience nhưng quên timestamp/issuer, token hết hạn có thể được nhận.
+you **replace** the default validator suite instead of appending to it. Thus, adding an audience check while forgetting timestamp/issuer checks can let expired tokens pass.
 
-Một nhóm đầy đủ thường cần:
+A complete suite typically needs:
 
 ```java
 OAuth2TokenValidator<Jwt> validators =
@@ -339,11 +339,11 @@ OAuth2TokenValidator<Jwt> validators =
         audienceValidator);
 ```
 
-`audienceValidator` phải được định nghĩa theo hợp đồng API. Nếu phiên bản/framework sử dụng thêm validator token type hoặc profile RFC 9068, cần giữ các quy tắc ấy khi tùy biến, không chỉ ba mục ở ví dụ. Một test `exp` và một test `iss` riêng phát hiện lỗi bỏ mặc định.
+`audienceValidator` must match your API contract. If your version/framework also uses a token-type or RFC 9068 profile validator, retain those rules when customizing rather than keeping only the three in this example. Separate `exp` and `iss` tests catch accidental removal of defaults.
 
-## 7. Cấu hình Resource Server rõ ràng và bảo toàn validators
+## 7. Explicit Resource Server Config Preserving Validators
 
-Giả sử API chỉ nhận JWT RS256 có issuer tin cậy và audience `reports-api`. Ứng dụng Servlet có thể dùng:
+Suppose an API accepts only RS256 JWTs from a trusted issuer with audience `reports-api`. A Servlet app can use:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -388,7 +388,7 @@ class JwtValidationConfig {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import java.time.Duration;
@@ -408,22 +408,22 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 ```
 
-**Điểm cần hiểu:**
+**Key points to understand:**
 
-- JWKS dùng xác minh **chữ ký**; không tự quyết định issuer/audience/time.
-- `JwtTimestampValidator` kiểm timestamp với skew được chọn.
-- `JwtIssuerValidator` kiểm issuer.
-- Audience validator kiểm token **dành cho API này**.
-- Converter authority và `SecurityFilterChain` kiểm scope/role ở bước sau.
-- Đây là cấu hình minh họa một số rule phổ biến; ứng dụng có thể có claim/token-type/profile validators khác mà **không được bỏ** khi áp dụng.
+- JWKS verifies **signatures**; it does not decide issuer/audience/time on its own.
+- `JwtTimestampValidator` checks timestamps with the chosen skew.
+- `JwtIssuerValidator` checks the issuer.
+- Audience validator ensures the token is **intended for this API**.
+- Authority converters and `SecurityFilterChain` check scopes/roles downstream.
+- This config illustrates common rules; your app may enforce additional claim/token-type/profile validators that **must not be dropped**.
 
-Nếu dùng Spring Boot auto-config với `issuer-uri` và `jwk-set-uri`, Spring Security có cấu hình defaults tùy phiên bản. Khi tự định nghĩa `JwtDecoder` bean, hãy đọc lại toàn bộ yêu cầu xác minh của ứng dụng: việc thay bean có thể làm mất issuer validator ngoài ý muốn.
+When using Spring Boot auto-config with `issuer-uri` and `jwk-set-uri`, Spring Security supplies defaults per version. Whenever defining a custom `JwtDecoder` bean, audit every validation requirement: replacing the bean can inadvertently drop the issuer validator.
 
-## 8. Tạo JWT ký thật cho integration test
+## 8. Generating Genuinely Signed JWTs for Integration Tests
 
-Để test đường HTTP xác thực thực, cần private key test để ký JWT và public key để Resource Server xác minh. Không dùng secret/khóa production trong fixtures.
+To test the real HTTP authentication path, generate a test private key to sign JWTs and expose the public key for Resource Server verification. Never put production secrets/keys in fixtures.
 
-Mẫu factory dùng Nimbus JOSE/JWT:
+Factory pattern using Nimbus JOSE/JWT:
 
 ```java
 static RSAKey newKey(String kid) {
@@ -447,7 +447,7 @@ static RSAKey newKey(String kid) {
 }
 ```
 
-Ký token:
+Signing the token:
 
 ```java
 static String signedJwt(
@@ -484,7 +484,7 @@ static String signedJwt(
 }
 ```
 
-Import chính:
+Key imports:
 
 ```java
 import com.nimbusds.jose.JWSAlgorithm;
@@ -505,16 +505,16 @@ import java.util.List;
 import java.util.UUID;
 ```
 
-**Chỉ đưa public JWK vào JWKS endpoint:**
+**Put only public JWKs in the JWKS endpoint:**
 
 ```java
 String jwksJson = new JWKSet(
         key.toPublicJWK()).toString();
 ```
 
-Không dùng `new JWKSet(key)` với private key đầy đủ để làm HTTP response; có thể làm lộ thông tin bí mật nếu serialization không được kiểm soát. Dùng `.toPublicJWK()` là ranh giới rõ ràng.
+Never pass `new JWKSet(key)` containing full private key material as an HTTP response; uncontrolled serialization could expose secrets. `.toPublicJWK()` enforces a clean boundary.
 
-### 8.1. Sinh thời gian xa khỏi biên để giảm flaky
+### 8.1. Generating Timestamps Far from Boundaries to Reduce Flakiness
 
 ```java
 Instant now = Instant.now();
@@ -544,13 +544,13 @@ String notYetValid = signedJwt(
     "reports.read");
 ```
 
-Với skew 30/60 giây, các mốc ±600 giây ở đây đủ cách xa biên thông thường. Nếu CI thật sự có clock drift hàng chục phút, cần sửa đồng bộ thời gian thay vì tiếp tục tăng thời hạn vô hạn. Khi bài test cần chính xác biên, dùng `Clock.fixed()` trên validator test.
+With 30/60-second skews, ±600-second offsets sit safely away from typical boundaries. If CI genuinely suffers tens of minutes of clock drift, fix time synchronization instead of lengthening lifetimes indefinitely. When exact boundary testing is required, use `Clock.fixed()` in validator tests.
 
-## 9. JWKS HTTP stub có kiểm soát, không gọi IdP thật
+## 9. Controlled HTTP JWKS Stub Instead of Calling a Real IdP
 
-Một integration test ổn định không nên phụ thuộc endpoint JWKS của IdP production, mạng công cộng hay thông tin bí mật có thời hạn.
+A reliable integration test should never depend on a production IdP's JWKS endpoint, public networks, or expiring secrets.
 
-Với `MockWebServer`, có thể tạo một server trả JSON JWKS của key test:
+Using `MockWebServer`, build a local server serving test-key JWKS JSON:
 
 ```java
 final class TestJwksServer implements AutoCloseable {
@@ -609,7 +609,7 @@ final class TestJwksServer implements AutoCloseable {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import com.nimbusds.jose.jwk.JWK;
@@ -626,13 +626,13 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 ```
 
-`TestJwksServer` là **test fixture**. `publish(keyA, keyB)` công bố các public keys tương ứng. Server bắt đầu trước khi ứng dụng/decoder cần truy cập URI; request từ decoder chạy qua HTTP loopback.
+`TestJwksServer` is a **test fixture**. `publish(keyA, keyB)` publishes the corresponding public keys. Start the server before the app/decoder needs the URI; decoder requests travel over HTTP loopback.
 
-Không gọi API `RecordedRequest.toString()` để in toàn bộ request khi có khả năng chứa credentials. JWKS GET không cần raw Bearer, nhưng các stub token endpoint/introspection ở cùng bộ test có thể nhận Basic client secret hoặc refresh token.
+Do not log `RecordedRequest.toString()` in full when requests might contain credentials. JWKS GETs need no raw Bearer tokens, yet token/introspection stubs in the same suite might receive Basic client secrets or refresh tokens.
 
-### 9.1. Đường dẫn JWKS và issuer phải được xác định độc lập
+### 9.1. Configure JWKS URI and Issuer Independently
 
-Một cấu hình test có thể là:
+A test configuration might look like:
 
 ```yaml
 app:
@@ -642,11 +642,11 @@ app:
     jwks-uri: http://127.0.0.1:<test-port>/jwks
 ```
 
-`issuer` vẫn là URI mang ý nghĩa danh tính và phải **khớp `iss` của token**. JWKS URI có thể trỏ tới localhost trong test; không cần làm giả `iss` thành `http://localhost:...` chỉ vì key được phục vụ ở đó. Khi dùng metadata discovery từ `issuer-uri`, cần giả lập endpoint metadata hoặc cấu hình `jwk-set-uri` trực tiếp theo cơ chế framework, không nhầm hai tính năng.
+`issuer` remains a logical identity URI and must **match the token's `iss`**. The JWKS URI can point to localhost in tests; there is no need to fake `iss` as `http://localhost:...` just because keys are served locally. When using metadata discovery via `issuer-uri`, stub the metadata endpoint or configure `jwk-set-uri` directly per framework mechanics—do not conflate the two features.
 
-## 10. Servlet: HTTP test phân biệt expiry, signature, issuer và audience
+## 10. Servlet: HTTP Tests Separating Expiry, Signature, Issuer, and Audience
 
-Giả định ứng dụng dùng cấu hình mục 7, `SecurityFilterChain` bảo vệ `GET /api/reports` bằng authority `SCOPE_reports.read`, và có controller trả một marker.
+Assume the app uses section 7's configuration, `SecurityFilterChain` guards `GET /api/reports` with `SCOPE_reports.read`, and a controller returns a marker.
 
 ```java
 @Bean
@@ -665,7 +665,7 @@ SecurityFilterChain reportChain(HttpSecurity http)
 }
 ```
 
-Controller đơn giản:
+Simple controller:
 
 ```java
 @RestController
@@ -679,7 +679,7 @@ class ReportController {
 }
 ```
 
-Test HTTP thật có thể dùng `@SpringBootTest(RANDOM_PORT)` và `WebTestClient.bindToServer()` ngay cả khi server là Spring MVC Servlet:
+Real HTTP tests can use `@SpringBootTest(RANDOM_PORT)` and `WebTestClient.bindToServer()` even when the server is Spring MVC Servlet:
 
 ```java
 @SpringBootTest(
@@ -713,13 +713,13 @@ class ReportBearerHttpIT {
             .isEqualTo(status);
     }
 
-    // test methods dùng factory signedJwt(...)
+    // test methods using signedJwt(...) factory
 }
 ```
 
-`expectStatus().isEqualTo(status)` là API Spring WebTestClient; các ký hiệu `HttpStatus` ở đây mang status mong đợi. Với code thực, dùng `expectStatus().isOk()`/`isUnauthorized()` nếu phù hợp.
+`expectStatus().isEqualTo(status)` is Spring WebTestClient's API; `HttpStatus` constants represent expected statuses. In real code, use `expectStatus().isOk()`/`isUnauthorized()` where preferred.
 
-### 10.1. Đối chứng dương bắt buộc
+### 10.1. Mandatory Positive Control
 
 ```java
 @Test
@@ -746,9 +746,9 @@ void validSignedJwtReachesController()
 }
 ```
 
-Nếu JWKS endpoint hỏng, issuer sai hoặc authority converter không hoạt động, positive test sẽ đỏ. Không có đối chứng dương, một loạt test invalid JWT `401` vẫn có thể xanh trong khi decoder từ chối **mọi token**.
+If the JWKS endpoint is broken, the issuer is wrong, or the authority converter fails, the positive control turns red. Without a positive control, an entire suite of invalid-JWT `401` tests could stay green while the decoder rejects **every token**.
 
-### 10.2. JWT hết hạn nhưng mọi thứ khác hợp lệ
+### 10.2. Expired JWT with Everything Else Valid
 
 ```java
 @Test
@@ -768,9 +768,9 @@ void expiredJwtIsUnauthorized()
 }
 ```
 
-Một token dùng `exp=now.minusSeconds(1)` có thể còn nằm trong clock skew nên **không** phải fixture ổn định cho test expired.
+A token with `exp=now.minusSeconds(1)` may still fall inside clock skew and is **not** a reliable fixture for expired-token tests.
 
-### 10.3. `nbf` ở tương lai
+### 10.3. Future nbf
 
 ```java
 @Test
@@ -790,7 +790,7 @@ void jwtNotYetValidIsUnauthorized()
 }
 ```
 
-### 10.4. Sai issuer hoặc audience, không cố ý sai giờ
+### 10.4. Wrong Issuer or Audience, Without Intentionally Bad Timestamps
 
 ```java
 @Test
@@ -827,7 +827,7 @@ void wrongIssuerIsUnauthorized()
 }
 ```
 
-### 10.5. Sai chữ ký với cùng `kid`
+### 10.5. Bad Signature with the Same kid
 
 ```java
 @Test
@@ -836,8 +836,8 @@ void wrongPrivateKeyIsUnauthorized()
 
     Instant now = Instant.now();
 
-    // foreignKey có cùng kid nhưng KHÁC private key;
-    // public key của foreignKey KHÔNG nằm trong JWKS.
+    // foreignKey has the same kid yet a DIFFERENT private key;
+    // foreignKey's public key is NOT in the JWKS.
     String jwt = signedJwt(
         foreignKey, expectedIssuer,
         List.of("reports-api"),
@@ -850,9 +850,9 @@ void wrongPrivateKeyIsUnauthorized()
 }
 ```
 
-Cùng `kid` giúp thử xác minh chữ ký bằng một public key được tìm thấy; nếu dùng `kid` không tồn tại, decoder có thể từ chối sớm vì **không tìm thấy key**. Hai tình huống cần test riêng khi muốn định vị JWKS/cache.
+Using the same `kid` exercises signature verification against the discovered public key; with an unknown `kid`, the decoder may reject earlier because **no key was found**. Test both cases separately when diagnosing JWKS/cache behavior.
 
-### 10.6. Token hợp lệ nhưng scope sai: đây không phải expiry
+### 10.6. Valid Token with Wrong Scope: This Is Not Expiry
 
 ```java
 @Test
@@ -872,13 +872,13 @@ void validJwtWithoutReadScopeIsForbidden()
 }
 ```
 
-Ca này kiểm xác thực đã thành công nhưng authorization từ chối. Nếu token scope sai lại `401`, cần xem claim validation policy hoặc decoder; nếu `200`, cần kiểm converter/HTTP matcher.
+This tests that authentication succeeded while authorization denied access. If a wrong-scope token returns `401`, check claim validation policy or decoder; if `200`, check converter/HTTP matchers.
 
-**Fixture wiring:** Các biến `trustedKey`, `foreignKey`, `expectedIssuer`, `client` và cấu hình `@DynamicPropertySource` phải được định nghĩa trong test class/fixture thực. Không phải mọi đoạn code trong bài là một file có thể chạy độc lập khi copy riêng lẻ.
+**Fixture wiring:** `trustedKey`, `foreignKey`, `expectedIssuer`, `client`, and `@DynamicPropertySource` configuration must be wired in the actual test class/fixture. Not every snippet in this lesson is a standalone runnable file if copied individually.
 
-## 11. MockMvc: kiểm behavior policy nhưng không kiểm token clock/JWKS
+## 11. MockMvc: Tests Policy Behavior, Not Token Clocks or JWKS
 
-Với Servlet, `MockMvc` thường nhanh và hữu ích:
+In Servlet apps, `MockMvc` is fast and convenient:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -893,11 +893,11 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Đây là **kết quả có thể xảy ra và hợp lệ của mock test**: JWT object đã được chèn vào authentication nên decoder không xác minh `exp`. Vì thế test này **không được dùng** để kết luận token hết hạn được chấp nhận trong production.
+This is a **valid and expected outcome of a mock test**: the `Jwt` object is injected directly into authentication so the decoder never verifies `exp`. Therefore, this test **must never be used** to conclude expired tokens are accepted in production.
 
-Nếu muốn `MockMvc` kiểm đường Bearer thực, vẫn có thể gửi header `Authorization: Bearer <signedJwt>` qua MockMvc với `SecurityFilterChain` và decoder thật, **không** dùng `.with(jwt())`. Không nhất thiết mở socket để chạy decoder, nhưng cần xác nhận test không mock/bypass security.
+If you want `MockMvc` to test the real Bearer path, send `Authorization: Bearer <signedJwt>` through `MockMvc` with a real `SecurityFilterChain` and decoder, **without** `.with(jwt())`. You do not strictly need an open socket to run the decoder, provided the test does not mock/bypass security.
 
-### 11.1. `@WithMockUser` càng không kiểm thời hạn JWT
+### 11.1. @WithMockUser Checks JWT Expiration Even Less
 
 ```java
 @Test
@@ -905,17 +905,17 @@ Nếu muốn `MockMvc` kiểm đường Bearer thực, vẫn có thể gửi hea
     username = "alice",
     authorities = "SCOPE_reports.read")
 void allowedWithMockPrincipal() {
-    // Test authorization với user giả lập.
+    // Tests authorization with a mocked user.
 }
 ```
 
-`@WithMockUser` không có raw access token, `kid`, `exp`, `nbf` hay JWKS. Nó phù hợp để kiểm policy khi danh tính đã xác thực; không phù hợp để tái hiện cache key/clock skew.
+`@WithMockUser` has no raw access token, `kid`, `exp`, `nbf`, or JWKS. It fits testing policies once identity is authenticated, not reproducing key caching or clock skew.
 
-## 12. WebFlux: ReactiveJwtDecoder và WebTestClient
+## 12. WebFlux: ReactiveJwtDecoder and WebTestClient
 
-Spring WebFlux dùng `SecurityWebFilterChain`, `ReactiveJwtDecoder` và Reactor Context. Bản chất thời gian/JWKS vẫn giống, nhưng cơ chế test và lifecycle khác.
+Spring WebFlux uses `SecurityWebFilterChain`, `ReactiveJwtDecoder`, and Reactor Context. Time/JWKS semantics remain identical, while test mechanics and lifecycles differ.
 
-Cấu hình Reactive mẫu:
+Sample Reactive configuration:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -965,9 +965,9 @@ class ReactiveReportSecurity {
 }
 ```
 
-Đây là **skeleton** chỉ có time+issuer, để minh họa Reactive decoder; nếu API còn yêu cầu audience/token type/tenant, cần bổ sung validators như mục 7. Không được bỏ audience validator của production khi dùng ví dụ này.
+This is a time+issuer-only **skeleton** illustrating a Reactive decoder; if your API also requires audience/token type/tenant checks, add validators as in section 7. Never drop production audience validators when adapting this example.
 
-### 12.1. Test HTTP Reactive bằng raw Bearer
+### 12.1. Testing Reactive HTTP with Raw Bearer
 
 ```java
 WebTestClient http =
@@ -984,9 +984,9 @@ http.get()
     .expectStatus().isOk();
 ```
 
-Với `@SpringBootTest(RANDOM_PORT)`, đây là request HTTP thực tới WebFlux server. Decoder Reactive phải xác minh token trước khi controller chạy. Để test expiry/key rotation, dùng JWT ký thật và JWKS/test clock phù hợp.
+With `@SpringBootTest(RANDOM_PORT)`, this sends a real HTTP request to the WebFlux server. The Reactive decoder must verify the token before the controller runs. To test expiry/key rotation, use genuinely signed JWTs and matching JWKS/test clocks.
 
-### 12.2. Test mockJwt không đi qua decoder
+### 12.2. mockJwt Tests Do Not Pass Through the Decoder
 
 ```java
 client.mutateWith(mockJwt()
@@ -999,15 +999,15 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-`mockJwt()` chỉ kiểm authorization khi authentication đã tồn tại. Không thay thế test `ReactiveJwtDecoder` thật. Khi dùng WebTestClient `bindToServer()` qua mạng, mutation `mockJwt()` của Spring Security Test **không tự truyền security context qua HTTP**; gửi raw Bearer header mới đúng.
+`mockJwt()` only tests authorization once authentication exists; it never replaces real `ReactiveJwtDecoder` tests. When using `WebTestClient.bindToServer()` over the network, `mockJwt()` mutations **do not transmit security context over HTTP**; send a raw Bearer header instead.
 
-### 12.3. Reactor virtual time không tự đổi đồng hồ JWT decoder
+### 12.3. Reactor Virtual Time Does Not Automatically Advance the JWT Decoder's Clock
 
-`StepVerifier.withVirtualTime(...)` tiến thời gian cho các operator Reactor dùng scheduler tương thích, **không mặc nhiên thay `Clock.systemUTC()` mà JWT validator sử dụng**, không làm JWKS HTTP cache hết hạn, và không thay đồng hồ của external IdP. Để test thời gian JWT, dùng `JwtTimestampValidator.setClock()` ở test validator; để test expiry trong HTTP thật, tạo token quá hạn đủ xa.
+`StepVerifier.withVirtualTime(...)` advances time for Reactor operators using compatible schedulers; it **does not alter `Clock.systemUTC()` used by JWT validators**, does not expire JWKS HTTP caches, and does not shift an external IdP's clock. To test JWT timing, call `JwtTimestampValidator.setClock()` on the test validator; to test expiry over real HTTP, issue a token expired sufficiently far in the past.
 
-## 13. Hiểu cơ chế JWKS và `kid`
+## 13. Understanding JWKS and kid Mechanics
 
-JWT ký bằng thuật toán bất đối xứng chứa JWS header, ví dụ:
+Asymmetrically signed JWTs carry a JWS header, e.g.:
 
 ```json
 {
@@ -1017,9 +1017,9 @@ JWT ký bằng thuật toán bất đối xứng chứa JWS header, ví dụ:
 }
 ```
 
-`kid` là **định danh gợi ý chọn public key** trong JWKS; nó **không tự chứng minh token được tin cậy**. Decoder còn phải giới hạn thuật toán, tải JWK Set từ nguồn được tin cậy và xác minh chữ ký.
+`kid` is a **key-selection hint** for finding the public key in a JWKS; it **does not prove token trustworthiness by itself**. The decoder must still restrict algorithms, load the JWK Set from a trusted source, and verify the signature.
 
-JWKS dạng rút gọn:
+Compact JWKS form:
 
 ```json
 {
@@ -1036,85 +1036,85 @@ JWKS dạng rút gọn:
 }
 ```
 
-Phần public key là `n` và `e`. Private exponent/private key không được xuất hiện trong JWKS HTTP response.
+The public key consists of `n` and `e`. Private exponents/private keys must never appear in a JWKS HTTP response.
 
-### 13.1. Một `401` do key có thể có nhiều nguyên nhân
+### 13.1. A Key-Related 401 Can Have Many Causes
 
-- `kid` không có trong JWKS mà decoder đang nhìn thấy.
-- `kid` có nhưng private key ký token khác với public key.
-- Token dùng `alg` không nằm trong trusted algorithms.
-- JWKS URL sai, không truy cập được hoặc trả JSON lỗi.
-- JWKS endpoint đã công bố key mới nhưng cache vẫn giữ bản cũ.
-- Có nhiều issuer nhưng resolver chọn nhầm JWKS của issuer khác.
-- Một proxy/CDN giữ bản cũ hoặc trả response cache không mong muốn.
-- `kid` bị tái sử dụng cho một key mới và cache/selector không phân biệt được.
-- Decoder bean được tạo từ config khác với config test mong đợi.
+- `kid` is absent from the JWKS visible to the decoder.
+- `kid` matches, yet the signing private key differs from the public key.
+- Token uses an `alg` outside trusted algorithms.
+- JWKS URL is wrong, unreachable, or returns malformed JSON.
+- The JWKS endpoint published the new key, yet a cache holds the old set.
+- Multiple issuers exist and the resolver picked another issuer's JWKS.
+- A proxy/CDN serves an older cached response.
+- A `kid` was reused for a new key and caches/selectors cannot distinguish them.
+- The decoder bean came from a different config than the test expected.
 
-Đừng chỉ xóa cache theo phản xạ. Kiểm trước **khóa nào đã ký token, khóa nào được công bố, decoder nào đang sử dụng nguồn nào**.
+Do not flush caches reflexively. First check **which key signed the token, which keys are published, and which source the decoder actually reads**.
 
-## 14. Các tầng cache liên quan JWKS
+## 14. Cache Layers Involved with JWKS
 
-Không phải mọi môi trường đều dùng một cache duy nhất.
+Not every environment uses a single cache.
 
-| Tầng | Dữ liệu có thể được giữ | Khi nào gây khác biệt |
+| Layer | Data that may be retained | When it causes divergence |
 |---|---|---|
-| Authorization Server | Bộ JWK công khai đang publish | AS chưa công bố key mới khi bắt đầu ký |
-| CDN/reverse proxy | HTTP response JWKS | JWKS đổi nhưng proxy còn trả bản cũ |
-| Nimbus JWK source / decoder | JWK Set đã tải | Decoder dùng key set trước rotation |
-| Spring Cache tự cấu hình | JSON JWKS theo URI | Cache key/TTL/eviction khác thiết lập mong đợi |
-| Spring TestContext/ApplicationContext | Decoder bean được tái sử dụng | Test B kế thừa trạng thái cache từ test A |
-| HTTP stub/test server | Response JSON và routing | Test song song thay server state giữa các request |
-| OAuth2 Client authorized-client store | **Access token đã cấp**, không phải JWKS | Client tiếp tục dùng token sắp hết hạn, gây `401` downstream |
+| Authorization Server | Published public JWKs | AS has not published the new key yet when it starts signing |
+| CDN / reverse proxy | HTTP JWKS response | JWKS changed yet proxy serves stale response |
+| Nimbus JWK source / decoder | Downloaded JWK Set | Decoder uses pre-rotation key set |
+| Custom-configured Spring Cache | JWKS JSON keyed by URI | Cache key/TTL/eviction differs from expectations |
+| Spring TestContext / ApplicationContext | Reused decoder bean | Test B inherits cached state from Test A |
+| HTTP stub / test server | Response JSON and routing | Parallel tests mutate server state between requests |
+| OAuth2 Client authorized-client store | **Issued access token**, not JWKS | Client keeps sending an expiring token, causing downstream `401` |
 
-Tài liệu Spring Security cho Servlet `NimbusJwtDecoder` mô tả cache in-memory JWKS mặc định khoảng **5 phút** trong cấu hình được tài liệu hóa; có thể cung cấp Spring `Cache` tùy chỉnh. **Không dùng “5 phút” như hằng số bất biến cho tất cả phiên bản, Reactive decoder và mọi cache layer**. Cache behavior còn tùy Nimbus/JWK source, HTTP headers và cấu hình ứng dụng.
+Spring Security documentation for Servlet `NimbusJwtDecoder` describes a default in-memory JWKS cache of roughly **5 minutes** in documented setups, with optional custom Spring `Cache` support. **Do not treat "5 minutes" as an immutable constant across all versions, Reactive decoders, and cache layers.** Cache behavior also depends on Nimbus/JWK sources, HTTP headers, and app configuration.
 
-### 14.1. Đừng nhầm cache key với cache token
+### 14.1. Do Not Confuse Key Caching with Token Caching
 
-- **JWKS cache** giữ **public keys** được dùng xác minh chữ ký của nhiều JWT.
-- **Access token cache / OAuth2AuthorizedClient** giữ **token đã được cấp** cho một client/user.
-- **Introspection response cache** (nếu ứng dụng tự thêm) giữ trạng thái active/scope của opaque token.
-- **SecurityContext/session** giữ authentication giữa requests theo cấu hình.
+- **JWKS cache** holds **public keys** used to verify signatures across many JWTs.
+- **Access token cache / `OAuth2AuthorizedClient`** holds an **issued token** for a specific client/user.
+- **Introspection response cache** (if added by the app) holds active/scope state for opaque tokens.
+- **`SecurityContext`/session** holds authentication across requests per configuration.
 
-Xóa JWKS cache không khiến JWT cũ hết hạn và không refresh access token của OAuth2 Client. Xóa access token cache không tự làm decoder tải lại JWKS.
+Clearing the JWKS cache does not expire old JWTs and does not refresh an OAuth2 Client's access token. Clearing the access-token cache does not force a decoder to re-fetch JWKS.
 
-## 15. Xoay khóa đúng thứ tự và điều kiện overlap
+## 15. Properly Ordered Key Rotation and Overlap Requirements
 
-Một quy trình key rotation an toàn thường có ba giai đoạn:
+A safe key rotation typically has three phases:
 
 ```mermaid
 sequenceDiagram
     participant AS as Authorization Server
     participant JWKS as Public JWKS
     participant RS as Resource Server
-    AS->>JWKS: Publish key A (đang dùng) và key B (mới)
+    AS->>JWKS: Publish key A (current) and key B (new)
     RS->>JWKS: Fetch/refresh A+B
-    AS->>AS: Bắt đầu ký token mới bằng key B
+    AS->>AS: Start signing new tokens with key B
     AS-->>RS: Token kid=B
-    RS->>RS: Verify bằng public key B
-    AS->>AS: Chờ token ký key A hết hạn theo policy
-    AS->>JWKS: Retire key A khi an toàn
-    RS->>JWKS: Refresh, còn key B
+    RS->>RS: Verify using public key B
+    AS->>AS: Wait for key-A tokens to expire per policy
+    AS->>JWKS: Retire key A when safe
+    RS->>JWKS: Refresh, leaving key B
 ```
 
-### 15.1. Công bố trước, ký sau
+### 15.1. Publish First, Sign Second
 
-Nếu Authorization Server **bắt đầu ký bằng B** trước khi JWKS công bố B, Resource Server không có public key để xác minh. Một số implementation có thể refresh JWKS khi gặp `kid` chưa biết, nhưng không được coi là bảo đảm chữa được thứ tự publish sai. Phải chủ động test quá trình rotation.
+If the Authorization Server **starts signing with B** before JWKS publishes B, the Resource Server lacks the public key to verify. Some implementations attempt a JWKS refresh upon encountering an unknown `kid`, yet you cannot rely on that to excuse bad publish ordering. Actively test the rotation sequence.
 
-### 15.2. Overlap A+B là điều kiện quan trọng
+### 15.2. A+B Overlap Is Essential
 
-Trong khoảng token A còn hạn, JWKS cần giữ A để Resource Server xác minh token cũ **nếu chính sách vẫn cho phép**. Gỡ A quá sớm khiến token hợp lệ bị `401`, dù `exp` chưa đến. Thời gian overlap phụ thuộc token lifetime, clock skew và cách rollout.
+While tokens signed by A remain unexpired, JWKS must retain A so the Resource Server can verify older tokens **if policy still allows them**. Retiring A too early causes valid tokens to fail with `401` before `exp`. Overlap duration depends on token lifetime, clock skew, and rollout window.
 
-### 15.3. Không dùng lại `kid` cho public key khác
+### 15.3. Never Reuse a kid for a Different Public Key
 
-`kid` cần giúp decoder chọn key ổn định. Nếu thay cặp RSA nhưng giữ `kid=A`, cache có thể giữ public key cũ cho ID A và xác minh token mới thất bại. Dùng `kid` mới cho key mới, công bố cả hai trong overlap.
+`kid` helps decoders select keys deterministically. Replacing an RSA key pair while keeping `kid=A` lets caches hold the old public key under ID A and fail verifying new tokens. Assign a new `kid` to the new key and publish both during overlap.
 
-### 15.4. Gỡ key không phải là cơ chế revocation thông thường
+### 15.4. Removing a Key Is Not a Standard Instant-Revocation Mechanism
 
-Gỡ public key khỏi JWKS có thể khiến những JWT còn hạn ký bằng key ấy không được chấp nhận **sau khi verifier cập nhật trust**. Nhưng trong khoảng cache cũ còn hoạt động, node khác có thể tiếp tục chấp nhận. Đừng xem xóa JWK là phương án revoke chính xác tức thời cho từng token. Revocation/denylist/introspection/token lifetime là chính sách khác.
+Removing a public key from JWKS stops accepting valid-lifetime JWTs signed by that key **once verifiers refresh trust**. While stale caches remain live, other nodes may keep accepting them. Do not treat JWK deletion as an immediate per-token revocation mechanism. Revocation, denylists, introspection, and short lifetimes belong to separate policies.
 
-## 16. Test key rotation có kiểm soát, không ngủ theo TTL
+## 16. Testing Key Rotation deterministically Instead of Sleeping for TTL
 
-Một test đơn giản nhưng **không đủ**:
+A naive yet **insufficient** test:
 
 ```java
 jwksServer.publish(keyA, keyB);
@@ -1124,30 +1124,30 @@ Thread.sleep(300000);
 assertValid(tokenSignedWithB);
 ```
 
-Test mất 5 phút, phụ thuộc TTL thật và có thể vẫn sai vì Spring Cache/CDN/ApplicationContext. Thay bằng **test phân pha**, cô lập từng ranh giới:
+This wastes 5 minutes, depends on real TTLs, and can still fail due to Spring Cache, CDNs, or ApplicationContext reuse. Replace it with **phased tests** isolating each boundary:
 
-| Pha | Public JWKS | Token | Bằng chứng |
+| Phase | Public JWKS | Token | Evidence |
 |---|---|---|---|
-| R01 | A | Token ký A | Decoder A nhận `200` |
-| R02 | A | Token ký B | Decoder A từ chối; đây là test chưa công bố B |
-| R03 | A+B | Token ký A | Token cũ còn được nhận |
-| R04 | A+B | Token ký B | Decoder sau khi được cập nhật nhìn thấy B và nhận |
-| R05 | B | Token ký B | Decoder chỉ B nhận |
-| R06 | B | Token ký A còn hạn | Decoder chỉ B từ chối **sau khi trust/caches đã cập nhật** |
-| R07 | A+B | Token ký bằng key lạ có cùng `kid` | Từ chối vì chữ ký |
-| R08 | A+B | Token có `alg` ngoài policy | Từ chối |
+| R01 | A | Token signed by A | Decoder A returns `200` |
+| R02 | A | Token signed by B | Decoder A rejects; tests unpublished B |
+| R03 | A+B | Token signed by A | Older token still accepted |
+| R04 | A+B | Token signed by B | Updated decoder sees B and accepts |
+| R05 | B | Token signed by B | B-only decoder accepts |
+| R06 | B | Unexpired token signed by A | B-only decoder rejects **after trust/caches refresh** |
+| R07 | A+B | Token signed by foreign key with same `kid` | Rejected for invalid signature |
+| R08 | A+B | Token with disallowed `alg` | Rejected |
 
-### 16.1. Phân biệt kiểm JWKS document với kiểm refresh của decoder
+### 16.1. Separate JWKS Document Tests from Decoder Refresh Tests
 
-**Test 1 — JWKS publisher:** Sau `jwksServer.publish(A,B)`, gọi GET `/jwks` và assert JSON chứa đúng hai public JWK. Điều này **không** chứng minh decoder đang dùng bản mới.
+**Test 1 — JWKS publisher:** After `jwksServer.publish(A,B)`, call GET `/jwks` and assert the JSON contains both public JWKs. This does **not** prove the decoder is using the new set.
 
-**Test 2 — Decoder đọc trạng thái mới:** Tạo **decoder mới** sau khi JWKS đổi, decode token ký B và assert thành công. Điều này chứng minh cấu hình/khóa B đúng, không chứng minh cache của decoder cũ tự refresh.
+**Test 2 — Fresh decoder reads updated state:** Build a **new decoder** after JWKS changes, decode token B, and assert success. This proves key B/config works, not that an existing decoder's cache auto-refreshes.
 
-**Test 3 — Decoder đang chạy refresh:** Giữ **cùng instance decoder**, để nó tải A trước, thay JWKS thành A+B, kích hoạt refresh theo cơ chế được tài liệu hóa của **đúng phiên bản/cache đang dùng**, rồi assert B thành công. Đây mới là test hành vi cache/rotation khi đang chạy.
+**Test 3 — Running decoder refreshes:** Keep **the same decoder instance**, let it load A first, update JWKS to A+B, trigger refresh via the documented mechanism for **your exact version/cache**, and assert B succeeds. Only this tests live cache/rotation refresh behavior.
 
-Không gom ba câu hỏi này vào một test với `Thread.sleep` rồi kết luận “Spring Security tự xoay khóa đúng”.
+Do not mash all three questions into one `Thread.sleep` test and declare "Spring Security rotates keys automatically."
 
-### 16.2. Mẫu test cho decoder mới và source JWKS
+### 16.2. Sample Test for Fresh Decoder and JWKS Source
 
 ```java
 @Test
@@ -1186,7 +1186,7 @@ void freshlyBuiltDecoderAcceptsNewPublicKey()
             now.plusSeconds(600),
             "reports.read");
 
-        // Tạo instance decoder mới: không phụ thuộc cache cũ.
+        // Create fresh decoder instance: independent of old cache.
         NimbusJwtDecoder after =
             newDecoder(jwks.jwksUri());
 
@@ -1216,11 +1216,11 @@ private NimbusJwtDecoder newDecoder(String jwksUri) {
 }
 ```
 
-`audienceValidator(...)` là helper của test tạo `OAuth2TokenValidator<Jwt>` như trong mục 7. Bản thân test trên **không thử TTL của cùng decoder**. Nó thiết lập hai điểm đối chứng quan trọng trước khi bổ sung test cache behavior.
+`audienceValidator(...)` is a test helper building the `OAuth2TokenValidator<Jwt>` as in section 7. This test itself **does not test the TTL of the same decoder**. It establishes two clean control points before adding cache-behavior tests.
 
-### 16.3. Kiểm behavior cache cụ thể của phiên bản
+### 16.3. Testing Version-Specific Cache Behavior
 
-Đối với Servlet `NimbusJwtDecoder`, Spring Security có API cấu hình `Cache` tùy chỉnh ở những phiên bản được hỗ trợ:
+For Servlet `NimbusJwtDecoder`, Spring Security provides a custom `Cache` API on supported versions:
 
 ```java
 NimbusJwtDecoder decoder =
@@ -1230,15 +1230,15 @@ NimbusJwtDecoder decoder =
         .build();
 ```
 
-`testControlledCache` cần được tạo với chính sách TTL/eviction phù hợp để test có thể điều khiển, không dùng một global production cache được chia sẻ với nhiều lớp test. Nếu muốn chứng minh **cùng decoder** nạp lại JWKS sau eviction, hãy kiểm cache key là URI và dữ liệu JSON phù hợp với API của phiên bản đang dùng, sau đó tạo token B và assert thật.
+`testControlledCache` should be created with controllable TTL/eviction policies rather than sharing a global production cache across test classes. To prove **the same decoder** reloads JWKS after eviction, verify the cache key (the URI) and JSON payload match your version's API, then issue token B and assert real decoding.
 
-**Cảnh báo:** Cơ chế fetch-on-unknown-`kid`, refresh và cache tương tác giữa Spring Security/Nimbus/Spring Cache có thể thay đổi theo phiên bản. Không viết một assertion như “chắc chắn đúng ba GET `/jwks`” nếu contract không cam kết số lần gọi. Kiểm kết quả bảo mật và số request trong một khoảng hợp lý khi cần chẩn đoán, không ràng buộc vào implementation detail.
+**Warning:** Fetch-on-unknown-`kid`, refresh, and cache interactions between Spring Security, Nimbus, and Spring Cache can vary by version. Do not write brittle assertions like "must make exactly three GET `/jwks` calls" unless the contract guarantees request counts. Verify security outcomes and bounded request counts when diagnosing rather than coupling to implementation details.
 
-## 17. Spring TestContext cache: vì sao test A qua nhưng test B đỏ?
+## 17. Spring TestContext Caching: Why Test A Passes Yet Test B Fails
 
-Trong `@SpringBootTest`, Spring có thể cache `ApplicationContext` để tăng tốc. Nếu một context chứa decoder đã tải JWKS A, test tiếp theo thay response của HTTP stub thành JWKS B **mà không làm mới context/decoder/cache**, nó có thể vẫn dùng A.
+In `@SpringBootTest`, Spring caches `ApplicationContext` instances for speed. If a cached context holds a decoder that already fetched JWKS A, and a subsequent test swaps the HTTP stub's response to JWKS B **without refreshing the context/decoder/cache**, it may still use A.
 
-Ví dụ mô hình lỗi:
+Failure pattern:
 
 ```text
 TestClassA:
@@ -1247,24 +1247,24 @@ TestClassA:
 TestClassB:
   Stub JWKS updated to [B]
   JWT kid=B -> same cached decoder sees [A] -> 401
-  Run TestClassB alone -> decoder fresh -> 200
+  Run TestClassB alone -> fresh decoder -> 200
 ```
 
-Đây là triệu chứng điển hình của **test isolation/caching**, không nhất thiết là bug của authorization production.
+This is a classic **test isolation/caching** symptom, not necessarily a production authorization bug.
 
-Các cách giải quyết:
+Resolutions:
 
-1. Mỗi test class có JWKS URL/port riêng, để context cache key phân biệt khi cần.
-2. Giữ JWKS stable trong suite kiểm timestamp/authorization; tách suite rotation.
-3. Dùng decoder/test context mới khi mục tiêu không phải đo cache persistence.
-4. Nếu chính mục tiêu là test refresh, cấu hình cache/lifecycle tường minh, kiểm đúng cùng decoder.
-5. Chỉ dùng `@DirtiesContext` khi có lý do cần làm mới Spring context; đừng thêm khắp suite để che shared state không được quản lý.
-6. Không dùng `static AtomicReference<JWKS>` dùng chung và mutate từ các test chạy song song mà không có isolation.
-7. Giữ HTTP stub sống trong toàn bộ thời gian decoder cần nó; nếu app context còn được dùng sau khi stub đã shutdown, test có thể hành xử phụ thuộc key đã được cache.
+1. Give each test class its own JWKS URL/port so context cache keys stay distinct when needed.
+2. Keep JWKS stable across timestamp/authorization suites; isolate rotation tests.
+3. Use a fresh decoder/test context when not testing cache persistence.
+4. When testing refresh directly, configure explicit cache lifecycles and inspect the exact same decoder.
+5. Use `@DirtiesContext` only when there is a real reason to reset the Spring context; avoid sprinkling it everywhere to mask unmanaged shared state.
+6. Never mutate a shared `static AtomicReference<JWKS>` across parallel tests without isolation.
+7. Keep HTTP stubs alive as long as any decoder needs them; if a cached context outlives a shut-down stub, tests behave unpredictably based on cached keys.
 
-### 17.1. Port và `@DynamicPropertySource`
+### 17.1. Ports and @DynamicPropertySource
 
-Một setup phổ biến:
+Common setup:
 
 ```java
 @DynamicPropertySource
@@ -1285,89 +1285,89 @@ static void configureJwt(
 }
 ```
 
-Bảo đảm server JWKS khởi động **trước khi Spring tạo decoder**. Nếu nhiều test class chia sẻ cấu hình/dynamic property nhưng khác server lifecycle, kiểm context caching và test order cẩn thận.
+Ensure the JWKS server starts **before Spring initializes the decoder**. If multiple test classes share config/dynamic properties with differing server lifecycles, inspect context caching and test ordering carefully.
 
-Không thay JWKS URI bằng URL IdP thật trên CI chỉ vì stub “hay bị 401”; dùng môi trường test cô lập có thời gian/key ổn định sẽ đáng tin hơn.
+Never swap the JWKS URI to a real IdP URL in CI just because a stub "sometimes gets 401"; an isolated test environment with deterministic clocks and keys is far more trustworthy.
 
-## 18. Dùng test matrix để tách từng nguyên nhân lỗi
+## 18. Using a Test Matrix to Isolate Each Failure Cause
 
-Một cách kiểm soát chặt là **chỉ làm sai một biến**. Với mỗi test âm tính có đối chứng dương sử dụng cùng endpoint/security chain.
+A disciplined approach is **breaking only one variable per case**, pairing every negative test with a positive control on the same endpoint/security chain.
 
-| ID | Chữ ký | Public key hiện tại | `iss` | `aud` | Thời gian | Scope | Kỳ vọng |
+| ID | Signature | Current public key | `iss` | `aud` | Time | Scope | Expected |
 |---|---|---|---|---|---|---|---|
-| T01 | Đúng A | A | Đúng | Đúng | Còn hạn | Có | `200` |
-| T02 | Đúng A | A | Đúng | Đúng | Quá hạn xa skew | Có | `401` |
-| T03 | Đúng A | A | Đúng | Đúng | `nbf` tương lai xa skew | Có | `401` |
-| T04 | Sai key, cùng `kid` | A | Đúng | Đúng | Còn hạn | Có | `401` |
-| T05 | Đúng B | A | Đúng | Đúng | Còn hạn | Có | `401` do thiếu B (khi cache chỉ A) |
-| T06 | Đúng B | A+B | Đúng | Đúng | Còn hạn | Có | `200` sau khi decoder nhìn thấy B |
-| T07 | Đúng A | A | Sai | Đúng | Còn hạn | Có | `401` |
-| T08 | Đúng A | A | Đúng | Sai | Còn hạn | Có | `401` |
-| T09 | Đúng A | A | Đúng | Đúng | Còn hạn | Thiếu | `403` |
-| T10 | Không có Bearer | — | — | — | — | — | `401` |
-| T11 | Đúng A | A | Đúng | Đúng | Còn hạn | Có, sai owner | `403/404` |
-| T12 | Đúng A | A | Đúng | Đúng | Còn hạn | Có, đúng owner | `200` |
-| T13 | Đúng A | A | Đúng | Đúng | Còn hạn | Có | Không tạo business state khi một request khác bị từ chối |
-| T14 | Đúng A | A | Đúng | Đúng | Còn hạn | Có | Request sau không header vẫn `401` |
-| T15 | Đúng A | A | Đúng | Đúng | Còn hạn | Có | Kết quả ổn định khi chạy song song cô lập |
+| T01 | Valid A | A | Valid | Valid | Valid | Present | `200` |
+| T02 | Valid A | A | Valid | Valid | Expired beyond skew | Present | `401` |
+| T03 | Valid A | A | Valid | Valid | Future `nbf` beyond skew | Present | `401` |
+| T04 | Wrong key, same `kid` | A | Valid | Valid | Valid | Present | `401` |
+| T05 | Valid B | A | Valid | Valid | Valid | Present | `401` due to missing B (when cache only has A) |
+| T06 | Valid B | A+B | Valid | Valid | Valid | Present | `200` once decoder sees B |
+| T07 | Valid A | A | Wrong | Valid | Valid | Present | `401` |
+| T08 | Valid A | A | Valid | Wrong | Valid | Present | `401` |
+| T09 | Valid A | A | Valid | Valid | Valid | Missing | `403` |
+| T10 | No Bearer | — | — | — | — | — | `401` |
+| T11 | Valid A | A | Valid | Valid | Valid | Present, wrong owner | `403/404` |
+| T12 | Valid A | A | Valid | Valid | Valid | Present, right owner | `200` |
+| T13 | Valid A | A | Valid | Valid | Valid | Present | Zero business state created when another request is denied |
+| T14 | Valid A | A | Valid | Valid | Valid | Present | Follow-up headerless request still `401` |
+| T15 | Valid A | A | Valid | Valid | Valid | Present | Stable results under isolated parallel runs |
 
-Nếu kiểm `exp` nhưng token còn có `kid` không tồn tại, kết quả `401` không chứng minh timestamp validator. Nếu kiểm rotation nhưng token B đã quá hạn, kết quả không chứng minh JWKS refresh.
+If testing `exp` while the token also carries a nonexistent `kid`, `401` does not prove the timestamp validator ran. If testing rotation while token B is already expired, the outcome does not prove JWKS refresh.
 
-## 19. JWT Resource Server khác OAuth2 Client token refresh
+## 19. Resource Server JWT vs. OAuth2 Client Token Refresh
 
-Đôi khi “token đã hết hạn nên request thất bại” xảy ra ở **client outbound**, không phải Resource Server inbound.
+Sometimes "request failed because token expired" happens on an **outbound client**, not an inbound Resource Server.
 
-**Resource Server inbound:**
-
-```text
-Client gửi Bearer token -> API kiểm chữ ký/exp/issuer/audience
-```
-
-**OAuth2 Client outbound:**
+**Inbound Resource Server:**
 
 ```text
-Spring app giữ OAuth2AuthorizedClient với access token
-      |
-      +-- WebClient gắn Bearer token khi gọi service khác
-      |
-      +-- Token hết hạn -> cần re-authorize/refresh nếu provider hỗ trợ
+Client sends Bearer token -> API checks signature/exp/issuer/audience
 ```
 
-Một test OAuth2 Client có thể fail vì:
+**Outbound OAuth2 Client:**
 
-- `OAuth2AuthorizedClient` được cache với access token đã hết hạn.
-- Authorized client manager/provider không có refresh-token support phù hợp.
-- Một clock skew của authorized client manager quyết định “sắp hết hạn”.
-- Refresh token hết hạn/thu hồi hoặc token endpoint test trả lỗi.
-- AuthorizedClientService/repository dùng stale value từ test trước.
-- Consumer outbound gửi lại token cũ do WebClient filter chưa reauthorize.
+```text
+Spring app holds OAuth2AuthorizedClient with access token
+      |
+      +-- WebClient attaches Bearer token when calling another service
+      |
+      +-- Token expired -> must re-authorize/refresh if provider supports it
+```
 
-**Đừng sửa bằng cách tăng Resource Server `JwtTimestampValidator` skew.** Vấn đề nằm ở OAuth2 Client quản lý token hoặc token endpoint.
+An OAuth2 Client test can fail because:
 
-### 19.1. Test refresh có kiểm soát
+- `OAuth2AuthorizedClient` is cached with an expired access token.
+- The authorized client manager/provider lacks proper refresh-token support.
+- An authorized client manager's clock skew decides the token is "about to expire."
+- The refresh token expired/was revoked or the test token endpoint returned an error.
+- `AuthorizedClientService`/repository holds a stale value from a prior test.
+- Outbound consumers resend an old token because the WebClient filter did not reauthorize.
 
-Để kiểm luồng refresh:
+**Do not fix this by increasing the Resource Server's `JwtTimestampValidator` skew.** The fault sits in OAuth2 Client token management or the token endpoint.
 
-1. Dựng một `OAuth2AuthorizedClient` có access token hết hạn theo clock của client nhưng refresh token test còn hợp lệ.
-2. Giữ đúng `ReactiveOAuth2AuthorizedClientManager`/`OAuth2AuthorizedClientManager` và authorized-client provider đang dùng.
-3. Dùng token endpoint HTTP stub trả access token mới.
-4. Gọi API downstream qua WebClient hoặc client service.
-5. Assert request downstream dùng **token mới**, không dùng token cũ.
-6. Assert trạng thái authorized client được lưu đúng theo policy.
-7. Tạo ca refresh thất bại và kiểm không gọi downstream với token chưa hợp lệ.
-8. Không log raw access/refresh token hoặc client secret.
+### 19.1. Controlled Refresh Test
 
-Một test chỉ viết:
+To verify refresh flows:
+
+1. Build an `OAuth2AuthorizedClient` whose access token is expired relative to the client's clock while the test refresh token remains valid.
+2. Keep the real `ReactiveOAuth2AuthorizedClientManager`/`OAuth2AuthorizedClientManager` and authorized-client provider in use.
+3. Have a token-endpoint HTTP stub issue a new access token.
+4. Call the downstream API through `WebClient` or the client service.
+5. Assert the downstream request used the **new token**, not the old one.
+6. Assert authorized-client state was persisted per policy.
+7. Add a refresh-failure case confirming downstream is not called with an invalid token.
+8. Never log raw access/refresh tokens or client secrets.
+
+A test simply calling:
 
 ```java
 headers.setBearerAuth("new-token");
 ```
 
-không chứng minh manager đã refresh. Nó chỉ chứng minh WebClient gửi được một header đã được test gắn thủ công.
+does not prove the manager refreshed anything; it only proves `WebClient` can send a manually supplied header.
 
-## 20. Opaque token và cache kết quả introspection
+## 20. Opaque Tokens and Introspection Result Caching
 
-Không phải mọi access token đều là JWT. Với **opaque token**, Resource Server gọi introspection endpoint hoặc dùng một cơ chế xác thực khác theo provider; không có `kid`, public JWKS hay JWT signature trên chính token opaque đó.
+Not every access token is a JWT. With **opaque tokens**, the Resource Server calls an introspection endpoint or uses another provider-specific validation mechanism; there is no `kid`, public JWKS, or JWT signature on the opaque token itself.
 
 ```json
 {
@@ -1378,44 +1378,44 @@ Không phải mọi access token đều là JWT. Với **opaque token**, Resourc
 }
 ```
 
-Sự cố có thể liên quan:
+Related failure modes:
 
-- Token đã hết hạn theo Authorization Server nên introspection trả `"active": false`.
-- Introspection endpoint test/remote trả dữ liệu khác do clock skew.
-- Ứng dụng có **cache introspection response** với TTL sai.
-- Token bị revoke nhưng cache vẫn giữ `"active": true`.
-- Mock introspector trong test luôn trả active, không phản ánh response thật.
-- HTTP Basic client authentication tới introspection endpoint sai.
+- Token expired per Authorization Server, so introspection returns `"active": false`.
+- Test/remote introspection endpoint disagrees due to clock skew.
+- Application **caches introspection responses** with an incorrect TTL.
+- Token was revoked while the cache still serves `"active": true`.
+- Mock introspector in tests always returns active, hiding real responses.
+- Wrong HTTP Basic client authentication to the introspection endpoint.
 
-Một test tốt có `active=true` được chấp nhận, `active=false` bị từ chối, scope thiếu bị `403` và các lỗi external service được xử lý theo hợp đồng. Không dùng JWT factory của mục 8 để test opaque token chỉ vì chuỗi Bearer trông tương tự.
+Good tests cover `active=true` accepted, `active=false` rejected, missing scope returning `403`, and external service errors handled per contract. Do not use section 8's JWT factory to test opaque tokens simply because the Bearer header looks similar.
 
-## 21. Không sửa sự cố CI bằng cách tắt validation
+## 21. Never Fix CI Failures by Disabling Validation
 
-Những “cách chữa” nguy hiểm:
+Dangerous "fixes":
 
-| Hành động | Rủi ro | Giải pháp đúng |
+| Action | Risk | Right solution |
 |---|---|---|
-| Bỏ `JwtTimestampValidator` | Chấp nhận token hết hạn/chưa hiệu lực | Sửa fixture/clock/skew đúng policy |
-| Dùng skew vài giờ | Kéo dài thời gian token được tin cậy | Đồng bộ đồng hồ, test xa biên |
-| Bỏ issuer validator | Token từ issuer khác có thể vào API | Cấu hình issuer và test IdP đúng |
-| Bỏ audience validator | Token dành cho service khác được chấp nhận | Giữ `aud` đúng trong fixture |
-| Bỏ kiểm chữ ký | Chấp nhận token giả mạo | Dùng public JWKS key test đúng |
-| Trust tất cả `alg` | Mở rộng trust boundary không kiểm soát | Giữ trusted algorithms rõ ràng |
-| Dùng `.with(jwt())` cho mọi integration test | Không đo decoder/JWKS | Tách mock policy test và signed JWT test |
-| Đổi expected `401` thành `200` | Hợp thức hóa failure bảo mật | Điều tra validator và source |
-| `Thread.sleep` lâu hơn | Test chậm mà vẫn flaky | Clock.fixed/controlled cache/test lifecycle |
-| Dùng JWT fixture hardcode vĩnh viễn | Token dần quá hạn | Sinh token theo clock điều khiển |
-| Tạo decoder mới cho mỗi request production | Cache mất ý nghĩa/tăng tải | Test riêng cache; giữ production lifecycle |
-| Xóa cache toàn cục trước mọi request | Che lỗi rotation và tải JWKS quá mức | Test phiên bản cache và refresh chính xác |
-| Dùng static key/state chung trong parallel tests | Test thứ tự ngẫu nhiên | Isolate fixtures/cache/server/context |
-| Ghi raw JWT trong CI log | Lộ credential và PII | Log request ID, error category, `kid` test nếu an toàn |
-| Bật HTTP wiretap trên CI có secrets | Rò Authorization/Cookie | Dùng fixture giả và log allowlist |
+| Removing `JwtTimestampValidator` | Accepts expired/premature tokens | Fix fixture/clock/skew per policy |
+| Using multi-hour skew | Extends token trust window dangerously | Sync clocks, test far from boundaries |
+| Removing issuer validator | Tokens from untrusted issuers enter the API | Configure issuer and test IdP properly |
+| Removing audience validator | Tokens meant for another service get accepted | Keep valid `aud` in fixtures |
+| Skipping signature verification | Accepts forged tokens | Use right test public JWKS keys |
+| Trusting every `alg` | Expands trust boundary uncontrollably | Keep explicit trusted algorithms |
+| Using `.with(jwt())` for all integration tests | Never exercises decoder/JWKS | Separate mock policy tests from signed-JWT tests |
+| Changing expected `401` to `200` | Legalizes security failure | Investigate validators and token source |
+| Longer `Thread.sleep` | Slow and still flaky | `Clock.fixed`/controlled caches/test lifecycles |
+| Permanently hardcoded JWT fixtures | Tokens eventually expire | Generate tokens from controlled clocks |
+| Creating a new decoder per production request | Defeats caching and increases load | Test cache separately; keep production lifecycle |
+| Clearing global cache before every request | Masks rotation bugs and hammers JWKS | Test exact version's cache and refresh |
+| Shared static keys/state in parallel tests | Order-dependent flakiness | Isolate fixtures/caches/servers/contexts |
+| Printing raw JWTs in CI logs | Leaks credentials and PII | Log request ID, error category, test `kid` if safe |
+| Enabling HTTP wiretap in CI with secrets | Leaks `Authorization`/cookies | Use synthetic fixtures and log allowlists |
 
-**Không** sửa production configuration để làm một fixture test quá hạn được chấp nhận. Production security policy và test clock/fixtures phải được thiết kế đúng ở hai tầng riêng.
+**Never** weaken production configuration just to make an expired test fixture pass. Production security policies and test clocks/fixtures must stay clean in their separate layers.
 
-## 22. Thu thập bằng chứng chẩn đoán mà không lộ token
+## 22. Collecting Diagnostic Evidence Without Exposing Tokens
 
-Khi `401` xuất hiện ngẫu nhiên, có thể cần thông tin:
+When intermittent `401`s happen, useful metadata looks like:
 
 ```text
 request_id=7f1f...
@@ -1429,7 +1429,7 @@ decoder_instance=report-api-context
 ci_node=runner-03
 ```
 
-**Không ghi:**
+**Do not record:**
 
 ```text
 Authorization: Bearer eyJ...
@@ -1440,11 +1440,11 @@ jwt.getTokenValue()
 rawJwtClaims=...
 ```
 
-Nếu muốn log `kid` và thuật toán để debug key rotation, chỉ ghi khi nguồn dữ liệu được kiểm soát, mức log/retention phù hợp, và không biến dữ liệu client gửi thành nguồn tin cậy. `kid` tự nó không phải bằng chứng chữ ký hợp lệ; giá trị JWS header chưa được xác minh có thể do attacker tự đặt.
+If logging `kid` and algorithm to debug key rotation, log only from controlled data sources with bounded log levels/retention, and never treat client-supplied header values as trusted truth. `kid` alone is not proof of a valid signature; an attacker can set arbitrary values in an unverified JWS header.
 
-### 22.1. Khi cần phân loại lỗi
+### 22.1. Categorizing Failures When Needed
 
-Tách tối thiểu:
+Separate at minimum:
 
 - `MISSING_BEARER`
 - `JWT_MALFORMED`
@@ -1456,58 +1456,58 @@ Tách tối thiểu:
 - `JWKS_FETCH_FAILED`
 - `AUTHORIZATION_DENIED`
 
-Chỉ dùng category chi tiết nếu decoder/stub có thể cung cấp nguyên nhân **đáng tin**. Nếu library trả chung `invalid_token`, đừng suy nguyên nhân từ error description tùy phiên bản bằng cách parse chuỗi. Không trả chi tiết key/validation nội bộ vào response public khiến attacker có thêm oracle.
+Use granular categories only when the decoder/stub reliably supplies them. If the library returns a generic `invalid_token`, avoid fragile string parsing on version-dependent error descriptions. Never expose internal key/validation details in public responses where attackers gain an oracle.
 
-### 22.2. Tránh lưu raw test fixtures vào artifact
+### 22.2. Avoid Saving Raw Test Fixtures into Artifacts
 
-Dùng key pair và token **chỉ dành cho test**. Trên CI, không in `signedJwt` để debug, không upload HTTP dump chứa Bearer header, không lưu private key vào test report. Nếu phải thu thập JWKS response, chỉ là public keys nhưng vẫn nên phân biệt môi trường và tránh lẫn config production.
+Use key pairs and tokens **strictly for tests**. In CI, never print `signedJwt` to debug, upload HTTP dumps containing Bearer headers, or store private keys in test reports. Even if collecting JWKS responses containing only public keys, keep environments distinct and avoid mixing production configs.
 
-## 23. Runbook khi lỗi chỉ xuất hiện trên CI
+## 23. Runbook When Failures Appear Only on CI
 
-Khi thấy suite “ngẫu nhiên `401`”, đi theo thứ tự:
+When encountering "random `401`s," follow this sequence:
 
-1. **Đọc mục tiêu test:** Test muốn kiểm auth failure, authorization hay key refresh?
-2. **Ghi expected và actual:** `401`, `403`, `200`, hoặc timeout/network error?
-3. **Kiểm request có Bearer thực không:** Không bị `.with(jwt())`/`mockJwt()` hoặc default header làm lệch.
-4. **Có đối chứng dương ký thật không:** Nếu token hợp lệ cũng `401`, JWKS/config/decoder đang hỏng rộng.
-5. **Kiểm `exp`, `nbf`, `iat` trong fixture:** Đơn vị giây, mốc UTC, khoảng cách với skew.
-6. **Kiểm clock nguồn:** Test clock, Java process, container, CI node và IdP test.
-7. **Kiểm validators đang thực thi:** Có vô tình thay defaults khi `setJwtValidator()` không?
-8. **Kiểm issuer/audience:** Token dành đúng API không? Có client token vs ID token không?
-9. **Kiểm chữ ký/key:** `alg`, `kid`, public JWKS, private key ký có khớp?
-10. **Kiểm JWKS response thực của stub:** Đã publish A hay A+B? HTTP status/content-type hợp lệ?
-11. **Kiểm cache layers:** Decoder có reused giữa test classes không? Context caching/static server có chia sẻ?
-12. **Kiểm rotation order:** Có công bố public key trước khi ký bằng private key mới không?
-13. **Kiểm OAuth2 Client nếu outbound:** Token store và refresh flow có dùng token cũ?
-14. **Kiểm concurrency:** Tests có mutate cùng stub/static JWKS/cache?
-15. **Kiểm effect:** Dù trả `401`, DB/outbox có còn không đổi?
-16. **Rerun cô lập có ý nghĩa:** Nếu test chỉ đỏ khi chạy suite, ưu tiên test isolation/cache; nếu luôn đỏ, ưu tiên config/fixture.
-17. **Giữ failure diagnostics an toàn:** Không in raw credentials.
-18. **Sửa đúng tầng và chạy lại matrix:** Positive/negative, boundary, rotation và CI parallel.
+1. **Read the test goal:** Is it testing auth failure, authorization, or key refresh?
+2. **Record expected vs. actual:** `401`, `403`, `200`, or timeout/network error?
+3. **Check whether requests send a real Bearer:** Ensure `.with(jwt())`/`mockJwt()` or default headers aren't interfering.
+4. **Check the signed positive control:** If valid tokens also get `401`, JWKS/config/decoder is broadly broken.
+5. **Inspect fixture `exp`, `nbf`, `iat`:** Seconds units, UTC baseline, distance from skew.
+6. **Inspect clock sources:** Test clock, Java process, container, CI node, and test IdP.
+7. **Inspect active validators:** Did `setJwtValidator()` accidentally wipe defaults?
+8. **Inspect issuer/audience:** Is the token meant for this API? Client token vs. ID token?
+9. **Inspect signature/keys:** Do `alg`, `kid`, public JWKS, and signing private key match?
+10. **Inspect actual stub JWKS response:** Did it publish A or A+B? Valid HTTP status/content-type?
+11. **Inspect cache layers:** Is the decoder reused across test classes? Context caching or static servers shared?
+12. **Inspect rotation ordering:** Was the public key published before signing with the new private key?
+13. **Inspect OAuth2 Client if outbound:** Are token stores/refresh flows reusing stale tokens?
+14. **Inspect concurrency:** Are parallel tests mutating shared stubs/static JWKS/caches?
+15. **Inspect side effects:** Even on `401`, did DB/outbox stay untouched?
+16. **Meaningful isolated rerun:** If failing only in the full suite, check test isolation/caching; if always failing, check config/fixtures.
+17. **Keep failure diagnostics safe:** Never print raw credentials.
+18. **Fix the right layer and re-run the matrix:** Positive/negative, boundary, rotation, and CI parallel runs.
 
-### 23.1. Cách ghi nhận kết quả điều tra
+### 23.1. Recording Investigation Findings
 
-Một báo cáo hữu ích:
+A helpful report:
 
 ```text
 Test: bearerWithNewKidIsAcceptedAfterRotation
 Expected: 200
 Actual: 401
 Security mechanism: JWT Resource Server (real Bearer header)
-Fixture: token B còn hạn > 10 phút, iss/aud đúng
-JWKS stub: A+B được công bố
-Decoder: cùng instance đã tải A từ test trước
+Fixture: token B valid > 10 minutes, iss/aud accurate
+JWKS stub: A+B published
+Decoder: same instance that loaded A in earlier test
 Suspected boundary: cache refresh / TestContext reuse
-Evidence: decoder mới nhận B; decoder cũ chưa nhận B
-Action: isolate context hoặc kiểm refresh cache theo version
+Evidence: fresh decoder accepts B; stale decoder does not yet accept B
+Action: isolate context or test cache refresh per version
 Security policy change: NONE
 ```
 
-Không có token raw trong report. Kết luận chính xác là **khác biệt giữa decoder mới và decoder cũ**, không vội gọi là “Spring Security không hỗ trợ key rotation”.
+No raw tokens appear in the report. The exact conclusion is **divergence between a fresh decoder and a stale decoder**, rather than jumping to "Spring Security does not support key rotation."
 
-## 24. Kiểm hậu điều kiện nghiệp vụ khi token bị từ chối
+## 24. Checking Business Post-Conditions When Tokens Are Rejected
 
-Một test từ chối đúng status chưa bảo đảm service không ghi dữ liệu trái phép, nhất là với custom filter hoặc tác vụ async.
+A test verifying a denial status does not prove the service avoided unauthorized data writes, especially with custom filters or async tasks.
 
 ```java
 @Test
@@ -1537,123 +1537,123 @@ void expiredBearerDoesNotCreateExport()
 }
 ```
 
-`testTokens`, repositories và endpoint là ví dụ domain; phải có implementation tương ứng. Nếu việc enqueue/ghi trạng thái bất đồng bộ có thể đến sau HTTP response, bổ sung spy/gate ở cổng business command hoặc một khoảng quan sát có cơ sở; snapshot DB tức thời chưa thể chứng minh không có side effect đến muộn.
+`testTokens`, repositories, and the endpoint are domain examples requiring real implementations. If asynchronous enqueueing/persistence might arrive after the HTTP response, add spies/gates at the business command boundary or a grounded observation check; an instant DB snapshot alone cannot prove zero delayed side effects.
 
-Một đối chứng dương **cùng endpoint** với token còn hạn và scope đúng phải tạo job thành công. Nếu cả token hợp lệ lẫn hết hạn đều bị `401` do JWKS không hoạt động, negative test có thể xanh giả.
+A positive control **on the same endpoint** with an unexpired, properly scoped token must succeed in creating the job. If both valid and expired tokens get `401` due to a broken JWKS, the negative test becomes a false green.
 
-## 25. Ma trận nguyên nhân → hành động đầu tiên
+## 25. Root Cause → First Action Matrix
 
-| Triệu chứng | Giả thuyết ưu tiên | Phép thử xác minh |
+| Symptom | Primary hypothesis | Verification check |
 |---|---|---|
-| Chỉ đỏ sau vài phút chạy suite | Token fixture sắp hết hạn | Kiểm `exp` và timestamp tạo fixture |
-| Đỏ khi chạy CI, xanh local | Clock drift, timezone parse hoặc khác config | UTC/epoch units; fixed clock unit test |
-| Đỏ đúng sát `exp` | Skew + scheduling | Đưa fixture ra xa biên; kiểm validator riêng |
-| JWT mới bị 401 sau key rotation | JWKS chưa công bố B/cache A | Test publisher, decoder mới, decoder cũ riêng |
-| Token A cũ đột ngột bị từ chối | Gỡ A quá sớm | Kiểm overlap, lifetime A còn hạn |
-| Chỉ đỏ khi chạy hai test class cùng nhau | ApplicationContext cache/shared JWKS | Isolate URL/context/decoder lifecycle |
-| Chỉ đỏ khi chạy parallel | Static fixture/AtomicReference bị sửa đồng thời | Isolate state, bỏ global shared mutation |
-| MockJwt xanh, real Bearer đỏ | Decoder/JWKS/claims validators hỏng | Ký token thật, xem issuer/audience/time |
-| Real Bearer 401, thiếu scope test kỳ vọng 403 | Auth không thành công trước authorization | Sửa chữ ký/claims trước khi kiểm scope |
-| Token sai issuer vẫn 200 | Validator bị bỏ hoặc test bypass decoder | Kiểm `setJwtValidator` và test HTTP thật |
-| Token hết hạn vẫn 200 | Clock skew quá lớn, validator bị bỏ, hoặc mock | Test validator fixed clock + real HTTP |
-| Opaque token luôn active trong test | Mock introspector | Dùng introspection stub có active=false |
-| Outbound API nhận 401 sau thời gian dài | OAuth2 Client giữ expired token | Kiểm authorized client/refresh manager |
-| JWKS endpoint lỗi mạng | Stub/CDN/proxy/timeout | Kiểm HTTP fetch và error handling |
-| Một `401` nhưng DB vẫn đổi | Filter/async side effect trước auth | Kiểm không enqueue, persistence và event |
+| Fails only after suite runs a few minutes | Fixture token nearing expiration | Check `exp` and fixture creation timestamps |
+| Fails on CI, passes locally | Clock drift, timezone parsing, or different config | UTC/epoch units; fixed-clock unit test |
+| Fails right near `exp` | Skew + scheduling jitter | Move fixture away from boundary; test validator separately |
+| New JWT gets 401 after key rotation | JWKS hasn't published B / cached A | Test publisher, fresh decoder, and existing decoder separately |
+| Older token A suddenly rejected | Retired A too early | Check overlap and A's remaining lifetime |
+| Fails only when two test classes run together | ApplicationContext cache / shared JWKS | Isolate URL/context/decoder lifecycle |
+| Fails only in parallel runs | Static fixture / `AtomicReference` mutated concurrently | Isolate state, remove global shared mutation |
+| `mockJwt` green, real Bearer red | Broken decoder/JWKS/claim validators | Sign real token, check issuer/audience/time |
+| Real Bearer 401 where missing-scope test expects 403 | Authentication failed before authorization | Fix signature/claims before testing scopes |
+| Wrong-issuer token still returns 200 | Validator dropped or test bypassed decoder | Check `setJwtValidator` and real HTTP test |
+| Expired token still returns 200 | Excessive skew, missing validator, or mock | Fixed-clock validator test + real HTTP |
+| Opaque token always active in tests | Mock introspector | Use introspection stub returning `active=false` |
+| Outbound API gets 401 after long run | OAuth2 Client holds expired token | Check authorized client/refresh manager |
+| JWKS endpoint network error | Stub/CDN/proxy/timeout | Check HTTP fetch and error handling |
+| `401` returned yet DB still mutated | Filter/async side effect before auth | Verify zero enqueueing, persistence, and events |
 
-## 26. Bài thực hành tổng hợp
+## 26. Comprehensive Lab Exercise
 
-**Bối cảnh:** Spring Boot Resource Server dùng RS256, issuer `https://issuer.example.invalid`, audience `reports-api`, scope `reports.read`; endpoint `GET /api/reports` yêu cầu scope và `POST /api/exports` chỉ cho phép token hợp lệ.
+**Context:** Spring Boot Resource Server using RS256, issuer `https://issuer.example.invalid`, audience `reports-api`, scope `reports.read`; `GET /api/reports` requires the scope and `POST /api/exports` permits only valid tokens.
 
-### Phần A — Cố định đồng hồ ở unit validator test
+### Part A — Fixed Clock in Validator Unit Tests
 
-1. Chọn `NOW=2032-01-15T10:00:00Z`.
-2. Đặt skew 30 giây cho `JwtTimestampValidator`.
-3. Kiểm token `exp=NOW+10 phút` được chấp nhận.
-4. Kiểm `exp=NOW-2 phút` bị từ chối.
-5. Kiểm `nbf=NOW+2 phút` bị từ chối.
-6. Kiểm một token nằm **trong** leeway được chấp nhận để hiểu policy.
-7. Không dùng `Thread.sleep` hay `StepVerifier.withVirtualTime` để giả lập `Clock` của validator.
+1. Pick `NOW=2032-01-15T10:00:00Z`.
+2. Set a 30-second skew on `JwtTimestampValidator`.
+3. Verify a token with `exp=NOW+10 minutes` is accepted.
+4. Verify `exp=NOW-2 minutes` is rejected.
+5. Verify `nbf=NOW+2 minutes` is rejected.
+6. Verify a token **within** leeway is accepted to understand the policy.
+7. Never use `Thread.sleep` or `StepVerifier.withVirtualTime` to fake the validator's `Clock`.
 
-### Phần B — JWT ký thật qua HTTP
+### Part B — Genuinely Signed JWTs Over HTTP
 
-1. Tạo RSA key A, công bố public JWK A ở HTTP stub.
-2. Giữ decoder và validators/authority converter của ứng dụng.
-3. Token A hợp lệ, đủ scope → `200`.
-4. Token A hết hạn xa skew → `401`.
-5. Token A `nbf` tương lai xa skew → `401`.
-6. Token A sai issuer → `401`.
-7. Token A sai audience → `401`.
-8. Token ký key khác nhưng có cùng `kid` với A → `401`.
-9. Token A hợp lệ nhưng thiếu scope → `403`.
-10. Kiểm response không lộ secret và request bị từ chối không ghi business state.
+1. Generate RSA key A and publish public JWK A on an HTTP stub.
+2. Keep the application's real decoder, validators, and authority converter.
+3. Valid token A with right scope → `200`.
+4. Token A expired beyond skew → `401`.
+5. Token A future `nbf` beyond skew → `401`.
+6. Token A wrong issuer → `401`.
+7. Token A wrong audience → `401`.
+8. Token signed by a different key sharing A's `kid` → `401`.
+9. Valid token A lacking scope → `403`.
+10. Verify responses leak no secrets and denied requests write no business state.
 
-### Phần C — Key rotation
+### Part C — Key Rotation
 
-1. JWKS ban đầu chỉ có A; token A được xác minh.
-2. Sinh key B với `kid` khác.
-3. Công bố A+B ở stub, kiểm response JSON từ endpoint.
-4. Tạo **decoder mới** và kiểm token B được xác minh.
-5. Giữ decoder cũ, nghiên cứu refresh behavior của đúng phiên bản/cache.
-6. Dùng cache/lifecycle có kiểm soát để kiểm B được chấp nhận sau cập nhật.
-7. Gỡ A theo policy, kiểm token A còn hạn bị từ chối **sau khi verifier cập nhật trust**.
-8. Không `Thread.sleep(300000)` để hy vọng cache tự hết hạn.
+1. Initial JWKS contains only A; token A verifies.
+2. Generate key B with a different `kid`.
+3. Publish A+B on the stub; verify endpoint JSON response.
+4. Build a **fresh decoder** and verify token B decodes.
+5. Keep the older decoder and inspect refresh behavior for your exact version/cache.
+6. Use controlled cache/lifecycle to verify B is accepted after refresh.
+7. Retire A per policy and verify an unexpired token A is rejected **after verifiers update trust**.
+8. Never call `Thread.sleep(300000)` hoping the cache expires on its own.
 
-### Phần D — CI và chạy song song
+### Part D — CI and Parallel Runs
 
-1. Chạy từng ca riêng và chạy toàn suite.
-2. Tạo correlation ID và JWKS URL/decoder state riêng cho test khi cần.
-3. Cố ý chạy class thử rotation và class thử expiry cùng nhau để tìm shared cache.
-4. Xác minh không có static mutable JWKS document bị các test ghi đồng thời.
-5. Đọc log metadata không chứa token.
-6. Ghi root cause theo ranh giới: clock/fixture, validators, JWKS, cache hay test harness.
+1. Run each case solo and across the full suite.
+2. Give tests dedicated correlation IDs and JWKS URL/decoder states as needed.
+3. Intentionally run rotation and expiry classes together to surface shared caches.
+4. Verify no shared mutable JWKS document is overwritten concurrently by parallel tests.
+5. Inspect token-free metadata logs.
+6. Record root cause by boundary: clock/fixture, validators, JWKS, cache, or test harness.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1.** Tại sao token `exp=now-1s` có thể vẫn được chấp nhận? Vì clock skew/leeway của verifier có thể cho phép một khoảng trễ nhỏ.
+**1.** Why might a token with `exp=now-1s` still be accepted? Because verifier clock skew/leeway allows a small grace window.
 
-**2.** `@WithMockUser` hoặc `mockJwt()` xanh có chứng minh `exp` được kiểm? Không. Chúng đã tạo authentication giả lập mà không đi qua decoder raw JWT.
+**2.** Do green `@WithMockUser` or `mockJwt()` tests prove `exp` is enforced? No. They inject mock authentication without running a raw JWT decoder.
 
-**3.** JWT ký bằng B bị `401` khi JWKS chỉ công bố A. Đây chắc chắn là token hết hạn? Không. Đây có thể là key lookup/signature failure; giữ token B còn hạn để phân biệt.
+**3.** A JWT signed with B gets `401` when JWKS publishes only A. Is that definitely an expired token? No. It can be a key lookup/signature failure; keep B's token unexpired to distinguish.
 
-**4.** Vì sao không dùng lại `kid=A` cho key B? Vì cache và key selector có thể chọn public key A dù token được ký bằng private key B.
+**4.** Why must you never reuse `kid=A` for key B? Because caches and key selectors may pick public key A even though the token was signed with private key B.
 
-**5.** Tạo decoder mới nhận token B có chứng minh decoder cũ tự refresh được không? Không. Nó chỉ chứng minh cấu hình/key B đúng khi không có cache cũ.
+**5.** Does a fresh decoder accepting token B prove an older decoder auto-refreshes? No. It only proves key B/config works without an older cache.
 
-**6.** Xóa JWKS cache có refresh access token đã hết hạn của OAuth2 Client không? Không. Public key cache và authorized-client token cache là hai thứ khác nhau.
+**6.** Does clearing the JWKS cache refresh an expired OAuth2 Client access token? No. Public-key caches and authorized-client token caches are completely separate.
 
-**7.** Một token đã hết hạn nhưng Resource Server chấp nhận trong test, có nên bỏ validator thời gian? Không. Cần kiểm mock-vs-real, skew, custom validator và nguồn clock; không nới chính sách để làm xanh test.
+**7.** If an expired token is accepted by the Resource Server in a test, should you remove the timestamp validator? No. Check mock-vs-real setup, skew, custom validators, and clock sources; never relax policies to make tests green.
 
-**8.** `202 Accepted` cho request có token sai, nhưng vài giây sau DB xuất hiện job mới, test HTTP đã đạt yêu cầu chưa? Chưa. Đây có thể là tác dụng phụ nghiệp vụ trái phép, cần kiểm ranh giới enqueue và hậu điều kiện.
+**8.** A request with a bad token gets `202 Accepted`, and seconds later a new job appears in the DB—did the HTTP test pass? No. That indicates an unauthorized business side effect; check enqueueing boundaries and post-conditions.
 
-## 27. Checklist trước khi merge hoặc nâng cấp framework
+## 27. Pre-Merge / Pre-Upgrade Checklist
 
-- [ ] Phân biệt lỗi `exp/nbf`, signature/key, issuer/audience và authorization.
-- [ ] JWT NumericDate dùng epoch seconds đúng, không nhầm milliseconds.
-- [ ] Không dùng `LocalDateTime` thiếu timezone để xây JWT fixture.
-- [ ] Test timestamp bằng `Clock.fixed` ở cấp validator.
-- [ ] HTTP integration dùng token ký thật, hạn xa biên skew khi muốn test rõ nguyên nhân.
-- [ ] Không dùng `mockJwt`/`jwt()` để tuyên bố kiểm chữ ký/expiry.
-- [ ] Không thay toàn bộ validators bằng audience validator đơn lẻ.
-- [ ] Không mở rộng clock skew chỉ để sửa CI.
-- [ ] Có đối chứng token hợp lệ được chấp nhận qua đúng endpoint.
-- [ ] JWKS chỉ chứa **public** keys của test; private key không được công bố.
-- [ ] `kid` mới cho key mới và overlap A+B trước khi issuer chuyển sang ký B.
-- [ ] Test JWKS publisher, decoder mới và decoder cũ là **ba câu hỏi riêng**.
-- [ ] Cache TTL/eviction được kiểm trên đúng phiên bản thay vì đoán mặc định.
-- [ ] `@DynamicPropertySource`/test server lifecycle/context caching nhất quán.
-- [ ] Không có shared mutable JWKS state làm test parallel bị lẫn.
-- [ ] JWKS test không gọi IdP production hoặc phụ thuộc Internet.
-- [ ] Opaque token dùng introspection, không JWT decoder.
-- [ ] OAuth2 Client refresh được kiểm tách khỏi Resource Server JWT validation.
-- [ ] Không có token/cookie/client secret thực trong CI logs hoặc artifacts.
-- [ ] Với `401/403`, kiểm thêm không có DB/outbox/queue business side effects.
-- [ ] Có ma trận dương/âm cho signature, issuer, audience, time, scope và owner.
-- [ ] Không cập nhật expected `401` thành `200` chỉ để che thay đổi policy ngoài ý muốn.
-- [ ] Báo cáo ghi rõ mock test, decoder unit test và HTTP signed-token integration test.
-- [ ] Cleanup JWKS server, executor/cache/test fixtures sau ca test.
+- [ ] Distinguished `exp/nbf`, signature/key, issuer/audience, and authorization failures.
+- [ ] JWT NumericDates use epoch seconds accurately, never milliseconds by mistake.
+- [ ] No timezone-less `LocalDateTime` used when constructing JWT fixtures.
+- [ ] Timestamp checks tested with `Clock.fixed` at the validator level.
+- [ ] HTTP integration tests use genuinely signed tokens well outside skew boundaries when isolating causes.
+- [ ] Never used `mockJwt`/`jwt()` to claim signature/expiry verification.
+- [ ] Did not replace all validators with a standalone audience validator.
+- [ ] Did not widen clock skew merely to fix CI.
+- [ ] Included positive control with valid token accepted at the same endpoint.
+- [ ] JWKS exposes **public** test keys only; private keys are never published.
+- [ ] New `kid` for new keys and A+B overlap before the issuer switches to signing with B.
+- [ ] JWKS publisher, fresh decoder, and existing decoder refresh tested as **three separate questions**.
+- [ ] Cache TTL/eviction tested on the exact version instead of guessing defaults.
+- [ ] `@DynamicPropertySource`/test server lifecycles/context caching aligned consistently.
+- [ ] No shared mutable JWKS state corrupting parallel tests.
+- [ ] JWKS tests never call production IdPs or depend on Internet access.
+- [ ] Opaque tokens use introspection, not a JWT decoder.
+- [ ] OAuth2 Client refresh tested separately from Resource Server JWT validation.
+- [ ] No real tokens/cookies/client secrets in CI logs or artifacts.
+- [ ] On `401/403`, verified zero DB/outbox/queue business side effects.
+- [ ] Positive/negative matrix covers signature, issuer, audience, time, scope, and owner.
+- [ ] Never changed expected `401` to `200` just to mask unintended policy changes.
+- [ ] Reports clearly distinguish mock tests, decoder unit tests, and signed-token HTTP integration tests.
+- [ ] Cleaned up JWKS servers, executors/caches/test fixtures after each test.
 
-## 28. Tài liệu tham khảo
+## 28. References
 
 - [Spring Security — Servlet OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
 - [Spring Security — Reactive OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html)
@@ -1670,4 +1670,4 @@ Một đối chứng dương **cùng endpoint** với token còn hạn và scope
 - [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html)
 - [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414.html)
 
-**Kết luận:** Test JWT không ổn định thường không phải một vấn đề duy nhất. `exp`/`nbf` và clock skew cần được đo bằng một đồng hồ có kiểm soát; signature/JWKS cần được kiểm bằng raw Bearer token đã ký cùng bộ public keys tin cậy; key rotation cần có giai đoạn overlap và test cache lifecycle tách biệt; OAuth2 Client refresh hoặc opaque-token introspection cần workflow riêng. Một bộ test tốt luôn có đối chứng token hợp lệ, chủ động làm sai **một điều kiện**, không log credential, và không nới lỏng validator để chỉ khiến CI xanh.
+**Conclusion:** Flaky JWT tests rarely stem from a single issue. `exp`/`nbf` and clock skew must be measured with a controllable clock; signatures/JWKS must be tested with genuinely signed raw Bearer tokens against trusted public keys; key rotation requires an overlap phase and isolated cache-lifecycle tests; and OAuth2 Client refresh or opaque-token introspection require their own workflows. A strong test suite always pairs valid-token controls with single-fault negative cases, keeps credentials out of logs, and never relaxes validators just to turn CI green.

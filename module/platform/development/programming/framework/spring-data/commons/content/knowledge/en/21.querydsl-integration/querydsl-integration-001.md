@@ -1,33 +1,33 @@
-# Predicate có kiểu và các lớp Q-type
+# Typed Predicates and Q-type Classes
 
-Khi viết một bộ lọc động, chuỗi như `"age"` hoặc `"customer.address.city"` rất dễ bị gõ sai và khó được trình biên dịch kiểm tra. Querydsl cung cấp một cách biểu diễn khác: thuộc tính miền được truy cập qua các đối tượng đường dẫn có kiểu, và điều kiện truy vấn được tạo thành cây biểu thức Java.
+When writing a dynamic filter, strings like `"age"` or `"customer.address.city"` are prone to typos and difficult for the compiler to check. Querydsl provides an alternative representation: domain properties are accessed through typed path objects, and query conditions are built as a Java expression tree.
 
-Bài học thuộc chương **Tích hợp Querydsl** của **SPRING_DATA_COMMONS**. Trọng tâm là hiểu **predicate có kiểu**, vai trò của các lớp **Q-type** và cách đưa predicate vào abstraction repository của Spring Data. Ví dụ chọn Spring Data JPA để minh họa cách thực thi; khả năng hỗ trợ ở module lưu trữ khác cần được xác nhận riêng.
+This lesson belongs to the **Querydsl Integration** chapter of **SPRING_DATA_COMMONS**. The focus is on understanding **typed predicates**, the role of **Q-type** classes, and how predicates are passed into Spring Data's repository abstraction. Spring Data JPA is used in examples to illustrate execution; support in other store modules must be verified separately.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Q-type đại diện cho metadata truy vấn thay vì dữ liệu của một bản ghi.
-- Tạo điều kiện chuỗi, số, Boolean và enum qua các đường dẫn có kiểu.
-- Ghép AND, OR và NOT với nhóm điều kiện rõ ràng.
-- Tạo bộ lọc tùy chọn bằng `BooleanBuilder`.
-- Phân biệt kiểm tra kiểu lúc biên dịch với tính đúng nghiệp vụ và khả năng thực thi ở store.
+- Explain that Q-types represent query metadata rather than the data of a single record.
+- Build string, numeric, Boolean, and enum conditions via typed paths.
+- Combine AND, OR, and NOT with clear condition grouping.
+- Build optional filters using `BooleanBuilder`.
+- Distinguish compile-time type checking from business correctness and store execution capabilities.
 
-## 1. Predicate trong Querydsl là một biểu thức truy vấn
+## 1. A Predicate in Querydsl Is a Query Expression
 
-Giả sử có kiểu miền `Customer` với các thuộc tính sau:
+Suppose we have a domain type `Customer` with the following properties:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 |---|---|---|
-| `id` | `Long` | Định danh |
-| `displayName` | `String` | Tên hiển thị |
-| `email` | `String` | Địa chỉ email |
-| `age` | `Integer` | Tuổi |
-| `active` | `Boolean` | Trạng thái hoạt động |
-| `status` | `CustomerStatus` | Trạng thái nghiệp vụ |
-| `creditLimit` | `BigDecimal` | Hạn mức tín dụng |
-| `address` | `Address` | Giá trị địa chỉ có thuộc tính `city` |
+| `id` | `Long` | Identifier |
+| `displayName` | `String` | Display name |
+| `email` | `String` | Email address |
+| `age` | `Integer` | Age |
+| `active` | `Boolean` | Active status |
+| `status` | `CustomerStatus` | Business status |
+| `creditLimit` | `BigDecimal` | Credit limit |
+| `address` | `Address` | Address value having a `city` property |
 
-Enum minh họa:
+Sample enum:
 
 ~~~java
 public enum CustomerStatus {
@@ -37,7 +37,7 @@ public enum CustomerStatus {
 }
 ~~~
 
-Nếu Q-type tương ứng đã được sinh, có thể viết:
+If the corresponding Q-type has been generated, you can write:
 
 ~~~java
 import com.querydsl.core.types.dsl.BooleanExpression;
@@ -48,46 +48,46 @@ BooleanExpression predicate = customer.age.goe(18)
     .and(customer.active.isTrue());
 ~~~
 
-Điều kiện này biểu đạt:
+This condition expresses:
 
 ~~~text
 age >= 18
 AND active = true
 ~~~
 
-Nó chưa phải danh sách kết quả và cũng chưa tự gửi truy vấn tới cơ sở dữ liệu. Querydsl đang xây dựng một cây biểu thức để thành phần thực thi chuyển sang truy vấn phù hợp.
+It is not yet a list of results, nor does it send a query to the database on its own. Querydsl is building an expression tree so that the execution component can translate it into an appropriate query.
 
-Luồng xử lý:
+Processing flow:
 
 ~~~text
-Mô hình miền
+Domain model
     |
-    | sinh metadata truy vấn
+    | generate query metadata
     v
-QCustomer và các đường dẫn có kiểu
+QCustomer and typed paths
     |
-    | tạo biểu thức bằng API Java
+    | build expressions via Java API
     v
 Predicate
     |
-    | repository hoặc query API thực thi
+    | executed by repository or query API
     v
-Truy vấn theo module và store
+Module- and store-specific query
     |
     v
-Kết quả
+Results
 ~~~
 
-### 1.1. Không nhầm với java.util.function.Predicate
+### 1.1. Do Not Confuse with java.util.function.Predicate
 
-Hai kiểu sau có cùng tên nhưng vai trò khác nhau:
+The following two types share the same name but have different roles:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `com.querydsl.core.types.Predicate` | Biểu thức truy vấn để Querydsl và adapter xử lý |
-| `java.util.function.Predicate<T>` | Hàm Java nhận một đối tượng và trả về boolean |
+| `com.querydsl.core.types.Predicate` | Query expression to be processed by Querydsl and the adapter |
+| `java.util.function.Predicate<T>` | Java function that takes an object and returns a boolean |
 
-Ví dụ lọc một Java Stream:
+Example of filtering a Java Stream:
 
 ~~~java
 java.util.function.Predicate<Customer> adult =
@@ -95,26 +95,26 @@ java.util.function.Predicate<Customer> adult =
         && customer.getAge() >= 18;
 ~~~
 
-Lambda này kiểm tra một đối tượng đã có trong bộ nhớ. Nó không phải predicate mà `QuerydslPredicateExecutor` nhận.
+This lambda checks an object already in memory. It is not the predicate accepted by `QuerydslPredicateExecutor`.
 
-Ví dụ đúng cho Querydsl:
+Correct example for Querydsl:
 
 ~~~java
 com.querydsl.core.types.Predicate adult =
     QCustomer.customer.age.goe(18);
 ~~~
 
-Nếu IDE tự import nhầm `java.util.function.Predicate`, hãy sửa import; không chuyển thành lọc dữ liệu trong bộ nhớ chỉ để làm hết lỗi kiểu.
+If your IDE auto-imports `java.util.function.Predicate` by mistake, fix the import; do not switch to in-memory filtering just to make the type error go away.
 
-## 2. Q-type là gì?
+## 2. What Is a Q-type?
 
-Theo quy ước thông dụng, kiểu miền `Customer` có lớp truy vấn `QCustomer`; `Address` có thể có `QAddress`. Lớp này thường được công cụ sinh mã tạo ra từ metadata của mô hình.
+By common convention, the domain type `Customer` has a query class `QCustomer`; `Address` may have `QAddress`. This class is typically generated by a code generation tool from the model's metadata.
 
-Một phần Q-type có thể trông như sau:
+A portion of a Q-type might look like this:
 
 ~~~java
-// Minh họa cấu trúc đã rút gọn.
-// Đây không phải file cần tự viết thay cho mã được sinh.
+// Simplified structural illustration.
+// This is not a file you should write manually instead of generated code.
 
 public class QCustomer extends EntityPathBase<Customer> {
 
@@ -142,53 +142,53 @@ public class QCustomer extends EntityPathBase<Customer> {
 }
 ~~~
 
-Các kiểu như `EntityPathBase`, `StringPath`, `NumberPath`, `BooleanPath` và `EnumPath` thuộc API Querydsl. Mã sinh thực tế có thể có thêm constructor, metadata, đường dẫn định danh, quan hệ và cấu hình khởi tạo đường dẫn.
+Types such as `EntityPathBase`, `StringPath`, `NumberPath`, `BooleanPath`, and `EnumPath` belong to the Querydsl API. Actual generated code may include additional constructors, metadata, identifier paths, relationships, and path initialization configuration.
 
-Bảng đối chiếu:
+Reference table:
 
-| Thành phần | Đại diện cho |
+| Component | Represents |
 |---|---|
-| `Customer` | Kiểu dữ liệu miền |
-| Một đối tượng `Customer` | Dữ liệu của một khách hàng |
-| `QCustomer` | Kiểu metadata truy vấn cho Customer |
-| `QCustomer.customer` | Một đường dẫn gốc với tên biến truy vấn |
-| `QCustomer.customer.age` | Đường dẫn thuộc tính tuổi, có kiểu số |
-| `QCustomer.customer.age.goe(18)` | Biểu thức so sánh tuổi |
+| `Customer` | Domain data type |
+| A `Customer` instance | Data of a single customer |
+| `QCustomer` | Query metadata type for Customer |
+| `QCustomer.customer` | A root path with a query variable name |
+| `QCustomer.customer.age` | Path for the age property, with a numeric type |
+| `QCustomer.customer.age.goe(18)` | Comparison expression on age |
 
-`QCustomer.customer` không chứa thông tin của một khách hàng cụ thể. Nó không có “tuổi hiện tại” để đọc; `age` là đường dẫn dùng để tạo biểu thức.
+`QCustomer.customer` does not hold information for a specific customer. It has no "current age" to read; `age` is a path used to build expressions.
 
-### 2.1. Tên biến truy vấn không phải tên bảng
+### 2.1. A Query Variable Name Is Not a Table Name
 
 ~~~java
 QCustomer buyer = new QCustomer("buyer");
 ~~~
 
-Chuỗi `"buyer"` là tên biến cho đường dẫn truy vấn. Nó không tự đổi tên entity, bảng hoặc collection.
+The string `"buyer"` is the variable name for the query path. It does not rename the entity, table, or collection on its own.
 
-Tên biến hữu ích khi một truy vấn đầy đủ cần phân biệt nhiều vai trò của cùng một kiểu miền. Nhưng một đường dẫn gốc mới không tự đăng ký nguồn dữ liệu hoặc join trong repository. Khi dùng `QuerydslPredicateExecutor`, nên bắt đầu bằng đường dẫn gốc thông dụng mà integration sử dụng; truy vấn nhiều alias cần được thiết kế trong query API phù hợp.
+Variable names are useful when a full query needs to distinguish multiple roles of the same domain type. However, a new root path does not automatically register a data source or join in a repository. When using `QuerydslPredicateExecutor`, you should start with the standard root path used by the integration; multi-alias queries should be designed in an appropriate query API.
 
-### 2.2. Không sửa trực tiếp mã Q-type được sinh
+### 2.2. Do Not Directly Edit Generated Q-type Code
 
-Nếu thêm hoặc đổi tên thuộc tính miền, cập nhật mô hình rồi sinh lại Q-type bằng quy trình của dự án.
+If you add or rename a domain property, update the model and regenerate the Q-types using your project's build process.
 
-Sửa tay `QCustomer` tạo ra sự lệch giữa metadata truy vấn và mô hình. Lần sinh mã tiếp theo cũng có thể ghi đè thay đổi.
+Manually editing `QCustomer` creates a mismatch between the query metadata and the model. The next code generation run may also overwrite your changes.
 
-Nếu thuộc tính `displayName` đổi thành `fullName` và Q-type được cập nhật đúng, những vị trí còn gọi `customer.displayName` sẽ không biên dịch. Đây là một lợi ích quan trọng so với việc giữ tên thuộc tính trong chuỗi.
+If the `displayName` property is renamed to `fullName` and the Q-type is updated properly, any places still calling `customer.displayName` will fail to compile. This is a key advantage over keeping property names in strings.
 
-## 3. Vì sao gọi là có kiểu?
+## 3. Why Is It Called Typed?
 
-Đường dẫn giữ kiểu của thuộc tính và cung cấp các toán tử tương ứng.
+Each path preserves the property's type and provides the corresponding operators.
 
-| Thuộc tính | Đường dẫn thường gặp | Ví dụ điều kiện |
+| Property | Common Path | Example Condition |
 |---|---|---|
 | `String displayName` | `StringPath` | `containsIgnoreCase("an")` |
 | `Integer age` | `NumberPath<Integer>` | `goe(18)`, `loe(65)` |
 | `BigDecimal creditLimit` | `NumberPath<BigDecimal>` | `goe(new BigDecimal("1000"))` |
 | `Boolean active` | `BooleanPath` | `isTrue()`, `isFalse()` |
 | `CustomerStatus status` | `EnumPath<CustomerStatus>` | `eq(CustomerStatus.ACTIVE)` |
-| Thuộc tính có thể null | Đường dẫn tương ứng | `isNull()`, `isNotNull()` |
+| Nullable property | Corresponding path | `isNull()`, `isNotNull()` |
 
-Ví dụ:
+Example:
 
 ~~~java
 BooleanExpression predicate = customer.displayName
@@ -198,40 +198,40 @@ BooleanExpression predicate = customer.displayName
     .and(customer.status.eq(CustomerStatus.ACTIVE));
 ~~~
 
-Các biểu thức sau minh họa lỗi kiểu và không dùng làm mã chạy:
+The following expressions illustrate type errors and are not runnable code:
 
 ~~~java
-// Sai: đường dẫn số không có toán tử tìm chuỗi con này.
+// Wrong: a numeric path does not have this substring search operator.
 customer.age.contains("18");
 
-// Sai: age là Integer, không phải String.
+// Wrong: age is Integer, not String.
 customer.age.eq("18");
 
-// Sai: status cần CustomerStatus, không phải tên enum dạng chuỗi.
+// Wrong: status expects CustomerStatus, not an enum name as a string.
 customer.status.eq("ACTIVE");
 ~~~
 
-Trình biên dịch giúp phát hiện sai thuộc tính hoặc sai loại toán tử trước khi chạy truy vấn.
+The compiler helps catch invalid properties or mismatched operator/argument types before the query runs.
 
-Tuy nhiên, nó không phát hiện được mọi sai lầm:
+However, it cannot catch every mistake:
 
 ~~~java
 customer.age.goe(180);
 ~~~
 
-Biểu thức này hợp lệ về kiểu, nhưng có thể sai nghiệp vụ nếu người viết định nhập tuổi tối thiểu 18.
+This expression is type-valid, yet it may be wrong in business terms if the author intended a minimum age of 18.
 
-## 4. Predicate, BooleanExpression và BooleanBuilder
+## 4. Predicate, BooleanExpression, and BooleanBuilder
 
-Ba kiểu thường xuất hiện cùng nhau:
+Three types frequently appear together:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `Predicate` | Hợp đồng chung cho biểu thức điều kiện Querydsl |
-| `BooleanExpression` | Biểu thức Boolean có API ghép `and`, `or`, `not` |
-| `BooleanBuilder` | Bộ tích lũy điều kiện có thể thay đổi khi xây truy vấn động |
+| `Predicate` | Common contract for Querydsl condition expressions |
+| `BooleanExpression` | Boolean expression with fluent `and`, `or`, `not` combination API |
+| `BooleanBuilder` | Mutable condition accumulator when building dynamic queries |
 
-Có thể gán `BooleanExpression` cho biến `Predicate`:
+You can assign a `BooleanExpression` to a `Predicate` variable:
 
 ~~~java
 import com.querydsl.core.types.Predicate;
@@ -241,23 +241,23 @@ BooleanExpression adult = customer.age.goe(18);
 Predicate predicate = adult;
 ~~~
 
-`BooleanExpression` phù hợp khi đã có một điều kiện nền rõ ràng. Các phép ghép trả về biểu thức mới:
+`BooleanExpression` is suitable when you already have a clear base condition. Combining methods return a new expression:
 
 ~~~java
 BooleanExpression adult = customer.age.goe(18);
 
-// Không giữ lại biểu thức mới nên adult không được bổ sung điều kiện.
+// The new expression is not retained, so adult does not gain the additional condition.
 adult.and(customer.active.isTrue());
 ~~~
 
-Cách đúng:
+Correct way:
 
 ~~~java
 BooleanExpression activeAdult =
     adult.and(customer.active.isTrue());
 ~~~
 
-Ngược lại, `BooleanBuilder` tích lũy trạng thái:
+By contrast, `BooleanBuilder` accumulates state:
 
 ~~~java
 import com.querydsl.core.BooleanBuilder;
@@ -267,19 +267,19 @@ builder.and(customer.age.goe(18));
 builder.and(customer.active.isTrue());
 ~~~
 
-Tạo builder riêng cho từng lần xây bộ lọc. Không dùng một builder dùng chung có thể bị nhiều request bổ sung điều kiện lẫn nhau.
+Create a separate builder for each filter construction. Do not share a single builder across requests where multiple requests could add conditions to each other.
 
-## 5. Ghép AND, OR và NOT với nhóm điều kiện rõ ràng
+## 5. Combining AND, OR, and NOT with Clear Condition Grouping
 
-Giả sử yêu cầu là:
+Suppose the requirement is:
 
 ~~~text
-Đang hoạt động
+Active
 AND
-(tên chứa từ khóa OR email chứa từ khóa)
+(name contains keyword OR email contains keyword)
 ~~~
 
-Viết phần tìm từ khóa thành một nhóm:
+Write the keyword search part as a group:
 
 ~~~java
 BooleanExpression keywordMatches = customer.displayName
@@ -290,7 +290,7 @@ BooleanExpression predicate = customer.active.isTrue()
     .and(keywordMatches);
 ~~~
 
-So sánh với:
+Compare with:
 
 ~~~java
 BooleanExpression differentPredicate = customer.active.isTrue()
@@ -298,45 +298,45 @@ BooleanExpression differentPredicate = customer.active.isTrue()
     .or(customer.email.containsIgnoreCase("an"));
 ~~~
 
-Biểu thức thứ hai có cấu trúc:
+The second expression has the structure:
 
 ~~~text
-(đang hoạt động AND tên khớp)
-OR email khớp
+(active AND name matches)
+OR email matches
 ~~~
 
-Một khách hàng không hoạt động vẫn có thể được chọn nếu email khớp.
+An inactive customer could still be selected if their email matches.
 
-Không suy ra nhóm điều kiện chỉ từ thứ tự các dòng. Các lời gọi phương thức đang tạo một cây biểu thức; biến trung gian và dấu ngoặc trong biểu thức con giúp thể hiện ý định.
+Do not infer condition grouping solely from line order. Method calls build an expression tree; intermediate variables and parentheses in sub-expressions help express intent clearly.
 
-Ví dụ NOT:
+NOT example:
 
 ~~~java
 BooleanExpression notClosed =
     customer.status.eq(CustomerStatus.CLOSED).not();
 ~~~
 
-Biểu thức này không mặc nhiên có nghĩa “bao gồm cả trạng thái null”. Quy tắc null vẫn phụ thuộc phép so sánh mà store thực hiện.
+This expression does not automatically mean "also include null status." Null rules still depend on how the store evaluates comparisons.
 
-## 6. Null: đường dẫn có kiểu không tự quyết định nghiệp vụ
+## 6. Null: Typed Paths Do Not Decide Business Semantics on Their Own
 
-### 6.1. Dùng isNull, không dùng eq(null)
+### 6.1. Use isNull, Not eq(null)
 
-Để tìm email null:
+To find null emails:
 
 ~~~java
 BooleanExpression missingEmail = customer.email.isNull();
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~java
 customer.email.eq((String) null);
 ~~~
 
-Với API so sánh tương ứng, `eq(null)` không phải cách diễn đạt null được phép; hãy dùng `isNull()`.
+With the corresponding comparison API, `eq(null)` is not an allowed way to express null; use `isNull()`.
 
-Cũng không viết:
+Also do not write:
 
 ~~~java
 if (customer.email == null) {
@@ -344,11 +344,11 @@ if (customer.email == null) {
 }
 ~~~
 
-Biểu thức Java trên đang kiểm tra đối tượng đường dẫn, không kiểm tra dữ liệu email trong store.
+That Java expression checks the path object itself, not the email data in the store.
 
-### 6.2. Bỏ qua bộ lọc và tìm giá trị null là hai việc khác nhau
+### 6.2. Skipping a Filter and Searching for Null Are Two Different Things
 
-Giả sử người dùng không chọn trạng thái hoạt động:
+Suppose the user did not select an active status:
 
 ~~~java
 Boolean activeFilter = null;
@@ -358,27 +358,27 @@ if (activeFilter != null) {
 }
 ~~~
 
-Ở đây, null có nghĩa **không thêm điều kiện**. Nó khác với:
+Here, null means **do not add a condition**. It differs from:
 
 ~~~java
 builder.and(customer.active.isNull());
 ~~~
 
-Điều kiện thứ hai chủ động tìm dữ liệu có trạng thái null.
+The second condition actively searches for records whose status is null.
 
-Một DTO dùng `Boolean` có thể phân biệt ba lựa chọn: không lọc, true và false. Nếu dùng `boolean`, giá trị mặc định false có thể làm mất khả năng biểu diễn “không chọn”.
+A DTO using `Boolean` can distinguish three choices: no filter, true, and false. If `boolean` is used, the default value false may lose the ability to represent "unselected."
 
-### 6.3. NOT và khác nhau có thể không chọn giá trị null
+### 6.3. NOT and Not-Equal May Not Match Null Values
 
-Trong môi trường SQL, các phép so sánh với null chịu quy tắc logic ba giá trị. Vì vậy:
+In an SQL environment, comparisons involving null follow three-valued logic. Therefore:
 
 ~~~java
 customer.email.ne("blocked@example.com");
 ~~~
 
-không đồng nghĩa một cách tổng quát với “mọi bản ghi ngoại trừ email này, kể cả null”.
+does not generally mean "every record except this email, including null."
 
-Nếu nghiệp vụ muốn cho phép null, thể hiện rõ:
+If business rules intend to allow null, state it explicitly:
 
 ~~~java
 BooleanExpression allowedEmail = customer.email
@@ -386,19 +386,19 @@ BooleanExpression allowedEmail = customer.email
     .or(customer.email.isNull());
 ~~~
 
-Khi chuyển sang store khác, cần xác nhận cách null và trường không tồn tại được xử lý. Tính có kiểu của đường dẫn không chuẩn hóa mọi khác biệt giữa các kho dữ liệu.
+When switching to another store, verify how null and missing fields are handled. Typed paths do not standardize every difference across data stores.
 
-## 7. Xây bộ lọc động bằng BooleanBuilder
+## 7. Building Dynamic Filters with BooleanBuilder
 
-Màn hình tìm khách hàng có các tiêu chí tùy chọn:
+A customer search screen has optional criteria:
 
-- Từ khóa trong tên hoặc email.
-- Tuổi tối thiểu và tối đa.
-- Trạng thái hoạt động.
-- Trạng thái nghiệp vụ.
-- Hạn mức tín dụng tối thiểu.
+- Keyword in name or email.
+- Minimum and maximum age.
+- Active status.
+- Business status.
+- Minimum credit limit.
 
-Ví dụ dưới đây tạo predicate riêng cho mỗi lần tìm kiếm và yêu cầu có ít nhất một bộ lọc.
+The example below creates a separate predicate for each search and requires at least one filter.
 
 ~~~java
 import java.math.BigDecimal;
@@ -422,26 +422,26 @@ public final class CustomerPredicates {
 
         if (minAge != null && minAge < 0) {
             throw new IllegalArgumentException(
-                "Tuổi tối thiểu không được âm"
+                "Minimum age must not be negative"
             );
         }
 
         if (maxAge != null && maxAge < 0) {
             throw new IllegalArgumentException(
-                "Tuổi tối đa không được âm"
+                "Maximum age must not be negative"
             );
         }
 
         if (minAge != null && maxAge != null && minAge > maxAge) {
             throw new IllegalArgumentException(
-                "Tuổi tối thiểu không được lớn hơn tuổi tối đa"
+                "Minimum age must not be greater than maximum age"
             );
         }
 
         if (minimumCreditLimit != null
                 && minimumCreditLimit.signum() < 0) {
             throw new IllegalArgumentException(
-                "Hạn mức tối thiểu không được âm"
+                "Minimum credit limit must not be negative"
             );
         }
 
@@ -483,7 +483,7 @@ public final class CustomerPredicates {
 
         if (!builder.hasValue()) {
             throw new IllegalArgumentException(
-                "Cần ít nhất một bộ lọc"
+                "At least one filter is required"
             );
         }
 
@@ -501,23 +501,23 @@ public final class CustomerPredicates {
 }
 ~~~
 
-Những quyết định nghiệp vụ trong ví dụ:
+Business decisions in the example:
 
-| Tình huống | Chính sách |
+| Scenario | Policy |
 |---|---|
-| Từ khóa null hoặc chỉ có khoảng trắng được trim xử lý | Bỏ qua điều kiện từ khóa |
-| Khoảng tuổi không hợp lệ | Từ chối đầu vào |
-| `active = null` | Không lọc trạng thái hoạt động |
-| `active = false` | Thêm điều kiện false |
-| Không có bộ lọc nào | Từ chối để tránh tìm toàn bộ ngoài ý muốn |
+| Keyword is null or whitespace-only handled by trim | Skip the keyword condition |
+| Invalid age range | Reject input |
+| `active = null` | Do not filter by active status |
+| `active = false` | Add the false condition |
+| No filters provided | Reject to avoid unintentional full-table scans |
 
-Chính sách “phải có bộ lọc” thuộc ứng dụng, không phải quy tắc bắt buộc của Querydsl. Nếu màn hình cho phép xem toàn bộ, hãy triển khai đường đọc đó một cách chủ động.
+The "must have at least one filter" policy belongs to the application, not a mandatory Querydsl rule. If a screen allows viewing all records, implement that read path deliberately.
 
-Hàm `trimToNull` dùng `trim()` nên không phải giải pháp xử lý mọi khoảng trắng Unicode. Nó cũng không bỏ dấu tiếng Việt hoặc chuẩn hóa toàn bộ văn bản.
+The `trimToNull` method uses `trim()`, so it is not a solution for every Unicode whitespace character. It also does not strip Vietnamese diacritics or perform full text normalization.
 
-### 7.1. Predicate nhận được có cấu trúc gì?
+### 7.1. What Structure Does the Resulting Predicate Have?
 
-Lời gọi:
+The call:
 
 ~~~java
 Predicate predicate = CustomerPredicates.forSearch(
@@ -530,11 +530,11 @@ Predicate predicate = CustomerPredicates.forSearch(
 );
 ~~~
 
-tạo ý định:
+creates the intent:
 
 ~~~text
-(displayName chứa "an" không phân biệt hoa/thường
- OR email chứa "an" không phân biệt hoa/thường)
+(displayName contains "an" case-insensitive
+ OR email contains "an" case-insensitive)
 AND age >= 18
 AND age <= 65
 AND active = true
@@ -542,11 +542,11 @@ AND status = ACTIVE
 AND creditLimit >= 1000
 ~~~
 
-Kiểu dữ liệu của từng điều kiện được kiểm tra qua Q-type. Các quyết định như khoảng tuổi được phép hay yêu cầu tối thiểu một bộ lọc vẫn do ứng dụng xác định.
+The data type of each condition is checked via the Q-type. Decisions such as the allowed age range or requiring at least one filter remain up to the application.
 
-### 7.2. Biểu thức nhỏ có thể tái sử dụng
+### 7.2. Small Reusable Expressions
 
-Có thể tách quy tắc miền thành các hàm:
+Domain rules can be extracted into helper methods:
 
 ~~~java
 public static BooleanExpression activeAdults(QCustomer customer) {
@@ -560,7 +560,7 @@ public static BooleanExpression hasCreditLimitAtLeast(
 
     if (amount == null || amount.signum() < 0) {
         throw new IllegalArgumentException(
-            "Hạn mức phải có giá trị không âm"
+            "Credit limit must be non-negative"
         );
     }
 
@@ -568,7 +568,7 @@ public static BooleanExpression hasCreditLimitAtLeast(
 }
 ~~~
 
-Ghép chúng:
+Combining them:
 
 ~~~java
 BooleanExpression predicate =
@@ -579,11 +579,11 @@ BooleanExpression predicate =
         ));
 ~~~
 
-Truyền đường dẫn gốc vào hàm giúp nhìn rõ biểu thức đang áp dụng cho root nào. Đừng ghép các biểu thức dùng nhiều root hoặc alias khác nhau nếu truy vấn thực thi chưa khai báo các root đó.
+Passing the root path into the method makes it clear which root the expression applies to. Do not combine expressions using different roots or aliases unless the executed query declares those roots.
 
-## 8. Đưa predicate vào Spring Data repository
+## 8. Passing Predicates to a Spring Data Repository
 
-Với Spring Data JPA và cấu hình tích hợp Querydsl tương thích:
+With Spring Data JPA and a compatible Querydsl integration setup:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -595,21 +595,21 @@ public interface CustomerRepository
 }
 ~~~
 
-`JpaRepository` cung cấp các thao tác repository cho JPA. `QuerydslPredicateExecutor` bổ sung các điểm thực thi predicate.
+`JpaRepository` provides repository operations for JPA. `QuerydslPredicateExecutor` adds predicate execution entry points.
 
-Một số phương thức thông dụng:
+Common methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `findOne(predicate)` | Tìm tối đa một kết quả theo hợp đồng phương thức |
-| `findAll(predicate)` | Lấy các bản ghi khớp |
-| `findAll(predicate, pageable)` | Lọc và phân trang |
-| `count(predicate)` | Đếm bản ghi khớp |
-| `exists(predicate)` | Kiểm tra có bản ghi khớp |
+| `findOne(predicate)` | Find at most one result according to the method contract |
+| `findAll(predicate)` | Fetch matching records |
+| `findAll(predicate, pageable)` | Filter and paginate |
+| `count(predicate)` | Count matching records |
+| `exists(predicate)` | Check whether a matching record exists |
 
-`findOne` trả về `Optional` trong API tương ứng và không phải cách “lấy đại bản ghi đầu tiên”. Nếu có nhiều kết quả, có thể xảy ra lỗi kích thước kết quả không đúng. Dùng nó khi điều kiện thực sự xác định không quá một bản ghi.
+`findOne` returns `Optional` in the corresponding API and is not a way to "just grab the first record." If multiple results match, an incorrect result size error may occur. Use it when the condition genuinely identifies at most one record.
 
-Ví dụ lấy một trang:
+Example of fetching a page:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -635,179 +635,179 @@ Page<Customer> page = repository.findAll(
 );
 ~~~
 
-Bộ lọc nằm trong predicate; kích thước trang và thứ tự nằm trong `Pageable`.
+The filter lives in the predicate; page size and ordering live in `Pageable`.
 
-Ở ví dụ này, `Sort.by("id")` vẫn dùng tên thuộc tính dạng chuỗi. Tính có kiểu của predicate không làm mọi phần còn lại trong lời gọi tự trở thành có kiểu. Querydsl cũng có `OrderSpecifier` từ đường dẫn như `customer.id.asc()`; lựa chọn overload thực thi phải phù hợp API repository đang dùng.
+In this example, `Sort.by("id")` still uses a string property name. Having a typed predicate does not automatically make every other part of the call typed. Querydsl also has `OrderSpecifier` from paths such as `customer.id.asc()`; choosing an execution overload must match the repository API in use.
 
-## 9. Q-type được tạo và đưa vào dự án như thế nào?
+## 9. How Are Q-types Generated and Included in a Project?
 
-Trong ví dụ JPA, Q-type thường được sinh bởi annotation processor từ metadata entity.
+In the JPA example, Q-types are typically generated by an annotation processor from entity metadata.
 
-Quy trình khái quát:
+General workflow:
 
 ~~~text
-Mã nguồn Customer, Address và các kiểu liên quan
+Source code of Customer, Address, and related types
         |
         | annotation processing
         v
-Mã nguồn sinh: QCustomer, QAddress...
+Generated source: QCustomer, QAddress...
         |
-        | được đưa vào quá trình biên dịch
+        | included in compilation
         v
-Mã ứng dụng tham chiếu QCustomer có thể biên dịch
+Application code referencing QCustomer can compile
 ~~~
 
-Cần phân biệt:
+It is important to distinguish:
 
-- **Thư viện API Querydsl:** cung cấp kiểu biểu thức như `Predicate`, `StringPath` và `BooleanExpression`.
-- **Phần tích hợp store:** hỗ trợ chuyển và thực thi truy vấn với công nghệ lưu trữ được chọn.
-- **Công cụ sinh mã:** tạo các lớp Q-type từ mô hình.
-- **Cấu hình build và IDE:** quyết định processor có chạy và mã sinh có được nhận diện hay không.
+- **Querydsl API library:** provides expression types such as `Predicate`, `StringPath`, and `BooleanExpression`.
+- **Store integration:** handles translating and executing queries with the chosen storage technology.
+- **Code generation tool:** generates Q-type classes from the model.
+- **Build and IDE configuration:** determines whether the processor runs and whether generated code is recognized.
 
-Chỉ thêm một thư viện có `Predicate` chưa đủ để tạo `QCustomer`.
+Merely adding a library that contains `Predicate` is not enough to generate `QCustomer`.
 
-### 9.1. Kiểm tra tương thích của cấu hình sinh mã
+### 9.1. Checking Compatibility of the Code Generation Configuration
 
-Trước khi kết luận annotation processor hỏng, cần xác nhận:
+Before concluding that the annotation processor is broken, verify:
 
-1. Mô hình dùng annotation nào và có được processor tương ứng nhận diện không?
-2. Hệ annotation persistence của dự án là `javax.persistence` hay `jakarta.persistence`?
-3. Artifact và cấu hình processor có phù hợp hệ annotation đó không?
-4. Phiên bản runtime Querydsl và phần sinh mã có tương thích không?
-5. Mã sinh có được đưa vào source path của quá trình biên dịch không?
-6. IDE có nhận đúng cấu hình annotation processing và thư mục mã sinh không?
+1. Which annotations does the model use, and are they recognized by the corresponding processor?
+2. Is the project's persistence annotation system `javax.persistence` or `jakarta.persistence`?
+3. Do the processor artifact and configuration match that annotation system?
+4. Are the Querydsl runtime version and the code generation component compatible?
+5. Is the generated code included in the compilation source path?
+6. Does the IDE recognize the annotation processing configuration and generated source directory?
 
-Không chọn cấu hình chỉ từ tên `QCustomer`. Các dự án khác module, hệ annotation hoặc dòng phiên bản có thể cần cấu hình khác.
+Do not pick a configuration solely from the name `QCustomer`. Projects using different modules, annotation packages, or version lines may require different configurations.
 
-Bài học không cố định tọa độ dependency hay số phiên bản cho mọi ứng dụng. Cấu hình thực tế phải theo bộ Spring Data, module store và Querydsl của dự án.
+This lesson does not pin dependency coordinates or version numbers for all applications. Actual configuration must follow your project's Spring Data, store module, and Querydsl stack.
 
-### 9.2. Lỗi sinh mã khác lỗi thực thi
+### 9.2. Code Generation Errors Differ from Execution Errors
 
-| Hiện tượng | Lớp vấn đề thường cần kiểm tra |
+| Symptom | Layer Usually Needing Investigation |
 |---|---|
-| Không tìm thấy `QCustomer` khi biên dịch | Processor, annotation mô hình, source path mã sinh |
-| Có Q-type nhưng thiếu thuộc tính vừa thêm | Mã sinh cũ, annotation hoặc cấu hình sinh mã |
-| IDE báo lỗi nhưng build nhận diện được lớp | Đồng bộ mô hình build và thư mục mã sinh trong IDE |
-| Biên dịch được nhưng không khởi tạo được repository | Integration, dependency hoặc metadata mà adapter cần |
-| Repository khởi tạo được nhưng truy vấn sai kết quả | Predicate, nhóm điều kiện, ánh xạ và hành vi store |
-| Truy vấn đúng nhưng chậm | Truy vấn sinh ra, chỉ mục, dữ liệu và cách lấy kết quả |
+| `QCustomer` not found at compile time | Processor, model annotations, generated source path |
+| Q-type exists but lacks a newly added property | Stale generated code, annotations, or generation configuration |
+| IDE reports an error, but the build recognizes the class | Syncing the build model and generated source folder in the IDE |
+| Compiles, but repository fails to initialize | Integration, dependencies, or metadata required by the adapter |
+| Repository initializes, but query returns wrong results | Predicate, condition grouping, mapping, and store behavior |
+| Query is correct, but slow | Generated query, indexes, data, and result fetching strategy |
 
-Chia đúng lớp lỗi giúp tránh sửa biểu thức truy vấn trong khi nguyên nhân thực tế là processor chưa tạo Q-type.
+Separating error layers properly avoids tweaking query expressions when the real cause is that the processor has not generated the Q-type yet.
 
-## 10. Thuộc tính lồng nhau và giới hạn của predicate
+## 10. Nested Properties and Predicate Limitations
 
-Nếu mô hình và mã sinh có đường dẫn tương ứng:
+If the model and generated code have the corresponding path:
 
 ~~~java
 BooleanExpression inCity =
     QCustomer.customer.address.city.eq("Ha Noi");
 ~~~
 
-Biểu thức có kiểu giúp truy cập đúng thuộc tính của `Address`. Nó không tự trả lời mọi câu hỏi về cách store thực thi:
+A typed expression helps access the right property on `Address`. It does not by itself answer every question about how the store executes it:
 
-- `Address` là giá trị nhúng hay một quan hệ?
-- Nếu không có address thì bản ghi được xét ra sao?
-- Adapter tạo join hoặc đường dẫn tài liệu như thế nào?
-- Kiểu so sánh chuỗi thực tế có phân biệt hoa/thường và dấu không?
+- Is `Address` an embedded value or a relationship?
+- If there is no address, how is the record treated?
+- How does the adapter construct joins or document paths?
+- Is the actual string comparison case-sensitive and accent-sensitive?
 
-Với collection, Querydsl có các loại đường dẫn và toán tử riêng tùy mô hình. Nhưng một predicate không thay thế toàn bộ cấu trúc của một truy vấn có join, subquery, projection hoặc aggregate.
+For collections, Querydsl has specific path types and operators depending on the model. Yet a predicate does not replace the full structure of a query involving joins, subqueries, projections, or aggregations.
 
-Nếu yêu cầu cần kiểm soát rõ nguồn dữ liệu, alias, join, fetch hoặc phép tổng hợp, một repository fragment dùng query API thích hợp có thể phù hợp hơn chỉ gọi `QuerydslPredicateExecutor`.
+If requirements demand explicit control over data sources, aliases, joins, fetches, or aggregations, a repository fragment using an appropriate query API may be a better fit than calling `QuerydslPredicateExecutor` alone.
 
-Không suy ra “có thể xây biểu thức Java” thành “mọi biểu thức đều thực thi được qua mọi executor”.
+Do not deduce "a Java expression can be built" means "every expression can be executed through every executor."
 
-## 11. Những gì tính có kiểu chưa bảo đảm
+## 11. What Type Safety Does Not Guarantee
 
-| Có thể được kiểm tra tốt qua Q-type | Vẫn cần thiết kế hoặc kiểm chứng |
+| Well Checked via Q-types | Still Needs Design or Verification |
 |---|---|
-| Tên thuộc tính được sinh thành thành viên Java | Metadata sinh có đồng bộ mô hình không |
-| Kiểu đối số của phép so sánh | Giá trị có hợp lệ về nghiệp vụ không |
-| Toán tử có phù hợp đường dẫn không | Store có hỗ trợ cách chuyển biểu thức đó không |
-| Cấu trúc ghép biểu thức qua API | Nhóm AND/OR có đúng yêu cầu không |
-| Loại enum được truyền vào | Quy tắc chuyển enum và dữ liệu lưu có đúng không |
+| Property names generated as Java members | Whether generated metadata is in sync with the model |
+| Argument types for comparisons | Whether values are valid in business terms |
+| Whether the operator fits the path | Whether the store supports translating that expression |
+| Expression composition structure via API | Whether AND/OR grouping matches requirements |
+| Enum type passed in | Whether enum conversion and stored data are consistent |
 
-Một số giới hạn cụ thể:
+Specific limitations:
 
-### 11.1. Không tự bảo đảm chính sách truy cập
+### 11.1. Does Not Automatically Enforce Access Policies
 
-Nếu truy vấn phải giới hạn theo phạm vi dữ liệu của người dùng, điều kiện bắt buộc đó phải được giữ ở nhóm ngoài cùng thích hợp:
+If a query must restrict data to the user's scope, that mandatory condition must remain at the appropriate outer group:
 
 ~~~text
-điều kiện truy cập bắt buộc
+mandatory access condition
 AND
-(các bộ lọc tùy chọn)
+(optional filters)
 ~~~
 
-Một phép OR đặt sai có thể mở rộng tập dữ liệu dù biểu thức hoàn toàn hợp lệ về kiểu.
+A misplaced OR can widen the dataset even when the expression is completely type-valid.
 
-### 11.2. Không tự giải quyết tìm không dấu
+### 11.2. Does Not Automatically Solve Accent-Insensitive Search
 
-`containsIgnoreCase("da nang")` không phải một cam kết chung rằng dữ liệu `"Đà Nẵng"` sẽ khớp. Bỏ qua hoa/thường khác với bỏ dấu, chuẩn hóa Unicode và các quy tắc collation của store.
+`containsIgnoreCase("da nang")` is not a general guarantee that `"Đà Nẵng"` data will match. Ignoring case is different from ignoring accents/diacritics, Unicode normalization, and store collation rules.
 
-### 11.3. Không tự tạo chỉ mục
+### 11.3. Does Not Automatically Create Indexes
 
-Một điều kiện `containsIgnoreCase` hợp lệ có thể dẫn tới truy vấn đọc nhiều dữ liệu. Q-type không tạo chỉ mục và không chứng minh truy vấn sử dụng chỉ mục hiệu quả.
+A valid `containsIgnoreCase` condition can still lead to a query that scans a large amount of data. Q-types do not create indexes and do not prove that a query uses indexes effectively.
 
-### 11.4. Không thay thế ánh xạ và dữ liệu đúng
+### 11.4. Does Not Replace Proper Mapping and Data Integrity
 
-Q-type phản ánh mô hình Java. Nếu schema, converter, dữ liệu cũ hoặc hệ annotation không nhất quán, truy vấn vẫn có thể lỗi hoặc cho kết quả khác dự kiến.
+Q-types reflect the Java model. If the schema, converters, legacy data, or annotation system are inconsistent, queries can still fail or yield unexpected results.
 
-### 11.5. Không nên quay lại chuỗi động khi đã có đường dẫn ổn định
+### 11.5. Do Not Fall Back to Dynamic Strings When Stable Paths Exist
 
-Querydsl cũng có công cụ tạo đường dẫn động bằng tên chuỗi. Chúng hữu ích khi yêu cầu thực sự động, nhưng bỏ bớt lợi ích kiểm tra tên thuộc tính khi biên dịch.
+Querydsl also provides utilities to construct dynamic paths by string name. They are useful when requirements are genuinely dynamic, but they forfeit compile-time checking of property names.
 
-Khi trường truy vấn đã biết, ưu tiên đường dẫn được sinh như:
+When query fields are known, prefer generated paths such as:
 
 ~~~java
 customer.displayName.containsIgnoreCase(keyword);
 ~~~
 
-thay vì tự xây đường dẫn từ chuỗi `"displayName"` ở khắp nơi.
+instead of constructing paths from `"displayName"` strings everywhere.
 
-## 12. Đối chiếu ngắn với các cách tạo điều kiện khác
+## 12. Brief Comparison with Other Ways to Build Conditions
 
-| Cách tạo điều kiện | Điểm thuận tiện | Điểm cần cân nhắc |
+| Condition Approach | Advantages | Considerations |
 |---|---|---|
-| Derived query | Gọn với điều kiện cố định, dễ đọc khi tên phương thức ngắn | Nhiều tổ hợp tùy chọn có thể làm API repository phình lớn |
-| Query by Example | Dễ dùng khi lọc theo giá trị mẫu | Khó diễn đạt nhóm điều kiện hoặc so sánh khoảng ngoài phạm vi hỗ trợ |
-| Querydsl Predicate | Đường dẫn có kiểu, ghép điều kiện động rõ | Cần Q-type, cấu hình sinh mã và integration store tương thích |
-| Query API đầy đủ | Kiểm soát nguồn dữ liệu, join và cấu trúc truy vấn | Cần triển khai và duy trì nhiều chi tiết hơn |
+| Derived query | Concise for fixed conditions, readable when method names are short | Many optional combinations can bloat the repository API |
+| Query by Example | Easy to use when filtering by sample values | Hard to express condition groups or range comparisons beyond supported scope |
+| Querydsl Predicate | Typed paths, clear dynamic condition composition | Requires Q-types, code generation setup, and compatible store integration |
+| Full Query API | Control over data sources, joins, and query structure | More details to implement and maintain |
 
-Ví dụ yêu cầu:
+Example requirement:
 
 ~~~text
 active = true
 AND age >= 18
-AND (displayName chứa q OR email chứa q)
+AND (displayName contains q OR email contains q)
 ~~~
 
-là trường hợp phù hợp để thấy lợi ích của predicate có kiểu: các toán tử theo kiểu thuộc tính, nhóm OR rõ và các điều kiện tùy chọn dễ ghép.
+is a good fit to see the benefit of typed predicates: property-typed operators, clear OR grouping, and easily composable optional conditions.
 
-Tuy nhiên, nếu chỉ cần tìm một khách hàng theo email duy nhất, một phương thức repository đơn giản có thể đã diễn đạt đủ yêu cầu. Không cần áp dụng Querydsl cho mọi thao tác đọc chỉ vì dự án đã có Q-type.
+However, if you only need to find a single customer by unique email, a simple repository method may already express the requirement well enough. There is no need to apply Querydsl to every read operation just because the project has Q-types.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| Import nhầm `Predicate` | IDE chọn `java.util.function.Predicate` | Dùng `com.querydsl.core.types.Predicate` cho truy vấn Querydsl |
-| `QCustomer` không tồn tại | Chưa sinh mã hoặc chưa đưa mã sinh vào quá trình biên dịch | Kiểm tra annotation processor và cấu hình source path |
-| Q-type không có trường mới | Metadata sinh chưa cập nhật | Đồng bộ mã sinh với mô hình bằng quy trình build của dự án |
-| Điều kiện AND không được giữ | Bỏ kết quả trả về của `BooleanExpression.and` | Gán biểu thức mới hoặc nối chuỗi lời gọi |
-| Bộ lọc bị lẫn giữa các request | Dùng chung `BooleanBuilder` có trạng thái | Tạo builder riêng cho mỗi lần xây điều kiện |
-| Khách không hoạt động vẫn xuất hiện | OR chưa được nhóm đúng | Tạo biểu thức con cho nhóm tìm từ khóa |
-| Lỗi với `eq(null)` | Dùng sai cách diễn đạt null | Dùng `isNull()` hoặc bỏ qua bộ lọc theo chính sách |
-| Null bị coi là false | DTO dùng primitive hoặc logic ép mặc định | Dùng trạng thái đầu vào phù hợp với nghiệp vụ |
-| Predicate biên dịch nhưng thực thi lỗi | Sai root, mapping hoặc thiếu hỗ trợ module | Kiểm tra truy vấn, metadata và integration |
-| `findOne` lỗi khi có nhiều bản ghi | Hiểu nhầm là lấy phần tử đầu | Dùng điều kiện duy nhất hoặc API lấy nhiều kết quả |
-| Query đúng nhưng chậm | Phép so sánh, dữ liệu hoặc chỉ mục chưa phù hợp | Quan sát truy vấn và kế hoạch thực thi |
+| Wrong `Predicate` import | IDE picked `java.util.function.Predicate` | Use `com.querydsl.core.types.Predicate` for Querydsl queries |
+| `QCustomer` does not exist | Code not generated or generated code not on compilation path | Check annotation processor and source path configuration |
+| Q-type lacks a new field | Generated metadata is out of date | Sync generated code with the model using the project build |
+| AND condition is lost | Discarded return value of `BooleanExpression.and` | Assign the new expression or chain calls |
+| Filters leak across requests | Shared stateful `BooleanBuilder` | Create a separate builder for each condition build |
+| Inactive customers still appear | OR is grouped incorrectly | Create a sub-expression for the keyword search group |
+| Error with `eq(null)` | Wrong way to express null | Use `isNull()` or skip the filter per policy |
+| Null treated as false | DTO uses primitive or defaulting logic | Use an input state appropriate for the business semantics |
+| Predicate compiles but fails at runtime | Wrong root, mapping, or missing module support | Inspect the query, metadata, and integration |
+| `findOne` fails when multiple records match | Misunderstood as taking the first element | Use a unique condition or a multi-result API |
+| Query is correct but slow | Unsuitable comparison, data, or index | Inspect the query and execution plan |
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-### 14.1. Bộ dữ liệu minh họa
+### 14.1. Sample Dataset
 
-Trong một store được cấu hình hỗ trợ ví dụ JPA, tạo dữ liệu sau:
+In a store configured to support the JPA example, create the following data:
 
-| Khóa | displayName | email | age | active | status | creditLimit |
+| Key | displayName | email | age | active | status | creditLimit |
 |---|---|---|---|---|---|---|
 | C01 | `An` | `an@example.com` | 25 | true | ACTIVE | 1500 |
 | C02 | `Binh` | `binh.an@example.com` | 32 | false | SUSPENDED | 2000 |
@@ -815,42 +815,42 @@ Trong một store được cấu hình hỗ trợ ví dụ JPA, tạo dữ liệ
 | C04 | `Minh` | `minh@example.com` | 40 | true | ACTIVE | 3000 |
 | C05 | `Hoa` | null | null | true | ACTIVE | 1200 |
 
-Khóa C01–C05 chỉ dùng để nhận diện dòng trong bài tập; mô hình có thể dùng `id` dạng số tương ứng.
+Keys C01–C05 are only for identifying rows in the exercise; the model can use corresponding numeric `id` values.
 
-### 14.2. Tạo và giải thích các biểu thức
+### 14.2. Creating and Explaining Expressions
 
-1. Tạo predicate chỉ chọn `active = true`. Kỳ vọng C01, C03, C04 và C05.
-2. Thêm `age >= 18`. Trong ví dụ SQL với dữ liệu trên, kỳ vọng C01 và C04; tuổi null không tự được coi là lớn hơn hoặc bằng 18.
-3. Tạo nhóm từ khóa `"an"` trong tên hoặc email, rồi ghép AND với active. Với hành vi tìm chuỗi ASCII thông thường, kỳ vọng C01 và C03.
-4. Viết lại sai nhóm thành `(active AND tên khớp) OR email khớp`. Quan sát C02 có thể lọt vào kết quả và giải thích cây điều kiện.
-5. Tạo predicate tìm `email.isNull()`. Kỳ vọng C05.
-6. Dùng `CustomerPredicates.forSearch` với tuổi từ 18 đến 65, trạng thái ACTIVE và hạn mức tối thiểu 1000. Kỳ vọng C01 và C04.
-7. Truyền tuổi tối thiểu lớn hơn tuổi tối đa. Xác nhận tầng xây điều kiện từ chối đầu vào trước khi gọi repository.
-8. Bỏ toàn bộ bộ lọc. Xác nhận chính sách của ví dụ từ chối truy vấn không có điều kiện.
+1. Create a predicate selecting only `active = true`. Expect C01, C03, C04, and C05.
+2. Add `age >= 18`. In the SQL example with the data above, expect C01 and C04; null age is not automatically considered greater than or equal to 18.
+3. Create a keyword group `"an"` in name or email, then combine with AND and active. With standard ASCII string matching, expect C01 and C03.
+4. Rewrite the grouping incorrectly as `(active AND name matches) OR email matches`. Observe that C02 can slip into the results and explain the condition tree.
+5. Create a predicate to find `email.isNull()`. Expect C05.
+6. Use `CustomerPredicates.forSearch` with age from 18 to 65, status ACTIVE, and minimum credit limit 1000. Expect C01 and C04.
+7. Pass minimum age greater than maximum age. Verify that the condition-building layer rejects the input before calling the repository.
+8. Omit all filters. Verify that the example's policy rejects an unfiltered query.
 
-### 14.3. Quan sát lợi ích kiểm tra kiểu
+### 14.3. Observing the Benefits of Type Checking
 
-Trong một nhánh thử nghiệm của ứng dụng học tập:
+In an experimental branch of the learning application:
 
-- Thay đối số tuổi bằng chuỗi và quan sát lỗi biên dịch.
-- Đổi tên một thuộc tính miền, cập nhật Q-type và tìm các vị trí còn dùng tên cũ.
-- So sánh khả năng phát hiện lỗi này với một tên thuộc tính được lưu trong chuỗi.
-- Khôi phục mã hợp lệ trước khi thực thi truy vấn.
+- Replace the age argument with a string and observe the compilation error.
+- Rename a domain property, update the Q-type, and find all places still using the old name.
+- Compare this error-detection capability with storing property names in strings.
+- Restore valid code before executing queries.
 
-Các tình huống này kiểm tra lợi ích của metadata có kiểu. Chúng không thay thế kiểm thử kết quả trên store thật.
+These scenarios test the benefits of typed metadata. They do not replace testing query results against a real store.
 
-### 14.4. Phân biệt kiểm tra mã với kiểm tra truy vấn
+### 14.4. Distinguishing Code Checks from Query Verification
 
-Một mock repository nhận predicate rồi trả danh sách cố định không chứng minh adapter chuyển được biểu thức thành truy vấn đúng.
+A mock repository that takes a predicate and returns a fixed list does not prove that the adapter can translate the expression into a valid query.
 
-Khi xác nhận hành vi tích hợp, cần đi qua repository và store đang dùng, rồi đối chiếu:
+When verifying integration behavior, go through the repository and store in use, then cross-check:
 
-| Cần kiểm tra | Bằng chứng |
+| What to Verify | Evidence |
 |---|---|
-| Tên thuộc tính và toán tử hợp lệ | Mã biên dịch với Q-type đúng |
-| Nhóm điều kiện đúng | Kết quả gồm dòng phải chọn và loại đúng dòng không được chọn |
-| Ánh xạ đúng | Truy vấn và dữ liệu lưu tương ứng |
-| Null đúng nghiệp vụ | Trường hợp null, có giá trị và trường hợp bị bỏ qua bộ lọc |
-| Hiệu năng phù hợp | Kế hoạch thực thi và dữ liệu có quy mô đại diện |
+| Valid property names and operators | Code compiles with the right Q-type |
+| Correct condition grouping | Results include expected rows and exclude non-matching rows |
+| Correct mapping | Generated query and stored data align |
+| Business-correct null handling | Null, non-null, and omitted-filter cases |
+| Appropriate performance | Execution plan and data at representative scale |
 
-Điều cần nắm vững là ranh giới trách nhiệm: Q-type giúp biểu diễn đường dẫn có kiểu; predicate mô tả điều kiện; repository integration chuyển điều kiện sang truy vấn; store thực hiện phép so sánh. Kết hợp bốn phần đó với kiểm tra đầu vào và nhóm logic rõ ràng sẽ tạo bộ lọc động dễ đọc, dễ thay đổi và có thể kiểm chứng.
+The key takeaway is the boundary of responsibilities: Q-types provide typed paths; predicates describe conditions; repository integration translates conditions into queries; the store executes comparisons. Combining those four parts with input validation and clear logical grouping produces dynamic filters that are readable, maintainable, and verifiable.

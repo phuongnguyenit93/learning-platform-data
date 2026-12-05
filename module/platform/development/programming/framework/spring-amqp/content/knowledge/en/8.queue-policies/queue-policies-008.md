@@ -1,68 +1,68 @@
-# Ưu tiên cấu hình có thể thay đổi và giới hạn của thuộc tính cố định
+# Prioritizing Mutable Configuration and Limits of Fixed Attributes
 
-Trong RabbitMQ, **không phải mọi thuộc tính của queue đều có thể đổi sau khi tạo**. Ví dụ, giới hạn số message và thời gian sống của message thường được quản lý bằng **policy** để điều chỉnh trong lúc hệ thống chạy. Ngược lại, `durable`, `exclusive` và `x-queue-type` gắn với cách queue được khai báo; không thể biến một queue đã tồn tại thành loại khác chỉ bằng cách sửa một giá trị trong ứng dụng Spring AMQP.
+In RabbitMQ, **not every queue attribute can be changed after creation**. For example, message count limits and message TTL are typically managed via **policies** so they can be tuned while the system is running. Conversely, `durable`, `exclusive`, and `x-queue-type` are tied to how the queue is declared; you cannot turn an existing queue into another type merely by editing a value in a Spring AMQP application.
 
-Bài thuộc chương **Chính sách hàng đợi** của module **SPRING_AMQP**. Ta sẽ phân biệt cấu hình cố định và cấu hình có thể thay đổi, hiểu thứ tự ưu tiên của **client `x-arguments`**, **regular policies** và **operator policies**, rồi áp dụng khi tích hợp RabbitMQ bằng `QueueBuilder`, `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding. Việc nắm rõ ranh giới này đặc biệt quan trọng khi triển khai TTL, giới hạn backlog, retry, dead-letter, giao dịch và quan sát hệ thống bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Queue Policies** chapter of the **SPRING_AMQP** module. We will distinguish immutable from mutable configurations, understand precedence across **client `x-arguments`**, **regular policies**, and **operator policies**, and apply them when integrating RabbitMQ with `QueueBuilder`, `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings. Knowing this boundary is especially critical when implementing TTL, backlog caps, retries, dead-lettering, transactions, and observability for reliable asynchronous systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng nơi cấu hình: Java declaration, regular policy hay operator policy.
-- Phân biệt **priority giữa các policy** với **precedence giữa các nguồn cấu hình**.
-- Biết những thuộc tính nào chỉ chốt được khi tạo queue và khi nào cần migration.
-- Khai báo một queue Spring AMQP với thuộc tính cố định, để TTL/DLX và giới hạn backlog cho policy.
-- Tạo, thay đổi và kiểm chứng policy mà không cần sửa code ứng dụng khi tính năng cho phép.
-- Dự đoán ảnh hưởng của policy tới message đang chờ, overflow, dead-letter, publisher confirms và listener.
+- Choose the right configuration location: Java declaration, regular policy, or operator policy.
+- Distinguish **priority among policies** from **precedence among configuration sources**.
+- Know which attributes are locked in at queue creation time and when a migration is required.
+- Declare a Spring AMQP queue with fixed attributes while delegating TTL/DLX and backlog limits to policies.
+- Create, modify, and verify policies without editing application code where supported.
+- Predict the impact of policy changes on waiting messages, overflow, dead-lettering, publisher confirms, and listeners.
 
-> **Phạm vi:** Mẫu lệnh hướng tới RabbitMQ hỗ trợ cơ chế policies/operator policies và Spring Boot có `spring-boot-starter-amqp`. Danh sách policy keys và hành vi ở các queue type khác nhau có thể thay đổi giữa các phiên bản RabbitMQ; luôn đối chiếu tài liệu của **phiên bản broker đang vận hành**. Các ví dụ CLI chỉ dành cho môi trường thử nghiệm có quyền quản trị phù hợp.
+> **Scope:** Command examples target RabbitMQ supporting policies/operator policies and Spring Boot with `spring-boot-starter-amqp`. Supported policy keys and behavior across queue types can vary between RabbitMQ versions; always consult documentation for your **running broker version**. CLI examples are intended only for test environments with appropriate admin rights.
 
-## 1. Ba lớp cấu hình và một ranh giới quan trọng
+## 1. Three Configuration Layers and One Key Boundary
 
-RabbitMQ có hai nhóm thông tin khi khai báo queue:
+RabbitMQ receives two categories of information when declaring a queue:
 
-1. **Các thuộc tính khai báo bắt buộc/cấu trúc**: tên, `durable`, `exclusive`, `autoDelete` và các thuộc tính tương đương.
-2. **Optional arguments** (thường gọi là `x-arguments`): `x-queue-type`, `x-message-ttl`, `x-max-length`, `x-dead-letter-exchange`, `x-max-priority`... Mỗi argument có mức độ thay đổi khác nhau.
+1. **Mandatory/structural declaration properties**: name, `durable`, `exclusive`, `autoDelete`, and equivalent flags.
+2. **Optional arguments** (often called `x-arguments`): `x-queue-type`, `x-message-ttl`, `x-max-length`, `x-dead-letter-exchange`, `x-max-priority`, etc. Each argument has a different mutability profile.
 
-Các optional arguments có thể lấy từ:
+Optional arguments can come from:
 
-- **Client-provided arguments**: ứng dụng Spring AMQP gửi ngay trong `queue.declare`. Ví dụ `QueueBuilder...withArgument("x-message-ttl", 60000)`.
-- **Regular policy**: quản trị viên khai báo tập rules theo tên đối tượng và virtual host; RabbitMQ áp dụng các policy keys có hỗ trợ.
-- **Operator policy**: giới hạn bảo vệ do người quản trị broker áp đặt trên một tập nhỏ những tham số được hỗ trợ, ví dụ trần TTL/queue length.
+- **Client-provided arguments**: sent directly by the Spring AMQP app in `queue.declare`, e.g., `QueueBuilder...withArgument("x-message-ttl", 60000)`.
+- **Regular policy**: rules defined by administrators by object name pattern and virtual host; RabbitMQ applies supported policy keys.
+- **Operator policy**: protective limits enforced by broker operators on a narrower set of supported parameters, such as TTL or queue length caps.
 
 ```mermaid
 flowchart TB
-    APP[Spring AMQP<br/>QueueBuilder] -->|queue.declare: durable, x-queue-type...| Q[(Queue trên RabbitMQ)]
-    RP[Regular policy<br/>pattern, priority, definition] -->|Tham số động có hỗ trợ| Q
-    OP[Operator policy<br/>guardrails tài nguyên] -->|Giới hạn được phép| Q
-    Q --> E[Effective configuration<br/>theo từng key và queue type]
+    APP[Spring AMQP<br/>QueueBuilder] -->|queue.declare: durable, x-queue-type...| Q[(Queue on RabbitMQ)]
+    RP[Regular policy<br/>pattern, priority, definition] -->|Supported dynamic parameters| Q
+    OP[Operator policy<br/>resource guardrails] -->|Permitted limits| Q
+    Q --> E[Effective configuration<br/>per key and queue type]
     E --> C[Consumer: @RabbitListener]
 ```
 
-**Nguyên tắc lựa chọn:** Nếu một tham số có thể thay đổi qua policy và đội vận hành cần điều chỉnh nó sau deploy, hãy **ưu tiên policy**. Chỉ chốt bằng khai báo Java những thuộc tính mang tính định danh/cấu trúc hoặc yêu cầu không hỗ trợ policy.
+**Selection rule:** If a parameter can be changed via policy and operations needs to tune it post-deployment, **prefer policies**. Lock into Java declarations only identity/structural attributes or settings that do not support policies.
 
-### 1.1. Ma trận: cái gì thay đổi được?
+### 1.1. Matrix: What Can Be Changed?
 
-| Thuộc tính | Ví dụ | Nơi cấu hình khuyến nghị | Có thể thay đổi bằng policy trên queue đang tồn tại? |
+| Attribute | Example | Recommended config place | Can it be changed via policy on an existing queue? |
 | --- | --- | --- | --- |
-| Tên queue | `jobs.email.q` | Khi tạo queue; hợp đồng producer/consumer | **Không**. Đổi tên nghĩa là tạo queue khác. |
-| `durable` | `true` | `QueueBuilder.durable(...)` | **Không**. |
-| `exclusive` / `autoDelete` | `false` | Queue declaration | **Không** qua policy. |
-| Queue type | `x-queue-type=classic/quorum` | Khi khai báo, hoặc default queue type của broker/vhost theo tính năng hỗ trợ | **Không**; queue type không thay tại chỗ. |
-| Mức ưu tiên tối đa của classic queue | `x-max-priority=5` | Client argument khi tạo | **Không**. |
-| Single active consumer | `x-single-active-consumer=true` | Client argument khi tạo | Không dùng regular policy để bật/tắt cho queue đã khai báo. |
-| Message TTL của queue | `message-ttl=60000` | **Regular policy** | **Có**, theo queue type hỗ trợ; tác động tới backlog cần kiểm thử. |
-| Queue expiration khi không dùng | `expires=1800000` | **Regular policy** | **Có**, với loại queue hỗ trợ. |
-| Giới hạn số message hoặc dung lượng | `max-length=10000`, `max-length-bytes` | **Regular policy**, có thể thêm operator policy | **Có**, nhưng thay đổi có thể làm message bị loại/reject. |
-| Dead-letter exchange/routing key | `dead-letter-exchange`, `dead-letter-routing-key` | **Regular policy** | **Có**, theo hỗ trợ của broker. |
-| Overflow strategy | `overflow=reject-publish` | **Regular policy** | **Có**, theo loại queue và giới hạn phiên bản. |
-| Quorum delivery limit | `delivery-limit` | Policy phù hợp quorum queue | Phụ thuộc tính năng và phiên bản broker; không áp dụng cho mọi loại queue. |
+| Queue name | `jobs.email.q` | At queue creation; producer/consumer contract | **No**. Renaming means creating another queue. |
+| `durable` | `true` | `QueueBuilder.durable(...)` | **No**. |
+| `exclusive` / `autoDelete` | `false` | Queue declaration | **No** via policy. |
+| Queue type | `x-queue-type=classic/quorum` | At declaration, or broker/vhost default queue type per supported features | **No**; queue type cannot change in place. |
+| Max priority levels of a classic queue | `x-max-priority=5` | Client argument at creation | **No**. |
+| Single active consumer | `x-single-active-consumer=true` | Client argument at creation | Do not use regular policy to toggle on already-declared queues. |
+| Queue message TTL | `message-ttl=60000` | **Regular policy** | **Yes**, per queue type support; test backlog impact. |
+| Queue expiration when unused | `expires=1800000` | **Regular policy** | **Yes**, on supported queue types. |
+| Message count or byte limits | `max-length=10000`, `max-length-bytes` | **Regular policy**, optionally operator policy | **Yes**, though changes may trigger drops/rejections. |
+| Dead-letter exchange/routing key | `dead-letter-exchange`, `dead-letter-routing-key` | **Regular policy** | **Yes**, per broker support. |
+| Overflow strategy | `overflow=reject-publish` | **Regular policy** | **Yes**, depending on queue type and version limits. |
+| Quorum delivery limit | `delivery-limit` | Policy suitable for quorum queues | Depends on broker version/features; not applicable to all queue types. |
 
-Bảng trên nói về **khả năng cấu hình**, không bảo đảm việc đổi policy sẽ không ảnh hưởng dữ liệu. Ví dụ giảm TTL có thể làm message tồn đọng hết hạn; giảm `max-length` có thể dẫn đến overflow ngay sau khi áp dụng.
+This table describes **configurability**, not a guarantee that changing a policy leaves data unaffected. For instance, lowering TTL can expire backlogged messages; lowering `max-length` can trigger immediate overflow.
 
-## 2. Vì sao nên tách thuộc tính cố định và policy?
+## 2. Why Separate Fixed Attributes from Policies?
 
-Giả sử một ứng dụng thông báo dùng queue `notifications.email.q`. Ban đầu nhóm vận hành cho message chờ tối đa 24 giờ. Sau đợt vận hành, nhóm quyết định giảm còn 2 giờ.
+Suppose a notification app uses `notifications.email.q`. Initially operations allows messages to wait up to 24 hours. After running in production, the team decides to lower that to 2 hours.
 
-**Cách gắn cứng vào Java declaration:**
+**Hardcoding into the Java declaration:**
 
 ```java
 @Bean
@@ -74,9 +74,9 @@ Queue emailQueue() {
 }
 ```
 
-Ứng dụng gửi optional argument `x-message-ttl=86400000` khi khai báo. Khi nhóm sửa `ttl(...)` thành `7_200_000` rồi khởi động lại, broker có thể phản hồi **`PRECONDITION_FAILED - inequivalent arg`** do queue đã tồn tại với argument cũ. Tùy phiên bản và cách declaration equivalence được thực hiện, thay `x-arguments` của client không phải phương pháp an toàn để điều chỉnh trực tiếp queue production.
+The application sends optional argument `x-message-ttl=86400000` at declaration. When the team edits `ttl(...)` to `7_200_000` and restarts, the broker can respond **`PRECONDITION_FAILED - inequivalent arg`** because the queue already exists with the old argument. Depending on version and declaration equivalence checks, changing client `x-arguments` is not a safe way to tune a live production queue directly.
 
-**Cách tách chính sách có thể thay đổi:**
+**Separating mutable policies:**
 
 ```java
 @Bean
@@ -87,37 +87,37 @@ Queue emailQueue() {
 }
 ```
 
-Ứng dụng chỉ chốt identity, durability và queue type. Broker áp dụng TTL từ regular policy, ví dụ `{"message-ttl":86400000}`, rồi người vận hành đổi policy thành `{"message-ttl":7200000}` mà không cần sửa Java code. Điều này làm giảm xung đột giữa lifecycle ứng dụng và quản trị queue.
+The application locks in only identity, durability, and queue type. The broker applies TTL via a regular policy, e.g., `{"message-ttl":86400000}`, and operators later update the policy to `{"message-ttl":7200000}` without touching Java code. This reduces friction between application lifecycle and queue administration.
 
-**Để minh họa, hai đoạn `@Bean` là hai phương án thay thế**, không được đặt cạnh nhau trong cùng một Spring context.
+**For clarity, these two `@Bean` snippets are mutually exclusive alternatives** and must not sit side by side in the same Spring context.
 
-### 2.1. Quy ước sở hữu phù hợp
+### 2.1. Appropriate Ownership Conventions
 
-| Loại quyết định | Đơn vị nên chịu trách nhiệm | Ví dụ |
+| Decision type | Responsible owner | Examples |
 | --- | --- | --- |
-| Hợp đồng ứng dụng | Nhóm phát triển, có review kiến trúc | Queue name, exchange, routing key, queue type. |
-| Hành vi động theo nghiệp vụ | Nhóm phát triển phối hợp vận hành | TTL, DLX, giới hạn hàng đợi, overflow. |
-| Trần bảo vệ tài nguyên toàn vhost | Nhóm vận hành RabbitMQ | Operator policy về `max-length`, `message-ttl` khi phù hợp. |
-| Quyền và an toàn hệ thống | Nhóm platform/security | Vhost, quyền configure/write/read, cấu hình broker. |
+| Application contract | Development team, with architecture review | Queue name, exchange, routing key, queue type. |
+| Dynamic business behavior | Development collaborating with operations | TTL, DLX, queue limits, overflow. |
+| Vhost-wide resource ceilings | RabbitMQ operations team | Operator policies on `max-length`, `message-ttl` where applicable. |
+| Permissions and system security | Platform/security team | Vhosts, configure/write/read permissions, broker hardening. |
 
-Spring AMQP **không có quyền tự quyết định** policy của broker chỉ vì có bean `Queue`. Việc tạo và cập nhật policy là chức năng quản trị RabbitMQ, thường đi qua CLI, Management UI hoặc API, với quyền tương ứng.
+Spring AMQP **does not automatically gain authority over broker policies** just because it defines a `Queue` bean. Creating and updating policies is a RabbitMQ administrative operation, typically via CLI, Management UI, or API with corresponding permissions.
 
-## 3. Regular policy: pattern, định nghĩa và priority
+## 3. Regular Policies: Patterns, Definitions, and Priorities
 
-Một regular policy là một cấu hình **theo virtual host**, với các thành phần:
+A regular policy is a **per-virtual-host** configuration with these components:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `name` | Tên policy do đội vận hành đặt. |
-| `pattern` | Biểu thức chính quy (*regular expression*) khớp **tên** queue/exchange, không phải routing key. |
-| `definition` | JSON map các **policy keys** và values. |
-| `priority` | Số xác định policy nào thắng khi nhiều regular policies cùng khớp một tài nguyên. |
-| `apply-to` | Giới hạn loại tài nguyên: queues, exchanges hoặc một số queue type cụ thể. |
-| Vhost | Phạm vi tồn tại của policy; policy ở vhost A không áp dụng cho queue cùng tên ở vhost B. |
+| `name` | Policy name chosen by operations. |
+| `pattern` | Regular expression matching queue/exchange **names**, not routing keys. |
+| `definition` | JSON map of **policy keys** and values. |
+| `priority` | Number determining which policy wins when multiple regular policies match a resource. |
+| `apply-to` | Resource filter: queues, exchanges, or specific queue types. |
+| Vhost | Scope of existence; a policy in vhost A does not apply to an identically named queue in vhost B. |
 
-### 3.1. Tạo policy TTL bằng RabbitMQ CLI
+### 3.1. Creating a TTL Policy with RabbitMQ CLI
 
-Ví dụ dành cho môi trường thực hành, cú pháp Bash:
+Practice environment example using Bash syntax:
 
 ```bash
 rabbitmqctl set_policy jobs-lifecycle \
@@ -127,11 +127,11 @@ rabbitmqctl set_policy jobs-lifecycle \
   --apply-to queues
 ```
 
-Với một queue `jobs.image.q` hoặc `jobs.email.q` trong **vhost mặc định** `/`, pattern `^jobs\.` khớp phần đầu tên; policy yêu cầu message TTL là 10 phút và giới hạn backlog tối đa 10.000 message. Lệnh chạy trên broker/nơi có `rabbitmqctl` và quyền quản trị. Trên Windows, cú pháp quote/escape JSON khác Bash; có thể dùng Management UI hoặc `rabbitmqadmin` tương ứng thay vì copy lệnh Bash trực tiếp vào PowerShell.
+For queues like `jobs.image.q` or `jobs.email.q` in the **default vhost** `/`, pattern `^jobs\.` matches the name prefix; the policy sets a 10-minute message TTL and a 10,000-message backlog limit. Run this on the broker/host with `rabbitmqctl` and admin rights. On Windows, JSON quoting/escaping rules differ from Bash; use the Management UI or `rabbitmqadmin` instead of pasting Bash syntax straight into PowerShell.
 
-**Cần hiểu đúng các keys:** Trong client declaration dùng `x-message-ttl`, `x-max-length`, nhưng trong **policy definition** dùng `message-ttl` và `max-length` (không có `x-`). Một policy sai tên key có thể bị từ chối hoặc không có tác dụng như dự kiến.
+**Get the key names right:** Client declarations use `x-message-ttl` and `x-max-length`, whereas **policy definitions** use `message-ttl` and `max-length` (no `x-`). A policy with misspelled keys may be rejected or silently fail to behave as expected.
 
-Ví dụ một policy DLX (chỉ dùng khi exchange `jobs.dlx` đã được khai báo đúng và quyền phù hợp):
+Example DLX policy (only use when `jobs.dlx` already exists with proper permissions):
 
 ```bash
 rabbitmqctl set_policy jobs-deadletter \
@@ -141,26 +141,26 @@ rabbitmqctl set_policy jobs-deadletter \
   --apply-to queues
 ```
 
-Tài nguyên không tồn tại vào lúc tạo policy cũng có thể được áp dụng policy khi được khai báo sau đó. Không cần có consumer đang hoạt động thì policy mới được gán.
+Resources that do not exist yet when a policy is created still receive the policy once declared later. An active consumer is not required for a policy to attach.
 
-### 3.2. Policy priority không phải ưu tiên message
+### 3.2. Policy Priority Is Not Message Priority
 
-Giả sử queue `jobs.email.q` khớp:
+Suppose `jobs.email.q` matches:
 
 | Policy | Pattern | Priority | Definition |
 | --- | --- | --- | --- |
 | `jobs-default` | `^jobs\.` | 5 | `{"message-ttl":3600000,"max-length":50000}` |
 | `jobs-email` | `^jobs\.email\.q$` | 15 | `{"message-ttl":600000}` |
 
-**Chỉ regular policy có priority cao nhất (15) được chọn.** RabbitMQ **không tự gộp** `max-length` từ policy priority 5 vào policy priority 15. Muốn queue email vừa có TTL 10 phút vừa có max-length 50.000, hãy đưa **cả hai** keys vào definition của policy thắng.
+**Only the highest-priority regular policy (15) is selected.** RabbitMQ **does not merge** `max-length` from the priority-5 policy into the priority-15 policy. If the email queue needs both a 10-minute TTL and a 50,000 max-length, put **both** keys in the winning policy's definition.
 
-Khi hai regular policies cùng khớp với **priority bằng nhau**, policy được chọn có thể không xác định. Không dựa vào thứ tự tạo hoặc pattern dài hơn; đặt priority duy nhất cho các nhóm chồng lấn hoặc thiết kế pattern không trùng.
+When two regular policies match with **equal priority**, the winner can be non-deterministic. Do not rely on creation order or longer patterns; assign unique priorities for overlapping groups or design non-overlapping patterns.
 
-**Đừng nhầm:** policy `priority` chỉ chọn **cấu hình thắng**, không làm message có độ ưu tiên cao hơn trong classic priority queue. Mức message priority được cấu hình bằng `x-max-priority` tại lúc tạo queue, một khái niệm khác.
+**Do not confuse:** policy `priority` only selects the **winning configuration**; it does not give messages higher priority in a classic priority queue. Message priority levels are configured via `x-max-priority` at queue creation, a separate concept.
 
-### 3.3. Thay đổi policy khi hệ thống đang chạy
+### 3.3. Updating Policies While the System Runs
 
-Có thể thay definition của một policy hiện tại bằng lệnh `set_policy` với **cùng tên** và đầy đủ JSON mới:
+You can replace an existing policy's definition by running `set_policy` with the **same name** and full new JSON:
 
 ```bash
 rabbitmqctl set_policy jobs-lifecycle \
@@ -170,32 +170,32 @@ rabbitmqctl set_policy jobs-lifecycle \
   --apply-to queues
 ```
 
-Thao tác này thay TTL từ 10 phút xuống 2 phút và max-length từ 10.000 xuống 5.000. Broker sẽ áp dụng cho các queue được match sau khi thay policy, thường nhanh nhưng có thể mất thời gian với nhiều đối tượng hoặc queue rất bận.
+This lowers TTL from 10 minutes to 2 minutes and max-length from 10,000 to 5,000. The broker applies the updated policy to matching queues—usually fast, though it can take time with many objects or very busy queues.
 
-**Nguy cơ có thật:** giảm TTL khiến message đang chờ có thể hết hạn; giảm max-length có thể kích hoạt overflow. Cần quan sát sẵn backlog, rà soát business SLA và thử nghiệm trên môi trường tương tự trước khi thay policy production.
+**Real risks:** lowering TTL can expire waiting messages; lowering max-length can trigger overflow. Inspect current backlogs, review business SLAs, and test in a staging environment before changing production policies.
 
 ```mermaid
 flowchart TD
-    A[Tài nguyên queue đã tồn tại] --> B{Regular policy nào khớp?}
-    B -->|Không| C[Chỉ có client args và default]
-    B -->|Nhiều| D[Chọn policy priority cao nhất]
-    B -->|Một| E[Áp dụng definition của policy đó]
+    A[Existing queue resource] --> B{Which regular policies match?}
+    B -->|None| C[Only client args and defaults apply]
+    B -->|Multiple| D[Select highest-priority policy]
+    B -->|One| E[Apply that policy's definition]
     D --> E
-    E --> F[Xét client x-arguments và operator policy theo từng key]
+    E --> F[Evaluate client x-arguments and operator policy per key]
     C --> F
     F --> G[Effective queue behavior]
 ```
 
-## 4. Precedence: nguồn nào quyết định giá trị cuối cùng?
+## 4. Precedence: Which Source Decides the Final Value?
 
-Đây là điểm dễ gây nhầm lẫn nhất. Có **hai phép so sánh khác nhau**:
+This is the most common source of confusion. There are **two distinct comparisons**:
 
-1. **Giữa các regular policies**: pattern nào khớp, policy nào có `priority` cao hơn? Chỉ **một** regular policy được chọn cho một queue/exchange.
-2. **Giữa nhiều nguồn cấu hình cho cùng một key**: client `x-arguments`, regular policy được chọn, operator policy (nếu có). Quy tắc phụ thuộc loại key và queue type.
+1. **Between regular policies**: which pattern matches, and which policy has the higher `priority`? Only **one** regular policy is selected for a given queue/exchange.
+2. **Between configuration sources for the same key**: client `x-arguments`, the selected regular policy, and an operator policy (if any). Rules depend on key and queue type.
 
-### 4.1. Client arguments và regular policy
+### 4.1. Client Arguments vs. Regular Policies
 
-Với **nhiều optional arguments**, giá trị do client truyền trong `queue.declare` có ưu tiên cao hơn regular policy. Ví dụ một queue đã được khai báo với:
+For **many optional arguments**, the value supplied by the client in `queue.declare` takes higher precedence than a regular policy. Suppose a queue was declared with:
 
 ```java
 @Bean
@@ -207,21 +207,21 @@ Queue reportsQueue() {
 }
 ```
 
-Nếu sau đó regular policy cho nhóm `jobs.*` đặt `message-ttl=60000`, đừng mặc định queue này sẽ nhận TTL 60 giây. **Client argument TTL vẫn có thể chi phối effective value** (trừ khi có operator policy phù hợp). Vì vậy, muốn quản lý TTL qua policy, hãy **tránh khai báo thêm `x-message-ttl` trong ứng dụng**.
+If a regular policy for `jobs.*` later sets `message-ttl=60000`, do not assume this queue switches to a 60-second TTL. **The client TTL argument can still govern the effective value** (unless constrained by an operator policy). Therefore, to manage TTL via policies, **avoid declaring `x-message-ttl` in the application**.
 
-Tuy nhiên, không được khái quát rằng “client arguments luôn thắng mọi policy keys”. Có các **ngoại lệ theo tính năng**; chẳng hạn:
+However, do not overgeneralize that "client arguments always beat every policy key." There are **feature-specific exceptions**; for example:
 
-- Tài liệu RabbitMQ về **queue length** nêu trường hợp cả `x-max-length` và `max-length` được thiết lập thì giới hạn thấp hơn có hiệu lực.
-- Với một số cài đặt **streams** hoặc `overflow` của quorum queue, quy tắc precedence có khác với default.
-- Những keys không hỗ trợ policy, như `x-queue-type` và `x-max-priority`, không nằm trong phép so sánh này.
+- RabbitMQ's **queue length** documentation notes cases where both `x-max-length` and `max-length` are set and the lower limit takes effect.
+- For certain **streams** or quorum queue `overflow` settings, precedence rules can differ from defaults.
+- Keys that do not support policies, like `x-queue-type` and `x-max-priority`, are outside this comparison.
 
-Khi hai nguồn cùng đặt một key, hãy tra tài liệu **riêng của tính năng trên đúng broker version** và kiểm tra effective configuration; cách dễ quản lý nhất vẫn là **để một nguồn chính sở hữu mỗi key**.
+Whenever two sources specify the same key, check the **feature-specific documentation for your exact broker version** and inspect the effective configuration; the cleanest practice remains **giving one primary source ownership of each key**.
 
-### 4.2. Operator policy đặt rào chắn
+### 4.2. Operator Policies Enforce Guardrails
 
-**Operator policy** là cơ chế để nhóm vận hành áp đặt các giới hạn tránh ứng dụng tiêu thụ quá nhiều tài nguyên. Không phải policy key nào cũng được dùng trong operator policy.
+An **operator policy** lets operations impose limits preventing applications from consuming excessive resources. Not every policy key is permitted in an operator policy.
 
-Ví dụ một operator policy giới hạn `max-length` của nhóm queue `jobs.*` tối đa 5.000 message:
+Example operator policy capping `max-length` on `jobs.*` queues at 5,000 messages:
 
 ```bash
 rabbitmqctl set_operator_policy jobs-safety \
@@ -231,95 +231,95 @@ rabbitmqctl set_operator_policy jobs-safety \
   --apply-to queues
 ```
 
-Giả sử regular policy đặt `max-length=20000`, operator policy đặt `max-length=5000`, thì giá trị giới hạn hiệu lực là **5000**. Nếu ứng dụng/policy yêu cầu giới hạn **1000** (nghiêm ngặt hơn), operator policy thường cho phép giá trị thấp hơn đó. Với nhiều keys dạng số, quy tắc thường là chọn **giá trị bảo thủ hơn**, ví dụ giá trị nhỏ hơn đối với TTL, max-length và max-length-bytes. Với key không phải số như `overflow`, giá trị operator policy có thể quyết định trực tiếp.
+If a regular policy sets `max-length=20000` and the operator policy sets `max-length=5000`, the effective limit is **5,000**. If the application or regular policy requests **1,000** (stricter), the operator policy generally allows that lower value. For many numeric keys, the rule chooses the **more conservative value**, such as the smaller value for TTL, `max-length`, and `max-length-bytes`. For non-numeric keys like `overflow`, the operator policy value can apply directly.
 
-**Operator policy không phải công cụ thay đổi các thuộc tính bất biến**. Nó không biến classic queue thành quorum queue; cũng không thêm/bớt những mức priority đã quyết định lúc khai báo.
+**An operator policy is not a tool to change immutable attributes.** It will not convert a classic queue into a quorum queue, nor add/remove priority levels locked at declaration time.
 
-### 4.3. Bảng diễn giải các tình huống
+### 4.3. Scenario Interpretation Table
 
-| Client `x-arguments` | Regular policy | Operator policy | Kết quả cần hiểu |
+| Client `x-arguments` | Regular policy | Operator policy | Expected result |
 | --- | --- | --- | --- |
-| Không có `x-message-ttl` | `message-ttl=60000` | Không có | Queue áp dụng TTL 60 giây nếu policy match và queue hỗ trợ. |
-| `x-message-ttl=300000` | `message-ttl=60000` | Không có | Với precedence TTL thông thường, client argument chi phối; thay regular policy không cho kết quả dự định. |
-| Không có `x-max-length` | `max-length=20000` | `max-length=5000` | Operator policy bảo vệ queue bằng giới hạn 5.000. |
-| Không có `x-max-length` | `max-length=1000` | `max-length=5000` | Giới hạn 1.000 được giữ vì nghiêm ngặt hơn. |
-| `x-max-length=1000` | `max-length=20000` | Không có | Theo tài liệu queue length của RabbitMQ, mức giới hạn thấp hơn được chọn. |
-| `x-queue-type=classic` | Cố gắng đặt type bằng policy | Không áp dụng | Queue type phải quyết định lúc tạo; policy không đổi queue type. |
-| `x-max-priority=5` | Cố gắng thay số priority bằng policy | Không áp dụng | Số cấp priority của classic queue không thay bằng policy. |
+| No `x-message-ttl` | `message-ttl=60000` | None | Queue applies 60s TTL if policy matches and queue supports it. |
+| `x-message-ttl=300000` | `message-ttl=60000` | None | Under normal TTL precedence, client argument governs; changing regular policy does not produce the intended effect. |
+| No `x-max-length` | `max-length=20000` | `max-length=5000` | Operator policy protects queue with a 5,000 cap. |
+| No `x-max-length` | `max-length=1000` | `max-length=5000` | 1,000 limit is kept because it is stricter. |
+| `x-max-length=1000` | `max-length=20000` | None | Per RabbitMQ queue length docs, the lower limit is chosen. |
+| `x-queue-type=classic` | Attempts to set type via policy | Not applicable | Queue type must be set at creation; policy cannot switch queue types. |
+| `x-max-priority=5` | Attempts to change priority levels via policy | Not applicable | Classic queue priority levels cannot be altered by policy. |
 
-Các con số trên chỉ là **ví dụ về effective values**. Trong hệ thống thật, luôn ghi nhận cả **queue arguments** và **effective policy/operator policy**, vì các keys và queue type có thể có quy tắc ngoại lệ theo phiên bản RabbitMQ.
+These figures illustrate **effective value examples**. In live systems, always inspect both **queue arguments** and **effective policy/operator policy**, because keys and queue types can have version-specific exceptions.
 
-### 4.4. Operator policy được giới hạn vào những keys nào?
+### 4.4. Which Keys Are Supported by Operator Policies?
 
-Trong các dòng RabbitMQ hiện đại, các keys operator policy phổ biến trên classic/quorum queues gồm:
+In modern RabbitMQ releases, common operator policy keys on classic/quorum queues include:
 
-| Key | Mục đích | Ghi chú |
+| Key | Purpose | Notes |
 | --- | --- | --- |
-| `message-ttl` | Giới hạn thời gian message lưu trong queue. | Cần xét ảnh hưởng tới message tồn đọng. |
-| `expires` | Giới hạn thời gian queue không được sử dụng. | Phù hợp với queue tạm ở các queue type hỗ trợ. |
-| `max-length` | Giới hạn số message đang chờ theo semantics queue type. | Có thể dẫn đến overflow/drop/reject. |
-| `max-length-bytes` | Giới hạn dung lượng phần thân message. | Không phải tổng bộ nhớ broker. |
-| `overflow` | Chọn hành vi khi đạt giới hạn. | Giá trị hợp lệ/phạm vi hỗ trợ thay đổi theo queue type. |
-| `delivery-limit` | Giới hạn số lần giao lại trên quorum queue. | Không áp dụng chung cho classic queue. |
+| `message-ttl` | Caps message residence time in the queue. | Consider impact on existing backlog. |
+| `expires` | Caps queue inactivity lifetime. | Suitable for temporary queues on supported queue types. |
+| `max-length` | Caps waiting message count per queue-type semantics. | Can cause overflow/drops/rejections. |
+| `max-length-bytes` | Caps total message body bytes. | Not total broker memory usage. |
+| `overflow` | Selects behavior at the length limit. | Valid values/support vary by queue type. |
+| `delivery-limit` | Caps failed redeliveries on quorum queues. | Not generally applicable to classic queues. |
 
-Không đưa tùy ý `dead-letter-exchange`, `x-queue-type` hoặc `x-max-priority` vào operator policy rồi kỳ vọng RabbitMQ chấp nhận. **Regular policy** có tập keys rộng hơn; operator policy cố ý giới hạn để tránh thay đổi semantics của ứng dụng ngoài dự kiến.
+Do not put `dead-letter-exchange`, `x-queue-type`, or `x-max-priority` into an operator policy expecting RabbitMQ to accept them. **Regular policies** cover a broader set of keys; operator policies are intentionally restricted to avoid unexpectedly altering application semantics.
 
-## 5. Thuộc tính cố định: điều gì không thể đổi sau declaration?
+## 5. Fixed Attributes: What Cannot Change After Declaration?
 
-Các thuộc tính thiết lập lúc tạo queue thường gắn với bản chất của resource:
+Attributes fixed at queue creation are tied to the structural nature of the resource:
 
-| Thuộc tính | Vì sao phải quyết định trước? | Nếu muốn đổi |
+| Attribute | Why must it be decided upfront? | If you need to change it |
 | --- | --- | --- |
-| Queue name | Đó là định danh mà consumer/publisher/binding tham chiếu. | Tạo queue mới và chuyển hướng routing/consumer. |
-| `durable` | Quy định vòng đời và lưu trữ định nghĩa queue. | Tạo queue mới với durability mong muốn. |
-| `exclusive` | Gắn quyền sử dụng queue với connection khai báo. | Tạo queue mới; không đổi bằng policy. |
-| `autoDelete` | Quy định điều kiện tự xóa theo vòng đời consumer. | Tạo queue mới; xem kỹ dữ liệu cũ. |
-| `x-queue-type` | Quy định cấu trúc queue, storage và cơ chế hoạt động. | Chuyển từ classic sang quorum/stream bằng migration. |
-| `x-max-priority` | Cấu trúc mức ưu tiên của classic priority queue. | Tạo queue mới theo số mức mới. |
-| `x-single-active-consumer` | Chế độ chọn một consumer active của queue. | Xem như cấu hình cần chốt lúc tạo; thay bằng migration có kiểm soát nếu cần. |
+| Queue name | It is the identifier referenced by consumers, publishers, and bindings. | Create a new queue and migrate routing/consumers. |
+| `durable` | Defines persistence and lifecycle of the queue definition. | Create a new queue with the desired durability. |
+| `exclusive` | Ties queue access to the declaring connection. | Create a new queue; cannot be changed by policy. |
+| `autoDelete` | Defines auto-deletion tied to consumer lifecycle. | Create a new queue; watch existing data carefully. |
+| `x-queue-type` | Determines queue architecture, storage, and internal engine. | Migrate from classic to quorum/stream via a migration plan. |
+| `x-max-priority` | Structural priority buckets of a classic priority queue. | Create a new queue with the new bucket count. |
+| `x-single-active-consumer` | Active-consumer selection mode on the queue. | Treat as a creation-time setting; migrate cleanly if needed. |
 
-RabbitMQ so sánh thuộc tính khi nhiều client cùng declare một queue. Nếu có sự khác biệt không tương đương, broker có thể đóng channel với lỗi `PRECONDITION_FAILED` (mã AMQP thường là `406`).
+RabbitMQ compares attributes when multiple clients declare the same queue. If an inequivalent difference exists, the broker closes the channel with `PRECONDITION_FAILED` (AMQP code `406`).
 
-Ví dụ:
+Example:
 
 ```java
-// Lần đầu:
+// First time:
 QueueBuilder.durable("jobs.image.q")
         .withArgument("x-queue-type", "classic")
         .build();
 
-// Lần sau, cùng tên nhưng muốn đổi queue type:
+// Later, same name, wanting to change queue type:
 QueueBuilder.durable("jobs.image.q")
         .withArgument("x-queue-type", "quorum")
         .build();
 ```
 
-Hai khai báo này **không phải là thao tác upgrade queue**. Với queue hiện hữu, việc đổi queue type yêu cầu kế hoạch chuyển đổi thực tế. Một số broker có cơ chế default queue type hoặc cấu hình nới lỏng kiểm tra tương đương trong tình huống hẹp; **không nên dựa vào ngoại lệ đó để thực hiện migration production**.
+These two declarations **are not an in-place queue upgrade**. For an existing queue, changing queue type requires a real migration plan. Some brokers have a default queue type or settings relaxing equivalence checks in narrow cases; **never rely on such exceptions for production migrations**.
 
-### 5.1. Quorum queue không chỉ là classic queue + `x-queue-type`
+### 5.1. A Quorum Queue Is Not Just a Classic Queue + `x-queue-type`
 
-Quorum queue dùng cơ chế replication/quorum và có đặc điểm khác về xác nhận, overflow, redelivery, dead-letter và tài nguyên. Không mặc định rằng:
+Quorum queues use Raft replication/quorum and differ in confirmations, overflow, redelivery, dead-lettering, and resource footprint. Do not assume that:
 
-- Một argument hỗ trợ trên classic cũng được quorum hỗ trợ;
-- Queue đang có message sẽ tự chuyển dữ liệu khi đổi type;
-- Policy dùng cho classic sẽ có hiệu lực hoặc semantics giống nhau trên quorum.
+- Every argument supported on classic queues works identically on quorum queues;
+- A queue holding messages automatically migrates data on a type change;
+- A policy designed for classic queues has the exact same semantics on quorum queues.
 
-Khi đổi queue type, cần thử nghiệm gửi/nhận bằng `RabbitTemplate`, `@RabbitListener`, ACK/NACK, DLQ, retry và tình huống mất kết nối trên broker mục tiêu.
+When switching queue types, test publishing/consuming with `RabbitTemplate`, `@RabbitListener`, ACK/NACK, DLQ, retries, and connection drops against the target broker.
 
-## 6. Thiết kế topology Spring AMQP để policy có thể vận hành độc lập
+## 6. Designing Spring AMQP Topology So Policies Operate Independently
 
-Giả sử hệ thống xử lý ảnh có luồng gửi job `image.resize`. Ứng dụng sở hữu queue type, tên exchange, routing key, binding; đội vận hành sở hữu TTL, backlog limit và DLX qua policy.
+Suppose an image-processing system submits `image.resize` jobs. The application owns queue type, exchange names, routing keys, and bindings; operations owns TTL, backlog limits, and DLX via policies.
 
 ```mermaid
 flowchart LR
     P[Spring producer] -->|image.resize| EX[Direct exchange<br/>jobs.commands.x]
     EX -->|image.resize| Q[(jobs.image.q<br/>quorum queue)]
     Q --> L[@RabbitListener worker]
-    Q -->|dead lettering theo policy| DX[jobs.dlx]
+    Q -->|dead-lettering via policy| DX[jobs.dlx]
     DX -->|image.failed| DQ[(jobs.image.dead.q)]
 ```
 
-### 6.1. Java configuration chỉ chốt topology
+### 6.1. Java Configuration Locks In Topology Only
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -345,8 +345,8 @@ public class JobTopologyConfig {
     Queue jobImageQueue() {
         return QueueBuilder.durable("jobs.image.q")
                 .withArgument("x-queue-type", "quorum")
-                // Không hard-code x-message-ttl, x-max-length,
-                // x-dead-letter-exchange nếu muốn policy quản lý.
+                // Do not hardcode x-message-ttl, x-max-length,
+                // or x-dead-letter-exchange if managed by policy.
                 .build();
     }
 
@@ -382,11 +382,11 @@ public class JobTopologyConfig {
 }
 ```
 
-**Ranh giới trách nhiệm:** Bean `Queue` tạo khai báo queue chính; regular policy đặt TTL/DLX và các tham số động. `RabbitAdmin` thường hỗ trợ tự khai báo các bean queue/exchange/binding khi Spring AMQP có kết nối và quyền phù hợp. Policy được tạo riêng trên broker bằng công cụ vận hành; bean Java ở trên **không tự tạo policy**.
+**Boundary of responsibility:** The `Queue` bean declares the core queue structure; a regular policy configures TTL/DLX and dynamic parameters. `RabbitAdmin` typically auto-declares queue/exchange/binding beans when Spring AMQP connects with sufficient permissions. Policies are created separately on the broker using admin tools; the Java beans above **do not create policies**.
 
-### 6.2. Policy cho queue chính
+### 6.2. Policy for the Main Queue
 
-Ở môi trường test riêng, tạo policy này **trước hoặc sau khi queue được declare** đều được. Pattern được neo chính xác tên queue để tránh ảnh hưởng DLQ:
+In a dedicated test environment, this policy can be created **before or after the queue is declared**. The pattern is anchored to the exact queue name to avoid hitting the DLQ:
 
 ```bash
 rabbitmqctl set_policy image-jobs \
@@ -396,16 +396,16 @@ rabbitmqctl set_policy image-jobs \
   --apply-to queues
 ```
 
-Lưu ý các giá trị:
+Note the values:
 
-- `message-ttl=600000` là 10 phút, tính bằng milliseconds.
-- `max-length=10000` đặt giới hạn số lượng theo semantics queue type.
-- `dead-letter-exchange` là tên exchange **đã tồn tại** hoặc phải được tạo đúng thời điểm sử dụng.
-- `dead-letter-routing-key` đặt key chuyển message vào DLQ.
+- `message-ttl=600000` is 10 minutes, in milliseconds.
+- `max-length=10000` caps count according to queue-type semantics.
+- `dead-letter-exchange` is an exchange name that **already exists** or must exist when messages are dead-lettered.
+- `dead-letter-routing-key` sets the key routing messages into the DLQ.
 
-Pattern `^jobs\.image\.q$` không khớp `jobs.image.dead.q` nên policy tránh vô tình thiết lập DLX lên queue chết, tạo vòng chuyển dead-letter.
+The pattern `^jobs\.image\.q$` does not match `jobs.image.dead.q`, avoiding accidentally assigning a DLX onto the dead-letter queue itself and forming a dead-letter loop.
 
-### 6.3. Producer và consumer không cần biết policy được lưu ở đâu
+### 6.3. Producer and Consumer Do Not Need to Know Where the Policy Lives
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -434,45 +434,45 @@ import org.springframework.stereotype.Component;
 class ResizeJobListener {
     @RabbitListener(queues = "jobs.image.q")
     public void handle(String imageId) {
-        // Demo: tìm dữ liệu ảnh theo imageId, xử lý có idempotency.
+        // Demo: look up image data by imageId, process with idempotency.
         System.out.println("Resize image: " + imageId);
     }
 }
 ```
 
-Đối với ứng dụng thật, hãy dùng message schema và ID nghiệp vụ để tránh xử lý trùng; khi listener lỗi, hành vi retry, ACK/NACK và requeue vẫn phải được cấu hình **riêng**. Việc đặt DLX policy không có nghĩa mọi exception tự động vào DLQ.
+For production applications, use structured message schemas and business IDs to prevent duplicate execution; when a listener fails, retries, ACK/NACK, and requeue behavior must still be configured **explicitly**. Adding a DLX policy does not mean every exception automatically lands in the DLQ.
 
-## 7. Chính sách động vẫn có thể làm thay đổi hành vi nghiệp vụ
+## 7. Dynamic Policies Can Still Alter Business Behavior
 
-Policy giúp điều chỉnh cấu hình mà không cần deploy lại Java code, nhưng **dynamic không đồng nghĩa vô hại**. Một giá trị mới có thể làm mất message còn trong queue, thay đổi cách broker xác nhận publish hoặc tác động đến các consumer đang chạy.
+Policies let you adjust settings without redeploying Java code, yet **dynamic does not mean harmless**. A new value can drop messages sitting in the queue, change how the broker confirms publishes, or affect active consumers.
 
-### 7.1. Thay message TTL trên queue đã có backlog
+### 7.1. Changing Message TTL on a Queue with a Backlog
 
-Giả sử `jobs.image.q` có 8.000 message đang chờ, một phần đã nằm trong queue 7 phút. Policy cũ đặt TTL 10 phút, policy mới giảm còn 2 phút.
+Suppose `jobs.image.q` holds 8,000 waiting messages, some already queued for 7 minutes. The old policy set a 10-minute TTL; the new policy lowers it to 2 minutes.
 
-Khi policy mới có hiệu lực, các message đã chờ quá lâu có thể được đánh dấu hết hạn và bị loại bỏ hoặc dead-letter theo cấu hình. **Không đảm bảo tất cả message hết hạn được dọn khỏi bộ nhớ/đĩa ngay lập tức**:
+Once the new policy takes effect, messages that have waited too long become eligible to expire and are dropped or dead-lettered per configuration. **There is no guarantee all expired messages are purged from memory/disk instantaneously:**
 
-- RabbitMQ có thể xử lý expiration khi message đạt vị trí thích hợp trong queue hoặc khi queue được thông báo có policy thay đổi.
-- Hành vi phụ thuộc queue type, loại TTL (per-message/per-queue) và phiên bản broker.
-- Các message hết hạn có thể còn xuất hiện tạm thời trong số liệu queue dù không được giao cho consumer.
+- RabbitMQ may process expiration when messages reach an appropriate position in the queue or when the queue processes the policy update.
+- Exact behavior depends on queue type, TTL kind (per-message vs. per-queue), and broker version.
+- Expired messages may still appear briefly in queue stats even though they will not be delivered to consumers.
 
-Nếu việc không xử lý đủ một tác vụ là nghiêm trọng, việc giảm TTL phải được đánh giá như **thay đổi quy tắc giữ dữ liệu**, có kế hoạch quan sát và xử lý backlog.
+If dropping uncompleted work is critical, treat lowering TTL as a **data-retention rule change**, with monitoring and backlog handling prepared.
 
-**Phân biệt:** `message-ttl` đặt thời hạn giữ *message* trong queue; `expires` đặt thời hạn tự xóa *queue không được sử dụng* khi đáp ứng điều kiện broker. Không áp dụng `expires` tùy tiện lên queue chứa công việc cần được bảo toàn.
+**Distinction:** `message-ttl` limits how long *messages* stay in a queue; `expires` limits how long an *unused queue* survives under broker rules. Do not apply `expires` carelessly to queues holding work that must be preserved.
 
-### 7.2. Giảm `max-length` và chọn overflow
+### 7.2. Lowering `max-length` and Choosing Overflow
 
-Giả sử queue đang có 7.000 message ready nhưng đội vận hành giảm giới hạn từ 10.000 xuống 5.000. Broker phải xử lý trạng thái vượt giới hạn theo policy/queue type.
+Suppose a queue currently holds 7,000 ready messages and operations lowers the cap from 10,000 to 5,000. The broker handles the excess according to policy and queue type.
 
-| Overflow strategy | Tác động khái quát | Cần lưu ý |
+| Overflow strategy | General effect | Watch out for |
 | --- | --- | --- |
-| `drop-head` | Loại hoặc dead-letter các message cũ ở đầu queue để dành chỗ cho message mới. | Có nguy cơ mất công việc cũ nếu không có DLX/cơ chế phục hồi. |
-| `reject-publish` | Từ chối những publish mới khi queue đạt giới hạn. | Cần publisher confirms và xử lý NACK tại producer. |
-| `reject-publish-dlx` | Từ chối publish và dead-letter message mới theo khả năng queue type. | Hỗ trợ và semantics khác nhau theo phiên bản/queue type. |
+| `drop-head` | Evicts or dead-letters older messages at the head to make room for new ones. | Risk of losing older work if no DLX or recovery path exists. |
+| `reject-publish` | Rejects new publishes once the queue hits the limit. | Requires publisher confirms and NACK handling in the producer. |
+| `reject-publish-dlx` | Rejects publishes and dead-letters new messages where supported by queue type. | Support and semantics vary by version and queue type. |
 
-Nếu publish tới **nhiều queue**, một queue từ chối vì overflow không đồng nghĩa các queue khác cũng từ chối. Producer có thể nhận NACK trong khi message vẫn đã vào một số queue khác. Vì vậy, chiến lược retry của publisher phải cân nhắc idempotency và trường hợp nhận không đồng đều giữa các subscriber.
+When publishing to **multiple queues**, one queue rejecting due to overflow does not mean the other queues rejected it too. The producer may receive a NACK even though some queues accepted the message. Producer retry strategies must therefore account for idempotency and partial acceptance across subscribers.
 
-Ví dụ một policy riêng cho queue thực hành cố tình dùng `reject-publish`:
+Example separate policy for a practice queue explicitly using `reject-publish`:
 
 ```bash
 rabbitmqctl set_policy bounded-test \
@@ -482,41 +482,41 @@ rabbitmqctl set_policy bounded-test \
   --apply-to queues
 ```
 
-Thử nghiệm cần bật publisher confirms và có logic quan sát confirm callback để biết publish đã bị từ chối. Không dùng overflow như một cách “giảm tải miễn phí” nếu không chấp nhận được việc từ chối message.
+Testing requires enabling publisher confirms and observing confirm callbacks to detect rejected publishes. Never treat overflow as "free load shedding" unless rejecting messages is acceptable to the business.
 
-### 7.3. Đổi dead-letter exchange và retry
+### 7.3. Changing the Dead-Letter Exchange and Retries
 
-Một regular policy có thể đổi `dead-letter-exchange` cho một nhóm queue hỗ trợ tính năng này. Tuy nhiên, nếu queue đã khai báo `x-dead-letter-exchange` từ code và client arguments đang được ưu tiên, policy mới có thể **không thay đổi đích thực tế** như đội vận hành kỳ vọng.
+A regular policy can update `dead-letter-exchange` for a group of queues supporting the feature. However, if a queue declared `x-dead-letter-exchange` in code and client arguments take precedence, a new policy **will not change the actual target** as operations expects.
 
-Ngay cả khi policy được áp dụng đúng, cần:
+Even when the policy applies cleanly, remember to:
 
-1. Tạo exchange và binding đích trước khi định tuyến dead-letter.
-2. Xác minh queue loại nào được phép dùng cấu hình đó và có quyền phù hợp.
-3. Kiểm tra listener xử lý lỗi theo `requeue` nào; message requeue liên tục sẽ chưa chắc đi tới DLX.
-4. Tránh chu kỳ DLX đưa message qua lại giữa nhiều queue mà không có điểm dừng.
-5. Bảo đảm có monitoring, alarm, quy trình điều tra và replay DLQ có kiểm soát.
+1. Create the target exchange and binding before dead-letter routing happens.
+2. Verify which queue types support the setting and have proper permissions.
+3. Check how listeners handle errors with `requeue`; messages continuously requeued will not necessarily reach the DLX.
+4. Avoid DLX cycles bouncing messages endlessly across queues.
+5. Ensure monitoring, alerting, investigation workflows, and controlled DLQ replay are in place.
 
-**Thay policy không tự tạo một giao dịch nguyên tử xuyên producer, broker, consumer và database.** Publisher confirms, consumer ACK và transaction nghiệp vụ vẫn cần được giải quyết độc lập.
+**Changing a policy does not create an atomic transaction across producer, broker, consumer, and database.** Publisher confirms, consumer ACKs, and business transactions must still be engineered independently.
 
-## 8. Kiểm tra effective policy thay vì chỉ xem file cấu hình
+## 8. Inspect Effective Policies Instead of Only Reading Config Files
 
-Một policy tồn tại trên broker **chưa chắc** áp dụng lên queue mà bạn quan tâm. Nguyên nhân có thể là sai vhost, pattern, apply-to, priority hoặc client arguments/operator policy đang chi phối.
+A policy existing on the broker **does not guarantee** it applies to the queue you care about. The mismatch could stem from the wrong vhost, regex pattern, `apply-to`, priority, or client arguments / operator policies overriding it.
 
-### 8.1. Kiểm tra policy theo virtual host
+### 8.1. Checking Policies per Virtual Host
 
-Lệnh trong tài liệu RabbitMQ cho vhost mặc định:
+Command from RabbitMQ documentation for the default vhost:
 
 ```bash
 rabbitmqctl --vhost "/" list_policies --formatter=pretty_table
 ```
 
-Với `rabbitmqadmin` phiên bản hỗ trợ nhóm lệnh `policies`:
+With `rabbitmqadmin` versions supporting the `policies` command group:
 
 ```bash
 rabbitmqadmin --vhost "/" policies list_in
 ```
 
-Kiểm tra một tên queue cụ thể với RabbitMQ Admin CLI v2:
+Check a specific queue name with RabbitMQ Admin CLI v2:
 
 ```bash
 rabbitmqadmin --vhost "/" policies list_matching_object \
@@ -524,143 +524,143 @@ rabbitmqadmin --vhost "/" policies list_matching_object \
   --type "queues"
 ```
 
-Tại RabbitMQ Management UI, có thể xem **Admin → Policies** để đọc regular/operator policies, rồi xem **Queues and Streams → queue đang xét** để kiểm tra arguments và policy gắn với queue. Tên menu có thể khác theo phiên bản management plugin.
+In the RabbitMQ Management UI, go to **Admin → Policies** to inspect regular/operator policies, then open **Queues and Streams → target queue** to see the arguments and active policy attached to that queue. Menu labels can vary across management plugin versions.
 
-### 8.2. Checklist điều tra giá trị hiệu lực
+### 8.2. Effective Value Investigation Checklist
 
-| Cần kiểm tra | Vì sao? |
+| What to check | Why? |
 | --- | --- |
-| Vhost của queue và policy | Hai vhost khác nhau có thể có queue cùng tên nhưng policy độc lập. |
-| Regex `pattern` | Pattern khớp **tên queue**, không khớp message routing key. |
-| `apply-to` | Policy có thể dành riêng cho exchanges hoặc loại queue khác. |
-| Policy `priority` | Policy có priority cao hơn có thể thay policy bạn đang sửa. |
-| Toàn bộ `definition` | Policy thắng chỉ áp dụng các keys có mặt trong definition của nó. |
-| Client `x-arguments` | TTL/DLX hard-code có thể giữ giá trị khác với policy. |
-| Operator policy | Các rào chắn tài nguyên có thể chặn giá trị vượt mức. |
-| Queue type và broker version | Không phải key nào cũng hỗ trợ như nhau trên classic/quorum/stream. |
-| Queue metrics và log | Policy mới có thực sự tác động lên backlog, TTL, overflow, DLQ không? |
+| Queue and policy vhost | Different vhosts can share identical queue names with completely separate policies. |
+| Regex `pattern` | Patterns match **queue names**, not message routing keys. |
+| `apply-to` | Policy may target only exchanges or a different queue type. |
+| Policy `priority` | A higher-priority policy may be shadowing the one you edited. |
+| Full `definition` | Only keys present in the winning policy's definition apply. |
+| Client `x-arguments` | Hardcoded TTL/DLX may still override regular policy settings. |
+| Operator policies | Resource guardrails may cap numeric limits below policy values. |
+| Queue type and broker version | Keys do not behave identically across classic/quorum/stream queues. |
+| Queue metrics and logs | Did the updated policy actually affect backlog, TTL, overflow, or DLQ? |
 
-**Ví dụ phân tích:** Có policy `jobs-lifecycle` với `message-ttl=60000` và bạn vẫn thấy message quá 60 giây trên dashboard. Không vội kết luận RabbitMQ bỏ qua policy. Kiểm tra queue được policy nào match, TTL có bị client argument ghi đè, message đang ở vị trí nào trong queue, cách broker xử lý expiration và liệu thống kê đã cập nhật hay chưa.
+**Analysis example:** You have a `jobs-lifecycle` policy with `message-ttl=60000`, yet the dashboard still shows messages older than 60 seconds. Do not jump to blaming RabbitMQ for ignoring the policy. Check which policy actually matched the queue, whether a client argument overrides TTL, where the messages sit in the queue, how the broker sweeps expirations, and whether stats have refreshed.
 
-## 9. Quy trình thay đổi policy an toàn trong môi trường thật
+## 9. Safe Policy Change Process in Production
 
-Một thay đổi đơn giản như giảm TTL cũng có thể ảnh hưởng dữ liệu. Với queue quan trọng, nên quản trị policy như một phần của cấu hình hạ tầng có version control và review.
+Even a simple change like lowering TTL can impact live data. For critical queues, manage policies as version-controlled, peer-reviewed infrastructure configuration.
 
 ```mermaid
 flowchart TD
-    R[Đề xuất thay policy] --> I[Chụp hiện trạng: policy, args, metrics, backlog]
-    I --> D[Đánh giá tác động tới TTL, overflow, DLX, delivery]
-    D --> T[Kiểm thử trên staging cùng queue type]
-    T --> C{Kết quả đạt yêu cầu?}
-    C -->|Không| F[Điều chỉnh policy và thử lại]
+    R[Propose policy change] --> I[Capture baseline: policies, args, metrics, backlog]
+    I --> D[Assess impact on TTL, overflow, DLX, delivery]
+    D --> T[Test on staging with same queue type]
+    T --> C{Results meet expectations?}
+    C -->|No| F[Adjust policy and retest]
     F --> T
-    C -->|Có| P[Áp dụng có kiểm soát ở production]
-    P --> O[Quan sát effective values, alerts và message flow]
-    O --> G{Có bất thường?}
-    G -->|Có| B[Áp dụng cấu hình rollback đã chuẩn bị]
-    G -->|Không| K[Ghi nhận baseline mới]
+    C -->|Yes| P[Apply with control in production]
+    P --> O[Monitor effective values, alerts, and message flow]
+    O --> G{Any anomalies?}
+    G -->|Yes| B[Apply prepared rollback config]
+    G -->|No| K[Record new baseline]
 ```
 
-Trước khi triển khai, ghi lại những thông tin sau:
+Before deploying, record these details:
 
-| Hạng mục | Ví dụ |
+| Item | Example |
 | --- | --- |
-| Queue/nhóm queue chịu ảnh hưởng | `^jobs\.image\.q$` thay vì `.*` |
-| Version broker / queue type | RabbitMQ thuộc release line cụ thể; queue `quorum` |
+| Affected queue / group | `^jobs\.image\.q$` instead of `.*` |
+| Broker version / queue type | Specific RabbitMQ release line; `quorum` queue |
 | Current effective values | `message-ttl=600000`, `max-length=10000` |
 | Desired values | `message-ttl=300000`, `max-length=8000` |
-| Backlog và tốc độ vào/ra | `ready=4000`, `unacked=150`, publish/ACK rates |
-| Rủi ro | Một số message hiện tại có thể hết hạn sau thay đổi |
-| Cơ chế giám sát | DLQ count, publisher NACK, consumer errors, queue depth |
-| Rollback | Toàn bộ policy definition, priority, pattern và apply-to cũ |
+| Backlog and ingress/egress rates | `ready=4000`, `unacked=150`, publish/ACK rates |
+| Risk | Some existing queued messages may expire after change |
+| Monitoring signals | DLQ count, publisher NACKs, consumer errors, queue depth |
+| Rollback | Complete previous policy definition, priority, pattern, and apply-to |
 
-### 9.1. Rollback policy không phải khôi phục message đã mất
+### 9.1. Rolling Back a Policy Does Not Restore Lost Messages
 
-Nếu giảm TTL từ 10 phút xuống 2 phút khiến 1.000 message hết hạn, sau đó đặt TTL trở lại 10 phút **không khôi phục** 1.000 message đã bị loại bỏ. Điều tương tự áp dụng khi overflow làm drop message.
+If lowering TTL from 10 minutes to 2 minutes causes 1,000 messages to expire, setting TTL back to 10 minutes **does not bring back** the 1,000 purged messages. The same holds when overflow drops messages.
 
-Do đó rollback cần đi kèm phương án nghiệp vụ nếu dữ liệu quan trọng: nguồn dữ liệu gốc để tái tạo công việc, dead-letter queue, event log, transactional outbox hoặc audit record. Không hứa hẹn rollback policy tự động đảo ngược mọi tác dụng.
+Therefore, rollbacks for critical workloads must pair with business recovery options: original source data to regenerate tasks, dead-letter queues, event logs, transactional outboxes, or audit records. Never promise that rolling back a policy automatically undoes every side effect.
 
-### 9.2. Khi nào phải migration thay vì đổi policy?
+### 9.2. When Do You Need a Migration Instead of a Policy Change?
 
-Ví dụ queue `orders.commands.q` hiện là classic và yêu cầu mới cần khả năng chịu lỗi node của quorum queue. Đây là thay đổi **queue type**, không phải tham số động:
+Suppose `orders.commands.q` is currently classic and new requirements demand quorum queue node-fault tolerance. That is a **queue type** change, not a dynamic parameter:
 
-1. Khai báo queue mới `orders.commands.quorum.q` với `x-queue-type=quorum`.
-2. Thiết kế routing mới, xác định cách chuyển publisher và consumer sang queue mới.
-3. Đảm bảo xử lý message còn ở queue cũ, kiểm soát ID chống xử lý trùng nếu có giai đoạn chạy song song.
-4. Kiểm tra ACK, retry, DLX, consumer recovery và broker failure trên queue mới.
-5. Theo dõi backlog đến khi có thể giải phóng queue cũ an toàn.
+1. Declare a new queue `orders.commands.quorum.q` with `x-queue-type=quorum`.
+2. Design updated routing and plan how publishers and consumers transition to the new queue.
+3. Drain or handle messages remaining in the old queue, enforcing ID-based deduplication during any overlap window.
+4. Verify ACKs, retries, DLX, consumer recovery, and broker failovers on the new queue.
+5. Monitor backlogs until the old queue can be safely decommissioned.
 
-Đừng thay `QueueBuilder` cùng tên từ classic sang quorum rồi xóa queue cũ khi gặp `PRECONDITION_FAILED`: có thể mất công việc chưa ACK hoặc gây downtime.
+Never edit `QueueBuilder` on the same name from classic to quorum and delete the old queue upon hitting `PRECONDITION_FAILED`: you risk losing unacked work or causing downtime.
 
-## 10. Các lỗi thường gặp và cách tìm nguyên nhân
+## 10. Common Errors and Root-Cause Diagnostics
 
-| Hiện tượng | Khả năng cao | Bước kiểm tra |
+| Symptom | Likely cause | Check steps |
 | --- | --- | --- |
-| Sửa policy nhưng TTL không đổi | Client `x-message-ttl` vẫn có hiệu lực, hoặc policy không match. | Kiểm tra arguments, pattern, priority, vhost và effective policy. |
-| Policy cho `jobs.*` không tác động queue cần thiết | Regex pattern viết sai hoặc nhầm với routing key. | Kiểm tra regex; dùng `^jobs\.` cho prefix, `^jobs\.image\.q$` cho một tên. |
-| Một policy không có `max-length` như mong muốn | Một regular policy priority cao hơn đang thắng. | Liệt kê policies và gộp keys cần thiết vào policy thắng. |
-| Cấu hình bằng operator policy không hợp lệ | Operator policy không hỗ trợ key đó. | Đối chiếu danh sách keys theo queue type và broker version. |
-| Policy báo áp dụng nhưng broker reject khi declare | Ứng dụng đổi thuộc tính cố định hoặc client argument không tương đương. | Xem lỗi `PRECONDITION_FAILED`, so sánh khai báo queue thực tế. |
-| Queue đột ngột ít message hơn | TTL ngắn, `max-length` giảm hoặc overflow drop. | Kiểm tra thay đổi policy, DLX và số liệu expired/dead-letter. |
-| Publish bị NACK sau khi đặt max-length | `overflow=reject-publish` hoặc ràng buộc queue. | Kiểm tra confirm callback, ready count và chính sách overflow. |
-| Message lỗi không vào DLQ | Listener requeue, binding DLX sai, thiếu quyền hoặc nguồn cấu hình đang ghi đè. | Kiểm tra ACK/NACK/requeue, effective DLX và queue đích. |
-| Policy dùng đúng tên nhưng không ảnh hưởng | Tạo ở sai vhost hoặc `apply-to` không phù hợp. | So sánh vhost/queue type, pattern và danh sách matching policies. |
-| Update policy chậm thể hiện trong metrics | Broker cần thời gian áp dụng, queue rất bận hoặc thống kê cập nhật chậm. | Đọc log, metrics, quan sát thêm và xác minh effective configuration. |
+| Updated policy, yet TTL did not change | Client `x-message-ttl` still governs, or policy did not match. | Inspect arguments, pattern, priority, vhost, and effective policy. |
+| Policy for `jobs.*` misses target queue | Wrong regex pattern or confused with routing key. | Fix regex; use `^jobs\.` for prefix, `^jobs\.image\.q$` for exact name. |
+| Policy lacks expected `max-length` | A higher-priority regular policy is winning. | List policies and combine required keys into the winning policy. |
+| Operator policy config rejected | Operator policy does not support that key. | Check supported keys for your queue type and broker version. |
+| Policy appears active, yet broker rejects declare | App altered immutable attribute or inequivalent client argument. | Inspect `PRECONDITION_FAILED` error and compare actual queue declarations. |
+| Queue depth suddenly drops | Shortened TTL, lowered `max-length`, or overflow drop. | Inspect policy changes, DLX, and expired/dead-letter metrics. |
+| Publishes get NACKs after setting `max-length` | `overflow=reject-publish` or queue cap reached. | Check confirm callbacks, ready count, and overflow policy. |
+| Failed messages do not reach DLQ | Listener requeues, wrong DLX binding, missing permissions, or precedence override. | Inspect ACK/NACK/requeue, effective DLX, and target queue. |
+| Policy has right name but no effect | Created in wrong vhost or wrong `apply-to`. | Compare vhost/queue type, pattern, and matching policy list. |
+| Policy update takes time to show in metrics | Broker propagation time, busy queue, or metrics refresh interval. | Check logs, metrics, wait briefly, and verify effective configuration. |
 
-## 11. Bài thực hành
+## 11. Practice Labs
 
-Chỉ thử với vhost/queue dành riêng cho thực hành. Các thay đổi TTL, overflow và queue expiration có thể xóa hoặc từ chối message; không dùng queue nghiệp vụ đang có dữ liệu quan trọng.
+Test only in a dedicated practice vhost/queues. Changes to TTL, overflow, and queue expiration can delete or reject messages; never experiment on production queues holding live business data.
 
-### Bài 1 — Để policy quản lý TTL
+### Lab 1 — Letting a Policy Manage TTL
 
-Tạo queue `lab.policy.email.q` bằng `QueueBuilder.durable(...)` nhưng **không đặt `x-message-ttl`**. Dùng `rabbitmqctl set_policy` tạo policy với pattern `^lab\.policy\.email\.q$` và `message-ttl=60000`. Publish message qua `RabbitTemplate`, tạm dừng consumer và quan sát TTL theo cơ chế broker. Đổi policy thành TTL 10.000 ms mà không sửa Java code. Ghi lại effective policy và backlog.
+Create `lab.policy.email.q` using `QueueBuilder.durable(...)` **without setting `x-message-ttl`**. Use `rabbitmqctl set_policy` to create a policy with pattern `^lab\.policy\.email\.q$` and `message-ttl=60000`. Publish messages with `RabbitTemplate`, pause the consumer, and observe TTL under broker rules. Change the policy TTL to 10,000 ms without editing Java code. Record the effective policy and backlog.
 
-### Bài 2 — Chứng minh client argument gây khó khi thay TTL
+### Lab 2 — Showing How Client Arguments Block TTL Changes
 
-Trong môi trường riêng, tạo queue khác `lab.policy.hardcoded.q` với `x-message-ttl=120000` ngay trong `QueueBuilder`. Tạo regular policy đặt `message-ttl=30000`. Quan sát giá trị hiệu lực theo broker đang dùng. Thử đổi policy và giải thích vì sao một tham số đã hard-code ở client có thể ngăn đội vận hành thực hiện thay đổi như dự kiến.
+In a clean setup, create another queue `lab.policy.hardcoded.q` with `x-message-ttl=120000` directly in `QueueBuilder`. Create a regular policy setting `message-ttl=30000`. Observe the effective value on your broker. Update the policy and explain why hardcoding parameters on the client can block operations from making expected adjustments.
 
-### Bài 3 — Policy priority
+### Lab 3 — Policy Priority
 
-Tạo hai policy cùng match một queue: policy A priority 5 có `message-ttl` và `max-length`, policy B priority 10 chỉ có `message-ttl`. Xác minh policy B thắng và key `max-length` từ A **không tự gộp** vào B. Sửa definition B để chứa cả hai keys; kiểm chứng lại.
+Create two policies matching the same queue: Policy A (priority 5) with `message-ttl` and `max-length`, and Policy B (priority 10) with only `message-ttl`. Confirm Policy B wins and `max-length` from A **does not automatically merge** into B. Update Policy B's definition to include both keys and verify again.
 
-### Bài 4 — Operator policy đặt giới hạn
+### Lab 4 — Operator Policy Guardrails
 
-Trong môi trường thực hành có quyền quản trị, tạo regular policy `max-length=10000` rồi operator policy `max-length=2000` cho cùng queue. Kiểm tra effective limit. Thay regular policy thành `max-length=1000` và giải thích vì sao giới hạn thấp hơn vẫn có thể được áp dụng. Quan sát tác động lên backlog để hiểu đây là rào chắn tài nguyên, không phải lựa chọn ưu tiên message.
+In a practice environment with admin privileges, create a regular policy `max-length=10000`, then an operator policy `max-length=2000` for the same queue. Check the effective limit. Change the regular policy to `max-length=1000` and explain why the lower limit still applies. Observe the impact on backlog to reinforce that this is a resource guardrail, not message prioritization.
 
-### Bài 5 — Các thuộc tính không thay được
+### Lab 5 — Immutable Attributes
 
-Khai báo queue `lab.policy.classic.q` với `x-queue-type=classic`. Trong nhánh mã thí nghiệm, thử khai báo cùng tên với `x-queue-type=quorum`. Phân tích `PRECONDITION_FAILED` và lập kế hoạch tạo queue mới. Không xóa queue cũ khi còn message; chỉ dọn tài nguyên của bài lab theo quy trình.
+Declare `lab.policy.classic.q` with `x-queue-type=classic`. In a test code branch, try declaring the same name with `x-queue-type=quorum`. Analyze `PRECONDITION_FAILED` and design a plan to create a new queue. Do not delete the old queue while messages remain; clean up lab resources cleanly afterward.
 
-### Bài 6 — Overflow và publisher confirm
+### Lab 6 — Overflow and Publisher Confirms
 
-Tạo queue riêng `lab.bounded.q`, policy `max-length=5`, `overflow=reject-publish`. Tạm dừng consumer, gửi 10 message có ID khác nhau. Bật publisher confirms và callback để nhận biết publish bị từ chối. So sánh số message ready với số lần publish thành công; giải thích vì sao ứng dụng cần xử lý NACK và có ID chống trùng khi retry.
+Create a dedicated queue `lab.bounded.q` with policy `max-length=5` and `overflow=reject-publish`. Pause the consumer and send 10 messages with distinct IDs. Enable publisher confirms and callbacks to detect rejected publishes. Compare ready message count against confirmed publishes; explain why applications need NACK handling and deduplication IDs when retrying.
 
-### Bài 7 — Đổi DLX an toàn
+### Lab 7 — Safely Switching DLX
 
-Tạo exchange DLX và DLQ, regular policy trỏ dead-letter đến tài nguyên đã khai báo. Đưa một message lỗi vào luồng retry/reject có `requeue=false`, quan sát DLQ. Sau đó đổi policy đến DLX thử nghiệm khác và xác minh routing thực sự thay đổi. Chú ý queue nào đã khai báo `x-dead-letter-exchange` có thể chịu precedence khác queue chỉ dùng policy.
+Create a DLX and DLQ with a regular policy pointing dead-lettering to those declared resources. Push a failing message through a retry/reject flow with `requeue=false` and inspect the DLQ. Then update the policy to point to a second test DLX and verify routing actually shifts. Note that a queue with a hardcoded `x-dead-letter-exchange` may follow different precedence than one managed purely by policy.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Khác nhau giữa `priority` của regular policy và `x-max-priority` của classic queue?
-2. Hai regular policies cùng match một queue nhưng priority khác nhau: broker có tự gộp tất cả keys không?
-3. Vì sao nên tránh hard-code TTL và DLX trong `QueueBuilder` khi cần thay đổi runtime?
-4. Operator policy có cho phép đổi queue type từ classic thành quorum không?
-5. Với max-length, vì sao cần xem cả queue arguments, regular policy, operator policy và tài liệu của tính năng?
-6. Việc giảm message TTL có ảnh hưởng message cũ trong queue hay chỉ message mới?
-7. Nếu rollback TTL sau khi một số message đã hết hạn, những message đó có tự xuất hiện lại không?
-8. Khi gặp `PRECONDITION_FAILED` sau nâng cấp ứng dụng, vì sao xóa queue ngay có thể gây mất dữ liệu?
-9. Tại sao một policy áp dụng đúng nhưng consumer vẫn không nhận message vào DLQ?
-10. Vì sao policy đổi được khi chạy nhưng vẫn cần staging test và theo dõi metrics?
+1. What is the difference between a regular policy's `priority` and a classic queue's `x-max-priority`?
+2. Two regular policies match the same queue with different priorities: does the broker automatically merge all keys?
+3. Why should you avoid hardcoding TTL and DLX in `QueueBuilder` when runtime tuning is needed?
+4. Can an operator policy convert a queue type from classic to quorum?
+5. For `max-length`, why should you inspect queue arguments, regular policies, operator policies, and feature documentation together?
+6. Does lowering message TTL affect existing messages in the queue or only newly arriving ones?
+7. If you roll back TTL after some messages have already expired, do those messages reappear?
+8. When encountering `PRECONDITION_FAILED` after an application upgrade, why can immediately deleting the queue cause data loss?
+9. Why might a correctly applied policy still fail to deliver messages to a DLQ?
+10. Why do runtime-updatable policies still require staging tests and metric monitoring?
 
-## 12. Tài liệu chính thức
+## 12. Official Documentation
 
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): regular/operator policies, matching, priority, precedence, cách cập nhật và quản trị theo vhost.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): khai báo queue, mutable/immutable optional arguments, queue type, precedence.
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): `message-ttl`, `expires` và lưu ý khi áp TTL lên queue có backlog.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): `max-length`, `max-length-bytes`, overflow, ảnh hưởng tới publisher.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): lựa chọn DLX qua policies và cơ chế dead-letter.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): các khác biệt với classic queue và những giới hạn khi chuyển queue type.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `QueueBuilder`, `RabbitAdmin`, exchange và binding declarations.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html#template-confirms): cách theo dõi publish khi dùng `RabbitTemplate`.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): regular/operator policies, matching, priority, precedence, updates, and vhost administration.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue declarations, mutable/immutable optional arguments, queue types, precedence.
+- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): `message-ttl`, `expires`, and considerations when applying TTL to backlogged queues.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): `max-length`, `max-length-bytes`, overflow, impact on publishers.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): selecting DLX via policies and dead-letter mechanics.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): differences from classic queues and constraints when changing queue types.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `QueueBuilder`, `RabbitAdmin`, exchange and binding declarations.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html#template-confirms): tracking publishes with `RabbitTemplate`.
 
-**Ghi nhớ:** Hãy xem queue declaration là nơi chốt **cấu trúc**, regular policy là công cụ quản lý **hành vi có thể điều chỉnh**, và operator policy là nơi áp đặt **rào chắn vận hành** trên các keys được hỗ trợ. Vì mỗi nguồn có precedence khác nhau, hãy xác minh **effective configuration** theo từng key và queue type. Thay đổi policy không thể biến một thuộc tính cố định thành mutable; khi cần đổi queue type, durability hay số mức priority, hãy lập kế hoạch migration với bảo vệ backlog, ACK, retry, DLQ và giám sát đầy đủ.
+**Key takeaway:** Treat queue declarations as the place to lock in **structure**, regular policies as the tool for **tunable behavior**, and operator policies as **operational guardrails** on supported keys. Because each source has distinct precedence rules, always verify **effective configuration** per key and queue type. Policy updates cannot make an immutable attribute mutable; whenever you must change queue type, durability, or priority level count, plan a full migration protecting backlogs, ACKs, retries, DLQs, and observability.

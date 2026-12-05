@@ -1,54 +1,54 @@
-# Given trong Scenario để chuẩn bị dữ liệu hoặc trạng thái
+# Given in Scenario for Preparing Data or State
 
-## 1. Given là gì trong kiểm thử Spring Modulith?
+## 1. What Is Given in Spring Modulith Testing?
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, một bài kiểm thử có giá trị phải chứng minh được hai mặt: **kiến trúc module** tuân thủ quy tắc phụ thuộc và **hành vi module** đúng khi nhận lời gọi, sự kiện hoặc làm việc với cơ sở dữ liệu. `ApplicationModules.verify()` phục vụ kiểm chứng cấu trúc; `@ApplicationModuleTest` và `Scenario` phục vụ kiểm thử tích hợp theo phạm vi module. Việc chuẩn bị dữ liệu đầu vào quyết định liệu những kiểm thử hành vi này có đáng tin cậy hay không.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, a valuable test must prove two aspects: that the **module architecture** complies with dependency rules and that **module behavior** is correct when receiving calls, events, or working with a database. `ApplicationModules.verify()` serves structural verification; `@ApplicationModuleTest` and `Scenario` serve module-scoped integration testing. Preparing input data determines whether these behavioral tests are reliable.
 
-Ở chương **Scenario**, **Given** có nghĩa là **đặt hệ thống về trạng thái ban đầu đã biết trước khi kích hoạt hành vi cần kiểm thử**. Ví dụ: trong module quản lý tồn kho, Given là “mặt hàng `SKU-42` hiện còn 10 sản phẩm”; When là “hệ thống nhận sự kiện đặt 3 sản phẩm”; Then là “tồn kho còn 7 và có bản ghi giữ hàng”.
+In the **Scenario** chapter, **Given** means **putting the system into a known initial state before triggering the behavior under test**. For example, in an inventory management module, Given is "item `SKU-42` currently has 10 units in stock"; When is "the system receives an event ordering 3 units"; Then is "stock remaining is 7 and a reservation record exists".
 
-> **Lưu ý về API:** `org.springframework.modulith.test.Scenario` **không có bước `scenario.given(...)` dành riêng**. DSL chính thức bắt đầu bằng `scenario.publish(...)` hoặc `scenario.stimulate(...)`. **Given là pha sắp xếp dữ liệu/fixture của JUnit và Spring Test trước lời gọi đó**, chẳng hạn `@BeforeEach`, một test helper, `JdbcTemplate`, repository, `@Sql` hoặc mock/stub.
+> **API note:** `org.springframework.modulith.test.Scenario` **does not have a dedicated `scenario.given(...)` step**. The official DSL starts with `scenario.publish(...)` or `scenario.stimulate(...)`. **Given is the JUnit and Spring Test data/fixture arrangement phase before that call**, such as `@BeforeEach`, a test helper, `JdbcTemplate`, a repository, `@Sql`, or mocks/stubs.
 
-Cách phân chia này giúp bài kiểm thử thể hiện rõ *điều kiện ban đầu*, *tác nhân kích hoạt* và *kết quả mong đợi*, thay vì trộn mọi thao tác vào một khối khó đọc.
+This separation helps the test clearly express *initial conditions*, *triggering stimulus*, and *expected outcome*, instead of mixing every operation into an unreadable block.
 
 ```mermaid
 flowchart TD
-    A["Given: tạo ID riêng, seed DB, cấu hình stub"] --> B["Dữ liệu ban đầu phải nhìn thấy từ transaction khác"]
-    B --> C["When: scenario.publish(...) hoặc stimulate(...)"]
-    C --> D["Module xử lý, có thể bất đồng bộ / sau commit"]
-    D --> E["Then: chờ event hoặc trạng thái với Scenario"]
-    E --> F["Assert: kết quả đúng hợp đồng nghiệp vụ"]
-    F --> G["Cleanup: xóa dữ liệu fixture + side effect"]
+    A["Given: create unique IDs, seed DB, configure stubs"] --> B["Initial data must be visible from other transactions"]
+    B --> C["When: scenario.publish(...) or stimulate(...)"]
+    C --> D["Module processes, possibly asynchronously / after commit"]
+    D --> E["Then: wait for event or state with Scenario"]
+    E --> F["Assert: outcome matches business contract"]
+    F --> G["Cleanup: delete fixture data + side effects"]
 ```
 
-## 2. Given cần chuẩn bị những gì?
+## 2. What Does Given Need to Prepare?
 
-Tùy hợp đồng của module, Given có thể bao gồm:
+Depending on the module's contract, Given may include:
 
-| Thành phần | Ví dụ trong module tồn kho | Vì sao quan trọng? |
+| Element | Example in the Inventory Module | Why Is It Important? |
 | --- | --- | --- |
-| **Dữ liệu nền** | Tạo hàng hóa `SKU-42` với số lượng 10. | Listener xử lý đơn hàng cần tìm thấy sản phẩm tồn tại. |
-| **Trạng thái nghiệp vụ** | Sản phẩm đang bán, chưa khóa kho, chưa có reservation cho order ID hiện tại. | Giúp điều kiện đầu vào của nhánh nghiệp vụ có thể kiểm soát. |
-| **Định danh tương quan** | Mỗi lần test có `orderId` và `sku` độc lập. | Không nhận nhầm sự kiện hay bản ghi từ bài test khác. |
-| **Phụ thuộc ngoài module** | Stub client kiểm tra kho ngoài hoặc mock một port ở module khác. | Chỉ kiểm thử phần hành vi thuộc module cần kiểm tra. |
-| **Hạ tầng kiểm thử** | Test database có schema/migration tương thích. | Code thực sự có thể đọc và ghi dữ liệu như lúc chạy ứng dụng. |
-| **Điều kiện dọn dẹp** | Biết bản ghi fixture và reservation nào cần xóa sau scenario. | Tránh phụ thuộc vào thứ tự chạy test và các lần chạy CI trước. |
+| **Baseline data** | Create item `SKU-42` with quantity 10. | The listener processing orders needs to find an existing product. |
+| **Business state** | Product is active, stock is unlocked, no reservation exists yet for the current order ID. | Keeps the preconditions of the business branch controllable. |
+| **Correlation identifier** | Each test run has an independent `orderId` and `sku`. | Prevents accidentally matching events or records from another test. |
+| **External module dependencies** | Stub an external warehouse check client or mock a port in another module. | Tests only the behavior belonging to the module under test. |
+| **Test infrastructure** | A test database with compatible schema/migrations. | Code can actually read and write data just like at runtime. |
+| **Cleanup prerequisites** | Know which fixture and reservation records must be deleted after the scenario. | Avoids depending on test execution order and previous CI runs. |
 
-**Một Given tốt** phải cụ thể, tối thiểu, lặp lại được và độc lập: nếu xóa dữ liệu của test trước đó rồi chạy lại, kết quả không được thay đổi. Chỉ tạo dữ liệu cần cho nhánh hành vi đang kiểm tra; dữ liệu nền không nên tự kích hoạt toàn bộ luồng mà bài test định kiểm chứng.
+**A good Given** must be specific, minimal, repeatable, and independent: if you delete data from the previous test and run it again, the result must not change. Only create data needed for the behavior branch under test; baseline data should not trigger the entire flow the test intends to verify on its own.
 
-## 3. Cần phân biệt Given và stimulus của Scenario
+## 3. Distinguishing Given from the Scenario Stimulus
 
-Giả sử module `inventory` lắng nghe event công khai của module `ordering`:
+Suppose the `inventory` module listens to public events from the `ordering` module:
 
-- `OrderPlaced(orderId, sku, quantity)`: đơn hàng mới được đặt.
-- `StockReserved(orderId, sku, quantity)`: tồn kho đã được giữ thành công.
+- `OrderPlaced(orderId, sku, quantity)`: a new order has been placed.
+- `StockReserved(orderId, sku, quantity)`: stock has been reserved successfully.
 
-Tồn kho ban đầu là dữ liệu **Given**. Sự kiện `OrderPlaced` là **When**. Sự kiện `StockReserved` hoặc số lượng tồn kho còn lại là **Then**.
+Initial stock is the **Given** data. The `OrderPlaced` event is **When**. The `StockReserved` event or the remaining stock count is **Then**.
 
 ```java
-// GIVEN: chuẩn bị trạng thái đã tồn tại từ trước
+// GIVEN: prepare pre-existing state
 insertStock("SKU-42", 10);
 
-// WHEN + THEN: trigger sự kiện và chờ phản ứng của module
+// WHEN + THEN: trigger the event and wait for the module's reaction
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 3))
         .andWaitForEventOfType(StockReserved.class)
         .matching(event -> event.orderId().equals(orderId))
@@ -56,27 +56,27 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 3))
                 assertThat(event.quantity()).isEqualTo(3));
 ```
 
-`insertStock(...)` trong ví dụ trên là helper **do dự án tự định nghĩa**, không phải API của Spring Modulith. Khi đặt sự kiện khởi phát ở pha Given, bài kiểm thử có thể bắt đầu chạy nghiệp vụ trước khi đăng ký kỳ vọng, khiến hành vi bất đồng bộ khó dự đoán. Vì thế hãy chuẩn bị trạng thái nền trước, rồi để `Scenario` quản lý việc kích hoạt và quan sát kết quả.
+`insertStock(...)` in the example above is a **project-defined** helper, not a Spring Modulith API. Placing the triggering event in the Given phase could start business execution before expectations are registered, making asynchronous behavior unpredictable. Therefore, prepare baseline state first, then let `Scenario` manage triggering and observing outcomes.
 
-Một stimulus có thể là lời gọi dịch vụ:
+A stimulus can be a service call:
 
 ```java
-// GIVEN: khách hàng có quyền đặt hàng và tồn kho còn 10
+// GIVEN: customer has permission to place orders and stock has 10 units
 prepareCustomerWithPermission(customerId);
 prepareStock("SKU-42", 10);
 
-// WHEN + THEN: đi qua API nghiệp vụ của module
+// WHEN + THEN: go through the module's business API
 scenario.stimulate(() -> orderingService.place(customerId, "SKU-42", 3))
         .andWaitForEventOfType(OrderPlaced.class)
         .matching(event -> event.customerId().equals(customerId))
         .toArrive();
 ```
 
-Ở đây `prepareCustomerWithPermission`, `prepareStock`, `orderingService` và event `OrderPlaced` là hợp đồng minh họa. Nên chọn `stimulate` khi mục tiêu là kiểm tra **hành vi bắt đầu từ API của module**; chọn `publish` khi mục tiêu là kiểm tra **phản ứng của module nhận đối với event đầu vào**. Test dùng `publish` không chứng minh được dịch vụ ở module phát đã hoạt động đúng.
+Here `prepareCustomerWithPermission`, `prepareStock`, `orderingService`, and the `OrderPlaced` event are illustrative contracts. Prefer `stimulate` when the goal is to test **behavior starting from the module's API**; prefer `publish` when the goal is to test **the receiving module's reaction to an incoming event**. A test using `publish` does not prove that the service in the publishing module worked properly.
 
-## 4. Ví dụ thực hành: Given tạo tồn kho bằng giao dịch đã commit
+## 4. Practical Example: Given Creating Stock in a Committed Transaction
 
-Giả sử ứng dụng dùng Spring JDBC với hai bảng tối giản:
+Suppose the application uses Spring JDBC with two minimal tables:
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -92,17 +92,17 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Module `inventory` có listener `@ApplicationModuleListener` nhận `OrderPlaced`, kiểm tra `available >= quantity`, cập nhật tồn kho, ghi reservation và phát `StockReserved`. Bản thân listener là phần **production code** cần được kiểm thử, không bị mock trong test này. Các event dưới đây là những record minh họa cho hợp đồng công khai và kết quả của module:
+The `inventory` module has an `@ApplicationModuleListener` that receives `OrderPlaced`, checks `available >= quantity`, updates stock, writes a reservation, and publishes `StockReserved`. The listener itself is the **production code** under test, not mocked in this test. The events below are illustrative records for the public contract and module output:
 
 ```java
-// Đặt trong package API được module ordering công bố
+// Placed in the API package published by the ordering module
 public record OrderPlaced(java.util.UUID orderId, String sku, int quantity) {}
 
-// Đặt trong module inventory
+// Placed in the inventory module
 public record StockReserved(java.util.UUID orderId, String sku, int quantity) {}
 ```
 
-Lớp test nằm ở package module `inventory` để `@ApplicationModuleTest` nhận diện đúng module. Ví dụ này giả định schema và listener đã tồn tại, dự án có dependency Spring Modulith test starter và Spring JDBC; thay tên bảng, event và package tương ứng với ứng dụng thực tế.
+The test class lives in the `inventory` module package so `@ApplicationModuleTest` detects the right module. This example assumes the schema and listener already exist, and the project has the Spring Modulith test starter and Spring JDBC dependencies; replace table names, events, and packages to match your actual application.
 
 ```java
 package com.acme.inventory;
@@ -130,13 +130,13 @@ class InventoryGivenTests {
         UUID orderId = UUID.randomUUID();
         String sku = "SKU-" + UUID.randomUUID();
 
-        // GIVEN: có sẵn 10 sản phẩm; transaction setup sẽ COMMIT
-        // trước khi Scenario kích hoạt listener.
+        // GIVEN: 10 items are available; the setup transaction COMMITs
+        // before Scenario triggers the listener.
         transactions.executeWithoutResult(tx -> jdbc.update(
                 "INSERT INTO inventory_stock(sku, available) VALUES (?, ?)",
                 sku, 10));
 
-        // WHEN + THEN: listener phải trừ đúng 3 sản phẩm.
+        // WHEN + THEN: the listener must deduct exactly 3 items.
         scenario.publish(new OrderPlaced(orderId, sku, 3))
                 .andCleanup(() -> transactions.executeWithoutResult(tx -> {
                     jdbc.update(
@@ -157,19 +157,19 @@ class InventoryGivenTests {
 }
 ```
 
-**Đọc riêng pha Given:**
+**Reading the Given phase closely:**
 
-1. `UUID.randomUUID()` tạo định danh mới cho từng lần chạy; `sku` riêng ngăn các test giẫm lên dữ liệu.
-2. `transactions.executeWithoutResult(...)` ghi trạng thái “còn 10 sản phẩm” vào DB. Ví dụ không gắn `@Transactional` lên lớp/phương thức test, vì vậy `TransactionTemplate` mở và commit giao dịch ngay khi callback hoàn thành.
-3. Sau đó `scenario.publish(...)` chạy stimulus của nó trong một giao dịch do `Scenario` quản lý; `@ApplicationModuleListener` có thể xử lý bất đồng bộ, ở giao dịch khác.
-4. `andWaitForStateChange(...)` đọc lại DB cho đến khi tồn kho bằng 7, hoặc hết giới hạn chờ. Assertion chỉ chạy khi kết quả phù hợp đã được quan sát.
-5. `andCleanup(...)` đăng ký xóa cả reservation phát sinh và bản ghi Given để trạng thái không tồn tại sau bài test.
+1. `UUID.randomUUID()` creates fresh identifiers for each run; a unique `sku` prevents tests from stepping on each other's data.
+2. `transactions.executeWithoutResult(...)` writes the "10 items available" state into the DB. The example does not annotate the test class or method with `@Transactional`, so `TransactionTemplate` opens and commits the transaction as soon as the callback finishes.
+3. Next, `scenario.publish(...)` runs its stimulus inside a transaction managed by `Scenario`; `@ApplicationModuleListener` may process asynchronously in another transaction.
+4. `andWaitForStateChange(...)` polls the DB until stock equals 7, or the wait limit expires. The assertion only runs once the matching result has been observed.
+5. `andCleanup(...)` registers deletion of both the newly created reservation and the Given record so the state does not linger after the test.
 
-Vì mục tiêu của ví dụ là **Given dữ liệu DB**, bài test chờ trạng thái tồn kho thay vì chỉ kiểm tra event. Việc một event đã được phát **không luôn đồng nghĩa** dữ liệu DB mà bạn định kiểm chứng đã commit.
+Because the goal of the example is **Given DB data**, the test waits on stock state instead of only checking the event. Having an event published **does not always mean** the DB data you intend to verify has committed.
 
-### Một phiên bản Then kiểm tra event
+### A Then Variant Checking the Event
 
-Dùng cùng cách chuẩn bị Given ở trên, nhưng nếu yêu cầu nghiệp vụ là “đặt hàng thành công phát `StockReserved`”, phần Scenario có thể viết:
+Using the same Given preparation above, if the business requirement is "successful order placement publishes `StockReserved`", the Scenario part can be written as:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, sku, 3))
@@ -181,24 +181,24 @@ scenario.publish(new OrderPlaced(orderId, sku, 3))
                 assertThat(event.quantity()).isEqualTo(3));
 ```
 
-`cleanupInventoryFixture(...)` là helper tùy dự án, cần thực thi trong transaction có hiệu lực. Matcher theo cả `orderId` và `sku` để hạn chế bắt nhầm sự kiện khác. Đừng kết luận rằng tồn kho đã ghi xong chỉ vì có `StockReserved`; muốn bảo đảm cả DB state, hãy thêm test chờ trạng thái hoặc kiểm chứng trạng thái sau tín hiệu commit thích hợp.
+`cleanupInventoryFixture(...)` is a project-specific helper that should run in an active transaction. Match by both `orderId` and `sku` to minimize accidental matches with other events. Do not conclude that stock has finished updating simply because `StockReserved` arrived; to guarantee DB state as well, add a state-waiting test or verify state after an appropriate commit signal.
 
-## 5. Nhiều cách triển khai Given
+## 5. Multiple Ways to Implement Given
 
-Không có một công cụ chuẩn cho mọi module. Chọn dựa vào hợp đồng cần kiểm chứng và chi phí hạ tầng:
+There is no single standard tool for every module. Choose based on the contract to verify and infrastructure cost:
 
-| Cách chuẩn bị | Ví dụ | Phù hợp nhất khi | Cần chú ý |
+| Preparation Approach | Example | Best Suited When | Watch Out For |
 | --- | --- | --- | --- |
-| **Helper trong test** | `givenStock(sku, 10)` gọi repository. | Có nhiều test dùng cùng mô hình dữ liệu. | Helper phải tách biệt nghiệp vụ đang được kiểm thử. |
-| **`@BeforeEach`** | Seed các cấu hình chung cho mỗi test. | Mọi test trong lớp cần cùng kiểu trạng thái. | Không tự giả định dữ liệu đã commit nếu test đang chạy trong transaction. |
-| **`JdbcTemplate` / repository + `TransactionTemplate`** | Insert fixture vào DB thật và commit. | Listener đọc dữ liệu bằng transaction riêng. | Chuẩn bị cleanup và quản lý khóa ngoại. |
-| **`@Sql`** | Nạp fixture SQL trước test, dọn sau test. | Dữ liệu SQL tương đối cố định, dễ kiểm tra bằng mắt. | Dữ liệu cố định có thể xung đột khi test chạy song song. |
-| **`@MockitoBean` / test double** | Stub cổng gọi ra module/hệ thống ngoài. | Chỉ kiểm tra module hiện tại trong `STANDALONE`. | Không mock chính logic/side effect cần chứng minh. |
-| **Testcontainers / database riêng** | PostgreSQL thử nghiệm có migrations. | Cần hành vi transaction và SQL giống môi trường chạy. | Tốn công khởi tạo, cần reset/cleanup dữ liệu. |
+| **Test helper** | `givenStock(sku, 10)` calling a repository. | Many tests share the same data model. | The helper must stay separate from the business logic under test. |
+| **`@BeforeEach`** | Seed common configurations for every test. | All tests in the class need the same kind of state. | Do not assume data is committed if the test runs inside a transaction. |
+| **`JdbcTemplate` / repository + `TransactionTemplate`** | Insert fixtures into a real DB and commit. | Listeners read data in a separate transaction. | Prepare cleanup and manage foreign keys. |
+| **`@Sql`** | Load SQL fixtures before the test, clean up after the test. | SQL data is relatively static and easy to inspect visually. | Fixed data can collide when tests run in parallel. |
+| **`@MockitoBean` / test double** | Stub outbound ports calling external modules/systems. | Testing only the current module in `STANDALONE`. | Do not mock the exact logic or side effect you need to prove. |
+| **Testcontainers / dedicated database** | Test PostgreSQL with migrations. | You need transaction and SQL behavior matching runtime. | Startup overhead; requires data reset/cleanup. |
 
-### Given dùng helper rõ nghĩa
+### Given Using Clear Helpers
 
-Thay vì để mỗi test tự lắp SQL dài, có thể trích helper:
+Instead of assembling long SQL in every test, you can extract a helper:
 
 ```java
 private String givenStock(int quantity) {
@@ -212,10 +212,10 @@ private String givenStock(int quantity) {
 }
 ```
 
-Bài test lúc đó đọc tự nhiên:
+The test then reads naturally:
 
 ```java
-String sku = givenStock(10); // GIVEN: kho hiện có 10
+String sku = givenStock(10); // GIVEN: stock currently has 10
 UUID orderId = UUID.randomUUID();
 
 scenario.publish(new OrderPlaced(orderId, sku, 3))
@@ -226,11 +226,11 @@ scenario.publish(new OrderPlaced(orderId, sku, 3))
                 assertThat(event.quantity()).isEqualTo(3));
 ```
 
-Helper **không** nên gọi chính handler cần kiểm thử để làm sẵn reservation; nếu trạng thái Given đã là kết quả mong đợi của Then, bài kiểm thử có thể **pass giả**.
+A helper **must not** call the very handler under test to pre-build a reservation; if the Given state is already the expected Then outcome, the test can produce a **false pass**.
 
-### Given dùng `@Sql`
+### Given Using `@Sql`
 
-Một chiến lược khác là khai báo bộ dữ liệu tĩnh, đặc biệt phù hợp cho cấu hình danh mục và bảng tham chiếu:
+Another strategy is declaring static datasets, especially suited for catalog configurations and reference tables:
 
 ```java
 @Sql(
@@ -248,15 +248,15 @@ Một chiến lược khác là khai báo bộ dữ liệu tĩnh, đặc biệt 
 )
 @ApplicationModuleTest
 class InventorySqlGivenTests {
-    // Các test Scenario ...
+    // Scenario tests ...
 }
 ```
 
-Ví dụ giả định dự án **đã có** hai script được chỉ rõ. `ISOLATED` yêu cầu thực thi script trong transaction riêng để dữ liệu setup được commit; script hậu kiểm cần xóa dữ liệu theo quan hệ khóa ngoại. Với test chạy song song, định danh cố định trong script có thể xung đột; fixture bằng ID duy nhất như phần trước thường dễ cô lập hơn.
+This example assumes the project **already has** the two specified scripts. `ISOLATED` requests executing the script in a separate transaction so setup data is committed; the teardown script must delete data in foreign-key order. With parallel tests, fixed IDs inside scripts may conflict; fixtures using unique IDs as shown earlier are usually easier to isolate.
 
-### Given dùng stub cho phụ thuộc xuyên module
+### Given Using Stubs for Cross-Module Dependencies
 
-`@ApplicationModuleTest` mặc định dùng chế độ `STANDALONE`, chỉ khởi động module đang test. Nếu bean hiện tại phụ thuộc trực tiếp bean ở module khác, có thể mock phần **cổng ra** cần thiết, ví dụ:
+`@ApplicationModuleTest` defaults to `STANDALONE` mode, starting only the module under test. If a current bean directly depends on a bean in another module, you can mock the required **outbound port**, for example:
 
 ```java
 @ApplicationModuleTest
@@ -271,17 +271,17 @@ class InventoryExternalPortTests {
                 .thenReturn(true);
     }
 
-    // Test Scenario phản ứng của module inventory...
+    // Scenario tests for the inventory module's reaction...
 }
 ```
 
-Ví dụ giả định `ExternalWarehouseClient` là port do module sử dụng; cần các import JUnit/Mockito và `org.springframework.test.context.bean.override.mockito.MockitoBean` trong các phiên bản Spring hỗ trợ annotation này. Cách này giữ Given xác định, không gọi dịch vụ thật ngoài phạm vi test. Nếu cần kiểm chứng tích hợp thực sự với module khác, cân nhắc `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` hoặc `ALL_DEPENDENCIES` thay vì mock, theo đúng mục tiêu test.
+This example assumes `ExternalWarehouseClient` is a port used by the module; it requires JUnit/Mockito imports and `org.springframework.test.context.bean.override.mockito.MockitoBean` in Spring versions supporting this annotation. This keeps Given deterministic without calling real services outside the test scope. If you need to verify real integration with other modules, consider `@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` or `ALL_DEPENDENCIES` instead of mocking, depending on your test goal.
 
-## 6. Transaction là yếu tố then chốt của Given
+## 6. Transactions Are the Crucial Factor in Given
 
-Đây là nguồn lỗi khó phát hiện nhất trong bài test `Scenario` có DB.
+This is the hardest source of bugs to spot in DB-backed `Scenario` tests.
 
-### Tình huống dễ gặp
+### Common Pitfall
 
 ```java
 @Transactional
@@ -297,22 +297,22 @@ void naiveTest(Scenario scenario) {
 }
 ```
 
-Nếu test đang giữ transaction chưa commit, listener xử lý trong transaction khác **có thể không nhìn thấy** bản ghi `SKU-42`. Kết quả: timeout, truy vấn không có dữ liệu, đôi khi khóa DB hoặc hiện tượng test chạy độc lập thì pass nhưng chạy CI thì fail.
+If the test holds an uncommitted transaction, a listener executing in another transaction **may not see** the `SKU-42` record. Result: timeouts, empty queries, occasional DB locks, or tests passing individually but failing in CI.
 
-Nguyên tắc:
+Principles:
 
-1. **Dữ liệu Given phải được commit trước khi listener khác transaction đọc nó.** Đối với test không có transaction bao ngoài, `TransactionTemplate` là cách rõ ràng để làm điều này.
-2. Nếu buộc phải gắn `@Transactional` lên test, `TransactionTemplate` mặc định với `PROPAGATION_REQUIRED` có thể tham gia transaction hiện tại thay vì commit độc lập. Khi đó phải thiết kế transaction chuẩn bị riêng (ví dụ `PROPAGATION_REQUIRES_NEW`), hoặc đơn giản hơn là tách fixture sang quá trình/setup đã commit và tránh annotation này trên Scenario test nếu không cần.
-3. `Scenario.publish(...)` và `Scenario.stimulate(...)` sử dụng transaction để các listener giao dịch có thể được gọi đúng lúc. Những thay đổi được commit từ stimulus **không mặc nhiên rollback** theo rollback của transaction test.
-4. Khi kết quả chạy bất đồng bộ, `Thread.sleep(...)` không đảm bảo dữ liệu đã sẵn sàng; dùng `andWaitForEventOfType(...)` hoặc `andWaitForStateChange(...)` theo mục tiêu kiểm thử.
+1. **Given data must be committed before a listener in another transaction reads it.** For tests without an outer transaction, `TransactionTemplate` is a clear way to achieve this.
+2. If you must put `@Transactional` on a test, `TransactionTemplate` with its default `PROPAGATION_REQUIRED` will join the existing transaction instead of committing independently. In that case, you must configure a separate preparation transaction (for example `PROPAGATION_REQUIRES_NEW`), or more simply, move fixtures to a committed setup step and avoid this annotation on Scenario tests when unnecessary.
+3. `Scenario.publish(...)` and `Scenario.stimulate(...)` use a transaction so transactional listeners can be invoked at the right time. Changes committed by the stimulus **do not automatically roll back** with a test transaction rollback.
+4. When results execute asynchronously, `Thread.sleep(...)` does not guarantee data is ready; use `andWaitForEventOfType(...)` or `andWaitForStateChange(...)` according to your test goal.
 
-**Không nên** phụ thuộc vào thứ tự chạy JUnit, dữ liệu đã có trên máy lập trình viên hoặc transaction của test trước. Given phải dựng được trạng thái đầu vào một cách tự chủ.
+**Do not** rely on JUnit execution order, pre-existing data on a developer's machine, or a prior test's transaction. Given must establish the input state autonomously.
 
-## 7. Cleanup phải được thiết kế cùng với Given
+## 7. Cleanup Must Be Designed Together with Given
 
-Nếu Given insert một `inventory_stock`, còn When tạo thêm `stock_reservation`, cần dọn **cả hai nhóm dữ liệu**. Chỉ xóa bản ghi Given có thể bị ràng buộc khóa ngoại; chỉ xóa reservation để lại hàng hóa tồn đọng.
+If Given inserts an `inventory_stock` row and When creates a `stock_reservation` row, you must clean up **both datasets**. Deleting only the Given row may fail due to foreign key constraints; deleting only the reservation leaves leftover stock rows.
 
-`Scenario.When.andCleanup(Runnable)` đăng ký callback chạy sau khi Scenario hoàn tất, kể cả khi các assertion trong Scenario thất bại. Một cách tổ chức an toàn là:
+`Scenario.When.andCleanup(Runnable)` registers a callback to run after the Scenario completes, even if assertions inside the Scenario fail. A safe way to organize it is:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -329,20 +329,20 @@ scenario.publish(new OrderPlaced(orderId, sku, 3))
         .toArrive();
 ```
 
-**Giới hạn cần biết:** nếu setup thất bại *trước* khi `Scenario` được khởi chạy, callback cleanup có thể chưa được đăng ký hoặc thực thi. Với hệ thống có dữ liệu quan trọng/fixture lớn, có thể kết hợp cleanup ở `@AfterEach`, cơ chế database reset hoặc test container riêng. Tránh tự xóa dữ liệu thuộc về test khác. Nếu timeout xảy ra khi listener vẫn đang xử lý nền, cân nhắc đợi tín hiệu hoàn tất, cô lập DB/test và thiết kế cleanup chịu được tình huống xử lý trễ.
+**Important limitation:** if setup fails *before* `Scenario` is launched, the cleanup callback may not have been registered or executed yet. For systems with critical data or large fixtures, you can combine `@AfterEach` cleanup, a database reset mechanism, or dedicated test containers. Avoid deleting data belonging to other tests. If a timeout occurs while a listener is still running in the background, consider waiting for a completion signal, isolating the DB/test, and designing cleanup to tolerate delayed processing.
 
-## 8. Given cho các nhánh khác nhau của cùng nghiệp vụ
+## 8. Given for Different Branches of the Same Business Flow
 
-Một kịch bản tốt có thể biến đổi **chỉ một trạng thái Given** để kiểm tra nhiều nhánh:
+A well-designed scenario can vary **just one Given state** to test multiple branches:
 
 | Test | Given | When | Then |
 | --- | --- | --- | --- |
-| Giữ hàng thành công | `available = 10` | `OrderPlaced(..., 3)` | `StockReserved` cùng `orderId`, tồn kho còn 7. |
-| Không đủ tồn kho | `available = 2` | `OrderPlaced(..., 3)` | Không phát `StockReserved` hoặc phát `StockRejected` nếu đó là hợp đồng chính thức. |
-| Sản phẩm bị khóa | `active = false` | `OrderPlaced(..., 1)` | Bị từ chối theo quy tắc nghiệp vụ. |
-| Gửi trùng event | Đã tồn tại reservation cho `orderId` đó. | Gửi lại `OrderPlaced` | Không trừ kho lần thứ hai nếu module bảo đảm idempotency. |
+| Successful reservation | `available = 10` | `OrderPlaced(..., 3)` | `StockReserved` with same `orderId`, stock remaining is 7. |
+| Insufficient stock | `available = 2` | `OrderPlaced(..., 3)` | Does not publish `StockReserved` or publishes `StockRejected` if that is the formal contract. |
+| Locked product | `active = false` | `OrderPlaced(..., 1)` | Rejected according to business rules. |
+| Duplicate event delivery | Reservation already exists for that `orderId`. | Re-send `OrderPlaced` | Does not deduct stock a second time if the module guarantees idempotency. |
 
-Ví dụ nhánh **không đủ tồn kho**, với contract “không phát `StockReserved`”:
+Example of the **insufficient stock** branch, with the contract "do not publish `StockReserved`":
 
 ```java
 String sku = givenStock(2);
@@ -356,56 +356,56 @@ scenario.publish(new OrderPlaced(orderId, sku, 3))
         .notToArrive();
 ```
 
-`notToArrive()` phải chờ hết khoảng quan sát đã cấu hình; nó chứng minh **không xuất hiện trong cửa sổ đó**, chứ không chứng minh “không bao giờ xuất hiện”. Nhánh này còn nên có test kiểm chứng tồn kho vẫn bằng 2 hoặc event từ chối nếu hợp đồng đòi hỏi. Các test khác nhau cần Given rõ ràng để không bị nhầm vì dữ liệu cũ.
+`notToArrive()` must wait through the entire configured observation window; it proves **absence within that window**, not "never appears". This branch should also have a test verifying that stock remains 2 or that a rejection event is published if the contract requires it. Distinct tests need clear Given states so they are not misled by stale data.
 
-## 9. Các lỗi Given phổ biến và cách sửa
+## 9. Common Given Mistakes and How to Fix Them
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Listener báo không tìm thấy SKU dù vừa insert. | Fixture chưa commit hoặc listener đọc qua connection/transaction khác. | Commit dữ liệu Given trước stimulus; kiểm tra propagation. |
-| Test pass lẻ, fail khi chạy cả suite. | Chung ID, chung bản ghi, thiếu cleanup hoặc event không lọc correlation ID. | Tạo ID riêng, dọn cả fixture lẫn side effect, matcher theo order ID. |
-| Test luôn pass kể cả khi tắt listener. | Given đã dựng sẵn trạng thái Then; assertion đọc dữ liệu cũ. | Chỉ seed tiền điều kiện; xác minh trạng thái chuyển đổi thực tế. |
-| Test thành công khi DB trống nhưng thất bại trên CI. | Dựa vào dữ liệu ẩn trên máy dev hoặc khác migration/schema. | Tạo Given có thể tái lập từ test setup; chạy DB/migration nhất quán. |
-| Test timeout vì service ngoài không sẵn sàng. | Module gọi phụ thuộc ngoài, Given chưa stub hoặc bootstrap sai phạm vi. | Stub port ngoài hoặc chọn integration scope đúng. |
-| Test chậm và không ổn định. | `Thread.sleep` cố định, timeout không phù hợp với thực tế. | Poll theo kết quả với `Scenario`, timeout có lý do. |
-| Cleanup xóa lỗi khóa ngoại. | Dọn bản ghi cha trước con. | Xóa reservation trước, stock sau; dùng transaction. |
+| Listener reports SKU not found right after insert. | Fixture is uncommitted or listener reads through a different connection/transaction. | Commit Given data before the stimulus; check propagation. |
+| Test passes alone, fails in the full suite. | Shared IDs, shared records, missing cleanup, or events not filtered by correlation ID. | Generate unique IDs, clean up both fixtures and side effects, match by order ID. |
+| Test always passes even when listener is disabled. | Given already constructed the Then state; assertions read stale data. | Seed preconditions only; verify actual state transitions. |
+| Test succeeds on an empty DB but fails in CI. | Relies on hidden local dev data or different migrations/schema. | Build reproducible Given in test setup; run consistent DB/migrations. |
+| Test times out because an external service is unavailable. | Module calls an external dependency, Given has not stubbed it, or bootstrap scope is wrong. | Stub the external port or select the right integration scope. |
+| Test is slow and flaky. | Fixed `Thread.sleep`, unrealistic timeouts. | Poll for outcomes with `Scenario` using reasoned timeouts. |
+| Cleanup fails with foreign key errors. | Deleting parent records before child records. | Delete reservation first, stock second; wrap in a transaction. |
 
-### Checklist tự kiểm tra Given
+### Given Self-Check Checklist
 
-- [ ] Given mô tả rõ tiền điều kiện nghiệp vụ và không thực thi thay hành vi đang test.
-- [ ] Dữ liệu đầu vào được tạo từ code/script test, không phụ thuộc dữ liệu còn sót.
-- [ ] Các ID, fixture và event có thể phân biệt giữa các lần chạy.
-- [ ] Listener bất đồng bộ có thể đọc dữ liệu Given đã commit.
-- [ ] Mock chỉ che chắn phụ thuộc ngoài phạm vi, không che logic cần kiểm chứng.
-- [ ] Cleanup biết cả dữ liệu chuẩn bị lẫn dữ liệu phát sinh sau stimulus.
-- [ ] Then có matcher/assertion cụ thể theo hợp đồng, không chỉ kiểm tra “không lỗi”.
+- [ ] Given clearly describes business preconditions and does not execute the behavior under test itself.
+- [ ] Input data is created from test code/scripts without relying on leftover data.
+- [ ] IDs, fixtures, and events are distinguishable across test runs.
+- [ ] Asynchronous listeners can read committed Given data.
+- [ ] Mocks only shield out-of-scope dependencies, not the logic being verified.
+- [ ] Cleanup accounts for both prepared fixtures and records produced after the stimulus.
+- [ ] Then has specific matchers/assertions aligned with the contract, not just "no errors".
 
-## 10. Mối liên hệ với verification và quality gate trong CI
+## 10. Relationship to Verification and the CI Quality Gate
 
-Given là đầu vào đáng tin cậy để kiểm chứng **hành vi**. Khi đưa bộ test vào CI, hãy kết hợp:
+Given provides reliable input for verifying **behavior**. When adding the test suite to CI, combine:
 
-- **Kiểm chứng cấu trúc:** `ApplicationModules.of(Application.class).verify()` để phát hiện phụ thuộc vòng, truy cập nội bộ module và các phụ thuộc vi phạm ranh giới đã khai báo.
-- **Kiểm chứng hành vi theo module:** `@ApplicationModuleTest` với Given đã commit và `Scenario` chờ event/state thực tế.
-- **Kiểm chứng tích hợp có dữ liệu:** dùng test DB, migration và test isolation thống nhất giữa máy cá nhân với CI.
-- **Quality gate:** không cho build đạt khi vi phạm kiến trúc, kết quả event/state sai hoặc fixture không ổn định khiến test thất bại.
+- **Structural verification:** `ApplicationModules.of(Application.class).verify()` to detect cyclic dependencies, internal module access, and boundary violations.
+- **Module-level behavioral verification:** `@ApplicationModuleTest` with committed Given data and `Scenario` waiting for real events/state.
+- **Data-backed integration verification:** consistent test DB, migrations, and test isolation between local machines and CI.
+- **Quality gate:** fail the build when architectural violations, wrong event/state outcomes, or unstable fixtures cause tests to fail.
 
-Hai loại kiểm chứng bổ sung cho nhau. **Given không thể thay thế kiểm chứng kiến trúc**, và `ApplicationModules.verify()` không chứng minh listener sẽ trừ đúng số lượng tồn kho. Bài kiểm thử đáng tin cậy cần cả ranh giới module hợp lệ, tiền điều kiện chính xác và kết quả quan sát được.
+Both types of verification complement each other. **Given cannot replace architectural verification**, and `ApplicationModules.verify()` does not prove a listener will deduct the exact stock quantity. Reliable testing requires valid module boundaries, accurate preconditions, and observable outcomes.
 
-### Bài tập vận dụng
+### Practice Exercise
 
-Giữ nguyên luồng `OrderPlaced → StockReserved` và thực hiện:
+Keep the `OrderPlaced → StockReserved` flow and do the following:
 
-1. Đổi `givenStock(10)` thành `givenStock(2)`. Viết test cho nhánh không đủ hàng; chọn rõ hợp đồng “không phát `StockReserved`” hay “phát `StockRejected`”.
-2. Đặt `@Transactional` lên test rồi seed bằng repository. Giải thích tại sao listener bất đồng bộ có thể không thấy dữ liệu và sửa cách setup để dữ liệu đã commit.
-3. Chạy hai test với cùng một `sku` cố định, sau đó với hai `sku` ngẫu nhiên. Phân tích việc trùng dữ liệu và cleanup.
-4. Sửa listener để phát `StockReserved` nhưng không cập nhật `inventory_stock`. Test kiểm tra event và test kiểm tra state phản ứng khác nhau ra sao?
-5. Tạo một dependency truy cập package `ordering.internal` từ `inventory`. Phép kiểm nào cần được bổ sung để phát hiện lỗi thiết kế này?
+1. Change `givenStock(10)` to `givenStock(2)`. Write a test for the insufficient stock branch; clearly choose the contract "do not publish `StockReserved`" or "publish `StockRejected`".
+2. Put `@Transactional` on the test and seed via a repository. Explain why an asynchronous listener might not see the data and fix the setup so the data is committed.
+3. Run two tests with the same fixed `sku`, then with two random `sku` values. Analyze data collisions and cleanup.
+4. Modify the listener to publish `StockReserved` without updating `inventory_stock`. How do the event-checking test and state-checking test react differently?
+5. Introduce a dependency accessing `ordering.internal` from `inventory`. Which check must be added to catch this design violation?
 
-**Gợi ý trả lời:** với (2), quan tâm transaction propagation và điểm commit; với (3), fixture độc lập giúp tránh tranh chấp; với (4), test state bắt lỗi mà một test event thuần túy có thể bỏ sót; với (5), dùng `ApplicationModules.verify()`, vì `Scenario` chỉ quan sát kết quả thực thi.
+**Answer hints:** for (2), examine transaction propagation and commit boundaries; for (3), independent fixtures avoid contention; for (4), state tests catch bugs that a pure event test can miss; for (5), use `ApplicationModules.verify()`, because `Scenario` only observes runtime behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, chế độ bootstrap, `Scenario`, timeout, event/state và transaction của stimulus.
-- [Spring Modulith – Scenario API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): danh sách API khởi tạo stimulus.
-- [Spring Modulith – Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andCleanup`, chờ kết quả, kiểm chứng.
-- [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): sử dụng `ApplicationModules.verify()` cho ranh giới phụ thuộc.
+- [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, `Scenario`, timeouts, events/state, and stimulus transactions.
+- [Spring Modulith – Scenario API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): API list for initiating stimuli.
+- [Spring Modulith – Scenario.When API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andCleanup`, waiting for outcomes, and verification.
+- [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): using `ApplicationModules.verify()` for dependency boundaries.

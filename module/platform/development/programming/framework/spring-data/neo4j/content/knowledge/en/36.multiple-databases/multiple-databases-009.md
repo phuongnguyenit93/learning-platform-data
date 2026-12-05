@@ -1,14 +1,14 @@
-# Health check và quyền truy cập khi database mặc định khác database ứng dụng
+# Health Checks and Access Permissions When the Default Database Differs from the Application Database
 
-Một ứng dụng Spring Data Neo4j (SDN) có thể sử dụng database `appdb` trong khi tài khoản Neo4j có database mặc định là `neo4j`. Đây là cấu hình hợp lệ, nhưng có thể tạo ra khác biệt giữa health check và thao tác nghiệp vụ: một health check mở session mà không chỉ định database có thể kiểm tra database mặc định, trong khi repository của ứng dụng lại truy cập `appdb`.
+A Spring Data Neo4j (SDN) application can use the `appdb` database while the Neo4j account's default database is `neo4j`. This is a valid configuration, yet it can create a discrepancy between health checks and business operations: a health check that opens a session without specifying a database may inspect the default database, whereas the application's repositories access `appdb`.
 
-Khi đó, health endpoint có thể báo DOWN dù ứng dụng vẫn đọc ghi được database đích; hoặc health check báo UP vì database mặc định truy cập được trong khi database ứng dụng thiếu quyền hay đang không khả dụng. Để chẩn đoán chính xác, cần xác định database mà từng session đang sử dụng, kiểm tra quyền trên đúng database và thiết kế readiness probe theo dependency thực tế của ứng dụng.
+In that situation, the health endpoint might report DOWN even though the application can read and write the target database; or the health check might report UP because the default database is reachable while the application database lacks permissions or is unavailable. To diagnose accurately, determine which database each session uses, check permissions on the right database, and design readiness probes around the application's actual dependency.
 
-## 1. Database mặc định và database ứng dụng là hai khái niệm riêng
+## 1. Default Database and Application Database Are Separate Concepts
 
-Neo4j có thể chứa nhiều database trong cùng một DBMS. Mỗi user có database mặc định được cấu hình ở phía Neo4j; driver có thể mở session tới database khác nếu session chỉ định rõ database và user có quyền truy cập.
+Neo4j can host multiple databases within the same DBMS. Each user has a default database configured on the Neo4j side; the driver can open a session to a different database if the session explicitly specifies the database and the user has access privileges.
 
-Trong ứng dụng Spring Boot, database SDN sử dụng được cấu hình bằng `spring.data.neo4j.database`:
+In a Spring Boot application, the database SDN uses is configured via `spring.data.neo4j.database`:
 
 ~~~yaml
 spring:
@@ -22,38 +22,38 @@ spring:
       database: appdb
 ~~~
 
-`spring.data.neo4j.database` cho biết database mà các thành phần Spring Data Neo4j được cấu hình sẽ chọn khi tạo session. Giá trị này không thay đổi database mặc định của user ở Neo4j. Một công cụ quản trị, health check hoặc đoạn code tự mở Driver session mà không chỉ định database vẫn có thể sử dụng database mặc định của user.
+`spring.data.neo4j.database` specifies which database configured Spring Data Neo4j components will select when creating a session. This value does not alter the user's default database in Neo4j. An administration tool, health check, or piece of code opening a Driver session directly without specifying a database can still use the user's default database.
 
-| Khái niệm | Được quyết định bởi | Ảnh hưởng |
+| Concept | Determined By | Effect |
 |---|---|---|
-| Database mặc định của user | Cấu hình user trong Neo4j | Database được chọn khi session không chỉ định database |
-| Database của ứng dụng SDN | `spring.data.neo4j.database` hoặc database selection configuration | Database mà repository/template SDN nhắm tới |
-| Database của một Driver session | `SessionConfig.withDatabase(...)` | Database cụ thể cho session đó |
-| Database trong Cypher `USE` | Câu lệnh Cypher và quyền tương ứng | Chuyển ngữ cảnh query trong phạm vi được phép |
+| User's default database | User configuration in Neo4j | Database selected when a session does not specify a database |
+| SDN application database | `spring.data.neo4j.database` or database selection configuration | Database targeted by SDN repositories/templates |
+| Database of a Driver session | `SessionConfig.withDatabase(...)` | Specific database for that session |
+| Database in Cypher `USE` | Cypher clause and corresponding privileges | Switches query context within permitted scope |
 
-Không suy ra database ứng dụng chỉ từ database mặc định của tài khoản. Hãy cấu hình và kiểm tra database đích một cách tường minh.
+Do not infer the application database solely from the account's default database. Configure and verify the target database explicitly.
 
-## 2. Vì sao health check có thể kiểm tra nhầm database?
+## 2. Why Can a Health Check Inspect the Wrong Database?
 
-Spring Boot Actuator tự cấu hình Neo4j health contributor khi các dependency và điều kiện auto-configuration phù hợp. Theo FAQ hiện hành của Spring Data Neo4j, health indicator Neo4j mặc định của Spring Boot nhắm tới database mặc định của user. Driver được cấu hình độc lập với SDN nên health indicator mặc định không tự nhận database selection mà SDN đang dùng.
+Spring Boot Actuator auto-configures a Neo4j health contributor when the appropriate dependencies and auto-configuration conditions are met. Per the current Spring Data Neo4j FAQ, Spring Boot's default Neo4j health indicator targets the user's default database. The Driver is configured independently of SDN, so the default health indicator does not automatically pick up the database selection that SDN uses.
 
-Nếu health check chỉ gọi `driver.session()` mà không truyền `SessionConfig` có database, Neo4j sẽ chọn database mặc định của user. Điều này khác với repository SDN đang dùng `spring.data.neo4j.database`.
+If a health check simply calls `driver.session()` without passing a `SessionConfig` with a database, Neo4j selects the user's default database. This differs from SDN repositories using `spring.data.neo4j.database`.
 
-Ví dụ:
+Example:
 
-- User `app_user` có default database là `neo4j`.
-- Ứng dụng được cấu hình `spring.data.neo4j.database: appdb`.
-- `appdb` đang hoạt động và `app_user` có quyền truy cập.
-- Database `neo4j` không được cấp quyền cho `app_user`.
-- Repository truy cập `appdb` thành công, nhưng một health check mở session mặc định có thể thất bại.
+- User `app_user` has default database `neo4j`.
+- The application is configured with `spring.data.neo4j.database: appdb`.
+- `appdb` is online and `app_user` has access privileges.
+- The `neo4j` database is not granted to `app_user`.
+- Repositories access `appdb` successfully, yet a health check opening a default session can fail.
 
-Chiều ngược lại cũng có thể xảy ra: health check truy cập `neo4j` thành công nhưng `appdb` bị offline, chưa được cấp quyền hoặc thiếu quyền đọc cần thiết. Vì vậy, một phép kiểm tra kết nối chung chưa chắc phản ánh sức khỏe của dependency mà nghiệp vụ thực sự sử dụng.
+The reverse can also happen: the health check accesses `neo4j` successfully while `appdb` is offline, unprovisioned, or missing required read privileges. Therefore, a generic connectivity check does not necessarily reflect the health of the dependency that business logic actually uses.
 
-Khi database mặc định khác database SDN đang chọn, health check mặc định có thể thất bại nếu user không có ít nhất quyền ACCESS trên database mặc định, dù repository vẫn truy cập database ứng dụng được. Hãy dùng custom health contributor có nhận `DatabaseSelectionProvider` để probe đúng database SDN đang chọn. Tham khảo [Spring Data Neo4j FAQ – The Spring Boot Neo4j health indicator targets the default database](https://docs.spring.io/spring-data/neo4j/reference/faq.html).
+When the default database differs from the database SDN selects, the default health check can fail if the user lacks at least `ACCESS` privilege on the default database, even though repositories can still access the application database. Use a custom health contributor that accepts `DatabaseSelectionProvider` to probe the exact database SDN selects. See [Spring Data Neo4j FAQ – The Spring Boot Neo4j health indicator targets the default database](https://docs.spring.io/spring-data/neo4j/reference/faq.html).
 
-## 3. Kiểm tra đúng database bằng Neo4j Java Driver
+## 3. Checking the Right Database with the Neo4j Java Driver
 
-Neo4j Java Driver cho phép chọn database cho từng session bằng `SessionConfig.Builder.withDatabase(...)`. Một probe đơn giản có thể mở session tới đúng database ứng dụng và chạy câu lệnh nhẹ:
+The Neo4j Java Driver lets you select a database per session via `SessionConfig.Builder.withDatabase(...)`. A simple probe can open a session to the right application database and run a lightweight query:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -88,13 +88,13 @@ public class Neo4jDatabaseProbe {
 }
 ~~~
 
-Lệnh `RETURN 1` xác nhận driver có thể mở session và thực thi query trên database được chọn. Nó không kiểm tra mọi quyền đọc/ghi của ứng dụng, cũng không chứng minh các label, property hoặc constraint cần cho nghiệp vụ đều có sẵn.
+`RETURN 1` verifies that the driver can open a session and execute a query on the selected database. It does not check all read/write permissions of the application, nor does it prove that labels, properties, or constraints required by business logic are present.
 
-Trong cấu hình thực tế, lấy database selection từ cùng provider mà ứng dụng dùng cho SDN. Cách này cũng hoạt động với cấu hình database động. Nếu probe độc lập không nằm trong Spring context, có thể truyền tên database tường minh và dùng `withDatabase(database)`.
+In real configurations, obtain the database selection from the same provider the application uses for SDN. This also works with dynamic database configuration. If an independent probe lives outside the Spring context, you can pass the database name explicitly and use `withDatabase(database)`.
 
-## 4. Tạo health indicator kiểm tra database ứng dụng
+## 4. Creating a Health Indicator That Checks the Application Database
 
-Nếu health indicator mặc định không kiểm tra đúng database đích hoặc không thể tùy chỉnh theo nhu cầu, có thể tạo `HealthIndicator` riêng. Ví dụ imperative:
+If the default health indicator does not inspect the right target database or cannot be customized as needed, create a custom `HealthIndicator`. Imperative example:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -152,47 +152,47 @@ public class ApplicationNeo4jHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-Bean trên dùng đúng database selection provider của SDN. Với cấu hình tĩnh, provider lấy giá trị từ `spring.data.neo4j.database`; với cấu hình động, provider có thể chọn database theo request hoặc tenant. Nếu provider trả `DatabaseSelection.undecided()`, session dùng database mặc định của user.
+This bean uses SDN's actual database selection provider. With static configuration, the provider reads the value from `spring.data.neo4j.database`; with dynamic configuration, the provider can select the database per request or tenant. If the provider returns `DatabaseSelection.undecided()`, the session uses the user's default database.
 
-Tên health contributor `applicationNeo4j` là ID của bean trong ví dụ. Khi cấu hình health group, dùng đúng ID mà Actuator hiển thị. Nếu vẫn giữ health indicator Neo4j mặc định, có thể expose cả hai contributor để phân biệt kiểm tra kết nối chung và kiểm tra database ứng dụng.
+The health contributor name `applicationNeo4j` is the bean ID in this example. When configuring health groups, use the exact ID exposed by Actuator. If you keep the default Neo4j health indicator as well, you can expose both contributors to distinguish general connectivity checks from application database checks.
 
-Với ứng dụng reactive, hãy triển khai `ReactiveHealthIndicator` và dùng reactive Driver/session API để trả `Mono<Health>`. Không gọi `block()` trên reactive health check để tái sử dụng implementation imperative; việc đó có thể chặn event-loop thread.
+For reactive applications, implement `ReactiveHealthIndicator` and use the reactive Driver/session API to return `Mono<Health>`. Never call `block()` inside a reactive health check to reuse an imperative implementation; doing so can block an event-loop thread.
 
-## 5. Health check cần kiểm tra điều gì?
+## 5. What Should a Health Check Verify?
 
-Một health check nên có phạm vi rõ ràng:
+A health check should have a well-defined scope:
 
-| Loại probe | Điều xác nhận | Không chứng minh |
+| Probe Type | What It Verifies | What It Does Not Prove |
 |---|---|---|
-| Driver connectivity | Có thể kết nối tới Neo4j endpoint | Database ứng dụng có quyền truy cập |
-| Database availability | Session tới database đích có thể thực thi query nhẹ | User có đủ quyền cho mọi query nghiệp vụ |
-| Read permission | Có thể chạy một truy vấn đọc đại diện trên graph đích | Các quyền ghi đã được cấp |
-| Schema readiness | Index, constraint hoặc dữ liệu cần thiết đã sẵn sàng | Mọi use case đều hoạt động |
-| Write permission | Có thể thực hiện thao tác ghi đại diện | Nên kiểm tra liên tục bằng cách ghi dữ liệu thật |
+| Driver connectivity | Can connect to the Neo4j endpoint | Application database is accessible |
+| Database availability | A session to the target database can execute a lightweight query | User has sufficient privileges for all business queries |
+| Read permission | Can run a representative read query on the target graph | Write privileges have been granted |
+| Schema readiness | Required indexes, constraints, or seed data are ready | Every use case works |
+| Write permission | Can perform a representative write operation | Suitable for continuous execution with real writes |
 
-Không nên thực hiện một transaction ghi dữ liệu thật trong health endpoint. Health endpoint có thể được gọi thường xuyên bởi orchestrator; ghi liên tục sẽ tạo side effect và làm tăng tải. Nếu cần kiểm tra quyền ghi, hãy xác minh bằng migration/deployment preflight hoặc một kiểm thử riêng dùng dữ liệu probe có thể rollback an toàn.
+Do not execute a transaction that writes real data inside a health endpoint. Health endpoints can be polled frequently by orchestrators; continuous writes create side effects and add load. If write permissions must be verified, validate them during migration/deployment preflight or in a dedicated test using probe data that can be safely rolled back.
 
-Một probe `RETURN 1` phù hợp để xác nhận database được chọn có thể nhận query. Nếu readiness cần xác nhận quyền đọc của ứng dụng, có thể chạy một query nhẹ trên label hoặc dữ liệu health riêng mà role được phép truy cập. Không dùng query quét toàn bộ graph trong health endpoint.
+A `RETURN 1` probe is suitable for confirming the selected database can accept queries. If readiness needs to verify application read permissions, run a lightweight query against a dedicated health label or record that the role is allowed to access. Never run full-graph scan queries inside a health endpoint.
 
-## 6. Cấp quyền truy cập trên đúng database
+## 6. Granting Access Privileges on the Right Database
 
-Neo4j RBAC phân biệt quyền truy cập database với quyền thao tác trên graph. Một user cần được phép truy cập database đích và có các privilege cần thiết cho query.
+Neo4j RBAC separates database access privileges from graph operation privileges. A user must be permitted to access the target database and hold the necessary privileges for its queries.
 
-Ví dụ, tạo role ứng dụng và cấp quyền truy cập database:
+For example, create an application role and grant database access:
 
 ~~~cypher
 CREATE ROLE app_role IF NOT EXISTS;
 GRANT ACCESS ON DATABASE appdb TO app_role;
 ~~~
 
-Nếu ứng dụng chỉ đọc node và relationship trên graph, có thể cấp quyền đọc phù hợp:
+If the application only reads nodes and relationships on the graph, grant appropriate read privileges:
 
 ~~~cypher
 GRANT MATCH {*} ON GRAPH appdb NODE * TO app_role;
 GRANT MATCH {*} ON GRAPH appdb RELATIONSHIP * TO app_role;
 ~~~
 
-Nếu ứng dụng cần ghi, cấp thêm đúng các privilege cần thiết theo label, relationship type và property mà ứng dụng quản lý. Ví dụ:
+If the application needs to write, grant the exact privileges required for the labels, relationship types, and properties the application manages. Example:
 
 ~~~cypher
 GRANT CREATE ON GRAPH appdb NODE Person TO app_role;
@@ -201,81 +201,81 @@ GRANT SET PROPERTY {*} ON GRAPH appdb NODE Person TO app_role;
 GRANT SET PROPERTY {*} ON GRAPH appdb RELATIONSHIP * TO app_role;
 ~~~
 
-Đây là ví dụ minh họa cho Neo4j 5 privilege model; cú pháp và các privilege khả dụng cần đối chiếu với phiên bản Neo4j đang triển khai. Các lệnh quản trị `CREATE ROLE` và `GRANT` được thực thi trong database `system` bằng tài khoản có quyền quản trị phù hợp. Hãy giới hạn quyền theo graph, label, relationship type và property cần thiết thay vì cấp quyền quản trị hoặc quyền toàn bộ DBMS cho tài khoản runtime.
+This illustrates the Neo4j 5 privilege model; verify exact syntax and available privileges against your deployed Neo4j version. Administrative commands `CREATE ROLE` and `GRANT` are executed against the `system` database by an account with appropriate administrative privileges. Scope permissions to the required graph, labels, relationship types, and properties instead of granting administrative or DBMS-wide permissions to the runtime account.
 
-Sau khi role được cấp quyền, gán role cho user ứng dụng bằng tài khoản quản trị:
+Once privileges are granted to the role, assign the role to the application user using an administrative account:
 
 ~~~cypher
 GRANT ROLE app_role TO app_user;
 ~~~
 
-Không dùng user quản trị Neo4j cho ứng dụng chỉ vì health check đang thất bại. Trước hết, xác định query nào cần quyền gì và cấp privilege tối thiểu trên đúng database.
+Never use a Neo4j admin user for the application simply because a health check is failing. First identify which query requires which privilege and grant least-privilege permissions on the right database.
 
-## 7. Phân biệt quyền ACCESS, MATCH và quyền ghi
+## 7. Distinguishing ACCESS, MATCH, and Write Privileges
 
-Các nhóm quyền thường cần được xem xét riêng:
+Privilege groups generally need to be examined separately:
 
-- `ACCESS ON DATABASE`: cho phép user truy cập database.
-- `MATCH`: cho phép tìm pattern, duyệt và đọc các property được chỉ định trên node/relationship trong phạm vi privilege.
-- `TRAVERSE`: cho phép duyệt qua node/relationship trong phạm vi được cấp.
-- `READ`: cho phép đọc property được chỉ định.
-- `CREATE`: cho phép tạo node hoặc relationship trong phạm vi được cấp.
-- `SET PROPERTY`: cho phép đặt hoặc cập nhật property.
-- `DELETE`: cho phép xóa node/relationship theo phạm vi privilege.
+- `ACCESS ON DATABASE`: allows the user to access the database.
+- `MATCH`: allows pattern matching, traversing, and reading specified properties on nodes/relationships within the privilege scope.
+- `TRAVERSE`: allows traversing through nodes/relationships within the granted scope.
+- `READ`: allows reading specified properties.
+- `CREATE`: allows creating nodes or relationships within the granted scope.
+- `SET PROPERTY`: allows setting or updating properties.
+- `DELETE`: allows deleting nodes/relationships within the privilege scope.
 
-Một query `RETURN 1` không cần đọc graph entity, nên có thể thành công trong khi query `MATCH (p:Person) RETURN p.name` bị từ chối do thiếu quyền graph. Ngược lại, user có thể có quyền đọc graph nhưng không có quyền `CREATE` hoặc `SET PROPERTY`, khiến thao tác ghi của repository thất bại.
+A `RETURN 1` query does not read graph entities, so it can succeed even while `MATCH (p:Person) RETURN p.name` is denied for lacking graph privileges. Conversely, a user might hold graph read privileges while lacking `CREATE` or `SET PROPERTY`, causing repository write operations to fail.
 
-Vì vậy, hãy tách health probe cơ bản khỏi kiểm thử quyền theo nghiệp vụ. Một health probe đơn giản không thể đại diện cho toàn bộ privilege mà ứng dụng cần.
+Therefore, separate basic health probes from business-privilege validation. A simple health probe cannot represent all privileges an application needs.
 
-## 8. Kiểm tra database, user và privilege khi chẩn đoán
+## 8. Inspecting Databases, Users, and Privileges When Diagnosing
 
-Tài khoản quản trị có thể kiểm tra database đang tồn tại và trạng thái:
+An administrative account can inspect existing databases and their status:
 
 ~~~cypher
 SHOW DATABASES;
 ~~~
 
-Kiểm tra role của user:
+Check a user's roles:
 
 ~~~cypher
 SHOW USERS;
 SHOW ROLES WITH USERS;
 ~~~
 
-Kiểm tra privilege được cấp cho role:
+Inspect privileges granted to a role:
 
 ~~~cypher
 SHOW ROLE app_role PRIVILEGES AS COMMANDS;
 ~~~
 
-Các lệnh quản trị như `SHOW DATABASES`, `SHOW USERS` và `SHOW ROLE ... PRIVILEGES` có thể yêu cầu privilege quản trị tương ứng. Không cấp những quyền này cho user runtime chỉ để health check chạy được. Hãy thực hiện bằng tài khoản vận hành có quyền phù hợp.
+Administrative commands such as `SHOW DATABASES`, `SHOW USERS`, and `SHOW ROLE ... PRIVILEGES` may require corresponding administrative privileges. Never grant these privileges to the runtime user just to make a health check pass. Run them using an appropriately privileged operational account.
 
-Khi kiểm tra trực tiếp database ứng dụng, hãy dùng session chỉ định `appdb` hoặc Cypher `USE appdb` nếu phiên bản và ngữ cảnh query hỗ trợ. Cách chỉ định database ở `SessionConfig` thường rõ ràng hơn cho một health probe chuyên biệt.
+When inspecting the application database directly, use a session targeting `appdb` or Cypher `USE appdb` if supported by your version and query context. Specifying the database in `SessionConfig` is usually clearer for a dedicated health probe.
 
-## 9. Tách quyền runtime và quyền migration
+## 9. Separating Runtime and Migration Privileges
 
-Ứng dụng runtime và công cụ migration có nhu cầu quyền khác nhau:
+Runtime applications and migration tools have different privilege needs:
 
-| Tài khoản | Mục đích | Quyền thường cần |
+| Account | Purpose | Typical Required Privileges |
 |---|---|---|
-| Runtime user | Đọc/ghi graph khi xử lý request | ACCESS và quyền MATCH/CREATE/SET PROPERTY/DELETE đúng phạm vi nghiệp vụ |
-| Migration user | Tạo constraint, index, thay đổi schema hoặc backfill | Quyền quản trị database/schema và quyền dữ liệu cần cho migration |
-| Monitoring user | Kiểm tra kết nối/database hoặc đọc số liệu quan sát | ACCESS và quyền đọc tối thiểu cần cho probe |
-| Admin user | Quản lý user, role, database và privilege | Quyền quản trị; chỉ dùng cho vận hành có kiểm soát |
+| Runtime user | Read/write the graph when handling requests | `ACCESS` and `MATCH`/`CREATE`/`SET PROPERTY`/`DELETE` scoped to business needs |
+| Migration user | Create constraints, indexes, alter schema, or backfill | Database/schema administrative privileges and data privileges needed for migrations |
+| Monitoring user | Check connectivity/database or read observability metrics | `ACCESS` and minimal read privileges needed for probes |
+| Admin user | Manage users, roles, databases, and privileges | Administrative privileges; used only for controlled operations |
 
-Không cấp quyền tạo index, quản lý user hoặc thay đổi database cho runtime user nếu ứng dụng không thực hiện các công việc đó. Migration job nên dùng credential riêng và chỉ chạy trong pipeline triển khai được kiểm soát.
+Do not grant index creation, user management, or database alteration privileges to the runtime user if the application does not perform those tasks. Migration jobs should use separate credentials and run only inside controlled deployment pipelines.
 
-Nếu dùng cùng một tài khoản cho runtime và migration, sự cố lộ credential ứng dụng có thể cho phép thay đổi schema hoặc quản lý dữ liệu vượt quá nhu cầu runtime.
+If runtime and migrations share one account, compromising application credentials can allow schema changes or data management far beyond runtime needs.
 
-## 10. Readiness và liveness không có cùng mục tiêu
+## 10. Readiness and Liveness Have Different Goals
 
-Khi Neo4j là dependency bắt buộc để phục vụ request, trạng thái database nên ảnh hưởng đến readiness: instance chỉ nhận traffic khi có thể truy cập database ứng dụng. Tuy nhiên, một lỗi Neo4j tạm thời không nhất thiết có nghĩa tiến trình ứng dụng cần bị restart.
+When Neo4j is a required dependency for serving requests, database state should affect readiness: an instance should only receive traffic when it can access the application database. However, a transient Neo4j error does not necessarily mean the application process needs to be restarted.
 
-- **Liveness** trả lời tiến trình có còn hoạt động hay không. Không nên gắn mọi lỗi database vào liveness vì orchestrator có thể restart liên tục trong khi database vẫn đang phục hồi.
-- **Readiness** trả lời instance có đủ điều kiện nhận request hay không. Có thể đưa health contributor kiểm tra `appdb` vào readiness group.
-- **Startup probe** dành cho giai đoạn ứng dụng khởi động chậm và chưa sẵn sàng nhận traffic.
+- **Liveness** answers whether the process is still alive. Do not tie every database failure to liveness, as the orchestrator may continuously restart the container while the database is still recovering.
+- **Readiness** answers whether the instance is ready to accept requests. You can include the health contributor checking `appdb` in the readiness group.
+- **Startup probe** is for slow-starting applications that are not yet ready to receive traffic.
 
-Ví dụ cấu hình Actuator health probes:
+Example Actuator health probe configuration:
 
 ~~~yaml
 management:
@@ -289,66 +289,66 @@ management:
           include: readinessState,applicationNeo4j
 ~~~
 
-`applicationNeo4j` là tên bean trong ví dụ health indicator ở phần trước. Nếu dùng contributor khác, thay bằng ID thực tế. Hãy xác nhận endpoint và group bằng cấu hình Actuator của đúng phiên bản Spring Boot.
+`applicationNeo4j` is the bean name in the health indicator example above. If using a different contributor, substitute the actual ID. Verify endpoints and groups against Actuator configuration for your exact Spring Boot version.
 
-Nếu ứng dụng có thể phục vụ một số chức năng khi Neo4j tạm thời không khả dụng, readiness policy có thể cần phân loại dependency bắt buộc và tùy chọn thay vì đánh dấu toàn bộ instance DOWN.
+If the application can still serve certain features when Neo4j is temporarily unavailable, the readiness policy may need to distinguish required and optional dependencies rather than marking the entire instance DOWN.
 
-## 11. Bảo vệ thông tin health endpoint
+## 11. Protecting Health Endpoint Information
 
-Health endpoint có thể tiết lộ tên database, lỗi xác thực, hostname, trạng thái cụm hoặc thông tin hạ tầng. Không expose chi tiết này công khai nếu không cần thiết.
+Health endpoints can leak database names, authentication errors, hostnames, cluster status, or infrastructure details. Do not expose these details publicly unless necessary.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ expose health endpoint cần thiết cho load balancer hoặc orchestrator.
-- Đặt `show-details` thành `when_authorized` hoặc `never` tùy chính sách.
-- Không trả password, URI chứa credential hoặc query nhạy cảm trong health details.
-- Dùng security rule để giới hạn ai có thể xem chi tiết.
-- Tách probe nội bộ khỏi endpoint quan sát công khai nếu môi trường yêu cầu.
+- Expose only the health endpoints needed by load balancers or orchestrators.
+- Set `show-details` to `when_authorized` or `never` per policy.
+- Never return passwords, URIs containing credentials, or sensitive queries in health details.
+- Use security rules to restrict who can view details.
+- Separate internal probes from publicly observable endpoints if required by the environment.
 
-Ví dụ `Health.down(exception)` có thể chứa thông tin lỗi; hãy kiểm tra cách Actuator serialize chi tiết theo cấu hình hiện tại và tránh đưa thông tin xác thực vào exception message.
+For instance, `Health.down(exception)` can include error details; inspect how Actuator serializes details under your current configuration and avoid putting credentials into exception messages.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Health check mở session không chỉ định database | Kiểm tra database mặc định của user thay vì database SDN dùng | Chỉ định `SessionConfig.withDatabase(appdb)` |
-| Nghĩ `spring.data.neo4j.database` thay đổi default database của user | Driver session độc lập vẫn có thể chọn database mặc định khác | Phân biệt cấu hình SDN và cấu hình user trong Neo4j |
-| Health check `RETURN 1` báo UP nên cho rằng ứng dụng đủ quyền | Query nghiệp vụ có thể vẫn thiếu MATCH/CREATE/SET PROPERTY | Kiểm tra quyền trên đúng database bằng query đại diện hoặc preflight |
-| Cấp quyền quản trị để sửa health DOWN | Runtime user có quyền vượt quá nhu cầu | Cấp ACCESS và privilege tối thiểu trên graph đích |
-| Dùng database mặc định `neo4j` làm fallback tùy tiện | Probe có thể kiểm tra sai database | Lấy database từ cấu hình triển khai rõ ràng |
-| Đưa database vào liveness | Orchestrator restart loop khi DB tạm thời lỗi | Đưa dependency vào readiness nếu phù hợp |
-| Dùng cùng credential cho runtime và migration | Tăng phạm vi ảnh hưởng khi credential bị lộ | Tách tài khoản và quyền theo mục đích |
-| Health endpoint chạy query nặng hoặc ghi dữ liệu | Tăng tải và tạo side effect khi probe lặp lại | Dùng query nhẹ, read-only và timeout hữu hạn |
-| Không kiểm tra health indicator mặc định theo phiên bản | Hiểu nhầm database mà contributor đang kiểm tra | Kiểm tra implementation và quan sát session database thực tế |
+| Health check opens a session without specifying a database | Inspects user's default database instead of SDN's database | Specify `SessionConfig.withDatabase(appdb)` |
+| Assuming `spring.data.neo4j.database` changes the user's default database | Standalone Driver sessions may still pick a different default database | Distinguish SDN configuration from Neo4j user configuration |
+| Assuming `RETURN 1` UP means the application has full privileges | Business queries may still lack `MATCH`/`CREATE`/`SET PROPERTY` | Verify privileges on the target database via representative queries or preflight checks |
+| Granting admin privileges to fix health DOWN | Runtime user holds excessive permissions | Grant `ACCESS` and minimal privileges on the target graph |
+| Falling back arbitrarily to the default `neo4j` database | Probe may inspect the wrong database | Read the database from explicit deployment configuration |
+| Including the database in liveness | Orchestrator restart loop on transient DB errors | Put the dependency in readiness where appropriate |
+| Sharing credentials between runtime and migrations | Larger blast radius if credentials leak | Separate accounts and privileges by purpose |
+| Health endpoint runs heavy queries or writes data | Adds load and creates side effects on repeated probes | Use lightweight, read-only queries with bounded timeouts |
+| Not checking default health indicator behavior for the Boot version | Misunderstanding which database the contributor inspects | Inspect the implementation and observe actual session databases |
 
-## 13. Quy trình chẩn đoán khi health và repository cho kết quả khác nhau
+## 13. Diagnostic Workflow When Health and Repositories Disagree
 
-1. Xác nhận giá trị `spring.data.neo4j.database` hoặc database selection provider trong môi trường đang chạy.
-2. Xác định database mặc định của user ứng dụng trong Neo4j.
-3. Kiểm tra health contributor đang dùng và database mà session của nó chọn.
-4. Mở session với `SessionConfig.withDatabase(appdb)` để probe đúng database ứng dụng.
-5. Dùng tài khoản quản trị kiểm tra `SHOW DATABASES` và trạng thái database.
-6. Kiểm tra role của runtime user và privilege `ACCESS` trên database đích.
-7. Kiểm tra quyền graph cần cho query đọc/ghi của repository.
-8. Tách quyền runtime, monitoring và migration nếu chúng có nhu cầu khác nhau.
-9. Đưa probe database ứng dụng vào readiness nếu database là dependency bắt buộc.
-10. Giới hạn health details và xác nhận endpoint không tiết lộ credential hoặc thông tin nội bộ.
+1. Confirm the `spring.data.neo4j.database` value or database selection provider in the running environment.
+2. Identify the application user's default database in Neo4j.
+3. Check which health contributor is active and which database its session selects.
+4. Open a session with `SessionConfig.withDatabase(appdb)` to probe the exact application database.
+5. Use an admin account to check `SHOW DATABASES` and database status.
+6. Check the runtime user's roles and `ACCESS` privilege on the target database.
+7. Check graph privileges required by repository read/write queries.
+8. Separate runtime, monitoring, and migration privileges if their needs differ.
+9. Include the application database probe in readiness if the database is a mandatory dependency.
+10. Restrict health details and ensure endpoints do not leak credentials or internal details.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Database mặc định của user khác gì database được cấu hình bằng `spring.data.neo4j.database`?
-2. Vì sao health check có thể báo DOWN trong khi repository vẫn hoạt động?
-3. `SessionConfig.withDatabase(...)` giải quyết vấn đề chọn database như thế nào?
-4. Một probe `RETURN 1` xác nhận điều gì và không xác nhận điều gì?
-5. `ACCESS ON DATABASE` khác quyền `MATCH` hoặc `CREATE` trên graph ra sao?
-6. Vì sao không nên cấp quyền quản trị cho runtime user để làm health check thành công?
-7. Khi nào nên đưa Neo4j health contributor vào readiness thay vì liveness?
-8. Vì sao nên tách runtime user và migration user?
-9. Tại sao cần kiểm tra health indicator mặc định theo phiên bản Spring Boot?
+1. How does a user's default database differ from the database configured via `spring.data.neo4j.database`?
+2. Why can a health check report DOWN while repositories are still working?
+3. How does `SessionConfig.withDatabase(...)` solve the database selection issue?
+4. What does a `RETURN 1` probe confirm, and what does it fail to confirm?
+5. How does `ACCESS ON DATABASE` differ from `MATCH` or `CREATE` privileges on the graph?
+6. Why should you not grant administrative privileges to the runtime user just to make a health check pass?
+7. When should a Neo4j health contributor be placed in readiness instead of liveness?
+8. Why should runtime users and migration users be kept separate?
+9. Why is it important to check the default health indicator behavior for your Spring Boot version?
 
-Khi database mặc định của user khác database ứng dụng, health check phải kiểm tra đúng dependency mà repository sử dụng. Hãy chỉ định database tường minh cho probe, cấp `ACCESS` và graph privileges tối thiểu trên database đó, đồng thời phân biệt readiness với liveness. Một health check kết nối thành công chỉ là bước đầu; quyền đọc/ghi và schema cần thiết phải được xác minh riêng bằng các kiểm tra phù hợp.
+When a user's default database differs from the application database, health checks must inspect the exact dependency that repositories use. Specify the database explicitly for probes, grant `ACCESS` and least-privilege graph permissions on that database, and distinguish readiness from liveness. A passing connectivity health check is only the first step; required read/write permissions and schemas must be verified separately using appropriate checks.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Boot Actuator – Health Information](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 - [Neo4j Java Driver – Sessions and database selection](https://neo4j.com/docs/java-manual/current/transactions/)

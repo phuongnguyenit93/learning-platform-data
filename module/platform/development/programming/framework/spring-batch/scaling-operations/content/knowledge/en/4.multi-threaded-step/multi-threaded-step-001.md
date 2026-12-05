@@ -1,63 +1,63 @@
-# Thêm TaskExecutor vào Step
+# Adding a TaskExecutor to a Step
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem Statement and Learning Outcomes
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta tìm cách mở rộng Spring Batch cho workload dữ liệu lớn, đo đúng nút thắt, bảo đảm tính an toàn khi xử lý song song, giữ khả năng retry/restart và vận hành job phù hợp với tài nguyên thực tế. Bài thuộc chương **Step nhiều luồng** và tập trung vào thao tác cụ thể: **gắn `TaskExecutor` vào một Step**.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, we explore how to scale Spring Batch for large data workloads, accurately measure bottlenecks, ensure safety during parallel processing, preserve retry/restart capabilities, and operate jobs in line with real-world resources. This lesson belongs to the **Multi-threaded Step** chapter and focuses on a concrete action: **attaching a `TaskExecutor` to a Step**.
 
-Giả sử một job phải lấy 100.000 đơn hàng, tính điểm rủi ro cho từng đơn rồi ghi kết quả vào cơ sở dữ liệu. Ban đầu job chạy ổn định trong một luồng nhưng mất quá nhiều thời gian vì công đoạn tính điểm. Ta muốn sử dụng thêm CPU hoặc cho nhiều tác vụ I/O độc lập chạy đồng thời. `TaskExecutor` là điểm mở rộng đơn giản, nhưng cơ chế thực thi đã thay đổi đáng kể giữa **Spring Batch 5.x và 6.x**.
+Suppose a job must fetch 100,000 orders, compute a risk score for each order, and then write the results to a database. Initially, the job runs reliably on a single thread, but it takes too long because of the scoring step. We want to utilize more CPU or let multiple independent I/O tasks run concurrently. `TaskExecutor` is a simple extension point, yet its execution mechanism changed significantly between **Spring Batch 5.x and 6.x**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `TaskExecutor` được gắn vào `Step` ở đâu và phần công việc nào thực sự chạy song song.
-2. Cấu hình `ThreadPoolTaskExecutor` cùng một chunk-oriented Step trong Spring Batch 6.x và nhận biết cú pháp Spring Batch 5.x.
-3. Xác định yêu cầu thread safety của reader, processor, writer theo **đúng phiên bản**.
-4. Ước lượng độ song song dựa trên CPU, kích thước chunk, thread pool, connection pool và tải nguồn dữ liệu.
-5. Thiết kế retry, restart, idempotency và kiểm thử dữ liệu khi chạy đa luồng.
+1. Explain where `TaskExecutor` is attached to a `Step` and which part of the work actually runs in parallel.
+2. Configure a `ThreadPoolTaskExecutor` with a chunk-oriented Step in Spring Batch 6.x and recognize the Spring Batch 5.x syntax.
+3. Identify the thread-safety requirements for the reader, processor, and writer according to the **specific version**.
+4. Estimate parallelism based on CPU, chunk size, thread pool, connection pool, and data source load.
+5. Design retry, restart, idempotency, and data verification tests when running multi-threaded.
 
-## 2. TaskExecutor là gì? Vì sao không thể chỉ tăng thread pool?
+## 2. What Is a TaskExecutor? Why Can't You Just Increase the Thread Pool?
 
-`TaskExecutor` là giao diện của Spring để thực thi tác vụ. `SyncTaskExecutor` chạy ngay trên luồng gọi; `SimpleAsyncTaskExecutor` tạo tác vụ bất đồng bộ; `ThreadPoolTaskExecutor` quản lý một pool có thể cấu hình giới hạn. Chỉ khai báo một executor bean **không** khiến Step tự chạy song song: cần truyền executor vào builder của Step bằng `.taskExecutor(...)`.
+`TaskExecutor` is Spring's interface for executing tasks. `SyncTaskExecutor` runs immediately on the calling thread; `SimpleAsyncTaskExecutor` creates asynchronous tasks; `ThreadPoolTaskExecutor` manages a pool with configurable bounds. Merely declaring an executor bean does **not** make a Step run in parallel automatically: you must pass the executor to the Step builder via `.taskExecutor(...)`.
 
-**Điểm đặc biệt về phiên bản:** cùng tên phương thức `taskExecutor` nhưng phần được chạy song song không giống nhau:
+**Key version difference:** the method name `taskExecutor` is the same, but the portion of work executed in parallel is not:
 
-| Nội dung | Spring Batch 5.2 / mô hình Step cũ | Spring Batch 6.x / mô hình chunk-oriented mới |
+| Aspect | Spring Batch 5.2 / legacy Step model | Spring Batch 6.x / new chunk-oriented model |
 | --- | --- | --- |
-| Builder điển hình | `.chunk(size, transactionManager)` | `.chunk(size).transactionManager(transactionManager)` |
-| Đơn vị chạy trên worker | **Toàn bộ chunk**: read → process → write | **ItemProcessor**: xử lý item bất đồng bộ |
-| ItemReader | Có thể được gọi từ nhiều worker; cần thread-safe nếu dùng chung | Đọc tuần tự trên luồng điều phối Step |
-| ItemProcessor | Chạy trong worker của chunk | Nhiều lần `process` có thể chạy đồng thời trên worker |
-| ItemWriter | Có thể được gọi từ nhiều worker; cần thread-safe nếu dùng chung | Ghi tuần tự trên luồng điều phối Step |
-| Transaction | Chunk có transaction trong worker thực thi chunk | Transaction chunk ở luồng chính; **không tự truyền** sang worker chạy processor |
-| Kiểm soát concurrency | Executor và cơ chế throttle cũ; `throttleLimit` đã deprecated từ 5.0 | Executor bất đồng bộ cho processor, cần quản lý pool và hàng đợi phù hợp |
-| Khả năng tăng tốc phù hợp | Công việc read/process/write trong các chunk độc lập | Công việc `process` chiếm tỷ trọng đáng kể |
+| Typical builder | `.chunk(size, transactionManager)` | `.chunk(size).transactionManager(transactionManager)` |
+| Unit executed on worker | **Entire chunk**: read → process → write | **ItemProcessor**: asynchronous item processing |
+| ItemReader | Can be called from multiple workers; must be thread-safe if shared | Reads sequentially on the Step coordinator thread |
+| ItemProcessor | Runs inside the chunk worker | Multiple `process` invocations can run concurrently on workers |
+| ItemWriter | Can be called from multiple workers; must be thread-safe if shared | Writes sequentially on the Step coordinator thread |
+| Transaction | Chunk has a transaction on the worker executing the chunk | Chunk transaction is on the main thread; **not automatically propagated** to processor workers |
+| Concurrency control | Executor and legacy throttling mechanism; `throttleLimit` deprecated since 5.0 | Asynchronous executor for processor, requiring appropriate pool and queue management |
+| Suitable speedup profile | Read/process/write work across independent chunks | `process` work accounts for a significant share of total time |
 
-Từ Spring Batch 6.0, `ChunkOrientedStepBuilder` và `ChunkOrientedStep` là hướng sử dụng mới. API `taskExecutor(TaskExecutor)` của `AbstractTaskletStepBuilder` ở mô hình tasklet cũ đã deprecated; thay thế với chunk-oriented Step là `taskExecutor(AsyncTaskExecutor)`. Vì vậy **không áp dụng trực tiếp một mô tả của Spring Batch 5.x cho ứng dụng 6.x**.
+Starting from Spring Batch 6.0, `ChunkOrientedStepBuilder` and `ChunkOrientedStep` are the new direction. The `taskExecutor(TaskExecutor)` API of `AbstractTaskletStepBuilder` in the legacy tasklet model has been deprecated; the replacement for a chunk-oriented Step is `taskExecutor(AsyncTaskExecutor)`. Therefore, **do not directly apply a Spring Batch 5.x description to a 6.x application**.
 
-### Hình dung dòng thực thi
+### Visualizing the Execution Flow
 
 ```text
-Spring Batch 5.2, mô hình multi-threaded chunk:
+Spring Batch 5.2, multi-threaded chunk model:
 
                       +--> worker-1: read -> process -> write -> commit
-Step điều phối -------+--> worker-2: read -> process -> write -> commit
+Step coordinator -----+--> worker-2: read -> process -> write -> commit
                       +--> worker-3: read -> process -> write -> commit
-                  (reader/writer chia sẻ cần kiểm tra thread safety)
+                  (shared reader/writer require thread safety checks)
 
-Spring Batch 6.x, mô hình chunk-oriented:
+Spring Batch 6.x, chunk-oriented model:
 
 main thread: read 10 items -------------------------------> write chunk -> commit
                 |                  ^         ^         ^
                 +--> worker-1: process(item A) ------------+
                 +--> worker-2: process(item B) -----+
                 +--> worker-3: process(item C) --+
-                ... (processor có thể được gọi đồng thời)
+                ... (processor can be invoked concurrently)
 ```
 
-Sơ đồ là mô hình khái niệm, không mô tả chính xác lịch lập tác vụ nội bộ. Dù có nhiều worker, tốc độ tổng vẫn bị giới hạn bởi phần xử lý tuần tự, hàng đợi và các tài nguyên dùng chung.
+This diagram is a conceptual model and does not depict exact internal task scheduling. Even with multiple workers, overall speed is still bounded by sequential processing sections, queues, and shared resources.
 
-## 3. Ví dụ cấu hình Spring Batch 6.x
+## 3. Spring Batch 6.x Configuration Example
 
-Đây là cấu hình mẫu chạy tại chỗ với một tập dữ liệu nhỏ. `IteratorItemReader` và writer in ra console giúp quan sát luồng thực thi; **chúng chỉ dành cho demo, không bảo đảm restart hay tính bền vững của dữ liệu sản xuất**.
+This is a sample configuration that runs locally with a small dataset. `IteratorItemReader` and a console-printing writer help observe execution threads; **they are for demo purposes only and do not guarantee restartability or production data durability**.
 
 ```java
 import java.util.List;
@@ -104,7 +104,7 @@ public class OrderStepConfiguration {
     @Bean
     public ItemProcessor<Order, ScoredOrder> orderProcessor() {
         return order -> {
-            // Mô phỏng một phép tính tốn thời gian, chỉ để quan sát concurrency.
+            // Simulate a time-consuming computation, just to observe concurrency.
             Thread.sleep(25);
             System.out.printf("process id=%d, thread=%s%n",
                     order.id(), Thread.currentThread().getName());
@@ -144,30 +144,30 @@ public class OrderStepConfiguration {
 }
 ```
 
-**Cách đọc cấu hình:**
+**How to read the configuration:**
 
-- `corePoolSize(4)` và `maxPoolSize(4)` đặt mức bốn worker cho công đoạn `process`; đây là giá trị thử nghiệm, không phải con số tối ưu chung.
-- `queueCapacity(100)` cho phép xếp tác vụ khi bốn worker bận. Nếu hàng đợi đầy, executor có thể từ chối tác vụ; cần kiểm tra hành vi đó dưới tải thực tế.
-- `chunk(10)` cấu hình tối đa 10 item mỗi lần commit thông thường. Kích thước chunk và kích thước pool **là hai thông số khác nhau**.
-- `.transactionManager(transactionManager)` chỉ định transaction manager cho chunk. Trên Spring Batch 6.x, worker chạy `process` **không thừa hưởng transaction của luồng chính**.
-- `@Qualifier` chỉ định đúng executor trong trường hợp ứng dụng có nhiều bean loại `TaskExecutor`.
-- Tại bước demo, phần `process` có thể xuất hiện với nhiều tên luồng bắt đầu bằng `order-processor-`, còn writer chạy trên luồng điều phối Step.
+- `corePoolSize(4)` and `maxPoolSize(4)` set a level of four workers for the `process` stage; these are experimental values, not a universal optimal number.
+- `queueCapacity(100)` allows tasks to queue up when the four workers are busy. If the queue fills up, the executor may reject tasks; you need to test that behavior under real load.
+- `chunk(10)` configures up to 10 items per normal commit. Chunk size and pool size **are two different parameters**.
+- `.transactionManager(transactionManager)` specifies the transaction manager for the chunk. In Spring Batch 6.x, workers running `process` **do not inherit the main thread's transaction**.
+- `@Qualifier` specifies the exact executor in case the application has multiple beans of type `TaskExecutor`.
+- During the demo run, `process` logs can appear with multiple thread names starting with `order-processor-`, while the writer runs on the Step coordinator thread.
 
-Để dùng trong production, thay `IteratorItemReader` bằng reader đọc dữ liệu có checkpoint/restart thích hợp, thay console writer bằng writer ghi dữ liệu có transaction và thiết kế phép tính trong processor là **stateless**, không phụ thuộc thứ tự thực thi.
+For production use, replace `IteratorItemReader` with a reader that supports proper checkpointing/restart, replace the console writer with a transactional data writer, and design the computation in the processor to be **stateless** and independent of execution order.
 
-### Vì sao có thêm thread nhưng có thể không nhanh hơn?
+### Why Adding More Threads Might Not Make It Faster
 
-Giả sử đọc và ghi cùng chiếm 70% thời gian, còn xử lý item chiếm 30%. Với mô hình 6.x, ngay cả khi phần process song song hoàn hảo trên bốn worker, mức tăng tốc lý tưởng xấp xỉ:
+Suppose reading and writing together take 70% of the time, while item processing takes 30%. In the 6.x model, even if the process stage parallelizes perfectly across four workers, the ideal speedup is approximately:
 
 ```text
-Speedup <= 1 / (0.70 + 0.30 / 4) = 1.29 lần
+Speedup <= 1 / (0.70 + 0.30 / 4) = 1.29x
 ```
 
-Đây là giới hạn lý thuyết theo định luật Amdahl, chưa trừ overhead tạo tác vụ, phối hợp kết quả, memory và contention. Nếu processor chỉ làm vài phép cộng rất nhanh, việc gửi item sang thread pool còn có thể khiến job **chậm hơn**.
+This is the theoretical limit according to Amdahl's law, before subtracting overhead from task creation, result coordination, memory, and contention. If the processor only performs a few very fast additions, dispatching items to a thread pool can actually make the job **slower**.
 
-## 4. Trường hợp dự án đang dùng Spring Batch 5.x
+## 4. When Your Project Uses Spring Batch 5.x
 
-Với Spring Batch 5.2, mã cấu hình Step điển hình là:
+With Spring Batch 5.2, a typical Step configuration looks like this:
 
 ```java
 @Bean
@@ -190,40 +190,40 @@ public Step scoreOrdersLegacy(
 }
 ```
 
-**Lưu ý về import:** ví dụ Spring Batch 5.x sử dụng các giao diện item trong package `org.springframework.batch.item.*`; với Spring Batch 6.x, các giao diện tương ứng chuyển sang `org.springframework.batch.infrastructure.item.*`. Cần chọn dependency và import đồng bộ với phiên bản thực tế.
+**Note on imports:** Spring Batch 5.x examples use item interfaces in the `org.springframework.batch.item.*` package; in Spring Batch 6.x, the corresponding interfaces moved to `org.springframework.batch.infrastructure.item.*`. Be sure to align dependencies and imports with your actual version.
 
-Trong 5.x, nhiều chunk có thể cùng gọi reader, processor và writer. Vì vậy **không nên lấy `IteratorItemReader` hoặc một cursor reader thông thường của ví dụ 6.x để chạy trực tiếp trong mô hình 5.x** nếu chưa kiểm chứng thread safety và chính sách restart.
+In 5.x, multiple chunks can concurrently invoke the reader, processor, and writer. Therefore, **you should not take `IteratorItemReader` or a standard cursor reader from the 6.x example and run it directly in the 5.x model** without verifying thread safety and the restart policy.
 
-Một số bản 5.x có giới hạn throttle mặc định là **4** cho kiểu thực thi chunk cũ, kể cả khi thread pool có nhiều thread hơn. `throttleLimit(...)` đã **deprecated từ 5.0**. Hướng dẫn chính thức nêu khả năng thay cơ chế throttle bằng `RepeatOperations` tùy chỉnh được truyền qua `stepOperations(...)`. Không cấu hình tăng thread pool lên 16 rồi mặc nhiên kỳ vọng 16 chunk hoạt động đồng thời.
+Some 5.x versions have a default throttle limit of **4** for the legacy chunk execution style, even when the thread pool has more threads. `throttleLimit(...)` has been **deprecated since 5.0**. Official documentation mentions replacing the throttling mechanism with a custom `RepeatOperations` passed via `stepOperations(...)`. Do not increase the thread pool to 16 and assume 16 chunks will run concurrently by default.
 
-### Reader và writer trong Spring Batch 5.x
+### Reader and Writer in Spring Batch 5.x
 
-`SynchronizedItemStreamReader` có thể bọc một `ItemStreamReader` không thread-safe để đồng bộ lời gọi `read()`:
+`SynchronizedItemStreamReader` can wrap a non-thread-safe `ItemStreamReader` to synchronize `read()` calls:
 
 ```java
-// Spring Batch 5.x; ví dụ ở mức ý tưởng.
+// Spring Batch 5.x; conceptual example.
 SynchronizedItemStreamReader<Order> synchronizedReader =
         new SynchronizedItemStreamReaderBuilder<Order>()
                 .delegate(existingStreamReader)
                 .build();
 ```
 
-Decorator này bảo vệ lời gọi đọc nhưng không giải quyết mọi vấn đề: trạng thái checkpoint trong `ExecutionContext`, rollback, replay và thứ tự item vẫn phải được kiểm thử. Javadoc cảnh báo rằng dùng reader đồng bộ có thể làm job **không restart an toàn** nếu xử lý lại item gây hậu quả. Một writer có state hoặc truy cập nguồn tài nguyên không hỗ trợ concurrent cũng cần cơ chế an toàn tương ứng. Nếu việc khóa reader khiến toàn bộ throughput nghẽn, nên xem xét partitioning.
+This decorator protects read calls but does not solve everything: checkpoint state in `ExecutionContext`, rollbacks, replays, and item ordering still need testing. The Javadoc warns that using a synchronized reader may make a job **not restart-safe** if reprocessing items causes side effects. A stateful writer or one accessing a resource that does not support concurrency also needs an appropriate safety mechanism. If locking the reader bottlenecks overall throughput, consider partitioning.
 
-## 5. Thread safety: kiểm tra đúng thành phần được chia sẻ
+## 5. Thread Safety: Inspecting the Right Shared Components
 
-Một lớp chỉ có annotation `@Component`, `@Bean` hoặc `@StepScope` không mặc nhiên thread-safe. Cần nhìn vào dữ liệu thay đổi khi chạy:
+A class simply annotated with `@Component`, `@Bean`, or `@StepScope` is not thread-safe by default. You must examine mutable state during execution:
 
-| Thành phần / trạng thái | Mẫu dễ lỗi | Cách xử lý |
+| Component / state | Error-prone pattern | How to handle |
 | --- | --- | --- |
-| Processor singleton (đặc biệt 6.x) | Tăng biến `long count`, dùng `HashMap`/`ArrayList` dùng chung | Ưu tiên processor stateless; nếu thực sự cần thống kê thì dùng bộ đếm concurrent, không dùng làm checkpoint |
-| `SimpleDateFormat`, bộ đệm mutable | Nhiều luồng cùng sửa trạng thái | Dùng `java.time`, dữ liệu immutable hoặc tạo đối tượng riêng cho mỗi tác vụ |
-| Reader / writer ở 5.x | Cursor/index thay đổi từ nhiều worker | Chọn implementation có bảo đảm concurrency; thử decorator đồng bộ hoặc partitioning |
-| `ExecutionContext` | Nhiều worker cùng thay checkpoint | Không tự cập nhật shared state tùy tiện; xác định một cơ chế ghi/checkpoint nhất quán |
-| Client gọi HTTP/DB | Dùng chung một connection/session không thread-safe | Dùng pool do framework quản lý; mỗi thao tác lấy tài nguyên đúng vòng đời |
-| `ThreadLocal`, logging MDC | Giả định context trên luồng cha được truyền sang worker | Truyền dữ liệu cần thiết một cách tường minh, cấu hình cơ chế propagation nếu cần |
+| Singleton processor (especially 6.x) | Incrementing a `long count` field, using a shared `HashMap`/`ArrayList` | Prefer a stateless processor; if statistics are truly needed, use concurrent counters, not for checkpointing |
+| `SimpleDateFormat`, mutable buffers | Multiple threads mutating shared state | Use `java.time`, immutable data, or create per-task instances |
+| Reader / writer in 5.x | Cursor/index mutated from multiple workers | Choose an implementation with concurrency guarantees; try a synchronized decorator or partitioning |
+| `ExecutionContext` | Multiple workers modifying checkpoints concurrently | Do not mutate shared state arbitrarily; establish a consistent write/checkpoint mechanism |
+| HTTP/DB clients | Sharing a non-thread-safe connection/session | Use a framework-managed pool; acquire resources per operation with proper lifecycle |
+| `ThreadLocal`, logging MDC | Assuming parent thread context propagates to workers | Pass required data explicitly, or configure propagation mechanisms if needed |
 
-**Ví dụ processor nguy hiểm khi chạy đồng thời:**
+**Example of a dangerous processor under concurrent execution:**
 
 ```java
 class RiskProcessor implements ItemProcessor<Order, ScoredOrder> {
@@ -231,90 +231,90 @@ class RiskProcessor implements ItemProcessor<Order, ScoredOrder> {
 
     @Override
     public ScoredOrder process(Order order) {
-        processedCount++; // Có thể mất cập nhật
+        processedCount++; // Updates may be lost
         return new ScoredOrder(order.id(), order.amountInCents() / 100);
     }
 }
 ```
 
-Trong xử lý nghiệp vụ, tốt nhất hãy để `process(order)` là một hàm tính toán từ input đến output và không có side effect. Nếu cần metric, dùng Micrometer hoặc bộ đếm thread-safe; **metric không thay thế trạng thái restart lưu bền vững**.
+In business processing, it is best to keep `process(order)` as a pure transformation from input to output with no side effects. If metrics are needed, use Micrometer or thread-safe counters; **metrics do not replace durable restart state**.
 
-## 6. Transaction, retry và restart khi đã thêm TaskExecutor
+## 6. Transactions, Retry, and Restart After Adding a TaskExecutor
 
-### Transaction theo phiên bản
+### Transactions by Version
 
-**Spring Batch 6.x:** reader và writer chạy tuần tự ở luồng chính, còn processor có thể ở worker. Spring transaction gắn với thread nên một processor đang chạy trên worker **không nằm trong cùng transaction chunk** chỉ vì Step đã khai báo `transactionManager`. Nếu processor cần truy vấn DB có transaction riêng, có thể khởi tạo transaction của chính nó với `@Transactional(propagation = REQUIRED)` trên một Spring-managed bean được gọi qua proxy. `MANDATORY` có thể thất bại vì worker không có transaction sẵn. Tránh thực hiện ghi DB hoặc gọi hệ thống bên ngoài có side effect trong processor rồi tưởng rollback của chunk sẽ hoàn tác được việc đó.
+**Spring Batch 6.x:** the reader and writer run sequentially on the main thread, while the processor can run on workers. Spring transactions are bound to threads, so a processor running on a worker **is not inside the chunk transaction** simply because the Step declared a `transactionManager`. If the processor needs to query the DB with its own transaction, it can start its own transaction with `@Transactional(propagation = REQUIRED)` on a Spring-managed bean invoked through a proxy. `MANDATORY` may fail because the worker has no active transaction. Avoid performing DB writes or external calls with side effects inside the processor assuming chunk rollback will undo them.
 
-**Spring Batch 5.x:** các chunk được thực thi trên worker và mỗi chunk quản lý transaction riêng. Nhưng shared reader/stream state và tài nguyên ngoài transaction vẫn phải được kiểm tra; rollback không biến mọi side effect trở thành atomic.
+**Spring Batch 5.x:** chunks execute on workers and each chunk manages its own transaction. However, shared reader/stream state and non-transactional resources must still be inspected; rollback does not make all side effects atomic.
 
-### Tình huống lỗi thực tế
+### Real-World Failure Scenario
 
-Ví dụ: item số 29 ghi một request thanh toán bên ngoài, sau đó item số 30 làm chunk thất bại. Khi retry hoặc restart, item số 29 có thể bị thực hiện lại. Nếu request thanh toán đặt trong processor mà không có khóa idempotency, job có thể phát sinh giao dịch kép.
+For example: item 29 sends an external payment request, and then item 30 causes the chunk to fail. Upon retry or restart, item 29 may be executed again. If the payment request is placed inside the processor without an idempotency key, the job can generate duplicate transactions.
 
-Thiết kế an toàn hơn:
+A safer design:
 
-1. Processor chỉ tính ra dữ liệu hoặc quyết định nghiệp vụ; lưu trạng thái bền vững ở writer/transaction phù hợp.
-2. Đặt khóa nghiệp vụ duy nhất trên kết quả, ví dụ `order_id` hoặc `job_id + business_key`; dùng ghi idempotent, `UPSERT` hay ràng buộc unique khi phù hợp với database.
-3. Nếu gọi dịch vụ bên ngoài, dùng idempotency key do dịch vụ hỗ trợ hoặc thiết kế outbox để phát sự kiện sau commit theo cơ chế riêng.
-4. Chỉ retry lỗi tạm thời (timeout, deadlock có thể phục hồi) với giới hạn số lần và backoff hợp lý; lỗi dữ liệu không hợp lệ cần quyết định skip/fail rõ ràng.
-5. Test restart bằng cách tiêm lỗi có chủ đích giữa các chunk, chạy lại **cùng JobInstance**, so sánh tập khóa đầu ra và xác nhận không sót/không trùng.
+1. The processor only computes data or business decisions; persist durable state in the writer/appropriate transaction.
+2. Place a unique business key on the output, such as `order_id` or `job_id + business_key`; use idempotent writes, `UPSERT`, or unique constraints where supported by the database.
+3. If calling external services, use a service-supported idempotency key or an outbox design to emit events post-commit via a separate mechanism.
+4. Only retry transient errors (timeouts, recoverable deadlocks) with a bounded retry count and sensible backoff; invalid data errors should have explicit skip/fail decisions.
+5. Test restarts by intentionally injecting failures between chunks, rerunning the **same JobInstance**, comparing output key sets, and verifying no missing or duplicate items.
 
-`ExecutionContext` giúp reader/Step lưu checkpoint, nhưng độ an toàn phụ thuộc implementation reader, tính ổn định thứ tự nguồn dữ liệu và mô hình concurrency. `IteratorItemReader` trong ví dụ trên không cung cấp cơ chế checkpoint production. Với workload lớn và yêu cầu restart mạnh, partition theo dải ID hoặc trạng thái xử lý trong database thường dễ kiểm soát hơn chia sẻ một reader stateful.
+`ExecutionContext` helps the reader/Step store checkpoints, but safety depends on the reader implementation, stability of source data ordering, and the concurrency model. `IteratorItemReader` in the example above does not provide a production checkpoint mechanism. For large workloads with strict restart requirements, partitioning by ID ranges or tracking processing status in the database is usually easier to control than sharing a stateful reader.
 
-## 7. Chọn kích thước pool và chunk từ số liệu thực
+## 7. Choosing Pool Size and Chunk Size from Real Metrics
 
-Không có công thức `threads = số core × 2` luôn đúng. Cần xác định nút thắt trước:
+There is no universal `threads = cores × 2` formula that always holds. You must identify the bottleneck first:
 
-- **CPU-bound:** processor tính toán liên tục; thử pool quanh số CPU khả dụng, đo CPU utilization, context switching và GC.
-- **I/O-bound:** processor gọi API/DB; nhiều worker có thể che latency nhưng phải tôn trọng rate limit, connection pool, timeout và tải dịch vụ đích.
-- **Read/write-bound (đặc biệt 6.x):** thêm worker cho processor ít giúp khi reader/writer tuần tự đã bão hòa. Cân nhắc local chunking, partitioning hoặc tối ưu SQL/index/batch write.
-- **Contended:** nhiều worker tranh chấp row lock, hot partition, connection hoặc memory; tăng thread có thể làm job chậm hơn và tăng deadlock.
+- **CPU-bound:** the processor performs continuous computation; test pool sizes around available CPU count, and measure CPU utilization, context switching, and GC.
+- **I/O-bound:** the processor calls APIs/DBs; more workers can hide latency, but must respect rate limits, connection pools, timeouts, and target service load.
+- **Read/write-bound (especially 6.x):** adding processor workers helps little when the sequential reader/writer is already saturated. Consider local chunking, partitioning, or optimizing SQL/indexes/batch writes.
+- **Contended:** multiple workers contend on row locks, hot partitions, connections, or memory; adding threads can slow the job down and increase deadlocks.
 
-Ví dụ một phép thử, không phải cấu hình chuẩn cố định:
+Example of an experiment plan, not a fixed standard configuration:
 
-| Lần thử | Worker | Chunk size | Điều cần đo |
+| Run | Workers | Chunk size | What to measure |
 | --- | ---: | ---: | --- |
-| Baseline | 1 | 100 | Tổng thời gian, items/s, DB/CPU, lỗi |
-| Thử 1 | 2 | 100 | Có cải thiện không? Độ trễ xử lý item? |
-| Thử 2 | 4 | 100 | CPU, DB connection sử dụng, queue wait |
-| Thử 3 | 4 | 250 | Commit overhead, bộ nhớ và latency chunk |
-| Thử 4 | 8 | 100 | Có chạm trần DB, rate limit hay GC? |
+| Baseline | 1 | 100 | Total duration, items/s, DB/CPU, errors |
+| Trial 1 | 2 | 100 | Any improvement? Per-item processing latency? |
+| Trial 2 | 4 | 100 | CPU, DB connections used, queue wait |
+| Trial 3 | 4 | 250 | Commit overhead, memory, and chunk latency |
+| Trial 4 | 8 | 100 | Hitting DB ceiling, rate limits, or GC? |
 
-Khi đọc kết quả, so sánh trên **cùng tập dữ liệu, cùng điều kiện hạ tầng và cùng chính sách retry**. Theo dõi tối thiểu `items/second`, thời gian Step/Job, read/process/write time, số rollback/retry/skip, CPU, heap/GC, active/queued threads, Hikari active/pending connections và độ trễ database/API.
+When reading results, compare across **the same dataset, the same infrastructure conditions, and the same retry policy**. Track at minimum `items/second`, Step/Job duration, read/process/write time, rollback/retry/skip counts, CPU, heap/GC, active/queued threads, Hikari active/pending connections, and database/API latency.
 
-### Các giới hạn cần ghép với nhau
+### Constraints That Must Be Aligned
 
 ```text
-Mức song song hữu ích <= min(
-    khả năng của TaskExecutor,
-    số tác vụ độc lập đang sẵn sàng,
-    năng lực CPU / I/O,
-    giới hạn database / API / connection pool,
-    điểm tuần tự của pipeline
+Useful parallelism <= min(
+    TaskExecutor capacity,
+    number of independent tasks ready,
+    CPU / I/O capacity,
+    database / API / connection pool limits,
+    sequential bottleneck of the pipeline
 )
 ```
 
-Với `ThreadPoolTaskExecutor`, `maxPoolSize` không có nghĩa lúc nào pool cũng đạt mức đó: còn phụ thuộc `corePoolSize`, `queueCapacity` và cách submit task. Queue quá nhỏ so với số tác vụ được gửi cùng lúc có thể gây `TaskRejectedException`; queue quá lớn có thể tăng memory và che dấu nghẽn. Cần thử mức cao nhất có thể xuất hiện trong một chunk và quan sát chính sách từ chối tác vụ. Không chỉnh connection pool bằng cách đặt một con số độc lập với số worker thực sự có dùng DB.
+With `ThreadPoolTaskExecutor`, `maxPoolSize` does not mean the pool will always reach that level: it also depends on `corePoolSize`, `queueCapacity`, and how tasks are submitted. A queue too small for simultaneously submitted tasks can trigger `TaskRejectedException`; a queue too large can increase memory usage and mask bottlenecks. Test the peak load that can occur within a chunk and observe the task rejection policy. Do not tune the connection pool with a number independent of how many workers actually use the DB.
 
-## 8. Cách chứng minh Step chạy đúng và nhanh hơn
+## 8. How to Prove the Step Runs Correctly and Faster
 
-Một phép kiểm tra nên trả lời đồng thời hai câu hỏi: **có song song thật không?** và **dữ liệu còn đúng không?**
+A verification suite should answer two questions simultaneously: **is it actually running in parallel?** and **is the data still correct?**
 
-**Quan sát luồng:**
+**Observing threads:**
 
-- Trong Spring Batch 6.x, log tên thread ngay trong processor; kỳ vọng thấy nhiều `order-processor-*` khi công việc đủ chậm. Log trong reader/writer để xác minh chúng tuần tự ở main Step thread.
-- Trong Spring Batch 5.x, log thread tại reader, processor và writer; kiểm tra các chunk được thực thi ở worker, không dựa vào thứ tự hoàn thành.
-- Đối chiếu thread pool active/queue theo thời gian. Có pool bốn thread không chứng minh có bốn tác vụ cùng chạy.
+- In Spring Batch 6.x, log the thread name directly inside the processor; expect to see multiple `order-processor-*` threads when the work is slow enough. Log in the reader/writer to verify they run sequentially on the main Step thread.
+- In Spring Batch 5.x, log threads in the reader, processor, and writer; verify that chunks execute on worker threads without relying on completion order.
+- Correlate active/queued thread pool metrics over time. Having a four-thread pool does not prove four tasks are running concurrently.
 
-**Kiểm tra tính đúng đắn:**
+**Verifying correctness:**
 
-- Số bản ghi đầu vào = số bản ghi thành công + filtered + skipped + failed theo chính sách nghiệp vụ; kiểm tra cả khóa nghiệp vụ, không chỉ đếm tổng.
-- Không có hai bản ghi kết quả cho cùng một khóa nếu nghiệp vụ đòi uniqueness.
-- Inject lỗi mạng hoặc DB giữa job, kiểm tra rollback, retry/backoff và restart.
-- Chạy với dữ liệu đủ lớn để phơi bày contention, thử cả dữ liệu đầu vào có thứ tự không đồng đều và item xử lý chậm bất thường.
-- Kiểm tra dừng job và shutdown: không để công việc phụ tiếp tục thay đổi dữ liệu ngoài phạm vi job sau khi trạng thái đã hoàn tất.
+- Input record count = succeeded + filtered + skipped + failed records according to business policy; verify business keys, not just total counts.
+- Ensure no two output records share the same key if business rules require uniqueness.
+- Inject network or DB faults mid-job, and verify rollback, retry/backoff, and restart behavior.
+- Run with data large enough to expose contention, and test both unevenly ordered input data and abnormally slow items.
+- Test job stopping and shutdown: ensure background tasks do not continue mutating out-of-scope data after the job reaches a terminal state.
 
-Một truy vấn phát hiện trùng dữ liệu theo khóa nghiệp vụ (thay tên bảng/cột theo hệ thống):
+A query to detect duplicate records by business key (substitute table/column names for your system):
 
 ```sql
 SELECT order_id, COUNT(*) AS duplicate_count
@@ -323,48 +323,48 @@ GROUP BY order_id
 HAVING COUNT(*) > 1;
 ```
 
-Khi benchmark, so sánh tổng thời gian chạy, throughput và tỷ lệ lỗi. Tăng throughput không có giá trị nếu rollback, deadlock hoặc việc phải chạy bù tăng nhanh hơn.
+When benchmarking, compare total runtime, throughput, and error rate. Higher throughput has no value if rollbacks, deadlocks, or compensating reruns grow faster.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Issues and How to Handle Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Root cause to inspect | Resolution |
 | --- | --- | --- |
-| Thêm `taskExecutor` nhưng chỉ một thread làm việc | `SyncTaskExecutor`, quá ít item, processor quá nhanh, không phải mô hình/phiên bản đang nghĩ | Log tên thread tại **đúng** thành phần; kiểm tra builder và executor bean |
-| Có nhiều thread nhưng không tăng tốc | Reader/writer tuần tự là nút thắt (6.x), khóa DB, pool connection nhỏ, queue wait | Đo thời gian từng giai đoạn; tối ưu nguồn/đích hoặc chọn partitioning |
-| Mất/trùng item khi chạy 5.x | Reader shared mutable state, checkpoint hoặc xử lý lại sau rollback | Reader thread-safe, business key duy nhất, quy trình retry/restart đã thử nghiệm |
-| Processor 6.x báo không có transaction | Transaction của main thread không được propagate sang worker | Đưa write về writer; nếu cần, mở transaction độc lập qua Spring proxy trong worker |
-| `TaskRejectedException` | Pool/hàng đợi đầy, submit quá nhiều tác vụ | Điều chỉnh pool/queue/cơ chế kiểm soát tải, đo tốc độ submit và xử lý |
-| Kết quả biến động theo lần chạy | Shared mutable state, giả định thứ tự xử lý | Đưa processor về stateless, loại bỏ phụ thuộc order hoặc sắp xếp theo business key ở giai đoạn cần thiết |
-| Retry tạo side effect kép | Gọi API hoặc ghi ngoài transaction, thiếu idempotency | Idempotency key, outbox, unique constraint, phân loại lỗi retry |
+| Added `taskExecutor` but only one thread works | `SyncTaskExecutor`, too few items, processor too fast, wrong model/version assumed | Log thread names in the **exact** component; inspect builder and executor bean |
+| Multiple threads active but no speedup | Sequential reader/writer is the bottleneck (6.x), DB locks, small connection pool, queue wait | Measure time per stage; optimize source/destination or switch to partitioning |
+| Missing/duplicate items in 5.x | Reader shared mutable state, checkpointing, or reprocessing after rollback | Thread-safe reader, unique business key, tested retry/restart procedure |
+| 6.x processor reports no transaction | Main thread transaction does not propagate to workers | Move writes to the writer; if needed, open an independent transaction via Spring proxy in the worker |
+| `TaskRejectedException` | Pool/queue full, too many tasks submitted | Tune pool/queue/backpressure controls, measure submission vs. processing rate |
+| Results vary across runs | Shared mutable state, ordering assumptions | Make processor stateless, remove order dependencies or sort by business key where needed |
+| Retry causes duplicate side effects | External API call or non-transactional write, missing idempotency | Idempotency key, outbox, unique constraint, retryable error classification |
 
-## 10. Khi nào nên chuyển sang cách mở rộng khác?
+## 10. When Should You Switch to Another Scaling Approach?
 
-| Nhu cầu | Phương án nên đánh giá |
+| Need | Approach to evaluate |
 | --- | --- |
-| Công đoạn processor chiếm đa số thời gian, các item độc lập, cùng JVM | `TaskExecutor` trên chunk-oriented Step 6.x |
-| Toàn bộ read/process/write cần song song với phân đoạn dữ liệu độc lập | **Partitioning** với StepExecution/ExecutionContext theo partition |
-| Các khâu nghiệp vụ tách được thành những Step độc lập | **Parallel Steps** qua split flow |
-| Muốn tách việc xử lý chunk ra khỏi luồng đọc/ghi trong cùng JVM ở 6.x | **Local chunking** (tính năng từ Spring Batch 6.0) |
-| Workload vượt một JVM, cần worker nhiều máy | **Remote partitioning** hoặc **remote chunking** tùy đơn vị phân phối công việc |
-| Chậm do truy vấn SQL hoặc ghi từng row | Tối ưu query/index, phân trang, batch JDBC, tránh phân luồng sớm |
+| Processor stage dominates runtime, independent items, single JVM | `TaskExecutor` on a 6.x chunk-oriented Step |
+| Full read/process/write must run in parallel across independent data slices | **Partitioning** with per-partition `StepExecution`/`ExecutionContext` |
+| Business stages can be separated into independent Steps | **Parallel Steps** via split flow |
+| Want to decouple chunk processing from the read/write thread within the same JVM in 6.x | **Local chunking** (feature introduced in Spring Batch 6.0) |
+| Workload exceeds a single JVM, requiring multi-machine workers | **Remote partitioning** or **remote chunking** depending on unit of work distribution |
+| Slow due to SQL queries or row-by-row writes | Optimize queries/indexes, pagination, JDBC batching; avoid premature multithreading |
 
-**Nguyên tắc lựa chọn:** ưu tiên thiết kế mà mỗi worker sở hữu phạm vi dữ liệu và cơ chế khôi phục rõ ràng. Khởi đầu với một Step tuần tự, đo bottleneck, sau đó thêm mức song song nhỏ và tăng theo số liệu. Khi tính đúng đắn phụ thuộc thứ tự, checkpoint hoặc transaction xuyên suốt, hãy quyết định kiến trúc trước khi tăng số thread.
+**Selection principle:** prefer designs where each worker owns a clear data range and recovery mechanism. Start with a sequential Step, measure the bottleneck, then add small parallelism and scale based on metrics. When correctness depends on ordering, checkpoints, or end-to-end transactions, decide on the architecture before increasing thread counts.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Trong Spring Batch 5.2 và 6.0, cùng gọi `.taskExecutor(executor)` nhưng phần nào chạy đồng thời? Cách xác nhận bằng log là gì?
-2. Vì sao `@Transactional(MANDATORY)` trong processor của Spring Batch 6.x có thể thất bại dù Step khai báo transaction manager?
-3. Vì sao synchronized reader có thể bảo vệ `read()` nhưng vẫn không bảo đảm restart an toàn?
-4. Khi tăng từ bốn lên tám worker mà throughput giảm, cần nhìn vào những metric nào trước?
-5. Nếu job gửi yêu cầu thanh toán ra ngoài rồi bị retry, phải thiết kế khóa/idempotency thế nào?
-6. Khi processor chỉ chiếm 10% thời gian còn reader/writer chiếm 90%, tăng worker có lợi đến đâu theo Amdahl?
+1. In Spring Batch 5.2 and 6.0, both call `.taskExecutor(executor)`, yet which parts run concurrently? How can you confirm this via logs?
+2. Why might `@Transactional(MANDATORY)` in a Spring Batch 6.x processor fail even though the Step declares a transaction manager?
+3. Why does a synchronized reader protect `read()` yet still fail to guarantee safe restarts?
+4. When increasing from four to eight workers causes throughput to drop, which metrics should you inspect first?
+5. If a job sends an external payment request and then gets retried, how should keys/idempotency be designed?
+6. When the processor accounts for only 10% of the time and reader/writer take 90%, how much can adding workers help according to Amdahl's law?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Batch 6.0 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): hành vi multi-threaded Step, processor trên worker, transaction theo thread, các kiểu scale.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): mô hình chạy toàn bộ chunk trên worker, thread safety, throttle và restart.
-- [Spring Batch 6.0 — What’s New](https://docs.spring.io/spring-batch/reference/6.0/whatsnew.html): chunk-oriented model và builder mới.
-- [API — ChunkOrientedStepBuilder](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/step/builder/ChunkOrientedStepBuilder.html): chữ ký `taskExecutor(AsyncTaskExecutor)`.
-- [API — SynchronizedItemStreamReader](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/infrastructure/item/support/SynchronizedItemStreamReader.html): phạm vi đồng bộ và cảnh báo restart.
+- [Spring Batch 6.0 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): multi-threaded Step behavior, processor on workers, per-thread transactions, scaling patterns.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): running entire chunks on workers, thread safety, throttling, and restart.
+- [Spring Batch 6.0 — What’s New](https://docs.spring.io/spring-batch/reference/6.0/whatsnew.html): new chunk-oriented model and builder.
+- [API — ChunkOrientedStepBuilder](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/step/builder/ChunkOrientedStepBuilder.html): `taskExecutor(AsyncTaskExecutor)` signature.
+- [API — SynchronizedItemStreamReader](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/infrastructure/item/support/SynchronizedItemStreamReader.html): synchronization scope and restart warnings.
 
-**Điểm cần nhớ khi triển khai:** `TaskExecutor` chỉ là cơ chế phân phối công việc. Phiên bản Spring Batch quyết định **đơn vị được chạy song song**; dữ liệu đúng, có thể khởi động lại và có thể quan sát là những tiêu chí bắt buộc trước khi coi việc mở rộng thành công.
+**Key implementation takeaway:** `TaskExecutor` is only a work-distribution mechanism. The Spring Batch version determines **the unit executed in parallel**; data correctness, restartability, and observability are mandatory criteria before considering scaling a success.

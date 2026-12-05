@@ -1,12 +1,12 @@
-# Thay đổi attribute đa trị mà không xóa giá trị khác trong Spring LDAP
+# Modifying Multi-Valued Attributes Without Deleting Other Values in Spring LDAP
 
-Trong thư mục LDAP, một nhân viên có thể có nhiều số điện thoại và một nhóm có thể chứa nhiều DN thành viên. Nếu yêu cầu nghiệp vụ chỉ là **thêm một số điện thoại** hoặc **xóa một thành viên khỏi nhóm**, ứng dụng phải giữ nguyên các giá trị còn lại. Sai lầm phổ biến là đọc một danh sách, sửa nó trong Java rồi **thay thế toàn bộ thuộc tính** bằng danh sách mới. Cách đó có thể làm mất dữ liệu, nhất là khi nhiều tiến trình cùng cập nhật entry.
+In an LDAP directory, an employee can have multiple phone numbers, and a group can contain multiple member DNs. When the business requirement is only to **add a phone number** or **remove a member from a group**, the application must preserve the remaining values. A common mistake is reading a list, modifying it in Java, and then **replacing the entire attribute** with the new list. That approach can cause data loss, especially when multiple processes update the entry concurrently.
 
-Trong chương **Modify và delete** của SPRING_LDAP, bài này giải thích ba thao tác LDAP Modify — `ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE` và `REPLACE_ATTRIBUTE` — ở cấp **giá trị của thuộc tính đa trị**. Người học sẽ thực hành bằng `LdapTemplate`, `DirContextAdapter`/`DirContextOperations` và `ModificationItem` của JNDI, tìm hiểu ngữ nghĩa schema, ACL, DN, giao dịch một entry, xung đột đồng thời và kiểm thử trên thư mục lab. Những nguyên tắc này vẫn đúng khi ứng dụng dùng `LdapClient` hoặc ODM vì việc sửa thật được LDAP server thực thi.
+Within the **Modify and delete** chapter of SPRING_LDAP, this lesson explains the three LDAP Modify operations — `ADD_ATTRIBUTE`, `REMOVE_ATTRIBUTE`, and `REPLACE_ATTRIBUTE` — at the **multi-valued attribute value** level. You will practice using `LdapTemplate`, `DirContextAdapter`/`DirContextOperations`, and JNDI's `ModificationItem`, and explore schema semantics, ACLs, DNs, single-entry transactions, concurrency conflicts, and testing on a lab directory. These principles remain valid when the application uses `LdapClient` or ODM because actual modifications are executed by the LDAP server.
 
-## 1. Bài toán: đổi một giá trị, giữ nguyên những giá trị khác
+## 1. The Problem: Changing One Value While Preserving Others
 
-Giả sử entry nhân viên có:
+Suppose an employee entry looks like this:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -22,7 +22,7 @@ telephoneNumber: +84 28 2222
 mail: an@example.org
 ~~~
 
-Ứng dụng nhận yêu cầu **thêm `+84 28 3333`**. Trạng thái mong muốn:
+The application receives a request to **add `+84 28 3333`**. The desired state is:
 
 ~~~ldif
 telephoneNumber: +84 28 1111
@@ -30,9 +30,9 @@ telephoneNumber: +84 28 2222
 telephoneNumber: +84 28 3333
 ~~~
 
-Hai số cũ vẫn phải còn trên server. Tương tự, nếu yêu cầu xóa riêng số `+84 28 1111`, kết quả phải giữ lại `+84 28 2222`. Đây là **cập nhật một giá trị** trong thuộc tính đa trị, không phải yêu cầu thay toàn bộ thuộc tính.
+Both existing numbers must remain on the server. Similarly, if the request is to remove only `+84 28 1111`, the result must keep `+84 28 2222`. This is a **single-value update** within a multi-valued attribute, not a request to replace the entire attribute.
 
-Ví dụ khác là nhóm:
+Another example is a group:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -43,63 +43,63 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Khi thêm `uid=chi` vào nhóm, hai DN thành viên An và Bình phải được giữ nguyên. Đừng coi `member` như một trường String đơn trị.
+When adding `uid=chi` to the group, the two member DNs for An and Binh must be preserved. Do not treat `member` as a single-valued String field.
 
-## 2. Attribute đa trị trong LDAP nghĩa là gì?
+## 2. What Does a Multi-Valued Attribute Mean in LDAP?
 
-Một **attribute type** do schema định nghĩa có thể là đơn trị hoặc đa trị. Thuộc tính khai báo `SINGLE-VALUE` chỉ cho phép một giá trị; thuộc tính không bị giới hạn như vậy có thể chứa nhiều giá trị hợp lệ.
+An **attribute type** defined by the schema can be single-valued or multi-valued. An attribute declared with `SINGLE-VALUE` allows only one value; an attribute without that restriction can hold multiple valid values.
 
-| Thuộc tính minh họa | Đặc điểm cần lưu ý | Cách sử dụng |
+| Illustrative Attribute | Key Characteristic | How to Use |
 | --- | --- | --- |
-| `telephoneNumber` | Có thể có nhiều số | Thêm/xóa số riêng lẻ |
-| `mail` | Có thể có nhiều giá trị tùy schema và ứng dụng | Không mặc định chỉ có một email |
-| `member` | Nhiều DN thành viên nhóm `groupOfNames` | Thêm/xóa từng DN |
-| `objectClass` | Nhiều tên class dùng xác định cấu trúc entry | Không tùy tiện sửa |
-| `cn` | Có thể có nhiều cách gọi | Cần quy tắc chọn tên hiển thị |
-| Thuộc tính được schema đánh dấu `SINGLE-VALUE` | Chỉ một giá trị hợp lệ | Không áp dụng chiến lược thêm nhiều giá trị |
+| `telephoneNumber` | Can hold multiple numbers | Add/remove individual numbers |
+| `mail` | Can hold multiple values depending on schema and application | Do not assume only one email exists |
+| `member` | Multiple member DNs in `groupOfNames` | Add/remove individual DNs |
+| `objectClass` | Multiple class names defining entry structure | Do not modify arbitrarily |
+| `cn` | Can have multiple variations/aliases | Requires a rule to pick the display name |
+| Schema-marked `SINGLE-VALUE` attribute | Only one valid value allowed | Do not apply a multi-value addition strategy |
 
-Đối với thuộc tính đa trị thông thường, các giá trị tạo thành **một tập không có thứ tự nghiệp vụ**. Không nên cho rằng giá trị đầu tiên trong `getStringAttributes(...)` là “chính” hoặc hai mảng khác thứ tự nghĩa là dữ liệu khác nhau.
+For standard multi-valued attributes, the values form **a set with no business ordering**. You should not assume that the first value in `getStringAttributes(...)` is the "primary" one, or that two arrays in different orders represent different data.
 
-Server áp dụng **matching rule** của attribute khi xác định giá trị tương đương. Ví dụ, một attribute dạng DN có thể dùng matching rule của DN chứ không so sánh chuỗi theo từng byte. Hai chuỗi DN viết khác nhau có thể đại diện cùng một giá trị theo quy tắc của server.
+The server applies the attribute's **matching rule** when determining value equivalence. For example, a DN-syntax attribute may use a DN matching rule rather than byte-by-byte string comparison. Two differently formatted DN strings can represent the same value under the server's rules.
 
-### Phân biệt ba loại thao tác
+### Distinguishing the Three Operations
 
-| LDAP Modify / JNDI | Ý định | Với `telephoneNumber` |
+| LDAP Modify / JNDI | Intent | For `telephoneNumber` |
 | --- | --- | --- |
-| **`ADD_ATTRIBUTE`** | Thêm giá trị được nêu | Thêm số `+84 28 3333`, giữ các số khác |
-| **`REMOVE_ATTRIBUTE`** với giá trị cụ thể | Xóa đúng giá trị được nêu | Bỏ số `+84 28 1111`, giữ số còn lại |
-| **`REPLACE_ATTRIBUTE`** | Thay **toàn bộ tập giá trị** bằng tập gửi lên | Nếu chỉ gửi số mới, các số cũ có thể bị mất |
+| **`ADD_ATTRIBUTE`** | Add the specified value | Adds `+84 28 3333`, keeping other numbers |
+| **`REMOVE_ATTRIBUTE`** with a specific value | Remove the exact specified value | Drops `+84 28 1111`, keeping the remaining number |
+| **`REPLACE_ATTRIBUTE`** | Replace the **entire value set** with the submitted set | If only the new number is sent, old numbers may be lost |
 
-Tên “attribute” trong các hằng JNDI có thể gây hiểu nhầm: `ADD_ATTRIBUTE` và `REMOVE_ATTRIBUTE` có thể nhắm **từng giá trị** khi đối tượng `Attribute` đi kèm chứa giá trị cụ thể. Với `REMOVE_ATTRIBUTE` không kèm giá trị, ý nghĩa lại có thể là **xóa toàn bộ thuộc tính**. Phần tiếp theo sẽ phân biệt hai trường hợp.
+The word "attribute" in JNDI constants can be misleading: `ADD_ATTRIBUTE` and `REMOVE_ATTRIBUTE` can target **individual values** when the accompanying `Attribute` object contains specific values. With `REMOVE_ATTRIBUTE` carrying no values, the meaning instead becomes **deleting the entire attribute**. The next sections distinguish these two cases.
 
-## 3. Luồng từ Spring LDAP đến LDAP Modify
+## 3. Flow from Spring LDAP to LDAP Modify
 
 ~~~mermaid
 flowchart TD
-    A["Service nhận yêu cầu thêm/xóa giá trị"] --> B["Kiểm tra quyền và giá trị đầu vào"]
-    B --> C["Xây DN entry và ModificationItem"]
+    A["Service receives add/remove value request"] --> B["Validate permissions and input values"]
+    B --> C["Build entry DN and ModificationItem"]
     C --> D["LdapTemplate.modifyAttributes(...)"]
-    D --> E["ContextSource và JNDI DirContext"]
+    D --> E["ContextSource and JNDI DirContext"]
     E --> F[("LDAP server")]
-    F --> G{"ACL, schema, matching rule, ràng buộc?"}
-    G -->|Được chấp nhận| H["Sửa đúng attribute/value"]
-    G -->|Bị từ chối| I["LDAP error / Spring LDAP exception"]
-    H --> J["Đọc lại để xác nhận khi cần"]
+    F --> G{"ACL, schema, matching rule, constraints?"}
+    G -->|Accepted| H["Modify the exact attribute/value"]
+    G -->|Rejected| I["LDAP error / Spring LDAP exception"]
+    H --> J["Read back to verify if needed"]
 ~~~
 
-`ContextSource` quyết định endpoint, base DN và danh tính bind của ứng dụng. `LdapTemplate` quản lý vòng đời JNDI context và gửi yêu cầu sửa. **LDAP server** mới là nơi quyết định lệnh hợp lệ hay không.
+`ContextSource` determines the endpoint, base DN, and application bind identity. `LdapTemplate` manages the JNDI context lifecycle and sends the modification request. The **LDAP server** is what decides whether the command is valid.
 
-Cần tách ba nghĩa khác nhau của từ “bind”:
+Be sure to separate three different meanings of the word "bind":
 
-- **LDAP protocol Bind:** xác thực tài khoản dịch vụ với LDAP server.
-- **`LdapTemplate.bind(...)`:** thêm **entry mới**, không dùng để sửa một thuộc tính.
-- **`LdapTemplate.modifyAttributes(...)`:** sửa các attribute/giá trị của entry **đã tồn tại**.
+- **LDAP protocol Bind:** authenticating the service account with the LDAP server.
+- **`LdapTemplate.bind(...)`:** adding a **new entry**, not modifying an attribute.
+- **`LdapTemplate.modifyAttributes(...)`:** modifying attributes/values of an **existing** entry.
 
-Nếu yêu cầu là thêm số điện thoại vào entry hiện hữu, hãy dùng **Modify**, không dùng `bind` để tạo lại entry và cũng không mặc định dùng `rebind` để thay toàn bộ binding.
+If the requirement is to add a phone number to an existing entry, use **Modify**—do not use `bind` to recreate the entry, and do not default to `rebind` to replace the entire binding.
 
-## 4. Cách trực tiếp: `ModificationItem` với `ADD_ATTRIBUTE`
+## 4. Direct Approach: `ModificationItem` with `ADD_ATTRIBUTE`
 
-Để yêu cầu server thêm đúng một số điện thoại, không cần đọc toàn bộ danh sách số về rồi gửi lại. Dùng overload của `LdapTemplate.modifyAttributes(...)` nhận DN và các `ModificationItem`:
+To instruct the server to add a single phone number, there is no need to read the entire list of numbers and send it back. Use the `LdapTemplate.modifyAttributes(...)` overload that accepts a DN and `ModificationItem[]`:
 
 ~~~java
 import javax.naming.Name;
@@ -130,31 +130,31 @@ public class PhoneValueWriter {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `personDn` phải trỏ đến **entry đang có**, theo cơ sở tên của `ContextSource`.
-2. `BasicAttribute("telephoneNumber", phone)` chỉ chứa **giá trị cần thêm**.
-3. `DirContext.ADD_ATTRIBUTE` yêu cầu server bổ sung giá trị đó.
-4. **Không gửi danh sách các số hiện tại**, vì không có ý định thay chúng.
-5. Nếu server chấp nhận, các số khác của entry được giữ nguyên.
+1. `personDn` must point to an **existing entry**, relative to the base configured in `ContextSource`.
+2. `BasicAttribute("telephoneNumber", phone)` contains only the **value to add**.
+3. `DirContext.ADD_ATTRIBUTE` instructs the server to append that value.
+4. **Existing numbers are not sent**, because there is no intent to replace them.
+5. If accepted by the server, all other numbers on the entry are preserved.
 
-Ví dụ cấu hình `ContextSource.base=dc=example,dc=org` và DN tương đối `uid=an,ou=people`. Server áp dụng thao tác lên `uid=an,ou=people,dc=example,dc=org`.
+For example, with `ContextSource.base=dc=example,dc=org` and relative DN `uid=an,ou=people`, the server applies the operation to `uid=an,ou=people,dc=example,dc=org`.
 
-### Nếu số đó đã tồn tại thì sao?
+### What If That Number Already Exists?
 
-LDAP có thể trả `attributeOrValueExists (20)` khi cố thêm một giá trị tương đương đã có. Đây **không phải** lỗi `entryAlreadyExists (68)`: entry vốn đã tồn tại là điều kiện bình thường của thao tác Modify.
+LDAP may return `attributeOrValueExists (20)` when attempting to add an equivalent value that already exists. This is **not** `entryAlreadyExists (68)`: the entry already existing is the normal precondition for a Modify operation.
 
-Ứng dụng cần chọn hợp đồng rõ ràng:
+The application must choose a clear contract:
 
-- **Add strict:** thêm thành công nếu mới, báo conflict nếu giá trị đã tồn tại.
-- **Add idempotent theo nghiệp vụ:** nếu đúng giá trị đã có, có thể coi mục tiêu cuối đã đạt **sau khi xác minh phù hợp**, không vì thế bỏ qua lỗi khác.
-- **Add có điều kiện:** với yêu cầu bảo mật/đồng thời cao, xem cơ chế điều kiện mà server hỗ trợ.
+- **Strict add:** succeeds if new, reports a conflict if the value already exists.
+- **Business-level idempotent add:** if the exact value already exists, consider the final goal met **only after proper verification**, without ignoring other errors.
+- **Conditional add:** for high security/concurrency requirements, check conditional mechanisms supported by the server.
 
-Không bắt mọi exception rồi trả “số điện thoại đã tồn tại”. Lỗi ACL, connection, schema hoặc DN sai cần được phân biệt.
+Do not catch every exception and return "phone number already exists". ACL, connection, schema, or invalid DN errors must be distinguished.
 
-## 5. Xóa đúng một giá trị bằng `REMOVE_ATTRIBUTE`
+## 5. Removing Exactly One Value with `REMOVE_ATTRIBUTE`
 
-Giả sử An có hai số và chỉ cần xóa `+84 28 1111`. Dùng `REMOVE_ATTRIBUTE` với đối tượng `Attribute` **chứa số muốn loại**:
+Suppose An has two numbers and only `+84 28 1111` needs to be removed. Use `REMOVE_ATTRIBUTE` with an `Attribute` object **containing the number to remove**:
 
 ~~~java
 import javax.naming.Name;
@@ -185,38 +185,38 @@ public class PhoneValueRemover {
 }
 ~~~
 
-Yêu cầu này nói với server: **bỏ giá trị được chỉ định**. Những số khác không phải mục tiêu của request.
+This request tells the server: **drop the specified value**. Other numbers are not targeted by the request.
 
-### Bẫy nghiêm trọng: xóa thuộc tính hay xóa một giá trị?
+### Critical Pitfall: Deleting the Attribute vs. Deleting One Value
 
-Hai ví dụ dưới đây có ý nghĩa khác nhau:
+The two examples below have very different meanings:
 
 ~~~java
-// Xóa ĐÚNG MỘT số:
+// Delete EXACTLY ONE number:
 new ModificationItem(
         DirContext.REMOVE_ATTRIBUTE,
         new BasicAttribute("telephoneNumber", "+84 28 1111"));
 
-// Nguy cơ XÓA TOÀN BỘ telephoneNumber:
+// Risk of DELETING THE ENTIRE telephoneNumber attribute:
 new ModificationItem(
         DirContext.REMOVE_ATTRIBUTE,
         new BasicAttribute("telephoneNumber"));
 ~~~
 
-Khi lệnh REMOVE không cung cấp giá trị, LDAP Modify có ngữ nghĩa xóa **toàn bộ thuộc tính**. Đây là thao tác khác hoàn toàn với xóa một số điện thoại.
+When a REMOVE command supplies no values, LDAP Modify has the semantics of deleting **the entire attribute**. This is a completely different operation from deleting a single phone number.
 
-| Trạng thái trước | Lệnh | Trạng thái mong muốn |
+| Previous State | Command | Expected State |
 | --- | --- | --- |
-| `[1111, 2222]` | REMOVE giá trị `1111` | `[2222]` |
-| `[1111, 2222]` | REMOVE cả attribute | Không còn `telephoneNumber` |
-| `[1111, 2222]` | REPLACE bằng `[3333]` | `[3333]`, mất `1111` và `2222` |
+| `[1111, 2222]` | REMOVE value `1111` | `[2222]` |
+| `[1111, 2222]` | REMOVE entire attribute | `telephoneNumber` no longer exists |
+| `[1111, 2222]` | REPLACE with `[3333]` | `[3333]`, `1111` and `2222` are lost |
 | `[1111, 2222]` | ADD `3333` | `[1111, 2222, 3333]` |
 
-Nếu yêu cầu xóa một giá trị không tồn tại, server có thể trả `noSuchAttribute (16)` hoặc lỗi liên quan. Không giả định phép REMOVE luôn tự động thành công kiểu idempotent.
+If you request deleting a value that does not exist, the server may return `noSuchAttribute (16)` or a related error. Never assume REMOVE always succeeds idempotently.
 
-## 6. Thay toàn bộ tập giá trị khi và chỉ khi nghiệp vụ yêu cầu
+## 6. Replacing the Entire Value Set If and Only If Required by Business Logic
 
-`REPLACE_ATTRIBUTE` là lựa chọn đúng **nếu người dùng được phép quản lý toàn bộ danh sách** và muốn đặt danh sách mới hoàn toàn.
+`REPLACE_ATTRIBUTE` is the right choice **if the user is permitted to manage the entire list** and wants to set a brand-new list.
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -234,35 +234,35 @@ ModificationItem replaceAll = new ModificationItem(
 // ldapTemplate.modifyAttributes(personDn, new ModificationItem[]{replaceAll});
 ~~~
 
-Nó không “chỉ thêm 3333”. Giá trị `2222` sẽ không còn nếu server chấp nhận toàn bộ phép replace.
+It does not "just add 3333". The value `2222` will no longer be present if the server accepts the replace operation.
 
-### Tình huống mất cập nhật khi dùng read–modify–replace
+### Lost Update Scenario with Read–Modify–Replace
 
-Hai request cùng đọc số điện thoại:
+Two requests read phone numbers concurrently:
 
 ~~~text
-Ban đầu trên LDAP:
+Initially in LDAP:
 telephoneNumber = {1111, 2222}
 
-Request A đọc {1111, 2222}, chuẩn bị thêm 3333.
-Request B đọc {1111, 2222}, chuẩn bị thêm 4444.
+Request A reads {1111, 2222}, prepares to add 3333.
+Request B reads {1111, 2222}, prepares to add 4444.
 
-A gửi REPLACE {1111, 2222, 3333}.
-B gửi REPLACE {1111, 2222, 4444}.
+A sends REPLACE {1111, 2222, 3333}.
+B sends REPLACE {1111, 2222, 4444}.
 
-Kết quả cuối có thể là:
+Final result may be:
 {1111, 2222, 4444}
 
-Số 3333 vừa được A thêm đã bị B ghi đè.
+The 3333 number just added by A was overwritten by B.
 ~~~
 
-Đây là *lost update*. Nếu cả A và B đều gửi **ADD đúng một giá trị** thay vì replace dựa trên snapshot cũ, server có thể thêm hai giá trị khác nhau mà không phải thay toàn bộ tập.
+This is a *lost update*. If both A and B send **ADD for a single value** instead of replacing based on a stale snapshot, the server can add two different values without replacing the whole set.
 
-**Nhận xét quan trọng:** ADD/REMOVE theo giá trị giúp giảm rủi ro ghi đè các giá trị khác, nhưng không tự giải quyết mọi race condition. Hai tác nhân thêm cùng một giá trị có thể khiến một lệnh trả duplicate; hai tác nhân sửa các thuộc tính liên quan vẫn cần chính sách nghiệp vụ. Khi yêu cầu thay toàn bộ danh sách, có thể cần cơ chế kiểm soát đồng thời.
+**Important note:** Value-level ADD/REMOVE reduces the risk of overwriting other values, but does not automatically solve every race condition. Two actors adding the exact same value can cause one command to return duplicate; two actors modifying related attributes still need business policy. When replacing the entire list is required, concurrency control may be needed.
 
-## 7. Đọc giá trị hiện có bằng `DirContextOperations`
+## 7. Reading Existing Values with `DirContextOperations`
 
-Với một số nghiệp vụ, service cần hiển thị trạng thái trước khi sửa hoặc kiểm tra chính sách. Spring LDAP cung cấp `lookupContext(...)` trả `DirContextOperations`:
+For some workflows, a service needs to display the current state before editing or checking policy. Spring LDAP provides `lookupContext(...)` returning `DirContextOperations`:
 
 ~~~java
 import javax.naming.Name;
@@ -290,18 +290,18 @@ public class PhoneReader {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- `getStringAttribute("telephoneNumber")` chỉ biểu diễn **một giá trị**; để không bỏ sót các giá trị khác, dùng `getStringAttributes(...)`.
-- Không dựa vào thứ tự mảng khi so sánh hai tập số.
-- Danh sách được trả về phản ánh **những giá trị client được phép đọc**, không nhất thiết toàn bộ dữ liệu trên server nếu có ACL hoặc projection giới hạn.
-- Đọc để hiển thị không phải yêu cầu phải dùng read–modify–replace khi thêm/xóa; phần nghiệp vụ cập nhật có thể gửi MODIFY giá trị trực tiếp như các mục trước.
+- `getStringAttribute("telephoneNumber")` only returns **a single value**; to avoid missing other values, use `getStringAttributes(...)`.
+- Do not rely on array order when comparing two sets of numbers.
+- The returned list reflects **only the values the client is permitted to read**, not necessarily all data on the server if ACLs or projections restrict visibility.
+- Reading for display does not require using read–modify–replace when adding/removing; the update logic can send value-level MODIFY commands directly as shown earlier.
 
-Nếu thuộc tính không chứa `String` (ví dụ ảnh hoặc chứng chỉ), không chuyển tùy tiện thành text. Dùng API `Attributes`/`Attribute` theo syntax thực tế và loại dữ liệu phù hợp.
+If an attribute does not contain a `String` (such as a photo or certificate), do not arbitrarily convert it to text. Use the `Attributes`/`Attribute` API according to the actual syntax and appropriate data type.
 
-## 8. Cập nhật qua `DirContextAdapter`: thuận tiện nhưng phải xem diff
+## 8. Updating via `DirContextAdapter`: Convenient, but Inspect the Diff
 
-Ngoài cách gửi `ModificationItem` trực tiếp, có thể đọc entry rồi thay đổi các thuộc tính qua `DirContextOperations`:
+In addition to sending `ModificationItem` directly, you can load the entry and modify attributes via `DirContextOperations`:
 
 ~~~java
 import javax.naming.Name;
@@ -326,7 +326,7 @@ public class PhoneAdapterWriter {
             return;
         }
 
-        // Đánh giá các thay đổi trước khi ghi.
+        // Inspect changes before writing.
         ldapTemplate.modifyAttributes(entry);
     }
 
@@ -345,15 +345,15 @@ public class PhoneAdapterWriter {
 }
 ~~~
 
-Các phương thức `addAttributeValue(...)` và `removeAttributeValue(...)` diễn đạt rõ **ý định cục bộ**. Nhưng cần phân biệt:
+The methods `addAttributeValue(...)` and `removeAttributeValue(...)` clearly express **local intent**. However, note these distinctions:
 
-1. Adapter được khởi tạo từ snapshot của entry, nên có thể theo dõi những thay đổi so với trạng thái đọc.
-2. `getModificationItems()` cho biết **các lệnh adapter dự định gửi**.
-3. Không mặc định rằng một lời gọi `addAttributeValue` nhất thiết sinh chính xác một `DirContext.ADD_ATTRIBUTE` ở mọi tình huống/phiên bản; cách tính diff tùy trạng thái và triển khai adapter.
-4. Nếu adapter phát sinh `REPLACE_ATTRIBUTE` chứa tập giá trị snapshot, vẫn có nguy cơ **ghi đè cập nhật đồng thời**, dù code chỉ gọi phương thức “add”.
-5. Với yêu cầu chắc chắn **gửi đúng lệnh ADD/REMOVE một giá trị ở server**, cách dùng `ModificationItem` tường minh ở mục 4–5 dễ kiểm soát ngữ nghĩa hơn.
+1. The adapter is initialized from a snapshot of the entry, allowing it to track changes relative to the loaded state.
+2. `getModificationItems()` reveals **the commands the adapter intends to send**.
+3. Do not assume that calling `addAttributeValue` always produces exactly one `DirContext.ADD_ATTRIBUTE` in every situation/version; diff computation depends on state and adapter implementation.
+4. If the adapter generates a `REPLACE_ATTRIBUTE` containing the snapshot's value set, there is still a risk of **overwriting concurrent updates**, even though the code only called an "add" method.
+5. When you must guarantee **sending a single-value ADD/REMOVE command to the server**, the explicit `ModificationItem` approach in sections 4–5 gives clearer control over semantics.
 
-### Kiểm tra thao tác dự định thay vì chỉ kiểm tra dữ liệu cuối
+### Inspecting Planned Operations Instead of Only Final Data
 
 ~~~java
 import javax.naming.directory.DirContext;
@@ -366,7 +366,7 @@ public static void inspect(DirContextOperations entry) {
         int operation = item.getModificationOp();
 
         if (operation == DirContext.REPLACE_ATTRIBUTE) {
-            // Cần thẩm định xem thay toàn bộ attribute có thật sự được phép.
+            // Verify whether replacing the entire attribute is truly allowed.
         }
         if ("userPassword".equalsIgnoreCase(id)) {
             throw new IllegalArgumentException(
@@ -376,12 +376,13 @@ public static void inspect(DirContextOperations entry) {
 }
 ~~~
 
-Không log trực tiếp `ModificationItem.toString()` hoặc toàn bộ dữ liệu LDAP. Chúng có thể chứa thông tin cá nhân hoặc giá trị bí mật. Các kiểm tra allowlist cần thêm giới hạn giá trị, loại thao tác, quyền người gọi và phạm vi DN, không chỉ kiểm tra tên attribute.
+Never log `ModificationItem.toString()` or entire LDAP entries directly. They may contain personal information or secret values. Allowlist checks must also restrict values, operation types, caller permissions, and DN scope—not just attribute names.
 
-**Kết luận về lựa chọn API:** dùng adapter khi cần cập nhật nhiều trường từ trạng thái đã đọc và có kiểm tra diff phù hợp. Dùng `ModificationItem(ADD/REMOVE, BasicAttribute(..., value))` khi nghiệp vụ yêu cầu thay **chính xác một giá trị** mà không thay toàn bộ tập.
-## 9. Tình huống thực tế: thêm hoặc xóa thành viên nhóm LDAP
+**API selection takeaway:** use the adapter when updating multiple fields from a loaded state with proper diff inspection. Use `ModificationItem(ADD/REMOVE, BasicAttribute(..., value))` when business logic requires changing **exactly one value** without replacing the entire set.
 
-Các nhóm LDAP thường lưu DN thành viên dưới dạng thuộc tính đa trị. Ví dụ:
+## 9. Real-World Scenario: Adding or Removing LDAP Group Members
+
+LDAP groups typically store member DNs as a multi-valued attribute. For example:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -392,14 +393,14 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Yêu cầu là thêm Chi vào nhóm mà **không xóa An hoặc Bình**. Cách đúng là gửi một phép `ADD_ATTRIBUTE` cho thuộc tính `member`.
+The requirement is to add Chi to the group **without deleting An or Binh**. The right way is to send an `ADD_ATTRIBUTE` operation for the `member` attribute.
 
-Có hai loại DN cần đặc biệt phân biệt:
+There are two DNs that must be carefully distinguished:
 
-- **DN của entry cần sửa:** `cn=developers,ou=groups`, tương đối với base `dc=example,dc=org` của `ContextSource`.
-- **Giá trị của attribute `member`:** thường là **DN đầy đủ** của người dùng, chẳng hạn `uid=chi,ou=people,dc=example,dc=org`. Đây là **dữ liệu thuộc tính**, không phải search base của thao tác sửa.
+- **DN of the entry being modified:** `cn=developers,ou=groups`, relative to `ContextSource` base `dc=example,dc=org`.
+- **Value of the `member` attribute:** typically the **full DN** of the user, such as `uid=chi,ou=people,dc=example,dc=org`. This is **attribute data**, not the target DN of the modify operation.
 
-### Service quản lý membership theo giá trị
+### Value-Level Membership Management Service
 
 ~~~java
 import javax.naming.Name;
@@ -430,12 +431,12 @@ public class GroupMembershipService {
         validateId(groupCn);
         validateId(userUid);
 
-        // DN của entry nhóm: tương đối với ContextSource.base.
+        // DN of the group entry: relative to ContextSource.base.
         Name groupDn = LdapNameBuilder.newInstance("ou=groups")
                 .add("cn", groupCn)
                 .build();
 
-        // Giá trị 'member': DN đầy đủ của người dùng trên server.
+        // 'member' value: full DN of the user on the server.
         Name memberDn = LdapNameBuilder.newInstance(
                         "ou=people,dc=example,dc=org")
                 .add("uid", userUid)
@@ -458,15 +459,15 @@ public class GroupMembershipService {
 }
 ~~~
 
-**Giả định quan trọng:** code sử dụng base cố định `dc=example,dc=org` và nhóm `groupOfNames` theo schema/ACL phù hợp. Trong ứng dụng nhiều môi trường, không hardcode suffix production; xây DN đầy đủ của thành viên từ **nguồn cấu hình được quản trị**, hoặc dùng API xây DN từ base đã xác định. Cần chắc chắn `member` là thuộc tính phù hợp schema của loại nhóm đang dùng.
+**Important assumption:** this code uses a fixed base `dc=example,dc=org` and `groupOfNames` with appropriate schema/ACLs. In multi-environment applications, do not hardcode a production suffix; build the member's full DN from a **managed configuration source**, or use an API that constructs DNs from the resolved base. Make sure `member` is the schema-appropriate attribute for the group object class in use.
 
-Điểm mạnh của cách làm này là code không cần tải tất cả `member` rồi viết lại danh sách sau khi thêm/xóa một người. Server xử lý lệnh thay đổi riêng trên giá trị được chỉ định.
+The strength of this approach is that the code does not need to load all `member` values and rewrite the list after adding/removing one person. The server processes the modification directly on the specified value.
 
-### Bẫy: xóa thành viên cuối cùng của `groupOfNames`
+### Pitfall: Removing the Last Member of `groupOfNames`
 
-Theo schema chuẩn, `groupOfNames` có thuộc tính **`member` là MUST**. Nếu bạn REMOVE giá trị `member` cuối cùng, entry có thể vi phạm schema và server từ chối thao tác.
+Under standard schema, `groupOfNames` defines **`member` as MUST**. If you REMOVE the last `member` value, the entry can violate the schema and the server will reject the operation.
 
-Ví dụ:
+For example:
 
 ~~~ldif
 dn: cn=one-person-team,ou=groups,dc=example,dc=org
@@ -475,62 +476,62 @@ cn: one-person-team
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Xóa duy nhất `member: uid=an,...` không đồng nghĩa nhóm rỗng hợp lệ. Một số directory hỗ trợ kiểu nhóm hoặc schema khác cho nhóm rỗng, nhưng không thể mặc định điều đó cho mọi server.
+Removing the only `member: uid=an,...` does not mean an empty group is valid. Some directories support other group object classes or schemas allowing empty groups, but you cannot assume that across all servers.
 
-Ứng dụng cần **quy tắc nghiệp vụ**: không cho xóa thành viên cuối, giải thể nhóm bằng quy trình riêng, hoặc dùng kiểu nhóm thực sự cho phép rỗng trong hệ thống. Một pre-check danh sách thành viên có thể giúp báo lỗi sớm nhưng vẫn có nguy cơ race; server sẽ quyết định schema khi ghi.
+Applications need **business rules**: disallow deleting the last member, dissolve the group via a separate workflow, or use a group class that genuinely allows empty groups in that directory. A pre-check on the member list can fail fast, though races remain possible; the server enforces schema rules on write.
 
-### Không coi `memberOf` là danh sách có thể tự sửa
+### Do Not Treat `memberOf` as a Directly Editable List
 
-Trong nhiều LDAP server, `memberOf` trên entry người dùng là thuộc tính được **suy ra hoặc bảo trì bởi server/plugin**, không phải nơi ứng dụng trực tiếp thêm tên nhóm. Khi đổi membership, thường sửa `member` hoặc thuộc tính tương ứng **trên entry nhóm**, theo schema server. Cần kiểm tra thực tế của OpenLDAP, Active Directory hoặc directory khác vì thuộc tính nhóm và cơ chế đồng bộ không hoàn toàn giống nhau.
+In many LDAP servers, `memberOf` on a user entry is an attribute **derived or maintained by the server/plugin**, not a place where applications directly add group names. When updating membership, you normally modify `member` or the corresponding attribute **on the group entry**, per the server schema. Verify actual behavior on OpenLDAP, Active Directory, or other directories, since group attributes and synchronization mechanisms differ.
 
-## 10. Kiểm tra đầu vào, DN và quyền nghiệp vụ
+## 10. Validating Inputs, DNs, and Business Permissions
 
-Việc xây lệnh `ADD_ATTRIBUTE` đúng cú pháp chưa bảo đảm một người dùng được phép thêm bất kỳ thành viên nào vào nhóm. Cần tách **định danh**, **quyền người gọi**, **quyền tài khoản LDAP**, và **giá trị attribute**.
+Constructing a syntactically valid `ADD_ATTRIBUTE` command does not guarantee a user is allowed to add any member to a group. Separate **identity**, **caller authorization**, **LDAP account permissions**, and **attribute values**.
 
-| Lớp kiểm soát | Câu hỏi |
+| Control Layer | Question |
 | --- | --- |
-| DN của entry cần sửa | Có thuộc nhánh được phép như `ou=groups` không? |
-| DN thành viên | Có tham chiếu một người dùng/đối tượng hợp lệ không? |
-| Quyền nghiệp vụ của người gọi | Người này có được sửa membership của nhóm đó không? |
-| Quyền LDAP ACL | Service bind có quyền modify thuộc tính `member` của nhóm không? |
-| Schema | Kiểu nhóm có `member` đúng syntax và cho phép sửa không? |
-| Tính nhất quán | Có cho phép một nhóm rỗng, thành viên trùng, hoặc tham chiếu không tồn tại không? |
-| Log/audit | Có ghi lại hành động mà không lộ credential và dữ liệu nhạy cảm không? |
+| Target entry DN | Is it inside an allowed subtree such as `ou=groups`? |
+| Member DN | Does it reference a valid user/object? |
+| Caller business authorization | Is this user permitted to modify membership of that group? |
+| LDAP ACL permissions | Does the service bind account have permission to modify the group's `member` attribute? |
+| Schema | Does the group class have `member` with matching syntax and allow modifications? |
+| Consistency | Are empty groups, duplicate members, or nonexistent references allowed? |
+| Logging/auditing | Is the action recorded without exposing credentials or sensitive data? |
 
-**DN escaping** và **LDAP filter escaping** khác nhau. Khi dựng group DN và member DN từ dữ liệu như UID, CN, dùng `LdapNameBuilder` để escape RDN. Nếu cần tìm entry để xác minh người dùng tồn tại, dùng `LdapQueryBuilder` để escape filter assertion value. Không dùng một hàm escape cho cả hai.
+**DN escaping** and **LDAP filter escaping** are different. When building group DNs and member DNs from data like UID or CN, use `LdapNameBuilder` to escape RDNs. When searching entries to verify a user exists, use `LdapQueryBuilder` to escape filter assertion values. Never reuse one escaping function for both.
 
-Ngay cả khi member DN hợp lệ về cú pháp, LDAP server không nhất thiết tự xác nhận DN thành viên **thực sự tồn tại**: điều đó phụ thuộc schema, plugin/reference-integrity và chính sách của directory. Nếu nghiệp vụ yêu cầu chỉ thêm người dùng hiện hữu, cần kiểm tra tồn tại bằng quyền phù hợp, đồng thời hiểu rằng pre-check không thay cho ràng buộc phía server.
+Even when a member DN is syntactically valid, the LDAP server does not necessarily verify automatically that the member DN **actually exists**: that depends on schema, referential-integrity plugins, and directory policy. If business logic requires adding only existing users, check existence with appropriate permissions while understanding that pre-checks do not replace server-side constraints.
 
-## 11. Schema, matching rule và quyền: server quyết định kết quả
+## 11. Schema, Matching Rules, and Permissions: The Server Decides the Outcome
 
-Một yêu cầu Modify trên attribute đa trị có thể thất bại vì nhiều lý do không liên quan đến code Java:
+A Modify request on a multi-valued attribute can fail for many reasons unrelated to Java syntax:
 
-| Tình huống | LDAP result code thường gặp | Ý nghĩa cần kiểm tra |
+| Scenario | Common LDAP Result Code | What to Check |
 | --- | --- | --- |
-| Thêm lại giá trị đã tồn tại | `attributeOrValueExists (20)` | Server thấy giá trị tương đương đã có |
-| Xóa giá trị không có | `noSuchAttribute (16)` | Thuộc tính hoặc giá trị yêu cầu không tồn tại theo thao tác |
-| Không đủ quyền sửa attribute | `insufficientAccessRights (50)` | ACL và danh tính service bind |
-| Attribute chỉ chấp nhận một giá trị | `constraintViolation (19)` | `SINGLE-VALUE` hoặc policy khác |
-| Giá trị sai cú pháp LDAP | `invalidAttributeSyntax (21)` | Attribute syntax, ví dụ DN không hợp lệ |
-| Xóa giá trị bắt buộc cuối cùng | `objectClassViolation (65)` | Ràng buộc MUST của object class |
-| Entry đích không tồn tại | `noSuchObject (32)` | DN, ContextSource base, parent hoặc entry đã bị xóa |
-| DN/attribute bị server từ chối bởi chính sách khác | Có thể là constraint/result khác | Xem schema/server policy thực tế |
-| Tài khoản kết nối không xác thực được | `invalidCredentials (49)` | Lỗi bind identity, không phải lỗi thêm thành viên |
-| Mất kết nối trong lúc Modify | Timeout/communication error | Kết quả có thể chưa xác định |
+| Re-adding an existing value | `attributeOrValueExists (20)` | Server detects an equivalent value already exists |
+| Removing a missing value | `noSuchAttribute (16)` | Requested attribute or value does not exist for the operation |
+| Insufficient permission to modify attribute | `insufficientAccessRights (50)` | ACLs and service bind identity |
+| Attribute accepts only one value | `constraintViolation (19)` | `SINGLE-VALUE` or another policy |
+| Value has invalid LDAP syntax | `invalidAttributeSyntax (21)` | Attribute syntax, e.g., malformed DN |
+| Deleting the last required value | `objectClassViolation (65)` | Object class MUST constraint |
+| Target entry does not exist | `noSuchObject (32)` | DN, ContextSource base, parent, or entry already deleted |
+| DN/attribute rejected by another server policy | Could be another constraint/result | Check actual schema and server policy |
+| Bind account fails authentication | `invalidCredentials (49)` | Bind identity failure, not a membership-add error |
+| Connection lost during Modify | Timeout/communication error | Outcome may be indeterminate |
 
-Đây là các mã **điển hình**, không phải hứa hẹn mọi LDAP server sẽ trả cùng mã khi đồng thời có nhiều vấn đề. Spring LDAP chuyển đổi nhiều exception JNDI thành exception của framework; ở tầng service nên phân loại lỗi theo hợp đồng nghiệp vụ và loại exception thực tế, không dựa vào một đoạn chuỗi message riêng của server.
+These are **typical** codes, not a guarantee that every LDAP server returns the same code when multiple issues occur simultaneously. Spring LDAP translates many JNDI exceptions into framework exceptions; at the service layer, classify errors by business contract and actual exception type rather than relying on a server-specific message string.
 
-### Dữ liệu đa trị thường không có thứ tự
+### Multi-Valued Data Is Usually Unordered
 
-Nếu `member` chứa ba DN, thứ tự trả về có thể thay đổi giữa các lần đọc. Unit test không nên so sánh mảng theo thứ tự với `assertArrayEquals(...)` trừ khi thuộc tính thực sự có nghĩa thứ tự theo đặc tả/ứng dụng.
+If `member` contains three DNs, the returned order can vary between reads. Unit tests should not compare arrays by order with `assertArrayEquals(...)` unless the attribute genuinely has ordered semantics per specification/application.
 
-So sánh tập các giá trị và lưu ý matching rule của server có thể xem hai giá trị khác hình thức là tương đương. So sánh Java `Set<String>` chỉ là cách kiểm tra **biểu diễn chuỗi** trong test, không hoàn toàn thay thế matching rule LDAP.
+When comparing sets of values, remember that the server's matching rule may consider two differently formatted strings equivalent. A Java `Set<String>` comparison only checks **string representations** in tests and does not fully replace LDAP matching rules.
 
-## 12. Lỗi đồng thời và tính nguyên tử của Modify
+## 12. Concurrency Errors and Modify Atomicity
 
-Một **LDAP Modify request** có thể chứa nhiều modification và thông thường được server áp dụng **nguyên tử trên một entry** theo ngữ nghĩa giao thức: các thay đổi trong cùng request được thực hiện cùng nhau hoặc request bị từ chối. Điều này **không** biến nhiều request tới nhiều entry thành một giao dịch có rollback tự động.
+A single **LDAP Modify request** can contain multiple modifications and is normally applied by the server **atomically on one entry** per protocol semantics: changes within the same request are either applied together or the request is rejected. This does **not** turn multiple requests across multiple entries into an automatically rollback-capable transaction.
 
-Ví dụ ứng dụng muốn thêm hai số điện thoại cùng lúc:
+For example, suppose an application wants to add two phone numbers at once:
 
 ~~~java
 ModificationItem[] changes = {
@@ -545,53 +546,53 @@ ModificationItem[] changes = {
 ldapTemplate.modifyAttributes(personDn, changes);
 ~~~
 
-Nếu server từ chối một trong các sửa đổi vì constraint, toàn bộ request Modify này không được coi là đã commit một phần. Nhưng nếu bạn chia thành **hai lời gọi `modifyAttributes(...)` riêng**, request thứ nhất có thể thành công và request thứ hai thất bại. Khi nghiệp vụ cần mọi thay đổi xảy ra cùng nhau trên **một entry**, gửi trong một request phù hợp thay vì chia nhỏ tùy tiện.
+If the server rejects one modification due to a constraint, this entire Modify request is not considered partially committed. However, if you split it into **two separate `modifyAttributes(...)` calls**, the first request may succeed while the second fails. When business rules require all changes to happen together on **one entry**, send them in a single request instead of splitting arbitrarily.
 
-### ADD/REMOVE theo giá trị và sự thay đổi song song
+### Value-Level ADD/REMOVE and Concurrent Changes
 
-| Tình huống đồng thời | Rủi ro | Phương án |
+| Concurrency Scenario | Risk | Strategy |
 | --- | --- | --- |
-| A thêm `3333`, B thêm `4444` | Thường có thể giữ cả hai giá trị nếu dùng ADD riêng | Dùng ADD specific-value thay vì replace snapshot |
-| A và B cùng thêm `3333` | Một request có thể gặp `20` | Định nghĩa semantics duplicate/idempotency |
-| A xóa `1111`, B xóa `2222` | Hai yêu cầu có thể cùng hợp lệ, nhưng phải xét schema tối thiểu | Dùng REMOVE giá trị cụ thể; kiểm tra schema |
-| A xóa giá trị cuối nhóm, B cũng sửa membership | Có thể vi phạm MUST hoặc policy | Kiểm soát trường hợp nhóm rỗng/đồng thời |
-| A replace toàn bộ tập từ snapshot cũ, B vừa thêm giá trị | A có thể xóa cập nhật của B | Tránh replace khi không quản lý toàn bộ tập |
-| A đọc xong, entry bị xóa trước Modify | Modify có thể lỗi không có DN | Xử lý xung đột và đọc lại khi thích hợp |
+| A adds `3333`, B adds `4444` | Usually preserves both values when using separate ADDs | Use value-specific ADD instead of snapshot replace |
+| A and B both add `3333` | One request may receive `20` | Define duplicate/idempotency semantics |
+| A removes `1111`, B removes `2222` | Both requests can succeed, subject to minimum schema rules | Use value-specific REMOVE; check schema |
+| A removes last group member while B edits membership | May violate MUST or policy | Guard empty-group/concurrency cases |
+| A replaces entire set from stale snapshot while B just added a value | A may wipe out B's update | Avoid replace when not owning the whole set |
+| A finishes reading, entry is deleted before Modify | Modify fails with missing DN | Handle conflicts and re-read when appropriate |
 
-Nếu nghiệp vụ cần bảo đảm không sửa dựa trên snapshot cũ, cân nhắc cơ chế **conditional modify** như LDAP Assertion Control nếu server/client hỗ trợ, hoặc versioning tại tầng ứng dụng. Một lần đọc lại trước khi ghi vẫn có thể bị race trong khoảng giữa hai request, vì vậy không nên mô tả nó là khóa nguyên tử.
+If business logic must guarantee never modifying based on a stale snapshot, consider **conditional modify** mechanisms such as LDAP Assertion Control if supported by server/client, or application-level versioning. A re-read right before writing can still race in the window between the two requests, so do not describe it as an atomic lock.
 
-## 13. Bắt lỗi và xây hợp đồng API rõ ràng
+## 13. Catching Errors and Designing a Clear API Contract
 
-Khi người dùng nhấn “Thêm số điện thoại”, điều gì nên xảy ra nếu số đã có? Đáp án phụ thuộc **hợp đồng nghiệp vụ**, không chỉ LDAP.
+When a user clicks "Add phone number", what should happen if the number is already present? The answer depends on the **business contract**, not just LDAP.
 
-Có thể thiết kế:
+Possible designs:
 
-- **Thêm nghiêm ngặt:** nếu số đã có, trả conflict; nếu mới, thêm.
-- **Bảo đảm hiện diện:** nếu số đã có, coi trạng thái cuối là đạt yêu cầu, nhưng chỉ sau khi xác minh đúng thuộc tính/giá trị và không che lỗi khác.
-- **Xóa nghiêm ngặt:** nếu giá trị không tồn tại, trả lỗi.
-- **Bảo đảm vắng mặt:** nếu giá trị đã vắng, có thể xem như mục tiêu hoàn tất theo chính sách đã định.
+- **Strict add:** if the number exists, return conflict; if new, add it.
+- **Ensure present:** if the number exists, treat the final state as satisfied, but only after verifying the exact attribute/value and never masking other errors.
+- **Strict remove:** if the value does not exist, return an error.
+- **Ensure absent:** if the value is already absent, treat the goal as complete under a defined policy.
 
-Không nên có một catch-all `catch (Exception e) { return true; }`. Điều đó che cả mất kết nối, thiếu quyền, schema sai và dữ liệu bị thay đổi ngoài ý muốn.
+Never write a catch-all `catch (Exception e) { return true; }`. That hides connection drops, insufficient permissions, schema errors, and unintended data mutations.
 
-### Timeout sau yêu cầu ghi
+### Timeouts After a Write Request
 
-Nếu client gửi ADD rồi mất kết nối trước khi nhận response, server có thể **đã thêm thành công**. Gửi lại có thể nhận `attributeOrValueExists (20)`. Đây là kết quả chưa chắc chắn sau timeout, tương tự các thao tác ghi khác.
+If the client sends ADD and loses the connection before receiving the response, the server may have **already succeeded**. Retrying may receive `attributeOrValueExists (20)`. This is an indeterminate outcome after a timeout, just like other write operations.
 
-Cách xử lý an toàn:
+Safe handling steps:
 
-1. Phân biệt timeout/communication error với phản hồi LDAP rõ ràng.
-2. Khi kết nối phục hồi, đọc lại giá trị bằng quyền phù hợp.
-3. Xác minh trạng thái mới có thực sự đáp ứng ý định và thuộc đúng đối tượng/entry không.
-4. Chỉ retry khi chính sách nghiệp vụ cho phép và có giới hạn số lần; tránh tạo vòng lặp tải lớn.
-5. Với thay đổi membership nhạy cảm, ghi audit và cân nhắc đối chiếu danh tính/request đã thực hiện.
+1. Distinguish timeout/communication errors from explicit LDAP responses.
+2. When connectivity recovers, read back the values with appropriate permissions.
+3. Verify whether the new state truly satisfies the intent and belongs to the right target entry.
+4. Only retry when business policy permits and with a bounded retry count; avoid creating heavy retry loops.
+5. For sensitive membership changes, record audit logs and consider reconciling the executed identity/request.
 
-Việc **xác minh lại** không biến một thao tác không xác định thành một transaction; nó giúp ứng dụng quyết định phản hồi theo thông tin hiện có.
+**Re-verifying** does not turn an indeterminate operation into a transaction; it helps the application decide how to respond based on current information.
 
-## 14. Unit test: xác nhận lệnh MODIFY không thay toàn bộ thuộc tính
+## 14. Unit Tests: Verifying MODIFY Does Not Replace the Whole Attribute
 
-Một unit test quan trọng không chỉ kiểm tra service đã gọi `modifyAttributes(...)`, mà còn kiểm tra chính xác **operation** và **giá trị** trong `ModificationItem`.
+A good unit test checks not only that the service called `modifyAttributes(...)`, but also verifies the exact **operation** and **value** inside `ModificationItem`.
 
-Ví dụ dùng Mockito + JUnit 5 với `PhoneValueWriter` ở mục 4:
+Example using Mockito + JUnit 5 for `PhoneValueWriter` from section 4:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -637,7 +638,7 @@ class PhoneValueWriterTest {
 }
 ~~~
 
-Tương tự, kiểm tra `PhoneValueRemover`:
+Similarly, testing `PhoneValueRemover`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -684,15 +685,15 @@ class PhoneValueRemoverTest {
 }
 ~~~
 
-Điểm mấu chốt của test thứ hai là `getAttribute().size() == 1`: REMOVE **có một giá trị được chỉ định**, không phải đối tượng `BasicAttribute` rỗng khiến thao tác xóa cả thuộc tính.
+The key point of the second test is `getAttribute().size() == 1`: REMOVE **contains a specific value**, rather than an empty `BasicAttribute` that would delete the whole attribute.
 
-Các test trên chỉ xác nhận **lệnh do Java chuẩn bị**, chưa xác minh LDAP server áp dụng ra sao hoặc matching rule/ACL. Cần thêm integration test.
+These tests only verify **the command prepared by Java**, not how the LDAP server applies it or enforces matching rules/ACLs. Integration tests are still required.
 
-## 15. Integration test: giá trị không liên quan phải được bảo toàn
+## 15. Integration Tests: Unrelated Values Must Be Preserved
 
-Dùng LDAP server lab có schema phù hợp với `telephoneNumber` và nhánh `ou=people`, tài khoản được cấp quyền sửa đúng thuộc tính. Không sử dụng directory production để thử thao tác ghi.
+Use a lab LDAP server with a schema supporting `telephoneNumber` and the `ou=people` subtree, and an account granted permission to modify the target attribute. Never use a production directory to test write operations.
 
-Dữ liệu ban đầu:
+Initial data:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=lab,dc=example,dc=org
@@ -704,55 +705,55 @@ telephoneNumber: +84 28 1111
 telephoneNumber: +84 28 2222
 ~~~
 
-Với `ContextSource.base=dc=lab,dc=example,dc=org`, DN tương đối cần sửa là `uid=an,ou=people`.
+With `ContextSource.base=dc=lab,dc=example,dc=org`, the relative DN to modify is `uid=an,ou=people`.
 
-### Kịch bản A — thêm một số
+### Scenario A — Adding One Number
 
-1. Đọc tập số ban đầu, xác nhận có `1111` và `2222`.
-2. Gọi `addPhone(dn, "+84 28 3333")`.
-3. Lookup entry mới và đọc **tất cả** giá trị `telephoneNumber`.
-4. Xác nhận có đủ ba số, không bị mất `1111` và `2222`.
-5. Dọn riêng số `3333` do test tạo nếu cần.
+1. Read the initial phone numbers and confirm `1111` and `2222` are present.
+2. Call `addPhone(dn, "+84 28 3333")`.
+3. Look up the entry again and read **all** `telephoneNumber` values.
+4. Confirm all three numbers are present and neither `1111` nor `2222` was lost.
+5. Clean up the test-created `3333` number if needed.
 
-### Kịch bản B — xóa riêng một số
+### Scenario B — Removing One Specific Number
 
-1. Chuẩn bị entry có `1111`, `2222` và `3333` trong lab.
-2. Gọi `removePhone(dn, "+84 28 1111")`.
-3. Lookup lại, xác nhận `1111` vắng nhưng `2222`, `3333` vẫn có.
-4. Khôi phục dữ liệu ban đầu theo quy trình cleanup đã được thiết kế.
+1. Prepare an entry with `1111`, `2222`, and `3333` in the lab directory.
+2. Call `removePhone(dn, "+84 28 1111")`.
+3. Look up again and confirm `1111` is absent while `2222` and `3333` remain.
+4. Restore initial data following the designed cleanup procedure.
 
-### Kịch bản C — đánh giá rủi ro replace
+### Scenario C — Evaluating Replace Risk
 
-1. Tạo bản sao entry thử nghiệm với tập số `{1111, 2222}`.
-2. Gửi `REPLACE_ATTRIBUTE` chỉ chứa `3333`.
-3. Đọc lại và quan sát các số cũ bị thay.
-4. So sánh với kết quả ADD ở kịch bản A và giải thích vì sao replace không dùng để “thêm một số”.
+1. Create a copy of the test entry with numbers `{1111, 2222}`.
+2. Send `REPLACE_ATTRIBUTE` containing only `3333`.
+3. Read back and observe that the old numbers were replaced.
+4. Compare with the ADD result in Scenario A and explain why replace must not be used to "add one number".
 
-### Kịch bản D — schema và quyền
+### Scenario D — Schema and Permissions
 
-Kiểm tra riêng:
+Test separately:
 
-| Tình huống | Điều muốn xác nhận |
+| Scenario | What to Confirm |
 | --- | --- |
-| Thêm lại giá trị có sẵn | Lỗi duplicate theo matching rule/server |
-| Xóa giá trị không tồn tại | Lỗi hoặc kết quả được xác định đúng |
-| Service bind chỉ có quyền đọc | Modify bị từ chối |
-| Xóa member cuối cùng của groupOfNames | Server áp dụng ràng buộc MUST |
-| Thao tác với DN ngoài OU cho phép | Service và ACL từ chối |
-| Hai tiến trình cùng thêm giá trị khác nhau | Không mất cập nhật do replace snapshot |
-| Lỗi timeout giữa request và response | Service không retry không kiểm soát |
+| Re-adding an existing value | Duplicate error per matching rule/server |
+| Removing a nonexistent value | Error or properly defined outcome |
+| Service bind with read-only permission | Modify is rejected |
+| Removing the last member of groupOfNames | Server enforces the MUST constraint |
+| Operating on a DN outside allowed OU | Rejected by service and ACLs |
+| Two processes concurrently adding different values | No lost updates caused by snapshot replace |
+| Timeout error between request and response | Service does not retry blindly |
 
-**Kiểm thử bằng mock không thay thế integration test.** Mock có thể xác minh tạo đúng `ModificationItem`, nhưng chỉ server mới xác nhận schema, ACL, matching rule và kết quả thực tế.
+**Mock tests do not replace integration tests.** Mocks verify constructing the right `ModificationItem`, while only the server validates schema, ACLs, matching rules, and actual results.
 
-## 16. Bài thực hành: thêm, xóa và thay toàn bộ tập giá trị
+## 16. Practice Exercise: Adding, Removing, and Replacing the Entire Value Set
 
-Giả sử nhân viên An có:
+Suppose employee An has:
 
 ~~~text
 telephoneNumber = { "+84 28 1111", "+84 28 2222" }
 ~~~
 
-Và nhóm developers có:
+And the developers group has:
 
 ~~~text
 member = {
@@ -761,49 +762,49 @@ member = {
 }
 ~~~
 
-Hãy trả lời:
+Answer the following:
 
-1. Muốn thêm `+84 28 3333` mà giữ hai số cũ, dùng mã JNDI operation nào?
-2. Muốn xóa riêng `+84 28 1111`, tạo `BasicAttribute` ra sao?
-3. Nếu gọi `REPLACE_ATTRIBUTE` với chỉ `+84 28 3333`, hai số ban đầu sẽ thế nào?
-4. Vì sao `new BasicAttribute("telephoneNumber")` kết hợp `REMOVE_ATTRIBUTE` nguy hiểm?
-5. Với `ContextSource.base=dc=example,dc=org`, DN để Modify nhóm developers và giá trị `member` đầy đủ của Chi khác nhau thế nào?
-6. Nếu hai request cùng thêm hai số khác nhau, tại sao ADD riêng theo giá trị thường tốt hơn read–modify–replace?
-7. Khi xóa thành viên cuối của `groupOfNames`, điều gì có thể xảy ra?
-8. Với `DirContextAdapter.addAttributeValue(...)`, có thể mặc định `getModificationItems()` luôn trả một `ADD_ATTRIBUTE` không?
-9. Sau timeout, lặp lại ADD nhận `20`, có thể khẳng định request ban đầu chưa chạy không?
-10. Unit test cần kiểm tra điều gì ngoài việc `modifyAttributes(...)` đã được gọi?
+1. To add `+84 28 3333` while keeping the two existing numbers, which JNDI operation code should you use?
+2. To remove only `+84 28 1111`, how should you create the `BasicAttribute`?
+3. If you call `REPLACE_ATTRIBUTE` with only `+84 28 3333`, what happens to the two original numbers?
+4. Why is `new BasicAttribute("telephoneNumber")` combined with `REMOVE_ATTRIBUTE` dangerous?
+5. With `ContextSource.base=dc=example,dc=org`, how do the DN used to modify the developers group and Chi's full `member` value differ?
+6. If two requests concurrently add two different numbers, why is a value-specific ADD usually better than read–modify–replace?
+7. When removing the last member of `groupOfNames`, what can happen?
+8. With `DirContextAdapter.addAttributeValue(...)`, can you assume `getModificationItems()` always returns one `ADD_ATTRIBUTE`?
+9. After a timeout, if retrying ADD receives `20`, can you conclude the original request did not execute?
+10. What should a unit test check besides verifying that `modifyAttributes(...)` was called?
 
-### Đáp án tham khảo
+### Reference Answers
 
-| Câu | Đáp án |
+| Question | Answer |
 | --- | --- |
-| 1 | `DirContext.ADD_ATTRIBUTE` với `BasicAttribute("telephoneNumber", "+84 28 3333")` |
-| 2 | `DirContext.REMOVE_ATTRIBUTE` với `BasicAttribute("telephoneNumber", "+84 28 1111")` |
-| 3 | Tập giá trị bị thay bằng tập mới, có thể chỉ còn `3333` |
-| 4 | REMOVE không chỉ rõ giá trị có thể xóa **toàn bộ attribute** |
-| 5 | Group DN tương đối: `cn=developers,ou=groups`; member value đầy đủ: `uid=chi,ou=people,dc=example,dc=org` |
-| 6 | ADD đúng một giá trị không cần gửi lại snapshot cũ nên tránh ghi đè giá trị khác |
-| 7 | Có thể bị từ chối do `member` là MUST trong `groupOfNames` |
-| 8 | Không. Cần kiểm tra diff thực tế, nhất là khi adapter làm việc trên snapshot cũ |
-| 9 | Không. ADD ban đầu có thể đã thành công, response bị mất; hoặc giá trị được thêm bởi tác nhân khác |
-| 10 | Operation phải là ADD/REMOVE, attribute name đúng, REMOVE chứa giá trị cụ thể, không phải REPLACE hoặc REMOVE rỗng |
+| 1 | `DirContext.ADD_ATTRIBUTE` with `BasicAttribute("telephoneNumber", "+84 28 3333")` |
+| 2 | `DirContext.REMOVE_ATTRIBUTE` with `BasicAttribute("telephoneNumber", "+84 28 1111")` |
+| 3 | The value set is replaced by the new set, leaving only `3333` |
+| 4 | REMOVE without a specified value can delete **the entire attribute** |
+| 5 | Relative group DN: `cn=developers,ou=groups`; full member value: `uid=chi,ou=people,dc=example,dc=org` |
+| 6 | Adding one exact value does not resend a stale snapshot, avoiding overwriting other values |
+| 7 | It may be rejected because `member` is MUST in `groupOfNames` |
+| 8 | No. You must inspect the actual diff, especially when the adapter works on a stale snapshot |
+| 9 | No. The original ADD may have succeeded with its response lost, or another actor may have added the value |
+| 10 | Operation must be ADD/REMOVE, attribute name correct, REMOVE includes a specific value, not REPLACE or an empty REMOVE |
 
-### Bài tập code
+### Coding Exercise
 
-Hoàn thiện hai dòng tạo modification sau mà **không dùng REPLACE**:
+Complete the two modification items below **without using REPLACE**:
 
 ~~~java
-// Thêm chính xác một số điện thoại:
+// Add exactly one phone number:
 ModificationItem add = new ModificationItem(
         /* operation */, /* Attribute */);
 
-// Xóa chính xác một số điện thoại:
+// Remove exactly one phone number:
 ModificationItem remove = new ModificationItem(
         /* operation */, /* Attribute */);
 ~~~
 
-Đáp án:
+Solution:
 
 ~~~java
 ModificationItem add = new ModificationItem(
@@ -815,34 +816,34 @@ ModificationItem remove = new ModificationItem(
         new BasicAttribute("telephoneNumber", oldPhone));
 ~~~
 
-Sau đó gọi `ldapTemplate.modifyAttributes(dn, new ModificationItem[]{add})` hoặc dùng `remove` trong một **request riêng** theo ý định. Chỉ gộp chúng trong một request khi nghiệp vụ muốn cả hai thay đổi cùng nhau trên **một entry** và đã kiểm tra trạng thái/schema phù hợp.
+Then call `ldapTemplate.modifyAttributes(dn, new ModificationItem[]{add})` or use `remove` in a **separate request** as intended. Only combine them in a single request when business logic requires both changes together on **one entry** and the state/schema have been verified.
 
-## 17. Checklist trước khi đưa vào sản phẩm
+## 17. Pre-Production Checklist
 
-- [ ] Xác định rõ thao tác **thêm một giá trị**, **xóa một giá trị** hay **thay toàn bộ tập**.
-- [ ] Khi cần giữ giá trị khác, ưu tiên `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` chứa giá trị cụ thể.
-- [ ] Không gửi `REMOVE_ATTRIBUTE` với `BasicAttribute` rỗng nếu chỉ muốn xóa một phần tử.
-- [ ] Không dùng `setAttributeValues(...)` hoặc `REPLACE_ATTRIBUTE` từ snapshot cũ khi nghiệp vụ không quản lý toàn bộ tập.
-- [ ] Nếu dùng `DirContextAdapter`, kiểm tra `getModificationItems()` và tác động thực tế trước khi ghi.
-- [ ] Kiểm tra `SINGLE-VALUE`, `MUST`, syntax và matching rule của attribute theo schema.
-- [ ] Hiểu quy tắc nhóm: `member` thường được sửa trên entry nhóm; `memberOf` có thể là thuộc tính dẫn xuất.
-- [ ] Xây DN đích bằng `LdapNameBuilder`, hiểu sự khác biệt giữa DN tương đối và DN đầy đủ trong giá trị `member`.
-- [ ] Kiểm tra quyền người gọi, ACL của tài khoản dịch vụ, LDAPS/StartTLS và quản lý secret an toàn.
-- [ ] Xử lý duplicate, missing value, schema violation, timeout và kết quả ghi chưa chắc chắn riêng biệt.
-- [ ] Unit test chính xác `ModificationItem`; integration test xác nhận giá trị không liên quan được bảo toàn.
-- [ ] Có cơ chế kiểm soát đồng thời nếu ứng dụng cần thay toàn bộ tập giá trị theo snapshot.
+- [ ] Clearly distinguish between **adding one value**, **removing one value**, or **replacing the entire set**.
+- [ ] When preserving other values, prefer `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` with specific values.
+- [ ] Never send `REMOVE_ATTRIBUTE` with an empty `BasicAttribute` when you only want to delete one element.
+- [ ] Do not use `setAttributeValues(...)` or `REPLACE_ATTRIBUTE` from a stale snapshot when business logic does not own the entire set.
+- [ ] If using `DirContextAdapter`, inspect `getModificationItems()` and the actual impact before writing.
+- [ ] Verify `SINGLE-VALUE`, `MUST`, syntax, and matching rules of the attribute per schema.
+- [ ] Understand group rules: `member` is normally modified on the group entry; `memberOf` may be a derived attribute.
+- [ ] Build target DNs with `LdapNameBuilder`, understanding the difference between relative DNs and full DNs inside `member` values.
+- [ ] Check caller permissions, service account ACLs, LDAPS/StartTLS, and secure secret handling.
+- [ ] Handle duplicates, missing values, schema violations, timeouts, and indeterminate write outcomes separately.
+- [ ] Unit test exact `ModificationItem` details; integration test that unrelated values are preserved.
+- [ ] Implement concurrency control if the application must replace the entire value set from a snapshot.
 
-## 18. Những điểm cần nhớ
+## 18. Key Takeaways
 
-- **LDAP attribute đa trị là một tập giá trị**, không phải một String đơn. Đọc một phần tử rồi ghi lại bằng REPLACE có thể làm mất dữ liệu.
-- **`ADD_ATTRIBUTE` với một giá trị** bổ sung giá trị đó; **`REMOVE_ATTRIBUTE` với một giá trị** loại riêng giá trị đó. **`REPLACE_ATTRIBUTE`** thay tập giá trị, phải được dùng có chủ đích.
-- **REMOVE với tập giá trị rỗng** có thể xóa **cả thuộc tính** — đây là cạm bẫy quan trọng nhất khi chỉ muốn loại một phần tử.
-- `LdapTemplate.modifyAttributes(Name, ModificationItem[])` cho phép biểu diễn chính xác thay đổi cấp giá trị. `DirContextAdapter` thuận tiện cho sửa cục bộ nhưng cần xem `getModificationItems()`, nhất là khi quan tâm tới đồng thời.
-- **Schema và ACL quyết định tính hợp lệ**. Ví dụ `groupOfNames` yêu cầu `member`; không phải nhóm nào cũng cho phép rỗng.
-- **Một Modify request có thể nguyên tử trên một entry**, nhưng không cung cấp transaction xuyên nhiều request hoặc tránh mọi race condition.
-- Dùng **LDAP server lab** để xác nhận hành vi thực tế, kết nối TLS đã xác minh chứng chỉ và tài khoản quyền tối thiểu. Không thử sửa nhóm hoặc danh bạ production chỉ để kiểm tra code.
+- **A multi-valued LDAP attribute is a set of values**, not a single String. Reading one element and writing back with REPLACE can lose data.
+- **`ADD_ATTRIBUTE` with one value** appends that value; **`REMOVE_ATTRIBUTE` with one value** removes only that value. **`REPLACE_ATTRIBUTE`** replaces the value set and must be used intentionally.
+- **REMOVE with an empty value set** can delete **the entire attribute** — this is the biggest pitfall when trying to remove just one element.
+- `LdapTemplate.modifyAttributes(Name, ModificationItem[])` expresses value-level changes accurately. `DirContextAdapter` is convenient for local edits, but inspect `getModificationItems()`, especially when concurrency matters.
+- **Schema and ACLs determine validity**. For instance, `groupOfNames` requires `member`; not every group allows an empty member list.
+- **A single Modify request can be atomic on one entry**, but does not provide cross-request transactions or prevent all race conditions.
+- Use a **lab LDAP server** to verify real behavior, TLS connections with verified certificates, and least-privilege accounts. Never modify production groups or directories just to test code.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/)
 - [Java SE 17 — JNDI ModificationItem](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/ModificationItem.html)

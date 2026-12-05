@@ -1,12 +1,12 @@
-# Khai báo LdapRepository cho lớp thực thể ODM
+# Declaring LdapRepository for an ODM Entity Class
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java truy cập dịch vụ thư mục LDAP qua Spring Data LDAP, ánh xạ các entry có DN (*Distinguished Name*), `objectClass` và schema sang đối tượng Java. Nếu đã có một lớp thực thể ODM (*Object-Directory Mapping*) biểu diễn entry, ta có thể khai báo **`LdapRepository<T>`** để dùng các thao tác đọc, lưu, xóa và truy vấn theo kiểu Spring Data repository mà không phải viết lại toàn bộ lời gọi `LdapTemplate`.
+In **SPRING_DATA_LDAP**, a Java application accesses an LDAP directory service through Spring Data LDAP, mapping entries with a DN (*Distinguished Name*), `objectClass`, and schema to Java objects. Once you have an ODM (*Object-Directory Mapping*) entity class representing an entry, you can declare an **`LdapRepository<T>`** to use Spring Data repository-style read, save, delete, and query operations without rewriting every `LdapTemplate` call.
 
-Bài học này tập trung vào câu hỏi: **cần khai báo entity và repository như thế nào để Spring Data LDAP tự tạo một bean repository hoạt động đúng với directory?** Bạn sẽ nắm được các annotation ODM bắt buộc, generic type của `LdapRepository`, cách cấu hình quét repository, ví dụ sử dụng thực tế, giới hạn của LDAP và cách kiểm thử.
+This lesson focuses on the question: **how should an entity and repository be declared so Spring Data LDAP automatically creates a repository bean that works properly with the directory?** You will learn the required ODM annotations, the generic type of `LdapRepository`, how to configure repository scanning, practical usage examples, LDAP limitations, and how to test.
 
-## 1. Vì sao dùng repository với LDAP?
+## 1. Why Use a Repository with LDAP?
 
-Giả sử directory đang chứa:
+Suppose the directory contains:
 
 ```text
 dc=example,dc=org
@@ -15,7 +15,7 @@ dc=example,dc=org
     └── uid=binh
 ```
 
-Một entry minh họa:
+An illustrative entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -29,7 +29,7 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Với `LdapTemplate`, mỗi use case có thể phải viết cách xây dựng `LdapQuery`, chọn base DN, gọi `search`/`find`, và tổ chức các phương thức CRUD. Với repository, ta mô tả **entity ODM** một lần rồi khai báo một **interface**. Spring Data tạo implementation tại thời điểm khởi tạo ứng dụng:
+With `LdapTemplate`, each use case might require writing code to build an `LdapQuery`, choose a base DN, call `search`/`find`, and organize CRUD methods. With a repository, you describe the **ODM entity** once and then declare an **interface**. Spring Data generates the implementation at application startup:
 
 ```text
              PersonService
@@ -37,7 +37,7 @@ Với `LdapTemplate`, mỗi use case có thể phải viết cách xây dựng `
                   v
     PersonRepository extends LdapRepository<PersonEntry>
                   |
-        Spring Data tạo repository proxy
+        Spring Data creates repository proxy
                   |
                   v
            LdapTemplate / ODM
@@ -49,44 +49,44 @@ Với `LdapTemplate`, mỗi use case có thể phải viết cách xây dựng `
            LDAP directory
 ```
 
-Repository hữu ích khi nghiệp vụ làm việc với **thực thể Java gắn với entry LDAP**, cần `findById`, `findAll`, `save`, `deleteById` hoặc các finder đơn giản. Khi cần truy vấn phức tạp, tùy chỉnh search controls, paging kiểu LDAP đặc thù hoặc ánh xạ DTO không phải entity, bạn vẫn có thể phối hợp với `LdapTemplate`.
+A repository is useful when business logic works with **Java entities bound to LDAP entries**, needing `findById`, `findAll`, `save`, `deleteById`, or simple finders. When you need complex queries, custom search controls, LDAP-specific paging, or mapping to non-entity DTOs, you can still combine it with `LdapTemplate`.
 
-## 2. Điều kiện để khai báo một LdapRepository
+## 2. Requirements for Declaring an LdapRepository
 
-Spring Data LDAP có các ràng buộc khác một số module Spring Data quen thuộc:
+Spring Data LDAP has constraints that differ from some familiar Spring Data modules:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 |---|---|
-| Interface repository | `org.springframework.data.ldap.repository.LdapRepository<T>` |
-| Generic type | **Một kiểu** `T` là entity ODM, ví dụ `LdapRepository<PersonEntry>` |
-| Kiểu ID | Mặc định là **`javax.naming.Name`**, đại diện cho DN |
-| Annotation entity bắt buộc | `@Entry` trên lớp; `@Id` trên trường DN |
-| Package annotation ODM | `org.springframework.ldap.odm.annotations` |
-| Kết nối | Một `ContextSource` và `LdapTemplate` được Spring cấu hình |
-| Kích hoạt repository | Spring Boot tự quét theo package cấu hình, hoặc khai báo `@EnableLdapRepositories` |
+| Repository interface | `org.springframework.data.ldap.repository.LdapRepository<T>` |
+| Generic type | **One type** `T` representing the ODM entity, e.g., `LdapRepository<PersonEntry>` |
+| ID type | Defaults to **`javax.naming.Name`**, representing the DN |
+| Required entity annotations | `@Entry` on the class; `@Id` on the DN field |
+| ODM annotation package | `org.springframework.ldap.odm.annotations` |
+| Connection | A `ContextSource` and `LdapTemplate` configured by Spring |
+| Repository activation | Spring Boot auto-scans by configuration package, or declare `@EnableLdapRepositories` |
 
-**Đúng:**
+**Correct:**
 
 ```java
 public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-**Sai kiểu generic với API `LdapRepository`:**
+**Wrong generic type for the `LdapRepository` API:**
 
 ```java
-// Không biên dịch: LdapRepository chỉ khai báo một tham số kiểu.
+// Does not compile: LdapRepository declares only one type parameter.
 // public interface PersonRepository
 //         extends LdapRepository<PersonEntry, Long> { }
 ```
 
-Một số tài liệu Spring Data tổng quát dùng `CrudRepository<Entity, Long>` làm ví dụ cho cơ sở dữ liệu khác. Trong LDAP, DN chính là identifier của ODM entity, nên không dùng `Long` hoặc `String` thay cho `Name` chỉ vì chương trình đang có một trường `uid`.
+Some general Spring Data documentation uses `CrudRepository<Entity, Long>` as an example for other databases. In LDAP, the DN itself is the identifier of the ODM entity, so do not use `Long` or `String` instead of `Name` simply because the program has a `uid` field.
 
-**Dễ nhầm:** `@Id` dùng ở đây là `org.springframework.ldap.odm.annotations.Id`, **không phải** `org.springframework.data.annotation.Id` hay `jakarta.persistence.Id`. Đánh dấu sai annotation có thể khiến Spring LDAP không nhận diện DN của entity.
+**Common mistake:** `@Id` used here is `org.springframework.ldap.odm.annotations.Id`, **not** `org.springframework.data.annotation.Id` or `jakarta.persistence.Id`. Marking with the wrong annotation can prevent Spring LDAP from recognizing the entity's DN.
 
-## 3. Khai báo entity ODM tương ứng với entry
+## 3. Declaring the ODM Entity Corresponding to the Entry
 
-Với cấu trúc thư mục ví dụ, đặt base DN của kết nối là `dc=example,dc=org` và dùng `ou=people` làm base của loại entity. Để ánh xạ `inetOrgPerson`, entity khai báo đầy đủ các `objectClass` mà ví dụ dự kiến quản lý:
+With the example directory structure, set the connection base DN to `dc=example,dc=org` and use `ou=people` as the entity type's base. To map `inetOrgPerson`, the entity declares all the `objectClass` values the example expects to manage:
 
 **`PersonEntry.java`**
 
@@ -169,19 +169,19 @@ public class PersonEntry {
 }
 ```
 
-Ý nghĩa các annotation:
+Meaning of the annotations:
 
-- **`@Entry`** xác định loại entry bằng `objectClasses` và nhánh dự kiến của entity bằng `base`. Các `objectClass` phải phù hợp schema trên server; khi tạo entry, Spring LDAP dùng các objectClass đã khai báo. Ví dụ dùng `inetOrgPerson`, nên bao gồm các lớp `top`, `person` và `organizationalPerson` theo mô hình schema thông dụng.
-- **`@Id`** đánh dấu DN, kiểu `Name`. Giá trị có thể là `uid=lan,ou=people` tương đối với `ContextSource.base = dc=example,dc=org`. Không tự gắn thêm hậu tố `dc=example,dc=org` khi thao tác qua context đã có base này.
-- **`@Attribute(name = "...")`** ánh xạ trường Java sang thuộc tính LDAP tương ứng. `fullName` không trùng tên thuộc tính LDAP `cn`, vì vậy cần chỉ rõ. Những trường có tên trùng thuộc tính LDAP cũng có thể được ánh xạ theo quy ước mặc định.
-- **`@DnAttribute(value = "uid", index = 0)`** ánh xạ thành phần `uid` của DN vào trường `uid`. Chỉ số `index` cho phép ODM tính DN khi tạo entity mới; với `@Entry.base = ou=people`, DN tương đối có dạng `uid=<giá trị>,ou=people`. `@DnAttribute` dùng cho trường `String`.
-- **Constructor không tham số** và getter/setter giúp lớp dễ được ánh xạ, dùng trong service và kiểm thử.
+- **`@Entry`** identifies the entry type via `objectClasses` and the expected branch of the entity via `base`. The `objectClass` values must match the server's schema; when creating entries, Spring LDAP uses the declared objectClasses. The example uses `inetOrgPerson`, so it includes `top`, `person`, and `organizationalPerson` per standard schema conventions.
+- **`@Id`** marks the DN, of type `Name`. Its value can be `uid=lan,ou=people` relative to `ContextSource.base = dc=example,dc=org`. Do not manually append the `dc=example,dc=org` suffix when operating through a context already configured with this base.
+- **`@Attribute(name = "...")`** maps a Java field to the corresponding LDAP attribute. `fullName` does not match the LDAP attribute name `cn`, so it must be specified explicitly. Fields whose names match the LDAP attribute name can also be mapped by default convention.
+- **`@DnAttribute(value = "uid", index = 0)`** maps the `uid` component of the DN to the `uid` field. The `index` enables ODM to compute the DN when creating a new entity; with `@Entry.base = ou=people`, the relative DN has the form `uid=<value>,ou=people`. `@DnAttribute` is used for `String` fields.
+- **A no-arg constructor** and getters/setters make the class easy to map and use in services and tests.
 
-Trong schema `person`, `cn` và `sn` là các thuộc tính bắt buộc. `mail` thường tùy chọn và trong nhiều directory có thể đa trị; ví dụ này dùng `String` để phục vụ bài học khai báo repository. Nếu ứng dụng cần nhiều email, hãy chọn kiểu collection và quy tắc ánh xạ phù hợp. Không mặc định mọi directory đều dùng cùng schema hoặc mức độ bắt buộc của `uid`.
+In the `person` schema, `cn` and `sn` are required attributes. `mail` is usually optional and in many directories can be multi-valued; this example uses `String` for the purpose of demonstrating repository declaration. If the application needs multiple emails, choose an appropriate collection type and mapping rules. Do not assume every directory uses the same schema or whether `uid` is mandatory.
 
-**Phân biệt DN và ID nghiệp vụ:** `uid` là giá trị thuộc tính LDAP, còn `dn` là danh tính của entry trong cây. `uid` có thể trùng ở hai container khác nhau; DN cũng có thể thay đổi khi rename/move. Nếu cần khóa bất biến xuyên hệ thống, hãy nghiên cứu thuộc tính chuyên biệt của server (ví dụ `entryUUID`) thay vì mặc định dùng `uid`.
+**Distinguishing DN and business ID:** `uid` is an LDAP attribute value, whereas `dn` is the identity of the entry in the tree. `uid` can exist in two different containers; a DN can also change on rename/move. If you need an immutable cross-system key, look into server-specific attributes (such as `entryUUID`) rather than assuming `uid`.
 
-## 4. Khai báo interface LdapRepository
+## 4. Declaring the LdapRepository Interface
 
 **`PersonRepository.java`**
 
@@ -200,28 +200,28 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Không cần tự viết `PersonRepositoryImpl`. Khi repository scanning hoạt động, Spring Data sẽ sinh proxy và cung cấp các phương thức có sẵn. Tên các finder `findByUid`/`findBySurname` tham chiếu **thuộc tính Java của entity**; mapper biết `surname` được ánh xạ thành thuộc tính LDAP `sn` nhờ `@Attribute(name = "sn")`.
+There is no need to write `PersonRepositoryImpl` manually. When repository scanning is active, Spring Data generates a proxy and provides the built-in methods. The finder names `findByUid`/`findBySurname` reference **the entity's Java properties**; the mapper knows `surname` maps to the LDAP attribute `sn` thanks to `@Attribute(name = "sn")`.
 
-Những phương thức đáng chú ý:
+Notable methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `findById(Name dn)` | Đọc một entry theo DN, kết quả `Optional<PersonEntry>` |
-| `existsById(Name dn)` | Kiểm tra entry có tồn tại ở DN |
-| `findAll()` | Lấy các entity phù hợp phạm vi repository; cần cẩn thận khi nhánh lớn |
-| `save(PersonEntry entity)` | Lưu entity mới hoặc cập nhật theo cơ chế repository/ODM |
-| `deleteById(Name dn)` | Xóa entry theo DN; cần quyền directory tương ứng |
-| `findAll(LdapQuery q)` | Tìm các entity theo `LdapQuery` |
-| `findOne(LdapQuery q)` | Tìm một entity theo `LdapQuery`; lỗi nếu có nhiều entry phù hợp |
-| `findByUid(String uid)` | Finder khai báo theo tên method, có thể trả nhiều entry |
+| `findById(Name dn)` | Reads a single entry by DN, returning `Optional<PersonEntry>` |
+| `existsById(Name dn)` | Checks whether an entry exists at the DN |
+| `findAll()` | Retrieves entities matching the repository scope; use caution on large branches |
+| `save(PersonEntry entity)` | Saves a new entity or updates via the repository/ODM mechanism |
+| `deleteById(Name dn)` | Deletes an entry by DN; requires corresponding directory permissions |
+| `findAll(LdapQuery q)` | Finds entities matching an `LdapQuery` |
+| `findOne(LdapQuery q)` | Finds a single entity matching an `LdapQuery`; fails if multiple entries match |
+| `findByUid(String uid)` | Derived finder by method name; can return multiple entries |
 
-Các phương thức LDAP riêng như `findAll(LdapQuery)` và `findOne(LdapQuery)` là lý do nên kế thừa `LdapRepository` thay vì chỉ dùng `CrudRepository`. `LdapRepository<T>` mở rộng khả năng CRUD kiểu Spring Data nhưng **không cung cấp phân trang và sắp xếp repository theo cách của Spring Data JPA**.
+LDAP-specific methods like `findAll(LdapQuery)` and `findOne(LdapQuery)` are why you should extend `LdapRepository` instead of only `CrudRepository`. `LdapRepository<T>` extends Spring Data CRUD capabilities, but **does not provide repository paging and sorting the way Spring Data JPA does**.
 
-Nếu chỉ có một entry phù hợp trong phạm vi tìm kiếm, bạn có thể chọn phương thức trả về `Optional<T>`; tuy nhiên phải bảo đảm điều kiện thực sự là duy nhất và có cách xử lý nếu directory chứa nhiều entry trùng `uid`. Với tìm kiếm không đảm bảo duy nhất, `List<PersonEntry>` làm rõ hợp đồng hơn.
+If only a single entry matches within the search scope, you can choose a method returning `Optional<T>`; however, you must ensure the condition is truly unique and handle cases where the directory contains multiple entries with duplicate `uid`. When uniqueness is not guaranteed, `List<PersonEntry>` makes the contract clearer.
 
-## 5. Bật repository scanning và cấu hình kết nối
+## 5. Enabling Repository Scanning and Configuring the Connection
 
-Với Spring Boot, phụ thuộc thường dùng là `org.springframework.boot:spring-boot-starter-data-ldap`. Ví dụ Maven, phiên bản do Spring Boot BOM quản lý:
+With Spring Boot, the commonly used dependency is `org.springframework.boot:spring-boot-starter-data-ldap`. Maven example, with version managed by the Spring Boot BOM:
 
 ```xml
 <dependency>
@@ -230,7 +230,7 @@ Với Spring Boot, phụ thuộc thường dùng là `org.springframework.boot:s
 </dependency>
 ```
 
-Khai báo thông tin kết nối trong `application.yml`:
+Declare connection details in `application.yml`:
 
 ```yaml
 spring:
@@ -241,9 +241,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Ứng dụng thực tế cần tài khoản bind có quyền phù hợp; nếu dùng các thao tác `save`/`delete`, tài khoản cần quyền ghi trong vùng được phép. `LDAP_BIND_PASSWORD` nên được cấp qua biến môi trường hoặc secret manager, không commit giá trị thật vào repo. Kết nối LDAPS hoặc StartTLS phải xác thực chứng chỉ và hostname của server.
+A real application needs a bind account with appropriate permissions; if using `save`/`delete` operations, the account needs write permissions in the allowed subtree. `LDAP_BIND_PASSWORD` should be supplied via environment variables or a secret manager; do not commit real values to the repository. LDAPS or StartTLS connections must validate the server certificate and hostname.
 
-Spring Boot thường tự quét repository và entity nằm trong các package bên dưới package của lớp ứng dụng. Khi cần chỉ định rõ package hoặc khi cấu hình Spring không dùng Boot auto-configuration, khai báo:
+Spring Boot normally auto-scans repositories and entities in packages beneath the main application class's package. When you need to specify packages explicitly or when configuring Spring without Boot auto-configuration, declare:
 
 **`LdapRepositoryConfiguration.java`**
 
@@ -260,13 +260,13 @@ public class LdapRepositoryConfiguration {
 }
 ```
 
-`@EnableLdapRepositories` chỉ định package để quét interface repository, **không tự mở kết nối LDAP**. Trong ví dụ Spring Boot, `LdapContextSource` và `LdapTemplate` được auto-configure từ `spring.ldap.*`. Nếu dùng Spring Framework thuần, bạn phải cung cấp bean `ContextSource`/`LdapTemplate` và cấu hình phù hợp.
+`@EnableLdapRepositories` specifies packages to scan for repository interfaces; it **does not open an LDAP connection itself**. In the Spring Boot example, `LdapContextSource` and `LdapTemplate` are auto-configured from `spring.ldap.*`. If using plain Spring Framework, you must provide `ContextSource`/`LdapTemplate` beans and appropriate configuration.
 
-Nếu ứng dụng có nhiều `LdapTemplate`, cần thiết lập chính xác template được repository sử dụng và định tuyến theo nguồn LDAP; tránh để repository đọc nhầm directory. Tùy phiên bản và phương thức cấu hình, hạ tầng repository mặc định tìm bean tên `ldapTemplate`.
+If the application has multiple `LdapTemplate` beans, you must configure the exact template used by each repository and route by LDAP source; avoid having a repository read from the wrong directory. Depending on the version and configuration method, the repository infrastructure looks for a bean named `ldapTemplate` by default.
 
-## 6. Gọi repository từ service
+## 6. Calling the Repository from a Service
 
-Một service chỉ cần inject interface:
+A service only needs to inject the interface:
 
 **`PersonService.java`**
 
@@ -293,7 +293,7 @@ public class PersonService {
 
     public Optional<PersonEntry> findByUidDn(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be empty");
         }
 
         Name relativeDn = LdapNameBuilder.newInstance("ou=people")
@@ -305,33 +305,33 @@ public class PersonService {
 
     public List<PersonEntry> findBySurname(String surname) {
         if (surname == null || surname.isBlank()) {
-            throw new IllegalArgumentException("surname không được rỗng");
+            throw new IllegalArgumentException("surname must not be empty");
         }
         return people.findBySurname(surname);
     }
 }
 ```
 
-Với `spring.ldap.base = dc=example,dc=org`, `findById` nhận DN **tương đối với base** của context: `uid=lan,ou=people`. `LdapNameBuilder` escape giá trị RDN, ví dụ dấu phẩy hoặc dấu cộng xuất hiện trong `uid`. Nếu truyền DN đầy đủ `uid=lan,ou=people,dc=example,dc=org` như một tên tương đối trong context đã có base, ứng dụng có thể ghép lặp hậu tố và tìm sai entry.
+With `spring.ldap.base = dc=example,dc=org`, `findById` accepts a DN **relative to the context base**: `uid=lan,ou=people`. `LdapNameBuilder` escapes RDN values, such as commas or plus signs appearing in `uid`. If you pass the full DN `uid=lan,ou=people,dc=example,dc=org` as a relative name in a context that already has a base, the application may append the suffix twice and look up the wrong entry.
 
-Lưu ý sự khác biệt:
+Note the differences:
 
-- `findById(relativeDn)` dùng **địa chỉ DN xác định**; không phải finder theo trường `uid`.
-- `findByUid(uid)` là **truy vấn trên thuộc tính** `uid`, không cần biết trước container chính xác của entry trong phạm vi repository.
-- `findBySurname(surname)` chuyển điều kiện trên trường Java `surname` thành filter trên thuộc tính LDAP `sn` theo mapping.
+- `findById(relativeDn)` uses a **specific DN address**; it is not a finder by the `uid` field.
+- `findByUid(uid)` is a **query on the `uid` attribute**, without needing to know the exact container of the entry beforehand within the repository scope.
+- `findBySurname(surname)` translates the condition on Java field `surname` into a filter on LDAP attribute `sn` according to the mapping.
 
-Không tự ghép chuỗi LDAP filter như `"(uid=" + uid + ")"` từ dữ liệu người dùng. Finder theo tên method và `LdapQueryBuilder` thực hiện việc xây dựng filter/escape giá trị; khi viết `@Query` thủ công phải dùng binding tham số hợp lệ và lưu ý cách escape cho biểu thức đặc biệt.
+Do not manually concatenate LDAP filter strings like `"(uid=" + uid + ")"` from user input. Method-name finders and `LdapQueryBuilder` handle filter construction and value escaping; when writing `@Query` manually, use valid parameter binding and pay attention to escaping for special expressions.
 
-## 7. Truy vấn với LdapQuery mà không cần viết repository mới
+## 7. Querying with LdapQuery Without Writing a New Repository Method
 
-Ngoài finder theo tên, `LdapRepository` còn hỗ trợ trực tiếp `LdapQuery`:
+Beyond method-name finders, `LdapRepository` also directly supports `LdapQuery`:
 
 ```java
 import java.util.List;
 import org.springframework.ldap.query.LdapQuery;
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
-// Ví dụ nằm trong một service đã inject PersonRepository people.
+// Example inside a service that has PersonRepository people injected.
 LdapQuery ldapQuery = query()
         .base("ou=people")
         .attributes("uid", "cn", "sn", "mail")
@@ -341,17 +341,17 @@ LdapQuery ldapQuery = query()
 List<PersonEntry> matches = people.findAll(ldapQuery);
 ```
 
-Trong truy vấn, `base("ou=people")` là base tìm kiếm tương đối với `ContextSource.base`. Nếu ứng dụng cấu hình `dc=example,dc=org`, vùng thực tế được tìm là `ou=people,dc=example,dc=org`. Phần `attributes(...)` phải chứa các thuộc tính entity cần ánh xạ; nếu không trả `sn`, `cn` hoặc `mail` thì object có thể thiếu dữ liệu mong muốn.
+In the query, `base("ou=people")` is the search base relative to `ContextSource.base`. If the application configures `dc=example,dc=org`, the actual search scope is `ou=people,dc=example,dc=org`. The `attributes(...)` clause must include the entity attributes that need to be mapped; omitting `sn`, `cn`, or `mail` may leave the resulting object missing expected data.
 
-`LdapQueryBuilder.where(...).is(...)` là một cách xây filter LDAP an toàn với giá trị đầu vào. Để điều chỉnh phạm vi, sử dụng `searchScope(...)` khi tạo truy vấn; để tránh trả quá nhiều dữ liệu có thể đặt `countLimit(...)`/`timeLimit(...)`. Đặt các tùy chọn xây dựng truy vấn **trước** `where(...)`.
+`LdapQueryBuilder.where(...).is(...)` is a safe way to build LDAP filters with input values. To adjust search scope, use `searchScope(...)` when building the query; to avoid returning too much data, you can set `countLimit(...)`/`timeLimit(...)`. Place query builder options **before** `where(...)`.
 
-**Cần thận trọng:** LDAP có thể có giới hạn kích thước kết quả phía server và không bảo đảm sắp xếp thứ tự. `findAll()` hoặc `findAll(query)` trên nhánh nhiều người dùng không phải mặc nhiên là giải pháp phân trang. Nếu cần cơ chế paging thực sự, hãy nghiên cứu LDAP paged-results control và hành vi directory qua `LdapTemplate`/JNDI.
+**Be careful:** LDAP may have server-side result size limits and does not guarantee sort order. `findAll()` or `findAll(query)` on a branch with many users is not by default a pagination solution. If true paging is needed, look into LDAP paged-results controls and directory behavior via `LdapTemplate`/JNDI.
 
-## 8. Tạo/cập nhật entity và giới hạn của save
+## 8. Creating/Updating Entities and Limitations of save
 
-Sau khi khai báo ODM và repository đúng, có thể làm việc với entry thông qua `save`. Ở ví dụ `PersonEntry`, `uid` được đánh dấu `@DnAttribute(index = 0)` và `@Entry.base = ou=people`, cho phép ODM tính DN khi tạo entity mới trong vùng này.
+Once ODM and the repository are declared properly, entries can be handled via `save`. In the `PersonEntry` example, `uid` is annotated with `@DnAttribute(index = 0)` and `@Entry.base = ou=people`, allowing ODM to compute the DN when creating a new entity in this branch.
 
-Ví dụ dữ liệu đầu vào **đã được kiểm tra và cho phép**:
+Example with input data **already validated and permitted**:
 
 ```java
 PersonEntry person = new PersonEntry();
@@ -361,43 +361,43 @@ person.setSurname("Nguyen");
 person.setEmail("lan@example.org");
 
 PersonEntry saved = people.save(person);
-// Với base kết nối dc=example,dc=org, DN dự kiến của entity:
+// With connection base dc=example,dc=org, expected DN of the entity:
 // uid=lan,ou=people,dc=example,dc=org
 ```
 
-Khi `@Id` đã có `Name`, đó là DN mà ODM sẽ dùng cho thao tác tương ứng; khi `@Id` rỗng, ODM có thể tính DN từ `@DnAttribute(index = ...)` và `@Entry.base` nếu cấu hình đủ. Đừng trộn DN tuyệt đối với DN tương đối hoặc tùy tiện thay đổi `uid` (thuộc thành phần RDN) trong thao tác cập nhật.
+When `@Id` already holds a `Name`, that is the DN ODM will use for the operation; when `@Id` is null, ODM can compute the DN from `@DnAttribute(index = ...)` and `@Entry.base` if sufficiently configured. Do not mix absolute DNs with relative DNs or arbitrarily change `uid` (an RDN component) during an update operation.
 
-Lưu ý các điều kiện trước khi dùng `save`:
+Note the preconditions before using `save`:
 
-1. Entry cha như `ou=people` **phải tồn tại** và tài khoản bind phải có quyền tạo/sửa entry tại nhánh đó.
-2. Những thuộc tính schema yêu cầu như `cn`, `sn` phải có giá trị hợp lệ; objectClasses phải phù hợp với server.
-3. DN có thể đã tồn tại; tùy trạng thái entity và cơ chế repository, thao tác là tạo hoặc cập nhật. Không coi `save` là phép *upsert* an toàn trước xung đột đồng thời.
-4. Thay đổi trường tham gia DN có thể kéo theo rename/move; hãy thiết kế thao tác đổi DN riêng khi cần và kiểm tra quyền/khả năng server.
-5. LDAP không mặc nhiên hỗ trợ transaction ACID nhiều entry như một hệ quản trị cơ sở dữ liệu quan hệ. Không đặt kỳ vọng rằng nhiều lời gọi `save`/`delete` được rollback đồng loạt.
+1. The parent entry such as `ou=people` **must exist**, and the bind account must have permission to create/modify entries in that branch.
+2. Schema-required attributes such as `cn` and `sn` must have valid values; `objectClasses` must conform to the server.
+3. The DN may already exist; depending on entity state and repository mechanics, the operation either creates or updates. Do not treat `save` as an *upsert* that is safe against concurrent conflicts.
+4. Changing a field that participates in the DN can trigger a rename/move; design a dedicated DN-change operation when needed and check server permissions/capabilities.
+5. LDAP does not natively support multi-entry ACID transactions like a relational database management system. Do not expect multiple `save`/`delete` calls to roll back together.
 
-Nếu ứng dụng chỉ cần tìm kiếm người dùng hoặc đồng bộ danh tính dạng chỉ đọc, không cần cấp quyền ghi chỉ để sử dụng `LdapRepository`.
+If the application only needs to look up users or perform read-only identity synchronization, do not grant write permissions just to use `LdapRepository`.
 
-## 9. Lỗi khai báo thường gặp
+## 9. Common Declaration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Lỗi generic type khi `extends LdapRepository<PersonEntry, Long>` | `LdapRepository` chỉ nhận một kiểu entity | Dùng `LdapRepository<PersonEntry>` |
-| Lỗi tạo ODM entity / không nhận biết ID | Import sai `@Id` (Spring Data/JPA), DN dùng `String` | Import `org.springframework.ldap.odm.annotations.Id` và dùng `javax.naming.Name` |
-| Không inject được `PersonRepository` | Repository chưa được quét, thiếu starter hoặc thiếu bean LDAP | Kiểm tra package scanning, `@EnableLdapRepositories`, `ContextSource`/`LdapTemplate` |
-| Finder tìm không thấy dù entry tồn tại | Sai `@Entry.base`, context base, scope, tên thuộc tính hoặc filter | Đối chiếu base tương đối và DN đầy đủ trên directory |
-| Tạo entry bị schema violation | Thiếu `cn`/`sn`, sai `objectClass` hoặc thuộc tính không hợp lệ | So sánh entity với LDAP schema đang triển khai |
-| `save` báo entry exists/permission denied | DN trùng hoặc tài khoản không có quyền | Kiểm tra DN và ACL, tách rõ tạo/cập nhật |
-| Trường Java nhận `null` bất ngờ | Tên `@Attribute` sai, thuộc tính không có hoặc bị ACL/filter trả về thiếu | Kiểm tra mapping, thuộc tính được yêu cầu và quyền đọc |
-| Cần `Pageable` nhưng không hoạt động | LDAP repository không hỗ trợ paging/sorting như Spring Data JPA | Sử dụng API và LDAP control phù hợp, có thể qua `LdapTemplate` |
-| Query trả nhiều entry dù chỉ mong một | Chưa bảo đảm tính duy nhất của thuộc tính | Dùng `List` hoặc xác định phạm vi và xử lý nhiều kết quả |
+| Generic type error on `extends LdapRepository<PersonEntry, Long>` | `LdapRepository` accepts only one entity type | Use `LdapRepository<PersonEntry>` |
+| Error creating ODM entity / ID not recognized | Wrong `@Id` import (Spring Data/JPA), DN uses `String` | Import `org.springframework.ldap.odm.annotations.Id` and use `javax.naming.Name` |
+| Cannot inject `PersonRepository` | Repository not scanned, missing starter, or missing LDAP beans | Check package scanning, `@EnableLdapRepositories`, `ContextSource`/`LdapTemplate` |
+| Finder returns nothing even though entry exists | Wrong `@Entry.base`, context base, scope, attribute name, or filter | Compare relative base and full DN in the directory |
+| Entry creation causes schema violation | Missing `cn`/`sn`, wrong `objectClass`, or invalid attribute | Compare entity against the deployed LDAP schema |
+| `save` reports entry exists/permission denied | Duplicate DN or account lacks permission | Check DN and ACLs; separate create and update clearly |
+| Java field unexpectedly receives `null` | Wrong `@Attribute` name, attribute absent, or omitted by ACL/filter | Check mapping, requested attributes, and read permissions |
+| Need `Pageable` but it does not work | LDAP repository does not support paging/sorting like Spring Data JPA | Use appropriate APIs and LDAP controls, possibly via `LdapTemplate` |
+| Query returns multiple entries when expecting one | Attribute uniqueness is not guaranteed | Use `List` or narrow the scope and handle multiple results |
 
-Đặc biệt tránh copy ví dụ Spring Data JPA và đổi tên repository sang LDAP mà giữ nguyên `@Entity`, `@Table`, `@Id Long`, `JpaRepository`. Spring LDAP ODM có mô hình và annotation riêng.
+In particular, avoid copying a Spring Data JPA example and renaming the repository for LDAP while keeping `@Entity`, `@Table`, `@Id Long`, and `JpaRepository`. Spring LDAP ODM has its own model and annotations.
 
-## 10. Kiểm thử repository với một directory thật hoặc dành cho test
+## 10. Testing the Repository Against a Real or Test Directory
 
-Kiểm thử `LdapRepository` cần một LDAP directory có schema và dữ liệu mẫu để kiểm tra cả query lẫn ánh xạ. Có thể dùng một LDAP server thử nghiệm/embedded directory được hỗ trợ, với DIT tối thiểu gồm `dc=example,dc=org` và `ou=people`, sau đó nạp entry `uid=lan,...` như ví dụ đầu bài.
+Testing `LdapRepository` requires an LDAP directory with schema and sample data to verify both queries and mapping. You can use a supported test LDAP server or embedded directory with a minimal DIT containing `dc=example,dc=org` and `ou=people`, then load the `uid=lan,...` entry as shown at the beginning of the lesson.
 
-Một bài kiểm thử tích hợp (JUnit 5 + Spring Boot Test), giả sử test profile đã cấu hình URL/base/credentials tới **directory thử nghiệm** và đã nạp entry mẫu:
+An integration test (JUnit 5 + Spring Boot Test), assuming the test profile has configured the URL/base/credentials for a **test directory** and loaded the sample entry:
 
 **`PersonRepositoryIT.java`**
 
@@ -446,36 +446,36 @@ class PersonRepositoryIT {
 }
 ```
 
-Lỗi đầu tiên cần loại trừ khi test không tìm thấy entry là **sai base DN**: `spring.ldap.base`, `@Entry.base` và DN truyền cho `findById` phải nhất quán. Kiểm thử có dữ liệu phụ thuộc nhiều server nên tạo môi trường độc lập và dọn dữ liệu theo từng test nếu có thao tác ghi.
+The first mistake to rule out when a test cannot find an entry is a **wrong base DN**: `spring.ldap.base`, `@Entry.base`, and the DN passed to `findById` must be consistent. Tests involving server-dependent data should use an isolated environment and clean up data per test when performing writes.
 
-Nên mở rộng kiểm thử theo các trường hợp:
+Tests should be expanded to cover these cases:
 
-- Có entry hợp lệ và không có entry; `findById` trả `Optional.empty()` khi không tồn tại.
-- `findBySurname` phản ánh đúng mapping `surname → sn` và không lấy ngoài vùng `@Entry.base`.
-- Tạo entity mới, kiểm tra DN được tính từ `@DnAttribute` và `@Entry.base`; thử trùng DN.
-- Cập nhật một thuộc tính hợp lệ; xác minh schema/ACL và trạng thái đọc lại.
-- Xóa một entry thử nghiệm; xác minh không xóa nhầm entry thật.
-- Dữ liệu có ký tự đặc biệt trong giá trị RDN/filter; bảo đảm dựng DN/filter an toàn.
-- Directory bị mất kết nối, bind sai hoặc chứng chỉ TLS không tin cậy; kiểm tra thông báo lỗi phù hợp.
+- Existing valid entry and non-existent entry; `findById` returns `Optional.empty()` when absent.
+- `findBySurname` accurately reflects the `surname → sn` mapping and does not match outside `@Entry.base`.
+- Creating a new entity, checking the DN computed from `@DnAttribute` and `@Entry.base`; testing duplicate DN.
+- Updating a valid attribute; verifying schema/ACLs and re-read state.
+- Deleting a test entry; ensuring real entries are never accidentally deleted.
+- Data containing special characters in RDN/filter values; ensuring safe DN/filter construction.
+- Directory connection loss, wrong bind credentials, or untrusted TLS certificate; verifying appropriate error reporting.
 
-Kiểm thử với `Mockito` cho service có thể xác nhận logic gọi `repository.findById(...)`, nhưng **không chứng minh** ODM mapping, filter LDAP hoặc kết nối hoạt động. Các hành vi đó cần integration test.
+Testing a service with `Mockito` can verify the logic calling `repository.findById(...)`, but **does not prove** that ODM mapping, LDAP filters, or the connection work. Those behaviors require integration tests.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao interface đúng là `LdapRepository<PersonEntry>` thay vì `LdapRepository<PersonEntry, Long>`?
-2. Annotation `@Id` nào phải import và vì sao DN lại có kiểu `Name`?
-3. Với `spring.ldap.base = dc=example,dc=org` và `@Entry.base = ou=people`, DN tương đối của `uid=lan` nên được xây như thế nào?
-4. Vai trò của `@DnAttribute(value="uid", index=0)` khác vai trò của `@Attribute(name="uid")` ra sao?
-5. Có những cách nào để Spring tạo bean repository, và khi nào cần `@EnableLdapRepositories`?
-6. `findById` khác `findByUid` về ý nghĩa của điều kiện tìm kiếm như thế nào?
-7. Tại sao `findAll()` không nên dùng tùy tiện với directory lớn, và vì sao không áp dụng trực tiếp `Pageable` kiểu JPA?
+1. Why is the correct interface `LdapRepository<PersonEntry>` instead of `LdapRepository<PersonEntry, Long>`?
+2. Which `@Id` annotation must be imported, and why is the DN typed as `Name`?
+3. With `spring.ldap.base = dc=example,dc=org` and `@Entry.base = ou=people`, how should the relative DN for `uid=lan` be constructed?
+4. How does the role of `@DnAttribute(value="uid", index=0)` differ from `@Attribute(name="uid")`?
+5. What are the ways Spring creates repository beans, and when is `@EnableLdapRepositories` needed?
+6. How does `findById` differ from `findByUid` in terms of search condition semantics?
+7. Why should `findAll()` not be used carelessly on large directories, and why can JPA-style `Pageable` not be applied directly?
 
-**Ghi nhớ:** để có một repository LDAP hoạt động, trước hết cần **entity ODM hợp lệ với `@Entry` và `@Id Name`**, sau đó khai báo **`LdapRepository<Entity>`** và bảo đảm Spring có `ContextSource`/`LdapTemplate` cùng cơ chế quét repository. Hãy nhất quán DN tương đối với base đã cấu hình, định nghĩa ánh xạ thuộc tính theo schema thực, giới hạn phạm vi truy vấn và kiểm chứng với LDAP directory thử nghiệm.
+**Remember:** to have a working LDAP repository, you first need a **valid ODM entity with `@Entry` and `@Id Name`**, then declare **`LdapRepository<Entity>`** and ensure Spring has `ContextSource`/`LdapTemplate` along with repository scanning. Keep relative DNs consistent with the configured base, define attribute mappings according to the actual schema, limit query scopes, and verify against a test LDAP directory.
 
-### Tài liệu tham khảo
+### References
 
-- Spring Data LDAP Reference: [Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html), quy tắc `LdapRepository<T>`, ID kiểu `Name` và `@EnableLdapRepositories`.
-- Spring Data LDAP API: [`LdapRepository<T>`](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html), các phương thức CRUD và `findOne/findAll(LdapQuery)`.
-- Spring LDAP Reference: [Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html), `@Entry`, `@Id`, `@Attribute` và `@DnAttribute`.
-- Spring Data LDAP Reference: [Query Methods](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html), finder theo method name và truy vấn tùy chỉnh.
-- Spring Boot Reference: [LDAP và Spring Data LDAP repositories](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap), starter, kết nối và auto-configuration.
+- Spring Data LDAP Reference: [Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html), `LdapRepository<T>` rules, `Name`-typed IDs, and `@EnableLdapRepositories`.
+- Spring Data LDAP API: [`LdapRepository<T>`](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html), CRUD methods and `findOne/findAll(LdapQuery)`.
+- Spring LDAP Reference: [Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html), `@Entry`, `@Id`, `@Attribute`, and `@DnAttribute`.
+- Spring Data LDAP Reference: [Query Methods](https://docs.spring.io/spring-data/ldap/reference/ldap/query-methods.html), method-name finders and custom queries.
+- Spring Boot Reference: [LDAP and Spring Data LDAP repositories](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap), starter, connections, and auto-configuration.

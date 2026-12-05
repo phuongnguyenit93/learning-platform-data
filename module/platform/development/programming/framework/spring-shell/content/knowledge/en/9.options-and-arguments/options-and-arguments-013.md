@@ -1,49 +1,49 @@
-# Giới hạn số tên ngắn hoặc tên dài theo phiên bản
+# Limits on the Number of Short or Long Names by Version
 
-Spring Shell cho phép một option có tên dài như `--format` và tên ngắn như `-f`. Số tên thay thế mà một option có thể nhận phụ thuộc vào API của phiên bản Spring Shell đang sử dụng. Ở dòng 3.x, annotation `@Option` hỗ trợ nhiều tên dài và nhiều tên ngắn; ở Spring Shell 4.x, mỗi option chỉ khai báo được tối đa một tên dài và một tên ngắn trong annotation.
+Spring Shell lets an option have a long name such as `--format` and a short name such as `-f`. How many alternative names an option can accept depends on the API of the Spring Shell version in use. In the 3.x line, the `@Option` annotation supports multiple long names and multiple short names; in Spring Shell 4.x, each option can declare at most one long name and one short name in the annotation.
 
-Bài học thuộc chương **Tùy chọn và đối số** của Spring Shell. Nội dung tập trung vào giới hạn tên option theo phiên bản, cách dùng alias trong Spring Shell 3.x, thay đổi API ở 4.x và cách duy trì tương thích khi nâng cấp ứng dụng.
+This lesson belongs to the **Options and Arguments** chapter of Spring Shell. It focuses on option name limits across versions, using aliases in Spring Shell 3.x, API changes in 4.x, and maintaining compatibility when upgrading applications.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tên dài, tên ngắn, alias của option và alias của command.
-- Xác định số tên ngắn và tên dài một option có thể khai báo trong Spring Shell 3.x và 4.x.
-- Viết đúng annotation và programmatic registration theo API của từng phiên bản.
-- Chuyển đổi cấu hình nhiều alias từ 3.x sang 4.x.
-- Chọn cách xử lý tương thích khi CLI cần tiếp tục nhận các tên option cũ.
+- Distinguish long names, short names, option aliases, and command aliases.
+- Determine how many short names and long names an option can declare in Spring Shell 3.x and 4.x.
+- Write correct annotations and programmatic registrations according to each version's API.
+- Migrate multi-alias configurations from 3.x to 4.x.
+- Choose a compatibility strategy when a CLI must continue accepting legacy option names.
 
-## Tên dài, tên ngắn và alias
+## Long Names, Short Names, and Aliases
 
-Option là đầu vào có tên của command. Tên dài thường có nhiều ký tự và được viết với tiền tố `--`; tên ngắn là một ký tự và được viết với tiền tố `-`.
+An option is a named input to a command. Long names usually have multiple characters and are written with the `--` prefix; short names are a single character and are written with the `-` prefix.
 
-Ví dụ:
+Example:
 
 ```text
 report export --format csv
 report export -f csv
 ```
 
-Hai cách gọi trên có thể cùng truyền giá trị `csv` cho option định dạng. Trong cách khai báo có alias, một tên được chọn làm tên chính và những tên còn lại là cách viết thay thế của cùng option.
+Both invocations can pass the same `csv` value to the format option. When declaring aliases, one name is chosen as the primary name and the remaining names are alternative forms for the same option.
 
-Cần phân biệt hai loại alias:
+Distinguish between two kinds of aliases:
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 | --- | --- | --- |
-| Alias của option | `--format`, `--output-format`, `-f` | Nhiều cách viết để cung cấp cùng một giá trị cho một option. |
-| Alias của command | `report export`, `export-report` | Nhiều tên gọi để chạy cùng một command. |
+| Option alias | `--format`, `--output-format`, `-f` | Multiple ways to supply the same value for one option. |
+| Command alias | `report export`, `export-report` | Multiple names to invoke the same command. |
 
-Alias của command không làm tăng số tên dài hoặc tên ngắn mà một option được phép khai báo. Đây là hai phần metadata độc lập.
+Command aliases do not increase the number of long or short names an option is allowed to declare. These are two independent pieces of metadata.
 
-## Giới hạn trong Spring Shell 3.x
+## Limits in Spring Shell 3.x
 
-Trong API annotation hiện đại của Spring Shell 3.x, `@Option` khai báo:
+In the modern annotation API of Spring Shell 3.x, `@Option` declares:
 
-- `longNames` có kiểu `String[]`.
-- `shortNames` có kiểu `char[]`.
+- `longNames` of type `String[]`.
+- `shortNames` of type `char[]`.
 
-Mỗi mảng có thể chứa nhiều tên. Phần tử đầu tiên là tên chính; các phần tử sau là alias của cùng option. API không đặt ra một con số tối đa cụ thể trong khai báo; số lượng thực tế bị giới hạn bởi kích thước mảng và tính hữu ích của giao diện CLI.
+Each array can contain multiple names. The first element is the primary name; subsequent elements are aliases of the same option. The API does not impose a specific numeric maximum in the declaration; the practical limit is determined by array size and CLI usability.
 
-Ví dụ dùng Spring Shell 3.4.x:
+Example using Spring Shell 3.4.x:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -58,13 +58,13 @@ class ReportCommands {
             @Option(
                     longNames = {"format", "output-format"},
                     shortNames = {'f', 'o'},
-                    description = "Định dạng file xuất") String format) {
-        return "Định dạng xuất: " + format;
+                    description = "Export file format") String format) {
+        return "Export format: " + format;
     }
 }
 ```
 
-Với khai báo này, tên chính là `--format` và `-f`. Hai alias là `--output-format` và `-o`. Người dùng có thể gọi:
+With this declaration, the primary names are `--format` and `-f`. The two aliases are `--output-format` and `-o`. Users can invoke:
 
 ```text
 report export --format csv
@@ -73,11 +73,11 @@ report export -f csv
 report export -o csv
 ```
 
-Tất cả các cách gọi trên đều cung cấp giá trị cho tham số `format` của method. Mỗi tên ngắn vẫn là một ký tự; `shortNames` là mảng các ký tự, không phải danh sách chuỗi tùy ý.
+All four invocations provide the value for the method's `format` parameter. Each short name is still a single character; `shortNames` is an array of characters, not arbitrary strings.
 
-### Khai báo nhiều tên bằng CommandRegistration
+### Declaring Multiple Names with CommandRegistration
 
-Spring Shell 3.x cũng hỗ trợ nhiều tên trong programmatic registration. Builder cung cấp `longNames(String...)` và `shortNames(Character...)`:
+Spring Shell 3.x also supports multiple names in programmatic registration. The builder provides `longNames(String...)` and `shortNames(Character...)`:
 
 ```java
 import org.springframework.shell.command.CommandRegistration;
@@ -91,16 +91,16 @@ CommandRegistration registration = CommandRegistration.builder()
         .required()
         .and()
     .withTarget()
-        .function(ctx -> "Định dạng xuất: " + ctx.getOptionValue("format"))
+        .function(ctx -> "Export format: " + ctx.getOptionValue("format"))
         .and()
     .build();
 ```
 
-Ở đây, các tên dài và tên ngắn vẫn thuộc về một option. Việc dùng builder hay annotation không làm thay đổi quy tắc alias của dòng 3.x.
+Here, the long names and short names still belong to a single option. Using the builder or annotations does not change the 3.x alias rules.
 
-### Annotation legacy trong dòng 3.x
+### Legacy Annotations in the 3.x Line
 
-Spring Shell 3.x còn có mô hình annotation legacy `@ShellMethod` và `@ShellOption`. Thuộc tính `value` của `@ShellOption` nhận một mảng tên option, có thể chứa cả cách viết dài và ngắn:
+Spring Shell 3.x also includes the legacy `@ShellMethod` and `@ShellOption` annotation model. The `value` attribute of `@ShellOption` accepts an array of option names, which can include both long and short forms:
 
 ```java
 @ShellMethod(key = "report export")
@@ -108,22 +108,22 @@ String export(
         @ShellOption(value = {
                 "--format", "--output-format", "-f", "-o"
         }) String format) {
-    return "Định dạng xuất: " + format;
+    return "Export format: " + format;
 }
 ```
 
-Đây là mô hình legacy. Khi bắt đầu code mới trong Spring Shell 3.x, nên ưu tiên `@Command` và `@Option`; khi duy trì ứng dụng cũ, cần nhận diện rõ annotation đang dùng để không nhầm `value` của `@ShellOption` với `longNames` và `shortNames` của `@Option`.
+This is the legacy model. When writing new code in Spring Shell 3.x, prefer `@Command` and `@Option`; when maintaining older applications, clearly identify which annotation model is in use so you do not confuse `@ShellOption`'s `value` with `@Option`'s `longNames` and `shortNames`.
 
-## Giới hạn trong Spring Shell 4.x
+## Limits in Spring Shell 4.x
 
-Spring Shell 4.x thay đổi cấu trúc annotation `@Option`. API ổn định 4.0.3/4.0.4 khai báo:
+Spring Shell 4.x changes the structure of the `@Option` annotation. The stable 4.0.3/4.0.4 API declares:
 
-- `longName` có kiểu `String`.
-- `shortName` có kiểu `char`.
+- `longName` of type `String`.
+- `shortName` of type `char`.
 
-Vì vậy, một option có thể không khai báo tên ngắn hoặc khai báo một tên ngắn; tương tự, nó có thể không khai báo tên dài hoặc khai báo một tên dài. Không thể truyền mảng nhiều tên vào cùng một `@Option` như dòng 3.x.
+Therefore, an option can declare either zero or one short name; similarly, it can declare either zero or one long name. You cannot pass an array of multiple names into a single `@Option` as in 3.x.
 
-Ví dụ hợp lệ trong Spring Shell 4.x:
+Valid example in Spring Shell 4.x:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -138,17 +138,17 @@ class ReportCommands {
             @Option(
                     longName = "format",
                     shortName = 'f',
-                    description = "Định dạng file xuất") String format) {
-        return "Định dạng xuất: " + format;
+                    description = "Export file format") String format) {
+        return "Export format: " + format;
     }
 }
 ```
 
-Người dùng gọi command bằng `--format csv` hoặc `-f csv`. Những khai báo như `longNames = {"format", "output-format"}` hay `shortNames = {'f', 'o'}` không thuộc chữ ký annotation 4.x và sẽ không biên dịch.
+Users invoke the command with `--format csv` or `-f csv`. Declarations such as `longNames = {"format", "output-format"}` or `shortNames = {'f', 'o'}` are not part of the 4.x annotation signature and will not compile.
 
-### Programmatic model trong 4.x
+### Programmatic Model in 4.x
 
-Trong Spring Shell 4.x, `CommandOption` là record chứa một `shortName` kiểu `char` và một `longName` kiểu `String`. Builder tương ứng cũng cung cấp `shortName(char)` và `longName(String)`, mỗi lời gọi nhận một giá trị:
+In Spring Shell 4.x, `CommandOption` is a record holding one `char shortName` and one `String longName`. Its builder likewise provides `shortName(char)` and `longName(String)`, each accepting a single value:
 
 ```java
 import org.springframework.shell.core.command.CommandOption;
@@ -161,23 +161,23 @@ CommandOption option = CommandOption.with()
     .build();
 ```
 
-`Command` có thể chứa nhiều `CommandOption`, do đó command vẫn có thể có nhiều option độc lập. Giới hạn ở đây áp dụng cho số tên của từng option, không áp dụng cho tổng số option của command.
+A `Command` can contain multiple `CommandOption` instances, so a command can still have many independent options. The limit here applies to the number of names per option, not to the total number of options on a command.
 
-## Ma trận so sánh theo phiên bản
+## Version Comparison Matrix
 
-| API | Tên dài cho một option | Tên ngắn cho một option | Alias của option |
+| API | Long names per option | Short names per option | Option aliases |
 | --- | --- | --- | --- |
-| Spring Shell 3.x `@Option` | Nhiều (`String[] longNames`) | Nhiều (`char[] shortNames`) | Các phần tử sau phần tử đầu tiên là alias. |
-| Spring Shell 3.x `CommandRegistration` | Nhiều (`longNames(String...)`) | Nhiều (`shortNames(Character...)`) | Hỗ trợ nhiều tên trên cùng option. |
-| Spring Shell 3.x legacy `@ShellOption` | Nhiều tên trong `value` | Nhiều tên trong `value` | Mảng `value` có thể chứa cả tên dài và ngắn. |
-| Spring Shell 4.x `@Option` | Tối đa một (`String longName`) | Tối đa một (`char shortName`) | Không có mảng alias cho option. |
-| Spring Shell 4.x `CommandOption` | Tối đa một (`String longName`) | Tối đa một (`char shortName`) | Mô hình dữ liệu lưu một cặp tên. |
+| Spring Shell 3.x `@Option` | Multiple (`String[] longNames`) | Multiple (`char[] shortNames`) | Elements after the first are aliases. |
+| Spring Shell 3.x `CommandRegistration` | Multiple (`longNames(String...)`) | Multiple (`shortNames(Character...)`) | Supports multiple names on the same option. |
+| Spring Shell 3.x legacy `@ShellOption` | Multiple names in `value` | Multiple names in `value` | The `value` array can hold both long and short names. |
+| Spring Shell 4.x `@Option` | At most one (`String longName`) | At most one (`char shortName`) | No alias array for options. |
+| Spring Shell 4.x `CommandOption` | At most one (`String longName`) | At most one (`char shortName`) | Data model stores a single pair of names. |
 
-Lưu ý: một tên ngắn luôn là một ký tự ở cả hai dòng phiên bản. Khả năng khai báo nhiều tên ngắn trong 3.x có nghĩa là nhiều alias một ký tự, không có nghĩa một alias có thể gồm nhiều ký tự như `-out`.
+Note: a short name is always a single character in both version lines. Supporting multiple short names in 3.x means multiple single-character aliases, not that an alias can consist of multiple characters like `-out`.
 
-## Nhiều option trong cùng một command
+## Multiple Options in the Same Command
 
-Giới hạn một cặp tên trong Spring Shell 4.x không giới hạn số option độc lập mà command có thể nhận. Mỗi tham số method có thể khai báo một `@Option` riêng:
+The single-pair name limit in Spring Shell 4.x does not restrict how many independent options a command can accept. Each method parameter can declare its own `@Option`:
 
 ```java
 @Command(name = "report export")
@@ -191,19 +191,19 @@ public String export(
 }
 ```
 
-Command này có ba option độc lập:
+This command has three independent options:
 
-| Option | Tên dài | Tên ngắn |
+| Option | Long name | Short name |
 | --- | --- | --- |
-| Định dạng | `--format` | `-f` |
-| Đường dẫn đầu ra | `--output` | `-o` |
-| Ghi đè | `--overwrite` | Không khai báo |
+| Format | `--format` | `-f` |
+| Output path | `--output` | `-o` |
+| Overwrite | `--overwrite` | Not declared |
 
-Mỗi option có tối đa một tên dài và một tên ngắn, nhưng command có thể khai báo nhiều tham số option tùy theo nhu cầu nghiệp vụ và chữ ký method.
+Each option has at most one long name and one short name, but a command can declare as many option parameters as needed by business logic and the method signature.
 
-## Alias của command không phải alias của option
+## Command Aliases Are Not Option Aliases
 
-Trong Spring Shell 4.x, annotation `@Command` vẫn có thuộc tính `alias` dạng mảng để khai báo nhiều tên thay thế cho command. Ví dụ:
+In Spring Shell 4.x, the `@Command` annotation still has an array `alias` attribute to declare multiple alternative names for the command. Example:
 
 ```java
 @Command(
@@ -211,15 +211,15 @@ Trong Spring Shell 4.x, annotation `@Command` vẫn có thuộc tính `alias` d�
     alias = {"export-report", "report save"})
 public String export(
         @Option(longName = "format", shortName = 'f') String format) {
-    return "Định dạng xuất: " + format;
+    return "Export format: " + format;
 }
 ```
 
-Ở đây, người dùng có thể gọi command bằng `report export`, `export-report` hoặc `report save`. Dù command có nhiều alias, option `format` vẫn chỉ có `--format` và `-f`. Không thể dùng `@Command(alias = ...)` để thêm alias như `--output-format` cho option.
+Here, users can invoke the command as `report export`, `export-report`, or `report save`. Even though the command has multiple aliases, the `format` option still only has `--format` and `-f`. You cannot use `@Command(alias = ...)` to add aliases such as `--output-format` to an option.
 
-## Chuyển ứng dụng từ 3.x lên 4.x
+## Migrating an Application from 3.x to 4.x
 
-Khi nâng cấp, các khai báo nhiều tên trong `@Option` 3.x cần được rà soát. Ví dụ:
+When upgrading, multi-name declarations in 3.x `@Option` must be reviewed. For example:
 
 ```java
 // Spring Shell 3.x
@@ -228,21 +228,21 @@ Khi nâng cấp, các khai báo nhiều tên trong `@Option` 3.x cần được 
     shortNames = {'f', 'o'}) String format
 ```
 
-Không thể chuyển nguyên văn sang annotation 4.x. Có một số hướng xử lý tùy mục tiêu tương thích.
+This cannot be copied verbatim to the 4.x annotation. Several strategies exist depending on compatibility goals.
 
-### Chọn một tên chuẩn
+### Choose One Canonical Name
 
-Nếu không cần duy trì cú pháp cũ, giữ lại một tên dài và một tên ngắn:
+If old syntax does not need to be preserved, keep one long name and one short name:
 
 ```java
 @Option(longName = "format", shortName = 'f') String format
 ```
 
-Đồng thời cập nhật script, tài liệu, ví dụ và hướng dẫn sử dụng để gọi `--format` hoặc `-f`.
+At the same time, update scripts, documentation, examples, and usage guides to invoke `--format` or `-f`.
 
-### Giữ tên cũ dưới dạng option riêng
+### Keep Old Names as Separate Options
 
-Nếu cần một giai đoạn chuyển tiếp, có thể khai báo tên cũ như một option riêng rồi hợp nhất giá trị trong method. Cần xử lý rõ trường hợp người dùng truyền cả hai:
+If a transition period is needed, you can declare the old name as a separate option and merge the values inside the method. Explicitly handle the case where the user passes both:
 
 ```java
 @Command(name = "report export")
@@ -252,52 +252,52 @@ public String export(
 
     if (format != null && legacyFormat != null) {
         throw new IllegalArgumentException(
-            "Chỉ truyền một trong --format hoặc --output-format");
+            "Pass only one of --format or --output-format");
     }
 
     String selectedFormat = format != null ? format : legacyFormat;
-    return "Định dạng xuất: " + selectedFormat;
+    return "Export format: " + selectedFormat;
 }
 ```
 
-Đây là hai option độc lập được xử lý chung trong method, không phải alias thật sự của một option. Phần trợ giúp sẽ hiển thị hai option riêng và ứng dụng phải xác định cách xử lý khi cả hai cùng xuất hiện.
+These are two independent options handled together in the method, not true aliases of a single option. Help output will show two separate options, and the application must define how to handle both appearing simultaneously.
 
-### Chuẩn hóa tên cũ bằng parser tùy chỉnh
+### Normalize Legacy Names with a Custom Parser
 
-Nếu muốn giữ nhiều cách viết nhưng chỉ có một option chuẩn trong command metadata, có thể triển khai `CommandParser` tùy chỉnh để chuyển tên cũ thành tên chuẩn trước khi gọi parser mặc định. Ví dụ, chuẩn hóa `--output-format` thành `--format` và `-o` thành `-f`.
+If you want to keep multiple spellings while having only one canonical option in command metadata, you can implement a custom `CommandParser` to rewrite old names to canonical names before delegating to the default parser. For instance, normalize `--output-format` to `--format` and `-o` to `-f`.
 
-Cách này giữ handler chỉ biết một option, nhưng parser phải xử lý token chính xác, không thay chuỗi bên trong giá trị có dấu nháy hoặc đối số thông thường. Cần kiểm thử các trường hợp có khoảng trắng, dấu `=`, quoting và escaping trước khi dùng trong môi trường thật.
+This keeps the handler aware of only one option, but the parser must process tokens accurately without replacing text inside quoted values or normal arguments. Test cases involving spaces, `=`, quoting, and escaping thoroughly before using in production.
 
-## Những lỗi thường gặp
+## Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| `longNames` không biên dịch trong 4.x | API 4.x dùng `longName` dạng `String`. | Chọn một tên dài cho option. |
-| `shortNames` không biên dịch trong 4.x | API 4.x dùng `shortName` dạng `char`. | Chọn một ký tự ngắn cho option. |
-| Chỉ một trong các tên 3.x hoạt động sau nâng cấp | Các alias còn lại chưa được chuyển đổi. | Cập nhật script hoặc tạo option tương thích riêng/parser chuẩn hóa. |
-| Nhầm alias command thành alias option | Hai loại alias nằm ở hai annotation khác nhau. | Dùng `@Command(alias = ...)` cho tên command; dùng `@Option` cho tên option. |
-| Dùng chuỗi nhiều ký tự làm tên ngắn | Short name chỉ là một ký tự. | Dùng tên dài như `--output-format` cho chuỗi nhiều ký tự. |
-| Người dùng truyền cả tên chuẩn và tên tương thích | Hai option riêng cùng được cung cấp. | Từ chối trường hợp đồng thời hoặc quy định rõ ưu tiên. |
+| `longNames` fails to compile in 4.x | 4.x API uses `String longName`. | Pick one long name for the option. |
+| `shortNames` fails to compile in 4.x | 4.x API uses `char shortName`. | Pick one short character for the option. |
+| Only one of the 3.x names works after upgrading | Remaining aliases were not migrated. | Update scripts or add a separate compatibility option / normalizing parser. |
+| Confusing command aliases with option aliases | The two alias kinds live on different annotations. | Use `@Command(alias = ...)` for command names; use `@Option` for option names. |
+| Using a multi-character string as a short name | Short names are single characters only. | Use a long name such as `--output-format` for multi-character names. |
+| User passes both canonical and compatibility names | Two separate options are both supplied. | Reject simultaneous use or define explicit precedence. |
 
-## Checklist chọn tên option
+## Checklist for Choosing Option Names
 
-1. Xác định phiên bản Spring Shell và package annotation đang sử dụng.
-2. Chọn một tên dài dễ hiểu làm tên chuẩn.
-3. Chọn một ký tự ngắn dễ nhớ nếu command thường được nhập thủ công.
-4. Với Spring Shell 3.x, chỉ thêm alias khi có nhu cầu tương thích hoặc tiện dụng rõ ràng.
-5. Với Spring Shell 4.x, không truyền mảng tên vào `@Option`; nếu cần giữ cú pháp cũ, chọn giải pháp tương thích có kiểm thử.
-6. Kiểm tra alias của command riêng biệt với tên option.
-7. Cập nhật tài liệu, trợ giúp, script và kiểm thử sau khi thay đổi tên.
+1. Identify the Spring Shell version and annotation package in use.
+2. Choose one clear long name as the canonical name.
+3. Choose one memorable short character if the command is frequently typed manually.
+4. In Spring Shell 3.x, add aliases only when there is a clear compatibility or usability need.
+5. In Spring Shell 4.x, do not pass name arrays into `@Option`; if preserving legacy syntax is required, pick a tested compatibility solution.
+6. Verify command aliases independently from option names.
+7. Update documentation, help text, scripts, and tests after renaming.
 
-## Ghi nhớ
+## Key Takeaway
 
-Spring Shell 3.x cho phép một option có nhiều tên dài và nhiều tên ngắn thông qua mảng `longNames` và `shortNames`; tên đầu tiên là tên chính, các tên còn lại là alias. Spring Shell 4.x dùng `longName` và `shortName` dạng đơn, nên mỗi option có tối đa một tên dài và một tên ngắn. Số lượng option độc lập trong một command không bị giới hạn bởi thay đổi này. Khi nâng cấp, cần quyết định tên chuẩn và cách duy trì các cách viết cũ thay vì chuyển nguyên văn annotation 3.x sang 4.x.
+Spring Shell 3.x allows an option to have multiple long names and multiple short names via `longNames` and `shortNames` arrays; the first name is the primary name, and the rest are aliases. Spring Shell 4.x uses singular `longName` and `shortName`, so each option has at most one long name and one short name. The number of independent options in a command is not restricted by this change. When upgrading, decide on canonical names and a strategy for supporting old spellings instead of copying 3.x annotations verbatim to 4.x.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.4.3 API — `@Option`](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Option.html): `longNames` và `shortNames` dạng mảng; phần tử đầu tiên là tên chính, các phần tử sau là alias.
-- [Spring Shell 3.4 — Short Format](https://docs.spring.io/spring-shell/reference/3.4/options/short.html): tên ngắn và cách khai báo qua programmatic, annotation hiện đại và annotation legacy.
-- [Spring Shell 3.4.3 API — CommandRegistration.OptionSpec](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/CommandRegistration.OptionSpec.html): các phương thức `longNames(String...)` và `shortNames(Character...)`.
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): cách dùng option và argument trong Spring Shell 4.x.
-- [Spring Shell 4.0.3 API — `@Option`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): `longName` kiểu `String` và `shortName` kiểu `char`.
-- [Spring Shell 4.0.3 API — `CommandOption`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): record lưu một tên ngắn và một tên dài cho mỗi option.
+- [Spring Shell 3.4.3 API — `@Option`](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Option.html): array-based `longNames` and `shortNames`; first element is primary name, subsequent elements are aliases.
+- [Spring Shell 3.4 — Short Format](https://docs.spring.io/spring-shell/reference/3.4/options/short.html): short names and declarations via programmatic, modern annotation, and legacy annotation models.
+- [Spring Shell 3.4.3 API — CommandRegistration.OptionSpec](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/CommandRegistration.OptionSpec.html): `longNames(String...)` and `shortNames(Character...)` methods.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): using options and arguments in Spring Shell 4.x.
+- [Spring Shell 4.0.3 API — `@Option`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): `String longName` and `char shortName`.
+- [Spring Shell 4.0.3 API — `CommandOption`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): record storing one short name and one long name per option.

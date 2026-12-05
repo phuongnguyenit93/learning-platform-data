@@ -1,42 +1,42 @@
-# Hướng INCOMING và ý nghĩa TargetNode theo phía đang ánh xạ
+# INCOMING Direction and TargetNode Meaning by Mapping Side
 
-Bài học này thuộc chương **Thuộc tính quan hệ** của module **SPRING_DATA_NEO4J**. Khi Spring Data Neo4j ánh xạ một relationship có thuộc tính, lớp `@RelationshipProperties` cần một trường `@TargetNode` để tham chiếu node ở đầu còn lại. Ý nghĩa của trường này phụ thuộc vào phía entity đang khai báo relationship. Đây là điểm đặc biệt dễ nhầm khi dùng `direction = INCOMING`.
+This lesson belongs to the **Relationship Properties** chapter of the **SPRING_DATA_NEO4J** module. When Spring Data Neo4j maps a relationship with properties, the `@RelationshipProperties` class requires a `@TargetNode` field to reference the node at the other end. The meaning of this field depends on which side's entity is declaring the relationship. This is an especially easy point to confuse when using `direction = INCOMING`.
 
-Trong Neo4j, relationship luôn có chiều từ node bắt đầu đến node kết thúc. Nhưng khi đọc graph từ một entity, ứng dụng có thể nhìn relationship từ node ở đầu mũi tên hoặc node ở cuối mũi tên. Với `OUTGOING`, `@TargetNode` là node mà relationship đi tới. Với `INCOMING`, `@TargetNode` là node mà relationship đi ra từ đó. Nói cách khác, `@TargetNode` trỏ tới **node ở đầu còn lại so với entity đang được ánh xạ**, không phải lúc nào cũng là node ở đầu mũi tên trong graph.
+In Neo4j, a relationship always has a direction from a start node to an end node. However, when reading the graph from an entity, the application can view the relationship from the node at the head of the arrow or the node at the tail of the arrow. With `OUTGOING`, `@TargetNode` is the node the relationship goes to. With `INCOMING`, `@TargetNode` is the node the relationship comes from. In other words, `@TargetNode` points to **the node at the other end relative to the entity being mapped**, not always the node at the arrowhead in the graph.
 
-## 1. Phân biệt chiều relationship trong graph và góc nhìn ánh xạ
+## 1. Distinguishing Graph Relationship Direction from Mapping Perspective
 
-Giả sử An theo dõi Bình:
+Suppose An follows Bình:
 
 ```text
 (An:Person) -[:FOLLOWS {since: 2024}]-> (Bình:Person)
 ```
 
-Trong graph:
+In the graph:
 
-- An là node bắt đầu (start node/source) của relationship.
-- Bình là node kết thúc (end node/target) của relationship.
-- `since` là thuộc tính của relationship `FOLLOWS`.
+- An is the start node (source) of the relationship.
+- Bình is the end node (target) of the relationship.
+- `since` is a property on the `FOLLOWS` relationship.
 
-Nếu entity gốc đang được tải là An, relationship đi ra khỏi An. Nếu entity gốc đang được tải là Bình, relationship đi vào Bình. Dữ liệu graph vẫn là một relationship An → Bình trong cả hai trường hợp; chỉ góc nhìn ánh xạ thay đổi.
+If the root entity being loaded is An, the relationship goes out from An. If the root entity being loaded is Bình, the relationship comes into Bình. The graph data remains the same `An → Bình` relationship in both cases; only the mapping perspective changes.
 
-| Entity đang ánh xạ | `direction` | Relationship trong graph | Node được gán vào `@TargetNode` |
+| Entity Being Mapped | `direction` | Relationship in Graph | Node Assigned to `@TargetNode` |
 |---|---|---|---|
 | An | `OUTGOING` | An → Bình | Bình |
 | Bình | `INCOMING` | An → Bình | An |
 
-Vì vậy, khi đọc một thuộc tính `@TargetNode`, hãy hỏi “entity hiện tại đang nhìn sang node nào ở đầu còn lại?” thay vì mặc định “đây là node ở cuối mũi tên”.
+Therefore, when reading a `@TargetNode` field, ask "which node at the other end is the current entity looking toward?" instead of assuming "this is the node at the arrowhead."
 
-## 2. Khai báo relationship properties với INCOMING
+## 2. Declaring Relationship Properties with INCOMING
 
-Ví dụ, cần tải danh sách người theo dõi một `Person`. Trong graph, relationship có chiều từ người theo dõi đến người được theo dõi:
+For example, suppose you need to load the list of followers of a `Person`. In the graph, the relationship is directed from the follower to the followed person:
 
 ```text
 (An)-[:FOLLOWS {since: 2024}]->(Bình)
 (Chi)-[:FOLLOWS {since: 2025}]->(Bình)
 ```
 
-Khi entity gốc là Bình, các relationship `FOLLOWS` đi vào node đó. Khai báo entity như sau:
+When the root entity is Bình, `FOLLOWS` relationships come into that node. Declare the entity as follows:
 
 ```java
 import java.util.ArrayList;
@@ -64,7 +64,7 @@ public class Person {
 }
 ```
 
-Lớp mô tả relationship:
+The class describing the relationship:
 
 ```java
 import java.time.LocalDate;
@@ -94,9 +94,9 @@ public class FollowLink {
 }
 ```
 
-Khi tải Bình, mỗi phần tử trong `followers` đại diện một relationship `FOLLOWS` đi vào Bình. Trường `FollowLink.person` chứa node ở đầu còn lại, tức người theo dõi như An hoặc Chi. Dù tên annotation là `@TargetNode`, trong ngữ cảnh `INCOMING`, node này là nguồn của relationship theo chiều lưu trong graph.
+When loading Bình, each element in `followers` represents an incoming `FOLLOWS` relationship into Bình. The `FollowLink.person` field holds the node at the other end—that is, the follower such as An or Chi. Even though the annotation is named `@TargetNode`, in an `INCOMING` context this node is the source of the relationship according to how it is stored in the graph.
 
-Ví dụ kết quả có thể hình dung như sau:
+The resulting structure can be visualized as follows:
 
 ```text
 Person(Bình)
@@ -105,59 +105,59 @@ Person(Bình)
     - FollowLink(since=2025, person=Person(Chi))
 ```
 
-`since` nằm trên relationship, còn `person` là node liên quan ở đầu còn lại. Không đặt `since` vào `Person` nếu thời điểm đó mô tả riêng lần An bắt đầu theo dõi Bình.
+`since` resides on the relationship, while `person` is the related node at the other end. Do not put `since` onto `Person` when that timestamp specifically describes when An started following Bình.
 
-## 3. Vì sao TargetNode thay đổi theo phía đang ánh xạ?
+## 3. Why Does TargetNode Change Depending on the Mapping Side?
 
-`@RelationshipProperties` mô tả phần dữ liệu nằm trên cạnh và cung cấp tham chiếu tới node còn lại của cạnh. Nó được sử dụng từ một node gốc cụ thể. Khi chiều relationship thay đổi so với node gốc, node ở đầu còn lại cũng được xác định theo góc nhìn đó.
+`@RelationshipProperties` describes the data sitting on the edge and provides a reference to the other node of the edge. It is used from a specific root node. When the relationship direction changes relative to the root node, the node at the other end is also determined from that perspective.
 
-Với ví dụ `An -[:FOLLOWS]-> Bình`:
+In the `An -[:FOLLOWS]-> Bình` example:
 
-- Từ An, relationship là `OUTGOING`; `@TargetNode` trỏ tới Bình.
-- Từ Bình, relationship là `INCOMING`; `@TargetNode` trỏ tới An.
+- From An, the relationship is `OUTGOING`; `@TargetNode` points to Bình.
+- From Bình, the relationship is `INCOMING`; `@TargetNode` points to An.
 
-`@TargetNode` không phải annotation để khai báo start node hoặc end node cố định trong database. Nó không thay thế hai đầu mút vật lý của relationship và cũng không thay đổi mũi tên. Trong Spring Data Neo4j, annotation này chỉ ra node entity ở phía đối diện với node đang sở hữu thuộc tính relationship.
+`@TargetNode` is not an annotation for declaring a fixed start node or end node in the database. It does not replace the two physical endpoints of the relationship and does not flip the arrow. In Spring Data Neo4j, this annotation indicates the node entity on the opposite side of the node that owns the relationship field.
 
-Đây cũng là lý do cùng một lớp relationship properties có thể được sử dụng từ các entity có góc nhìn khác nhau, miễn là kiểu `@TargetNode` phù hợp với node ở đầu còn lại. Tên trường nên thể hiện vai trò theo domain hoặc dùng tên trung tính như `otherPerson` nếu lớp được dùng từ nhiều phía.
+This is also why the same relationship properties class can be used from entities with different perspectives, as long as the `@TargetNode` type matches the node at the other end. The field name should reflect its domain role or use a neutral name like `otherPerson` if the class is used from multiple sides.
 
-## 4. So sánh OUTGOING và INCOMING
+## 4. Comparing OUTGOING and INCOMING
 
-Nếu entity gốc là An và cần lấy những người An theo dõi, dùng `OUTGOING`:
+If the root entity is An and you need to fetch the people An follows, use `OUTGOING`:
 
 ```java
 @Relationship(type = "FOLLOWS", direction = Direction.OUTGOING)
 private List<FollowLink> followees = new ArrayList<>();
 ```
 
-Với cùng lớp `FollowLink`, `@TargetNode` của từng phần tử lúc này là người được theo dõi, ví dụ Bình. Relationship vẫn lưu `since` trên cạnh.
+With the same `FollowLink` class, each element's `@TargetNode` is now the followed person, such as Bình. The relationship still stores `since` on the edge.
 
-| Khía cạnh | `OUTGOING` | `INCOMING` |
+| Aspect | `OUTGOING` | `INCOMING` |
 |---|---|---|
-| Góc nhìn | Đi từ node gốc theo mũi tên | Đi từ node gốc ngược về phía nguồn |
-| Hình dạng Cypher | `(root)-[:FOLLOWS]->(other)` | `(root)<-[:FOLLOWS]-(other)` |
-| `@TargetNode` | Node đích của relationship trong graph | Node nguồn của relationship trong graph |
-| Ví dụ khi root là Bình | Những người Bình theo dõi qua relationship đi ra từ Bình | Những người theo dõi Bình qua relationship đi vào Bình |
+| Perspective | Traverses from the root node following the arrow | Traverses from the root node back toward the source |
+| Cypher Pattern | `(root)-[:FOLLOWS]->(other)` | `(root)<-[:FOLLOWS]-(other)` |
+| `@TargetNode` | Target node of the relationship in the graph | Source node of the relationship in the graph |
+| Example when root is Bình | People Bình follows via relationships outgoing from Bình | People following Bình via relationships incoming to Bình |
 
-Chiều mặc định của `@Relationship` là `OUTGOING`. Các thuộc tính cần ánh xạ relationship đi vào phải khai báo rõ `direction = Direction.INCOMING`; nếu quên, SDN sẽ tìm quan hệ theo chiều mặc định và có thể không tải được các node mong muốn.
+The default direction of `@Relationship` is `OUTGOING`. Fields that need to map incoming relationships must explicitly declare `direction = Direction.INCOMING`; if forgotten, SDN will look for the relationship in the default direction and may fail to load the expected nodes.
 
-## 5. Truy vấn Cypher tương đương
+## 5. Equivalent Cypher Queries
 
-Khi entity gốc là Bình, mẫu Cypher tìm người theo dõi Bình là:
+When the root entity is Bình, the Cypher pattern to find Bình's followers is:
 
 ```cypher
 MATCH (person:Person {id: $id})<-[r:FOLLOWS]-(follower:Person)
 RETURN person, r, follower;
 ```
 
-Trong mẫu trên:
+In the pattern above:
 
-- `person` là node gốc được tìm theo ID, tương ứng Bình.
-- `r` là relationship `FOLLOWS`, có thuộc tính `since`.
-- `follower` là node nguồn của relationship, tương ứng An hoặc Chi.
+- `person` is the root node found by ID, corresponding to Bình.
+- `r` is the `FOLLOWS` relationship, with property `since`.
+- `follower` is the source node of the relationship, corresponding to An or Chi.
 
-Mẫu này có thể đọc theo chiều từ Bình nhìn ngược qua mũi tên đến người theo dõi. Nó không có nghĩa relationship được lưu thành `Bình → An`.
+This pattern reads from Bình backward against the arrow to the follower. It does not mean the relationship is stored as `Bình → An`.
 
-Nếu muốn chỉ lấy những người theo dõi từ một ngày nhất định, có thể lọc trên thuộc tính relationship:
+If you want only followers since a certain date, you can filter on the relationship property:
 
 ```cypher
 MATCH (person:Person {id: $id})<-[r:FOLLOWS]-(follower:Person)
@@ -166,13 +166,13 @@ RETURN follower, r.since AS since
 ORDER BY since;
 ```
 
-Điều kiện lọc và `ORDER BY` được thực hiện trong Cypher. Kiểu collection Java như `List<FollowLink>` không tự quy định thứ tự bền vững của relationship trong Neo4j; nếu thứ tự quan trọng, hãy xác định thứ tự trong truy vấn hoặc lưu một thuộc tính thứ tự trên relationship.
+Filtering and `ORDER BY` are executed in Cypher. A Java collection type like `List<FollowLink>` does not define a persistent order for relationships in Neo4j; if ordering matters, specify the order in the query or store an ordering property on the relationship.
 
-## 6. Vai trò của RelationshipId
+## 6. The Role of RelationshipId
 
-Lớp `@RelationshipProperties` cần có một trường `@RelationshipId` để Spring Data Neo4j nhận diện relationship đã tồn tại khi ghi lại entity graph. ID này là định danh nội bộ do persistence quản lý, không phải khóa nghiệp vụ của cạnh.
+A `@RelationshipProperties` class needs a `@RelationshipId` field so Spring Data Neo4j can recognize existing relationships when writing back the entity graph. This ID is an internal identifier managed by persistence, not a business key of the edge.
 
-Ví dụ:
+Example:
 
 ```java
 @RelationshipProperties
@@ -188,13 +188,13 @@ public class FollowLink {
 }
 ```
 
-Khi một relationship đã được tải, SDN có thể dùng ID nội bộ đó để xác định cạnh tương ứng khi cập nhật và tránh ghi đè nhầm relationship properties. Với relationship mới, ứng dụng không tự gán ID nội bộ. Hãy để framework và Neo4j quản lý giá trị này.
+Once a relationship has been loaded, SDN can use that internal ID to identify the corresponding edge during updates and avoid overwriting the wrong relationship properties. For new relationships, the application does not manually assign the internal ID. Let the framework and Neo4j manage this value.
 
-Nếu nghiệp vụ cần một mã công khai cho lần theo dõi, chẳng hạn mã sự kiện hoặc mã đăng ký, hãy khai báo một property riêng như `followEventId` và tạo ràng buộc duy nhất phù hợp. Không dùng `@RelationshipId` làm ID công khai hoặc tham chiếu lâu dài từ hệ thống khác.
+If the business needs a public code for the follow event, such as an event code or subscription code, declare a separate property such as `followEventId` and create an appropriate uniqueness constraint. Do not use `@RelationshipId` as a public ID or a durable reference from another system.
 
-## 7. Một relationship properties class cần đúng một TargetNode
+## 7. A Relationship Properties Class Needs Exactly One TargetNode
 
-Mỗi lớp `@RelationshipProperties` phải khai báo đúng một trường `@TargetNode` để chỉ node ở đầu còn lại. Ví dụ hợp lệ:
+Each `@RelationshipProperties` class must declare exactly one `@TargetNode` field pointing to the node at the other end. Valid example:
 
 ```java
 @RelationshipProperties
@@ -212,37 +212,37 @@ public class FollowLink {
 }
 ```
 
-Không khai báo hai trường `@TargetNode` trong cùng lớp để cố lưu cả hai đầu của relationship. Node gốc đã được xác định bởi entity chứa thuộc tính `@Relationship`; `@TargetNode` xác định đầu còn lại. Nếu cần truy cập cả hai đầu một cách độc lập hoặc relationship có vòng đời nghiệp vụ phức tạp, hãy cân nhắc mô hình hóa mối quan hệ thành node trung gian có ID ứng dụng.
+Do not declare two `@TargetNode` fields in the same class to try to store both ends of the relationship. The root node is already identified by the entity containing the `@Relationship` field; `@TargetNode` identifies the other end. If you need independent access to both ends or the relationship has a complex business lifecycle, consider modeling the relation as an intermediate node with an application ID.
 
-## 8. Lưu ý khi ánh xạ hai chiều
+## 8. Notes on Bidirectional Mapping
 
-Có thể khai báo quan hệ ở cả hai entity, ví dụ An có danh sách `followees` theo `OUTGOING`, còn Bình có danh sách `followers` theo `INCOMING`. Tuy nhiên, hai thuộc tính này mô tả cùng một tập relationship từ hai góc nhìn.
+It is possible to declare the relation on both entities—for example, An has a `followees` list with `OUTGOING`, and Bình has a `followers` list with `INCOMING`. However, these two fields describe the same set of relationships from two opposing perspectives.
 
-Việc ánh xạ hai chiều có thể làm entity graph phức tạp hơn. Khi SDN tải một node, nó có thể tiếp tục tải các quan hệ được khai báo ở node liên quan. Nếu nhiều lớp liên kết hai chiều với nhau, phạm vi graph cần ánh xạ có thể mở rộng đáng kể. Vì vậy:
+Bidirectional mapping can make the entity graph more complex. When SDN loads a node, it may continue loading relationships declared on related nodes. If multiple classes reference each other bidirectionally, the scope of the graph to map can expand considerably. Therefore:
 
-- Chỉ khai báo cả hai chiều khi use case thực sự cần điều hướng từ cả hai phía.
-- Đảm bảo type và direction mô tả cùng một relationship vật lý, theo hai góc nhìn đối nhau.
-- Tránh để `equals()`, `hashCode()` hoặc `toString()` đi đệ quy qua graph hai chiều.
-- Dùng projection hoặc truy vấn chuyên biệt nếu chỉ cần một phần dữ liệu.
-- Kiểm tra integration test để xác nhận việc lưu từ một phía không tạo relationship trùng ngoài ý muốn.
+- Only declare both directions when the use case genuinely requires navigating from both sides.
+- Ensure the type and direction describe the same physical relationship from two opposing perspectives.
+- Avoid letting `equals()`, `hashCode()`, or `toString()` recurse across a bidirectional graph.
+- Use projections or dedicated queries when only part of the data is needed.
+- Write integration tests to confirm that saving from one side does not create unintended duplicate relationships.
 
-Nếu chỉ cần tải người theo dõi một người, một thuộc tính `INCOMING` trên entity gốc có thể là đủ. Không cần thêm thuộc tính ngược ở mọi entity chỉ để tiện truy cập trong bộ nhớ.
+If you only need to load a person's followers, a single `INCOMING` field on the root entity may suffice. There is no need to add a reverse field on every entity just for in-memory convenience.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to Handle |
 |---|---|---|
-| `@TargetNode` chứa nhầm node | Hiểu target luôn là đầu mũi tên của graph | Xác định node gốc; với `INCOMING`, target node của mapping là node nguồn của relationship |
-| Không tải được quan hệ đi vào | Bỏ qua `direction`, nên SDN dùng mặc định `OUTGOING` | Khai báo `direction = Direction.INCOMING` |
-| Đưa thuộc tính cạnh vào node | Không dùng `@RelationshipProperties` | Tạo lớp quan hệ và đánh dấu `@RelationshipProperties` |
-| Thiếu `@RelationshipId` | SDN không thể nhận diện relationship hiện có khi cập nhật graph | Thêm trường `@RelationshipId` theo yêu cầu mapping |
-| Có nhiều trường `@TargetNode` | Cố biểu diễn cả hai đầu trong lớp relationship properties | Chỉ giữ một trường cho node ở đầu còn lại |
-| Dùng relationship ID làm mã nghiệp vụ | Nhầm ID persistence với ID công khai | Tạo property nghiệp vụ riêng và constraint phù hợp |
-| Graph tải quá rộng | Khai báo quan hệ hai chiều xuyên nhiều entity | Giới hạn graph, dùng projection hoặc truy vấn riêng |
+| `@TargetNode` contains the wrong node | Assuming target is always the arrowhead of the graph | Identify the root node; with `INCOMING`, the mapping's target node is the relationship's source node |
+| Unable to load incoming relationships | Omitting `direction`, causing SDN to default to `OUTGOING` | Declare `direction = Direction.INCOMING` |
+| Placing edge properties on a node | Not using `@RelationshipProperties` | Create a relationship class and annotate it with `@RelationshipProperties` |
+| Missing `@RelationshipId` | SDN cannot identify existing relationships when updating the graph | Add a `@RelationshipId` field as required by mapping |
+| Multiple `@TargetNode` fields | Trying to represent both ends in the relationship properties class | Keep only one field for the node at the other end |
+| Using the relationship ID as a business code | Confusing a persistence ID with a public ID | Create a separate business property and appropriate constraint |
+| Loading too broad a graph | Declaring bidirectional relationships across many entities | Limit graph scope, use projections, or use dedicated queries |
 
-## 10. Kiểm tra ánh xạ INCOMING
+## 10. Testing INCOMING Mapping
 
-Với dữ liệu:
+With the data:
 
 ```cypher
 CREATE (an:Person {id: 'p-an', name: 'An'})
@@ -250,31 +250,31 @@ CREATE (binh:Person {id: 'p-binh', name: 'Bình'})
 CREATE (an)-[:FOLLOWS {since: date('2024-01-01')}]->(binh);
 ```
 
-Hãy kiểm tra các điểm sau bằng integration test:
+Verify the following points with an integration test:
 
-1. Tải entity Bình bằng ID `p-binh`.
-2. Xác nhận thuộc tính `followers` có một phần tử.
-3. Xác nhận `followers.get(0).getPerson()` là An (`p-an`), tức node ở đầu còn lại của relationship.
-4. Xác nhận thuộc tính `since` thuộc về relationship và giữ đúng ngày.
-5. Kiểm tra Cypher trực tiếp vẫn cho thấy relationship bắt đầu tại An và kết thúc tại Bình.
-6. Thay đổi thuộc tính relationship, lưu lại aggregate theo đúng phạm vi quản lý và xác minh property trên cạnh được cập nhật.
-7. Xóa một phần tử khỏi collection đầy đủ rồi kiểm tra hành vi xóa relationship theo mapping và transaction của ứng dụng.
+1. Load the Bình entity by ID `p-binh`.
+2. Verify that the `followers` field has one element.
+3. Verify that `followers.get(0).getPerson()` is An (`p-an`), i.e., the node at the other end of the relationship.
+4. Verify that the `since` property belongs to the relationship and holds the exact date.
+5. Verify with direct Cypher that the relationship still starts at An and ends at Bình.
+6. Modify the relationship property, save the aggregate within the proper managed scope, and verify that the property on the edge is updated.
+7. Remove an element from the full collection and verify relationship deletion behavior according to the application's mapping and transaction setup.
 
-Các kiểm tra này xác nhận đồng thời hai việc: mũi tên trong graph không bị đảo và `@TargetNode` được ánh xạ theo node gốc đang xét.
+These checks verify two things at once: the arrow in the graph is not reversed, and `@TargetNode` is mapped relative to the root node under consideration.
 
-## 11. Nguyên tắc cần nhớ
+## 11. Key Rules to Remember
 
-- Relationship trong Neo4j luôn có start node và end node cố định theo hướng đã lưu.
-- `direction = INCOMING` có nghĩa relationship đi vào entity đang ánh xạ.
-- `@TargetNode` chỉ node ở đầu còn lại so với entity gốc.
-- Với `OUTGOING`, node ở đầu còn lại là node đích trong graph; với `INCOMING`, node ở đầu còn lại là node nguồn trong graph.
-- Lớp `@RelationshipProperties` cần đúng một `@TargetNode` và một trường `@RelationshipId` theo mapping của Spring Data Neo4j.
-- Không sử dụng relationship ID nội bộ làm mã nghiệp vụ hoặc ID công khai.
-- Chỉ ánh xạ hai chiều khi cần thiết và kiểm tra phạm vi graph được tải.
+- A relationship in Neo4j always has a fixed start node and end node according to its stored direction.
+- `direction = INCOMING` means the relationship enters the entity being mapped.
+- `@TargetNode` points to the node at the other end relative to the root entity.
+- With `OUTGOING`, the node at the other end is the target node in the graph; with `INCOMING`, the node at the other end is the source node in the graph.
+- A `@RelationshipProperties` class requires exactly one `@TargetNode` and one `@RelationshipId` field per Spring Data Neo4j mapping.
+- Do not use the internal relationship ID as a business code or public ID.
+- Only map bidirectionally when necessary and inspect the scope of the loaded graph.
 
-Khi đọc một relationship properties object, hãy luôn xác định entity nào đang sở hữu thuộc tính relationship. Đối với `INCOMING`, `@TargetNode` chính là node mà relationship đi ra từ đó. Nắm được góc nhìn này giúp ánh xạ chính xác các quan hệ đi vào, giữ nguyên ý nghĩa của dữ liệu graph và tránh đảo nhầm vai trò giữa hai node.
+When reading a relationship properties object, always identify which entity owns the relationship field. For `INCOMING`, `@TargetNode` is the node from which the relationship originates. Mastering this perspective lets you map incoming relationships accurately, preserve the meaning of graph data, and avoid reversing the roles of the two nodes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1 – Metadata-based Mapping: Map relationship properties](https://docs.spring.io/spring-data/neo4j/reference/8.1/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j – Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

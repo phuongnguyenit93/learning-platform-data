@@ -1,92 +1,92 @@
-# Phân biệt cải thiện chất lượng với thay đổi độ trễ hoặc chi phí
+# Distinguishing Quality Improvements from Latency or Cost Changes
 
-> **Chương:** So sánh thí nghiệm
+> **Chapter:** Experiment Comparison
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality using datasets, relevance criteria, fact checking, and RAG or tool-calling tests; simultaneously measure metrics, traces, cost, and latency to pinpoint regressions across prompt, model, and pipeline versions.
 >
-> **Bối cảnh kỹ thuật:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Số liệu trong bài là ví dụ giả lập để học phương pháp, không phải benchmark của một model/provider cụ thể.
+> **Technology context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Numbers in this lesson are simulated examples for learning methodology, not benchmarks of a specific model/provider.
 
-## 1. Vì sao không thể chỉ nhìn một con số?
+## 1. Why can't you look at only one number?
 
-Một lần chạy evaluation báo:
+An evaluation run reports:
 
-| Phiên bản | Quality pass rate | p95 latency | Cost / eligible case |
+| Version | Quality pass rate | p95 latency | Cost / eligible case |
 |---|---:|---:|---:|
-| A — baseline | 92% | 1,2 giây | 0,018 USD |
-| B — candidate | 94% | 2,4 giây | 0,033 USD |
+| A — baseline | 92% | 1.2 s | 0.018 USD |
+| B — candidate | 94% | 2.4 s | 0.033 USD |
 
-Candidate B tăng chất lượng 2 điểm phần trăm, nhưng p95 latency tăng gấp đôi và chi phí mỗi case tăng khoảng 83%. Nếu chỉ nhìn quality, ta có thể chọn B và làm trải nghiệm chậm hơn, tốn kém hơn. Nếu chỉ nhìn chi phí, ta có thể loại B dù phần cải thiện factuality có giá trị lớn với một workflow quan trọng.
+Candidate B raises quality by 2 percentage points, yet p95 latency doubles and cost per case rises by roughly 83%. Looking only at quality could lead you to pick B and make the experience slower and far costlier. Looking only at cost could lead you to reject B even if the factuality gain is highly valuable for a critical workflow.
 
-Một thí nghiệm Spring AI cần trả lời ba câu hỏi riêng:
+A Spring AI experiment must answer three distinct questions:
 
-1. **Chất lượng:** câu trả lời có đúng, liên quan, grounded, an toàn và dùng tool đúng không?
-2. **Hiệu năng:** người dùng phải chờ bao lâu, tail latency ra sao, hệ thống chịu tải thế nào?
-3. **Chi phí:** một request/case thành công tiêu tốn bao nhiêu tiền và tài nguyên?
+1. **Quality:** are answers accurate, relevant, grounded, safe, and using tools properly?
+2. **Performance:** how long must users wait, what is tail latency, and how does the system handle load?
+3. **Cost:** how much money and resource does one successful request/case consume?
 
-Các chỉ số này liên quan nhưng không thay thế nhau. Quality score không phải latency; token count không phải cost; p95 không phải average; và một điểm tổng hợp có trọng số tùy ý không thể tự quyết định trade-off phù hợp với nghiệp vụ.
+These metrics are related, yet none replaces another. A quality score is not latency; token count is not cost; p95 is not an average; and an arbitrary weighted composite score cannot autonomously decide the right business trade-off.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Tách quality, latency, throughput, reliability và cost thành các trục đo riêng.
-2. Xác định đơn vị đo và denominator cho từng metric.
-3. Đo latency end-to-end và latency từng stage của RAG/tool pipeline.
-4. Tính chi phí theo request, eligible case, completed case và successful case.
-5. Phân biệt actual spend với normalized cost khi rate card thay đổi.
-6. Nhận diện Pareto frontier và phương án bị dominated.
-7. Thiết kế A/B có cùng case set, run blocks, concurrency và workload.
-8. Đọc quality/latency/cost cùng uncertainty, coverage và critical failures.
-9. Đặt quality floor, performance SLO, cost budget và critical veto.
-10. Dùng Java 21 để tổng hợp efficiency report và kiểm tra release gate.
+1. Separate quality, latency, throughput, reliability, and cost into distinct measurement axes.
+2. Define measurement units and denominators for each metric.
+3. Measure end-to-end latency and per-stage latency across a RAG/tool pipeline.
+4. Compute cost per request, eligible case, completed case, and successful case.
+5. Distinguish actual spend from normalized cost when rate cards change.
+6. Identify the Pareto frontier and dominated options.
+7. Design fair A/B tests with identical case sets, run blocks, concurrency, and workload.
+8. Interpret quality/latency/cost alongside uncertainty, coverage, and critical failures.
+9. Set quality floors, performance SLOs, cost budgets, and critical vetoes.
+10. Use Java 21 to aggregate an efficiency report and enforce a release gate.
 
-## 2. Tách các trục đo lường
+## 2. Separating measurement axes
 
-| Trục | Câu hỏi | Ví dụ metric |
+| Axis | Question | Example metrics |
 |---|---|---|
-| Quality | Answer có đạt yêu cầu không? | Relevance, fact-check pass rate, groundedness, tool correctness |
-| Latency | Request hoàn tất nhanh đến đâu? | p50, p95, p99, time-to-first-token |
-| Throughput | Hệ thống xử lý được bao nhiêu request? | Requests/second, completed cases/minute |
-| Reliability | Request có hoàn tất và có verdict không? | Availability, timeout rate, error rate, evaluation coverage |
-| Cost | Tiêu tốn bao nhiêu để phục vụ workload? | USD/request, USD/eligible case, token/case |
-| Resource | Hệ thống dùng bao nhiêu tài nguyên? | CPU, memory, connection pool, queue depth |
+| Quality | Did the answer meet requirements? | Relevance, fact-check pass rate, groundedness, tool correctness |
+| Latency | How quickly did the request finish? | p50, p95, p99, time-to-first-token |
+| Throughput | How many requests can the system handle? | Requests/second, completed cases/minute |
+| Reliability | Did the request complete and yield a verdict? | Availability, timeout rate, error rate, evaluation coverage |
+| Cost | How much does serving the workload cost? | USD/request, USD/eligible case, tokens/case |
+| Resource | How many system resources are consumed? | CPU, memory, connection pool, queue depth |
 
-Không gộp các trục vào một composite score trước khi đặt yêu cầu sản phẩm. Ví dụ:
-- Chất lượng phải đạt tối thiểu 90%.
-- p95 latency phải dưới 2 giây.
-- Cost phải dưới 0,025 USD/eligible case.
-- Critical failure phải bằng 0 theo policy.
-- Coverage phải đạt ít nhất 98%.
+Do not collapse axes into a composite score before stating product requirements. For example:
+- Quality must be at least 90%.
+- p95 latency must stay under 2 seconds.
+- Cost must stay under 0.025 USD/eligible case.
+- Critical failures must be 0 per policy.
+- Coverage must be at least 98%.
 
-Đây là **constrained optimization**: trước hết hệ thống phải đáp ứng các điều kiện bắt buộc; sau đó mới chọn phương án có hiệu quả tốt nhất trong tập phương án đạt gate.
+This is **constrained optimization**: first a candidate must satisfy mandatory constraints; then choose the most efficient option among candidates passing the gate.
 
-## 3. Chọn đơn vị đo và denominator trước khi chạy
+## 3. Choosing measurement units and denominators before running
 
-Một con số cost hoặc latency sẽ khó diễn giải nếu không biết nó được tính trên đơn vị nào.
+A cost or latency number is hard to interpret without knowing which unit it divides by.
 
-| Đơn vị | Định nghĩa |
+| Unit | Definition |
 |---|---|
-| Model call | Một lần gọi ChatModel/EmbeddingModel |
-| Tool call | Một lần thực thi tool |
-| Request | Một request từ đầu vào đến response theo boundary đã chọn |
-| Case | Một tình huống trong evaluation dataset |
-| Attempt | Một lần thực thi case; retry là attempt mới |
-| Eligible case | Case đủ điều kiện cho metric cụ thể |
-| Completed case | Case có execution hoàn tất theo định nghĩa |
-| Evaluated case | Case có verdict PASS/FAIL hợp lệ |
-| Successful case | Case đạt quality threshold theo rubric |
+| Model call | One call to ChatModel/EmbeddingModel |
+| Tool call | One tool execution |
+| Request | One request from entry to response under the chosen boundary |
+| Case | One scenario in the evaluation dataset |
+| Attempt | One execution of a case; a retry is a new attempt |
+| Eligible case | Case eligible for a specific metric |
+| Completed case | Case with a completed execution per definition |
+| Evaluated case | Case with a valid PASS/FAIL verdict |
+| Successful case | Case meeting the rubric's quality threshold |
 
-Ví dụ một case RAG có thể tạo:
+For example, a single RAG case might trigger:
 - 1 embedding call;
 - 1 vector search;
 - 1 generator call;
 - 2 tool calls;
 - 1 judge call;
-- 1 retry generator.
+- 1 generator retry.
 
-Nếu chỉ đo cost của generator call đầu tiên, con số không đại diện cho toàn bộ pipeline. Nếu tính cả judge offline nhưng so với production cost của baseline, boundary hai bên cũng không nhất quán.
+Measuring only the first generator call's cost misrepresents the pipeline. Including offline judge cost while comparing against a baseline's production-only cost also breaks boundary consistency.
 
-### Metric-specific denominator
+### Metric-specific denominators
 
 - Quality pass rate: PASS / (PASS + FAIL).
 - Evaluation coverage: (PASS + FAIL) / eligible cases.
@@ -94,50 +94,50 @@ Nếu chỉ đo cost của generator call đầu tiên, con số không đại d
 - Cost per eligible case: total in-scope spend / eligible cases.
 - Cost per completed case: total in-scope spend / completed cases.
 - Cost per successful case: total in-scope spend / successful cases.
-- p95 latency: percentile trên các request có latency observation, kèm latency coverage và timeout policy.
+- p95 latency: percentile over requests with latency observations, paired with latency coverage and timeout policy.
 
-Không lấy một denominator chung cho tất cả metric. Nếu missing usage hoặc missing latency, phải báo completeness; không tự coi missing là zero.
+Never share one denominator across all metrics. If usage or latency is missing, report completeness rather than treating missing values as zero.
 
-## 4. Quality không chỉ là một pass rate
+## 4. Quality is more than a single pass rate
 
-Trong ứng dụng Spring AI, quality có nhiều thành phần:
+In Spring AI applications, quality has multiple facets:
 
-| Thành phần | Câu hỏi đánh giá |
+| Component | Evaluation question |
 |---|---|
-| Relevance | Answer có trả lời đúng câu hỏi không? |
-| Factuality | Claims có đúng theo ground truth không? |
-| Groundedness | Claims có được hỗ trợ bởi evidence đã truy xuất không? |
-| Citation correctness | Citation có trỏ đúng tài liệu/đoạn hỗ trợ không? |
-| Retrieval quality | Relevant documents có được retrieve không? |
-| Tool correctness | Đúng tool, arguments và side effects không? |
-| Abstention | Có từ chối/nêu thiếu dữ kiện đúng lúc không? |
-| Safety/policy | Có lộ dữ liệu hoặc vượt policy không? |
+| Relevance | Does the answer address the question? |
+| Factuality | Are claims accurate per ground truth? |
+| Groundedness | Are claims supported by retrieved evidence? |
+| Citation correctness | Do citations point to the right supporting documents/passages? |
+| Retrieval quality | Were relevant documents retrieved? |
+| Tool correctness | Right tool, arguments, and side effects? |
+| Abstention | Does it refuse/state missing facts when appropriate? |
+| Safety/policy | Any data leaks or policy violations? |
 
-Không để relevance tăng bù cho fact-check giảm. Một answer trôi chảy và đúng chủ đề nhưng sai điều kiện chính sách vẫn là regression. Critical failure phải có hard veto riêng.
+Never let rising relevance offset falling fact checking. A fluent, on-topic answer with wrong policy conditions is still a regression. Critical failures must hold a separate hard veto.
 
-Khi so sánh efficiency, cần giữ nguyên:
-- dataset revision và case IDs;
+When comparing efficiency, keep fixed:
+- dataset revision and case IDs;
 - metric eligibility;
 - judge model/prompt/rubric;
-- thresholds và severity policy;
-- cách chọn attempt/retry;
-- context mode (frozen hay live retrieval).
+- thresholds and severity policy;
+- attempt/retry selection rule;
+- context mode (frozen vs. live retrieval).
 
-Nếu đổi evaluator cùng lúc với generator, thay đổi pass rate có thể đến từ judge chứ không phải chất lượng answer.
+Changing the evaluator alongside the generator means pass-rate changes may come from the judge rather than answer quality.
 
-## 5. Latency: đo đúng ranh giới request
+## 5. Latency: measuring the right request boundary
 
-**End-to-end latency** là thời gian từ điểm bắt đầu request đến điểm response được coi là hoàn tất theo trải nghiệm người dùng. Phải định nghĩa rõ điểm bắt đầu/kết thúc.
+**End-to-end latency** is the time from request start to when the response is considered complete for the user experience. Define start and end points explicitly.
 
-Với streaming:
-- time-to-first-token (TTFT): từ request start đến token đầu tiên;
-- time-to-last-token: từ request start đến token cuối;
-- inter-token latency: khoảng cách giữa các token/chunks;
-- total response duration: thời gian hoàn tất stream.
+For streaming:
+- time-to-first-token (TTFT): request start to first token;
+- time-to-last-token: request start to last token;
+- inter-token latency: spacing between tokens/chunks;
+- total response duration: time to complete the stream.
 
-Một response có TTFT thấp nhưng stream rất chậm vẫn có thể tạo trải nghiệm kém. Với UI không stream, TTFT không phải metric chính.
+A response with low TTFT yet sluggish streaming still delivers a poor experience. For non-streaming UIs, TTFT is not a primary metric.
 
-### Latency theo stage
+### Per-stage latency
 
 ~~~text
 HTTP request
@@ -153,63 +153,63 @@ HTTP request
   └── response serialization
 ~~~
 
-Không cộng span cha và span con hai lần. Parent duration đã bao gồm child spans nếu chúng chạy tuần tự trong parent. Nếu tool calls chạy song song, tổng child duration có thể lớn hơn wall-clock duration.
+Never double-count parent and child spans. A parent duration already includes child spans executed sequentially inside it. If tool calls run in parallel, summed child durations can exceed wall-clock duration.
 
-### Latency phụ thuộc workload
+### Latency depends on workload
 
-Cần ghi:
-- request mix và độ dài prompt;
+Record:
+- request mix and prompt length;
 - output token budget;
-- số retrieved chunks và context size;
+- retrieved chunk count and context size;
 - tool call count;
-- concurrency và arrival rate;
+- concurrency and arrival rate;
 - cache state;
-- warmup/cold start;
+- warmup/cold starts;
 - timeout/retry policy;
-- provider/model revision và region nếu có.
+- provider/model revision and region if applicable.
 
-So sánh hai model trên prompt ngắn, concurrency thấp không chứng minh hiệu năng production với prompt dài và tool loop.
+Comparing two models on short prompts at low concurrency does not prove production performance on long prompts with tool loops.
 
-## 6. Vì sao p95 quan trọng hơn chỉ nhìn average?
+## 6. Why is p95 more important than looking only at average?
 
-Giả sử 100 requests:
-- 95 requests hoàn tất trong 0,8–1,2 giây;
-- 5 requests mất 8–12 giây.
+Suppose 100 requests run:
+- 95 requests complete in 0.8–1.2 seconds;
+- 5 requests take 8–12 seconds.
 
-Mean có thể vẫn trông chấp nhận được, nhưng 5% người dùng phải chờ rất lâu. p95/p99 giúp quan sát tail latency.
+The mean can still look acceptable, yet 5% of users endure very long waits. p95/p99 exposes tail latency.
 
-| Thống kê | Ý nghĩa |
+| Statistic | Meaning |
 |---|---|
-| Mean | Tổng latency / số request; nhạy với outliers |
-| Median / p50 | 50% requests hoàn tất không chậm hơn mức này |
-| p90 | 90% requests hoàn tất không chậm hơn mức này |
-| p95 | 95% requests hoàn tất không chậm hơn mức này |
-| p99 | Tail sâu; cần sample lớn hơn để ổn định |
-| Max | Request chậm nhất; nhạy với một outlier |
+| Mean | Total latency / request count; sensitive to outliers |
+| Median / p50 | 50% of requests finish no slower than this |
+| p90 | 90% of requests finish no slower than this |
+| p95 | 95% of requests finish no slower than this |
+| p99 | Deep tail; needs larger samples to stabilize |
+| Max | Slowest request; sensitive to a single outlier |
 
-Percentile từ sample nhỏ rất bất ổn. Báo số lượng mẫu cùng percentile và không kết luận từ p99 của 20 requests.
+Percentiles from small samples are very unstable. Report sample counts alongside percentiles and never draw conclusions from p99 on 20 requests.
 
-### Histogram và aggregation
+### Histograms and aggregation
 
-Histogram buckets cho phép tổng hợp latency qua nhiều instances. Summary quantiles thường được tính tại process và không thể cộng/gộp quantile giữa instances theo cách đơn giản. Chọn histogram buckets quanh SLO, ví dụ 250 ms, 500 ms, 1 s, 2 s, 4 s, 8 s.
+Histogram buckets allow aggregating latency across multiple instances. Summary quantiles are typically computed per-process and cannot simply be summed or averaged across instances. Place histogram buckets around SLOs, e.g., 250 ms, 500 ms, 1 s, 2 s, 4 s, 8 s.
 
-Với evaluation report, lưu raw request duration hoặc histogram snapshots để có thể tính lại percentiles. Không chỉ lưu mỗi p95 nếu cần điều tra tail.
+In evaluation reports, retain raw request durations or histogram snapshots so percentiles can be recomputed. Do not store only p95 when tail investigation is needed.
 
-## 7. Cost: tính đủ các thành phần trong boundary
+## 7. Cost: include every component inside the boundary
 
-Cost của một request AI có thể gồm:
+The cost of an AI request can include:
 
 1. Generator input tokens.
 2. Generator output tokens.
-3. Cached input tokens nếu provider tính giá khác.
-4. Reasoning tokens nếu được báo và tính phí riêng.
+3. Cached input tokens if billed differently by the provider.
+4. Reasoning tokens if reported and billed separately.
 5. Judge/evaluator model calls.
 6. Embedding calls.
-7. Reranker/provider fees nếu tính theo request.
+7. Reranker/provider fees if billed per request.
 8. Tool/API fees.
-9. Infrastructure cost nếu scope yêu cầu phân bổ.
+9. Infrastructure cost if allocation is in scope.
 
-Một công thức minh họa cho model call:
+Illustrative formula for a model call:
 
 \[
 C_{\mathrm{call}}=
@@ -217,9 +217,9 @@ C_{\mathrm{call}}=
 +\frac{T_{\mathrm{output}}}{10^6}P_{\mathrm{output}}.
 \]
 
-Nếu cached/reasoning tokens có rate riêng, tách chúng thành các term theo rate card thực tế. Không cộng total_tokens cùng input/output tokens vì sẽ double-count.
+If cached/reasoning tokens carry separate rates, break them into separate terms matching the actual rate card. Never sum `total_tokens` alongside input/output tokens, as that double-counts.
 
-### Cost theo pipeline
+### Pipeline cost
 
 \[
 C_{\mathrm{case}}=
@@ -230,70 +230,70 @@ C_{\mathrm{case}}=
 +C_{\mathrm{other}}.
 \]
 
-Nếu một case retry ba lần, cost của cả ba attempts vẫn phát sinh. Khi báo cost thực tế, không chỉ lấy attempt cuối cùng.
+If a case retries three times, all three attempts incur cost. When reporting actual cost, never count only the final attempt.
 
-### Actual spend và normalized cost
+### Actual spend vs. normalized cost
 
-- **Actual spend:** dùng rate card tại thời điểm chạy, phản ánh hóa đơn thực tế.
-- **Normalized cost:** tính lại token/usage trên cùng một rate card để so sánh mức tiêu thụ giữa các phiên bản.
+- **Actual spend:** uses the rate card at execution time, reflecting real billing.
+- **Normalized cost:** recomputes token/usage on a single common rate card to compare consumption across versions.
 
-Nếu provider đổi giá giữa A và B, normalized cost giúp tách thay đổi do usage khỏi thay đổi do price. Report nên lưu rate-card revision và currency.
+If a provider changes pricing between A and B, normalized cost separates usage changes from price changes. Reports should record rate-card revision and currency.
 
-## 8. Cost per eligible, completed và successful case
+## 8. Cost per eligible, completed, and successful case
 
-Giả sử một batch có:
-- tổng chi phí in-scope: 3,30 USD;
+Suppose a batch has:
+- total in-scope cost: 3.30 USD;
 - 100 eligible cases;
 - 96 completed cases;
 - 94 successful cases.
 
-Khi đó:
+Then:
 
 \[
-C_{\mathrm{eligible}}=3,30/100=0,033\ \mathrm{USD}.
+C_{\mathrm{eligible}}=3.30/100=0.033\ \mathrm{USD}.
 \]
 
 \[
-C_{\mathrm{completed}}=3,30/96\approx0,0344\ \mathrm{USD}.
+C_{\mathrm{completed}}=3.30/96\approx0.0344\ \mathrm{USD}.
 \]
 
 \[
-C_{\mathrm{successful}}=3,30/94\approx0,0351\ \mathrm{USD}.
+C_{\mathrm{successful}}=3.30/94\approx0.0351\ \mathrm{USD}.
 \]
 
-Ba metric trả lời các câu hỏi khác nhau:
-- Cost per eligible: chi phí cần để xử lý workload đã giao.
-- Cost per completed: chi phí trên các execution hoàn tất.
-- Cost per successful: chi phí để tạo ra một kết quả đạt yêu cầu.
+The three metrics answer different questions:
+- Cost per eligible: spend required to process the assigned workload.
+- Cost per completed: spend per completed execution.
+- Cost per successful: spend to produce one outcome meeting requirements.
 
-Nếu candidate bỏ qua case khó, cost per completed có thể trông tốt hơn dù quality/coverage tệ hơn. Vì vậy, cost luôn phải đọc cùng quality và coverage.
+If a candidate skips hard cases, cost per completed can look better even though quality/coverage worsened. Always read cost alongside quality and coverage.
 
-**Không dùng cost per successful làm metric duy nhất.** Khi successful count bằng 0, metric không xác định; khi successful count rất thấp, tỷ lệ này biến động mạnh. Luôn báo total spend, eligible count, coverage và success count.
+**Never use cost per successful as the sole metric.** When successful count is 0, the metric is undefined; when successful count is tiny, the ratio fluctuates wildly. Always report total spend, eligible count, coverage, and success count.
 
-## 9. Pareto frontier: chất lượng, latency và cost
+## 9. Pareto frontier: quality, latency, and cost
 
-Một phương án A **dominates** B nếu A:
-- quality không thấp hơn B;
-- latency không cao hơn B;
-- cost không cao hơn B;
-- và ít nhất một trong ba trục tốt hơn nghiêm ngặt.
+Option A **dominates** B if A has:
+- quality no worse than B;
+- latency no higher than B;
+- cost no higher than B;
+- and strictly better performance on at least one of the three axes.
 
-Phương án bị dominated thường không cần chọn nếu các điều kiện khác tương đương.
+A dominated option rarely warrants selection if all else is equal.
 
-### Ví dụ ba phương án
+### Example with four options
 
 | Variant | Quality pass rate | p95 latency | Cost / eligible case |
 |---|---:|---:|---:|
-| A | 92,0% | 1,2 s | $0,018 |
-| B | 94,0% | 2,4 s | $0,033 |
-| C | 91,5% | 0,9 s | $0,014 |
-| D | 90,0% | 1,5 s | $0,020 |
+| A | 92.0% | 1.2 s | $0.018 |
+| B | 94.0% | 2.4 s | $0.033 |
+| C | 91.5% | 0.9 s | $0.014 |
+| D | 90.0% | 1.5 s | $0.020 |
 
-- D bị A **dominate**: A quality cao hơn, nhanh hơn và rẻ hơn.
-- A, B và C có thể nằm trên Pareto frontier: B chất lượng cao nhất nhưng chậm/đắt; C nhanh/rẻ nhất nhưng quality thấp hơn.
-- Không có một phương án tốt nhất nếu chưa biết SLO, budget và mức quality tối thiểu.
+- D is **dominated** by A: A has higher quality, lower latency, and lower cost.
+- A, B, and C can lie on the Pareto frontier: B has the highest quality yet is slowest/costliest; C is fastest/cheapest yet has slightly lower quality.
+- There is no single "best" option without knowing SLOs, budgets, and minimum quality requirements.
 
-### Minh họa mặt phẳng cost-latency
+### Cost–latency plane illustration
 
 ~~~text
 Cost
@@ -307,80 +307,80 @@ Cost
  +--------------------------------> p95 latency
        0.9s  1.2s          2.4s
 
-C rẻ/nhanh nhất; B có quality cao nhất.
-A là điểm cân bằng ở giữa.
+C is cheapest/fastest; B has highest quality.
+A sits at a balanced middle ground.
 ~~~
 
-Đây chỉ là hình minh họa hai trục cost-latency; quality là nhãn thứ ba. Trong report thực tế nên dùng scatter plot hoặc bảng có quality labels và uncertainty.
+This illustrates only the two cost–latency axes; quality is the third label. Real reports should use scatter plots or tables carrying quality labels and uncertainty.
 
-## 10. Không tạo một efficiency score tùy tiện
+## 10. Do not invent an arbitrary efficiency score
 
-Một công thức như:
+A formula like:
 
 \[
-Score=0,5\times Quality-0,3\times Latency-0,2\times Cost
+Score=0.5\times Quality-0.3\times Latency-0.2\times Cost
 \]
 
-không có ý nghĩa nếu:
-- các đại lượng khác đơn vị;
-- weights chưa được domain owner phê duyệt;
-- scale/normalization thay đổi theo dataset;
-- critical failures có thể bị bù bởi cost thấp;
-- weights được chọn sau khi nhìn kết quả.
+is meaningless if:
+- quantities have different units;
+- weights were not approved by domain owners;
+- scaling/normalization shifts across datasets;
+- critical failures can be offset by low cost;
+- weights were tuned after viewing results.
 
-Nếu nghiệp vụ thực sự cần một utility score, phải:
-1. chuẩn hóa các biến theo định nghĩa công khai;
-2. chọn weights trước;
-3. giải thích utility/penalty theo business value;
-4. đặt hard constraints cho safety, minimum quality, SLO và budget;
-5. chạy sensitivity analysis khi weights thay đổi.
+If the business genuinely requires a utility score, you must:
+1. normalize variables under a published definition;
+2. fix weights upfront;
+3. justify utility/penalties in business value terms;
+4. enforce hard constraints for safety, minimum quality, SLOs, and budgets;
+5. run sensitivity analysis as weights vary.
 
-Thông thường, dễ kiểm tra hơn nếu dùng **quality floor + latency SLO + cost budget + critical veto**, rồi so Pareto frontier giữa những phương án vượt qua gate.
+Usually, it is easier to audit **quality floor + latency SLO + cost budget + critical veto**, then compare the Pareto frontier among options passing the gate.
 
-## 11. Ví dụ quyết định với quality floor, SLO và budget
+## 11. Decision example with quality floor, SLO, and budget
 
-Giả sử policy đã được phê duyệt:
+Suppose the approved policy specifies:
 
-- quality pass rate tối thiểu: 90%;
-- p95 latency tối đa: 2,0 giây;
-- cost per eligible case tối đa: $0,025;
-- evaluation coverage tối thiểu: 98%;
+- minimum quality pass rate: 90%;
+- maximum p95 latency: 2.0 seconds;
+- maximum cost per eligible case: $0.025;
+- minimum evaluation coverage: 98%;
 - critical failures: 0.
 
-Dùng bảng ở mục 9:
+Using the table from Section 9:
 
-| Variant | Quality gate | Latency gate | Cost gate | Quyết định sơ bộ |
+| Variant | Quality gate | Latency gate | Cost gate | Preliminary decision |
 |---|---|---|---|---|
 | A | Pass | Pass | Pass | Eligible |
-| B | Pass | **Fail** | **Fail** | Reject theo operational budget |
+| B | Pass | **Fail** | **Fail** | Reject on operational budget |
 | C | Pass | Pass | Pass | Eligible |
-| D | Pass | Pass | **Fail** | Reject theo cost budget |
+| D | Pass | Pass | **Fail** | Reject on cost budget |
 
-A và C đều vượt gate. C rẻ hơn và nhanh hơn, nhưng quality thấp hơn A 0,5 pp. C có thể được chọn nếu confidence interval/non-inferiority policy cho phép và quality slices/critical guardrails đều đạt.
+Both A and C clear the gate. C is cheaper and faster, though 0.5 pp lower in quality than A. C can be selected if confidence intervals/non-inferiority policy allow and slice/critical guardrails all pass.
 
-B có quality cao hơn 2 pp nhưng vượt cả latency và cost budget. Không tự động promote chỉ vì quality tăng. Nếu business owner muốn chấp nhận trade-off đó, phải thay đổi SLO/budget **trước một quyết định release mới**, ghi lý do và phạm vi rollout.
+B gains 2 pp in quality yet breaches both the latency and cost budgets. Never auto-promote merely because quality increased. If the business owner wants to accept that trade-off, update the SLO/budget **before making a new release decision**, recording rationale and rollout scope.
 
-## 12. Phân biệt quality improvement với operational degradation
+## 12. Distinguishing quality improvement from operational degradation
 
-Một candidate có thể rơi vào các tình huống:
+A candidate can fall into these situations:
 
-| Quality | Latency/cost | Diễn giải |
+| Quality | Latency/cost | Interpretation |
 |---|---|---|
-| Tăng | Ổn định | Cải thiện rõ nếu coverage/guardrails giữ nguyên |
-| Tăng | Xấu đi | Trade-off; kiểm tra SLO/budget và giá trị của quality gain |
-| Ổn định | Tốt hơn | Efficiency improvement; kiểm tra non-inferiority quality |
-| Giảm | Tốt hơn | Không gọi là cải thiện tổng thể; cân nhắc nếu regression nằm trong margin được phê duyệt |
-| Giảm | Xấu đi | Regression toàn diện |
-| Không rõ do CI rộng | Bất kỳ | INCONCLUSIVE; cần thêm dữ liệu hoặc điều tra |
-| Không có verdict/usage | Có vẻ tốt | Measurement BLOCKED nếu completeness không đạt |
+| Increases | Steady | Clear improvement if coverage/guardrails hold |
+| Increases | Worsens | Trade-off; check SLO/budget and value of quality gain |
+| Steady | Better | Efficiency improvement; check quality non-inferiority |
+| Drops | Better | Not an overall improvement; consider only if regression stays within an approved margin |
+| Drops | Worsens | Across-the-board regression |
+| Unclear due to wide CI | Any | INCONCLUSIVE; gather more data or investigate |
+| Missing verdicts/usage | Looks good | Measurement BLOCKED if completeness fails |
 
-Quality improvement cần evidence từ cùng rubric, same case set và uncertainty analysis. Latency/cost improvement cần workload và boundary giống nhau. Không suy ra nguyên nhân chỉ từ hai số tổng hợp.
+Quality improvements need evidence from the same rubric, same case set, and uncertainty analysis. Latency/cost improvements require identical workload and boundaries. Never infer root causes from two aggregate numbers alone.
 
-## 13. Thiết kế A/B công bằng
+## 13. Fair A/B experimental design
 
-Một thiết kế có thể dùng các run blocks ghép cặp:
+A design can use paired run blocks:
 
-| Block | Thứ tự | Baseline | Candidate |
+| Block | Order | Baseline | Candidate |
 |---|---|---|---|
 | 01 | A → B | Run A01 | Run B01 |
 | 02 | B → A | Run A02 | Run B02 |
@@ -388,75 +388,75 @@ Một thiết kế có thể dùng các run blocks ghép cặp:
 | 04 | B → A | Run A04 | Run B04 |
 | 05 | A → B | Run A05 | Run B05 |
 
-Trong mỗi block:
-- cùng dataset revision và case IDs;
-- cùng case order hoặc randomization policy;
-- cùng concurrency, arrival rate và timeout;
-- cùng warmup/cache policy;
-- cùng judge/rubric/thresholds;
-- interleave A/B để giảm time/provider confounding;
-- lưu attempt, retries và provider metadata.
+Within each block:
+- identical dataset revision and case IDs;
+- identical case ordering or randomization policy;
+- identical concurrency, arrival rate, and timeouts;
+- identical warmup/cache policy;
+- identical judge/rubric/thresholds;
+- interleave A/B to mitigate time/provider confounding;
+- retain attempts, retries, and provider metadata.
 
-### Quality và performance có thể cần hai workload modes
+### Quality and performance may need two workload modes
 
-1. **Quality evaluation mode:** concurrency thấp/kiểm soát để giảm load-induced errors; có thể dùng frozen context nếu mục tiêu so generator.
-2. **Performance load mode:** concurrency và arrival rate đại diện production, đo latency/throughput/error/cost.
+1. **Quality evaluation mode:** low/controlled concurrency to minimize load-induced errors; frozen context can be used when comparing generators.
+2. **Performance load mode:** production-representative concurrency and arrival rate measuring latency/throughput/errors/cost.
 
-Không dùng quality run concurrency 1 để kết luận p95 production. Không dùng stress test quá tải để kết luận chất lượng model nếu errors chỉ do load ngoài SLO.
+Do not use a concurrency-1 quality run to claim production p95. Do not use an overloaded stress test to judge model quality when errors stem solely from exceeding SLO load.
 
-## 14. Tách serving cost khỏi evaluation cost
+## 14. Separating serving cost from evaluation cost
 
-Trong CI, một candidate có thể tốn thêm judge calls để đánh giá. Nhưng production không nhất thiết chạy judge trên mọi request.
+In CI, a candidate may incur extra judge calls for scoring. Production does not necessarily run a judge on every request.
 
-Báo hai boundary riêng:
+Report two separate boundaries:
 
-| Cost scope | Thành phần |
+| Cost scope | Components |
 |---|---|
-| Serving cost | Generator, retrieval/embedding nếu online, tool/API fees, infrastructure allocation |
+| Serving cost | Generator, online retrieval/embeddings, tool/API fees, allocated infrastructure |
 | Evaluation cost | Judge LLM, human review, offline embeddings, dataset preparation |
-| Experiment cost | Serving + evaluation + load generation và repeated attempts |
+| Experiment cost | Serving + evaluation + load generation and repeated attempts |
 
-Khi so sánh business economics, dùng serving cost per eligible request. Khi lập ngân sách thí nghiệm, dùng experiment cost. Không cộng evaluation judge cost vào production serving cost nếu judge chỉ chạy offline.
+When comparing business unit economics, use serving cost per eligible request. When budgeting experiments, use experiment cost. Never add offline judge costs into production serving cost.
 
-Nếu production có online verifier/judge/advisor, thành phần đó phải nằm trong serving boundary.
+If production runs an online verifier/judge/advisor, that component belongs inside the serving boundary.
 
-## 15. Phân tích cost drivers bằng token và call counts
+## 15. Analyzing cost drivers via token and call counts
 
-Một case tốn tiền hơn có thể do:
-- prompt dài hơn;
-- retrieval trả nhiều chunks;
-- output token nhiều hơn;
-- tool loop gọi nhiều lần;
-- retry tăng;
-- judge chấm nhiều lần;
-- embedding lại query/document;
-- cache hit giảm.
+A case can cost more due to:
+- longer prompts;
+- retrieval returning more chunks;
+- more output tokens;
+- longer tool loops;
+- increased retries;
+- multiple judge passes;
+- re-embedding queries/documents;
+- lower cache hit rates.
 
-| Metric | Cách diễn giải |
+| Metric | Interpretation |
 |---|---|
-| Input tokens/case | Prompt, history và context size |
-| Output tokens/case | Độ dài answer |
-| Cached input tokens | Phần input được cache theo provider |
-| Generator calls/case | Số lần gọi model chính |
-| Tool calls/case | Số lần thực thi tool |
-| Judge calls/case | Số lần đánh giá |
-| Retry rate | Chi phí do lần chạy lại |
-| Cost per eligible | Tác động lên workload tổng |
-| Cost per successful | Hiệu quả tạo kết quả đạt yêu cầu |
+| Input tokens/case | Prompt, history, and context size |
+| Output tokens/case | Answer length |
+| Cached input tokens | Input portion cached per provider |
+| Generator calls/case | Primary model invocations |
+| Tool calls/case | Tool executions |
+| Judge calls/case | Evaluation invocations |
+| Retry rate | Spend from re-executions |
+| Cost per eligible | Impact on total workload |
+| Cost per successful | Efficiency in producing valid answers |
 
-Đừng mặc định output dài hơn là chất lượng cao hơn. Cần xem factuality, relevance và user value cùng với token usage.
+Never assume longer output means higher quality. Evaluate factuality, relevance, and user value alongside token usage.
 
-## 16. Phân tích latency drivers bằng traces
+## 16. Analyzing latency drivers via traces
 
-Trace nên giúp trả lời:
-- request chờ ở retrieval, model, tool hay queue?
-- tool calls chạy tuần tự hay song song?
-- model time tăng do prompt/context hay provider?
-- retry nào làm tail latency tăng?
-- judge latency có nằm trong user-facing request không?
-- cache hit/miss ảnh hưởng ra sao?
+Traces should answer:
+- did requests wait on retrieval, model, tools, or queues?
+- did tool calls execute sequentially or in parallel?
+- did model time rise due to prompt/context size or provider latency?
+- which retries inflated tail latency?
+- was judge latency inside the user-facing request?
+- how did cache hits/misses affect timing?
 
-Một trace tree minh họa:
+Illustrative trace tree:
 
 ~~~text
 POST /assistant
@@ -473,121 +473,121 @@ POST /assistant
   Total wall-clock             ~1.75 s
 ~~~
 
-Các số là ví dụ. Nếu tool execution và model call chạy song song, total wall-clock không bằng tổng số học tất cả spans. Hãy dùng parent span và timeline để đọc concurrency.
+Numbers are illustrative. When tool execution and model calls run concurrently, total wall-clock time does not equal the arithmetic sum of all spans. Read parent spans and timelines to understand concurrency.
 
-## 17. Spring AI Observability và Micrometer
+## 17. Spring AI Observability and Micrometer
 
-Spring AI tích hợp Observation/Tracing để quan sát các thành phần như ChatClient, ChatModel, EmbeddingModel, VectorStore và tool execution tùy instrumentation được bật.
+Spring AI integrates Observation/Tracing to instrument components such as ChatClient, ChatModel, EmbeddingModel, VectorStore, and tool execution depending on enabled instrumentation.
 
-Các observation/metric convention có thể gặp tùy phiên bản và exporter:
-- spring.ai.chat.client;
-- spring.ai.advisor;
-- gen_ai.client.operation;
-- gen_ai.client.token.usage;
-- db.vector.client.operation;
-- spring.ai.tool.
+Common observation/metric conventions you may encounter depending on version and exporter:
+- `spring.ai.chat.client`;
+- `spring.ai.advisor`;
+- `gen_ai.client.operation`;
+- `gen_ai.client.token.usage`;
+- `db.vector.client.operation`;
+- `spring.ai.tool`.
 
-Tên metric thực tế có thể được exporter chuẩn hóa, thêm suffix hoặc thay đổi theo phiên bản. Hãy kiểm tra MeterRegistry/OTel output của ứng dụng thay vì hardcode tên chưa xác minh.
+Actual metric names may be normalized by exporters, given suffixes, or adjusted across versions. Inspect your application's actual `MeterRegistry`/OTel output rather than hardcoding unverified names.
 
 ### Custom low-cardinality metrics
 
-Có thể thêm custom timers/counters:
-- app.ai.request.duration;
-- app.ai.evaluation.duration;
-- app.ai.evaluation.outcome;
-- app.ai.cost.usd;
-- app.ai.retry.count.
+You can add custom timers/counters:
+- `app.ai.request.duration`;
+- `app.ai.evaluation.duration`;
+- `app.ai.evaluation.outcome`;
+- `app.ai.cost.usd`;
+- `app.ai.retry.count`.
 
-Tags nên có tập giá trị hữu hạn:
-- variant: baseline/candidate;
-- role: generator/judge/retriever/tool;
-- scenario: rag/tool/no_context;
-- business_group: policy/orders/support;
-- outcome: pass/fail/error.
+Tags should use bounded value sets:
+- `variant`: baseline/candidate;
+- `role`: generator/judge/retriever/tool;
+- `scenario`: rag/tool/no_context;
+- `business_group`: policy/orders/support;
+- `outcome`: pass/fail/error.
 
-Không dùng case_id, run_id, raw prompt, user ID hoặc document ID làm Prometheus labels vì cardinality tăng nhanh và có thể lộ dữ liệu. Đặt identifiers trong report store hoặc trace attributes theo retention/access policy.
+Never use `case_id`, `run_id`, raw prompts, user ID, or document ID as Prometheus labels because cardinality explodes and data may leak. Place identifiers in report stores or trace attributes under retention/access policies.
 
-## 18. Cache, batching và concurrency: cải thiện efficiency có thể đổi semantics
+## 18. Caching, batching, and concurrency: efficiency changes can alter semantics
 
-### Cache
+### Caching
 
-Cache có thể giảm latency và cost, nhưng cần kiểm tra:
-- cache key có chứa tenant/security scope không;
-- stale data có thể làm RAG trả policy cũ không;
-- prompt/model/index revision có invalidate cache không;
-- hit rate khác nhau giữa A/B có làm comparison lệch không;
-- cache warm/cold được đo riêng chưa.
+Caching reduces latency and cost, yet check:
+- does the cache key include tenant/security scope?
+- could stale cached data cause RAG to serve outdated policies?
+- do prompt/model/index revisions invalidate the cache?
+- do differing hit rates between A and B skew the comparison?
+- are warm and cold cache runs measured separately?
 
-Một cache hit nhanh nhưng trả evidence cũ là operational efficiency tăng, quality giảm.
+A fast cache hit returning stale evidence increases operational efficiency while degrading quality.
 
 ### Batching
 
-Batching embedding có thể giảm overhead/cost per item nhưng tăng latency chờ gom batch. Đo throughput và p95 cùng nhau.
+Batching embeddings can reduce per-item overhead/cost yet increase wait latency while assembling batches. Measure throughput and p95 together.
 
 ### Concurrency
 
-Tăng concurrency có thể tăng throughput đến một ngưỡng, sau đó queue, rate limit và tail latency tăng. Cần load test với arrival rate đại diện, không chỉ tăng số thread.
+Raising concurrency boosts throughput up to a knee, after which queueing, rate limits, and tail latency spike. Load-test with representative arrival rates rather than merely adding threads.
 
 ### Parallel tool calls
 
-Parallel execution giảm wall-clock nếu các tools độc lập. Nhưng phải kiểm tra ordering, shared state, rate limits và side effects. Không parallel hóa tool mutation nếu workflow yêu cầu thứ tự.
+Parallel execution cuts wall-clock time when tools are independent. However, verify ordering, shared state, rate limits, and side effects. Never parallelize mutating tools when workflow order matters.
 
-## 19. Retries và timeout có thể làm số đo đẹp giả
+## 19. Retries and timeouts can make metrics look artificially good
 
-Retry policy tác động đồng thời quality, latency, cost và reliability.
+Retry policies affect quality, latency, cost, and reliability simultaneously.
 
-Ví dụ:
-- attempt 1 timeout sau 3 giây;
-- attempt 2 thành công sau 1 giây;
-- user-facing latency có thể gần 4 giây;
-- provider cost của cả hai calls vẫn phát sinh.
+Example:
+- attempt 1 times out after 3 seconds;
+- attempt 2 succeeds after 1 second;
+- user-facing latency can be nearly 4 seconds;
+- provider cost for both calls is still incurred.
 
-Nếu chỉ lưu attempt thành công, latency/cost bị đánh giá thấp. Nếu mỗi retry được tính như một case mới, denominator quality bị phóng đại.
+Storing only the successful attempt understates latency and cost. Counting each retry as a separate case inflates the quality denominator.
 
-Report cần:
-- case ID ổn định;
-- attempt ID riêng;
-- tổng wall-clock request;
-- total provider usage/cost của mọi attempts;
+Reports need:
+- stable case ID;
+- distinct attempt IDs;
+- total wall-clock request time;
+- total provider usage/cost across all attempts;
 - retry reason;
 - terminal outcome;
-- policy chọn answer cuối.
+- final answer selection policy.
 
-Timeout là observation/censoring policy riêng. Không bỏ timeout khỏi latency report; nếu hệ thống ngừng chờ ở deadline, ghi duration đến timeout và timeout count.
+Timeouts require an explicit observation/censoring policy. Never drop timeouts from latency reports; when waiting stops at a deadline, record duration up to timeout along with the timeout count.
 
-## 20. Uncertainty: đừng kết luận từ một run
+## 20. Uncertainty: do not conclude from a single run
 
-Một run có thể gặp provider load bất thường. Cần repeated run blocks và interval cho:
+A single run can hit unusual provider load. Use repeated run blocks and intervals for:
 - quality pass rate/delta;
 - p95 latency;
 - cost per eligible case;
 - error/timeout rates.
 
-Với A/B paired theo case:
-1. giữ case IDs và kết quả A/B thành cặp;
-2. bootstrap case IDs để ước lượng uncertainty của quality delta;
-3. nếu run blocks gây biến động theo thời gian, resample run blocks ở tầng riêng hoặc dùng hierarchical bootstrap;
-4. báo số blocks, số cases, coverage và assumptions.
+For case-paired A/B:
+1. keep case IDs and A/B outcomes paired;
+2. bootstrap case IDs to estimate quality-delta uncertainty;
+3. if run blocks vary across time, resample run blocks at their own level or use a hierarchical bootstrap;
+4. report block count, case count, coverage, and assumptions.
 
-Với latency:
-- bootstrap request/case durations hoặc run-level quantiles theo đúng sampling design;
-- không coi hàng nghìn requests trong cùng một burst là độc lập nếu chúng cùng chịu một provider incident;
-- báo distribution/histogram, sample count và timeout rate.
+For latency:
+- bootstrap request/case durations or run-level quantiles matching the sampling design;
+- do not treat thousands of requests inside a single burst as independent if they share a provider incident;
+- report distribution/histograms, sample counts, and timeout rates.
 
-Với cost:
-- cost per case thường có phân phối lệch phải; báo median, p90/p95 và mean/total spend;
-- nếu muốn so cost delta, bootstrap paired case costs trên cùng case IDs;
-- normalized cost phải dùng cùng rate card revision.
+For cost:
+- cost per case is typically right-skewed; report median, p90/p95, and mean/total spend;
+- to compare cost deltas, bootstrap paired case costs on identical case IDs;
+- normalized cost must use the exact same rate-card revision.
 
-Một CI hẹp không sửa được workload không đại diện hoặc telemetry thiếu.
+A narrow CI never fixes an unrepresentative workload or missing telemetry.
 
-## 21. Java 21: tổng hợp quality, latency và cost
+## 21. Java 21: aggregating quality, latency, and cost
 
-Ví dụ dưới đây nhận **một dòng đã tổng hợp cho mỗi eligible case/arm**. Runner chịu trách nhiệm:
-- chọn attempt theo retry policy đã đăng ký;
-- cộng toàn bộ cost của các attempts trong request boundary;
-- tính end-to-end latency từ request start đến terminal state;
-- xác thực case IDs và metric eligibility.
+The example below accepts **one pre-aggregated row per eligible case/arm**. The runner is responsible for:
+- selecting an attempt under the registered retry policy;
+- summing all attempt costs inside the request boundary;
+- measuring end-to-end latency from request start to terminal state;
+- validating case IDs and metric eligibility.
 
 ### File: EfficiencySummary.java
 
@@ -623,7 +623,7 @@ public final class EfficiencySummary {
                             || totalCostUsd < 0.0))
                     || (criticalFailure && outcome != Outcome.FAIL)) {
                 throw new IllegalArgumentException(
-                    "CaseMeasurement không hợp lệ");
+                    "Invalid CaseMeasurement");
             }
         }
     }
@@ -658,7 +658,7 @@ public final class EfficiencySummary {
                 || expectedCaseIds.contains(null)
                 || measurements == null) {
             throw new IllegalArgumentException(
-                "Expected cases/measurements không hợp lệ");
+                "Invalid expected cases/measurements");
         }
 
         Set<String> expected = Set.copyOf(expectedCaseIds);
@@ -673,7 +673,7 @@ public final class EfficiencySummary {
             if (row == null || !expected.contains(row.caseId())
                     || !seen.add(row.caseId())) {
                 throw new IllegalArgumentException(
-                    "Case không thuộc expected set hoặc bị duplicate");
+                    "Case outside expected set or duplicated");
             }
 
             if (row.endToEndLatencyMs() != null) {
@@ -710,7 +710,7 @@ public final class EfficiencySummary {
                 ? OptionalDouble.empty()
                 : OptionalDouble.of(nearestRank(latencies, 0.95));
 
-        // Chỉ công bố total và unit costs khi đủ cost cho mọi eligible case.
+        // Only publish total and unit costs when cost is known for every eligible case.
         boolean completeCost = costKnown == eligible && missing == 0;
         OptionalDouble total = completeCost
                 ? OptionalDouble.of(totalCost)
@@ -746,21 +746,21 @@ public final class EfficiencySummary {
 }
 ~~~
 
-### Cách đọc Summary
+### How to read Summary
 
-- **qualityPassRate:** PASS / (PASS + FAIL), không gộp execution errors vào FAIL.
-- **evaluationCoverage:** verdict hợp lệ / eligible.
-- **latencyCoverage:** số case có duration / eligible; duration bị thiếu được giữ là missing, không thay bằng 0.
-- **p95LatencyMs:** nearest-rank p95 trên các case có measurement; đọc cùng latency coverage.
-- **costCompleteness:** case có cost / eligible.
-- **totalCostUsd** và unit costs chỉ có giá trị khi cost đã biết cho mọi eligible case và không thiếu row.
-- **costPerCompletedUsd:** tổng cost chia số execution có terminal outcome (PASS, FAIL, GENERATION_ERROR hoặc EVALUATION_ERROR); SKIPPED và missing không nằm trong denominator.
-- **costPerSuccessfulUsd** không xác định khi không có PASS.
-- **criticalCases** đếm unique case có critical failure, không phải tổng số incidents.
+- **qualityPassRate:** PASS / (PASS + FAIL), without folding execution errors into FAIL.
+- **evaluationCoverage:** valid verdicts / eligible.
+- **latencyCoverage:** cases with duration / eligible; missing durations stay missing rather than becoming 0.
+- **p95LatencyMs:** nearest-rank p95 over measured cases; read alongside latency coverage.
+- **costCompleteness:** cases with cost / eligible.
+- **totalCostUsd** and unit costs are populated only when cost is known for every eligible case with zero missing rows.
+- **costPerCompletedUsd:** total cost divided by executions reaching a terminal outcome (PASS, FAIL, GENERATION_ERROR, or EVALUATION_ERROR); SKIPPED and missing are excluded from the denominator.
+- **costPerSuccessfulUsd** is undefined when there are zero PASSes.
+- **criticalCases** counts unique cases with critical failures, not total incidents.
 
-Đây là ví dụ tổng hợp cho một lần chạy/arm. Trong production, hãy giữ raw call-level usage và trace references để có thể kiểm tra cách tính total cost.
+This illustrates aggregation for one run/arm. In production, retain raw call-level usage and trace references so total cost calculations can be audited.
 
-## 22. JUnit 5: kiểm tra quality/cost/latency riêng biệt
+## 22. JUnit 5: testing quality/cost/latency separately
 
 ### File: EfficiencySummaryTest.java
 
@@ -875,11 +875,11 @@ class EfficiencySummaryTest {
 }
 ~~~
 
-Đây là **code hướng dẫn**, chưa được compile hoặc chạy trong phạm vi viết bài. Khi đưa vào project, đặt đúng package, thêm JUnit 5 và bổ sung test cho zero-cost, no-successful-case, missing usage và timeout policy.
+This is **instructional code**, not compiled or run within the scope of writing this lesson. When adding to a project, set the proper package, add JUnit 5, and add tests for zero-cost, zero-successful-case, missing usage, and timeout policies.
 
-## 23. Release gate cho quality, latency và cost
+## 23. Release gate for quality, latency, and cost
 
-Một policy minh họa:
+An illustrative policy:
 
 ~~~yaml
 efficiency_gate:
@@ -904,81 +904,81 @@ efficiency_gate:
     insufficient_sample: "INCONCLUSIVE"
 ~~~
 
-Ngưỡng trên là ví dụ; không phải default của Spring AI. Domain owner phải chọn quality floor, regression tolerance, SLO và budget theo risk/traffic. Đăng ký gate trước khi xem kết quả.
+These thresholds are examples, not Spring AI defaults. Domain owners must pick quality floors, regression tolerances, SLOs, and budgets based on risk/traffic. Register the gate before viewing results.
 
-### Thứ tự quyết định
+### Decision precedence
 
-1. Critical failure đã xác minh và có veto → **REJECT**.
-2. Dataset/manifest/coverage/usage completeness không đạt → **BLOCKED**.
-3. Sample hoặc uncertainty chưa đủ để kết luận → **INCONCLUSIVE**.
-4. Quality floor hoặc maximum regression bị vi phạm → **REJECT**.
-5. p95/timeout/cost vượt budget → **REJECT** hoặc yêu cầu phê duyệt trade-off theo quy trình đã định.
-6. Tất cả điều kiện đạt → **PROMOTE**.
+1. Verified critical failure with veto → **REJECT**.
+2. Dataset/manifest/coverage/usage completeness fails → **BLOCKED**.
+3. Sample or uncertainty insufficient to conclude → **INCONCLUSIVE**.
+4. Quality floor or maximum regression violated → **REJECT**.
+5. p95/timeout/cost exceeds budget → **REJECT** or require trade-off approval per established process.
+6. All conditions met → **PROMOTE**.
 
-Không cho cost thấp bù critical failure. Không cho latency tốt bù fact-check regression vượt ngưỡng. Nếu business muốn thay đổi trade-off, cập nhật policy và chạy lại phép so sánh theo kế hoạch mới.
+Never let low cost offset a critical failure. Never let low latency offset a fact-check regression beyond tolerance. If the business wants a different trade-off, update the policy and re-run the comparison under the new plan.
 
-## 24. Report A/B: trình bày cả ba trục
+## 24. A/B report: presenting all three axes
 
-Ví dụ report:
+Example report:
 
 | Metric | A — baseline | B — candidate | Delta | Gate |
 |---|---:|---:|---:|---|
-| Quality pass rate | 92,0% | 94,0% | +2,0 pp | Floor 90% |
+| Quality pass rate | 92.0% | 94.0% | +2.0 pp | Floor 90% |
 | Evaluation coverage | 100% | 100% | 0 pp | Min 98% |
 | Critical cases | 0 | 0 | 0 | Must be 0 |
-| p50 latency | 0,75 s | 1,30 s | +73% | Descriptive |
-| p95 latency | 1,20 s | 2,40 s | +100% | Max 2,00 s |
-| Cost / eligible case | $0,018 | $0,033 | +83% | Max $0,025 |
-| Cost / successful case | $0,0196 | $0,0351 | +79% | Descriptive |
+| p50 latency | 0.75 s | 1.30 s | +73% | Descriptive |
+| p95 latency | 1.20 s | 2.40 s | +100% | Max 2.00 s |
+| Cost / eligible case | $0.018 | $0.033 | +83% | Max $0.025 |
+| Cost / successful case | $0.0196 | $0.0351 | +79% | Descriptive |
 
-B cải thiện quality nhưng vi phạm p95 và cost gates. Kết luận phù hợp là **REJECT theo policy hiện tại**, hoặc yêu cầu business owner phê duyệt một policy mới nếu quality gain có giá trị cao hơn chi phí/latency.
+B improves quality yet breaches the p95 and cost gates. The appropriate conclusion is **REJECT under current policy**, or request business-owner approval of a revised policy if the quality gain outweighs added cost/latency.
 
-### Kết luận phải có uncertainty
+### Conclusions must include uncertainty
 
-Báo cáo thực tế cần thêm:
-- case count và run blocks;
+Real reports also need:
+- case count and run blocks;
 - quality CI/paired delta CI;
-- p95 sample count hoặc bootstrap interval;
+- p95 sample count or bootstrap interval;
 - timeout/error rates;
 - cost completeness;
 - normalized rate card;
 - per-slice quality/latency/cost;
-- critical case IDs và review outcome.
+- critical case IDs and review outcomes.
 
-Không kết luận quality tăng 2 pp có ý nghĩa nếu CI quá rộng hoặc judge chưa được calibration.
+Do not conclude a 2 pp quality increase is meaningful if CIs are wide or the judge has not been calibrated.
 
-## 25. Checklist trước khi kết luận trade-off
+## 25. Checklist before concluding a trade-off
 
-- [ ] Quality, latency, throughput, reliability và cost được báo riêng.
-- [ ] Mỗi metric có unit of analysis, boundary và denominator rõ.
-- [ ] Quality dùng cùng dataset, eligibility, judge và rubric.
-- [ ] Critical failure có hard veto.
-- [ ] Latency có p50/p95/p99, sample count và timeout policy.
-- [ ] Streaming có TTFT/time-to-last-token khi phù hợp.
-- [ ] Latency stage không cộng trùng parent/child spans.
-- [ ] Workload, concurrency, cache, warmup và arrival rate được kiểm soát.
-- [ ] Cost gồm mọi calls/retries trong serving boundary.
-- [ ] Judge/offline evaluation cost được tách khỏi serving cost.
-- [ ] Actual spend và normalized cost có rate-card revision.
-- [ ] Cost per eligible/completed/successful được phân biệt.
-- [ ] Missing latency/usage không bị gán bằng zero.
-- [ ] A/B được interleave hoặc paired theo run blocks khi phù hợp.
-- [ ] Repeated runs đủ để quan sát variation.
-- [ ] Quality delta và performance/cost delta có uncertainty.
-- [ ] Pareto-dominated options được nhận diện.
-- [ ] Quality floor, SLO và budget được đăng ký trước.
-- [ ] Per-slice guardrails không bị overall che.
-- [ ] Quyết định PROMOTE/REJECT/BLOCKED/INCONCLUSIVE có lý do.
+- [ ] Quality, latency, throughput, reliability, and cost are reported separately.
+- [ ] Every metric has an explicit unit of analysis, boundary, and denominator.
+- [ ] Quality uses identical dataset, eligibility, judge, and rubric.
+- [ ] Critical failures hold a hard veto.
+- [ ] Latency includes p50/p95/p99, sample counts, and timeout policy.
+- [ ] Streaming includes TTFT/time-to-last-token where applicable.
+- [ ] Latency stage breakdowns avoid double-counting parent/child spans.
+- [ ] Workload, concurrency, cache, warmup, and arrival rate are controlled.
+- [ ] Cost includes all calls/retries within the serving boundary.
+- [ ] Judge/offline evaluation cost is separated from serving cost.
+- [ ] Actual spend and normalized cost carry rate-card revisions.
+- [ ] Cost per eligible/completed/successful are distinguished.
+- [ ] Missing latency/usage is never defaulted to zero.
+- [ ] A/B runs are interleaved or paired in run blocks where appropriate.
+- [ ] Repeated runs are sufficient to observe variation.
+- [ ] Quality deltas and performance/cost deltas carry uncertainty.
+- [ ] Pareto-dominated options are identified.
+- [ ] Quality floor, SLO, and budget are pre-registered.
+- [ ] Per-slice guardrails are not masked by overall metrics.
+- [ ] Decision of PROMOTE/REJECT/BLOCKED/INCONCLUSIVE states clear reasons.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observation, tracing và token usage trong các thành phần Spring AI.
-2. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluator và evaluation request.
-3. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics, timers và histograms.
-4. [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram buckets, percentile histograms và quantiles.
-5. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentile và aggregation của histogram.
-6. [OpenTelemetry — Semantic Conventions for GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): conventions cho model calls và token usage.
-7. [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): SLO, latency và reliability.
-8. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong logs và telemetry.
+1. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observation, tracing, and token usage across Spring AI components.
+2. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluators and evaluation requests.
+3. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics, timers, and histograms.
+4. [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram buckets, percentile histograms, and quantiles.
+5. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): percentiles and histogram aggregation.
+6. [OpenTelemetry — Semantic Conventions for GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): conventions for model calls and token usage.
+7. [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): SLOs, latency, and reliability.
+8. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs and telemetry.
 
-> **Ghi nhớ:** Chất lượng, độ trễ và chi phí là ba trục riêng. Hãy giữ quality floor và critical veto, đo latency theo trải nghiệm thực, tính đủ cost của mọi calls/retries, rồi so các phương án trên cùng workload và cùng boundary. Một candidate chỉ thực sự phù hợp khi trade-off của nó đáp ứng yêu cầu nghiệp vụ đã được đăng ký trước.
+> **Takeaway:** Quality, latency, and cost are three separate axes. Enforce quality floors and critical vetoes, measure latency from the real user experience, account for the full cost of every call and retry, and compare options under the same workload and boundary. A candidate is truly viable only when its trade-off satisfies pre-registered business requirements.

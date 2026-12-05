@@ -1,106 +1,106 @@
-# Kiểm thử đối xứng đọc–ghi và tương thích dữ liệu cũ
+# Symmetric Read–Write Testing and Legacy Data Compatibility
 
-## 1. Vì sao converter cần được kiểm thử như một hợp đồng dữ liệu?
+## 1. Why Must Converters Be Tested Like a Data Contract?
 
-Trong chương **Chuyển đổi dữ liệu** của module **SPRING_DATA_COMMONS**, converter nối mô hình Java với biểu diễn mà tầng lưu trữ hiểu được. Một thay đổi nhỏ như đổi cách ghi số tiền, tên enum hoặc múi giờ có thể tác động đến dữ liệu đã tồn tại, truy vấn repository và những phiên bản ứng dụng đang chạy song song.
+In the **Data Conversion** chapter of the **SPRING_DATA_COMMONS** module, converters connect the Java model with a representation understood by the storage layer. A small change such as altering how monetary amounts, enum names, or time zones are written can affect existing data, repository queries, and concurrently running application versions.
 
-Spring Data Commons cung cấp hạ tầng `CustomConversions` và các annotation định hướng đọc/ghi. Converter cần được đăng ký tường minh vào cơ chế conversion của module tương ứng; chỉ đặt annotation hoặc có class trong classpath chưa đủ. [Spring Data Commons: Custom Conversions](https://docs.spring.io/spring-data/commons/reference/custom-conversions.html)
+Spring Data Commons provides the `CustomConversions` infrastructure and directional read/write annotations. Converters must be registered explicitly into the corresponding module's conversion mechanism; merely placing annotations or having classes on the classpath is not enough. [Spring Data Commons: Custom Conversions](https://docs.spring.io/spring-data/commons/reference/custom-conversions.html)
 
-Mục tiêu kiểm thử gồm ba câu hỏi khác nhau:
+Testing goals cover three distinct questions:
 
-1. Ghi rồi đọc có giữ nguyên ý nghĩa nghiệp vụ không?
-2. Đọc dữ liệu cũ có cho ra giá trị đúng, theo chính sách đã công bố không?
-3. Đường persistence thực tế có sử dụng đúng converter và giữ hợp đồng của database không?
+1. Does writing then reading preserve business meaning?
+2. Does reading legacy data produce the right value according to the published policy?
+3. Does the actual persistence path use the right converters and preserve the database contract?
 
-Bài sử dụng một giá trị `Money` để minh họa. Đây là lựa chọn phục vụ kiểm thử converter, không phải khuyến nghị lưu mọi số tiền thành chuỗi. Kiểu lưu trữ phải phù hợp với nhu cầu tính toán, tìm kiếm và sắp xếp của từng kho dữ liệu.
+This lesson uses a `Money` value for illustration. This choice is for demonstrating converter testing, not a recommendation to store every monetary amount as a string. The storage type must fit the calculation, search, and sorting needs of each data store.
 
-## 2. Xác định chính xác “đối xứng” nghĩa là gì
+## 2. Defining Exactly What "Symmetric" Means
 
-Gọi:
+Let:
 
-- `D` là tập giá trị domain hợp lệ.
-- `S` là tập biểu diễn lưu trữ được reader hỗ trợ.
-- `W: D → S` là hàm ghi.
-- `R: S → D` là hàm đọc.
-- `N` là quy tắc chuẩn hóa domain đã được chấp nhận.
-- `C(s) = W(R(s))` là dạng lưu trữ chuẩn hóa của một biểu diễn hợp lệ.
+- `D` be the set of valid domain values.
+- `S` be the set of storage representations supported by the reader.
+- `W: D → S` be the write function.
+- `R: S → D` be the read function.
+- `N` be the accepted domain normalization rule.
+- `C(s) = W(R(s))` be the canonical storage form of a valid representation.
 
-### 2.1. Đối xứng từ domain
+### 2.1. Symmetry from the Domain Side
 
 ```text
 R(W(x)) = N(x)
 ```
 
-Nếu domain đã được chuẩn hóa ngay khi tạo object, có thể kiểm tra `R(W(x)).equals(x)`. Nếu domain cho phép nhiều cách biểu diễn cùng một ý nghĩa, cần so sánh theo hợp đồng nghiệp vụ thay vì theo identity của object.
+If the domain already normalizes upon object creation, you can check `R(W(x)).equals(x)`. If the domain allows multiple representations of the same meaning, compare according to the business contract instead of object identity.
 
-Ví dụ, số `12.3` và `12.30` có thể là cùng số tiền nhưng có scale khác nhau. Với `BigDecimal`, `equals()` xét cả giá trị và scale, còn so sánh thứ tự bằng `compareTo()` xem các giá trị bằng nhau về số học là bằng nhau. Test phải chọn chủ đích, không sửa assertion chỉ để làm test xanh. [Java API: BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html)
+For example, `12.3` and `12.30` may be the same monetary amount with different scales. For `BigDecimal`, `equals()` considers both value and scale, while ordering comparison via `compareTo()` treats numerically equal values as equal. Tests must choose intentionally, not alter assertions just to make tests pass. [Java API: BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html)
 
-### 2.2. Đối xứng từ biểu diễn lưu trữ
+### 2.2. Symmetry from the Storage Representation Side
 
 ```text
 W(R(s)) = C(s)
 ```
 
-Không nhất thiết yêu cầu kết quả bằng nguyên chuỗi đầu vào. Nếu reader chấp nhận dữ liệu cũ `USD 12.3` và writer hiện tại ghi `v2|USD|12.30`, việc thay đổi chuỗi có thể là chuẩn hóa được thiết kế trước.
+Requiring the result to equal the exact input string is not always necessary. If the reader accepts legacy data `USD 12.3` and the current writer outputs `v2|USD|12.30`, the string change can be an intentional normalization designed upfront.
 
-Dạng chuẩn cần ổn định:
+The canonical form must be stable:
 
 ```text
 C(C(s)) = C(s)
 ```
 
-Thuộc tính này gọi là tính lũy đẳng của chuẩn hóa: chạy thêm một vòng đọc–ghi không tiếp tục biến đổi dữ liệu.
+This property is called idempotence of normalization: running an additional read–write cycle does not continue transforming the data.
 
-### 2.3. Khi không thể yêu cầu bằng nhau tuyệt đối
+### 2.3. When Exact Equality Cannot Be Required
 
-Nếu storage chỉ giữ mili giây nhưng domain giữ nano giây, phép chuyển đổi đã làm mất độ chính xác. Cần chọn một trong các hướng: tăng khả năng lưu trữ, giới hạn domain ngay từ đầu hoặc định nghĩa rõ phép chuẩn hóa có mất dữ liệu được nghiệp vụ chấp nhận.
+If storage only keeps milliseconds while the domain holds nanoseconds, the conversion loses precision. Choose one direction: increase storage capability, constrain the domain upfront, or explicitly define a lossy normalization accepted by the business.
 
-Nếu writer mã hóa với nonce ngẫu nhiên, hai lần ghi cùng giá trị có thể cho ra byte khác nhau. Khi đó, kiểm tra khả năng khôi phục và ý nghĩa dữ liệu; không áp dụng máy móc assertion bằng nhau giữa ciphertext của hai lần ghi.
+If the writer encrypts with a random nonce, two writes of the same value can yield different bytes. In that case, test recoverability and data semantics; do not mechanically assert equality between ciphertexts from two writes.
 
-Một epsilon tùy ý không phải lời giải chung. Sai số phải có đơn vị, giới hạn và lý do nghiệp vụ cụ thể.
+An arbitrary epsilon is not a general solution. Any tolerance must have a specific unit, bound, and business rationale.
 
-## 3. Round-trip hiện tại không chứng minh tương thích lịch sử
+## 3. Current Round-Trip Does Not Prove Historical Compatibility
 
-Gọi `R_old`, `W_old` là reader/writer cũ và `R_new`, `W_new` là reader/writer mới.
+Let `R_old`, `W_old` be the old reader/writer and `R_new`, `W_new` be the new reader/writer.
 
-| Hợp đồng | Điều cần chứng minh |
+| Contract | What must be proven |
 | --- | --- |
-| `R_new(W_new(x)) = N(x)` | Dữ liệu vừa ghi bằng phiên bản mới có thể đọc đúng. |
-| `R_new(W_old(x)) = N(x)` | Phiên bản mới đọc được dữ liệu do phiên bản cũ ghi trong phạm vi hỗ trợ. |
-| `R_old(W_new(x))` có kết quả hợp lệ | Phiên bản cũ có đọc được dữ liệu mới khi cùng hoạt động hoặc rollback hay không. |
-| `W_new(R_new(s_old)) = C(s_old)` | Dữ liệu cũ được chuyển sang dạng chuẩn theo đúng kỳ vọng. |
+| `R_new(W_new(x)) = N(x)` | Data newly written by the new version can be read properly. |
+| `R_new(W_old(x)) = N(x)` | The new version can read data written by the old version within supported scope. |
+| `R_old(W_new(x))` produces a valid result | Whether the old version can read new data when running concurrently or during rollback. |
+| `W_new(R_new(s_old)) = C(s_old)` | Legacy data is converted to the canonical form as expected. |
 
-Hai chiều tương thích giữa phiên bản không tự kéo theo nhau. Một reader mới đọc cả hai định dạng không làm reader cũ hiểu được định dạng mới.
+Two directions of cross-version compatibility do not automatically imply each other. A new reader reading both formats does not make an old reader understand the new format.
 
-Ngoài ra, writer và reader mới có thể cùng sai theo cách bù trừ. Chẳng hạn writer nhân số tiền với `1000` và reader chia cho `1000`: round-trip vẫn trả lại giá trị ban đầu, nhưng dữ liệu thực tế không còn đúng hợp đồng với hệ thống khác.
+In addition, the new writer and reader could both be wrong in compensating ways. For example, the writer multiplies amounts by `1000` and the reader divides by `1000`: round-trips still return the original value, yet the actual persisted data breaks the contract with other systems.
 
-Vì vậy cần đồng thời có test round-trip, test đầu ra cố định và fixture lịch sử độc lập với writer hiện tại.
+Therefore, you need round-trip tests, fixed-output tests, and historical fixtures independent of the current writer simultaneously.
 
-## 4. Đặt hợp đồng cho ví dụ Money
+## 4. Setting the Contract for the Money Example
 
-Ví dụ giới hạn nghiệp vụ như sau:
+The example defines business constraints as follows:
 
-| Thành phần | Chính sách minh họa |
+| Component | Illustrative policy |
 | --- | --- |
-| Tiền tệ | Chỉ `USD` và `VND`; tên được trim và đổi sang chữ hoa bằng `Locale.ROOT`. |
-| Scale của USD | Hai chữ số thập phân. |
-| Scale của VND | Không có chữ số thập phân. |
-| Làm tròn | Không tự làm tròn; giá trị cần làm tròn sẽ bị từ chối. |
-| Độ lớn | Precision sau chuẩn hóa không vượt quá 18. |
-| Giá trị âm | Được phép để biểu diễn điều chỉnh hoặc hoàn tiền. |
-| Định dạng cũ | `USD 12.3`, cho phép khoảng trắng phân cách và ở hai đầu chuỗi. |
-| Định dạng ghi hiện tại | `v2|USD|12.30`. |
-| Cú pháp số được đọc | Số thập phân thường, không phân cách hàng nghìn và không dùng dạng số mũ. |
-| Version lạ | Từ chối rõ ràng, không đoán theo định dạng cũ. |
-| Đầu vào quá dài | Reader từ chối chuỗi dài hơn 80 ký tự trong ví dụ. |
+| Currency | Only `USD` and `VND`; name is trimmed and uppercased using `Locale.ROOT`. |
+| Scale for USD | Two decimal digits. |
+| Scale for VND | Zero decimal digits. |
+| Rounding | No automatic rounding; values requiring rounding are rejected. |
+| Magnitude | Precision after normalization does not exceed 18. |
+| Negative values | Allowed to represent adjustments or refunds. |
+| Legacy format | `USD 12.3`, allowing separator whitespace and leading/trailing whitespace. |
+| Current write format | `v2|USD|12.30`. |
+| Readable number syntax | Plain decimal number, no thousands separators and no exponential notation. |
+| Unknown version | Explicitly reject, do not guess using legacy format. |
+| Oversized input | Reader rejects strings longer than 80 characters in the example. |
 
-Đây là hợp đồng của bài toán giả định. Không dùng bảng này như danh mục quy tắc đầy đủ cho mọi tiền tệ.
+This is the contract of a hypothetical problem. Do not use this table as a comprehensive rule catalog for all currencies.
 
-Lựa chọn dấu `|` phù hợp ở đây vì tiền tệ và số tiền bị giới hạn theo grammar. Nếu dữ liệu chứa văn bản tự do có thể mang dấu phân cách, cần thiết kế escaping hoặc chọn một cấu trúc tuần tự hóa phù hợp hơn.
+Choosing the `|` delimiter fits here because currency and amount are grammar-constrained. If data contains free-form text that could carry delimiters, design escaping or choose a more suitable serialization structure.
 
-## 5. Cặp converter minh họa
+## 5. Illustrative Converter Pair
 
-Mã dưới đây dùng Java record, phù hợp với Java 17 trở lên, cùng API conversion của Spring Framework và Spring Data. Tất cả kiểu được đặt trong một lớp bao ngoài để thể hiện trọn ví dụ.
+The code below uses a Java record, suitable for Java 17 and later, along with the conversion APIs of Spring Framework and Spring Data. All types are placed inside an outer class to show the complete example.
 
 ```java
 package example.conversion;
@@ -200,21 +200,21 @@ public final class MoneyConversions {
 }
 ```
 
-Các điểm có chủ đích trong thiết kế:
+Intentional design points:
 
-- Domain chuẩn hóa scale ngay trong constructor nên record equality phù hợp với hợp đồng đã chọn.
-- Writer chỉ có một định dạng đầu ra hiện tại.
-- Reader chấp nhận định dạng cũ nhưng không dùng nhánh legacy để che lỗi version mới.
-- `split(..., -1)` giữ phần rỗng ở cuối để dữ liệu thiếu amount không bị bỏ qua khi kiểm tra cấu trúc.
-- Reader và writer không giữ trạng thái thay đổi theo từng lần gọi.
+- The domain normalizes scale right in the constructor so record equality matches the chosen contract.
+- The writer has only one current output format.
+- The reader accepts the legacy format but does not use the legacy branch to mask errors in new versions.
+- `split(..., -1)` preserves trailing empty parts so data missing an amount is not skipped during structural checks.
+- Reader and writer hold no mutable state across calls.
 
-SPI `Converter<S,T>` yêu cầu triển khai an toàn khi dùng đồng thời; đầu vào được framework truyền cho `convert()` theo hợp đồng không null. Việc gọi trực tiếp method trong unit test là một ranh giới khác; ví dụ dùng `requireNonNull` để báo lỗi sớm. [Spring Framework: Converter SPI](https://docs.spring.io/spring-framework/reference/core/validation/convert.html)
+The `Converter<S,T>` SPI requires thread-safe implementations; inputs passed by the framework to `convert()` are non-null by contract. Calling the method directly in unit tests is a different boundary; the example uses `requireNonNull` to fail fast. [Spring Framework: Converter SPI](https://docs.spring.io/spring-framework/reference/core/validation/convert.html)
 
-## 6. Kiểm thử converter bằng kỳ vọng độc lập
+## 6. Testing Converters with Independent Expectations
 
-Các ví dụ kiểm thử sử dụng JUnit Jupiter. Parameterized test cần module `junit-jupiter-params`; dùng phiên bản phù hợp với JDK và bộ dependency của dự án. [JUnit: Parameterized Tests](https://docs.junit.org/current/writing-tests/parameterized-classes-and-tests.html)
+The test examples use JUnit Jupiter. Parameterized tests require the `junit-jupiter-params` module; use versions compatible with the project's JDK and dependency set. [JUnit: Parameterized Tests](https://docs.junit.org/current/writing-tests/parameterized-classes-and-tests.html)
 
-### 6.1. Bộ kiểm thử mẫu
+### 6.1. Sample Test Suite
 
 ```java
 package example.conversion;
@@ -312,61 +312,61 @@ class MoneyConversionsTest {
 }
 ```
 
-`storageFixtures()` chứa dữ liệu cố định và đầu ra kỳ vọng tường minh. Nó không gọi writer hiện tại để tạo đầu vào cũ; nhờ đó, một thay đổi writer không âm thầm viết lại lịch sử trong test.
+`storageFixtures()` holds fixed data and explicit expected outputs. It does not invoke the current writer to generate old inputs; as a result, a writer change will not silently rewrite history in tests.
 
-Vòng lặp domain bao phủ nhiều giá trị có thể lặp lại kết quả ổn định. Đây là tập mẫu có hệ thống, không phải bằng chứng cho toàn bộ không gian giá trị. Có thể bổ sung property-based testing để sinh nhiều trường hợp hơn, với seed có thể ghi nhận và tái hiện lỗi.
+The domain loop covers many values deterministically. This is a systematic sample, not proof across the entire value space. Property-based testing can be added to generate more cases, with a recordable seed to reproduce failures.
 
-### 6.2. Những trường hợp biên nên bổ sung
+### 6.2. Boundary Cases to Add
 
-| Nhóm dữ liệu | Kiểm tra cần có |
+| Data group | Checks needed |
 | --- | --- |
-| Biên precision | Giá trị lớn nhất được hỗ trợ, giá trị vượt biên, âm và dương. |
-| Scale | Giá trị cần thêm số 0, bỏ số 0 thừa và giá trị buộc phải làm tròn. |
-| Null tại tầng mapping | Thuộc tính null, cột SQL NULL, field document thiếu; phân biệt theo store. |
-| Cấu trúc | Thiếu thành phần, thừa thành phần, version không hỗ trợ. |
-| Ngôn ngữ và môi trường | Locale khác nhau, cấu hình môi trường không làm thay đổi dạng chuẩn. |
-| Dữ liệu sai lịch sử | Dữ liệu từng được ghi lỗi cần chính sách xử lý riêng, không tự coi là hợp lệ. |
+| Precision boundaries | Maximum supported value, out-of-bounds value, negative and positive. |
+| Scale | Values needing padded zeros, trailing zeros stripped, and values requiring rounding. |
+| Null at the mapping layer | Null property, SQL NULL column, missing document field; distinguish per store. |
+| Structure | Missing components, extra components, unsupported versions. |
+| Language and environment | Different locales, environment settings do not alter canonical form. |
+| Historically invalid data | Previously written malformed data needs an explicit policy, not treated as valid automatically. |
 
-Với converter thời gian, bổ sung thời điểm quanh chuyển đổi DST, offset, múi giờ và giới hạn độ chính xác của storage. Converter mặc định cho một số kiểu thời gian cục bộ có thể phụ thuộc múi giờ hệ thống; đây là lý do cần cố định môi trường hoặc cấu hình rõ chiến lược. [Commons: các converter thời gian mặc định](https://docs.spring.io/spring-data/commons/reference/custom-conversions.html)
+For temporal converters, add instants around DST transitions, offsets, time zones, and storage precision limits. Default converters for some local temporal types can depend on the system time zone; that is why the environment should be pinned or the strategy explicitly configured. [Commons: default temporal converters](https://docs.spring.io/spring-data/commons/reference/custom-conversions.html)
 
-## 7. Tách ba tầng kiểm thử
+## 7. Separating Three Testing Layers
 
-### 7.1. Tầng hàm converter
+### 7.1. Converter Function Layer
 
-Gọi trực tiếp reader/writer để kiểm tra grammar, chuẩn hóa, lỗi dữ liệu và các đẳng thức đã định nghĩa. Tầng này nhanh và chỉ ra lỗi thuật toán rõ ràng.
+Call reader/writer directly to test grammar, normalization, data errors, and defined equalities. This layer is fast and pinpoints algorithmic bugs clearly.
 
-Kết quả đạt chưa chứng minh converter đã được Spring Data sử dụng. Nó cũng chưa kiểm tra giới hạn của cột, kiểu BSON hoặc cách driver trả giá trị.
+Passing here does not prove the converters are used by Spring Data. Nor does it test column limits, BSON types, or how the driver returns values.
 
-### 7.2. Tầng mapping và đăng ký
+### 7.2. Mapping and Registration Layer
 
-Khởi tạo cấu hình mapping của module thực tế rồi kiểm tra thuộc tính `Money` được đọc/ghi bằng cặp converter mong muốn. Cần phát hiện ít nhất các tình huống sau:
+Initialize the actual module's mapping configuration and verify the `Money` property is read/written using the intended converter pair. At minimum, detect the following situations:
 
-- Quên đăng ký writer hoặc reader.
-- Đăng ký sai chiều hoặc sai cặp source/target.
-- Một converter tổng quát khác cạnh tranh với cặp converter dự kiến.
-- Mapper xử lý `Money` như object lồng thay vì giá trị đơn theo thiết kế.
+- Forgetting to register the writer or reader.
+- Registering the wrong direction or wrong source/target pair.
+- Another generic converter competing with the intended converter pair.
+- The mapper treating `Money` as a nested object instead of a single value per design.
 
-`CustomConversions` duy trì thông tin chuyển đổi và các kiểu được xem là simple type. Vì vậy đăng ký converter có thể ảnh hưởng tới cách mapper nhìn nhận một kiểu, không chỉ lời gọi chuyển đổi riêng lẻ. [API CustomConversions](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/convert/CustomConversions.html)
+`CustomConversions` maintains conversion metadata and types considered simple types. Thus, registering a converter can affect how the mapper perceives a type, not just individual conversion calls. [CustomConversions API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/convert/CustomConversions.html)
 
-### 7.3. Tầng repository và database thật
+### 7.3. Repository and Real Database Layer
 
-Dùng module repository, driver và loại database phù hợp với môi trường đích để xác nhận:
+Use the repository module, driver, and database type matching the target environment to confirm:
 
-1. Dữ liệu lưu thực tế có đúng kiểu và giá trị không?
-2. Đọc từ storage có khôi phục đúng domain không?
-3. Dữ liệu cũ được chèn trực tiếp có đọc được không?
-4. Cập nhật sau khi đọc dữ liệu cũ có tạo đúng dạng chuẩn không?
-5. Các truy vấn liên quan có nhìn thấy cả dữ liệu cũ và mới theo yêu cầu không?
+1. Does the actual persisted data have the right type and value?
+2. Does reading from storage restore the right domain object?
+3. Can directly inserted legacy data be read?
+4. Does updating after reading legacy data produce the right canonical form?
+5. Do relevant queries see both legacy and new data as required?
 
-Không lấy object vừa `save()` trả về làm bằng chứng duy nhất. Cần đọc lại qua đường truy cập đủ độc lập theo đặc điểm module; nếu tầng có cache hoặc persistence context, phải kiểm soát chúng để tránh chỉ nhận lại trạng thái trong bộ nhớ.
+Do not take the object just returned by `save()` as the sole proof. Re-read through a sufficiently independent access path according to the module's characteristics; if the layer has a cache or persistence context, control it to avoid merely receiving in-memory state back.
 
-## 8. Kiểm thử tích hợp với fixture lưu trữ cũ
+## 8. Integration Testing with Legacy Storage Fixtures
 
-### 8.1. Bối cảnh Spring Data JDBC
+### 8.1. Spring Data JDBC Context
 
-Với ví dụ JDBC, chọn một thuộc tính `Money` ánh xạ vào một cột chuỗi. Tài liệu JDBC mô tả custom converter cho chuyển đổi giá trị thuộc tính; không suy ra một `Converter` bất kỳ sẽ tách một object thành nhiều cột. Việc đăng ký phải đi qua cấu hình conversion được module và phiên bản đang dùng hỗ trợ. [Spring Data JDBC: Custom Converters](https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html#jdbc.custom-converters)
+For the JDBC example, select a `Money` property mapped to a string column. JDBC documentation describes custom converters for converting property values; do not assume an arbitrary `Converter` will split one object into multiple columns. Registration must go through the conversion configuration supported by the active module and version. [Spring Data JDBC: Custom Converters](https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html#jdbc.custom-converters)
 
-Domain minh họa:
+Illustrative domain:
 
 ```java
 package example.conversion;
@@ -383,7 +383,7 @@ public record Payment(
 }
 ```
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 package example.conversion;
@@ -394,11 +394,11 @@ public interface PaymentRepository extends CrudRepository<Payment, Long> {
 }
 ```
 
-Cấu hình test cần đăng ký `MoneyReader` và `MoneyWriter`. Chỉ đưa converter vào một `DefaultConversionService` dùng riêng cho test không chứng minh `JdbcConverter` của ứng dụng đang dùng cấu hình đó.
+Test configuration must register `MoneyReader` and `MoneyWriter`. Putting converters only into a `DefaultConversionService` dedicated to tests does not prove the application's `JdbcConverter` uses that configuration.
 
-### 8.2. Chèn dữ liệu cũ bằng đường độc lập
+### 8.2. Inserting Legacy Data via an Independent Path
 
-Giả sử schema test đã có bảng với các tên được quote chính xác là `payment`, `id`, `amount`; `id` là khóa chính kiểu số và `amount` là cột chuỗi đủ dài. Đoạn dưới đặt trong method kiểm thử đã được cung cấp `JdbcTemplate jdbc` và `PaymentRepository repository`, với các static import assertion cần thiết:
+Suppose the test schema already has a table with exact quoted names `payment`, `id`, `amount`; `id` is a numeric primary key and `amount` is a sufficiently long string column. The snippet below sits inside a test method provided with `JdbcTemplate jdbc` and `PaymentRepository repository`, with the required static assertion imports:
 
 ```java
 long id = 81010L;
@@ -421,107 +421,107 @@ String raw = jdbc.queryForObject("""
 assertEquals("v2|USD|12.30", raw);
 ```
 
-Điểm quan trọng là chuỗi cũ được chèn trực tiếp, không đi qua writer mới. Giá trị sau lưu được đọc thô để kiểm chứng hợp đồng storage, không đi qua reader có thể bù trừ cho lỗi writer.
+The key point is that the legacy string is inserted directly, bypassing the new writer. The post-save value is read raw to verify the storage contract, bypassing a reader that might compensate for writer bugs.
 
-Nếu schema đích dùng cách đặt tên, quoting hoặc kiểu khóa khác, điều chỉnh fixture đúng với schema đó. Với document store, có thể dùng driver hoặc native collection API để chèn document cũ; vẫn giữ nguyên nguyên tắc tách khỏi converter hiện tại.
+If the target schema uses different naming, quoting, or key types, adjust the fixture to match that schema. For document stores, you can use the driver or native collection API to insert legacy documents; keep the same principle of decoupling from the current converter.
 
-Test cần quản lý dọn dữ liệu hoặc rollback theo cơ chế của môi trường kiểm thử để chạy lặp lại được. Không giả định mọi store cùng hỗ trợ transaction hoặc cùng có cơ chế rollback test như JDBC.
+Tests must manage data cleanup or rollback per the test environment's mechanism so they remain repeatable. Do not assume every store supports transactions or has test rollback mechanics like JDBC.
 
-### 8.3. Phân biệt null, thiếu field và dữ liệu hỏng
+### 8.3. Distinguishing Null, Missing Fields, and Corrupt Data
 
-Với document, thiếu field có thể là hiện tượng bình thường của dữ liệu từ schema cũ; với SQL, thêm cột mới có thể để lại NULL. Chính sách cần nói rõ liệu trường hợp đó là giá trị tùy chọn, giá trị mặc định hợp lệ hay lỗi cần xử lý.
+For documents, a missing field can be a normal occurrence in data from an old schema; for SQL, adding a new column may leave NULLs. The policy must state clearly whether that case is an optional value, a valid default value, or an error to handle.
 
-Không dùng một `catch (Exception)` rồi trả `Money("VND", ZERO)` cho mọi lỗi. Cách đó đánh đồng không có dữ liệu với dữ liệu sai và có thể làm mất ý nghĩa tài chính khi object được lưu lại.
+Do not use a `catch (Exception)` returning `Money("VND", ZERO)` for every error. That approach equates missing data with invalid data and can corrupt financial meaning when the object is saved back.
 
-## 9. Bộ fixture lịch sử phải độc lập và có nguồn gốc
+## 9. Historical Fixture Suites Must Be Independent and Sourced
 
-Một bộ fixture tốt nên thể hiện ít nhất:
+A good fixture suite should capture at least:
 
-| Thông tin | Ví dụ |
+| Information | Example |
 | --- | --- |
-| Định dạng | Chuỗi legacy không có version, chuỗi v2, document schema cũ. |
-| Nguồn tạo | Bản phát hành đã phát sinh biểu diễn đó hoặc đặc tả cũ được xác nhận. |
-| Ý nghĩa kỳ vọng | `USD`, amount `12.30`. |
-| Kết quả ghi lại | `v2|USD|12.30` hoặc chính sách giữ nguyên được chọn. |
-| Phạm vi hỗ trợ | Những phiên bản dữ liệu còn cần đọc. |
-| Trường hợp lỗi | Version lạ, mã tiền tệ không hỗ trợ, dữ liệu bị cắt. |
+| Format | Unversioned legacy string, v2 string, old-schema document. |
+| Origin | Release version that produced that representation or confirmed old specification. |
+| Expected meaning | `USD`, amount `12.30`. |
+| Re-write result | `v2|USD|12.30` or chosen preservation policy. |
+| Support scope | Data versions that still need to be read. |
+| Error cases | Unknown version, unsupported currency code, truncated data. |
 
-Trong dự án thực tế, fixture có thể được lưu bằng file dữ liệu kiểm thử hoặc literal đã được quản lý phiên bản. Chỉ lấy mẫu dữ liệu sau khi xử lý các thông tin nhạy cảm phù hợp với dự án.
+In a real project, fixtures can be stored in version-controlled test data files or literals. Only sample real data after sanitizing sensitive information appropriately for the project.
 
-Không tạo lại toàn bộ fixture bằng writer mới mỗi khi test thất bại. Khi phải thay đổi kỳ vọng, giải thích rõ hợp đồng nào thay đổi và tác động đến bản ghi đã tồn tại.
+Do not regenerate the entire fixture suite with the new writer whenever a test fails. When expectations must change, explain clearly which contract changed and the impact on existing records.
 
-Nếu dữ liệu từng do nhiều writer tạo ra, cần fixture từ từng nguồn: API chính, batch import, tác vụ nền, công cụ quản trị và phiên bản cũ. Một phiên bản ứng dụng có thể đã có nhiều đường ghi với hành vi khác nhau.
+If data was ever written by multiple writers, include fixtures from each source: primary API, batch imports, background jobs, admin tools, and old versions. A single application version may have had multiple write paths with different behaviors.
 
-## 10. Tương thích truy vấn là một yêu cầu riêng
+## 10. Query Compatibility Is a Separate Requirement
 
-Reader có thể đọc hai định dạng nhưng truy vấn equality vẫn có thể chỉ tìm được một định dạng.
+A reader may read two formats, yet equality queries may still only find one format.
 
-Ví dụ trong thời gian chuyển đổi, storage đồng thời chứa:
+For example, during a transition period, storage simultaneously contains:
 
 ```text
 USD 12.3
 v2|USD|12.30
 ```
 
-Nếu tham số `Money("USD", 12.30)` được đường truy vấn chuyển thành chuỗi mới, điều kiện equality với chuỗi đó không tự khớp chuỗi cũ. Round-trip converter vẫn đạt trong khi kết quả tìm kiếm thiếu dữ liệu.
+If a `Money("USD", 12.30)` parameter is converted by the query path into the new string, an equality condition with that string does not automatically match the old string. Converter round-trips still pass while search results miss data.
 
-Cần có test cho đường truy vấn thực tế mà module hỗ trợ:
+Tests are needed for the actual query paths supported by the module:
 
-- Derived query có tham số thuộc tính đã được chuyển đổi.
-- Query by Example nếu module hỗ trợ với kiểu và cấu trúc đang dùng.
-- Truy vấn khai báo hoặc repository fragment có điều kiện viết tay.
-- Projection đọc toàn bộ giá trị hoặc chỉ một phần dữ liệu.
-- Phân trang và sắp xếp trên dữ liệu chuyển đổi.
+- Derived queries with parameters on converted properties.
+- Query by Example if supported by the module for the active types and structure.
+- Declared queries or repository fragments with hand-written conditions.
+- Projections reading whole values or partial data.
+- Pagination and sorting on converted data.
 
-Không giả định mọi đường trên đều gọi converter giống nhau. Ví dụ, custom SQL chọn một biểu thức tính toán hoặc trả scalar có thể có đường materialize khác với đọc đầy đủ aggregate.
+Do not assume all paths above invoke converters identically. For example, custom SQL selecting a computed expression or returning scalars may have a different materialization path from reading full aggregates.
 
-Chuỗi tiền tệ cũng không có thứ tự số học mong muốn: sắp xếp từ điển có thể đặt `v2|USD|100.00` trước `v2|USD|20.00`. Nếu nghiệp vụ cần sort, range query hoặc tính tổng số tiền trong database, cần lựa chọn biểu diễn và truy vấn đáp ứng yêu cầu đó.
+Currency strings do not have the desired numerical order either: lexicographical sorting can place `v2|USD|100.00` before `v2|USD|20.00`. If business logic requires sorting, range queries, or summing monetary amounts in the database, choose a representation and query design that meets those requirements.
 
-Trong giai đoạn tồn tại hai định dạng, giải pháp có thể là migration trước khi đổi truy vấn, điều kiện truy vấn hỗ trợ cả hai biểu diễn hoặc trường lưu trữ được thiết kế lại. Chọn theo khả năng của store và kiểm tra lại hiệu quả index, tổng số phần tử và ranh giới các trang.
+While two formats coexist, solutions may include migrating before switching queries, query conditions supporting both representations, or redesigned storage fields. Choose based on store capabilities and re-verify index effectiveness, total counts, and page boundaries.
 
-## 11. Triển khai nhiều phiên bản và khả năng rollback
+## 11. Multi-Version Deployments and Rollback Capability
 
-Một lộ trình thay đổi định dạng có thể gồm:
+A format-change roadmap may consist of:
 
-1. **Mở rộng reader:** triển khai reader hiểu cả định dạng cũ và mới, trong khi writer vẫn ghi định dạng cũ.
-2. **Xác nhận các consumer:** API, batch job và các instance còn hoạt động đã có khả năng đọc định dạng mới.
-3. **Chuyển writer:** bắt đầu ghi định dạng mới, giữ khả năng đọc dữ liệu cũ.
-4. **Chuyển đổi dữ liệu tồn:** migration có kiểm soát và có khả năng chạy lại.
-5. **Thu hẹp hỗ trợ:** chỉ loại nhánh đọc cũ sau khi đáp ứng điều kiện lưu trữ và phục hồi của hệ thống.
+1. **Widen the reader:** deploy a reader that understands both old and new formats, while the writer still writes the old format.
+2. **Confirm consumers:** APIs, batch jobs, and still-active instances are capable of reading the new format.
+3. **Switch the writer:** start writing the new format while retaining the ability to read legacy data.
+4. **Migrate existing data:** controlled and repeatable migration.
+5. **Narrow support:** only remove the legacy read branch after meeting the system's retention and recovery requirements.
 
-`MoneyWriter` trong bài minh họa trạng thái sau bước chuyển writer. Để thực hiện giai đoạn đầu, cần tiếp tục dùng writer legacy hoặc cơ chế chọn định dạng theo cấu hình được thiết kế riêng; cặp converter hiện tại không tự tạo lộ trình triển khai này.
+`MoneyWriter` in this lesson illustrates the state after switching the writer. To execute the first phase, keep using the legacy writer or a separately designed config-driven format selector; the current converter pair does not create this deployment roadmap automatically.
 
-Bộ kiểm thử triển khai cần trả lời rõ bản rollback nào vẫn đọc được dữ liệu sau bước 3. Nếu reader cũ chỉ hiểu `USD 12.3`, việc rollback code không tự biến các chuỗi `v2|...` về định dạng cũ.
+Deployment test suites must clearly answer which rollback version can still read data after step 3. If the old reader only understands `USD 12.3`, rolling back code does not automatically turn `v2|...` strings back into the old format.
 
-Không chỉ xét dữ liệu đang nằm trong database chính. Bản sao lưu, file import, thông điệp chờ xử lý và job bị trì hoãn có thể đưa biểu diễn cũ trở lại. Thời điểm xóa hỗ trợ legacy cần dựa trên vòng đời thực tế của các nguồn này.
+Do not consider only data sitting in the primary database. Backups, import files, pending messages, and delayed jobs can reintroduce old representations. When to remove legacy support must be based on the actual lifecycle of these sources.
 
-## 12. Đọc được dữ liệu cũ khác với ghi lại an toàn
+## 12. Reading Legacy Data Differs from Safely Rewriting It
 
-Converter không giải quyết mọi vấn đề của migration hoặc cập nhật entity.
+Converters do not solve every migration or entity update problem.
 
-| Tình huống | Kiểm thử bổ sung |
+| Scenario | Additional testing |
 | --- | --- |
-| Reader áp giá trị mặc định cho field cũ bị thiếu | Lưu lại không vô tình thay đổi ý nghĩa bản ghi. |
-| Reader object không biết field do phiên bản mới thêm | Luồng ghi lại có bảo toàn hay làm mất field đó theo đúng chính sách. |
-| Migration đọc rồi ghi trong lúc có người dùng cập nhật | Cơ chế version hoặc điều kiện ghi không làm mất cập nhật mới. |
-| Repository fragment ghi trực tiếp | Conversion, auditing và metadata cần thiết vẫn được xử lý đúng. |
-| Chuẩn hóa chạy nhiều lần | Kết quả storage ổn định và không tạo tác dụng phụ không mong muốn. |
+| Reader applies default values for missing legacy fields | Re-saving does not accidentally alter record meaning. |
+| Reader object does not know about fields added by a newer version | Re-save flow preserves or drops those fields per policy. |
+| Migration reads then writes while a user updates concurrently | Versioning or conditional writes prevent overwriting newer updates. |
+| Repository fragment writes directly | Necessary conversions, auditing, and metadata are still handled properly. |
+| Normalization runs multiple times | Storage output is stable and produces no unintended side effects. |
 
-Với converter toàn bộ document, chỉ biết đọc một số field không đảm bảo ghi lại sẽ giữ field lạ. Phải kiểm tra cấu trúc lưu thực tế sau cập nhật hoặc chọn chiến lược cập nhật từng phần phù hợp. Đây là vấn đề về tính toàn vẹn của đường ghi, tách khỏi việc `MoneyReader` phân tích một chuỗi thành công.
+With whole-document converters, knowing how to read certain fields does not guarantee rewriting preserves unknown fields. Verify the actual stored structure after updates or choose an appropriate partial update strategy. This is a write-path integrity issue, separate from `MoneyReader` parsing a string successfully.
 
-Khi migration chạy lại, lũy đẳng của dữ liệu cũng chưa chắc đồng nghĩa không có tác dụng phụ: auditing, event và version có thể thay đổi theo thao tác persistence. Thiết kế migration cần phân biệt chuẩn hóa nội dung với hành vi của từng lần ghi.
+When rerunning migrations, data idempotence does not necessarily mean zero side effects: auditing fields, events, and versions may change on each persistence operation. Migration design must distinguish content normalization from per-write side effects.
 
-## 13. Dấu hiệu một bộ kiểm thử còn thiếu
+## 13. Signs of an Incomplete Test Suite
 
-| Dấu hiệu | Khoảng trống thường gặp |
+| Sign | Common gap |
 | --- | --- |
-| Chỉ có `read(write(value))` | Thiếu kỳ vọng storage độc lập và fixture cũ. |
-| Tất cả fixture được tạo bằng writer mới | Chưa kiểm tra dữ liệu lịch sử thực sự. |
-| Test converter đạt nhưng lưu repository lỗi | Thiếu kiểm tra đăng ký, mapping hoặc driver. |
-| Chỉ kiểm tra object `save()` trả về | Chưa xác nhận storage thực tế và đường đọc độc lập. |
-| Đọc cũ đạt nhưng query không tìm thấy cũ | Thiếu hợp đồng tương thích truy vấn. |
-| Rollback làm một phần dữ liệu không đọc được | Chưa kiểm tra chiều reader cũ với writer mới. |
-| Ghi lại làm mất field hoặc đổi mặc định | Thiếu kiểm tra toàn vẹn khi cập nhật. |
-| Đổi assertion để bỏ qua mọi chênh lệch số | Chưa xác định chuẩn hóa và độ chính xác nghiệp vụ. |
+| Only `read(write(value))` exists | Missing independent storage expectations and legacy fixtures. |
+| All fixtures are generated by the new writer | Real historical data has never been tested. |
+| Converter tests pass but repository saves fail | Missing registration, mapping, or driver checks. |
+| Only checking the object returned by `save()` | Actual storage and independent read path unverified. |
+| Legacy read passes but queries miss old rows | Missing query compatibility contract. |
+| Rollback leaves part of data unreadable | Old-reader vs. new-writer direction untested. |
+| Rewriting drops fields or alters defaults | Missing update integrity tests. |
+| Assertions changed to ignore all numeric differences | Business normalization and precision left undefined. |
 
-Một bộ kiểm thử có giá trị phải gắn từng assertion với một lời hứa cụ thể: giữ ý nghĩa domain, ghi đúng dạng lưu trữ, đọc được dữ liệu lịch sử trong phạm vi hỗ trợ và thực thi nhất quán qua module repository đang dùng. Kết hợp các lớp kiểm thử đó mới giúp đánh giá thay đổi converter trước khi áp dụng lên dữ liệu đã tồn tại.
+A valuable test suite must tie each assertion to a specific promise: preserving domain meaning, writing the right storage form, reading historical data within supported scope, and executing consistently through the active repository module. Only by combining those test layers can converter changes be properly evaluated before applying them to existing data.

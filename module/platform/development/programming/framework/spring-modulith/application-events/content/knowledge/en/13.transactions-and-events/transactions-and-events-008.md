@@ -1,30 +1,30 @@
-# Propagation trong giao dịch và application events của Spring Modulith
+# Transaction Propagation and Spring Modulith Application Events
 
-## 1. Propagation giải quyết vấn đề gì?
+## 1. What Problem Does Propagation Solve?
 
-Trong Spring Framework, **transaction propagation** quy định method được gọi sẽ **tham gia giao dịch hiện có, mở giao dịch độc lập, tạo savepoint hoặc không dùng giao dịch**. Với Spring Modulith, lựa chọn propagation đặc biệt quan trọng vì một nghiệp vụ có thể phát event trong transaction gốc, còn listener xử lý sau commit ở một transaction khác.
+In Spring Framework, **transaction propagation** specifies whether an invoked method **joins an existing transaction, opens an independent transaction, creates a savepoint, or runs without a transaction**. With Spring Modulith, choosing propagation is especially critical because a business operation can emit an event inside the source transaction while listeners execute after commit in a separate transaction.
 
-Ví dụ: module `orders` xác nhận đơn và phát `OrderConfirmed`; module `loyalty` nhận event để cộng điểm. Ta cần làm rõ:
+For example, the `orders` module confirms an order and emits `OrderConfirmed`; the `loyalty` module receives the event to award points. We must clarify:
 
-- Nếu module `orders` rollback, listener có chạy không?
-- Nếu cộng điểm thất bại, đơn hàng đã xác nhận có bị rollback ngược không?
-- Khi listener sau commit ghi DB, `REQUIRED` có đủ không hay cần `REQUIRES_NEW`?
-- Điều gì xảy ra nếu một service con tự mở `REQUIRES_NEW` rồi phát event, nhưng transaction cha rollback?
-- `NESTED` có tạo một transaction độc lập như `REQUIRES_NEW` không?
+- If `orders` rolls back, does the listener run?
+- If awarding points fails, does the confirmed order roll back retroactively?
+- When a post-commit listener writes to the DB, is `REQUIRED` sufficient or is `REQUIRES_NEW` needed?
+- What happens if a child service opens `REQUIRES_NEW` and emits an event, yet the outer parent transaction rolls back?
+- Does `NESTED` create an independent transaction like `REQUIRES_NEW`?
 
-**Nguyên tắc trung tâm:** propagation gắn với **lời gọi method có transactional advice**, còn thời điểm listener nhận event do cơ chế phân phối event và transaction phase quyết định. Việc gọi `ApplicationEventPublisher.publishEvent(...)` **không tự mở transaction**.
+**Central principle:** propagation attaches to **method calls with transactional advice**, whereas when listeners receive events is governed by the event dispatch mechanism and transaction phases. Calling `ApplicationEventPublisher.publishEvent(...)` **does not open a transaction on its own**.
 
-Mục tiêu bài học là chọn propagation phù hợp trong luồng publisher → listener, tránh event của dữ liệu chưa commit, và thiết kế xử lý sau commit đáng tin cậy.
+This lesson aims to help you choose appropriate propagation across the publisher → listener flow, avoid events for uncommitted data, and design reliable post-commit processing.
 
-## 2. Phân biệt transaction scope, event publication và listener
+## 2. Distinguishing Transaction Scope, Event Publication, and Listeners
 
-Trong Spring sử dụng transaction dựa trên thread (ví dụ JDBC/JPA thông thường), `@Transactional` dùng proxy để xác định transaction của lời gọi method. Khi `publishEvent(...)` xảy ra, có ba cơ chế khác nhau:
+In Spring using thread-bound transactions (such as typical JDBC/JPA), `@Transactional` uses proxies to establish a method call's transaction. When `publishEvent(...)` occurs, three distinct mechanisms operate:
 
-1. **Publisher:** nghiệp vụ chính chạy trong transaction do `@Transactional` hoặc `TransactionTemplate` quản lý.
-2. **Event dispatch:** `ApplicationEventPublisher` công bố event. Với `@EventListener` đồng bộ mặc định, listener được gọi ngay trong quá trình phân phối.
-3. **Transactional listener:** `@TransactionalEventListener` liên kết phản ứng với một pha giao dịch như `AFTER_COMMIT`. `@ApplicationModuleListener` của Spring Modulith bổ sung xử lý bất đồng bộ và transaction riêng.
+1. **Publisher:** core business logic runs in a transaction managed by `@Transactional` or `TransactionTemplate`.
+2. **Event dispatch:** `ApplicationEventPublisher` publishes the event. With the default synchronous `@EventListener`, listeners run immediately during dispatch.
+3. **Transactional listener:** `@TransactionalEventListener` binds reactions to a transaction phase such as `AFTER_COMMIT`. Spring Modulith's `@ApplicationModuleListener` adds asynchronous processing and its own transaction.
 
-Một ví dụ bằng sơ đồ:
+An illustrative diagram:
 
 ```mermaid
 sequenceDiagram
@@ -36,41 +36,41 @@ sequenceDiagram
     participant L as loyalty listener
     Client->>O: confirmOrder()
     Note over O,DB: Transaction T1 (REQUIRED)
-    O->>DB: Lưu Order CONFIRMED
+    O->>DB: Save Order CONFIRMED
     O->>E: publishEvent(OrderConfirmed)
-    E-->>O: Đăng ký AFTER_COMMIT callback
+    E-->>O: Register AFTER_COMMIT callback
     O->>DB: Commit T1
-    DB-->>E: T1 commit thành công
-    E-->>L: Kích hoạt listener async
+    DB-->>E: T1 commits successfully
+    E-->>L: Trigger async listener
     Note over L: Transaction T2 (REQUIRES_NEW)
-    L->>L: Cộng điểm và commit T2
+    L->>L: Award points and commit T2
 ```
 
-T1 và T2 là **hai transaction vật lý khác nhau**. Nếu T2 thất bại, T1 đã hoàn tất nên không thể rollback ngược. Nếu T1 rollback, listener `AFTER_COMMIT` của event phát trong T1 không được kích hoạt.
+T1 and T2 are **two separate physical transactions**. If T2 fails, T1 has already completed and cannot roll back retroactively. If T1 rolls back, `AFTER_COMMIT` listeners for events emitted in T1 are not triggered.
 
-Sơ đồ chỉ thể hiện quan hệ commit → kích hoạt; vì listener bất đồng bộ, không nên suy diễn thứ tự chính xác giữa HTTP response và thời điểm T2 kết thúc.
+This diagram shows only the commit → trigger relationship; because the listener is asynchronous, do not infer an exact ordering between the HTTP response and when T2 finishes.
 
-## 3. Các loại propagation thường gặp
+## 3. Common Propagation Types
 
-Spring cung cấp bảy giá trị trong `org.springframework.transaction.annotation.Propagation`:
+Spring provides seven values in `org.springframework.transaction.annotation.Propagation`:
 
-| Propagation | Khi đã có transaction | Khi chưa có transaction | Ý nghĩa trong luồng event |
+| Propagation | When a transaction already exists | When no transaction exists | Meaning in event flows |
 |---|---|---|---|
-| `REQUIRED` | Tham gia transaction hiện tại | Mở transaction mới | Thường dùng ở publisher để lưu dữ liệu và phát event trong cùng unit of work |
-| `REQUIRES_NEW` | Tạm treo transaction hiện tại, mở transaction vật lý độc lập | Mở transaction mới | Phù hợp cho việc ghi DB ở listener sau commit |
-| `NESTED` | Tạo savepoint trong cùng transaction vật lý, nếu transaction manager hỗ trợ | Thường hoạt động như `REQUIRED` | Rollback cục bộ đến savepoint; **không có commit độc lập** |
-| `SUPPORTS` | Tham gia transaction hiện tại | Chạy không có transaction | Cần cẩn trọng khi phát event chờ `AFTER_COMMIT` |
-| `MANDATORY` | Bắt buộc tham gia transaction hiện tại | Ném exception | Giúp bảo đảm method được gọi trong transaction phù hợp |
-| `NOT_SUPPORTED` | Tạm treo transaction, chạy ngoài transaction | Chạy ngoài transaction | Event phát ở đây không được listener transactional mặc định tiếp nhận |
-| `NEVER` | Ném exception | Chạy ngoài transaction | Dùng khi cần cấm chạy bên trong transaction |
+| `REQUIRED` | Joins the current transaction | Opens a new transaction | Commonly used on publishers to persist data and emit events in the same unit of work |
+| `REQUIRES_NEW` | Suspends current transaction, opens an independent physical transaction | Opens a new transaction | Suitable for DB writes in post-commit listeners |
+| `NESTED` | Creates a savepoint inside the current physical transaction, if supported by transaction manager | Usually behaves like `REQUIRED` | Local rollback to savepoint; **no independent commit** |
+| `SUPPORTS` | Joins the current transaction | Runs without a transaction | Use caution when publishing events awaited by `AFTER_COMMIT` |
+| `MANDATORY` | Requires joining the current transaction | Throws an exception | Helps ensure the method is called inside an active transaction |
+| `NOT_SUPPORTED` | Suspends current transaction, runs outside a transaction | Runs outside a transaction | Events emitted here are ignored by default transactional listeners |
+| `NEVER` | Throws an exception | Runs outside a transaction | Used to forbid executing inside a transaction |
 
-**Mặc định của `@Transactional` là `REQUIRED`.** Với `REQUIRES_NEW`, inner transaction độc lập về commit và rollback. Với `NESTED`, các scope chia sẻ một transaction vật lý và dùng savepoint; support tùy transaction manager và tài nguyên.
+**The default for `@Transactional` is `REQUIRED`.** With `REQUIRES_NEW`, the inner transaction is independent for both commit and rollback. With `NESTED`, scopes share one physical transaction and use savepoints; support varies by transaction manager and resource.
 
-Cần phân biệt thêm **propagation với isolation**: `READ_COMMITTED`, `REPEATABLE_READ`... điều khiển cách một transaction nhìn thấy thay đổi, còn `REQUIRED` / `REQUIRES_NEW` điều khiển việc tham gia hay tách transaction. Propagation không tự tạo thứ tự xử lý event hoặc đảm bảo exactly-once.
+Also distinguish **propagation from isolation**: `READ_COMMITTED`, `REPEATABLE_READ`, etc., control how a transaction sees concurrent changes, whereas `REQUIRED` / `REQUIRES_NEW` control joining or separating transactions. Propagation does not establish event ordering or guarantee exactly-once delivery.
 
-## 4. `REQUIRED`: nghiệp vụ và việc công bố event nằm trong cùng unit of work
+## 4. `REQUIRED`: Business Logic and Event Publishing Share the Same Unit of Work
 
-Với phần lớn use case, publisher nên dùng `@Transactional` mặc định:
+For most use cases, publishers should use the default `@Transactional`:
 
 ```java
 package com.example.shop.orders;
@@ -96,7 +96,7 @@ public class OrderService {
         this.clock = clock;
     }
 
-    @Transactional // Propagation.REQUIRED mặc định
+    @Transactional // Default Propagation.REQUIRED
     public void confirm(UUID orderId) {
         Order order = orders.findById(orderId).orElseThrow();
         if (order.isConfirmed()) {
@@ -111,7 +111,7 @@ public class OrderService {
 }
 ```
 
-Ở đây `OrderRepository`, `Order` là thành phần minh họa bên trong module `orders`; giả định ứng dụng có bean `Clock` và transaction manager. Event công khai có thể là:
+Here `OrderRepository` and `Order` are illustrative components inside the `orders` module; assume the application provides a `Clock` bean and transaction manager. The public event can be:
 
 ```java
 package com.example.shop.orders;
@@ -126,19 +126,19 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Trình tự chính:
+Main sequence:
 
-1. Khi `confirm(...)` được gọi **qua Spring proxy** và chưa có transaction, `REQUIRED` tạo T1.
-2. Entity được thay đổi và lưu trong T1.
-3. `publishEvent(...)` được gọi trong T1; sự kiện **được phát trước khi T1 commit**.
-4. Listener `AFTER_COMMIT` chỉ được kích hoạt nếu T1 commit thành công.
-5. Nếu `order.confirm()` ném lỗi khiến T1 rollback, không có side effect sau commit của listener.
+1. When `confirm(...)` is called **through a Spring proxy** with no active transaction, `REQUIRED` creates T1.
+2. Entities are modified and saved inside T1.
+3. `publishEvent(...)` is called inside T1; the event **is published before T1 commits**.
+4. `AFTER_COMMIT` listeners trigger only if T1 commits successfully.
+5. If `order.confirm()` throws causing T1 to roll back, no post-commit listener side effects occur.
 
-Nếu một service khác có `@Transactional(REQUIRED)` được gọi trong T1, nó **tham gia cùng transaction vật lý**. Một lỗi tại scope con đánh dấu rollback-only có thể khiến T1 không commit được, kể cả khi bên ngoài bắt exception.
+If another service with `@Transactional(REQUIRED)` is invoked inside T1, it **joins the same physical transaction**. An error in the inner scope marking rollback-only can prevent T1 from committing, even if the outer method catches the exception.
 
-## 5. `REQUIRED` và `UnexpectedRollbackException`
+## 5. `REQUIRED` and `UnexpectedRollbackException`
 
-Tình huống dễ mắc lỗi: service A mở T1, gọi service B cùng `REQUIRED`; B ném `RuntimeException` khiến transaction được đánh dấu rollback-only, nhưng A bắt exception rồi tiếp tục phát event và trả về bình thường.
+A common trap: service A opens T1 and calls service B with `REQUIRED`; B throws a `RuntimeException` causing the transaction to be marked rollback-only, yet A catches the exception, keeps going to publish an event, and returns normally.
 
 ```java
 @Service
@@ -157,7 +157,7 @@ class CheckoutService {
         try {
             payments.reservePayment(orderId);
         } catch (PaymentUnavailableException ex) {
-            // Bắt exception không tự xóa rollback-only của T1.
+            // Catching the exception does not clear rollback-only on T1.
         }
         events.publishEvent(new CheckoutSucceeded(orderId));
     }
@@ -172,26 +172,26 @@ class PaymentService {
 }
 ```
 
-Các import và kiểu ngoại lệ được lược bớt để tập trung vào propagation; giả định `PaymentUnavailableException` là unchecked exception. Khi transactional interceptor của B thấy exception, nó đánh dấu rollback-only cho transaction chung. Dù A bắt lỗi, commit T1 vẫn thất bại và có thể ném **`UnexpectedRollbackException`**. Listener `AFTER_COMMIT` không chạy.
+Imports and exception definitions are omitted to focus on propagation; assume `PaymentUnavailableException` is an unchecked exception. When B's transactional interceptor catches the exception, it marks the shared transaction rollback-only. Even though A catches the error, T1's commit still fails and may throw **`UnexpectedRollbackException`**. `AFTER_COMMIT` listeners do not run.
 
-**Sai lầm về mô hình nghiệp vụ:** phát `CheckoutSucceeded` trong nhánh không thành công. Hãy xác định kết quả nghiệp vụ trước khi công bố. Nếu thất bại thanh toán cần lưu trạng thái và thông báo riêng, hãy thiết kế một luồng lỗi hợp lệ thay vì bắt exception để buộc transaction tiếp tục.
+**Business modeling error:** emitting `CheckoutSucceeded` in a failed branch. Determine the business outcome before publishing. If a payment failure needs persisted state and notifications, design a valid failure flow rather than catching exceptions to force a transaction onward.
 
-## 6. `REQUIRES_NEW`: transaction độc lập trong lời gọi service
+## 6. `REQUIRES_NEW`: Independent Transaction in a Service Call
 
-Giả sử một nghiệp vụ đang chạy T1 và gọi service B với `REQUIRES_NEW`:
+Suppose a flow is running T1 and calls service B with `REQUIRES_NEW`:
 
 ```mermaid
 flowchart TD
-    T1["T1: orders (REQUIRED)"] --> S["Tạm treo T1"]
+    T1["T1: orders (REQUIRED)"] --> S["Suspend T1"]
     S --> T2["T2: audit (REQUIRES_NEW)"]
-    T2 --> C2["T2 commit hoặc rollback độc lập"]
-    C2 --> R["Tiếp tục T1"]
-    R --> C1["T1 commit hoặc rollback"]
+    T2 --> C2["T2 commits or rolls back independently"]
+    C2 --> R["Resume T1"]
+    R --> C1["T1 commits or rolls back"]
 ```
 
-`REQUIRES_NEW` luôn dùng một transaction vật lý **độc lập** với transaction hiện tại. T2 có thể commit ngay cả khi T1 sau đó rollback; rollback T2 cũng không tự làm T1 rollback-only, trừ khi lỗi lan lên và caller quyết định rollback.
+`REQUIRES_NEW` always uses a physical transaction **independent** of the current transaction. T2 can commit even if T1 later rolls back; rolling back T2 does not automatically mark T1 rollback-only unless the exception propagates and the caller decides to roll back.
 
-Ví dụ ghi nhật ký kiểm toán tách biệt:
+Example recording a separate audit log:
 
 ```java
 package com.example.shop.audit;
@@ -217,15 +217,15 @@ public class AuditService {
 }
 ```
 
-Nếu `recordAttempt(...)` được gọi qua proxy khi T1 đang hoạt động, audit có thể được lưu ngay cả khi đơn hàng rollback. Điều này **có thể đúng** cho “đã có một lần thử checkout”, nhưng **sai** nếu ghi “checkout đã hoàn tất” khi T1 thực sự thất bại.
+If `recordAttempt(...)` is called via a proxy while T1 is active, the audit entry can persist even when the order rolls back. That **can be right** for "a checkout attempt occurred," yet **wrong** if it logs "checkout completed" when T1 actually fails.
 
-**Cảnh báo về connection pool:** trong lời gọi `REQUIRES_NEW` đồng bộ, T1 có thể giữ connection trong khi T2 cần connection riêng. Khi nhiều thread cùng làm vậy, pool nhỏ có thể cạn và gây deadlock tài nguyên. Chỉ dùng `REQUIRES_NEW` khi yêu cầu nghiệp vụ thực sự cần transaction độc lập, và cấu hình pool tương xứng.
+**Connection pool warning:** in a synchronous `REQUIRES_NEW` call, T1 may hold one connection while T2 acquires a second connection. When many threads do this concurrently, a small pool can exhaust and deadlock on resources. Use `REQUIRES_NEW` only when business requirements genuinely demand an independent transaction, and size pools accordingly.
 
-## 7. Khi `REQUIRES_NEW` phát event bên trong một outer transaction
+## 7. When `REQUIRES_NEW` Publishes an Event Inside an Outer Transaction
 
-Đây là bẫy quan trọng trong module giao tiếp bằng event.
+This is a major pitfall in event-driven modules.
 
-Giả sử T1 mở ở `orders.checkout()`; service `payments.capture()` dùng `REQUIRES_NEW` mở T2, ghi thanh toán rồi phát `PaymentCaptured` trong T2. T2 commit; sau đó một thao tác khác khiến T1 rollback.
+Suppose T1 opens in `orders.checkout()`; `payments.capture()` uses `REQUIRES_NEW` to open T2, records payment, and publishes `PaymentCaptured` inside T2. T2 commits; afterward another step causes T1 to roll back.
 
 ```mermaid
 sequenceDiagram
@@ -235,62 +235,62 @@ sequenceDiagram
     participant E as Spring Events
     participant N as listener
     O->>P: capture() REQUIRES_NEW
-    Note over O: T1 bị tạm treo
-    P->>P: Lưu thanh toán
+    Note over O: T1 is suspended
+    P->>P: Persist payment
     P->>E: publishEvent(PaymentCaptured)
     P->>P: Commit T2
-    E-->>N: AFTER_COMMIT của T2
-    P-->>O: Trả quyền điều khiển
-    O->>O: Lỗi khác → rollback T1
-    Note over N: Listener có thể đã xử lý event
+    E-->>N: T2's AFTER_COMMIT
+    P-->>O: Return control
+    O->>O: Another error → rollback T1
+    Note over N: Listener may have already processed the event
 ```
 
-**Kết luận:** `AFTER_COMMIT` liên kết với **transaction đang hoạt động khi event được phát**, ở đây là T2. Nó **không đợi transaction bao ngoài T1** đã tạm treo. Listener có thể chạy ngay cả khi T1 sau đó rollback.
+**Conclusion:** `AFTER_COMMIT` binds to **the active transaction when the event was published**—here T2. It **does not wait for the suspended outer transaction T1**. Listeners can run even if T1 later rolls back.
 
-Điều này không nhất thiết là lỗi: nếu `PaymentCaptured` là sự thật về khoản tiền thực sự đã thu trong T2 thì sự kiện có thể hợp lệ. Nhưng nếu event mang nghĩa “đơn hàng hoàn tất” trong khi dữ liệu đơn hàng ở T1 chưa commit, thiết kế đang mâu thuẫn.
+This is not necessarily a bug: if `PaymentCaptured` represents funds actually captured in T2, the event can be valid. Yet if the event means "order completed" while order data in T1 never committed, the design is contradictory.
 
-Giải pháp tùy nghiệp vụ: giữ trạng thái cần đồng bộ trong một T1 với `REQUIRED`; nếu không thể, mô hình hóa các mốc độc lập và dùng trạng thái quy trình/Saga, bù trừ hoặc event chỉ sau khi bước phụ thuộc thật sự hoàn tất.
+Depending on business rules, keep synchronized state in a single T1 with `REQUIRED`; otherwise, model independent milestones and use workflow/saga state, compensation, or events emitted only once dependent steps truly finish.
 
-## 8. `NESTED`: savepoint không phải transaction độc lập
+## 8. `NESTED`: Savepoints Are Not Independent Transactions
 
-`Propagation.NESTED` tạo một **nested scope** trong cùng transaction vật lý bằng **savepoint** khi transaction manager hỗ trợ. Nó khác `REQUIRES_NEW` ở hai điểm:
+`Propagation.NESTED` creates a **nested scope** inside the same physical transaction using a **savepoint** when supported by the transaction manager. It differs from `REQUIRES_NEW` in two respects:
 
-- Rollback scope con có thể quay về savepoint nhưng transaction ngoài vẫn được tiếp tục.
-- Scope con **không commit độc lập**; thay đổi chỉ được commit thực sự khi transaction ngoài commit.
+- Rolling back the inner scope reverts to the savepoint while the outer transaction can continue.
+- The inner scope **does not commit independently**; changes commit only when the outer transaction commits.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-T1 bắt đầu
-  cập nhật Order
-  tạo savepoint S1
-    cập nhật Inventory
-  rollback đến S1 nếu Inventory lỗi
-  tiếp tục nghiệp vụ T1
-T1 commit hoặc rollback toàn bộ
+T1 begins
+  update Order
+  create savepoint S1
+    update Inventory
+  roll back to S1 if Inventory fails
+  continue T1 business logic
+T1 commits or rolls back everything
 ```
 
-Spring Framework thường hỗ trợ NESTED dựa trên JDBC savepoint, điển hình với `DataSourceTransactionManager`. Không được mặc định JPA transaction manager, mọi driver hoặc mọi cách kết hợp resource đều hỗ trợ đầy đủ.
+Spring Framework typically supports `NESTED` via JDBC savepoints, notably with `DataSourceTransactionManager`. Do not assume JPA transaction managers, every driver, or every resource combination supports it fully.
 
-**Cẩn trọng khi phát event trong nested scope:** savepoint rollback chỉ hoàn tác dữ liệu resource; việc đã gọi `publishEvent(...)` hoặc đã đăng ký transaction synchronization không được mặc nhiên “undo” giống một câu SQL. Một `@TransactionalEventListener(AFTER_COMMIT)` có thể vẫn được kích hoạt ở **commit transaction ngoài**, dù phần dữ liệu tạo ra event đã bị rollback về savepoint, tùy đường đi đăng ký event.
+**Caution when publishing events inside a nested scope:** savepoint rollback undoes resource data; having called `publishEvent(...)` or registered transaction synchronization is not automatically "undone" like a SQL statement. A `@TransactionalEventListener(AFTER_COMMIT)` might still fire on **the outer transaction's commit**, even though the data producing the event rolled back to a savepoint, depending on how registration occurred.
 
-Vì vậy, nếu một nested scope có khả năng rollback cục bộ, hãy **chỉ phát event sau khi biết quyết định nghiệp vụ đã được chấp nhận** trong outer transaction, hoặc chủ động trì hoãn việc tạo event. Không dựa vào `NESTED` để tự động hủy mọi publication đã ghi nhận trong scope con.
+Therefore, if a nested scope can roll back locally, **publish events only after knowing the business decision was accepted** in the outer transaction, or deliberately defer event creation. Do not rely on `NESTED` to automatically cancel publications recorded inside the inner scope.
 
-## 9. `SUPPORTS`, `NOT_SUPPORTED`, `MANDATORY` và `NEVER` khi phát event
+## 9. `SUPPORTS`, `NOT_SUPPORTED`, `MANDATORY`, and `NEVER` When Publishing Events
 
-Một lời gọi `publishEvent(...)` chỉ mang tính “transaction-bound” nếu tại thời điểm phát có transaction đang hoạt động và cơ chế hỗ trợ đồng bộ giao dịch phù hợp.
+A `publishEvent(...)` call is "transaction-bound" only if an active transaction exists at publish time and the infrastructure supports transaction synchronization.
 
-| Propagation của method phát event | Khi caller có transaction | Tác động đến `@TransactionalEventListener` mặc định |
+| Propagation of event-publishing method | When caller has a transaction | Impact on default `@TransactionalEventListener` |
 |---|---|---|
-| `SUPPORTS` | Tham gia transaction caller | `AFTER_COMMIT` có thể liên kết với commit caller |
-| `SUPPORTS` | Không có transaction | Event được phát nhưng transactional listener **không chạy** theo mặc định |
-| `NOT_SUPPORTED` | Tạm treo transaction caller | Event phát ngoài transaction; transactional listener mặc định không chạy |
-| `MANDATORY` | Yêu cầu transaction caller | Phù hợp khi method bắt buộc phát event trong một transaction |
-| `MANDATORY` | Không có transaction | Ném exception khi gọi method qua proxy |
-| `NEVER` | Có transaction | Ném exception |
-| `NEVER` | Không có transaction | Chạy ngoài transaction; listener mặc định bỏ qua |
+| `SUPPORTS` | Joins caller's transaction | `AFTER_COMMIT` can bind to caller's commit |
+| `SUPPORTS` | No transaction | Event is emitted yet transactional listeners **do not run** by default |
+| `NOT_SUPPORTED` | Suspends caller's transaction | Event published outside TX; default transactional listeners do not run |
+| `MANDATORY` | Requires caller's transaction | Suitable when a method must emit events inside a transaction |
+| `MANDATORY` | No transaction | Throws exception when called via proxy |
+| `NEVER` | Has a transaction | Throws exception |
+| `NEVER` | No transaction | Runs outside TX; default listeners ignore it |
 
-Ví dụ bắt buộc có transaction:
+Example enforcing an active transaction:
 
 ```java
 @Service
@@ -309,30 +309,30 @@ class OrderEventPublisher {
 }
 ```
 
-`MANDATORY` là một **rào chắn hợp đồng**: gọi từ một service không có transaction sẽ thất bại ngay, tránh việc event “được phát” nhưng `@TransactionalEventListener` im lặng không xử lý.
+`MANDATORY` acts as a **contract guardrail**: calling it from a non-transactional service fails immediately, preventing an event from being "published" while `@TransactionalEventListener` silently skips it.
 
-Ngược lại, `@TransactionalEventListener(fallbackExecution = true)` cho phép listener xử lý khi event phát ngoài transaction; tùy cấu hình, listener đó có thể chạy **ngay** mà không chờ commit. Chỉ bật nếu chấp nhận cả hai đường xử lý và đã kiểm thử khác biệt.
+Conversely, `@TransactionalEventListener(fallbackExecution = true)` allows listeners to run when events are published without a transaction; depending on configuration, that listener may execute **immediately** without awaiting commit. Enable it only if you accept both paths and have tested the difference.
 
-## 10. Ba loại listener và mối quan hệ với propagation
+## 10. Three Listener Types and Their Relationship with Propagation
 
-| Cách đăng ký | Thời điểm điển hình | Transaction nơi listener xử lý | Khi publisher rollback |
+| Registration | Typical timing | Transaction where listener executes | When publisher rolls back |
 |---|---|---|---|
-| `@EventListener` mặc định | Gọi đồng bộ trong `publishEvent(...)` | Tham gia T1 khi có lời gọi DB trong cùng thread/transaction; method không tự mở transaction | Listener có thể **đã chạy** trước rollback |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Sau commit của transaction phát | Không tự mở transaction mới; resource cũ có thể còn bound trong callback | Không chạy (nếu rollback) |
-| `@ApplicationModuleListener` | Sau commit và bất đồng bộ | Có transaction **mới** theo `REQUIRES_NEW` mặc định | Không chạy tác vụ sau commit |
+| Default `@EventListener` | Synchronously inside `publishEvent(...)` | Joins T1 for DB calls on the same thread/transaction; method opens no TX on its own | Listener may **have already run** before rollback |
+| `@TransactionalEventListener(AFTER_COMMIT)` | After source transaction commits | Does not open a new TX automatically; stale resources may remain bound in callback | Does not run (on rollback) |
+| `@ApplicationModuleListener` | After commit and asynchronous | Has a **new** transaction with default `REQUIRES_NEW` | Post-commit work does not run |
 
-Với Spring Modulith, `@ApplicationModuleListener` tương đương cấu hình kết hợp:
+With Spring Modulith, `@ApplicationModuleListener` corresponds to a combined configuration:
 
 ```java
 @Async
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderConfirmed event) {
-    // Business reaction chạy trong một transaction độc lập.
+    // Business reaction runs in an independent transaction.
 }
 ```
 
-Annotation trên minh họa cấu hình cơ chế; trong class thực, các import tương ứng đến từ Spring `org.springframework.scheduling.annotation.Async`, `org.springframework.transaction.annotation.Transactional`, `org.springframework.transaction.event.TransactionalEventListener` và `TransactionPhase`. Shortcut của Spring Modulith:
+The annotations above illustrate the underlying composition; in real classes, imports come from `org.springframework.scheduling.annotation.Async`, `org.springframework.transaction.annotation.Transactional`, `org.springframework.transaction.event.TransactionalEventListener`, and `TransactionPhase`. Spring Modulith shortcut:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -353,13 +353,13 @@ class LoyaltyListener {
 }
 ```
 
-Với annotation này, transaction của publisher T1 phải commit thành công rồi listener mới được kích hoạt; listener mở một transaction riêng T2 và xử lý ở luồng bất đồng bộ. `LoyaltyService` trong ví dụ là dịch vụ của module nhận, có trách nhiệm chống xử lý trùng.
+With this annotation, publisher transaction T1 must commit successfully before the listener is triggered; the listener opens its own transaction T2 and executes on an asynchronous thread. `LoyaltyService` in this example belongs to the receiving module and is responsible for deduplicating processing.
 
-**Quan trọng:** không mặc định rằng callback `AFTER_COMMIT` thuần dùng `@Transactional(REQUIRED)` sẽ luôn mở transaction độc lập. Tại thời điểm callback sau commit, resource của transaction cũ có thể vẫn được gắn với thread nhưng không còn lượt commit mới. Nếu cần ghi DB từ callback **đồng bộ** sau commit, sử dụng `REQUIRES_NEW` một cách rõ ràng.
+**Important:** never assume a plain `AFTER_COMMIT` callback using `@Transactional(REQUIRED)` will always open an independent transaction. During a post-commit callback, old transaction resources may still be bound to the thread with no new commit cycle remaining. When writing to the DB from a **synchronous** post-commit callback, use `REQUIRES_NEW` explicitly.
 
-## 11. Ví dụ ghi DB an toàn từ listener sau commit
+## 11. Example: Writing to the DB Safely from a Post-Commit Listener
 
-Một lựa chọn khi không muốn dùng `@ApplicationModuleListener` là tách phần xử lý DB thành service có `REQUIRES_NEW`:
+One option when not using `@ApplicationModuleListener` is extracting DB writes into a service with `REQUIRES_NEW`:
 
 ```java
 package com.example.shop.notifications;
@@ -410,15 +410,15 @@ public class NotificationInboxService {
 }
 ```
 
-Ưu điểm của việc tách service: lời gọi `inbox.recordReceived(...)` đi **qua Spring bean proxy**, nên transactional advice hoạt động đúng và transaction ghi Inbox có commit riêng. `insertIfAbsent(...)` là API minh họa cần triển khai bằng unique constraint hoặc cơ chế tương đương.
+Benefit of extracting a separate service: calling `inbox.recordReceived(...)` passes **through the Spring bean proxy**, so transactional advice activates properly and the inbox insert commits independently. `insertIfAbsent(...)` is an illustrative API that must be backed by a unique constraint or equivalent mechanism.
 
-Nếu muốn listener chạy bất đồng bộ như mô hình module, dùng `@ApplicationModuleListener` sẽ gọn hơn. Dù dùng cách nào, Spring Modulith Event Publication Registry (khi có backend bền vững) giúp theo dõi việc chuyển event đến từng listener và hỗ trợ khôi phục khi xử lý lỗi.
+If you want the listener to execute asynchronously under the module pattern, `@ApplicationModuleListener` is more concise. Either way, Spring Modulith's Event Publication Registry (with a durable backend) tracks event delivery to each listener and supports recovery upon failure.
 
-## 12. Propagation không tự đi theo thread bất đồng bộ
+## 12. Propagation Does Not Automatically Follow Asynchronous Threads
 
-Transaction dạng imperative của Spring thông thường gắn với thread hiện tại. Khi dùng `@Async`, lời gọi listener chạy ở thread khác và **không mang theo transaction T1 của publisher**.
+Standard Spring imperative transactions bind to the current thread. With `@Async`, listener invocations execute on a different thread and **do not carry over the publisher's T1 transaction**.
 
-Ví dụ:
+Example:
 
 ```text
 Thread-A:
@@ -427,22 +427,22 @@ Thread-A:
   commit T1
 
 Thread-B:
-  @ApplicationModuleListener được kích hoạt sau commit
+  @ApplicationModuleListener triggered after commit
   @Transactional(REQUIRES_NEW) → T2
-  xử lý listener, commit/rollback T2
+  listener runs, commits/rolls back T2
 ```
 
-Không giả định có thể truy cập lazy JPA entity của T1 từ Thread-B. Payload nên dùng ID hoặc snapshot bất biến. Cũng không nên dựa vào request-bound ThreadLocal hay session HTTP của publisher trong listener.
+Do not assume you can access lazy JPA entities from T1 on Thread-B. Event payloads should use IDs or immutable snapshots. Likewise, do not rely on publisher request-bound `ThreadLocal` values or HTTP sessions inside listeners.
 
-**Lưu ý với reactive transactions:** Spring có thể dùng Reactor context thay vì ThreadLocal. `@TransactionalEventListener` trong ứng dụng reactive cần tuân thủ hợp đồng event/source và transaction context tương ứng; không áp dụng máy móc ví dụ JDBC/JPA dựa trên thread cho luồng reactive.
+**Note on reactive transactions:** Spring may use Reactor context instead of `ThreadLocal`. `@TransactionalEventListener` in reactive applications must conform to the corresponding event/source and reactive transaction context contracts; do not mechanically apply thread-bound JDBC/JPA examples to reactive flows.
 
-Một callback `@EventListener` có `@Async` cũng không được mặc định nhận T1, kể cả khi publisher phát event trong transaction. Nếu muốn đảm bảo chỉ chạy sau commit và trong transaction riêng, chọn annotation listener tương ứng.
+An `@Async @EventListener` callback also does not inherit T1, even when the publisher emits inside a transaction. To guarantee running only after commit in a separate transaction, pick the appropriate listener annotation.
 
-## 13. Transaction proxy và lỗi self-invocation
+## 13. Transaction Proxies and Self-Invocation Pitfalls
 
-`@Transactional(propagation = ...)` thường được áp dụng bởi **Spring AOP proxy**. Nếu một method trong cùng object gọi `this.otherMethod()`, lời gọi có thể **không đi qua proxy**, khiến propagation khai báo ở method đích không có hiệu lực.
+`@Transactional(propagation = ...)` is typically applied by a **Spring AOP proxy**. If a method on an object calls `this.otherMethod()` on the same object, the call can **bypass the proxy**, causing the propagation declared on the target method to have no effect.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 @Service
@@ -450,105 +450,105 @@ class RiskyOrderService {
 
     @Transactional
     public void confirm(UUID orderId) {
-        // Cùng bean tự gọi method: có thể bỏ qua transactional advice.
+        // Same-bean self-invocation: can bypass transactional advice.
         this.saveAuditSeparately(orderId);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void saveAuditSeparately(UUID orderId) {
-        // Thực tế có thể vẫn ở transaction hiện tại.
+        // May actually still run inside the current transaction.
     }
 }
 ```
 
-Cách sửa là tách method `REQUIRES_NEW` sang bean Spring độc lập như `AuditService` ở mục 6 và inject bean đó vào service gọi. Có thể dùng `TransactionTemplate` khi muốn transaction boundaries tường minh và phù hợp với code hiện có.
+The fix is to move the `REQUIRES_NEW` method to a separate Spring bean such as `AuditService` in section 6 and inject that bean into the caller. You can also use `TransactionTemplate` when explicit transaction boundaries suit existing code.
 
-Đừng nhầm điều này với event publisher: nếu listener được Spring quản lý thông qua bean/advice phù hợp, event infrastructure có cơ chế kích hoạt riêng. Nhưng các lời gọi `this.methodWithTransactional(...)` trong code nghiệp vụ vẫn cần review.
+Do not confuse this with the event publisher: if a listener is managed by Spring with appropriate bean/advice setup, the event infrastructure has its own invocation mechanism. Yet internal `this.methodWithTransactional(...)` calls in business code still require review.
 
-Ngoài self-invocation, `@Transactional` đặt trên object tự tạo bằng `new` không được Spring quản lý cũng không tự có tác dụng. Kiểm thử cần xác minh transaction **thực sự tồn tại**, không chỉ nhìn annotation.
+Beyond self-invocation, `@Transactional` placed on an object manually instantiated with `new` outside Spring's management also has no effect. Tests must verify that a transaction **genuinely exists**, rather than just reading annotations.
 
-## 14. Rollback rules và ý nghĩa của event
+## 14. Rollback Rules and Event Semantics
 
-Mặc định Spring đánh dấu rollback khi một `RuntimeException` hoặc `Error` thoát khỏi transactional method; **checked exception** không tự gây rollback theo mặc định nếu không có cấu hình khác. Có thể khai báo `rollbackFor` khi yêu cầu nghiệp vụ khác.
+By default, Spring marks rollback when a `RuntimeException` or `Error` escapes a transactional method; **checked exceptions** do not trigger rollback by default unless configured otherwise. You can declare `rollbackFor` when business rules demand it.
 
 ```java
 @Transactional(rollbackFor = PaymentDeclinedException.class)
 public void capture(UUID orderId)
         throws PaymentDeclinedException {
-    // Thao tác nghiệp vụ và phát event nếu thật sự thành công.
+    // Business operation and publish event only if truly successful.
 }
 ```
 
-Nếu `PaymentDeclinedException` là checked exception, `rollbackFor` khiến transaction rollback theo quy tắc khai báo. Do đó listener `AFTER_COMMIT` không được kích hoạt cho transaction này. Nếu không khai báo và exception thoát ra, transaction có thể **vẫn commit**; event được phát trước đó có thể được xử lý sau commit, dù caller nhận exception.
+If `PaymentDeclinedException` is a checked exception, `rollbackFor` triggers rollback under the declared rule. Thus `AFTER_COMMIT` listeners do not run for this transaction. Without declaring it, if the exception escapes, the transaction may **still commit**; an event published earlier could run after commit even though the caller received an exception.
 
-Một exception bị **bắt và nuốt** cũng có thể làm transaction vẫn commit, nếu chưa có rollback-only. Vì thế cần xác định chính xác trạng thái nghiệp vụ trước khi phát event và dùng rollback rules phù hợp.
+An exception that is **caught and swallowed** can also allow the transaction to commit if rollback-only was not set. Always establish accurate business state before publishing events and configure matching rollback rules.
 
-Ở listener `@ApplicationModuleListener`, một unchecked exception khiến transaction T2 thường rollback và publication không được đánh dấu thành công; T1 đã commit nên không thể rollback ngược. Với external side effects như email, rollback T2 không thu hồi email đã gửi: cần idempotency và đối soát.
+In an `@ApplicationModuleListener`, an unchecked exception usually rolls back T2 and prevents the publication from being marked complete; T1 already committed and cannot roll back retroactively. For external side effects like emails, rolling back T2 does not unsend an already dispatched email: idempotency and reconciliation are required.
 
-## 15. Event Publication Registry và propagation
+## 15. Event Publication Registry and Propagation
 
-Spring Modulith hỗ trợ **Event Publication Registry** để theo dõi publication gửi tới các transactional listener. Khi cấu hình phần tích hợp persistence thích hợp, publication được lưu **trong transaction gốc cùng nghiệp vụ**. Điều này hỗ trợ khôi phục nếu listener lỗi hoặc ứng dụng dừng sau commit.
+Spring Modulith supports the **Event Publication Registry** to track publications dispatched to transactional listeners. When configured with an appropriate persistence integration, publications are persisted **inside the source transaction alongside business changes**. This enables recovery if a listener fails or the application stops after commit.
 
 ```mermaid
 flowchart TD
-    T1["T1: orders.confirm() REQUIRED"] --> A["Lưu Order và publication"]
-    A --> DEC{"T1 commit?"}
-    DEC -->|"Không"| RB["Rollback Order và publication"]
-    DEC -->|"Có"| C["Order + publication đã lưu"]
+    T1["T1: orders.confirm() REQUIRED"] --> A["Save Order and publication"]
+    A --> DEC{"T1 commits?"}
+    DEC -->|"No"| RB["Roll back Order and publication"]
+    DEC -->|"Yes"| C["Order + publication saved"]
     C --> T2["T2: loyalty listener REQUIRES_NEW"]
-    T2 --> OK{"T2 thành công?"}
-    OK -->|"Có"| DONE["Đánh dấu publication hoàn tất"]
-    OK -->|"Không"| RETRY["Publication chưa hoàn tất / FAILED<br/>cần chính sách khôi phục"]
+    T2 --> OK{"T2 succeeds?"}
+    OK -->|"Yes"| DONE["Mark publication completed"]
+    OK -->|"No"| RETRY["Publication incomplete / FAILED<br/>needs recovery policy"]
 ```
 
-Cần hiểu đúng ba điểm:
+Three points to understand accurately:
 
-1. Registry **không thay thế transaction của listener** và không tự làm T1/T2 thành một transaction phân tán.
-2. Publication của một event được theo dõi **theo từng listener**; listener A thành công không chứng minh listener B đã xong.
-3. Retry/resubmit có thể gửi lại cùng event; consumer phải đảm bảo **idempotency** bằng `eventId`/business key và uniqueness phù hợp. Một email đã gửi nhưng chưa đánh dấu publication hoàn tất có thể được gửi lại.
+1. The registry **does not replace listener transactions** and does not combine T1/T2 into a distributed transaction.
+2. Publications for an event are tracked **per listener**; listener A succeeding does not prove listener B finished.
+3. Retries/resubmission can redeliver the same event; consumers must guarantee **idempotency** using `eventId`/business keys and appropriate uniqueness constraints. An email already sent before completion was marked may be sent again.
 
-Trạng thái publication, các API resubmit và chính sách staleness khác nhau theo phiên bản Spring Modulith; nên kiểm tra phiên bản và cấu hình cụ thể trước khi dùng API quản trị. Không tự kết luận chỉ thêm `@ApplicationModuleListener` là registry persistence đã được thiết lập.
+Publication statuses, resubmission APIs, and staleness policies vary by Spring Modulith version; inspect your exact version and configuration before calling management APIs. Never conclude that merely adding `@ApplicationModuleListener` sets up registry persistence.
 
-## 16. Ma trận các tình huống dễ nhầm
+## 16. Matrix of Commonly Misunderstood Scenarios
 
-| Tình huống | Kết quả dự kiến | Điều cần làm |
+| Scenario | Expected outcome | Action to take |
 |---|---|---|
-| T1 `REQUIRED` rollback | `AFTER_COMMIT` không chạy | Test rollback |
-| T1 commit; listener T2 lỗi | T1 giữ commit; T2 rollback | Retry và idempotency |
-| Service `REQUIRED` đánh dấu rollback-only | Có thể nhận `UnexpectedRollbackException` | Sửa nguyên nhân, tránh nuốt lỗi |
-| T2 `REQUIRES_NEW` commit; T1 rollback | Event thuộc T2 vẫn có thể chạy | Kiểm tra ngữ nghĩa event |
-| `NOT_SUPPORTED` phát event | Không có transaction gốc | Listener transactional mặc định bỏ qua |
-| `NESTED` rollback savepoint | Event đã đăng ký có thể còn callback | Phát sau quyết định hợp lệ |
-| `AFTER_COMMIT` ghi DB đồng bộ | Resource cũ có thể còn bound | Dùng `REQUIRES_NEW` |
-| Self-invocation hoặc `@Async` | Advice/context không tự lan | Qua proxy, tách T2 và dùng immutable event |
+| T1 `REQUIRED` rolls back | `AFTER_COMMIT` does not run | Test rollback |
+| T1 commits; listener T2 fails | T1 stays committed; T2 rolls back | Retries and idempotency |
+| `REQUIRED` service marks rollback-only | May raise `UnexpectedRollbackException` | Fix root cause; avoid swallowing errors |
+| T2 `REQUIRES_NEW` commits; T1 rolls back | Events belonging to T2 may still run | Verify event semantics |
+| `NOT_SUPPORTED` emits event | No source transaction | Default transactional listeners ignore it |
+| `NESTED` savepoint rollback | Already registered events may still fire callbacks | Publish only after valid decisions |
+| `AFTER_COMMIT` synchronous DB write | Stale resources may remain bound | Use `REQUIRES_NEW` |
+| Self-invocation or `@Async` | Advice/context does not automatically propagate | Go through proxy, isolate T2, use immutable events |
 
-## 17. Kiểm thử propagation trong Spring Modulith
+## 17. Testing Propagation in Spring Modulith
 
-Test nên quan sát **dữ liệu commit và tác động của listener**, thay vì chỉ kiểm tra lời gọi `publishEvent(...)`:
+Tests should observe **committed data and listener effects**, rather than checking only `publishEvent(...)` calls:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| T1 commit | Đơn được lưu, T2 xử lý sau commit; publication hoàn tất nếu registry đã cấu hình |
-| T1 rollback | Không lưu đơn, không có side effect sau commit hoặc publication bền vững từ T1 |
-| T2 lỗi sau khi T1 commit | Đơn vẫn tồn tại; publication lỗi/tồn đọng, retry idempotent |
-| T2 `REQUIRES_NEW` commit rồi T1 rollback | Dữ liệu và event của T2 vẫn có thể tồn tại độc lập |
+| T1 commits | Order persisted, T2 processes after commit; publication completes if registry is configured |
+| T1 rolls back | Order not persisted, no post-commit side effects or durable publications from T1 |
+| T2 fails after T1 commits | Order remains persisted; failed/incomplete publication tracked, idempotent retry works |
+| T2 `REQUIRES_NEW` commits then T1 rolls back | T2's data and events can still exist independently |
 
-Không đặt `@Transactional` trên test rồi kỳ vọng listener `AFTER_COMMIT` tự chạy: test transaction thường rollback mặc định. Dùng test không bọc transaction tự động hoặc chủ động commit qua `TestTransaction`/`TransactionTemplate`. Với listener async, chờ trạng thái quan sát có timeout thay vì `Thread.sleep` cố định.
+Do not annotate a test with `@Transactional` and expect `AFTER_COMMIT` listeners to run automatically: test transactions normally roll back by default. Use tests without automatic transaction wrapping or explicitly commit via `TestTransaction`/`TransactionTemplate`. For async listeners, await observable state with a timeout instead of fixed `Thread.sleep`.
 
-## 18. Checklist trước khi đưa propagation vào production
+## 18. Pre-Production Propagation Checklist
 
-- Publisher được gọi qua proxy/`TransactionTemplate` và phát event khi quyết định nghiệp vụ đã hợp lệ?
-- Đã chọn đúng transaction phase; listener sau commit ghi DB với transaction mới?
-- Có `REQUIRES_NEW` ở service con hoặc `NESTED` rollback savepoint khiến event không đúng nghĩa?
-- Rollback rules, self-invocation, `@Async` và ranh giới thread đã được kiểm tra?
-- Registry persistence, retry, idempotency, giới hạn connection pool và metrics đã sẵn sàng?
-- Test đã bao phủ commit/rollback, lỗi listener, phục hồi và xử lý trùng?
+- Are publishers invoked via proxies/`TransactionTemplate` and emitting events only after valid business decisions?
+- Have transaction phases been chosen properly, and do DB-writing post-commit listeners use a new transaction?
+- Could `REQUIRES_NEW` in a child service or `NESTED` savepoint rollbacks cause misleading events?
+- Have rollback rules, self-invocation, `@Async`, and thread boundaries been verified?
+- Are registry persistence, retries, idempotency, connection pool limits, and metrics ready?
+- Do tests cover commits/rollbacks, listener failures, recovery, and duplicate deliveries?
 
-**Tổng kết:** Propagation xác định các method chia sẻ hoặc tách transaction; transaction phase xác định **khi nào listener được phép xử lý event**. Trong Spring Modulith, mẫu thông dụng là publisher `REQUIRED` phát event trong T1 và `@ApplicationModuleListener` xử lý **sau commit** trong T2 với `REQUIRES_NEW`. Cần đặc biệt thận trọng với `NESTED`, `REQUIRES_NEW` ở service con, `AFTER_COMMIT` ghi DB và xử lý bất đồng bộ. Thiết kế đúng các ranh giới này giúp các module giảm phụ thuộc trực tiếp mà vẫn bảo vệ tính nhất quán và khả năng khôi phục.
+**Summary:** Propagation governs whether methods share or separate transactions; transaction phases govern **when listeners may process events**. In Spring Modulith, the standard pattern is a `REQUIRED` publisher emitting events in T1 and `@ApplicationModuleListener` processing **after commit** in T2 with `REQUIRES_NEW`. Exercise special care with `NESTED`, `REQUIRES_NEW` inside child services, DB writes in `AFTER_COMMIT`, and asynchronous execution. Designing these boundaries well reduces direct module coupling while safeguarding consistency and recoverability.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework – Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): semantics của REQUIRED, REQUIRES_NEW, NESTED và rollback-only.
-- [Spring Framework – Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): TransactionalEventListener, các transaction phase và fallback execution.
-- [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): ApplicationModuleListener và Event Publication Registry.
-- [Spring Framework – TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html): lưu ý resource vẫn có thể bound ở AFTER_COMMIT.
+- [Spring Framework – Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): semantics of `REQUIRED`, `REQUIRES_NEW`, `NESTED`, and rollback-only.
+- [Spring Framework – Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `TransactionalEventListener`, transaction phases, and fallback execution.
+- [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `ApplicationModuleListener` and the Event Publication Registry.
+- [Spring Framework – TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html): note that resources can remain bound during `AFTER_COMMIT`.

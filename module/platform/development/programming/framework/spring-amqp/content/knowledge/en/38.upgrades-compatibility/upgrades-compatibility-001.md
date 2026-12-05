@@ -1,113 +1,113 @@
-# Đối chiếu Spring Boot, Spring AMQP, Java client và RabbitMQ broker khi nâng cấp
+# Cross-Checking Spring Boot, Spring AMQP, Java Client, and RabbitMQ Broker During Upgrades
 
-Một ứng dụng dùng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding có thể hoạt động ổn định trong nhiều năm rồi bất ngờ lỗi sau một đợt nâng cấp: ứng dụng không khởi động do `NoSuchMethodError`, message converter đọc JSON khác trước, listener retry sai, hoặc broker từ chối khai báo queue. Đôi khi bốn lỗi này bị gọi chung là **“Spring AMQP không tương thích với RabbitMQ mới”**, trong khi chúng thuộc **những tầng hoàn toàn khác nhau**.
+An application using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings can run stably for years and then suddenly fail after an upgrade: the application fails to start with a `NoSuchMethodError`, the message converter reads JSON differently than before, the listener retries incorrectly, or the broker rejects a queue declaration. Sometimes these four failures are lumped together as **"Spring AMQP is incompatible with the new RabbitMQ"**, even though they belong to **completely different layers**.
 
-Trong chương **Nâng cấp và tương thích** của **SPRING_AMQP**, bài học này cung cấp một phương pháp đối chiếu đồng thời **Spring Boot, Spring AMQP, RabbitMQ Java client và RabbitMQ broker**. Mục tiêu là chọn bộ dependency nhất quán, nhận diện khác biệt AMQP 0-9-1/AMQP 1.0, lập kế hoạch nâng cấp an toàn, giữ nguyên các bảo đảm publisher confirms, consumer acknowledgements, retry, dead-letter và quan sát hệ thống.
+In the **Upgrades and Compatibility** chapter of **SPRING_AMQP**, this lesson provides a method to simultaneously cross-check **Spring Boot, Spring AMQP, RabbitMQ Java client, and RabbitMQ broker**. The goal is to select a consistent dependency set, identify AMQP 0-9-1/AMQP 1.0 differences, plan a safe upgrade, and preserve guarantees for publisher confirms, consumer acknowledgements, retry, dead-lettering, and system observability.
 
-**Phạm vi bài:** tập trung vào tích hợp RabbitMQ bằng `RabbitTemplate` và `@RabbitListener` (đường AMQP 0-9-1 quen thuộc), đồng thời chỉ rõ các nhánh AMQP 1.0 và RabbitMQ Streams khi so sánh. Các ví dụ phiên bản mang tính **mốc đối chiếu theo tài liệu chính thức ngày 26/11/2026**, không phải quy tắc ghép phiên bản tùy ý trong tương lai; luôn kiểm tra lại tài liệu được ghim theo **chính xác bản release sẽ triển khai**.
+**Lesson scope:** focuses on RabbitMQ integration using `RabbitTemplate` and `@RabbitListener` (the familiar AMQP 0-9-1 path), while explicitly pointing out the AMQP 1.0 and RabbitMQ Streams branches for comparison. Version examples serve as **reference milestones based on official documentation as of November 26, 2026**, not arbitrary version-pairing rules for the future; always re-verify the documentation pinned to the **exact release to be deployed**.
 
-## 1. Bốn tầng cần kiểm tra riêng
+## 1. Four Layers to Check Separately
 
 ```mermaid
 flowchart TD
-    J["JDK chạy ứng dụng + build tool"]
-    BOOT["Spring Boot và dependency management/BOM"]
+    J["Application runtime JDK + build tool"]
+    BOOT["Spring Boot and dependency management/BOM"]
     AMQP["Spring AMQP: spring-rabbit, spring-amqp"]
     CLIENT["RabbitMQ Java AMQP 0-9-1 client: com.rabbitmq:amqp-client"]
-    PROTO["Giao thức AMQP 0-9-1 + TCP/TLS"]
+    PROTO["AMQP 0-9-1 protocol + TCP/TLS"]
     BROKER["RabbitMQ broker version"]
-    ERLANG["Erlang/OTP và OS/container của broker"]
+    ERLANG["Erlang/OTP and broker OS/container"]
     J --> BOOT --> AMQP --> CLIENT --> PROTO --> BROKER
     ERLANG --> BROKER
 ```
 
-| Tầng | Ai quản lý? | Vai trò | Lỗi tương thích thường gặp |
+| Layer | Who Manages It? | Role | Common Compatibility Issues |
 |---|---|---|---|
-| **Java/JDK** | Build và runtime của ứng dụng | Chạy Spring Boot/Spring AMQP | `UnsupportedClassVersionError`, thiếu module/JDK API |
-| **Spring Boot** | Plugin/parent/BOM và auto-configuration | Quản lý bộ thư viện, configuration properties, Actuator | Auto-config thay đổi, dependency bị lệch, starter đổi tên |
-| **Spring AMQP** | `org.springframework.amqp` | `RabbitTemplate`, `RabbitAdmin`, listener container, converters, retry | API bị đổi/bỏ, listener behavior khác |
-| **RabbitMQ Java client** | `com.rabbitmq:amqp-client` | Connection/channel, `basic.publish`, `basic.consume`, protocol AMQP 0-9-1 | `NoSuchMethodError`, timeout/recovery/confirm behavior |
-| **RabbitMQ broker** | Đội hạ tầng/Operator | Exchange, queue, binding, routing, confirms, policies, DLX | Queue type/feature flag đổi, topology bị từ chối |
-| **Erlang/OTP** | Đội vận hành broker | Nền runtime của RabbitMQ server | Broker không khởi động hoặc cluster upgrade không hợp lệ |
+| **Java/JDK** | Application build and runtime | Runs Spring Boot/Spring AMQP | `UnsupportedClassVersionError`, missing module/JDK API |
+| **Spring Boot** | Plugin/parent/BOM and auto-configuration | Manages library set, configuration properties, Actuator | Auto-config changes, misaligned dependencies, renamed starters |
+| **Spring AMQP** | `org.springframework.amqp` | `RabbitTemplate`, `RabbitAdmin`, listener containers, converters, retry | API changed/removed, different listener behavior |
+| **RabbitMQ Java client** | `com.rabbitmq:amqp-client` | Connection/channel, `basic.publish`, `basic.consume`, AMQP 0-9-1 protocol | `NoSuchMethodError`, timeout/recovery/confirm behavior |
+| **RabbitMQ broker** | Infrastructure/Operator team | Exchange, queue, binding, routing, confirms, policies, DLX | Queue type/feature flag changes, topology rejected |
+| **Erlang/OTP** | Broker operations team | Runtime foundation of the RabbitMQ server | Broker fails to start or invalid cluster upgrade |
 
-**Điểm quan trọng:** Java client ở đây là **thư viện chạy trong JVM ứng dụng**, còn Erlang/OTP là runtime của **RabbitMQ broker**. Việc đổi JDK của service không tự đổi Erlang và ngược lại.
+**Key point:** The Java client here is a **library running inside the application JVM**, whereas Erlang/OTP is the runtime of the **RabbitMQ broker**. Changing the service's JDK does not automatically change Erlang and vice versa.
 
-Không có một “version RabbitMQ” duy nhất cho toàn bộ stack. Một ứng dụng Spring Boot 3.x có thể kết nối broker thế hệ mới qua AMQP 0-9-1 nếu các chức năng nó dùng còn được broker hỗ trợ. Nhưng **kết nối TCP thành công không chứng minh mọi queue type, retry, binding, topology migration và chính sách xử lý lỗi đều tương thích**.
+There is no single "RabbitMQ version" for the entire stack. A Spring Boot 3.x application can connect to a newer-generation broker over AMQP 0-9-1 if the features it uses are still supported by the broker. However, **a successful TCP connection does not prove that all queue types, retries, bindings, topology migrations, and error-handling policies are compatible**.
 
-## 2. Chọn đúng thế hệ Spring Boot – Spring AMQP
+## 2. Choosing the Right Spring Boot – Spring AMQP Generation
 
-Spring Boot quản lý các phiên bản dependency được kiểm thử đồng bộ thông qua BOM. Trước tiên cần biết **Boot version đang dùng**, sau đó đọc **bảng Managed Dependency Coordinates** của chính phiên bản ấy.
+Spring Boot manages dependency versions tested together through its BOM. First, identify the **Boot version in use**, then read the **Managed Dependency Coordinates** table for that exact version.
 
-### Mốc đối chiếu từ tài liệu được ghim
+### Reference Milestones from Pinned Documentation
 
-| Nhánh Spring Boot | Spring AMQP trong BOM mẫu | Spring Framework tương ứng | Starter RabbitMQ AMQP 0-9-1 | Ghi chú |
+| Spring Boot Branch | Spring AMQP in Sample BOM | Corresponding Spring Framework | RabbitMQ AMQP 0-9-1 Starter | Notes |
 |---|---|---|---|---|
-| **3.5.x** (ví dụ docs 3.5.16) | **3.2.x** (docs 3.2.12) | **6.2.x** | `spring-boot-starter-amqp` | Hệ Boot 3, API Jackson 2 vẫn quen thuộc |
-| **4.0.x** (ví dụ docs 4.0.10) | **4.0.x** (docs 4.0.7) | **7.0.x** | `spring-boot-starter-amqp` trong docs 4.0 | Boot 4 bước sang Spring Framework 7 |
-| **4.2.x** (docs 4.2.0) | **4.2.x** (docs 4.2.0) | **7.1.x** | **`spring-boot-starter-rabbitmq`** | Phân tách các starter AMQP 1.0 và RabbitMQ 0-9-1 |
+| **3.5.x** (e.g., docs 3.5.16) | **3.2.x** (docs 3.2.12) | **6.2.x** | `spring-boot-starter-amqp` | Boot 3 generation, familiar Jackson 2 APIs |
+| **4.0.x** (e.g., docs 4.0.10) | **4.0.x** (docs 4.0.7) | **7.0.x** | `spring-boot-starter-amqp` in docs 4.0 | Boot 4 moves to Spring Framework 7 |
+| **4.2.x** (docs 4.2.0) | **4.2.x** (docs 4.2.0) | **7.1.x** | **`spring-boot-starter-rabbitmq`** | Separates AMQP 1.0 and RabbitMQ 0-9-1 starters |
 
-Các giá trị cụ thể trong bảng là **ví dụ một bộ release đã được công bố**, không ngụ ý tất cả patch của Boot 3.5 chỉ tương thích với đúng một patch Spring AMQP. Khi cần nâng cấp, kiểm tra **BOM của patch Boot đích**, không ghép thủ công hai ô trong bảng.
+The specific values in the table are **examples of a published release set**, and do not imply that all Boot 3.5 patches are only compatible with one exact Spring AMQP patch. When upgrading, check the **BOM of the target Boot patch**, rather than manually pairing two cells from the table.
 
-Nguồn đối chiếu:
+Reference sources:
 
 - [Spring Boot 3.5 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.0 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/4.0/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.2 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 - [Spring AMQP 4.0 — What’s New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html)
 
-### Tránh nhầm tên starter ở Boot 4.2
+### Avoiding Starter Name Confusion in Boot 4.2
 
-Trong tài liệu **Spring Boot 4.2**, ba lựa chọn được tách rõ:
+In **Spring Boot 4.2** documentation, three options are clearly separated:
 
-| Starter | Giao thức | Loại API/định hướng |
+| Starter | Protocol | API/Orientation Type |
 |---|---|---|
-| `spring-boot-starter-amqp` | **AMQP 1.0 tổng quát** | `AmqpClient` / `@AmqpListener` với hỗ trợ không phụ thuộc riêng RabbitMQ |
-| `spring-boot-starter-amqp-rabbitmq` | **AMQP 1.0 dành riêng RabbitMQ** | RabbitMQ AMQP 1.0 client |
+| `spring-boot-starter-amqp` | **General AMQP 1.0** | `AmqpClient` / `@AmqpListener` with vendor-neutral support |
+| `spring-boot-starter-amqp-rabbitmq` | **RabbitMQ-specific AMQP 1.0** | RabbitMQ AMQP 1.0 client |
 | **`spring-boot-starter-rabbitmq`** | **AMQP 0-9-1** | `RabbitTemplate`, `@RabbitListener`, classic Spring Rabbit integration |
 
-**Cảnh báo nâng cấp:** không sao chép nguyên dependency `spring-boot-starter-amqp` từ project Boot 3.5 sang Boot 4.2 rồi mặc nhiên mong nó cung cấp đúng AMQP 0-9-1 stack. Tên starter có thể tồn tại nhưng **ý nghĩa đã khác**. Khi chuyển lên Boot 4.2, xác minh starter dành cho `RabbitTemplate` là `spring-boot-starter-rabbitmq` theo tài liệu bản đích.
+**Upgrade warning:** Do not copy the `spring-boot-starter-amqp` dependency verbatim from a Boot 3.5 project into Boot 4.2 and assume it still provides the AMQP 0-9-1 stack. The starter name may exist, but **its meaning has changed**. When moving to Boot 4.2, verify that the starter for `RabbitTemplate` is `spring-boot-starter-rabbitmq` per the target version's documentation.
 
-Tài liệu:
+Documentation:
 
 - [Spring Boot 3.5 — AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html)
 - [Spring Boot 4.0 — AMQP](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html)
-- [Spring Boot hiện hành — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
+- [Current Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
 
-**Ghi nhớ:** vấn đề tên starter là vấn đề **Spring Boot auto-configuration và packaging**, không phải bằng chứng RabbitMQ broker ngừng hiểu giao thức cũ.
+**Remember:** Starter naming is a **Spring Boot auto-configuration and packaging** issue, not evidence that the RabbitMQ broker stopped understanding the old protocol.
 
-## 3. Phân biệt ba “Java client” dễ nhầm khi đọc dependency
+## 3. Distinguishing Three Easily Confused "Java Clients" When Reading Dependencies
 
-Tên “RabbitMQ Java client” có thể nói đến những thư viện và giao thức rất khác nhau.
+The name "RabbitMQ Java client" can refer to very different libraries and protocols.
 
-| Tình huống | Thư viện/nhóm API | Giao thức | Khi sử dụng |
+| Scenario | Library/API Group | Protocol | When to Use |
 |---|---|---|---|
-| Spring `RabbitTemplate` và `@RabbitListener` truyền thống | `org.springframework.amqp:spring-rabbit` + `com.rabbitmq:amqp-client` | **AMQP 0-9-1** | Exchange, queue, binding, publish/consume với Spring Rabbit |
-| RabbitMQ AMQP 1.0 client chuyên dụng | `com.rabbitmq.client:amqp-client` và Spring module phù hợp | **AMQP 1.0** | Tính năng RabbitMQ AMQP 1.0 |
-| RabbitMQ Streams native protocol | `com.rabbitmq:stream-client` và tích hợp `spring-rabbit-stream` khi dùng | **Stream protocol** | Stream/super stream, offset và throughput đặc thù |
+| Traditional Spring `RabbitTemplate` and `@RabbitListener` | `org.springframework.amqp:spring-rabbit` + `com.rabbitmq:amqp-client` | **AMQP 0-9-1** | Exchanges, queues, bindings, publish/consume with Spring Rabbit |
+| Dedicated RabbitMQ AMQP 1.0 client | `com.rabbitmq.client:amqp-client` and the matching Spring module | **AMQP 1.0** | RabbitMQ AMQP 1.0 features |
+| RabbitMQ Streams native protocol | `com.rabbitmq:stream-client` and `spring-rabbit-stream` integration when used | **Stream protocol** | Streams/super streams, offsets, and specific throughput needs |
 
-Đặc biệt, **`com.rabbitmq:amqp-client` không phải cùng Maven coordinate với `com.rabbitmq.client:amqp-client`**. Chúng thuộc hai protocol khác nhau dù tên artifact trông gần giống.
+In particular, **`com.rabbitmq:amqp-client` is not the same Maven coordinate as `com.rabbitmq.client:amqp-client`**. They belong to two different protocols even though the artifact names look similar.
 
-AMQP 1.0 **không phải một minor-version “nâng cấp dây mạng” của AMQP 0-9-1**. Nếu đổi sang 1.0, phải đánh giá lại API, message encoding, settlement/ack semantics và khả năng tương tác; không chỉ thay số phiên bản client.
+AMQP 1.0 **is not a minor-version "wire upgrade" of AMQP 0-9-1**. Switching to 1.0 requires re-evaluating APIs, message encoding, settlement/ack semantics, and interoperability; not just changing a client version number.
 
-RabbitMQ broker thế hệ 4 vẫn có hỗ trợ AMQP 0-9-1, bên cạnh AMQP 1.0. Do đó **nâng broker lên 4.x không tự bắt buộc phải chuyển ứng dụng `RabbitTemplate` sang AMQP 1.0**. Việc quyết định chuyển protocol là một dự án migration khác với việc nâng patch server.
+RabbitMQ 4.x brokers still support AMQP 0-9-1 alongside AMQP 1.0. Therefore, **upgrading the broker to 4.x does not automatically force `RabbitTemplate` applications to migrate to AMQP 1.0**. Deciding to switch protocols is a separate migration project from upgrading server patches.
 
-Nguồn:
+Sources:
 
 - [RabbitMQ — Java Client Libraries](https://www.rabbitmq.com/client-libraries/java-versions)
 - [RabbitMQ — Supported Protocols](https://www.rabbitmq.com/docs/protocols)
 - [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide)
 
-## 4. Dependency management: để Boot BOM chọn trước
+## 4. Dependency Management: Let the Boot BOM Choose First
 
-Nguyên tắc ít rủi ro nhất cho ứng dụng Spring Boot là:
+The lowest-risk principle for a Spring Boot application is:
 
-1. Chọn release Spring Boot **được tổ chức hỗ trợ**.
-2. Dùng plugin/parent/BOM tương ứng để quản lý Spring Framework và Spring AMQP.
-3. Thêm starter đúng chức năng, **không tự pin phiên bản `spring-rabbit` hoặc `amqp-client`** trừ khi có lý do đặc biệt.
-4. Kiểm tra **dependency graph thực tế** trước khi build/deploy; không chỉ đọc `build.gradle` hoặc `pom.xml`.
-5. Nếu cần override một thư viện vì CVE, kiểm tra compatibility, điều kiện support và integration test trước khi phê duyệt.
+1. Choose a Spring Boot release **supported by your organization**.
+2. Use the corresponding plugin/parent/BOM to manage Spring Framework and Spring AMQP.
+3. Add the appropriate functional starter, and **do not manually pin `spring-rabbit` or `amqp-client` versions** unless there is a specific reason.
+4. Inspect the **actual resolved dependency graph** before building/deploying; do not just read `build.gradle` or `pom.xml`.
+5. If you must override a library due to a CVE, verify compatibility, support terms, and integration tests before approving.
 
-### 4.1. Gradle cho Boot 3.5.x (minh họa)
+### 4.1. Gradle for Boot 3.5.x (Illustrative)
 
 ```groovy
 plugins {
@@ -134,9 +134,9 @@ dependencies {
 }
 ```
 
-Không đặt `implementation 'org.springframework.amqp:spring-rabbit:4.0.x'` đè lên bộ Boot 3.5 chỉ để dùng một API mới. Spring AMQP 4.x thuộc thế hệ Spring Framework 7, còn Boot 3.5 quản lý thế hệ Framework 6.2; trộn chúng có nguy cơ lỗi bytecode, API và auto-config.
+Do not override Boot 3.5 with `implementation 'org.springframework.amqp:spring-rabbit:4.0.x'` just to use a new API. Spring AMQP 4.x belongs to the Spring Framework 7 generation, while Boot 3.5 manages Framework 6.2; mixing them risks bytecode, API, and auto-config errors.
 
-### 4.2. Gradle cho Boot 4.2.x, vẫn dùng `RabbitTemplate`
+### 4.2. Gradle for Boot 4.2.x, Still Using `RabbitTemplate`
 
 ```groovy
 plugins {
@@ -156,7 +156,7 @@ repositories {
 }
 
 dependencies {
-    // AMQP 0-9-1, dành cho RabbitTemplate / @RabbitListener.
+    // AMQP 0-9-1, for RabbitTemplate / @RabbitListener.
     implementation 'org.springframework.boot:spring-boot-starter-rabbitmq'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -164,13 +164,13 @@ dependencies {
 }
 ```
 
-`Java 21` là **lựa chọn JDK LTS của ví dụ**, không phải yêu cầu tối thiểu của mọi ứng dụng Boot 4.2; Boot 4.2 công bố mức Java tối thiểu **17**. Phải kiểm tra thêm Gradle/Maven version, JDK của CI, container runtime và thư viện bên thứ ba.
+`Java 21` is an **LTS JDK choice for the example**, not the minimum requirement for every Boot 4.2 application; Boot 4.2 states a minimum Java level of **17**. You must also verify Gradle/Maven versions, CI JDK, container runtime, and third-party libraries.
 
-**Các snippet là ví dụ về quản lý phiên bản, chưa chạy build trong bài.** Đối với một dự án thật, nên dùng Spring Initializr/build setup đã được phê duyệt cho chính patch Boot đích; đừng mặc nhiên dùng một phiên bản plugin dependency-management cũ cho mọi tương lai.
+**These snippets are version-management examples and have not been built in this lesson.** For a real project, use Spring Initializr or an approved build setup for the exact target Boot patch; do not blindly reuse an old dependency-management plugin version indefinitely.
 
-### 4.3. Maven với Spring Boot parent
+### 4.3. Maven with Spring Boot Parent
 
-Ví dụ minh họa cho nhánh Boot 3.5:
+Illustrative example for the Boot 3.5 branch:
 
 ```xml
 <parent>
@@ -193,19 +193,19 @@ Ví dụ minh họa cho nhánh Boot 3.5:
 </dependencies>
 ```
 
-Nếu chuyển parent lên Boot 4.2, đồng thời đổi starter AMQP 0-9-1 sang `spring-boot-starter-rabbitmq`. Đừng pin version con một cách tùy ý vì làm vậy có thể vô hiệu hóa lợi ích BOM.
+If upgrading the parent to Boot 4.2, also change the AMQP 0-9-1 starter to `spring-boot-starter-rabbitmq`. Do not pin child versions arbitrarily, as doing so can defeat the benefits of the BOM.
 
-## 5. Kiểm tra dependency graph đã được resolve
+## 5. Inspecting the Resolved Dependency Graph
 
-Code có thể biên dịch trên máy này nhưng fail ở CI nếu có nhiều version của cùng library bị kéo bởi dependencies khác nhau. Một số triệu chứng:
+Code may compile locally but fail in CI if multiple versions of the same library are pulled in by different dependencies. Common symptoms include:
 
-- `NoSuchMethodError`, `NoClassDefFoundError` khi Spring khởi tạo `RabbitTemplate` hoặc container.
-- Một module dùng `spring-rabbit` mới trong khi `spring-amqp`/`spring-core` cũ.
-- `amqp-client` bị override sang version chưa được kiểm chứng với Spring AMQP đang dùng.
-- Có cả Jackson 2 và Jackson 3, nhưng converter/import/chính sách polymorphic không đúng nhánh.
-- Plugin retry hoặc tracing không còn áp dụng do API thay đổi.
+- `NoSuchMethodError`, `NoClassDefFoundError` when Spring initializes `RabbitTemplate` or containers.
+- One module using a new `spring-rabbit` while `spring-amqp`/`spring-core` remain old.
+- `amqp-client` overridden to a version not tested with the active Spring AMQP release.
+- Both Jackson 2 and Jackson 3 present, with the wrong converter/import/polymorphic policy branch used.
+- Retry or tracing plugins no longer applying due to API changes.
 
-### Lệnh Gradle (chạy trong project thực)
+### Gradle Commands (Run in a Real Project)
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -223,7 +223,7 @@ Code có thể biên dịch trên máy này nhưng fail ở CI nếu có nhiều
   --configuration runtimeClasspath
 ```
 
-### Lệnh Maven
+### Maven Commands
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.amqp
@@ -231,7 +231,7 @@ mvn dependency:tree -Dincludes=com.rabbitmq
 mvn dependency:tree -Dincludes=org.springframework
 ```
 
-Không cần xem **mọi dependency** khi đang giải một sự cố cụ thể. Ưu tiên xác định chính xác các tọa độ:
+You do not need to inspect **every dependency** when troubleshooting a specific incident. Prioritize verifying these exact coordinates:
 
 ```text
 org.springframework.boot:...
@@ -239,25 +239,25 @@ org.springframework:spring-core, spring-context, ...
 org.springframework.amqp:spring-amqp
 org.springframework.amqp:spring-rabbit
 com.rabbitmq:amqp-client                   # AMQP 0-9-1
-com.rabbitmq:stream-client                 # nếu dùng Streams
-com.rabbitmq.client:amqp-client            # nếu dùng AMQP 1.0 client riêng
+com.rabbitmq:stream-client                 # if using Streams
+com.rabbitmq.client:amqp-client            # if using dedicated AMQP 1.0 client
 ```
 
-**Kiểm tra runtimeClasspath, không chỉ compileClasspath.** Một `dependencyInsight` in ra một version khác trong runtime có thể lý giải lỗi chỉ xuất hiện khi container start.
+**Inspect `runtimeClasspath`, not just `compileClasspath`.** A `dependencyInsight` output showing a different version at runtime can explain errors that only appear when the container starts.
 
-## 6. Java runtime, Spring Framework và Jakarta
+## 6. Java Runtime, Spring Framework, and Jakarta
 
-Nâng Spring Boot không chỉ cập nhật AMQP. Nó kéo theo hệ sinh thái Spring Framework, Jackson, Micrometer, retry và các thư viện giao tiếp dữ liệu.
+Upgrading Spring Boot does not just update AMQP. It brings along the Spring Framework ecosystem, Jackson, Micrometer, retry, and data-access libraries.
 
-### Mốc liên quan
+### Relevant Milestones
 
-- **Spring Boot 3.x:** dùng nền tảng Spring Framework 6 và Jakarta EE APIs; bản 3.5.x sử dụng Spring Framework 6.2.x. Java baseline của Boot 3 thuộc thế hệ **17+**.
-- **Spring Boot 4.x:** dựa trên Spring Framework 7; tài liệu Boot 4.2 yêu cầu Java **17 trở lên**, nhưng cần kiểm tra thêm chính sách support của vendor JDK và các thư viện chạy kèm.
-- **Spring AMQP 4.x:** thuộc thế hệ Spring Framework 7, có thay đổi về API null-safety, converters và cơ chế retry so với 3.x.
+- **Spring Boot 3.x:** built on Spring Framework 6 and Jakarta EE APIs; 3.5.x uses Spring Framework 6.2.x. The Java baseline for Boot 3 is **17+**.
+- **Spring Boot 4.x:** based on Spring Framework 7; Boot 4.2 documentation requires Java **17 or higher**, though you must also check JDK vendor support policies and bundled libraries.
+- **Spring AMQP 4.x:** belongs to the Spring Framework 7 generation, with changes to null-safety APIs, converters, and retry mechanisms compared to 3.x.
 
-Đừng đổi Spring AMQP major trước rồi mới kiểm tra JDK ở cuối. Khi nâng dự án từ Boot 2/Java 8–11, đây có thể là một migration **nhiều bước**: JDK → Boot 3/Jakarta → ổn định → Boot 4/Spring Framework 7. Cố “nhảy nhiều bậc” làm việc khoanh vùng regression khó hơn.
+Do not upgrade the Spring AMQP major version first and check the JDK last. When upgrading a project from Boot 2/Java 8–11, this may be a **multi-step** migration: JDK → Boot 3/Jakarta → stabilize → Boot 4/Spring Framework 7. Trying to "jump multiple steps" makes isolating regressions much harder.
 
-### Checklist JDK thực tế
+### Practical JDK Checklist
 
 ```text
 Developer machine Java version:        ?
@@ -265,154 +265,154 @@ Gradle/Maven runtime Java version:      ?
 Java toolchain / --release:            ?
 CI build image Java version:           ?
 Production container Java version:     ?
-GraalVM/native-image runtime (nếu có): ?
+GraalVM/native-image runtime (if any): ?
 ```
 
-**JDK chạy Gradle/Maven không nhất thiết giống Java toolchain dùng để biên dịch.** Phải kiểm tra cả hai. Nếu build bằng JDK mới nhưng production chạy JVM thấp hơn class file target, ứng dụng vẫn có thể fail khi khởi động.
+**The JDK running Gradle/Maven is not necessarily the same as the Java toolchain used for compilation.** Both must be checked. If you build with a newer JDK while production runs an older JVM than the class file target, the application can still fail at startup.
 
-## 7. Thay đổi ở Spring AMQP 4.x cần rà soát kỹ
+## 7. Changes in Spring AMQP 4.x to Review Carefully
 
-Khi chuyển từ thế hệ Spring AMQP 3.2 sang 4.x, không nên mặc định mọi module hoặc API extension của hệ thống vẫn hoạt động như cũ.
+When moving from the Spring AMQP 3.2 generation to 4.x, do not assume every module or extension API in your system still behaves the same way.
 
-| Chủ đề | Điều cần đối chiếu | Rủi ro nếu bỏ qua |
+| Topic | What to Cross-Check | Risk If Ignored |
 |---|---|---|
-| Spring Framework | Spring AMQP 4.x dựa trên **Framework 7** | Lệch classpath, API không tồn tại |
-| Jackson | Các lớp converter mới cho **Jackson 3**; Jackson 2 được deprecate cho lộ trình loại bỏ | JSON type headers/DTO, ngày giờ, converter hoạt động khác |
-| Retry | Spring AMQP 4.0 chuyển sử dụng **Spring Core Retry** thay cho API Spring Retry cũ ở những chỗ tương ứng | Custom retry interceptor, `MessageRecoverer` hoặc config code không compile |
-| Null-safety | Dùng JSpecify annotations | IDE/compiler báo kiểu nullability mới |
-| Listener shutdown | Thay đổi chi tiết chờ reply trong `SimpleMessageListenerContainer` | Shutdown timeout, in-flight replies |
-| Test utilities | Khuyến khích JUnit Jupiter thay cho JUnit 4 utilities cũ | Test compile/chạy không đúng |
-| Dependency starter | Boot 4.2 phân tách các starter/protocol | Mất `RabbitTemplate` auto-config nếu chọn sai starter |
+| Spring Framework | Spring AMQP 4.x is based on **Framework 7** | Classpath mismatch, missing APIs |
+| Jackson | New converter classes for **Jackson 3**; Jackson 2 is deprecated on a removal path | JSON type headers/DTOs, date/time, converter behaves differently |
+| Retry | Spring AMQP 4.0 moves to **Spring Core Retry** instead of the old Spring Retry APIs in corresponding places | Custom retry interceptor, `MessageRecoverer`, or config code fails to compile |
+| Null-safety | Uses JSpecify annotations | IDE/compiler reports new nullability types |
+| Listener shutdown | Changes to reply-waiting details in `SimpleMessageListenerContainer` | Shutdown timeouts, in-flight replies |
+| Test utilities | Recommends JUnit Jupiter over legacy JUnit 4 utilities | Tests fail to compile or run properly |
+| Dependency starter | Boot 4.2 separates starters/protocols | Missing `RabbitTemplate` auto-config if wrong starter is chosen |
 
-Thông tin trên xuất phát từ [Spring AMQP 4.0 — What’s New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html). Khi áp dụng, xem cả **migration notes của nhánh 4.x đang chọn**, không chỉ 4.0.
+The information above comes from [Spring AMQP 4.0 — What’s New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html). When applying it, check the **migration notes for the exact 4.x branch you choose**, not only 4.0.
 
-### 7.1. Json converter không chỉ là thay import
+### 7.1. Json Converter Is Not Just Changing an Import
 
-Trong dự án Spring AMQP 3.x có thể thấy:
+In a Spring AMQP 3.x project you may see:
 
 ```java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 ```
 
-Khi sang Spring AMQP 4.x và Jackson 3, cần kiểm tra converter tương ứng, `ObjectMapper` liên quan và cấu hình type mapping theo API của nhánh đang dùng. **Không tự thay tên class mà chưa kiểm tra contract thực tế**. Cần test:
+When moving to Spring AMQP 4.x and Jackson 3, inspect the corresponding converter, related `ObjectMapper`, and type-mapping configuration per the target branch's API. **Do not rename classes blindly without verifying the actual contract**. You must test:
 
-- Producer V3.x phát JSON, consumer V4.x nhận và ngược lại.
-- `contentType`, headers type-id, list/generic types và Java records.
-- `Instant`/timezone, enum, null/missing field và field mới.
-- Untrusted type headers, deserialization security và dead-letter cho payload sai.
-- Backlog queue chứa message **phiên bản cũ** trong khi deploy consumer mới.
+- Producer V3.x publishing JSON received by consumer V4.x and vice versa.
+- `contentType`, type-id headers, list/generic types, and Java records.
+- `Instant`/timezone, enums, null/missing fields, and new fields.
+- Untrusted type headers, deserialization security, and dead-lettering for invalid payloads.
+- Queue backlog containing **old-version** messages while deploying the new consumer.
 
-**Thông điệp còn trong queue không tự được viết lại** khi bạn nâng thư viện. Consumer mới phải đọc được định dạng producer cũ đã phát trước đó, hoặc có một kế hoạch schema migration/replay cụ thể.
+**Messages still sitting in a queue are not automatically rewritten** when you upgrade libraries. The new consumer must be able to read the format that older producers published earlier, or have a concrete schema migration/replay plan.
 
-### 7.2. Retry configuration phải được đánh giá lại
+### 7.2. Retry Configuration Must Be Re-Evaluated
 
-Một listener trước đó có thể dùng advice chain hoặc retry interceptor dựa vào Spring Retry. Sau khi nâng major, hãy đọc API chính thức của nhánh mới và cập nhật các điểm:
+A listener may previously have used an advice chain or retry interceptor based on Spring Retry. After a major upgrade, read the official API of the new branch and update these points:
 
-- Retry policy và số lần thử thực tế.
-- Backoff/timeout và exception classification.
-- Chỗ gọi `MessageRecoverer` khi hết lần thử.
-- Quyết định `reject/requeue/DLQ`.
-- Khả năng side effect bị lặp nếu xử lý trước ack.
+- Retry policy and actual attempt count.
+- Backoff/timeout and exception classification.
+- Where `MessageRecoverer` is invoked when retries are exhausted.
+- `reject/requeue/DLQ` decisions.
+- Potential for repeated side effects if processing happens before ack.
 
-**Không suy rằng dependency còn resolve thành công là retry behavior không đổi.** Kiểm thử failure-path cần tạo exception có kiểm soát và quan sát thực tế số attempt, DLQ và ack.
+**Do not infer from successful dependency resolution that retry behavior is unchanged.** Failure-path testing must trigger controlled exceptions and observe actual attempt counts, DLQ routing, and acks.
 
-## 8. RabbitMQ broker: protocol compatibility ≠ feature compatibility
+## 8. RabbitMQ Broker: Protocol Compatibility ≠ Feature Compatibility
 
-`com.rabbitmq:amqp-client` nói chuyện với RabbitMQ broker qua AMQP 0-9-1. Điều này thường cho phép **client và broker không cùng “số version”**, vì giao thức có sự ổn định nhất định.
+`com.rabbitmq:amqp-client` speaks to the RabbitMQ broker over AMQP 0-9-1. This generally allows **the client and broker not to share the same "version number"**, because the wire protocol has a degree of stability.
 
-Nhưng tính năng broker **không chỉ gồm wire protocol**:
+However, broker capabilities **are not limited to the wire protocol**:
 
-| Khả năng | Liên quan phiên bản broker | Cần kiểm tra khi upgrade |
+| Capability | Broker Version Relation | What to Check on Upgrade |
 |---|---|---|
-| Classic queue | Các thay đổi về loại queue/giới hạn | Queue arguments, policies và durability |
-| **Quorum queue** | Cơ chế replicated queue, delivery limit, dead-letter strategies | Raft replica health, ack/retry, DLX, tương thích property |
-| **Streams** | Stream protocol/plugin và client riêng | Version stream-client, broker plugin, offset/retention |
-| **Classic mirrored queues** | **Đã bị loại bỏ ở RabbitMQ 4.x** | Migration sang quorum queues/streams trước khi nâng |
+| Classic queue | Changes to queue types/limits | Queue arguments, policies, and durability |
+| **Quorum queue** | Replicated queue mechanics, delivery limit, dead-letter strategies | Raft replica health, ack/retry, DLX, property compatibility |
+| **Streams** | Separate stream protocol/plugin and client | `stream-client` version, broker plugin, offset/retention |
+| **Classic mirrored queues** | **Removed in RabbitMQ 4.x** | Migrate to quorum queues/streams before upgrading |
 | Publisher confirms | AMQP 0-9-1 + broker/channel behavior | Confirm ack/nack, timeout, mandatory returns |
-| Feature flags | Quy tắc giữa các series broker | Kiểm tra trạng thái trước rolling upgrade |
-| Policies/queue arguments | Có thể khác theo release | Topology drift, `PRECONDITION_FAILED` |
-| TLS/authentication | Broker config, protocol/cipher | Handshake, certificates, credential/permissions |
+| Feature flags | Rules across broker series | Check status before rolling upgrade |
+| Policies/queue arguments | Can differ across releases | Topology drift, `PRECONDITION_FAILED` |
+| TLS/authentication | Broker config, protocol/cipher | Handshake, certificates, credentials/permissions |
 
-Một ví dụ điển hình: `@RabbitListener` vẫn có thể kết nối và subscribe queue **đã tồn tại**, nhưng một `RabbitAdmin` mới lại bị `PRECONDITION_FAILED` khi khai báo queue cùng tên có `x-queue-type` hoặc arguments khác. Đây không nhất thiết là lỗi Java client; đây là **sự không tương thích giữa topology trên broker và khai báo của ứng dụng**.
+A classic example: `@RabbitListener` can still connect and subscribe to an **existing** queue, while a new `RabbitAdmin` hits `PRECONDITION_FAILED` when declaring a queue of the same name with a different `x-queue-type` or arguments. This is not necessarily a Java client bug; it is an **incompatibility between the broker topology and the application's declarations**.
 
-**Classic mirrored queues** từng được sử dụng để nhân bản classic queue trong các version cũ. Khi nâng RabbitMQ 4.x, cần đánh giá migration sang quorum queues thay vì cho rằng policy mirror cũ vẫn được thực thi.
+**Classic mirrored queues** were used to replicate classic queues in older versions. When upgrading to RabbitMQ 4.x, evaluate migrating to quorum queues instead of assuming old mirror policies will still be enforced.
 
-Nguồn: [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues), [RabbitMQ — Upgrade](https://www.rabbitmq.com/docs/upgrade).
+Sources: [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues), [RabbitMQ — Upgrade](https://www.rabbitmq.com/docs/upgrade).
 
-## 9. Nâng RabbitMQ broker là một quy trình riêng
+## 9. Upgrading the RabbitMQ Broker Is a Separate Process
 
-Khi nâng ứng dụng Spring Boot, có thể giữ nguyên broker để giảm số biến thay đổi. Khi nâng broker, cũng nên **giữ nguyên bản client ứng dụng** trong lượt thử đầu nếu không cần đổi ngay. Chỉ sau đó mới nâng tầng kia để có khả năng quy lỗi rõ.
+When upgrading a Spring Boot application, you can keep the broker unchanged to reduce the number of moving parts. When upgrading the broker, you should likewise **keep the application client unchanged** during the initial pass unless an immediate change is required. Only afterward should you upgrade the other layer so faults can be attributed clearly.
 
-### Quy trình cơ bản khi nâng broker
+### Basic Workflow for Upgrading the Broker
 
-1. Ghi lại **broker release series**, Erlang/OTP, plugin và topology hiện tại.
-2. Đọc **supported upgrade path** chính thức, không nhảy bừa từ 3.x lên 4.x.
-3. Kiểm tra **stable feature flags**, queue replica health, alarms, disk/memory headroom.
-4. Kiểm tra có **classic mirrored queues** hoặc feature đã bị loại bỏ không.
-5. Backup definitions/secrets theo policy và xác định cách bảo vệ message đang còn backlog.
-6. Chọn rolling upgrade hay blue–green đúng điều kiện hỗ trợ.
-7. Thử trước trên cluster staging có queue types và traffic tương tự production.
-8. Trong upgrade, theo dõi connection recovery, publish confirms, consumer ack, queue ready/unacked và DLQ.
-9. Chỉ dọn topology/feature cũ khi migration đã hoàn tất và có đối soát dữ liệu.
+1. Record the current **broker release series**, Erlang/OTP, plugins, and topology.
+2. Read the official **supported upgrade path**; do not jump blindly from 3.x to 4.x.
+3. Check **stable feature flags**, queue replica health, alarms, and disk/memory headroom.
+4. Check whether **classic mirrored queues** or removed features are present.
+5. Back up definitions/secrets per policy and determine how to protect messages still in the backlog.
+6. Choose rolling upgrade or blue–green according to supported conditions.
+7. Test first on a staging cluster with queue types and traffic similar to production.
+8. During the upgrade, monitor connection recovery, publish confirms, consumer acks, queue ready/unacked counts, and DLQs.
+9. Clean up old topology/features only after the migration is complete and data has been reconciled.
 
-### Không đoán đường nâng cấp
+### Do Not Guess the Upgrade Path
 
-Theo tài liệu RabbitMQ 4.4, rolling upgrades có **đường đi qua các series trung gian**: ví dụ từ những series cũ hơn 4.2 có thể phải đi qua 4.2 trước khi lên 4.3/4.4. Các quy tắc này **thay đổi theo bản đích**, nên phải mở tài liệu [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade) được ghim đúng version để lập kế hoạch.
+According to RabbitMQ 4.4 documentation, rolling upgrades have **paths through intermediate series**: for example, series older than 4.2 may need to go through 4.2 before moving to 4.3/4.4. These rules **vary by target version**, so you must open the [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade) documentation pinned to your exact version to plan.
 
-Nâng RabbitMQ 3.13 lên 4.x cũng đòi hỏi đánh giá các **stable feature flags**. Không được giả định chỉ thay tag image của container là đủ an toàn để giữ dữ liệu và cluster.
+Upgrading RabbitMQ 3.13 to 4.x also requires evaluating **stable feature flags**. Never assume that simply changing a container image tag is safe enough to preserve data and cluster health.
 
-### Khác biệt giữa rolling và blue–green
+### Difference Between Rolling and Blue–Green
 
-| Phương pháp | Ý tưởng | Lưu ý |
+| Approach | Idea | Notes |
 |---|---|---|
-| **Rolling** | Thay node lần lượt trong cùng cluster | Chỉ khi release series cho phép cùng tồn tại và capacity còn đủ |
-| **Blue–green** | Tạo cluster mới, chuyển metadata/message/traffic rồi cutover | Cần quy trình đồng bộ và tránh duplicate/loss khi chuyển traffic |
-| Full stop | Dừng cluster rồi nâng đồng loạt | Có downtime, cần backup/khả năng phục hồi được chứng minh |
+| **Rolling** | Replace nodes one by one in the same cluster | Only when release series allow coexistence and sufficient capacity remains |
+| **Blue–green** | Create a new cluster, transfer metadata/messages/traffic, then cut over | Requires a synchronization procedure and avoiding duplicates/loss during traffic switch |
+| Full stop | Stop the cluster and upgrade all at once | Incurs downtime; requires proven backup/recovery capability |
 
-Một phương án được broker hỗ trợ không có nghĩa ứng dụng tự giữ exactly-once end-to-end. Trong thời gian chuyển kết nối và redelivery, **idempotent processing** vẫn bắt buộc nếu nghiệp vụ không chấp nhận tác động lặp.
+A broker-supported method does not mean the application automatically maintains end-to-end exactly-once semantics. During connection switches and redelivery, **idempotent processing** remains mandatory if the business cannot tolerate duplicate effects.
 
-## 10. Ma trận tương thích cần lưu cho mỗi môi trường
+## 10. Compatibility Matrix to Record per Environment
 
-Thay vì ghi “stack đã tương thích”, nên điền một bảng cụ thể **cho từng môi trường**:
+Instead of writing "stack is compatible", fill out a concrete table **for each environment**:
 
-| Trường | Dev | Staging | Production |
+| Field | Dev | Staging | Production |
 |---|---|---|---|
 | JDK runtime | Java 17 | Java 17 | Java 17 |
 | Spring Boot | 3.5.x | 3.5.x | 3.5.x |
 | Spring Framework (BOM) | 6.2.x | 6.2.x | 6.2.x |
 | Spring AMQP (BOM) | 3.2.x | 3.2.x | 3.2.x |
-| RabbitMQ AMQP 0-9-1 Java client | Version resolved | Version resolved | Version resolved |
-| RabbitMQ broker | Version thực | Version thực | Version thực |
-| Erlang/OTP | Version thực | Version thực | Version thực |
-| Queue types | Classic/quorum/stream | Tương đương | Tương đương |
-| Plugin/feature flags | Đã lưu | Đã lưu | Đã lưu |
+| RabbitMQ AMQP 0-9-1 Java client | Resolved version | Resolved version | Resolved version |
+| RabbitMQ broker | Actual version | Actual version | Actual version |
+| Erlang/OTP | Actual version | Actual version | Actual version |
+| Queue types | Classic/quorum/stream | Equivalent | Equivalent |
+| Plugins/feature flags | Recorded | Recorded | Recorded |
 | AMQP protocol | 0-9-1 | 0-9-1 | 0-9-1 |
 
-**Các giá trị Dev/Staging/Production ở bảng trên chỉ là mẫu điền**. Không suy rằng môi trường thực của người học hiện đang chạy Java 17 hay Boot 3.5. Cột “Version resolved” phải lấy từ dependency graph thực, không tự chép từ bảng web nếu có dependency overrides.
+**The Dev/Staging/Production values in the table above are sample entries only.** Do not assume your real environment is currently running Java 17 or Boot 3.5. The "Resolved version" row must come from the actual dependency graph, not copied from a web table if dependency overrides exist.
 
-Thêm các dữ liệu hệ thống như:
+Add system metadata such as:
 
 ```text
-Listener container: simple hay direct?
+Listener container: simple or direct?
 Publisher confirms: correlated/none?
 Publisher returns + mandatory: enabled?
 Acknowledge mode: AUTO / MANUAL / NONE?
-Retry advice / recoverer: phiên bản nào?
+Retry advice / recoverer: which version?
 Message converter: Jackson 2 / Jackson 3 / custom?
 Queue type: classic / quorum / stream?
-DLX/DLQ: policy hay queue arguments?
-Prefetch/concurrency: giá trị thực tế?
-TLS/certificates/auth: cấu hình nào?
-Schema version: producer/consumer hỗ trợ phiên bản nào?
+DLX/DLQ: policy or queue arguments?
+Prefetch/concurrency: actual values?
+TLS/certificates/auth: which configuration?
+Schema version: which versions do producer/consumer support?
 ```
 
-Đây là **bản kiểm kê**, không phải chỉ số hoạt động. Khi có incident, đối chiếu chúng với log, broker metrics và artifact thực tế đã triển khai.
+This is an **inventory**, not an operational metric. During an incident, cross-check it against logs, broker metrics, and the actual deployed artifacts.
 
-## 11. Ví dụ Spring AMQP đường AMQP 0-9-1 ổn định
+## 11. Stable AMQP 0-9-1 Spring AMQP Example
 
-Ví dụ tiếp theo cố ý dùng những API cốt lõi quen thuộc và không phụ thuộc tính năng broker mới. Dù vậy, cần kiểm tra compilation và behavior trên từng phiên bản đích; **đoạn mã minh họa không thay thế build/test của dự án thực**.
+The following example intentionally uses familiar core APIs and does not depend on new broker features. Even so, compilation and behavior must be verified on each target version; **illustrative snippets do not replace real project builds/tests**.
 
-### 11.1. Exchange, queue và binding
+### 11.1. Exchange, Queue, and Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -447,7 +447,7 @@ public class UpgradeSafeTopology {
 }
 ```
 
-### 11.2. Producer và consumer
+### 11.2. Producer and Consumer
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -465,7 +465,7 @@ public class EventProducer {
 
     public void publish(String eventId) {
         if (eventId == null || eventId.isBlank()) {
-            throw new IllegalArgumentException("eventId trống");
+            throw new IllegalArgumentException("eventId is empty");
         }
         rabbitTemplate.convertAndSend(
                 UpgradeSafeTopology.EXCHANGE,
@@ -480,15 +480,15 @@ public class EventConsumer {
             id = "orders-created-listener",
             queues = UpgradeSafeTopology.QUEUE)
     public void onEvent(String eventId) {
-        // Production: dùng inbox/idempotency, không chỉ in ra console.
+        // Production: use inbox/idempotency, do not just print to console.
         System.out.println("Received " + eventId);
     }
 }
 ```
 
-Hai class `public` trong ví dụ cần đặt ở **hai file Java riêng**. Để giữ tên bean/template không mơ hồ, ứng dụng thật phải bảo đảm starter RabbitMQ đúng nhánh và không tạo nhiều `ConnectionFactory`/`RabbitTemplate` mà không dùng `@Qualifier`.
+The two `public` classes in the example must be placed in **two separate Java files**. To keep bean/template names unambiguous, a real application must ensure the RabbitMQ starter matches the right branch and avoid creating multiple `ConnectionFactory`/`RabbitTemplate` beans without `@Qualifier`.
 
-### 11.3. Cấu hình AMQP 0-9-1
+### 11.3. AMQP 0-9-1 Configuration
 
 ```yaml
 spring:
@@ -508,188 +508,188 @@ spring:
         acknowledge-mode: auto
 ```
 
-Đây là cấu hình RabbitMQ local **để học**, không phải production credentials. Với môi trường thật, dùng TLS, user/vhost riêng và secret manager. Khi chuyển sang một starter AMQP 1.0 ở Boot 4.2, **không được mặc định tất cả property `spring.rabbitmq.*` này vẫn điều khiển đúng client đã chọn**; phải theo tài liệu protocol/starter tương ứng.
+This is a local RabbitMQ configuration **for learning**, not production credentials. For real environments, use TLS, dedicated users/vhosts, and a secret manager. When switching to an AMQP 1.0 starter in Boot 4.2, **do not assume all of these `spring.rabbitmq.*` properties still control the selected client**; follow the documentation for the corresponding protocol/starter.
 
-## 12. Những phép kiểm thử bắt buộc trước khi nâng cấp
+## 12. Mandatory Tests Before Upgrading
 
-### 12.1. Test khởi động và dependency resolution
+### 12.1. Startup and Dependency Resolution Tests
 
-- Ứng dụng start thành công trên JDK/build tool/image đích.
-- Không có `ClassNotFoundException`, `NoSuchMethodError`, converter/auto-config lỗi.
-- `RabbitTemplate`, `RabbitAdmin`, listener containers và connection factories thực sự được tạo.
-- Properties đã được bind đúng; không có cấu hình im lặng bị bỏ qua do đổi starter/tên property.
-- Listener chỉ connect vào broker/vhost mong đợi, không dùng tài khoản admin theo mặc định.
+- Application starts cleanly on the target JDK/build tool/image.
+- No `ClassNotFoundException`, `NoSuchMethodError`, or converter/auto-config failures.
+- `RabbitTemplate`, `RabbitAdmin`, listener containers, and connection factories are actually created.
+- Properties bind properly; no configuration is silently ignored due to starter/property name changes.
+- Listeners only connect to the expected broker/vhost, not using an admin account by default.
 
-### 12.2. Test giao thức với RabbitMQ thật
+### 12.2. Protocol Tests Against a Real RabbitMQ Broker
 
-Không dùng riêng Mockito hoặc `TestRabbitTemplate` để kết luận compatibility broker; hai cách này không kiểm tra routing, confirms, ack/requeue hay DLX từ broker thật.
+Do not rely solely on Mockito or `TestRabbitTemplate` to conclude broker compatibility; neither verifies routing, confirms, ack/requeue, or DLX behavior from a real broker.
 
-| Kịch bản | Điều cần kiểm chứng |
+| Scenario | What to Verify |
 |---|---|
-| Declare exchange, queue, binding | Topology được broker chấp nhận, không có `PRECONDITION_FAILED` |
-| Publish đúng key | Message tới đúng queue |
-| Publish sai key với `mandatory=true` | Có returned message hoặc tín hiệu lỗi định tuyến phù hợp |
-| Publisher confirm | Confirm ACK/NACK và callback/future đúng theo version |
-| Listener `AUTO` ack | Thành công thì ack, lỗi thì áp dụng policy đã cấu hình |
-| Listener `MANUAL` ack/nack | Không còn unacked bị giữ do quên ack; delivery tag/channel hợp lệ |
-| Retry và recoverer | Số lần retry, backoff và hành vi khi hết retry đúng |
-| DLX/DLQ | Message lỗi đi đến DLQ theo topology chính xác |
-| JSON V1/V2 | Consumer đọc được event backlog cũ và event mới |
-| Connection bị ngắt | Recovery/backoff, redelivery và idempotency an toàn |
-| Quorum queue | Queue type/arguments được chấp nhận, dead-letter và redelivery đúng |
-| TLS/authentication | Service kết nối bằng account/vhost/certificate thực |
-| Metrics/Observation | Meter tên/tags phù hợp, không double-count hoặc mất alert |
+| Declare exchange, queue, binding | Topology accepted by broker, no `PRECONDITION_FAILED` |
+| Publish with valid key | Message arrives in the expected queue |
+| Publish with invalid key and `mandatory=true` | Returned message or appropriate routing error signal received |
+| Publisher confirm | Confirm ACK/NACK and callback/future behave according to version |
+| Listener `AUTO` ack | Acked on success; configured policy applied on error |
+| Listener `MANUAL` ack/nack | No lingering unacked messages from forgotten acks; valid delivery tag/channel |
+| Retry and recoverer | Attempt count, backoff, and behavior on retry exhaustion are accurate |
+| DLX/DLQ | Failed messages route to the DLQ according to the exact topology |
+| JSON V1/V2 | Consumer reads both old backlog events and new events |
+| Disconnected connection | Recovery/backoff, redelivery, and idempotency are safe |
+| Quorum queue | Queue type/arguments accepted; dead-lettering and redelivery work properly |
+| TLS/authentication | Service connects using real account/vhost/certificates |
+| Metrics/Observation | Meter names/tags match expectations, no double-counting or lost alerts |
 
-### 12.3. Hai hướng triển khai phải cùng tồn tại
+### 12.3. Both Deployment Directions Must Coexist
 
-Khi rolling deployment từ consumer V1 sang V2 và producer từ V1 sang V2, trong một khoảng thời gian có thể tồn tại đồng thời:
+During a rolling deployment from consumer V1 to V2 and producer from V1 to V2, both may coexist temporarily:
 
 ```text
 Producer V1 -> Event schema V1 -> Consumer V1 + Consumer V2
 Producer V2 -> Event schema V2 -> Consumer V1 + Consumer V2
 ```
 
-Điều kiện an toàn:
+Safety conditions:
 
-1. Consumer V2 đọc được event V1 đang nằm trong queue.
-2. Producer V2 **không phát payload V2 không tương thích** trước khi mọi consumer liên quan đã xử lý được, trừ khi có route/version queue tách biệt.
-3. Nếu có breaking change, thêm routing key/queue phù hợp và migration thay vì đổi nghĩa field cũ đột ngột.
-4. Idempotency hoạt động xuyên các version; cùng một `eventId` không tạo side effect hai lần.
+1. Consumer V2 can read V1 events already sitting in the queue.
+2. Producer V2 **does not emit incompatible V2 payloads** before all relevant consumers can handle them, unless separate routes/versioned queues exist.
+3. If there is a breaking change, add appropriate routing keys/queues and a migration rather than abruptly changing the meaning of old fields.
+4. Idempotency works across versions; the same `eventId` never creates side effects twice.
 
-**Dependency compatibility và message schema compatibility là hai bài toán khác nhau.** Hai service có thể đều compile và kết nối RabbitMQ thành công nhưng lại không deserialize được message của nhau.
+**Dependency compatibility and message schema compatibility are two different problems.** Two services can both compile and connect to RabbitMQ successfully yet still fail to deserialize each other's messages.
 
-## 13. Kịch bản migration thực tế
+## 13. Practical Migration Scenarios
 
-### Kịch bản A — Chỉ nâng patch Spring Boot
+### Scenario A — Spring Boot Patch Upgrade Only
 
-Đề xuất:
+Recommended steps:
 
-1. Nâng patch trong cùng nhánh Boot.
-2. Để BOM cập nhật Spring AMQP/client theo bộ được quản lý.
-3. So sánh dependency graph và config properties.
-4. Chạy unit/integration tests và smoke test trên broker staging.
-5. Deploy canary/rolling, quan sát publish confirms, queue ingress/ack và DLQ.
+1. Upgrade the patch within the same Boot branch.
+2. Let the BOM update Spring AMQP/client as a managed set.
+3. Compare the dependency graph and config properties.
+4. Run unit/integration tests and smoke tests against a staging broker.
+5. Deploy via canary/rolling, observing publish confirms, queue ingress/ack, and DLQ.
 
-Không nhất thiết cần đổi broker cùng lúc. Nếu production đang dùng một client override đặc biệt, ghi rõ lý do và kiểm tra khả năng bỏ override sau nâng patch.
+It is not strictly necessary to change the broker at the same time. If production uses a special client override, document why and check whether the override can be removed after the patch upgrade.
 
-### Kịch bản B — Boot 3.5 lên Boot 4.x
+### Scenario B — Boot 3.5 to Boot 4.x
 
-Nên xử lý thành một thay đổi major có kiểm soát:
+Treat this as a controlled major change:
 
-1. Đọc [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) và release notes của bản đích.
-2. Xác minh Java/Gradle/Maven và các thư viện bên thứ ba.
-3. Đổi starter đúng nhánh; ở Boot 4.2, `RabbitTemplate` dùng `spring-boot-starter-rabbitmq`.
-4. Rà soát Spring Framework 7, Jackson 3, retry API, JSpecify và custom auto-configuration.
-5. Compile và test consumer đọc dữ liệu V1 đã phát từ trước.
-6. Chạy integration test với broker phiên bản đang dùng trước khi đổi broker.
-7. Canary/rolling, giám sát lỗi deserialize, DLQ và publisher confirms.
+1. Read the [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) and the target release notes.
+2. Verify Java/Gradle/Maven and third-party libraries.
+3. Switch to the branch's right starter; in Boot 4.2, `RabbitTemplate` uses `spring-boot-starter-rabbitmq`.
+4. Review Spring Framework 7, Jackson 3, retry APIs, JSpecify, and custom auto-configuration.
+5. Compile and test the consumer reading previously published V1 data.
+6. Run integration tests against the current broker version before changing the broker.
+7. Canary/rolling deployment, monitoring deserialization errors, DLQs, and publisher confirms.
 
-Đừng đổi **Spring Boot major + Jackson converter + RabbitMQ broker major + queue type** trong một lần nếu chưa có test/migration đủ mạnh để tách nguyên nhân.
+Do not change **Spring Boot major + Jackson converter + RabbitMQ broker major + queue type** all at once unless you have strong tests/migrations capable of isolating root causes.
 
-### Kịch bản C — Broker 3.13 sang 4.x
+### Scenario C — Broker 3.13 to 4.x
 
-Trước tiên:
+First:
 
-- Xem đường nâng cấp và feature flags theo release chính xác.
-- Xác định có classic mirrored queues không; lên kế hoạch migrate nếu có.
-- Kiểm tra Erlang/OTP version được broker hỗ trợ.
-- Diễn tập rollback/blue–green và bảo vệ backlog.
-- Thử với **ứng dụng hiện tại**, không mặc định phải nâng Java client ngay.
+- Check the upgrade path and feature flags for the exact release.
+- Determine if classic mirrored queues exist; plan a migration if they do.
+- Verify the Erlang/OTP version supported by the broker.
+- Rehearse rollback/blue–green and backlog protection.
+- Test with the **current application**; do not assume the Java client must be upgraded immediately.
 
-Sau khi broker ổn định mới cân nhắc nâng thư viện ứng dụng theo BOM. Trạng thái broker khỏe không đủ nếu một số queue không còn route/replicate như kỳ vọng.
+Once the broker is stable, consider upgrading application libraries via the BOM. A healthy broker status alone is not enough if certain queues stop routing/replicating as expected.
 
-### Kịch bản D — Chuyển AMQP 0-9-1 sang AMQP 1.0
+### Scenario D — Switching AMQP 0-9-1 to AMQP 1.0
 
-Đây là **đổi giao thức và mô hình API**, không chỉ đổi starter:
+This is a **protocol and API model change**, not just changing a starter:
 
-- Kiểm tra mapping command, exchange/queue/address semantics và message settlement.
-- Viết lại adapter producer/consumer tương ứng thay vì ép `RabbitTemplate` vào client 1.0.
-- Xác định header/property/schema compatibility giữa hai phía.
-- So sánh confirms/returns, acknowledgement, retry và observability **theo protocol mới**.
-- Thử chạy song song hoặc gateway migration nếu cần; không cắt traffic khi chưa chứng minh end-to-end behavior.
+- Verify command mapping, exchange/queue/address semantics, and message settlement.
+- Rewrite producer/consumer adapters accordingly instead of forcing `RabbitTemplate` onto a 1.0 client.
+- Define header/property/schema compatibility between both sides.
+- Compare confirms/returns, acknowledgements, retry, and observability **under the new protocol**.
+- Run in parallel or use a gateway migration if needed; do not cut over traffic until end-to-end behavior is proven.
 
-Đối với một khóa học `RabbitTemplate`/`@RabbitListener`, chỉ nên giới thiệu nhánh 1.0 như **lựa chọn có migration riêng**. Đường học chính vẫn là Spring Rabbit AMQP 0-9-1.
+For a `RabbitTemplate`/`@RabbitListener` course, the 1.0 branch should only be introduced as an **option with its own migration**. The primary learning path remains Spring Rabbit AMQP 0-9-1.
 
-## 14. Khi lỗi xuất hiện sau nâng cấp, điều tra theo tầng
+## 14. Investigating Post-Upgrade Errors by Layer
 
-| Triệu chứng | Tầng nghi ngờ đầu tiên | Kiểm tra |
+| Symptom | First Suspected Layer | What to Check |
 |---|---|---|
-| `UnsupportedClassVersionError` | JDK/build image | Java target và Java runtime |
-| `NoSuchMethodError` lúc khởi động | Dependency graph | Spring Framework/AMQP/client bị lệch |
-| `RabbitTemplate` bean không tồn tại | Spring Boot starter/auto-config | Sai starter (đặc biệt Boot 4.2), profile, condition |
-| JSON không deserialize | Spring AMQP converter/Jackson/schema | Converter, type mapping, payload cũ |
-| Retry interceptor không compile | Spring AMQP major | Spring Core Retry vs Spring Retry API |
-| `ACCESS_REFUSED` | Broker auth/ACL/vhost | User, quyền configure/write/read, endpoint |
+| `UnsupportedClassVersionError` | JDK/build image | Java target and Java runtime |
+| `NoSuchMethodError` at startup | Dependency graph | Misaligned Spring Framework/AMQP/client |
+| `RabbitTemplate` bean missing | Spring Boot starter/auto-config | Wrong starter (especially Boot 4.2), profiles, conditions |
+| JSON fails to deserialize | Spring AMQP converter/Jackson/schema | Converter, type mapping, legacy payloads |
+| Retry interceptor fails to compile | Spring AMQP major | Spring Core Retry vs Spring Retry API |
+| `ACCESS_REFUSED` | Broker auth/ACL/vhost | User, configure/write/read permissions, endpoint |
 | `PRECONDITION_FAILED` | Broker topology/queue arguments | Durability, queue type, DLX arguments |
-| `NOT_FOUND` exchange/queue | Broker topology | Tên resource và vhost, provisioning |
-| Publish ACK nhưng subscriber không thấy | Routing/binding | Mandatory returns, exchange type, bindings |
-| Unacked tăng khi deploy | Consumer ack/recovery | Prefetch, MANUAL ack, listener exceptions |
-| DLQ tăng sau release | Schema/logic/retry | Event version, converter, downstream, recoverer |
-| Consumer reconnect liên tục | Broker/client/network | TLS, heartbeat, recovery BackOff, broker logs |
-| Dashboard mất metric | Micrometer/Observation | Meter names, tags, exporter, listener mode |
+| `NOT_FOUND` exchange/queue | Broker topology | Resource name and vhost, provisioning |
+| Publish ACKed but subscriber sees nothing | Routing/binding | Mandatory returns, exchange type, bindings |
+| Unacked grows during deploy | Consumer ack/recovery | Prefetch, MANUAL ack, listener exceptions |
+| DLQ grows after release | Schema/logic/retry | Event version, converter, downstream, recoverer |
+| Consumer reconnects continuously | Broker/client/network | TLS, heartbeat, recovery BackOff, broker logs |
+| Dashboard loses metrics | Micrometer/Observation | Meter names, tags, exporter, listener mode |
 
-**Không giải lỗi `PRECONDITION_FAILED` bằng cách tự xóa queue production.** Queue có thể chứa message chưa xử lý. Tạo migration/replay/drain có kế hoạch nếu phải đổi loại queue hoặc thuộc tính bất tương thích.
+**Do not resolve `PRECONDITION_FAILED` by deleting a production queue.** The queue may contain unprocessed messages. Create a planned migration/replay/drain if you must change queue types or incompatible attributes.
 
-## 15. Observability và rollback sau nâng cấp
+## 15. Post-Upgrade Observability and Rollback
 
-Một nâng cấp thành công phải được xác định bằng **business outcomes và tín hiệu giao nhận**, không chỉ một endpoint `/actuator/health` báo `UP`.
+A successful upgrade must be measured by **business outcomes and delivery signals**, not just an `/actuator/health` endpoint reporting `UP`.
 
-Những tín hiệu nên đối chiếu **trước/sau**:
+Signals to compare **before/after**:
 
-- Tốc độ publish attempts, confirms ACK/NACK và mandatory returns.
+- Publish attempt rate, confirms ACK/NACK, and mandatory returns.
 - Queue ingress, `messages_ready`, `messages_unacknowledged`, consumer count.
-- Listener success/failure rate, latency P95/P99 và redelivery/retry count.
-- DLQ depth, số poison messages và phân loại lỗi deserialize.
-- Connection recovery, channel exceptions và lỗi TLS/authentication.
-- Side effect nghiệp vụ: email gửi thành công, payment processed, search index updated.
+- Listener success/failure rate, P95/P99 latency, and redelivery/retry count.
+- DLQ depth, poison message count, and deserialization error breakdown.
+- Connection recovery, channel exceptions, and TLS/authentication errors.
+- Business side effects: emails sent successfully, payments processed, search index updated.
 
-Một rollback ứng dụng chỉ an toàn nếu **event contract và topology còn tương thích với bản cũ**. Nếu producer mới đã phát event V2 mà consumer cũ không hiểu, rollback binary V1 có thể làm backlog lỗi tiếp. Nếu broker major hoặc queue type đã thay đổi, **không thể giả định rollback chỉ là đổi tag Docker về cũ**.
+An application rollback is only safe if **event contracts and topology remain compatible with the old version**. If the new producer has already emitted V2 events that the old consumer cannot understand, rolling back the V1 binary may keep failing on the backlog. If the broker major version or queue type has changed, **you cannot assume rollback is just reverting the Docker tag**.
 
-### Nguyên tắc rollback
+### Rollback Principles
 
-1. Giữ topology và schema **tương thích ngược** trong giai đoạn canary.
-2. Chỉ loại resource/version cũ sau khi backlog được drain/đối soát.
-3. Giữ manifest versions và dependency graph của bản ứng dụng trước.
-4. Định nghĩa **go/no-go metrics** cụ thể, ví dụ returned messages tăng, DLQ tăng, consumer count giảm.
-5. Nếu cần replay sau rollback, giữ `eventId` và dùng idempotent consumers/outbox.
-6. Với broker upgrade, tuân thủ khả năng downgrade/feature flags của bản RabbitMQ cụ thể; khi downgrade không được hỗ trợ, dùng phương án phục hồi/blue–green đã diễn tập.
+1. Keep topology and schemas **backward compatible** during the canary phase.
+2. Remove old resources/versions only after the backlog has been drained and reconciled.
+3. Preserve version manifests and the dependency graph of the previous application release.
+4. Define concrete **go/no-go metrics**, such as rising returned messages, growing DLQs, or dropping consumer counts.
+5. If replay is needed after rollback, retain `eventId` and use idempotent consumers/outbox.
+6. For broker upgrades, obey the downgrade/feature flag capabilities of that specific RabbitMQ version; when downgrade is unsupported, use the rehearsed recovery/blue–green plan.
 
-## 16. Checklist trước khi phê duyệt nâng cấp
+## 16. Pre-Upgrade Approval Checklist
 
-- [ ] Đã ghi lại chính xác phiên bản **JDK build/runtime, Boot, Spring Framework, Spring AMQP, `com.rabbitmq:amqp-client`, broker và Erlang**.
-- [ ] Đã xác minh BOM/starter theo **nhánh Spring Boot đích**; không pin lệch major.
-- [ ] Đã phân biệt rõ **AMQP 0-9-1, AMQP 1.0 và RabbitMQ Streams**.
-- [ ] Đã kiểm tra dependency tree runtime và hết xung đột `spring-rabbit`/`amqp-client`.
-- [ ] Đã kiểm tra các breaking changes Jackson converter, retry API, listener shutdown và test utilities.
-- [ ] Đã có kế hoạch cho topology/queue types/feature flags và đường nâng cấp broker được hỗ trợ.
-- [ ] Đã chạy tests với **RabbitMQ thật**: routing, confirms/returns, ack, retry/DLQ, TLS/ACL.
-- [ ] Đã test consumer mới với message cũ và consumer cũ với producer mới trong giai đoạn cùng chạy.
-- [ ] Đã kiểm tra idempotency và transactional outbox khi publish/ack không rõ kết quả.
-- [ ] Đã đặt tiêu chí canary, metric cảnh báo và phương án rollback dựa trên dữ liệu thực.
+- [ ] Recorded exact versions of **JDK build/runtime, Boot, Spring Framework, Spring AMQP, `com.rabbitmq:amqp-client`, broker, and Erlang**.
+- [ ] Verified BOM/starter per the **target Spring Boot branch**; no mismatched major pins.
+- [ ] Clearly distinguished **AMQP 0-9-1, AMQP 1.0, and RabbitMQ Streams**.
+- [ ] Inspected the runtime dependency tree and resolved all `spring-rabbit`/`amqp-client` conflicts.
+- [ ] Checked breaking changes in Jackson converters, retry APIs, listener shutdown, and test utilities.
+- [ ] Prepared a plan for topology/queue types/feature flags and a supported broker upgrade path.
+- [ ] Ran tests against a **real RabbitMQ broker**: routing, confirms/returns, ack, retry/DLQ, TLS/ACL.
+- [ ] Tested the new consumer with old messages and the old consumer with the new producer during coexistence.
+- [ ] Verified idempotency and transactional outbox when publish/ack outcomes are uncertain.
+- [ ] Established canary criteria, alert metrics, and a rollback plan based on real data.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao nâng Spring Boot không có nghĩa phải đồng thời nâng RabbitMQ broker?
-2. Khi dùng `RabbitTemplate` trên Boot 4.2, vì sao phải kiểm tra lại tên starter?
-3. `com.rabbitmq:amqp-client` và `com.rabbitmq.client:amqp-client` có cùng giao thức không?
-4. Tại sao BOM của Spring Boot thường an toàn hơn việc tự chọn Spring AMQP và Java client version?
-5. Spring AMQP 4.x thay đổi gì quanh Jackson và retry; điều đó ảnh hưởng kiểm thử consumer ra sao?
-6. Vì sao RabbitMQ broker 4.x vẫn có thể phục vụ ứng dụng AMQP 0-9-1?
-7. Tại sao `PRECONDITION_FAILED` sau nâng broker có thể là lỗi topology thay vì lỗi giao thức?
-8. Nếu producer V2 đã phát message mới vào queue, rollback consumer V1 cần điều kiện gì?
-9. Khi broker nâng cấp rồi message bị redeliver, tại sao ứng dụng vẫn phải idempotent?
-10. Vì sao kiểm thử bằng `TestRabbitTemplate` không đủ để kết luận một bản RabbitMQ broker mới tương thích?
+1. Why does upgrading Spring Boot not mean you must upgrade the RabbitMQ broker at the same time?
+2. When using `RabbitTemplate` on Boot 4.2, why must you re-check the starter name?
+3. Do `com.rabbitmq:amqp-client` and `com.rabbitmq.client:amqp-client` use the same protocol?
+4. Why is the Spring Boot BOM usually safer than manually choosing Spring AMQP and Java client versions?
+5. What does Spring AMQP 4.x change around Jackson and retry, and how does that affect consumer testing?
+6. Why can a RabbitMQ 4.x broker still serve AMQP 0-9-1 applications?
+7. Why can `PRECONDITION_FAILED` after a broker upgrade be a topology error rather than a protocol error?
+8. If producer V2 has already published new messages to a queue, what condition is required to roll back consumer V1?
+9. When messages are redelivered after a broker upgrade, why must the application still be idempotent?
+10. Why is testing with `TestRabbitTemplate` insufficient to conclude that a new RabbitMQ broker version is compatible?
 
-## 17. Nguồn tham khảo chính thức
+## 17. Official Reference Sources
 
-Khi áp dụng trong dự án thật, hãy **mở tài liệu của bản đích**, kiểm tra patch/release notes và lưu lại ngày đối chiếu:
+When applying this in a real project, **open the documentation for your target version**, check patch/release notes, and record the verification date:
 
 - [Spring Boot 3.5 — AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html)
 - [Spring Boot 4.0 — AMQP](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html)
-- [Spring Boot 4.2 — AMQP, tách protocol/starter](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
+- [Spring Boot 4.2 — AMQP, protocol/starter separation](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
 - [Spring Boot 3.5 — Managed Dependencies](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.0 — Managed Dependencies](https://docs.spring.io/spring-boot/4.0/appendix/dependency-versions/coordinates.html)
-- [Spring Boot hiện hành — Managed Dependencies](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
+- [Current Spring Boot — Managed Dependencies](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 - [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html)
 - [Spring AMQP 4.0 — What’s New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html)
 - [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/)
@@ -698,4 +698,4 @@ Khi áp dụng trong dự án thật, hãy **mở tài liệu của bản đích
 - [RabbitMQ — Upgrade Guides](https://www.rabbitmq.com/docs/upgrade)
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues)
 
-**Ghi nhớ:** **Spring Boot/BOM quyết định bộ thư viện ứng dụng; Spring AMQP cung cấp API `RabbitTemplate`/`@RabbitListener`; RabbitMQ Java client vận chuyển AMQP 0-9-1; RabbitMQ broker thực thi topology và giao nhận.** Chúng có thể nâng cấp ở các thời điểm khác nhau, nhưng phải được kiểm chứng như một hệ thống. Trước mỗi lần nâng, cố định dependency graph, chọn đúng starter/giao thức, kiểm tra các API breaking changes, diễn tập broker upgrade path và thử những bảo đảm quan trọng — **routing, confirms, ack, retry, DLQ, idempotency, readiness và khả năng rollback** — trên broker thật.
+**Remember:** **Spring Boot/BOM determines the application library set; Spring AMQP provides the `RabbitTemplate`/`@RabbitListener` APIs; the RabbitMQ Java client transports AMQP 0-9-1; the RabbitMQ broker enforces topology and delivery.** They can be upgraded at different times, but must be verified as a single system. Before each upgrade, lock down the dependency graph, pick the right starter/protocol, check API breaking changes, rehearse the broker upgrade path, and test critical guarantees — **routing, confirms, ack, retry, DLQ, idempotency, readiness, and rollback capability** — against a real broker.

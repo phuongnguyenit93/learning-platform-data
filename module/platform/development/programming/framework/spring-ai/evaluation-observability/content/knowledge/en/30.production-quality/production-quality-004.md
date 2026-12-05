@@ -1,34 +1,34 @@
-# Chất lượng khi vận hành: Phân biệt thay đổi dữ liệu, prompt, mô hình và công cụ
+# Production Quality: Distinguishing Data, Prompt, Model, and Tool Changes
 
-## 1. Vì sao phải tìm đúng nguồn gây thay đổi?
+## 1. Why Must You Pinpoint the Exact Source of Change?
 
-Một câu trả lời AI có thể khác hôm qua dù người dùng tưởng rằng họ đã gửi cùng một câu hỏi. Có thể dữ liệu đầu vào đã khác, prompt được cập nhật, model alias trỏ sang revision mới hoặc tool trả về dữ liệu khác. Cũng có thể nhiều yếu tố cùng thay đổi trong một lần release.
+An AI response can differ from yesterday even when the user thinks they sent the exact same question. The input data may have changed, the prompt may have been updated, a model alias may now point to a new revision, or a tool may have returned different data. Multiple factors can also change together in a single release.
 
-Nếu chỉ nhìn điểm relevance giảm hoặc câu trả lời mới khác câu trả lời cũ, nhóm phát triển chưa thể kết luận nguyên nhân. Thay đổi có thể đến từ:
+Looking solely at a drop in relevance score or noticing that a new response differs from an older one does not tell the development team the root cause. Changes can come from:
 
-- **Dữ liệu:** câu hỏi, lịch sử hội thoại, hồ sơ người dùng, tài liệu RAG hoặc dữ liệu nghiệp vụ đã thay đổi.
-- **Prompt:** system instructions, template, biến được render, advisor order, memory context hoặc output schema đã thay đổi.
-- **Mô hình:** provider, model revision, deployment, generation parameters, routing hoặc fallback đã thay đổi.
-- **Công cụ:** tool được cung cấp, tên, mô tả, JSON schema, quyền, implementation, dependency hoặc kết quả thực thi đã thay đổi.
+- **Data:** the question, conversation history, user profile, RAG documents, or business data changed.
+- **Prompt:** system instructions, templates, rendered variables, advisor ordering, memory context, or output schema changed.
+- **Model:** provider, model revision, deployment, generation parameters, routing, or fallback changed.
+- **Tool:** available tools, names, descriptions, JSON schemas, permissions, implementations, dependencies, or execution results changed.
 
-Bốn nhóm này tương tác với nhau. Prompt mới có thể khiến model chọn tool khác; tool trả về dữ liệu mới làm câu trả lời khác; model revision mới có thể diễn giải cùng prompt theo cách khác. Muốn xác định nguồn gây thay đổi, cần lưu được cấu hình và dữ liệu của từng interaction, sau đó so sánh trong điều kiện có kiểm soát.
+These four groups interact with one another. A new prompt may cause the model to pick a different tool; a tool returning fresh data changes the final answer; a new model revision may interpret the same prompt differently. To isolate the source of change, you must capture the configuration and data of every interaction, then compare them under controlled conditions.
 
-Bài học thuộc chương **Chất lượng khi vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **Production Quality** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling tests; it also measures metrics, traces, cost, and latency to identify causes of regressions across prompt, model, and pipeline versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện bốn nhóm thay đổi và các thành phần con bên trong mỗi nhóm.
-- Phân biệt thay đổi có chủ đích với thay đổi ngoài dự kiến.
-- Tạo run manifest để ghi lại dữ liệu, prompt, model và tool thực sự đã dùng.
-- So sánh hai lần chạy trên cùng input và cùng context.
-- Thiết kế replay, shadow run, canary và controlled experiment.
-- Dùng Spring AI observations và traces để truy nguyên execution path.
-- Xác định khi nào cần kiểm tra một yếu tố riêng lẻ và khi nào phải kiểm tra tương tác giữa nhiều yếu tố.
-- Kết luận dựa trên evidence, evaluator, human review và operational metrics.
+- Identify the four change groups and the subcomponents inside each group.
+- Distinguish intentional changes from unintended changes.
+- Create a run manifest recording the data, prompt, model, and tools actually used.
+- Compare two runs on the exact same input and context.
+- Design replays, shadow runs, canaries, and controlled experiments.
+- Use Spring AI observations and traces to trace the execution path.
+- Determine when to test a single factor in isolation and when to test interactions across multiple factors.
+- Reach conclusions grounded in evidence, evaluators, human review, and operational metrics.
 
-## 2. Một kết quả AI có nhiều đầu vào hơn câu hỏi người dùng
+## 2. An AI Output Has More Inputs Than the User Question
 
-Một lời gọi ChatClient không chỉ phụ thuộc vào chuỗi câu hỏi nhìn thấy trên giao diện. Kết quả thực tế thường phụ thuộc vào một execution context rộng hơn:
+A `ChatClient` invocation depends on far more than the question string visible in the UI. Actual results usually depend on a broader execution context:
 
 ~~~mermaid
 flowchart TD
@@ -44,120 +44,120 @@ flowchart TD
     EVAL --> QUALITY["Observed quality"]
 ~~~
 
-Có thể mô hình hóa kết quả như:
+You can model the outcome as:
 
 \[
 Y = f(D, P, M, T, R)
 \]
 
-Trong đó:
+Where:
 
-- D: dữ liệu và context.
-- P: prompt cùng cấu hình pipeline.
-- M: model/provider và generation settings.
-- T: tool registry, schema và implementation.
-- R: runtime environment, network, policy và các dependency liên quan.
-- Y: response, tool actions và các quality outcomes.
+- `D`: data and context.
+- `P`: prompt and pipeline configuration.
+- `M`: model/provider and generation settings.
+- `T`: tool registry, schemas, and implementations.
+- `R`: runtime environment, network, policies, and related dependencies.
+- `Y`: response, tool actions, and quality outcomes.
 
-Đây là mô hình tư duy để phân tích nguyên nhân. Trong production, các thành phần có thể phụ thuộc lẫn nhau và có yếu tố ngẫu nhiên. Không nên xem hàm f là hoàn toàn xác định.
+This is a mental model for root-cause analysis. In production, components can depend on one another and exhibit stochasticity. Do not treat `f` as strictly deterministic.
 
-### 2.1. Phân biệt output khác với quality giảm
+### 2.1. Distinguishing Different Output from Degraded Quality
 
-Hai response khác nhau không có nghĩa response mới kém hơn. Ví dụ:
+Two responses being different does not mean the new response is worse. For example:
 
-- Model mới trả lời ngắn hơn nhưng vẫn đầy đủ và chính xác.
-- Prompt mới thay đổi định dạng JSON nhưng giữ nguyên ý nghĩa.
-- RAG index mới ưu tiên tài liệu vừa cập nhật.
-- Tool trả về trạng thái đơn hàng mới vì nghiệp vụ đã thay đổi.
+- The new model responds more concisely while staying complete and accurate.
+- The new prompt changes JSON formatting while preserving meaning.
+- The new RAG index prioritizes newly updated documents.
+- A tool returns a new order status because business state changed.
 
-Hãy phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. **Behavior changed:** đầu ra hoặc execution path có thay đổi không?
-2. **Cause changed:** thành phần nào đã thay đổi và có thể giải thích khác biệt không?
-3. **Quality regressed:** thay đổi đó có làm relevance, factuality, safety, task success, latency hoặc cost vượt guardrail không?
+1. **Behavior changed:** did the output or execution path change?
+2. **Cause changed:** which component changed, and can it explain the difference?
+3. **Quality regressed:** did that change push relevance, factuality, safety, task success, latency, or cost past guardrails?
 
-Một dashboard tốt hiển thị riêng change signals và quality outcomes. Không tự động coi mọi behavior change là regression.
+A good dashboard displays change signals separately from quality outcomes. Never automatically classify every behavior change as a regression.
 
-## 3. Bốn nhóm thay đổi và dấu hiệu nhận biết
+## 3. Four Change Groups and Observable Signals
 
-| Nhóm | Những gì có thể thay đổi | Dấu hiệu thường gặp |
+| Group | What Can Change | Common Signals |
 | --- | --- | --- |
-| Data | User input, history, memory, RAG corpus, retrieval result, business record | Cùng prompt/model nhưng context hoặc evidence khác |
-| Prompt | Template, system instruction, variables, examples, advisor order, format constraints | Input/context giống nhau nhưng rendered prompt khác |
-| Model | Provider, requested/reported model, revision, parameters, routing, fallback | Prompt và dữ liệu giống nhau nhưng output, finish reason, token usage hoặc latency khác |
-| Tool | Tool set, description, schema, authorization, implementation, dependency, result | Tool selection, arguments, execution status hoặc result khác |
+| Data | User input, history, memory, RAG corpus, retrieval result, business record | Same prompt/model, but different context or evidence |
+| Prompt | Template, system instruction, variables, examples, advisor order, format constraints | Same input/context, but different rendered prompt |
+| Model | Provider, requested/reported model, revision, parameters, routing, fallback | Same prompt and data, but different output, finish reason, token usage, or latency |
+| Tool | Tool set, description, schema, authorization, implementation, dependency, result | Different tool selection, arguments, execution status, or result |
 
-Ngoài bốn nhóm, cần ghi nhận **runtime/environment** như network, rate limits, database state, feature flags, application build và configuration. Nếu không, nhóm phát triển có thể quy nhầm lỗi runtime thành model regression.
+Beyond these four groups, also capture **runtime/environment** factors such as network, rate limits, database state, feature flags, application build, and configuration. Otherwise, the team may misattribute a runtime failure as a model regression.
 
-## 4. Nhóm dữ liệu: xác định context thực sự đã đi vào model
+## 4. Data Group: Identifying the Context That Actually Reached the Model
 
-### 4.1. User input
+### 4.1. User Input
 
-Các yếu tố cần kiểm tra:
+Factors to inspect:
 
-- Nội dung câu hỏi có khác không?
-- Input có được normalize, rewrite hoặc dịch trước khi gửi model không?
-- Có attachment, image, file hoặc structured payload mới không?
-- Ngôn ngữ, độ dài, entity hoặc task family có thay đổi không?
-- Client có gửi metadata, locale, timezone hoặc format preference khác không?
+- Did the question text itself differ?
+- Was the input normalized, rewritten, or translated before reaching the model?
+- Are there new attachments, images, files, or structured payloads?
+- Did language, length, entities, or task family change?
+- Did the client send different metadata, locale, timezone, or format preferences?
 
-Giữ một input fingerprint hoặc reference có kiểm soát để biết hai lần chạy có cùng input. Hash giúp phát hiện byte-level changes, nhưng không chứng minh hai câu có cùng ngữ nghĩa. Nếu cần semantic equivalence, dùng canonicalization hoặc human review; không coi embedding similarity là bằng chứng tuyệt đối.
+Keep an input fingerprint or controlled reference to verify whether two runs shared the same input. Hashing catches byte-level differences, though it does not prove two sentences carry identical semantics. If you need semantic equivalence, use canonicalization or human review; do not treat embedding similarity as absolute proof.
 
-### 4.2. Conversation history và memory
+### 4.2. Conversation History and Memory
 
-Một câu hỏi giống hệt có thể cho kết quả khác nếu lịch sử hội thoại khác:
+An identical question can yield different outputs if conversation history differs:
 
-- Số lượt trước đó thay đổi.
-- Memory summary được cập nhật.
-- Một message cũ bị cắt do context window.
-- Conversation ID trỏ sang memory khác.
-- History được lọc hoặc sắp xếp lại.
-- System policy hoặc user profile được bổ sung.
+- The number of prior turns changed.
+- The memory summary was updated.
+- An older message was truncated due to context window limits.
+- The conversation ID pointed to a different memory store.
+- History was filtered or reordered.
+- System policies or user profiles were injected.
 
-Để tái hiện, cần ghi số message, thứ tự role, message IDs/version references và memory snapshot version. Không nhất thiết lưu raw history ở mọi nơi; có thể lưu secure reference tới snapshot đã mã hóa và redaction.
+To reproduce runs, record message count, role ordering, message IDs/version references, and memory snapshot version. You do not need to store raw history everywhere; you can store a secure reference to an encrypted, redacted snapshot.
 
-### 4.3. RAG corpus và retrieval result
+### 4.3. RAG Corpus and Retrieval Results
 
-Với RAG, cần phân biệt corpus thay đổi với cách retriever chọn evidence:
+For RAG, separate corpus changes from how the retriever selects evidence:
 
-| Thành phần | Metadata nên ghi |
+| Component | Metadata to Record |
 | --- | --- |
 | Corpus | Snapshot/version, ingestion watermark, source revision |
 | Document | Document ID, document version, content hash, freshness |
 | Chunking | Chunker version, chunk size, overlap, chunk ID |
 | Embedding | Provider/model/version, dimensions, normalization |
 | Index | Index name/version, build timestamp, schema |
-| Retrieval | Query rewrite version, filter, tenant scope, topK |
-| Reranking | Reranker model/version, rank và score |
-| Context assembly | Chunk order, deduplication rule, context token count |
+| Retrieval | Query rewrite version, filters, tenant scope, `topK` |
+| Reranking | Reranker model/version, rank, and score |
+| Context assembly | Chunk ordering, deduplication rule, context token count |
 
-Nếu document ID giống nhau nhưng content hash khác, dữ liệu đã thay đổi. Nếu corpus snapshot giống nhau nhưng retrieved chunk IDs khác, hãy kiểm tra embedding, query rewrite, filter, index build và reranker.
+If the document ID matches while the content hash differs, the underlying data changed. If the corpus snapshot matches while retrieved chunk IDs differ, check embeddings, query rewriting, filters, index build, and reranking.
 
-Không so sánh trực tiếp similarity scores từ hai embedding models hoặc hai index configurations khác nhau khi chưa hiệu chỉnh. Score 0,82 ở một model không nhất thiết có cùng ý nghĩa với 0,82 ở model khác.
+Never compare similarity scores directly across two different embedding models or index configurations without calibration. A score of 0.82 in one model does not necessarily mean the same thing as 0.82 in another.
 
-### 4.4. Business data và external state
+### 4.4. Business Data and External State
 
-Tool hoặc advisor có thể đọc dữ liệu nghiệp vụ từ database, CRM, inventory hay dịch vụ bên ngoài. Cùng một câu hỏi và prompt vẫn phải trả lời khác nếu trạng thái nghiệp vụ thay đổi.
+Tools or advisors may read business data from databases, CRMs, inventory systems, or external services. The exact same question and prompt must produce a different answer when business state changes.
 
-Lưu các thông tin có thể tái hiện:
+Store reproducible details:
 
-- Data source và logical dataset version.
-- Record revision hoặc event timestamp.
+- Data source and logical dataset version.
+- Record revision or event timestamp.
 - Query/filter version.
-- Read consistency hoặc transaction snapshot nếu quan trọng.
-- External API version và response status.
-- Cache hit/miss, cache key version và freshness.
+- Read consistency or transaction snapshot where important.
+- External API version and response status.
+- Cache hit/miss, cache key version, and freshness.
 
-Không lưu raw customer records trong telemetry chỉ để so sánh. Dùng opaque references và evidence store được kiểm soát.
+Do not store raw customer records in telemetry just for diffing. Use opaque references and a controlled evidence store.
 
-## 5. Nhóm prompt: kiểm tra template và prompt đã render
+## 5. Prompt Group: Inspecting Templates and Rendered Prompts
 
-### 5.1. Prompt template version chưa đủ
+### 5.1. Prompt Template Version Alone Is Not Enough
 
-Một prompt template có thể giữ nguyên version nhưng output khác do biến được render khác. Ví dụ:
+A prompt template can keep the exact same version yet produce different output because rendered variables changed. For example:
 
 ~~~text
-System: Bạn là trợ lý hỗ trợ khách hàng.
+System: You are a customer support assistant.
 Policy: {{policy_text}}
 Locale: {{locale}}
 Conversation summary: {{memory_summary}}
@@ -166,37 +166,37 @@ User question: {{question}}
 Response format: {{output_schema}}
 ~~~
 
-Nếu locale, policy, memory summary hoặc retrieved context khác, prompt cuối cùng đã khác dù template ID không đổi.
+If `locale`, `policy`, `memory summary`, or `retrieved context` differs, the final prompt is different even though the template ID stayed constant.
 
-Nên lưu:
+You should record:
 
-- promptTemplateId và immutable version.
+- `promptTemplateId` and immutable version.
 - System/developer/user message structure.
 - Prompt compiler/renderer version.
-- Hash của rendered prompt hoặc secure reference.
-- Variable names và giá trị đã redaction.
+- Hash of the rendered prompt or a secure reference.
+- Variable names and redacted values.
 - Output schema/structured output version.
-- Advisor names và order.
-- Memory policy và truncation strategy.
-- Prompt fragment/source version nếu prompt được ghép từ nhiều module.
+- Advisor names and ordering.
+- Memory policy and truncation strategy.
+- Prompt fragment/source versions if assembled from multiple modules.
 
-### 5.2. Những thay đổi prompt dễ bị bỏ sót
+### 5.2. Prompt Changes That Are Easily Overlooked
 
-- Đổi một từ trong system instruction.
-- Thêm hoặc xóa few-shot examples.
-- Đổi thứ tự ví dụ.
-- Đổi ngôn ngữ hoặc mức độ chi tiết.
-- Thay đổi instruction ưu tiên giữa user input và retrieved content.
-- Đổi citation format hoặc JSON schema.
-- Thêm policy fragment từ feature flag.
-- Đổi advisor order, query rewrite hoặc memory advisor.
-- Thay đổi max context hoặc cách cắt prompt.
+- Changing a single word in the system instruction.
+- Adding or removing few-shot examples.
+- Reordering examples.
+- Changing language or verbosity guidance.
+- Altering instruction precedence between user input and retrieved content.
+- Changing citation format or JSON schema.
+- Injecting policy fragments via feature flags.
+- Reordering advisors, query rewriters, or memory advisors.
+- Changing max context size or prompt truncation logic.
 
-Một diff văn bản có thể cho biết đoạn nào thay đổi. Nhưng tác động thực tế cần được xác minh trên cùng input, context và model.
+A text diff reveals what changed. Its actual behavioral impact, however, must be verified on identical inputs, context, and model.
 
-### 5.3. Prompt versioning
+### 5.3. Prompt Versioning
 
-Dùng version bất biến, không tái sử dụng version cũ sau khi nội dung đã thay đổi. Một manifest nên lưu cả prompt family và version:
+Use immutable versions—never reuse an old version after modifying its content. A manifest should capture both the prompt family and version:
 
 ~~~json
 {
@@ -216,126 +216,126 @@ Dùng version bất biến, không tái sử dụng version cũ sau khi nội du
 }
 ~~~
 
-Hash trong ví dụ là giả lập. Hash chỉ giúp nhận diện nội dung, không thay thế secure snapshot nếu cần xem hoặc replay prompt.
+The hash in this example is simulated. A hash only identifies content and does not replace a secure snapshot if you need to inspect or replay the prompt.
 
-## 6. Nhóm mô hình: xác định model thực sự đã chạy
+## 6. Model Group: Identifying Which Model Actually Ran
 
-### 6.1. Requested model và reported model
+### 6.1. Requested Model vs. Reported Model
 
-Ứng dụng có thể cấu hình một alias hoặc deployment name. Provider có thể trả về model ID/revision khác, hoặc gateway route request sang model khác.
+An application may configure an alias or deployment name. The provider may return a different model ID/revision, or a gateway may route the request to another model.
 
-Ghi riêng:
+Record separately:
 
-- Provider được cấu hình.
+- Configured provider.
 - Requested model/deployment.
-- Reported model trong response metadata nếu có.
+- Reported model from response metadata, if present.
 - Provider endpoint/gateway identity.
-- Model revision, deployment revision hoặc digest nếu provider hỗ trợ.
-- Fallback model nếu request được route lại.
-- Region/zone hoặc serving tier khi nó ảnh hưởng behavior.
+- Model revision, deployment revision, or digest if supported by the provider.
+- Fallback model if the request was rerouted.
+- Region/zone or serving tier when it affects behavior.
 
-Không giả định model alias bất biến. Alias có thể được cập nhật phía provider mà không cần deploy code ứng dụng.
+Never assume a model alias is immutable. Aliases can be updated on the provider side without deploying application code.
 
-### 6.2. Generation parameters
+### 6.2. Generation Parameters
 
-Cùng model revision nhưng output có thể khác khi thay đổi:
+Even with the exact same model revision, output can change when modifying:
 
 - Temperature.
-- Top-p hoặc top-k.
+- Top-p or top-k.
 - Max output tokens.
 - Stop sequences.
-- Frequency/presence penalty.
-- Seed nếu provider hỗ trợ.
+- Frequency/presence penalties.
+- Seed, if supported by the provider.
 - Response format/JSON mode.
-- Reasoning effort hoặc model-specific parameters.
-- Safety settings và provider-side policy.
+- Reasoning effort or model-specific parameters.
+- Safety settings and provider-side policies.
 
-Ghi giá trị thực tế gửi tới provider, không chỉ giá trị mặc định trong application.yml. Một số adapter có thể bỏ qua hoặc không hỗ trợ parameter; cần phân biệt requested configuration với effective configuration nếu có thể xác minh.
+Record the actual values sent to the provider, not just the defaults in `application.yml`. Some adapters may ignore or not support a parameter; distinguish requested configuration from effective configuration whenever verifiable.
 
-### 6.3. Provider và runtime
+### 6.3. Provider and Runtime
 
-Cùng model ID có thể cho latency hoặc output khác do:
+The same model ID can exhibit different latency or output due to:
 
-- Provider thay đổi serving stack.
-- Gateway hoặc load balancer đổi route.
-- Model quantization hoặc hardware tier khác.
-- Provider rate limit khiến fallback/retry.
-- Timeout hoặc cancellation.
-- SDK/API version thay đổi serialization.
-- Streaming path và non-streaming path khác nhau.
+- Provider serving-stack changes.
+- Gateway or load-balancer rerouting.
+- Different model quantization or hardware tiers.
+- Provider rate limits triggering fallbacks/retries.
+- Timeouts or cancellations.
+- SDK/API versions changing serialization.
+- Differences between streaming and non-streaming paths.
 
-Ghi SDK version, adapter version, endpoint identity, retry count, timeout, HTTP status và effective route. Không lưu API keys, authorization headers hoặc credentials.
+Record SDK version, adapter version, endpoint identity, retry count, timeout, HTTP status, and effective route. Never store API keys, authorization headers, or credentials.
 
-### 6.4. Dấu hiệu model change
+### 6.4. Signals of a Model Change
 
-Khi input, rendered prompt, RAG context và tool set giống nhau nhưng output khác, hãy kiểm tra:
+When input, rendered prompt, RAG context, and tool set are identical yet output differs, check:
 
-1. Requested model có đổi không?
-2. Reported model có đổi không?
-3. Provider/gateway route có đổi không?
-4. Generation parameters có giống nhau không?
-5. Retry/fallback có xảy ra không?
-6. API/SDK version có đổi không?
-7. Finish reason, token usage và latency có thay đổi không?
+1. Did the requested model change?
+2. Did the reported model change?
+3. Did the provider/gateway route change?
+4. Are generation parameters identical?
+5. Did retries or fallbacks occur?
+6. Did API/SDK versions change?
+7. Did finish reasons, token usage, and latency change?
 
-Model không phải nguyên nhân mặc định chỉ vì response khác. Nếu không có bằng chứng về model revision hoặc route, kết luận phải giữ ở mức giả thuyết.
+Do not assume the model is the culprit merely because the response differs. Without evidence of a model revision or route change, keep that conclusion as a hypothesis.
 
-## 7. Nhóm công cụ: kiểm tra cả registry và kết quả thực thi
+## 7. Tool Group: Inspecting Both Registry and Execution Results
 
-Tool calling gồm hai giai đoạn quan trọng:
+Tool calling has two critical stages:
 
-1. Model quyết định có gọi tool nào và tạo arguments.
-2. Application resolve, authorize và thực thi tool, rồi gửi result lại cho model.
+1. The model decides which tool to call and constructs arguments.
+2. The application resolves, authorizes, and executes the tool, then returns the result to the model.
 
-Model không trực tiếp truy cập API phía sau tool. Application chịu trách nhiệm thực thi và kiểm soát quyền. Vì vậy lỗi có thể nằm ở model selection, tool definition, tool authorization, implementation hoặc external service. Spring AI mô tả tool loop qua ChatClient, ToolCallingAdvisor và ToolCallingManager trong tài liệu Tool Calling.
+The model does not directly access backing APIs behind tools. The application owns execution and authorization. Therefore, faults can originate in model selection, tool definitions, tool authorization, implementation, or external services. Spring AI models the tool loop via `ChatClient`, `ToolCallingAdvisor`, and `ToolCallingManager` in the Tool Calling documentation.
 
-### 7.1. Tool registry và availability
+### 7.1. Tool Registry and Availability
 
-Ghi:
+Record:
 
-- Tool names được truyền cho model trong request.
-- Tool definitions có hiệu lực sau khi kết hợp defaults và per-call tools.
-- Tool type và callback implementation version.
-- Tool enable/disable state.
+- Tool names passed to the model in the request.
+- Effective tool definitions after merging defaults and per-call tools.
+- Tool type and callback implementation version.
+- Tool enable/disable states.
 - Resolver/registry version.
-- Tool selection policy và risk tier.
+- Tool selection policy and risk tier.
 - Tenant/user authorization scope.
-- Feature flags ảnh hưởng tool availability.
+- Feature flags affecting tool availability.
 
-Một tool có thể tồn tại trong application context nhưng không được attach vào request cụ thể. Cần ghi tool set thực tế gửi tới model, không chỉ liệt kê toàn bộ tool beans.
+A tool may exist in the Spring application context yet not be attached to a specific request. Record the effective tool set sent to the model, rather than merely listing all tool beans.
 
-### 7.2. Tool description và schema
+### 7.2. Tool Descriptions and Schemas
 
-Model chọn tool dựa trên tên, mô tả và schema. Những thay đổi nhỏ có thể ảnh hưởng routing:
+Models choose tools based on names, descriptions, and schemas. Subtle edits can alter routing:
 
-- Tool name đổi.
-- Description đổi từ “tra cứu” thành “tra cứu và cập nhật”.
-- Parameter đổi tên hoặc kiểu.
-- Required/optional field thay đổi.
-- Enum values hoặc validation constraints thay đổi.
-- Schema version thay đổi.
-- Hai tools có mô tả gần giống nhau xuất hiện cùng lúc.
+- Tool name changed.
+- Description changed from "look up" to "look up and update".
+- Parameter renamed or type changed.
+- Required/optional fields changed.
+- Enum values or validation constraints changed.
+- Schema version changed.
+- Two tools with similar descriptions now coexist.
 
-Ghi toolDefinitionHash, schemaVersion và descriptionVersion. Nếu model bắt đầu gọi nhầm tool sau release, so sánh tool definitions trước và sau.
+Record `toolDefinitionHash`, `schemaVersion`, and `descriptionVersion`. If the model starts calling the wrong tool after a release, diff tool definitions before and after.
 
-### 7.3. Tool implementation và external dependency
+### 7.3. Tool Implementations and External Dependencies
 
-Cùng tool name/schema vẫn có thể trả kết quả khác do implementation hoặc dependency:
+Even with the same tool name/schema, outputs can change due to implementation or dependencies:
 
-- Business logic thay đổi.
-- Database query/filter thay đổi.
-- API version thay đổi.
-- Permission scope hoặc token claims thay đổi.
-- Timeout, retry hoặc circuit breaker khác.
-- Cache freshness hoặc cache key thay đổi.
-- Response converter hoặc result truncation thay đổi.
-- External service trả dữ liệu mới.
+- Business logic changed.
+- Database query/filters changed.
+- API version changed.
+- Permission scopes or token claims changed.
+- Timeouts, retries, or circuit breakers changed.
+- Cache freshness or cache keys changed.
+- Response converters or result truncation changed.
+- External services returned updated data.
 
-Ghi tool implementation version, dependency version, status, duration, retry count, error category và sanitized result reference.
+Record tool implementation version, dependency version, status, duration, retry count, error category, and a sanitized result reference.
 
-### 7.4. Tool output có thể là nguyên nhân downstream
+### 7.4. Tool Output Can Be a Downstream Cause
 
-Nếu tool trả dữ liệu sai hoặc thiếu, model có thể tạo câu trả lời sai dù prompt và model không đổi. Khi điều tra, cần đọc theo chuỗi:
+If a tool returns incorrect or incomplete data, the model can produce a wrong answer even though the prompt and model stayed unchanged. When investigating, follow the chain:
 
 ~~~mermaid
 sequenceDiagram
@@ -353,27 +353,27 @@ sequenceDiagram
     M2-->>A: Final answer
 ~~~
 
-So sánh tool call name, arguments đã redaction, tool result reference, status và version. Đừng chỉ nhìn final answer rồi quy lỗi cho model.
+Compare tool call name, redacted arguments, tool result reference, status, and version. Never look solely at the final answer and blame the model.
 
-## 8. Runtime và môi trường cũng cần được ghi nhận
+## 8. Runtime and Environment Must Also Be Recorded
 
-Bốn nhóm chính chưa bao phủ mọi thay đổi. Những yếu tố sau có thể làm output hoặc quality khác:
+The four primary groups do not cover every variable. The following factors can also alter outputs or quality:
 
-- Application build, dependency lock và Java runtime.
-- Spring AI, Spring Boot và SDK versions.
-- Feature flags và environment variables.
-- HTTP proxy, gateway, DNS và network route.
-- Rate limit, quota, retry và timeout.
+- Application build, dependency lock, and Java runtime.
+- Spring AI, Spring Boot, and SDK versions.
+- Feature flags and environment variables.
+- HTTP proxies, gateways, DNS, and network routes.
+- Rate limits, quotas, retries, and timeouts.
 - Database/index availability.
-- Cache state và consistency.
-- Clock, locale, timezone và regional settings.
-- Safety filters, moderation policy và tenant configuration.
+- Cache state and consistency.
+- Clocks, locales, timezones, and regional settings.
+- Safety filters, moderation policies, and tenant configurations.
 
-Ghi release ID, config snapshot version, dependency version và effective flags. Không dump toàn bộ environment variables vì có thể chứa secrets.
+Record release ID, config snapshot version, dependency versions, and effective flags. Never dump all environment variables because they may contain secrets.
 
-## 9. Run manifest: bản ghi cấu hình của một interaction
+## 9. Run Manifest: Configuration Record of an Interaction
 
-Một cách hiệu quả để phân biệt nguyên nhân là tạo một manifest cho mỗi interaction hoặc assistant turn. Manifest lưu version/reference của các thành phần đã tham gia tạo output.
+An effective way to separate causes is creating a manifest for each interaction or assistant turn. The manifest stores versions/references of every component involved in producing the output.
 
 ~~~json
 {
@@ -425,54 +425,54 @@ Một cách hiệu quả để phân biệt nguyên nhân là tạo một manife
 }
 ~~~
 
-Các ID, versions và hashes đều là dữ liệu minh họa. Một manifest production nên có schema version, provenance, timestamp và secure references. Không đưa raw prompt, customer records, secrets hoặc tool arguments vào manifest chỉ để dễ debug.
+All IDs, versions, and hashes are illustrative data. A production manifest should include schema version, provenance, timestamp, and secure references. Never put raw prompts, customer records, secrets, or tool arguments into the manifest solely for debugging convenience.
 
-### 9.1. Manifest phải ghi effective configuration
+### 9.1. Manifests Must Record Effective Configuration
 
-Có khác biệt giữa cấu hình mong muốn và cấu hình thực sự được dùng:
+There is a gap between intended configuration and what actually ran:
 
-| Requested | Effective evidence |
+| Requested | Effective Evidence |
 | --- | --- |
-| Model alias | Reported model, gateway route hoặc deployment revision |
-| Temperature mặc định | Parameter thực tế gửi tới provider |
+| Model alias | Reported model, gateway route, or deployment revision |
+| Default temperature | Parameter actually sent to the provider |
 | Prompt template version | Rendered prompt hash/reference |
-| Tool registry version | Tool names/definitions thực tế trong request |
-| Retriever version | Index, filter, chunk IDs thực tế trả về |
-| Feature flag config | Flags đã evaluate cho interaction |
-| Tool implementation version | Callback build và dependency thực tế |
+| Tool registry version | Actual tool names/definitions in the request |
+| Retriever version | Actual index, filters, and returned chunk IDs |
+| Feature flag config | Flags evaluated for this interaction |
+| Tool implementation version | Actual callback build and dependency |
 
-Nếu provider không trả reported model hoặc revision, ghi rõ UNKNOWN/NOT_REPORTED. Không suy ra version từ alias hoặc timestamp.
+If the provider does not return a reported model or revision, explicitly record `UNKNOWN`/`NOT_REPORTED`. Never infer a version from an alias or timestamp.
 
-### 9.2. Manifest bất biến
+### 9.2. Immutable Manifests
 
-Không cập nhật manifest cũ để phản ánh config hiện tại. Nếu phát hiện thiếu metadata, tạo enrichment record có timestamp và provenance riêng. Manifest phải mô tả execution tại thời điểm ban đầu.
+Never update old manifests to reflect current config. If missing metadata is discovered later, create an enrichment record with its own timestamp and provenance. The manifest must describe the execution as it occurred originally.
 
-## 10. Attribution matrix: tìm thành phần thay đổi đầu tiên
+## 10. Attribution Matrix: Finding Which Component Changed First
 
-Khi một interaction regression được xác nhận, so manifest của lần tốt và lần lỗi:
+When an interaction regression is confirmed, compare manifests between a good run and a failing run:
 
-| Thành phần | Lần tốt | Lần lỗi | Khác biệt? | Bằng chứng tiếp theo |
+| Component | Good Run | Failing Run | Different? | Next Evidence |
 | --- | --- | --- | --- | --- |
-| Input/history | hash A | hash A | Không | Giữ cố định |
-| RAG context | chunks 1,2,3 | chunks 1,4,5 | Có | Replay retrieval |
-| Rendered prompt | hash P1 | hash P2 | Có | Diff prompt |
-| Model revision | rev 41 | rev 41 | Không | Giữ cố định |
-| Tool definitions | schema 2 | schema 3 | Có | Replay tool selection |
-| Tool result | status success | status success, payload khác | Có thể | So data source/version |
-| Runtime | build 10 | build 11 | Có | Kiểm tra dependency/config |
+| Input/history | hash A | hash A | No | Hold constant |
+| RAG context | chunks 1,2,3 | chunks 1,4,5 | Yes | Replay retrieval |
+| Rendered prompt | hash P1 | hash P2 | Yes | Diff prompt |
+| Model revision | rev 41 | rev 41 | No | Hold constant |
+| Tool definitions | schema 2 | schema 3 | Yes | Replay tool selection |
+| Tool result | status success | status success, different payload | Possibly | Compare data source/version |
+| Runtime | build 10 | build 11 | Yes | Inspect dependencies/config |
 
-Đừng chọn nguyên nhân chỉ bằng cách tìm dòng đầu tiên khác nhau. Một thay đổi có thể không ảnh hưởng output, trong khi một thành phần khác mới là nguyên nhân thực. Hãy kiểm tra bằng replay hoặc experiment.
+Do not pick the root cause merely by finding the first differing row. One change might have no effect on output while another component is the true cause. Verify through replay or experiments.
 
-### 10.1. Phân loại evidence
+### 10.1. Classifying Evidence
 
-- **Observed change:** manifest hoặc trace chứng minh một giá trị khác.
-- **Plausible cause:** thay đổi có cơ chế hợp lý để ảnh hưởng kết quả.
-- **Validated cause:** controlled replay/experiment cho thấy thay đổi đó tái tạo hoặc loại bỏ regression.
-- **Unresolved:** thiếu snapshot, không thể replay hoặc có nhiều thay đổi tương tác.
+- **Observed change:** manifest or trace proves a value differed.
+- **Plausible cause:** change has a credible mechanism to alter the result.
+- **Validated cause:** controlled replay/experiment shows that change reproduces or eliminates the regression.
+- **Unresolved:** missing snapshot, unable to replay, or multiple interacting changes.
 
-Báo cáo incident nên ghi mức độ evidence. Tránh khẳng định nguyên nhân chắc chắn khi chỉ có tương quan thời gian.
+Incident reports should state the evidence level. Avoid claiming certainty about root cause from temporal correlation alone.
 
-## 11. Quy trình điều tra khi chất lượng giảm
+## 11. Investigation Workflow When Quality Drops
 
 ~~~mermaid
 flowchart TD
@@ -495,84 +495,84 @@ flowchart TD
     EVAL --> CAUSE["Record evidence and confidence"]
 ~~~
 
-Các bước:
+Steps:
 
-1. Xác định regression bằng evaluator/human review và chọn các interactions bị ảnh hưởng.
-2. Chọn một số case đại diện và case đối chứng đã có quality tốt.
-3. Tải run manifests, trace references và evidence snapshots.
-4. So sánh data, prompt, model, tools và runtime theo từng phiên bản.
-5. Kiểm tra thay đổi nào có mặt trong cohort lỗi nhưng không có ở cohort đối chứng.
-6. Replay trên cùng data snapshot và evaluator/rubric version.
-7. Thay một yếu tố mỗi lần để kiểm tra giả thuyết ban đầu.
-8. Nếu có tương tác, chạy factorial hoặc pairwise experiment.
-9. Xác nhận bằng human review khi evaluator không đủ tin cậy.
-10. Ghi root cause, contributing factors, mitigation và regression test.
+1. Confirm the regression via evaluator/human review and select affected interactions.
+2. Select representative cases alongside control cases with good quality.
+3. Load run manifests, trace references, and evidence snapshots.
+4. Compare data, prompt, model, tools, and runtime across versions.
+5. Check which changes appear in the failing cohort but not in the control cohort.
+6. Replay against identical data snapshots and evaluator/rubric versions.
+7. Vary one factor at a time to test initial hypotheses.
+8. If interactions exist, run factorial or pairwise experiments.
+9. Confirm via human review when evaluators lack sufficient confidence.
+10. Document root cause, contributing factors, mitigation, and regression tests.
 
-## 12. Replay: giữ cố định dữ liệu để so sánh prompt/model/tool
+## 12. Replay: Holding Data Constant to Compare Prompt/Model/Tool
 
-Replay là cách chạy lại một interaction cũ trong môi trường có kiểm soát. Mục tiêu là thay đổi đúng yếu tố cần kiểm tra.
+Replay re-executes an earlier interaction in a controlled environment. The goal is varying only the exact factor under test.
 
-### 12.1. Frozen input và context
+### 12.1. Frozen Input and Context
 
-Một replay case nên cố định:
+A replay case should freeze:
 
-- User input và message roles.
-- Conversation history hoặc memory snapshot.
-- RAG document/chunk versions và thứ tự context.
-- Tool definitions và sanitized tool result fixtures.
-- Output schema và evaluator rubric.
-- Locale, timezone và các context variables liên quan.
+- User input and message roles.
+- Conversation history or memory snapshot.
+- RAG document/chunk versions and context ordering.
+- Tool definitions and sanitized tool result fixtures.
+- Output schema and evaluator rubric.
+- Locale, timezone, and relevant context variables.
 
-Nếu retrieval index hiện tại khác index cũ, replay bằng cách truy vấn index hiện tại không phải replay chính xác. Cần dùng stored retrieval evidence hoặc snapshot index.
+If the current retrieval index differs from the old index, replaying by querying the live index is not an accurate replay. Use stored retrieval evidence or a snapshot index.
 
-### 12.2. Frozen tool results
+### 12.2. Frozen Tool Results
 
-Tool thường đọc hoặc ghi dữ liệu bên ngoài. Khi replay:
+Tools frequently read or write external state. During replay:
 
-- Dùng fixture đã redaction cho tool results.
-- Mock hoặc record/replay response của downstream service.
-- Không thực hiện lại payment, email, delete hoặc update side effect.
-- Giữ nguyên tool result order và status nếu đang cô lập prompt/model.
-- Tạo test sandbox nếu cần kiểm tra implementation mới.
+- Use redacted fixtures for tool results.
+- Mock or record/replay downstream service responses.
+- Never re-execute side effects such as payments, emails, deletes, or updates.
+- Keep tool result ordering and statuses unchanged when isolating prompts/models.
+- Use a test sandbox when testing a new tool implementation.
 
-Nếu muốn kiểm tra tool implementation mới, thay tool execution trong sandbox nhưng giữ input và contract fixture cố định.
+To test a new tool implementation, swap tool execution inside a sandbox while holding inputs and contract fixtures fixed.
 
-### 12.3. Replay không phải lúc nào cũng deterministic
+### 12.3. Replay Is Not Always Deterministic
 
-Ngay cả cùng prompt và model, output có thể khác do sampling, provider-side revision, hidden system changes hoặc nondeterministic serving. Nếu provider hỗ trợ seed, ghi seed nhưng vẫn không giả định kết quả hoàn toàn giống nhau.
+Even with the same prompt and model, outputs can vary due to sampling, provider-side revisions, hidden system changes, or non-deterministic serving. If the provider supports a `seed`, record it, yet still do not assume bit-for-bit identical outputs.
 
-Chạy nhiều lần cho cùng condition khi cần ước lượng variance. So sánh distributions hoặc evaluator scores, không chỉ so exact string.
+Run multiple trials per condition when estimating variance. Compare distributions or evaluator scores rather than only exact strings.
 
-## 13. Controlled experiments: thay một yếu tố có chủ đích
+## 13. Controlled Experiments: Changing One Factor Intentionally
 
-### 13.1. One-factor-at-a-time
+### 13.1. One-Factor-at-a-Time
 
-Khi muốn kiểm tra prompt mới, giữ data, model và tool definitions cố định, chỉ thay prompt. Khi muốn kiểm tra model revision, giữ prompt và data cố định.
+To test a new prompt, hold data, model, and tool definitions fixed while changing only the prompt. To test a model revision, hold prompt and data fixed.
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và dễ giải thích.
-- Phù hợp kiểm tra một giả thuyết cụ thể.
-- Dễ xây regression test.
+- Easy to understand and explain.
+- Well-suited for testing a specific hypothesis.
+- Easy to turn into regression tests.
 
-Giới hạn: nếu có tương tác giữa prompt và model, thử từng yếu tố riêng có thể bỏ sót ảnh hưởng kết hợp.
+Limitation: if an interaction exists between prompt and model, testing factors one by one may miss combined effects.
 
-### 13.2. Pairwise comparison
+### 13.2. Pairwise Comparison
 
-Chọn hai điều kiện khác nhau ở một thành phần:
+Select two conditions differing in a single component:
 
 | Run | Data | Prompt | Model | Tools |
 | --- | --- | --- | --- | --- |
 | A | D1 | P1 | M1 | T1 |
 | B | D1 | P2 | M1 | T1 |
 
-Nếu A và B dùng cùng data/model/tools, khác biệt quality có thể quy cho prompt trong phạm vi thử nghiệm đó.
+Because A and B share identical data/model/tools, quality differences within that test can be attributed to the prompt.
 
-Tương tự, so M1 với M2 hoặc T1 với T2 trong khi giữ các yếu tố khác cố định.
+Similarly, compare `M1` vs. `M2` or `T1` vs. `T2` while holding all other factors constant.
 
-### 13.3. Factorial experiment
+### 13.3. Factorial Experiment
 
-Khi nghi ngờ prompt và model tương tác, có thể chạy thiết kế 2×2:
+When suspecting an interaction between prompt and model, run a 2×2 design:
 
 | Run | Prompt | Model |
 | --- | --- | --- |
@@ -581,73 +581,73 @@ Khi nghi ngờ prompt và model tương tác, có thể chạy thiết kế 2×2
 | C | P1 | M2 |
 | D | P2 | M2 |
 
-Thiết kế này cho biết:
+This design reveals:
 
-- Hiệu ứng chính của prompt.
-- Hiệu ứng chính của model.
-- Tương tác giữa prompt và model.
+- The main effect of the prompt.
+- The main effect of the model.
+- The interaction between prompt and model.
 
-Nếu P2 cải thiện trên M1 nhưng làm giảm quality trên M2, không thể kết luận P2 luôn tốt hơn. Cần chọn cấu hình theo workload/cohort hoặc thiết kế prompt phù hợp từng model.
+If `P2` improves quality on `M1` yet degrades quality on `M2`, you cannot conclude `P2` is universally better. Choose configurations per workload/cohort or tailor prompts per model.
 
-### 13.4. Randomization và sample design
+### 13.4. Randomization and Sample Design
 
-Nếu thử nghiệm trên traffic thật:
+When experimenting on live traffic:
 
-- Randomize assignment theo interaction hoặc user/session tùy mục tiêu.
-- Giữ assignment ổn định trong một conversation nếu history phụ thuộc model/prompt trước đó.
-- Phân tầng theo task family, language và RAG/tool usage.
-- Chạy cùng evaluator/rubric version.
-- Ghi inclusion probability và exposure.
-- Báo confidence interval, sample count và guardrail metrics.
-- Không chỉ chọn những request đã có feedback để đánh giá candidate.
+- Randomize assignment by interaction or user/session depending on the goal.
+- Keep assignment sticky within a conversation if history depends on earlier model/prompt behavior.
+- Stratify by task family, language, and RAG/tool usage.
+- Run the exact same evaluator/rubric version.
+- Record inclusion probability and exposure.
+- Report confidence intervals, sample counts, and guardrail metrics.
+- Never evaluate candidates solely on requests that received user feedback.
 
-Với tool có side effects, chỉ chạy experiment trên môi trường an toàn hoặc dùng tool fixtures. Không để hai arm thực hiện cùng một hành động thật.
+For side-effecting tools, run experiments only in safe environments or with tool fixtures. Never let two arms execute the same real-world action.
 
-## 14. Đọc trace để phân biệt các tầng thay đổi
+## 14. Reading Traces to Separate Layers of Change
 
-Trace giúp xem execution path và thời gian của từng operation. OpenTelemetry span có name, parent relationship, timestamps, attributes, events, links và status. Một trace có thể cho biết:
+Traces show execution paths and durations of individual operations. An OpenTelemetry span carries name, parent relationship, timestamps, attributes, events, links, and status. A trace can reveal:
 
-- ChatClient call/stream kéo dài bao lâu.
-- Advisor nào được chạy và theo thứ tự nào.
-- ChatModel request dùng provider/model nào.
-- Tool nào được gọi và thời gian thực thi.
-- HTTP call tới gateway hoặc external service có lỗi/timeout không.
-- Một async operation có liên kết causal với interaction ban đầu không.
+- How long a `ChatClient` call/stream took.
+- Which advisors ran and in what order.
+- Which provider/model the `ChatModel` request used.
+- Which tool ran and its execution duration.
+- Whether HTTP calls to a gateway or external service errored or timed out.
+- Whether an async operation is causally linked to the original interaction.
 
-Trace không tự chứa đầy đủ prompt, completion hoặc business data. Cần kết hợp với run manifest và evidence store.
+Traces do not automatically contain full prompts, completions, or business data. Combine them with the run manifest and evidence store.
 
-### 14.1. Spring AI observations hữu ích
+### 14.1. Useful Spring AI Observations
 
-Theo Spring AI 2.1.0 Observability reference:
+Per the Spring AI 2.1.0 Observability reference:
 
-| Observation | Dữ liệu có ích |
+| Observation | Useful Data |
 | --- | --- |
 | ChatClient | Call/stream, advisors, conversation ID, tool names |
-| Advisor | Advisor name và order |
+| Advisor | Advisor name and order |
 | ChatModel | `gen_ai.request.model`, `gen_ai.response.model`, sampling parameters, finish reason, token usage |
-| Tool | `spring.ai.tool.definition.name`, tool type, call ID, duration và tracing context |
-| EmbeddingModel | Embedding operation và provider/model context |
-| VectorStore | Vector store operations và timing |
+| Tool | `spring.ai.tool.definition.name`, tool type, call ID, duration, and tracing context |
+| EmbeddingModel | Embedding operation and provider/model context |
+| VectorStore | Vector store operations and timing |
 
-Spring AI phân biệt low-cardinality keys và high-cardinality keys. Low-cardinality keys có thể xuất hiện trong metrics và traces; high-cardinality keys chỉ xuất hiện trong traces. Không dùng unique interaction IDs, raw prompt hoặc tool arguments làm metric tags.
+Spring AI distinguishes low-cardinality keys from high-cardinality keys. Low-cardinality keys may appear in both metrics and traces; high-cardinality keys appear only in traces. Never use unique interaction IDs, raw prompts, or tool arguments as metric tags.
 
-Với tool calling, các thuộc tính arguments và result chỉ được thêm vào span khi bật cấu hình tương ứng. Giữ mặc định tắt trong production nếu chưa có nhu cầu điều tra cụ thể và biện pháp bảo vệ dữ liệu phù hợp.
+For tool calling, argument and result attributes are attached to spans only when explicitly enabled via configuration. Keep them disabled by default in production unless you have a specific investigative need and adequate data protections.
 
-### 14.2. Prompt và tool content không được export mặc định
+### 14.2. Prompt and Tool Content Are Not Exported by Default
 
-Prompt/completion có thể lớn và chứa dữ liệu nhạy cảm nên Spring AI không export chúng mặc định. Tool arguments và results cũng không được export mặc định. Các property bật nội dung quan sát cần được cân nhắc kỹ, chỉ dùng trong môi trường và phạm vi đã kiểm soát.
+Prompts/completions can be large and contain sensitive data, so Spring AI does not export them by default. Tool arguments and results are also excluded by default. Properties enabling content export require careful review and should only be used in controlled environments and scopes.
 
-Để điều tra nội dung, ưu tiên lưu secure evidence reference và dùng reviewer UI có authorization, audit và retention. Trace nên tập trung vào operation metadata.
+For content investigation, prefer storing secure evidence references and using a reviewer UI with authorization, auditing, and retention. Traces should stay focused on operational metadata.
 
-### 14.3. Correlation giữa application manifest và trace
+### 14.3. Correlating Application Manifests and Traces
 
-Tạo interactionId ở application layer và lưu cùng traceId/span references. TraceId dùng để mở execution trace; interactionId dùng để tìm manifest và evaluation case. Không dùng traceId làm metric label vì cardinality cao.
+Generate `interactionId` at the application layer and store it alongside `traceId`/span references. `traceId` opens the execution trace; `interactionId` looks up the manifest and evaluation case. Never use `traceId` as a metric label due to high cardinality.
 
-Nếu evaluation worker chạy bất đồng bộ, có thể dùng trace link hoặc event correlation để nối job với interaction ban đầu. Không giả định consumer span luôn nằm trong cùng trace nếu hệ thống tạo trace mới.
+If evaluation workers run asynchronously, use trace links or event correlation to connect the job back to the original interaction. Do not assume consumer spans always share the same trace if your messaging system starts a new trace.
 
-## 15. Ví dụ Spring AI: ghi manifest ở application layer
+## 15. Spring AI Example: Recording Manifests at the Application Layer
 
-Ví dụ dưới đây minh họa schema cho một interaction. Các version được inject từ configuration hoặc release metadata; chúng không được tự suy ra từ tên class.
+The example below illustrates a schema for an interaction. Versions are injected from configuration or release metadata; they are never inferred from class names.
 
 ~~~java
 public record ComponentManifest(
@@ -674,7 +674,7 @@ public record InteractionManifest(
 }
 ~~~
 
-Tạo manifest trong application service tại thời điểm xử lý:
+Create the manifest in the application service at execution time:
 
 ~~~java
 @Service
@@ -697,7 +697,7 @@ public class SupportAssistant {
         InteractionContext context = InteractionContext.start(request);
 
         ChatResponse response = chatClient.prompt()
-                .system("Trả lời dựa trên chính sách và evidence được cung cấp.")
+                .system("Answer based on the policy and provided evidence.")
                 .user(request.question())
                 .call()
                 .chatResponse();
@@ -713,11 +713,11 @@ public class SupportAssistant {
 }
 ~~~
 
-Đây là skeleton minh họa; **InteractionContext**, **ManifestFactory** và repository là kiểu do ứng dụng định nghĩa. Với streaming, cần lưu manifest sau khi stream hoàn tất hoặc bị cancel, đồng thời ghi completion status. Nếu cần traceId, đọc từ tracing context trong đúng execution context và lưu rõ khi unavailable.
+This is an illustrative skeleton; **InteractionContext**, **ManifestFactory**, and repository are application-defined types. For streaming, persist the manifest after the stream finishes or cancels, recording completion status. If you need `traceId`, read it from the tracing context inside the right execution context and explicitly record when unavailable.
 
-### 15.1. Version hóa tool definition
+### 15.1. Versioning Tool Definitions
 
-Một tool có thể được khai báo như sau:
+A tool can be declared as follows:
 
 ~~~java
 @Component
@@ -731,126 +731,126 @@ public class OrderTools {
 
     @Tool(
         name = "lookupOrder",
-        description = "Tra cứu trạng thái đơn hàng theo mã đơn"
+        description = "Look up order status by order ID"
     )
     public OrderSummary lookupOrder(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
         return orders.lookup(orderId);
     }
 }
 ~~~
 
-Khi thay description, parameter schema hoặc logic của tool, cập nhật version tương ứng. Không chỉ dựa vào Java class name vì implementation có thể thay đổi mà tên class giữ nguyên.
+Whenever you change a tool's description, parameter schema, or logic, increment the corresponding version. Never rely solely on Java class names, because implementations can change while class names remain unchanged.
 
-### 15.2. Lưu requested và reported model
+### 15.2. Recording Requested and Reported Models
 
-ChatModel response metadata có thể cung cấp model và usage information tùy provider. Lưu requested model từ request config và reported model từ response metadata khi có. Nếu provider không trả revision, ghi trạng thái chưa được báo cáo thay vì điền alias làm reported model.
+`ChatModel` response metadata may supply model and usage information depending on the provider. Store the requested model from request configuration and the reported model from response metadata when available. If the provider does not return a revision, record an unreported state instead of copying the alias into the reported model field.
 
-## 16. Diagnostic examples
+## 16. Diagnostic Examples
 
-### 16.1. Câu trả lời sai sau khi cập nhật corpus
+### 16.1. Wrong Answers After a Corpus Update
 
-Triệu chứng: relevance vẫn cao nhưng fact-check giảm.
+Symptom: relevance stays high, but fact-check drops.
 
-Manifest cho thấy:
+Manifest shows:
 
-- Prompt version không đổi.
-- Model revision không đổi.
-- Tool set không đổi.
-- Index version đổi.
-- Retrieved chunk IDs và document versions khác.
+- Prompt version unchanged.
+- Model revision unchanged.
+- Tool set unchanged.
+- Index version changed.
+- Retrieved chunk IDs and document versions differ.
 
-Giả thuyết: evidence mới thiếu hoặc mâu thuẫn. Hành động:
+Hypothesis: new evidence is missing or contradictory. Actions:
 
-1. Replay cùng query với retrieval evidence cũ và mới.
-2. Chạy fact-check cùng rubric version.
-3. So document freshness, rank, filters và chunk content hash.
-4. Kiểm tra ingestion/index build.
-5. Rollback index hoặc sửa retrieval config nếu regression được xác nhận.
+1. Replay the exact query with both old and new retrieval evidence.
+2. Run fact-checking using the same rubric version.
+3. Compare document freshness, ranks, filters, and chunk content hashes.
+4. Inspect ingestion/index build jobs.
+5. Roll back the index or fix retrieval configuration if regression is confirmed.
 
-### 16.2. Model bắt đầu gọi nhầm tool
+### 16.2. Model Starts Calling the Wrong Tool
 
-Triệu chứng: tool error tăng sau release prompt.
+Symptom: tool errors increase after a prompt release.
 
-Manifest cho thấy:
+Manifest shows:
 
-- Data và model revision không đổi.
-- Prompt version thay đổi.
-- Tool definitions giữ nguyên.
-- Tool names được cung cấp giống nhau.
-- Tool selection distribution thay đổi.
+- Data and model revision unchanged.
+- Prompt version changed.
+- Tool definitions unchanged.
+- Provided tool names identical.
+- Tool selection distribution shifted.
 
-Hành động:
+Actions:
 
-1. Diff rendered prompt và system instruction.
-2. Replay trên cùng input và tool result fixtures.
-3. Kiểm tra prompt mới có chỉ dẫn mơ hồ về tool routing không.
-4. Human review các tool calls sai.
-5. Sửa prompt và thêm test case để ngăn regression.
+1. Diff the rendered prompt and system instruction.
+2. Replay on identical inputs and tool result fixtures.
+3. Check whether the new prompt has ambiguous tool-routing instructions.
+4. Human-review incorrect tool calls.
+5. Fix the prompt and add regression test cases.
 
-Nếu tool description/schema cũng đổi, cần chạy thêm pairwise test để tách ảnh hưởng.
+If tool descriptions/schemas also changed, run pairwise tests to separate the effects.
 
-### 16.3. Câu trả lời ngắn và thiếu bước sau khi model upgrade
+### 16.3. Short, Incomplete Answers After a Model Upgrade
 
-Triệu chứng: output token count và completion length giảm, INCOMPLETE tăng.
+Symptom: output token count and completion length drop; `INCOMPLETE` increases.
 
-Manifest cho thấy:
+Manifest shows:
 
-- Data và rendered prompt hash giống nhau.
-- Model reported revision thay đổi.
-- Max output tokens không đổi.
-- Tool set không đổi.
+- Data and rendered prompt hash identical.
+- Model reported revision changed.
+- Max output tokens unchanged.
+- Tool set unchanged.
 
-Hành động:
+Actions:
 
-1. Replay cùng dataset trên model revision cũ và mới.
-2. Chạy nhiều lần nếu generation có variance.
-3. So finish reasons, token usage và evaluator results.
-4. Kiểm tra provider-side model notes hoặc routing changes.
-5. Canary model cũ/mới theo task family trước khi quyết định.
+1. Replay the same dataset on old and new model revisions.
+2. Run multiple trials if generation exhibits variance.
+3. Compare finish reasons, token usage, and evaluator results.
+4. Check provider-side model notes or routing changes.
+5. Canary old vs. new model by task family before deciding.
 
-Không kết luận model mới kém chỉ từ response ngắn hơn; cần kiểm tra completeness và factuality.
+Never conclude a new model is worse merely from shorter responses; verify completeness and factuality.
 
-### 16.4. Tool result khác dù model và prompt giữ nguyên
+### 16.4. Different Tool Result Despite Unchanged Model and Prompt
 
-Triệu chứng: model tạo câu trả lời sai về trạng thái đơn hàng.
+Symptom: the model generates wrong order-status answers.
 
-Trace cho thấy tool call thành công, nhưng tool result reference trỏ tới data source revision mới.
+Traces show the tool call succeeded, yet the tool result reference points to a new data source revision.
 
-Hành động:
+Actions:
 
-1. So query/filter và authorization scope.
-2. So business record revision và cache freshness.
-3. Replay model với tool result fixture cũ và mới.
-4. Kiểm tra API contract và result converter.
-5. Sửa data/tool layer nếu kết quả mới không đúng nghiệp vụ.
+1. Compare query/filters and authorization scope.
+2. Compare business record revisions and cache freshness.
+3. Replay the model with old and new tool result fixtures.
+4. Inspect the API contract and result converter.
+5. Fix the data/tool layer if the new result violates business rules.
 
-### 16.5. Cả prompt và model cùng đổi
+### 16.5. Both Prompt and Model Changed Together
 
-Không thể quy kết bằng so sánh trước/sau đơn giản. Dùng factorial design P1/M1, P2/M1, P1/M2 và P2/M2 trên cùng frozen dataset. Nếu chỉ tổ hợp P2/M2 suy giảm, có thể tồn tại interaction effect; cần ghi kết luận đúng phạm vi thay vì gán toàn bộ lỗi cho prompt hoặc model riêng lẻ.
+Simple before/after comparison cannot attribute the change. Use a factorial design `P1/M1`, `P2/M1`, `P1/M2`, and `P2/M2` on the same frozen dataset. If only the `P2/M2` combination degrades, an interaction effect may exist; document the scoped conclusion rather than blaming the prompt or model individually.
 
-## 17. Metrics để phát hiện thay đổi theo thành phần
+## 17. Metrics for Detecting Component Changes
 
-Các metric sau là ví dụ do ứng dụng tự định nghĩa, không phải metric mặc định Spring AI:
+The following metrics are application-defined examples, not default Spring AI metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| ai_interaction_component_change_total | Đếm interaction có component version khác baseline |
-| ai_data_snapshot_version_total | Traffic theo data snapshot |
-| ai_prompt_version_total | Traffic theo prompt version |
-| ai_model_revision_total | Traffic theo reported model/revision |
-| ai_tool_registry_version_total | Traffic theo tool registry version |
-| ai_tool_schema_change_total | Số interaction dùng tool schema mới |
-| ai_tool_execution_total | Tổng số tool executions đủ điều kiện |
+| ai_interaction_component_change_total | Count interactions whose component versions differ from baseline |
+| ai_data_snapshot_version_total | Traffic by data snapshot |
+| ai_prompt_version_total | Traffic by prompt version |
+| ai_model_revision_total | Traffic by reported model/revision |
+| ai_tool_registry_version_total | Traffic by tool registry version |
+| ai_tool_schema_change_total | Count of interactions using a new tool schema |
+| ai_tool_execution_total | Total eligible tool executions |
 | ai_quality_relevance_pass_total | Relevance pass outcomes |
-| ai_quality_evaluated_total | Tổng số cases đã có relevance evaluation |
+| ai_quality_evaluated_total | Total cases with relevance evaluation |
 | ai_quality_factcheck_fail_total | Fact-check failures |
 | ai_tool_execution_failure_total | Tool execution failures |
-| ai_interaction_manifest_missing_total | Interaction thiếu manifest/effective config |
+| ai_interaction_manifest_missing_total | Interactions missing manifests/effective config |
 
-Chỉ dùng labels có cardinality hữu hạn, đã kiểm soát như component family, release cohort, provider, model family hoặc version đang rollout. Nếu prompt version hoặc tool schema version có số lượng lớn, lưu chi tiết trong manifest store và dùng dashboard filter/exemplars để drill down. Không dùng interactionId, traceId, raw prompt, user ID hoặc tool arguments làm metric labels.
+Use only bounded, controlled labels such as component family, release cohort, provider, model family, or active rollout version. If prompt versions or tool schema versions are numerous, store details in the manifest store and use dashboard filters/exemplars to drill down. Never use `interactionId`, `traceId`, raw prompts, user IDs, or tool arguments as metric labels.
 
-### 17.1. Theo dõi phân bố theo model revision
+### 17.1. Tracking Distribution by Model Revision
 
 ~~~promql
 sum by (provider, model_family, reported_revision) (
@@ -858,9 +858,9 @@ sum by (provider, model_family, reported_revision) (
 )
 ~~~
 
-Chỉ dùng reported_revision làm label nếu số revision hữu hạn và được kiểm soát trong thời gian rollout. Với revision động hoặc cardinality lớn, aggregate ở event analytics thay vì Prometheus.
+Only use `reported_revision` as a label if the number of revisions is small and controlled during rollout. For dynamic revisions or high cardinality, aggregate in event analytics instead of Prometheus.
 
-### 17.2. Theo dõi tool failures
+### 17.2. Tracking Tool Failures
 
 ~~~promql
 sum by (tool_name, tool_version) (
@@ -872,9 +872,9 @@ sum by (tool_name, tool_version) (
 )
 ~~~
 
-Mẫu số cần được instrument cho mọi tool executions đủ điều kiện. Nếu không có execution nào trong cửa sổ, hiển thị không đủ dữ liệu thay vì 0% failure.
+The denominator must instrument every eligible tool execution. If zero executions occurred in the window, display insufficient data instead of 0% failure.
 
-### 17.3. Theo dõi quality theo prompt version
+### 17.3. Tracking Quality by Prompt Version
 
 ~~~promql
 sum by (prompt_family, prompt_version) (
@@ -886,128 +886,128 @@ sum by (prompt_family, prompt_version) (
 )
 ~~~
 
-So sánh chỉ có ý nghĩa khi cùng evaluator/rubric version, cohort mix và label maturity. Nếu sample probabilities khác nhau, cần weighted estimate ở analytics layer.
+Comparisons are meaningful only under identical evaluator/rubric versions, cohort mixes, and label maturity. If sampling probabilities differ, apply weighted estimators at the analytics layer.
 
-## 18. Release ledger và change timeline
+## 18. Release Ledger and Change Timeline
 
-Mỗi lần thay đổi production nên tạo release record có:
+Every production change should create a release record containing:
 
-- Change ID và thời gian deploy.
-- Component family: data, prompt, model, tool hoặc runtime.
-- Previous version và candidate version.
-- Owner và lý do thay đổi.
+- Change ID and deployment timestamp.
+- Component family: data, prompt, model, tool, or runtime.
+- Previous version and candidate version.
+- Owner and reason for change.
 - Affected cohorts.
-- Evaluation dataset và results.
-- Canary exposure và guardrail outcome.
+- Evaluation dataset and results.
+- Canary exposure and guardrail outcomes.
 - Rollback reference.
 
-Một timeline rõ ràng giúp đối chiếu quality regression với release. Tuy nhiên, thay đổi xảy ra cùng thời điểm chưa đủ chứng minh quan hệ nhân quả. Vẫn cần replay hoặc controlled experiment.
+A clear timeline helps correlate quality regressions with releases. However, coinciding timestamps alone do not prove causality. Replay or controlled experiments remain necessary.
 
-### 18.1. Một release có thể chứa nhiều component changes
+### 18.1. A Single Release May Contain Multiple Component Changes
 
-Nếu một release cùng lúc đổi prompt, model và tool schema, sau đó quality giảm thì attribution khó. Khi có thể, chia rollout thành các thay đổi độc lập hoặc giữ snapshot đủ chi tiết để chạy factorial replay. Với thay đổi bắt buộc phải đi cùng nhau, đánh giá tổ hợp như một candidate pipeline.
+If one release simultaneously changes prompt, model, and tool schema and quality drops afterward, attribution is hard. Whenever possible, roll out independent changes separately or retain detailed snapshots for factorial replay. When changes must ship together, evaluate the combination as one candidate pipeline.
 
-### 18.2. Shadow và canary
+### 18.2. Shadow and Canary
 
-- **Shadow:** chạy candidate trên input đã chọn, không trả candidate output cho user; dùng để so sánh behavior và quality.
-- **Canary:** route một phần traffic thật tới candidate; đo quality, latency, cost và operational failures.
-- **Replay:** chạy lại dataset cố định; phù hợp cô lập data/prompt/model/tool.
-- **Rollback:** quay lại version ổn định nếu guardrail bị vi phạm.
+- **Shadow:** run the candidate on selected inputs without returning candidate output to users; used to compare behavior and quality.
+- **Canary:** route a slice of live traffic to the candidate; measure quality, latency, cost, and operational failures.
+- **Replay:** rerun a fixed dataset; suited for isolating data/prompt/model/tool effects.
+- **Rollback:** revert to a stable version if guardrails are breached.
 
-Với tool có side effects, shadow/replay phải mock hoặc dùng sandbox. Không gửi lại hành động thật chỉ để đo khác biệt.
+For side-effecting tools, shadow/replay must mock or use a sandbox. Never trigger real actions a second time solely to measure differences.
 
-## 19. Checklist kiểm thử attribution
+## 19. Attribution Testing Checklist
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| Cùng input, đổi RAG corpus | Manifest cho thấy corpus/index và retrieved chunks khác |
-| Cùng template, đổi prompt variable | Rendered prompt hash khác |
-| Cùng prompt, model alias route sang revision mới | Requested và reported model được phân biệt |
-| Model fallback sau timeout | Fallback model/route và retry được ghi |
-| Tool description thay đổi | Tool definition hash/version khác |
-| Tool schema đổi optional thành required | Tool arguments validation có thể thay đổi và được kiểm tra |
-| Tool implementation đổi nhưng schema giữ nguyên | Implementation version khác trong manifest |
-| Tool result thay đổi do business data | Result reference/revision khác |
-| Hai component cùng thay đổi | Controlled replay hoặc factorial test tách được hiệu ứng |
-| Prompt content nhạy cảm | Trace không export raw prompt mặc định |
-| Tool arguments chứa PII | Không bật export content toàn cục |
-| Interaction stream bị cancel | Manifest ghi completion/cancel status |
-| Provider không báo model revision | Reported revision có trạng thái UNKNOWN/NOT_REPORTED |
-| Manifest thiếu field | Dashboard ghi missing metadata và không kết luận quá mức |
-| Replay tool có side effect | Dùng fixture/sandbox, không thực thi hành động thật |
+| Same input, RAG corpus changed | Manifest shows different corpus/index and retrieved chunks |
+| Same template, prompt variable changed | Rendered prompt hash differs |
+| Same prompt, model alias routes to new revision | Requested and reported model are distinguished |
+| Model fallback after timeout | Fallback model/route and retry recorded |
+| Tool description changed | Tool definition hash/version differs |
+| Tool schema changed optional to required | Tool argument validation can shift and is tested |
+| Tool implementation changed, schema unchanged | Implementation version differs in manifest |
+| Tool result changed due to business data | Result reference/revision differs |
+| Two components changed together | Controlled replay or factorial test isolates effects |
+| Sensitive prompt content | Traces do not export raw prompts by default |
+| Tool arguments contain PII | Global content export remains disabled |
+| Interaction stream cancelled | Manifest records completion/cancel status |
+| Provider does not report model revision | Reported revision marked `UNKNOWN`/`NOT_REPORTED` |
+| Manifest missing a field | Dashboard records missing metadata without over-claiming |
+| Replaying a side-effecting tool | Uses fixture/sandbox without executing real actions |
 
-## 20. Quy trình triển khai từng bước
+## 20. Step-by-Step Implementation Workflow
 
-1. Xác định các component có thể làm thay đổi output trong pipeline.
-2. Tạo immutable versions cho data snapshot, prompt, model config, tool registry/schema và runtime.
-3. Tạo interactionId và run manifest ở application layer.
-4. Ghi requested/effective values cùng trạng thái metadata unavailable.
-5. Nối manifest với Spring AI observations và trace references.
-6. Lưu RAG evidence, tool execution summary và output references có quyền truy cập.
-7. Xây dashboard component rollout và quality outcomes.
-8. Khi regression xuất hiện, chọn affected interactions và controls.
-9. So manifest và trace để lập danh sách giả thuyết.
-10. Replay từng component với data/context cố định.
-11. Dùng factorial design nếu có tương tác.
-12. Human-review các case evaluator không chắc chắn.
-13. Ghi root cause và contributing factors trong release/incident ledger.
-14. Thêm regression cases vào evaluation dataset.
-15. Canary hoặc rollback theo guardrail đã xác định.
+1. Identify every component capable of altering output in the pipeline.
+2. Assign immutable versions to data snapshots, prompts, model configs, tool registry/schemas, and runtime.
+3. Generate `interactionId` and the run manifest at the application layer.
+4. Record both requested and effective values, plus metadata unavailable status.
+5. Link manifests with Spring AI observations and trace references.
+6. Store RAG evidence, tool execution summaries, and output references with access control.
+7. Build dashboards for component rollouts and quality outcomes.
+8. When a regression appears, select affected interactions and controls.
+9. Compare manifests and traces to list hypotheses.
+10. Replay each component with frozen data/context.
+11. Use factorial designs when interactions are suspected.
+12. Human-review cases where evaluators are uncertain.
+13. Document root cause and contributing factors in the release/incident ledger.
+14. Add regression cases to the evaluation dataset.
+15. Canary or roll back according to defined guardrails.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1. Phân biệt data và prompt change
+### Exercise 1. Separating Data and Prompt Changes
 
-Tạo một query RAG và lưu input hash, retrieved chunk IDs, prompt template version và rendered prompt hash. Thay một document nhưng giữ prompt; sau đó thay prompt variable nhưng giữ document. Xác định manifest fields nào thay đổi trong từng trường hợp.
+Create a RAG query and store input hash, retrieved chunk IDs, prompt template version, and rendered prompt hash. Modify a document while keeping the prompt fixed; then modify a prompt variable while keeping the document fixed. Identify which manifest fields change in each case.
 
-### Bài 2. Phân biệt model alias và revision
+### Exercise 2. Distinguishing Model Aliases and Revisions
 
-Gửi cùng request qua hai model deployments. Ghi requested model, reported model, provider, generation parameters, finish reason, token usage và latency. Xác định metadata nào không được provider trả về.
+Send the same request through two model deployments. Record requested model, reported model, provider, generation parameters, finish reason, token usage, and latency. Identify which metadata fields are omitted by the provider.
 
-### Bài 3. Kiểm tra tool description và schema
+### Exercise 3. Testing Tool Descriptions and Schemas
 
-Tạo hai phiên bản tool description hoặc JSON schema. Replay cùng input và cùng model trên tool fixtures. So tool selection, arguments validity và final answer.
+Create two versions of a tool description or JSON schema. Replay identical inputs and the same model using tool fixtures. Compare tool selection, argument validity, and final answers.
 
-### Bài 4. Tool implementation và data source
+### Exercise 4. Tool Implementation vs. Data Source
 
-Giữ tool name/schema cố định nhưng thay implementation hoặc fixture result. Kiểm tra final response có thay đổi theo tool result hay không. Ghi status, duration và result reference.
+Keep tool name/schema fixed while changing the implementation or fixture result. Verify whether the final response changes with the tool result. Record status, duration, and result reference.
 
-### Bài 5. One-factor-at-a-time
+### Exercise 5. One-Factor-at-a-Time
 
-Tạo một case relevance regression. Chạy baseline và candidate với chỉ một thành phần thay đổi mỗi lần. Lưu evaluator/rubric version và so sánh kết quả.
+Create a relevance regression case. Run baseline and candidate changing only one component at a time. Record evaluator/rubric version and compare outcomes.
 
-### Bài 6. Factorial prompt/model
+### Exercise 6. Factorial Prompt/Model
 
-Chạy ma trận P1/M1, P2/M1, P1/M2, P2/M2 trên cùng dataset. Tính main effects và interaction effect; giải thích vì sao prompt mới có thể tốt với model này nhưng xấu với model khác.
+Run the `P1/M1`, `P2/M1`, `P1/M2`, `P2/M2` matrix on the same dataset. Calculate main effects and the interaction effect; explain why a new prompt may help one model yet hurt another.
 
-### Bài 7. Trace investigation
+### Exercise 7. Trace Investigation
 
-Mở trace của một tool calling interaction. Đối chiếu ChatClient, ChatModel và tool observations với manifest. Xác định tầng nào chậm hoặc lỗi. Kiểm tra trace không chứa raw prompt/tool arguments ngoài chính sách.
+Open the trace of a tool-calling interaction. Cross-check `ChatClient`, `ChatModel`, and tool observations against the manifest. Pinpoint which layer was slow or failing. Verify the trace contains no raw prompts/tool arguments outside policy.
 
-### Bài 8. Root cause report
+### Exercise 8. Root Cause Report
 
-Tạo incident giả lập khi quality giảm sau một release gồm nhiều thay đổi. Viết report gồm observed changes, hypotheses, replay evidence, validated cause, contributing factors, mitigation và regression tests.
+Simulate an incident where quality drops after a multi-change release. Write a report covering observed changes, hypotheses, replay evidence, validated cause, contributing factors, mitigation, and regression tests.
 
-## 22. Tổng kết
+## 22. Summary
 
-Để phân biệt thay đổi dữ liệu, prompt, mô hình và công cụ, cần biết chính xác mỗi interaction đã chạy với cấu hình nào:
+To distinguish changes in data, prompts, models, and tools, you must know exactly which configuration every interaction ran with:
 
-- Data bao gồm input, history, memory, RAG corpus, retrieved evidence và business state.
-- Prompt bao gồm template, rendered variables, advisor chain, memory policy và output schema.
-- Model bao gồm provider, requested/reported model, revision, parameters, routing và fallback.
-- Tools bao gồm registry, tool names, descriptions, schema, authorization, implementation, dependency và execution result.
-- Runtime/environment cũng cần version hóa để tránh quy nhầm nguyên nhân.
-- Run manifest bất biến giúp so sánh lần chạy tốt và lỗi.
-- Replay trên frozen data/context giúp cô lập từng yếu tố; factorial design giúp nhận ra tương tác.
-- Spring AI observations và OpenTelemetry traces cho biết execution path, nhưng không thay thế manifest/evidence store.
-- Prompt/completion và tool arguments/results không nên export toàn cục; cần bảo vệ nội dung nhạy cảm.
-- Chỉ kết luận root cause khi có evidence đủ mạnh; nếu thiếu snapshot hoặc không thể replay, ghi rõ unresolved.
+- Data covers input, history, memory, RAG corpus, retrieved evidence, and business state.
+- Prompt covers template, rendered variables, advisor chain, memory policy, and output schema.
+- Model covers provider, requested/reported model, revision, parameters, routing, and fallbacks.
+- Tools cover registry, tool names, descriptions, schemas, authorization, implementation, dependencies, and execution results.
+- Runtime/environment must also be versioned to prevent misattribution.
+- Immutable run manifests enable side-by-side comparison between passing and failing runs.
+- Replaying over frozen data/context isolates individual factors; factorial designs uncover interactions.
+- Spring AI observations and OpenTelemetry traces reveal execution paths, though they do not replace manifests/evidence stores.
+- Prompts/completions and tool arguments/results should not be exported globally; protect sensitive content.
+- Claim a root cause only with strong evidence; if snapshots are missing or replay is impossible, explicitly mark it unresolved.
 
-Khi mỗi thay đổi được ghi version, mỗi interaction có manifest và mỗi regression có thể replay, nhóm phát triển có thể xác định thành phần gây ảnh hưởng, đánh giá candidate một cách công bằng và ngăn lỗi quay lại trong các phiên bản sau.
+When every change is versioned, every interaction carries a manifest, and every regression is replayable, the team can isolate the component responsible, evaluate candidates fairly, and keep bugs from returning in future releases.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, Advisor, ChatModel và tool observations; low/high cardinality; model parameters, finish reasons, token usage và mặc định không export prompt/completion.
-- [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loop, ToolCallingAdvisor, ToolCallingManager, tool definitions, callbacks và application-owned execution.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, parent relationships, attributes, events, links và status.
-- [OpenTelemetry — Trace Data Model](https://opentelemetry.io/docs/specs/otel/trace/data-model/): cấu trúc span và quan hệ giữa span attributes, events, links, status.
+- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): `ChatClient`, `Advisor`, `ChatModel`, and tool observations; low/high cardinality; model parameters, finish reasons, token usage, and default suppression of prompt/completion export.
+- [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loop, `ToolCallingAdvisor`, `ToolCallingManager`, tool definitions, callbacks, and application-owned execution.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, parent relationships, attributes, events, links, and status.
+- [OpenTelemetry — Trace Data Model](https://opentelemetry.io/docs/specs/otel/trace/data-model/): span structure and relationships among span attributes, events, links, and status.

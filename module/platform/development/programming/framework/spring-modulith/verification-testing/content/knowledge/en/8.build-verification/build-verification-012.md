@@ -1,43 +1,43 @@
-# Giữ kết quả verification tái lập giữa môi trường
+# Keeping Verification Results Reproducible Across Environments
 
-> **Chương:** Verification trong build  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới Spring Modulith bằng `ApplicationModules` và các quy tắc phụ thuộc module; kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI để ngăn phụ thuộc sai, hồi quy.
+> **Chapter:** Build Verification  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — verifying Spring Modulith boundaries with `ApplicationModules` and module dependency rules; combining `@ApplicationModuleTest`, event, database, integration testing, and CI quality gates to prevent invalid dependencies and regressions.
 
-## 1. Một thay đổi, hai kết quả: điều gì đang không tái lập?
+## 1. One Change, Two Results: What Is Not Reproducible?
 
-Một developer chạy `./mvnw test` trên máy cá nhân và nhận `BUILD SUCCESS`. Cùng commit được đẩy lên CI nhưng `ModuleArchitectureTest` thất bại. Một đồng đội khác chạy `./gradlew check` ở môi trường thứ ba lại thấy **không có bài kiểm thử kiến trúc nào được thực thi**. Nếu không tách rõ các biến đầu vào, nhóm có thể kết luận sai rằng Spring Modulith “ngẫu nhiên” hoặc CI “khó tính”.
+A developer runs `./mvnw test` locally and gets `BUILD SUCCESS`. The same commit is pushed to CI, yet `ModuleArchitectureTest` fails. A teammate runs `./gradlew check` in a third environment and finds **no architectural test ran at all**. Without isolating the input variables, a team may wrongly conclude that Spring Modulith is “random” or CI is “finicky”.
 
-Thực tế, kết quả verification có thể khác vì **hai máy không kiểm chứng cùng một thứ**, dù đều sử dụng source code gần giống nhau. Chẳng hạn:
+In practice, verification outcomes can differ because **two machines are not verifying the same thing**, even when using nearly identical source code. For example:
 
-- Máy A gọi `compile` hoặc dùng `-DskipTests`, máy B chạy toàn bộ JUnit tests.
-- Máy A dùng JDK hoặc dependency/plugin version khác với máy B.
-- Test runner ở một môi trường chỉ chọn tag `unit`, làm bỏ sót `@Tag("architecture")`.
-- Maven/Gradle multi-project build ở một môi trường không chứa project có `ModuleArchitectureTest`.
-- Spring Modulith tạo mô hình application module từ **package root** hoặc runtime classpath khác.
-- `@ApplicationModuleTest`/event/DB integration test sử dụng thời gian hệ thống, dữ liệu chia sẻ, Docker hoặc dịch vụ ngoài thay đổi giữa các lần chạy.
+- Machine A runs `compile` or uses `-DskipTests`, while Machine B runs all JUnit tests.
+- Machine A uses a different JDK or dependency/plugin version than Machine B.
+- The test runner in one environment selects only the `unit` tag, dropping `@Tag("architecture")`.
+- A multi-project Maven/Gradle build in one environment omits the project containing `ModuleArchitectureTest`.
+- Spring Modulith builds the application module model from a different **package root** or runtime classpath.
+- `@ApplicationModuleTest`/event/DB integration tests depend on system time, shared data, Docker, or external services that vary between runs.
 
-Bài học này hướng đến **tính tái lập của kết luận kiểm chứng**, không hứa rằng hai môi trường sẽ tạo log, thứ tự test hay thời gian thực thi giống từng byte.
+This lesson targets **reproducibility of the verification conclusion**, without promising that two environments will produce byte-for-byte identical logs, test ordering, or execution times.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa điều kiện để một kết quả `ApplicationModules.verify()` được coi là tái lập.
-2. Chuẩn hóa source revision, JDK, build wrapper, dependency/plugin versions, test discovery, package scope và tập quy tắc kiến trúc.
-3. Tách khác biệt do **structural verification** khỏi lỗi/flakiness của `@ApplicationModuleTest`, event, database và integration tests.
-4. Thiết kế Maven/Gradle và CI job vừa chạy đầy đủ phép kiểm vừa giữ bằng chứng để so sánh local/CI.
-5. Chẩn đoán các trường hợp “local PASS/CI FAIL”, “CI PASS/local FAIL” và “cùng commit nhưng hai kết quả khác nhau”.
-6. Tổ chức phép thử âm tính: cố tình tạo dependency trái quy tắc, xác nhận **cả local lẫn CI đều FAIL**, sau đó sửa và xác nhận cùng PASS.
+1. Define the conditions under which an `ApplicationModules.verify()` outcome is considered reproducible.
+2. Standardize source revision, JDK, build wrapper, dependency/plugin versions, test discovery, package scope, and architectural rule sets.
+3. Separate differences caused by **structural verification** from errors/flakiness in `@ApplicationModuleTest`, event, database, and integration tests.
+4. Design Maven/Gradle and CI jobs that run all required checks while preserving evidence to compare local vs. CI.
+5. Diagnose “local PASS / CI FAIL”, “CI PASS / local FAIL”, and “same commit, two different outcomes” scenarios.
+6. Run a negative experiment: intentionally introduce an illegal dependency, confirm **both local and CI FAIL**, then fix and confirm both PASS.
 
-## 2. Định nghĩa một “hợp đồng tái lập” thực tế
+## 2. Defining a Practical “Reproducibility Contract”
 
-Với structural test, ta muốn:
+For a structural test, we want:
 
-> **Cùng commit, cùng tập class được phân tích, cùng phiên bản công cụ, cùng quy tắc module và cùng test được thực thi → cùng kết luận PASS/FAIL.**
+> **Same commit, same set of analyzed classes, same tool versions, same module rules, and same executed test → same PASS/FAIL conclusion.**
 
-Đây là phát biểu về **kết luận kiến trúc**. Lúc chạy có thể khác nhau về thời gian tải dependency, đường dẫn tuyệt đối, thứ tự in log, cách dòng lỗi hiển thị hoặc tên runner.
+This is a statement about the **architectural conclusion**. Runtime runs can still differ in dependency download times, absolute paths, log output order, error formatting, or runner names.
 
-Một cách biểu diễn để đối chiếu hai lần chạy:
+One way to represent and compare two runs:
 
 ```text
 Verification result
@@ -52,23 +52,23 @@ Verification result
     )
 ```
 
-Với behavioral test, thêm những đầu vào runtime: Spring profile/properties, DB schema, event delivery, system clock, locale/time zone, network, test data, thứ tự và khả năng chạy song song. Kết quả `verify()` tương đối độc lập với hạ tầng runtime; **toàn bộ test suite** thì không.
+For behavioral tests, add runtime inputs: Spring profiles/properties, DB schema, event delivery, system clock, locale/time zone, network, test data, ordering, and parallel execution. The outcome of `verify()` is largely independent of runtime infrastructure; the **full test suite** is not.
 
-| Điều cần đồng nhất | Structural test | Behavioral/integration tests |
+| Aspect to Align | Structural Test | Behavioral/Integration Tests |
 | --- | --- | --- |
-| Source revision và generated classes | Bắt buộc | Bắt buộc |
-| JDK, classpath và dependency versions | Bắt buộc để so sánh có ý nghĩa | Bắt buộc |
-| `ModuleArchitectureTest` thực sự chạy | Bắt buộc | Không áp dụng cho mỗi test riêng, nhưng vẫn cần full suite |
-| Package root, named interfaces và `allowedDependencies` | Bắt buộc | Có thể ảnh hưởng cách bootstrap module |
-| Spring profile và environment variables | Thường không phải đầu vào chính của `verify()`; vẫn cần xem nếu thay classpath/cấu hình phát hiện | Thường quan trọng |
-| Database, event broker và service bên ngoài | Không cần cho kiểm tra cấu trúc tĩnh | Có thể bắt buộc |
-| Clock, time zone, locale, seed và isolation | Thường không cần | Có thể quyết định độ ổn định |
+| Source revision and generated classes | Mandatory | Mandatory |
+| JDK, classpath, and dependency versions | Mandatory for meaningful comparison | Mandatory |
+| `ModuleArchitectureTest` actually executes | Mandatory | Not applicable per individual test, though full suite is still needed |
+| Package root, named interfaces, and `allowedDependencies` | Mandatory | Can affect how modules bootstrap |
+| Spring profiles and environment variables | Usually not a primary input to `verify()`; still check if they alter classpath/detection config | Usually critical |
+| Database, event broker, and external services | Not needed for static structural checks | May be mandatory |
+| Clock, time zone, locale, seed, and isolation | Usually not needed | Can determine stability |
 
-**Mục tiêu đo được:** một vi phạm kiến trúc mẫu trên cùng code phải làm architectural gate FAIL trong các môi trường tương đương. Một phép kiểm không chạy hoặc quét thiếu module **không được** báo như bằng chứng kiến trúc hợp lệ.
+**Measurable goal:** a sample architectural violation on the same code must fail the architectural gate across equivalent environments. An unexecuted check or incomplete module scan **must not** be reported as proof of valid architecture.
 
-## 3. Ví dụ xuyên suốt: package root và bài test cố định
+## 3. Running Example: Fixed Package Root and Test
 
-Giả sử ứng dụng Spring Boot:
+Suppose a Spring Boot application has:
 
 ```text
 src/main/java/com/example/shop/
@@ -85,9 +85,9 @@ src/test/java/com/example/shop/
 └── ModuleArchitectureTest.java
 ```
 
-Theo quy ước phát hiện module mặc định của Spring Modulith, `orders` và `inventory` là hai application module trực tiếp dưới `com.example.shop`. Một kiểu ở package gốc `inventory` thường được công bố như API của module; package con `inventory.internal` không tự động trở thành API có thể dùng từ `orders`. Named interface và các cấu hình module của dự án có thể thay đổi chính sách này.
+Under Spring Modulith's default module detection convention, `orders` and `inventory` are two application modules directly beneath `com.example.shop`. A type in the `inventory` root package is typically published as the module's API; the `inventory.internal` subpackage does not automatically become an API usable by `orders`. Named interfaces and project module configurations can alter this policy.
 
-Thêm bài JUnit Jupiter:
+Add a JUnit Jupiter test:
 
 ```java
 package com.example.shop;
@@ -101,24 +101,24 @@ import org.springframework.modulith.core.ApplicationModules;
 class ModuleArchitectureTest {
 
     @Test
-    @DisplayName("Application modules tuân thủ ranh giới")
+    @DisplayName("Application modules respect boundaries")
     void verifiesModuleBoundaries() {
         ApplicationModules.of(ShopApplication.class).verify();
     }
 }
 ```
 
-Điểm cố định của phép kiểm là `ShopApplication.class`: cùng một class được chọn, nhưng nếu nó được đặt sai package hoặc các class liên quan không có trên classpath cần phân tích, mô hình module thu được có thể không đúng mong đợi. Đừng lấy một lần `verify()` PASS làm bằng chứng nếu chưa xác nhận phạm vi quét.
+The fixed anchor of the check is `ShopApplication.class`: the exact same class is selected, yet if it sits in the wrong package or relevant classes are missing from the analyzed classpath, the resulting module model can deviate from expectations. Never treat a passing `verify()` as proof without confirming scan scope.
 
-### 3.1. Test không cần khởi tạo Spring context
+### 3.1. The Test Does Not Need a Spring Context Startup
 
-Bài JUnit trên gọi trực tiếp `ApplicationModules.of(...).verify()` để kiểm tra cấu trúc tĩnh. Nó không đòi hỏi `@SpringBootTest`, database, event broker hoặc HTTP server. Đây là ưu thế lớn khi muốn reproducible: có ít phụ thuộc môi trường hơn.
+The JUnit test above directly calls `ApplicationModules.of(...).verify()` to check static structure. It does not require `@SpringBootTest`, a database, an event broker, or an HTTP server. This is a major advantage for reproducibility: fewer environmental dependencies.
 
-Ngược lại, một bài `@ApplicationModuleTest` bootstrap Spring test context cho một module để kiểm chứng hành vi; nó có thể chịu ảnh hưởng của bean configuration, properties, profile, DB và các cộng tác viên tại runtime.
+Conversely, an `@ApplicationModuleTest` bootstraps a Spring test context for a module to verify behavior; it can be affected by bean configurations, properties, profiles, DB, and runtime collaborators.
 
-### 3.2. Kiểm tra tối thiểu mô hình không bị rỗng
+### 3.2. Minimal Guard Against an Empty Model
 
-Nếu ứng dụng mẫu phải có ít nhất hai application module, một guard tùy chọn có thể giúp phát hiện trường hợp package root sai:
+If the sample application must contain at least two application modules, an optional guard can catch wrong root-package cases:
 
 ```java
 package com.example.shop;
@@ -148,66 +148,66 @@ class ModuleArchitectureCoverageTest {
 }
 ```
 
-Guard `>= 2` chỉ có giá trị trong **ví dụ có ít nhất hai module**. Nó không chứng minh hai module đúng đã được tìm thấy: dự án thực cần đối chiếu thêm **tên các module kỳ vọng** bằng API tương ứng của phiên bản đang sử dụng hoặc bằng một phép thử vi phạm có chủ đích. Không sửa con số assert chỉ để làm test PASS nếu lý do mô hình thay đổi chưa rõ.
+The `>= 2` guard applies only to **an example with at least two modules**. It does not prove the right two modules were found: real projects should additionally cross-check **expected module names** using the appropriate API for their version or via an intentional violation test. Do not edit the asserted number just to make the test PASS if the reason the model changed is unclear.
 
-## 4. Khóa cùng một source revision, kể cả mã được sinh ra
+## 4. Locking the Same Source Revision, Including Generated Code
 
-### 4.1. Không so “working tree” chưa commit với CI commit
+### 4.1. Do Not Compare an Uncommitted “Working Tree” Against a CI Commit
 
-Một máy có thể có thay đổi Java chưa commit hoặc file sinh ra từ lần build trước. CI thường checkout một commit rõ ràng và chạy trên workspace mới. Vì vậy, trước khi so kết quả:
+One machine may have uncommitted Java edits or generated files left from a prior build. CI typically checks out a specific commit and runs in a clean workspace. Therefore, before comparing results:
 
 ```bash
-# Ghi nhận commit và các thay đổi chưa commit trên máy phát triển.
+# Record commit and uncommitted changes on the developer machine.
 git rev-parse HEAD
 git status --short
 
-# Ghi nhận JDK và build tool đang được sử dụng.
+# Record JDK and build tool currently in use.
 java -version
 ./mvnw -version
-# Hoặc với dự án Gradle:
+# Or for a Gradle project:
 ./gradlew --version
 ```
 
-Các lệnh trên là hướng dẫn cho môi trường thực hành, không phải yêu cầu dùng đồng thời Maven và Gradle trong cùng project.
+These commands are practical environment diagnostics, not a requirement to use both Maven and Gradle in the same project.
 
-Khi local PASS/CI FAIL, hãy xác nhận:
+On local PASS / CI FAIL, confirm:
 
-- CI đang xây đúng commit của pull request hay là merge commit do nền tảng CI tạo ra.
-- Local có import, dependency hoặc generated code chưa commit không.
-- Annotation processors, OpenAPI/protobuf code generators, Lombok hoặc build steps tạo source có cùng input/version không.
-- Các file `package-info.java` khai báo `@ApplicationModule`, `@NamedInterface` có được commit không.
+- Whether CI is building the exact pull request commit or a platform-generated merge commit.
+- Whether local has uncommitted imports, dependencies, or generated code.
+- Whether annotation processors, OpenAPI/protobuf code generators, Lombok, or code-generation build steps share the same inputs/versions.
+- Whether `package-info.java` files declaring `@ApplicationModule` or `@NamedInterface` are committed.
 
-**Không nên** chỉ chạy lại lệnh trên working tree chưa commit rồi so với runner CI khác revision.
+**Avoid** re-running a command on an uncommitted working tree and comparing it against a CI runner on a different revision.
 
-### 4.2. Dọn trạng thái khi cần chẩn đoán
+### 4.2. Cleaning State When Diagnosing
 
-Lần chạy thông thường có thể tận dụng incremental build và cache. Khi nghi ngờ kết quả cũ hoặc generated classes không còn phản ánh source:
+Regular runs can leverage incremental builds and caches. When you suspect stale outputs or generated classes no longer match source:
 
 ```bash
-# Maven: xóa output build rồi chạy lại phép kiểm.
+# Maven: delete build outputs and re-run verification.
 ./mvnw -B clean verify
 
-# Gradle: xây lại các task cần thiết và chạy test.
+# Gradle: rebuild required tasks and run tests.
 ./gradlew clean check
 ```
 
-`clean` giúp kiểm tra ảnh hưởng của output từ lần build trước nhưng **không tự đảm bảo** dependency versions được khóa hoặc mạng bên ngoài không đổi. Không cần ép clean trên mọi pipeline nếu caching đúng và đã có kiểm chứng đầu vào.
+`clean` helps isolate stale outputs from previous builds, yet **does not guarantee** dependency versions are locked or external networks haven't changed. Do not force `clean` on every pipeline if caching works properly and inputs are verified.
 
-## 5. Đồng nhất JDK, build wrapper, plugin và dependencies
+## 5. Aligning JDK, Build Wrapper, Plugins, and Dependencies
 
-### 5.1. JDK là đầu vào có thể làm khác kết quả
+### 5.1. JDK Is an Input That Can Alter Results
 
-Khác phiên bản Java có thể gây khác biệt về bytecode, xử lý annotation, API, reflection và mức độ tương thích của test libraries. Hãy chuẩn hóa một phiên bản JDK được dự án hỗ trợ.
+Different Java versions can produce differences in bytecode, annotation processing, APIs, reflection, and test library compatibility. Standardize on a project-supported JDK version.
 
-Ví dụ nhóm chốt Java 21:
+Example team standardizing on Java 21:
 
 ```text
 Development: Temurin JDK 21
 CI:          Temurin JDK 21
-Compiler:    cấu hình Java release tương ứng
+Compiler:    matching Java release configuration
 ```
 
-Trong Maven, có thể dùng compiler release:
+In Maven, you can set compiler release:
 
 ```xml
 <properties>
@@ -215,7 +215,7 @@ Trong Maven, có thể dùng compiler release:
 </properties>
 ```
 
-Trong Gradle với Java toolchains:
+In Gradle with Java toolchains:
 
 ```groovy
 java {
@@ -225,15 +225,15 @@ java {
 }
 ```
 
-`release` hoặc toolchain giúp chuẩn hóa compile target/JDK sử dụng. Chúng không thay việc kiểm tra Java runtime thật dùng để chạy test; ghi nhận `java -version` và build tool version từ log khi so sánh môi trường.
+`release` or toolchains standardize compile targets/JDK usage. They do not replace checking the actual Java runtime used to execute tests; capture `java -version` and build tool versions from logs when comparing environments.
 
-### 5.2. Ưu tiên Maven Wrapper hoặc Gradle Wrapper
+### 5.2. Prefer Maven Wrapper or Gradle Wrapper
 
-Chạy `./mvnw` hoặc `./gradlew` theo project giúp mọi người và runner dùng phiên bản build tool đã được cấu hình trong repository. Dù vậy, wrapper **không** tự khóa tất cả plugin và dependencies transitively. Cần quản lý cả những đầu vào đó.
+Running project-local `./mvnw` or `./gradlew` ensures every developer and runner uses the build tool version configured in the repository. Even so, wrappers **do not** automatically lock all plugins and transitive dependencies. Manage those inputs as well.
 
-### 5.3. Spring Boot, Spring Modulith và JUnit phải tương thích
+### 5.3. Spring Boot, Spring Modulith, and JUnit Must Be Compatible
 
-Ví dụ Maven với dependency management phù hợp của dự án:
+Maven example with compatible project dependency management:
 
 ```xml
 <dependencies>
@@ -250,7 +250,7 @@ Ví dụ Maven với dependency management phù hợp của dự án:
 </dependencies>
 ```
 
-Ví dụ Gradle Groovy DSL trong dự án đã thiết lập platform/BOM cho các phiên bản:
+Gradle Groovy DSL example in a project with a platform/BOM configured for versions:
 
 ```groovy
 dependencies {
@@ -263,100 +263,100 @@ tasks.named('test', Test) {
 }
 ```
 
-Các ví dụ trên **giả định** project đang có parent/BOM hoặc dependency management cho Spring Boot và Spring Modulith tương thích. Nếu thiếu, phải cấu hình version/BOM thực tế theo dự án; không tự để mỗi máy resolve một bộ phiên bản khác nhau.
+These examples **assume** the project has a compatible parent/BOM or dependency management for Spring Boot and Spring Modulith. If absent, configure explicit project versions/BOM; never let each machine resolve a different version set.
 
-Các nguồn không ổn định thường gặp:
+Common sources of instability:
 
-- Dùng version `SNAPSHOT` hoặc `changing` dependency mà không có chính sách kiểm soát artifact.
-- Maven dùng version ranges, Gradle dùng dynamic version như `1.+` mà không khóa resolution.
-- Maven plugin không được quản lý version nhất quán; Gradle plugins được nâng tự động ngoài review.
-- JUnit Platform/Jupiter TestEngine hoặc Surefire/Gradle test configuration khác nhau.
-- Một môi trường có dependency trong local cache không còn tương ứng với artifact mà CI tải từ repository.
+- Using `SNAPSHOT` or `changing` dependencies without artifact control policies.
+- Maven version ranges or Gradle dynamic versions like `1.+` without locking resolution.
+- Unpinned Maven plugin versions; Gradle plugins upgraded automatically outside review.
+- Different JUnit Platform/Jupiter TestEngine or Surefire/Gradle test configurations.
+- One environment holding an artifact in local cache that no longer matches what CI fetches from repositories.
 
-Trong Gradle, dependency locking có thể là một biện pháp để giữ versions đã resolve, nhưng phải cấu hình trên các configurations thích hợp và commit lock state theo quy trình của dự án. Trong Maven, ưu tiên khóa phiên bản dependencies/plugins qua parent, BOM và khai báo rõ thay vì phụ thuộc vào bản mới nhất tại thời điểm chạy.
+In Gradle, dependency locking can preserve resolved versions, provided it is configured on the right configurations and lockfiles are committed per team process. In Maven, prefer pinning dependency/plugin versions via parent, BOM, and explicit declarations rather than relying on the latest version at runtime.
 
-### 5.4. Caches không phải nơi định nghĩa phiên bản
+### 5.4. Caches Are Not Where Versions Are Defined
 
-Maven `~/.m2` và Gradle cache giúp tăng tốc. Cache không nên là đầu vào làm thay đổi kết luận. Nếu hai môi trường dùng dependency versions khác nhau, cách đúng là sửa metadata/dependency resolution, **không** chỉ xóa cache rồi coi là đã giải quyết.
+Maven `~/.m2` and Gradle caches speed up builds. Caches must never be an input that alters conclusions. If two environments resolve different dependency versions, the real fix is correcting metadata/dependency resolution, **not** merely wiping the cache and calling it solved.
 
-Khi nghi cache tạo kết quả sai, ghi nhận resolved dependency versions và chạy lại có chọn lọc:
+When you suspect caching caused wrong results, record resolved dependency versions and re-run selectively:
 
 ```bash
-# Maven: kiểm tra effective versions/dependencies bằng các goal phù hợp dự án.
+# Maven: inspect effective versions/dependencies using project-appropriate goals.
 ./mvnw dependency:tree
 
-# Gradle: xem dependency graph của test runtime.
+# Gradle: view dependency graph for test runtime.
 ./gradlew dependencies --configuration testRuntimeClasspath
 
-# Gradle: buộc thực thi lại các task khi chẩn đoán output cũ.
+# Gradle: force re-execution of tasks when diagnosing stale output.
 ./gradlew test --rerun-tasks
 ```
 
-Các lệnh này chỉ dành cho project tương ứng; không cần áp dụng cả hai build tools đồng thời.
+These commands apply to their respective project tool; there is no need to use both build tools simultaneously.
 
-## 6. Bảo đảm JUnit luôn chạy cùng architectural test
+## 6. Ensuring JUnit Always Runs the Same Architectural Test
 
-Ngay cả cùng code và dependencies, hai môi trường có thể chạy **hai tập test khác nhau**:
+Even with identical code and dependencies, two environments can execute **two different test sets**:
 
-| Sai lệch | Local | CI | Tác động |
+| Discrepancy | Local | CI | Impact |
 | --- | --- | --- | --- |
-| Test bị bỏ qua | `-DskipTests` | Không skip | Local xanh nhưng không có structural verification |
-| Chọn test bằng tag | Chạy mọi tag | Chỉ `unit` | `@Tag("architecture")` bị bỏ sót trong CI |
-| Task selection | `./gradlew test` | `./gradlew :shared:test` | CI không chạy project chứa architectural test |
-| JUnit Platform | IDE có Jupiter engine | Runner thiếu engine/không bật `useJUnitPlatform()` | CI có thể không khám phá được test |
-| Tên lớp | `ModuleArchitectureTest` | Filter khớp `*IT` | Test kiến trúc bị loại khỏi tập chạy |
-| Điều kiện chạy | Không có `@Disabled` | Profile/condition loại test | Test có thể bị skipped |
+| Tests skipped | `-DskipTests` | Not skipped | Local green yet no structural verification ran |
+| Tag-based selection | Runs all tags | Only `unit` | `@Tag("architecture")` omitted in CI |
+| Task selection | `./gradlew test` | `./gradlew :shared:test` | CI misses the project containing the architectural test |
+| JUnit Platform | IDE has Jupiter engine | Runner lacks engine/omits `useJUnitPlatform()` | CI may fail to discover tests |
+| Class name | `ModuleArchitectureTest` | Filter matches `*IT` | Architectural test excluded from execution set |
+| Execution conditions | No `@Disabled` | Profile/condition excludes test | Test may be skipped |
 
-Với Maven, kiểm chứng đúng class:
+With Maven, verify the exact class:
 
 ```bash
 ./mvnw -Dtest=ModuleArchitectureTest test
 ./mvnw -B verify
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew check
 ```
 
-Từ kết quả, phải xác nhận trong report:
+From the results, verify in reports:
 
-1. Lớp `ModuleArchitectureTest` được tìm thấy.
-2. Phương thức `verifiesModuleBoundaries()` thực sự thực thi.
-3. Số test bị skip của lớp này bằng 0.
-4. Khi `verify()` báo vi phạm, build trả exit code khác 0.
-5. Sau phép kiểm cấu trúc, full suite vẫn chạy các tests nghiệp vụ cần thiết.
+1. `ModuleArchitectureTest` was discovered.
+2. `verifiesModuleBoundaries()` actually executed.
+3. Skipped count for this class is 0.
+4. When `verify()` reports a violation, the build returns a non-zero exit code.
+5. After the structural check, the full suite still runs required business tests.
 
-Với Maven Surefire, báo cáo thường ở `target/surefire-reports/`. Với Gradle, thường là `build/test-results/test/` và `build/reports/tests/test/`. Dự án multi-module hoặc custom test task có đường dẫn theo từng project/task.
+With Maven Surefire, reports are typically in `target/surefire-reports/`. With Gradle, typically `build/test-results/test/` and `build/reports/tests/test/`. Multi-module projects or custom test tasks have paths per project/task.
 
-### 6.1. Không để build xanh khi 0 test
+### 6.1. Do Not Allow a Green Build with 0 Tests
 
-Một số dự án/build tasks cho phép báo thành công khi không có test nào phù hợp. Với project **bắt buộc có test**, Maven Surefire có `failIfNoTests` và Gradle test filters có chế độ fail khi không tìm thấy test theo bộ lọc.
+Some project/build tasks allow reporting success when zero tests match. For projects **required to have tests**, Maven Surefire offers `failIfNoTests` and Gradle test filters offer modes to fail when no tests match the filter.
 
-Tuy nhiên, `failIfNoTests=true` trên Maven reactor có submodule không chứa test hợp lệ có thể tạo failure giả, còn chỉ kiểm tổng số test lớn hơn 0 không chứng minh **architectural test cụ thể** đã chạy. Giải pháp bền hơn là một bước CI chọn đích danh `ModuleArchitectureTest` trong project sở hữu test và kiểm tra báo cáo của nó.
+However, `failIfNoTests=true` across a Maven reactor with a submodule legitimately lacking tests can trigger false failures, and merely checking total tests > 0 does not prove the **specific architectural test** ran. A more durable approach is a CI step explicitly selecting `ModuleArchitectureTest` in its owning project and checking its report.
 
-### 6.2. Đừng che sai khác bằng skip hoặc ignore failure
+### 6.2. Do Not Mask Differences with Skips or Ignored Failures
 
-Không dùng các cấu hình sau trong required gate: Maven `-DskipTests`, `-Dmaven.test.skip=true`, Surefire `testFailureIgnore`, Gradle `-x test` hoặc `ignoreFailures = true`, GitHub Actions `continue-on-error: true` hoặc shell dùng `|| true`. Chúng có thể biến một test FAIL thành trạng thái xanh giả.
+Never use these in a required gate: Maven `-DskipTests`, `-Dmaven.test.skip=true`, Surefire `testFailureIgnore`, Gradle `-x test` or `ignoreFailures = true`, GitHub Actions `continue-on-error: true`, or shell `|| true`. They can turn a failing test into a false green.
 
-## 7. ApplicationModules phải nhìn đúng cùng tập module
+## 7. ApplicationModules Must See the Exact Same Module Set
 
-Thứ JUnit chạy được là **một bài test**; thứ Spring Modulith kiểm là **một mô hình module được tạo từ các class**. Nếu mô hình sai, việc chạy cùng bài test cũng có thể cho kết luận không đúng với kỳ vọng.
+What JUnit runs is **a test**; what Spring Modulith checks is **a module model constructed from classes**. If the model is wrong, running the same test can yield unexpected conclusions.
 
-### 7.1. Những yếu tố cần đồng nhất
+### 7.1. Factors to Align
 
-| Yếu tố | Ví dụ sai lệch | Cách khắc phục |
+| Factor | Discrepancy Example | Remediation |
 | --- | --- | --- |
-| Package root | Local dùng `ShopApplication` tại `com.example.shop`; cấu hình khác chọn lớp ở `com.example.shop.orders` | Sử dụng cùng điểm bắt đầu và kiểm tra tập module |
-| Build subprojects | CI chỉ build `shop-common`, còn architectural test ở `shop-app` | Chọn đúng project hoặc reactor |
-| Runtime classpath | Một số dependency/module không hiện diện ở môi trường kiểm chứng | Kiểm tra dependency graph và cách test được thực thi |
-| Package metadata | File `package-info.java` có `@ApplicationModule` hoặc `@NamedInterface` không được đưa vào build | Commit đầy đủ metadata; kiểm tra source sets |
-| Test/demo source set | `demo` nằm ở `src/main/java` tại một môi trường/branch | Tách demo test-only hoặc xem là production module có chính sách rõ |
-| Dependency policy | `allowedDependencies` thay đổi do commit hoặc generated config | Review chính sách, không tự thêm ngoại lệ |
+| Package root | Local uses `ShopApplication` in `com.example.shop`; another config picks a class in `com.example.shop.orders` | Use the same starting point and inspect the module set |
+| Build subprojects | CI builds only `shop-common`, while architectural test sits in `shop-app` | Select the right project or reactor |
+| Runtime classpath | Some dependencies/modules missing in the verification environment | Inspect dependency graph and how tests execute |
+| Package metadata | `package-info.java` with `@ApplicationModule` or `@NamedInterface` excluded from build | Commit all metadata; check source sets |
+| Test/demo source set | `demo` sits in `src/main/java` in one environment/branch | Move test-only demos out or govern as a production module |
+| Dependency policy | `allowedDependencies` altered by a commit or generated config | Review policy; do not add ad-hoc exceptions |
 
-Ví dụ metadata giới hạn module `orders`:
+Example metadata restricting the `orders` module:
 
 ```java
 @ApplicationModule(allowedDependencies = "inventory")
@@ -365,28 +365,28 @@ package com.example.shop.orders;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Điều này chỉ giới hạn module đích được phép phụ thuộc. Nó **không** cho phép `orders` dùng tùy tiện `inventory.internal`. Package API và named interfaces của module đích vẫn quyết định kiểu nào được công bố.
+This only restricts which target modules may be depended upon. It **does not** permit `orders` to freely use `inventory.internal`. Target module API packages and named interfaces still govern which types are exposed.
 
-### 7.2. Code ngoài package nhưng trên classpath không mặc nhiên được kiểm
+### 7.2. Code Outside the Package Yet on the Classpath Is Not Checked by Default
 
-Một Maven/Gradle subproject khác không tự trở thành Spring Modulith application module chỉ vì nằm cùng repository. Ngược lại, một package con trực tiếp của application root trong production source có thể được phát hiện như module ngay cả khi được đặt tên `demo`. Cần xem cấu trúc **package và classpath** thực tế chứ không dựa vào tên thư mục build.
+Another Maven/Gradle subproject does not automatically become a Spring Modulith application module simply by sharing a repository. Conversely, a direct subpackage under the application root in production source can be detected as a module even if named `demo`. Inspect real **package and classpath** structure rather than relying on build folder names.
 
-Nếu test kiến trúc PASS ở CI nhưng local FAIL, hãy đối chiếu:
+If the architectural test PASSES in CI yet FAILS locally, compare:
 
-- `ShopApplication.class` dùng trong test có cùng package và source revision không?
-- Tập module được `ApplicationModules` tìm thấy có giống nhau không?
-- Kiểu đích có được công bố qua named interface không?
-- Dependency vào package nội bộ có thực sự tồn tại trong classpath được quét?
+- Do `ShopApplication.class` package and source revision match?
+- Does the set of modules discovered by `ApplicationModules` match?
+- Is the target type exposed via a named interface?
+- Does the internal package dependency actually exist on the scanned classpath?
 
-**Phép thử hữu ích:** thêm một import cố ý từ `orders` sang kiểu `public` trong `inventory.internal` trên nhánh thử. Nếu một môi trường vẫn PASS, phải xem lại discovery, policy và classpath.
+**Useful test:** add an intentional import from `orders` to a `public` type in `inventory.internal` on a test branch. If one environment still PASSES, re-examine discovery, policy, and classpath.
 
-## 8. Đừng đánh đồng structural reproducibility với behavioral test flakiness
+## 8. Do Not Conflate Structural Reproducibility with Behavioral Test Flakiness
 
-`ApplicationModules.verify()` không chạy luồng đặt hàng hay transaction. Vì thế, khi structural test PASS ổn định nhưng full suite thỉnh thoảng FAIL, điều tra bài test runtime đang lỗi thay vì quy mọi thứ cho Spring Modulith.
+`ApplicationModules.verify()` does not execute ordering flows or transactions. Therefore, when the structural test PASSES reliably yet the full suite occasionally FAILS, investigate the failing runtime test instead of blaming Spring Modulith.
 
-### 8.1. `@ApplicationModuleTest`: cấu hình Spring context phải xác định
+### 8.1. `@ApplicationModuleTest`: Spring Context Configuration Must Be Deterministic
 
-Một bài module test có thể chỉ bootstrap module:
+A module test may solely bootstrap the module:
 
 ```java
 package com.example.shop.orders;
@@ -399,39 +399,39 @@ class OrderModuleBootstrapTest {
 
     @Test
     void startsOrderModuleContext() {
-        // Ví dụ tối thiểu: test sẽ thất bại nếu context không khởi tạo được.
+        // Minimal example: the test will fail if the context fails to start.
     }
 }
 ```
 
-Trong bài test nghiệp vụ thực tế, cần thêm assertion về output, state hoặc event. Để kết quả giữa local và CI ổn định, kiểm soát:
+In real business tests, add assertions on output, state, or events. For consistent local and CI results, control:
 
-- Spring profiles/properties được dùng trong test; không để một biến môi trường cá nhân âm thầm thay endpoint/DB.
-- Bean stub/mock chỉ dùng cho test, được import rõ ràng; không phụ thuộc vào bean “tình cờ” có trên classpath local.
-- Phạm vi module test và chế độ bootstrap phù hợp use case.
-- Các resources và generated configuration tồn tại trong source repo/test resources.
+- Spring profiles/properties used in tests; never let a personal environment variable silently alter endpoints/DB.
+- Test-only stub/mock beans imported explicitly; do not rely on a bean “accidentally” present on the local classpath.
+- Module test scope and bootstrap mode matching the use case.
+- Resources and generated configs tracked in source repo/test resources.
 
-Một lỗi `Failed to load ApplicationContext` là lỗi bootstrap/runtime, **chưa tự chứng minh** có vi phạm quy tắc tĩnh do `verify()` phát hiện.
+A `Failed to load ApplicationContext` error is a bootstrap/runtime failure; it **does not automatically prove** a static rule violation detected by `verify()`.
 
-### 8.2. Event test: bỏ chờ cố định và phụ thuộc thứ tự
+### 8.2. Event Tests: Eliminate Fixed Sleeps and Order Dependencies
 
-Event listener có thể chạy bất đồng bộ hoặc sau transaction. Test viết kiểu “publish rồi ngủ 100 ms” thường PASS trên máy nhanh nhưng FAIL trên CI tải cao.
+Event listeners can run asynchronously or after transactions. Tests written like “publish then sleep 100 ms” often PASS on a fast laptop yet FAIL on heavily loaded CI.
 
-Nguyên tắc để tái lập:
+Principles for reproducibility:
 
-1. Đặt một điều kiện quan sát được làm đích: event payload đúng, số bản ghi được ghi hoặc trạng thái cuối.
-2. Dùng khả năng chờ sự kiện/điều kiện với thời hạn rõ, thay vì `Thread.sleep(...)` cố định.
-3. Tách dữ liệu của từng test bằng ID riêng; đừng dựa vào event do test khác phát.
-4. Xác định transaction boundary và thời điểm listener phải chạy; không suy từ thứ tự log.
-5. Nếu kiểm tra giao nhận qua broker, cấu hình broker/test infrastructure và chiến lược retry/idempotency rõ ràng.
+1. Target an observable condition: accurate event payload, persisted records, or final state.
+2. Use condition/event awaiting utilities with explicit timeouts instead of fixed `Thread.sleep(...)`.
+3. Isolate each test's data with unique IDs; never rely on events published by another test.
+4. Clarify transaction boundaries and when listeners must run; do not infer from log order.
+5. When testing delivery through a broker, configure broker/test infrastructure and retry/idempotency strategies explicitly.
 
-Chỉ tăng timeout để làm test xanh là biện pháp tình thế; phải hiểu điều kiện hoàn thành và giới hạn thực tế. Timeout hợp lý là một phần của hợp đồng test, không phải cách che việc listener không thực thi đúng.
+Simply increasing timeouts to turn a test green is a stopgap; understand the completion condition and realistic bounds. Reasonable timeouts are part of the test contract, not a way to mask a listener failing to execute properly.
 
-### 8.3. Clock, time zone và locale
+### 8.3. Clock, Time Zone, and Locale
 
-Test về hạn thanh toán, mã đơn hàng theo ngày hoặc sự kiện có timestamp thường không tái lập nếu gọi `Instant.now()`/`LocalDate.now()` trực tiếp rồi so với một hằng số.
+Tests for payment deadlines, date-based order codes, or timestamped events are often non-reproducible if they call `Instant.now()`/`LocalDate.now()` directly and compare against constants.
 
-Thiết kế tốt hơn là đưa `Clock` vào nghiệp vụ, trong test dùng fixed clock:
+A better design injects `Clock` into business code and uses a fixed clock in tests:
 
 ```java
 package com.example.shop.orders;
@@ -475,26 +475,26 @@ class ReceiptTimeServiceTest {
 }
 ```
 
-Cấu hình CI theo `TZ=UTC` hữu ích khi dự án có phép thử phụ thuộc zone, nhưng **không thay thế** việc inject clock và dùng time zone rõ ràng trong code. Với format số/chuỗi theo locale, truyền `Locale`/`ZoneId` cụ thể khi chúng là một phần hợp đồng nghiệp vụ.
+Setting `TZ=UTC` in CI helps when the project has zone-sensitive checks, yet **does not replace** injecting clocks and using explicit time zones in code. For locale-sensitive number/string formatting, pass explicit `Locale`/`ZoneId` whenever they form part of the business contract.
 
-### 8.4. Database và integration tests
+### 8.4. Database and Integration Tests
 
-Một bài test persistence có thể FAIL trên CI khi schema không giống local hoặc test trước để lại dữ liệu. Để tái lập:
+A persistence test can FAIL in CI when the schema differs from local or an earlier test leaves dirty data. For reproducibility:
 
-- Chọn một database test xác định, có version rõ; nếu nghiệp vụ dựa vào behavior của PostgreSQL thì tránh suy rằng H2 luôn tương đương.
-- Chạy migration/schema initialization lặp lại được, dùng các test resources đã commit.
-- Thiết lập trạng thái dữ liệu rõ ràng trước mỗi test; dùng rollback hoặc cleanup phù hợp và kiểm tra tác động của transaction.
-- Tránh cùng một bảng/record bị hai test song song sửa mà không có isolation.
-- Nếu dùng Testcontainers, CI cần Docker/runtime tương ứng; pin image version/tag được review, không phụ thuộc `latest`.
-- Khi phụ thuộc hệ thống ngoài, ưu tiên test double hoặc container kiểm soát được cho test cấp module; tách end-to-end tests thật nếu hợp đồng yêu cầu.
+- Choose a deterministic test database with a clear version; if business logic relies on PostgreSQL behavior, avoid assuming H2 behaves identically.
+- Run repeatable migrations/schema initialization using committed test resources.
+- Establish clear data state before each test; use appropriate rollback or cleanup and verify transaction behavior.
+- Avoid two parallel tests mutating the same table/record without isolation.
+- When using Testcontainers, CI needs matching Docker/runtime support; pin reviewed image versions/tags instead of relying on `latest`.
+- For external systems, prefer controlled test doubles or containers for module-level tests; separate real end-to-end tests when contracts require them.
 
-Không vì database chưa khởi động ở CI mà suppress architectural test. Lỗi hạ tầng DB là một nhóm lỗi khác, cần có báo cáo và sửa riêng.
+Never suppress the architectural test just because a CI database failed to start. DB infrastructure failures are a distinct error class needing separate reporting and remediation.
 
-## 9. Chọn chiến lược chạy tuần tự, song song và cache có chủ đích
+## 9. Choosing Sequential, Parallel, and Caching Strategies Deliberately
 
-### 9.1. Hai tầng kiểm tra nên độc lập về ý nghĩa
+### 9.1. Two Verification Layers Should Remain Semantically Independent
 
-Một quy trình chất lượng hợp lý:
+A sound quality pipeline:
 
 ```mermaid
 flowchart TD
@@ -504,33 +504,33 @@ flowchart TD
     A -->|"PASS"| U["Unit tests"]
     U --> M["@ApplicationModuleTest"]
     M --> I["Event + DB + integration tests"]
-    I --> G["Required checks PASS khi tất cả gate đạt"]
+    I --> G["Required checks PASS when all gates succeed"]
     U -->|"FAIL"| F
     M -->|"FAIL"| F
     I -->|"FAIL"| F
 ```
 
-Thứ tự này là chiến lược fail-fast; không phải yêu cầu bắt JUnit test methods chạy theo `@Order`. Trong CI có thể chọn các job chạy song song để giảm thời gian tổng, miễn **mọi required gate** đều phải đạt. Nếu tách job, chúng cần sử dụng cùng commit và những versions/cấu hình tương thích.
+This order is a fail-fast strategy; it does not require forcing JUnit test methods to run via `@Order`. In CI, you can run jobs in parallel to reduce total time, provided **every mandatory gate** must pass. If splitting jobs, ensure they use the exact same commit and compatible versions/configs.
 
-### 9.2. Cache và parallel execution
+### 9.2. Caching and Parallel Execution
 
-Với structural test, cache đúng có thể rút thời gian build mà không thay đổi kết quả. Với event/database tests, chạy song song trên cùng dữ liệu hoặc chung broker dễ gây flakiness. Quyết định về parallelism cần đi kèm isolation:
+For structural tests, proper caching speeds up builds without altering results. For event/database tests, running in parallel against shared data or a shared broker easily causes flakiness. Parallelism choices must go hand in hand with isolation:
 
-| Test | Có thể tối ưu thế nào? | Điều kiện an toàn |
+| Test | How Can It Be Optimized? | Safety Condition |
 | --- | --- | --- |
-| Structural JUnit | Chạy sớm, không cần context | Cùng resolved classpath, module declarations và rules |
-| Unit test thuần | Có thể chạy song song | Không dùng shared mutable state |
-| `@ApplicationModuleTest` | Tận dụng context caching khi hợp lý | Context config và mocks không rò trạng thái |
-| Event test | Chạy song song có kiểm soát | Event IDs, listeners và trạng thái tách biệt |
-| DB integration test | Container/schema riêng hoặc cleanup chắc chắn | Không có race trên bảng/bản ghi dùng chung |
+| Structural JUnit | Run early, no context needed | Identical resolved classpath, module declarations, and rules |
+| Pure unit tests | Can run in parallel | No shared mutable state |
+| `@ApplicationModuleTest` | Leverage context caching when appropriate | Context config and mocks do not leak state |
+| Event tests | Controlled parallel execution | Isolated event IDs, listeners, and state |
+| DB integration tests | Dedicated container/schema or reliable cleanup | No races on shared tables/records |
 
-Khi điều tra flakiness, chạy lặp lại cùng test với inputs cố định, xem thứ tự/sự chia sẻ tài nguyên và giảm parallelism có mục đích để khoanh vùng. Không bỏ hẳn integration test chỉ vì nó không ổn định; sửa nguyên nhân hoặc cách test.
+When investigating flakiness, re-run the same test with fixed inputs, inspect ordering/resource sharing, and reduce parallelism purposefully to isolate the cause. Never drop an integration test merely because it is flaky; fix the underlying cause or test design.
 
-## 10. CI mẫu để đối chiếu local và runner
+## 10. Sample CI Configurations to Compare Local and Runner
 
-### 10.1. GitHub Actions với Maven Wrapper
+### 10.1. GitHub Actions with Maven Wrapper
 
-Ví dụ workflow cho repository **dùng Maven** và Java 21. Thay JDK/nhánh theo dự án thật.
+Example workflow for a repository **using Maven** and Java 21. Adjust JDK/branches to your actual project.
 
 ```yaml
 name: Reproducible Modulith verification
@@ -576,18 +576,18 @@ jobs:
           if-no-files-found: warn
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- Checkout lấy source revision mà job kiểm tra; log ghi revision thực tế để đối chiếu với local.
-- `setup-java` thống nhất JDK; `cache: maven` tăng tốc chứ không phải nguồn xác định version.
-- Bước gọi đích danh `ModuleArchitectureTest` giúp nhận biết test thiếu/discovery sai trong dự án mà Surefire được cấu hình phù hợp.
-- `mvn verify` chạy lại architectural test cùng các tests trong lifecycle; chấp nhận lặp để dễ kiểm chứng.
-- Với Maven multi-module reactor, cần chọn đúng project khi dùng `-Dtest=...`; plugin ở submodule không có test được chỉ định có thể báo lỗi.
-- Integration tests kiểu `*IT` **chỉ chạy** nếu Failsafe hoặc quy trình tương ứng đã được cấu hình, không phải tự động từ tên phase `verify`.
+- Checkout pulls the exact source revision verified by the job; logs record the actual revision to compare with local.
+- `setup-java` standardizes the JDK; `cache: maven` accelerates builds without acting as version resolution source of truth.
+- Explicitly invoking `ModuleArchitectureTest` catches missing-test/discovery issues in projects where Surefire is appropriately configured.
+- `mvn verify` re-runs the architectural test alongside lifecycle tests; repetition is acceptable for easy verification.
+- In a Maven multi-module reactor, select the right project when using `-Dtest=...`; plugins in submodules lacking the specified test may error.
+- Integration tests like `*IT` **only run** if Failsafe or an equivalent mechanism is configured, not automatically from the phase name `verify`.
 
-### 10.2. GitHub Actions với Gradle Wrapper
+### 10.2. GitHub Actions with Gradle Wrapper
 
-Với repository **dùng Gradle**, lựa chọn tương đương:
+For a repository **using Gradle**, the equivalent option:
 
 ```yaml
 name: Reproducible Modulith verification
@@ -633,48 +633,48 @@ jobs:
           if-no-files-found: warn
 ```
 
-Yêu cầu `tasks.named('test', Test) { useJUnitPlatform() }` hoặc cấu hình tương đương trong dự án. Nếu có task `architectureTest` hoặc `integrationTest` riêng, phải nối chúng vào `check` hoặc gọi như những bước CI bắt buộc. Với Gradle multi-project, chọn đúng task path (ví dụ `:shop-app:test`).
+Requires `tasks.named('test', Test) { useJUnitPlatform() }` or equivalent configuration in the project. If there is a separate `architectureTest` or `integrationTest` task, wire them into `check` or invoke them as mandatory CI steps. With Gradle multi-project builds, select the exact task path (e.g., `:shop-app:test`).
 
-**Hai workflow là hai lựa chọn**, không bắt buộc duy trì song song nếu project chỉ có một build tool. Trong production cần cân nhắc pin các GitHub Actions theo commit SHA được review theo chính sách supply chain của tổ chức.
+**These two workflows are alternatives**, not required side by side if the project uses a single build tool. In production, consider pinning GitHub Actions to reviewed commit SHAs per your organization's supply-chain policy.
 
-### 10.3. Đừng quên quy tắc merge
+### 10.3. Do Not Forget Merge Rules
 
-Workflow chạy và có báo cáo không tự động chặn merge. Cần cấu hình branch protection/ruleset yêu cầu job chứa architectural test và các behavioral checks trọng yếu thành công. Bất kỳ bước nào báo FAIL phải truyền exit code tới job; bước upload report `if: always()` chỉ để lưu bằng chứng.
+A running workflow with archived reports does not automatically block merging. Configure branch protection/rulesets requiring the job containing the architectural test and key behavioral checks to succeed. Any failing step must propagate its exit code to the job; the `if: always()` report upload step serves strictly to preserve evidence.
 
-## 11. Khi local và CI cho kết quả khác: ma trận chẩn đoán
+## 11. When Local and CI Produce Different Results: Diagnostic Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra đầu tiên |
+| Symptom | Possible Cause | First Check Step |
 | --- | --- | --- |
-| Local PASS, CI architectural test FAIL | Local chạy thiếu test, khác JDK/dependencies/classpath hoặc local code khác commit | So `git rev-parse HEAD`, command, report và dependency versions |
-| CI PASS, local architectural test FAIL | CI chạy nhầm project, filter loại architecture, skip test hoặc quét thiếu module | Tìm `ModuleArchitectureTest` trong CI report và thử dependency sai |
-| Cả hai PASS nhưng dependency sai không bị bắt | Test thực thi sai phạm vi, policy đang cho phép, hoặc phụ thuộc không nằm trong phân tích tĩnh | Kiểm tra package root, named interface, `allowedDependencies` và kiểu dependency |
-| Chỉ Gradle báo `NO-SOURCE` hoặc `SKIPPED` | Sai source set/task selection, test disabled hoặc không có input | Kiểm tra `:project:test` và test discovery |
-| Maven `Tests run: 0` ở một submodule | Không có test trong module hoặc filter không đúng | Chọn project sở hữu `ModuleArchitectureTest`; không suy từ reactor total |
-| Local unit tests PASS, CI `@ApplicationModuleTest` FAIL | Khác Spring profile/properties hoặc missing test bean | So bootstrap config, environment và bean dependencies |
-| Event test không ổn định trên CI | Async timing, transaction, shared event IDs | Bỏ fixed sleep; chờ condition/event có giới hạn |
-| DB test PASS ở H2 local nhưng FAIL PostgreSQL CI | DB semantics/schema/constraint khác | Dùng môi trường DB tương thích và migration nhất quán |
-| DB test chỉ FAIL khi chạy cả suite | Shared data, test order hoặc parallel execution | Cô lập fixtures/schema, cleanup và transaction |
-| Kết quả khác sau dependency update không được review | Dynamic/changing version, plugin khác | Xem lockfiles, BOM, dependency graph |
-| Gradle test `FROM-CACHE` nhưng nghi dữ liệu cũ | Cache/tập inputs chưa tương ứng hoặc đọc nhầm report | Chẩn đoán với `--rerun-tasks`, kiểm tra cache keys/inputs |
-| CI build xanh dù log test ghi FAIL | `ignoreFailures`/`continue-on-error`/shell nuốt exit code | Loại bỏ bypass, kiểm tra required status check |
+| Local PASS, CI architectural test FAIL | Local ran incomplete tests, different JDK/dependencies/classpath, or local code differs from commit | Compare `git rev-parse HEAD`, commands, reports, and dependency versions |
+| CI PASS, local architectural test FAIL | CI ran wrong project, filtered out architecture, skipped tests, or scanned incomplete modules | Look for `ModuleArchitectureTest` in CI reports and test an invalid dependency |
+| Both PASS yet invalid dependency goes uncaught | Test ran on wrong scope, policy currently permits it, or dependency falls outside static analysis | Check package root, named interfaces, `allowedDependencies`, and dependency type |
+| Only Gradle reports `NO-SOURCE` or `SKIPPED` | Wrong source set/task selection, test disabled, or no inputs | Check `:project:test` and test discovery |
+| Maven `Tests run: 0` in a submodule | No tests in that module or wrong filter | Target the project owning `ModuleArchitectureTest`; do not infer from reactor totals |
+| Local unit tests PASS, CI `@ApplicationModuleTest` FAIL | Different Spring profile/properties or missing test bean | Compare bootstrap config, environment, and bean dependencies |
+| Event test unstable in CI | Async timing, transactions, shared event IDs | Remove fixed sleeps; wait on bounded conditions/events |
+| DB test PASSES on local H2 yet FAILS on CI PostgreSQL | Different DB semantics/schema/constraints | Use compatible DB environment and consistent migrations |
+| DB test FAILS only when running full suite | Shared data, test order, or parallel execution | Isolate fixtures/schema, cleanup, and transactions |
+| Results differ after unreviewed dependency update | Dynamic/changing versions, different plugins | Check lockfiles, BOM, dependency graph |
+| Gradle test `FROM-CACHE` yet suspect stale data | Cache/inputs misaligned or wrong report inspected | Diagnose with `--rerun-tasks`; check cache keys/inputs |
+| CI build green despite test log recording FAIL | `ignoreFailures`/`continue-on-error`/shell swallowed exit code | Remove bypasses; check required status checks |
 
-**Quy trình xử lý nhanh:** đầu tiên đối chiếu commit, command, JDK và dependency graph; sau đó xác nhận test discovery, module discovery; cuối cùng mới đánh giá khác biệt runtime/fixtures. Đổi timeout hoặc xóa cache trước khi biết lỗi thuộc tầng nào thường chỉ làm mất tín hiệu.
+**Fast triage workflow:** first compare commit, command, JDK, and dependency graph; next confirm test discovery and module discovery; finally evaluate runtime/fixture differences. Tweaking timeouts or wiping caches before knowing which layer failed usually only hides the signal.
 
-## 12. Bài thực hành: cùng một vi phạm, cùng một kết luận
+## 12. Hands-On Exercise: Same Violation, Same Conclusion
 
-**Bối cảnh:** Dự án có `ShopApplication`, `orders`, `inventory` và `ModuleArchitectureTest` như ví dụ. Chọn **Maven hoặc Gradle** theo project có sẵn.
+**Context:** Project has `ShopApplication`, `orders`, `inventory`, and `ModuleArchitectureTest` as in the examples. Choose **Maven or Gradle** matching your project.
 
-### A. Chụp baseline có thể đối chiếu
+### A. Capture a Comparable Baseline
 
-1. Ghi commit/revision, JDK, Maven/Gradle wrapper version, resolved dependency versions và CI command.
-2. Kiểm tra package root, `@ApplicationModule`/`@NamedInterface`/`allowedDependencies` liên quan.
-3. Chạy riêng `ModuleArchitectureTest` trên local; xác nhận JUnit report có test đã thực thi, không bị skip.
-4. Chạy full suite; ghi rõ những nhóm `@ApplicationModuleTest`, event/DB/integration đã thực sự chạy.
-5. Đưa cùng commit vào CI, đối chiếu test reports và các versions đầu vào.
+1. Record commit/revision, JDK, Maven/Gradle wrapper version, resolved dependency versions, and CI command.
+2. Check package root and relevant `@ApplicationModule`/`@NamedInterface`/`allowedDependencies`.
+3. Run `ModuleArchitectureTest` alone locally; confirm the JUnit report shows executed tests with zero skips.
+4. Run the full suite; record which `@ApplicationModuleTest`, event/DB/integration groups actually ran.
+5. Push the same commit to CI and compare test reports and input versions.
 
-### B. Thử nghiệm âm tính của structural gate
+### B. Negative Test of the Structural Gate
 
-Tạo một kiểu `public` thuộc `inventory.internal`:
+Create a `public` type in `inventory.internal`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -689,7 +689,7 @@ public final class DebugStockCounter {
 }
 ```
 
-Cho một class ở `orders` tham chiếu trực tiếp:
+Have a class in `orders` reference it directly:
 
 ```java
 package com.example.shop.orders;
@@ -704,53 +704,53 @@ class OrderProbe {
 }
 ```
 
-Theo quy tắc Java thông thường, đoạn code hợp lệ; nếu module `inventory.internal` không được công bố và cả hai module đều được quét, `ApplicationModules.verify()` phải báo vi phạm.
+Under standard Java rules, the code is valid; if `inventory.internal` is not exposed and both modules are scanned, `ApplicationModules.verify()` must report a violation.
 
-Thực hiện:
+Execute:
 
-1. Chạy compile riêng: `./mvnw compile` hoặc `./gradlew compileJava` — dự kiến PASS.
-2. Chạy `ModuleArchitectureTest` — dự kiến FAIL; lưu thông báo module nguồn/đích và test report.
-3. Đẩy branch thử nghiệm, xác nhận CI **cũng FAIL** với cùng loại vi phạm.
-4. Nếu kết quả khác, so lại commit, classpath, test discovery, module root, policy và lệnh build.
-5. **Không merge mã vi phạm**; chỉ sử dụng làm phép thử chứng minh gate.
+1. Run compilation alone: `./mvnw compile` or `./gradlew compileJava` — expected PASS.
+2. Run `ModuleArchitectureTest` — expected FAIL; save source/target module messages and test report.
+3. Push the test branch and confirm CI **also FAILS** with the same violation category.
+4. If results differ, compare commit, classpath, test discovery, module root, policy, and build commands.
+5. **Do not merge violating code**; use it solely as a test proving the gate.
 
-### C. Sửa ranh giới và tái xác nhận
+### C. Fix Boundaries and Re-Verify
 
-1. Bỏ dependency trực tiếp từ `orders` sang `inventory.internal`.
-2. Dùng API `com.example.shop.inventory.StockQuery` hoặc hợp đồng khác đã được review.
-3. Chạy riêng architectural test ở local và CI — cả hai phải PASS.
-4. Chạy full suite để xác nhận không có hồi quy nghiệp vụ, event, database hoặc integration.
-5. Ghi lại baseline mới (commit, versions, báo cáo) làm bằng chứng cho pull request.
+1. Remove the direct dependency from `orders` to `inventory.internal`.
+2. Use the `com.example.shop.inventory.StockQuery` API or another reviewed contract.
+3. Run the architectural test locally and in CI — both must PASS.
+4. Run the full suite to confirm zero business, event, database, or integration regressions.
+5. Record the new baseline (commit, versions, reports) as evidence for the pull request.
 
-### D. Thử tình huống behavioral test không tái lập
+### D. Exercise a Non-Reproducible Behavioral Test
 
-Giữ structural test PASS. Tạo một test thời gian dùng `Instant.now()` và so với mốc cố định; quan sát nó có nguy cơ phụ thuộc thời điểm chạy. Sau đó thay bằng `Clock.fixed(...)` như mục 8.3.
+Keep the structural test PASSING. Create a time test using `Instant.now()` compared against a fixed instant; observe its risk of depending on execution time. Then replace it with `Clock.fixed(...)` as in section 8.3.
 
-Tương tự, với event/database tests hiện có, chọn **một** nguồn nhiễu có thể kiểm soát: asynchronous timing, shared fixture hoặc khác database engine. Sửa bằng kỹ thuật phù hợp (condition-based waiting, data isolation hoặc đồng nhất test DB) thay vì tắt test. Kết quả kỳ vọng là cả structural và behavioral tests đều ổn định theo contract của chúng.
+Similarly, for existing event/database tests, pick **one** controllable noise source: asynchronous timing, shared fixtures, or different database engines. Fix it with the right technique (condition-based waiting, data isolation, or aligned test DB) instead of disabling the test. Expect both structural and behavioral tests to stabilize per their contracts.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- [ ] Local và CI kiểm cùng source revision và package/module policies.
-- [ ] JDK, wrapper, plugin và resolved dependencies được quản lý/ghi nhận rõ.
-- [ ] `ModuleArchitectureTest` thực thi ở cả hai môi trường, có JUnit report.
-- [ ] `ApplicationModules` phát hiện đúng các module cần bảo vệ.
-- [ ] Vi phạm mẫu compile PASS nhưng structural test FAIL ở cả local và CI.
-- [ ] Sau khi sửa qua API hợp lệ, structural test PASS ở cả hai môi trường.
-- [ ] `@ApplicationModuleTest`, event/DB/integration tests có fixtures và runtime dependencies được kiểm soát.
-- [ ] Không dùng skip/ignore failure để “đồng nhất” kết quả giả.
-- [ ] CI required checks phản ánh đầy đủ các gate cần thiết.
+- [ ] Local and CI verify the exact same source revision and package/module policies.
+- [ ] JDK, wrapper, plugins, and resolved dependencies are managed/recorded clearly.
+- [ ] `ModuleArchitectureTest` executes in both environments with JUnit reports.
+- [ ] `ApplicationModules` discovers the intended protected modules.
+- [ ] Sample violation PASSES compilation yet FAILS the structural test both locally and in CI.
+- [ ] After fixing via valid APIs, the structural test PASSES in both environments.
+- [ ] `@ApplicationModuleTest` and event/DB/integration tests have controlled fixtures and runtime dependencies.
+- [ ] Never use skip/ignore-failure settings to “align” false results.
+- [ ] CI required checks reflect all necessary gates.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Tính tái lập của structural verification khác việc log giống nhau từng byte như thế nào?
-2. Vì sao cùng commit nhưng một máy chạy `mvn compile`, máy khác chạy `mvn verify` không phải một phép so sánh kết quả kiến trúc hợp lệ?
-3. Maven Wrapper/Gradle Wrapper đã đủ để khóa toàn bộ phụ thuộc và plugin versions chưa?
-4. Tại sao `ModuleArchitectureTest` chạy thành công nhưng `ApplicationModules.of(...)` quét thiếu package vẫn là một kết quả không đáng tin?
-5. Khi CI report không có `ModuleArchitectureTest`, bạn cần kiểm tra điều gì trước khi điều chỉnh `allowedDependencies`?
-6. Vì sao event test dùng `Thread.sleep(100)` thường không tái lập giữa laptop và CI?
-7. Khi database integration test chỉ FAIL ở CI, vì sao cần so schema, migration, engine và test data trước khi sửa architectural test?
-8. `FROM-CACHE` của Gradle có luôn đồng nghĩa test vừa chạy trong lần build hiện tại không?
-9. Một CI workflow trả PASS dù test FAIL do `continue-on-error` có đáp ứng yêu cầu reproducible quality gate không?
-10. Bạn sẽ lưu những thông tin nào trong báo cáo để người khác tái hiện chính xác lỗi verification?
+1. How does reproducibility of structural verification differ from byte-for-byte identical logs?
+2. Why is one machine running `mvn compile` and another running `mvn verify` on the same commit not a valid architectural comparison?
+3. Are Maven Wrapper/Gradle Wrapper enough on their own to lock all dependency and plugin versions?
+4. Why is a passing `ModuleArchitectureTest` whose `ApplicationModules.of(...)` scans incomplete packages still an untrustworthy result?
+5. When a CI report lacks `ModuleArchitectureTest`, what should you check before modifying `allowedDependencies`?
+6. Why are event tests using `Thread.sleep(100)` often non-reproducible between a laptop and CI?
+7. When a database integration test FAILS only in CI, why should you compare schemas, migrations, engines, and test data before editing the architectural test?
+8. Does Gradle's `FROM-CACHE` always mean the test just executed during the current build?
+9. Does a CI workflow returning PASS despite a failing test due to `continue-on-error` satisfy reproducible quality gate requirements?
+10. What information would you include in a report so someone else can accurately reproduce a verification failure?
 
-**Ghi nhớ:** Kết quả verification tái lập khi **cùng code, cùng công cụ và dependency đã resolve, cùng test được chạy, cùng mô hình module và cùng chính sách** cho cùng kết luận PASS/FAIL. Với Spring Modulith, hãy tách phép kiểm tĩnh `ApplicationModules.verify()` khỏi yếu tố môi trường của `@ApplicationModuleTest`, event, DB và integration tests. Giữ báo cáo, thử vi phạm âm tính và truyền failure đến CI required check để tránh “xanh giả” giữa các môi trường.
+**Takeaway:** Verification results are reproducible when **identical code, identical resolved tools and dependencies, identical executed tests, identical module models, and identical policies** yield the exact same PASS/FAIL conclusion. With Spring Modulith, separate static `ApplicationModules.verify()` checks from the environmental factors of `@ApplicationModuleTest`, event, DB, and integration tests. Preserve reports, run negative violation checks, and propagate failures to CI required checks to prevent “false greens” across environments.

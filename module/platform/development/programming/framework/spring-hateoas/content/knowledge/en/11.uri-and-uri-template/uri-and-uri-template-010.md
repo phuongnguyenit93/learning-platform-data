@@ -1,30 +1,30 @@
-# Kiểm thử URI
+# Testing URIs
 
-Trong Spring HATEOAS, URI được tạo từ mapping controller và được đưa vào Link để client điều hướng giữa các tài nguyên. Khi mapping, path variable, query parameter, context path hoặc cấu hình reverse proxy thay đổi, link trong response cũng có thể thay đổi. Vì vậy, kiểm thử URI là một phần quan trọng để bảo vệ hợp đồng hypermedia.
+In Spring HATEOAS, URIs are generated from controller mappings and placed into `Link` objects so clients can navigate between resources. When mappings, path variables, query parameters, context paths, or reverse proxy configurations change, links in the response can change as well. Therefore, testing URIs is an essential part of protecting the hypermedia contract.
 
-Một bài kiểm thử tốt cần xác nhận URI trỏ đúng tài nguyên, relation được gắn đúng, URI template có đúng biến và khi mở rộng template thì các giá trị được mã hóa hợp lệ. Với link được tạo từ controller mapping, kiểm thử còn cần phát hiện việc đổi route làm sai link hoặc làm mất query parameter. Bài học này trình bày cách kiểm thử Link, UriTemplate, WebMvcLinkBuilder, response HAL và các trường hợp triển khai có context path hoặc reverse proxy.
+A solid test suite verifies that URIs point to the right resources, relations are attached properly, URI templates declare the right variables, and expanding templates encodes values validly. For links built from controller mappings, tests must also catch route changes that break links or drop query parameters. This lesson presents how to test `Link`, `UriTemplate`, `WebMvcLinkBuilder`, HAL responses, and deployment scenarios with context paths or reverse proxies.
 
-## 1. Mục tiêu của kiểm thử URI
+## 1. Goals of URI Testing
 
-URI trong API hypermedia có thể được tạo thủ công, sinh từ controller mapping hoặc chứa biến template. Mỗi trường hợp cần kiểm tra một nhóm đặc tính khác nhau.
+URIs in a hypermedia API may be constructed manually, generated from controller mappings, or contain template variables. Each case requires checking a distinct set of properties.
 
-| Đối tượng cần kiểm thử | Điều cần xác nhận |
+| Target Under Test | What to Verify |
 |---|---|
-| Link thông thường | href hợp lệ và relation đúng |
-| Link self | URI trỏ đến chính tài nguyên hiện tại |
-| Link đến tài nguyên liên quan | Đường dẫn và relation phản ánh đúng quan hệ nghiệp vụ |
-| URI có path variable | Giá trị định danh được đưa vào đúng vị trí và mã hóa đúng |
-| URI template | Có đúng tên biến, loại biến và có thể mở rộng |
-| Query parameter | Tên, giá trị và cách biểu diễn nhiều giá trị đúng hợp đồng |
-| Link từ controller mapping | URI theo mapping hiện tại, không bị hard-code sai |
-| URI trong response HAL | Client nhận đúng href, rel và metadata |
-| URI sau proxy/context path | Scheme, host, port và base path phản ánh địa chỉ công khai |
+| Regular link | Valid href and correct relation |
+| Self link | URI points to the current resource itself |
+| Link to related resource | Path and relation accurately reflect the business relationship |
+| URI with path variable | Identifier value is placed in the right position and properly encoded |
+| URI template | Has the right variable names, variable types, and can be expanded |
+| Query parameter | Names, values, and multi-value representation match the contract |
+| Link from controller mapping | URI follows current mapping without broken hardcoding |
+| URI in HAL response | Client receives the expected href, rel, and metadata |
+| URI behind proxy/context path | Scheme, host, port, and base path reflect the public address |
 
-Không nên chỉ kiểm tra một chuỗi URI tuyệt đối trong mọi trường hợp. Host, scheme, port và context path có thể khác nhau giữa môi trường test, staging và production. Hãy xác định phần nào là hợp đồng cố định, phần nào phụ thuộc môi trường rồi viết assertion tương ứng.
+Do not assert only a single absolute URI string in every case. Host, scheme, port, and context path can differ between test, staging, and production environments. Identify which parts belong to the fixed contract and which depend on the environment, and write assertions accordingly.
 
-## 2. Kiểm thử Link trực tiếp
+## 2. Testing Link Directly
 
-Spring HATEOAS cung cấp Link như một value object. Có thể kiểm tra href, relation và trạng thái templated mà không cần khởi động web server.
+Spring HATEOAS provides `Link` as a value object. You can test `href`, relation, and `templated` status without starting a web server.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -49,13 +49,13 @@ class LinkTest {
 }
 ~~~
 
-Test này kiểm tra ba đặc tính cơ bản:
+This test verifies three basic properties:
 
-- href trỏ đến URI dự kiến.
-- rel là relation self.
-- Link không chứa URI template.
+- `href` points to the expected URI.
+- `rel` is the `self` relation.
+- The link does not contain a URI template.
 
-Với relation tùy chỉnh, có thể kiểm tra bằng LinkRelation:
+For custom relations, you can assert against `LinkRelation`:
 
 ~~~java
 Link link = Link.of(
@@ -67,13 +67,13 @@ assertThat(link.getRel().value()).isEqualTo("customer");
 assertThat(link.getHref()).isEqualTo("/customers/CUS-7");
 ~~~
 
-Khi test relation, nên xác nhận cả relation lẫn href. Một URI đúng nhưng gắn nhầm relation vẫn có thể làm client điều hướng sai về mặt ngữ nghĩa.
+When testing relations, verify both the relation and `href`. A valid URI attached to the wrong relation can still cause clients to navigate semantically wrong.
 
-## 3. Kiểm thử URI template
+## 3. Testing URI Templates
 
-URI template là một mẫu URI có các biến cần được thay thế trước khi gửi request. Spring HATEOAS cung cấp UriTemplate để tạo, đọc và mở rộng mẫu URI.
+A URI template is a URI pattern containing variables that must be substituted before sending a request. Spring HATEOAS provides `UriTemplate` to create, inspect, and expand URI patterns.
 
-Ví dụ mẫu có path variable và query variable:
+Example of a pattern with path variables and query variables:
 
 ~~~java
 import org.springframework.hateoas.UriTemplate;
@@ -85,16 +85,16 @@ assertThat(template.getVariableNames())
     .containsExactly("id", "projection", "page");
 ~~~
 
-getVariableNames() cho biết các biến được phát hiện trong template. Kiểm thử danh sách này giúp phát hiện trường hợp đổi tên biến hoặc vô tình bỏ một biến khỏi URI.
+`getVariableNames()` returns the variables discovered in the template. Testing this list helps catch accidental variable renames or dropped variables in the URI.
 
-Có thể kiểm tra một chuỗi có phải URI template hay không bằng UriTemplate.isTemplate(...):
+You can check whether a string is a URI template using `UriTemplate.isTemplate(...)`:
 
 ~~~java
 assertThat(UriTemplate.isTemplate("/orders/{id}")).isTrue();
 assertThat(UriTemplate.isTemplate("/orders/ORD-42")).isFalse();
 ~~~
 
-Nếu API dùng Link thay vì thao tác trực tiếp trên UriTemplate, có thể kiểm tra các thuộc tính tương ứng trên Link:
+If the API uses `Link` instead of working directly with `UriTemplate`, you can check the corresponding properties on `Link`:
 
 ~~~java
 Link search = Link.of("/orders{?status,page}", "search");
@@ -104,11 +104,11 @@ assertThat(search.getVariableNames())
     .containsExactly("status", "page");
 ~~~
 
-Nên kiểm thử biến template theo tên và ý nghĩa. Tránh chỉ so sánh chuỗi template trong mọi test nếu thứ tự biến không phải một phần hợp đồng API.
+Test template variables by name and meaning. Avoid asserting only raw template strings across all tests if variable ordering is not part of the API contract.
 
-## 4. Kiểm thử mở rộng URI template
+## 4. Testing URI Template Expansion
 
-Template chỉ hữu ích khi client có thể thay thế biến để tạo URI cuối cùng. UriTemplate.expand(...) nhận giá trị theo thứ tự biến hoặc nhận Map theo tên biến.
+A template is only useful when clients can substitute variables to build the final URI. `UriTemplate.expand(...)` accepts values in variable order or a `Map` keyed by variable name.
 
 ~~~java
 import java.net.URI;
@@ -129,9 +129,9 @@ assertThat(expanded.getQuery())
     .contains("page=2");
 ~~~
 
-Map giúp test không phụ thuộc thứ tự tham số trong lời gọi. Khi template có nhiều biến, cách này dễ đọc và giảm rủi ro gán nhầm giá trị.
+Using a `Map` keeps tests independent of argument ordering in the call. When a template has many variables, this is easier to read and reduces the risk of misassigning values.
 
-Cũng có thể kiểm tra Link.expand(...):
+You can also test `Link.expand(...)`:
 
 ~~~java
 Link templateLink = Link.of(
@@ -151,15 +151,15 @@ assertThat(expandedLink.getHref())
 assertThat(expandedLink.getRel()).isEqualTo(templateLink.getRel());
 ~~~
 
-Sau khi mở rộng đủ biến cần thiết, link kết quả không còn là template chưa mở rộng. Relation vẫn cần được giữ nguyên vì việc thay giá trị URI không làm thay đổi ngữ nghĩa của link.
+Once all required variables are expanded, the resulting link is no longer an unexpanded template. Its relation must remain unchanged because substituting URI values does not alter the link's semantics.
 
-Nếu một biến query là tùy chọn và không được truyền, template có thể bỏ biến đó khỏi URI kết quả. Hãy viết test cho cả trường hợp có và không có biến tùy chọn để xác nhận hành vi mà client mong đợi.
+If a query variable is optional and omitted, the template can omit that variable from the resulting URI. Write tests for both the presence and absence of optional variables to confirm the behavior expected by clients.
 
-## 5. Kiểm thử mã hóa path variable và query parameter
+## 5. Testing Encoding of Path Variables and Query Parameters
 
-Giá trị đưa vào URI có thể chứa khoảng trắng, dấu tiếng Việt, dấu cộng, dấu gạch chéo hoặc ký tự dành riêng. Việc ghép chuỗi thủ công dễ tạo URI sai hoặc thay đổi ý nghĩa của giá trị.
+Values passed into a URI may contain spaces, non-ASCII characters, plus signs, slashes, or reserved characters. Manual string concatenation easily creates malformed URIs or alters the meaning of values.
 
-Dùng UriTemplate để kiểm tra mã hóa path variable:
+Use `UriTemplate` to test path variable encoding:
 
 ~~~java
 URI uri = UriTemplate.of("/orders/{id}")
@@ -168,27 +168,27 @@ URI uri = UriTemplate.of("/orders/{id}")
 assertThat(uri.getRawPath()).contains("ORD%2042");
 ~~~
 
-getRawPath() trả về path ở dạng mã hóa. Nếu test dùng getPath(), URI có thể trả về giá trị đã giải mã; hãy chọn getter phù hợp với điều cần xác nhận.
+`getRawPath()` returns the path in encoded form. If a test uses `getPath()`, `URI` may return the decoded value; choose the getter that matches what you want to assert.
 
-Với query parameter, kiểm tra giá trị sau khi phân tích query hoặc kiểm tra raw query khi muốn xác nhận encoding:
+For query parameters, assert the value after parsing the query or inspect the raw query when verifying encoding:
 
 ~~~java
 URI uri = UriTemplate.of("/orders{?keyword}")
-    .expand(Map.of("keyword", "đơn hàng mới"));
+    .expand(Map.of("keyword", "new order"));
 
 assertThat(uri.getRawQuery()).isNotBlank();
 assertThat(uri.getRawQuery()).contains("keyword=");
 ~~~
 
-Không nên tự giả định mọi ký tự được mã hóa theo cùng một cách trong path và query. Hãy kiểm tra theo chuẩn URI và contract của ứng dụng. Đặc biệt, dấu cộng có thể mang ý nghĩa khác nhau tùy cách giải mã query; test nên xác nhận giá trị cuối cùng mà controller nhận được nếu encoding là phần quan trọng của use case.
+Do not assume every character is encoded identically in paths and queries. Verify behavior against URI standards and the application's contract. In particular, plus signs can carry different meanings depending on how queries are decoded; tests should assert the final value received by the controller when encoding is critical to the use case.
 
-Với collection-valued query parameter, Spring MVC có thể biểu diễn nhiều giá trị theo dạng lặp lại tên parameter hoặc dạng phân tách bằng dấu phẩy. Cách render phụ thuộc cấu hình và annotation như @NonComposite. Nếu endpoint hỗ trợ danh sách giá trị, hãy kiểm thử cả cách tạo link lẫn cách server parse query.
+For collection-valued query parameters, Spring MVC can represent multiple values as repeated parameter names or comma-separated values. Rendering depends on configuration and annotations such as `@NonComposite`. If the endpoint supports value lists, test both link generation and server-side query parsing.
 
-## 6. Kiểm thử URI sinh từ WebMvcLinkBuilder
+## 6. Testing URIs Generated by WebMvcLinkBuilder
 
-WebMvcLinkBuilder tạo link dựa trên mapping controller. Đây là cách giảm phụ thuộc vào URL viết thủ công, nhưng vẫn cần test để bảo đảm link trỏ đúng mapping.
+`WebMvcLinkBuilder` creates links based on controller mappings. While this reduces reliance on manually written URLs, tests are still necessary to ensure links point to the right mappings.
 
-Ví dụ controller:
+Example controller:
 
 ~~~java
 @RestController
@@ -197,19 +197,19 @@ class OrderController {
 
     @GetMapping("/{id}")
     EntityModel<OrderRepresentation> one(@PathVariable UUID id) {
-        // Trả biểu diễn đơn hàng
+        // Return order representation
     }
 
     @GetMapping
     CollectionModel<EntityModel<OrderRepresentation>> search(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Integer page) {
-        // Trả tập hợp theo bộ lọc
+        // Return collection according to filters
     }
 }
 ~~~
 
-Test tạo link self từ method mapping:
+Test creating a `self` link from the method mapping:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -256,17 +256,17 @@ class OrderLinkTest {
 }
 ~~~
 
-methodOn(...) tạo proxy ghi nhận lời gọi controller để Spring HATEOAS đọc mapping và tham số URI. Nó không thực thi logic nghiệp vụ của method. LinkBuilder sử dụng mapping để tạo href.
+`methodOn(...)` creates a proxy that records the controller invocation so Spring HATEOAS can inspect the mapping and URI parameters. It does not execute the method's business logic. `LinkBuilder` uses the mapping to build `href`.
 
-Test dùng endsWith(...) để không khóa cứng scheme, host và port do request context có thể thay đổi. Nếu base URI là một phần bắt buộc của hợp đồng trong môi trường triển khai, hãy có test tích hợp riêng để xác nhận đầy đủ URI.
+The test uses `endsWith(...)` so it does not lock in scheme, host, and port when the request context varies. If the base URI is a mandatory part of the contract in the deployment environment, write a separate integration test to assert the full URI.
 
-Lưu ý: khi dùng methodOn(...), các tham số thường được bỏ qua ngoại trừ những tham số được dùng làm path variable. Request parameter được xử lý theo metadata mapping để tạo URI template. Vì vậy, test template cần kiểm tra tên biến được sinh ra, không chỉ truyền giá trị vào methodOn rồi kỳ vọng mọi tham số đều trở thành giá trị cố định trong href.
+Note: when using `methodOn(...)`, arguments are normally ignored except those used as path variables. Request parameters are handled via mapping metadata to generate URI templates. Therefore, template tests should verify the generated variable names rather than passing values to `methodOn` and expecting all arguments to become hardcoded values in `href`.
 
-## 7. Kiểm thử query template được sinh từ controller
+## 7. Testing Query Templates Generated from Controllers
 
-Một endpoint tìm kiếm thường có các query parameter tùy chọn. Link đến endpoint này có thể công bố template để client tự điền giá trị.
+A search endpoint typically has optional query parameters. Links to this endpoint can advertise a template so clients can supply values themselves.
 
-Ví dụ tạo search link:
+Example of building a search link:
 
 ~~~java
 Link search = linkTo(
@@ -278,17 +278,17 @@ assertThat(search.getVariableNames())
     .contains("status", "page");
 ~~~
 
-Đoạn tạo link bằng WebMvcLinkBuilder cần được chạy trong request context, giống môi trường controller đang xử lý request. Trong unit test, thiết lập MockHttpServletRequest và RequestContextHolder như ví dụ ở mục trước; trong integration test, thực hiện request qua MockMvc để Spring tự thiết lập ngữ cảnh.
+Building links with `WebMvcLinkBuilder` must run inside a request context, just like when a controller handles a request. In unit tests, configure `MockHttpServletRequest` and `RequestContextHolder` as shown in the previous section; in integration tests, perform requests through `MockMvc` so Spring sets up the context automatically.
 
-Test nên xác nhận:
+Tests should verify:
 
-1. Link có trạng thái templated.
-2. Các tên biến đúng với query parameter mà API công bố.
-3. Không có biến thừa do thay đổi mapping.
-4. Mở rộng template tạo query string có thể được endpoint nhận.
-5. Giá trị tùy chọn được bỏ qua hoặc giữ lại đúng quy tắc.
+1. The link is marked as templated.
+2. Variable names match the query parameters advertised by the API.
+3. No extraneous variables are introduced by mapping changes.
+4. Expanding the template produces a query string accepted by the endpoint.
+5. Optional values are omitted or retained according to the rules.
 
-Có thể mở rộng và kiểm tra:
+You can expand and verify:
 
 ~~~java
 Link expanded = search.expand(Map.of(
@@ -303,13 +303,13 @@ assertThat(uri.getQuery())
     .contains("page=2");
 ~~~
 
-Nếu test muốn xác nhận server thực sự nhận được query, hãy gửi URI đã mở rộng qua MockMvc và kiểm tra kết quả lọc hoặc tham số service. Đây là test tích hợp bổ sung cho test tạo template.
+If the test needs to confirm that the server actually receives the query, send the expanded URI through `MockMvc` and verify the filtered results or service arguments. This acts as an integration test complementing template creation tests.
 
-## 8. Kiểm thử URI trong response HAL bằng MockMvc
+## 8. Testing URIs in HAL Responses with MockMvc
 
-Test Link object xác nhận logic tạo link ở mức Java. MockMvc kiểm tra response HTTP sau khi controller, assembler, serializer và content negotiation phối hợp.
+Testing `Link` objects verifies link-building logic at the Java level. `MockMvc` tests the HTTP response after the controller, assembler, serializer, and content negotiation work together.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.hamcrest.Matchers.endsWith;
@@ -325,7 +325,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.orders.href").exists());
 ~~~
 
-Đối với link template, có thể kiểm tra metadata templated và href:
+For template links, you can assert the `templated` metadata and `href`:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -335,24 +335,24 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.search.href").exists());
 ~~~
 
-Nếu serializer và relation provider có cấu hình cụ thể, test có thể kiểm tra chính xác tên relation trong JSON. Hãy coi tên relation, sự hiện diện của link và cấu trúc URI là một phần hợp đồng API.
+If the serializer and relation provider have specific configurations, tests can assert exact relation names in JSON. Treat relation names, link presence, and URI structure as part of the API contract.
 
-Không nên chỉ kiểm tra response có thuộc tính _links. Một response có _links nhưng thiếu self hoặc dùng sai relation vẫn không đáp ứng mục tiêu điều hướng hypermedia.
+Do not merely assert that the response contains a `_links` property. A response with `_links` that lacks `self` or uses the wrong relation still fails hypermedia navigation goals.
 
-## 9. Kiểm thử base URI, context path và reverse proxy
+## 9. Testing Base URIs, Context Paths, and Reverse Proxies
 
-WebMvcLinkBuilder lấy thông tin URI cơ sở từ request hiện tại. Vì thế link có thể bao gồm scheme, host, port và context path của request. Trong production, ứng dụng có thể chạy sau reverse proxy hoặc API gateway; địa chỉ nội bộ có thể khác địa chỉ client truy cập.
+`WebMvcLinkBuilder` obtains base URI information from the current request. Thus links may include the request's scheme, host, port, and context path. In production, the application may run behind a reverse proxy or API gateway; internal addresses may differ from the addresses accessed by clients.
 
-Các trường hợp cần kiểm thử:
+Cases to test:
 
-- HTTP và HTTPS: link có scheme phù hợp với request hoặc cấu hình proxy.
-- Host: href sử dụng host công khai khi hệ thống được triển khai sau gateway.
-- Port: port mặc định và port không mặc định được xử lý đúng.
-- Context path: ứng dụng chạy dưới prefix như /shop hoặc /api.
-- Forwarded headers: X-Forwarded-Host, X-Forwarded-Proto hoặc Forwarded được xử lý theo cấu hình tin cậy.
-- Mapping lồng nhau: path variable được nối đúng sau context path.
+- HTTP and HTTPS: links carry the scheme matching the request or proxy configuration.
+- Host: `href` uses the public host when deployed behind a gateway.
+- Port: default and non-default ports are handled properly.
+- Context path: application runs under a prefix such as `/shop` or `/api`.
+- Forwarded headers: `X-Forwarded-Host`, `X-Forwarded-Proto`, or `Forwarded` are processed according to trusted proxy configuration.
+- Nested mappings: path variables are appended properly after the context path.
 
-Với MockMvc, có thể kiểm thử link trong request context của ứng dụng. Ví dụ:
+With `MockMvc`, you can test links within the application's request context. Example:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -363,15 +363,15 @@ mockMvc.perform(get("/orders/{id}", orderId)
     ));
 ~~~
 
-Nếu ứng dụng có context path hoặc proxy header, hãy cấu hình chúng trong test setup và kiểm tra phần URI tương ứng. Không nên thêm forwarded header vào mọi test một cách tùy tiện; test cần mô phỏng đúng cấu hình proxy của môi trường triển khai.
+If the application uses a context path or proxy headers, configure them in the test setup and assert the corresponding URI components. Do not add forwarded headers arbitrarily to every test; tests should accurately simulate the proxy configuration of the deployment environment.
 
-Spring WebFlux dùng request context reactive và WebFluxLinkBuilder. Nếu endpoint chạy trên WebFlux, hãy dùng WebTestClient và WebFluxLinkBuilder để kiểm thử link; không dùng WebMvcLinkBuilder chỉ để tái sử dụng một test MVC.
+Spring WebFlux uses a reactive request context and `WebFluxLinkBuilder`. If endpoints run on WebFlux, use `WebTestClient` and `WebFluxLinkBuilder` to test links; do not use `WebMvcLinkBuilder` just to reuse an MVC test.
 
-## 10. Kiểm thử URI trong Spring WebFlux
+## 10. Testing URIs in Spring WebFlux
 
-Với WebFlux, controller trả về Mono hoặc Flux và link có thể được tạo bằng WebFluxLinkBuilder. WebTestClient kiểm tra response HTTP và HAL JSON.
+With WebFlux, controllers return `Mono` or `Flux` and links can be created with `WebFluxLinkBuilder`. `WebTestClient` verifies HTTP responses and HAL JSON.
 
-Ví dụ:
+Example:
 
 ~~~java
 webTestClient.get()
@@ -386,9 +386,9 @@ webTestClient.get()
     .jsonPath("$._links.orders.href").exists();
 ~~~
 
-Nếu cần kiểm tra body thành representation model thay vì JSONPath, có thể áp dụng HypermediaWebTestClientConfigurer cho WebTestClient. Sau đó dùng TypeReferences.EntityModelType hoặc CollectionModelType để giải mã response theo kiểu Spring HATEOAS.
+If you need to inspect the body as a representation model rather than JSONPath, apply `HypermediaWebTestClientConfigurer` to `WebTestClient`. Then use `TypeReferences.EntityModelType` or `CollectionModelType` to decode the response into Spring HATEOAS types.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 WebTestClient client = builder
@@ -408,67 +408,67 @@ client.get()
     });
 ~~~
 
-WebTestClient là immutable value type. apply(...) trên builder tạo cấu hình client; nếu sử dụng một client đã tạo, cần giữ client đã được mutate thay vì giả định cấu hình tự thay đổi trên instance cũ.
+`WebTestClient` is an immutable value type. Calling `apply(...)` on the builder produces a configured client; if mutating an existing client, keep the returned mutated client rather than assuming the old instance updated itself.
 
-Với WebFlux, việc tạo link nên nằm trong reactive pipeline hoặc dùng ServerWebExchange tường minh khi cần. Kiểm thử tích hợp cần xác nhận link được tạo với request context đúng, đặc biệt khi ứng dụng chạy sau proxy.
+In WebFlux, link creation should happen inside the reactive pipeline or use an explicit `ServerWebExchange` when needed. Integration tests should verify that links are generated with the right request context, especially when the application runs behind a proxy.
 
-## 11. Kiểm thử regression khi mapping thay đổi
+## 11. Regression Testing When Mappings Change
 
-Một lợi ích của việc tạo link từ controller mapping là URI không bị sao chép thủ công ở nhiều nơi. Tuy nhiên, khi mapping thay đổi, test cần phát hiện thay đổi đó có ảnh hưởng đến hợp đồng client hay không.
+One benefit of creating links from controller mappings is that URIs are not manually duplicated across many places. However, when a mapping changes, tests must detect whether that change affects the client contract.
 
-Ví dụ, route cũ:
+For example, an old route:
 
 ~~~java
 @GetMapping("/orders/{id}")
 ~~~
 
-được thay thành:
+is changed to:
 
 ~~~java
 @GetMapping("/sales/orders/{id}")
 ~~~
 
-Nếu hợp đồng cho phép thay đổi URI và client theo self link, test nên xác nhận self trỏ đến route mới. Nếu một client cụ thể vẫn phụ thuộc route cũ, thay đổi đó có thể là breaking change và cần versioning hoặc chuyển tiếp.
+If the contract allows URI changes and clients follow the `self` link, tests should verify that `self` points to the new route. If a specific client still depends on the old route, that change may be a breaking change requiring versioning or redirection.
 
-Nên tổ chức test thành hai nhóm:
+Organize tests into two groups:
 
-- **Test cấu trúc link**: relation self, customer, orders, cancel có tồn tại đúng điều kiện.
-- **Test URI mapping**: href kết thúc bằng hoặc khớp path mà mapping hiện tại công bố.
+- **Link structure tests**: relations `self`, `customer`, `orders`, `cancel` exist under the right conditions.
+- **URI mapping tests**: `href` ends with or matches the path advertised by the current mapping.
 
-Khi thay mapping, cập nhật test dựa trên quyết định hợp đồng API. Không nên sửa assertion một cách máy móc chỉ để làm test xanh; trước tiên cần xác định URI mới có tương thích với client hay không.
+When changing a mapping, update tests based on the API contract decision. Do not mechanically change assertions just to make tests pass; first verify whether the new URI is compatible with clients.
 
-## 12. Các lỗi thường gặp khi kiểm thử URI
+## 12. Common Pitfalls When Testing URIs
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| So sánh tuyệt đối host và port trong mọi unit test | Test phụ thuộc môi trường | Kiểm tra path hoặc tách test base URI |
-| Chỉ kiểm tra href mà bỏ qua rel | Link có thể trỏ đúng URI nhưng sai ngữ nghĩa | Kiểm tra cả href và relation |
-| Không kiểm tra tên biến template | Client không thể mở rộng template theo hợp đồng | Kiểm tra getVariableNames() |
-| Dùng URI.create() trực tiếp với template còn dấu ngoặc nhọn | URI parser có thể từ chối ký tự template chưa mở rộng | Mở rộng template trước rồi mới parse URI |
-| Tự nối chuỗi để kiểm tra URI | Test lặp lại logic tạo URI và có thể che lỗi | Dùng UriTemplate hoặc link builder |
-| Bỏ qua encoding | Giá trị chứa ký tự đặc biệt làm URI sai | Kiểm tra raw path/query và giá trị server nhận |
-| Chỉ test Link object | Không phát hiện lỗi serializer hoặc content negotiation | Bổ sung test HTTP với MockMvc/WebTestClient |
-| Không kiểm thử context path/proxy | Link production có thể chứa địa chỉ nội bộ | Tạo test tích hợp theo cấu hình triển khai |
-| Dùng sai builder giữa MVC và WebFlux | Link không lấy đúng request context | Chọn builder theo web stack |
+| Comparing absolute host and port in every unit test | Tests become environment-dependent | Assert paths or isolate base URI tests |
+| Checking only `href` while ignoring `rel` | Link may point to the right URI with the wrong semantics | Assert both `href` and relation |
+| Not checking template variable names | Clients cannot expand templates per contract | Assert `getVariableNames()` |
+| Using `URI.create()` directly on templates with curly braces | URI parser may reject unexpanded template characters | Expand template before parsing URI |
+| Concatenating strings to assert URIs | Tests duplicate URI-building logic and can mask bugs | Use `UriTemplate` or a link builder |
+| Ignoring encoding | Values with special characters break URIs | Assert raw path/query and value received by server |
+| Testing only `Link` objects | Misses serializer or content negotiation bugs | Add HTTP tests with `MockMvc`/`WebTestClient` |
+| Not testing context paths/proxies | Production links may expose internal addresses | Write integration tests matching deployment config |
+| Using the wrong builder between MVC and WebFlux | Links fail to pick up the request context | Choose the builder matching the web stack |
 
-## 13. Checklist cho một bộ kiểm thử URI
+## 13. Checklist for a URI Test Suite
 
-Trước khi hoàn thành endpoint hypermedia, hãy xác nhận:
+Before completing a hypermedia endpoint, verify:
 
-1. Link self có relation self và href trỏ đúng tài nguyên.
-2. Link đến tài nguyên liên quan có relation và path đúng.
-3. Path variable được đưa vào đúng vị trí và mã hóa hợp lệ.
-4. Query template có đủ tên biến cần công bố.
-5. Mở rộng template tạo URI hợp lệ và giữ đúng relation.
-6. Query parameter tùy chọn và nhiều giá trị được xử lý đúng.
-7. Response HAL công bố href và relation như hợp đồng.
-8. Context path, scheme, host và proxy header được kiểm thử khi có sử dụng.
-9. Mapping thay đổi được phát hiện bởi regression test.
-10. MVC dùng MockMvc/WebMvcLinkBuilder; WebFlux dùng WebTestClient/WebFluxLinkBuilder.
+1. The `self` link has relation `self` and an `href` pointing to the right resource.
+2. Links to related resources have the expected relations and paths.
+3. Path variables are placed in the right positions and validly encoded.
+4. Query templates include all variable names meant to be published.
+5. Expanding templates yields valid URIs and preserves the relation.
+6. Optional query parameters and multi-value parameters are handled properly.
+7. HAL responses advertise `href` and relations per the contract.
+8. Context paths, schemes, hosts, and proxy headers are tested when used.
+9. Mapping changes are caught by regression tests.
+10. MVC uses `MockMvc`/`WebMvcLinkBuilder`; WebFlux uses `WebTestClient`/`WebFluxLinkBuilder`.
 
-Kiểm thử URI giúp bảo vệ phần điều hướng của REST API, nơi client phụ thuộc vào link mà server công bố để khám phá tài nguyên. Kết hợp unit test cho Link và UriTemplate với integration test cho controller và response HAL sẽ phát hiện cả lỗi tạo URI lẫn lỗi tuần tự hóa. Khi test tập trung vào relation, path, biến template và ngữ cảnh request, hợp đồng hypermedia có thể tiến hóa có kiểm soát mà không buộc client phải tự đoán cấu trúc URL.
+Testing URIs protects the navigation layer of a REST API, where clients depend on server-published links to discover resources. Combining unit tests for `Link` and `UriTemplate` with integration tests for controllers and HAL responses catches both URI construction errors and serialization bugs. When tests focus on relations, paths, template variables, and request context, the hypermedia contract can evolve cleanly without forcing clients to guess URL structures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – URI templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [UriTemplate API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/UriTemplate.html)
@@ -476,4 +476,3 @@ Kiểm thử URI giúp bảo vệ phần điều hướng của REST API, nơi c
 - [WebMvcLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)
 - [WebFluxLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/reactive/WebFluxLinkBuilder.html)
 - [URI Template – RFC 6570](https://www.rfc-editor.org/rfc/rfc6570)
-

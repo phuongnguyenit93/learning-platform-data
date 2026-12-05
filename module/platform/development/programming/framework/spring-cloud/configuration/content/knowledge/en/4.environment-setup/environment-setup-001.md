@@ -1,101 +1,101 @@
-# Chọn tổ hợp Java, Spring Boot và Spring Cloud Release Train tương thích
+# Choosing a Compatible Java, Spring Boot, and Spring Cloud Release Train Combination
 
-Trước khi xây dựng Spring Cloud Config Server và các ứng dụng Config Client, cần thống nhất phiên bản Java, Spring Boot và Spring Cloud. Ba thành phần này có quan hệ tương thích: Spring Boot quy định nền tảng Java và Spring Framework mà ứng dụng sử dụng; Spring Cloud bổ sung các thư viện tích hợp và phát hành theo từng release train tương ứng với một số dòng Spring Boot.
+Before building Spring Cloud Config Server and Config Client applications, you need to agree on the Java, Spring Boot, and Spring Cloud versions. These three components have a compatibility relationship: Spring Boot defines the Java and Spring Framework baseline that the application uses; Spring Cloud adds integration libraries and releases in release trains corresponding to specific Spring Boot release lines.
 
-Nếu chọn các phiên bản rời rạc, dự án có thể gặp lỗi dependency, lỗi biên dịch, lỗi khởi động hoặc những API không tương thích. Vì vậy, hãy chọn một bộ phiên bản có hỗ trợ rõ ràng, quản lý chúng bằng BOM và kiểm tra lại bằng công cụ build trước khi bắt đầu cấu hình Config Server/Client.
+If versions are chosen independently, the project may encounter dependency errors, compilation errors, startup failures, or incompatible APIs. Therefore, choose a clearly supported set of versions, manage them with a BOM, and verify them with the build tool before starting Config Server/Client configuration.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mối quan hệ giữa JDK, Spring Boot và Spring Cloud Release Train.
-- Chọn phiên bản Java đáp ứng yêu cầu của Spring Boot và các thư viện được sử dụng.
-- Tra cứu release train tương thích với dòng Spring Boot đã chọn.
-- Quản lý dependency Spring Cloud bằng `spring-cloud-dependencies` BOM thay vì tự đặt phiên bản cho từng thư viện.
-- Kiểm tra phiên bản JDK thực tế của terminal, Maven/Gradle và IDE.
-- Nhận biết các lỗi thường gặp khi trộn phiên bản hoặc nâng cấp không đồng bộ.
+- Explain the relationship between the JDK, Spring Boot, and the Spring Cloud Release Train.
+- Select a Java version that meets the requirements of Spring Boot and the libraries in use.
+- Look up the release train compatible with the chosen Spring Boot release line.
+- Manage Spring Cloud dependencies using the `spring-cloud-dependencies` BOM instead of setting versions individually for each library.
+- Check the actual JDK version used by the terminal, Maven/Gradle, and IDE.
+- Recognize common errors caused by mixing versions or performing uncoordinated upgrades.
 
-## 2. Vì sao phải chọn phiên bản theo một bộ?
+## 2. Why Choose Versions as a Set?
 
-Một ứng dụng Spring Cloud thường gồm nhiều lớp thư viện:
+A Spring Cloud application typically consists of multiple library layers:
 
-- **Java Development Kit (JDK):** cung cấp compiler, runtime và các API nền tảng.
-- **Spring Boot:** cung cấp cơ chế khởi động ứng dụng, auto-configuration, quản lý dependency và tích hợp các thành phần Spring.
-- **Spring Cloud:** bổ sung các thư viện cho hệ thống phân tán, ví dụ Config, Gateway, LoadBalancer và các tích hợp khác.
-- **Thư viện nền tảng:** Spring Framework, Reactor, Jackson, Netty và nhiều thư viện phụ thuộc khác được các BOM quản lý.
+- **Java Development Kit (JDK):** provides the compiler, runtime, and foundational APIs.
+- **Spring Boot:** provides application startup mechanisms, auto-configuration, dependency management, and integration of Spring components.
+- **Spring Cloud:** adds libraries for distributed systems, such as Config, Gateway, LoadBalancer, and other integrations.
+- **Foundational libraries:** Spring Framework, Reactor, Jackson, Netty, and many other transitive dependencies managed by the BOMs.
 
-Các lớp này có quan hệ phụ thuộc. Một release train Spring Cloud được kiểm thử với những dòng Spring Boot cụ thể. Nếu dùng Spring Cloud quá cũ với Spring Boot mới, hoặc ngược lại, một số lớp có thể tham chiếu API đã thay đổi hoặc bị loại bỏ. Nếu compiler dùng JDK mới nhưng runtime lại chạy bằng JDK thấp hơn, ứng dụng cũng có thể không khởi động.
+These layers depend on each other. A Spring Cloud release train is tested against specific Spring Boot release lines. If you use a Spring Cloud version that is too old with a newer Spring Boot, or vice versa, some classes may reference APIs that have changed or been removed. If the compiler uses a newer JDK while the runtime runs on an older JDK, the application may also fail to start.
 
 ```mermaid
 flowchart TD
-    JDK[JDK và Java runtime] --> Boot[Spring Boot release line]
-    Boot --> Cloud[Spring Cloud Release Train tương thích]
-    Cloud --> BOM[Spring Cloud BOM quản lý phiên bản thư viện]
-    BOM --> Config[Config Server và Config Client]
-    BOM --> Other[Các thư viện Spring Cloud khác]
+    JDK[JDK and Java runtime] --> Boot[Spring Boot release line]
+    Boot --> Cloud[Compatible Spring Cloud Release Train]
+    Cloud --> BOM[Spring Cloud BOM managing library versions]
+    BOM --> Config[Config Server and Config Client]
+    BOM --> Other[Other Spring Cloud libraries]
 ```
 
-Mục tiêu là tạo một tổ hợp mà từng thành phần đều nằm trong phạm vi hỗ trợ của thành phần còn lại. Chỉ thấy dự án tải được dependency hoặc biên dịch thành công chưa đủ để kết luận tổ hợp đó được hỗ trợ.
+The goal is to create a combination where every component falls within the support scope of the others. Seeing that a project resolves dependencies or compiles successfully is not enough to conclude that the combination is supported.
 
-## 3. Phân biệt các loại phiên bản
+## 3. Distinguishing Version Types
 
-Các số phiên bản xuất hiện trong dự án có ý nghĩa khác nhau:
+The version numbers that appear in a project have different meanings:
 
-| Thành phần | Ví dụ cách gọi | Vai trò |
+| Component | Example Naming | Role |
 | --- | --- | --- |
-| Java | Java 17, Java 21 | Phiên bản ngôn ngữ và runtime JDK mà ứng dụng biên dịch/chạy trên đó |
-| Spring Boot | 3.5.x, 4.0.x | Dòng nền tảng ứng dụng và bộ dependency nền |
-| Spring Cloud Release Train | 2025.0.x, 2025.1.x | Dòng phát hành phối hợp các dự án Spring Cloud |
-| Spring Cloud Config | Phiên bản được BOM quản lý | Phiên bản thư viện Config Server/Client nằm trong release train |
+| Java | Java 17, Java 21 | Language and JDK runtime version that the application compiles/runs on |
+| Spring Boot | 3.5.x, 4.0.x | Application baseline release line and core dependency set |
+| Spring Cloud Release Train | 2025.0.x, 2025.1.x | Coordinated release line across Spring Cloud projects |
+| Spring Cloud Config | Version managed by BOM | Version of the Config Server/Client libraries included in the release train |
 
-Release train không phải phiên bản của Spring Boot và cũng không phải phiên bản của riêng Spring Cloud Config. Ví dụ, `spring-cloud-starter-config` thường không cần khai báo version trực tiếp khi dự án đã import đúng `spring-cloud-dependencies` BOM.
+The release train is neither the Spring Boot version nor the standalone version of Spring Cloud Config. For example, `spring-cloud-starter-config` usually does not need an explicit version declared when the project has already imported the appropriate `spring-cloud-dependencies` BOM.
 
-## 4. Chọn phiên bản Java trước khi tạo dự án
+## 4. Choosing the Java Version Before Creating the Project
 
-Java là nền tảng thực thi của ứng dụng. Hãy kiểm tra yêu cầu Java tối thiểu và phạm vi hỗ trợ của dòng Spring Boot dự định sử dụng. Đồng thời, kiểm tra yêu cầu của các thư viện bổ sung và môi trường triển khai.
+Java is the execution platform of the application. Check the minimum Java requirement and support range of the Spring Boot release line you intend to use. At the same time, check the requirements of additional libraries and the deployment environment.
 
-### Chọn JDK phù hợp
+### Choosing a Suitable JDK
 
-Khi chọn JDK, cân nhắc các yếu tố sau:
+When choosing a JDK, consider the following factors:
 
-- **Phiên bản tối thiểu:** JDK phải đáp ứng mức tối thiểu mà Spring Boot và các dependency yêu cầu.
-- **Phiên bản LTS:** ưu tiên một bản Java LTS còn được tổ chức hỗ trợ, để thuận tiện cho cập nhật bảo mật và vận hành dài hạn.
-- **Môi trường sản xuất:** JDK phải có sẵn trong image/container, máy chủ hoặc nền tảng triển khai.
-- **Công cụ phát triển:** IDE, Maven/Gradle wrapper và pipeline CI phải dùng được cùng phiên bản JDK.
-- **Thư viện nội bộ:** kiểm tra các thư viện riêng của tổ chức có yêu cầu Java cao hơn hay không.
+- **Minimum version:** the JDK must meet the minimum level required by Spring Boot and its dependencies.
+- **LTS version:** prefer a Java LTS release still supported by your organization, to make security updates and long-term operations easier.
+- **Production environment:** the JDK must be available in the container image, server, or deployment platform.
+- **Development tools:** the IDE, Maven/Gradle wrapper, and CI pipeline must all be able to use the same JDK version.
+- **Internal libraries:** check whether your organization's internal libraries require a higher Java version.
 
-Không nên chỉ dựa vào phiên bản Java được cài trên máy cá nhân. Cần biết rõ JDK nào đang được terminal, Maven/Gradle, IDE và CI sử dụng.
+Do not rely solely on the Java version installed on a personal machine. You need to know exactly which JDK is being used by the terminal, Maven/Gradle, IDE, and CI.
 
-### Kiểm tra JDK đang hoạt động
+### Checking the Active JDK
 
-Trên Windows PowerShell, Linux hoặc macOS, có thể kiểm tra:
+On Windows PowerShell, Linux, or macOS, you can check with:
 
 ```bash
 java -version
 javac -version
 ```
 
-Với Maven Wrapper:
+With the Maven Wrapper:
 
 ```bash
 ./mvnw -version
 ```
 
-Trên Windows, dùng `mvnw.cmd -version`. Với Gradle Wrapper:
+On Windows, use `mvnw.cmd -version`. With the Gradle Wrapper:
 
 ```bash
 ./gradlew -version
 ```
 
-Các lệnh wrapper cho biết JVM mà công cụ build thực sự đang dùng. Nếu `java -version` và thông tin JVM của Maven/Gradle khác nhau, hãy kiểm tra `JAVA_HOME`, `PATH` và cấu hình JDK của IDE.
+The wrapper commands show the JVM that the build tool is actually using. If `java -version` differs from the JVM reported by Maven/Gradle, check `JAVA_HOME`, `PATH`, and the IDE's JDK configuration.
 
-### Phân biệt JDK chạy và mức Java đích
+### Distinguishing the Execution JDK from the Target Java Level
 
-JDK đang chạy compiler không nhất thiết đồng nghĩa với mức bytecode mà dự án tạo ra. Dự án có thể dùng JDK 21 để build nhưng đặt mức tương thích Java thấp hơn, miễn là Spring Boot và toàn bộ dependency hỗ trợ mức đó.
+The JDK running the compiler does not necessarily equal the bytecode level that the project produces. A project can use JDK 21 to build while targeting a lower Java compatibility level, as long as Spring Boot and all dependencies support that level.
 
-Với Spring Boot Maven plugin và `spring-boot-starter-parent`, thuộc tính `java.version` thường được dùng để cấu hình mức Java của dự án. Nếu dự án dùng Maven Compiler Plugin hoặc Gradle Java Toolchains trực tiếp, cần bảo đảm các thiết lập không mâu thuẫn.
+With the Spring Boot Maven plugin and `spring-boot-starter-parent`, the `java.version` property is commonly used to configure the project's Java level. If the project configures the Maven Compiler Plugin or Gradle Java Toolchains directly, make sure the settings do not conflict.
 
-Ví dụ cấu hình Java toolchain trong Gradle Kotlin DSL:
+Example of configuring a Java toolchain in Gradle Kotlin DSL:
 
 ```kotlin
 java {
@@ -105,70 +105,70 @@ java {
 }
 ```
 
-Số `21` ở đây chỉ là ví dụ. Hãy thay bằng phiên bản JDK đã được chọn sau khi kiểm tra yêu cầu của Spring Boot, Spring Cloud và môi trường triển khai.
+The number `21` here is only an example. Replace it with the JDK version chosen after checking the requirements of Spring Boot, Spring Cloud, and the deployment environment.
 
-## 5. Chọn dòng Spring Boot
+## 5. Choosing the Spring Boot Release Line
 
-Sau khi xác định được JDK có thể sử dụng, hãy chọn dòng Spring Boot dựa trên các tiêu chí:
+After determining which JDK can be used, choose the Spring Boot release line based on these criteria:
 
-1. Dòng phiên bản còn được duy trì và nhận bản sửa lỗi/bảo mật phù hợp với thời gian vận hành dự kiến.
-2. Hỗ trợ JDK mà nhóm đã chuẩn hóa.
-3. Tương thích với các thư viện nền tảng và dependency bắt buộc của dự án.
-4. Có lộ trình nâng cấp rõ ràng từ phiên bản hiện tại nếu đây là dự án đang tồn tại.
-5. Phù hợp với nền tảng triển khai và tiêu chuẩn nội bộ.
+1. The release line is still maintained and receives bug fixes/security patches appropriate for the expected operational lifespan.
+2. It supports the JDK standardized by the team.
+3. It is compatible with the foundational libraries and required dependencies of the project.
+4. It has a clear upgrade path from the current version if this is an existing project.
+5. It fits the deployment platform and internal standards.
 
-Không nên chọn Spring Boot chỉ vì đó là phiên bản mới nhất nhìn thấy trên một ví dụ trực tuyến. Phiên bản mới có thể yêu cầu một release train Spring Cloud khác, thay đổi hành vi mặc định hoặc kéo theo việc nâng cấp nhiều thư viện.
+Do not pick Spring Boot simply because it is the latest version seen in an online example. A newer version may require a different Spring Cloud release train, change default behavior, or force upgrades across many libraries.
 
-Nếu bắt đầu một dự án mới, hãy ưu tiên dòng Spring Boot ổn định đang được hỗ trợ và có release train Spring Cloud tương ứng. Nếu dự án hiện hữu đang dùng dòng Boot cũ, hãy kiểm tra trạng thái hỗ trợ và lập kế hoạch nâng cấp theo từng bước thay vì chỉ đổi một con số trong file build.
+If starting a new project, prefer a stable, supported Spring Boot release line that has a corresponding Spring Cloud release train. If an existing project uses an older Boot line, check its support status and plan a step-by-step upgrade instead of just changing a single number in the build file.
 
-## 6. Chọn Spring Cloud Release Train tương thích
+## 6. Choosing a Compatible Spring Cloud Release Train
 
-Spring Cloud phát hành các dự án liên quan theo release train. Một release train xác định tập hợp phiên bản tương thích giữa các dự án như Config, Gateway, Commons và LoadBalancer. Vì vậy, hãy chọn release train dựa trên dòng Spring Boot, không chọn độc lập theo số phiên bản cao nhất.
+Spring Cloud releases related projects together in a release train. A release train defines a compatible set of versions across projects such as Config, Gateway, Commons, and LoadBalancer. Therefore, choose the release train based on the Spring Boot release line, rather than independently picking the highest version number.
 
-Quy trình tra cứu:
+Lookup procedure:
 
-1. Ghi lại phiên bản Spring Boot dự kiến dùng, bao gồm dòng minor và patch.
-2. Mở bảng tương thích và trạng thái hỗ trợ trên trang chính thức của Spring Cloud.
-3. Tìm release train hỗ trợ dòng Spring Boot đó.
-4. Kiểm tra trạng thái phát hành của train: còn được hỗ trợ, đã kết thúc hỗ trợ hay chỉ là bản milestone/snapshot.
-5. Chọn bản service release ổn định mới nhất trong train phù hợp, theo chính sách nâng cấp của tổ chức.
-6. Kiểm tra ghi chú phát hành nếu dự án dùng thư viện Spring Cloud cụ thể hoặc có thay đổi hành vi quan trọng.
+1. Note the planned Spring Boot version, including its minor and patch line.
+2. Open the compatibility table and support status on the official Spring Cloud website.
+3. Find the release train that supports that Spring Boot release line.
+4. Check the train's release status: still supported, end of support, or only a milestone/snapshot release.
+5. Select the latest stable service release in the appropriate train, following your organization's upgrade policy.
+6. Check the release notes if the project uses specific Spring Cloud libraries or involves important behavior changes.
 
-Nguồn tra cứu chính nên là trang dự án và tài liệu phát hành chính thức:
+Primary lookup sources should be the official project page and release documentation:
 
-- [Spring Cloud — Overview và Release Trains](https://spring.io/projects/spring-cloud#overview)
+- [Spring Cloud — Overview and Release Trains](https://spring.io/projects/spring-cloud#overview)
 - [Spring Cloud Reference Documentation](https://docs.spring.io/spring-cloud/docs/current/reference/html/)
 - [Spring Boot Reference Documentation](https://docs.spring.io/spring-boot/index.html)
 
-Bảng tương thích thay đổi theo thời gian. Vì vậy, không sao chép một cặp phiên bản từ bài viết cũ mà chưa xác minh lại. Khi tổ chức nâng cấp Spring Boot lên dòng mới, cần kiểm tra xem release train hiện tại có hỗ trợ dòng đó hay phải nâng cấp Spring Cloud đồng thời.
+The compatibility table changes over time. Therefore, do not copy a version pair from an old article without re-verifying it. When an organization upgrades Spring Boot to a new line, check whether the current release train supports that line or if Spring Cloud must be upgraded at the same time.
 
-### Đọc bảng tương thích
+### Reading the Compatibility Table
 
-Hãy xem bảng tương thích như một phép đối chiếu hai chiều:
+Treat the compatibility table as a two-way cross-check:
 
-| Câu hỏi | Điều cần xác minh |
+| Question | What to Verify |
 | --- | --- |
-| Dòng Boot đã chọn được hỗ trợ bởi train nào? | Release train liệt kê dòng Boot đó trong phạm vi tương thích |
-| Dòng train còn được hỗ trợ không? | Trạng thái hỗ trợ và lịch phát hành của train |
-| JDK có phù hợp không? | Yêu cầu Java của Boot và các thành phần trong train |
-| Có dùng milestone hoặc snapshot không? | Chỉ dùng trong thử nghiệm có chủ đích, không dùng thay bản stable trong sản xuất |
-| Có dependency riêng vượt ngoài BOM không? | Kiểm tra ghi chú tương thích và dependency tree |
+| Which train supports the chosen Boot line? | The release train lists that Boot line within its compatibility range |
+| Is the train still supported? | Support status and release schedule of the train |
+| Is the JDK suitable? | Java requirements of Boot and the components in the train |
+| Are milestones or snapshots being used? | Use only in intentional experiments, not in place of stable releases in production |
+| Are there custom dependencies outside the BOM? | Check compatibility notes and the dependency tree |
 
-Nếu không tìm thấy dòng Boot trong bảng tương thích, hãy xem tổ hợp đó là chưa được xác nhận. Không nên tắt kiểm tra tương thích chỉ để buộc ứng dụng khởi động.
+If the Boot line is not listed in the compatibility table, treat that combination as unverified. Do not disable the compatibility check just to force the application to start.
 
-## 7. Dùng BOM để quản lý phiên bản Spring Cloud
+## 7. Using a BOM to Manage Spring Cloud Versions
 
-BOM (Bill of Materials) là một POM quản lý tập hợp phiên bản dependency đã được phối hợp. Spring Cloud cung cấp BOM có tọa độ:
+A BOM (Bill of Materials) is a POM that manages a coordinated set of dependency versions. Spring Cloud provides a BOM with the coordinates:
 
 ```text
 org.springframework.cloud:spring-cloud-dependencies
 ```
 
-Khi import BOM phù hợp với Spring Boot, các dependency Spring Cloud như Config Client có thể bỏ phần version. Điều này giúp tránh việc mỗi thư viện dùng một phiên bản riêng và giảm nguy cơ tạo ra tổ hợp không được kiểm thử cùng nhau.
+When you import the BOM matching Spring Boot, Spring Cloud dependencies such as Config Client can omit the version element. This prevents each library from using a different version and reduces the risk of creating an untested combination.
 
-### Ví dụ với Maven
+### Example with Maven
 
-Đoạn dưới minh họa cấu trúc quản lý phiên bản. Phiên bản Spring Boot trong `parent` và giá trị `spring-cloud.version` phải được thay bằng cặp đã xác minh từ bảng tương thích chính thức. Không sao chép số phiên bản minh họa mà chưa đối chiếu với dòng Boot thực tế của dự án.
+The snippet below illustrates the version management structure. The Spring Boot version in `parent` and the `spring-cloud.version` value must be replaced with a pair verified against the official compatibility table. Do not copy the illustrative version numbers without checking them against your project's actual Boot line.
 
 ```xml
 <parent>
@@ -203,13 +203,13 @@ Khi import BOM phù hợp với Spring Boot, các dependency Spring Cloud như C
 </dependencies>
 ```
 
-Ví dụ trên dùng một cặp phiên bản để minh họa cách khai báo BOM. Trong dự án thực tế, hãy chọn patch release đang được hỗ trợ trong dòng Boot và Cloud đã xác minh. Nếu dùng `spring-boot-starter-parent` khác, hãy giữ nguyên nguyên tắc import Spring Cloud BOM tương ứng.
+The example above uses a version pair to illustrate how to declare the BOM. In a real project, choose a supported patch release within your verified Boot and Cloud lines. If you use a different `spring-boot-starter-parent`, keep the same principle of importing the corresponding Spring Cloud BOM.
 
-Với Config Server, ứng dụng server thường khai báo dependency `spring-cloud-config-server` và bật `@EnableConfigServer`. Với Config Client, ứng dụng khai báo `spring-cloud-starter-config`. Cả hai đều nhận phiên bản từ cùng Spring Cloud BOM.
+For Config Server, the server application typically declares the `spring-cloud-config-server` dependency and enables `@EnableConfigServer`. For Config Client, the application declares `spring-cloud-starter-config`. Both receive their versions from the same Spring Cloud BOM.
 
-### Ví dụ với Gradle Kotlin DSL
+### Example with Gradle Kotlin DSL
 
-Khi dùng plugin quản lý dependency của Spring, có thể import BOM như sau:
+When using Spring's dependency management plugin, you can import the BOM as follows:
 
 ```kotlin
 plugins {
@@ -231,158 +231,158 @@ dependencies {
 }
 ```
 
-Các chuỗi đặt trong dấu ngoặc nhọn là chỗ điền phiên bản thực tế, không phải version hợp lệ để build. Hãy chọn plugin dependency management và các phiên bản Boot/Cloud tương thích theo tài liệu của dự án. Nếu dùng Gradle native platform/BOM thay cho plugin, không import BOM theo cả hai cách cùng lúc nếu không có chủ đích.
+The strings in angle brackets are placeholders for actual versions, not valid versions for building. Choose the dependency management plugin and compatible Boot/Cloud versions according to the project documentation. If you use Gradle's native platform/BOM instead of the plugin, do not import the BOM both ways at the same time unless intentional.
 
-## 8. Không tự ghép phiên bản của từng thư viện Spring Cloud
+## 8. Do Not Mix Individual Spring Cloud Library Versions
 
-Một lỗi thường gặp là khai báo version riêng cho `spring-cloud-starter-config`, `spring-cloud-commons` hoặc các thư viện Spring Cloud khác trong khi dự án đã import BOM. Việc này có thể ghi đè phiên bản mà release train đã chọn.
+A common mistake is declaring explicit versions for `spring-cloud-starter-config`, `spring-cloud-commons`, or other Spring Cloud libraries while the project has already imported a BOM. Doing so can override the version selected by the release train.
 
-Nên tuân theo các nguyên tắc:
+Follow these principles:
 
-- Import một Spring Cloud BOM tương ứng với dòng Spring Boot.
-- Không khai báo version riêng cho các dependency Spring Cloud do BOM quản lý, trừ khi có lý do tương thích đã được xác minh.
-- Tránh import nhiều Spring Cloud BOM khác release train trong cùng một module.
-- Không ép phiên bản Spring Framework, Reactor hoặc thư viện nền tảng bằng cách ghi đè tùy tiện.
-- Nếu một thư viện bên thứ ba yêu cầu version khác, hãy kiểm tra dependency tree và tài liệu tương thích trước khi override.
+- Import one Spring Cloud BOM corresponding to your Spring Boot release line.
+- Do not declare individual versions for Spring Cloud dependencies managed by the BOM, unless there is a verified compatibility reason.
+- Avoid importing multiple Spring Cloud BOMs from different release trains in the same module.
+- Do not force versions of Spring Framework, Reactor, or foundational libraries with arbitrary overrides.
+- If a third-party library requires a different version, inspect the dependency tree and compatibility documentation before overriding.
 
-Nếu dự án cần nâng cấp một dependency riêng, hãy xác định BOM nào đang quản lý dependency đó, vì việc ghi đè có thể ảnh hưởng đến nhiều thành phần khác.
+If a project needs to upgrade a specific dependency, identify which BOM manages that dependency, because overriding it can affect many other components.
 
-## 9. Kiểm tra tổ hợp phiên bản sau khi cấu hình
+## 9. Verifying the Version Combination After Configuration
 
-Sau khi cập nhật file build, thực hiện các bước kiểm tra trước khi thêm cấu hình Git hoặc endpoint cho Config Server.
+After updating the build file, run verification steps before adding Git configuration or endpoints for Config Server.
 
-### Kiểm tra môi trường build
+### Checking the Build Environment
 
 ```bash
 java -version
 ./mvnw -version
 ```
 
-Hoặc với Gradle:
+Or with Gradle:
 
 ```bash
 ./gradlew -version
 ```
 
-Xác nhận JDK hiển thị đúng phiên bản mà nhóm đã thống nhất. Trong CI, dùng cùng major JDK và cùng wrapper với môi trường phát triển.
+Confirm that the displayed JDK matches the version agreed upon by the team. In CI, use the same major JDK and the same wrapper as in the development environment.
 
-### Kiểm tra dependency tree
+### Checking the Dependency Tree
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree
 ./mvnw help:effective-pom
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies
 ./gradlew dependencyInsight --dependency spring-cloud-config
 ```
 
-Kiểm tra các điểm sau:
+Check the following points:
 
-- Chỉ có release train dự kiến được import.
-- Phiên bản Spring Cloud Config đến từ BOM mong muốn.
-- Không có dependency Spring Cloud bị kéo về phiên bản cũ do khai báo trực tiếp hoặc dependency bắc cầu.
-- Các thư viện nền tảng không bị override ngoài dự kiến.
+- Only the expected release train is imported.
+- The Spring Cloud Config version comes from the intended BOM.
+- No Spring Cloud dependency is pulled back to an older version by a direct declaration or transitive dependency.
+- Foundational libraries are not unexpectedly overridden.
 
-### Build và chạy kiểm tra
+### Building and Running Checks
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew clean build
 ```
 
-Sau khi build thành công, khởi động ứng dụng và kiểm tra log đầu tiên. Các lỗi như `NoSuchMethodError`, `ClassNotFoundException`, lỗi tạo bean hoặc thông báo compatibility verifier thường cho thấy có vấn đề về phiên bản hoặc cấu hình dependency.
+After a successful build, start the application and inspect the initial logs. Errors such as `NoSuchMethodError`, `ClassNotFoundException`, bean creation failures, or compatibility verifier messages usually indicate a version or dependency configuration issue.
 
-Spring Cloud có cơ chế kiểm tra tương thích một số dòng Spring Boot khi ứng dụng khởi động. Nếu kiểm tra báo phiên bản không tương thích, hãy đối chiếu lại release train và Spring Boot. Không nên tắt compatibility verifier để che lỗi; chỉ cân nhắc tùy chỉnh khi đã xác định rõ tổ hợp, có bằng chứng kiểm thử và hiểu rủi ro.
+Spring Cloud includes a compatibility verification mechanism for certain Spring Boot lines at application startup. If the check reports an incompatible version, re-verify the release train and Spring Boot versions. Do not disable the compatibility verifier to hide errors; only consider customizing it when you have clearly identified the combination, have test evidence, and understand the risks.
 
-## 10. Chuẩn bị môi trường riêng cho Config Server và Config Client
+## 10. Preparing Separate Environments for Config Server and Config Client
 
-Khi đã thống nhất bộ phiên bản, hãy xác định hai ứng dụng hoặc hai vai trò cần build:
+Once the version set is agreed upon, identify the two applications or two roles to build:
 
-| Vai trò | Dependency chính | Trách nhiệm |
+| Role | Main Dependency | Responsibility |
 | --- | --- | --- |
-| Config Server | `spring-cloud-config-server` | Đọc repository cấu hình và cung cấp API cho client |
-| Config Client | `spring-cloud-starter-config` | Kết nối server và nạp property source vào ứng dụng |
+| Config Server | `spring-cloud-config-server` | Reads the configuration repository and provides APIs for clients |
+| Config Client | `spring-cloud-starter-config` | Connects to the server and loads property sources into the application |
 
-Hai ứng dụng có thể nằm trong hai repository hoặc hai module riêng. Nếu nằm trong cùng một multi-module build, nên quản lý phiên bản Boot và Cloud tập trung ở parent/root build để tránh lệch phiên bản giữa các module.
+The two applications can reside in two separate repositories or two separate modules. If they are in the same multi-module build, manage the Boot and Cloud versions centrally in the parent/root build to avoid version drift between modules.
 
-Một số công cụ và thành phần nên chuẩn bị:
+Several tools and components should be prepared:
 
-- JDK đã thống nhất, được cài trong môi trường phát triển và CI.
-- Maven Wrapper hoặc Gradle Wrapper được commit cùng repository để cố định phiên bản build tool.
-- IDE có hỗ trợ dòng Java đã chọn.
-- Git để quản lý mã nguồn và repository cấu hình.
-- Container hoặc dịch vụ Git có thể truy cập từ môi trường chạy Config Server.
-- Công cụ kiểm tra HTTP như `curl` hoặc REST client để kiểm tra API sau khi ứng dụng chạy.
-- Cơ chế quản lý bí mật để cung cấp thông tin xác thực Git hoặc các bí mật mà ứng dụng cần.
+- The agreed-upon JDK installed in the development environment and CI.
+- Maven Wrapper or Gradle Wrapper committed to the repository to pin the build tool version.
+- An IDE that supports the chosen Java release line.
+- Git for managing source code and the configuration repository.
+- A container or Git service accessible from the environment running Config Server.
+- An HTTP testing tool such as `curl` or a REST client to test APIs after the application runs.
+- A secrets management mechanism to supply Git credentials or other secrets required by the application.
 
-Không cần cài mọi dịch vụ phụ trợ ngay trên máy phát triển nếu có thể dùng container hoặc môi trường dùng chung. Tuy nhiên, cần ghi rõ các phụ thuộc bắt buộc để người khác có thể dựng lại môi trường.
+You do not need to install every supporting service directly on the developer machine if containers or shared environments can be used. However, document all required dependencies clearly so others can reproduce the environment.
 
-## 11. Những lỗi tương thích thường gặp
+## 11. Common Compatibility Errors
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Maven/Gradle báo không hỗ trợ Java version | JDK chạy build thấp hơn yêu cầu của plugin hoặc dependency | Kiểm tra `JAVA_HOME`, wrapper và JDK trong IDE/CI |
-| Spring Cloud compatibility verifier từ chối khởi động | Release train không hỗ trợ dòng Spring Boot đang dùng | Chọn train tương thích theo bảng chính thức |
-| `NoSuchMethodError` hoặc `NoClassDefFoundError` | Các thư viện Spring/Cloud bị trộn phiên bản | Kiểm tra BOM, dependency tree và các version override |
-| Build thành công nhưng ứng dụng lỗi khi chạy | Runtime JDK hoặc classpath khác môi trường build | Kiểm tra image runtime, Java version và dependency đóng gói |
-| Config Client không nhận được cấu hình | Thiếu starter, sai tên ứng dụng, sai địa chỉ server hoặc lỗi khởi tạo Config Data | Kiểm tra dependency, `spring.application.name`, `spring.config.import` và log khởi động |
-| IDE build được nhưng CI thất bại | IDE dùng JDK hoặc dependency cache khác CI | Dùng wrapper, toolchain và cấu hình CI nhất quán |
-| Một module dùng phiên bản Cloud khác module còn lại | Khai báo BOM hoặc version riêng ở nhiều nơi | Đưa quản lý phiên bản về parent/root build |
+| Maven/Gradle reports unsupported Java version | The JDK running the build is older than required by a plugin or dependency | Check `JAVA_HOME`, the wrapper, and the JDK in the IDE/CI |
+| Spring Cloud compatibility verifier refuses to start | The release train does not support the Spring Boot line in use | Choose a compatible train from the official table |
+| `NoSuchMethodError` or `NoClassDefFoundError` | Spring/Cloud library versions are mixed | Inspect the BOM, dependency tree, and version overrides |
+| Build succeeds but application fails at runtime | Runtime JDK or classpath differs from the build environment | Check the runtime image, Java version, and packaged dependencies |
+| Config Client does not receive configuration | Missing starter, wrong application name, wrong server URL, or Config Data initialization error | Check dependencies, `spring.application.name`, `spring.config.import`, and startup logs |
+| IDE builds fine but CI fails | IDE uses a different JDK or dependency cache than CI | Use the wrapper, toolchain, and consistent CI configuration |
+| One module uses a different Cloud version than the other | BOM or explicit versions declared in multiple places | Move version management to the parent/root build |
 
-Không phải mọi lỗi khởi động đều do lệch version. Hãy đọc thông báo lỗi đầu tiên trong log, xem dependency tree và xác minh cấu hình trước khi thay đổi nhiều dependency cùng lúc.
+Not every startup failure is caused by version mismatch. Read the first error message in the logs, inspect the dependency tree, and verify configuration before changing multiple dependencies at once.
 
-## 12. Quy trình chọn phiên bản cho dự án mới
+## 12. Version Selection Process for a New Project
 
-Có thể dùng trình tự sau như một checklist khi tạo dự án:
+You can use the following sequence as a checklist when creating a project:
 
-1. Xác định thời gian hỗ trợ và yêu cầu triển khai của dự án.
-2. Chọn JDK LTS được tổ chức hỗ trợ và đáp ứng yêu cầu của Spring Boot.
-3. Chọn dòng Spring Boot ổn định còn được duy trì.
-4. Tra bảng chính thức để chọn Spring Cloud Release Train tương thích với dòng Boot đó.
-5. Chọn patch release phù hợp trong từng dòng và import Spring Cloud BOM.
-6. Tạo Maven/Gradle Wrapper, cấu hình Java toolchain và thống nhất JDK cho IDE/CI.
-7. Thêm dependency Config Server hoặc Config Client theo vai trò ứng dụng.
-8. Kiểm tra dependency tree, chạy build và khởi động thử.
-9. Ghi lại các phiên bản đã chọn trong tài liệu dự án để các thành viên dùng cùng một bộ.
+1. Determine the project's support lifespan and deployment requirements.
+2. Choose an organization-supported LTS JDK that meets Spring Boot's requirements.
+3. Choose a stable, actively maintained Spring Boot release line.
+4. Consult the official table to pick a Spring Cloud Release Train compatible with that Boot line.
+5. Choose appropriate patch releases in each line and import the Spring Cloud BOM.
+6. Generate the Maven/Gradle Wrapper, configure the Java toolchain, and standardize the JDK across IDE and CI.
+7. Add the Config Server or Config Client dependency according to the application's role.
+8. Inspect the dependency tree, run the build, and test startup.
+9. Document the chosen versions in the project documentation so team members use the same set.
 
-## 13. Quy trình nâng cấp dự án hiện hữu
+## 13. Upgrade Process for an Existing Project
 
-Với dự án đã chạy ổn định, nâng cấp nên được thực hiện có kiểm soát:
+For a project already running stably, upgrades should be performed in a controlled manner:
 
-- Ghi nhận JDK, Spring Boot, Spring Cloud train và các dependency override hiện tại.
-- Kiểm tra trạng thái hỗ trợ và các dòng nâng cấp được tài liệu chính thức khuyến nghị.
-- Đọc migration guide và release notes của Spring Boot và Spring Cloud cho các dòng sẽ đi qua.
-- Xác định thay đổi Java, API bị loại bỏ, cấu hình mặc định và các dependency bắc cầu.
-- Nâng cấp theo một kế hoạch có thể kiểm thử, tránh thay đổi đồng thời nhiều lớp không liên quan.
-- Chạy test, kiểm tra khởi động Config Server/Client, kết nối Git, lấy cấu hình và refresh trong môi trường thử nghiệm.
-- Ghi lại cách quay lui nếu bản nâng cấp làm thay đổi hành vi hoặc không đáp ứng yêu cầu vận hành.
+- Record the current JDK, Spring Boot, Spring Cloud train, and any dependency overrides.
+- Check support status and the upgrade paths recommended by official documentation.
+- Read the migration guides and release notes for Spring Boot and Spring Cloud across the lines you will cross.
+- Identify Java changes, removed APIs, default configuration changes, and transitive dependencies.
+- Upgrade according to a testable plan, avoiding simultaneous changes to multiple unrelated layers.
+- Run tests and verify Config Server/Client startup, Git connectivity, configuration retrieval, and refresh in a staging/test environment.
+- Document how to roll back if the upgrade changes behavior or fails to meet operational requirements.
 
-Không nên chỉ cập nhật Spring Boot parent mà giữ nguyên Spring Cloud train cũ nếu train đó không hỗ trợ dòng Boot mới. Tương tự, không nên nâng Spring Cloud train mà bỏ qua yêu cầu Java hoặc thay đổi API của Spring Boot.
+Do not simply update the Spring Boot parent while keeping an older Spring Cloud train if that train does not support the new Boot line. Similarly, do not upgrade the Spring Cloud train while ignoring Java requirements or Spring Boot API changes.
 
-## 14. Checklist xác nhận môi trường sẵn sàng
+## 14. Environment Readiness Checklist
 
-- [ ] JDK đáp ứng yêu cầu của Spring Boot và các dependency.
-- [ ] Terminal, IDE, Maven/Gradle và CI sử dụng JDK đã thống nhất.
-- [ ] Spring Boot thuộc dòng còn được hỗ trợ và phù hợp với dự án.
-- [ ] Spring Cloud Release Train được xác nhận tương thích với dòng Spring Boot.
-- [ ] Spring Cloud BOM đã được import đúng một lần ở phạm vi quản lý thích hợp.
-- [ ] Dependency Spring Cloud không bị ghim version riêng ngoài chủ đích.
-- [ ] Maven/Gradle Wrapper và Java toolchain đã được cấu hình.
-- [ ] Dependency tree không có xung đột ngoài dự kiến.
-- [ ] Build và kiểm tra khởi động thành công.
-- [ ] Các phiên bản đã được ghi lại để cả nhóm và CI sử dụng nhất quán.
+- [ ] The JDK meets the requirements of Spring Boot and its dependencies.
+- [ ] The terminal, IDE, Maven/Gradle, and CI use the standardized JDK.
+- [ ] Spring Boot belongs to a supported release line suited to the project.
+- [ ] The Spring Cloud Release Train is confirmed compatible with the Spring Boot line.
+- [ ] The Spring Cloud BOM is imported once at the appropriate management scope.
+- [ ] Spring Cloud dependencies do not have unintended individually pinned versions.
+- [ ] Maven/Gradle Wrapper and Java toolchain are configured.
+- [ ] The dependency tree has no unexpected conflicts.
+- [ ] Build and startup checks succeed.
+- [ ] The selected versions are documented for consistent use by the whole team and CI.
 
-Một môi trường Spring Cloud Config sẵn sàng bắt đầu từ bộ Java, Spring Boot và Spring Cloud có hỗ trợ tương thích. Khi JDK được chuẩn hóa, release train được chọn theo bảng chính thức và dependency được quản lý bằng BOM, nhóm có nền tảng ổn định để tiếp tục cấu hình Git repository, Config Server và Config Client.
+A ready Spring Cloud Config environment starts with a compatible, supported combination of Java, Spring Boot, and Spring Cloud. When the JDK is standardized, the release train is chosen from the official table, and dependencies are managed via the BOM, the team has a solid foundation to proceed with configuring the Git repository, Config Server, and Config Client.

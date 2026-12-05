@@ -1,14 +1,14 @@
-# Lưu kết quả cuối, thời hạn lưu và xử lý operation không còn hợp lệ
+# Storing Final Results, Retention Windows, and Handling Invalid Operations
 
-Khi một thao tác provision, update hoặc deprovision cần chạy lâu hơn thời gian xử lý HTTP, service broker có thể tiếp nhận yêu cầu rồi thực hiện ở background. Nền tảng nhận response chấp nhận xử lý và định kỳ gọi endpoint last operation để biết thao tác còn chạy, đã thành công hay thất bại. Để polling hoạt động đáng tin cậy, broker phải lưu kết quả cuối đủ lâu sau khi worker hoàn tất.
+When a provision, update, or deprovision operation needs to run longer than an HTTP timeout, a service broker can accept the request and execute it in the background. The platform receives an acceptance response and periodically calls the last operation endpoint to learn whether the operation is still running, succeeded, or failed. For polling to work reliably, the broker must retain the final result long enough after the worker completes.
 
-Một lỗi thiết kế phổ biến là xóa operation ngay khi đánh dấu thành công hoặc thất bại. Worker có thể đã hoàn tất, nhưng nền tảng vẫn đang chờ lần polling tiếp theo. Nếu record đã biến mất, broker không thể phân biệt thao tác đã hoàn tất với operation ID chưa từng tồn tại. Ngược lại, giữ mọi operation vĩnh viễn khiến state store tăng không giới hạn và làm lộ thêm dữ liệu vận hành không cần thiết.
+A common design mistake is deleting the operation immediately upon marking it succeeded or failed. The worker may have finished, yet the platform is still waiting for its next poll. If the record has disappeared, the broker cannot distinguish a completed operation from an operation ID that never existed. Conversely, keeping every operation forever causes the state store to grow unboundedly and exposes unnecessary operational data.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, cần xác định riêng vòng đời xử lý operation, thời gian lưu kết quả terminal và chính sách cho operation không còn hợp lệ. Thời hạn lưu kết quả phải đủ cho nền tảng nhận được kết quả cuối; việc dọn dẹp phải không ảnh hưởng operation đang chạy hoặc instance còn cần được quản lý.
+In the SPRING_CLOUD_SERVICE_BROKER module, the operation processing lifecycle, terminal result retention window, and policy for invalid operations must be defined separately. The retention window must be long enough for the platform to retrieve the final outcome; cleanup must never affect running operations or instances that still require management.
 
-## 1. Vì sao phải lưu kết quả cuối
+## 1. Why final results must be stored
 
-Với thao tác bất đồng bộ, response ban đầu không chứa kết quả cuối cùng. Broker thường trả trạng thái accepted cùng operation key để nền tảng truy vấn sau:
+For asynchronous operations, the initial response does not contain the final result. The broker typically returns an accepted status along with an operation key for the platform to query later:
 
 ~~~http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true
@@ -24,7 +24,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ response chấp nhận xử lý:
+Example acceptance response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -36,59 +36,59 @@ Content-Type: application/json
 }
 ~~~
 
-Trường operation là khóa để nền tảng tham chiếu thao tác đang chạy nếu broker trả trường này. Khi polling, nền tảng gọi endpoint last operation với instance ID, service ID, plan ID và operation key theo hợp đồng OSB:
+The operation field is the key the platform uses to reference the running operation if the broker returns it. When polling, the platform calls the last operation endpoint with instance ID, service ID, plan ID, and operation key per the OSB contract:
 
 ~~~http
 GET /v2/service_instances/instance-123/last_operation?service_id=postgres-service&plan_id=standard-plan&operation=op-8f31a6
 X-Broker-API-Version: 2.17
 ~~~
 
-Kết quả cuối có thể là:
+The final result may be:
 
 ~~~json
 {
   "state": "succeeded",
-  "description": "Đã mở rộng database lên 200 GB"
+  "description": "Database expanded to 200 GB"
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~json
 {
   "state": "failed",
-  "description": "Không thể mở rộng storage theo cấu hình yêu cầu"
+  "description": "Could not expand storage with the requested configuration"
 }
 ~~~
 
-Các giá trị trạng thái OSB thường được dùng cho last operation là in progress, succeeded và failed. Trạng thái nội bộ của broker có thể chi tiết hơn, nhưng response phải được ánh xạ về các giá trị mà phiên bản OSB công bố hỗ trợ.
+The OSB status values commonly used for last operation are in progress, succeeded, and failed. The broker's internal states may be more detailed, but responses must map to the values supported by the advertised OSB version.
 
-Nếu broker xóa record ngay sau khi worker ghi SUCCEEDED, lần polling tiếp theo không thể nhận được trạng thái thành công. Vì thế, terminal result là một phần của hợp đồng bất đồng bộ, không chỉ là dữ liệu debug của worker.
+If the broker deletes the record right after the worker writes SUCCEEDED, the next poll cannot receive the success state. Thus, terminal results are part of the asynchronous contract, not just worker debug data.
 
-## 2. Phân biệt vòng đời operation và thời gian lưu kết quả
+## 2. Distinguishing operation lifecycle from result retention period
 
-Operation có hai mốc thời gian khác nhau:
+An operation has two distinct time spans:
 
-- **Processing lifetime:** từ lúc broker chấp nhận yêu cầu đến khi thao tác đạt trạng thái terminal.
-- **Result retention period:** khoảng thời gian broker tiếp tục giữ kết quả sau khi thao tác đã thành công hoặc thất bại.
+- **Processing lifetime:** from when the broker accepts the request until the operation reaches a terminal state.
+- **Result retention period:** the duration the broker continues keeping the result after the operation has succeeded or failed.
 
-Ví dụ, provision mất 4 phút và broker giữ kết quả cuối thêm 24 giờ. Operation tồn tại tổng cộng hơn 24 giờ tính từ lúc bắt đầu, nhưng retention chỉ bắt đầu khi operation hoàn tất.
+For example, provisioning takes 4 minutes and the broker keeps the final result for an additional 24 hours. The operation exists for over 24 hours total from its start, but retention only starts once the operation completes.
 
-Không nên dùng một TTL cố định tính từ created_at cho cả operation đang chạy lẫn operation đã hoàn tất. Nếu operation kéo dài hơn TTL, record có thể bị xóa trong khi worker vẫn đang tạo tài nguyên. Thay vào đó, chỉ đặt expires_at sau khi operation chuyển sang trạng thái terminal.
+Do not apply a single fixed TTL from created_at to both running and completed operations. If an operation runs longer than the TTL, the record could be deleted while the worker is still creating resources. Instead, set expires_at only after the operation transitions to a terminal state.
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| created_at | Thời điểm broker chấp nhận operation |
-| started_at | Thời điểm worker bắt đầu xử lý |
-| updated_at | Lần gần nhất trạng thái/checkpoint thay đổi |
-| completed_at | Thời điểm operation đạt trạng thái terminal |
-| expires_at | Thời điểm kết quả được phép dọn theo retention policy |
+| created_at | When the broker accepted the operation |
+| started_at | When the worker began processing |
+| updated_at | Last time state or checkpoint changed |
+| completed_at | When the operation reached a terminal state |
+| expires_at | When the result becomes eligible for cleanup per retention policy |
 
-expires_at không phải deadline để worker hoàn thành. Nếu operation vẫn PENDING hoặc IN_PROGRESS, không được xóa chỉ vì thời gian kể từ created_at đã dài. Operation chạy quá lâu cần được phát hiện bằng timeout/deadline và recovery policy riêng.
+expires_at is not a deadline for the worker to finish. If an operation is still PENDING or IN_PROGRESS, never delete it just because elapsed time since created_at is long. Operations running too long must be caught by separate timeout/deadline and recovery policies.
 
-## 3. Mô hình dữ liệu operation
+## 3. Operation data model
 
-Một record operation nên lưu đủ dữ liệu để xử lý polling, retry, audit và dọn dẹp:
+An operation record should store enough data to support polling, retries, auditing, and cleanup:
 
 ~~~java
 public record OperationRecord(
@@ -109,24 +109,24 @@ public record OperationRecord(
 }
 ~~~
 
-Đây là mô hình nội bộ minh họa do ứng dụng định nghĩa, không phải DTO OSB. Có thể bổ sung attempt, leaseUntil, workerId, correlationId, previousPlanId, targetPlanId hoặc tham chiếu checkpoint tùy nhu cầu. Không nên lưu password, token hoặc toàn bộ request parameters trong operation nếu không cần thiết.
+This is an illustrative internal model defined by the application, not an OSB DTO. You can add attempt, leaseUntil, workerId, correlationId, previousPlanId, targetPlanId, or checkpoint references as needed. Avoid storing passwords, tokens, or full request parameters in the operation if unnecessary.
 
-Các trường định danh cần được ràng buộc:
+Identifier fields must be constrained:
 
-- operationId là khóa ổn định mà nền tảng có thể gửi lại trong polling.
-- instanceId liên kết operation với service instance.
-- serviceId và planId giúp xác minh ngữ cảnh request theo hợp đồng.
-- operationType phân biệt provision, update và deprovision.
-- requestFingerprint giúp phát hiện request retry cùng khóa nhưng payload khác.
-- status điều khiển state machine nội bộ.
-- resultCode và resultDescription lưu kết quả terminal đã chuẩn hóa, không lưu exception hoặc stack trace thô.
-- completedAt và expiresAt hỗ trợ retention và cleanup.
+- operationId is the stable key the platform can resend while polling.
+- instanceId links the operation to the service instance.
+- serviceId and planId help verify request context per contract.
+- operationType distinguishes provision, update, and deprovision.
+- requestFingerprint detects retry requests sharing a key but differing in payload.
+- status drives the internal state machine.
+- resultCode and resultDescription store normalized terminal results, never raw exceptions or stack traces.
+- completedAt and expiresAt support retention and cleanup.
 
-Operation key nên khó đoán và không chứa secret. Không dùng operation key như một bearer credential thay cho xác thực endpoint; caller vẫn phải được xác thực theo cơ chế broker.
+The operation key should be unpredictable and contain no secrets. Do not use an operation key as a bearer credential in place of endpoint authentication; callers must still be authenticated per broker mechanisms.
 
-## 4. State machine và kết quả terminal
+## 4. State machine and terminal results
 
-Một state machine nội bộ có thể gồm:
+An internal state machine might include:
 
 ~~~mermaid
 stateDiagram-v2
@@ -143,34 +143,34 @@ stateDiagram-v2
     EXPIRED --> PURGED
 ~~~
 
-RETAINED, EXPIRED và PURGED có thể là trạng thái quản trị dữ liệu nội bộ; không nhất thiết trả chúng trực tiếp qua OSB. Khi trả last operation, broker ánh xạ:
+RETAINED, EXPIRED, and PURGED can be internal data-management states; they do not need to be returned directly over OSB. When answering last operation, the broker maps:
 
-| Trạng thái nội bộ | Trạng thái OSB |
+| Internal state | OSB state |
 |---|---|
 | PENDING | in progress |
 | IN_PROGRESS | in progress |
 | SUCCEEDED | succeeded |
 | FAILED | failed |
-| CANCELLED | Theo kết quả thực tế và quy tắc OSB của broker; thường là failed nếu thao tác không đạt mục tiêu |
-| EXPIRED/PURGED | Không còn terminal result để trả; xử lý như operation không còn hợp lệ theo policy và hợp đồng |
+| CANCELLED | Per actual outcome and broker's OSB rules; usually failed if the operation did not achieve its goal |
+| EXPIRED/PURGED | Terminal result no longer retained; handle as an expired/invalid operation per policy and contract |
 
-Khi operation chuyển sang terminal, kết quả phải trở nên bất biến. Không đổi một operation SUCCEEDED thành FAILED chỉ vì cleanup hoặc audit phụ chạy lỗi sau đó. Nếu cần xử lý bù, hãy tạo workflow/operation mới và liên kết nó với operation gốc.
+Once an operation transitions to terminal, its outcome must become immutable. Never change a SUCCEEDED operation to FAILED just because secondary cleanup or auditing failed afterward. If compensation is needed, create a new workflow/operation and link it to the original operation.
 
-## 5. Ghi kết quả cuối một cách nguyên tử
+## 5. Persisting final results atomically
 
-Worker có thể hoàn tất thay đổi backend nhưng gặp lỗi trước khi ghi kết quả vào state store. Ví dụ, database đã được mở rộng thành công nhưng broker mất kết nối database quản lý ngay trước khi cập nhật operation. Khi worker retry, broker phải xác minh trạng thái backend và tránh thực hiện một thay đổi thứ hai ngoài ý muốn.
+A worker may complete a backend change yet fail before writing the result to the state store. For example, the database expanded successfully, but the broker lost connection to its management database right before updating the operation. When the worker retries, the broker must verify backend state and avoid applying an unintended second modification.
 
-Khi xác nhận operation hoàn tất, nên cập nhật trong một transaction:
+When confirming operation completion, update within a single transaction:
 
-1. Ghi trạng thái instance đã được xác nhận, ví dụ ACTIVE với plan/configuration mới.
-2. Ghi operation thành SUCCEEDED hoặc FAILED.
-3. Ghi completed_at, result_code và mô tả an toàn.
-4. Tính expires_at = completed_at + retention_period.
-5. Ghi audit/outbox event nếu cần.
+1. Write the confirmed instance state, e.g. ACTIVE with the new plan/configuration.
+2. Mark the operation SUCCEEDED or FAILED.
+3. Write completed_at, result_code, and a safe description.
+4. Compute expires_at = completed_at + retention_period.
+5. Write an audit/outbox event if required.
 
-Nếu instance state và operation state nằm cùng database, transaction có thể bảo đảm chúng nhất quán. Nếu chúng nằm ở các hệ thống khác nhau, cần outbox/inbox hoặc một quy trình reconcile có thể chạy lại. Không để instance thể hiện plan mới trong khi operation vẫn IN_PROGRESS vô thời hạn nếu backend đã hoàn tất.
+If instance state and operation state reside in the same database, a transaction guarantees consistency. If they reside across separate systems, use an outbox/inbox or an idempotent reconciliation process. Never leave the instance showing the new plan while the operation stays IN_PROGRESS indefinitely if the backend already finished.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 @Transactional
@@ -185,7 +185,7 @@ public void completeSuccessfully(
                     .orElseThrow(OperationNotFoundException::new);
 
     if (operation.isTerminal()) {
-        return; // completion retry không ghi đè kết quả terminal
+        return; // completion retry does not overwrite terminal result
     }
 
     instanceRepository.save(snapshot);
@@ -194,75 +194,75 @@ public void completeSuccessfully(
             completedAt,
             completedAt.plus(retention),
             "COMPLETED",
-            "Thao tác đã hoàn tất");
+            "Operation completed");
 }
 ~~~
 
-Đây là pseudocode; các repository method và kiểu InstanceSnapshot thuộc ứng dụng. Cần kiểm tra version/lease để worker cũ không ghi kết quả sau worker mới. Nếu backend đã thay đổi nhưng transaction ghi state thất bại, lần chạy tiếp theo phải reconcile với backend trước khi quyết định terminal result.
+This is pseudocode; repository methods and InstanceSnapshot belong to the application. Check version/lease so a stale worker cannot write results after a newer worker. If the backend already changed while the state-recording transaction failed, the next run must reconcile with the backend before deciding the terminal result.
 
-## 6. Chọn thời hạn lưu kết quả
+## 6. Choosing the result retention window
 
-Retention period nên dựa trên thời gian nền tảng có thể tiếp tục polling, retry HTTP và khôi phục sau sự cố. Không có một con số phù hợp cho mọi broker. Cần chọn chính sách theo loại operation, đặc tính nền tảng và yêu cầu audit.
+The retention period should reflect how long the platform may continue polling, retrying HTTP calls, and recovering from outages. No single number fits every broker. Choose a policy based on operation type, platform behavior, and audit requirements.
 
-Ví dụ bảng cấu hình:
+Example configuration table:
 
-| Loại dữ liệu | Retention minh họa | Lý do |
+| Data type | Illustrative retention | Reason |
 |---|---:|---|
-| Operation đang chạy | Không áp dụng TTL terminal | Phải giữ đến khi hoàn tất hoặc được xử lý recovery |
-| Kết quả provision terminal | 24–72 giờ | Nền tảng có thời gian polling và retry sau gián đoạn |
-| Kết quả update terminal | 24–72 giờ | Có thể cần polling lại sau timeout hoặc restart |
-| Kết quả deprovision terminal | 24–72 giờ hoặc theo policy dài hơn | Nền tảng có thể cần xác nhận việc thu hồi |
-| Tombstone instance | Theo chính sách vòng đời và chống request lặp | Giúp nhận diện instance đã bị xóa |
-| Audit event tối thiểu | Theo chính sách kiểm toán riêng | Lưu dấu vết mà không giữ toàn bộ payload vận hành |
+| Running operation | No terminal TTL applied | Must be retained until completion or recovery handling |
+| Terminal provision result | 24–72 hours | Gives platform time to poll and retry after interruptions |
+| Terminal update result | 24–72 hours | May need re-polling after timeouts or restarts |
+| Terminal deprovision result | 24–72 hours or longer policy | Platform may need to confirm deprovisioning |
+| Instance tombstone | Per lifecycle and duplicate-request policy | Helps identify already-deleted instances |
+| Minimal audit event | Per separate audit policy | Preserves trail without holding full operational payloads |
 
-Các khoảng thời gian trên chỉ là ví dụ cấu hình, không phải giá trị bắt buộc của OSB. Broker cần đặt retention dài hơn khoảng polling/retry tối đa mà nền tảng có thể thực hiện, cộng thêm biên an toàn cho gián đoạn mạng, lịch bảo trì và khôi phục control plane.
+The durations above are illustrative configuration examples, not mandatory OSB values. The broker must set retention longer than the maximum polling/retry window the platform might execute, plus a safety margin for network outages, maintenance windows, and control-plane recovery.
 
-Retention nên được cấu hình tập trung, có thể khác nhau theo operation type. Khi thay đổi chính sách, cần quyết định policy mới áp dụng cho operation được tạo từ thời điểm nào. Không nên thay đổi expires_at của mọi operation terminal một cách âm thầm nếu điều đó có thể xóa sớm kết quả mà nền tảng đang chờ.
+Retention should be configured centrally and may vary by operation type. When updating policy, decide from which creation timestamp the new policy applies. Never silently shorten expires_at for existing terminal operations if doing so could prematurely delete results the platform is still waiting on.
 
-## 7. Operation retention khác với worker lease và operation timeout
+## 7. Operation retention vs. worker leases and operation timeouts
 
-Ba khái niệm này giải quyết ba vấn đề khác nhau:
+These three mechanisms solve three different problems:
 
-| Cơ chế | Mục đích | Áp dụng khi nào |
+| Mechanism | Purpose | When applied |
 |---|---|---|
-| Operation timeout/deadline | Giới hạn thời gian xử lý nghiệp vụ | Operation chạy lâu hơn SLA hoặc deadline đã định |
-| Worker lease | Xác định worker nào đang giữ quyền xử lý operation | Worker nhận việc và cần gia hạn quyền xử lý |
-| Terminal result retention | Giữ kết quả sau khi operation hoàn tất | Operation đã SUCCEEDED/FAILED/CANCELLED |
+| Operation timeout/deadline | Caps business processing duration | Operation runs longer than SLA or configured deadline |
+| Worker lease | Identifies which worker holds execution rights for an operation | Worker claims work and must renew execution rights |
+| Terminal result retention | Preserves results after operation completion | Operation is SUCCEEDED/FAILED/CANCELLED |
 
-Nếu worker chết, lease có thể hết hạn để worker khác nhận lại operation. Điều đó không làm operation trở thành expired và không xóa kết quả cuối. Ngược lại, một operation đã thành công có thể vẫn được giữ nhiều giờ dù không còn worker nào xử lý nó.
+If a worker dies, its lease can expire so another worker takes over the operation. That does not make the operation expired and does not delete final results. Conversely, a succeeded operation can remain retained for many hours even though no worker is processing it anymore.
 
-Không dùng expires_at của terminal result để điều khiển lease. Cũng không dùng lease expiry làm bằng chứng backend chưa thực hiện tác vụ. Worker mới phải đọc checkpoint và reconcile trước khi gửi lại lệnh có tác dụng phụ.
+Never use terminal-result expires_at to govern leases. Nor treat lease expiry as proof that the backend did not execute the task. A new worker must read checkpoints and reconcile before reissuing commands with side effects.
 
-## 8. Xử lý operation key không còn hợp lệ
+## 8. Handling invalid operation keys
 
-Một operation key có thể không còn dùng được vì nhiều nguyên nhân:
+An operation key can become invalid for several reasons:
 
-| Trường hợp | Ý nghĩa | Cách xử lý |
+| Case | Meaning | Handling |
 |---|---|---|
-| Operation ID chưa từng tồn tại | Request có key sai hoặc không thuộc broker | Không đoán operation khác; trả lỗi theo hợp đồng |
-| Operation đã hết retention và bị purge | Kết quả cuối không còn được lưu | Xử lý như operation hết hạn/không còn hợp lệ theo response mapping đã công bố |
-| Operation thuộc instance khác | ID bị dùng sai ngữ cảnh hoặc caller gửi nhầm | Từ chối; không trả thông tin operation khác |
-| Service/plan ID không khớp | Request polling không tương ứng với operation đã lưu | Xử lý theo validation của OSB; không trả kết quả của operation khác |
-| Operation key cũ sau khi instance có operation mới | Polling tham chiếu thao tác trước | Trả kết quả của operation cũ nếu còn retention; không tự chuyển sang operation mới |
-| Operation đang chạy nhưng worker lease hết hạn | Có thể cần worker khác tiếp tục | Giữ operation, thực hiện recovery/reconcile; không coi là terminal |
-| Instance đã deprovision | Resource lifecycle đã kết thúc | Ánh xạ theo semantics last operation và instance của OSB |
+| Operation ID never existed | Request has a wrong key or does not belong to the broker | Do not guess another operation; return error per contract |
+| Operation exceeded retention and was purged | Final result is no longer stored | Handle as expired/invalid operation per published response mapping |
+| Operation belongs to another instance | ID used out of context or sent mistakenly by caller | Reject; never disclose another operation's data |
+| Service/plan ID mismatch | Polling request does not match stored operation | Handle per OSB validation; never return another operation's result |
+| Old operation key after instance has newer operation | Poll references a prior task | Return old operation's result if still within retention; do not silently switch to new operation |
+| Running operation with expired worker lease | Another worker may need to resume | Retain operation, run recovery/reconcile; do not treat as terminal |
+| Instance already deprovisioned | Resource lifecycle ended | Map per OSB last operation and instance semantics |
 
-Đặc biệt, không được lấy operation mới nhất của instance rồi trả cho mọi request last operation bất kể operation key được gửi là gì. Nếu nền tảng đang polling operation A nhưng broker trả kết quả của operation B, nền tảng có thể kết luận sai về provision/update/deprovision.
+In particular, never blindly fetch the instance's latest operation and return it for every last operation request regardless of the sent operation key. If the platform is polling operation A while the broker returns operation B's result, the platform may draw wrong conclusions about provision/update/deprovision.
 
-Nếu operation key không được gửi trong request, broker cần áp dụng đúng quy tắc last operation của phiên bản OSB/framework đang hỗ trợ, chẳng hạn xác định operation liên quan theo instance và ngữ cảnh service/plan. Nếu operation key được gửi, phải xác minh nó thuộc đúng instance và loại thao tác.
+If the operation key is omitted from the request, the broker must apply the exact last operation rule of its supported OSB/framework version, such as identifying the relevant operation by instance and service/plan context. If an operation key is provided, verify it belongs to the right instance and operation type.
 
-## 9. Phân biệt unknown, expired, failed và in progress
+## 9. Distinguishing unknown, expired, failed, and in progress
 
-Các trạng thái này không thể thay thế cho nhau:
+These states are not interchangeable:
 
-- **Unknown:** broker không có record hoặc tombstone chứng minh operation từng tồn tại.
-- **Expired:** broker biết operation từng tồn tại nhưng terminal result đã hết retention.
-- **Failed:** operation đã chạy và kết thúc với kết quả thất bại; đây là một terminal result hợp lệ cần được giữ trong retention.
-- **In progress:** operation vẫn đang được xử lý hoặc đang chờ worker/recovery.
+- **Unknown:** the broker has no record or tombstone proving the operation ever existed.
+- **Expired:** the broker knows the operation existed, but its terminal result exceeded retention.
+- **Failed:** the operation ran and ended with a failure outcome; this is a valid terminal result that must be retained during the retention window.
+- **In progress:** the operation is still running or awaiting a worker/recovery.
 
-Không trả failed chỉ vì record không tìm thấy; như vậy sẽ biến lỗi tra cứu thành kết quả nghiệp vụ. Không trả in progress vô thời hạn cho operation đã bị purge; nền tảng sẽ polling mãi. Không trả succeeded chỉ vì instance hiện tại có vẻ đã tồn tại; phải liên kết kết quả với đúng operation.
+Never return failed just because a record was not found; that turns a lookup failure into a business outcome. Never return in progress indefinitely for a purged operation; the platform will poll forever. Never return succeeded merely because the instance currently appears to exist; tie the result to the specific operation.
 
-Để phân biệt unknown và expired, broker có thể giữ một tombstone operation tối thiểu lâu hơn payload kết quả:
+To distinguish unknown from expired, the broker can retain a minimal operation tombstone longer than the result payload:
 
 ~~~java
 public record OperationTombstone(
@@ -274,38 +274,38 @@ public record OperationTombstone(
 }
 ~~~
 
-Tombstone không cần chứa response description đầy đủ hoặc parameters. Nó chỉ giúp broker biết operation từng tồn tại và kết quả đã bị dọn. Nếu cả record và tombstone đều hết hạn, request cũ trở thành unknown theo khả năng thông tin còn lại.
+A tombstone does not need full response descriptions or parameters. It simply tells the broker the operation existed and its result was cleaned up. Once both the record and tombstone expire, old requests become unknown given remaining information.
 
-## 10. Response mapping cho last operation
+## 10. Response mapping for last operation
 
-Endpoint last operation cần trả đúng trạng thái OSB và không để lộ lỗi nội bộ:
+The last operation endpoint must return accurate OSB states without exposing internal errors:
 
-| Kết quả nội bộ | Nội dung response phù hợp |
+| Internal outcome | Appropriate response content |
 |---|---|
-| PENDING/IN_PROGRESS | state: in progress; mô tả tiến độ ngắn nếu có ích |
-| SUCCEEDED | state: succeeded; mô tả kết quả đã xác nhận |
-| FAILED | state: failed; mô tả lỗi đã chuẩn hóa, đủ để hiểu thao tác không thành công |
-| Operation unknown/expired | Trả lỗi theo response code và semantics của phiên bản OSB/framework; không giả làm một trạng thái terminal |
-| Caller không được phép truy vấn | Từ chối theo authorization policy; không tiết lộ operation của tenant khác |
-| State store tạm thời lỗi | Trả lỗi phụ thuộc phù hợp; không suy đoán operation đã thành công hay thất bại |
+| PENDING/IN_PROGRESS | state: in progress; brief progress description if helpful |
+| SUCCEEDED | state: succeeded; confirmed completion description |
+| FAILED | state: failed; normalized error description clear enough to show the operation did not succeed |
+| Operation unknown/expired | Return error per OSB/framework version response codes and semantics; never fake a terminal state |
+| Caller unauthorized to query | Reject per authorization policy; never disclose another tenant's operation |
+| State store temporarily failing | Return appropriate dependency error; never guess whether the operation succeeded or failed |
 
-Không đưa stack trace, SQL, tên secret, token hoặc raw exception message vào description. Có thể lưu resultCode nội bộ để support tra cứu, còn response chỉ dùng thông báo đã được chuẩn hóa.
+Never include stack traces, SQL, secret names, tokens, or raw exception messages in description. Store an internal resultCode for support lookups, while responses use sanitized messages.
 
-Mã HTTP cho operation không tồn tại, hết hạn hoặc instance đã mất cần được ánh xạ theo đúng phiên bản OSB và contract mà broker triển khai. Không tự coi mọi trường hợp là 404 hoặc 410; hai mã có ngữ nghĩa khác nhau và có thể làm nền tảng xử lý vòng đời khác nhau. Contract test phải khóa hành vi cụ thể của broker.
+HTTP status codes for nonexistent operations, expired operations, or missing instances must map according to the exact OSB version and contract implemented by the broker. Do not blindly treat every case as 404 or 410; the two codes carry different semantics and can make the platform handle lifecycles differently. Contract tests must pin down the broker's exact behavior.
 
-## 11. Tích hợp với Spring Cloud Open Service Broker
+## 11. Integration with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp extension point để ứng dụng triển khai truy vấn last operation trong luồng service instance. Tùy phiên bản, handler nhận request model có các định danh instance/service/plan và operation key, sau đó trả model trạng thái operation của framework.
+Spring Cloud Open Service Broker provides extension points for applications to implement last operation lookups in the service instance flow. Depending on the version, the handler receives a request model containing instance/service/plan identifiers and operation key, and returns the framework's operation status model.
 
-Nên giữ phân lớp:
+Keep layering clear:
 
-1. **OSB handler:** đọc request model và chuyển thành LastOperationQuery.
-2. **Application service:** xác minh caller, instance, operation key và trạng thái.
-3. **Operation repository:** đọc record terminal hoặc record đang chạy.
-4. **Retention policy:** xác định record còn trong thời gian công bố hay đã hết hạn.
-5. **Response mapper:** ánh xạ trạng thái nội bộ sang in progress, succeeded hoặc failed.
+1. **OSB handler:** reads the request model and converts it to a LastOperationQuery.
+2. **Application service:** verifies caller, instance, operation key, and state.
+3. **Operation repository:** reads terminal or running records.
+4. **Retention policy:** determines whether the record is within the published window or expired.
+5. **Response mapper:** maps internal state to in progress, succeeded, or failed.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 public Mono<LastOperationResult> getLastOperation(
@@ -327,24 +327,24 @@ public Mono<LastOperationResult> getLastOperation(
 }
 ~~~
 
-Đây là pseudocode minh họa; LastOperationQuery, LastOperationResult và repository thuộc ứng dụng. Chữ ký method thực tế phải theo phiên bản Spring Cloud Open Service Broker đang dùng. Không tự tạo HTTP response trong repository hoặc infrastructure adapter.
+This is illustrative pseudocode; LastOperationQuery, LastOperationResult, and the repository belong to the application. Actual method signatures must follow your installed Spring Cloud Open Service Broker version. Never construct raw HTTP responses inside repositories or infrastructure adapters.
 
-Nếu repository truy vấn blocking, không chạy trực tiếp trên event loop của ứng dụng reactive. Có thể dùng reactive data access hoặc scheduler phù hợp. Thời gian đọc state store cần ngắn; endpoint polling không nên gọi lại toàn bộ workflow provision chỉ để xác định kết quả.
+If the repository uses blocking queries, never execute them directly on a reactive application's event loop. Use reactive data access or an appropriate scheduler. State store reads should stay fast; the polling endpoint must never re-run the provisioning workflow just to determine an outcome.
 
-## 12. Job dọn dẹp operation hết hạn
+## 12. Cleanup job for expired operations
 
-Cleanup job có thể chạy định kỳ để tìm operation terminal đã quá expires_at. Job phải an toàn khi chạy nhiều replica và có thể retry:
+A cleanup job can run periodically to locate terminal operations past expires_at. The job must be safe across multiple replicas and retryable:
 
-1. Chọn batch operation có trạng thái terminal và expires_at <= now.
-2. Bỏ qua record đang có lease hoặc không ở trạng thái terminal.
-3. Tạo tombstone tối thiểu nếu policy cần phân biệt expired với unknown.
-4. Xóa payload/result fields không còn cần thiết hoặc chuyển sang kho archive phù hợp.
-5. Cập nhật trạng thái purge và thời điểm purge.
-6. Ghi metric số record đã dọn, lỗi và thời gian xử lý.
+1. Select a batch of operations in terminal state where expires_at <= now.
+2. Skip records currently holding a lease or not in a terminal state.
+3. Create a minimal tombstone if policy requires distinguishing expired from unknown.
+4. Delete unnecessary payload/result fields or move them to an appropriate archive store.
+5. Update purge status and purge timestamp.
+6. Emit metrics for purged record count, errors, and processing duration.
 
-Không tải toàn bộ operation table vào bộ nhớ. Dùng index trên status và expires_at, xử lý theo batch và kiểm soát số lượng bản ghi mỗi lượt. Nếu nhiều worker cleanup cùng chạy, dùng row locking/skip locked, claim token hoặc optimistic version để tránh xóa lặp gây lỗi.
+Never load the entire operation table into memory. Index status and expires_at, process in batches, and bound record counts per pass. If multiple cleanup workers run concurrently, use row locking/skip locked, claim tokens, or optimistic versioning to prevent duplicate-delete errors.
 
-Ví dụ truy vấn tối giản:
+Minimal query example:
 
 ~~~sql
 DELETE FROM broker_operation
@@ -352,61 +352,61 @@ WHERE status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
   AND expires_at <= :now;
 ~~~
 
-Đây chỉ là ví dụ truy vấn tối giản. Hệ thống cần thêm bước tạo tombstone, kiểm tra quan hệ với instance, xử lý audit và concurrency trước khi xóa thật. Không áp dụng câu lệnh này cho operation đang PENDING hoặc IN_PROGRESS.
+This is only a minimal query example. Real systems need tombstone creation, instance relationship checks, auditing, and concurrency handling before hard deletion. Never run this statement against PENDING or IN_PROGRESS operations.
 
-## 13. Giữ kết quả cuối nhưng giảm dữ liệu nhạy cảm
+## 13. Retaining final results while minimizing sensitive data
 
-Terminal result nên đủ để trả polling và hỗ trợ vận hành, nhưng không cần giữ toàn bộ request/response. Một record tối thiểu có thể gồm:
+Terminal results should be sufficient for polling and operations support, without keeping entire requests/responses. A minimal record can include:
 
-- Operation ID, instance ID và operation type.
-- Trạng thái cuối, mã kết quả và mô tả đã chuẩn hóa.
-- Thời điểm tạo, hoàn tất và hết hạn.
-- Service/plan ID cần thiết để xác minh ngữ cảnh.
-- Correlation ID hoặc audit reference nếu cần điều tra.
+- Operation ID, instance ID, and operation type.
+- Final state, result code, and normalized description.
+- Creation, completion, and expiration timestamps.
+- Service/plan IDs needed to validate context.
+- Correlation ID or audit reference when investigation is needed.
 
-Không lưu trong terminal result:
+Do not store in terminal results:
 
-- Password, access token, private key hoặc credentials binding.
-- Toàn bộ payload parameters nếu không cần cho audit.
-- Raw stack trace hoặc nội dung exception có thể chứa dữ liệu nhạy cảm.
-- Thông tin của tenant khác hoặc chi tiết backend không cần thiết cho caller.
+- Passwords, access tokens, private keys, or binding credentials.
+- Entire parameter payloads unless required for auditing.
+- Raw stack traces or exception text that may leak sensitive data.
+- Other tenants' information or backend details unnecessary for the caller.
 
-Quyền đọc operation record cần được giới hạn. Endpoint last operation phải xác thực caller và xác minh phạm vi instance; operation ID khó đoán không thay thế authorization. Log và metric nên dùng mã operation/correlation đã chuẩn hóa, tránh ghi nguyên response có dữ liệu khách hàng.
+Read access to operation records must be restricted. The last operation endpoint must authenticate callers and verify instance scope; hard-to-guess operation IDs do not replace authorization. Logs and metrics should use normalized operation/correlation codes rather than printing raw responses containing customer data.
 
-## 14. Kiểm thử retention và operation không còn hợp lệ
+## 14. Testing retention and invalid operations
 
-Kiểm thử cần xác minh cả state machine, polling và cleanup:
+Tests must verify the state machine, polling, and cleanup:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Operation đang IN_PROGRESS vượt thời gian retention cấu hình | Không bị cleanup chỉ vì tuổi record |
-| Worker hoàn tất thành công | Lưu terminal result và tính expires_at từ completed_at |
-| Nền tảng polling sau khi operation thành công | Vẫn nhận succeeded trong retention window |
-| Operation thất bại | Giữ failed cùng mô tả an toàn trong retention window |
-| Operation key unknown | Không trả kết quả của operation khác |
-| Operation key expired | Trả lỗi theo contract đã định nghĩa; không giả làm in progress hoặc succeeded |
-| Operation key thuộc instance khác | Từ chối và không tiết lộ dữ liệu |
-| Instance có operation mới | Polling operation cũ vẫn tham chiếu đúng operation cũ nếu còn retention |
-| Worker lease hết hạn | Operation được recovery, không bị đánh dấu expired |
-| Hai cleanup worker cùng chạy | Chỉ một worker purge mỗi record; không xóa operation active |
-| State store tạm thời unavailable | Không suy đoán kết quả cuối |
-| Terminal result có secret trong exception | Secret không xuất hiện trong description, log hoặc audit summary |
+| IN_PROGRESS operation exceeds configured retention duration | Not cleaned up merely due to record age |
+| Worker completes successfully | Saves terminal result and computes expires_at from completed_at |
+| Platform polls after operation succeeds | Still receives succeeded within the retention window |
+| Operation fails | Retains failed with safe description within the retention window |
+| Unknown operation key | Does not return another operation's result |
+| Expired operation key | Returns error per defined contract; never fakes in progress or succeeded |
+| Operation key belongs to another instance | Rejects and discloses no data |
+| Instance has a newer operation | Polling old key still references old operation if within retention |
+| Worker lease expires | Operation is recovered, not marked expired |
+| Two cleanup workers run concurrently | Only one worker purges each record; active operations untouched |
+| State store temporarily unavailable | Does not guess final outcome |
+| Terminal result had secret in exception | Secret never appears in description, logs, or audit summaries |
 
-Nên dùng clock có thể điều khiển trong unit test để kiểm tra completed_at, expires_at và ranh giới thời gian. Integration test cần kiểm tra transaction giữa instance state và operation state, job cleanup theo batch, tombstone và request polling ngay trước/sau khi hết retention.
+Use a controllable clock in unit tests to verify completed_at, expires_at, and boundary timestamps. Integration tests should verify transactions between instance state and operation state, batched cleanup jobs, tombstones, and polling requests right before/after retention expires.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- Xóa operation ngay khi worker ghi thành công hoặc thất bại.
-- Tính retention từ lúc tạo operation khiến operation chạy lâu bị xóa trước khi hoàn tất.
-- Dùng cùng một TTL cho operation processing, worker lease và terminal result.
-- Trả operation mới nhất thay cho operation key mà nền tảng đang polling.
-- Coi operation unknown là failed hoặc succeeded.
-- Trả in progress mãi khi terminal result đã bị purge.
-- Xóa terminal result mà không có policy hoặc tombstone để xử lý request cũ.
-- Giữ raw exception, credentials hoặc toàn bộ request parameters trong record kết quả.
-- Cleanup job xóa record đang chạy hoặc operation đang được worker lease.
-- Không kiểm tra caller/tenant khi truy vấn last operation.
+- Deleting the operation as soon as the worker records success or failure.
+- Computing retention from operation creation time, causing long-running operations to be deleted before completion.
+- Using one TTL for operation processing, worker leases, and terminal results.
+- Returning the latest operation instead of the operation key the platform is polling.
+- Treating unknown operations as failed or succeeded.
+- Returning in progress forever once a terminal result has been purged.
+- Deleting terminal results without a policy or tombstone to handle stale requests.
+- Storing raw exceptions, credentials, or full request parameters in result records.
+- Cleanup jobs deleting active records or operations under a worker lease.
+- Failing to validate caller/tenant when querying last operation.
 
-## Kết luận
+## Conclusion
 
-Kết quả cuối của asynchronous operation phải được lưu đủ lâu để nền tảng có thể polling và nhận được trạng thái succeeded hoặc failed sau khi worker hoàn tất. Retention bắt đầu từ completed_at, chỉ áp dụng cho terminal result; operation đang chạy được quản lý bằng deadline, lease và recovery riêng. Khi operation key unknown, expired, stale hoặc không khớp instance, broker phải phân biệt đúng nguyên nhân và ánh xạ lỗi theo hợp đồng OSB, tuyệt đối không trả kết quả của một operation khác. Kết hợp lưu terminal result nguyên tử, retention policy có cấu hình, tombstone tối thiểu và cleanup job idempotent giúp service broker Spring Cloud duy trì polling đáng tin cậy mà vẫn kiểm soát được dung lượng state store và dữ liệu nhạy cảm.
+The final result of an asynchronous operation must be retained long enough for the platform to poll and receive succeeded or failed after the worker finishes. Retention starts at completed_at and applies only to terminal results; running operations are governed separately by deadlines, leases, and recovery. When an operation key is unknown, expired, stale, or mismatched to an instance, the broker must distinguish the exact cause and map errors per the OSB contract—never returning another operation's outcome. Combining atomic terminal-result persistence, configurable retention policies, minimal tombstones, and idempotent cleanup jobs enables a Spring Cloud service broker to sustain reliable polling while keeping state-store growth and sensitive data under control.

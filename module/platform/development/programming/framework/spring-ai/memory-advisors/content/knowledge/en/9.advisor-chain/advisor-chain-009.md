@@ -1,54 +1,54 @@
-# Dừng chuỗi, trả phản hồi sớm và tác động tới bộ nhớ trong Spring AI
+# Short-Circuiting the Chain, Early Responses, and Memory Impact in Spring AI
 
-## 1. Tại sao dừng một Advisor có thể làm thay đổi trí nhớ của chatbot?
+## 1. Why Can Stopping One Advisor Alter a Chatbot's Memory?
 
-Hãy tưởng tượng chatbot tư vấn học tập dùng `ChatClient` với ba bước xử lý: xác minh quyền truy cập, nạp lịch sử qua `MessageChatMemoryAdvisor` rồi gọi mô hình. Khi người dùng hết hạn mức, ứng dụng muốn trả ngay thông báo “Bạn đã vượt giới hạn lượt hỏi hôm nay” mà **không gọi mô hình**.
+Imagine a study-advisor chatbot using `ChatClient` with three processing steps: verifying access permissions, loading history via `MessageChatMemoryAdvisor`, and calling the model. When a user hits their quota, the application wants to immediately return `"You have exceeded today's question limit"` **without calling the model**.
 
-Nghe có vẻ đơn giản: một Advisor kiểm tra hạn mức và trả lời sớm. Nhưng còn các câu hỏi khác:
+It sounds simple: an Advisor checks quota and responds early. Yet several questions follow:
 
-- Câu hỏi bị chặn có được ghi vào `ChatMemory` không?
-- Nếu cache trả lại câu trả lời cũ, lượt trao đổi mới có được thêm vào lịch sử không?
-- Nếu Advisor kiểm tra quyền chạy **sau** Memory Advisor, liệu lịch sử có bị đọc trước khi quyền được xác minh?
-- Nếu đã đi qua một Advisor đo lường, bộ đếm và log có được kết thúc khi chuỗi bị chặn?
-- Với streaming, phản hồi sớm có thể làm rò rỉ một phần dữ liệu hoặc lưu một câu trả lời dở dang không?
+- Is the blocked question written to `ChatMemory`?
+- If a cache returns an old answer, is the new exchange added to history?
+- If the permission-checking Advisor runs **after** the Memory Advisor, was history already read before permissions were verified?
+- If an instrumentation Advisor already ran before the block, do counters and logs close properly when the chain short-circuits?
+- With streaming, could an early response leak partial data or persist an incomplete answer?
 
-Những câu hỏi này dẫn đến chủ đề **dừng chuỗi, trả phản hồi sớm (short-circuit) và tác động tới bộ nhớ**.
+These questions lead to the topic of **short-circuiting the chain, returning early responses, and their impact on memory**.
 
-Đây là bài thuộc chương **Chuỗi Advisor** của module **SPRING_AI_MEMORY_ADVISORS**, nơi học cách quản lý ngữ cảnh hội thoại Spring AI bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; thực hành lưu/truy xuất thông điệp, giới hạn cửa sổ, kết hợp bộ nhớ ngữ nghĩa từ Vector Store và kiểm soát quyền riêng tư, chi phí, tính nhất quán.
+This lesson belongs to the **Advisor Chain** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, which covers managing Spring AI conversation context with `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; practicing message persistence/retrieval, window limits, semantic memory from Vector Store, and controlling privacy, cost, and consistency.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa của `nextCall(...)` và `nextStream(...)` trong chuỗi Advisor.
-2. Phân biệt **dừng chuỗi** với **trả lời nhanh nhưng vẫn gọi các Advisor khác**.
-3. Dự đoán Advisor nào đã chạy, Advisor nào không chạy và hậu xử lý nào còn có thể thực hiện.
-4. Phân tích các kịch bản `MessageChatMemoryAdvisor` nằm trước hoặc sau một Advisor trả lời sớm.
-5. Định nghĩa chính sách lưu hay không lưu các lượt bị chặn, trả từ cache hoặc lỗi.
-6. Kiểm thử logging, metrics, bảo mật, RAG, concurrency và streaming trong trường hợp short-circuit.
+1. Explain the role of `nextCall(...)` and `nextStream(...)` in the Advisor chain.
+2. Distinguish **short-circuiting the chain** from **fast responses that still invoke other Advisors**.
+3. Predict which Advisors already ran, which did not run, and what post-processing may still execute.
+4. Analyze scenarios where `MessageChatMemoryAdvisor` sits before or after an early-responding Advisor.
+5. Define clear policies for saving—or not saving—blocked, cached, or errored turns.
+6. Test logging, metrics, security, RAG, concurrency, and streaming under short-circuit conditions.
 
-## 2. Advisor chain là gì?
+## 2. What Is an Advisor Chain?
 
-Trong `ChatClient`, Advisor là thành phần mở rộng luồng xử lý request/response. Một Advisor có thể bổ sung prompt, đọc bộ nhớ, truy hồi tài liệu, áp dụng guardrail, đo thời gian hoặc điều chỉnh kết quả. Các Advisor được tổ chức thành chuỗi và có thứ tự.
+In `ChatClient`, an Advisor extends the request/response processing pipeline. An Advisor can augment prompts, read memory, retrieve documents, apply guardrails, measure latency, or adjust results. Advisors are organized into an ordered chain.
 
-Ở API Spring AI 1.x thường gặp:
+In the common Spring AI 1.x API:
 
-- `CallAdvisor` xử lý lời gọi đồng bộ với phương thức `adviseCall(...)` và `CallAdvisorChain`.
-- `StreamAdvisor` xử lý lời gọi streaming với `adviseStream(...)` và `StreamAdvisorChain`.
-- `ChatClientRequest` chứa request và context phục vụ Advisor.
-- `ChatClientResponse` chứa dữ liệu response và context để các Advisor phối hợp.
-- `getOrder()` xác định thứ tự ưu tiên trong chuỗi; `getName()` cung cấp tên Advisor.
-- Các Advisor tự chọn gọi tiếp hay không bằng cách gọi `chain.nextCall(request)` hoặc `chain.nextStream(request)`.
+- `CallAdvisor` handles synchronous calls via `adviseCall(...)` and `CallAdvisorChain`.
+- `StreamAdvisor` handles streaming calls via `adviseStream(...)` and `StreamAdvisorChain`.
+- `ChatClientRequest` holds the request and Advisor context.
+- `ChatClientResponse` holds response data and shared Advisor context.
+- `getOrder()` defines priority in the chain; `getName()` provides the Advisor's name.
+- Advisors choose whether to forward by calling `chain.nextCall(request)` or `chain.nextStream(request)`.
 
-Tùy phiên bản Spring AI, tên kiểu và cách tạo `ChatClientResponse` có thể thay đổi; ví dụ code trong bài theo mô hình API Advisor của dòng 1.x. Khi dự án sử dụng dòng API mới, cần kiểm tra Javadoc và dependency tương ứng.
+Depending on the Spring AI version, type names and how `ChatClientResponse` is constructed may vary; code snippets in this lesson follow the 1.x Advisor API pattern. When working on a newer API branch, verify the corresponding Javadoc and dependencies.
 
-### Khác biệt với controller/service thông thường
+### Difference from a Standard Controller/Service
 
-Một controller có thể tự từ chối request **trước khi tạo** lời gọi `ChatClient`. Advisor lại xử lý **bên trong** chuỗi của client, nơi những bước như truy xuất bộ nhớ và RAG có thể đã xảy ra hoặc chưa xảy ra tùy thứ tự. Vì vậy việc đặt một kiểm tra ở tầng controller hay Advisor có tác động khác nhau đến chi phí và quyền truy cập dữ liệu.
+A controller can reject a request **before even creating** a `ChatClient` call. An Advisor runs **inside** the client chain, where steps like memory lookup and RAG may or may not have run already depending on ordering. Thus, placing a check in the controller versus inside an Advisor has different consequences for cost and data access.
 
-## 3. Một chuỗi bình thường chạy như thế nào?
+## 3. How Does a Normal Chain Execute?
 
-Giả sử theo thứ tự từ ngoài vào trong:
+Suppose from outside to inside the order is:
 
 ```text
 A: AuthorizationAdvisor
@@ -57,7 +57,7 @@ C: RetrievalAdvisor
 D: ChatModel
 ```
 
-Ở luồng đồng bộ, có thể hình dung:
+In a synchronous flow, picture:
 
 ```mermaid
 sequenceDiagram
@@ -69,38 +69,38 @@ sequenceDiagram
     participant L as ChatModel
     C->>A: request
     A->>M: nextCall(request)
-    M->>R: nextCall(request có history)
-    R->>L: nextCall(request có context)
+    M->>R: nextCall(request with history)
+    R->>L: nextCall(request with context)
     L-->>R: model response
     R-->>M: response
-    M-->>A: response và cập nhật memory nếu thích hợp
+    M-->>A: response and memory update if appropriate
     A-->>C: response
 ```
 
-Điểm quan trọng: khi một Advisor gọi `nextCall(...)`, **quyền điều khiển đi tới bước tiếp theo**, sau đó trở về Advisor trước để thực hiện logic sau lời gọi. Đây là dạng xử lý “bao quanh” (around invocation).
+Key point: when an Advisor calls `nextCall(...)`, **control passes to the next step**, then returns to the prior Advisor to execute post-call logic. This is an around-invocation pattern.
 
-Ví dụ dạng khái niệm:
+Conceptual example:
 
 ```java
 ChatClientResponse adviseCall(
         ChatClientRequest request,
         CallAdvisorChain chain) {
 
-    before(request); // Trước các bước phía sau
+    before(request); // Before downstream steps
 
     ChatClientResponse response = chain.nextCall(request);
 
-    after(response); // Sau khi bước phía sau trả về
+    after(response); // After downstream returns
 
     return response;
 }
 ```
 
-Đây là **pseudocode** minh họa hình dạng xử lý. `before` và `after` là hàm ví dụ, không phải API có sẵn.
+This is **pseudocode** illustrating the shape of execution. `before` and `after` are example helper names, not built-in APIs.
 
-### Thứ tự vào và thứ tự ra
+### Inbound and Outbound Order
 
-Nếu A bao B bao C:
+If A wraps B wraps C:
 
 ```text
 A.before
@@ -112,43 +112,43 @@ A.before
 A.after
 ```
 
-Các Advisor có thể có logic khác với mẫu `before / next / after`. Tuy vậy, sơ đồ cho thấy vì sao việc “bỏ qua bước tiếp theo” không đồng nghĩa mọi bước đã thực hiện trước đó tự được hoàn tác.
+Advisors may differ from a strict `before / next / after` template. Nonetheless, the diagram shows why "skipping the next step" does not automatically undo actions already executed before that point.
 
-## 4. Short-circuit: không gọi next nghĩa là gì?
+## 4. Short-Circuit: What Does Skipping `next` Mean?
 
-Một Advisor có quyền **không gọi `nextCall(...)`** mà trực tiếp trả một `ChatClientResponse` phù hợp. Đó là short-circuit. Khi đó:
+An Advisor has the right **not to call `nextCall(...)`** and instead directly return a valid `ChatClientResponse`. That is short-circuiting. When it happens:
 
-- Các Advisor **phía sau** điểm dừng không được gọi trong lượt này.
-- `ChatModel` ở cuối chuỗi không được gọi, nếu mô hình chưa được gọi bởi bước nào trước đó.
-- Các Advisor **phía trước** đã vào luồng vẫn có thể nhận response và thực hiện logic sau `nextCall(...)`.
-- Các tác động đã xảy ra (đọc repository, gọi công cụ, ghi log, ghi message, truy hồi vector) **không tự bị rollback**.
+- Advisors **downstream** of the stopping point are not called on this turn.
+- `ChatModel` at the end of the chain is not called, assuming no earlier step invoked it.
+- Outer Advisors **upstream** that already entered the call still receive the response and execute their post-`nextCall(...)` logic.
+- Side effects that already happened (repository reads, tool calls, logging, message writes, vector retrieval) **are not automatically rolled back**.
 
-Mô tả:
+Illustration:
 
 ```mermaid
 flowchart TD
-    A[ChatClient gọi AuthorizationAdvisor] --> B{Được phép?}
-    B -->|Có| C[MemoryAdvisor: đọc lịch sử]
+    A[ChatClient calls AuthorizationAdvisor] --> B{Allowed?}
+    B -->|Yes| C[MemoryAdvisor: read history]
     C --> D[RetrievalAdvisor]
     D --> E[ChatModel]
-    E --> F[Trả response bình thường]
-    B -->|Không| G[Tạo response từ chối ngay]
-    G --> H[Trả trực tiếp về ChatClient]
+    E --> F[Return normal response]
+    B -->|No| G[Build refusal response immediately]
+    G --> H[Return directly to ChatClient]
 ```
 
-Nếu `AuthorizationAdvisor` ở đầu chuỗi trả ngay khi không được phép, `MemoryAdvisor` và `RetrievalAdvisor` không được vào, và mô hình cũng không nhận câu hỏi bị chặn.
+If `AuthorizationAdvisor` at the head of the chain returns immediately when unauthorized, `MemoryAdvisor` and `RetrievalAdvisor` are never entered, and the model never sees the blocked question.
 
-### Trả sớm không có nghĩa “thành công”
+### Returning Early Does Not Mean "Success"
 
-Phản hồi sớm có thể là thông báo giới hạn lượt dùng, cảnh báo yêu cầu không được phép, hướng dẫn nhập thêm dữ liệu hoặc kết quả lấy từ cache. Việc response được trả từ Advisor **không chứng minh** đã gọi model, đã ghi memory hoặc đã thực hiện nghiệp vụ thành công. Ứng dụng nên có metadata riêng để phân biệt nguồn response.
+An early response might be a quota limit notice, an unauthorized warning, a prompt to supply missing input, or a cached answer. Returning a response from an Advisor **does not prove** the model ran, memory was updated, or the business action succeeded. Applications should attach explicit metadata to distinguish response sources.
 
-### Phản hồi sớm không được tự tạo dữ liệu giả
+### Early Responses Must Never Fabricate Fake Data
 
-Ví dụ user hỏi trạng thái đơn hàng. Nếu thiếu quyền, response nên từ chối hoặc yêu cầu xác thực, không tự trả “đơn đã giao” để làm người dùng yên tâm. Short-circuit chỉ thay đường thực thi, không tăng độ tin cậy của thông tin.
+Suppose a user asks for order status. If unauthorized, the response should refuse or request authentication—not return `"Order delivered"` to appease the user. Short-circuiting only alters execution flow; it never increases data trustworthiness.
 
-## 5. Ví dụ CallAdvisor với nhánh xử lý bình thường và nhánh dừng sớm
+## 5. CallAdvisor Example with Normal and Short-Circuit Branches
 
-Hình thức một `CallAdvisor` có thể được minh họa:
+The structure of a `CallAdvisor` can be illustrated as:
 
 ```java
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
@@ -173,11 +173,11 @@ class QuotaAdvisor implements CallAdvisor {
             CallAdvisorChain chain) {
 
         if (!quotaPolicy.isAllowed(request)) {
-            // Không gọi chain.nextCall(...): dừng chuỗi tại đây.
+            // Do not call chain.nextCall(...): stop the chain here.
             return responseFactory.quotaExceeded(request);
         }
 
-        // Chỉ request hợp lệ mới đi vào các Advisor kế tiếp.
+        // Only valid requests proceed to subsequent Advisors.
         return chain.nextCall(request);
     }
 
@@ -193,117 +193,117 @@ class QuotaAdvisor implements CallAdvisor {
 }
 ```
 
-**Giới hạn của ví dụ:** `QuotaPolicy` và `EarlyResponseFactory` là **abstraction do ứng dụng tự định nghĩa**, không phải class của Spring AI. Phần tạo `ChatClientResponse` từ một kết quả nghiệp vụ phải dựa trên constructor/builder phù hợp phiên bản đang sử dụng. Đoạn mã là *khung thiết kế* chứ chưa phải lớp có thể biên dịch nếu thiếu hai thành phần này.
+**Scope limitation of this example:** `QuotaPolicy` and `EarlyResponseFactory` are **application-defined abstractions**, not Spring AI classes. Constructing a `ChatClientResponse` from a business result must use the constructor/builder matching your version. This code is a *design skeleton*, not a standalone compilable class without those two helpers.
 
-Việc tách `responseFactory` là có chủ đích:
+Separating `responseFactory` is intentional:
 
-- Không tự giả định một constructor cho `ChatClientResponse` tồn tại ở mọi phiên bản.
-- Có một nơi chuẩn hóa response bị chặn (nội dung, metadata, trạng thái nghiệp vụ).
-- Tạo đầu ra đủ hợp lệ để những Advisor phía trước xử lý được, nếu có.
-- Không đưa khóa bí mật hoặc thông tin quota của tenant khác vào response.
+- Avoids assuming a single `ChatClientResponse` constructor exists across all versions.
+- Centralizes formatting for blocked responses (text, metadata, business status).
+- Produces output valid enough for outer Advisors to handle cleanly, if any exist.
+- Prevents leaking secret keys or another tenant's quota details in the response.
 
-### Phiên bản đơn giản hơn khi không cần trả ChatClientResponse
+### Simpler Alternative When `ChatClientResponse` Is Unnecessary
 
-Nếu ứng dụng chỉ cần trả HTTP `429 Too Many Requests`, tầng API/controller có thể kiểm tra quota **trước** khi gọi `ChatClient`. Khi đó không cần tự tạo synthetic `ChatClientResponse` và không phát sinh một lượt chat memory nào qua Advisor. Đặt chính sách ở đâu là quyết định kiến trúc, không bắt buộc mọi từ chối phải ở trong Advisor.
+If the application only needs to return HTTP `429 Too Many Requests`, the API/controller layer can check quota **before** calling `ChatClient`. Then there is no need to synthesize a `ChatClientResponse`, and no Advisor-driven chat memory turn is triggered. Where to enforce a policy is an architectural choice; not every rejection has to live inside an Advisor.
 
-## 6. Thứ tự Advisor quyết định tác động tới bộ nhớ
+## 6. Advisor Order Determines Memory Impact
 
-Đây là trọng tâm thực hành.
+This is the practical core of the lesson.
 
-### 6.1. Trường hợp A: kiểm tra trước Memory Advisor
+### 6.1. Case A: Checking Before the Memory Advisor
 
 ```text
 QuotaAdvisor
     |
-    +-- Không hợp lệ --> Trả sớm
+    +-- Invalid --> Return early
     |
-    +-- Hợp lệ ------> MessageChatMemoryAdvisor
+    +-- Valid ----> MessageChatMemoryAdvisor
                            |
                            +--> ChatMemory
                            +--> ChatModel
 ```
 
-Trong trường hợp bị chặn:
+When blocked:
 
-- Memory Advisor **không được gọi**.
-- Các hoạt động đọc/ghi do Memory Advisor thực hiện **không xảy ra trong lượt bị chặn**.
-- ChatModel không được gọi qua chuỗi đó.
-- Không thể kết luận “không có dữ liệu nào được lưu ở toàn hệ thống”: QuotaAdvisor hoặc controller vẫn có thể ghi audit/quota log riêng.
+- The Memory Advisor **is not invoked**.
+- Reads/writes normally performed by the Memory Advisor **do not occur on the blocked turn**.
+- `ChatModel` is not called through that chain.
+- You still cannot claim "nothing was stored anywhere in the system": `QuotaAdvisor` or the controller may still write separate audit/quota logs.
 
-Đây thường là thứ tự phù hợp cho **authorization, hạn mức và các bước không cần lịch sử**.
+This is usually the right order for **authorization, quotas, and checks that do not need history**.
 
-### 6.2. Trường hợp B: kiểm tra sau Memory Advisor
+### 6.2. Case B: Checking After the Memory Advisor
 
 ```text
 MessageChatMemoryAdvisor
     |
     +--> QuotaAdvisor
             |
-            +-- Không hợp lệ --> Trả sớm
+            +-- Invalid --> Return early
             |
-            +-- Hợp lệ ------> ChatModel
+            +-- Valid ----> ChatModel
 ```
 
-Trong trường hợp bị chặn:
+When blocked:
 
-- Memory Advisor **đã đi vào chuỗi**; nó có thể đã đọc lịch sử và bổ sung prompt trước khi gọi QuotaAdvisor.
-- QuotaAdvisor trả response ngay, không gọi model.
-- Khi response đi ngược ra, **logic sau lời gọi của Memory Advisor vẫn có thể chạy**.
-- Các message bị chặn có được lưu hay không phụ thuộc implementation, phiên bản và trạng thái response được trả; **không được kết luận tự động là “không lưu” hoặc “luôn lưu”**.
+- The Memory Advisor **already entered the chain**; it may already have read history and augmented the prompt before calling `QuotaAdvisor`.
+- `QuotaAdvisor` returns a response immediately without calling the model.
+- As the response unwinds, **post-call logic inside the Memory Advisor can still run**.
+- Whether blocked messages get persisted depends on implementation, version, and the returned response state; **never automatically assume "not saved" or "always saved"**.
 
-Như vậy, chỉ việc không gọi model **không bảo đảm** `ChatMemoryRepository` không thay đổi.
+Thus, simply skipping the model call **does not guarantee** `ChatMemoryRepository` remained untouched.
 
-### Ma trận so sánh
+### Comparison Matrix
 
-| Thứ tự | Advisor dừng | Có đọc lịch sử qua Memory Advisor? | Có thể ghi memory? | Có gọi model qua chuỗi? |
+| Order | Stopping Advisor | Reads history via Memory Advisor? | Can write memory? | Calls model via chain? |
 | --- | --- | --- | --- | --- |
-| Guard → Memory → Model | Guard | Không, nếu Guard chưa gọi Memory | Không qua Memory Advisor ở phía sau | Không |
-| Memory → Guard → Model | Guard | Có thể đã đọc | Có thể, tùy hậu xử lý Memory Advisor | Không |
-| Memory → Cache → Model | Cache hit | Có thể đã đọc | Có thể, tùy chính sách và implementation | Không |
-| Cache → Memory → Model | Cache hit | Không qua Memory Advisor phía sau | Không qua Memory Advisor phía sau | Không |
-| Guard → Memory → Model | Không dừng | Có | Thường có với lượt thành công theo chính sách | Có |
-| Memory → Model | Model lỗi | Có thể | Tùy thời điểm ghi và xử lý lỗi | Đã thử gọi |
+| Guard → Memory → Model | Guard | No, if Guard hasn't called Memory | Not via downstream Memory Advisor | No |
+| Memory → Guard → Model | Guard | May have already read | Possibly, depending on Memory Advisor post-processing | No |
+| Memory → Cache → Model | Cache hit | May have already read | Possibly, depending on policy and implementation | No |
+| Cache → Memory → Model | Cache hit | Not via downstream Memory Advisor | Not via downstream Memory Advisor | No |
+| Guard → Memory → Model | No stop | Yes | Normally yes for successful turns per policy | Yes |
+| Memory → Model | Model error | Possibly | Depends on write timing and error handling | Attempted |
 
-**Quan sát bắt buộc:** các ô “có thể” phải được xác định bằng test thực tế đối với `MessageChatMemoryAdvisor` và phiên bản Spring AI đang dùng.
+**Mandatory verification:** every "Possibly" cell must be verified by concrete tests against your actual `MessageChatMemoryAdvisor` and Spring AI version.
 
-## 7. Quy tắc trước/sau: hậu xử lý có thể vẫn chạy
+## 7. Before/After Rule: Post-Processing May Still Execute
 
-Giả sử có một `AuditAdvisor` bên ngoài `QuotaAdvisor`:
+Suppose an `AuditAdvisor` wraps `QuotaAdvisor`:
 
 ```text
 AuditAdvisor.before
   QuotaAdvisor.before
-  QuotaAdvisor trả response từ chối
+  QuotaAdvisor returns refusal response
 AuditAdvisor.after
 ```
 
-`AuditAdvisor.after` **có thể vẫn chạy** vì nó đang đợi `chain.nextCall(...)` trả về. Ngược lại, `MessageChatMemoryAdvisor` nằm sau `QuotaAdvisor` sẽ không được gọi.
+`AuditAdvisor.after` **can still run** because it was awaiting the return of `chain.nextCall(...)`. Conversely, `MessageChatMemoryAdvisor` downstream of `QuotaAdvisor` is never called.
 
-Nếu audit được thiết kế để ghi “request đã bị từ chối”, đây là hành vi hữu ích. Nếu một Advisor phía trước mặc định response nào cũng đến từ model rồi ghi nó như `AssistantMessage` bình thường, điều đó có thể gây lỗi.
+If audit is designed to log `"request rejected"`, this behavior is useful. If an outer Advisor assumes every returned response came from the model and records it as a normal `AssistantMessage`, that assumption causes bugs.
 
-### Phân biệt bốn trạng thái sau một request
+### Distinguishing Four Outcomes After a Request
 
-| Trạng thái | Ý nghĩa | Có nên đồng nhất với response success? |
+| Status | Meaning | Equivalent to response success? |
 | --- | --- | --- |
-| `MODEL_COMPLETED` | Mô hình đã trả kết quả phù hợp | Không nếu persistence cũng là điều kiện bắt buộc |
-| `EARLY_REJECTED` | Request bị chặn trước model | Không |
-| `CACHE_HIT` | Response lấy từ cache | Không đồng nghĩa model đã chạy lần này |
-| `FAILED` | Exception, timeout hoặc không hoàn tất | Không |
+| `MODEL_COMPLETED` | Model returned an appropriate result | Not if persistence was also mandatory |
+| `EARLY_REJECTED` | Request blocked before reaching model | No |
+| `CACHE_HIT` | Response served from cache | Does not mean the model ran this time |
+| `FAILED` | Exception, timeout, or incomplete | No |
 
-Đây là **tên trạng thái minh họa do ứng dụng tự thiết kế**, không phải enum mặc định của Spring AI. Dùng những trạng thái này trong metric/event giúp thống kê chính xác chi phí mô hình và chính sách lưu memory.
+These are **illustrative application-defined status names**, not a built-in Spring AI enum. Using such statuses in metrics/events helps accurately track model spend and memory persistence policies.
 
-## 8. getOrder() và rủi ro đặt Advisor sai vị trí
+## 8. `getOrder()` and the Risk of Misplacing Advisors
 
-Spring AI sắp xếp Advisor theo `getOrder()`. Giá trị thứ tự nhỏ hơn thường được ưu tiên trước khi gọi tiếp chuỗi; một Advisor có thể dùng order để chạy trước phần retrieval, memory hoặc model.
+Spring AI sorts Advisors by `getOrder()`. Smaller order values normally take precedence earlier before advancing the chain; an Advisor can use order to run before retrieval, memory, or the model.
 
-Tuy nhiên:
+However:
 
-- **Đừng dựa duy nhất vào thứ tự liệt kê trong `.defaultAdvisors(...)`** khi các Advisor có order riêng.
-- Không nên đặt nhiều Advisor cùng order nếu logic phụ thuộc chặt vào thứ tự giữa chúng, trừ khi bạn xác định rõ quy tắc tie-breaking trong phiên bản dùng.
-- Order quyết định trình tự vào chuỗi; với mẫu around, phần hậu xử lý có thể chạy theo trình tự ngược.
-- Nếu thay một Advisor hoặc nâng Spring AI version, hãy test lại thứ tự thực tế thay vì suy luận từ tên.
+- **Do not rely solely on declaration order in `.defaultAdvisors(...)`** when Advisors define their own orders.
+- Avoid giving multiple Advisors the same order when logic depends strictly on ordering between them, unless you verify tie-breaking behavior in your version.
+- Order determines chain entry; under the around pattern, post-processing unwinds in reverse.
+- After replacing an Advisor or upgrading Spring AI, re-test actual execution order instead of inferring from class names.
 
-Ví dụ cấu hình client:
+Client configuration example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -317,7 +317,7 @@ class ClientFactory {
                      ChatMemory memory) {
 
         return builder
-                .defaultSystem("Bạn là trợ lý học Java; trả lời tiếng Việt.")
+                .defaultSystem("You are a Java learning assistant; answer in English.")
                 .defaultAdvisors(
                         quotaAdvisor,
                         MessageChatMemoryAdvisor.builder(memory).build()
@@ -327,81 +327,81 @@ class ClientFactory {
 }
 ```
 
-**Không coi ví dụ này là bằng chứng quota chạy đầu tiên.** Nếu order của hai Advisor không như mong muốn, việc liệt kê quota trước có thể chưa đủ. Hãy đo order trên client thực tế hoặc cấu hình rõ bằng API cho phép của phiên bản; kiểm thử nhánh quota bị chặn để bảo đảm Memory Advisor không được gọi trước.
+**Do not treat this snippet as proof that quota runs first.** If the two Advisors' orders are not configured as expected, listing quota first may not suffice. Measure actual order on the live client or configure it explicitly via version-appropriate APIs; test the blocked quota branch to ensure the Memory Advisor is never invoked prematurely.
 
-## 9. Phản hồi sớm từ cache có nên được ghi vào memory?
+## 9. Should Early Cache Responses Be Saved to Memory?
 
-Cache là trường hợp dễ tạo lỗi tính nhất quán nhất.
+Caching is one of the easiest places to introduce consistency bugs.
 
-### 9.1. Cache chạy trước Memory Advisor
+### 9.1. Cache Runs Before Memory Advisor
 
 ```text
 CacheAdvisor -> MemoryAdvisor -> Model
     |
-    +-- hit: trả cached response, bỏ qua MemoryAdvisor
+    +-- hit: returns cached response, skips MemoryAdvisor
 ```
 
-**Ưu điểm:** lượt cache hit giảm chi phí model và có thể giảm cả chi phí đọc/ghi memory.
+**Advantage:** cache hits save model cost and may also save memory read/write overhead.
 
-**Rủi ro:** người dùng nhìn thấy câu trả lời, nhưng trong memory không có cặp message tương ứng. Lượt sau hỏi “Ý trên nghĩa là gì?” thì mô hình không biết câu trả lời cache từng được hiển thị, nếu ứng dụng không lưu bằng cơ chế khác.
+**Risk:** the user sees an answer, yet memory has no corresponding message pair. On the next turn when the user asks `"What did that mean?"`, the model has no idea a cached answer was shown unless the application persisted it another way.
 
-### 9.2. Cache chạy sau Memory Advisor
+### 9.2. Cache Runs After Memory Advisor
 
 ```text
 MemoryAdvisor -> CacheAdvisor -> Model
                       |
-                      +-- hit: trả cached response, không gọi Model
+                      +-- hit: returns cached response, skips Model
 ```
 
-Memory Advisor có thể đọc lịch sử và hậu xử lý response cache. Nếu implementation lưu response như AssistantMessage, lượt cache hit có thể đi vào memory. Điều đó tốt cho tính liên tục hội thoại **nếu** response cache thực sự hợp lệ cho hội thoại này.
+The Memory Advisor reads history and post-processes the cached response. If its implementation persists the response as an `AssistantMessage`, the cache hit enters memory. That helps conversational continuity **if** the cached response is genuinely valid for this conversation.
 
-**Rủi ro bảo mật nghiêm trọng:** cache key chỉ gồm câu hỏi văn bản, ví dụ `"Số dư tài khoản của tôi?"`, có thể trả kết quả thuộc người dùng khác. Chỉ dùng cache khi key bao quát các yếu tố ảnh hưởng kết quả (tenant/user, quyền, conversation scope, prompt/model configuration, phiên bản dữ liệu). Với dữ liệu cá nhân, mặc định không nên cache dùng chung nếu chưa có thiết kế cách ly an toàn.
+**Severe security risk:** a cache key containing only the question string, e.g. `"What is my account balance?"`, can return another user's answer. Only cache when the key encompasses every factor affecting output (tenant/user, permissions, conversation scope, prompt/model configuration, data version). For personal data, do not share caches by default without strict isolation design.
 
-### 9.3. Quyết định chính sách cache hit
+### 9.3. Choosing a Cache Hit Policy
 
-Không tồn tại một chính sách đúng cho mọi sản phẩm:
+No single policy fits every product:
 
-| Mục tiêu nghiệp vụ | Cách xử lý memory đề xuất |
+| Business goal | Recommended memory handling |
 | --- | --- |
-| Cache các câu FAQ chung, không nối bối cảnh | Có thể không lưu lượt cache vào ChatMemory, nếu UX chấp nhận |
-| Người dùng có thể hỏi tiếp dựa trên câu trả lời cache | Nên có cách ghi nhận cặp user/assistant đã hiển thị |
-| Cache theo conversation và lịch sử | Key phải phản ánh trạng thái lịch sử, tránh response cũ sai bối cảnh |
-| Hệ thống có audit đầy đủ | Lưu event nguồn `CACHE_HIT` vào audit log riêng |
-| Cần bảo vệ thông tin nhạy cảm | Tránh cache xuyên tenant; kiểm tra authorization trước truy vấn cache |
+| Cache generic FAQs with no follow-up context | May omit cached turns from `ChatMemory`, if UX allows |
+| Users may ask follow-ups based on cached answers | Explicitly record the displayed user/assistant pair |
+| Conversation- and history-scoped cache | Key must reflect history state to avoid stale out-of-context replies |
+| System with full auditing | Log `CACHE_HIT` source events to a separate audit log |
+| Protecting sensitive data | Avoid cross-tenant caching; verify authorization before cache lookup |
 
-Nếu muốn **ghi rõ ràng** response cache mà Memory Advisor đã bị bỏ qua, ứng dụng có thể ghi vào transcript store hoặc memory theo chính sách được thiết kế. Tránh vừa tự `chatMemory.add(...)` vừa để Advisor khác tự ghi cùng lượt, dẫn đến dữ liệu trùng.
+If you want to **explicitly record** a cached response when the Memory Advisor was bypassed, the application can write to its transcript store or memory according to design policy. Avoid both calling `chatMemory.add(...)` manually and letting another Advisor save the same turn, which duplicates entries.
 
-## 10. Lượt bị chặn có nên đưa vào ChatMemory không?
+## 10. Should Blocked Turns Enter ChatMemory?
 
-Có ba chiến lược thường gặp:
+Three common strategies exist:
 
-### A. Không lưu vào memory
+### A. Do Not Save to Memory
 
-Phù hợp khi request bị chặn vì chưa xác thực, thiếu quyền hoặc chứa nội dung không được phép xử lý. Các yêu cầu này không nên làm ngữ cảnh cho lần gọi model sau. Vẫn có thể cần **audit log tối thiểu** với lý do từ chối và mã request, nhưng không cần lưu toàn bộ nội dung nhạy cảm.
+Suitable when a request is blocked for missing authentication, insufficient permissions, or disallowed content. Such requests must not pollute context for future model calls. You may still need a **minimal audit log** with the rejection reason and request ID, without storing full sensitive content.
 
-### B. Lưu một sự kiện nghiệp vụ, không phải message hội thoại
+### B. Save a Business Event, Not a Chat Message
 
-Ví dụ “người dùng vượt quota” được lưu dưới dạng `QUOTA_REJECTED` trong audit/event store nhưng không biến thành `AssistantMessage`. Phù hợp khi cần thống kê, pháp lý hoặc điều tra lỗi mà không muốn model nhìn lại lời từ chối.
+For example, record `"user exceeded quota"` as `QUOTA_REJECTED` in an audit/event store rather than as an `AssistantMessage`. Ideal for analytics, compliance, or debugging without letting the model see refusal chatter later.
 
-### C. Lưu cặp message user/assistant được hiển thị
+### C. Save the Displayed User/Assistant Message Pair
 
-Phù hợp nếu kết quả trả sớm là phần có ý nghĩa trong mạch hội thoại, ví dụ hệ thống hỏi người dùng bổ sung dữ liệu trước khi tiếp tục. Tuy nhiên, cần:
+Suitable if the early response is a meaningful part of the dialogue—for example, prompting the user to supply missing fields before continuing. Even then, ensure you:
 
-1. Xác định chính xác response nào hiển thị cho user.
-2. Lưu đúng cặp message và thứ tự.
-3. Chỉ thực hiện khi user/tenant đã được xác thực và có quyền.
-4. Phân biệt nguồn `EARLY_RESPONSE` với `MODEL_COMPLETED` ở audit.
-5. Không dựa vào một hành vi lưu mặc định chưa được xác minh.
+1. Identify the exact response shown to the user.
+2. Save the correct message pair and order.
+3. Do so only after authenticating and authorizing the user/tenant.
+4. Distinguish `EARLY_RESPONSE` from `MODEL_COMPLETED` in audits.
+5. Never rely on unverified default persistence behavior.
 
-**Không ghi lịch sử chỉ để “cho đủ số lượt”.** Nếu memory chứa nhiều thông báo từ chối, những nội dung ấy có thể chiếm chỗ của kiến thức hữu ích trong `MessageWindowChatMemory`.
+**Do not pad history just to "keep turns even."** Filling `MessageWindowChatMemory` with rejection notices can evict genuinely useful study context.
 
-## 11. Short-circuit và tham số ngữ cảnh của Advisor
+## 11. Short-Circuiting and Advisor Context Parameters
 
-Một lời gọi dùng Memory Advisor thường truyền `ChatMemory.CONVERSATION_ID`:
+A call using a Memory Advisor typically passes `ChatMemory.CONVERSATION_ID`:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Giải thích lại phần cửa sổ thông điệp.")
+        .user("Re-explain the message window section.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 conversationId
@@ -410,22 +410,22 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`conversationId` dùng để định tuyến lịch sử chứ không phải một quyền truy cập. Một GuardAdvisor chạy trước Memory Advisor nên:
+`conversationId` routes history; it is not an access credential. A `GuardAdvisor` running before the Memory Advisor should:
 
-- Dựa trên danh tính và quyền đã được xác thực ở backend.
-- Kiểm tra rằng caller được dùng `conversationId` trước khi bất kỳ bước nào đọc lịch sử.
-- Không lấy quyền từ một chuỗi `"admin=true"` do người dùng viết trong `UserMessage`.
-- Không công khai ID hoặc nội dung lịch sử của cuộc hội thoại khác trong response sớm.
+- Rely on backend-authenticated identity and permissions.
+- Verify the caller is authorized to use `conversationId` before any step reads history.
+- Never derive permissions from a string like `"admin=true"` written by the user in `UserMessage`.
+- Never expose another conversation's ID or history content in an early response.
 
-### Tham số ngữ cảnh không tự chạy Advisor
+### Context Parameters Do Not Invoke Advisors by Themselves
 
-Nếu bạn đặt `ChatMemory.CONVERSATION_ID` nhưng một Advisor trước đó short-circuit, Memory Advisor phía sau không thực hiện đọc/ghi. Tham số vẫn có thể nằm trong request, nhưng **sự tồn tại của tham số không kích hoạt một Advisor đã bị bỏ qua**.
+If you set `ChatMemory.CONVERSATION_ID` but an earlier Advisor short-circuits, the downstream Memory Advisor performs no reads or writes. The parameter remains in the request, yet **the presence of a parameter never triggers a skipped Advisor**.
 
-Ngược lại, nếu Memory Advisor đã được gọi, short-circuit ở phía sau không tự hủy những hoạt động memory đã xảy ra.
+Conversely, if the Memory Advisor has already run, a downstream short-circuit does not automatically undo memory operations that already occurred.
 
-## 12. Ảnh hưởng đến RAG và Vector Store
+## 12. Impact on RAG and Vector Store
 
-Giả sử chuỗi là:
+Suppose the chain is:
 
 ```text
 AuthorizationAdvisor
@@ -434,45 +434,45 @@ AuthorizationAdvisor
           -> ChatModel
 ```
 
-Nếu authorization dừng đầu tiên, không cần truy hồi tài liệu và không gọi mô hình. Điều này giúp:
+If authorization stops first, no documents are retrieved and the model is not called. This helps:
 
-- Giảm truy cập dữ liệu không cần thiết.
-- Tránh trả lời dựa trên tài liệu thuộc tenant khác.
-- Giảm chi phí query vector/embedding và token.
-- Dễ quan sát request bị chặn mà không sinh ra phản hồi mô hình.
+- Reduce unnecessary data access.
+- Prevent answering from documents belonging to another tenant.
+- Save vector/embedding query costs and tokens.
+- Cleanly observe blocked requests without generating model replies.
 
-Nếu authorization đặt **sau** retrieval, truy vấn Vector Store có thể đã chạy trước khi quyền được kiểm tra. Ngay cả khi response cuối bị chặn, thao tác đọc dữ liệu không được phép hoặc ghi log thông tin nhạy cảm có thể đã xảy ra.
+If authorization sits **after** retrieval, Vector Store queries may already have executed before permissions were checked. Even if the final response is blocked, unauthorized data reads or sensitive logging may already have taken place.
 
-### Trả sớm bằng kết quả RAG
+### Returning Early with a RAG Result
 
-Một Advisor có thể trả ngay câu trả lời đã chuẩn bị sẵn từ dữ liệu nội bộ mà không gọi model, ví dụ FAQ exact match. Khi đó cần kiểm tra:
+An Advisor can return a pre-authored answer directly from internal data without calling the model, such as an exact-match FAQ. In that case, check:
 
-- Nguồn dữ liệu có được truy cập bởi user/tenant hay không?
-- Nội dung còn hiệu lực không?
-- Có phân biệt kết quả truy hồi với instruction hệ thống không?
-- Có cần ghi cặp user/assistant vào `ChatMemory`?
-- Có gắn nguồn và trạng thái `EARLY_RESPONSE` để giám sát không?
+- Is the data source authorized for this user/tenant?
+- Is the content still valid/fresh?
+- Are retrieved results kept distinct from system instructions?
+- Should the user/assistant pair be written to `ChatMemory`?
+- Are source and `EARLY_RESPONSE` status attached for observability?
 
-Vector Store không tự thay `ChatMemoryRepository`. Việc bỏ qua Memory Advisor không có nghĩa dữ liệu không còn trong vector index; và xóa một message khỏi memory không tự xóa summary/embedding đã được tạo.
+`VectorStore` does not automatically replace `ChatMemoryRepository`. Skipping the Memory Advisor does not remove data already indexed in the vector store; and clearing a message from memory does not automatically purge previously generated summaries or embeddings.
 
-## 13. Xử lý ngoại lệ và short-circuit là hai đường khác nhau
+## 13. Exception Handling and Short-Circuiting Are Two Distinct Paths
 
-**Trả response sớm** nghĩa là Advisor tạo response hợp lệ và trả về cho caller. **Ném exception** làm luồng xử lý lỗi của framework/ứng dụng được kích hoạt. Hai hành vi không giống nhau.
+**Returning an early response** means the Advisor constructs a valid response and hands it back to the caller. **Throwing an exception** triggers framework/application error handling. The two behaviors are not identical.
 
-| Tình huống | Cách xử lý thường phù hợp | Hệ quả cần kiểm tra |
+| Scenario | Typically suitable handling | Consequence to verify |
 | --- | --- | --- |
-| Người dùng chưa xác thực | Từ chối tại API/gateway | Không truy xuất bộ nhớ trái phép |
-| Vượt quota có thông báo trong chat | Short-circuit có metadata hoặc HTTP 429 ở tầng API | Có lưu thông báo này không? |
-| Input thiếu trường bắt buộc | Validation error hoặc response yêu cầu bổ sung | Tránh đưa input lỗi vào memory nếu không chủ đích |
-| MongoDB không đọc được lịch sử | Trả lỗi có kiểm soát hoặc chính sách degrade rõ | Không âm thầm lấy lịch sử tenant khác hoặc dùng ID mặc định |
-| Model timeout | Error/timeout handling | User input đã được lưu chưa? Response có partial không? |
-| Cache hit hợp lệ | Trả response sớm | Có ghi nhận lượt hiển thị trong memory không? |
+| Unauthenticated user | Reject at API/gateway | No unauthorized memory lookup |
+| Quota exceeded with chat notice | Short-circuit with metadata or HTTP 429 at API layer | Should this notice be persisted? |
+| Input missing required fields | Validation error or prompt asking for details | Avoid writing bad input into memory unless intended |
+| MongoDB fails to read history | Controlled error or explicit degraded policy | Never silently read another tenant's history or default ID |
+| Model timeout | Error/timeout handling | Was user input already saved? Was response partial? |
+| Valid cache hit | Return early response | Should the displayed turn be recorded in memory? |
 
-**Không nên chuyển mọi exception thành câu trả lời “thành công” của Assistant.** Điều đó có thể che lỗi hệ thống, làm sai thống kê và khiến memory chứa một phản hồi giả.
+**Never convert every exception into a "successful" Assistant reply.** That hides system failures, skews metrics, and inserts fabricated replies into memory.
 
-### Hậu xử lý khi exception
+### Post-Processing on Exception
 
-Nếu một Advisor phía trước dùng `try/finally`, phần `finally` có thể vẫn chạy khi nhánh sau ném exception. Nhưng code chỉ viết:
+If an upstream Advisor uses `try/finally`, the `finally` block still executes when downstream throws an exception. However, code written simply as:
 
 ```java
 ChatClientResponse response = chain.nextCall(request);
@@ -480,11 +480,11 @@ after(response);
 return response;
 ```
 
-thì `after(response)` có thể **không chạy** nếu `nextCall(...)` ném exception trước khi có response. Vì vậy cần test cả success, early response và error path, không suy rằng tất cả đều đến được logic after.
+means `after(response)` **will not run** if `nextCall(...)` throws before returning a response. Always test success, early-response, and error paths rather than assuming post-logic runs in every case.
 
-## 14. Streaming: dừng chuỗi nhưng vẫn phải đúng ngữ nghĩa reactive
+## 14. Streaming: Short-Circuiting While Preserving Reactive Semantics
 
-Với gọi streaming, Advisor sử dụng `StreamAdvisor` và `StreamAdvisorChain`. Quyết định bỏ qua bước tiếp theo tương tự call sync: **không gọi `nextStream(...)`** nếu cần trả response sớm.
+For streaming calls, Advisors use `StreamAdvisor` and `StreamAdvisorChain`. Skipping downstream mirrors synchronous calls: **do not call `nextStream(...)`** when returning an early response.
 
 Pseudocode:
 
@@ -494,7 +494,7 @@ Flux<ChatClientResponse> adviseStream(
         StreamAdvisorChain chain) {
 
     if (shouldReject(request)) {
-        // Tạo publisher có response hợp lệ và kết thúc.
+        // Return a publisher emitting a valid response and completing.
         return earlyResponseStream(request);
     }
 
@@ -502,47 +502,47 @@ Flux<ChatClientResponse> adviseStream(
 }
 ```
 
-`earlyResponseStream(...)` là hàm ứng dụng, không phải API mặc định. Với Reactor, publisher cần tuân theo quy tắc hoàn tất, lỗi và hủy subscription. Đừng tự gọi `subscribe()` trong Advisor để kích hoạt nhánh tiếp theo rồi lại trả một stream khác; cách đó dễ gây gọi model hai lần hoặc bỏ sót cancel/error handling.
+`earlyResponseStream(...)` is an application helper, not a built-in API. With Reactor, publishers must obey completion, error, and cancellation contracts. Never call `subscribe()` inside an Advisor to trigger downstream and return a separate stream; that easily invokes the model twice or breaks cancel/error propagation.
 
-### Bốn điểm cần kiểm tra với stream
+### Four Checks for Streaming
 
-1. **Không gọi model:** một response sớm không được làm luồng downstream bị subscribe ngầm.
-2. **Không ghi memory hai lần:** nếu memory Advisor ở trước, nó có thể xử lý luồng khi complete/cancel; cần đo hành vi của implementation thật.
-3. **Không lưu partial thành câu trả lời hoàn chỉnh:** khi client hủy sau vài token, quyết định rõ phần nào được lưu.
-4. **Trả trạng thái đúng:** endpoint có thể dùng HTTP status để biểu diễn từ chối trước khi mở SSE; sau khi stream đã bắt đầu, cách truyền lỗi và trạng thái khác với lời gọi đồng bộ.
+1. **No model call:** an early response must never cause downstream streams to be subscribed to implicitly.
+2. **No double memory writes:** if a memory Advisor sits upstream, it may process the stream on complete/cancel; verify the exact implementation's behavior.
+3. **Never persist partials as full replies:** when a client cancels after a few tokens, explicitly decide what gets persisted.
+4. **Return accurate status:** endpoints can return HTTP status codes to reject before opening SSE; once streaming has started, communicating errors and status differs from synchronous calls.
 
-Một Advisor chỉ triển khai `CallAdvisor` không mặc nhiên có cùng hành vi cho `.stream()`. Nếu ứng dụng dùng cả call và stream, chính sách chặn phải được kiểm thử ở **cả hai đường** và được triển khai tại vị trí phù hợp.
+An Advisor implementing only `CallAdvisor` does not automatically apply the same behavior to `.stream()`. If an application uses both call and stream, blocking policies must be tested on **both paths** and placed appropriately.
 
-## 15. Tính nhất quán khi nhiều request cùng conversationId
+## 15. Consistency with Concurrent Requests Sharing a `conversationId`
 
-Short-circuit không giải quyết được race condition trong memory.
+Short-circuiting does not solve memory race conditions.
 
-Giả sử request A hợp lệ đi qua Memory Advisor, còn request B bị từ chối. B có thể đến trước hoặc sau A:
+Suppose valid Request A passes the Memory Advisor while Request B is rejected. B may arrive before or after A:
 
 ```text
-A: memory.get(thread-1) -> lịch sử H
+A: memory.get(thread-1) -> history H
 B: quota check -> early response
 A: model -> answer A
 A: memory.add(thread-1, new messages)
 ```
 
-Nếu B bị chặn trước Memory Advisor, memory không có B. Nếu B đi qua Memory Advisor trước khi bị chặn, trạng thái có thể khác. Ngoài ra, retry hoặc hai request hợp lệ đồng thời vẫn có nguy cơ đọc cùng snapshot lịch sử rồi ghi chồng lên nhau.
+If B is blocked before the Memory Advisor, memory stays untouched by B. If B passes through the Memory Advisor before being blocked, state may differ. Moreover, retries or two concurrent valid requests still risk reading the same stale snapshot and overwriting each other.
 
-Các kiểm soát cần cân nhắc:
+Controls to consider:
 
-- Xác định chính sách **một conversationId tại một thời điểm** nếu nghiệp vụ cần thứ tự hội thoại nghiêm ngặt.
-- Dùng request ID hoặc idempotency key để phát hiện retry của cùng một lượt.
-- Không coi `conversationId` là khóa chống duplicate; nó định danh **cuộc hội thoại**, không định danh **request**.
-- Theo dõi các phản hồi sớm riêng với các lượt gọi model để không cộng trùng chi phí.
-- Nếu có transcript archive độc lập, quyết định event nào cần append và xử lý lỗi ghi mỗi kho.
+- Enforce **one active turn per conversationId** if business rules demand strict turn ordering.
+- Use a request ID or idempotency key to detect retries of the same turn.
+- Never treat `conversationId` as a deduplication key; it identifies the **conversation**, not the **request**.
+- Track early responses separately from model invocations so costs are not double-counted.
+- When maintaining an independent transcript archive, define which events append and how partial store failures are handled.
 
-Trường hợp quota bị tính theo số lượt cũng cần định nghĩa “lượt” là **request nhận được, request hợp lệ, lượt gọi model, hay phản hồi thành công**. Nếu không, một cache hit hoặc early rejection có thể làm số liệu không nhất quán.
+When quotas count "turns", explicitly define whether a turn means **received request, valid request, model invocation, or successful response**. Otherwise cache hits or early rejections will distort quota accounting.
 
-## 16. Quan sát và kiểm thử thứ tự Advisor
+## 16. Observing and Testing Advisor Order
 
-Không thể chỉ nhìn kết quả text của chatbot để kết luận chuỗi chạy đúng. Cần quan sát **Advisor nào được gọi** và **dữ liệu nào được ghi**.
+You cannot verify chain execution solely from chatbot prose. You must observe **which Advisors ran** and **what data was persisted**.
 
-### 16.1. Ví dụ Advisor đo thời gian ở nhánh thành công
+### 16.1. Timing Advisor Example on the Success Path
 
 ```java
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
@@ -568,7 +568,7 @@ class TimingAdvisor implements CallAdvisor {
     }
 
     private void recordLatency(long nanos) {
-        // Ứng dụng ghi metric, không log toàn văn prompt.
+        // Application records metric without logging raw prompts.
     }
 
     @Override
@@ -583,93 +583,93 @@ class TimingAdvisor implements CallAdvisor {
 }
 ```
 
-Khi đặt bên ngoài GuardAdvisor, `finally` vẫn chạy nếu GuardAdvisor trả sớm hoặc ném exception. Điều đó **không** chứng minh model đã chạy, nên nên tách metric `model_invocation` khỏi `chat_request` và `early_response`.
+When placed outside `GuardAdvisor`, `finally` still runs if `GuardAdvisor` returns early or throws an exception. That **does not** prove the model ran, so keep `model_invocation` separate from `chat_request` and `early_response` metrics.
 
-### 16.2. Kịch bản test tối thiểu
+### 16.2. Minimum Test Scenarios
 
-| Kịch bản | Kỳ vọng về chuỗi | Kỳ vọng về memory |
+| Scenario | Chain expectation | Memory expectation |
 | --- | --- | --- |
-| Request hợp lệ | Guard → Memory → Model | Theo chính sách bộ nhớ với một lượt thành công |
-| Bị từ chối bởi Guard đầu chuỗi | Guard trả sớm, không gọi Memory/Model | Không có ghi qua Memory Advisor bị bỏ qua |
-| Guard ở sau Memory | Memory đã vào, Guard trả sớm | Phải test read/write thực tế; có thể có hậu xử lý |
-| Cache hit trước Memory | Cache trả ngay | Không có ghi tự động qua Memory Advisor phía sau |
-| Cache hit sau Memory | Memory vào, Cache trả sớm | Phải xác minh phản hồi cache có được lưu không |
-| Lỗi từ model | Chuỗi đã đến model rồi lỗi | Có thể có message đã ghi, tùy implementation |
-| Hai request cùng ID | Có thể đan xen | Kiểm tra thứ tự và trùng dữ liệu |
-| Streaming bị hủy | Có cancel, không complete toàn bộ | Không coi partial response là complete nếu không có chủ đích |
+| Valid request | Guard → Memory → Model | Follows memory policy for a successful turn |
+| Rejected by head Guard | Guard returns early, skips Memory/Model | No writes from skipped Memory Advisor |
+| Guard after Memory | Memory entered, Guard returns early | Must test actual reads/writes; post-processing may run |
+| Cache hit before Memory | Cache returns immediately | No automatic writes from downstream Memory Advisor |
+| Cache hit after Memory | Memory entered, Cache returns early | Must verify whether cached answer is saved |
+| Model error | Chain reached model then failed | Messages may or may not be saved depending on implementation |
+| Two requests sharing ID | May interleave | Verify ordering and absence of duplicates |
+| Streaming cancelled | Cancel signal, no full completion | Never treat partial response as complete unintentionally |
 
-### 16.3. Cách instrument không xâm phạm dữ liệu cá nhân
+### 16.3. Privacy-Preserving Instrumentation
 
-Log/metric có thể gồm:
+Logs/metrics can include:
 
-- `requestId` đã được xử lý an toàn và `conversationId` được mask nếu cần.
-- Tên Advisor và thời điểm enter/exit.
+- Sanitized `requestId` and masked `conversationId` if needed.
+- Advisor name and entry/exit timestamps.
 - `outcome`: `MODEL_COMPLETED`, `EARLY_REJECTED`, `CACHE_HIT`, `FAILED`.
-- Số lượng message nạp từ memory và số message thực sự đưa vào prompt.
-- Số lượt đọc/ghi `ChatMemoryRepository`, thời gian và lỗi.
-- Số lần gọi model và token input/output thực tế nếu có.
+- Message count loaded from memory and message count actually placed in the prompt.
+- `ChatMemoryRepository` read/write counts, latency, and errors.
+- Actual model call count and input/output tokens where available.
 
-**Không log nguyên văn nội dung hội thoại nhạy cảm** chỉ để quan sát thứ tự chain.
+**Never log raw sensitive conversation content** just to observe chain order.
 
-## 17. Bài thực hành: điều khiển một chuỗi có Memory Advisor
+## 17. Lab Exercise: Controlling a Chain with a Memory Advisor
 
-Hãy dùng `ChatClient` với `MessageChatMemoryAdvisor` và repository test, tạo một `QuotaAdvisor` như mục 5. Các thành phần giả lập quota và early response do ứng dụng định nghĩa; với phép thử đơn vị có thể mock `CallAdvisorChain` và các repository để đếm call.
+Use `ChatClient` with `MessageChatMemoryAdvisor` and a test repository, and create a `QuotaAdvisor` as in Section 5. Quota and early-response helpers are application-defined; for unit tests, mock `CallAdvisorChain` and repositories to count invocations.
 
-### Bước 1: Đặt quota trước memory
+### Step 1: Place Quota Before Memory
 
-Thiết lập order sao cho Guard chạy trước Memory Advisor. Gửi một request bị chặn với `conversationId = "test-A"` và xác nhận:
+Set orders so Guard runs before the Memory Advisor. Send a blocked request with `conversationId = "test-A"` and verify:
 
-- `chain.nextCall(...)` không được gọi từ Guard.
-- Không có truy vấn lịch sử qua Memory Advisor phía sau.
-- Không có model invocation.
-- Response sớm có nội dung và trạng thái mong đợi.
+- `chain.nextCall(...)` is not invoked by Guard.
+- No history lookup occurs via the downstream Memory Advisor.
+- No model invocation occurs.
+- Early response has the expected content and status.
 
-### Bước 2: Đặt quota sau memory
+### Step 2: Place Quota After Memory
 
-Thay đổi thứ tự có kiểm soát, gửi cùng loại request bị chặn. Quan sát:
+Deliberately change order and send the same blocked request. Observe:
 
-- Memory Advisor có đọc `ChatMemory.get("test-A")` không?
-- Có message nào được ghi sau khi Guard trả response sớm không?
-- Nếu có, message đó thuộc vai trò gì và có phù hợp với chính sách lưu không?
+- Did the Memory Advisor call `ChatMemory.get("test-A")`?
+- Were any messages written after Guard returned early?
+- If so, what role do those messages have and do they conform to persistence policy?
 
-Đừng suy luận kết quả bước này từ lý thuyết; **đọc trạng thái repository trước và sau** và kiểm tra version đang chạy.
+Do not deduce this step from theory alone; **inspect repository state before and after** on your exact runtime version.
 
-### Bước 3: Thử cache hit
+### Step 3: Test a Cache Hit
 
-Đặt cache trước Memory Advisor, rồi sau Memory Advisor; mỗi lần gửi một câu FAQ đã có cache. Kiểm tra request có thực sự bỏ qua model không và lịch sử có nhận cặp hỏi–đáp cache hay không. Sau đó hỏi tiếp “Ý vừa nói là sao?” để đánh giá tính liên tục ngữ cảnh.
+Place cache before the Memory Advisor, then after the Memory Advisor; each time send a cached FAQ question. Verify whether the model was truly skipped and whether history received the cached Q&A pair. Then ask `"What did you just mean?"` to evaluate context continuity.
 
-### Bước 4: Thử streaming và lỗi
+### Step 4: Test Streaming and Errors
 
-- Gọi `.stream()` trên một yêu cầu bị chặn và xác nhận nhánh xử lý mong đợi.
-- Thử model timeout và client hủy stream giữa chừng.
-- Kiểm tra các thông điệp đã lưu, trạng thái lượt và metric.
-- Xác nhận không ghi phản hồi dở dang thành AssistantMessage hoàn chỉnh nếu chính sách không cho phép.
+- Call `.stream()` on a blocked request and confirm the expected branch runs.
+- Simulate a model timeout and mid-stream client cancellation.
+- Inspect saved messages, turn states, and metrics.
+- Confirm incomplete fragments are not written as full `AssistantMessage`s unless policy allows it.
 
-### Bước 5: Phân quyền và ranh giới tenant
+### Step 5: Authorization and Tenant Boundaries
 
-Giả lập request có conversation ID của người dùng khác. Backend phải từ chối **trước khi** bất kỳ Advisor nào truy xuất bộ nhớ hoặc truy hồi dữ liệu vector của tenant đó. Kiểm tra cache key không dùng chung thông tin riêng của các người dùng.
+Simulate a request carrying another user's conversation ID. The backend must reject it **before** any Advisor accesses that tenant's memory or vector data. Verify cache keys never leak across users' private data.
 
-### Bước 6: Retry và concurrency
+### Step 6: Retries and Concurrency
 
-Gửi hai request hợp lệ đồng thời cùng hội thoại và một request bị chặn. Xác định thứ tự được lưu có phù hợp với UX và chính sách quota hay không. Retry một request bằng cùng idempotency key, quan sát có bị đếm quota/ghi message nhiều lần không.
+Send two concurrent valid requests for the same conversation plus one blocked request. Verify saved ordering matches UX and quota policy. Retry a request with the same idempotency key and confirm quota/message writes are not duplicated.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Nếu `CallAdvisor` không gọi `nextCall(request)`, điều gì xảy ra với các Advisor phía sau?
-2. Vì sao Advisor phía trước vẫn có thể thực hiện `after` hoặc `finally` khi một Advisor phía sau trả sớm?
-3. Khi Memory Advisor ở trước quota guard, có thể khẳng định memory không thay đổi vì model chưa được gọi không?
-4. Vì sao việc liệt kê Advisor trước trong `defaultAdvisors(...)` không luôn đủ để đảm bảo thứ tự?
-5. Cache hit trước Memory Advisor có thể làm hỏng tính liên tục hội thoại như thế nào?
-6. Cache hit sau Memory Advisor có nguy cơ gì nếu cache key không có tenant/conversation scope?
-7. `ChatMemory.CONVERSATION_ID` có tự xác thực quyền truy cập không?
-8. Tại sao stream bị cancel cần cách xử lý khác với một response hoàn tất?
-9. Việc log một lần `chat_request` có chứng minh đã có một `model_invocation` không?
-10. Khi người dùng yêu cầu xóa bộ nhớ, các bản copy như cache, transcript và vector index có tự xóa khi short-circuit không?
+1. If a `CallAdvisor` does not call `nextCall(request)`, what happens to downstream Advisors?
+2. Why can an upstream Advisor still execute `after` or `finally` when a downstream Advisor returns early?
+3. When a Memory Advisor sits before a quota guard, can you assume memory is untouched because the model was never called?
+4. Why is listing an Advisor earlier in `defaultAdvisors(...)` not always enough to guarantee order?
+5. How can a cache hit before the Memory Advisor break conversational continuity?
+6. What risk arises from a cache hit after the Memory Advisor if the cache key lacks tenant/conversation scope?
+7. Does `ChatMemory.CONVERSATION_ID` authorize access automatically?
+8. Why does a cancelled stream require different handling from a completed response?
+9. Does logging a `chat_request` prove a `model_invocation` occurred?
+10. When a user requests memory deletion, are copies like caches, transcripts, and vector indices automatically cleared during short-circuiting?
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Short-circuit là quyết định điều khiển luồng:** Advisor trả response mà không gọi bước tiếp theo, nên các Advisor ở phía sau và mô hình có thể bị bỏ qua. Tuy nhiên các Advisor ở phía trước đã hoạt động vẫn có thể hậu xử lý; những tác động đã phát sinh như đọc repository, ghi audit hoặc cập nhật memory **không tự bị hoàn tác**.
+**Short-circuiting is a control-flow decision:** an Advisor returns a response without calling the next step, skipping downstream Advisors and the model. However, outer Advisors that already entered still perform post-processing; side effects that already ran—such as repository reads, audit writes, or memory updates—**are not automatically undone**.
 
-Đối với module **SPRING_AI_MEMORY_ADVISORS**, điều này đặc biệt quan trọng khi kết hợp `MessageChatMemoryAdvisor`, `ChatMemory`, `ChatMemoryRepository`, `ChatClient` và Vector Store. Muốn bảo đảm lượt bị chặn không đọc hoặc ghi memory, hãy đặt kiểm tra quyền/hạn mức ở vị trí thích hợp và **kiểm chứng bằng test**. Muốn cache hit vẫn là một phần của hội thoại, hãy thiết kế đường ghi nhận rõ ràng và tránh trùng message. Với streaming, retry và nhiều request cùng ID, cần chính sách nhất quán riêng.
+For the **SPRING_AI_MEMORY_ADVISORS** module, this matters deeply when combining `MessageChatMemoryAdvisor`, `ChatMemory`, `ChatMemoryRepository`, `ChatClient`, and `VectorStore`. To ensure blocked turns neither read nor write memory, place auth/quota checks before memory and **verify with tests**. To keep cache hits part of the conversation, design explicit recording paths without duplicating messages. For streaming, retries, and concurrent requests sharing an ID, enforce dedicated consistency policies.
 
-Quy tắc thực hành quan trọng nhất là: **luôn trả lời ba câu hỏi cho mỗi nhánh trả sớm — ai đã chạy, ai chưa chạy, và dữ liệu gì đã thay đổi?** Chỉ khi biết rõ điều đó, hệ thống mới có thể kiểm soát quyền riêng tư, chi phí và độ tin cậy của trí nhớ hội thoại.
+The most important practical rule is: **always answer three questions for every early-return branch—what already ran, what did not run, and what data changed?** Only when you know those answers clearly can your system guarantee privacy, cost control, and reliable conversational memory.

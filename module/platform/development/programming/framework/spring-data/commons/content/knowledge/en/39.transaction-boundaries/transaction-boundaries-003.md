@@ -1,64 +1,64 @@
-# Phối hợp repository, fragment và template trong cùng giao dịch
+# Coordinating Repositories, Fragments, and Templates in the Same Transaction
 
-## 1. Ranh giới phải bao trùm một kết quả nghiệp vụ
+## 1. The Boundary Must Cover One Business Outcome
 
-Trong chương **Ranh giới giao dịch** của module **SPRING_DATA_COMMONS**, câu hỏi quan trọng là: khi một nghiệp vụ dùng nhiều đường truy cập dữ liệu, điều gì bảo đảm chúng cùng thành công hoặc cùng bị hủy?
+In the **Transaction Boundaries** chapter of the **SPRING_DATA_COMMONS** module, the key question is: when a business operation uses multiple data access paths, what guarantees that they succeed together or are canceled together?
 
-Giả sử thao tác đặt hàng gồm ba bước:
+Suppose placing an order consists of three steps:
 
-1. Dùng repository để lưu đơn hàng.
-2. Dùng repository fragment để giữ số lượng tồn kho bằng SQL có điều kiện.
-3. Dùng template để ghi một sự kiện vào bảng dữ liệu nội bộ.
+1. Using a repository to save the order.
+2. Using a repository fragment to reserve inventory quantity via conditional SQL.
+3. Using a template to write an event into an internal database table.
 
-Kết quả nghiệp vụ mong muốn là:
+The desired business outcome is:
 
 ~~~text
-Có đơn hàng + đã giữ hàng + có sự kiện nội bộ
-hoặc
-Không có đơn hàng mới + tồn kho không đổi + không có sự kiện mới
+Order exists + stock reserved + internal event exists
+or
+No new order + inventory unchanged + no new event
 ~~~
 
-Nếu bước thứ hai thất bại sau khi bước thứ nhất đã commit, ứng dụng có một đơn hàng chưa được giữ hàng. Nếu bước thứ ba tự commit bằng connection khác, một lần rollback phía service vẫn có thể để lại sự kiện không tương ứng với đơn hàng nào.
+If the second step fails after the first step has already committed, the application ends up with an order whose stock was not reserved. If the third step commits independently via another connection, a service-side rollback can still leave behind an event that corresponds to no order.
 
-Repository, fragment và template là các cách tổ chức truy cập dữ liệu. Chúng không tự tạo ra ba giao dịch độc lập, cũng không tự bảo đảm cùng một giao dịch. Phải xét transaction manager, tài nguyên được quản lý và ngữ cảnh thực thi.
+Repositories, fragments, and templates are ways of organizing data access. They do not automatically create three independent transactions, nor do they automatically guarantee the same transaction. You must examine the transaction manager, the managed resource, and the execution context.
 
-## 2. Vai trò của từng thành phần
+## 2. Role of Each Component
 
-| Thành phần | Trách nhiệm trong ví dụ | Điều cần tránh suy diễn |
+| Component | Responsibility in the example | Inference to avoid |
 | --- | --- | --- |
-| Repository | Lưu aggregate đơn hàng bằng abstraction CRUD | Một lần gọi `save` không tự bao trùm những lần gọi khác trong service |
-| Fragment | Đóng gói thao tác giữ tồn kho đặc thù | Là một phần của repository không có nghĩa mọi tài nguyên bên trong đều tự tham gia |
-| Data access template | Chạy SQL ghi sự kiện và SQL trong fragment | Tên có chữ Template không đồng nghĩa có một transaction manager riêng |
-| Service | Xác định toàn bộ đơn vị công việc đặt hàng | Annotation chỉ có tác dụng khi hạ tầng transaction thực sự áp dụng |
-| Transaction manager | Bắt đầu, tham gia, commit hoặc rollback tài nguyên phù hợp | Một manager cục bộ không tự quản lý mọi database và mọi store |
+| Repository | Saves the order aggregate using the CRUD abstraction | One `save` call does not automatically cover other calls in the service |
+| Fragment | Encapsulates the specialized stock reservation operation | Being part of a repository does not mean every resource inside automatically participates |
+| Data access template | Runs SQL to write the event and SQL inside the fragment | Having "Template" in the name does not mean it has its own transaction manager |
+| Service | Defines the entire order-placement unit of work | The annotation only takes effect when transaction infrastructure actually applies |
+| Transaction manager | Starts, joins, commits, or rolls back the appropriate resource | A local manager does not automatically manage every database and every store |
 
-Trong mô hình fragment của Spring Data Commons, repository kế thừa một interface bổ sung và dùng implementation tương ứng. Implementation có thể nhận dependency qua Spring, chẳng hạn một `JdbcTemplate`. Đây là khả năng mở rộng repository, không phải cam kết giao dịch xuyên mọi store. [Tài liệu custom repository implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
+In Spring Data Commons' fragment model, a repository extends an additional interface and uses a corresponding implementation. The implementation can receive dependencies via Spring, such as a `JdbcTemplate`. This is a repository extensibility mechanism, not a transaction guarantee across all stores. [Custom repository implementations documentation](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
 
-Cần phân biệt hai nghĩa của “template”:
+Two meanings of "template" must be distinguished:
 
-- **Data access template** như `JdbcTemplate`, `MongoTemplate` hoặc `R2dbcEntityTemplate` thực hiện thao tác dữ liệu.
-- **TransactionTemplate** là API xác định ranh giới giao dịch bằng callback cho luồng imperative.
+- **Data access template** such as `JdbcTemplate`, `MongoTemplate`, or `R2dbcEntityTemplate` executes data operations.
+- **TransactionTemplate** is an API for defining transaction boundaries via callbacks in imperative flows.
 
-Đưa SQL vào `JdbcTemplate` không thay thế việc xác định ranh giới cho toàn bộ nghiệp vụ.
+Putting SQL into `JdbcTemplate` does not replace defining a boundary for the entire business operation.
 
-## 3. Điều kiện để cùng tham gia
+## 3. Conditions for Participating Together
 
-Trước khi viết code, hãy lập bản đồ tài nguyên:
+Before writing code, map out the resources:
 
-| Câu hỏi | Câu trả lời trong ví dụ chính |
+| Question | Answer in the main example |
 | --- | --- |
-| Module truy cập dữ liệu nào? | Spring Data JDBC |
-| Store nào? | Một database quan hệ có hỗ trợ transaction |
-| Tài nguyên do manager quản lý? | Một `DataSource` dùng chung |
-| Manager nào? | Bean `ordersTransactionManager` |
-| Fragment dùng gì? | `ordersJdbcTemplate` |
-| Template ghi sự kiện dùng gì? | Cũng `ordersJdbcTemplate` |
-| Cách thực thi? | Gọi đồng bộ trong luồng imperative |
-| Điểm bắt đầu đơn vị công việc? | Method `placeOrder` trên service do Spring quản lý |
+| Which data access module? | Spring Data JDBC |
+| Which store? | A transaction-capable relational database |
+| Which resource is managed by the manager? | A shared `DataSource` |
+| Which manager? | Bean `ordersTransactionManager` |
+| What does the fragment use? | `ordersJdbcTemplate` |
+| What does the event-writing template use? | Also `ordersJdbcTemplate` |
+| Execution model? | Synchronous calls in an imperative thread |
+| Starting point of the unit of work? | Method `placeOrder` on a Spring-managed service |
 
-Với JDBC transaction manager cục bộ, Spring gắn connection giao dịch với ngữ cảnh luồng và tài nguyên `DataSource`. `JdbcTemplate` dùng cơ chế lấy connection có nhận biết transaction của Spring. Vì thế nó có thể tham gia giao dịch hiện hữu thay vì tự mở một đường ghi độc lập. [DataSourceTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/datasource/DataSourceTransactionManager.html).
+With a local JDBC transaction manager, Spring binds the transactional connection to the thread context and the `DataSource` resource. `JdbcTemplate` uses Spring's transaction-aware connection acquisition mechanism. As a result, it can participate in an existing transaction instead of opening an independent write path. [DataSourceTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/datasource/DataSourceTransactionManager.html).
 
-Hai connection pool cùng URL, tài khoản và database vẫn có thể cấp hai connection độc lập. Trong ví dụ này, mọi đường truy cập phải nhận đúng `DataSource` đã cấu hình cho manager; “cùng URL” chưa đủ.
+Two connection pools pointing to the same URL, account, and database can still hand out two independent connections. In this example, every access path must receive the exact `DataSource` configured for the manager; "same URL" is not enough.
 
 ~~~mermaid
 sequenceDiagram
@@ -70,30 +70,30 @@ sequenceDiagram
     participant T as JdbcTemplate
     participant D as Database
     C->>P: placeOrder(...)
-    P->>D: Bắt đầu transaction T1
-    P->>S: Gọi nghiệp vụ
-    S->>R: save đơn hàng
-    R->>D: INSERT trong T1
+    P->>D: Start transaction T1
+    P->>S: Invoke business logic
+    S->>R: save order
+    R->>D: INSERT in T1
     S->>F: reserveUnits(...)
-    F->>T: UPDATE có điều kiện
-    T->>D: UPDATE trong T1
-    S->>T: Ghi sự kiện nội bộ
-    T->>D: INSERT trong T1
-    S-->>P: Kết quả
-    alt Mọi bước và commit thành công
+    F->>T: Conditional UPDATE
+    T->>D: UPDATE in T1
+    S->>T: Write internal event
+    T->>D: INSERT in T1
+    S-->>P: Result
+    alt All steps and commit succeed
         P->>D: COMMIT T1
-        P-->>C: Trả kết quả
-    else Phát sinh lỗi yêu cầu rollback
+        P-->>C: Return result
+    else Error requiring rollback occurs
         P->>D: ROLLBACK T1
-        P-->>C: Truyền lỗi
+        P-->>C: Propagate error
     end
 ~~~
 
-Sơ đồ giả định caller chưa có giao dịch bao ngoài. Nếu method tham gia giao dịch của caller, quyền kết thúc giao dịch vật lý thuộc ranh giới ngoài đó.
+The diagram assumes the caller has no enclosing transaction. If the method joins a caller's transaction, ending the physical transaction belongs to that outer boundary.
 
-## 4. Schema cho bài toán đặt hàng
+## 4. Schema for the Order Placement Problem
 
-Ví dụ dùng schema có cú pháp identity phù hợp với PostgreSQL hoặc H2 được cấu hình tương ứng:
+The example uses a schema with identity syntax compatible with PostgreSQL or an appropriately configured H2 database:
 
 ~~~sql
 CREATE TABLE inventory_item (
@@ -115,19 +115,19 @@ CREATE TABLE order_event (
 );
 ~~~
 
-DDL cần được điều chỉnh theo dialect thực tế. Ví dụ yêu cầu các bảng và các câu lệnh tham gia transaction; không đưa DDL vào giữa nghiệp vụ rồi mặc định nó rollback như DML trên mọi database.
+DDL should be adjusted to the actual dialect. The example requires these tables and statements to participate in the transaction; do not put DDL in the middle of business logic and assume it rolls back like DML on every database.
 
-Một bộ dữ liệu ban đầu:
+An initial dataset:
 
 ~~~sql
 INSERT INTO inventory_item(id, available) VALUES (101, 10);
 ~~~
 
-Bảng `order_event` là dữ liệu nội bộ cùng database. Nó chưa đại diện cho việc gửi email hay publish message ra hệ thống bên ngoài. Một transaction database không tự thu hồi các tác dụng phụ đó.
+The `order_event` table is internal data in the same database. It does not represent sending an email or publishing a message to an external system. A database transaction does not automatically undo those external side effects.
 
-## 5. Cấu hình để các đường truy cập dùng chung tài nguyên
+## 5. Configuration So All Access Paths Share the Same Resource
 
-Ví dụ cấu hình thủ công dưới đây giả định đã có một bean `DataSource` tên `ordersDataSource`. Các repository và class minh họa đặt trong cùng package được quét; service và fragment cần được component scan hoặc khai báo bean.
+The manual configuration example below assumes a `DataSource` bean named `ordersDataSource` already exists. The repositories and illustrative classes reside in the scanned package; the service and fragment must be component-scanned or declared as beans.
 
 ~~~java
 import javax.sql.DataSource;
@@ -175,25 +175,25 @@ public class OrdersPersistenceConfig extends AbstractJdbcConfiguration {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Repository dùng hạ tầng Spring Data JDBC được cung cấp từ `AbstractJdbcConfiguration`.
-- `NamedParameterJdbcOperations` dùng cùng `JdbcTemplate` với fragment và service.
-- Transaction manager nhận đúng `ordersDataSource`.
-- `transactionManagerRef` chọn manager cho repository.
-- Method service cũng sẽ chọn bean `ordersTransactionManager` một cách tường minh.
+- Repositories use the Spring Data JDBC infrastructure provided by `AbstractJdbcConfiguration`.
+- `NamedParameterJdbcOperations` uses the same `JdbcTemplate` as the fragment and service.
+- The transaction manager receives the exact `ordersDataSource`.
+- `transactionManagerRef` selects the manager for the repositories.
+- The service method will also explicitly select the `ordersTransactionManager` bean.
 
-Cấu trúc thiết lập JDBC repositories và các bean mapping có trong [hướng dẫn cấu hình Spring Data JDBC](https://docs.spring.io/spring-data/relational/reference/jdbc/getting-started.html); lựa chọn manager cho repository được mô tả tại [EnableJdbcRepositories API](https://docs.spring.io/spring-data/relational/reference/api/java/org/springframework/data/jdbc/repository/config/EnableJdbcRepositories.html).
+The setup structure for JDBC repositories and mapping beans is covered in the [Spring Data JDBC configuration guide](https://docs.spring.io/spring-data/relational/reference/jdbc/getting-started.html); selecting a manager for repositories is described in the [EnableJdbcRepositories API](https://docs.spring.io/spring-data/relational/reference/api/java/org/springframework/data/jdbc/repository/config/EnableJdbcRepositories.html).
 
-`JdbcTransactionManager` là một JDBC transaction manager có thêm exception translation ở bước commit/rollback. [JdbcTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/support/JdbcTransactionManager.html).
+`JdbcTransactionManager` is a JDBC transaction manager that adds exception translation during commit/rollback. [JdbcTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/support/JdbcTransactionManager.html).
 
-Đây là cấu hình minh họa cho một nhóm repository JDBC. Khi ứng dụng dùng Spring Boot auto-configuration, cần phối hợp với cấu hình sẵn có thay vì đăng ký thêm một bộ bean trùng chức năng. Với nhiều nhóm store, hãy kiểm tra từng nhóm repository nhận mapping infrastructure và manager nào.
+This is an illustrative configuration for a single group of JDBC repositories. When an application uses Spring Boot auto-configuration, coordinate with existing configuration instead of registering duplicate beans with the same function. With multiple store groups, verify which mapping infrastructure and manager each repository group receives.
 
-## 6. Repository và fragment của ví dụ
+## 6. Example Repositories and Fragment
 
-Các public type bên dưới được hiểu là nằm trong các file Java riêng khi đưa vào một dự án.
+The public types below are intended to reside in separate Java files when placed in a project.
 
-### 6.1. Aggregate và repository lưu đơn hàng
+### 6.1. Order Aggregate and Repository
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -218,9 +218,9 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Record yêu cầu mức Java phù hợp. Constructor, mapping và cơ chế sinh ID cần được dự án cấu hình theo phiên bản đang sử dụng. Trong luồng sau, code luôn dùng instance trả về từ `save` để lấy ID của entity bất biến.
+Using `record` requires an appropriate Java version. Constructors, mapping, and ID generation mechanisms must be configured according to the project version in use. In the following flow, the code always uses the instance returned by `save` to obtain the ID of the immutable entity.
 
-### 6.2. Repository tồn kho mở rộng fragment
+### 6.2. Inventory Repository Extending a Fragment
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -246,7 +246,7 @@ public interface InventoryRepository
 }
 ~~~
 
-### 6.3. Implementation fragment dùng JdbcTemplate
+### 6.3. Fragment Implementation Using JdbcTemplate
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -268,7 +268,7 @@ public class InventoryReservationImpl
     @Override
     public void reserveUnits(long itemId, int units) {
         if (units <= 0) {
-            throw new IllegalArgumentException("units phải lớn hơn 0");
+            throw new IllegalArgumentException("units must be greater than 0");
         }
 
         int updated = jdbcTemplate.update(
@@ -291,20 +291,20 @@ public class InventoryReservationImpl
 ~~~java
 public class InsufficientStockException extends RuntimeException {
     public InsufficientStockException(long itemId) {
-        super("Không thể giữ tồn kho cho item " + itemId);
+        super("Unable to reserve inventory for item " + itemId);
     }
 }
 ~~~
 
-Tên `InventoryReservationImpl` bám theo tên fragment với hậu tố `Impl`. Cần đặt nó trong phạm vi discovery tương ứng; việc ghép fragment vẫn là một phần cấu hình cần được xác nhận trong ứng dụng.
+The name `InventoryReservationImpl` follows the fragment name with the `Impl` suffix. Place it within the corresponding discovery scope; fragment wiring is still part of the configuration that must be verified in the application.
 
-Điều kiện `available >= ?` đặt kiểm tra số lượng ngay trong câu cập nhật. Code không dùng một lần đọc tồn kho trước đó làm căn cứ duy nhất để quyết định ghi. Nếu hai yêu cầu cạnh tranh, phải xét thêm isolation, khóa và khả năng database báo lỗi concurrency; bài này không tuyên bố transaction tự giải quyết mọi tranh chấp.
+The `available >= ?` condition places the quantity check directly inside the update statement. The code does not use an earlier inventory read as the sole basis for deciding the write. If two requests contend, you must also consider isolation, locking, and the possibility of the database raising concurrency errors; this lesson does not claim that a transaction automatically resolves all contention.
 
-Trong ví dụ, “không có item” và “không đủ tồn kho” được gộp thành không thể giữ hàng. Nếu API cần phân biệt, hãy thiết kế hợp đồng lỗi rõ ràng. Một lần đọc bổ sung cũng cần được đánh giá trong bối cảnh cạnh tranh dữ liệu.
+In the example, "item does not exist" and "insufficient inventory" are combined into failure to reserve stock. If your API needs to distinguish them, design an explicit error contract. Any extra read must also be evaluated in the context of data contention.
 
-Fragment cố ý không tự bắt đầu một giao dịch mới. Nó tham gia giao dịch do service mở thông qua `JdbcTemplate` dùng chung tài nguyên. Nếu cho phép gọi fragment độc lập, cần xác định riêng hợp đồng transaction của đường gọi đó.
+The fragment intentionally does not start a new transaction on its own. It joins the transaction opened by the service via the `JdbcTemplate` sharing the same resource. If the fragment is allowed to be called standalone, define a separate transaction contract for that call path.
 
-## 7. Service phối hợp cả ba thao tác
+## 7. Service Coordinating All Three Operations
 
 ~~~java
 import java.util.Objects;
@@ -337,19 +337,19 @@ public class OrderService {
             long itemId, int quantity, String customerRef) {
 
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải lớn hơn 0");
+            throw new IllegalArgumentException("quantity must be greater than 0");
         }
         if (customerRef == null
                 || customerRef.isBlank()
                 || customerRef.length() > 120) {
-            throw new IllegalArgumentException("customerRef không hợp lệ");
+            throw new IllegalArgumentException("Invalid customerRef");
         }
 
         PurchaseOrder saved = orders.save(
             new PurchaseOrder(null, itemId, quantity, customerRef)
         );
         Long orderId = Objects.requireNonNull(
-            saved.id(), "ID phải được cấp sau khi lưu"
+            saved.id(), "ID must be assigned after saving"
         );
 
         inventory.reserveUnits(itemId, quantity);
@@ -365,7 +365,7 @@ public class OrderService {
         );
 
         if (inserted != 1) {
-            throw new IllegalStateException("Không ghi được sự kiện");
+            throw new IllegalStateException("Failed to record event");
         }
 
         return orderId;
@@ -373,52 +373,52 @@ public class OrderService {
 }
 ~~~
 
-Thứ tự lưu đơn trước rồi giữ tồn kho được chọn để thể hiện rollback của thao tác đã chạy. Có thể chọn thứ tự khác theo nghiệp vụ và chiến lược khóa, nhưng mọi bước bắt buộc vẫn cần cùng nằm trong ranh giới đã xác định.
+Saving the order first and then reserving inventory was chosen to demonstrate rollback of an already-executed operation. A different order can be chosen based on business rules and locking strategy, but every mandatory step must still reside inside the defined boundary.
 
-Trong Spring Data JDBC, các CRUD method có cấu hình transaction mặc định. Một service có transaction bao ngoài là cách tổ chức đơn vị công việc gồm nhiều lần gọi repository; không thể chỉ dựa vào transaction của từng CRUD method để đạt kết quả toàn nghiệp vụ. [Transactionality trong Spring Data JDBC](https://docs.spring.io/spring-data/relational/reference/jdbc/transactions.html).
+In Spring Data JDBC, CRUD methods have default transaction configuration. A service with an enclosing transaction is how you organize a unit of work consisting of multiple repository calls; you cannot rely solely on each CRUD method's transaction to achieve a whole-business outcome. [Transactionality in Spring Data JDBC](https://docs.spring.io/spring-data/relational/reference/jdbc/transactions.html).
 
-Caller phải gọi bean service thông qua cơ chế proxy có hiệu lực. Trong chế độ proxy mặc định, gọi nội bộ kiểu `this.placeOrder(...)` không kích hoạt interceptor của method đó; annotation cũng cần hạ tầng transaction được bật. [Cách áp dụng @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+The caller must invoke the service bean through an active proxy mechanism. In default proxy mode, an internal call like `this.placeOrder(...)` does not trigger the method's interceptor; the annotation also requires transaction infrastructure to be enabled. [How to apply @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-### 7.1. Kết quả kỳ vọng
+### 7.1. Expected Outcomes
 
-Giả sử item 101 có 10 đơn vị và chưa có giao dịch bao ngoài:
+Assuming item 101 has 10 units and there is no enclosing transaction:
 
-| Tình huống | Đơn hàng mới | Tồn kho sau khi kết thúc | Sự kiện mới |
+| Scenario | New order | Stock after completion | New event |
 | --- | --- | --- | --- |
-| Đặt 3 đơn vị và commit thành công | Có | 7 | Có |
-| Đặt 11 đơn vị, fragment ném lỗi | Không | 10 | Không |
-| Giữ 3 đơn vị thành công nhưng insert sự kiện thất bại | Không | 10 | Không |
-| Validation đầu vào thất bại | Không | 10 | Không |
+| Order 3 units and commit succeeds | Yes | 7 | Yes |
+| Order 11 units, fragment throws error | No | 10 | No |
+| Reserve 3 units succeeds but event insert fails | No | 10 | No |
+| Input validation fails | No | 10 | No |
 
-Nếu phương thức kết thúc phần thân bình thường nhưng commit thất bại, caller vẫn có thể nhận exception từ proxy. Không dùng việc đã đi tới câu `return` bên trong method để kết luận đã commit.
+If the method body completes normally but commit fails, the caller can still receive an exception from the proxy. Do not use execution reaching the `return` statement inside the method to conclude that it committed.
 
-ID đã được cấp trước rollback cũng không chứng minh bản ghi còn tồn tại. Database có thể không thu hồi giá trị sequence/identity đã tiêu thụ; khoảng trống ID không phải bằng chứng mất tính nguyên tử.
+An ID already assigned before rollback also does not prove the record still exists. The database may not reclaim consumed sequence/identity values; ID gaps are not proof of broken atomicity.
 
-## 8. REQUIRED, rollback và cấu hình bên trong
+## 8. REQUIRED, Rollback, and Inner Configuration
 
-Với `REQUIRED`, một lời gọi có thể mở giao dịch khi chưa có hoặc tham gia giao dịch hiện hữu. Khi tham gia, nó không có một lần commit vật lý riêng chỉ vì method repository đã trả về. `REQUIRES_NEW` tạo giao dịch độc lập nên có thể phá yêu cầu tất cả cùng thành công của ví dụ. Các thuộc tính như isolation và read-only của phạm vi tham gia không tự ghi đè cấu hình giao dịch ngoài. [Transaction propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
+With `REQUIRED`, a call can open a transaction if none exists or join an existing one. When joining, it does not perform its own physical commit merely because the repository method returned. `REQUIRES_NEW` creates an independent transaction, so it can break the all-or-nothing requirement of the example. Attributes such as isolation and read-only on an inner joining scope do not automatically override the outer transaction's configuration. [Transaction propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html).
 
-Vì vậy, không thêm `REQUIRES_NEW` vào fragment giữ tồn kho hoặc bước ghi sự kiện để “chắc chắn dữ liệu được lưu”. Nếu tồn kho commit riêng rồi bước sau rollback, người dùng có thể bị giữ hàng dù đơn đặt không tồn tại.
+Therefore, do not add `REQUIRES_NEW` to the stock reservation fragment or the event-writing step to "make sure data is saved." If inventory commits on its own and a later step rolls back, a customer could have stock reserved even though no order exists.
 
-Khi một helper chỉ hợp lệ bên trong giao dịch, có thể thiết kế nó như một Spring bean được intercept với `Propagation.MANDATORY`. Cấu hình đó cần chọn đúng manager và được gọi qua proxy có hiệu lực; nó không kiểm tra thay cho việc template có dùng đúng tài nguyên hay không.
+When a helper is only valid inside a transaction, you can design it as a Spring bean intercepted with `Propagation.MANDATORY`. That configuration must select the right manager and be invoked through an active proxy; it does not verify on its own whether a template uses the right resource.
 
-Theo cấu hình rollback mặc định thông thường, `RuntimeException` và `Error` dẫn tới rollback, còn checked exception cần được xét bằng quy tắc cấu hình tương ứng. Dự án có thể thay đổi mặc định; khi dùng checked business exception, hãy khai báo chính sách rõ ràng, chẳng hạn `rollbackFor = ReservationRejectedException.class`. [Quy tắc rollback](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
+Under standard default rollback configuration, `RuntimeException` and `Error` trigger rollback, whereas checked exceptions must be evaluated against the configured rules. A project can change the defaults; when using a checked business exception, declare the policy explicitly, such as `rollbackFor = ReservationRejectedException.class`. [Rollback rules](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
 
-Đặc biệt tránh đoạn xử lý:
+In particular, avoid handling like this:
 
 ~~~java
 try {
     inventory.reserveUnits(itemId, quantity);
 } catch (InsufficientStockException ex) {
-    return orderId; // Biến một nghiệp vụ thất bại thành kết quả bình thường.
+    return orderId; // Turns a failed business operation into a normal result.
 }
 ~~~
 
-Nếu không có thành phần nào đánh dấu rollback-only, nuốt lỗi như vậy có thể để đơn hàng commit. Nếu một phạm vi đã đánh dấu rollback-only, catch lỗi cũng không làm giao dịch trở lại khả năng commit. Hợp đồng xử lý lỗi phải giữ ý nghĩa nghiệp vụ thay vì chỉ làm mất exception.
+If no component has marked the transaction rollback-only, swallowing an error like this can let the order commit. If a scope has already marked the transaction rollback-only, catching the error does not restore the transaction's ability to commit either. Error handling contracts must preserve business semantics instead of merely making exceptions disappear.
 
-## 9. Dùng TransactionTemplate khi cần ranh giới bằng callback
+## 9. Using TransactionTemplate When a Callback Boundary Is Needed
 
-Một lựa chọn khác cho luồng imperative là `TransactionTemplate`. Ví dụ bên dưới dùng lại các dependency `orders`, `inventory` và `jdbcTemplate` của nghiệp vụ, cùng manager đã được inject đúng qualifier:
+Another option for imperative flows is `TransactionTemplate`. The example below reuses the business dependencies `orders`, `inventory`, and `jdbcTemplate`, along with the manager injected with the matching qualifier:
 
 ~~~java
 import java.util.Objects;
@@ -426,12 +426,12 @@ import java.util.UUID;
 
 import org.springframework.transaction.support.TransactionTemplate;
 
-// ordersTransactionManager là bean được inject bằng qualifier tương ứng.
-// Khởi tạo và cấu hình boundary một lần khi tạo bean.
+// ordersTransactionManager is a bean injected with the matching qualifier.
+// Initialize and configure the boundary once when constructing the bean.
 TransactionTemplate boundary =
     new TransactionTemplate(ordersTransactionManager);
 
-// Bên trong một method nghiệp vụ, sau validation đầu vào:
+// Inside a business method, after input validation:
 Long orderId = boundary.execute(status -> {
     PurchaseOrder saved = orders.save(
         new PurchaseOrder(null, itemId, quantity, customerRef)
@@ -449,40 +449,40 @@ Long orderId = boundary.execute(status -> {
     );
 
     if (inserted != 1) {
-        throw new IllegalStateException("Không ghi được sự kiện");
+        throw new IllegalStateException("Failed to record event");
     }
 
     return savedId;
 });
 ~~~
 
-Đây là phần thân minh họa, không phải một compilation unit độc lập. Validation vẫn theo hợp đồng của `placeOrder`; các lời gọi dữ liệu cần cùng nằm trong callback.
+This is an illustrative body, not a standalone compilation unit. Validation still follows `placeOrder`'s contract; all data calls must reside inside the callback.
 
-`TransactionTemplate` dùng manager được truyền vào, còn `JdbcTemplate` thực hiện SQL. Với propagation mặc định, callback cũng có thể tham gia giao dịch bên ngoài; kết thúc callback không phải lúc nào cũng đồng nghĩa giao dịch vật lý đã commit. Spring cung cấp `TransactionalOperator` cho ranh giới lập trình trong luồng reactive. [Programmatic transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
+`TransactionTemplate` uses the manager passed to it, while `JdbcTemplate` executes SQL. With default propagation, the callback can also join an outer transaction; finishing the callback does not always mean the physical transaction has committed. Spring provides `TransactionalOperator` for programmatic boundaries in reactive flows. [Programmatic transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
 
-Chọn một cách biểu đạt ranh giới chính cho cùng đoạn nghiệp vụ để người đọc dễ xác định phạm vi. Bao nhiều lớp annotation và callback không làm dữ liệu nguyên tử hơn nếu chúng vẫn dùng sai tài nguyên.
+Choose one primary way to express the boundary for a given business segment so readers can easily identify its scope. Wrapping multiple layers of annotations and callbacks does not make data more atomic if they still use the wrong resource.
 
-## 10. Các đường khiến thao tác rời khỏi giao dịch
+## 10. Ways Operations Slip Outside the Transaction
 
-### 10.1. Tự mở native connection
+### 10.1. Opening a Native Connection Manually
 
-Ví dụ dễ gây nhầm:
+A misleading pattern:
 
 ~~~java
 try (var connection = dataSource.getConnection()) {
-    // Chạy SQL bằng connection vừa lấy.
+    // Execute SQL using the newly acquired connection.
 }
 ~~~
 
-Nếu `dataSource` là pool thông thường, đoạn này không thể được coi là đã dùng connection mà Spring gắn cho transaction. Chỉ vì method đang mang `@Transactional` không có nghĩa mọi connection được tạo bên trong đều tự được quản lý.
+If `dataSource` is an ordinary pool, this snippet cannot be assumed to use the connection Spring bound to the transaction. Just because a method carries `@Transactional` does not mean every connection created inside is automatically managed.
 
-Ưu tiên `JdbcTemplate` hoặc một API có tích hợp transaction của Spring. Khi buộc phải dùng JDBC mức thấp, cần dùng đúng cơ chế lấy và giải phóng connection có nhận biết transaction; không tự commit hoặc đóng tài nguyên giao dịch đang do manager quản lý. [Quản lý JDBC connections](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html).
+Prefer `JdbcTemplate` or a Spring transaction-integrated API. When forced to use low-level JDBC, use the proper transaction-aware connection acquisition and release mechanism; do not manually commit or close a transactional resource managed by the manager. [Managing JDBC connections](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html).
 
-### 10.2. Đổi DataSource trong fragment
+### 10.2. Switching DataSource in a Fragment
 
-Giả sử repository dùng `ordersDataSource`, nhưng fragment inject một template mặc định trỏ sang `reportingDataSource`. Cả hai class vẫn có thể chạy bình thường; lỗi chỉ xuất hiện ở tính nhất quán khi rollback.
+Suppose the repository uses `ordersDataSource`, while the fragment injects a default template pointing to `reportingDataSource`. Both classes may still run normally; the bug only appears in consistency upon rollback.
 
-Cách tìm lỗi là theo dấu dependency:
+The way to find the bug is to trace dependencies:
 
 ~~~text
 Repository -> JDBC operations -> DataSource A
@@ -490,110 +490,110 @@ Fragment   -> JdbcTemplate   -> DataSource B
 Service    -> Manager       -> DataSource A
 ~~~
 
-Hãy sửa wiring để chúng dùng cùng tài nguyên nếu đó là mục tiêu nghiệp vụ. Nếu thực sự cần A và B độc lập, phải thiết kế phối hợp nhiều tài nguyên theo khả năng hạ tầng, thay vì coi đây là một transaction cục bộ.
+Fix the wiring so they use the same resource if that is the business goal. If A and B genuinely need to be independent, design multi-resource coordination within infrastructure capabilities instead of treating this as a local transaction.
 
-### 10.3. Chuyển công việc sang luồng khác
+### 10.3. Moving Work to Another Thread
 
-Tách ghi sự kiện sang `@Async`, `CompletableFuture` hoặc executor không giữ nguyên giả định của ví dụ imperative. Công việc mới cần hợp đồng giao dịch và xử lý lỗi riêng.
+Offloading event writing to `@Async`, `CompletableFuture`, or an executor does not preserve the assumptions of the imperative example. The new task needs its own transaction and error handling contract.
 
-Ví dụ:
+For example:
 
 ~~~text
-Luồng chính:   lưu đơn -> giữ hàng -> commit
-Luồng khác:                  ghi sự kiện -> lỗi
+Main thread:    save order -> reserve stock -> commit
+Other thread:                 write event -> error
 ~~~
 
-Lỗi ở luồng khác không làm giao dịch đã commit của luồng chính quay lại trạng thái trước đó. Ngay cả khi chờ future, vẫn phải xác định tài nguyên của công việc đó tham gia bằng cơ chế nào; chờ hoàn thành không tự tạo liên kết transaction.
+An error on the other thread does not revert the already-committed transaction on the main thread. Even when awaiting the future, you must still determine by what mechanism the task's resources participate; waiting for completion does not create a transaction link.
 
-### 10.4. Trả kết quả lazy sau khi ranh giới đã kết thúc
+### 10.4. Returning Lazy Results After the Boundary Ends
 
-Nếu helper chỉ chuẩn bị một công việc để chạy sau, cần xem thời điểm SQL thực sự xảy ra. Đối với reactive, tạo publisher khác với subscribe và hoàn tất thao tác. Với tài nguyên đọc lazy, cũng cần bảo đảm thời gian sống của tài nguyên phù hợp với thời điểm sử dụng.
+If a helper only prepares work to run later, check when SQL actually executes. In reactive code, creating a publisher differs from subscribing and completing the operation. With lazy-reading resources, also ensure the resource's lifetime matches the time of use.
 
-Phạm vi gọi method trên sơ đồ không thể thay thế việc xác định phạm vi thực thi dữ liệu.
+Method call scope on a diagram cannot replace determining actual data execution scope.
 
-## 11. Áp dụng theo khả năng từng store
+## 11. Applying According to Each Store's Capabilities
 
-Spring Data Commons cung cấp abstraction dùng chung, còn cơ chế tham gia transaction thuộc Spring Framework và từng module store.
+Spring Data Commons provides shared abstractions, while transaction participation mechanisms belong to Spring Framework and each store module.
 
-| Stack | Tài nguyên cần đối chiếu | Điều cần chú ý khi phối hợp |
+| Stack | Resources to reconcile | What to watch out for when coordinating |
 | --- | --- | --- |
-| Spring Data JDBC + JdbcTemplate | Cùng DataSource và JDBC transaction manager | Giữ repository và template trên cùng đường connection do Spring quản lý |
-| Spring Data JPA + fragment dùng EntityManager | Cùng EntityManagerFactory và JpaTransactionManager | Dùng EntityManager được tích hợp với ngữ cảnh transaction |
-| JPA + JdbcTemplate | DataSource tương ứng với EntityManagerFactory | Cần hỗ trợ của JpaDialect và cơ chế lấy connection phù hợp |
-| Spring Data MongoDB + MongoTemplate | MongoDatabaseFactory và session giao dịch tương ứng | Cần transaction manager cùng hạ tầng MongoDB hỗ trợ transaction |
-| Spring Data R2DBC + template reactive | ConnectionFactory và reactive transaction manager | Giữ các thao tác trong cùng reactive transaction context |
+| Spring Data JDBC + JdbcTemplate | Same DataSource and JDBC transaction manager | Keep repository and template on the same Spring-managed connection path |
+| Spring Data JPA + fragment using EntityManager | Same EntityManagerFactory and JpaTransactionManager | Use an EntityManager integrated with the transaction context |
+| JPA + JdbcTemplate | DataSource corresponding to the EntityManagerFactory | Requires JpaDialect support and an appropriate connection acquisition mechanism |
+| Spring Data MongoDB + MongoTemplate | MongoDatabaseFactory and corresponding transaction session | Requires transaction manager and MongoDB infrastructure supporting transactions |
+| Spring Data R2DBC + reactive template | ConnectionFactory and reactive transaction manager | Keep operations within the same reactive transaction context |
 
-### 11.1. JPA: chia sẻ transaction chưa thay thế đồng bộ trạng thái
+### 11.1. JPA: Sharing a Transaction Does Not Replace State Synchronization
 
-`JpaTransactionManager` có thể phối hợp JPA với JDBC trên cùng DataSource khi cấu hình provider/dialect và connection access đáp ứng yêu cầu. Không nên thay manager JPA bằng một JDBC manager chỉ vì nghiệp vụ có thêm SQL. [JpaTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html).
+`JpaTransactionManager` can coordinate JPA with JDBC on the same DataSource when provider/dialect configuration and connection access meet requirements. Do not replace a JPA manager with a JDBC manager just because a business flow adds SQL. [JpaTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html).
 
-Ngoài transaction, phải xét trạng thái đang được persistence context quản lý. Chẳng hạn, nếu một đoạn SQL cập nhật tồn kho còn code sau đó dùng một entity đã đọc trước đó, hãy kiểm chứng entity đó có phản ánh cập nhật hay không. Tương tự, SQL phụ thuộc một thay đổi JPA chưa đồng bộ xuống database cần có thứ tự thực thi phù hợp.
+Beyond transactions, consider state managed by the persistence context. For example, if a SQL statement updates inventory while subsequent code uses an entity loaded earlier, verify whether that entity reflects the update. Similarly, SQL that depends on an unsynchronized JPA change needs an appropriate execution order.
 
-Không thêm `flush`, `refresh` hay `clear` vào mọi method theo thói quen. Chỉ dùng khi có yêu cầu đồng bộ cụ thể và đã xét tác động tới các entity đang được quản lý. Bài toán JDBC chính không dựa vào persistence context JPA.
+Do not add `flush`, `refresh`, or `clear` to every method out of habit. Use them only when there is a specific synchronization requirement and you have evaluated the impact on managed entities. The main JDBC example does not rely on a JPA persistence context.
 
-### 11.2. MongoDB: cùng session là điều kiện cần xét
+### 11.2. MongoDB: Same Session Is a Condition to Check
 
-Đối với MongoDB, repository và `MongoTemplate` cần được cấu hình để hoạt động trong ngữ cảnh transaction phù hợp; server topology cũng phải hỗ trợ transaction. Gọi native collection API từ template không bảo đảm session tự được truyền vào mọi thao tác native. [Sessions và transactions trong Spring Data MongoDB](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html).
+For MongoDB, repositories and `MongoTemplate` must be configured to operate in the appropriate transaction context; server topology must also support transactions. Calling the native collection API from a template does not guarantee that the session is automatically passed to every native operation. [Sessions and transactions in Spring Data MongoDB](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html).
 
-Vì vậy, một fragment dùng native driver phải được xem xét đến tham số session và đường gọi thực tế. Đổi tên `JdbcTemplate` thành `MongoTemplate` trong service không chuyển nguyên vẹn cơ chế JDBC sang MongoDB.
+Therefore, a fragment using the native driver must be checked for session parameters and actual call paths. Renaming `JdbcTemplate` to `MongoTemplate` in a service does not port JDBC mechanics intact to MongoDB.
 
-### 11.3. Reactive: phối hợp một pipeline hoàn chỉnh
+### 11.3. Reactive: Coordinating a Complete Pipeline
 
-Trong luồng R2DBC, thiết kế chuỗi thao tác tương ứng:
+In an R2DBC flow, design the operation chain accordingly:
 
 ~~~text
-Lưu đơn bằng repository reactive
-    -> flatMap nhận đơn đã lưu
-    -> thực hiện giữ tồn kho bằng fragment reactive
-    -> then ghi sự kiện bằng template reactive
-    -> hoàn tất dưới một ranh giới reactive transaction
+Save order via reactive repository
+    -> flatMap receives saved order
+    -> reserve stock via reactive fragment
+    -> then write event via reactive template
+    -> complete under one reactive transaction boundary
 ~~~
 
-Các collaborator phải có API reactive thực sự, cùng cấu hình ConnectionFactory và manager phù hợp. Fragment `void reserveUnits` của ví dụ JDBC không phải fragment reactive.
+Collaborators must have truly reactive APIs, with matching ConnectionFactory and manager configuration. The `void reserveUnits` fragment from the JDBC example is not a reactive fragment.
 
-Không tự gọi `subscribe()` giữa service rồi trả publisher khác. Khi đó công việc đã tách khỏi chuỗi completion/error mà ranh giới bao ngoài cần quan sát. Cũng không dùng một transaction JDBC imperative để tuyên bố bao trùm I/O R2DBC; hai đường truy cập cần cơ chế quản lý tương ứng.
+Do not call `subscribe()` inside the service and return another publisher. Doing so detaches the work from the completion/error chain that the outer boundary needs to observe. Also do not use an imperative JDBC transaction to claim coverage over R2DBC I/O; each access path needs its corresponding management mechanism.
 
-Với coroutine, cần kiểm tra adapter và transaction API được stack hỗ trợ. `suspend` mô tả khả năng tạm dừng, không tự chứng minh mọi thao tác nằm trong cùng transaction.
+With coroutines, verify the adapters and transaction APIs supported by the stack. `suspend` describes suspension capability, not proof that every operation lies inside the same transaction.
 
-## 12. Ghi sự kiện cùng database và tác dụng phụ bên ngoài
+## 12. Same-Database Event Logging vs. External Side Effects
 
-Trong ví dụ, `order_event` là bảng nội bộ nên có thể rollback cùng đơn hàng. Điều đó tạo ra một dấu vết bền vững trong database khi commit thành công.
+In the example, `order_event` is an internal table so it can roll back together with the order. That creates a durable trail in the database when commit succeeds.
 
-Nếu thay bước này bằng lời gọi HTTP tới dịch vụ gửi email, tình huống có thể là:
+If this step is replaced with an HTTP call to an email service, the scenario could be:
 
-1. Email đã được gửi.
-2. Database gặp lỗi ở commit.
-3. Đơn hàng không được ghi nhận, nhưng email vẫn tới khách hàng.
+1. Email is already sent.
+2. Database encounters an error on commit.
+3. The order is not recorded, yet the customer still receives the email.
 
-Một thiết kế có thể cân nhắc là ghi thông tin cần phát đi vào bảng outbox cùng transaction, rồi có tiến trình riêng chuyển nó tới đích. Khi đó cần giải quyết thêm retry, đánh dấu đã xử lý, quan sát lỗi và xử lý lặp ở bên nhận. Việc ghi cùng database giải quyết một ranh giới; nó không tự chứng minh toàn bộ đường phát sự kiện chỉ chạy đúng một lần.
+A design to consider is writing the outgoing payload to an outbox table in the same transaction, then having a separate process forward it to the destination. You then also need to address retries, marking as processed, error monitoring, and duplicate handling on the receiver side. Writing to the same database solves one boundary; it does not by itself prove the entire event-publishing pipeline runs exactly once.
 
-Bảng `order_event` hiện tại chưa có các cột và cơ chế vận hành của một outbox hoàn chỉnh. Cần bổ sung theo yêu cầu nếu muốn dùng theo mô hình đó.
+The current `order_event` table does not yet have the columns and operational mechanics of a complete outbox. Add them as required if you intend to use that pattern.
 
-Tương tự, metadata auditing như người tạo và thời điểm sửa là dữ liệu được cập nhật theo cơ chế auditing của module. Nó không tự thay thế một event nghiệp vụ, và một event log riêng cũng không tự bảo đảm auditing đã được cấu hình.
+Similarly, auditing metadata such as creator and modification timestamp is updated by the module's auditing mechanism. It does not automatically replace a business event, and a separate event log does not guarantee auditing is configured.
 
-## 13. Kiểm chứng bằng kết quả sau khi giao dịch kết thúc
+## 13. Verifying by State After the Transaction Ends
 
-Một mock xác nhận đã gọi `save`, `reserveUnits` và `update` chỉ chứng minh sự điều phối lời gọi. Nó không chứng minh các câu lệnh chia sẻ transaction vật lý.
+A mock confirming that `save`, `reserveUnits`, and `update` were called only proves call orchestration. It does not prove the statements share a physical transaction.
 
-Cần kiểm thử tích hợp với store và transaction manager thực tế trong môi trường test cô lập. Một ma trận tối thiểu cho ví dụ:
+Integration tests against a real store and transaction manager in an isolated test environment are needed. A minimal matrix for the example:
 
-| Điểm gây lỗi | Kết quả cần quan sát sau khi service kết thúc |
+| Failure point | Outcome to observe after the service finishes |
 | --- | --- |
-| Không lỗi | Có đơn, tồn kho giảm đúng, có event |
-| Fragment từ chối vì thiếu hàng | Không có đơn/event mới, tồn kho giữ nguyên |
-| Insert event bị database từ chối | Đơn và thay đổi tồn kho đã chạy đều bị rollback |
-| Lỗi ở commit nếu hạ tầng tái hiện được | Caller không được nhận kết luận thành công sai |
-| Fragment cố ý trỏ sang tài nguyên khác trong test cấu hình | Test phát hiện dữ liệu không còn nguyên tử |
+| No error | Order exists, stock decremented properly, event exists |
+| Fragment rejects due to insufficient stock | No new order/event, inventory remains unchanged |
+| Event insert rejected by database | Order and inventory change already executed are both rolled back |
+| Commit-time failure if infrastructure can reproduce it | Caller must not receive a false success conclusion |
+| Fragment intentionally pointed to another resource in a configuration test | Test detects that data is no longer atomic |
 
-Trường hợp cuối là phép kiểm tra cấu hình trong bộ test chuyên biệt, không phải một cách triển khai production.
+The last case is a configuration check in a dedicated test suite, not a production deployment pattern.
 
-### 13.1. Tránh để transaction của test che ranh giới service
+### 13.1. Avoid Letting a Test Transaction Mask the Service Boundary
 
-Nếu test tự mở một transaction, service `REQUIRED` có thể tham gia transaction đó. Khi ấy một test vẫn có thể qua dù annotation ở service bị thiếu, vì môi trường test đã cung cấp ranh giới bao ngoài.
+If a test opens its own transaction, a `REQUIRED` service may join that transaction. A test could then pass even if the service annotation is missing, because the test harness supplied the outer boundary.
 
-Để kiểm chứng service tự tạo và kết thúc transaction, có thể dùng test không có transaction test bao ngoài, gọi bean service rồi đọc lại dữ liệu sau khi lời gọi trả về hoặc ném lỗi. Cần phân biệt test-managed transaction với transaction của ứng dụng. [Transaction management trong Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
+To verify that the service creates and ends a transaction on its own, use a test with no outer test transaction, call the service bean, and then re-read the data after the call returns or throws. Distinguish test-managed transactions from application transactions. [Transaction management in Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
 
-Ví dụ dưới đây giả định ứng dụng test đã được cấu hình bằng Spring Boot, có schema trên và database chỉ dành cho bộ test này:
+The example below assumes the test application is configured with Spring Boot, has the schema above, and uses a database dedicated solely to this test suite:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -619,7 +619,7 @@ class OrderTransactionTest {
 
     @BeforeEach
     void resetData() {
-        // Chỉ chạy trên database test cô lập, không dùng chung song song.
+        // Run only on an isolated test database, not shared in parallel.
         jdbc.update("DELETE FROM order_event");
         jdbc.update("DELETE FROM purchase_order");
         jdbc.update("DELETE FROM inventory_item");
@@ -658,7 +658,7 @@ class OrderTransactionTest {
     }
 
     private long count(String table) {
-        // table chỉ nhận hằng tên bảng trong code test này.
+        // table only accepts constant table names in this test code.
         Long result = jdbc.queryForObject(
             "SELECT COUNT(*) FROM " + table,
             Long.class
@@ -676,41 +676,41 @@ class OrderTransactionTest {
 }
 ~~~
 
-Test này không có `@Transactional` trên class hoặc method. Dữ liệu fixture cần được quản lý riêng; khi chạy song song phải dùng database/schema hoặc tập khóa được cô lập.
+This test has no `@Transactional` on the class or methods. Fixture data must be managed explicitly; when running in parallel, use an isolated database/schema or isolated key set.
 
-Hai test trên chưa bao phủ lỗi sau khi tồn kho đã giảm. Cần thêm một tình huống khiến database từ chối insert `order_event`, chẳng hạn một constraint hoặc trigger chỉ có trong fixture chuyên biệt, rồi xác nhận cả đơn lẫn tồn kho quay về trạng thái ban đầu. Cơ chế gây lỗi phải phù hợp database test.
+The two tests above do not yet cover a failure after stock has already been decremented. Add a scenario where the database rejects the `order_event` insert, such as a constraint or trigger present only in a specialized fixture, and confirm both the order and stock revert to their initial state. The failure mechanism must fit the test database.
 
-Không thay template thật bằng một mock rồi chỉ kiểm tra exception để kết luận thao tác SQL đã rollback. Muốn chứng minh tham gia tài nguyên, phải quan sát trạng thái đã lưu ở đúng store sau ranh giới.
+Do not replace the real template with a mock and merely assert an exception to conclude that SQL operations rolled back. To prove resource participation, observe persisted state in the right store after the boundary.
 
-Các đoạn test trong bài là hướng dẫn thiết kế kiểm chứng; chúng chưa phải báo cáo đã chạy trong một dự án cụ thể.
+The test snippets in this lesson are verification design guidance; they are not reports of runs in a specific project.
 
-## 14. Chẩn đoán theo dấu hiệu
+## 14. Diagnosing by Symptoms
 
-| Dấu hiệu | Giả thuyết cần xét | Bằng chứng hữu ích |
+| Symptom | Hypothesis to examine | Useful evidence |
 | --- | --- | --- |
-| Đơn còn tồn tại sau lỗi thiếu hàng | Service không có ranh giới hiệu lực hoặc lỗi bị nuốt | Đường gọi proxy, chính sách lỗi, dữ liệu sau khi method kết thúc |
-| Tồn kho vẫn giảm dù đơn rollback | Fragment dùng giao dịch/tài nguyên độc lập | Qualifier, DataSource thực tế, cấu hình propagation |
-| Event tồn tại nhưng đơn không tồn tại ở một store khác | Bước event không thuộc tài nguyên của manager | Sơ đồ dependency và đích ghi thật |
-| Chỉ test tích hợp có transaction ngoài mới qua | Test đang cung cấp ranh giới thay service | Chạy tình huống service không có transaction test bao ngoài |
-| Có ID trả về trong debug nhưng caller vẫn nhận lỗi | Commit hoặc interceptor sau phần thân thất bại | Exception ngoài proxy và trạng thái database |
-| Reactive service trả về trước nhưng tác vụ còn chạy riêng | Subscription bị tách | Vị trí subscribe, chuỗi completion/error |
-| Kết quả khác giữa các kiểu truy cập JPA và SQL | Trạng thái persistence context chưa đồng bộ | SQL thực thi, thứ tự flush và entity đang được quản lý |
+| Order still exists after insufficient-stock error | Service lacks an active boundary or error was swallowed | Proxy call path, exception policy, data after method exits |
+| Stock still decreases even though order rolled back | Fragment uses an independent transaction/resource | Qualifier, actual DataSource, propagation configuration |
+| Event exists while order does not in another store | Event step is outside the manager's resource | Dependency diagram and actual write target |
+| Only integration tests with an outer transaction pass | Test is supplying the boundary instead of the service | Run the service scenario without an outer test transaction |
+| An ID was returned in debug yet caller still receives an error | Commit or post-body interceptor failed | Exception outside proxy and database state |
+| Reactive service returns early while work continues separately | Subscription was detached | Where subscribe is called, completion/error chain |
+| Results differ between JPA and SQL access styles | Persistence context state is out of sync | Executed SQL, flush order, and managed entities |
 
-Log “transaction active” hoặc kiểm tra một cờ trong thread chỉ là đầu mối chẩn đoán. Một thread có transaction cho tài nguyên A không chứng minh template đang ghi tài nguyên B đã tham gia. Trạng thái lưu sau commit/rollback vẫn là bằng chứng hành vi cần có.
+Logs saying "transaction active" or checking a flag on a thread are only diagnostic leads. A thread having a transaction for resource A does not prove a template writing to resource B participated. Persisted state after commit/rollback remains the required behavioral evidence.
 
-Khi bật log transaction/SQL trong test, hãy dùng nó để xác định thứ tự thao tác, manager và connection. Không đưa dữ liệu nhạy cảm vào log chỉ để theo dõi giao dịch.
+When enabling transaction/SQL logs in tests, use them to identify operation ordering, managers, and connections. Do not log sensitive data merely to trace transactions.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Self-Check Questions
 
-1. Vì sao transaction mặc định của từng CRUD method chưa đủ cho nghiệp vụ có ba bước?
-2. Điều gì cần giống nhau giữa repository JDBC, fragment dùng JdbcTemplate và transaction manager?
-3. Hai DataSource cùng URL có đủ để kết luận chúng cùng transaction không?
-4. Nếu fragment gọi native connection hoặc chuyển việc sang executor, cần kiểm tra lại giả định nào?
-5. Vì sao thêm REQUIRES_NEW vào bước giữ tồn kho có thể làm sai hợp đồng đặt hàng?
-6. Khi lỗi bị catch rồi trả về kết quả bình thường, những điều kiện nào quyết định giao dịch còn commit được không?
-7. Vì sao test không có transaction test bao ngoài giúp đánh giá ranh giới service rõ hơn?
-8. Cần quan sát gì để chứng minh lỗi ở bước ghi event đã rollback cả tồn kho?
-9. Đâu là khác biệt giữa JdbcTemplate và TransactionTemplate?
-10. Khi chuyển sang JPA, MongoDB hoặc R2DBC, tài nguyên và ngữ cảnh nào phải được đối chiếu lại?
+1. Why is the default transaction of each CRUD method insufficient for a three-step business operation?
+2. What must match across the JDBC repository, the fragment using JdbcTemplate, and the transaction manager?
+3. Are two DataSources with the same URL enough to conclude they share a transaction?
+4. If a fragment calls a native connection or offloads work to an executor, which assumptions must be rechecked?
+5. Why can adding `REQUIRES_NEW` to the inventory reservation step break the order placement contract?
+6. When an error is caught and a normal result is returned, what conditions determine whether the transaction can still commit?
+7. Why does a test without an enclosing test transaction evaluate the service boundary more clearly?
+8. What must be observed to prove that an error in the event-writing step rolled back inventory as well?
+9. What is the difference between `JdbcTemplate` and `TransactionTemplate`?
+10. When switching to JPA, MongoDB, or R2DBC, which resources and contexts must be re-verified?
 
-Điểm quyết định là xác định một đơn vị công việc rõ ràng, để mọi đường truy cập dữ liệu tham gia đúng tài nguyên và đúng cơ chế quản lý của store. Repository giữ abstraction, fragment đóng gói thao tác đặc thù, template cung cấp cách truy cập phù hợp; ranh giới giao dịch cần phối hợp cả ba theo cùng hợp đồng nghiệp vụ.
+The decisive point is defining a clear unit of work so every data access path participates in the right resource and the right management mechanism of the store. Repositories hold the abstraction, fragments encapsulate specialized operations, templates provide the access mechanism; the transaction boundary must coordinate all three under the same business contract.

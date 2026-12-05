@@ -1,71 +1,71 @@
-# Tìm security chain thực sự xử lý endpoint
+# Finding Which Security Chain Actually Handles an Endpoint
 
-> **Chương:** Chẩn đoán lỗi  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Error Diagnostics  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive stacks, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Một endpoint trả lỗi — nhưng security chain nào gây ra?
+## 1. An Endpoint Returns an Error — But Which Security Chain Caused It?
 
-Một ứng dụng Spring Boot có hai vùng: REST API dùng HTTP Basic/Bearer token và giao diện quản trị dùng form login. Nhóm phát triển đã khai báo rằng `/api/**` cần được xác thực qua cơ chế API, nhưng khi gọi `GET /api/reports`, client nhận:
+A Spring Boot application has two areas: a REST API using HTTP Basic/Bearer tokens and an admin UI using form login. The development team declared that `/api/**` should authenticate through the API mechanism, yet when calling `GET /api/reports`, the client receives:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /login
 ~~~
 
-Thay vì vội sửa controller, hãy đặt câu hỏi **request này thực sự khớp `SecurityFilterChain` nào?** Nếu một chain tổng quát được xét trước chain API, nó có thể đưa request vào cơ chế form login. Khi đó việc sửa rule `hasRole(...)` bên trong chain API sẽ không giải quyết gì, bởi chain ấy chưa từng xử lý request.
+Instead of rushing to edit the controller, ask: **which `SecurityFilterChain` did this request actually match?** If a broader chain is evaluated before the API chain, it can route the request into form login. In that case, editing `hasRole(...)` rules inside the API chain will solve nothing, because that chain never handled the request.
 
-Những dấu hiệu khác của việc request đi nhầm security chain:
+Other signs that a request entered the wrong security chain:
 
-- API trả 302 đến `/login` thay vì 401 và `WWW-Authenticate`.
-- GET hoạt động nhưng POST nhận 403 do CSRF ở một chain không mong đợi.
-- CORS preflight `OPTIONS` không nhận các header CORS cần thiết.
-- Security headers (CSP, HSTS, `X-Content-Type-Options`) khác nhau giữa hai route.
-- Route có `permitAll()` trong code vẫn bị 401/403 vì rule nằm trong **chain không được chọn**.
-- Route nào đó đi thẳng tới controller mà không qua Spring Security do bị loại khỏi filter chain.
+- An API returns 302 to `/login` instead of 401 with `WWW-Authenticate`.
+- GET succeeds, but POST returns 403 due to CSRF in an unexpected chain.
+- A CORS preflight `OPTIONS` request does not receive the expected CORS headers.
+- Security headers (CSP, HSTS, `X-Content-Type-Options`) differ between two routes.
+- A route configured with `permitAll()` in code still returns 401/403 because the rule sits in an **unselected chain**.
+- A route goes straight to the controller without passing through Spring Security because it was excluded from the filter chain.
 
-**Mục tiêu bài:** xác định chính xác chain xử lý một HTTP endpoint, giải thích thuật toán chọn chain, phân biệt điều kiện chọn chain với rule authorization, dùng log và kiểm thử có bằng chứng trên **Servlet** lẫn **Reactive/WebFlux**, đồng thời chẩn đoán tác động tới CSRF, CORS, headers và session.
+**Lesson objective:** determine the exact chain handling an HTTP endpoint, explain the chain selection algorithm, distinguish chain-selection conditions from authorization rules, use logs and evidence-based tests on both **Servlet** and **Reactive/WebFlux**, and diagnose impacts on CSRF, CORS, headers, and sessions.
 
-## 2. Mô hình hai cấp: chọn chain trước, kiểm tra quyền sau
+## 2. Two-Level Model: Select the Chain First, Check Permissions Second
 
-Trong Servlet stack, một request thường qua `DelegatingFilterProxy` để đi vào `FilterChainProxy` của Spring Security. Bên trong có thể có nhiều `SecurityFilterChain`. Với Reactive/WebFlux, cơ chế tương tự dựa trên `WebFilterChainProxy` và các `SecurityWebFilterChain`.
+In the Servlet stack, a request typically passes through `DelegatingFilterProxy` into Spring Security's `FilterChainProxy`. Inside, there may be multiple `SecurityFilterChain` beans. In Reactive/WebFlux, the corresponding mechanism relies on `WebFilterChainProxy` and `SecurityWebFilterChain` beans.
 
-Điều cốt lõi là **hai loại điều kiện khác nhau**:
+The core distinction lies in **two different kinds of conditions**:
 
-1. **Điều kiện chọn chain:** request có thuộc phạm vi chain này không? Ví dụ `securityMatcher("/api/**")`.
-2. **Quy tắc bên trong chain:** sau khi chain được chọn, một request có quyền truy cập không? Ví dụ `requestMatchers("/api/admin/**").hasRole("ADMIN")`.
+1. **Chain selection condition:** does the request belong to this chain's scope? For example, `securityMatcher("/api/**")`.
+2. **Rules inside the chain:** once the chain is selected, is the request allowed access? For example, `requestMatchers("/api/admin/**").hasRole("ADMIN")`.
 
 ~~~mermaid
 flowchart TD
     A[HTTP request] --> B[Proxy / container / HTTP firewall]
-    B --> C{Security chain 1 có match?}
-    C -- Có --> D[Chạy bộ filters của chain 1]
-    C -- Không --> E{Security chain 2 có match?}
-    E -- Có --> F[Chạy bộ filters của chain 2]
-    E -- Không --> G{Fallback chain có match?}
-    G -- Có --> H[Chạy bộ filters của fallback]
-    G -- Không --> I[Không có Spring Security chain khớp]
+    B --> C{Security chain 1 matches?}
+    C -- Yes --> D[Run filters of chain 1]
+    C -- No --> E{Security chain 2 matches?}
+    E -- Yes --> F[Run filters of chain 2]
+    E -- No --> G{Fallback chain matches?}
+    G -- Yes --> H[Run filters of fallback]
+    G -- No --> I[No matching Spring Security chain]
     D --> J[Authentication / CSRF / CORS / Authorization...]
     F --> J
     H --> J
-    J --> K[Response hoặc Controller]
+    J --> K[Response or Controller]
 ~~~
 
-**Không có cơ chế cộng các filter và rule của mọi chain phù hợp.** Chain đầu tiên khớp theo thứ tự được xét sẽ được chọn; các chain sau không được dùng cho request đó.
+**There is no mechanism that merges filters and rules across all matching chains.** The first chain that matches in evaluation order is chosen; subsequent chains are not used for that request.
 
-| Khái niệm | Đặt ở đâu? | Quyết định điều gì? |
+| Concept | Where Is It Placed? | What Does It Decide? |
 |---|---|---|
-| `@Order` trên bean chain | Cấu hình nhiều chain | Thứ tự các chain được xét |
-| `securityMatcher(...)` (Servlet) | `HttpSecurity` | Toàn bộ chain áp dụng cho request nào |
-| `authorizeHttpRequests(...).requestMatchers(...)` | Trong chain Servlet đã được chọn | Request có được `permitAll`, `authenticated` hoặc yêu cầu authority không |
-| `securityMatcher(...)` (Reactive) | `ServerHttpSecurity` | `SecurityWebFilterChain` áp dụng cho exchange nào |
-| `authorizeExchange(...).pathMatchers(...)` | Trong chain Reactive đã được chọn | Điều kiện phân quyền bên trong chain |
-| `web.ignoring()` (Servlet) | `WebSecurityCustomizer` | Loại một số request khỏi Spring Security filter chain, không đồng nghĩa `permitAll` |
+| `@Order` on chain bean | Multi-chain configuration | Order in which chains are evaluated |
+| `securityMatcher(...)` (Servlet) | `HttpSecurity` | Which requests the entire chain applies to |
+| `authorizeHttpRequests(...).requestMatchers(...)` | Inside the selected Servlet chain | Whether the request gets `permitAll`, `authenticated`, or requires an authority |
+| `securityMatcher(...)` (Reactive) | `ServerHttpSecurity` | Which exchanges the `SecurityWebFilterChain` applies to |
+| `authorizeExchange(...).pathMatchers(...)` | Inside the selected Reactive chain | Authorization conditions inside the chain |
+| `web.ignoring()` (Servlet) | `WebSecurityCustomizer` | Excludes matching requests from the Spring Security filter chain; not equivalent to `permitAll` |
 
-Không nên nhầm `SecurityFilterChain` (Servlet) với `SecurityWebFilterChain` (Reactive). Hai loại có nguyên tắc chọn tương tự nhưng API, servlet filters và reactive web filters **không thể dùng thay thế cho nhau**.
+Do not confuse `SecurityFilterChain` (Servlet) with `SecurityWebFilterChain` (Reactive). Both follow a similar selection principle, but their APIs, servlet filters, and reactive web filters **cannot be used interchangeably**.
 
-## 3. Servlet: thuật toán first-match của FilterChainProxy
+## 3. Servlet: FilterChainProxy's First-Match Algorithm
 
-Với nhiều bean `SecurityFilterChain`, `FilterChainProxy` làm việc về nguyên tắc:
+With multiple `SecurityFilterChain` beans, `FilterChainProxy` operates in principle as follows:
 
 ~~~text
 for each securityChain in orderedChains:
@@ -77,13 +77,13 @@ if no chain matches:
     continue without filters from that FilterChainProxy
 ~~~
 
-Đây là **pseudocode giải thích**, không phải mã nguồn nguyên văn. Request còn có thể bị `HttpFirewall` từ chối trước bước matching, và servlet container/proxy có thể đã xử lý URL theo quy tắc riêng.
+This is **explanatory pseudocode**, not verbatim source code. A request may also be rejected by `HttpFirewall` before the matching step, and the servlet container/proxy may have already processed the URL according to its own rules.
 
-### Ưu tiên @Order
+### @Order Priority
 
-Về cơ bản, `@Order(1)` được xét trước `@Order(2)`; số thứ tự thấp hơn thể hiện độ ưu tiên cao hơn. Nếu có một chain rộng khớp mọi request nằm trước chain đặc biệt, chain đặc biệt có nguy cơ **không bao giờ được chọn**.
+In general, `@Order(1)` is evaluated before `@Order(2)`; a lower order value means higher priority. If a broad chain matching every request comes before a specialized chain, the specialized chain risks **never being selected**.
 
-Ví dụ sai về ý tưởng:
+Conceptually incorrect example:
 
 ~~~java
 @Bean
@@ -91,7 +91,7 @@ Ví dụ sai về ý tưởng:
 SecurityFilterChain generic(HttpSecurity http) throws Exception {
     http.authorizeHttpRequests(a -> a.anyRequest().authenticated());
     http.formLogin(Customizer.withDefaults());
-    return http.build(); // Không có securityMatcher: thường là catch-all.
+    return http.build(); // No securityMatcher: usually acts as a catch-all.
 }
 
 @Bean
@@ -104,13 +104,13 @@ SecurityFilterChain api(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Khi chain `generic` đứng đầu và match mọi request, request `/api/reports` không đến chain `api`. Dù chain API có cấu hình đúng, nó không có tác dụng đối với request đã khớp generic.
+When the `generic` chain comes first and matches all requests, `/api/reports` never reaches the `api` chain. Even if the API chain is configured correctly, it has no effect on requests already captured by `generic`.
 
-**Cách sửa:** cho chain đặc thù khớp trước, chain fallback sau; đặt matcher phạm vi rõ ràng và thêm kiểm thử chứng minh thứ tự.
+**How to fix:** put specialized chains first and the fallback chain last; define explicit scoped matchers and add tests proving the order.
 
-## 4. Ví dụ Servlet chuẩn: chain API trước, fallback web sau
+## 4. Standard Servlet Example: API Chain First, Web Fallback Second
 
-Ví dụ sau minh họa cú pháp Spring Security theo DSL lambda (phổ biến trong Spring Security 6). Hai chain cùng tồn tại nhưng có phạm vi khác nhau:
+The following example illustrates Spring Security lambda DSL syntax (standard in Spring Security 6). Two chains coexist with distinct scopes:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -135,15 +135,15 @@ public class MultiChainSecurityConfig {
         );
 
         http.httpBasic(Customizer.withDefaults());
-        // Bài học giữ nguyên CSRF protection để quan sát sự khác biệt
-        // giữa GET và POST. API stateless phải đánh giá CSRF riêng.
+        // This lesson keeps CSRF protection enabled to observe the difference
+        // between GET and POST. Stateless APIs must evaluate CSRF separately.
         return http.build();
     }
 
     @Bean
     @Order(2)
     SecurityFilterChain webFallback(HttpSecurity http) throws Exception {
-        // Không khai báo securityMatcher: chain fallback cho request còn lại.
+        // No securityMatcher declared: fallback chain for remaining requests.
         http.authorizeHttpRequests(auth -> auth
             .requestMatchers("/public/**").permitAll()
             .anyRequest().authenticated()
@@ -155,31 +155,31 @@ public class MultiChainSecurityConfig {
 }
 ~~~
 
-Giả định môi trường lab có các controller phù hợp, và HTTP Basic có cơ chế tìm user hợp lệ khi cần test đăng nhập. Cấu hình ví dụ **không tạo database, user hoặc controller**; những thành phần đó phải tồn tại trong ứng dụng thực hành.
+Assume the lab environment has appropriate controllers and HTTP Basic has a mechanism to resolve valid users when testing login. The example configuration **does not create a database, users, or controllers**; those must exist in your practice application.
 
-| Request | Chain được chọn | Rule bên trong | Phản hồi thường gặp |
+| Request | Selected Chain | Inner Rule | Typical Response |
 |---|---|---|---|
-| `GET /api/public/ping` | `apiChain` | `permitAll()` | Controller có thể trả 200 |
-| `GET /api/reports`, anonymous | `apiChain` | `authenticated()` | 401 và Basic challenge |
-| `GET /api/admin/summary`, user thiếu `ROLE_ADMIN` | `apiChain` | `hasRole("ADMIN")` | 403 |
-| `GET /public/about` | `webFallback` | `permitAll()` | Controller có thể trả 200 |
-| `GET /private/dashboard`, anonymous | `webFallback` | `authenticated()` | Thường redirect 302 đến login |
-| `POST /api/orders`, có authentication nhưng thiếu CSRF token | `apiChain` | CSRF có thể từ chối trước authorization | Thường 403 khi CSRF đang áp dụng |
+| `GET /api/public/ping` | `apiChain` | `permitAll()` | Controller may return 200 |
+| `GET /api/reports`, anonymous | `apiChain` | `authenticated()` | 401 and Basic challenge |
+| `GET /api/admin/summary`, user lacking `ROLE_ADMIN` | `apiChain` | `hasRole("ADMIN")` | 403 |
+| `GET /public/about` | `webFallback` | `permitAll()` | Controller may return 200 |
+| `GET /private/dashboard`, anonymous | `webFallback` | `authenticated()` | Usually 302 redirect to login |
+| `POST /api/orders`, authenticated but missing CSRF token | `apiChain` | CSRF may reject before authorization | Usually 403 when CSRF applies |
 
-Lưu ý mã phản hồi thực tế còn phụ thuộc các thành phần được bật, auth scheme, redirect và controller. Mục đích của bảng là minh họa **một request vào chain nào**, không phải khẳng định mọi ứng dụng trả đúng status đã liệt kê.
+Note that actual status codes also depend on enabled components, auth schemes, redirects, and controllers. The purpose of this table is to illustrate **which chain a request enters**, not to claim every application returns the exact listed status.
 
-### Không tùy tiện tắt CSRF trên API
+### Do Not Disable CSRF Arbitrarily on APIs
 
-Nhiều API chỉ nhận Bearer token qua `Authorization` và không dựa vào ambient cookie nên có thể thiết kế khác với form dùng session. Nhưng nếu API sử dụng cookie hoặc HTTP Basic do browser tự gửi, nguy cơ CSRF cần được xem xét nghiêm túc.
+Many APIs only accept Bearer tokens via `Authorization` and do not rely on ambient cookies, so their design may differ from session-based forms. However, if an API uses cookies or HTTP Basic credentials automatically sent by a browser, CSRF risk must be taken seriously.
 
-**Không sử dụng `csrf.disable()` như một mẹo để xác định chain.** Hãy kiểm tra điểm từ chối, loại credential và yêu cầu kiến trúc trước khi chọn chính sách CSRF phù hợp cho từng chain.
+**Do not use `csrf.disable()` as a trick to identify which chain ran.** Inspect the rejection point, credential type, and architectural requirements before choosing the right CSRF policy for each chain.
 
-## 5. securityMatcher và requestMatchers dễ bị đặt sai chỗ
+## 5. securityMatcher and requestMatchers Are Easy to Misplace
 
-So sánh hai cấu hình:
+Compare two configurations:
 
 ~~~java
-// A: Chain chỉ được chọn cho request thuộc /api/**.
+// A: The chain is selected only for requests under /api/**.
 http.securityMatcher("/api/**");
 http.authorizeHttpRequests(auth -> auth
     .anyRequest().authenticated()
@@ -187,16 +187,16 @@ http.authorizeHttpRequests(auth -> auth
 ~~~
 
 ~~~java
-// B: Không thu hẹp chain; chỉ quy định authorization cho /api/**.
+// B: Does not narrow the chain; only specifies authorization for /api/**.
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/api/**").authenticated()
     .anyRequest().permitAll()
 );
 ~~~
 
-**A và B không tương đương.** Ở A, các request ngoài `/api/**` sẽ không sử dụng chain ấy. Ở B, nếu `HttpSecurity` không có `securityMatcher`, chain có thể vẫn match **mọi request**, kể cả request được `permitAll`. Nếu B đứng đầu, các chain sau có thể không bao giờ được chọn.
+**A and B are not equivalent.** In A, requests outside `/api/**` will not use that chain. In B, if `HttpSecurity` has no `securityMatcher`, the chain can still match **every request**, including requests given `permitAll`. If B comes first, subsequent chains may never be selected.
 
-### Bẫy “đặt rule rất chính xác nhưng vẫn nhầm chain”
+### The Trap of "Accurate Rules, Wrong Chain"
 
 ~~~java
 @Order(1)
@@ -209,11 +209,11 @@ SecurityFilterChain broad(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Khi không có `securityMatcher`, rule `/health` không thu hẹp phạm vi chain. Nếu một bean khác `@Order(2)` mới xử lý `/api/**`, nó có thể bị che hoàn toàn.
+Without `securityMatcher`, the `/health` rule does not narrow the chain's scope. If another bean at `@Order(2)` handles `/api/**`, it may be completely shadowed.
 
-### Trong một chain cũng có thứ tự rule
+### Rule Ordering Also Matters Within a Single Chain
 
-Ngay cả sau khi tìm đúng chain, **thứ tự các rule authorization** vẫn quan trọng:
+Even after finding the right chain, **the order of authorization rules** still matters:
 
 ~~~java
 http.authorizeHttpRequests(auth -> auth
@@ -223,9 +223,9 @@ http.authorizeHttpRequests(auth -> auth
 );
 ~~~
 
-Một rule rộng `/api/**` đứng trước rule hẹp `/api/admin/**` có thể khiến yêu cầu admin chỉ bị kiểm tra `authenticated()` thay vì kiểm tra role như dự định.
+Placing the broad `/api/**` rule before the narrower `/api/admin/**` rule can cause admin requests to be checked only for `authenticated()` instead of checking the role as intended.
 
-Hãy đưa rule cụ thể trước rule tổng quát **trong cùng chain**:
+Put specific rules before general rules **within the same chain**:
 
 ~~~java
 http.authorizeHttpRequests(auth -> auth
@@ -235,14 +235,14 @@ http.authorizeHttpRequests(auth -> auth
 );
 ~~~
 
-Hai lỗi cần kiểm tra **riêng biệt**:
+Check two issues **separately**:
 
-1. Chain nào được chọn?
-2. Rule nào trong chain được áp dụng?
+1. Which chain was selected?
+2. Which rule inside that chain was applied?
 
-## 6. Nếu không có chain nào match, điều gì xảy ra?
+## 6. What Happens If No Chain Matches?
 
-Giả sử chỉ khai báo:
+Suppose only this is declared:
 
 ~~~java
 @Bean
@@ -255,23 +255,23 @@ SecurityFilterChain apiOnly(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Với request `GET /unmatched`, không có chain nào trong cấu hình này match. Nếu không có security chain khác do ứng dụng/auto-configuration cung cấp, request có thể tiếp tục đến application **mà không đi qua các Spring Security filters trong `FilterChainProxy` ấy**.
+For `GET /unmatched`, no chain in this configuration matches. If no other security chain is provided by the application or auto-configuration, the request may proceed to the application **without passing through the Spring Security filters of that `FilterChainProxy`**.
 
-Đây không tương đương với:
+This is not equivalent to:
 
 ~~~java
 .anyRequest().denyAll()
 ~~~
 
-Rule `denyAll()` chỉ có tác dụng **sau khi đã chọn một chain**. Nó không tự tạo chain fallback cho mọi URL còn lại.
+A `denyAll()` rule only takes effect **after a chain has been selected**. It does not automatically create a fallback chain for all remaining URLs.
 
-**Rủi ro:** thiếu fallback có thể làm route nằm ngoài `/api/**` không được bảo vệ bởi Spring Security headers, CSRF, authentication và authorization của filter chain tương ứng.
+**Risk:** lacking a fallback can leave routes outside `/api/**` unprotected by that filter chain's Spring Security headers, CSRF, authentication, and authorization.
 
-Một cách thiết kế thường dùng là có **chain fallback cuối cùng** match những request còn lại, với chính sách rõ ràng. Trường hợp cố tình để một số request không đi qua Spring Security cần review đặc biệt vì khác với `permitAll()`.
+A common design is to include a **final fallback chain** matching remaining requests with an explicit policy. Intentionally letting certain requests bypass Spring Security requires special review, as it differs from `permitAll()`.
 
-## 7. permitAll và web.ignoring: hai quyết định khác nhau
+## 7. permitAll and web.ignoring: Two Different Decisions
 
-Ở Servlet, bạn có thể thấy:
+In Servlet, you might see:
 
 ~~~java
 http.authorizeHttpRequests(auth -> auth
@@ -280,9 +280,9 @@ http.authorizeHttpRequests(auth -> auth
 );
 ~~~
 
-Ở đây request `/assets/logo.svg` **vẫn đi qua security chain** được chọn; chỉ bước authorization cho phép truy cập mà không yêu cầu đăng nhập.
+Here, `/assets/logo.svg` **still passes through the selected security chain**; only the authorization step permits access without requiring login.
 
-Khác với:
+Contrast this with:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -295,29 +295,29 @@ WebSecurityCustomizer webSecurityCustomizer() {
 }
 ~~~
 
-Với `web.ignoring()`, các request khớp được đưa ra khỏi bộ Spring Security filters theo cấu hình đó. Hệ quả có thể gồm:
+With `web.ignoring()`, matching requests are excluded from that Spring Security filter set. Consequences may include:
 
-- Không được Spring Security thêm CSP, HSTS, `X-Content-Type-Options` và những security headers khác như các request đi qua chain.
-- Không sử dụng những cơ chế context/authentication/CSRF/CORS tương ứng trong Spring Security filters.
-- Khi debug, việc không thấy log một filter không chứng minh route được `permitAll()`; nó có thể bị **bỏ qua toàn chain**.
+- Not receiving CSP, HSTS, `X-Content-Type-Options`, and other security headers from Spring Security like requests passing through a chain.
+- Not engaging corresponding context/authentication/CSRF/CORS mechanisms in Spring Security filters.
+- When debugging, the absence of filter logs does not prove a route has `permitAll()`; it may be **bypassing the entire chain**.
 
-Trong nhiều ứng dụng, **ưu tiên `permitAll()`** khi muốn phục vụ static resources công khai nhưng vẫn giữ security headers và các bảo vệ cần thiết. Nếu hạ tầng CDN phục vụ asset tách origin, phải xác định header bảo vệ nào thuộc trách nhiệm của CDN; không giả định CSP ở API sẽ áp dụng cho tài liệu HTML của CDN.
+In many applications, **prefer `permitAll()`** when serving public static resources while preserving security headers and necessary protections. If a CDN serves assets from a separate origin, determine which security headers are the CDN's responsibility; do not assume the API's CSP applies to HTML documents served by the CDN.
 
-## 8. Cách tìm chain trong log Servlet
+## 8. Finding the Selected Chain in Servlet Logs
 
-Trên môi trường dev/staging có quyền kiểm soát, có thể tăng mức log có chọn lọc:
+In a controlled dev/staging environment, you can selectively raise log levels:
 
 ~~~properties
-# Cho thấy các hoạt động security ở mức tổng quát.
+# Shows general Spring Security activity.
 logging.level.org.springframework.security=DEBUG
 
-# Khi cần điều tra chọn chain, có thể bật TRACE tạm thời.
+# When investigating chain selection, TRACE can be enabled temporarily.
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 ~~~
 
-Mức DEBUG thường giúp nhận biết Spring Security đang bảo vệ một request; log khởi tạo có thể cho thấy cấu hình filter chains. Khi cần chứng minh **matcher nào đã được xét và chain nào thực sự khớp**, TRACE và log startup của phiên bản đang dùng có ích hơn việc chỉ tìm dòng `Securing GET /api/reports`.
+DEBUG level usually helps confirm Spring Security is protecting a request; startup logs can show configured filter chains. When you need to prove **which matchers were evaluated and which chain actually matched**, TRACE and startup logs for your active version are more informative than just looking for `Securing GET /api/reports`.
 
-Ví dụ kiểu thông tin có thể gặp (mang tính minh họa, **không phải format log ổn định**):
+Example log lines you might see (illustrative, **not a stable log format**):
 
 ~~~text
 ... Trying to match request against DefaultSecurityFilterChain ...
@@ -326,32 +326,32 @@ Ví dụ kiểu thông tin có thể gặp (mang tính minh họa, **không ph�
 ... Invoking AuthorizationFilter ...
 ~~~
 
-**Không dùng chỉ số/filter order trong log làm API lâu dài.** Tên filter, mức log và lời nhắn thay đổi theo phiên bản Spring Security. Hãy đối chiếu với các bean chain đang được tạo và HTTP request thực nhận.
+**Do not treat log indices or filter ordering in logs as a stable long-term API.** Filter names, log levels, and messages change across Spring Security versions. Cross-reference against the actual created chain beans and the actual received HTTP request.
 
-### EnableWebSecurity(debug = true) có nên bật?
+### Should EnableWebSecurity(debug = true) Be Turned On?
 
-Trong Servlet có chế độ security debug phục vụ chẩn đoán chuyên sâu, ví dụ cấu hình `@EnableWebSecurity(debug = true)` theo môi trường/version phù hợp. Chế độ này có thể ghi nhiều thông tin về request và filter, có nguy cơ tiết lộ headers hoặc dữ liệu nhạy cảm.
+Servlet provides a security debug mode for deep diagnostics, such as `@EnableWebSecurity(debug = true)` where supported by the environment/version. This mode can log extensive request and filter details, risking exposure of headers or sensitive data.
 
-**Không bật security debug toàn cục lâu dài trên production.** Ưu tiên log có chọn lọc, thời gian ngắn, có quyền truy cập chặt chẽ và xử lý dữ liệu nhạy cảm; tắt lại sau khi thu đủ bằng chứng.
+**Do not leave global security debug enabled long-term in production.** Prefer targeted, short-lived logging with strict access controls and sensitive-data scrubbing; disable it again once sufficient evidence is gathered.
 
-### Bằng chứng cần lưu khi điều tra
+### Evidence to Capture During Investigation
 
-| Thuộc tính | Tại sao cần? |
+| Attribute | Why Is It Needed? |
 |---|---|
-| Timestamp và correlation ID | Liên kết log browser/proxy/container/Spring |
-| Method và URI gốc/đã rewrite (đã loại dữ liệu nhạy cảm) | Kiểm tra matcher và firewall |
-| Servlet context path / servlet path | Tránh so khớp nhầm đường dẫn |
-| Origin/Host và thông tin proxy đáng tin | Tìm khác biệt khi request qua gateway |
-| Security chain/matcher đã chọn | Trả lời trực tiếp bài toán |
-| Authentication scheme và authorities | Phân biệt 401, 403 và rule |
-| CSRF/CORS/authorization failure nếu có | Định vị filter từ chối |
-| Response status, `WWW-Authenticate`, `Location` | Đối chiếu HTTP behavior |
+| Timestamp and correlation ID | Links browser/proxy/container/Spring logs |
+| Method and original/rewritten URI (sensitive data redacted) | Verifies matchers and firewall behavior |
+| Servlet context path / servlet path | Avoids path-matching misunderstandings |
+| Origin/Host and trusted proxy metadata | Finds differences when traffic traverses a gateway |
+| Selected security chain/matcher | Directly answers which chain ran |
+| Authentication scheme and authorities | Distinguishes 401, 403, and authorization rules |
+| CSRF/CORS/authorization failure if any | Pinpoints the rejecting filter |
+| Response status, `WWW-Authenticate`, `Location` | Correlates HTTP behavior |
 
-Không ghi nguyên `Authorization`, bearer token, cookie session, CSRF token hoặc dữ liệu người dùng vào log/debug report chia sẻ.
+Do not log raw `Authorization` headers, bearer tokens, session cookies, CSRF tokens, or user data into shared debug reports or logs.
 
-## 9. Quan sát chain bằng marker chỉ dành cho môi trường test
+## 9. Observing the Chain with a Test-Only Marker
 
-Nếu log chưa đủ để phân biệt hai chain tương tự, có thể gắn một dấu hiệu **chỉ trong test/staging** vào response từ filter đặt trong từng chain. Ví dụ một servlet filter không đăng ký như global bean:
+If logs are insufficient to distinguish two similar chains, you can attach a **test/staging-only** marker to the response from a filter placed inside each chain. For example, a servlet filter not registered as a global bean:
 
 ~~~java
 import jakarta.servlet.Filter;
@@ -366,24 +366,24 @@ private static Filter chainMarker(String chainName) {
     };
 }
 
-// Trong phương thức cấu hình apiChain(HttpSecurity http):
+// Inside apiChain(HttpSecurity http):
 http.addFilterBefore(
     chainMarker("api"),
     SecurityContextHolderFilter.class
 );
 ~~~
 
-Khi áp dụng tương tự cho fallback chain với tên `web`, một HTTP test có thể đọc `X-Debug-Security-Chain` để biết chain nào đã chạy.
+When similarly applied to the fallback chain with the name `web`, an HTTP test can read `X-Debug-Security-Chain` to verify which chain executed.
 
-**Giới hạn cần hiểu:** đoạn code là một **phương án instrumentation có phạm vi rõ**, không phải cấu hình production. Nếu HTTP firewall từ chối request trước khi chain chạy, nếu proxy/container tạo response trước Spring, hoặc nếu một filter đứng trước marker dừng xử lý, header có thể không xuất hiện. **Thiếu marker không đồng nghĩa chắc chắn không có chain match**; hãy kết hợp log và vị trí từ chối.
+**Important limitation:** this snippet is a **scoped instrumentation technique**, not a production configuration. If the HTTP firewall rejects the request before the chain runs, if a proxy/container generates the response before Spring, or if an earlier filter terminates processing, the header may not appear. **A missing marker does not definitively prove no chain matched**; combine it with logs and the rejection point.
 
-Để tránh rò thông tin kiến trúc, không xuất tên chain nội bộ ra response production. Nếu thêm marker vào test, bảo đảm filter chỉ đăng ký trong test/staging và không bị tự động đăng ký lần thứ hai vào Servlet container.
+To avoid leaking architectural details, do not emit internal chain names on production responses. If adding a marker in tests, ensure the filter is registered only in test/staging and is not auto-registered a second time by the Servlet container.
 
-## 10. CORS preflight và CSRF: vì sao status có thể làm ta tìm nhầm chain?
+## 10. CORS Preflight and CSRF: Why Status Codes Can Point You to the Wrong Chain
 
-### CORS: OPTIONS có thể đi qua một chain khác GET/POST
+### CORS: OPTIONS May Traverse a Different Chain Than GET/POST
 
-Browser có thể gửi:
+A browser may send:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -392,55 +392,55 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Nếu chain API chỉ match `GET /api/**` do một matcher tùy biến, thì request `OPTIONS` có thể **không vào cùng chain**. Một security chain khác có thể yêu cầu authentication hoặc trả redirect; frontend chỉ thấy lỗi CORS.
+If the API chain only matches `GET /api/**` due to a custom matcher, the `OPTIONS` request may **not enter the same chain**. Another security chain might demand authentication or return a redirect; the frontend only sees a CORS failure.
 
-Ngay cả khi OPTIONS và POST chọn **cùng chain**, CORS processor có thể từ chối origin/method/header không hợp lệ trước authorization. Phải kiểm tra:
+Even when OPTIONS and POST select **the same chain**, the CORS processor can reject an invalid origin/method/header before authorization. Verify:
 
-1. Chain nào match **preflight OPTIONS**?
-2. CORS configuration đã được áp vào đúng chain chưa?
-3. `Origin`, requested method và headers có được cấp phép không?
-4. Browser có thực sự gửi POST sau preflight thành công không?
-5. Request POST có còn cần auth/authorization/CSRF riêng hay không?
+1. Which chain matches the **OPTIONS preflight**?
+2. Is the CORS configuration applied to the right chain?
+3. Are `Origin`, requested method, and headers permitted?
+4. Does the browser actually send the POST after a successful preflight?
+5. Does the POST request still need separate auth/authorization/CSRF handling?
 
-Trong Servlet, cấu hình `http.cors(Customizer.withDefaults())` thường được dùng khi có nguồn `CorsConfigurationSource` phù hợp hoặc cấu hình Spring MVC được tích hợp đúng. **Chỉ thêm `permitAll()` cho OPTIONS không tự tạo header `Access-Control-Allow-Origin` đúng.**
+In Servlet, `http.cors(Customizer.withDefaults())` is typically used alongside an appropriate `CorsConfigurationSource` or properly integrated Spring MVC CORS setup. **Simply adding `permitAll()` for OPTIONS does not automatically produce valid `Access-Control-Allow-Origin` headers.**
 
-### CSRF: 403 trên POST không xác định chain
+### CSRF: A 403 on POST Does Not Identify the Chain
 
-Giả sử GET `/api/orders` thành công nhưng POST nhận 403. Có ít nhất ba khả năng khác nhau:
+Suppose `GET /api/orders` succeeds while POST returns 403. There are at least three distinct possibilities:
 
-- POST match chain khác do matcher phụ thuộc method.
-- POST match đúng chain nhưng bị `CsrfFilter` từ chối vì thiếu token.
-- POST qua CSRF rồi bị authorization/method security từ chối.
+- POST matched a different chain due to a method-dependent matcher.
+- POST matched the right chain but was rejected by `CsrfFilter` due to a missing token.
+- POST passed CSRF and was rejected by authorization or method security.
 
-Không tắt CSRF toàn hệ thống để tìm lỗi. Hãy dùng một request test có token CSRF hợp lệ làm **đối chứng**, đồng thời kiểm tra chain được chọn.
+Do not disable CSRF globally to hunt down the bug. Use a test request with a valid CSRF token as a **control check**, while verifying which chain was selected.
 
-## 11. Authentication, status và header chỉ là dấu hiệu gián tiếp
+## 11. Authentication, Status, and Headers Are Only Indirect Clues
 
-Những kết quả HTTP thường gợi ý loại chain, nhưng **không chứng minh trực tiếp**:
+HTTP outcomes often suggest the type of chain, but **do not prove it directly**:
 
-| Quan sát | Giả thuyết | Cần xác minh thêm |
+| Observation | Hypothesis | What to Verify Further |
 |---|---|---|
-| 401 + `WWW-Authenticate: Basic` | Chain HTTP Basic/API | Log chain, entry point, auth scheme |
-| 401 + Bearer challenge | Chain resource server | Token/decoder config và chain |
-| 302 + `Location: /login` | Form-login chain | Redirect do entry point nào sinh? |
-| 403 + thiếu role | Authorization rule được áp dụng | Chain, rule, authorities thực tế |
-| 403 trên POST | CSRF hoặc authorization | CSRF exception, chain, authentication |
-| 403 trên OPTIONS | CORS hoặc chain yêu cầu auth | CORS processor, preflight log |
-| 400 + `RequestRejectedException` | Servlet HTTP firewall | URI thực nhận và rejection handler |
-| CSP/header khác kỳ vọng | Chain khác hoặc proxy/CDN chỉnh header | Header ở origin và public path |
-| Không có Spring Security header | Ignoring, no matching chain, proxy hoặc response trước Spring | Log/tracing và nguồn tạo response |
+| 401 + `WWW-Authenticate: Basic` | HTTP Basic/API chain | Chain log, entry point, auth scheme |
+| 401 + Bearer challenge | Resource server chain | Token/decoder config and chain |
+| 302 + `Location: /login` | Form-login chain | Which entry point generated the redirect? |
+| 403 + missing role | Authorization rule applied | Chain, rule, actual authorities |
+| 403 on POST | CSRF or authorization | CSRF exception, chain, authentication |
+| 403 on OPTIONS | CORS or auth-requiring chain | CORS processor, preflight logs |
+| 400 + `RequestRejectedException` | Servlet HTTP firewall | Actual received URI and rejection handler |
+| Unexpected CSP/headers | Different chain or proxy/CDN modification | Headers at origin and public path |
+| No Spring Security headers | Ignoring, no matching chain, proxy, or pre-Spring response | Logs/tracing and response source |
 
-Một application có thể cấu hình entry point/denied handler tùy chỉnh; proxy cũng có thể thêm các header trông giống Spring Security. Vì thế status và header là **dấu hiệu để đặt giả thuyết**, không phải phép chứng minh chain duy nhất.
+An application may configure a custom entry point/denied handler; a proxy may also inject headers resembling Spring Security's. Therefore, status codes and headers are **clues for forming hypotheses**, not standalone proof of which chain ran.
 
-## 12. Servlet path, context path và reverse proxy làm matcher khó hiểu
+## 12. Servlet Path, Context Path, and Reverse Proxies Complicate Matchers
 
-Request công khai:
+A public request:
 
 ~~~text
 https://public.example.net/my-app/api/orders
 ~~~
 
-có thể đi qua proxy:
+may pass through a proxy:
 
 ~~~text
 GET /my-app/api/orders
@@ -449,7 +449,7 @@ GET /api/orders
      → Spring app
 ~~~
 
-Trong Servlet container, còn có những giá trị khác nhau như:
+In a Servlet container, there are also distinct path values such as:
 
 ~~~text
 requestURI   : /my-app/api/orders
@@ -458,26 +458,26 @@ servletPath  : /api/orders
 pathInfo     : ...
 ~~~
 
-Đây chỉ là ví dụ **một kiểu deployment**; các giá trị phải được quan sát thật, vì servlet mapping và proxy rewrite có thể khác. Spring Security có nhiều loại matcher, bao gồm cơ chế nhận biết Spring MVC mapping; chúng có thể diễn giải context path/servlet path và URL encoding khác nhau.
+This illustrates just **one deployment pattern**; actual values must be observed directly, because servlet mappings and proxy rewrites vary. Spring Security supports multiple matcher types, including Spring MVC-aware matchers; they may interpret context path/servlet path and URL encoding differently.
 
-**Không suy rằng pattern `/api/**` đang match trực tiếp URL được browser thấy**. Cần kiểm tra đường dẫn thực sự được Spring nhận và loại matcher mà phiên bản/config đang dùng chọn.
+**Do not assume the pattern `/api/**` matches the exact URL visible in the browser.** Inspect the actual path received by Spring and the matcher type chosen by your version/configuration.
 
-Những bẫy thường gặp:
+Common pitfalls:
 
-- Servlet được mount dưới prefix khác `/`; matcher viết theo đường browser thay vì path mà matcher nhận.
-- Reverse proxy xóa hoặc thêm tiền tố `/gateway` nhưng Spring không biết.
-- Route có dấu slash cuối, viết hoa/thường hoặc encoded characters khác kỳ vọng.
-- Một chain dùng matcher theo HTTP method; GET và OPTIONS/POST không cùng kết quả.
-- Servlet API và WebFlux dùng hệ matcher khác nhau.
-- Request bất thường bị `StrictHttpFirewall` hoặc container từ chối trước khi chọn chain.
+- The servlet is mounted under a prefix other than `/`; matchers are written for the browser URL rather than the path the matcher sees.
+- A reverse proxy strips or adds a `/gateway` prefix without Spring knowing.
+- Routes have trailing slashes, differing casing, or unexpected encoded characters.
+- One chain uses a method-specific matcher; GET and OPTIONS/POST produce different results.
+- Servlet API and WebFlux use different matcher systems.
+- Unusual requests are rejected by `StrictHttpFirewall` or the container before chain selection.
 
-Nếu cần xử lý `Forwarded` hoặc `X-Forwarded-*`, chỉ tin các giá trị do proxy được kiểm soát cung cấp. Không dùng header Host/forwarded do client có thể giả để tự động xây source expression CSP hay security matcher mà không có trust boundary.
+If handling `Forwarded` or `X-Forwarded-*` headers is necessary, trust only values supplied by controlled proxies. Do not use client-spoofable Host/forwarded headers to dynamically construct CSP source expressions or security matchers without a trust boundary.
 
-## 13. Reactive/WebFlux: cùng nguyên tắc first-match, API khác
+## 13. Reactive/WebFlux: Same First-Match Principle, Different API
 
-Với Reactive stack, Spring Security xây dựng tập `SecurityWebFilterChain` và chọn chain bằng `ServerWebExchangeMatcher`. Thành phần quản lý là `WebFilterChainProxy`, không phải `FilterChainProxy` của Servlet.
+In the Reactive stack, Spring Security builds a set of `SecurityWebFilterChain` beans and selects one via `ServerWebExchangeMatcher`. The orchestrating component is `WebFilterChainProxy`, not Servlet's `FilterChainProxy`.
 
-Ví dụ hai chain tương ứng:
+Corresponding two-chain example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -520,7 +520,7 @@ public class ReactiveMultiChainSecurity {
 }
 ~~~
 
-Các điểm tương ứng:
+Key counterparts:
 
 | Servlet | Reactive/WebFlux |
 |---|---|
@@ -529,56 +529,56 @@ Các điểm tương ứng:
 | `HttpSecurity.securityMatcher(...)` | `ServerHttpSecurity.securityMatcher(...)` |
 | `HttpServletRequest` / `RequestMatcher` | `ServerWebExchange` / `ServerWebExchangeMatcher` |
 | `authorizeHttpRequests` | `authorizeExchange` |
-| `requestMatchers` trong authorization | `pathMatchers` hoặc `matchers` trong authorization |
+| `requestMatchers` in authorization | `pathMatchers` or `matchers` in authorization |
 | Servlet `Filter` / `SecurityContextHolderFilter` | Reactive `WebFilter` / reactive security context |
-| `@Order` định thứ tự bean chains | `@Order` định thứ tự bean chains |
+| `@Order` defines bean chain order | `@Order` defines bean chain order |
 
-**Không dùng một `OncePerRequestFilter` Servlet để quan sát WebFlux**, cũng không đặt một `SecurityWebFilterChain` vào servlet stack. Nếu ứng dụng Spring Boot có cả WebFlux và MVC dependencies, cần xác định **web application type thực tế** và HTTP server được dùng, thay vì đoán từ dependency có mặt.
+**Do not use a Servlet `OncePerRequestFilter` to inspect WebFlux**, nor place a `SecurityWebFilterChain` into a servlet stack. If a Spring Boot application includes both WebFlux and MVC dependencies, determine the **actual web application type** and HTTP server in use rather than guessing from dependencies on the classpath.
 
-### Phân biệt hai cấp matcher trong WebFlux
+### Distinguishing the Two Matcher Levels in WebFlux
 
 ~~~java
-// Giới hạn phạm vi toàn bộ chain:
+// Limits the scope of the entire chain:
 http.securityMatcher(
     ServerWebExchangeMatchers.pathMatchers("/api/**")
 );
 
-// Chỉ quyết định authorization sau khi chain đã được chọn:
+// Only decides authorization after the chain is selected:
 http.authorizeExchange(auth -> auth
     .pathMatchers("/api/admin/**").hasRole("ADMIN")
     .anyExchange().authenticated()
 );
 ~~~
 
-Một `pathMatchers(...)` trong `authorizeExchange` không thu hẹp phạm vi của `SecurityWebFilterChain` nếu `securityMatcher(...)` không được cấu hình. Lỗi chain fallback đứng quá sớm **cũng xảy ra trong WebFlux**.
+A `pathMatchers(...)` call inside `authorizeExchange` does not narrow the scope of `SecurityWebFilterChain` if `securityMatcher(...)` is not configured. The bug where a fallback chain is evaluated too early **also happens in WebFlux**.
 
-## 14. Log chain Reactive: WebFilterChainProxy và các web filters
+## 14. Reactive Chain Logs: WebFilterChainProxy and Web Filters
 
-Ví dụ logging có chọn lọc ở môi trường thử nghiệm:
+Example selective logging in a test environment:
 
 ~~~properties
 logging.level.org.springframework.security=DEBUG
 logging.level.org.springframework.security.web.server.WebFilterChainProxy=TRACE
 ~~~
 
-Log thực tế có thể khác Servlet vì WebFlux dùng reactive publisher và request có thể xử lý trên nhiều thread. Không dựa vào `ThreadLocal` hoặc tên thread làm định danh request; dùng correlation ID và context/logging được cấu hình phù hợp.
+Actual logs may differ from Servlet because WebFlux uses reactive publishers and a request may execute across multiple threads. Do not rely on `ThreadLocal` or thread names as request identifiers; use correlation IDs and properly configured context/logging.
 
-Khi điều tra:
+When investigating:
 
-1. Ghi HTTP method, path và query đã làm sạch của `ServerWebExchange`.
-2. Kiểm tra thứ tự bean `SecurityWebFilterChain` và matcher của từng chain.
-3. Xác minh exchange nào thực sự khớp, không chỉ xem một dòng “Securing ...”.
-4. Xem các `WebFilter` liên quan: authentication, CSRF, CORS, exception translation, authorization.
-5. Đối chiếu response cuối cùng, nhất là khi Reactor Netty/gateway xử lý request trước.
+1. Record the HTTP method, path, and sanitized query of `ServerWebExchange`.
+2. Inspect the `SecurityWebFilterChain` bean order and each chain's matcher.
+3. Verify which exchange actually matched, not just a `"Securing ..."` line.
+4. Check the involved `WebFilter` instances: authentication, CSRF, CORS, exception translation, authorization.
+5. Cross-check the final response, especially when Reactor Netty or a gateway processes the request beforehand.
 
-### Reactive marker chỉ dành cho test
+### Reactive Test-Only Marker
 
-Khi cần chứng cứ hiển thị trực tiếp, có thể thêm `WebFilter` riêng vào từng chain:
+When direct visibility is needed, you can add a dedicated `WebFilter` to each chain:
 
 ~~~java
 import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
 
-// Trong apiChain(ServerHttpSecurity http), chỉ bật tại test/staging:
+// Inside apiChain(ServerHttpSecurity http), enabled only in test/staging:
 http.addFilterAt((exchange, chain) -> {
     exchange.getResponse().getHeaders()
         .set("X-Debug-Security-Chain", "reactive-api");
@@ -586,23 +586,23 @@ http.addFilterAt((exchange, chain) -> {
 }, SecurityWebFiltersOrder.FIRST);
 ~~~
 
-Marker được chạy khi chain tương ứng đã được chọn và filter tới lượt. Không ghi tên chain này trên response production. Trên một request bị gateway, HTTP server hoặc tầng trước `WebFilterChainProxy` từ chối, marker có thể không xuất hiện.
+The marker runs once the corresponding chain is selected and the filter executes. Do not emit this chain name on production responses. For requests rejected by a gateway, HTTP server, or a layer before `WebFilterChainProxy`, the marker may not appear.
 
-### Reactive request matcher có thể bất đồng bộ
+### Reactive Request Matchers Can Be Asynchronous
 
-`ServerWebExchangeMatcher.matches(exchange)` trả kết quả trong luồng reactive. Khi thiết kế custom matcher, tránh side effect, blocking I/O hoặc thay đổi exchange không cần thiết. Matcher nên quyết định phạm vi chain rõ ràng, có thể kiểm thử bằng request thực; không đặt logic authentication phức tạp vào matcher để giải quyết authorization.
+`ServerWebExchangeMatcher.matches(exchange)` returns a result inside a reactive flow. When designing a custom matcher, avoid side effects, blocking I/O, or unnecessary mutations to the exchange. Matchers should define chain scope clearly and be testable with real requests; do not put complex authentication logic inside a matcher to solve authorization concerns.
 
-## 15. Tạo ca test Servlet chứng minh chain nào chạy
+## 15. Writing Servlet Tests That Prove Which Chain Ran
 
-Một bộ test chỉ xem 200/401/403 thường cho bằng chứng **gián tiếp**. Để chắc hơn, kết hợp ba loại assert:
+A test suite that checks only 200/401/403 often gives only **indirect** evidence. For higher confidence, combine three types of assertions:
 
-1. **Header marker** trong test-only chain instrumentation khi phù hợp.
-2. **Hành vi riêng của chain**, như HTTP Basic 401 so với form-login redirect.
-3. **Log/matcher thực nhận**, đặc biệt nếu request bị từ chối trước marker.
+1. **Header marker** in test-only chain instrumentation when appropriate.
+2. **Chain-specific behavior**, such as HTTP Basic 401 vs. form-login redirect.
+3. **Actual logs/matcher output**, especially if the request is rejected before the marker runs.
 
-Giả sử đã đăng ký hai chain như mục 4, có các route demo, MockMvc bật Spring Security filter và môi trường test có user phù hợp.
+Assume the two chains from section 4 are registered, demo routes exist, MockMvc has Spring Security filters enabled, and the test environment provides appropriate users.
 
-### 15.1. API anonymous đi vào Basic chain
+### 15.1. Anonymous API Request Enters the Basic Chain
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -618,7 +618,7 @@ mockMvc.perform(get("/api/reports"))
     ));
 ~~~
 
-Đây là bằng chứng mạnh cho việc entry point HTTP Basic có hiệu lực với route API, nhưng một entry point custom hoặc proxy cũng có thể xuất challenge. Trong test-only instrumentation, kiểm tra thêm:
+This is strong evidence that the HTTP Basic entry point applies to the API route, though a custom entry point or proxy could also emit a challenge. With test-only instrumentation, additionally check:
 
 ~~~java
 mockMvc.perform(get("/api/reports"))
@@ -627,9 +627,9 @@ mockMvc.perform(get("/api/reports"))
     ));
 ~~~
 
-Chỉ dùng assertion header marker khi code test đã gắn marker đó vào chain và filter được chạy trước điểm trả response.
+Only assert the header marker when test code attaches that marker to the chain and the filter runs before the response is committed.
 
-### 15.2. Route ngoài API đi vào form-login fallback
+### 15.2. Non-API Route Enters Form-Login Fallback
 
 ~~~java
 mockMvc.perform(get("/private/dashboard"))
@@ -640,18 +640,18 @@ mockMvc.perform(get("/private/dashboard"))
     ));
 ~~~
 
-Nếu test-only marker được bật, có thể assert giá trị `web` thay cho `api`. Nếu request redirect tới external SSO hoặc API dùng bearer entry point, cần chỉnh kỳ vọng theo cấu hình thực chứ không ép tất cả route thành Basic/form login.
+If the test-only marker is enabled, you can assert `web` instead of `api`. If the route redirects to an external SSO or the API uses a bearer entry point, adjust expectations to match actual configuration rather than forcing all routes into Basic/form login.
 
-### 15.3. Public API vẫn đi qua API chain
+### 15.3. Public API Still Passes Through the API Chain
 
 ~~~java
 mockMvc.perform(get("/api/public/ping"))
     .andExpect(status().isOk());
 ~~~
 
-Một route trả 200 không tự chứng minh nó ở chain API; route có thể bị `permitAll` ở chain khác hoặc không được bảo vệ. Hãy đối chiếu marker/log và xác nhận ứng dụng thật sự có controller trả 200 cho route đó.
+A route returning 200 does not by itself prove it belongs to the API chain; it could be `permitAll` in another chain or unprotected altogether. Correlate with the marker/logs and confirm the application actually has a controller returning 200 for that route.
 
-### 15.4. User đúng và sai quyền: authorization sau chain selection
+### 15.4. Valid and Insufficient User Roles: Authorization After Chain Selection
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -666,11 +666,11 @@ mockMvc.perform(get("/api/admin/summary")
     .andExpect(status().isOk());
 ~~~
 
-Giả định `/api/admin/summary` có handler trả 200 và method security không thêm ràng buộc khác. Hai ca này xác minh rule `hasRole("ADMIN")` sau khi chain API được chọn. Dùng `spring-security-test` cho `with(user(...))`; không coi đây là test xác thực password thật.
+Assume `/api/admin/summary` has a handler returning 200 and method security adds no extra constraints. These two cases verify `hasRole("ADMIN")` after the API chain is selected. Use `spring-security-test` for `with(user(...))`; do not treat this as a real password authentication test.
 
-### 15.5. Test method và CORS preflight
+### 15.5. Testing Methods and CORS Preflight
 
-Trong cùng bộ test, cần có ca:
+In the same test suite, include a case such as:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -678,41 +678,41 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 mockMvc.perform(options("/api/orders")
         .header("Origin", "https://frontend.example.net")
         .header("Access-Control-Request-Method", "POST"))
-    // Kỳ vọng response phụ thuộc CORS configuration của ứng dụng:
-    // kiểm tra marker/log của chain và response CORS riêng.
+    // Expected response depends on the application's CORS configuration:
+    // verify chain marker/logs and CORS response separately.
     ;
 ~~~
 
-Đoạn cuối minh họa việc tạo request, **không phải test assertion hoàn chỉnh**. Khi triển khai thật, cần thiết lập origin/method/header được phép trong CORS config, rồi assert status/header được kỳ vọng. Không mặc định preflight luôn 200 hoặc luôn đi qua authorization giống POST.
+The trailing statement illustrates request construction, **not a complete test assertion**. In real implementation, configure allowed origin/method/headers in CORS config, then assert the expected status/headers. Do not assume preflight is always 200 or always goes through authorization the same way as POST.
 
-## 16. Kiểm thử WebFlux bằng WebTestClient
+## 16. Testing WebFlux with WebTestClient
 
-Các nguyên tắc tương tự Servlet, nhưng test harness và mock authentication là Reactive:
+The principles match Servlet, while the test harness and mock authentication are Reactive:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
     .SecurityMockServerConfigurers.mockUser;
 
-// API anonymous dùng Basic chain: thường 401.
+// Anonymous API using Basic chain: usually 401.
 webTestClient.get()
     .uri("/api/reports")
     .exchange()
     .expectStatus().isUnauthorized();
 
-// Route web anonymous dùng form login: thường 302.
+// Anonymous web route using form login: usually 302.
 webTestClient.get()
     .uri("/private/dashboard")
     .exchange()
     .expectStatus().is3xxRedirection();
 
-// API admin, người dùng có ROLE_USER: 403.
+// Admin API, user with ROLE_USER: 403.
 webTestClient.mutateWith(mockUser("analyst").roles("USER"))
     .get()
     .uri("/api/admin/summary")
     .exchange()
     .expectStatus().isForbidden();
 
-// Người dùng có ROLE_ADMIN: handler có thể trả 200.
+// User with ROLE_ADMIN: handler may return 200.
 webTestClient.mutateWith(mockUser("admin").roles("ADMIN"))
     .get()
     .uri("/api/admin/summary")
@@ -720,7 +720,7 @@ webTestClient.mutateWith(mockUser("admin").roles("ADMIN"))
     .expectStatus().isOk();
 ~~~
 
-Test giả định WebTestClient đã được gắn Spring Security và endpoint tồn tại. Muốn xác nhận chain chính xác, test-only marker ở mục 14 có thể giúp:
+These tests assume WebTestClient is integrated with Spring Security and the endpoints exist. To confirm the exact chain, the test-only marker from section 14 can help:
 
 ~~~java
 webTestClient.get()
@@ -730,11 +730,11 @@ webTestClient.get()
     .valueEquals("X-Debug-Security-Chain", "reactive-api");
 ~~~
 
-Nếu test có `SecurityWebFilterChain` nhưng không có Reactor Netty HTTP server thực, kết quả chưa kiểm tra lớp HTTP parsing và reverse proxy như production. Khi nghi ngờ URL normalization, routing hay gateway, cần thêm HTTP integration test trên server thực tế.
+If the test includes `SecurityWebFilterChain` without a real Reactor Netty HTTP server, it has not exercised production HTTP parsing or reverse proxies. When suspecting URL normalization, routing, or gateway issues, add an HTTP integration test against a real server.
 
-### CSRF ở WebFlux
+### CSRF in WebFlux
 
-Nếu cần đối chứng POST:
+When a POST control check is needed:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -749,23 +749,23 @@ webTestClient.mutateWith(mockUser("admin").roles("ADMIN"))
     .mutateWith(csrf())
     .post().uri("/api/orders")
     .exchange()
-    // Assert theo response thật của controller nếu request qua CSRF.
+    // Assert the controller's actual response once the request passes CSRF.
     ;
 ~~~
 
-Đây là ví dụ phân biệt **CSRF rejection** với chain selection, không phải đề xuất tắt CSRF cho Reactive. Khi request có token hợp lệ vẫn 403, hãy tiếp tục kiểm tra authorization, method security và controller.
+This example distinguishes **CSRF rejection** from chain selection; it is not a recommendation to disable CSRF in Reactive. If a request with a valid token still returns 403, continue inspecting authorization, method security, and the controller.
 
-## 17. Kiểm kê các bean chain để biết hệ thống đang có gì
+## 17. Inventorying Chain Beans to See What Is Actually Registered
 
-Một sai sót hay gặp là **tưởng ứng dụng chỉ có hai chain** nhưng một dependency, cấu hình điều kiện hoặc auto-configuration lại tạo thêm chain, hoặc thứ tự thực tế khác dự kiến.
+A common mistake is **assuming the application only has two chains** when a dependency, conditional configuration, or auto-configuration registers an extra chain, or the actual order differs from expectations.
 
-Trong Servlet, `FilterChainProxy` cung cấp thông tin về các `SecurityFilterChain` đã được cấu hình. Trong môi trường test/dev, có thể in ra danh sách đã được framework tạo, thay vì chỉ đọc source:
+In Servlet, `FilterChainProxy` exposes information about the configured `SecurityFilterChain` instances. In a test/dev environment, you can print the list created by the framework instead of relying solely on reading source files:
 
 ~~~java
 import org.springframework.security.web.FilterChainProxy;
 import org.springframework.security.web.SecurityFilterChain;
 
-// Ví dụ mã chẩn đoán đặt trong công cụ test/dev có FilterChainProxy.
+// Example diagnostic snippet placed in a test/dev utility with FilterChainProxy.
 int index = 0;
 for (SecurityFilterChain chain : filterChainProxy.getFilterChains()) {
     System.out.println("Chain " + index++ + ": " + chain);
@@ -774,28 +774,28 @@ for (SecurityFilterChain chain : filterChainProxy.getFilterChains()) {
 }
 ~~~
 
-Đây là đoạn minh họa, cần có biến `filterChainProxy` được lấy bằng dependency injection/test context. `toString()` hoặc filter name hiển thị **mô tả cấu hình**, không tự xác nhận một request cụ thể sẽ khớp.
+This snippet is illustrative and requires an injected/test-context `filterChainProxy` variable. `toString()` or filter names show a **configuration description**, not proof that a specific request will match.
 
-**Bước tiếp theo vẫn phải gửi request và kiểm tra matcher/runtime behavior.** Một chain xuất hiện trong danh sách không có nghĩa nó được chọn với endpoint bạn đang điều tra.
+**The next step must still send requests and verify runtime matcher behavior.** A chain appearing in the list does not guarantee it gets selected for the endpoint you are investigating.
 
-Không công khai danh sách filter/matcher nội bộ lên API production. Thông tin này phục vụ quản trị, có thể tiết lộ cấu trúc bảo mật.
+Do not expose the internal list of filters/matchers on a production API. That information is administrative and can reveal security structure.
 
-### Với Reactive
+### For Reactive
 
-Có thể dùng log startup, beans trong test ApplicationContext và khả năng introspection tương ứng của phiên bản đang chạy để liệt kê các `SecurityWebFilterChain`. Đừng ép `FilterChainProxy` Servlet vào Reactive, cũng đừng đoán có method `getFilterChains()` giống hệt ở tất cả phiên bản Reactive. Mục tiêu cuối là kiểm tra **matcher và filter behavior** của exchange thực.
+Use startup logs, beans in the test `ApplicationContext`, and the introspection capabilities supported by your running version to list `SecurityWebFilterChain` instances. Do not try to force Servlet's `FilterChainProxy` into Reactive, and do not assume an identical `getFilterChains()` method exists across all Reactive versions. The ultimate goal is to verify **matcher and filter behavior** on real exchanges.
 
-## 18. ERROR, FORWARD, ASYNC và route nội bộ
+## 18. ERROR, FORWARD, ASYNC, and Internal Routes
 
-Trong Servlet, một HTTP request có thể liên quan đến nhiều **dispatcher types**, chẳng hạn:
+In Servlet, a single HTTP request may involve multiple **dispatcher types**, such as:
 
-- `REQUEST`: request ban đầu.
-- `FORWARD`: nội bộ forward tới servlet/view.
-- `ERROR`: dispatch đến trang lỗi.
-- `ASYNC`: một số luồng xử lý bất đồng bộ.
+- `REQUEST`: the initial request.
+- `FORWARD`: internal forward to a servlet/view.
+- `ERROR`: dispatch to an error page.
+- `ASYNC`: certain asynchronous processing flows.
 
-Việc Spring Security filters có được áp dụng lại trên các dispatch đó hay không phụ thuộc filter registration, framework/config và kiểu dispatcher. Nếu một trang lỗi 403 hoặc 500 bất ngờ bị redirect tới login, có thể lỗi nằm ở **dispatch/authorization của error page**, không phải controller ban đầu.
+Whether Spring Security filters run again on those dispatches depends on filter registration, framework/config, and dispatcher type. If a 403 or 500 error page unexpectedly redirects to login, the fault may lie in **error page dispatch/authorization**, not the original controller.
 
-Ví dụ cơ chế authorization cho một số dispatcher trong Servlet:
+Example authorization configuration for specific dispatchers in Servlet:
 
 ~~~java
 import jakarta.servlet.DispatcherType;
@@ -810,132 +810,132 @@ http.authorizeHttpRequests(auth -> auth
 );
 ~~~
 
-**Lưu ý:** đoạn trên chỉ điều chỉnh **authorization bên trong chain đã chọn**; nó không tự chọn chain khác hoặc thay đổi filter registration. Chỉ áp dụng khi yêu cầu bảo mật của error/forward đã được review. Không mặc định cho tất cả error routes `permitAll` nếu route ấy có dữ liệu nhạy cảm.
+**Note:** this snippet only adjusts **authorization inside the selected chain**; it does not select a different chain or change filter registration. Only apply it after reviewing the security requirements for error/forward dispatches. Do not grant `permitAll` to all error routes by default if those routes can expose sensitive data.
 
-### Vì sao test trực tiếp URL và test qua forward cho kết quả khác?
+### Why Direct URL Tests and Forwarded Dispatches Differ
 
-Một request trực tiếp `GET /error` có thể mang khác method, security context hoặc dispatcher type so với error dispatch thực tế. Vì vậy khi một tình huống chỉ lỗi trong production:
+A direct `GET /error` request may have a different method, security context, or dispatcher type than an actual error dispatch. Therefore, when an issue occurs only in production:
 
-1. Kiểm tra request gốc và error/forward dispatch.
-2. Xác định Spring Security chain có được chọn ở mỗi dispatch không.
-3. So sánh filter registration, servlet mapping và security matchers.
-4. Kiểm tra template HTML của trang lỗi nhận security headers/CSP như mong muốn.
+1. Inspect the original request and the error/forward dispatch.
+2. Determine whether a Spring Security chain is selected on each dispatch.
+3. Compare filter registrations, servlet mappings, and security matchers.
+4. Check that the error page HTML template receives the intended security headers/CSP.
 
-Reactive/WebFlux có đường xử lý lỗi khác Servlet dispatcher. Không chuyển nguyên khái niệm `DispatcherType.ERROR` sang `ServerWebExchangeMatcher` của WebFlux.
+Reactive/WebFlux handles errors differently from Servlet dispatchers. Do not directly translate `DispatcherType.ERROR` concepts onto WebFlux's `ServerWebExchangeMatcher`.
 
-## 19. Actuator, management port và nhiều ApplicationContext
+## 19. Actuator, Management Port, and Multiple ApplicationContexts
 
-Các management endpoints như Spring Boot Actuator có thể chạy:
+Management endpoints such as Spring Boot Actuator may run:
 
-- Trên cùng cổng và context với ứng dụng.
-- Dưới management base path khác.
-- Trên **cổng management riêng**, có thể dẫn đến web server/context bảo mật riêng tùy cấu hình.
+- On the same port and context as the main application.
+- Under a different management base path.
+- On a **separate management port**, which can result in a separate web server/security context depending on configuration.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 https://app.example.com/actuator/health
 https://management.example.net/actuator/health
 ~~~
 
-Không thể khẳng định hai đường này dùng cùng security chain chỉ vì tên endpoint giống nhau. Cần kiểm tra **cổng, application context, management configuration và bean chains thực tế**.
+You cannot assume these two paths use the same security chain merely because the endpoint name is identical. Inspect **port, application context, management configuration, and actual chain beans**.
 
-Nếu muốn phân quyền Actuator, nên dùng cơ chế matcher do framework hỗ trợ phù hợp phiên bản, kiểm soát exposure của endpoint và đăng nhập/quyền quản trị. Không coi việc endpoint trả 200 hoặc 401 ở cổng khác là bằng chứng chắc chắn của chain trong web application chính.
+To authorize Actuator endpoints properly, use the matcher mechanisms supported by your framework version, control endpoint exposure, and enforce admin authentication/permissions. Do not treat a 200 or 401 on a different port as proof of how the main web application's chain behaves.
 
-### Vì sao security chain trong test không giống production?
+### Why Security Chains in Tests Differ from Production
 
-- Test slice chỉ nạp một phần bean hoặc security config.
-- Profile dev/staging/prod kích hoạt bean chain khác nhau.
-- Một dependency hoặc auto-configuration conditional thay đổi khi đủ class/bean.
-- Management chạy cổng/context khác.
-- Reverse proxy rewrite path trước khi request tới Spring.
-- Test sử dụng mock request không qua container/netty thật.
+- Test slices load only a subset of beans or security configuration.
+- Dev/staging/prod profiles activate different chain beans.
+- A dependency or conditional auto-configuration changes when specific classes/beans are present.
+- Management runs on a separate port/context.
+- A reverse proxy rewrites paths before requests reach Spring.
+- Tests use mock requests that bypass a real servlet container or Netty.
 
-Vì vậy cần **kiểm thử ở đúng cấu hình và đường request mà người dùng thật sử dụng** trước khi kết luận.
+Therefore, always **verify against the exact configuration and request path used by real users** before drawing conclusions.
 
-## 20. Ba tình huống chẩn đoán từ đầu đến cuối
+## 20. Three End-to-End Diagnostic Scenarios
 
-### Tình huống A — API bỗng trả 302 đến /login
+### Scenario A — API Suddenly Returns 302 to /login
 
-**Hiện tượng:** sau một lần refactor Spring Security, `GET /api/reports` (anonymous) không còn trả 401 mà redirect:
+**Symptom:** after refactoring Spring Security, anonymous `GET /api/reports` stops returning 401 and instead redirects:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /login
 ~~~
 
-**Giả thuyết cần kiểm tra:**
+**Hypotheses to check:**
 
-1. Có chain fallback với form login đứng trước `/api/**` không?
-2. Chain API có thực sự được tạo trong profile đang chạy không?
-3. Request đến Spring còn nguyên đường `/api/reports` không, hay proxy rewrite prefix?
-4. Có một security matcher phụ thuộc method/origin vô tình loại request khỏi chain API không?
-5. Redirect có phải do Spring entry point hay do gateway/SSO?
+1. Is there a fallback chain with form login ordered before `/api/**`?
+2. Is the API chain actually instantiated in the active profile?
+3. Does the request reaching Spring still have `/api/reports`, or did a proxy rewrite the prefix?
+4. Did a method/origin-dependent security matcher accidentally exclude the request from the API chain?
+5. Was the redirect generated by a Spring entry point or by a gateway/SSO?
 
-**Thử nghiệm phân biệt:**
+**Discriminating test:**
 
 ~~~text
 GET /api/reports
-  -> kiểm tra TRACE matcher: chain API hay fallback match?
-  -> nếu fallback match trước, sửa @Order/securityMatcher
-  -> nếu chain API match, kiểm tra entry point được cấu hình
-  -> nếu không có Spring log, kiểm tra proxy/WAF/route
+  -> check TRACE matcher logs: did API chain or fallback match?
+  -> if fallback matched first, fix @Order/securityMatcher
+  -> if API chain matched, inspect configured entry point
+  -> if no Spring logs appear, check proxy/WAF/routing
 ~~~
 
-**Kết luận mẫu:** nếu TRACE và test marker xác nhận `webFallback` xử lý `/api/reports`, nguyên nhân là **chain selection**, không phải controller hoặc role. Sửa thứ tự/scope, rồi test lại cả API và UI.
+**Sample conclusion:** if TRACE and test markers confirm `webFallback` handled `/api/reports`, the root cause is **chain selection**, not the controller or roles. Fix ordering/scope, then retest both API and UI.
 
-### Tình huống B — GET và POST cùng path có status khác
+### Scenario B — GET and POST on the Same Path Return Different Statuses
 
-**Hiện tượng:** `GET /api/orders` trả 200 với user hợp lệ; `POST /api/orders` trả 403.
+**Symptom:** `GET /api/orders` returns 200 for a valid user; `POST /api/orders` returns 403.
 
-**Có thể do:**
+**Possible causes:**
 
-- Cả hai vào API chain, nhưng POST thiếu CSRF token.
-- Một chain custom chỉ match `GET`; POST rơi vào fallback.
-- POST qua authorization rule khác hoặc method security.
-- Browser bị CORS preflight chặn trước khi gửi POST thực.
+- Both enter the API chain, but POST lacks a CSRF token.
+- A custom chain only matches `GET`; POST falls into the fallback chain.
+- POST hits a different authorization rule or method security.
+- The browser is blocked by CORS preflight before sending the actual POST.
 
-**Kế hoạch xác minh:**
+**Verification plan:**
 
-1. Gửi GET và POST bằng HTTP client test, ghi method, path, headers.
-2. Xác nhận **chain của từng method**, không suy từ GET cho POST.
-3. Nếu cả hai cùng chain, kiểm tra `CsrfException` và authorization.
-4. Gửi POST có token CSRF hợp lệ làm đối chứng khi cơ chế CSRF đang áp dụng.
-5. Nếu gọi từ browser khác origin, kiểm tra OPTIONS preflight và CORS headers.
+1. Send GET and POST with a test HTTP client, recording method, path, and headers.
+2. Confirm **the chain for each method**, rather than assuming POST uses GET's chain.
+3. If both use the same chain, check `CsrfException` and authorization.
+4. Send a POST with a valid CSRF token as a control when CSRF applies.
+5. If called cross-origin from a browser, inspect OPTIONS preflight and CORS headers.
 
-**Kết luận mẫu:** nếu marker/log giống nhau và chỉ thiếu token CSRF khiến POST 403, sửa **CSRF token flow**; đừng thay `securityMatcher` hoặc `permitAll()`.
+**Sample conclusion:** if markers/logs are identical and only a missing CSRF token causes POST 403, fix the **CSRF token flow**; do not alter `securityMatcher` or `permitAll()`.
 
-### Tình huống C — Management endpoint không theo rule ứng dụng
+### Scenario C — Management Endpoint Ignores Application Rules
 
-**Hiện tượng:** đội vận hành thêm `requestMatchers("/actuator/health").permitAll()` vào chain web nhưng request trên management port vẫn trả kết quả khác dự kiến.
+**Symptom:** the operations team added `requestMatchers("/actuator/health").permitAll()` to the web chain, yet requests on the management port still return unexpected results.
 
-**Cần tìm:**
+**What to check:**
 
-- Endpoint có thực sự do cùng web server/application context phục vụ không?
-- Có management context/security config khác không?
-- Đường dẫn có bị đổi bởi `management.endpoints.web.base-path` hoặc reverse proxy không?
-- Cơ chế exposure của Actuator có cho phép endpoint đó không?
-- Request nào vào chain nào, và có một tầng gateway bảo vệ riêng không?
+- Is the endpoint actually served by the same web server/application context?
+- Is there a separate management context/security configuration?
+- Was the path altered by `management.endpoints.web.base-path` or a reverse proxy?
+- Does Actuator's exposure configuration enable that endpoint?
+- Which chain does each request enter, and is a gateway enforcing separate protection?
 
-**Kết luận mẫu:** nếu request đang ở management port/context khác, việc sửa authorization rule trên chain của main web application có thể không áp dụng. Xác định **đúng context sở hữu endpoint** trước khi đổi cấu hình.
+**Sample conclusion:** if requests arrive on a separate management port/context, modifying authorization rules on the main web application's chain may not apply. Identify **the exact context owning the endpoint** before changing configuration.
 
-## 21. Kiểm tra HTTP thật bằng công cụ dòng lệnh
+## 21. Verifying Real HTTP Behavior with Command-Line Tools
 
-Những lệnh dưới đây chỉ minh họa cho **môi trường do bạn kiểm soát**, không phải yêu cầu chạy trong STEP 4.
+The commands below illustrate usage in **environments you control** and are not required to be run during STEP 4.
 
-### 21.1. Phân biệt Basic challenge và form-login redirect
+### 21.1. Distinguishing Basic Challenge from Form-Login Redirect
 
 ~~~bash
-# API anonymous
+# Anonymous API
 curl -i http://localhost:8080/api/reports
 
-# Web anonymous, xem response 302 thay vì tự follow sang /login
+# Anonymous web route, inspect 302 response instead of auto-following to /login
 curl -i http://localhost:8080/private/dashboard
 ~~~
 
-Quan sát `WWW-Authenticate`, `Location`, cookies, content type và log chain. Không chỉ dựa vào 401/302 vì handler tùy chỉnh và gateway có thể tạo cùng kết quả.
+Inspect `WWW-Authenticate`, `Location`, cookies, content type, and chain logs. Do not rely solely on 401/302, as custom handlers and gateways can produce the same codes.
 
-### 21.2. So sánh GET, POST và OPTIONS
+### 21.2. Comparing GET, POST, and OPTIONS
 
 ~~~bash
 curl -i http://localhost:8080/api/orders
@@ -950,147 +950,147 @@ curl -i -X POST http://localhost:8080/api/orders \
   -d '{"itemId":"demo-123"}'
 ~~~
 
-POST ở ví dụ không mang auth/CSRF token; 401/403 có thể là kết quả **dự kiến**, không phải lỗi chain. Khi cần test authenticated POST, sử dụng account/token test hợp lệ, truyền CSRF theo cơ chế ứng dụng và không để bí mật lộ trong command/log.
+The POST example omits auth/CSRF tokens; 401/403 may be the **expected** outcome, not a chain bug. When testing an authenticated POST, use a valid test account/token, include CSRF per the app's mechanism, and avoid exposing secrets in commands or logs.
 
-### 21.3. So sánh đường public với origin
+### 21.3. Comparing Public Path Against Origin
 
 ~~~bash
-# Qua gateway/reverse proxy staging
+# Via staging gateway/reverse proxy
 curl -i https://staging.example.net/api/reports
 
-# Tới origin được phép kiểm thử
+# Direct to authorized test origin
 curl -i http://localhost:8080/api/reports
 ~~~
 
-Nếu kết quả khác, ghi lại:
+If results differ, record:
 
-- `Host`, path/context prefix, scheme, method và redirect.
-- Trace ID ở các tầng.
-- Security chain log tại origin.
-- Gateway authentication/CORS/WAF config và rewrite rule.
+- `Host`, path/context prefix, scheme, method, and redirects.
+- Trace IDs across layers.
+- Security chain logs at the origin.
+- Gateway authentication/CORS/WAF configuration and rewrite rules.
 
-Đừng suy rằng hai lệnh gửi request tương đương: `Host`/scheme/cookie có thể khác; proxy có thể chấm dứt TLS và thay đường dẫn. Kết quả chỉ so sánh được khi các khác biệt đã được kiểm soát.
+Do not assume the two commands send equivalent requests: `Host`/scheme/cookies may differ, and the proxy may terminate TLS and rewrite paths. Results are only comparable once those differences are accounted for.
 
-### 21.4. Request bị firewall từ chối trước chain selection
+### 21.4. Request Rejected by Firewall Before Chain Selection
 
 ~~~bash
 curl --path-as-is -i 'http://localhost:8080/api;flag=1/orders'
 ~~~
 
-Trong Servlet, đường dẫn bất thường có thể bị `StrictHttpFirewall` từ chối với `RequestRejectedException`. Tuy nhiên proxy/container có thể chặn trước, hoặc kết quả khác theo version/config. Nếu không có chain marker, **chưa đủ bằng chứng** nói chain API không match — request có thể chưa đến bước chọn chain.
+In Servlet, unusual paths may be rejected by `StrictHttpFirewall` with `RequestRejectedException`. However, a proxy/container may block it earlier, or behavior may vary by version/config. If no chain marker appears, **that is insufficient evidence** that the API chain failed to match — the request may never have reached chain selection.
 
-## 22. Quy trình tìm chain thực sự: bảy bước
+## 22. Seven-Step Process to Find the Actual Chain
 
-Một quy trình chẩn đoán có thể tái lập:
+A repeatable diagnostic workflow:
 
-1. **Xác định request thất bại.** Ghi method, full URL, header quan trọng đã làm sạch, có/không cookie/auth/CSRF và response status thực tế.
-2. **Xác nhận request tới Spring chưa.** Đối chiếu browser, CDN/WAF, proxy, container và application logs bằng correlation ID.
-3. **Kiểm tra loại stack.** Servlet hay WebFlux? Main application hay Actuator/management context? Đang chạy profile/security configuration nào?
-4. **Liệt kê chains thực sự đã tạo** và thứ tự `@Order`. Xác định chain fallback, chain dùng matcher đặc biệt và các nguồn ignore.
-5. **Xác nhận matcher first-match trên request thật.** Bật TRACE có chọn lọc hoặc test-only marker; chú ý context/servlet path, method, proxy rewrite và firewall.
-6. **Chỉ sau khi đã tìm đúng chain**, xem authentication entry point, CSRF/CORS, headers và rule authorization theo thứ tự; tiếp tục tới method security nếu cần.
-7. **Tạo test hồi quy** cho route/method bị lỗi, route không liên quan và đường public; giữ lại bảo vệ HTTP đúng thiết kế.
+1. **Identify the failing request.** Record method, full URL, sanitized key headers, presence/absence of cookies/auth/CSRF, and actual response status.
+2. **Confirm whether the request reached Spring.** Correlate browser, CDN/WAF, proxy, container, and application logs via correlation ID.
+3. **Check the stack type.** Servlet or WebFlux? Main application or Actuator/management context? Which profile/security configuration is active?
+4. **Inventory the actually created chain beans** and their `@Order`. Identify fallback chains, chains with specialized matchers, and any ignore rules.
+5. **Verify first-match on the real request.** Enable selective TRACE logging or a test-only marker; pay attention to context/servlet path, method, proxy rewrites, and the firewall.
+6. **Only after finding the right chain**, inspect authentication entry point, CSRF/CORS, headers, and authorization rules in order; proceed to method security if needed.
+7. **Write regression tests** covering the broken route/method, unrelated routes, and public paths; keep intended HTTP protections intact.
 
 ~~~mermaid
 flowchart TD
-    A[Endpoint trả sai status/header] --> B{Request đã tới Spring chưa?}
-    B -- Không --> C[Browser CSP/CORS, CDN/WAF, proxy, container]
-    B -- Có --> D{Firewall/container từ chối trước matching?}
-    D -- Có --> E[Kiểm tra URI/method/header/normalization]
-    D -- Không --> F[Liệt kê chain theo @Order]
-    F --> G{Chain đầu tiên nào matches(request)?}
-    G -- Không chain nào --> H[Kiểm tra fallback/ignoring và lỗ hổng bảo vệ]
-    G -- Có --> I[Chọn chain đó; không hợp nhất chain khác]
+    A[Endpoint returns wrong status/header] --> B{Did request reach Spring?}
+    B -- No --> C[Browser CSP/CORS, CDN/WAF, proxy, container]
+    B -- Yes --> D{Rejected by firewall/container before matching?}
+    D -- Yes --> E[Inspect URI/method/header/normalization]
+    D -- No --> F[List chains ordered by @Order]
+    F --> G{Which first chain matches(request)?}
+    G -- None --> H[Check fallback/ignoring and protection gaps]
+    G -- Match --> I[Select that chain; do not merge others]
     I --> J[CSRF, CORS, authentication, authorization]
     J --> K[Method security, controller, response]
-    K --> L[Test hồi quy tại origin và public path]
+    K --> L[Regression tests at origin and public path]
 ~~~
 
-### Phân biệt “không match chain” với “match nhưng permitAll”
+### Distinguishing "No Chain Matched" from "Matched with permitAll"
 
-| Trạng thái | Spring Security filters được chạy? | Kết quả có thể có |
+| State | Do Spring Security Filters Run? | Possible Outcome |
 |---|---|---|
-| Chain match, rule `permitAll()` | **Có** | Tài nguyên công khai, vẫn có headers/filter phù hợp |
-| Chain match, rule `denyAll()` | **Có** | Bị từ chối bởi authorization |
-| Không có chain match | Không có filters của `FilterChainProxy` đó | Request có thể tới controller mà thiếu Spring Security protections |
-| Bị `web.ignoring()` loại khỏi Spring Security (Servlet) | Không chạy bộ security filters theo cấu hình ignore | Không tự nhận security headers từ Spring Security |
-| Firewall từ chối trước khi chọn chain | Không đi qua filters của chain được chọn | HTTP status theo rejection handler/container |
-| Browser chặn CSP trước khi gửi request | Không có request tới backend API | Console violation, không nhất thiết có HTTP status API |
+| Chain matched, `permitAll()` rule | **Yes** | Public resource, still receives appropriate headers/filters |
+| Chain matched, `denyAll()` rule | **Yes** | Denied by authorization |
+| No chain matched | No filters from that `FilterChainProxy` | Request may reach controller without Spring Security protections |
+| Excluded via `web.ignoring()` (Servlet) | Security filter set skipped per ignore config | Does not automatically receive security headers from Spring Security |
+| Rejected by firewall before chain selection | Does not traverse filters of any selected chain | HTTP status from rejection handler/container |
+| Browser CSP blocks before sending request | No request reaches backend API | Console violation, not necessarily an API HTTP status |
 
-## 23. Các sai lầm nên tránh
+## 23. Mistakes to Avoid
 
-| Cách làm sai | Vì sao sai | Cách làm phù hợp |
+| Mistake | Why It Is Wrong | Better Approach |
 |---|---|---|
-| Đọc thấy `requestMatchers("/api/**")` rồi kết luận API chọn chain đó | Đây có thể chỉ là authorization rule | Xem `securityMatcher` và `@Order` |
-| Đặt chain fallback match-all trước chain API | First-match khiến API chain không bao giờ được dùng | Sắp xếp đặc thù trước, fallback cuối |
-| Bỏ fallback vì đã có `anyRequest().denyAll()` trong API chain | `denyAll()` không áp cho request ngoài phạm vi chain | Tạo fallback chain rõ ràng nếu muốn bảo vệ toàn bộ ứng dụng |
-| Giả định 401 hoặc 302 là bằng chứng tuyệt đối của chain | Custom entry point hoặc proxy có thể trả cùng status | Dùng TRACE/marker và kiểm tra nguồn response |
-| Sửa role của user khi POST bị CSRF filter từ chối | Chain có thể đúng, token CSRF thiếu | Kiểm tra CSRF và đối chứng có token |
-| Tắt CSRF/CORS để “test chain” | Che lỗi và suy yếu bảo vệ | Dùng request test hợp lệ, quan sát filter |
-| Coi `web.ignoring()` giống `permitAll()` | Bypass security filters thay vì chỉ cho authorization | Ưu tiên `permitAll()` khi cần headers |
-| Chỉ kiểm tra GET, bỏ OPTIONS/POST | Matcher phụ thuộc method có thể khác | Test từng method thực tế |
-| Chỉ dùng MockMvc ở origin rồi kết luận production đúng | Proxy/CDN/context có thể thay request/response | Test qua đường public |
-| Dùng Servlet `StrictHttpFirewall` để giải thích mọi lỗi Reactive | Hai stack có HTTP/security processing khác nhau | Dùng đúng WebFlux logs/server behavior |
-| Bật security TRACE và log token trên production lâu dài | Lộ dữ liệu nhạy cảm, tăng chi phí | Chẩn đoán có giới hạn, che secrets, tắt sau |
-| Dựa vào header marker trên response production | Rò cấu trúc nội bộ | Chỉ dùng instrumentation ở test/staging |
-| Chỉ liệt kê bean chains, không kiểm tra request matcher | Chain có bean không đồng nghĩa chain được chọn | Test first-match bằng request thực |
+| Seeing `requestMatchers("/api/**")` and concluding the API uses that chain | It may only be an authorization rule | Check `securityMatcher` and `@Order` |
+| Putting a catch-all fallback chain before the API chain | First-match prevents the API chain from ever running | Order specialized chains first, fallback last |
+| Omitting a fallback because the API chain has `anyRequest().denyAll()` | `denyAll()` does not apply outside the chain's scope | Define an explicit fallback chain to protect the whole app |
+| Treating 401 or 302 as absolute proof of which chain ran | Custom entry points or proxies can return the same status | Use TRACE/markers and verify the response source |
+| Changing user roles when POST is rejected by CSRF filter | The chain may be right while the CSRF token is missing | Check CSRF and test with a valid token control |
+| Disabling CSRF/CORS to "test the chain" | Masks bugs and weakens protection | Use valid test requests and observe filters |
+| Treating `web.ignoring()` as identical to `permitAll()` | Bypasses security filters rather than just authorization | Prefer `permitAll()` when headers are needed |
+| Testing only GET and skipping OPTIONS/POST | Method-dependent matchers can behave differently | Test each actual HTTP method |
+| Running MockMvc at origin and assuming production matches | Proxy/CDN/context can alter requests and responses | Test through the public path too |
+| Using Servlet `StrictHttpFirewall` to explain Reactive errors | The two stacks process HTTP and security differently | Use WebFlux logs and actual server behavior |
+| Leaving security TRACE and token logging on in production | Leaks sensitive data and adds overhead | Use scoped diagnostics, redact secrets, turn off afterward |
+| Relying on debug marker headers in production responses | Leaks internal structure | Use instrumentation only in test/staging |
+| Listing chain beans without testing request matchers | Having a bean does not mean it gets selected | Test first-match with real requests |
 
-## 24. Bài thực hành tổng hợp
+## 24. Comprehensive Practice Lab
 
-**Bối cảnh:** Một ứng dụng Spring Security có khu vực API và web UI. Dự án muốn bảo vệ API bằng HTTP Basic/Bearer, còn web UI dùng form login. Sau deploy, request `/api/reports` nhận 302, `/api/public/ping` đôi lúc không có CSP header, và `POST /api/orders` nhận 403.
+**Context:** A Spring Security application has an API area and a web UI. The project wants to protect the API with HTTP Basic/Bearer and the web UI with form login. After deployment, `/api/reports` returns 302, `/api/public/ping` sometimes lacks a CSP header, and `POST /api/orders` returns 403.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tạo hai bean `SecurityFilterChain` Servlet, lần lượt có `@Order(1)` với `securityMatcher("/api/**")` và `@Order(2)` fallback. Trong phạm vi lab, dùng Basic cho API và form login cho web.
-2. Cố tình hoán đổi thứ tự để fallback đứng đầu; gọi `/api/reports` và quan sát thay đổi 401/302. Dùng log để chứng minh chain nào được chọn.
-3. Thêm authorization rule `requestMatchers("/api/admin/**").hasRole("ADMIN")` và test user có `ROLE_USER`/`ROLE_ADMIN`. Phân biệt **chain** với **rule**.
-4. Tạo một phiên bản sai chỉ dùng `requestMatchers("/api/**")` bên trong authorization của chain đầu, không dùng `securityMatcher`. Giải thích vì sao chain vẫn có thể match mọi request.
-5. Thử route không khớp chain nào khi không có fallback; xác định có bị thiếu security headers hoặc bảo vệ authorization không.
-6. So sánh static route `permitAll()` với một route dùng `web.ignoring()` trong môi trường test. Kiểm tra headers và log, không dùng cơ chế ignoring cho route nhạy cảm.
-7. Bật `FilterChainProxy` TRACE tạm thời hoặc marker chỉ ở test, rồi ghi lại chain chọn cho GET/POST/OPTIONS trên cùng endpoint.
-8. Thử POST không có CSRF token và POST có CSRF token hợp lệ; phân biệt 403 do `CsrfFilter` với 403 do authorization.
-9. Tạo request URI bất thường ở môi trường Servlet lab; nếu firewall từ chối trước matching, xác minh `RequestRejectedException` thay vì suy luận từ việc không có marker.
-10. Cấu hình hai `SecurityWebFilterChain` Reactive tương ứng bằng `ServerHttpSecurity.securityMatcher(...)` và `authorizeExchange(...)`. Dùng WebTestClient xác minh API khác form login.
-11. Kiểm tra một trường hợp proxy rewrite prefix `/gateway/api/...` thành `/api/...`. Ghi request path ở từng tầng và xác nhận matcher được dùng.
-12. Nếu có Actuator trên management port riêng, xác định route thực tế, context và chain của nó. Không suy từ chain ở main application.
-13. Viết bảng kết quả nêu: method/path, environment, chain mong muốn, chain quan sát, filter/handler từ chối, HTTP status và biện pháp sửa.
+1. Create two Servlet `SecurityFilterChain` beans: `@Order(1)` with `securityMatcher("/api/**")` and `@Order(2)` as fallback. In the lab scope, use Basic for the API and form login for the web UI.
+2. Intentionally swap the order so the fallback comes first; call `/api/reports` and observe the 401/302 change. Use logs to prove which chain was selected.
+3. Add `requestMatchers("/api/admin/**").hasRole("ADMIN")` and test users with `ROLE_USER` and `ROLE_ADMIN`. Distinguish **chain** from **rule**.
+4. Create a broken version using only `requestMatchers("/api/**")` inside authorization on the first chain without `securityMatcher`. Explain why that chain can still match every request.
+5. Test a route matching no chain when no fallback exists; determine whether security headers or authorization protections are missing.
+6. Compare a static route using `permitAll()` against a route using `web.ignoring()` in a test environment. Inspect headers and logs, and do not use ignoring for sensitive routes.
+7. Enable `FilterChainProxy` TRACE temporarily or a test-only marker, then record which chain is selected for GET/POST/OPTIONS on the same endpoint.
+8. Test POST without a CSRF token and POST with a valid CSRF token; distinguish `CsrfFilter` 403 from authorization 403.
+9. Send an unusual request URI in the Servlet lab environment; if the firewall rejects it before matching, verify `RequestRejectedException` rather than inferring from a missing marker.
+10. Configure two corresponding Reactive `SecurityWebFilterChain` beans using `ServerHttpSecurity.securityMatcher(...)` and `authorizeExchange(...)`. Use WebTestClient to verify the API differs from form login.
+11. Test a scenario where a proxy rewrites `/gateway/api/...` to `/api/...`. Record the request path at each layer and verify which matcher applies.
+12. If Actuator runs on a separate management port, identify its actual route, context, and chain. Do not infer them from the main application's chains.
+13. Build a results table listing: method/path, environment, expected chain, observed chain, rejecting filter/handler, HTTP status, and remediation.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Spring Security Servlet xử lý nhiều `SecurityFilterChain` theo cơ chế nào khi hai chain đều match cùng request?
-2. Tại sao `@Order(1)` của một chain không có `securityMatcher` có thể khiến `@Order(2)` không bao giờ được chọn?
-3. Khác biệt giữa `http.securityMatcher("/api/**")` và `requestMatchers("/api/**").authenticated()` là gì?
-4. Rule `anyRequest().denyAll()` trong API chain có bảo vệ URL ngoài phạm vi của chain đó không?
-5. Vì sao `permitAll()` không tương đương `web.ignoring()`?
-6. Khi không tìm thấy filter chain ở log, cần xem những nguyên nhân nào trước khi kết luận không có chain match?
-7. Tại sao 302 đến `/login` chỉ là dấu hiệu gợi ý form-login chain chứ không phải bằng chứng chắc chắn?
-8. Một GET và POST cùng đường dẫn có nhất thiết chọn cùng chain không?
-9. Vì sao OPTIONS CORS preflight phải được kiểm tra riêng?
-10. HTTP firewall có thể từ chối request trước khi một marker gắn trong chain được chạy không?
-11. Các thành phần Reactive tương ứng với `FilterChainProxy`, `SecurityFilterChain` và `HttpSecurity` là gì?
-12. Vì sao một test WebTestClient mock web environment có thể không tái hiện lỗi proxy/URL parsing của Netty production?
-13. Khi route Actuator ở management port riêng, có thể dùng một matcher của chain main app để suy luận kết quả không?
-14. Chỉ nhìn danh sách bean chains có xác nhận chain nào đã xử lý request cụ thể chưa?
-15. Một 403 do method-level `@PreAuthorize` có tự chứng minh HTTP security chain chọn sai không?
-16. Làm sao bảo đảm sau khi sửa thứ tự chain, route khác không bị giảm bảo vệ CSP, CSRF, CORS, HSTS và session?
+1. How does Spring Security Servlet handle multiple `SecurityFilterChain` beans when two chains both match the same request?
+2. Why can `@Order(1)` on a chain without `securityMatcher` prevent `@Order(2)` from ever being selected?
+3. What is the difference between `http.securityMatcher("/api/**")` and `requestMatchers("/api/**").authenticated()`?
+4. Does `anyRequest().denyAll()` inside an API chain protect URLs outside that chain's scope?
+5. Why is `permitAll()` not equivalent to `web.ignoring()`?
+6. When no filter chain appears in logs, what causes should you check before concluding no chain matched?
+7. Why is a 302 redirect to `/login` only a clue pointing toward a form-login chain rather than conclusive proof?
+8. Do a GET and a POST to the same path necessarily select the same chain?
+9. Why must CORS OPTIONS preflight requests be checked separately?
+10. Can the HTTP firewall reject a request before a marker filter inside a chain runs?
+11. What are the Reactive counterparts to `FilterChainProxy`, `SecurityFilterChain`, and `HttpSecurity`?
+12. Why might a mock WebTestClient test fail to reproduce a URL parsing or proxy issue seen on production Netty?
+13. When Actuator runs on a separate management port, can you use a main app chain matcher to infer its behavior?
+14. Does inspecting the list of chain beans alone confirm which chain processed a specific request?
+15. Does a 403 from method-level `@PreAuthorize` automatically mean the wrong HTTP security chain was chosen?
+16. How do you verify that after fixing chain order, other routes do not lose CSP, CSRF, CORS, HSTS, or session protections?
 
-## 25. Bảng kiểm ngắn cho người trực sự cố
+## 25. Short Incident Responder Checklist
 
-| Câu hỏi | Bằng chứng nên có |
+| Question | Evidence Needed |
 |---|---|
-| Request thật tới Spring chưa? | Correlation ID và log gateway/container/app |
-| Đang dùng Servlet hay WebFlux? | Web application type và filter infrastructure |
-| Bean chains thực tế gồm những gì? | Danh sách chain, `@Order` và matcher trong runtime |
-| Chain đầu tiên khớp request nào? | TRACE/matcher observation hoặc test-only marker |
-| Path/method nào Spring thật sự nhận? | Request URI, context/servlet path hoặc exchange path, proxy rewrite |
-| Request có bị firewall từ chối trước matching? | Rejection exception/handler hoặc server logs |
-| Rule nào trong chain được dùng? | Authorization matcher, role/authority và order |
-| CSRF/CORS có từ chối trước authorization? | CSRF/CORS logs, preflight và token test |
-| Vì sao 401, 403, 302 hoặc thiếu headers? | Entry point, denied handler, filters và proxy response |
-| Sau sửa có hồi quy không? | Test nhiều method, API/UI/public/admin, origin và public path |
+| Did the request actually reach Spring? | Correlation ID and gateway/container/app logs |
+| Is the stack Servlet or WebFlux? | Web application type and filter infrastructure |
+| What chain beans actually exist? | Runtime list of chains, `@Order`, and matchers |
+| Which first chain matched the request? | TRACE/matcher observations or test-only marker |
+| What path/method did Spring actually receive? | Request URI, context/servlet path or exchange path, proxy rewrites |
+| Did the firewall reject before matching? | Rejection exception/handler or server logs |
+| Which rule inside the chain applied? | Authorization matchers, roles/authorities, and order |
+| Did CSRF/CORS reject before authorization? | CSRF/CORS logs, preflight, and token control test |
+| Why 401, 403, 302, or missing headers? | Entry point, denied handler, filters, and proxy response |
+| Are there regressions after the fix? | Tests across methods, API/UI/public/admin, origin and public path |
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-**Muốn chẩn đoán đúng một endpoint trong Spring Security, hãy tìm chain thực sự được chọn trước khi đọc rule authorization.** Trên Servlet, `FilterChainProxy` xét các `SecurityFilterChain` theo thứ tự; chain **đầu tiên** match sẽ xử lý request. Trên Reactive/WebFlux, `WebFilterChainProxy` chọn `SecurityWebFilterChain` theo nguyên tắc tương ứng. `securityMatcher` giới hạn **phạm vi toàn chain**, còn `requestMatchers`/`pathMatchers` trong authorization chỉ kiểm soát quyền **bên trong chain đã chọn**.
+**To diagnose an endpoint properly in Spring Security, find which chain was actually selected before reading authorization rules.** On Servlet, `FilterChainProxy` evaluates `SecurityFilterChain` beans in order; the **first** matching chain handles the request. On Reactive/WebFlux, `WebFilterChainProxy` selects a `SecurityWebFilterChain` by the same principle. `securityMatcher` limits **the scope of the entire chain**, whereas `requestMatchers`/`pathMatchers` inside authorization only control permissions **within the already selected chain**.
 
-Hãy ưu tiên chain đặc thù trước chain fallback, kiểm tra `@Order`, context path, proxy rewrite và method; phân biệt `permitAll()` với `web.ignoring()`. Dùng log có chọn lọc, marker chỉ trong test và các ca MockMvc/WebTestClient để có chứng cứ. Sau khi tìm chain, mới điều tra authentication, authorization, CSRF, CORS, header hoặc method security. Trong mô-đun `SPRING_SECURITY_HTTP_PROTECTION`, mục tiêu là sửa đúng lớp mà vẫn giữ các phòng vệ HTTP khác — security headers, CSP, HSTS, HTTP firewall và bảo vệ session — hoạt động đúng thiết kế.
+Order specialized chains before fallback chains, verify `@Order`, context path, proxy rewrites, and HTTP methods, and distinguish `permitAll()` from `web.ignoring()`. Use selective logging, test-only markers, and MockMvc/WebTestClient tests for hard evidence. Only after identifying the chain should you investigate authentication, authorization, CSRF, CORS, headers, or method security. Within `SPRING_SECURITY_HTTP_PROTECTION`, the goal is to fix the right layer while keeping every other HTTP defense — security headers, CSP, HSTS, HTTP firewall, and session protection — functioning as designed.

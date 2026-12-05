@@ -1,35 +1,35 @@
-# Phối hợp ứng dụng với replication và failover của thư mục
+# Coordinating Your Application with Directory Replication and Failover
 
-> **Chương:** Triển khai  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP từ Spring Data LDAP repository và Spring LDAP `LdapTemplate`, ánh xạ entry theo DN, `objectClass` và schema, triển khai CRUD và filter an toàn, bảo vệ kết nối và kiểm thử directory.
+> **Chapter:** Deployment  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services from Spring Data LDAP repositories and Spring LDAP `LdapTemplate`, mapping entries by DN, `objectClass`, and schema, implementing safe CRUD and filters, securing connections, and testing directories.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **replication**, **failover**, **load balancing** và **high availability (HA)** của một LDAP directory; không xem chúng là một chức năng duy nhất.
-2. Mô tả tác động của **độ trễ đồng bộ replica** đối với LDAP search, bind, group membership và tình huống **đọc ngay sau khi ghi**.
-3. Hiểu cơ chế danh sách nhiều LDAP URL trong `LdapContextSource` và Java JNDI: **thử URL khác khi tạo context**, không hứa tự động retry an toàn một operation đang thực hiện.
-4. Tổ chức ứng dụng Spring Boot dùng **read context** và **write context** theo topology thực tế; cấu hình `LdapTemplate`/repository không vô tình ghi vào replica chỉ đọc.
-5. Xử lý tình huống LDAP Add/Modify bị mất response bằng **outcome unknown**, idempotency và đối soát trạng thái trên nguồn có thẩm quyền.
-6. Thiết kế kết nối LDAPS, timeout, pooling, health checks, monitoring và quy trình diễn tập failover không làm rò dữ liệu hay mất consistency.
-7. Xác định giới hạn của **LDAP paging cookie** và các LDAP controls khi kết nối chuyển sang server khác.
+1. Distinguish **replication**, **failover**, **load balancing**, and **high availability (HA)** of an LDAP directory rather than treating them as one single feature.
+2. Describe the impact of **replica synchronization lag** on LDAP searches, binds, group memberships, and **read-after-write** scenarios.
+3. Understand how multiple LDAP URLs work in `LdapContextSource` and Java JNDI: **trying another URL when creating a context**, without promising safe automatic retries for an in-flight operation.
+4. Structure a Spring Boot application using a **read context** and **write context** aligned with the real topology, configuring `LdapTemplate`/repositories so they never accidentally write to a read-only replica.
+5. Handle dropped responses during LDAP Add/Modify using **outcome unknown**, idempotency, and state reconciliation against an authoritative source.
+6. Design LDAPS connections, timeouts, pooling, health checks, monitoring, and failover drills without leaking data or losing consistency.
+7. Identify the limits of **LDAP paging cookies** and LDAP controls when connections switch to another server.
 
-## 1. Replication và failover là hai vấn đề khác nhau
+## 1. Replication and Failover Are Two Different Problems
 
-Một ứng dụng Java tìm `uid=linh` qua `LdapTemplate` hoặc `LdapRepository` có thể kết nối đến nhiều máy chủ directory. Tuy nhiên, “có nhiều LDAP server” **chưa đủ** để kết luận có HA.
+A Java application looking up `uid=linh` via `LdapTemplate` or `LdapRepository` may connect to multiple directory servers. However, “having multiple LDAP servers” is **not enough** to conclude you have HA.
 
-| Khái niệm | Câu hỏi chính | Vai trò |
+| Concept | Core Question | Role |
 | --- | --- | --- |
-| **Replication** | Dữ liệu thay đổi ở node A được truyền sang node B thế nào? | Giữ nhiều bản sao directory, phục vụ đọc/phục hồi |
-| **Failover** | Khi endpoint/node hiện tại hỏng, client chuyển sang đâu? | Phục hồi khả năng phục vụ request |
-| **Load balancing** | Phân bổ request/kết nối khỏe mạnh giữa nhiều node thế nào? | Tối ưu tải, tránh nghẽn một node |
-| **Consistency** | Sau ghi trên A, B có nhìn thấy dữ liệu mới ngay không? | Xác định tính đúng đắn của đọc/ủy quyền |
-| **High availability (HA)** | Dịch vụ có đáp ứng SLO khi có lỗi node/mạng không? | Tổng hợp topology, routing, monitoring, quy trình phục hồi |
+| **Replication** | How are data changes on node A propagated to node B? | Maintains multiple directory copies for reads/recovery |
+| **Failover** | When the current endpoint/node fails, where does the client go? | Restores ability to serve requests |
+| **Load balancing** | How are requests/healthy connections distributed across nodes? | Optimizes load and avoids overloading a single node |
+| **Consistency** | After writing to A, does B see the new data immediately? | Determines correctness of reads and authorization |
+| **High availability (HA)** | Does the service meet SLOs during node/network failures? | Combines topology, routing, monitoring, and recovery procedures |
 
-Một hệ thống có replication nhưng **không có failover tự động**, hoặc có failover network nhưng **dữ liệu trên node dự phòng chưa bắt kịp**. Load balancer chuyển request không đồng nghĩa với đồng bộ dữ liệu; pool kết nối không thay thế replication.
+A system can have replication with **no automatic failover**, or network failover while **standby node data is lagging behind**. A load balancer shifting requests does not mean data is synchronized; a connection pool does not replace replication.
 
-### Hai topology thường gặp
+### Two Common Topologies
 
 ```mermaid
 flowchart LR
@@ -40,7 +40,7 @@ flowchart LR
   A -->|"Optional reads"| R2
 ```
 
-**Một writer, nhiều reader:** ứng dụng gửi Add/Modify/Delete đến endpoint cho phép ghi và tìm kiếm thường đến replica. Ưu điểm là giảm tải đọc; hạn chế là kết quả đọc có thể chậm hơn write hiện hành.
+**Single writer, multiple readers:** the application sends Add/Modify/Delete requests to the writable endpoint and general searches to replicas. The benefit is offloaded read traffic; the trade-off is that read results may lag behind recent writes.
 
 ```mermaid
 flowchart LR
@@ -48,20 +48,20 @@ flowchart LR
   VIP --> P1["Provider A"]
   VIP --> P2["Provider B (standby)"]
   P1 <-->|"Replication"| P2
-  N["HA controller / vận hành"] --> VIP
+  N["HA controller / operations"] --> VIP
 ```
 
-**Leader/standby với failover:** một cơ chế ngoài ứng dụng chọn node được phép ghi. Dù hai server có dữ liệu replicated, **không nên cho cả hai nhận ghi đồng thời** nếu topology chưa được thiết kế để giải quyết xung đột, chia cắt mạng và fencing.
+**Leader/standby with failover:** an external mechanism outside the application selects which node may accept writes. Even if both servers hold replicated data, **never let both accept writes concurrently** unless the topology is explicitly designed for conflict resolution, network partitions, and fencing.
 
-Ví dụ **OpenLDAP mirror mode** được hướng dẫn như giải pháp HA cho writes nhưng **không phải multi-provider ghi tự do**: cần một server/proxy/load balancer bên ngoài quyết định nơi nhận ghi tại một thời điểm. Các sản phẩm khác có thể hỗ trợ topology khác; cần đọc tài liệu của chính directory đang triển khai.
+For example, **OpenLDAP mirror mode** is documented as a write-HA approach, yet **is not unrestricted multi-provider writing**: an external server/proxy/load balancer must decide which node receives writes at any given moment. Other products support different topologies; consult the documentation for the exact directory you deploy.
 
-Nguồn: [OpenLDAP 2.6 Administrator's Guide — Replication](https://openldap.com/doc/admin26/replication.html).
+Source: [OpenLDAP 2.6 Administrator's Guide — Replication](https://openldap.com/doc/admin26/replication.html).
 
-## 2. Directory replication đồng bộ cái gì?
+## 2. What Does Directory Replication Synchronize?
 
-Một LDAP directory lưu **entry**, **DN**, **attributes**, **objectClass** và dữ liệu phụ trợ theo cơ chế riêng của server. Replication chuyển các thay đổi để một bản sao có thể trả kết quả tìm kiếm gần giống node nguồn.
+An LDAP directory stores **entries**, **DNs**, **attributes**, **objectClass**, and auxiliary metadata according to the server's implementation. Replication ships changes so a replica can return search results closely matching the source node.
 
-Ví dụ ở node writer:
+Example on the writer node:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -76,60 +76,60 @@ mail: linh@example.org
 description: Support
 ```
 
-Ứng dụng gọi LDAP Modify để thay `description: Backend`. Một thời gian ngắn sau đó, node reader có thể vẫn trả `Support`.
+The application sends an LDAP Modify to set `description: Backend`. Shortly afterward, a reader node may still return `Support`.
 
 ```text
-Thời điểm T0:  Writer  description=Support
-               Replica description=Support
+Time T0:  Writer  description=Support
+          Replica description=Support
 
-Thời điểm T1:  Writer  description=Backend  ← Modify thành công
-               Replica description=Support  ← chưa bắt kịp
+Time T1:  Writer  description=Backend  ← Modify succeeded
+          Replica description=Support  ← not yet caught up
 
-Thời điểm T2:  Writer  description=Backend
-               Replica description=Backend  ← đồng bộ hoàn tất
+Time T2:  Writer  description=Backend
+          Replica description=Backend  ← replication complete
 ```
 
-**Read-after-write trên replica không tự được bảo đảm.** Nếu một HTTP request cập nhật thông tin thành công và request tiếp theo đọc ngay từ một replica chậm, giao diện có thể hiển thị lại giá trị cũ dù yêu cầu ghi đã thành công.
+**Read-after-write on a replica is not automatically guaranteed.** If one HTTP request updates data successfully and the next request immediately reads from a lagging replica, the UI may show the stale value even though the write succeeded.
 
-### Một số thuật ngữ replication trong OpenLDAP
+### Selected Replication Terms in OpenLDAP
 
-OpenLDAP `syncrepl` triển khai cơ chế đồng bộ directory (LDAP Sync) với các chế độ:
+OpenLDAP `syncrepl` implements directory synchronization (LDAP Sync) with modes including:
 
-- **`refreshOnly`:** consumer định kỳ yêu cầu đồng bộ; thời điểm dữ liệu đến phụ thuộc lịch đồng bộ và tải.
-- **`refreshAndPersist`:** consumer đồng bộ ban đầu rồi duy trì stream cập nhật khi còn kết nối; vẫn cần xử lý lỗi, catch-up và điều kiện mạng.
-- **Replication cookie** trong `syncrepl`/RFC 4533 mô tả tiến độ đồng bộ của consumer, **không phải** cookie của LDAP Simple Paged Results (RFC 2696).
-- **Partial/fractional replication:** consumer có thể chỉ nhận một phần entry/attributes. Khi đó thiếu `mail` ở reader không nhất thiết là dữ liệu nguồn không có `mail`.
+- **`refreshOnly`:** the consumer periodically polls for updates; data arrival timing depends on the sync schedule and load.
+- **`refreshAndPersist`:** the consumer performs an initial sync and then maintains a live update stream while connected; still requires handling errors, catch-up, and network conditions.
+- **Replication cookie** in `syncrepl`/RFC 4533 tracks consumer sync progress; it is **not** the LDAP Simple Paged Results cookie (RFC 2696).
+- **Partial/fractional replication:** a consumer may receive only a subset of entries/attributes. Thus, missing `mail` on a reader does not necessarily mean the source lacks `mail`.
 
-Với Active Directory, 389 Directory Server hoặc directory dịch vụ khác, cách chọn node, replication metadata, quyền và cơ chế conflict resolution **không hoàn toàn giống OpenLDAP**. Ứng dụng phải biết tính chất của **sản phẩm và topology thực tế** thay vì áp một giả định “mọi LDAP server đều eventual consistent theo cùng một cách”.
+With Active Directory, 389 Directory Server, or other directory products, node selection, replication metadata, permissions, and conflict resolution **are not identical to OpenLDAP**. Your application must know the behavior of the **actual product and topology** instead of assuming “every LDAP server is eventually consistent in the exact same way.”
 
-Nguồn: [OpenLDAP 2.5/2.6 — syncrepl và replication](https://www.openldap.org/doc/admin25/replication.html), [RFC 4533 — LDAP Content Synchronization Operation](https://www.rfc-editor.org/rfc/rfc4533.html).
+Source: [OpenLDAP 2.5/2.6 — syncrepl and replication](https://www.openldap.org/doc/admin25/replication.html), [RFC 4533 — LDAP Content Synchronization Operation](https://www.rfc-editor.org/rfc/rfc4533.html).
 
-## 3. Các loại đọc và yêu cầu consistency khác nhau
+## 3. Different Read Types Have Different Consistency Requirements
 
-Không phải truy vấn LDAP nào cũng đòi cùng mức mới nhất.
+Not every LDAP query needs the exact same freshness.
 
-| Tình huống | Đọc replica có thể phù hợp? | Hậu quả nếu dữ liệu stale |
+| Scenario | Is Reading a Replica Suitable? | Consequence of Stale Data |
 | --- | --- | --- |
-| Danh bạ tên/email phục vụ autocomplete | **Có thể** | Tên/email hiển thị cũ trong thời gian ngắn |
-| Báo cáo số nhân viên, thống kê nhóm | **Tùy mục tiêu** | Số liệu trễ hoặc không nhất quán qua nhiều node |
-| Hiển thị thông tin vừa được người dùng sửa | **Thường nên đọc nguồn vừa ghi** | Giao diện nói “đã lưu” nhưng vẫn trả giá trị cũ |
-| Kiểm tra nhóm để cấp quyền truy cập | **Cần thận trọng cao** | Quyền đã thu hồi có thể còn hiệu lực trên replica chậm |
-| Kiểm tra tài khoản bị khóa/vô hiệu hóa | **Cần chính sách bảo mật rõ** | Tài khoản bị khóa có thể vẫn được nhận biết là hoạt động |
-| Đăng nhập/bind với mật khẩu vừa đổi | **Phụ thuộc kiến trúc identity** | Replica chưa nhận thay đổi password/policy |
-| Xác minh Add/Modify vừa mất response | **Ưu tiên nguồn có thẩm quyền** | Replica chậm khiến client tưởng write chưa xảy ra |
+| Name/email directory for autocomplete | **Possibly** | Old name/email appears briefly |
+| Headcount reports, group statistics | **Depends on goal** | Delayed counts or cross-node inconsistency |
+| Displaying data just edited by the user | **Usually should read from the written source** | UI says “saved” yet renders the old value |
+| Checking groups to grant access | **Requires high caution** | Revoked permissions may still apply on a lagging replica |
+| Checking locked/disabled account status | **Requires clear security policy** | A locked account may still appear active |
+| Login/bind with a newly changed password | **Depends on identity architecture** | Replica has not yet received the password/policy change |
+| Verifying an Add/Modify whose response was lost | **Prefer authoritative source** | A lagging replica tricks the client into thinking the write never happened |
 
-Giải pháp thường gặp:
+Common approaches:
 
-1. **Read-your-writes ở application layer:** sau thao tác ghi, thực hiện verify/đọc xác nhận qua **write endpoint có thẩm quyền** thay vì một replica bất kỳ.
-2. **Sticky routing ngắn hạn:** một luồng nghiệp vụ được điều hướng về cùng node authoritative theo thiết kế của directory/load balancer.
-3. **Chấp nhận eventual consistency có công bố:** với danh bạ phổ thông, UI có thể chấp nhận thông tin mới lan truyền chậm; cần thời gian chờ và cách diễn giải phù hợp.
-4. **Cơ chế version/sync chuyên biệt:** khi cần so sánh tiến độ, sử dụng replication metadata/CSN/token được sản phẩm hỗ trợ; không tự so sánh timestamp của hai máy có đồng hồ khác nhau rồi kết luận chắc chắn.
+1. **Application-layer read-your-writes:** after a write, verify/confirm by reading through the **authoritative write endpoint** rather than an arbitrary replica.
+2. **Short-lived sticky routing:** a business flow is routed to the same authoritative node per directory/load-balancer design.
+3. **Explicitly documented eventual consistency:** for general directories, the UI can tolerate short propagation delays with appropriate expectations and messaging.
+4. **Product-specific version/sync tokens:** when comparing progress, use replication metadata/CSNs/tokens supported by the product; never compare timestamps across machines with unaligned clocks and draw firm conclusions.
 
-**Lưu ý:** một URL load-balancer tên `ldap-write.example.org` vẫn có thể đổi backend khi failover. Việc gọi “cùng hostname” **không tuyệt đối bảo đảm cùng physical node** trước và sau chuyển leader. Trong thời điểm cutover, nên đối soát theo trạng thái nghiệp vụ, nhận diện node có thẩm quyền hoặc dùng cơ chế bảo đảm cụ thể của directory.
+**Note:** a load-balanced URL like `ldap-write.example.org` can still change backends during failover. Calling “the same hostname” **does not strictly guarantee the same physical node** before and after a leader switch. Around cutover windows, reconcile using business state, authoritative node identity, or directory-specific guarantees.
 
-## 4. Nhiều LDAP URL trong Spring/JNDI thực sự làm gì?
+## 4. What Multiple LDAP URLs in Spring/JNDI Actually Do
 
-Spring LDAP `LdapContextSource` kế thừa `AbstractContextSource`, có:
+Spring LDAP's `LdapContextSource` extends `AbstractContextSource`, which provides:
 
 ```java
 LdapContextSource source = new LdapContextSource();
@@ -140,21 +140,21 @@ source.setUrls(new String[] {
 source.setBase("dc=example,dc=org");
 ```
 
-`setUrls(String[])` cho phép cấu hình **nhiều LDAP servers**. Nhà cung cấp LDAP của Java JNDI thử các URL **theo thứ tự trong lúc tạo initial context**; nếu kết nối tới server trước không thiết lập được, nó thử URL kế. Đây là **connection creation failover**, không phải thuật toán chia đều tải giữa các node.
+`setUrls(String[])` configures **multiple LDAP servers**. The Java JNDI LDAP provider tries URLs **in order when creating an initial context**; if connecting to the first server fails, it tries the next URL. This is **connection-creation failover**, not an algorithm that load-balances requests across nodes.
 
-**Không được suy ra rằng:**
+**Never infer that:**
 
-- Một `SearchRequest` đang xử lý trên node A sẽ được di chuyển nguyên vẹn sang node B khi A mất kết nối.
-- Một `ModifyRequest` lỗi do mất response chắc chắn chưa được ghi; server A có thể đã ghi xong.
-- URL thứ hai là replica writable, có đủ schema/ACL/credentials, hoặc đã nhận toàn bộ dữ liệu mới.
-- LDAP connection pool sẽ ngay lập tức vứt toàn bộ connection cũ và tạo connection mới ở node khỏe mạnh.
-- DNS/VIP failover đảm bảo mọi request mới dùng node cùng trạng thái mà không cần kiểm tra.
+- An in-flight `SearchRequest` on node A will seamlessly migrate mid-call to node B if A disconnects.
+- A `ModifyRequest` that failed due to a dropped response definitely did not write; server A may have already applied it.
+- The second URL is a writable replica with matching schema, ACLs, credentials, or up-to-date data.
+- An LDAP connection pool will instantaneously discard every old connection and open fresh ones to a healthy node.
+- DNS/VIP failover ensures every new request hits a node in the same state without checks.
 
-Nguồn: [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html), [`AbstractContextSource.setUrls` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html), [Oracle JNDI — Connection Creation](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/create.html).
+Sources: [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html), [`AbstractContextSource.setUrls` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html), [Oracle JNDI — Connection Creation](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/create.html).
 
-### Ví dụ Spring Boot dùng nhiều URL cho cùng một vai trò
+### Spring Boot Example Using Multiple URLs for the Same Role
 
-Nếu hai node **tương đương về mục đích sử dụng** (ví dụ cùng nhóm read replicas):
+When two nodes are **equivalent in purpose** (for example, the same tier of read replicas):
 
 ```yaml
 spring:
@@ -167,22 +167,22 @@ spring:
     password: "${LDAP_READ_BIND_PASSWORD}"
 ```
 
-Spring Boot cấu hình `LdapContextSource` theo `spring.ldap.*` khi dependency/auto-configuration phù hợp. Danh sách URL trên **không** tạo hai bean template có tên khác nhau; vẫn là một source với danh sách URL dự phòng. Thứ tự URL và cơ chế thử lại được JNDI quyết định khi mở context.
+Spring Boot configures `LdapContextSource` from `spring.ldap.*` when matching dependencies/auto-configuration are present. The URL list above **does not** create two separate template beans; it remains one source with fallback URLs. URL ordering and retry when opening a context are governed by JNDI.
 
-**Không đặt reader chỉ đọc làm URL dự phòng cho writer** nếu service vẫn gọi `bind`/`modifyAttributes`. Việc TCP/LDAPS kết nối thành công với reader không có nghĩa request Add/Modify được phép; ứng dụng có thể nhận `unwillingToPerform`, `insufficientAccessRights` hoặc referral tùy server.
+**Never put a read-only reader as a fallback URL for a writer** if the service calls `bind`/`modifyAttributes`. A successful TCP/LDAPS handshake to a reader does not mean Add/Modify requests are permitted; the application may receive `unwillingToPerform`, `insufficientAccessRights`, or a referral depending on the server.
 
-### Timeout khi có nhiều URL
+### Timeouts When Using Multiple URLs
 
-Java JNDI có các thuộc tính môi trường:
+Java JNDI defines environment properties:
 
-| Thuộc tính | Ý nghĩa | Minh họa |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| `com.sun.jndi.ldap.connect.timeout` | Giới hạn thiết lập một kết nối LDAP | `"2000"` (ms) |
-| `com.sun.jndi.ldap.read.timeout` | Giới hạn chờ response LDAP | `"5000"` (ms) |
+| `com.sun.jndi.ldap.connect.timeout` | Limit for establishing one LDAP connection | `"2000"` (ms) |
+| `com.sun.jndi.ldap.read.timeout` | Limit for waiting on an LDAP response | `"5000"` (ms) |
 
-Nếu `connect.timeout=2000ms` và có 3 URL không thể kết nối, thời gian có thể lên đến khoảng **3 × 2 giây** cho bước thử từng URL, chưa tính bind, TLS, retry ở tầng ứng dụng và các yếu tố khác. Đây chỉ là ví dụ về **ngân sách timeout**, không cam kết thời gian thực tế tuyệt đối.
+If `connect.timeout=2000ms` and 3 URLs are unreachable, trying each URL can take roughly **3 × 2 seconds**, before accounting for bind, TLS, application-layer retries, and other steps. This is only an example of a **timeout budget**, not an absolute wall-clock guarantee.
 
-Trong Spring Boot, các giá trị có thể được đưa vào môi trường JNDI thông qua cấu hình tùy phiên bản; hoặc đặt khi tự cấu hình `LdapContextSource`:
+In Spring Boot, these values can be passed into the JNDI environment via configuration depending on your version, or set directly when building `LdapContextSource`:
 
 ```java
 import java.util.Map;
@@ -197,19 +197,19 @@ source.setBaseEnvironmentProperties(Map.of(
 ));
 ```
 
-Đây là đoạn minh họa cấu hình **trước khi source được khởi tạo**; ứng dụng vẫn cần cung cấp bind credentials, truststore, lifecycle bean và xử lý secret. Chọn connect/read timeout hữu hạn, và đặt **deadline toàn bộ HTTP/job** để tránh chuỗi nhiều retry làm request treo lâu.
+This snippet illustrates configuration **before the source is initialized**; the application still needs bind credentials, truststore setup, bean lifecycle management, and secret handling. Choose finite connect/read timeouts, and set an **overall HTTP/job deadline** so chained retries do not hang requests indefinitely.
 
-Tài liệu: [Oracle — Creating LDAP Connections](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/create.html), [Oracle — LDAP Read Timeout](https://docs.oracle.com/javase/tutorial/jndi/newstuff/readtimeout.html).
+Docs: [Oracle — Creating LDAP Connections](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/create.html), [Oracle — LDAP Read Timeout](https://docs.oracle.com/javase/tutorial/jndi/newstuff/readtimeout.html).
 
-## 5. Tách read/write endpoint ở Spring Boot khi topology yêu cầu
+## 5. Separating Read/Write Endpoints in Spring Boot When Topology Requires It
 
-Với triển khai **một writer và nhiều reader**, một `ContextSource` mặc định không đủ để thể hiện chính sách: các thao tác ghi cần tới leader/writable endpoint, các search không nhạy cảm có thể đọc replica.
+In a **single-writer, multiple-reader** deployment, one default `ContextSource` cannot express the routing policy: writes must go to the leader/writable endpoint, while non-sensitive searches can read replicas.
 
-Có thể tạo **hai cặp `ContextSource` + `LdapTemplate`** để tầng service quyết định.
+You can define **two `ContextSource` + `LdapTemplate` pairs** so the service layer chooses explicitly.
 
-### 5.1. Cấu hình ngoài mã nguồn
+### 5.1. Externalized Configuration
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 app:
@@ -226,19 +226,19 @@ app:
     write-bind-password: "${LDAP_WRITE_BIND_PASSWORD}"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `read-urls`: các node có quyền truy cập danh bạ **chỉ đọc**.
-- `write-urls`: endpoint được hệ thống directory/HA đảm bảo **trỏ tới node cho phép ghi**. Danh sách này có thể chỉ chứa một hostname VIP, hoặc nhiều URL **đều hợp lệ cho vai trò writer** theo chính sách.
-- `read-bind-dn` và `write-bind-dn`: **hai tài khoản quyền tối thiểu riêng**, tránh cho mọi request search dùng quyền quản trị.
-- Cấu hình secret bằng environment/secret manager. Không ghi mật khẩu thật trong YAML.
-- Không khai báo `spring.ldap.base` trùng nếu bạn đã tự cấu hình source dựa trên `app.directory.base`; cần thống nhất một cơ chế để không ghép base DN hai lần.
+- `read-urls`: nodes serving **read-only** directory access.
+- `write-urls`: endpoints guaranteed by the directory/HA layer to **route to the writable node**. This list may contain a single VIP hostname, or multiple URLs **all valid for the writer role** under your policy.
+- `read-bind-dn` and `write-bind-dn`: **two separate least-privilege accounts**, avoiding giving search requests administrative privileges.
+- Inject secrets via environment/secret manager. Never commit real passwords in YAML.
+- Do not declare duplicate `spring.ldap.base` if you manually configure sources using `app.directory.base`; unify on one mechanism so the base DN is never appended twice.
 
-Các hostname là ví dụ, không phải địa chỉ directory thực. Với các môi trường Kubernetes/VM, kiểm tra DNS, LB, firewall và chứng chỉ cho từng endpoint.
+These hostnames are examples, not real directory addresses. Across Kubernetes/VM environments, verify DNS, load balancers, firewalls, and certificates for every endpoint.
 
-### 5.2. Bind properties với Spring Boot
+### 5.2. Binding Properties in Spring Boot
 
-Spring Boot 3.x hoặc phiên bản tương thích có thể bind `@ConfigurationProperties` vào Java record:
+Spring Boot 3.x or compatible versions can bind `@ConfigurationProperties` onto a Java record:
 
 ```java
 package com.example.directory.config;
@@ -258,9 +258,9 @@ public record DirectoryTopologyProperties(
 ) {}
 ```
 
-Các cấu hình trên cần được kiểm tra **không rỗng** khi ứng dụng khởi động; có thể bổ sung Bean Validation cho `List` URLs, `base`, DN và thông tin bind. Dữ liệu nhận từ config là **danh sách URL** chứ không phải giá trị input HTTP của người dùng.
+Validate these settings as **non-empty** at startup; you can add Bean Validation for the URL `List`, `base`, DNs, and bind credentials. Values read from config are a **configured URL list**, not HTTP user input.
 
-### 5.3. Tạo hai `LdapTemplate` rõ ràng
+### 5.3. Defining Two Explicit `LdapTemplate` Beans
 
 ```java
 package com.example.directory.config;
@@ -318,17 +318,17 @@ public class DirectoryTopologyConfiguration {
         source.setBase(base);
         source.setUserDn(bindDn);
         source.setPassword(password);
-        source.setPooled(false); // Không chồng JNDI native pooling.
+        source.setPooled(false); // Do not stack JNDI native pooling.
         source.setBaseEnvironmentProperties(Map.of(
             "com.sun.jndi.ldap.connect.timeout", "2000",
             "com.sun.jndi.ldap.read.timeout", "5000"
         ));
-        return source; // Spring quản lý afterPropertiesSet của @Bean.
+        return source; // Spring invokes afterPropertiesSet for @Bean.
     }
 }
 ```
 
-**Cảnh báo wiring:** cấu hình này tự tạo hai `LdapContextSource` và hai `LdapTemplate` nên có thể khiến Spring Boot LDAP auto-configuration **back off** theo điều kiện bean. Không còn giả định `@Autowired LdapTemplate` không qualifier là duy nhất. Trong service, chọn rõ:
+**Wiring warning:** defining two `LdapContextSource` and two `LdapTemplate` beans may cause Spring Boot's LDAP auto-configuration to **back off** due to bean conditions. You can no longer assume an unqualified `@Autowired LdapTemplate` is unique. Inject explicitly in services:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -347,12 +347,12 @@ public class DirectoryPeopleService {
         this.writer = writer;
     }
 
-    // search danh bạ từ reader;
-    // create/modify/verify quan trọng từ writer.
+    // Search directory via reader;
+    // Create/modify/critical verification via writer.
 }
 ```
 
-Khi dùng Spring Data LDAP repository, `@EnableLdapRepositories` có thuộc tính `ldapTemplateRef` để chọn **một template cụ thể**. Ví dụ, nếu repository vừa có method đọc vừa có method ghi và cần bảo đảm mọi request đi qua writable endpoint:
+With Spring Data LDAP repositories, `@EnableLdapRepositories` provides `ldapTemplateRef` to select **a specific template**. For example, if a repository has both read and write methods and must route every call to the writable endpoint:
 
 ```java
 import org.springframework.data.ldap.repository.config.EnableLdapRepositories;
@@ -364,15 +364,15 @@ import org.springframework.data.ldap.repository.config.EnableLdapRepositories;
 class DirectoryRepositoryConfiguration {}
 ```
 
-**Đừng nghĩ rằng repository sẽ tự chia `findByUid` cho reader và `save` cho writer.** Một repository được liên kết với **một template**. Muốn phân tuyến read/write, thiết kế service với template tách biệt hoặc các repository/adapter được cấu hình riêng; tránh kích hoạt quét repository hai lần gây duplicate bean.
+**Do not assume a repository automatically splits `findByUid` to reader and `save` to writer.** One repository binds to **one template**. To separate read/write routing, build services using distinct templates or separately configured repositories/adapters, taking care not to scan the same repository twice and trigger duplicate beans.
 
-Việc dùng `@EnableLdapRepositories` thủ công trong ứng dụng Spring Boot phải được đối chiếu với cơ chế auto-scan của phiên bản đang chạy. Nếu ứng dụng chỉ có một directory endpoint và không cần phân tuyến, giữ Spring Boot auto-configuration đơn giản sẽ dễ bảo trì hơn.
+Compare manual `@EnableLdapRepositories` usage in Spring Boot with your version's auto-scanning behavior. If your app only uses one directory endpoint and needs no routing split, keeping Spring Boot auto-configuration simple is easier to maintain.
 
-Nguồn: [Spring Boot — LDAP Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap), [Spring Data LDAP — `@EnableLdapRepositories.ldapTemplateRef` API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/config/EnableLdapRepositories.html).
+Sources: [Spring Boot — LDAP Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap), [Spring Data LDAP — `@EnableLdapRepositories.ldapTemplateRef` API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/config/EnableLdapRepositories.html).
 
-## 6. Ví dụ nghiệp vụ: ghi rồi đọc bằng endpoint có thẩm quyền
+## 6. Business Example: Write Then Read on the Authoritative Endpoint
 
-Nếu ứng dụng vừa sửa `description` cho nhân viên, **đừng mặc định dùng reader replica để xác nhận ngay**.
+If the app just updated an employee's `description`, **do not blindly use a reader replica for immediate confirmation**.
 
 ```java
 package com.example.directory.service;
@@ -420,13 +420,13 @@ public class DescriptionService {
 }
 ```
 
-Lựa chọn trên giảm nguy cơ **đọc từ replica trễ**. Tuy nhiên, `setAndReadDescription` vẫn gồm **hai LDAP requests**. Nếu giữa hai lần gọi hệ thống write VIP chuyển leader, backend mới có thể chưa đồng bộ hoặc operation thứ hai lỗi. Không diễn giải phương thức này như một transaction ACID; với yêu cầu nhất quán nghiêm ngặt, cần contract rõ từ directory và HA layer.
+This reduces the risk of **reading from a lagging replica**. Still, `setAndReadDescription` issues **two LDAP requests**. If the write VIP switches leaders between those two calls, the new backend might lag or the second operation might fail. Do not interpret this method as an ACID transaction; strict consistency needs explicit guarantees from the directory and HA layer.
 
-**Chú ý input:** đoạn code minh họa giả định service đã kiểm tra `uid` và `description` theo quy tắc nghiệp vụ. `LdapNameBuilder` dùng để tạo DN an toàn khi `uid` chứa ký tự đặc biệt; filter search phải dùng escaping khác (`LdapQueryBuilder`). Không lấy trực tiếp tên attribute, DN base hoặc endpoint từ request người dùng.
+**Input note:** this snippet assumes the service already validated `uid` and `description` against business rules. `LdapNameBuilder` safely builds DNs when `uid` contains special characters; search filters require separate escaping (`LdapQueryBuilder`). Never take attribute names, base DNs, or endpoints directly from user requests.
 
-## 7. Các thời điểm failover có ý nghĩa khác nhau
+## 7. Failover Timing Matters
 
-Giả sử ứng dụng muốn thực hiện `Add uid=mai`. Failover có thể xảy ra **trước**, **trong** hoặc **sau** request:
+Suppose the application wants to run `Add uid=mai`. Failover can happen **before**, **during**, or **after** the request:
 
 ```mermaid
 sequenceDiagram
@@ -434,46 +434,46 @@ sequenceDiagram
     participant W as Writer A
     participant B as Writer B (standby)
     A->>W: LDAP Add uid=mai
-    W->>W: Có thể đã lưu entry
-    W--xA: Mất kết nối trước response
-    Note over A: Kết quả Add là UNKNOWN
-    A->>B: Kiểm tra trạng thái sau failover có kiểm soát
-    B-->>A: Có thể chưa nhận replica update
-    Note over A,B: Không kết luận chưa ghi chỉ từ kết quả đọc replica chậm
+    W->>W: Entry may already be saved
+    W--xA: Connection lost before response
+    Note over A: Add outcome is UNKNOWN
+    A->>B: Check state after controlled failover
+    B-->>A: May not have received replica update yet
+    Note over A,B: Never conclude write did not happen from a lagging replica read
 ```
 
-| Thời điểm lỗi | Trạng thái có thể biết | Hành vi đề nghị |
+| Failure Timing | Known State | Recommended Behavior |
 | --- | --- | --- |
-| Không mở được kết nối đến A | `Add` chưa gửi qua context đó | Có thể thử mở kết nối đến URL B **nếu B hợp lệ để ghi** |
-| Mở được context nhưng bind thất bại | Không đủ quyền/xác thực; không tự coi là lỗi failover | Xem credentials, certificate, policy, node role |
-| Mất kết nối **trong khi** Add/Modify | **UNKNOWN**: request có thể đã áp dụng | Đọc lại authoritative state, xử lý idempotency |
-| Nhận LDAPResult `success (0)` | Node nhận request báo đã hoàn tất operation | Không đồng nghĩa replica khác đã nhận thay đổi |
-| Nhận LDAPResult code lỗi | Operation thất bại theo code trả về | Xử lý code cụ thể; không retry mọi lỗi |
-| Chuyển writer lúc replication còn lag | Node mới có thể thiếu update cuối | Theo chính sách leader promotion, fencing và reconciliation |
+| Cannot open connection to A | `Add` was never sent on that context | May try opening a connection to URL B **if B is valid for writes** |
+| Context opens but bind fails | Insufficient permissions/auth; not automatically a failover case | Inspect credentials, certificate, policy, and node role |
+| Connection drops **during** Add/Modify | **UNKNOWN**: request may have been applied | Read authoritative state; handle idempotency |
+| Received LDAPResult `success (0)` | Responding node confirmed completion | Does not mean other replicas received the change |
+| Received LDAPResult error code | Operation failed per returned code | Handle specific code; never retry all errors blindly |
+| Writer switched while replication lags | New node may miss latest updates | Follow leader promotion, fencing, and reconciliation policy |
 
-**Phân biệt success với durability của HA cluster:** LDAPResult success xác nhận operation theo server trả lời. Mức dữ liệu được replicate/durable qua sự cố mất hẳn node phụ thuộc cơ chế directory và chính sách HA; **không suy rằng success từ một server đã được commit tới mọi replica**.
+**Distinguish success from HA cluster durability:** LDAPResult success confirms the operation on the responding server. Durability across total node loss depends on directory replication and HA policy; **never infer that success from one server means commit across every replica**.
 
-### Không retry ghi một cách mù quáng
+### Never Retry Writes Blindly
 
-Ví dụ lỗi sau Add:
+Example failure after `Add`:
 
 ```text
-1. Writer A nhận Add uid=mai và ghi thành công.
-2. TCP đứt trước khi A gửi Modify/Add response cho Java.
-3. Java không biết kết quả.
-4. Nếu retry Add trên B:
-   - Có thể nhận entryAlreadyExists (68) nếu B đã thấy entry.
-   - Có thể tạo tình huống xung đột nếu B chưa thấy dữ liệu và topology cho phép ghi.
-   - Không thể phân biệt chỉ bằng transport exception.
+1. Writer A receives Add uid=mai and commits it.
+2. TCP breaks before A sends the Modify/Add response to Java.
+3. Java does not know the outcome.
+4. If retrying Add on B:
+   - May get entryAlreadyExists (68) if B already sees the entry.
+   - May create a conflict if B has not seen it yet and topology permits writes.
+   - Cannot distinguish from transport exception alone.
 ```
 
-Tương tự, thêm `member=<DN>` vào group hai lần có thể tạo LDAP error 20 (`attributeOrValueExists`). `Modify REPLACE` với cùng giá trị có vẻ idempotent về trạng thái cuối nhưng không chắc mọi audit/change log chỉ ghi một lần.
+Similarly, adding `member=<DN>` to a group twice can trigger LDAP error 20 (`attributeOrValueExists`). `Modify REPLACE` with the same value appears idempotent for final state, yet audit/change logs might not suppress duplicate entries.
 
-Đối với write quan trọng, ưu tiên trạng thái **`CONFIRMED / REJECTED / UNKNOWN`** thay vì nhị phân “thành công/thất bại” dựa trên exception. Với `UNKNOWN`, **không tự động bắn lại request theo một URL khác** khi chưa xác minh dữ liệu và role của writer hiện hành.
+For critical writes, prefer states **`CONFIRMED / REJECTED / UNKNOWN`** over binary “success/failure” derived from exceptions. On `UNKNOWN`, **never automatically replay the request to another URL** before checking data and verifying the active writer role.
 
-## 8. Java: biểu diễn kết quả UNKNOWN để đối soát sau lỗi mạng
+## 8. Java: Representing UNKNOWN Outcomes for Reconciliation After Network Errors
 
-Code sau minh họa việc phân loại outcome của một thao tác `ModifyRequest`. **Nó không cố cung cấp distributed transaction**.
+The code below illustrates classifying the outcome of a `ModifyRequest`. **It does not attempt to provide distributed transactions.**
 
 ```java
 package com.example.directory.service;
@@ -505,7 +505,7 @@ public class SafeDescriptionWriter {
         if (uid == null || uid.isBlank()
                 || target == null || target.isBlank()) {
             throw new IllegalArgumentException(
-                "uid và description phải có giá trị");
+                "uid and description must have values");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -519,69 +519,69 @@ public class SafeDescriptionWriter {
                     new BasicAttribute("description", target))
             });
 
-            return Status.CONFIRMED; // Server đã trả LDAP success.
+            return Status.CONFIRMED; // Server returned LDAP success.
         } catch (CommunicationException ex) {
-            // Mất response: không suy ra update đã rollback.
-            // Hệ thống thực nên ghi nhận workflow để đối soát lại.
+            // Lost response: do not assume the update rolled back.
+            // Production systems should record the workflow for reconciliation.
             return Status.UNKNOWN;
         }
     }
 }
 ```
 
-`CommunicationException` là một lỗi truyền thông điển hình. Trong sản phẩm thực, cũng cần xem timeout và các exception được bọc ngoài từ pool/network; **không** bắt tất cả `RuntimeException` rồi coi là lỗi mạng có thể retry. `SchemaViolationException`, `NoPermissionException`, `NameAlreadyBoundException`… có nguyên nhân và cách xử lý riêng.
+`CommunicationException` is a typical transport error. In production, also account for timeouts and wrapper exceptions from pools/networking; **do not** catch every `RuntimeException` and treat it as a retryable network failure. `SchemaViolationException`, `NoPermissionException`, `NameAlreadyBoundException`, etc., have distinct causes and remedies.
 
-Tại tầng nghiệp vụ, khi trả `UNKNOWN`:
+At the business layer, when `UNKNOWN` is returned:
 
-1. Lưu mã workflow, DN đích, giá trị mong muốn và trạng thái cần đối soát ở hệ thống bền vững theo chính sách riêng tư; không lưu password/secret.
-2. Xác định endpoint writer **đang được fencing và phép ghi hợp lệ**, không chọn reader bất kỳ làm nguồn kiểm tra.
-3. Đọc entry theo DN/ID ổn định và so với mục tiêu. Nếu node vừa promote còn lag, chờ/kiểm tra trạng thái replication trước khi quyết định.
-4. Nếu mục tiêu đã đạt, đánh dấu hoàn tất; nếu xung đột với người khác, không tự ghi đè.
-5. Nếu cần thử lại, dùng operation có điều kiện phù hợp (ví dụ LDAP Assertion Control nếu được hỗ trợ), giới hạn retry/backoff và ghi audit.
-6. Nếu không xác định được outcome, chuyển trạng thái **cần xử lý thủ công** thay vì tạo thêm account/member trùng.
+1. Persist the workflow ID, target DN, desired value, and pending-reconciliation status durably per privacy policy; never store passwords/secrets.
+2. Identify the **properly fenced, currently authorized writer** endpoint—never use a random reader as the source of truth.
+3. Read the entry by stable DN/ID and compare with the target. If a newly promoted node is lagging, wait/check replication status before deciding.
+4. If the target state is already reached, mark complete; if modified concurrently by someone else, do not overwrite blindly.
+5. If a retry is needed, use a conditional operation where supported (such as LDAP Assertion Control), cap retries/backoff, and log an audit trail.
+6. If the outcome remains indeterminate, transition to **manual intervention** rather than creating duplicate accounts or memberships.
 
-**Không dùng replica đọc ngay sau failover để kết luận một Add không xảy ra**, vì replication có thể chưa bắt kịp. Khi leader A mất hẳn và chưa rõ có replicate update không, cần chính sách RPO, audit và đồng bộ từ directory/HA platform.
+**Never read a replica immediately after failover to conclude an Add did not happen**, because replication may still be catching up. When leader A is permanently lost and it is unclear whether updates replicated, rely on RPO policy, audit records, and directory/HA platform reconciliation.
 
-## 9. Replication không giải quyết giao dịch nhiều entry
+## 9. Replication Does Not Solve Multi-Entry Transactions
 
-Giả sử một yêu cầu Java:
+Suppose a Java request runs:
 
-1. Tạo entry `uid=mai,ou=people,...`.
-2. Thêm `uid=mai` vào `member` của `cn=developers,ou=groups,...`.
-3. Ghi bản ghi audit vào PostgreSQL.
+1. Create entry `uid=mai,ou=people,...`.
+2. Add `uid=mai` to `member` of `cn=developers,ou=groups,...`.
+3. Write an audit record to PostgreSQL.
 
-Mỗi LDAP operation có kết quả riêng. Nếu bước 1 thành công nhưng bước 2 lỗi sau failover, **user đã tạo vẫn có thể tồn tại**. Replication sẽ truyền trạng thái các thao tác đã thành công, **không tự thực hiện rollback cả workflow**.
+Each LDAP operation has its own outcome. If step 1 succeeds and step 2 fails after failover, **the created user can still exist**. Replication propagates completed operations; **it does not roll back the overall workflow**.
 
-- Theo RFC 4511, **các thay đổi thuộc tính trong một `ModifyRequest` trên một entry được áp dụng nguyên tử**.
-- Các Add/Modify trên nhiều entry **không có atomicity chung** theo LDAPv3 nền tảng.
-- Spring LDAP có cơ chế **compensating transactions** tùy cấu hình nhưng đây là **thao tác bù phía client**, không tương đương transaction ACID của RDBMS, nhất là khi server/mạng lỗi.
-- RFC 5805 cung cấp LDAP transaction extension Experimental, chỉ dùng khi server và client hỗ trợ. Không mặc định `@Transactional` JPA bao phủ LDAP.
+- Per RFC 4511, **attribute changes within a single `ModifyRequest` on one entry apply atomically**.
+- Adds/Modifies across multiple entries have **no native atomicity** in core LDAPv3.
+- Spring LDAP offers **compensating transactions** depending on setup, which are **client-side compensations**, not equivalent to RDBMS ACID transactions—especially when the server or network fails.
+- RFC 5805 defines an experimental LDAP transaction extension, usable only if both server and client support it. Never assume JPA `@Transactional` covers LDAP.
 
-Trong triển khai, thiết kế **workflow nhiều bước** với idempotency key, checkpoint, retry an toàn và bù trừ có điều kiện. Nếu workflow tạo người dùng rồi liên kết nhóm thất bại, có thể cần thao tác khôi phục nhưng không xóa bừa entry vì một quy trình khác đã có thể dùng account đó.
+In practice, design a **multi-step workflow** with idempotency keys, checkpoints, safe retries, and conditional compensation. If user creation succeeds and group linking fails, recovery may be needed—but never blindly delete the entry if another process might already use that account.
 
-## 10. Connection pool có thể che giấu failover
+## 10. Connection Pools Can Mask Failover
 
-`LdapTemplate` thường mượn context từ `ContextSource` cho mỗi operation. Nếu `PooledContextSource` bọc source, một số kết nối vật lý có thể vẫn nối tới node A dù routing/DNS/VIP đã đổi.
+`LdapTemplate` typically borrows a context from `ContextSource` per operation. If `PooledContextSource` wraps the source, physical connections may still point to node A even after routing/DNS/VIP changes.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Service
   └── LdapTemplate
         └── PooledContextSource
-              ├── Connection #1 → node A (idle, vừa mất)
-              ├── Connection #2 → node A (đang chạy)
-              └── Connection #3 → node B (mới tạo)
+              ├── Connection #1 → node A (idle, just died)
+              ├── Connection #2 → node A (in flight)
+              └── Connection #3 → node B (newly opened)
 ```
 
-Khi node A hỏng:
+When node A fails:
 
-- Context đang chạy có thể ném `CommunicationException`; nếu là operation ghi, outcome **không chắc chắn**.
-- Context nhàn rỗi trên node A có thể trở thành stale. Chỉ vì pool có `idle > 0` không có nghĩa chúng còn dùng được.
-- Pool cần **validation trên borrow/idle** và invalidation khi gặp lỗi non-transient.
-- Việc hồi phục cần tạo **kết nối mới tới endpoint đúng**, nhưng nếu write VIP chuyển leader chưa xong, pool không thể tự suy được node nào có quyền ghi.
+- An in-flight context can throw `CommunicationException`; for writes, the outcome is **uncertain**.
+- Idle contexts pointing to node A become stale. Simply seeing `idle > 0` in pool metrics does not prove they work.
+- The pool needs **borrow/idle validation** and invalidation on non-transient errors.
+- Recovery requires opening **fresh connections to the valid endpoint**, though if the write VIP has not finished leader promotion, the pool cannot infer which node holds write authority.
 
-Spring LDAP có `org.springframework.ldap.pool2.factory.PooledContextSource` dựa trên **Apache Commons Pool 2** và `DefaultDirContextValidator`. Ví dụ cấu hình **Spring LDAP 4.1 trở lên**:
+Spring LDAP provides `org.springframework.ldap.pool2.factory.PooledContextSource` backed by **Apache Commons Pool 2** and `DefaultDirContextValidator`. Example for **Spring LDAP 4.1+**:
 
 ```java
 import org.springframework.ldap.core.ContextSource;
@@ -606,56 +606,56 @@ public PooledContextSource createPool(ContextSource target) {
 }
 ```
 
-**Tương thích phiên bản:** với Spring LDAP 3.3/4.0, constructor thường là `new PooledContextSource(poolConfig)` sau đó `setContextSource(target)`. Không copy constructor `(ContextSource, PoolConfig)` của nhánh 4.1 vào bản cũ. Cần dependency `org.apache.commons:commons-pool2` trong classpath để dùng Pool 2.
+**Version compatibility:** on Spring LDAP 3.3/4.0, the constructor is typically `new PooledContextSource(poolConfig)` followed by `setContextSource(target)`. Do not copy the 4.1 `(ContextSource, PoolConfig)` constructor into older versions. Ensure `org.apache.commons:commons-pool2` is on the classpath for Pool 2.
 
-Ví dụ có giới hạn minh họa, cần điều chỉnh theo số instance ứng dụng, directory connection quota, số connection reader/writer và tải thực tế. `DefaultDirContextValidator` thực hiện search nhẹ; phải kiểm tra bind identity có thể đọc base mà validator sử dụng.
+These limits are illustrative and must be tuned to application instance count, directory connection quotas, reader/writer counts, and real load. `DefaultDirContextValidator` performs a lightweight search; verify that the bind identity can read the base used by the validator.
 
-**Không pooling bừa per-user bind:** pool service-account search và context xác thực bằng DN/password thay đổi theo từng người có rủi ro bảo mật khác nhau. Native JNDI `setPooled(true)` cũng có giới hạn với **StartTLS** và trạng thái bảo mật của connection. Luôn giữ LDAPS/StartTLS theo chính sách, kiểm tra chứng chỉ và theo dõi connection lifecycle.
+**Never pool per-user binds carelessly:** pooling service-account searches vs. contexts authenticating with varying per-user DNs/passwords carry very different security risks. Native JNDI `setPooled(true)` also has limitations with **StartTLS** and connection security state. Always enforce LDAPS/StartTLS per policy, validate certificates, and track connection lifecycles.
 
-Nguồn: [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html), [`PooledContextSource` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PooledContextSource.html), [Oracle — JNDI Pooling Caveats](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html).
+Sources: [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html), [`PooledContextSource` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PooledContextSource.html), [Oracle — JNDI Pooling Caveats](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html).
 
-## 11. Paged search và controls khi chuyển node
+## 11. Paged Searches and Controls Across Node Switches
 
-Ứng dụng cần đọc nhiều entry có thể dùng RFC 2696 **Simple Paged Results Control**. Server cấp một **cookie** để client yêu cầu trang kế. Spring LDAP nêu rõ rằng cookie cần các search tiếp theo **giữ cùng underlying connection**.
+Applications reading many entries can use RFC 2696 **Simple Paged Results Control**. The server issues a **cookie** so the client can request the next page. Spring LDAP explicitly notes that the cookie requires subsequent searches to **stay on the same underlying connection**.
 
-Ví dụ:
+Example:
 
 ```text
 Page #1: Connection A → Replica R1 → cookie-1
 Page #2: Connection A → Replica R1 → cookie-2
-Page #3: Node R1 chết, connection A mất
-           └── Không thể mặc định dùng cookie-2 trên Replica R2
+Page #3: Node R1 dies, connection A drops
+           └── Cannot assume cookie-2 works on Replica R2
 ```
 
-Chú ý:
+Notes:
 
-- `PagedResultsControlExchangeDirContextProcessor` (Spring LDAP 4.1+) hoặc `PagedResultsDirContextProcessor` (nhánh cũ) quản lý request/response control.
-- `SingleContextSource.doWithSingleContext(...)` giữ cùng physical connection qua toàn bộ chuỗi paging.
-- Nếu kết nối hỏng giữa chuỗi, **không giữ cookie cũ và chuyển qua URL khác như một offset số học**. Theo chính sách ứng dụng, có thể khởi động search mới từ đầu với dedup theo DN/ID ổn định và xử lý thay đổi dữ liệu concurrent.
-- Nếu dùng Pool 2 cùng request controls, cần xem `MutablePooledContextSource` để context wrapper hỗ trợ set request controls. **Mutable pool không thay thế SingleContextSource**.
-- Duyệt nhiều trang không phải transaction snapshot; dữ liệu có thể thay đổi trong lúc scan và replica khác có thể stale hoặc chứa tập entry khác.
+- `PagedResultsControlExchangeDirContextProcessor` (Spring LDAP 4.1+) or `PagedResultsDirContextProcessor` (older lines) manages request/response controls.
+- `SingleContextSource.doWithSingleContext(...)` keeps the same physical connection across the entire paging loop.
+- If the connection breaks mid-sequence, **do not pass the old cookie to another URL as if it were a numeric offset**. Per application policy, restart the search from the beginning, deduplicating by stable DN/ID and handling concurrent data changes.
+- If using Pool 2 with request controls, check `MutablePooledContextSource` so context wrappers allow setting request controls. **A mutable pool does not replace `SingleContextSource`**.
+- Multi-page iteration is not a transactional snapshot; data can mutate during the scan, and another replica may lag or hold a different entry set.
 
-Vì vậy, **failover của một chuỗi phân trang là tình huống cần restart/reconciliation**, không đơn thuần đổi URL. Không giữ raw paging cookie trong HTTP session lâu dài rồi hy vọng request tiếp theo mượn đúng LDAP connection từ pool.
+Therefore, **failover mid-pagination requires restart/reconciliation**, not merely switching URLs. Never store raw paging cookies across long-lived HTTP sessions hoping the next request borrows the exact same pooled LDAP connection.
 
-Tài liệu: [RFC 2696 — Simple Paged Results Control](https://www.rfc-editor.org/rfc/rfc2696.html), [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html).
+Docs: [RFC 2696 — Simple Paged Results Control](https://www.rfc-editor.org/rfc/rfc2696.html), [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html).
 
-## 12. TLS, DNS, referral và identity nhất quán giữa các endpoint
+## 12. Consistent TLS, DNS, Referrals, and Identity Across Endpoints
 
-Một cấu hình có nhiều LDAP URL chỉ an toàn khi mọi endpoint được vận hành theo cùng chuẩn:
+A multi-URL LDAP configuration is only safe when every endpoint meets the same standards:
 
-### Kết nối mã hóa
+### Encrypted Connections
 
-- **LDAPS `ldaps://...:636`** hoặc StartTLS tùy môi trường; không gửi bind password qua LDAP plaintext trên mạng không tin cậy.
-- Chứng chỉ phải được xác minh bằng **hostname thực được client dùng**, chain CA và policy TLS tương ứng. Khi LB/VIP thay backend, chứng chỉ trình ra phải hợp lệ cho endpoint đó.
-- Nếu DNS có nhiều bản ghi, đừng coi việc đổi IP nhanh là bảo đảm hết connection cũ: pool, JVM DNS cache và idle connections có vòng đời riêng.
-- Tài khoản bind, mật khẩu và ACL phải phù hợp **tất cả endpoint có thể được chọn**. Việc reader thiếu quyền search không tự được sửa bằng retry.
-- Nếu có TLS termination ở load balancer, cần xác định ai nhìn thấy plaintext ở đâu, có mTLS hoặc mã hóa lại tới backend không; không tự suy kết nối end-to-end vẫn mã hóa.
+- **LDAPS `ldaps://...:636`** or StartTLS depending on environment; never send bind passwords over plaintext LDAP on untrusted networks.
+- Certificates must be verified against the **actual hostname used by the client**, CA chain, and TLS policy. When an LB/VIP switches backends, the presented certificate must remain valid for that endpoint.
+- With multi-record DNS, do not treat a quick IP change as flushing old connections: pools, JVM DNS caches, and idle connections have independent lifetimes.
+- Bind accounts, passwords, and ACLs must work on **every candidate endpoint**. A reader missing search permissions will not be fixed by retries.
+- If TLS terminates at a load balancer, clarify where plaintext is exposed and whether mTLS or re-encryption continues to the backend; never assume end-to-end encryption without checking.
 
-### Schema và DIT
+### Schema and DIT
 
-Một entry `inetOrgPerson` có `cn` và `sn` bắt buộc theo `person`. Tất cả node mà ứng dụng dùng phải có schema/DIT và chính sách phù hợp; nếu một node thiếu custom attribute type hoặc auxiliary class, hành vi `@Entry`/`LdapTemplate.bind`/`repository.save` có thể khác nhau sau failover.
+An `inetOrgPerson` entry requires `cn` and `sn` from `person`. Every node used by the app must share compatible schemas/DITs and policies; if one node lacks a custom attribute type or auxiliary class, `@Entry`/`LdapTemplate.bind`/`repository.save` behavior can diverge after failover.
 
-Khác biệt về **base DN** cũng quan trọng. Với `spring.ldap.base=dc=example,dc=org`, các DN mà template nhận thường tương đối:
+Differences in **base DN** matter just as much. With `spring.ldap.base=dc=example,dc=org`, DNs passed to templates are typically relative:
 
 ```java
 Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -663,103 +663,103 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
         .build();
 ```
 
-Nếu node B đang chứa dữ liệu dưới hậu tố khác, đổi URL đơn thuần không làm DN tự đúng. Tương tự, một server có thể chỉ replicate một subtree hoặc một phần attributes.
+If node B stores data under a different suffix, switching URLs alone will not fix relative DNs. Likewise, a server may replicate only a single subtree or a subset of attributes.
 
-### Referral
+### Referrals
 
-LDAP referral có thể chỉ client sang server khác/naming context khác. Đây là **cơ chế tên/phân vùng directory**, không tương đương chuyển node HA. Khi bật xử lý referral tự động, cần xem cách chuyển credentials, trust và domain boundary; **không cho ứng dụng tự động gửi bind secret đến endpoint lạ** do một response referral không được tin cậy. Cấu hình `java.naming.referral`/Spring LDAP phải phù hợp chính sách tổ chức.
+LDAP referrals can direct clients to another server/naming context. This is a **directory naming/partitioning mechanism**, not equivalent to HA node failover. When enabling automatic referral chasing, carefully verify credential forwarding, trust, and domain boundaries; **never let the app forward bind secrets automatically to untrusted endpoints** returned in an untrusted referral response. Configure `java.naming.referral`/Spring LDAP per organizational security policy.
 
-## 13. Liveness, readiness và topology-aware health checks
+## 13. Liveness, Readiness, and Topology-Aware Health Checks
 
-Một kiểm tra “mở TCP port 636 thành công” **không đủ** chứng minh node LDAP có thể phục vụ đúng nghiệp vụ.
+Checking that “TCP port 636 opens” **does not prove** an LDAP node can serve business traffic correctly.
 
-| Kiểm tra | Có thể phát hiện | Không thể chứng minh |
+| Check | Can Detect | Cannot Prove |
 | --- | --- | --- |
-| TCP/TLS handshake | Port reachable, một phần cấu hình TLS | Schema, ACL, replication và quyền ghi |
-| Bind service account | Danh tính và password được chấp nhận | Reader không stale, writer đúng leader |
-| Search nhẹ theo base DN | Đọc được subtree/attribute cần thiết | Có thể ghi, dữ liệu đã đồng bộ hết |
-| Kiểm tra role writable | Node có khả năng nhận ghi theo sản phẩm | Không có split-brain nếu HA layer sai |
-| Replication health/lag | Consumer có đang bắt kịp? | Tính đúng đắn mọi dữ liệu nghiệp vụ |
-| LDAP paging thử trên test server | Server chấp nhận control và kết nối | Tất cả chuỗi survive failover |
-| Đối soát entry vừa ghi | Phát hiện read-after-write bất thường | Không có cập nhật cạnh tranh/đổi node |
+| TCP/TLS handshake | Reachable port, partial TLS configuration | Schema, ACLs, replication, or write authority |
+| Service account bind | Identity and password accepted | Reader freshness or writer leadership |
+| Lightweight search under base DN | Target subtree/attributes readable | Write capability or complete replication sync |
+| Writable role check | Node accepts writes per product status | Absence of split-brain if HA layer is misconfigured |
+| Replication health/lag | Whether consumer is catching up | Correctness of all business data |
+| Test-server LDAP paging | Server accepts control and connection | That entire sequences survive failover |
+| Read-back of newly written entry | Anomalies in read-after-write | Absence of concurrent updates/node switches |
 
-### Khuyến nghị trong môi trường container/Kubernetes
+### Recommendations for Container/Kubernetes Environments
 
-- **Liveness** của ứng dụng không nên phụ thuộc chặt vào LDAP ngoài: nếu directory tạm lỗi, liên tục restart toàn bộ application có thể làm bão hòa LDAP khi khởi động lại.
-- **Readiness** có thể phản ánh khả năng phục vụ endpoint phụ thuộc directory: bind/search/role check **nhẹ, có timeout** và dùng cache/interval hợp lý để tránh health check biến thành tải lớn.
-- Nếu API có chức năng **chỉ đọc** và **ghi quan trọng**, có thể phân biệt tình trạng “read degraded” và “write unavailable” thay vì báo toàn bộ dịch vụ khỏe mạnh khi writer bị mất.
-- Không dùng một **write probe** tạo/xóa entry thật ở mỗi health request. Với production, cần cơ chế kiểm tra role/health chính thức từ directory hoặc HA controller.
-- Load balancer/leader selector cần health check phân biệt **writable leader** và **read replica**, không chọn server chỉ vì TCP reachable.
+- Application **liveness** should not depend tightly on external LDAP: if the directory blips, restarting every application pod simultaneously can flood LDAP on startup.
+- **Readiness** can reflect directory-dependent serving status: keep bind/search/role checks **lightweight, timed out**, and short-cached/throttled so health probes do not create load.
+- If an API has **read-only** and **critical write** capabilities, consider distinguishing “read degraded” vs. “write unavailable” rather than reporting full health when the writer is down.
+- Never run a **write probe** that creates/deletes real entries on every health check. In production, rely on official role/health interfaces from the directory or HA controller.
+- Load balancers/leader selectors need health checks that distinguish **writable leader** from **read replica**, rather than picking servers solely on TCP reachability.
 
-**Không cần mọi dịch vụ tiếp tục hoạt động không giới hạn khi directory mất:** đặt thời gian chờ hữu hạn, circuit breaker nếu phù hợp, giới hạn concurrent reconnect, thông báo lỗi nghiệp vụ rõ ràng và backpressure.
+**Not every service must keep running unboundedly when the directory is lost:** enforce finite timeouts, circuit breakers where appropriate, bounded concurrent reconnects, clear business errors, and backpressure.
 
-## 14. Những chỉ số cần quan sát trong production
+## 14. Signals to Observe in Production
 
-Một ứng dụng dùng Spring Data LDAP nên theo dõi:
+A Spring Data LDAP application should monitor:
 
-| Nhóm | Chỉ số hoặc tín hiệu | Vì sao quan trọng |
+| Category | Metric or Signal | Why It Matters |
 | --- | --- | --- |
-| **Kết nối** | Thành công/thất bại bind, TLS handshake, connect timeout | Phát hiện endpoint hỏng |
-| **Latency** | P50/P95/P99 `search`, `bind`, `modifyAttributes` | Nhận diện chậm do mạng/server/index |
-| **Kết quả** | LDAP result code `32`, `49`, `50`, `51`, `52`, `65`, `68` | Phân biệt lỗi dữ liệu, credentials, ACL và overload |
-| **Pool** | `getNumActive()`, `getNumIdle()`, `getNumWaiters()`, borrow timeout | Phát hiện leak/bão hòa sau failover |
-| **Replication** | Replication lag/age, health stream, backlog/CSN theo sản phẩm | Đánh giá reader stale và RPO |
-| **Failover** | Thời gian phát hiện lỗi, thời gian promote writer, tần suất đổi leader | Đo khả năng đáp ứng SLO |
-| **Consistency** | Read-after-write mismatch, unknown outcome, reconciliation backlog | Không chỉ đo network mà còn đo đúng nghiệp vụ |
-| **Security** | Bất thường ACL, failed bind, certificate expiration | Ngăn hạ cấp bảo mật lúc sự cố |
+| **Connectivity** | Bind success/failure, TLS handshakes, connect timeouts | Detects failing endpoints |
+| **Latency** | p50/p95/p99 `search`, `bind`, `modifyAttributes` | Spots network/server/index slowdowns |
+| **Results** | LDAP result codes `32`, `49`, `50`, `51`, `52`, `65`, `68` | Separates data, credential, ACL, and overload errors |
+| **Pool** | `getNumActive()`, `getNumIdle()`, `getNumWaiters()`, borrow timeouts | Detects leaks/exhaustion after failover |
+| **Replication** | Replication lag/age, stream health, product backlog/CSN | Assesses reader staleness and RPO |
+| **Failover** | Failure detection time, writer promotion time, leader switch frequency | Tracks SLO compliance |
+| **Consistency** | Read-after-write mismatches, unknown outcomes, reconciliation backlog | Measures business correctness, not just network uptime |
+| **Security** | ACL anomalies, failed binds, certificate expiration | Prevents silent security downgrades during incidents |
 
-**Đừng log mật khẩu, giá trị token/cookie, full user DN hoặc group membership nhạy cảm một cách tùy tiện.** Nên log correlation ID, loại operation, tên endpoint/role phù hợp, mã lỗi, thời lượng và metadata đã mask. Tài khoản giám sát phải có quyền tối thiểu.
+**Never log passwords, token/cookie values, full user DNs, or sensitive group memberships indiscriminately.** Log correlation IDs, operation types, sanitized endpoint/role names, error codes, durations, and masked metadata. Monitoring accounts must follow least privilege.
 
-### RTO và RPO
+### RTO and RPO
 
-- **RTO (Recovery Time Objective):** mức thời gian dịch vụ có thể chấp nhận để phục hồi sau lỗi.
-- **RPO (Recovery Point Objective):** mức mất mát hoặc thiếu cập nhật gần nhất mà hệ thống có thể chấp nhận khi phục hồi.
+- **RTO (Recovery Time Objective):** acceptable service recovery duration after an outage.
+- **RPO (Recovery Point Objective):** acceptable data loss or missing recent updates upon recovery.
 
-Trong failover directory, **RTO nhỏ không đồng nghĩa RPO bằng 0**. Một writer dự phòng được promote nhanh có thể vẫn thiếu thay đổi mới nhất nếu cơ chế replication không đảm bảo đồng bộ trước success. Các giá trị phải được xác nhận từ cấu hình và diễn tập thật; không gắn nhãn “zero data loss” chỉ vì có hai server.
+In directory failover, **a low RTO does not imply zero RPO**. A rapidly promoted standby writer may still miss the latest changes if replication is asynchronous prior to returning success. Verify actual values against configuration and real drills; never label a system “zero data loss” merely because it has two servers.
 
-## 15. Runbook khi mất LDAP writer
+## 15. Runbook for Losing the LDAP Writer
 
-Một runbook nên phân biệt các bước kỹ thuật và quyết định nghiệp vụ:
+A runbook should separate technical steps from business decisions:
 
-1. **Xác định phạm vi:** node writer A hỏng hay chỉ mạng ứng dụng đến A, reader vẫn hoạt động không, TLS/cert có sự cố không?
-2. **Ngừng retry write vô điều kiện:** ghi nhận các request chưa nhận response là `UNKNOWN`; ưu tiên giữ thông tin workflow.
-3. **Đánh giá replication state:** standby B có bắt kịp A không; nếu không, còn bản ghi chênh lệch nào cần đối soát?
-4. **Fencing/quorum:** đảm bảo node A cũ **không tiếp tục nhận write** trong khi B đã được promote. Tránh split-brain và xung đột DN/attribute.
-5. **Chuyển writable endpoint:** cập nhật VIP/DNS/proxy hoặc chính sách của directory. Kiểm tra LDAPS certificate, quyền bind, schema, base DN và test nhẹ trên B.
-6. **Phục hồi kết nối ứng dụng:** loại bỏ context stale hoặc kích hoạt validation, theo dõi pool/readiness, giữ giới hạn reconnect và timeout.
-7. **Đối soát UNKNOWN writes:** kiểm tra bằng định danh ổn định trên authoritative node, không chỉ qua replica chậm; xác minh nhóm, OU, các thuộc tính `MUST`/`MAY`.
-8. **Mở lại traffic dần:** test read/write có kiểm soát trên dữ liệu test, theo dõi error codes và lag; không bật toàn bộ batch jobs đồng thời nếu replica chưa ổn.
-9. **Failback có kế hoạch:** khi A hồi phục, không đưa A trở lại làm writer ngay nếu chưa resync và chưa kiểm tra điều kiện fencing.
-10. **Ghi nhận hậu sự cố:** thời gian gián đoạn, mất hay không mất write, mức replication lag, hiệu quả health checks, vấn đề pooling và điểm cần cải thiện.
+1. **Determine scope:** is writer node A down or only app-to-A networking? Are readers still healthy? Are TLS/certificates affected?
+2. **Stop unconditional write retries:** mark unacknowledged write requests `UNKNOWN` and preserve workflow state.
+3. **Assess replication state:** has standby B caught up with A? If not, which records differ and need reconciliation?
+4. **Fencing/quorum:** ensure old node A **cannot keep accepting writes** once B is promoted. Prevent split-brain and DN/attribute conflicts.
+5. **Switch writable endpoint:** update VIP/DNS/proxy or directory policy. Verify LDAPS certificates, bind permissions, schema, base DN, and run a lightweight check on B.
+6. **Recover application connections:** evict stale contexts or trigger validation, watch pools/readiness, and maintain reconnect limits and timeouts.
+7. **Reconcile UNKNOWN writes:** check by stable identifier on the authoritative node, not just a lagging replica; verify groups, OUs, and `MUST`/`MAY` attributes.
+8. **Re-open traffic gradually:** run controlled read/write checks on test data, monitor error codes and lag; do not launch all batch jobs at once before replicas stabilize.
+9. **Planned failback:** when A recovers, never restore A as writer until it has resynced and passed fencing checks.
+10. **Post-incident review:** record outage duration, any write loss, replication lag, health check effectiveness, pooling behavior, and improvements.
 
-**Runbook không thay thế thiết kế HA phía directory.** Chọn leader, replicate schema, xử lý xung đột, fencing và bảo đảm RPO là công việc chung giữa đội ứng dụng và đội vận hành dịch vụ danh tính.
+**A runbook does not replace directory-side HA design.** Leader election, schema replication, conflict handling, fencing, and RPO enforcement are shared responsibilities between the application team and the identity infrastructure team.
 
-## 16. Ma trận kiểm thử trước khi triển khai
+## 16. Pre-Deployment Test Matrix
 
-Không kiểm thử bằng cách tắt LDAP server đang phục vụ người dùng thật. Dùng directory test có ít nhất hai node và replication topology giống môi trường mục tiêu; tạo dữ liệu `inetOrgPerson` với đúng `cn`/`sn`/`uid` và OU cha.
+Never test by shutting down an LDAP server serving live users. Use a test directory with at least two nodes and a replication topology matching production; populate `inetOrgPerson` entries with valid `cn`/`sn`/`uid` and parent OUs.
 
-| Ca | Thực hiện | Kỳ vọng / điều cần đo |
+| Case | Execution | Expectation / What to Measure |
 | --- | --- | --- |
-| **T1 — Baseline** | Đọc/ghi trên writer/reader khỏe mạnh | DN, schema, ACL đúng; record được replicate |
-| **T2 — Writer unreachable trước connect** | Tắt endpoint đầu trong danh sách **writable** hợp lệ | JNDI thử URL tiếp khi tạo context; không chọn read-only replica |
-| **T3 — Writer mất trong Modify** | Ngắt mạng sau khi server có thể đã xử lý | Application đánh dấu `UNKNOWN`; không retry mù |
-| **T4 — Replication lag** | Ghi vào writer, lập tức đọc reader trước sync | Quan sát dữ liệu stale; route verify qua authoritative |
-| **T5 — Promotion** | Chuyển leader từ A sang B | B đúng role writable, A được fenced, không split-brain |
-| **T6 — Failback** | Khôi phục node A sau khi B đã ghi | A bắt kịp B trước khi được chọn theo role |
-| **T7 — Pool stale** | Kill node đang có idle connections | Validation/invalidation phát hiện context hỏng |
-| **T8 — LDAP paging** | Giết node ở giữa chuỗi cookie RFC 2696 | Dừng chuỗi, restart/reconcile; không dùng cookie cũ trên node khác |
-| **T9 — TLS/CA** | Cấu hình cert hostname sai trên node dự phòng | Fail rõ ràng, không tắt hostname verification |
-| **T10 — Permission/schema drift** | Replica thiếu attribute type/ACL tương đương | Health/smoke test phát hiện khác biệt |
-| **T11 — Bind/auth** | Đổi mật khẩu/thu hồi quyền, đo lag và cache | Có chính sách xử lý stale authentication/authorization |
-| **T12 — Concurrency** | Nhiều client tạo cùng DN gần lúc failover | Tránh tạo tài khoản xung đột, đối soát theo identity |
-| **T13 — Timeout budget** | Giả lập 3 URL không kết nối + pool hết | HTTP/job có deadline, không chờ vô hạn |
-| **T14 — Observability** | Diễn tập failover và lưu metrics | Có RTO/RPO quan sát được, biết request nào `UNKNOWN` |
+| **T1 — Baseline** | Read/write against healthy writer/readers | DNs, schema, ACLs accurate; records replicate |
+| **T2 — Writer unreachable before connect** | Shut down first endpoint in valid **writable** list | JNDI tries next URL on context creation; never picks read-only replica |
+| **T3 — Writer lost mid-Modify** | Drop network after server may have processed write | Application marks `UNKNOWN`; no blind retry |
+| **T4 — Replication lag** | Write to writer, read reader immediately before sync | Stale read observed; verification routed to authoritative node |
+| **T5 — Promotion** | Promote leader from A to B | B has writable role, A is fenced, zero split-brain |
+| **T6 — Failback** | Restore node A after B received writes | A catches up to B before becoming eligible for role |
+| **T7 — Stale pool** | Kill node holding idle connections | Validation/invalidation detects broken contexts |
+| **T8 — LDAP paging** | Kill node mid RFC 2696 cookie sequence | Sequence stops, restarts/reconciles; never reuses old cookie on another node |
+| **T9 — TLS/CA** | Configure mismatched cert hostname on standby | Fails cleanly without disabling hostname verification |
+| **T10 — Permission/schema drift** | Replica misses an attribute type or matching ACL | Health/smoke checks detect the drift |
+| **T11 — Bind/auth** | Rotate password/revoke permissions; measure lag and caches | Defined policy handles stale authentication/authorization |
+| **T12 — Concurrency** | Multiple clients create the same DN around failover | Avoids conflicting accounts; reconciles by identity |
+| **T13 — Timeout budget** | Simulate 3 unreachable URLs + exhausted pool | HTTP/job honors overall deadline without hanging |
+| **T14 — Observability** | Run failover drill and inspect metrics | Observable RTO/RPO and visibility into `UNKNOWN` requests |
 
-Các ca kiểm thử cần **trạng thái cuối thực tế**, không chỉ assert Java exception. Unit test bằng mock `LdapOperations` có thể kiểm tra logic routing/exception, nhưng không kiểm chứng replication delay, TLS handshake, physical connection failover hoặc leader promotion; bắt buộc có integration/fault-injection test nếu dự án phụ thuộc HA.
+Tests must assert **actual final directory state**, not just Java exceptions. Unit tests mocking `LdapOperations` validate routing/exception logic, yet cannot verify replication lag, TLS handshakes, physical connection failover, or leader promotion; integration/fault-injection tests are mandatory when relying on HA.
 
-### Xác minh một entry trên từng node test
+### Verifying an Entry on Each Test Node
 
-Dùng OpenLDAP client để đọc từng replica, với tài khoản **read-only** riêng:
+Use OpenLDAP client tools to read each replica with a dedicated **read-only** account:
 
 ```bash
 ldapsearch -x -H ldaps://ldap-read-a.example.org:636 \
@@ -768,11 +768,11 @@ ldapsearch -x -H ldaps://ldap-read-a.example.org:636 \
   "(objectClass=*)" dn uid cn sn description
 ```
 
-Lặp với `ldaps://ldap-read-b.example.org:636` sau khi thay hostname. `-W` nhập password tương tác; xác thực certificate/trust trước khi test. **Không coi hai kết quả đồng nhất ở một thời điểm là bằng chứng replication sẽ không bao giờ trễ**; cần test khi hệ thống đang ghi, khi node down và trong quá trình catch-up.
+Repeat with `ldaps://ldap-read-b.example.org:636` after changing the hostname. `-W` prompts interactively for the password; verify certificates/trust before testing. **Never treat identical results at one point in time as proof that replication will never lag**; test during active writes, node outages, and catch-up.
 
-### Xác minh khả năng phục vụ trên Root DSE
+### Verifying Capabilities on Root DSE
 
-`supportedControl`, `supportedExtension`, `namingContexts` có thể được công bố ở Root DSE:
+`supportedControl`, `supportedExtension`, and `namingContexts` may be published on the Root DSE:
 
 ```bash
 ldapsearch -x -H ldaps://ldap-read-a.example.org:636 \
@@ -780,96 +780,95 @@ ldapsearch -x -H ldaps://ldap-read-a.example.org:636 \
   -b "" -s base supportedControl supportedExtension namingContexts
 ```
 
-Kết quả giúp so sánh capability giữa các node; **không bảo đảm node là writable leader**. Để kiểm tra role writer, dùng interface quản trị/monitoring của directory hoặc thao tác kiểm chứng an toàn được đội vận hành cho phép trên directory test. Thao tác `ldapsearch` không tự kiểm tra khả năng ghi.
+Results help compare capabilities across nodes; **they do not prove a node is the writable leader**. To check writer role, use the directory's admin/monitoring interface or an authorized safe verification check on the test directory. `ldapsearch` alone does not verify write capability.
 
-## 17. Lỗi thường gặp khi vận hành
+## 17. Common Operational Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| Có hai LDAP URLs nhưng failover vẫn chậm | JNDI thử URL tuần tự và mỗi URL hết connect timeout | Đặt connect timeout, giảm endpoint hỏng trong cấu hình, đo toàn bộ deadline |
-| App vẫn nối node A đã hỏng | Pool giữ context cũ, DNS/LB còn route A, connection chưa bị loại | Validation on borrow, kiểm tra LB/DNS/idle lifetime |
-| Search sau Modify trả dữ liệu cũ | Request đọc vào replica chưa replicate | Read-after-write trên authoritative hoặc công bố consistency delay |
-| `NoSuchObject (32)` khi failover | Replica chưa có entry, chỉ replicate một subtree, base khác | Kiểm tra replication scope/lag, DIT, ACL |
-| `objectClassViolation (65)` chỉ xảy ra trên B | Schema hoặc custom attribute rules khác nhau | Đồng bộ schema/DIT content rules, kiểm thử trước promote |
-| `insufficientAccessRights (50)` sau chuyển node | ACL, bind identity hoặc account replication khác | Kiểm tra quyền từng endpoint, không dùng admin account để chữa |
-| `entryAlreadyExists (68)` sau retry Add | Request trước có thể đã thành công hoặc DN bị người khác chiếm | Đối soát identity, không tự rebind |
-| `SSLHandshakeException` trên standby | Chain/hostname/trust sai | Sửa chứng chỉ, không hạ cấp TLS |
-| Cookie paging thất bại sau chuyển node | Không giữ cùng connection/session | Restart paged sequence và deduplicate theo policy |
-| Group membership/khóa account có hiệu lực chậm | Replica stale hoặc cache auth | Route security-sensitive reads/đổi chính sách cache |
-| Pool active tăng mạnh trong sự cố | Retry storm, context leak hoặc LDAP search treo | Giới hạn retry/concurrency, timeout và pool validation |
-| Writer B nhận request nhưng trả `unwillingToPerform` | B chưa được promote, vẫn chỉ đọc hoặc policy ngăn write | Kiểm tra leader role, không chuyển tới reader |
-| Hai writer cùng chấp nhận ghi rồi xung đột | Failover không fencing, network split | Dừng ghi, điều tra topology/merge theo directory platform |
-| Ứng dụng liên tục restart khi LDAP down | Liveness phụ thuộc endpoint ngoài | Điều chỉnh liveness/readiness và fallback hợp lệ |
+| Two LDAP URLs configured yet failover is slow | JNDI tries URLs sequentially and waits for each connect timeout | Tune connect timeout, remove dead endpoints from config, enforce total deadline |
+| App still hits dead node A | Pool retains old contexts, DNS/LB still routes to A, connections not evicted | Enable validation on borrow; inspect LB/DNS/idle lifetimes |
+| Search after Modify returns old data | Read hit an unsynced replica | Read-after-write on authoritative endpoint or document consistency delay |
+| `NoSuchObject (32)` on failover | Replica lacks entry, partial subtree replication, or different base | Check replication scope/lag, DIT, and ACLs |
+| `objectClassViolation (65)` only on B | Schema or custom attribute rules differ | Align schema/DIT content rules; test before promotion |
+| `insufficientAccessRights (50)` after node switch | Differing ACLs, bind identities, or account replication | Check permissions on every endpoint; never use admin accounts as a fix |
+| `entryAlreadyExists (68)` after retrying Add | Prior request succeeded or DN taken concurrently | Reconcile identity instead of blindly re-adding |
+| `SSLHandshakeException` on standby | Wrong cert chain/hostname/truststore | Fix certificates; never downgrade TLS |
+| Paging cookie fails after node switch | Did not stay on same connection/session | Restart paged sequence and deduplicate per policy |
+| Group membership or account lockout takes effect slowly | Stale replica or auth caching | Route security-sensitive reads properly / adjust cache policy |
+| Active pool connections spike during outage | Retry storm, context leaks, or hung LDAP searches | Cap retries/concurrency, set timeouts, and enable pool validation |
+| Writer B receives requests but returns `unwillingToPerform` | B is not promoted yet, still read-only, or policy blocks writes | Verify leader role; never route writes to a reader |
+| Two writers accept writes and conflict | Failover lacked fencing or network split occurred | Halt writes; investigate topology/merge per directory platform |
+| App restarts continuously when LDAP is down | Liveness depends on external endpoint | Decouple liveness/readiness and apply graceful degradation |
 
-## 18. Tình huống thực tế và câu hỏi tự đánh giá
+## 18. Real-World Scenarios and Self-Assessment Questions
 
-### Tình huống A — Đã lưu nhưng giao diện vẫn hiển thị dữ liệu cũ
+### Scenario A — Saved, Yet UI Still Displays Old Data
 
-Ứng dụng gọi `writeLdapTemplate.modifyAttributes(...)`, nhận success, rồi gọi `readLdapTemplate.lookup(...)` và nhận `description` cũ. Có nên tự ghi lại?
+The application calls `writeLdapTemplate.modifyAttributes(...)`, receives success, then calls `readLdapTemplate.lookup(...)` and gets the old `description`. Should it automatically retry the write?
 
-**Hướng xử lý:** Không. Đây có thể là replication lag. Kiểm tra authoritative write endpoint, thời gian replication, bảo đảm service đọc đúng role và đánh giá read-after-write semantics. Retry ghi lại không giải quyết bản chất và có thể tạo thêm audit.
+**Approach:** No. This is likely replication lag. Check the authoritative write endpoint, replication delay, ensure reads use the right role, and review read-after-write semantics. Retrying the write does not fix replication lag and can create duplicate audit events.
 
-### Tình huống B — Writer chết khi thêm người dùng
+### Scenario B — Writer Dies While Adding a User
 
-Ứng dụng gửi `Add uid=mai`, TCP reset, không nhận LDAPResult. Reader B trả “không tìm thấy DN”. Có thể coi Add chưa xảy ra?
+The application sends `Add uid=mai`, TCP resets, and no LDAPResult arrives. Reader B returns “DN not found.” Can we assume the Add never happened?
 
-**Hướng xử lý:** Không thể kết luận. Request có thể đã thành công trên writer A nhưng chưa đến B; trạng thái `UNKNOWN` cần đối soát sau phục hồi/promote. Không tạo lại DN trên B mà chưa có chính sách leader, consistency và kiểm tra identity.
+**Approach:** No. The request may have succeeded on writer A without reaching B yet; mark `UNKNOWN` and reconcile after recovery/promotion. Never recreate the DN on B without leader/consistency checks and identity reconciliation.
 
-### Tình huống C — Spring LDAP cấu hình nhiều URL
+### Scenario C — Spring LDAP Configured with Multiple URLs
 
-Một service có `setUrls(["ldaps://a", "ldaps://b"])`. Khi A mất trong lúc query, API có tự di chuyển query đang chạy sang B không?
+A service has `setUrls(["ldaps://a", "ldaps://b"])`. When A drops mid-query, does the API automatically move the running query to B?
 
-**Hướng xử lý:** Không có cam kết. URL list phục vụ lựa chọn endpoint lúc tạo connection; đang chạy thì operation có thể fail. Retry một search chỉ đọc có thể được phép với giới hạn/backoff; một write có outcome unknown thì phải xử lý riêng.
+**Approach:** No guarantee. The URL list selects an endpoint at connection creation time; an in-flight operation can still fail. Retrying a read-only search may be allowed with caps/backoff; a write with unknown outcome requires dedicated handling.
 
-### Tình huống D — Dùng pool với paging
+### Scenario D — Using a Pool with Paging
 
-Sau trang #1, context trả pool. Trang #2 mượn kết nối khác và server từ chối cookie. Giải pháp?
+After page #1, the context returns to the pool. Page #2 borrows a different connection and the server rejects the cookie. What is the fix?
 
-**Hướng xử lý:** Dùng `SingleContextSource.doWithSingleContext` bao trùm toàn bộ vòng lặp paging; nếu dùng pooled request controls, cân nhắc `MutablePooledContextSource` phù hợp version. Nếu node chết giữa chuỗi, restart/reconcile chứ không dùng cookie trên node khác một cách tùy ý.
+**Approach:** Wrap the entire paging loop in `SingleContextSource.doWithSingleContext`; if using pooled request controls, consider `MutablePooledContextSource` as supported by your version. If the node dies mid-sequence, restart/reconcile instead of sending the cookie to another node.
 
-### Tình huống E — Có hai master, vậy đã an toàn?
+### Scenario E — Two Masters Exist; Is It Safe?
 
-Tổ chức triển khai hai node writer có replication qua lại nhưng không có cơ chế leader/fencing. Khi mất kết nối giữa chúng, mỗi node vẫn nhận `Add uid=linh`. Đây có phải HA đúng nghĩa không?
+An organization runs two mutually replicating writer nodes without a leader/fencing mechanism. When connectivity between them drops, both nodes accept `Add uid=linh`. Is this proper HA?
 
-**Hướng xử lý:** Chưa đủ. Cần xem topology multi-provider có giải quyết conflict, quy tắc định danh, split-brain, vector/CSN và policy khôi phục hay không. Nếu mirror mode single-active, phải có selector/fencing để chỉ một writable node được sử dụng trong từng thời điểm.
+**Approach:** Not enough. Check whether multi-provider topology resolves conflicts, naming rules, split-brain, vectors/CSNs, and recovery policies. If running single-active mirror mode, a selector/fencing mechanism must ensure only one writable node serves writes at any time.
 
-## 19. Checklist production readiness
+## 19. Production Readiness Checklist
 
-- [ ] Có sơ đồ **writer/reader/standby** và biết endpoint nào thực sự cho phép ghi.
-- [ ] Phân biệt replication với failover và load balancing; đã xác định RTO/RPO.
-- [ ] Đã biết cơ chế consistency/read-after-write thực tế của directory.
-- [ ] Với nhiều LDAP URLs, hiểu JNDI thử URL khi tạo context, không tự bảo đảm retry an toàn operation đang chạy.
-- [ ] Không cấu hình read-only replica làm writable fallback nếu không có promotion hợp lệ.
-- [ ] `ContextSource`/`LdapTemplate` cho read và write có qualifier hoặc repository `ldapTemplateRef` rõ ràng.
-- [ ] Không giả định Spring Data LDAP repository tự định tuyến read/write theo method.
-- [ ] Có connect/read timeout, deadline tổng, retry/backoff hữu hạn, quota kết nối và chống retry storm.
-- [ ] Ghi LDAP timeout/mất response được đánh dấu `UNKNOWN`, có đối soát/idempotency trước retry.
-- [ ] Đã kiểm tra schema, parent DN, objectClasses, ACL, bind account và base DN trên mọi node.
-- [ ] LDAPS/StartTLS, certificate/trust chain, hostname verification và policy referral được cấu hình đúng.
-- [ ] Pool có validation/invalidation; không dùng per-user bind sai cách hoặc pooling native cho StartTLS.
-- [ ] Paging cookie RFC 2696 được giữ trên cùng connection; failover giữa trang có kế hoạch restart/reconcile.
-- [ ] Phân loại liveness/readiness/role health; tránh dùng write probe gây dữ liệu rác.
-- [ ] Có metrics LDAP latency, pool, replication lag, unknown outcome, leader switching và audit an toàn.
-- [ ] Đã diễn tập writer chết trước/trong/sau request, standby promotion, failback và split-brain trên **directory test**.
-- [ ] Đã định nghĩa ai xử lý reconciliation và incident escalation khi RPO không đạt.
+- [ ] Maintain a **writer/reader/standby** topology diagram and know which endpoints genuinely accept writes.
+- [ ] Distinguish replication from failover and load balancing; define RTO/RPO.
+- [ ] Understand your directory's real consistency/read-after-write guarantees.
+- [ ] For multiple LDAP URLs, understand that JNDI tries URLs on context creation and does not safely retry in-flight operations.
+- [ ] Never configure a read-only replica as a writable fallback without valid promotion.
+- [ ] Use explicit qualifiers for read/write `ContextSource`/`LdapTemplate` or `ldapTemplateRef` on repositories.
+- [ ] Never assume a Spring Data LDAP repository automatically routes reads and writes per method.
+- [ ] Configure connect/read timeouts, overall deadlines, bounded retries/backoff, connection quotas, and retry-storm protection.
+- [ ] Mark timed-out/unacknowledged LDAP writes `UNKNOWN`, with reconciliation/idempotency before retrying.
+- [ ] Verify schema, parent DNs, objectClasses, ACLs, bind accounts, and base DNs across every node.
+- [ ] Properly configure LDAPS/StartTLS, certificate/trust chains, hostname verification, and referral policies.
+- [ ] Enable pool validation/invalidation; avoid improper per-user bind pooling or native pooling with StartTLS.
+- [ ] Keep RFC 2696 paging cookies on the same connection; plan restart/reconciliation if failover happens mid-scan.
+- [ ] Separate liveness, readiness, and role health checks; avoid write probes that leave junk data.
+- [ ] Track LDAP latency, pool metrics, replication lag, unknown outcomes, leader switches, and sanitized audit logs.
+- [ ] Rehearse writer loss before/during/after requests, standby promotion, failback, and split-brain against a **test directory**.
+- [ ] Define ownership for reconciliation and incident escalation when RPO is breached.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring LDAP — Configuration và nhiều LDAP URLs](https://docs.spring.io/spring-ldap/reference/configuration.html)
+- [Spring LDAP — Configuration and multiple LDAP URLs](https://docs.spring.io/spring-ldap/reference/configuration.html)
 - [Spring LDAP — `AbstractContextSource` API (setUrls, base, pooling)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html)
 - [Spring Boot — LDAP Auto-configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap)
 - [Spring Data LDAP — @EnableLdapRepositories.ldapTemplateRef](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/config/EnableLdapRepositories.html)
 - [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html)
-- [Spring LDAP — Processing DirContext và paging](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html)
+- [Spring LDAP — Processing DirContext and paging](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html)
 - [Spring LDAP — SingleContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/SingleContextSource.html)
-- [Oracle JNDI — Connection Creation, URL failover và connect timeout](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/create.html)
+- [Oracle JNDI — Connection Creation, URL failover, and connect timeout](https://docs.oracle.com/javase/jndi/tutorial/ldap/connect/create.html)
 - [Oracle JNDI — LDAP Read Timeout](https://docs.oracle.com/javase/tutorial/jndi/newstuff/readtimeout.html)
-- [Oracle JNDI — Pooling và StartTLS](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html)
+- [Oracle JNDI — Pooling and StartTLS](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html)
 - [OpenLDAP Software 2.6 Administrator's Guide — Replication/Mirror Mode](https://openldap.com/doc/admin26/replication.html)
 - [OpenLDAP Software — syncrepl (refreshOnly, refreshAndPersist)](https://www.openldap.org/doc/admin25/replication.html)
-- [RFC 4511 — LDAPv3 Protocol, LDAPResult và atomic Modify](https://www.rfc-editor.org/rfc/rfc4511.html)
+- [RFC 4511 — LDAPv3 Protocol, LDAPResult, and atomic Modify](https://www.rfc-editor.org/rfc/rfc4511.html)
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html)
 - [RFC 4513 — LDAP Authentication and Security](https://www.rfc-editor.org/rfc/rfc4513.html)
 - [RFC 4533 — LDAP Content Synchronization Operation](https://www.rfc-editor.org/rfc/rfc4533.html)
 - [RFC 2696 — LDAP Simple Paged Results Control](https://www.rfc-editor.org/rfc/rfc2696.html)
-

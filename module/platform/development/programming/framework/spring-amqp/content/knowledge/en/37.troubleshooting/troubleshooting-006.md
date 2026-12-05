@@ -1,10 +1,10 @@
-# Unacked tăng liên tục do xử lý chậm, kẹt luồng hoặc thiếu ack
+# Unacked Continuously Growing Due to Slow Processing, Blocked Threads, or Missing ACKs
 
-## 1. Hiểu sự cố trước khi chỉnh cấu hình
+## 1. Understand the Incident Before Changing Configuration
 
-Trong chương **Chẩn đoán sự cố** của **SPRING_AMQP**, ta đã có producer gửi qua `RabbitTemplate`, consumer nhận bằng `@RabbitListener`, các exchange–queue–binding định tuyến message, còn ack/retry/dead-letter bảo vệ việc xử lý. Một sự cố phổ biến khi vận hành RabbitMQ là thấy cột **Unacked** tăng và nghĩ rằng queue “đã bị hỏng”.
+In the **Troubleshooting** chapter of **SPRING_AMQP**, we have producers sending via `RabbitTemplate`, consumers receiving with `@RabbitListener`, exchanges–queues–bindings routing messages, and acks/retries/dead-lettering protecting processing. A common operational incident is seeing the **Unacked** column rise and assuming the queue "is broken."
 
-Ví dụ queue `orders.payments.q` có ba consumer, application đang nhận message, nhưng sau 10 phút:
+For example, queue `orders.payments.q` has three consumers, the app is receiving messages, yet after 10 minutes:
 
 ```text
 12:00   Ready=   20   Unacked=  30   Consumers=3
@@ -13,152 +13,152 @@ Ví dụ queue `orders.payments.q` có ba consumer, application đang nhận mes
 12:09   Ready= 2800   Unacked= 300   Consumers=3
 ```
 
-Ở đây, **Unacked đạt mức gần như cố định** trong khi **Ready tiếp tục tăng**. Nếu mỗi consumer có `prefetch=100`, giới hạn xấp xỉ `3 × 100 = 300` delivery chưa được ack giải thích vì sao broker ngừng cấp thêm message. Nguyên nhân gốc có thể là tác vụ quá chậm, các consumer bị kẹt hoặc code không ack.
+Here, **Unacked hits a nearly flat ceiling** while **Ready keeps climbing**. If each consumer has `prefetch=100`, an approximate cap of `3 x 100 = 300` unacknowledged deliveries explains why the broker stopped dispatching more messages. The root cause could be overly slow tasks, blocked consumers, or code failing to acknowledge.
 
-Đừng lập tức purge queue, restart mọi pod hoặc tăng prefetch lên hàng nghìn. Những thao tác này có thể xóa dữ liệu, làm message bị giao lại và tạo side effect trùng, hoặc chỉ chuyển backlog từ broker sang bộ nhớ JVM.
+Do not immediately purge the queue, restart all pods, or raise prefetch into the thousands. Such actions can destroy data, trigger redeliveries with duplicate side effects, or merely shift the backlog from the broker into JVM memory.
 
-**Mục tiêu:** đọc đúng chỉ số, khoanh vùng tác nhân đang giữ delivery, chứng minh vì sao ack không tiến triển, sửa an toàn và xác nhận cả luồng nghiệp vụ phục hồi.
+**Goal:** read metrics accurately, isolate what is holding deliveries, prove why acknowledgements are not advancing, fix safely, and verify full business pipeline recovery.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Ready`, `Unacked`, `Total`, delivery rate và ack rate.
-2. Sử dụng RabbitMQ Management UI, `rabbitmqctl`, HTTP API và Spring/Micrometer metrics để tìm queue, channel, consumer có vấn đề.
-3. Tách ba nhóm nguyên nhân: **xử lý chậm**, **kẹt luồng/deadlock**, **thiếu hoặc sai acknowledgement**.
-4. Hiểu `AcknowledgeMode.AUTO`, `MANUAL`, `NONE` và tương tác với prefetch, batch, transaction và async listener.
-5. Phân biệt xử lý tạm thời, retry có giới hạn, dead-letter và khôi phục connection/channel.
-6. Viết test tái hiện sự cố và runbook khắc phục không làm mất message.
+1. Distinguish `Ready`, `Unacked`, `Total`, delivery rate, and ack rate.
+2. Use RabbitMQ Management UI, `rabbitmqctl`, HTTP API, and Spring/Micrometer metrics to pinpoint problematic queues, channels, and consumers.
+3. Separate three root-cause groups: **slow processing**, **blocked threads/deadlocks**, and **missing or incorrect acknowledgement**.
+4. Understand `AcknowledgeMode.AUTO`, `MANUAL`, `NONE` and how they interact with prefetch, batching, transactions, and async listeners.
+5. Distinguish transient processing, bounded retries, dead-lettering, and connection/channel recovery.
+6. Write reproducible tests and recovery runbooks without losing messages.
 
-## 2. RabbitMQ tính Unacked như thế nào?
+## 2. How Does RabbitMQ Count Unacked?
 
-RabbitMQ AMQP 0.9.1 theo dõi các message đã **deliver đến consumer** ở chế độ cần acknowledgement nhưng **chưa nhận ack/nack/reject giải phóng delivery** trên channel. Các message đó vẫn chưa quay lại trạng thái sẵn sàng giao cho consumer khác.
+RabbitMQ AMQP 0-9-1 tracks messages **delivered to a consumer** in acknowledgement-required mode that have **not yet received an ack/nack/reject settling that delivery** on the channel. Those messages cannot yet be handed to another consumer.
 
-| Chỉ số queue | Ý nghĩa | Diễn giải |
+| Queue metric | Meaning | Interpretation |
 |---|---|---|
-| `messages_ready` | Message đang đợi được deliver | Có thể tăng khi không có consumer hoặc consumer hết credit |
-| `messages_unacknowledged` | Message đã deliver nhưng chưa được consumer xác nhận | Có thể đang xử lý, nằm trong prefetch buffer, đang kẹt hoặc code quên ack |
-| `messages` | `Ready + Unacked` tại snapshot queue | Tổng lượng message đang chờ/đang giao, không phải tổng số sự kiện lịch sử |
-| `consumers` | Số consumer đang subscribe vào queue | Không chứng minh handler đang tiến triển |
-| `deliver/get rate` | Delivery mới tới client trong một khoảng thời gian | Cần đối chiếu với `ack rate` |
-| `ack rate` | Tốc độ broker nhận acknowledgements | Gần 0 trong khi Unacked cao là tín hiệu cần điều tra |
-| `redeliver rate` | Message được giao lại | Có thể do mất connection, nack/requeue, ack timeout |
+| `messages_ready` | Messages waiting to be delivered | Can rise when there are no consumers or consumers hit credit limits |
+| `messages_unacknowledged` | Messages delivered but not yet confirmed by consumers | May be actively executing, sitting in prefetch buffers, blocked, or missing acks |
+| `messages` | `Ready + Unacked` at the queue snapshot | Total waiting/in-flight messages, not historical event totals |
+| `consumers` | Consumers currently subscribed to the queue | Does not prove handlers are making progress |
+| `deliver/get rate` | New deliveries sent to clients over a window | Must be compared against `ack rate` |
+| `ack rate` | Rate at which the broker receives acknowledgements | Near 0 while Unacked is high is an investigation signal |
+| `redeliver rate` | Messages redelivered | May come from connection loss, nack/requeue, or ack timeout |
 
-Một cách diễn giải sơ bộ trong khoảng đo:
+A rough conceptual balance over a measurement window:
 
 ```text
 Unacked(t + Δt) ≈ Unacked(t)
-               + deliveries_cần_ack
-               - deliveries_đã_settle
-               ± các thay đổi do channel/connection đóng, requeue
+               + deliveries_requiring_ack
+               - deliveries_settled
+               ± changes from closed channels/connections, requeues
 ```
 
-Đây **không phải** công thức dùng thay broker metrics; các giá trị được lấy mẫu tại thời điểm khác nhau, có batch ack, requeue và reconnect. Dù vậy, nó giúp hiểu tại sao delivery rate cao mà ack rate thấp sẽ làm lượng in-flight tăng.
+This is **not** a formula meant to replace broker metrics; values are sampled at different instants, with batch acks, requeues, and reconnects. Still, it explains why high delivery rates combined with low ack rates expand in-flight counts.
 
-### 2.1. Unacked cao không mặc định là lỗi
+### 2.1. High Unacked Is Not Automatically a Bug
 
-Với 10 consumer, mỗi consumer xử lý 100 message/giây và prefetch 200, có thể thường xuyên thấy hàng trăm message unacked dù ack rate vẫn cao và độ trễ nghiệp vụ đạt SLO. Ngược lại, **Unacked=1 kéo dài 40 phút** trên queue chứa một job quan trọng cũng là sự cố, dù con số nhỏ.
+With 10 consumers, each processing 100 messages/second and prefetch 200, seeing hundreds of unacked messages continuously can be normal while ack rate remains high and business latency meets SLOs. Conversely, **Unacked=1 stuck for 40 minutes** on a queue holding a critical job is an incident despite the small number.
 
-Hãy đánh giá theo **thời gian ở trạng thái unacked**, tốc độ ack, độ tuổi công việc, tác dụng phụ nghiệp vụ và tải thực tế, không chỉ một số đếm ở dashboard.
+Evaluate based on **time spent unacked**, ack rate, job age, business side effects, and real load—not just one raw dashboard counter.
 
-### 2.2. Unacked khác “message đang chạy trong method”
+### 2.2. Unacked Differs from "Messages Currently Executing in Java Methods"
 
-Với prefetch lớn, một consumer nhận trước nhiều delivery nhưng chỉ thực sự chạy handler cho một hoặc vài delivery. Phần còn lại có thể đang nằm trong bộ đệm client/container, **đã tính là Unacked**. Vì vậy `Unacked=250` không có nghĩa ứng dụng đang chạy 250 tác vụ Java đồng thời.
+With large prefetch, a consumer receives many deliveries upfront while executing the handler for only one or a few. The rest sit in client/container buffers, **already counted as Unacked**. Thus `Unacked=250` does not mean the application is running 250 Java tasks concurrently.
 
 ```mermaid
 flowchart LR
     P["Producer"] --> Q["Queue"]
     Q -->|"prefetch=4"| C["Consumer channel"]
-    C --> M1["Delivery A: đang xử lý"]
+    C --> M1["Delivery A: processing"]
     C --> M2["Delivery B: prefetch buffer"]
     C --> M3["Delivery C: prefetch buffer"]
     C --> M4["Delivery D: prefetch buffer"]
-    M1 -. "chỉ khi xử lý xong" .-> ACK["basicAck"]
+    M1 -. "only upon completion" .-> ACK["basicAck"]
 ```
 
-## 3. Prefetch tạo ngưỡng như thế nào?
+## 3. How Does Prefetch Create a Ceiling?
 
-`prefetchCount` giới hạn số delivery chưa ack mà RabbitMQ cho phép outstanding theo phạm vi QoS của consumer/channel. Với cấu hình thông dụng, có thể ước lượng mức trần trên một queue là:
+`prefetchCount` caps the number of unacked deliveries RabbitMQ permits outstanding within the consumer/channel QoS scope. In standard setups, the ceiling on a queue can be estimated as:
 
 ```text
 unacked_capacity ≈ active_consumers × prefetch_per_consumer
 ```
 
-Ví dụ `concurrency=4`, `prefetch=50`: mức Unacked khoảng `4 × 50 = 200` khi tất cả consumer nhận đầy. Đây là **ước lượng vận hành**, không phải bất biến tuyệt đối: shared channel, global QoS, quorum queue, thay đổi prefetch khi đang có delivery, nhiều queue/container và recovery có thể làm quan sát khác đi.
+For example, `concurrency=4`, `prefetch=50`: Unacked plateaus near `4 × 50 = 200` when all consumers fill their buffers. This is an **operational estimate**, not a rigid invariant: shared channels, global QoS, quorum queues, runtime prefetch changes mid-delivery, multiple queues/containers, and recovery can alter observations.
 
-| Hiện tượng | Diễn giải có khả năng |
+| Symptom | Likely interpretation |
 |---|---|
-| Unacked tăng rồi ổn định gần `consumers × prefetch` | Consumer đã sử dụng hết credit; xử lý/ack chậm hoặc bị chặn |
-| Unacked thấp, Ready rất cao, Consumers=0 | Không có consumer hoặc listener chưa subscribe |
-| Unacked cao, Ready=0, ack rate cao | Có thể chỉ đang tận dụng pipeline/prefetch bình thường |
-| Unacked cao, ack rate gần 0, handler duration tăng | Tác vụ kẹt, quá chậm hoặc quên ack |
-| Unacked giảm đột ngột, Ready/redeliver tăng | Channel/connection đóng, broker requeue delivery chưa ack |
-| Unacked tăng không thấy plateau | Kiểm số consumer tăng, prefetch lớn/không giới hạn, QoS, đo sai phạm vi queue |
+| Unacked rises then plateaus near `consumers × prefetch` | Consumers exhausted credit; processing/acking is slow or blocked |
+| Low Unacked, very high Ready, Consumers=0 | No consumers or listeners not subscribed |
+| High Unacked, Ready=0, high ack rate | May simply be healthy pipeline/prefetch utilization |
+| High Unacked, ack rate near 0, handler duration climbing | Tasks stuck, overly slow, or missing acks |
+| Unacked drops suddenly, Ready/redeliver spike | Channel/connection closed; broker requeued unacked deliveries |
+| Unacked grows with no plateau | Check rising consumers, huge/unlimited prefetch, QoS, or wrong queue scope |
 
-**Lưu ý:** `prefetch=0` trong AMQP 0.9.1 có ý nghĩa **không giới hạn theo QoS**, không phải “không prefetch”. Tùy queue type, broker vẫn có thể áp thêm giới hạn riêng. Khi nghi ngờ, xem **prefetch thực được broker báo trên consumer**, không chỉ thuộc tính được khai báo trong YAML.
+**Note:** `prefetch=0` in AMQP 0-9-1 means **unlimited QoS**, not "zero prefetch." Depending on queue type, the broker may still enforce internal limits. When in doubt, inspect the **actual prefetch reported by the broker per consumer**, not just the YAML property.
 
-### 3.1. Đừng chữa bằng cách tăng prefetch ngay
+### 3.1. Do Not "Fix" It by Raising Prefetch Immediately
 
-Nếu mỗi job mất 30 giây và chỉ một handler xử lý tuần tự, tăng prefetch từ 20 lên 500 **không giúp job hoàn tất nhanh hơn**. Nó chỉ chuyển nhiều message từ `Ready` sang `Unacked`, có thể làm JVM giữ nhiều payload trong memory và làm phân phối lệch về consumer chậm.
+If each job takes 30 seconds and one handler processes sequentially, raising prefetch from 20 to 500 **does not make jobs finish faster**. It simply shifts more messages from `Ready` to `Unacked`, pressures JVM heap with buffered payloads, and skews dispatch toward slower consumers.
 
-Giảm prefetch xuống 1–10 có thể phù hợp với **job nặng, kích thước lớn hoặc thời gian chạy không đều**; nhưng với message rất nhỏ và handler nhanh, prefetch quá thấp có thể giảm throughput. Hãy đo trước và sau thay đổi.
+Lowering prefetch to 1–10 suits **heavy, large, or uneven-duration jobs**; for tiny messages and fast handlers, overly low prefetch can hurt throughput. Always measure before and after changing it.
 
-## 4. Chẩn đoán theo một thứ tự có bằng chứng
+## 4. Evidence-Based Diagnostic Order
 
-Khi Unacked tăng, dùng **tín hiệu cùng khoảng thời gian** để phân biệt broker, Spring AMQP và dependency:
+When Unacked climbs, combine **time-aligned signals** to isolate the broker, Spring AMQP, and dependencies:
 
 ```mermaid
 flowchart TD
-    A["Unacked tăng / giữ cao"] --> B{"Ack rate có tiến triển?"}
-    B -->|"Có"| C["So sánh processing time, throughput, backlog tuổi"]
-    C --> D{"Tốc độ vào > tốc độ hoàn tất?"}
-    D -->|"Có"| E["Capacity/backpressure; không phải thiếu ack mặc định"]
-    D -->|"Không"| F["Kiểm prefetch, consumer count, burst"]
-    B -->|"Gần 0"| G{"Handler có đang hoạt động?"}
-    G -->|"Chạy nhưng chậm"| H["DB/API/storage timeout, CPU, GC, lock"]
-    G -->|"Blocked/waiting"| I["Thread dump, deadlock, executor starvation"]
-    G -->|"Đã xong nhưng chưa settle"| J["Ack mode, manual basicAck, wrong channel, batch/transaction"]
-    J --> K["Kiểm error handling, nack/requeue, ack timeout"]
-    H --> L["Thử fix có kiểm soát + verify business result"]
+    A["Unacked rising / staying high"] --> B{"Is ack rate progressing?"}
+    B -->|"Yes"| C["Compare processing time, throughput, backlog age"]
+    C --> D{"Ingress rate > completion rate?"}
+    D -->|"Yes"| E["Capacity/backpressure; not missing acks by default"]
+    D -->|"No"| F["Check prefetch, consumer count, bursts"]
+    B -->|"Near 0"| G{"Are handlers active?"}
+    G -->|"Running but slow"| H["DB/API/storage timeouts, CPU, GC, locks"]
+    G -->|"Blocked/waiting"| I["Thread dumps, deadlocks, executor starvation"]
+    G -->|"Finished yet unsettled"| J["Ack mode, manual basicAck, wrong channel, batch/transaction"]
+    J --> K["Check error handling, nack/requeue, ack timeout"]
+    H --> L["Test controlled fix + verify business result"]
     I --> L
     K --> L
     E --> L
 ```
 
-**Không suy nguyên nhân từ một snapshot**. Thu thập ít nhất vài mẫu liên tiếp (ví dụ mỗi 30 giây trong 3–5 phút) và đặt chúng cạnh CPU, heap/GC, thread pool, DB pool và log listener. Các khoảng thời gian chỉ mang tính minh họa; với job rất ngắn hoặc incident cấp bách phải lấy mẫu nhanh hơn.
+**Never conclude root cause from a single snapshot.** Collect at least several consecutive samples (e.g., every 30 seconds over 3–5 minutes) and line them up alongside CPU, heap/GC, thread pools, DB pools, and listener logs. Intervals are illustrative; very short jobs or urgent incidents require faster sampling.
 
-## 5. Quan sát bằng RabbitMQ Management UI, CLI và HTTP API
+## 5. Observing via RabbitMQ Management UI, CLI, and HTTP API
 
-### 5.1. Trong Management UI
+### 5.1. In the Management UI
 
-Vào queue cụ thể, kiểm:
+On the target queue page, inspect:
 
-1. `Ready / Unacked / Total` và xu hướng trong cùng cửa sổ thời gian.
-2. Publish, deliver/get, ack và redeliver rate.
-3. Consumer count, consumer tag, trạng thái connection/channel và prefetch.
-4. Queue type (classic/quorum), redelivery, DLQ, disk/memory alarms nếu có.
-5. Messages unacked ở **channel nào**, trên node/connection nào.
+1. `Ready / Unacked / Total` and trends over the same time window.
+2. Publish, deliver/get, ack, and redeliver rates.
+3. Consumer count, consumer tags, connection/channel status, and prefetch.
+4. Queue type (classic/quorum), redeliveries, DLQ, and memory/disk alarms if present.
+5. Which **channels**, nodes, and connections hold the unacked messages.
 
-Nếu queue có hàng nghìn unacked, **đừng dùng “Get messages” trên queue production để thử**: thao tác này là một consumer thao tác thật, có thể lấy/chuyển trạng thái message, nhất là khi chọn requeue sai. Đừng purge/delete queue để “reset số”.
+If a queue has thousands of unacked messages, **do not use "Get messages" on a production queue to peek**: that acts as a real consumer operation and can consume or alter message states, especially if requeue options are misselected. Never purge/delete queues to "reset numbers."
 
-### 5.2. Lệnh rabbitmqctl dùng để điều tra
+### 5.2. `rabbitmqctl` Commands for Investigation
 
-Các lệnh sau chạy **ở node RabbitMQ** hoặc môi trường có CLI và quyền phù hợp; chúng là **read-only**, không thay đổi message:
+Run these **on a RabbitMQ node** or authorized CLI environment; they are **read-only** and do not modify messages:
 
 ```bash
-# Tổng quan các queue trong vhost "/":
+# Overview of queues in vhost "/":
 rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged consumers
 
-# Xem số unacked theo channel/connection:
+# Inspect unacked counts by channel/connection:
 rabbitmqctl list_channels \
   connection number user consumer_count messages_unacknowledged prefetch_count
 
-# Xem consumer tag và prefetch của từng subscription:
+# Inspect consumer tags and prefetch per subscription:
 rabbitmqctl list_consumers -p /
 ```
 
-Với vhost không phải `/`, thay đúng tên vhost sau `-p` và kiểm quyền. Các trường được CLI hỗ trợ có thể thay đổi theo phiên bản RabbitMQ; xác nhận bằng `rabbitmqctl help list_queues`, `help list_channels` hoặc tài liệu tương ứng.
+For vhosts other than `/`, substitute the exact vhost after `-p` and check permissions. Supported CLI fields vary by RabbitMQ version; verify with `rabbitmqctl help list_queues`, `help list_channels`, or version documentation.
 
-Ví dụ giả lập kết quả để suy luận:
+Simulated output for reasoning:
 
 ```text
 Queue                Ready   Unacked  Consumers
@@ -170,25 +170,25 @@ worker-b/channel-1       100       100
 worker-c/channel-1       100       100
 ```
 
-Điều này cho thấy mỗi channel đang giữ hết credit. Nó **không cho biết** đang kẹt ở SQL, chờ API ngoài hay thiếu `basicAck`; cần tiếp tục sang logs/threads phía ứng dụng.
+This shows each channel has consumed its full credit. It **does not reveal** whether execution is stuck in SQL, waiting on an external API, or skipping `basicAck`; continue to application logs and threads.
 
-### 5.3. HTTP API và Prometheus
+### 5.3. HTTP API and Prometheus
 
-Management HTTP API cung cấp `GET /api/queues/{vhost}/{qname}`, trong đó vhost `/` thường phải URL-encode thành `%2F`. Trường thường dùng: `messages_ready`, `messages_unacknowledged`, `consumers`, `message_stats.deliver_get_details.rate` và `message_stats.ack_details.rate` (nếu API trả được dữ liệu rate ở phiên bản/cấu hình hiện tại).
+The Management HTTP API exposes `GET /api/queues/{vhost}/{qname}`, where vhost `/` must typically be URL-encoded as `%2F`. Useful fields include `messages_ready`, `messages_unacknowledged`, `consumers`, `message_stats.deliver_get_details.rate`, and `message_stats.ack_details.rate` (when rate stats are enabled/returned in your version/config).
 
-RabbitMQ Prometheus plugin cung cấp metric queue như `rabbitmq_detailed_queue_messages_unacked` ở nhóm detailed queue metrics khi kích hoạt endpoint/nhóm phù hợp. Một số môi trường mặc định chỉ lấy aggregate metrics; nếu thiếu metric chi tiết, cần bật đúng nhóm/endpoint và cân nhắc chi phí cardinality/scrape.
+The RabbitMQ Prometheus plugin exposes queue metrics such as `rabbitmq_detailed_queue_messages_unacked` in the detailed queue metric family when enabled. Some environments expose only aggregate metrics by default; if detailed metrics are missing, enable the right family/endpoint while weighing cardinality and scrape cost.
 
-Khi dashboard cho thấy Unacked cao, hãy **gắn cùng biểu đồ**:
+When dashboards show high Unacked, **plot side by side**:
 
 - Ready, Unacked, ack rate, delivery rate, redelivery rate;
-- active consumers, prefetch, channel closes và connection resets;
-- thời gian xử lý của `@RabbitListener` p50/p95/p99;
-- mức sử dụng thread pool, DB connection pool, CPU, heap và GC pause;
-- tuổi message, retry/DLQ rate và **tỷ lệ hoàn tất nghiệp vụ**.
+- Active consumers, prefetch, channel closes, and connection resets;
+- `@RabbitListener` processing latency p50/p95/p99;
+- Thread pool usage, DB connection pool, CPU, heap, and GC pauses;
+- Message age, retry/DLQ rate, and **business completion rate**.
 
-## 6. Nguyên nhân A: xử lý nghiệp vụ quá chậm
+## 6. Root Cause A: Business Processing Is Too Slow
 
-Một listener đồng bộ đang làm tác vụ nặng:
+A synchronous listener performing heavy work:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -204,7 +204,7 @@ public class PaymentConsumer {
 
     @RabbitListener(id = "paymentConsumer", queues = "orders.payments.q")
     public void onMessage(String message) {
-        // AUTO ack: chỉ ack khi method kết thúc bình thường.
+        // AUTO ack: acks only when the method returns normally.
         service.applyOnce(message);
     }
 }
@@ -214,45 +214,45 @@ interface PaymentService {
 }
 ```
 
-Nếu `service.applyOnce` mất 15 giây vì gọi HTTP không có timeout, Unacked sẽ chiếm credit trong suốt thời gian đó. Ngay cả khi business logic đúng, tốc độ arrival lớn hơn tốc độ completion sẽ tạo backlog.
+If `service.applyOnce` takes 15 seconds due to an HTTP call without a timeout, Unacked holds credit the entire time. Even when business logic is right, an arrival rate exceeding completion rate builds backlog.
 
-### 6.1. Phân tích từ số liệu
+### 6.1. Analyzing from the Numbers
 
-Giả sử mỗi worker xử lý tuần tự một job trung bình 10 giây:
+Suppose each worker processes sequentially at 10 seconds per job on average:
 
 ```text
-1 worker ≈ 0,1 job/giây
-5 workers ≈ 0,5 job/giây (lý tưởng, nếu không tranh tài nguyên)
-Producer gửi 3 job/giây → backlog tăng ≈ 2,5 job/giây
+1 worker ≈ 0.1 job/sec
+5 workers ≈ 0.5 job/sec (ideal, assuming no resource contention)
+Producer sends 3 jobs/sec -> backlog grows ≈ 2.5 jobs/sec
 ```
 
-Nếu tăng 5 lên 20 workers nhưng DB pool chỉ có 8 connection, hiệu năng có thể không tăng tuyến tính. Nhiều worker đứng chờ pool làm Unacked nhiều hơn; một số job mất quá lâu và có thể trúng consumer acknowledgement timeout.
+Scaling from 5 to 20 workers while the DB pool has only 8 connections will not scale throughput linearly. Workers pile up waiting for connections, pushing Unacked higher; some jobs wait long enough to hit the consumer acknowledgement timeout.
 
-### 6.2. Cần đo chính xác từng bước của handler
+### 6.2. Measure Each Handler Step Precisely
 
-Thay vì chỉ đo tổng method:
+Instead of measuring only total method duration:
 
-| Giai đoạn | Điều cần đo | Dấu hiệu |
+| Stage | What to measure | Clues |
 |---|---|---|
-| Deserialize/validate | Payload size, thời gian parse, lỗi schema | CPU cao hoặc poison message |
-| Chờ connection pool | Hikari active/idle/pending/timeouts | DB pool cạn, transaction giữ connection |
-| SQL transaction | Slow query, lock wait, commit time | Lock contention, deadlock, index thiếu |
-| HTTP/gRPC bên ngoài | Latency, timeout, retry, status | Dependency chậm, không đặt deadline |
-| Object storage | Throughput, upload latency, throttling | Payload quá lớn hoặc bandwidth thấp |
-| Ack/settlement | Ack rate và channel errors | Method xong nhưng ack không đi được |
+| Deserialize/validate | Payload size, parse time, schema errors | High CPU or poison messages |
+| Connection pool wait | Hikari active/idle/pending/timeouts | DB pool exhausted, transactions holding connections |
+| SQL transaction | Slow queries, lock waits, commit time | Lock contention, deadlocks, missing indexes |
+| External HTTP/gRPC | Latency, timeouts, retries, status codes | Slow dependency, missing deadlines |
+| Object storage | Throughput, upload latency, throttling | Oversized payloads or low bandwidth |
+| Ack/settlement | Ack rate and channel errors | Method finished yet ack fails to send |
 
-Khắc phục theo bottleneck: tối ưu query/index, giới hạn HTTP timeouts, giảm synchronous fanout, tách job dài, sử dụng bulkhead/circuit breaker, cân bằng concurrency với DB pool. **Không** chỉ tăng `prefetch` để che việc service không đủ công suất.
+Fix the actual bottleneck: tune queries/indexes, enforce HTTP timeouts, reduce synchronous fanout, split long jobs, add bulkheads/circuit breakers, and match concurrency to DB pools. **Never** raise `prefetch` just to mask insufficient service capacity.
 
-## 7. Nguyên nhân B: thread bị BLOCKED, WAITING hoặc deadlock
+## 7. Root Cause B: Threads Are BLOCKED, WAITING, or Deadlocked
 
-Một consumer có thể nhận message, giữ unacked nhưng handler không tiến triển vì:
+A consumer can receive messages and hold them unacked while handlers make zero progress because of:
 
-- Đợi `synchronized` lock, `ReentrantLock` hoặc transaction/row lock;
-- Đợi `CompletableFuture.join()`, `Future.get()` không có timeout;
-- Thread pool starvation: handler submit task vào chính executor đã hết worker rồi chờ task hoàn tất;
-- Chờ kết quả request–reply hoặc external HTTP không có deadline;
-- GC pause dài, CPU throttling, memory pressure hoặc native I/O blocking;
-- Handler bị deadlock khi hai transaction lấy lock theo thứ tự ngược nhau.
+- Waiting on `synchronized` monitors, `ReentrantLock`, or DB transaction/row locks;
+- Blocking on `CompletableFuture.join()` or `Future.get()` without timeouts;
+- Thread pool starvation: handlers submit subtasks onto the same saturated executor and wait for completion;
+- Waiting indefinitely on request–reply or external HTTP calls;
+- Long GC pauses, CPU throttling, memory pressure, or blocking native I/O;
+- Deadlocks when two transactions acquire locks in opposite orders.
 
 ```mermaid
 sequenceDiagram
@@ -262,69 +262,69 @@ sequenceDiagram
     participant D as Database
     R->>L: Deliver M1
     L->>E: Submit subtask
-    Note over E: Mọi worker đang bận<br/>hoặc chờ lại chính pool
-    L->>L: future.get() chờ vô hạn
-    Note over R,L: M1 giữ Unacked, không có ACK
-    R-->>L: Dừng cấp khi prefetch đầy
+    Note over E: All workers busy<br/>or waiting on the same pool
+    L->>L: future.get() waits forever
+    Note over R,L: M1 stays Unacked, no ACK
+    R-->>L: Stops delivering once prefetch full
 ```
 
-**Cảnh báo về sơ đồ:** Chuỗi ở trên minh họa thread bị đợi; điều kiện starvation thực tế phụ thuộc vào executor, queue và số worker.
+**Diagram caveat:** This sequence illustrates a blocked waiting thread; actual starvation behavior depends on executor, queue, and worker counts.
 
-### 7.1. Tìm bằng thread dump và metrics
+### 7.1. Finding It via Thread Dumps and Metrics
 
-Trong môi trường staging hoặc pod có quyền thao tác JVM:
+In staging or pods where JVM diagnostics are authorized:
 
 ```bash
-# Liệt kê Java process để xác định đúng PID trong container:
+# List Java processes to find the exact PID inside the container:
 jcmd -l
 
-# Chụp thread dump process Java cụ thể (thay <JAVA_PID>):
+# Capture a thread dump for that Java PID (replace <JAVA_PID>):
 jcmd <JAVA_PID> Thread.print -l
 ```
 
-Thực tế container có thể không có `jcmd`/JDK tools. Khi đó dùng cơ chế thread dump/JFR/Actuator dành cho vận hành đã phân quyền hoặc debug image tương thích. Không tự cài debug tool vào pod production khi chưa có phê duyệt.
+Production containers often lack `jcmd`/JDK tools. Use authorized operational thread dump/JFR/Actuator endpoints or compatible debug images. Never install debug tools into production pods without approval.
 
-Trong dump, tìm listener thread theo tên executor và stack trace:
+In the dump, locate listener threads by executor name and stack trace:
 
-| Thread state/stack | Gợi ý | Bước tiếp theo |
+| Thread state/stack | Indication | Next step |
 |---|---|---|
-| `BLOCKED` tại lock ứng dụng | Contention hoặc deadlock | Xem lock owner, thứ tự lock, độ dài critical section |
-| `WAITING` ở `CompletableFuture.get()/join()` | Wait không timeout hoặc executor starvation | Kiểm thread pool, completion callback, timeout |
-| `WAITING/TIMED_WAITING` ở pool/HTTP | I/O/connection pool dependency | So khớp pool saturation, request latency và deadline |
-| `RUNNABLE` liên tục với CPU cao | Loop, serialization, thuật toán nặng | CPU profile/JFR, payload size |
-| Worker không xuất hiện hoặc container stopped | Listener lifecycle/connection | Kiểm consumer tag, `RabbitListenerEndpointRegistry`, recovery |
+| `BLOCKED` on app lock | Contention or deadlock | Inspect lock owner, lock ordering, critical section length |
+| `WAITING` at `CompletableFuture.get()/join()` | Untimed wait or executor starvation | Inspect thread pool, completion callbacks, timeouts |
+| `WAITING/TIMED_WAITING` on pool/HTTP | I/O or connection pool dependency | Correlate pool saturation, request latency, deadlines |
+| Continuously `RUNNABLE` with high CPU | Infinite loop, serialization, heavy algorithm | CPU profile/JFR, payload size |
+| Missing workers or stopped container | Listener lifecycle/connection | Check consumer tags, `RabbitListenerEndpointRegistry`, recovery |
 
-Một thread ở `WAITING` **không luôn là lỗi**: thread nhàn rỗi hợp lệ cũng waiting. Phải đối chiếu với stack, số message unacked do consumer đó giữ và **không có completion theo thời gian**. Lấy nhiều thread dump cách nhau để xem stack có tiến triển, thay vì kết luận từ một snapshot.
+A thread in `WAITING` **is not always a bug**: idle threads legitimately wait. Correlate the stack trace with unacked counts held by that consumer and **lack of completions over time**. Take multiple thread dumps spaced apart to verify whether stacks advance instead of judging from one snapshot.
 
-### 7.2. Ví dụ anti-pattern gây starvation
+### 7.2. Anti-Pattern Causing Starvation
 
 ```java
-// KHÔNG NÊN: đợi tác vụ con trên executor có thể đang bị chiếm hết.
+// AVOID: waiting on a subtask on an executor that may already be exhausted.
 public void process(String message) {
     CompletableFuture<Void> future =
             CompletableFuture.runAsync(() -> saveToDatabase(message),
                     boundedExecutor);
-    future.join(); // Có thể treo nếu boundedExecutor bão hòa.
+    future.join(); // Can hang if boundedExecutor is saturated.
 }
 ```
 
-Nếu handler vẫn phải chờ, cần executor đủ năng lực, timeout/budget và chính sách từ chối/backpressure. Nếu thiết kế bất đồng bộ thực sự, dùng API listener async được framework hỗ trợ và đảm bảo acknowledgement xảy ra theo **thời điểm future hoàn thành**, không phải khi vừa submit việc.
+If handlers must wait, provide sufficient executor capacity, timeouts/budgets, and rejection/backpressure policies. If designing true async processing, use framework-supported async listener APIs and tie acknowledgement to **future completion**, not task submission.
 
-## 8. Nguyên nhân C: thiếu ACK hoặc ACK sai cách
+## 8. Root Cause C: Missing ACK or Wrong Acknowledgement Mode
 
-Spring AMQP có ba `AcknowledgeMode` thường gặp. Đừng nhầm tên Spring `AUTO` với automatic acknowledgement của RabbitMQ.
+Spring AMQP has three common `AcknowledgeMode` values. Do not confuse Spring's `AUTO` with RabbitMQ's automatic acknowledgement.
 
-| Chế độ Spring | Broker chờ ack? | Ai ack? | Hậu quả nếu sai |
+| Spring mode | Does broker expect ack? | Who acks? | Consequence if misused |
 |---|---|---|---|
-| `AUTO` (**mặc định**) | Có | Container sau listener trả thành công; lỗi đi qua chính sách exception/requeue | Handler chậm/kẹt giữ Unacked; không cần gọi `basicAck` thủ công |
-| `MANUAL` | Có | Ứng dụng phải `basicAck`, `basicNack` hoặc `basicReject` đúng delivery trên channel nhận | Quên settle khiến Unacked giữ đến khi channel đóng hoặc timeout |
-| `NONE` | Không, broker coi đã giao là xong | Không có ack từ listener | Unacked thường không là chỉ số của delivery này; lỗi xử lý có nguy cơ mất message |
+| `AUTO` (**default**) | Yes | Container after listener returns normally; errors follow exception/requeue policy | Slow/stuck handlers hold Unacked; no manual `basicAck` needed |
+| `MANUAL` | Yes | App must call `basicAck`, `basicNack`, or `basicReject` on the receiving channel | Forgetting to settle pins Unacked until channel closes or times out |
+| `NONE` | No, broker treats delivery as settled | No ack from listener | Unacked is generally not tracked for these deliveries; crash risks data loss |
 
-**Không “sửa Unacked” bằng cách chuyển sang `NONE`** cho công việc quan trọng. Việc broker không còn giữ message unacked lúc đó chỉ chuyển rủi ro thành **mất công việc khi consumer chết**.
+**Never "fix Unacked" by switching to `NONE`** for critical workloads. Clearing Unacked from the broker merely converts the problem into **lost work when consumers crash**.
 
-### 8.1. Cấu hình Spring Boot và các thuộc tính liên quan
+### 8.1. Spring Boot Configuration and Related Properties
 
-Ví dụ `application.yml` cho `SimpleRabbitListenerContainerFactory` mặc định của Spring Boot có `spring-rabbit`:
+Example `application.yml` for Spring Boot's default `SimpleRabbitListenerContainerFactory` with `spring-rabbit`:
 
 ```yaml
 spring:
@@ -338,9 +338,9 @@ spring:
         default-requeue-rejected: false
 ```
 
-Với cấu hình này, ba consumer có tổng mức in-flight khoảng 30 delivery trong điều kiện thường. `default-requeue-rejected=false` không phải cách xóa lỗi: cần DLX/DLQ hoặc recoverer đúng để tránh mất message khi handler thất bại. Một listener dùng `containerFactory` riêng sẽ **không chắc kế thừa** tất cả property ở `spring.rabbitmq.listener.simple.*`; kiểm cấu hình factory thực và consumer prefetch trên broker.
+With this setup, three consumers hold roughly 30 in-flight deliveries under normal load. `default-requeue-rejected=false` does not magically cure errors: you need a proper DLX/DLQ or recoverer to avoid losing failed messages. A listener specifying a custom `containerFactory` **may not inherit** all `spring.rabbitmq.listener.simple.*` properties; inspect the actual factory bean and broker-reported consumer prefetch.
 
-### 8.2. Mẫu an toàn nhất khi xử lý đồng bộ: để container AUTO ack
+### 8.2. Safest Pattern for Synchronous Processing: Let Container `AUTO` Ack
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -358,13 +358,13 @@ public class InvoiceWorker {
     @RabbitListener(queues = "invoices.jobs.q")
     public void onMessage(String raw) {
         try {
-            service.processOnce(raw); // Transaction/idempotency ở service.
-            // Trả về bình thường: container AUTO ack.
+            service.processOnce(raw); // Transaction/idempotency inside service.
+            // Normal return: container AUTO acks.
         } catch (BadInvoicePayloadException invalid) {
-            // Với DLX, reject(no requeue) có thể chuyển sang DLQ.
+            // With DLX, reject(no requeue) routes to DLQ.
             throw new AmqpRejectAndDontRequeueException("BAD_INVOICE_PAYLOAD");
         }
-        // Không bắt mọi Throwable rồi return: sẽ ACK nhầm message lỗi.
+        // Never catch Throwable and return normally: that ACKs failed messages.
     }
 }
 
@@ -375,11 +375,11 @@ interface InvoiceApplicationService {
 class BadInvoicePayloadException extends RuntimeException {}
 ```
 
-Nếu `service.processOnce` ném lỗi tạm thời, container xử lý theo retry/recoverer/error handler đã cấu hình; không mặc định mọi lỗi sẽ vào DLQ hay được retry đúng budget. Đối với DB transaction, phải bảo đảm commit hoàn tất **trước khi listener trả về thành công**, vì ack của broker không commit chung nguyên tử với database.
+If `service.processOnce` throws transient errors, the container applies configured retries/recoverers/error handlers; do not assume every error goes to DLQ or retries within budget without verifying config. For DB transactions, ensure commits finish **before the listener returns**, because broker ACKs do not commit atomically with the database.
 
-### 8.3. Mẫu MANUAL acknowledgement đúng delivery tag
+### 8.3. `MANUAL` Acknowledgement Pattern with Correct Delivery Tag
 
-Trong những trường hợp cần manual ack, `Channel` và `deliveryTag` được cung cấp trong listener:
+When manual ack is necessary, `Channel` and `deliveryTag` are injected into the listener:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -404,13 +404,13 @@ public class ManualInvoiceWorker {
     public void onMessage(String raw, Channel channel,
             @Header(AmqpHeaders.DELIVERY_TAG) long tag) throws IOException {
         try {
-            service.processOnce(raw); // Chỉ return sau commit.
-            channel.basicAck(tag, false); // Chỉ ACK delivery hiện tại.
+            service.processOnce(raw); // Return only after commit.
+            channel.basicAck(tag, false); // ACK only the current delivery.
         } catch (BadInvoicePayloadException permanent) {
-            channel.basicReject(tag, false); // DLQ nếu đã có DLX.
+            channel.basicReject(tag, false); // To DLQ if DLX is configured.
         } catch (TemporaryInvoiceException transientFailure) {
-            // Mẫu tối giản: reject sang DLQ/quarantine, KHÔNG hot requeue.
-            // Retry trì hoãn phải nằm trong pipeline riêng có giới hạn.
+            // Minimal pattern: reject to DLQ/quarantine, NO hot requeue.
+            // Delayed retries belong in a separate bounded pipeline.
             channel.basicNack(tag, false, false);
         }
     }
@@ -419,18 +419,18 @@ public class ManualInvoiceWorker {
 class TemporaryInvoiceException extends RuntimeException {}
 ```
 
-Đây là **phương án thay thế** cho listener `AUTO` và dùng queue riêng trong ví dụ; đừng tạo cả hai listener cạnh tranh trên cùng queue khi học. Trong thực tế cần xác nhận queue có DLX, thiết kế retry giới hạn, tracing/metrics và không đưa nguyên exception chứa payload/PII vào log.
+This is an **alternative** to the `AUTO` listener and uses its own queue in the example; do not run both competing on one queue while studying. In production, verify the queue has a DLX, bounded retries, tracing/metrics, and avoid logging raw exceptions containing payloads or PII.
 
-Điều kiện sống còn của `MANUAL`:
+Critical rules for `MANUAL`:
 
-- Mỗi delivery phải được settle **một lần**: ack, nack hoặc reject phù hợp.
-- Gửi ack bằng **chính Channel đã nhận delivery tag**. Delivery tag chỉ có ý nghĩa trong channel đó.
-- `basicAck(tag, false)` là ack một delivery; `multiple=true` có thể ack **tất cả delivery tag trước đó còn outstanding** trên cùng channel — nguy hiểm nếu có xử lý song song.
-- Đừng gọi ack hai lần hoặc ack tag không tồn tại: RabbitMQ có thể đóng channel với `PRECONDITION_FAILED - unknown delivery tag`.
-- Khi `basicAck` bị `IOException`, không được mặc định chắc broker chưa nhận ack. Dùng idempotency vì message có thể redeliver.
-- Nếu method ném exception **trước khi vào try/catch**, hoặc code chỉ log rồi return mà không ack, delivery có thể tiếp tục ở trạng thái unacked. Phải kiểm cả converter/error handler và mọi nhánh điều khiển.
+- Every delivery must be settled **exactly once**: ack, nack, or reject appropriately.
+- Send the ack on the **exact `Channel` that received the delivery tag**. Delivery tags are channel-scoped.
+- `basicAck(tag, false)` acks one delivery; `multiple=true` can ack **all earlier outstanding delivery tags** on that channel—dangerous with concurrent processing.
+- Never ack twice or ack an unknown tag: RabbitMQ can close the channel with `PRECONDITION_FAILED - unknown delivery tag`.
+- If `basicAck` throws `IOException`, do not assume the broker never received the ack. Rely on idempotency because redelivery may occur.
+- If the method throws **before entering try/catch**, or code merely logs and returns without acking, the delivery stays unacked. Audit converters/error handlers and every control-flow branch.
 
-### 8.4. Mẫu dễ gây leak: return sớm
+### 8.4. Classic Leak Pattern: Early Return
 
 ```java
 @RabbitListener(queues = "invoices.manual.q", ackMode = "MANUAL")
@@ -438,7 +438,7 @@ public void bad(String raw, Channel channel,
         @Header(AmqpHeaders.DELIVERY_TAG) long tag) throws IOException {
 
     if (raw.isBlank()) {
-        return; // BUG: Không ACK/NACK/REJECT.
+        return; // BUG: No ACK/NACK/REJECT.
     }
 
     service.processOnce(raw);
@@ -446,101 +446,101 @@ public void bad(String raw, Channel channel,
 }
 ```
 
-Khi có nhiều message lỗi `raw.isBlank()`, Unacked sẽ tăng đến ngưỡng prefetch; Ready có thể tăng tiếp. Đây là trường hợp **thiếu ack thật**, khác với handler đang chạy chậm.
+When many messages hit `raw.isBlank()`, Unacked climbs to the prefetch ceiling and Ready backs up behind it. This is a true **missing ack** leak, distinct from a slow handler.
 
-## 9. Một số bẫy Spring AMQP: async, batch và transaction
+## 9. Spring AMQP Traps: Async, Batching, and Transactions
 
-### 9.1. Listener tạo task async rồi return quá sớm
+### 9.1. Listener Spawns Async Task and Returns Too Early
 
 ```java
 @RabbitListener(queues = "invoices.jobs.q")
 public void brokenAsync(String raw) {
     executor.submit(() -> service.processOnce(raw));
-    // AUTO ack khi method này return, KHÔNG đợi task con.
+    // AUTO acks as soon as this method returns, WITHOUT waiting for the subtask.
 }
 ```
 
-Đây **không gây Unacked cao** mà là lỗi ngược lại: message **được ack quá sớm**, khi nghiệp vụ chưa hoàn tất. Đừng “chữa” Unacked bằng kiểu offload này vì có thể mất dữ liệu nếu executor/process chết sau ack.
+This **does not cause high Unacked**—it causes the opposite defect: messages are **acked prematurely**, before business work finishes. Never "cure" high Unacked by offloading work like this, or you risk losing data if the executor/process dies after ack.
 
-Spring AMQP có hỗ trợ `@RabbitListener` trả `CompletableFuture<?>`/`Mono<?>` với semantics async acknowledgement. Với phiên bản hỗ trợ, container phải dùng `AcknowledgeMode.MANUAL` (Spring AMQP có thể tự điều chỉnh khi phát hiện async return type), và settlement phải gắn với **completion**, kể cả exceptional completion. Đọc tài liệu của phiên bản đang dùng; không giả định một method trả future bất kỳ luôn có cùng behavior.
+Spring AMQP supports `@RabbitListener` methods returning `CompletableFuture<?>`/`Mono<?>` with async acknowledgement semantics. In versions supporting this, the container must use `AcknowledgeMode.MANUAL` (Spring AMQP may adjust this automatically when detecting async return types), and settlement must bind to **future completion**, including exceptional completion. Consult docs for your exact version; never assume any future-returning method behaves identically.
 
-### 9.2. Batch và ACK trễ theo thiết kế
+### 9.2. Batching and Intentional Delayed ACKs
 
-Spring AMQP `SimpleMessageListenerContainer` có `batchSize`, `consumerBatchEnabled`; `DirectMessageListenerContainer` có `messagesPerAck` và `ackTimeout`. Trong một số cấu hình, container **trì hoãn gửi ack** để xử lý theo batch hoặc giảm overhead mạng.
+Spring AMQP `SimpleMessageListenerContainer` has `batchSize` and `consumerBatchEnabled`; `DirectMessageListenerContainer` has `messagesPerAck` and `ackTimeout`. In some configurations, containers **defer sending acks** to process batches or cut network overhead.
 
-Vì vậy, quan sát ack rate thành những **đợt** không nhất thiết có nghĩa thiếu ack. Kiểm:
+Therefore, seeing ack rates arrive in **bursts** does not automatically mean missing acks. Check:
 
-1. Loại listener container: SMLC hay DMLC.
-2. `batchSize` / `messagesPerAck` / `ackTimeout` / `receiveTimeout` thực tế.
-3. Transaction `channelTransacted` và thời điểm `tx.commit`.
-4. Prefetch có thể được nâng tự động nếu batch size hoặc messages-per-ack lớn hơn prefetch.
+1. Listener container type: SMLC vs DMLC.
+2. Effective `batchSize` / `messagesPerAck` / `ackTimeout` / `receiveTimeout`.
+3. `channelTransacted` transactions and `tx.commit` timing.
+4. Prefetch, which may automatically increase if batch size or messages-per-ack exceeds prefetch.
 
-Không sửa code manual ack nếu vấn đề thực sự là cấu hình batch đã chọn. Đánh giá latency budget và tác động khi crash giữa hai đợt ack.
+Do not rewrite manual ack code if the real behavior comes from configured batching. Evaluate latency budgets and crash impact between ack intervals.
 
-### 9.3. Database commit và broker ack không có giao dịch nguyên tử mặc định
+### 9.3. Database Commit and Broker Ack Are Not Atomic by Default
 
-Một handler có thể commit DB rồi timeout trước ack; RabbitMQ redeliver, message được xử lý lại. Dù số Unacked giảm sau reconnect, đó **không phải bằng chứng business đúng**. Cần một `eventId`/`operationId` bền, unique constraint và logic idempotent.
+A handler may commit to the DB and time out before acking; RabbitMQ redelivers and the message executes again. Even if Unacked drops after reconnect, that **is not proof of exact business correctness**. You need durable `eventId`/`operationId` values, unique constraints, and idempotent logic.
 
-## 10. Delivery acknowledgement timeout theo phiên bản RabbitMQ
+## 10. Delivery Acknowledgement Timeout Across RabbitMQ Versions
 
-RabbitMQ có cơ chế **consumer delivery acknowledgement timeout** nhằm tránh một delivery bị giữ quá lâu. Không nên tự khẳng định behavior giống nhau ở mọi phiên bản:
+RabbitMQ enforces a **consumer delivery acknowledgement timeout** to prevent deliveries from being held indefinitely. Never assume identical behavior across all versions:
 
-| Broker | Cần lưu ý |
+| Broker | Things to note |
 |---|---|
-| RabbitMQ **3.13 / 4.0 / 4.1** | Delivery ack timeout theo cấu hình có thể đóng channel với `PRECONDITION_FAILED` khi delivery quá hạn; các delivery chưa ack trên channel đó có thể bị requeue |
-| RabbitMQ **4.3+** | Tài liệu hiện hành nêu delivery acknowledgement timeouts **chỉ hỗ trợ quorum queues**; với AMQP 0.9.1 broker có thể cancel consumer nếu client hỗ trợ consumer-cancel notification, nếu không sẽ đóng channel |
-| Mọi phiên bản | Kiểm loại queue, chính sách `consumer_timeout`, log broker và phiên bản trước khi suy ra nguyên nhân |
+| RabbitMQ **3.13 / 4.0 / 4.1** | Configured delivery ack timeout can close the channel with `PRECONDITION_FAILED` when overdue; unacked deliveries on that channel may be requeued |
+| RabbitMQ **4.3+** | Current docs state delivery acknowledgement timeouts **only support quorum queues**; on AMQP 0-9-1 the broker may cancel the consumer if the client supports consumer-cancel notifications, otherwise it closes the channel |
+| All versions | Inspect queue type, `consumer_timeout` policy, broker logs, and exact version before concluding root cause |
 
-Giá trị mặc định thường được tài liệu mô tả là **30 phút**, nhưng kiểm cấu hình thực của cluster. Với RabbitMQ 4.3+ khi dùng quorum queue, queue hoặc consumer có thể có timeout riêng theo tính năng được broker hỗ trợ. Đừng tăng vô hạn chỉ để che handler treo: thời gian giữ unacked quá lâu ảnh hưởng đến recovery và lưu trữ.
+The commonly documented default is **30 minutes**, though you should verify your cluster's live configuration. In RabbitMQ 4.3+ with quorum queues, individual queues or consumers may have dedicated timeouts where supported. Never raise timeouts endlessly to mask hung handlers: holding unacked messages for too long harms recovery and storage.
 
-Ví dụ dấu hiệu trong broker log:
+Example clue in broker logs:
 
 ```text
 PRECONDITION_FAILED - delivery acknowledgement on channel ... timed out
 ```
 
-Khi thấy `PRECONDITION_FAILED`, cần phân biệt **delivery acknowledgement timeout** với **unknown delivery tag** do double ack hoặc ack trên sai channel; cùng thuộc channel exception nhưng nguyên nhân và cách sửa khác nhau.
+When seeing `PRECONDITION_FAILED`, distinguish **delivery acknowledgement timeout** from **unknown delivery tag** caused by double-acking or acking on the wrong channel; both are channel exceptions yet have different causes and fixes.
 
-### 10.1. Khi nào nên tăng timeout?
+### 10.1. When Should You Raise the Timeout?
 
-Chỉ cân nhắc khi job **hợp lệ** có thời gian chạy tối đa đã đo vượt timeout, đã có heartbeat/progress monitoring, memory budget, concurrency và chính sách retry. Với công việc kéo dài nhiều giờ, hãy cân nhắc **chia tác vụ thành bước nhỏ và checkpoint bền**, thay vì giữ một delivery chưa ack rất lâu.
+Only consider it when a **legitimate** job has a measured worst-case runtime exceeding the timeout, alongside heartbeat/progress monitoring, memory budgets, concurrency limits, and retry policies. For multi-hour jobs, prefer **splitting work into smaller steps with durable checkpoints** instead of holding one unacked delivery for hours.
 
-## 11. Khôi phục an toàn: xử lý theo từng nhóm nguyên nhân
+## 11. Safe Recovery: Handling Each Root-Cause Group
 
-| Nhóm nguyên nhân | Biện pháp ưu tiên | Điều tuyệt đối tránh |
+| Root-cause group | Priority action | Strictly avoid |
 |---|---|---|
-| Handler quá chậm | Timeouts cho DB/HTTP; tối ưu query; giảm payload; tune pool và concurrency có đo lường | Tăng prefetch vô hạn |
-| Thread deadlock/starvation | Thread dump, xác định lock/executor, sửa chu kỳ chờ hoặc thiếu worker | Restart vô thức mà không giữ bằng chứng |
-| MANUAL thiếu ack ở một nhánh | Đảm bảo settle mọi đường đi; kiểm tag/channel; integration test | Chuyển sang `NONE` để Unacked biến mất |
-| Ack sai channel/double ack | Gắn ack với Channel của delivery, chỉ ack một lần | Gửi lại basicAck trên channel mới với tag cũ |
-| Batch/transaction trì hoãn ack | Kiểm batchSize/messagesPerAck/tx.commit; điều chỉnh theo latency SLO | Phá batch mà không biết tác động throughput |
-| Dependency tạm unavailable | Retry hữu hạn, backoff + jitter, DLQ/outbox | `basicNack(requeue=true)` liên tục gây hot loop |
-| Consumer sắp shutdown | Graceful drain, deadline, idempotency, redelivery | Kill hàng loạt ngay giữa DB commit và ack |
-| Broker consumer timeout | Kiểm phiên bản/queue type, phát hiện handler treo; timeout đủ cho job hợp lệ | Tăng timeout như cách sửa deadlock |
+| Handler too slow | Add DB/HTTP timeouts; optimize queries; trim payloads; tune pools and concurrency with measurements | Unlimited prefetch increases |
+| Thread deadlock/starvation | Thread dumps, identify lock/executor, fix wait cycles or worker starvation | Blindly restarting without preserving evidence |
+| MANUAL missing ack on a branch | Settle every code path; verify tag/channel; add integration tests | Switching to `NONE` to make Unacked vanish |
+| Wrong channel / double ack | Bind ack to the delivery's `Channel`; ack only once | Sending `basicAck` on a new channel with an old tag |
+| Batch/transaction delaying acks | Inspect `batchSize`/`messagesPerAck`/`tx.commit`; tune to latency SLO | Disabling batching without assessing throughput impact |
+| Dependency temporarily unavailable | Bounded retries, backoff + jitter, DLQ/outbox | Tight `basicNack(requeue=true)` hot loops |
+| Consumer shutting down | Graceful drain, deadlines, idempotency, redelivery handling | Mass-killing pods mid-DB-commit/ack |
+| Broker consumer timeout | Check version/queue type, catch hung handlers; size timeout for valid jobs | Raising timeout as a "fix" for deadlocks |
 
-### 11.1. Có nên restart consumer/pod để “giải phóng Unacked”?
+### 11.1. Should You Restart Consumers/Pods to "Free Up Unacked"?
 
-Khi channel/connection đóng, RabbitMQ thường **tự requeue những delivery chưa ack** (AMQP 0.9.1 manual acknowledgement), và message có thể chuyển từ Unacked về Ready rồi redeliver sang worker khác. Điều này không có nghĩa sự cố đã được sửa; nếu worker mới vẫn kẹt ở DB, Unacked sẽ tăng lại.
+When a channel/connection closes, RabbitMQ normally **requeues unacknowledged deliveries** (AMQP 0-9-1 manual acknowledgement), moving them from Unacked back to Ready for redelivery to other workers. This does not fix the underlying defect; if new workers stall on the same DB lock, Unacked climbs right back.
 
-Nếu cần restart vì process bị deadlock thật:
+If a restart is truly needed due to a deadlocked process:
 
-1. Thu thập snapshot metrics, consumer tag, thread dump/log an toàn.
-2. Ngăn nhận thêm công việc mới và tiến hành graceful stop trong thời gian đã đo.
-3. Xác minh DB/outbox/idempotency chịu được redelivery và message đang xử lý dở.
-4. Restart **có kiểm soát**, tránh restart toàn bộ replica cùng lúc.
-5. Theo dõi ack rate, business completion, redeliver/DLQ và backlog sau restart.
+1. Capture metric snapshots, consumer tags, thread dumps, and safe logs.
+2. Stop accepting new work and perform a graceful stop within a measured timeout.
+3. Verify DB/outbox/idempotency can tolerate redelivery of in-flight messages.
+4. Perform a **controlled** rolling restart—avoid restarting all replicas simultaneously.
+5. Monitor ack rate, business completion, redelivery/DLQ, and backlog after restart.
 
-Không đóng connection production chỉ để làm đẹp biểu đồ Unacked. Một delivery đã commit DB nhưng chưa ack có thể được giao lại và gây side effect trùng nếu thiếu idempotency.
+Never kill production connections merely to make Unacked graphs look cleaner. A delivery that already committed to the DB without acking will be redelivered and cause duplicate side effects if idempotency is missing.
 
-### 11.2. Có nên purge hoặc delete queue?
+### 11.2. Should You Purge or Delete the Queue?
 
-**Không.** Purge tác động tới những message **Ready**, không giải quyết nguyên nhân của delivery **Unacked** trên consumer đang hoạt động. Delete queue có thể phá hủy dữ liệu và hợp đồng topology; cũng không chữa deadlock trong ứng dụng.
+**No.** Purge only affects **Ready** messages and does nothing to fix **Unacked** deliveries on stuck consumers. Deleting a queue destroys data and breaks topology contracts; it also never fixes an application deadlock.
 
-Chỉ dùng purge/delete trong bài test cô lập với sự chấp thuận và dữ liệu test thuộc sở hữu, không dùng như một lệnh khôi phục Unacked trên queue nghiệp vụ.
+Use purge/delete only in isolated tests with explicit approval and owned test data—never as a recovery command for Unacked on business queues.
 
-## 12. Ví dụ instrument listener để biết nó kẹt ở đâu
+## 12. Example Listener Instrumentation to Locate Stalls
 
-Log không nên dump payload, token hay thông tin cá nhân. Dùng `eventId` ngẫu nhiên đã validate, mã giai đoạn, error code và thời gian:
+Logs must never dump payloads, tokens, or personal data. Use validated random `eventId`s, stage markers, error codes, and durations:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -562,7 +562,7 @@ public class TimedPaymentListener {
     @RabbitListener(id = "timedPayments", queues = "payments.timed.q")
     public void onMessage(String encoded) {
         long start = System.nanoTime();
-        String ref = "internal-correlation"; // Tạo/mapping ID an toàn.
+        String ref = "internal-correlation"; // Safe generated/mapped ID.
         log.info("event=amqp_handle_start ref={}", ref);
         try {
             service.processOnce(encoded);
@@ -574,7 +574,7 @@ public class TimedPaymentListener {
                     ref, "PROCESSING_FAILED",
                     TimeUnit.NANOSECONDS.toMillis(
                             System.nanoTime() - start));
-            throw ex; // Để container xử lý lỗi theo retry/DLQ.
+            throw ex; // Let container handle retry/DLQ.
         }
     }
 }
@@ -584,31 +584,31 @@ interface TimedPaymentService {
 }
 ```
 
-Code này minh họa một listener đo latency, không cung cấp sẵn correlation ID thật. Trong ứng dụng thực, **không tự log message.getMessageId() từ người gửi không tin cậy** mà không validate; ID có thể chứa PII/token. Instrument thời gian DB, HTTP, external storage ở các service phụ trợ, và dùng histogram thay vì đưa ID vào metric tags gây cardinality lớn.
+This snippet demonstrates latency logging on a listener; it does not implement real correlation ID generation. In production apps, **never blindly log `message.getMessageId()` from untrusted senders** without validation—IDs can carry PII or tokens. Instrument DB, HTTP, and external storage timings in downstream components, and use histograms instead of putting IDs into high-cardinality metric tags.
 
-### 12.1. Kết hợp log và RabbitMQ
+### 12.1. Combining Logs with RabbitMQ Signals
 
-| Bằng chứng | Nếu là xử lý chậm | Nếu là kẹt thread | Nếu là thiếu MANUAL ack |
+| Evidence | If slow processing | If blocked thread | If missing MANUAL ack |
 |---|---|---|---|
-| Start/complete logs | Complete xuất hiện nhưng cách xa start | Start có, complete không tới | Complete có thể xuất hiện đầy đủ |
-| Thread dump | Đang làm CPU/DB/HTTP có tiến triển | Stack chờ lock/future giống nhau nhiều lần | Listener có thể đã trở về idle |
-| Ack rate | Thấp nhưng còn nhích theo completion | Gần 0, không tiến triển | Gần 0 dù nghiệp vụ xong |
-| DB state | Commit chậm | Không commit hoặc đang lock | Có thể đã commit |
-| Unacked trend | Tiệm cận prefetch rồi Ready tăng | Tiệm cận prefetch rồi không giảm | Tiệm cận prefetch dù handler nhanh |
+| Start/complete logs | Complete appears long after start | Start appears, complete never arrives | Complete appears promptly |
+| Thread dump | Making progress across CPU/DB/HTTP | Same lock/future stack repeated across dumps | Listener thread may already be idle |
+| Ack rate | Low, advancing alongside completions | Near 0, stalled | Near 0 despite business work finishing |
+| DB state | Slow commits | No commits or holding locks | Already committed |
+| Unacked trend | Approaches prefetch then Ready climbs | Approaches prefetch and stays frozen | Approaches prefetch even with fast handlers |
 
-Nếu handler complete liên tục nhưng Unacked không giảm, kiểm `MANUAL`, ack exception, sai channel/tag, transaction/ack batching trước khi tăng worker.
+If handlers keep completing yet Unacked never drops, inspect `MANUAL`, ack exceptions, wrong channels/tags, and transaction/ack batching before adding workers.
 
-## 13. Tái hiện bằng integration test thay vì phỏng đoán
+## 13. Reproduce with Integration Tests Instead of Guessing
 
-Tạo RabbitMQ riêng với Testcontainers trong môi trường test; **không** cố ý làm kẹt worker production. Cần test chứng minh ba tình huống khác nhau:
+Spin up an isolated RabbitMQ via Testcontainers in tests; **never** intentionally wedge production workers. Write tests proving all three distinct scenarios:
 
-### 13.1. Slow listener + prefetch=1
+### 13.1. Slow Listener + `prefetch=1`
 
-1. Khởi tạo queue test riêng, một listener `AUTO`, `concurrency=1`, `prefetch=1`.
-2. Handler nhận message đầu rồi chờ trên `CountDownLatch` (có timeout thử nghiệm).
-3. Publish hai message với hai `eventId` khác nhau.
-4. Trong lúc handler đầu bị giữ, broker thường báo `Unacked≈1, Ready≈1`.
-5. Thả latch, handler kết thúc; chờ cả hai event được xử lý và `Unacked` trở về 0.
+1. Create a dedicated test queue with one `AUTO` listener, `concurrency=1`, `prefetch=1`.
+2. Have the handler receive the first message and block on a `CountDownLatch` (with a test timeout).
+3. Publish two messages with distinct `eventId`s.
+4. While the first handler is held, the broker typically reports `Unacked≈1, Ready≈1`.
+5. Release the latch so the handler finishes; verify both events complete and `Unacked` returns to 0.
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -631,141 +631,141 @@ public class SlowListenerFixture {
         if (!wasReleased) {
             throw new IllegalStateException("TEST_WAIT_TIMEOUT");
         }
-        // Return bình thường -> AUTO ack.
+        // Normal return -> AUTO ack.
     }
 }
 ```
 
-Trong test context, cấu hình `prefetch=1` ở factory dành riêng và bảo đảm tạo queue trước listener startup. Test code phải dùng `try/finally` để release latch dù assertion thất bại, dừng listener và xóa tài nguyên test. `AmqpAdmin.getQueueProperties()` thường chỉ cho số message **ready**, không nhất thiết cho Unacked; đọc Unacked qua RabbitMQ Management/HTTP API hoặc `rabbitmqctl` khi cần kiểm chính xác.
+In your test context, configure `prefetch=1` on a dedicated factory and ensure the queue exists before listener startup. Always release latches in `try/finally` even if assertions fail, stop the listener, and clean up test resources. `AmqpAdmin.getQueueProperties()` generally reports only **ready** counts, not Unacked; query Unacked via RabbitMQ Management/HTTP API or `rabbitmqctl` when exact Unacked assertions are needed.
 
-### 13.2. MANUAL listener quên ack
+### 13.2. `MANUAL` Listener Forgetting to Ack
 
-Trên queue test riêng, triển khai listener MANUAL có nhánh `return` không `basicAck`/`basicNack`, phát số message lớn hơn prefetch. Kiểm:
+On a dedicated test queue, create a MANUAL listener with an early `return` branch skipping `basicAck`/`basicNack`, and publish more messages than prefetch. Verify:
 
-- `Unacked` tiến tới giới hạn in-flight;
-- `Ready` tiếp tục tồn đọng;
-- ack rate gần 0;
-- Sau khi sửa listener để settle **mọi nhánh** và khởi động lại trong test, message được xử lý lại an toàn.
+- `Unacked` hits the in-flight ceiling;
+- `Ready` remains backed up;
+- Ack rate stays near 0;
+- After fixing the listener to settle **every branch** and restarting in the test, messages process safely.
 
-### 13.3. Thread starvation
+### 13.3. Thread Starvation
 
-Trong test/staging, dùng executor nhỏ có tác vụ con phụ thuộc lại chính executor; chụp thread dump và đo không có business completion. Sau khi đổi thiết kế executor/deadline, cùng số message phải hoàn tất trong thời gian giới hạn. Không tạo deadlock vô hạn trong bộ test CI chạy chung — mọi latch/future cần timeout và cleanup.
+In test/staging, use a small executor whose subtasks wait on the same executor; capture a thread dump and verify zero business completions. After fixing the executor/deadline design, the same batch must complete within a bounded timeout. Never introduce infinite deadlocks in shared CI suites—every latch/future needs timeouts and cleanup.
 
-### 13.4. Các assertion đáng tin cậy
+### 13.4. Reliable Assertions
 
-| Sai | Đúng |
+| Wrong | Right |
 |---|---|
-| `Thread.sleep(1000)` rồi assert | Dùng Awaitility với deadline cho state/metric mong đợi |
-| Chỉ kiểm `listener invoked` | Kiểm DB commit, ack rate/Unacked sau hoàn tất |
-| Test bằng queue dùng chung | Queue/exchange/vhost riêng, eventId duy nhất |
-| Chỉ kiểm Unacked giảm sau restart | Kiểm business side effect không trùng, retry/DLQ đúng |
-| Cố tình purge queue để dọn test | Stop listener, chỉ delete tài nguyên do test tạo |
+| `Thread.sleep(1000)` then assert | Use Awaitility with deadlines for expected states/metrics |
+| Assert only `listener invoked` | Assert DB commits and ack rate/Unacked after completion |
+| Test on a shared queue | Dedicated queue/exchange/vhost and unique eventIds |
+| Assert only that Unacked dropped after restart | Assert zero duplicate business side effects and proper retry/DLQ |
+| Purge queues to clean up tests | Stop listeners and delete only test-created resources |
 
-## 14. Runbook xử lý sự cố đang diễn ra
+## 14. Runbook for Live Incidents
 
-| Bước | Hành động an toàn | Kết quả cần ghi lại |
+| Step | Safe action | What to record |
 |---|---|---|
-| **1. Xác nhận queue** | Chọn vhost/queue và khoảng thời gian; so `Ready/Unacked/Total` | Unacked tăng hay chỉ dao động? Ready có tăng? |
-| **2. Đo tốc độ** | So deliver, ack, redeliver, oldest age | Ack vẫn tiến triển hay gần 0? |
-| **3. Kiểm consumer** | `list_consumers`, count, prefetch, channel unacked | Consumer nào giữ delivery, mức credit |
-| **4. Kiểm app** | Handler duration, start/complete, thread dump, DB/HTTP pool | Slow, blocked hay method đã xong? |
-| **5. Kiểm ack** | AUTO/MANUAL/NONE, ack trên đúng channel, batch/tx | Thiếu ack, double ack hay ack bị delay? |
-| **6. Kiểm broker log** | `PRECONDITION_FAILED`, ack timeout, connection/channel closes | Có vòng reconnect/redelivery hay không? |
-| **7. Chọn thay đổi nhỏ** | Fix timeout/lock, retry budget, ack path hoặc prefetch phù hợp | Không gây dữ liệu bị xóa, ghi nhận rollback plan |
-| **8. Xác minh** | Canary/idempotency, ack rate, Unacked trend, backlog drain, DLQ | Business completion phục hồi trong SLO |
+| **1. Confirm queue** | Select right vhost/queue and time window; compare `Ready/Unacked/Total` | Is Unacked climbing or fluctuating? Is Ready rising? |
+| **2. Measure rates** | Compare deliver, ack, redeliver, oldest age | Is ack still progressing or near 0? |
+| **3. Inspect consumers** | `list_consumers`, count, prefetch, channel unacked | Which consumers hold deliveries, and at what credit? |
+| **4. Inspect app** | Handler duration, start/complete logs, thread dumps, DB/HTTP pools | Slow, blocked, or already finished? |
+| **5. Inspect acks** | AUTO/MANUAL/NONE, acks on right channel, batch/tx | Missing ack, double ack, or delayed ack? |
+| **6. Check broker logs** | `PRECONDITION_FAILED`, ack timeouts, connection/channel closes | Are reconnect/redelivery loops occurring? |
+| **7. Pick minimal fix** | Fix timeout/lock, retry budget, ack path, or prefetch | Zero data deletion, documented rollback plan |
+| **8. Verify** | Canary/idempotency, ack rate, Unacked trend, backlog drain, DLQ | Business completions recovered within SLO |
 
-### 14.1. Một timeline chẩn đoán mẫu
+### 14.1. Sample Diagnostic Timeline
 
 ```text
-09:00  Publish 100 msg/s, Ack 95 msg/s, Unacked tăng nhẹ
-09:05  DB pool pending tăng, Ack giảm còn 20 msg/s
-09:07  Unacked chạm ~300 (3 consumer x prefetch 100)
-09:08  Ready bắt đầu tăng nhanh, redelivery thấp
-09:10  Thread dump: listener đang đợi JDBC connection
-09:12  Tìm thấy transaction giữ connection quá lâu
-09:20  Tối ưu transaction / giới hạn concurrency
-09:25  Ack 130 msg/s > Publish 100 msg/s, Ready bắt đầu giảm
-09:30  Business latency và outbox/DLQ được đối soát
+09:00  Publish 100 msg/s, Ack 95 msg/s, Unacked ticks up slightly
+09:05  DB pool pending rises, Ack drops to 20 msg/s
+09:07  Unacked hits ~300 (3 consumers x prefetch 100)
+09:08  Ready begins climbing fast, redelivery stays low
+09:10  Thread dump: listeners waiting for JDBC connections
+09:12  Found transaction holding connections too long
+09:20  Optimized transaction / capped concurrency
+09:25  Ack 130 msg/s > Publish 100 msg/s, Ready starts dropping
+09:30  Business latency and outbox/DLQ reconciled
 ```
 
-Đây là **dữ liệu minh họa**, không phải đo đạc thực tế. Kết luận ở đây nghiêng về **xử lý chậm vì cạn DB pool**, không phải quên `basicAck`.
+These are **illustrative numbers**, not live measurements. Evidence here points to **slow processing from DB pool exhaustion**, not forgotten `basicAck`.
 
-### 14.2. Thế nào là “đã phục hồi”?
+### 14.2. What Does "Recovered" Mean?
 
-Không chỉ là `Unacked=0` — đôi khi nó về 0 vì consumer chết, chẳng còn ai xử lý. Phục hồi nên dựa trên:
+Not merely `Unacked=0`—sometimes Unacked drops to 0 because consumers died and nobody is processing anymore. Recovery requires:
 
-1. Active consumer đúng như topology mong đợi.
-2. Ack rate và xử lý nghiệp vụ đạt thông lượng/SLO; Ready/backlog age giảm.
-3. Unacked ổn định theo prefetch và latency công việc, không giữ job treo quá ngưỡng.
-4. Không có `unknown delivery tag`, ack timeout hay channel close lặp lại.
-5. Message được redeliver không tạo side effect trùng; DLQ và outbox pending được đối soát.
-6. Trạng thái business (DB/artifact/event downstream) phản ánh đúng các `eventId` thử nghiệm.
+1. Expected active consumers match topology.
+2. Ack rate and business processing throughput meet SLOs; Ready/backlog age is falling.
+3. Unacked remains steady relative to prefetch and job latency, with no jobs stuck past thresholds.
+4. No recurring `unknown delivery tag`, ack timeouts, or channel closures.
+5. Redelivered messages produce zero duplicate side effects; DLQ and pending outbox are reconciled.
+6. Business state (DB/artifacts/downstream events) accurately reflects test `eventId`s.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách đúng |
+| Pitfall | Consequence | Right practice |
 |---|---|---|
-| Coi Unacked > 0 luôn là lỗi | Báo động giả với pipeline bận nhưng khỏe | Đo ack rate và tuổi xử lý |
-| Chỉ nhìn Ready mà bỏ Unacked | Bỏ sót consumer giữ nhiều delivery | Quan sát cả ready/unacked/consumer/prefetch |
-| Thấy Unacked cao rồi tăng prefetch | Thêm message vào client buffer, nguy cơ OOM | Tìm bottleneck và đo throughput |
-| Đổi `AUTO` thành `NONE` để hết Unacked | Broker coi delivery đã xong sớm, mất job khi crash | Giữ ack sau xử lý bền |
-| Dùng `MANUAL` nhưng có nhánh return không ack | Unacked chạm prefetch và queue đứng | Settle đúng một lần trên mọi nhánh |
-| Gọi `basicAck(tag,true)` khi có xử lý song song | Ack luôn message khác chưa xong | `multiple=false` và channel ownership |
-| Ack bằng channel khác | `PRECONDITION_FAILED - unknown delivery tag` | Ack đúng channel đã nhận |
-| Chỉ nhìn `isRunning()` của container | Consumer vẫn có thể kẹt | Xem active consumers, logs, business metrics |
-| Kẹt thread thì restart cả cluster ngay | Redelivery/duplicate; mất chứng cứ | Thread dump và restart có kiểm soát |
-| Purge queue để xóa Unacked | Mất Ready, không sửa listener | Không purge production để “chữa” Unacked |
-| Nack requeue ngay mọi exception | Poison message hot loop | Retry hữu hạn/backoff, DLQ |
-| Bỏ qua retry/transaction batch | Ack thành từng đợt bị hiểu là lỗi | Kiểm batchSize/messagesPerAck/tx |
-| Tăng consumer timeout vô hạn | Che lock/deadlock, giữ message lâu | Tối ưu job, checkpoint, timeout theo dữ liệu |
-| Kết luận “Recovered” khi connection xanh | Business vẫn chậm/DLQ tăng | Đối soát đầu cuối |
+| Treating any `Unacked > 0` as a bug | False alarms on busy yet healthy pipelines | Measure ack rate and processing age |
+| Watching Ready while ignoring Unacked | Misses consumers holding pinned deliveries | Track ready/unacked/consumers/prefetch together |
+| Raising prefetch when Unacked is high | Buffers more messages in JVM, risks OOM | Find the bottleneck and measure throughput |
+| Switching `AUTO` to `NONE` to clear Unacked | Broker settles early, losing jobs on crash | Keep acks tied to durable completion |
+| Using `MANUAL` with an early unacked return | Unacked hits prefetch and queue stalls | Settle exactly once on every branch |
+| Calling `basicAck(tag,true)` during concurrent work | Accidentally acks unfinished messages | `multiple=false` and strict channel ownership |
+| Acking on a different channel | `PRECONDITION_FAILED - unknown delivery tag` | Ack on the exact receiving channel |
+| Checking only container `isRunning()` | Consumers can still be wedged | Inspect active consumers, logs, business metrics |
+| Immediately restarting entire cluster on thread stalls | Redeliveries/duplicates; destroys evidence | Take thread dumps and perform controlled restarts |
+| Purging queue to clear Unacked | Destroys Ready messages, doesn't fix listeners | Never purge production to "cure" Unacked |
+| Immediately nack-requeueing every exception | Poison message hot loops | Bounded retries/backoff, DLQ |
+| Ignoring retry/transaction batching | Bursty acks misread as missing acks | Check `batchSize`/`messagesPerAck`/tx |
+| Raising consumer timeout infinitely | Masks locks/deadlocks, retains messages too long | Optimize jobs, checkpoint, size timeout by data |
+| Declaring "Recovered" when connections turn green | Business stays slow / DLQ climbs | Reconcile end-to-end |
 
-## 16. Checklist vận hành
+## 16. Operational Checklist
 
-Trước khi đóng incident hoặc đưa bản sửa lên production:
+Before closing an incident or promoting a fix to production:
 
-1. Đã xác định đúng `vhost`, queue type, số consumer, prefetch thực tế?
-2. Đã chụp trend của `Ready`, `Unacked`, deliver/ack/redeliver rate và message age?
-3. Đã so số Unacked với ngưỡng prefetch/consumer và xem nó plateau hay tiếp tục tăng?
-4. Có latency histogram từ lúc listener bắt đầu đến khi nghiệp vụ commit?
-5. Đã kiểm DB pool, slow SQL/locks, HTTP deadlines, executor queue và heap/GC?
-6. Đã chụp thread dump khi consumer kẹt và đối chiếu với queue/channel?
-7. Đã xác nhận `AUTO/MANUAL/NONE` đúng cho từng container factory?
-8. Nếu MANUAL, mọi nhánh có ack/nack/reject **đúng tag/chính channel/một lần**?
-9. Có async listener/future hoặc batch/transaction làm ack bị trì hoãn?
-10. Đã kiểm broker logs về consumer ack timeout/unknown delivery tag theo **phiên bản**?
-11. Có retry budget, DLX/DLQ, idempotency để chịu redelivery sau reconnect?
-12. Đã tránh purge/delete queue production, tránh đổi `NONE` để “làm đẹp metric”?
-13. Có staging test tái hiện, fix và regression test cho nguyên nhân đã tìm ra?
-14. Có tiêu chí business recovery: completion SLO, backlog age, outbox/DLQ và dữ liệu đúng?
+1. Confirmed exact `vhost`, queue type, consumer count, and live prefetch?
+2. Captured trends for `Ready`, `Unacked`, deliver/ack/redeliver rates, and message age?
+3. Compared Unacked against prefetch × consumers to see if it plateaued or kept climbing?
+4. Have latency histograms from listener start through business commit?
+5. Checked DB pools, slow SQL/locks, HTTP deadlines, executor queues, and heap/GC?
+6. Captured thread dumps while consumers were stuck and correlated them with queues/channels?
+7. Verified `AUTO/MANUAL/NONE` settings per container factory?
+8. If `MANUAL`, verified every branch acks/nacks/rejects **right tag / right channel / exactly once**?
+9. Checked for async listeners/futures or batching/transactions delaying acks?
+10. Checked broker logs for consumer ack timeouts / unknown delivery tags per **broker version**?
+11. Confirmed retry budgets, DLX/DLQ, and idempotency survive post-reconnect redelivery?
+12. Avoided production purges/deletes and avoided `NONE` workarounds just to make metrics pretty?
+13. Added staging repro, fix, and regression tests for the discovered root cause?
+14. Defined business recovery criteria: completion SLO, backlog age, outbox/DLQ, and verified data?
 
-## 17. Câu hỏi và bài tập
+## 17. Questions and Exercises
 
-1. Queue có `Ready=1200`, `Unacked=300`, ba consumer `prefetch=100`. Điều gì hợp lý nhất để kiểm tra tiếp? Vì sao chưa thể kết luận thiếu ack?
-2. Một queue có `Ready=0`, `Unacked=100`, ack rate ổn định 100/s. Đây có chắc là sự cố không?
-3. Phân biệt `AcknowledgeMode.AUTO` và `NONE` của Spring AMQP. Chế độ nào tương ứng broker không đòi client ack?
-4. Vì sao `prefetch=0` là lựa chọn nguy hiểm nếu handler chậm?
-5. Viết một listener `MANUAL` có đủ ba nhánh: thành công, payload lỗi vĩnh viễn, lỗi tạm thời; nêu đường đi DLQ.
-6. Vì sao `Channel.basicAck(tag,true)` có thể ack nhầm các delivery khác nếu listener xử lý song song?
-7. Listener đã log `completed` và DB đã commit, nhưng Unacked không giảm. Bạn sẽ kiểm gì trước khi thêm consumer?
-8. Handler gọi `CompletableFuture.runAsync(...)` rồi return ngay trong AUTO. Vì sao Unacked có thể giảm nhưng vẫn mất dữ liệu?
-9. Thread dump có nhiều listener ở `CompletableFuture.join()`, ack rate bằng 0. Hãy thiết kế kế hoạch tìm deadlock/executor starvation.
-10. RabbitMQ ghi `PRECONDITION_FAILED` sau 30 phút. Làm sao phân biệt delivery acknowledgement timeout với unknown delivery tag? Những khác biệt về RabbitMQ 4.3+ có ý nghĩa gì?
-11. Sau khi kill consumer, Unacked từ 300 xuống 0 và Ready tăng 300. Đây có phải khôi phục thành công? Cần kiểm thêm gì?
-12. Thiết kế integration test với `prefetch=1`, một message giữ trong latch và một message pending; trình bày expected Ready/Unacked trước và sau release.
-13. Khi retry và DLQ chạy đúng, tại sao vẫn cần idempotency phía database?
-14. Thiết kế dashboard đủ để phân biệt ba nhóm lỗi: handler chậm, thread kẹt và thiếu manual ack.
+1. A queue has `Ready=1200`, `Unacked=300`, three consumers with `prefetch=100`. What is the most logical thing to inspect next, and why can't you conclude missing acks yet?
+2. A queue has `Ready=0`, `Unacked=100`, and a steady ack rate of 100/s. Is this definitely an incident?
+3. Contrast Spring AMQP `AcknowledgeMode.AUTO` and `NONE`. Which mode means the broker requires no client ack?
+4. Why is `prefetch=0` dangerous when handlers are slow?
+5. Write a `MANUAL` listener handling all three outcomes: success, permanent payload error, and transient error; describe the DLQ path.
+6. Why can `Channel.basicAck(tag,true)` accidentally ack other deliveries during concurrent execution?
+7. A listener logged `completed` and committed to the DB, yet Unacked didn't drop. What do you inspect before adding consumers?
+8. A handler calls `CompletableFuture.runAsync(...)` and returns immediately under `AUTO`. Why might Unacked drop while data is still lost?
+9. Thread dumps show multiple listeners stuck in `CompletableFuture.join()` with ack rate at 0. Design an investigation plan for deadlocks/executor starvation.
+10. RabbitMQ logs `PRECONDITION_FAILED` after 30 minutes. How do you distinguish a delivery acknowledgement timeout from an unknown delivery tag, and what changes in RabbitMQ 4.3+?
+11. After killing a consumer, Unacked drops from 300 to 0 and Ready rises by 300. Is this a successful recovery? What else must you verify?
+12. Design an integration test with `prefetch=1`, one message held on a latch and one pending; state expected Ready/Unacked before and after release.
+13. Even when retries and DLQs work properly, why is database-side idempotency still required?
+14. Design a dashboard capable of distinguishing three failure modes: slow handlers, blocked threads, and missing manual acks.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basicAck/basicNack/basicReject`, delivery tags, prefetch, automatic requeue khi channel đóng.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): acknowledgement modes, consumer capacity và delivery acknowledgement timeout theo phiên bản.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): `messages_ready`, `messages_unacknowledged`, deliver/ack stats và HTTP API.
-- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues`, `list_channels` và `list_consumers`.
-- [RabbitMQ — Prometheus Plugin](https://www.rabbitmq.com/docs/prometheus): queue-level metrics về ready/unacked/acked/redelivered.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode`, `prefetchCount`, batching, transaction và shutdown.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch và hoạt động `@RabbitListener`.
-- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): `CompletableFuture`/`Mono` và manual acknowledgement khi hoàn thành async.
-- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): đường lỗi listener, conversion, nack/requeue.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basicAck/basicNack/basicReject`, delivery tags, prefetch, and automatic requeue on channel close.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): acknowledgement modes, consumer capacity, and version-specific delivery acknowledgement timeouts.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): `messages_ready`, `messages_unacknowledged`, deliver/ack stats, and HTTP API.
+- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues`, `list_channels`, and `list_consumers`.
+- [RabbitMQ — Prometheus Plugin](https://www.rabbitmq.com/docs/prometheus): queue-level metrics for ready/unacked/acked/redelivered.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode`, `prefetchCount`, batching, transactions, and shutdown.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): prefetch and `@RabbitListener` behavior.
+- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): `CompletableFuture`/`Mono` and manual acknowledgement upon async completion.
+- [Spring AMQP — Handling Exceptions](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): listener error paths, conversion, and nack/requeue.
 
-**Ghi nhớ:** `Unacked` là **delivery đã được giao nhưng broker chưa nhận xác nhận**, không phải số job “đang thực thi song song”. Khi nó tăng, hãy xác định **ack rate, prefetch/consumer, thời gian handler và thread state**, rồi mới quyết định sửa bottleneck hay logic ACK. Trong Spring AMQP, `AUTO` ack khi listener thành công; `MANUAL` đòi settle đúng delivery trên đúng channel; `NONE` không thay thế độ tin cậy. Khôi phục an toàn cần retry có kiểm soát, idempotency và bằng chứng **business completion**, không phải chỉ làm chỉ số Unacked trở về 0.
+**Remember:** `Unacked` measures **deliveries handed out without broker settlement**, not the number of jobs "actively executing in parallel." When it climbs, check **ack rate, prefetch/consumers, handler latency, and thread state** before deciding whether to fix a bottleneck or ACK logic. In Spring AMQP, `AUTO` acks after listener success; `MANUAL` requires settling the exact delivery on the exact channel; `NONE` never replaces reliability. Safe recovery demands bounded retries, idempotency, and proof of **business completion**, not merely driving Unacked to zero.

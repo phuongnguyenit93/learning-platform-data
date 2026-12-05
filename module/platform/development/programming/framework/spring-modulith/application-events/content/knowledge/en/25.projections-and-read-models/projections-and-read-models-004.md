@@ -1,16 +1,16 @@
-# Cập nhật projection
+# Updating Projections
 
-Projection là cấu trúc dữ liệu được tối ưu cho một cách đọc cụ thể. Trong kiến trúc hướng sự kiện, projection được cập nhật bằng cách nhận các event mô tả thay đổi nghiệp vụ rồi áp dụng chúng vào read model. Cách tổ chức này giúp module đọc truy vấn dữ liệu theo nhu cầu mà không phải truy cập trực tiếp entity hoặc repository nội bộ của module sở hữu nghiệp vụ.
+A projection is a data structure optimized for a specific read pattern. In an event-driven architecture, a projection is updated by receiving events describing business changes and applying them to a read model. This organization allows the reading module to query data according to its needs without directly accessing the entities or internal repositories of the module owning the domain logic.
 
-Với Spring Modulith, application events tạo ranh giới giao tiếp giữa các module trong cùng ứng dụng. Một module phát event sau khi thay đổi nghiệp vụ; module sở hữu projection đăng ký listener để cập nhật dữ liệu đọc của mình. Listener cần xử lý transaction, duplicate, thứ tự và lỗi một cách rõ ràng vì read model có thể chậm hơn nguồn dữ liệu và phải có khả năng phục hồi.
+With Spring Modulith, application events establish communication boundaries between modules within the same application. One module publishes an event after a business change; the module owning the projection registers a listener to update its read data. The listener must handle transactions, duplicates, ordering, and failures explicitly because the read model can lag behind the data source and must be recoverable.
 
-Bài này trình bày cách thiết kế projection, triển khai listener cập nhật read model, giữ tính nhất quán khi event được giao lại hoặc đến sai thứ tự, rebuild projection và kiểm thử luồng cập nhật.
+This lesson covers how to design projections, implement listeners that update read models, maintain consistency when events are redelivered or arrive out of order, rebuild projections, and test the update flow.
 
-## 1. Projection và read model
+## 1. Projections and read models
 
-Một write model được thiết kế để bảo vệ quy tắc nghiệp vụ và quản lý trạng thái aggregate. Read model được thiết kế để trả lời truy vấn nhanh, thường tổng hợp dữ liệu từ một hoặc nhiều nguồn.
+A write model is designed to protect business rules and manage aggregate state. A read model is designed to answer queries quickly, often aggregating data from one or more sources.
 
-Ví dụ, module Order sở hữu aggregate đơn hàng. Màn hình quản trị cần hiển thị danh sách đơn hàng với tên khách hàng, số dòng hàng, tổng tiền và trạng thái thanh toán. Thay vì để màn hình truy vấn trực tiếp nhiều aggregate và module khác, hệ thống có thể duy trì một projection order_summary:
+For example, the Order module owns the order aggregate. An admin screen needs to display a list of orders with customer name, line-item count, total amount, and payment status. Instead of having the screen directly query multiple aggregates and other modules, the system can maintain an order_summary projection:
 
 ~~~text
 OrderPlaced       ─┐
@@ -24,15 +24,15 @@ OrderCancelled    ─┘             |
                          Query / REST API
 ~~~
 
-Read model có thể là bảng quan hệ, document, cache hoặc chỉ mục tìm kiếm. Điều quan trọng là nó có nguồn dữ liệu và quy tắc cập nhật xác định. Projection thường có thể được tái tạo từ event history hoặc nguồn dữ liệu chuẩn nếu thiết kế lưu trữ cho phép.
+A read model can be a relational table, document, cache, or search index. What matters is that it has a defined data source and update rules. Projections can often be recreated from event history or canonical data sources if the storage design allows it.
 
-Một projection không nhất thiết là bản sao đầy đủ của aggregate. Chỉ lưu trường cần cho truy vấn. Nếu có nhiều kiểu truy vấn khác nhau, có thể tạo nhiều projection độc lập thay vì một bảng khổng lồ phục vụ mọi màn hình.
+A projection does not have to be a full copy of an aggregate. Store only the fields needed for queries. If there are multiple distinct query patterns, you can create multiple independent projections instead of one giant table serving every screen.
 
-## 2. Luồng cập nhật projection với Spring Modulith
+## 2. Projection update flow with Spring Modulith
 
-Trong ứng dụng Spring Modulith, module nguồn publish application event sau khi thay đổi nghiệp vụ. Module đọc đăng ký listener nhận event đó. Ranh giới module giúp module nguồn không phải biết projection được lưu ở đâu hoặc truy vấn như thế nào.
+In a Spring Modulith application, the source module publishes an application event after a business change. The reading module registers a listener to receive that event. Module boundaries mean the source module does not need to know where the projection is stored or how it is queried.
 
-Ví dụ luồng:
+Example flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -42,27 +42,27 @@ sequenceDiagram
     participant P as Projection listener
     participant Q as Query API
 
-    O->>DB: Lưu thay đổi Order
+    O->>DB: Save Order changes
     O->>R: Publish OrderPlaced
-    R->>DB: Ghi publication cùng transaction
+    R->>DB: Record publication in same transaction
     DB-->>O: Commit
-    R->>P: Giao event sau commit
-    P->>DB: Cập nhật order_summary
-    P-->>R: Listener hoàn tất
-    R->>DB: Đánh dấu publication hoàn tất
-    Q->>DB: Đọc order_summary
+    R->>P: Deliver event after commit
+    P->>DB: Update order_summary
+    P-->>R: Listener complete
+    R->>DB: Mark publication complete
+    Q->>DB: Read order_summary
     DB-->>Q: Read model
 ~~~
 
-Event Publication Registry của Spring Modulith có thể theo dõi publication tới từng listener và giúp phục hồi publication chưa hoàn tất khi cấu hình persistence phù hợp. Listener hoàn tất thành công thì publication được đánh dấu hoàn tất; listener thất bại có thể được resubmit.
+Spring Modulith's Event Publication Registry can track publications per listener and help recover incomplete publications when configured with appropriate persistence. When a listener finishes successfully, the publication is marked complete; a failed listener can be resubmitted.
 
-Publication registry không thay thế projection store. Registry theo dõi việc giao event tới listener; projection store chứa dữ liệu đọc do listener xây dựng. Hai phần có vòng đời và mục đích khác nhau.
+The publication registry does not replace the projection store. The registry tracks event delivery to listeners; the projection store holds the read data built by listeners. The two serve different lifecycles and purposes.
 
-### 2.1. Thiết kế event theo thay đổi nghiệp vụ
+### 2.1. Designing events around business changes
 
-Event nên mô tả sự kiện đã xảy ra, ví dụ OrderPlaced, OrderPaid hoặc OrderCancelled. Tránh đặt tên event theo thao tác truy vấn hoặc command như GetOrderSummary.
+Events should describe something that has happened, such as OrderPlaced, OrderPaid, or OrderCancelled. Avoid naming events after query operations or commands like GetOrderSummary.
 
-Event cần có định danh ổn định và dữ liệu đủ để projection cập nhật mà không phải đọc ngược trạng thái mutable từ aggregate. Ví dụ:
+An event needs a stable identifier and enough data for the projection to update without reading back mutable state from the aggregate. Example:
 
 ~~~java
 public record OrderPlaced(
@@ -76,13 +76,13 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Việc đưa customerName vào event hay chỉ gửi customerId phụ thuộc hợp đồng nghiệp vụ. Nếu projection cần tên tại thời điểm đặt hàng, event nên mang snapshot có ý nghĩa đó. Nếu tên cần luôn phản ánh giá trị hiện tại, projection cần nhận thêm event cập nhật hồ sơ khách hàng hoặc truy vấn nguồn dữ liệu có kiểm soát.
+Whether to include customerName in the event or send only customerId depends on the business contract. If the projection needs the name at the time of order placement, the event should carry a snapshot with that meaning. If the name must always reflect the current value, the projection must also receive customer profile update events or query a controlled data source.
 
-Event là hợp đồng giữa các module. Chỉ công bố dữ liệu cần thiết, dùng kiểu bất biến và tránh phụ thuộc entity JPA hoặc lazy association.
+Events are contracts between modules. Publish only necessary data, use immutable types, and avoid relying on JPA entities or lazy associations.
 
-### 2.2. Publish trong transaction nghiệp vụ
+### 2.2. Publishing inside the business transaction
 
-Event cần được publish trong cùng transaction với thay đổi nghiệp vụ để listener không xử lý một thay đổi đã rollback. Với publication registry được cấu hình đúng, bản ghi publication cũng tham gia transaction này.
+The event must be published in the same transaction as the business change so listeners do not process a change that rolled back. With a properly configured publication registry, the publication record also participates in this transaction.
 
 ~~~java
 @Service
@@ -114,13 +114,13 @@ class PlaceOrderService {
 }
 ~~~
 
-Phương thức phải thực sự chạy trong transaction do Spring quản lý. Hãy lưu ý proxy transaction và self-invocation khi thiết kế đường gọi service.
+The method must actually execute inside a Spring-managed transaction. Keep transaction proxies and self-invocation in mind when designing service call paths.
 
-## 3. Listener cập nhật projection
+## 3. Listeners that update projections
 
-Một listener thuộc module sở hữu read model có thể dùng @ApplicationModuleListener để nhận event sau khi transaction nguồn commit. Annotation này hỗ trợ xử lý bất đồng bộ và transaction riêng cho listener theo semantics của Spring Modulith.
+A listener in the module owning the read model can use @ApplicationModuleListener to receive events after the source transaction commits. This annotation supports asynchronous execution and a dedicated transaction for the listener according to Spring Modulith semantics.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -137,7 +137,7 @@ class OrderSummaryProjectionListener {
 }
 ~~~
 
-Với event cập nhật tiếp theo, listener áp dụng thay đổi tương ứng:
+For subsequent update events, the listener applies the corresponding change:
 
 ~~~java
 @ApplicationModuleListener
@@ -150,23 +150,23 @@ void on(OrderPaid event) {
 }
 ~~~
 
-Nếu dùng @TransactionalEventListener(phase = AFTER_COMMIT) thay cho @ApplicationModuleListener, cần tự xác định rõ việc thực thi bất đồng bộ và transaction riêng nếu projection cần transaction. Không giả định listener có transaction chỉ vì nó chạy sau commit.
+If using @TransactionalEventListener(phase = AFTER_COMMIT) instead of @ApplicationModuleListener, explicitly configure asynchronous execution and a separate transaction if the projection needs a transaction. Do not assume a listener has a transaction just because it runs after commit.
 
-### 3.1. Giữ transaction cập nhật projection ngắn
+### 3.1. Keeping projection update transactions short
 
-Một lần xử lý event nên cập nhật projection và ghi nhận event đã xử lý trong cùng transaction database. Tránh gọi network dài bên trong transaction projection. Nếu projection cần dữ liệu từ hệ thống khác, cân nhắc đưa dữ liệu cần thiết vào event hoặc tạo bước enrichment có timeout và retry riêng.
+A single event handling invocation should update the projection and record the processed event within the same database transaction. Avoid long network calls inside the projection transaction. If the projection needs data from another system, consider including the needed data in the event or creating an enrichment step with its own timeout and retry logic.
 
-Ví dụ repository có thể dùng câu lệnh upsert phù hợp với database để tạo hoặc cập nhật một hàng projection. Với JPA, có thể đọc entity projection rồi cập nhật; với khối lượng lớn, JDBC batch hoặc câu lệnh upsert có thể hiệu quả hơn.
+For example, the repository can use a database-appropriate upsert statement to create or update a projection row. With JPA, you can read the projection entity and update it; at higher volumes, JDBC batching or an upsert statement may be more efficient.
 
-Hãy chọn cách ghi dựa trên yêu cầu concurrency và hiệu năng. Điều quan trọng là update projection và checkpoint/idempotency record phải commit cùng nhau.
+Choose the write strategy based on concurrency and performance requirements. Crucially, the projection update and the checkpoint/idempotency record must commit together.
 
-## 4. Idempotency: xử lý event trùng an toàn
+## 4. Idempotency: safely handling duplicate events
 
-Event có thể được giao nhiều lần. Listener có thể hoàn tất transaction projection rồi ứng dụng dừng trước khi publication được đánh dấu hoàn tất; khi phục hồi, event có thể được resubmit. Broker/outbox cũng có thể giao lại message sau timeout.
+Events can be delivered multiple times. A listener might complete its projection transaction and then the application stops before the publication is marked complete; upon recovery, the event can be resubmitted. A broker/outbox can also redeliver messages after a timeout.
 
-Nếu listener cộng dồn giá trị mà không deduplicate, cùng một event có thể làm tổng tiền hoặc số lượng tăng hai lần.
+If a listener accumulates values without deduplication, the same event could double-count totals or quantities.
 
-Một bảng inbox/processed event có thể lưu event ID đã xử lý:
+An inbox/processed-event table can store processed event IDs:
 
 ~~~sql
 CREATE TABLE projection_processed_event (
@@ -177,7 +177,7 @@ CREATE TABLE projection_processed_event (
 );
 ~~~
 
-Listener đăng ký event ID trước khi áp dụng projection:
+The listener registers the event ID before applying the projection:
 
 ~~~java
 @Transactional
@@ -195,20 +195,20 @@ public void apply(OrderPlaced event) {
 }
 ~~~
 
-tryRegister phải dựa trên unique constraint và thao tác insert nguyên tử. Nếu event ID đã tồn tại, listener bỏ qua side effect. Ghi nhận event ID và cập nhật projection phải cùng transaction:
+tryRegister must rely on a unique constraint and an atomic insert operation. If the event ID already exists, the listener skips the side effect. Recording the event ID and updating the projection must occur in the same transaction:
 
-- Nếu transaction rollback, cả event ID và projection update cùng rollback.
-- Nếu transaction commit, lần giao lại sẽ thấy event ID và không áp dụng lần nữa.
+- If the transaction rolls back, both the event ID and the projection update roll back together.
+- If the transaction commits, any redelivery sees the event ID and does not apply it again.
 
-Không tách ghi dedupe sang một transaction độc lập. Nếu dedupe commit trước nhưng projection update rollback, event sẽ bị bỏ qua ở lần giao sau dù projection chưa được cập nhật.
+Do not split deduplication recording into an independent transaction. If the dedupe record commits first while the projection update rolls back, the event will be skipped on the next delivery even though the projection was never updated.
 
-Nếu có nhiều projection, mỗi projection cần namespace dedupe riêng. Cùng một event có thể được áp dụng một lần cho order-summary và một lần cho customer-order-count.
+If there are multiple projections, each projection needs its own dedupe namespace. The same event can be applied once to order-summary and once to customer-order-count.
 
-## 5. Thứ tự event và aggregate version
+## 5. Event ordering and aggregate version
 
-Idempotency ngăn xử lý trùng nhưng không tự giải quyết event đến sai thứ tự. Ví dụ OrderPaid có thể tới trước OrderPlaced do listener bất đồng bộ, retry hoặc nhiều đường giao event.
+Idempotency prevents duplicate processing, but it does not automatically solve out-of-order events. For instance, OrderPaid can arrive before OrderPlaced due to asynchronous listeners, retries, or multiple event delivery paths.
 
-Nếu projection cần áp dụng đầy đủ chuỗi thay đổi, event nên mang aggregate version hoặc sequence tăng đơn điệu. Projection lưu version cuối đã áp dụng:
+If the projection needs to apply the full sequence of changes, events should carry a monotonically increasing aggregate version or sequence. The projection stores the last applied version:
 
 ~~~text
 order_id | status | total | version
@@ -216,13 +216,13 @@ order_id | status | total | version
 A-101    | PAID   | 120.0 | 4
 ~~~
 
-Khi nhận event:
+When receiving an event:
 
-- event.version <= projection.version: event cũ hoặc trùng; bỏ qua theo chính sách.
-- event.version == projection.version + 1: có thể áp dụng tiếp.
-- event.version > projection.version + 1: phát hiện gap; chưa áp dụng event cho tới khi xử lý được khoảng thiếu.
+- event.version <= projection.version: stale or duplicate event; ignore per policy.
+- event.version == projection.version + 1: safe to apply next.
+- event.version > projection.version + 1: gap detected; do not apply the event until the missing range is resolved.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -247,32 +247,32 @@ public void apply(OrderEvent event) {
 }
 ~~~
 
-Ví dụ giả định mọi version đều phát event cho projection. Nếu projection chỉ nhận một tập event đã lọc, sequence của aggregate có thể có khoảng trống hợp lệ. Khi đó cần một projection sequence riêng hoặc quy tắc version phù hợp với tập event được tiêu thụ.
+The example assumes every version emits an event to the projection. If the projection only consumes a filtered subset of events, the aggregate's sequence can have legitimate gaps. In that case, you need a projection-specific sequence or a version rule aligned with the consumed event set.
 
-Không dùng timestamp làm thứ tự duy nhất nếu aggregate có version đáng tin cậy. Hai event có thể có cùng timestamp; đồng hồ giữa các node có thể lệch.
+Do not use timestamps as the sole ordering key when the aggregate has a reliable version. Two events can share the same timestamp; clocks across nodes can skew.
 
-### 5.1. Xử lý event gap
+### 5.1. Handling event gaps
 
-Khi phát hiện gap, có một số lựa chọn:
+When a gap is detected, there are several options:
 
-- Để listener thất bại có kiểm soát để publication được retry sau khi event còn thiếu được xử lý.
-- Lưu event vào inbox chờ theo aggregate, rồi áp dụng khi đủ sequence.
-- Đọc lại event thiếu từ nguồn lưu trữ lịch sử.
-- Rebuild projection của aggregate bị ảnh hưởng từ snapshot/event history.
+- Let the listener fail in a controlled way so the publication is retried after the missing event is processed.
+- Store the event in a per-aggregate waiting inbox, then apply it once the sequence is complete.
+- Re-read the missing event from a historical storage source.
+- Rebuild the affected aggregate's projection from snapshots/event history.
 
-Không nên âm thầm bỏ qua gap rồi tiếp tục. Projection có thể trông hợp lệ nhưng chứa trạng thái sai.
+Do not silently skip a gap and continue. The projection might look valid while holding an incorrect state.
 
-## 6. Cập nhật projection khi có concurrency
+## 6. Updating projections under concurrency
 
-Nhiều listener hoặc nhiều instance ứng dụng có thể cập nhật projection cùng lúc. Nếu hai transaction cùng đọc version 3 rồi cùng ghi version 4, một update có thể ghi đè update còn lại.
+Multiple listeners or multiple application instances may update a projection concurrently. If two transactions both read version 3 and both write version 4, one update can overwrite the other.
 
-Một số chiến lược:
+Several strategies:
 
-**Optimistic locking:** lưu version và dùng @Version hoặc điều kiện update theo version. Nếu update thất bại do conflict, retry sau khi đọc lại.
+**Optimistic locking:** store the version and use @Version or a version-conditional update. If an update fails due to a conflict, retry after re-reading.
 
-**Pessimistic locking:** khóa hàng projection theo aggregate khi áp dụng event. Cách này giúp tuần tự hóa update nhưng có thể giảm throughput và cần tránh transaction dài.
+**Pessimistic locking:** lock the projection row per aggregate when applying an event. This serializes updates, though it can reduce throughput and requires avoiding long transactions.
 
-**Atomic update:** dùng câu lệnh update/upsert có điều kiện version trong database. Ví dụ:
+**Atomic update:** use an update/upsert statement with a version condition in the database. Example:
 
 ~~~sql
 UPDATE order_summary
@@ -282,145 +282,145 @@ WHERE order_id = :order_id
   AND version = :expected_version;
 ~~~
 
-Nếu số hàng cập nhật bằng 0, cần phân biệt projection chưa tồn tại, event cũ hay version gap. Không xem mọi trường hợp update 0 hàng là thành công.
+If the updated row count is 0, distinguish between the projection not existing yet, a stale event, or a version gap. Never treat every 0-row update as success.
 
-**Partition/serialization theo aggregate:** nếu luồng vận chuyển hỗ trợ ordering key, các event cùng aggregate có thể được xử lý tuần tự. Tuy nhiên, application listener nội bộ chạy bất đồng bộ không tự có bảo đảm partition như broker; vẫn cần cơ chế version hoặc lock ở projection.
+**Partitioning/serialization by aggregate:** if the transport supports ordering keys, events for the same aggregate can be processed sequentially. However, internal asynchronous application listeners do not automatically provide broker-style partitioning guarantees; you still need version checks or locking at the projection.
 
-Chọn chiến lược theo số lượng aggregate, tốc độ event và yêu cầu nhất quán. Không khóa toàn bộ bảng chỉ để đảm bảo thứ tự cho một aggregate.
+Choose a strategy based on aggregate volume, event rate, and consistency requirements. Never lock the entire table just to guarantee ordering for a single aggregate.
 
-## 7. Projection và eventual consistency
+## 7. Projections and eventual consistency
 
-Với listener bất đồng bộ, transaction nguồn có thể commit trước khi projection được cập nhật. Trong khoảng thời gian đó, query đọc model cũ. Đây là eventual consistency.
+With asynchronous listeners, the source transaction can commit before the projection is updated. During that interval, queries read the older model. This is eventual consistency.
 
-API và giao diện cần phản ánh điều này. Nếu người dùng vừa tạo đơn hàng rồi ngay lập tức truy vấn danh sách, projection có thể chưa chứa đơn hàng mới. Một số cách xử lý:
+APIs and UIs must reflect this. If a user just created an order and immediately queries the list, the projection might not yet contain the new order. Some ways to handle this:
 
-- Trả về dữ liệu xác nhận từ command response và không phụ thuộc read model ngay lập tức.
-- Trả về trạng thái pending hoặc projection version để client có thể refresh.
-- Dùng correlation ID hoặc aggregate version để query chờ tới khi projection bắt kịp một mốc cần thiết.
-- Với một số truy vấn quan trọng, đọc trực tiếp write model có kiểm soát trong thời gian chờ.
+- Return confirmation data from the command response rather than relying on the read model immediately.
+- Return a pending status or projection version so the client can refresh.
+- Use a correlation ID or aggregate version so a query waits until the projection catches up to a required milestone.
+- For selected critical queries, read the write model directly in a controlled manner while waiting.
 
-Không nên biến mọi query thành synchronous wait cho projection; điều đó làm mất lợi ích của xử lý bất đồng bộ và có thể tạo tải lớn.
+Do not turn every query into a synchronous wait for the projection; that defeats the benefits of asynchronous processing and can create heavy load.
 
-Một read model nên công bố độ trễ kỳ vọng và có metric đo thời gian từ event occurredAt tới projection updatedAt. Khi độ trễ vượt ngưỡng, cần cảnh báo.
+A read model should publish its expected latency and have a metric measuring the time from event occurredAt to projection updatedAt. When latency exceeds the threshold, alert.
 
-## 8. Projection cho nhiều kiểu truy vấn
+## 8. Projections for multiple query patterns
 
-Một aggregate có thể phục vụ nhiều read model:
+A single aggregate can feed multiple read models:
 
-- order_summary cho danh sách và trạng thái đơn hàng.
-- order_detail cho màn hình chi tiết.
-- customer_order_stats cho số đơn và tổng chi tiêu.
-- daily_sales cho báo cáo theo ngày.
+- order_summary for order lists and statuses.
+- order_detail for the detail screen.
+- customer_order_stats for order counts and total spending.
+- daily_sales for daily reporting.
 
-Mỗi projection có schema và listener riêng, phù hợp với truy vấn cụ thể. Cách này giúp tránh một bảng đa năng với nhiều join và điều kiện phức tạp.
+Each projection has its own schema and listener tailored to a specific query. This avoids a multipurpose table with excessive joins and complex conditions.
 
-Không nên để module nguồn biết projection nào đang tồn tại. Module nguồn chỉ publish event hợp đồng ổn định. Module đọc tự đăng ký listener và sở hữu dữ liệu đọc của mình.
+Do not let the source module know which projections exist. The source module simply publishes events with a stable contract. Reading modules independently register listeners and own their read data.
 
-Khi một projection cần dữ liệu từ nhiều module, có thể kết hợp các event từ các nguồn. Hãy xác định rõ cách xử lý khi event tới không đồng thời và khi dữ liệu nguồn thay đổi độc lập. Ví dụ projection đơn hàng có tên khách hàng phải quyết định giữ tên tại thời điểm đặt hàng hay luôn hiển thị tên mới nhất.
+When a projection needs data from multiple modules, it can combine events from those sources. Clearly define how to handle events that arrive asynchronously and source data that changes independently. For example, an order projection containing customer names must decide whether to preserve the name at placement time or always show the latest name.
 
-## 9. Rebuild và version hóa projection
+## 9. Rebuilding and versioning projections
 
-Projection có thể cần dựng lại khi schema thay đổi, logic tính toán có bug hoặc dữ liệu bị sai. Rebuild từ event history nên được thực hiện như một quy trình riêng.
+A projection may need to be rebuilt when schemas change, calculation logic has a bug, or data becomes corrupted. Rebuilding from event history should be executed as a dedicated process.
 
-Một cách an toàn là tạo projection generation mới:
+A safe approach is creating a new projection generation:
 
-1. Tạo bảng hoặc namespace projection mới, ví dụ order_summary_v2.
-2. Chọn một mốc sequence hoặc snapshot nhất quán.
-3. Đọc event lịch sử từ mốc đó theo thứ tự cần thiết.
-4. Áp dụng event vào generation mới với dedupe/checkpoint riêng.
-5. Theo dõi số lượng event, sequence gap và lỗi.
-6. Catch up event mới phát sinh sau mốc snapshot.
-7. Đối chiếu invariant và chuyển query sang generation mới.
-8. Giữ generation cũ trong khoảng thời gian rollback đã định.
+1. Create a new projection table or namespace, e.g., order_summary_v2.
+2. Pick a consistent sequence point or snapshot baseline.
+3. Read historical events from that point in the required order.
+4. Apply events to the new generation with its own dedupe/checkpoint tracking.
+5. Monitor event counts, sequence gaps, and errors.
+6. Catch up newly generated events arriving after the snapshot point.
+7. Verify invariants and cut queries over to the new generation.
+8. Retain the old generation for the defined rollback period.
 
-Không dùng chung bảng processed event của generation cũ nếu nó khiến toàn bộ event lịch sử bị coi là đã xử lý. Mỗi generation cần namespace idempotency/checkpoint riêng.
+Do not share the old generation's processed-event table if that causes all historical events to be treated as already processed. Each generation needs its own idempotency/checkpoint namespace.
 
-Nếu nguồn là Event Publication Registry, cần nhớ registry không mặc nhiên lưu toàn bộ lịch sử event đã hoàn tất. Hãy dùng event store, outbox archive hoặc nguồn snapshot/history phù hợp. Trước khi rebuild, xác minh retention và schema version của dữ liệu nguồn.
+If the source is the Event Publication Registry, remember that the registry does not by default retain the complete history of completed events. Use an event store, outbox archive, or appropriate snapshot/history source. Before rebuilding, verify source data retention and schema versions.
 
-## 10. Retry và phục hồi listener
+## 10. Retries and listener recovery
 
-Khi listener lỗi do database tạm thời không sẵn sàng hoặc dependency bị timeout, publication có thể còn chưa hoàn tất. Spring Modulith cung cấp IncompleteEventPublications để truy vấn và resubmit các publication chưa hoàn tất theo API của phiên bản đang dùng.
+When a listener fails due to temporary database unavailability or dependency timeouts, the publication may remain incomplete. Spring Modulith provides IncompleteEventPublications to query and resubmit incomplete publications according to the API of the version in use.
 
-Không nên resubmit vô hạn mà không phân loại lỗi. Lỗi tạm thời có thể retry với backoff; lỗi schema hoặc dữ liệu không hợp lệ cần quarantine và điều tra. Listener phải idempotent để retry không nhân đôi kết quả.
+Do not resubmit indefinitely without classifying errors. Transient failures can be retried with backoff; schema errors or invalid data require quarantine and investigation. Listeners must be idempotent so retries do not duplicate results.
 
-Với projection event được externalize qua broker, consumer cần retry có giới hạn, dead-letter/quarantine và cơ chế replay phù hợp. Event bị lỗi cần lưu event ID, aggregate ID, version, projection name và nguyên nhân để truy vết.
+For projection events externalized through a broker, consumers need bounded retries, dead-letter/quarantine handling, and an appropriate replay mechanism. Failed events should record event ID, aggregate ID, version, projection name, and failure reason for tracing.
 
-Khi một projection cần xử lý lại một event đã hoàn tất trước đó, đó là replay lịch sử chứ không phải resubmit publication chưa hoàn tất. Hãy chọn đúng nguồn lưu trữ và luồng replay riêng.
+When a projection needs to reprocess an event that previously completed, that is a historical replay rather than resubmitting an incomplete publication. Use the right storage source and a dedicated replay flow.
 
-## 11. Quan sát trạng thái projection
+## 11. Observing projection health
 
-Một projection vận hành tốt cần cho biết nó đang cập nhật tới đâu và có bỏ lỡ event hay không.
+A well-operated projection needs to report how far it has caught up and whether any events were missed.
 
-Metric nên có:
+Metrics to include:
 
-- Số event nhận, áp dụng, bỏ qua do duplicate và thất bại.
-- Projection lag: thời gian từ event occurredAt tới lúc projection cập nhật.
-- Aggregate version gap và số event đang chờ sequence.
-- Số publication chưa hoàn tất theo listener.
-- Số lần retry, số event quarantine và tuổi event lỗi lâu nhất.
-- Thời gian xử lý theo projection/event type.
-- Tiến độ rebuild theo generation, batch và checkpoint.
+- Counts of events received, applied, skipped as duplicates, and failed.
+- Projection lag: time from event occurredAt until the projection updates.
+- Aggregate version gaps and count of events awaiting sequence completion.
+- Incomplete publications per listener.
+- Retry counts, quarantined event counts, and age of the oldest failed event.
+- Processing duration by projection/event type.
+- Rebuild progress by generation, batch, and checkpoint.
 
-Log nên gắn eventId, aggregateId, aggregateVersion, projectionName, correlationId và generation. Tránh log toàn bộ payload hoặc dữ liệu nhạy cảm. Khi có lỗi, cần xác định được event nào không áp dụng được và projection nào bị ảnh hưởng.
+Logs should include eventId, aggregateId, aggregateVersion, projectionName, correlationId, and generation. Avoid logging full payloads or sensitive data. When errors happen, it must be possible to identify which event failed to apply and which projection was affected.
 
-Dashboard nên phân biệt event đã nhận, event đã áp dụng, event bị dedupe và event đang chờ. Tổng số message broker đã ack không thể thay thế số event đã được projection commit.
+Dashboards should distinguish between received events, applied events, deduplicated events, and pending events. Total broker-acknowledged messages cannot substitute for the count of events committed by the projection.
 
-## 12. Kiểm thử cập nhật projection
+## 12. Testing projection updates
 
-Unit test hữu ích để xác minh mapping từ event sang read model và quy tắc tính toán. Integration test cần kiểm tra transaction, unique constraint, version, persistence và phục hồi.
+Unit tests are useful for verifying event-to-read-model mapping and calculation rules. Integration tests should check transactions, unique constraints, versions, persistence, and recovery.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| OrderPlaced hợp lệ | Projection được tạo với dữ liệu đúng |
-| OrderPaid tiếp theo | Trạng thái và version được cập nhật |
-| Cùng event giao hai lần | Projection chỉ thay đổi một lần |
-| Hai event cùng aggregate đến sai thứ tự | Gap được phát hiện và không làm sai projection |
-| Hai event cập nhật đồng thời | Optimistic/pessimistic locking ngăn mất update |
-| Transaction projection rollback | Dedupe record và projection update cùng rollback |
-| Listener ném exception | Publication còn chưa hoàn tất và có thể phục hồi |
-| Ứng dụng restart | Publication/checkpoint bền vững cho phép tiếp tục |
-| Projection generation mới | Có thể rebuild độc lập với generation cũ |
-| Event schema cũ | Mapping/upcaster xử lý hoặc từ chối có kiểm soát |
-| Event tới trễ | Projection áp dụng theo version hoặc chính sách đã định |
-| Rebuild đang chạy | Query vẫn dùng generation ổn định cho tới khi cutover |
+| Valid OrderPlaced | Projection is created with the right data |
+| Subsequent OrderPaid | Status and version are updated |
+| Same event delivered twice | Projection changes only once |
+| Two events for same aggregate arrive out of order | Gap is detected and does not corrupt the projection |
+| Two concurrent update events | Optimistic/pessimistic locking prevents lost updates |
+| Projection transaction rolls back | Dedupe record and projection update roll back together |
+| Listener throws exception | Publication remains incomplete and is recoverable |
+| Application restart | Durable publication/checkpoint allows continuation |
+| New projection generation | Can rebuild independently of the old generation |
+| Old event schema | Mapper/upcaster handles or rejects cleanly |
+| Late-arriving event | Projection applies per version or defined policy |
+| Rebuild in progress | Queries still use the stable generation until cutover |
 
-Nếu test method tự mở transaction và rollback ở cuối, listener AFTER_COMMIT có thể không chạy. Hãy chủ động commit transaction trong test hoặc dùng test harness phù hợp để xác minh đúng pha commit. Với listener bất đồng bộ, chờ điều kiện hoàn tất bằng latch/awaitility hoặc cơ chế đồng bộ có kiểm soát, không dùng sleep cố định.
+If a test method opens its own transaction and rolls back at the end, AFTER_COMMIT listeners may not run. Explicitly commit transactions in tests or use an appropriate test harness to verify the commit phase properly. For asynchronous listeners, wait for completion conditions using latch/Awaitility or controlled synchronization, never fixed sleeps.
 
-Một integration test quan trọng là chứng minh projection update và processed event record cùng commit hoặc cùng rollback. Đây là điều kiện để deduplication thực sự bảo vệ dữ liệu đọc.
+An important integration test is proving that the projection update and the processed event record commit together or roll back together. That is the requirement for deduplication to genuinely protect read data.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-**Để query module đọc trực tiếp repository của module nguồn.** Điều này làm tăng phụ thuộc và có thể vượt ranh giới module. Tạo read model do module đọc sở hữu.
+**Letting the query module read the source module's repository directly.** This increases coupling and can cross module boundaries. Create a read model owned by the reading module.
 
-**Dùng entity làm event payload.** Entity có lazy association và cấu trúc persistence không ổn định. Dùng event DTO bất biến.
+**Using entities as event payloads.** Entities have lazy associations and unstable persistence structures. Use immutable event DTOs.
 
-**Coi listener completion là broker acknowledgement.** Publication nội bộ và message ngoài tiến trình là hai ranh giới khác nhau.
+**Treating listener completion as broker acknowledgement.** Internal publications and out-of-process messages are two different boundaries.
 
-**Không có idempotency.** Retry hoặc resubmit có thể cộng dồn dữ liệu nhiều lần. Dùng event ID với unique constraint trong cùng transaction.
+**Lacking idempotency.** Retries or resubmissions can accumulate data multiple times. Use an event ID with a unique constraint in the same transaction.
 
-**Không kiểm tra version.** Event đến sai thứ tự có thể ghi đè trạng thái mới. Lưu aggregate version và xử lý gap rõ ràng.
+**Not checking versions.** Out-of-order events can overwrite newer state. Store the aggregate version and handle gaps explicitly.
 
-**Nuốt exception rồi để publication hoàn tất.** Registry có thể không biết projection chưa được cập nhật. Chỉ bắt lỗi khi đã xử lý thành công hoặc chuyển sang trạng thái lỗi được theo dõi.
+**Swallowing exceptions and letting publications complete.** The registry may never know the projection was not updated. Only catch errors when handled successfully or transitioned to a tracked failure state.
 
-**Rebuild đè trực tiếp projection đang phục vụ query.** Người dùng có thể đọc dữ liệu nửa cũ nửa mới. Dùng generation mới và cutover có kiểm soát.
+**Rebuilding directly over a projection serving live queries.** Users can read half-old, half-new data. Use a new generation and a controlled cutover.
 
-**Dùng registry làm event store.** Publication registry phục vụ theo dõi giao listener, không mặc nhiên là lịch sử event đầy đủ. Cần nguồn lịch sử phù hợp cho replay dài hạn.
+**Using the registry as an event store.** The publication registry exists to track listener delivery, not by default as a complete event history. Maintain a proper historical source for long-term replay.
 
-**Không đo projection lag.** Hệ thống có thể âm thầm chậm cập nhật. Theo dõi độ trễ, gap và publication chưa hoàn tất.
+**Not measuring projection lag.** The system can silently fall behind on updates. Monitor lag, gaps, and incomplete publications.
 
-## 14. Quy trình thiết kế projection
+## 14. Projection design workflow
 
-Khi thêm read model mới trong một module Spring Modulith, có thể đi theo các bước:
+When adding a new read model in a Spring Modulith module, follow these steps:
 
-1. Xác định truy vấn và dữ liệu tối thiểu cần trả về.
-2. Chọn event nghiệp vụ làm nguồn cập nhật.
-3. Thiết kế event contract với event ID, aggregate ID và version phù hợp.
-4. Đặt projection trong module sở hữu truy vấn.
-5. Publish event trong transaction nghiệp vụ và cấu hình listener sau commit.
-6. Cập nhật projection cùng dedupe/checkpoint trong transaction.
-7. Xác định chính sách ordering, concurrency và event gap.
-8. Thiết kế eventual consistency và cách API phản ánh projection lag.
-9. Chuẩn bị nguồn history và quy trình rebuild/replay.
-10. Kiểm thử duplicate, rollback, restart, concurrency và cutover.
+1. Identify the query and the minimum data to return.
+2. Choose the business events that serve as the update source.
+3. Design the event contract with appropriate event ID, aggregate ID, and version.
+4. Place the projection in the module owning the query.
+5. Publish events within the business transaction and configure after-commit listeners.
+6. Update the projection along with dedupe/checkpoints in a single transaction.
+7. Define policies for ordering, concurrency, and event gaps.
+8. Design eventual consistency behavior and how APIs reflect projection lag.
+9. Prepare the history source and rebuild/replay procedure.
+10. Test duplicates, rollbacks, restarts, concurrency, and cutovers.
 
-Projection là dữ liệu đọc được xây dựng từ các sự kiện nghiệp vụ. Với Spring Modulith, application events giúp module nguồn và module đọc giao tiếp qua hợp đồng ổn định; Event Publication Registry hỗ trợ theo dõi listener chưa hoàn tất. Khi listener idempotent, kiểm tra version, cập nhật read model trong transaction và có quy trình rebuild riêng, projection có thể phục hồi sau lỗi và đáp ứng truy vấn mà không làm các module phụ thuộc chặt vào nhau.
+Projections are read data built from business events. With Spring Modulith, application events allow source and reading modules to communicate via stable contracts; the Event Publication Registry helps track incomplete listeners. When listeners are idempotent, validate versions, update read models transactionally, and have a dedicated rebuild procedure, projections can recover from failures and serve queries without tightly coupling modules together.

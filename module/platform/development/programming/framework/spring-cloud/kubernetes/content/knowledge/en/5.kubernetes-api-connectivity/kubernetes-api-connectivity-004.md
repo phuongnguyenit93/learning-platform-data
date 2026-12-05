@@ -1,255 +1,255 @@
-# Chứng chỉ CA, TLS và xác minh máy chủ
+# CA Certificates, TLS, and Server Verification
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi ứng dụng Spring hoặc một Kubernetes client gọi Kubernetes API qua HTTPS, kết nối chỉ an toàn khi client xác minh đúng máy chủ và trust chain. Biết địa chỉ API Server hoặc có token ServiceAccount chưa đủ. Client còn phải tin đúng CA, kiểm tra tên máy chủ trong chứng chỉ, dùng TLS version phù hợp và xử lý việc chứng chỉ được xoay vòng.
+When a Spring application or Kubernetes client calls the Kubernetes API over HTTPS, the connection is only secure when the client properly verifies the server and trust chain. Knowing the API Server address or holding a ServiceAccount token is not enough. The client must also trust the right CA, check the server hostname in the certificate, use an appropriate TLS version, and handle certificate rotation.
 
-Bài thuộc chương **Kết nối Kubernetes API** của module **SPRING_CLOUD_KUBERNETES**. Module học tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; đồng thời thực hành phân quyền RBAC, cập nhật cấu hình, theo dõi sức khỏe Pod và lựa chọn tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+This lesson belongs to the **Kubernetes API Connectivity** chapter of the **SPRING_CLOUD_KUBERNETES** module. The module covers integrating Spring applications with Kubernetes via DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher, as well as practicing RBAC authorization, configuration updates, Pod health monitoring, and selecting only the Spring Cloud Kubernetes features truly needed for deployment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt CA, server certificate, private key, truststore và client credential.
-- Mô tả quá trình TLS handshake giữa ứng dụng và Kubernetes API Server.
-- Phân biệt kết nối in-cluster với kết nối từ máy ngoài cluster.
-- Kiểm tra hostname, SAN, chain và thời hạn chứng chỉ.
-- Cấu hình trust đúng cho Java client mà không tắt xác minh máy chủ.
-- Phân biệt lỗi TLS với lỗi token, RBAC, DNS và NetworkPolicy.
-- Chuẩn bị kế hoạch xoay vòng CA hoặc server certificate.
+- Distinguish between CA, server certificate, private key, truststore, and client credentials.
+- Describe the TLS handshake between an application and the Kubernetes API Server.
+- Differentiate in-cluster connectivity from out-of-cluster connectivity.
+- Inspect hostname, SAN, chain, and certificate validity dates.
+- Configure trust properly for a Java client without disabling server verification.
+- Separate TLS errors from token, RBAC, DNS, and NetworkPolicy errors.
+- Prepare a rotation plan for CA or server certificates.
 
-## 1. Vì sao HTTPS của Kubernetes API cần được hiểu đúng?
+## 1. Why Does Kubernetes API HTTPS Need Proper Understanding?
 
-Kubernetes API Server thường được truy cập qua HTTPS. Khi một ứng dụng gửi request:
+The Kubernetes API Server is typically accessed over HTTPS. When an application sends a request:
 
     Spring application
-        → DNS hoặc địa chỉ API Server
+        → DNS or API Server address
         → TLS handshake
-        → xác minh chứng chỉ
-        → HTTP request có authentication
+        → certificate verification
+        → HTTP request with authentication
         → Kubernetes API Server
 
-Có ít nhất ba lớp bảo vệ khác nhau:
+There are at least three distinct layers of protection:
 
-| Lớp | Câu hỏi | Ví dụ lỗi |
+| Layer | Question | Example Errors |
 | --- | --- | --- |
-| DNS và mạng | Client có đến đúng endpoint không? | timeout, connection refused |
-| TLS | Client có xác minh đúng máy chủ không? | unknown CA, hostname mismatch, expired |
-| Authentication và authorization | Máy chủ có nhận diện và cho phép danh tính không? | 401, 403 |
+| DNS and network | Can the client reach the right endpoint? | timeout, connection refused |
+| TLS | Can the client verify the right server? | unknown CA, hostname mismatch, expired |
+| Authentication and authorization | Does the server recognize and permit the identity? | 401, 403 |
 
-Một token hợp lệ không sửa được lỗi unknown CA. Một CA đúng không cấp quyền RBAC. Một DNS đúng không bảo đảm chứng chỉ có SAN khớp hostname. Khi chẩn đoán, cần giữ ba lớp này tách biệt.
+A valid token cannot fix an unknown CA error. A right CA does not grant RBAC permissions. Valid DNS does not guarantee the certificate has a SAN matching the hostname. When diagnosing issues, keep these three layers separate.
 
-## 2. Các thành phần trong trust chain
+## 2. Components in the Trust Chain
 
 ### 2.1. Certificate Authority
 
-CA là thực thể dùng private key để ký chứng chỉ. Client tin CA thông qua trust store hoặc CA bundle. Nếu server certificate được ký bởi CA mà client không tin, TLS handshake thất bại.
+A CA is an entity that uses a private key to sign certificates. The client trusts the CA via a truststore or CA bundle. If the server certificate is signed by a CA the client does not trust, the TLS handshake fails.
 
-Trust chain có thể có:
+A trust chain may look like:
 
     Root CA
         → Intermediate CA
             → Kubernetes API Server certificate
 
-Client thường cần tin root hoặc CA phù hợp theo chính sách. Server cần gửi đủ intermediate certificate nếu chain yêu cầu.
+Clients typically need to trust the root or appropriate CA per policy. The server must send all required intermediate certificates if the chain demands them.
 
-### 2.2. Server certificate
+### 2.2. Server Certificate
 
-Server certificate chứa public key, subject, thời hạn, issuer và Subject Alternative Name. Nó chứng minh endpoint đang trình bày identity được CA ký.
+The server certificate contains a public key, subject, validity period, issuer, and Subject Alternative Name (SAN). It proves the endpoint is presenting an identity signed by the CA.
 
-Client kiểm tra:
+The client checks:
 
-- chữ ký có dẫn đến CA được tin không;
-- chứng chỉ còn hiệu lực không;
-- hostname đang gọi có nằm trong SAN không;
-- key usage và extended key usage có phù hợp không;
-- chain có đầy đủ không.
+- whether the signature chains back to a trusted CA;
+- whether the certificate is still within its validity window;
+- whether the target hostname is present in the SAN;
+- whether key usage and extended key usage are appropriate;
+- whether the chain is complete.
 
-Tên trong Common Name không nên được xem là thay thế SAN trong thiết kế hiện đại. Hostname cần xuất hiện trong SAN theo đúng dạng DNS hoặc IP mà client dùng.
+Common Name should not be treated as a substitute for SAN in modern designs. The hostname must appear in the SAN in the exact DNS or IP form the client uses.
 
-### 2.3. Private key của máy chủ
+### 2.3. Server Private Key
 
-Server private key phải được giữ tại API Server hoặc thành phần TLS termination. Client không cần và không được nhận private key của server để gọi API. Nếu một tài liệu yêu cầu copy server private key vào ứng dụng, đó là dấu hiệu thiết kế cần dừng lại và xem xét.
+The server private key must stay on the API Server or the TLS termination component. Clients do not need and must never receive the server's private key to call the API. If any document instructs copying the server private key into an application, that is a red flag to stop and review the design.
 
-### 2.4. Truststore và CA bundle
+### 2.4. Truststore and CA Bundle
 
-Truststore chứa chứng chỉ CA mà client dùng để xác minh server. CA bundle có thể là một file PEM chứa nhiều certificate. Java thường dùng truststore dạng JKS hoặc PKCS12, nhưng thư viện HTTP client cũng có thể nhận PEM trực tiếp.
+A truststore holds the CA certificates that a client uses to verify servers. A CA bundle can be a PEM file containing multiple certificates. Java typically uses JKS or PKCS12 truststores, though HTTP client libraries may also accept PEM directly.
 
-Truststore không chứa token. Nó trả lời câu hỏi “tôi tin CA nào”, còn token hoặc client certificate trả lời câu hỏi “tôi là ai”.
+A truststore does not contain tokens. It answers "which CAs do I trust?", whereas a token or client certificate answers "who am I?".
 
-## 3. TLS handshake ở mức khái quát
+## 3. High-Level Overview of the TLS Handshake
 
-Một handshake HTTPS thường gồm:
+An HTTPS handshake typically proceeds as follows:
 
-1. Client gửi ClientHello với TLS versions và cipher suites hỗ trợ.
-2. Server gửi ServerHello và server certificate chain.
-3. Client xác minh chain, thời hạn, SAN và chính sách key usage.
-4. Hai bên thiết lập khóa phiên.
-5. HTTP request được truyền trong kênh đã mã hóa.
-6. Kubernetes API Server xác thực token, client certificate hoặc credential khác.
-7. RBAC và admission policy quyết định request được phép làm gì.
+1. The client sends ClientHello with supported TLS versions and cipher suites.
+2. The server sends ServerHello and the server certificate chain.
+3. The client verifies the chain, validity dates, SAN, and key usage policies.
+4. Both sides establish session keys.
+5. The HTTP request travels inside the encrypted channel.
+6. The Kubernetes API Server authenticates the token, client certificate, or other credentials.
+7. RBAC and admission policies decide what the request is allowed to do.
 
-TLS bảo vệ confidentiality và integrity của đường truyền. TLS server authentication giúp client biết đang nói chuyện với server nào. TLS không tự quyết định user được get ConfigMap hay watch EndpointSlice; đó là authentication và authorization.
+TLS protects transport confidentiality and integrity. TLS server authentication tells the client which server it is talking to. TLS does not decide whether a user can `get` a ConfigMap or `watch` an EndpointSlice; that is authentication and authorization.
 
-## 4. Kết nối in-cluster
+## 4. In-Cluster Connectivity
 
-### 4.1. Service DNS của API Server
+### 4.1. API Server Service DNS
 
-Pod chạy trong cluster thường dùng endpoint Kubernetes API được cung cấp qua Service và DNS của cluster. Tên cụ thể phụ thuộc cluster configuration và client library. Ứng dụng không nên ghi cứng một hostname tự suy đoán nếu client đã có cơ chế in-cluster configuration.
+Pods running inside a cluster typically use the Kubernetes API endpoint provided via cluster Service and DNS. Specific names depend on cluster configuration and client libraries. Applications should not hard-code a guessed hostname if the client already provides in-cluster configuration.
 
-In-cluster configuration thường lấy:
+In-cluster configuration typically obtains:
 
-- API server host và port từ môi trường hoặc cơ chế client;
-- CA bundle từ filesystem được mount;
-- ServiceAccount token từ volume hoặc token projection;
-- namespace hiện tại từ file metadata nếu client hỗ trợ.
+- API server host and port from the environment or client mechanism;
+- CA bundle from a mounted filesystem path;
+- ServiceAccount token from a volume or token projection;
+- current namespace from a metadata file if supported by the client.
 
-Các nguồn này phải được xem là ba loại dữ liệu khác nhau:
+These sources must be treated as three distinct data types:
 
-| Dữ liệu | Chức năng |
+| Data | Function |
 | --- | --- |
-| API host/port | Địa chỉ kết nối |
-| CA certificate | Trust server |
+| API host/port | Connection address |
+| CA certificate | Server trust |
 | ServiceAccount token | Authentication |
 
-Không lấy token làm CA, không lấy CA làm token và không log nội dung của cả hai.
+Never treat a token as a CA, never treat a CA as a token, and never log the contents of either.
 
-### 4.2. CA được mount vào Pod
+### 4.2. CA Mounted into a Pod
 
-Một Pod có thể nhận CA bundle qua volume do cluster cung cấp hoặc qua một cơ chế cấu hình được tổ chức chuẩn hóa. Client cần biết:
+A Pod may receive the CA bundle via a cluster-provided volume or through a standardized organizational configuration mechanism. The client needs to know:
 
-- file path thực tế;
-- encoding PEM hay format khác;
-- file có thể được cập nhật khi CA rotation không;
-- process có đọc lại file không;
-- permission của file có phù hợp không.
+- the actual file path;
+- whether encoding is PEM or another format;
+- whether the file can be updated during CA rotation;
+- whether the process reloads the file;
+- whether file permissions are appropriate.
 
-Nếu CA file được mount nhưng ứng dụng Java không được cấu hình trust manager để đọc file đó, file tồn tại cũng không làm handshake thành công.
+If the CA file is mounted but the Java application's trust manager is not configured to read it, the file's mere existence will not make the handshake succeed.
 
-### 4.3. ServiceAccount token không thay thế TLS
+### 4.3. ServiceAccount Token Does Not Replace TLS
 
-Token được gửi sau hoặc cùng lớp HTTP authentication trên một kết nối TLS. Nếu client tắt hostname verification để “dùng được token”, client có thể gửi credential đến endpoint giả mạo. Vì vậy, không tắt xác minh máy chủ để giải quyết lỗi certificate.
+The token is sent after or alongside the HTTP authentication layer over a TLS connection. If a client disables hostname verification "to make the token work," it may send credentials to a spoofed endpoint. Therefore, never disable server verification to work around certificate errors.
 
-## 5. Kết nối từ ngoài cluster
+## 5. Out-of-Cluster Connectivity
 
-Kết nối từ laptop, CI runner hoặc một hệ thống ngoài cluster cần nhiều thông tin hơn:
+Connecting from a laptop, CI runner, or an external system requires more explicit details:
 
-- endpoint API Server có thể truy cập;
-- CA hoặc chain được tổ chức cấp;
-- hostname client dùng phải khớp SAN;
-- authentication credential;
-- network route và firewall;
-- proxy nếu có;
-- context hoặc namespace mặc định.
+- a reachable API Server endpoint;
+- the CA or chain issued by the organization;
+- the hostname used by the client must match the SAN;
+- authentication credentials;
+- network routes and firewall rules;
+- proxy configuration if applicable;
+- default context or namespace.
 
-Một kubeconfig có thể chứa cluster server URL, certificate-authority-data, client certificate, client key hoặc token. Kubeconfig là dữ liệu nhạy cảm nếu có private key hoặc credential; không commit vào repository và không đưa nguyên file vào log.
+A kubeconfig can contain the cluster server URL, `certificate-authority-data`, client certificate, client key, or token. Kubeconfig is sensitive data if it contains private keys or credentials; do not commit it to repositories and do not print the entire file to logs.
 
-Khi chuyển kubeconfig giữa môi trường, không sửa server URL thành một địa chỉ khác mà không kiểm tra chứng chỉ. Thay đổi từ hostname sang IP có thể tạo hostname mismatch nếu IP không có trong SAN.
+When moving kubeconfigs between environments, do not change the server URL to a different address without checking the certificate. Switching from a hostname to an IP can trigger a hostname mismatch if the IP is not in the SAN.
 
-## 6. Hostname verification và SAN
+## 6. Hostname Verification and SAN
 
-### 6.1. Tên client gọi phải là tên certificate xác nhận
+### 6.1. The Hostname Called Must Be Confirmed by the Certificate
 
-Giả sử certificate có SAN:
+Suppose a certificate has the SANs:
 
     DNS: kubernetes.default.svc
     DNS: kubernetes.default.svc.cluster.local
 
-Nếu client gọi:
+If the client calls:
 
     https://kubernetes.default.svc
 
-thì hostname có thể khớp. Nếu client gọi:
+the hostname can match. If the client calls:
 
     https://10.0.0.1
 
-thì chứng chỉ cũng cần có IP SAN 10.0.0.1, nếu không hostname verification thất bại.
+the certificate also needs IP SAN `10.0.0.1`; otherwise hostname verification fails.
 
-Không sửa lỗi bằng cách tắt hostname verification. Hãy dùng hostname được cấp trong certificate hoặc cấp lại certificate có SAN đúng theo endpoint hợp lệ.
+Do not fix this by disabling hostname verification. Use a hostname issued in the certificate or reissue the certificate with the proper SAN for the valid endpoint.
 
 ### 6.2. SNI
 
-Server Name Indication cho phép client gửi hostname trong TLS handshake, đặc biệt quan trọng khi một proxy hoặc load balancer phục vụ nhiều certificate. Client cần giữ hostname thực tế thay vì kết nối bằng IP rồi tự đặt Host header.
+Server Name Indication (SNI) allows a client to send the target hostname during the TLS handshake, which is especially important when a proxy or load balancer serves multiple certificates. The client must keep the actual hostname instead of connecting by IP and manually overriding the `Host` header.
 
-HTTP Host header sau handshake không sửa được certificate đã được chọn trước đó. Nếu proxy định tuyến theo SNI, sai hostname có thể trả certificate của service khác hoặc lỗi handshake.
+An HTTP `Host` header sent after the handshake cannot fix a certificate already selected earlier. If a proxy routes based on SNI, the wrong hostname may return another service's certificate or cause a handshake failure.
 
-### 6.3. Proxy và TLS termination
+### 6.3. Proxies and TLS Termination
 
-Khi có proxy:
+When a proxy is involved:
 
-    client → TLS tới proxy → proxy → TLS hoặc HTTP tới API Server
+    client → TLS to proxy → proxy → TLS or HTTP to API Server
 
-Cần biết trust boundary nằm ở đâu:
+Know where the trust boundaries sit:
 
-- client có xác minh certificate của proxy không;
-- proxy có xác minh certificate của API Server không;
-- CA nào được dùng ở mỗi chặng;
-- proxy có thay đổi hostname hoặc SNI không;
-- audit và credential có đi qua proxy theo chính sách không.
+- Does the client verify the proxy's certificate?
+- Does the proxy verify the API Server's certificate?
+- Which CA is used at each hop?
+- Does the proxy rewrite the hostname or SNI?
+- Do audit trails and credentials pass through the proxy according to policy?
 
-Không gom CA của mọi hệ thống vào một truststore lớn chỉ để tránh lỗi. Truststore nên chứa CA cần thiết cho connection đó.
+Do not dump CAs from every system into one giant truststore just to avoid errors. A truststore should contain only the CAs needed for that connection.
 
-## 7. Java truststore và Spring
+## 7. Java Truststore and Spring
 
-### 7.1. Truststore không phải keystore client
+### 7.1. Truststore Is Not Client Keystore
 
-Trong Java:
+In Java:
 
-- truststore chứa CA hoặc certificate mà client tin;
-- keystore có thể chứa private key và certificate của chính client;
-- client certificate dùng cho mutual TLS;
-- token bearer thường là header HTTP, không phải truststore entry.
+- a truststore holds CAs or certificates the client trusts;
+- a keystore can hold the client's own private key and certificate;
+- client certificates are used for mutual TLS;
+- bearer tokens are usually HTTP headers, not truststore entries.
 
-Một kết nối chỉ cần server authentication thường cần truststore. Mutual TLS cần thêm client key material và certificate chain.
+A connection needing only server authentication typically needs a truststore. Mutual TLS additionally requires client key material and a certificate chain.
 
-### 7.2. PEM, JKS và PKCS12
+### 7.2. PEM, JKS, and PKCS12
 
-Các định dạng thường gặp:
+Common formats:
 
-| Định dạng | Nội dung thường gặp | Lưu ý |
+| Format | Typical Content | Notes |
 | --- | --- | --- |
-| PEM | Certificate hoặc key dạng text base64 | Có thể chứa nhiều certificate |
-| JKS | Java keystore/truststore | Định dạng Java truyền thống |
-| PKCS12 | Container chuẩn hơn cho key và certificate | Có thể dùng cho keystore/truststore |
+| PEM | Base64 text certificates or keys | Can contain multiple certificates |
+| JKS | Java keystore/truststore | Traditional Java format |
+| PKCS12 | More standardized container for keys and certificates | Can be used for keystores/truststores |
 
-Đổi đuôi file không chuyển đổi định dạng. Một file PEM không trở thành PKCS12 chỉ vì được đặt tên .p12.
+Renaming a file extension does not convert its format. A PEM file does not become PKCS12 just because it is named `.p12`.
 
-### 7.3. Cấu hình theo một connection
+### 7.3. Per-Connection Configuration
 
-Ứng dụng có thể có nhiều HTTP client: client gọi Kubernetes API, client gọi database proxy, client gọi downstream nghiệp vụ. Không nên sửa global JVM truststore để thêm CA của một connection nếu điều đó mở rộng trust cho mọi connection.
+An application may have multiple HTTP clients: a client calling the Kubernetes API, a client calling a database proxy, and clients calling downstream business services. You should not modify the global JVM truststore to add a CA for one connection if doing so broadens trust for every connection.
 
-Ưu tiên trust configuration theo client hoặc connection khi framework hỗ trợ:
+Prefer per-client or per-connection trust configuration when supported by the framework:
 
-- chỉ nạp CA cần thiết;
-- tách timeout và proxy;
-- tách metric;
-- tránh ảnh hưởng outbound connection khác;
-- kiểm soát rotation độc lập.
+- load only the required CA;
+- isolate timeouts and proxies;
+- separate metrics;
+- avoid affecting other outbound connections;
+- control rotation independently.
 
-Tên property và cách cấu hình cụ thể phụ thuộc HTTP client, Spring Boot, Spring Cloud Kubernetes và release đang dùng. Cần đối chiếu bộ phiên bản thực tế, không sao chép thuộc tính từ dòng version khác.
+Exact property names and configuration styles depend on the HTTP client, Spring Boot, Spring Cloud Kubernetes, and the release in use. Cross-check against your exact dependency versions rather than copying properties from a different release line.
 
-## 8. Mutual TLS và client certificate
+## 8. Mutual TLS and Client Certificates
 
-Một số cluster hoặc proxy yêu cầu client certificate. Khi đó:
+Some clusters or proxies require a client certificate. In that case:
 
     client certificate + client private key
-        → server xác minh identity client
+        → server verifies client identity
     server certificate + CA
-        → client xác minh identity server
+        → client verifies server identity
 
-Đây là mutual TLS. Client private key phải được bảo vệ chặt:
+This is mutual TLS. The client private key must be strictly protected:
 
-- không commit vào source;
-- không ghi vào log;
-- permission file tối thiểu;
-- rotation có lịch;
-- không dùng chung key cho nhiều workload nếu không cần.
+- do not commit to source control;
+- do not write to logs;
+- enforce minimal file permissions;
+- rotate on a schedule;
+- do not share the same key across multiple workloads unnecessarily.
 
-Mutual TLS không thay thế RBAC. Server có thể xác thực certificate nhưng vẫn từ chối request vì user hoặc group chưa có quyền.
+Mutual TLS does not replace RBAC. The server may authenticate the certificate and still reject the request because the user or group lacks permissions.
 
-## 9. Kiểm tra chứng chỉ bằng cách an toàn
+## 9. Safely Inspecting Certificates
 
-### 9.1. Kiểm tra certificate metadata
+### 9.1. Inspecting Certificate Metadata
 
-Cần kiểm tra:
+Verify:
 
 - Subject;
 - Issuer;
@@ -259,268 +259,268 @@ Cần kiểm tra:
 - Key Usage;
 - Extended Key Usage;
 - chain;
-- fingerprint theo quy trình tin cậy.
+- fingerprint via trusted procedures.
 
-Không gửi private key vào công cụ kiểm tra hoặc chat. Chứng chỉ public vẫn cần xử lý theo chính sách nếu chứa thông tin hạ tầng nhạy cảm.
+Never paste a private key into diagnostic tools or chat. Public certificates should still be handled per policy if they contain sensitive infrastructure details.
 
-### 9.2. Kiểm tra từ cùng network path
+### 9.2. Testing from the Same Network Path
 
-Certificate có thể đúng từ laptop nhưng sai từ Pod vì hai nơi dùng hostname, proxy hoặc CA khác nhau. Kiểm tra nên phản ánh đường đi thực:
+A certificate may succeed from a laptop yet fail from a Pod because the two locations use different hostnames, proxies, or CAs. Testing should reflect the real path:
 
-    cùng namespace
-    cùng Pod hoặc network policy
-    cùng hostname
-    cùng CA bundle
-    cùng proxy mode
+    same namespace
+    same Pod or network policy
+    same hostname
+    same CA bundle
+    same proxy mode
 
-Một test thành công từ bên ngoài cluster không chứng minh Pod gọi được API Server.
+A successful test from outside the cluster does not prove a Pod can call the API Server.
 
-### 9.3. Kiểm tra thời gian
+### 9.3. Checking System Clocks
 
-TLS phụ thuộc đồng hồ. Nếu node hoặc container có clock lệch:
+TLS depends on accurate clocks. If a node or container has clock skew:
 
-- certificate có thể bị xem là chưa có hiệu lực;
-- certificate đã hết hạn sớm;
-- log timestamp gây nhầm thứ tự.
+- a certificate may appear not yet valid;
+- a certificate may expire prematurely;
+- log timestamps become misleadingly ordered.
 
-NTP và time synchronization là điều kiện nền tảng. Không kéo dài NotAfter hoặc bỏ kiểm tra thời gian để che lỗi clock.
+NTP and time synchronization are foundational requirements. Never extend `NotAfter` or disable time checks to mask clock skew.
 
-## 10. Phân loại lỗi TLS
+## 10. Classifying TLS Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách phân biệt |
+| Symptom | Common Cause | How to Distinguish |
 | --- | --- | --- |
-| Unknown CA | Truststore thiếu CA hoặc chain thiếu | Client không xác minh issuer |
-| Certificate expired | NotAfter đã qua hoặc clock sai | Kiểm tra thời gian hai phía |
-| Not yet valid | NotBefore ở tương lai hoặc clock sai | So sánh clock và certificate |
-| Hostname mismatch | Hostname không nằm trong SAN | Đối chiếu URL với SAN |
-| Certificate path error | Intermediate thiếu hoặc chain sai | Kiểm tra toàn bộ chain |
-| Handshake failure | TLS version, cipher, key usage hoặc mTLS | Xem negotiated protocol và server policy |
-| Connection refused | Không có listener hoặc port sai | Lỗi TCP trước TLS |
-| Timeout | DNS, route, NetworkPolicy hoặc proxy | Không có handshake hoàn tất |
-| 401 | TLS đã qua, authentication thất bại | Đọc HTTP response |
-| 403 | TLS và authentication đã qua, thiếu RBAC | Kiểm tra ServiceAccount và Role |
+| Unknown CA | Truststore missing CA or incomplete chain | Client cannot verify issuer |
+| Certificate expired | `NotAfter` passed or clock skew | Check time on both sides |
+| Not yet valid | `NotBefore` in the future or clock skew | Compare clock and certificate |
+| Hostname mismatch | Hostname missing from SAN | Compare URL against SAN |
+| Certificate path error | Missing intermediate or broken chain | Inspect the entire chain |
+| Handshake failure | TLS version, cipher, key usage, or mTLS | Inspect negotiated protocol and server policy |
+| Connection refused | No listener or wrong port | TCP error before TLS |
+| Timeout | DNS, route, NetworkPolicy, or proxy | Handshake never completes |
+| 401 | TLS passed, authentication failed | Read HTTP response |
+| 403 | TLS and authentication passed, missing RBAC | Check ServiceAccount and Role |
 
-Một exception Java có thể bọc nhiều cause. Hãy giữ chain nội bộ để phân biệt SSLHandshakeException, SSLPeerUnverifiedException, UnknownHostException, ConnectException và HTTP status exception.
+A Java exception can wrap multiple causes. Preserve the inner exception chain to distinguish `SSLHandshakeException`, `SSLPeerUnverifiedException`, `UnknownHostException`, `ConnectException`, and HTTP status exceptions.
 
-## 11. Quy trình chẩn đoán theo tầng
+## 11. Layered Diagnostic Workflow
 
-### Tầng 1: endpoint và DNS
+### Layer 1: Endpoint and DNS
 
-Xác nhận hostname và port mà client thực sự dùng. Kiểm tra hostname từ cùng môi trường chạy ứng dụng. Nếu DNS không phân giải, chưa cần điều tra CA.
+Confirm the exact hostname and port the client uses. Test hostname resolution from the same environment where the application runs. If DNS does not resolve, there is no point inspecting the CA yet.
 
-### Tầng 2: TCP
+### Layer 2: TCP
 
-Xác nhận có kết nối đến port API Server hoặc proxy không. Connection refused thường là listener, port hoặc route. Timeout có thể là NetworkPolicy, firewall hoặc endpoint không thể truy cập.
+Verify TCP connectivity to the API Server or proxy port. Connection refused usually points to a listener, port, or route issue. Timeouts can indicate NetworkPolicy, firewall, or an unreachable endpoint.
 
-### Tầng 3: TLS
+### Layer 3: TLS
 
-Nếu TCP kết nối nhưng handshake thất bại, kiểm tra:
+If TCP connects but the handshake fails, inspect:
 
 - CA bundle;
 - server certificate chain;
-- hostname và SAN;
-- thời gian;
-- TLS version và cipher policy;
-- client certificate nếu mutual TLS;
-- SNI và proxy.
+- hostname and SAN;
+- system time;
+- TLS version and cipher policy;
+- client certificate if using mutual TLS;
+- SNI and proxy settings.
 
-### Tầng 4: HTTP authentication
+### Layer 4: HTTP Authentication
 
-Nếu nhận 401, TLS đã hoàn tất nhưng credential không được chấp nhận. Kiểm tra token hoặc client certificate theo cơ chế cấp phát, không thay đổi truststore để sửa 401.
+If receiving 401, TLS succeeded but credentials were rejected. Check the token or client certificate against its issuance mechanism; do not modify the truststore to fix a 401.
 
-### Tầng 5: RBAC
+### Layer 5: RBAC
 
-Nếu nhận 403, danh tính đã qua authentication nhưng thiếu quyền. Kiểm tra resource, verb, namespace, RoleBinding và ServiceAccount.
+If receiving 403, the identity passed authentication but lacks permissions. Inspect resources, verbs, namespace, RoleBinding, and ServiceAccount.
 
-### Tầng 6: application integration
+### Layer 6: Application Integration
 
-Nếu API trả 200 nhưng Spring không có property hoặc instance:
+If the API returns 200 yet Spring lacks properties or instances:
 
-- kiểm tra module integration;
-- namespace và tên resource;
-- mapping dữ liệu;
-- cache;
-- watch hoặc refresh;
-- bean lifecycle.
+- inspect the integration module;
+- verify namespace and resource names;
+- check data mapping;
+- check caches;
+- check watch or refresh mechanics;
+- check bean lifecycle.
 
-## 12. CA rotation và vòng đời chứng chỉ
+## 12. CA Rotation and Certificate Lifecycle
 
-### 12.1. Xoay vòng có thể tác động ở nhiều nơi
+### 12.1. Rotation Can Impact Multiple Places
 
-CA hoặc server certificate có thể được thay mới vì hết hạn, thay đổi policy hoặc sự cố bảo mật. Các thành phần cần phối hợp:
+CAs or server certificates may be rotated due to expiration, policy changes, or security incidents. Components that must coordinate:
 
     CA issuer
         → API Server certificate
-        → proxy hoặc load balancer
+        → proxy or load balancer
         → in-cluster CA bundle
-        → Java truststore hoặc mounted file
+        → Java truststore or mounted file
         → client reload
 
-Nếu client chỉ tin CA cũ, handshake sẽ thất bại sau rotation. Nếu truststore chỉ được đọc khi JVM khởi động, Pod cần rollout hoặc cơ chế reload được thư viện hỗ trợ.
+If clients only trust the old CA, handshakes will fail after rotation. If the truststore is read only at JVM startup, Pods will require a rollout or a library-supported reload mechanism.
 
-### 12.2. Overlap trong rotation
+### 12.2. Overlap During Rotation
 
-Một chiến lược an toàn thường có giai đoạn overlap:
+A safe strategy usually includes an overlap window:
 
-1. Phân phối CA mới cho client nhưng vẫn giữ CA cũ.
-2. Xác nhận client tin được chain mới.
-3. Thay server certificate bằng chain mới.
-4. Theo dõi handshake error.
-5. Loại CA cũ sau khi mọi client đã cập nhật.
+1. Distribute the new CA to clients while keeping the old CA.
+2. Confirm clients trust the new chain.
+3. Replace the server certificate with one signed by the new chain.
+4. Monitor handshake errors.
+5. Remove the old CA once every client has updated.
 
-Chiến lược cụ thể phụ thuộc cluster, certificate manager, proxy và chính sách bảo mật. Không xóa CA cũ trước khi biết mọi client đã nạp CA mới.
+Exact strategies depend on the cluster, certificate manager, proxy, and security policies. Never delete the old CA before confirming all clients have loaded the new CA.
 
-### 12.3. Rotation trong Pod
+### 12.3. Rotation Inside a Pod
 
-Nếu CA mount qua volume có thể được cập nhật, cần biết client có:
+If a CA mounted via volume can update, verify whether the client:
 
-- đọc file mỗi request;
-- reload SSLContext;
-- chỉ đọc một lần khi khởi động;
-- cache trust manager;
-- cần restart Pod.
+- reads the file on each request;
+- reloads `SSLContext`;
+- reads once at startup only;
+- caches the trust manager;
+- requires a Pod restart.
 
-File đã đổi không đồng nghĩa JVM đã dùng file mới. Hãy kiểm chứng bằng một kết nối thực tế hoặc metric handshake an toàn.
+A changed file on disk does not guarantee the JVM is using the new file. Verify via a real connection or safe handshake metrics.
 
-## 13. Trust store tối thiểu và tránh trust quá rộng
+## 13. Minimal Truststore and Avoiding Overly Broad Trust
 
-Trust store chứa càng nhiều CA thì phạm vi server được tin càng rộng. Một trust store global chứa CA của mọi môi trường có thể khiến ứng dụng chấp nhận endpoint không nên được tin.
+The more CAs a truststore contains, the wider the range of servers trusted. A global truststore holding CAs from every environment can allow an application to accept an untrusted endpoint.
 
-Nguyên tắc:
+Principles:
 
-- tách CA theo môi trường;
-- tách truststore theo connection khi cần;
-- dùng fingerprint hoặc inventory có owner;
-- kiểm tra NotAfter trước khi deploy;
-- không bỏ hostname verification;
-- không dùng trust-all manager trong production.
+- separate CAs by environment;
+- isolate truststores per connection where appropriate;
+- track fingerprints or maintain an owned inventory;
+- check `NotAfter` before deploying;
+- never disable hostname verification;
+- never use a trust-all manager in production.
 
-Một cấu hình “trust tất cả certificate” có thể làm test local chạy nhưng loại bỏ mục tiêu xác thực server. Nếu cần test với CA tự ký, hãy cấp CA test vào truststore riêng.
+A "trust all certificates" configuration may make local tests pass, but it eliminates server authentication. If testing against a self-signed CA, supply the test CA in a dedicated truststore.
 
-## 14. CA, token và RBAC trong Spring Cloud Kubernetes
+## 14. CA, Token, and RBAC in Spring Cloud Kubernetes
 
-Khi Spring Cloud Kubernetes gọi API:
+When Spring Cloud Kubernetes calls the API:
 
-    CA → xác minh API Server
-    token hoặc client certificate → xác thực workload
-    RBAC → quyết định quyền
-    integration → map response vào discovery/config
+    CA → verifies the API Server
+    token or client certificate → authenticates the workload
+    RBAC → decides permissions
+    integration → maps the response into discovery/config
 
-Một lỗi ở mỗi lớp có triệu chứng khác:
+Failures at each layer have distinct symptoms:
 
-| Thành phần | Lỗi ví dụ | Không nên sửa bằng |
+| Component | Example Error | Do Not Fix By |
 | --- | --- | --- |
-| CA hoặc hostname | SSL handshake failure | đổi token hoặc cấp cluster-admin |
-| Token | 401 | thêm CA hoặc tắt hostname verification |
-| RBAC | 403 | trust-all hoặc retry vô hạn |
-| Integration mapping | instance rỗng hoặc property thiếu | mở quyền toàn cluster ngay lập tức |
+| CA or hostname | SSL handshake failure | swapping tokens or granting cluster-admin |
+| Token | 401 | adding CAs or disabling hostname verification |
+| RBAC | 403 | trust-all or infinite retries |
+| Integration mapping | empty instances or missing properties | immediately opening cluster-wide permissions |
 
-Giữ các lớp tách biệt giúp thay đổi đúng nơi và giảm rủi ro.
+Keeping layers separate helps apply fixes in the right place and reduces risk.
 
-## 15. Proxy, load balancer và endpoint API
+## 15. Proxies, Load Balancers, and API Endpoints
 
-Kubernetes API có thể được đặt sau load balancer hoặc reverse proxy. Khi đó cần biết:
+The Kubernetes API may sit behind a load balancer or reverse proxy. When that happens, determine:
 
-- certificate được cấp cho hostname nào;
-- proxy có terminate TLS không;
-- client có cần CA của proxy hay CA của API Server;
-- SNI được chuyển tiếp ra sao;
-- proxy có yêu cầu client certificate không;
-- path và HTTP method có bị rewrite không.
+- which hostname the certificate is issued for;
+- whether the proxy terminates TLS;
+- whether the client needs the proxy's CA or the API Server's CA;
+- how SNI is forwarded;
+- whether the proxy requires a client certificate;
+- whether paths or HTTP methods are rewritten.
 
-Nếu client gọi IP của load balancer nhưng certificate được cấp cho api.cluster.example, hostname mismatch là kết quả đúng. Cách sửa là dùng endpoint hostname hợp lệ hoặc cấp certificate có SAN phù hợp, không tắt verify.
+If a client calls a load balancer's IP while the certificate is issued for `api.cluster.example`, a hostname mismatch is the expected outcome. The fix is to use the valid endpoint hostname or issue a certificate with an appropriate SAN, not to disable verification.
 
-## 16. Cấu hình timeout và bảo vệ lỗi
+## 16. Timeout Configuration and Failure Protection
 
-TLS handshake có thể chậm do DNS, proxy hoặc server load. Client cần:
+TLS handshakes can slow down due to DNS, proxies, or server load. Clients need:
 
 - connect timeout;
-- handshake hoặc read timeout;
+- handshake or read timeout;
 - request timeout;
-- giới hạn số lần retry;
-- circuit breaker hoặc bulkhead nếu API nằm trên đường request;
-- metric latency riêng cho Kubernetes API.
+- bounded retry count;
+- circuit breaker or bulkhead if the API sits on the request path;
+- dedicated latency metrics for the Kubernetes API.
 
-Không để request nghiệp vụ chờ vô hạn vì API Server. Với discovery hoặc config background, có thể dùng cache và fallback theo chính sách. Với cấu hình Secret bắt buộc, fallback phải được đánh giá về bảo mật và tính đúng.
+Never let business requests block indefinitely waiting on the API Server. For background discovery or config, caching and policy-driven fallback can be used. For mandatory Secret configuration, evaluate fallback carefully for both security and correctness.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common Misconceptions
 
-**“Có ServiceAccount token là gọi được API.”** Token chỉ liên quan authentication. Client vẫn cần kết nối mạng, trust CA, hostname đúng và RBAC phù hợp.
+**"Having a ServiceAccount token means the API can be called."** The token only covers authentication. The client still needs network reachability, CA trust, valid hostname, and proper RBAC.
 
-**“CA certificate là private key.”** CA public certificate dùng để xác minh chữ ký. Private key của CA hoặc server phải được bảo vệ và không đưa vào Pod client.
+**"A CA certificate is a private key."** A CA public certificate is used to verify signatures. CA or server private keys must be protected and never placed inside a client Pod.
 
-**“Tắt hostname verification chỉ ảnh hưởng kiểm tra tên.”** Nó làm giảm khả năng client phát hiện endpoint giả mạo hoặc proxy sai, đặc biệt khi credential được gửi trong cùng kết nối.
+**"Disabling hostname verification only affects name checks."** It degrades the client's ability to detect spoofed endpoints or misconfigured proxies, especially when credentials travel over the same connection.
 
-**“Đổi hostname thành IP sẽ tránh lỗi DNS.”** Có thể tạo hostname mismatch nếu IP không nằm trong SAN và còn làm mất lợi ích của SNI.
+**"Switching the hostname to an IP avoids DNS errors."** It can trigger hostname mismatches if the IP is absent from the SAN, and it forfeits the benefits of SNI.
 
-**“Unknown CA là lỗi RBAC.”** Unknown CA xảy ra trước HTTP authentication và authorization. Cần sửa trust chain.
+**"Unknown CA is an RBAC error."** Unknown CA occurs during TLS before HTTP authentication and authorization. Fix the trust chain.
 
-**“Thấy HTTP 403 nghĩa là TLS sai.”** 403 chứng minh request đã đi qua TLS và authentication đủ để server nhận diện danh tính; cần điều tra RBAC hoặc admission policy.
+**"Seeing HTTP 403 means TLS is broken."** A 403 proves the request passed TLS and enough authentication for the server to recognize the identity; investigate RBAC or admission policies.
 
-**“Mounted CA file đổi là JVM tự reload.”** Behavior phụ thuộc client và SSLContext. Có thể cần reload riêng hoặc rollout.
+**"When the mounted CA file changes, the JVM auto-reloads it."** Behavior depends on the client and `SSLContext`. Explicit reload or a Pod rollout may be needed.
 
-**“Một truststore dùng cho mọi outbound connection là đơn giản nhất.”** Nó mở rộng trust boundary và làm rotation khó kiểm soát. Tách theo connection khi phạm vi tin cậy khác nhau.
+**"One truststore for all outbound connections is simplest."** It widens trust boundaries and complicates rotation. Separate truststores per connection whenever trust scopes differ.
 
-## 18. Checklist kết nối TLS đến Kubernetes API
+## 18. Checklist for TLS Connectivity to the Kubernetes API
 
-### Endpoint và DNS
+### Endpoint and DNS
 
-- [ ] Hostname và port là endpoint được cluster hoặc proxy cấp.
-- [ ] Hostname dùng trong URL nằm trong SAN của server certificate.
-- [ ] DNS và route hoạt động từ đúng môi trường chạy ứng dụng.
-- [ ] SNI và proxy mode đã xác định.
+- [ ] Hostname and port match the endpoint provided by the cluster or proxy.
+- [ ] The hostname used in the URL is listed in the server certificate's SAN.
+- [ ] DNS and routes work from the exact environment running the application.
+- [ ] SNI and proxy mode are clearly understood.
 
 ### Trust
 
-- [ ] Client nạp đúng CA bundle hoặc truststore.
-- [ ] Chain có đủ intermediate cần thiết.
-- [ ] Certificate còn hiệu lực và clock được đồng bộ.
-- [ ] Truststore không chứa CA ngoài phạm vi cần thiết.
-- [ ] Hostname verification vẫn được bật.
+- [ ] The client loads the proper CA bundle or truststore.
+- [ ] The chain includes all necessary intermediates.
+- [ ] Certificates are within validity dates and clocks are synchronized.
+- [ ] The truststore contains no CAs beyond the required scope.
+- [ ] Hostname verification remains enabled.
 
-### Identity và quyền
+### Identity and Permissions
 
-- [ ] Token hoặc client certificate được cấp đúng cách.
-- [ ] Private key không nằm trong source hoặc log.
-- [ ] ServiceAccount đúng với Pod.
-- [ ] Role và RoleBinding cấp đúng resource, verb, namespace.
+- [ ] Token or client certificate is provisioned properly.
+- [ ] Private keys are absent from source control and logs.
+- [ ] ServiceAccount matches the Pod.
+- [ ] Role and RoleBinding grant the exact resources, verbs, and namespace.
 
-### Vận hành
+### Operations
 
-- [ ] Connect, handshake và request timeout có giới hạn.
-- [ ] Lỗi TLS, 401 và 403 được phân biệt.
-- [ ] Có metric cho handshake failure và certificate expiry.
-- [ ] Có kế hoạch CA/server certificate rotation.
-- [ ] Client biết có cần reload truststore hoặc rollout không.
+- [ ] Connect, handshake, and request timeouts are bounded.
+- [ ] TLS, 401, and 403 errors are clearly distinguished.
+- [ ] Metrics exist for handshake failures and certificate expiration.
+- [ ] A plan exists for CA/server certificate rotation.
+- [ ] It is known whether the client requires truststore reload or rollout.
 
-## 19. Tự kiểm tra mức độ hiểu
+## 19. Self-Check Questions
 
-**Câu 1: CA dùng để làm gì khi client gọi Kubernetes API?**
+**Question 1: What is the CA used for when a client calls the Kubernetes API?**
 
-CA giúp client xác minh server certificate và trust chain. CA không cấp quyền đọc resource và không thay thế token hoặc client certificate.
+The CA allows the client to verify the server certificate and trust chain. The CA does not grant permission to read resources and does not replace tokens or client certificates.
 
-**Câu 2: Vì sao hostname phải khớp SAN?**
+**Question 2: Why must the hostname match the SAN?**
 
-Vì certificate cần xác nhận identity của endpoint mà client đang gọi. Nếu client gọi hostname hoặc IP không nằm trong SAN, việc từ chối là cần thiết để chống kết nối nhầm hoặc giả mạo.
+Because the certificate must confirm the identity of the endpoint the client is calling. If the client calls a hostname or IP absent from the SAN, rejecting the connection is essential to prevent misrouting or spoofing.
 
-**Câu 3: Unknown CA và 403 khác nhau ở đâu?**
+**Question 3: How do Unknown CA and 403 differ?**
 
-Unknown CA xảy ra trong TLS handshake trước HTTP. 403 là response HTTP sau khi TLS và authentication đã qua nhưng danh tính thiếu quyền.
+Unknown CA happens during the TLS handshake before HTTP. 403 is an HTTP response returned after TLS and authentication succeeded, indicating the identity lacks permissions.
 
-**Câu 4: Vì sao không nên copy server private key vào ứng dụng?**
+**Question 4: Why should the server private key never be copied into an application?**
 
-Client chỉ cần public certificate hoặc CA để xác minh server. Server private key là bí mật của server; copy nó làm mở rộng rủi ro nghiêm trọng.
+Clients only need public certificates or CAs to verify the server. The server private key is the server's secret; copying it introduces severe security exposure.
 
-**Câu 5: CA rotation có thể làm gì?**
+**Question 5: What can CA rotation cause?**
 
-Nếu client không nạp CA mới hoặc chỉ đọc truststore khi startup, handshake có thể thất bại sau khi server dùng certificate chain mới. Cần overlap, reload hoặc rollout theo kế hoạch.
+If a client has not loaded the new CA or only reads its truststore at startup, handshakes can fail once the server switches to a new certificate chain. Planned overlap, reload, or rollout is required.
 
-**Câu 6: Có thể sửa hostname mismatch bằng cách tắt verify không?**
+**Question 6: Can hostname mismatch be fixed by disabling verification?**
 
-Không. Cần dùng hostname hợp lệ trong SAN hoặc cấp certificate đúng endpoint. Tắt verify làm suy yếu xác thực server và có thể làm lộ credential.
+No. Use a valid hostname in the SAN or issue a certificate matching the endpoint. Disabling verification weakens server authentication and risks leaking credentials.
 
-## Kết luận
+## Conclusion
 
-Kết nối đến Kubernetes API cần đồng thời đúng endpoint, đúng trust chain, đúng hostname, đúng credential và đúng RBAC. CA giúp xác minh server; token hoặc client certificate xác minh client; RBAC quyết định client được làm gì. Ba lớp này bổ sung cho nhau và không thể thay thế lẫn nhau.
+Connecting to the Kubernetes API requires getting the endpoint, trust chain, hostname, credentials, and RBAC right at the same time. The CA verifies the server; the token or client certificate authenticates the client; RBAC decides what the client may do. These three layers complement one another and cannot substitute for each other.
 
-Java client và Spring Cloud Kubernetes cần được cấu hình để đọc CA đúng định dạng, giữ hostname verification, giới hạn timeout và xử lý rotation. Khi gặp lỗi, hãy chẩn đoán theo thứ tự DNS và TCP, TLS, HTTP authentication, RBAC rồi integration. Cách phân tầng này giúp sửa đúng nguyên nhân mà vẫn giữ được tính an toàn của kết nối.
+Java clients and Spring Cloud Kubernetes must be configured to read the CA in the right format, keep hostname verification enabled, enforce timeouts, and handle rotation. When errors occur, diagnose in order: DNS and TCP, TLS, HTTP authentication, RBAC, and then integration. This layered approach fixes root causes while keeping the connection secure.

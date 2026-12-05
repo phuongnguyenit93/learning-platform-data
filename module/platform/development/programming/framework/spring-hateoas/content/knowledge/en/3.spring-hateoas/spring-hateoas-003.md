@@ -1,12 +1,12 @@
-# Mô hình lập trình Spring HATEOAS
+# Spring HATEOAS Programming Model
 
-Spring HATEOAS tổ chức việc xây dựng REST API có hypermedia quanh một ý tưởng: controller trả về **mô hình biểu diễn tài nguyên**, mô hình đó mang dữ liệu cần công bố cùng các liên kết mô tả cách khám phá tài nguyên và thao tác tiếp theo. Thư viện cung cấp kiểu mô hình, đối tượng liên kết, công cụ tạo URL từ mapping của Spring MVC và cơ chế chuyển đổi đối tượng miền thành biểu diễn API.
+Spring HATEOAS structures hypermedia-enabled REST API development around one core idea: a controller returns a **representation model** that carries both the published data and links describing how to discover related resources and next operations. The library provides model types, link objects, tools to generate URLs from Spring MVC mappings, and a mechanism to convert domain objects into API representations.
 
-Khi triển khai, nên tách ba trách nhiệm: đối tượng miền mô tả nghiệp vụ; representation model mô tả dữ liệu công khai của API; assembler chuyển đổi đối tượng miền thành representation model và bổ sung các liên kết thích hợp. Cách tổ chức này giúp controller gọn hơn và giữ quy tắc tạo liên kết nhất quán giữa các endpoint.
+When implementing this, you should separate three responsibilities: domain objects describe business logic; representation models describe the public API data; and assemblers convert domain objects into representation models and attach appropriate links. This organization keeps controllers concise and keeps link-creation rules consistent across endpoints.
 
-## 1. Cài đặt và các lớp nền tảng
+## 1. Setup and Foundational Classes
 
-Với ứng dụng Spring Boot MVC, dependency thường dùng là:
+For a Spring Boot MVC application, the commonly used dependency is:
 
 ```gradle
 dependencies {
@@ -14,27 +14,27 @@ dependencies {
 }
 ```
 
-Starter tích hợp Spring HATEOAS với hệ sinh thái Spring Boot và Jackson để tuần tự hóa các mô hình hypermedia. Nếu không dùng Spring Boot, ứng dụng có thể khai báo trực tiếp dependency `org.springframework.hateoas:spring-hateoas` và cấu hình hỗ trợ hypermedia theo cách triển khai của mình.
+The starter integrates Spring HATEOAS with the Spring Boot ecosystem and Jackson to serialize hypermedia models. If not using Spring Boot, an application can declare the `org.springframework.hateoas:spring-hateoas` dependency directly and configure hypermedia support according to its setup.
 
-Các kiểu chính của mô hình lập trình gồm:
+The main types of the programming model include:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `RepresentationModel<T>` | Lớp cơ sở cho representation model có thể chứa liên kết |
-| `EntityModel<T>` | Bọc một đối tượng dữ liệu cùng các liên kết |
-| `CollectionModel<T>` | Biểu diễn một tập hợp phần tử và các liên kết của tập hợp |
-| `PagedModel<T>` | Biểu diễn một tập hợp có metadata phân trang |
-| `Link` | Biểu diễn một liên kết hypermedia |
-| `LinkRelation` | Định danh ý nghĩa của liên kết, thường được gọi là relation hoặc `rel` |
-| `RepresentationModelAssembler` | Chuyển đổi đối tượng miền thành representation model |
+| `RepresentationModel<T>` | Base class for representation models that can hold links |
+| `EntityModel<T>` | Wraps a data object together with links |
+| `CollectionModel<T>` | Represents a collection of elements and collection-level links |
+| `PagedModel<T>` | Represents a collection with pagination metadata |
+| `Link` | Represents a hypermedia link |
+| `LinkRelation` | Identifies the meaning of a link, commonly referred to as a relation or `rel` |
+| `RepresentationModelAssembler` | Converts a domain object into a representation model |
 
-Các lớp này thuộc tầng biểu diễn HTTP. Chúng không thay thế entity, aggregate hay repository của ứng dụng. Một đối tượng miền có thể chứa quy tắc và trạng thái nội bộ; representation model chỉ nên công bố những trường mà hợp đồng API cho phép máy khách nhìn thấy.
+These classes belong to the HTTP representation layer. They do not replace the application's entities, aggregates, or repositories. A domain object can hold internal rules and state; a representation model should expose only the fields permitted by the API contract for clients to see.
 
-## 2. Chọn kiểu representation model phù hợp
+## 2. Choosing the Right Representation Model Type
 
 ### RepresentationModel
 
-Khi muốn tạo một kiểu biểu diễn riêng có các trường dữ liệu và liên kết, hãy kế thừa `RepresentationModel`:
+When you want to create a dedicated representation type with data fields and links, extend `RepresentationModel`:
 
 ```java
 import org.springframework.hateoas.RepresentationModel;
@@ -69,13 +69,13 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Tham số generic `OrderModel` thể hiện kiểu của chính mô hình, cho phép các phương thức trong lớp cơ sở trả về kiểu cụ thể khi thêm hoặc thay đổi liên kết. Các getter giúp Jackson tuần tự hóa những thuộc tính công khai của mô hình.
+The generic parameter `OrderModel` represents the model's own type, allowing base-class methods to return the concrete type when adding or modifying links. Getters allow Jackson to serialize the model's public properties.
 
-Annotation `@Relation` định nghĩa tên relation dùng khi biểu diễn phần tử trong một tập hợp hypermedia. Trong ví dụ, mỗi phần tử có relation `order`, còn tập hợp được nhúng có relation `orders`. Việc đặt tên relation rõ ràng giúp máy khách diễn giải phần tử trong `_embedded`.
+The `@Relation` annotation defines the relation names used when representing items in a hypermedia collection. In the example, each item has the relation `order`, and the embedded collection has the relation `orders`. Explicit relation naming helps clients interpret items inside `_embedded`.
 
 ### EntityModel
 
-Nếu dữ liệu đã có một DTO phù hợp và không cần tạo lớp con của `RepresentationModel`, có thể bọc DTO bằng `EntityModel`:
+If the data already has a suitable DTO and you do not need to create a subclass of `RepresentationModel`, you can wrap the DTO with `EntityModel`:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -91,34 +91,34 @@ EntityModel<OrderSummary> model = EntityModel.of(
 );
 ```
 
-`EntityModel<T>` là một representation model chứa một đối tượng nội dung và tập liên kết. Đây là lựa chọn ngắn gọn cho tài nguyên đơn giản. Khi API cần nhiều quy tắc biểu diễn, trường dữ liệu hoặc logic liên kết riêng, một lớp kế thừa `RepresentationModel` thường dễ tổ chức hơn.
+`EntityModel<T>` is a representation model containing a single content object and a set of links. It is a concise option for simple resources. When an API needs more presentation rules, fields, or custom link logic, a subclass of `RepresentationModel` is often easier to organize.
 
-### CollectionModel và PagedModel
+### CollectionModel and PagedModel
 
-`CollectionModel<T>` dùng cho tập hợp tài nguyên. Nó có thể chứa các representation model cùng liên kết ở cấp tập hợp, ví dụ liên kết `self` hoặc liên kết điều hướng đến một tài nguyên liên quan.
+`CollectionModel<T>` is used for a collection of resources. It can contain representation models along with collection-level links, such as a `self` link or a navigation link to a related resource.
 
-`PagedModel<T>` mở rộng ý tưởng đó với metadata phân trang như kích thước trang, số trang hiện tại, tổng số phần tử và tổng số trang. Khi dùng Spring Data, `PagedResourcesAssembler` có thể chuyển một `Page<T>` thành `PagedModel<D>` thông qua assembler của tài nguyên. Cách này giúp các liên kết `first`, `prev`, `self`, `next` và `last` được tạo phù hợp với trạng thái phân trang.
+`PagedModel<T>` extends this concept with pagination metadata such as page size, current page number, total elements, and total pages. When using Spring Data, `PagedResourcesAssembler` can convert a `Page<T>` into a `PagedModel<D>` via a resource assembler. This enables `first`, `prev`, `self`, `next`, and `last` links to be generated according to the pagination state.
 
-Nên chọn kiểu dựa trên hình dạng dữ liệu trả về: `EntityModel` cho một nội dung đơn, `CollectionModel` cho tập hợp, `PagedModel` cho tập hợp có phân trang, hoặc một lớp con `RepresentationModel` khi cần định nghĩa mô hình biểu diễn chuyên biệt.
+Choose the type based on the shape of the returned data: `EntityModel` for a single content item, `CollectionModel` for a collection, `PagedModel` for a paginated collection, or a `RepresentationModel` subclass when a dedicated representation model needs to be defined.
 
-## 3. Link và quan hệ liên kết
+## 3. Links and Link Relations
 
-Một `Link` gồm URI đích và relation mô tả ý nghĩa của liên kết. URI trả lời câu hỏi “đi đâu”; relation trả lời câu hỏi “liên kết này đại diện cho điều gì”.
+A `Link` consists of a target URI and a relation describing the link's meaning. The URI answers the question "where to go"; the relation answers the question "what does this link represent".
 
-Spring HATEOAS cung cấp các relation chuẩn qua `IanaLinkRelations`, chẳng hạn:
+Spring HATEOAS provides standard relations through `IanaLinkRelations`, such as:
 
-- `SELF`: liên kết đến chính tài nguyên.
-- `COLLECTION`: liên kết đến tập hợp chứa tài nguyên.
-- `NEXT`, `PREV`, `FIRST`, `LAST`: điều hướng phân trang.
-- `RELATED`: liên kết đến tài nguyên có liên quan.
+- `SELF`: link to the resource itself.
+- `COLLECTION`: link to the collection containing the resource.
+- `NEXT`, `PREV`, `FIRST`, `LAST`: pagination navigation.
+- `RELATED`: link to a related resource.
 
-Ví dụ tạo một liên kết:
+Example creating a link:
 
 ```java
 Link self = Link.of("/orders/42", IanaLinkRelations.SELF);
 ```
 
-Với quan hệ nghiệp vụ riêng, API cần định nghĩa ý nghĩa ổn định và tài liệu hóa để máy khách có thể xử lý. Với HAL, relation mở rộng thường được biểu diễn bằng URI relation hoặc CURIE. Ví dụ:
+For custom business relations, the API must define stable semantics and document them so clients can process them. With HAL, extension relations are commonly represented using relation URIs or CURIEs. For example:
 
 ```java
 private static final String CANCEL_REL =
@@ -130,13 +130,13 @@ model.add(
 );
 ```
 
-Máy khách hiểu relation `cancel` theo tài liệu API và theo URI được trả về. Không nên xem tên relation tùy ý như một từ khóa có ý nghĩa phổ quát đối với mọi máy khách.
+Clients understand the `cancel` relation based on the API documentation and the returned URI. Arbitrary relation names should not be treated as keywords with universal meaning for every client.
 
-Một liên kết có thể mang thêm metadata như tiêu đề, media type, ngôn ngữ hoặc tên. Spring HATEOAS cung cấp các phương thức như `withTitle`, `withType`, `withHreflang` và `withName` để bổ sung metadata phù hợp. Chỉ thêm metadata khi máy khách có nhu cầu sử dụng và hợp đồng API xác định ý nghĩa của nó.
+A link can carry additional metadata such as title, media type, language, or name. Spring HATEOAS provides methods like `withTitle`, `withType`, `withHreflang`, and `withName` to attach appropriate metadata. Only add metadata when clients need it and the API contract defines its meaning.
 
-## 4. Tạo liên kết từ mapping của controller
+## 4. Creating Links from Controller Mappings
 
-Có thể khởi tạo liên kết trực tiếp từ URI, nhưng việc tự nối chuỗi đường dẫn dễ làm mã tạo liên kết lệch khỏi mapping thực tế. Với Spring MVC, `WebMvcLinkBuilder` tạo liên kết từ controller và phương thức xử lý:
+Links can be instantiated directly from a URI, but concatenating path strings manually easily causes link-building code to drift from actual mappings. With Spring MVC, `WebMvcLinkBuilder` creates links from controllers and handler methods:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -147,17 +147,17 @@ Link self = linkTo(
 ).withSelfRel();
 ```
 
-- `linkTo(...)` tạo link builder từ thông tin mapping.
-- `methodOn(...)` tạo tham chiếu đến phương thức controller để Spring HATEOAS đọc mapping và các tham số đường dẫn.
-- `withSelfRel()` gắn relation chuẩn `self`.
+- `linkTo(...)` creates a link builder from mapping metadata.
+- `methodOn(...)` creates a reference to the controller method so Spring HATEOAS can read the mapping and path parameters.
+- `withSelfRel()` attaches the standard `self` relation.
 
-Cách viết này giữ logic tạo URL gần với khai báo endpoint. Khi mapping thay đổi, liên kết được xây dựng từ phương thức controller sẽ theo mapping mới sau khi ứng dụng được biên dịch và chạy lại.
+This style keeps URL generation close to endpoint declarations. When mappings change, links built from controller methods follow the new mapping after the application is recompiled and restarted.
 
-Các tham số cần thiết cho mapping, chẳng hạn ID trong đường dẫn, phải được truyền vào lời gọi `methodOn`. Với endpoint có query parameter, hãy bảo đảm các giá trị và quy tắc tạo link phản ánh đúng hợp đồng tìm kiếm hoặc lọc mà controller công bố.
+Required parameters for the mapping, such as path IDs, must be passed into the `methodOn` call. For endpoints with query parameters, ensure the values and link-building rules accurately reflect the search or filter contract published by the controller.
 
-## 5. Tách logic tạo biểu diễn bằng RepresentationModelAssembler
+## 5. Separating Representation Creation Logic with RepresentationModelAssembler
 
-Nếu mỗi controller tự tạo DTO và gắn liên kết, logic này dễ bị lặp lại. `RepresentationModelAssembler` chuẩn hóa bước chuyển đổi từ đối tượng miền sang representation model. Ví dụ dưới đây dùng `OrderModel` đã định nghĩa ở trên.
+If every controller builds DTOs and attaches links on its own, that logic is easily duplicated. `RepresentationModelAssembler` standardizes the conversion step from domain object to representation model. The example below uses the `OrderModel` defined above.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -204,18 +204,18 @@ public class OrderModelAssembler
 }
 ```
 
-Phương thức `toModel` có thể thực hiện các công việc sau:
+The `toModel` method can perform the following tasks:
 
-1. Chọn dữ liệu nghiệp vụ được phép công bố.
-2. Chuyển dữ liệu miền sang kiểu biểu diễn API.
-3. Tạo liên kết `self` và các liên kết điều hướng chung.
-4. Bổ sung liên kết hành động dựa trên trạng thái nghiệp vụ hoặc ngữ cảnh đã được xác định.
+1. Select the business data allowed to be exposed.
+2. Convert domain data into the API representation type.
+3. Build the `self` link and general navigation links.
+4. Add action links based on business state or established context.
 
-Assembler không thay thế kiểm tra quyền truy cập trong service hoặc tầng bảo mật. Việc quyết định một liên kết có xuất hiện trong biểu diễn hay không chỉ mô tả khả năng mà API công bố cho máy khách. Endpoint thực thi hành động vẫn phải kiểm tra quyền, trạng thái hiện tại và các điều kiện nghiệp vụ khi nhận request.
+An assembler does not replace access control checks in the service or security layer. Deciding whether a link appears in a representation only describes the capability advertised by the API to the client. The endpoint executing the action must still verify permissions, current state, and business conditions when receiving a request.
 
-## 6. Kết hợp assembler với controller
+## 6. Combining the Assembler with the Controller
 
-Sau khi có assembler, controller tập trung vào nhận request, gọi service và trả về representation model:
+Once an assembler exists, the controller focuses on receiving requests, calling services, and returning representation models:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -266,15 +266,15 @@ public class OrderController {
 }
 ```
 
-Trong ví dụ này, endpoint đọc một đơn hàng trả về `OrderModel`; endpoint danh sách trả về `CollectionModel<OrderModel>`; endpoint hủy trả về biểu diễn mới sau khi service thực hiện nghiệp vụ. Cùng một assembler bảo đảm các cách biểu diễn đơn hàng đều dùng chung quy tắc trường dữ liệu và liên kết.
+In this example, the single-order endpoint returns `OrderModel`; the list endpoint returns `CollectionModel<OrderModel>`; the cancel endpoint returns the updated representation after the service performs the business operation. Using the same assembler ensures all order representations share the same field and link rules.
 
-Các kiểu `Order` và `OrderService` đại diện cho domain model và tầng nghiệp vụ của ứng dụng. Chúng cần được triển khai theo domain thực tế. Ví dụ tập trung vào ranh giới giữa controller, service, assembler và mô hình hypermedia.
+The `Order` and `OrderService` types represent the application's domain model and business layer. They must be implemented according to the actual domain. The example focuses on the boundary between controller, service, assembler, and hypermedia model.
 
-## 7. Biểu diễn thao tác bằng affordance
+## 7. Representing Operations with Affordances
 
-Một `Link` thông thường cho máy khách biết URI đích và relation. Nó không tự mô tả đầy đủ mọi chi tiết của thao tác như HTTP method, kiểu dữ liệu đầu vào hoặc biểu mẫu cần gửi. Khi API muốn công bố thêm thông tin về hành động, Spring HATEOAS cung cấp cơ chế *affordance*.
+A regular `Link` tells the client the target URI and relation. It does not by itself fully describe all operation details such as the HTTP method, input data type, or form to submit. When an API wants to advertise more information about actions, Spring HATEOAS provides the *affordance* mechanism.
 
-Ví dụ một liên kết tự tham chiếu có thể được mở rộng để mô tả thao tác cập nhật:
+For example, a self-referencing link can be extended to describe an update operation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -297,15 +297,15 @@ Link update = Affordances.of(self)
 model.add(update);
 ```
 
-`OrderUpdateInput` là kiểu dữ liệu mô tả các trường đầu vào của thao tác cập nhật. Affordance gắn thông tin hành động với liên kết, giúp một định dạng hypermedia có khả năng biểu diễn affordance công bố thêm thông tin cho máy khách.
+`OrderUpdateInput` is a data type describing the input fields of the update operation. An affordance attaches action metadata to a link, enabling an affordance-capable hypermedia format to expose additional details to the client.
 
-HAL cơ bản tập trung vào cấu trúc tài nguyên và liên kết. Khi cần biểu diễn biểu mẫu hoặc thông tin đầu vào, có thể dùng định dạng hỗ trợ affordance như HAL-FORMS và bảo đảm máy khách hiểu media type đó. Cơ chế này giúp khám phá thao tác phong phú hơn, nhưng máy chủ vẫn phải xác thực dữ liệu và kiểm tra quyền khi thao tác thực sự được gửi.
+Basic HAL focuses on resource structure and links. When you need to represent forms or input specifications, you can use an affordance-supporting format such as HAL-FORMS and ensure clients understand that media type. This mechanism enables richer operation discovery, though the server must still validate data and check permissions when the operation is actually submitted.
 
-## 8. Tuần tự hóa mô hình thành HAL
+## 8. Serializing Models to HAL
 
-Spring HATEOAS có thể tuần tự hóa representation model thành định dạng hypermedia. Với HAL JSON, liên kết được đặt trong `_links`; các phần tử được nhúng trong `_embedded`.
+Spring HATEOAS can serialize representation models into hypermedia formats. In HAL JSON, links are placed under `_links` and embedded elements under `_embedded`.
 
-Ví dụ một tài nguyên đơn:
+Example of a single resource:
 
 ```json
 {
@@ -326,7 +326,7 @@ Ví dụ một tài nguyên đơn:
 }
 ```
 
-Ví dụ tập hợp có thể được biểu diễn như sau:
+Example of a collection represented as follows:
 
 ```json
 {
@@ -352,28 +352,28 @@ Ví dụ tập hợp có thể được biểu diễn như sau:
 }
 ```
 
-Relation `orders` trong `_embedded` lấy từ metadata quan hệ của kiểu mô hình, ví dụ `@Relation(collectionRelation = "orders")`. Đây là lý do nên đặt tên relation rõ ràng thay vì phụ thuộc vào tên lớp hoặc quy tắc mặc định.
+The `orders` relation inside `_embedded` comes from the model type's relation metadata, such as `@Relation(collectionRelation = "orders")`. That is why you should explicitly name relations rather than relying on class names or default conventions.
 
-Máy khách cần yêu cầu media type phù hợp, thường là `application/hal+json`. Trong Spring Boot, starter HATEOAS hỗ trợ cấu hình hypermedia và Jackson. Nếu ứng dụng dùng cấu hình Spring Framework riêng, cần bật hỗ trợ định dạng hypermedia tương ứng. Hợp đồng API nên công bố media type mà endpoint trả về và media type mà endpoint chấp nhận.
+Clients need to request the appropriate media type, typically `application/hal+json`. In Spring Boot, the HATEOAS starter configures hypermedia and Jackson support. If an application uses custom Spring Framework configuration, support for the corresponding hypermedia format must be enabled. The API contract should clearly publish the media types that endpoints return and accept.
 
-## 9. Phân trang và điều hướng tập hợp
+## 9. Pagination and Collection Navigation
 
-Với danh sách lớn, trả về toàn bộ phần tử trong một `CollectionModel` có thể không phù hợp. `PagedModel` bổ sung metadata trang và các liên kết điều hướng để máy khách khám phá trang trước hoặc trang tiếp theo.
+For large lists, returning all elements in a single `CollectionModel` may be unsuitable. `PagedModel` adds page metadata and navigation links so clients can discover the previous or next page.
 
-Nếu service trả về `Page<Order>` từ Spring Data, có thể dùng `PagedResourcesAssembler<Order>` để tạo `PagedModel<OrderModel>` với `OrderModelAssembler`. Assembler phân trang có thể tạo các liên kết phù hợp với số trang, kích thước trang và tổng số phần tử. Nhờ vậy, máy khách theo liên kết được cung cấp thay vì tự tính URL của trang kế tiếp.
+If the service returns a `Page<Order>` from Spring Data, you can use `PagedResourcesAssembler<Order>` to build a `PagedModel<OrderModel>` using `OrderModelAssembler`. The paged assembler can generate links matching the page number, page size, and total elements. Consequently, the client follows the provided links instead of calculating the next page URL itself.
 
-Khi tự tạo `PagedModel`, metadata thường gồm:
+When constructing `PagedModel` manually, metadata typically includes:
 
-- `size`: số phần tử tối đa trên một trang.
-- `number`: chỉ số trang hiện tại.
-- `totalElements`: tổng số phần tử trong tập kết quả.
-- `totalPages`: tổng số trang.
+- `size`: maximum number of elements per page.
+- `number`: current page index.
+- `totalElements`: total number of elements in the result set.
+- `totalPages`: total number of pages.
 
-Các liên kết phân trang phải phản ánh đúng bộ lọc, thứ tự sắp xếp và kích thước trang hiện tại. Nếu chỉ thay đổi số trang mà làm mất query parameter tìm kiếm, máy khách sẽ nhận được điều hướng không còn cùng ngữ cảnh.
+Pagination links must accurately reflect current filters, sort order, and page size. If only the page number changes while search query parameters are dropped, the client receives navigation links that no longer match the same context.
 
-## 10. Kiểm thử representation model và hợp đồng hypermedia
+## 10. Testing Representation Models and the Hypermedia Contract
 
-Kiểm thử controller cần xác nhận cả dữ liệu lẫn liên kết mà API công bố. Một kiểm thử MockMvc đơn giản có thể xác nhận media type HAL và sự tồn tại của liên kết `self`:
+Controller tests should verify both the data and the links published by the API. A simple MockMvc test can verify the HAL media type and the presence of the `self` link:
 
 ```java
 mockMvc.perform(
@@ -385,37 +385,37 @@ mockMvc.perform(
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Ngoài kiểm tra đường dẫn liên kết, nên kiểm tra các tình huống nghiệp vụ làm thay đổi tập liên kết:
+Beyond checking link paths, you should test business scenarios that alter the set of links:
 
-- Đơn hàng có thể hủy thì biểu diễn có relation hủy.
-- Đơn hàng không thể hủy thì relation hủy không xuất hiện.
-- Tài nguyên đơn luôn có liên kết `self`.
-- Tập hợp có relation nhúng đúng như hợp đồng, ví dụ `orders`.
-- Phân trang cung cấp liên kết điều hướng phù hợp với trang hiện tại.
+- When an order can be cancelled, the representation includes the cancel relation.
+- When an order cannot be cancelled, the cancel relation does not appear.
+- A single resource always has a `self` link.
+- Collections have the embedded relation specified in the contract, such as `orders`.
+- Pagination provides navigation links appropriate for the current page.
 
-Khi kiểm thử relation mở rộng, hãy xác nhận đúng URI relation đã thống nhất trong hợp đồng. Khi kiểm thử affordance, hãy xác nhận media type và phần mô tả thao tác mà máy khách thực sự tiêu thụ. Kiểm thử nên tập trung vào hành vi quan sát được của phản hồi HTTP, thay vì chỉ kiểm tra một phương thức nội bộ của assembler.
+When testing extension relations, verify the exact relation URI agreed upon in the contract. When testing affordances, verify the media type and operation description actually consumed by clients. Tests should focus on observable HTTP response behavior rather than only checking an internal assembler method.
 
-## 11. Nguyên tắc tổ chức mô hình lập trình
+## 11. Guidelines for Organizing the Programming Model
 
-Một cấu trúc dễ duy trì thường có các trách nhiệm sau:
+A maintainable structure typically assigns the following responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Domain model và service | Quy tắc nghiệp vụ, trạng thái và quyền thực hiện thao tác |
-| DTO hoặc representation model | Các trường dữ liệu công khai trong hợp đồng API |
-| Assembler | Chuyển domain model thành representation model và tạo liên kết |
-| Controller | Nhận request, gọi service và trả về representation model |
-| Hypermedia configuration | Định dạng và media type dùng để tuần tự hóa mô hình |
-| Controller/API tests | Xác minh dữ liệu, relation, URI và affordance được công bố |
+| Domain model and service | Business rules, states, and permissions to perform operations |
+| DTO or representation model | Public data fields in the API contract |
+| Assembler | Converts domain models into representation models and builds links |
+| Controller | Receives requests, invokes services, and returns representation models |
+| Hypermedia configuration | Format and media type used to serialize models |
+| Controller/API tests | Verifies published data, relations, URIs, and affordances |
 
-Một số nguyên tắc nên được giữ nhất quán:
+Several principles should be maintained consistently:
 
-- Không đưa entity nội bộ ra HTTP chỉ để tiết kiệm một lớp DTO; representation model nên phản ánh hợp đồng công khai.
-- Tạo URL từ mapping của controller bằng `WebMvcLinkBuilder` khi có thể.
-- Dùng relation chuẩn cho quan hệ đã đăng ký; tài liệu hóa URI relation cho quan hệ mở rộng.
-- Tập trung logic ánh xạ và tạo link trong assembler khi nhiều endpoint cùng biểu diễn một loại tài nguyên.
-- Chỉ công bố hành động phù hợp với trạng thái và ngữ cảnh hiện tại.
-- Luôn kiểm tra quyền và điều kiện nghiệp vụ ở endpoint thực thi thao tác.
-- Kiểm thử phản hồi hypermedia như một phần của hợp đồng API.
+- Do not expose internal entities over HTTP just to save a DTO layer; representation models should reflect the public contract.
+- Build URLs from controller mappings using `WebMvcLinkBuilder` whenever possible.
+- Use standard relations for registered relations; document relation URIs for extension relations.
+- Centralize mapping and link-building logic in an assembler when multiple endpoints represent the same resource type.
+- Only advertise actions appropriate for the current state and context.
+- Always enforce permissions and business conditions at the endpoint executing the operation.
+- Test hypermedia responses as part of the API contract.
 
-Mô hình lập trình Spring HATEOAS kết hợp representation model, link và assembler để biến dữ liệu miền thành biểu diễn REST có thể điều hướng. Controller điều phối request, assembler tạo biểu diễn và liên kết, còn cơ chế hypermedia serialization chuyển mô hình đó thành HAL hoặc định dạng đã chọn. Khi các lớp trách nhiệm này được tổ chức rõ ràng, API dễ mở rộng relation, thay đổi URL và duy trì hợp đồng điều hướng cho các máy khách.
+The Spring HATEOAS programming model combines representation models, links, and assemblers to turn domain data into navigable REST representations. Controllers coordinate requests, assemblers create representations and links, and the hypermedia serialization mechanism converts those models into HAL or the chosen format. When these layers of responsibility are clearly organized, APIs are easier to extend with new relations, evolve URLs, and maintain navigation contracts for clients.

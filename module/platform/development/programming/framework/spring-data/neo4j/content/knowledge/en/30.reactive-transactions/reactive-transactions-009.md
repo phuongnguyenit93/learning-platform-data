@@ -1,59 +1,59 @@
-# Kiểm thử reactive bằng StepVerifier và xác minh kết quả sau commit
+# Reactive Testing with StepVerifier and Verifying Results After Commit
 
-Spring Data Neo4j (SDN) reactive sử dụng Reactive Streams và Project Reactor để thực hiện thao tác dữ liệu dưới dạng publisher như **Mono** và **Flux**. Vì publisher chỉ bắt đầu thực thi khi có subscription, kiểm thử reactive cần xác minh cả tín hiệu mà publisher phát ra lẫn trạng thái dữ liệu cuối cùng trong Neo4j.
+Reactive Spring Data Neo4j (SDN) uses Reactive Streams and Project Reactor to perform data operations as publishers such as **Mono** and **Flux**. Because a publisher only begins executing upon subscription, reactive tests need to verify both the signals emitted by the publisher and the final data state in Neo4j.
 
-**StepVerifier** giúp kiểm soát subscription, demand, phần tử được phát, lỗi và tín hiệu hoàn tất. Khi kiểm thử transaction, chỉ xác nhận publisher trả về entity là chưa đủ: cần chờ transaction hoàn tất, sau đó đọc lại dữ liệu bằng một subscription độc lập để chứng minh thay đổi đã commit. Với trường hợp lỗi, cần xác minh các ghi trước đó đã rollback và không còn nhìn thấy trong database.
+**StepVerifier** helps control subscription, demand, emitted items, errors, and completion signals. When testing transactions, merely verifying that the publisher returned an entity is not enough: you must wait for the transaction to complete, then re-read the data with an independent subscription to prove that the changes committed. For error cases, verify that earlier writes rolled back and are no longer visible in the database.
 
-Bài học này tập trung vào cách viết integration test cho reactive repository và ReactiveNeo4jClient, dùng StepVerifier để xác minh tín hiệu, kiểm tra commit/rollback qua TransactionalOperator và thiết kế test không phụ thuộc vào thread hoặc thứ tự chạy ngẫu nhiên.
+This lesson focuses on writing integration tests for reactive repositories and ReactiveNeo4jClient, using StepVerifier to assert signals, verifying commit/rollback via TransactionalOperator, and designing tests that do not depend on specific threads or arbitrary execution order.
 
-## Vòng đời của reactive publisher trong bài kiểm thử
+## Lifecycle of a reactive publisher in a test
 
-Một lời gọi repository reactive thường chỉ tạo publisher. Database query được thực thi khi publisher được subscribe. Do đó, chỉ gọi method mà không subscribe không chứng minh thao tác đã xảy ra:
+A reactive repository call typically only constructs a publisher. The database query executes when the publisher is subscribed to. Therefore, merely calling the method without subscribing does not prove the operation occurred:
 
 ~~~java
 Mono<Person> saveOperation = people.save(person);
-// Chưa có subscription: thao tác save chưa được thực thi.
+// No subscription yet: the save operation has not been executed.
 ~~~
 
-StepVerifier thực hiện subscription khi gọi verify. Có thể hình dung luồng kiểm thử như sau:
+StepVerifier performs the subscription when verify is called. You can picture the test flow as follows:
 
 ~~~text
 Test
  |
- | tạo Mono/Flux
+ | create Mono/Flux
  v
-Reactive repository hoặc ReactiveNeo4jClient
+Reactive repository or ReactiveNeo4jClient
  |
- | publisher chưa chạy
+ | publisher not yet running
  v
 StepVerifier.verify(...)
  |
- | subscribe và phát demand
+ | subscribe and send demand
  v
 Reactive transaction manager
  |
- | commit hoặc rollback
+ | commit or rollback
  v
 Neo4j
  |
- | subscription đọc mới
+ | new read subscription
  v
-StepVerifier xác minh trạng thái đã lưu
+StepVerifier verifies persisted state
 ~~~
 
-Cần phân biệt ba thời điểm:
+Distinguish three moments in time:
 
-1. **Tạo publisher:** xây dựng pipeline, chưa nhất thiết có truy cập database.
-2. **Subscription:** publisher bắt đầu thực thi và phát tín hiệu theo demand.
-3. **Kết thúc transaction:** transaction manager commit hoặc rollback trước khi publisher được xem là kết thúc theo hợp đồng của transaction operator.
+1. **Publisher creation:** builds the pipeline; database access does not necessarily occur yet.
+2. **Subscription:** the publisher begins executing and emits signals according to demand.
+3. **Transaction completion:** the transaction manager commits or rolls back before the publisher is considered terminated under the transaction operator's contract.
 
-Trong test xác minh commit, hãy đợi publisher được bọc bởi transaction hoàn tất rồi mới thực hiện truy vấn đọc độc lập. Cách này giúp phép đọc sau đó kiểm tra trạng thái đã commit thay vì chỉ nhìn thấy dữ liệu trong transaction đang mở.
+In tests verifying commit, wait for the transaction-wrapped publisher to finish before issuing an independent read query. This ensures the subsequent read inspects the committed state rather than merely seeing data inside an open transaction.
 
-## Chuẩn bị integration test
+## Preparing the integration test
 
-Một integration test cần kết nối tới Neo4j thật hoặc một Neo4j test instance tương thích với phiên bản Driver và SDN của dự án. Có thể dùng Testcontainers, Neo4j Test Harness hoặc một database riêng dành cho test. Không nên dùng mock repository để kết luận transaction đã commit hoặc rollback trong database.
+An integration test needs to connect to a real Neo4j instance or a Neo4j test instance compatible with your project's Driver and SDN versions. You can use Testcontainers, Neo4j Test Harness, or a dedicated test database. Do not use mock repositories to conclude that a transaction committed or rolled back in the database.
 
-Ví dụ domain tối giản:
+Minimal domain example:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -85,7 +85,7 @@ public class Person {
 }
 ~~~
 
-Repository reactive:
+Reactive repository:
 
 ~~~java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -95,7 +95,7 @@ public interface PersonRepository
 }
 ~~~
 
-Để kiểm tra một transaction ghi nhiều node, thêm entity Project và repository tương ứng:
+To test a transaction writing multiple nodes, add a Project entity and its corresponding repository:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -135,18 +135,18 @@ public interface ProjectRepository
 }
 ~~~
 
-Test nên dùng ID duy nhất để tránh dữ liệu của lần chạy trước làm sai kết quả:
+Tests should use unique IDs to prevent data from prior runs from skewing results:
 
 ~~~java
 String employeeCode = "test-" + UUID.randomUUID();
 Person person = new Person(employeeCode, "Lan Nguyen");
 ~~~
 
-Trong môi trường CI, nên cấp một database hoặc container riêng cho mỗi test suite, hoặc dọn dữ liệu test theo một nhãn/namespace được quản lý rõ ràng. Tránh xóa toàn bộ graph dùng chung nếu database có dữ liệu của tiến trình khác.
+In CI environments, provision an isolated database or container per test suite, or clean up test data using a well-managed label/namespace. Avoid wiping an entire shared graph if the database holds data from other processes.
 
-## Tạo TransactionalOperator cho Neo4j reactive
+## Creating a TransactionalOperator for reactive Neo4j
 
-Trong ứng dụng SDN reactive, transaction manager là **ReactiveNeo4jTransactionManager**. Có thể tạo **TransactionalOperator** từ transaction manager này để bọc publisher:
+In a reactive SDN application, the transaction manager is **ReactiveNeo4jTransactionManager**. You can create a **TransactionalOperator** from this transaction manager to wrap publishers:
 
 ~~~java
 import org.springframework.data.neo4j.core.transaction.ReactiveNeo4jTransactionManager;
@@ -156,7 +156,7 @@ TransactionalOperator transactions =
     TransactionalOperator.create(reactiveNeo4jTransactionManager);
 ~~~
 
-Trong integration test dùng Spring context, inject transaction manager đã được cấu hình bởi SDN:
+In an integration test using a Spring context, inject the transaction manager configured by SDN:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -183,29 +183,29 @@ class ReactiveTransactionIntegrationTest {
 }
 ~~~
 
-Đây là ví dụ cấu trúc test. Dự án cần có cấu hình kết nối Neo4j test riêng và các dependency kiểm thử tương ứng. Nếu ứng dụng có nhiều reactive transaction manager, hãy inject đúng bean Neo4j bằng qualifier thay vì dựa vào lựa chọn tự động.
+This illustrates the test structure. The project needs its own Neo4j test connection configuration and corresponding test dependencies. If the application has multiple reactive transaction managers, inject the specific Neo4j bean using a qualifier instead of relying on automatic selection.
 
-Không tạo một transaction manager mới trong từng test. Hãy dùng manager mà repository và ReactiveNeo4jClient của Spring context đang sử dụng; nếu mỗi thành phần dùng manager hoặc driver khác nhau, chúng có thể không tham gia cùng transaction.
+Do not create a new transaction manager inside each test. Use the manager that the Spring context's repositories and ReactiveNeo4jClient use; if components use different managers or drivers, they may not participate in the same transaction.
 
-## Xác minh publisher bằng StepVerifier
+## Verifying publishers with StepVerifier
 
-StepVerifier cho phép mô tả tuần tự các tín hiệu mong đợi. Những thao tác thường dùng:
+StepVerifier lets you declare expected signals sequentially. Common operations:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| create(publisher) | Tạo verifier và chuẩn bị subscription |
-| expectNext(value) | Mong đợi phần tử bằng giá trị chỉ định |
-| expectNextMatches(predicate) | Kiểm tra phần tử theo điều kiện |
-| assertNext(consumer) | Chạy assertion trên phần tử kế tiếp |
-| expectNextCount(n) | Mong đợi đúng số phần tử |
-| expectError(type) | Mong đợi lỗi thuộc kiểu chỉ định |
-| expectErrorMatches(predicate) | Kiểm tra lỗi bằng predicate |
-| expectComplete() | Mong đợi tín hiệu hoàn tất |
-| thenRequest(n) | Yêu cầu thêm n phần tử |
-| thenCancel() | Hủy subscription |
-| verify(timeout) | Chạy kịch bản và giới hạn thời gian chờ |
+| create(publisher) | Create verifier and prepare subscription |
+| expectNext(value) | Expect an item equal to the specified value |
+| expectNextMatches(predicate) | Check an item against a predicate |
+| assertNext(consumer) | Run assertions on the next item |
+| expectNextCount(n) | Expect an exact number of items |
+| expectError(type) | Expect an error of the specified type |
+| expectErrorMatches(predicate) | Check an error using a predicate |
+| expectComplete() | Expect the completion signal |
+| thenRequest(n) | Request n more items |
+| thenCancel() | Cancel the subscription |
+| verify(timeout) | Execute the scenario with a wait timeout |
 
-Ví dụ xác minh một repository method trả đúng một Person:
+Example verifying a repository method returns the expected Person:
 
 ~~~java
 StepVerifier.create(people.findById(employeeCode))
@@ -216,7 +216,7 @@ StepVerifier.create(people.findById(employeeCode))
     .verifyComplete();
 ~~~
 
-Nếu cần giới hạn thời gian cho test có thể treo do kết nối hoặc query, dùng verify với timeout:
+When you need to bound execution time for tests that could hang due to connections or queries, use verify with a timeout:
 
 ~~~java
 StepVerifier.create(people.findById(employeeCode))
@@ -227,16 +227,16 @@ StepVerifier.create(people.findById(employeeCode))
     .verify(Duration.ofSeconds(10));
 ~~~
 
-Không nên đặt timeout quá ngắn khiến test thất bại ngẫu nhiên trên CI tải cao. Chọn timeout theo thời gian khởi tạo database, độ trễ mạng và giới hạn của môi trường test.
+Avoid setting timeouts too short, which causes flaky tests under heavy CI load. Choose timeouts based on database startup time, network latency, and test environment limits.
 
-## Xác minh dữ liệu sau khi transaction commit
+## Verifying data after transaction commit
 
-Một test commit nên thực hiện hai bước riêng:
+A commit test should perform two separate steps:
 
-1. Ghi dữ liệu trong TransactionalOperator và đợi publisher kết thúc thành công.
-2. Sau khi verifier hoàn tất, mở một subscription mới để đọc lại bằng repository.
+1. Write data inside TransactionalOperator and wait for the publisher to finish successfully.
+2. After the verifier completes, open a new subscription to re-read via the repository.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Duration;
@@ -282,7 +282,7 @@ class ReactiveCommitIntegrationTest {
             .expectComplete()
             .verify(Duration.ofSeconds(10));
 
-        // Đây là subscription mới, sau khi transaction phía trên đã hoàn tất.
+        // This is a new subscription, after the transaction above has completed.
         StepVerifier.create(people.findById(employeeCode))
             .assertNext(found -> {
                 assertThat(found.getEmployeeCode()).isEqualTo(employeeCode);
@@ -297,15 +297,15 @@ class ReactiveCommitIntegrationTest {
 }
 ~~~
 
-Lệnh **verify(...)** chờ publisher được bọc bởi TransactionalOperator kết thúc. Với transaction thành công, transaction manager hoàn tất commit trước khi tín hiệu kết thúc được truyền tới verifier. Truy vấn **findById** ở bước sau tạo subscription độc lập và xác minh dữ liệu có thể được đọc lại từ Neo4j.
+**verify(...)** waits for the publisher wrapped by TransactionalOperator to finish. For a successful transaction, the transaction manager completes the commit before the termination signal is forwarded to the verifier. The subsequent **findById** query creates an independent subscription and verifies that the data can be read back from Neo4j.
 
-Không dùng kết quả object vừa trả về từ save làm bằng chứng duy nhất của commit. Object đó có thể chỉ phản ánh giá trị trong bộ nhớ hoặc dữ liệu nhìn thấy trong transaction hiện tại. Phép đọc độc lập sau khi commit mới kiểm tra trạng thái đã được lưu.
+Do not rely solely on the object returned from save as proof of commit. That object may simply reflect in-memory values or data visible inside the current transaction. An independent read after commit is what checks the persisted state.
 
-Nếu dùng Neo4j cluster với read routing, hãy bảo đảm test đọc theo cơ chế causal consistency/bookmark phù hợp để truy vấn đọc nhìn thấy transaction vừa commit. Khi kiểm thử với một Neo4j instance đơn, vấn đề routing replica thường không xuất hiện.
+If using a Neo4j cluster with read routing, ensure the test reads with appropriate causal consistency/bookmarking so the read query sees the newly committed transaction. When testing against a single Neo4j instance, replica routing issues typically do not arise.
 
-## Kiểm thử nhiều thao tác trong cùng transaction
+## Testing multiple operations in the same transaction
 
-Một transaction thường bao gồm nhiều thao tác repository. Test nên xác minh tất cả dữ liệu cần thiết xuất hiện sau commit:
+A transaction often involves multiple repository operations. Tests should verify that all required data is present after commit:
 
 ~~~java
 Mono<Person> writeAggregate = transactions.transactional(
@@ -336,13 +336,13 @@ StepVerifier.create(projects.findById(project.getProjectCode()))
     .verify(Duration.ofSeconds(10));
 ~~~
 
-Các lời gọi save nằm trong cùng publisher được bọc bởi một TransactionalOperator, nên cùng tham gia transaction reactive nếu repository dùng cùng ReactiveNeo4jTransactionManager. Hai truy vấn đọc sau đó xác minh cả hai node đã tồn tại sau commit.
+Both save calls live in the same publisher wrapped by a single TransactionalOperator, so they participate in the same reactive transaction provided the repositories use the same ReactiveNeo4jTransactionManager. The two subsequent read queries verify that both nodes exist after commit.
 
-Nếu use case có tạo relationship bằng ReactiveNeo4jClient, hãy đưa query tạo relationship vào cùng pipeline và cùng transaction context. Sau commit, dùng một truy vấn đọc độc lập kiểm tra cả hai endpoint và relationship. Chỉ xác nhận hai node tồn tại chưa chứng minh relationship đã được ghi.
+If the use case also creates a relationship with ReactiveNeo4jClient, include the relationship creation query in the same pipeline and transaction context. After commit, use an independent read query to verify both endpoints and the relationship. Checking only that both nodes exist does not prove the relationship was persisted.
 
-## Kiểm thử rollback khi publisher phát lỗi
+## Testing rollback when the publisher emits an error
 
-Để kiểm tra atomicity, tạo một publisher thực hiện một hoặc nhiều thao tác ghi rồi phát lỗi. TransactionalOperator nhận tín hiệu lỗi và rollback transaction:
+To test atomicity, build a publisher that executes one or more writes and then emits an error. TransactionalOperator receives the error signal and rolls back the transaction:
 
 ~~~java
 @Test
@@ -361,15 +361,15 @@ void rollsBackWritesWhenPublisherFails() {
         .expectError(IllegalStateException.class)
         .verify(Duration.ofSeconds(10));
 
-    // Đọc bằng subscription mới sau khi rollback đã hoàn tất.
+    // Read with a new subscription after the rollback has completed.
     StepVerifier.create(people.findById(employeeCode))
         .verifyComplete();
 }
 ~~~
 
-Test xác minh hai điều: publisher kết thúc bằng lỗi mong đợi; và truy vấn độc lập không tìm thấy Person. Nếu chỉ kiểm tra lỗi mà không đọc lại database, chưa chứng minh được thao tác ghi trước đó đã rollback.
+The test verifies two things: the publisher terminated with the expected error, and an independent query does not find the Person. Checking only the error without re-reading the database does not prove that the prior write rolled back.
 
-Có thể mở rộng test với hai thao tác save:
+You can extend the test to two save operations:
 
 ~~~java
 Mono<Void> writeTwoNodesAndFail = transactions.transactional(
@@ -381,15 +381,15 @@ Mono<Void> writeTwoNodesAndFail = transactions.transactional(
 );
 ~~~
 
-Sau khi xác minh lỗi, đọc lại cả Person và Project. Cả hai phải không tồn tại nếu mọi thao tác đã tham gia cùng transaction manager và transaction được rollback.
+After verifying the error, re-read both Person and Project. Neither should exist if all operations participated in the same transaction manager and the transaction rolled back.
 
-Nếu exception phát sinh từ constraint violation hoặc lỗi Cypher, hãy kiểm tra exception thực tế được truyền qua Reactor. Một số lỗi có thể được bọc trong exception của Spring Data hoặc Driver; khi đó dùng **expectErrorMatches** để xác minh loại lỗi gốc hoặc cause chain thay vì giả định mọi lỗi đều có cùng lớp.
+If the exception originates from a constraint violation or Cypher error, inspect the actual exception propagated through Reactor. Some errors may be wrapped in Spring Data or Driver exceptions; in that case use **expectErrorMatches** to check the root error type or cause chain instead of assuming every error has the same class.
 
-## Xác minh rollback-only
+## Verifying rollback-only
 
-Không phải lỗi nghiệp vụ nào cũng cần phát ra exception. Reactive transaction callback có thể được đánh dấu rollback-only thông qua transaction status khi dùng API phù hợp của Spring. Với test đơn giản, có thể mô phỏng điều kiện từ chối bằng lỗi publisher vì đây là đường đi phổ biến và rõ ràng.
+Not every business failure needs to emit an exception. A reactive transaction callback can be marked rollback-only through the transaction status when using the appropriate Spring API. For simple tests, you can simulate a rejection condition using a publisher error since that is the common and explicit path.
 
-Khi cần xác minh rollback-only mà vẫn trả một kết quả nghiệp vụ, dùng API callback của TransactionalOperator với ReactiveTransaction:
+When you need to verify rollback-only while still returning a business result, use TransactionalOperator's callback API with ReactiveTransaction:
 
 ~~~java
 Flux<Boolean> rejected = transactions.execute(status ->
@@ -406,18 +406,18 @@ StepVerifier.create(rejected)
     .verify(Duration.ofSeconds(10));
 ~~~
 
-Callback nhận transaction status trong Reactor Context. Khi status đã được đánh dấu rollback-only, transaction không commit dù publisher callback hoàn tất bình thường. Kết quả false vẫn có thể được phát tới subscriber; sau khi verifier hoàn tất, cần đọc lại bằng subscription độc lập để xác nhận Person không tồn tại.
+The callback receives the transaction status in the Reactor Context. Once status is marked rollback-only, the transaction does not commit even though the callback publisher completes normally. The `false` result is still emitted to the subscriber; after the verifier finishes, re-read with an independent subscription to confirm that the Person does not exist.
 
 ~~~java
 StepVerifier.create(people.findById(person.getEmployeeCode()))
     .verifyComplete();
 ~~~
 
-Cần kiểm tra chữ ký API callback theo phiên bản Spring Framework đang dùng. Nếu dự án không dùng overload này, có thể đặt logic đánh dấu rollback-only trong reactive transaction callback tương ứng của phiên bản hoặc dùng lỗi publisher để kiểm thử đường rollback.
+Verify the callback API signature for the Spring Framework version in use. If your project does not use this overload, place the rollback-only marking logic in the corresponding reactive transaction callback for that version, or use a publisher error to test the rollback path.
 
-## Kiểm thử demand và cancellation
+## Testing demand and cancellation
 
-StepVerifier có thể bắt đầu với demand bằng 0 rồi yêu cầu từng phần tử:
+StepVerifier can start with an initial demand of 0 and request items incrementally:
 
 ~~~java
 StepVerifier.create(people.findAll(), 0)
@@ -429,11 +429,11 @@ StepVerifier.create(people.findAll(), 0)
     .verify(Duration.ofSeconds(10));
 ~~~
 
-Test này cần fixture có ít nhất bốn Person. Nó xác minh pipeline phát dữ liệu khi có demand và subscriber có thể hủy sau khi nhận ba phần tử mà publisher vẫn còn dữ liệu.
+This test requires a fixture with at least four Person records. It verifies that the pipeline emits items only upon demand and that the subscriber can cancel after receiving three items while the publisher still has remaining data.
 
-Nếu publisher được bọc trong transaction, cancellation cũng là một tín hiệu kết thúc cần được kiểm tra. Reactive transaction của Spring xử lý cancel như một lý do rollback; subscriber không truyền nguyên nhân hủy cho transaction manager. Các operator như take(n), next() hoặc timeout có thể phát cancel khi chúng đã nhận đủ dữ liệu hoặc hết thời gian. Vì vậy, khi bọc Flux nhiều phần tử trong transaction, cần tiêu thụ đầy đủ output nếu mục tiêu là commit. Nếu chủ động hủy, hãy xác minh cleanup và trạng thái database sau đó; không coi thenCancel() đơn lẻ là bằng chứng rollback nếu chưa đọc lại trạng thái.
+If the publisher is wrapped in a transaction, cancellation is also a termination signal that must be tested. Spring's reactive transactions treat cancel as a rollback trigger; the subscriber does not convey a cancellation reason to the transaction manager. Operators such as take(n), next(), or timeout can emit cancel once they have received enough items or timed out. Therefore, when wrapping a multi-element Flux in a transaction, consume the full output if committing is the goal. If cancelling deliberately, verify cleanup and database state afterward; do not treat thenCancel() alone as proof of rollback without re-reading state.
 
-Ví dụ dùng take(1) để hủy một batch ghi sau phần tử đầu tiên:
+Example using take(1) to cancel a write batch after the first element:
 
 ~~~java
 Flux<Person> batchWrite = transactions.transactional(
@@ -447,20 +447,20 @@ StepVerifier.create(batchWrite.take(1))
     )
     .verifyComplete();
 
-// take(1) đã hủy upstream; transaction bị rollback.
+// take(1) cancelled upstream; the transaction rolled back.
 StepVerifier.create(people.findById(first.getEmployeeCode()))
     .verifyComplete();
 ~~~
 
-Trong ví dụ này, nguồn có nhiều phần tử nên take(1) hoàn tất downstream bằng cách cancel upstream. TransactionalOperator nhận cancel và rollback; truy vấn đọc sau đó xác nhận node đầu tiên cũng không được commit. Nếu thay nguồn bằng một Mono hoặc Flux chỉ có một phần tử, publisher có thể hoàn tất tự nhiên và commit, vì vậy test phải có nhiều phần tử để kiểm tra cancellation thực sự.
+In this example, the source has multiple elements so take(1) completes downstream by cancelling upstream. TransactionalOperator receives the cancel signal and rolls back; the subsequent read query confirms that even the first node was not committed. If you replaced the source with a Mono or a single-element Flux, the publisher could complete naturally and commit, so the test must have multiple elements to genuinely test cancellation.
 
-Ví dụ kiểm tra demand nên được tách khỏi test commit/rollback để mỗi test chỉ chứng minh một hành vi rõ ràng. Không dùng onBackpressureDrop trong pipeline kiểm thử giao dịch nếu nghiệp vụ yêu cầu mọi lệnh ghi đều phải được thực hiện.
+Demand tests should be kept separate from commit/rollback tests so each test clearly proves a single behavior. Do not use onBackpressureDrop in transaction test pipelines if business requirements demand that every write command be executed.
 
-## Kiểm thử ReactiveNeo4jClient trong transaction
+## Testing ReactiveNeo4jClient inside a transaction
 
-Repository không phải cách duy nhất để thao tác graph. ReactiveNeo4jClient cũng tham gia reactive transaction khi dùng cùng cấu hình SDN và transaction manager.
+Repositories are not the only way to manipulate the graph. ReactiveNeo4jClient also participates in reactive transactions when sharing the same SDN configuration and transaction manager.
 
-Ví dụ ghi một node bằng repository rồi tạo relationship bằng Cypher trong cùng transaction:
+Example writing nodes via repositories and then creating a relationship with Cypher inside the same transaction:
 
 ~~~java
 Mono<Person> createAndLink = transactions.transactional(
@@ -480,7 +480,7 @@ Mono<Person> createAndLink = transactions.transactional(
 );
 ~~~
 
-Sau khi verifier xác nhận publisher hoàn tất, dùng một truy vấn đọc độc lập để xác minh pattern:
+After the verifier confirms the publisher completed, use an independent read query to verify the pattern:
 
 ~~~cypher
 MATCH (p:Person {employeeCode: $employeeCode})
@@ -489,66 +489,65 @@ MATCH (p:Person {employeeCode: $employeeCode})
 RETURN count(*) AS relationshipCount;
 ~~~
 
-Kết quả mong đợi là 1 nếu relationship được tạo đúng một lần. Nếu query tạo relationship có thể trả về nhiều dòng do graph có dữ liệu trùng, hãy dùng ràng buộc dữ liệu và điều kiện match rõ ràng để test có tính xác định.
+The expected result is 1 if the relationship was created once. If the relationship query could return multiple rows due to duplicate data in the graph, use data constraints and explicit match criteria so the test remains deterministic.
 
-Nếu test rollback, cố tình phát lỗi sau câu query tạo relationship rồi đọc lại graph. Cả node và relationship được tạo trong transaction đó phải biến mất. Đây là cách kiểm tra cả thao tác mapping entity và thao tác Cypher cùng tham gia một transaction.
+If testing rollback, intentionally emit an error after the relationship creation query and then re-read the graph. Both the nodes and the relationship created in that transaction must be absent. This verifies that both entity-mapping operations and Cypher operations participate together in one transaction.
 
-## Dọn dữ liệu test và tránh test phụ thuộc lẫn nhau
+## Cleaning up test data and avoiding test interdependence
 
-Mỗi test nên tạo ID riêng bằng UUID hoặc một test namespace. Điều này tránh xung đột khi test chạy song song và tránh vô tình đọc dữ liệu từ lần chạy trước.
+Each test should generate unique IDs using a UUID or a dedicated test namespace. This avoids collisions when tests run in parallel and prevents accidentally reading leftover data from previous runs.
 
-Một số nguyên tắc:
+Several guidelines:
 
-- Không dùng mã nhân viên cố định trong nhiều test chạy đồng thời.
-- Không xóa toàn bộ database dùng chung trong mỗi test.
-- Dọn node test sau khi hoàn tất bằng reactive repository hoặc query có điều kiện rõ ràng.
-- Dùng database/container riêng cho test suite khi cần reset dữ liệu toàn bộ.
-- Nếu có relationship, xóa theo mô hình và chính sách detach phù hợp; tránh để node liên quan còn sót lại.
-- Đảm bảo test rollback không phụ thuộc vào dữ liệu được tạo bởi test commit trước đó.
+- Do not reuse hardcoded employee codes across tests that run concurrently.
+- Do not wipe an entire shared database in every test.
+- Clean up test nodes after completion using a reactive repository or a scoped query.
+- Use a dedicated database/container for the test suite when a full reset is needed.
+- If relationships exist, delete using the appropriate model and detach policy; avoid leaving orphan related nodes behind.
+- Ensure rollback tests do not rely on data created by an earlier commit test.
 
-Không đặt test reactive trong một transaction imperative của test framework rồi giả định nó sẽ bao bọc publisher. Reactive transaction dùng Reactor Context và ReactiveTransactionManager; hãy tạo transaction trong chính pipeline reactive bằng TransactionalOperator hoặc cơ chế reactive tương ứng. Với kiểm thử commit, cần để transaction kết thúc thật sự trước khi đọc lại.
+Do not place a reactive test inside a test-framework imperative transaction assuming it will wrap the publisher. Reactive transactions use Reactor Context and ReactiveTransactionManager; create the transaction directly inside the reactive pipeline using TransactionalOperator or the corresponding reactive mechanism. For commit tests, let the transaction genuinely finish before re-reading.
 
-## Những lỗi thường gặp
+## Common pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Chỉ gọi repository method mà không subscribe | Không có bằng chứng query đã chạy | Dùng StepVerifier để subscribe |
-| Chỉ xác minh entity trả về từ save | Chưa chứng minh transaction đã commit | Đọc lại bằng subscription độc lập sau verify |
-| Kiểm tra lỗi nhưng không kiểm tra database | Chưa chứng minh rollback | Đọc lại và xác nhận node/relationship không tồn tại |
-| Dùng transaction manager imperative cho reactive repository | Publisher không tham gia đúng transaction | Dùng ReactiveNeo4jTransactionManager |
-| Repository và client dùng manager/driver khác nhau | Các thao tác có thể commit độc lập | Dùng cùng cấu hình và transaction manager |
-| Tự gọi subscribe() trong service | Tách luồng thực thi khỏi verifier và transaction context | Trả Mono/Flux cho tầng gọi |
-| Dùng timeout quá ngắn | Test thất bại ngẫu nhiên trên CI | Chọn timeout theo môi trường và khởi tạo database |
-| Test dùng ID cố định | Xung đột khi chạy song song hoặc chạy lại | Sinh ID duy nhất cho từng test |
-| Dùng dữ liệu của test khác | Kết quả phụ thuộc thứ tự chạy | Tạo fixture độc lập và dọn dữ liệu |
-| Dùng @Transactional imperative ở cấp test | Không bảo đảm quản lý publisher reactive | Dùng TransactionalOperator trong pipeline |
-| Hủy subscription rồi khẳng định rollback ngay | Có thể kiểm tra trước khi cleanup hoàn tất | Chờ tín hiệu cleanup và xác minh database |
-| Chỉ kiểm tra hai node, bỏ qua relationship | Không phát hiện relationship chưa commit | Đọc lại pattern graph đầy đủ |
+| Calling a repository method without subscribing | No proof the query executed | Use StepVerifier to subscribe |
+| Asserting only the entity returned from save | Does not prove the transaction committed | Re-read with an independent subscription after verify |
+| Asserting an error without checking the database | Does not prove rollback occurred | Re-read and verify the node/relationship does not exist |
+| Using an imperative transaction manager for reactive repositories | Publisher does not join the proper transaction | Use ReactiveNeo4jTransactionManager |
+| Repository and client use different managers/drivers | Operations may commit independently | Use the same configuration and transaction manager |
+| Calling subscribe() manually inside a service | Detaches execution flow from the verifier and transaction context | Return Mono/Flux to the caller |
+| Using a timeout that is too short | Flaky test failures in CI | Pick timeouts matching environment and database startup |
+| Tests using hardcoded IDs | Collisions on parallel or repeated runs | Generate unique IDs per test |
+| Relying on data from another test | Results depend on execution order | Build isolated fixtures and clean up data |
+| Using imperative `@Transactional` at the test level | Does not guarantee management of reactive publishers | Use TransactionalOperator inside the pipeline |
+| Cancelling a subscription and immediately asserting rollback | May check before cleanup finishes | Wait for cleanup signals and verify database state |
+| Checking only both nodes and ignoring the relationship | Misses an uncommitted relationship | Re-read the full graph pattern |
 
-## Bài tập thực hành
+## Hands-on exercises
 
-Với reactive repository PersonRepository và ProjectRepository, hãy thực hiện:
+Using the reactive `PersonRepository` and `ProjectRepository`, complete the following:
 
-1. Tạo integration test kết nối Neo4j test instance.
-2. Inject ReactiveNeo4jTransactionManager và tạo TransactionalOperator.
-3. Dùng StepVerifier xác minh một Mono phát đúng Person và hoàn tất.
-4. Ghi Person và Project trong cùng transaction, đợi verify hoàn tất rồi đọc lại từng node.
-5. Tạo relationship bằng ReactiveNeo4jClient trong cùng transaction và xác minh bằng một query đọc độc lập.
-6. Phát IllegalStateException sau hai thao tác ghi; xác minh cả hai node đều không tồn tại.
-7. Tạo một test lỗi do constraint hoặc Cypher và kiểm tra exception được truyền tới StepVerifier.
-8. Bắt đầu StepVerifier với demand bằng 0, yêu cầu từng phần tử và hủy subscription.
-9. Kiểm tra cleanup sau cancellation nếu publisher đang nằm trong transaction.
-10. Dùng UUID để tạo dữ liệu test và thiết kế cleanup không xóa dữ liệu của test khác.
-11. Chạy test song song và xác nhận không có xung đột ID hoặc phụ thuộc thứ tự.
-12. Giải thích vì sao kết quả trả về từ save không thay thế phép đọc độc lập sau commit.
+1. Create an integration test connecting to a Neo4j test instance.
+2. Inject ReactiveNeo4jTransactionManager and create a TransactionalOperator.
+3. Use StepVerifier to verify a Mono emits the expected Person and completes.
+4. Write a Person and a Project in the same transaction, wait for verify to finish, and then re-read each node.
+5. Create a relationship with ReactiveNeo4jClient in the same transaction and verify it with an independent read query.
+6. Emit an IllegalStateException after both writes; verify that neither node exists.
+7. Create a test failing due to a constraint or Cypher error and inspect the exception delivered to StepVerifier.
+8. Start StepVerifier with demand 0, request elements incrementally, and cancel the subscription.
+9. Verify cleanup after cancellation when the publisher is inside a transaction.
+10. Use UUIDs to generate test data and design cleanup that does not delete other tests' data.
+11. Run tests in parallel and verify there are no ID collisions or ordering dependencies.
+12. Explain why the result returned from save cannot replace an independent read after commit.
 
-Khi kiểm thử reactive transaction trong Spring Data Neo4j, hãy xác minh cả tín hiệu publisher và trạng thái graph sau khi transaction kết thúc. StepVerifier kiểm tra demand, dữ liệu, lỗi và completion; truy vấn đọc bằng subscription mới xác nhận commit; còn test phát lỗi rồi đọc lại database chứng minh rollback. Dùng ReactiveNeo4jTransactionManager đúng cấu hình, giữ các thao tác trong cùng Reactor Context và tạo dữ liệu test độc lập để kết quả có thể lặp lại.
+When testing reactive transactions in Spring Data Neo4j, verify both publisher signals and the graph state after the transaction ends. StepVerifier checks demand, items, errors, and completion; reading via a new subscription confirms commit; and emitting an error then re-reading the database proves rollback. Use a properly configured ReactiveNeo4jTransactionManager, keep operations within the same Reactor Context, and isolate test data so results stay repeatable.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
 - [Spring Data Neo4j - Reactive transactions](https://docs.spring.io/spring-data/neo4j/reference/transactions.html)
 - [Spring Framework - Reactive transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
 - [TransactionalOperator API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/reactive/TransactionalOperator.html)
 - [Project Reactor - Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [Neo4j Java Driver - Reactive programming](https://neo4j.com/docs/java-manual/current/reactive/)
-

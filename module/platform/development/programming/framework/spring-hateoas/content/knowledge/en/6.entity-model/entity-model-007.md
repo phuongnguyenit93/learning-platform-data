@@ -1,16 +1,16 @@
-# Link đến hành động
+# Action Links
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể thêm link dẫn đến một hành động trong `EntityModel`, tạo link dựa trên mapping của controller, chỉ công bố hành động khi trạng thái tài nguyên cho phép, phân biệt link hành động thông thường với affordance mô tả HTTP method và dữ liệu đầu vào, đồng thời kiểm thử các link đó trong response hypermedia.
+After this lesson, you will be able to add links leading to an action in `EntityModel`, create links based on controller mappings, advertise actions only when resource state allows, distinguish standard action links from affordances that describe HTTP methods and input data, and test those links in hypermedia responses.
 
-## 1. Vì sao tài nguyên cần link đến hành động?
+## 1. Why does a resource need action links?
 
-Giả sử client đọc một đơn hàng. Response chứa mã đơn và trạng thái `PENDING`. Người dùng có thể hủy đơn hàng khi đơn còn chờ xử lý. Nếu client tự tạo URL `/orders/42/cancel`, nó phải biết trước cấu trúc endpoint và quy tắc nghiệp vụ.
+Suppose a client reads an order. The response contains the order ID and status `PENDING`. A user can cancel the order while it is still pending. If the client constructs `/orders/42/cancel` itself, it must know the endpoint structure and business rules beforehand.
 
-Với Spring HATEOAS, server có thể công bố một link có relation `cancel` trong representation của đơn hàng. Client đọc link đó để khám phá đích của hành động. Khi đơn đã giao hoặc đã hủy, server có thể bỏ link này khỏi response.
+With Spring HATEOAS, the server can advertise a link with the `cancel` relation inside the order representation. The client reads that link to discover the action's target. Once the order is delivered or cancelled, the server can omit this link from the response.
 
-Ví dụ response HAL:
+Example HAL response:
 
 ```json
 {
@@ -27,13 +27,13 @@ Ví dụ response HAL:
 }
 ```
 
-Link `self` trỏ đến tài nguyên đơn hàng. Link `cancel` chỉ ra đích liên quan đến hành động hủy. Việc công bố link theo trạng thái giúp client điều hướng theo khả năng mà server hiện hỗ trợ.
+The `self` link points to the order resource. The `cancel` link indicates the target associated with the cancel action. Exposing links according to state lets clients navigate based on what the server currently supports.
 
-## 2. Link hành động trong EntityModel
+## 2. Action links in EntityModel
 
-`EntityModel<T>` bao một đối tượng nội dung và các liên kết. Ta có thể tạo model rồi thêm link bằng `add(...)`, hoặc truyền các link ngay khi gọi `EntityModel.of(...)`.
+`EntityModel<T>` wraps a content object and links. We can create a model and add links using `add(...)`, or pass links directly when calling `EntityModel.of(...)`.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 EntityModel<Order> model = EntityModel.of(
@@ -45,16 +45,16 @@ EntityModel<Order> model = EntityModel.of(
 );
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `EntityModel.of(order, ...)` giữ dữ liệu đơn hàng trong representation.
-- `withSelfRel()` đánh dấu liên kết đến chính tài nguyên.
-- `withRel("cancel")` đặt relation nghiệp vụ cho link đến endpoint hủy.
-- `methodOn(...)` cho Spring HATEOAS biết phương thức controller cần tham chiếu để suy ra URL theo mapping.
+- `EntityModel.of(order, ...)` holds the order data in the representation.
+- `withSelfRel()` marks the link to the resource itself.
+- `withRel("cancel")` sets the domain relation for the link to the cancel endpoint.
+- `methodOn(...)` tells Spring HATEOAS which controller method to reference in order to derive the URL from its mapping.
 
-`null` ở lời gọi `cancelOrder` là giá trị giữ chỗ khi phương thức có tham số request body. `methodOn` dùng chữ ký phương thức để dựng liên kết; lời gọi này không gửi request và không thực thi nghiệp vụ hủy đơn.
+`null` in the `cancelOrder` call acts as a placeholder value when the method has a request body parameter. `methodOn` uses the method signature to build the link; this call does not send a request or execute cancellation logic.
 
-Có thể viết theo cách từng bước nếu muốn điều kiện hóa việc thêm link:
+You can write this step by step when you want to add links conditionally:
 
 ```java
 EntityModel<Order> model = EntityModel.of(order);
@@ -70,11 +70,11 @@ if (order.canBeCancelled()) {
 return model;
 ```
 
-Cách thứ hai hữu ích khi tập hợp link phụ thuộc vào trạng thái, quyền hoặc dữ liệu của tài nguyên.
+The second approach is useful when the link set depends on resource state, permissions, or data.
 
-## 3. Khai báo endpoint hành động trong controller
+## 3. Declaring an action endpoint in a controller
 
-Một hành động thay đổi trạng thái thường được biểu diễn bằng một endpoint HTTP có method phù hợp. Ví dụ, hủy đơn hàng có thể dùng `POST` đến tài nguyên con biểu thị yêu cầu hủy:
+A state-changing action is typically represented by an HTTP endpoint using the appropriate method. For example, cancelling an order can use `POST` to a sub-resource representing a cancellation request:
 
 ```java
 @RestController
@@ -106,20 +106,20 @@ public class OrderController {
 }
 ```
 
-DTO đầu vào có thể được khai báo riêng:
+The input DTO can be declared separately:
 
 ```java
 public record CancellationRequest(String reason) {
 }
 ```
 
-Ví dụ giả định service thực hiện đầy đủ việc xác thực trạng thái và quy tắc hủy. Controller chỉ nhận request, gọi service và trả representation mới.
+The example assumes the service fully validates state and cancellation rules. The controller simply receives the request, invokes the service, and returns the updated representation.
 
-Tên relation `cancel` nên mô tả ý nghĩa nghiệp vụ, còn HTTP method và URL do mapping của controller quyết định. Không cần đặt tên relation trùng với tên phương thức Java; điều quan trọng là relation ổn định và có ý nghĩa đối với client.
+The `cancel` relation name should describe the business meaning, while the HTTP method and URL are determined by the controller mapping. Relation names do not need to match Java method names; what matters is that relations remain stable and meaningful to clients.
 
-## 4. Tạo link hành động trong assembler
+## 4. Building action links in an assembler
 
-Nên tập trung quy tắc tạo representation vào một assembler khi nhiều endpoint cần trả cùng kiểu tài nguyên. Assembler có thể thêm link hành động dựa trên trạng thái đơn hàng:
+Centralize representation-building rules in an assembler when multiple endpoints need to return the same resource type. The assembler can add action links based on order status:
 
 ```java
 @Component
@@ -147,7 +147,7 @@ public class OrderModelAssembler
 }
 ```
 
-Các import Spring HATEOAS liên quan trong assembler:
+Relevant Spring HATEOAS imports in the assembler:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -158,23 +158,23 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Tạo link `self` từ phương thức đọc đơn hàng.
-2. Tạo `EntityModel` chứa đơn hàng và link `self`.
-3. Kiểm tra điều kiện nghiệp vụ `canBeCancelled()`.
-4. Nếu có thể hủy, tạo link đến phương thức `cancelOrder` và gắn relation `cancel`.
-5. Trả model cho controller để framework tuần tự hóa thành response.
+1. Create the `self` link from the order-reading method.
+2. Create an `EntityModel` containing the order and the `self` link.
+3. Check the business condition `canBeCancelled()`.
+4. If cancellable, create a link to the `cancelOrder` method and attach the `cancel` relation.
+5. Return the model to the controller so the framework serializes it into a response.
 
-Nếu đơn hàng không thể hủy, response vẫn chứa dữ liệu và link `self`, nhưng không có link `cancel`. Client có thể dựa vào sự hiện diện của relation để quyết định có hiển thị thao tác hủy hay không.
+If the order cannot be cancelled, the response still contains the data and the `self` link, without the `cancel` link. Clients can rely on the presence of the relation to decide whether to show the cancel option.
 
-Không nên chỉ dựa vào trạng thái entity nếu quyền người dùng cũng ảnh hưởng đến hành động. Khi đó, assembler cần nhận kết quả kiểm tra quyền từ service hoặc một thành phần authorization phù hợp. Server vẫn phải kiểm tra lại quyền và trạng thái trong endpoint hủy vì client có thể gửi request trực tiếp hoặc sử dụng response cũ.
+Do not rely solely on entity state if user permissions also govern the action. In that case, the assembler should receive permission check results from a service or an appropriate authorization component. The server must still re-verify permissions and state in the cancel endpoint because clients may send requests directly or act on stale responses.
 
-## 5. Link điều hướng và affordance mô tả hành động
+## 5. Navigation links vs. affordances describing actions
 
-Một link HAL thông thường có `href` và relation. Nó cho client biết đích ở đâu và liên kết có ý nghĩa gì. Tuy nhiên, bản thân link HAL thông thường không mô tả đầy đủ HTTP method, content type hoặc cấu trúc dữ liệu đầu vào.
+A regular HAL link contains an `href` and a relation. It tells the client where the target is and what the link means. However, a plain HAL link itself does not fully describe the HTTP method, content type, or input payload structure.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -186,11 +186,11 @@ Ví dụ:
 }
 ```
 
-Client biết đích của relation `cancel`, nhưng nếu không có quy ước hoặc metadata bổ sung thì client không thể suy ra chắc chắn request cần dùng `POST`, `DELETE` hay payload nào.
+The client knows the target of the `cancel` relation, but without conventions or extra metadata it cannot reliably deduce whether the request requires `POST`, `DELETE`, or what payload to send.
 
-Spring HATEOAS cung cấp affordance để mô tả tương tác gắn với link. Với HAL-FORMS, metadata này có thể được biểu diễn thành template để client biết method và các trường đầu vào.
+Spring HATEOAS provides affordances to describe interactions attached to links. With HAL-FORMS, this metadata can be represented as templates so clients know the method and input fields.
 
-Ví dụ xây dựng affordance hủy đơn trên link `self`:
+Example of building a cancel affordance on the `self` link:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class)
@@ -207,19 +207,19 @@ Link orderWithCancelAffordance = Affordances.of(self)
 return EntityModel.of(order, orderWithCancelAffordance);
 ```
 
-Các phần chính:
+Key parts:
 
-- `Affordances.of(self)` bắt đầu từ link của tài nguyên hiện tại.
-- `afford(methodOn(...))` tham chiếu phương thức controller mô tả hành động.
-- `withName("cancel")` đặt tên template hành động.
-- `withInput(CancellationRequest.class)` cung cấp kiểu dữ liệu đầu vào.
-- `toLink()` tạo link mang affordance để đưa vào representation.
+- `Affordances.of(self)` starts from the current resource's link.
+- `afford(methodOn(...))` references the controller method describing the action.
+- `withName("cancel")` names the action template.
+- `withInput(CancellationRequest.class)` supplies the input data type.
+- `toLink()` produces a link carrying the affordance to include in the representation.
 
-Trong ví dụ này, affordance được gắn vào link `self` của tài nguyên. Khi tuần tự hóa bằng HAL-FORMS, tên `cancel` được dùng để nhận diện template hành động. Đây là cách mô tả tương tác phong phú hơn link HAL đơn thuần.
+In this example, the affordance is attached to the resource's `self` link. When serialized with HAL-FORMS, the name `cancel` identifies the action template. This describes interaction richer than a plain HAL link alone.
 
-## 6. HAL và HAL-FORMS trong response
+## 6. HAL and HAL-FORMS in responses
 
-Với HAL, link hành động thường xuất hiện trong `_links`:
+With HAL, action links typically appear in `_links`:
 
 ```json
 {
@@ -236,7 +236,7 @@ Với HAL, link hành động thường xuất hiện trong `_links`:
 }
 ```
 
-Với HAL-FORMS, affordance có thể được tuần tự hóa thành template trong `_templates`. Ví dụ minh họa:
+With HAL-FORMS, affordances can be serialized into templates under `_templates`. Illustrative example:
 
 ```json
 {
@@ -262,14 +262,14 @@ Với HAL-FORMS, affordance có thể được tuần tự hóa thành template 
 }
 ```
 
-Đây là cấu trúc minh họa; các property thực tế phụ thuộc DTO, metadata và cấu hình serialization. Client có thể yêu cầu HAL-FORMS qua header:
+This is an illustrative structure; actual properties depend on the DTO, metadata, and serialization configuration. Clients can request HAL-FORMS via the header:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/prs.hal-forms+json
 ```
 
-Controller có thể khai báo media type tương ứng:
+The controller can declare the corresponding media type:
 
 ```java
 @GetMapping(
@@ -281,35 +281,35 @@ public EntityModel<Order> getOrder(@PathVariable UUID id) {
 }
 ```
 
-Nếu API hỗ trợ cả HAL và HAL-FORMS, cần cấu hình và kiểm thử content negotiation cho các media type tương ứng. Không nên giả định client yêu cầu HAL sẽ nhận được đầy đủ template của HAL-FORMS.
+If the API supports both HAL and HAL-FORMS, configure and test content negotiation for the corresponding media types. Do not assume a client requesting HAL will receive full HAL-FORMS templates.
 
-## 7. Công bố link theo trạng thái tài nguyên
+## 7. Exposing links based on resource state
 
-Link hành động là một phần của representation tại thời điểm response được tạo. Nó nên phản ánh trạng thái nghiệp vụ và quyền của người dùng lúc đó.
+An action link is part of the representation at the time the response is built. It should reflect the business state and the user's permissions at that moment.
 
-Ví dụ với đơn hàng:
+Example with orders:
 
-| Trạng thái | Link có thể công bố |
+| Status | Links that may be exposed |
 |---|---|
 | `PENDING` | `self`, `cancel`, `payment` |
 | `PAID` | `self`, `shipment` |
 | `SHIPPED` | `self`, `tracking` |
 | `CANCELLED` | `self` |
 
-Bảng trên chỉ minh họa một quy trình đơn hàng. Trạng thái và hành động thực tế phải theo quy tắc nghiệp vụ của ứng dụng.
+The table above only illustrates an order workflow. Actual statuses and actions must follow the application's business rules.
 
-Một số nguyên tắc:
+Some principles:
 
-- Chỉ công bố hành động có thể thực hiện trong ngữ cảnh hiện tại.
-- Giữ relation ổn định để client có thể dựa vào nó qua các lần cập nhật API.
-- Không công bố link chỉ vì endpoint tồn tại; phải xét trạng thái tài nguyên và quyền truy cập.
-- Luôn xác thực, phân quyền và kiểm tra điều kiện nghiệp vụ ở endpoint đích.
+- Advertise only actions that can be performed in the current context.
+- Keep relations stable so clients can rely on them across API updates.
+- Do not expose a link merely because the endpoint exists; consider resource state and access permissions.
+- Always authenticate, authorize, and validate business conditions at the target endpoint.
 
-Việc bỏ link `cancel` khỏi response giúp client biết hành động không khả dụng theo representation hiện tại. Đây là hướng dẫn điều hướng, không phải cơ chế bảo mật. Server phải từ chối request hủy nếu trạng thái đã thay đổi hoặc người gọi không có quyền.
+Omitting the `cancel` link from the response tells clients the action is unavailable in the current representation. This is navigation guidance, not a security mechanism. The server must reject cancel requests if the state has changed or the caller lacks permission.
 
-## 8. Kiểm thử link hành động
+## 8. Testing action links
 
-Kiểm thử MockMvc nên xác nhận link hành động xuất hiện khi điều kiện nghiệp vụ đúng:
+MockMvc tests should confirm that action links appear when business conditions hold:
 
 ```java
 mockMvc.perform(get("/orders/{id}", pendingOrderId)
@@ -319,7 +319,7 @@ mockMvc.perform(get("/orders/{id}", pendingOrderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Với đơn hàng không thể hủy, link `cancel` không nên xuất hiện:
+For an order that cannot be cancelled, the `cancel` link must not appear:
 
 ```java
 mockMvc.perform(get("/orders/{id}", shippedOrderId)
@@ -329,9 +329,9 @@ mockMvc.perform(get("/orders/{id}", shippedOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Cần kiểm tra cả endpoint thực hiện hành động. Ví dụ, request hủy với dữ liệu hợp lệ phải cập nhật trạng thái theo nghiệp vụ; request từ người dùng không có quyền hoặc trên đơn đã giao phải bị từ chối theo chính sách của ứng dụng.
+Also test the action-executing endpoint itself. For example, a cancel request with valid input must update the state according to business rules; a request from an unauthorized user or on an already delivered order must be rejected per application policy.
 
-Nếu dùng HAL-FORMS, hãy kiểm thử template và metadata:
+If using HAL-FORMS, test templates and metadata:
 
 ```java
 mockMvc.perform(get("/orders/{id}", pendingOrderId)
@@ -342,21 +342,20 @@ mockMvc.perform(get("/orders/{id}", pendingOrderId)
     .andExpect(jsonPath("$._templates.cancel.method").value("POST"));
 ```
 
-Các kiểm thử này giúp phát hiện trường hợp assembler quên công bố link, công bố sai trạng thái hoặc thay đổi relation ngoài dự kiến. Chúng cũng xác nhận client nhận được định dạng hypermedia mà API cam kết.
+These tests catch cases where an assembler forgets to expose a link, exposes one in the wrong state, or alters a relation unexpectedly. They also verify that clients receive the hypermedia format promised by the API.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-**Tự ghép URL trong assembler.** Chuỗi như `"/orders/" + id + "/cancellations"` dễ lệch mapping khi endpoint thay đổi. Hãy tham chiếu phương thức controller bằng `linkTo(methodOn(...))`.
+**Manually concatenating URLs in an assembler.** Strings like `"/orders/" + id + "/cancellations"` easily drift out of sync when endpoints change. Reference controller methods with `linkTo(methodOn(...))`.
 
-**Nhầm link với lệnh thực thi.** Tạo link không làm hành động xảy ra. Client phải gửi HTTP request đến đích; server mới thực hiện và kiểm tra nghiệp vụ.
+**Confusing a link with an execution command.** Creating a link does not make the action happen. The client must send an HTTP request to the target; only then does the server execute and validate business logic.
 
-**Cho rằng relation tự mô tả HTTP method.** Tên `cancel` cho biết ý nghĩa nghiệp vụ, nhưng link HAL cơ bản không tự mô tả đầy đủ method và payload. Dùng affordance và định dạng như HAL-FORMS khi client cần metadata tương tác.
+**Assuming a relation self-describes the HTTP method.** The name `cancel` conveys business meaning, but a basic HAL link does not fully describe the method and payload on its own. Use affordances and a format like HAL-FORMS when clients need interaction metadata.
 
-**Công bố mọi hành động cho mọi trạng thái.** Client sẽ hiển thị thao tác không còn hợp lệ. Hãy tạo link theo trạng thái và quyền tại thời điểm xây representation.
+**Advertising all actions for every state.** Clients will render operations that are no longer valid. Build links based on state and permissions at representation-construction time.
 
-**Chỉ ẩn link để bảo vệ endpoint.** Client có thể tự gửi request. Kiểm tra bảo mật và quy tắc nghiệp vụ vẫn phải diễn ra ở server.
+**Hiding links alone to protect endpoints.** Clients can send requests directly. Security and business-rule checks must still happen on the server.
 
-## Kết luận
+## Conclusion
 
-`EntityModel<T>` cho phép gắn link hành động vào representation của một tài nguyên. Dùng `linkTo(methodOn(...))` để tạo đích theo mapping controller và `withRel("cancel")` để đặt relation có ý nghĩa nghiệp vụ. Khi client cần biết thêm HTTP method hoặc dữ liệu đầu vào, hãy mô tả affordance và cung cấp media type phù hợp như HAL-FORMS. Công bố link theo trạng thái và quyền truy cập, đồng thời kiểm thử cả response hypermedia lẫn endpoint thực thi hành động.
-
+`EntityModel<T>` lets you attach action links to a resource representation. Use `linkTo(methodOn(...))` to build targets from controller mappings and `withRel("cancel")` to assign meaningful domain relations. When clients need to know the HTTP method or input payload, describe affordances and serve a suitable media type such as HAL-FORMS. Expose links according to state and access permissions, and test both the hypermedia response and the action-executing endpoint.

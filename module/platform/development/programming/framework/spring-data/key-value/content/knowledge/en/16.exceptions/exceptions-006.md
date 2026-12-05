@@ -1,56 +1,56 @@
-# Phân biệt kết quả rỗng hợp lệ với thao tác thất bại
+# Distinguishing Valid Empty Results from Failed Operations
 
-Khi truy vấn bằng Spring Data KeyValue, không tìm thấy dữ liệu thường là một kết quả hợp lệ. Ví dụ, `findById(id)` trả về `Optional.empty()` nếu ID không tồn tại; `findAll()` hoặc một query method trả về danh sách rỗng nếu không có bản ghi phù hợp. Những kết quả này không phải ngoại lệ.
+When querying with Spring Data KeyValue, finding no data is usually a valid outcome. For instance, `findById(id)` returns `Optional.empty()` if the ID does not exist; `findAll()` or a query method returns an empty list if no records match. These outcomes are not exceptions.
 
-Một thao tác thất bại là tình huống khác: đầu vào không hợp lệ, cách gọi API sai, dữ liệu vi phạm quy tắc nghiệp vụ hoặc adapter gặp lỗi khi đọc/ghi store. Phân biệt hai nhóm giúp ứng dụng không biến “không có dữ liệu” thành lỗi hệ thống, cũng không che giấu lỗi hạ tầng bằng cách trả về danh sách rỗng.
+A failed operation is a different situation: invalid input, improper API usage, data violating business rules, or an adapter failing while reading/writing the store. Separating these two categories prevents the application from turning "no data found" into a system error, and from hiding infrastructure failures by returning an empty list.
 
-## 1. Kết quả rỗng là một phần của hợp đồng truy vấn
+## 1. Empty Results Are Part of the Query Contract
 
-Các API repository thể hiện rõ trường hợp không có dữ liệu:
+Repository APIs explicitly represent the absence of data:
 
-| API | Khi không tìm thấy dữ liệu |
+| API | When No Data Is Found |
 |---|---|
-| `findById(id)` | Trả về `Optional.empty()` |
-| `findAllById(ids)` | Trả về tập kết quả rỗng nếu không có ID nào khớp |
-| `findAll()` | Trả về danh sách rỗng khi keyspace không có phần tử |
-| Query method trả về `List<T>` | Trả về danh sách rỗng nếu không có bản ghi thỏa điều kiện |
-| Query method trả về `Optional<T>` | Trả về `Optional.empty()` nếu không có kết quả |
-| `count()` | Trả về `0` nếu không có bản ghi |
+| `findById(id)` | Returns `Optional.empty()` |
+| `findAllById(ids)` | Returns an empty result collection if no IDs match |
+| `findAll()` | Returns an empty list when the keyspace has no elements |
+| Query method returning `List<T>` | Returns an empty list if no records satisfy the condition |
+| Query method returning `Optional<T>` | Returns `Optional.empty()` if there is no result |
+| `count()` | Returns `0` if there are no records |
 
-Ví dụ, tìm một sản phẩm theo ID:
+For example, finding a product by ID:
 
 ~~~java
 Optional<Product> result = productRepository.findById("p-404");
 
 if (result.isEmpty()) {
-    // Không có sản phẩm với ID này; đây là kết quả truy vấn bình thường.
+    // No product exists with this ID; this is a normal query result.
 }
 ~~~
 
-Hoặc tìm sản phẩm đang được kích hoạt:
+Or finding active products:
 
 ~~~java
 List<Product> activeProducts = productRepository.findByActiveTrue();
 
 if (activeProducts.isEmpty()) {
-    // Không có sản phẩm nào thỏa điều kiện.
+    // No products match the condition.
 }
 ~~~
 
-Caller có thể quyết định cách hiển thị kết quả, chẳng hạn trả về danh sách trống cho trang danh mục hoặc hiển thị thông báo “chưa có sản phẩm”. Không cần ném exception chỉ vì tập kết quả không có phần tử.
+The caller can decide how to display the result, such as returning an empty list for a catalog page or showing a "no products yet" message. There is no need to throw an exception just because the result set has no elements.
 
-## 2. Phân biệt không tìm thấy với lỗi nghiệp vụ
+## 2. Distinguishing "Not Found" from Business Errors
 
-Một kết quả không tìm thấy có thể là bình thường đối với một chức năng, nhưng lại là lỗi theo yêu cầu của chức năng khác.
+A not-found result may be normal for one feature yet an error under another feature's requirements.
 
-Ví dụ:
+For example:
 
-- Trang danh sách sản phẩm chấp nhận danh sách rỗng.
-- Trang chi tiết sản phẩm cần một sản phẩm cụ thể; nếu không có, use case có thể trả lỗi 404.
-- Một lệnh cập nhật yêu cầu sản phẩm phải tồn tại; nếu không tìm thấy, tầng dịch vụ có thể từ chối lệnh.
-- Một lệnh xóa có thể được thiết kế theo kiểu idempotent: gọi nhiều lần vẫn cho cùng trạng thái cuối.
+- A product listing page accepts an empty list.
+- A product detail page requires a specific product; if absent, the use case may return a 404 error.
+- An update command requires the product to exist; if not found, the service layer may reject the command.
+- A delete command may be designed to be idempotent: calling it multiple times yields the same final state.
 
-Repository chỉ báo kết quả lưu trữ. Tầng dịch vụ quyết định ý nghĩa nghiệp vụ của kết quả đó.
+The repository simply reports the storage outcome. The service layer decides the business meaning of that outcome.
 
 ~~~java
 import java.util.List;
@@ -67,12 +67,12 @@ public class ProductQueryService {
         this.products = products;
     }
 
-    // Trường hợp không tìm thấy là hợp lệ; caller tự quyết định.
+    // Not found is valid; the caller decides what to do.
     public Optional<Product> find(String id) {
         return products.findById(id);
     }
 
-    // Use case yêu cầu bắt buộc phải có sản phẩm.
+    // The use case strictly requires the product to exist.
     public Product getRequired(String id) {
         return products.findById(id)
             .orElseThrow(() -> new ProductNotFoundException(id));
@@ -84,28 +84,28 @@ public class ProductQueryService {
 }
 ~~~
 
-Exception nghiệp vụ có thể được định nghĩa riêng:
+A business exception can be defined separately:
 
 ~~~java
 public class ProductNotFoundException extends RuntimeException {
 
     public ProductNotFoundException(String id) {
-        super("Không tìm thấy sản phẩm với ID: " + id);
+        super("Product not found with ID: " + id);
     }
 }
 ~~~
 
-Cách này giữ cho repository API phản ánh đúng hợp đồng `Optional`, trong khi service diễn đạt rõ yêu cầu của use case. Không nên đổi mọi `Optional.empty()` thành exception ở tầng repository vì có thể có caller cần xử lý trường hợp không tồn tại như một nhánh bình thường.
+This keeps the repository API faithful to the `Optional` contract while the service expresses the use case's requirements clearly. Do not turn every `Optional.empty()` into an exception at the repository layer, because some callers need to handle absence as a normal branch.
 
-## 3. Hành vi của thao tác xóa khi ID không tồn tại
+## 3. Delete Behavior When the ID Does Not Exist
 
-Theo hợp đồng `CrudRepository`, `deleteById(id)` bỏ qua trường hợp không tìm thấy entity trong store. Vì vậy, việc gọi xóa một ID không tồn tại không mặc định là lỗi:
+By the `CrudRepository` contract, `deleteById(id)` ignores the case where no entity is found in the store. Thus, calling delete on a non-existent ID is not an error by default:
 
 ~~~java
 productRepository.deleteById("p-404");
 ~~~
 
-Nếu nghiệp vụ yêu cầu phải xác nhận bản ghi tồn tại trước khi xóa, tầng dịch vụ cần kiểm tra và chuyển thành lỗi nghiệp vụ:
+If business rules require confirming that the record exists before deleting, the service layer must check and convert it into a business error:
 
 ~~~java
 public void deleteRequired(String id) {
@@ -116,33 +116,33 @@ public void deleteRequired(String id) {
 }
 ~~~
 
-Ngược lại, nếu endpoint được thiết kế idempotent, có thể gọi `deleteById` trực tiếp và trả cùng trạng thái thành công dù bản ghi đã bị xóa trước đó. Hãy chọn hành vi theo hợp đồng API và use case, không dựa vào việc mong đợi repository tự ném lỗi.
+Conversely, if the endpoint is designed to be idempotent, you can call `deleteById` directly and return the same success status even if the record was already deleted earlier. Choose the behavior according to the API contract and use case rather than expecting the repository to throw an error automatically.
 
-Lưu ý rằng `deleteById` bỏ qua ID không tồn tại không có nghĩa mọi lỗi khi xóa đều bị bỏ qua. Nếu adapter không thể truy cập store, gặp lỗi mapping hoặc gặp lỗi hạ tầng, thao tác vẫn có thể thất bại và phát sinh exception.
+Note that `deleteById` ignoring non-existent IDs does not mean every error during deletion is ignored. If the adapter cannot reach the store, encounters a mapping error, or hits an infrastructure failure, the operation can still fail and throw an exception.
 
-## 4. Nhận diện các nhóm thao tác thất bại
+## 4. Identifying Categories of Failed Operations
 
-Có thể phân loại lỗi theo nơi phát sinh và cách xử lý:
+Failures can be categorized by origin and handling approach:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Example | Handling Approach |
 |---|---|---|
-| Đầu vào không hợp lệ | ID null, chuỗi rỗng, tham số sai định dạng | Kiểm tra ở biên ứng dụng hoặc service; trả lỗi validation |
-| Vi phạm nghiệp vụ | Yêu cầu cập nhật sản phẩm không tồn tại | Ném exception nghiệp vụ rõ nghĩa |
-| Dùng API sai | Truyền kiểu ID không phù hợp, gọi thao tác với tham số không hợp lệ | Sửa caller và kiểm thử hợp đồng API |
-| Lỗi ánh xạ | Entity thiếu ID, metadata hoặc thuộc tính không thể chuyển đổi | Kiểm tra entity, mapping context và converter |
-| Lỗi truy vấn | Query criteria không tương thích engine hoặc thuộc tính truy vấn sai | Kiểm tra QueryCreator, QueryEngine và adapter |
-| Lỗi kho lưu trữ | Store không truy cập được, lỗi kết nối hoặc lỗi thao tác bên dưới | Xử lý như lỗi hạ tầng; ghi log và áp dụng retry có điều kiện |
+| Invalid input | Null ID, blank string, malformed parameter | Validate at the application or service boundary; return a validation error |
+| Business violation | Request to update a non-existent product | Throw a meaningful business exception |
+| Misused API | Passing an incompatible ID type, calling an operation with invalid arguments | Fix the caller and test the API contract |
+| Mapping error | Entity lacks an ID, metadata issue, or non-convertible property | Inspect the entity, mapping context, and converters |
+| Query error | Query criteria incompatible with the engine or wrong property name | Inspect QueryCreator, QueryEngine, and adapter |
+| Store error | Unreachable store, connection failure, or underlying operation failure | Handle as an infrastructure failure; log and apply conditional retry |
 
-Một ID hợp lệ nhưng không có bản ghi tương ứng là kết quả rỗng. Ngược lại, truyền ID `null` vào các API như `findById` hoặc `deleteById` vi phạm hợp đồng tham số và thường bị từ chối bằng `IllegalArgumentException`. Không được coi hai tình huống này là giống nhau.
+A valid ID with no matching record is an empty result. Conversely, passing a `null` ID to APIs such as `findById` or `deleteById` violates the parameter contract and is typically rejected with `IllegalArgumentException`. Never treat these two situations as identical.
 
-Spring DAO cung cấp hệ thống `DataAccessException` để biểu diễn nhiều loại lỗi truy cập dữ liệu dưới dạng unchecked exception. Tùy adapter và cơ chế exception translation, lỗi cụ thể có thể được chuyển thành một subclass phù hợp hoặc thành ngoại lệ chưa phân loại. Không nên giả định mọi adapter KeyValue đều ném cùng một lớp exception cho cùng một tình huống.
+Spring DAO provides the `DataAccessException` hierarchy to represent many kinds of data access failures as unchecked exceptions. Depending on the adapter and exception translation mechanism, a specific failure may be translated into a suitable subclass or an uncategorized exception. Do not assume every KeyValue adapter throws the exact same exception class for the same situation.
 
-## 5. Không chuyển lỗi hạ tầng thành kết quả rỗng
+## 5. Do Not Turn Infrastructure Errors into Empty Results
 
-Một anti-pattern là bắt mọi exception rồi trả về danh sách rỗng:
+An anti-pattern is catching every exception and returning an empty list:
 
 ~~~java
-// Không nên: che giấu lỗi truy cập store.
+// Do not do this: hides store access errors.
 public List<Product> findActiveProducts() {
     try {
         return products.findByActiveTrue();
@@ -152,9 +152,9 @@ public List<Product> findActiveProducts() {
 }
 ~~~
 
-Nếu Map adapter hoặc adapter bên ngoài gặp lỗi, caller sẽ tưởng rằng không có sản phẩm phù hợp. Điều này làm sai lệch dữ liệu hiển thị và khiến lỗi vận hành khó phát hiện.
+If the Map adapter or an external adapter fails, the caller will falsely think no products match. This corrupts displayed data and makes operational failures hard to detect.
 
-Hãy để kết quả rỗng biểu thị đúng “truy vấn thành công nhưng không có dữ liệu”. Lỗi cần được giữ lại hoặc chuyển đổi ở ranh giới phù hợp:
+Let empty results accurately mean "the query succeeded, and no matching data exists." Errors should be preserved or translated at the appropriate boundary:
 
 ~~~java
 import org.springframework.dao.DataAccessException;
@@ -163,19 +163,19 @@ public List<Product> findActiveProducts() {
     try {
         return products.findByActiveTrue();
     } catch (DataAccessException ex) {
-        // Ghi log theo correlation ID nếu có, sau đó chuyển tiếp lỗi.
+        // Log with a correlation ID if available, then rethrow the error.
         throw ex;
     }
 }
 ~~~
 
-Nếu tầng dịch vụ cần che giấu chi tiết kỹ thuật khỏi caller, có thể bọc lỗi hạ tầng bằng exception ứng dụng có nguyên nhân gốc:
+If the service layer needs to hide technical details from callers, it can wrap the infrastructure error in an application exception that keeps the root cause:
 
 ~~~java
 public class ProductStoreUnavailableException extends RuntimeException {
 
     public ProductStoreUnavailableException(Throwable cause) {
-        super("Không thể truy cập kho sản phẩm", cause);
+        super("Unable to access product store", cause);
     }
 }
 ~~~
@@ -190,11 +190,11 @@ public List<Product> findActiveProducts() {
 }
 ~~~
 
-Chỉ chuyển đổi các lỗi mà service hiểu và có chính sách xử lý rõ ràng. Giữ nguyên cause để log và chẩn đoán. Không bắt `Exception` hoặc `RuntimeException` quá rộng nếu không thể phân biệt lỗi dự kiến với lỗi lập trình.
+Only translate errors that the service understands and has a clear policy for. Preserve the cause for logging and diagnostics. Do not catch `Exception` or `RuntimeException` too broadly if you cannot distinguish expected failures from programming bugs.
 
-## 6. Xử lý kết quả Optional và query nhiều kết quả
+## 6. Handling Optional Results and Multi-Result Queries
 
-Với truy vấn mong đợi tối đa một bản ghi, khai báo kiểu trả về thể hiện rõ cardinality:
+For queries expecting at most one record, the return type declaration expresses cardinality clearly:
 
 ~~~java
 public interface ProductRepository
@@ -206,19 +206,19 @@ public interface ProductRepository
 }
 ~~~
 
-Trong ví dụ, giả sử nghiệp vụ bảo đảm `name` là duy nhất. Nếu `findByName` không có kết quả, caller nhận `Optional.empty()`. Nếu query thực tế khớp nhiều bản ghi trong khi method yêu cầu một kết quả duy nhất, Spring Data có thể phát sinh `IncorrectResultSizeDataAccessException`. Đây là tình huống khác với không tìm thấy.
+In this example, assume business rules guarantee `name` is unique. If `findByName` finds nothing, the caller receives `Optional.empty()`. If the query actually matches multiple records while the method expects a single result, Spring Data can throw `IncorrectResultSizeDataAccessException`. This situation is distinct from not found.
 
-Do đó, hãy chọn kiểu trả về dựa trên ràng buộc dữ liệu:
+Therefore, pick the return type based on data constraints:
 
-- Dùng `Optional<T>` khi nghiệp vụ bảo đảm tối đa một kết quả.
-- Dùng `List<T>` khi có thể có nhiều kết quả.
-- Nếu thuộc tính phải duy nhất, bảo đảm tính duy nhất ở thiết kế ID/keyspace hoặc kho lưu trữ nếu adapter hỗ trợ; không chỉ dựa vào tên method.
+- Use `Optional<T>` when business rules guarantee at most one result.
+- Use `List<T>` when multiple results are possible.
+- If a property must be unique, enforce uniqueness in the ID/keyspace design or in the store if supported by the adapter; do not rely solely on the method name.
 
-Với Map store, query có thể duyệt nhiều phần tử trong keyspace. Kiểu trả về `Optional` không tự tạo index hoặc ràng buộc unique.
+With a Map store, a query may scan multiple elements in the keyspace. An `Optional` return type does not automatically create an index or a uniqueness constraint.
 
-## 7. Ánh xạ lỗi sang phản hồi API
+## 7. Mapping Errors to API Responses
 
-Nếu ứng dụng cung cấp REST API, có thể chuyển exception nghiệp vụ thành HTTP status ở controller advice:
+If the application exposes a REST API, business exceptions can be mapped to HTTP statuses in a controller advice:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -237,20 +237,20 @@ public class ProductExceptionHandler {
 }
 ~~~
 
-DTO phản hồi lỗi có thể đơn giản:
+The error response DTO can be simple:
 
 ~~~java
 public record ApiError(String code, String message) {
 }
 ~~~
 
-Không nên trả chi tiết nội bộ của exception hạ tầng ra client, chẳng hạn tên host store, cấu trúc keyspace nội bộ hoặc stack trace. Có thể ghi log ở server và trả một mã lỗi ổn định để caller xử lý.
+Do not expose internal details of infrastructure exceptions to clients, such as store hostnames, internal keyspace structure, or stack traces. Log them on the server and return a stable error code for callers to handle.
 
-Đối với truy vấn danh sách, kết quả rỗng thường nên trả HTTP 200 cùng mảng rỗng. Đối với một tài nguyên được yêu cầu theo ID nhưng không tồn tại, service có thể ném `ProductNotFoundException` và controller advice chuyển thành HTTP 404. Hành vi cụ thể cần nhất quán với hợp đồng API của ứng dụng.
+For list queries, an empty result should normally return HTTP 200 with an empty array. For a resource requested by ID that does not exist, the service can throw `ProductNotFoundException` and the controller advice converts it to HTTP 404. Exact behavior must remain consistent with the application's API contract.
 
-## 8. Kiểm thử để không nhầm kết quả rỗng với lỗi
+## 8. Testing So Empty Results Are Not Confused with Errors
 
-Nên viết test cho cả nhánh không có dữ liệu và nhánh thao tác thất bại:
+Write tests for both the no-data branch and the failed-operation branch:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -301,37 +301,36 @@ class ProductQueryServiceTest {
 }
 ~~~
 
-Trong test thực tế, khởi tạo repository và service bằng test context hoặc fixture phù hợp với adapter. Bổ sung các trường hợp:
+In real tests, initialize the repository and service with a test context or fixture suited to the adapter. Cover these cases as well:
 
-1. ID tồn tại: `findById` trả Optional có giá trị.
-2. ID không tồn tại: `findById` trả Optional rỗng.
-3. Query không khớp: danh sách rỗng, không có exception.
-4. Use case yêu cầu entity: service ném exception nghiệp vụ khi không tìm thấy.
-5. Xóa ID không tồn tại: xác nhận hành vi theo hợp đồng repository.
-6. Adapter gặp lỗi: exception được truyền hoặc chuyển đổi, không bị biến thành kết quả rỗng.
-7. Query duy nhất khớp nhiều bản ghi: xác nhận lỗi cardinality nếu method khai báo một kết quả.
+1. Existing ID: `findById` returns a populated `Optional`.
+2. Non-existent ID: `findById` returns an empty `Optional`.
+3. Non-matching query: empty list, no exception.
+4. Use case requiring an entity: service throws a business exception when not found.
+5. Deleting a non-existent ID: verify behavior per the repository contract.
+6. Adapter failure: exception is propagated or translated, not turned into an empty result.
+7. Unique query matching multiple records: verify cardinality error when the method declares a single result.
 
-Test cần phân biệt lỗi do fixture hoặc cấu hình test với lỗi truy cập store. Không dùng một danh sách rỗng cố định để giả lập mọi tình huống lỗi vì sẽ che khuất ranh giới cần kiểm tra.
+Tests should distinguish fixture or test-configuration mistakes from store access failures. Do not stub a fixed empty list to simulate error scenarios, as that hides the exact boundary under test.
 
-## 9. Checklist lựa chọn hành vi
+## 9. Behavior Selection Checklist
 
-- [ ] Dùng `Optional.empty()` cho truy vấn một entity không có kết quả.
-- [ ] Dùng danh sách rỗng cho query nhiều kết quả không khớp.
-- [ ] Dùng `count() == 0` như kết quả hợp lệ khi store không có dữ liệu.
-- [ ] Để service quyết định khi nào “không tìm thấy” trở thành lỗi nghiệp vụ.
-- [ ] Xác định rõ thao tác xóa có cần idempotent hay phải báo not-found.
-- [ ] Không bắt mọi exception rồi trả về `Optional.empty()` hoặc `List.of()`.
-- [ ] Giữ lại nguyên nhân gốc khi chuyển đổi lỗi hạ tầng.
-- [ ] Chọn Optional/List theo số lượng kết quả mà nghiệp vụ cho phép.
-- [ ] Ánh xạ exception nghiệp vụ sang HTTP status ở biên API.
-- [ ] Viết test riêng cho kết quả rỗng và thao tác thất bại.
+- [ ] Use `Optional.empty()` for single-entity lookups with no match.
+- [ ] Use an empty list for multi-result queries with no matches.
+- [ ] Treat `count() == 0` as a valid result when the store has no data.
+- [ ] Let the service decide when "not found" becomes a business error.
+- [ ] Decide explicitly whether delete should be idempotent or report not-found.
+- [ ] Do not catch every exception and return `Optional.empty()` or `List.of()`.
+- [ ] Preserve the root cause when translating infrastructure errors.
+- [ ] Choose `Optional`/`List` according to the result cardinality allowed by business rules.
+- [ ] Map business exceptions to HTTP statuses at the API boundary.
+- [ ] Write separate tests for empty results and failed operations.
 
-Kết quả rỗng có nghĩa là truy vấn đã thực hiện thành công nhưng không có dữ liệu phù hợp. Exception có nghĩa là thao tác không thể hoàn thành theo hợp đồng hoặc quy tắc của ứng dụng. Giữ hai ý nghĩa này tách biệt giúp caller phản ứng đúng, đồng thời tránh che giấu lỗi thực sự của adapter hoặc kho lưu trữ.
+An empty result means the query executed successfully, yet no matching data exists. An exception means the operation could not complete under the application's contract or rules. Keeping these two meanings separate helps callers react properly while avoiding hiding real adapter or store failures.
 
-## Tài liệu tham khảo
+## References
 
 - [CrudRepository API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/repository/CrudRepository.html)
 - [Spring Data Repository Core Concepts](https://docs.spring.io/spring-data/commons/reference/repositories/core-concepts.html)
 - [DataAccessException API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/DataAccessException.html)
 - [IncorrectResultSizeDataAccessException API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/dao/IncorrectResultSizeDataAccessException.html)
-

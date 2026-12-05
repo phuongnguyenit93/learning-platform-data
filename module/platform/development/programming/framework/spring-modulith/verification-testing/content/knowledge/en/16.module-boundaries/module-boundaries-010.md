@@ -1,41 +1,41 @@
-# Package test và package main
+# Test Packages and Main Packages
 
-Trong Java, một class đặt ở `src/test/java/com/acme/shop/orders/internal` có thể khai báo cùng `package com.acme.shop.orders.internal;` với class production ở `src/main/java/com/acme/shop/orders/internal`. Hai file nằm ở **hai source set khác nhau**, nhưng trong cấu hình classpath Java thông thường, chúng thuộc **cùng Java package**: test có thể kiểm tra một class package-private của chính module mà không cần sửa implementation thành `public`.
+In Java, a class placed in `src/test/java/com/acme/shop/orders/internal` can declare the exact same `package com.acme.shop.orders.internal;` as a production class in `src/main/java/com/acme/shop/orders/internal`. The two files live in **different source sets**, yet on a standard Java classpath they belong to **the same Java package**: tests can exercise a package-private class owned by that module without changing the implementation to `public`.
 
-Ngược lại, nếu đặt một bài `@ApplicationModuleTest` vào package `com.acme.shop.testing` nằm ngoài module nghiệp vụ, ta có thể làm công cụ khó xác định application module cần bootstrap, hoặc vô tình kiểm tra một Spring context không như dự kiến. **Đường dẫn test, khai báo Java package, ranh giới Spring Modulith và phạm vi Spring TestContext phải được phân biệt.**
+Conversely, placing an `@ApplicationModuleTest` in a `com.acme.shop.testing` package outside any business module can prevent tooling from identifying which application module to bootstrap, or cause it to test an unintended Spring context. **Test directory paths, Java package declarations, Spring Modulith boundaries, and Spring TestContext scope must be kept distinct.**
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta rèn kỹ năng kiểm chứng ranh giới kiến trúc của ứng dụng Spring Boot bằng `ApplicationModules`, các quy tắc dependency, `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, cùng **CI quality gate** để ngăn phụ thuộc sai và hồi quy. Bài thuộc chương **Module boundaries** và giải thích cách đặt package cho test/main để những phép kiểm tra đó có đúng ý nghĩa.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, we practice verifying Spring Boot architectural boundaries using `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, event, database, and integration tests, plus a **CI quality gate** to stop invalid dependencies and regressions. This lesson belongs to the **Module boundaries** chapter and explains how to structure test and main packages so those checks carry their intended meaning.
 
-**Thông điệp chính:** Có thể dùng **cùng tên Java package** cho test của module sở hữu nhằm kiểm tra implementation package-private. Nhưng **test source không phải production source**, và việc một test truy cập được class **không tự cấp quyền** cho application module khác phụ thuộc vào internal class ấy.
+**Key takeaway:** You can use **the same Java package name** for the owning module's tests to exercise package-private implementations. However, **test sources are not production sources**, and a test being able to access a class **grants no permission** for other application modules to depend on that internal class.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **đường dẫn thư mục**, **khai báo `package`**, **Java source set**, **application module** và **Spring test context**.
-2. Giải thích vì sao `src/test/java` và `src/main/java` có thể chứa các class **cùng Java package** nhưng có vòng đời build khác nhau.
-3. Đặt module integration test tại package phù hợp để `@ApplicationModuleTest` xác định đúng module được kiểm thử.
-4. Đặt unit test vào package `internal` cùng implementation khi cần truy cập constructor/class **package-private**.
-5. Tránh công bố implementation thành `public` chỉ để test hoặc class thuộc module khác có thể import.
-6. Đặt metadata `@ApplicationModule` và `@NamedInterface` đúng phía **production package**.
-7. Dùng `ApplicationModules.verify()` để bảo vệ **production module graph** và nhận ra giới hạn khi muốn áp rule cho cả test source.
-8. Cung cấp test collaborator bằng `@MockitoBean` hoặc `@TestConfiguration` theo đúng source set/test context.
-9. Tách kiểm thử producer, consumer, database và transaction thành các lớp bằng chứng có mục tiêu.
-10. Xây quy tắc bố trí package và CI checks ngăn fixture rò vào production hoặc test dùng nhầm internal API của module khác.
+1. Distinguish **directory path**, **`package` declaration**, **Java source set**, **application module**, and **Spring test context**.
+2. Explain why `src/test/java` and `src/main/java` can hold classes in **the same Java package** while having separate build lifecycles.
+3. Place module integration tests in the right package so `@ApplicationModuleTest` detects the target module accurately.
+4. Place unit tests in the same `internal` package as an implementation when accessing **package-private** classes or constructors.
+5. Avoid making implementations `public` solely so tests or classes in other modules can import them.
+6. Place `@ApplicationModule` and `@NamedInterface` metadata strictly on **production packages**.
+7. Use `ApplicationModules.verify()` to protect the **production module graph** and recognize limits when rules are also desired for test sources.
+8. Supply test collaborators with `@MockitoBean` or `@TestConfiguration` in the right source set and test context.
+9. Separate producer, consumer, database, and transaction tests into targeted layers of evidence.
+10. Establish package layout conventions and CI checks preventing fixtures from leaking into production or tests from misusing another module's internal APIs.
 
-## 2. Năm khái niệm khác nhau nhưng thường bị gộp làm một
+## 2. Five Distinct Concepts Often Lumped Together
 
-| Khái niệm | Ví dụ | Ý nghĩa thực tế |
+| Concept | Example | Practical Meaning |
 |---|---|---|
-| **Source set** | `src/main/java`, `src/test/java` | Bộ mã biên dịch và classpath theo mục đích build |
-| **Java package** | `com.acme.shop.orders.internal` | Không gian tên và phạm vi package-private của Java |
-| **Application module** | `orders` được Spring Modulith nhận diện | Ranh giới kiến trúc, public/internal API và dependency rules |
-| **Spring bean graph** | `OrderPlacement` inject `ProductLookup` | Những bean được tạo trong một ApplicationContext |
-| **Test context** | `@ApplicationModuleTest` cho `orders` | Những bean/cấu hình được nạp trong bài test cụ thể |
+| **Source set** | `src/main/java`, `src/test/java` | Compiled code and classpath by build purpose |
+| **Java package** | `com.acme.shop.orders.internal` | Java namespace and package-private access scope |
+| **Application module** | `orders` detected by Spring Modulith | Architectural boundary, public/internal API, and dependency rules |
+| **Spring bean graph** | `OrderPlacement` injects `ProductLookup` | Beans instantiated inside an ApplicationContext |
+| **Test context** | `@ApplicationModuleTest` for `orders` | Beans/configs loaded for a specific test |
 
-Một class có thể nằm trong **test source set** và dùng **cùng Java package** với production, nhưng không xuất hiện trong production artifact. Một class ở package `orders.internal` có thể là Java `public` mà vẫn là **internal application-module API**. Một test bootstrap được `ApplicationContext` thành công vẫn có thể không chứng minh kiến trúc module hợp lệ.
+A class can sit in the **test source set** and share **the same Java package** as production while remaining absent from production artifacts. A class in `orders.internal` can be Java `public` while still being an **internal application-module API**. A test that boots `ApplicationContext` cleanly can still fail to prove sound module architecture.
 
-### 2.1. Ví dụ đối chiếu
+### 2.1. Side-by-Side Comparison
 
 ```text
 A. src/main/java/com/acme/shop/orders/internal/DefaultPlaceOrder.java
@@ -51,31 +51,31 @@ D. src/test/java/com/acme/shop/testing/OrdersModuleTests.java
    package com.acme.shop.testing;
 ```
 
-- A và B có **cùng Java package**, dù khác source set.
-- C nằm ở **package gốc module orders**, phù hợp để test qua public API.
-- D nằm ở package testing dùng chung; không nên giả định `@ApplicationModuleTest` sẽ chọn `orders` từ tên class.
-- A và B không tự nhiên tạo một public API cho `shipping`.
+- A and B share **the same Java package**, even across different source sets.
+- C lives in **orders's module root package**, suited for testing via public APIs.
+- D lives in a shared testing package; do not assume `@ApplicationModuleTest` will pick `orders` from the class name.
+- A and B do not automatically create a public API for `shipping`.
 
-## 3. Java lấy package từ khai báo package, không lấy trực tiếp từ tên folder
+## 3. Java Reads Packages from the Package Declaration, Not Directly from Folder Names
 
-Java xác định package của một compilation unit qua dòng khai báo:
+Java determines a compilation unit's package from its declaration line:
 
 ```java
 package com.acme.shop.orders.internal;
 ```
 
-Layout `com/acme/shop/orders/internal` theo thư mục là **quy ước quan trọng của build tooling và IDE**, nhưng về ngữ nghĩa Java, package declaration mới là nơi xác định package. Build tools có thể phát hiện/biên dịch file không đúng cấu trúc thư mục theo những cách khác nhau, nên **vẫn phải giữ hai thứ khớp nhau** để code dễ bảo trì và các công cụ tự nhận diện chính xác.
+The `com/acme/shop/orders/internal` directory layout is an **important build-tooling and IDE convention**, yet in Java language semantics the `package` declaration defines the package. Build tools can discover and compile mismatched paths unpredictably, so **always keep directories and declarations aligned** for maintainability and reliable tool detection.
 
-### 3.1. Hai package có tên gần giống không phải cha-con về quyền truy cập
+### 3.1. Similarly Named Packages Are Not Parent–Child for Access Control
 
 ```text
 com.acme.shop.orders
 com.acme.shop.orders.internal
 ```
 
-Đây là **hai Java packages khác nhau**. Package-private member ở `orders.internal` không truy cập được trực tiếp từ class trong `orders`.
+These are **two separate Java packages**. Package-private members in `orders.internal` cannot be accessed directly from classes in `orders`.
 
-Ví dụ:
+Example:
 
 ```java
 package com.acme.shop.orders.internal;
@@ -85,26 +85,26 @@ class DefaultPlaceOrder {
 }
 ```
 
-Một test trong `com.acme.shop.orders` không thể dùng `new DefaultPlaceOrder()` nếu class là package-private. Test dưới `com.acme.shop.orders.internal` có thể làm được khi compile theo classpath thông thường.
+A test in `com.acme.shop.orders` cannot call `new DefaultPlaceOrder()` when the class is package-private. A test under `com.acme.shop.orders.internal` can do so under standard classpath compilation.
 
-### 3.2. Vì sao không nên sửa bằng public?
+### 3.2. Why Not Fix This with public?
 
-Mở class `DefaultPlaceOrder` thành `public` chỉ để test ở package gốc dùng constructor sẽ:
+Making `DefaultPlaceOrder` `public` solely so a root-package test can call its constructor will:
 
-- Tăng bề mặt type mà mã khác **có thể import ở mức Java**.
-- Tăng khả năng module khác phụ thuộc vào implementation.
-- Khiến test bị gắn vào class cụ thể thay vì hợp đồng `OrderPlacement`.
-- Không giải quyết câu hỏi module boundary mà `ApplicationModules.verify()` cần kiểm tra.
+- Enlarge the surface other code **can import at the Java level**.
+- Increase the likelihood that other modules couple to the implementation.
+- Bind tests to a concrete class instead of the `OrderPlacement` contract.
+- Leave unsolved the module boundary question `ApplicationModules.verify()` checks.
 
-Hướng tốt hơn: **module test inject public interface**, còn **unit test implementation đặt cùng package internal**.
+Better path: **module tests inject the public interface**, while **implementation unit tests sit in the same internal package**.
 
-### 3.3. Cẩn trọng với project dùng Java Module System
+### 3.3. Caution with Java Module System Projects
 
-Trong cấu hình Maven/Gradle classpath thông thường, test classes và main classes thường được biên dịch/nạp theo cách cho phép test cùng package truy cập package-private. Với **JPMS named modules** hoặc build tùy biến, quy tắc readability, module patching và split-package có thể ảnh hưởng khả năng truy cập. Khi dự án dùng `module-info.java`, cần xác nhận test compiler/runtime setup riêng; đừng mặc định kỹ thuật cùng-package luôn hoạt động như unnamed-module classpath.
+In standard Maven/Gradle classpath builds, test classes and main classes compile and load so same-package tests can access package-private members. With **JPMS named modules** or custom builds, readability, module patching, and split-package rules can affect visibility. When a project uses `module-info.java`, verify your test compiler/runtime setup explicitly rather than assuming unnamed-module classpath behavior.
 
-## 4. Source set main và test: cùng package, khác mục đích
+## 4. main and test Source Sets: Same Package, Different Purpose
 
-Một cấu trúc Spring Boot thường gặp:
+A typical Spring Boot layout:
 
 ```text
 project/
@@ -115,101 +115,101 @@ project/
 │   └── test/
 │       ├── java/com/acme/shop/...
 │       └── resources/...
-├── pom.xml           # nếu dùng Maven
-└── build.gradle      # hoặc nếu dùng Gradle
+├── pom.xml           # if using Maven
+└── build.gradle      # or if using Gradle
 ```
 
-Trong phần lớn cấu hình:
+In most setups:
 
-- **Main compile:** biên dịch production sources và dependencies thuộc compile scope.
-- **Test compile:** biên dịch test sources với main classes và test libraries trên classpath.
-- **Production packaging:** đóng gói main classes/resources cùng runtime dependencies phù hợp.
-- **Test execution:** chạy các test classes với test runtime classpath.
+- **Main compile:** compiles production sources and compile-scope dependencies.
+- **Test compile:** compiles test sources with main classes and test libraries on the classpath.
+- **Production packaging:** packages main classes/resources with runtime dependencies.
+- **Test execution:** runs test classes on the test runtime classpath.
 
-Nhưng chi tiết phụ thuộc vào cấu hình build. Nếu dự án tùy biến source sets, không được tự kết luận fixture chắc chắn bị loại khỏi artifact; cần **kiểm tra output thực**.
+Details still depend on build configuration. If a project customizes source sets, never assume fixtures are excluded from artifacts; **inspect actual build outputs**.
 
-### 4.1. Hình dung quan hệ đúng
+### 4.1. Visualizing the Right Relationship
 
 ```mermaid
 flowchart TD
     Main["src/main/java"] --> Prod["Production classes"]
     Test["src/test/java"] --> Prod
     Test --> Fixtures["Test-only helpers"]
-    Prod -. "Không nên phụ thuộc" .-> Fixtures
-    Package["Java package name"] -. "Có thể giống nhau" .-> Main
-    Package -. "Có thể giống nhau" .-> Test
+    Prod -. "Must not depend" .-> Fixtures
+    Package["Java package name"] -. "Can match" .-> Main
+    Package -. "Can match" .-> Test
 ```
 
-Quan hệ test → production là bình thường. Quan hệ **production → test-only helper** là dấu hiệu cấu hình hoặc thiết kế sai.
+`test → production` is normal. **`production → test-only helper`** signals a configuration or design mistake.
 
-### 4.2. Đừng tạo cùng fully qualified name ở main và test
+### 4.2. Never Duplicate the Same Fully Qualified Name in main and test
 
-Ví dụ hai nguồn:
+Having two sources:
 
 ```text
 src/main/java/com/acme/shop/orders/OrderPlacement.java
 src/test/java/com/acme/shop/orders/OrderPlacement.java
 ```
 
-đều khai báo `package com.acme.shop.orders; public interface OrderPlacement` sẽ tạo **trùng tên đầy đủ**. Tùy công cụ và classpath, test class có thể che production class, gây biên dịch/lỗi runtime khó hiểu. **Không** dùng duplicate FQCN để “thay thế” một production type khi kiểm thử.
+both declaring `package com.acme.shop.orders; public interface OrderPlacement` creates a **duplicate fully qualified name**. Depending on tooling and classpath ordering, the test class can shadow the production class, causing confusing compile or runtime errors. **Never** use duplicate FQCNs to "replace" a production type during testing.
 
-Muốn thay implementation trong Spring context, dùng **mock/fake bean theo interface** hoặc configuration override được hỗ trợ, không shadow cùng tên class.
+To swap an implementation in a Spring context, use **interface-based mock/fake beans** or supported configuration overrides, never class-name shadowing.
 
-### 4.3. Không đặt test ở default package
+### 4.3. Never Put Tests in the Default Package
 
-Hạn chế class không khai báo `package`. Spring Boot và Spring Modulith dựa nhiều vào package root để component scan và nhận diện application module. Test ở default package có thể gây hành vi discovery/scan bất ngờ và khó xác định module.
+Avoid classes without a `package` declaration. Spring Boot and Spring Modulith rely heavily on root packages for component scanning and application module detection. Tests in the default package can trigger surprising scan/discovery behavior and obscure module resolution.
 
-## 5. Spring Modulith nhận diện module theo package như thế nào?
+## 5. How Does Spring Modulith Detect Modules by Package?
 
-Với cách tổ chức mặc định, package con trực tiếp của package chứa `@SpringBootApplication` thường là ứng viên application module.
+With default organization, direct subpackages of the package containing `@SpringBootApplication` are candidate application modules.
 
-Ví dụ:
+Example:
 
 ```text
 com.acme.shop                   # root
 ├── ShopApplication.java
-├── catalog                     # application module catalog
-│   ├── ProductLookup.java      # public API mặc định
+├── catalog                     # catalog application module
+│   ├── ProductLookup.java      # default public API
 │   └── internal                # implementation package
-├── orders                      # application module orders
-│   ├── OrderPlacement.java     # public API mặc định
-│   ├── events                  # named interface, nếu công bố
+├── orders                      # orders application module
+│   ├── OrderPlacement.java     # default public API
+│   ├── events                  # named interface, if exposed
 │   └── internal                # implementation
-└── fulfillment                 # application module fulfillment
+└── fulfillment                 # fulfillment application module
     ├── ReceiptQuery.java
     └── internal
 ```
 
-Nếu dự án sử dụng `@Modulithic`, module detection strategy hoặc metadata tùy biến, danh sách module có thể khác. **Không chỉ đoán từ folder**; phải kiểm tra mô hình Spring Modulith thực sự xây dựng.
+If the project uses `@Modulithic`, custom module detection strategies, or custom metadata, the module list may differ. **Do not guess from folder names alone**; inspect the model Spring Modulith actually builds.
 
-### 5.1. Type Java public khác với public API của application module
+### 5.1. Java public Types Differ from an Application Module's Public API
 
 ```java
 package com.acme.shop.catalog.internal;
 
 public class JdbcProductAdapter {
-    // Public ở mức Java, nhưng vẫn ở internal package của catalog.
+    // Public in Java, yet still inside catalog's internal package.
 }
 ```
 
-Class này không mặc nhiên là public API của `catalog` chỉ vì có modifier `public`. Trong mô hình module mặc định, `catalog.ProductLookup` ở package gốc là hợp đồng cho module khác sử dụng, còn `catalog.internal` là implementation.
+This class is not automatically `catalog`'s public API merely because of the `public` modifier. In the default module model, `catalog.ProductLookup` in the root package is the contract for other modules, while `catalog.internal` is implementation.
 
-### 5.2. Test cùng package internal không cấp quyền cho module khác
+### 5.2. Tests in the Same internal Package Grant No Rights to Other Modules
 
-`DefaultPlaceOrderUnitTests` đặt cùng Java package `orders.internal` để test implementation. Điều đó **không** có nghĩa `fulfillment` production được phép import `orders.internal.DefaultPlaceOrder`.
+`DefaultPlaceOrderUnitTests` sits in the Java package `orders.internal` to test the implementation. That **does not** mean production `fulfillment` may import `orders.internal.DefaultPlaceOrder`.
 
-Java access và Spring Modulith architecture rules kiểm soát những câu hỏi khác nhau; việc thuận tiện viết unit test phải được đánh giá trong bối cảnh owner module.
+Java access rules and Spring Modulith architectural rules govern different questions; unit-testing convenience must be judged inside the owning module's context.
 
-## 6. Ví dụ xuyên suốt: catalog → orders và fulfillment → orders::events
+## 6. Running Example: catalog → orders and fulfillment → orders::events
 
-Ta dùng ứng dụng bán hàng:
+Let us use a retail application:
 
-- `catalog` công bố `ProductLookup` để kiểm tra ID sản phẩm.
-- `orders` công bố `OrderPlacement`, sử dụng `ProductLookup` rồi phát `OrderAccepted`.
-- `fulfillment` nhận `OrderAccepted` để cập nhật projection demo.
-- Một test nội bộ kiểm tra implementation của orders trực tiếp, trong khi module test kiểm tra qua **public API**.
+- `catalog` exposes `ProductLookup` to check product IDs.
+- `orders` exposes `OrderPlacement`, uses `ProductLookup`, and publishes `OrderAccepted`.
+- `fulfillment` receives `OrderAccepted` to update a demo projection.
+- An internal test checks orders's implementation directly, while module tests verify via **public APIs**.
 
-### 6.1. Cấu trúc file main và test
+### 6.1. Main and Test File Layout
 
 ```text
 src/main/java/com/acme/shop
@@ -245,12 +245,12 @@ src/test/java/com/acme/shop
 │   ├── FulfillmentModuleTests.java
 │   └── AcceptedOrderSamples.java
 └── testing
-    └── TestSourceBoundaryRules.java   # nếu cần rule test-source riêng
+    └── TestSourceBoundaryRules.java   # if dedicated test-source rules are needed
 ```
 
-Chỉ những file cần thiết cho một đoạn ví dụ đang được minh họa; tên `SampleCatalogAdapter` là implementation mẫu cho app demo, **không phải test fixture cần đưa vào production thật**. Khi triển khai production, phải dùng adapter thực đáp ứng yêu cầu hệ thống.
+Only files needed for the demonstrated snippets are shown; `SampleCatalogAdapter` is a sample implementation for the demo app, **not a test fixture meant for real production**. Real production deployments require real adapters meeting system requirements.
 
-### 6.2. Đồ thị dependency production
+### 6.2. Production Dependency Graph
 
 ```mermaid
 flowchart LR
@@ -258,9 +258,9 @@ flowchart LR
     Fulfillment["fulfillment"] -->|"OrderAccepted"| Events["orders::events"]
 ```
 
-**Đọc mũi tên là module chứa type reference → module sở hữu type.** Khi chạy, orders publish event hướng tới fulfillment, nhưng fulfillment mới là bên import type `orders.events.OrderAccepted`. Không đảo chiều dependency vì nhìn vào chiều dữ liệu runtime.
+**Read arrows as module holding type reference → module owning type.** At runtime, orders publishes events toward fulfillment, yet fulfillment is the side importing `orders.events.OrderAccepted`. Do not invert dependency direction by looking at runtime data flow.
 
-## 7. Khởi tạo Spring Boot application tại package root
+## 7. Bootstrapping the Spring Boot Application in the Root Package
 
 File `src/main/java/com/acme/shop/ShopApplication.java`:
 
@@ -279,13 +279,13 @@ public class ShopApplication {
 }
 ```
 
-Đặt ứng dụng tại package root giúp component scanning thông thường bao phủ `catalog`, `orders`, `fulfillment` và tạo điểm bắt đầu rõ cho `ApplicationModules.of(ShopApplication.class)`.
+Placing the application in the root package lets standard component scanning cover `catalog`, `orders`, and `fulfillment`, and provides a clear starting point for `ApplicationModules.of(ShopApplication.class)`.
 
-Nếu test ở một package không nằm trong cây package của `ShopApplication` hoặc thiếu boot configuration, Spring Boot test configuration lookup có thể không tìm được source như mong muốn. Với `@ApplicationModuleTest`, vị trí test class còn tác động đến việc suy ra module cần bootstrap.
+If a test sits in a package outside `ShopApplication`'s package tree or lacks boot configuration, Spring Boot test configuration lookup may fail to locate the expected root. With `@ApplicationModuleTest`, test class location also affects which module is inferred for bootstrapping.
 
-**Không tự tạo một `@SpringBootApplication` trong `src/test` để che vấn đề package placement** nếu làm vậy khiến scope module hoặc component scan thay đổi. Nếu cần bootstrap configuration tùy biến, khai báo tường minh và giải thích mục tiêu test.
+**Never add an extra `@SpringBootApplication` inside `src/test` to mask package placement issues** if doing so alters module scope or component scanning. When custom bootstrap configuration is needed, declare it explicitly and document the test goal.
 
-## 8. Public API và production implementation
+## 8. Public APIs and Production Implementations
 
 File `catalog/ProductLookup.java`:
 
@@ -325,7 +325,7 @@ public record OrderAccepted(
 ) {}
 ```
 
-### 8.1. Metadata package-info.java ở phía main
+### 8.1. package-info.java Metadata on the Main Side
 
 File `orders/package-info.java`:
 
@@ -352,17 +352,17 @@ File `fulfillment/package-info.java`:
 package com.acme.shop.fulfillment;
 ```
 
-Các annotation này mô tả **production architecture**. Đừng sao chép một `package-info.java` có metadata mâu thuẫn sang `src/test/java` để “thay rule trong test”: như vậy rất dễ tạo mô hình khó dự đoán hoặc bản test khác production.
+These annotations describe **production architecture**. Never copy a conflicting `package-info.java` into `src/test/java` to "change rules in tests": doing so creates unpredictable models and diverges tests from production.
 
-### 8.2. allowedDependencies không cho phép mọi type trong module đích
+### 8.2. allowedDependencies Does Not Permit Every Type in the Target Module
 
-`orders` được phép phụ thuộc `catalog`, nhưng điều đó không cho phép import `catalog.internal.SampleCatalogAdapter`.
+`orders` is allowed to depend on `catalog`, yet that does not allow importing `catalog.internal.SampleCatalogAdapter`.
 
-`fulfillment` được phép dùng `orders::events`, nhưng không được vì thế truy cập `orders.internal.DefaultOrderPlacement` hoặc repository orders.
+`fulfillment` is allowed to use `orders::events`, yet cannot thereby access `orders.internal.DefaultOrderPlacement` or orders's repository.
 
-Named interface quyết định **phần API đích được công bố**; `allowedDependencies` quyết định **module nguồn được phép dùng giao diện nào**. Một cạnh hợp lệ cần thỏa các quy tắc liên quan và không hình thành vòng module.
+Named interfaces determine **which target API surface is exposed**; `allowedDependencies` determines **which interfaces the source module may use**. Valid edges must obey all relevant rules and form no module cycles.
 
-## 9. Production implementation ở package internal
+## 9. Production Implementation in an internal Package
 
 File `orders/internal/DefaultOrderPlacement.java`:
 
@@ -410,19 +410,19 @@ class DefaultOrderPlacement implements OrderPlacement {
 }
 ```
 
-Điểm cần lưu ý:
+Key points:
 
-- `DefaultOrderPlacement` là **package-private**, không phải public Java API.
-- Nó implement `OrderPlacement` công khai của **chính module orders**.
-- Nó gọi `catalog.ProductLookup` công khai, không gọi catalog implementation.
-- `ApplicationEventPublisher` là Spring API, không tạo dependency Java từ orders tới fulfillment.
-- Spring có thể khởi tạo `@Service` package-private theo cơ chế component scanning phù hợp.
+- `DefaultOrderPlacement` is **package-private**, not a public Java API.
+- It implements public `OrderPlacement` owned by **the orders module itself**.
+- It calls public `catalog.ProductLookup`, not catalog's implementation.
+- `ApplicationEventPublisher` is a Spring API, creating no Java dependency from orders to fulfillment.
+- Spring instantiates the package-private `@Service` via normal component scanning.
 
-Đây là **ứng dụng minh họa**: không có repository lưu đơn và không có transaction. `OrderAccepted` chỉ là tên hợp đồng demo cho trường hợp đầu vào hợp lệ và catalog báo sản phẩm tồn tại; nó **không** chứng minh đơn hàng đã commit hoặc inventory đã đặt giữ. Một dự án thật phải điều chỉnh tên/ngữ nghĩa event nếu “accepted” đòi nghiệp vụ nhiều hơn.
+This is an **illustrative application**: there is no persistence repository and no transaction. `OrderAccepted` is merely the demo contract name for valid inputs where catalog reports the product exists; it does **not** prove an order committed or stock was reserved. Real projects must refine event names/semantics if "accepted" implies further business guarantees.
 
-### 9.1. Implementation demo của catalog
+### 9.1. Demo Implementation of catalog
 
-Để ứng dụng minh họa có một bean `ProductLookup` khi chạy toàn context, có thể có adapter đơn giản:
+So the demo app has a `ProductLookup` bean when booting the full context, it can provide a simple adapter:
 
 ```java
 package com.acme.shop.catalog.internal;
@@ -445,38 +445,38 @@ class SampleCatalogAdapter implements ProductLookup {
 }
 ```
 
-Đây là adapter **mẫu của ứng dụng demo**, không phải giải pháp persistence production. Trong dự án thật, catalog có thể dùng repository/database và phải có integration tests riêng.
+This is a **sample adapter for the demo application**, not a production persistence solution. In real projects, catalog may use repositories/databases and needs dedicated integration tests.
 
-Bài `@ApplicationModuleTest` STANDALONE của orders dưới đây sẽ dùng mock public API, vì thế không cần nạp `SampleCatalogAdapter`. Một collaboration test với `DIRECT_DEPENDENCIES` có thể nạp bean thật của catalog theo mục tiêu test.
+The `STANDALONE` `@ApplicationModuleTest` for orders below mocks the public API, so it does not load `SampleCatalogAdapter`. A collaboration test with `DIRECT_DEPENDENCIES` can load catalog's real bean depending on the test goal.
 
-## 10. Vị trí đặt ba nhóm test chính
+## 10. Placement of the Three Primary Test Groups
 
-Từ một module `orders`, có ba nhóm điển hình:
+Starting from an `orders` module, there are three typical groups:
 
-| Nhóm | Test Java package | Cách truy cập production | Mục tiêu |
+| Group | Test Java Package | How It Accesses Production | Goal |
 |---|---|---|---|
-| Public module contract | `com.acme.shop.orders` | Inject `OrderPlacement` | Behavior với Spring module TestContext |
-| Internal unit test | `com.acme.shop.orders.internal` | Constructor `DefaultOrderPlacement` package-private | Thuật toán/nhánh riêng, không cần Spring |
-| Whole-app architecture | `com.acme.shop` | `ApplicationModules.of(ShopApplication.class)` | Đồ thị module, API, allowed dependencies |
+| Public module contract | `com.acme.shop.orders` | Injects `OrderPlacement` | Behavior with Spring module TestContext |
+| Internal unit test | `com.acme.shop.orders.internal` | Package-private `DefaultOrderPlacement` constructor | Internal algorithm/branches, no Spring needed |
+| Whole-app architecture | `com.acme.shop` | `ApplicationModules.of(ShopApplication.class)` | Module graph, APIs, allowed dependencies |
 
-Điều này không có nghĩa **mọi JUnit test của một dự án** bắt buộc dùng đúng ba package trên. Nhưng nó tạo convention dễ hiểu:
+This does not mean **every JUnit test in a project** is forced into exactly these three packages. Yet it sets clear conventions:
 
-- Test gần API để phản ánh **hợp đồng**.
-- Test gần implementation nếu chủ đích kiểm tra **chi tiết nội bộ**.
-- Architecture test tại package root để **phân tích toàn bộ application modules**.
+- Tests close to APIs reflect **contracts**.
+- Tests close to implementations intentionally check **internal details**.
+- Architecture tests in the root package **analyze all application modules**.
 
-### 10.1. Tại sao không đặt tất cả test trong một package tests?
+### 10.1. Why Not Put All Tests in One tests Package?
 
-Một package chung `com.acme.shop.tests` có thể giúp tìm test bằng mắt, nhưng:
+A shared `com.acme.shop.tests` package may look tidy visually, yet:
 
-- Không biểu đạt test thuộc module nào.
-- Có thể khiến `@ApplicationModuleTest` không suy ra module cần test đúng như dự định.
-- Dễ dẫn đến base test class toàn cục và shared mocks quá rộng.
-- Khi kiểm soát dependency source, khó gán owner cho fixture.
+- It hides which module a test belongs to.
+- It can prevent `@ApplicationModuleTest` from inferring the intended module.
+- It encourages global base test classes and overly broad shared mocks.
+- When governing test-source dependencies, assigning fixture ownership becomes difficult.
 
-Test infrastructure chung vẫn có thể ở `com.acme.shop.testing`, nhưng **module tests nên nằm dưới package của module liên quan**.
+Shared test infrastructure can still live in `com.acme.shop.testing`, while **module tests belong under their respective module packages**.
 
-## 11. Unit test cùng package với internal class
+## 11. Unit Tests Sharing the Package of an Internal Class
 
 File `src/test/java/com/acme/shop/orders/internal/DefaultOrderPlacementUnitTests.java`:
 
@@ -508,7 +508,7 @@ class DefaultOrderPlacementUnitTests {
         UUID productId = UUID.randomUUID();
         when(products.exists(productId)).thenReturn(true);
 
-        // Test thuộc cùng Java package với implementation.
+        // Test shares the Java package of the implementation.
         DefaultOrderPlacement subject =
             new DefaultOrderPlacement(products, publisher);
 
@@ -543,35 +543,35 @@ class DefaultOrderPlacementUnitTests {
 }
 ```
 
-### 11.1. Bằng chứng thu được
+### 11.1. Evidence Gathered
 
-- Có thể gọi constructor class package-private **mà không sửa visibility production**.
-- Kiểm tra nhánh logic trực tiếp, nhanh, không tạo Spring context.
-- Mockito `verify(publisher).publishEvent(...)` chỉ chứng minh **method trên mock được gọi** với event mong đợi.
+- Can invoke the package-private constructor **without altering production visibility**.
+- Tests logic branches directly, quickly, without starting a Spring context.
+- Mockito `verify(publisher).publishEvent(...)` proves only that **the mock method was called** with the expected event.
 
-### 11.2. Những điều unit test chưa chứng minh
+### 11.2. What Unit Tests Do Not Prove
 
-- Spring `@Service` đã được scan và inject đúng.
-- Event được dispatch qua ApplicationEventPublisher thật.
-- Consumer nhận được event.
-- Database/transaction đã commit.
-- Mọi module dependency hợp lệ.
+- Spring `@Service` was scanned and wired properly.
+- Events actually dispatched via the real `ApplicationEventPublisher`.
+- Consumers received the event.
+- Databases/transactions committed.
+- All module dependencies are valid.
 
-Đó là lý do cần module test và architecture test riêng. Không đổi tên unit test thành “module integration” chỉ vì nó nằm trong package thuộc module.
+That is why separate module tests and architecture tests are needed. Never call a unit test "module integration" merely because it sits inside a module package.
 
-## 12. @ApplicationModuleTest nên đặt tại package module phù hợp
+## 12. @ApplicationModuleTest Belongs in the Matching Module Package
 
-File `src/test/java/com/acme/shop/orders/OrdersModuleTests.java` khai báo:
+File `src/test/java/com/acme/shop/orders/OrdersModuleTests.java` declares:
 
 ```java
 package com.acme.shop.orders;
 ```
 
-Dùng `@ApplicationModuleTest` giúp test bootstrap **application module gắn với package của test** theo cơ chế xác định module của Spring Modulith Test. Vì vậy đặt test ở **package gốc của module** là quy ước dễ đọc và ít nhầm lẫn.
+Using `@ApplicationModuleTest` bootstraps **the application module tied to the test's package** according to Spring Modulith Test's module-resolution mechanism. Placing tests in **the module's root package** is therefore clear and least error-prone.
 
-Nếu đặt class dưới `com.acme.shop.testing` hoặc một package không thuộc module được nhận diện, đừng giả định tên class `OrdersModuleTests` khiến framework tự chọn orders. Hãy đặt test trong namespace module đúng hoặc dùng cấu hình bootstrap được framework hỗ trợ rõ ràng theo phiên bản.
+If placed under `com.acme.shop.testing` or outside recognized modules, never assume naming a class `OrdersModuleTests` makes the framework pick orders automatically. Put tests in the right module namespace or use explicit bootstrap configuration supported by your framework version.
 
-### 12.1. Module test qua public interface với Spring mock bean
+### 12.1. Module Test via Public Interface with a Spring Mock Bean
 
 ```java
 package com.acme.shop.orders;
@@ -645,52 +645,52 @@ class OrdersModuleTests {
 }
 ```
 
-Test sử dụng:
+The test uses:
 
-- `@Autowired OrderPlacement`: **public API của orders**.
-- `@MockitoBean ProductLookup`: public collaborator thuộc **catalog**, module khác.
-- Bean thật của module orders là `DefaultOrderPlacement` package-private, được Spring quản lý.
-- `PublishedEvents` để quan sát type, số lượng và payload event được publish trong test context.
-- Negative tests đảm bảo nhánh thất bại **không** publish event.
+- `@Autowired OrderPlacement`: **orders's public API**.
+- `@MockitoBean ProductLookup`: public collaborator from **catalog**, another module.
+- Orders's real package-private bean `DefaultOrderPlacement`, managed by Spring.
+- `PublishedEvents` to observe type, count, and payload of events emitted in the test context.
+- Negative tests ensuring failure paths emit **no** events.
 
-### 12.2. @MockitoBean và @Mock khác nhau
+### 12.2. @MockitoBean and @Mock Differ
 
-`@MockitoBean` thuộc Spring TestContext (từ Spring Framework 6.2) hỗ trợ tạo/override **bean trong Spring context**. Với Spring Boot cũ, dự án có thể dùng `@MockBean` của Spring Boot Test. Chọn annotation theo phiên bản dependency quản lý; không trộn hai cơ chế cho cùng bean.
+`@MockitoBean` belongs to Spring TestContext (Spring Framework 6.2+) and creates/overrides **beans in the Spring context**. On older Spring Boot versions, projects may use Spring Boot Test's `@MockBean`. Pick the annotation matching your dependency version; never mix both on the same bean.
 
-`@Mock` là object Mockito thường; nó **không tự đăng ký** một Spring bean. Nếu `DefaultOrderPlacement` cần `ProductLookup` để khởi tạo trong `@ApplicationModuleTest`, một `@Mock ProductLookup` bình thường không giải quyết constructor injection trừ khi được đăng ký qua cấu hình khác.
+`@Mock` is a plain Mockito object; it **does not automatically register** a Spring bean. When `DefaultOrderPlacement` needs `ProductLookup` during `@ApplicationModuleTest`, a plain `@Mock ProductLookup` will not satisfy constructor injection unless registered through other configuration.
 
-### 12.3. Vì sao PublishedEvents tốt hơn chỉ mock publisher?
+### 12.3. Why Is PublishedEvents Better Than Mocking the Publisher Alone?
 
-Nếu mục tiêu là chứng minh event được publish trong Spring TestContext, giữ `ApplicationEventPublisher` thật và dùng `PublishedEvents`. Nếu mock publisher, assertion chỉ chứng minh lời gọi trên mock, phù hợp unit test nhưng không tương đương module event test.
+When the goal is proving events are published in Spring TestContext, keep the real `ApplicationEventPublisher` and use `PublishedEvents`. Mocking the publisher proves only mock calls—fine for unit tests, not equivalent to module event tests.
 
-### 12.4. Điều kiện phạm vi
+### 12.4. Scope Caveat
 
-`STANDALONE` thường không nạp toàn bộ bean của catalog/fulfillment. Khi một module khác không có bean trong context, đó có thể là **hệ quả cố ý của bootstrap mode**, không tự động là lỗi dependency production.
+`STANDALONE` normally omits beans from catalog and fulfillment. When another module has no bean in the context, that may be an **intentional consequence of bootstrap mode**, not automatically a production dependency bug.
 
-## 13. Có thể đặt @ApplicationModuleTest dưới orders.internal không?
+## 13. Can @ApplicationModuleTest Live Under orders.internal?
 
-Về Java package, test ở `orders.internal` vẫn thuộc nhánh namespace của orders. Tuy nhiên, lựa chọn module mà Spring Modulith Test xác định **phụ thuộc mô hình module và cách framework suy ra module từ test class**. Đặt class ngay tại package gốc `orders` làm ý định rõ hơn và giảm nhầm lẫn giữa “test toàn module” với “test implementation”.
+In Java packages, a test in `orders.internal` still sits under orders's namespace branch. However, which module Spring Modulith Test selects **depends on the module model and how the framework infers modules from test classes**. Placing the class directly in the module root package `orders` clarifies intent and reduces confusion between "module-level tests" and "implementation tests."
 
-Quy tắc thực hành:
+Practical guidelines:
 
-- **Unit test class cụ thể:** `orders.internal.DefaultOrderPlacementUnitTests`, constructor trực tiếp, không cần `@ApplicationModuleTest`.
-- **Module behavior test:** `orders.OrdersModuleTests`, inject public `OrderPlacement`.
-- **Integration test xuyên modules:** package chủ sở hữu use case/điểm vào với bootstrap mode được khai báo; bổ sung system test riêng khi cần.
-- **Architecture test:** package gốc ứng dụng, dùng `ApplicationModules`.
+- **Class-specific unit tests:** `orders.internal.DefaultOrderPlacementUnitTests`, direct constructor, no `@ApplicationModuleTest` needed.
+- **Module behavioral tests:** `orders.OrdersModuleTests`, injecting public `OrderPlacement`.
+- **Cross-module integration tests:** entry-point/use-case owner's package with explicit bootstrap mode; add system tests separately when needed.
+- **Architecture tests:** application root package, using `ApplicationModules`.
 
-Nếu dự án có cấu hình nhận diện modules tùy biến hoặc dùng nested modules, phải kiểm tra cách `@ApplicationModuleTest` giải quyết module trên phiên bản đó và ghi phạm vi test mong đợi trong assertion/log.
+If a project customizes module detection or uses nested modules, verify how `@ApplicationModuleTest` resolves modules on that version and log the expected test scope.
 
-## 14. @ApplicationModuleTest và ba bootstrap mode
+## 14. @ApplicationModuleTest and the Three Bootstrap Modes
 
-Đặt package test đúng mới là một phần; **mode** xác định những module nào được nạp.
+Putting tests in the right package is only part of the picture; **`mode`** selects which modules load.
 
-| Mode | Phạm vi dự kiến | Khi nào phù hợp |
+| Mode | Expected Scope | When Suitable |
 |---|---|---|
-| `STANDALONE` (mặc định) | Module được kiểm thử | Logic, public API, published events của một module |
-| `DIRECT_DEPENDENCIES` | Module đó và dependency trực tiếp | Kiểm tra collaboration với bean thật của module liền kề |
-| `ALL_DEPENDENCIES` | Module đó và dependency bắc cầu | Kiểm tra đường đi nhiều tầng cần bean thật |
+| `STANDALONE` (default) | Module under test | Logic, public APIs, published events of one module |
+| `DIRECT_DEPENDENCIES` | Module and direct dependencies | Testing collaboration with real beans from adjacent modules |
+| `ALL_DEPENDENCIES` | Module and transitive dependencies | Testing multi-tier paths needing real beans |
 
-Ví dụ:
+Example:
 
 ```java
 package com.acme.shop.orders;
@@ -702,25 +702,25 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
     mode = BootstrapMode.DIRECT_DEPENDENCIES
 )
 class OrdersWithCatalogTests {
-    // Test cần implementation catalog thật và fixture/hạ tầng tương ứng.
+    // Test needs real catalog implementation and matching fixtures/infra.
 }
 ```
 
-Với ví dụ `orders → catalog`, `DIRECT_DEPENDENCIES` có thể nạp bean `SampleCatalogAdapter` của catalog. Nó phù hợp nếu mục tiêu test **wiring giữa hai module**, khác với test STANDALONE đang mock ProductLookup.
+In `orders → catalog`, `DIRECT_DEPENDENCIES` loads catalog's `SampleCatalogAdapter` bean. It fits when the test targets **wiring between the two modules**, unlike `STANDALONE` tests mocking `ProductLookup`.
 
-### 14.1. Chọn mode không thay cấu trúc production
+### 14.1. Choosing a Mode Does Not Change Production Structure
 
-Một class orders import `catalog.internal.SampleCatalogAdapter` là vi phạm module API dù test ở mode `ALL_DEPENDENCIES` và Spring khởi động đủ bean. **Phạm vi runtime test không cấp quyền dependency mới**.
+An orders class importing `catalog.internal.SampleCatalogAdapter` violates module API boundaries even if a test runs in `ALL_DEPENDENCIES` and Spring constructs every bean. **Runtime test scope grants no new dependency permissions.**
 
-Cần chạy `ApplicationModules.verify()` độc lập với mọi mode.
+Always run `ApplicationModules.verify()` independently of bootstrap modes.
 
-### 14.2. Consumer ở chiều ngược không tự được nạp
+### 14.2. Reverse-Direction Consumers Are Not Loaded Automatically
 
-`fulfillment` phụ thuộc `orders::events`; orders không phụ thuộc fulfillment. Vì vậy không nên giả định `ALL_DEPENDENCIES` của orders sẽ nạp tất cả consumer event. Muốn kiểm tra fulfillment listener, viết **module test của fulfillment** hoặc integration/system test cố ý nạp cả hai.
+`fulfillment` depends on `orders::events`; orders does not depend on fulfillment. Hence never expect orders's `ALL_DEPENDENCIES` to load every event consumer. To test fulfillment listeners, write a **fulfillment module test** or an integration/system test intentionally loading both.
 
-## 15. @TestConfiguration ở src/test thay vì tạo bean giả trong main
+## 15. @TestConfiguration in src/test Instead of Fake Beans in main
 
-Có khi Mockito mock không phù hợp, vì test muốn một fake nhỏ với behavior dễ hiểu. Dùng `@TestConfiguration` và `@Import` trong test source:
+Sometimes Mockito mocks feel awkward when a test wants a small fake with readable behavior. Use `@TestConfiguration` and `@Import` in test sources:
 
 ```java
 package com.acme.shop.orders;
@@ -769,41 +769,41 @@ class OrdersWithFakeCatalogTests {
 }
 ```
 
-Đặc điểm:
+Traits:
 
-- Fake chỉ nằm trong `src/test`; không phải production component.
-- `@Import` làm rõ test configuration nào được dùng.
-- Fake triển khai **public contract `ProductLookup`**, không import implementation catalog.
-- Trong context STANDALONE, cần bảo đảm không có bean `ProductLookup` khác gây ambiguity.
-- Không khai báo đồng thời `@MockitoBean ProductLookup` và một `@Bean ProductLookup` nếu không chủ đích override.
+- Fake lives strictly in `src/test`; not a production component.
+- `@Import` makes active test configuration explicit.
+- Fake implements **public contract `ProductLookup`**, importing no catalog implementation.
+- In a `STANDALONE` context, ensure no competing `ProductLookup` bean causes ambiguity.
+- Never declare `@MockitoBean ProductLookup` and a fake `@Bean ProductLookup` simultaneously unless intentionally overriding.
 
-### 15.1. Spring context cache và trạng thái test
+### 15.1. Spring Context Cache and Test State
 
-Bean được tạo từ `@TestConfiguration` có vòng đời Spring TestContext, không được mặc định tạo mới ở **mỗi test method**. Nếu fake giữ mutable state, các test trong cùng cached context có thể ảnh hưởng nhau.
+Beans created by `@TestConfiguration` follow Spring TestContext lifecycle rather than recreating per **test method**. If a fake holds mutable state, tests sharing a cached context can interfere with each other.
 
-Ưu tiên fake bất biến và data factory tạo ID riêng. Nếu cần mutable fake, có setup/reset/cleanup được kiểm chứng, không phụ thuộc thứ tự JUnit.
+Prefer immutable fakes and factories generating fresh IDs. When mutable fakes are unavoidable, verify explicit setup/reset/cleanup without relying on JUnit method ordering.
 
-### 15.2. Không dùng @SpringBootApplication riêng trong src/test để “quét tiện hơn”
+### 15.2. Never Add a Separate @SpringBootApplication in src/test for "Easier Scanning"
 
-Một boot configuration bổ sung không có chủ đích có thể:
+An unintentional extra boot configuration can:
 
-- Thay đổi component scan.
-- Nạp fake/mocks ngoài phạm vi.
-- Làm Spring Boot phát hiện sai configuration root.
-- Khiến test module mất ý nghĩa cô lập.
-- Che một dependency production bị thiếu.
+- Alter component scanning.
+- Pull out-of-scope fakes/mocks into tests.
+- Confuse Spring Boot's root configuration lookup.
+- Strip module tests of isolation.
+- Mask missing production dependencies.
 
-Test-specific configuration nên hẹp và được import tường minh, tránh biến `src/test` thành một application thay thế khó kiểm soát.
+Keep test-specific configurations narrow and explicitly imported, avoiding turning `src/test` into an uncontrolled shadow application.
 
-## 16. Test helper dùng cùng package: tốt trong phạm vi nào?
+## 16. Same-Package Test Helpers: Within What Scope Are They Good?
 
-Một helper dùng riêng cho orders tests có thể nằm trong:
+A helper dedicated to orders tests can reside in:
 
 ```text
 src/test/java/com/acme/shop/orders/OrderTestInputs.java
 ```
 
-và khai báo:
+and declare:
 
 ```java
 package com.acme.shop.orders;
@@ -824,24 +824,24 @@ final class OrderTestInputs {
 }
 ```
 
-Helper này:
+This helper:
 
-- Package-private, dễ đọc và có owner rõ.
-- Không phải Spring bean.
-- Không phụ thuộc catalog internal hoặc fulfillment internal.
-- Giúp các test dùng dữ liệu hợp lệ mà không cần xuất bản API chung.
+- Is package-private, readable, and clearly owned.
+- Is not a Spring bean.
+- Depends on neither catalog internal nor fulfillment internal.
+- Gives tests valid data without exposing a shared API.
 
-Một unit test tại `orders.internal` nếu muốn dùng helper package-private ở `orders` sẽ không thấy nó, vì **Java package khác nhau**. Có thể dùng input trực tiếp hoặc đặt helper riêng phù hợp; không nhất thiết sửa helper thành public chỉ để tái sử dụng ba dòng.
+A unit test in `orders.internal` trying to use a package-private helper in `orders` will not see it, because **their Java packages differ**. Inline simple inputs or keep a separate local helper rather than making a three-line helper `public` just for reuse.
 
-### 16.1. Fixture ở test root không phải public production API
+### 16.1. Fixtures in Test Root Are Not Public Production APIs
 
-`OrderTestInputs` ở `src/test/java/com.acme.shop.orders` không có mặt trong production artifact theo cấu hình build thông thường. Ngay cả khi fixture có modifier `public` vì chia sẻ cho một test artifact, nó **không vì thế trở thành API production** của orders.
+`OrderTestInputs` in `src/test/java/com.acme.shop.orders` is absent from production artifacts under normal build configurations. Even if a fixture becomes `public` to share across a test artifact, it **does not become orders's production API**.
 
-Tuy nhiên, nếu helper được chuyển sang `src/main` hoặc test classes bị đóng gói nhầm, ranh giới source set bị phá. Cần kiểm tra artifact/build để xác nhận.
+Still, if a helper is moved into `src/main` or test classes are packaged by mistake, source-set boundaries break. Inspect builds and artifacts to confirm.
 
-## 17. Unit test package main và package test: hai pattern quan trọng
+## 17. Unit Test Main and Test Packages: Two Key Patterns
 
-### 17.1. Pattern A — Tên package trùng nhau để kiểm tra internal
+### 17.1. Pattern A — Matching Package Names to Test Internals
 
 ```text
 MAIN:
@@ -853,9 +853,9 @@ TEST:
   package com.acme.shop.orders.internal;
 ```
 
-Dùng cho unit test thuật toán/constructor package-private thuộc module sở hữu.
+Used for owning-module unit tests exercising package-private algorithms and constructors.
 
-### 17.2. Pattern B — Test nằm tại public module API package
+### 17.2. Pattern B — Tests Placed in the Public Module API Package
 
 ```text
 MAIN:
@@ -870,9 +870,9 @@ TEST:
   package com.acme.shop.orders;
 ```
 
-Dùng cho module behavior test với Spring context, tập trung vào **hợp đồng công khai**, thay vì chi tiết implementation.
+Used for module behavioral tests with a Spring context, focused on **published contracts** rather than implementation details.
 
-### 17.3. Pattern C — Test consumer chỉ dùng named interface của producer
+### 17.3. Pattern C — Consumer Tests Using Only the Producer's Named Interface
 
 ```text
 MAIN:
@@ -884,17 +884,17 @@ TEST:
   package com.acme.shop.fulfillment;
 ```
 
-Consumer test import `orders.events.OrderAccepted` vì named interface đó được công bố. Không import `orders.internal.DefaultOrderPlacement` chỉ để kích hoạt consumer.
+Consumer tests import `orders.events.OrderAccepted` because that named interface is exposed. Never import `orders.internal.DefaultOrderPlacement` solely to trigger the consumer.
 
-## 18. Module architecture test nên nằm ở đâu?
+## 18. Where Should Module Architecture Tests Live?
 
-Đặt test dưới package gốc ứng dụng, ví dụ:
+Place tests in the application's root package, e.g.:
 
 ```text
 src/test/java/com/acme/shop/ModuleArchitectureTests.java
 ```
 
-Mã:
+Code:
 
 ```java
 package com.acme.shop;
@@ -911,13 +911,13 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` tạo mô hình dựa trên ứng dụng. `verify()` kiểm tra những quy tắc Spring Modulith hỗ trợ, điển hình:
+`ApplicationModules.of(ShopApplication.class)` builds the model from the application. `verify()` checks Spring Modulith-supported rules, typically:
 
-- Không có vòng dependency giữa application modules.
-- Không dùng type nội bộ của module khác.
-- Tuân thủ `allowedDependencies`, bao gồm giới hạn named interface được khai báo.
+- No dependency cycles between application modules.
+- No usage of another module's internal types.
+- Adherence to `allowedDependencies`, including declared named interface constraints.
 
-### 18.1. Kiểm tra module discovery, đừng chỉ thấy verify() xanh
+### 18.1. Check Module Discovery, Not Just a Green verify()
 
 ```java
 package com.acme.shop;
@@ -941,77 +941,77 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Nếu dự án có tên module khác mặc định, sửa assertions cho đúng. **Verify PASS chỉ có ý nghĩa khi model đã bao phủ những module cần kiểm chứng.**
+If the project uses non-default module names, adjust assertions accordingly. **A green verify() only matters when the model covers the modules needing verification.**
 
-### 18.2. Đừng dùng @ApplicationModuleTest thay verify()
+### 18.2. Never Substitute @ApplicationModuleTest for verify()
 
-Một `@ApplicationModuleTest` với mock các collaborator có thể xanh dù một class production khác import `catalog.internal.JdbcProductAdapter`. Lý do: behavior test chỉ kích hoạt một luồng có phạm vi nhất định. **Architecture rules phải có bài kiểm chứng riêng**.
+An `@ApplicationModuleTest` mocking collaborators can pass while another production class imports `catalog.internal.JdbcProductAdapter`. Behavioral tests only exercise a scoped flow. **Architectural rules require dedicated verification.**
 
-## 19. Test package cùng tên không làm module dependency trở nên hợp lệ
+## 19. Same-Named Test Packages Never Legalize Production Module Dependencies
 
-Giả sử source production của `fulfillment` thêm:
+Suppose `fulfillment`'s production source adds:
 
 ```java
-// MÃ CỐ TÌNH SAI: fulfillment import implementation orders.
+// INTENTIONALLY WRONG: fulfillment imports orders's implementation.
 import com.acme.shop.orders.internal.OrderRepository;
 ```
 
-Nếu `OrderRepository` là Java `public` và có mặt trên compile classpath, import đó có thể biên dịch. Nhưng vì `fulfillment` chỉ được phép dùng `orders::events`, đây là **dependency trái policy** và có thể xâm phạm phần internal của orders.
+If `OrderRepository` is Java `public` and on the compile classpath, that import compiles. Yet because `fulfillment` may only use `orders::events`, it is an **out-of-policy dependency** violating orders's internals.
 
-Đặt test ở:
+Having tests in:
 
 ```text
 src/test/java/com/acme/shop/orders/internal/...
 ```
 
-không làm `fulfillment` được quyền dùng implementation đó. **Quyền của test module owner và quyền production dependency xuyên module là những chuyện khác nhau.**
+does not authorize `fulfillment` to use that implementation. **Owning-module test rights and cross-module production dependency permissions are separate matters.**
 
-### 19.1. Thử âm tính để bảo đảm verify có hiệu lực
+### 19.1. Negative Test Ensuring verify() Works
 
-Trên nhánh thực hành:
+On a practice branch:
 
-1. Tạo một Java type `public` bên trong `catalog.internal`.
-2. Cho **production class** của orders dùng type đó trong field, constructor parameter hoặc method signature.
-3. Chạy `ModuleArchitectureTests` và mong đợi vi phạm internal API.
-4. Xóa tham chiếu nội bộ; thay bằng `catalog.ProductLookup`.
-5. Chạy lại architecture test.
+1. Create a `public` Java type inside `catalog.internal`.
+2. Make an orders **production class** use that type in a field, constructor parameter, or method signature.
+3. Run `ModuleArchitectureTests` and expect an internal API violation.
+4. Remove the internal reference; replace with `catalog.ProductLookup`.
+5. Re-run the architecture test.
 
-Chỉ thêm import không sử dụng có thể không tạo dependency trong bytecode đủ cho bộ phân tích. Giữ thử nghiệm âm tính **ngoài main branch**, không commit vi phạm có chủ đích.
+Adding only an unused import may not produce a bytecode dependency visible to the analyzer. Keep negative tests **off the main branch**, and never commit intentional violations.
 
-## 20. Test-source dependency cũng có thể vượt boundary
+## 20. Test-Source Dependencies Can Also Cross Boundaries
 
-Ví dụ production hợp lệ:
+Valid production example:
 
 ```text
 fulfillment -> orders::events
 ```
 
-Nhưng một test fulfillment lại làm:
+Yet a fulfillment test does:
 
 ```java
-// Test package fulfillment, nhưng import internal production type của orders.
+// Fulfillment test package, importing orders's internal production type.
 import com.acme.shop.orders.internal.OrderRepository;
 ```
 
-Một Java `public` repository có thể được import trong test theo classpath, dù về mặt thiết kế nó là internal của module orders.
+A Java `public` repository can be imported in tests on the classpath even though architecturally it belongs to orders's internals.
 
-### 20.1. verify() có bắt mọi import trong src/test không?
+### 20.1. Does verify() Catch Every Import in src/test?
 
-**Không nên mặc định.** `ApplicationModules.verify()` làm việc trên mô hình application modules được dựng theo cấu hình/class importer thực tế. Nếu muốn áp rule lên **toàn bộ test source**, phải kiểm tra scope mà công cụ đang phân tích và bổ sung rule riêng khi cần.
+**Do not assume so.** `ApplicationModules.verify()` operates on the application module model built by the active configuration and class importer. To enforce rules on **all test sources**, inspect the tool's actual analysis scope and add dedicated rules when needed.
 
-Một architecture test xanh dành cho production graph **không tự chứng minh** test của fulfillment không biết implementation orders.
+A green architecture test for the production graph **does not prove** fulfillment tests are decoupled from orders implementations.
 
-### 20.2. Chủ trương kiểm soát test source hợp lý
+### 20.2. Sensible Governance for Test Sources
 
-- **Cho phép** unit tests của `orders` kiểm tra `orders.internal` của chính owner.
-- **Hạn chế** tests của `fulfillment` import `orders.internal`.
-- **Cho phép** tests fulfillment import `orders.events.OrderAccepted` nếu đó là public named interface.
-- Nếu cần setup dữ liệu xuyên module, ưu tiên public use case hoặc integration fixture có ownership và cleanup rõ.
-- Kiểm tra package và classpath thực tế, không chỉ tên file.
+- **Allow** `orders` unit tests to inspect `orders`'s own `orders.internal`.
+- **Restrict** `fulfillment` tests from importing `orders.internal`.
+- **Allow** fulfillment tests to import `orders.events.OrderAccepted` when it is a published named interface.
+- For cross-module data setup, prefer public use cases or integration fixtures with clear ownership and cleanup.
+- Inspect real packages and classpaths, not just file names.
 
-### 20.3. Một ArchUnit rule bổ sung
+### 20.3. An Additional ArchUnit Rule
 
-Ví dụ test-only architecture rule:
+Example test-only architecture rule:
 
 ```java
 package com.acme.shop.testing;
@@ -1038,21 +1038,21 @@ class TestSourceBoundaryRules {
 }
 ```
 
-Đây là **cách tiếp cận cần xác minh với version/layout thực**: `OnlyIncludeTests` nhận diện đường dẫn test theo cách ArchUnit nhập classes; trong build tùy biến, cần xác nhận rule thật sự quét đúng test classes và helper cần bảo vệ. Rule nên **chặn cross-module internal access**, không chặn unit tests của owner kiểm tra implementation của mình.
+This is an **approach that must be verified against your actual version/layout**: `OnlyIncludeTests` identifies test paths according to ArchUnit's class importer; in custom builds, confirm the rule scans the intended test classes and helpers. Rules should **block cross-module internal access**, not block owners from unit-testing their own implementations.
 
-Nếu không dùng ArchUnit JUnit runner, có thể import test classes và chạy rule bằng JUnit thích hợp. Quan trọng là **scope và điều kiện được chứng minh bằng thử âm tính**.
+If not using the ArchUnit JUnit runner, import test classes and evaluate rules with an appropriate JUnit test. What matters is **proving scope and behavior with a negative test**.
 
-## 21. Đặt test factory ở đâu để không làm mờ ranh giới?
+## 21. Where Should Test Factories Live Without Blurring Boundaries?
 
-Giả sử cả orders và fulfillment cần tạo `OrderAccepted` test data.
+Suppose both orders and fulfillment need to construct `OrderAccepted` test data.
 
-Có thể:
+You can:
 
-- Đặt `OrdersEventSamples` ở `orders` test source khi chỉ orders dùng.
-- Đặt `AcceptedOrderSamples` ở `fulfillment` test source khi chỉ fulfillment cần event đầu vào.
-- Khi nhiều consumer cần shared contract fixture thực sự, dùng **test-only artifact/source set** có owner, chỉ trả public event record.
+- Put `OrdersEventSamples` in `orders` test sources when only orders uses it.
+- Put `AcceptedOrderSamples` in `fulfillment` test sources when only fulfillment needs input events.
+- When multiple consumers genuinely need a shared contract fixture, use an owned **test-only artifact/source set** returning only public event records.
 
-### 21.1. Ví dụ fixture của consumer
+### 21.1. Consumer Fixture Example
 
 File `src/test/java/com/acme/shop/fulfillment/AcceptedOrderSamples.java`:
 
@@ -1076,11 +1076,11 @@ final class AcceptedOrderSamples {
 }
 ```
 
-Đây là test fixture nhỏ và có owner; nó không chạm `orders.internal` hoặc repository orders.
+This is a small, clearly owned test fixture touching neither `orders.internal` nor orders repositories.
 
-### 21.2. Khi nào cần testFixtures source set?
+### 21.2. When Is a testFixtures Source Set Needed?
 
-Trong các dự án chia thành nhiều **Gradle projects**, plugin `java-test-fixtures` cho phép chia sẻ fixture qua test-only variant:
+In projects split into multiple **Gradle projects**, the `java-test-fixtures` plugin shares fixtures via a test-only variant:
 
 ```groovy
 plugins {
@@ -1089,7 +1089,7 @@ plugins {
 }
 ```
 
-Consumer test project có thể khai báo:
+Consumer test projects can declare:
 
 ```groovy
 dependencies {
@@ -1097,13 +1097,13 @@ dependencies {
 }
 ```
 
-Đây là ví dụ **chỉ khi có Gradle project `:orders` thật**. Nhiều Spring Modulith application modules có thể cùng nằm trong **một build project**; không nên nhầm Spring application module với Gradle/Maven module.
+This example applies **only when an actual `:orders` Gradle project exists**. Many Spring Modulith application modules can coexist inside **one build project**; never confuse a Spring application module with a Gradle/Maven module.
 
-Ngay cả khi dùng test-fixtures artifact, chỉ chia sẻ contract data/utility cần thiết, không export repository/entity/internal implementation vô hạn định.
+Even with a test-fixtures artifact, share only necessary contract data/utilities rather than exporting repositories, entities, and internal implementations wholesale.
 
-## 22. Consumer fulfillment test tại package gốc module
+## 22. Consumer Fulfillment Test in the Module Root Package
 
-Để kiểm tra listener, tạo public query API cho kết quả demo:
+To test the listener, create a public query API for the demo outcome:
 
 ```java
 package com.acme.shop.fulfillment;
@@ -1115,7 +1115,7 @@ public interface ReceiptQuery {
 }
 ```
 
-Implementation in-memory, file `fulfillment/internal/ReceiptProjection.java`:
+In-memory implementation, file `fulfillment/internal/ReceiptProjection.java`:
 
 ```java
 package com.acme.shop.fulfillment.internal;
@@ -1200,53 +1200,53 @@ class FulfillmentModuleTests {
 }
 ```
 
-### 22.1. Vì sao test này không gọi orders implementation?
+### 22.1. Why Doesn't This Test Call Orders's Implementation?
 
-Fulfillment có contract đầu vào `OrderAccepted` do `orders::events` công bố. Để chứng minh **consumer behavior**, test chỉ cần publish event type hợp lệ và kiểm tra outcome của fulfillment. Nó không cần inject `DefaultOrderPlacement` hoặc tạo entity orders.
+Fulfillment's input contract is `OrderAccepted` exposed by `orders::events`. To prove **consumer behavior**, the test simply publishes a valid event type and checks fulfillment's outcome. It never needs to inject `DefaultOrderPlacement` or build orders entities.
 
-### 22.2. Bằng chứng và giới hạn
+### 22.2. Evidence and Limits
 
-Trong ví dụ, `@EventListener` dùng dispatch đồng bộ mặc định và `ReceiptProjection` lưu ID trong JVM. Test chứng minh listener phản ứng với event type phù hợp và cập nhật projection.
+In the example, `@EventListener` uses default synchronous dispatch and `ReceiptProjection` stores IDs in JVM memory. The test proves the listener reacts to matching event types and updates the projection.
 
-Nó **không** chứng minh một shipment đã được lưu database, consumer chạy after-commit hay producer orders đã publish đúng trong production. Những điều đó phải được kiểm thử bằng các lớp riêng.
+It does **not** prove a shipment persisted to a database, that the consumer runs after commit, or that the orders producer publishes accurately in production. Those require separate verification layers.
 
-## 23. Published, handled và committed không phải một
+## 23. Published, Handled, and Committed Are Not the Same
 
 ```mermaid
 flowchart LR
-    P["Published: orders phát"] --> H["Handled: fulfillment xử lý"]
-    H --> C["Committed: dữ liệu bền vững"]
+    P["Published: orders emits"] --> H["Handled: fulfillment processes"]
+    H --> C["Committed: durable data saved"]
 ```
 
-| Cấp bằng chứng | Test điển hình | Có thể kết luận | Không tự kết luận |
+| Evidence Level | Typical Test | Can Conclude | Cannot Conclude Alone |
 |---|---|---|---|
-| **Published** | `OrdersModuleTests` + `PublishedEvents` | Producer publish đúng type/payload theo assertion | Consumer đã chạy |
-| **Handled** | `FulfillmentModuleTests` | Listener xử lý event đầu vào và thay trạng thái observable | DB đã commit |
-| **Committed** | DB/transaction integration | Dữ liệu sau commit đúng | Mọi retry/concurrency đều đúng nếu chưa test |
+| **Published** | `OrdersModuleTests` + `PublishedEvents` | Producer emitted right type/payload per assertions | Consumer ran |
+| **Handled** | `FulfillmentModuleTests` | Listener handled input event and updated observable state | DB committed |
+| **Committed** | DB/transaction integration | Post-commit data is accurate | Retries/concurrency work unless explicitly tested |
 
-### 23.1. Package test giúp định danh trách nhiệm
+### 23.1. Test Packages Help Assign Responsibility
 
-- `orders.OrdersModuleTests` bảo vệ producer.
-- `fulfillment.FulfillmentModuleTests` bảo vệ consumer.
-- Một integration test có tên và phạm vi riêng bảo vệ **luồng xuyên module**.
-- `com.acme.shop.ModuleArchitectureTests` bảo vệ dependency graph.
+- `orders.OrdersModuleTests` guards the producer.
+- `fulfillment.FulfillmentModuleTests` guards the consumer.
+- An explicitly named and scoped integration test guards **cross-module flows**.
+- `com.acme.shop.ModuleArchitectureTests` guards the dependency graph.
 
-Đặt test đúng owner module làm **dễ phát hiện lỗ hổng bằng chứng** hơn so với một `AllApplicationTests` chứa hàng trăm helper không rõ phạm vi.
+Placing tests in the owning module makes **gaps in evidence easier to spot** than a giant `AllApplicationTests` packed with unscoped helpers.
 
-## 24. @EventListener, @TransactionalEventListener và @ApplicationModuleListener
+## 24. @EventListener, @TransactionalEventListener, and @ApplicationModuleListener
 
-Sự khác nhau không nằm ở package test, mà ở **ngữ nghĩa dispatch và transaction**.
+The difference lies not in test packages, but in **dispatch and transaction semantics**.
 
-| Cơ chế | Đặc điểm thường gặp | Test cần chú ý |
+| Mechanism | Typical Characteristics | Testing Focus |
 |---|---|---|
-| `@EventListener` với multicaster đồng bộ mặc định | Được gọi khi publish trong call chain | Có thể assert ngay sau publish trong demo |
-| `@EventListener` với cấu hình async | Có thể xử lý trên thread khác | Chờ kết quả quan sát được |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Chỉ chạy sau commit của transaction liên quan theo cấu hình | Test phải đi qua commit thích hợp |
-| `@ApplicationModuleListener` | Spring Modulith listener hướng tới xử lý after-commit/async, transaction riêng tùy cơ chế hỗ trợ | Setup transaction, recovery, idempotency và chờ async |
+| `@EventListener` with default synchronous multicaster | Invoked during publish in call chain | Can assert right after publish in demo |
+| `@EventListener` with async config | May run on another thread | Wait on observable outcome |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Runs only after associated transaction commits per config | Test must cross an actual commit |
+| `@ApplicationModuleListener` | Spring Modulith listener geared toward after-commit/async handling & separate transaction per support | Transaction setup, recovery, idempotency, and async waiting |
 
-Không xem mọi annotation event là tương đương. Nếu chuyển listener demo sang `@ApplicationModuleListener` nhưng producer không có transaction, test có thể không chạy như kỳ vọng; khi đó phải điều chỉnh use case và test setup theo ngữ nghĩa after-commit.
+Never treat every event annotation as interchangeable. If you switch the demo listener to `@ApplicationModuleListener` while the producer lacks a transaction, tests may not run as expected; align the use case and test setup with after-commit semantics.
 
-### 24.1. Fragment minh họa producer có transaction
+### 24.1. Fragment Illustrating a Transactional Producer
 
 ```java
 @Service
@@ -1276,51 +1276,51 @@ class TransactionalOrderPlacement {
 }
 ```
 
-**Đây là fragment định hướng, không phải class tự chạy:** cần tạo `Order`, `OrderRepository`, imports, schema/adapter và định nghĩa chính xác `OrderAccepted` trong domain thật. Nếu “accepted” chỉ có nghĩa sau commit, event contract và thời điểm phản ứng phải được thiết kế tương ứng.
+**This is a directional fragment, not a runnable class:** you must create `Order`, `OrderRepository`, imports, schema/adapters, and exact domain definitions for `OrderAccepted`. If "accepted" only holds after commit, design the event contract and reaction timing to match.
 
-### 24.2. Test transaction có thể làm sai kỳ vọng after-commit
+### 24.2. Test Transactions Can Skew After-Commit Expectations
 
-Một test `@Transactional` trong Spring Test thường được rollback sau method. Listener `AFTER_COMMIT` có thể không được kích hoạt như luồng production commit.
+A `@Transactional` test in Spring Test normally rolls back after the test method. An `AFTER_COMMIT` listener may not trigger as in a live production commit.
 
-Khi kiểm thử:
+When testing:
 
-1. Xác định transaction của use case và transaction test.
-2. Tạo commit thật nếu hợp đồng yêu cầu.
-3. Chờ listener theo trạng thái/event kết quả nếu async.
-4. Đọc lại dữ liệu trong context/transaction thích hợp.
-5. Test rollback không gây side effect sai.
-6. Kiểm tra idempotency khi event được replay hoặc retry.
+1. Identify use-case transactions and test transactions.
+2. Ensure real commits occur when the contract requires it.
+3. Wait for listeners on resulting state/events if asynchronous.
+4. Re-read data in an appropriate context/transaction.
+5. Test that rollbacks create no invalid side effects.
+6. Test idempotency when events replay or retry.
 
-**Không** kết luận dữ liệu đã commit chỉ vì entity hiện diện trong persistence context chưa commit.
+**Never** conclude data committed just because an entity sits in an uncommitted persistence context.
 
-## 25. Database integration test và fixture package
+## 25. Database Integration Tests and Fixture Packages
 
-Khi các module có repository riêng, fixture database cũng cần ownership:
+When modules own repositories, database fixtures need ownership too:
 
-- Data factory kiểm tra catalog repository → test của `catalog`.
-- SQL/data setup của orders entity → test của `orders`.
-- Fulfillment receipt persistence → test của `fulfillment`.
-- Luồng xuyên hai module → integration fixture có mục tiêu rõ, không chuyển thành public production API.
+- Data factories testing catalog repositories → `catalog` tests.
+- SQL/data setup for orders entities → `orders` tests.
+- Fulfillment receipt persistence → `fulfillment` tests.
+- Cross-module flows → clearly scoped integration fixtures, never turned into public production APIs.
 
-### 25.1. Không ghi thẳng bảng module khác chỉ để tạo input đơn giản
+### 25.1. Do Not Write Directly to Another Module's Tables Just for Simple Inputs
 
-Nếu chỉ kiểm tra listener fulfillment, dùng `OrderAccepted` contract như mục 22. Không cần insert trực tiếp vào bảng orders để tạo một event đầu vào.
+If testing only fulfillment's listener, use the `OrderAccepted` contract as in Section 22. There is no need to insert directly into orders tables just to produce an input event.
 
-Nếu integration test yêu cầu order đã commit, có thể gọi **public use case** của orders rồi quan sát kết quả downstream, hoặc dùng setup DB được kiểm soát và giải thích lý do. Tránh để fulfillment tests phụ thuộc schema nội bộ orders một cách vô thức.
+If an integration test requires a committed order, call orders's **public use case** and observe downstream effects, or use controlled DB setup with explicit rationale. Avoid letting fulfillment tests silently couple to orders's internal schema.
 
-### 25.2. Testcontainers giải quyết hạ tầng, không giải quyết boundary
+### 25.2. Testcontainers Solves Infrastructure, Not Boundaries
 
-Testcontainers có thể cung cấp PostgreSQL/MySQL hoặc dịch vụ phụ thuộc. Nhưng:
+Testcontainers can provide PostgreSQL/MySQL or dependent services. Yet:
 
-- Container start thành công không chứng minh schema đúng.
-- Fixture SQL insert thành công không chứng minh nghiệp vụ đúng.
-- In-memory H2 không tự đại diện cho PostgreSQL constraints/locking.
-- Test rollback mặc định không chứng minh after-commit listener đã chạy.
-- Dữ liệu dùng chung có thể gây flaky test.
+- A clean container start does not prove schemas are right.
+- Successful SQL fixture inserts do not prove business logic works.
+- In-memory H2 does not automatically replicate PostgreSQL constraints/locking.
+- Default test rollback does not prove after-commit listeners executed.
+- Shared data can create flaky tests.
 
-Chỉ dùng kết quả container như **một phần** của bằng chứng. Phải assert trạng thái và transaction thực sự.
+Treat container execution as only **part** of the evidence. Assert real state and transactions.
 
-### 25.3. Một bảng idempotency minh họa
+### 25.3. Illustrative Idempotency Table
 
 ```sql
 CREATE TABLE fulfillment_receipt (
@@ -1331,15 +1331,15 @@ CREATE TABLE fulfillment_receipt (
 );
 ```
 
-Schema demo giả định **một receipt trên mỗi order**. Nếu nghiệp vụ nhiều dòng hàng hoặc nhiều fulfillment operations, cần key khác. Integration test nên thử **cùng event nhiều lần** và assert chỉ một tác dụng bền vững theo khóa nghiệp vụ, bao gồm concurrency nếu quan trọng.
+The demo schema assumes **one receipt per order**. If orders support multiple line items or multiple fulfillment operations, use a different key. Integration tests should send **the same event multiple times** and assert a single durable side effect per business key, including concurrency where critical.
 
-Một `ReceiptQuery.received(orderId) == true` sau hai lần publish **không đủ** chứng minh idempotency, vì hệ thống có thể đã thực hiện hai side effect nhưng boolean vẫn true.
+A single `ReceiptQuery.received(orderId) == true` after two publishes is **insufficient** to prove idempotency, as the system could have performed two side effects while the boolean still reads true.
 
-## 26. Package main/test khi tách thành nhiều build modules
+## 26. Main/Test Packages When Split into Multiple Build Modules
 
-Trong một modular monolith **một Gradle/Maven project**, `src/main` và `src/test` dùng chung module source set theo quy ước đã mô tả.
+In a **single-project** Gradle/Maven modular monolith, `src/main` and `src/test` share module source sets per the conventions described above.
 
-Trong dự án chia thành nhiều build projects, chẳng hạn:
+In a project split into multiple build projects, such as:
 
 ```text
 shop-root
@@ -1354,24 +1354,24 @@ shop-root
     └── src/test/java/...
 ```
 
-mỗi project còn có **compile/test classpath riêng**. Một class test có cùng Java `package` với class ở project khác **không tự động nhìn thấy class ấy** nếu không có dependency cần thiết. Với JPMS, named modules còn có quy tắc truy cập khác.
+each project also has **its own compile/test classpath**. A test class sharing a Java `package` with a class in another project **does not automatically see that class** without a declared dependency. With JPMS, named modules introduce additional access rules.
 
-### 26.1. Phân biệt ba chữ “module”
+### 26.1. Distinguishing Three Meanings of "Module"
 
-| Thuật ngữ | Ý nghĩa | Công cụ |
+| Term | Meaning | Tooling |
 |---|---|---|
-| **Spring Modulith application module** | Ranh giới nghiệp vụ được nhận diện từ package/metadata | `ApplicationModules`, `@ApplicationModuleTest` |
-| **Gradle/Maven module/project** | Đơn vị build, dependency classpath và artifact | `build.gradle`, `pom.xml` |
-| **Java module (JPMS)** | `module-info.java` với `requires/exports` | Java compiler/module path |
+| **Spring Modulith application module** | Business boundary detected from packages/metadata | `ApplicationModules`, `@ApplicationModuleTest` |
+| **Gradle/Maven module/project** | Build, dependency classpath, and artifact unit | `build.gradle`, `pom.xml` |
+| **Java module (JPMS)** | `module-info.java` with `requires/exports` | Java compiler/module path |
 
-Ba cấp có thể thẳng hàng nhưng không mặc nhiên trùng nhau.
+These three levels can align yet do not automatically match.
 
-### 26.2. Test-fixtures source set dùng để làm gì?
+### 26.2. What Is the testFixtures Source Set For?
 
-Gradle plugin `java-test-fixtures` có thể xuất bản test utility trong **test-only variant** cho project khác sử dụng. Ví dụ:
+Gradle's `java-test-fixtures` plugin can publish test utilities in a **test-only variant** for other projects. Example:
 
 ```groovy
-// Project cung cấp fixtures.
+// Project providing fixtures.
 plugins {
     id 'java-library'
     id 'java-test-fixtures'
@@ -1379,300 +1379,300 @@ plugins {
 ```
 
 ```groovy
-// Project dùng fixture đã được export cho test.
+// Project consuming fixtures exported for tests.
 dependencies {
     testImplementation(testFixtures(project(':orders')))
 }
 ```
 
-Đây là cơ chế **build-level sharing** và chỉ hợp lệ nếu có project `:orders` tương ứng. Nó không cấp quyền cho production fulfillment import `orders.internal` theo chính sách Spring Modulith.
+This is a **build-level sharing** mechanism valid only when a matching `:orders` project exists. It does not authorize production fulfillment to import `orders.internal` under Spring Modulith policies.
 
-Nếu dùng Maven test JAR hoặc artifact riêng, cần xác định đúng dependency scope và nội dung được xuất bản. Không coi việc class nằm trong “test JAR” là đủ để nó không làm lộ implementation.
+When using a Maven test JAR or separate artifact, declare dependency scopes and published contents carefully. Never assume being inside a "test JAR" stops a class from leaking implementations.
 
-## 27. Những lỗi thường gặp khi bố trí package test
+## 27. Common Mistakes in Test Package Layout
 
-### 27.1. Đặt mọi test ở package com.acme.shop.test
+### 27.1. Putting All Tests in com.acme.shop.test
 
-Một số pure JUnit tests vẫn chạy, nhưng module scope khó xác định hơn. Với `@ApplicationModuleTest`, nên đặt test trong package module phù hợp thay vì suy ra từ tên class.
+Plain JUnit tests still run, yet module scope becomes harder to determine. For `@ApplicationModuleTest`, place tests in the matching module package instead of relying on class-name inference.
 
-### 27.2. Đặt module test ở package internal rồi inject class concrete
+### 27.2. Putting Module Tests in internal and Injecting Concrete Classes
 
-Test có thể chạy nhưng ràng buộc vào implementation. Dùng package gốc module và public interface khi mục tiêu là kiểm tra hợp đồng; giữ internal unit tests riêng.
+Tests may run while coupling directly to implementations. Use the module root package and public interfaces when testing contracts; keep internal unit tests separate.
 
-### 27.3. Đổi implementation thành public để test dễ gọi
+### 27.3. Making Implementations public Just for Easy Testing
 
-Không cần nếu unit test đặt cùng package internal hoặc module test inject public API. Việc đổi visibility có thể mở cơ hội cross-module coupling.
+Unnecessary when unit tests share the internal package or module tests inject public APIs. Widening visibility invites cross-module coupling.
 
-### 27.4. Sao chép package-info.java vào src/test
+### 27.4. Copying package-info.java into src/test
 
-Có thể gây metadata mâu thuẫn hoặc test model khác với production. Metadata mô tả ranh giới ứng dụng nên đặt ở production package; test kiểm tra nó.
+Can create conflicting metadata or cause the test model to diverge from production. Metadata defining application boundaries belongs in production packages; tests verify it.
 
-### 27.5. Dùng cùng FQCN ở test và main
+### 27.5. Using the Same FQCN in test and main
 
-Có thể gây shadowing/classpath bất ngờ. Dùng fake/mock bean khác class, cùng public interface, không nhân đôi tên type.
+Risks unpredictable shadowing and classpath conflicts. Use distinct mock/fake classes implementing the public interface rather than duplicating type names.
 
-### 27.6. @Mock không được Spring inject
+### 27.6. @Mock Is Not Injected by Spring
 
-`@Mock` thuần Mockito không thay Spring bean. Dùng `@MockitoBean` hoặc fake `@TestConfiguration` khi test cần Spring context.
+Plain Mockito `@Mock` does not supply Spring beans. Use `@MockitoBean` or a `@TestConfiguration` fake when tests need a Spring context.
 
-### 27.7. @SpringBootTest trên mọi bài test
+### 27.7. @SpringBootTest on Every Test
 
-Nạp toàn ứng dụng làm mờ module scope, có thể che thiếu bean/dependency và tăng thời gian. Dùng `@ApplicationModuleTest` cho test theo module, `@SpringBootTest` cho những integration/system test thực sự cần toàn context.
+Loading the whole application blurs module scope, masks missing beans/dependencies, and slows execution. Use `@ApplicationModuleTest` for module tests, and `@SpringBootTest` for integration/system tests genuinely needing the full context.
 
-### 27.8. Test của fulfillment import orders.internal
+### 27.8. Fulfillment Tests Importing orders.internal
 
-Test có thể compile nếu type public và có classpath, nhưng làm test coupling vào implementation. Dùng public event contract và bổ sung test-source rule nếu muốn enforce.
+Tests may compile if types are public on the classpath, yet couple tests to implementations. Use public event contracts and add test-source rules if enforcement is desired.
 
-### 27.9. Tin verify() kiểm mọi source set
+### 27.9. Assuming verify() Checks Every Source Set
 
-`verify()` không được mặc định xem là rule áp dụng lên tất cả test helper. Kiểm tra scope thực tế của importer hoặc bổ sung ArchUnit/test-source rule.
+Never assume `verify()` automatically governs all test helpers. Check the importer's actual scope or add ArchUnit/test-source rules.
 
-### 27.10. Trộn fixture Spring với production scanning
+### 27.10. Mixing Spring Fixtures into Production Scanning
 
-Fake `@Component` dưới `src/main` có thể xuất hiện production. Đặt `@TestConfiguration` trong test source và import có chủ đích.
+Fake `@Component` classes under `src/main` can leak into production. Keep `@TestConfiguration` in test sources and import it intentionally.
 
-### 27.11. Dùng state static chung giữa các test
+### 27.11. Sharing Static Mutable State Across Tests
 
-Gây phụ thuộc thứ tự và flaky tests, đặc biệt khi song song hoặc dùng shared DB. Dùng ID mới, fake state reset và cleanup.
+Causes order dependence and flakiness, especially in parallel runs or shared DBs. Use fresh IDs, fake state resets, and cleanup.
 
-### 27.12. Producer test đòi consumer đã commit
+### 27.12. Producer Tests Claiming Consumers Committed
 
-`PublishedEvents` chỉ chứng minh event được publish. Consumer và database integration tests cần xử lý các mức bằng chứng khác.
+`PublishedEvents` proves only that events published. Consumer handling and database commits require separate evidence layers.
 
-## 28. CI quality gate: kiểm tra source set, module và runtime
+## 28. CI Quality Gate: Checking Source Sets, Modules, and Runtime
 
-Một bộ gate tốt bảo vệ ba khía cạnh:
+A strong gate suite protects three dimensions:
 
 1. **Production architecture:** module discovery, `ApplicationModules.verify()`.
-2. **Test/build hygiene:** test-source dependency, fixture leak vào artifact, test configuration nằm đúng source set.
+2. **Test/build hygiene:** test-source dependencies, fixture leaks into artifacts, test configs in proper source sets.
 3. **Behavior/integration:** `@ApplicationModuleTest`, producer–consumer tests, database/transaction/system tests.
 
 ```mermaid
 flowchart TD
-    PR["PR / commit"] --> DISC["Module discovery và verify()"]
+    PR["PR / commit"] --> DISC["Module discovery and verify()"]
     PR --> TESTS["Test source package/dependency rules"]
     PR --> ART["Artifact/source-set inspection"]
     DISC --> BOUNDARY{"Boundary checks PASS?"}
     TESTS --> BOUNDARY
     ART --> BOUNDARY
-    BOUNDARY -->|Không| FIX["Chặn merge, sửa cấu trúc"]
-    BOUNDARY -->|Có| MOD["Module tests + PublishedEvents"]
+    BOUNDARY -->|No| FIX["Block merge, fix structure"]
+    BOUNDARY -->|Yes| MOD["Module tests + PublishedEvents"]
     MOD --> INTEG["Consumer, DB, transaction integration"]
-    INTEG --> GATE{"Required checks đều đạt?"}
-    GATE -->|Có| MERGE["Có thể review/merge"]
-    GATE -->|Không| FIX
+    INTEG --> GATE{"All required checks pass?"}
+    GATE -->|Yes| REVIEW["Eligible for review/merge"]
+    GATE -->|No| FIX
 ```
 
-Các job có thể chạy song song hoặc theo thứ tự fail-fast tùy nhu cầu. Điều quan trọng là **mọi required check đều đạt trên revision cần merge**, không dựa vào thứ tự chạy các JUnit methods.
+Jobs can run in parallel or fail-fast depending on needs. What matters is **every required check passes on the merge-candidate revision**, never relying on JUnit method execution order.
 
-### 28.1. Lệnh ví dụ với Maven
+### 28.1. Example Commands with Maven
 
 ```bash
-# Chỉ chạy architecture test nếu test plugin được cấu hình tương ứng.
+# Run only the architecture test if Surefire is configured accordingly.
 ./mvnw -Dtest=ModuleArchitectureTests test
 
-# Chạy đến lifecycle verify theo plugin/profile hiện tại.
+# Run through the verify lifecycle per active plugins/profiles.
 ./mvnw verify
 ```
 
-Nếu dự án tách integration tests qua Maven Failsafe hoặc profile, CI phải bảo đảm những bài test cần thiết **thực sự được chạy**.
+If a project splits integration tests via Maven Failsafe or profiles, CI must guarantee required tests **actually execute**.
 
-### 28.2. Lệnh ví dụ với Gradle
+### 28.2. Example Commands with Gradle
 
 ```bash
-# Chọn architecture test theo FQCN.
+# Select architecture test by FQCN.
 ./gradlew test --tests "com.acme.shop.ModuleArchitectureTests"
 
-# Test task theo cấu hình của dự án.
+# Configured test task for the project.
 ./gradlew test
 ```
 
-Nếu có task `integrationTest`, phải gọi thêm khi yêu cầu. Không coi `test` xanh mặc định là mọi integration tests xanh.
+If an `integrationTest` task exists, invoke it when required. Never assume a green `test` task means all integration tests passed.
 
-### 28.3. Kiểm tra artifact production
+### 28.3. Inspecting Production Artifacts
 
-Khi build đã tạo JAR/Boot JAR:
+Once the build produces a JAR/Boot JAR:
 
 ```bash
-# Thay đúng tên artifact của dự án trước khi dùng.
+# Substitute your project's actual artifact path before running.
 jar tf build/libs/shop.jar
 ```
 
-Dùng danh sách nội dung để kiểm tra:
+Use the listing to check:
 
-- `OrdersModuleTests.class` có lọt vào production artifact không?
-- `OrderTestInputs.class` hoặc `FakeCatalogConfig.class` có xuất hiện không?
-- `application-test.yml` và SQL test fixture có bị copy nhầm không?
-- Dependencies test-only có bị khai báo ở production runtime scope không?
-- Production bootstrap có scan những test-only bean không?
+- Did `OrdersModuleTests.class` sneak into the production artifact?
+- Did `OrderTestInputs.class` or `FakeCatalogConfig.class` appear?
+- Were `application-test.yml` and SQL test fixtures copied by mistake?
+- Were test-only dependencies declared in production runtime scope?
+- Does production bootstrap scan test-only beans?
 
-`ApplicationModules.verify()` không thay thế kiểm tra build artifact.
+`ApplicationModules.verify()` does not replace build artifact inspection.
 
-## 29. Ma trận bằng chứng theo package test/main
+## 29. Evidence Matrix by Test/Main Package
 
-| ID | Hợp đồng/rủi ro | Phép kiểm tra | Bằng chứng |
+| ID | Contract / Risk | Verification | Evidence |
 |---|---|---|---|
-| PKG-01 | Test cùng package internal truy cập package-private | Java/JUnit unit test | Không cần mở implementation |
-| PKG-02 | Public module test gọi `OrderPlacement` | `@ApplicationModuleTest` | Behavior qua hợp đồng |
-| PKG-03 | Test ở đúng module package | Test bootstrap + module discovery | Phạm vi đúng dự kiến |
-| SRC-01 | Main không phụ thuộc test helpers | Build/source-set inspection | Test-only code không vào main |
-| SRC-02 | Không có duplicate FQCN | Compile/classpath hygiene | Tránh shadowing |
-| ARCH-01 | Orders chỉ dùng public catalog API | `ApplicationModules.verify()` | Không truy cập catalog internal |
-| ARCH-02 | Fulfillment chỉ dùng `orders::events` | `verify()` + `allowedDependencies` | Consumer không phụ thuộc orders internal |
-| ARCH-03 | Graph không có module cycle | `verify()` | Không có vòng |
-| TEST-01 | Fulfillment test không import orders internal | Test-source ArchUnit rule | Không làm mờ boundary trong test |
-| EVT-01 | Producer publish đúng event | `PublishedEvents` | Đúng type, số lượng, payload |
-| EVT-02 | Consumer xử lý event | `FulfillmentModuleTests` | Receipt projection được cập nhật |
-| DB-01 | Consumer lưu đúng sau commit | DB/transaction integration | Trạng thái bền vững |
-| DB-02 | Event lặp không tạo tác dụng sai | Idempotency/concurrency test | Unique business effect |
-| CI-01 | Check bắt buộc chạy trên commit hiện tại | CI reports/branch protection | Không skip ngoài kế hoạch |
+| PKG-01 | Same-package internal test accesses package-private | Java/JUnit unit test | No need to open implementation |
+| PKG-02 | Public module test calls `OrderPlacement` | `@ApplicationModuleTest` | Behavior through contract |
+| PKG-03 | Tests reside in matching module packages | Test bootstrap + module discovery | Scope matches intent |
+| SRC-01 | Main does not depend on test helpers | Build/source-set inspection | Test-only code stays out of main |
+| SRC-02 | No duplicate FQCNs | Compile/classpath hygiene | Avoids shadowing |
+| ARCH-01 | Orders uses only catalog public APIs | `ApplicationModules.verify()` | No catalog internal access |
+| ARCH-02 | Fulfillment uses only `orders::events` | `verify()` + `allowedDependencies` | Consumer decoupled from orders internal |
+| ARCH-03 | Graph has no module cycles | `verify()` | Acyclic |
+| TEST-01 | Fulfillment tests import no orders internal | Test-source ArchUnit rule | Boundaries preserved in tests |
+| EVT-01 | Producer emits right event | `PublishedEvents` | Expected type, count, payload |
+| EVT-02 | Consumer processes event | `FulfillmentModuleTests` | Receipt projection updated |
+| DB-01 | Consumer saves accurately after commit | DB/transaction integration | Durable state |
+| DB-02 | Duplicate events cause no wrong effects | Idempotency/concurrency tests | Unique business effect |
+| CI-01 | Required checks run on active commit | CI reports/branch protection | No unplanned skips |
 
-Đây là **ma trận thiết kế bằng chứng**, không phải báo cáo rằng các test đã được thực thi trên repository. Khi áp dụng, điền tên test, commit, môi trường, số test chạy và kết quả thực.
+This is an **evidence-design matrix**, not a report that tests ran on a live repository. When applying it, fill in real test names, commit, environment, executed counts, and actual results.
 
-## 30. Bài tập thực hành: đặt lại package test cho đúng boundary
+## 30. Hands-On Exercise: Reorganizing Test Packages to Match Boundaries
 
-**Bối cảnh:** một dự án Spring Boot dùng Spring Modulith có `catalog`, `orders` và `fulfillment`. Nhóm đang đặt tất cả tests ở `com.acme.shop.test`, phải đổi `DefaultOrderPlacement` thành `public` để test constructor và đang dùng `@SpringBootTest` toàn ứng dụng cho mọi case.
+**Context:** a Spring Boot project using Spring Modulith has `catalog`, `orders`, and `fulfillment`. The team currently puts all tests in `com.acme.shop.test`, had to make `DefaultOrderPlacement` `public` to test its constructor, and uses full-app `@SpringBootTest` everywhere.
 
-### Vòng A — Khảo sát cấu trúc
+### Round A — Survey Current Structure
 
-1. Vẽ cấu trúc `src/main/java` và `src/test/java` hiện tại.
-2. Liệt kê **package declaration** của từng class, không chỉ thư mục chứa nó.
-3. Xác định các module ứng dụng từ `ShopApplication` và `ApplicationModules`.
-4. Phân loại tests: unit class, module behavior, architecture, consumer event, DB integration.
-5. Ghi lại test nào đang inject class internal và test nào có thể dùng public API.
+1. Map the current `src/main/java` and `src/test/java` layouts.
+2. List each class's **`package` declaration**, not just its folder path.
+3. Identify application modules from `ShopApplication` and `ApplicationModules`.
+4. Classify tests: class unit, module behavior, architecture, consumer event, DB integration.
+5. Note which tests inject internal classes and which can switch to public APIs.
 
-### Vòng B — Đặt đúng package
+### Round B — Place Packages Properly
 
-1. Chuyển unit test implementation vào `com.acme.shop.orders.internal`.
-2. Đặt module test `OrdersModuleTests` tại `com.acme.shop.orders`.
-3. Đặt consumer test `FulfillmentModuleTests` tại `com.acme.shop.fulfillment`.
-4. Đặt architecture test ở `com.acme.shop`.
-5. Giữ `DefaultOrderPlacement` package-private, không mở visibility chỉ vì test.
-6. Không tạo duplicate FQCN ở main và test.
+1. Move implementation unit tests into `com.acme.shop.orders.internal`.
+2. Place `OrdersModuleTests` in `com.acme.shop.orders`.
+3. Place `FulfillmentModuleTests` in `com.acme.shop.fulfillment`.
+4. Place architecture tests in `com.acme.shop`.
+5. Keep `DefaultOrderPlacement` package-private without widening visibility for tests.
+6. Ensure no duplicate FQCNs exist across main and test.
 
-### Vòng C — Thực hành Spring Modulith
+### Round C — Practice Spring Modulith
 
-1. Công bố `orders::events` qua `@NamedInterface("events")` trong `src/main`.
-2. Thiết lập `allowedDependencies = "catalog"` cho orders, `"orders::events"` cho fulfillment.
-3. Viết architecture test `ApplicationModules.of(ShopApplication.class).verify()`.
-4. Viết module discovery tests xác nhận ba module mong đợi được phát hiện.
-5. Dùng `@ApplicationModuleTest` STANDALONE và `@MockitoBean ProductLookup`.
-6. Assert `PublishedEvents` đúng `OrderAccepted` và không có event khi input sai.
+1. Expose `orders::events` via `@NamedInterface("events")` in `src/main`.
+2. Set `allowedDependencies = "catalog"` for orders, `"orders::events"` for fulfillment.
+3. Write the architecture test `ApplicationModules.of(ShopApplication.class).verify()`.
+4. Write module discovery tests confirming all three expected modules are detected.
+5. Use `STANDALONE` `@ApplicationModuleTest` and `@MockitoBean ProductLookup`.
+6. Assert `PublishedEvents` contains `OrderAccepted` and no event on invalid inputs.
 
-### Vòng D — Unit test và fake test configuration
+### Round D — Unit Tests and Fake Test Configurations
 
-1. Viết unit test tạo trực tiếp `DefaultOrderPlacement` tại package `orders.internal`.
-2. Dùng Mockito mock `ProductLookup` và `ApplicationEventPublisher` thuần Java.
-3. So sánh bằng chứng unit test với module test.
-4. Viết một `@TestConfiguration` nested trong class module test khác, dùng `@Import` để cấp fake `ProductLookup`.
-5. Không để fake vào `src/main` hoặc đăng ký cùng mock/fake trùng type trong một context.
+1. Write unit tests directly instantiating `DefaultOrderPlacement` in `orders.internal`.
+2. Use plain Java Mockito mocks for `ProductLookup` and `ApplicationEventPublisher`.
+3. Compare unit test evidence against module test evidence.
+4. Write a nested `@TestConfiguration` in another module test class using `@Import` for a fake `ProductLookup`.
+5. Keep fakes out of `src/main` and never register duplicate mock and fake beans for one type in the same context.
 
-### Vòng E — Consumer và database
+### Round E — Consumers and Databases
 
-1. Tạo `ReceiptQuery`, `ReceiptProjection` và listener trong fulfillment.
-2. Dùng `AcceptedOrderSamples` fixture trong `fulfillment` test để tạo event hợp lệ.
-3. Viết `FulfillmentModuleTests` quan sát kết quả in-memory.
-4. Nếu production dùng DB, bổ sung integration test cho schema, commit, rollback và idempotency.
-5. Khi listener sau commit/async, dùng điều kiện chờ và transaction setup đúng; không `Thread.sleep` cố định.
-6. Ghi rõ test nào chỉ chứng minh “published”, test nào “handled” và test nào “committed”.
+1. Build `ReceiptQuery`, `ReceiptProjection`, and the listener in fulfillment.
+2. Use `AcceptedOrderSamples` fixture inside `fulfillment` tests to build valid events.
+3. Write `FulfillmentModuleTests` observing in-memory results.
+4. If production uses a DB, add integration tests for schemas, commits, rollbacks, and idempotency.
+5. For after-commit/async listeners, use proper wait conditions and transaction setup; avoid fixed `Thread.sleep`.
+6. Document which tests prove "published," "handled," and "committed."
 
-### Vòng F — Gate kiểm tra package/main/test
+### Round F — Gates for Package/Main/Test Hygiene
 
-1. Thêm `verify()` và test discovery vào CI.
-2. Thêm test-source rule chặn fulfillment test import `orders.internal` nếu nhóm chọn chính sách này.
-3. Kiểm tra artifact production không chứa test classes, fake hoặc test resources.
-4. Cố ý tạo internal dependency trong production và xác nhận architecture gate đỏ.
-5. Cố ý thêm cross-module internal import trong test và xác nhận test-source rule đỏ.
-6. Cố ý làm sai event payload và xác nhận `PublishedEvents` test đỏ.
-7. Khôi phục các thay đổi, chạy toàn bộ required checks trên commit mới nhất.
-8. Lưu báo cáo về package placement, mode, bean thật/mock/fake, tests chạy/skipped và giới hạn chưa được kiểm chứng.
+1. Add `verify()` and test discovery to CI.
+2. Add a test-source rule forbidding fulfillment tests from importing `orders.internal` if your team adopts that policy.
+3. Verify production artifacts contain no test classes, fakes, or test resources.
+4. Intentionally add an internal dependency in production and confirm the architecture gate fails.
+5. Intentionally add a cross-module internal import in tests and confirm the test-source rule fails.
+6. Intentionally corrupt the event payload and confirm the `PublishedEvents` test fails.
+7. Revert changes and run all required checks on the latest commit.
+8. Record a report covering package placement, modes, real/mock/fake beans, executed/skipped tests, and unproven limits.
 
-**Tiêu chí đạt:** bạn giải thích được **vì sao** một test nằm ở package gốc hay package internal, giữ implementation không bị mở public vô cớ, bảo vệ production graph bằng `verify()`, dùng test-source rule khi cần và có bằng chứng hành vi/event/database phù hợp.
+**Completion criteria:** you can explain **why** a test belongs in a root or internal package, keep implementations from being opened publicly without cause, protect the production graph with `verify()`, apply test-source rules where needed, and gather matching behavioral/event/database evidence.
 
-## 31. Câu hỏi ôn tập
+## 31. Review Questions
 
-**1. `src/test/java` có phải là một Java package không?**
+**1. Is `src/test/java` a Java package?**
 
-Không. Nó là **source directory/source set**. Java package được xác định bởi khai báo `package ...;` trong file.
+No. It is a **source directory/source set**. Java packages are determined by `package ...;` declarations inside files.
 
-**2. Hai class ở src/main và src/test có thể cùng Java package không?**
+**2. Can classes in src/main and src/test share the same Java package?**
 
-Có, trong cấu hình classpath Java thông thường. Điều đó cho phép unit test cùng package truy cập package-private members khi classpath/module rules cho phép.
+Yes, under standard Java classpath setups. That lets same-package unit tests access package-private members when classpath/module rules allow.
 
-**3. `com.acme.shop.orders` có phải package cha với quyền truy cập package-private tới `com.acme.shop.orders.internal` không?**
+**3. Is `com.acme.shop.orders` a parent package with package-private access into `com.acme.shop.orders.internal`?**
 
-Không. Hai tên package khác nhau là hai Java packages khác nhau, không có đặc quyền cha–con.
+No. Different package names are distinct Java packages with no parent–child access privileges.
 
-**4. Vì sao nên đặt `@ApplicationModuleTest` của orders ở `com.acme.shop.orders`?**
+**4. Why put orders's `@ApplicationModuleTest` in `com.acme.shop.orders`?**
 
-Để thể hiện rõ application module đang test và giúp cơ chế xác định module theo package của Spring Modulith Test hoạt động đúng dự kiến.
+To clearly identify the tested module and let Spring Modulith Test's package-based module resolution work as intended.
 
-**5. Khi nào test nên nằm ở `orders.internal`?**
+**5. When should a test live in `orders.internal`?**
 
-Khi là unit test của **implementation do orders sở hữu**, cần kiểm tra class/constructor package-private trong đúng Java package.
+When it is a unit test for **an implementation owned by orders**, needing access to package-private classes/constructors in the same Java package.
 
-**6. Vì sao không đổi DefaultOrderPlacement thành public chỉ để test?**
+**6. Why not turn DefaultOrderPlacement public solely for tests?**
 
-Vì module test có thể inject `OrderPlacement` công khai; unit test nội bộ có thể ở cùng package. Việc mở implementation tăng coupling và không cần thiết.
+Because module tests can inject public `OrderPlacement` and internal unit tests can live in the same package. Opening implementations increases coupling unnecessarily.
 
-**7. Test cùng tên package ở project khác có tự nhìn thấy main class không?**
+**7. Does a same-named package test in another project automatically see main classes?**
 
-Không. Còn phụ thuộc build classpath/project dependency; nếu dùng JPMS, module accessibility có thêm quy tắc.
+No. Visibility still depends on build classpath/project dependencies; with JPMS, module accessibility adds further rules.
 
-**8. `@MockitoBean` có vai trò gì trong `@ApplicationModuleTest`?**
+**8. What role does `@MockitoBean` play in `@ApplicationModuleTest`?**
 
-Nó cung cấp/override mock **Spring bean** cho collaborator theo cơ chế Spring TestContext ở phiên bản hỗ trợ.
+It supplies or overrides a mock **Spring bean** for a collaborator through Spring TestContext on supported versions.
 
-**9. `@Mock` thuần Mockito có tự thay Spring bean không?**
+**9. Does plain Mockito `@Mock` automatically replace a Spring bean?**
 
-Không. Nó tạo Mockito object, không tự đăng ký trong TestContext.
+No. It creates a Mockito object without registering it in TestContext.
 
-**10. `package-info.java` chứa `@NamedInterface` nên đặt ở src/main hay src/test?**
+**10. Should `package-info.java` containing `@NamedInterface` live in src/main or src/test?**
 
-Thông thường đặt ở **production package** sở hữu contract, ví dụ `src/main/java/.../orders/events/package-info.java`.
+Normally in the **production package** owning the contract, such as `src/main/java/.../orders/events/package-info.java`.
 
-**11. Một consumer test có nên import `orders.internal.OrderRepository` chỉ vì type là public?**
+**11. Should a consumer test import `orders.internal.OrderRepository` merely because the type is public?**
 
-Không nên. Nó làm consumer test coupling vào implementation; ưu tiên public/named event contract hoặc integration fixture có ownership rõ.
+No. That couples consumer tests to implementations; prefer public/named event contracts or clearly owned integration fixtures.
 
-**12. `ApplicationModules.verify()` kiểm tra được điều gì?**
+**12. What does `ApplicationModules.verify()` check?**
 
-Các quy tắc kiến trúc Spring Modulith hỗ trợ trên module model, thường gồm dependency cycle, internal API access và `allowedDependencies`.
+Architectural rules supported by Spring Modulith on the module model, typically dependency cycles, internal API access, and `allowedDependencies`.
 
-**13. `verify()` xanh có tự chứng minh mọi test source imports hợp lệ không?**
+**13. Does a green `verify()` automatically prove all test-source imports are valid?**
 
-Không nên giả định. Cần xác định scope importer/rules và bổ sung test-source checks khi muốn enforce cross-module test boundaries.
+Do not assume so. Check importer/rule scope and add test-source checks when enforcing cross-module test boundaries.
 
-**14. `PublishedEvents` chứng minh consumer đã commit chưa?**
+**14. Does `PublishedEvents` prove the consumer committed?**
 
-Không. Nó chứng minh producer đã publish event được assert; consumer handling và data commit cần test riêng.
+No. It proves the producer emitted the asserted events; consumer handling and data commits need separate tests.
 
-**15. Khi nào dùng `DIRECT_DEPENDENCIES`?**
+**15. When should `DIRECT_DEPENDENCIES` be used?**
 
-Khi mục tiêu cần **bean thật của module phụ thuộc trực tiếp**; không chỉ vì muốn khắc phục thiếu bean trong một test logic.
+When the goal requires **real beans from direct dependency modules**, not merely to fix a missing bean in an isolated logic test.
 
-**16. Vì sao không tạo class cùng FQCN ở main và test để mock?**
+**16. Why avoid creating a class with the same FQCN in main and test to mock it?**
 
-Vì có thể gây duplicate/shadowing class khó dự đoán. Dùng mock/fake implementation theo interface và Spring test override phù hợp.
+Because it can cause unpredictable class duplication or shadowing. Use interface-based mocks/fakes and supported Spring test overrides.
 
-**17. Một `@TestConfiguration` trong src/test có chắc bean được tạo mới cho mỗi test method không?**
+**17. Is a `@TestConfiguration` in src/test guaranteed to create a fresh bean per test method?**
 
-Không. Bean sống theo lifecycle/caching của Spring TestContext; mutable fixture cần isolation/reset.
+No. Beans follow Spring TestContext lifecycle/caching; mutable fixtures need isolation or resets.
 
-**18. Testcontainers có thay được kiểm thử transaction không?**
+**18. Does Testcontainers replace transaction testing?**
 
-Không. Container tạo môi trường, còn test phải đi qua commit/rollback và assert trạng thái dữ liệu phù hợp.
+No. Containers supply the environment, while tests must still cross commit/rollback paths and assert data state.
 
-**19. Vì sao test producer và consumer nên nằm ở package hai module khác nhau?**
+**19. Why should producer and consumer tests live in two separate module packages?**
 
-Để rạch ròi ownership và bằng chứng: producer phát event, consumer xử lý input contract. Integration test bảo vệ luồng xuyên cả hai khi cần.
+To keep ownership and evidence clear: producer emits events, consumer processes the input contract. Integration tests guard the combined flow when needed.
 
-**20. CI cần bảo vệ những loại ranh giới nào?**
+**20. Which boundaries must CI protect?**
 
-Ít nhất production module graph, source set/artifact packaging, test-source cross-module dependency theo policy và behavior/integration correctness.
+At minimum: production module graph, source set/artifact packaging, cross-module test-source dependencies per policy, and behavioral/integration correctness.
 
-## Kết luận
+## Conclusion
 
-**Package test và package main có thể trùng tên Java package mà vẫn thuộc hai source set khác nhau.** Đây là một kỹ thuật hữu ích: unit test của module owner nằm cùng package với implementation package-private, trong khi module behavior test đặt ở package gốc để kiểm tra qua **public API** và `@ApplicationModuleTest`. Nhưng không vì thế mà test source biến thành production API, hay module khác được quyền phụ thuộc vào package `internal`.
+**Test packages and main packages can share Java package names while belonging to two different source sets.** This is a practical technique: owning-module unit tests sit in the same package as package-private implementations, while module behavioral tests sit in the root package to test via **public APIs** and `@ApplicationModuleTest`. Yet test sources never become production APIs, nor do other modules gain permission to depend on `internal` packages.
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, cần phối hợp **`ApplicationModules.verify()`** để bảo vệ production dependency graph, `@ApplicationModuleTest` và `PublishedEvents` cho hành vi/event producer, consumer tests cho phía nhận, database/transaction integration tests cho kết quả bền vững, cùng kiểm tra test-source dependencies và build artifact trong **CI quality gate**. Khi đặt đúng package, chọn đúng bootstrap scope và diễn giải đúng bằng chứng, mỗi bài test sẽ bảo vệ ranh giới module thay vì vô tình làm mờ nó.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, combine **`ApplicationModules.verify()`** to guard the production dependency graph, `@ApplicationModuleTest` and `PublishedEvents` for producer behavior/events, consumer tests for receivers, database/transaction integration tests for durable outcomes, plus test-source dependency and build artifact checks in a **CI quality gate**. With proper package placement, bootstrap scope, and evidence interpretation, every test reinforces module boundaries instead of inadvertently blurring them.

@@ -1,30 +1,30 @@
-# StepExecutionRequestHandler ở worker trong Spring Batch
+# StepExecutionRequestHandler on the Worker in Spring Batch
 
-## 1. Handler giải quyết vấn đề gì?
+## 1. What Problem Does the Handler Solve?
 
-Khi chạy batch trên một JVM, framework có thể gọi trực tiếp một `Step`. Nhưng nếu một bước cần chạy trên **worker service** độc lập, manager không thể đơn giản gọi một method Java trong tiến trình khác. Thay vào đó, manager gửi một **yêu cầu thực thi** qua message channel hoặc broker. Worker cần một thành phần hiểu yêu cầu, tìm đúng `StepExecution` đã được tạo và thực thi đúng `Step` tương ứng.
+When running batch jobs in a single JVM, the framework can call a `Step` directly. However, if a step needs to run on an independent **worker service**, the manager cannot simply invoke a Java method in another process. Instead, the manager sends an **execution request** over a message channel or broker. The worker needs a component that understands the request, finds the `StepExecution` already created, and executes the corresponding `Step`.
 
-`StepExecutionRequestHandler` là thành phần đó. Đây là message endpoint thuộc Spring Batch Integration, có method:
+`StepExecutionRequestHandler` is that component. It is a Spring Batch Integration message endpoint with the method:
 
 ~~~java
 StepExecution handle(StepExecutionRequest request);
 ~~~
 
-Đối tượng đầu vào `StepExecutionRequest` xác định bước cần chạy; đối tượng trả về là `StepExecution` thể hiện kết quả của lần chạy đó. Handler là cầu nối giữa **lớp nhắn tin** và **lifecycle Spring Batch**, không phải `JobLauncher`, `Partitioner` hay phần nghiệp vụ đọc/ghi dữ liệu.
+The input `StepExecutionRequest` identifies the step to run; the returned `StepExecution` represents the outcome of that run. The handler bridges the **messaging layer** and the **Spring Batch lifecycle**—it is not a `JobLauncher`, `Partitioner`, or the business logic for reading/writing data.
 
-Bài học thuộc chương **Remote Step** của module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu của module là mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán; vì vậy, ngoài API của handler, ta cần hiểu rõ thread safety, retry/restart, đo bottleneck và trách nhiệm của từng service trong môi trường thật.
+This lesson belongs to the **Remote Step** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The goal of the module is to scale Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed patterns; therefore, beyond the handler API, we need to understand thread safety, retry/restart, bottleneck measurement, and each service's responsibilities in real environments.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `StepExecutionRequestHandler` ở worker và sự khác nhau giữa `StepExecutionRequest` với `StepExecution`.
-- Phân tích cách `StepLocator` tìm worker step và cách handler truy xuất metadata từ kho dùng chung.
-- Cấu hình Spring Integration inbound flow cho Spring Batch 6.x và nhận biết điểm khác biệt quan trọng với 5.x.
-- Tách lỗi giao nhận message khỏi lỗi thực thi step; xử lý duplicate, retry, restart và phản hồi an toàn.
-- Xây dựng kế hoạch kiểm thử và giám sát để tăng số worker theo tài nguyên thực tế.
+- Explain the role of `StepExecutionRequestHandler` on the worker and the difference between `StepExecutionRequest` and `StepExecution`.
+- Analyze how `StepLocator` finds the worker step and how the handler retrieves metadata from the shared store.
+- Configure a Spring Integration inbound flow for Spring Batch 6.x and recognize key differences from 5.x.
+- Separate message delivery errors from step execution errors; handle duplicates, retries, restarts, and replies safely.
+- Build a test and monitoring plan to scale worker count based on actual resources.
 
-> **Phạm vi phiên bản:** `RemoteStep` được giới thiệu trong **Spring Batch 6.0**. `StepExecutionRequestHandler` cũng có mặt trong **remote partitioning** ở các bản 5.x. API handler và cấu trúc request **khác nhau giữa 5.x và 6.x**, nên ví dụ bên dưới sẽ ghi rõ phiên bản áp dụng.
+> **Version Scope:** `RemoteStep` was introduced in **Spring Batch 6.0**. `StepExecutionRequestHandler` is also present in **remote partitioning** in 5.x versions. The handler API and request structure **differ between 5.x and 6.x**, so the examples below explicitly note the applicable version.
 
-## 2. Nhìn handler trong toàn bộ luồng remote step
+## 2. Seeing the Handler in the Full Remote Step Flow
 
 ~~~mermaid
 flowchart LR
@@ -33,71 +33,71 @@ flowchart LR
     C --> D[StepExecutionRequestHandler]
     D --> E[StepLocator]
     E --> F[Worker Step]
-    D <-->|Đọc metadata| G[(Shared JobRepository)]
-    F <-->|Checkpoint / trạng thái| G
+    D <-->|Read metadata| G[(Shared JobRepository)]
+    F <-->|Checkpoint / status| G
     F --> H[(Business data)]
-    D --> I[StepExecution kết quả]
-    I --> J[Reply flow nếu có]
-    G -. Manager có thể polling .-> A
+    D --> I[Result StepExecution]
+    I --> J[Reply flow if any]
+    G -. Manager may poll .-> A
 ~~~
 
-Đường đi có thể được hiểu theo bảy bước:
+The path can be understood in seven steps:
 
-1. **Manager tạo metadata** cho một `StepExecution` và gửi request tham chiếu đến lần thực thi đó.
-2. **Message adapter** nhận message từ RabbitMQ, JMS hoặc middleware khác và chuyển thành payload kiểu `StepExecutionRequest`.
-3. **Handler nhận request** qua method `handle(...)` do Spring Integration gọi.
-4. **Metadata được tra cứu** trong repository dùng chung để tìm `StepExecution` đã tồn tại và trạng thái hiện tại.
-5. **StepLocator chọn đúng worker step** theo `stepName` trong request; worker step chạy với `StepExecution` đó.
-6. **Worker step tự quản lý lifecycle** đọc/ghi, transaction, checkpoint và cập nhật metadata, theo cấu hình của `Step`.
-7. **Handler trả về `StepExecution`** cho flow nhắn tin; tùy kiến trúc, kết quả có thể đi qua reply channel hoặc manager đọc trạng thái bằng polling repository.
+1. **Manager creates metadata** for a `StepExecution` and sends a request referencing that execution.
+2. **Message adapter** receives the message from RabbitMQ, JMS, or other middleware and converts it into a `StepExecutionRequest` payload.
+3. **Handler receives the request** via `handle(...)` invoked by Spring Integration.
+4. **Metadata is looked up** in the shared repository to find the existing `StepExecution` and its current state.
+5. **StepLocator selects the right worker step** by `stepName` in the request; the worker step executes with that `StepExecution`.
+6. **The worker step manages its own lifecycle** for reading/writing, transactions, checkpointing, and metadata updates according to the `Step` configuration.
+7. **Handler returns `StepExecution`** to the messaging flow; depending on the architecture, the result may travel via a reply channel or the manager reads status by polling the repository.
 
-Điểm phân định trách nhiệm: handler **không tạo job mới**, không tự chia partition, không nhận cả triệu item qua request và không thay thế reader/processor/writer. Nó tái sử dụng cơ chế `Step.execute(StepExecution)` thông thường ở một tiến trình khác.
+Clear boundary of responsibility: the handler **does not create a new job**, does not split partitions, does not receive millions of items in a request, and does not replace readers/processors/writers. It reuses the standard `Step.execute(StepExecution)` mechanism in a separate process.
 
-### Hai cách dùng cùng một handler
+### Two Ways to Use the Same Handler
 
-| Kiến trúc | Manager làm gì? | Worker làm gì? | Cách manager biết kết quả |
+| Architecture | What Does the Manager Do? | What Does the Worker Do? | How Does the Manager Learn the Result? |
 |---|---|---|---|
-| **Remote partitioning** (có ở 5.x/6.x) | Một partitioned step tạo nhiều `StepExecution`, mỗi execution mang vùng dữ liệu riêng | Handler thực thi cùng một worker step với các `ExecutionContext` khác nhau | Tổng hợp reply hoặc polling metadata, tùy cấu hình |
-| **Remote Step** (từ 6.0) | Một `RemoteStep` trong job gửi việc của một logical step sang máy khác | Handler nhận request và chạy `Step` tương ứng | `RemoteStep` polling `JobRepository` để biết khi nào step kết thúc |
+| **Remote partitioning** (available in 5.x/6.x) | A partitioned step creates multiple `StepExecution`s, each carrying its own data slice | Handler runs the same worker step with different `ExecutionContext`s | Aggregates replies or polls metadata, depending on config |
+| **Remote Step** (since 6.0) | A `RemoteStep` in the job delegates one logical step to another machine | Handler receives the request and runs the matching `Step` | `RemoteStep` polls `JobRepository` to detect when the step finishes |
 
-Với remote partitioning, có thể có 32 request cho 32 partition. Với một `RemoteStep` đơn lẻ, thường chỉ có **một lần thực thi step** được giao từ xa; muốn song song nhiều phân vùng, cần kiến trúc partitioning riêng. `Remote Step` không tự chia dữ liệu hoặc tự sinh thêm worker.
+With remote partitioning, there can be 32 requests for 32 partitions. With a single `RemoteStep`, there is typically **one step execution** delegated remotely; to parallelize across multiple partitions, a separate partitioning architecture is needed. `Remote Step` does not split data or spawn additional workers automatically.
 
-## 3. Ba đối tượng không được nhầm lẫn
+## 3. Three Objects Not to Confuse
 
-### `StepExecutionRequest`: lệnh nhẹ để xác định execution
+### `StepExecutionRequest`: Lightweight Command Identifying the Execution
 
-Đây là dữ liệu đi trên message channel. Nó chứa **định danh**, không phải bản sao đầy đủ của `StepExecution` hay các bản ghi cần xử lý.
+This is the data traveling over the message channel. It contains **identifiers**, not a full copy of `StepExecution` or the records to process.
 
-### `StepExecution`: trạng thái tiến độ được lưu trong repository
+### `StepExecution`: Progress State Stored in the Repository
 
-`StepExecution` mang tên step, ID, trạng thái như `STARTED`/`COMPLETED`/`FAILED`, `ExitStatus`, `readCount`/`writeCount`, rollback và `ExecutionContext` để checkpoint/restart. Manager tạo execution theo lifecycle job; worker dùng execution đó để cập nhật tiến độ, không tự sinh một execution mới mỗi khi nhận lại cùng message.
+`StepExecution` holds the step name, ID, status such as `STARTED`/`COMPLETED`/`FAILED`, `ExitStatus`, `readCount`/`writeCount`, rollbacks, and `ExecutionContext` for checkpointing/restarts. The manager creates the execution within the job lifecycle; the worker uses that execution to update progress rather than generating a new execution every time the same message is redelivered.
 
-### `StepLocator`: tìm code của step đã đăng ký
+### `StepLocator`: Finds Registered Step Code
 
-`StepLocator` định vị một bean `Step` trong worker application. Với `BeanFactoryStepLocator`, việc tra cứu dựa trên các step đã được đăng ký trong `BeanFactory`. Tên worker step trong request phải được worker hiểu; **không** dùng nội dung message không đáng tin cậy để gọi tùy tiện bất kỳ method hay bean nào.
+`StepLocator` locates a `Step` bean in the worker application. With `BeanFactoryStepLocator`, lookup is based on steps registered in `BeanFactory`. The worker step name in the request must be known to the worker; **never** use untrusted message content to arbitrarily invoke arbitrary methods or beans.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Answers the Question | Example |
 |---|---|---|
-| `StepExecutionRequest` | “Thực thi step nào, với execution ID nào?” | `ordersWorker` + execution ID |
-| `JobRepository` / `JobExplorer` | “Execution đó đã được tạo chưa, đang ở trạng thái nào?” | Bản ghi metadata của execution |
-| `StepLocator` | “Code `Step` nào chạy trên worker?” | Bean `ordersWorker` |
-| `StepExecutionRequestHandler` | “Ghép request với metadata và thực thi step ra sao?” | `handle(request)` |
-| `Step` | “Đọc, xử lý, ghi và transaction nghiệp vụ thế nào?” | Chunk step hoặc tasklet |
+| `StepExecutionRequest` | "Which step to run, with which execution ID?" | `ordersWorker` + execution ID |
+| `JobRepository` / `JobExplorer` | "Was that execution created, and what is its status?" | Execution metadata record |
+| `StepLocator` | "Which `Step` code runs on the worker?" | Bean `ordersWorker` |
+| `StepExecutionRequestHandler` | "How to bind the request to metadata and run the step?" | `handle(request)` |
+| `Step` | "How to read, process, write, and handle business transactions?" | Chunk step or tasklet |
 
-## 4. Sự khác biệt API giữa Spring Batch 5.x và 6.x
+## 4. API Differences Between Spring Batch 5.x and 6.x
 
-Đây là chi tiết ảnh hưởng trực tiếp tới code. Không nên sao chép cấu hình handler từ một major version sang version khác.
+This detail directly affects code. Do not copy handler configuration across major versions.
 
-| Thành phần | Spring Batch 5.2.x | Spring Batch 6.0+ |
+| Component | Spring Batch 5.2.x | Spring Batch 6.0+ |
 |---|---|---|
-| Constructor request | `new StepExecutionRequest(stepName, jobExecutionId, stepExecutionId)` | `new StepExecutionRequest(stepName, stepExecutionId)` |
-| Định danh trong request | `stepName`, `jobExecutionId`, `stepExecutionId` | `stepName`, `stepExecutionId` |
-| Nguồn metadata cấu hình trực tiếp cho handler | `setJobExplorer(jobExplorer)` | `setJobRepository(jobRepository)` |
-| Chọn step | `setStepLocator(stepLocator)` | `setStepLocator(stepLocator)` |
-| Trả về từ `handle(...)` | `StepExecution` | `StepExecution` |
-| Trường hợp dùng | Chủ yếu remote partitioning | Remote partitioning và `RemoteStep` |
+| Request constructor | `new StepExecutionRequest(stepName, jobExecutionId, stepExecutionId)` | `new StepExecutionRequest(stepName, stepExecutionId)` |
+| Identifiers in request | `stepName`, `jobExecutionId`, `stepExecutionId` | `stepName`, `stepExecutionId` |
+| Metadata source configured directly on handler | `setJobExplorer(jobExplorer)` | `setJobRepository(jobRepository)` |
+| Selecting step | `setStepLocator(stepLocator)` | `setStepLocator(stepLocator)` |
+| Return value of `handle(...)` | `StepExecution` | `StepExecution` |
+| Typical use case | Primarily remote partitioning | Remote partitioning and `RemoteStep` |
 
-Ví dụ về cấu trúc request (minh họa giá trị, **không phải JSON wire format mặc định**):
+Example request structure (illustrative values, **not the default JSON wire format**):
 
 ~~~text
 Spring Batch 5.x:
@@ -110,13 +110,13 @@ Spring Batch 6.x:
   stepExecutionId: 901
 ~~~
 
-Ở 6.x, `stepExecutionId` đã đủ để tìm execution trong repository. Vì vậy, việc cố gọi `setJobExplorer` trên handler 6.x hoặc khởi tạo request với ba tham số như 5.x có thể gây lỗi biên dịch. Bên cạnh đó, model và package của một số domain object đã thay đổi trong major version; hãy kiểm tra import và dependency BOM đúng phiên bản.
+In 6.x, `stepExecutionId` is sufficient to look up the execution in the repository. Consequently, trying to call `setJobExplorer` on a 6.x handler or constructing the request with three arguments like 5.x will cause compilation errors. In addition, the model and packages of several domain objects changed across major versions; verify imports and dependency BOMs match the exact version.
 
-**Không gửi message object đã Java-serialize giữa worker 5.x và manager 6.x.** Thay đổi chữ ký, class model và serializer có thể khiến message không deserialize hoặc metadata bị hiểu sai. Khi nâng cấp, cần kế hoạch tương thích schema/queue/consumer, drain message tồn đọng và kiểm tra job restart đang chạy dở.
+**Do not send Java-serialized message objects between a 5.x worker and a 6.x manager.** Signature, class model, and serializer changes can prevent deserialization or misinterpret metadata. When upgrading, plan schema/queue/consumer compatibility, drain pending messages, and verify restarts of in-flight jobs.
 
-## 5. Cấu hình handler thủ công ở worker Spring Batch 6.x
+## 5. Manual Handler Configuration on a Spring Batch 6.x Worker
 
-Ví dụ này tập trung vào **handler và IntegrationFlow**, giả định ứng dụng đã có `JobRepository` dùng chung, bean worker `Step` tên `ordersWorker` và nguồn message đầu vào. Đây là phần wiring chính của worker, không phải ứng dụng đầy đủ kết nối đến broker.
+This example focuses on **the handler and IntegrationFlow**, assuming the application already has a shared `JobRepository`, a worker `Step` bean named `ordersWorker`, and an inbound message source. This is the core worker wiring, not a complete broker-connected application.
 
 ~~~java
 import org.springframework.batch.core.repository.JobRepository;
@@ -166,13 +166,13 @@ public class RemoteWorkerHandlerConfiguration {
 }
 ~~~
 
-Ở đây, `workerRequests` là Spring Integration channel **bên trong JVM**. Một inbound adapter từ broker phải gửi vào channel này. Ví dụ: adapter JMS/AMQP nhận request rồi chuyển payload đã deserialize thành `StepExecutionRequest`.
+Here, `workerRequests` is an **in-JVM** Spring Integration channel. An inbound adapter from the broker must send to this channel. For example: a JMS/AMQP adapter receives the request and converts the deserialized payload into a `StepExecutionRequest`.
 
-`DirectChannel` gọi handler đồng bộ trên thread gửi message vào channel; nếu adapter dùng listener thread thì mỗi listener có thể giữ thread đó đến khi step hoàn tất. Để chạy nhiều request đồng thời, phải giới hạn consumer concurrency và hiểu liệu adapter/flow có sử dụng executor hay không. Không tự tăng concurrency của `DirectChannel` bằng một thuộc tính không tồn tại.
+`DirectChannel` invokes the handler synchronously on the thread sending the message to the channel; if the adapter uses a listener thread, each listener may hold that thread until the step finishes. To run multiple requests concurrently, limit consumer concurrency and know whether the adapter/flow uses an executor. Do not try to raise `DirectChannel` concurrency using a nonexistent property.
 
-### Nếu dùng Spring Batch 5.x
+### If Using Spring Batch 5.x
 
-Thay **duy nhất phần cấu hình handler** bằng API tương ứng; worker step vẫn phải có `JobRepository` để lưu transaction và checkpoint:
+Replace **only the handler configuration** with the corresponding API; the worker `Step` still needs `JobRepository` to save transactions and checkpoints:
 
 ~~~java
 import org.springframework.batch.core.explore.JobExplorer;
@@ -190,11 +190,11 @@ public StepExecutionRequestHandler requestHandler(
 }
 ~~~
 
-`JobExplorer` đọc metadata để handler xác định execution; `JobRepository` của worker `Step` vẫn thực hiện cập nhật trạng thái trong quá trình chạy. Ở cả hai phiên bản, manager và worker cần nhìn thấy **cùng metadata thực thi** qua repository được cấu hình tương thích.
+`JobExplorer` reads metadata so the handler can resolve the execution; the worker `Step`'s `JobRepository` still performs status updates during execution. In both versions, manager and worker must observe **the same execution metadata** through compatibly configured repositories.
 
-### Đăng ký worker step
+### Registering the Worker Step
 
-Handler không chứa business logic. Worker phải đăng ký một bean `Step` có tên mà `StepLocator` tìm được. Ví dụ tasklet dưới đây dùng SQL cập nhật lặp an toàn; đây là minh họa thao tác nhỏ, không phải phương án tối ưu cho một partition hàng triệu dòng:
+The handler contains no business logic. The worker must register a `Step` bean with a name discoverable by `StepLocator`. The tasklet example below uses an idempotent SQL update; this illustrates a small operation, not the optimal approach for a million-row partition:
 
 ~~~java
 import org.springframework.batch.core.step.Step;
@@ -225,13 +225,13 @@ public Step ordersWorker(
 }
 ~~~
 
-Ví dụ chỉ chạy được nếu **`ExecutionContext` của `StepExecution` đã có `orderId`**, do manager hoặc partitioner chuẩn bị trước. Nếu thiếu key, sẽ lỗi và worker step phải được đánh dấu thất bại theo lifecycle. Trong hệ thống lớn, nên thay bằng chunk-oriented step hoặc tasklet xử lý một đơn vị công việc có ranh giới rõ ràng. Để xử lý file, range ID hoặc tenant, lấy thông tin từ `stepExecutionContext` bằng `@StepScope` và tạo reader có state riêng cho mỗi execution.
+This example only works if **`StepExecution`'s `ExecutionContext` already contains `orderId`**, prepared in advance by the manager or partitioner. If the key is missing, it fails and the worker step must be marked failed per the lifecycle. In large systems, replace this with a chunk-oriented step or a tasklet handling a clearly bounded unit of work. To process files, ID ranges, or tenants, read info from `stepExecutionContext` using `@StepScope` and create a reader with isolated state per execution.
 
-SQL `SET processed = TRUE` minh họa *idempotency*: gọi lại với cùng ID vẫn dẫn tới trạng thái cuối giống nhau. Nếu writer chuyển tiền, gửi email hay phát sự kiện, cần thêm khóa nghiệp vụ, outbox hoặc bảng deduplication; không thể thay bằng một câu SQL idempotent đơn giản.
+The SQL `SET processed = TRUE` illustrates *idempotency*: running it again with the same ID still reaches the same final state. If a writer transfers money, sends emails, or emits events, add business keys, an outbox, or a deduplication table; a simple idempotent SQL update cannot substitute for that.
 
-## 6. Nối message broker vào handler
+## 6. Wiring the Message Broker into the Handler
 
-Một kiến trúc worker thực tế có hai phần:
+A practical worker architecture has two parts:
 
 ~~~text
 Broker request queue
@@ -252,15 +252,15 @@ StepExecutionRequestHandler.handle(request)
     |
     +--> StepExecution result
              |
-             +--> Reply adapter (nếu manager cần aggregate reply)
-             +--> Hoặc manager polling JobRepository
+             +--> Reply adapter (if manager needs to aggregate replies)
+             +--> Or manager polls JobRepository
 ~~~
 
-Với Spring Batch 6.x, tài liệu chính thức minh họa inbound flow JMS sử dụng `Jms.messageDrivenChannelAdapter(...)`:
+For Spring Batch 6.x, the official documentation illustrates a JMS inbound flow using `Jms.messageDrivenChannelAdapter(...)`:
 
 ~~~java
-// Spring Batch 6.x / Spring Integration JMS, minh họa phần transport.
-// Cần cung cấp JMS ConnectionFactory, converter và broker/queue tương ứng.
+// Spring Batch 6.x / Spring Integration JMS, illustrating the transport portion.
+// Requires JMS ConnectionFactory, converter, and matching broker/queue.
 @Bean
 public IntegrationFlow workerJmsInbound(
         jakarta.jms.ConnectionFactory connectionFactory,
@@ -273,19 +273,19 @@ public IntegrationFlow workerJmsInbound(
 }
 ~~~
 
-Trong cùng ứng dụng, **chọn một đường inbound thực tế**: adapter chuyển vào `workerRequests` rồi `workerRequestsFlow` gọi handler, *hoặc* một flow trực tiếp như `workerJmsInbound` ở trên. Không bật cả hai để tiêu thụ cùng message hai lần. Với ví dụ trực tiếp, cần import `org.springframework.integration.jms.dsl.Jms`, `IntegrationFlow` và định nghĩa cơ chế serialization/deserialization có thể tạo `StepExecutionRequest`.
+Within the same application, **choose one actual inbound path**: either the adapter sends to `workerRequests` and `workerRequestsFlow` invokes the handler, *or* a direct flow like `workerJmsInbound` above. Do not enable both and consume the same message twice. For the direct example, import `org.springframework.integration.jms.dsl.Jms` and `IntegrationFlow`, and define a serialization/deserialization mechanism capable of producing `StepExecutionRequest`.
 
-### Cần phản hồi về manager khi nào?
+### When Is a Reply Back to the Manager Needed?
 
-- **Remote partitioning + reply aggregation:** handler trả `StepExecution`; flow route kết quả ra reply queue/channel để manager tổng hợp nhiều partition. Reply cần correlation tương ứng đúng job/step execution.
-- **Remote partitioning + repository polling:** manager đọc trạng thái ở metadata DB; không cần cấu hình reply từ worker nếu đã chọn đúng cơ chế polling.
-- **`RemoteStep` của Spring Batch 6.x:** `RemoteStep` dùng repository polling để chờ worker step kết thúc; ví dụ inbound flow chính thức chỉ gọi handler và không yêu cầu reply channel riêng.
+- **Remote partitioning + reply aggregation:** the handler returns `StepExecution`; the flow routes the result to a reply queue/channel so the manager aggregates multiple partitions. Replies require correlation matching the exact job/step execution.
+- **Remote partitioning + repository polling:** the manager reads status in the metadata DB; no reply config from the worker is needed if polling is chosen properly.
+- **`RemoteStep` in Spring Batch 6.x:** `RemoteStep` uses repository polling to wait for the worker step to finish; the official inbound flow example simply calls the handler and requires no separate reply channel.
 
-Không tự coi message đã ACK hoặc handler đã trả về object là **job đã hoàn thành**. Metadata và logic chờ của manager mới quyết định trạng thái của toàn job. Với reply asynchronous, cần kiểm tra output adapter thực sự publish reply thành công.
+Never assume a message ACK or an object returned by the handler means **the job is complete**. Metadata and the manager's wait logic determine the state of the whole job. With asynchronous replies, verify that the output adapter actually publishes replies successfully.
 
-## 7. Cách manager gọi một remote step trong 6.x
+## 7. How the Manager Calls a Remote Step in 6.x
 
-Để hiểu request được tạo từ đâu, xem khung cấu hình manager tương ứng. `RemoteStep` là một `Step` đặt trong job ở manager, nhưng logic thực tế được giao cho `ordersWorker` từ xa.
+To see where requests originate, look at the corresponding manager configuration skeleton. `RemoteStep` is a `Step` placed in the job on the manager, while the actual logic is delegated remotely to `ordersWorker`.
 
 ~~~java
 import org.springframework.batch.core.step.Step;
@@ -298,33 +298,33 @@ public Step remoteOrdersStep(
         JobRepository jobRepository,
         MessagingTemplate messagingTemplate) {
     return new RemoteStep(
-            "remoteOrdersStep", // Tên logical step trong manager job
-            "ordersWorker",     // Tên worker Step để StepLocator tìm
+            "remoteOrdersStep", // Logical step name in manager job
+            "ordersWorker",     // Worker Step name for StepLocator lookup
             jobRepository,
             messagingTemplate
     );
 }
 ~~~
 
-Đây là **phác thảo cấu hình**: `MessagingTemplate` phải được nối với kênh request của broker, có thể bằng `RemoteStep.setMessageChannel(...)` hoặc một template đã cấu hình destination thích hợp. `RemoteStep` hỗ trợ polling interval và timeout, cần chọn giá trị theo thời gian xử lý thực tế.
+This is a **configuration outline**: `MessagingTemplate` must be wired to the broker request channel, either via `RemoteStep.setMessageChannel(...)` or a template configured with the appropriate destination. `RemoteStep` supports polling interval and timeout, which should be tuned to actual processing times.
 
-Đừng nhầm tên logical step ở manager (`remoteOrdersStep`) với tên bean worker (`ordersWorker`). Message phải yêu cầu tên step mà worker `StepLocator` thực sự giải quyết được.
+Do not confuse the logical step name on the manager (`remoteOrdersStep`) with the worker bean name (`ordersWorker`). The message must request a step name that the worker's `StepLocator` can actually resolve.
 
-**Đặc biệt:** `RemoteStep` là API từ Spring Batch 6.0; không áp dụng nguyên đoạn này cho project Spring Batch 5.x. Trên 5.x, người học có thể thực hành handler qua **remote partitioning** với `RemotePartitioningManagerStepBuilder` và `RemotePartitioningWorkerStepBuilder`.
+**Specifically:** `RemoteStep` is an API from Spring Batch 6.0; do not apply this snippet verbatim to a Spring Batch 5.x project. On 5.x, learners can practice the handler via **remote partitioning** using `RemotePartitioningManagerStepBuilder` and `RemotePartitioningWorkerStepBuilder`.
 
-## 8. Thread safety và vòng đời bean khi handler chạy trên nhiều worker thread
+## 8. Thread Safety and Bean Lifecycle When the Handler Runs Across Multiple Worker Threads
 
-Handler có thể được dùng như một bean singleton trong worker service. Điều đó **không có nghĩa** mọi bean mà step gọi đều thread-safe. Khi adapter nhận nhiều message đồng thời, nhiều `StepExecution` có thể chạy trên những thread khác nhau. **API `Step` của Spring Batch 6 cảnh báo không an toàn nếu dùng lại cùng một instance `Step` để xử lý nhiều execution đồng thời**. Vì vậy, với một bean `Step` duy nhất được locator trả về, mặc định nên giới hạn một execution đang chạy trên mỗi worker process, rồi mở rộng bằng nhiều instance độc lập. Chỉ cho phép concurrency lớn hơn khi kiến trúc và framework cụ thể đã bảo đảm cách ly instance/lifecycle và được kiểm chứng qua thử nghiệm.
+The handler can be used as a singleton bean in the worker service. That **does not mean** every bean invoked by the step is thread-safe. When the adapter receives multiple messages concurrently, multiple `StepExecution`s can run on different threads. **The Spring Batch 6 `Step` API warns that reusing the same `Step` instance to handle multiple concurrent executions is unsafe.** Therefore, for a single `Step` bean returned by the locator, default to limiting one active execution per worker process, and scale out using multiple independent instances. Only allow higher concurrency when the specific architecture and framework guarantee instance/lifecycle isolation and are verified through testing.
 
-| Loại đối tượng | Cách tổ chức thường phù hợp | Nguy cơ cần kiểm tra |
+| Object Type | Typically Suitable Organization | Risks to Check |
 |---|---|---|
-| `StepExecutionRequestHandler`, `StepLocator` | Bean dùng chung để dispatch | Cấu hình bất biến sau startup, không tùy tiện thay step registry lúc đang chạy |
-| `JobRepository` / `DataSource` | Hạ tầng dùng chung có giới hạn pool | Contention metadata, connection exhaustion, transaction timeout |
-| `JdbcCursorItemReader`, `FlatFileItemReader` | Tạo cho từng `StepExecution` bằng `@StepScope` | Cursor/state đọc dùng chung gây trùng/thiếu dữ liệu |
-| `ItemProcessor` / `ItemWriter` | Singleton nếu stateless và an toàn, nếu không thì cô lập theo step | Biến đếm mutable, buffer, formatter hoặc client không an toàn |
-| JMS `Session`, RabbitMQ raw `Channel` | Dùng theo lifecycle và contract của provider | Không tự giữ một session/channel rồi chia sẻ cho nhiều thread |
+| `StepExecutionRequestHandler`, `StepLocator` | Shared beans for dispatching | Immutable configuration after startup; never mutate the step registry mid-run |
+| `JobRepository` / `DataSource` | Shared infrastructure with bounded pool | Metadata contention, connection exhaustion, transaction timeouts |
+| `JdbcCursorItemReader`, `FlatFileItemReader` | Created per `StepExecution` via `@StepScope` | Shared read cursor/state causing duplicate or missing records |
+| `ItemProcessor` / `ItemWriter` | Singleton if stateless and safe, otherwise isolated per step | Mutable counters, buffers, formatters, or unsafe clients |
+| JMS `Session`, RabbitMQ raw `Channel` | Used per provider lifecycle and contract | Do not hold one session/channel and share it across threads |
 
-Với reader step-scoped, ví dụ expression:
+For a step-scoped reader, example expression:
 
 ~~~java
 @Bean
@@ -336,145 +336,145 @@ public ItemReader<Order> reader(
 }
 ~~~
 
-`createRangeReader(...)` là hàm ứng dụng cần cài đặt. Ví dụ này áp dụng khi manager/partitioner đã chốt các range. Nếu là `RemoteStep` không partition thì context có thể chứa `businessDate`, `fileKey` hoặc giá trị nghiệp vụ khác; chọn key thực sự tồn tại trong execution đó.
+`createRangeReader(...)` is an application-implemented method. This example applies when the manager/partitioner has locked in the ranges. For a non-partitioned `RemoteStep`, the context might hold `businessDate`, `fileKey`, or another business value; choose keys that actually exist in that execution.
 
-### Công thức giới hạn concurrency
+### Concurrency Limit Formulas
 
-Nếu có `N` worker instance, mỗi instance cấu hình `L` listener thread thực thi đồng thời, thì trần bước từ xa đang chạy xấp xỉ:
+If there are `N` worker instances, each configured with `L` concurrent execution listener threads, the upper bound on concurrently running remote steps is approximately:
 
 \[
 C_{\max} \le N \times L
 \]
 
-Với remote partitioning có `P` partition, số partition active đồng thời còn bị giới hạn:
+For remote partitioning with `P` partitions, the number of concurrently active partitions is further bounded:
 
 \[
 C_{\text{active}} \le \min(P, N \times L)
 \]
 
-Ví dụ 32 partition, 4 pod, 2 consumer/pod thì **listener có thể nhận tới 8 request đồng thời**, nhưng chỉ nên chạy 8 `StepExecution` nếu đã chứng minh các `Step` instance thực sự được cô lập an toàn. Nếu mỗi pod chỉ có một instance `Step` dùng chung, giới hạn một execution/pod cho độ an toàn ban đầu sẽ đưa trần thực tế xuống 4. Phải tính tổng kết nối DB/broker, CPU/heap và pool theo toàn cụm; tăng listener concurrency quá mức có thể khiến job chậm hoặc lỗi.
+For example, with 32 partitions, 4 pods, and 2 consumers/pod, **listeners can pick up to 8 requests concurrently**, but 8 `StepExecution`s should only run concurrently if `Step` instances are proven safely isolated. If each pod has only one shared `Step` instance, limiting to one execution/pod for baseline safety lowers the effective ceiling to 4. Account for total DB/broker connections, CPU/heap, and pools cluster-wide; raising listener concurrency too high can slow down or break jobs.
 
-## 9. Retry, restart và message nhận lặp
+## 9. Retry, Restart, and Redelivered Messages
 
-### Ba thời điểm lỗi cần phân biệt
+### Three Failure Timing Windows to Distinguish
 
-| Thời điểm | Rủi ro | Cách suy luận đúng |
+| Timing Window | Risk | Proper Reasoning |
 |---|---|---|
-| **Trước khi handler chạy** | Broker đã nhận message nhưng converter/StepLocator lỗi | Kiểm tra payload, classpath, tên step, error channel và DLQ |
-| **Trong khi `Step.execute(...)`** | Transaction rollback, reader/writer lỗi, step thất bại | Đọc `StepExecution`, checkpoint và error log; áp chính sách retry/skip ở step |
-| **Sau khi step đã commit nhưng trước ACK/reply** | Broker có thể giao lại cùng request | Kiểm tra trạng thái repository và bảo đảm idempotency trước khi chạy lại |
+| **Before handler runs** | Broker accepted the message, but converter/`StepLocator` failed | Inspect payload, classpath, step name, error channel, and DLQ |
+| **During `Step.execute(...)`** | Transaction rollback, reader/writer error, step failure | Inspect `StepExecution`, checkpoints, and error logs; apply step retry/skip policies |
+| **After step commits but before ACK/reply** | Broker may redeliver the same request | Check repository status and enforce idempotency before re-running |
 
-Một message được broker giao lại không tự tạo một lần chạy mới. Handler có cơ chế tra cứu trạng thái `StepExecution`, nhưng metadata và ACK của broker thường **không nằm trong cùng transaction**. Nếu worker cũ mất kết nối nhưng còn sống và worker khác nhận lại message, có thể xuất hiện race. Đừng coi bước kiểm tra `COMPLETED` là distributed lock tuyệt đối.
+A message redelivered by the broker does not automatically create a new execution. The handler has mechanisms to look up `StepExecution` status, yet metadata updates and broker ACKs are usually **not in the same transaction**. If an old worker disconnects while still alive and another worker picks up the redelivered message, a race condition can occur. Do not treat a `COMPLETED` check as an absolute distributed lock.
 
-### Giữ nguyên job instance khi restart
+### Preserving the Job Instance on Restart
 
-Spring Batch nhận diện `JobInstance` thông qua job name và identifying `JobParameters`. Khi worker thất bại, quản trị nên restart đúng job instance theo metadata và giữ ổn định những ranh giới xử lý đã chốt; không tùy tiện đổi `run.id` để tạo một job instance hoàn toàn mới. Với reader restartable, checkpoint thuộc `ExecutionContext` của đúng `StepExecution` và tên `ItemStream` cần ổn định.
+Spring Batch identifies a `JobInstance` by job name and identifying `JobParameters`. When a worker fails, operators should restart the exact job instance from metadata and keep established processing boundaries stable; do not arbitrarily change `run.id` to create a brand-new job instance. For restartable readers, checkpoints belong in the `ExecutionContext` of that exact `StepExecution`, and `ItemStream` names must remain stable.
 
-Nếu worker thực hiện side effect ngoài transaction (gửi email, HTTP, publish Kafka/RabbitMQ), có thể đã hoàn thành side effect trước khi step thất bại. Giải pháp nghiệp vụ gồm:
+If a worker performs side effects outside a transaction (sending emails, HTTP calls, publishing to Kafka/RabbitMQ), the side effect may already have completed before the step fails. Business-level solutions include:
 
-- Khóa nghiệp vụ/idempotency key ổn định qua các lần retry.
-- Unique constraint hoặc compare-and-set ở đích.
-- Transactional outbox và consumer deduplication cho event.
-- Retry có giới hạn, backoff và jitter, tránh toàn bộ worker cùng tạo retry storm.
-- Đối soát số item và kết quả ngoài hệ thống sau khi job phục hồi.
+- Deterministic business/idempotency keys across retries.
+- Unique constraints or compare-and-set at the destination.
+- Transactional outbox and consumer deduplication for events.
+- Bounded retries with backoff and jitter so workers do not create a retry storm.
+- Reconciling item counts and external outcomes after job recovery.
 
-### ACK, redelivery và DLQ
+### ACK, Redelivery, and DLQ
 
-Một quy tắc kinh nghiệm là **không ACK sớm trước khi có kết quả xử lý phù hợp với hợp đồng broker**. Tuy nhiên, thời điểm ACK chính xác phụ thuộc inbound adapter, transaction của broker và chiến lược recovery; không phải cấu hình mặc định nào cũng dùng manual ACK. Nếu bỏ qua ACK hoặc gửi NACK vô hạn, poison message có thể gây vòng lặp và làm nghẽn queue. Cần định nghĩa retry limit, DLQ, cảnh báo và quy trình xử lý thủ công đối với request không hợp lệ.
+A rule of thumb is **do not ACK early before obtaining an execution outcome aligned with the broker contract**. However, exact ACK timing depends on the inbound adapter, broker transactions, and recovery strategy; not every default configuration uses manual ACK. Ignoring ACKs or sending infinite NACKs lets poison messages loop and clog the queue. Define retry limits, a DLQ, alerting, and manual remediation procedures for invalid requests.
 
-Đối với request gửi lại, xử lý an toàn phải kết hợp **kiểm tra metadata, giới hạn thực thi trùng và idempotency ở hệ thống đích**. Chỉ dùng message broker hoặc chỉ dùng `JobRepository` riêng lẻ không thay thế toàn bộ ba lớp này.
+For redelivered requests, safe handling must combine **metadata checks, duplicate-execution guards, and destination idempotency**. Neither the message broker alone nor `JobRepository` alone replaces all three layers.
 
-## 10. Vận hành và chẩn đoán StepExecutionRequestHandler
+## 10. Operating and Diagnosing `StepExecutionRequestHandler`
 
-Khi debug, cần theo dõi cả **request path** và **batch execution path**:
+When debugging, trace both the **request path** and the **batch execution path**:
 
-| Thành phần | Chỉ số / log cần thu | Câu hỏi nên đặt ra |
+| Component | Metrics / Logs to Collect | Questions to Ask |
 |---|---|---|
-| Inbound adapter | Số request nhận, lỗi converter, thời gian từ enqueue đến consume, redelivery | Message có vào đúng worker không? |
-| Handler | `stepName`, `stepExecutionId`, thời gian `handle`, exception | Có tìm được step và execution không? |
-| StepLocator | Số lỗi step not found, danh sách step được phép chạy | Manager và worker có cùng contract tên step? |
-| Worker step | `BatchStatus`, `ExitStatus`, `readCount`, `writeCount`, retry/skip/rollback | Lỗi ở routing hay business logic? |
-| `JobRepository` | Query/commit latency, connection wait, lock contention | Metadata có là bottleneck khi tăng worker? |
-| Broker | Queue depth, oldest-message age, unacked, DLQ, số consumer | Thiếu consumer, message kẹt hay broker bão hòa? |
-| JVM / Kubernetes | CPU, heap, GC, thread pool, pod restart và shutdown | Worker nghẽn CPU, DB, network hay bị restart? |
+| Inbound adapter | Requests received, converter errors, enqueue-to-consume delay, redeliveries | Is the message reaching the right worker? |
+| Handler | `stepName`, `stepExecutionId`, `handle` duration, exceptions | Were the step and execution found? |
+| StepLocator | Step-not-found error count, list of runnable steps | Do manager and worker share the same step-name contract? |
+| Worker step | `BatchStatus`, `ExitStatus`, `readCount`, `writeCount`, retry/skip/rollback | Is the failure in routing or business logic? |
+| `JobRepository` | Query/commit latency, connection wait, lock contention | Is metadata becoming a bottleneck as workers scale? |
+| Broker | Queue depth, oldest-message age, unacked, DLQ, consumer count | Too few consumers, stuck messages, or saturated broker? |
+| JVM / Kubernetes | CPU, heap, GC, thread pool, pod restarts and shutdowns | Is the worker bottlenecked on CPU, DB, network, or restarting? |
 
-Tối thiểu nên gắn các trường `stepName`, `stepExecutionId`, `jobExecutionId` (lấy từ metadata đối với 6.x), `workerInstanceId` và thời gian xử lý vào log/trace. **Không log nguyên `ExecutionContext` nếu chứa thông tin nhạy cảm**.
+At minimum, attach `stepName`, `stepExecutionId`, `jobExecutionId` (retrieved from metadata in 6.x), `workerInstanceId`, and processing duration to logs/traces. **Do not log the entire `ExecutionContext` if it contains sensitive data.**
 
-### Bảng xử lý sự cố thường gặp
+### Common Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / xử lý |
+| Symptom | Possible Cause | How to Check / Fix |
 |---|---|---|
-| `handle` không được gọi | Adapter không chạy, sai queue, converter lỗi | Xem inbound listener/error channel, quyền broker và kiểu payload |
-| Không tìm thấy worker step | `stepName` sai hoặc bean `Step` chưa đăng ký | Kiểm tra `BeanFactoryStepLocator`, tên bean và profile worker |
-| Không tìm thấy `StepExecution` | ID sai hoặc repository khác môi trường | Đối chiếu ID và DB metadata mà manager/worker đang dùng |
-| Worker chạy lại step đã xử lý | Duplicate request, tạo job instance mới, idempotency kém | Đối soát metadata và khóa nghiệp vụ; kiểm tra ACK/redelivery |
-| Worker xong nhưng manager timeout | Lost reply, polling/timeout chưa phù hợp hoặc repository chậm | Kiểm tra trạng thái step trong DB trước khi re-dispatch |
-| `ClassCastException` / deserialize lỗi | Message converter sai hoặc manager–worker khác major version | Đồng bộ contract, version, serializer và xử lý message tồn đọng |
-| Tăng worker nhưng throughput không tăng | DB pool, broker, SQL lock hoặc business API bão hòa | So sánh active worker, connection wait và throughput từng step |
-| Tắt pod gây request treo | Không drain listener, thời hạn shutdown ngắn | Stop nhận request mới, hoàn tất chunk hoặc restart có kiểm soát |
+| `handle` is not called | Adapter not running, wrong queue, converter failure | Inspect inbound listener/error channel, broker permissions, and payload type |
+| Worker step not found | Wrong `stepName` or `Step` bean not registered | Check `BeanFactoryStepLocator`, bean name, and worker profile |
+| `StepExecution` not found | Wrong ID or repository points to another environment | Cross-check ID and metadata DB used by manager and worker |
+| Worker reruns an already processed step | Duplicate request, new job instance created, weak idempotency | Reconcile metadata and business keys; inspect ACK/redelivery |
+| Worker finishes but manager times out | Lost reply, misconfigured polling/timeout, or slow repository | Check step status in DB before re-dispatching |
+| `ClassCastException` / deserialization error | Wrong message converter or manager–worker major version mismatch | Align contract, versions, serializers, and handle queued backlog |
+| Scaling workers does not increase throughput | DB pool, broker, SQL locks, or business API saturated | Compare active workers, connection wait, and per-step throughput |
+| Pod shutdown leaves hanging requests | Listener not drained, short shutdown grace period | Stop accepting new requests, finish current chunk, or perform controlled restart |
 
-### Runbook khi một request dừng lâu
+### Runbook When a Request Stalls
 
-1. Truy tìm `stepExecutionId` từ message hoặc log. Kiểm tra tồn tại và trạng thái của execution trong repository.
-2. Kiểm tra worker nào đã nhận request, message đang pending/unacked hay đã chuyển DLQ.
-3. Nếu metadata `STARTED`, xác minh worker thực sự còn xử lý hay đã chết trước khi cho phép giao lại.
-4. Nếu `COMPLETED` nhưng manager chưa nhận kết quả, kiểm tra reply/polling và độ trễ DB; tránh gửi lại công việc khi chưa đối soát.
-5. Nếu `FAILED`, xác định lỗi dữ liệu hay hạ tầng, áp dụng retry/restart đúng job instance và ranh giới.
-6. Đối soát dữ liệu và side effect sau phục hồi, rồi ghi nhận nguyên nhân ở cả broker, handler và step.
+1. Trace `stepExecutionId` from the message or logs. Verify the execution's existence and status in the repository.
+2. Check which worker received the request and whether the message is pending/unacked or moved to the DLQ.
+3. If metadata says `STARTED`, verify whether the worker is genuinely still processing or dead before allowing redelivery.
+4. If `COMPLETED` but the manager has not observed the result, check reply/polling and DB latency; avoid re-dispatching work before reconciling.
+5. If `FAILED`, determine whether it is a data or infrastructure error, then apply retry/restart on the exact job instance and boundaries.
+6. Reconcile data and side effects after recovery, and record root cause across broker, handler, and step.
 
-## 11. Kiểm thử theo tình huống thay vì chỉ kiểm tra code handler
+## 11. Scenario-Based Testing Rather Than Only Testing Handler Code
 
-Một số phép thử nên có trước production:
+Tests to include before production:
 
-1. **Đường đi bình thường:** tạo sẵn `StepExecution` hợp lệ trong repository, gửi request đến đúng worker step, xác minh worker thực thi và metadata chuyển sang trạng thái kết thúc phù hợp.
-2. **Step name không tồn tại:** request tìm đến một `stepName` chưa đăng ký. Xác minh error channel/DLQ và log có định danh, worker không chạy một step khác để thay thế.
-3. **Execution ID không tồn tại:** request hợp lệ về cú pháp nhưng không tra được metadata. Xác minh không có job hay step mới được tự tạo.
-4. **Request lặp:** gửi lại cùng request sau khi step đã `COMPLETED`; kiểm tra side effect không bị nhân đôi.
-5. **Crash sau commit trước ACK:** dừng worker ngay sau commit rồi cho broker redeliver; xác minh dữ liệu đích vẫn đúng và recovery có thể đối soát.
-6. **Concurrency:** gửi nhiều request khác nhau, đo CPU, JDBC pool, broker channel và trạng thái reader/processor/writer; phát hiện bean có state bị chia sẻ sai.
-7. **Lỗi tạm thời:** mô phỏng DB/broker mất kết nối, kiểm tra timeout, backoff, giới hạn retry, restart và shutdown.
-8. **Nâng cấp phiên bản:** kiểm tra request format, handler setter, metadata schema, serialization và message tồn đọng khi di chuyển từ 5.x sang 6.x.
+1. **Happy path:** pre-create a valid `StepExecution` in the repository, send a request for the target worker step, verify the worker runs and metadata transitions to the expected terminal state.
+2. **Nonexistent step name:** request points to an unregistered `stepName`. Verify error channel/DLQ routing and identifiable logs, and that the worker does not substitute another step.
+3. **Nonexistent execution ID:** syntactically valid request whose metadata cannot be found. Verify no new job or step is created automatically.
+4. **Duplicate request:** resend the same request after the step is `COMPLETED`; verify side effects are not duplicated.
+5. **Crash after commit before ACK:** stop the worker right after commit and let the broker redeliver; verify target data remains accurate and recovery can reconcile it.
+6. **Concurrency:** send multiple distinct requests, measure CPU, JDBC pool, broker channels, and reader/processor/writer state; detect beans with improperly shared state.
+7. **Transient failures:** simulate DB/broker disconnects; test timeouts, backoff, retry limits, restarts, and shutdowns.
+8. **Version upgrade:** verify request format, handler setters, metadata schema, serialization, and queued messages when migrating from 5.x to 6.x.
 
-Một phép thử unit gọi trực tiếp `handler.handle(request)` có ích để kiểm tra việc tìm `Step`/`StepExecution`. Tuy nhiên, các lỗi quan trọng như redelivery, mất ACK, reply thất lạc và worker bị terminate chỉ xuất hiện khi chạy tích hợp với broker, database và worker process thực tế.
+A unit test calling `handler.handle(request)` directly is useful for verifying `Step`/`StepExecution` lookup. However, critical bugs such as redeliveries, lost ACKs, missing replies, and terminated workers only surface in integration tests with a real broker, database, and worker process.
 
-## 12. Checklist thiết kế trước khi triển khai
+## 12. Pre-Deployment Design Checklist
 
-- [ ] Đã xác định đang dùng Spring Batch **5.x hay 6.x**; handler setter và request schema khớp phiên bản.
-- [ ] Manager tạo execution trước khi gửi request; worker không tự tạo job instance cho mỗi message.
-- [ ] `StepLocator` chỉ tìm đúng các worker step đã đăng ký và được phép thực thi.
-- [ ] Manager và worker truy cập metadata của **cùng `JobRepository`** với schema tương thích.
-- [ ] Inbound adapter deserialize chính xác `StepExecutionRequest`; policy ACK, retry và DLQ được xác định.
-- [ ] Chọn rõ **reply aggregation** hoặc **repository polling** ở manager; timeout hợp lý với workload.
-- [ ] Reader stateful dùng `@StepScope`, processor/writer và client dùng chung được kiểm tra thread safety.
-- [ ] Dữ liệu nguồn ổn định theo một job instance; writer/side effect có idempotency.
-- [ ] Concurrency, connection pool, prefetch và retry được giới hạn theo ngân sách toàn cụm.
-- [ ] Có log/metric theo execution ID, khả năng tra cứu trạng thái và runbook phục hồi.
+- [ ] Identified whether using Spring Batch **5.x or 6.x**; handler setters and request schema match the version.
+- [ ] Manager creates executions before sending requests; worker never creates a job instance per message.
+- [ ] `StepLocator` resolves only registered and authorized worker steps.
+- [ ] Manager and worker access metadata from **the same `JobRepository`** with compatible schemas.
+- [ ] Inbound adapter deserializes `StepExecutionRequest` accurately; ACK, retry, and DLQ policies are defined.
+- [ ] **Reply aggregation** or **repository polling** is explicitly chosen on the manager; timeouts suit the workload.
+- [ ] Stateful readers use `@StepScope`; shared processors/writers and clients are verified thread-safe.
+- [ ] Source data is stable per job instance; writers/side effects are idempotent.
+- [ ] Concurrency, connection pools, prefetch, and retries are bounded by cluster-wide budgets.
+- [ ] Logs/metrics include execution IDs, status lookup capability, and a recovery runbook.
 
-## 13. Bài tập thực hành và câu hỏi tự kiểm tra
+## 13. Hands-On Exercises and Self-Check Questions
 
-### Bài tập 1 — Lắp ghép handler
+### Exercise 1 — Assembling the Handler
 
-Tạo một worker service với bean `Step` tên `ordersWorker`, một `StepLocator` và `StepExecutionRequestHandler`. Dùng Spring Integration channel nhận `StepExecutionRequest`. Chuẩn bị metadata execution trước khi gửi message, quan sát kết quả trả về `StepExecution` và các thay đổi trong `JobRepository`.
+Create a worker service with a `Step` bean named `ordersWorker`, a `StepLocator`, and `StepExecutionRequestHandler`. Use a Spring Integration channel to receive `StepExecutionRequest`. Prepare execution metadata before sending the message, and observe the returned `StepExecution` and changes in `JobRepository`.
 
-### Bài tập 2 — So sánh 5.x và 6.x
+### Exercise 2 — Comparing 5.x and 6.x
 
-Viết hai đoạn cấu hình `requestHandler`: một dùng `setJobExplorer`, một dùng `setJobRepository`. Giải thích tại sao request của 5.x cần `jobExecutionId` còn request 6.x dùng `stepExecutionId`, và vì sao không thể ghép tùy ý client/worker ở hai major version khác nhau.
+Write two `requestHandler` configurations: one using `setJobExplorer`, one using `setJobRepository`. Explain why 5.x requests require `jobExecutionId` while 6.x requests use `stepExecutionId`, and why client/worker across two different major versions cannot be mixed arbitrarily.
 
-### Bài tập 3 — Mất ACK và duplicate
+### Exercise 3 — Lost ACK and Duplicates
 
-Cho worker cập nhật một bản ghi rồi chủ động dừng ngay trước ACK message. Khi broker giao lại cùng request, kiểm tra metadata step và thay đổi nghiệp vụ. Thêm ràng buộc idempotency để kết quả cuối không đổi khi thử lại. So sánh nếu writer phát thêm một event ra broker thứ hai.
+Have a worker update a record and deliberately stop right before ACKing the message. When the broker redelivers the same request, inspect step metadata and business changes. Add an idempotency constraint so the final result does not change on retry. Compare this with a writer that also emits an event to a second broker.
 
-### Bài tập 4 — Đo giới hạn worker
+### Exercise 4 — Measuring Worker Limits
 
-Tạo 24 partition và worker deployment có 3 pod, mỗi pod 2 consumer. Thử tăng từ 3 lên 6 pod với cùng snapshot dữ liệu; đo số partition thực sự active, thời gian job, CPU, JDBC pool wait, broker unacked và phân bố duration theo partition. Xác định nút thắt trước khi quyết định mở rộng.
+Create 24 partitions and a worker deployment with 3 pods, 2 consumers per pod. Try scaling from 3 to 6 pods against the same data snapshot; measure actually active partitions, job duration, CPU, JDBC pool wait, broker unacked messages, and per-partition duration distribution. Identify the bottleneck before deciding to scale.
 
-**Tự kiểm tra:** Handler lấy dữ liệu nghiệp vụ từ request hay từ reader của worker step? Tại sao `StepLocator` cần tên step ổn định? Vì sao `RemoteStep` 6.x không nhất thiết cần reply queue? Khi manager bị timeout, tại sao phải tra `JobRepository` trước khi cho chạy lại? Vì sao `StepExecutionRequestHandler` một mình không đảm bảo exactly-once?
+**Self-check:** Does the handler get business data from the request or from the worker step's reader? Why does `StepLocator` need stable step names? Why does `RemoteStep` 6.x not necessarily need a reply queue? When the manager times out, why must you inspect `JobRepository` before rerunning? Why does `StepExecutionRequestHandler` alone not guarantee exactly-once?
 
-## 14. Tài liệu kỹ thuật tham khảo
+## 14. Technical References
 
 - [Spring Batch 6.x — Scaling and Parallel Processing, Remote Step execution](https://docs.spring.io/spring-batch/reference/6.0/scalability.html).
-- [Spring Batch 6.x — API StepExecutionRequestHandler](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/partition/StepExecutionRequestHandler.html).
-- [Spring Batch 5.x — API StepExecutionRequestHandler](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/partition/StepExecutionRequestHandler.html).
+- [Spring Batch 6.x — StepExecutionRequestHandler API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/partition/StepExecutionRequestHandler.html).
+- [Spring Batch 5.x — StepExecutionRequestHandler API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/partition/StepExecutionRequestHandler.html).
 - [Spring Batch 5.x — Remote Partitioning Worker Step Builder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/partition/RemotePartitioningWorkerStepBuilder.html).
 
-`StepExecutionRequestHandler` là mắt xích đưa yêu cầu từ middleware vào lifecycle của Spring Batch trên worker: **nhận định danh execution, tìm step, thực thi và trả trạng thái**. Khi dùng đúng API theo phiên bản, ghép với repository nhất quán, transport có chính sách lỗi rõ ràng và nghiệp vụ idempotent, handler giúp việc chạy step ở worker process trở thành một phần có thể quan sát và phục hồi của job phân tán.
+`StepExecutionRequestHandler` is the link that brings requests from middleware into the Spring Batch lifecycle on the worker: **receive an execution identifier, find the step, execute it, and return status**. When paired with the right version-specific API, a consistent repository, transport with clear failure policies, and idempotent business logic, the handler makes step execution in a worker process an observable and recoverable part of a distributed job.

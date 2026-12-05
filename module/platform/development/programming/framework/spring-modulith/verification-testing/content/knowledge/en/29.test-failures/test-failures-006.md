@@ -1,33 +1,33 @@
-# Lỗi scenario không nhận event
+# Scenario Not Receiving Events Errors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** của học phần **Spring Modulith Verification & Testing**, một bài kiểm thử dùng `Scenario` có thể thất bại vì **không quan sát được event mong đợi trong thời gian chờ**. Điều đó chưa đủ để kết luận Spring Modulith “làm mất event”: nguyên nhân có thể nằm ở publisher, phạm vi `@ApplicationModuleTest`, listener, ranh giới transaction, điều kiện `matching(…)`, lỗi bất đồng bộ hoặc chính thời điểm test bắt đầu quan sát.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, a test using `Scenario` can fail because **the expected event is not observed within the wait time**. That alone is not enough to conclude Spring Modulith "dropped the event": the cause may lie in the publisher, `@ApplicationModuleTest` scope, the listener, transaction boundaries, the `matching(…)` condition, an asynchronous error, or the exact timing when the test begins observing.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-- Phân biệt **event nguồn đã được publish**, **listener được gọi**, **event kết quả đã publish** và **side effect đã commit**.
-- Đọc triệu chứng `Scenario` không nhận event để xác định **mắt xích bị đứt**, thay vì chỉ tăng timeout.
-- Dùng `@ApplicationModuleTest`, `PublishedEvents` và `Scenario.stimulate(…).andWaitForEventOfType(…).matching(…).toArriveAndVerify(…)` đúng mục đích.
-- Hiểu vì sao test ở module `orders` có thể không khởi động listener thuộc module `notifications`; chọn test trong module consumer hoặc integration test đủ module.
-- Xử lý đúng tình huống `@Async`, `@TransactionalEventListener(phase = AFTER_COMMIT)` và `@ApplicationModuleListener`.
-- Viết kiểm thử có **khóa tương quan**, điều kiện hoàn thành quan sát được và timeout hữu hạn, không dựa vào `Thread.sleep(…)`.
-- Phân biệt lỗi `Scenario` với `ApplicationModules.verify()`, lỗi `ApplicationContext` và lỗi repository/JPA.
-- Kết hợp test module, event assertions và quality gate trong CI để ngăn hồi quy.
+- Distinguish **source event published**, **listener invoked**, **outcome event published**, and **side effects committed**.
+- Read the symptom of `Scenario` not receiving an event to pinpoint the **broken link**, rather than merely increasing the timeout.
+- Use `@ApplicationModuleTest`, `PublishedEvents`, and `Scenario.stimulate(…).andWaitForEventOfType(…).matching(…).toArriveAndVerify(…)` for their proper purposes.
+- Understand why a test in the `orders` module might not start a listener belonging to the `notifications` module; choose tests inside the consumer module or integration tests spanning the needed modules.
+- Properly handle `@Async`, `@TransactionalEventListener(phase = AFTER_COMMIT)`, and `@ApplicationModuleListener` scenarios.
+- Write tests with a **correlation key**, an observable completion condition, and a finite timeout, without relying on `Thread.sleep(…)`.
+- Distinguish `Scenario` failures from `ApplicationModules.verify()`, `ApplicationContext` errors, and repository/JPA errors.
+- Combine module tests, event assertions, and CI quality gates to prevent regressions.
 
-## 1. Khi nào nói “Scenario không nhận event”?
+## 1. When Do We Say “Scenario Did Not Receive an Event”?
 
-Giả sử module `orders` phát `OrderPlaced` và module `notifications` lắng nghe để chuẩn bị thông báo. Khi hoàn tất, listener phát `NotificationPrepared`.
+Suppose the `orders` module publishes `OrderPlaced` and the `notifications` module listens to prepare a notification. Upon completion, the listener publishes `NotificationPrepared`.
 
 ```text
 Order service
-    └── publish OrderPlaced              [event nguồn]
+    └── publish OrderPlaced              [source event]
            └── NotificationListener      [consumer]
-                  ├── tạo NotificationDraft
-                  └── publish NotificationPrepared  [event kết quả]
+                  ├── create NotificationDraft
+                  └── publish NotificationPrepared  [outcome event]
 ```
 
-Test muốn biết **listener đã chuẩn bị thông báo**, nên nó chờ `NotificationPrepared` chứ không chỉ đếm `OrderPlaced`:
+The test wants to know **the listener prepared the notification**, so it waits for `NotificationPrepared` rather than merely counting `OrderPlaced`:
 
 ```java
 scenario.stimulate(() -> publisher.publishEvent(
@@ -38,30 +38,30 @@ scenario.stimulate(() -> publisher.publishEvent(
                 assertThat(e.customerId()).isEqualTo(customerId));
 ```
 
-Mẫu này là **phần thân một test**, giả định đã có bean `publisher`, `Scenario`, các biến ID và import AssertJ. `Scenario` điều phối kích hoạt một hành động rồi chờ điều kiện event theo API Spring Modulith Test.
+This snippet is **a test body**, assuming a `publisher` bean, `Scenario`, ID variables, and AssertJ imports already exist. `Scenario` orchestrates triggering an action and waiting for an event condition via the Spring Modulith Test API.
 
-Nếu hết thời gian chờ mà không có `NotificationPrepared` phù hợp, có nhiều giả thuyết:
+If the wait expires without a matching `NotificationPrepared`, there are multiple hypotheses:
 
-1. `OrderPlaced` chưa bao giờ được publish.
-2. `OrderPlaced` đã publish nhưng listener không nằm trong test `ApplicationContext`.
-3. Listener có mặt nhưng không nhận kiểu event đang được phát.
-4. Listener đòi hỏi transaction commit, trong khi test rollback hoặc publish ngoài transaction.
-5. Listener đã được gọi nhưng ném exception hoặc dừng trước khi phát event kết quả.
-6. Event kết quả đã được publish nhưng có **`orderId` khác** nên không khớp predicate.
-7. Event kết quả là kiểu khác, hoặc test chờ nhầm event nguồn.
-8. Listener xử lý thành công nhưng không hề có contract “phát event kết quả”.
-9. Event tới sau timeout vì executor/DB/broker chậm hoặc bế tắc.
+1. `OrderPlaced` was never published.
+2. `OrderPlaced` was published, yet the listener is not in the test `ApplicationContext`.
+3. The listener is present, yet does not match the published event type.
+4. The listener requires a transaction commit, while the test rolls back or publishes outside a transaction.
+5. The listener was invoked, yet threw an exception or stopped before publishing the outcome event.
+6. The outcome event was published, yet had a **different `orderId`** so it missed the predicate.
+7. The outcome event is a different type, or the test waited for the source event by mistake.
+8. The listener succeeded, yet has no contract to "publish an outcome event" at all.
+9. The event arrived after the timeout due to slow/stalled executor/DB/broker.
 
-**Timeout là triệu chứng của một điều kiện chưa được thỏa, không tự chỉ ra nguyên nhân.**
+**A timeout is a symptom of an unmet condition, not the diagnosis itself.**
 
-## 2. Bốn mốc cần kiểm tra riêng
+## 2. Four Milestones to Verify Independently
 
-| Mốc | Bằng chứng hợp lý | Điều chưa được chứng minh |
+| Milestone | Reasonable evidence | What remains unproven |
 | --- | --- | --- |
-| **Nguồn đã publish** | `PublishedEvents.ofType(OrderPlaced.class)` theo `orderId` | Consumer đã xử lý |
-| **Listener được kích hoạt** | Log/spy tại listener hoặc trace có correlation ID | Listener hoàn thành thành công |
-| **Listener đạt mốc nghiệp vụ** | `Scenario` quan sát `NotificationPrepared` | Database transaction đã commit nếu event phát trước commit |
-| **Side effect bền vững** | Repository đọc được kết quả sau commit | Broker/email đã giao cho hệ thống ngoài nếu có |
+| **Source published** | `PublishedEvents.ofType(OrderPlaced.class)` by `orderId` | Consumer processed it |
+| **Listener triggered** | Log/spy in listener or trace with correlation ID | Listener completed successfully |
+| **Listener reached business milestone** | `Scenario` observes `NotificationPrepared` | Database transaction committed if event was published pre-commit |
+| **Durable side effects** | Repository reads result after commit | Broker/email delivered to external system, if any |
 
 ```mermaid
 sequenceDiagram
@@ -71,19 +71,19 @@ sequenceDiagram
     participant Store as NotificationStore
 
     Test->>Pub: publish OrderPlaced(orderId)
-    Note over Test,Pub: PublishedEvents có thể thấy event nguồn
+    Note over Test,Pub: PublishedEvents can observe source event
     Pub-->>Rec: Dispatch / schedule callback
-    Pub-->>Test: Stimulus trở về
-    Note over Test,Rec: Nếu async, listener có thể còn chạy
-    Rec->>Store: Ghi NotificationDraft
+    Pub-->>Test: Stimulus returns
+    Note over Test,Rec: If async, listener may still be running
+    Rec->>Store: Write NotificationDraft
     Rec->>Pub: publish NotificationPrepared(orderId)
-    Pub-->>Test: Scenario quan sát event kết quả
-    Test->>Test: Verify payload và side effect
+    Pub-->>Test: Scenario observes outcome event
+    Test->>Test: Verify payload and side effects
 ```
 
-Khi `Scenario` báo không có `NotificationPrepared`, đừng vội sửa logic của `OrderPlaced`. Hãy kiểm tra **từng mốc** theo thứ tự và tìm mốc đầu tiên không có bằng chứng.
+When `Scenario` reports no `NotificationPrepared`, do not rush to edit `OrderPlaced` logic. Inspect **each milestone** in order and locate the first one lacking evidence.
 
-### 2.1. Đừng chờ event nguồn khi mục tiêu là listener hoàn thành
+### 2.1. Do Not Wait for the Source Event When the Goal Is Listener Completion
 
 ```java
 scenario.stimulate(() -> orders.place(orderId))
@@ -91,11 +91,11 @@ scenario.stimulate(() -> orders.place(orderId))
         .toArriveAndVerify(e -> { /* ... */ });
 ```
 
-Nếu nghiệp vụ của `orders.place(…)` thực sự publish `OrderPlaced`, test này chỉ chứng minh **event nguồn tới cơ chế quan sát**. Nó không chứng minh một listener trong module `notifications` đã tạo thông báo. Hãy chờ event kết quả hoặc side effect của chính listener khi đó là hợp đồng cần bảo vệ.
+If `orders.place(…)` genuinely publishes `OrderPlaced`, this test only proves **the source event reached the observation mechanism**. It does not prove a listener in `notifications` created a notification. Wait for the listener's own outcome event or side effect when that is the contract under protection.
 
-### 2.2. PublishedEvents pass nhưng Scenario timeout có mâu thuẫn không?
+### 2.2. Is PublishedEvents Passing While Scenario Times Out a Contradiction?
 
-Không. Ví dụ:
+No. For example:
 
 ```java
 assertThat(events.ofType(OrderPlaced.class)
@@ -103,29 +103,29 @@ assertThat(events.ofType(OrderPlaced.class)
         .hasSize(1);
 ```
 
-Assertion trên nói có đúng **một event nguồn cho một đơn**. Trong khi `Scenario` đang chờ **`NotificationPrepared`** của listener. Hai điều kiện có thể độc lập: nguồn publish đúng nhưng consumer bị thiếu, lỗi hoặc chưa đến mốc phát kết quả.
+The assertion above states there was exactly **one source event for an order**. Meanwhile `Scenario` is waiting for **`NotificationPrepared`** from the listener. The two conditions are independent: the source published correctly while the consumer was missing, failed, or never reached the outcome-publishing point.
 
-Một cách chẩn đoán tốt là tạo **test publisher contract riêng** và **test listener contract riêng**, thay vì để một timeout che khuất thông tin về tất cả các bước.
+A good diagnostic habit is writing a **separate publisher contract test** and a **separate listener contract test**, instead of letting a single timeout obscure information about all steps.
 
-## 3. Phân biệt ba loại thất bại
+## 3. Distinguishing Three Failure Categories
 
-| Triệu chứng nổi bật | Pha xảy ra | Cần kiểm tra |
+| Prominent symptom | Phase occurred | What to inspect |
 | --- | --- | --- |
-| `Failed to load ApplicationContext`, `NoSuchBeanDefinitionException` | Trước khi `@Test` chạy | Wiring, bean scope, profile, datasource, bootstrap |
-| `Scenario` chờ event nhưng hết timeout | Context đã khởi tạo, stimulus đã được thực hiện | Nguồn, listener, transaction, predicate, async |
-| `ApplicationModules.verify()` báo dependency violation | Kiểm chứng kiến trúc module | Public API, named interface, cycle, allowedDependencies |
+| `Failed to load ApplicationContext`, `NoSuchBeanDefinitionException` | Before `@Test` runs | Wiring, bean scope, profile, datasource, bootstrap |
+| `Scenario` waits for event and times out | Context initialized, stimulus executed | Source, listener, transaction, predicate, async |
+| `ApplicationModules.verify()` reports dependency violation | Module architecture verification | Public API, named interface, cycles, allowedDependencies |
 
-Một hệ thống có thể **đồng thời** có những vấn đề trên. Nhưng một test `Scenario` timeout không nên được “sửa” bằng cách tắt `ApplicationModules.verify()`; một violation kiến trúc cũng không được giải quyết chỉ nhờ tăng timeout.
+A system can suffer from these issues **simultaneously**. Yet a `Scenario` timeout must not be "fixed" by disabling `ApplicationModules.verify()`; nor is an architectural violation solved simply by raising a timeout.
 
-## 4. Case study: module consumer chạy async
+## 4. Case Study: Async Consumer Module
 
-Ví dụ chạy Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter và AssertJ. Sử dụng hai module:
+The example uses Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter, and AssertJ. Two modules are used:
 
 ```text
 src/main/java/com/example/shop/
 ├── ShopApplication.java               # @SpringBootApplication
 ├── orders/
-│   └── OrderPlaced.java                # event public của orders
+│   └── OrderPlaced.java                # public event of orders
 └── notifications/
     ├── NotificationDraft.java
     ├── NotificationPrepared.java
@@ -137,11 +137,11 @@ src/test/java/com/example/shop/notifications/
     └── NotificationScenarioTests.java
 ```
 
-**Điểm thiết kế quan trọng:** Test `NotificationScenarioTests` nằm trong **module consumer `notifications`**. Nó publish trực tiếp một event public `OrderPlaced` làm stimulus, kiểm tra riêng năng lực xử lý của `notifications`, không yêu cầu khởi động service nội bộ của `orders`.
+**Key design point:** `NotificationScenarioTests` lives inside the **consumer module `notifications`**. It directly publishes a public `OrderPlaced` event as stimulus, testing `notifications`'s processing capability in isolation without needing to start `orders`'s internal services.
 
-Module consumer cần import một **public event type** từ module publisher; dependency này phải hợp lệ theo các quy tắc kiến trúc của ứng dụng. Bài test chỉ minh họa xử lý event, không thay thế kiểm tra kiến trúc `ApplicationModules.verify()`.
+The consumer module must import a **public event type** from the publisher module; this dependency must be permitted under the application's architectural rules. This test only illustrates event handling and does not replace `ApplicationModules.verify()`.
 
-Thêm test dependency Maven theo Spring Modulith BOM tương thích với Spring Boot:
+Add the Maven test dependency using a Spring Modulith BOM compatible with Spring Boot:
 
 ```xml
 <dependency>
@@ -151,9 +151,9 @@ Thêm test dependency Maven theo Spring Modulith BOM tương thích với Spring
 </dependency>
 ```
 
-### 4.1. Event nguồn từ orders
+### 4.1. Source Event from orders
 
-Tệp `src/main/java/com/example/shop/orders/OrderPlaced.java`:
+File `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
 ```java
 package com.example.shop.orders;
@@ -166,11 +166,11 @@ public record OrderPlaced(
 }
 ```
 
-`OrderPlaced` là dữ liệu công khai, không mang JPA entity hay implementation nội bộ. `orderId` làm khóa tương quan để test không nhận nhầm event của giao dịch khác.
+`OrderPlaced` is public data, carrying no JPA entity or internal implementation. `orderId` serves as the correlation key so the test does not pick up events from another transaction by mistake.
 
-### 4.2. Event kết quả và trạng thái của notifications
+### 4.2. Outcome Event and State of notifications
 
-Tệp `NotificationPrepared.java`:
+File `NotificationPrepared.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -184,7 +184,7 @@ public record NotificationPrepared(
 }
 ```
 
-Tệp `NotificationDraft.java`:
+File `NotificationDraft.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -198,7 +198,7 @@ public record NotificationDraft(
 }
 ```
 
-Tệp `NotificationStore.java`:
+File `NotificationStore.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -229,11 +229,11 @@ public class NotificationStore {
 }
 ```
 
-Store trong bộ nhớ chỉ để minh họa một side effect có thể quan sát. `ConcurrentHashMap` phù hợp với truy cập nhiều thread trong một JVM; nó **không phải database bền vững** và không thay thế unique constraint/idempotency khi có nhiều instance.
+The in-memory store merely illustrates an observable side effect. `ConcurrentHashMap` supports concurrent multi-thread access within a single JVM; it is **not a durable database** and does not replace unique constraints/idempotency across multiple instances.
 
-### 4.3. Listener bất đồng bộ
+### 4.3. Asynchronous Listener
 
-Tệp `NotificationPreparationListener.java`:
+File `NotificationPreparationListener.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -266,7 +266,7 @@ public class NotificationPreparationListener {
                 "ORDER_PLACED");
 
         if (store.saveIfAbsent(draft)) {
-            // Đây là mốc kết quả sau khi store demo đã ghi.
+            // This is the outcome milestone after the demo store has saved.
             publisher.publishEvent(new NotificationPrepared(
                     draft.orderId(),
                     draft.customerId(),
@@ -276,7 +276,7 @@ public class NotificationPreparationListener {
 }
 ```
 
-Tệp `NotificationAsyncConfiguration.java`:
+File `NotificationAsyncConfiguration.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -290,13 +290,13 @@ class NotificationAsyncConfiguration {
 }
 ```
 
-`@EnableAsync` bật cơ chế xử lý bất đồng bộ bằng `@Async`; phải đảm bảo configuration này có trong test context và listener là Spring bean. Trong production cần executor được cấu hình có chủ đích, chính sách xử lý lỗi và observability.
+`@EnableAsync` activates asynchronous execution via `@Async`; ensure this configuration is present in the test context and the listener is a Spring bean. In production, configure an intentional executor, error-handling policy, and observability.
 
-**Ngữ nghĩa trong ví dụ:** `NotificationPrepared` có nghĩa listener đã lưu một `NotificationDraft` vào **store bộ nhớ**. Không suy ra đã gửi email hoặc commit database. Nếu thay store bằng JPA, thời điểm publish event kết quả và thời điểm commit phải được kiểm chứng riêng.
+**Semantics in the example:** `NotificationPrepared` means the listener saved a `NotificationDraft` into the **in-memory store**. Do not infer that an email was sent or a database committed. If replacing the store with JPA, the timing of outcome event publication and database commit must be verified separately.
 
-## 5. Viết Scenario đúng cách: kích hoạt rồi chờ theo orderId
+## 5. Writing Scenario Properly: Stimulate Then Wait by orderId
 
-Tệp `src/test/java/com/example/shop/notifications/NotificationScenarioTests.java`:
+File `src/test/java/com/example/shop/notifications/NotificationScenarioTests.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -356,31 +356,31 @@ class NotificationScenarioTests {
 }
 ```
 
-### 5.1. Vì sao cách này không bị race như assertion tức thì?
+### 5.1. Why Does This Avoid Race Conditions Unlike Immediate Assertions?
 
-`Scenario` tổ chức cả **stimulus** và bước chờ kết quả theo API testing của Spring Modulith. Ta không thực hiện `publisher.publishEvent(…)` xong, đợi một khoảng tự đoán rồi mới assert event kết quả.
+`Scenario` coordinates both the **stimulus** and the outcome wait step via the Spring Modulith testing API. We do not call `publisher.publishEvent(…)`, wait an arbitrary guessed duration, and then assert the outcome event.
 
-Ba phép kiểm có vai trò riêng:
+The three checks serve distinct roles:
 
-1. `Scenario` chờ `NotificationPrepared` **đúng `orderId`** và kiểm tra nội dung.
-2. `PublishedEvents` xác nhận đúng một `OrderPlaced` được publish trong bài test.
-3. `NotificationStore` xác nhận side effect của listener với payload chính xác.
+1. `Scenario` waits for `NotificationPrepared` **with the matching `orderId`** and checks its contents.
+2. `PublishedEvents` confirms exactly one `OrderPlaced` was published during the test.
+3. `NotificationStore` confirms the listener's side effect with the exact payload.
 
-Ba bằng chứng không thay thế lẫn nhau. Một test chỉ thấy `OrderPlaced` không biết listener thành công; một test chỉ chờ event kết quả cũng có thể bỏ sót payload hoặc trạng thái lưu sai.
+The three pieces of evidence do not replace one another. A test seeing only `OrderPlaced` does not know the listener succeeded; a test waiting only for the outcome event could still miss an invalid payload or stored state.
 
-### 5.2. Vì sao matching(orderId) quan trọng?
+### 5.2. Why Does matching(orderId) Matter?
 
-Không lọc ID:
+Without ID filtering:
 
 ```java
 .andWaitForEventOfType(NotificationPrepared.class)
 .toArriveAndVerify(event -> {
-    // Có thể nhận event của đơn khác nếu test context có
-    // nhiều công việc bất đồng bộ đồng thời.
+    // May receive an event from another order if the test context
+    // has multiple concurrent async tasks running.
 });
 ```
 
-Lọc theo khóa tương quan:
+Filtering by correlation key:
 
 ```java
 .andWaitForEventOfType(NotificationPrepared.class)
@@ -390,9 +390,9 @@ Lọc theo khóa tương quan:
 });
 ```
 
-Một predicate quá rộng có thể khiến test **pass sai** vì kết quả của giao dịch khác. Một predicate quá hẹp hoặc so nhầm `customerId` với `orderId` sẽ khiến `Scenario` **timeout** dù listener đã phát event.
+An overly broad predicate can cause a test to **pass falsely** on another transaction's result. An overly narrow predicate or accidentally comparing `customerId` against `orderId` will make `Scenario` **time out** even though the listener published the event.
 
-### 5.3. Vì sao không dùng Thread.sleep?
+### 5.3. Why Not Use Thread.sleep?
 
 ```java
 publisher.publishEvent(new OrderPlaced(orderId, customerId));
@@ -400,19 +400,19 @@ Thread.sleep(300);
 assertThat(events.ofType(NotificationPrepared.class)).hasSize(1);
 ```
 
-Ba vấn đề:
+Three problems:
 
-- Listener có thể hoàn thành sau 300 ms trên CI và test fail không ổn định.
-- Nếu hoàn thành sau 1 ms thì vẫn phải ngủ 300 ms không cần thiết.
-- Không có cơ chế đảm bảo event quan sát đúng `orderId`.
+- The listener might finish after 300 ms in CI, making the test flaky.
+- If it finishes in 1 ms, you still waste 300 ms sleeping needlessly.
+- There is no mechanism ensuring the observed event matches the right `orderId`.
 
-`Scenario` chờ một **điều kiện nghiệp vụ** với giới hạn thời gian thực phù hợp. Không xem việc tăng thời gian chờ như giải pháp mặc định khi event thực tế không bao giờ xuất hiện.
+`Scenario` waits for a **business condition** with a sensible real time limit. Never treat raising the wait time as a default fix when the event in reality never appears.
 
-## 6. Case lỗi thứ nhất: test nằm sai module, listener không được bootstrap
+## 6. Failure Case 1: Test in the Wrong Module, Listener Not Bootstrapped
 
-Đây là nguyên nhân rất quan trọng trong Spring Modulith.
+This is a very important cause in Spring Modulith.
 
-Giả sử bạn đặt test `OrderPlacedScenarioTests` trong package `com.example.shop.orders`:
+Suppose you place `OrderPlacedScenarioTests` inside package `com.example.shop.orders`:
 
 ```java
 package com.example.shop.orders;
@@ -421,138 +421,138 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 
 @ApplicationModuleTest
 class OrderPlacedScenarioTests {
-    // Đang thử chờ NotificationPrepared của notifications.
+    // Trying to wait for NotificationPrepared from notifications.
 }
 ```
 
-Theo phạm vi module test mặc định, Spring bootstrap **module orders**, không tự động bootstrap các consumer `notifications` chỉ vì module đó lắng nghe `orders.OrderPlaced`.
+Under default module test scoping, Spring bootstraps the **`orders` module** and does not automatically bootstrap the `notifications` consumer just because it listens to `orders.OrderPlaced`.
 
 ```text
-Test trong orders, mode STANDALONE:
-  orders.OrderService           [có]
-  notifications.NotificationPreparationListener [có thể không có]
+Test in orders, STANDALONE mode:
+  orders.OrderService           [present]
+  notifications.NotificationPreparationListener [may be absent]
 
-orders.publishEvent(OrderPlaced) → đã publish
-  nhưng không có listener notifications trong context
-  → NotificationPrepared không xuất hiện
+orders.publishEvent(OrderPlaced) → published
+  but no notifications listener in context
+  → NotificationPrepared never appears
   → Scenario timeout
 ```
 
-### 6.1. Vì sao DIRECT_DEPENDENCIES chưa chắc sửa được?
+### 6.1. Why Might DIRECT_DEPENDENCIES Still Not Fix It?
 
-`@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` mở rộng theo **các module mà module đang test phụ thuộc trực tiếp**. Nếu module `notifications` là **consumer** của event thuộc `orders`, hướng static dependency có thể là:
+`@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` expands along **the modules the test's module directly depends on**. If `notifications` is a **consumer** of an event from `orders`, the static dependency direction is likely:
 
 ```text
-notifications → orders (import OrderPlaced)
+notifications → orders (imports OrderPlaced)
 ```
 
-Chứ không phải:
+Not:
 
 ```text
 orders → notifications
 ```
 
-Vậy khi test nằm trong `orders`, bật `DIRECT_DEPENDENCIES` **không tự bảo đảm** đưa module `notifications` vào context. Kể cả `ALL_DEPENDENCIES` cũng đi theo quan hệ phụ thuộc của module đang test, không có nghĩa toàn bộ **dependent modules** được khởi động.
+So when the test lives in `orders`, enabling `DIRECT_DEPENDENCIES` **does not automatically** pull `notifications` into the context. Even `ALL_DEPENDENCIES` follows dependencies of the module under test, which does not mean all **dependent modules** are started.
 
-### 6.2. Chọn cách sửa theo mục tiêu test
+### 6.2. Choose the Fix Based on the Test Objective
 
-| Mục tiêu thực sự | Vị trí/cách test | Có chờ `NotificationPrepared` không? |
+| Actual objective | Test location/approach | Should you wait for `NotificationPrepared`? |
 | --- | --- | --- |
-| Chứng minh `orders` publish đúng event | `@ApplicationModuleTest` trong `orders` + `PublishedEvents` | Không bắt buộc |
-| Chứng minh `notifications` xử lý `OrderPlaced` | `@ApplicationModuleTest` trong `notifications`, publish event làm stimulus | Có |
-| Chứng minh toàn luồng orders → notifications | Integration test bootstrap **cả hai module thật** | Có |
+| Prove `orders` publishes the right event | `@ApplicationModuleTest` in `orders` + `PublishedEvents` | Not required |
+| Prove `notifications` handles `OrderPlaced` | `@ApplicationModuleTest` in `notifications`, publishing event as stimulus | Yes |
+| Prove full `orders → notifications` flow | Integration test bootstrapping **both real modules** | Yes |
 
-Nếu dùng integration test toàn ứng dụng như `@SpringBootTest`, nó có thể bao gồm cả publisher và consumer, nhưng đánh đổi thời gian và mức cô lập. Đừng đổi mọi module test thành full context chỉ để dập một timeout; hãy rõ mục tiêu.
+If you use a full-application integration test like `@SpringBootTest`, it can include both publisher and consumer, at the cost of execution time and isolation. Do not convert every module test to full context just to silence a timeout; keep your objective explicit.
 
-### 6.3. Chẩn đoán listener có thực sự tồn tại trong context
+### 6.3. Diagnosing Whether the Listener Exists in the Context
 
-Kiểm tra:
+Check:
 
-- Class listener có `@Component`/`@Service` và nằm trong module được bootstrap không?
-- `@EventListener` có đúng method signature, nhận đúng loại event không?
-- Có `@Profile` hoặc `@ConditionalOnProperty` khiến listener bị loại không?
-- Class có bị đặt vào package module khác, ngoài phạm vi `@ApplicationModuleTest` không?
-- Nếu listener phụ thuộc database/gateway, context đã khởi tạo được bean đó chưa?
+- Does the listener class have `@Component`/`@Service` and reside in a bootstrapped module?
+- Does `@EventListener` have the right method signature accepting the exact event type?
+- Is there a `@Profile` or `@ConditionalOnProperty` excluding the listener?
+- Was the class placed in another module's package outside the `@ApplicationModuleTest` scope?
+- If the listener depends on a database/gateway, did the context successfully instantiate that bean?
 
-Nếu listener không được đăng ký mà không có exception khởi tạo, `Scenario` có thể timeout thay vì nhận lỗi `NoSuchBeanDefinitionException`: vì publisher không nhất thiết cần inject listener qua constructor.
+If a listener is not registered without throwing an instantiation exception, `Scenario` may time out instead of failing with `NoSuchBeanDefinitionException`: because the publisher does not necessarily inject the listener through its constructor.
 
-## 7. Case lỗi thứ hai: predicate và event type không khớp
+## 7. Failure Case 2: Mismatched Predicate and Event Type
 
-Một listener có thể publish `NotificationPrepared` nhưng test chờ một event hoặc ID khác.
+A listener may publish `NotificationPrepared` while the test waits for a different event or ID.
 
-### 7.1. Chờ nhầm loại event
+### 7.1. Waiting for the Wrong Event Type
 
 ```java
-// Listener phát NotificationPrepared.
+// Listener publishes NotificationPrepared.
 publisher.publishEvent(new NotificationPrepared(
         orderId, customerId, "ORDER_PLACED"));
 
-// Test lại chờ NotificationSent: không cùng contract.
+// Test waits for NotificationSent: different contract.
 .andWaitForEventOfType(NotificationSent.class)
 ```
 
-Hai dòng thuộc hai vị trí code riêng, được đặt cạnh nhau để so sánh, không phải một đoạn Java tự chứa. Nếu contract chỉ nói “chuẩn bị thông báo”, event `NotificationSent` (nếu có) có thể là mốc sau khi vận chuyển thành công; đổi listener để phát sai mốc chỉ nhằm làm test xanh là không đúng.
+These two lines belong to two separate places in code, placed side by side for comparison rather than being a self-contained Java snippet. If the contract only specifies "notification prepared", `NotificationSent` (if it exists) might mark a later milestone after actual delivery; changing the listener to emit the wrong milestone just to turn a test green is incorrect.
 
-### 7.2. So nhầm khóa tương quan
+### 7.2. Comparing the Wrong Correlation Key
 
 ```java
 UUID orderId = UUID.randomUUID();
 UUID customerId = UUID.randomUUID();
 
-// Sai: orderId đang được so với customerId.
+// Wrong: orderId is being compared against customerId.
 .matching(e -> customerId.equals(e.orderId()))
 ```
 
-Predicate không match nên `Scenario` không nhận event phù hợp dù event đã publish. Với cùng loại event, ưu tiên **lọc theo ID giao dịch** và assert các field payload khác trong `toArriveAndVerify(…)`.
+Because the predicate never matches, `Scenario` never receives a qualifying event even though the event was published. Within the same event type, prefer **filtering by transaction ID** and asserting other payload fields inside `toArriveAndVerify(…)`.
 
-### 7.3. Event bị biến đổi qua wrapper hoặc hợp đồng đã đổi
+### 7.3. Event Transformed via Wrapper or Changed Contract
 
-Ví dụ service trước đây phát `NotificationPrepared`, nay đổi sang `NotificationQueued` để phản ánh một bước xử lý khác. Test phải được cập nhật **theo hợp đồng mới đã được chấp thuận**, không chỉ sửa tên để timeout biến mất. Một tên event mới có thể mang ngữ nghĩa khác nhau về commit/delivery.
+For example, a service previously emitted `NotificationPrepared` and now emits `NotificationQueued` to represent a different processing step. The test must be updated **to match the newly approved contract**, rather than blindly renaming strings until the timeout vanishes. A new event name may carry different commit/delivery semantics.
 
-Trong môi trường Spring event, cũng cần phân biệt event payload thật với wrapper/transport message nếu ứng dụng dùng event adapter hoặc integration bus. Test `Scenario` đang quan sát **Spring application events trong context**, không tự động bắt message được gửi trên một broker bên ngoài JVM.
+In a Spring event environment, also distinguish actual event payloads from wrapper/transport messages if the application uses event adapters or an integration bus. A `Scenario` test observes **Spring application events within the context**, and does not automatically intercept messages dispatched over an out-of-JVM broker.
 
-## 8. Case lỗi thứ ba: transactional listener chưa được kích hoạt
+## 8. Failure Case 3: Transactional Listener Not Triggered
 
-`@TransactionalEventListener` chỉ xử lý event theo pha transaction đã định. Phổ biến nhất là:
+`@TransactionalEventListener` only processes events during the configured transaction phase. Most commonly:
 
 ```java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 public void on(OrderPlaced event) {
-    // Chỉ xử lý khi transaction nguồn commit thành công.
+    // Only executes when the source transaction commits successfully.
 }
 ```
 
-Đoạn trên là method minh họa; cần import `TransactionalEventListener`, `TransactionPhase` và event type. Với `fallbackExecution` mặc định là `false`, event publish **ngoài một transaction đang hoạt động** không kích hoạt listener transaction-bound theo pha đã chọn.
+The snippet above is an illustrative method; import `TransactionalEventListener`, `TransactionPhase`, and the event type. With the default `fallbackExecution = false`, an event published **outside an active transaction** does not trigger the transaction-bound listener for the selected phase.
 
-### 8.1. Bốn trạng thái publish/commit
+### 8.1. Four Publish/Commit States
 
-| Nguồn publish event | `PublishedEvents` có thể thấy `OrderPlaced`? | Listener `AFTER_COMMIT` có chạy? |
+| Event publishing context | Can `PublishedEvents` see `OrderPlaced`? | Does `AFTER_COMMIT` listener run? |
 | --- | --- | --- |
-| Trong transaction đang mở | Có | Chưa, vì chưa commit |
-| Trong transaction commit thành công | Có | Được kích hoạt sau commit |
-| Trong transaction rollback | Có thể vẫn thấy event đã publish | Không |
-| Ngoài transaction, `fallbackExecution = false` | Có thể thấy event | Không |
+| Inside an open transaction | Yes | Not yet, because not committed |
+| Inside a committed transaction | Yes | Triggered after commit |
+| Inside a rolled-back transaction | May still see published event | No |
+| Outside a transaction, `fallbackExecution = false` | May see event | No |
 
-Vì thế, `Scenario` chờ `NotificationPrepared` có thể timeout do **không có commit** chứ không do thiếu `@EventListener`.
+Therefore, `Scenario` waiting for `NotificationPrepared` can time out due to **no commit occurring**, not because `@EventListener` is missing.
 
-### 8.2. Test @Transactional tự rollback
+### 8.2. @Transactional Tests That Auto-Rollback
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 @Transactional
 @Test
 void expectsAfterCommitListener(Scenario scenario) {
-    // Test transaction có thể rollback sau method,
-    // nên callback AFTER_COMMIT chưa được kích hoạt khi chờ.
+    // The test transaction may roll back after the method,
+    // so the AFTER_COMMIT callback is not triggered while waiting.
 }
 ```
 
-Trong nhiều Spring integration test, phương thức test `@Transactional` thường được rollback sau khi test kết thúc. Nếu `Scenario` đang đợi listener `AFTER_COMMIT` **ngay trong method**, transaction test chưa commit, dẫn đến timeout.
+In many Spring integration tests, `@Transactional` test methods are rolled back once the test finishes. If `Scenario` waits for an `AFTER_COMMIT` listener **inside that method**, the test transaction has not committed yet, leading to a timeout.
 
-### 8.3. Chủ động commit stimulus bằng TransactionTemplate
+### 8.3. Explicitly Committing the Stimulus with TransactionTemplate
 
-Đối với integration test có `PlatformTransactionManager`, có thể để `Scenario` điều phối stimulus chứa một transaction được commit:
+For integration tests with a `PlatformTransactionManager`, you can have `Scenario` execute a stimulus wrapped in a committed transaction:
 
 ```java
 TransactionTemplate tx = new TransactionTemplate(
@@ -569,29 +569,29 @@ scenario.stimulate(() ->
                         .isEqualTo(customerId));
 ```
 
-Đây là **đoạn thân test** giả định `transactionManager`, `publisher`, `scenario`, `orderId` và `customerId` có sẵn. Cần import `TransactionTemplate` và bean transaction manager phù hợp. Không đặt nó dưới một test transaction bên ngoài rồi mặc định inner transaction đã commit: propagation mặc định `REQUIRED` có thể chỉ tham gia transaction hiện hữu. Khi cần kiểm soát commit độc lập, tránh test transaction bao ngoài hoặc cấu hình propagation đúng theo thiết kế.
+This is a **test body snippet** assuming `transactionManager`, `publisher`, `scenario`, `orderId`, and `customerId` are available. Import `TransactionTemplate` and wire the appropriate transaction manager bean. Do not nest this under an outer `@Transactional` test and assume the inner transaction committed: default `REQUIRED` propagation merely joins the existing transaction. When independent commit control is needed, avoid an outer test transaction or configure propagation per design.
 
-**Đặc biệt:** listener chỉ chạy hậu commit khi event được publish trong một **transaction tương ứng**, không phải chỉ vì Spring có DataSource.
+**Specifically:** a listener only runs post-commit when the event is published inside an **active transaction**, not merely because Spring has a DataSource.
 
 ### 8.4. @ApplicationModuleListener
 
-Spring Modulith hỗ trợ `@ApplicationModuleListener` để viết listener theo mô hình application module và xử lý sự kiện gắn với cơ chế bất đồng bộ/giao dịch. Cách thực thi và hạ tầng đi kèm cần đối chiếu với phiên bản đang dùng.
+Spring Modulith supports `@ApplicationModuleListener` for writing application-module listeners that handle events tied to asynchronous/transactional semantics. Exact execution details and supporting infrastructure should be checked against your version.
 
-Khi test một listener dạng này, cần kiểm tra:
+When testing such a listener, verify:
 
-1. Listener có nằm trong test context không?
-2. Event nguồn có được publish trong transaction và commit không?
-3. Executor có thực thi callback không?
-4. Listener có hoàn tất và phát event kết quả hợp đồng không?
-5. Nếu có Event Publication Registry, publication target có đang chờ hoặc được đánh dấu hoàn tất không?
+1. Is the listener present in the test context?
+2. Was the source event published inside a transaction that committed?
+3. Did the executor run the callback?
+4. Did the listener finish and publish the contract's outcome event?
+5. If using the Event Publication Registry, is the publication target pending or marked complete?
 
-Không coi `@ApplicationModuleListener` và `@EventListener` đồng bộ là hoàn toàn tương đương về thời điểm callback. Càng không được dùng `Scenario` chờ kết quả hậu commit khi test chưa tạo điều kiện commit thực.
+Do not treat `@ApplicationModuleListener` and synchronous `@EventListener` as completely identical in callback timing. Above all, do not use `Scenario` to wait for post-commit outcomes if the test never creates a real commit.
 
-## 9. Case lỗi thứ tư: lỗi trong worker thread hoặc listener
+## 9. Failure Case 4: Errors in Worker Thread or Listener
 
-Với `@Async`, event có thể đã được dispatch nhưng callback ném exception trong một worker thread. Test gọi `publishEvent(…)` có thể trả về bình thường; exception của một `void` async listener **không nhất thiết được ném ngược về thread của test**.
+With `@Async`, an event may be dispatched while the callback throws an exception on a worker thread. The test calling `publishEvent(…)` can return normally; an exception in a `void` async listener **is not necessarily propagated back to the test thread**.
 
-Ví dụ listener lỗi trước khi phát event kết quả:
+Example of a listener failing before emitting the outcome event:
 
 ```java
 @Async
@@ -607,100 +607,100 @@ public void on(OrderPlaced event) {
 }
 ```
 
-Đoạn này minh họa một listener trong class đã có các dependency `templateRepository` và `publisher`, không phải source file tự chứa. Nếu repository không tìm thấy template:
+This snippet illustrates a listener in a class that already holds `templateRepository` and `publisher` dependencies, not a self-contained source file. If the repository cannot find the template:
 
-- `OrderPlaced` vẫn có thể đã publish đúng một lần.
-- Listener được gọi, nhưng lỗi trước khi publish `NotificationPrepared`.
-- `Scenario` chờ kết quả timeout.
-- Log/executor exception handler có thể chứa dấu vết lỗi thật.
+- `OrderPlaced` may still have been published once.
+- The listener was invoked, yet failed before publishing `NotificationPrepared`.
+- `Scenario` waiting for the outcome times out.
+- Logs/executor exception handlers may hold the real failure trace.
 
-### 9.1. Ghi log đúng correlation ID
+### 9.1. Log with the Right Correlation ID
 
-Trong listener, hãy ghi trạng thái với `orderId` hoặc `eventId` ổn định để liên kết những log:
+Inside listeners, log state alongside a stable `orderId` or `eventId` to correlate entries:
 
 ```text
 event.source       orderId=... type=OrderPlaced
 listener.started   orderId=... listener=NotificationPreparationListener
 listener.failed    orderId=... reason=TemplateNotFound
-event.result       orderId=... type=NotificationPrepared  (không có)
+event.result       orderId=... type=NotificationPrepared  (absent)
 ```
 
-Đây là **định dạng log gợi ý**, không phải log thực tế đã thu thập. Không ghi PII hoặc payload nhạy cảm vào log; dùng ID tương quan và thông tin kỹ thuật đủ chẩn đoán.
+This is a **suggested log format**, not actual collected logs. Do not log PII or sensitive payloads; include correlation IDs and technical details sufficient for diagnosis.
 
-### 9.2. Exception không đồng nghĩa event chưa publish
+### 9.2. An Exception Does Not Mean the Event Was Not Published
 
-`assertThatThrownBy(() -> publisher.publishEvent(source))` có thể hữu ích với listener đồng bộ truyền lỗi ngược lên multicaster; nó **không phải** cách tổng quát để bắt lỗi ở listener `@Async`. Với async, phải quan sát kết quả hoặc trạng thái thất bại riêng; tránh dựa vào propagation exception từ thread test.
+`assertThatThrownBy(() -> publisher.publishEvent(source))` can help with synchronous listeners propagating errors back to the multicaster; it is **not** a general way to catch errors in `@Async` listeners. For async, observe outcomes or failure state directly rather than relying on exception propagation to the test thread.
 
-### 9.3. EventPublicationRegistry và retry
+### 9.3. EventPublicationRegistry and Retries
 
-Trong hệ thống Spring Modulith có Event Publication Registry, trạng thái publication có thể giúp tìm listener target nào chưa hoàn tất theo cơ chế hỗ trợ. Cần phân biệt:
+In a Spring Modulith system with the Event Publication Registry, publication status can help reveal which listener target has not completed under the supported mechanism. Distinguish:
 
-| Bằng chứng | Kết luận thích hợp |
+| Evidence | Appropriate conclusion |
 | --- | --- |
-| `PublishedEvents` có `OrderPlaced` | Event nguồn được publish trong phạm vi test |
-| Registry có publication target đang chờ | Có công việc listener được theo dõi, chưa được đánh dấu hoàn tất |
-| Registry đánh dấu hoàn tất | Cơ chế publication đã ghi nhận completion theo semantics tương ứng |
-| `Scenario` thấy `NotificationPrepared` | Event kết quả đã đến bộ quan sát trong thời gian chờ |
-| Repository sau commit có `NotificationDraft` | Side effect dữ liệu được lưu theo contract |
+| `PublishedEvents` has `OrderPlaced` | Source event was published within the test scope |
+| Registry shows pending publication target | Listener work is tracked and not yet marked completed |
+| Registry marks completion | Publication mechanism recorded completion per its semantics |
+| `Scenario` observes `NotificationPrepared` | Outcome event reached the observer within the wait window |
+| Repository after commit holds `NotificationDraft` | Data side effect persisted per contract |
 
-Một event nguồn có thể được theo dõi cho **nhiều listener target**; số publication registry không nhất thiết bằng số lần publish. Registry cũng không tự chứng minh email đã đến người nhận cuối. Không dùng việc xóa record registry để che một listener lỗi trong test.
+One source event can be tracked for **multiple listener targets**; registry publication count does not necessarily equal publish count. Nor does the registry itself prove an email reached the end user. Never delete registry records to hide a failing listener in tests.
 
-## 10. Case lỗi thứ năm: event đã tới nhưng Scenario vẫn không pass
+## 10. Failure Case 5: Event Arrived Yet Scenario Still Fails
 
-Một số tình huống xảy ra ngay trong **test logic**:
+Some issues occur directly inside **test logic**:
 
-### 10.1. Publish trước khi tổ chức bước chờ
+### 10.1. Publishing Before Setting Up the Wait Step
 
 ```java
 publisher.publishEvent(new OrderPlaced(orderId, customerId));
 
-// Không nên coi đây là cách chuẩn để chờ kết quả của stimulus ở trên:
+// Do not treat this as a standard way to wait for the stimulus above:
 scenario.stimulate(() -> { })
         .andWaitForEventOfType(NotificationPrepared.class)
         .matching(e -> orderId.equals(e.orderId()))
         .toArriveAndVerify(e -> { /* ... */ });
 ```
 
-Mẫu này tạo khoảng thời gian giữa stimulus thật và cơ chế `Scenario` điều phối quan sát. Trong một số bối cảnh event có thể đến trước khi bước chờ được thiết lập theo cách ta mong đợi. Cách rõ ràng hơn là **đưa lệnh publish vào `scenario.stimulate(…)`**.
+This pattern leaves a gap between the real stimulus and `Scenario`'s observation setup. In some contexts, the event can arrive before the wait step is established as expected. The clean approach is **putting the publish call inside `scenario.stimulate(…)`**.
 
-### 10.2. Predicate dùng dữ liệu chưa chuẩn hóa
+### 10.2. Predicate Using Unnormalized Data
 
-Ví dụ `orderId` là UUID trong event, nhưng test so với chuỗi đã format hoặc dữ liệu của fixture khác. `matching(…)` không khớp thì sự kiện bị loại khỏi điều kiện chờ.
+For instance, `orderId` is a UUID in the event, while the test compares against a formatted string or another fixture's data. When `matching(…)` returns false, the event is filtered out of the wait condition.
 
-Hãy kiểm tra:
+Verify:
 
-- Các bên dùng cùng kiểu ID và cùng định nghĩa correlation key?
-- Event có mang ID trước/sau khi mapping?
-- Test có tạo một ID mới ngoài stimulus thay vì giữ nguyên ID đã gửi không?
-- Có event từ test khác đang cùng thực thi và vô tình thỏa predicate quá rộng không?
+- Do both sides use the same ID type and correlation key definition?
+- Does the event carry the ID before or after mapping?
+- Did the test generate a fresh ID outside the stimulus instead of reusing the dispatched ID?
+- Could an event from another concurrent test accidentally satisfy an overly broad predicate?
 
-### 10.3. Timeout quá ngắn hoặc hệ thống bị chậm
+### 10.3. Timeout Too Short or System Slowness
 
-Giới hạn chờ hữu hạn là cần thiết để CI không treo, nhưng đừng chọn một con số chỉ đủ trong laptop không tải. Nếu event **thực sự** xuất hiện muộn trên máy CI, cần xem executor queue, thread pool, network, database, lock và thời gian xử lý.
+A finite wait limit is necessary so CI does not hang, yet do not pick a value that only works on an idle laptop. If events **genuinely** arrive late on CI runners, check executor queues, thread pools, network, database, locks, and processing time.
 
-Chỉ **điều chỉnh timeout** sau khi có bằng chứng event có khả năng đến và độ trễ đó nằm trong SLA/test envelope. Nếu listener chưa được đăng ký hoặc transaction luôn rollback, tăng timeout chỉ làm test đợi lâu hơn trước khi fail.
+Only **adjust timeouts** when evidence shows the event can arrive and that latency fits within the SLA/test envelope. If the listener is unregistered or the transaction always rolls back, raising the timeout merely makes the test wait longer before failing.
 
-### 10.4. Chờ một event không chứng minh không có duplicate
+### 10.4. Waiting for One Event Does Not Prove No Duplicates Exist
 
-`Scenario` chờ một `NotificationPrepared` phù hợp rồi pass; một event kết quả trùng có thể xuất hiện về sau. Nếu hợp đồng yêu cầu đúng một notification cho mỗi đơn, cần thêm idempotency và assertion trạng thái bền vững hoặc kiểm tra số lần publish tại một điểm hoàn tất có kiểm soát.
+`Scenario` waits for one matching `NotificationPrepared` and passes; a duplicate outcome event could still arrive afterwards. If the contract requires at most one notification per order, add idempotency and persistent state assertions or verify publish counts at a controlled completion point.
 
-Đây là giới hạn của **bằng chứng chờ đến khi điều kiện đúng**, không phải lỗi trong `Scenario`.
+This is a limitation of **waiting until a condition is satisfied**, not a bug in `Scenario`.
 
-## 11. Khi listener không phát event kết quả
+## 11. When the Listener Publishes No Outcome Event
 
-Nhiều consumer chỉ ghi database, cập nhật audit hoặc gọi external gateway. Khi đó `andWaitForEventOfType(NotificationPrepared.class)` sẽ timeout **theo thiết kế** nếu không có event `NotificationPrepared`.
+Many consumers only write to a database, update audit logs, or call external gateways. In that case, `andWaitForEventOfType(NotificationPrepared.class)` will time out **by design** if no `NotificationPrepared` exists.
 
-Chọn một điều kiện phản ánh hợp đồng:
+Choose a wait condition reflecting the actual contract:
 
-| Hợp đồng listener | Điều kiện chờ hợp lý |
+| Listener contract | Sensible wait condition |
 | --- | --- |
-| Listener tạo event nghiệp vụ `NotificationPrepared` | Chờ event qua `Scenario` |
-| Listener ghi status `READY` trong DB | Chờ repository thấy status sau commit |
-| Listener gửi message vào broker | Kiểm tra publish/ACK theo transport contract |
-| Listener gửi email thật | Kiểm chứng gateway tương ứng; không suy chỉ từ event nguồn |
-| Listener cập nhật cache | Quan sát cache sau thao tác với test fixture phù hợp |
+| Listener emits business event `NotificationPrepared` | Wait for the event via `Scenario` |
+| Listener writes status `READY` in DB | Poll repository until status appears post-commit |
+| Listener sends message to a broker | Verify publish/ACK per transport contract |
+| Listener sends a real email | Verify the corresponding gateway; do not infer from source event alone |
+| Listener updates a cache | Observe cache post-action with suitable test fixtures |
 
-Với JPA repository và Awaitility, một mẫu *đoạn thân integration test* là:
+With a JPA repository and Awaitility, an *integration test body snippet* looks like:
 
 ```java
 await()
@@ -713,103 +713,103 @@ await()
         });
 ```
 
-Đoạn trên giả định `notificationRepository.findByOrderId(…)` trả `Optional<NotificationEntity>`, có `NotificationStatus.READY` và cần import `org.awaitility.Awaitility.await`, `java.time.Duration`, AssertJ. Đây không phải lớp test hoàn chỉnh. Phải cấu hình transaction nguồn và bảo đảm listener thật đã được bootstrap, không chỉ chờ DB một cách vô điều kiện.
+This snippet assumes `notificationRepository.findByOrderId(…)` returns `Optional<NotificationEntity>`, `NotificationStatus.READY` exists, and requires importing `org.awaitility.Awaitility.await`, `java.time.Duration`, and AssertJ. It is not a complete test class. You must configure the source transaction and ensure the real listener is bootstrapped, rather than polling the DB unconditionally.
 
-**Với database:** `NotificationPrepared` có thể được publish trong thân listener trước khi transaction ghi JPA commit. Vì vậy, khi hợp đồng là dữ liệu bền vững, chờ **record sau commit** quan trọng hơn chỉ thấy event kết quả.
+**With databases:** `NotificationPrepared` may be published inside the listener body before the JPA transaction commits. Hence, when the contract is durable data, waiting for the **post-commit record** matters more than merely observing an outcome event.
 
-## 12. Ma trận chẩn đoán: tìm mắt xích bị đứt
+## 12. Diagnostic Matrix: Locating the Broken Link
 
-| Quan sát | Giả thuyết ưu tiên | Bước kiểm tra |
+| Observation | Priority hypothesis | Verification step |
 | --- | --- | --- |
-| Không có `OrderPlaced` theo ID | Publisher không đi đúng nhánh hoặc không publish | Test publisher riêng với `PublishedEvents` |
-| Có `OrderPlaced`, listener bean không có | `@ApplicationModuleTest` chỉ bootstrap module nguồn | Đặt test trong consumer hoặc bootstrap đủ module |
-| Listener bean có, không nhận event | Sai `@EventListener`, type, profile, condition | Xác minh listener registration và method signature |
-| Listener là `AFTER_COMMIT`, test rollback | Không có commit nên callback không chạy | Dùng transaction được commit có kiểm soát |
-| Listener là `AFTER_COMMIT`, publish ngoài transaction | `fallbackExecution = false` | Đưa stimulus vào transaction nếu hợp đồng yêu cầu |
-| Listener bắt đầu rồi thất bại | Exception trên worker/DB/gateway | Log theo ID, exception handler, trạng thái thất bại |
-| `NotificationPrepared` đã publish với ID khác | Predicate `matching` sai hoặc payload sai | Đối chiếu ID nguồn/kết quả và event mapping |
-| Result xuất hiện nhưng DB chưa commit | Event phát trước commit của listener | Chờ repository sau commit |
-| Result tới sau timeout | Latency/executor/lock thật hoặc timeout thiếu phù hợp | Profile thời gian xử lý, chỉnh điều kiện chờ đúng SLA |
-| Không có event kết quả theo contract | Listener chỉ tạo side effect | Chờ state thay đổi, không bịa event test-only |
-| Test fail ngẫu nhiên trên CI | Race, dữ liệu chia sẻ, sleep, background jobs | ID duy nhất, cleanup, test isolation, chờ điều kiện |
-| Architecture gate fail song song | Dependency module sai | Sửa module boundary bằng `ApplicationModules.verify()` |
+| No `OrderPlaced` for ID | Publisher took another branch or did not publish | Test publisher separately with `PublishedEvents` |
+| `OrderPlaced` exists, listener bean missing | `@ApplicationModuleTest` only bootstrapped source module | Place test in consumer or bootstrap needed modules |
+| Listener bean exists, receives no event | Wrong `@EventListener`, type, profile, condition | Verify listener registration and method signature |
+| Listener is `AFTER_COMMIT`, test rolls back | No commit occurred so callback did not fire | Use a controlled committed transaction |
+| Listener is `AFTER_COMMIT`, published outside tx | `fallbackExecution = false` | Wrap stimulus in a transaction if contract requires |
+| Listener started then failed | Exception in worker/DB/gateway | Check logs by ID, exception handlers, failure state |
+| `NotificationPrepared` published with different ID | Wrong `matching` predicate or wrong payload | Compare source/outcome IDs and event mapping |
+| Result appears yet DB has not committed | Event published prior to listener commit | Poll repository after commit |
+| Result arrives after timeout | Real latency/executor/lock or too-tight timeout | Profile processing time, align wait condition to SLA |
+| No outcome event in contract | Listener only produces side effects | Wait for state change, do not invent test-only events |
+| Test fails intermittently in CI | Race, shared state, sleeps, background jobs | Unique IDs, cleanup, test isolation, condition waiting |
+| Architecture gate fails concurrently | Invalid module dependency | Fix module boundaries using `ApplicationModules.verify()` |
 
-## 13. Quy trình debug 8 bước có thể áp dụng trong CI
+## 13. Eight-Step Debugging Workflow Applicable in CI
 
-### Bước 1 — Xác định chính xác test đang chờ gì
+### Step 1 — Identify Exactly What the Test Is Waiting For
 
-Ghi tên event ở `andWaitForEventOfType(…)`, ID trong `matching(…)`, loại stimulus và timeout. Phân biệt nguồn và kết quả.
+Record the event name in `andWaitForEventOfType(…)`, the ID in `matching(…)`, the stimulus type, and the timeout. Distinguish source from outcome.
 
-### Bước 2 — Xác minh publisher trước
+### Step 2 — Verify the Publisher First
 
-Viết một test nhỏ cho publisher trong module sở hữu use case. Với `PublishedEvents`, assert event nguồn **đúng ID, đúng payload và đúng số lần**. Khi publisher không phát event, không có lý do bắt đầu từ executor của consumer.
+Write a small test for the publisher in the module owning the use case. Using `PublishedEvents`, assert the source event **has the right ID, right payload, and right publish count**. If the publisher never emits the event, there is no reason to start debugging the consumer's executor.
 
-### Bước 3 — Kiểm tra test context và module scope
+### Step 3 — Inspect Test Context and Module Scope
 
-Xác định `@ApplicationModuleTest` đặt trong module nào, mode gì, listener nằm ở module nào. Không suy rằng `DIRECT_DEPENDENCIES` từ producer sẽ khởi động mọi consumer downstream.
+Identify which module `@ApplicationModuleTest` is placed in, its mode, and which module owns the listener. Do not assume `DIRECT_DEPENDENCIES` from the producer will start every downstream consumer.
 
-### Bước 4 — Kiểm tra registration và type của listener
+### Step 4 — Inspect Listener Registration and Type
 
-Listener có được tạo dưới dạng Spring bean? Có `@EventListener`, `@TransactionalEventListener` hoặc `@ApplicationModuleListener` đúng vị trí? Có bị điều kiện `@Profile`/`@ConditionalOnProperty` loại ra không?
+Was the listener created as a Spring bean? Is `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener` properly applied? Could `@Profile`/`@ConditionalOnProperty` have excluded it?
 
-### Bước 5 — Kiểm tra transaction
+### Step 5 — Inspect Transactions
 
-Nếu listener phụ thuộc `AFTER_COMMIT`, phải biết event nguồn publish **bên trong transaction nào**, transaction đã commit chưa và test có rollback mặc định không.
+If the listener relies on `AFTER_COMMIT`, determine **inside which transaction** the source event is published, whether that transaction committed, and whether the test rolls back by default.
 
-### Bước 6 — Kiểm tra lỗi async và payload
+### Step 6 — Inspect Async Errors and Payloads
 
-Tra log theo `orderId`, quan sát listener bắt đầu/thất bại/kết thúc. So event kết quả với type và predicate test. Nếu có registry, kiểm tra publication target đang chờ và trạng thái xử lý.
+Search logs by `orderId` and trace listener start/fail/finish. Compare the outcome event against the test type and predicate. If using a registry, inspect pending publication targets and processing status.
 
-### Bước 7 — Đặt điều kiện chờ theo đúng hợp đồng
+### Step 7 — Align Wait Conditions to the Contract
 
-Nếu có event kết quả, dùng `Scenario`. Nếu chỉ có repository state, dùng điều kiện chờ repository sau commit. Không chỉ tăng `Thread.sleep`.
+If an outcome event exists, use `Scenario`. If only repository state exists, poll post-commit repository state. Never merely increase `Thread.sleep`.
 
-### Bước 8 — Chạy lại test nhỏ và quality gate
+### Step 8 — Re-run Small Test and Quality Gates
 
-Khi có quyền thực thi trong dự án, có thể chạy test cụ thể:
+When permitted to execute in the project, run the specific test:
 
 ```bash
 ./mvnw -Dtest=NotificationScenarioTests test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew test --tests "com.example.shop.notifications.NotificationScenarioTests" --stacktrace
 ```
 
-Đây là lệnh **minh họa**, không phải lệnh đã chạy cho bài. Sau khi sửa, chạy thêm `ApplicationModules.verify()` và các integration tests liên quan nếu thay đổi scope, dependency, transaction hoặc JPA.
+These are **illustrative commands**, not commands executed for this lesson. After fixing, also run `ApplicationModules.verify()` and related integration tests if scope, dependencies, transactions, or JPA changed.
 
-### 13.1. Mẫu ghi chú chẩn đoán
+### 13.1. Diagnostic Note Template
 
 ```text
 Failure: Scenario did not observe NotificationPrepared
 Test module: notifications
 Source event: orders.OrderPlaced
-Correlation: orderId = <id trong log>
+Correlation: orderId = <id in log>
 Publisher event observed: yes/no
 Listener present in context: yes/no
 Listener type: @Async @EventListener / AFTER_COMMIT
 Transaction committed: yes/no/not applicable
-Listener exception: <nội dung hoặc none>
+Listener exception: <details or none>
 Result event observed: yes/no, payload id
-Root cause: <giả thuyết đã xác minh>
-Fix: <thay đổi tối thiểu>
-Validation: <kết quả test thực tế, nếu đã chạy>
+Root cause: <verified hypothesis>
+Fix: <minimal change>
+Validation: <actual test results, if run>
 ```
 
-Không kết luận “listener không chạy” chỉ vì chờ timeout mà không có log hoặc dấu vết registration. Nếu chưa xác minh mốc nào, ghi rõ là **chưa biết**, tránh điền một khẳng định không có bằng chứng.
+Do not conclude "listener did not run" solely from a wait timeout without logs or registration evidence. If a milestone has not been verified yet, mark it **unknown** rather than filling in an unverified claim.
 
-## 14. Kiểm chứng ranh giới kiến trúc bên cạnh Scenario
+## 14. Verifying Architectural Boundaries Alongside Scenario
 
-Trong Spring Modulith, event-driven communication vẫn tạo **static dependency** khi consumer import event type của publisher. Ví dụ:
+In Spring Modulith, event-driven communication still creates a **static dependency** when a consumer imports a publisher's event type. For example:
 
 ```text
 notifications.NotificationPreparationListener
   └── imports orders.OrderPlaced
 ```
 
-Điều đó phải được phép theo API và quy tắc module, đặc biệt nếu có `allowedDependencies` hoặc `@NamedInterface`. Test kiến trúc:
+That must be permitted by API and module rules, especially when `allowedDependencies` or `@NamedInterface` is used. Architecture test:
 
 ```java
 package com.example.shop;
@@ -826,113 +826,113 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` gốc của ví dụ, cần thay tên phù hợp project thực tế.
+`ShopApplication` is the illustrative root `@SpringBootApplication` class; replace it with your project's actual class name.
 
-**Hai lỗi không được nhầm:**
+**Two errors never to confuse:**
 
-- `ApplicationModules.verify()` fail vì `notifications` import kiểu internal của `orders` hoặc tạo module cycle → lỗi **kiến trúc**.
-- `Scenario` timeout vì test module không có listener hoặc chưa commit → lỗi **runtime/test orchestration**.
+- `ApplicationModules.verify()` fails because `notifications` imports an internal type of `orders` or forms a module cycle → **architectural** error.
+- `Scenario` times out because the test module lacks the listener or never committed → **runtime/test orchestration** error.
 
-Một interface/event public hợp lệ không tự tạo listener bean trong context; ngược lại việc một bean được bootstrap không chứng minh module dependency graph hợp lệ.
+A valid public interface/event does not automatically put a listener bean in the context; conversely, a bean bootstrapping does not prove the module dependency graph is valid.
 
-## 15. Anti-pattern và cách thay
+## 15. Anti-Patterns and Replacements
 
-| Anti-pattern | Rủi ro | Cách thay |
+| Anti-pattern | Risk | Replacement |
 | --- | --- | --- |
-| Chờ `OrderPlaced` rồi đặt tên test `notificationCompleted` | Chỉ kiểm chứng publisher | Chờ `NotificationPrepared` hoặc state consumer |
-| Dùng `Thread.sleep(1000)` | CI flaky, lãng phí thời gian | Dùng `Scenario`/Awaitility có điều kiện |
-| Bỏ `matching(orderId)` | Có thể nhận nhầm event giao dịch khác | Correlation key ổn định |
-| Chỉ tăng timeout | Che thiếu listener/rollback/lỗi code | Chẩn đoán các mốc trước |
-| `DIRECT_DEPENDENCIES` trên producer để tải tất cả consumer | Sai hướng module dependency | Test tại consumer hoặc integration đủ module |
-| `@Transactional` test rollback nhưng chờ `AFTER_COMMIT` | Listener không chạy trước commit | Stimulus commit thực sự |
-| Test bắt exception của `@Async` tại `publishEvent` | Worker thread xử lý lỗi riêng | Quan sát trạng thái/log/result |
-| Thấy `PublishedEvents` có event nguồn là kết luận listener thành công | Nhầm publish với completion | Kiểm tra event kết quả/side effect |
-| Chờ event không nằm trong contract listener | Timeout dù hệ thống đúng | Chờ trạng thái nghiệp vụ thực tế |
-| Sửa lỗi bằng cách bật component scan toàn app | Mất ý nghĩa module isolation | Cấu hình scope đúng mục tiêu |
-| Dùng event kết quả phát trước DB commit để chứng minh bền vững | Kết luận vượt bằng chứng | Chờ repository sau commit |
-| Bỏ qua module architecture gate | Có thể import internal type/vòng phụ thuộc | Chạy `ApplicationModules.verify()` trong CI |
+| Waiting for `OrderPlaced` and naming the test `notificationCompleted` | Only verifies publisher | Wait for `NotificationPrepared` or consumer state |
+| Using `Thread.sleep(1000)` | Flaky CI, wasted time | Use condition-based `Scenario`/Awaitility |
+| Omitting `matching(orderId)` | May pick up another transaction's event | Stable correlation key |
+| Only increasing timeouts | Hides missing listener/rollback/code bugs | Diagnose milestones first |
+| `DIRECT_DEPENDENCIES` on producer to load all consumers | Wrong module dependency direction | Test in consumer or multi-module integration test |
+| `@Transactional` rollback test waiting for `AFTER_COMMIT` | Listener never runs before commit | Commit stimulus explicitly |
+| Asserting `@Async` listener exceptions on `publishEvent` | Worker thread handles errors separately | Observe status/logs/outcomes |
+| Seeing `PublishedEvents` source event and assuming listener succeeded | Confuses publish with completion | Verify outcome event/side effects |
+| Waiting for an event outside the listener's contract | Times out even when system is right | Wait for actual business state |
+| Fixing by enabling app-wide component scan | Defeats module isolation | Configure targeted scope |
+| Using an outcome event fired before DB commit to prove durability | Conclusion exceeds evidence | Poll repository post-commit |
+| Skipping the module architecture gate | Risks internal type imports/cycles | Run `ApplicationModules.verify()` in CI |
 
-## 16. Quality gate CI cho event assertions
+## 16. CI Quality Gates for Event Assertions
 
-Học phần **Spring Modulith Verification & Testing** kết hợp hai loại cam kết: **module boundary** và **behavior runtime**. Một pipeline có thể tổ chức:
+The **Spring Modulith Verification & Testing** module combines two kinds of guarantees: **module boundaries** and **runtime behavior**. A pipeline can be organized as:
 
-| Gate | Kiểm tra | Nếu fail nên xem |
+| Gate | Checks | What to inspect if failing |
 | --- | --- | --- |
-| Architecture | `ApplicationModules.verify()` | Public API, named interface, cycle, dependency rule |
-| Publisher module | `@ApplicationModuleTest` + `PublishedEvents` | Event nguồn, payload, số lần publish |
+| Architecture | `ApplicationModules.verify()` | Public API, named interfaces, cycles, dependency rules |
+| Publisher module | `@ApplicationModuleTest` + `PublishedEvents` | Source events, payload, publish count |
 | Consumer module | `@ApplicationModuleTest` + `Scenario` | Listener registration, event type, matching, async |
 | Transaction integration | `@TransactionalEventListener`/`@ApplicationModuleListener` | Commit/rollback, executor, publication state |
-| Persistence integration | Repository/JPA và migration | Side effect sau commit, schema, transaction isolation |
-| End-to-end integration | Publisher + consumer thật | Luồng fan-out, broker/external effects khi cần |
+| Persistence integration | Repositories/JPA and migrations | Post-commit side effects, schema, transaction isolation |
+| End-to-end integration | Real publisher + consumer | Fan-out flows, broker/external effects when needed |
 
-Đề xuất thứ tự:
+Suggested ordering:
 
-1. Chạy kiểm chứng kiến trúc và publisher tests nhỏ để phát hiện sai ranh giới, thiếu event sớm.
-2. Chạy consumer module tests với ID riêng, fixture cô lập và giới hạn chờ hữu hạn.
-3. Chạy integration tests cần commit DB, event registry hoặc transport thật ở tầng thích hợp.
-4. Lưu báo cáo test và logs theo correlation ID để debug timeout.
-5. Khi sửa lỗi, chạy lại **đúng test thất bại** rồi toàn bộ gate liên quan.
+1. Run architecture verification and small publisher tests early to catch boundary mistakes and missing events fast.
+2. Run consumer module tests with unique IDs, isolated fixtures, and finite wait limits.
+3. Run integration tests requiring real DB commits, event registries, or transports at the appropriate tier.
+4. Retain test reports and logs tagged with correlation IDs to debug timeouts.
+5. When fixing an issue, re-run **the exact failing test** followed by all related gates.
 
-Đừng gộp mọi thứ vào một integration test chỉ để một `Scenario` chờ nhiều bước không rõ lý do fail. Test nhỏ giúp biết lỗi ở publisher, consumer, transaction hay persistence.
+Do not lump everything into one integration test where a single `Scenario` waits across many steps with unclear failure reasons. Small tests tell you immediately whether the bug sits in the publisher, consumer, transaction, or persistence.
 
-## 17. Bài thực hành
+## 17. Practice Exercises
 
-Sử dụng ví dụ `OrderPlaced`, `NotificationPreparationListener` và `NotificationScenarioTests`:
+Using the `OrderPlaced`, `NotificationPreparationListener`, and `NotificationScenarioTests` example:
 
-1. **Happy path:** publish một `OrderPlaced`, chờ `NotificationPrepared` theo `orderId`, assert customer ID/template và một `NotificationDraft`.
-2. **Thiếu listener:** tạm bỏ `@Component` khỏi listener trong môi trường thực hành; dự đoán `Scenario` sẽ timeout dù event nguồn vẫn có thể publish. Hoàn tác.
-3. **Sai module test:** chuyển test sang package `orders` ở mode `STANDALONE`, không thêm consumer module. Giải thích vì sao notifications listener không được bootstrap theo mặc định.
-4. **Sai ID:** đổi predicate thành `customerId.equals(e.orderId())`. Xác định đây là lỗi matching hay lỗi listener.
-5. **Sai event type:** chờ một event khác `NotificationPrepared`; kiểm tra sự khác nhau giữa contract mong đợi và event thực sự phát.
-6. **Lỗi async:** ném `IllegalStateException` trong listener trước khi publish event kết quả; quan sát log và lỗi timeout. Giải thích vì sao exception không nhất thiết quay về publisher thread.
-7. **Sau commit:** đổi sang `@TransactionalEventListener(AFTER_COMMIT)`. Kiểm thử stimulus có commit thật, rollback và publish ngoài transaction với fallback mặc định.
-8. **Không phát event kết quả:** sửa listener chỉ cập nhật store. Dùng Awaitility hoặc cơ chế chờ trạng thái phù hợp thay vì cố đợi một `NotificationPrepared` không tồn tại.
-9. **Transaction DB:** thay map bằng JPA repository, kiểm tra event kết quả có thể phát trước DB commit và viết assertion vào trạng thái persisted sau commit.
-10. **Hai đơn đồng thời:** publish hai event khác `orderId`; bảo đảm `matching(…)` không nhận nhầm kết quả của đơn kia.
-11. **Kiến trúc:** chạy `ApplicationModules.verify()`, giải thích dependency tĩnh của listener `notifications` tới public event `orders.OrderPlaced`.
-12. **CI:** lập bảng chẩn đoán sự cố theo các mốc publish → listener → outcome → DB commit, ghi cách xử lý khi từng mốc thiếu.
+1. **Happy path:** publish an `OrderPlaced`, wait for `NotificationPrepared` by `orderId`, assert customer ID/template and one `NotificationDraft`.
+2. **Missing listener:** temporarily remove `@Component` from the listener in a practice environment; predict that `Scenario` will time out even though the source event still publishes. Revert.
+3. **Wrong module test:** move the test into package `orders` in `STANDALONE` mode without adding the consumer module. Explain why the notifications listener is not bootstrapped by default.
+4. **Wrong ID:** change the predicate to `customerId.equals(e.orderId())`. Identify whether this is a matching bug or a listener bug.
+5. **Wrong event type:** wait for an event other than `NotificationPrepared`; inspect the difference between the expected contract and the event actually published.
+6. **Async failure:** throw `IllegalStateException` in the listener before publishing the outcome event; inspect logs and timeout failure. Explain why the exception does not necessarily return to the publisher thread.
+7. **Post-commit:** switch to `@TransactionalEventListener(AFTER_COMMIT)`. Test a stimulus with a real commit, a rollback, and publishing outside a transaction with default fallback.
+8. **No outcome event:** modify the listener to only update the store. Use Awaitility or a suitable state-polling mechanism instead of waiting for a nonexistent `NotificationPrepared`.
+9. **DB transaction:** replace the map with a JPA repository, observe that the outcome event can fire before DB commit, and write assertions against persisted post-commit state.
+10. **Two concurrent orders:** publish two events with different `orderId`s; ensure `matching(…)` does not pick up the other order's result.
+11. **Architecture:** run `ApplicationModules.verify()` and explain the static dependency of `notifications`'s listener on the public `orders.OrderPlaced` event.
+12. **CI:** build a diagnostic table along publish → listener → outcome → DB commit milestones, noting how to investigate when each milestone is missing.
 
-**Tiêu chí hoàn thành:** người học chỉ ra được vì sao `Scenario` chờ không thấy event, có bằng chứng về event nguồn và phạm vi listener, biết chọn điều kiện chờ đúng hợp đồng, xử lý `AFTER_COMMIT` với commit thực và không che lỗi bằng sleep hoặc timeout quá lớn.
+**Completion criteria:** the learner identifies why `Scenario` did not see the event, presents evidence for the source event and listener scope, selects wait conditions aligned with the contract, handles `AFTER_COMMIT` with real commits, and never masks bugs with sleeps or oversized timeouts.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** `PublishedEvents` ghi nhận một `OrderPlaced` nhưng `Scenario` chờ `NotificationPrepared` timeout. Có mâu thuẫn không?
+**Question 1.** `PublishedEvents` records an `OrderPlaced`, yet `Scenario` waiting for `NotificationPrepared` times out. Is there a contradiction?
 
-**Trả lời:** Không. Event nguồn đã publish nhưng listener có thể thiếu, chưa được kích hoạt, lỗi hoặc chưa phát kết quả. Hai phép kiểm ở hai mốc khác nhau.
+**Answer:** No. The source event published, yet the listener may be missing, untriggered, failing, or never publishing an outcome. The two checks measure two different milestones.
 
-**Câu 2.** Test `@ApplicationModuleTest` nằm trong `orders`. Tại sao listener `notifications` có thể vắng mặt?
+**Question 2.** An `@ApplicationModuleTest` resides in `orders`. Why might the `notifications` listener be absent?
 
-**Trả lời:** Module test mặc định giới hạn phạm vi bootstrap. Một consumer module không tự được khởi động vì nó lắng nghe event của module đang test; nên test listener trong consumer module hoặc dùng integration test đủ module.
+**Answer:** Module tests restrict bootstrap scope by default. A consumer module is not automatically started just because it listens to an event from the module under test; test listeners inside the consumer module or use an integration test spanning the needed modules.
 
-**Câu 3.** Bật `DIRECT_DEPENDENCIES` cho `orders` có chắc tải được `notifications` không?
+**Question 3.** Does enabling `DIRECT_DEPENDENCIES` for `orders` guarantee loading `notifications`?
 
-**Trả lời:** Không. Chế độ này tải dependency của module đang test, không mặc định tải những module **phụ thuộc vào** nó. Nếu `notifications → orders`, hướng phụ thuộc ngược với điều giả định.
+**Answer:** No. That mode loads dependencies of the module under test, not automatically modules **depending on** it. If `notifications → orders`, the dependency direction is opposite to the assumption.
 
-**Câu 4.** Listener `AFTER_COMMIT` có chạy khi event được publish ngoài transaction với `fallbackExecution = false` không?
+**Question 4.** Does an `AFTER_COMMIT` listener run when an event is published outside a transaction with `fallbackExecution = false`?
 
-**Trả lời:** Không theo cấu hình mặc định. Test cần stimulus có transaction commit hoặc một contract khác được thiết kế rõ ràng.
+**Answer:** Not under default configuration. Tests need a stimulus with a committed transaction or an explicitly designed alternative contract.
 
-**Câu 5.** Một `@Async` listener ném exception. `assertThatThrownBy(() -> publishEvent(...))` có chắc bắt được không?
+**Question 5.** An `@Async` listener throws an exception. Will `assertThatThrownBy(() -> publishEvent(...))` reliably catch it?
 
-**Trả lời:** Không. Exception có thể xảy ra trong worker thread. Cần theo dõi trạng thái lỗi, log/executor handler hoặc event kết quả phù hợp.
+**Answer:** No. The exception can occur on a worker thread. Observe failure status, logs/executor exception handlers, or appropriate outcome events.
 
-**Câu 6.** `Scenario` chờ được `NotificationPrepared`. Có chắc email đã đến người dùng và JPA transaction đã commit không?
+**Question 6.** `Scenario` receives `NotificationPrepared`. Does that guarantee the email reached the user and the JPA transaction committed?
 
-**Trả lời:** Không. Tùy thời điểm phát event, nó mới chứng minh mốc nghiệp vụ được công bố; delivery ngoài hệ thống và commit DB phải kiểm tra riêng.
+**Answer:** No. Depending on when the event was published, it only proves the business milestone was emitted; external delivery and DB commits must be verified separately.
 
-**Câu 7.** Listener chỉ cập nhật database, không phát event kết quả. Test nên dùng gì?
+**Question 7.** A listener only updates the database and publishes no outcome event. What should the test use?
 
-**Trả lời:** Chờ trạng thái repository sau commit hoặc một tín hiệu nghiệp vụ khác thực sự tồn tại, thay vì chờ event không thuộc contract.
+**Answer:** Wait for post-commit repository state or another genuinely existing business signal, rather than waiting for an event not in the contract.
 
-**Câu 8.** Vì sao `matching(e -> orderId.equals(e.orderId()))` quan trọng?
+**Question 8.** Why is `matching(e -> orderId.equals(e.orderId()))` important?
 
-**Trả lời:** Nó gắn outcome với đúng stimulus, tránh nhận nhầm event của giao dịch khác khi có xử lý đồng thời hoặc context được tái sử dụng.
+**Answer:** It binds the outcome to the exact stimulus, avoiding picking up events from other transactions under concurrency or context reuse.
 
-## Kết luận
+## Conclusion
 
-**“Scenario không nhận event”** là một triệu chứng cần được phân tích theo chuỗi **publish nguồn → listener có mặt → dispatch → transaction/async → event kết quả → side effect**. Hãy bắt đầu bằng `PublishedEvents` kiểm tra event nguồn, xác định phạm vi `@ApplicationModuleTest` và vị trí module consumer, rồi kiểm tra type, `matching`, exception, commit và điều kiện hoàn thành. `Scenario` phát huy giá trị khi nó chờ **một outcome thực sự thuộc hợp đồng**, không phải một event tưởng tượng hoặc một khoảng `Thread.sleep`. Kết hợp với `ApplicationModules.verify()` và integration test database giúp CI ngăn cả sai ranh giới kiến trúc lẫn hồi quy xử lý sự kiện.
+**“Scenario not receiving events”** is a symptom that must be traced along **source publish → listener present → dispatch → transaction/async → outcome event → side effects**. Start with `PublishedEvents` to verify the source event, confirm `@ApplicationModuleTest` scope and consumer module placement, then inspect event types, `matching`, exceptions, commits, and completion conditions. `Scenario` delivers its value when waiting for **an outcome actually defined by the contract**, not an imaginary event or a `Thread.sleep`. Pairing it with `ApplicationModules.verify()` and database integration tests helps CI catch both architectural boundary mistakes and event-handling regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

@@ -1,74 +1,74 @@
-# Chèn bước kiểm tra chính sách hoặc xác nhận của người dùng
+# Inserting a Policy Check or User Confirmation Step
 
-Trong một luồng tool calling, mô hình có thể đề nghị ứng dụng thực hiện thao tác có tác động thật: chuyển tiền, hủy đơn, gửi email, xóa tài liệu hoặc cập nhật hồ sơ. Yêu cầu từ mô hình chỉ là một đề xuất kèm arguments. Trước khi gọi dịch vụ nghiệp vụ, ứng dụng cần quyết định thao tác có hợp lệ theo chính sách hay không và có cần người dùng xác nhận hay không.
+In a tool-calling flow, the model may propose impactful actions: transferring funds, cancelling an order, sending an email, deleting a document, or updating a record. The model's request is merely a proposal with arguments. Before calling a business service, the application must decide whether the action complies with policy and whether human confirmation is required.
 
-Với Spring AI, có thể đặt bước kiểm tra này trong vòng lặp do ứng dụng tự điều khiển bằng `ChatModel` và `ToolCallingManager`. Từ Spring AI 2.1.0, framework còn cung cấp cơ chế Tool Call Confirmation: `ToolCallConfirmationPolicy` xác định call nào cần xác nhận, `ToolCallingManager` tạm dừng cả batch trước khi thực thi, và ứng dụng tiếp tục bằng `ToolCallDecisions` sau khi nhận quyết định.
+In Spring AI, you can place this check inside an application-controlled loop using `ChatModel` and `ToolCallingManager`. Starting in Spring AI 2.1.0, the framework also provides Tool Call Confirmation: `ToolCallConfirmationPolicy` identifies which calls require confirmation, `ToolCallingManager` pauses the entire batch before execution, and the application resumes via `ToolCallDecisions` once a decision is received.
 
-Điểm cần giữ rõ là ba quyết định khác nhau:
+Keep three distinct decisions clearly separated:
 
-- **Validation:** arguments có đúng schema, kiểu dữ liệu và quy tắc miền không?
-- **Authorization/policy:** principal và tenant hiện tại có quyền thực hiện thao tác trên tài nguyên này không; trạng thái nghiệp vụ có cho phép không?
-- **Human confirmation:** một người có thẩm quyền đã xem chính xác hành động sắp xảy ra và đồng ý chưa?
+- **Validation:** do the arguments conform to the schema, data types, and domain rules?
+- **Authorization/policy:** do the current principal and tenant have permission to perform the operation on this resource; does business state allow it?
+- **Human confirmation:** has an authorized person reviewed the exact action about to happen and consented?
 
-Xác nhận của người dùng không thay thế phân quyền. Một người bấm “Đồng ý” cũng không thể cấp quyền truy cập mà tài khoản của họ không có.
+Human confirmation never replaces authorization. Clicking “Approve” cannot grant access rights that the user's account does not possess.
 
-## 1. Vị trí của policy gate trong manual tool loop
+## 1. Where the Policy Gate Sits in a Manual Tool Loop
 
-Khi điều khiển vòng lặp thủ công, ứng dụng nhìn thấy từng `ChatResponse` trước khi quyết định gọi `ToolCallingManager`. Đây là vị trí thích hợp để chèn policy service, yêu cầu xác nhận, kiểm tra ngân sách hoặc dừng quy trình.
+When driving the loop manually, the application sees each `ChatResponse` before deciding to invoke `ToolCallingManager`. This is the ideal point to insert a policy service, request confirmation, check budgets, or halt the workflow.
 
 ```mermaid
 flowchart TD
-    A[ChatModel trả ChatResponse] --> B{Có tool calls?}
-    B -- Không --> Z[Trả câu trả lời cuối]
-    B -- Có --> C[Đọc tên tool và arguments]
-    C --> D[Validate schema và dữ liệu]
-    D --> E{Hợp lệ?}
-    E -- Không --> F[Từ chối an toàn / kết thúc lượt]
-    E -- Có --> G[Policy service: principal, tenant, nghiệp vụ]
-    G --> H{Được phép?}
-    H -- Không --> I[Từ chối và ghi audit]
-    H -- Có --> J{Cần người xác nhận?}
-    J -- Có --> K[Lưu pending approval, tạm dừng]
-    K --> L[Người có thẩm quyền quyết định]
-    L --> M{Đồng ý?}
-    M -- Không --> N[Tạo deny decision]
-    M -- Có --> O[Tạo allow decision]
-    J -- Không --> P[Cho phép thực thi theo policy]
+    A[ChatModel returns ChatResponse] --> B{Has tool calls?}
+    B -- No --> Z[Return final answer]
+    B -- Yes --> C[Read tool names and arguments]
+    C --> D[Validate schema and data]
+    D --> E{Valid?}
+    E -- No --> F[Reject safely / end turn]
+    E -- Yes --> G[Policy service: principal, tenant, business rules]
+    G --> H{Allowed?}
+    H -- No --> I[Deny and write audit]
+    H -- Yes --> J{Human confirmation needed?}
+    J -- Yes --> K[Save pending approval, pause]
+    K --> L[Authorized user decides]
+    L --> M{Approved?}
+    M -- No --> N[Create deny decision]
+    M -- Yes --> O[Create allow decision]
+    J -- No --> P[Allow execution per policy]
     N --> Q[ToolCallingManager]
     O --> Q
     P --> Q
-    Q --> R[Thực thi các call được phép]
+    Q --> R[Execute permitted calls]
     R --> S[ToolExecutionResult.conversationHistory]
     S --> A
 ```
 
-Đối với một `AssistantMessage` có nhiều tool calls, cần đánh giá tất cả call trước khi thực thi batch. Cơ chế xác nhận của Spring AI 2.1.0 dừng toàn bộ các call trong cùng response nếu có ít nhất một call cần xác nhận; không call nào của response đó chạy trước khi ứng dụng gửi quyết định. Các tool calls ở những vòng trước có thể đã chạy, vì vậy phạm vi tạm dừng là batch hiện tại, không phải toàn bộ lượt người dùng.
+For an `AssistantMessage` with multiple tool calls, evaluate all calls before executing the batch. Spring AI 2.1.0's confirmation mechanism halts all calls in the same response if at least one call requires confirmation; none of that response's calls execute before the application supplies decisions. Tool calls from prior rounds may already have run, so the pause scope is the current batch, not the entire user turn.
 
-## 2. Policy check khác với user confirmation
+## 2. Policy Checks vs. User Confirmation
 
-`ToolCallConfirmationPolicy` trả lời một câu hỏi hẹp: “Tool call này có cần một người quyết định trước khi chạy không?”. Policy nhận `AssistantMessage.ToolCall` và `ToolMetadata`; nó không nhận `ToolContext`, principal hay tenant.
+`ToolCallConfirmationPolicy` answers a narrow question: “Does this tool call require a human decision before running?”. The policy receives `AssistantMessage.ToolCall` and `ToolMetadata`; it does not receive `ToolContext`, principal, or tenant.
 
-Một policy nghiệp vụ của ứng dụng cần trả lời các câu hỏi khác:
+An application's business policy must answer different questions:
 
-- Người dùng hiện tại có quyền gọi tool này không?
-- Người dùng có quyền truy cập đúng bản ghi hoặc tài nguyên được nêu trong arguments không?
-- Tài khoản có đủ hạn mức, trạng thái đơn hàng có cho phép hủy, hoặc giao dịch có vượt giới hạn không?
-- Chính sách có yêu cầu người quản lý hoặc một vai trò khác phê duyệt không?
+- Is the current user allowed to invoke this tool?
+- Is the user authorized to access the specific record or resource named in the arguments?
+- Does the account have sufficient limits, does order state allow cancellation, or does the transaction exceed thresholds?
+- Does policy require a manager or another role to approve?
 
-Những kiểm tra phụ thuộc danh tính phải dùng thông tin xác thực do ứng dụng cấp, chẳng hạn principal và tenant từ security context hoặc `ToolContext`. Không lấy danh tính, role hay quyền từ arguments do mô hình tạo.
+Identity-dependent checks must use verified credentials supplied by the application, such as principal and tenant from the security context or `ToolContext`. Never take identity, role, or permissions from model-generated arguments.
 
-| Cơ chế | Dữ liệu đầu vào | Kết quả | Nơi nên dùng |
+| Mechanism | Input Data | Output | Where to Use |
 | --- | --- | --- | --- |
-| JSON Schema / validation | Arguments do model gửi | Hợp lệ hoặc lỗi đầu vào | Ranh giới tool và service |
-| `ToolCallConfirmationPolicy` | Tool call và metadata | Có cần chờ người xác nhận không | Chính sách xác nhận theo tool hoặc arguments |
-| Policy/authorization service | Principal, tenant, tool, arguments, trạng thái nghiệp vụ | Allow, deny hoặc yêu cầu phê duyệt | Ứng dụng và service nghiệp vụ |
-| `ToolCallDecision` | Key của tool call và quyết định đã có | Cho phép chạy hoặc trả kết quả từ chối cho model | Tiếp tục một batch đang chờ |
+| JSON Schema / validation | Arguments sent by the model | Valid or input error | Tool and service boundaries |
+| `ToolCallConfirmationPolicy` | Tool call and metadata | Whether human confirmation is needed | Confirmation policy by tool or arguments |
+| Policy/authorization service | Principal, tenant, tool, arguments, business state | Allow, deny, or require approval | Application and business services |
+| `ToolCallDecision` | Tool call key and recorded decision | Permit execution or return rejection result to model | Resuming a paused batch |
 
-Không dùng `ToolCallConfirmationPolicy` làm authorization. Vì policy này không có principal hoặc tenant, nó không thể xác minh người gọi có quyền trên tài nguyên cụ thể.
+Never use `ToolCallConfirmationPolicy` for authorization. Because this policy lacks principal and tenant information, it cannot verify whether the caller has rights on a specific resource.
 
-## 3. Đánh dấu tool cần xác nhận
+## 3. Marking Tools That Require Confirmation
 
-Từ Spring AI 2.1.0, có thể đánh dấu trực tiếp một method `@Tool` bằng `requiresConfirmation = true`. Tool chỉ đọc không cần xác nhận có thể để mặc định `false`.
+Starting in Spring AI 2.1.0, you can mark a `@Tool` method directly with `requiresConfirmation = true`. Read-only tools that do not need confirmation can keep the default `false`.
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -87,15 +87,15 @@ class PaymentTools {
         this.actorResolver = actorResolver;
     }
 
-    @Tool(description = "Tra cứu số dư tài khoản")
+    @Tool(description = "Look up account balance")
     Balance getBalance(
-            @ToolParam(description = "Mã tài khoản") String accountId,
+            @ToolParam(description = "Account ID") String accountId,
             ToolContext toolContext) {
         return paymentService.getBalance(accountId, actorResolver.from(toolContext));
     }
 
     @Tool(
-            description = "Chuyển tiền giữa hai tài khoản; chỉ thực hiện sau khi người dùng xác nhận",
+            description = "Transfer funds between two accounts; execute only after user confirmation",
             requiresConfirmation = true)
     TransferReceipt transferMoney(TransferRequest request, ToolContext toolContext) {
         return paymentService.transfer(request, actorResolver.from(toolContext));
@@ -103,9 +103,9 @@ class PaymentTools {
 }
 ```
 
-`ToolContext` do ứng dụng tạo từ security context đã xác thực; nó không xuất hiện trong JSON schema cho model. `ActorResolver` và `AuthenticatedActor` là kiểu do ứng dụng định nghĩa. `PaymentService` vẫn kiểm tra quyền tài khoản và tenant trước khi thực hiện.
+`ToolContext` is created by the application from the authenticated security context; it does not appear in the JSON schema sent to the model. `ActorResolver` and `AuthenticatedActor` are application-defined types. `PaymentService` still verifies account ownership and tenant permissions before executing.
 
-Với tool được tạo bằng `FunctionToolCallback`, đặt cờ trong `ToolMetadata`:
+For tools built with `FunctionToolCallback`, set the flag in `ToolMetadata`:
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -113,7 +113,7 @@ import org.springframework.ai.chat.model.ToolContext;
 ToolCallback transferTool = FunctionToolCallback
         .builder("transferMoney", (TransferRequest request, ToolContext toolContext) ->
                 paymentService.transfer(request, actorResolver.from(toolContext)))
-        .description("Chuyển tiền giữa hai tài khoản")
+        .description("Transfer funds between two accounts")
         .inputType(TransferRequest.class)
         .toolMetadata(ToolMetadata.builder()
                 .requiresConfirmation(true)
@@ -121,13 +121,13 @@ ToolCallback transferTool = FunctionToolCallback
         .build();
 ```
 
-Tool metadata là dấu hiệu để policy mặc định yêu cầu xác nhận. Nó không kiểm tra hạn mức, quyền tài khoản hay tính hợp lệ của giao dịch; các bước đó vẫn thuộc ứng dụng và `PaymentService`.
+Tool metadata signals the default policy to require confirmation. It does not validate limits, account permissions, or transaction validity; those checks remain the responsibility of the application and `PaymentService`.
 
-## 4. Tạo ToolCallConfirmationPolicy theo metadata và arguments
+## 4. Creating a ToolCallConfirmationPolicy by Metadata and Arguments
 
-Policy mặc định là `ToolCallConfirmationPolicy.fromToolMetadata()`. Có thể bổ sung các tool cần xác nhận theo tên bằng `forTools(...)`, hoặc viết policy xem xét arguments.
+The default policy is `ToolCallConfirmationPolicy.fromToolMetadata()`. You can add tools requiring confirmation by name using `forTools(...)`, or write a custom policy inspecting arguments.
 
-Ví dụ yêu cầu xác nhận với giao dịch trên 1.000.000 VND và mọi thao tác xóa hồ sơ:
+Example requiring confirmation for transfers over 1,000,000 VND and all record-deletion operations:
 
 ```java
 import java.math.BigDecimal;
@@ -154,7 +154,7 @@ class ToolConfirmationConfiguration {
                 JsonNode arguments = objectMapper.readTree(toolCall.arguments());
                 JsonNode amount = arguments.get("amountVnd");
 
-                // Không đọc được amount thì yêu cầu xác nhận để fail safe.
+                // Fail safe by requiring confirmation if amount cannot be parsed.
                 if (amount == null || !amount.isNumber()) {
                     return true;
                 }
@@ -183,9 +183,9 @@ class ToolConfirmationConfiguration {
 }
 ```
 
-Trong ví dụ, `toolCall.arguments()` là JSON do model tạo. Policy chỉ dùng giá trị đó để quyết định có cần con người xem xét không; nó không xác thực giao dịch và không thực hiện chuyển tiền. Nếu JSON sai hoặc thiếu `amountVnd`, policy yêu cầu xác nhận; schema validation và service vẫn phải từ chối dữ liệu không hợp lệ.
+In this example, `toolCall.arguments()` is model-generated JSON. The policy uses those values solely to decide whether human review is warranted; it neither validates the transaction nor performs the transfer. If JSON is malformed or `amountVnd` is missing, the policy requires confirmation; schema validation and the service must still reject invalid inputs.
 
-Có thể gắn manager này vào `ToolCallingAdvisor`:
+You can wire this manager into `ToolCallingAdvisor`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -200,18 +200,18 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ```
 
-Nếu dùng Spring Boot auto-configuration, manager mặc định đã tôn trọng `requiresConfirmation`. Có thể thêm tool theo tên bằng cấu hình:
+With Spring Boot auto-configuration, the default manager already honors `requiresConfirmation`. Additional tools can be added by name via configuration:
 
 ```properties
 spring.ai.tools.confirmation.enabled=true
 spring.ai.tools.confirmation.tools=deleteFile,transferMoney
 ```
 
-Tên trong property phải trùng tên mà model nhìn thấy, kể cả prefix do ứng dụng hoặc MCP provider thêm vào. Các policy bean, property và metadata được kết hợp theo phép OR: một policy nói cần xác nhận là đủ để dừng call. Muốn kiểm soát hoàn toàn policy, khai báo `ToolCallingManager` bean riêng.
+Names in the property must match the names visible to the model, including any prefixes added by the application or an MCP provider. Policy beans, properties, and metadata are combined with OR semantics: any policy requiring confirmation stops the call. To take full control of policy composition, declare your own `ToolCallingManager` bean.
 
-## 5. Manual orchestration với ChatModel và ToolCallingManager
+## 5. Manual Orchestration with ChatModel and ToolCallingManager
 
-Khi cần chèn policy service, ghi tiến trình, dừng theo side channel hoặc quản lý phê duyệt ngoài request HTTP, có thể tự điều khiển từng vòng bằng `ChatModel`.
+When you need to insert a policy service, record progress, halt on a side channel, or manage approvals outside an HTTP request, drive each round manually with `ChatModel`.
 
 ```java
 import java.util.ArrayList;
@@ -258,7 +258,7 @@ public LoopOutcome runTurn(
         catch (ToolCallConfirmationRequiredException exception) {
             AssistantMessage assistant = reply.getResult().getOutput();
             List<String> allCallKeys = ToolCallDecisions.toolCallKeys(assistant);
-            // Lưu prompt/reply nguyên vẹn, tất cả keys và subset đang chờ ở server-side.
+            // Save original prompt/reply, all keys, and pending subset server-side.
             return LoopOutcome.awaitingApproval(
                     pendingApprovalStore.save(prompt, reply,
                             allCallKeys, exception.getToolCallIds(), authenticatedPrincipalId));
@@ -276,37 +276,37 @@ public LoopOutcome runTurn(
 }
 ```
 
-Đây là khung điều phối; `LoopOutcome`, `pendingApprovalStore` và `authenticatedPrincipalId` là thành phần do ứng dụng định nghĩa. Cần inject principal đã xác thực vào service, không dùng biến global hoặc lấy principal từ prompt. Trong mỗi vòng, `ToolCallingManager` thực thi các tool call chưa bị policy chặn; nếu cần xác nhận, exception được ném trước khi bất kỳ call nào của response đó chạy.
+This is an orchestration skeleton; `LoopOutcome`, `pendingApprovalStore`, and `authenticatedPrincipalId` are application-defined components. Inject the authenticated principal into the service rather than using global variables or reading principal from the prompt. In each round, `ToolCallingManager` executes tool calls not blocked by policy; if confirmation is required, the exception is thrown before any call in that response runs.
 
-`ToolExecutionResult.conversationHistory()` chứa lịch sử đến hết tool responses. Ứng dụng dùng danh sách này để tạo prompt cho vòng tiếp theo. Nếu `returnDirect()` là `true`, kết quả tool được trả thẳng cho caller thay vì gửi lại mô hình; điều kiện này chỉ đúng khi các call được cho phép đều có metadata `returnDirect` phù hợp.
+`ToolExecutionResult.conversationHistory()` contains history through the tool responses. The application uses this list to build the prompt for the next round. If `returnDirect()` is `true`, tool results return straight to the caller instead of going back to the model; this holds only when all permitted calls share appropriate `returnDirect` metadata.
 
-### Chèn policy nghiệp vụ do ứng dụng sở hữu
+### Inserting Application-Owned Business Policy
 
-Nếu policy cần principal, tenant hoặc trạng thái tài nguyên, hãy đánh giá từng call ở application layer bằng một policy service. Dùng `ToolCallDecisions.toolCallKeys(...)` để ghép đúng kết quả đánh giá với từng call. Quy trình có thể biểu diễn như sau:
+If policy depends on principal, tenant, or resource state, evaluate each call at the application layer with a policy service. Use `ToolCallDecisions.toolCallKeys(...)` to match evaluation outcomes to each call. The flow can be expressed as:
 
 ```text
-Với mỗi tool call trong AssistantMessage gốc:
-    lấy key cùng vị trí từ ToolCallDecisions.toolCallKeys(...)
-    outcome = policyService.evaluate(actor đã xác thực, tên tool, arguments)
+For each tool call in the original AssistantMessage:
+    get the positional key from ToolCallDecisions.toolCallKeys(...)
+    outcome = policyService.evaluate(authenticated actor, tool name, arguments)
 
-    nếu outcome là DENY:
-        lưu quyết định từ chối cùng message an toàn
-    nếu outcome là REQUIRE_APPROVAL:
-        lưu call ở trạng thái chờ; chưa thực thi batch
-    nếu outcome là ALLOW:
-        ghi nhận call đã qua policy của ứng dụng
+    if outcome is DENY:
+        record a deny decision with a safe message
+    if outcome is REQUIRE_APPROVAL:
+        save the call in pending state; do not execute the batch yet
+    if outcome is ALLOW:
+        mark the call as having passed application policy
 
-nếu có ít nhất một call đang chờ:
-    chờ người có thẩm quyền quyết định
-ngược lại:
-    chỉ tiếp tục khi mọi call đã có quyết định cuối cùng
+if at least one call is pending:
+    wait for an authorized user's decision
+else:
+    continue only when every call has a final decision
 ```
 
-Với Spring AI 2.1.0, có thể biểu diễn kết quả cuối của từng call bằng `ToolCallDecision.deny(...)` hoặc `ToolCallDecision.allow(...)`, rồi truyền đủ danh sách vào overload resume. Nếu dùng policy service riêng, đừng gọi overload resume với `allow` cho một call đang chờ người duyệt. Một call bị policy từ chối phải giữ quyết định deny dù người dùng muốn tiếp tục các call khác.
+In Spring AI 2.1.0, represent each call's final outcome via `ToolCallDecision.deny(...)` or `ToolCallDecision.allow(...)`, then pass the complete list to the resume overload. When using your own policy service, never pass `allow` on resume for a call awaiting approval. A call denied by policy must retain a deny decision even if the user wants to proceed with other calls.
 
-## 6. Nhận biết một response đang chờ xác nhận
+## 6. Detecting a Response Awaiting Confirmation
 
-Khi dùng `ChatClient` với `ToolCallingAdvisor`, advisor bắt `ToolCallConfirmationRequiredException` và trả lại `ChatResponse` đang chứa assistant tool calls. Có thể nhận biết response này bằng `ToolCallDecisions.awaitingDecision(...)`.
+When using `ChatClient` with `ToolCallingAdvisor`, the advisor catches `ToolCallConfirmationRequiredException` and returns the `ChatResponse` containing the assistant tool calls. Detect this state using `ToolCallDecisions.awaitingDecision(...)`.
 
 ```java
 import java.util.Map;
@@ -316,7 +316,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.model.tool.ToolCallDecisions;
 
 ChatResponse reply = chatClient.prompt()
-        .user("Chuyển 2.500.000 VND từ tài khoản A sang tài khoản B")
+        .user("Transfer 2,500,000 VND from account A to account B")
         .toolContext(Map.of(
                 "principalId", authenticatedPrincipalId,
                 "tenantId", authenticatedTenantId))
@@ -325,13 +325,13 @@ ChatResponse reply = chatClient.prompt()
 
 List<String> awaitingKeys = ToolCallDecisions.awaitingDecision(reply);
 if (!awaitingKeys.isEmpty()) {
-    // Chuyển sang luồng hiển thị yêu cầu xác nhận.
+    // Transition to the confirmation prompt UI flow.
 }
 ```
 
-Hãy đọc `chatResponse()` hoặc `chatClientResponse()` để kiểm tra metadata. `content()` có thể rỗng khi vòng lặp tạm dừng và không cho biết response đang chờ xác nhận. Với streaming, metadata chờ xác nhận nằm trên chunk cuối; response đã aggregate không giữ danh sách key này.
+Inspect `chatResponse()` or `chatClientResponse()` to read metadata. `content()` may be empty when the loop pauses and does not indicate that a response is awaiting confirmation. With streaming, awaiting-confirmation metadata resides on the final chunk; an aggregated response does not retain this list of keys.
 
-Để hiển thị từng tool call, lấy message và key theo cùng thứ tự:
+To display each tool call, extract the message and keys in matching order:
 
 ```java
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -344,40 +344,40 @@ for (int i = 0; i < assistant.getToolCalls().size(); i++) {
     AssistantMessage.ToolCall toolCall = assistant.getToolCalls().get(i);
     String key = allKeys.get(i);
 
-    // Tạo bản tóm tắt an toàn cho UI từ toolCall.name() và arguments.
-    // Không dùng key làm bằng chứng danh tính hoặc quyền phê duyệt.
+    // Build a safe summary for the UI from toolCall.name() and arguments.
+    // Never use the key as proof of identity or approval authority.
 }
 ```
 
-Key thường là tool-call ID. Nếu provider không cấp ID hoặc có ID trùng trong cùng response, Spring AI dùng key theo vị trí như `#0`, `#1`. Khi tiếp tục, phải dùng đúng reply đã lưu và giữ nguyên thứ tự các tool calls.
+The key is typically the tool-call ID. If the provider omits IDs or returns duplicate IDs within the same response, Spring AI uses positional keys like `#0`, `#1`. When resuming, you must use the exact stored reply and preserve the order of tool calls.
 
-## 7. Hiển thị nội dung cần xác nhận
+## 7. Presenting Confirmation Details
 
-Người dùng phải hiểu chính xác điều gì sẽ xảy ra khi họ đồng ý. Một màn hình xác nhận nên trình bày:
+Users must understand precisely what will happen when they approve. A confirmation screen should present:
 
-- Tên hành động bằng ngôn ngữ nghiệp vụ, không chỉ tên method Java.
-- Tài nguyên hoặc tài khoản bị tác động.
-- Giá trị quan trọng như số tiền, đơn vị tiền, người nhận, thời hạn hoặc nội dung sẽ gửi.
-- Hệ quả của thao tác và khả năng hoàn tác.
-- Tool call nào đang được yêu cầu xác nhận, và tool call nào bị policy từ chối.
-- Thời hạn phê duyệt và người có quyền phê duyệt.
+- The action name in business terminology, not just a Java method name.
+- Affected resources or accounts.
+- Critical values such as amount, currency, recipient, deadline, or outgoing content.
+- Impact of the operation and whether it is reversible.
+- Which tool calls require confirmation and which were denied by policy.
+- Approval expiration and who is authorized to approve.
 
-Không hiển thị JSON thô như thể đó là nội dung đã được xác minh. Hãy parse arguments, validate schema và tạo bản tóm tắt có cấu trúc từ dữ liệu đã chuẩn hóa. Nếu arguments không hợp lệ, không tạo nút “Đồng ý”; trả lỗi cho luồng điều phối để yêu cầu model tạo lại hoặc dừng.
+Never render raw JSON as though it were verified content. Parse arguments, validate against the schema, and build a structured summary from normalized data. If arguments are invalid, do not render an “Approve” button; return an error to the orchestrator to ask the model to regenerate or halt.
 
-Không cho người dùng sửa trực tiếp arguments trong màn hình phê duyệt rồi gửi lại với cùng tool-call ID. Nếu họ muốn thay số tiền hoặc người nhận, yêu cầu tạo một tool call mới để policy đánh giá lại toàn bộ thao tác.
+Never let users edit arguments directly in the approval UI and resubmit with the same tool-call ID. If they want to change an amount or recipient, require a new tool call so policy re-evaluates the entire action.
 
-## 8. Tiếp tục batch với ToolCallDecisions
+## 8. Resuming a Batch with ToolCallDecisions
 
-Sau khi người có thẩm quyền quyết định, ứng dụng tạo một `ToolCallDecision` cho **mọi** tool call trong response, không chỉ những call nằm trong danh sách `awaitingDecision`.
+Once an authorized user decides, the application builds a `ToolCallDecision` for **every** tool call in the response, not only those listed in `awaitingDecision`.
 
 ```java
 import org.springframework.ai.model.tool.ToolCallDecision;
 import org.springframework.ai.model.tool.ToolCallDecisions;
 
-// Key minh họa; ứng dụng lấy key thực từ ToolCallDecisions.toolCallKeys(reply.getResult().getOutput()).
+// Illustrative keys; the application extracts real keys from ToolCallDecisions.toolCallKeys(reply.getResult().getOutput()).
 ToolCallDecisions decisions = ToolCallDecisions.of(
         ToolCallDecision.allow("call_transfer"),
-        ToolCallDecision.deny("call_delete", "Người phê duyệt đã từ chối thao tác xóa."));
+        ToolCallDecision.deny("call_delete", "The approver rejected the delete operation."));
 
 ToolExecutionResult result = toolCallingManager.executeToolCalls(
         pending.prompt(),
@@ -385,49 +385,49 @@ ToolExecutionResult result = toolCallingManager.executeToolCalls(
         decisions);
 ```
 
-`allow(key)` cho phép callback chạy. `deny(key)` trả thông báo từ chối mặc định cho model; `deny(key, message)` trả message do ứng dụng cung cấp dưới dạng kết quả của tool call. Message từ chối sẽ được gửi lại cho mô hình như tool output, vì vậy không đưa thông tin policy nội bộ, dữ liệu nhạy cảm hoặc chi tiết bảo mật vào đó.
+`allow(key)` lets the callback run. `deny(key)` returns a default rejection message to the model; `deny(key, message)` returns an application-supplied message as the tool call's result. Because rejection messages go back to the model as tool output, never include internal policy details, sensitive data, or security internals in them.
 
-Manager kiểm tra ba điều kiện trước khi thực thi:
+The manager verifies three conditions before executing:
 
-1. Mỗi tool call của reply phải có đúng một decision, kể cả call không yêu cầu xác nhận.
-2. Mỗi decision phải trỏ đến một key có trong reply.
-3. Call được allow chỉ chạy với callback nằm trong `Prompt` đang tiếp tục; lúc resume không có fallback phân giải tool theo tên.
+1. Every tool call in the reply has exactly one decision, including calls that did not require confirmation.
+2. Every decision references a key present in the reply.
+3. Allowed calls run only against callbacks present in the resuming `Prompt`; no name-based fallback resolution occurs during resume.
 
-Policy không được đánh giá lại ở overload resume. Đây là chủ đích để thay đổi cấu hình giữa lúc chờ không làm một tool call lọt qua mà chưa có quyết định. Ứng dụng vẫn cần recheck quyền và điều kiện nghiệp vụ trong service ngay trước side effect.
+Policies are not re-evaluated on the resume overload. This is intentional so configuration changes while waiting cannot let a tool call slip through without a decision. The application must still recheck permissions and business rules in the service immediately before side effects.
 
-Nếu ứng dụng tự triển khai `ToolCallingManager`, cần override/delegate cả overload `executeToolCalls(Prompt, ChatResponse, ToolCallDecisions)`. Implementation mặc định của interface ném `UnsupportedOperationException`; một wrapper chỉ delegate overload hai tham số sẽ không resume được batch đã chờ xác nhận.
+If the application implements its own `ToolCallingManager`, override/delegate the `executeToolCalls(Prompt, ChatResponse, ToolCallDecisions)` overload as well. The interface's default method throws `UnsupportedOperationException`; a wrapper delegating only the two-argument overload cannot resume a paused confirmation batch.
 
-### Khi có nhiều tool call trong cùng response
+### When Multiple Tool Calls Appear in One Response
 
-Giả sử model đề xuất ba thao tác:
+Suppose the model proposes three actions:
 
-| Tool call | Policy | Quyết định cuối |
+| Tool Call | Policy | Final Decision |
 | --- | --- | --- |
-| Tra cứu trạng thái đơn hàng | Cho phép tự động | `allow` |
-| Chuyển tiền | Cần người dùng xác nhận | `allow` hoặc `deny` theo quyết định |
-| Xóa hồ sơ | Policy cấm | `deny` với message an toàn |
+| Look up order status | Allowed automatically | `allow` |
+| Transfer funds | Requires human confirmation | `allow` or `deny` per user decision |
+| Delete record | Forbidden by policy | `deny` with safe message |
 
-Nếu một call cần xác nhận, không call nào trong batch đó được thực thi trước khi batch được tiếp tục. Khi resume, ứng dụng gửi đủ ba decision. Manager chỉ chạy hai call được allow và trả kết quả từ chối cho call bị deny. Các call ở vòng trước của cùng lượt, nếu đã thực thi, không bị rollback tự động.
+If one call requires confirmation, no call in that batch executes until the batch resumes. Upon resume, the application supplies all three decisions. The manager runs only the two allowed calls and returns the rejection result for the denied call. Calls from earlier rounds of the same turn, if already executed, are not automatically rolled back.
 
-## 9. Lưu trạng thái chờ và resume an toàn
+## 9. Persisting Pending State and Resuming Safely
 
-Spring AI không giữ tiến trình chờ phê duyệt ở phía framework. Pause là một response thông thường; resume là một lần gọi thông thường khác. Vì vậy, ứng dụng phải lưu trạng thái cần thiết ở phía server.
+Spring AI does not hold approval-wait state on the framework side. A pause is a normal response; resume is another normal call. Therefore, the application must store the required state server-side.
 
-Một bản ghi pending approval có thể gồm:
+A pending approval record may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `approvalId` | ID ngẫu nhiên để client tham chiếu đến yêu cầu phê duyệt |
-| `sessionId` / `conversationId` | Xác định cuộc hội thoại cần tiếp tục |
-| `principalId`, `tenantId` | Chủ thể tạo yêu cầu và phạm vi dữ liệu đã xác thực |
-| `prompt` hoặc conversation snapshot | Ngữ cảnh gốc cùng tool callbacks/options cần để resume |
-| `pausedReply` | `ChatResponse` nguyên bản do model trả về, không cho client sửa |
-| `toolCallKeys` | Danh sách key theo thứ tự gốc |
-| `awaitingKeys` | Những call đang chờ xác nhận |
-| `policySnapshot` | Kết quả kiểm tra policy và phiên bản policy đã áp dụng |
-| `expiresAt`, `status` | Hạn phê duyệt và trạng thái xử lý |
+| `approvalId` | Random ID for clients to reference the approval request |
+| `sessionId` / `conversationId` | Identifies the conversation to resume |
+| `principalId`, `tenantId` | Requesting actor and verified data scope |
+| `prompt` or conversation snapshot | Original context along with tool callbacks/options needed to resume |
+| `pausedReply` | Unmodified `ChatResponse` returned by the model, immutable to clients |
+| `toolCallKeys` | Key list in original order |
+| `awaitingKeys` | Calls awaiting confirmation |
+| `policySnapshot` | Policy evaluation results and applied policy version |
+| `expiresAt`, `status` | Approval expiration and processing state |
 
-Trạng thái có thể theo vòng đời:
+Status can follow a lifecycle:
 
 ```text
 PENDING_POLICY
@@ -437,21 +437,21 @@ PENDING_POLICY
     -> COMPLETED / FAILED
 ```
 
-Khi người dùng gửi quyết định, backend phải:
+When the user submits a decision, the backend must:
 
-1. Tải pending record từ kho server-side bằng `approvalId`.
-2. Xác thực người quyết định và kiểm tra họ có quyền phê duyệt hành động này.
-3. Kiểm tra pending chưa hết hạn, chưa được xử lý và thuộc đúng user/tenant.
-4. Claim trạng thái bằng cập nhật atomic hoặc compare-and-set để ngăn hai request đồng thời cùng resume.
-5. Tạo đủ `ToolCallDecisions` từ policy result và quyết định của người phê duyệt.
-6. Dùng `ToolCallingManager` với prompt và reply đã lưu để thực thi.
-7. Lưu kết quả, đánh dấu trạng thái hoàn tất và tiếp tục hội thoại.
+1. Load the pending record from server-side storage by `approvalId`.
+2. Authenticate the decision maker and verify they have permission to approve this action.
+3. Verify the pending record is not expired, not yet processed, and belongs to the right user/tenant.
+4. Claim the state via an atomic update or compare-and-set to prevent two concurrent requests from resuming simultaneously.
+5. Build complete `ToolCallDecisions` from policy outcomes and the approver's decisions.
+6. Invoke `ToolCallingManager` with the stored prompt and reply to execute.
+7. Persist results, mark state completed, and continue the conversation.
 
-Không nhận `ChatResponse`, `AssistantMessage`, tool name hoặc arguments từ request phía client rồi truyền thẳng vào `executeToolCalls`. Người dùng có thể sửa response và tự tạo lệnh gọi tool với arguments tùy ý. Chỉ dùng reply nguyên bản được đọc từ kho mà end user không thể ghi.
+Never accept `ChatResponse`, `AssistantMessage`, tool names, or arguments from a client request and pass them directly to `executeToolCalls`. A user could alter the response and forge tool calls with arbitrary arguments. Use only the original reply read from storage that end users cannot modify.
 
-## 10. Tiếp tục mô hình sau khi tool chạy
+## 10. Continuing the Model After Tools Run
 
-Khi manager thực thi các quyết định, `ToolExecutionResult.conversationHistory()` kết thúc bằng reply của assistant và `ToolResponseMessage` có kết quả cho từng call theo đúng thứ tự. Nếu ứng dụng tự giữ conversation, dùng lịch sử đó làm prompt cho vòng tiếp theo:
+Once the manager executes the decisions, `ToolExecutionResult.conversationHistory()` ends with the assistant reply and the `ToolResponseMessage` containing results for each call in order. If the application manages the conversation manually, use that history as the prompt for the next round:
 
 ```java
 ToolExecutionResult result = toolCallingManager.executeToolCalls(
@@ -465,23 +465,23 @@ Prompt nextPrompt = new Prompt(result.conversationHistory(), pending.chatOptions
 ChatResponse nextReply = chatModel.call(nextPrompt);
 ```
 
-Nếu `nextReply` tiếp tục chứa tool calls, lặp lại policy check và execution. Có thể nhiều lần dừng chờ phê duyệt trong một lượt.
+If `nextReply` still contains tool calls, repeat policy checking and execution. A single turn can pause for approval multiple times.
 
-Nếu dùng memory/session advisor để giữ hội thoại, cần tiếp tục theo đúng mô hình lưu trữ đó. Với `Session Memory`, bảo đảm session ID được kiểm tra quyền và tool results được nối vào đúng session. Nếu lượt có nhiều vòng trước khi dừng, paused reply chỉ chứa vòng dừng; các vòng trước phải được lưu trong memory chạy bên trong tool loop hoặc trong conversation store của ứng dụng để model không mất ngữ cảnh.
+If using a memory/session advisor to maintain conversation history, resume according to that storage model. With `Session Memory`, ensure the session ID is authorized and tool results are appended to the proper session. If the turn ran multiple rounds before pausing, the paused reply only contains the stopping round; prior rounds must be stored in memory inside the tool loop or in the application's conversation store so the model does not lose context.
 
-## 11. Kiểm tra quyền ở thời điểm thực thi
+## 11. Verifying Permissions at Execution Time
 
-Phê duyệt là một quyết định tại một thời điểm. Giữa lúc người dùng đồng ý và lúc tool chạy, trạng thái tài nguyên hoặc policy có thể thay đổi. Vì vậy, callback/service phải kiểm tra lại các điều kiện quyết định trước side effect:
+Approval is a point-in-time decision. Between user consent and tool execution, resource state or policy may change. Thus, callbacks and services must re-verify decision conditions immediately before any side effect:
 
-- Principal vẫn còn quyền thực hiện thao tác.
-- Tài khoản, đơn hàng hoặc tài nguyên vẫn ở trạng thái cho phép.
-- Hạn mức, số dư hoặc giá trị giao dịch vẫn hợp lệ.
-- Arguments được chuẩn hóa vẫn trùng với nội dung người dùng đã phê duyệt.
-- Policy version hoặc các điều kiện bắt buộc chưa thay đổi theo cách làm approval mất hiệu lực.
+- The principal still holds permission to perform the operation.
+- The account, order, or resource remains in an eligible state.
+- Limits, balances, or transaction amounts remain valid.
+- Normalized arguments still match what the user approved.
+- Policy version or mandatory constraints have not changed in a way that invalidates the approval.
 
-Có thể lưu hash của tool name cùng normalized arguments trong pending record. Khi resume, so sánh lại hash trước khi chạy. Không chỉ so sánh tên tool: hai call cùng tên nhưng khác tài khoản nhận hoặc số tiền là hai hành động khác nhau.
+You can store a hash of the tool name plus normalized arguments in the pending record. On resume, recompute and compare the hash before execution. Do not compare tool names alone: two calls with the same name but different recipient accounts or amounts are completely different actions.
 
-Ví dụ service vẫn phải kiểm tra quyền và trạng thái:
+Example service continuing to enforce permissions and state:
 
 ```java
 public TransferReceipt transfer(
@@ -497,102 +497,102 @@ public TransferReceipt transfer(
 }
 ```
 
-`AuthenticatedActor` phải được tạo từ security context đáng tin cậy. `idempotencyKey` phải gắn với approval/action ID do server cấp. Không dùng tool-call ID từ model làm idempotency key duy nhất cho nghiệp vụ nếu vòng đời retry hoặc provider có thể tạo ID khác.
+`AuthenticatedActor` must be built from a trusted security context. `idempotencyKey` must be tied to a server-issued approval/action ID. Never use a model-supplied tool-call ID as the sole business idempotency key if retry lifecycles or providers can produce different IDs.
 
-## 12. Timeout, từ chối và yêu cầu bị bỏ dở
+## 12. Timeouts, Rejections, and Abandoned Requests
 
-Một approval không nên chờ vô thời hạn. Định nghĩa rõ:
+An approval must never wait indefinitely. Define clear behaviors for:
 
-- **Từ chối:** tạo deny decision và trả message an toàn cho model nếu muốn model phản hồi hoặc đề xuất phương án khác.
-- **Hết hạn:** đánh dấu approval `EXPIRED`, không tự động allow. Có thể tạo deny result trước khi nhận lượt mới để transcript không còn tool call chưa có kết quả.
-- **Người dùng hủy:** đánh dấu hủy và xử lý giống từ chối; không gọi tool.
-- **Policy thay đổi:** recheck policy. Nếu hành động không còn hợp lệ, từ chối hoặc yêu cầu tạo tool call mới.
-- **Lỗi khi resume:** phân biệt lỗi xảy ra trước side effect với kết quả không xác định sau side effect. Dùng idempotency và trạng thái thực thi để tránh chạy trùng.
+- **Rejection:** create a deny decision and return a safe message to the model if you want the model to respond or suggest alternatives.
+- **Expiration:** mark the approval `EXPIRED` and never auto-allow. You may synthesize deny results before accepting a new turn so the transcript does not leave unresolved tool calls.
+- **User cancellation:** mark cancelled and treat like rejection; do not invoke the tool.
+- **Policy change:** re-evaluate policy. If the action is no longer valid, reject or require a fresh tool call.
+- **Failure on resume:** distinguish failures before side effects from uncertain outcomes after side effects. Use idempotency and execution state to avoid duplicate execution.
 
-Nếu người dùng gửi câu hỏi mới trong khi session còn pending tool calls, cần resolve hoặc từ chối các call cũ trước khi nối message mới. Provider thường không chấp nhận transcript có assistant tool calls chưa có tool results. Với Session Memory, `SessionTurnAdvisor` có thể thêm kết quả trung tính “No result was recorded for this tool call.” khi bắt đầu lượt mới; nếu cần model biết người dùng đã từ chối, ứng dụng nên ghi rõ deny result thay vì để cơ chế trung tính tự xử lý.
+If a user sends a new question while the session has pending tool calls, resolve or reject the stale calls before appending the new message. Providers typically reject transcripts containing assistant tool calls without matching tool results. With Session Memory, `SessionTurnAdvisor` may insert a neutral result (“No result was recorded for this tool call.”) when starting a new turn; if the model needs to know the user explicitly rejected, record an explicit deny result instead of relying on the neutral fallback.
 
-## 13. Bảo vệ approval khỏi replay và giả mạo
+## 13. Protecting Approvals Against Replay and Tampering
 
-Spring AI không tự xác thực người phê duyệt và không chống replay. Nếu gửi cùng `ToolCallDecisions` hai lần, tool có thể chạy hai lần. Ứng dụng phải thực hiện các kiểm soát sau:
+Spring AI neither authenticates approvers nor prevents replay automatically. Submitting the same `ToolCallDecisions` twice can execute the tool twice. The application must enforce the following controls:
 
-- Chỉ cho phép người dùng đã xác thực và có quyền approve đúng loại hành động.
-- Approval phải gắn với một `approvalId`, session, tenant, tool call key và hash arguments cụ thể.
-- Dùng atomic transition `WAITING_FOR_APPROVAL -> EXECUTING`; chỉ một request được claim thành công.
-- Ghi nhận ai quyết định, quyết định nào, thời điểm, policy version và kết quả thực thi.
-- Dùng idempotency key cho thao tác ghi; lưu kết quả theo key để retry không tạo side effect mới.
-- Không cho client thay đổi paused reply, tool name hoặc arguments.
-- Làm sạch nội dung deny message vì nó trở thành tool result mà mô hình sẽ đọc.
-- Không ghi raw prompt, access token hoặc payload nhạy cảm vào audit/metrics mặc định.
+- Permit only authenticated users authorized to approve that specific action category.
+- Bind the approval to a specific `approvalId`, session, tenant, tool call keys, and argument hash.
+- Use an atomic transition `WAITING_FOR_APPROVAL -> EXECUTING`; only one request can claim it successfully.
+- Audit who decided, what they decided, timestamp, policy version, and execution outcome.
+- Use an idempotency key for write operations; store results by key so retries never produce new side effects.
+- Prevent clients from altering the paused reply, tool names, or arguments.
+- Sanitize deny messages since they become tool results read by the model.
+- Never log raw prompts, access tokens, or sensitive payloads in default audit/metrics.
 
-Nếu hệ thống yêu cầu audit bắt buộc trước thao tác, phải ghi audit trước side effect hoặc dùng transactional outbox. Không coi log telemetry sau khi thực thi là bằng chứng phê duyệt hợp lệ.
+If the system requires mandatory pre-operation auditing, write the audit record prior to the side effect or use a transactional outbox. Never treat post-execution telemetry logs as valid approval evidence.
 
-## 14. Trường hợp dùng ChatClient tự động và trường hợp tự điều khiển
+## 14. When to Use Automatic ChatClient vs. Manual Orchestration
 
-Không phải lúc nào cũng cần tắt vòng lặp tự động. Cơ chế xác nhận tích hợp của Spring AI 2.1.0 đã phối hợp với `ToolCallingAdvisor`:
+Disabling the automatic loop is not always necessary. Spring AI 2.1.0's built-in confirmation integrates directly with `ToolCallingAdvisor`:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Best Approach |
 | --- | --- |
-| Chỉ cần dừng các tool đã đánh dấu để người dùng xác nhận | Dùng `requiresConfirmation` và `ToolCallConfirmationPolicy` với `ChatClient` mặc định |
-| Cần xác nhận theo arguments như số tiền hoặc loại thao tác | Dùng policy tùy chỉnh trên `ToolCallingManager` |
-| Cần policy dựa trên principal/tenant, gọi hệ thống phê duyệt hoặc lưu trạng thái chờ riêng | Dùng manual orchestration hoặc lớp ứng dụng trước khi gọi manager |
-| Cần duyệt từng bước, progress event, budget hoặc điều kiện dừng tùy biến | Tự điều khiển vòng lặp bằng `ChatModel` và `ToolCallingManager` |
-| Chỉ cần ghi log hoặc progress UI | Cân nhắc hook/custom `ToolCallingAdvisor` trước khi tự viết toàn bộ vòng lặp |
+| Only pause marked tools for user confirmation | Use `requiresConfirmation` and `ToolCallConfirmationPolicy` with default `ChatClient` |
+| Confirm based on arguments like amount or operation type | Use a custom policy on `ToolCallingManager` |
+| Require principal/tenant policy, external approval workflow, or custom pending state storage | Use manual orchestration or an application layer before invoking the manager |
+| Require step-by-step approval, progress events, budgets, or custom stop conditions | Drive the loop manually with `ChatModel` and `ToolCallingManager` |
+| Only need logging or UI progress updates | Consider hooks or a custom `ToolCallingAdvisor` before writing the whole loop yourself |
 
-Tự điều khiển vòng lặp làm ứng dụng chịu trách nhiệm giữ conversation history, giới hạn số vòng, xử lý `returnDirect`, lỗi, timeout và resume. Hãy dùng cách này khi bước kiểm soát thực sự cần can thiệp vào từng iteration.
+Driving the loop manually shifts responsibility for conversation history, round limits, `returnDirect`, errors, timeouts, and resume onto the application. Choose this approach when your control step genuinely needs to intervene in every iteration.
 
-### Khác biệt phiên bản
+### Version Differences
 
-| Phiên bản Spring AI | Cách xử lý |
+| Spring AI Version | How to Handle |
 | --- | --- |
-| 1.x và 2.0.x | Chưa có `ToolCallConfirmationPolicy`, `ToolCallDecisions` và overload resume tích hợp. Thực hiện gate ở application layer trước khi gọi `ToolCallingManager.executeToolCalls(...)`; lưu prompt/reply và tự quản lý trạng thái chờ. Nếu policy từ chối, không gọi tool; trả kết quả từ chối qua luồng điều phối do ứng dụng sở hữu hoặc kết thúc lượt an toàn. |
-| 2.1.0 trở lên | Có `requiresConfirmation`, `ToolCallConfirmationPolicy`, `ToolCallConfirmationRequiredException`, `ToolCallDecisions` và `executeToolCalls(prompt, reply, decisions)`. Có thể dùng cùng `ToolCallingAdvisor` hoặc manual loop. |
+| 1.x and 2.0.x | Lacks built-in `ToolCallConfirmationPolicy`, `ToolCallDecisions`, and resume overload. Implement the gate at the application layer before calling `ToolCallingManager.executeToolCalls(...)`; store prompt/reply and manage pending state yourself. If policy denies, do not invoke the tool; return a rejection via an application-owned flow or end the turn safely. |
+| 2.1.0 and later | Includes `requiresConfirmation`, `ToolCallConfirmationPolicy`, `ToolCallConfirmationRequiredException`, `ToolCallDecisions`, and `executeToolCalls(prompt, reply, decisions)`. Works with `ToolCallingAdvisor` or a manual loop. |
 
-Không dùng ví dụ API 2.1.0 với dependency 1.x/2.0.x mà không nâng cấp. Với phiên bản cũ, không gọi tool manager trước khi application gate đã cho phép; chính ứng dụng phải bảo đảm không có đường thực thi nào bỏ qua bước chờ.
+Do not use 2.1.0 API examples against 1.x/2.0.x dependencies without upgrading. On older versions, never call the tool manager before the application gate permits it; the application itself must guarantee no execution path bypasses the wait state.
 
-## 15. Kiểm thử policy gate và confirmation flow
+## 15. Testing Policy Gates and Confirmation Flows
 
-Kiểm thử riêng policy, trạng thái phê duyệt và tool execution. Một test chỉ xác nhận UI hiện nút “Đồng ý” không chứng minh tool bị chặn trước khi có quyết định.
+Test policy evaluation, approval state transitions, and tool execution independently. A test verifying only that the UI shows an “Approve” button does not prove the tool is blocked before a decision.
 
-| Trường hợp | Kết quả cần xác minh |
+| Scenario | Expected Result to Verify |
 | --- | --- |
-| Tool không cần xác nhận | Manager thực thi bình thường nếu policy/authorization cho phép |
-| Tool có `requiresConfirmation` | Manager tạm dừng; không call nào của response chạy |
-| Giao dịch vượt ngưỡng | Policy yêu cầu confirmation |
-| Arguments sai hoặc thiếu `amountVnd` | Fail safe; không tự động bỏ qua bước xác nhận hoặc validation |
-| Thiếu quyền principal/tenant | Service từ chối dù người dùng đã bấm đồng ý |
-| Người dùng allow | Call được phép chạy đúng một lần |
-| Người dùng deny | Callback không chạy; model nhận deny message |
-| Batch có nhiều call | Có một decision cho mỗi call; call bị deny không chạy |
-| Key không tồn tại hoặc thiếu decision | Manager từ chối trước thực thi |
-| Prompt không mang callback tương ứng | Call không được resolve fallback khi resume |
-| Approval hết hạn | Không thực thi |
-| Replay hai request approve đồng thời | Chỉ một request claim trạng thái thành công |
-| Crash sau side effect | Retry dùng idempotency để không tạo giao dịch thứ hai |
-| Tool call không có ID | Resume dùng key vị trí `#0`, `#1` từ reply gốc |
-| Session có pending pause | Lượt mới không nối vào transcript chưa được resolve |
+| Tool without confirmation | Manager executes normally if policy/authorization permits |
+| Tool with `requiresConfirmation` | Manager pauses; no call in the response runs |
+| Transaction above threshold | Policy requires confirmation |
+| Malformed arguments or missing `amountVnd` | Fails safe; never silently skips confirmation or validation |
+| Missing principal/tenant permission | Service denies even if user clicked approve |
+| User allows | Permitted call runs exactly once |
+| User denies | Callback does not run; model receives deny message |
+| Batch with multiple calls | One decision per call; denied calls do not run |
+| Non-existent key or missing decision | Manager rejects before execution |
+| Prompt missing matching callback | Call is not resolved via fallback on resume |
+| Expired approval | Does not execute |
+| Replay of two concurrent approve requests | Only one request claims the state successfully |
+| Crash after side effect | Retry uses idempotency to avoid creating a second transaction |
+| Tool call without ID | Resume uses positional keys `#0`, `#1` from original reply |
+| Session with pending pause | New turn does not append onto an unresolved transcript |
 
-Một bài integration test nên giả lập toàn bộ luồng: model trả tool call chuyển tiền, manager yêu cầu xác nhận, application lưu pending reply, user không có quyền approve bị từ chối, user có quyền approve được tiếp tục, service kiểm tra lại hạn mức, giao dịch được thực hiện một lần, kết quả được nối vào conversation history và model tạo câu trả lời cuối.
+An integration test should simulate the full flow: model returns a money-transfer tool call, manager requires confirmation, application persists the pending reply, unauthorized approver is rejected, authorized approver proceeds, service re-checks limits, transaction executes once, result is appended to conversation history, and model generates the final answer.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Phân biệt validation, authorization/business policy và human confirmation.
-- [ ] Đánh dấu các tool có side effect bằng `requiresConfirmation` hoặc policy tương ứng.
-- [ ] Định nghĩa ngưỡng và quy tắc confirmation rõ ràng; xử lý fail-safe khi arguments không parse được.
-- [ ] Kiểm tra principal, tenant và quyền trên tài nguyên ở service.
-- [ ] Dùng `chatResponse()` và `ToolCallDecisions.awaitingDecision(...)` để nhận biết pause.
-- [ ] Hiển thị chính xác hành động, tài nguyên và giá trị quan trọng cho người phê duyệt.
-- [ ] Lưu prompt/reply nguyên bản ở server-side; không nhận paused reply từ client.
-- [ ] Tạo một `ToolCallDecision` cho mọi call của response.
-- [ ] Kiểm tra approver, thời hạn, policy version và trạng thái pending trước resume.
-- [ ] Chống replay bằng atomic state transition và idempotency key.
-- [ ] Dùng lại prompt có đúng tool callbacks khi gọi `executeToolCalls` để resume.
-- [ ] Nối `ToolExecutionResult.conversationHistory()` vào vòng gọi tiếp theo, trừ trường hợp `returnDirect`.
-- [ ] Resolve pending approvals bị bỏ dở trước khi nhận lượt mới.
-- [ ] Kiểm thử batch nhiều tool, deny, timeout, replay, policy change và lỗi sau side effect.
+- [ ] Separate validation, authorization/business policy, and human confirmation.
+- [ ] Mark tools with side effects using `requiresConfirmation` or an equivalent policy.
+- [ ] Define explicit confirmation thresholds and rules; fail safe when arguments cannot be parsed.
+- [ ] Enforce principal, tenant, and resource permissions inside the service.
+- [ ] Use `chatResponse()` and `ToolCallDecisions.awaitingDecision(...)` to detect pauses.
+- [ ] Present exact actions, resources, and critical values to the approver.
+- [ ] Persist original prompt/reply server-side; never accept a paused reply from clients.
+- [ ] Supply one `ToolCallDecision` for every call in the response.
+- [ ] Verify approver, expiration, policy version, and pending status before resuming.
+- [ ] Prevent replay using atomic state transitions and idempotency keys.
+- [ ] Reuse a prompt containing the proper tool callbacks when calling `executeToolCalls` to resume.
+- [ ] Feed `ToolExecutionResult.conversationHistory()` into the next call round, except for `returnDirect`.
+- [ ] Resolve abandoned pending approvals before accepting new turns.
+- [ ] Test multi-tool batches, denials, timeouts, replays, policy changes, and post-side-effect failures.
 
-Chèn policy check hoặc xác nhận của người dùng có nghĩa là ứng dụng giữ quyền quyết định thời điểm tool được thực thi. Mô hình có thể đề nghị một thao tác, nhưng ứng dụng xác thực dữ liệu, kiểm tra quyền và trạng thái nghiệp vụ, yêu cầu phê duyệt khi cần, rồi mới chuyển quyết định cho `ToolCallingManager`. Cách tổ chức này giúp manual orchestration kiểm soát được side effect và vẫn duy trì đúng chuỗi tool call/result cho mô hình.
+Inserting a policy check or user confirmation step means the application retains authority over when tools execute. The model may propose an operation, but the application validates inputs, checks permissions and business state, requests approval when necessary, and only then passes decisions to `ToolCallingManager`. This structure allows manual orchestration to guard side effects while preserving a valid tool call/result chain for the model.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)

@@ -1,115 +1,115 @@
-# Read count và write count trong Spring Batch
+# Read Count and Write Count in Spring Batch
 
-> **Chương:** Metrics
+> **Chapter:** Metrics
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và xử lý phân tán phù hợp. Bài này tập trung vào hai chỉ số nền tảng để đo tiến độ, tìm nút thắt, đối soát dữ liệu và vận hành job an toàn khi có retry/restart.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads through multi-threaded steps, parallel steps, partitioning, and appropriate distributed processing. This lesson focuses on two foundational metrics for measuring progress, finding bottlenecks, reconciling data, and operating jobs safely with retries/restarts.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa chính xác của `readCount` và `writeCount` trong một `StepExecution`.
-2. Phân biệt item được đọc/đưa vào writer với hàng dữ liệu thực sự được insert, update hoặc gửi ra hệ thống bên ngoài.
-3. Dùng `filterCount`, skip counters, `commitCount` và `rollbackCount` để lý giải chênh lệch read/write.
-4. Đọc các counters qua Java API và metadata của `JobRepository`; tính throughput có ngữ cảnh.
-5. Phân tích số liệu đúng khi step chạy đa luồng, chia partition, retry hoặc restart, tránh tính trùng giữa các lần thực thi.
+1. Explain the exact meaning of `readCount` and `writeCount` in a `StepExecution`.
+2. Distinguish between items read/passed to the writer and database rows actually inserted, updated, or sent to external systems.
+3. Use `filterCount`, skip counters, `commitCount`, and `rollbackCount` to explain read/write differences.
+4. Read counters via the Java API and `JobRepository` metadata; calculate throughput in context.
+5. Interpret numbers accurately when a step runs multi-threaded, partitioned, retried, or restarted, avoiding double-counting across executions.
 
-## 1. Read count và write count đo cái gì?
+## 1. What Do Read Count and Write Count Measure?
 
-Trong Spring Batch, các counters là dữ liệu thống kê về **một lần thực thi step** (`StepExecution`). Hai chỉ số phổ biến nhất là:
+In Spring Batch, counters are statistical data about **a single step execution** (`StepExecution`). The two most common metrics are:
 
-| Counter | Ý nghĩa chính | Không nên hiểu thành |
+| Counter | Primary meaning | Should NOT be interpreted as |
 | --- | --- | --- |
-| `readCount` | Số item mà quá trình đọc của step đã nhận thành công từ `ItemReader.read()`, thường là các kết quả khác `null` được ghi nhận trong thống kê của step | Số dòng SQL đã scan, số lần gọi `read()`, tổng bản ghi có trong nguồn |
-| `writeCount` | Số item đầu ra mà quá trình ghi của step đã xử lý thành công qua `ItemWriter` và được ghi nhận vào thống kê step | Số hàng database thực sự insert/update, số request phía nhận đã xử lý thành công |
+| `readCount` | Number of items successfully received by the step's read phase from `ItemReader.read()`, typically non-`null` results recorded in step statistics | Number of SQL rows scanned, number of `read()` calls, total records in the source |
+| `writeCount` | Number of output items successfully processed by the step's write phase through `ItemWriter` and recorded in step statistics | Number of database rows actually inserted/updated, number of requests successfully processed by the receiver |
 
-Theo hợp đồng `ItemReader`, lời gọi `read()` trả về item hoặc `null` để báo hết dữ liệu; `null` **không phải** một item được đọc. Với chunk-oriented processing, framework thu thập thống kê theo vòng đời chunk và ghi trạng thái qua `JobRepository`. Các số đếm cuối cùng cần được diễn giải cùng `BatchStatus`, tình trạng commit/rollback và lần thực thi đang xem.
+By the `ItemReader` contract, `read()` returns an item or `null` to signal end of data; `null` is **not** a read item. With chunk-oriented processing, the framework collects statistics across the chunk lifecycle and persists state via `JobRepository`. Final counts must be interpreted alongside `BatchStatus`, commit/rollback status, and the specific execution being inspected.
 
 ~~~mermaid
 flowchart TD
-    A["ItemReader.read()"] --> B{"Trả về item?"}
-    B -- "null: hết dữ liệu" --> Z["Kết thúc đọc"]
-    B -- "Có" --> C["readCount tăng khi item<br/>được ghi nhận bởi step"]
+    A["ItemReader.read()"] --> B{"Returns an item?"}
+    B -- "null: end of data" --> Z["Reading ends"]
+    B -- "Yes" --> C["readCount increments when item<br/>is recorded by the step"]
     C --> D["ItemProcessor"]
-    D --> E{"Kết quả?"}
+    D --> E{"Result?"}
     E -- "null" --> F["filterCount"]
-    E -- "Item đầu ra" --> G["ItemWriter.write(Chunk)"]
-    G --> H["writeCount: item đầu ra<br/>ghi thành công"]
-    E -- "Exception được skip" --> I["processSkipCount"]
-    G -- "Exception được skip" --> J["writeSkipCount"]
+    E -- "Output item" --> G["ItemWriter.write(Chunk)"]
+    G --> H["writeCount: output items<br/>successfully written"]
+    E -- "Skipped exception" --> I["processSkipCount"]
+    G -- "Skipped exception" --> J["writeSkipCount"]
 ~~~
 
-Sơ đồ trên thể hiện **luồng logic thông thường**, không mô tả chính xác mọi nhánh retry, rollback hoặc thứ tự cập nhật counter trong mã nguồn. Trong fault-tolerant step, một item có thể được thử lại và số liệu chỉ nên được đánh giá trên trạng thái `StepExecution` thực tế.
+The diagram above illustrates the **normal logical flow**, not the exact retry branches, rollback branches, or counter-update ordering in source code. In a fault-tolerant step, an item may be retried, and numbers should only be evaluated against the actual `StepExecution` state.
 
-### Ví dụ rất nhỏ
+### A Tiny Example
 
-Reader đọc bốn đơn hàng `A, B, C, D`. Processor trả về `A, C, D` nhưng trả `null` cho `B` vì đơn hàng không đủ điều kiện. Writer ghi thành công ba item:
+The reader reads four orders: `A, B, C, D`. The processor returns `A, C, D` but returns `null` for `B` because the order is ineligible. The writer successfully writes three items:
 
-| Counter | Kết quả |
+| Counter | Result |
 | --- | ---: |
 | `readCount` | 4 |
 | `filterCount` | 1 |
 | `writeCount` | 3 |
 
-**Không có lỗi** trong tình huống này. `readCount > writeCount` là kết quả bình thường khi nghiệp vụ cố ý lọc item.
+There is **no error** in this scenario. `readCount > writeCount` is normal when business logic intentionally filters out items.
 
-## 2. Vì sao read count có thể khác write count?
+## 2. Why Can Read Count Differ from Write Count?
 
-Trong một step có processor và fault tolerance, chênh lệch thường liên quan đến:
+In a step with a processor and fault tolerance, differences typically involve:
 
-- **Filter:** `ItemProcessor.process()` trả về `null`, item được đọc nhưng không chuyển sang writer; thống kê thuộc `filterCount`.
-- **Process skip:** Processor ném exception được skip policy cho phép bỏ qua; đếm ở `processSkipCount`.
-- **Write skip:** Writer xử lý lỗi item mà skip policy cho phép; item bị bỏ qua khi ghi, đếm ở `writeSkipCount`.
-- **Reader skip:** Reader ném exception được phép skip; tăng `readSkipCount`, nhưng một lỗi đọc không tạo ra item đọc thành công tương ứng.
-- **Retry/rollback:** Cùng item có thể được thử lại, còn các đóng góp thống kê và trạng thái commit có thể thay đổi theo transaction và cơ chế fault tolerance.
+- **Filter:** `ItemProcessor.process()` returns `null`; the item is read but not passed to the writer; recorded under `filterCount`.
+- **Process skip:** The processor throws an exception permitted by the skip policy; counted in `processSkipCount`.
+- **Write skip:** The writer encounters an item error permitted by the skip policy; the item is skipped during writing and counted in `writeSkipCount`.
+- **Reader skip:** The reader throws an exception allowed to be skipped; increments `readSkipCount`, while a read error does not produce a corresponding successfully read item.
+- **Retry/rollback:** The same item may be retried, and statistical contributions and commit states may change depending on transactions and fault-tolerance mechanisms.
 
-Giả sử input có 10.000 item được đọc thành công. Processor lọc 300 item, bỏ qua 20 item lỗi và writer skip thêm 5 item; không có nhánh chuyển đổi một item thành nhiều item ở mức Batch và mọi chunk còn lại đều hoàn tất:
+Suppose 10,000 items are successfully read from input. The processor filters 300 items, skips 20 failing items, and the writer skips 5 more items; there is no one-to-many expansion at the Batch level, and all remaining chunks finish:
 
-| Chỉ số | Giá trị giả định | Diễn giải |
+| Metric | Assumed value | Interpretation |
 | --- | ---: | --- |
-| `readCount` | 10.000 | Item được reader trả về thành công |
-| `filterCount` | 300 | Item bị lọc có chủ đích |
-| `processSkipCount` | 20 | Item lỗi bị bỏ qua ở processor |
-| `writeSkipCount` | 5 | Item lỗi bị bỏ qua ở writer |
-| `writeCount` | 9.675 | Item đầu ra còn lại được ghi thành công |
-| `readSkipCount` | 7 | Bảy lỗi đọc bị skip, **tách biệt** với 10.000 item đã đọc thành công |
+| `readCount` | 10,000 | Items successfully returned by the reader |
+| `filterCount` | 300 | Items intentionally filtered out |
+| `processSkipCount` | 20 | Failing items skipped in the processor |
+| `writeSkipCount` | 5 | Failing items skipped in the writer |
+| `writeCount` | 9,675 | Remaining output items successfully written |
+| `readSkipCount` | 7 | Seven read errors skipped, **separate** from the 10,000 successfully read items |
 
-Trong **ví dụ đơn giản có các giả định nêu trên**, phép kiểm tra hữu ích là:
+In this **simple example under the stated assumptions**, a useful sanity check is:
 
 ~~~text
-10.000 - 300 - 20 - 5 = 9.675
+10,000 - 300 - 20 - 5 = 9,675
 
 readCount - writeCount
     ≈ filterCount + processSkipCount + writeSkipCount
 ~~~
 
-Đây là **phép đối chiếu có điều kiện**, không phải bất biến dùng được cho mọi cấu hình. Khi một writer thực hiện aggregation, biến đổi số lượng bản ghi, một lần write tác động nhiều bảng, hoặc step bị rollback/stop giữa chừng, không được khẳng định đẳng thức trên luôn đúng. Tương tự, không cộng `readSkipCount` vào `readCount` để suy ra số dòng thực sự đã duyệt qua nguồn: retry và lỗi parse có thể tạo nhiều lần thử cho một đơn vị dữ liệu.
+This is a **conditional reconciliation**, not an invariant that holds for every configuration. When a writer performs aggregation, changes item cardinality, writes to multiple tables per item, or the step rolls back/stops mid-way, do not assert that the equation above always holds. Likewise, do not add `readSkipCount` to `readCount` to infer how many source rows were actually traversed: retries and parse failures can produce multiple attempts for a single unit of data.
 
-### Phân biệt filter với skip
+### Distinguishing Filter from Skip
 
-| Tình huống | Biểu hiện | Counter liên quan |
+| Scenario | Symptom | Related counter |
 | --- | --- | --- |
-| Đơn hàng không thuộc phạm vi xử lý | Processor trả `null` theo quy tắc nghiệp vụ | `filterCount` |
-| Giá trị không hợp lệ làm parser ném lỗi và được bỏ qua | Reader throw, skip policy chấp nhận | `readSkipCount` |
-| Processor throw với item lỗi có thể skip | Không có output cho item đó | `processSkipCount` |
-| Writer throw với item lỗi có thể skip | Không ghi item lỗi sau xử lý fault tolerance | `writeSkipCount` |
-| Lỗi DB tạm thời được retry rồi thành công | Item cuối cùng được ghi | Có thể tăng các metric retry riêng; **không đồng nghĩa** write skip |
+| Order is out of processing scope | Processor returns `null` per business rules | `filterCount` |
+| Invalid value causes parser to throw and is skipped | Reader throws, skip policy accepts | `readSkipCount` |
+| Processor throws on a skippable failing item | No output for that item | `processSkipCount` |
+| Writer throws on a skippable failing item | Failing item is not written after fault-tolerance handling | `writeSkipCount` |
+| Transient DB error is retried and succeeds | Item is eventually written | May increment separate retry metrics; **not equivalent to** a write skip |
 
-Đừng gộp “không được ghi” với “ghi lỗi”. Filter là lựa chọn nghiệp vụ; skip là một quyết định xử lý lỗi.
+Do not conflate "not written" with "failed to write". Filtering is a business choice; skipping is an error-handling decision.
 
-## 3. Write count không nhất thiết là số hàng thực sự thay đổi
+## 3. Write Count Is Not Necessarily the Number of Rows Actually Changed
 
-`ItemWriter` tiếp nhận **item của Spring Batch**, trong khi một item có thể ánh xạ đến 0, 1 hoặc nhiều tác dụng phụ ở đích.
+`ItemWriter` receives **Spring Batch items**, whereas one item may map to 0, 1, or many side effects at the destination.
 
-| Hành vi của writer | `writeCount` phản ánh | Số hàng/hiệu ứng thực tế |
+| Writer behavior | What `writeCount` reflects | Actual rows/effects |
 | --- | --- | --- |
-| Insert mỗi item thành một hàng mới | Item được writer xử lý thành công | Thường bằng số hàng insert, nếu không conflict và commit thành công |
-| PostgreSQL `ON CONFLICT DO NOTHING` | Item truyền qua writer hợp lệ, kể cả duplicate được chấp nhận | Có thể có **0 hàng insert mới** đối với item trùng |
-| `UPDATE ... WHERE` không tìm thấy hàng | Nếu writer coi kết quả 0 hàng là hợp lệ, item vẫn có thể được tính | 0 hàng cập nhật |
-| Một item ghi hai bảng hoặc nhiều hàng | Item đầu ra của Batch | Nhiều hàng có thể thay đổi từ một item |
-| Gọi HTTP/API hoặc phát sự kiện | Item đi qua writer mà không báo lỗi tại thời điểm đó | Thành công cuối cùng hoặc side effect ở bên nhận cần đối soát riêng |
+| Inserts each item as a new row | Items successfully processed by the writer | Usually equals inserted rows, if no conflicts and commit succeeds |
+| PostgreSQL `ON CONFLICT DO NOTHING` | Items validly passing through the writer, including accepted duplicates | May result in **0 new inserted rows** for duplicate items |
+| `UPDATE ... WHERE` matches no rows | If the writer treats 0 affected rows as valid, the item may still be counted | 0 rows updated |
+| One item writes two tables or multiple rows | Batch output items | Multiple rows may change from a single item |
+| Calls HTTP/API or publishes events | Items passing through the writer without throwing at that moment | Final delivery or downstream side effects must be reconciled separately |
 
-Ví dụ, writer nhận 1.000 event, trong đó 100 event đã tồn tại. Với câu lệnh PostgreSQL:
+For example, a writer receives 1,000 events, of which 100 already exist. With the PostgreSQL statement:
 
 ~~~sql
 INSERT INTO imported_events(source_system, event_id, payload)
@@ -117,17 +117,17 @@ VALUES (:sourceSystem, :eventId, :payload)
 ON CONFLICT (source_system, event_id) DO NOTHING;
 ~~~
 
-Nếu writer chấp nhận conflict là kết quả bình thường, bước ghi có thể được thống kê `writeCount = 1.000` nhưng chỉ **900 hàng mới** xuất hiện. Từ đó:
+If the writer accepts conflicts as a normal outcome, the write step may report `writeCount = 1,000` while only **900 new rows** appear. Therefore:
 
-- `writeCount` đo **công việc đầu ra được Batch chấp nhận**.
-- Số hàng insert/update thực sự phải được đo qua kết quả ghi phù hợp hoặc truy vấn dữ liệu đích.
-- Số **business event duy nhất** phải được đối soát bằng business key và chính sách idempotency.
+- `writeCount` measures **output work accepted by Batch**.
+- Actual inserted/updated row counts must be measured via appropriate write results or querying target data.
+- **Unique business events** must be reconciled using business keys and idempotency policies.
 
-Khi thiết kế dashboard, nên phân biệt `itemsWritten`, `rowsInserted`, `rowsUpdated`, `duplicateNoops` và `conflictingPayloads` nếu nghiệp vụ cần những thông tin đó. `writeCount` một mình không chứng minh dữ liệu đích đầy đủ hay đúng.
+When designing a dashboard, separate `itemsWritten`, `rowsInserted`, `rowsUpdated`, `duplicateNoops`, and `conflictingPayloads` if the business needs that visibility. `writeCount` alone does not prove target data is complete or accurate.
 
-## 4. Đọc các counter qua Spring Batch API
+## 4. Reading Counters via the Spring Batch API
 
-Các giá trị thuộc `StepExecution`. API thường dùng gồm:
+These values belong to `StepExecution`. Commonly used APIs include:
 
 ~~~java
 long readCount = stepExecution.getReadCount();
@@ -142,7 +142,7 @@ long commitCount = stepExecution.getCommitCount();
 long rollbackCount = stepExecution.getRollbackCount();
 ~~~
 
-Ví dụ một `StepExecutionListener` ghi log tổng kết khi step kết thúc. Đoạn mã minh họa cho **Spring Batch 5.x** với SLF4J:
+Example of a `StepExecutionListener` that logs a summary when a step ends. Sample code for **Spring Batch 5.x** with SLF4J:
 
 ~~~java
 import org.slf4j.Logger;
@@ -178,12 +178,12 @@ public class StepCountLogger implements StepExecutionListener {
             step.getRollbackCount()
         );
 
-        return null; // Giữ ExitStatus hiện tại, không sửa kết quả của step.
+        return null; // Keep the current ExitStatus without modifying the step result.
     }
 }
 ~~~
 
-Đăng ký listener cho step cần quan sát:
+Register the listener on the step you want to observe:
 
 ~~~java
 @Bean
@@ -205,11 +205,11 @@ Step importStep(
 }
 ~~~
 
-`InputItem` và `OutputItem` trong ví dụ là kiểu dữ liệu nghiệp vụ do ứng dụng định nghĩa; `reader`, `processor`, `writer` được cung cấp từ các bean tương ứng. `afterStep` phù hợp để **ghi snapshot tổng kết**, còn khi muốn theo dõi throughput liên tục trong job kéo dài nhiều giờ, cần lấy snapshot theo từng cửa sổ hoặc dùng hệ thống metric chuyên biệt.
+`InputItem` and `OutputItem` in the example are application-defined business data types; `reader`, `processor`, and `writer` are provided by their respective beans. `afterStep` is suitable for **logging a final summary snapshot**, whereas to monitor throughput continuously in a multi-hour job, take periodic window snapshots or use a dedicated metrics system.
 
-### Đọc dữ liệu từ JobRepository
+### Reading Data from JobRepository
 
-Trong schema metadata mặc định của Spring Batch, bảng `BATCH_STEP_EXECUTION` chứa những cột:
+In Spring Batch's default metadata schema, the `BATCH_STEP_EXECUTION` table contains these columns:
 
 ~~~sql
 SELECT
@@ -230,31 +230,31 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ~~~
 
-Tên bảng/cột ở đây theo **schema mặc định**; tên bảng có thể khác nếu hệ thống cấu hình prefix khác. Trong ứng dụng, `JobExplorer` là cách API phù hợp để truy cập lịch sử `JobExecution`/`StepExecution` mà không gắn chặt mã vào SQL metadata.
+The table and column names here follow the **default schema**; table names may differ if the system configures a custom prefix. Within an application, `JobExplorer` is the appropriate API for accessing `JobExecution`/`StepExecution` history without coupling code to metadata SQL.
 
-Các giá trị lưu trong repository được cập nhật theo cơ chế transaction và vòng đời step. Trong lúc job đang chạy, snapshot có thể chưa phản ánh hoạt động của chunk chưa commit. Vì vậy cần luôn ghi cùng **ID của JobExecution/StepExecution, status và thời điểm snapshot** thay vì chỉ lưu một số count đứng riêng.
+Values stored in the repository are updated according to transaction boundaries and the step lifecycle. While a job is running, a snapshot may not yet reflect uncommitted chunks. Therefore, always record the **JobExecution/StepExecution IDs, status, and snapshot timestamp** together rather than storing a standalone count.
 
-## 5. Đo tốc độ xử lý từ readCount và writeCount
+## 5. Measuring Processing Rate from readCount and writeCount
 
-`readCount` và `writeCount` là **số đếm tích lũy của một StepExecution**; muốn biết tốc độ, phải tính thay đổi theo thời gian.
+`readCount` and `writeCount` are **cumulative counters for a StepExecution**; to find the rate, compute the change over time.
 
 ~~~text
 readThroughput  = (readCount(t2)  - readCount(t1))  / (t2 - t1)
 writeThroughput = (writeCount(t2) - writeCount(t1)) / (t2 - t1)
 
-Đơn vị: item/giây, với t2 - t1 tính bằng giây.
+Unit: items/second, with (t2 - t1) measured in seconds.
 ~~~
 
-Ví dụ step có `writeCount = 50.000` lúc 10:00:00 và `writeCount = 65.000` lúc 10:00:30:
+For example, a step has `writeCount = 50,000` at 10:00:00 and `writeCount = 65,000` at 10:00:30:
 
 ~~~text
-writeThroughput = (65.000 - 50.000) / 30
-                = 500 item/giây
+writeThroughput = (65,000 - 50,000) / 30
+                = 500 items/second
 ~~~
 
-Đây là **tốc độ item đầu ra của Batch**, không nhất thiết là 500 hàng mới/giây. Nếu chunk đang bị rollback/retry hoặc writer dùng dedupe `DO NOTHING`, cần quan sát thêm tốc độ hàng ghi thực tế và latency của hệ thống đích.
+This is the **Batch output item rate**, not necessarily 500 new rows/second. If chunks are rolling back/retrying or the writer uses `DO NOTHING` deduplication, also observe the actual written row rate and target system latency.
 
-### Các tỷ lệ hỗ trợ chẩn đoán
+### Diagnostic Ratios
 
 ~~~text
 filterRate = filterCount / readCount
@@ -264,39 +264,39 @@ processSkipRate = processSkipCount / readCount
 readToWriteRatio = writeCount / readCount
 ~~~
 
-Chỉ tính các tỷ lệ khi mẫu số khác 0; xác định rõ khoảng thời gian, cùng `StepExecution` và các giả định về flow xử lý. `readToWriteRatio` không phải thước đo chất lượng độc lập: khi nghiệp vụ lọc 80% dữ liệu đúng yêu cầu, tỷ lệ 20% là **bình thường**. `readSkipCount` cần mẫu số phù hợp về số lần thử đọc, thường không thể lấy chính xác từ `readCount` nếu có retry.
+Only compute these ratios when the denominator is non-zero; clearly define the time interval, the same `StepExecution`, and processing-flow assumptions. `readToWriteRatio` is not a standalone quality measure: when business logic legitimately filters out 80% of data, a 20% ratio is **normal**. `readSkipCount` needs an appropriate denominator for read attempts, which usually cannot be derived accurately from `readCount` alone when retries occur.
 
-| Quan sát | Khả năng cần kiểm tra | Dữ liệu bổ sung |
+| Observation | Possibilities to check | Additional data |
 | --- | --- | --- |
-| `readCount` tăng nhanh, `writeCount` tăng chậm | Processor lọc nhiều, xử lý chậm, writer bị nghẽn hoặc nhiều chunk đang chạy | Filter/skip count, CPU, processor/write latency, connection pool |
-| Hai count đứng yên | Reader kẹt, source hết dữ liệu, thread bị block, step không còn tiến triển | Step status, log, thread dump, DB wait, queue |
-| `writeCount` cao nhưng số hàng đích tăng ít | Conflict/no-op, update 0 row, writer biến đổi item, transaction khác | Update counts, unique key, DB rows inserted/updated |
-| `rollbackCount` tăng liên tục | Deadlock, timeout, lỗi xử lý hoặc writer | Retry log, exception, DB lock wait, transaction latency |
-| Tăng thread nhưng write throughput không cải thiện | Reader/DB I/O/lock trở thành bottleneck | CPU, DB pool, disk/network, per-partition throughput |
+| `readCount` grows quickly, `writeCount` grows slowly | Heavy processor filtering, slow processing, writer bottleneck, or many in-flight chunks | Filter/skip counts, CPU, processor/write latency, connection pool |
+| Both counts are stationary | Reader stuck, source exhausted, threads blocked, step making no progress | Step status, logs, thread dump, DB wait, queues |
+| High `writeCount` but target rows barely increase | Conflict/no-op, 0-row updates, writer transforms items, other transactions | Update counts, unique keys, DB rows inserted/updated |
+| `rollbackCount` rises continuously | Deadlocks, timeouts, processing or writer errors | Retry logs, exceptions, DB lock wait, transaction latency |
+| More threads do not improve write throughput | Reader/DB I/O/locks became the bottleneck | CPU, DB pool, disk/network, per-partition throughput |
 
-Với workload lớn, nên thử các mức concurrency khác nhau trong điều kiện gần giống nhau: cùng dataset, chunk size, kết nối nguồn/đích, hạ tầng và ngưỡng lỗi. Số thread cao hơn không mặc nhiên mang lại nhiều item/giây hơn.
+For large workloads, test different concurrency levels under comparable conditions: same dataset, chunk size, source/target connections, infrastructure, and error thresholds. Higher thread counts do not automatically yield more items/second.
 
-## 6. Đọc số đếm trong các mô hình scaling
+## 6. Reading Counts Across Scaling Models
 
-### 6.1. Multi-threaded step
+### 6.1. Multi-threaded Step
 
-Nhiều thread xử lý chunk của **cùng một StepExecution**. `readCount` và `writeCount` là số liệu **tổng hợp của step**, không phải các counter riêng theo thread. Các chunk có thể hoàn tất **khác thứ tự đọc**; không dùng chênh lệch giữa các snapshot làm bằng chứng rằng mọi item ở đầu nguồn đã commit theo thứ tự.
+Multiple threads process chunks of the **same StepExecution**. `readCount` and `writeCount` are **aggregated step metrics**, not per-thread counters. Chunks may finish **out of read order**; do not use differences between snapshots as proof that every source item at the beginning has committed in order.
 
-Nếu một reader không thread-safe bị gọi chung từ nhiều thread, counter vẫn có thể tăng và nhìn có vẻ hợp lý dù dữ liệu thực tế bị trùng/bỏ sót. Đối soát theo ID ở nguồn và đích vẫn là điều bắt buộc.
+If a non-thread-safe reader is shared across multiple threads, counters can still increase and look plausible even though actual data is duplicated or dropped. ID-based reconciliation between source and target remains mandatory.
 
-### 6.2. Parallel steps
+### 6.2. Parallel Steps
 
-Mỗi step có `StepExecution` và bộ counter riêng. Nếu hai step xử lý **hai loại nghiệp vụ khác nhau**, cộng tổng `writeCount` có thể không có ý nghĩa. Chỉ cộng khi các step được thiết kế có cùng đơn vị item và miền dữ liệu không chồng lấn.
+Each step has its own `StepExecution` and set of counters. If two steps process **two different business entity types**, summing their `writeCount` values may be meaningless. Only sum them when steps are designed with the same item unit and non-overlapping data domains.
 
 ### 6.3. Partitioning
 
-Mỗi worker partition có `StepExecution` độc lập. Dashboard nên hiển thị:
+Each worker partition has an independent `StepExecution`. A dashboard should display:
 
-- `partitionName` hoặc tên worker step, `StepExecutionId` và trạng thái.
-- Số item đọc/ghi, throughput, lỗi/rollback của từng partition.
-- Tổng hợp qua các partition được xác định là **không chồng lấn** trong **một lượt xử lý được chọn rõ ràng**.
+- `partitionName` or worker step name, `StepExecutionId`, and status.
+- Items read/written, throughput, and errors/rollbacks per partition.
+- Aggregations across partitions confirmed to be **non-overlapping** within **one clearly selected processing attempt**.
 
-Ví dụ ba partition thành công lần đầu xử lý lần lượt 20.000, 30.000 và 50.000 item. Nếu mỗi item tạo đúng một item đầu ra và không lọc/skip, tổng `writeCount` có thể là 100.000. Nhưng nếu partition thứ hai lỗi sau một số chunk đã commit rồi restart, có thể xuất hiện **nhiều StepExecution thuộc cùng logic partition**. Lúc này, cộng tất cả raw counters mà không xét lượt chạy, trạng thái commit và replay dễ gây nhầm lẫn.
+For example, three partitions succeed on the first run processing 20,000, 30,000, and 50,000 items respectively. If each item produces one output item with no filtering or skipping, total `writeCount` can be 100,000. However, if the second partition fails after committing several chunks and is then restarted, **multiple StepExecutions may belong to the same logical partition**. In that case, summing all raw counters without considering execution attempt, commit state, and replay easily causes confusion.
 
 ~~~mermaid
 flowchart TB
@@ -307,77 +307,77 @@ flowchart TB
     P1 --> K["Dashboard: ID, status,<br/>read/write/skip/rollback"]
     P2 --> K
     P3 --> K
-    K --> V["Đối soát business key ở đích<br/>trước khi kết luận đủ dữ liệu"]
+    K --> V["Reconcile business keys at target<br/>before concluding data is complete"]
 ~~~
 
-### 6.4. Retry và restart
+### 6.4. Retry and Restart
 
-Phải phân biệt:
+Distinguish between:
 
-| Phạm vi | Ý nghĩa |
+| Scope | Meaning |
 | --- | --- |
-| `JobInstance` | Job cùng bộ identifying `JobParameters`, có thể có nhiều lần thực thi nếu restart |
-| `JobExecution` | Một lần chạy/thử thực thi job, có trạng thái riêng |
-| `StepExecution` | Một lần thực thi step cụ thể, có bộ counters riêng |
-| Business record/event ID | Định danh nghiệp vụ dùng để đối soát không trùng/mất item |
+| `JobInstance` | Job with the same identifying `JobParameters`; may have multiple executions on restart |
+| `JobExecution` | A single execution/run attempt of a job, with its own status |
+| `StepExecution` | A single execution of a specific step, with its own counters |
+| Business record/event ID | Business identifier used to reconcile against duplicates or missing items |
 
-Một restart có thể tạo `JobExecution` mới và `StepExecution` mới cho phần cần chạy tiếp. **Không lấy `readCount` của riêng lần restart để suy ra toàn bộ kết quả của job**, cũng không mặc định cộng mọi `StepExecution` của các lần retry/re-run để tính số **item duy nhất**. Cần định nghĩa đang đo **khối lượng công việc đã xử lý theo các lần chạy** hay **số kết quả nghiệp vụ duy nhất cuối cùng**. Hai đại lượng này khác nhau.
+A restart can create a new `JobExecution` and a new `StepExecution` for the remaining work. **Do not use `readCount` from only the restart attempt to infer the total job result**, nor blindly sum every `StepExecution` across retries/re-runs to count **unique items**. You must define whether you are measuring **total work processed across runs** or **final unique business outcomes**. Those two quantities are different.
 
-Một số chunk có thể đã gọi writer rồi rollback và thử lại. Counter và số lần gọi hàm, đặc biệt khi có side effect ngoài DB, cần được tách bạch. Nếu writer gửi sự kiện/HTTP, kết quả bên nhận không thể suy ra chỉ từ `writeCount`; cần idempotency key, acknowledgement và dữ liệu xác nhận ở hệ thống đích.
+Some chunks may have invoked the writer, rolled back, and retried. Counters and function invocation counts—especially when non-DB side effects exist—must be kept distinct. If a writer sends events/HTTP calls, downstream outcomes cannot be inferred from `writeCount` alone; you need idempotency keys, acknowledgements, and confirmation data from the target system.
 
-## 7. Một case study vận hành
+## 7. An Operational Case Study
 
-**Bối cảnh:** Job nhập 2 triệu giao dịch mỗi đêm, chia thành 8 partition đọc theo dải khóa. Mỗi partition ghi PostgreSQL bằng upsert, một phần transaction là dữ liệu cũ bị bỏ qua. Trong lần chạy gần nhất, dashboard hiển thị `readCount = 2.000.000` và `writeCount = 1.990.000` khi kết thúc.
+**Context:** A nightly job ingests 2 million transactions, split into 8 partitions reading by key range. Each partition writes to PostgreSQL using an upsert, and some transactions are older records that get skipped. On the latest run, the dashboard shows `readCount = 2,000,000` and `writeCount = 1,990,000` upon completion.
 
-Người vận hành không nên kết luận ngay “thiếu 10.000 giao dịch”. Hãy điều tra theo trình tự:
+Operators should not immediately conclude "10,000 transactions are missing." Investigate in sequence:
 
-1. Kiểm tra toàn bộ `StepExecution` có `COMPLETED` hay còn `FAILED`, `STOPPED`, đang chạy, hoặc đã restart; nhóm theo đúng tập partition và lần chạy.
-2. Kiểm tra `filterCount`, `processSkipCount`, `writeSkipCount` từng partition. Nếu tổng 10.000 item đã được filter đúng nghiệp vụ, chênh lệch là bình thường.
-3. Xác minh upsert có no-op hay update không, và tách số item writer đã chấp nhận khỏi số hàng **mới** trong database.
-4. Đối soát theo business key của 2 triệu giao dịch với bảng đích; điều tra trường hợp key trùng, bản ghi không hợp lệ, dải partition chồng lấn hoặc nguồn thay đổi trong lúc chạy.
-5. Xem `commitCount`, `rollbackCount` và log retry để xác định có lỗi khiến chunk xử lý lại. Kiểm tra timeout, lock wait và connection pool nếu throughput sụt.
-6. So sánh tốc độ từng partition. Một partition chậm bất thường có thể do phân phối dữ liệu lệch, query/index kém hoặc tranh chấp khóa.
+1. Check whether all `StepExecution`s are `COMPLETED` or if any are `FAILED`, `STOPPED`, running, or restarted; group by the right partition set and execution attempt.
+2. Check `filterCount`, `processSkipCount`, and `writeSkipCount` per partition. If 10,000 items in total were filtered according to business rules, the difference is normal.
+3. Verify whether the upsert performs no-ops or updates, and separate items accepted by the writer from **new** rows in the database.
+4. Reconcile the 2 million transactions by business key against the target table; investigate duplicate keys, invalid records, overlapping partition ranges, or source changes during the run.
+5. Inspect `commitCount`, `rollbackCount`, and retry logs to see if errors caused chunks to reprocess. Check timeouts, lock waits, and connection pools if throughput dropped.
+6. Compare per-partition speed. An unusually slow partition may point to skewed data distribution, poor queries/indexes, or lock contention.
 
-Nếu tất cả 8 partition đều hoàn tất và 10.000 item được lọc hợp lệ, `writeCount` thấp hơn `readCount` **không phải lỗi**. Nhưng ngay cả khi hai count bằng nhau, job vẫn phải đối soát để phát hiện item trùng, writer no-op hoặc tác dụng phụ không được xác nhận.
+If all 8 partitions completed and 10,000 items were legitimately filtered, a `writeCount` lower than `readCount` is **not an error**. Yet even when both counts match, the job must still reconcile to catch duplicate items, writer no-ops, or unconfirmed side effects.
 
-## 8. Thực hành kiểm thử và dashboard
+## 8. Testing and Dashboard Practices
 
-### Bộ tình huống kiểm thử gợi ý
+### Suggested Test Scenarios
 
-| Tình huống | Kỳ vọng cần kiểm tra |
+| Scenario | Expected behavior to verify |
 | --- | --- |
-| Đọc hết 100 bản ghi, writer ghi cả 100 | `readCount` và `writeCount` đều gần đúng 100 khi step hoàn tất và không có filter/skip |
-| Processor trả `null` cho 10/100 item | `filterCount = 10`; `writeCount = 90` trong luồng đơn giản |
-| Reader lỗi parse và skip hợp lệ | `readSkipCount` tăng; không nhầm lỗi đọc với item đọc thành công |
-| Writer gặp deadlock, retry thành công | `rollbackCount`/log retry có thể tăng; kết quả đích vẫn phải đủ và không trùng |
-| Writer sử dụng `ON CONFLICT DO NOTHING` | `writeCount` có thể lớn hơn số hàng insert mới; dashboard phân biệt hai metric |
-| Dừng và restart giữa job | Dashboard không đếm lại item duy nhất chỉ vì có nhiều `StepExecution` |
-| Tăng 1 → 4 → 8 thread | So sánh delta writeCount/giây, CPU/DB/IO, rollback, duplicate và thời gian job |
+| Read all 100 records, writer writes all 100 | `readCount` and `writeCount` are both 100 when step finishes with no filter/skip |
+| Processor returns `null` for 10/100 items | `filterCount = 10`; `writeCount = 90` in a simple flow |
+| Reader fails to parse and skips validly | `readSkipCount` increments; do not confuse read errors with successfully read items |
+| Writer hits deadlock, retry succeeds | `rollbackCount`/retry logs may increase; target results remain complete with no duplicates |
+| Writer uses `ON CONFLICT DO NOTHING` | `writeCount` may exceed newly inserted rows; dashboard distinguishes the two metrics |
+| Stop and restart mid-job | Dashboard does not double-count unique items just because multiple `StepExecution`s exist |
+| Scale 1 → 4 → 8 threads | Compare delta writeCount/sec, CPU/DB/IO, rollbacks, duplicates, and job duration |
 
-### Mẫu dashboard tối thiểu
+### Minimal Dashboard Template
 
-| Nhóm | Nên hiển thị |
+| Group | Recommended fields |
 | --- | --- |
-| Identity và trạng thái | Job name, JobInstance/JobExecution/StepExecution ID, step/partition name, status, start/end time |
-| Throughput | `ΔreadCount/s`, `ΔwriteCount/s` theo cửa sổ thời gian cố định |
-| Chất lượng luồng | `filterCount`, read/process/write skip count, tỷ lệ theo định nghĩa rõ ràng |
-| Transaction và lỗi | `commitCount`, `rollbackCount`, retry/timeout, exception type |
-| Kết quả thực tế | Rows inserted/updated/no-op, unique business keys, đối soát checksum/tổng tiền khi phù hợp |
-| Tài nguyên | CPU, heap/GC, thread pool, datasource pool, latency query/writer, disk và network |
+| Identity and status | Job name, JobInstance/JobExecution/StepExecution IDs, step/partition name, status, start/end time |
+| Throughput | `ΔreadCount/s`, `ΔwriteCount/s` over fixed time windows |
+| Stream quality | `filterCount`, read/process/write skip counts, rates with clear definitions |
+| Transactions and errors | `commitCount`, `rollbackCount`, retries/timeouts, exception types |
+| Actual outcome | Rows inserted/updated/no-op, unique business keys, checksum/amount reconciliation where applicable |
+| Resources | CPU, heap/GC, thread pool, datasource pool, query/writer latency, disk, and network |
 
-Micrometer/Spring Batch observation có thể cung cấp timing và các metric vận hành, nhưng **không nên giả định** mỗi timer/histogram đã tương đương với `StepExecution.readCount` hoặc số hàng database được tạo. Nếu cần Prometheus/Grafana, xây cách export theo metric type phù hợp và thiết lập nhãn có cardinality kiểm soát: ID riêng từng execution rất hữu ích trong log/tracing nhưng không nên tùy tiện gắn làm label trên mọi time series dài hạn.
+Micrometer/Spring Batch observations can supply timing and operational metrics, but **do not assume** a timer/histogram corresponds to `StepExecution.readCount` or created database rows. If exporting to Prometheus/Grafana, choose appropriate metric types and control label cardinality: per-execution IDs are very helpful in logs/tracing, but should not arbitrarily become labels on long-lived time series.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Question
 
-Job đọc 50.000 event. Processor lọc 5.000 item; writer nhận 45.000 item và dùng `INSERT ... ON CONFLICT DO NOTHING`. Sau khi chạy xong, bảng chỉ tăng 30.000 hàng. Nếu job báo `COMPLETED`, các con số có mâu thuẫn hay chứng minh mất dữ liệu không?
+A job reads 50,000 events. The processor filters 5,000 items; the writer receives 45,000 items and uses `INSERT ... ON CONFLICT DO NOTHING`. After finishing, the table grows by only 30,000 rows. If the job reports `COMPLETED`, do these numbers contradict each other or prove data loss?
 
-**Định hướng trả lời:** Chưa thể kết luận mất dữ liệu. `readCount = 50.000`, `filterCount = 5.000`, `writeCount = 45.000` có thể hoàn toàn nhất quán; 15.000 item writer nhận có thể đã tồn tại nên SQL no-op. Phải đối soát business key, quy tắc conflict và nguồn/đích để phân biệt duplicate hợp lệ với item bị bỏ sót.
+**Answer guidance:** Data loss cannot be concluded yet. `readCount = 50,000`, `filterCount = 5,000`, and `writeCount = 45,000` can be completely consistent; 15,000 items received by the writer may already have existed and became SQL no-ops. Reconcile business keys, conflict rules, and source/target data to distinguish valid duplicates from dropped items.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): vòng đời chunk, transaction và thống kê trong step.
-- [Spring Batch API — StepExecution](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/StepExecution.html): các getter `getReadCount()`, `getWriteCount()` và counters liên quan.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): bảng metadata theo dõi `JobExecution`, `StepExecution`.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel steps và partitioning.
+- [Spring Batch Reference — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): chunk lifecycle, transactions, and step statistics.
+- [Spring Batch API — StepExecution](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/StepExecution.html): `getReadCount()`, `getWriteCount()`, and related counter getters.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): metadata tables tracking `JobExecution` and `StepExecution`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, and partitioning.
 
-> **Ghi nhớ:** `readCount` và `writeCount` cho biết Spring Batch đã xử lý bao nhiêu **item trong phạm vi một StepExecution**. Hãy đọc chúng cùng filter/skip, transaction, tình trạng step, thông lượng theo thời gian và **đối soát kết quả đích** trước khi kết luận job đúng hay nhanh hơn.
+> **Key takeaway:** `readCount` and `writeCount` tell you how many **items Spring Batch processed within a single StepExecution**. Read them alongside filters/skips, transactions, step status, throughput over time, and **target-side reconciliation** before concluding a job is correct or faster.

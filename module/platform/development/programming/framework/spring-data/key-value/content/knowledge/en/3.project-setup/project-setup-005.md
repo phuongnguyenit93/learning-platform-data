@@ -1,18 +1,18 @@
-# Tổ chức mã nguồn cấu hình, mô hình, repository và dịch vụ
+# Organizing Configuration, Model, Repository, and Service Source Code
 
-## Mục tiêu
+## Objective
 
-Một ứng dụng sử dụng Spring Data KeyValue cần có cấu trúc mã nguồn đủ rõ để tách phần mô hình dữ liệu, cấu hình truy cập, repository và logic nghiệp vụ. Cách tổ chức này giúp nhóm phát triển xác định nơi khai báo keyspace, nơi cấu hình adapter, nơi thực hiện thao tác dữ liệu và nơi áp dụng quy tắc nghiệp vụ.
+An application using Spring Data KeyValue needs a sufficiently clear source code structure to separate the data model, access configuration, repositories, and business logic. This organization helps the development team determine where keyspaces are declared, where adapters are configured, where data operations are performed, and where business rules are applied.
 
-Trong module `SPRING_DATA_KEY_VALUE`, chúng ta thực hành với entity, keyspace, `KeyValueTemplate` và repository trên dữ liệu dạng khóa–giá trị. Ví dụ xuyên suốt bài này là một ứng dụng quản lý khách hàng nhỏ dùng Map adapter trong bộ nhớ. Ứng dụng minh họa cách dựng một project Spring Boot, khai báo entity `Customer`, tạo repository và service, rồi đưa service vào REST controller.
+In the `SPRING_DATA_KEY_VALUE` module, we practice with entities, keyspaces, `KeyValueTemplate`, and repositories over key–value data. The running example in this guide is a small customer management application using the in-memory Map adapter. The application illustrates how to set up a Spring Boot project, declare a `Customer` entity, create a repository and service, and expose the service through a REST controller.
 
-Map adapter giúp chạy ví dụ mà không cần cài đặt máy chủ cơ sở dữ liệu. Dữ liệu chỉ nằm trong bộ nhớ của tiến trình, vì vậy khi ứng dụng khởi động lại, các bản ghi thường mất đi. Đây là đặc điểm cần được tính đến ngay khi chọn cấu trúc project và cách cấu hình.
+The Map adapter allows running the example without installing a database server. Data resides only in process memory, so when the application restarts, records are usually lost. This characteristic must be accounted for right when choosing the project structure and configuration approach.
 
-## 1. Khởi tạo project
+## 1. Initializing the Project
 
-Có thể tạo project từ Spring Initializr hoặc từ một cấu trúc Gradle/Maven có sẵn. Ví dụ dưới đây giả định Java 17 trở lên và Spring Boot 3.x. Hãy chọn phiên bản Spring Boot đang được project sử dụng và để dependency management của Spring Boot quản lý phiên bản Spring Data tương thích.
+You can create the project from Spring Initializr or from an existing Gradle/Maven structure. The examples below assume Java 17 or higher and Spring Boot 3.x. Choose the Spring Boot version used by your project and let Spring Boot's dependency management handle the compatible Spring Data version.
 
-Với Gradle, phần dependency có thể khai báo như sau:
+With Gradle, dependencies can be declared as follows:
 
 ```groovy
 dependencies {
@@ -23,20 +23,20 @@ dependencies {
 }
 ```
 
-Nếu project dùng Maven, thêm các dependency tương ứng vào `pom.xml` và sử dụng Spring Boot parent hoặc BOM để quản lý phiên bản. Không nên tự chọn một phiên bản Spring Data KeyValue lệch khỏi release train mà Spring Boot đang quản lý.
+If the project uses Maven, add the corresponding dependencies to `pom.xml` and use the Spring Boot parent or BOM to manage versions. Do not manually choose a Spring Data KeyValue version that diverges from the release train managed by Spring Boot.
 
-Các điểm cần kiểm tra khi khởi tạo:
+Points to check during initialization:
 
-- JDK đáp ứng yêu cầu của phiên bản Spring Boot đã chọn.
-- Dependency `spring-data-keyvalue` có mặt trên classpath để sử dụng API KeyValue và Map repositories.
-- Spring Web chỉ cần thiết nếu ứng dụng cung cấp HTTP endpoint; phần repository và service có thể chạy mà không cần web layer.
-- Không cần cấu hình URL, username hoặc password của database khi ví dụ chỉ sử dụng Map adapter trong bộ nhớ.
+- The JDK satisfies the requirements of the chosen Spring Boot version.
+- The `spring-data-keyvalue` dependency is on the classpath to use KeyValue APIs and Map repositories.
+- Spring Web is only needed if the application exposes HTTP endpoints; the repository and service layers can run without a web layer.
+- No database URL, username, or password configuration is needed when the example only uses the in-memory Map adapter.
 
-Tên artifact và cách quản lý phiên bản có thể thay đổi theo dòng Spring Boot/Spring Data. Hãy để BOM của project quyết định phiên bản tương thích, sau đó kiểm tra lại package API nếu đang nâng cấp giữa các dòng lớn.
+Artifact names and version management approaches may vary across Spring Boot/Spring Data lines. Let the project's BOM determine compatible versions, and verify API packages if upgrading across major releases.
 
-## 2. Tổ chức package và trách nhiệm từng lớp
+## 2. Package Organization and Layer Responsibilities
 
-Một cấu trúc đơn giản có thể như sau:
+A simple structure might look like this:
 
 ```text
 src/main/java/com/example/keyvaluestore/
@@ -56,21 +56,21 @@ src/main/resources/
 └── application.properties
 ```
 
-| Package hoặc file | Trách nhiệm |
+| Package or File | Responsibility |
 | --- | --- |
-| `KeyValueApplication` | Điểm vào Spring Boot và component scan từ package gốc. |
-| `config` | Khai báo hạ tầng KeyValue, adapter và cơ chế tạo repository. |
-| `model` | Khai báo entity, ID, keyspace và các thuộc tính dữ liệu. |
-| `repository` | Khai báo interface truy cập và truy vấn theo mô hình nghiệp vụ. |
-| `service` | Điều phối thao tác dữ liệu và thực thi quy tắc nghiệp vụ. |
-| `web` | Nhận HTTP request, gọi service và chuyển kết quả thành HTTP response. |
-| `resources` | Chứa cấu hình ứng dụng như tên ứng dụng hoặc cổng HTTP. |
+| `KeyValueApplication` | Spring Boot entry point and component scanning from the root package. |
+| `config` | Declares KeyValue infrastructure, adapter, and repository creation mechanism. |
+| `model` | Declares entities, IDs, keyspaces, and data attributes. |
+| `repository` | Declares access and query interfaces aligned with the domain model. |
+| `service` | Coordinates data operations and enforces business rules. |
+| `web` | Receives HTTP requests, delegates to services, and converts results into HTTP responses. |
+| `resources` | Holds application configuration such as application name or HTTP port. |
 
-Đặt lớp ứng dụng ở package gốc giúp component scan bao phủ các package con. Cấu hình `@EnableMapRepositories` cũng cần quét đúng package chứa repository interface. Khi project lớn hơn, có thể chia theo feature, chẳng hạn `customer`, `order`, `catalog`, nhưng vẫn nên giữ ranh giới rõ ràng giữa mô hình, truy cập dữ liệu và nghiệp vụ.
+Placing the application class in the root package allows component scanning to cover subpackages. The `@EnableMapRepositories` configuration must also scan the package containing the repository interfaces. As the project grows, you can organize by feature—such as `customer`, `order`, `catalog`—while still keeping clear boundaries between the model, data access, and business logic.
 
-## 3. Tạo lớp ứng dụng Spring Boot
+## 3. Creating the Spring Boot Application Class
 
-Lớp chính khởi chạy Spring Application Context:
+The main class that launches the Spring Application Context:
 
 ```java
 package com.example.keyvaluestore;
@@ -87,11 +87,11 @@ public class KeyValueApplication {
 }
 ```
 
-`@SpringBootApplication` kết hợp cấu hình, auto-configuration và component scanning. Vì lớp này nằm ở package gốc `com.example.keyvaluestore`, Spring có thể tìm các component trong `config`, `service` và `web`.
+`@SpringBootApplication` combines configuration, auto-configuration, and component scanning. Because this class is in the root package `com.example.keyvaluestore`, Spring can discover components in `config`, `service`, and `web`.
 
-## 4. Khai báo entity và keyspace
+## 4. Declaring the Entity and Keyspace
 
-Entity mô tả dữ liệu được lưu. `@Id` đánh dấu thuộc tính định danh; `@KeySpace` đặt tên keyspace để nhóm các value thuộc cùng loại.
+An entity describes the stored data. `@Id` marks the identifier property; `@KeySpace` specifies the keyspace name used to group values of the same type.
 
 ```java
 package com.example.keyvaluestore.model;
@@ -109,7 +109,7 @@ public class Customer {
     private String email;
 
     protected Customer() {
-        // Constructor mặc định phục vụ cơ chế ánh xạ.
+        // Default constructor for the mapping mechanism.
     }
 
     public Customer(String id, String fullName, String email) {
@@ -140,13 +140,13 @@ public class Customer {
 }
 ```
 
-Trong ví dụ này, `customers` là keyspace và `id` là key của từng khách hàng. Ta dùng ID dạng chuỗi do ứng dụng cung cấp để tập trung vào cách ánh xạ. Ở ứng dụng thực tế, cần chọn một chính sách cấp ID phù hợp, bảo đảm ID duy nhất trong keyspace và xử lý trường hợp client gửi ID trùng.
+In this example, `customers` is the keyspace and `id` is each customer's key. We use an application-supplied string ID to focus on mapping. In real applications, choose an appropriate ID assignment policy, ensure IDs are unique within the keyspace, and handle cases where clients submit duplicate IDs.
 
-Không nên đặt logic gọi repository hoặc xử lý HTTP trong entity. Entity nên giữ dữ liệu và hành vi thuộc về mô hình miền; các thao tác lưu trữ được giao cho repository/service.
+Do not place repository calls or HTTP handling logic inside entities. Entities should hold data and domain-model behavior; storage operations belong to repositories/services.
 
-## 5. Cấu hình Map repositories
+## 5. Configuring Map Repositories
 
-Với Map repositories, Spring Data cung cấp `@EnableMapRepositories` để kích hoạt việc tạo repository dựa trên Map adapter.
+For Map repositories, Spring Data provides `@EnableMapRepositories` to activate repository creation backed by the Map adapter.
 
 ```java
 package com.example.keyvaluestore.config;
@@ -161,13 +161,13 @@ public class KeyValueConfiguration {
 }
 ```
 
-`basePackageClasses` chỉ rõ package chứa repository cần quét và tránh phải viết tên package dạng chuỗi. Spring Data đăng ký hạ tầng Map repository cho các interface phù hợp trong package đó.
+`basePackageClasses` specifies the package containing repositories to scan and avoids writing package names as strings. Spring Data registers the Map repository infrastructure for matching interfaces in that package.
 
-Với cách cấu hình này, ứng dụng có thể inject `CustomerRepository` trực tiếp. Không cần tự tạo thêm một `MapKeyValueAdapter` riêng cho cùng repository. Nếu đồng thời tạo một `KeyValueTemplate` với adapter mới, template đó có thể dùng một Map store khác với store mà repository đang sử dụng. Khi cần dùng template và repository cùng làm việc trên một kho dữ liệu, hãy cấu hình chúng chia sẻ đúng adapter/store theo API của phiên bản đang dùng.
+With this configuration, the application can inject `CustomerRepository` directly. You do not need to manually create a separate `MapKeyValueAdapter` for the same repository. If you simultaneously create a `KeyValueTemplate` with a new adapter, that template may use a different Map store than the one the repository uses. When both a template and repositories need to operate on the same data store, configure them to share the exact same adapter/store according to the API of the version in use.
 
-## 6. Khai báo repository
+## 6. Declaring the Repository
 
-Repository biểu diễn các thao tác dữ liệu theo kiểu nghiệp vụ. Ví dụ, `CustomerRepository` kế thừa `CrudRepository` để nhận các thao tác CRUD cơ bản:
+A repository expresses data operations in domain terms. For example, `CustomerRepository` extends `CrudRepository` to gain basic CRUD operations:
 
 ```java
 package com.example.keyvaluestore.repository;
@@ -183,13 +183,13 @@ public interface CustomerRepository
 }
 ```
 
-Tham số kiểu thứ nhất là entity `Customer`; tham số thứ hai là kiểu ID `String`. Spring Data cung cấp implementation cho các phương thức kế thừa như `save`, `findById`, `findAll` và `deleteById`. Phương thức `findByEmail` thể hiện ý định tìm khách hàng theo thuộc tính email.
+The first type parameter is the entity `Customer`; the second type parameter is the ID type `String`. Spring Data provides implementations for inherited methods such as `save`, `findById`, `findAll`, and `deleteById`. The `findByEmail` method expresses the intent to look up customers by their email attribute.
 
-Truy vấn dẫn xuất phụ thuộc query creator, query engine và adapter được cấu hình. Với Map adapter, việc lọc theo thuộc tính có thể cần duyệt các value trong bộ nhớ. Đừng suy luận rằng một phương thức repository sẽ tự tạo chỉ mục hoặc có chi phí tương tự truy vấn trên một database chuyên dụng.
+Derived queries depend on the configured query creator, query engine, and adapter. With the Map adapter, filtering by an attribute may require scanning values in memory. Do not assume that a repository method automatically creates an index or has the same cost characteristics as querying a dedicated database.
 
-## 7. Đặt logic nghiệp vụ trong service
+## 7. Placing Business Logic in the Service
 
-Service là lớp điều phối giữa web layer và repository. Nó có thể kiểm tra dữ liệu đầu vào, áp dụng quy tắc nghiệp vụ, kết hợp nhiều thao tác và quyết định cách xử lý trường hợp không tìm thấy entity.
+The service is the coordination layer between the web layer and repositories. It can validate input data, apply business rules, combine multiple operations, and decide how to handle missing entities.
 
 ```java
 package com.example.keyvaluestore.service;
@@ -237,13 +237,13 @@ public class CustomerService {
 }
 ```
 
-Ví dụ kiểm tra ID để làm rõ rằng ứng dụng đang dùng ID do caller cung cấp. Đây mới là kiểm tra tối thiểu; hệ thống thực tế có thể cần xác thực email, kiểm tra quyền truy cập, chuẩn hóa dữ liệu và xử lý ID đã tồn tại. Cũng cần quyết định rõ `save` là tạo mới hay cập nhật theo quy tắc của ứng dụng.
+The ID check in the example clarifies that the application uses caller-supplied IDs. This is only minimal validation; real systems may need email validation, authorization checks, data normalization, and handling of already-existing IDs. You also need to decide clearly whether `save` represents creation or update under your application's rules.
 
-`findAll()` trong ví dụ chuyển `Iterable` mà `CrudRepository` trả về thành `List` để controller dễ chuyển đổi kết quả. Với tập dữ liệu lớn, không nên mặc định tải toàn bộ dữ liệu vào bộ nhớ; cần thiết kế phân trang hoặc API truy vấn phù hợp với khả năng của adapter.
+In the example, `findAll()` converts the `Iterable` returned by `CrudRepository` into a `List` so the controller can serialize results easily. For large datasets, avoid loading all data into memory by default; design pagination or query APIs suited to the adapter's capabilities.
 
-## 8. Tạo REST controller
+## 8. Creating the REST Controller
 
-Controller chỉ xử lý giao thức HTTP và gọi service. Không nên đặt truy vấn trực tiếp hoặc quy tắc nghiệp vụ phức tạp trong controller.
+The controller should only handle the HTTP protocol and invoke the service. Do not place direct queries or complex business rules inside the controller.
 
 ```java
 package com.example.keyvaluestore.web;
@@ -294,24 +294,24 @@ public class CustomerController {
 }
 ```
 
-Đây là API minh họa cho luồng request → controller → service → repository. Ứng dụng thực tế nên dùng DTO để kiểm soát dữ liệu đầu vào/đầu ra, tránh để entity lưu trữ trở thành hợp đồng API lâu dài. Có thể bổ sung `@Valid`, xử lý exception tập trung và trả mã HTTP phù hợp cho lỗi trùng ID hoặc dữ liệu không hợp lệ.
+This API illustrates the request → controller → service → repository flow. Real-world applications should use DTOs to control input/output data and avoid turning storage entities into long-term API contracts. You can also add `@Valid`, centralized exception handling, and appropriate HTTP status codes for duplicate IDs or invalid input.
 
-## 9. Cấu hình ứng dụng
+## 9. Application Configuration
 
-Với Map adapter, cấu hình tối thiểu trong `src/main/resources/application.properties` có thể chỉ gồm:
+With the Map adapter, the minimal configuration in `src/main/resources/application.properties` can be as simple as:
 
 ```properties
 spring.application.name=key-value-store
 server.port=8080
 ```
 
-Không có thuộc tính kết nối database vì dữ liệu đang nằm trong Map của tiến trình. Nếu project chuyển sang một adapter kết nối dịch vụ bên ngoài, cấu hình endpoint, thông tin xác thực, timeout và các tùy chọn kết nối cần được đặt trong cấu hình môi trường phù hợp; không ghi bí mật trực tiếp vào source code.
+There are no database connection properties because data resides in the process's Map. If the project switches to an adapter connecting to an external service, endpoint, credential, timeout, and connection options should be placed in appropriate environment configuration; never hardcode secrets directly in source code.
 
-## 10. Khi cần dùng KeyValueTemplate trực tiếp
+## 10. When You Need to Use KeyValueTemplate Directly
 
-Repository phù hợp với CRUD và truy vấn theo interface. Khi service cần điều khiển thao tác mức thấp hoặc cần gọi API của `KeyValueOperations`, có thể cấu hình `KeyValueTemplate` trực tiếp.
+Repositories fit CRUD and interface-based queries. When a service needs low-level operation control or needs to invoke `KeyValueOperations` APIs, you can configure `KeyValueTemplate` directly.
 
-Ví dụ cấu hình tối giản cho một ứng dụng chọn template làm API truy cập chính:
+Minimal configuration example for an application choosing the template as its primary access API:
 
 ```java
 package com.example.keyvaluestore.config;
@@ -332,7 +332,7 @@ public class TemplateConfiguration {
 }
 ```
 
-Service có thể inject `KeyValueOperations`:
+The service can inject `KeyValueOperations`:
 
 ```java
 package com.example.keyvaluestore.service;
@@ -365,11 +365,11 @@ public class CustomerTemplateService {
 }
 ```
 
-Hai đoạn code này mô tả cách wiring template trực tiếp. Nếu project đang bật `@EnableMapRepositories`, không nên thêm cấu hình template độc lập một cách máy móc rồi giả định cả hai cùng dùng một Map. Hãy chọn một cách cấu hình làm nguồn chính hoặc cấu hình chia sẻ adapter/store một cách tường minh theo API của release train đang sử dụng.
+These two snippets illustrate direct template wiring. If the project already enables `@EnableMapRepositories`, do not mechanically add a separate template configuration assuming both share the same Map. Choose one configuration approach as the primary source, or explicitly configure them to share the adapter/store according to the API of your release train.
 
-## 11. Luồng xử lý và cách kiểm tra ứng dụng
+## 11. Processing Flow and How to Test the Application
 
-Khi một request tạo khách hàng đến `/customers`, luồng xử lý đi qua các bước:
+When a create-customer request arrives at `/customers`, processing goes through these steps:
 
 ```mermaid
 sequenceDiagram
@@ -380,24 +380,24 @@ sequenceDiagram
     participant Map as Map adapter
     Client->>Controller: POST /customers
     Controller->>Service: create(customer)
-    Service->>Service: Kiểm tra ID
+    Service->>Service: Validate ID
     Service->>Repository: save(customer)
-    Repository->>Map: Ghi value theo keyspace và ID
-    Map-->>Repository: Kết quả lưu
+    Repository->>Map: Write value by keyspace and ID
+    Map-->>Repository: Save result
     Repository-->>Service: Customer
     Service-->>Controller: Customer
     Controller-->>Client: HTTP response
 ```
 
-Có thể kiểm tra project theo thứ tự:
+You can verify the project in this order:
 
-1. Xác nhận ứng dụng khởi động và Spring tạo được bean `CustomerRepository`.
-2. Gửi request tạo khách hàng với ID, tên và email.
-3. Đọc lại khách hàng theo ID để xác nhận dữ liệu được lưu trong Map.
-4. Thử truy vấn theo email và xóa khách hàng.
-5. Khởi động lại ứng dụng để quan sát dữ liệu trong Map được tạo mới và các bản ghi trước đó không còn.
+1. Confirm the application starts and Spring creates the `CustomerRepository` bean.
+2. Send a request to create a customer with ID, name, and email.
+3. Read the customer back by ID to confirm the data is stored in the Map.
+4. Try querying by email and deleting the customer.
+5. Restart the application to observe that the Map starts fresh and previous records are gone.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /customers
@@ -410,24 +410,24 @@ Content-Type: application/json
 }
 ```
 
-Sau khi tạo, có thể gọi `GET /customers/customer-42`. Dữ liệu minh họa không được xem là dữ liệu bền vững. Trong môi trường kiểm thử, nên tạo dữ liệu đầu vào rõ ràng cho từng test và không phụ thuộc vào thứ tự chạy test hoặc trạng thái Map từ lần chạy trước.
+After creation, you can call `GET /customers/customer-42`. Demonstration data should not be treated as durable data. In a test environment, create explicit input data for each test and do not depend on test execution order or Map state from previous runs.
 
-## 12. Những lưu ý khi mở rộng project
+## 12. Considerations When Scaling the Project
 
-Khi ứng dụng phát triển, cần xem xét một số điểm sau:
+As the application grows, keep the following points in mind:
 
-- **Phạm vi package scan:** bảo đảm repository nằm trong package mà `@EnableMapRepositories` quét và service/controller nằm trong vùng component scan.
-- **Một nguồn cấu hình rõ ràng:** tránh tạo nhiều Map adapter độc lập nếu các service cần nhìn thấy cùng một dữ liệu.
-- **ID và keyspace:** chọn ID ổn định, quy định cách xử lý ID trùng và giữ tên keyspace nhất quán.
-- **Truy vấn:** kiểm tra query method thực sự được adapter hỗ trợ và đo chi phí khi số lượng value tăng.
-- **Kiểm thử:** kiểm tra CRUD, trường hợp không tìm thấy, ID không hợp lệ và hành vi dữ liệu sau khi tạo lại application context.
-- **Độ bền:** nếu dữ liệu phải tồn tại qua restart hoặc được chia sẻ giữa nhiều instance, chọn backend có đặc tính lưu trữ phù hợp và adapter tương ứng.
-- **Bảo mật:** không để controller công khai mọi thao tác dữ liệu mà thiếu xác thực, phân quyền và kiểm tra đầu vào khi ứng dụng được triển khai thực tế.
+- **Package scan scope:** ensure repositories reside in the package scanned by `@EnableMapRepositories` and services/controllers reside within component scan coverage.
+- **One clear configuration source:** avoid creating multiple independent Map adapters if services need to see the same data.
+- **IDs and keyspaces:** choose stable IDs, define duplicate-ID handling rules, and keep keyspace names consistent.
+- **Queries:** verify which query methods are actually supported by the adapter and measure cost as the number of values grows.
+- **Testing:** test CRUD, not-found cases, invalid IDs, and data behavior after recreating the application context.
+- **Durability:** if data must survive restarts or be shared across multiple instances, choose a backend with appropriate storage characteristics and its corresponding adapter.
+- **Security:** do not leave all data operations publicly exposed on a controller without authentication, authorization, and input validation when deployed in production.
 
-Map adapter là lựa chọn gọn cho học tập và thử nghiệm mô hình repository. Khi chuyển sang backend khác, có thể giữ lại entity, service và một phần repository API nếu adapter hỗ trợ, nhưng phải kiểm tra lại cấu hình, khả năng truy vấn, ngữ nghĩa cập nhật và đặc tính vận hành.
+The Map adapter is a compact choice for learning and experimenting with the repository model. When switching to another backend, you can retain entities, services, and part of the repository API if supported by the adapter, but you must re-verify configuration, query capabilities, update semantics, and operational characteristics.
 
-## Kết luận
+## Conclusion
 
-Một project Spring Data KeyValue dễ bảo trì khi mỗi lớp có một trách nhiệm rõ ràng: entity mô tả dữ liệu và keyspace; cấu hình kích hoạt adapter/repository; repository cung cấp API truy cập; service điều phối nghiệp vụ; controller tiếp nhận HTTP request. Cấu trúc package và component scan cần được thiết kế thống nhất để Spring tạo đúng các bean.
+A Spring Data KeyValue project is easy to maintain when each layer has a clear responsibility: entities describe data and keyspaces; configuration activates adapters/repositories; repositories provide the access API; services coordinate business logic; and controllers handle HTTP requests. Package structure and component scanning must be designed consistently so Spring creates the right beans.
 
-Với Map adapter, ứng dụng có thể chạy mà không cần máy chủ dữ liệu, nhưng dữ liệu chỉ tồn tại trong bộ nhớ của tiến trình. `KeyValueTemplate` và Map repositories là hai cách truy cập cần được wiring có chủ đích; khi dùng đồng thời, phải bảo đảm chúng chia sẻ cùng store nếu muốn nhìn thấy cùng dữ liệu. Khi yêu cầu về độ bền, truy vấn hoặc chia sẻ dữ liệu tăng lên, hãy đánh giá backend và adapter trước khi mở rộng ứng dụng.
+With the Map adapter, the application can run without a data server, though data exists only in process memory. `KeyValueTemplate` and Map repositories are two access mechanisms that must be wired intentionally; when used together, ensure they share the same store if they need to see the same data. As durability, querying, or data-sharing requirements grow, evaluate the backend and adapter before expanding the application.

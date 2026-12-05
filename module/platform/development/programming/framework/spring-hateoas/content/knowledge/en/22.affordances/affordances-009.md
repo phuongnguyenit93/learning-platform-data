@@ -1,59 +1,59 @@
-# Output payload metadata
+# Output Payload Metadata
 
-Trong Spring HATEOAS, affordance mô tả một thao tác mà client có thể thực hiện trên một tài nguyên: thao tác dùng HTTP method nào, gửi dữ liệu đầu vào gì, có tham số truy vấn nào và có thể nhận về kiểu dữ liệu nào. Output payload metadata là phần mô tả kiểu payload mà thao tác dự kiến trả về.
+In Spring HATEOAS, an affordance describes an operation that a client can perform on a resource: which HTTP method the operation uses, what input data to send, which query parameters exist, and what data type may be returned. Output payload metadata is the portion that describes the payload type the operation is expected to return.
 
-Ví dụ, một link đến đơn hàng có thể công bố thao tác cập nhật bằng PUT. Affordance của thao tác đó có thể mô tả request body là `UpdateOrderRequest` và response body là `OrderRepresentation`. Client hoặc một media type có hỗ trợ affordance có thể dùng metadata đầu ra để hiểu cấu trúc kết quả dự kiến.
+For example, a link to an order can advertise an update operation with PUT. That operation's affordance can describe the request body as `UpdateOrderRequest` and the response body as `OrderRepresentation`. A client or a media type supporting affordances can use the output metadata to understand the expected result structure.
 
-Spring HATEOAS cho phép khai báo output metadata khi tạo affordance thủ công bằng `withOutput(...)`. Nếu affordance được suy ra từ một phương thức Spring MVC, thư viện có thể phân tích kiểu trả về của phương thức để thu thập metadata. Bài học này tập trung vào ý nghĩa, cách khai báo, cách đọc và kiểm thử output payload metadata, đồng thời phân biệt nó với dữ liệu response thực tế và metadata của request.
+Spring HATEOAS allows declaring output metadata when creating an affordance manually using `withOutput(...)`. If the affordance is inferred from a Spring MVC method, the library can inspect the method's return type to collect metadata. This lesson focuses on the meaning, declaration, reading, and testing of output payload metadata, while distinguishing it from actual response data and request metadata.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích output payload metadata trong mô hình affordance.
-- Phân biệt metadata đầu ra với metadata đầu vào và query parameter.
-- Khai báo kiểu response bằng `withOutput(Class<?>)`.
-- Dùng `ResolvableType` khi payload đầu ra có generic type.
-- Kết hợp `withInput(...)` và `withOutput(...)` khi request và response có kiểu khác nhau.
-- Dùng `withInputAndOutput(...)` khi hai phía có cùng kiểu payload.
-- Hiểu `AffordanceModel.PayloadMetadata` và `PropertyMetadata`.
-- Đọc output metadata từ affordance model theo media type.
-- Nhận biết giới hạn của việc biểu diễn output metadata trong HAL-FORMS.
-- Kiểm thử sự nhất quán giữa metadata đã công bố và response thật.
+- Explain output payload metadata in the affordance model.
+- Distinguish output metadata from input metadata and query parameters.
+- Declare the response type using `withOutput(Class<?>)`.
+- Use `ResolvableType` when the output payload has generic types.
+- Combine `withInput(...)` and `withOutput(...)` when the request and response have different types.
+- Use `withInputAndOutput(...)` when both sides share the same payload type.
+- Understand `AffordanceModel.PayloadMetadata` and `PropertyMetadata`.
+- Read output metadata from an affordance model by media type.
+- Recognize the limitations of representing output metadata in HAL-FORMS.
+- Test consistency between advertised metadata and the actual response.
 
-## 1. Affordance mô tả cả thao tác và payload
+## 1. Affordances Describe Both Operations and Payloads
 
-Một link thông thường chủ yếu cho biết URI đích và quan hệ của tài nguyên đích với tài nguyên hiện tại. Ví dụ:
+A regular link mainly states the target URI and the relation of the target resource to the current resource. Example:
 
 ~~~java
 Link self = Link.of("/orders/42").withSelfRel();
 ~~~
 
-Client biết URI của đơn hàng. Nhưng chỉ từ link này, client chưa biết:
+The client knows the order's URI. Yet from this link alone, the client does not know:
 
-- Có thể gửi PUT đến URI này hay không.
-- Request body cần có cấu trúc nào.
-- Thao tác có nhận query parameter nào không.
-- Response dự kiến chứa kiểu dữ liệu nào.
+- Whether PUT can be sent to this URI.
+- What structure the request body needs.
+- Whether the operation accepts any query parameters.
+- What data type the response is expected to contain.
 
-Affordance bổ sung mô tả về khả năng thao tác gắn với link. Spring HATEOAS lưu thông tin chung như HTTP method, link đích, input metadata, query parameters và output metadata. Các media type có hỗ trợ affordance sẽ chuyển thông tin chung này thành cách biểu diễn phù hợp.
+An affordance adds a description of the operation capability attached to the link. Spring HATEOAS stores generic information such as the HTTP method, target link, input metadata, query parameters, and output metadata. Media types that support affordances convert this generic information into an appropriate representation.
 
-Một affordance có thể được hiểu qua các thành phần:
+An affordance can be understood through its components:
 
-| Thành phần | Mô tả |
+| Component | Description |
 |---|---|
-| Target link | URI mà thao tác hướng đến |
+| Target link | The URI the operation targets |
 | HTTP method | GET, POST, PUT, PATCH, DELETE... |
-| Input metadata | Kiểu payload mà client gửi |
-| Query parameters | Các tham số truy vấn của thao tác |
-| Output metadata | Kiểu payload mà thao tác dự kiến trả về |
-| Name | Tên thao tác, có thể được khai báo rõ ràng |
+| Input metadata | The payload type sent by the client |
+| Query parameters | Query parameters of the operation |
+| Output metadata | The payload type the operation is expected to return |
+| Name | Operation name, which can be declared explicitly |
 
-Output payload metadata là trọng tâm của bài học. Nó mô tả kết quả của thao tác để client và media type có thêm thông tin về response dự kiến.
+Output payload metadata is the focus of this lesson. It describes the operation's result so clients and media types have additional information about the expected response.
 
-## 2. Phân biệt input và output payload metadata
+## 2. Distinguishing Input and Output Payload Metadata
 
-Input và output đều mô tả payload, nhưng nằm ở hai hướng khác nhau của HTTP exchange.
+Input and output both describe payloads, yet sit on opposite directions of an HTTP exchange.
 
-Giả sử API có thao tác cập nhật đơn hàng:
+Suppose the API has an update-order operation:
 
 ~~~java
 @PutMapping("/orders/{id}")
@@ -64,16 +64,16 @@ public OrderRepresentation update(
 }
 ~~~
 
-Client gửi một `UpdateOrderRequest` và server trả về `OrderRepresentation`.
+The client sends an `UpdateOrderRequest` and the server returns an `OrderRepresentation`.
 
-| Metadata | Hướng dữ liệu | Ví dụ |
+| Metadata | Data direction | Example |
 |---|---|---|
-| Input payload metadata | Client gửi đến server | `UpdateOrderRequest` |
-| Output payload metadata | Server trả về client | `OrderRepresentation` |
+| Input payload metadata | Client sends to server | `UpdateOrderRequest` |
+| Output payload metadata | Server returns to client | `OrderRepresentation` |
 
-Không nên dùng cùng một kiểu cho input và output chỉ vì chúng có một số trường giống nhau. Request có thể chứa các trường cho phép chỉnh sửa; response có thể chứa ID, trạng thái, liên kết và những trường chỉ đọc.
+Do not use the same type for input and output simply because they share some fields. The request may contain editable fields; the response may contain IDs, status, links, and read-only fields.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record UpdateOrderRequest(
@@ -89,17 +89,17 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-Hai kiểu dữ liệu này có mục đích khác nhau. Request chỉ chứa những thông tin client được phép gửi để cập nhật. Response mô tả kết quả mà server trả về.
+These two data types serve different purposes. The request contains only the information the client is allowed to submit for updates. The response describes the result returned by the server.
 
-### 2.1. Output metadata không phải response body
+### 2.1. Output Metadata Is Not the Response Body
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Output payload:** dữ liệu response thực tế được server serialize và gửi về.
-- **Output payload metadata:** mô tả kiểu dữ liệu và các thuộc tính của payload đầu ra trong affordance.
-- **HTTP response metadata:** status code, header, content type và các thông tin giao thức khác.
+- **Output payload:** actual response data serialized and sent back by the server.
+- **Output payload metadata:** description of the data type and properties of the output payload in an affordance.
+- **HTTP response metadata:** status code, headers, content type, and other protocol information.
 
-Ví dụ, response thực tế có thể là:
+For example, the actual response might be:
 
 ~~~json
 {
@@ -110,24 +110,24 @@ Ví dụ, response thực tế có thể là:
 }
 ~~~
 
-Output metadata có thể khai báo kiểu `OrderRepresentation.class`. Nó không chứa sẵn giá trị ID, trạng thái hoặc tổng tiền của đơn hàng cụ thể. Nó cũng không tự tạo response body, không thay thế logic controller và không xác thực dữ liệu trả về.
+Output metadata can declare the type `OrderRepresentation.class`. It does not pre-contain the ID, status, or total values of a specific order. Nor does it generate the response body, replace controller logic, or validate returned data.
 
-### 2.2. Output metadata không phải input form
+### 2.2. Output Metadata Is Not an Input Form
 
-Một biểu mẫu cập nhật cần mô tả những trường client có thể gửi. Đó là trách nhiệm của input metadata. Output metadata mô tả kiểu kết quả của thao tác.
+An update form needs to describe the fields a client can send. That is the responsibility of input metadata. Output metadata describes the result type of the operation.
 
-Nếu request có `UpdateOrderRequest` và response có `OrderRepresentation`, cần khai báo riêng hai kiểu:
+If the request uses `UpdateOrderRequest` and the response uses `OrderRepresentation`, declare the two types separately:
 
 ~~~java
 .withInput(UpdateOrderRequest.class)
 .withOutput(OrderRepresentation.class)
 ~~~
 
-Chỉ dùng `withInputAndOutput(...)` khi cùng một kiểu payload thực sự được dùng cho cả hai phía.
+Use `withInputAndOutput(...)` only when the exact same payload type is genuinely used on both sides.
 
-### 2.3. Thao tác không có response body
+### 2.3. Operations Without a Response Body
 
-Một số endpoint trả về `204 No Content`, chẳng hạn thao tác xóa hoặc cập nhật không trả representation. Khi đó không có output payload để mô tả. Có thể bỏ qua `withOutput(...)` thay vì khai báo một DTO giả chỉ để lấp metadata.
+Some endpoints return `204 No Content`, such as delete or update operations that return no representation. In that case, there is no output payload to describe. You can omit `withOutput(...)` instead of declaring a dummy DTO just to fill metadata.
 
 ~~~java
 Link delete = Affordances.of(Link.of("/orders/42"))
@@ -136,17 +136,17 @@ Link delete = Affordances.of(Link.of("/orders/42"))
     .toLink();
 ~~~
 
-Status code và header của response vẫn thuộc hợp đồng HTTP. Việc không khai báo output model không có nghĩa endpoint không trả status hoặc header.
+Response status codes and headers still belong to the HTTP contract. Omitting an output model does not mean the endpoint returns no status or headers.
 
-## 3. Khai báo output bằng withOutput(Class)
+## 3. Declaring Output with withOutput(Class)
 
-API chính để khai báo output model là:
+The primary API for declaring an output model is:
 
 ~~~java
 ConfigurableAffordance withOutput(Class<?> type)
 ~~~
 
-Phương thức nhận kiểu Java của payload đầu ra và trả về một `ConfigurableAffordance` để tiếp tục cấu hình. Ví dụ:
+The method accepts the Java type of the output payload and returns a `ConfigurableAffordance` to continue configuration. Example:
 
 ~~~java
 Link orderLink = Link.of("/orders/42").withSelfRel();
@@ -158,17 +158,17 @@ Link enriched = Affordances.of(orderLink)
     .toLink();
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `Affordances.of(orderLink)` bắt đầu xây dựng affordance dựa trên link có sẵn.
-2. `afford(HttpMethod.GET)` khai báo thao tác GET.
-3. `withOutput(OrderRepresentation.class)` khai báo kiểu payload dự kiến trả về.
-4. `withName("getOrder")` đặt tên affordance rõ ràng.
-5. `toLink()` tạo một link mang affordance đã cấu hình.
+1. `Affordances.of(orderLink)` starts building an affordance based on an existing link.
+2. `afford(HttpMethod.GET)` declares a GET operation.
+3. `withOutput(OrderRepresentation.class)` declares the expected return payload type.
+4. `withName("getOrder")` assigns an explicit affordance name.
+5. `toLink()` produces a link carrying the configured affordance.
 
-Link vẫn trỏ đến cùng URI. Affordance bổ sung thông tin về thao tác GET và output model.
+The link still points to the same URI. The affordance adds information about the GET operation and the output model.
 
-Các import:
+Imports:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -177,9 +177,9 @@ import org.springframework.hateoas.mediatype.ConfigurableAffordance;
 import org.springframework.http.HttpMethod;
 ~~~
 
-### 3.1. Output type nên là kiểu representation công khai
+### 3.1. The Output Type Should Be a Public Representation Type
 
-Khi chọn output type, nên dùng kiểu mà API thực sự công bố. Ví dụ:
+When choosing an output type, use the type that the API actually publishes. Example:
 
 ~~~java
 public record OrderRepresentation(
@@ -189,17 +189,17 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-Khai báo:
+Declaration:
 
 ~~~java
 .withOutput(OrderRepresentation.class)
 ~~~
 
-Không nên tự động dùng JPA entity hoặc aggregate nội bộ làm output model nếu API thực tế chỉ trả DTO. Output metadata là một phần mô tả hợp đồng công khai; khai báo kiểu nội bộ có thể khiến client hiểu sai cấu trúc response và vô tình để lộ chi tiết triển khai.
+Do not automatically use a JPA entity or internal aggregate as the output model if the API actually returns only a DTO. Output metadata is part of the public contract description; declaring an internal type can mislead clients about the response structure and inadvertently expose implementation details.
 
-### 3.2. Đặt tên affordance
+### 3.2. Naming an Affordance
 
-`withName(...)` đặt tên cho thao tác. Tên này giúp media type có thể nhận diện riêng các affordance cùng gắn với một link.
+`withName(...)` sets a name for the operation. This name helps media types individually identify multiple affordances attached to the same link.
 
 ~~~java
 Link updateLink = Affordances.of(Link.of("/orders/42"))
@@ -210,13 +210,13 @@ Link updateLink = Affordances.of(Link.of("/orders/42"))
     .toLink();
 ~~~
 
-Tên thao tác không thay thế relation của link. Relation mô tả mối quan hệ giữa tài nguyên hiện tại và tài nguyên đích; tên affordance nhận diện một thao tác cụ thể được hỗ trợ tại target.
+The operation name does not replace the link relation. The relation describes the relationship between the current resource and the target resource; the affordance name identifies a specific operation supported at the target.
 
-## 4. Tạo affordance có input và output khác nhau
+## 4. Creating Affordances with Different Input and Output
 
-Trong nhiều API, request body và response body có cấu trúc khác nhau. Hãy khai báo chúng độc lập.
+In many APIs, the request body and response body have different structures. Declare them independently.
 
-Ví dụ endpoint tạo đơn hàng:
+Example order-creation endpoint:
 
 ~~~java
 public record CreateOrderRequest(
@@ -236,7 +236,7 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-Các import cho DTO:
+Imports for the DTOs:
 
 ~~~java
 import java.math.BigDecimal;
@@ -244,7 +244,7 @@ import java.util.List;
 import java.util.UUID;
 ~~~
 
-Affordance POST:
+POST affordance:
 
 ~~~java
 Link orders = Link.of("/orders").withRel("orders");
@@ -257,13 +257,13 @@ Link createOrder = Affordances.of(orders)
     .toLink();
 ~~~
 
-Client có thể biết rằng thao tác tạo đơn hàng nhận payload theo `CreateOrderRequest` và dự kiến trả về `OrderRepresentation`.
+The client can see that the order-creation operation accepts a payload matching `CreateOrderRequest` and is expected to return `OrderRepresentation`.
 
-Nếu chỉ khai báo `withInput(...)`, affordance có thông tin về request nhưng không có kiểu output được khai báo thủ công. Nếu thao tác có response body quan trọng đối với client, hãy khai báo output rõ ràng.
+If only `withInput(...)` is declared, the affordance has information about the request yet no manually declared output type. If the operation has a response body important to clients, declare the output explicitly.
 
-### 4.1. Cùng một target có nhiều affordance
+### 4.1. Multiple Affordances on the Same Target
 
-Một collection endpoint có thể hỗ trợ POST để tạo đơn hàng và GET để tìm kiếm đơn hàng. Cả hai thao tác có thể gắn với cùng link collection:
+A collection endpoint can support POST to create an order and GET to search orders. Both operations can be attached to the same collection link:
 
 ~~~java
 Link orders = Link.of("/orders").withRel("orders");
@@ -283,32 +283,32 @@ Link ordersWithOperations = Affordances.of(orders)
     .toLink();
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- POST nhận `CreateOrderRequest` và trả `OrderRepresentation`.
-- GET không có request body, trả `OrderSearchResult`.
-- GET nhận các query parameter tùy chọn `status` và `customerId`.
-- Mỗi affordance có tên riêng.
+- POST accepts `CreateOrderRequest` and returns `OrderRepresentation`.
+- GET has no request body and returns `OrderSearchResult`.
+- GET accepts optional query parameters `status` and `customerId`.
+- Each affordance has its own name.
 
-`andAfford(HttpMethod.GET)` kết thúc cấu hình affordance trước đó và bắt đầu cấu hình một thao tác mới. Các lời gọi `withOutput(...)` sau đó áp dụng cho affordance hiện tại.
+`andAfford(HttpMethod.GET)` ends the previous affordance configuration and begins configuring a new operation. Subsequent `withOutput(...)` calls apply to the current affordance.
 
-Các import bổ sung:
+Additional import:
 
 ~~~java
 import org.springframework.hateoas.QueryParameter;
 ~~~
 
-Không nên đưa query parameter vào output metadata. Query parameter là một phần của cách client gọi thao tác; output metadata mô tả kiểu dữ liệu server trả về.
+Do not place query parameters into output metadata. Query parameters are part of how the client invokes the operation; output metadata describes the data type returned by the server.
 
-## 5. withInputAndOutput khi hai phía dùng cùng kiểu
+## 5. withInputAndOutput When Both Sides Use the Same Type
 
-Nếu cùng một kiểu được dùng cho request và response, Spring HATEOAS cung cấp:
+If the same type is used for both request and response, Spring HATEOAS provides:
 
 ~~~java
 withInputAndOutput(Class<?> type)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Link update = Affordances.of(Link.of("/profiles/42"))
@@ -318,31 +318,31 @@ Link update = Affordances.of(Link.of("/profiles/42"))
     .toLink();
 ~~~
 
-Cách viết này tương đương việc khai báo cùng một kiểu cho hai phía:
+This syntax is equivalent to declaring the same type for both sides:
 
 ~~~java
 .withInput(ProfileDocument.class)
 .withOutput(ProfileDocument.class)
 ~~~
 
-Chỉ dùng cách rút gọn nếu hợp đồng thực sự giống nhau. Trong ứng dụng thực tế, request thường không chứa các trường do server quản lý như ID, thời điểm tạo, trạng thái phê duyệt hoặc liên kết hypermedia. Khi đó, nên dùng DTO riêng và khai báo input/output độc lập.
+Use this shorthand only if the contracts are truly identical. In real applications, requests usually exclude server-managed fields such as IDs, creation timestamps, approval statuses, or hypermedia links. In those cases, use separate DTOs and declare input/output independently.
 
-## 6. Output payload có generic type với ResolvableType
+## 6. Output Payloads with Generic Types via ResolvableType
 
-`Class<?>` đủ dùng cho một kiểu cụ thể, nhưng không thể giữ đầy đủ thông tin generic trong các trường hợp như:
+`Class<?>` works for a concrete type, yet cannot preserve full generic information in cases such as:
 
 - `List<OrderSummary>`.
 - `Page<OrderRepresentation>`.
 - `ApiResult<OrderRepresentation>`.
 - `Map<String, OrderSummary>`.
 
-Java type erasure khiến kiểu phần tử generic có thể không còn được thể hiện đầy đủ nếu chỉ truyền raw class. Spring HATEOAS hỗ trợ overload:
+Java type erasure means generic element type information may not be fully preserved if only a raw class is passed. Spring HATEOAS supports the overload:
 
 ~~~java
 withOutput(ResolvableType type)
 ~~~
 
-Ví dụ output là danh sách đơn hàng:
+Example where the output is a list of orders:
 
 ~~~java
 ResolvableType outputType = ResolvableType.forClassWithGenerics(
@@ -357,9 +357,9 @@ Link search = Affordances.of(Link.of("/orders"))
     .toLink();
 ~~~
 
-Khi đó metadata giữ được thông tin rằng payload đầu ra là danh sách các `OrderSummary`.
+Then the metadata preserves the information that the output payload is a list of `OrderSummary`.
 
-Import:
+Imports:
 
 ~~~java
 import java.util.List;
@@ -367,9 +367,9 @@ import java.util.List;
 import org.springframework.core.ResolvableType;
 ~~~
 
-### 6.1. Output kiểu wrapper
+### 6.1. Wrapper Output Types
 
-Giả sử API trả về:
+Suppose an API returns:
 
 ~~~java
 public record ApiResult<T>(
@@ -379,7 +379,7 @@ public record ApiResult<T>(
 ) {}
 ~~~
 
-Nếu response là `ApiResult<OrderRepresentation>`, có thể mô tả:
+If the response is `ApiResult<OrderRepresentation>`, it can be described as:
 
 ~~~java
 ResolvableType outputType = ResolvableType.forClassWithGenerics(
@@ -393,50 +393,50 @@ Link getOrder = Affordances.of(Link.of("/orders/42"))
     .toLink();
 ~~~
 
-Metadata generic chính xác giúp media type hoặc thành phần tiêu thụ affordance có thêm thông tin về kiểu payload. Nếu chỉ truyền `ApiResult.class`, kiểu `T` có thể không được xác định.
+Accurate generic metadata gives media types or affordance consumers more information about the payload type. Passing only `ApiResult.class` may leave the `T` type undetermined.
 
-### 6.2. Dùng kiểu generic đúng với response thực tế
+### 6.2. Using Generic Types Matching the Actual Response
 
-Không khai báo `List<OrderSummary>` nếu controller thực tế trả về một object `OrderSearchResult` có thêm metadata phân trang, filter hoặc tổng số kết quả.
+Do not declare `List<OrderSummary>` if the controller actually returns an `OrderSearchResult` object that also contains pagination, filter, or total-count metadata.
 
-Output metadata phải phản ánh hợp đồng response mà client thực sự nhận được. Nếu controller trả về `PagedModel<EntityModel<OrderRepresentation>>`, cần xác định rõ kiểu representation công khai mà ứng dụng muốn mô tả và cách media type xử lý wrapper đó.
+Output metadata must reflect the response contract the client actually receives. If the controller returns `PagedModel<EntityModel<OrderRepresentation>>`, clearly identify the public representation type the application intends to describe and how the media type handles that wrapper.
 
-## 7. PayloadMetadata và PropertyMetadata
+## 7. PayloadMetadata and PropertyMetadata
 
-Ngoài overload nhận `Class<?>` và `ResolvableType`, `ConfigurableAffordance` còn có:
+In addition to overloads accepting `Class<?>` and `ResolvableType`, `ConfigurableAffordance` also has:
 
 ~~~java
 withOutput(AffordanceModel.PayloadMetadata metadata)
 ~~~
 
-`AffordanceModel.PayloadMetadata` là abstraction mô tả payload. API của nó cung cấp hai phần quan trọng:
+`AffordanceModel.PayloadMetadata` is the abstraction describing a payload. Its API provides two key parts:
 
-- `getType()` trả về kiểu payload nếu xác định được.
-- `stream()` trả về các `PropertyMetadata` của các thuộc tính có trong payload.
+- `getType()` returns the payload type if determinable.
+- `stream()` returns the `PropertyMetadata` of the properties present in the payload.
 
-Overload nhận `PayloadMetadata` phù hợp với trường hợp ứng dụng hoặc một integration đã có metadata payload tùy chỉnh. Phần lớn code ứng dụng có thể dùng `Class<?>` hoặc `ResolvableType`; không cần tự triển khai SPI metadata nếu không có yêu cầu đặc biệt từ media type.
+The overload accepting `PayloadMetadata` fits cases where an application or integration already has custom payload metadata. Most application code can use `Class<?>` or `ResolvableType`; there is no need to implement the metadata SPI yourself unless a media type specifically requires it.
 
-Ví dụ về thông tin có thể đọc từ payload metadata:
+Examples of information readable from payload metadata:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getType()` | Kiểu payload |
-| `stream()` | Luồng metadata của các thuộc tính |
-| `PropertyMetadata.getName()` | Tên thuộc tính |
-| `PropertyMetadata.getType()` | Kiểu của thuộc tính |
-| `PropertyMetadata.isReadOnly()` | Thuộc tính chỉ đọc |
-| `PropertyMetadata.isRequired()` | Thuộc tính được yêu cầu hoặc luôn hiện diện theo ngữ cảnh metadata |
-| `PropertyMetadata.getPattern()` | Biểu thức chính quy nếu có |
-| `PropertyMetadata.getMin()/getMax()` | Giới hạn số |
-| `PropertyMetadata.getMinLength()/getMaxLength()` | Giới hạn độ dài |
+| `getType()` | Payload type |
+| `stream()` | Stream of property metadata |
+| `PropertyMetadata.getName()` | Property name |
+| `PropertyMetadata.getType()` | Property type |
+| `PropertyMetadata.isReadOnly()` | Read-only property |
+| `PropertyMetadata.isRequired()` | Property required or always present in the metadata context |
+| `PropertyMetadata.getPattern()` | Regular expression if present |
+| `PropertyMetadata.getMin()/getMax()` | Numeric bounds |
+| `PropertyMetadata.getMinLength()/getMaxLength()` | Length bounds |
 
-`PropertyMetadata` là mô tả cấu trúc của thuộc tính, không phải giá trị của thuộc tính trong một response cụ thể.
+`PropertyMetadata` is a structural description of a property, not the value of the property in a specific response.
 
-### 7.1. Đọc output metadata từ AffordanceModel
+### 7.1. Reading Output Metadata from AffordanceModel
 
-Một `Link` có thể mang nhiều affordance. Mỗi affordance có các model tương ứng với media type được hỗ trợ.
+A `Link` can carry multiple affordances. Each affordance has models corresponding to supported media types.
 
-Ví dụ, lấy output metadata từ model HAL-FORMS:
+Example of retrieving output metadata from a HAL-FORMS model:
 
 ~~~java
 Affordance affordance = link.getAffordances().get(0);
@@ -457,17 +457,17 @@ if (model != null) {
 }
 ~~~
 
-Ý nghĩa:
+Explanation:
 
-1. `link.getAffordances()` lấy danh sách affordance được gắn trên link.
-2. `getAffordanceModel(MediaTypes.HAL_FORMS_JSON)` lấy model dành cho media type được chọn.
-3. `getOutput()` trả về output payload metadata.
-4. `getType()` lấy kiểu payload.
-5. `stream()` cho phép duyệt metadata từng thuộc tính.
+1. `link.getAffordances()` retrieves the list of affordances attached to the link.
+2. `getAffordanceModel(MediaTypes.HAL_FORMS_JSON)` retrieves the model for the selected media type.
+3. `getOutput()` returns the output payload metadata.
+4. `getType()` retrieves the payload type.
+5. `stream()` allows iterating over each property's metadata.
 
-`getAffordanceModel(...)` có thể trả về `null` nếu affordance không có model cho media type đó. Không nên giả định mọi media type đều hỗ trợ mọi affordance.
+`getAffordanceModel(...)` may return `null` if the affordance has no model for that media type. Do not assume every media type supports every affordance.
 
-Các import chính:
+Key imports:
 
 ~~~java
 import org.springframework.hateoas.Affordance;
@@ -476,9 +476,9 @@ import org.springframework.hateoas.MediaTypes;
 import org.springframework.core.ResolvableType;
 ~~~
 
-### 7.2. Output metadata và thuộc tính chỉ đọc
+### 7.2. Output Metadata and Read-Only Properties
 
-Giả sử response có:
+Suppose a response has:
 
 ~~~java
 public record OrderRepresentation(
@@ -488,21 +488,21 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-`id` và `total` thường do server quản lý, trong khi client có thể chỉ được phép thay đổi một số trường. Metadata thuộc tính có thể mô tả tính chất chỉ đọc hoặc kiểu dữ liệu để media type diễn giải.
+`id` and `total` are usually server-managed, whereas the client might only be allowed to modify certain fields. Property metadata can describe read-only characteristics or data types for media types to interpret.
 
-Tuy nhiên, ý nghĩa của một thuộc tính phụ thuộc vào vai trò input hay output:
+However, the meaning of a property depends on its input or output role:
 
-- Trong input model, `required` có thể cho biết client cần gửi thuộc tính đó hay không.
-- Trong output model, thuộc tính có thể là dữ liệu luôn hiện diện trong representation.
-- `readOnly` cho biết thuộc tính không nên được thao tác trong request làm thay đổi trạng thái.
+- In an input model, `required` can indicate whether the client must submit that property.
+- In an output model, a property can represent data always present in the representation.
+- `readOnly` indicates the property should not be manipulated in state-changing requests.
 
-Không được dùng metadata này như cơ chế bảo vệ dữ liệu. Server vẫn phải kiểm tra request, quyền truy cập và quy tắc nghiệp vụ.
+Never use this metadata as a data protection mechanism. The server must still validate requests, access permissions, and business rules.
 
-## 8. Tự động suy ra output metadata từ controller method
+## 8. Automatically Inferring Output Metadata from Controller Methods
 
-Khi affordance được tạo từ phương thức Spring MVC, Spring HATEOAS có thể phân tích phương thức để thu thập thông tin request body và response type.
+When an affordance is created from a Spring MVC method, Spring HATEOAS can inspect the method to gather request body and response type information.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RestController
@@ -524,7 +524,7 @@ public class OrderController {
 }
 ~~~
 
-Các import liên quan đến controller:
+Controller-related imports:
 
 ~~~java
 import java.util.UUID;
@@ -538,7 +538,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ~~~
 
-Tạo link self có affordance PUT:
+Creating a self link with a PUT affordance:
 
 ~~~java
 Link self = linkTo(
@@ -549,16 +549,16 @@ Link self = linkTo(
  );
 ~~~
 
-Spring HATEOAS phân tích phương thức `update(...)` để thu thập:
+Spring HATEOAS inspects the `update(...)` method to collect:
 
-- HTTP method PUT từ `@PutMapping`.
-- Input type từ tham số `@RequestBody UpdateOrderRequest`.
-- Output type từ kiểu trả về `EntityModel<OrderRepresentation>`.
-- Mapping và path variable từ controller.
+- The HTTP method PUT from `@PutMapping`.
+- The input type from the `@RequestBody UpdateOrderRequest` parameter.
+- The output type from the `EntityModel<OrderRepresentation>` return type.
+- The mapping and path variable from the controller.
 
-Lời gọi `methodOn(...).update(null, orderId)` chỉ mô tả phương thức và tham số để xây dựng affordance. Nó không thực thi nghiệp vụ cập nhật.
+Calling `methodOn(...).update(null, orderId)` only describes the method and arguments to build the affordance. It does not execute the update logic.
 
-Các import tĩnh:
+Static imports:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -566,52 +566,52 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-### 8.1. Khi nào cần khai báo withOutput thủ công?
+### 8.1. When Is Manual withOutput Declaration Needed?
 
-Tự động suy ra từ controller method phù hợp khi:
+Automatic inference from controller methods works well when:
 
-- Phương thức có mapping Spring MVC rõ ràng.
-- Kiểu trả về được khai báo cụ thể.
-- Input và output được thể hiện qua chữ ký phương thức.
-- Affordance gắn trực tiếp với endpoint controller.
+- The method has a clear Spring MVC mapping.
+- The return type is concretely declared.
+- Input and output are expressed via the method signature.
+- The affordance binds directly to a controller endpoint.
 
-Khai báo thủ công bằng `withOutput(...)` phù hợp khi:
+Manual declaration with `withOutput(...)` fits when:
 
-- Tạo affordance không dựa trên controller method.
-- URI hoặc thao tác được tạo từ cấu hình.
-- Kiểu response cần mô tả khác với kiểu có thể suy ra.
-- Payload generic cần được chỉ rõ bằng `ResolvableType`.
-- Ứng dụng đang tích hợp custom media type hoặc metadata provider.
+- Creating an affordance not based on a controller method.
+- URIs or operations are generated from configuration.
+- The response type to describe differs from the inferable type.
+- Generic payloads need to be specified explicitly using `ResolvableType`.
+- The application integrates a custom media type or metadata provider.
 
-Nếu phương thức controller trả về kiểu quá chung như `Object` hoặc `ResponseEntity<?>`, metadata suy ra có thể không đủ cụ thể. Hãy khai báo kiểu trả về rõ ràng hoặc cung cấp output metadata tường minh.
+If a controller method returns a overly generic type such as `Object` or `ResponseEntity<?>`, the inferred metadata may not be specific enough. Declare a clear return type or provide explicit output metadata.
 
-## 9. Output metadata được media type sử dụng như thế nào?
+## 9. How Is Output Metadata Used by Media Types?
 
-`Affordance` là mô hình chung, không phải một định dạng JSON cố định. Spring HATEOAS cung cấp affordance model theo từng media type. `AffordanceModelFactory` chuyển thông tin cấu hình chung thành model mà media type cụ thể có thể biểu diễn.
+`Affordance` is a generic model, not a fixed JSON format. Spring HATEOAS provides affordance models per media type. `AffordanceModelFactory` converts generic configuration into a model that a specific media type can represent.
 
-Điều đó có nghĩa:
+This means:
 
-- `withOutput(...)` lưu kiểu payload đầu ra vào affordance.
-- `AffordanceModel.getOutput()` cung cấp metadata đầu ra trong model tương ứng.
-- Media type quyết định có hiển thị thông tin đó hay không và hiển thị theo cấu trúc nào.
+- `withOutput(...)` stores the output payload type inside the affordance.
+- `AffordanceModel.getOutput()` provides output metadata in the corresponding model.
+- The media type decides whether to display that information and in what structure.
 
-Không nên giả định mọi media type đều serialize output metadata thành cùng một trường JSON.
+Do not assume every media type serializes output metadata into the same JSON fields.
 
-### 9.1. HAL và HAL-FORMS
+### 9.1. HAL and HAL-FORMS
 
-HAL cơ bản tập trung vào link và embedded resource. Một link HAL thông thường không tự mô tả đầy đủ request body hoặc response schema của mọi thao tác.
+Basic HAL focuses on links and embedded resources. A regular HAL link does not by itself fully describe the request body or response schema of every operation.
 
-HAL-FORMS bổ sung khả năng mô tả template thao tác. Template có thể chứa:
+HAL-FORMS adds the ability to describe operation templates. A template can contain:
 
 - HTTP method.
 - Target URI.
-- Content type đầu vào.
+- Input content type.
 - Title.
-- Danh sách properties mà client gửi.
+- List of properties sent by the client.
 
-Các properties của template chủ yếu được xây dựng từ input payload metadata. Vì vậy, output metadata không phải danh sách trường để client điền vào form.
+Template properties are mainly built from input payload metadata. Therefore, output metadata is not a list of fields for clients to fill into a form.
 
-Ví dụ template HAL-FORMS:
+HAL-FORMS template example:
 
 ~~~json
 {
@@ -633,59 +633,59 @@ Ví dụ template HAL-FORMS:
 }
 ~~~
 
-Các thuộc tính trong template mô tả request mà client gửi. Việc khai báo `withOutput(OrderRepresentation.class)` không biến các trường response thành input properties của biểu mẫu.
+The properties in the template describe the request sent by the client. Declaring `withOutput(OrderRepresentation.class)` does not turn response fields into form input properties.
 
-Output metadata vẫn là một phần của affordance model chung. Một media type hoặc integration riêng có thể dùng nó để mô tả response. Nếu client cần một schema response công khai và có thể kiểm tra độc lập, hãy cung cấp tài liệu hợp đồng phù hợp như JSON Schema hoặc tài liệu API tương ứng.
+Output metadata remains part of the generic affordance model. A specialized media type or integration can use it to describe responses. If clients need a public and independently verifiable response schema, provide appropriate contract documentation such as JSON Schema or corresponding API docs.
 
-### 9.2. Output metadata không thay thế produces và Accept
+### 9.2. Output Metadata Does Not Replace produces and Accept
 
-`withOutput(...)` khai báo kiểu mô hình payload đầu ra. Nó không khai báo media type HTTP mà server sẽ gửi.
+`withOutput(...)` declares the output payload model type. It does not declare the HTTP media type that the server will send.
 
-Phân biệt:
+Distinguish:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| `withOutput(OrderRepresentation.class)` | Mô tả kiểu payload đầu ra |
-| `@RequestMapping(produces = ...)` | Khai báo media type endpoint có thể trả về |
-| `Accept` | Client yêu cầu media type response |
-| `withInputMediaType(...)` | Khai báo media type của payload đầu vào |
-| `Content-Type` response | Media type thực tế của response |
+| `withOutput(OrderRepresentation.class)` | Describes the output payload type |
+| `@RequestMapping(produces = ...)` | Declares media types the endpoint can return |
+| `Accept` | Client requests a response media type |
+| `withInputMediaType(...)` | Declares the input payload media type |
+| Response `Content-Type` | Actual media type of the response |
 
-Không có phương thức `withOutputMediaType(...)` trong `ConfigurableAffordance`. Nếu cần kiểm soát media type response, hãy cấu hình content negotiation và mapping HTTP tương ứng.
+There is no `withOutputMediaType(...)` method on `ConfigurableAffordance`. If you need to control response media types, configure content negotiation and HTTP mappings accordingly.
 
-## 10. Không nhầm output metadata với validation
+## 10. Do Not Confuse Output Metadata with Validation
 
-Output metadata mô tả payload cho affordance. Nó không tự động:
+Output metadata describes the payload for an affordance. It does not automatically:
 
-- Tạo response body.
-- Chuyển đổi domain object thành DTO.
-- Kiểm tra response thực tế có đúng schema hay không.
-- Thay thế Bean Validation.
-- Cấp quyền truy cập các trường dữ liệu.
-- Đảm bảo endpoint luôn trả đúng status code.
-- Công bố mọi HTTP header của response.
+- Generate the response body.
+- Convert domain objects into DTOs.
+- Validate whether the actual response conforms to a schema.
+- Replace Bean Validation.
+- Grant access permissions to data fields.
+- Guarantee the endpoint always returns the right status code.
+- Advertise all HTTP response headers.
 
-Ví dụ, nếu khai báo:
+For example, if you declare:
 
 ~~~java
 .withOutput(OrderRepresentation.class)
 ~~~
 
-nhưng controller thực tế trả về `PaymentRepresentation`, metadata đã công bố không còn khớp với hợp đồng thực tế.
+but the controller actually returns `PaymentRepresentation`, the advertised metadata no longer matches the actual contract.
 
-Để tránh sai lệch:
+To avoid drift:
 
-1. Dùng DTO response làm nguồn khai báo output.
-2. Tránh raw type hoặc wildcard nếu có thể khai báo kiểu cụ thể.
-3. Cập nhật output metadata khi response contract thay đổi.
-4. Kiểm thử cả metadata affordance và response body thực tế.
-5. Kiểm tra quyền trước khi đưa trường dữ liệu vào representation.
+1. Use the response DTO as the source for output declarations.
+2. Avoid raw types or wildcards when a concrete type can be declared.
+3. Update output metadata when the response contract changes.
+4. Test both affordance metadata and actual response bodies.
+5. Check permissions before including data fields in representations.
 
-## 11. Kiểm thử output payload metadata
+## 11. Testing Output Payload Metadata
 
-Kiểm thử cần xác nhận output metadata được gắn đúng với affordance và phản ánh đúng kiểu response dự kiến.
+Tests should verify that output metadata is properly attached to the affordance and reflects the expected response type.
 
-Ví dụ tạo affordance thủ công:
+Example creating an affordance manually:
 
 ~~~java
 @Test
@@ -707,9 +707,9 @@ void registersOutputPayloadType() {
 }
 ~~~
 
-Ví dụ này giả định ứng dụng đã đăng ký hỗ trợ HAL-FORMS để có affordance model tương ứng.
+This example assumes the application has registered HAL-FORMS support so the corresponding affordance model exists.
 
-Cấu hình tối thiểu cho test context dùng Spring MVC:
+Minimal configuration for a test context using Spring MVC:
 
 ~~~java
 @Configuration
@@ -718,9 +718,9 @@ class TestHypermediaConfiguration {
 }
 ~~~
 
-Với Spring Boot, có thể nạp cấu hình này vào test context bằng `@Import(TestHypermediaConfiguration.class)` hoặc dùng cấu hình hypermedia hiện có của ứng dụng.
+With Spring Boot, this configuration can be loaded into the test context via `@Import(TestHypermediaConfiguration.class)` or by using the application's existing hypermedia configuration.
 
-Các import thường dùng:
+Common imports:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -738,9 +738,9 @@ import org.springframework.context.annotation.Import;
 import static org.assertj.core.api.Assertions.assertThat;
 ~~~
 
-### 11.1. Kiểm thử generic output type
+### 11.1. Testing Generic Output Types
 
-Nếu output là danh sách:
+If the output is a list:
 
 ~~~java
 @Test
@@ -762,11 +762,11 @@ void preservesGenericOutputType() {
 }
 ~~~
 
-Ví dụ này kiểm tra raw class của payload. Với ứng dụng cần xác nhận đầy đủ generic argument, nên kiểm tra thêm metadata hoặc contract test của media type đang sử dụng. Không nên chỉ kiểm tra `List.class` rồi kết luận rằng thông tin kiểu phần tử đã được giữ chính xác.
+This example checks the raw class of the payload. For applications needing to verify full generic arguments, also check metadata or contract tests of the media type in use. Do not check only `List.class` and conclude that element type information was preserved accurately.
 
-### 11.2. Kiểm thử output metadata và response body riêng biệt
+### 11.2. Testing Output Metadata and Response Bodies Separately
 
-Một contract test qua MockMvc có thể xác nhận response thật:
+A contract test via MockMvc can verify the actual response:
 
 ~~~java
 mvc.perform(get("/orders/{id}", orderId)
@@ -778,52 +778,51 @@ mvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$.total").value(1250000));
 ~~~
 
-Kiểm thử affordance xác nhận mô tả thao tác. Kiểm thử HTTP xác nhận response thực tế. Hai kiểm thử bảo vệ hai phần khác nhau của hợp đồng API.
+Affordance tests verify the operation description. HTTP tests verify the actual response. The two tests protect two different parts of the API contract.
 
-Nếu output type được suy ra từ controller method, nên có kiểm thử xác nhận phương thức controller vẫn trả về đúng kiểu representation sau khi refactor.
+If the output type is inferred from a controller method, include tests verifying that the controller method still returns the right representation type after refactoring.
 
-## 12. Lỗi thường gặp khi khai báo output metadata
+## 12. Common Mistakes When Declaring Output Metadata
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng input type làm output type dù hai bên khác nhau | Client hiểu sai response | Khai báo riêng `withInput` và `withOutput` |
-| Không khai báo output cho thao tác có response body | Affordance thiếu thông tin về kết quả | Dùng `withOutput(...)` hoặc để controller method cung cấp kiểu rõ ràng |
-| Dùng raw generic type | Mất thông tin kiểu phần tử | Dùng `ResolvableType` |
-| Dùng JPA entity làm output model | Metadata không khớp DTO công khai | Dùng response representation |
-| Coi output metadata là response body | Mong đợi metadata tự sinh dữ liệu | Controller vẫn phải trả payload thực tế |
-| Coi output metadata là schema validation | Dữ liệu sai vẫn có thể được trả về | Dùng validation và contract test |
-| Dùng `withInputAndOutput` khi hai kiểu khác nhau | Hợp đồng request/response sai | Khai báo hai phía độc lập |
-| Nghĩ HAL-FORMS output metadata là form field | Client có thể gửi nhầm trường | Phân biệt input properties và output model |
-| Coi `withOutput` khai báo Content-Type | Sai content negotiation | Dùng produces, Accept và cấu hình converter |
-| Không cập nhật metadata khi đổi response DTO | Affordance mô tả sai hợp đồng | Đồng bộ code và kiểm thử |
+| Using the input type as the output type when both sides differ | Clients misunderstand the response | Declare `withInput` and `withOutput` separately |
+| Not declaring output for operations with a response body | Affordance lacks result information | Use `withOutput(...)` or let the controller method supply a concrete type |
+| Using a raw generic type | Loses element type information | Use `ResolvableType` |
+| Using a JPA entity as the output model | Metadata does not match the public DTO | Use the response representation |
+| Treating output metadata as the response body | Expecting metadata to auto-generate data | Controller must still return the actual payload |
+| Treating output metadata as schema validation | Invalid data can still be returned | Use validation and contract tests |
+| Using `withInputAndOutput` when the two types differ | Incorrect request/response contract | Declare both sides independently |
+| Thinking HAL-FORMS output metadata is form fields | Clients may submit wrong fields | Distinguish input properties from the output model |
+| Thinking `withOutput` declares Content-Type | Broken content negotiation | Use produces, Accept, and converter configuration |
+| Not updating metadata when changing the response DTO | Affordance describes a stale contract | Keep code and tests synchronized |
 
-## 13. Quy trình thiết kế output payload metadata
+## 13. Workflow for Designing Output Payload Metadata
 
-Khi xây dựng affordance có response body, hãy thực hiện theo trình tự:
+When building an affordance with a response body, follow these steps:
 
-1. Xác định thao tác và HTTP method.
-2. Xác định response body thực tế của endpoint.
-3. Chọn DTO hoặc representation công khai làm output type.
-4. Nếu affordance được suy ra từ controller method, khai báo kiểu trả về cụ thể.
-5. Nếu tạo thủ công, dùng `withOutput(Class<?>)`.
-6. Nếu payload có generic type, dùng `withOutput(ResolvableType)`.
-7. Nếu input và output khác nhau, khai báo riêng `withInput(...)` và `withOutput(...)`.
-8. Chỉ dùng `withInputAndOutput(...)` khi cùng một kiểu thực sự được dùng cho cả hai phía.
-9. Xác định media type cần hỗ trợ và cách nó biểu diễn affordance.
-10. Kiểm thử output metadata và response body như hai phần riêng của hợp đồng.
-11. Cập nhật metadata và contract test khi response representation thay đổi.
+1. Identify the operation and HTTP method.
+2. Identify the endpoint's actual response body.
+3. Choose the public DTO or representation as the output type.
+4. If the affordance is inferred from a controller method, declare a concrete return type.
+5. If creating manually, use `withOutput(Class<?>)`.
+6. If the payload has generic types, use `withOutput(ResolvableType)`.
+7. If input and output differ, declare `withInput(...)` and `withOutput(...)` separately.
+8. Use `withInputAndOutput(...)` only when the exact same type is genuinely used on both sides.
+9. Identify the media types to support and how they represent affordances.
+10. Test output metadata and the response body as two separate parts of the contract.
+11. Update metadata and contract tests whenever the response representation changes.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Output payload metadata mô tả kiểu dữ liệu mà một affordance dự kiến trả về. Spring HATEOAS cung cấp `withOutput(Class<?>)`, `withOutput(ResolvableType)` và `withOutput(PayloadMetadata)` để khai báo thông tin đó. Khi request và response có kiểu khác nhau, hãy khai báo input và output riêng; chỉ dùng `withInputAndOutput(...)` khi cùng một kiểu được sử dụng ở cả hai phía.
+Output payload metadata describes the data type an affordance is expected to return. Spring HATEOAS provides `withOutput(Class<?>)`, `withOutput(ResolvableType)`, and `withOutput(PayloadMetadata)` to declare that information. When requests and responses have different types, declare input and output separately; use `withInputAndOutput(...)` only when the same type is used on both sides.
 
-`AffordanceModel.PayloadMetadata` cung cấp kiểu payload và luồng metadata thuộc tính để media type có thể diễn giải. `AffordanceModel.getOutput()` cho phép truy cập thông tin đầu ra của model tương ứng. Output metadata không phải response body, không tự xác thực dữ liệu và không thay thế content negotiation. Khi metadata phản ánh đúng DTO công khai, được kiểm thử cùng response thật và được cập nhật theo thay đổi hợp đồng, affordance giúp client hiểu rõ hơn kết quả của thao tác mà API cung cấp.
+`AffordanceModel.PayloadMetadata` provides the payload type and stream of property metadata for media types to interpret. `AffordanceModel.getOutput()` gives access to the corresponding model's output information. Output metadata is not the response body, does not validate data on its own, and does not replace content negotiation. When metadata accurately reflects public DTOs, is tested alongside real responses, and is updated with contract changes, affordances help clients better understand the results of operations offered by the API.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference — Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances): tạo affordance từ controller method và tạo affordance thủ công.
-- [Spring HATEOAS API — ConfigurableAffordance](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/ConfigurableAffordance.html): các overload `withOutput`, `withInput`, `withInputAndOutput` và cấu hình affordance.
-- [Spring HATEOAS API — AffordanceModel.PayloadMetadata](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/AffordanceModel.PayloadMetadata.html): kiểu payload và luồng metadata thuộc tính.
-- [Spring HATEOAS API — AffordanceModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/AffordanceModel.html): `getOutput()` và các thành phần của affordance model.
-- [Spring HATEOAS Reference — HAL-FORMS metadata](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms.metadata): cách HAL-FORMS mô tả template và các input properties.
-
+- [Spring HATEOAS Reference — Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances): creating affordances from controller methods and manually.
+- [Spring HATEOAS API — ConfigurableAffordance](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/ConfigurableAffordance.html): `withOutput`, `withInput`, `withInputAndOutput` overloads, and affordance configuration.
+- [Spring HATEOAS API — AffordanceModel.PayloadMetadata](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/AffordanceModel.PayloadMetadata.html): payload type and property metadata stream.
+- [Spring HATEOAS API — AffordanceModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/AffordanceModel.html): `getOutput()` and components of the affordance model.
+- [Spring HATEOAS Reference — HAL-FORMS metadata](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms.metadata): how HAL-FORMS describes templates and input properties.

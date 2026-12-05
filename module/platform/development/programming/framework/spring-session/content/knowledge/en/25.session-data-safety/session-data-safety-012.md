@@ -1,184 +1,184 @@
-# Thiết kế hành vi an toàn khi không thể đọc hoặc ghi trạng thái xác thực
+# Designing Safe Behavior When Authentication State Cannot Be Read or Written
 
-Spring Session lưu trạng thái phiên ở một kho dữ liệu như Redis hoặc JDBC để nhiều instance ứng dụng có thể cùng khôi phục HttpSession và SecurityContext. Kho session vì vậy là một phần của đường xác thực. Khi Redis mất kết nối, database quá tải, timeout hoặc thao tác ghi bị lỗi, ứng dụng không thể mặc định rằng người dùng chưa đăng nhập hoặc thao tác xác thực đã được lưu.
+Spring Session stores session state in a data store such as Redis or JDBC so multiple application instances can restore the same HttpSession and SecurityContext. The session store therefore sits directly on the authentication path. When Redis loses connectivity, the database overloads, requests time out, or write operations fail, the application cannot assume the user is unauthenticated or that an authentication operation succeeded.
 
-Thiết kế an toàn cần phân biệt ba tình huống:
+Safe design must distinguish three situations:
 
-- **Session không tồn tại hoặc đã hết hạn:** repository hoạt động bình thường nhưng không tìm thấy session tương ứng. Đây thường là request anonymous hoặc cần xác thực lại.
-- **Không thể đọc session:** repository không trả được kết quả vì lỗi hạ tầng. Trạng thái xác thực chưa biết; không được coi lỗi này là session không tồn tại.
-- **Không thể ghi hoặc xóa session:** ứng dụng không xác nhận được trạng thái mới đã được lưu hoặc thu hồi. Không được báo đăng nhập, cập nhật quyền hay đăng xuất mọi thiết bị thành công khi thao tác bắt buộc chưa được xác nhận.
+- **Session does not exist or has expired:** the repository operates normally yet finds no matching session. This is typically an anonymous request or one requiring re-authentication.
+- **Cannot read session:** the repository fails to return a result due to an infrastructure error. Authentication state is unknown; this error must never be treated as a nonexistent session.
+- **Cannot write or delete session:** the application cannot confirm that the new state was saved or revoked. It must never report login, privilege updates, or log-out-all-devices as successful when required persistence operations remain unconfirmed.
 
-Bài học này tập trung vào cách fail-closed cho các thao tác cần trạng thái xác thực, cách xử lý lỗi đọc/ghi/xóa session, thiết kế timeout và retry, giới hạn tác động khi kho session gặp sự cố, cùng kiểm thử fault injection trong hệ thống nhiều instance.
+This lesson focuses on failing closed for operations requiring authentication state, handling session read/write/delete failures, designing timeouts and retries, containing blast radius during session store outages, and fault-injection testing in multi-instance systems.
 
-## 1. Kho session nằm trên đường xác thực
+## 1. The Session Store Sits on the Authentication Path
 
-Trong ứng dụng Servlet, Spring Security thường lưu SecurityContext trong HttpSession. Spring Session thay nơi lưu session mặc định của container bằng repository dùng chung. Một request đã có cookie session ID thường đi qua các bước:
+In Servlet applications, Spring Security typically stores SecurityContext inside HttpSession. Spring Session replaces the container's default session storage with a shared repository. A request carrying a session ID cookie generally passes through these steps:
 
-1. SessionRepositoryFilter đọc session ID bằng HttpSessionIdResolver.
-2. Filter yêu cầu repository tải session từ Redis/JDBC.
-3. Spring Security khôi phục SecurityContext từ session.
-4. Authorization kiểm tra Authentication và authorities.
-5. Khi request thay đổi session, Spring Session lưu thay đổi theo flush/save mode.
-6. Response được hoàn tất theo lifecycle của filter và session repository.
+1. SessionRepositoryFilter reads the session ID via HttpSessionIdResolver.
+2. The filter asks the repository to load the session from Redis/JDBC.
+3. Spring Security restores SecurityContext from the session.
+4. Authorization checks Authentication and authorities.
+5. When the request modifies the session, Spring Session saves changes according to flush/save mode.
+6. The response completes per filter and session repository lifecycles.
 
 ~~~mermaid
 flowchart TD
     A[HTTP request + session cookie] --> B[SessionRepositoryFilter]
-    B --> C{Đọc repository được?}
-    C -->|Có| D{Session tồn tại và còn hạn?}
-    C -->|Không: timeout/lỗi store| X[Không xác định được trạng thái xác thực]
-    D -->|Không| G[Anonymous hoặc yêu cầu đăng nhập]
-    D -->|Có| E[Khôi phục SecurityContext]
+    B --> C{Repository readable?}
+    C -->|Yes| D{Session exists and valid?}
+    C -->|No: timeout/store error| X[Authentication state unknown]
+    D -->|No| G[Anonymous or login required]
+    D -->|Yes| E[Restore SecurityContext]
     E --> F[Spring Security authorization]
     F --> H[Controller / service]
-    H --> I{Có thay đổi session?}
-    I -->|Có| J[Lưu session]
-    J --> K{Ghi được xác nhận?}
-    K -->|Có| L[Hoàn tất response]
-    K -->|Không| Y[Không xác nhận thao tác thành công]
-    I -->|Không| L
-    X --> Z[Fail closed cho route cần xác thực]
+    H --> I{Session modified?}
+    I -->|Yes| J[Save session]
+    J --> K{Write confirmed?}
+    K -->|Yes| L[Complete response]
+    K -->|No| Y[Do not confirm operation succeeded]
+    I -->|No| L
+    X --> Z[Fail closed for authenticated routes]
 ~~~
 
-Nếu kho session không khả dụng, ứng dụng không thể biết cookie đang trỏ tới một session hợp lệ hay không. Việc tự coi lỗi kết nối là “không có session” có thể che giấu outage, làm mất thông tin xác thực và dẫn tới hành vi không nhất quán giữa các node.
+If the session store is unavailable, the application cannot tell whether the cookie points to a valid session. Treating connection errors as "no session" can mask outages, lose authentication state, and cause inconsistent behavior across nodes.
 
-## 2. Phân biệt session miss với repository failure
+## 2. Distinguishing Session Misses from Repository Failures
 
-Đây là phân biệt quan trọng nhất khi thiết kế xử lý lỗi:
+This is the single most important distinction in error-handling design:
 
-| Tình huống | Kết quả có ý nghĩa | Hành vi phù hợp |
+| Situation | Meaningful Outcome | Appropriate Behavior |
 | --- | --- | --- |
-| Không có cookie session | Request không mang session ID | Tạo session mới khi cần; route bảo vệ yêu cầu đăng nhập |
-| Cookie chứa ID không còn tồn tại | Repository đọc thành công nhưng không tìm thấy session | Coi là chưa xác thực; yêu cầu đăng nhập nếu route cần |
-| Session hết hạn | Repository hoặc expiration logic xác định phiên không còn hiệu lực | Không khôi phục Authentication cũ |
-| Redis/JDBC timeout khi đọc | Không biết session có tồn tại hay không | Báo trạng thái dịch vụ không khả dụng cho route phụ thuộc xác thực |
-| Lỗi deserialize session | Không khôi phục được trạng thái đáng tin cậy | Fail closed, ghi nhận lỗi tương thích dữ liệu |
-| Lỗi khi save session | Không xác nhận được trạng thái mới đã được lưu | Không báo thao tác cần lưu session thành công |
-| Lỗi khi delete/invalidate | Không xác nhận được phiên đã bị thu hồi | Không tuyên bố logout/revoke đã hoàn tất |
+| No session cookie | Request carries no session ID | Create new session when needed; protected routes require login |
+| Cookie carries nonexistent ID | Repository reads cleanly yet finds no session | Treat as unauthenticated; require login if route needs it |
+| Session expired | Repository or expiration logic determines session is invalid | Do not restore old Authentication |
+| Redis/JDBC timeout on read | Unknown whether session exists | Report service unavailable for auth-dependent routes |
+| Session deserialization error | Cannot restore trustworthy state | Fail closed; record data compatibility error |
+| Error saving session | Cannot confirm new state was persisted | Do not report session-saving operation as successful |
+| Error deleting/invalidating | Cannot confirm session was revoked | Do not declare logout/revocation complete |
 
-findById trả về rỗng khi session không tồn tại khác với việc lời gọi repository kết thúc bằng exception. Tương tự, một session bị xóa do TTL không giống một lần đọc Redis bị timeout.
+findById returning empty when a session does not exist differs fundamentally from a repository call ending in an exception. Similarly, a session deleted by TTL is not the same as a Redis read timing out.
 
-Không bắt mọi exception rồi chuyển thành Optional.empty(), Mono.empty() hoặc anonymous Authentication. Cách đó biến lỗi hạ tầng thành kết quả nghiệp vụ sai và làm cho monitoring không thể nhận biết outage.
+Never catch all exceptions and convert them into Optional.empty(), Mono.empty(), or anonymous Authentication. Doing so turns infrastructure failures into wrong business outcomes and blinds monitoring to outages.
 
-## 3. Nguyên tắc fail-closed cho trạng thái xác thực
+## 3. Fail-Closed Principle for Authentication State
 
-Fail-closed nghĩa là khi không thể xác minh trạng thái cần thiết, ứng dụng từ chối thao tác được bảo vệ. Với Spring Session, nếu không đọc được session store thì ứng dụng không thể chứng minh request hiện tại có Authentication hợp lệ.
+Fail-closed means that when required state cannot be verified, the application rejects the protected operation. With Spring Session, if the session store cannot be read, the application cannot prove the current request holds valid Authentication.
 
-Áp dụng nguyên tắc:
+Applying the principle:
 
-- Route cần đăng nhập không được cho phép tiếp tục chỉ vì session store lỗi.
-- Route công khai có thể tiếp tục nếu thực sự không phụ thuộc session hoặc dữ liệu cá nhân hóa.
-- Không thay repository dùng chung bằng một session local tạm thời.
-- Không dùng Authentication cũ trong cache không có cơ chế kiểm tra hiệu lực nếu chính sách yêu cầu thu hồi ngay.
-- Không trả thành công cho thao tác tạo session hoặc cập nhật trạng thái xác thực khi write chưa được xác nhận.
-- Không tuyên bố logout/revoke hoàn tất khi delete chưa được xác nhận.
+- Authenticated routes must never proceed merely because the session store errored.
+- Public routes may continue if they genuinely do not depend on session state or personalized data.
+- Never replace the shared repository with a temporary local session.
+- Never trust stale cached Authentication without validity checks if policy requires immediate revocation.
+- Never return success for session creation or auth-state updates before writes are confirmed.
+- Never declare logout/revocation complete before deletes are confirmed.
 
-Fail-closed không có nghĩa mọi endpoint của ứng dụng đều phải dừng. Một trang trợ giúp công khai hoặc endpoint health không cần trạng thái đăng nhập có thể vẫn phục vụ. Nhưng endpoint xem hồ sơ, thực hiện thanh toán, quản trị hoặc lấy dữ liệu riêng tư phải từ chối nếu không thể xác minh Authentication.
+Fail-closed does not mean every endpoint in the application must halt. A public help page or health endpoint requiring no login state can continue serving. However, endpoints for viewing profiles, making payments, administration, or fetching private data must deny access when Authentication cannot be verified.
 
-### 3.1. Không biến lỗi store thành anonymous một cách âm thầm
+### 3.1. Never Silently Turn Store Errors into Anonymous Requests
 
-Nếu cookie hợp lệ được gửi lên nhưng Redis không truy cập được, request không thể được phân loại là anonymous một cách đáng tin cậy. Trả trang đăng nhập như thể session hết hạn có thể gây nhầm lẫn cho người dùng và che giấu sự cố hạ tầng.
+If a valid cookie arrives while Redis is unreachable, the request cannot reliably be classified as anonymous. Returning a login page as if the session expired confuses users and masks infrastructure failures.
 
-Nên phân biệt response:
+Distinguish responses:
 
-- 401 Unauthorized: không có Authentication hợp lệ hoặc thông tin xác thực không hợp lệ trong điều kiện hệ thống hoạt động bình thường.
-- 403 Forbidden: đã xác thực nhưng không có quyền cho thao tác.
-- 503 Service Unavailable: không thể truy cập kho trạng thái xác thực cần thiết để quyết định request.
+- 401 Unauthorized: no valid Authentication or invalid credentials under normal system operation.
+- 403 Forbidden: authenticated, yet lacking permission for the action.
+- 503 Service Unavailable: cannot reach the authentication state store required to decide the request.
 
-Ứng dụng có thể chọn trang lỗi hoặc response API khác theo giao diện, nhưng cần giữ khác biệt về ý nghĩa. Không trả thông tin chi tiết về hostname Redis, SQL, credential hoặc stack trace cho client.
+Applications may choose error pages or API responses matching their UI, while preserving the semantic distinction. Never return internal Redis hostnames, SQL details, credentials, or stack traces to clients.
 
-## 4. Hành vi khi không thể đọc session
+## 4. Behavior When Sessions Cannot Be Read
 
-Lỗi đọc có thể xuất hiện ở nhiều giai đoạn:
+Read failures can arise at several points:
 
-- Lấy connection từ pool thất bại.
-- DNS, network, TLS hoặc firewall làm kết nối tới Redis/database lỗi.
-- Redis failover hoặc database failover đang diễn ra.
-- Lệnh đọc timeout.
-- Dữ liệu session không tương thích serializer.
-- Database deadlock hoặc lỗi truy vấn.
+- Failing to acquire a connection from the pool.
+- DNS, network, TLS, or firewall breaking connections to Redis/database.
+- Ongoing Redis failover or database failover.
+- Read command timeout.
+- Session data incompatible with the serializer.
+- Database deadlocks or query errors.
 
-Khi lỗi xảy ra trước khi controller được gọi, ứng dụng cần có xử lý ở đúng tầng filter/servlet container. ControllerAdvice chỉ xử lý các exception đi qua Spring MVC dispatcher; nó không bảo đảm bắt được exception phát sinh trước controller trong SessionRepositoryFilter hoặc Spring Security filter chain.
+When failures occur before controllers execute, the application must handle errors at the proper filter/servlet container layer. ControllerAdvice only catches exceptions passing through the Spring MVC dispatcher; it is not guaranteed to intercept exceptions thrown earlier inside SessionRepositoryFilter or the Spring Security filter chain.
 
-Một cách triển khai là có error handling ở tầng servlet filter/container bao quanh filter xử lý session và security, hoặc cấu hình error dispatch phù hợp. Filter xử lý lỗi cần kiểm tra response chưa commit trước khi đặt status/body. Nếu response đã commit, không thể thay status; chỉ có thể kết thúc xử lý và ghi nhận lỗi nội bộ.
+One implementation pattern places servlet filter/container error handling around the session and security filters, or configures appropriate error dispatches. Error-handling filters must check that the response is uncommitted before setting status/body. Once committed, status cannot be changed; only cleanup and internal error logging remain.
 
-Không viết một catch Exception rộng rồi trả 401. Chỉ nhận diện các lỗi repository/data access đã được phân loại là lỗi hạ tầng; lỗi lập trình hoặc lỗi không xác định cần đi theo cơ chế xử lý lỗi chung và được quan sát riêng.
+Never write a broad catch Exception block that returns 401. Identify only classified repository/data-access infrastructure errors; programming bugs or unknown errors should route through general error handling and separate observability.
 
-Ví dụ response body khi lỗi kho session:
+Example response body on session store failure:
 
 ~~~json
 {
   "type": "about:blank",
   "title": "Session service unavailable",
   "status": 503,
-  "detail": "Trạng thái xác thực tạm thời không khả dụng. Vui lòng thử lại sau."
+  "detail": "Authentication state is temporarily unavailable. Please try again later."
 }
 ~~~
 
-Response không chứa session ID, cookie, SQL statement, Redis endpoint, credential hoặc exception message nội bộ. Có thể gửi Retry-After nếu hệ thống có ước lượng thời gian phục hồi phù hợp.
+Responses must contain no session IDs, cookies, SQL statements, Redis endpoints, credentials, or internal exception messages. Retry-After may be returned if the system has a suitable recovery estimate.
 
-## 5. Hành vi khi không thể tạo hoặc ghi session
+## 5. Behavior When Sessions Cannot Be Created or Written
 
-Đăng nhập thành công về mặt kiểm tra mật khẩu chưa đồng nghĩa người dùng đã có một session có thể dùng ở request tiếp theo. Sau xác thực, Spring Security và Spring Session phải lưu SecurityContext/session và gửi cookie tương ứng.
+Passing password verification does not mean the user holds a session usable on the next request. After authentication, Spring Security and Spring Session must save the SecurityContext/session and issue the corresponding cookie.
 
-Nếu save thất bại:
+If save fails:
 
-- Không trả response như thể login hoàn tất bình thường.
-- Không gửi cookie chứa session ID mà server chưa xác nhận có thể khôi phục.
-- Không lưu Authentication vào local memory để “cứu” request tiếp theo.
-- Trả lỗi dịch vụ tạm thời, thường là 503, và ghi nhận nguyên nhân nội bộ.
-- Nếu write timeout không rõ kết quả, xem trạng thái là không xác định; session có thể đã được ghi ở server nhưng acknowledgement bị mất.
+- Never return a response implying login succeeded normally.
+- Never send a cookie carrying a session ID the server has not confirmed it can restore.
+- Never stash Authentication in local memory to "rescue" the next request.
+- Return a temporary service error, typically 503, and log the internal cause.
+- On an ambiguous write timeout, treat state as unknown; the server may have persisted the session while the acknowledgement was lost.
 
-Một write timeout là trường hợp đặc biệt: client không nhận được xác nhận không có nghĩa Redis chắc chắn chưa ghi. Session có thể đã được lưu nhưng response/cookie chưa đến browser. Nếu repository dùng session ID ngẫu nhiên và TTL hữu hạn, entry mồ côi có thể tự hết hạn; không phát lại session ID cho client nếu ứng dụng không thể xác nhận trạng thái.
+Write timeouts are a special case: a client lacking confirmation does not guarantee Redis skipped the write. The session may have been saved while the response/cookie never reached the browser. When repositories use random session IDs and finite TTLs, orphaned entries expire naturally; never issue the session ID to clients when the application cannot confirm persistence state.
 
-Với cập nhật thuộc tính session trong một request, response chỉ nên báo thành công sau khi lifecycle lưu session đã hoàn tất theo contract của repository và cấu hình flush mode. Spring Session có thể lưu ở thời điểm cuối request hoặc theo chế độ ghi ngay; hiểu rõ cấu hình đang dùng. Không gọi subscribe rời hoặc trả response trước một thao tác save mà nghiệp vụ phụ thuộc.
+When updating session attributes mid-request, responses should report success only after the session save lifecycle completes per repository contract and flush mode configuration. Spring Session may save at request end or write immediately; understand your active configuration. Never fire-and-forget subscribe or return early before a business-critical save finishes.
 
-## 6. Hành vi khi không thể xóa hoặc invalidate session
+## 6. Behavior When Sessions Cannot Be Deleted or Invalidated
 
-Logout và revoke session cũng là thao tác ghi/xóa vào kho session. Nếu repository không thể xóa:
+Logout and session revocation are also write/delete operations on the session store. If the repository fails to delete:
 
-- Không tuyên bố session đã bị thu hồi.
-- Không cho rằng xóa cookie ở browser đủ để thu hồi server-side session.
-- Không fallback sang xóa một bản session local trong khi Redis/JDBC vẫn giữ phiên.
-- Ghi nhận revoke chưa hoàn tất và thực hiện retry/đối soát theo chính sách.
-- Với tài khoản bị khóa hoặc có rủi ro, dùng trạng thái tài khoản/security version độc lập để từ chối request nhạy cảm trong thời gian session chưa xóa được.
+- Never declare the session revoked.
+- Never assume clearing the browser cookie suffices to revoke the server-side session.
+- Never fall back to deleting a local session while Redis/JDBC still retains the session.
+- Record the incomplete revocation and execute retries/reconciliation per policy.
+- For locked or compromised accounts, use an independent account status/security version to reject sensitive requests while session deletion remains pending.
 
-Xóa cookie ở client có thể giảm việc browser tiếp tục gửi cookie, nhưng cookie đã bị sao chép vẫn có thể được dùng nếu session còn trong repository. Vì vậy, cookie clearing không thay thế server-side invalidation.
+Clearing client cookies reduces further sending by the browser, yet copied cookies can still be used while the session remains in the repository. Thus, cookie clearing never replaces server-side invalidation.
 
-Nếu thao tác logout hiện tại không thể invalidate session do store outage, không thể khẳng định request sau sẽ bị từ chối trên mọi node. Có thể trả lỗi dịch vụ không khả dụng và giải thích rằng thao tác đăng xuất chưa được xác nhận. Với chính sách bảo mật cao, cần có cơ chế account-level revocation hoặc security epoch được kiểm tra bởi mọi node và không phụ thuộc vào cùng session store đang lỗi.
+If a logout request cannot invalidate the session due to a store outage, you cannot guarantee subsequent requests will be rejected across every node. Return service unavailable and explain that logout has not been confirmed. For high-security policies, maintain account-level revocation or security epochs checked by all nodes independently of the failing session store.
 
-## 7. Không fallback sang session local
+## 7. Never Fall Back to Local Sessions
 
-Một anti-pattern là khi Redis lỗi, mỗi instance tự tạo session local để người dùng vẫn tiếp tục làm việc. Điều này phá vỡ giả định session dùng chung:
+An anti-pattern occurs when, upon Redis failure, each instance creates local sessions so users can keep working. This breaks the shared-session assumption:
 
-1. Người dùng gửi request đầu tới A; A tạo session local.
-2. Request tiếp theo đến B; B không có session của A và tạo session khác.
-3. Logout ở A không xóa được session local của B.
-4. Khi Redis phục hồi, local session không tự hợp nhất với dữ liệu dùng chung.
-5. Quyền và trạng thái xác thực có thể khác nhau giữa các node.
+1. User sends request 1 to node A; A creates a local session.
+2. Next request lands on node B; B lacks A's session and creates another session.
+3. Logging out on A cannot delete B's local session.
+4. When Redis recovers, local sessions do not automatically merge into shared data.
+5. Privileges and authentication states diverge across nodes.
 
-Fallback local làm tăng nguy cơ session fixation, stale authorization và không thể thu hồi tập trung. Nó cũng khiến hành vi ứng dụng phụ thuộc node mà load balancer chọn.
+Local fallback raises risks of session fixation, stale authorization, and broken centralized revocation. It also makes application behavior depend on which node the load balancer picks.
 
-Nếu cần một chế độ degraded operation, hãy thiết kế rõ route nào có thể hoạt động mà không cần session. Ví dụ, trang thông tin công khai hoặc tác vụ đọc dữ liệu công khai có thể tiếp tục. Các route cần xác thực phải từ chối khi không thể xác minh session.
+If a degraded mode is needed, explicitly design which routes can operate without sessions. For example, public informational pages or public read-only tasks may continue. Authenticated routes must reject requests when sessions cannot be verified.
 
-## 8. Retry, timeout, circuit breaker và bulkhead
+## 8. Retries, Timeouts, Circuit Breakers, and Bulkheads
 
-Khi session store chậm hoặc mất kết nối, retry vô hạn có thể làm tình hình tệ hơn. Mỗi request giữ thread, connection hoặc tài nguyên chờ đợi; nhiều node retry đồng thời có thể tạo retry storm.
+When the session store slows down or disconnects, unbounded retries worsen the outage. Each request ties up threads, connections, or waiting resources; multiple nodes retrying together trigger a retry storm.
 
-Thiết kế nên có:
+Design should include:
 
-- **Timeout ngắn và có giới hạn:** giới hạn thời gian chờ lệnh Redis/JDBC và connection acquisition.
-- **Retry có chọn lọc:** chỉ retry lỗi tạm thời và thao tác có thể retry an toàn.
-- **Backoff và jitter:** tránh tất cả instance retry cùng thời điểm.
-- **Circuit breaker:** khi lỗi vượt ngưỡng, ngừng gửi request dồn dập tới store và trả lỗi nhanh.
-- **Bulkhead/connection pool limit:** ngăn session store chiếm hết tài nguyên xử lý request.
-- **Giới hạn hàng đợi:** tránh tích tụ request chờ vô hạn.
+- **Short, bounded timeouts:** cap Redis/JDBC command wait times and connection acquisition times.
+- **Selective retries:** retry only transient errors and safe-to-retry operations.
+- **Backoff and jitter:** avoid all instances retrying in lockstep.
+- **Circuit breakers:** once failures cross a threshold, stop flooding the store and fail fast.
+- **Bulkheads/connection pool limits:** prevent session store issues from exhausting request-handling resources.
+- **Queue bounds:** prevent unbounded buildup of waiting requests.
 
-Không retry lỗi serialization, cấu hình sai, schema không tương thích hoặc authentication failure như thể chúng là lỗi mạng tạm thời.
+Never retry serialization errors, misconfigurations, incompatible schemas, or authentication failures as if they were transient network glitches.
 
-Với thao tác save cùng session ID, retry có thể an toàn hơn thao tác có side effect ngoài session, nhưng vẫn cần hiểu timeout ambiguity và semantics của repository. Không retry một thao tác tạo session mới nếu mỗi lần retry sinh ID khác mà không có cơ chế dọn entry trước đó.
+For saves reusing the same session ID, retries may be safer than operations with external side effects, yet timeout ambiguity and repository semantics still matter. Never retry new-session creation if each retry mints a different ID without cleaning up prior entries.
 
-Ví dụ cấu hình timeout cần được đặt theo client và pool đang dùng:
+Example timeout configuration to tune for your active client and pool:
 
 ~~~yaml
 spring:
@@ -188,42 +188,42 @@ spring:
       connect-timeout: 1s
 ~~~
 
-Đây chỉ là ví dụ tên property theo một số dòng Spring Boot; kiểm tra đúng phiên bản và Redis client. JDBC cần cấu hình connection pool, query timeout và transaction timeout riêng.
+Property names here illustrate certain Spring Boot lines; verify your exact version and Redis client. JDBC requires separate configuration for connection pools, query timeouts, and transaction timeouts.
 
-## 9. Circuit breaker không được mở cửa cho route bảo vệ
+## 9. Circuit Breakers Must Never Open the Door on Protected Routes
 
-Circuit breaker có thể chuyển sang open state khi store lỗi liên tục. Khi đó, thao tác đọc session sẽ bị từ chối nhanh thay vì chờ timeout cho từng request.
+A circuit breaker can transition to the open state when store failures persist. Session reads then fail fast instead of waiting out per-request timeouts.
 
-Đối với route yêu cầu Authentication, circuit breaker open phải dẫn tới trạng thái không thể xác minh xác thực và route cần bị từ chối. Không cấu hình fallback trả true, tạo principal mặc định hoặc dùng session cache cũ vô thời hạn.
+For routes requiring Authentication, an open circuit breaker must produce an unverified authentication state, rejecting the route. Never configure fallbacks returning true, fabricating default principals, or reusing stale cached sessions indefinitely.
 
-Fallback hợp lệ có thể là:
+Valid fallbacks include:
 
-- Response 503 với thông báo chung.
-- Trang bảo trì công khai.
-- Endpoint health/readiness báo ứng dụng không sẵn sàng nhận traffic xác thực.
-- Chỉ tiếp tục các route đã được thiết kế rõ ràng là public và không dùng trạng thái session.
+- A 503 response with a generic message.
+- A public maintenance page.
+- Health/readiness endpoints signaling the instance is unready for authenticated traffic.
+- Continuing only routes explicitly designed as public and sessionless.
 
-Circuit breaker không phải nơi quyết định quyền. Authorization vẫn phải fail-closed khi dữ liệu xác thực không thể đọc.
+Circuit breakers do not make authorization decisions. Authorization must still fail closed whenever authentication data cannot be read.
 
-## 10. Cache Authentication và nguy cơ stale state
+## 10. Caching Authentication and Stale State Risk
 
-Một số ứng dụng cache user details, authorities hoặc security version để giảm truy vấn. Cache có thể giúp ứng dụng tiếp tục xử lý một số dữ liệu khi database chậm, nhưng không được dùng như bản thay thế vô thời hạn cho session repository.
+Some applications cache user details, authorities, or security versions to cut queries. Caching can help serve certain reads during database slowdowns, but must never act as an indefinite substitute for the session repository.
 
-Các rủi ro:
+Risks:
 
-- Cache giữ role cũ sau khi quản trị viên thu hồi quyền.
-- Cache giữ account enabled sau khi tài khoản bị khóa.
-- Node A đã nhận invalidation nhưng node B chưa nhận.
-- TTL cache dài hơn thời gian mà chính sách cho phép quyền cũ tồn tại.
-- Khi store outage, fallback đọc cache không phân biệt dữ liệu còn hiệu lực hay đã stale.
+- Caches retain old roles after an administrator revokes privileges.
+- Caches keep an account enabled after lockout.
+- Node A receives invalidation while node B does not.
+- Cache TTL exceeds the window permitted by policy for stale privileges.
+- During a store outage, cache fallbacks cannot tell whether cached entries remain valid or are stale.
 
-Nếu nghiệp vụ cho phép stale read trong một khoảng thời gian xác định, phải đặt giới hạn TTL, cơ chế invalidation và xác định route nào được phép dùng dữ liệu cache. Với thanh toán, quản trị, dữ liệu nhạy cảm hoặc thao tác không thể đảo ngược, kiểm tra trạng thái hiện tại từ nguồn đáng tin cậy hoặc từ security version có consistency phù hợp.
+If business rules permit bounded stale reads, enforce strict TTLs, invalidation mechanisms, and define exactly which routes may use cached data. For payments, administration, sensitive data, or irreversible actions, verify current state from an authoritative source or a sufficiently consistent security version.
 
-Không cache toàn bộ SecurityContext ở local memory để tiếp tục cho phép request đã xác thực khi session store không khả dụng, trừ khi có một kiến trúc xác thực khác được thiết kế và đánh giá riêng.
+Never cache the entire SecurityContext in local memory just to keep serving authenticated requests when the session store goes down, unless a separate authentication architecture has been explicitly designed and reviewed.
 
-## 11. Security version để hỗ trợ thu hồi độc lập
+## 11. Security Versions to Support Independent Revocation
 
-Khi cần chặn session cũ ngay cả lúc session repository lỗi, có thể lưu một securityVersion hoặc credentialVersion trong bản ghi tài khoản ở nguồn dữ liệu độc lập:
+When old sessions must be blocked even while the session repository fails, store a securityVersion or credentialVersion on the account record in an independent data source:
 
 ~~~text
 Account:
@@ -236,7 +236,7 @@ Session:
   securityVersion = 42
 ~~~
 
-Khi khóa tài khoản, đổi mật khẩu hoặc thu hồi quyền quan trọng, tăng version trong nguồn dữ liệu chính. Mỗi request nhạy cảm so sánh version trong session với version hiện tại:
+When locking accounts, changing passwords, or revoking critical privileges, increment the version in the authoritative source. Sensitive requests compare the session's version against the current version:
 
 ~~~java
 if (!account.isEnabled()
@@ -245,38 +245,38 @@ if (!account.isEnabled()
 }
 ~~~
 
-Đoạn code chỉ minh họa quy tắc; cần xử lý kiểu dữ liệu, null, cache, transaction và cách lấy session version theo mô hình thực tế.
+This snippet illustrates the rule only; handle types, nulls, caching, transactions, and session version retrieval according to your real model.
 
-Nếu nguồn version cũng không truy cập được, không thể xác nhận phiên còn hợp lệ; route nhạy cảm vẫn phải fail-closed. Nếu cache version được dùng, TTL và invalidation phải phù hợp với mục tiêu thu hồi. Security version giúp tách một phần kiểm soát thu hồi khỏi session store, nhưng không tự giải quyết mọi outage.
+If the version source itself is unreachable, session validity cannot be confirmed; sensitive routes must still fail closed. When caching versions, align TTLs and invalidation with revocation targets. Security versions decouple part of revocation control from the session store, yet do not solve every outage on their own.
 
-## 12. Phân biệt lỗi xác thực và lỗi hạ tầng
+## 12. Distinguishing Authentication Errors from Infrastructure Errors
 
-Không dùng cùng một response cho tất cả tình huống:
+Never return the exact same response for every situation:
 
-| Tình huống | HTTP semantics thường phù hợp | Ghi nhận nội bộ |
+| Situation | Typically Appropriate HTTP Semantics | Internal Logging |
 | --- | --- | --- |
-| Sai mật khẩu | 401 hoặc luồng login failure | Authentication failure |
-| Không có session trên route bảo vệ | 401 hoặc redirect login | Anonymous request |
-| Đã xác thực nhưng thiếu quyền | 403 | Authorization denied |
+| Wrong password | 401 or login failure flow | Authentication failure |
+| No session on protected route | 401 or login redirect | Anonymous request |
+| Authenticated yet lacking permission | 403 | Authorization denied |
 | Session repository timeout | 503 | Store unavailable/timeout |
-| Lỗi deserialize session | 503 hoặc lỗi dịch vụ được phân loại | Serialization incompatibility |
-| Save session thất bại khi login | 503 | Session persistence failure |
-| Delete session thất bại khi logout-all | 503 hoặc trạng thái pending có tracking | Revocation incomplete |
+| Session deserialization error | 503 or classified service error | Serialization incompatibility |
+| Session save failure on login | 503 | Session persistence failure |
+| Session delete failure on logout-all | 503 or tracked pending state | Revocation incomplete |
 
-Response bên ngoài nên ngắn gọn và không tiết lộ hạ tầng. Log nội bộ nên có correlation ID, node ID, thao tác read/write/delete, loại lỗi và thời gian. Không log session ID, cookie, token, password hoặc nội dung SecurityContext.
+External responses should stay concise and reveal no infrastructure details. Internal logs should capture correlation ID, node ID, read/write/delete operation, error category, and timing. Never log session IDs, cookies, tokens, passwords, or SecurityContext contents.
 
-## 13. Xử lý lỗi ở filter chain
+## 13. Handling Errors in the Filter Chain
 
-Một số lỗi xảy ra trước khi controller chạy, do đó ControllerAdvice không phải cơ chế duy nhất. Cần hiểu thứ tự filter:
+Some errors occur before controllers run, so ControllerAdvice is not the sole mechanism. Understand filter ordering:
 
-- SessionRepositoryFilter phải bọc request để Spring Security làm việc với session do Spring Session quản lý.
-- Bộ xử lý lỗi cần nằm ở vị trí có thể quan sát exception từ session filter và security filter.
-- Nếu exception xảy ra sau khi response commit, không thể thay response thành 503.
-- Nếu lỗi được ném trong async dispatch, cần xử lý đúng async lifecycle.
+- SessionRepositoryFilter must wrap requests so Spring Security interacts with Spring Session-managed sessions.
+- Error handlers must sit where they can catch exceptions from session and security filters.
+- If an exception occurs after the response commits, status cannot be changed to 503.
+- If errors throw during async dispatches, handle async lifecycles properly.
 
-Có thể dùng servlet error mapping hoặc filter chuyên biệt được đặt đúng thứ tự để chuyển lỗi session-store đã phân loại thành response 503. Cấu hình order phải được kiểm tra với filter registration thực tế của Spring Boot/Spring Session; không sao chép một số Order cố định mà không xác minh.
+You can use servlet error mappings or a dedicated filter ordered appropriately to translate classified session-store errors into 503 responses. Verify filter order against real Spring Boot/Spring Session filter registrations; never copy a fixed Order integer blindly.
 
-Ví dụ pseudocode cho lớp xử lý lỗi ngoài filter chain:
+Pseudocode example for an outer filter-chain error handler:
 
 ~~~java
 try {
@@ -296,144 +296,144 @@ catch (SessionStoreUnavailableException ex) {
 }
 ~~~
 
-SessionStoreUnavailableException là exception do ứng dụng định nghĩa sau khi phân loại lỗi repository; không phải class mặc định của Spring Session. Pseudocode cần được đặt trong filter wrapper có thứ tự phù hợp và bổ sung logging/async handling trong implementation thực tế.
+SessionStoreUnavailableException is an application-defined exception produced after classifying repository errors; it is not a built-in Spring Session class. Real implementations must place this inside a properly ordered filter wrapper with logging and async handling.
 
-## 14. Hành vi cho từng nghiệp vụ quan trọng
+## 14. Behavior per Critical Business Flow
 
 ### 14.1. Login
 
-- Nếu credential sai trong khi identity store hoạt động: trả lỗi xác thực thông thường.
-- Nếu credential hợp lệ nhưng không lưu được session: không tạo trạng thái đăng nhập cục bộ; trả lỗi dịch vụ tạm thời.
-- Chỉ phát cookie session sau khi session được lưu theo contract của repository.
-- Với write timeout không rõ kết quả, không gửi cookie và để entry không được sử dụng hết hạn theo TTL hoặc cleanup.
+- Wrong credentials while the identity store works: return normal authentication failure.
+- Valid credentials while session save fails: do not create local login state; return temporary service error.
+- Issue the session cookie only after the session saves per repository contract.
+- On ambiguous write timeouts, withhold the cookie and let unused entries expire via TTL or cleanup.
 
-### 14.2. Request đã đăng nhập
+### 14.2. Authenticated Requests
 
-- Nếu session đọc thành công: tiếp tục authentication/authorization bình thường.
-- Nếu session không tồn tại hoặc hết hạn: xử lý như anonymous.
-- Nếu store không thể đọc: từ chối route cần xác thực với lỗi dịch vụ; không biến thành anonymous âm thầm.
+- Session read succeeds: proceed with normal authentication/authorization.
+- Session missing or expired: treat as anonymous.
+- Store unreadable: reject authenticated routes with a service error; never silently downgrade to anonymous.
 
-### 14.3. Thay đổi quyền hoặc thuộc tính xác thực
+### 14.3. Changing Privileges or Authentication Attributes
 
-- Ghi thay đổi vào nguồn dữ liệu chính.
-- Lưu security version hoặc session state theo chính sách.
-- Chỉ trả thành công khi các ghi bắt buộc đã được xác nhận.
-- Nếu một phần commit thành công còn phần khác thất bại, ghi nhận trạng thái chưa hoàn tất và có quy trình đối soát.
+- Write the change to the authoritative data source.
+- Save the security version or session state per policy.
+- Return success only once mandatory writes are confirmed.
+- If one part commits while another fails, record incomplete state and run reconciliation.
 
-### 14.4. Logout và revoke-all
+### 14.4. Logout and Revoke-All
 
-- Invalidate/delete session ở repository dùng chung.
-- Xóa cookie phía client theo resolver nhưng không coi đây là bằng chứng server-side delete đã thành công.
-- Nếu delete thất bại, không báo revoke hoàn tất.
-- Với account compromise, khóa account hoặc tăng security version qua nguồn độc lập để chặn request mới trong khi retry revoke.
+- Invalidate/delete sessions in the shared repository.
+- Clear client cookies via the resolver, without treating that as proof server-side deletion succeeded.
+- If deletion fails, do not report revocation complete.
+- On account compromise, lock the account or bump the security version via an independent source to block new requests while retrying revocation.
 
-### 14.5. Public route và health check
+### 14.5. Public Routes and Health Checks
 
-- Public route không phụ thuộc session có thể tiếp tục phục vụ.
-- Route cá nhân hóa không được âm thầm trả dữ liệu của anonymous user nếu điều đó làm thay đổi ý nghĩa nghiệp vụ.
-- Liveness có thể vẫn pass nếu process còn sống.
-- Readiness nên báo không sẵn sàng cho traffic cần session khi store bắt buộc không khả dụng, theo cách tích hợp health indicator của ứng dụng.
+- Public routes independent of sessions may keep serving.
+- Personalized routes must never silently return anonymous data if doing so alters business meaning.
+- Liveness can remain passing while the process stays healthy.
+- Readiness should report unready for session-dependent traffic when the required store is unavailable, integrated with the application's health indicators.
 
-## 15. Health check và readiness
+## 15. Health Checks and Readiness
 
-Không nên chỉ kiểm tra process còn chạy để kết luận ứng dụng sẵn sàng phục vụ authentication. Với session store là dependency bắt buộc, readiness cần phản ánh khả năng truy cập dependency theo chính sách.
+Do not check only whether the process is alive to conclude the application is ready to serve authentication. When the session store is a mandatory dependency, readiness must reflect dependency reachability per policy.
 
-Phân biệt:
+Distinguish:
 
-- **Liveness:** JVM/process còn hoạt động và không cần restart.
-- **Readiness:** instance có thể nhận loại traffic được phân công.
-- **Dependency health:** Redis/JDBC có thể thực hiện thao tác cần thiết hay không.
+- **Liveness:** JVM/process is running and does not need a restart.
+- **Readiness:** instance can accept its assigned traffic classes.
+- **Dependency health:** whether Redis/JDBC can execute required operations.
 
-Nếu Redis tạm thời lỗi, liveness có thể vẫn healthy để tránh orchestrator restart liên tục. Readiness có thể chuyển trạng thái không sẵn sàng để load balancer ngừng gửi request cần session. Nếu ứng dụng có route public độc lập, có thể cần health/routing policy chi tiết hơn thay vì đưa toàn bộ process ra khỏi traffic.
+If Redis suffers a transient outage, liveness can stay healthy to prevent orchestrator restart loops. Readiness can flip unready so the load balancer stops sending session-dependent requests. If the application serves independent public routes, finer-grained health/routing policies may be preferable to pulling the entire process out of rotation.
 
-Health check không nên tạo session thật hoặc ghi dữ liệu xác thực của người dùng. Dùng health indicator hoặc thao tác nhẹ, timeout ngắn và không gây tải lớn lên store.
+Health checks must never create real sessions or write user authentication data. Use lightweight health indicators with short timeouts that do not burden the store.
 
-## 16. Quan sát lỗi session store
+## 16. Observing Session Store Errors
 
-Nên theo dõi tối thiểu:
+Track at minimum:
 
-| Chỉ số | Điều cần phát hiện |
+| Metric | What to Detect |
 | --- | --- |
-| Session read latency | Redis/JDBC chậm trước khi request bị timeout |
-| Session read errors | Không thể khôi phục Authentication |
-| Session save errors | Login hoặc thay đổi session không được lưu |
-| Session delete errors | Logout/revoke chưa hoàn tất |
-| Connection pool exhaustion | Không lấy được connection dù store có thể còn sống |
-| Circuit breaker state | Store bị cô lập sau lỗi liên tiếp |
-| Retry count | Phát hiện retry storm hoặc dependency chập chờn |
-| 503 do session store | Ảnh hưởng thực tế tới route cần xác thực |
-| Serialization failures | Node không tương thích dữ liệu session |
-| Revoke backlog | Các lệnh thu hồi còn chờ xử lý |
+| Session read latency | Redis/JDBC slowing down before requests time out |
+| Session read errors | Inability to restore Authentication |
+| Session save errors | Logins or session updates failing to persist |
+| Session delete errors | Incomplete logouts/revocations |
+| Connection pool exhaustion | Failure to obtain connections even when store may be up |
+| Circuit breaker state | Store isolated after consecutive errors |
+| Retry count | Detecting retry storms or flaky dependencies |
+| 503s from session store | Real user impact on authenticated routes |
+| Serialization failures | Nodes incompatible with stored session data |
+| Revoke backlog | Pending revocation commands |
 
-Gắn metric với operation và node, không gắn với session ID hoặc username. Log dùng correlation ID để nối request và lỗi store. Cảnh báo nên phân biệt read failure, write failure, delete failure và circuit open vì tác động nghiệp vụ khác nhau.
+Tag metrics by operation and node, never by session ID or username. Logs use correlation IDs to link requests and store failures. Alerts should separate read failures, write failures, delete failures, and open circuits because their business impacts differ.
 
-## 17. Kiểm thử fault injection
+## 17. Fault-Injection Testing
 
-Unit test mock repository có thể xác minh code xử lý exception, nhưng không chứng minh timeout, connection pool hoặc failover thực tế. Nên có integration test với Redis/JDBC test instance và fault injection.
+Unit tests with mocked repositories verify exception-handling code, but cannot prove real timeouts, connection pools, or failovers. Build integration tests against Redis/JDBC test instances with fault injection.
 
-Các kịch bản:
+Scenarios:
 
-1. **Read timeout:** đăng nhập trước, sau đó làm Redis/JDBC không truy cập được; request với cookie cũ phải không vào controller bảo vệ và không bị coi là session miss bình thường.
-2. **Session miss bình thường:** xóa một session khi store vẫn hoạt động; request phải được coi là anonymous, khác response/metric với outage.
-3. **Login save failure:** credential hợp lệ nhưng repository write lỗi; response không báo login thành công và không phát cookie có thể dùng.
-4. **Write timeout không rõ kết quả:** mô phỏng client timeout sau khi server có thể đã nhận lệnh; xác nhận ứng dụng không gửi cookie hoặc báo thành công giả.
-5. **Logout delete failure:** repository không xóa được; API không tuyên bố logout-all đã hoàn tất và ghi nhận revoke pending/failure.
-6. **Recovery:** khôi phục store; request mới có thể đọc session đã được lưu hợp lệ, còn các revoke pending được xử lý theo chính sách.
-7. **Circuit breaker open:** route bảo vệ trả lỗi nhanh, không dùng Authentication cache cũ; route public độc lập vẫn hoạt động nếu thiết kế cho phép.
-8. **Nhiều instance:** node A và B cùng dùng repository; outage/recovery được quan sát nhất quán và không có fallback local.
-9. **Serializer mismatch:** node không đọc được session do phiên bản khác; lỗi được phân loại, không chuyển thành anonymous âm thầm.
-10. **Readiness:** dependency session store lỗi làm readiness phản ánh đúng khả năng phục vụ authentication, trong khi liveness không gây restart loop.
-11. **Security version:** session version cũ bị từ chối khi account version đổi; nếu version store cũng lỗi thì route nhạy cảm vẫn fail-closed.
-12. **Không rò rỉ dữ liệu:** response/log không chứa cookie, session ID, token, credential hoặc stack trace.
+1. **Read timeout:** log in first, then make Redis/JDBC unreachable; requests with the old cookie must not enter protected controllers and must not be treated as normal session misses.
+2. **Normal session miss:** delete a session while the store stays healthy; requests must be treated as anonymous, distinct in response/metrics from outages.
+3. **Login save failure:** valid credentials while repository writes fail; responses must not report login success or issue usable cookies.
+4. **Ambiguous write timeout:** simulate client timeout after the server may have received the write; verify the application neither sends cookies nor reports false success.
+5. **Logout delete failure:** repository fails to delete; API must not declare logout-all complete and must record pending/failed revocation.
+6. **Recovery:** restore the store; new requests can read validly saved sessions, while pending revocations resolve per policy.
+7. **Circuit breaker open:** protected routes fail fast without relying on stale cached Authentication; independent public routes keep working if permitted by design.
+8. **Multi-instance:** nodes A and B share a repository; outage/recovery behaves consistently with no local fallback.
+9. **Serializer mismatch:** a node fails to read a session from another version; error is classified properly without silently degrading to anonymous.
+10. **Readiness:** session store failure reflects accurately in readiness for authentication traffic while liveness avoids restart loops.
+11. **Security version:** stale session versions are rejected when account version increments; if the version store also fails, sensitive routes still fail closed.
+12. **No data leaks:** responses and logs contain no cookies, session IDs, tokens, credentials, or stack traces.
 
-Dùng test container, network fault proxy hoặc cơ chế dừng/khởi động service test để tạo lỗi có kiểm soát. Dùng timeout có giới hạn, latch hoặc polling; tránh Thread.sleep dài và test phụ thuộc vào timing ngẫu nhiên.
+Use test containers, network fault proxies, or controlled service stop/start hooks to inject faults reliably. Use bounded timeouts, latches, or polling; avoid long Thread.sleep calls and timing-flaky tests.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-- **Chuyển mọi lỗi repository thành session rỗng:** biến outage thành anonymous và che giấu lỗi xác thực.
-- **Fail-open cho route bảo vệ:** request tiếp tục khi không thể xác minh Authentication.
-- **Fallback sang session local:** tạo trạng thái khác nhau giữa các instance và phá vỡ revoke tập trung.
-- **Trả login thành công trước khi save:** browser nhận cookie nhưng node khác không thể khôi phục session.
-- **Báo logout thành công khi delete lỗi:** session cũ vẫn có thể còn dùng được.
-- **Chỉ xóa cookie phía browser:** cookie bị sao chép vẫn có thể truy cập session server-side.
-- **Retry vô hạn:** làm cạn connection/thread và khuếch đại outage.
-- **Dùng cache cũ vô thời hạn:** quyền đã thu hồi vẫn được chấp nhận.
-- **Chỉ dùng ControllerAdvice:** bỏ sót lỗi phát sinh trước Spring MVC controller.
-- **Readiness chỉ kiểm tra JVM:** load balancer tiếp tục gửi traffic xác thực tới node không đọc được session.
-- **Ghi session ID vào log để debug:** tạo thêm bề mặt rò rỉ credential.
+- **Turning all repository errors into empty sessions:** masks outages as anonymous traffic and hides auth failures.
+- **Failing open on protected routes:** letting requests proceed when Authentication cannot be verified.
+- **Falling back to local sessions:** creates divergent state across instances and breaks centralized revocation.
+- **Returning login success before save:** browser gets a cookie that other nodes cannot restore.
+- **Reporting logout success when delete fails:** old sessions remain usable.
+- **Clearing only browser cookies:** stolen copies can still access the server-side session.
+- **Infinite retries:** exhaust connections/threads and amplify outages.
+- **Using stale caches indefinitely:** revoked privileges remain accepted.
+- **Relying solely on ControllerAdvice:** misses errors thrown before Spring MVC controllers.
+- **Readiness checking only the JVM:** load balancer keeps routing authenticated traffic to nodes unable to read sessions.
+- **Logging session IDs for debugging:** creates another credential leak surface.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-Trước khi phát hành, xác nhận:
+Before release, confirm:
 
-- [ ] Phân biệt rõ session không tồn tại với lỗi đọc repository.
-- [ ] Route cần Authentication fail-closed khi không thể đọc session.
-- [ ] Public route chỉ tiếp tục nếu không phụ thuộc trạng thái session.
-- [ ] Login không báo thành công hoặc phát cookie nếu session save chưa được xác nhận.
-- [ ] Logout/revoke không báo hoàn tất khi delete chưa được xác nhận.
-- [ ] Không có fallback sang local session khi shared store lỗi.
-- [ ] Timeout, retry, backoff, circuit breaker và bulkhead có giới hạn.
-- [ ] Cache Authentication/security version có TTL và invalidation phù hợp.
-- [ ] Lỗi phát sinh trong filter chain có error handling đúng tầng.
-- [ ] Response 503 không tiết lộ chi tiết Redis/JDBC hoặc credential.
-- [ ] Readiness phản ánh khả năng truy cập session store; liveness tránh restart loop.
-- [ ] Có metric riêng cho read, save, delete, retry và revoke backlog.
-- [ ] Đã kiểm thử fault injection trên nhiều instance.
-- [ ] Không log session ID, cookie, token hoặc SecurityContext.
+- [ ] Nonexistent sessions are clearly distinguished from repository read failures.
+- [ ] Routes requiring Authentication fail closed when sessions cannot be read.
+- [ ] Public routes continue only if independent of session state.
+- [ ] Login neither reports success nor issues cookies until session save is confirmed.
+- [ ] Logout/revocation never reports complete until delete is confirmed.
+- [ ] No fallback to local sessions when the shared store fails.
+- [ ] Timeouts, retries, backoff, circuit breakers, and bulkheads are bounded.
+- [ ] Authentication/security version caches enforce proper TTLs and invalidation.
+- [ ] Filter-chain exceptions have error handling at the right layer.
+- [ ] 503 responses reveal no Redis/JDBC details or credentials.
+- [ ] Readiness reflects session store reachability; liveness avoids restart loops.
+- [ ] Separate metrics track reads, saves, deletes, retries, and revocation backlogs.
+- [ ] Fault injection is tested across multiple instances.
+- [ ] Session IDs, cookies, tokens, or SecurityContexts are never logged.
 
-## 20. Tự kiểm tra kiến thức
+## 20. Self-Check Questions
 
-Bạn đã nắm được bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- Vì sao repository trả về không có session khác với repository timeout?
-- Vì sao không được chuyển exception đọc Redis thành anonymous session?
-- Fail-closed ảnh hưởng thế nào đến route cần xác thực và route công khai?
-- Vì sao login chỉ thành công sau khi session state được lưu theo contract?
-- Vì sao xóa cookie không chứng minh server-side session đã bị thu hồi?
-- Vì sao fallback local phá vỡ session sharing và logout trên nhiều node?
-- Retry và circuit breaker cần giới hạn như thế nào để tránh retry storm?
-- Khi nào cache Authentication có thể tạo stale authorization?
-- Vì sao ControllerAdvice có thể không bắt lỗi từ SessionRepositoryFilter?
-- Cần kiểm thử gì để chứng minh ứng dụng xử lý an toàn khi read, write hoặc delete session thất bại?
+- Why does a repository returning no session differ from a repository timeout?
+- Why must a Redis read exception never be converted into an anonymous session?
+- How does fail-closed affect authenticated routes versus public routes?
+- Why does login succeed only after session state is persisted per contract?
+- Why does deleting a cookie not prove the server-side session was revoked?
+- Why does local fallback break session sharing and multi-node logout?
+- How should retries and circuit breakers be bounded to avoid retry storms?
+- When can caching Authentication produce stale authorization?
+- Why might ControllerAdvice miss errors thrown by SessionRepositoryFilter?
+- What tests prove the application handles session read, write, or delete failures safely?
 
-Khi không thể đọc hoặc ghi trạng thái xác thực, ứng dụng phải coi trạng thái đó là chưa xác minh và từ chối các thao tác được bảo vệ. Hãy phân biệt session miss với repository outage, chỉ xác nhận login/logout sau khi các thao tác lưu/xóa bắt buộc hoàn tất, và dùng timeout, retry có giới hạn, circuit breaker cùng readiness để khoanh vùng sự cố. Với hệ thống nhiều instance, không tạo session local thay thế và không dựa vào Authentication cache cũ để mở quyền khi shared store không khả dụng.
+When authentication state cannot be read or written, the application must treat that state as unverified and reject protected operations. Separate session misses from repository outages, confirm login/logout only after mandatory store writes/deletes complete, and use timeouts, bounded retries, circuit breakers, and readiness checks to contain incidents. In multi-instance systems, never fall back to local sessions and never trust stale Authentication caches to grant access while the shared store is unavailable.

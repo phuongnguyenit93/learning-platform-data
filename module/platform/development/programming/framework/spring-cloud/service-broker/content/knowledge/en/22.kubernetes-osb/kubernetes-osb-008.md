@@ -1,50 +1,50 @@
-# Service Catalog đã ngừng duy trì và giới hạn khi vận hành hệ thống cũ
+# Retired Service Catalog and Limits When Operating Legacy Systems
 
-## Mục tiêu và bối cảnh
+## Goal and Context
 
-Kubernetes Service Catalog từng cung cấp một lớp API để ứng dụng và người vận hành trong Kubernetes sử dụng các dịch vụ bên ngoài thông qua Open Service Broker API (OSB API). Người dùng có thể đăng ký broker, xem service offering và plan, tạo service instance, bind workload để nhận credentials, rồi thu hồi binding hoặc instance bằng các đối tượng Kubernetes.
+Kubernetes Service Catalog previously provided an API layer for applications and operators in Kubernetes to consume external services through the Open Service Broker API (OSB API). Users could register brokers, inspect service offerings and plans, create service instances, bind workloads to receive credentials, and revoke bindings or instances using Kubernetes objects.
 
-Dự án Kubernetes Service Catalog cũ hiện là công nghệ legacy và không còn được phát triển tích cực như một thành phần nền tảng hiện đại. Điều này tạo ra rủi ro khi vận hành trên các Kubernetes version mới: khả năng tương thích, bản vá bảo mật, dependency, API aggregation và hỗ trợ cộng đồng có thể không còn đáp ứng yêu cầu production.
+The legacy Kubernetes Service Catalog project is now legacy technology and is no longer actively developed as a modern platform component. This introduces risks when operating on newer Kubernetes versions: compatibility, security patches, dependencies, API aggregation, and community support may no longer meet production requirements.
 
-Cần phân biệt rõ hai khái niệm:
+Two concepts must be clearly distinguished:
 
-- **Kubernetes Service Catalog:** dự án tích hợp Kubernetes với broker theo OSB API, hiện đã ngừng duy trì tích cực.
-- **Open Service Broker API:** giao thức HTTP chuẩn hóa cách platform trao đổi với service broker. Việc dự án Kubernetes Service Catalog ngừng duy trì không có nghĩa OSB API tự động bị khai tử hoặc mọi broker dùng OSB đều phải ngừng hoạt động.
+- **Kubernetes Service Catalog:** a project integrating Kubernetes with brokers via the OSB API, now no longer actively maintained.
+- **Open Service Broker API:** an HTTP protocol standardizing how platforms interact with service brokers. The fact that Kubernetes Service Catalog is unmaintained does not mean the OSB API is automatically retired or that all OSB-based brokers must stop operating.
 
-Bài học này giúp đánh giá hệ thống cũ, hiểu kiến trúc và giới hạn của Service Catalog, vận hành tạm thời có kiểm soát và lựa chọn hướng thay thế phù hợp như Crossplane, Service Binding Specification hoặc Kubernetes Operator chuyên biệt.
+This lesson helps evaluate legacy systems, understand Service Catalog's architecture and limitations, operate temporarily in a controlled manner, and select appropriate alternatives such as Crossplane, the Service Binding Specification, or dedicated Kubernetes Operators.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các thành phần và đối tượng của Kubernetes Service Catalog legacy.
-- Mô tả luồng đăng ký broker, đồng bộ catalog, provision và binding.
-- Đánh giá rủi ro tương thích, bảo mật và vận hành khi tiếp tục dùng hệ thống cũ.
-- Kiểm kê và bảo vệ instance, binding, secret cùng backend resource trước migration.
-- Phân biệt chức năng provisioning với chức năng binding workload.
-- Chọn hướng thay thế mà không giả định các công nghệ mới tương thích trực tiếp với OSB API.
-- Lập kế hoạch chuyển đổi có kiểm soát và tránh xóa nhầm tài nguyên đang được sử dụng.
+- Identify the components and objects of legacy Kubernetes Service Catalog.
+- Describe the flow of broker registration, catalog sync, provisioning, and binding.
+- Assess compatibility, security, and operational risks when continuing to run legacy systems.
+- Inventory and protect instances, bindings, secrets, and backend resources before migration.
+- Distinguish provisioning functionality from workload binding functionality.
+- Choose alternatives without assuming newer technologies are directly compatible with the OSB API.
+- Plan a controlled migration and avoid accidentally deleting resources currently in use.
 
-## 1. Phạm vi của Kubernetes Service Catalog
+## 1. Scope of Kubernetes Service Catalog
 
-Kubernetes Service Catalog là một dự án mở rộng Kubernetes để sử dụng dịch vụ do một service broker cung cấp. Nó ánh xạ mô hình của OSB API thành các đối tượng và quy trình điều khiển trong Kubernetes.
+Kubernetes Service Catalog is a Kubernetes extension project for consuming services provided by a service broker. It maps the OSB API model into Kubernetes objects and controller workflows.
 
-Một hệ thống Service Catalog legacy thường gồm:
+A legacy Service Catalog system typically includes:
 
-- API server mở rộng để cung cấp các API Service Catalog cho Kubernetes.
-- Controller manager theo dõi đối tượng và điều phối lifecycle.
-- Service broker được đăng ký bằng URL và credentials.
-- Các đối tượng mô tả broker, service class và plan.
-- Service instance và service binding đại diện cho tài nguyên đã provision và credentials được cấp.
-- Công cụ CLI như svcat từng được dùng để thao tác với các đối tượng này.
+- An extension API server providing Service Catalog APIs to Kubernetes.
+- A controller manager watching objects and orchestrating lifecycle operations.
+- Service brokers registered with URLs and credentials.
+- Objects describing brokers, service classes, and plans.
+- Service instances and service bindings representing provisioned resources and issued credentials.
+- CLI tools such as `svcat` formerly used to interact with these objects.
 
-Service Catalog không phải là một phần mặc định của Kubernetes core. Việc cài đặt nó bổ sung các thành phần API và controller riêng vào cluster. Do đó, vòng đời của nó còn phụ thuộc vào cách cài đặt, phiên bản Kubernetes, phiên bản API extension và các thành phần đi kèm.
+Service Catalog is not a default part of Kubernetes core. Installing it adds separate API and controller components to the cluster. Therefore, its lifecycle also depends on installation method, Kubernetes version, API extension version, and accompanying components.
 
-### 1.1. Phân biệt Service Catalog với catalog trong OSB API
+### 1.1. Distinguishing Service Catalog from a catalog in the OSB API
 
-OSB API định nghĩa endpoint catalog của broker. Broker trả danh sách service offering và plan mà nó hỗ trợ.
+The OSB API defines the broker's catalog endpoint. The broker returns the list of service offerings and plans it supports.
 
-Kubernetes Service Catalog tiêu thụ catalog đó rồi biểu diễn các mục phù hợp thành tài nguyên Kubernetes để người dùng có thể chọn và tạo instance.
+Kubernetes Service Catalog consumes that catalog and represents the matching entries as Kubernetes resources so users can select them and create instances.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
@@ -52,7 +52,7 @@ flowchart TD
     K --> SC[Service Catalog API]
     SC --> C[Service Catalog Controller]
     C --> B[Open Service Broker API]
-    B --> CAT[Service offerings và plans]
+    B --> CAT[Service offerings and plans]
     C --> I[ServiceInstance]
     C --> BD[ServiceBinding]
     B --> R[External resources]
@@ -60,55 +60,55 @@ flowchart TD
     W[Workload] --> S
 ~~~
 
-Catalog trong OSB API là hợp đồng do broker công bố. Kubernetes Service Catalog là lớp tích hợp cũ dùng catalog đó để điều khiển tài nguyên trong cluster. Không nên dùng hai tên gọi này như thể chúng là cùng một sản phẩm.
+A catalog in the OSB API is the contract published by a broker. Kubernetes Service Catalog is a legacy integration layer that uses that catalog to manage resources inside the cluster. Do not use these two terms as if they were the same product.
 
-## 2. Kiến trúc và các đối tượng của Service Catalog legacy
+## 2. Architecture and Objects of Legacy Service Catalog
 
-Service Catalog chuyển các khái niệm của broker thành các tài nguyên mà Kubernetes API có thể lưu trữ và controller có thể reconcile.
+Service Catalog translates broker concepts into resources that the Kubernetes API can store and controllers can reconcile.
 
-Các đối tượng thường gặp:
+Common objects:
 
-| Đối tượng | Vai trò |
+| Object | Role |
 |---|---|
-| ServiceBroker | Đăng ký broker trong phạm vi namespace theo mô hình của phiên bản Service Catalog |
-| ClusterServiceBroker | Đăng ký broker ở phạm vi cluster |
-| ServiceClass / ClusterServiceClass | Biểu diễn service offering được đồng bộ từ catalog |
-| ServicePlan / ClusterServicePlan | Biểu diễn plan thuộc một service class |
-| ServiceInstance | Yêu cầu tạo và quản lý một instance của service |
-| ServiceBinding | Yêu cầu cấp credentials hoặc quyền truy cập cho workload |
+| `ServiceBroker` | Registers a broker at namespace scope according to the Service Catalog version's model |
+| `ClusterServiceBroker` | Registers a broker at cluster scope |
+| `ServiceClass` / `ClusterServiceClass` | Represents a service offering synced from the catalog |
+| `ServicePlan` / `ClusterServicePlan` | Represents a plan belonging to a service class |
+| `ServiceInstance` | Requests creating and managing a service instance |
+| `ServiceBinding` | Requests issuing credentials or access permissions for a workload |
 
-Tên và scope cụ thể có thể khác theo phiên bản cài đặt. Cần kiểm tra API resource thực tế của cluster legacy trước khi viết automation hoặc migration script.
+Exact names and scopes may vary by installed version. Inspect the actual API resources of the legacy cluster before writing automation or migration scripts.
 
-### 2.1. ServiceBroker và ClusterServiceBroker
+### 2.1. ServiceBroker and ClusterServiceBroker
 
-ServiceBroker đăng ký một broker trong phạm vi namespace theo mô hình của hệ thống. ClusterServiceBroker cho phép công bố broker ở phạm vi cluster và có thể làm các offering của broker hiển thị cho nhiều namespace theo policy.
+`ServiceBroker` registers a broker scoped to a namespace according to the system's model. `ClusterServiceBroker` publishes a broker cluster-wide and can make its offerings visible to multiple namespaces per policy.
 
-Broker registration thường lưu:
+Broker registrations typically store:
 
-- URL của OSB API.
-- Credentials để controller xác thực khi gọi broker.
-- Trạng thái đồng bộ catalog.
-- Thông tin scope và cấu hình truy cập.
+- The OSB API URL.
+- Credentials for the controller to authenticate when calling the broker.
+- Catalog sync status.
+- Scope information and access configuration.
 
-Cluster-scoped broker mở rộng phạm vi tin cậy. Nếu broker có quyền provision tài nguyên trong cloud account dùng chung, việc đăng ký ở cấp cluster có thể ảnh hưởng nhiều tenant. Cần giới hạn RBAC, network access và quyền backend theo phạm vi tối thiểu.
+Cluster-scoped brokers expand the trust boundary. If the broker can provision resources in a shared cloud account, cluster-wide registration can affect multiple tenants. Restrict RBAC, network access, and backend permissions to least privilege.
 
-### 2.2. ServiceClass và ServicePlan
+### 2.2. ServiceClass and ServicePlan
 
-Controller đọc catalog của broker rồi tạo các đối tượng đại diện cho service và plan. Người dùng chọn class và plan để tạo ServiceInstance.
+The controller reads the broker's catalog and creates objects representing services and plans. Users select a class and plan to create a `ServiceInstance`.
 
-Các định danh service và plan có ý nghĩa lâu dài. Không nên tạo ID mới cho cùng một offering sau mỗi lần deploy broker. Nếu ID thay đổi, các instance hiện hữu có thể không còn liên kết rõ ràng với catalog mới.
+Service and plan identifiers have long-term significance. Do not generate new IDs for the same offering on every broker deployment. If IDs change, existing instances may lose their clear linkage to the new catalog.
 
-### 2.3. ServiceInstance và ServiceBinding
+### 2.3. ServiceInstance and ServiceBinding
 
-ServiceInstance đại diện cho một tài nguyên dịch vụ được yêu cầu thông qua broker, chẳng hạn database hoặc message queue. Controller điều phối provision và theo dõi trạng thái.
+`ServiceInstance` represents a service resource requested through a broker, such as a database or message queue. The controller orchestrates provisioning and tracks state.
 
-ServiceBinding đại diện cho quan hệ giữa instance và một consumer. Khi broker hoàn tất bind, thông tin credentials hoặc binding data có thể được lưu trong Kubernetes Secret để workload sử dụng.
+`ServiceBinding` represents the relationship between an instance and a consumer. Once the broker completes the bind, credentials or binding data can be stored in a Kubernetes Secret for workload consumption.
 
-Không đồng nhất ServiceBinding với Secret. Secret là nơi lưu dữ liệu nhạy cảm cho workload; binding còn là đối tượng lifecycle để controller và broker biết quyền nào cần tạo hoặc thu hồi.
+Do not equate `ServiceBinding` with a Secret. A Secret stores sensitive data for workloads; a binding is also a lifecycle object telling the controller and broker which permissions must be created or revoked.
 
-## 3. Luồng hoạt động của hệ thống cũ
+## 3. Operational Flow of the Legacy System
 
-Một luồng điển hình gồm đăng ký broker, đồng bộ catalog, tạo instance và tạo binding.
+A typical flow consists of registering the broker, syncing the catalog, creating an instance, and creating a binding.
 
 ~~~mermaid
 sequenceDiagram
@@ -118,234 +118,234 @@ sequenceDiagram
     participant B as OSB Broker
     participant P as Provider Backend
     participant S as Kubernetes Secret
-    U->>K: Tạo ServiceBroker
-    K->>C: Thông báo object mới
+    U->>K: Create ServiceBroker
+    K->>C: Notify new object
     C->>B: GET /v2/catalog
-    B-->>C: Services và plans
-    C->>K: Cập nhật ServiceClass / ServicePlan
-    U->>K: Tạo ServiceInstance
+    B-->>C: Services and plans
+    C->>K: Update ServiceClass / ServicePlan
+    U->>K: Create ServiceInstance
     K->>C: Reconcile instance
     C->>B: PUT provision
-    B->>P: Tạo tài nguyên
+    B->>P: Create resources
     P-->>B: Resource result
     B-->>C: Provision response
-    U->>K: Tạo ServiceBinding
+    U->>K: Create ServiceBinding
     K->>C: Reconcile binding
     C->>B: PUT bind
     B-->>C: Credentials
-    C->>S: Lưu binding data
+    C->>S: Store binding data
 ~~~
 
-### 3.1. Đăng ký broker và đồng bộ catalog
+### 3.1. Broker registration and catalog sync
 
-Operator tạo đối tượng broker chứa endpoint và thông tin xác thực. Controller đọc cấu hình, gọi endpoint catalog của broker rồi đồng bộ service và plan.
+The operator creates a broker object containing the endpoint and authentication details. The controller reads the configuration, calls the broker's catalog endpoint, and syncs services and plans.
 
-Nếu broker không truy cập được, credentials sai hoặc catalog không hợp lệ, trạng thái broker có thể không sẵn sàng. Khi đó người dùng không nên tiếp tục tạo instance dựa trên catalog cũ mà chưa xác định được catalog đó còn phù hợp hay không.
+If the broker is unreachable, credentials are invalid, or the catalog is malformed, the broker status may become unready. In that case, users should not continue creating instances based on an old catalog without confirming whether that catalog is still valid.
 
-### 3.2. Provision service instance
+### 3.2. Provisioning a service instance
 
-Người dùng tạo ServiceInstance tham chiếu service class và plan. Controller gọi endpoint provision của broker với instance ID và parameters.
+The user creates a `ServiceInstance` referencing a service class and plan. The controller calls the broker's provision endpoint with an instance ID and parameters.
 
-Nếu broker hỗ trợ asynchronous provisioning và yêu cầu được chấp nhận ở chế độ async, controller theo dõi operation bằng endpoint last_operation. Trạng thái Kubernetes cần phản ánh kết quả mà broker trả về, không chỉ việc API object đã được tạo.
+If the broker supports asynchronous provisioning and the request is accepted asynchronously, the controller tracks the operation via the `last_operation` endpoint. Kubernetes status must reflect the outcome returned by the broker, not merely that the API object was created.
 
-### 3.3. Bind workload
+### 3.3. Binding a workload
 
-Người dùng tạo ServiceBinding tham chiếu ServiceInstance và consumer. Controller gọi bind endpoint của broker. Khi thành công, credentials hoặc binding data được lưu thành Secret để workload có thể mount hoặc đọc qua cơ chế được cấu hình.
+The user creates a `ServiceBinding` referencing a `ServiceInstance` and consumer. The controller calls the broker's bind endpoint. On success, credentials or binding data are saved as a Secret for the workload to mount or read via the configured mechanism.
 
-Khi binding bị xóa, controller yêu cầu broker unbind. Broker phải thu hồi quyền backend của đúng binding. Việc xóa Secret trong Kubernetes không tự làm credentials đã được workload đọc trước đó mất hiệu lực.
+When the binding is deleted, the controller asks the broker to unbind. The broker must revoke backend permissions for that specific binding. Deleting the Secret in Kubernetes does not automatically invalidate credentials that the workload has already read.
 
-### 3.4. Deprovision instance
+### 3.4. Deprovisioning an instance
 
-Khi ServiceInstance không còn cần thiết, controller yêu cầu broker deprovision. Việc xóa object Kubernetes và việc thu hồi tài nguyên backend là hai bước liên quan nhưng không đồng nhất. Cần xác nhận deprovision đã hoàn tất hoặc có quy trình retry trước khi xóa dữ liệu điều phối cần thiết.
+When a `ServiceInstance` is no longer needed, the controller asks the broker to deprovision. Deleting the Kubernetes object and reclaiming backend resources are two related but non-identical steps. Confirm deprovision completed or have retry workflows before deleting orchestration data needed for cleanup.
 
-## 4. Vì sao Service Catalog cũ đã trở thành công nghệ legacy?
+## 4. Why Legacy Service Catalog Became Legacy Technology
 
-Dự án Kubernetes Service Catalog đã ngừng được phát triển tích cực và không còn là lựa chọn mặc định cho kiến trúc Kubernetes mới. Khi một dự án tích hợp sâu với Kubernetes API không còn được duy trì, chi phí vận hành tăng theo thời gian.
+The Kubernetes Service Catalog project ceased active development and is no longer the default choice for modern Kubernetes architectures. When a project deeply integrated with the Kubernetes API stops being maintained, operational costs rise over time.
 
-Các giới hạn thường gặp:
+Common limitations:
 
-1. **Tương thích Kubernetes:** API aggregation, dependency và controller cũ có thể không tương thích với Kubernetes version mới hoặc chính sách bảo mật hiện tại.
-2. **Bản vá bảo mật:** việc nhận bản vá cho thành phần API server, controller và dependency không còn được bảo đảm như một dự án đang phát triển.
-3. **Chi phí vận hành:** cluster phải duy trì thêm API service, controller manager, RBAC, certificates, monitoring và quy trình nâng cấp riêng.
-4. **Phụ thuộc vào controller legacy:** lỗi reconcile hoặc controller dừng có thể làm instance và binding mắc kẹt ở trạng thái trung gian.
-5. **Khả năng mở rộng và quan sát:** cách theo dõi trạng thái, event, retry và troubleshooting có thể không phù hợp với tiêu chuẩn vận hành hiện tại.
-6. **Ranh giới bảo mật:** broker ở phạm vi cluster có thể nắm credentials và quyền tạo tài nguyên ngoài cluster; sai cấu hình có thể ảnh hưởng nhiều tenant.
-7. **Khó tích hợp mô hình Kubernetes hiện đại:** các workload và operator mới thường dùng CRD, controller và cơ chế binding riêng thay vì Service Catalog API cũ.
+1. **Kubernetes compatibility:** API aggregation, dependencies, and older controllers may be incompatible with newer Kubernetes versions or current security policies.
+2. **Security patches:** receiving patches for the API server, controller, and dependencies is no longer guaranteed like an actively developed project.
+3. **Operational overhead:** the cluster must maintain an additional API service, controller manager, RBAC, certificates, monitoring, and separate upgrade procedures.
+4. **Reliance on legacy controllers:** reconcile bugs or controller downtime can leave instances and bindings stuck in intermediate states.
+5. **Extensibility and observability:** status tracking, events, retries, and troubleshooting mechanisms may not fit modern operational standards.
+6. **Security boundaries:** cluster-scoped brokers may hold credentials and privileges to create resources outside the cluster; misconfiguration can impact multiple tenants.
+7. **Difficulty integrating modern Kubernetes models:** newer workloads and operators typically use dedicated CRDs, controllers, and binding mechanisms instead of the legacy Service Catalog API.
 
-Không nên hiểu việc dự án ngừng duy trì là mọi cluster đang chạy nó sẽ ngừng hoạt động ngay. Một hệ thống legacy có thể tiếp tục chạy trong môi trường tương thích. Rủi ro nằm ở khả năng xử lý lỗi mới, vá lỗ hổng, nâng cấp Kubernetes và duy trì tích hợp lâu dài.
+Do not interpret an unmaintained project as meaning every cluster running it will immediately stop working. A legacy system can continue operating in a compatible environment. The risk lies in handling new bugs, patching vulnerabilities, upgrading Kubernetes, and maintaining long-term integrations.
 
-## 5. Giới hạn khi vận hành hệ thống cũ
+## 5. Limits When Operating Legacy Systems
 
-### 5.1. API aggregation và dependency
+### 5.1. API aggregation and dependencies
 
-Service Catalog được cài như một phần mở rộng API, không phải chỉ là một thư viện trong ứng dụng. Khi API server extension không sẵn sàng, Kubernetes API discovery hoặc thao tác với các resource Service Catalog có thể bị ảnh hưởng.
+Service Catalog is installed as an API extension, not merely an application library. When the extension API server is unavailable, Kubernetes API discovery or operations on Service Catalog resources can be disrupted.
 
-Trước khi nâng cấp cluster, cần xác định:
+Before upgrading a cluster, identify:
 
-- APIService hoặc API registration nào được cài bởi Service Catalog.
-- Phiên bản API group và resource đang được sử dụng.
-- Controller manager và API server extension chạy ở namespace nào.
-- Các certificate, service account và RBAC liên quan.
-- Dependency như storage, webhook hoặc thành phần phụ trợ mà bản cài đặt yêu cầu.
+- Which `APIService` or API registrations were installed by Service Catalog.
+- Which API group versions and resources are actively used.
+- Which namespaces run the controller manager and extension API server.
+- Related certificates, service accounts, and RBAC.
+- Dependencies such as storage, webhooks, or auxiliary components required by the installation.
 
-Không xóa APIService hoặc deployment legacy chỉ vì thấy chúng không thuộc Kubernetes core. Có thể workload vẫn phụ thuộc vào API đó.
+Do not delete legacy `APIService` objects or deployments just because they are not part of Kubernetes core. Workloads may still depend on that API.
 
-### 5.2. Vòng đời controller và trạng thái bị kẹt
+### 5.2. Controller lifecycle and stuck states
 
-Controller hoạt động theo mô hình reconcile: đọc trạng thái mong muốn từ Kubernetes API, so sánh với trạng thái đã biết rồi gọi broker để đưa hệ thống về trạng thái phù hợp.
+The controller operates via reconciliation: reading desired state from the Kubernetes API, comparing against known state, and calling the broker to drive the system to the right state.
 
-Nếu controller dừng hoặc request broker thất bại, object có thể ở trạng thái đang provision, binding hoặc deprovision. Khi controller được khởi động lại, khả năng tiếp tục phụ thuộc vào trạng thái đã lưu, retry logic và khả năng idempotent của broker.
+If the controller stops or a broker request fails, objects can get stuck in provisioning, binding, or deprovisioning states. When the controller restarts, recovery depends on persisted state, retry logic, and broker idempotency.
 
-Với hệ thống legacy, cần có quy trình kiểm tra thủ công:
+For legacy systems, establish manual inspection procedures:
 
-- Object nào đang chờ quá lâu?
-- Broker có operation tương ứng không?
-- Backend resource đã được tạo hay chưa?
-- Secret binding có tồn tại và còn hợp lệ không?
-- Có resource orphan hoặc credentials chưa bị revoke không?
+- Which objects have been waiting too long?
+- Does the broker have a corresponding operation?
+- Was the backend resource actually created?
+- Does the binding Secret exist and remain valid?
+- Are there orphaned resources or unrevoked credentials?
 
-Không sửa status object bằng tay để làm cho giao diện trông như đã hoàn tất nếu chưa xác minh backend.
+Do not manually edit object status to make the interface look complete without verifying the backend.
 
-### 5.3. Quản lý Secret và vòng đời credentials
+### 5.3. Secret management and credential lifecycle
 
-Binding credentials thường nhạy cảm. Secret có thể bị sao chép vào pod hoặc hệ thống triển khai. Xóa Secret không thu hồi được credential đã được consumer đọc và giữ trong bộ nhớ.
+Binding credentials are usually sensitive. Secrets can be copied into Pods or deployment systems. Deleting a Secret does not revoke credentials already read and held in memory by a consumer.
 
-Khi unbind:
+When unbinding:
 
-1. Xác định backend principal gắn với binding.
-2. Yêu cầu broker revoke credentials hoặc grant.
-3. Xác nhận quyền cũ không còn hiệu lực.
-4. Dọn Secret và metadata liên quan.
-5. Ghi audit và xử lý cleanup còn lại.
+1. Identify the backend principal tied to the binding.
+2. Ask the broker to revoke credentials or grants.
+3. Confirm old permissions are no longer valid.
+4. Clean up the Secret and associated metadata.
+5. Record an audit entry and handle remaining cleanup.
 
-Nếu chỉ xóa Secret, workload cũ có thể tiếp tục kết nối bằng credentials còn hiệu lực. Đây là rủi ro bảo mật nghiêm trọng khi vận hành Service Catalog legacy.
+If only the Secret is deleted, old workloads can continue connecting with still-valid credentials. This is a severe security risk when operating legacy Service Catalog.
 
-### 5.4. Phạm vi cluster và namespace
+### 5.4. Cluster and namespace scope
 
-ServiceBroker theo namespace và ClusterServiceBroker theo cluster có ranh giới quyền khác nhau. Đăng ký broker ở phạm vi cluster thuận tiện cho chia sẻ offering nhưng làm tăng blast radius nếu broker credentials hoặc backend quyền bị lộ.
+Namespaced `ServiceBroker` and cluster-scoped `ClusterServiceBroker` have different permission boundaries. Registering a broker at cluster scope makes sharing offerings convenient, yet increases blast radius if broker credentials or backend permissions are compromised.
 
-Cần kiểm tra:
+Verify:
 
-- Ai được tạo hoặc sửa broker registration?
-- Namespace nào được phép tạo instance?
-- Secret binding được tạo trong namespace nào?
-- Controller có quyền đọc Secret ở những namespace nào?
-- Backend credentials được giới hạn theo tenant hay dùng chung?
-- Có policy ngăn namespace không được phép truy cập offering hay không?
+- Who is allowed to create or modify broker registrations?
+- Which namespaces are allowed to create instances?
+- In which namespaces are binding Secrets created?
+- In which namespaces does the controller have permission to read Secrets?
+- Are backend credentials isolated per tenant or shared?
+- Are policies in place preventing unauthorized namespaces from accessing offerings?
 
-Không dựa vào việc object nằm trong namespace để kết luận backend resource đã được cô lập theo namespace.
+Do not infer from an object residing in a namespace that the backend resource is isolated per namespace.
 
-## 6. Rủi ro khi nâng cấp Kubernetes
+## 6. Risks When Upgrading Kubernetes
 
-Trước khi nâng cấp Kubernetes, cần đánh giá riêng Service Catalog thay vì coi nó là một thành phần mặc định sẽ tự tương thích.
+Before upgrading Kubernetes, evaluate Service Catalog separately instead of assuming it is a built-in component that stays compatible automatically.
 
-Các bước đánh giá:
+Evaluation steps:
 
-1. Xác định chính xác phiên bản Service Catalog và các image đang chạy.
-2. Đối chiếu API group, APIService, admission webhook và dependency.
-3. Kiểm tra tương thích với phiên bản Kubernetes đích.
-4. Kiểm tra các API đã bị loại bỏ hoặc thay đổi.
-5. Thử nâng cấp trên cluster staging có dữ liệu và resource mẫu.
-6. Xác minh controller có thể reconcile ServiceBroker, ServiceInstance và ServiceBinding.
-7. Kiểm tra provision, bind, unbind và deprovision end-to-end.
-8. Xác nhận rollback có thể phục hồi API extension và trạng thái đã lưu.
+1. Identify the exact Service Catalog version and running images.
+2. Review API groups, `APIService` objects, admission webhooks, and dependencies.
+3. Check compatibility with the target Kubernetes version.
+4. Check for deprecated or removed APIs.
+5. Test upgrading on a staging cluster containing sample data and resources.
+6. Verify the controller can reconcile `ServiceBroker`, `ServiceInstance`, and `ServiceBinding`.
+7. Test provision, bind, unbind, and deprovision end-to-end.
+8. Confirm rollbacks can restore the API extension and persisted state.
 
-Nếu không còn bản phát hành hỗ trợ Kubernetes version đích, không nên giả định có thể khắc phục chỉ bằng cách sửa image tag. Cần lập kế hoạch di chuyển khỏi Service Catalog trước hoặc đồng thời với việc nâng cấp cluster.
+If no release supports the target Kubernetes version, do not assume changing an image tag will fix it. Plan to migrate off Service Catalog before or alongside the cluster upgrade.
 
-## 7. Vận hành tạm thời có kiểm soát
+## 7. Controlled Interim Operation
 
-Một hệ thống legacy đôi khi chưa thể thay thế ngay vì có nhiều service instance đang chạy hoặc ứng dụng phụ thuộc vào binding hiện tại. Có thể tiếp tục vận hành trong một khoảng chuyển tiếp nếu kiểm soát rõ rủi ro.
+A legacy system sometimes cannot be replaced immediately because many service instances are running or applications depend on active bindings. You can continue operating during a transition period if risks are explicitly controlled.
 
-### 7.1. Đóng băng thay đổi không cần thiết
+### 7.1. Freeze unnecessary changes
 
-- Hạn chế thêm broker hoặc service plan mới.
-- Tránh thay đổi service ID và plan ID.
-- Hạn chế nâng cấp controller không có bản tương thích đã kiểm chứng.
-- Duy trì catalog và endpoint broker ổn định.
-- Chỉ cho phép operator có quyền phù hợp thay đổi cấu hình.
+- Avoid adding new brokers or service plans.
+- Avoid changing service IDs and plan IDs.
+- Avoid upgrading the controller without a verified compatible release.
+- Keep the catalog and broker endpoints stable.
+- Allow only authorized operators to modify configuration.
 
-### 7.2. Bảo vệ đường kết nối broker
+### 7.2. Protect the broker connection path
 
-- Dùng TLS với certificate còn hiệu lực.
-- Giới hạn network path từ controller tới broker.
-- Rotate broker credentials theo quy trình có kiểm thử.
-- Giới hạn quyền backend service account.
-- Không để credentials trong manifest hoặc log.
-- Theo dõi các request catalog, provision, bind và delete bất thường.
+- Use TLS with valid certificates.
+- Restrict network paths from the controller to the broker.
+- Rotate broker credentials using a tested procedure.
+- Limit backend service account permissions.
+- Keep credentials out of manifests and logs.
+- Monitor for anomalous catalog, provision, bind, and delete requests.
 
-### 7.3. Theo dõi trạng thái và đối chiếu backend
+### 7.3. Monitor state and reconcile against the backend
 
-Cần có inventory định kỳ so sánh:
+Maintain a periodic inventory comparing:
 
-- ServiceInstance trong Kubernetes.
-- ServiceBinding và Secret.
-- Operation record tại broker.
-- External resource reference ở backend.
-- Principal và quyền truy cập thực tế.
+- `ServiceInstance` objects in Kubernetes.
+- `ServiceBinding` objects and Secrets.
+- Operation records at the broker.
+- External resource references at the backend.
+- Actual principals and access permissions.
 
-Đối chiếu giúp phát hiện instance đã bị xóa ở Kubernetes nhưng tài nguyên cloud còn tồn tại, binding không còn object nhưng backend user vẫn hoạt động, hoặc Secret không còn nhưng credentials chưa bị revoke.
+Reconciliation detects cases where an instance was deleted in Kubernetes while cloud resources still exist, a binding object is gone while a backend user remains active, or a Secret is missing while credentials were never revoked.
 
-### 7.4. Sao lưu trước mọi thay đổi
+### 7.4. Back up before any change
 
-Sao lưu cần bao gồm:
+Backups should include:
 
-- Kubernetes API objects thuộc Service Catalog.
-- Secret và dữ liệu nhạy cảm bằng cơ chế mã hóa phù hợp.
-- Broker database và operation records.
-- Cấu hình broker registration và controller.
-- External resource identifiers và metadata cần để phục hồi.
+- Service Catalog Kubernetes API objects.
+- Secrets and sensitive data using appropriate encryption.
+- Broker database and operation records.
+- Broker registration and controller configuration.
+- External resource identifiers and metadata required for recovery.
 
-Một bản backup chỉ chứa YAML không đủ nếu thiếu secret, database state hoặc mapping tới backend resource. Kiểm tra khả năng restore trên môi trường thử nghiệm.
+A backup containing only YAML is insufficient if it lacks secrets, database state, or mappings to backend resources. Test restore capability in a staging environment.
 
-## 8. Các hướng thay thế
+## 8. Alternatives
 
-Không có một sản phẩm thay thế duy nhất phù hợp cho mọi hệ thống. Chọn công nghệ dựa trên việc hệ thống cần provision tài nguyên, bind workload, quản lý lifecycle hay chỉ phân phối credentials.
+No single replacement fits every system. Choose technologies based on whether your system needs resource provisioning, workload binding, lifecycle management, or simply credential distribution.
 
-| Hướng | Vai trò chính | Phù hợp khi |
+| Approach | Primary role | Best fit when |
 |---|---|---|
-| Crossplane | Điều khiển tài nguyên hạ tầng ngoài cluster bằng Kubernetes API, provider và composition | Muốn quản lý hạ tầng theo mô hình declarative và reconciliation |
-| Service Binding Specification for Kubernetes | Chuẩn hóa cách mô tả binding giữa workload và service | Đã có service do controller/operator khác quản lý và cần cung cấp thông tin kết nối cho workload |
-| Kubernetes Operator chuyên biệt | Quản lý lifecycle của một loại service bằng CRD và controller | Service có domain model riêng, cần trạng thái và reconciliation sâu |
-| Controller gọi OSB broker trực tiếp | Tạo lớp tích hợp Kubernetes riêng với broker hiện có | Cần giữ OSB API nhưng không muốn phụ thuộc Service Catalog legacy |
-| External Secrets Operator hoặc secret manager integration | Đồng bộ secret vào Kubernetes | Chỉ cần phân phối và xoay vòng secret; không cần provisioning service |
+| Crossplane | Manages out-of-cluster infrastructure resources via Kubernetes API, providers, and compositions | You want declarative infrastructure management and reconciliation |
+| Service Binding Specification for Kubernetes | Standardizes how bindings between workloads and services are described | Services are already managed by another controller/operator and you need to deliver connection info to workloads |
+| Dedicated Kubernetes Operator | Manages the lifecycle of a specific service type via CRDs and controllers | The service has a distinct domain model requiring deep state and reconciliation |
+| Controller calling OSB broker directly | Creates a custom Kubernetes integration layer for existing brokers | You want to keep the OSB API without depending on legacy Service Catalog |
+| External Secrets Operator or secret manager integration | Syncs secrets into Kubernetes | You only need secret distribution and rotation, not service provisioning |
 
 ### 8.1. Crossplane
 
-Crossplane mở rộng Kubernetes để quản lý tài nguyên bên ngoài thông qua provider và các đối tượng managed resource. Người dùng khai báo trạng thái mong muốn; controller reconcile tài nguyên cloud hoặc dịch vụ tương ứng.
+Crossplane extends Kubernetes to manage external resources through providers and managed resource objects. Users declare desired state; controllers reconcile the corresponding cloud or service resources.
 
-Ưu điểm:
+Advantages:
 
-- Mô hình declarative gần với cách Kubernetes quản lý workload.
-- Có provider và composition để chuẩn hóa nhiều loại tài nguyên.
-- Có thể thể hiện trạng thái, điều kiện và quan hệ phụ thuộc trong API.
-- Hỗ trợ tổ chức platform API riêng qua composition.
+- Declarative model closely aligned with how Kubernetes manages workloads.
+- Provides providers and compositions to standardize many resource types.
+- Exposes status, conditions, and dependency relationships in the API.
+- Supports building custom platform APIs via compositions.
 
-Giới hạn cần hiểu:
+Limits to understand:
 
-- Crossplane không phải implementation thay thế trực tiếp cho Kubernetes Service Catalog.
-- Crossplane không tự động biến một OSB broker thành provider.
-- Phải xác định provider có hỗ trợ backend cần dùng hay phải phát triển provider riêng.
-- Mô hình ownership, import resource hiện có, secret và deletion policy cần được thiết kế.
+- Crossplane is not a direct drop-in replacement for Kubernetes Service Catalog.
+- Crossplane does not automatically turn an OSB broker into a provider.
+- You must verify whether a provider supports your backend or build a custom provider.
+- Ownership models, importing existing resources, secrets, and deletion policies must be designed.
 
-Nếu muốn giữ broker OSB hiện có, có thể xây provider hoặc adapter phù hợp để gọi broker, nhưng đây là công việc tích hợp cần thiết kế và kiểm thử; không phải khả năng tự động có sẵn cho mọi broker.
+If you want to keep an existing OSB broker, you can build an appropriate provider or adapter to call the broker, but that is integration engineering requiring design and testing—not an out-of-the-box feature for arbitrary brokers.
 
 ### 8.2. Service Binding Specification for Kubernetes
 
-Service Binding Specification tập trung vào cách liên kết thông tin kết nối từ một service với workload. Nó giúp workload nhận dữ liệu binding theo một quy ước mà controller hoặc runtime hỗ trợ.
+The Service Binding Specification focuses on connecting connection details from a service to a workload. It enables workloads to receive binding data through a convention supported by controllers or runtimes.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Provisioning tạo hoặc quản lý service instance.
-- Binding tạo quan hệ và thông tin kết nối giữa service với workload.
-- Service Binding Specification mô tả cách đưa binding data tới workload; bản thân specification không phải hệ thống provisioning database, queue hoặc cloud resource.
+- Provisioning creates or manages service instances.
+- Binding establishes the relationship and connection info between a service and a workload.
+- The Service Binding Specification describes how binding data reaches workloads; the specification itself is not a provisioning system for databases, queues, or cloud resources.
 
-Do đó, có thể kết hợp Service Binding với Crossplane, operator hoặc một controller khác chịu trách nhiệm tạo service. Việc dùng Service Binding không tự thay thế endpoint provision/deprovision của OSB API.
+Therefore, Service Binding can be paired with Crossplane, operators, or another controller responsible for creating services. Using Service Binding does not automatically replace the provision/deprovision endpoints of the OSB API.
 
-### 8.3. Kubernetes Operator chuyên biệt
+### 8.3. Dedicated Kubernetes Operator
 
-Một operator có thể cung cấp CRD riêng như ManagedDatabase, ManagedQueue hoặc ManagedCache. Controller quan sát spec, gọi provider API, cập nhật status và reconcile khi có drift.
+An operator can provide custom CRDs such as `ManagedDatabase`, `ManagedQueue`, or `ManagedCache`. The controller watches the spec, calls provider APIs, updates status, and reconciles drift.
 
-Ví dụ CRD minh họa do một tổ chức tự định nghĩa:
+Illustrative organization-defined CRD example:
 
 ~~~yaml
 apiVersion: platform.example.io/v1alpha1
@@ -366,190 +366,190 @@ status:
       reason: Provisioning
 ~~~
 
-Đây là API ví dụ, không phải resource Kubernetes có sẵn. Một operator tốt cần định nghĩa rõ:
+This is an illustrative API, not a built-in Kubernetes resource. A well-designed operator must clearly define:
 
-- Schema và validation của spec.
-- Conditions và observed generation trong status.
-- Quyền controller được phép sử dụng.
-- Reconciliation, retry và idempotency.
-- Finalizer và deletion policy.
-- Cách cấp, rotate và revoke credentials.
-- Import hoặc adopt resource đã tồn tại.
+- Spec schema and validation.
+- Conditions and observed generation in status.
+- Permissions the controller is allowed to use.
+- Reconciliation, retries, and idempotency.
+- Finalizers and deletion policies.
+- How credentials are issued, rotated, and revoked.
+- Importing or adopting pre-existing resources.
 
-### 8.4. Controller gọi OSB broker trực tiếp
+### 8.4. Controller calling an OSB broker directly
 
-Nếu tổ chức có nhiều broker OSB đang vận hành ổn định, có thể xây một controller Kubernetes nhỏ để ánh xạ custom resource sang OSB API. Cách này giữ lại broker và backend adapter hiện có mà không phụ thuộc API của Service Catalog legacy.
+If an organization operates multiple stable OSB brokers, you can build a small Kubernetes controller mapping custom resources to the OSB API. This preserves existing brokers and backend adapters without relying on the legacy Service Catalog API.
 
-Controller cần tự chịu trách nhiệm cho:
+The controller must handle:
 
-- Authentication và TLS khi gọi broker.
-- Mapping resource identity và tenant.
-- Provision, update, bind, unbind và deprovision.
-- Polling last_operation cho thao tác async được OSB hỗ trợ.
-- Retry, backoff, idempotency và reconciliation.
-- Lưu operation token, external resource reference và trạng thái.
-- Quản lý Secret và thu hồi credentials.
+- Authentication and TLS when calling the broker.
+- Resource identity and tenant mapping.
+- Provision, update, bind, unbind, and deprovision.
+- Polling `last_operation` for async operations supported by OSB.
+- Retries, backoff, idempotency, and reconciliation.
+- Storing operation tokens, external resource references, and state.
+- Secret management and credential revocation.
 
-Không được tạo controller chỉ gửi HTTP request mà không lưu trạng thái. Controller phải chịu được restart, duplicate event và backend timeout giống bất kỳ hệ thống điều phối phân tán nào.
+Never build a controller that only fires HTTP requests without persisting state. The controller must survive restarts, duplicate events, and backend timeouts just like any distributed orchestration system.
 
-## 9. Chọn hướng thay thế theo nhu cầu
+## 9. Choosing an Alternative Based on Needs
 
-Hãy bắt đầu bằng việc xác định điều hệ thống thực sự cần:
+Start by identifying what the system actually needs:
 
-| Nhu cầu | Hướng phù hợp để đánh giá |
+| Need | Suitable direction to evaluate |
 |---|---|
-| Quản lý cloud database, network, storage theo declarative API | Crossplane hoặc operator/provider chuyên biệt |
-| Cấp credentials cho workload từ service đã tồn tại | Service Binding Specification kết hợp secret manager/controller |
-| Quản lý một sản phẩm database cụ thể trong Kubernetes | Operator của sản phẩm hoặc operator do tổ chức phát triển |
-| Giữ broker OSB hiện có và tích hợp Kubernetes | Controller/adapter OSB riêng |
-| Broker chủ yếu phục vụ Cloud Foundry | Tiếp tục dùng OSB API với Cloud Foundry; không cần đưa Service Catalog legacy vào đường đi |
-| Chỉ đồng bộ secret từ hệ thống ngoài | External Secrets Operator hoặc tích hợp secret manager |
+| Managing cloud databases, networks, storage via a declarative API | Crossplane or a dedicated operator/provider |
+| Delivering credentials to workloads from existing services | Service Binding Specification paired with a secret manager/controller |
+| Managing a specific database product in Kubernetes | Vendor operator or organization-built operator |
+| Keeping existing OSB brokers and integrating with Kubernetes | Custom OSB controller/adapter |
+| Broker primarily serves Cloud Foundry | Continue using OSB API with Cloud Foundry; keep legacy Service Catalog out of the path |
+| Only syncing secrets from an external system | External Secrets Operator or secret manager integration |
 
-Các hướng này có thể kết hợp. Ví dụ Crossplane quản lý database, Service Binding đưa thông tin kết nối vào workload, còn secret manager quản lý vòng đời credentials. Không cần ép một công nghệ thực hiện mọi chức năng.
+These approaches can be combined. For example, Crossplane manages the database, Service Binding delivers connection details to workloads, and a secret manager governs credential lifecycles. You do not need to force one technology to perform every function.
 
-## 10. Lập kế hoạch migration khỏi Service Catalog legacy
+## 10. Planning a Migration Off Legacy Service Catalog
 
-Migration cần bảo toàn trạng thái backend và quyền truy cập. Không bắt đầu bằng việc gỡ controller hoặc xóa API extension.
+Migration must preserve backend state and access permissions. Never start by uninstalling the controller or deleting the API extension.
 
-### Bước 1: Kiểm kê
+### Step 1: Inventory
 
-Lập danh sách:
+List all:
 
-- ServiceBroker và ClusterServiceBroker.
-- ServiceClass, ServicePlan và catalog ID.
-- ServiceInstance, namespace và tenant owner.
-- ServiceBinding và consumer workload.
-- Secret liên quan và quyền backend.
-- Broker URL, credentials, API version.
-- Operation đang chạy và tài nguyên backend thực tế.
+- `ServiceBroker` and `ClusterServiceBroker` objects.
+- `ServiceClass`, `ServicePlan`, and catalog IDs.
+- `ServiceInstance` objects, namespaces, and tenant owners.
+- `ServiceBinding` objects and consumer workloads.
+- Associated Secrets and backend permissions.
+- Broker URLs, credentials, and API versions.
+- In-flight operations and actual backend resources.
 
-### Bước 2: Xác định nguồn sự thật
+### Step 2: Establish the source of truth
 
-Đối chiếu object Kubernetes với broker database và backend provider. Một object có trạng thái READY không đủ chứng minh tài nguyên vẫn tồn tại và credentials còn hợp lệ.
+Reconcile Kubernetes objects against the broker database and backend providers. An object showing `READY` is not enough to prove the resource still exists and credentials remain valid.
 
-Ghi lại external resource ID, backend owner tag, plan, parameters và binding principal. Xử lý các trường hợp object mồ côi hoặc trạng thái không nhất quán trước khi migration.
+Record external resource IDs, backend owner tags, plans, parameters, and binding principals. Resolve orphaned objects or inconsistent states before migrating.
 
-### Bước 3: Thiết kế mô hình đích
+### Step 3: Design the target model
 
-Chọn Crossplane, Service Binding, operator riêng hoặc OSB adapter theo nhu cầu. Xác định resource identity, tenant boundary, lifecycle, status conditions, secret delivery và deletion policy.
+Choose Crossplane, Service Binding, a custom operator, or an OSB adapter based on requirements. Define resource identity, tenant boundaries, lifecycle, status conditions, secret delivery, and deletion policies.
 
-Giữ mapping rõ ràng từ ID cũ sang resource mới. Tránh tạo một resource backend mới chỉ vì tên object Kubernetes đã thay đổi.
+Maintain an explicit mapping from old IDs to new resources. Avoid creating a new backend resource simply because the Kubernetes object name changed.
 
-### Bước 4: Thử nghiệm import/adoption
+### Step 4: Test import/adoption
 
-Trên môi trường staging:
+In a staging environment:
 
-- Tạo resource target tham chiếu tới backend resource hiện có.
-- Xác minh controller nhận diện resource mà không provision trùng.
-- Kiểm tra owner, plan, parameters và trạng thái.
-- Kiểm thử binding và workload access.
-- Kiểm thử delete policy để chắc chắn resource không bị xóa ngoài ý muốn.
+- Create target resources referencing existing backend resources.
+- Verify the controller recognizes the resources without duplicate provisioning.
+- Verify owner, plan, parameters, and status.
+- Test bindings and workload access.
+- Test deletion policies to ensure resources are not accidentally deleted.
 
-Không phải provider hoặc operator nào cũng hỗ trợ import/adoption. Nếu không hỗ trợ, cần thiết kế quy trình chuyển giao ownership hoặc migration riêng.
+Not every provider or operator supports import/adoption. If unsupported, design a separate ownership-transfer or data migration workflow.
 
-### Bước 5: Chuyển đổi theo nhóm
+### Step 5: Cut over in batches
 
-Chuyển từng nhóm service hoặc namespace. Với mỗi nhóm:
+Migrate one service group or namespace at a time. For each group:
 
-1. Tạm dừng thay đổi lifecycle mới trong thời gian cutover đã thống nhất.
-2. Đối chiếu trạng thái instance và binding.
-3. Chuyển quyền điều khiển sang controller mới.
-4. Xác minh workload tiếp tục truy cập bằng credentials hợp lệ.
-5. Thử update, unbind và deprovision trên resource thử nghiệm.
-6. Theo dõi drift, retry và lỗi trong giai đoạn ổn định.
+1. Pause new lifecycle changes during an agreed cutover window.
+2. Reconcile instance and binding state.
+3. Transfer control to the new controller.
+4. Verify workloads continue accessing services with valid credentials.
+5. Test update, unbind, and deprovision on test resources.
+6. Monitor drift, retries, and errors during a stabilization period.
 
-Không để hai controller cùng sở hữu và reconcile một resource backend nếu chưa có cơ chế ownership rõ ràng.
+Never let two controllers simultaneously own and reconcile the same backend resource without an explicit ownership handoff mechanism.
 
-### Bước 6: Thu hồi và gỡ thành phần legacy
+### Step 6: Retire and remove legacy components
 
-Chỉ sau khi xác nhận không còn resource do Service Catalog quản lý:
+Only after confirming no resources remain managed by Service Catalog:
 
-- Xử lý broker registration cũ.
-- Thu hồi credentials không còn dùng.
-- Sao lưu lần cuối.
-- Gỡ controller và API extension theo hướng dẫn của phiên bản cài đặt.
-- Kiểm tra API discovery và workload không còn phụ thuộc.
-- Theo dõi backend resources và secret sau khi gỡ.
+- Clean up old broker registrations.
+- Revoke unused credentials.
+- Take a final backup.
+- Remove the controller and API extension following the installed version's instructions.
+- Verify API discovery and confirm workloads have no remaining dependencies.
+- Monitor backend resources and secrets after removal.
 
-Xóa Service Catalog API trước khi migration xong có thể khiến người vận hành mất khả năng quan sát hoặc điều phối các instance còn tồn tại.
+Deleting the Service Catalog API before migration finishes can strip operators of visibility or control over remaining instances.
 
-## 11. Bảo mật khi duy trì hoặc di chuyển hệ thống
+## 11. Security While Maintaining or Migrating Systems
 
-Service Catalog legacy có thể lưu broker credentials, binding metadata và Secret trong cluster. Cần đánh giá toàn bộ đường đi của dữ liệu nhạy cảm.
+Legacy Service Catalog may store broker credentials, binding metadata, and Secrets in the cluster. Audit the entire path of sensitive data.
 
-Nguyên tắc:
+Principles:
 
-- Giới hạn RBAC cho broker registration và service instance.
-- Hạn chế quyền đọc Secret ở namespace không liên quan.
-- Dùng TLS giữa controller và broker.
-- Rotate broker credentials nếu có nghi ngờ lộ hoặc không còn quản lý được.
-- Revoke backend principal khi binding bị thu hồi.
-- Không copy secret bản rõ qua log, manifest hoặc file migration.
-- Gắn backend resource với tenant và owner đã xác minh.
-- Kiểm tra finalizer và deletion policy trước khi xóa object.
-- Ghi audit cho việc thay đổi broker, plan, instance và binding.
+- Restrict RBAC for broker registrations and service instances.
+- Restrict Secret read permissions in unrelated namespaces.
+- Use TLS between the controller and broker.
+- Rotate broker credentials if compromise is suspected or management is lost.
+- Revoke backend principals when bindings are revoked.
+- Never copy plaintext secrets through logs, manifests, or migration files.
+- Bind backend resources to verified tenants and owners.
+- Check finalizers and deletion policies before deleting objects.
+- Audit changes to brokers, plans, instances, and bindings.
 
-Khi di chuyển binding, tránh chỉ sao chép Secret cũ sang namespace hoặc controller mới rồi coi migration đã hoàn tất. Cần xác minh principal backend, quyền thực tế, thời hạn credentials và khả năng rotate/revoke.
+When migrating bindings, avoid merely copying old Secrets to a new namespace or controller and calling migration complete. Verify backend principals, actual permissions, credential expirations, and rotation/revocation capability.
 
-## 12. Kiểm thử hệ thống legacy và giải pháp thay thế
+## 12. Testing Legacy Systems and Replacement Solutions
 
-Bộ kiểm thử cần bao phủ cả Kubernetes API và backend service.
+Test suites should cover both the Kubernetes API and backend services.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Controller không truy cập được broker | Object không bị đánh dấu Ready giả; có trạng thái lỗi và retry |
-| Catalog thay đổi ID ngoài dự kiến | Phát hiện mismatch; không tự tạo duplicate offering |
-| Provision timeout sau khi backend tạo resource | Reconcile/lookup trước khi retry |
-| ServiceInstance bị xóa khi backend còn tồn tại | Phát hiện orphan và áp dụng deletion policy |
-| Binding bị xóa | Backend credentials được revoke trước khi hoàn tất |
-| Secret bị xóa nhưng credential cũ còn hiệu lực | Phát hiện và revoke principal backend |
-| Controller restart khi operation đang chạy | Khôi phục từ trạng thái bền vững |
-| Hai controller cùng xử lý một resource | Ownership/lease ngăn side effect trùng |
-| Migration adopt resource hiện hữu | Không provision resource mới |
-| Gỡ API extension | Workload và controller đích không còn phụ thuộc API legacy |
+| Controller cannot reach broker | Object is not falsely marked Ready; error state and retries recorded |
+| Catalog unexpectedly changes IDs | Mismatch detected; no duplicate offerings created automatically |
+| Provision times out after backend created resource | Reconcile/lookup occurs before retrying |
+| `ServiceInstance` deleted while backend still exists | Orphan detected and deletion policy enforced |
+| Binding deleted | Backend credentials revoked before completion |
+| Secret deleted while old credentials remain valid | Detected and backend principal revoked |
+| Controller restarts during active operation | Recovers from durable state |
+| Two controllers process the same resource | Ownership/lease prevents duplicate side effects |
+| Migration adopts existing resource | No new resource provisioned |
+| API extension removed | Workloads and target controllers have no legacy API dependencies |
 
-Đối với giải pháp mới, cần kiểm thử thêm:
+For replacement solutions, additionally test:
 
-- Schema validation và status conditions.
-- Reconciliation sau drift.
-- RBAC và namespace isolation.
+- Schema validation and status conditions.
+- Reconciliation after drift.
+- RBAC and namespace isolation.
 - Secret rotation.
-- Import/adoption và deletion policy.
-- Upgrade/rollback controller.
-- Khả năng phục hồi khi provider API hoặc broker tạm thời không sẵn sàng.
+- Import/adoption and deletion policies.
+- Controller upgrades/rollbacks.
+- Resilience when provider APIs or brokers are temporarily unavailable.
 
-## 13. Những lỗi thường gặp khi tiếp tục dùng Service Catalog cũ
+## 13. Common Mistakes When Continuing with Legacy Service Catalog
 
-- **Coi Service Catalog là thành phần Kubernetes core:** dẫn đến nâng cấp cluster mà không kiểm tra API extension.
-- **Nhầm dự án legacy với OSB API:** ngừng dùng Service Catalog không bắt buộc phải bỏ mọi broker OSB.
-- **Gỡ controller trước khi kiểm kê:** mất cơ chế quản lý instance và binding đang hoạt động.
-- **Chỉ backup YAML:** bỏ sót Secret, broker database và backend reference.
-- **Tin status Ready tuyệt đối:** không đối chiếu trạng thái thực tế của provider.
-- **Xóa Secret thay cho revoke:** credentials cũ vẫn có thể truy cập backend.
-- **Dùng ClusterServiceBroker thiếu RBAC:** mở rộng phạm vi tin cậy quá mức.
-- **Để hai controller cùng sở hữu resource:** gây provision, update hoặc delete cạnh tranh.
-- **Chọn Crossplane như một drop-in replacement:** bỏ qua khác biệt về API, provider, ownership và migration.
-- **Dùng Service Binding để thay provisioning:** nhầm cơ chế phân phối binding data với cơ chế tạo service.
-- **Không kiểm thử import/adoption:** có thể tạo tài nguyên trùng hoặc xóa nhầm tài nguyên hiện hữu.
+- **Treating Service Catalog as a core Kubernetes component:** leads to upgrading clusters without checking the API extension.
+- **Confusing the legacy project with the OSB API:** retiring Service Catalog does not require abandoning all OSB brokers.
+- **Removing the controller before inventorying:** loses management over active instances and bindings.
+- **Backing up only YAML:** misses Secrets, the broker database, and backend references.
+- **Trusting `Ready` status blindly:** fails to verify actual provider state.
+- **Deleting Secrets instead of revoking:** old credentials can still access the backend.
+- **Using `ClusterServiceBroker` without tight RBAC:** overextends the trust boundary.
+- **Letting two controllers own the same resource:** triggers competing provisions, updates, or deletes.
+- **Choosing Crossplane as a drop-in replacement:** overlooks differences in APIs, providers, ownership, and migration.
+- **Using Service Binding to replace provisioning:** confuses binding data distribution with service creation.
+- **Skipping import/adoption tests:** risks creating duplicate resources or deleting existing ones accidentally.
 
-## 14. Quy trình đánh giá và chuyển đổi
+## 14. Assessment and Transition Workflow
 
-Khi tiếp nhận một cluster đang dùng Kubernetes Service Catalog, hãy thực hiện theo trình tự:
+When taking over a cluster running Kubernetes Service Catalog, proceed in order:
 
-1. Xác định phiên bản Service Catalog, API group, APIService và controller đang chạy.
-2. Kiểm kê broker registration, class, plan, instance, binding và Secret.
-3. Đối chiếu object với operation database và backend resources.
-4. Xác định workload nào còn phụ thuộc vào binding hiện tại.
-5. Đánh giá compatibility, security patch và khả năng nâng cấp Kubernetes.
-6. Chọn giải pháp đích theo nhu cầu provisioning, binding và secret delivery.
-7. Thử import/adoption trên staging với resource hiện hữu.
-8. Xây migration mapping và kế hoạch rollback.
-9. Chuyển từng nhóm workload, kiểm tra access và lifecycle.
-10. Thu hồi credentials và gỡ Service Catalog chỉ khi không còn dependency.
-11. Tiếp tục theo dõi orphan resource, drift và secret sau migration.
+1. Identify the running Service Catalog version, API group, `APIService`, and controller.
+2. Inventory broker registrations, classes, plans, instances, bindings, and Secrets.
+3. Reconcile objects against the operation database and backend resources.
+4. Identify which workloads still depend on active bindings.
+5. Evaluate compatibility, security patches, and Kubernetes upgrade feasibility.
+6. Select a target solution based on provisioning, binding, and secret delivery needs.
+7. Test import/adoption in staging with existing resources.
+8. Build a migration mapping and rollback plan.
+9. Cut over workload groups incrementally, verifying access and lifecycle.
+10. Revoke old credentials and remove Service Catalog only when zero dependencies remain.
+11. Continue monitoring for orphaned resources, drift, and secrets post-migration.
 
-## Kết luận
+## Conclusion
 
-Kubernetes Service Catalog là một lớp tích hợp OSB API dành cho Kubernetes đã trở thành công nghệ legacy và không còn được phát triển tích cực. Hệ thống cũ có thể tiếp tục chạy trong môi trường tương thích, nhưng việc duy trì lâu dài tạo rủi ro về bản vá bảo mật, API aggregation, dependency, controller reconciliation và khả năng nâng cấp Kubernetes.
+Kubernetes Service Catalog is an OSB API integration layer for Kubernetes that has become legacy technology and is no longer actively developed. Legacy systems can continue running in compatible environments, yet long-term maintenance carries risks around security patches, API aggregation, dependencies, controller reconciliation, and Kubernetes upgrades.
 
-Khi vận hành hoặc migration, cần kiểm kê ServiceBroker, ServiceClass, ServicePlan, ServiceInstance, ServiceBinding, Secret và backend resource trước khi thay đổi. Crossplane phù hợp với provisioning hạ tầng theo mô hình declarative; Service Binding Specification tập trung vào việc đưa binding data tới workload; operator chuyên biệt hoặc controller gọi OSB trực tiếp có thể đáp ứng các lifecycle riêng. Các lựa chọn này không phải drop-in replacement của Service Catalog. Hãy chọn theo chức năng cần giữ, bảo toàn resource identity và quyền truy cập, thử adoption trên staging rồi mới chuyển đổi và gỡ thành phần legacy.
+When operating or migrating, inventory `ServiceBroker`, `ServiceClass`, `ServicePlan`, `ServiceInstance`, `ServiceBinding`, Secrets, and backend resources before making changes. Crossplane suits declarative infrastructure provisioning; the Service Binding Specification focuses on delivering binding data to workloads; dedicated operators or controllers calling OSB directly can address custom lifecycles. None of these options are drop-in replacements for Service Catalog. Choose based on the capabilities you must preserve, protect resource identities and access permissions, validate adoption in staging, and only then cut over and retire legacy components.

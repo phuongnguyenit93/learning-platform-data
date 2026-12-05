@@ -1,19 +1,19 @@
-# Tích hợp repository tùy chỉnh vào composite và thứ tự Ordered
+# Integrating Custom Repositories into Composite and Ordered Precedence
 
-Spring Cloud Config Server có thể ghép nhiều nguồn cấu hình thành một `Environment`. Ngoài Git, Vault, JDBC, Redis và các backend có sẵn, ứng dụng có thể bổ sung một nguồn riêng bằng cách triển khai `EnvironmentRepository`. Nguồn tùy chỉnh có thể đọc dữ liệu từ database nội bộ, API quản trị, hệ thống tenant hoặc một kho cấu hình của tổ chức.
+Spring Cloud Config Server can combine multiple configuration sources into a single `Environment`. Beyond Git, Vault, JDBC, Redis, and other built-in backends, an application can add its own source by implementing `EnvironmentRepository`. A custom source can read data from an internal database, an administration API, a tenant system, or an organizational configuration store.
 
-Khi ghép nhiều repository, thứ tự quyết định nguồn nào thắng nếu cùng khai báo một khóa. Repository đứng trước đóng góp `PropertySource` có độ ưu tiên cao hơn. Vì vậy, một custom repository cần trả đúng cấu trúc `Environment`, tham gia composite đúng cách và khai báo `Ordered` rõ ràng. Nếu bỏ qua thứ tự, custom repository được xem là nguồn có độ ưu tiên thấp nhất theo mặc định.
+When combining multiple repositories, order determines which source wins if both declare the same key. A repository placed earlier contributes a `PropertySource` with higher precedence. Therefore, a custom repository must return a valid `Environment` structure, participate properly in the composite, and explicitly declare `Ordered`. If ordering is omitted, a custom repository is treated as the lowest-priority source by default.
 
-## 1. Composite Environment Repository giải quyết vấn đề gì?
+## 1. What Problem Does Composite Environment Repository Solve?
 
-Một Config Server đơn giản thường đọc cấu hình từ một backend, ví dụ Git. Khi hệ thống phát triển, dữ liệu có thể nằm ở nhiều nơi:
+A simple Config Server typically reads configuration from a single backend, such as Git. As the system grows, data may reside in multiple places:
 
-- Git lưu cấu hình ứng dụng được review và version control.
-- Vault lưu secret hoặc dữ liệu cần chính sách truy cập riêng.
-- Database lưu tham số theo tenant hoặc cấu hình do một hệ thống nội bộ quản trị.
-- Custom repository đọc một API hoặc kho dữ liệu chuyên biệt.
+- Git stores reviewed, version-controlled application configuration.
+- Vault stores secrets or data requiring dedicated access policies.
+- Databases store per-tenant parameters or configuration managed by an internal system.
+- A custom repository reads a specialized API or data store.
 
-Composite cho phép Config Server gọi các repository và ghép `PropertySource` của chúng vào một response duy nhất.
+Composite allows Config Server to invoke the repositories and merge their `PropertySource` entries into a single response.
 
 ```text
                          Config Client
@@ -40,40 +40,40 @@ Composite cho phép Config Server gọi các repository và ghép `PropertySourc
                        Config Client
 ```
 
-Composite không biến các backend thành một database duy nhất. Mỗi repository vẫn tự chịu trách nhiệm đọc dữ liệu, xác thực, hiểu application/profile/label và trả kết quả theo hợp đồng `EnvironmentRepository`.
+Composite does not turn the backends into a single database. Each repository remains responsible for reading its own data, enforcing authentication, interpreting application/profile/label, and returning results according to the `EnvironmentRepository` contract.
 
-## 2. Hợp đồng của `EnvironmentRepository`
+## 2. The `EnvironmentRepository` Contract
 
-Interface `org.springframework.cloud.config.server.environment.EnvironmentRepository` định nghĩa nguồn cấu hình mà Config Server có thể truy vấn. Phương thức chính là:
+The `org.springframework.cloud.config.server.environment.EnvironmentRepository` interface defines a configuration source that Config Server can query. Its primary method is:
 
 ```java
 Environment findOne(String application, String profile, String label);
 ```
 
-Ba tham số có ý nghĩa:
+The three parameters mean:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 |---|---|---|
-| `application` | Tên ứng dụng Config Client yêu cầu | `order-service` |
-| `profile` | Một hoặc nhiều profile, thường là chuỗi phân tách bằng dấu phẩy | `prod,cloud` |
-| `label` | Phiên bản cấu hình do backend hỗ trợ | `main`, `release-2026.11` hoặc commit ID |
+| `application` | Name of the application requested by Config Client | `order-service` |
+| `profile` | One or more profiles, usually a comma-separated string | `prod,cloud` |
+| `label` | Configuration version supported by the backend | `main`, `release-2026.11`, or commit ID |
 
-Repository phải trả về `org.springframework.cloud.config.environment.Environment`. Đối tượng này mô tả application, profiles, label và danh sách `PropertySource` mà client sẽ nhận.
+The repository must return `org.springframework.cloud.config.environment.Environment`. This object describes the application, profiles, label, and the list of `PropertySource` entries that the client will receive.
 
-Một repository tối thiểu cần:
+At a minimum, a repository must:
 
-1. Đọc đúng application được yêu cầu.
-2. Phân tích và áp dụng tất cả profile trong tham số `profile`.
-3. Xử lý label theo hợp đồng của backend; không bỏ qua label nếu label đại diện cho phiên bản dữ liệu.
-4. Tạo một hoặc nhiều `PropertySource` với tên ổn định và nội dung có thể bind vào Spring.
-5. Trả các property source theo thứ tự ưu tiên từ cao xuống thấp.
-6. Có hành vi rõ ràng khi không tìm thấy cấu hình, backend timeout hoặc người gọi không có quyền.
+1. Read the exact requested application.
+2. Parse and apply all profiles in the `profile` parameter.
+3. Handle label according to the backend contract; do not ignore label if it represents a data version.
+4. Create one or more `PropertySource` entries with stable names and contents bindable into Spring.
+5. Return property sources ordered from highest to lowest precedence.
+6. Exhibit clear behavior when configuration is not found, the backend times out, or the caller lacks permission.
 
-`EnvironmentRepository` không chỉ là một adapter trả về `Map`. Nó là điểm tích hợp vào mô hình phân giải cấu hình của Spring Cloud Config.
+`EnvironmentRepository` is not merely an adapter returning a `Map`. It is an integration point into Spring Cloud Config's configuration resolution model.
 
-## 3. Cấu trúc `Environment` và `PropertySource`
+## 3. Structure of `Environment` and `PropertySource`
 
-Ví dụ đơn giản: custom repository đọc cấu hình từ một kho nội bộ và trả ba thuộc tính.
+Simple example: a custom repository reads configuration from an internal store and returns three properties.
 
 ```java
 import java.util.Map;
@@ -103,7 +103,7 @@ public class EnvironmentExample {
 }
 ```
 
-Trong response Environment API, `PropertySource` sẽ có dạng tương tự:
+In the Environment API response, `PropertySource` will look similar to:
 
 ```json
 {
@@ -116,15 +116,15 @@ Trong response Environment API, `PropertySource` sẽ có dạng tương tự:
 }
 ```
 
-Tên property source nên thể hiện backend và phạm vi dữ liệu, ví dụ `tenant-config:order-service` hoặc `policy-store:prod`. Không đưa token, password, connection string có credential hoặc dữ liệu nhạy cảm vào tên source vì tên này có thể xuất hiện trong response và log.
+The property source name should convey the backend and data scope, such as `tenant-config:order-service` or `policy-store:prod`. Do not include tokens, passwords, connection strings with credentials, or sensitive data in the source name because it can appear in responses and logs.
 
-Nếu backend có nhiều lớp cấu hình, hãy trả nhiều `PropertySource` thay vì gộp tùy tiện. Ví dụ `application` context là mặc định chung, `order-service` là cấu hình ứng dụng, và `order-service-prod` là override riêng cho production. Nguồn có ưu tiên cao hơn phải được thêm trước trong Environment.
+If the backend has multiple configuration layers, return multiple `PropertySource` entries instead of arbitrarily merging them. For instance, `application` context provides shared defaults, `order-service` provides application configuration, and `order-service-prod` provides production-specific overrides. Higher-priority sources must be added earlier in the Environment.
 
-## 4. Triển khai custom repository
+## 4. Implementing a Custom Repository
 
-Giả sử tổ chức có một bảng cấu hình riêng theo application, profile và label. Một service `TenantConfigStore` chịu trách nhiệm truy vấn kho dữ liệu; repository chỉ chuyển request Config Server thành kết quả Environment.
+Suppose an organization has a dedicated configuration table keyed by application, profile, and label. A `TenantConfigStore` service handles querying the data store; the repository simply translates the Config Server request into an Environment result.
 
-### Interface của kho dữ liệu
+### Data Store Interface
 
 ```java
 import java.util.List;
@@ -139,9 +139,9 @@ public interface TenantConfigStore {
 }
 ```
 
-Phần triển khai store có thể dùng JDBC, JPA, HTTP client hoặc SDK của hệ thống nội bộ. Hãy dùng query có tham số và kiểm soát quyền truy cập theo application/tenant.
+The store implementation can use JDBC, JPA, an HTTP client, or an internal system SDK. Use parameterized queries and enforce access control by application/tenant.
 
-### Repository có `Ordered`
+### Repository with `Ordered`
 
 ```java
 import java.util.Arrays;
@@ -191,11 +191,11 @@ public class TenantEnvironmentRepository
 }
 ```
 
-`getOrder()` là phương thức của `org.springframework.core.Ordered`. Giá trị số càng nhỏ thì độ ưu tiên càng cao. Ví dụ `10` được dùng ở đây để minh họa; giá trị production phải được chọn sau khi xác định thứ tự của các repository còn lại.
+`getOrder()` is a method from `org.springframework.core.Ordered`. Smaller numeric values mean higher precedence. The value `10` is used here for illustration; production values must be chosen after determining the order of the remaining repositories.
 
-Nếu custom repository không cần ưu tiên ghi đè, có thể trả `Ordered.LOWEST_PRECEDENCE` để đặt nó ở cuối. Nếu không triển khai `Ordered`, Spring Cloud Config cũng xem custom repository là nguồn có độ ưu tiên thấp nhất.
+If a custom repository does not need override priority, it can return `Ordered.LOWEST_PRECEDENCE` to place it at the end. If it does not implement `Ordered`, Spring Cloud Config also treats the custom repository as the lowest-priority source.
 
-### Đăng ký bean trong Config Server
+### Registering the Bean in Config Server
 
 ```java
 import org.springframework.cloud.config.server.environment.EnvironmentRepository;
@@ -214,11 +214,11 @@ public class TenantRepositoryConfiguration {
 }
 ```
 
-Khi Config Server chạy với profile `composite`, bean custom được đưa vào danh sách `EnvironmentRepository` để composite tổng hợp cùng các backend khác. Chỉ tạo bean khi profile phù hợp để tránh vô tình thay thế default Git repository trong một cấu hình chỉ định dùng một backend.
+When Config Server runs with the `composite` profile, the custom bean is included in the list of `EnvironmentRepository` beans for the composite to aggregate alongside other backends. Create the bean only when the appropriate profile is active to avoid accidentally replacing the default Git repository in a single-backend configuration.
 
-## 5. Bật composite và khai báo backend có sẵn
+## 5. Enabling Composite and Declaring Built-In Backends
 
-Ví dụ Config Server dùng Git làm nguồn cấu hình chính và thêm custom repository để bổ sung tham số từ hệ thống nội bộ.
+Suppose Config Server uses Git as the primary configuration source and adds a custom repository to supplement parameters from an internal system.
 
 ```yaml
 spring:
@@ -235,24 +235,24 @@ spring:
             default-label: main
 ```
 
-Trong profile `composite`, Spring Cloud Config tạo `CompositeEnvironmentRepository` từ các bean `EnvironmentRepository`. Các repository khai báo bằng danh sách `spring.cloud.config.server.composite` được tạo bởi cơ chế composite configuration; bean custom cũng được đưa vào danh sách đó.
+Under the `composite` profile, Spring Cloud Config builds `CompositeEnvironmentRepository` from `EnvironmentRepository` beans. Repositories declared under `spring.cloud.config.server.composite` are created by the composite configuration mechanism; the custom bean is also included in that list.
 
-Không cần tự tạo `CompositeEnvironmentRepository` bằng tay trong ứng dụng thông thường. Hãy để auto-configuration của Config Server quản lý composite, trừ khi bạn có một lý do đặc biệt để thay thế toàn bộ cơ chế này.
+You do not need to manually instantiate `CompositeEnvironmentRepository` in typical applications. Let Config Server's auto-configuration manage the composite, unless you have a special reason to replace the entire mechanism.
 
-## 6. `Ordered` quyết định repository nào thắng
+## 6. `Ordered` Determines Which Repository Wins
 
-Spring Cloud Config ghép các repository theo thứ tự ưu tiên. Repository có order thấp hơn được đặt trước và có độ ưu tiên cao hơn khi hai nguồn khai báo cùng một key.
+Spring Cloud Config merges repositories in priority order. A repository with a lower order value is placed earlier and has higher priority when two sources declare the same key.
 
-| `getOrder()` | Độ ưu tiên | Ý nghĩa |
+| `getOrder()` | Priority | Meaning |
 |---:|---|---|
-| `Ordered.HIGHEST_PRECEDENCE` | Cao nhất | Nguồn được xét trước |
-| `-10` | Rất cao | Thường dùng cho policy/override có chủ đích |
-| `0` | Cao | Ưu tiên hơn repository có order lớn hơn |
-| `10` | Thấp hơn `0` | Ví dụ custom repository trong phần trước |
-| `100` | Thấp | Nguồn bổ sung hoặc fallback |
-| `Ordered.LOWEST_PRECEDENCE` | Thấp nhất | Nguồn dự phòng, không ghi đè nguồn khác nếu key đã tồn tại |
+| `Ordered.HIGHEST_PRECEDENCE` | Highest | Source evaluated first |
+| `-10` | Very high | Often used for intentional policies/overrides |
+| `0` | High | Takes precedence over repositories with larger order values |
+| `10` | Lower than `0` | Example custom repository in the previous section |
+| `100` | Low | Supplementary or fallback source |
+| `Ordered.LOWEST_PRECEDENCE` | Lowest | Fallback source; does not override others if the key already exists |
 
-Giả sử có ba repository:
+Suppose there are three repositories:
 
 ```text
 Policy repository       order = 0
@@ -260,20 +260,20 @@ Tenant repository       order = 10
 Git repository          order = 20
 ```
 
-Nếu cả ba cùng trả `orders.timeout`, giá trị từ Policy repository có ưu tiên cao nhất; nếu policy không có khóa đó, Tenant repository được dùng; nếu cả hai không có, Git cung cấp giá trị.
+If all three return `orders.timeout`, the value from Policy repository has the highest priority; if policy lacks that key, Tenant repository is used; if neither has it, Git provides the value.
 
 ```text
 Composite Environment
-  1. policy-source       <- order 0   (cao nhất)
+  1. policy-source       <- order 0   (highest)
   2. tenant-source       <- order 10
-  3. git-source          <- order 20  (thấp nhất)
+  3. git-source          <- order 20  (lowest)
 ```
 
-Đây là thứ tự giữa các repository. Bên trong từng repository, thứ tự các `PropertySource` do repository trả về vẫn quyết định độ ưu tiên giữa các file/context mà chính repository đó đọc.
+This is the ordering across repositories. Within each repository, the order of `PropertySource` entries returned by that repository still determines priority among the files/contexts it reads.
 
-### Phân biệt `Ordered` với thuộc tính `order` của backend
+### Distinguishing `Ordered` from Backend `order` Properties
 
-Spring Cloud Config có thuộc tính `order` cho một số backend tích hợp. Ví dụ khi kích hoạt profile `git,vault`, có thể cấu hình:
+Spring Cloud Config has an `order` property for several built-in backends. For example, when activating the `git,vault` profiles, you can configure:
 
 ```yaml
 spring:
@@ -291,22 +291,22 @@ spring:
           order: 1
 ```
 
-Giá trị `order: 1` của Vault có ưu tiên cao hơn `order: 2` của Git. Với custom bean, cách trực tiếp và rõ ràng là implement `Ordered` và trả về `getOrder()`.
+Vault's `order: 1` has higher precedence than Git's `order: 2`. For custom beans, the direct and explicit approach is implementing `Ordered` and returning `getOrder()`.
 
-Trong composite profile, thứ tự các repository khai báo trong danh sách `composite` cũng quyết định precedence của những backend được liệt kê ở đó. Khi kết hợp danh sách backend với bean custom, hãy chọn order có chủ đích và xác minh thứ tự thực tế trong response. Tránh để các repository có cùng order vì kết quả khi trùng thứ tự không phải là một hợp đồng ưu tiên mà ứng dụng nên dựa vào.
+In the composite profile, the order of repositories declared in the `composite` list also determines precedence among the backends listed there. When combining a backend list with custom beans, choose orders intentionally and verify the actual order in the response. Avoid assigning the same order to multiple repositories, as tie-breaking behavior is not a precedence contract your application should rely on.
 
-### Lưu ý về tên phương thức
+### Note on the Method Name
 
-Một số đoạn mô tả composite trong tài liệu có thể ghi nhầm `getOrdered`. Interface `org.springframework.core.Ordered` thực tế khai báo `getOrder()`. Hãy dùng `getOrder()` như ví dụ trong trang Custom Environment Repositories và API Spring Framework.
+Some composite documentation snippets may mistakenly write `getOrdered`. The actual `org.springframework.core.Ordered` interface declares `getOrder()`. Use `getOrder()` as shown in the Custom Environment Repositories documentation and Spring Framework API.
 
-## 7. Thứ tự repository khác thứ tự property source
+## 7. Repository Order vs. Property Source Order
 
-Có hai lớp thứ tự cần kiểm soát:
+There are two layers of ordering to control:
 
-1. **Repository order:** quyết định backend nào đóng góp property source trước trong composite.
-2. **Property source order:** quyết định nguồn nào bên trong một Environment của repository được ưu tiên.
+1. **Repository order:** determines which backend contributes property sources first within the composite.
+2. **Property source order:** determines which source inside a single repository's Environment takes precedence.
 
-Ví dụ Git repository tự trả về:
+For example, a Git repository returns:
 
 ```text
 1. order-service-prod.yml
@@ -315,65 +315,65 @@ Ví dụ Git repository tự trả về:
 4. application.yml
 ```
 
-Nếu custom repository có mức ưu tiên cao hơn Git (tức giá trị `getOrder()` nhỏ hơn), toàn bộ property source từ custom repository sẽ được ghép trước các property source từ Git. Nếu custom repository trả về nhiều source, chính repository phải sắp chúng đúng quy tắc mà nó mong muốn.
+If the custom repository has higher priority than Git (meaning a smaller `getOrder()` value), all property sources from the custom repository are placed before the property sources from Git. If the custom repository returns multiple sources, the repository itself must sort them according to its intended rules.
 
-Tài liệu Spring Cloud Config yêu cầu custom repository tuân theo quy tắc precedence giống Spring Boot. Các repository native, Git và SVN nhận thứ tự đó từ cơ chế nạp cấu hình của Spring Boot; backend tự viết phải tự thực hiện và kiểm thử.
+Spring Cloud Config documentation requires custom repositories to follow Spring Boot-style precedence rules. Native, Git, and SVN repositories inherit that ordering from Spring Boot's configuration loading mechanism; custom backends must implement and test it themselves.
 
-Không nên gộp mọi key từ nhiều context vào một `Map` nếu điều đó làm mất thông tin nguồn, profile hoặc label. Giữ nhiều `PropertySource` giúp response có thể chỉ ra key đến từ lớp cấu hình nào.
+Do not merge keys from multiple contexts into a single `Map` if doing so loses source, profile, or label information. Keeping separate `PropertySource` entries allows the response to show which configuration layer each key came from.
 
-## 8. Ví dụ xung đột giá trị và cách dự đoán kết quả
+## 8. Value Conflict Example and Predicting Results
 
-Giả sử ba nguồn cùng khai báo `payment.timeout`:
+Suppose three sources all declare `payment.timeout`:
 
-| Repository | Order | Giá trị |
+| Repository | Order | Value |
 |---|---:|---:|
 | Custom policy | `0` | `1s` |
 | Tenant store | `10` | `3s` |
 | Git | `20` | `5s` |
 
-Config Client nhận các property source theo thứ tự policy, tenant, Git. Giá trị hiệu lực là `1s`.
+Config Client receives property sources in the order policy, tenant, Git. The effective value is `1s`.
 
-Nếu policy không trả khóa `payment.timeout`, tenant thắng với `3s`. Nếu tenant cũng không có khóa, Git cung cấp `5s`.
+If policy does not return `payment.timeout`, tenant wins with `3s`. If tenant also lacks the key, Git provides `5s`.
 
-Điều quan trọng là precedence chỉ giải quyết xung đột của cùng một key. Các key khác nhau vẫn được hợp nhất. Một repository không cần chứa toàn bộ cấu hình; nó có thể chỉ bổ sung những key mà backend đó sở hữu.
+Importantly, precedence only resolves conflicts for the same key. Distinct keys are still merged together. A repository does not need to hold the entire configuration; it can contribute only the keys owned by that backend.
 
-## 9. Hỗ trợ application, profile và label đúng cách
+## 9. Supporting Application, Profile, and Label Properly
 
-Config Server truy vấn repository bằng ba selector:
+Config Server queries repositories using three selectors:
 
-- `application`: tên ứng dụng client.
-- `profile`: một hoặc nhiều profile phân tách bằng dấu phẩy.
-- `label`: phiên bản dữ liệu.
+- `application`: the client application name.
+- `profile`: one or more comma-separated profiles.
+- `label`: the data version.
 
-Custom repository cần xác định cách ánh xạ ba giá trị này vào mô hình dữ liệu riêng. Ví dụ:
+A custom repository needs to define how these three values map into its own data model. For example:
 
-| Selector Config Server | Cách ánh xạ trong kho nội bộ |
+| Config Server Selector | Mapping in Internal Store |
 |---|---|
 | `application=order-service` | `service_code = 'order-service'` |
-| `profile=prod,cloud` | Tìm cấu hình áp dụng cho cả profile chung và profile chuyên biệt theo thứ tự đã quy định |
-| `label=release-2026.11` | Lấy snapshot/revision `release-2026.11` |
+| `profile=prod,cloud` | Find configurations applicable to both shared and specialized profiles in defined order |
+| `label=release-2026.11` | Fetch snapshot/revision `release-2026.11` |
 
-Profile có thể chứa nhiều phần tử. Không nên coi cả chuỗi `prod,cloud` là một profile duy nhất nếu backend lưu profile riêng. Hãy chuẩn hóa danh sách, loại bỏ khoảng trắng thừa, xử lý thứ tự profile và định nghĩa quy tắc khi có key trùng.
+Profile can contain multiple elements. Do not treat the entire string `prod,cloud` as a single profile if the backend stores profiles separately. Normalize the list, trim excess whitespace, handle profile ordering, and define rules for overlapping keys.
 
-Label là một phần của contract versioning. Nếu backend không hỗ trợ label, cần quyết định rõ: chỉ chấp nhận label mặc định, ánh xạ label sang snapshot, hoặc từ chối label không được hỗ trợ. Không âm thầm bỏ qua label vì client có thể yêu cầu một revision cũ nhưng lại nhận dữ liệu mới nhất.
+Label is part of the versioning contract. If the backend does not support labels, decide explicitly: accept only the default label, map labels to snapshots, or reject unsupported labels. Do not silently ignore label because a client might request an old revision yet receive the latest data.
 
-Khi composite có nhiều repository, các backend phải tương thích với label mà client yêu cầu. Nếu Git có branch `main` nhưng một repository khác không có label đó và không có quy tắc ánh xạ, toàn bộ request composite có thể thất bại.
+When a composite has multiple repositories, all backends must be compatible with the label requested by the client. If Git has branch `main` while another repository lacks that label and has no mapping rule, the entire composite request may fail.
 
-## 10. Không có dữ liệu và lỗi backend là hai trường hợp khác nhau
+## 10. Missing Data and Backend Errors Are Different Cases
 
-Custom repository nên phân biệt:
+A custom repository should distinguish:
 
-| Trường hợp | Hành vi nên chọn |
+| Case | Recommended Behavior |
 |---|---|
-| Application không có key trong custom store nhưng nguồn khác có thể cung cấp | Trả Environment rỗng hoặc chỉ chứa property source có dữ liệu |
-| Application/profile/label không hợp lệ theo contract | Từ chối rõ ràng bằng exception phù hợp |
-| Database/API tạm thời không truy cập được | Báo lỗi backend; không giả vờ trả dữ liệu rỗng nếu nguồn là bắt buộc |
-| Credential hết hạn hoặc không có quyền | Báo lỗi xác thực/phân quyền và ghi log an toàn |
-| Dữ liệu có schema sai hoặc không thể parse | Báo lỗi dữ liệu; không trả một phần không hợp lệ mà không có chính sách |
+| Application has no keys in custom store, though other sources may provide them | Return an empty Environment or only property sources with data |
+| Application/profile/label is invalid per contract | Reject explicitly with an appropriate exception |
+| Database/API is temporarily unreachable | Report a backend error; do not pretend to return empty data if the source is required |
+| Expired credentials or insufficient permissions | Report an authentication/authorization error and log safely |
+| Data has invalid schema or cannot be parsed | Report a data error; do not return an invalid partial response without a policy |
 
-Composite mặc định fail khi một repository gặp lỗi trong lúc lấy dữ liệu. Điều này giúp tránh response thiếu một nguồn mà client nghĩ là đầy đủ.
+Composite fails by default when any repository encounters an error while fetching data. This prevents returning a response missing a source that the client assumes is complete.
 
-Có thể đặt:
+You can configure:
 
 ```yaml
 spring:
@@ -383,49 +383,49 @@ spring:
         fail-on-composite-error: false
 ```
 
-Khi tắt `fail-on-composite-error`, composite có thể tiếp tục với repository còn hoạt động. Chỉ dùng nếu nguồn bị lỗi thực sự là tùy chọn và ứng dụng có thể chạy an toàn khi thiếu dữ liệu của nguồn đó. Nếu custom repository chứa feature flag bắt buộc, endpoint thanh toán hoặc policy bảo mật, trả Environment thiếu có thể nguy hiểm hơn việc từ chối request.
+When `fail-on-composite-error` is disabled, the composite can proceed with the remaining working repositories. Use this only if the failing source is genuinely optional and the application can run safely without its data. If the custom repository contains required feature flags, payment endpoints, or security policies, returning an incomplete Environment can be more dangerous than rejecting the request.
 
-## 11. Khi nào custom repository cần `SearchPathLocator`?
+## 11. When Does a Custom Repository Need `SearchPathLocator`?
 
-Một custom repository cơ bản chỉ cần `EnvironmentRepository`. Một số backend tích hợp thêm `SearchPathLocator` để công bố search path hoặc vị trí tài nguyên mà backend sử dụng. Trong composite, Config Server có thể chọn `SearchPathCompositeEnvironmentRepository` nếu có repository hỗ trợ `SearchPathLocator`; nếu không, dùng `CompositeEnvironmentRepository` thông thường.
+A basic custom repository only needs `EnvironmentRepository`. Some built-in backends also implement `SearchPathLocator` to expose the search paths or resource locations they use. In a composite setup, Config Server may select `SearchPathCompositeEnvironmentRepository` if any repository supports `SearchPathLocator`; otherwise, it uses standard `CompositeEnvironmentRepository`.
 
-Chỉ implement `SearchPathLocator` khi custom backend thực sự có khái niệm search path cần expose. Không tạo search path giả để cố buộc composite chọn một implementation cụ thể. Dù chọn loại composite nào, contract chính vẫn là trả Environment và property source có thứ tự đúng.
+Implement `SearchPathLocator` only when the custom backend genuinely has a search path concept that needs to be exposed. Do not fabricate fake search paths just to force the composite to pick a specific implementation. Regardless of composite type, the primary contract remains returning Environment and properly ordered property sources.
 
-## 12. Bảo đảm tính nhất quán và hiệu năng của custom repository
+## 12. Ensuring Consistency and Performance of a Custom Repository
 
-Custom repository thường gọi database hoặc API trong mỗi lần Config Client yêu cầu cấu hình. Cần thiết kế nó như một backend production:
+A custom repository typically calls a database or API whenever Config Client requests configuration. Design it as a production backend:
 
-- Dùng connection pool và timeout hữu hạn.
-- Dùng query có tham số; không nối trực tiếp application/profile/label vào SQL.
-- Xác thực quyền đọc theo application hoặc tenant ở phía server.
-- Chỉ trả các key được phép phát hành cho Config Client tương ứng.
-- Không log secret hoặc raw payload chứa thông tin nhạy cảm.
-- Có cache nếu phù hợp, nhưng cache key phải gồm application, danh sách profile và label.
-- Đặt TTL/invalidation rõ ràng để tránh phục vụ revision cũ sau khi cập nhật.
-- Tránh cache dùng chung giữa tenant hoặc application khác nhau.
-- Nếu backend trả nhiều key, đọc chúng trong một transaction/snapshot nhất quán.
-- Đặt metric cho latency, lỗi, cache hit, revision và số property source.
+- Use connection pools and finite timeouts.
+- Use parameterized queries; never concatenate application/profile/label directly into SQL.
+- Enforce server-side read authorization by application or tenant.
+- Return only keys permitted for release to the respective Config Client.
+- Do not log secrets or raw payloads containing sensitive data.
+- Cache when appropriate, ensuring cache keys include application, profile list, and label.
+- Set explicit TTL/invalidation to avoid serving stale revisions after updates.
+- Avoid sharing cache entries across different tenants or applications.
+- If the backend returns multiple keys, read them within a consistent transaction/snapshot.
+- Emit metrics for latency, errors, cache hits, revisions, and property source counts.
 
-Một lỗi nguy hiểm là cache theo application nhưng bỏ profile hoặc label. Khi đó request `order-service/prod/main` có thể nhận dữ liệu của `order-service/dev/feature-x`. Cache key cần phản ánh đủ selector và mọi yếu tố bảo mật có ảnh hưởng tới response.
+A dangerous mistake is caching by application while omitting profile or label. Then a request for `order-service/prod/main` could receive data from `order-service/dev/feature-x`. Cache keys must reflect all selectors and any security attributes affecting the response.
 
-## 13. Kiểm thử custom repository
+## 13. Testing a Custom Repository
 
-Không chỉ kiểm thử rằng `findOne()` trả về một Map. Cần kiểm tra contract mà Config Client sẽ quan sát:
+Do not only test that `findOne()` returns a Map. Verify the contract observed by Config Client:
 
-- Application, profile và label được chuyển đúng.
-- Nhiều profile được phân tích đúng thứ tự.
-- Property source có tên ổn định và thứ tự đúng.
-- Key trùng giữa custom repo và Git/Vault được giải quyết đúng theo `Ordered`.
-- Không có dữ liệu trả Environment rỗng theo chính sách.
-- Backend timeout, lỗi quyền và dữ liệu sai được xử lý đúng.
-- Label không tồn tại không âm thầm trả revision khác.
-- Các request đồng thời cho hai application/tenant không rò dữ liệu chéo.
+- Application, profile, and label are forwarded accurately.
+- Multiple profiles are parsed in the exact order.
+- Property sources have stable names and exact ordering.
+- Key collisions between the custom repo and Git/Vault resolve according to `Ordered`.
+- Missing data returns an empty Environment per policy.
+- Backend timeouts, permission errors, and malformed data are handled properly.
+- Non-existent labels do not silently return another revision.
+- Concurrent requests for two applications/tenants do not leak data across each other.
 
-### Dùng `EnvironmentRepositoryComplianceTests`
+### Using `EnvironmentRepositoryComplianceTests`
 
-Spring Cloud Config cung cấp bộ kiểm thử tuân thủ trong test JAR của `spring-cloud-config-server`. Bộ `EnvironmentRepositoryComplianceTests` có thể ghi các file cấu hình mẫu vào backend, truy vấn custom repository và kiểm tra thứ tự property source cũng như giá trị mà client sẽ phân giải.
+Spring Cloud Config provides a compliance test suite in the test JAR of `spring-cloud-config-server`. `EnvironmentRepositoryComplianceTests` writes sample configuration files to the backend, queries the custom repository, and checks property source ordering as well as the values the client will resolve.
 
-Thêm test dependency:
+Add the test dependency:
 
 ```xml
 <dependency>
@@ -436,7 +436,7 @@ Thêm test dependency:
 </dependency>
 ```
 
-Tạo test fixture:
+Create a test fixture:
 
 ```java
 class TenantEnvironmentRepositoryComplianceTests
@@ -479,25 +479,25 @@ class TenantEnvironmentRepositoryComplianceTests
 }
 ```
 
-Fixture minh họa trên cần bổ sung import và store test phù hợp với dự án. Khai báo đúng `Capability` mà backend thật sự hỗ trợ; các scenario cần capability không được khai báo sẽ được bỏ qua. Nếu repository chủ ý có hành vi khác một scenario, override test đó và ghi rõ lý do thay vì bỏ qua kiểm thử chung một cách im lặng.
+The illustrative fixture above requires adding project-appropriate imports and a test store. Declare only the `Capability` values actually supported by the backend; scenarios requiring undeclared capabilities are skipped. If the repository intentionally differs from a scenario's behavior, override that test and document why instead of silently skipping common checks.
 
-## 14. Kiểm tra composite qua HTTP API
+## 14. Verifying the Composite via the HTTP API
 
-Sau khi bật composite profile và đăng ký custom bean, khởi động Config Server rồi gọi một request có application/profile/label cụ thể:
+After enabling the composite profile and registering the custom bean, start Config Server and invoke a request with a specific application/profile/label:
 
 ```bash
 curl -sS \
   http://localhost:8888/order-service/prod/main
 ```
 
-Response Environment cần cho thấy:
+The Environment response should show:
 
-1. `name`, `profiles` và `label` phản ánh request.
-2. `propertySources` có source từ Git và custom backend.
-3. Source có order cao hơn xuất hiện trước.
-4. Khi hai nguồn cùng khai báo một key, giá trị ở source đứng trước được client phân giải.
+1. `name`, `profiles`, and `label` reflect the request.
+2. `propertySources` contains sources from both Git and the custom backend.
+3. Higher-priority sources appear earlier.
+4. When two sources declare the same key, the value in the earlier source is resolved by the client.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```json
 {
@@ -522,60 +522,60 @@ Ví dụ rút gọn:
 }
 ```
 
-Ở ví dụ này, `orders.timeout` có giá trị hiệu lực `3s` vì custom source đứng trước Git. `orders.retry-limit` vẫn lấy từ Git vì custom source không khai báo khóa đó.
+In this example, `orders.timeout` resolves to `3s` because the custom source appears before Git. `orders.retry-limit` is still taken from Git since the custom source does not declare that key.
 
-Không chỉ kiểm tra HTTP 200. Hãy kiểm tra cả thứ tự `propertySources`, giá trị cuối cùng và metadata label/version nếu backend cung cấp.
+Do not check only HTTP 200. Verify `propertySources` ordering, final resolved values, and label/version metadata if provided by the backend.
 
-## 15. Troubleshooting khi custom repository không được ghép
+## 15. Troubleshooting When a Custom Repository Is Not Merged
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 |---|---|---|
-| Custom repository không xuất hiện | Bean không được đăng ký hoặc profile chứa bean không active | Kiểm tra component scan, `@Bean` và `spring.profiles.active` |
-| Chỉ trả custom source, không có Git | Default Git repository bị thay thế bởi custom bean hoặc composite profile chưa bật | Bật `composite` và khai báo backend Git trong danh sách composite |
-| Custom source luôn đứng cuối | Repository không implement `Ordered` hoặc trả `LOWEST_PRECEDENCE` | Implement `Ordered.getOrder()` với giá trị ưu tiên phù hợp |
-| Git luôn thắng custom dù đã đặt order | Order của bean và danh sách composite không như dự kiến; cấu hình bị override | Kiểm tra profile, bean thực tế và response `propertySources` |
-| Giá trị không đúng dù repository order đúng | Property source nội bộ của repository bị sắp sai | Kiểm tra thứ tự `Environment.add(...)` và precedence trong backend |
-| Request profile nhiều giá trị trả thiếu key | Chỉ xử lý profile đầu hoặc coi chuỗi comma là một profile | Parse danh sách profile và áp dụng quy tắc merge rõ ràng |
-| Label `main` hoạt động nhưng `release` thất bại | Backend custom không có hoặc không ánh xạ label đó | Đồng bộ label, ánh xạ snapshot hoặc trả lỗi rõ ràng |
-| Composite trả lỗi dù Git còn hoạt động | Custom backend ném exception hoặc label/backend khác thất bại | Kiểm tra log từng repository và quyết định fail-on-composite-error |
-| Response có cấu hình của tenant khác | Cache key hoặc authorization không bao gồm tenant/application | Sửa cache key, kiểm tra quyền và test isolation |
-| Response thiếu origin/source name | Custom source không đặt tên ổn định hoặc không lưu provenance | Đặt tên PropertySource có ý nghĩa và lưu metadata phù hợp |
+| Custom repository does not appear | Bean is not registered or profile containing the bean is inactive | Check component scan, `@Bean`, and `spring.profiles.active` |
+| Only custom source returned, no Git | Default Git repository replaced by custom bean or composite profile not enabled | Enable `composite` and declare Git backend in the composite list |
+| Custom source always appears last | Repository does not implement `Ordered` or returns `LOWEST_PRECEDENCE` | Implement `Ordered.getOrder()` with an appropriate priority value |
+| Git always beats custom despite setting order | Bean order and composite list order differ from expectations; configuration overridden | Check profiles, actual beans, and `propertySources` response |
+| Wrong values despite correct repository order | Repository's internal property sources sorted incorrectly | Check `Environment.add(...)` order and backend precedence |
+| Multi-value profile request returns missing keys | Only first profile processed or comma-separated string treated as one profile | Parse profile list and apply explicit merge rules |
+| Label `main` works but `release` fails | Custom backend lacks or fails to map that label | Synchronize labels, map snapshots, or return an explicit error |
+| Composite returns error even though Git works | Custom backend throws exception or another label/backend fails | Check logs per repository and decide on `fail-on-composite-error` |
+| Response contains another tenant's config | Cache key or authorization excludes tenant/application | Fix cache key, enforce authorization, and test isolation |
+| Response lacks origin/source name | Custom source lacks stable naming or fails to store provenance | Name PropertySource meaningfully and persist relevant metadata |
 
-## 16. Checklist trước khi đưa vào production
+## 16. Pre-Production Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Criteria |
 |---|---|
-| Contract | `findOne(application, profile, label)` trả `Environment` hợp lệ |
-| Registration | Custom bean được đăng ký đúng profile và xuất hiện trong composite |
-| Ordering | Implement `Ordered.getOrder()`; giá trị không trùng ngoài ý muốn |
-| Property source | Tên rõ ràng, nội dung đúng và thứ tự nội bộ đã kiểm thử |
-| Profile | Xử lý đúng một hoặc nhiều profile và quy tắc merge |
-| Label | Hỗ trợ hoặc từ chối label theo contract; không bỏ qua âm thầm |
-| Missing data | Có quy tắc rõ giữa Environment rỗng và lỗi backend |
-| Composite failure | `fail-on-composite-error` được chọn theo mức độ bắt buộc của nguồn |
-| Security | Query có tham số, authorization theo application/tenant và secret được bảo vệ |
-| Performance | Timeout, pool, cache key và invalidation được cấu hình |
-| Consistency | Đọc dữ liệu nhất quán và có revision/provenance khi cần |
-| Tests | Unit, integration, precedence conflict và compliance tests đều đạt |
-| Observability | Có log/metric cho latency, lỗi backend, cache và revision |
-| API verification | Environment API trả đúng source order và giá trị hiệu lực |
+| Contract | `findOne(application, profile, label)` returns a valid `Environment` |
+| Registration | Custom bean is registered under the right profile and appears in composite |
+| Ordering | Implements `Ordered.getOrder()`; values do not unintentionally collide |
+| Property source | Clear names, accurate contents, and tested internal ordering |
+| Profile | Properly handles single or multiple profiles and merge rules |
+| Label | Supports or rejects labels per contract; never silently ignored |
+| Missing data | Clear distinction between empty Environment and backend errors |
+| Composite failure | `fail-on-composite-error` chosen based on how critical the source is |
+| Security | Parameterized queries, application/tenant authorization, and protected secrets |
+| Performance | Timeouts, pooling, cache keys, and invalidation configured |
+| Consistency | Consistent reads with revision/provenance when needed |
+| Tests | Unit, integration, precedence conflict, and compliance tests all pass |
+| Observability | Logs/metrics cover latency, backend errors, caching, and revisions |
+| API verification | Environment API returns correct source order and effective values |
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Key Principles to Remember
 
-- Custom backend tích hợp với Config Server bằng `EnvironmentRepository` và trả về một `Environment` chứa `PropertySource`.
-- `findOne` nhận application, profile và label; phải xử lý đủ ba selector.
-- Custom bean được đưa vào composite khi composite profile và cấu hình bean phù hợp được kích hoạt.
-- Implement `org.springframework.core.Ordered` và dùng `getOrder()` để kiểm soát thứ tự; số càng nhỏ thì ưu tiên càng cao.
-- Custom repository không implement `Ordered` được đặt ở độ ưu tiên thấp nhất.
-- Repository order quyết định thứ tự backend; property source order quyết định thứ tự bên trong từng backend.
-- Danh sách composite khai báo backend tích hợp theo thứ tự ưu tiên; backend có label không tương thích có thể làm request composite thất bại.
-- Mặc định một repository lỗi có thể làm toàn bộ composite request thất bại; chỉ cho phép partial response khi nguồn đó thực sự tùy chọn.
-- Custom repository phải xử lý nhiều profile, label, missing data, timeout và lỗi quyền một cách tường minh.
-- Kiểm tra precedence bằng response `propertySources` và `EnvironmentRepositoryComplianceTests`, không chỉ kiểm tra endpoint trả HTTP 200.
+- A custom backend integrates with Config Server via `EnvironmentRepository` and returns an `Environment` containing `PropertySource` entries.
+- `findOne` accepts application, profile, and label; all three selectors must be handled.
+- Custom beans are included in the composite when the composite profile and proper bean configuration are active.
+- Implement `org.springframework.core.Ordered` and use `getOrder()` to control precedence; lower numbers mean higher priority.
+- A custom repository that does not implement `Ordered` is placed at lowest precedence.
+- Repository order governs backend ordering; property source order governs ordering within each backend.
+- The composite list declares built-in backends in priority order; a backend with an incompatible label can cause the composite request to fail.
+- By default, one failing repository can fail the entire composite request; allow partial responses only when that source is truly optional.
+- Custom repositories must handle multiple profiles, labels, missing data, timeouts, and permission errors explicitly.
+- Verify precedence using the `propertySources` response and `EnvironmentRepositoryComplianceTests`, not just checking that the endpoint returns HTTP 200.
 
-Tích hợp một custom repository không dừng ở việc trả một Map từ database hoặc API. Repository phải tuân thủ contract Environment, được đăng ký đúng vào composite và có thứ tự rõ ràng để các nguồn cùng phân giải một key theo quy tắc dự đoán được. Khi kiểm thử cả repository order lẫn property source order, Config Server có thể mở rộng thêm backend riêng mà vẫn giữ kết quả cấu hình nhất quán cho mọi Config Client.
+Integrating a custom repository does not stop at returning a Map from a database or API. The repository must obey the Environment contract, register properly into the composite, and declare explicit ordering so sources resolve overlapping keys predictably. When testing both repository order and property source order, Config Server can extend to custom backends while maintaining consistent configuration results for every Config Client.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config 5.1 — Custom Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/custom-enviroment-repository.html)
 - [Spring Cloud Config 5.1 — Composite Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/composite-repositories.html)

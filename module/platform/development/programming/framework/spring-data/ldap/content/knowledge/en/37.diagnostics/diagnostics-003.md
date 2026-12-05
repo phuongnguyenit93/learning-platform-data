@@ -1,70 +1,70 @@
-# DN bị lặp base, sai RDN hoặc escape không đúng
+# Duplicated Base in DN, Wrong RDN, or Improper Escaping
 
-## 1. Mục tiêu và tình huống chẩn đoán
+## 1. Objectives and Diagnostic Scenarios
 
-Trong **Spring Data LDAP**, một entry được xác định bằng **distinguished name (DN)**, không phải khóa số tự tăng như nhiều bảng quan hệ. DN biểu diễn đường đi trong cây LDAP; mỗi thành phần **relative distinguished name (RDN)** mô tả một cấp của đường đi. Các lớp Spring LDAP như `ContextSource`, `LdapTemplate`, Object-Directory Mapping (ODM) và `LdapRepository` giúp giảm mã JNDI, nhưng không thể tự đoán một DN được tạo sai.
+In **Spring Data LDAP**, an entry is identified by a **distinguished name (DN)** rather than an auto-incrementing numeric key as in many relational tables. A DN represents the path in the LDAP tree; each **relative distinguished name (RDN)** component describes one level of that path. Spring LDAP classes such as `ContextSource`, `LdapTemplate`, Object-Directory Mapping (ODM), and `LdapRepository` reduce JNDI boilerplate, but they cannot guess an incorrectly constructed DN.
 
-Ba nhóm lỗi dễ gặp là:
+Three common error categories are:
 
-1. **Lặp base DN**: cấu hình kết nối đã có `dc=example,dc=org` nhưng code lại truyền thêm đầy đủ base đó, khiến hệ thống tìm sai nhánh.
-2. **Sai RDN**: thiếu `uid=...`, đảo vị trí các thành phần, dùng nhầm `cn` thay vì `uid` hoặc đặt chỉ số `@DnAttribute` sai.
-3. **Escape sai**: tự ghép DN bằng chuỗi chứa dấu phẩy, dấu cộng, dấu gạch chéo ngược, khoảng trắng đặc biệt; đôi khi còn nhầm cách escape DN với LDAP search filter.
+1. **Duplicated base DN**: the connection configuration already sets `dc=example,dc=org`, yet application code passes that full base again, causing the system to search the wrong branch.
+2. **Wrong RDN**: missing `uid=...`, reversed component order, using `cn` instead of `uid`, or specifying an incorrect `@DnAttribute` index.
+3. **Improper escaping**: building DNs via string concatenation with values containing commas, plus signs, backslashes, or special whitespace; sometimes also confusing DN escaping with LDAP search filter escaping.
 
-Một lỗi có thể hiển thị thành `NameNotFoundException`, `InvalidNameException`, `NameAlreadyBoundException`, lỗi schema hoặc chỉ đơn giản là trả về danh sách rỗng. Cần phân biệt **vị trí đang truy cập**, **cú pháp DN** và **điều kiện tìm kiếm** trước khi chỉnh code.
+An error may surface as `NameNotFoundException`, `InvalidNameException`, `NameAlreadyBoundException`, a schema error, or simply return an empty list. Distinguish between **target location**, **DN syntax**, and **search criteria** before modifying code.
 
-### Dữ liệu mẫu xuyên suốt
+### Sample Data Used Throughout
 
 ```text
 dc=example,dc=org                            (base DN)
-└── ou=people                                (nhánh chứa người dùng)
-    ├── uid=linh                             (entry người dùng)
+└── ou=people                                (branch containing users)
+    ├── uid=linh                             (user entry)
     ├── uid=an
     └── uid=nguyen.tran
 
-DN đầy đủ của Linh:
+Linh's full DN:
 uid=linh,ou=people,dc=example,dc=org
 
-DN tương đối với base dc=example,dc=org:
+DN relative to base dc=example,dc=org:
 uid=linh,ou=people
 
-RDN của chính entry Linh:
+RDN of Linh's entry itself:
 uid=linh
 ```
 
-Entry `uid=linh` có thể sử dụng các `objectClass` `top`, `person`, `organizationalPerson` và `inetOrgPerson`, cùng những thuộc tính như `uid`, `cn`, `sn` và `mail`. RDN và thuộc tính phải phù hợp với schema của directory; thao tác thành công còn phụ thuộc vào quyền bind, ACL và việc entry thực sự tồn tại.
+The `uid=linh` entry can use the `objectClass` values `top`, `person`, `organizationalPerson`, and `inetOrgPerson`, along with attributes such as `uid`, `cn`, `sn`, and `mail`. RDNs and attributes must match the directory schema; operation success also depends on bind permissions, ACLs, and the entry actually existing.
 
-## 2. Hiểu cấu trúc DN trước khi sửa lỗi
+## 2. Understanding DN Structure Before Fixing Errors
 
-DN LDAP có cú pháp phân cấp; khi viết thành chuỗi, **entry cụ thể nhất nằm bên trái** và phần gốc nằm bên phải:
+LDAP DNs follow a hierarchical syntax; when written as a string, the **most specific entry is on the left** and the root is on the right:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 └──────┘ └───────┘ └────────────────┘
-  RDN     cha gần      base/root
-  entry   nhất
+  RDN     closest      base/root
+  entry   parent
 ```
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 | --- | --- | --- |
-| DN đầy đủ (*full DN*) | `uid=linh,ou=people,dc=example,dc=org` | Tên entry khi tham chiếu từ gốc directory. |
-| Base DN của kết nối | `dc=example,dc=org` | Gốc dùng cho các thao tác tương đối trong `ContextSource`. |
-| DN tương đối (*relative DN*) | `uid=linh,ou=people` | Phần đường dẫn còn lại khi đã có base của kết nối. |
-| RDN entry | `uid=linh` | Thành phần định danh gần entry nhất. |
-| Parent DN | `ou=people,dc=example,dc=org` | Entry cha trực tiếp. |
-| Search base | `ou=people` | Vùng bắt đầu tìm kiếm, thường tương đối với base của `ContextSource`. |
-| LDAP filter | `(uid=linh)` | Điều kiện tìm; **không phải DN**. |
+| Full DN | `uid=linh,ou=people,dc=example,dc=org` | Entry name referenced from the directory root. |
+| Connection base DN | `dc=example,dc=org` | Root used for relative operations in `ContextSource`. |
+| Relative DN | `uid=linh,ou=people` | Remaining path once the connection base is configured. |
+| Entry RDN | `uid=linh` | Identifying component closest to the entry. |
+| Parent DN | `ou=people,dc=example,dc=org` | Immediate parent entry. |
+| Search base | `ou=people` | Starting point for a search, usually relative to the `ContextSource` base. |
+| LDAP filter | `(uid=linh)` | Search condition; **not a DN**. |
 
-Đừng cắt DN theo dấu phẩy bằng `split(",")`. Một giá trị RDN hợp lệ có thể chứa dấu phẩy được escape, ví dụ `cn=Doe\, Jane,ou=people,dc=example,dc=org`; chia chuỗi thô sẽ làm vỡ một RDN thành hai phần sai.
+Never split a DN on commas using `split(",")`. A valid RDN value may contain an escaped comma, such as `cn=Doe\, Jane,ou=people,dc=example,dc=org`; naive string splitting breaks one RDN into two invalid parts.
 
-### 2.1. Thứ tự RDN trong JNDI
+### 2.1. RDN Indexing Order in JNDI
 
-`javax.naming.ldap.LdapName` biểu diễn DN như một `Name` với thứ tự index bên trong từ thành phần ít cụ thể nhất đến cụ thể nhất. Với:
+`javax.naming.ldap.LdapName` represents a DN as a `Name` indexed internally from the least specific component to the most specific component. Given:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 ```
 
-thì `getRdn(0)` là `dc=org`, còn `getRdn(name.size() - 1)` là `uid=linh`. Đừng suy đoán rằng RDN đầu tiên xuất hiện ở bên trái chuỗi luôn tương ứng với `getRdn(0)` trong JNDI.
+`getRdn(0)` is `dc=org`, while `getRdn(name.size() - 1)` is `uid=linh`. Do not assume the leftmost RDN in the string corresponds to `getRdn(0)` in JNDI.
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -80,13 +80,13 @@ System.out.println(leafMost.getType());       // uid
 System.out.println(leafMost.getValue());      // linh
 ```
 
-Đối với DN có RDN nhiều thuộc tính như `cn=Linh+uid=linh,...`, một `Rdn` có thể chứa **nhiều attribute type/value**; không được coi dấu `+` chưa escape luôn là một phần giá trị của `cn`.
+For DNs with multi-valued RDNs like `cn=Linh+uid=linh,...`, a single `Rdn` can contain **multiple attribute types/values**; an unescaped `+` must not be treated as part of the `cn` value.
 
-## 3. Lỗi 1: base DN bị lặp
+## 3. Error 1: Duplicated Base DN
 
-### 3.1. Cách lỗi hình thành
+### 3.1. How the Error Occurs
 
-Spring Boot cấu hình:
+Spring Boot configuration:
 
 ```yaml
 spring:
@@ -97,7 +97,7 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Khi `ContextSource` đã có `base=dc=example,dc=org`, những DN trong các thao tác thông thường của `LdapTemplate` sẽ được hiểu **tương đối với base này**. Ví dụ đúng:
+Once `ContextSource` has `base=dc=example,dc=org`, DNs in standard `LdapTemplate` operations are interpreted **relative to this base**. Correct example:
 
 ```java
 import javax.naming.Name;
@@ -110,63 +110,63 @@ Name relativeDn = LdapNameBuilder.newInstance("ou=people")
 ldapTemplate.lookupContext(relativeDn);
 ```
 
-DN này biểu diễn `uid=linh,ou=people`; kết hợp với base của `ContextSource` để trỏ đến entry đầy đủ `uid=linh,ou=people,dc=example,dc=org`.
+This DN represents `uid=linh,ou=people`; combined with the `ContextSource` base, it points to the full entry `uid=linh,ou=people,dc=example,dc=org`.
 
-Đoạn code sau thường gây lỗi:
+The following code commonly fails:
 
 ```java
-// SAI nếu ldapTemplate dùng ContextSource có base=dc=example,dc=org:
+// WRONG if ldapTemplate uses a ContextSource with base=dc=example,dc=org:
 ldapTemplate.lookupContext(
     "uid=linh,ou=people,dc=example,dc=org"
 );
 ```
 
-Khi base bị cộng thêm một lần nữa, server có thể nhận yêu cầu ở vị trí tương đương:
+When the base is appended a second time, the server receives a request targeting the equivalent of:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org,dc=example,dc=org
                                      ^^^^^^^^^^^^^^^^^^
-                                     base bị lặp
+                                     duplicated base
 ```
 
-Do entry không ở nhánh này, kết quả thường là `NameNotFoundException` hoặc tìm kiếm rỗng, tùy thao tác và cách provider xử lý. **Không nên sửa bằng cách tự tạo nhánh trùng**; cần xác định thao tác nào đã thêm base.
+Because no entry resides at that branch, the outcome is usually `NameNotFoundException` or an empty search, depending on the operation and provider behavior. **Do not fix this by creating a duplicate branch**; identify which layer appended the base.
 
-### 3.2. Ba nơi thường vô tình thêm base
+### 3.2. Three Places That Commonly Append the Base Accidentally
 
-| Nơi cấu hình/viết code | Ví dụ gây lỗi | Cách dùng khi base kết nối đã là `dc=example,dc=org` |
+| Config/Code Location | Problematic Example | Correct Usage When Connection Base Is `dc=example,dc=org` |
 | --- | --- | --- |
-| `spring.ldap.base` | Đúng là `dc=example,dc=org`, nhưng caller lại truyền full DN. | Caller truyền `uid=linh,ou=people`. |
-| `@Entry(base = ...)` trong ODM | `@Entry(base="ou=people,dc=example,dc=org")`. | `@Entry(base="ou=people")`. |
+| `spring.ldap.base` | Correctly `dc=example,dc=org`, but caller passes full DN. | Caller passes `uid=linh,ou=people`. |
+| `@Entry(base = ...)` in ODM | `@Entry(base="ou=people,dc=example,dc=org")`. | `@Entry(base="ou=people")`. |
 | `LdapQueryBuilder.base(...)` | `query().base("ou=people,dc=example,dc=org")`. | `query().base("ou=people")`. |
-| `LdapNameBuilder` trong service | `newInstance("dc=example,dc=org").add("ou","people")...` rồi truyền thẳng vào `LdapTemplate`. | `newInstance("ou=people").add("uid", uid)`. |
+| `LdapNameBuilder` in service | `newInstance("dc=example,dc=org").add("ou","people")...` passed directly to `LdapTemplate`. | `newInstance("ou=people").add("uid", uid)`. |
 
-Tài liệu Spring LDAP có những ví dụ xây **full DN** bằng `LdapNameBuilder.newInstance(BASE_DN)`. Những ví dụ đó đúng khi ứng dụng **cần giá trị DN đầy đủ** (chẳng hạn thuộc tính `member` của một nhóm), hoặc khi `ContextSource` chưa thiết lập base tương ứng. Không nên bê nguyên DN đầy đủ vào lời gọi `LdapTemplate` trong một ứng dụng đã cấu hình base DN.
+Spring LDAP documentation includes examples building a **full DN** with `LdapNameBuilder.newInstance(BASE_DN)`. Those examples apply when the application **needs a full DN value** (such as the `member` attribute of a group), or when `ContextSource` has no base configured. Do not pass a full DN directly into `LdapTemplate` calls in an application that already configures a base DN.
 
-### 3.3. Khi nào phải dùng full DN?
+### 3.3. When Is a Full DN Required?
 
-Một số thuộc tính LDAP chứa **DN làm dữ liệu**, chẳng hạn `member` của `groupOfNames`. Trong trường hợp đó, giá trị thuộc tính phải là DN đầy đủ theo schema/khả năng directory:
+Some LDAP attributes store **DNs as data**, such as `member` in `groupOfNames`. In that case, the attribute value must be a full DN per the schema/directory requirements:
 
 ```java
 import javax.naming.Name;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-// Dùng cho thao tác lookup (tương đối với ContextSource base):
+// Used for lookup operations (relative to ContextSource base):
 Name lookupDn = LdapNameBuilder.newInstance("ou=people")
     .add("uid", "linh")
     .build();
 
-// Dùng làm GIÁ TRỊ thuộc tính member (full DN):
+// Used as the VALUE of the member attribute (full DN):
 Name memberDn = LdapNameBuilder.newInstance("dc=example,dc=org")
     .add("ou", "people")
     .add("uid", "linh")
     .build();
 ```
 
-Phân biệt rõ **DN làm đối số vị trí thao tác** và **DN làm giá trị một attribute**. Cách chọn phụ thuộc loại API và contract mà server/attribute yêu cầu.
+Clearly distinguish **a DN used as an operation target argument** from **a DN stored as an attribute value**. The right choice depends on the API method and the contract required by the server/attribute.
 
-### 3.4. Chuyển full DN thành relative DN một cách có kiểm tra
+### 3.4. Converting a Full DN to a Relative DN with Validation
 
-Nếu nhận từ một hệ thống khác DN đầy đủ, hãy parse và kiểm tra gốc trước khi loại bỏ phần base:
+If you receive a full DN from another system, parse and verify the root before stripping the base:
 
 ```java
 import javax.naming.InvalidNameException;
@@ -181,17 +181,17 @@ public final class LdapDnNormalizer {
         LdapName full = new LdapName(fullDn);
         LdapName base = new LdapName(baseDn);
 
-        // LdapName đánh số thành phần từ root (bên phải chuỗi).
+        // LdapName indexes components starting from the root (right side of string).
         if (!full.startsWith(base)) {
             throw new IllegalArgumentException(
-                "DN nằm ngoài base được cấu hình");
+                "DN is outside the configured base");
         }
         return full.getSuffix(base.size());
     }
 }
 ```
 
-Ví dụ:
+Example:
 
 ```text
 fullDn = uid=linh,ou=people,dc=example,dc=org
@@ -199,33 +199,33 @@ baseDn = dc=example,dc=org
 result = uid=linh,ou=people
 ```
 
-Giải pháp này tránh xóa đoạn chuỗi theo cách `fullDn.replace(baseDn, "")`, vốn có thể xóa nhầm, làm rơi dấu phẩy hoặc xử lý sai dấu escape. **Quan trọng:** từ chối DN nằm ngoài base cho phép; không tự lấy phần đuôi mơ hồ rồi gửi đến directory.
+This approach avoids stripping text via `fullDn.replace(baseDn, "")`, which can delete the wrong occurrence, leave dangling commas, or mishandle escaped characters. **Important:** reject DNs outside the allowed base; never extract an ambiguous suffix and send it to the directory.
 
-## 4. Lỗi 2: RDN sai kiểu hoặc sai thứ tự
+## 4. Error 2: Wrong RDN Type or Order
 
-### 4.1. RDN là thành phần định danh, không phải nhãn tùy ý
+### 4.1. An RDN Is an Identifying Component, Not an Arbitrary Label
 
-Giả sử entry thật có DN:
+Suppose the real entry has DN:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 ```
 
-Các DN dưới đây có thể **đúng cú pháp** nhưng trỏ đến **entry khác**:
+The following DNs may be **syntactically valid** yet point to a **different entry**:
 
-| DN được xây | Vấn đề |
+| Constructed DN | Problem |
 | --- | --- |
-| `cn=Linh Nguyen,ou=people,dc=example,dc=org` | Dùng `cn` làm RDN trong khi entry hiện có được đặt tên bằng `uid`. |
-| `ou=people,uid=linh,dc=example,dc=org` | Đảo thứ tự cha và con; cấu trúc nhánh khác. |
-| `uid=linh,ou=groups,dc=example,dc=org` | Đúng RDN nhưng sai nhánh. |
-| `uid=linh,dc=example,dc=org` | Thiếu OU chứa entry. |
-| `uid=LINH,ou=people,dc=example,dc=org` | Có thể được coi tương đương hay khác tùy matching rule của attribute/server; không tùy tiện suy luận. |
+| `cn=Linh Nguyen,ou=people,dc=example,dc=org` | Uses `cn` as RDN while the existing entry is named by `uid`. |
+| `ou=people,uid=linh,dc=example,dc=org` | Swaps parent and child order; different tree structure. |
+| `uid=linh,ou=groups,dc=example,dc=org` | Right RDN but wrong branch. |
+| `uid=linh,dc=example,dc=org` | Missing the containing OU. |
+| `uid=LINH,ou=people,dc=example,dc=org` | May be treated as equivalent or distinct depending on attribute/server matching rules; do not assume. |
 
-Không thể sửa mọi lỗi này bằng cách “escape thêm” vì về mặt cú pháp nhiều DN trong bảng đã hợp lệ. Cần kiểm tra **DN entry thật, schema và quy tắc định danh**.
+None of these can be fixed by "more escaping" because many DNs in the table are already syntactically valid. You must verify **the real entry DN, schema, and naming convention**.
 
-### 4.2. Xây RDN bằng API có cấu trúc
+### 4.2. Building RDNs with a Structured API
 
-`LdapNameBuilder` của Spring LDAP thêm thành phần mới vào **bên trái chuỗi hiển thị**:
+Spring LDAP's `LdapNameBuilder` prepends each new component to the **left side of the string representation**:
 
 ```java
 import javax.naming.Name;
@@ -240,31 +240,31 @@ Name dn = LdapNameBuilder.newInstance("dc=example,dc=org")
 System.out.println(dn);
 ```
 
-Nếu viết ngược:
+If written in reverse order:
 
 ```java
-// SAI về vị trí OU/UID trong ví dụ người dùng:
+// WRONG OU/UID order for this user example:
 Name wrong = LdapNameBuilder.newInstance("dc=example,dc=org")
     .add("uid", "linh")
     .add("ou", "people")
     .build();
-// Kết quả: ou=people,uid=linh,dc=example,dc=org
+// Result: ou=people,uid=linh,dc=example,dc=org
 ```
 
-Vì vậy, hãy bắt đầu từ gốc, thêm từng OU theo thứ tự từ ngoài vào trong, rồi thêm RDN entry cuối cùng. Khi gọi `LdapTemplate` với base có sẵn, bắt đầu từ OU tương đối và thêm leaf RDN, không lặp lại `dc=...`.
+Therefore, start from the root, add each OU from outer to inner, and add the entry RDN last. When calling `LdapTemplate` with a configured base, start from the relative OU and add the leaf RDN without repeating `dc=...`.
 
-### 4.3. Tên RDN phải khớp với schema và dữ liệu
+### 4.3. RDN Names Must Match the Schema and Data
 
-Một entry người dùng với các object class `person` và `inetOrgPerson` có thể chứa `uid`, `cn`, `sn`, `mail`. Tuy nhiên:
+A user entry with object classes `person` and `inetOrgPerson` may contain `uid`, `cn`, `sn`, and `mail`. However:
 
-- `cn` là tên hiển thị, **không tự động** là RDN; nếu entry được tạo dưới `uid=...` thì lookup bằng `cn=...` không trỏ đến cùng entry.
-- Thuộc tính xuất hiện trong RDN cần nhất quán với entry, cú pháp và schema; server có thể trả lỗi `namingViolation`, `constraintViolation` hoặc lỗi khác nếu tên không hợp lệ.
-- Không đổi UID như một field thường nếu UID là một phần DN. Đổi RDN cần thao tác **Modify DN / rename**, có thể ảnh hưởng các DN được nhóm hoặc hệ thống khác tham chiếu.
-- Không tự động đổi `cn` thành `uid` khi thấy lookup thất bại: phải kiểm tra quy ước đặt tên của directory thực tế.
+- `cn` is a display name and is **not automatically** the RDN; if an entry was created under `uid=...`, looking up `cn=...` will not point to the same entry.
+- The attribute used in the RDN must be consistent with the entry, syntax, and schema; the server may return `namingViolation`, `constraintViolation`, or another error if the name is invalid.
+- Do not update `uid` as a regular field if `uid` is part of the DN. Changing an RDN requires a **Modify DN / rename** operation, which can affect DNs referenced by groups or other systems.
+- Do not blindly swap `cn` to `uid` when a lookup fails: verify the naming convention of the actual directory.
 
-### 4.4. Sai index trong ODM @DnAttribute
+### 4.4. Wrong Index in ODM `@DnAttribute`
 
-Spring LDAP ODM có thể dùng `@Entry` và `@DnAttribute` để tính DN từ field của entity:
+Spring LDAP ODM can use `@Entry` and `@DnAttribute` to compute the DN from entity fields:
 
 ```java
 import javax.naming.Name;
@@ -292,19 +292,19 @@ public class DirectoryPerson {
     private String surname;
 
     public DirectoryPerson() {}
-    // Getters/setters cho các field cần được bổ sung trong dự án thực tế.
+    // Getters/setters for fields should be added in a real project.
 }
 ```
 
-Khi `@Entry(base="ou=people")` và chỉ có một thành phần RDN động `uid=...`, `index=0` là vị trí thích hợp trong DN tính từ các field `@DnAttribute`.
+When `@Entry(base="ou=people")` and there is only one dynamic RDN component `uid=...`, `index=0` is the appropriate position in the DN computed from `@DnAttribute` fields.
 
-Với DN phức tạp hơn:
+For a deeper DN:
 
 ```text
 uid=linh,ou=engineering,dc=example,dc=org
 ```
 
-thứ tự `@DnAttribute(index=...)` của **các thành phần được tính** cần theo thứ tự gốc đến lá. Theo ví dụ ODM của Spring LDAP, `ou` ở `index=0` và `uid` ở `index=1`:
+the `@DnAttribute(index=...)` ordering of **computed components** must go from root to leaf. Following the Spring LDAP ODM convention, `ou` is at `index=0` and `uid` is at `index=1`:
 
 ```java
 @DnAttribute(value = "ou", index = 0)
@@ -314,50 +314,50 @@ private String department;
 private String uid;
 ```
 
-Đây là **minh họa khác** với entity `@Entry(base="ou=people")` ở trên: để `department` là thành phần động, base của entity sẽ không chứa sẵn `ou=engineering`. Đừng vừa đưa OU vào `@Entry.base` vừa tính lại cùng OU qua `@DnAttribute`.
+This is a **different illustration** from the `@Entry(base="ou=people")` entity above: for `department` to be a dynamic component, the entity's base must not already include `ou=engineering`. Do not put the same OU in `@Entry.base` and also compute it via `@DnAttribute`.
 
-Khi kiểm tra ODM, đối chiếu `@Entry.base`, mọi `@DnAttribute`, giá trị field tại thời điểm `save()`, DN ở `@Id` và cấu trúc entry thực tế. Chỉ sửa annotation khi đã xác định đúng tầng gây lỗi.
+When debugging ODM, inspect `@Entry.base`, every `@DnAttribute`, field values at `save()` time, the DN in `@Id`, and the real entry structure. Only edit annotations once you have pinpointed the exact failing layer.
 
-## 5. Lỗi 3: không escape hoặc escape sai trong DN
+## 5. Error 3: Unescaped or Improperly Escaped DNs
 
-### 5.1. Cú pháp escape DN theo RFC 4514
+### 5.1. DN Escaping Syntax per RFC 4514
 
-Giá trị RDN có thể chứa ký tự mang ý nghĩa cú pháp trong chuỗi DN. Ví dụ tên hiển thị `Doe, Jane` có dấu phẩy, nên chuỗi DN sau **không đúng với một RDN `cn` duy nhất**:
+An RDN value may contain characters with syntactic meaning in a DN string. For instance, display name `Doe, Jane` contains a comma, so the following DN string is **incorrect for a single `cn` RDN**:
 
 ```text
 cn=Doe, Jane,ou=people,dc=example,dc=org
 ```
 
-Nó có thể bị parse thành các thành phần không hợp lệ. Chuỗi DN đúng có thể là:
+It may be parsed into invalid components. A valid DN string is:
 
 ```text
 cn=Doe\, Jane,ou=people,dc=example,dc=org
 ```
 
-Những ký tự cần chú ý trong giá trị RDN theo RFC 4514:
+Characters requiring attention in RDN values per RFC 4514:
 
-| Đầu vào | Ý nghĩa/điều kiện | Cách biểu diễn minh họa |
+| Input | Meaning/Condition | Illustrative Representation |
 | --- | --- | --- |
-| Dấu phẩy `,` | Phân tách các RDN. | `cn=Doe\, Jane` |
-| Dấu cộng `+` | Phân tách nhiều attribute trong một RDN. | `cn=R\+D` |
-| Dấu gạch chéo ngược `\` | Ký tự escape. | `cn=A\\B` |
-| Dấu ngoặc kép `"` | Ký tự cần escape trong giá trị. | `cn=He said \"Hi\"` |
-| Dấu chấm phẩy `;`, `<`, `>` | Ký tự cú pháp cần escape. | `cn=A\;B` |
-| Dấu cách **đầu** giá trị | Phải escape. | `cn=\ Linh` |
-| Dấu cách **cuối** giá trị | Phải escape. | `cn=Linh\ ` |
-| Dấu `#` ở **đầu** giá trị | Phải escape để tránh hiểu là dạng hexstring. | `cn=\#Admin` |
-| Ký tự NUL | Phải biểu diễn an toàn bằng escape hex. | `\00` |
+| Comma `,` | Separates RDNs. | `cn=Doe\, Jane` |
+| Plus sign `+` | Separates multiple attributes in a single RDN. | `cn=R\+D` |
+| Backslash `\` | Escape character. | `cn=A\\B` |
+| Double quote `"` | Character requiring escaping in values. | `cn=He said \"Hi\"` |
+| Semicolon `;`, `<`, `>` | Syntactic characters requiring escaping. | `cn=A\;B` |
+| **Leading** space in value | Must be escaped. | `cn=\ Linh` |
+| **Trailing** space in value | Must be escaped. | `cn=Linh\ ` |
+| **Leading** `#` in value | Must be escaped to avoid hexstring interpretation. | `cn=\#Admin` |
+| NUL character | Must be safely hex-escaped. | `\00` |
 
-Không phải mọi ký tự trong bảng đều phải escape ở **mọi vị trí**: ví dụ dấu `#` ở giữa giá trị thường không bắt buộc escape. Ký tự `=` bên trong giá trị có thể được escape; dùng thư viện dựng DN sẽ giúp tránh phải tự nhớ các quy tắc chi tiết.
+Not every character in this table must be escaped in **every position**: for example, `#` in the middle of a value generally does not require escaping. An `=` inside a value may be escaped; using a DN builder library avoids having to memorize every detailed rule.
 
-### 5.2. Phân biệt escape của DN và escape của Java String
+### 5.2. Distinguishing DN Escaping from Java String Escaping
 
-Trong **chuỗi DN thực tế**, một dấu gạch chéo ngược `\` đứng trước dấu phẩy biểu diễn dấu phẩy thuộc giá trị. Nhưng trong **Java source code**, dấu `\` cũng là ký tự escape của chuỗi Java, nên phải viết hai dấu:
+In an **actual DN string**, a single backslash `\` before a comma represents a literal comma inside the value. However, in **Java source code**, `\` is also the Java string escape character, so you must write two backslashes:
 
 ```java
 import javax.naming.ldap.LdapName;
 
-// Java source chứa hai dấu \\ để tạo một dấu \ trong chuỗi DN.
+// Java source contains two backslashes \\ to produce one \ in the DN string.
 LdapName dn = new LdapName(
     "cn=Doe\\, Jane,ou=people,dc=example,dc=org"
 );
@@ -366,11 +366,11 @@ System.out.println(dn.getRdn(dn.size() - 1).getValue());
 // Doe, Jane
 ```
 
-Truyền `"cn=Doe\, Jane,..."` trực tiếp vào Java String sẽ không hợp lệ vì `\,` không phải escape sequence hợp lệ trong Java. Ngược lại, đưa sẵn dấu backslash vào **giá trị thô** rồi tiếp tục chạy một hàm escape DN sẽ có nguy cơ **double escaping** và làm giá trị thực bị đổi.
+Putting `"cn=Doe\, Jane,..."` directly in a Java String will not compile because `\,` is not a valid Java escape sequence. Conversely, inserting backslashes into a **raw value** and then passing it to a DN escaping method risks **double escaping** and changing the actual value.
 
-### 5.3. Dùng LdapNameBuilder thay vì tự nối chuỗi
+### 5.3. Using LdapNameBuilder Instead of String Concatenation
 
-`LdapNameBuilder.add(String, Object)` nhận **tên attribute và giá trị thô**; builder sẽ biểu diễn RDN hợp lệ:
+`LdapNameBuilder.add(String, Object)` accepts an **attribute name and a raw value**; the builder produces a valid RDN representation:
 
 ```java
 import javax.naming.Name;
@@ -385,7 +385,7 @@ System.out.println(safe);
 // cn=Doe\, Jane,ou=people
 ```
 
-Ví dụ cần kiểm chứng thêm:
+Another example worth verifying:
 
 ```java
 String rawUid = "a+b";
@@ -393,56 +393,56 @@ Name safeUid = LdapNameBuilder.newInstance("ou=people")
     .add("uid", rawUid)
     .build();
 
-// RDN có một attribute uid mang giá trị "a+b",
-// không phải RDN có hai attribute ghép bằng dấu +.
+// RDN has one uid attribute with value "a+b",
+// not an RDN with two attributes joined by +.
 ```
 
-Không nên biến `rawCn` thành `"Doe\\, Jane"` **trước khi** đưa vào `add("cn", rawCn)`. Đối số `value` phải là giá trị thật chưa escape; builder chịu trách nhiệm encoding.
+Do not turn `rawCn` into `"Doe\\, Jane"` **before** passing it to `add("cn", rawCn)`. The `value` argument must be the real unescaped value; the builder is responsible for encoding.
 
-### 5.4. Khi nào dùng LdapName, Rdn.escapeValue?
+### 5.4. When to Use LdapName vs. Rdn.escapeValue?
 
-Nếu đã nhận **một chuỗi DN hợp lệ, có cấu trúc đầy đủ** từ nguồn tin cậy, `new LdapName(dnText)` dùng để parse và xác minh cú pháp. Nếu đang có **giá trị field thô** như UID/tên người dùng, dùng `LdapNameBuilder.add("uid", value)` để tạo thành phần đúng.
+If you receive a **valid, fully structured DN string** from a trusted source, use `new LdapName(dnText)` to parse and validate its syntax. If you have a **raw field value** such as a UID or user name, use `LdapNameBuilder.add("uid", value)` to build the proper component.
 
-JNDI còn có `javax.naming.ldap.Rdn.escapeValue(Object value)` khi cần escape đúng **một giá trị RDN**. Nhưng **không** dùng nó để escape **toàn bộ DN**, bởi thao tác đó sẽ escape luôn dấu phẩy phân tách RDN và tạo nghĩa khác.
+JNDI also offers `javax.naming.ldap.Rdn.escapeValue(Object value)` when you need to escape **a single RDN value**. However, **never** use it to escape an **entire DN**, because doing so escapes the RDN-separating commas and changes the meaning.
 
 ```java
 import javax.naming.ldap.Rdn;
 
 String safeValue = Rdn.escapeValue("Doe, Jane");
-// Có thể dùng để tạo MỘT thành phần RDN; ví dụ này
-// minh họa ý nghĩa, còn LdapNameBuilder phù hợp hơn.
+// Can be used to construct ONE RDN component; this example
+// illustrates the semantics, while LdapNameBuilder is preferable.
 System.out.println("cn=" + safeValue);
 ```
 
-### 5.5. Tránh double escape
+### 5.5. Avoiding Double Escaping
 
-Đối chiếu:
+Comparison:
 
 ```text
-Giá trị đầu vào thực sự:     Doe, Jane
-Chuỗi DN biểu diễn đúng:     cn=Doe\, Jane
-Giá trị đầu vào đã escape:   Doe\, Jane
-Nếu builder escape lần nữa:  cn=Doe\\\, Jane  (giá trị khác)
+Actual raw input value:      Doe, Jane
+Valid DN string form:        cn=Doe\, Jane
+Pre-escaped input value:     Doe\, Jane
+If builder escapes again:    cn=Doe\\\, Jane  (different value)
 ```
 
-Thông điệp chính: **dữ liệu thô đi vào builder**, còn **chuỗi DN đã encode đi vào parser**. Đừng luân phiên encode/decode bằng các phép `replace()` thủ công.
+Core rule: **raw data goes into builders**, while **encoded DN strings go into parsers**. Never alternate encoding/decoding with manual `replace()` calls.
 
-## 6. Phân biệt DN escaping với LDAP filter escaping
+## 6. Distinguishing DN Escaping from LDAP Filter Escaping
 
-DN dùng quy tắc **RFC 4514**, còn filter tìm kiếm dùng **RFC 4515**. Đây là hai ngữ pháp khác nhau.
+DNs follow **RFC 4514**, whereas search filters follow **RFC 4515**. These are two separate grammars.
 
-| Tình huống | Dùng API | Ví dụ |
+| Scenario | API to Use | Example |
 | --- | --- | --- |
-| Xây tên entry cần `lookup`/`bind` | `LdapNameBuilder` hoặc `LdapName`. | `uid=linh,ou=people` |
-| Tìm entry thỏa điều kiện | `LdapQueryBuilder` hoặc parameterized filter. | `(uid=linh)` |
-| Gán DN vào `member` của group | Full DN đúng schema của group. | `uid=linh,ou=people,dc=example,dc=org` |
+| Build entry name for `lookup`/`bind` | `LdapNameBuilder` or `LdapName`. | `uid=linh,ou=people` |
+| Search entries matching criteria | `LdapQueryBuilder` or parameterized filter. | `(uid=linh)` |
+| Assign DN to group `member` attribute | Full DN matching the group schema. | `uid=linh,ou=people,dc=example,dc=org` |
 
-Ví dụ input `a*b`:
+Example input `a*b`:
 
-- Trong **DN**, dấu `*` không mang cùng ý nghĩa ký tự đại diện như filter và có thể được biểu diễn như giá trị RDN thông thường.
-- Trong **LDAP filter**, `*` có ý nghĩa wildcard khi nằm ngoài escape; để tìm đúng giá trị `a*b`, nó phải được mã hóa theo quy tắc filter, ví dụ `(uid=a\2ab)`.
+- In a **DN**, `*` does not act as a search wildcard and can be represented as an ordinary RDN value.
+- In an **LDAP filter**, an unescaped `*` acts as a wildcard; to match the literal value `a*b`, it must be encoded using filter escaping rules, e.g., `(uid=a\2ab)`.
 
-Ví dụ với Spring LDAP:
+Example with Spring LDAP:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -451,61 +451,61 @@ import javax.naming.Name;
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-// DN dùng để lookup (giá trị thô):
+// DN used for lookup (raw value):
 Name dn = LdapNameBuilder.newInstance("ou=people")
     .add("uid", userInput)
     .build();
 
-// Filter dùng để search (giá trị thô):
+// Filter used for search (raw value):
 var ldapQuery = query()
     .base("ou=people")
     .where("uid").is(userInput);
 ```
 
-`LdapQueryBuilder` xử lý escaping tham số của filter. Không viết:
+`LdapQueryBuilder` handles filter parameter escaping. Never write:
 
 ```java
-// Không an toàn: ký tự *, (, ), \ trong input có thể đổi nghĩa filter.
+// Unsafe: *, (, ), \ in input can alter filter semantics.
 String unsafeFilter = "(uid=" + userInput + ")";
 
-// Cũng sai mục đích: đưa toàn bộ DN hoặc filter qua cùng một
-// hàm replace("\\", "\\\\") tự chế.
+// Also wrong: passing an entire DN or filter through the same
+// hand-rolled replace("\\", "\\\\") helper.
 ```
 
-Đặc biệt, `@Query` của Spring Data LDAP và những biểu thức truy vấn động cần sử dụng cơ chế binding/escaping được framework hỗ trợ. Không đưa dữ liệu chưa tin cậy vào phần cú pháp filter, tên attribute hoặc `search base`.
+In particular, Spring Data LDAP `@Query` annotations and dynamic query expressions must use the binding/escaping mechanisms supported by the framework. Never interpolate untrusted input into filter syntax, attribute names, or `search base`.
 
-## 7. Chẩn đoán theo triệu chứng
+## 7. Symptom-Based Diagnostics
 
-| Triệu chứng | Khả năng thường gặp | Cách xác minh |
+| Symptom | Common Causes | How to Verify |
 | --- | --- | --- |
-| `NameNotFoundException` khi `lookup` DN đã biết | Base trùng, OU sai, DN không tồn tại hoặc entry đã đổi DN. | So sánh DN tương đối của lời gọi với full DN kiểm tra bằng `ldapsearch`. |
-| `NameNotFoundException` khi `search` | Search base thực tế không tồn tại. | Kiểm tra `spring.ldap.base` và `LdapQueryBuilder.base(...)`. |
-| `InvalidNameException` | DN sai cú pháp, escape lỗi hoặc RDN không đúng cấu trúc. | Parse bằng `new LdapName(...)` hoặc kiểm tra `LdapNameBuilder`. |
-| `NameAlreadyBoundException` khi tạo | DN mục tiêu đã tồn tại. | Lookup đúng DN; phân biệt trùng thật với tình huống đọc nhầm base. |
-| `SchemaViolationException` / `InvalidAttributeValueException` | RDN/attribute thiếu hoặc `objectClass`/schema không phù hợp. | So sánh `uid`, `cn`, `sn` với entry và schema thực. |
-| `NoPermissionException` | Account bind không được đọc/ghi đúng nhánh. | Kiểm tra ACL; không mặc định là DN sai. |
-| Search trả `[]` nhưng lookup thất bại | Filter không khớp, search base khác, hoặc lookup tới DN không tồn tại. | Dùng cùng thông tin DN và một phép `ldapsearch` đối chứng. |
-| Đổi UID nhưng entry “biến mất” | UID nằm trong RDN và DN cũ không còn đúng. | Kiểm tra thao tác rename/Modify DN và DN sau cập nhật. |
-| Bản ghi có `cn` nhưng lookup theo `uid` không thấy | Entry đặt RDN theo `cn` hoặc thiếu nhánh trong DN. | Truy vấn entry thật để lấy DN từ server. |
-| DN chứa dấu phẩy trong tên dẫn đến lỗi | Tự nối chuỗi thiếu escape. | Dùng builder, so sánh giá trị `getRdn(...).getValue()`. |
+| `NameNotFoundException` when calling `lookup` on a known DN | Duplicated base, wrong OU, DN does not exist, or entry was renamed/moved. | Compare the call's relative DN with the full DN verified via `ldapsearch`. |
+| `NameNotFoundException` during `search` | Search base actually does not exist. | Check `spring.ldap.base` and `LdapQueryBuilder.base(...)`. |
+| `InvalidNameException` | Invalid DN syntax, escaping error, or malformed RDN structure. | Parse with `new LdapName(...)` or inspect `LdapNameBuilder`. |
+| `NameAlreadyBoundException` on create | Target DN already exists. | Lookup exact DN; distinguish genuine duplicate from reading the wrong base. |
+| `SchemaViolationException` / `InvalidAttributeValueException` | Missing RDN/attribute or incompatible `objectClass`/schema. | Compare `uid`, `cn`, `sn` against actual entry and schema. |
+| `NoPermissionException` | Bind account lacks read/write rights on that branch. | Check ACLs; do not assume the DN is wrong. |
+| Search returns `[]` while lookup fails | Filter mismatch, different search base, or lookup targets non-existent DN. | Cross-check using identical DN info and `ldapsearch`. |
+| Changing UID causes entry to "disappear" | UID is part of the RDN and old DN is no longer valid. | Inspect rename/Modify DN operation and post-update DN. |
+| Record has `cn` but lookup by `uid` fails | Entry uses `cn` as RDN or lacks expected branch in DN. | Search the real entry to read its server-side DN. |
+| DN with comma in name causes error | Manual string concatenation missing escaping. | Use a builder and inspect `getRdn(...).getValue()`. |
 
-Lưu ý sự khác biệt:
+Note the difference:
 
 ```text
-lookup("uid=missing,ou=people")             -> có thể NameNotFoundException
-search(base="ou=people", filter="(uid=x)")   -> có thể là danh sách rỗng
-search(base="ou=missing", filter="(uid=x)")  -> có thể NameNotFoundException
+lookup("uid=missing,ou=people")             -> may throw NameNotFoundException
+search(base="ou=people", filter="(uid=x)")   -> may return an empty list
+search(base="ou=missing", filter="(uid=x)")  -> may throw NameNotFoundException
 ```
 
-`LdapTemplate` mặc định thường coi **search base không tồn tại** là lỗi. Việc tùy chỉnh bỏ qua `NameNotFoundException` khi search có thể che giấu cấu hình DN sai; không nên bật chỉ để làm bảng kết quả trông có vẻ hợp lệ.
+By default, `LdapTemplate` treats a **non-existent search base** as an error. Configuring it to ignore `NameNotFoundException` during search can mask DN misconfigurations; do not enable that just to make result tables look clean.
 
-## 8. Quy trình kiểm tra từ server đến application
+## 8. Step-by-Step Verification from Server to Application
 
-Khi DN sai, mục tiêu là xác định **tên thật mà server đang có** rồi so sánh với **tên mà application đang hỏi**.
+When a DN is wrong, the goal is to find **the real name stored on the server** and compare it with **the name the application is requesting**.
 
-### Bước 1 — Xác nhận entry có thật
+### Step 1 — Confirm the Entry Exists
 
-Trên LDAP server thử nghiệm hoặc bằng tài khoản được phép đọc, sử dụng `ldapsearch`:
+On a test LDAP server or with a permitted read account, use `ldapsearch`:
 
 ```bash
 ldapsearch -x \
@@ -515,9 +515,9 @@ ldapsearch -x \
   "(uid=linh)" dn uid cn sn objectClass
 ```
 
-Kết quả cần đọc đầu tiên là `dn: ...` do directory trả về. Nếu không có entry, kiểm tra filter, scope, ACL và dữ liệu seed; đừng vội kết luận code đang nhân đôi base.
+The first thing to read in the output is the `dn: ...` line returned by the directory. If no entry is returned, check filter, scope, ACLs, and seed data; do not jump to concluding that the code is duplicating the base.
 
-Để kiểm tra chính một DN đã biết:
+To verify a specific known DN:
 
 ```bash
 ldapsearch -x \
@@ -527,35 +527,35 @@ ldapsearch -x \
   "(objectClass=*)" dn uid cn sn
 ```
 
-Lệnh dùng **full DN** vì `ldapsearch -b` đặt search base trực tiếp trên LDAP server; nó **khác** `LdapTemplate.lookup` đã có base của `ContextSource`. Dùng `-W` để nhập password an toàn hơn việc ghi mật khẩu trực tiếp trong command line.
+This command uses a **full DN** because `ldapsearch -b` sets the search base directly on the LDAP server; it **differs** from `LdapTemplate.lookup`, which already applies the `ContextSource` base. Use `-W` to enter the password securely rather than putting it directly on the command line.
 
-### Bước 2 — Kiểm tra cấu hình base đang có hiệu lực
+### Step 2 — Check the Effective Base Configuration
 
-Phân biệt những nơi cấu hình:
+Distinguish configuration sources:
 
 ```yaml
-# Cấu hình đúng cho ví dụ:
+# Correct configuration for the example:
 spring:
   ldap:
     urls: ldaps://ldap.example.org:636
     base: dc=example,dc=org
 ```
 
-Cũng cần kiểm tra profile/biến môi trường có thể override `spring.ldap.base`, cấu hình `ContextSource` tự tạo, hoặc môi trường có **nhiều directory** và `LdapTemplate` khác nhau. Nếu kết nối dùng base rỗng hoặc root khác, DN cần truyền cũng thay đổi tương ứng.
+Also check profiles/environment variables that might override `spring.ldap.base`, manually created `ContextSource` beans, or environments with **multiple directories** and separate `LdapTemplate` instances. If the connection uses an empty base or a different root, the DNs you pass must change accordingly.
 
-### Bước 3 — Viết ra 3 giá trị DN
+### Step 3 — Write Down 3 DN Values
 
-Trước khi sửa code, ghi lại:
+Before editing code, write down:
 
 ```text
-1. ContextSource base:       dc=example,dc=org
-2. DN truyền cho LdapTemplate: uid=linh,ou=people
-3. DN đầy đủ cần có:         uid=linh,ou=people,dc=example,dc=org
+1. ContextSource base:            dc=example,dc=org
+2. DN passed to LdapTemplate:     uid=linh,ou=people
+3. Expected full DN:              uid=linh,ou=people,dc=example,dc=org
 ```
 
-Nếu giá trị (2) chứa thêm `dc=example,dc=org`, bạn đã tìm thấy một ứng viên lỗi lặp base. Nếu (2) thành `cn=...` thay vì `uid=...`, hãy kiểm tra RDN. Nếu giá trị (2) có dấu phẩy bên trong raw value, hãy kiểm tra escaping.
+If value (2) also contains `dc=example,dc=org`, you have found a duplicated-base candidate. If (2) says `cn=...` instead of `uid=...`, check the RDN. If (2) contains a comma inside a raw value, check escaping.
 
-### Bước 4 — So sánh DN bằng parser thay vì văn bản
+### Step 4 — Compare DNs with a Parser Instead of Raw Text
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -568,43 +568,43 @@ LdapName actual = new LdapName(
 );
 
 if (!expected.equals(actual)) {
-    // Kiểm tra các RDN có cấu trúc sau khi parse.
-    // Không log PII hoặc DN đầy đủ ở log công khai.
+    // Inspect parsed RDN structures.
+    // Do not log PII or full DNs to public logs.
 }
 ```
 
-`LdapName.equals` so sánh theo contract của JNDI và các quy tắc của tên, tránh nhầm việc khác nhau do cách biểu diễn escape. Tuy nhiên, LDAP server có thể áp dụng matching rule hoặc alias đặc thù; so sánh ở Java **không thay thế** lookup trên directory thật.
+`LdapName.equals` compares according to the JNDI contract and naming rules, avoiding false mismatches caused by formatting differences in escaping. However, an LDAP server may apply specific matching rules or aliases; Java-side comparison **does not replace** a lookup against the real directory.
 
-### Bước 5 — Kiểm tra lỗi cụ thể của Spring LDAP và JNDI
+### Step 5 — Inspect Specific Spring LDAP and JNDI Exceptions
 
-Spring LDAP thường chuyển các `javax.naming.NamingException` checked của JNDI thành ngoại lệ runtime thuộc `org.springframework.ldap`. Ví dụ:
+Spring LDAP translates checked `javax.naming.NamingException` errors from JNDI into runtime exceptions under `org.springframework.ldap`. Example:
 
 ```java
 try {
     ldapTemplate.lookupContext(relativeDn);
 } catch (org.springframework.ldap.NameNotFoundException ex) {
-    // Kiểm tra DN tương đối/base và sự tồn tại của entry.
+    // Check relative/base DN and whether the entry exists.
     throw ex;
 } catch (org.springframework.ldap.InvalidNameException ex) {
-    // Kiểm tra cú pháp, RDN và escaping.
+    // Check syntax, RDN, and escaping.
     throw ex;
 }
 ```
 
-Không import nhầm `javax.naming.NameNotFoundException` khi đang catch quanh `LdapTemplate`. Dựa vào `cause` để nhận diện exception sâu bên dưới; với lỗi schema, kiểm tra `objectClass` và các thuộc tính bắt buộc. Không biến lỗi search base không tồn tại thành “user không tồn tại” nếu đó là lỗi cấu hình.
+Do not mistakenly import `javax.naming.NameNotFoundException` when catching exceptions around `LdapTemplate`. Inspect `cause` to identify the underlying exception; for schema errors, check `objectClass` and required attributes. Do not turn a missing search base error into "user not found" when it is a configuration error.
 
-### Bước 6 — Xác nhận lại bằng thao tác nhỏ nhất
+### Step 6 — Re-Verify with the Smallest Possible Operation
 
-Sau khi sửa:
+After fixing:
 
-1. Thử lookup một DN **đã tồn tại**, chỉ đọc một vài thuộc tính không nhạy cảm.
-2. Thử tìm kiếm đúng OU với filter an toàn, xác nhận có kết quả.
-3. Nếu có quyền ghi, thử `bind`/`save` một entry **thử nghiệm** với UID riêng và kiểm tra DN sinh ra.
-4. Chỉ kiểm thử `rename`/`delete` trên directory test, vì thay đổi DN có thể ảnh hưởng thành viên nhóm hoặc hệ thống đồng bộ.
+1. Try looking up an **existing** DN, reading only a few non-sensitive attributes.
+2. Try searching the exact OU with a safe filter and confirm results appear.
+3. If write access is available, try `bind`/`save` on a **test** entry with a dedicated UID and check the resulting DN.
+4. Only test `rename`/`delete` on a test directory, because DN changes can affect group memberships or downstream sync systems.
 
-## 9. Ví dụ service Spring LDAP an toàn với DN tương đối
+## 9. Safe Spring LDAP Service Example with Relative DNs
 
-Giả sử base kết nối đã là `dc=example,dc=org`:
+Assuming the connection base is already `dc=example,dc=org`:
 
 ```java
 package com.example.identity;
@@ -634,9 +634,9 @@ public class DirectoryLookupService {
 }
 ```
 
-Đoạn code không nối chuỗi `"uid=" + uid`, nên xử lý được ký tự đặc biệt của RDN theo ngữ nghĩa dữ liệu. Phương thức này là **lookup theo DN**; nếu entry không tồn tại sẽ không trả danh sách rỗng mà thường ném `NameNotFoundException`. Với ứng dụng cần tìm nhiều người theo `sn` hoặc `mail`, dùng `LdapQueryBuilder` hoặc derived repository query thay cho đoán DN.
+This code does not concatenate `"uid=" + uid`, so it handles special RDN characters according to data semantics. This method performs a **lookup by DN**; if the entry does not exist, it does not return an empty list and instead throws `NameNotFoundException`. For applications that need to find users by `sn` or `mail`, use `LdapQueryBuilder` or a derived repository query instead of guessing a DN.
 
-### Tương đương với Spring Data LDAP repository
+### Equivalent Spring Data LDAP Repository
 
 ```java
 import java.util.Optional;
@@ -648,13 +648,13 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Ở đây `DirectoryPerson` cần là entity ODM hợp lệ như ví dụ `@Entry` ở mục 4. `findByUid` là tìm theo **attribute** `uid`; không giống `findById(Name dn)` vốn nhận một DN. Khi điều tra việc `findByUid` trả rỗng, kiểm tra `@Entry.base`, `objectClass` và mapping attribute; không chỉ nhìn vào RDN.
+Here `DirectoryPerson` must be a valid ODM entity like the `@Entry` example in section 4. `findByUid` searches by the `uid` **attribute**, unlike `findById(Name dn)` which takes a DN. When investigating why `findByUid` returns empty, inspect `@Entry.base`, `objectClass`, and attribute mappings—not just the RDN.
 
-## 10. Integration test: nhận diện base và escape sai
+## 10. Integration Tests: Catching Bad Bases and Escaping Errors
 
-Unit test parse DN giúp phát hiện lỗi trước khi kết nối server; integration test phải có LDAP directory thử nghiệm thực sự để xác minh mapping và lookup.
+Unit tests for DN parsing catch bugs before connecting to a server; integration tests need a real test LDAP directory to verify mapping and lookup.
 
-### 10.1. Unit test Java 17 — kiểm tra DN
+### 10.1. Java 17 Unit Test — Verifying DNs
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -713,61 +713,61 @@ class LdapDnTest {
 }
 ```
 
-Đây là mã minh họa cho project chứa JUnit 5 và Spring LDAP. `LdapDnNormalizer` là class ở mục 3.4. Các test này **không chứng minh LDAP server có entry**, nhưng giúp xác nhận builder, cấu trúc và escape hoạt động đúng trước khi gửi request.
+This illustrates code for a project containing JUnit 5 and Spring LDAP. `LdapDnNormalizer` is the class from section 3.4. These tests **do not prove an entry exists on the LDAP server**, but they verify that builders, structure, and escaping work properly before sending requests.
 
-### 10.2. Ma trận test trên LDAP server
+### 10.2. Test Matrix on an LDAP Server
 
-| Kịch bản | Chuẩn bị | Kỳ vọng |
+| Scenario | Setup | Expected Outcome |
 | --- | --- | --- |
-| Lookup DN tương đối đúng | `ContextSource.base=dc=example,dc=org`, có `uid=linh`. | Đọc được `cn` theo DN `uid=linh,ou=people`. |
-| Truyền full DN vào context có base | Cố ý truyền thêm `dc=example,dc=org`. | Thất bại hoặc truy cập nhầm vị trí; không được coi là DN hợp lệ cho thao tác tương đối. |
-| Sai loại RDN | Lookup `cn=Linh Nguyen,ou=people` thay vì `uid=linh,...`. | Không trỏ đến entry `uid=linh`. |
-| Thứ tự RDN sai | Truyền `ou=people,uid=linh`. | Không truy cập cùng DN với entry chuẩn. |
-| Giá trị chứa dấu phẩy | Tạo/test entry bằng builder từ `"Doe, Jane"`. | Đọc lại nguyên giá trị `Doe, Jane`, không tách RDN. |
-| Giá trị có dấu `+` hoặc `\` | Dùng builder với giá trị thô. | Không biến `+` thành dấu phân tách AVA; dữ liệu được giữ đúng. |
-| Filter chứa `*` | Tìm bằng `LdapQueryBuilder`. | Dấu sao được xử lý theo giá trị cần tìm, không âm thầm mở rộng wildcard. |
-| Base search không tồn tại | Query dưới OU không tồn tại. | Nhận biết lỗi base, không biến thành danh sách rỗng. |
-| ODM `@Entry.base` chứa base lặp | Dùng cấu hình lỗi trong project test cô lập. | Phát hiện DN bất thường, sửa mapping rồi kiểm thử lại. |
-| Tài khoản thiếu quyền | Bind user chỉ đọc hoặc không có ACL truy cập nhánh. | Phân biệt lỗi quyền với lỗi cú pháp DN. |
+| Valid relative DN lookup | `ContextSource.base=dc=example,dc=org`, `uid=linh` exists. | Reads `cn` via DN `uid=linh,ou=people`. |
+| Passing full DN to a base-configured context | Intentionally append `dc=example,dc=org`. | Fails or hits wrong location; never accepted as valid relative DN. |
+| Wrong RDN type | Lookup `cn=Linh Nguyen,ou=people` instead of `uid=linh,...`. | Does not resolve to entry `uid=linh`. |
+| Wrong RDN order | Pass `ou=people,uid=linh`. | Does not access the same DN as the canonical entry. |
+| Value containing comma | Create/test entry via builder from `"Doe, Jane"`. | Reads back literal `Doe, Jane` without splitting the RDN. |
+| Value with `+` or `\` | Pass raw value to builder. | Does not treat `+` as an AVA separator; data is preserved accurately. |
+| Filter containing `*` | Search using `LdapQueryBuilder`. | Asterisk is matched as a literal value, not silently treated as a wildcard. |
+| Non-existent search base | Query under non-existent OU. | Surface base error rather than turning it into an empty list. |
+| ODM `@Entry.base` duplicates base | Use misconfigured mapping in isolated test project. | Detects malformed DN, fixes mapping, and re-tests. |
+| Account lacks permissions | Read-only bind user or no ACL on branch. | Distinguishes permission errors from DN syntax errors. |
 
-Không chạy các kịch bản tạo/xóa/rename trên directory production. Nên dùng LDAP server test có sẵn OU, schema và ACL phù hợp; kiểm tra bằng `ldapsearch` để đối chiếu DN thật sau mỗi thao tác.
+Do not run create/delete/rename scenarios against a production directory. Use a test LDAP server with proper OUs, schema, and ACLs; verify actual DNs with `ldapsearch` after each operation.
 
-## 11. Checklist chẩn đoán nhanh
+## 11. Quick Diagnostic Checklist
 
-Trước khi thay đổi code, trả lời theo thứ tự:
+Before changing code, answer in order:
 
-- [ ] `spring.ldap.base` hoặc `ContextSource.setBase` thực sự đang là gì?
-- [ ] DN truyền cho `LdapTemplate` đang **relative** hay **full**?
-- [ ] `@Entry.base` có bao gồm lặp phần gốc của `ContextSource` không?
-- [ ] `LdapQueryBuilder.base(...)` hoặc search base đang nhắm đúng OU không?
-- [ ] DN thật do `ldapsearch` trả về có RDN `uid`, `cn` hay loại khác?
-- [ ] Các lệnh `LdapNameBuilder.add(...)` đã đúng thứ tự root → leaf chưa?
-- [ ] Nếu dùng ODM, `@DnAttribute(index=...)` có đúng với các thành phần động và `@Id` có kiểu `Name` không?
-- [ ] Đầu vào được đưa **thô** vào builder hay đã bị escape trước một lần?
-- [ ] Có đang dùng escape **DN** cho filter hoặc escape **filter** cho DN không?
-- [ ] Có đang nhầm “lookup DN không có” với “search có 0 kết quả” không?
-- [ ] Thông báo lỗi thuộc `org.springframework.ldap`, JNDI hay schema/ACL của server?
-- [ ] Có integration test chứng minh DN/attribute thực tế trên directory chưa?
+- [ ] What are `spring.ldap.base` or `ContextSource.setBase` actually set to?
+- [ ] Is the DN passed to `LdapTemplate` **relative** or **full**?
+- [ ] Does `@Entry.base` duplicate the `ContextSource` root?
+- [ ] Is `LdapQueryBuilder.base(...)` or the search base targeting the right OU?
+- [ ] Does the real DN returned by `ldapsearch` use `uid`, `cn`, or another RDN type?
+- [ ] Are `LdapNameBuilder.add(...)` calls in root → leaf order?
+- [ ] If using ODM, are `@DnAttribute(index=...)` values aligned with dynamic components and is `@Id` of type `Name`?
+- [ ] Are inputs passed **raw** into builders or already pre-escaped once?
+- [ ] Are **DN** escaping and **filter** escaping being mixed up?
+- [ ] Are "DN lookup missing" and "search with 0 results" being confused?
+- [ ] Does the error originate from `org.springframework.ldap`, JNDI, or server schema/ACLs?
+- [ ] Do you have an integration test proving actual DNs/attributes against a directory?
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Với base `dc=example,dc=org`, hãy chỉ rõ DN tương đối và DN đầy đủ để lookup `uid=an` dưới `ou=people`. Viết đoạn `LdapNameBuilder` cho cả hai mục đích.
-2. Một service truyền `uid=an,ou=people,dc=example,dc=org` vào `ldapTemplate.lookupContext(...)`, trong khi `ContextSource` đã có base `dc=example,dc=org`. Tìm nguyên nhân và viết lại lệnh đúng.
-3. Cho DN `cn=Doe\, Jane,ou=people,dc=example,dc=org`. Phân tích số RDN, tên/giá trị RDN leaf và lý do `split(",")` là sai.
-4. Hãy so sánh `uid=a+b` là **giá trị thô** với chuỗi DN `uid=a\+b,ou=people`. Vì sao chuỗi `uid=a+b,ou=people` có nghĩa khác?
-5. Mô tả khác biệt giữa `(uid=a*b)` và `(uid=a\2ab)` trong LDAP filter; dùng `LdapQueryBuilder` để tìm đúng ký tự `*` trong dữ liệu.
-6. Xây entity ODM cho DN dạng `uid=linh,ou=engineering,dc=example,dc=org` với `ou` và `uid` là hai thành phần động. Chỉ ra thứ tự index của `@DnAttribute` và cách chọn `@Entry.base`.
-7. Viết integration test đọc cùng entry qua `LdapRepository.findByUid` và `LdapTemplate.lookupContext`. Nếu một cách trả kết quả còn cách kia thất bại, bạn kiểm tra những tham số nào trước?
-8. Một hệ thống dùng thuộc tính `member` của group để chứa DN của user. Giải thích vì sao attribute `member` cần full DN nhưng đối số của `LdapTemplate.lookupContext` thường cần relative DN.
+1. With base `dc=example,dc=org`, identify the relative DN and full DN to look up `uid=an` under `ou=people`. Write `LdapNameBuilder` snippets for both purposes.
+2. A service passes `uid=an,ou=people,dc=example,dc=org` into `ldapTemplate.lookupContext(...)` while `ContextSource` already sets base `dc=example,dc=org`. Identify the cause and rewrite the call correctly.
+3. Given DN `cn=Doe\, Jane,ou=people,dc=example,dc=org`, analyze the number of RDNs, the leaf RDN name/value, and why `split(",")` is wrong.
+4. Compare `uid=a+b` as a **raw value** with the DN string `uid=a\+b,ou=people`. Why does `uid=a+b,ou=people` have a different meaning?
+5. Describe the difference between `(uid=a*b)` and `(uid=a\2ab)` in an LDAP filter; use `LdapQueryBuilder` to match a literal `*` character in data.
+6. Design an ODM entity for a DN of the form `uid=linh,ou=engineering,dc=example,dc=org` with `ou` and `uid` as dynamic components. Show the `@DnAttribute` index ordering and how to set `@Entry.base`.
+7. Write an integration test reading the same entry via `LdapRepository.findByUid` and `LdapTemplate.lookupContext`. If one succeeds while the other fails, which parameters do you inspect first?
+8. A system uses a group's `member` attribute to hold user DNs. Explain why the `member` attribute needs a full DN while `LdapTemplate.lookupContext` usually needs a relative DN.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, base LDAP path và cách dùng relative DN.
-- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): xây DN bằng `LdapNameBuilder`, tìm kiếm, lookup và escaping.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@DnAttribute` và tính DN khi tạo/cập nhật entity.
-- [Spring LDAP API — LdapNameBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): cách thêm RDN, thứ tự và kiểu giá trị.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `lookup`, `search` và cách xử lý `NameNotFoundException`.
-- [Java SE 17 — LdapName](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html) và [Rdn](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html): biểu diễn DN/RDN và API parse/escape.
-- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): cú pháp DN và escape theo giao thức LDAP.
-- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): quy tắc escape của LDAP search filter.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): thao tác Search, Add, Modify DN, result code và tên LDAP.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, base LDAP path, and using relative DNs.
+- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): building DNs with `LdapNameBuilder`, searching, lookups, and escaping.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@DnAttribute`, and DN calculation when creating/updating entities.
+- [Spring LDAP API — LdapNameBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): adding RDNs, ordering, and value types.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `lookup`, `search`, and handling `NameNotFoundException`.
+- [Java SE 17 — LdapName](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html) and [Rdn](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html): DN/RDN representation and parsing/escaping APIs.
+- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN syntax and escaping under the LDAP protocol.
+- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): LDAP search filter escaping rules.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Add, Modify DN operations, result codes, and LDAP naming.

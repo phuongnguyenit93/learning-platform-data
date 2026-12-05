@@ -1,40 +1,40 @@
-# Đánh giá khả năng quan sát các thao tác âm thanh theo phiên bản
+# Evaluating Audio Operations Observability by Version
 
-## 1. Bài toán: hệ thống xử lý âm thanh chạy được nhưng chưa chắc quan sát được
+## 1. The Problem: An Audio System Runs, Yet May Not Be Observable
 
-Giả sử một ứng dụng dùng Spring AI cung cấp hai tính năng:
+Suppose an application using Spring AI provides two features:
 
-- **Speech-to-Text (STT, transcription):** nhận tệp ghi âm cuộc gọi và chuyển thành văn bản.
-- **Text-to-Speech (TTS, speech synthesis):** nhận một đoạn văn bản và phát lại thành tiếng nói.
+- **Speech-to-Text (STT, transcription):** receives a call recording file and converts it to text.
+- **Text-to-Speech (TTS, speech synthesis):** receives a text snippet and plays it back as spoken audio.
 
-Sau khi nâng cấp Spring AI hoặc đổi provider, người dùng phản ánh rằng việc chuyển giọng nói sang văn bản chậm hơn, trong khi hệ thống giám sát không còn biểu đồ token usage cho một provider. Cần trả lời ít nhất bốn câu hỏi khác nhau:
+After upgrading Spring AI or switching providers, users report that speech-to-text has become slower, while the monitoring system no longer shows token usage charts for a provider. You must answer at least four distinct questions:
 
-1. **API hoạt động không?** `TranscriptionModel` hoặc `TextToSpeechModel` có thực sự xử lý được request?
-2. **Instrumentation có được hỗ trợ không?** Spring AI tại phiên bản và provider đang dùng có tạo `gen_ai.client.operation` không?
-3. **Dữ liệu đã xuất ra hệ thống quan sát chưa?** Prometheus/tracing backend có nhận đúng series/span hay chưa?
-4. **Dữ liệu đo có đầy đủ và đúng ngữ nghĩa không?** Token usage có được provider báo không? Streaming span đo toàn bộ phiên hay chỉ phản hồi đầu tiên? Độ trễ tải lên/tải về có được tính trong tổng thời gian không?
+1. **Does the API work?** Can `TranscriptionModel` or `TextToSpeechModel` actually process requests?
+2. **Is instrumentation supported?** Does Spring AI at the current version and provider emit `gen_ai.client.operation`?
+3. **Is telemetry exported to the observability backend?** Are Prometheus or the tracing backend receiving the right series/spans?
+4. **Is the telemetry complete and semantically accurate?** Does the provider report token usage? Does a streaming span measure the whole session or only the first chunk? Is upload/download latency included in total duration?
 
-**“Có API” ≠ “Có built-in observation” ≠ “Có metric ở backend” ≠ “Có thông tin chi phí đầy đủ”.**
+**"Has API" ≠ "Has built-in observation" ≠ "Has metrics in backend" ≠ "Has complete cost data."**
 
-Bài **“Đánh giá khả năng quan sát các thao tác âm thanh theo phiên bản”** nằm trong chương **Embedding và đa phương thức** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module hướng tới đánh giá ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm chất lượng qua các phiên bản prompt, model và pipeline.
+The lesson **"Evaluating Audio Operations Observability by Version"** is part of the **Embeddings and Multimodal** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module targets evaluating Spring AI applications using datasets, relevance, fact checking, and RAG/tool-calling tests; while measuring metrics, traces, cost, and latency to detect causes of quality regressions across prompt, model, and pipeline versions.
 
-**Sau bài này**, bạn có thể xây ma trận khả năng quan sát cho từng phiên bản/provider, kiểm tra metric thực tế, phân biệt TTS với STT và streaming, bổ sung instrumentation an toàn, kiểm thử hồi quy và báo cáo rõ những số liệu chưa có.
+**After this lesson**, you will be able to build an observability capability matrix per version/provider, inspect actual metrics, distinguish TTS from STT and streaming, add safe instrumentation, run regression tests, and clearly report unavailable telemetry.
 
-## 2. Hai loại thao tác âm thanh khác nhau
+## 2. Two Different Types of Audio Operations
 
-Spring AI cung cấp giao diện model cho hai chiều xử lý:
+Spring AI provides model interfaces for both processing directions:
 
-| Đặc điểm | Transcription / STT | Text-to-Speech / TTS |
+| Characteristic | Transcription / STT | Text-to-Speech / TTS |
 | --- | --- | --- |
-| Đầu vào chính | Âm thanh, thường qua `Resource` | Văn bản và các tùy chọn giọng đọc |
-| Đầu ra chính | Transcript văn bản | Dữ liệu âm thanh, thường `byte[]` |
-| Giao diện chung | `TranscriptionModel` | `TextToSpeechModel` |
-| Operation name trong observation | `transcription` | `text_to_speech` |
-| Ví dụ chất lượng | WER/CER, nhận diện ngôn ngữ, tên riêng | Phát âm, độ rõ, tốc độ, giọng, mức tự nhiên |
-| Ví dụ hiệu năng | Thời gian chuyển một phút ghi âm | Time to first audio chunk và tổng thời gian sinh |
-| Ví dụ chi phí | Phút audio, token hoặc đơn vị provider | Ký tự, token, giây audio hoặc đơn vị provider |
+| Primary input | Audio, typically via `Resource` | Text and voice options |
+| Primary output | Text transcript | Audio data, typically `byte[]` |
+| Shared interface | `TranscriptionModel` | `TextToSpeechModel` |
+| Observation operation name | `transcription` | `text_to_speech` |
+| Quality examples | WER/CER, language detection, proper nouns | Pronunciation, clarity, speed, voice, naturalness |
+| Performance examples | Time to transcribe one minute of audio | Time to first audio chunk and total synthesis duration |
+| Cost examples | Audio minutes, tokens, or provider units | Characters, tokens, audio seconds, or provider units |
 
-TTS **không phải** `ImageModel`; STT **không phải** `EmbeddingModel`. Nếu pipeline nhận một audio clip, tạo transcript rồi embedding transcript để RAG tìm tài liệu, phải quan sát **cả transcription và embedding**, không coi hai phép gọi là một operation.
+TTS is **not** `ImageModel`; STT is **not** `EmbeddingModel`. If a pipeline receives an audio clip, generates a transcript, and embeds the transcript for RAG document search, you must observe **both transcription and embedding** rather than treating the two calls as one operation.
 
 ```mermaid
 flowchart LR
@@ -52,97 +52,97 @@ flowchart LR
     O2 --> M
 ```
 
-Trong sơ đồ, một câu trả lời tổng thể có thể chậm vì STT, retrieval, ChatModel hoặc TTS. Chỉ xem tổng latency của request sẽ không đủ để biết giai đoạn nào gây nghẽn.
+In this diagram, an end-to-end response may be slow because of STT, retrieval, `ChatModel`, or TTS. Looking only at total request latency is insufficient to locate the bottleneck.
 
-## 3. Ma trận theo phiên bản: API và observation không luôn xuất hiện cùng lúc
+## 3. Version Matrix: APIs and Observations Do Not Always Arrive Together
 
-Tài liệu Spring AI phải được đọc theo **đúng phiên bản**. Dưới đây là những mốc có ý nghĩa với observability âm thanh:
+Spring AI documentation must be read for the **exact version**. Below are key milestones for audio observability:
 
-| Nhánh/mốc | Nội dung có căn cứ từ tài liệu | Cần làm khi triển khai |
+| Branch / Milestone | Documented Facts | What to Do in Deployment |
 | --- | --- | --- |
-| Các nhánh cũ trước mốc 2.0.2 | Một số API âm thanh và class provider-specific tồn tại, nhưng không được suy rằng đã có toàn bộ audio model observations mới. | Xem tài liệu và kiểm runtime của version thực tế. |
-| **Spring AI 2.0.2** | Upgrade notes ghi nhận observation mới cho **OpenAI TTS và transcription**, **ElevenLabs TTS**; `gen_ai.client.operation` dùng tên `text_to_speech` và `transcription` khi có `ObservationRegistry`. | Kiểm tra registry/exporter; dự kiến có thêm metric series và spans sau nâng cấp. |
-| **Spring AI 2.1.0** | Observability reference ghi **TTS: OpenAI, ElevenLabs, Google GenAI**; **transcription: OpenAI, Google GenAI**. | Dùng danh sách version-specific và kiểm bằng model call thật. |
-| **2.1.x snapshot / phiên bản tiếp theo** | Tài liệu và API streaming có thể bổ sung hoặc thay đổi; snapshot chưa chắc là hợp đồng của bản stable đang chạy. | Không sao chép hành vi snapshot vào production khi dependency là stable khác. |
+| Branches prior to 2.0.2 | Some audio APIs and provider-specific classes existed, but you cannot assume all newer audio model observations were present. | Check docs and verify runtime behavior for your exact version. |
+| **Spring AI 2.0.2** | Upgrade notes record new observations for **OpenAI TTS and transcription** and **ElevenLabs TTS**; `gen_ai.client.operation` uses `text_to_speech` and `transcription` when `ObservationRegistry` is present. | Verify registry/exporters; expect new metric series and spans after upgrading. |
+| **Spring AI 2.1.0** | Observability reference lists **TTS: OpenAI, ElevenLabs, Google GenAI**; **transcription: OpenAI, Google GenAI**. | Consult the version-specific list and verify with a real model call. |
+| **2.1.x snapshot / upcoming releases** | Docs and streaming APIs may add or change features; snapshots do not guarantee the contract of the stable release you run. | Do not copy snapshot assumptions into production when running a different stable dependency. |
 
-**Không đánh đồng danh sách provider của API với danh sách provider có observability.** Ví dụ các tài liệu 2.1.x có liệt kê implementation STT/TTS chạy cục bộ qua Qxotic jinfer, nhưng danh sách built-in observability tại trang Spring AI **2.1.0** không đưa implementation này vào nhóm provider hỗ trợ. Một adapter có thể chạy tốt mà không tự phát span theo đúng tên của Spring AI.
+**Do not equate the API provider list with the observability-supported provider list.** For example, 2.1.x docs list local STT/TTS implementations via Qxotic jinfer, yet the built-in observability list on the Spring AI **2.1.0** page does not include it among supported providers. An adapter can work properly without emitting spans under Spring AI's standard names.
 
-### Phải kiểm tra cả phiên bản class và cấu hình
+### Verify Both Class Versions and Configuration
 
-Trong một dự án nâng cấp, có thể gặp ví dụ cũ dùng `SpeechModel` hoặc `SpeechPrompt` thuộc package riêng của OpenAI. Hướng dẫn migration của Spring AI chuyển sang các giao diện chung:
+In an upgraded project, you may encounter legacy code using `SpeechModel` or `SpeechPrompt` from OpenAI-specific packages. Spring AI migration guides move these to shared interfaces:
 
 - `org.springframework.ai.audio.tts.TextToSpeechModel`;
 - `org.springframework.ai.audio.tts.TextToSpeechPrompt`;
 - `org.springframework.ai.audio.transcription.TranscriptionModel`.
 
-Với TTS, tài liệu migration nêu tham số tốc độ đã đổi từ `Float` sang `Double` trong shared API. Khi một đoạn code cũ không biên dịch, đó là **vấn đề tương thích API**, không thể dùng sự cố đó để suy rằng observability hỏng.
+For TTS, migration docs note that the speed parameter changed from `Float` to `Double` in the shared API. When legacy code fails to compile, that is an **API compatibility issue**, not evidence that observability is broken.
 
-**Phiên bản phải ghi trong báo cáo:** Spring AI artifact/BOM, Spring Boot, provider starter, tên implementation model, model ID/deployment, chế độ call/stream, Micrometer/tracing exporter và phiên bản cấu hình liên quan.
+**Versions to include in reports:** Spring AI artifact/BOM, Spring Boot, provider starter, model implementation class name, model ID/deployment, call/stream mode, Micrometer/tracing exporter, and relevant configuration versions.
 
-## 4. Instrumentation của TTS trong Spring AI 2.1.0
+## 4. TTS Instrumentation in Spring AI 2.1.0
 
-Tài liệu observability 2.1.0 nêu các implementation `TextToSpeechModel` của **OpenAI**, **ElevenLabs** và **Google GenAI** nằm trong phạm vi hỗ trợ.
+The 2.1.0 observability documentation places `TextToSpeechModel` implementations for **OpenAI**, **ElevenLabs**, and **Google GenAI** within the supported scope.
 
-- `gen_ai.client.operation` đo lời gọi model.
-- Với streaming, **một lần stream được quan sát như một operation**, từ khi đăng ký nhận dữ liệu (*subscription*) cho tới khi stream kết thúc.
-- `gen_ai.client.token.usage` biểu thị token usage cho một model call **khi provider trả dữ liệu usage phù hợp**.
+- `gen_ai.client.operation` measures the model call.
+- For streaming, **a stream is observed as a single operation**, from subscription until the stream terminates.
+- `gen_ai.client.token.usage` represents token usage for a model call **when the provider returns matching usage data**.
 
-Các key:
+Keys:
 
-| Key | Cardinality trong tài liệu | Ý nghĩa |
+| Key | Cardinality per Docs | Meaning |
 | --- | --- | --- |
-| `gen_ai.operation.name` | Low | Giá trị `text_to_speech` |
-| `gen_ai.system` | Low | Provider được instrumentation nhận diện |
-| `gen_ai.request.model` | Low | Model mà request yêu cầu |
-| `gen_ai.request.audio.voice` | High | Voice được chỉ định khi có |
-| `gen_ai.request.audio.response_format` | High | Định dạng âm thanh trả về |
-| `gen_ai.request.audio.speed` | High | Tốc độ phát âm khi được cấu hình |
-| `gen_ai.request.stream` | High | Chỉ xuất hiện khi streaming và giá trị `true` |
+| `gen_ai.operation.name` | Low | Value `text_to_speech` |
+| `gen_ai.system` | Low | Provider identified by instrumentation |
+| `gen_ai.request.model` | Low | Model requested by the call |
+| `gen_ai.request.audio.voice` | High | Specified voice, when present |
+| `gen_ai.request.audio.response_format` | High | Returned audio format |
+| `gen_ai.request.audio.speed` | High | Speech speed when configured |
+| `gen_ai.request.stream` | High | Present only during streaming with value `true` |
 
-**Không tự đưa `voice` hay `speed` thành metric tags có cardinality không giới hạn.** Theo tài liệu, các trường high-cardinality được dùng ở traces; không nên tự thay đổi nguyên tắc này khi xây dashboard.
+**Do not turn `voice` or `speed` into unbounded-cardinality metric tags.** Per the docs, high-cardinality fields belong on traces; do not override that principle when building dashboards.
 
-**Không mặc định mọi field đều có.** Một provider có thể không cho chọn voice, speed hoặc format như một provider khác. Một model có thể không cung cấp token count; vì vậy dù timer tồn tại, usage series có thể không.
+**Do not assume every field is populated.** One provider may expose different voice, speed, or format options than another. A model might omit token counts, meaning the usage series stays absent even when the timer exists.
 
-## 5. Instrumentation của transcription trong Spring AI 2.1.0
+## 5. Transcription Instrumentation in Spring AI 2.1.0
 
-Tài liệu observability 2.1.0 liệt kê **OpenAI** và **Google GenAI** cho `TranscriptionModel`.
+The 2.1.0 observability documentation lists **OpenAI** and **Google GenAI** for `TranscriptionModel`.
 
-| Key | Cardinality | Ý nghĩa |
+| Key | Cardinality | Meaning |
 | --- | --- | --- |
-| `gen_ai.operation.name` | Low | Giá trị `transcription` |
-| `gen_ai.system` | Low | Provider của model |
-| `gen_ai.request.model` | Low | Model được yêu cầu |
-| `gen_ai.request.stream` | High | Có khi gọi stream, chỉ xuất hiện nếu `true` |
+| `gen_ai.operation.name` | Low | Value `transcription` |
+| `gen_ai.system` | Low | Model provider |
+| `gen_ai.request.model` | Low | Requested model |
+| `gen_ai.request.stream` | High | Present on stream calls, only if `true` |
 
-Trong trường hợp này, **nội dung audio input không được observation handler đọc hoặc diễn giải**, bởi dữ liệu có thể là một stream chỉ có thể đọc một lần và có thể chứa thông tin nhạy cảm. Hệ thống quan sát mặc định cũng không xuất transcript.
+In this case, **audio input content is neither read nor interpreted by the observation handler**, because the data may be a single-read stream and may contain sensitive information. Default observability also does not emit the transcript.
 
-Đây là thiết kế an toàn, không phải lỗi thiếu thông tin. Nếu cần đo độ dài audio, sample rate hoặc số kênh, hãy lấy từ metadata tin cậy **ở ranh giới upload/decoder của ứng dụng**, không ép observation handler đọc lại audio stream rồi làm hỏng việc model tiêu thụ dữ liệu.
+This is a deliberate safety design, not a missing-data bug. If you need audio duration, sample rate, or channel count, extract them from trusted metadata **at the application's upload/decoder boundary**, rather than forcing an observation handler to re-read the audio stream and break downstream model consumption.
 
-### Một lưu ý quan trọng về streaming theo version
+### An Important Version Note on Streaming
 
-Tài liệu observability nói về `call` và `stream` ở tầng instrumentation. Tuy nhiên, **chữ ký interface, tính năng stream và cách từng provider thực hiện stream có thể khác theo bản API và adapter**. Vì vậy:
+Observability docs describe `call` and `stream` at the instrumentation layer. However, **interface signatures, streaming capabilities, and how each provider implements streaming can differ across API versions and adapters**. Therefore:
 
-1. Xem đúng Javadoc của dependency Spring AI đang chạy.
-2. Xác định provider đã implement streaming hay chưa.
-3. Kiểm thử subscription, data emission, completion, cancellation và lỗi.
-4. Không lấy việc có method trong interface làm bằng chứng provider hỗ trợ thực thi mọi chế độ.
+1. Check the exact Javadoc of the Spring AI dependency you are running.
+2. Verify whether the provider actually implements streaming.
+3. Test subscription, data emission, completion, cancellation, and errors.
+4. Never treat the presence of a method on an interface as proof that a provider executes all modes.
 
-Ví dụ trên 2.1.x, tài liệu TTS trình bày `stream(String)` trả `Flux<byte[]>`. Đối với STT, có các trang tài liệu/Javadoc nhánh khác nhau thể hiện chi tiết `StreamingTranscriptionModel` khác nhau; cần đối chiếu theo **binary version thực** thay vì khẳng định mọi backend có cùng streaming semantics.
+For example, in 2.1.x, TTS docs show `stream(String)` returning `Flux<byte[]>`. For STT, different branches of documentation/Javadoc describe `StreamingTranscriptionModel` details differently; check against your **actual binary version** rather than claiming every backend shares identical streaming semantics.
 
-## 6. Bốn mức xác minh observability
+## 6. Four Levels of Observability Verification
 
-Với từng cặp **(version, provider, model, operation, mode)**, hãy kiểm tra đủ bốn mức:
+For each **(version, provider, model, operation, mode)** tuple, verify all four levels:
 
-| Mức | Câu hỏi | Bằng chứng phù hợp |
+| Level | Question | Appropriate Evidence |
 | --- | --- | --- |
-| **API_SUPPORTED** | Có thực hiện được STT/TTS không? | Lời gọi API thành công với đầu vào hợp lệ |
-| **INSTRUMENTED** | Model adapter có tạo Micrometer Observation không? | Span/timer với tên `gen_ai.client.operation` đúng operation |
-| **EXPORTED** | Registry và exporter có truyền dữ liệu tới backend không? | Prometheus series hoặc trace trong backend |
-| **USAGE_AVAILABLE** | Provider có trả token/dữ liệu sử dụng không? | Response metadata/counter token có dữ liệu và đúng ngữ nghĩa |
+| **API_SUPPORTED** | Can STT/TTS execute? | Successful API call with valid input |
+| **INSTRUMENTED** | Does the model adapter create a Micrometer Observation? | Span/timer named `gen_ai.client.operation` with the right operation |
+| **EXPORTED** | Do registry and exporter deliver telemetry to the backend? | Prometheus series or traces visible in the backend |
+| **USAGE_AVAILABLE** | Does the provider return tokens/usage data? | Populated and semantically valid response metadata/token counters |
 
-Tùy mục tiêu còn cần một mức thứ năm: **ACTIONABLE**, nghĩa là telemetry đủ để nhóm kỹ thuật xác định vấn đề (latency model, tải audio, tải output, retry, lỗi format, streaming cancel).
+Depending on your goals, add a fifth level: **ACTIONABLE**, meaning telemetry is sufficient for engineers to diagnose issues (model latency, audio upload, output delivery, retries, format errors, stream cancellations).
 
-Một ví dụ:
+Example:
 
 ```text
 Spring AI: 2.1.0
@@ -153,22 +153,22 @@ Mode: synchronous
 API_SUPPORTED       = PASS
 INSTRUMENTED        = PASS
 EXPORTED            = PASS
-USAGE_AVAILABLE     = UNKNOWN (chưa thấy provider usage)
-ACTIONABLE          = PARTIAL (thiếu audio duration ở app layer)
+USAGE_AVAILABLE     = UNKNOWN (provider usage not yet observed)
+ACTIONABLE          = PARTIAL (missing app-layer audio duration)
 ```
 
-Đây là **mẫu báo cáo**, không phải kết quả thực nghiệm đã chạy. Dòng `UNKNOWN` là cách ghi đúng khi thiếu dữ liệu để kết luận, không phải một lỗi mặc định của Spring AI hay OpenAI.
+This is a **report template**, not executed experiment output. `UNKNOWN` is the honest status when evidence is missing—not an assumed failure of Spring AI or OpenAI.
 
-## 7. Quan sát model call khác với quan sát pipeline âm thanh
+## 7. Model Call Observation vs. Audio Pipeline Observation
 
-Một lời gọi audio có thể có nhiều công đoạn bên ngoài model:
+An audio request often involves multiple stages outside the model:
 
-**Luồng STT:**
+**STT flow:**
 
 ```mermaid
 flowchart LR
     A["Audio upload"] --> B["Validate file / codec"]
-    B --> C["Preprocess / resample nếu cần"]
+    B --> C["Preprocess / resample if needed"]
     C --> D["TranscriptionModel"]
     D --> E["Transcript validation"]
     E --> F["Text postprocessing / storage"]
@@ -179,7 +179,7 @@ flowchart LR
     F --> O
 ```
 
-**Luồng TTS:**
+**TTS flow:**
 
 ```mermaid
 flowchart LR
@@ -193,29 +193,29 @@ flowchart LR
     E --> O
 ```
 
-Vì vậy cần phân biệt:
+Therefore, distinguish:
 
-- **model latency:** thời gian Spring AI observation đo cho model call;
-- **upload/preprocess latency:** thời gian đưa audio về định dạng provider chấp nhận;
-- **storage/postprocess latency:** thời gian lưu transcript hoặc phát/tải audio;
-- **end-to-end latency:** thời gian người dùng chờ nhận nội dung dùng được.
+- **model latency:** time measured by Spring AI observation for the model call;
+- **upload/preprocess latency:** time to convert audio into a provider-accepted format;
+- **storage/postprocess latency:** time to persist transcripts or deliver/download audio;
+- **end-to-end latency:** time the user waits to receive usable output.
 
-Không cộng một timer bao ngoài và các span con như những khoảng thời gian độc lập; có thể bị **đếm trùng**, đặc biệt khi model call nằm trong service timer hoặc có async execution.
+Never sum an outer wrapper timer and child spans as independent durations; that causes **double counting**, especially when the model call runs inside a service timer or involves async execution.
 
-### Streaming: thời gian phát byte đầu tiên khác thời gian kết thúc
+### Streaming: Time to First Byte Differs from Completion Time
 
-Với streaming TTS, ít nhất hai phép đo có ích:
+For streaming TTS, at least two metrics are useful:
 
-- **Time to first audio chunk (TTFC):** từ lúc subscribe/call tới byte audio đầu tiên được phát.
-- **Total stream duration:** từ subscribe cho tới complete/error/cancel.
+- **Time to first audio chunk (TTFC):** from subscribe/call until the first audio bytes arrive.
+- **Total stream duration:** from subscribe until complete/error/cancel.
 
-Một stream có TTFC = 450 ms nhưng tổng thời gian = 9 s có thể tạo cảm giác bắt đầu phát nhanh. Một operation timer đo **toàn stream** sẽ không tự phản ánh TTFC; phải bổ sung phép đo ở app boundary.
+A stream with TTFC = 450 ms and total duration = 9 s can feel responsive at playback start. An operation timer spanning **the entire stream** does not reflect TTFC; you must add measurement at the application boundary.
 
-Nếu stream bị cancel vì người dùng ngừng nghe, cần ghi `CANCELLED` riêng; không đồng nhất cancel với model failure hoặc một stream đã phát đủ toàn bộ âm thanh.
+If a stream is cancelled because the user stopped listening, record `CANCELLED` separately; never equate cancellation with a model failure or a fully delivered stream.
 
-## 8. Java: gọi STT và TTS qua shared interfaces
+## 8. Java: Calling STT and TTS via Shared Interfaces
 
-Ví dụ Spring AI 2.1.x sau sử dụng giao diện chung để tránh gắn code ứng dụng vào một provider.
+The following Spring AI 2.1.x example uses shared interfaces to avoid coupling application code to a single provider.
 
 ```java
 import org.springframework.ai.audio.transcription.TranscriptionModel;
@@ -236,42 +236,42 @@ public final class AudioOperations {
 
     public String transcribe(Resource audioResource) {
         if (audioResource == null) {
-            throw new IllegalArgumentException("Audio resource rỗng");
+            throw new IllegalArgumentException("Empty audio resource");
         }
 
         String transcript = transcriptionModel.transcribe(audioResource);
         if (transcript == null || transcript.isBlank()) {
-            throw new IllegalStateException("Transcript trống");
+            throw new IllegalStateException("Empty transcript");
         }
         return transcript;
     }
 
     public byte[] synthesize(String text) {
         if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException("Text đầu vào rỗng");
+            throw new IllegalArgumentException("Empty input text");
         }
 
         byte[] audio = ttsModel.call(text);
         if (audio == null || audio.length == 0) {
-            throw new IllegalStateException("Không có audio output");
+            throw new IllegalStateException("No audio output");
         }
         return audio;
     }
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `Resource` có thể đại diện một luồng chỉ đọc một lần; không gọi `getInputStream()` để log hoặc hash tùy tiện trước khi chuyển cho model.
-- Trả `byte[]` không đảm bảo codec, duration và định dạng phát được; ứng dụng phải validate output theo hợp đồng provider.
-- Một transcript không rỗng không đảm bảo nhận diện đúng; cần tập audio có bản phiên âm chuẩn để đo WER/CER.
-- Mã không khởi tạo provider và chưa được chạy; cần dependency, API key hoặc hạ tầng model phù hợp.
+- `Resource` may back a single-read stream; do not call `getInputStream()` casually to log or hash before passing it to the model.
+- Returning `byte[]` does not guarantee codec validity, duration, or playability; the application must validate output per the provider contract.
+- A non-empty transcript does not guarantee accuracy; you need reference audio with ground-truth transcripts to measure WER/CER.
+- This snippet does not initialize a provider and has not been executed; it requires dependencies, API keys, or model infrastructure.
 
-**Nếu provider không có built-in observation:** các method trên vẫn có thể hoạt động. Muốn đo `gen_ai.client.operation` thì phải có instrumentation tương thích, hoặc tự đo bằng Timer/Observation ở tầng service.
+**If the provider lacks built-in observations:** the methods above can still run. To get `gen_ai.client.operation`, you need compatible instrumentation, or add your own `Timer`/Observation at the service layer.
 
-## 9. Java: fallback instrumentation cho provider chưa được hỗ trợ
+## 9. Java: Fallback Instrumentation for Unsupported Providers
 
-Đối với adapter chưa phát audio model observation, có thể bổ sung timer ở **application boundary**. Ví dụ sau không log audio, transcript hay nội dung văn bản.
+For adapters that do not yet emit audio model observations, add timers at the **application boundary**. The example below avoids logging audio, transcripts, or input text.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -360,15 +360,15 @@ public final class ObservedAudioOperations {
 }
 ```
 
-Đây là metric **tự định nghĩa** `app.audio.model.boundary`, **không phải** `gen_ai.client.operation` do Spring AI sinh. Nó đo service wrapper, không bảo đảm phần model nội bộ được instrumented. Cũng không tự thu token usage của provider.
+This is a **custom-defined metric** `app.audio.model.boundary`, **not** `gen_ai.client.operation` emitted by Spring AI. It measures the service wrapper without guaranteeing internal model instrumentation, and it does not collect provider token usage.
 
-**Không cộng thời gian wrapper với thời gian built-in model call** nếu adapter đã hỗ trợ; chúng có thể đo các đoạn trùng nhau. Nên dùng metric wrapper khi cần ranh giới nghiệp vụ hoặc fallback, và model observation khi cần phân tích provider/model.
+**Do not sum wrapper duration with built-in model call duration** when the adapter already supports built-in observations; they measure overlapping intervals. Use the wrapper metric for business boundaries or fallback coverage, and model observations for provider/model analysis.
 
-Các tag `operation` và `outcome` có tập giá trị nhỏ. Không dùng filename, user ID, transcript text hoặc audio URL làm tag metrics.
+The `operation` and `outcome` tags have small value sets. Never use filenames, user IDs, transcript text, or audio URLs as metric tags.
 
-## 10. Streaming: đo TTFC và thời gian hoàn tất riêng
+## 10. Streaming: Measure TTFC and Completion Duration Separately
 
-Spring AI TTS 2.1.x có thể stream byte audio theo `Flux<byte[]>`. Một wrapper nên tạo số liệu **khi có subscription**, không phải ngay lúc trả về một `Flux` chưa được tiêu thụ.
+Spring AI TTS 2.1.x can stream audio bytes as `Flux<byte[]>`. A wrapper should record telemetry **on subscription**, not immediately when returning an unconsumed `Flux`.
 
 ```java
 import java.util.Locale;
@@ -427,23 +427,23 @@ public final class ObservedStreamingTts {
 }
 ```
 
-Đoạn code minh họa **TTFC của chunk đầu tiên có byte** và thời gian stream tới tín hiệu kết thúc. `doFinally` chạy cả khi complete, error và cancel. Nếu stream không phát chunk nào, timer TTFC **không có mẫu**; đó là thông tin cần thể hiện riêng, không gán “TTFC = 0”.
+This snippet captures **TTFC of the first non-empty chunk** and stream duration until termination signal. `doFinally` executes on complete, error, and cancel. If a stream emits zero chunks, the TTFC timer has **no samples**; surface that separately rather than recording "TTFC = 0".
 
-Đây là số liệu của **consumer-facing stream** ở tầng ứng dụng. Nếu thêm buffering, queue hoặc transport tới browser, TTFC người dùng thực thấy có thể khác TTFC server nhận được.
+This measures the **consumer-facing stream** at the application layer. If you add buffering, queues, or network transport to a browser, user-perceived TTFC may differ from server-side TTFC.
 
-Một `Flux` có thể bị subscribe nhiều lần, mỗi subscription có một phép đo riêng. Không gọi một publisher chưa subscribe là “đã có model call” nếu implementation thực hiện lười (lazy); hãy kiểm tra thực tế trên phiên bản provider.
+A `Flux` can be subscribed to multiple times, each subscription yielding its own measurement. Do not claim an unsubscribed publisher "made a model call" if the implementation is lazy; verify actual behavior on your provider version.
 
-## 11. Cấu hình Actuator, Prometheus và tracing
+## 11. Configuring Actuator, Prometheus, and Tracing
 
-Để quan sát được model operations, Spring Boot cần Micrometer infrastructure. Các dependency phổ biến gồm:
+To observe model operations, Spring Boot needs Micrometer infrastructure. Common dependencies include:
 
 - `spring-boot-starter-actuator`;
-- `micrometer-registry-prometheus` nếu export sang Prometheus;
-- tracing bridge và exporter tương ứng nếu cần distributed trace.
+- `micrometer-registry-prometheus` when exporting to Prometheus;
+- a tracing bridge and matching exporter for distributed tracing.
 
-Tùy Spring Boot/ Spring AI BOM, tên dependency và auto-configuration cụ thể có thể thay đổi. Không mở rộng quyền truy cập endpoint actuator chỉ để kiểm thử.
+Depending on the Spring Boot/Spring AI BOM, exact dependency names and auto-configuration may vary. Never relax actuator endpoint access controls merely for testing.
 
-Ví dụ `application.properties` cho **môi trường kiểm thử nội bộ**:
+Example `application.properties` for an **internal testing environment**:
 
 ```properties
 management.endpoints.web.exposure.include=health,info,metrics,prometheus
@@ -454,9 +454,9 @@ spring.ai.audio.speech.observations.log-text=false
 spring.ai.audio.transcription.observations.log-transcript=false
 ```
 
-Hai property logging là **tùy chọn bảo mật**, không phải công tắc bật/tắt model observation. Chúng đều mặc định `false` trong tài liệu Spring AI 2.1.0.
+The two logging properties are **security options**, not switches enabling/disabling model observations. Both default to `false` in Spring AI 2.1.0 documentation.
 
-Thực hiện một request TTS/STT có kết quả rõ ràng, sau đó kiểm tra:
+Execute a TTS/STT request with a clear outcome, then inspect:
 
 ```text
 GET /actuator/metrics
@@ -464,23 +464,23 @@ GET /actuator/metrics/gen_ai.client.operation
 GET /actuator/prometheus
 ```
 
-Để thấy trace, phải có tracer, sampling và exporter hoạt động. Một metric trong Actuator không tự bảo đảm trace đã tới Jaeger/Tempo/OTel collector.
+To see traces, an active tracer, sampling config, and exporter must be running. A metric appearing in Actuator does not guarantee traces reached Jaeger/Tempo/OTel Collector.
 
-**Tại production**, cần giảm sampling phù hợp lưu lượng, cấu hình access control cho endpoint và tránh xuất transcript/âm thanh ra hệ thống observability ngoài phạm vi được phép.
+**In production**, tune sampling to match traffic volume, protect endpoints with access controls, and avoid shipping transcripts or audio outside authorized observability boundaries.
 
-## 12. Prometheus: lọc đúng operation và đọc số đo
+## 12. Prometheus: Filtering the Right Operation and Reading Metrics
 
-Với Spring AI observation, các series timer phổ biến khi export Prometheus:
+With Spring AI observations, standard timer series exported to Prometheus include:
 
-| Series | Ý nghĩa |
+| Series | Meaning |
 | --- | --- |
-| `gen_ai_client_operation_seconds_count` | Số model operations đã hoàn thành |
-| `gen_ai_client_operation_seconds_sum` | Tổng thời gian gọi model đã hoàn thành |
-| `gen_ai_client_operation_seconds_max` | Thời gian tối đa trong cửa sổ quan sát |
-| `gen_ai_client_operation_seconds_bucket` | Histogram buckets nếu được bật |
-| `gen_ai_client_token_usage_total` | Counter token usage nếu provider báo |
+| `gen_ai_client_operation_seconds_count` | Number of completed model operations |
+| `gen_ai_client_operation_seconds_sum` | Total elapsed time of completed model calls |
+| `gen_ai_client_operation_seconds_max` | Maximum duration in the observation window |
+| `gen_ai_client_operation_seconds_bucket` | Histogram buckets if enabled |
+| `gen_ai_client_token_usage_total` | Token usage counter if reported by provider |
 
-**Tốc độ lời gọi STT** theo provider và model:
+**STT call rate** by provider and model:
 
 ```promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -490,7 +490,7 @@ sum by (gen_ai_system, gen_ai_request_model) (
 )
 ```
 
-**Tốc độ lời gọi TTS**:
+**TTS call rate**:
 
 ```promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -500,7 +500,7 @@ sum by (gen_ai_system, gen_ai_request_model) (
 )
 ```
 
-**Latency trung bình của TTS trong 5 phút**:
+**Average TTS latency over 5 minutes**:
 
 ```promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -516,19 +516,19 @@ sum by (gen_ai_system, gen_ai_request_model) (
 )
 ```
 
-Đơn vị của phép chia là **giây/model call**, không phải giây/phút audio. Khi mẫu số bằng 0, nên hiển thị `NO_DATA` thay vì ghi latency bằng 0.
+The quotient unit is **seconds per model call**, not seconds per minute of audio. When the denominator is 0, render `NO_DATA` instead of reporting latency as 0.
 
-**Không gộp `transcription` và `text_to_speech`** khi đo một loại workload; hai model có input size, đầu ra, độ trễ và cách tính phí khác nhau.
+**Never merge `transcription` and `text_to_speech`** when measuring one workload; the two models differ in input sizes, outputs, latency profiles, and billing rules.
 
-### p95 latency cần histogram
+### p95 Latency Requires Histograms
 
-Bật:
+Enable:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.gen_ai.client.operation=true
 ```
 
-Sau khi có bucket, ví dụ p95 của STT:
+Once buckets exist, an STT p95 example:
 
 ```promql
 histogram_quantile(
@@ -541,19 +541,19 @@ histogram_quantile(
 )
 ```
 
-Nếu không có `_bucket`, không thể suy p95 từ riêng `_sum` và `_count`. Kiểm tra cấu hình histogram, registry, model đã có request và nhãn exporter. Một model call streaming được tính tới lúc stream kết thúc; vì vậy p95 stream có thể lớn hơn p95 non-streaming ngay cả khi người dùng nghe được âm thanh sớm.
+Without `_bucket`, you cannot derive p95 from `_sum` and `_count` alone. Verify histogram configuration, registry, traffic, and exporter labels. A streaming model call is timed until stream completion; hence streaming p95 can exceed non-streaming p95 even when the user hears audio sooner.
 
-## 13. Token usage không nhất thiết tương ứng chi phí âm thanh
+## 13. Token Usage Does Not Always Equal Audio Cost
 
-Tài liệu Spring AI mô tả `gen_ai.client.token.usage` có thể xuất số input/output token cho một model call. Nhưng audio provider có thể tính tiền theo:
+Spring AI documentation notes `gen_ai.client.token.usage` can export input/output token counts for a model call. However, audio providers may bill by:
 
-- thời lượng âm thanh đầu vào (giây/phút);
-- ký tự hoặc token văn bản sinh speech;
-- token audio/đơn vị xử lý đặc thù;
-- model, chất lượng đầu ra, độ dài generated audio;
-- batch/streaming mode hoặc các quy định pricing khác.
+- input audio duration (seconds/minutes);
+- input characters or text tokens for speech synthesis;
+- audio tokens or specialized processing units;
+- model, output quality tier, or generated audio duration;
+- batch/streaming mode or other pricing schedules.
 
-Ví dụ PromQL (chỉ có kết quả khi series thật tồn tại):
+PromQL example (produces results only when the actual series exists):
 
 ```promql
 sum by (gen_ai_request_model) (
@@ -564,13 +564,13 @@ sum by (gen_ai_request_model) (
 )
 ```
 
-**Ba cảnh báo:**
+**Three warnings:**
 
-1. Nếu provider không trả usage, metric token có thể **không tăng**. Không diễn giải thành 0 token hoặc miễn phí.
-2. Nếu provider trả cả `input`, `output` và `total`, không cộng cả ba giá trị vì có thể tính trùng.
-3. Nếu provider tính theo phút audio, lấy token count làm toàn bộ chi phí có thể thiếu hoặc sai.
+1. If the provider omits usage, the token metric may **not increment**. Do not interpret that as 0 tokens or free usage.
+2. If the provider emits `input`, `output`, and `total`, never sum all three values or you will double-count.
+3. If the provider bills by audio minutes, treating token counts as total cost will undercount or miscalculate.
 
-Một phép tính chi phí giả định:
+A hypothetical cost calculation:
 
 ```text
 Transcription total duration = 120 minutes
@@ -578,81 +578,81 @@ Assumed price               = 0.006 USD/minute
 Estimated STT model cost    = 120 × 0.006 = 0.72 USD
 ```
 
-Các mức giá trên **chỉ là số ví dụ học tập**, không phải báo giá của provider hiện hành. Khi tính thực, phải ghi `provider`, `modelVersion`, `priceVersion`, `billingUnit` và đối chiếu hóa đơn chính thức.
+These rates are **purely educational numbers**, not current provider quotes. For actual accounting, record `provider`, `modelVersion`, `priceVersion`, `billingUnit`, and reconcile against official invoices.
 
-Đặc biệt, **thời lượng audio = 60 giây không đồng nghĩa TTS provider sẽ nhận 60 giây đầu vào**; TTS đầu vào là văn bản và thời lượng đầu ra tùy giọng, tốc độ, dấu câu. Cần đo riêng duration của audio output nếu nghiệp vụ quan tâm.
+Notably, **audio duration = 60 seconds does not mean the TTS provider received 60 seconds of input**; TTS input is text, and output duration depends on voice, speed, and punctuation. Measure audio output duration separately if needed by the business.
 
-## 14. Metric bổ sung để quan sát chất lượng audio workflow
+## 14. Custom Metrics for Audio Workflow Quality
 
-Observation model call rất hữu ích nhưng không tự trả lời các câu hỏi: tệp audio dài bao lâu, đã decode thành công chưa, transcript có đúng không, audio TTS đã phát được chưa?
+Model call observations are valuable, yet cannot answer on their own: how long was the audio file, did decoding succeed, was the transcript accurate, and was the synthesized TTS audio playable?
 
-Có thể thiết kế các metric ứng dụng có cardinality thấp:
+You can design low-cardinality application metrics:
 
-| Metric ứng dụng tự định nghĩa | Đơn vị | Mục đích |
+| Custom Application Metric | Unit | Purpose |
 | --- | --- | --- |
-| `app.audio.stt.upload.bytes` | Bytes | Kích thước file nhận |
-| `app.audio.stt.input.duration` | Giây | Thời lượng audio đã xác định |
-| `app.audio.stt.transcript.chars` | Ký tự | Kích thước transcript, không phải nội dung |
-| `app.audio.stt.empty.results` | Events | Kết quả STT rỗng |
-| `app.audio.tts.output.bytes` | Bytes | Dung lượng audio tạo ra |
-| `app.audio.tts.output.duration` | Giây | Thời lượng audio sau decode |
-| `app.audio.tts.first.chunk` | Giây | TTFC của stream |
-| `app.audio.tts.stream.cancelled` | Events | Stream bị hủy |
-| `app.audio.pipeline.duration` | Giây | End-to-end pipeline latency |
-| `app.audio.processing.errors` | Events | Lỗi decode, validation, storage |
-| `app.audio.provider.cost.estimated` | Đơn vị tiền | Chi phí ước tính theo giá và usage hợp lệ |
+| `app.audio.stt.upload.bytes` | Bytes | Size of uploaded file |
+| `app.audio.stt.input.duration` | Seconds | Determined audio duration |
+| `app.audio.stt.transcript.chars` | Characters | Transcript length, not content |
+| `app.audio.stt.empty.results` | Events | Empty STT results |
+| `app.audio.tts.output.bytes` | Bytes | Size of generated audio |
+| `app.audio.tts.output.duration` | Seconds | Audio duration after decoding |
+| `app.audio.tts.first.chunk` | Seconds | Stream TTFC |
+| `app.audio.tts.stream.cancelled` | Events | Cancelled streams |
+| `app.audio.pipeline.duration` | Seconds | End-to-end pipeline latency |
+| `app.audio.processing.errors` | Events | Decode, validation, and storage errors |
+| `app.audio.provider.cost.estimated` | Currency unit | Estimated cost from valid pricing and usage |
 
-Đây là **tên gợi ý**, không phải danh sách metric Spring AI tự sinh. Một số hệ thống có thể không muốn xuất `transcript.chars` do yêu cầu riêng tư; cần chính sách dữ liệu phù hợp.
+These are **suggested names**, not Spring AI auto-generated metrics. Some systems may avoid exporting `transcript.chars` due to privacy policies; align with your data governance rules.
 
-**Đo duration audio bằng decoder/metadata hợp lệ**, không bằng số byte chia cho một hằng số tùy tiện. Audio nén (MP3, Opus...) có bitrate thay đổi, độ dài file không cho biết chính xác duration.
+**Measure audio duration using a proper decoder/metadata parser**, not by dividing byte size by an arbitrary constant. Compressed audio (MP3, Opus, etc.) often uses variable bitrates, so file size alone does not yield exact duration.
 
-**Không đọc audio từ `Resource` lần thứ hai** chỉ để thu metric nếu stream chỉ đọc một lần. Tốt hơn là đo metadata ở khâu upload/ingestion rồi chuyển `Resource` nguyên vẹn tới model.
+**Never read audio from `Resource` a second time** just to emit metrics if the underlying stream is single-read. Extract metadata at upload/ingestion time and pass the intact `Resource` to the model.
 
-## 15. Đánh giá chất lượng: latency tốt chưa đủ
+## 15. Quality Evaluation: Good Latency Is Not Enough
 
-Observability của model không đồng nghĩa quality evaluation. Hai hướng đánh giá cần có tiêu chí riêng:
+Model observability does not equal quality evaluation. Both directions need dedicated criteria:
 
-**STT – kiểm tra transcript**
+**STT – checking transcripts**
 
-- **WER (Word Error Rate):** tính số từ thay thế, bỏ sót, thêm mới so với bản transcript chuẩn, chia tổng số từ chuẩn.
-- **CER (Character Error Rate):** tương tự trên đơn vị ký tự, hữu ích cho trường hợp phân tách từ đặc thù.
-- **Tên riêng/số liệu:** mã đơn, số tiền, ngày tháng, tên sản phẩm thường cần kiểm tra bổ sung.
-- **Diarization:** nếu model hỗ trợ phân đoạn người nói, đo độ chính xác gán speaker và timestamp riêng.
-- **Đa ngôn ngữ/tiếng Việt:** có thể cần normalization quy tắc dấu câu, số viết bằng chữ và chữ số trước khi so sánh.
+- **WER (Word Error Rate):** count substitutions, deletions, and insertions relative to a reference transcript, divided by total reference words.
+- **CER (Character Error Rate):** same calculation at character level, helpful for languages or tokenization edge cases.
+- **Proper nouns / numbers:** order IDs, monetary amounts, dates, and product names typically require targeted checks.
+- **Diarization:** if the model supports speaker segmentation, measure speaker attribution and timestamp accuracy separately.
+- **Multilingual / Vietnamese:** normalization rules for punctuation, spelled-out numbers, and digits may be needed prior to comparison.
 
-**TTS – kiểm tra âm thanh phát ra**
+**TTS – checking synthesized audio**
 
-- Có file hợp lệ, phát được, đúng sample rate/codec đầu ra.
-- Phát âm tiếng Việt, dấu thanh, tên riêng, ký hiệu, số tiền.
-- Mức tự nhiên và độ rõ qua người đánh giá hoặc bộ test phù hợp.
-- Không cắt câu, không chèn âm không mong muốn, không lỗi cuối stream.
-- Độ trễ TTFC, tổng duration và trải nghiệm phát audio liên tục.
+- Valid file, playable, matching expected output sample rate/codec.
+- Pronunciation of Vietnamese, tonal marks, proper nouns, symbols, and currency amounts.
+- Naturalness and clarity via human evaluators or appropriate test suites.
+- No truncated sentences, unwanted artifacts, or end-of-stream glitches.
+- TTFC latency, total duration, and smooth continuous playback experience.
 
 ```text
-Example STT reference: "Gói Premium được hoàn tiền trong bảy ngày."
-STT candidate:          "Gói Premium được hoàn tiền trong ba ngày."
+Example STT reference: "The Premium plan is eligible for a refund within seven days."
+STT candidate:          "The Premium plan is eligible for a refund within three days."
 
 Audio model call: success
 Transcript non-empty: yes
-Factual content: WRONG (bảy -> ba)
+Factual content: WRONG (seven -> three)
 ```
 
-Một `gen_ai.client.operation` không thể phát hiện lỗi nghĩa của transcript trên. Nếu câu nói STT sai rồi đi vào RAG hoặc tool calling, chất lượng phản hồi cuối cũng có thể suy giảm dù các span đều không có exception.
+A `gen_ai.client.operation` span cannot detect this semantic transcript error. If an inaccurate STT transcript feeds into RAG or tool calling, downstream answer quality can degrade even when every span completes with zero exceptions.
 
-## 16. Tracing cho cả STT → RAG → TTS
+## 16. Tracing Across STT → RAG → TTS
 
-Một pipeline giọng nói hoàn chỉnh có thể được mô tả:
+A complete voice pipeline can be modeled as:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Audio Upload/API
     participant S as TranscriptionModel
     participant R as Retriever / ChatModel
     participant T as TextToSpeechModel
     participant O as Observability
     U->>A: Audio
-    A->>A: Validate codec, duration, quyền
+    A->>A: Validate codec, duration, permissions
     A->>S: Audio Resource
     S-->>A: Transcript
     A->>R: Question / transcript
@@ -666,60 +666,60 @@ sequenceDiagram
     A-->>O: Upload / end-to-end timer
 ```
 
-Khi so sánh latency, hãy tách:
+When comparing latency, break down by stage:
 
-| Giai đoạn | Metric quan trọng | Trường hợp lỗi |
+| Stage | Key Metrics | Failure Modes |
 | --- | --- | --- |
-| Upload/decode | Bytes, duration, decode failure | Audio không đọc được |
-| Transcription | Model latency, API error, WER trên test | Transcript sai hoặc trống |
-| Retrieval | Query embedding, vector store latency, relevance | Context thiếu |
-| Chat | Chat latency, token và groundedness | Trả lời không bám nguồn |
-| TTS | Model latency, TTFC, format và byte output | Không phát được audio |
-| Delivery | Network/upload/storage latency | Model thành công nhưng người dùng không nghe được |
+| Upload/decode | Bytes, duration, decode failures | Unreadable audio |
+| Transcription | Model latency, API errors, test WER | Wrong or empty transcript |
+| Retrieval | Query embedding, vector store latency, relevance | Missing context |
+| Chat | Chat latency, tokens, and groundedness | Ungrounded answer |
+| TTS | Model latency, TTFC, format, and byte output | Unplayable audio |
+| Delivery | Network/upload/storage latency | Model succeeds yet user hears nothing |
 
-Với tracing, nếu STT chiếm 3 giây, RAG 1 giây và TTS 2 giây, tổng trải nghiệm có thể lớn hơn 6 giây do upload, postprocess và delivery; cũng có trường hợp các bước overlap. Không xác định tổng latency bằng việc cộng tùy tiện mọi span vì có thể lồng nhau.
+In traces, if STT takes 3 s, RAG takes 1 s, and TTS takes 2 s, total user wait time may exceed 6 s due to upload, postprocessing, and delivery; or steps may overlap. Never compute total latency by blindly summing every span, as spans may be nested.
 
-## 17. Bảo mật: mặc định không xuất âm thanh hoặc transcript
+## 17. Security: Audio and Transcripts Are Not Logged by Default
 
-Audio và transcript thường chứa thông tin nhạy cảm: giọng nói, tên riêng, số điện thoại, số tài khoản hoặc nội dung cuộc họp.
+Audio and transcripts often contain sensitive information: voices, personal names, phone numbers, account numbers, or meeting contents.
 
-Theo tài liệu Spring AI 2.1.0:
+Per Spring AI 2.1.0 documentation:
 
 ```properties
-# Nội dung text dùng để tạo tiếng nói (TTS):
+# Text content used for speech synthesis (TTS):
 spring.ai.audio.speech.observations.log-text=false
 
-# Văn bản chuyển từ audio (STT):
+# Text transcribed from audio (STT):
 spring.ai.audio.transcription.observations.log-transcript=false
 ```
 
-Cả hai mặc định là `false`. Spring AI nêu rõ audio input của transcription **không được mô tả bằng filename** và observation handler **không đọc nội dung audio**; audio output của TTS cũng không được xuất nguyên bản theo instrumentation mặc định.
+Both default to `false`. Spring AI explicitly states that transcription audio inputs **are not described by filename** and the observation handler **does not read audio content**; TTS audio outputs are likewise not emitted verbatim by default instrumentation.
 
-**Không bật `log-transcript=true` hoặc `log-text=true` trên production chỉ để có số liệu latency.** Đây là các cấu hình log nội dung, không phải điều kiện để Timer hoạt động.
+**Never enable `log-transcript=true` or `log-text=true` in production just to obtain latency metrics.** Those properties control content logging, not timer execution.
 
-Khuyến nghị:
+Recommendations:
 
-- Không đặt transcript, tên file, đường dẫn máy người dùng, audio URL hay dữ liệu binary vào metric tags.
-- Dùng correlation ID trong trace/log có phân quyền và thời gian lưu trữ được kiểm soát.
-- Kiểm tra logger tự viết, HTTP debug và exception có vô tình in dữ liệu ra ngoài hay không.
-- Nếu cần lưu mẫu audio để QA, phải có quyền hợp lệ, bảo mật, chính sách retention và xóa dữ liệu.
-- Với dữ liệu từ nhiều tổ chức/tenant, bảo đảm log không làm lộ nội dung giữa các tenant.
-- Tránh đưa file path vào span attribute nếu không cần, vì có thể tiết lộ cấu trúc thiết bị hoặc danh tính.
+- Never put transcripts, filenames, client device paths, audio URLs, or binary payloads into metric tags.
+- Keep correlation IDs in access-controlled traces/logs with enforced retention limits.
+- Audit custom loggers, HTTP debug logs, and exception handlers to ensure sensitive payloads are not leaked unintentionally.
+- If storing audio samples for QA, enforce proper authorization, encryption, retention policies, and deletion workflows.
+- For multi-tenant workloads, guarantee logs do not expose content across tenants.
+- Avoid attaching file paths as span attributes unless necessary, as they can reveal device layout or user identities.
 
-## 18. Kiểm thử khả năng quan sát theo phiên bản
+## 18. Testing Observability by Version
 
-Một bộ kiểm thử khả thi nên tách **contract test**, **integration test** và **end-to-end test**.
+A practical test suite should separate **contract tests**, **integration tests**, and **end-to-end tests**.
 
-### Test A – Contract test không gọi provider
+### Test A – Contract Test Without Calling a Provider
 
-Kiểm tra wrapper đo dữ liệu khi model trả thành công hoặc lỗi:
+Verify wrapper instrumentation on model success and failure:
 
-- Stub `TranscriptionModel` trả một transcript.
-- Stub `TextToSpeechModel` trả vài byte giả để kiểm code đếm bytes.
-- Kiểm `app.audio.model.boundary` ghi `operation` và `outcome` đúng.
-- Kiểm validation chặn input rỗng trước model call.
+- Stub `TranscriptionModel` to return a transcript.
+- Stub `TextToSpeechModel` to return sample bytes to test byte counting.
+- Verify `app.audio.model.boundary` records `operation` and `outcome` accurately.
+- Verify validation rejects empty inputs before reaching the model call.
 
-Ví dụ JUnit 5 + Mockito cho TTS wrapper đã trình bày ở mục 9:
+JUnit 5 + Mockito example for the TTS wrapper from section 9:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -736,7 +736,7 @@ class ObservedAudioOperationsTest {
     void countsSuccessfulTtsBoundary() {
         TextToSpeechModel model = mock(TextToSpeechModel.class);
         TranscriptionModel stt = mock(TranscriptionModel.class);
-        when(model.call("Xin chào"))
+        when(model.call("Hello"))
                 .thenReturn(new byte[]{1, 2, 3, 4});
 
         try (SimpleMeterRegistry meters =
@@ -744,7 +744,7 @@ class ObservedAudioOperationsTest {
             var service = new ObservedAudioOperations(
                     stt, model, meters);
 
-            byte[] audio = service.synthesize("Xin chào");
+            byte[] audio = service.synthesize("Hello");
             assertEquals(4, audio.length);
 
             var timer = meters.find("app.audio.model.boundary")
@@ -757,130 +757,130 @@ class ObservedAudioOperationsTest {
 }
 ```
 
-Đây là **test cho code instrumentation tự viết**, không chứng minh Spring AI provider built-in đã phát `gen_ai.client.operation`.
+This tests **custom wrapper instrumentation**; it does not prove built-in Spring AI provider instrumentation emits `gen_ai.client.operation`.
 
-### Test B – Integration test có provider thật
+### Test B – Integration Test with a Real Provider
 
-1. Xác định version Spring AI/BOM và model implementation.
-2. Bật Micrometer/Actuator, sampling/exporter cần thiết.
-3. Dùng một mẫu audio **không chứa thông tin cá nhân** và một câu TTS đơn giản.
-4. Gọi `transcribe(...)` và `call(...)` với input hợp lệ.
-5. Xác nhận đã có output nghiệp vụ nhưng giữ riêng kết luận “API success”.
-6. Kiểm `gen_ai.client.operation` cho `transcription`/`text_to_speech` ở Actuator và Prometheus.
-7. Kiểm spans và trace context; đối chiếu model/provider tags thực tế.
-8. Xem token usage có xuất không; nếu không, ghi `USAGE_UNAVAILABLE` thay vì fail cả test.
-9. Kiểm logging mặc định không chứa transcript và TTS text.
-10. Ghi phiên bản, cấu hình, độ dài audio, latency, kết quả telemetry, chi phí và lỗi.
+1. Record the Spring AI/BOM version and model implementation.
+2. Enable Micrometer/Actuator and required sampling/exporters.
+3. Use a benign audio sample **containing no personal data** and a simple TTS sentence.
+4. Invoke `transcribe(...)` and `call(...)` with valid inputs.
+5. Confirm business output returned, keeping "API success" as a separate assertion.
+6. Verify `gen_ai.client.operation` for `transcription`/`text_to_speech` in Actuator and Prometheus.
+7. Inspect spans and trace context; check actual model/provider tags.
+8. Check whether token usage appears; if missing, record `USAGE_UNAVAILABLE` rather than failing the whole test.
+9. Verify default logs contain neither transcripts nor TTS text.
+10. Record versions, configs, audio length, latency, telemetry results, cost, and errors.
 
 ### Test C – Streaming
 
-- Chạy với provider có hỗ trợ stream ở phiên bản đang dùng.
-- Xác nhận có subscription mới phát operation.
-- Đo TTFC và tổng duration; kiểm streaming span không kết thúc ngay tại chunk đầu.
-- Gửi cancel từ phía client; kiểm span/timer hoàn tất theo tín hiệu và tài nguyên kết nối được giải phóng.
-- Kiểm trường `gen_ai.request.stream` xuất hiện với `true` khi có support.
-- Không kết luận một model có streaming chỉ vì shared interface công bố method.
+- Run against a provider supporting streaming in your version.
+- Confirm subscription triggers the operation.
+- Measure TTFC and total duration; confirm the streaming span does not close on the first chunk.
+- Trigger client-side cancellation; verify span/timer completes with the signal and connection resources are released.
+- Verify `gen_ai.request.stream` appears as `true` when supported.
+- Never assume a model supports streaming solely because a shared interface declares the method.
 
-### Mẫu ma trận kiểm thử
+### Sample Test Matrix
 
 | Version | Provider | Operation | Mode | API | Observation | Export | Usage | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2.0.2 | OpenAI | TTS | call | Chưa kiểm | Tài liệu nêu hỗ trợ | Chưa kiểm | Chưa kiểm | Mốc thêm observation |
-| 2.0.2 | ElevenLabs | TTS | call | Chưa kiểm | Tài liệu nêu hỗ trợ | Chưa kiểm | Chưa kiểm | Kiểm export thực tế |
-| 2.1.0 | Google GenAI | TTS | call | Chưa kiểm | Tài liệu nêu hỗ trợ | Chưa kiểm | Chưa kiểm | Kiểm model options |
-| 2.1.0 | Google GenAI | STT | call | Chưa kiểm | Tài liệu nêu hỗ trợ | Chưa kiểm | Chưa kiểm | Kiểm audio format |
-| 2.1.0 | Qxotic jinfer | STT | call | Chưa kiểm | Không được nêu trong danh sách obs | Chưa kiểm | Chưa kiểm | Cần đo app layer nếu thiếu |
-| 2.1.x snapshot | Tùy provider | STT | stream | Chưa kiểm | Phụ thuộc implementation | Chưa kiểm | Chưa kiểm | Không mặc định tương thích stable |
+| 2.0.2 | OpenAI | TTS | call | Not tested | Docs note support | Not tested | Not tested | Milestone adding observations |
+| 2.0.2 | ElevenLabs | TTS | call | Not tested | Docs note support | Not tested | Not tested | Verify live export |
+| 2.1.0 | Google GenAI | TTS | call | Not tested | Docs note support | Not tested | Not tested | Verify model options |
+| 2.1.0 | Google GenAI | STT | call | Not tested | Docs note support | Not tested | Not tested | Verify audio formats |
+| 2.1.0 | Qxotic jinfer | STT | call | Not tested | Not in obs support list | Not tested | Not tested | Add app-layer timing if missing |
+| 2.1.x snapshot | Provider-dependent | STT | stream | Not tested | Implementation-dependent | Not tested | Not tested | Do not assume stable compatibility |
 
-**Bảng này là kế hoạch kiểm thử minh họa, chưa phải kết quả.** Phải thay “Chưa kiểm” bằng `PASS/FAIL/NOT_SUPPORTED/UNKNOWN` **sau khi có log/metric/span thật**. Không tự suy kết quả từ tài liệu mà chưa gọi model.
+**This table is an illustrative test plan, not executed results.** Replace "Not tested" with `PASS/FAIL/NOT_SUPPORTED/UNKNOWN` **only after inspecting live logs/metrics/spans**. Never infer test results from docs without calling the model.
 
-## 19. Regression: khi nâng Spring AI hoặc đổi provider
+## 19. Regression: Upgrading Spring AI or Switching Providers
 
-Ví dụ một hệ thống dùng Spring AI 2.0.2 và OpenAI TTS, sau đó nâng lên 2.1.0 và bổ sung Google GenAI STT. Nếu số lượng audio operation trên dashboard tăng, đó có thể do **phạm vi instrumentation đã rộng hơn**, không phải lưu lượng người dùng hoặc lỗi hệ thống tăng.
+Suppose a system runs Spring AI 2.0.2 with OpenAI TTS, then upgrades to 2.1.0 and adds Google GenAI STT. If audio operation counts jump on dashboards, it may reflect **broader instrumentation coverage**, not higher user traffic or increased errors.
 
-Những thay đổi cần kiểm tra riêng:
+Changes to isolate separately:
 
-| Thay đổi | Hiệu ứng có thể có | Cách phân biệt |
+| Change | Potential Effect | How to Distinguish |
 | --- | --- | --- |
-| Spring AI version | Phát thêm series hoặc đổi cách đo | So changelog, version và output metric |
-| Provider adapter | Khác telemetry và usage availability | Gắn provider/model, chạy benchmark giống nhau |
-| Model/deployment | Khác latency, accuracy, token | Giữ dataset/options nhất quán |
-| Audio codec/duration | Đổi độ dài input và thời gian decode | Ghi duration/format ở app layer |
-| TTS voice/speed | Đổi thời lượng audio output | Phân tầng benchmark theo voice/options |
-| Streaming mode | Timer kéo dài tới completion/cancel | Ghi mode, TTFC, total stream duration |
-| Exporter/sampling | Dữ liệu xuất hiện/biến mất | Kiểm registry, endpoint, sampling |
-| Request retries | Tăng số model calls/chi phí | Ghi attempts và logical request IDs |
+| Spring AI version | New series emitted or measurement semantics changed | Compare changelogs, versions, and metric outputs |
+| Provider adapter | Telemetry and usage availability differ | Tag provider/model, run identical benchmarks |
+| Model/deployment | Latency, accuracy, and tokens differ | Keep dataset/options constant |
+| Audio codec/duration | Input length and decode time shift | Record duration/format at the app layer |
+| TTS voice/speed | Output audio duration shifts | Stratify benchmarks by voice/options |
+| Streaming mode | Timer spans until completion/cancel | Track mode, TTFC, total stream duration |
+| Exporter/sampling | Data appears/disappears | Inspect registry, endpoints, sampling |
+| Request retries | Inflates model call count and cost | Track attempts vs. logical request IDs |
 
-### Ví dụ số liệu giả định
+### Hypothetical Data Example
 
-| Chỉ số | Pipeline A | Pipeline B |
+| Metric | Pipeline A | Pipeline B |
 | --- | ---: | ---: |
-| STT p95 model latency | 2,4 s | 2,0 s |
-| STT WER trên bộ test chuẩn | 11% | 14% |
+| STT p95 model latency | 2.4 s | 2.0 s |
+| STT WER on benchmark set | 11% | 14% |
 | TTS TTFC | 600 ms | 350 ms |
-| TTS total stream duration | 5,3 s | 6,1 s |
+| TTS total stream duration | 5.3 s | 6.1 s |
 | Token usage completeness | 80% calls | 45% calls |
-| Estimated cost per 100 requests | 0,75 USD | 0,90 USD |
+| Estimated cost per 100 requests | 0.75 USD | 0.90 USD |
 
-Tất cả số liệu đều **giả định**. Pipeline B có thể cho âm thanh sớm hơn nhưng chất lượng STT giảm và chi phí tăng; không nên đánh giá chỉ bằng một p95 hoặc số lượng span.
+All values are **hypothetical**. Pipeline B starts audio sooner yet degrades STT accuracy and increases cost; never judge solely on one p95 or span count.
 
-Một phương pháp so sánh đúng: giữ cùng audio fixture, text input, ngôn ngữ, noise level, options, concurrency và điều kiện tải; đo riêng chất lượng, model latency, TTFC, end-to-end và tỷ lệ có usage. Nếu đổi version và provider đồng thời, hãy chạy đối chứng từng thay đổi để truy nguyên nguyên nhân.
+A sound comparison method: keep audio fixtures, text inputs, language, noise level, options, concurrency, and load conditions fixed; measure quality, model latency, TTFC, end-to-end latency, and usage completeness separately. When upgrading versions and providers together, test each change independently to isolate root causes.
 
-## 20. Playbook chẩn đoán sự cố observability âm thanh
+## 20. Audio Observability Troubleshooting Playbook
 
-| Hiện tượng | Giả thuyết | Bước kiểm đầu tiên |
+| Symptom | Hypothesis | First Check |
 | --- | --- | --- |
-| STT trả transcript nhưng không có `transcription` span | Provider không instrumented hoặc exporter lỗi | Version/provider, registry và /actuator/metrics |
-| TTS model call có span, token usage trống | Provider không báo token hoặc adapter chưa chuyển usage | Response metadata, billing và API docs |
-| TTS có âm thanh nhưng `seconds_count` ít hơn số chunk | Một stream là một operation | Đếm subscriptions, không đếm chunk |
-| p95 TTS cao dù âm đầu nghe nhanh | Timer đo hết stream | Đo TTFC riêng |
-| STT nhanh nhưng người dùng đợi lâu | Upload/codec decode hoặc storage chậm | End-to-end trace, upload timer |
-| Token usage tăng sau upgrade | Thay semantics hoặc provider | So version và token type, không cộng đúp |
-| Không thấy transcript trong trace | Logging nội dung mặc định off | Đây là lựa chọn bảo mật, không phải lỗi |
-| Có nhiều HTTP spans nhưng thiếu GenAI span | HTTP instrumentation ≠ model instrumentation | Kiểm model bean/adapter |
-| STT WER tăng nhưng latency giảm | Model nhanh hơn nhưng nhận sai từ | Đo trên bộ audio chuẩn |
-| Streaming cancel có nhiều errors | Cancel bị phân loại thành failure | Tách CANCELLED khỏi ERROR |
-| Số calls tăng sau version upgrade | Observation mới được phát hoặc retry tăng | So logical requests, provider attempts |
-| Usage không có nhưng chi phí vẫn tăng | Tính theo duration/characters hoặc metric thiếu | Provider invoice và app usage |
+| STT returns transcript but no `transcription` span | Uninstrumented provider or exporter issue | Version/provider, registry, and `/actuator/metrics` |
+| TTS model call has span, token usage empty | Provider omits tokens or adapter drops usage | Response metadata, billing, and API docs |
+| TTS plays audio yet `seconds_count` < chunk count | One stream equals one operation | Count subscriptions, not chunks |
+| TTS p95 high despite fast audio start | Timer covers full stream | Measure TTFC separately |
+| STT fast, users wait long | Slow upload/codec decode or storage | End-to-end trace, upload timer |
+| Token usage jumps after upgrade | Semantics or provider changed | Compare versions and token types; avoid double counting |
+| No transcript visible in trace | Content logging defaults to off | Security choice, not a bug |
+| Many HTTP spans, missing GenAI span | HTTP instrumentation ≠ model instrumentation | Inspect model bean/adapter |
+| STT WER rises while latency drops | Faster model misrecognizes words | Evaluate on golden audio set |
+| Streaming cancellations inflate errors | Cancellations classified as failures | Separate `CANCELLED` from `ERROR` |
+| Call counts rise after version upgrade | Newly emitted observations or extra retries | Compare logical requests vs. provider attempts |
+| Usage missing while costs still rise | Billed by duration/characters or missing metric | Provider invoice and app usage |
 
-**Quy trình ngắn:**
+**Short workflow:**
 
-1. Lấy request/trace ID và phiên bản Spring AI/provider/model.
-2. Xác nhận API success, output hợp lệ và chế độ call/stream.
-3. Kiểm instrumentation support trong tài liệu đúng phiên bản.
-4. Kiểm runtime metric/span và trạng thái exporter.
-5. So thời gian model với upload/preprocess/postprocess/delivery.
-6. Kiểm usage có hay không và đơn vị billing.
-7. Đối chiếu chất lượng transcript/audio với golden dataset.
-8. Đánh dấu nguyên nhân `PROVIDER / APPLICATION / EXPORT / QUALITY / UNKNOWN` và theo dõi sau khắc phục.
+1. Capture request/trace ID and Spring AI/provider/model versions.
+2. Confirm API success, valid output, and call/stream mode.
+3. Check instrumentation support in the matching version's documentation.
+4. Inspect runtime metrics/spans and exporter health.
+5. Compare model duration against upload/preprocess/postprocess/delivery.
+6. Verify usage availability and billing units.
+7. Compare transcript/audio quality against the golden dataset.
+8. Tag root cause as `PROVIDER / APPLICATION / EXPORT / QUALITY / UNKNOWN` and verify after remediation.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-1. **Phạm vi hỗ trợ:** vì sao một provider có thể triển khai `TextToSpeechModel` nhưng không có `gen_ai.client.operation` do Spring AI phát?
-2. **So sánh phiên bản:** từ mốc 2.0.2 đến 2.1.0, những provider audio nào được tài liệu nêu hỗ trợ observation? Làm thế nào kiểm chứng trên runtime?
-3. **PromQL:** viết query đếm tốc độ STT requests theo provider, không trộn TTS, chat hoặc embedding.
-4. **Streaming:** một TTS stream bắt đầu phát audio sau 300 ms nhưng kết thúc sau 8 s. Metric nào phản ánh “nghe được sớm”, metric nào phản ánh tổng thời gian?
-5. **Usage:** provider không trả token counter cho STT nhưng hóa đơn vẫn tính theo phút. Vì sao không được kết luận miễn phí?
-6. **Privacy:** vì sao mặc định `log-transcript=false` và `log-text=false` là phù hợp? Nêu cách debug không cần lưu nội dung.
-7. **Tính toán:** một job có 180 phút audio, giá giả định 0,004 USD/phút. Tính chi phí giả định và mô tả những yếu tố có thể khiến hóa đơn thực khác.
-8. **Tracing:** xây sơ đồ các spans từ upload audio → STT → RAG → TTS → delivery. Những span nào thuộc model instrumentation và những span nào cần ứng dụng đo thêm?
-9. **Chất lượng STT:** một transcript chứa sai số tiền “7 triệu” thành “70 triệu”. Vì sao model call success không chứng minh output đúng?
-10. **TTS output:** vì sao `byte[]` không rỗng vẫn chưa đảm bảo audio play được và đúng voice/codec?
-11. **Regression:** phiên bản B có STT nhanh hơn nhưng WER kém hơn. Hãy đề xuất tiêu chí chấp nhận release.
-12. **Test matrix:** thiết kế bảng version × provider × STT/TTS × call/stream × metrics/usage. Nhãn nào nên dùng khi chưa kiểm thử?
-13. **Cancellation:** một stream bị client cancel ở giây thứ 2. Có nên ghi là provider error và tổng duration 8 s không? Vì sao?
-14. **Cardinality:** vì sao không dùng `audioFilePath`, transcript hoặc request ID làm metric label?
-15. **Instrumentation fallback:** viết một unit test mock TTS trả 10 byte, kiểm app timer được ghi mà không khẳng định model GenAI observation đã hoạt động.
+1. **Support scope:** why can a provider implement `TextToSpeechModel` yet emit no `gen_ai.client.operation` from Spring AI?
+2. **Version comparison:** between 2.0.2 and 2.1.0, which audio providers are documented as supporting observations? How do you verify in runtime?
+3. **PromQL:** write a query computing STT request rate by provider, excluding TTS, chat, and embeddings.
+4. **Streaming:** a TTS stream plays first audio after 300 ms and finishes after 8 s. Which metric captures "early playback," and which captures total duration?
+5. **Usage:** a provider emits no token counter for STT while still billing per minute. Why must you not conclude it is free?
+6. **Privacy:** why are `log-transcript=false` and `log-text=false` appropriate defaults? How do you debug without logging content?
+7. **Calculation:** a job processes 180 audio minutes at a hypothetical rate of 0.004 USD/minute. Compute the hypothetical cost and describe factors that could make the real invoice differ.
+8. **Tracing:** diagram spans from audio upload → STT → RAG → TTS → delivery. Which spans belong to model instrumentation, and which require custom app instrumentation?
+9. **STT quality:** a transcript turns "7 million" into "70 million". Why does a successful model call not prove output correctness?
+10. **TTS output:** why does a non-empty `byte[]` not guarantee playable audio with the expected voice/codec?
+11. **Regression:** version B has faster STT but worse WER. Propose release acceptance criteria.
+12. **Test matrix:** design a table covering version × provider × STT/TTS × call/stream × metrics/usage. Which label should be used prior to testing?
+13. **Cancellation:** a client cancels a stream at second 2. Should it be recorded as a provider error and an 8 s duration? Why or why not?
+14. **Cardinality:** why should `audioFilePath`, transcripts, or request IDs never be metric labels?
+15. **Instrumentation fallback:** write a unit test mocking TTS returning 10 bytes, asserting the app timer records without claiming GenAI model observations work.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): phạm vi provider TTS/STT, `gen_ai.client.operation`, `gen_ai.client.token.usage`, streaming và các property logging an toàn.
-- [Spring AI – Upgrade Notes: 2.0.2](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): mốc bổ sung observations cho OpenAI TTS/STT và ElevenLabs TTS.
-- [Spring AI 2.1.0 – Audio Transcription API](https://docs.spring.io/spring-ai/reference/api/audio/transcriptions.html): `TranscriptionModel`, `AudioTranscriptionPrompt` và `AudioTranscriptionResponse`.
-- [Spring AI 2.1.0 – Text-to-Speech API](https://docs.spring.io/spring-ai/reference/api/audio/speech.html): `TextToSpeechModel`, response, options, provider và streaming.
-- [Spring AI – Migration to shared TTS interfaces](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/text-to-speech.html): chuyển class cũ sang `TextToSpeechModel` và lưu ý chữ ký options.
-- [Spring AI 2.1.x – Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus timer/counter names và cách chia tag operation.
-- [Spring Boot – Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry, Prometheus export và histogram.
-- [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing, sampling và correlation.
+- [Spring AI 2.1.0 – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): TTS/STT provider scope, `gen_ai.client.operation`, `gen_ai.client.token.usage`, streaming, and safe logging properties.
+- [Spring AI – Upgrade Notes: 2.0.2](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): milestone adding observations for OpenAI TTS/STT and ElevenLabs TTS.
+- [Spring AI 2.1.0 – Audio Transcription API](https://docs.spring.io/spring-ai/reference/api/audio/transcriptions.html): `TranscriptionModel`, `AudioTranscriptionPrompt`, and `AudioTranscriptionResponse`.
+- [Spring AI 2.1.0 – Text-to-Speech API](https://docs.spring.io/spring-ai/reference/api/audio/speech.html): `TextToSpeechModel`, responses, options, providers, and streaming.
+- [Spring AI – Migration to shared TTS interfaces](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/text-to-speech.html): migrating legacy classes to `TextToSpeechModel` and option signature notes.
+- [Spring AI 2.1.x – Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus timer/counter names and operation tag filtering.
+- [Spring Boot – Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `MeterRegistry`, Prometheus export, and histograms.
+- [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing, sampling, and correlation.
 
-> **Ghi chú phiên bản và kết quả:** Bài viết dựa vào tài liệu Spring AI 2.1.0 và đối chiếu mốc nâng cấp 2.0.2; các trang snapshot chỉ được dùng để giải thích nguy cơ khác biệt API và streaming giữa phiên bản. Code Java, dữ liệu audio giả định, bảng chi phí và metric tự định nghĩa chưa được biên dịch/chạy với provider thật. Để xác nhận instrumentation hoạt động trong dự án, phải chạy integration test có model, registry và exporter tương ứng; Content QA chuyên môn thuộc bước riêng của quy trình.
+> **Version and Verification Note:** This article is based on Spring AI 2.1.0 documentation and cross-referenced against the 2.0.2 upgrade milestone; snapshot pages are cited solely to explain potential API and streaming differences across versions. Java snippets, hypothetical audio data, cost tables, and custom metrics have not been compiled/run against live providers. To confirm instrumentation works in your project, execute integration tests with the corresponding model, registry, and exporter; domain Content QA is a separate workflow step.

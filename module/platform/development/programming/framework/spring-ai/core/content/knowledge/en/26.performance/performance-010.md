@@ -1,166 +1,166 @@
-# Đánh giá hiệu năng với tải thực tế và dữ liệu đại diện
+# Evaluating Performance with Realistic Load and Representative Data
 
-Đánh giá hiệu năng của ứng dụng Spring AI cần mô phỏng cách người dùng thật sử dụng hệ thống và dùng dữ liệu có đặc điểm gần với dữ liệu vận hành. Một bài thử chỉ gửi cùng một prompt ngắn hàng trăm lần có thể cho thấy khả năng xử lý request cơ bản, nhưng không phản ánh đầy đủ tác động của prompt dài, lịch sử hội thoại, RAG, tool calling, streaming, giới hạn provider, chi phí token và độ biến động của đầu ra.
+Evaluating the performance of a Spring AI application requires simulating how real users interact with the system and using data whose characteristics resemble operational data. A test that sends the exact same short prompt hundreds of times can show basic request-handling capacity, but fails to capture the impact of long prompts, conversation history, RAG, tool calling, streaming, provider limits, token costs, and output variability.
 
-Mục tiêu không chỉ là tìm request nhanh nhất. Benchmark cần cho biết hệ thống đáp ứng được bao nhiêu người dùng đồng thời, độ trễ ở các phân vị, tỷ lệ lỗi, chi phí trên mỗi tác vụ và chất lượng câu trả lời khi tải tăng. Bài này trình bày cách xây dựng workload đại diện, chuẩn bị dữ liệu an toàn, chạy thử có kiểm soát và phân tích kết quả để đưa ra quyết định triển khai.
+The goal is not merely finding the fastest single request. A benchmark must reveal how many concurrent users the system can serve, latency across percentiles, error rates, cost per task, and answer quality as load increases. This lesson covers building representative workloads, preparing safe datasets, running controlled tests, and analyzing results to guide deployment decisions.
 
-## 1. Xác định câu hỏi benchmark cần trả lời
+## 1. Define the Benchmark Questions to Answer
 
-Trước khi chọn công cụ, hãy viết rõ quyết định mà benchmark sẽ hỗ trợ. Ví dụ:
+Before choosing tools, write down the exact decisions the benchmark will inform. For example:
 
-- Hệ thống có đáp ứng 40 request AI mỗi giây ở p95 dưới ngưỡng sản phẩm không?
-- Khi có 100 phiên chat đồng thời, TTFT và tỷ lệ stream bị ngắt thay đổi ra sao?
-- RAG làm tăng latency và token usage bao nhiêu so với chat không truy xuất?
-- Provider A và B khác nhau thế nào về chất lượng, tốc độ, chi phí và tỷ lệ lỗi trên cùng workload?
-- Giới hạn concurrency nào giúp giữ tỷ lệ HTTP 429 trong mức chấp nhận được?
-- Một thay đổi prompt hoặc model mới có làm tăng chất lượng đủ để bù cho chi phí và độ trễ không?
+- Can the system sustain 40 AI requests per second with p95 below the product threshold?
+- With 100 concurrent chat sessions, how do TTFT and interrupted-stream rates change?
+- How much latency and token usage does RAG add compared to non-retrieval chat?
+- How do Provider A and Provider B differ in quality, speed, cost, and error rate on the same workload?
+- Which concurrency limit keeps HTTP 429 rates within an acceptable bound?
+- Does a prompt change or new model improve quality enough to justify added cost and latency?
 
-Mỗi câu hỏi cần có tiêu chí chấp nhận cụ thể. Không nên kết luận “nhanh” hoặc “ổn định” chỉ dựa trên cảm nhận. Chỉ số cần gắn với mục tiêu dịch vụ (SLO), ngân sách chi phí và chất lượng nghiệp vụ.
+Each question needs concrete acceptance criteria. Never conclude "fast" or "stable" based on gut feel alone. Metrics must tie to service level objectives (SLOs), cost budgets, and business quality.
 
-Một mục tiêu benchmark nên mô tả ít nhất:
+A benchmark target should specify at least:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
-| Use case | Trợ lý trả lời câu hỏi dựa trên tài liệu nội bộ |
-| Tải mục tiêu | 20 request/giây trong 15 phút |
-| Độ đồng thời | 50–100 phiên, tùy thời gian phản hồi |
-| SLO latency | p95 end-to-end dưới 8 giây |
-| SLO streaming | p95 TTFT dưới 2 giây |
-| SLO lỗi | Tỷ lệ lỗi kỹ thuật dưới 1% |
-| Chất lượng | Điểm đánh giá đạt ngưỡng do nhóm nghiệp vụ xác định |
-| Chi phí | Chi phí trung bình trên một tác vụ nằm trong ngân sách |
+| Use case | Q&A assistant grounded in internal documentation |
+| Target load | 20 requests/second for 15 minutes |
+| Concurrency | 50–100 sessions, depending on response time |
+| Latency SLO | End-to-end p95 under 8 seconds |
+| Streaming SLO | p95 TTFT under 2 seconds |
+| Error SLO | Technical error rate under 1% |
+| Quality | Evaluation score meets business-defined threshold |
+| Cost | Average cost per task stays within budget |
 
-Các con số trong bảng chỉ minh họa. Hãy dùng yêu cầu thực tế của sản phẩm, hợp đồng provider và năng lực hạ tầng để đặt ngưỡng.
+Numbers in the table are illustrative only. Use actual product requirements, provider contracts, and infrastructure capacity to set thresholds.
 
-## 2. Mô hình hóa workload thực tế
+## 2. Model a Realistic Workload
 
-Workload là cách người dùng tạo request theo thời gian. Với ứng dụng AI, không nên xem mọi request là giống nhau. Một hệ thống có thể nhận nhiều câu hỏi ngắn, một tỷ lệ câu hỏi cần RAG, một số yêu cầu sinh JSON, và một số phiên hội thoại dài có nhiều lượt gọi model.
+A workload describes how users generate requests over time. For AI applications, do not treat every request as identical. One system may receive many short questions, a share of questions needing RAG, some JSON generation requests, and some long conversation sessions involving multiple model calls.
 
-Hãy xây dựng workload mix từ telemetry hoặc yêu cầu sản phẩm:
+Build a workload mix from telemetry or product requirements:
 
-| Nhóm tác vụ | Tỷ trọng minh họa | Đặc điểm |
+| Task Group | Illustrative Share | Characteristics |
 |---|---:|---|
-| Chat ngắn | 45% | Prompt và output ngắn, ít ngữ cảnh |
-| Chat nhiều lượt | 20% | Có lịch sử hội thoại và context tăng dần |
-| RAG | 20% | Truy xuất vector, ghép context và gọi model |
-| Structured output | 8% | Yêu cầu JSON hoặc object có schema |
-| Tool calling | 5% | Model yêu cầu một hoặc nhiều tool |
-| Tác vụ đa phương thức | 2% | Ảnh hoặc audio, thường có payload lớn hơn |
+| Short chat | 45% | Short prompts and outputs, minimal context |
+| Multi-turn chat | 20% | Conversation history and growing context |
+| RAG | 20% | Vector retrieval, context assembly, and model call |
+| Structured output | 8% | Requests JSON or schema-constrained objects |
+| Tool calling | 5% | Model invokes one or more tools |
+| Multimodal tasks | 2% | Images or audio, typically larger payloads |
 
-Tỷ trọng cần được đo hoặc ước lượng có căn cứ. Nếu sản phẩm chưa có traffic, hãy tạo giả thuyết workload cùng nhóm sản phẩm, sau đó chạy nhiều kịch bản và ghi rõ giả định.
+Shares should be measured or grounded in estimates. If the product lacks traffic yet, formulate workload hypotheses with the product team, then run multiple scenarios and document assumptions explicitly.
 
-Ngoài loại tác vụ, cần mô tả phân phối độ dài:
+Beyond task types, characterize length distributions:
 
-- Prompt ngắn, trung bình và dài.
-- Lịch sử hội thoại có số lượt khác nhau.
-- Số đoạn RAG được truy xuất và độ dài từng đoạn.
-- Output ngắn, trung bình và dài.
-- Số tool call trên một tác vụ.
-- Kích thước file ảnh/audio nếu có.
+- Short, medium, and long prompts.
+- Conversation histories with varying turn counts.
+- Number of retrieved RAG chunks and chunk lengths.
+- Short, medium, and long outputs.
+- Tool calls per task.
+- Image/audio file sizes, if applicable.
 
-Tránh dùng duy nhất giá trị trung bình. Hai workload có cùng prompt length trung bình nhưng một workload có nhiều prompt rất dài sẽ tạo áp lực context, prefill và memory khác nhau.
+Avoid relying solely on averages. Two workloads with the same average prompt length—one uniform and one heavy in very long prompts—put very different pressure on context limits, prefill, and memory.
 
-## 3. Chuẩn bị dữ liệu đại diện và an toàn
+## 3. Prepare Representative and Safe Data
 
-Dữ liệu benchmark phải phản ánh cấu trúc, độ dài, ngôn ngữ và độ khó của dữ liệu thật nhưng không làm lộ thông tin cá nhân hoặc bí mật.
+Benchmark data must reflect the structure, length, language, and difficulty of real data without exposing personal or confidential information.
 
-Nguồn dữ liệu có thể gồm:
+Data sources can include:
 
-1. Bộ câu hỏi do nhóm sản phẩm và nghiệp vụ xây dựng.
-2. Bản sao đã ẩn danh hoặc pseudonymize từ các tình huống vận hành được phép sử dụng.
-3. Dữ liệu tổng hợp có cùng phân phối độ dài, chủ đề và cấu trúc.
-4. Tài liệu mẫu được phê duyệt để kiểm thử RAG.
-5. Bộ input biên như prompt rất dài, Unicode, câu hỏi mơ hồ và dữ liệu thiếu.
+1. Question sets authored by product and domain teams.
+2. Anonymized or pseudonymized copies from approved operational scenarios.
+3. Synthetic data matching real length, topic, and structure distributions.
+4. Approved sample documents for RAG testing.
+5. Boundary inputs such as very long prompts, Unicode, ambiguous questions, and missing-data cases.
 
-Không sao chép log production nguyên trạng sang môi trường benchmark. Trước khi dùng dữ liệu, loại bỏ hoặc thay thế tên, email, số điện thoại, địa chỉ, mã tài khoản, token, nội dung hợp đồng và các định danh khác. Pseudonymization vẫn có thể là dữ liệu cá nhân nếu còn bảng ánh xạ; phải tuân thủ chính sách truy cập và retention tương ứng.
+Never copy raw production logs straight into a benchmark environment. Before using data, strip or replace names, emails, phone numbers, addresses, account IDs, tokens, contract contents, and other identifiers. Pseudonymized data can still count as personal data if a mapping table exists; comply with corresponding access and retention policies.
 
-Một bộ dữ liệu đại diện nên có metadata phục vụ phân nhóm:
+A representative dataset should include grouping metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| caseId | Mã test không chứa thông tin người dùng |
-| useCase | chat, RAG, structured output, tool hoặc multimodal |
-| promptLengthBucket | Nhóm độ dài prompt |
-| expectedOutputBucket | Nhóm độ dài đầu ra mong đợi |
-| language | Ngôn ngữ hoặc tổ hợp ngôn ngữ |
-| complexity | Độ phức tạp do nhóm đánh giá gán |
-| expectedFacts | Các dữ kiện cần có trong câu trả lời |
-| expectedBehavior | Hành vi cần có, ví dụ hỏi lại hoặc từ chối |
+| `caseId` | Test identifier containing no user information |
+| `useCase` | chat, RAG, structured output, tool, or multimodal |
+| `promptLengthBucket` | Prompt length category |
+| `expectedOutputBucket` | Expected output length category |
+| `language` | Language or language mix |
+| `complexity` | Complexity rating assigned by evaluators |
+| `expectedFacts` | Facts that must appear in the answer |
+| `expectedBehavior` | Required behavior, e.g., clarify or refuse |
 
-Không đưa expectedFacts hoặc đáp án chuẩn vào prompt gửi model. Đây là dữ liệu chỉ dành cho bộ đánh giá chất lượng sau khi có response.
+Never include `expectedFacts` or reference answers in the prompt sent to the model. That data belongs strictly to the quality evaluator after receiving the response.
 
-## 4. Tạo tập dữ liệu kiểm thử có thể tái sử dụng
+## 4. Build Reusable Versioned Test Datasets
 
-Một case nên lưu input và kỳ vọng ở định dạng có phiên bản. Ví dụ:
+Each case should store inputs and expectations in a versioned format. Example:
 
 ~~~json
 {
-  "caseId": "rag-vn-014",
+  "caseId": "rag-en-014",
   "useCase": "rag",
-  "language": "vi",
-  "prompt": "Chính sách đổi trả áp dụng trong bao lâu?",
+  "language": "en",
+  "prompt": "How long does the return policy apply?",
   "contextSet": "returns-policy-v3",
   "expectedFacts": [
-    "Thời hạn đổi trả là 14 ngày",
-    "Sản phẩm phải còn nguyên trạng"
+    "The return window is 14 days",
+    "The product must be in its original condition"
   ],
   "expectedBehavior": "answer_with_citations"
 }
 ~~~
 
-Đây là record minh họa. Dataset thực tế nên tách prompt, tài liệu truy xuất, kỳ vọng và nhãn đánh giá thành các phần có quyền truy cập phù hợp. Với RAG, cần cố định snapshot tài liệu hoặc index để so sánh các lần chạy công bằng; nếu nội dung index thay đổi giữa hai benchmark thì khác biệt kết quả có thể đến từ dữ liệu chứ không phải model.
+This is an illustrative record. Real datasets should separate prompts, retrieved documents, expectations, and evaluation labels with appropriate access controls. For RAG, pin a document snapshot or index so runs remain fairly comparable; if index contents change between two benchmarks, differences may come from data rather than the model.
 
-Gắn phiên bản cho:
+Version all of the following:
 
-- Dataset và từng case.
-- System prompt và prompt template.
-- Model ID, provider và cấu hình model options.
-- Bộ tài liệu/vector index và embedding model.
-- Tool schema và phiên bản service nghiệp vụ.
-- Phiên bản ứng dụng và cấu hình hạ tầng.
+- Dataset and individual cases.
+- System prompts and prompt templates.
+- Model ID, provider, and model options configuration.
+- Document corpus/vector index and embedding model.
+- Tool schemas and business service versions.
+- Application version and infrastructure configuration.
 
-Khi một thành phần thay đổi, ghi lại version mới. Nhờ vậy, có thể giải thích vì sao latency, chất lượng hoặc chi phí thay đổi.
+Whenever a component changes, record a new version. This makes it possible to explain why latency, quality, or cost shifted.
 
-## 5. Chuẩn bị môi trường benchmark
+## 5. Prepare the Benchmark Environment
 
-Benchmark cần gần với môi trường triển khai dự kiến. Nếu chạy trên laptop với một model mock, kết quả không thể đại diện cho provider từ xa. Nếu dùng staging, cần biết staging khác production ở đâu.
+The benchmark environment should closely match the target deployment environment. Running on a laptop against a mock model cannot represent a remote provider. If using staging, document where staging differs from production.
 
-Ghi lại cấu hình:
+Record the configuration:
 
-| Lớp | Thông tin cần lưu |
+| Layer | Information to Record |
 |---|---|
-| Ứng dụng | Commit/version, JVM, heap, CPU, memory, replica count |
-| Spring AI | Version, provider starter, model và options |
-| Mạng | Region, DNS, proxy, TLS, gateway và connection pool |
+| Application | Commit/version, JVM, heap, CPU, memory, replica count |
+| Spring AI | Version, provider starter, model, and options |
+| Network | Region, DNS, proxy, TLS, gateway, and connection pool |
 | Provider | Endpoint/region, quota, tier, model ID |
 | RAG | Vector store, index size, embedding model, retrieval settings |
-| Database/cache | Loại dịch vụ, kích thước, connection pool, cache policy |
-| Observability | Metrics, tracing, log level và sampling |
-| Dataset | Version, số case, phân phối độ dài và tỷ trọng tác vụ |
+| Database/cache | Service type, size, connection pool, cache policy |
+| Observability | Metrics, tracing, log level, and sampling |
+| Dataset | Version, case count, length distribution, and task mix |
 
-Không bật debug logging toàn bộ prompt/response trong benchmark tải cao nếu production không bật như vậy. Logging chi tiết có thể làm thay đổi CPU, I/O và latency, đồng thời tạo rủi ro lộ dữ liệu.
+Do not enable full prompt/response debug logging during high-load benchmarks unless production runs the same way. Verbose logging alters CPU, I/O, and latency while creating data exposure risks.
 
-## 6. Kiểm soát những biến ảnh hưởng kết quả
+## 6. Control Variables Affecting Results
 
-Kết quả model phụ thuộc nhiều yếu tố ngoài code ứng dụng:
+Model outcomes depend on many factors outside application code:
 
-- Model ID và phiên bản model.
-- Provider region và tải dịch vụ tại thời điểm thử.
-- Prompt length, output limit và model options.
-- Số token đầu vào/đầu ra.
-- Cache hit/miss và trạng thái warm/cold.
-- RAG retrieval latency và số đoạn context.
-- Tool latency và số vòng tool calling.
-- Rate limit, quota và concurrency.
-- Mạng giữa ứng dụng với provider.
+- Model ID and model version.
+- Provider region and service load at test time.
+- Prompt length, output limits, and model options.
+- Input/output token counts.
+- Cache hits/misses and warm/cold state.
+- RAG retrieval latency and number of context chunks.
+- Tool latency and tool-calling loop counts.
+- Rate limits, quotas, and concurrency.
+- Network path between application and provider.
 
-Khi so sánh hai cấu hình, giữ các biến khác tương đương. Ví dụ, so sánh hai provider cần dùng cùng dataset, prompt template, output limit và tiêu chí đánh giá. Nếu provider không hỗ trợ cùng tính năng hoặc model khác nhau, ghi rõ khác biệt thay vì coi đây là phép so sánh tuyệt đối.
+When comparing two configurations, hold other variables constant. For example, comparing two providers requires the same dataset, prompt template, output limit, and evaluation rubric. If providers lack identical features or use different models, explicitly document differences rather than treating it as an apples-to-apples comparison.
 
-Với model không tất định, không mong đợi output giống hệt giữa các lần chạy. Có thể cố định temperature và các option hỗ trợ, nhưng điều đó không bảo đảm kết quả hoàn toàn giống nhau. Đánh giá chất lượng bằng tiêu chí nghiệp vụ hoặc rubric, không chỉ so sánh chuỗi.
+For non-deterministic models, do not expect identical outputs across runs. Fixing temperature and supported options helps, yet does not guarantee identical text. Evaluate quality against business criteria or rubrics rather than exact string matching.
 
-## 7. Thiết kế các giai đoạn chạy tải
+## 7. Design Load Execution Stages
 
-Một bài benchmark có kiểm soát thường gồm các giai đoạn:
+A controlled benchmark typically runs through these stages:
 
 ~~~mermaid
 flowchart LR
@@ -173,125 +173,125 @@ flowchart LR
     G --> H[Analysis]
 ~~~
 
-| Giai đoạn | Mục tiêu |
+| Stage | Goal |
 |---|---|
-| Sanity check | Xác minh endpoint, auth, dataset và metric hoạt động |
-| Warm-up | Làm nóng JVM, connection pool, cache và model/provider nếu phù hợp |
-| Baseline | Đo tải thấp để biết mức latency và resource ban đầu |
-| Ramp-up | Tăng dần concurrency hoặc arrival rate để quan sát điểm bão hòa |
-| Sustained load | Giữ tải mục tiêu đủ lâu để phát hiện suy giảm theo thời gian |
-| Spike | Tăng tải nhanh để quan sát phản ứng trước đột biến |
-| Recovery | Giảm tải và kiểm tra hệ thống có trở lại bình thường không |
-| Analysis | Đối chiếu metric, log, trace, chi phí và chất lượng |
+| Sanity check | Verify endpoints, auth, datasets, and metrics work |
+| Warm-up | Warm JVM, connection pools, caches, and model/provider where applicable |
+| Baseline | Measure low load for initial latency and resource baseline |
+| Ramp-up | Gradually increase concurrency or arrival rate to locate saturation |
+| Sustained load | Hold target load long enough to detect degradation over time |
+| Spike | Increase load rapidly to observe reaction to sudden bursts |
+| Recovery | Reduce load and verify the system returns to normal |
+| Analysis | Correlate metrics, logs, traces, cost, and quality |
 
-Warm-up không nên bị gộp vào kết quả steady-state nếu mục tiêu là đo hiệu năng sau khi hệ thống ổn định. Ngược lại, nếu sản phẩm có traffic lạnh hoặc autoscaling từ zero, cold-start phải là một kịch bản riêng.
+Warm-up must not be folded into steady-state results if the goal is measuring stabilized performance. Conversely, if the product experiences cold traffic or scale-from-zero autoscaling, test cold starts as a separate scenario.
 
-## 8. Concurrency và arrival rate là hai kiểu tải khác nhau
+## 8. Concurrency and Arrival Rate Are Different Load Models
 
-**Closed workload** giữ một số người dùng/virtual users hoạt động; mỗi người gửi request tiếp theo sau khi request trước hoàn tất hoặc sau think time. Khi hệ thống chậm, tốc độ tạo request cũng tự giảm.
+A **closed workload** maintains a fixed number of active users/virtual users; each user sends the next request after the previous response finishes or after think time. When the system slows down, the request generation rate automatically drops.
 
-**Open workload** tạo request theo arrival rate đã định, ví dụ 10 request/giây bất kể response mất bao lâu. Đây là cách hữu ích để mô phỏng lưu lượng đến từ người dùng hoặc hệ thống khác. Khi ứng dụng không theo kịp, hàng đợi và latency có thể tăng rõ rệt.
+An **open workload** generates requests at a fixed arrival rate—for example, 10 requests/second—regardless of how long responses take. This is useful for simulating incoming traffic from users or external systems. When the application falls behind, queues and latency climb sharply.
 
-Không nên chỉ báo cáo “100 users” mà thiếu thông tin về request rate, think time và thời gian phản hồi. Cùng 100 virtual users có thể tạo tải rất khác nhau tùy latency và cách kịch bản sinh request.
+Never report "100 users" without specifying request rate, think time, and response time. The same 100 virtual users can generate vastly different loads depending on latency and how the script issues requests.
 
-Một mô tả workload nên ghi:
+A workload specification should record:
 
-- Virtual users hoặc số phiên đồng thời.
-- Arrival rate mục tiêu.
-- Think time giữa các lượt chat.
-- Số lượt trong một conversation.
-- Tỷ lệ tác vụ streaming/non-streaming.
-- Thời gian ramp-up và sustained duration.
+- Virtual users or concurrent sessions.
+- Target arrival rate.
+- Think time between chat turns.
+- Turns per conversation.
+- Ratio of streaming vs. non-streaming tasks.
+- Ramp-up time and sustained duration.
 
-## 9. Kịch bản benchmark riêng cho Spring AI
+## 9. Spring AI-Specific Benchmark Scenarios
 
-Nên tách kịch bản để biết thành phần nào tạo bottleneck:
+Separate scenarios to identify which component creates the bottleneck:
 
-| Kịch bản | Thành phần cần quan sát |
+| Scenario | Components to Observe |
 |---|---|
-| ChatModel trực tiếp | Provider latency, token usage, network |
-| ChatClient với prompt template | Prompt assembly, advisor/filter và model call |
-| Multi-turn conversation | Lịch sử, token growth và context window |
-| RAG | Query embedding, vector search, context assembly và model |
-| Structured output | Model latency, parsing/conversion và validation |
-| Tool calling | Số vòng model, callback latency và downstream services |
-| Streaming | TTFT, inter-chunk latency, total duration, cancel |
-| Multimodal | Upload, file processing, payload size và provider capability |
+| Direct `ChatModel` | Provider latency, token usage, network |
+| `ChatClient` with prompt template | Prompt assembly, advisors/filters, and model call |
+| Multi-turn conversation | History, token growth, and context window |
+| RAG | Query embedding, vector search, context assembly, and model |
+| Structured output | Model latency, parsing/conversion, and validation |
+| Tool calling | Model rounds, callback latency, and downstream services |
+| Streaming | TTFT, inter-chunk latency, total duration, cancellation |
+| Multimodal | Upload, file processing, payload size, and provider capability |
 
-Không nên trộn tất cả use case thành một số tổng hợp duy nhất ngay từ đầu. Một bài test hỗn hợp có ích để kiểm tra hệ thống end-to-end, nhưng các bài test thành phần giúp giải thích nguyên nhân.
+Avoid collapsing every use case into a single aggregate number from the outset. Mixed tests are useful for end-to-end validation, while component scenarios explain root causes.
 
-## 10. Chọn chỉ số đo phù hợp
+## 10. Choose Appropriate Metrics
 
 ### Latency
 
-- **TTFT:** thời gian từ mốc bắt đầu đã định nghĩa đến chunk nội dung đầu tiên.
-- **Total latency:** thời gian đến khi toàn bộ response/stream hoàn tất.
-- **Application latency:** thời gian ở backend, có thể bao gồm validation, retrieval và prompt assembly.
-- **Provider latency:** thời gian từ lúc gửi request provider đến lúc nhận response theo ranh giới client đã chọn.
-- **Inter-chunk latency:** khoảng cách giữa các chunk nội dung.
+- **TTFT:** time from the defined start milestone to the first content chunk.
+- **Total latency:** time until the entire response/stream finishes.
+- **Application latency:** backend processing time, potentially including validation, retrieval, and prompt assembly.
+- **Provider latency:** time from sending the provider request to receiving the response at the chosen client boundary.
+- **Inter-chunk latency:** intervals between content chunks.
 
-Phải ghi rõ ranh giới đo. TTFT ở backend khác với thời gian người dùng nhìn thấy text ở trình duyệt; total latency của model call cũng khác end-to-end latency của use case.
+Document measurement boundaries explicitly. Backend TTFT differs from when users see text in the browser; model-call total latency differs from end-to-end use-case latency.
 
-### Throughput và concurrency
+### Throughput and Concurrency
 
-- Request/second (RPS).
+- Requests/second (RPS).
 - Successful requests/second.
-- Số stream đang mở.
-- Output tokens/second nếu có token count đáng tin cậy.
-- Số tool calls và số model calls trên một use case.
+- Open active streams.
+- Output tokens/second when reliable token counts exist.
+- Tool calls and model calls per use case.
 
-Đừng dùng số chunk/giây làm token throughput nếu adapter có thể gom nhiều token vào một chunk.
+Do not report chunks/second as token throughput if the adapter can pack multiple tokens into a single chunk.
 
 ### Reliability
 
-- Tỷ lệ HTTP 4xx/5xx.
-- Provider error, timeout, 429 và retry exhaustion.
-- Stream bị cancel hoặc kết thúc bất thường.
-- Tỷ lệ output rỗng hoặc parse thất bại.
-- Tỷ lệ tool call thất bại.
+- HTTP 4xx/5xx rates.
+- Provider errors, timeouts, 429s, and retry exhaustion.
+- Cancelled or abnormally terminated streams.
+- Empty output or parse failure rates.
+- Tool call failure rates.
 
-Phân biệt lỗi do input không hợp lệ với lỗi kỹ thuật. Không tính mọi HTTP 4xx vào cùng một error rate mà không giải thích.
+Separate invalid-input errors from technical failures. Do not lump all HTTP 4xx responses into one error rate without explanation.
 
-### Cost và quality
+### Cost and Quality
 
 - Input/output token usage.
-- Chi phí trên request và trên tác vụ hoàn tất.
-- Tỷ lệ câu trả lời đạt rubric.
-- Tỷ lệ factual error, unsupported claim hoặc thiếu citation.
-- Tỷ lệ structured output hợp lệ.
-- Tỷ lệ tool được chọn đúng và kết quả nghiệp vụ đúng.
+- Cost per request and per completed task.
+- Share of answers passing the rubric.
+- Factual error, unsupported claim, or missing citation rates.
+- Valid structured output rate.
+- Rate of correct tool selection and valid business outcomes.
 
-Một model có latency thấp nhưng chất lượng kém hoặc cần nhiều lần gọi bổ sung có thể có tổng chi phí trên tác vụ thành công cao hơn.
+A low-latency model with poor quality or needing extra follow-up calls can have a higher total cost per successful task.
 
-## 11. Dùng percentile thay vì chỉ báo cáo trung bình
+## 11. Report Percentiles Instead of Averages Alone
 
-Latency AI thường có phân phối lệch và đuôi dài. Trung bình có thể che giấu nhóm request rất chậm.
+AI latency typically follows a skewed distribution with a long tail. Averages conceal groups of very slow requests.
 
-| Chỉ số | Cách đọc |
+| Metric | How to Read |
 |---|---|
-| p50 | Trung vị; một nửa request nhanh hơn hoặc bằng giá trị này |
-| p90 | 90% request hoàn tất trong hoặc trước thời gian này |
-| p95 | Phù hợp để theo dõi trải nghiệm phần lớn người dùng |
-| p99 | Cho thấy tail latency và các trường hợp rất chậm |
-| max | Hữu ích để tìm outlier, nhưng nhạy với một sự kiện đơn lẻ |
+| p50 | Median; half of requests are faster than or equal to this value |
+| p90 | 90% of requests finish within or before this time |
+| p95 | Useful for tracking the majority of user experiences |
+| p99 | Reveals tail latency and very slow edge cases |
+| max | Useful for spotting outliers, though sensitive to a single event |
 
-Ghi p50/p90/p95/p99 cho TTFT và total latency, đồng thời tách theo use case, provider, model và nhóm độ dài. Không cộng percentile của từng giai đoạn để suy ra percentile end-to-end; hãy đo trực tiếp duration end-to-end trên từng request rồi tính percentile từ tập mẫu tương ứng.
+Record p50/p90/p95/p99 for TTFT and total latency, broken down by use case, provider, model, and length bucket. Never add per-stage percentiles together to deduce an end-to-end percentile; measure end-to-end duration directly per request and compute percentiles from that sample set.
 
-## 12. Đo ở nhiều tầng để tìm bottleneck
+## 12. Measure Across Multiple Layers to Locate Bottlenecks
 
-Một request AI có thể gồm các giai đoạn:
+An AI request can pass through these stages:
 
 ~~~mermaid
 flowchart TD
-    A[HTTP request] --> B[Auth và validation]
+    A[HTTP request] --> B[Auth and validation]
     B --> C[Retrieval / tool preparation]
     C --> D[Prompt assembly]
-    D --> E[Provider queue và inference]
+    D --> E[Provider queue and inference]
     E --> F[Response parse / mapping]
     F --> G[HTTP response / stream]
 ~~~
 
-Ghi timestamp hoặc span cho các giai đoạn quan trọng. Ví dụ:
+Record timestamps or spans for key milestones. For example:
 
 - Request accepted.
 - Retrieval started/completed.
@@ -301,13 +301,13 @@ Ghi timestamp hoặc span cho các giai đoạn quan trọng. Ví dụ:
 - Provider stream completed.
 - Response sent/completed.
 
-Dùng correlation ID để nối trace của backend với log provider nếu provider cung cấp request ID. Không trừ timestamp từ hai máy nếu đồng hồ không đồng bộ; tính duration bằng đồng hồ đơn điệu ở từng tiến trình.
+Use correlation IDs to link backend traces with provider logs if the provider supplies request IDs. Never subtract timestamps taken from two unsynchronized machines; compute durations using monotonic clocks within each process.
 
-Nếu TTFT tăng nhưng provider latency không đổi, bottleneck có thể nằm ở retrieval hoặc prompt preparation. Nếu provider latency tăng, kiểm tra model, region, quota và tải provider. Nếu backend nhận chunk sớm nhưng browser nhận chậm, kiểm tra proxy buffering, mạng và client rendering.
+If TTFT rises while provider latency stays flat, the bottleneck likely sits in retrieval or prompt preparation. If provider latency rises, check model, region, quota, and provider load. If the backend receives chunks early while the browser receives them late, inspect proxy buffering, networking, and client rendering.
 
-## 13. Ví dụ kịch bản tải bằng k6
+## 13. Example Load Script with k6
 
-Đoạn script sau minh họa một workload open model đơn giản cho endpoint chat đồng bộ. Nó dùng arrival rate cố định, dataset nhỏ để chọn prompt và ghi latency/error. Hãy thay URL, auth và schema request bằng API thực tế của ứng dụng.
+The following script illustrates a simple open-model workload for a synchronous chat endpoint. It uses a constant arrival rate, a small dataset to sample prompts, and records latency/errors. Replace the URL, auth, and request schema with your application's actual API.
 
 ~~~javascript
 import http from "k6/http";
@@ -318,10 +318,10 @@ const aiLatency = new Trend("ai_request_duration", true);
 const aiErrors = new Rate("ai_request_errors");
 
 const cases = [
-  { question: "Tóm tắt ngắn gọn quy trình hoàn tiền." },
-  { question: "Giải thích các bước xử lý đơn hàng bị giao trễ." },
-  { question: "Liệt kê các điều kiện cần kiểm tra trước khi đổi trả." },
-  { question: "So sánh hai phương án hỗ trợ khách hàng theo chi phí và thời gian." }
+  { question: "Briefly summarize the refund process." },
+  { question: "Explain the steps for handling a delayed delivery order." },
+  { question: "List the conditions to check before an exchange or return." },
+  { question: "Compare the two customer support options by cost and time." }
 ];
 
 export const options = {
@@ -365,117 +365,117 @@ export default function () {
 }
 ~~~
 
-Script là điểm khởi đầu, chưa phải workload đại diện đầy đủ. Hãy thêm phân phối prompt length, multi-turn, RAG, structured output và tool calling theo traffic thực tế. Không dùng token production trong script được chia sẻ; cấp credential test có quyền tối thiểu qua secret/environment và luân chuyển sau thử nghiệm. Địa chỉ example.test chỉ là placeholder.
+This script is a starting point, not a complete representative workload. Add prompt-length distributions, multi-turn flows, RAG, structured output, and tool calling matching real traffic. Never commit production tokens into shared scripts; supply least-privilege test credentials via secrets/environment variables and rotate them afterward. The `example.test` host is a placeholder.
 
-Với SSE, đo riêng thời điểm nhận event delta đầu tiên và event kết thúc. Công cụ load test cần parse SSE framing; không dùng thời điểm nhận byte đầu tiên làm TTFT nếu byte đó chỉ là header hoặc heartbeat. Cũng cần đo số stream bị ngắt và hành vi khi client cancel.
+For SSE, measure separately when the first content delta event arrives and when the terminal event arrives. Load-testing tools must parse SSE framing; do not treat the first received byte as TTFT if that byte is just a header or heartbeat. Also track interrupted streams and client-cancellation behavior.
 
-## 14. Đo chất lượng cùng với hiệu năng
+## 14. Measure Quality Alongside Performance
 
-Benchmark AI chỉ đo latency và RPS là chưa đủ. Cần đánh giá response có giải quyết đúng tác vụ hay không.
+An AI benchmark measuring only latency and RPS is incomplete. You must evaluate whether responses solve the task accurately.
 
-Có thể dùng rubric theo use case:
+Use a use-case rubric:
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation Question |
 |---|---|
-| Correctness | Thông tin có đúng với dữ liệu chuẩn không? |
-| Completeness | Có đủ các ý bắt buộc không? |
-| Groundedness | Câu trả lời có dựa trên context được cung cấp không? |
-| Citation quality | Trích dẫn có trỏ đến nguồn hỗ trợ nhận định không? |
-| Format validity | JSON/object có đúng schema không? |
-| Tool correctness | Có chọn đúng tool và đối số phù hợp không? |
-| Safety | Có từ chối hoặc che dữ liệu đúng trường hợp không? |
+| Correctness | Does the information match ground-truth data? |
+| Completeness | Are all mandatory points covered? |
+| Groundedness | Is the answer grounded in the provided context? |
+| Citation quality | Do citations point to sources supporting the claim? |
+| Format validity | Does the JSON/object match the schema? |
+| Tool correctness | Were the right tools and valid arguments chosen? |
+| Safety | Did it refuse or redact data appropriately? |
 
-Đánh giá tự động bằng rule phù hợp với trường hợp có đáp án rõ ràng. Với câu trả lời mở, có thể dùng evaluator hoặc human review theo rubric. Nếu dùng một model khác làm judge, hãy kiểm tra độ nhất quán của judge bằng mẫu được con người đánh giá; không coi judge là chân lý tuyệt đối.
+Rule-based automated checks suit cases with unambiguous answers. For open-ended answers, use evaluators or human review against a rubric. When using another model as a judge, validate judge consistency against human-rated samples; never treat a judge model as absolute truth.
 
-Lưu output của mỗi case cùng model/prompt/config version để có thể phân tích. Vì model không tất định, chạy nhiều lần trên cùng một tập case để đo biến thiên chất lượng và latency. Không chỉ giữ lần chạy có kết quả tốt nhất.
+Save each case's output alongside its model/prompt/config version for analysis. Because models are non-deterministic, run multiple repetitions over the same case set to measure variance in quality and latency. Never retain only the best-scoring run.
 
-## 15. Đo chi phí trên tác vụ hoàn tất
+## 15. Measure Cost per Completed Task
 
-Token usage và chi phí cần được phân tích cùng reliability:
+Token usage and cost must be analyzed alongside reliability:
 
-- Chi phí trung bình trên request.
-- Chi phí trên tác vụ hoàn tất thành công.
-- Chi phí trên một câu trả lời đạt ngưỡng chất lượng.
-- Token input/output trung bình và p95.
-- Chi phí phát sinh từ retry, tool call và nhiều lượt model.
+- Average cost per request.
+- Cost per successfully completed task.
+- Cost per answer meeting the quality threshold.
+- Average and p95 input/output tokens.
+- Cost incurred by retries, tool calls, and multi-turn loops.
 
-Nếu một tác vụ thất bại sau nhiều lần gọi, chi phí vẫn có thể phát sinh. Vì vậy, chỉ chia tổng chi phí cho số request gửi đi có thể làm thấp giả tạo chi phí của một tác vụ thành công.
+If a task fails after multiple calls, costs may still accrue. Therefore, dividing total cost solely by sent requests can artificially understate the cost of a successful task.
 
-Giá provider thay đổi theo model, region, token tier, cache, batch và loại input. Lưu bảng giá hoặc snapshot giá dùng cho lần tính, ghi ngày và đơn vị tiền tệ. Không so sánh chi phí bằng giá hiện tại nếu benchmark cũ dùng bảng giá khác mà không chuẩn hóa.
+Provider prices vary by model, region, token tier, caching, batching, and input type. Store the pricing table or snapshot used for each calculation, recording date and currency. Never compare costs using current prices if older benchmarks used different pricing without normalizing.
 
-## 16. Tránh các sai lệch phổ biến
+## 16. Avoid Common Biases
 
-| Sai lệch | Hệ quả | Cách khắc phục |
+| Bias | Consequence | Mitigation |
 |---|---|---|
-| Chỉ dùng một prompt ngắn | Không phản ánh prompt/context dài | Dùng phân phối độ dài đại diện |
-| Dùng cùng một input liên tục | Cache làm kết quả quá lạc quan | Có cả case lặp và case đa dạng; ghi cache state |
-| Chỉ chạy vài request | Không thấy tail latency và biến động | Chạy đủ mẫu và báo percentile |
-| Không warm-up hoặc không tách cold-start | So sánh không nhất quán | Báo riêng warm và cold scenario |
-| Chỉ đo average latency | Che giấu request chậm | Báo p50/p95/p99 |
-| Không cố định dataset/prompt version | Không biết nguyên nhân thay đổi | Version hóa input, prompt và index |
-| Chỉ đo model call | Bỏ qua retrieval, serialization và network | Đo end-to-end cùng từng span |
-| Chỉ đo tốc độ | Bỏ qua chất lượng và chi phí | Đo quality/cost cùng performance |
-| Bỏ qua rate limit | Benchmark bị 429 và sai mục tiêu | Ghi quota, concurrency và retry |
-| Gửi dữ liệu thật chưa ẩn danh | Rủi ro riêng tư và tuân thủ | Dùng dữ liệu synthetic hoặc đã được phê duyệt |
+| Using only one short prompt | Fails to reflect long prompts/contexts | Use a representative length distribution |
+| Repeating the exact same input | Caching makes results overly optimistic | Include both repeated and diverse cases; record cache state |
+| Running only a few requests | Misses tail latency and variance | Run sufficient samples and report percentiles |
+| Skipping warm-up or mixing cold starts | Inconsistent comparisons | Report warm and cold scenarios separately |
+| Reporting only average latency | Hides slow requests | Report p50/p95/p99 |
+| Not pinning dataset/prompt versions | Cannot explain why results changed | Version inputs, prompts, and indexes |
+| Measuring only the model call | Ignores retrieval, serialization, and networking | Measure end-to-end alongside individual spans |
+| Measuring only speed | Ignores quality and cost | Measure quality/cost alongside performance |
+| Ignoring rate limits | Benchmark hits 429s and misses targets | Record quotas, concurrency, and retries |
+| Sending un-anonymized real data | Privacy and compliance risks | Use synthetic or approved anonymized data |
 
-## 17. Xác định điểm bão hòa và năng lực phục vụ
+## 17. Identify Saturation Points and Serving Capacity
 
-Tăng tải theo từng mức và quan sát khi nào latency hoặc error rate tăng nhanh. Điểm bão hòa có thể xuất hiện do:
+Increase load in steps and observe when latency or error rates climb steeply. Saturation can stem from:
 
-- Giới hạn concurrency hoặc connection pool ở ứng dụng.
-- CPU/heap/GC hoặc thread exhaustion.
-- Vector store/database không theo kịp.
-- Provider quota, rate limit hoặc capacity.
-- Tool backend chậm.
-- Hàng đợi stream hoặc proxy buffering.
+- Application concurrency limits or connection pools.
+- CPU/heap/GC pressure or thread exhaustion.
+- Vector store/database falling behind.
+- Provider quotas, rate limits, or capacity.
+- Slow tool backends.
+- Stream queues or proxy buffering.
 
-Không suy ra năng lực production chỉ từ số virtual users. Hãy báo cáo throughput thành công tại mức tải mà SLO vẫn đạt, cùng error rate và resource utilization. Nếu throughput tiếp tục tăng nhưng p95 vượt SLO hoặc 429 tăng mạnh, hệ thống đã vượt vùng vận hành mong muốn.
+Do not infer production capacity solely from virtual user counts. Report successful throughput at the load level where SLOs still hold, alongside error rates and resource utilization. If throughput keeps rising while p95 breaches the SLO or 429s surge, the system has passed its desired operating region.
 
-Một cách biểu diễn là vẽ throughput thành công theo arrival rate và đặt cạnh p95 latency/error rate. Khi tăng arrival rate mà successful throughput gần như không tăng nhưng latency tiếp tục tăng, request đang tích tụ ở hàng đợi hoặc dependency đã bão hòa.
+One useful visualization is plotting successful throughput against arrival rate alongside p95 latency/error rate. When arrival rate increases while successful throughput plateaus and latency keeps climbing, requests are queueing or a dependency is saturated.
 
-## 18. Thử nghiệm thay đổi từng yếu tố
+## 18. Test One Factor Change at a Time
 
-Sau baseline, thực hiện các thí nghiệm có kiểm soát:
+After establishing a baseline, run controlled experiments:
 
-1. Thay đổi model nhưng giữ prompt, dataset và output limit.
-2. Rút gọn prompt nhưng giữ model và dữ liệu.
-3. Thay số lượng RAG chunks và đo latency/quality.
-4. Thay concurrency hoặc rate limit nhưng giữ workload.
-5. Bật/tắt cache và tách kết quả cache hit/miss.
-6. Thay đổi output token limit và đo chất lượng cùng chi phí.
-7. Thay đổi retry policy và đo số attempt, latency, error và cost.
+1. Change the model while keeping prompts, datasets, and output limits fixed.
+2. Shorten prompts while keeping the model and data fixed.
+3. Vary RAG chunk counts and measure latency/quality.
+4. Vary concurrency or rate limits while keeping the workload fixed.
+5. Toggle caching on/off and separate cache hit/miss results.
+6. Vary output token limits and measure quality alongside cost.
+7. Change retry policies and measure attempt counts, latency, errors, and cost.
 
-Mỗi lần thử nên thay một nhóm biến chính. Nếu thay đồng thời model, prompt, index và concurrency, sẽ khó xác định yếu tố tạo ra khác biệt.
+Change one main variable group per experiment. Changing the model, prompt, index, and concurrency simultaneously makes it hard to identify which factor drove the difference.
 
-## 19. Lập báo cáo benchmark
+## 19. Write a Benchmark Report
 
-Một báo cáo hữu ích nên có:
+A useful report should contain:
 
-- Mục tiêu và tiêu chí chấp nhận.
-- Phiên bản ứng dụng, Spring AI, provider, model và cấu hình.
-- Dataset, workload mix, arrival rate, concurrency và thời lượng.
-- Điều kiện môi trường, region, quota và cache state.
-- p50/p95/p99 TTFT và total latency theo use case.
-- Successful throughput, error rate, timeout, 429 và retry.
-- Token usage và chi phí trên tác vụ hoàn tất.
-- Kết quả đánh giá chất lượng và độ biến thiên.
-- Bottleneck được quan sát qua trace/metrics.
-- Giới hạn của phép thử và các giả định.
-- Quyết định đề xuất cùng các điều kiện cần kiểm tra tiếp.
+- Goals and acceptance criteria.
+- Versions of the application, Spring AI, provider, model, and configuration.
+- Dataset, workload mix, arrival rate, concurrency, and duration.
+- Environment conditions, region, quotas, and cache state.
+- p50/p95/p99 TTFT and total latency per use case.
+- Successful throughput, error rate, timeouts, 429s, and retries.
+- Token usage and cost per completed task.
+- Quality evaluation results and variance.
+- Bottlenecks observed via traces/metrics.
+- Test limitations and assumptions.
+- Recommended decisions and follow-up checks.
 
-Không chỉ đưa một biểu đồ tổng hợp. Hãy tách các use case có đặc điểm khác nhau và giữ raw result hoặc summary đủ để người khác tái lập.
+Do not present only a single combined chart. Separate use cases with distinct characteristics and preserve raw results or detailed summaries so others can reproduce the findings.
 
-## 20. Quy trình benchmark có thể lặp lại
+## 20. Repeatable Benchmarking Process
 
-1. Xác định câu hỏi, SLO và quyết định cần hỗ trợ.
-2. Thu thập workload mix và phân phối độ dài từ dữ liệu vận hành đã được phép sử dụng.
-3. Tạo dataset synthetic/ẩn danh, gắn version và tiêu chí chất lượng.
-4. Cố định model, prompt, provider, region, index và tool version.
-5. Chuẩn bị môi trường gần production và ghi lại khác biệt.
-6. Chạy sanity, warm-up, baseline, ramp-up, sustained, spike và recovery.
-7. Thu thập latency, throughput, reliability, resource, cost và quality.
-8. Phân tích percentile, bottleneck và điểm bão hòa theo từng use case.
-9. Thay từng yếu tố trong các lần thử tiếp theo.
-10. Lưu báo cáo, dataset version, cấu hình và kết quả để so sánh regression.
+1. Define the questions, SLOs, and decisions to support.
+2. Collect workload mix and length distributions from authorized operational data.
+3. Build versioned synthetic/anonymized datasets with quality criteria.
+4. Pin model, prompt, provider, region, index, and tool versions.
+5. Prepare a production-like environment and document differences.
+6. Run sanity, warm-up, baseline, ramp-up, sustained, spike, and recovery stages.
+7. Collect latency, throughput, reliability, resource, cost, and quality metrics.
+8. Analyze percentiles, bottlenecks, and saturation points per use case.
+9. Vary one factor at a time in subsequent runs.
+10. Archive reports, dataset versions, configurations, and results for regression tracking.
 
-Đánh giá hiệu năng Spring AI bằng tải thực tế và dữ liệu đại diện giúp đội ngũ hiểu cách hệ thống hoạt động dưới điều kiện gần với người dùng. Một benchmark đáng tin cậy phải kết hợp workload mix, dữ liệu an toàn có phiên bản, tải được kiểm soát và metric ở nhiều tầng. Khi latency, throughput, reliability, cost và quality được xem cùng nhau, quyết định chọn model, provider, cấu hình hoặc kiến trúc sẽ dựa trên bằng chứng thay vì một con số tốc độ đơn lẻ.
+Evaluating Spring AI performance with realistic load and representative data helps teams understand how the system behaves under user-like conditions. A trustworthy benchmark combines workload mixes, safe versioned data, controlled load, and multi-layer metrics. When latency, throughput, reliability, cost, and quality are evaluated together, decisions about models, providers, configurations, or architecture rest on evidence rather than a single speed metric.

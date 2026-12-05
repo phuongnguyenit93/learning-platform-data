@@ -1,30 +1,30 @@
-# API cung cấp, API yêu cầu và phần triển khai nội bộ
+# Provided API, Required API, and Internal Implementation
 
-Trong mô hình `SPRING_MODULITH_MODULE_MODEL`, ta dùng Spring Modulith để xác định ranh giới nghiệp vụ, API công khai và các phụ thuộc giữa package trong một ứng dụng Spring Boot. Một modular monolith chỉ giữ được tính mô-đun khi mỗi module có hợp đồng rõ ràng: module cung cấp điều gì, nó cần điều gì từ module khác, và phần nào là chi tiết riêng có thể thay đổi bên trong.
+In the `SPRING_MODULITH_MODULE_MODEL` model, we use Spring Modulith to define business boundaries, public APIs, and dependencies between packages in a Spring Boot application. A modular monolith only stays modular when each module has a clear contract: what the module provides, what it needs from other modules, and which parts are private details that can change internally.
 
-Ba khái niệm này trả lời ba câu hỏi khác nhau:
+These three concepts answer three different questions:
 
-- **API cung cấp (provided API):** module cho phép module khác sử dụng những kiểu dữ liệu, thao tác hoặc sự kiện nào?
-- **API yêu cầu (required API):** module cần sử dụng hợp đồng nào do module khác cung cấp để hoàn thành trách nhiệm của mình?
-- **Phần triển khai nội bộ (internal implementation):** mã nguồn nào chỉ phục vụ việc thực hiện trách nhiệm bên trong module và không phải hợp đồng cho module khác?
+- **Provided API:** Which data types, operations, or events does the module allow other modules to use?
+- **Required API:** Which contracts provided by other modules does the module need to use to fulfill its responsibilities?
+- **Internal implementation:** Which source code serves only to fulfill responsibilities inside the module and is not a contract for other modules?
 
-Đây là ba góc nhìn để thiết kế và đọc mô hình module. Spring Modulith không định nghĩa một annotation riêng tên `@ProvidedApi` hay `@RequiredApi`. Thay vào đó, framework biểu diễn ranh giới qua cấu trúc package, các named interface, metadata của module và đồ thị phụ thuộc được kiểm chứng bằng `ApplicationModules`.
+These are three perspectives for designing and reading a module model. Spring Modulith does not define separate annotations named `@ProvidedApi` or `@RequiredApi`. Instead, the framework expresses boundaries through package structure, named interfaces, module metadata, and the dependency graph verified by `ApplicationModules`.
 
-## 1. Nhìn module như một hợp đồng
+## 1. Viewing a Module as a Contract
 
-Giả sử ứng dụng bán hàng có ba module nghiệp vụ: `order`, `inventory` và `fulfillment`.
+Suppose a sales application has three business modules: `order`, `inventory`, and `fulfillment`.
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
 ├── order
-│   ├── OrderManagement.java       <- API cung cấp
-│   ├── OrderPlaced.java           <- hợp đồng sự kiện
+│   ├── OrderManagement.java       <- provided API
+│   ├── OrderPlaced.java           <- event contract
 │   └── internal
 │       ├── OrderManagementImpl.java
 │       └── OrderRepository.java
 ├── inventory
-│   ├── InventoryReservation.java  <- API cung cấp
+│   ├── InventoryReservation.java  <- provided API
 │   └── internal
 │       └── InventoryReservationImpl.java
 └── fulfillment
@@ -33,27 +33,27 @@ com.acme.shop
         └── FulfillmentListener.java
 ```
 
-Spring Modulith nhận diện các application module theo cấu trúc package bên dưới package gốc của ứng dụng. Với ví dụ trên, `order`, `inventory` và `fulfillment` là các module riêng. Các package con như `order.internal` vẫn thuộc module `order`; chúng không tự động trở thành module độc lập.
+Spring Modulith identifies application modules based on the package structure beneath the application's root package. In the example above, `order`, `inventory`, and `fulfillment` are separate modules. Subpackages such as `order.internal` still belong to the `order` module; they do not automatically become independent modules.
 
-Trong mô hình module đóng (closed module), các kiểu `public` nằm trực tiếp trong package gốc của module được phơi bày như API mặc định. Các package con là phần nội bộ, trừ khi một package con được công bố rõ ràng như một named interface. Vì vậy, tên package `internal` giúp người đọc hiểu ý định, nhưng chính quy tắc module và cấu hình Spring Modulith mới xác định ranh giới kiến trúc.
+In the closed module model, `public` types located directly in the module's root package are exposed as the default API. Subpackages are internal unless a subpackage is explicitly exposed as a named interface. Thus, the package name `internal` helps readers understand intent, while module rules and Spring Modulith configuration actually define the architectural boundary.
 
 ```mermaid
 flowchart LR
     F[fulfillment]
     O[order]
     I[inventory]
-    F -->|yêu cầu OrderManagement| O
-    F -->|yêu cầu InventoryReservation| I
-    O -.->|phát sự kiện OrderPlaced| F
+    F -->|requires OrderManagement| O
+    F -->|requires InventoryReservation| I
+    O -.->|publishes OrderPlaced event| F
 ```
 
-Mũi tên phụ thuộc đi từ module sử dụng API đến module cung cấp API. Khi `fulfillment` gọi `OrderManagement`, `fulfillment` phụ thuộc vào hợp đồng của `order`. Chiều phụ thuộc không đảo ngược chỉ vì `order` là nơi thực hiện nghiệp vụ tạo đơn.
+The dependency arrow goes from the module using the API to the module providing the API. When `fulfillment` calls `OrderManagement`, `fulfillment` depends on `order`'s contract. The dependency direction does not reverse simply because `order` is where order creation logic executes.
 
-## 2. API cung cấp: điều module cam kết với bên ngoài
+## 2. Provided API: What the Module Commits to the Outside
 
-API cung cấp là tập hợp các kiểu và thao tác mà module chủ động cho phép module khác sử dụng. API có thể gồm interface, class, record, kiểu định danh, đối tượng kết quả, command hoặc sự kiện nghiệp vụ. Điều quan trọng là chúng tạo thành hợp đồng ổn định ở ranh giới module.
+The provided API is the set of types and operations that a module deliberately allows other modules to use. The API may consist of interfaces, classes, records, identifier types, result objects, commands, or business events. What matters is that they form a stable contract at the module boundary.
 
-Ví dụ, module `order` cung cấp thao tác tra cứu thông tin đơn hàng:
+For example, the `order` module provides an operation to look up order details:
 
 ```java
 package com.acme.shop.order;
@@ -64,7 +64,7 @@ public interface OrderManagement {
 }
 ```
 
-Các kiểu xuất hiện trong chữ ký cũng là một phần của hợp đồng, vì thế chúng cần nằm trong vùng API được công bố:
+Types appearing in signatures are also part of the contract, so they need to reside in the exposed API area:
 
 ```java
 package com.acme.shop.order;
@@ -82,28 +82,28 @@ import java.math.BigDecimal;
 public record OrderDetails(OrderId id, BigDecimal total) {}
 ```
 
-Module khác có thể phụ thuộc vào `OrderManagement`, `OrderId` và `OrderDetails`. Chúng không cần biết đơn hàng được lưu bằng JPA, JDBC hay một cơ chế khác.
+Other modules can depend on `OrderManagement`, `OrderId`, and `OrderDetails`. They do not need to know whether orders are stored using JPA, JDBC, or another mechanism.
 
-### Công bố API bằng package
+### Exposing an API via Packages
 
-Theo quy ước mặc định của module đóng, các kiểu `public` nằm trực tiếp trong package gốc của module được xem là API. Ví dụ, package `com.acme.shop.order` là bề mặt công khai mặc định của module `order`.
+By the default convention of a closed module, `public` types located directly in the module's root package are treated as the API. For example, the `com.acme.shop.order` package is the default public surface of the `order` module.
 
-Nếu cần công bố thêm một phần API nằm trong package con, hãy dùng `@NamedInterface` trên `package-info.java` của package đó:
+If you need to expose an additional part of the API located in a subpackage, use `@NamedInterface` on that package's `package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.order.spi;
 ```
 
-Khi đó, `order.spi` trở thành named interface có tên `spi`. Module khác có thể phụ thuộc vào hợp đồng này một cách có chủ đích. Đây là cách hữu ích khi module có nhiều nhóm hợp đồng, chẳng hạn API chính và một SPI dành cho tích hợp mở rộng.
+Then `order.spi` becomes a named interface named `spi`. Other modules can intentionally depend on this contract. This is useful when a module has multiple groups of contracts, such as a main API and an SPI for extension integrations.
 
-Không nên công bố toàn bộ package nội bộ chỉ để giải quyết một lỗi truy cập. Hãy xác định đúng kiểu nào cần trở thành hợp đồng, đưa kiểu đó vào package API hoặc named interface, rồi giữ các chi tiết còn lại bên trong module.
+Do not expose an entire internal package just to resolve an access error. Identify exactly which type needs to become a contract, place that type in the API package or a named interface, and keep the remaining details inside the module.
 
-## 3. API yêu cầu: điều module cần từ module khác
+## 3. Required API: What the Module Needs from Other Modules
 
-API yêu cầu là các hợp đồng bên ngoài mà một module sử dụng. Nó hình thành quan hệ phụ thuộc từ module tiêu thụ đến module cung cấp.
+The required API consists of the external contracts that a module uses. It forms a dependency relationship from the consuming module to the providing module.
 
-Ví dụ, `fulfillment` cần biết đơn hàng có tồn tại và cần đặt trước hàng trong kho. Nó có thể sử dụng hai API công khai:
+For example, `fulfillment` needs to know whether an order exists and needs to reserve stock in inventory. It can use two public APIs:
 
 ```java
 package com.acme.shop.inventory;
@@ -144,9 +144,9 @@ class FulfillmentService {
 }
 ```
 
-`fulfillment` chỉ nên biết những kiểu thuộc hợp đồng công khai của `order` và `inventory`. Trong ví dụ này, API kho nhận một `UUID`, vì vậy module `inventory` không cần phụ thuộc vào kiểu `OrderId` riêng của module `order`.
+`fulfillment` should only know types belonging to the public contracts of `order` and `inventory`. In this example, the inventory API accepts a `UUID`, so the `inventory` module does not need to depend on the `order` module's own `OrderId` type.
 
-Spring Modulith có thể kiểm tra các phụ thuộc giữa module và cho phép khai báo danh sách phụ thuộc được chấp nhận bằng `@ApplicationModule`. Ví dụ, đặt annotation trên `package-info.java` của module `fulfillment`:
+Spring Modulith can verify inter-module dependencies and allows declaring the list of accepted dependencies via `@ApplicationModule`. For example, placing the annotation on `package-info.java` of the `fulfillment` module:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -155,7 +155,7 @@ Spring Modulith có thể kiểm tra các phụ thuộc giữa module và cho ph
 package com.acme.shop.fulfillment;
 ```
 
-Khai báo này diễn đạt rằng `fulfillment` được phép phụ thuộc vào hai module `order` và `inventory`. Nếu module chỉ được phép dùng named interface `spi` của `order`, có thể giới hạn rõ hơn:
+This declaration expresses that `fulfillment` is allowed to depend on the two modules `order` and `inventory`. If the module is only allowed to use the `spi` named interface of `order`, you can restrict it more specifically:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -164,15 +164,15 @@ Khai báo này diễn đạt rằng `fulfillment` được phép phụ thuộc v
 package com.acme.shop.fulfillment;
 ```
 
-Cú pháp `module::interface` trỏ đến named interface đã công bố của module đích. Tên module và tên interface phải khớp với cấu trúc package và metadata thực tế.
+The `module::interface` syntax points to an exposed named interface of the target module. The module name and interface name must match the actual package structure and metadata.
 
-API yêu cầu không phải một bản sao của API cung cấp. Nó là góc nhìn từ phía module tiêu thụ: module này cần hợp đồng nào, vì mục đích nghiệp vụ gì, và có thể giảm phụ thuộc nào. Khi xem xét một dependency, hãy hỏi liệu module tiêu thụ có thực sự cần gọi trực tiếp nhà cung cấp hay chỉ cần phản ứng với một sự kiện nghiệp vụ.
+The required API is not a duplicate of the provided API. It is the perspective from the consuming module: which contracts this module needs, for what business purpose, and which dependencies can be reduced. When reviewing a dependency, ask whether the consuming module truly needs to call the provider directly or only needs to react to a business event.
 
-## 4. Phần triển khai nội bộ: chi tiết có thể thay đổi
+## 4. Internal Implementation: Details That Can Change
 
-Phần triển khai nội bộ chứa mã thực hiện hợp đồng của module: repository, entity lưu trữ, adapter, thuật toán, mapper, service nội bộ và các lớp hỗ trợ. Các module khác không nên gọi trực tiếp những kiểu này.
+The internal implementation contains the code that fulfills the module's contracts: repositories, persistence entities, adapters, algorithms, mappers, internal services, and helper classes. Other modules should not call these types directly.
 
-Ví dụ, module `order` triển khai API trong package con:
+For example, the `order` module implements its API in a subpackage:
 
 ```java
 package com.acme.shop.order.internal;
@@ -193,31 +193,31 @@ class OrderManagementImpl implements OrderManagement {
 
     @Override
     public OrderDetails findDetails(OrderId orderId) {
-        // Đọc dữ liệu và chuyển đổi sang kiểu thuộc API công khai.
+        // Read data and convert to a type belonging to the public API.
         return repository.findDetails(orderId);
     }
 }
 ```
 
-`OrderManagementImpl` và `OrderRepository` thuộc nội bộ của `order`. Module `fulfillment` chỉ cần inject `OrderManagement`; Spring sẽ tìm bean triển khai trong ứng dụng. Việc Spring quản lý bean không đồng nghĩa package triển khai đã trở thành API kiến trúc cho module khác.
+`OrderManagementImpl` and `OrderRepository` belong to the internals of `order`. The `fulfillment` module only needs to inject `OrderManagement`; Spring will locate the implementing bean in the application. The fact that Spring manages the bean does not mean the implementation package has become an architectural API for other modules.
 
-Trong module đóng, một lớp `public` đặt trong package con chưa được công bố vẫn là chi tiết nội bộ theo mô hình module của Spring Modulith. Từ khóa `public` của Java quyết định khả năng truy cập ở cấp ngôn ngữ; nó không tự động đưa package con vào API module. Nếu module khác tham chiếu trực tiếp kiểu nội bộ, kiểm tra kiến trúc có thể phát hiện vi phạm.
+In a closed module, a `public` class placed in an unexposed subpackage is still an internal detail according to Spring Modulith's module model. Java's `public` keyword governs language-level accessibility; it does not automatically promote a subpackage into the module API. If another module directly references an internal type, architectural verification can detect the violation.
 
-Để giữ ranh giới rõ ràng:
+To keep boundaries clear:
 
-- Ưu tiên package-private cho lớp chỉ dùng trong package khi điều đó phù hợp với cách triển khai.
-- Không trả JPA entity, repository hoặc kiểu lưu trữ nội bộ qua API công khai.
-- Chuyển dữ liệu nội bộ thành DTO, record hoặc value object có ý nghĩa nghiệp vụ trước khi trả ra ngoài.
-- Đặt interface ở phía module sở hữu hợp đồng; đặt lớp thực thi ở package nội bộ.
-- Tránh để module tiêu thụ truy cập repository hoặc service triển khai của module cung cấp.
+- Prefer package-private for classes used only within the package when it fits the implementation style.
+- Do not return JPA entities, repositories, or internal persistence types across the public API.
+- Convert internal data into DTOs, records, or value objects with business meaning before returning them externally.
+- Place interfaces on the side of the module owning the contract; place implementing classes in an internal package.
+- Avoid letting consuming modules access repositories or implementation services of providing modules.
 
-Khi cần thay đổi cơ sở dữ liệu, cách truy vấn hoặc thuật toán, module có thể sửa phần nội bộ mà không buộc các module gọi nó phải thay đổi, miễn là hợp đồng công khai vẫn giữ nguyên.
+When the database, query approach, or algorithm needs to change, a module can modify its internal parts without forcing calling modules to change, provided the public contract remains intact.
 
-## 5. Dùng sự kiện khi module chỉ cần biết một việc đã xảy ra
+## 5. Using Events When a Module Only Needs to Know Something Happened
 
-Không phải mọi quan hệ giữa module đều cần một lời gọi đồng bộ. Nếu `fulfillment` chỉ cần bắt đầu xử lý sau khi đơn hàng được xác nhận, module `order` có thể công bố sự kiện `OrderPlaced`.
+Not every relationship between modules requires a synchronous call. If `fulfillment` only needs to begin processing after an order is confirmed, the `order` module can publish an `OrderPlaced` event.
 
-Sự kiện là hợp đồng công khai, vì vậy đặt kiểu sự kiện trong package API của module phát hành:
+Events are public contracts, so place the event type in the publishing module's API package:
 
 ```java
 package com.acme.shop.order;
@@ -225,7 +225,7 @@ package com.acme.shop.order;
 public record OrderPlaced(OrderId orderId) {}
 ```
 
-Sau khi xác nhận đơn, phần triển khai của `order` phát sự kiện:
+After confirming the order, `order`'s implementation publishes the event:
 
 ```java
 package com.acme.shop.order.internal;
@@ -247,13 +247,13 @@ class OrderConfirmationService {
 
     @Transactional
     void confirm(OrderId orderId) {
-        // Lưu trạng thái đơn hàng đã xác nhận.
+        // Persist confirmed order state.
         events.publishEvent(new OrderPlaced(orderId));
     }
 }
 ```
 
-Module `fulfillment` đăng ký xử lý sự kiện:
+The `fulfillment` module registers an event handler:
 
 ```java
 package com.acme.shop.fulfillment.internal;
@@ -267,18 +267,18 @@ class FulfillmentListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Bắt đầu quy trình chuẩn bị giao hàng cho đơn đã xác nhận.
+        // Start the shipping preparation workflow for the confirmed order.
     }
 }
 ```
 
-Trong cách tổ chức này, `order` chỉ phát một sự kiện mô tả điều đã xảy ra; nó không cần biết module nào sẽ xử lý sự kiện. `fulfillment` phụ thuộc vào hợp đồng sự kiện của `order`, còn `order` không cần import hay gọi service của `fulfillment`.
+In this arrangement, `order` simply publishes an event describing what happened; it does not need to know which module will handle the event. `fulfillment` depends on `order`'s event contract, while `order` does not need to import or call any service in `fulfillment`.
 
-Chọn lời gọi API trực tiếp khi bên gọi cần kết quả ngay để tiếp tục một thao tác. Chọn sự kiện khi bên phát chỉ cần thông báo một sự kiện nghiệp vụ đã xảy ra và một hoặc nhiều module khác có thể phản ứng độc lập. Sự kiện không tự giải quyết mọi vấn đề về thứ tự xử lý, tính lặp hoặc tính nhất quán; các yêu cầu đó vẫn cần được thiết kế và kiểm thử trong luồng nghiệp vụ.
+Choose a direct API call when the caller needs an immediate result to continue an operation. Choose an event when the publisher only needs to announce that a business event occurred and one or more other modules can react independently. Events do not automatically solve every issue regarding execution ordering, idempotency, or consistency; those requirements still need to be designed and tested within the business flow.
 
-## 6. Kiểm chứng ranh giới bằng ApplicationModules
+## 6. Verifying Boundaries with ApplicationModules
 
-Spring Modulith cung cấp `ApplicationModules` để khám phá mô hình module từ lớp ứng dụng và kiểm tra các quy tắc kiến trúc. Có thể đặt kiểm tra này trong test suite:
+Spring Modulith provides `ApplicationModules` to discover the module model from the application class and verify architectural rules. You can place this check in the test suite:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -294,44 +294,44 @@ class ModularityTests {
 }
 ```
 
-Khi test chạy, `verify()` kiểm tra mô hình module đã phát hiện, bao gồm các quy tắc phụ thuộc và những truy cập không hợp lệ qua ranh giới module. Nếu một module tham chiếu kiểu nội bộ của module khác hoặc tạo ra quan hệ phụ thuộc bị cấm, kiểm tra sẽ báo lỗi để nhóm xử lý ngay trong quá trình phát triển.
+When tests run, `verify()` checks the discovered module model, including dependency rules and invalid accesses across module boundaries. If a module references an internal type of another module or creates a prohibited dependency, the check reports an error so the team can address it during development.
 
-`ApplicationModules` giúp biến quy ước kiến trúc thành kiểm tra có thể chạy lặp lại. Tuy vậy, kiểm tra qua được không chứng minh ranh giới nghiệp vụ đã được chia tối ưu. Nhóm vẫn cần đánh giá xem mỗi module có trách nhiệm gắn kết, API có diễn đạt đúng ngôn ngữ nghiệp vụ và các phụ thuộc có đi theo hướng hợp lý hay không.
+`ApplicationModules` turns architectural conventions into repeatable checks. Still, passing verification does not prove that business boundaries are split optimally. The team still needs to evaluate whether each module has cohesive responsibilities, whether APIs express the right domain language, and whether dependencies flow in a sensible direction.
 
-## 7. Cách quyết định một kiểu thuộc API hay nội bộ
+## 7. How to Decide Whether a Type Belongs to the API or Internal Implementation
 
-Khi thêm một class hoặc interface, có thể dùng bảng sau để xác định vị trí:
+When adding a class or interface, you can use the following table to determine its location:
 
-| Câu hỏi | Vị trí phù hợp | Lý do |
+| Question | Appropriate Location | Reason |
 |---|---|---|
-| Module khác cần gọi thao tác này? | Package gốc của module | Đây là API mặc định của module đóng |
-| Module khác cần một nhóm hợp đồng riêng trong package con? | Package được đánh dấu `@NamedInterface` | Công bố có chọn lọc một phần API |
-| Kiểu này chỉ phục vụ lưu trữ, truy vấn hoặc xử lý nội bộ? | Package con nội bộ | Không tạo phụ thuộc kiến trúc từ module khác |
-| Module này cần dùng hợp đồng của module khác? | Import API hoặc named interface của module đó | Thể hiện dependency theo hướng tiêu thụ → cung cấp |
-| Module khác chỉ cần phản ứng sau một sự kiện? | Kiểu sự kiện trong API của module phát hành | Tránh để module phát hành phụ thuộc vào listener |
+| Do other modules need to call this operation? | Module's root package | This is the default API of a closed module |
+| Do other modules need a distinct group of contracts in a subpackage? | A package annotated with `@NamedInterface` | Selectively exposes part of the API |
+| Does this type only serve internal storage, querying, or processing? | Internal subpackage | Creates no architectural dependency from other modules |
+| Does this module need to use another module's contract? | Import that module's API or named interface | Expresses dependency in consumer → provider direction |
+| Do other modules only need to react after an event? | Event type in the publishing module's API | Avoids making the publisher depend on listeners |
 
-Một quy trình thiết kế ngắn có thể áp dụng cho từng module:
+A short design workflow can be applied to each module:
 
-1. Xác định trách nhiệm nghiệp vụ và tên module.
-2. Liệt kê thao tác, dữ liệu và sự kiện mà module cần cung cấp.
-3. Đặt các kiểu hợp đồng vào package gốc hoặc named interface phù hợp.
-4. Liệt kê API mà module cần từ các module khác và khai báo `allowedDependencies` khi cần giới hạn hướng phụ thuộc.
-5. Đưa repository, entity và lớp thực thi vào package nội bộ.
-6. Chạy kiểm tra `ApplicationModules.of(...).verify()` trong test suite.
-7. Khi API thay đổi, đánh giá tất cả module tiêu thụ và cập nhật hợp đồng có chủ đích.
+1. Identify the business responsibility and module name.
+2. List the operations, data, and events the module needs to provide.
+3. Place contract types into the root package or an appropriate named interface.
+4. List the APIs the module needs from other modules and declare `allowedDependencies` when you need to restrict dependency direction.
+5. Put repositories, entities, and implementing classes into internal packages.
+6. Run the `ApplicationModules.of(...).verify()` check in the test suite.
+7. When an API changes, review all consuming modules and update contracts intentionally.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-**Cho rằng mọi lớp `public` đều là API.** Java cho phép truy cập một lớp `public`, nhưng Spring Modulith còn xét package và quy tắc module. Một lớp `public` trong package nội bộ không vì thế mà trở thành hợp đồng công khai.
+**Assuming every `public` class is an API.** Java allows accessing a `public` class, but Spring Modulith also considers packages and module rules. A `public` class in an internal package does not thereby become a public contract.
 
-**Đưa repository hoặc entity vào API để module khác dùng cho nhanh.** Cách này làm lộ cấu trúc lưu trữ và khiến module tiêu thụ phụ thuộc vào chi tiết triển khai. Hãy cung cấp thao tác nghiệp vụ và kiểu dữ liệu phù hợp với hợp đồng.
+**Putting repositories or entities in the API so other modules can use them quickly.** This exposes storage structure and couples consuming modules to implementation details. Provide business operations and data types suited to the contract instead.
 
-**Công bố cả package nội bộ để sửa lỗi phụ thuộc.** Mỗi named interface nên có mục đích rõ ràng. Công bố rộng làm tăng số kiểu mà module phải duy trì tương thích.
+**Exposing an entire internal package to fix a dependency error.** Every named interface should have a clear purpose. Broad exposure increases the number of types a module must keep compatible.
 
-**Để hai module gọi lẫn nhau theo hai chiều.** Phụ thuộc vòng làm ranh giới khó hiểu và cản trở thay đổi độc lập. Hãy xem lại quyền sở hữu nghiệp vụ, hướng gọi API hoặc dùng sự kiện để thông báo điều đã xảy ra.
+**Letting two modules call each other bidirectionally.** Cyclic dependencies make boundaries hard to reason about and hinder independent change. Revisit business ownership, API call direction, or use events to announce what occurred.
 
-**Nhầm API module với REST API.** Bài học này nói về hợp đồng giữa các module trong cùng ứng dụng Spring Boot. REST endpoint là hợp đồng ở ranh giới giao tiếp qua mạng; nó có thể được triển khai bởi một module, nhưng không đồng nghĩa với API package mà Spring Modulith kiểm tra.
+**Confusing a module API with a REST API.** This lesson discusses contracts between modules within the same Spring Boot application. A REST endpoint is a contract at the network communication boundary; it may be implemented by a module, but it is not synonymous with the package API that Spring Modulith verifies.
 
-## Kết luận
+## Conclusion
 
-Một module có ranh giới tốt công bố ít hợp đồng nhưng đủ để module khác cộng tác. API cung cấp xác định điều module cam kết; API yêu cầu cho thấy module phụ thuộc vào hợp đồng nào; phần triển khai nội bộ giữ lại các quyết định có thể thay đổi mà không lan sang phần còn lại của ứng dụng. Spring Modulith hỗ trợ thể hiện ba mặt đó qua package, `@NamedInterface`, `@ApplicationModule` và kiểm tra `ApplicationModules`, giúp modular monolith duy trì cấu trúc rõ ràng khi hệ thống phát triển.
+A well-bounded module exposes few contracts, yet enough for other modules to collaborate. The provided API defines what the module commits to; the required API shows which contracts the module depends on; the internal implementation retains decisions that can change without spilling over into the rest of the application. Spring Modulith helps express these three facets through packages, `@NamedInterface`, `@ApplicationModule`, and `ApplicationModules` verification, helping a modular monolith maintain a clear structure as the system grows.

@@ -1,34 +1,34 @@
-# @Id, @Version, @Transient, @Persistent và annotation chung
+# @Id, @Version, @Transient, @Persistent, and Common Annotations
 
-## 1. Annotation cung cấp metadata cho lớp ánh xạ
+## 1. Annotations Provide Metadata to the Mapping Layer
 
-Trong chương **Metadata ánh xạ** của module **SPRING_DATA_COMMONS**, annotation là một nguồn thông tin để hạ tầng nhận biết vai trò của kiểu dữ liệu và thuộc tính. Cần phân biệt ba câu hỏi: thuộc tính nào định danh đối tượng, thuộc tính nào tham gia lưu trữ và thao tác ghi được thực hiện theo cơ chế nào.
+In the **Mapping Metadata** chapter of the **SPRING_DATA_COMMONS** module, annotations are one source of information for the infrastructure to recognize the roles of data types and properties. Three questions must be distinguished: which property identifies the object, which properties participate in storage, and which mechanism executes write operations.
 
-Spring Data Commons cung cấp abstraction dùng chung; module cụ thể và kho dữ liệu quyết định cách thực thi. Vì thế, cùng một interface repository không có nghĩa các annotation đều hoạt động giống nhau trên mọi store. Nội dung nền tảng về object mapping của Commons áp dụng cho các module tự triển khai ánh xạ; Spring Data JPA giao việc ánh xạ cho JPA provider. [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html)
+Spring Data Commons provides shared abstractions; the specific module and data store determine execution. Therefore, sharing a repository interface does not mean annotations work identically across all stores. Commons' foundational object mapping content applies to modules that implement mapping themselves; Spring Data JPA delegates mapping to the JPA provider. [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html)
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Chọn đúng import cho annotation định danh, kiểm soát phiên bản và loại trừ thuộc tính.
-- Giải thích vai trò marker của `@Persistent` và giới hạn của metadata chung.
-- Đọc một domain model để dự đoán dữ liệu được ghi, dữ liệu được khôi phục và dữ liệu chỉ phục vụ xử lý trong bộ nhớ.
-- Kết nối metadata với CRUD, repository tùy biến, projection, truy vấn theo ví dụ và auditing mà vẫn kiểm tra khả năng của store.
+- Choose the right imports for identifier, version-control, and property-exclusion annotations.
+- Explain the marker role of `@Persistent` and the limits of shared metadata.
+- Read a domain model to predict persisted data, reconstructed data, and in-memory-only data.
+- Connect metadata with CRUD, custom repositories, projections, Query by Example, and auditing while still verifying store capabilities.
 
-## 2. Bốn annotation trọng tâm
+## 2. Four Core Annotations
 
-Các annotation trong bảng thuộc package `org.springframework.data.annotation`.
+The annotations in the table belong to the `org.springframework.data.annotation` package.
 
-| Annotation | Câu hỏi được trả lời | Điều cần phân biệt |
+| Annotation | Question Answered | What to Distinguish |
 | --- | --- | --- |
-| `@Id` | Thuộc tính nào là định danh? | Đánh dấu định danh không đồng thời định nghĩa chiến lược sinh ID. |
-| `@Version` | Thuộc tính nào giữ phiên bản để hỗ trợ optimistic locking? | Có metadata phiên bản vẫn cần một đường ghi hỗ trợ kiểm tra phiên bản. |
-| `@Transient` | Thuộc tính nào bị loại khỏi cơ chế persistence? | Không đồng nghĩa với việc ẩn thuộc tính khỏi JSON hoặc giao diện. |
-| `@Persistent` | Kiểu, field hoặc parameter nào được đánh dấu có liên quan đến persistence? | Marker chung không thay thế cấu hình ánh xạ đặc thù của store. |
+| `@Id` | Which property is the identifier? | Marking an identifier does not simultaneously define an ID generation strategy. |
+| `@Version` | Which property holds the version to support optimistic locking? | Having version metadata still requires a write path that enforces version checking. |
+| `@Transient` | Which property is excluded from the persistence mechanism? | Not synonymous with hiding the property from JSON or the UI. |
+| `@Persistent` | Which type, field, or parameter is marked as persistence-related? | A generic marker that does not replace store-specific mapping configuration. |
 
-Tên ngắn dễ gây nhầm khi IDE tự thêm import. Đọc cả package là bước đầu tiên khi xem một entity. Danh mục annotation chung được mô tả trong [API của package annotation](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/package-summary.html).
+Short names are easily confused when an IDE auto-adds imports. Checking the full package is the first step when reading an entity. The common annotation catalog is described in [the annotation package API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/package-summary.html).
 
-## 3. @Id: xác định danh tính của entity
+## 3. @Id: Identifying Entity Identity
 
-### 3.1. Khai báo định danh tường minh
+### 3.1. Explicit Identifier Declaration
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -42,29 +42,29 @@ public class Customer {
 }
 ```
 
-`customerId` mang vai trò định danh dù tên thuộc tính không phải `id`. `@Id` cho phép khai báo trên field hoặc method theo API annotation. Việc mapper xử lý accessor cụ thể vẫn phải tuân theo mô hình ánh xạ đang dùng. [API @Id](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Id.html)
+`customerId` carries the identifier role even though the property name is not `id`. `@Id` can be declared on a field or method according to the annotation API. How the mapper handles the specific accessor still follows the active mapping model. [@Id API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Id.html)
 
-Khi khai báo `CrudRepository<Customer, Long>`, tham số `Long` diễn đạt kiểu ID mà API repository nhận. Cần giữ nó phù hợp với kiểu định danh được mapping nhận biết. Nếu domain dùng mã nghiệp vụ dạng chuỗi, thiết kế repository cũng phải phản ánh lựa chọn đó.
+When declaring `CrudRepository<Customer, Long>`, the `Long` parameter expresses the ID type accepted by the repository API. Keep it aligned with the identifier type recognized by mapping. If the domain uses a string business code, the repository design must reflect that choice as well.
 
-Phân biệt ba khái niệm trong một bài toán khách hàng:
+Distinguish three concepts in a customer problem:
 
-- `customerId`: danh tính dùng để tìm đúng entity.
-- `email`: dữ liệu nghiệp vụ có thể cần ràng buộc duy nhất riêng.
-- `version`: trạng thái phục vụ phát hiện cập nhật cạnh tranh.
+- `customerId`: identity used to locate the right entity.
+- `email`: business data that may need a separate uniqueness constraint.
+- `version`: state serving concurrent-update detection.
 
-Không dùng việc gắn `@Id` để suy ra ràng buộc unique cho mọi thuộc tính khác, cũng không suy ra `equals()` và `hashCode()` đã được cài đặt đúng. Đây là các quyết định thiết kế cần xử lý riêng.
+Do not use `@Id` to infer uniqueness constraints for other properties, nor infer that `equals()` and `hashCode()` have been implemented properly. Those are separate design decisions to handle explicitly.
 
-### 3.2. Sinh ID thuộc về module và database
+### 3.2. ID Generation Belongs to the Module and Database
 
-Với Spring Data JDBC, một cột ID tự tăng có thể cung cấp giá trị sau insert; `@Id` chỉ xác định thuộc tính nhận vai trò định danh. Database và schema phải được chuẩn bị phù hợp. Với MongoDB, định danh liên quan đến trường `_id` và quy tắc chuyển đổi kiểu riêng. Không chuyển nguyên giả định về `Long` tự tăng từ JDBC sang document store. [JDBC: ID Generation](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html#id-generation), [MongoDB: ID handling](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html#id-handling)
+With Spring Data JDBC, an auto-increment ID column can supply a value after insert; `@Id` merely identifies the property serving as the identifier. The database and schema must be prepared appropriately. With MongoDB, identifiers relate to the `_id` field and its own type-conversion rules. Do not carry over assumptions about auto-increment `Long` from JDBC to a document store. [JDBC: ID Generation](https://docs.spring.io/spring-data/relational/reference/jdbc/entity-persistence.html#id-generation), [MongoDB: ID handling](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html#id-handling)
 
-### 3.3. ID có liên quan đến nhận biết entity mới
+### 3.3. ID Relates to New-Entity Detection
 
-Một số chiến lược mặc định xét ID `null`, hoặc `0` với primitive, để nhận biết entity mới. Khi có thuộc tính `@Version`, hạ tầng có thể xét phiên bản trước; nếu triển khai `Persistable`, `isNew()` có thể quyết định trạng thái. Cần đọc quy tắc của module thực tế. [Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html)
+Some default strategies inspect `null` ID, or `0` for primitives, to recognize new entities. When a `@Version` property exists, the infrastructure may inspect the version first; if implementing `Persistable`, `isNew()` can decide the state. Read the rules of the actual module. [Entity State Detection Strategies](https://docs.spring.io/spring-data/commons/reference/is-new-state-detection.html)
 
-Ví dụ, tự gán UUID trước khi lưu không tự chứng minh entity đã tồn tại trong database. Nếu thiết kế dùng ID gán trước, cần chọn cơ chế nhận biết trạng thái mới phù hợp thay vì đặt lại ID tùy tiện.
+For example, assigning a UUID yourself before saving does not prove the entity already exists in the database. If the design uses pre-assigned IDs, choose an appropriate new-state detection mechanism instead of clearing the ID arbitrarily.
 
-## 4. @Version: phát hiện cập nhật dựa trên dữ liệu cũ
+## 4. @Version: Detecting Updates Based on Stale Data
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -76,19 +76,19 @@ public class StockItem {
 }
 ```
 
-`@Version` đánh dấu thuộc tính phiên bản phục vụ optimistic locking. Nó khác số phiên bản phát hành của ứng dụng và cũng khác thời điểm cập nhật cuối. [API @Version](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Version.html)
+`@Version` marks the version property for optimistic locking. It differs from the application's release version number and from the last-updated timestamp. [@Version API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Version.html)
 
-### 4.1. Một tình huống mất cập nhật
+### 4.1. A Lost-Update Scenario
 
-Giả sử hai tiến trình cùng đọc tồn kho ở phiên bản `7`:
+Suppose two processes both read inventory at version `7`:
 
-| Thời điểm | Tiến trình A | Tiến trình B | Dữ liệu đã lưu |
+| Time | Process A | Process B | Stored Data |
 | --- | --- | --- | --- |
-| T1 | Đọc số lượng 20, version 7 | Đọc số lượng 20, version 7 | quantity 20, version 7 |
-| T2 | Ghi số lượng 18 với version 7 | Chưa ghi | quantity 18, version 8 |
-| T3 | Đã hoàn tất | Ghi số lượng 19 với version 7 | Thao tác B phải bị từ chối nếu đường ghi thực thi kiểm tra version. |
+| T1 | Reads quantity 20, version 7 | Reads quantity 20, version 7 | quantity 20, version 7 |
+| T2 | Writes quantity 18 with version 7 | Has not written yet | quantity 18, version 8 |
+| T3 | Completed | Writes quantity 19 with version 7 | Operation B must be rejected if the write path enforces version checking. |
 
-Ý tưởng cập nhật có điều kiện có thể diễn đạt bằng SQL minh họa:
+The conditional update idea can be illustrated with SQL:
 
 ```sql
 UPDATE stock_item
@@ -98,22 +98,22 @@ WHERE item_id = :item_id
   AND version = :expected_version;
 ```
 
-Đây là minh họa nguyên lý, không phải SQL dùng chung cho mọi module. Khi kết quả không cập nhật được bản ghi mong đợi, ứng dụng cần phân biệt dữ liệu đã bị sửa, đã bị xóa hoặc không còn thỏa điều kiện nghiệp vụ.
+This illustrates the principle, not universal SQL for every module. When an update fails to modify the expected record, the application needs to distinguish whether data was modified, deleted, or no longer meets business conditions.
 
-Spring Data MongoDB mô tả việc thêm version vào điều kiện ghi và ném `OptimisticLockingFailureException` khi dữ liệu đã thay đổi. Cơ chế này cần write acknowledgement; chỉ một số thao tác CRUD của template xử lý version theo hợp đồng tương ứng. [MongoDB: Optimistic Locking](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html#optimistic-locking)
+Spring Data MongoDB describes adding the version to the write condition and throwing `OptimisticLockingFailureException` when data has changed. This mechanism requires write acknowledgement; only certain template CRUD operations handle version under the corresponding contract. [MongoDB: Optimistic Locking](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html#optimistic-locking)
 
-### 4.2. Thói quen sử dụng
+### 4.2. Usage Habits
 
-- Để cơ chế persistence quản lý giá trị version trong luồng lưu thông thường.
-- Dùng kiểu như `Long` khi cần biểu diễn trạng thái chưa có version bằng `null`, sau khi kiểm tra quy tắc của module.
-- Đọc lại dữ liệu trước khi tính lại thao tác nghiệp vụ sau xung đột.
-- Nếu API nhận yêu cầu sửa từ một màn hình cũ, thiết kế cách mang hoặc kiểm tra phiên bản mà người dùng đã đọc.
+- Let the persistence mechanism manage the version value in standard save flows.
+- Use a type like `Long` when needing to represent an unversioned state as `null`, after checking the module's rules.
+- Reload data before recomputing business operations after a conflict.
+- If an API accepts edit requests from a stale screen, design how to carry or verify the version the user read.
 
-Không tự tăng version trước mỗi lần gọi `save()`. Không retry vô hạn một object cũ. Với nghiệp vụ trừ tồn kho, retry cần tính lại trên trạng thái mới và xác nhận điều kiện vẫn hợp lệ; việc phát hiện xung đột không tự quyết định cách hòa giải.
+Do not manually increment the version before each `save()` call. Do not endlessly retry a stale object. For inventory deduction, retrying must recompute against the new state and verify the condition remains valid; detecting a conflict does not decide how to reconcile it.
 
-Bulk update, SQL viết tay và thao tác trực tiếp bằng driver phải được xem là những đường ghi riêng. Khi tự triển khai, kiểm tra rõ nơi thêm điều kiện phiên bản và nơi kiểm tra kết quả ghi.
+Bulk updates, hand-written SQL, and direct driver operations must be treated as separate write paths. When implementing them yourself, explicitly check where the version condition is added and where the write result is verified.
 
-## 5. @Transient: dữ liệu chỉ có ý nghĩa trong bộ nhớ
+## 5. @Transient: Data Meaningful Only in Memory
 
 ```java
 import org.springframework.data.annotation.Transient;
@@ -127,22 +127,22 @@ public class SearchResult {
 }
 ```
 
-Trong ví dụ, `highlightedTitle` có thể được tính sau truy vấn để phục vụ màn hình kết quả. Annotation loại thuộc tính khỏi persistence của mapping framework; không biến nó thành một trường được đọc lại từ database. Cơ chế này độc lập với từ khóa Java `transient`, vốn phục vụ Java Serialization. [API @Transient](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Transient.html)
+In this example, `highlightedTitle` may be computed after querying to serve the results screen. The annotation excludes the property from the mapping framework's persistence; it does not turn it into a field read back from the database. This mechanism is independent of Java's `transient` keyword, which serves Java Serialization. [@Transient API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Transient.html)
 
-### 5.1. Phân biệt theo lớp xử lý
+### 5.1. Distinguishing by Processing Layer
 
-| Công cụ | Lớp xử lý cần quan tâm |
+| Mechanism | Processing Layer to Check |
 | --- | --- |
-| `org.springframework.data.annotation.Transient` | Metadata persistence của Spring Data tương ứng. |
-| `jakarta.persistence.Transient` | Ánh xạ do JPA provider quản lý. |
-| Từ khóa Java `transient` | Java Serialization; phải kiểm tra riêng nếu một thư viện persistence cũng diễn giải modifier này. |
-| Annotation điều khiển JSON | Serializer JSON; không thể suy ra từ metadata persistence. |
+| `org.springframework.data.annotation.Transient` | Corresponding Spring Data persistence metadata. |
+| `jakarta.persistence.Transient` | Mapping managed by the JPA provider. |
+| Java `transient` keyword | Java Serialization; must check separately if a persistence library also interprets this modifier. |
+| JSON control annotations | JSON serializer; cannot be inferred from persistence metadata. |
 
-Một giá trị không được lưu vẫn có thể xuất hiện trong JSON, log hoặc debugger. Nếu `temporaryToken` là dữ liệu nhạy cảm, lựa chọn `@Transient` chỉ giải quyết câu hỏi lưu trữ qua mapper; việc kiểm soát đầu ra phải được thiết kế tại lớp tương ứng.
+An unpersisted value can still appear in JSON, logs, or debuggers. If `temporaryToken` is sensitive data, choosing `@Transient` only addresses storage via the mapper; output control must be designed at the corresponding layer.
 
-### 5.2. Dữ liệu tính toán và constructor
+### 5.2. Computed Data and Constructors
 
-Với giá trị suy ra từ dữ liệu đã lưu, thường dễ hiểu hơn khi tính từ các thuộc tính gốc:
+For values derived from stored data, it is often clearer to compute them from the source properties:
 
 ```java
 import java.math.BigDecimal;
@@ -160,17 +160,17 @@ public class Quote {
 }
 ```
 
-Ví dụ giả định hai giá trị gốc đã được khởi tạo hợp lệ. Annotation trên getter chỉ có ý nghĩa khi mapper nhận diện accessor tương ứng.
+The example assumes the two source values are validly initialized. Annotating a getter only matters when the mapper recognizes the corresponding accessor.
 
-Không yêu cầu một thuộc tính transient phải được khôi phục từ cột hoặc field không tồn tại. Hãy chọn constructor phục vụ persistence dựa trên dữ liệu có thể ánh xạ và bổ sung giá trị dẫn xuất trong logic ứng dụng. Quy tắc xử lý tham số transient cần đối chiếu với phiên bản mapper; không thiết kế dựa trên giả định mapper có thể tự khôi phục dữ liệu đã bị loại khỏi lưu trữ.
+Do not require a transient property to be reconstructed from a non-existent column or field. Choose a persistence constructor based on mappable data and supply derived values in application logic. Rules for handling transient parameters should be checked against the mapper version; do not design assuming the mapper can reconstruct data excluded from storage.
 
-`@Transient` cũng không phải migration: thêm annotation không tự xóa cột SQL hoặc dữ liệu cũ đã tồn tại trong document.
+`@Transient` is also not a migration: adding the annotation does not delete SQL columns or old data already present in documents.
 
-## 6. @Persistent: marker chung cho hạ tầng metadata
+## 6. @Persistent: Common Marker for Metadata Infrastructure
 
-`org.springframework.data.annotation.Persistent` được định nghĩa để nhận diện kiểu, field và parameter có tính persistent. Vai trò này khác với việc chỉ định bảng, collection, column hay index. [API @Persistent](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Persistent.html)
+`org.springframework.data.annotation.Persistent` is defined to identify types, fields, and parameters as persistent. This role differs from specifying a table, collection, column, or index. [@Persistent API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Persistent.html)
 
-Có thể dùng marker trong một annotation tổng hợp:
+The marker can be used inside a composed annotation:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -186,22 +186,22 @@ public @interface DomainRecord {
 }
 ```
 
-Ví dụ này chỉ minh họa cách biểu đạt metadata. Annotation `DomainRecord` tự định nghĩa chưa cung cấp quy tắc ánh xạ cho một database cụ thể và cũng chưa cung cấp cơ chế đăng ký repository.
+This example only illustrates how to express metadata. A custom `DomainRecord` annotation does not yet provide mapping rules for a specific database, nor does it provide a repository registration mechanism.
 
-Khi xem một class được đánh dấu persistent, tiếp tục xác định:
+When inspecting a class marked persistent, go on to determine:
 
-1. Module nào sẽ quản lý class này?
-2. Mapping context nào nhận biết nó?
-3. Quy tắc đặt tên bảng hoặc collection đến từ đâu?
-4. Constructor và thuộc tính được mapper sử dụng là gì?
+1. Which module will manage this class?
+2. Which mapping context recognizes it?
+3. Where do table or collection naming rules come from?
+4. Which constructor and properties does the mapper use?
 
-Không dùng `@Persistent` như lệnh tạo bảng, mở transaction hoặc bật optimistic locking. Nếu cần đặc điểm lưu trữ cụ thể, dùng metadata và cấu hình mà module đó hỗ trợ.
+Do not use `@Persistent` as a command to create tables, open transactions, or enable optimistic locking. When specific storage traits are needed, use the metadata and configuration supported by that module.
 
-## 7. Các annotation chung thường xuất hiện cùng nhau
+## 7. Common Annotations That Frequently Appear Together
 
-### 7.1. @AccessType: đọc và ghi qua field hay property
+### 7.1. @AccessType: Reading and Writing via Field or Property
 
-`@AccessType` cho phép lựa chọn `FIELD` hoặc `PROPERTY`; mặc định của annotation là field access. [API @AccessType](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/AccessType.html)
+`@AccessType` allows choosing `FIELD` or `PROPERTY`; the annotation's default is field access. [@AccessType API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/AccessType.html)
 
 ```java
 import org.springframework.data.annotation.AccessType;
@@ -221,11 +221,11 @@ public class Contact {
 }
 ```
 
-Nếu setter có tác dụng phụ như phát sự kiện, gọi mạng hoặc ghi thêm dữ liệu, việc materialize object có thể trở nên khó kiểm soát. Hãy giữ thao tác truy cập thuộc tính đơn giản và đặt nghiệp vụ trong phương thức rõ ý định.
+If a setter has side effects such as publishing events, making network calls, or writing additional data, object materialization can become hard to control. Keep property access operations simple and place business logic in clearly named methods.
 
-### 7.2. @PersistenceCreator: chọn cách khôi phục object
+### 7.2. @PersistenceCreator: Choosing How to Reconstruct Objects
 
-Annotation này đánh dấu constructor hoặc factory method được ưu tiên khi tạo object từ dữ liệu lưu trữ. [API @PersistenceCreator](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/PersistenceCreator.html)
+This annotation marks the constructor or factory method preferred when instantiating an object from stored data. [@PersistenceCreator API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/PersistenceCreator.html)
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -249,11 +249,11 @@ public class Warehouse {
 }
 ```
 
-Constructor một tham số thuận tiện cho code nghiệp vụ; constructor hai tham số phục vụ khôi phục đầy đủ. Việc gắn tên tham số với property cần được bảo toàn trong quá trình biên dịch, chẳng hạn thông qua `-parameters` theo yêu cầu mapper. Khi chỉ có một constructor, nhiều trường hợp hạ tầng đã tự chọn được và không cần annotation để phân biệt. [Object Mapping: object creation](https://docs.spring.io/spring-data/commons/reference/object-mapping.html#mapping.object-creation)
+The single-parameter constructor is convenient for business code; the two-parameter constructor serves full reconstruction. Matching parameter names to properties must be preserved during compilation, such as via `-parameters` per mapper requirements. When only one constructor exists, in many cases the infrastructure selects it automatically and does not need an annotation to disambiguate. [Object Mapping: object creation](https://docs.spring.io/spring-data/commons/reference/object-mapping.html#mapping.object-creation)
 
-### 7.3. @ReadOnlyProperty: cho phép đọc, bỏ qua khi ghi
+### 7.3. @ReadOnlyProperty: Readable, Skipped on Write
 
-Đây là metadata cho thuộc tính chỉ đọc đối với mapping framework. Khác với transient, dữ liệu có thể được khôi phục khi đọc nhưng không được mapper ghi ra qua luồng persistence tương ứng. [API @ReadOnlyProperty](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/ReadOnlyProperty.html)
+This is metadata for a property that is read-only to the mapping framework. Unlike transient, data can be reconstructed on read, but is not written out by the mapper through the corresponding persistence flow. [@ReadOnlyProperty API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/ReadOnlyProperty.html)
 
 ```java
 import java.math.BigDecimal;
@@ -266,32 +266,32 @@ public class BillingSummary {
 }
 ```
 
-Tình huống phù hợp là giá trị do database tính và đã có ánh xạ đọc hợp lệ. Annotation không tạo generated column và không hứa tự nạp lại giá trị mới sau `save()`. Nếu cần giá trị mới nhất, dùng cơ chế refresh hoặc đọc lại mà module hỗ trợ.
+A suitable scenario is a database-computed value that has a valid read mapping. The annotation does not create a generated column and does not promise to auto-reload the new value after `save()`. If you need the latest value, use a refresh or re-read mechanism supported by the module.
 
-### 7.4. @TypeAlias và @Immutable
+### 7.4. @TypeAlias and @Immutable
 
-`@TypeAlias("invoice")` cung cấp tên bí danh dùng khi ghi thông tin kiểu qua hạ tầng hỗ trợ type metadata. Nó khác tên table hoặc collection; việc đổi alias phải xét khả năng đọc dữ liệu cũ. [API @TypeAlias](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/TypeAlias.html)
+`@TypeAlias("invoice")` supplies an alias name used when writing type information through infrastructure that supports type metadata. It differs from a table or collection name; changing an alias must consider readability of existing data. [@TypeAlias API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/TypeAlias.html)
 
-`@Immutable` biểu đạt chủ đích thiết kế immutable của persistent entity. Nó không thay thế việc thiết kế field, constructor và API cập nhật phù hợp. Khi dùng object immutable, luôn sử dụng kết quả trả về từ thao tác repository vì hạ tầng có thể trả về instance khác.
+`@Immutable` expresses the immutable design intent of a persistent entity. It does not replace designing appropriate fields, constructors, and update APIs. When using immutable objects, always use the returned result from repository operations because the infrastructure may return a different instance.
 
-### 7.5. Các annotation auditing
+### 7.5. Auditing Annotations
 
-| Annotation | Metadata nghiệp vụ |
+| Annotation | Business Metadata |
 | --- | --- |
-| `@CreatedDate` | Thời điểm tạo. |
-| `@LastModifiedDate` | Thời điểm sửa gần nhất. |
-| `@CreatedBy` | Chủ thể tạo. |
-| `@LastModifiedBy` | Chủ thể sửa gần nhất. |
+| `@CreatedDate` | Creation timestamp. |
+| `@LastModifiedDate` | Last modification timestamp. |
+| `@CreatedBy` | Creator principal. |
+| `@LastModifiedBy` | Last modifier principal. |
 
-Auditing cần được bật bằng cấu hình của module. Việc xác định chủ thể có thể dùng `AuditorAware<T>`; nếu chỉ theo dõi ngày giờ thì không bắt buộc cung cấp auditor. Auditing không thay thế kiểm soát xung đột của `@Version` và không tạo lịch sử đầy đủ của mọi thay đổi. [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html)
+Auditing must be enabled via module configuration. Determining the principal can use `AuditorAware<T>`; if only tracking timestamps, providing an auditor is not required. Auditing does not replace conflict detection via `@Version` and does not create a full history of every change. [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html)
 
-## 8. Ví dụ hoàn chỉnh về model cho Spring Data JDBC
+## 8. Complete Model Example for Spring Data JDBC
 
-Phần này chọn **Spring Data JDBC** để có một bối cảnh lưu trữ cụ thể. Ứng dụng cần được cấu hình JDBC, datasource và repository scanning; bảng được tạo sẵn bằng công cụ quản lý schema của dự án. Đây là ví dụ học tập, không phải cấu hình chạy độc lập.
+This section chooses **Spring Data JDBC** for a concrete storage context. The application must have JDBC, datasource, and repository scanning configured; tables are created beforehand by the project's schema management tool. This is a learning example, not a standalone runnable configuration.
 
-### 8.1. Aggregate Invoice
+### 8.1. Invoice Aggregate
 
-File Java minh họa `Invoice.java`:
+Illustrative Java file `Invoice.java`:
 
 ```java
 package example.billing;
@@ -368,11 +368,11 @@ public class Invoice {
 }
 ```
 
-`@Table` trong ví dụ thuộc module Relational; `@Id`, `@Version` và `@Transient` thuộc Commons. Bảng `invoice` cần có cột phù hợp cho `id`, `version`, `code`, `subtotal`, `discount`; `id` được cấu hình tự sinh theo database đã chọn. Không cần cột `ui_label` cho thuộc tính transient. Mapping JDBC phối hợp convention với metadata annotation. [Spring Data JDBC: Mapping](https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html)
+`@Table` in the example belongs to the Relational module; `@Id`, `@Version`, and `@Transient` belong to Commons. The `invoice` table needs suitable columns for `id`, `version`, `code`, `subtotal`, and `discount`; `id` is configured as auto-generated according to the chosen database. No `ui_label` column is needed for the transient property. JDBC mapping combines conventions with annotation metadata. [Spring Data JDBC: Mapping](https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html)
 
-Factory `draft()` tạo đối tượng nghiệp vụ mới. Constructor không tham số dành cho quá trình materialize theo mô hình mutable trong ví dụ. Ràng buộc database vẫn cần được thiết kế riêng: chẳng hạn độ chính xác số tiền, giá trị bắt buộc và unique cho mã hóa đơn nếu nghiệp vụ yêu cầu.
+The `draft()` factory creates a new business object. The no-arg constructor serves materialization under the mutable model in the example. Database constraints still need separate design: e.g., numeric precision for monetary amounts, non-null requirements, and uniqueness for invoice codes if required by the business.
 
-File Java minh họa `InvoiceRepository.java`:
+Illustrative Java file `InvoiceRepository.java`:
 
 ```java
 package example.billing;
@@ -383,9 +383,9 @@ public interface InvoiceRepository extends CrudRepository<Invoice, Long> {
 }
 ```
 
-### 8.2. Luồng tạo và sửa
+### 8.2. Creation and Update Flow
 
-Đoạn mã sau chạy bên trong một phương thức ứng dụng đã được inject `InvoiceRepository repository`:
+The following code runs inside an application method injected with `InvoiceRepository repository`:
 
 ```java
 Invoice saved = repository.save(
@@ -395,26 +395,26 @@ Invoice saved = repository.save(
 Long invoiceId = saved.getId();
 
 Invoice loaded = repository.findById(invoiceId).orElseThrow();
-loaded.setUiLabel("Hóa đơn: " + loaded.getCode());
+loaded.setUiLabel("Invoice: " + loaded.getCode());
 loaded.applyDiscount(new BigDecimal("10000"));
 
 Invoice updated = repository.save(loaded);
 ```
 
-Đọc đoạn mã theo vai trò metadata:
+Reading the code by metadata role:
 
-- ID nhận diện hóa đơn được tìm lại và cập nhật.
-- Version mang dữ liệu đối chiếu khi luồng ghi thực thi optimistic locking.
-- `subtotal` và `discount` là dữ liệu cần giữ để tính toán nghiệp vụ.
-- `uiLabel` phục vụ hiển thị ở instance hiện tại, không phải trạng thái cần khôi phục sau mỗi lần đọc.
+- ID identifies the invoice being retrieved and updated.
+- Version carries comparison data when the write flow enforces optimistic locking.
+- `subtotal` and `discount` are data that must be retained for business calculations.
+- `uiLabel` serves display on the current instance, not state to be reconstructed on every read.
 
-Không suy ra giá trị version đầu tiên từ tên kiểu `Long`; dùng quy tắc thực tế của module và phiên bản đang chạy. Khi hai request cùng sửa một hóa đơn, lớp dịch vụ phải có chính sách xử lý xung đột thay vì âm thầm ghi lại object cũ.
+Do not infer the initial version value from the `Long` type name; use the actual rules of the module and version running. When two requests edit the same invoice concurrently, the service layer must have a conflict-handling policy rather than silently overwriting with a stale object.
 
-## 9. Đọc metadata khi mở rộng repository
+## 9. Reading Metadata When Extending Repositories
 
-Khi viết repository fragment, converter hoặc công cụ chẩn đoán, dùng abstraction metadata thay cho quy ước tự đoán rằng ID luôn mang tên `id`.
+When writing repository fragments, converters, or diagnostic utilities, use metadata abstractions instead of guessing that ID is always named `id`.
 
-Ví dụ tiện ích nhận một `PersistentEntity` do mapping context đang dùng cung cấp:
+Example utility accepting a `PersistentEntity` provided by the active mapping context:
 
 ```java
 import org.springframework.data.mapping.PersistentEntity;
@@ -439,42 +439,42 @@ public final class MetadataPrinter {
 }
 ```
 
-`PersistentProperty` cung cấp các phép kiểm tra như `isIdProperty()`, `isVersionProperty()` và `isWritable()`. Khi cần viết công cụ tái sử dụng, đây là cách thể hiện rõ ý định hơn so với việc chỉ đọc tên field bằng reflection. [API PersistentProperty](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentProperty.html)
+`PersistentProperty` provides checks such as `isIdProperty()`, `isVersionProperty()`, and `isWritable()`. When writing reusable tools, this expresses intent more clearly than merely reading field names via reflection. [PersistentProperty API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentProperty.html)
 
-Hãy lấy entity từ mapping context của module thực tế. Một công cụ tự tạo context rời có thể bỏ lỡ converter hoặc quy tắc ánh xạ đang được cấu hình trong ứng dụng. Đừng giả định thuộc tính transient nhất thiết xuất hiện trong danh sách persistent properties để rồi đợi `isTransient()` báo `true`; hạ tầng có thể đã loại nó trước bước duyệt.
+Obtain the entity from the actual module's mapping context. A tool creating a standalone context may miss converters or mapping rules configured in the application. Do not assume transient properties necessarily appear in the persistent properties list and wait for `isTransient()` to report `true`; the infrastructure may have already excluded them before iteration.
 
-## 10. Kết nối với các abstraction dùng chung khác
+## 10. Connecting with Other Shared Abstractions
 
-| Abstraction | Điều cần kiểm tra ở metadata |
+| Abstraction | What to Check in Metadata |
 | --- | --- |
-| CRUD repository | Kiểu ID, nhận biết entity mới và version của instance đang lưu. |
-| Derived query | Tên property thuộc mô hình mà module nhận diện; quy tắc truy vấn riêng của store. |
-| Phân trang và sắp xếp | Thuộc tính cần sort có thể ánh xạ sang dữ liệu của store và được truy vấn hỗ trợ. |
-| Projection | Trường trả về có thể được chọn hoặc tính theo cơ chế projection được module hỗ trợ. |
-| Query by Example | Thuộc tính trong probe có tham gia mapping và so khớp theo quy tắc nào của module. |
-| Repository fragment | Đường ghi tùy biến có giữ quy tắc ID, version và auditing cần thiết hay không. |
+| CRUD repository | ID type, new-entity detection, and version of the instance being saved. |
+| Derived query | Property name belongs to the model recognized by the module; store-specific query rules. |
+| Pagination and sorting | Property to sort by can map to store data and is supported by queries. |
+| Projection | Returned fields can be selected or computed per module-supported projection mechanisms. |
+| Query by Example | Which probe properties participate in mapping and matching per module rules. |
+| Repository fragment | Whether custom write paths preserve necessary ID, version, and auditing rules. |
 
-Không dùng một thuộc tính `uiLabel` transient như thể nó là cột SQL có thể `ORDER BY`. Nếu sản phẩm cần sắp xếp theo một nhãn tổng hợp, lựa chọn rõ ràng có thể là biểu thức truy vấn, dữ liệu được lưu có chủ đích hoặc xử lý trong bộ nhớ sau khi đã chấp nhận hệ quả đối với phân trang. Cần đánh giá từng cách theo dữ liệu và khả năng của store.
+Do not use a transient `uiLabel` property as if it were an SQL column eligible for `ORDER BY`. If the product needs sorting by a composite label, explicit options include a query expression, intentionally persisted data, or in-memory processing after accepting pagination trade-offs. Evaluate each option against the data and store capabilities.
 
-Projection định nghĩa hình dạng kết quả; annotation persistence định nghĩa metadata của model. Hai khái niệm liên quan nhưng không thay thế nhau. Một projection có getter tính toán không chứng minh domain tương ứng cần thêm một field persistent.
+Projections define result shape; persistence annotations define model metadata. The two concepts are related but do not replace each other. A projection with a computed getter does not prove the corresponding domain needs an extra persistent field.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Confusions
 
-| Hiện tượng | Điểm cần xem lại |
+| Symptom | What to Revisit |
 | --- | --- |
-| Entity JPA không nhận diện ID đúng | Kiểm tra import `jakarta.persistence.Id` và quy tắc của JPA provider, thay vì dùng annotation Commons theo thói quen. |
-| Tưởng `@Id` sẽ tự tạo UUID hoặc cột tự tăng | Kiểm tra chiến lược sinh ID và schema của module thực tế. |
-| `@Version` có mặt nhưng SQL tự viết vẫn ghi đè | Kiểm tra điều kiện version và kết quả affected rows trong đường ghi tự triển khai. |
-| Giá trị transient biến mất sau lần đọc mới | Kiểm tra nơi tính lại hoặc gán lại dữ liệu phục vụ hiển thị. |
-| Field không lưu nhưng vẫn xuất hiện trong response | Kiểm tra DTO, projection và cấu hình serializer. |
-| Gắn `@Persistent` nhưng class không được xử lý như mong đợi | Kiểm tra module quản lý, scanning và mapping context. |
-| Giá trị read-only không đổi ngay sau `save()` | Kiểm tra cơ chế lấy lại dữ liệu do database tính. |
-| Auditing annotation không được điền | Kiểm tra cấu hình auditing và nguồn auditor của module. |
+| JPA entity does not recognize ID properly | Check `jakarta.persistence.Id` import and JPA provider rules, instead of using Commons annotations out of habit. |
+| Assuming `@Id` auto-generates UUID or auto-increment column | Check the actual module's ID generation strategy and schema. |
+| `@Version` is present yet hand-written SQL overwrites | Check version condition and affected-rows check in the custom write path. |
+| Transient value disappears after a fresh read | Check where display data is recomputed or re-assigned. |
+| Unpersisted field still appears in responses | Check DTOs, projections, and serializer configuration. |
+| Annotated `@Persistent` yet class is not handled as expected | Check managing module, scanning, and mapping context. |
+| Read-only value unchanged immediately after `save()` | Check mechanism to fetch database-computed values back. |
+| Auditing annotations are not populated | Check the module's auditing configuration and auditor source. |
 
-Với Spring Data JPA, `save()` phối hợp với `EntityManager.persist()` hoặc `merge()`, và nhận biết entity mới có quy tắc riêng, bao gồm khác biệt với version primitive. Không áp dụng nguyên xi giả định của JDBC hoặc MongoDB vào luồng JPA. [Spring Data JPA: Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html)
+With Spring Data JPA, `save()` coordinates with `EntityManager.persist()` or `merge()`, and new-entity detection has its own rules, including differences with primitive versions. Do not apply JDBC or MongoDB assumptions directly to JPA flows. [Spring Data JPA: Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html)
 
-## 12. Nguyên tắc áp dụng
+## 12. Guiding Principles
 
-Trước khi thêm annotation, xác định nó trả lời câu hỏi nào trong model. Dùng `@Id` cho danh tính, `@Version` cho metadata phiên bản, `@Transient` cho dữ liệu không tham gia persistence và `@Persistent` khi cần biểu đạt marker chung mà hạ tầng liên quan hiểu được.
+Before adding an annotation, determine which question it answers in the model. Use `@Id` for identity, `@Version` for version metadata, `@Transient` for data not participating in persistence, and `@Persistent` when needing a shared marker understood by the relevant infrastructure.
 
-Sau đó xác định module thực thi, đường đọc/ghi và cấu hình cần thiết. Một model dễ bảo trì thể hiện rõ dữ liệu nghiệp vụ, dữ liệu do persistence quản lý và dữ liệu phục vụ từng lần xử lý; repository và các phần mở rộng dựa trên chính metadata đó để làm việc nhất quán.
+Then identify the executing module, read/write paths, and required configuration. A maintainable model clearly separates business data, persistence-managed data, and per-operation processing data; repositories and extensions rely on that exact metadata to behave consistently.

@@ -1,21 +1,21 @@
-# Chia sẻ bookmark giữa yêu cầu hoặc phiên bản ứng dụng khi cần
+# Sharing Bookmarks Between Requests or Application Instances When Needed
 
-Bookmark của Neo4j là token đại diện cho trạng thái đã commit của database. Khi transaction sau nhận bookmark từ transaction trước, Neo4j bảo đảm transaction sau chỉ chạy sau khi trạng thái được tham chiếu đã được áp dụng trên máy chủ phục vụ nó. Cơ chế này tạo causal consistency, thường dùng khi một luồng công việc ghi dữ liệu rồi một luồng khác đọc hoặc tiếp tục xử lý dữ liệu đó.
+A Neo4j bookmark is a token representing a committed state of the database. When a subsequent transaction receives a bookmark from a previous transaction, Neo4j ensures the subsequent transaction runs only after the referenced state has been applied on the server serving it. This mechanism provides causal consistency, typically used when one workflow writes data and another flow reads or continues processing that data.
 
-Spring Data Neo4j (SDN) đã tự quản lý bookmark cho các transaction do SDN quản lý. Trong một application context, các thao tác imperative hoặc reactive theo đúng transaction manager có thể tiếp tục đọc được thay đổi đã commit trước đó mà không cần tự truyền token qua từng lời gọi repository. Việc chia sẻ thủ công chỉ cần thiết khi causal chain đi qua ranh giới mà bookmark manager mặc định không chia sẻ được, chẳng hạn giữa nhiều JVM, nhiều service hoặc các phiên bản ứng dụng chạy song song.
+Spring Data Neo4j (SDN) already manages bookmarks automatically for SDN-managed transactions. Within a single application context, imperative or reactive operations under the same transaction manager can continue reading previously committed changes without manually passing tokens across individual repository calls. Manual sharing is only needed when a causal chain crosses a boundary that the default bookmark manager cannot share across, such as multiple JVMs, multiple services, or application instances running in parallel.
 
-## 1. Bookmark giải quyết vấn đề gì?
+## 1. What Problem Do Bookmarks Solve?
 
-Trong cụm Neo4j, một lần ghi có thể được thực hiện trên primary rồi lan truyền tới các secondary/reader. Một transaction đọc bắt đầu ngay sau đó trên máy chủ khác cần biết trạng thái mà lần ghi trước đã tạo ra.
+In a Neo4j cluster, a write may be executed on the primary and then propagated to secondaries/readers. A read transaction starting immediately afterward on another server needs to know about the state created by the prior write.
 
-Ví dụ:
+Example:
 
-1. Service A tạo node Order và commit transaction.
-2. Service B nhận thông báo có orderId vừa được tạo.
-3. Service B đọc Order để tạo bước xử lý tiếp theo.
-4. Nếu transaction đọc không mang quan hệ nhân quả với lần ghi trước, nó có thể đến một reader chưa áp dụng thay đổi đó.
+1. Service A creates an Order node and commits the transaction.
+2. Service B receives a notification containing the newly created `orderId`.
+3. Service B reads the Order to perform the next processing step.
+4. If the read transaction lacks a causal relationship with the prior write, it might hit a reader that has not yet applied that change.
 
-Bookmark cho transaction đọc biết phải chờ trạng thái của transaction ghi được áp dụng trước khi thực thi query phụ thuộc.
+Bookmarks tell the read transaction to wait until the state of the write transaction has been applied before executing the dependent query.
 
 ~~~mermaid
 sequenceDiagram
@@ -26,25 +26,25 @@ sequenceDiagram
     A->>P: CREATE Order
     P-->>A: Commit + bookmark
     A->>B: orderId + bookmark
-    B->>R: Đọc Order kèm bookmark
-    R->>R: Chờ trạng thái được áp dụng
-    R-->>B: Trả Order đã commit
+    B->>R: Read Order with bookmark
+    R->>R: Wait for state to be applied
+    R-->>B: Return committed Order
 ~~~
 
-Bookmark không chứa dữ liệu của node hay relationship. Nó là tham chiếu tới trạng thái database đã commit, được driver và Neo4j sử dụng để điều phối thứ tự nhân quả.
+A bookmark does not contain node or relationship data. It is a reference to a committed database state used by the driver and Neo4j to coordinate causal ordering.
 
-## 2. Khi nào không cần tự chia sẻ bookmark?
+## 2. When Is Manual Bookmark Sharing Unnecessary?
 
-Với SDN hiện đại, bookmark management được bật tự động. Trong phần lớn ứng dụng, không cần thêm annotation quản lý bookmark, không cần tự tạo BookmarkManager và không cần gắn token vào mọi request.
+With modern SDN, bookmark management is enabled automatically. In most applications, there is no need to add bookmark management annotations, create a `BookmarkManager` manually, or attach tokens to every request.
 
-Các trường hợp thông thường:
+Common scenarios:
 
-- Nhiều repository method nằm trong cùng một Spring transaction: chúng dùng chung transaction.
-- Nhiều transaction SDN nối tiếp nhau trong cùng luồng xử lý imperative hoặc reactive: SDN quản lý bookmark để transaction sau thấy thay đổi trước đó.
-- Các query chạy trong cùng một Neo4j Driver session: driver tự duy trì causal chaining giữa các transaction trong session.
-- Các request được xử lý bởi cùng application instance và cùng transaction manager SDN: bookmark manager của SDN tự quản lý trạng thái mà nó đã nhận.
+- Multiple repository methods within the same Spring transaction: they share the same transaction.
+- Multiple sequential SDN transactions within the same imperative or reactive processing flow: SDN manages bookmarks so later transactions see prior changes.
+- Queries running within the same Neo4j Driver session: the driver maintains causal chaining between transactions in that session.
+- Requests handled by the same application instance and the same SDN transaction manager: SDN's bookmark manager maintains the state it has received.
 
-Ví dụ một use case SDN thông thường:
+Example of a standard SDN use case:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -71,37 +71,37 @@ public class OrderService {
 }
 ~~~
 
-Hai thao tác repository tham gia cùng transaction. Không cần lấy bookmark giữa hai lần gọi save.
+Both repository operations participate in the same transaction. There is no need to retrieve bookmarks between the two `save` calls.
 
-Nếu hai transaction độc lập nhưng vẫn do cùng transaction manager SDN quản lý, hãy để SDN xử lý trước. Chỉ thêm cơ chế chia sẻ thủ công khi có một ranh giới thực sự giữa các process hoặc transaction manager độc lập.
+If two transactions are independent yet still managed by the same SDN transaction manager, let SDN handle them first. Only add manual sharing when there is a real boundary between independent processes or transaction managers.
 
-## 3. Bookmark manager mặc định không tự chia sẻ giữa nhiều JVM
+## 3. The Default Bookmark Manager Does Not Auto-Share Across JVMs
 
-Mỗi application instance có Spring context và transaction manager riêng. Bookmark manager mặc định giữ trạng thái trong bộ nhớ của instance đó. Vì vậy:
+Each application instance has its own Spring context and transaction manager. The default bookmark manager keeps state in memory within that instance. Therefore:
 
-- Instance A có thể biết bookmark của các transaction đã commit qua transaction manager A.
-- Instance B có bookmark manager riêng và không tự biết bookmark mà A vừa nhận.
-- Restart instance làm mất bookmark manager state trong bộ nhớ.
-- Rolling deployment có thể chạy đồng thời phiên bản cũ và phiên bản mới, mỗi phiên bản có manager riêng.
+- Instance A knows bookmarks from transactions committed through transaction manager A.
+- Instance B has its own bookmark manager and does not automatically know bookmarks A just received.
+- Restarting an instance loses in-memory bookmark manager state.
+- Rolling deployments may run old and new versions simultaneously, each with its own manager.
 
-Nếu một request ghi ở instance A rồi request phụ thuộc được xử lý ở instance B, cần truyền causal dependency qua một kênh chung. Kênh đó có thể là message nội bộ, shared store hoặc cơ chế điều phối workflow.
+If one request writes on instance A and a dependent request is processed on instance B, the causal dependency must be passed through a shared channel. That channel may be an internal message, a shared store, or a workflow orchestration mechanism.
 
-Không nên đồng nhất việc các instance kết nối cùng một Neo4j cluster với việc chúng tự chia sẻ bookmark. Driver có thể routing tới cùng cluster, nhưng bookmark manager trong bộ nhớ của từng process vẫn là các đối tượng độc lập.
+Do not equate multiple instances connecting to the same Neo4j cluster with them automatically sharing bookmarks. The driver may route to the same cluster, yet the in-memory bookmark managers in each process remain independent objects.
 
-## 4. Hai cách chuyển bookmark qua ranh giới ứng dụng
+## 4. Two Ways to Transfer Bookmarks Across Application Boundaries
 
-| Mô hình | Cách hoạt động | Khi phù hợp |
+| Pattern | How it works | When appropriate |
 |---|---|---|
-| Truyền tường minh theo workflow | Producer gửi bookmark cùng message/command; consumer dùng bookmark cho transaction phụ thuộc | Một request hoặc event có quan hệ nhân quả cụ thể với một lần ghi |
-| Shared bookmark store | Các instance ghi bookmark đã commit vào kho dùng chung; transaction manager của instance khác lấy bookmark để seed transaction | Nhiều phiên bản hoặc nhiều service cần dùng chung causal state |
+| Explicit workflow propagation | Producer sends bookmarks with a message/command; consumer uses them for the dependent transaction | A specific request or event has a causal link to a particular write |
+| Shared bookmark store | Instances write committed bookmarks to a shared store; another instance's transaction manager fetches them to seed transactions | Multiple instances or multiple services need to share causal state |
 
-Không phải mọi query đều cần bookmark. Chỉ chuyển bookmark cho thao tác thực sự phụ thuộc vào trạng thái do transaction trước tạo ra. Các query độc lập không cần chờ nhau.
+Not every query needs a bookmark. Only pass bookmarks for operations that genuinely depend on state created by a previous transaction. Independent queries do not need to wait on each other.
 
-## 5. Chuyển bookmark tường minh bằng Neo4j Java Driver
+## 5. Passing Bookmarks Explicitly with the Neo4j Java Driver
 
-Khi dùng Java Driver trực tiếp, session có thể nhận một hoặc nhiều bookmark ban đầu qua SessionConfig.Builder.withBookmarks(...).
+When using the Java Driver directly, a session can receive one or more initial bookmarks via `SessionConfig.Builder.withBookmarks(...)`.
 
-Ví dụ producer lấy bookmark sau khi ghi:
+Example of a producer retrieving bookmarks after writing:
 
 ~~~java
 import java.util.Set;
@@ -130,7 +130,7 @@ public Set<String> createOrderAndGetBookmarks(Driver driver) {
 }
 ~~~
 
-Producer có thể gắn tập giá trị bookmark vào một message nội bộ cùng với orderId. Consumer chuyển các chuỗi đó thành Bookmark và cấu hình session:
+The producer can attach the set of bookmark values to an internal message alongside `orderId`. The consumer converts those strings back into `Bookmark` objects and configures its session:
 
 ~~~java
 import java.util.Set;
@@ -163,11 +163,11 @@ public void readOrderAfterWrite(
 }
 ~~~
 
-Session.lastBookmarks() trả về tập bookmark của session. Dùng Bookmark.value() để lưu hoặc truyền token dưới dạng chuỗi và Bookmark.from(value) để tái tạo bookmark ở consumer. Ví dụ trên minh họa session imperative của Driver; nếu toàn bộ thao tác đang dùng SDN repository, không cần mở thêm session Driver độc lập chỉ để chuyển bookmark.
+`Session.lastBookmarks()` returns the session's bookmarks. Use `Bookmark.value()` to store or transmit tokens as strings and `Bookmark.from(value)` to reconstruct bookmarks in the consumer. The example above illustrates an imperative Driver session; if all operations use SDN repositories, there is no need to open an extra standalone Driver session solely to pass bookmarks.
 
-## 6. Bắt sự kiện bookmark do SDN phát ra
+## 6. Capturing Bookmark Events Published by SDN
 
-SDN cung cấp Neo4jBookmarksUpdatedEvent. Event này được phát sau khi transaction manager đã commit transaction vật lý thành công và nhận được bookmark mới từ cluster. Ứng dụng có thể lắng nghe event để chuyển bookmark vào shared store hoặc hệ thống message.
+SDN provides `Neo4jBookmarksUpdatedEvent`. This event is published after the transaction manager physically commits a transaction successfully and receives new bookmarks from the cluster. Applications can listen to this event to forward bookmarks into a shared store or messaging system.
 
 ~~~java
 import java.util.Set;
@@ -200,7 +200,7 @@ public class BookmarkCapture
 }
 ~~~
 
-SharedBookmarkStore là abstraction do ứng dụng định nghĩa, có thể được triển khai bằng Redis, database dùng chung hoặc một dịch vụ lưu trạng thái. Ví dụ hợp đồng:
+`SharedBookmarkStore` is an application-defined abstraction that can be implemented with Redis, a shared database, or a state storage service. Example contract:
 
 ~~~java
 import java.util.Set;
@@ -213,15 +213,15 @@ public interface SharedBookmarkStore {
 }
 ~~~
 
-Phương thức merge cần có thao tác cập nhật nguyên tử để nhiều instance có thể ghi bookmark đồng thời mà không ghi đè mất dữ liệu của nhau. Không dùng một biến static hoặc collection trong bộ nhớ của JVM nếu mục tiêu là chia sẻ giữa các process.
+The `merge` method needs an atomic update operation so multiple instances can write bookmarks concurrently without overwriting each other's data. Do not use a `static` variable or an in-JVM-memory collection when the goal is sharing across processes.
 
-Event chỉ được phát sau commit thành công. Vì vậy, nếu listener lưu bookmark vào hệ thống ngoài bị lỗi, transaction Neo4j đã commit vẫn không thể rollback trở lại. Trong production, cần xác định cách retry hoặc chuyển tiếp sự kiện đáng tin cậy và theo dõi lỗi đồng bộ bookmark.
+The event is only published after a successful commit. Therefore, if the listener fails while saving bookmarks to an external system, the committed Neo4j transaction cannot roll back. In production, define reliable retry or event-forwarding mechanisms and monitor bookmark synchronization failures.
 
-## 7. Seed bookmark vào transaction manager của SDN
+## 7. Seeding Bookmarks into the SDN Transaction Manager
 
-Để instance mới hoặc instance khác dùng bookmark đã lưu, tạo Neo4jBookmarkManager với một Supplier<Set<Bookmark>>. Supplier cung cấp bookmark ban đầu cho transaction manager. Sau đó truyền manager này vào Neo4jTransactionManager.
+To let a new or different instance use saved bookmarks, create a `Neo4jBookmarkManager` with a `Supplier<Set<Bookmark>>`. The supplier provides initial bookmarks to the transaction manager. Then pass this manager into `Neo4jTransactionManager`.
 
-Ví dụ cho ứng dụng imperative:
+Example for an imperative application:
 
 ~~~java
 import java.util.Set;
@@ -260,9 +260,9 @@ public class BookmarkSeedingConfiguration {
 }
 ~~~
 
-Đây là cấu hình tùy chỉnh thay cho transaction manager imperative mặc định. Nếu Spring Boot đã tự cấu hình transaction manager, chỉ thêm cấu hình này khi thực sự cần seeding; không đăng ký hai bean cùng vai trò rồi để ứng dụng chọn ngẫu nhiên.
+This is a custom configuration replacing the default imperative transaction manager. If Spring Boot already auto-configures a transaction manager, only add this configuration when seeding is genuinely needed; do not register two beans for the same role and let the application pick one arbitrarily.
 
-Với ứng dụng reactive, dùng reactive transaction manager và factory tương ứng:
+For reactive applications, use the reactive transaction manager and corresponding factory:
 
 ~~~java
 import java.util.Set;
@@ -301,138 +301,138 @@ public class ReactiveBookmarkSeedingConfiguration {
 }
 ~~~
 
-Hai ví dụ là hai lựa chọn cấu hình cho hai kiểu ứng dụng. Không khai báo cả hai transaction manager nếu ứng dụng chỉ dùng một persistence model. Nếu ứng dụng có nhiều database, hãy tạo khóa riêng cho từng database selection và không trộn bookmark giữa các database.
+These two examples are configuration options for two application models. Do not declare both transaction managers if the application only uses one persistence model. If the application has multiple databases, create separate keys for each database selection and do not mix bookmarks across databases.
 
-Supplier là API đồng bộ và cần trả về nhanh, an toàn khi nhiều thread gọi. Nếu shared store là dịch vụ từ xa có độ trễ, nên nạp dữ liệu vào cache thread-safe trước khi transaction manager yêu cầu và cập nhật cache một cách nguyên tử. Không thực hiện một lời gọi mạng chậm trong supplier khi transaction đang bắt đầu.
+The `Supplier` is a synchronous API and must return quickly and safely under concurrent calls from multiple threads. If the shared store is a remote service with latency, pre-load data into a thread-safe cache before the transaction manager requests it and update the cache atomically. Do not perform a slow network call inside the supplier while a transaction is starting.
 
-## 8. Lưu trữ và hợp nhất bookmark đúng cách
+## 8. Storing and Merging Bookmarks Properly
 
-Bookmark là token opaque. Ứng dụng không nên giải mã, so sánh chuỗi, sắp xếp theo thứ tự từ điển hoặc tự suy luận bookmark nào mới hơn. Driver và Neo4j hiểu ngữ nghĩa của các token và có thể nhận một tập bookmark.
+A bookmark is an opaque token. Applications should not decode, string-compare, sort lexicographically, or infer on their own which bookmark is newer. The driver and Neo4j understand token semantics and can accept a set of bookmarks.
 
-Khi thiết kế shared store:
+When designing a shared store:
 
-- Dùng khóa có phạm vi rõ ràng, tối thiểu theo cluster/environment và database.
-- Lưu toàn bộ bookmark cần cho causal dependency, không chọn token bằng cách so sánh chuỗi.
-- Dùng thao tác merge/atomic update khi nhiều instance có thể commit cùng lúc.
-- Loại trùng theo giá trị token.
-- Có chính sách dọn dẹp dựa trên vòng đời consumer và causal dependency; không xóa bookmark chỉ vì token có vẻ cũ.
-- Không trộn bookmark từ database khác hoặc môi trường khác.
+- Use clearly scoped keys, at minimum by cluster/environment and database.
+- Retain all bookmarks required for causal dependencies; do not pick a token by string comparison.
+- Use atomic merge/update operations when multiple instances can commit simultaneously.
+- Deduplicate by token value.
+- Establish a cleanup policy based on consumer lifecycle and causal dependencies; do not delete a bookmark merely because the token looks old.
+- Do not mix bookmarks from different databases or environments.
 
-Nếu shared store chỉ giữ một giá trị duy nhất theo kiểu last-write-wins, hai transaction độc lập từ hai instance có thể cập nhật đồng thời và ghi đè mất causal dependency của nhau. Cần chọn cấu trúc lưu trữ và cơ chế đồng bộ phù hợp với số lượng producer, consumer và workflow đang chạy.
+If a shared store keeps only a single value in a last-write-wins fashion, two independent transactions from two instances can update concurrently and overwrite each other's causal dependencies. Choose a storage structure and synchronization mechanism suited to the number of active producers, consumers, and workflows.
 
-## 9. Chia sẻ bookmark giữa các phiên bản ứng dụng khi rolling deployment
+## 9. Sharing Bookmarks Across Application Versions During Rolling Deployments
 
-Giả sử phiên bản V1 và V2 chạy song song trong lúc triển khai:
+Suppose versions V1 and V2 run side by side during a deployment:
 
-1. V1 ghi dữ liệu và commit.
-2. V2 nhận message cần đọc dữ liệu do V1 tạo.
-3. Bookmark manager mặc định của V2 không tự biết token đang nằm trong bộ nhớ V1.
-4. Nếu V1 đã publish bookmark vào shared store, V2 có thể seed transaction manager từ store đó.
-5. Transaction đọc của V2 chờ trạng thái cần thiết được áp dụng trước khi query.
+1. V1 writes data and commits.
+2. V2 receives a message requiring it to read data created by V1.
+3. V2's default bookmark manager does not automatically know about the token held in V1's memory.
+4. If V1 has published the bookmark to a shared store, V2 can seed its transaction manager from that store.
+5. V2's read transaction waits for the required state to be applied before querying.
 
-Để luồng này hoạt động, mọi phiên bản có thể tạo dữ liệu phụ thuộc cần được cấu hình capture bookmark trước khi dựa vào consumer dùng shared bookmark. Nếu một phiên bản cũ không phát bookmark, shared store không thể tự suy ra transaction mà phiên bản đó đã commit.
+For this flow to work, every version capable of producing dependent data must be configured to capture bookmarks before relying on consumers using shared bookmarks. If an older version does not emit bookmarks, the shared store cannot infer the transactions that version committed.
 
-Một rollout an toàn có thể làm theo thứ tự:
+A safe rollout can follow this sequence:
 
-- Triển khai cơ chế capture/publish bookmark lên các producer trước.
-- Xác nhận các instance đang chạy đều cập nhật shared store sau commit.
-- Khởi động phiên bản mới với transaction manager được seed từ shared store.
-- Chuyển dần traffic và message consumer sang phiên bản mới.
-- Chỉ bỏ cơ chế chia sẻ khi không còn workflow phụ thuộc giữa các process hoặc phiên bản.
+- Deploy bookmark capture/publishing to producers first.
+- Verify running instances are updating the shared store after commits.
+- Start the new version with its transaction manager seeded from the shared store.
+- Gradually shift traffic and message consumers to the new version.
+- Only remove the sharing mechanism once there are no longer dependent workflows across processes or versions.
 
-Không nên giả định rằng việc hai phiên bản cùng kết nối một Neo4j cluster đã đủ để bảo đảm chúng nhìn thấy cùng bookmark state.
+Do not assume that having both versions connected to the same Neo4j cluster is enough to guarantee they observe the same bookmark state.
 
-## 10. Bookmark không thay thế transaction hoặc concurrency control
+## 10. Bookmarks Do Not Replace Transactions or Concurrency Control
 
-Bookmark chỉ bảo đảm thứ tự nhân quả giữa các trạng thái đã commit. Nó không:
+Bookmarks only ensure causal ordering between committed states. They do not:
 
-- Tạo transaction phân tán giữa nhiều service.
-- Khóa node hoặc relationship để ngăn hai request cập nhật đồng thời.
-- Giải quyết optimistic locking conflict.
-- Bảo đảm mọi query độc lập chạy tuần tự.
-- Thay thế unique constraint hoặc validation nghiệp vụ.
-- Tự retry một workflow đã thất bại.
+- Create distributed transactions across multiple services.
+- Lock nodes or relationships to prevent two requests from updating concurrently.
+- Resolve optimistic locking conflicts.
+- Force all independent queries to run sequentially.
+- Replace unique constraints or business validation.
+- Automatically retry a failed workflow.
 
-Nếu hai transaction cùng cập nhật một entity, hãy dùng @Version, constraint và chính sách xử lý conflict phù hợp. Bookmark chỉ giúp transaction phụ thuộc đợi một trạng thái trước đó được áp dụng.
+If two transactions update the same entity concurrently, use `@Version`, constraints, and an appropriate conflict resolution policy. Bookmarks only help a dependent transaction wait for a prior state to be applied.
 
-## 11. Chi phí hiệu năng và phạm vi áp dụng
+## 11. Performance Cost and Scope of Applicability
 
-Khi transaction sử dụng bookmark, Neo4j có thể phải chờ một trạng thái đã commit được lan truyền trước khi query bắt đầu. Vì vậy, chia sẻ bookmark quá rộng có thể tăng latency:
+When a transaction uses bookmarks, Neo4j may have to wait for a committed state to propagate before the query begins. Therefore, sharing bookmarks too broadly can increase latency:
 
-- Các request không liên quan bị buộc chờ cùng một causal chain.
-- Nhiều bookmark độc lập có thể làm transaction sau phải đợi nhiều trạng thái.
-- Shared store thêm một bước đọc/ghi và một điểm có thể lỗi.
-- Đồng bộ bookmark giữa các instance có thể tạo thêm tải cho hệ thống.
+- Unrelated requests are forced to wait on the same causal chain.
+- Many independent bookmarks can make a subsequent transaction wait for multiple states.
+- A shared store introduces an extra read/write step and another potential failure point.
+- Synchronizing bookmarks across instances can add load to the system.
 
-Hãy ưu tiên gom các thao tác phụ thuộc vào cùng transaction hoặc cùng Driver session. Chỉ dùng bookmark qua ranh giới process khi nghiệp vụ cần read-after-write hoặc causal dependency giữa các instance. Query độc lập không cần chờ bookmark của một workflow khác.
+Prefer grouping dependent operations into the same transaction or the same Driver session. Only use bookmarks across process boundaries when business logic requires read-after-write or causal dependencies between instances. Independent queries should not wait on bookmarks from another workflow.
 
-## 12. Kiểm thử causal consistency qua bookmark
+## 12. Testing Causal Consistency via Bookmarks
 
-Một integration test có thể mô phỏng producer và consumer dùng hai session riêng:
+An integration test can simulate a producer and consumer using two separate sessions:
 
-1. Mở session A và tạo một node.
-2. Commit transaction rồi lấy sessionA.lastBookmarks().
-3. Đóng session A.
-4. Mở session B với SessionConfig.withBookmarks(...).
-5. Đọc node vừa tạo trong session B.
-6. Xác nhận dữ liệu được đọc thành công.
+1. Open session A and create a node.
+2. Commit the transaction and retrieve `sessionA.lastBookmarks()`.
+3. Close session A.
+4. Open session B with `SessionConfig.withBookmarks(...)`.
+5. Read the newly created node in session B.
+6. Verify the data is read successfully.
 
-Với SDN, nên bổ sung kiểm thử:
+With SDN, consider adding tests for:
 
-- Một transaction ghi hoàn tất rồi transaction tiếp theo trên cùng application context đọc được dữ liệu.
-- Neo4jBookmarksUpdatedEvent được phát sau commit và mang bookmark.
-- Bookmark được lưu vào shared store theo đúng database key.
-- Một application context mới được seed từ store và có thể đọc dữ liệu phụ thuộc.
-- Nhiều producer cập nhật store đồng thời không làm mất bookmark.
-- Khi shared store không khả dụng, ứng dụng báo lỗi hoặc fallback theo chính sách đã định nghĩa.
-- Bookmark của database A không bị truyền sang database B.
+- One write transaction completes and the next transaction in the same application context reads the data.
+- `Neo4jBookmarksUpdatedEvent` is published after commit and carries bookmarks.
+- Bookmarks are saved to the shared store under the correct database key.
+- A new application context is seeded from the store and can read dependent data.
+- Multiple producers updating the store concurrently do not lose bookmarks.
+- When the shared store is unavailable, the application reports an error or falls back according to the defined policy.
+- Bookmarks from database A are not leaked to database B.
 
-Không chỉ kiểm tra rằng query cuối trả về dữ liệu trong một test single-instance. Hãy tạo hai session hoặc hai application context độc lập để mô phỏng đúng ranh giới cần chia sẻ.
+Do not only verify that the final query returns data in a single-instance test. Create two independent sessions or two independent application contexts to accurately simulate the boundary across which sharing is required.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Tự truyền bookmark giữa mọi repository method | Tăng độ phức tạp dù SDN đã quản lý tự động | Dùng transaction manager mặc định cho luồng trong cùng application context |
-| Nghĩ bookmark manager mặc định chia sẻ giữa nhiều JVM | Instance mới có thể không biết trạng thái commit của instance khác | Dùng event capture và shared store khi cần causal handoff |
-| Lưu một bookmark duy nhất bằng last-write-wins | Có thể mất dependency từ transaction đồng thời khác | Merge atomically và giữ tập bookmark cần thiết |
-| So sánh bookmark bằng chuỗi để chọn token mới nhất | Hiểu sai token opaque | Chuyển cả tập bookmark cho driver/SDN |
-| Trộn bookmark giữa các database | Transaction chờ sai trạng thái hoặc lỗi | Scope theo cluster, environment và database |
-| Dùng bookmark để ngăn hai writer cập nhật cùng node | Vẫn có race condition hoặc optimistic locking conflict | Dùng @Version, constraint và transaction phù hợp |
-| Lưu bookmark trước khi transaction commit | Consumer có thể chờ trạng thái chưa commit hoặc không tồn tại | Capture từ Neo4jBookmarksUpdatedEvent sau commit |
-| Giả định listener lưu shared store có thể rollback cùng Neo4j | Neo4j đã commit nhưng shared store có thể lỗi | Có retry, durable handoff và giám sát |
-| Dùng bookmark cho query không phụ thuộc nhau | Tăng latency và giảm khả năng song song | Chỉ truyền causal dependency khi nghiệp vụ yêu cầu |
-| Supplier đọc remote store chậm khi transaction bắt đầu | Tăng thời gian mở transaction và chặn luồng gọi | Dùng cache thread-safe, cập nhật có kiểm soát |
+| Manually passing bookmarks between every repository method | Increases complexity even though SDN manages them automatically | Use the default transaction manager for flows within the same application context |
+| Assuming the default bookmark manager shares across JVMs | New instances may not know about states committed by other instances | Use event capture and a shared store when causal handoff is needed |
+| Storing a single bookmark via last-write-wins | Can lose dependencies from other concurrent transactions | Merge atomically and retain the required bookmark set |
+| Comparing bookmark strings to pick the latest token | Misunderstands opaque tokens | Pass the full bookmark set to the driver/SDN |
+| Mixing bookmarks across databases | Transactions wait on the wrong state or fail | Scope by cluster, environment, and database |
+| Using bookmarks to stop two writers from editing the same node | Race conditions or optimistic locking conflicts still occur | Use `@Version`, constraints, and proper transactions |
+| Saving bookmarks before transaction commit | Consumers may wait on uncommitted or nonexistent states | Capture from `Neo4jBookmarksUpdatedEvent` after commit |
+| Assuming a listener saving to a shared store rolls back with Neo4j | Neo4j has committed even if the shared store fails | Implement retries, durable handoff, and monitoring |
+| Using bookmarks for unrelated queries | Increases latency and reduces concurrency | Only pass causal dependencies when business logic requires them |
+| Supplier reads a slow remote store when a transaction starts | Increases transaction startup time and blocks caller threads | Use a thread-safe cache with controlled updates |
 
-## 14. Quy trình triển khai chia sẻ bookmark
+## 14. Bookmark Sharing Implementation Workflow
 
-1. Xác định workflow có thực sự đi qua nhiều JVM hoặc application version hay không.
-2. Nếu chỉ dùng một application context SDN, giữ bookmark management mặc định.
-3. Nếu cần chia sẻ, chọn cách truyền token theo workflow hoặc shared bookmark store.
-4. Capture bookmark sau commit qua Neo4jBookmarksUpdatedEvent.
-5. Lưu token bằng Bookmark.value() và tái tạo bằng Bookmark.from(...).
-6. Seed transaction manager imperative bằng Neo4jBookmarkManager.create(supplier) hoặc reactive bằng createReactive(supplier).
-7. Bảo đảm supplier thread-safe, nhanh và chỉ trả bookmark đúng database.
-8. Thiết kế shared store có atomic merge và cơ chế xử lý lỗi sau commit.
-9. Cấu hình tất cả producer đang hoạt động để publish bookmark trước khi bật consumer phụ thuộc.
-10. Kiểm thử hai session hoặc hai application instance, sau đó đo latency để xác nhận chỉ các workflow cần thiết mới bị ràng buộc nhân quả.
+1. Determine whether the workflow genuinely crosses multiple JVMs or application versions.
+2. If using only a single SDN application context, keep default bookmark management.
+3. If sharing is needed, choose between passing tokens per workflow or using a shared bookmark store.
+4. Capture bookmarks after commit via `Neo4jBookmarksUpdatedEvent`.
+5. Store tokens using `Bookmark.value()` and reconstruct them with `Bookmark.from(...)`.
+6. Seed imperative transaction managers with `Neo4jBookmarkManager.create(supplier)` or reactive ones with `createReactive(supplier)`.
+7. Ensure the supplier is thread-safe, fast, and returns bookmarks only for the right database.
+8. Design the shared store with atomic merges and post-commit failure handling.
+9. Configure all active producers to publish bookmarks before enabling dependent consumers.
+10. Test across two sessions or two application instances, then measure latency to confirm only necessary workflows are causally constrained.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Bookmark đại diện cho điều gì trong Neo4j?
-2. Vì sao SDN thông thường không yêu cầu cấu hình bookmark thủ công?
-3. Vì sao bookmark manager mặc định của một JVM không tự chia sẻ với instance khác?
-4. Neo4jBookmarksUpdatedEvent được phát ở thời điểm nào?
-5. Bookmark.value() và Bookmark.from(...) dùng để làm gì?
-6. Khác biệt giữa Neo4jBookmarkManager.create(...) và createReactive(...) là gì?
-7. Vì sao shared bookmark store cần atomic merge khi có nhiều producer?
-8. Vì sao không được so sánh token bookmark như một chuỗi version thông thường?
-9. Bookmark có giải quyết optimistic locking hoặc transaction phân tán không?
-10. Khi nào nên tránh chia sẻ bookmark vì chi phí latency?
+1. What does a bookmark represent in Neo4j?
+2. Why does SDN normally not require manual bookmark configuration?
+3. Why doesn't one JVM's default bookmark manager automatically share with another instance?
+4. When is `Neo4jBookmarksUpdatedEvent` published?
+5. What are `Bookmark.value()` and `Bookmark.from(...)` used for?
+6. What is the difference between `Neo4jBookmarkManager.create(...)` and `createReactive(...)`?
+7. Why does a shared bookmark store need atomic merges when there are multiple producers?
+8. Why must bookmark tokens not be compared like normal version strings?
+9. Do bookmarks solve optimistic locking or distributed transactions?
+10. When should bookmark sharing be avoided due to latency cost?
 
-SDN đã tự quản lý bookmark cho phần lớn transaction trong cùng application context. Khi causal dependency phải vượt qua ranh giới JVM hoặc phiên bản ứng dụng, hãy capture bookmark sau commit, chuyển token qua message hoặc shared store và seed transaction manager của consumer. Giữ token opaque, scope theo database, xử lý cập nhật đồng thời và chỉ áp dụng cho workflow thực sự cần read-after-write.
+SDN already manages bookmarks automatically for most transactions within the same application context. When causal dependencies must cross JVM or application version boundaries, capture bookmarks after commit, pass tokens via messages or a shared store, and seed the consumer's transaction manager. Keep tokens opaque, scope by database, handle concurrent updates, and apply sharing only to workflows that truly require read-after-write.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Data Neo4j FAQ – bookmark management and seeding](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j – Neo4jBookmarkManager API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/transaction/Neo4jBookmarkManager.html)

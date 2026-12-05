@@ -1,39 +1,39 @@
-# Đặt annotation trên package-info.java
+# Placing Annotations on `package-info.java`
 
-Trong Spring Modulith, metadata của application module thường được khai báo ngay trên package bằng các annotation như `@ApplicationModule` và `@NamedInterface`. Java cho phép gắn annotation vào package thông qua file `package-info.java`. Cách này đặt thông tin kiến trúc cạnh package mà nó mô tả, giúp developer đọc được module type, dependency policy và API package ngay trong source tree.
+In Spring Modulith, application module metadata is commonly declared directly on packages using annotations such as `@ApplicationModule` and `@NamedInterface`. Java allows attaching annotations to a package through a `package-info.java` file. This places architectural information right next to the package it describes, allowing developers to see module type, dependency policies, and API packages directly in the source tree.
 
-Trong bài học này, ứng dụng bán hàng có hai module `orders` và `catalog`. Bạn sẽ đặt `@ApplicationModule` ở package gốc của `orders`, đặt `@NamedInterface` ở package API của `catalog`, sau đó giới hạn `orders` chỉ được phụ thuộc named interface đã công khai.
+In this lesson, an e-commerce application has two modules, `orders` and `catalog`. You will place `@ApplicationModule` on the root package of `orders`, place `@NamedInterface` on the API package of `catalog`, and restrict `orders` to depend only on the exposed named interface.
 
-## 1. package-info.java là gì?
+## 1. What Is `package-info.java`?
 
-`package-info.java` là file Java đặc biệt dùng để khai báo annotation và documentation cho một package. File phải chứa package declaration tương ứng; package annotation được viết trước dòng `package`.
+`package-info.java` is a special Java file used to declare annotations and documentation for a package. The file must contain the corresponding package declaration; package annotations are written before the `package` statement.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.orders;
 ```
 
-File này phải nằm tại đường dẫn khớp với package trong source set:
+This file must reside at the path matching the package in the source set:
 
 ```text
 src/main/java/com/acme/shop/orders/package-info.java
 ```
 
-Khi compiler xử lý source, package metadata được lưu trong `package-info.class`. Spring Modulith có thể đọc metadata này để xác định cấu hình module. Tên package trong file phải khớp chính xác với thư mục và package của các class thuộc module.
+When the compiler processes the source, package metadata is stored in `package-info.class`. Spring Modulith can read this metadata to determine module configuration. The package name in the file must exactly match the directory and the package of the classes belonging to the module.
 
-Một số quy tắc cần nhớ:
+Some rules to remember:
 
-- Annotation package phải đứng trước package declaration.
-- Một file `package-info.java` chỉ khai báo một package.
-- File phải nằm trong source set được build, thông thường là `src/main/java`.
-- Không đặt annotation package trên một class thông thường; annotation package và class annotation là hai vị trí khác nhau.
-- Dùng tên đầy đủ của annotation trong package declaration. Java đặt import declaration sau package declaration, nên không thể dùng một import nằm trước `package` để rút gọn tên annotation package.
+- Package annotations must precede the package declaration.
+- One `package-info.java` file declares only one package.
+- The file must be located in a compiled source set, typically `src/main/java`.
+- Do not place package annotations on a regular class; package annotations and class annotations occupy different positions.
+- Use the fully qualified name of the annotation in the package declaration. Java places import declarations after the package declaration, so an import before `package` cannot be used to shorten a package annotation name.
 
-## 2. Phân biệt package gốc ứng dụng và package gốc module
+## 2. Distinguishing the Application Root Package from a Module Root Package
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has the structure:
 
 ```text
 com.acme.shop
@@ -48,24 +48,24 @@ com.acme.shop
         └── ProductView.java
 ```
 
-`ShopApplication` nằm trong package `com.acme.shop`. Theo detection strategy mặc định `direct-subpackages`, các package con trực tiếp `orders` và `catalog` được nhận diện là application module.
+`ShopApplication` resides in package `com.acme.shop`. Under the default `direct-subpackages` detection strategy, the direct sub-packages `orders` and `catalog` are recognized as application modules.
 
-`com.acme.shop.orders` là package gốc của module `orders`; `com.acme.shop.catalog` là package gốc của module `catalog`. Các package `orders.internal` và `catalog.api` là package con bên trong module tương ứng. Chúng không tự trở thành application module chỉ vì có package riêng.
+`com.acme.shop.orders` is the root package of the `orders` module; `com.acme.shop.catalog` is the root package of the `catalog` module. The packages `orders.internal` and `catalog.api` are sub-packages inside their respective modules. They do not automatically become application modules simply by having their own package.
 
-Vị trí của annotation quyết định metadata được gắn vào package nào:
+The placement of the annotation determines which package receives the metadata:
 
-| File | Package được mô tả | Mục đích |
+| File | Described Package | Purpose |
 |---|---|---|
-| `com/acme/shop/orders/package-info.java` | `com.acme.shop.orders` | Metadata của application module `orders` |
-| `com/acme/shop/catalog/package-info.java` | `com.acme.shop.catalog` | Metadata của application module `catalog`, nếu cần khai báo |
-| `com/acme/shop/catalog/api/package-info.java` | `com.acme.shop.catalog.api` | Metadata của named interface `catalog-api` |
-| `com/acme/shop/orders/internal/package-info.java` | `com.acme.shop.orders.internal` | Metadata riêng của package nội bộ, chỉ cần khi có mục đích cụ thể |
+| `com/acme/shop/orders/package-info.java` | `com.acme.shop.orders` | Metadata of application module `orders` |
+| `com/acme/shop/catalog/package-info.java` | `com.acme.shop.catalog` | Metadata of application module `catalog`, if needed |
+| `com/acme/shop/catalog/api/package-info.java` | `com.acme.shop.catalog.api` | Metadata of named interface `catalog-api` |
+| `com/acme/shop/orders/internal/package-info.java` | `com.acme.shop.orders.internal` | Dedicated metadata for an internal package, only when needed for a specific purpose |
 
-Không đặt `@ApplicationModule` ở `catalog/api/package-info.java` nếu ý định là công khai một API package của module `catalog`. Vị trí đó cần `@NamedInterface`.
+Do not place `@ApplicationModule` in `catalog/api/package-info.java` if the intent is to expose an API package of the `catalog` module. That location needs `@NamedInterface`.
 
-## 3. Đặt @ApplicationModule trên package gốc
+## 3. Placing `@ApplicationModule` on the Root Package
 
-`@ApplicationModule` khai báo metadata cho application module. Một ví dụ:
+`@ApplicationModule` declares metadata for an application module. An example:
 
 ```java
 // src/main/java/com/acme/shop/orders/package-info.java
@@ -76,9 +76,9 @@ Không đặt `@ApplicationModule` ở `catalog/api/package-info.java` nếu ý 
 package com.acme.shop.orders;
 ```
 
-Ở đây, `displayName` cung cấp tên hiển thị dễ đọc cho module trong tài liệu và báo cáo. Package identifier mặc định vẫn được suy ra từ package name, trong ví dụ là `orders`.
+Here, `displayName` provides a readable display name for the module in documentation and reports. The default module identifier is still derived from the package name, which in this example is `orders`.
 
-Có thể khai báo module type tường minh:
+You can explicitly declare the module type:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -87,9 +87,9 @@ Có thể khai báo module type tường minh:
 package com.acme.shop.orders;
 ```
 
-`CLOSED` là loại module mặc định. Module khác chỉ được truy cập package gốc và các named interface đã công khai. Các package con còn lại là internal đối với module khác.
+`CLOSED` is the default module type. Other modules can only access the root package and exposed named interfaces. All remaining sub-packages are internal to other modules.
 
-Nếu muốn module mở các package con cho module khác truy cập, có thể dùng `OPEN`:
+If you want the module to open its sub-packages to other modules, you can use `OPEN`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -98,11 +98,11 @@ Nếu muốn module mở các package con cho module khác truy cập, có thể
 package com.acme.shop.orders;
 ```
 
-`OPEN` mở rộng phạm vi package được expose theo quy tắc của Spring Modulith. Chỉ dùng khi module thực sự muốn công khai các package con; không dùng nó để né một lỗi dependency đang cần được thiết kế lại.
+`OPEN` expands the scope of exposed packages according to Spring Modulith rules. Only use it when the module genuinely intends to expose its sub-packages; do not use it to work around a dependency violation that needs redesign.
 
-## 4. Khai báo allowedDependencies trong package-info.java
+## 4. Declaring `allowedDependencies` in `package-info.java`
 
-Module có thể giới hạn các module hoặc named interface mà nó được phép phụ thuộc. Ví dụ `orders` chỉ sử dụng API của `catalog`:
+A module can restrict which modules or named interfaces it is allowed to depend on. For example, `orders` only uses the API of `catalog`:
 
 ```java
 // src/main/java/com/acme/shop/orders/package-info.java
@@ -114,13 +114,13 @@ Module có thể giới hạn các module hoặc named interface mà nó đượ
 package com.acme.shop.orders;
 ```
 
-`allowedDependencies` là một mảng chuỗi; Java cho phép viết gọn khi chỉ có một phần tử. Selector `catalog :: catalog-api` gồm:
+`allowedDependencies` is a string array; Java allows shorthand syntax when there is only one element. The selector `catalog :: catalog-api` consists of:
 
-- `catalog`: identifier của application module đích.
-- `::`: dấu phân cách giữa module và named interface.
-- `catalog-api`: tên named interface được công khai bởi module đích.
+- `catalog`: identifier of the target application module.
+- `::`: delimiter between the module and the named interface.
+- `catalog-api`: name of the named interface exposed by the target module.
 
-Nếu module cần nhiều dependency, khai báo nhiều phần tử:
+If the module needs multiple dependencies, declare multiple elements:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -132,11 +132,11 @@ Nếu module cần nhiều dependency, khai báo nhiều phần tử:
 package com.acme.shop.orders;
 ```
 
-Allowlist giới hạn dependency mà module được phép tạo ra. Nó không tự tạo dependency và cũng không thay thế việc công khai API của module đích. Nếu source code của `orders` tham chiếu package nội bộ của `catalog`, chỉ thêm `catalog` vào allowlist không làm package nội bộ trở thành API hợp lệ.
+The allowlist restricts the dependencies that the module is permitted to create. It does not create dependencies itself, nor does it replace API exposure on the target module. If `orders` source code references an internal package of `catalog`, simply adding `catalog` to the allowlist does not make that internal package a valid API.
 
-## 5. Đặt @NamedInterface trên package API
+## 5. Placing `@NamedInterface` on the API Package
 
-`@NamedInterface` đánh dấu một package con là API được công khai với tên xác định. Giả sử `catalog` muốn công khai package `api`:
+`@NamedInterface` marks a sub-package as an exposed API with a specific name. Suppose `catalog` wants to expose the `api` package:
 
 ```java
 // src/main/java/com/acme/shop/catalog/api/package-info.java
@@ -145,7 +145,7 @@ Allowlist giới hạn dependency mà module được phép tạo ra. Nó không
 package com.acme.shop.catalog.api;
 ```
 
-Sau đó đặt các type thuộc hợp đồng công khai trong package đó:
+Then place types belonging to the public contract in that package:
 
 ```java
 package com.acme.shop.catalog.api;
@@ -170,13 +170,13 @@ public record ProductView(
 }
 ```
 
-Vì hai type nằm trong `catalog.api`, chúng thuộc named interface `catalog-api`. Module tiêu thụ có thể tham chiếu chúng nếu dependency policy cho phép.
+Because both types reside in `catalog.api`, they belong to the `catalog-api` named interface. Consuming modules can reference them if the dependency policy allows it.
 
-Named interface nên chứa hợp đồng ổn định: facade, interface, DTO hoặc event type mà module khác cần biết. Tránh đưa implementation, repository hoặc entity persistence vào API package chỉ vì các type đó đang có modifier `public`.
+A named interface should contain stable contracts: facades, interfaces, DTOs, or event types that other modules need to know about. Avoid putting implementations, repositories, or persistence entities into the API package merely because those types happen to have the `public` modifier.
 
-## 6. Giữ package nội bộ không có NamedInterface
+## 6. Keeping Internal Packages Without `NamedInterface`
 
-Module `catalog` có thể tổ chức implementation như sau:
+The `catalog` module can organize its implementation as follows:
 
 ```text
 com.acme.shop.catalog
@@ -191,9 +191,9 @@ com.acme.shop.catalog
         └── ProductEntity.java
 ```
 
-Không cần gắn annotation đặc biệt để tuyên bố `internal` là internal. Với module `CLOSED`, package con không được expose bằng named interface sẽ không phải API của module. Những type trong đó vẫn có thể được dùng giữa các package bên trong module nếu Java visibility cho phép.
+No special annotation is required to declare `internal` as internal. In a `CLOSED` module, sub-packages not exposed via a named interface are not part of the module's API. Types inside them can still be used across packages within the module if Java visibility permits.
 
-Ví dụ implementation có thể nằm trong package `internal`:
+For example, the implementation can live in the `internal` package:
 
 ```java
 package com.acme.shop.catalog.internal;
@@ -209,58 +209,58 @@ public class ProductCatalogService implements ProductCatalog {
 
     @Override
     public Optional<ProductView> findBySku(String sku) {
-        // Truy vấn persistence nội bộ và chuyển thành DTO công khai.
+        // Query internal persistence and convert to a public DTO.
         return Optional.empty();
     }
 }
 ```
 
-Spring vẫn có thể component-scan package internal và tạo bean. Việc package không được expose theo Spring Modulith chỉ giới hạn dependency giữa application module; nó không ngăn Spring quản lý bean nội bộ.
+Spring can still component-scan the internal package and create beans. The fact that the package is not exposed in Spring Modulith only restricts dependencies between application modules; it does not prevent Spring from managing internal beans.
 
-## 7. Khi nào cần package-info.java cho module và named interface?
+## 7. When Is `package-info.java` Needed for Modules and Named Interfaces?
 
-Không phải package nào cũng cần file `package-info.java`. Chỉ tạo file khi muốn khai báo metadata package hoặc documentation cho package đó.
+Not every package needs a `package-info.java` file. Create the file only when you want to declare package metadata or documentation for that package.
 
-| Nhu cầu | Vị trí | Annotation |
+| Need | Location | Annotation |
 |---|---|---|
-| Đặt tên hiển thị, module type hoặc allowlist | Package gốc module, ví dụ `orders` | `@ApplicationModule` |
-| Công khai API package con | Package API, ví dụ `catalog.api` | `@NamedInterface` |
-| Giữ package implementation nội bộ | Package con như `catalog.internal` | Thường không cần annotation |
-| Chỉ ghi Javadoc cho package | Package cần mô tả | Javadoc trong `package-info.java` |
+| Set display name, module type, or allowlist | Module root package, e.g., `orders` | `@ApplicationModule` |
+| Expose an API sub-package | API package, e.g., `catalog.api` | `@NamedInterface` |
+| Keep implementation packages internal | Sub-packages like `catalog.internal` | Usually no annotation needed |
+| Write Javadoc for a package only | Package to document | Javadoc in `package-info.java` |
 
-Nếu dùng `direct-subpackages`, Spring Modulith có thể phát hiện module mà không cần `@ApplicationModule`; annotation được thêm khi cần metadata tường minh. Nếu dùng detection strategy `explicitly-annotated`, package module phải được đánh dấu bằng `@ApplicationModule` hoặc marker module được hỗ trợ như jMolecules `@Module`.
+When using `direct-subpackages`, Spring Modulith can detect modules without `@ApplicationModule`; the annotation is added when explicit metadata is needed. When using the `explicitly-annotated` detection strategy, the module package must be marked with `@ApplicationModule` or a supported module marker such as jMolecules `@Module`.
 
-Đừng nhầm `@NamedInterface` với marker module. Named interface công khai một phần API của module đã được nhận diện; nó không tự tạo application module mới.
+Do not confuse `@NamedInterface` with a module marker. A named interface exposes a portion of the API of an already recognized module; it does not create a new application module on its own.
 
-## 8. Kiểm tra cấu trúc package-info.java
+## 8. Checking the Structure of `package-info.java`
 
-Một file hợp lệ cần có package declaration chính xác. Ví dụ file sau nằm trong thư mục `catalog/api` nhưng lại khai báo package `com.acme.shop.catalog`:
+A valid file must have the exact package declaration. For example, suppose the following file sits in the `catalog/api` directory yet declares package `com.acme.shop.catalog`:
 
 ```java
 @org.springframework.modulith.NamedInterface("catalog-api")
 package com.acme.shop.catalog;
 ```
 
-Đây là metadata gắn vào package gốc `catalog`, không phải `catalog.api`. Kết quả là named interface có thể không được nhận diện tại package mà developer mong muốn. Sửa package declaration thành:
+This attaches metadata to the root package `catalog`, not `catalog.api`. As a result, the named interface may not be recognized on the package the developer intended. Fix the package declaration to:
 
 ```java
 @org.springframework.modulith.NamedInterface("catalog-api")
 package com.acme.shop.catalog.api;
 ```
 
-Các lỗi thường gặp khác:
+Other common mistakes:
 
-- File tên `package-info.java` bị viết sai như `package-info.java.txt` do công cụ soạn thảo ẩn extension.
-- File được đặt trong `src/test/java` trong khi metadata cần có trong production artifact.
-- Package declaration khác với package của class hoặc thư mục chứa file.
-- Có nhiều file `package-info.java` được tạo ở những package khác nhau vì nhầm module root với API subpackage.
-- Annotation được đặt trên class `OrderManagement` thay vì package `com.acme.shop.orders`.
-- Module identifier trong `allowedDependencies` không khớp tên module được phát hiện.
-- Tên trong `@NamedInterface` không khớp selector trong `allowedDependencies`.
+- The file named `package-info.java` is misnamed, such as `package-info.java.txt` due to an editor hiding file extensions.
+- The file is placed in `src/test/java` when the metadata is needed in the production artifact.
+- The package declaration differs from the package of classes or the directory containing the file.
+- Multiple `package-info.java` files are created in different packages due to confusing the module root with an API sub-package.
+- The annotation is placed on the `OrderManagement` class instead of the `com.acme.shop.orders` package.
+- The module identifier in `allowedDependencies` does not match the discovered module name.
+- The name in `@NamedInterface` does not match the selector in `allowedDependencies`.
 
-## 9. Kiểm chứng annotation bằng ApplicationModules
+## 9. Verifying Annotations with `ApplicationModules`
 
-Sau khi khai báo package metadata, tạo module model và xác minh:
+After declaring package metadata, construct the module model and verify it:
 
 ```java
 package com.acme.shop;
@@ -276,16 +276,16 @@ class ModuleArchitectureTests {
 }
 ```
 
-Nếu `orders` chỉ import type từ `catalog.api`, dependency được giới hạn bởi `catalog :: catalog-api` và không có cycle, verification sẽ thành công.
+If `orders` only imports types from `catalog.api`, its dependencies are restricted by `catalog :: catalog-api`, and there are no cycles, verification will succeed.
 
-Để xem module model được phát hiện:
+To inspect the discovered module model:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Nếu cần kiểm tra dependency trực tiếp của một module:
+If you need to inspect a module's direct dependencies:
 
 ```java
 var orders = modules.getModuleByName("orders").orElseThrow();
@@ -297,11 +297,11 @@ orders.getDirectDependencies(modules).forEach(dependency ->
                         + " | " + dependency.getTargetType().getName()));
 ```
 
-Nếu verification báo truy cập type không được expose, hãy xem package của target type và kiểm tra package-info tương ứng. Nếu báo dependency không được phép, so sánh module identifier và named interface name trong `allowedDependencies` với metadata của module đích.
+If verification reports access to an unexposed type, inspect the target type's package and check the corresponding `package-info`. If it reports a disallowed dependency, compare the module identifier and named interface name in `allowedDependencies` with the target module's metadata.
 
-## 10. Thử nghiệm một lỗi có chủ đích
+## 10. Testing an Intentional Violation
 
-Sau khi architecture test chạy thành công, thêm tạm một dependency từ `orders` tới implementation nội bộ của `catalog`:
+After the architecture test passes, temporarily add a dependency from `orders` to the internal implementation of `catalog`:
 
 ```java
 package com.acme.shop.orders;
@@ -318,55 +318,55 @@ class OrderDebugProbe {
 }
 ```
 
-Vì `ProductCatalogService` được khai báo `public`, Java có thể biên dịch tham chiếu này. Tuy nhiên, package `catalog.internal` không thuộc named interface `catalog-api`, nên Spring Modulith phải phát hiện vi phạm module boundary khi chạy `verify()`.
+Because `ProductCatalogService` is declared `public`, Java can compile this reference. However, the `catalog.internal` package does not belong to the `catalog-api` named interface, so Spring Modulith must detect a module boundary violation when `verify()` runs.
 
-Sau khi quan sát `Violations`, xóa class thử nghiệm và chạy lại architecture test. Không thêm `catalog.internal` vào named interface chỉ để làm test xanh. Nếu module khác thật sự cần một capability, hãy thiết kế một hợp đồng công khai có tên và phạm vi rõ ràng.
+After observing `Violations`, delete the test class and re-run the architecture test. Do not add `catalog.internal` to the named interface merely to make the test green. If another module genuinely needs a capability, design a public contract with a clear name and scope.
 
-## 11. Quy trình đặt annotation trong một module mới
+## 11. Workflow for Placing Annotations in a New Module
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Tạo package gốc:** đặt module dưới root package chứa lớp Spring Boot application.
-2. **Quyết định module type:** dùng `CLOSED` nếu muốn chỉ công khai base package và named interfaces; chỉ chọn `OPEN` khi có chủ đích.
-3. **Tạo package-info.java ở module root:** khai báo `@ApplicationModule` khi cần metadata tường minh hoặc dùng `explicitly-annotated`.
-4. **Xác định hợp đồng liên module:** liệt kê các type mà module khác thực sự cần sử dụng.
-5. **Tạo API package:** đặt các type hợp đồng trong package con riêng.
-6. **Đánh dấu named interface:** thêm `@NamedInterface` vào `package-info.java` của API package.
-7. **Đặt implementation vào internal:** không đánh dấu package implementation là named interface.
-8. **Khai báo dependency policy:** thêm selector `module :: interface` vào `allowedDependencies` của module tiêu thụ.
-9. **Chạy architecture test:** gọi `ApplicationModules.verify()` và đọc toàn bộ `Violations` nếu có.
-10. **Review source tree:** bảo đảm vị trí file và package declaration khớp nhau.
+1. **Create the root package:** place the module under the root package containing the Spring Boot application class.
+2. **Decide the module type:** use `CLOSED` if you want to expose only the base package and named interfaces; choose `OPEN` only intentionally.
+3. **Create `package-info.java` at the module root:** declare `@ApplicationModule` when explicit metadata is needed or when using `explicitly-annotated`.
+4. **Identify cross-module contracts:** list the types that other modules genuinely need to use.
+5. **Create the API package:** place contract types in a dedicated sub-package.
+6. **Mark the named interface:** add `@NamedInterface` to the API package's `package-info.java`.
+7. **Place implementations in `internal`:** do not mark implementation packages as named interfaces.
+8. **Declare the dependency policy:** add `module :: interface` selectors to `allowedDependencies` on the consuming module.
+9. **Run the architecture test:** call `ApplicationModules.verify()` and read all `Violations` if any occur.
+10. **Review the source tree:** ensure file paths and package declarations match.
 
-## 12. Bảng chẩn đoán nhanh
+## 12. Quick Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Module không có metadata dù đã tạo `package-info.java` | File đặt sai source set hoặc sai package declaration | Kiểm tra đường dẫn và dòng `package` |
-| Strategy `explicitly-annotated` không tìm thấy module | Thiếu `@ApplicationModule` trên package gốc | Đặt annotation trong `module-root/package-info.java` |
-| Named interface không xuất hiện | `@NamedInterface` nằm sai package hoặc file không được compile | Kiểm tra `api/package-info.java` và package declaration |
-| `allowedDependencies` không nhận named interface | Selector dùng sai module id hoặc tên interface | So khớp module name và giá trị `@NamedInterface` |
-| Module khác vẫn truy cập internal bị báo lỗi | Type đích nằm ngoài base package và named interfaces | Chuyển caller sang API hoặc thiết kế named interface phù hợp |
-| Spring không tạo bean trong internal package | Component scan hoặc bean condition không phù hợp | Kiểm tra Spring scanning riêng; không mở module để sửa bean discovery |
-| Java compile thành công nhưng Modulith verify thất bại | Java visibility rộng hơn module visibility | Giữ package internal và sửa dependency của module tiêu thụ |
+| Module has no metadata even though `package-info.java` was created | File placed in the wrong source set or wrong package declaration | Check the file path and `package` line |
+| `explicitly-annotated` strategy does not find the module | Missing `@ApplicationModule` on the root package | Place the annotation in `module-root/package-info.java` |
+| Named interface does not appear | `@NamedInterface` is in the wrong package or the file is not compiled | Check `api/package-info.java` and the package declaration |
+| `allowedDependencies` does not recognize the named interface | Selector uses the wrong module id or interface name | Match the module name and `@NamedInterface` value |
+| Another module still fails on internal access | Target type is outside the base package and named interfaces | Move the caller to the API or design an appropriate named interface |
+| Spring does not create beans in an internal package | Component scan or bean condition mismatch | Check Spring scanning separately; do not open the module to fix bean discovery |
+| Java compiles successfully but Modulith verify fails | Java visibility is broader than module visibility | Keep the package internal and fix the consuming module's dependency |
 
-## 13. Checklist hoàn thành
+## 13. Completion Checklist
 
-- [ ] `package-info.java` nằm trong source set đúng và tên file chính xác.
-- [ ] Package declaration khớp với đường dẫn và package của class.
-- [ ] `@ApplicationModule` nằm ở package gốc của module khi cần metadata.
-- [ ] Module type `CLOSED` hoặc `OPEN` được chọn có chủ đích.
-- [ ] `@NamedInterface` nằm ở package con chứa API công khai.
-- [ ] Tên named interface khớp với selector trong `allowedDependencies`.
-- [ ] Package internal không bị đánh dấu thành named interface ngoài ý muốn.
-- [ ] Module tiêu thụ chỉ tham chiếu type từ API được phép.
-- [ ] Đã phân biệt module discovery với Spring component scanning.
-- [ ] `ApplicationModules.of(...).verify()` chạy thành công.
-- [ ] Đã thử một dependency nội bộ để xác nhận architecture test phát hiện vi phạm.
-- [ ] Đã xóa code thử nghiệm và xác nhận verification trở lại thành công.
+- [ ] `package-info.java` is in the right source set with the exact filename.
+- [ ] The package declaration matches the directory path and class packages.
+- [ ] `@ApplicationModule` is placed at the module's root package when metadata is needed.
+- [ ] Module type `CLOSED` or `OPEN` is chosen intentionally.
+- [ ] `@NamedInterface` is placed on the sub-package containing the public API.
+- [ ] The named interface name matches the selector in `allowedDependencies`.
+- [ ] Internal packages are not accidentally marked as named interfaces.
+- [ ] Consuming modules only reference types from allowed APIs.
+- [ ] Module discovery is clearly distinguished from Spring component scanning.
+- [ ] `ApplicationModules.of(...).verify()` passes.
+- [ ] Tested an internal dependency to confirm the architecture test catches violations.
+- [ ] Removed the test probe code and confirmed verification passes again.
 
-`package-info.java` là nơi tự nhiên để đặt metadata kiến trúc ở cấp package. Đặt `@ApplicationModule` tại package gốc giúp mô tả module; đặt `@NamedInterface` tại package API giúp công khai hợp đồng có chọn lọc. Khi package declaration, annotation và `allowedDependencies` khớp nhau, ranh giới module trở nên dễ đọc và có thể được Spring Modulith xác minh tự động.
+`package-info.java` is the natural place for package-level architectural metadata. Placing `@ApplicationModule` at the root package describes the module; placing `@NamedInterface` on an API package selectively exposes contracts. When package declarations, annotations, and `allowedDependencies` align, module boundaries become easy to read and can be verified automatically by Spring Modulith.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals: Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

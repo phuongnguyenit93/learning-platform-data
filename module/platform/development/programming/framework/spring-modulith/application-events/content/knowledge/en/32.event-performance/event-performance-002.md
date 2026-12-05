@@ -1,132 +1,132 @@
-# Thông lượng event
+# Event Throughput
 
-## Mục tiêu
+## Objectives
 
-Một ứng dụng Spring Modulith có thể phát nhiều application event trong một transaction và có nhiều module cùng lắng nghe. Khi lưu lượng tăng, thời gian xử lý listener, executor, database, Event Publication Registry và broker có thể trở thành nút thắt. Nếu chỉ tăng số thread mà không đo toàn bộ luồng, hệ thống có thể tạo thêm contention, backlog và retry.
+A Spring Modulith application can publish many application events within a single transaction and have multiple modules listening simultaneously. As traffic grows, listener processing time, executors, the database, the Event Publication Registry, and the broker can become bottlenecks. Simply increasing the thread count without measuring the entire flow can introduce more contention, backlogs, and retries.
 
-**Thông lượng event (event throughput)** là số event được xử lý hoàn tất trong một đơn vị thời gian. Muốn tăng thông lượng bền vững, cần xác định giới hạn của từng thành phần, kiểm soát mức song song và bảo đảm hệ thống không nhận tải nhanh hơn khả năng xử lý trong thời gian dài.
+**Event throughput** is the number of events completely processed per unit of time. Achieving sustainable throughput growth requires identifying the limits of each component, controlling concurrency, and ensuring the system does not accept load faster than it can process over sustained periods.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt throughput, latency, arrival rate và backlog.
-- Đo thông lượng end-to-end và tìm bottleneck trong luồng application event.
-- Điều chỉnh executor, concurrency, transaction và database phù hợp.
-- Tối ưu payload, batching và partitioning khi externalize event.
-- Áp dụng backpressure, giới hạn retry và mở rộng theo tải.
-- Thiết kế load test, capacity plan và cảnh báo vận hành.
+- Distinguish throughput, latency, arrival rate, and backlog.
+- Measure end-to-end throughput and locate bottlenecks in the application event flow.
+- Tune executors, concurrency, transactions, and the database appropriately.
+- Optimize payloads, batching, and partitioning when externalizing events.
+- Apply backpressure, retry limits, and load-based scaling.
+- Design load tests, capacity plans, and operational alerts.
 
-## 1. Thông lượng khác độ trễ
+## 1. Throughput vs. Latency
 
-Thông lượng và độ trễ liên quan nhưng không phải cùng một chỉ số:
+Throughput and latency are related, but they are not the same metric:
 
-- **Arrival rate:** số event đến trong một giây, thường ký hiệu là \(\lambda\).
-- **Throughput:** số event hoàn tất thành công trong một giây.
-- **Latency:** thời gian từ một mốc bắt đầu tới khi event hoàn tất.
-- **Backlog:** số event đang chờ xử lý hoặc chưa được xác nhận hoàn tất.
-- **Error rate:** tỷ lệ event lỗi, bị retry hoặc bị đưa vào dead-letter/quarantine.
+- **Arrival rate:** the number of events arriving per second, commonly denoted \(\lambda\).
+- **Throughput:** the number of events completed successfully per second.
+- **Latency:** the time from a starting milestone until an event completes.
+- **Backlog:** the number of events waiting to be processed or not yet confirmed as completed.
+- **Error rate:** the proportion of events that fail, are retried, or are sent to dead-letter/quarantine.
 
-Một hệ thống có thể đạt throughput cao nhưng latency vẫn lớn nếu xử lý theo batch. Ngược lại, latency thấp ở tải nhỏ không chứng minh hệ thống chịu được tải cao. Cần đo cả throughput và latency theo percentile như p50, p95, p99.
+A system can achieve high throughput while still having high latency if it processes in batches. Conversely, low latency at low load does not prove the system can withstand high load. Measure both throughput and latency across percentiles such as p50, p95, and p99.
 
-Thông lượng hoàn tất trong một cửa sổ đo:
+Completion throughput over a measurement window:
 
 \[
-  Throughput = \frac{Số\ event\ hoàn\ tất\ thành\ công}{Thời\ gian\ đo}
+  Throughput = \frac{Number\ of\ successfully\ completed\ events}{Measurement\ duration}
 \]
 
-Ví dụ, nếu 120.000 event hoàn tất trong 60 giây thì throughput trung bình là 2.000 event/giây. Cần ghi rõ mẫu số là event được nhận, được dispatch hay hoàn tất nghiệp vụ. Các mốc này không thể thay thế cho nhau.
+For example, if 120,000 events complete in 60 seconds, the average throughput is 2,000 events/second. Clearly specify whether the numerator counts events received, dispatched, or business-completed. These milestones are not interchangeable.
 
-### Arrival rate và khả năng xử lý
+### Arrival Rate and Processing Capacity
 
-Nếu arrival rate thấp hơn khả năng xử lý trong thời gian đủ dài, backlog có thể ổn định. Nếu arrival rate liên tục cao hơn khả năng xử lý, backlog sẽ tăng cho tới khi queue đầy, bộ nhớ cạn hoặc hệ thống bắt đầu từ chối tải.
+If the arrival rate stays below processing capacity for long enough, the backlog can stabilize. If the arrival rate remains consistently above processing capacity, the backlog will grow until queues fill up, memory is exhausted, or the system begins rejecting load.
 
-Ví dụ:
+Example:
 
-| Arrival rate | Khả năng xử lý | Xu hướng |
+| Arrival rate | Processing capacity | Trend |
 | ---: | ---: | --- |
-| 500 event/s | 800 event/s | Có dư địa xử lý burst và backlog giảm. |
-| 800 event/s | 800 event/s | Hoạt động gần giới hạn; ít dư địa cho burst hoặc lỗi. |
-| 1.000 event/s | 800 event/s | Backlog tăng khoảng 200 event mỗi giây nếu tải kéo dài. |
+| 500 events/s | 800 events/s | Headroom to handle bursts and backlog shrinks. |
+| 800 events/s | 800 events/s | Operating near the limit; little headroom for bursts or errors. |
+| 1,000 events/s | 800 events/s | Backlog grows by about 200 events per second if load persists. |
 
-Không nên thiết kế production chạy liên tục sát 100% công suất. Cần headroom cho burst, retry, tác vụ nền, deploy và suy giảm hiệu năng của dependency.
+Production should not be designed to run continuously near 100% capacity. Reserve headroom for bursts, retries, background tasks, deployments, and dependency performance degradation.
 
-### Little's Law và backlog
+### Little's Law and Backlog
 
-Trong một hệ thống ổn định, định luật Little mô tả quan hệ giữa số công việc trung bình trong hệ thống, throughput và thời gian lưu lại:
+In a stable system, Little's Law describes the relationship between the average number of items in the system, throughput, and residence time:
 
 \[
   L = \lambda \times W
 \]
 
-Trong đó \(L\) là số event trung bình đang xử lý/chờ, \(\lambda\) là throughput trung bình qua hệ thống và \(W\) là thời gian trung bình một event ở trong hệ thống. Ví dụ, nếu hệ thống xử lý 400 event/s và thời gian lưu lại trung bình là 0,5 giây thì số event trung bình trong hệ thống xấp xỉ 200. Công thức chỉ hữu ích khi các đại lượng được đo trên cùng một ranh giới và hệ thống ở trạng thái ổn định.
+Where \(L\) is the average number of events currently being processed/waiting, \(\lambda\) is the average throughput through the system, and \(W\) is the average time an event spends in the system. For example, if the system processes 400 events/s and the average residence time is 0.5 seconds, the average number of events in the system is approximately 200. The formula is only useful when all quantities are measured across the same boundary and the system is in a steady state.
 
-## 2. Đo đúng luồng event
+## 2. Measuring the Event Flow Correctly
 
-Một event trong Spring Modulith có thể đi qua nhiều bước:
+An event in Spring Modulith can pass through multiple steps:
 
-1. Module nghiệp vụ publish application event.
-2. Event Publication Registry ghi nhận publication tới listener được quản lý.
-3. Listener được dispatch, thường bất đồng bộ khi dùng `@ApplicationModuleListener`.
-4. Listener thực hiện logic và transaction của module nhận.
-5. Registry ghi nhận publication hoàn tất sau khi listener xử lý thành công.
-6. Nếu event được externalize, integration adapter tiếp tục serialize và gửi tới broker.
-7. Consumer bên ngoài nhận, xử lý và xác nhận message theo semantics của broker.
+1. A business module publishes an application event.
+2. The Event Publication Registry records publications for managed listeners.
+3. Listeners are dispatched, typically asynchronously when using `@ApplicationModuleListener`.
+4. Listeners execute the receiving module's logic and transaction.
+5. The registry marks the publication complete after the listener finishes successfully.
+6. If the event is externalized, the integration adapter serializes and sends it to the broker.
+7. External consumers receive, process, and acknowledge the message according to broker semantics.
 
-Mỗi bước có throughput và latency riêng. Đo số lần gọi `publishEvent` chỉ cho biết tốc độ phát event, không cho biết listener đã xử lý xong bao nhiêu event.
+Each step has its own throughput and latency. Measuring only `publishEvent` invocations tells you the event generation rate, not how many events listeners have finished processing.
 
-### Chọn mốc đo
+### Choosing Measurement Milestones
 
-| Mốc | Chỉ số nên đo | Ý nghĩa |
+| Milestone | Metric to Measure | Meaning |
 | --- | --- | --- |
-| Publish | Event được phát mỗi giây | Tốc độ module nguồn tạo event. |
-| Dispatch | Publication được giao tới listener mỗi giây | Tốc độ hệ thống đưa công việc vào listener. |
-| Listener completion | Listener hoàn tất mỗi giây | Throughput xử lý nội bộ thực tế. |
-| Externalization | Message được broker xác nhận mỗi giây | Throughput gửi ra hạ tầng ngoài. |
-| Consumer completion | Consumer hoàn tất nghiệp vụ mỗi giây | Throughput end-to-end phía nhận. |
+| Publish | Events published per second | Rate at which the source module generates events. |
+| Dispatch | Publications delivered to listeners per second | Rate at which the system hands work to listeners. |
+| Listener completion | Listeners completed per second | Actual internal processing throughput. |
+| Externalization | Messages acknowledged by the broker per second | Outbound throughput to external infrastructure. |
+| Consumer completion | Consumers completing business logic per second | End-to-end throughput on the receiving side. |
 
-Với một event có nhiều listener, một event được publish có thể tạo nhiều publication cần xử lý. Vì vậy, đếm publication/listener và đếm event nghiệp vụ là hai số liệu khác nhau. Hãy gắn `event_type`, `listener_id` và `event_id` để phân tích mà không nhầm fan-out với duplicate.
+When an event has multiple listeners, one published event can create multiple publications to process. Therefore, counting publications/listeners and counting business events are two different numbers. Tag with `event_type`, `listener_id`, and `event_id` so analysis does not confuse fan-out with duplicates.
 
-### Đo latency theo từng đoạn
+### Measuring Segment-by-Segment Latency
 
-Ghi nhận timestamp hoặc span cho các mốc publish, listener start, listener finish, broker acknowledgement và consumer completion. Từ đó có thể phân biệt:
+Record timestamps or spans for publish, listener start, listener finish, broker acknowledgement, and consumer completion. From these, you can distinguish:
 
-- Thời gian chờ dispatch/executor.
-- Thời gian xử lý trong listener.
-- Thời gian chờ database connection và transaction.
-- Thời gian gọi dependency ngoài.
-- Thời gian serialize, publish và chờ broker acknowledgement.
-- Thời gian message nằm trong broker trước khi consumer nhận.
+- Dispatch/executor wait time.
+- Processing time inside the listener.
+- Database connection and transaction wait time.
+- External dependency call time.
+- Serialization, publish, and broker acknowledgement wait time.
+- Time the message sits in the broker before the consumer receives it.
 
-Không dùng một histogram latency duy nhất để kết luận bottleneck. Một listener có thể chạy nhanh nhưng phải chờ executor lâu; một transaction có thể ngắn nhưng database pool bị cạn.
+Do not rely on a single latency histogram to diagnose a bottleneck. A listener may execute quickly while waiting a long time in the executor; a transaction may be short while the database pool is exhausted.
 
-## 3. Mô hình năng lực xử lý
+## 3. Processing Capacity Model
 
-Với một nhóm worker xử lý độc lập, throughput lý thuyết gần đúng có thể ước lượng từ số worker và thời gian xử lý trung bình:
+For a group of workers processing independently, approximate theoretical throughput can be estimated from the worker count and average processing time:
 
 \[
   Capacity \approx \frac{Concurrency}{Average\ processing\ time}
 \]
 
-Nếu có 20 worker và mỗi event cần trung bình 50 ms xử lý, năng lực lý thuyết là khoảng 400 event/s. Đây chỉ là ước lượng ban đầu: thời gian chờ database, lock, network, GC và dependency có thể làm năng lực thực tế thấp hơn.
+With 20 workers and an average of 50 ms per event, theoretical capacity is roughly 400 events/s. This is only a starting estimate: database waits, locks, network, GC, and dependencies can make actual capacity lower.
 
-Trong pipeline nhiều bước, throughput end-to-end bị giới hạn bởi bước có năng lực thấp nhất:
+In a multi-stage pipeline, end-to-end throughput is bounded by the stage with the lowest capacity:
 
 \[
   Throughput_{system} \leq \min(Capacity_1, Capacity_2, \ldots, Capacity_n)
 \]
 
-Tăng concurrency ở listener không giúp ích nếu database chỉ cấp được ít connection, broker không đủ partition hoặc API ngoài đã đạt rate limit.
+Increasing listener concurrency will not help if the database can only grant a few connections, the broker lacks partitions, or an external API has hit its rate limit.
 
-### Fan-out làm tăng tổng công việc
+### Fan-out Multiplies Total Work
 
-Nếu một event được gửi tới \(N\) listener, số lần xử lý có thể gần bằng \(N\) cho mỗi event nguồn. Ví dụ 1.000 event/s với 4 listener tạo khoảng 4.000 lượt xử lý listener/s. Một listener nặng có thể trở thành bottleneck dù các listener còn lại rất nhanh.
+If one event is sent to \(N\) listeners, the number of executions can be close to \(N\) per source event. For example, 1,000 events/s with 4 listeners generates around 4,000 listener executions/s. One heavy listener can become a bottleneck even if the other listeners are very fast.
 
-Hãy đo theo từng listener. Chỉ tăng năng lực ở listener đang nghẽn; tránh tăng thread toàn cục khiến các module khác tranh chấp cùng database hoặc CPU.
+Measure per listener. Increase capacity only on the bottlenecked listener; avoid raising threads globally and causing other modules to contend for the same database or CPU.
 
-## 4. Điều chỉnh executor và mức song song
+## 4. Tuning Executors and Concurrency
 
-`@ApplicationModuleListener` là lựa chọn thường dùng để xử lý application event bất đồng bộ sau commit. Listener chạy trên executor; số thread, queue và chính sách từ chối ảnh hưởng trực tiếp tới throughput và khả năng chịu burst.
+`@ApplicationModuleListener` is a common choice for handling application events asynchronously after commit. Listeners run on an executor; thread count, queue capacity, and rejection policy directly affect throughput and burst tolerance.
 
-Ví dụ cấu hình một executor có giới hạn:
+Example configuration of a bounded executor:
 
 ```java
 @Configuration
@@ -146,303 +146,303 @@ class EventExecutionConfiguration {
 }
 ```
 
-Đây là cấu hình minh họa, không phải thông số phù hợp cho mọi ứng dụng. Cần xác minh executor thực sự được Spring async infrastructure và listener của phiên bản Spring Modulith đang dùng lựa chọn. Nếu ứng dụng có nhiều executor, hãy cấu hình rõ executor cho listener thay vì dựa vào một bean không xác định.
+This is an illustrative configuration, not parameters suitable for every application. Verify which executor is actually selected by Spring's async infrastructure and the listeners in your Spring Modulith version. If the application has multiple executors, configure the listener executor explicitly instead of relying on an arbitrary bean.
 
-### Chọn số thread theo tài nguyên
+### Sizing Threads Based on Resources
 
-Thread nhiều hơn không đồng nghĩa throughput cao hơn. Với listener chủ yếu chờ I/O, concurrency có thể lớn hơn số core CPU; với listener CPU-bound, tăng thread quá số core có thể làm context switching và GC tăng.
+More threads do not automatically mean higher throughput. For I/O-bound listeners, concurrency can exceed CPU cores; for CPU-bound listeners, raising threads above core count can increase context switching and GC overhead.
 
-Khi chọn concurrency, cân nhắc:
+When choosing concurrency, consider:
 
-- Số core và thời gian CPU thực tế của handler.
-- Kích thước connection pool của database và số connection dành cho request khác.
-- Giới hạn concurrency/rate của dependency ngoài.
-- Số partition nếu listener đọc từ Kafka.
-- Mức độ tranh chấp trên aggregate, row lock hoặc cache.
-- Bộ nhớ cần cho mỗi event và queue đang chờ.
+- Core count and actual CPU time of the handler.
+- Database connection pool size and connections reserved for other requests.
+- Concurrency/rate limits of external dependencies.
+- Partition count if the listener reads from Kafka.
+- Contention level on aggregates, row locks, or caches.
+- Memory required per event and queued tasks.
 
-Nếu listener dùng database, không nên để số transaction đồng thời vượt xa connection pool khả dụng. Hãy dành connection cho HTTP request, scheduler, health check và tác vụ vận hành. Khi tăng concurrency mà connection wait time tăng mạnh, throughput có thể giảm thay vì tăng.
+If listeners use a database, do not allow concurrent transactions to far exceed the available connection pool. Reserve connections for HTTP requests, schedulers, health checks, and operational tasks. When increasing concurrency causes connection wait times to spike, throughput can drop instead of rise.
 
-### Queue phải có giới hạn
+### Queues Must Be Bounded
 
-Queue không giới hạn có thể che giấu tình trạng quá tải trong một khoảng thời gian, nhưng backlog sẽ tiêu thụ bộ nhớ và làm latency tăng liên tục. Queue hữu hạn giúp hệ thống phát hiện sớm khi producer nhanh hơn consumer.
+An unbounded queue can mask overload for a while, but the backlog will consume memory and steadily drive up latency. A bounded queue helps the system detect early when producers outpace consumers.
 
-Chính sách khi queue đầy cần được lựa chọn có chủ đích:
+The policy when a queue is full must be chosen deliberately:
 
-- Block hoặc tạo backpressure nếu tầng gọi có thể chờ an toàn.
-- Từ chối công việc để cơ chế bền vững bên ngoài retry sau.
-- Tạm dừng nhận message từ broker nếu consumer container hỗ trợ pause/resume.
-- Chuyển sang giới hạn tải hoặc circuit breaker khi dependency suy giảm.
+- Block or apply backpressure if the calling layer can safely wait.
+- Reject work so an external durable mechanism can retry later.
+- Pause message consumption from the broker if the consumer container supports pause/resume.
+- Switch to load shedding or circuit breaking when a dependency degrades.
 
-Không dùng chính sách âm thầm discard event cho luồng nghiệp vụ cần độ tin cậy. Nếu dùng `CallerRunsPolicy`, hãy hiểu rằng publisher thread có thể phải chạy listener và làm thay đổi latency/transaction boundary của luồng phát. Chính sách này không phù hợp cho mọi loại event.
+Never use a policy that silently discards events for business flows requiring reliability. If using `CallerRunsPolicy`, understand that the publisher thread may end up running the listener and altering the latency and transaction boundary of the publishing flow. This policy is not suitable for every event type.
 
-### Tách executor theo nhóm công việc
+### Separating Executors by Workload Group
 
-Một listener gửi email chậm không nên chiếm hết thread của listener cập nhật trạng thái đơn. Có thể tách executor theo module hoặc nhóm workload khi cần cách ly tài nguyên. Việc tách cần cân nhắc tổng số thread, connection pool và giới hạn CPU; nhiều pool nhỏ không tự động tốt hơn một pool được quản lý hợp lý.
+A slow email-sending listener should not exhaust the threads needed by an order-status update listener. Executors can be separated by module or workload group when resource isolation is needed. Separation should account for total thread counts, connection pools, and CPU limits; many small pools are not automatically better than one well-managed pool.
 
-## 5. Giảm chi phí xử lý trong listener
+## 5. Reducing Processing Cost Inside Listeners
 
-Listener nên làm phần công việc cần thiết để hoàn tất trách nhiệm của module, tránh kéo dài transaction bằng những thao tác không cần thiết.
+A listener should do the work needed to fulfill its module's responsibility without prolonging transactions with unnecessary operations.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ tải aggregate/field cần thiết; tránh N+1 query khi xử lý một event.
-- Không giữ database transaction mở trong lúc gọi HTTP hoặc chờ broker.
-- Dùng batch khi nhiều event cập nhật cùng loại dữ liệu và semantics cho phép.
-- Tránh serialize/deserialize lặp lại cùng payload qua nhiều lớp.
-- Giảm payload tới mức consumer cần, tránh tải cả object graph lớn.
-- Cache dữ liệu tham chiếu chỉ khi có chính sách invalidation và độ mới phù hợp.
-- Tránh lock toàn cục; dùng khóa theo aggregate hoặc optimistic locking khi phù hợp.
+- Load only the aggregates/fields needed; avoid N+1 queries when handling an event.
+- Do not hold a database transaction open while making HTTP calls or waiting on a broker.
+- Use batching when multiple events update the same type of data and semantics allow it.
+- Avoid repeatedly serializing/deserializing the same payload across layers.
+- Trim payloads to what consumers need, avoiding loading large object graphs.
+- Cache reference data only with an appropriate invalidation and freshness policy.
+- Avoid global locks; use per-aggregate locking or optimistic locking where appropriate.
 
-### Transaction ngắn và rõ ràng
+### Short and Clear Transactions
 
-Transaction listener nên bao quanh các thay đổi database cần commit nguyên tử. Nếu listener cần gọi hệ thống ngoài, có thể ghi command vào outbox cùng transaction rồi để dispatcher gửi sau. Cách này giảm thời gian giữ connection và lock.
+A listener transaction should wrap the database changes that must commit atomically. If the listener needs to call an external system, it can write a command to an outbox in the same transaction and let a dispatcher send it later. This reduces connection hold times and lock duration.
 
-Không nên chia transaction chỉ để tăng throughput nếu điều đó làm mất tính nguyên tử nghiệp vụ. Trước khi tối ưu, xác định chính xác dữ liệu nào phải cùng commit và side effect nào có thể chuyển sang bước bất đồng bộ tiếp theo.
+Do not split transactions merely to boost throughput if doing so breaks business atomicity. Before optimizing, determine exactly which data must commit together and which side effects can move to a subsequent asynchronous step.
 
-### Tránh công việc thừa
+### Avoiding Unnecessary Work
 
-Không phải event nào cũng cần mọi listener. Thiết kế event type và subscription rõ ràng, tránh phát một event tổng quát khiến nhiều listener phải lọc và bỏ qua phần lớn message. Nếu listener cần một projection riêng, phát event có ý nghĩa phù hợp và chỉ chứa dữ liệu cần thiết.
+Not every event is needed by every listener. Design clear event types and subscriptions, avoiding broadcasting one generic event that forces many listeners to filter and discard most messages. If a listener needs a dedicated projection, publish a meaningfully scoped event containing only the necessary data.
 
-## 6. Database và Event Publication Registry
+## 6. Database and the Event Publication Registry
 
-Với listener được Spring Modulith quản lý, Event Publication Registry lưu dấu vết publication và trạng thái hoàn tất. Điều này hỗ trợ khôi phục publication chưa hoàn tất, nhưng cũng tạo thêm thao tác lưu trữ trong database.
+For listeners managed by Spring Modulith, the Event Publication Registry stores publication records and completion status. This supports recovering incomplete publications, but also adds database storage operations.
 
-Khi throughput cao, database có thể chịu tải từ:
+At high throughput, the database can carry load from:
 
-- Ghi publication khi event được phát.
-- Cập nhật publication khi listener hoàn tất.
-- Truy vấn publication chưa hoàn tất để resubmit/quan sát.
-- Ghi dữ liệu nghiệp vụ của listener.
-- Ghi inbox/outbox hoặc failure record nếu ứng dụng sử dụng.
+- Writing publications when events are emitted.
+- Updating publications when listeners complete.
+- Querying incomplete publications for resubmission/observability.
+- Writing the listener's business data.
+- Writing inbox/outbox or failure records if used by the application.
 
-Do đó, database có thể trở thành bottleneck trước CPU hoặc executor.
+Consequently, the database can become a bottleneck before CPU or executors.
 
-### Theo dõi database
+### Monitoring the Database
 
-Đo các chỉ số:
+Measure:
 
-- Connection pool active/idle, pending borrowers và connection wait time.
-- Transaction duration, commit latency và rollback rate.
-- Query latency, lock wait, deadlock và số lần retry.
-- CPU, IOPS, buffer/cache hit và dung lượng storage.
-- Tốc độ tăng của bảng publication, inbox/outbox và index.
-- Số publication chưa hoàn tất và tuổi publication lâu nhất.
+- Connection pool active/idle counts, pending borrowers, and connection wait time.
+- Transaction duration, commit latency, and rollback rate.
+- Query latency, lock waits, deadlocks, and retry counts.
+- CPU, IOPS, buffer/cache hit ratio, and storage capacity.
+- Growth rate of publication tables, inbox/outbox tables, and indexes.
+- Incomplete publication count and oldest publication age.
 
-Nếu connection pool thường xuyên cạn, tăng thread listener có thể làm hàng đợi connection dài hơn. Hãy xác định query/lock gây nghẽn, tối ưu index và giảm transaction duration trước khi mở rộng concurrency.
+If the connection pool is frequently exhausted, adding listener threads can lengthen the connection wait queue. Identify bottleneck queries/locks, optimize indexes, and shorten transaction durations before scaling concurrency.
 
-### Retention và dọn dữ liệu hoàn tất
+### Retention and Cleaning Up Completed Data
 
-Publication đã hoàn tất có thể tích lũy theo thời gian. Cần chính sách retention/cleanup phù hợp với yêu cầu audit, replay và vận hành của ứng dụng. Dọn dữ liệu quá sớm làm mất dấu vết cần điều tra; giữ vô thời hạn làm bảng/index lớn và truy vấn trạng thái chậm.
+Completed publications can accumulate over time. Establish a retention/cleanup policy aligned with audit, replay, and operational requirements. Cleaning up too early erases traces needed for investigation; keeping data indefinitely bloats tables/indexes and slows status queries.
 
-Không xóa publication chưa hoàn tất chỉ để giảm backlog. Trước khi cleanup, phân biệt rõ trạng thái hoàn tất, lỗi, đang retry và quarantine. Theo dõi thời gian cleanup và ảnh hưởng tới workload production.
+Do not delete incomplete publications just to shrink a backlog. Before cleanup, clearly distinguish completed, failed, retrying, and quarantined states. Monitor cleanup duration and its impact on production workloads.
 
-### Tách tải đọc và tải ghi
+### Separating Read and Write Load
 
-Nếu dashboard hoặc công cụ vận hành truy vấn publication liên tục trên cùng database đang phục vụ transaction nghiệp vụ, có thể tạo thêm tải đọc. Giới hạn polling, dùng query phù hợp và tránh truy vấn toàn bảng. Chỉ tách read replica hoặc datasource khi đã đo được lợi ích và hiểu độ trễ nhất quán.
+If dashboards or operational tools continuously query publications on the same database serving business transactions, they can add read load. Limit polling, use indexed queries, and avoid full-table scans. Only split out a read replica or separate datasource after measuring the benefit and understanding consistency lag.
 
-## 7. Batching và giảm overhead
+## 7. Batching and Reducing Overhead
 
-Batching gom nhiều thao tác thành một nhóm để giảm round trip và overhead cố định. Ví dụ, ghi nhiều dòng projection trong một batch có thể hiệu quả hơn một câu lệnh cho mỗi event.
+Batching groups multiple operations together to cut round trips and fixed overhead. For example, writing multiple projection rows in one batch can be much more efficient than executing one statement per event.
 
-Batching phù hợp khi:
+Batching fits when:
 
-- Nhiều event có cùng kiểu thao tác database.
-- Có thể cập nhật một nhóm bản ghi trong cùng transaction.
-- Hợp đồng cho phép xử lý theo nhóm mà không làm sai thứ tự nghiệp vụ.
-- Kích thước batch và thời gian chờ có giới hạn.
+- Multiple events perform the same kind of database operation.
+- A group of records can be updated within a single transaction.
+- The contract permits grouped processing without violating business ordering.
+- Batch size and wait time are bounded.
 
-Batch quá lớn có thể kéo dài transaction, tăng lock, bộ nhớ và thời gian retry khi một phần thất bại. Batch quá nhỏ lại không giảm được overhead. Hãy đo throughput, p95 latency và kích thước transaction theo nhiều giá trị batch.
+Batches that are too large can prolong transactions, increase lock contention, raise memory usage, and lengthen retry work when part of a batch fails. Batches that are too small fail to reduce overhead. Measure throughput, p95 latency, and transaction size across different batch values.
 
-### Batch ở broker và batch trong ứng dụng
+### Broker Batching vs. Application Batching
 
-Kafka consumer có thể poll nhiều record một lần; RabbitMQ consumer có thể điều chỉnh prefetch. Batch nhận từ broker không đồng nghĩa mọi record phải nằm trong một transaction nghiệp vụ duy nhất. Cần chọn semantics ack/commit phù hợp để khi một record lỗi, hệ thống không xác nhận nhầm các record chưa xử lý.
+A Kafka consumer can poll multiple records at once; a RabbitMQ consumer can tune prefetch. Receiving a batch from the broker does not mean all records must share a single business transaction. Choose ack/commit semantics carefully so that when one record fails, the system does not mistakenly acknowledge unprocessed records.
 
-Với Spring Modulith application events nội bộ, không nên tự gom các event nghiệp vụ khác nhau chỉ để giảm số lần listener chạy nếu điều đó làm thay đổi semantics. Có thể batch ở tầng persistence/projection sau khi đã giữ nguyên event identity và quy tắc idempotency.
+For internal Spring Modulith application events, do not arbitrarily merge distinct business events just to reduce listener invocations if that alters semantics. You can batch at the persistence/projection layer while preserving event identity and idempotency rules.
 
-### Coalescing event
+### Event Coalescing
 
-Một số event mô tả trạng thái mới nhất, ví dụ `CustomerProfileSnapshotUpdated`, có thể được coalesce nếu consumer chỉ cần trạng thái cuối. Nhưng event mang ý nghĩa nghiệp vụ như `PaymentCaptured`, `OrderCancelled` hoặc `InventoryReserved` không thể tùy tiện gộp/bỏ vì mỗi event đại diện cho một side effect riêng.
+Some events describe latest state, such as `CustomerProfileSnapshotUpdated`, and can be coalesced if consumers only care about the final state. However, events carrying business actions like `PaymentCaptured`, `OrderCancelled`, or `InventoryReserved` cannot be arbitrarily merged or dropped because each event represents a distinct side effect.
 
-Chỉ coalesce khi hợp đồng xác định rõ event là snapshot có thể thay thế, có version tăng đơn điệu và mọi consumer chấp nhận bỏ qua trạng thái trung gian.
+Coalesce only when the contract explicitly defines the event as a replaceable snapshot, carries a monotonically increasing version, and every consumer accepts skipping intermediate states.
 
-## 8. Partitioning và mở rộng consumer khi dùng Kafka
+## 8. Partitioning and Scaling Consumers with Kafka
 
-Khi application event được externalize tới Kafka, throughput consumer phụ thuộc số partition, số consumer đang hoạt động và khả năng xử lý mỗi record.
+When application events are externalized to Kafka, consumer throughput depends on partition count, active consumers, and per-record processing capacity.
 
-- Một partition chỉ được một consumer trong cùng consumer group xử lý tại một thời điểm.
-- Tăng consumer instance vượt số partition không làm tăng song song đọc của group đó.
-- Key quyết định partition theo partitioner; key phân bố lệch có thể tạo hot partition.
-- Thứ tự được bảo đảm trong phạm vi partition, không phải toàn topic.
-- Tăng số partition có thể thay đổi cách key ánh xạ và ảnh hưởng thứ tự tương lai.
+- A partition can be processed by only one consumer within the same consumer group at a time.
+- Scaling consumer instances beyond the partition count does not increase parallel reading for that group.
+- Keys determine partition assignment via the partitioner; skewed keys can create hot partitions.
+- Ordering is guaranteed within a partition, not across the entire topic.
+- Increasing partition counts can change how keys map and affect future ordering.
 
-Nếu cần giữ thứ tự event của cùng aggregate, thường dùng aggregate ID làm key. Nhưng nếu một aggregate tạo phần lớn traffic, key đó có thể trở thành hot partition. Cần cân bằng giữa thứ tự nghiệp vụ và phân bố tải; không chia nhỏ key nếu điều đó làm mất thứ tự bắt buộc.
+When ordering for events of the same aggregate is required, the aggregate ID is often used as the key. However, if one aggregate generates most of the traffic, that key can become a hot partition. Balance business ordering against load distribution; do not split keys if doing so breaks mandatory ordering.
 
-### Consumer concurrency
+### Consumer Concurrency
 
-Số consumer thread/instance nên phù hợp với số partition và năng lực xử lý downstream. Nếu database chỉ chịu được 10 transaction đồng thời, chạy 50 consumer thread có thể chỉ tạo 40 thread chờ connection. Nếu có 30 partition nhưng chỉ chạy 3 consumer, có thể chưa tận dụng hết khả năng song song.
+Consumer threads/instances should match partition counts and downstream capacity. If the database can only handle 10 concurrent transactions, running 50 consumer threads may simply leave 40 threads waiting for connections. If there are 30 partitions but only 3 consumers, available parallelism may go unused.
 
-Theo dõi consumer lag theo partition, record processing time, rebalance frequency, poll interval và lỗi commit offset. Lag tăng liên tục cho biết tốc độ xử lý không theo kịp tốc độ ghi, nhưng cần đối chiếu với arrival rate và thời gian xử lý để tìm nguyên nhân.
+Monitor consumer lag per partition, record processing time, rebalance frequency, poll interval, and offset commit failures. Steadily growing lag indicates processing is not keeping pace with writes, though it must be cross-checked against arrival rate and processing time to find the root cause.
 
-### Externalization và producer throughput
+### Externalization and Producer Throughput
 
-Producer throughput chịu ảnh hưởng bởi kích thước message, compression, batch size, linger time, acknowledgement level và số partition. Tăng batch/linger có thể tăng hiệu quả mạng nhưng làm tăng latency. Acknowledgement mạnh hơn có thể tăng độ tin cậy nhưng thêm thời gian chờ. Chọn cấu hình theo SLO và semantics dữ liệu, không tối ưu throughput bằng cách giảm bảo đảm durability mà không đánh giá rủi ro.
+Producer throughput is affected by message size, compression, batch size, linger time, acknowledgement level, and partition count. Increasing batch/linger can boost network efficiency while increasing latency. Stronger acknowledgements increase reliability while adding wait time. Choose settings based on SLOs and data semantics—do not optimize throughput by lowering durability guarantees without evaluating the risk.
 
-## 9. Backpressure và bảo vệ hệ thống khi quá tải
+## 9. Backpressure and Protecting the System Under Overload
 
-Backpressure giúp tốc độ nhận công việc phản ánh khả năng xử lý thực tế. Nếu producer liên tục phát nhanh hơn consumer, chỉ tăng queue sẽ trì hoãn thời điểm quá tải chứ không giải quyết nguyên nhân.
+Backpressure ensures the work intake rate reflects actual processing capacity. If producers consistently emit faster than consumers can process, merely growing queues only postpones overload without solving the cause.
 
-Các cơ chế có thể kết hợp:
+Mechanisms that can be combined:
 
-- Queue/executor có capacity hữu hạn.
-- Giới hạn concurrency và rate ở listener hoặc dependency.
-- Pause/resume broker consumer khi downstream quá tải.
-- Retry với exponential backoff và jitter.
-- Circuit breaker để tránh gọi dependency đang lỗi liên tục.
-- Từ chối sớm command mới khi hệ thống không còn khả năng nhận thêm công việc.
-- Tách workload quan trọng và workload nền để một nhóm không chiếm hết tài nguyên.
+- Bounded queues/executors.
+- Concurrency and rate limits on listeners or dependencies.
+- Pausing/resuming broker consumers when downstream is overloaded.
+- Retries with exponential backoff and jitter.
+- Circuit breakers to stop calling persistently failing dependencies.
+- Early rejection of new commands when the system has no capacity for more work.
+- Isolating critical workloads from background workloads so one group does not starve resources.
 
-### Ưu tiên và phân loại tải
+### Prioritization and Workload Classification
 
-Nếu event thanh toán và event gửi email dùng chung một executor, email chậm có thể làm thanh toán bị trễ. Có thể tách workload theo mức độ quan trọng hoặc module, nhưng phải giới hạn tổng tài nguyên và tránh starvation của nhóm ưu tiên thấp.
+If payment events and email-sending events share one executor, slow emails can delay payments. Workloads can be separated by criticality or module, while capping total resources and preventing starvation of low-priority groups.
 
-Không dùng priority queue nếu không có chính sách đảm bảo công bằng. Một nhóm ưu tiên cao có lưu lượng liên tục có thể khiến nhóm khác không bao giờ được xử lý.
+Do not use priority queues without a fairness policy. Sustained high-priority traffic can prevent other groups from ever being processed.
 
-### Retry có thể khuếch đại tải
+### Retries Can Amplify Load
 
-Khi dependency chậm, retry làm tăng số request trong lúc hệ thống vốn đã quá tải. Dùng backoff, jitter, retry budget và circuit breaker. Không retry lỗi dữ liệu xác định hoặc lỗi authorization không thể tự phục hồi.
+When a dependency is slow, retries add extra requests while the system is already overloaded. Use backoff, jitter, retry budgets, and circuit breakers. Do not retry deterministic data errors or unrecoverable authorization failures.
 
-Khi hết retry, chuyển event sang quarantine/DLQ theo policy và giữ khả năng xử lý lại. Không để retry vô hạn chiếm worker và connection pool.
+Once retries are exhausted, move the event to quarantine/DLQ per policy while keeping replayability intact. Do not let infinite retries tie up workers and connection pools.
 
-## 10. Payload, serialization và garbage collection
+## 10. Payloads, Serialization, and Garbage Collection
 
-Payload lớn làm tăng chi phí serialize/deserialize, network transfer, broker storage, database I/O và garbage collection. Event chỉ nên chứa dữ liệu consumer cần để thực hiện công việc hoặc cập nhật projection.
+Large payloads increase serialization/deserialization cost, network transfer, broker storage, database I/O, and garbage collection. Events should contain only the data consumers need to perform work or update projections.
 
-Các cách giảm chi phí:
+Ways to reduce cost:
 
-- Tránh gửi toàn bộ aggregate hoặc object graph có nhiều quan hệ lazy.
-- Dùng DTO/event contract rõ ràng và kích thước giới hạn.
-- Chọn JSON, Avro hoặc Protobuf theo yêu cầu; đo CPU và kích thước thực tế.
-- Dùng compression khi message đủ lớn và CPU còn dư địa.
-- Tránh encode/decode cùng payload nhiều lần.
-- Không nhúng file lớn; dùng object storage reference có quyền truy cập và retention rõ ràng.
-- Tránh tạo quá nhiều object tạm trong vòng lặp xử lý nóng.
+- Avoid sending full aggregates or object graphs with many lazy relationships.
+- Use clear, size-bounded DTO/event contracts.
+- Choose JSON, Avro, or Protobuf based on requirements; benchmark actual CPU and byte size.
+- Use compression when messages are large enough and CPU headroom exists.
+- Avoid encoding/decoding the same payload multiple times.
+- Do not embed large files; use object storage references with clear access controls and retention.
+- Avoid creating excessive temporary objects inside hot processing loops.
 
-Compression giảm bytes truyền và lưu trữ nhưng tiêu tốn CPU. Nếu bottleneck là CPU serialization, compression có thể làm throughput thấp hơn. Hãy đo cả CPU, bytes/s, message size và latency.
+Compression cuts transmitted and stored bytes but consumes CPU. If serialization CPU is the bottleneck, compression can actually lower throughput. Measure CPU, bytes/s, message size, and latency together.
 
-## 11. Mở rộng ngang và giới hạn tài nguyên
+## 11. Horizontal Scaling and Resource Limits
 
-Có thể tăng số instance để mở rộng listener hoặc consumer, nhưng hiệu quả phụ thuộc vào cách phân phối công việc và tài nguyên dùng chung.
+Instance counts can be increased to scale listeners or consumers, but effectiveness depends on how work is distributed and what resources are shared.
 
-Trước khi scale out, kiểm tra:
+Before scaling out, check:
 
-- Các listener có thể chạy song song mà không vi phạm thứ tự aggregate không?
-- Database, broker và dependency có đủ capacity cho số instance mới không?
-- Consumer group có đủ partition để phân phối tới instance mới không?
-- Có hot key, lock contention hoặc rate limit theo tenant không?
-- Event Publication Registry và database có chịu được số transaction tăng thêm không?
-- Mỗi instance có executor/queue bounded và shutdown behavior phù hợp không?
+- Can listeners run in parallel without violating aggregate ordering?
+- Do the database, broker, and dependencies have capacity for the additional instances?
+- Does the consumer group have enough partitions to distribute across new instances?
+- Are there hot keys, lock contention, or per-tenant rate limits?
+- Can the Event Publication Registry and database handle the added transactions?
+- Does each instance have bounded executors/queues and proper shutdown behavior?
 
-Horizontal scaling có thể làm tăng cạnh tranh trên database. Nếu mọi instance cùng cập nhật một row hoặc cùng gọi một API giới hạn 100 request/s, throughput tổng không tăng tuyến tính. Cần đo saturation ở dependency và dùng partitioning/ownership hoặc rate limiter phù hợp.
+Horizontal scaling can increase contention on the database. If all instances update the same row or call an API capped at 100 requests/s, total throughput will not scale linearly. Measure dependency saturation and apply partitioning/ownership or appropriate rate limiters.
 
-## 12. Kiểm thử tải và capacity planning
+## 12. Load Testing and Capacity Planning
 
-Load test nên mô phỏng phân bố event và dependency gần production. Một bài test chỉ phát các event rỗng vào listener no-op không phản ánh throughput thực tế.
+Load tests should simulate event distributions and dependencies close to production. A test that emits empty events to a no-op listener does not reflect real throughput.
 
-### Thiết kế kịch bản
+### Scenario Design
 
-1. **Baseline:** tải thấp để đo latency và tài nguyên khi hệ thống khỏe.
-2. **Ramp-up:** tăng arrival rate từng bước để tìm điểm bắt đầu tăng backlog/latency.
-3. **Sustained load:** giữ tải mục tiêu đủ lâu để quan sát connection pool, GC, database và backlog.
-4. **Spike:** tạo burst ngắn để xem queue/backpressure có hấp thụ được không.
-5. **Dependency degradation:** làm chậm hoặc ngắt dependency để đánh giá retry, circuit breaker và phục hồi.
-6. **Recovery:** trả dependency về bình thường và đo thời gian backlog được xử lý hết.
-7. **Soak:** chạy lâu để phát hiện memory leak, tăng bảng registry, index bloat hoặc suy giảm theo thời gian.
+1. **Baseline:** low load to measure latency and resource usage when healthy.
+2. **Ramp-up:** increase arrival rate in steps to find where backlog/latency begins rising.
+3. **Sustained load:** hold target load long enough to observe connection pools, GC, database, and backlog.
+4. **Spike:** generate short bursts to verify whether queues/backpressure absorb them.
+5. **Dependency degradation:** slow down or disconnect dependencies to evaluate retries, circuit breakers, and recovery.
+6. **Recovery:** restore dependencies to normal and measure how long it takes to drain the backlog.
+7. **Soak:** run for an extended period to uncover memory leaks, registry table growth, index bloat, or degradation over time.
 
-### Chỉ số cần ghi
+### Metrics to Record
 
-| Nhóm | Chỉ số |
+| Category | Metrics |
 | --- | --- |
 | Event flow | Arrival rate, completion throughput, backlog, event age. |
-| Latency | p50/p95/p99 publish-to-completion và thời gian từng listener. |
+| Latency | p50/p95/p99 publish-to-completion and per-listener duration. |
 | Executor | Active threads, queue depth, rejected tasks, task duration. |
-| Database | Pool utilization, wait time, transaction/query latency, lock và deadlock. |
-| Broker | Producer rate, consumer lag, partition skew, rebalance, request latency. |
-| Runtime | CPU, heap, allocation rate, GC pause, thread count. |
-| Reliability | Error rate, retry count, duplicate, incomplete publication, DLQ/quarantine. |
+| Database | Pool utilization, wait time, transaction/query latency, locks and deadlocks. |
+| Broker | Producer rate, consumer lag, partition skew, rebalances, request latency. |
+| Runtime | CPU, heap, allocation rate, GC pauses, thread count. |
+| Reliability | Error rate, retry count, duplicates, incomplete publications, DLQ/quarantine. |
 
-### Xác định capacity mục tiêu
+### Defining Target Capacity
 
-Capacity không chỉ là throughput cao nhất đo được trong vài giây. Hãy xác định throughput duy trì được trong khi p95/p99 latency, error rate và backlog vẫn nằm trong SLO. Giữ headroom cho burst và sự cố một phần.
+Capacity is not merely the peak throughput measured over a few seconds. Define sustainable throughput while p95/p99 latency, error rate, and backlog remain within SLO. Keep headroom for bursts and partial failures.
 
-Một kế hoạch đơn giản có thể đặt:
+A simple capacity plan can specify:
 
-- Arrival rate bình thường.
-- Peak arrival rate và thời lượng peak.
-- Throughput tối thiểu cần duy trì.
-- Giới hạn latency cho từng loại event.
-- Thời gian tối đa cho phép backlog tồn tại.
-- Thời gian phục hồi backlog sau khi dependency trở lại.
+- Normal arrival rate.
+- Peak arrival rate and peak duration.
+- Minimum throughput that must be sustained.
+- Latency bounds for each event type.
+- Maximum allowed backlog persistence duration.
+- Time to recover backlog after a dependency returns.
 
-Khi ước lượng, dùng event size và fan-out thực tế. Nếu một event có 3 listener, hãy tính cả 3 lượt xử lý và chi phí registry tương ứng, thay vì chỉ tính số event nguồn.
+When estimating, use realistic event sizes and fan-out. If one event has 3 listeners, count all 3 executions and the corresponding registry overhead rather than counting only source events.
 
-## 13. Quan sát và cảnh báo thông lượng
+## 13. Observing and Alerting on Throughput
 
-Dashboard hiệu năng nên phân biệt tải đến, tải hoàn tất và công việc tồn đọng. Các metric hữu ích:
+Performance dashboards should separate incoming load, completed load, and queued backlog. Useful metrics:
 
-- `events_published_total` theo event type/module.
-- `event_listener_completed_total` và `event_listener_failed_total` theo listener.
-- Histogram thời gian listener và publish-to-completion.
-- Executor active thread, queue depth và rejected task.
-- Số publication incomplete và tuổi publication lâu nhất.
-- Database connection wait, transaction latency và lock wait.
-- Broker producer throughput, consumer lag và partition skew.
-- Retry rate, DLQ/quarantine count và event age.
+- `events_published_total` by event type/module.
+- `event_listener_completed_total` and `event_listener_failed_total` by listener.
+- Histograms for listener duration and publish-to-completion duration.
+- Executor active threads, queue depth, and rejected tasks.
+- Incomplete publication count and age of the oldest publication.
+- Database connection wait, transaction latency, and lock wait.
+- Broker producer throughput, consumer lag, and partition skew.
+- Retry rate, DLQ/quarantine count, and event age.
 
-Tên metric trên là gợi ý đặt tên, không phải metric mặc định được Spring Modulith tự cung cấp. Có thể instrument bằng Micrometer/observability stack của ứng dụng.
+The metric names above are naming suggestions, not default metrics automatically provided by Spring Modulith. Instrument them using Micrometer or the application's observability stack.
 
-Tránh dùng `event_id`, `aggregate_id` hoặc customer ID làm label metric vì cardinality có thể tăng rất lớn. Các định danh cụ thể phù hợp hơn trong log/trace có kiểm soát. Metric nên dùng dimension giới hạn như event type, listener, module và outcome.
+Avoid using `event_id`, `aggregate_id`, or customer ID as metric labels because cardinality can explode. Specific identifiers belong in controlled logs/traces. Metrics should use bounded dimensions such as event type, listener, module, and outcome.
 
-### Đặt cảnh báo theo triệu chứng
+### Symptom-Based Alerting
 
-- Backlog tăng liên tục trong khi completion throughput thấp hơn arrival rate.
-- Tuổi publication chưa hoàn tất vượt SLO.
-- Executor queue gần đầy hoặc task bị từ chối.
-- Database pool wait time và transaction latency tăng.
-- Consumer lag tăng ở một số partition cụ thể.
-- Retry/DLQ tăng đột biến hoặc dependency liên tục mở circuit breaker.
-- p95/p99 latency tăng dù throughput chưa giảm.
+- Backlog steadily grows while completion throughput stays below arrival rate.
+- Incomplete publication age breaches SLO.
+- Executor queue is nearly full or tasks are being rejected.
+- Database pool wait time and transaction latency increase.
+- Consumer lag grows on specific partitions.
+- Retries/DLQ spike or a dependency keeps tripping its circuit breaker.
+- p95/p99 latency rises even before throughput drops.
 
-Một metric đơn lẻ hiếm khi đủ để xác định nguyên nhân. Ví dụ consumer lag tăng có thể do partition nóng, database chậm hoặc event payload lớn. Dashboard cần liên kết các metric theo cùng khoảng thời gian.
+A single metric is rarely enough to pinpoint the cause. For instance, rising consumer lag could stem from a hot partition, a slow database, or large event payloads. Dashboards should correlate metrics across the same time window.
 
-## 14. Những lỗi tối ưu thường gặp
+## 14. Common Optimization Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ tăng thread pool | Database/dependency bị quá tải, contention tăng. | Đo bottleneck và giới hạn concurrency theo tài nguyên. |
-| Dùng queue không giới hạn | Bộ nhớ tăng và latency kéo dài khi consumer không theo kịp. | Dùng bounded queue và backpressure. |
-| Đo số event publish như throughput hoàn tất | Đánh giá sai năng lực xử lý listener. | Đo completion theo từng listener và end-to-end. |
-| Chạy sát 100% capacity | Không có headroom cho burst, retry hoặc deploy. | Giữ dự phòng và xác định peak capacity. |
-| Giữ transaction trong lúc gọi mạng | Connection/lock bị giữ lâu, throughput giảm. | Tách side effect qua outbox hoặc bước bất đồng bộ. |
-| Batch quá lớn | Transaction dài, lock và memory tăng. | Đo batch size và giới hạn thời gian/khối lượng. |
-| Tăng consumer vượt số partition | Không tăng khả năng đọc song song của consumer group. | Điều chỉnh partition/concurrency có kiểm soát. |
-| Retry không giới hạn | Khuếch đại tải khi dependency lỗi. | Backoff, jitter, retry budget và DLQ. |
-| Coalesce event nghiệp vụ | Mất side effect hoặc lịch sử quan trọng. | Chỉ coalesce snapshot có semantics thay thế rõ ràng. |
-| Bỏ qua chi phí Event Publication Registry | Database trở thành bottleneck khó giải thích. | Đo publication write/completion/query và cleanup. |
+| Only increasing the thread pool | Database/dependencies overload, contention rises. | Measure the bottleneck and bound concurrency to resources. |
+| Using an unbounded queue | Memory grows and latency stretches when consumers fall behind. | Use bounded queues and backpressure. |
+| Treating publish count as completion throughput | Misjudges listener processing capacity. | Measure completion per listener and end-to-end. |
+| Running near 100% capacity | No headroom for bursts, retries, or deployments. | Keep reserve capacity and establish peak capacity. |
+| Holding transactions during network calls | Connections/locks held too long, throughput drops. | Decouple side effects via an outbox or async step. |
+| Oversized batches | Long transactions, increased locks and memory usage. | Benchmark batch sizes and bound time/volume. |
+| Scaling consumers past partition count | Does not increase parallel reads within a consumer group. | Tune partitions/concurrency deliberately. |
+| Unbounded retries | Amplifies load when dependencies fail. | Apply backoff, jitter, retry budgets, and DLQ. |
+| Coalescing business events | Loses important side effects or history. | Only coalesce snapshots with clear replacement semantics. |
+| Ignoring Event Publication Registry cost | Database becomes an unexplained bottleneck. | Measure publication writes/completions/queries and run cleanup. |
 
-## 15. Quy trình tối ưu thông lượng
+## 15. Throughput Optimization Workflow
 
-Khi cải thiện throughput cho application events trong Spring Modulith:
+When improving application event throughput in Spring Modulith:
 
-1. Định nghĩa rõ event nào được đếm và mốc nào là hoàn tất.
-2. Đo arrival rate, completion throughput, p95/p99 latency và backlog theo listener.
-3. Dùng trace/metric để xác định bottleneck: executor, CPU, database, registry, broker hay dependency.
-4. Ước lượng capacity và headroom dựa trên event size, fan-out và thời gian xử lý thực tế.
-5. Điều chỉnh executor, queue capacity và concurrency trong giới hạn tài nguyên.
-6. Rút ngắn transaction, tối ưu query/index và giảm payload/công việc thừa.
-7. Áp dụng batch, partitioning hoặc scale out khi semantics và dependency cho phép.
-8. Thiết lập backpressure, retry budget và circuit breaker để kiểm soát quá tải.
-9. Chạy load, spike, soak và recovery test bằng workload gần production.
-10. Theo dõi SLO, backlog age, publication chưa hoàn tất và chi phí vận hành sau mỗi lần thay đổi.
+1. Define clearly which events are counted and which milestone counts as completion.
+2. Measure arrival rate, completion throughput, p95/p99 latency, and backlog per listener.
+3. Use traces/metrics to identify the bottleneck: executor, CPU, database, registry, broker, or dependency.
+4. Estimate capacity and headroom from realistic event size, fan-out, and processing time.
+5. Tune executors, queue capacity, and concurrency within resource bounds.
+6. Shorten transactions, optimize queries/indexes, and eliminate unnecessary payloads or work.
+7. Apply batching, partitioning, or scaling out when semantics and dependencies allow.
+8. Configure backpressure, retry budgets, and circuit breakers to handle overload.
+9. Run load, spike, soak, and recovery tests using production-like workloads.
+10. Monitor SLOs, backlog age, incomplete publications, and operational costs after every change.
 
-Thông lượng bền vững đến từ việc cân bằng tốc độ phát, mức song song và năng lực của từng dependency. Khi đo đúng mốc hoàn tất, giới hạn queue/concurrency, tối ưu transaction và có backpressure, ứng dụng Spring Modulith có thể xử lý nhiều event hơn mà vẫn giữ được độ trễ, tính đúng đắn và khả năng phục hồi.
+Sustainable throughput comes from balancing emission rate, concurrency, and the capacity of each dependency. By measuring the right completion milestones, bounding queues and concurrency, optimizing transactions, and enforcing backpressure, a Spring Modulith application can process more events while preserving latency, correctness, and resilience.

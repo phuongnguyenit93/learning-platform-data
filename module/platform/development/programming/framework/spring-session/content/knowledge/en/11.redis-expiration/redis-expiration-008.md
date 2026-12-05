@@ -1,85 +1,85 @@
-# Lắng nghe SessionDestroyedEvent và thu hồi tài nguyên bên ngoài
+# Listening to SessionDestroyedEvent and Reclaiming External Resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một session có thể sở hữu hoặc liên kết với những tài nguyên nằm ngoài kho session: kết nối WebSocket, trạng thái hiện diện, subscription, dữ liệu tạm, khóa nghiệp vụ hoặc bản ghi theo dõi. Khi phiên bị xóa hay hết hạn trong Redis, các tài nguyên đó cũng cần được thu hồi để tránh rò rỉ và trạng thái mồ côi.
+A session can own or be linked to resources outside the session store: WebSocket connections, presence state, subscriptions, temporary data, business locks, or tracking records. When the session is deleted or expires in Redis, those resources also need to be reclaimed to avoid leaks and orphaned state.
 
-Spring Session cung cấp `SessionDestroyedEvent` để ứng dụng phản ứng khi một session kết thúc. Bài học này tập trung vào cách lắng nghe sự kiện, xác định tài nguyên cần dọn, xử lý trường hợp event đến trễ hoặc bị lặp và thiết kế cơ chế dự phòng khi thông báo hết hạn Redis không được nhận.
+Spring Session provides `SessionDestroyedEvent` so applications can react when a session ends. This lesson focuses on how to listen for the event, identify resources to clean up, handle delayed or duplicate events, and design fallback mechanisms when Redis expiration notifications are not received.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `SessionDestroyedEvent` và mối quan hệ với các event xóa hoặc hết hạn.
-- Đăng ký listener bằng `@EventListener` trong ứng dụng Spring.
-- Liên kết tài nguyên bên ngoài với Session ID và thu hồi chúng theo cách idempotent.
-- Phân biệt cleanup đồng bộ, bất đồng bộ và xử lý qua message broker.
-- Hiểu vai trò của Redis keyspace notifications trong việc phát hiện session hết hạn.
-- Thiết kế TTL dự phòng, tác vụ đối soát và kiểm thử cho hệ thống nhiều instance.
-- Tránh dùng lifecycle event làm cơ chế duy nhất cho nghiệp vụ cần bảo đảm không mất dữ liệu.
+- Explain `SessionDestroyedEvent` and its relationship with deletion and expiration events.
+- Register a listener with `@EventListener` in a Spring application.
+- Associate external resources with a Session ID and reclaim them idempotently.
+- Distinguish synchronous cleanup, asynchronous cleanup, and processing via a message broker.
+- Understand the role of Redis keyspace notifications in detecting session expiration.
+- Design fallback TTLs, reconciliation jobs, and tests for multi-instance systems.
+- Avoid using lifecycle events as the sole mechanism for business flows requiring no data loss.
 
-## 1. Vì sao session kết thúc cần thu hồi tài nguyên bên ngoài?
+## 1. Why Does Ending a Session Require Reclaiming External Resources?
 
-Spring Session quản lý dữ liệu phiên trong repository như Redis. Nhưng một ứng dụng thực tế có thể tạo thêm tài nguyên trong các hệ thống khác trong suốt vòng đời của session.
+Spring Session manages session data in a repository such as Redis. However, a real-world application can create additional resources in other systems throughout a session's lifecycle.
 
-Ví dụ, khi người dùng đăng nhập và mở trang theo dõi trực tiếp:
+For example, when a user logs in and opens a live monitoring page:
 
-- Ứng dụng tạo một session trong Redis.
-- Người dùng mở kết nối WebSocket.
-- Một dịch vụ presence ghi nhận session đang trực tuyến.
-- Một dịch vụ thông báo đăng ký subscription theo session.
-- Một tiến trình tạo dữ liệu tạm hoặc khóa phục vụ thao tác đang diễn ra.
+- The application creates a session in Redis.
+- The user opens a WebSocket connection.
+- A presence service marks the session as online.
+- A notification service registers a subscription tied to the session.
+- A process creates temporary data or a lock supporting an ongoing operation.
 
-Khi người dùng đăng xuất, session bị invalidate. Khi người dùng rời đi mà không logout, session có thể hết hạn sau thời gian không hoạt động. Nếu các tài nguyên ngoài Redis không được dọn, chúng có thể tồn tại lâu hơn phiên gốc.
+When the user logs out, the session is invalidated. When the user leaves without logging out, the session can expire after an inactivity period. If resources outside Redis are not cleaned up, they can outlive the original session.
 
-Hậu quả thường gặp:
+Common consequences:
 
-- WebSocket connection vẫn mở dù phiên xác thực đã kết thúc.
-- Người dùng vẫn xuất hiện trực tuyến trong hệ thống presence.
-- Subscription tiếp tục nhận thông báo không cần thiết.
-- Dữ liệu tạm, khóa hoặc bản ghi liên kết bị bỏ quên.
-- Bộ đếm kết nối và metric phản ánh sai số người dùng đang hoạt động.
+- The WebSocket connection stays open even though the authenticated session has ended.
+- The user still appears online in the presence system.
+- Subscriptions continue receiving unnecessary notifications.
+- Temporary data, locks, or linked records are left behind.
+- Connection counters and metrics inaccurately report active users.
 
-`SessionDestroyedEvent` giúp ứng dụng nhận biết session đã kết thúc và khởi động quy trình thu hồi những tài nguyên gắn với phiên đó.
+`SessionDestroyedEvent` lets the application recognize that a session has ended and initiate reclamation for resources attached to that session.
 
-Điều quan trọng là event chỉ là tín hiệu vòng đời. Nó không tự đóng socket, xóa subscription hay thu hồi tài nguyên trong hệ thống khác. Ứng dụng phải xây dựng listener và service thực hiện các thao tác đó.
+Crucially, the event is only a lifecycle signal. It does not automatically close sockets, delete subscriptions, or reclaim resources in other systems. The application must implement listeners and services to perform those actions.
 
-## 2. SessionDestroyedEvent là gì?
+## 2. What Is SessionDestroyedEvent?
 
-Spring Session cung cấp các sự kiện vòng đời trong package `org.springframework.session.events`. Hai sự kiện kết thúc quan trọng là:
+Spring Session provides lifecycle events in the `org.springframework.session.events` package. Two key termination events are:
 
-- `SessionDeletedEvent`: session bị xóa, thường do ứng dụng invalidate hoặc repository thực hiện thao tác xóa.
-- `SessionExpiredEvent`: session được nhận diện là đã hết hạn theo chính sách thời gian.
+- `SessionDeletedEvent`: the session was deleted, usually because the application invalidated it or the repository executed a delete operation.
+- `SessionExpiredEvent`: the session was detected as expired according to the time policy.
 
-Cả hai là các dạng cụ thể của `SessionDestroyedEvent`. Vì vậy, một listener nhận lớp cơ sở có thể xử lý chung các trường hợp session kết thúc.
+Both are concrete subtypes of `SessionDestroyedEvent`. Therefore, a listener accepting the base class can handle session termination cases uniformly.
 
-| Event | Tình huống thường gặp | Ý nghĩa với cleanup |
+| Event | Common scenario | Cleanup meaning |
 |---|---|---|
-| `SessionDeletedEvent` | Người dùng logout, quản trị viên xóa session | Thu hồi tài nguyên gắn với phiên bị xóa |
-| `SessionExpiredEvent` | Session vượt quá thời gian không hoạt động hoặc TTL | Thu hồi tài nguyên gắn với phiên hết hạn |
-| `SessionDestroyedEvent` | Lớp event cơ sở cho các trường hợp kết thúc | Điểm nhận chung cho cleanup |
+| `SessionDeletedEvent` | User logs out, administrator deletes session | Reclaim resources attached to the deleted session |
+| `SessionExpiredEvent` | Session exceeds inactivity timeout or TTL | Reclaim resources attached to the expired session |
+| `SessionDestroyedEvent` | Base event class for termination cases | Common entry point for cleanup |
 
-Sự kiện tạo phiên `SessionCreatedEvent` không phải sự kiện kết thúc và không thay thế `SessionDestroyedEvent`.
+The session creation event `SessionCreatedEvent` is not a termination event and does not replace `SessionDestroyedEvent`.
 
-### Event cung cấp thông tin gì?
+### What Information Does the Event Provide?
 
-Các event Spring Session thường cung cấp Session ID thông qua `getSessionId()` và có thể cung cấp thuộc tính session qua `getSessionAttributes()` theo API của phiên bản đang dùng.
+Spring Session events typically provide the Session ID via `getSessionId()` and may provide session attributes via `getSessionAttributes()` depending on the version's API.
 
-Session ID là khóa tương quan thuận tiện để tìm tài nguyên phụ. Tuy nhiên, không nên ghi ID này vào log công khai vì nó có thể được dùng như thông tin bearer để tiếp tục phiên.
+The Session ID is a convenient correlation key for locating auxiliary resources. However, never write this ID into public logs because it can act as a bearer credential to resume the session.
 
-Chỉ đọc các thuộc tính cần thiết. Không serialize hoặc ghi toàn bộ session attributes vào log hay message nếu chúng có thể chứa thông tin xác thực, dữ liệu cá nhân hoặc object lớn.
+Read only the attributes you need. Never serialize or log full session attributes into logs or messages if they can contain credentials, personal data, or large objects.
 
-### Phân biệt nguyên nhân kết thúc
+### Distinguishing Termination Causes
 
-Nếu chỉ cần dọn chung tài nguyên, listener nhận `SessionDestroyedEvent` thường là đủ. Nếu cần ghi nhận lý do kết thúc, có thể lắng nghe `SessionDeletedEvent` và `SessionExpiredEvent` riêng.
+If you only need general resource cleanup, a listener for `SessionDestroyedEvent` is usually sufficient. If you need to record the termination reason, you can listen separately for `SessionDeletedEvent` and `SessionExpiredEvent`.
 
-Cần tránh đăng ký cả listener cho lớp cơ sở và listener cho lớp con rồi thực hiện cùng một tác vụ hai lần. Event listener của Spring có thể khớp theo kiểu lớp cha; một event thuộc lớp con có thể kích hoạt cả hai handler.
+Avoid registering both a base-class listener and a subclass listener and executing the same work twice. Spring's event listener matching includes supertypes; a subclass event can trigger both handlers.
 
-Một cách tổ chức là dùng một service cleanup chung, còn listener cụ thể chỉ truyền vào Session ID và lý do. Nếu có nhiều handler, service cần idempotent để việc gọi lặp không gây tác động sai.
+One way to organize this is a shared cleanup service, with specific listeners passing in the Session ID and reason. If multiple handlers exist, the service must be idempotent so repeated calls do not cause harmful side effects.
 
-## 3. Luồng từ Redis expiration đến listener
+## 3. Flow from Redis Expiration to the Listener
 
-Với repository Redis có hỗ trợ session event, Spring Session có thể nhận thông báo từ Redis keyspace notifications khi key liên quan đến session bị xóa hoặc hết hạn.
+With a Redis repository that supports session events, Spring Session can receive notifications from Redis keyspace notifications when session-related keys are deleted or expire.
 
-Luồng khái quát:
+Conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -89,46 +89,46 @@ sequenceDiagram
     participant L as Session Lifecycle Listener
     participant X as External Resource Service
 
-    A->>R: Tạo hoặc cập nhật session
-    R->>D: Lưu session và TTL
-    Note over D: Session key hết hạn
+    A->>R: Create or update session
+    R->>D: Save session and TTL
+    Note over D: Session key expires
     D-->>R: Keyspace expiration notification
     R->>L: Publish SessionExpiredEvent
-    L->>X: Thu hồi tài nguyên theo Session ID
-    X-->>L: Xác nhận hoặc kết quả xử lý
+    L->>X: Reclaim resources by Session ID
+    X-->>L: Acknowledgement or processing result
 ~~~
 
-Với thao tác logout, repository có thể phát event xóa khi ứng dụng invalidate session. Với hết hạn tự động, Redis cần phát notification mà repository đang lắng nghe.
+On logout, the repository can publish a deletion event when the application invalidates the session. On automatic expiration, Redis must emit the notification the repository listens for.
 
-Không phải mọi repository Redis hoặc mọi cấu hình đều phát event giống nhau. Khả năng này thường gắn với repository hỗ trợ index/event như `RedisIndexedSessionRepository` và cấu hình listener tương ứng. Cần xác nhận repository thực tế của ứng dụng và phiên bản Spring Session.
+Not every Redis repository or configuration emits events the same way. This capability is typically tied to an index/event-capable repository such as `RedisIndexedSessionRepository` and corresponding listener configuration. Verify your application's actual repository and Spring Session version.
 
-### Redis keyspace notifications
+### Redis Keyspace Notifications
 
-Redis keyspace notifications là cơ chế publish/subscribe thông báo về các thay đổi trên key. Để nhận event expiration, Redis phải bật nhóm notification tương ứng.
+Redis keyspace notifications are a publish/subscribe mechanism announcing changes on keys. To receive expiration events, Redis must have the corresponding notification group enabled.
 
-Một cấu hình thường gặp trong tài liệu Spring Session là:
+A common configuration in Spring Session documentation is:
 
 ~~~text
 notify-keyspace-events Egx
 ~~~
 
-Các ký tự cấu hình biểu thị nhóm thông báo keyevent, lệnh generic và sự kiện expired. Cấu hình cụ thể cần đối chiếu tài liệu của phiên bản Spring Session/Redis đang dùng.
+These configuration characters represent keyevent notifications, generic commands, and expired events. Verify the exact configuration against the documentation of the Spring Session/Redis version in use.
 
-Có thể kiểm tra cấu hình trên Redis tự quản lý bằng:
+You can check the configuration on self-managed Redis with:
 
 ~~~text
 CONFIG GET notify-keyspace-events
 ~~~
 
-Một số Redis managed service không cho phép ứng dụng chạy lệnh `CONFIG SET`. Khi đó, quản trị viên cần bật notification qua cấu hình dịch vụ hoặc control plane của nhà cung cấp. Không nên giả định ứng dụng có thể tự thay đổi cấu hình server.
+Some managed Redis services do not allow applications to run `CONFIG SET`. In that case, an administrator must enable notifications via the provider's service settings or control plane. Do not assume the application can change server configuration on its own.
 
-Nếu keyspace notification không được bật hoặc listener không nhận được thông báo, dữ liệu session vẫn có thể hết hạn theo TTL, nhưng listener cleanup có thể không chạy. Đây là lý do cần có cơ chế dự phòng cho tài nguyên bên ngoài.
+If keyspace notifications are not enabled or the listener misses notifications, session data can still expire by TTL, yet cleanup listeners may not run. This is why fallback mechanisms are needed for external resources.
 
-## 4. Đăng ký listener bằng @EventListener
+## 4. Registering a Listener with @EventListener
 
-Một component Spring có thể nhận `SessionDestroyedEvent` bằng `@EventListener`.
+A Spring component can receive `SessionDestroyedEvent` using `@EventListener`.
 
-Ví dụ listener tối giản:
+Minimal listener example:
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -154,9 +154,9 @@ public class SessionDestroyedListener {
 }
 ~~~
 
-Listener chỉ nhận event, lấy định danh và giao công việc cho service. Cách tổ chức này giúp tách phần tích hợp Spring Session khỏi quy tắc cleanup của ứng dụng.
+The listener only receives the event, extracts the identifier, and delegates work to a service. This structure separates Spring Session integration from the application's cleanup rules.
 
-Một service có thể quản lý các thao tác thu hồi:
+A service can manage the reclamation operations:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -177,13 +177,13 @@ public class SessionResourceCleanupService {
 }
 ~~~
 
-`SessionResourceRepository` là abstraction do ứng dụng định nghĩa để xóa các bản ghi tài nguyên phụ theo Session ID. Nó có thể là repository JDBC, Redis key namespace riêng hoặc client gọi một dịch vụ quản lý tài nguyên.
+`SessionResourceRepository` is an application-defined abstraction for deleting auxiliary resource records by Session ID. It may be a JDBC repository, a dedicated Redis key namespace, or a client calling a resource management service.
 
-Ví dụ trên chỉ minh họa cấu trúc. Trong hệ thống thật, cần triển khai repository phù hợp với loại tài nguyên và bảo đảm thao tác xóa có thể chạy nhiều lần.
+The example above illustrates structure only. In a real system, implement a repository suited to the resource type and ensure deletion operations can run multiple times safely.
 
-### Lắng nghe riêng event hết hạn
+### Listening Specifically for Expiration Events
 
-Nếu ứng dụng chỉ muốn phản ứng với session hết hạn, có thể nhận `SessionExpiredEvent`:
+If the application only wants to react to expired sessions, it can listen for `SessionExpiredEvent`:
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -207,26 +207,26 @@ public class SessionExpiredListener {
 }
 ~~~
 
-Nếu đã có listener cho `SessionDestroyedEvent` thực hiện cùng cleanup, không nên thêm listener hết hạn này mà không thiết kế chống xử lý trùng. Hãy chọn một điểm nhận chung hoặc tách rõ tác vụ theo lý do kết thúc.
+If a `SessionDestroyedEvent` listener already performs the same cleanup, do not add this expiration listener without preventing duplicate execution. Choose one shared entry point or split tasks cleanly by termination reason.
 
-## 5. Liên kết tài nguyên ngoài với Session ID
+## 5. Associating External Resources with Session ID
 
-Muốn thu hồi tài nguyên khi session kết thúc, ứng dụng cần biết tài nguyên nào thuộc về Session ID nào.
+To reclaim resources when a session ends, the application needs to know which resources belong to which Session ID.
 
-Một mô hình phổ biến là lưu mapping:
+A common pattern is storing a mapping:
 
-| Session ID | Loại tài nguyên | Định danh tài nguyên |
+| Session ID | Resource type | Resource identifier |
 |---|---|---|
 | session-A | WebSocket | connection-101 |
 | session-A | Presence | user-presence-42 |
 | session-A | Subscription | subscription-8 |
 | session-B | WebSocket | connection-205 |
 
-Khi nhận event cho session-A, cleanup service tìm các mapping theo ID đó rồi thu hồi tài nguyên tương ứng.
+When receiving an event for `session-A`, the cleanup service looks up mappings for that ID and reclaims the corresponding resources.
 
-### Tạo mapping khi tài nguyên được mở
+### Creating Mappings When Resources Are Opened
 
-Ví dụ khi một kết nối WebSocket được xác thực bằng session, ứng dụng có thể ghi nhận liên kết giữa Session ID và connection ID:
+For example, when a WebSocket connection is authenticated with a session, the application can record the link between the Session ID and connection ID:
 
 ~~~java
 public void registerConnection(
@@ -236,27 +236,27 @@ public void registerConnection(
 }
 ~~~
 
-Khi socket đóng bình thường, ứng dụng cũng nên xóa mapping ngay. Event session destroyed là đường thu hồi bổ sung khi client mất kết nối bất ngờ hoặc phiên hết hạn.
+When the socket closes normally, the application should delete the mapping immediately as well. The session destroyed event serves as an additional reclamation path when a client disconnects unexpectedly or the session expires.
 
-Không nên lưu object socket, thread, executor hay connection thật vào session attributes. Chỉ lưu định danh hoặc metadata nhỏ trong registry do ứng dụng quản lý.
+Never store live socket objects, threads, executors, or real connections inside session attributes. Store only identifiers or small metadata in an application-managed registry.
 
-### Phạm vi theo session hay theo user?
+### Scoping by Session or by User?
 
-Một người dùng có thể đăng nhập từ nhiều thiết bị hoặc trình duyệt. Mỗi thiết bị có thể có session riêng. Nếu cleanup theo user ID, logout ở một thiết bị có thể vô tình đóng kết nối của các thiết bị còn lại.
+A user may log in from multiple devices or browsers. Each device can have its own session. If cleanup keys off user ID, logging out on one device could inadvertently close connections on other devices.
 
-Thông thường:
+Typically:
 
-- Dùng Session ID để thu hồi tài nguyên thuộc đúng phiên.
-- Dùng user ID để thống kê hoặc áp dụng chính sách toàn tài khoản.
-- Chỉ cleanup theo user ID khi nghiệp vụ yêu cầu logout mọi phiên hoặc thu hồi mọi kết nối của người dùng.
+- Use Session ID to reclaim resources belonging to that specific session.
+- Use user ID for statistics or account-wide policies.
+- Only clean up by user ID when business rules require logging out all sessions or revoking all user connections.
 
-Không nhầm một session với toàn bộ tài khoản người dùng.
+Do not confuse a single session with an entire user account.
 
-## 6. Ví dụ: thu hồi WebSocket và trạng thái presence
+## 6. Example: Reclaiming WebSockets and Presence State
 
-Giả sử ứng dụng có một dịch vụ quản lý kết nối. Mỗi kết nối WebSocket được gắn với Session ID đã xác thực.
+Suppose an application has a connection management service. Each WebSocket connection is linked to an authenticated Session ID.
 
-Khi session kết thúc, listener có thể yêu cầu dịch vụ đóng các kết nối được đăng ký cho ID đó:
+When the session ends, the listener can instruct the service to close connections registered under that ID:
 
 ~~~java
 @Service
@@ -280,74 +280,74 @@ public class WebSocketCleanupService {
 }
 ~~~
 
-Trong môi trường một instance, registry có thể nằm trong bộ nhớ. Nhưng khi ứng dụng chạy nhiều instance, kết nối WebSocket có thể đang được giữ ở một instance khác.
+In a single-instance environment, the registry might live in memory. When the application runs multiple instances, however, the WebSocket connection may be held by a different instance.
 
-Một listener chạy ở App A không thể đóng trực tiếp socket nằm trong bộ nhớ App B. Cần một cơ chế chia sẻ hoặc định tuyến:
+A listener running on App A cannot directly close a socket living in App B's memory. You need a sharing or routing mechanism:
 
-1. Registry dùng chung lưu Session ID, connection ID và instance đang giữ socket.
-2. Cleanup service phát lệnh đến instance sở hữu connection.
-3. Instance đó đóng socket cục bộ và xác nhận trạng thái.
-4. Mapping được xóa hoặc đánh dấu đã thu hồi.
+1. A shared registry stores Session ID, connection ID, and the instance holding the socket.
+2. The cleanup service dispatches a command to the instance owning the connection.
+3. That instance closes the local socket and confirms status.
+4. The mapping is deleted or marked reclaimed.
 
-Có thể dùng message broker, pub/sub, distributed registry hoặc một dịch vụ connection manager để chuyển lệnh đến đúng instance.
+You can use a message broker, pub/sub, a distributed registry, or a connection manager service to route commands to the right instance.
 
-### Presence và subscription
+### Presence and Subscriptions
 
-Tài nguyên presence thường có thể biểu diễn bằng một mapping hoặc lease có TTL. Khi session hết hạn, listener xóa mapping; TTL là lớp bảo vệ bổ sung nếu event bị bỏ lỡ.
+Presence resources can often be represented by a mapping or lease with a TTL. When the session expires, the listener deletes the mapping; the TTL acts as an extra safeguard if the event is missed.
 
-Subscription đến message broker cũng nên được quản lý theo định danh có thể thu hồi. Khi session kết thúc, cleanup service hủy subscription và xóa mapping. Nếu subscription nằm trong một dịch vụ bên ngoài, nên dùng API idempotent để lệnh hủy có thể gửi lại khi cần.
+Subscriptions to a message broker should also be managed by a revocable identifier. When the session ends, the cleanup service cancels the subscription and removes the mapping. If the subscription lives in an external service, use an idempotent API so cancellation commands can be resent if needed.
 
-## 7. Cleanup phải idempotent
+## 7. Cleanup Must Be Idempotent
 
-Trong hệ thống phân tán, không nên giả định một event chỉ được xử lý đúng một lần. Có thể xảy ra:
+In a distributed system, never assume an event is processed only once. Several scenarios can occur:
 
-- Event được phát lại hoặc listener nhận trùng.
-- Hai đường xử lý cùng yêu cầu cleanup, ví dụ logout và expiration.
-- Service ngoài đã xóa tài nguyên nhưng response bị mất.
-- Một instance xử lý xong nhưng không kịp ghi nhận kết quả.
-- Tác vụ retry gửi lại lệnh xóa.
+- The event is redelivered or a listener receives a duplicate.
+- Two paths request cleanup concurrently, such as logout and expiration.
+- The external service deleted the resource, but the response was lost.
+- An instance finished processing, but failed before recording the outcome.
+- A retry task resends the delete command.
 
-Idempotent nghĩa là gọi cùng thao tác nhiều lần vẫn đưa hệ thống về cùng trạng thái cuối.
+Idempotent means invoking the same operation multiple times leaves the system in the exact same final state.
 
-Ví dụ, câu lệnh xóa mapping theo Session ID nên chấp nhận trường hợp không còn mapping. API đóng connection nên trả kết quả hợp lệ cả khi connection đã đóng. API hủy subscription nên chấp nhận subscription không tồn tại.
+For example, deleting mappings by Session ID should tolerate the case where no mappings remain. Connection-closing APIs should succeed even if the connection is already closed. Subscription-canceling APIs should accept a nonexistent subscription.
 
-Một quy tắc thiết kế:
+A design rule:
 
 ~~~java
 public void cleanupBySessionId(String sessionId) {
-    // DELETE ... WHERE session_id = ? là thao tác có thể lặp lại.
+    // DELETE ... WHERE session_id = ? is a repeatable operation.
     resourceRepository.deleteAllBySessionId(sessionId);
 
-    // Hủy subscription theo ID; không lỗi nếu subscription đã bị hủy.
+    // Cancel subscription by ID; no error if already canceled.
     subscriptionService.cancelAllForSession(sessionId);
 }
 ~~~
 
-Nếu một thao tác không idempotent, cần khóa chống trùng hoặc lưu trạng thái xử lý theo event key. Không dựa vào biến boolean trong bộ nhớ của một instance vì instance khác không nhìn thấy biến đó.
+If an operation is not idempotent, use a deduplication lock or store processing state by event key. Do not rely on an in-memory boolean flag in one instance because other instances cannot see it.
 
-### Tránh xóa nhầm tài nguyên của phiên mới
+### Avoiding Accidental Deletion of a New Session's Resources
 
-Nếu một Session ID được thay đổi sau đăng nhập hoặc nâng quyền, ứng dụng cần hiểu mapping tài nguyên được gắn với ID cũ hay ID mới. Không nên giả định thay đổi ID luôn tương đương logout hoặc session bị phá hủy.
+If a Session ID changes after login or privilege escalation, the application must understand whether resource mappings are tied to the old ID or the new ID. Do not assume an ID change always equates to logout or session destruction.
 
-Nếu resource mapping phải tồn tại qua thao tác đổi ID, cần cập nhật mapping trong luồng đổi ID hoặc dùng một correlation ID nội bộ ổn định trong suốt vòng đời logic. Cleanup của session cũ không được xóa nhầm tài nguyên đã được chuyển sang định danh mới.
+If resource mappings must survive an ID change, update mappings during the ID rotation flow or use a stable internal correlation ID throughout the logical lifecycle. Cleanup of the old session must never mistakenly delete resources transferred to the new identifier.
 
-## 8. Không thực hiện công việc chậm trực tiếp trong listener
+## 8. Do Not Perform Slow Work Directly Inside the Listener
 
-Một listener có thể được gọi trong luồng xử lý event của Spring hoặc trong luồng nhận notification từ repository. Nếu listener thực hiện nhiều lời gọi mạng đồng bộ, thời gian xử lý event tăng và có thể làm chậm luồng nhận event.
+A listener may be invoked on Spring's event-processing thread or on the thread receiving notifications from the repository. If the listener performs many synchronous network calls, event processing time increases and can stall the notification intake flow.
 
-Tác vụ cleanup nên được phân loại:
+Cleanup tasks should be classified:
 
-| Loại công việc | Cách xử lý phù hợp |
+| Work type | Appropriate handling |
 |---|---|
-| Xóa một mapping nhỏ trong cùng database | Có thể xử lý trực tiếp nếu thao tác nhanh |
-| Xóa nhiều bản ghi hoặc cache phụ | Giao cho service, giới hạn thời gian và có metric |
-| Gọi API bên ngoài hoặc đóng socket ở instance khác | Phát lệnh đến worker hoặc message broker |
-| Nghiệp vụ bắt buộc không mất thông báo | Dùng cơ chế message bền vững, retry và đối soát |
-| Công việc có thể hoàn tất bằng TTL | Dùng TTL làm dự phòng, event chỉ giúp thu hồi sớm |
+| Deleting a small mapping in the same database | Can be handled directly if the operation is fast |
+| Deleting many records or secondary caches | Delegate to a service with timeouts and metrics |
+| Calling external APIs or closing sockets on another instance | Dispatch a command to a worker or message broker |
+| Mandatory business work that cannot lose messages | Use durable messaging, retries, and reconciliation |
+| Work that can finish via TTL | Use TTL as fallback; events only accelerate reclamation |
 
-Có thể dùng `@Async` cho công việc không yêu cầu bảo đảm giao nhận bền vững, nhưng cần hiểu rằng executor trong bộ nhớ không phải message broker. Nếu ứng dụng dừng trước khi task chạy, task có thể mất.
+You can use `@Async` for work that does not require durable delivery guarantees, but understand that an in-memory executor is not a message broker. If the application stops before the task runs, the task can be lost.
 
-Ví dụ chỉ minh họa việc chuyển tác vụ sang executor:
+Example illustrating only offloading work to an executor:
 
 ~~~java
 import org.springframework.scheduling.annotation.Async;
@@ -358,200 +358,199 @@ public class AsyncSessionCleanupService {
 
     @Async
     public void cleanup(String sessionId) {
-        // Thực hiện cleanup có giới hạn thời gian và idempotent.
+        // Perform time-bounded and idempotent cleanup.
     }
 }
 ~~~
 
-Để dùng `@Async`, ứng dụng cần bật async processing và cấu hình executor phù hợp. Với tác vụ quan trọng, nên phát command vào hàng đợi bền vững thay vì chỉ dùng async executor.
+To use `@Async`, the application must enable async processing and configure an appropriate executor. For critical tasks, publish a command to a durable queue instead of relying solely on an async executor.
 
-## 9. Redis expiration event không phải thông điệp bền vững
+## 9. Redis Expiration Events Are Not Durable Messages
 
-Redis keyspace notifications được phát qua publish/subscribe. Cơ chế này giúp ứng dụng nhận biết key đã hết hạn hoặc bị xóa, nhưng không phải một log sự kiện bền vững có thể phát lại toàn bộ khi consumer mất kết nối.
+Redis keyspace notifications are emitted via publish/subscribe. This mechanism helps applications learn that a key expired or was deleted, but it is not a durable event log capable of replaying everything when a consumer disconnects.
 
-Nếu listener container hoặc ứng dụng không hoạt động tại thời điểm notification được phát, cleanup event có thể bị bỏ lỡ. Khi đó, session key vẫn có thể hết hạn, nhưng tài nguyên bên ngoài có thể còn tồn tại.
+If the listener container or application is down when a notification is emitted, the cleanup event can be missed. In that case, the session key still expires, while external resources may remain alive.
 
-Do đó, hãy kết hợp event với các biện pháp dự phòng:
+Therefore, combine events with fallback measures:
 
-- Đặt TTL cho resource phụ nếu tài nguyên có thể tự hết hạn.
-- Dùng lease có thời hạn thay cho trạng thái presence tồn tại vô hạn.
-- Chạy reconciliation job để tìm mapping gắn với session không còn hợp lệ.
-- Có API cleanup có thể retry và idempotent.
-- Theo dõi số event nhận được, số cleanup thành công, lỗi và độ trễ.
-- Nếu cần bảo đảm giao nhận, chuyển tác vụ sang message broker hoặc outbox có lưu trữ bền vững.
+- Set TTLs on auxiliary resources when those resources can expire on their own.
+- Use bounded leases instead of infinite-lifetime presence records.
+- Run a reconciliation job to locate mappings attached to sessions that are no longer valid.
+- Provide retryable and idempotent cleanup APIs.
+- Track counts of received events, successful cleanups, errors, and latency.
+- If delivery guarantees are needed, offload work to a message broker or durable outbox.
 
-### TTL dự phòng cho tài nguyên phụ
+### Fallback TTL for Auxiliary Resources
 
-Ví dụ, một mapping presence có thể có TTL ngắn và được gia hạn khi session còn hoạt động. Nếu listener không nhận event, mapping vẫn tự hết hạn.
+For example, a presence mapping can have a short TTL and be renewed while the session stays active. If the listener misses the event, the mapping still expires automatically.
 
 ~~~text
-Session TTL:       30 phút
-Presence lease:    35 phút
-Cleanup event:     Xóa presence ngay khi session kết thúc
-Reconciliation:    Tìm và dọn mapping quá hạn còn sót
+Session TTL:       30 minutes
+Presence lease:    35 minutes
+Cleanup event:     Delete presence immediately when session ends
+Reconciliation:    Find and clean up leftover overdue mappings
 ~~~
 
-Thời hạn minh họa cần được chọn theo yêu cầu sản phẩm. TTL resource không nên ngắn hơn mức ứng dụng cho phép người dùng hoạt động bình thường, nếu không trạng thái phụ có thể biến mất khi session vẫn còn hợp lệ.
+Illustrative durations must be chosen to match product requirements. A resource TTL should not be shorter than the duration the application allows a user to stay normally active, or auxiliary state could vanish while the session is still valid.
 
-## 10. Xử lý lỗi và retry
+## 10. Error Handling and Retries
 
-Cleanup có thể thất bại vì dịch vụ ngoài không khả dụng, timeout, lỗi mạng hoặc dữ liệu mapping không còn tồn tại.
+Cleanup can fail because an external service is unavailable, times out, hits network errors, or the mapping data no longer exists.
 
-Một chiến lược xử lý nên xác định:
+A handling strategy should specify:
 
-1. Lỗi nào có thể retry, ví dụ timeout tạm thời hoặc HTTP 5xx.
-2. Lỗi nào không cần retry, ví dụ tài nguyên đã được xóa.
-3. Số lần retry và khoảng backoff.
-4. Cách ghi nhận command đã xử lý.
-5. Cách chuyển tác vụ thất bại kéo dài sang dead-letter queue hoặc danh sách cần đối soát.
-6. Metric và cảnh báo cho cleanup bị tồn đọng.
+1. Which errors are retryable, such as transient timeouts or HTTP 5xx.
+2. Which errors need no retry, such as a resource already deleted.
+3. Retry counts and backoff intervals.
+4. How completed commands are recorded.
+5. How persistently failing tasks move to a dead-letter queue or reconciliation list.
+6. Metrics and alerts for backlogged cleanups.
 
-Không retry vô hạn trong listener. Retry đồng bộ có thể giữ luồng xử lý lâu và làm tắc listener container. Với công việc bên ngoài, phát một command có khóa idempotency đến worker thường dễ kiểm soát hơn.
+Never retry indefinitely inside the listener. Synchronous retries can tie up processing threads and stall the listener container. For external work, emitting a command with an idempotency key to a worker is usually easier to control.
 
-Một event cleanup có thể được biểu diễn thành command nhỏ:
+A cleanup event can be represented as a small command:
 
 ~~~java
 public record CleanupSessionResources(String sessionId) {
 }
 ~~~
 
-Command chỉ nên chứa dữ liệu cần thiết để tìm tài nguyên. Không gửi toàn bộ session attributes nếu worker không cần chúng.
+The command should carry only the data needed to locate resources. Do not send full session attributes if workers do not need them.
 
-Nếu dùng message broker, message có thể được giao nhiều lần. Consumer vẫn phải idempotent và chỉ đánh dấu hoàn tất sau khi tác vụ được xử lý theo chính sách của hệ thống.
+If using a message broker, messages may be delivered multiple times. Consumers must remain idempotent and mark completion only after processing succeeds according to system policy.
 
-## 11. Đăng ký event listener và cấu hình Redis cần kiểm tra
+## 11. Event Listener Registration and Redis Checks to Verify
 
-Để cleanup theo event hết hạn hoạt động, hãy xác minh toàn bộ đường đi:
+For expiration-event cleanup to work, verify the entire path:
 
-- Ứng dụng đang dùng repository Redis có hỗ trợ phát event session cần thiết.
-- Redis keyspace notifications cho expiration đã được bật.
-- Listener container và connection đến Redis hoạt động.
-- Spring application context đã đăng ký listener.
-- Session timeout và TTL được cấu hình đúng.
-- Listener dùng đúng event class và lấy Session ID đúng cách.
-- Resource registry có mapping theo Session ID.
-- Cleanup service có thể được gọi lặp lại và có timeout hợp lý.
+- The application uses a Redis repository that supports publishing the required session events.
+- Redis keyspace notifications for expiration are enabled.
+- The listener container and connection to Redis are healthy.
+- The Spring application context has registered the listener.
+- Session timeouts and TTLs are configured accurately.
+- The listener uses the right event class and extracts the Session ID properly.
+- The resource registry stores mappings keyed by Session ID.
+- The cleanup service is repeatable and uses reasonable timeouts.
 
-Không nên chỉ nhìn thấy key Redis đã biến mất rồi kết luận listener đã chạy. Cần quan sát event và xác minh trạng thái tài nguyên ngoài thực tế.
+Do not conclude the listener ran merely because a Redis key disappeared. Observe the event and verify actual external resource state.
 
-## 12. Kiểm thử SessionDestroyedEvent và cleanup
+## 12. Testing SessionDestroyedEvent and Cleanup
 
-Nên có unit test cho cleanup service và integration test cho event được phát từ repository.
+Include unit tests for the cleanup service and integration tests for events emitted by the repository.
 
-### Unit test cho cleanup service
+### Unit Tests for the Cleanup Service
 
-Kiểm tra các trường hợp:
+Test cases to cover:
 
-- Có nhiều tài nguyên gắn với một Session ID.
-- Không có tài nguyên nào.
-- Tài nguyên đã bị xóa trước đó.
-- Cùng lệnh cleanup được gọi nhiều lần.
-- Một dịch vụ ngoài tạm thời lỗi.
+- Multiple resources attached to one Session ID.
+- Zero resources attached.
+- Resources already deleted earlier.
+- Same cleanup command called multiple times.
+- An external service failing temporarily.
 
-Kết quả cần bảo đảm việc gọi lặp không làm phát sinh lỗi nghiệp vụ hoặc xóa nhầm tài nguyên của session khác.
+Ensure repeated invocations produce no business errors and never delete resources belonging to another session.
 
-### Integration test cho session bị xóa
+### Integration Test for Deleted Sessions
 
-1. Khởi động Spring context có Spring Session Redis.
-2. Tạo session và ghi thuộc tính.
-3. Đăng ký listener test để thu event.
-4. Gọi invalidate hoặc endpoint logout.
-5. Xác minh event xóa hoặc event destroyed được nhận theo repository.
-6. Xác minh resource registry không còn tài nguyên gắn với Session ID đó.
+1. Start the Spring context with Spring Session Redis.
+2. Create a session and write attributes.
+3. Register a test listener to capture events.
+4. Call invalidate or the logout endpoint.
+5. Verify the deletion or destroyed event is received per repository behavior.
+6. Verify the resource registry no longer holds resources tied to that Session ID.
 
-### Integration test cho session hết hạn
+### Integration Test for Expired Sessions
 
-1. Dùng Redis thật hoặc Testcontainers.
-2. Cấu hình timeout ngắn trong test.
-3. Bảo đảm Redis keyspace notifications được bật.
-4. Tạo session và ghi resource mapping có TTL.
-5. Chờ có giới hạn đến khi nhận event hết hạn.
-6. Xác minh cleanup đã chạy và tài nguyên ngoài được thu hồi.
-7. Nếu event không được phát theo repository đang dùng, xác minh hành vi hết hạn của session và ghi nhận giới hạn hỗ trợ.
+1. Use real Redis or Testcontainers.
+2. Configure a short timeout in the test.
+3. Ensure Redis keyspace notifications are enabled.
+4. Create a session and record a resource mapping with a TTL.
+5. Wait with bounded timeout until the expiration event is received.
+6. Verify cleanup ran and external resources were reclaimed.
+7. If the repository in use does not publish events, verify session expiration behavior and document the support boundary.
 
-Dùng polling có giới hạn hoặc cơ chế await thay vì một lần sleep cố định rồi giả định event đã đến. Thời điểm Redis phát notification có thể khác thời điểm TTL đạt đến.
+Use bounded polling or an await utility rather than a single fixed sleep assuming the event has already arrived. When Redis emits a notification can differ from when the TTL deadline arrives.
 
-### Integration test nhiều instance
+### Multi-Instance Integration Test
 
-Khởi động hai application instance dùng chung Redis. Tạo session ở App A, đăng ký tài nguyên ở App B hoặc một resource service dùng chung, sau đó làm session hết hạn. Xác minh event được xử lý và lệnh cleanup đến đúng instance hoặc dịch vụ đang sở hữu tài nguyên.
+Start two application instances sharing Redis. Create a session on App A, register a resource on App B or a shared resource service, then let the session expire. Verify the event is handled and the cleanup command reaches the right instance or service owning the resource.
 
-Test này đặc biệt quan trọng với WebSocket hoặc connection local, vì listener ở một instance không thể trực tiếp truy cập bộ nhớ của instance khác.
+This test is especially critical for WebSockets or local connections, because a listener on one instance cannot directly access another instance's memory.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-**Chỉ cleanup khi logout.**  
-Session có thể hết hạn mà không đi qua endpoint logout. Hãy xử lý cả event hết hạn hoặc có cơ chế đối soát.
+**Cleaning up only on logout.**  
+Sessions can expire without going through the logout endpoint. Handle expiration events as well or maintain a reconciliation mechanism.
 
-**Cho rằng mọi Redis repository đều phát cùng loại event.**  
-Khả năng phát event phụ thuộc implementation và cấu hình. Xác minh repository đang dùng và kiểm thử tích hợp.
+**Assuming every Redis repository emits the same events.**  
+Event emission depends on implementation and configuration. Verify your repository and write integration tests.
 
-**Redis không phát expiration notification.**  
-Kiểm tra cấu hình keyspace notifications và quyền quản trị Redis. Redis managed có thể yêu cầu bật qua control plane.
+**Redis does not emit expiration notifications.**  
+Check keyspace notification configuration and Redis admin privileges. Managed Redis may require enabling via the control plane.
 
-**Listener xóa tài nguyên của cả user.**  
-Một người có thể có nhiều session. Thông thường cleanup nên giới hạn theo Session ID.
+**Listener deletes resources for the whole user.**  
+One user can have multiple sessions. Cleanup should usually be scoped by Session ID.
 
-**Listener gọi API ngoài đồng bộ và bị treo.**  
-Đặt timeout, giới hạn công việc trong listener và chuyển tác vụ dài sang worker hoặc message broker.
+**Listener makes synchronous external API calls and hangs.**  
+Set timeouts, keep listener work minimal, and offload long tasks to workers or a message broker.
 
-**Event bị bỏ lỡ nhưng tài nguyên tồn tại vô hạn.**  
-Dùng TTL/lease dự phòng, reconciliation job và metric theo dõi tài nguyên mồ côi.
+**Event is missed and resources live forever.**  
+Use fallback TTLs/leases, reconciliation jobs, and metrics tracking orphaned resources.
 
-**Cleanup chạy nhiều lần gây lỗi.**  
-Thiết kế thao tác idempotent, dùng idempotency key hoặc trạng thái xử lý dùng chung.
+**Duplicate cleanup runs cause failures.**  
+Design idempotent operations, using idempotency keys or shared processing state.
 
-**Dùng SessionDestroyedEvent để thay thế audit logout.**  
-Event hết hạn và event xóa có thể có nguyên nhân khác nhau; application event cũng không bảo đảm lưu bền vững. Audit quan trọng nên được ghi trong luồng nghiệp vụ hoặc cơ chế bền vững riêng.
+**Using SessionDestroyedEvent as a substitute for logout auditing.**  
+Expiration and deletion events have different causes; application events also lack durable persistence. Critical audits should be recorded in the business flow or a separate durable mechanism.
 
-## 14. Checklist thiết kế cleanup tài nguyên bên ngoài
+## 14. External Resource Cleanup Design Checklist
 
-Trước khi triển khai, hãy xác nhận:
+Before deploying, confirm:
 
-- Tài nguyên nào được liên kết với session?
-- Mapping được lưu ở đâu và có thể tra cứu bằng Session ID không?
-- Tài nguyên có thể tự hết hạn bằng TTL hoặc lease không?
-- Listener có nhận cả xóa chủ động và hết hạn không?
-- Redis keyspace notifications đã được bật và kiểm thử chưa?
-- Cleanup có idempotent không?
-- Listener có thực hiện lời gọi mạng dài không?
-- Tài nguyên có thể nằm trên instance khác không?
-- Có message broker hoặc cơ chế retry cho tác vụ quan trọng không?
-- Có reconciliation job để dọn tài nguyên mồ côi không?
-- Có metric, log đã che Session ID và cảnh báo lỗi cleanup không?
+- Which resources are linked to a session?
+- Where is the mapping stored and can it be queried by Session ID?
+- Can the resources expire on their own via a TTL or lease?
+- Does the listener receive both explicit deletion and expiration?
+- Have Redis keyspace notifications been enabled and tested?
+- Is cleanup idempotent?
+- Does the listener make long network calls?
+- Could resources reside on a different instance?
+- Is there a message broker or retry mechanism for critical tasks?
+- Is there a reconciliation job to clean up orphaned resources?
+- Are metrics, Session-ID-masked logs, and cleanup failure alerts in place?
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. `SessionDestroyedEvent` biểu diễn điều gì?
-2. `SessionDeletedEvent` và `SessionExpiredEvent` khác nhau như thế nào?
-3. Vì sao listener nhận lớp cơ sở có thể xử lý chung nhiều loại kết thúc session?
-4. Redis keyspace notifications hỗ trợ phát hiện điều gì?
-5. Vì sao expiration event không phải message bền vững?
-6. Làm thế nào để liên kết WebSocket hoặc subscription với một session?
-7. Vì sao cleanup nên idempotent?
-8. Vì sao listener ở App A không thể tự đóng socket đang nằm trong bộ nhớ App B?
-9. TTL dự phòng và reconciliation job giúp xử lý trường hợp nào?
-10. Khi nào nên chuyển cleanup sang message broker?
-11. Vì sao không nên ghi Session ID hoặc toàn bộ session attributes vào log?
-12. Cần kiểm thử những gì để xác minh tài nguyên ngoài được thu hồi khi session hết hạn?
+1. What does `SessionDestroyedEvent` represent?
+2. How do `SessionDeletedEvent` and `SessionExpiredEvent` differ?
+3. Why can a listener for the base class handle multiple session termination types uniformly?
+4. What do Redis keyspace notifications help detect?
+5. Why are expiration events not durable messages?
+6. How do you associate a WebSocket or subscription with a session?
+7. Why should cleanup be idempotent?
+8. Why cannot a listener on App A directly close a socket held in App B's memory?
+9. What scenarios do fallback TTLs and reconciliation jobs help handle?
+10. When should cleanup be offloaded to a message broker?
+11. Why should Session IDs or full session attributes never be written to logs?
+12. What should you test to verify external resources are reclaimed when a session expires?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Đây là lớp event biểu diễn một session đã kết thúc.
-2. Deleted thường do thao tác xóa hoặc invalidate; expired do session vượt thời hạn không hoạt động.
-3. Hai event kết thúc cụ thể là các dạng của lớp cơ sở, nên listener có thể nhận chúng qua kiểu cha.
-4. Chúng cho phép ứng dụng nhận notification khi key Redis bị xóa hoặc hết hạn, nếu cấu hình phù hợp.
-5. Pub/sub không lưu event để phát lại đầy đủ khi consumer mất kết nối.
-6. Lưu mapping từ Session ID đến connection ID hoặc resource ID trong registry có thể truy cập từ instance cần cleanup.
-7. Vì event hoặc command có thể được xử lý lặp, retry hoặc đến từ nhiều đường xử lý.
-8. Socket thuộc bộ nhớ và runtime của App B; App A cần gửi lệnh qua registry hoặc message broker đến đúng instance.
-9. Chúng giúp thu hồi tài nguyên khi event bị bỏ lỡ hoặc cleanup chưa hoàn tất.
-10. Khi cleanup gọi dịch vụ ngoài, cần retry hoặc không được phép mất tác vụ.
-11. Session ID là bí mật dạng bearer; session attributes có thể chứa dữ liệu nhạy cảm.
-12. Dùng Redis thật, bật notification, tạo session/resource mapping, chờ event, xác minh cleanup và kiểm thử retry/idempotency.
+1. It is the event class representing that a session has ended.
+2. Deleted usually stems from explicit deletion or invalidation; expired stems from the session exceeding its inactivity limit.
+3. Both concrete termination events are subtypes of the base class, so a listener can receive both via the parent type.
+4. They allow applications to receive notifications when Redis keys are deleted or expire, if configured appropriately.
+5. Pub/sub does not store events for complete replay when a consumer loses its connection.
+6. Store a mapping from Session ID to connection ID or resource ID in a registry accessible from whichever instance performs cleanup.
+7. Because events or commands can be processed repeatedly, retried, or arrive from multiple paths.
+8. The socket belongs to App B's memory and runtime; App A must send a command via a registry or message broker to the owning instance.
+9. They help reclaim resources when events are missed or cleanup does not finish.
+10. When cleanup calls external services, requires retries, or cannot afford dropped tasks.
+11. Session IDs are bearer secrets; session attributes may contain sensitive data.
+12. Use real Redis, enable notifications, create session/resource mappings, wait for the event, verify cleanup, and test retries/idempotency.
 
-## Kết luận
+## Conclusion
 
-`SessionDestroyedEvent` là điểm tích hợp để ứng dụng thu hồi tài nguyên gắn với một session sau khi phiên bị xóa hoặc hết hạn. Listener có thể nhận event bằng `@EventListener`, lấy Session ID và chuyển công việc cho service cleanup. Các tài nguyên như WebSocket, presence, subscription và dữ liệu tạm cần được liên kết rõ với Session ID để thu hồi đúng phạm vi.
+`SessionDestroyedEvent` is the integration point for applications to reclaim resources tied to a session after it is deleted or expires. A listener can receive the event with `@EventListener`, extract the Session ID, and hand the work off to a cleanup service. Resources such as WebSockets, presence, subscriptions, and temporary data must be clearly linked to the Session ID for properly scoped reclamation.
 
-Trong môi trường Redis, event hết hạn phụ thuộc repository có hỗ trợ event và cấu hình keyspace notifications. Vì notification pub/sub có thể bị bỏ lỡ, cleanup quan trọng cần idempotent, có TTL hoặc lease dự phòng, retry và reconciliation. Với tài nguyên nằm trên instance khác hoặc dịch vụ bên ngoài, hãy định tuyến lệnh qua registry hoặc message broker; không để listener đồng bộ thực hiện công việc mạng kéo dài. Event giúp thu hồi sớm, còn chính sách kiểm tra session hợp lệ và cơ chế lưu bền vững vẫn phải được thiết kế riêng.
-
+In a Redis environment, expiration events depend on an event-capable repository and keyspace notification configuration. Because pub/sub notifications can be missed, critical cleanup must be idempotent and paired with fallback TTLs or leases, retries, and reconciliation. For resources residing on another instance or external service, route commands through a registry or message broker; never let a synchronous listener execute prolonged network work. Events enable prompt reclamation, while session validity checks and durable persistence must still be designed separately.

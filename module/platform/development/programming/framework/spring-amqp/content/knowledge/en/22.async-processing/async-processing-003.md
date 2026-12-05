@@ -1,32 +1,32 @@
-# Tự chọn MANUAL ack theo loại trả về và phiên bản hỗ trợ
+# Auto-Selecting MANUAL Ack by Return Type and Supported Versions
 
-## 1. Vấn đề: Listener đã trả về nhưng công việc vẫn đang chạy
+## 1. The Problem: The Listener Has Returned, but Work Is Still Running
 
-Trong **Spring AMQP**, `@RabbitListener` thường xử lý một message trên luồng do listener container quản lý. Với phương thức đồng bộ, container biết khá rõ khi nào việc xử lý kết thúc: method trả về bình thường hoặc ném exception. Tuy nhiên, khi method **trả về một kết quả bất đồng bộ** như `CompletableFuture<?>` hay `Mono<?>`, việc method trả về chỉ có nghĩa là *đã bàn giao công việc*, chưa có nghĩa là công việc đã thành công.
+In **Spring AMQP**, `@RabbitListener` typically processes a message on a thread managed by the listener container. For synchronous methods, the container knows clearly when processing finishes: the method returns normally or throws an exception. However, when a method **returns an asynchronous result** such as `CompletableFuture<?>` or `Mono<?>`, returning from the method only means *the work has been handed off*, not that the work has succeeded.
 
-Ví dụ: hệ thống nhận yêu cầu lập hóa đơn từ queue `invoice.jobs`. Listener chuyển yêu cầu sang một executor và trả về `CompletableFuture<Void>` ngay. Tác vụ thực tế có thể mất vài giây để gọi dịch vụ khác và lưu cơ sở dữ liệu. Nếu message được xác nhận (ack) ngay lúc method trả về, một lỗi xảy ra sau đó có thể làm mất cơ hội xử lý lại.
+For example, a system receives invoice generation requests from the `invoice.jobs` queue. The listener delegates the request to an executor and immediately returns `CompletableFuture<Void>`. The actual task might take several seconds to call another service and persist to a database. If the message is acknowledged (acked) as soon as the method returns, a failure occurring afterward can forfeit the opportunity to reprocess it.
 
-Spring AMQP giải quyết tình huống này bằng cơ chế **xác nhận message khi kết quả bất đồng bộ hoàn tất**. Các bản phát hành có hỗ trợ nhận biết kiểu trả về có thể **tự chọn `AcknowledgeMode.MANUAL`** cho listener bất đồng bộ.
+Spring AMQP solves this with a mechanism that **acknowledges the message when the asynchronous result completes**. Releases with return-type detection can **automatically select `AcknowledgeMode.MANUAL`** for asynchronous listeners.
 
-> Phân biệt: đây là **Spring AMQP tự quản lý ack/nack sau khi async result hoàn tất**, dù tên mode là `MANUAL`. Ứng dụng thông thường **không tự gọi `Channel.basicAck()`** trong listener trả về `CompletableFuture` hoặc `Mono` đã được Spring hỗ trợ.
+> Distinction: this is **Spring AMQP itself managing ack/nack after the async result completes**, even though the mode name is `MANUAL`. Normal application code **does not call `Channel.basicAck()` directly** inside a listener returning a Spring-supported `CompletableFuture` or `Mono`.
 
-### Phạm vi bài học
+### Lesson Scope
 
-Nội dung thuộc chương **Xử lý bất đồng bộ** của module **SPRING_AMQP**: tích hợp RabbitMQ qua `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding và cách xử lý lỗi, retry, dead-letter, quan sát hệ thống để xây dựng quy trình bất đồng bộ đáng tin cậy. Trọng tâm của bài là quan hệ giữa **kiểu trả về của listener, thời điểm ack và phiên bản Spring AMQP**.
+This content belongs to the **Asynchronous Processing** chapter of the **SPRING_AMQP** module: integrating RabbitMQ via `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, and handling errors, retries, dead-lettering, and system observability to build reliable asynchronous workflows. The focus of this lesson is the relationship between **listener return type, ack timing, and Spring AMQP version**.
 
-## 2. Ba chế độ acknowledgment và thời điểm hoàn tất
+## 2. Three Acknowledgement Modes and Completion Timing
 
-Đừng nhầm `AcknowledgeMode.AUTO` của Spring với *auto-ack* trong giao thức RabbitMQ.
+Do not confuse Spring's `AcknowledgeMode.AUTO` with *auto-ack* in the RabbitMQ protocol.
 
-| Chế độ Spring AMQP | Ai quyết định ack? | Thời điểm và lưu ý |
+| Spring AMQP mode | Who decides ack? | Timing and notes |
 | --- | --- | --- |
-| `AUTO` | Listener container | Với listener **đồng bộ**, container ack khi xử lý hoàn tất bình thường; nếu lỗi, container quyết định reject/nack theo cấu hình. Đây thường là mặc định. |
-| `MANUAL` | Listener hoặc hạ tầng async của Spring | Với listener `void`/đồng bộ đặt MANUAL, ứng dụng phải tự ack/nack. Với **async return được hỗ trợ**, Spring ack/nack khi kết quả async hoàn tất. |
-| `NONE` | RabbitMQ coi message đã được nhận (auto-ack ở giao thức) | Không có ack từ consumer để broker chờ; không thích hợp khi muốn khôi phục công việc lỗi dựa trên unacked message. |
+| `AUTO` | Listener container | For **synchronous** listeners, the container acks when processing finishes normally; on error, the container decides reject/nack per configuration. This is usually the default. |
+| `MANUAL` | Listener or Spring's async infrastructure | For `void`/sync listeners configured as MANUAL, the application must ack/nack itself. For **supported async returns**, Spring acks/nacks when the async result completes. |
+| `NONE` | RabbitMQ considers the message received (protocol auto-ack) | There is no consumer ack for the broker to wait on; unsuitable when you want to recover failed work based on unacked messages. |
 
-Một message ở trạng thái **unacked** là message broker đã chuyển tới consumer nhưng chưa nhận xác nhận cuối cùng. Với listener async, message có thể ở trạng thái này trong suốt thời gian `Future`/`Mono` đang thực hiện. Nếu kết nối bị mất trước ack, RabbitMQ thường có thể phân phối lại message chưa ack khi consumer phục hồi; vì thế tác vụ phải hỗ trợ **idempotency** (xử lý lặp không gây tác dụng sai).
+An **unacked** message is one the broker has delivered to a consumer without yet receiving final confirmation. With an async listener, a message can remain in this state for the entire duration of the `Future`/`Mono` execution. If the connection drops before ack, RabbitMQ can generally redeliver unacked messages when a consumer recovers; therefore, tasks must support **idempotency** (safe repeated processing without wrong side effects).
 
-### Vòng đời của một listener async
+### Lifecycle of an Async Listener
 
 ```mermaid
 sequenceDiagram
@@ -35,56 +35,56 @@ sequenceDiagram
     participant L as @RabbitListener
     participant T as Async task
     P->>B: Publish message
-    B->>L: Deliver message (chưa ack)
-    L->>T: Bắt đầu tác vụ bất đồng bộ
-    L-->>B: Trả về CompletableFuture / Mono
-    Note over B,L: Message tiếp tục ở trạng thái unacked
-    alt Task thành công
-        T-->>L: Async result hoàn tất
-        L->>B: Spring gửi basicAck
-    else Task thất bại
-        T-->>L: Async result hoàn tất với lỗi
-        L->>B: Spring gửi nack/reject theo chính sách
-        Note over B: Có thể requeue hoặc dead-letter
+    B->>L: Deliver message (unacked)
+    L->>T: Start async task
+    L-->>B: Return CompletableFuture / Mono
+    Note over B,L: Message remains in unacked state
+    alt Task succeeds
+        T-->>L: Async result completes
+        L->>B: Spring sends basicAck
+    else Task fails
+        T-->>L: Async result completes with error
+        L->>B: Spring sends nack/reject per policy
+        Note over B: May requeue or dead-letter
     end
 ```
 
-Sơ đồ diễn tả hành vi **của hạ tầng Spring AMQP với kiểu trả về async được hỗ trợ**. Nó không có nghĩa method ứng dụng phải tự gọi `basicAck` sau khi `Future` hoàn tất.
+The diagram illustrates the behavior **of Spring AMQP's infrastructure with supported async return types**. It does not mean the application method should manually call `basicAck` after the `Future` finishes.
 
-## 3. Spring AMQP tự chọn MANUAL từ phiên bản nào?
+## 3. From Which Version Does Spring AMQP Auto-Select MANUAL?
 
-**Mốc phiên bản cần nhớ:** tính năng tự chuyển acknowledgment mode sang `MANUAL` khi phát hiện kiểu trả về async được bổ sung ở **2.2.21, 2.3.13 và 2.4.1**, tương ứng với ba nhánh bảo trì. Các bản 3.x/4.x cũng có cơ chế này. Các mốc không phải là ba điều kiện phải cùng thỏa mãn: chỉ cần bản đang chạy thuộc một nhánh **từ mốc hỗ trợ của chính nhánh đó trở lên**.
+**Version milestones to remember:** automatic switching of the acknowledgment mode to `MANUAL` when an async return type is detected was added in **2.2.21, 2.3.13, and 2.4.1**, corresponding to the three maintenance branches. Versions 3.x/4.x also include this mechanism. These milestones are not three conditions that must all be satisfied together: the running release simply needs to belong to a branch **from that branch's own support milestone onward**.
 
-| Phiên bản Spring AMQP | Kiểu trả về async đáng chú ý | Có tự chọn `MANUAL`? | Cách dùng |
+| Spring AMQP version | Notable async return types | Auto-selects `MANUAL`? | How to use |
 | --- | --- | --- | --- |
-| Trước 2.1 | Chưa có cơ chế async return `@RabbitListener` nêu trong bài | Không | Dùng listener đồng bộ hoặc tự quản lý ack với `Channel`. |
-| 2.1.x | `ListenableFuture<?>`, `Mono<?>` | **Không** | Cấu hình `AcknowledgeMode.MANUAL` rõ ràng tại listener container factory. |
-| 2.2.0–2.2.20 | `ListenableFuture<?>`, `Mono<?>` | **Không** | Cấu hình `MANUAL` rõ ràng. |
-| 2.2.21+ | Các kiểu async được nhánh 2.2 hỗ trợ | **Có** | Spring nhận diện kiểu trả về để đặt `MANUAL`. |
-| 2.3.0–2.3.12 | `ListenableFuture<?>`, `Mono<?>` | **Không** | Cấu hình `MANUAL` rõ ràng. |
-| 2.3.13+ | Các kiểu async được nhánh 2.3 hỗ trợ | **Có** | Tự chuyển sang `MANUAL` khi phát hiện. |
-| 2.4.0 | `ListenableFuture<?>`, `Mono<?>` | **Không** | Cấu hình `MANUAL` rõ ràng. |
-| 2.4.1–2.4.6 | `ListenableFuture<?>`, `Mono<?>` | **Có** | Tự chọn `MANUAL`, nhưng chưa hỗ trợ `CompletableFuture<?>` như async return. |
-| 2.4.7+ | Bổ sung `CompletableFuture<?>` | **Có** | Ưu tiên `CompletableFuture` trên Java mới. |
-| 2.4.16+ | Bổ sung Kotlin `suspend` trên nhánh 2.4 | **Có** | Cần dependency coroutine phù hợp. |
-| 3.0.0–3.0.4 | `CompletableFuture<?>`, `Mono<?>`; bỏ `ListenableFuture<?>` | **Có** | Chưa có hỗ trợ Kotlin `suspend` như các bản 3.0.5+. |
-| 3.0.5+ và 4.x | `CompletableFuture<?>`, `Mono<?>`, Kotlin `suspend` | **Có** | Dùng kết quả async; Spring quản lý ack/nack sau khi hoàn tất. |
+| Before 2.1 | No `@RabbitListener` async return mechanism as described in this lesson | No | Use synchronous listeners or manage ack manually with `Channel`. |
+| 2.1.x | `ListenableFuture<?>`, `Mono<?>` | **No** | Explicitly configure `AcknowledgeMode.MANUAL` on the listener container factory. |
+| 2.2.0–2.2.20 | `ListenableFuture<?>`, `Mono<?>` | **No** | Explicitly configure `MANUAL`. |
+| 2.2.21+ | Async types supported by the 2.2 branch | **Yes** | Spring detects the return type to set `MANUAL`. |
+| 2.3.0–2.3.12 | `ListenableFuture<?>`, `Mono<?>` | **No** | Explicitly configure `MANUAL`. |
+| 2.3.13+ | Async types supported by the 2.3 branch | **Yes** | Automatically switches to `MANUAL` upon detection. |
+| 2.4.0 | `ListenableFuture<?>`, `Mono<?>` | **No** | Explicitly configure `MANUAL`. |
+| 2.4.1–2.4.6 | `ListenableFuture<?>`, `Mono<?>` | **Yes** | Auto-selects `MANUAL`, but does not yet support `CompletableFuture<?>` as an async return. |
+| 2.4.7+ | Adds `CompletableFuture<?>` | **Yes** | Prefer `CompletableFuture` on modern Java. |
+| 2.4.16+ | Adds Kotlin `suspend` on the 2.4 branch | **Yes** | Requires the corresponding coroutine dependency. |
+| 3.0.0–3.0.4 | `CompletableFuture<?>`, `Mono<?>`; drops `ListenableFuture<?>` | **Yes** | Does not yet have Kotlin `suspend` support like 3.0.5+. |
+| 3.0.5+ and 4.x | `CompletableFuture<?>`, `Mono<?>`, Kotlin `suspend` | **Yes** | Use async results; Spring manages ack/nack after completion. |
 
-Các chi tiết phiên bản cần chú ý:
+Version details to note:
 
-- `ListenableFuture<?>` bắt đầu được hỗ trợ cùng `Mono<?>` trong Spring AMQP **2.1**, đã được thông báo loại bỏ từ 3.0; với mã mới nên chọn `CompletableFuture<?>` nếu phiên bản cho phép.
-- `CompletableFuture<?>` được bổ sung từ **2.4.7**. Vì vậy, **2.4.1 đã tự chọn MANUAL nhưng chưa có hỗ trợ async return cho `CompletableFuture`**: đây là hai mốc tính năng khác nhau.
-- Kotlin `suspend` được hỗ trợ từ **3.0.5** và được backport vào nhánh **2.4.16**. Spring AMQP yêu cầu có `org.jetbrains.kotlinx:kotlinx-coroutines-reactor` trên classpath để gọi suspend listener.
-- Thuộc tính `@RabbitListener(ackMode = "MANUAL")` được thêm từ **2.2**. Với **2.1.x**, muốn khai báo MANUAL cần dùng listener container factory (hoặc cấu hình container tương đương).
-- Việc nhận diện dựa trên **kiểu trả về method được Spring hỗ trợ**, không phải mọi thứ chạy trong một thread khác đều kích hoạt tự chuyển MANUAL. Đừng khai báo `Object` hoặc `void` rồi trả/khởi chạy một `Future` bên trong và mong container tự chờ.
+- `ListenableFuture<?>` began being supported alongside `Mono<?>` in Spring AMQP **2.1**, and was announced for removal starting in 3.0; for new code, choose `CompletableFuture<?>` if the version permits.
+- `CompletableFuture<?>` was added starting in **2.4.7**. Thus, **2.4.1 already auto-selected MANUAL yet did not yet have async return support for `CompletableFuture`**: these are two distinct feature milestones.
+- Kotlin `suspend` is supported starting in **3.0.5** and was backported to the **2.4.16** branch. Spring AMQP requires `org.jetbrains.kotlinx:kotlinx-coroutines-reactor` on the classpath to invoke suspend listeners.
+- The `@RabbitListener(ackMode = "MANUAL")` attribute was added in **2.2**. With **2.1.x**, declaring MANUAL requires using a listener container factory (or equivalent container configuration).
+- Detection relies on **method return types supported by Spring**; not everything running in another thread triggers automatic MANUAL switching. Do not declare `Object` or `void`, return or launch a `Future` internally, and expect the container to wait automatically.
 
-> Khi vận hành dự án, kiểm tra **phiên bản `spring-rabbit` thực tế** trong dependency tree. Phiên bản Spring Boot quyết định cách quản lý dependency, nhưng không đủ để suy ra chính xác các mốc ở bảng nếu có override hoặc BOM tùy chỉnh.
+> When operating a project, check the **actual `spring-rabbit` version** in the dependency tree. The Spring Boot version governs dependency management, but is not sufficient to infer the exact milestones in the table if overrides or custom BOMs exist.
 
-## 4. Ví dụ Spring AMQP: `CompletableFuture` và ack sau khi hoàn tất
+## 4. Spring AMQP Example: `CompletableFuture` and Post-Completion Ack
 
-Ví dụ sử dụng **Java 17+** và Spring AMQP **2.4.7+** (phù hợp với Spring AMQP 3.x/4.x). Để đơn giản, message chứa một `String` là mã hóa đơn.
+The example uses **Java 17+** and Spring AMQP **2.4.7+** (compatible with Spring AMQP 3.x/4.x). For simplicity, the message contains a `String` invoice ID.
 
-### 4.1. Khai báo exchange, queue, binding
+### 4.1. Declaring Exchange, Queue, Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -118,9 +118,9 @@ class InvoiceMessagingConfig {
 }
 ```
 
-Queue durable giữ *định nghĩa queue* qua restart broker; muốn bảo đảm message cũng được lưu bền vững, producer cần publish message persistent theo cấu hình phù hợp. Phần xác nhận consumer là một cơ chế khác.
+A durable queue preserves the *queue definition* across broker restarts; to ensure messages are also stored durably, the producer must publish persistent messages with matching configuration. Consumer acknowledgement is a separate mechanism.
 
-### 4.2. Gửi message bằng `RabbitTemplate`
+### 4.2. Sending Messages with `RabbitTemplate`
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -144,9 +144,9 @@ class InvoicePublisher {
 }
 ```
 
-### 4.3. Listener trả về `CompletableFuture<Void>`
+### 4.3. Listener Returning `CompletableFuture<Void>`
 
-Giả sử `InvoiceService.generateAsync(id)` trả về một `CompletableFuture<Void>` chỉ hoàn tất sau khi nghiệp vụ lập hóa đơn đã xử lý xong hoặc thất bại. Service này tự quản lý executor, timeout phụ thuộc bên ngoài và idempotency theo mã yêu cầu.
+Suppose `InvoiceService.generateAsync(id)` returns a `CompletableFuture<Void>` that only completes after invoice-generation business logic has finished or failed. This service manages its own executor, outbound timeouts, and per-request idempotency.
 
 ```java
 import java.util.Objects;
@@ -171,29 +171,29 @@ class InvoiceJobListener {
                     "InvoiceService must return a non-null future"
             );
         } catch (Exception ex) {
-            // Lỗi ngay khi tạo async task cũng phải có kết quả lỗi
-            // để cơ chế async ack/nack của Spring xử lý.
+            // Errors during async task creation must also produce a failed result
+            // so Spring's async ack/nack mechanism can handle them.
             return CompletableFuture.failedFuture(ex);
         }
     }
 }
 ```
 
-Trong dự án thực tế, `InvoiceService` là service riêng trả về future từ executor hoặc API bất đồng bộ; ví dụ chỉ tập trung vào cách listener giao lại kết quả đó cho Spring AMQP.
+In a real project, `InvoiceService` is a dedicated service returning a future from an executor or async API; this example focuses only on how the listener hands that result back to Spring AMQP.
 
-**Diễn biến:**
+**Execution flow:**
 
-1. `RabbitTemplate` publish message `INV-1001`, RabbitMQ chuyển tới `invoice.jobs`.
-2. Listener gọi `generateAsync("INV-1001")`, nhận về một future chưa hoàn tất và trả về future đó.
-3. Trên phiên bản có tự phát hiện, Spring AMQP chọn `MANUAL` cho listener này; message vẫn **unacked** khi task đang chạy.
-4. Future hoàn tất bình thường → Spring AMQP gửi **ack** cho message.
-5. Future hoàn tất với lỗi → Spring AMQP thực hiện **nack/reject** theo loại lỗi và chính sách container; message có thể quay lại queue hoặc chuyển DLQ.
+1. `RabbitTemplate` publishes message `INV-1001`, and RabbitMQ routes it to `invoice.jobs`.
+2. The listener calls `generateAsync("INV-1001")`, receives an incomplete future, and returns it.
+3. On versions with auto-detection, Spring AMQP selects `MANUAL` for this listener; the message remains **unacked** while the task runs.
+4. Future completes normally → Spring AMQP sends an **ack** for the message.
+5. Future completes with an error → Spring AMQP performs **nack/reject** according to the error type and container policy; the message may return to the queue or move to a DLQ.
 
-**Không thêm** `channel.basicAck(...)` vào listener async phía trên: ack đã được Spring xử lý theo kết quả bất đồng bộ. Nếu tự ack nữa, có thể phát sinh lỗi double acknowledgment và đóng channel.
+**Do not add** `channel.basicAck(...)` to the async listener above: ack is already handled by Spring based on the asynchronous result. Calling ack yourself as well can cause a double-acknowledgement error and close the channel.
 
-### 4.4. Khi dùng `Mono<?>`
+### 4.4. When Using `Mono<?>`
 
-`Mono<?>` là một kiểu kết quả async được hỗ trợ từ Spring AMQP 2.1. Trên phiên bản mới, listener có thể trả trực tiếp pipeline thay vì tự `subscribe()`:
+`Mono<?>` has been a supported async result type since Spring AMQP 2.1. On modern versions, a listener can return the pipeline directly instead of calling `subscribe()` itself:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -205,13 +205,13 @@ public Mono<String> lookup(String invoiceId) {
 }
 ```
 
-Trong ví dụ này, `invoiceReactiveService.lookupInvoiceStatus(id)` trả về `Mono<String>` và pipeline chỉ báo thành công khi kết quả đã sẵn sàng. Để Spring AMQP quản lý hoàn tất và ack/nack, **trả về chính `Mono`**; không nên gọi `subscribe()` thủ công rồi trả về `void`. Một `Mono` dùng API blocking mà không bố trí scheduler thích hợp vẫn có thể chặn luồng consumer.
+In this example, `invoiceReactiveService.lookupInvoiceStatus(id)` returns `Mono<String>` and the pipeline signals success only when the result is ready. To let Spring AMQP manage completion and ack/nack, **return the `Mono` itself**; do not manually call `subscribe()` and return `void`. A `Mono` using a blocking API without configuring an appropriate scheduler can still block the consumer thread.
 
-Nếu request có `replyTo`, cơ chế async return còn cho phép Spring gửi **reply** sau khi kết quả hoàn tất. Nếu xử lý message một chiều, mục tiêu chủ yếu là **thời điểm acknowledgment**; không nhất thiết có reply.
+If the request carries `replyTo`, the async return mechanism also lets Spring send a **reply** once the result completes. For one-way message processing, the primary purpose is **acknowledgement timing**; a reply is not necessarily involved.
 
-## 5. Cấu hình MANUAL rõ ràng ở phiên bản cũ hoặc khi muốn kiểm soát
+## 5. Explicit MANUAL Configuration on Older Versions or for Explicit Control
 
-Với các phiên bản **chưa hỗ trợ tự phát hiện MANUAL** (như 2.1.x, 2.2.20, 2.3.12, 2.4.0), phải chủ động cấu hình listener container. Nếu không, container chạy theo `AUTO` có thể xác nhận message trước khi công việc async thực sự kết thúc.
+On versions **without automatic MANUAL detection** (such as 2.1.x, 2.2.20, 2.3.12, 2.4.0), you must explicitly configure the listener container. Otherwise, a container running in `AUTO` mode can acknowledge the message before the async work truly finishes.
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -237,7 +237,7 @@ class ManualAsyncListenerConfig {
 }
 ```
 
-Gắn factory cho listener:
+Attach the factory to the listener:
 
 ```java
 @RabbitListener(queues = "invoice.jobs", containerFactory = "manualAsyncFactory")
@@ -246,9 +246,9 @@ public Mono<Void> generateLegacy(String invoiceId) {
 }
 ```
 
-Ở ví dụ trên, `invoiceReactiveService.generateInvoice(id)` trả về `Mono<Void>`. Với nhánh 2.1, việc đặt MANUAL tại factory là lựa chọn tương thích. Ở nhánh 2.2 trở lên, có thể đặt `ackMode = "MANUAL"` trên `@RabbitListener` khi cần ghi đè cấu hình factory, nhưng **không nên tùy tiện đặt `AUTO`** cho method trả về async.
+In the example above, `invoiceReactiveService.generateInvoice(id)` returns `Mono<Void>`. On the 2.1 branch, setting MANUAL on the factory is the compatible option. On 2.2+, you can set `ackMode = "MANUAL"` on `@RabbitListener` when overriding factory configuration, but **you should never casually set `AUTO`** on a method returning an async result.
 
-Trong dự án Spring Boot dùng factory mặc định, cấu hình bằng property có thể có dạng:
+In a Spring Boot project using the default factory, property-based configuration can look like:
 
 ```yaml
 spring:
@@ -259,9 +259,9 @@ spring:
         prefetch: 10
 ```
 
-**Lưu ý:** property trên ảnh hưởng các listener sử dụng simple listener container factory được Boot tự cấu hình. Nếu trong cùng ứng dụng có listener đồng bộ trả về `void`, bật `manual` toàn cục có thể khiến chúng cần **tự gọi `basicAck/basicNack`**, nếu không sẽ tồn tại message unacked. Vì vậy, với ứng dụng hỗn hợp, **factory riêng cho listener async** thường dễ kiểm soát hơn.
+**Note:** the property above affects listeners using the Boot-autoconfigured simple listener container factory. If the same application also has synchronous listeners returning `void`, enabling `manual` globally can require them to **call `basicAck/basicNack` themselves**, or else unacked messages will accumulate. Therefore, in mixed applications, **a dedicated factory for async listeners** is usually easier to control.
 
-### Phân biệt listener `void` đặt MANUAL
+### Distinguishing a `void` Listener with MANUAL
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -284,21 +284,21 @@ public void processSync(String invoiceId,
 }
 ```
 
-Đây là **manual ack do ứng dụng tự thực hiện** cho listener đồng bộ: không giống cơ chế Spring tự ack/nack khi nhận `CompletableFuture` hay `Mono`. Ví dụ dùng tham số `multiple = false` để chỉ xác nhận hoặc từ chối **một delivery tag**, giảm rủi ro ack nhầm các message khác trên cùng channel. Không nên sử dụng mẫu này cho listener trả về async đã được Spring quản lý.
+This is **application-managed manual ack** for a synchronous listener: unlike Spring's automatic ack/nack mechanism when receiving `CompletableFuture` or `Mono`. The example passes `multiple = false` to acknowledge or reject **only a single delivery tag**, reducing the risk of accidentally acking other messages on the same channel. Do not use this pattern for async-returning listeners already managed by Spring.
 
-## 6. Điều gì xảy ra khi tác vụ async lỗi?
+## 6. What Happens When an Async Task Fails?
 
-Kết quả bất đồng bộ có hai hướng: **hoàn tất thành công → ack**; **hoàn tất ngoại lệ → reject/nack**. Quyết định có requeue hay không phụ thuộc loại exception, cấu hình container và error handler.
+An asynchronous result has two paths: **completes successfully → ack**; **completes exceptionally → reject/nack**. Whether it requeues depends on the exception type, container configuration, and error handler.
 
-| Kết quả xử lý | Hành vi thường thấy |
+| Processing outcome | Typical behavior |
 | --- | --- |
-| `CompletableFuture`/`Mono` hoàn tất thành công | Spring ack message. |
-| Async result thất bại với exception thông thường | Mặc định `defaultRequeueRejected = true` → message có thể được requeue. |
-| Async result thất bại với `AmqpRejectAndDontRequeueException` | Không requeue; có thể chuyển DLX/DLQ nếu queue được cấu hình. |
-| `defaultRequeueRejected = false` và async result báo `ImmediateRequeueException` | Có thể yêu cầu requeue dù mặc định container đang không requeue. |
-| Exception xảy ra trước khi tạo/return async result | Cần bắt lỗi và trả về async result lỗi; không để thiếu kết quả mà Spring cần để quyết định ack/nack. |
+| `CompletableFuture`/`Mono` completes successfully | Spring acks the message. |
+| Async result fails with a regular exception | Default `defaultRequeueRejected = true` → message may be requeued. |
+| Async result fails with `AmqpRejectAndDontRequeueException` | Not requeued; may be routed to DLX/DLQ if the queue is configured. |
+| `defaultRequeueRejected = false` and async result signals `ImmediateRequeueException` | Can request requeue even though the container default is no-requeue. |
+| Exception occurs before creating/returning async result | Catch the error and return a failed async result; do not leave Spring without the result it needs to decide ack/nack. |
 
-Ví dụ xử lý dữ liệu đầu vào không hợp lệ, muốn đẩy vào dead-letter route đã cấu hình:
+Example handling invalid input data that should go to a configured dead-letter route:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -319,56 +319,56 @@ public CompletableFuture<Void> generateValidated(String invoiceId) {
 }
 ```
 
-Ví dụ code này minh họa **logic exception**; trong một ứng dụng chỉ nên đăng ký **một listener chịu trách nhiệm cho cùng loại công việc** trên queue nếu không có chủ đích cạnh tranh consumer. Không chạy đồng thời `generate` và `generateValidated` trên cùng queue rồi kỳ vọng mỗi message đi qua cả hai.
+This code example illustrates **exception logic**; in an application, register **only one listener responsible for the same kind of work** on a queue unless competing consumers are intentional. Do not run `generate` and `generateValidated` simultaneously on the same queue expecting every message to go through both.
 
-Điểm cần phân biệt về retry và dead-letter:
+Key distinctions regarding retries and dead-lettering:
 
-- **Requeue** không có nghĩa là có số lần thử tối đa. Nếu lỗi luôn tái hiện, có thể tạo **vòng lặp redelivery** với tốc độ cao.
-- **DLX/DLQ** chỉ hoạt động khi broker có cấu hình dead-letter thích hợp và message bị reject/nack với `requeue = false` (hoặc các điều kiện dead-letter khác). Tự chuyển sang MANUAL không tự tạo DLQ.
-- **Spring Retry** cho listener đồng bộ không nên được mặc định xem là sẽ thử lại toàn bộ exception sinh ra *sau khi future hoàn tất*. Cần kiểm chứng cách tích hợp retry cho async result theo phiên bản, hoặc thiết kế retry nghiệp vụ, backoff và DLQ chủ động.
-- **Publisher confirm** xác nhận broker nhận việc publish, khác với **consumer ack** của request. Không dùng confirm như bằng chứng rằng nghiệp vụ đã chạy xong.
-- Nếu service đã cập nhật database nhưng mất kết nối trước ack, message có thể được giao lại. Dùng `requestId`/`invoiceId` làm khóa idempotency hoặc có cơ chế chống tạo hóa đơn trùng.
+- **Requeue** does not imply a maximum attempt count. If an error always reproduces, it can create a **high-speed redelivery loop**.
+- **DLX/DLQ** only works when the broker has proper dead-letter configuration and the message is rejected/nacked with `requeue = false` (or other dead-letter conditions). Auto-switching to MANUAL does not create a DLQ by itself.
+- **Spring Retry** for synchronous listeners should not be assumed by default to retry every exception thrown *after a future completes*. Verify how retry integration works for async results in your version, or design explicit business retries, backoff, and DLQs.
+- **Publisher confirm** confirms that the broker accepted the publish, which is different from the request's **consumer ack**. Do not use confirms as proof that business processing finished.
+- If a service updated the database and lost connection before ack, the message may be redelivered. Use `requestId`/`invoiceId` as an idempotency key or include safeguards against creating duplicate invoices.
 
-### Vì sao phải bắt exception trước khi trả về future?
+### Why Catch Exceptions Before Returning the Future?
 
-Thời điểm tạo async task cũng có thể lỗi: executor từ chối công việc (`RejectedExecutionException`), validate đầu vào thất bại, hoặc service ném exception ngay lập tức. Khi listener bất đồng bộ được cấu hình ở `MANUAL`, Spring cần **một kết quả async hợp lệ** để biết khi nào ack/nack. Bởi vậy nên chuyển lỗi sớm thành `CompletableFuture.failedFuture(ex)` hoặc `Mono.error(ex)` để hạ tầng async xử lý nhất quán.
+Async task creation itself can fail: the executor rejects the work (`RejectedExecutionException`), input validation fails, or the service throws an exception immediately. When an async listener is configured in `MANUAL`, Spring needs **a valid async result** to know when to ack/nack. Therefore, convert early errors into `CompletableFuture.failedFuture(ex)` or `Mono.error(ex)` so the async infrastructure handles them consistently.
 
-## 7. Tác động đến hiệu năng và vận hành
+## 7. Performance and Operational Impact
 
-MANUAL ack theo async result cải thiện độ đúng của thời điểm xác nhận, **không khiến hệ thống có thông lượng vô hạn**:
+MANUAL ack tied to an async result improves acknowledgement timing correctness, **without giving the system infinite throughput**:
 
-- Khi future chạy lâu, message nằm trong nhóm **unacked** và tiếp tục chiếm hạn mức **prefetch**. Nếu một consumer được cấp prefetch 10, có thể có nhiều message đang chờ xác nhận mà chưa thể phát thêm.
-- Số consumer, prefetch và khả năng xử lý thực tế của executor phải cân đối. Prefetch quá cao cộng với nhiều tác vụ dài dễ làm tăng RAM và số công việc đang chạy; quá thấp có thể giới hạn throughput.
-- Với tác vụ xử lý nhiều bước, timeout của API ngoài và shutdown của executor cần được quản lý; một future không bao giờ hoàn tất có thể khiến message unacked lâu.
-- Tăng concurrency có thể thay đổi thứ tự hoàn tất của message. Nếu yêu cầu thứ tự nghiêm ngặt, cần xem xét chiến lược tiêu thụ và idempotency.
-- Với RabbitMQ Management hoặc metrics, theo dõi `messages_unacknowledged`, tốc độ ack, redelivery, độ sâu queue và DLQ; trong ứng dụng theo dõi thời gian hoàn tất future, tỷ lệ lỗi và thời gian đợi executor.
+- While a future runs for a long time, the message stays in the **unacked** group and continues occupying the **prefetch** quota. If a consumer has prefetch 10, multiple messages can sit waiting for confirmation without more being dispatched.
+- Consumer count, prefetch, and the executor's actual processing capacity must stay balanced. Too high a prefetch combined with many long-running tasks easily increases RAM usage and active work; too low can cap throughput.
+- For multi-step tasks, external API timeouts and executor shutdown must be managed; a future that never completes can leave a message unacked for a long time.
+- Increasing concurrency can alter message completion order. If strict ordering is required, review your consumption and idempotency strategy.
+- With RabbitMQ Management or metrics, monitor `messages_unacknowledged`, ack rate, redeliveries, queue depth, and DLQ; inside the application, track future completion latency, error rate, and executor queue wait time.
 
-### Kịch bản kiểm thử đáng thực hiện
+### Test Scenarios Worth Running
 
-| Thử nghiệm | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Future chỉ hoàn tất sau 2 giây | Message vẫn unacked trong thời gian đó, rồi ack khi future thành công. |
-| Future hoàn tất ngoại lệ | Thấy requeue hoặc dead-letter đúng chính sách đã cấu hình. |
-| Lỗi xuất hiện trước khi tạo future | Listener trả một failed future, không làm message bị treo chỉ vì không có kết quả async. |
-| Dừng worker khi task chưa ack | Sau khi channel/connection đóng, message chưa ack có thể được giao lại; nghiệp vụ không bị xử lý trùng sai. |
-| Dùng Spring AMQP 2.4.0 với factory `AUTO` | Không dựa vào auto-detection; thử nghiệm và cấu hình `MANUAL` rõ ràng. |
-| Dùng Spring AMQP 2.4.7+ với `CompletableFuture` | Auto-detection đặt MANUAL và ack/nack theo completion. |
+| Future completes only after 2 seconds | Message stays unacked during that time, then acks when the future succeeds. |
+| Future completes exceptionally | Observe requeue or dead-letter matching the configured policy. |
+| Error occurs before future creation | Listener returns a failed future, avoiding leaving the message stuck due to a missing async result. |
+| Stop worker while task is unacked | After channel/connection closes, unacked messages may be redelivered; business logic does not misprocess duplicates. |
+| Use Spring AMQP 2.4.0 with `AUTO` factory | Do not rely on auto-detection; test and configure `MANUAL` explicitly. |
+| Use Spring AMQP 2.4.7+ with `CompletableFuture` | Auto-detection sets MANUAL and acks/nacks upon completion. |
 
-Đây là **các kịch bản đề xuất để chạy kiểm thử**, không phải khẳng định kết quả đã được chạy trong môi trường hiện tại.
+These are **recommended test scenarios to run**, not claims of results already executed in the current environment.
 
-## 8. Cách chọn trong dự án thực tế
+## 8. Choosing in Real-World Projects
 
-1. **Xác định phiên bản thực tế** của `spring-rabbit` và kiểu trả về sẽ sử dụng.
-2. Nếu là `CompletableFuture<?>`, bảo đảm phiên bản **2.4.7+**. Nếu là `Mono<?>`, cần **2.1+**. Nếu là Kotlin `suspend`, xem các mốc **2.4.16+** (nhánh 2.4) hoặc **3.0.5+**.
-3. Với nhánh **2.2.21+**, **2.3.13+**, **2.4.1+**, dựa vào khả năng tự phát hiện MANUAL **cho các kiểu async mà chính bản đó hỗ trợ**. Với bản cũ hơn, khai báo MANUAL tại container factory.
-4. Đối với **listener đồng bộ** dùng MANUAL, tự ack/nack đầy đủ. Đối với **listener async được Spring hỗ trợ**, để Spring xử lý ack/nack theo completion; tránh ack lần thứ hai.
-5. Thiết kế **timeout, retry có backoff, dead-letter, idempotency và metrics** trước khi đưa vào production.
+1. **Verify the actual version** of `spring-rabbit` and the return type to be used.
+2. If using `CompletableFuture<?>`, ensure version **2.4.7+**. If using `Mono<?>`, require **2.1+**. If using Kotlin `suspend`, check milestones **2.4.16+** (2.4 branch) or **3.0.5+**.
+3. On branches **2.2.21+**, **2.3.13+**, **2.4.1+**, rely on MANUAL auto-detection **for the async types supported by that release**. On older releases, declare MANUAL on the container factory.
+4. For **synchronous listeners** using MANUAL, explicitly ack/nack completely. For **Spring-supported async listeners**, let Spring handle ack/nack on completion; avoid acking a second time.
+5. Design **timeouts, backoff retries, dead-lettering, idempotency, and metrics** before going to production.
 
-Đặc điểm nổi bật của tính năng là **Spring AMQP xác nhận message dựa trên trạng thái hoàn tất thực sự của lời gọi bất đồng bộ**. Việc *tự chọn MANUAL* giúp loại bỏ một lỗi cấu hình phổ biến, nhưng không thay thế thiết kế độ tin cậy cho toàn bộ luồng xử lý.
+The defining feature is that **Spring AMQP acknowledges a message based on the actual completion state of the asynchronous call**. *Auto-selecting MANUAL* eliminates a common configuration bug, but does not replace reliability design for the entire processing pipeline.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP Reference — Asynchronous `@RabbitListener` Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): cơ chế ack/nack, mốc auto-MANUAL, Kotlin `suspend`.
-- [Spring AMQP 2.4 Reference, mục Asynchronous `@RabbitListener` Return Types](https://docs.spring.io/spring-amqp/docs/2.4.17/reference/html/): lịch sử `ListenableFuture`, `Mono`, `CompletableFuture` (từ 2.4.7) và Kotlin `suspend` (từ 2.4.16).
-- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): thuộc tính `ackMode` trên `@RabbitListener` (từ 2.2), cấu hình listener container factory.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ý nghĩa `AUTO`, `MANUAL`, `NONE`, prefetch và các tùy chọn container.
+- [Spring AMQP Reference — Asynchronous `@RabbitListener` Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): ack/nack mechanism, auto-MANUAL milestones, Kotlin `suspend`.
+- [Spring AMQP 2.4 Reference, Asynchronous `@RabbitListener` Return Types](https://docs.spring.io/spring-amqp/docs/2.4.17/reference/html/): history of `ListenableFuture`, `Mono`, `CompletableFuture` (since 2.4.7), and Kotlin `suspend` (since 2.4.16).
+- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `ackMode` attribute on `@RabbitListener` (since 2.2), listener container factory configuration.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): meaning of `AUTO`, `MANUAL`, `NONE`, prefetch, and container options.

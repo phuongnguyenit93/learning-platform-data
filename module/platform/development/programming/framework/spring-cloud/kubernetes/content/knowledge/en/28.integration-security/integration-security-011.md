@@ -1,78 +1,78 @@
-# Luân chuyển thông tin truy cập mà không gián đoạn dịch vụ
+# Rotating Credentials Without Service Disruption
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một lần đổi mật khẩu hoặc API token có thể làm ứng dụng Spring mất kết nối dù Secret trong Kubernetes đã được cập nhật thành công. Nguyên nhân thường nằm ở khoảng cách giữa dữ liệu đã lưu, dữ liệu tiến trình đã nạp và thông tin xác thực mà client đang thực sự gửi.
+A single password or API token change can cause a Spring application to lose connectivity even when the Secret in Kubernetes updated successfully. The cause usually lies in the gap between stored data, data loaded by the process, and the credentials the client is actually sending.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bài học này thuộc chương **Bảo mật tích hợp**. Bài tập trung vào cách phối hợp Secret, cập nhật cấu hình, vòng đời client, sức khỏe Pod và triển khai để duy trì dịch vụ khi luân chuyển thông tin truy cập.
+In the **SPRING_CLOUD_KUBERNETES** module, this lesson belongs to the **Integration Security** chapter. The exercise focuses on coordinating Secrets, configuration updates, client lifecycles, Pod health, and deployments to maintain service availability during credential rotation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế khoảng thời gian cùng chấp nhận thông tin truy cập cũ và mới.
-- Phân biệt cập nhật Secret với cập nhật cấu hình và thay thế client.
-- Chọn rollout hoặc refresh tại chỗ dựa trên khả năng thực tế của ứng dụng.
-- Xác minh mọi replica dùng được bản mới trước khi thu hồi bản cũ.
-- Chuẩn bị đường khôi phục phù hợp với trạng thái đã thu hồi.
+- Design an overlap window accepting both old and new credentials.
+- Distinguish updating a Secret from updating configuration and replacing clients.
+- Choose rollouts or in-place refreshes based on the application's actual capabilities.
+- Verify every replica uses the new version before revoking the old version.
+- Prepare recovery paths suited to the post-revocation state.
 
-“Không gián đoạn” là mục tiêu cần được kiểm chứng bằng lưu lượng và điều kiện triển khai. Nó phụ thuộc cả hệ thống xác thực phía nhận, năng lực phục vụ, readiness, thời gian chuyển đổi và các request đang chạy.
+"Zero disruption" is a goal that must be verified against live traffic and deployment conditions. It depends on the receiving authentication system, serving capacity, readiness, cutover timing, and in-flight requests.
 
-## 2. Một lần luân chuyển đi qua những trạng thái nào?
+## 2. What States Does a Rotation Pass Through?
 
-Giả sử orders gọi dịch vụ payments bằng một API token. Gọi hai thế hệ thông tin truy cập là G1 và G2; đây là tên phiên bản để quan sát, không phải nội dung token.
+Suppose orders calls the payments service using an API token. Label the two credential generations G1 and G2; these are version names for observation, not token contents.
 
 ~~~text
-1. Phía nhận chấp nhận G1
+1. Receiver accepts G1
         |
-2. Cấp G2, phía nhận cùng chấp nhận G1 và G2
+2. Issue G2; receiver accepts both G1 and G2
         |
-3. Phân phối G2 qua Secret
+3. Distribute G2 via Secret
         |
-4. Từng replica tạo hoặc cập nhật client dùng G2
+4. Each replica creates or updates client using G2
         |
-5. Xác minh request hoặc kết nối mới bằng G2
+5. Verify new request or connection with G2
         |
-6. Dừng sử dụng G1 và xử lý công việc đang chạy
+6. Stop using G1 and drain in-flight work
         |
-7. Thu hồi G1 tại phía nhận
+7. Revoke G1 at the receiver
         |
-8. Theo dõi sau thu hồi và dọn dữ liệu cũ theo chính sách
+8. Monitor post-revocation and clean up old data per policy
 ~~~
 
-Những mốc này không đồng nghĩa với nhau:
+These milestones are not synonymous:
 
-| Mốc | Chứng minh được gì? | Chưa chứng minh được gì? |
+| Milestone | What It Proves | What It Does Not Yet Prove |
 | --- | --- | --- |
-| Secret mới đã lưu | Kubernetes đã nhận dữ liệu | Pod đã thấy dữ liệu mới |
-| File trong Pod đã đổi | Dữ liệu tới filesystem | Spring đã nạp lại thuộc tính |
-| Thuộc tính đã đổi | Environment hoặc cấu hình đã cập nhật | HTTP client, SDK hoặc pool đã thay |
-| Client báo generation G2 | Client được gắn phiên bản mới | Phía nhận đã xác thực request mới |
-| Request mới bằng G2 thành công | Một đường gọi đã hoạt động | Mọi replica và mọi luồng đều đã chuyển |
-| Không còn dùng G1 trong phạm vi quan sát | Có bằng chứng hội tụ | G1 đã bị vô hiệu hóa tại phía nhận |
+| New Secret saved | Kubernetes received the data | Pods have seen the new data |
+| Files in Pod changed | Data reached the filesystem | Spring reloaded properties |
+| Properties changed | Environment or bound config updated | HTTP client, SDK, or pool was replaced |
+| Client reports generation G2 | Client was tagged with new version | Receiver authenticated a new request |
+| New request with G2 succeeds | One call path works | Every replica and every thread switched over |
+| G1 no longer used in observed scope | Evidence of convergence | G1 was invalidated at the receiver |
 
-Sai lầm điển hình là thực hiện bước 7 ngay sau bước 3. Một số Pod hoặc connection pool vẫn dùng G1 sẽ gặp lỗi sau đó.
+A classic mistake is executing step 7 right after step 3. Pods or connection pools still holding G1 will then fail.
 
-## 3. Điều kiện quan trọng nhất: hai thế hệ có thời gian cùng hợp lệ
+## 3. The Most Critical Precondition: An Overlap Window Where Both Generations Are Valid
 
-### 3.1. Đổi phía nhận trước khi đổi bên gọi
+### 3.1. Change the Receiver Before Changing the Caller
 
-Với API token, hệ thống phía nhận nên có khả năng chấp nhận G1 và G2 trong một khoảng chuyển tiếp. Với database, có thể dùng hai tài khoản hoặc cơ chế nhiều thông tin xác thực mà hệ quản trị thực sự hỗ trợ.
+For API tokens, the receiving system should be able to accept both G1 and G2 during a transition window. For databases, use two accounts or a multi-credential mechanism genuinely supported by the database engine.
 
-Một trình tự không phù hợp là:
+An unsuitable sequence is:
 
 ~~~text
-Đổi mật khẩu duy nhất ở phía nhận
-    -> mọi client cũ dùng mật khẩu cũ
-    -> cập nhật Secret
-    -> chờ các Pod chuyển đổi
+Change the sole password at the receiver
+    -> all existing clients use old password
+    -> update Secret
+    -> wait for Pods to switch over
 ~~~
 
-Khoảng giữa hai bước đầu và cuối có thể gây gián đoạn. Kubernetes không tự tạo ra khả năng chấp nhận hai mật khẩu cho database hoặc dịch vụ bên ngoài.
+The gap between the first and last steps can cause an outage. Kubernetes does not invent dual-password support for external databases or services.
 
-Nếu bên nhận chỉ có một thông tin truy cập hợp lệ tại một thời điểm, cần thay đổi thiết kế, dùng cơ chế chuyển tiếp mà nhà cung cấp hỗ trợ hoặc chấp nhận cửa sổ bảo trì. Không thể bảo đảm mục tiêu chỉ bằng một thứ tự cập nhật YAML.
+If the receiver supports only one valid credential at a time, redesign the integration, use a provider-supported transition mechanism, or accept a maintenance window. You cannot guarantee the goal solely through YAML update ordering.
 
-### 3.2. Lập ngân sách cho khoảng chuyển tiếp
+### 3.2. Budgeting the Transition Window
 
-Có thể phân rã:
+You can break it down as:
 
 ~~~text
 T_overlap >= T_distribute
@@ -82,93 +82,93 @@ T_overlap >= T_distribute
            + T_margin
 ~~~
 
-Trong đó:
+Where:
 
-- T_distribute: thời gian dữ liệu mới tới các workload cần sử dụng.
-- T_apply: thời gian refresh hoặc rollout các replica.
-- T_verify: thời gian tạo và kiểm chứng thao tác xác thực mới.
-- T_drain: thời gian xử lý an toàn công việc còn dùng client cũ.
-- T_margin: dự phòng cho độ trễ, retry và biến động.
+- T_distribute: time for new data to reach target workloads.
+- T_apply: time to refresh or roll out replicas.
+- T_verify: time to establish and verify new authentication operations.
+- T_drain: time to safely finish work still using old clients.
+- T_margin: buffer for latency, retries, and variance.
 
-Đây là mô hình lập kế hoạch, không phải công thức thời gian cố định của Spring hoặc Kubernetes. Một số giai đoạn có thể chồng lấn; dùng timeline đo được để tránh giả định sai.
+This is a planning model, not a fixed timing formula in Spring or Kubernetes. Some phases can overlap; use measured timelines to avoid bad assumptions.
 
-Ví dụ giả định gồm 90 giây phân phối, 180 giây áp dụng, 60 giây xác minh, 30 giây drain và 60 giây dự phòng cần khoảng 420 giây, tức 7 phút. Con số đó chỉ minh họa cách cộng ngân sách, không phải cấu hình dùng chung.
+A hypothetical example with 90 seconds to distribute, 180 seconds to apply, 60 seconds to verify, 30 seconds to drain, and 60 seconds buffer requires roughly 420 seconds, or 7 minutes. Those numbers merely illustrate summing a budget, not a universal configuration.
 
-### 3.3. Phân biệt luân chuyển định kỳ và xử lý lộ lọt
+### 3.3. Distinguishing Scheduled Rotation from Leak Response
 
-Trong luân chuyển định kỳ, khoảng chuyển tiếp giúp duy trì phục vụ. Nếu nghi ngờ G1 đã bị lộ, việc tiếp tục chấp nhận G1 kéo dài thời gian có thể bị sử dụng trái phép.
+In scheduled rotation, the overlap window preserves service continuity. If G1 is suspected of compromise, continuing to accept G1 extends the window of potential unauthorized use.
 
-Khi đó, quyết định thu hồi sớm phải dựa trên mức độ sự cố. Có thể cần giảm cửa sổ chuyển tiếp, chuyển sang G3 hoặc chấp nhận ảnh hưởng tạm thời. Không dùng mục tiêu sẵn sàng làm lý do tự động giữ một thông tin truy cập đã bị xâm phạm.
+In that situation, early revocation must reflect incident severity. You may need to shrink the transition window, rotate to G3, or accept temporary impact. Do not use availability targets as a reason to keep a compromised credential alive automatically.
 
-## 4. Secret được cập nhật không có nghĩa tiến trình đã cập nhật
+## 4. An Updated Secret Does Not Mean the Process Has Updated
 
-### 4.1. So sánh các cách cung cấp dữ liệu
+### 4.1. Comparing Data Delivery Methods
 
-| Cách đưa thông tin truy cập vào ứng dụng | Khi Secret đổi | Việc ứng dụng còn phải làm |
+| How Credentials Enter the Application | When Secret Changes | What the Application Still Must Do |
 | --- | --- | --- |
-| Biến môi trường từ Secret | Biến môi trường của tiến trình đang chạy không tự đổi | Tạo lại Pod hoặc tiến trình theo thiết kế |
-| Secret volume thông thường | File được cập nhật theo cơ chế nhất quán cuối cùng | Đọc lại và áp dụng vào đối tượng sử dụng |
-| Secret mount bằng subPath | Không nhận cập nhật tự động cho file đó | Đổi cách mount hoặc tạo lại Pod |
-| Nạp Secret trực tiếp qua API | Phụ thuộc chu kỳ lấy hoặc theo dõi và implementation | Cập nhật cấu hình, client và pool |
-| Secret theo phiên bản, tên mới | Pod đang tham chiếu tên cũ tiếp tục dùng bản cũ | Đổi Pod template và rollout |
+| Environment variable from Secret | Running process's environment variables do not change automatically | Recreate Pod or process per design |
+| Standard Secret volume | Files update via eventual consistency | Re-read and apply to consuming objects |
+| Secret mounted via subPath | That file receives no automatic updates | Change mount style or recreate Pod |
+| Direct Secret load via API | Depends on fetch/watch cycle and implementation | Update configuration, clients, and pools |
+| Versioned Secret with new name | Pods referencing old name keep using old version | Update Pod template and roll out |
 
-Kubernetes mô tả cập nhật Secret volume là nhất quán cuối cùng; subPath không nhận cập nhật tự động. [Secret volume và cập nhật](https://kubernetes.io/docs/concepts/configuration/secret/).
+Kubernetes describes Secret volume updates as eventually consistent; subPath mounts receive no automatic updates. [Secret volumes and updates](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Nếu Secret được dùng làm biến môi trường, cần khởi động lại container để có giá trị mới. [Cấp Secret cho ứng dụng](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+If Secrets supply environment variables, containers must restart to pick up new values. [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-### 4.2. Các lớp trong tiến trình Spring
+### 4.2. Layers Inside the Spring Process
 
 ~~~text
-Secret / file / phản hồi API
+Secret / file / API response
     -> property source
-    -> Environment và cấu hình đã bind
+    -> Environment and bound configuration
     -> HTTP client / SDK / DataSource / SSL context
-    -> kết nối, phiên hoặc request đang chạy
+    -> in-flight connections, sessions, or requests
 ~~~
 
-Mỗi mũi tên là một điểm cần được kiểm chứng. Một giá trị @Value trong singleton hoặc một token đã được sao chép vào cấu hình SDK có thể tiếp tục tồn tại sau khi nguồn dữ liệu đổi.
+Every arrow is a point that must be verified. A `@Value` field in a singleton or a token copied into an SDK configuration can persist after the source changes.
 
-Spring Boot hỗ trợ nhập file và configuration tree. Việc nhập cấu hình từ filesystem không tự chứng minh client đang chạy có khả năng thay thông tin xác thực tại chỗ. [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Spring Boot supports importing files and configuration trees. Importing config from the filesystem does not prove a running client can swap credentials in place. [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Khi dùng nhiều khóa như username, password và generation, cần đọc thành một cấu hình nhất quán. Không thay từng trường trong client dùng chung khi request khác có thể nhìn thấy trạng thái pha trộn.
+When using multiple keys like username, password, and generation, read them as one consistent configuration snapshot. Never swap individual fields on a shared client while concurrent requests could observe a mixed state.
 
-## 5. Chọn một trong hai chiến lược áp dụng
+## 5. Choosing One of the Application Strategies
 
-| Chiến lược | Phù hợp khi | Điều phải chứng minh |
+| Strategy | Suitable When | What Must Be Proven |
 | --- | --- | --- |
-| Secret theo phiên bản và rolling update | Client/pool được khởi tạo cùng tiến trình; muốn đơn vị chuyển đổi rõ ràng | Pod mới dùng được G2, Pod cũ drain được, đủ năng lực phục vụ |
-| Secret thay đổi và refresh tại chỗ | Đường nạp và client hỗ trợ cập nhật đã được kiểm thử | Dữ liệu tới đúng lúc, client mới được dựng an toàn, request cũ không bị phá |
-| Client tự quản lý luân chuyển | SDK hoặc mã ứng dụng có vòng đời credential rõ ràng | Tính nhất quán, kiểm tra candidate, thay thế và đóng client cũ |
+| Versioned Secret and rolling update | Clients/pools initialize with the process; clear cutover unit desired | New Pods use G2, old Pods drain cleanly, capacity remains sufficient |
+| Mutable Secret and in-place refresh | Loading path and refresh-capable client have been tested | Data arrives in time, new client builds safely, in-flight requests are unbroken |
+| Client-managed rotation | SDK or app code has an explicit credential lifecycle | Consistency, candidate validation, swap, and closing old clients |
 
-Rollout có thể đạt liên tục ở cấp dịch vụ dù từng Pod được thay. Refresh tại chỗ không mặc nhiên tốt hơn nếu phải xử lý client phức tạp hoặc không hỗ trợ làm mới.
+Rollouts can achieve zero-downtime at the service level even though individual Pods are replaced. In-place refresh is not inherently superior if it requires wrestling with complex clients that do not support refreshing.
 
-Spring Cloud Refresh Scope hỗ trợ vòng đời của những bean phù hợp. Tài liệu nêu HikariDataSource thuộc nhóm không thể refresh; không coi việc thêm @RefreshScope là lời giải chung cho connection pool. [Refresh Scope và HikariDataSource](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
+Spring Cloud Refresh Scope manages the lifecycle of suitable beans. Documentation notes HikariDataSource belongs to the non-refreshable group; do not treat adding `@RefreshScope` as a universal fix for connection pools. [Refresh Scope and HikariDataSource](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
 
-Với từng dependency, kiểm tra phiên bản và khả năng đổi thông tin xác thực của chính client. Nếu chưa có bằng chứng, chọn ranh giới thay thế tiến trình có thể kiểm soát là một phương án để đánh giá.
+For each dependency, check its version and whether the client itself supports swapping credentials. Without verified proof, choosing a controlled process-replacement boundary is a sound option to evaluate.
 
-## 6. Ví dụ chính: Secret theo phiên bản và rolling update
+## 6. Primary Example: Versioned Secret and Rolling Update
 
-### 6.1. Điều kiện môi trường thử nghiệm
+### 6.1. Test Environment Preconditions
 
-Giả sử namespace rotation-lab có:
+Suppose namespace rotation-lab has:
 
-- Deployment orders đang phục vụ bằng Secret orders-payments-auth-v1.
-- Ba replica, có Service chuyển request tới các Pod sẵn sàng.
-- Một payments-simulator chấp nhận token giả lập G1 và có thể thêm G2.
-- Ứng dụng đọc token khi khởi động và không tự refresh client.
-- Endpoint health/probe đã được cấu hình; có phép kiểm tra riêng xác thực mới với simulator.
+- Deployment orders currently serving with Secret orders-payments-auth-v1.
+- Three replicas, with a Service routing requests to ready Pods.
+- A payments-simulator accepting dummy token G1 and able to add G2.
+- The application reads the token at startup and does not refresh clients in-process.
+- Health/probe endpoints are configured; a dedicated check exists for new authentication against the simulator.
 
-Trong bài thực hành, chỉ dùng thông tin truy cập giả lập. URL HTTP bên dưới dành cho simulator trong môi trường cách ly; thông tin truy cập thực cần được truyền qua kênh TLS đã xác minh.
+In this exercise, use only dummy credentials. The HTTP URL below targets the simulator inside an isolated environment; real credentials must travel over verified TLS channels.
 
-### 6.2. Phía nhận cùng chấp nhận G1 và G2
+### 6.2. Receiver Accepts Both G1 and G2
 
-Trước khi thay Secret của orders, cấu hình simulator nhận thêm G2 mà vẫn giữ G1. Thử một thao tác vô hại được bảo vệ bởi xác thực để xác nhận G2 hợp lệ.
+Before replacing orders' Secret, configure the simulator to accept G2 while keeping G1 active. Execute a harmless authenticated operation to confirm G2 is valid.
 
-Bước này diễn ra ở hệ thống phía nhận. Không được suy ra “G2 đã được cấp” chỉ từ việc đã tạo một chuỗi mới trong Secret.
+This step happens on the receiving system. Do not infer "G2 is issued" merely from creating a new string in a Secret.
 
-### 6.3. Tạo Secret mới
+### 6.3. Creating the New Secret
 
-Manifest minh họa chứa dữ liệu giả, không phải token để sử dụng thực tế:
+The illustrative manifest contains dummy data, not an actual usable token:
 
 ~~~yaml
 apiVersion: v1
@@ -186,13 +186,13 @@ stringData:
   rotation.generation: "g2"
 ~~~
 
-Secret mới có tên riêng và immutable để giữ cố định dữ liệu của lần triển khai này. Những lần luân chuyển sau tạo tên mới; không sửa nội dung của bản immutable. [Immutable Secret](https://kubernetes.io/docs/concepts/configuration/secret/).
+The new Secret has a distinct name and is immutable to freeze this rollout's data. Future rotations create new names; never mutate immutable versions. [Immutable Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-generation là định danh không nhạy cảm phục vụ điều phối. Nhãn hoặc thuộc tính generation không phải bằng chứng token hợp lệ và không nên được tạo bằng cách công khai token.
+generation is a non-sensitive identifier for coordination. Generation labels or properties are not proof a token is valid and must never be formed by exposing tokens.
 
-### 6.4. Đổi Pod template sang Secret G2
+### 6.4. Switching the Pod Template to the G2 Secret
 
-Đây là Deployment minh họa cần tích hợp với image và Service đang có:
+This illustrative Deployment must be integrated with your existing image and Service:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -258,35 +258,35 @@ spec:
             secretName: orders-payments-auth-v2
 ~~~
 
-Thay image minh họa bằng image thử nghiệm thực tế. ServiceAccount orders-app phải tồn tại. Cấu hình false phù hợp với giả định ứng dụng chỉ đọc file và không dùng client Kubernetes trực tiếp; nếu có discovery hoặc API property source, đánh giá nhu cầu đó riêng.
+Replace the example image with your actual test image. ServiceAccount orders-app must exist. Setting false matches the assumption that the app only reads files and uses no direct Kubernetes client; if using discovery or API property sources, evaluate that need separately.
 
-Tham chiếu secretName trong Pod template đổi từ v1 sang v2 sẽ tạo một lần rollout. Những Pod cũ vẫn đọc G1; Pod mới đọc G2. Phía nhận phải tiếp tục chấp nhận cả hai trong giai đoạn này.
+Changing secretName in the Pod template from v1 to v2 triggers a rollout. Old Pods keep reading G1; new Pods read G2. The receiver must continue accepting both during this phase.
 
-maxUnavailable và maxSurge điều khiển cách Deployment thay replica; minReadySeconds yêu cầu Pod mới duy trì trạng thái sẵn sàng một khoảng trước khi được tính là available. [Rolling update của Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+maxUnavailable and maxSurge control how the Deployment replaces replicas; minReadySeconds requires a new Pod to stay ready for a period before counting as available. [Deployment Rolling Updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Các con số là ví dụ, cần điều chỉnh theo thời gian khởi động và tải. progressDeadlineSeconds giúp phát hiện rollout không tiến triển; không coi nó là cơ chế tự động khôi phục đầy đủ ứng dụng và thông tin truy cập.
+Numbers are illustrative and must be tuned to startup times and load. progressDeadlineSeconds helps detect stalled rollouts; do not treat it as an automatic full recovery mechanism for applications and credentials.
 
-### 6.5. Readiness phải phản ánh khả năng dùng G2
+### 6.5. Readiness Must Reflect Ability to Use G2
 
-Liveness và readiness mặc định không phải phép thử token mới với payments. Trước khi Pod G2 nhận lưu lượng, ứng dụng cần hoàn thành bước xác minh có kiểm soát bằng chính client đang được đưa vào phục vụ.
+Default liveness and readiness probes do not test a new token against payments. Before a G2 Pod receives traffic, the application must complete controlled verification using the actual client entering service.
 
-Có thể thiết kế một trạng thái kiểm tra khởi động:
+You can design a startup verification state:
 
 ~~~text
-Đọc credential G2
-    -> dựng client
-    -> xác thực qua một thao tác an toàn với kết nối mới
-    -> ghi nhận client G2 đã được xác minh
-    -> cho phép chuyển readiness sang sẵn sàng
+Read G2 credential
+    -> build client
+    -> authenticate via a safe operation over a new connection
+    -> record G2 client as verified
+    -> allow readiness to transition to ready
 ~~~
 
-Đây là hành vi cần bổ sung trong ứng dụng hoặc hệ thống kiểm soát triển khai, không phải tính năng tự có chỉ từ manifest probe ở trên. Nếu chưa có gate này, phải xác minh canary trước khi mở rộng rollout; đừng coi health UP là đủ.
+This behavior must be added in the application or deployment control system, not automatically provided solely by the probe manifest above. Without this gate, perform canary verification before expanding rollout; do not treat health UP as sufficient.
 
-Tránh làm readiness phụ thuộc vào một lần gọi dịch vụ ngoài ở mọi chu kỳ probe mà chưa đánh giá tác động. Kiểm tra có giới hạn và lưu trạng thái phù hợp giúp tránh làm một lỗi phụ thuộc ngắn hạn loại toàn bộ replica khỏi phục vụ. [Liveness và readiness của Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+Avoid making readiness invoke an external service call on every probe cycle without assessing impact. Bounded checks and appropriate state caching prevent transient dependency hiccups from pulling all replicas out of service. [Spring Boot Liveness and Readiness](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-### 6.6. Drain request cũ
+### 6.6. Draining Old Requests
 
-Cấu hình graceful shutdown phù hợp với phiên bản Spring Boot:
+Configure graceful shutdown matching your Spring Boot version:
 
 ~~~yaml
 server:
@@ -303,21 +303,21 @@ management:
         enabled: true
 ~~~
 
-Graceful shutdown dành thời gian cho request hiện có hoàn tất trong quá trình dừng. [Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
+Graceful shutdown gives in-flight requests time to finish during termination. [Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
 
-Thời gian terminationGracePeriodSeconds phải đủ cho toàn bộ quá trình dừng, kể cả hook hoặc các pha khác nếu có. Không suy ra rằng 60 giây luôn đủ chỉ vì một pha được cấu hình 30 giây.
+terminationGracePeriodSeconds must be long enough for the entire shutdown sequence, including hooks or other phases if present. Do not assume 60 seconds is always enough just because one phase is configured for 30 seconds.
 
-Cũng cần tính thời gian endpoint và cache định tuyến cập nhật. Nếu Spring Cloud LoadBalancer hoặc proxy còn giữ danh sách instance cũ, có thể vẫn phát sinh request tới Pod đang dừng. Kiểm thử hành vi drain trên đúng đường gọi thực tế.
+Also budget time for endpoints and routing caches to update. If Spring Cloud LoadBalancer or a proxy still holds stale instance lists, requests can still arrive at terminating Pods. Test drain behavior along the real call path.
 
-## 7. Phương án refresh tại chỗ với Configuration Watcher
+## 7. In-Place Refresh Option with Configuration Watcher
 
-### 7.1. Chỉ chọn khi toàn bộ đường áp dụng đã được kiểm thử
+### 7.1. Choose Only When the Entire Application Path Is Tested
 
-Trong phương án này, ứng dụng tiếp tục mount một Secret có thể thay đổi, chẳng hạn orders-payments-auth. Watcher theo dõi Secret và thông báo refresh.
+In this option, the application continues mounting a mutable Secret, such as orders-payments-auth. Watcher observes the Secret and sends refresh notifications.
 
-Đây là phương án thay thế cho ví dụ Secret immutable theo phiên bản, không phải một bước bắt buộc phải thêm vào rollout ở mục 6.
+This is an alternative to the immutable versioned Secret example, not a mandatory step added to the Section 6 rollout.
 
-Ví dụ dữ liệu giả trong một tài liệu YAML:
+Dummy data example inside a single YAML document:
 
 ~~~yaml
 apiVersion: v1
@@ -338,7 +338,7 @@ stringData:
       generation: "g2"
 ~~~
 
-Ứng dụng mount cả thư mục, không dùng subPath. Đường nhập cấu hình cho ví dụ này là file YAML, khác với configtree của mục trước:
+The application mounts the whole directory without subPath. The configuration import path for this example is a YAML file, differing from the previous section's configtree:
 
 ~~~yaml
 spring:
@@ -346,11 +346,11 @@ spring:
     import: "file:/run/credentials/application.yaml"
 ~~~
 
-Giữ các trường liên quan trong một tài liệu giúp thiết kế thao tác đọc snapshot nhất quán. Tuy vậy, vẫn phải kiểm chứng cách nguồn cấu hình và client đọc lại dữ liệu trong phiên bản đang dùng.
+Keeping related fields in one document helps design consistent snapshot reads. Even so, verify how your config source and client reload data in the version in use.
 
-### 7.2. Cấu hình ở chính Deployment của Watcher
+### 7.2. Configuring Watcher's Own Deployment
 
-Ví dụ trích đoạn biến môi trường:
+Illustrative environment variable snippet:
 
 ~~~yaml
 env:
@@ -362,120 +362,120 @@ env:
     value: "10000"
 ~~~
 
-Watcher không theo dõi Secret theo mặc định; cần bật chức năng và chọn nguồn phù hợp. Annotation trong ví dụ xác định ứng dụng nhận thông báo khi tên Secret khác tên ứng dụng. [Theo dõi Secret và xác định đích cập nhật](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Watcher does not watch Secrets by default; enable the feature and select matching sources. The annotation in the example identifies the target application when the Secret name differs from the application name. [Watching Secrets and Identifying Refresh Targets](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Giá trị 10000 là khoảng chờ minh họa trước thông báo. Nó không phải cam kết mọi volume đã có dữ liệu mới sau 10 giây. Đo độ trễ phân phối và xác minh generation thực tế; nếu refresh tới trước dữ liệu, cần cơ chế thử lại có kiểm soát hoặc chờ đúng trạng thái.
+10000 is an illustrative delay before notification. It is not a guarantee every volume has new data after 10 seconds. Measure distribution latency and verify actual generation; if refresh arrives before the file updates, use controlled retries or wait for the right state.
 
-Đích HTTP refresh phải được expose, bảo vệ và truy cập đúng cổng. Nếu dùng Bus, cần kiểm soát broker và phạm vi nhận sự kiện. Một thông báo thành công chỉ là tín hiệu bắt đầu áp dụng, không phải biên nhận rằng từng client đã dùng G2.
+The HTTP refresh target must be exposed, secured, and reachable on the right port. If using Bus, control broker access and event recipient scope. A successful notification is only a signal to start applying, not a receipt that every client switched to G2.
 
-### 7.3. Không đồng nhất refresh bean với thay client an toàn
+### 7.3. Do Not Equate Bean Refresh with Safe Client Replacement
 
-Có thể phân chia một thiết kế client tự quản lý như mã giả sau:
+A self-managed client design can be structured like the following pseudocode:
 
 ~~~text
-candidate = đọc một snapshot credential hoàn chỉnh
-newClient = tạo client riêng từ candidate
-xác minh newClient bằng một thao tác xác thực mới
+candidate = read a complete credential snapshot
+newClient = construct isolated client from candidate
+verify newClient using a fresh authenticated operation
 
-nếu xác minh thất bại:
-    đóng candidate chưa sử dụng
-    giữ client đang phục vụ
-    ghi nhận lỗi không chứa secret
-nếu xác minh thành công:
-    chuyển tham chiếu active sang newClient theo cách nguyên tử
-    để request đang giữ oldClient hoàn tất
-    đóng oldClient khi không còn được sử dụng an toàn
+if verification fails:
+    close unused candidate
+    keep currently serving client
+    log error without secret contents
+if verification succeeds:
+    atomically swap active reference to newClient
+    allow in-flight requests holding oldClient to finish
+    close oldClient safely once no longer in use
 ~~~
 
-Đây là thuật toán thiết kế, không phải đoạn Java có thể chạy ngay hoặc hành vi được @RefreshScope bảo đảm tự động.
+This is a design algorithm, not runnable Java or behavior automatically guaranteed by `@RefreshScope`.
 
-Cần giải quyết thêm:
+Additional concerns to solve:
 
-- Xử lý nhiều sự kiện cho cùng generation theo cách có thể lặp lại.
-- Không để một lần xử lý chậm đưa generation cũ trở lại.
-- Không giữ khóa toàn cục trong suốt request mạng.
-- Có timeout và quyền sở hữu rõ ràng khi đóng client cũ.
-- Giữ đúng cơ chế thread safety của SDK hoặc connection pool.
-- Không hủy tài nguyên mà request đang chạy còn sử dụng.
+- Handle multiple events for the same generation idempotently.
+- Prevent slow processing from reverting back to an older generation.
+- Never hold a global lock across network requests.
+- Enforce clear timeouts and ownership when closing old clients.
+- Preserve thread-safety contracts of the SDK or connection pool.
+- Never destroy resources still used by active in-flight requests.
 
-Refresh Scope tạo proxy và có vòng đời khởi tạo lại riêng; một lần refresh được chấp nhận chưa có nghĩa mọi bean lazy đã được khởi tạo thành công. [Vòng đời Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
+Refresh Scope creates proxies and has its own re-initialization lifecycle; an accepted refresh call does not mean every lazy bean initialized successfully. [Refresh Scope Lifecycle](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
 
-Nếu chưa kiểm soát được những điều này, rollout tiến trình vẫn là lựa chọn cần cân nhắc cho lần luân chuyển.
+If these aspects are not yet controlled, process rollouts remain a sound choice for rotation.
 
-## 8. Các loại thông tin truy cập cần cách xác minh khác nhau
+## 8. Different Credential Types Require Different Verification
 
-### 8.1. Database và connection pool
+### 8.1. Databases and Connection Pools
 
-Một truy vấn thành công trên kết nối đã mở không chứng minh mật khẩu mới hợp lệ. Kết nối cũ có thể đã xác thực từ trước và còn sống sau khi phía server thay chính sách.
+A successful query on an already-open connection does not prove the new password is valid. The old connection may have authenticated earlier and remained alive after server-side policy changes.
 
-Trước khi thu hồi G1, cần:
+Before revoking G1, you must:
 
-1. Dựng pool hoặc client candidate dùng G2 theo cơ chế được hỗ trợ.
-2. Buộc phép thử tạo kết nối vật lý mới, không chỉ mượn lại kết nối cũ.
-3. Thực hiện truy vấn kiểm tra an toàn và xác nhận đúng tài khoản/quyền.
-4. Chuyển traffic sang pool mới, xử lý transaction đang chạy.
-5. Xác minh cách server xử lý session G1 khi thu hồi.
+1. Build a candidate pool or client using G2 via a supported mechanism.
+2. Force a test opening a brand-new physical connection rather than borrowing an existing one.
+3. Run a safe test query confirming the expected account/privileges.
+4. Shift traffic to the new pool while handling active transactions.
+5. Verify how the server treats existing G1 sessions upon revocation.
 
-Không giả định đổi mật khẩu sẽ ngắt mọi session cũ, hoặc ngược lại sẽ giữ mọi session. Hành vi phụ thuộc database và cách thu hồi.
+Do not assume changing a password disconnects all existing sessions, or conversely keeps all existing sessions alive. Behavior depends on the database engine and revocation method.
 
-Trong rollout, mỗi Pod mới tạo pool G2 nhưng Pod cũ có thể vẫn giữ pool G1 trong giai đoạn chuyển tiếp. Tính ngân sách tổng kết nối để việc tăng thêm một replica không làm database quá tải.
+During a rollout, each new Pod creates a G2 pool while old Pods still hold G1 pools during transition. Budget total connections so surging an extra replica does not overload the database.
 
-### 8.2. API key, token và OAuth
+### 8.2. API Keys, Tokens, and OAuth
 
-Với API key hoặc bearer token, xác minh bằng request mới mà phía nhận có thể ghi nhận định danh credential đã chấp nhận. Không in token để đối chiếu.
+For API keys or bearer tokens, verify with a new request where the receiver can record which credential ID was accepted. Do not print tokens to cross-check.
 
-Nếu đang dùng OAuth hoặc SDK tự làm mới token, cần phân biệt access token ngắn hạn với client secret hoặc refresh token đang luân chuyển. Vòng đời và khả năng chấp nhận đồng thời của từng loại do hệ thống xác thực quyết định.
+If using OAuth or self-refreshing SDK tokens, distinguish short-lived access tokens from rotating client secrets or refresh tokens. Lifetimes and concurrent validity for each type are governed by the authentication system.
 
-Không áp dụng fallback G1 cho mọi lỗi 401 một cách vô hạn. Cơ chế đó có thể che việc chuyển G2 chưa hoàn tất và làm khó quyết định thu hồi. Với thao tác có tác dụng phụ, retry còn phải tuân thủ idempotency để tránh tạo giao dịch trùng.
+Do not fall back to G1 on every 401 unconditionally. Such logic can mask an incomplete G2 cutover and complicate revocation decisions. For operations with side effects, retries must also respect idempotency to avoid duplicate transactions.
 
-### 8.3. Chứng chỉ TLS và trust material
+### 8.3. TLS Certificates and Trust Material
 
-Đổi chứng chỉ cần kiểm tra cả bên trình chứng chỉ và bên tin cậy nó. Nếu đổi CA, một trình tự có thể gồm mở rộng trust sang CA mới, chuyển chứng chỉ, xác minh handshake mới rồi mới bỏ CA cũ.
+Certificate rotation requires checking both the presenter and the trusting side. When changing CAs, a sequence may involve expanding trust to the new CA, rotating certificates, verifying new handshakes, and only then removing the old CA.
 
-File chứng chỉ đổi không chứng minh SSL context hoặc các kết nối hiện tại đã đổi. Dùng handshake mới để kiểm tra.
+Changed certificate files do not prove SSL contexts or existing connections updated. Test with fresh handshakes.
 
-Spring Boot có SSL bundle và khả năng reload cho những tích hợp được hỗ trợ. Không suy ra mọi HTTP client hoặc loại keystore đều tự nhận cập nhật. [SSL bundles và reload](https://docs.spring.io/spring-boot/reference/features/ssl.html).
+Spring Boot provides SSL bundles and reloading for supported integrations. Do not infer every HTTP client or keystore format picks up updates automatically. [SSL bundles and reload](https://docs.spring.io/spring-boot/reference/features/ssl.html).
 
-### 8.4. Token ServiceAccount để gọi Kubernetes API
+### 8.4. ServiceAccount Tokens for Calling the Kubernetes API
 
-Token ServiceAccount được project vào volume có cơ chế hết hạn và làm mới do kubelet phối hợp với API server. Client cần đọc được token mới thay vì giữ mãi nội dung cũ. [Vòng đời token ServiceAccount](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Volume-projected ServiceAccount tokens use expiration and rotation managed by kubelet with the API server. Clients must read refreshed tokens instead of caching old contents permanently. [ServiceAccount token lifecycle](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Đối với DiscoveryClient hoặc Watcher, kiểm thử request mới và khả năng reconnect WATCH sau một chu kỳ thay token. Một WATCH còn mở chưa chứng minh lần xác thực tiếp theo sẽ dùng được token mới.
+For DiscoveryClient or Watcher, test new requests and WATCH reconnection across a token rotation cycle. An open WATCH stream does not prove the next authentication check will use the refreshed token.
 
-Không sao chép token được project thành một Secret token tĩnh để né việc làm mới. Nếu ứng dụng không cần API, đánh giá việc không gắn token ngay từ đầu.
+Do not copy a projected token into a static Secret token to avoid refreshing. If the application needs no API access, consider disabling token mounting altogether.
 
-## 9. Xác minh hội tụ trên toàn bộ bên sử dụng
+## 9. Verifying Convergence Across All Consumers
 
-### 9.1. Lập danh sách consumer đầy đủ
+### 9.1. Building a Complete Consumer Inventory
 
-Không chỉ đếm các Pod có trong Service. Cùng một credential có thể được dùng bởi:
+Do not count only Pods backing a Service. The same credential may be used by:
 
-- Replica đang phục vụ, canary hoặc workload ở namespace khác.
-- Job đang chạy, consumer xử lý nền hoặc tác vụ theo lịch.
-- Pod cũ đang drain và các request đang thực thi.
-- Công cụ vận hành hoặc tích hợp ngoài cụm.
+- Serving replicas, canaries, or workloads in other namespaces.
+- Running Jobs, background consumers, or scheduled tasks.
+- Old Pods draining and in-flight requests.
+- Operational tools or external integrations outside the cluster.
 
-Một CronJob vẫn tham chiếu G1 có thể tạo Pod lỗi sau khi đợt rollout web đã hoàn tất. Kiểm tra cả template sẽ được dùng trong tương lai và các công việc đang chạy.
+A CronJob still referencing G1 can spawn failing Pods after the web rollout finishes. Inspect both templates for future executions and currently running jobs.
 
-DiscoveryClient giúp tìm instance theo phạm vi cấu hình; danh sách instance không thay thế danh mục đầy đủ các consumer của một credential.
+DiscoveryClient helps locate instances within configured scope; an instance list does not replace a full consumer inventory for a credential.
 
-### 9.2. Quan sát phiên bản thay vì lộ nội dung
+### 9.2. Observing Versions Instead of Exposing Contents
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| activeGeneration theo Pod | Phiên bản client đang được đưa vào phục vụ |
-| verifiedGeneration theo Pod | Phiên bản đã qua phép thử xác thực mới |
-| Kết quả xác thực theo credential ID ở phía nhận | Bằng chứng thông tin mới được chấp nhận |
-| Số request hoặc tác vụ đang dùng client cũ | Điều kiện drain |
-| Lỗi xác thực và lỗi tạo kết nối mới | Phát hiện chuyển đổi thất bại |
-| Độ trễ, timeout và lỗi nghiệp vụ | Đánh giá mức gián đoạn |
-| Số Pod ready/available | Quan sát năng lực phục vụ trong rollout |
+| activeGeneration per Pod | Client generation currently serving traffic |
+| verifiedGeneration per Pod | Generation that passed a fresh authentication check |
+| Receiver auth outcomes by credential ID | Proof the new credential is accepted |
+| In-flight requests or tasks using old client | Drain readiness condition |
+| Auth errors and new-connection failures | Detects failed cutovers |
+| Latency, timeouts, and business errors | Measures disruption impact |
+| Ready/available Pod count | Monitors serving capacity during rollout |
 
-Tên G1/G2 là metadata không nhạy cảm. Không dùng token hoặc mật khẩu làm nhãn metric, không xuất toàn bộ cấu hình và không ghi Authorization header vào log.
+Names like G1/G2 are non-sensitive metadata. Never use tokens or passwords as metric labels, never dump full configuration, and never log Authorization headers.
 
-Một endpoint nội bộ tự xây dựng có thể trả trạng thái như sau:
+A custom internal endpoint might return status like:
 
 ~~~json
 {
@@ -486,11 +486,11 @@ Một endpoint nội bộ tự xây dựng có thể trả trạng thái như sa
 }
 ~~~
 
-Đây là giao diện minh họa cần được ứng dụng triển khai và bảo vệ, không phải endpoint có sẵn của Spring. verifiedGeneration chỉ có giá trị khi được cập nhật từ phép thử thực tế của client tương ứng.
+This is an illustrative interface to be implemented and protected by the application, not a built-in Spring endpoint. verifiedGeneration is meaningful only when updated from an actual check of the corresponding client.
 
-### 9.3. Kiểm tra rollout mà không đọc dữ liệu Secret
+### 9.3. Checking Rollout Without Reading Secret Data
 
-Các lệnh sau là hướng dẫn thực hành, không tự thực hiện luân chuyển ở phía nhận:
+The commands below are hands-on instructions; they do not perform rotation on the receiving side:
 
 ~~~bash
 kubectl rollout status deployment/orders -n rotation-lab --timeout=300s
@@ -499,127 +499,127 @@ kubectl get secret orders-payments-auth-v2 -n rotation-lab -o 'custom-columns=NA
 kubectl get endpointslices -n rotation-lab -l kubernetes.io/service-name=orders -o yaml
 ~~~
 
-Kết hợp trạng thái này với phép thử credential trên từng replica và bằng chứng phía payments. Không chỉ gọi Service một lần: LoadBalancer có thể liên tục đưa request tới một Pod đã chuyển G2 trong khi Pod khác vẫn còn G1.
+Combine this status with per-replica credential checks and payments-side evidence. Do not hit the Service just once: LoadBalancer may keep routing to one Pod already on G2 while another Pod remains on G1.
 
-Không dùng kubectl get secret -o yaml hoặc lệnh giải mã dữ liệu để chứng minh hội tụ. Chúng có thể làm nội dung credential xuất hiện trong terminal, log tác vụ hoặc lịch sử xử lý.
+Never run kubectl get secret -o yaml or data-decoding commands to prove convergence. Doing so can leave credentials in terminal buffers, job logs, or processing histories.
 
-### 9.4. Điều kiện được phép thu hồi G1
+### 9.4. Preconditions Permitted Before Revoking G1
 
-Trước khi thu hồi, xác nhận:
+Before revoking, confirm:
 
-- Mọi consumer đang hoạt động đã dùng và xác minh được G2.
-- Template của workload có thể chạy lại đã được chuyển phù hợp.
-- Không còn công việc cần hoàn tất bằng G1 theo thiết kế.
-- Không có request xác thực mới bằng G1 trong khoảng quan sát đã chọn.
-- Lỗi xác thực, độ trễ và năng lực phục vụ ở mức chấp nhận được.
-- Có kế hoạch xử lý nếu G2 gặp lỗi sau khi G1 đã bị thu hồi.
+- Every active consumer is using G2 and verified it.
+- Templates for re-runnable workloads have been updated accordingly.
+- No remaining in-flight work requires G1 per design.
+- No new authentication requests using G1 appear during the chosen observation window.
+- Auth errors, latency, and serving capacity are within acceptable bounds.
+- A contingency plan exists if G2 fails after G1 has been revoked.
 
-Không chọn cửa sổ quan sát ngắn hơn chu kỳ của tác vụ chạy thưa rồi kết luận chắc chắn không còn G1. Cần kiểm tra cấu hình và chủ động thực hiện phép thử phù hợp thay vì chờ thiếu bằng chứng.
+Do not pick an observation window shorter than infrequent scheduled jobs and conclude G1 is gone. Audit configurations and run active checks rather than relying on absence of evidence.
 
-## 10. Thu hồi, khôi phục và dọn dữ liệu cũ
+## 10. Revocation, Recovery, and Cleaning Up Old Data
 
-### 10.1. Thu hồi tại đúng nơi
+### 10.1. Revoking at the Exact Authoritative Place
 
-G1 phải bị vô hiệu hóa ở hệ thống xác thực phía nhận. Xóa Secret khỏi Kubernetes không tự thu hồi token API, tài khoản database hoặc chứng chỉ ở nơi khác.
+G1 must be invalidated in the receiving authentication system. Deleting a Secret from Kubernetes does not automatically revoke API tokens, database accounts, or certificates elsewhere.
 
-Sau thu hồi:
+After revocation:
 
-1. Xác nhận G2 tiếp tục hoạt động bằng request/kết nối mới.
-2. Kiểm tra G1 bị từ chối bằng phép thử được kiểm soát.
-3. Theo dõi lỗi từ consumer bị bỏ sót.
-4. Dọn Secret và bản triển khai cũ theo chính sách lưu giữ.
-5. Ghi nhận thời điểm cấp, áp dụng, xác minh và thu hồi bằng metadata an toàn.
+1. Confirm G2 continues working via new requests/connections.
+2. Verify G1 is rejected using a controlled check.
+3. Monitor for errors from overlooked consumers.
+4. Clean up old Secrets and old deployments per retention policy.
+5. Record issuance, application, verification, and revocation timestamps using safe metadata.
 
-Phép thử G1 sau thu hồi không được làm token xuất hiện trong command line hoặc log. Dùng công cụ kiểm thử được cấp quyền và quản lý secret phù hợp.
+Post-revocation G1 checks must never expose tokens in command lines or logs. Use authorized test tooling and proper secret management.
 
-### 10.2. Rollback phụ thuộc việc G1 còn hợp lệ hay không
+### 10.2. Rollback Depends on Whether G1 Remains Valid
 
-| Thời điểm sự cố | Khả năng khôi phục |
+| Incident Timing | Recovery Options |
 | --- | --- |
-| G2 chưa áp dụng, G1 vẫn hợp lệ | Dừng chuyển đổi và giữ G1 |
-| Một số replica dùng G2, G1 vẫn hợp lệ | Dừng mở rộng; sửa G2 hoặc đưa workload về phiên bản phù hợp |
-| G1 đã thu hồi | Quay về template G1 có thể làm ứng dụng lỗi |
-| G1 bị nghi lộ | Không tự khôi phục bằng cách bật lại G1 |
-| Secret cũ đã bị xóa | Revision cũ có thể không tạo Pod được dù dữ liệu triển khai còn |
+| G2 not yet applied, G1 still valid | Halt cutover and retain G1 |
+| Some replicas on G2, G1 still valid | Stop expanding; fix G2 or revert workloads to matching version |
+| G1 already revoked | Rolling back to G1 template may break the application |
+| G1 suspected compromised | Do not recover by re-enabling G1 |
+| Old Secret already deleted | Old revision may fail to create Pods even though deployment history remains |
 
-Revision của Deployment và hiệu lực credential là hai loại trạng thái khác nhau. Khôi phục Deployment không làm phía payments tự chấp nhận lại G1.
+Deployment revision and credential validity are two separate state machines. Rolling back a Deployment does not make payments accept G1 again.
 
-Khi G1 không thể dùng lại, kế hoạch có thể là cấp G3, sửa client hoặc chuyển tiếp sang cấu hình hợp lệ khác. Quy trình cần mô tả điều kiện thực hiện và người chịu trách nhiệm, thay vì chỉ ghi “rollback nếu lỗi”.
+When G1 cannot be reused, the plan may involve issuing G3, fixing the client, or cutting over to another valid configuration. Runbooks must specify execution conditions and owners rather than merely stating "rollback on error."
 
-### 10.3. Phân biệt nguồn cấu hình bị lỗi và credential bị lỗi
+### 10.3. Distinguishing Broken Config Sources from Broken Credentials
 
-Nếu G2 bị từ chối, có thể do token chưa được cấp quyền, Secret sai dữ liệu, thuộc tính bị nguồn khác ghi đè hoặc client vẫn gửi G1.
+If G2 is rejected, the cause could be an unprovisioned token, wrong Secret data, a property overridden by another source, or the client still sending G1.
 
-Trước khi cấp lại hàng loạt, kiểm tra từng lớp mà không công khai nội dung:
+Before bulk re-issuing, inspect each layer without exposing contents:
 
 ~~~text
-Phiên bản được phát hành
-    -> phiên bản Secret được tham chiếu
-    -> phiên bản cấu hình có hiệu lực
-    -> phiên bản client đang dùng
-    -> credential ID được phía nhận xác thực
+Issued version
+    -> referenced Secret version
+    -> effective configuration version
+    -> version active in client
+    -> credential ID authenticated by receiver
 ~~~
 
-Một biến môi trường cũ có thể ghi đè cấu hình nhập từ file. Cần xem thứ tự nguồn cấu hình và cấu hình triển khai, không chỉ nội dung file mới.
+An old environment variable can override file-imported configuration. Inspect configuration source precedence and deployment manifests, not just new file contents.
 
-## 11. RBAC, mạng và quyền quản lý quá trình luân chuyển
+## 11. RBAC, Networking, and Rotation Management Permissions
 
-Tách trách nhiệm theo nhu cầu:
+Separate responsibilities by need:
 
-| Thành phần | Quyền và đường truy cập cần xem xét |
+| Component | Permissions and Access Paths to Review |
 | --- | --- |
-| Bộ phận hoặc hệ thống cấp credential | Tạo/thu hồi ở phía nhận theo chính sách |
-| Thành phần ghi Secret | Ghi đúng Secret trong phạm vi được giao |
-| Ứng dụng chỉ đọc volume | Đọc file đã mount; không tự cần quyền list Secret |
-| Ứng dụng đọc Secret qua API | Token/CA, RBAC tối thiểu và đường API |
-| Configuration Watcher | Theo dõi đúng nguồn, tìm đúng đích và gửi thông báo |
-| Công cụ xác minh | Quan sát trạng thái và thực hiện kiểm tra được phép |
+| Credential provisioning team or system | Create/revoke at receiver per policy |
+| Secret writer component | Write exact Secret within assigned scope |
+| Volume-reading application | Read mounted files; needs no Secret list permission |
+| API-reading application | Token/CA, minimal RBAC, and API network path |
+| Configuration Watcher | Watch exact sources, discover exact targets, and send notifications |
+| Verification tooling | Observe status and run permitted checks |
 
-Không cấp quyền ghi Secret cho ứng dụng chỉ vì nó cần sử dụng credential. Không cấp quyền đọc tất cả Secret cho công cụ chỉ cần biết trạng thái generation.
+Do not grant Secret write permissions to an application just because it consumes credentials. Do not grant read access to all Secrets to tooling that only needs generation status.
 
-NetworkPolicy cần bảo đảm các đường thực sự sử dụng: ứng dụng tới payments/database, Watcher tới API và endpoint quản trị, hoặc các thành phần tới broker. Lỗi mạng trong lúc chuyển G2 có thể giống lỗi credential nếu chỉ nhìn thông báo tổng quát.
+NetworkPolicy must cover paths actually used: application to payments/database, Watcher to API and management endpoints, or components to broker. Network failures during a G2 cutover can resemble credential errors if reading only high-level error messages.
 
-Bảo vệ actuator refresh và các endpoint quan sát riêng. Quyền gọi Kubernetes API bằng ServiceAccount không tự cấp quyền gọi endpoint Spring, và một allow rule mạng không thay thế xác thực ứng dụng.
+Protect actuator refresh and observation endpoints separately. ServiceAccount permission to call the Kubernetes API does not grant permission to call Spring endpoints, and network allow rules do not substitute for application authentication.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Exercise and Completion Criteria
 
-Thực hiện trên môi trường thử nghiệm có simulator và thông tin truy cập giả theo mục 6.
+Execute in a test environment with the simulator and dummy credentials from Section 6.
 
-### 12.1. Kịch bản bình thường
+### 12.1. Normal Scenario
 
-1. Duy trì lưu lượng kiểm thử qua Service orders bằng G1.
-2. Thêm G2 tại simulator và xác nhận G2 hoạt động.
-3. Tạo Secret phiên bản v2, cập nhật Pod template theo cách quản lý triển khai.
-4. Quan sát từng replica mới, phép thử xác thực mới và quá trình drain.
-5. Xác minh không còn consumer cần G1.
-6. Thu hồi G1 ở simulator.
-7. Kiểm tra G2 tiếp tục hoạt động và G1 đã bị từ chối.
+1. Maintain test traffic through Service orders using G1.
+2. Add G2 on the simulator and confirm G2 works.
+3. Create Secret version v2 and update the Pod template via deployment management.
+4. Observe each new replica, fresh authentication checks, and draining.
+5. Verify no consumer still requires G1.
+6. Revoke G1 on the simulator.
+7. Verify G2 keeps working and G1 is rejected.
 
-Lưu kết quả lỗi, độ trễ và từng mốc chuyển đổi. Các lệnh hoặc manifest minh họa không thay thế việc kiểm thử trên hệ thống thực.
+Record error counts, latency, and transition timestamps. Illustrative commands or manifests do not replace testing on a live system.
 
-### 12.2. Các tình huống cần chủ động thử
+### 12.2. Scenarios to Proactively Test
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected Behavior |
 | --- | --- |
-| G2 chưa được simulator chấp nhận | Candidate không được đưa vào phục vụ; rollout không tiếp tục loại Pod đang hoạt động |
-| Một Pod không nạp được Secret | Phát hiện Pod chưa hội tụ; chưa thu hồi G1 |
-| Refresh tới trước file mới | Không xác nhận nhầm G2; có cơ chế chờ hoặc thử lại phù hợp |
-| Property đổi nhưng SDK giữ token cũ | Phép thử xác thực mới phát hiện khác biệt |
-| Pool chỉ còn kết nối cũ | Phép thử kết nối vật lý mới vẫn được thực hiện |
-| Watcher mất quyền hoặc mất mạng | Có tín hiệu lỗi và không coi thông báo đã được gửi |
-| Job chạy thưa còn tham chiếu G1 | Kiểm kê consumer phát hiện trước khi thu hồi |
-| G2 lỗi sau khi G1 đã thu hồi | Dùng kế hoạch sau thu hồi, không tự quay về credential đã mất hiệu lực |
+| G2 not yet accepted by simulator | Candidate does not enter service; rollout stops short of terminating healthy Pods |
+| One Pod fails to load Secret | Unconverged Pod is detected; G1 is not revoked yet |
+| Refresh arrives before updated file | Does not falsely report G2; waits or retries cleanly |
+| Property changes yet SDK retains old token | Fresh authentication check catches the discrepancy |
+| Pool retains only old connections | New physical connection test is still executed |
+| Watcher loses permissions or network | Error signal emitted; notification is not assumed delivered |
+| Infrequent job still references G1 | Consumer inventory catches it before revocation |
+| G2 fails after G1 already revoked | Executes post-revocation plan rather than reverting to invalidated credential |
 
-### 12.3. Bằng chứng hoàn thành
+### 12.3. Completion Evidence
 
-Một lần luân chuyển đạt mục tiêu khi:
+A rotation meets its goal when:
 
-- G2 được phía nhận chấp nhận trước khi đưa vào sử dụng.
-- Từng consumer cần thiết có bằng chứng dùng được G2 bằng xác thực mới.
-- Request và công việc đang chạy được xử lý theo thiết kế.
-- Chất lượng phục vụ được đo trong suốt quá trình.
-- G1 được thu hồi tại đúng hệ thống và không còn được sử dụng thành công.
-- Secret, quyền truy cập và dữ liệu cũ được xử lý theo chính sách.
-- Có cách ứng phó cho trạng thái sau thu hồi.
+- G2 is accepted by the receiver before entering active use.
+- Every required consumer has fresh-authentication proof of using G2.
+- In-flight requests and tasks are handled as designed.
+- Service quality is measured throughout the process.
+- G1 is revoked at the authoritative system and can no longer authenticate.
+- Old Secrets, access rights, and stale data are cleaned up per policy.
+- A tested response plan exists for post-revocation states.
 
-Kết quả cần đạt là một quy trình có điều kiện chuyển bước rõ ràng. Mỗi bước dựa trên bằng chứng của client và hệ thống phía nhận, thay vì chỉ dựa vào thông báo cập nhật Secret hoặc refresh thành công.
+The target outcome is a workflow with explicit transition gates. Every gate relies on evidence from clients and receiving systems rather than merely a Secret update notice or a successful refresh signal.

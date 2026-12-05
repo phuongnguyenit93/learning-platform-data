@@ -1,23 +1,23 @@
-# Vì sao mã HTTP thành công chưa đủ chứng minh cấu hình bảo mật đúng
+# Why a Success HTTP Status Is Not Enough to Prove Security Configuration Is Correct
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một test nhận `200 OK` thường tạo cảm giác endpoint đang hoạt động đúng. Nhưng nếu mục tiêu là kiểm chứng bảo mật, status thành công chỉ cho biết request cụ thể đã nhận phản hồi thành công trong cấu hình test đang chạy. Nó chưa chứng minh request đã đi qua đúng security filter chain, đã bị kiểm tra đúng role/authority hay dữ liệu trả về không vượt quá quyền của người gọi.
+A test returning `200 OK` often creates the impression that the endpoint works properly. Yet when the goal is verifying security, a success status only shows that a particular request received a success response under the active test configuration. It does not prove that the request went through the right security filter chain, checked the right role/authority, or withheld data beyond the caller's permissions.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một test nhận `2xx` vẫn có thể bỏ sót lỗi xác thực hoặc phân quyền.
-- Nhận diện trường hợp filter chain không được gắn, request matcher sai, nhầm thứ tự nhiều `SecurityFilterChain` hoặc test slice nạp thiếu cấu hình.
-- Thiết kế cặp test cho phép và từ chối để chứng minh một chính sách thực sự có hiệu lực.
-- Kiểm tra method security qua bean Spring được proxy, response body, headers và tác động dữ liệu.
-- Dùng `MockMvc` và `WebTestClient` để xác nhận test thực sự đi qua lớp bảo mật của Servlet hoặc Reactive.
-- Tạo negative control để chứng minh test sẽ thất bại nếu quy tắc bảo vệ bị gỡ bỏ hoặc cấu hình sai.
+- Explain why a test returning `2xx` can still miss authentication or authorization bugs.
+- Identify cases where the filter chain is unattached, request matchers are wrong, multiple `SecurityFilterChain` beans are misordered, or a test slice loads incomplete configuration.
+- Design allow/deny test pairs proving a policy actually takes effect.
+- Verify method security through proxied Spring beans, response bodies, headers, and data side effects.
+- Use `MockMvc` and `WebTestClient` to confirm tests actually pass through Servlet or Reactive security layers.
+- Run negative controls proving tests fail if protection rules are removed or misconfigured.
 
-Bài này thuộc module **SPRING_SECURITY_TESTING**, tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module, focusing on verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Status thành công chứng minh điều gì?
+## 1. What Does a Success Status Prove?
 
-Giả sử endpoint `GET /api/admin/reports` chỉ dành cho người có `ROLE_ADMIN`. Test sau đây nhận `200 OK`:
+Suppose `GET /api/admin/reports` is restricted to callers with `ROLE_ADMIN`. The following test receives `200 OK`:
 
 ~~~java
 @Test
@@ -28,44 +28,44 @@ void adminCanReadReports() throws Exception {
 }
 ~~~
 
-Test chứng minh rằng trong lần chạy này, người dùng giả lập tên `mai` với authority tương ứng đã nhận status `200` khi gọi đường dẫn đó. Test chưa trả lời các câu hỏi quan trọng:
+The test proves that during this run, a mock user named `mai` with the corresponding authority received status `200` when calling that path. It does not answer critical questions:
 
-- Người có `ROLE_USER` có bị từ chối không?
-- Người chưa đăng nhập có bị từ chối không?
-- `MockMvc` có thực sự chạy filter chain của ứng dụng không?
-- Đường dẫn có khớp với `SecurityFilterChain` dự kiến không?
-- Có một chain khác với quy tắc rộng hơn được chọn trước không?
-- Controller có được bảo vệ ở method security nếu được gọi từ một đường khác không?
-- Response có chứa dữ liệu mà người gọi không được phép xem không?
+- Is a user with `ROLE_USER` denied?
+- Is an unauthenticated caller denied?
+- Did `MockMvc` actually run the application's filter chain?
+- Did the path match the intended `SecurityFilterChain`?
+- Did a broader chain match earlier instead?
+- Is the controller protected by method security if invoked via another path?
+- Does the response contain data the caller is not allowed to see?
 
-Một endpoint bị cấu hình thành `permitAll()` vẫn trả `200` cho quản trị viên. Một test client không gắn security filter cũng có thể gọi controller và nhận `200`. Vì vậy, **test cho phép là cần thiết nhưng không đủ** để chứng minh một quy tắc từ chối hoạt động.
+An endpoint configured as `permitAll()` still returns `200` for an admin. A test client without security filters attached can also invoke the controller and get `200`. Therefore, **an allow test is necessary but not sufficient** to prove a denial rule works.
 
-### 1.1. Mã 2xx không nói lên nguyên nhân bảo mật
+### 1.1. A 2xx Code Does Not Reveal the Security Reason
 
 ~~~mermaid
 flowchart TD
-    T["Test gửi request"] --> C{"Test client có gắn security chain?"}
-    C -->|Không| H["Controller có thể trả 2xx trực tiếp"]
-    C -->|Có| F["Security filter / WebFilter chain"]
-    F --> M{"Matcher và chain có đúng?"}
-    M -->|Sai chain hoặc permitAll| H
-    M -->|Đúng| A{"Authentication hợp lệ?"}
-    A -->|Không| X["401 / redirect"]
-    A -->|Có| Z{"Authorization cho phép?"}
-    Z -->|Không| Y["403 / 404 theo policy"]
-    Z -->|Có| H
+    T["Test sends request"] --> C{"Does test client attach security chain?"}
+    C -->|No| H["Controller may return 2xx directly"]
+    C -->|Yes| F["Security filter / WebFilter chain"]
+    F --> M{"Are matcher and chain right?"}
+    M -->|Wrong chain or permitAll| H
+    M -->|Right| A{"Authentication valid?"}
+    A -->|No| X["401 / redirect"]
+    A -->|Yes| Z{"Authorization allows?"}
+    Z -->|No| Y["403 / 404 per policy"]
+    Z -->|Yes| H
     H --> O["Response 2xx"]
 ~~~
 
-Nhiều đường đi khác nhau có thể dẫn tới cùng một status thành công. Chỉ nhìn vào `200` không thể phân biệt request được phép vì chính sách đúng hay vì chính sách chưa được áp dụng.
+Many different paths can lead to the same success status. Looking only at `200` cannot distinguish whether the request was allowed by the right policy or because no policy was applied.
 
-## 2. Những nguyên nhân tạo ra test xanh giả
+## 2. Root Causes of "False Green" Tests
 
-### 2.1. Filter chain không chạy trong MockMvc
+### 2.1. Filter Chain Does Not Run in MockMvc
 
-Khi tự dựng `MockMvc` bằng builder, nếu không tích hợp Spring Security, test có thể gọi controller mà bỏ qua các filter cần kiểm chứng.
+When building `MockMvc` manually with a builder, failing to integrate Spring Security lets tests invoke controllers while bypassing the filters under verification.
 
-Ví dụ cách dựng client cần áp dụng security configurer:
+Example client setup requiring the security configurer:
 
 ~~~java
 MockMvc mvc = MockMvcBuilders
@@ -74,21 +74,21 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ~~~
 
-Với `@SpringBootTest` và `@AutoConfigureMockMvc` thông thường, Spring Boot tích hợp các filter từ application context. Tuy nhiên, cấu hình test có thể chủ động tắt filter, ví dụ dùng `@AutoConfigureMockMvc(addFilters = false)`. Khi đó, một test nhận `200` không chứng minh filter chain đã bảo vệ request.
+With standard `@SpringBootTest` and `@AutoConfigureMockMvc`, Spring Boot integrates filters from the application context. However, test configuration might explicitly disable filters, such as `@AutoConfigureMockMvc(addFilters = false)`. In that case, a test receiving `200` does not prove the filter chain protected the request.
 
-Hãy kiểm tra cách client được tạo và cấu hình thực tế trong test context, thay vì chỉ dựa vào tên class test.
+Inspect how the client is constructed and configured in the actual test context, rather than relying solely on the test class name.
 
-### 2.2. Test slice không nạp security configuration mong muốn
+### 2.2. Test Slice Does Not Load the Expected Security Configuration
 
-`@WebMvcTest` tập trung vào lớp web và chỉ nạp một phần application context. Tùy cấu trúc dự án, security configuration có thể không được nạp tự động hoặc có thể bị thay bởi cấu hình test.
+`@WebMvcTest` targets the web layer and loads only part of the application context. Depending on project structure, security configuration may not be auto-loaded or may be overridden by a test configuration.
 
-Nếu test slice không chứa `SecurityFilterChain` mà production đang dùng, kết quả không đại diện cho chính sách thật. Có thể import cấu hình cần thiết bằng `@Import(...)` hoặc dùng `@SpringBootTest` khi cần kiểm tra tích hợp rộng hơn.
+If the test slice lacks the `SecurityFilterChain` used in production, outcomes do not represent real policy. You can import the required configuration via `@Import(...)` or use `@SpringBootTest` when broader integration needs checking.
 
-Điều cần xác minh là **chain và các bean bảo mật nào đang tồn tại trong context của test**. Không mặc định mọi `@WebMvcTest` đều bỏ security hoặc mọi `@WebMvcTest` đều tự nạp đúng cấu hình production.
+What must be verified is **which chain and security beans actually exist in the test context**. Never assume every `@WebMvcTest` drops security or every `@WebMvcTest` automatically loads exact production configuration.
 
-### 2.3. Request matcher không khớp đường dẫn thực tế
+### 2.3. Request Matcher Does Not Match the Real Path
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 .authorizeHttpRequests(auth -> auth
@@ -96,30 +96,30 @@ Ví dụ cấu hình:
     .anyRequest().authenticated())
 ~~~
 
-Nếu endpoint thật nằm ở `/internal/admin/reports` hoặc ứng dụng dùng context path khác với giả định của test, request có thể không đi vào quy tắc `/api/admin/**`.
+If the real endpoint lives at `/internal/admin/reports` or the application uses a different context path than the test assumes, the request may miss the `/api/admin/**` rule.
 
-Khi matcher không khớp, request rơi xuống quy tắc tiếp theo. Nếu quy tắc cuối là `authenticated()`, bất kỳ user đã đăng nhập nào cũng có thể gọi được endpoint, dù thiết kế yêu cầu admin.
+When a matcher does not match, the request falls through to subsequent rules. If the fallback rule is `authenticated()`, any logged-in user can reach the endpoint even though the design requires an admin.
 
-Hãy kiểm tra đúng HTTP method, path, servlet path, context path và các matcher khác nhau trong cấu hình. Test phải gọi chính xác URL production công bố.
+Verify the exact HTTP method, path, servlet path, context path, and all matchers in configuration. Tests must call the exact URL exposed in production.
 
-### 2.4. Nhiều SecurityFilterChain và thứ tự lựa chọn
+### 2.4. Multiple SecurityFilterChain Beans and Selection Order
 
-Một ứng dụng có thể có nhiều `SecurityFilterChain`, ví dụ một chain cho API, một chain cho form login và một chain cho actuator. Spring chọn chain đầu tiên có matcher phù hợp với request.
+An application may define multiple `SecurityFilterChain` beans—for instance, one for APIs, one for form login, and one for actuator endpoints. Spring picks the first chain whose matcher matches the request.
 
-Nếu chain rộng như `/**` được đặt trước chain dành cho `/api/admin/**`, request có thể được xử lý bởi chain rộng và không bao giờ đến chain dự kiến.
+If a broad chain such as `/**` is ordered before a chain meant for `/api/admin/**`, requests can be handled by the broad chain and never reach the intended chain.
 
-Cần kiểm tra:
+Check:
 
-- `@Order` của từng chain.
-- `securityMatcher(...)` dùng để chọn chain.
-- `requestMatchers(...)` bên trong chain dùng để quyết định quyền.
-- Chain nào thực sự áp dụng cho URL và HTTP method của test.
+- `@Order` on each chain.
+- `securityMatcher(...)` used to select the chain.
+- `requestMatchers(...)` inside the chain used to make access decisions.
+- Which chain actually applies to the test's URL and HTTP method.
 
-Đừng chỉ nhìn thấy một quy tắc `hasRole("ADMIN")` ở đâu đó trong cấu hình rồi kết luận endpoint được bảo vệ.
+Do not spot a `hasRole("ADMIN")` rule somewhere in configuration and assume the endpoint is protected.
 
-### 2.5. Quy tắc permitAll hoặc fallback quá rộng
+### 2.5. Overly Broad permitAll or Fallback Rules
 
-Một quy tắc như:
+A rule like:
 
 ~~~java
 .authorizeHttpRequests(auth -> auth
@@ -127,15 +127,15 @@ Một quy tắc như:
     .requestMatchers("/api/admin/**").hasRole("ADMIN"))
 ~~~
 
-có thể làm quy tắc admin phía sau không bao giờ được áp dụng, vì matcher rộng đã khớp trước. Thứ tự matcher trong cùng chain có ý nghĩa: quy tắc cụ thể cần đứng trước quy tắc bao phủ rộng.
+can prevent the later admin rule from ever applying, because the broader matcher matched first. Matcher order within the same chain matters: specific rules must come before broader catch-all rules.
 
-Test chỉ với admin vẫn nhận `200` và không phát hiện lỗi. Cần có test user thường và anonymous để xác nhận chính sách từ chối.
+An admin-only test will still get `200` and miss the bug. Regular-user and anonymous tests are needed to confirm denial policies.
 
-### 2.6. @WithMockUser tạo sẵn authentication
+### 2.6. @WithMockUser Pre-Creates Authentication
 
-`@WithMockUser` tạo security context đã xác thực cho test. Nó không kiểm tra username/password, không gọi login endpoint và không xác minh JWT/OIDC token.
+`@WithMockUser` establishes an authenticated security context for the test. It does not check username/password, call a login endpoint, or validate a JWT/OIDC token.
 
-Do đó, test:
+Therefore, this test:
 
 ~~~java
 @Test
@@ -146,11 +146,11 @@ void adminCanReadReports() throws Exception {
 }
 ~~~
 
-không chứng minh quy trình đăng nhập hoạt động. Nó hữu ích để kiểm tra quyền của một principal đã xác thực. Muốn kiểm tra credential, cần gửi credential qua cơ chế xác thực thật, ví dụ HTTP Basic hoặc form login trong test context.
+does not prove the login flow works. It is useful for testing permissions of an authenticated principal. To test credentials, send credentials through a real authentication mechanism such as HTTP Basic or form login in the test context.
 
-### 2.7. Method security chưa được bật hoặc không đi qua proxy
+### 2.7. Method Security Is Disabled or Bypasses the Proxy
 
-Có thể một service có annotation:
+A service may carry an annotation:
 
 ~~~java
 @PreAuthorize("hasRole('ADMIN')")
@@ -159,21 +159,21 @@ public Report readSensitiveReport() {
 }
 ~~~
 
-nhưng cấu hình chưa bật `@EnableMethodSecurity`. Hoặc test tự tạo service bằng `new ReportService(...)`, nên lời gọi không đi qua proxy/interceptor của Spring.
+yet configuration may omit `@EnableMethodSecurity`. Or a test may manually instantiate `new ReportService(...)`, causing calls to bypass Spring's proxy/interceptor.
 
-Một test HTTP của controller có thể nhận `200` nếu URL chain chỉ yêu cầu đăng nhập, trong khi method security không hoạt động. Hãy test trực tiếp bean Spring được inject với một principal thiếu quyền và xác minh bị từ chối.
+An HTTP controller test may still return `200` if the URL chain only requires authentication while method security is inactive. Test the injected Spring bean directly with an unauthorized principal and verify it is denied.
 
-Lưu ý thêm: lời gọi nội bộ qua `this.readSensitiveReport()` trong cùng bean có thể bỏ qua proxy. Test phải mô phỏng đường gọi thực tế cần bảo vệ.
+Additional note: internal calls via `this.readSensitiveReport()` within the same bean can bypass the proxy. Tests should exercise the real call paths that need protection.
 
-## 3. Cặp test allow/deny là bằng chứng tối thiểu
+## 3. Allow/Deny Pairs Are the Minimum Evidence
 
-Để kiểm tra endpoint admin, cần ít nhất ba trường hợp:
+To test an admin endpoint, at least three cases are needed:
 
-1. Admin đã xác thực: được phép.
-2. User thường đã xác thực: bị từ chối vì thiếu role.
-3. Anonymous: bị từ chối vì chưa xác thực.
+1. Authenticated admin: allowed.
+2. Authenticated regular user: denied for lacking the role.
+3. Anonymous caller: denied for lacking authentication.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 @Bean
@@ -187,7 +187,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Ví dụ test:
+Test example:
 
 ~~~java
 @SpringBootTest
@@ -220,13 +220,13 @@ class AdminEndpointSecurityTest {
 }
 ~~~
 
-Ví dụ giả định endpoint trả JSON có trường `reportName` và HTTP Basic là entry point cho request anonymous. Với form login, anonymous có thể nhận `302 Redirect`; hãy điều chỉnh assertion theo cấu hình ứng dụng.
+This example assumes the endpoint returns JSON with a `reportName` field and HTTP Basic is the entry point for anonymous requests. With form login, anonymous callers may receive `302 Redirect`; adjust assertions to match the application configuration.
 
-Nếu xóa quy tắc `hasRole("ADMIN")` và chỉ còn `authenticated()`, test admin vẫn xanh nhưng test user thường sẽ thất bại. Chính ca từ chối này cho thấy bộ test có khả năng phát hiện lỗi mở rộng quyền.
+If you delete `hasRole("ADMIN")` and leave only `authenticated()`, the admin test stays green while the regular-user test fails. That denial test demonstrates the suite can catch privilege-escalation bugs.
 
-### 3.1. Test không có quyền cần giữ các điều kiện khác hợp lệ
+### 3.1. Denial Tests Must Keep Other Conditions Valid
 
-Với request POST khi CSRF đang bật, test user thường phải gửi token CSRF hợp lệ nếu mục tiêu là kiểm tra role:
+For POST requests when CSRF is enabled, the regular-user test must send a valid CSRF token if the goal is testing roles:
 
 ~~~java
 mvc.perform(post("/api/admin/reports/export")
@@ -235,15 +235,15 @@ mvc.perform(post("/api/admin/reports/export")
     .andExpect(status().isForbidden());
 ~~~
 
-Nếu bỏ `csrf()`, `403` có thể đến từ CSRF filter trước khi kiểm tra role. Test sẽ xanh dù quy tắc phân quyền bị xóa.
+If `csrf()` is omitted, `403` may come from the CSRF filter before the role check runs. The test would stay green even if the authorization rule were removed.
 
-Tương tự, khi kiểm tra scope JWT, cần phân biệt test dùng `jwt().authorities(...)` (truyền thẳng quyền) với test dùng claim và converter. Không thể dùng test truyền authority trực tiếp để khẳng định converter ánh xạ claim đúng.
+Similarly, when testing JWT scopes, distinguish tests using `jwt().authorities(...)` (passing authorities directly) from tests using claims and the converter. You cannot use direct-authority tests to claim the converter maps claims properly.
 
-## 4. Một test thành công cần kiểm tra đúng endpoint và đúng dữ liệu
+## 4. A Passing Test Must Check the Right Endpoint and Data
 
-Ngay cả khi filter chain đã chạy và admin được phép, status `200` vẫn chưa đủ để chứng minh response an toàn.
+Even when the filter chain runs and the admin is allowed, `200` status alone is not enough to prove the response is safe.
 
-Ví dụ endpoint có thể trả cả dữ liệu quản trị lẫn trường nội bộ:
+For instance, an endpoint might return both admin data and internal fields:
 
 ~~~json
 {
@@ -254,7 +254,7 @@ Ví dụ endpoint có thể trả cả dữ liệu quản trị lẫn trường 
 }
 ~~~
 
-Nếu hợp đồng chỉ cho phép trả tên báo cáo và tổng số, test thành công cần xác minh nội dung mong đợi và sự vắng mặt của trường nhạy cảm:
+If the contract permits returning only the report name and total, the success test must assert the expected content and the absence of sensitive fields:
 
 ~~~java
 mvc.perform(get("/api/admin/reports")
@@ -266,21 +266,21 @@ mvc.perform(get("/api/admin/reports")
     .andExpect(jsonPath("$.databaseQuery").doesNotExist());
 ~~~
 
-Đây là một phần của security contract: người có quyền được nhận đúng dữ liệu cần thiết, không đồng nghĩa họ được nhận mọi dữ liệu nội bộ.
+This is part of the security contract: having permission to call an endpoint does not mean receiving every internal piece of data.
 
-Tùy endpoint, còn có thể kiểm tra:
+Depending on the endpoint, you can also check:
 
-- `Content-Type` đúng.
-- `Cache-Control` phù hợp với dữ liệu nhạy cảm.
-- Cookie và session flags theo chính sách.
-- Không có stack trace, token, secret hoặc thông tin debug.
-- Response không tiết lộ tài nguyên thuộc tenant khác.
+- Proper `Content-Type`.
+- `Cache-Control` suited to sensitive data.
+- Cookie and session flags per policy.
+- No stack traces, tokens, secrets, or debug info.
+- Response does not expose resources belonging to another tenant.
 
-## 5. Kiểm thử side effect để xác nhận hành vi bảo mật hoàn chỉnh
+## 5. Testing Side Effects to Confirm Complete Security Behavior
 
-Một endpoint trả `403` vẫn có thể gây tác dụng phụ nếu ứng dụng ghi dữ liệu trước khi kiểm tra quyền hoặc có đường xử lý khác. Với thao tác thay đổi trạng thái, cần kiểm tra dữ liệu sau request.
+An endpoint returning `403` can still cause side effects if the application writes data before checking permissions or executes another code path. For state-changing operations, inspect data after the request.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -300,21 +300,21 @@ void readerCannotApproveAndOrderRemainsPending() throws Exception {
 }
 ~~~
 
-Ví dụ giả định repository, event publisher và fixture đã được cấu hình trong test. Ngoài trạng thái database, hãy kiểm tra những tác động phù hợp với kiến trúc:
+This example assumes repository, event publisher, and fixtures are configured in the test. Beyond database state, verify side effects relevant to your architecture:
 
-- Không ghi bản ghi nghiệp vụ hoặc lịch sử phê duyệt.
-- Không tạo event `OrderApproved` trong outbox.
-- Không gửi email xác nhận.
-- Không gọi payment hoặc downstream service.
-- Không cập nhật quota hoặc số dư.
+- No business record or approval history written.
+- No `OrderApproved` event created in the outbox.
+- No confirmation email sent.
+- No payment or downstream service called.
+- No quota or balance updated.
 
-Một security audit event ghi nhận lần truy cập bị từ chối có thể vẫn được phép. Phân biệt audit event với event nghiệp vụ bị cấm để assertion không loại bỏ hành vi giám sát hợp lệ.
+A security audit event logging the denied access attempt may still be allowed. Distinguish audit events from forbidden business events so assertions do not reject legitimate monitoring.
 
-## 6. Reactive: 2xx cũng có thể đến từ test client thiếu WebFilter chain
+## 6. Reactive: 2xx Can Also Come from a Client Missing the WebFilter Chain
 
-Trong WebFlux, `WebTestClient` cần được gắn với security WebFilter chain của ứng dụng nếu mục tiêu là kiểm tra bảo mật HTTP.
+In WebFlux, `WebTestClient` must be wired to the application's security WebFilter chain if the goal is testing HTTP security.
 
-Ví dụ:
+Example:
 
 ~~~java
 @BeforeEach
@@ -327,9 +327,9 @@ void setUp() {
 }
 ~~~
 
-Nếu chỉ dựng client bằng `bindToController(...)` mà không đưa security filters vào, test có thể gọi handler trực tiếp và nhận `200` dù production yêu cầu xác thực.
+If you build the client with `bindToController(...)` without adding security filters, the test can invoke the handler directly and get `200` even though production requires authentication.
 
-Với ứng dụng WebFlux, cặp test nên bao gồm user có role và user không có role:
+For WebFlux applications, test pairs should include both a user with the role and a user without the role:
 
 ~~~java
 @Test
@@ -349,92 +349,92 @@ void regularUserCannotReadAudit() {
 }
 ~~~
 
-Hai test giả định `SecurityWebFilterChain` bảo vệ `/api/admin/**` bằng `hasRole("ADMIN")` và client đã áp dụng `springSecurity()`.
+These two tests assume `SecurityWebFilterChain` protects `/api/admin/**` with `hasRole("ADMIN")` and the client applied `springSecurity()`.
 
-Khi client gọi server ở cổng thật, mock principal trong test process không tự truyền qua mạng. Khi đó, cần gửi credential/token qua HTTP để server tự xác thực.
+When the client calls a server on a real port, a mock principal in the test process is not transmitted over the network. In that case, send credentials/tokens over HTTP so the server authenticates them itself.
 
-## 7. Test slice và test context: xác minh cấu hình nào đang chạy
+## 7. Test Slices and Test Contexts: Verify Which Configuration Is Running
 
-Để tránh test xanh giả, hãy xác định rõ test đang khởi tạo thành phần nào.
+To avoid false-green tests, identify exactly which components a test initializes.
 
-| Loại test | Cần kiểm tra |
+| Test Type | What to Check |
 | --- | --- |
-| `@WebMvcTest` | Security configuration có được import không; filter chain nào có mặt; filter có được bật không. |
-| `@SpringBootTest` + `@AutoConfigureMockMvc` | Có đang dùng chain thực tế của ứng dụng không; có cấu hình nào tắt filters không. |
-| MockMvc tự dựng | Đã áp dụng `springSecurity()` chưa. |
-| `WebTestClient` gắn context | Đã áp dụng `springSecurity()` và đúng WebFilter chain chưa. |
-| `WebTestClient.bindToController(...)` | Có cố ý đưa security config vào client không; nếu không, test chỉ đang kiểm tra handler. |
-| Test method security | `@EnableMethodSecurity`/Reactive tương ứng có bật không; đang gọi bean proxy hay object tự tạo. |
+| `@WebMvcTest` | Is the security configuration imported; which filter chain is present; are filters enabled? |
+| `@SpringBootTest` + `@AutoConfigureMockMvc` | Is the application's real chain active; does any config disable filters? |
+| Manual `MockMvc` | Was `springSecurity()` applied? |
+| Context-bound `WebTestClient` | Were `springSecurity()` and the intended WebFilter chain applied? |
+| `WebTestClient.bindToController(...)` | Was security config intentionally added to the client; if not, the test checks only the handler. |
+| Method security test | Is `@EnableMethodSecurity`/Reactive equivalent active; are we calling a proxied bean or a manually created object? |
 
-Không có một annotation test duy nhất bảo đảm mọi cấu hình bảo mật đều được nạp. Hãy coi test context là một phần của đối tượng cần kiểm chứng.
+No single test annotation guarantees all security configuration is loaded. Treat the test context itself as part of what needs verification.
 
-## 8. Negative control: chứng minh test sẽ đỏ khi quy tắc bị gỡ
+## 8. Negative Controls: Proving Tests Turn Red When Rules Are Removed
 
-Một bộ test có giá trị phải nhạy với thay đổi bảo mật. Cách kiểm tra đơn giản là tạo một **negative control** trong môi trường phát triển hoặc nhánh thử nghiệm:
+A valuable test suite must be sensitive to security changes. A simple check is running a **negative control** in a development environment or experimental branch:
 
-1. Chạy bộ test với quy tắc `hasRole("ADMIN")` đang bật. Admin được phép, user thường bị từ chối.
-2. Tạm thời thay quy tắc bằng `authenticated()` hoặc `permitAll()` trong bản thử nghiệm.
-3. Chạy lại test.
-4. Xác nhận test user thường hoặc anonymous thất bại.
-5. Khôi phục cấu hình đúng và xác nhận bộ test trở lại xanh.
+1. Run the suite with `hasRole("ADMIN")` enabled. Admin is allowed; regular user is denied.
+2. Temporarily replace the rule with `authenticated()` or `permitAll()` in the local experiment.
+3. Re-run the tests.
+4. Confirm the regular-user or anonymous test fails.
+5. Restore the right configuration and confirm the suite turns green again.
 
-Đây là kỹ thuật kiểm tra độ nhạy của test. Không cần thực hiện thay đổi này trong môi trường production. Nếu test từ chối vẫn xanh sau khi bỏ quy tắc, hãy kiểm tra xem request có đang bị chặn bởi CSRF, sai endpoint, mock setup hoặc filter khác hay không.
+This is a technique for checking test sensitivity. Never make such a change in production. If the denial test still passes after removing the rule, check whether the request is being blocked by CSRF, the wrong endpoint, mock setup, or another filter.
 
-Có thể áp dụng nguyên tắc tương tự cho:
+The same principle applies to:
 
-- Bỏ `springSecurity()` khỏi test client để xác nhận cấu hình test phát hiện thiếu filter.
-- Bỏ `@EnableMethodSecurity` để xem test gọi bean có phát hiện annotation không còn hiệu lực.
-- Đổi matcher cụ thể thành matcher rộng để xác nhận test user thường phát hiện quyền bị mở.
-- Thay converter scope bằng converter trả authority sai để xác nhận test mapping/integration phát hiện lỗi.
+- Removing `springSecurity()` from the test client to verify the test detects missing filters.
+- Removing `@EnableMethodSecurity` to see whether bean-calling tests detect the inactive annotation.
+- Widening a specific matcher to confirm regular-user tests detect over-exposed routes.
+- Swapping a scope converter for one returning wrong authorities to confirm mapping/integration tests catch the bug.
 
-## 9. Ma trận assertion: điều gì phải được chứng minh?
+## 9. Assertion Matrix: What Must Be Proven?
 
-| Nhóm | Ca được phép | Ca bị từ chối |
+| Category | Allowed Case | Denied Case |
 | --- | --- | --- |
-| Authentication | Credential/token hợp lệ tạo principal đúng. | Anonymous, mật khẩu sai hoặc token không hợp lệ bị từ chối. |
-| URL authorization | Admin hoặc scope phù hợp gọi được endpoint. | User thiếu role/scope không gọi được. |
-| Method security | Principal đủ quyền gọi bean proxy thành công. | Principal thiếu quyền bị `AccessDeniedException` hoặc lỗi Reactive tương ứng. |
-| HTTP contract | Status, body, header đúng và không dư dữ liệu. | Status/error body đúng, không rò rỉ thông tin nhạy cảm. |
-| Side effect | Có đúng cập nhật/event/downstream theo nghiệp vụ. | Không có tác động nghiệp vụ trái phép. |
-| Test wiring | Đúng filter chain/WebFilter chain đang chạy. | Negative control phát hiện khi chain hoặc rule bị gỡ. |
+| Authentication | Valid credentials/token create the right principal. | Anonymous, wrong password, or invalid token is rejected. |
+| URL authorization | Admin or matching scope can call the endpoint. | Caller lacking role/scope cannot call it. |
+| Method security | Authorized principal invokes proxied bean successfully. | Unauthorized principal triggers `AccessDeniedException` or Reactive error. |
+| HTTP contract | Expected status, body, headers, and no excess data. | Expected status/error body, no sensitive info leaked. |
+| Side effects | Expected updates/events/downstream calls per business logic. | Zero unauthorized business side effects. |
+| Test wiring | Intended filter chain/WebFilter chain runs. | Negative control catches removed chain or rule. |
 
-Với JWT/OAuth2/OIDC mock, cần ghi rõ test đang kiểm tra authorization sau khi đã có principal giả lập. Khi cần chứng minh chữ ký JWT, introspection hoặc protocol login, phải bổ sung test đi qua xác thực thực tế.
+With mock JWT/OAuth2/OIDC, explicitly state that the test verifies authorization after establishing a mock principal. When you need to prove JWT signatures, introspection, or login protocols, add tests traversing real authentication.
 
-## 10. Quy trình rà soát một test đang chỉ assert 200
+## 10. Checklist for Reviewing a Test That Only Asserts 200
 
-Khi gặp test bảo mật chỉ có `status().isOk()`, hãy rà soát theo trình tự:
+When reviewing a security test containing only `status().isOk()`, inspect it in order:
 
-1. Xác định chính sách của endpoint: public, authenticated, role, authority hay scope.
-2. Xác nhận URL và HTTP method trong test trùng với endpoint thật.
-3. Xác nhận filter chain hoặc WebFilter chain mong muốn đã được gắn vào test client.
-4. Xác nhận principal mock có đúng role/authority; nếu test xác thực thật thì gửi credential/token qua đúng cơ chế.
-5. Thêm ca user thiếu quyền và anonymous nếu endpoint không public.
-6. Kiểm tra body, header và dữ liệu nhạy cảm trong response.
-7. Với thao tác ghi, kiểm tra database, event/outbox và downstream call.
-8. Thử negative control để chắc chắn test thất bại khi quy tắc bảo vệ bị gỡ bỏ.
+1. Identify the endpoint's policy: public, authenticated, role, authority, or scope.
+2. Confirm the URL and HTTP method in the test match the real endpoint.
+3. Confirm the expected filter chain or WebFilter chain is attached to the test client.
+4. Confirm the mock principal holds the right role/authority; if testing real auth, send credentials/tokens via the real mechanism.
+5. Add unauthorized-user and anonymous cases if the endpoint is not public.
+6. Inspect response body, headers, and sensitive data.
+7. For write operations, check database, events/outbox, and downstream calls.
+8. Run a negative control to ensure tests fail if protection rules are removed.
 
-Không phải endpoint nào cũng cần đủ mọi loại assertion. Một endpoint public không cần test anonymous bị từ chối; thay vào đó cần xác nhận nó không vô tình trả dữ liệu riêng tư. Phạm vi assertion phải theo hợp đồng của endpoint.
+Not every endpoint needs every assertion. A public endpoint does not need an anonymous-denial test; instead, confirm it does not accidentally leak private data. Assertion scope should follow the endpoint contract.
 
-## 11. Bài thực hành tổng hợp
+## 11. Comprehensive Hands-On Exercise
 
-Tạo endpoint `GET /api/admin/reports` chỉ dành cho `ROLE_ADMIN` và endpoint `POST /api/orders/{id}/approve` cần authority `orders:approve`.
+Create `GET /api/admin/reports` restricted to `ROLE_ADMIN` and `POST /api/orders/{id}/approve` requiring the `orders:approve` authority.
 
-1. Viết test admin nhận `200` và kiểm tra body chỉ chứa các trường được phép.
-2. Viết test user thường nhận `403` và anonymous nhận `401` hoặc redirect theo entry point.
-3. Kiểm tra test client đã chạy đúng security filter chain; thử dựng một MockMvc thiếu `springSecurity()` để quan sát khác biệt.
-4. Với POST, thêm CSRF token vào test phân quyền để loại trừ nguyên nhân từ CSRF filter.
-5. Gọi service qua bean Spring với `@WithMockUser` để xác minh method security.
-6. Kiểm tra sau request bị từ chối: trạng thái đơn không đổi, không tạo event duyệt và không gọi dịch vụ thông báo.
-7. Nếu dùng WebFlux, tạo cặp test WebTestClient và xác nhận client đã áp dụng `springSecurity()`.
-8. Tạm thời nới quy tắc admin trong môi trường thử nghiệm; xác nhận test user thường thất bại rồi khôi phục cấu hình.
-9. Ghi rõ mỗi test chứng minh điều gì và phần nào vẫn cần test credential/token thật.
+1. Write an admin test receiving `200` and asserting the body contains only allowed fields.
+2. Write a regular-user test receiving `403` and an anonymous test receiving `401` or redirect per entry point.
+3. Verify the test client runs the intended security filter chain; try constructing a `MockMvc` without `springSecurity()` to observe the difference.
+4. For POST, add a CSRF token to authorization tests to eliminate CSRF filter causes.
+5. Call the service via a Spring bean with `@WithMockUser` to verify method security.
+6. Verify after the denied request: order state unchanged, no approval event created, and notification service not called.
+7. If using WebFlux, build a `WebTestClient` test pair and confirm the client applied `springSecurity()`.
+8. Temporarily relax the admin rule in a test experiment; confirm the regular-user test fails, then restore the configuration.
+9. Document what each test proves and which parts still require real credential/token tests.
 
-**Tiêu chí hoàn thành:** không chỉ có test cho phép thành công. Bộ test phải phát hiện được endpoint bị mở sai, filter chain bị bỏ qua, method security không hoạt động và response/tác động vượt quyền.
+**Completion criteria:** not just a passing allow test. The suite must catch mis-exposed endpoints, bypassed filter chains, inactive method security, and excessive response payloads or side effects.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Status `200` chỉ là một phần của bằng chứng. Nó không cho biết request có đi qua đúng filter chain hay không, matcher có chọn đúng quy tắc không, method security có được thực thi không hoặc response có chứa dữ liệu vượt quyền không.
+A `200` status is only part of the evidence. It does not tell you whether the request traversed the right filter chain, whether matchers picked the right rule, whether method security executed, or whether the response leaked privileged data.
 
-Một bộ test đáng tin cậy phải có cả ca cho phép và ca từ chối, xác nhận test wiring, kiểm tra response và side effect phù hợp, đồng thời nhạy với việc quy tắc bảo mật bị gỡ bỏ. Với Servlet dùng `MockMvc`, với Reactive dùng `WebTestClient` và security configurer tương ứng; với method security, gọi bean Spring đã được bảo vệ.
+A trustworthy test suite pairs allow and deny cases, verifies test wiring, checks responses and appropriate side effects, and stays sensitive to removed security rules. Use `MockMvc` for Servlet, `WebTestClient` with the matching security configurer for Reactive, and invoke protected Spring beans for method security.
 
-Kết luận cần dựa trên bằng chứng rằng **chính sách đã được áp dụng đúng và một thay đổi làm suy yếu chính sách sẽ khiến test thất bại**, chứ không chỉ dựa vào một status thành công.
+Conclusions must rest on evidence that **the policy was enforced properly and a change weakening the policy makes tests fail**, not merely on a single success status.

@@ -1,48 +1,48 @@
-# Hủy đăng ký và khả năng hủy tác vụ đang thực hiện
+# Subscription Cancellation and In-Flight Task Cancellation
 
-Trong **SPRING_DATA_COUCHBASE**, một truy vấn hoặc thao tác ghi phản ứng thường được biểu diễn bởi `Mono` hoặc `Flux`. Khi HTTP client đóng kết nối, một luồng chỉ cần ba kết quả đầu tiên, hoặc ứng dụng hết thời gian chờ, **subscriber có thể hủy đăng ký** (*cancel subscription*). Tín hiệu này rất hữu ích: upstream có cơ hội ngừng phát dữ liệu và dọn tài nguyên không còn cần thiết. Tuy nhiên, **hủy subscription không đồng nghĩa hủy chắc chắn tác vụ Couchbase đã được gửi**, càng không phải một lệnh rollback mutation.
+In **SPRING_DATA_COUCHBASE**, a reactive query or write is typically represented by a `Mono` or `Flux`. When an HTTP client closes the connection, a stream only needs the first three results, or the application hits a timeout, **the subscriber can cancel the subscription**. This signal is valuable: it gives upstream a chance to stop emitting data and clean up unneeded resources. However, **cancelling a subscription does not guarantee cancelling an already-sent Couchbase task**, much less rolling back a mutation.
 
-Bài thuộc chương **Truy cập phản ứng** của module **SPRING_DATA_COUCHBASE**. Theo phạm vi module, ta xây dựng tầng truy cập document bằng Spring Data, repository, `CouchbaseTemplate`/`ReactiveCouchbaseTemplate` và SQL++; đồng thời cần hiểu bucket/scope/collection, secondary index, TTL, CAS, giao dịch và lựa chọn API reactive để cân bằng hiệu năng, tính nhất quán và khả năng vận hành. Chủ đề này tập trung vào **đường đi của tín hiệu hủy**, **tác động thực tế tại ranh giới SDK/Server** và **cách xác minh hậu quả của thao tác đã bắt đầu**.
+This lesson belongs to the **Reactive Access** chapter of the **SPRING_DATA_COUCHBASE** module. Within the module scope, we build a document access layer using Spring Data, repositories, `CouchbaseTemplate`/`ReactiveCouchbaseTemplate`, and SQL++, while understanding buckets/scopes/collections, secondary indexes, TTL, CAS, transactions, and reactive API choices to balance performance, consistency, and operability. This topic focuses on **the path of the cancel signal**, **actual impact at the SDK/Server boundary**, and **how to verify the outcome of operations already started**.
 
-> **Nguyên tắc quan trọng nhất:** `cancel()` nói rằng *subscriber không còn muốn nhận dữ liệu từ subscription này*. Nó **không xác nhận** rằng Couchbase chưa thực hiện `save`/`delete`, không bảo đảm Query Service dừng ngay, không chứng minh rollback transaction và không thay thế idempotency/CAS.
+> **Most important principle:** `cancel()` states that *the subscriber no longer wants data from this subscription*. It **does not confirm** that Couchbase has not executed `save`/`delete`, does not guarantee the Query Service stops immediately, does not prove a transaction rolled back, and does not replace idempotency/CAS.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `Subscription.cancel()` trong Reactive Streams và phân biệt nó với `onComplete`, `onError` và `Mono.empty()`.
-2. Nhận diện các nguồn tạo cancellation: HTTP disconnect, `take`, `next`, `timeout`, chuyển nhánh, lỗi trong `flatMap` và job shutdown.
-3. Phân biệt **hủy upstream subscription**, **ngừng phát row trong SDK**, **ngừng query tại Query Service** và **hủy/rollback mutation**.
-4. Dùng `doOnCancel`/`doFinally` để quan sát và dọn trạng thái ở đúng vị trí trong pipeline.
-5. Không lấy `doFinally(CANCEL)` làm bằng chứng một lệnh ghi chưa commit.
-6. Thiết kế timeout/short-circuit cho query, đồng thời đặt `WHERE`, `ORDER BY`, `LIMIT` và index đúng phía server.
-7. Giới hạn fan-out và dọn permit khi cancel nhưng nhận diện độ lệch giữa **in-flight ở app** và **lệnh server còn chạy**.
-8. Nhận diện rủi ro của retry/resubscription sau timeout đối với insert, update, delete, audit và transaction.
-9. Sử dụng ID/idempotency key ổn định, CAS/`@Version` và cơ chế xác nhận trạng thái cuối.
-10. Viết `StepVerifier` test cancellation, so sánh tín hiệu upstream/downstream và xây integration test Couchbase theo phiên bản thực tế.
+1. Explain `Subscription.cancel()` in Reactive Streams and distinguish it from `onComplete`, `onError`, and `Mono.empty()`.
+2. Identify sources of cancellation: HTTP disconnects, `take`, `next`, `timeout`, branch switching, errors in `flatMap`, and job shutdown.
+3. Distinguish **upstream subscription cancellation**, **stopping SDK row emission**, **stopping queries at the Query Service**, and **cancelling/rolling back mutations**.
+4. Use `doOnCancel`/`doFinally` to observe and clean up state at the right point in the pipeline.
+5. Avoid treating `doFinally(CANCEL)` as proof a write did not commit.
+6. Design timeouts/short-circuiting for queries while placing `WHERE`, `ORDER BY`, `LIMIT`, and indexes properly on the server side.
+7. Cap fan-out and release permits on cancel while recognizing the gap between **app-side in-flight** and **still-running server commands**.
+8. Identify risks of retrying/re-subscribing after timeouts for inserts, updates, deletes, audits, and transactions.
+9. Use deterministic IDs/idempotency keys, CAS/`@Version`, and final-state verification mechanisms.
+10. Write `StepVerifier` cancellation tests, compare upstream/downstream signals, and build Couchbase integration tests for your actual version.
 
-## 2. Cancellation là một tín hiệu điều khiển, không phải kết quả dữ liệu
+## 2. Cancellation Is a Control Signal, Not a Data Result
 
-Một `Publisher` Reactive Streams có thể phát `onNext` rồi một terminal signal:
+A Reactive Streams `Publisher` can emit `onNext` followed by a terminal signal:
 
 ```text
 onSubscribe(subscription)
   -> request(n)
   -> onNext(value) ...
-  -> onComplete() HOẶC onError(error)
+  -> onComplete() OR onError(error)
 ```
 
-`cancel` hoạt động theo hướng khác:
+`cancel` flows in the opposite direction:
 
 ```text
 subscriber
   -> subscription.cancel()
-  -> upstream được báo không còn cần dữ liệu
+  -> upstream is notified data is no longer needed
 ```
 
-`cancel` **không phải** một `onNext` đặc biệt, cũng không phải `onComplete` hoặc `onError` mà publisher phát xuống downstream. Nó là thông báo của downstream tới upstream về việc ngừng quan tâm.
+`cancel` is **not** a special `onNext`, nor `onComplete` or `onError` emitted downstream by the publisher. It is a notification from downstream to upstream signaling loss of interest.
 
-Ví dụ Reactor thuần:
+Pure Reactor example:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -62,58 +62,58 @@ org.assertj.core.api.Assertions.assertThat(cancelled.get())
     .isTrue();
 ```
 
-Trong ví dụ này không có Couchbase, không có SQL++ hay I/O thật. Test chỉ xác minh nguồn Reactor đã **nhận cancellation hook**.
+In this example there is no Couchbase, no SQL++, and no real I/O. The test only verifies that the Reactor source **invoked its cancellation hook**.
 
-### 2.1. Không nhầm với hoàn tất rỗng
+### 2.1. Do Not Confuse with Empty Completion
 
-| Tình huống | Diễn giải | Tín hiệu |
+| Scenario | Interpretation | Signal |
 | --- | --- | --- |
-| `Mono.just(customer)` | Có một kết quả và hoàn tất | `onNext` → `onComplete` |
-| `Mono.empty()` | Hoàn tất bình thường nhưng không có item | `onComplete` |
-| `Mono.error(error)` | Tác vụ báo lỗi | `onError` |
-| `Mono.never()` rồi subscriber hủy | Subscriber không muốn chờ nữa | `cancel` gửi lên nguồn |
-| `Flux.take(3)` đã nhận ba phần tử | Downstream hoàn tất theo mục tiêu cục bộ; upstream có thể bị hủy | Downstream `onComplete`, upstream `cancel` |
+| `Mono.just(customer)` | Has one result and completes | `onNext` → `onComplete` |
+| `Mono.empty()` | Completes normally with no item | `onComplete` |
+| `Mono.error(error)` | Operation signals failure | `onError` |
+| `Mono.never()` then subscriber cancels | Subscriber stops waiting | `cancel` sent to source |
+| `Flux.take(3)` received three items | Downstream finishes its local goal; upstream may be cancelled | Downstream `onComplete`, upstream `cancel` |
 
-Nếu `findById(id)` trả rỗng, điều đó **không** có nghĩa “SDK đã hủy truy vấn”. Nếu một client cancel, cũng không được biến sự kiện đó thành một document “không tìm thấy”.
+If `findById(id)` returns empty, it does **not** mean "the SDK cancelled the query." And if a client cancels, never convert that event into a "document not found."
 
-### 2.2. Cancellation có thể xảy ra đồng thời với kết quả
+### 2.2. Cancellation Can Race with Results
 
-Giữa thao tác cancel và một `onNext`/`onComplete` đang trên đường truyền có thể có **race condition**. Không viết code nghiệp vụ phụ thuộc vào thứ tự thời gian tuyệt đối giữa “client đã ngắt” và “Couchbase đã ghi” khi không có giao thức xác nhận riêng.
+Between a cancel call and an in-flight `onNext`/`onComplete`, a **race condition** can occur. Never write business logic relying on strict wall-clock ordering between "client disconnected" and "Couchbase wrote" without a dedicated verification protocol.
 
-## 3. Đường đi qua các tầng của một request Couchbase
+## 3. Path Across Layers of a Couchbase Request
 
 ```mermaid
 flowchart TD
-    A[HTTP client hoặc job subscriber] --> B[WebFlux / Reactor]
-    B --> C[Spring Data reactive repository hoặc template]
+    A[HTTP client or job subscriber] --> B[WebFlux / Reactor]
+    B --> C[Spring Data reactive repository or template]
     C --> D[Couchbase Java SDK reactive API]
-    D --> E{Đường thao tác}
+    D --> E{Operation path}
     E --> F[KV Service: get / insert / replace / remove]
     E --> G[Query Service: SQL++]
     G --> H[Index Service / fetch / sort]
-    A -. ngắt kết nối .-> I[Downstream có thể hủy subscription]
+    A -. disconnects .-> I[Downstream may cancel subscription]
     I -. cancel .-> B
-    B -. truyền cancel nếu được hỗ trợ .-> C
+    B -. propagates cancel if supported .-> C
     C -. best effort .-> D
-    D -. phụ thuộc API, version và thời điểm .-> E
+    D -. depends on API, version, and timing .-> E
 ```
 
-Cần phân biệt **cơ hội ngừng công việc** ở mỗi tầng với **bảo đảm dữ liệu cuối**.
+Separate **opportunities to stop work** at each layer from **final data guarantees**.
 
-| Ranh giới | Điều có thể quan sát | Điều **không được tự suy ra** |
+| Boundary | What can be observed | What **must not be inferred** |
 | --- | --- | --- |
-| HTTP → WebFlux | Client disconnect hoặc request bị hủy | Tất cả side effect đã rollback. |
-| Reactor → repository | Subscription có `CANCEL`, upstream được báo hủy | Query Server đã đóng tức thì. |
-| Repository → SDK | SDK có thể ngừng chờ/phát kết quả | Một operation đã gửi chắc chắn bị thu hồi. |
-| SDK → KV Service | Có thể ngừng công việc trước khi gửi hoặc hủy chờ | Mutation đã được gửi chắc chắn không commit. |
-| SDK → Query Service | Có thể kết thúc luồng/cố gắng dừng query theo API | Index scan/aggregate/sort không còn tốn tài nguyên. |
-| Transaction | Caller bỏ chờ/kết quả không rõ | Transaction chắc chắn abort/rollback. |
+| HTTP → WebFlux | Client disconnects or request aborted | That all side effects rolled back. |
+| Reactor → repository | Subscription sees `CANCEL`, upstream notified | That the Query Server closed work instantly. |
+| Repository → SDK | SDK may stop waiting/emitting results | That an already-sent operation was definitely recalled. |
+| SDK → KV Service | May abort before sending or stop awaiting | That an already-sent mutation definitely did not commit. |
+| SDK → Query Service | May end stream/attempt to stop query per API | That index scans/aggregates/sorts consumed no resources. |
+| Transaction | Caller stopped waiting/outcome unknown | That the transaction definitely aborted/rolled back. |
 
-**Ranh giới SDK/Server phụ thuộc phiên bản** Couchbase Java SDK, Spring Data Couchbase và loại operation. Không áp một khẳng định chung “cancel luôn hủy SQL++ query” hoặc “cancel không bao giờ tiết kiệm gì”; cần xem tài liệu release và đo thực tế.
+**The SDK/Server boundary depends on the version** of Couchbase Java SDK, Spring Data Couchbase, and operation type. Never make blanket claims like "cancel always cancels SQL++ queries" or "cancel never saves anything"; check release docs and measure in practice.
 
-## 4. Bối cảnh entity và repository
+## 4. Entity and Repository Context
 
-Giả sử dùng bucket `app`, scope `crm`, collection `customers`. Một document:
+Suppose we use bucket `app`, scope `crm`, collection `customers`. A document:
 
 ```json
 {
@@ -125,7 +125,7 @@ Giả sử dùng bucket `app`, scope `crm`, collection `customers`. Một docume
 }
 ```
 
-Document ID ví dụ `customer::tenant-a::C001` là khóa key-value riêng, không nhất thiết có JSON field `id`.
+Document ID `customer::tenant-a::C001` is a separate key-value key and does not need a JSON `id` field.
 
 ```java
 package example.crm;
@@ -178,11 +178,11 @@ public class Customer {
         this.loyaltyPoints = points;
     }
 
-    // Constructor và getters/setters khác được lược bỏ.
+    // Constructors and other getters/setters omitted.
 }
 ```
 
-`@Id` ánh xạ document ID, `@Field` ánh xạ property Java sang JSON field và `@Version` có thể tham gia optimistic locking/CAS trên các đường thao tác được Spring Data Couchbase phiên bản sử dụng hỗ trợ.
+`@Id` maps the document ID, `@Field` maps Java properties to JSON fields, and `@Version` can participate in optimistic locking/CAS on paths supported by your Spring Data Couchbase version.
 
 Repository:
 
@@ -202,15 +202,15 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-`findById(id)` thường dùng **KV lookup**; `findByTenantIdAndStatus` thường dùng **SQL++ qua Query Service/secondary index**. Một bên chủ yếu trả tối đa một document, một bên có thể trả hàng nghìn dòng. Khả năng tiết kiệm tài nguyên khi cancel vì thế không giống nhau.
+`findById(id)` typically uses a **KV lookup**; `findByTenantIdAndStatus` typically uses **SQL++ via the Query Service/secondary index**. One returns at most one document, while the other can return thousands of rows. Resource savings upon cancellation therefore differ.
 
-## 5. Assembly, subscription, execution và cancellation
+## 5. Assembly, Subscription, Execution, and Cancellation
 
 ```java
 Mono<Customer> read = repository.findById(documentId);
 ```
 
-Việc tạo `read` thông thường chưa chứng minh đã đọc document. Một subscriber hợp lệ kích hoạt tiêu thụ:
+Creating `read` does not yet prove the document was read. A valid subscriber triggers consumption:
 
 ```java
 Mono<Customer> observed = repository.findById(documentId)
@@ -222,59 +222,59 @@ Mono<Customer> observed = repository.findById(documentId)
     );
 ```
 
-`logger` là logger do ứng dụng cung cấp. Các callback ở đây quan sát vòng đời reactive; **không** là phép đo trực tiếp số request server đã nhận.
+`logger` is an application-provided logger. These callbacks observe the reactive lifecycle; they are **not** direct measurements of requests received by the server.
 
-### 5.1. Cancel trước khi SDK gửi lệnh khác cancel sau khi gửi
+### 5.1. Cancelling Before the SDK Sends Differs from Cancelling After
 
-Có thể hình dung một số mốc:
+Consider a timeline of milestones:
 
 ```text
-T0: Tạo Mono (assembly)
-T1: Subscriber đăng ký
-T2: SDK chuẩn bị operation
-T3: Request được gửi tới Couchbase
-T4: Couchbase xử lý
-T5: Response trở về SDK
-T6: Mapper phát onNext/onComplete
+T0: Construct Mono (assembly)
+T1: Subscriber subscribes
+T2: SDK prepares operation
+T3: Request sent to Couchbase
+T4: Couchbase processes
+T5: Response returns to SDK
+T6: Mapper emits onNext/onComplete
 ```
 
-Nếu cancel ở **trước T3**, một implementation có thể ngăn việc gửi lệnh và tiết kiệm I/O. Nếu cancel ở **sau T3**, không thể giả định backend ngừng xử lý hay không commit. Ở thời điểm gần T5–T6 còn có race giữa kết quả và cancel.
+If cancellation occurs **before T3**, an implementation may prevent sending the command and save I/O. If cancellation occurs **after T3**, you cannot assume the backend stopped processing or did not commit. Near T5–T6, results and cancellation can race.
 
-Không có timestamp nào ở trên là ranh giới nguyên tử mà Reactor tự kiểm soát với Couchbase.
+None of these timestamps form an atomic boundary jointly controlled by Reactor and Couchbase.
 
-### 5.2. Hot/shared publisher có lifecycle khác nguồn cold
+### 5.2. Hot/Shared Publishers Have a Different Lifecycle Than Cold Sources
 
-Publisher từ một thao tác repository thường được sử dụng như nguồn cold, nhưng sau khi áp dụng `cache()`, `share()` hoặc tự tạo hot source với `Sinks`, lifecycle upstream có thể khác. Một subscriber hủy **không nhất thiết hủy công việc dùng chung cho các subscriber khác**.
+A repository operation publisher usually behaves as a cold source, but after applying `cache()`, `share()`, or building a hot source with `Sinks`, upstream lifecycle changes. One subscriber cancelling **does not necessarily cancel shared work for other subscribers**.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Customer> shared = repository.findById(id)
     .cache();
 ```
 
-Với `Mono.cache()`, nguồn có thể tiếp tục thực hiện khi đã có subscription đầu tiên, kể cả một downstream không còn quan tâm, tùy semantics overload/version. **Đừng dùng cache publisher để suy ra cancellation sẽ dừng operation**. Ngoài ra cần TTL cache riêng nếu dữ liệu có TTL/đổi quyền; không cache dữ liệu tenant khác sai khóa.
+With `Mono.cache()`, the source can keep running once the first subscription occurs, even if one downstream loses interest, depending on overload/version semantics. **Do not use cached publishers to assume cancellation stops operations.** Also set explicit cache TTLs when data has TTL or changing permissions, and never cache another tenant's data under a shared key.
 
-## 6. Nguồn cancellation thường gặp trong ứng dụng
+## 6. Common Cancellation Sources in Applications
 
-| Nguồn | Ví dụ | Tác động cần phân tích |
+| Source | Example | Impact to analyze |
 | --- | --- | --- |
-| Client disconnect | Browser đóng tab lúc query đang chạy | WebFlux có thể cancel response publisher. |
-| `Flux.take(n)` | Chỉ cần 10 item từ query lớn | Upstream có thể được cancel sau khi đủ item. |
-| `Flux.next()` | Chỉ nhận row đầu từ `Flux` | Các row còn lại không còn được subscriber cần. |
-| `Mono.timeout(...)` | Đọc KV quá deadline | Upstream có thể bị cancel, downstream nhận lỗi timeout. |
-| `Flux.timeout(...)` | Không thấy item tiếp theo trong khoảng chờ | Upstream có thể bị cancel sau timeout. |
-| `takeUntil`/`takeWhile` | Dừng khi gặp sentinel/predicate | Có thể kết thúc sớm, ngừng quan tâm upstream. |
-| Lỗi của inner trong `flatMap` | Một lookup thất bại | Các inner còn chạy có thể bị cancel. |
-| `Mono.firstWithSignal` | Nhiều nguồn cạnh tranh, lấy tín hiệu đầu tiên | Các nguồn không thắng có thể bị cancel. |
-| Job shutdown | Chủ job hủy `Disposable`/scope | Cần dọn tài nguyên và xử lý trạng thái công việc. |
-| `StepVerifier.thenCancel()` | Test có chủ đích | Chỉ chứng minh cơ chế Reactor đang được test. |
+| Client disconnect | Browser closes tab mid-query | WebFlux can cancel the response publisher. |
+| `Flux.take(n)` | Need only 10 items from a large query | Upstream can be cancelled once 10 arrive. |
+| `Flux.next()` | Take only the first row from `Flux` | Remaining rows are no longer needed by subscriber. |
+| `Mono.timeout(...)` | KV read misses deadline | Upstream can be cancelled; downstream gets timeout error. |
+| `Flux.timeout(...)` | Next item takes too long | Upstream can be cancelled after timeout. |
+| `takeUntil`/`takeWhile` | Stop on sentinel/predicate | Can terminate early and stop requesting upstream. |
+| Inner error in `flatMap` | One lookup fails | Sibling active inners may be cancelled. |
+| `Mono.firstWithSignal` | Multiple sources race; first wins | Losing sources may be cancelled. |
+| Job shutdown | Job owner disposes `Disposable`/scope | Clean up resources and handle job state. |
+| `StepVerifier.thenCancel()` | Intentional test | Proves only the Reactor mechanism under test. |
 
-Các hành vi cụ thể có thể khác theo operator và phiên bản Reactor; câu quan trọng là **ai sở hữu subscription**, **điểm nào bị hủy** và **operation ở backend đã tới giai đoạn nào**.
+Exact behavior varies by operator and Reactor version; key questions are **who owns the subscription**, **at what point cancellation occurs**, and **what stage the backend operation reached**.
 
-## 7. `take(n)` và hai góc nhìn kết thúc khác nhau
+## 7. `take(n)` and Two Different Termination Perspectives
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Customer> ten = repository
@@ -282,16 +282,16 @@ Flux<Customer> ten = repository
     .take(10);
 ```
 
-Đối với **subscriber cuối**, `ten` có thể phát 10 customer rồi `onComplete` bình thường. Nhưng đối với **upstream repository/SDK**, operator `take` có thể **cancel** sau khi đã nhận đủ số item.
+To the **final subscriber**, `ten` can emit 10 customers and `onComplete` normally. Yet to the **upstream repository/SDK**, `take` can send **`cancel`** once enough items arrive.
 
 ```text
 Repository Flux  ->  take(10)  ->  HTTP subscriber
       CANCEL <---            ---> onComplete
 ```
 
-Không mâu thuẫn: **điểm đặt quan sát** quyết định bạn nhìn thấy `CANCEL` hay `ON_COMPLETE`.
+There is no contradiction: **where you observe** determines whether you see `CANCEL` or `ON_COMPLETE`.
 
-### 7.1. Đặt `doFinally` trước và sau `take`
+### 7.1. Placing `doFinally` Before and After `take`
 
 ```java
 Flux<Customer> result = repository
@@ -305,15 +305,15 @@ Flux<Customer> result = repository
     );
 ```
 
-`metrics` là thành phần minh họa của ứng dụng. Trong tình huống query còn nhiều dữ liệu và downstream nhận đủ mười item:
+`metrics` is an illustrative application component. When the query has more data and downstream receives ten items:
 
-- Hook **trước `take`** có thể thấy `SignalType.CANCEL` vì `take` ngừng nguồn.
-- Hook **sau `take`** thường thấy `SignalType.ON_COMPLETE` vì downstream đạt mục tiêu.
-- Không có hook nào chứng minh Query Service chỉ scan mười document.
+- The hook **before `take`** can observe `SignalType.CANCEL` because `take` stops the source.
+- The hook **after `take`** usually observes `SignalType.ON_COMPLETE` because downstream achieved its count.
+- Neither hook proves the Query Service scanned only ten documents.
 
-Nếu nguồn hoàn tất tự nhiên khi chưa đủ mười item, hook upstream có thể thấy `ON_COMPLETE` thay vì cancel. Vì vậy kết luận cần gắn với fixture và điểm quan sát cụ thể.
+If the source finishes naturally with fewer than ten items, the upstream hook observes `ON_COMPLETE` instead of cancel. Conclusions must therefore account for the fixture and observation point.
 
-### 7.2. `next()` cũng thường short-circuit
+### 7.2. `next()` Also Typically Short-Circuits
 
 ```java
 Mono<Customer> firstObserved = repository
@@ -321,11 +321,11 @@ Mono<Customer> firstObserved = repository
     .next();
 ```
 
-`next()` lấy item đầu của một `Flux`; nó không tự định nghĩa “khách hàng mới nhất” hay “điểm cao nhất”. Nếu query thiếu `ORDER BY` và `LIMIT 1` tại server, kết quả đầu là kết quả theo thứ tự phát của nguồn, không có bảo đảm nghiệp vụ.
+`next()` takes the first item from a `Flux`; it does not define "newest customer" or "highest points." If the query lacks `ORDER BY` and `LIMIT 1` on the server, the first item simply reflects source emission order without business guarantees.
 
-## 8. `take(n)` không thay SQL++ `LIMIT n`
+## 8. `take(n)` Does Not Replace SQL++ `LIMIT n`
 
-Một sai lầm vận hành:
+An operational mistake:
 
 ```java
 Flux<Customer> preview = repository.findByTenantIdAndStatus(
@@ -333,18 +333,18 @@ Flux<Customer> preview = repository.findByTenantIdAndStatus(
 ).take(20);
 ```
 
-Câu này chỉ giới hạn **số item đi xuống downstream**. Couchbase Server có thể đã:
+This only caps **items flowing downstream**. Couchbase Server may already have:
 
-- Scan nhiều index entries trước row đầu.
-- Fetch nhiều documents để lọc/projection.
-- Sort hàng nghìn candidate.
-- Buffer dữ liệu qua transport/SDK.
-- Thực hiện một phần lớn query trước khi thấy cancellation.
+- Scanned many index entries before row one.
+- Fetched many documents for filtering/projection.
+- Sorted thousands of candidates.
+- Buffered data across transport/SDK.
+- Executed most of the query before seeing cancellation.
 
-Để giảm chi phí phía Server, hãy đặt điều kiện và giới hạn vào SQL++:
+To cut Server cost, put predicates and limits in SQL++:
 
 ```sql
--- SQL++ minh họa ý định; mapping entity cần metadata phù hợp.
+-- SQL++ illustrating intent; entity mapping needs appropriate metadata.
 SELECT c.customer_code, c.display_name
 FROM `app`.`crm`.`customers` AS c
 WHERE c.tenant_id = $tenantId
@@ -353,9 +353,9 @@ ORDER BY c.customer_code ASC
 LIMIT 20;
 ```
 
-`LIMIT 20` giới hạn row trả về nhưng **không bảo đảm chỉ scan 20 documents** nếu cần sort/filter nhiều candidate. Cần index và `EXPLAIN` theo statement thực thi.
+`LIMIT 20` caps returned rows yet **does not guarantee scanning only 20 documents** if sorting/filtering many candidates is required. Check indexes and `EXPLAIN` on the executed statement.
 
-### 8.1. Index tham khảo
+### 8.1. Reference Index
 
 ```sql
 CREATE INDEX ix_customers_tenant_status_code
@@ -366,18 +366,18 @@ ON `app`.`crm`.`customers` (
 );
 ```
 
-Index chỉ là ví dụ. Spring Data Couchbase có thể thêm type discriminator/metadata; index thật phải dựa trên SQL++ đã sinh, kích thước dữ liệu và query plan. Query tối ưu server-side tốt hơn việc phụ thuộc cancellation muộn để giảm chi phí.
+This index is an example only. Spring Data Couchbase may add type discriminators/metadata; real indexes must fit the generated SQL++, data size, and query plan. Server-side optimization beats relying on late cancellation to save work.
 
-## 9. `doOnCancel` và `doFinally`: quan sát khác nhau
+## 9. `doOnCancel` and `doFinally`: Different Observations
 
-`doOnCancel` được gọi khi subscription ở vị trí operator đó bị hủy:
+`doOnCancel` fires when the subscription at that operator point is cancelled:
 
 ```java
 Mono<Customer> read = repository.findById(id)
     .doOnCancel(() -> logger.info("read was cancelled"));
 ```
 
-`doFinally` quan sát cả **hoàn tất bình thường, lỗi hoặc cancel**:
+`doFinally` observes **normal completion, error, or cancellation**:
 
 ```java
 import reactor.core.publisher.SignalType;
@@ -394,21 +394,21 @@ Mono<Customer> tracked = repository.findById(id)
     });
 ```
 
-`logger` và `metrics` là các đối tượng ứng dụng minh họa, không phải built-in của Couchbase.
+`logger` and `metrics` are illustrative application objects, not Couchbase built-ins.
 
-### 9.1. Lỗi và hủy không được gộp chung
+### 9.1. Do Not Lump Errors and Cancellations Together
 
-Nếu một `Mono` lỗi và subscriber nhận `onError`, đó là lỗi, không phải completion bình thường. Nếu downstream cancel, không nên ghi một HTTP 500 chỉ vì có `CANCEL`. Cần metrics riêng:
+If a `Mono` errors and the subscriber receives `onError`, that is a failure, not normal completion. If downstream cancels, do not log an HTTP 500 just because `CANCEL` occurred. Maintain distinct metrics:
 
-| Tín hiệu | Ý nghĩa từ góc nhìn operator | Metric hữu ích |
+| Signal | Meaning from operator view | Useful metric |
 | --- | --- | --- |
-| `ON_COMPLETE` | Publisher hoàn tất bình thường | completed |
-| `ON_ERROR` | Publisher phát lỗi | failed, error_type |
-| `CANCEL` | Downstream không còn cần nguồn | cancelled, cancel_reason nếu biết |
+| `ON_COMPLETE` | Publisher completed normally | completed |
+| `ON_ERROR` | Publisher emitted an error | failed, error_type |
+| `CANCEL` | Downstream no longer needs the source | cancelled, cancel_reason if known |
 
-Tại tầng application, **không lấy số subscription bị cancel làm số query server bị hủy thành công**.
+At the application layer, **never treat cancelled subscriptions as the count of queries successfully stopped on the server**.
 
-### 9.2. Vị trí operator ảnh hưởng kết quả quan sát
+### 9.2. Operator Position Shapes Observed Signals
 
 ```java
 Flux<Customer> output = source
@@ -417,22 +417,22 @@ Flux<Customer> output = source
     .doFinally(sig -> record("consumer", sig));
 ```
 
-`source` và `record` là biến/helper minh họa. Nếu output hoàn tất đủ năm item và upstream còn dữ liệu, hai hook có thể nhận **loại tín hiệu khác nhau**. Nên ghi rõ “pipeline boundary” vào metric/log để tránh coi khác biệt đó là lỗi monitoring.
+`source` and `record` are illustrative variables/helpers. When `output` finishes with five items while `source` still has more, the two hooks observe **different signal types**. Tag logs/metrics with the "pipeline boundary" so that difference is not mistaken for a monitoring bug.
 
-### 9.3. Không đặt mutation nghiệp vụ vào `doFinally`
+### 9.3. Never Place Business Mutations Inside `doFinally`
 
-`doFinally` phù hợp với cleanup/counter/metrics. Nó **không** phải nơi an toàn để gọi:
+`doFinally` suits cleanup, counters, and metrics. It is **not** a safe place to call:
 
 ```java
-// Anti-pattern: ghi audit quan trọng tách khỏi kết quả pipeline.
+// Anti-pattern: critical audit write detached from pipeline outcome.
 .doFinally(sig -> auditRepository.save(audit).subscribe())
 ```
 
-Audit đó là một subscription phụ, lỗi không được trả về subscriber của workflow, có thể chạy lại vì resubscription và không nằm trong cùng transaction. Nếu audit bắt buộc, compose bằng `flatMap`/`then` hoặc transaction/outbox có idempotency.
+That audit runs as an unlinked side subscription, never reports errors back to the workflow subscriber, can re-run on resubscription, and sits outside any transaction. If auditing is mandatory, compose it via `flatMap`/`then` or an idempotent transaction/outbox.
 
-## 10. Timeout: phía downstream nhận lỗi, phía upstream có thể bị hủy
+## 10. Timeouts: Downstream Gets an Error, Upstream May Be Cancelled
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Duration;
@@ -441,14 +441,14 @@ Mono<Customer> timed = repository.findById(id)
     .timeout(Duration.ofSeconds(2));
 ```
 
-Nếu không có tín hiệu đúng hạn:
+If no signal arrives in time:
 
-1. `timeout` có thể hủy upstream subscription.
-2. `timeout` phát lỗi timeout tới downstream.
-3. SDK có thể nhận cancellation và thực hiện cleanup phù hợp với API.
-4. Nếu operation đã gửi, Couchbase Server **có thể vẫn đang xử lý**.
+1. `timeout` can cancel the upstream subscription.
+2. `timeout` emits a timeout error downstream.
+3. The SDK may receive cancellation and clean up per its API.
+4. If already dispatched, Couchbase Server **may still be processing**.
 
-### 10.1. Quan sát cả hai phía
+### 10.1. Observing Both Sides
 
 ```java
 Mono<Customer> traced = repository.findById(id)
@@ -461,9 +461,9 @@ Mono<Customer> traced = repository.findById(id)
     );
 ```
 
-Khi timeout được kích hoạt và chưa có response, hook upstream có thể thấy `CANCEL`, còn hook downstream thấy `ON_ERROR`. Điều đó là **ngữ nghĩa operator**, không chứng minh query đã được server dừng.
+When timeout fires before a response arrives, the upstream hook can see `CANCEL` while the downstream hook sees `ON_ERROR`. That is **operator semantics**, not proof the server stopped the query.
 
-### 10.2. `Flux.timeout(Duration)` thường là gap timeout
+### 10.2. `Flux.timeout(Duration)` Is Typically a Gap Timeout
 
 ```java
 Flux<Customer> streaming = repository
@@ -471,11 +471,11 @@ Flux<Customer> streaming = repository
     .timeout(Duration.ofSeconds(3));
 ```
 
-Với overload `timeout(Duration)` trên `Flux`, điều kiện thường liên quan khoảng chờ đến item đầu và giữa các item tiếp theo. Một stream liên tục phát dữ liệu trước mỗi ngưỡng **có thể kéo dài hơn ba giây**.
+For `Flux`'s `timeout(Duration)` overload, the check applies to the wait until item one and gaps between subsequent items. A stream steadily emitting data before each 3-second mark **can run far longer than three seconds**.
 
-Nếu yêu cầu deadline tổng cho HTTP request/job, phải thiết kế deadline ngoài gap timeout, đồng thời cấu hình timeout SDK/Query Service khi API phiên bản hỗ trợ.
+When an HTTP request or job requires an overall deadline, enforce a total deadline alongside gap timeouts, and configure SDK/Query Service timeouts where supported by your version.
 
-### 10.3. Timeout per-attempt khác deadline toàn pipeline
+### 10.3. Per-Attempt Timeouts Differ from Pipeline Deadlines
 
 ```java
 Mono<Customer> perAttempt = repository.findById(id)
@@ -487,31 +487,31 @@ Mono<Customer> totalPipeline = repository.findById(id)
     .timeout(Duration.ofSeconds(3));
 ```
 
-`readRetrySpec` là chính sách do ứng dụng định nghĩa. Đặt `timeout` bên trong retry giới hạn mỗi attempt; đặt sau retry giới hạn thời gian chờ của cả `Mono` tại vị trí đó. **Cả hai** vẫn không tự thay thế timeout/cleanup tại SDK và Server.
+`readRetrySpec` is an application-defined policy. Putting `timeout` inside retry limits each attempt; putting it after retry caps the whole `Mono` at that point. **Neither** replaces SDK and Server timeouts/cleanup.
 
-## 11. KV GET: tác vụ có thể hoàn tất sau khi caller bỏ chờ
+## 11. KV GET: Tasks Can Still Finish After Caller Stops Waiting
 
-Với:
+Given:
 
 ```java
 Mono<Customer> customer = repository.findById(documentId);
 ```
 
-Nếu caller hủy khi SDK đã gửi KV get, cluster có thể vẫn trả response hoặc đã hoàn thành trước khi tín hiệu cancel đến. Với operation chỉ đọc, rủi ro dữ liệu ít hơn mutation, nhưng vẫn có chi phí network/CPU và metric mismatch.
+If the caller cancels after the SDK sends a KV get, the cluster may still reply or may already have finished before cancel arrived. For read-only operations, data corruption risk is lower than for mutations, yet network/CPU cost and metric mismatches still occur.
 
-**Không kết luận** “vì response không được gửi đến HTTP client nên SDK không thực hiện KV request”. Tương tự, nếu dùng `Mono.cache()` hoặc một job khác cùng chia sẻ publisher, cancel từ một caller có thể không ảnh hưởng upstream như kỳ vọng.
+**Never conclude** "since no response reached the HTTP client, the SDK never ran the KV request." Likewise, if `Mono.cache()` or another job shares a publisher, one caller cancelling may not stop upstream as expected.
 
-### 11.1. KV lookup thường không cần secondary index
+### 11.1. KV Lookups Generally Do Not Need Secondary Indexes
 
-`findById` đọc theo document key; query theo field `tenant_id`/`status` dùng SQL++/secondary index. Vì vậy việc hủy một `Mono` KV get và hủy một `Flux` query hàng nghìn row có tác động tài nguyên khác nhau.
+`findById` reads by document key; queries by `tenant_id`/`status` use SQL++/secondary indexes. Therefore cancelling a single KV get `Mono` has very different resource impact than cancelling a multi-thousand-row SQL++ `Flux`.
 
-### 11.2. Read-only retry vẫn phải có ngân sách
+### 11.2. Read-Only Retries Still Need Budgets
 
-Đọc có thể thử lại một số lỗi tạm thời theo chính sách, nhưng nếu mỗi HTTP client cancel rồi một background task tự retry vô hạn, cluster vẫn phải phục vụ các request không còn giá trị. Retry chỉ nên tồn tại trong lifecycle có owner, deadline và admission rõ.
+Reads can retry certain transient failures per policy, yet if HTTP clients cancel while background tasks keep retrying endlessly, the cluster wastes capacity on requests nobody cares about anymore. Keep retries inside a bounded lifecycle with a clear owner, deadline, and admission control.
 
-## 12. SQL++ Query Service: cancellation và buffering
+## 12. SQL++ Query Service: Cancellation and Buffering
 
-Một `Flux<Customer>` từ derived query có thể chứa dữ liệu của một SQL++ statement:
+A `Flux<Customer>` from a derived query can wrap a SQL++ statement:
 
 ```java
 Flux<Customer> active = repository.findByTenantIdAndStatus(
@@ -519,17 +519,17 @@ Flux<Customer> active = repository.findByTenantIdAndStatus(
 );
 ```
 
-Query Service có thể thực hiện index scan, fetch, filter, sort hoặc aggregate; SDK có thể decode/buffer một số row. Tín hiệu `cancel` ở downstream **có thể giúp tiết kiệm công việc còn lại**, nhưng mức độ tiết kiệm phụ thuộc:
+The Query Service may run index scans, fetches, filters, sorts, or aggregates; the SDK may decode/buffer several rows. A downstream `cancel` **can save remaining work**, though how much depends on:
 
-- Query đã chạy đến bước nào.
-- SQL++ có thể streaming ngay hay phải sort/aggregate trước.
-- Đường transport/SDK và khả năng propagate cancellation của phiên bản.
-- Số row đã được buffer trước khi downstream ngừng.
-- Lệnh hủy có thể tới server đúng lúc hay không.
+- Which execution stage the query reached.
+- Whether SQL++ can stream immediately or must sort/aggregate first.
+- Transport/SDK cancellation propagation capabilities in your version.
+- How many rows were buffered before downstream stopped.
+- Whether the cancel signal reaches the server in time.
 
-Không khẳng định cứ thấy `doOnCancel` là Query Service sẽ ghi nhận một “query cancelled” tương ứng.
+Never claim every `doOnCancel` produces a matching "query cancelled" event in the Query Service.
 
-### 12.1. Một query trả ít row vẫn có thể tốn kém
+### 12.1. A Query Returning Few Rows Can Still Be Expensive
 
 ```sql
 SELECT c.status, COUNT(1) AS total
@@ -538,24 +538,24 @@ WHERE c.tenant_id = $tenantId
 GROUP BY c.status;
 ```
 
-Đoạn SQL++ có thể trả rất ít row sau khi tổng hợp một tập document lớn. Subscriber nhận hai row rồi hủy không thể hoàn tác chi phí aggregate đã xảy ra trước đó. Tối ưu index, predicate và workload trước khi xem cancellation là biện pháp bảo vệ cluster.
+This SQL++ returns very few rows after aggregating a huge document set. A subscriber cancelling after two rows cannot undo the aggregation cost already paid. Optimize indexes, predicates, and workloads before treating cancellation as cluster protection.
 
-### 12.2. Phân biệt loại tài nguyên
+### 12.2. Distinguishing Resource Types
 
-| Tài nguyên | Cách giảm chi phí phù hợp hơn |
+| Resource | Better way to reduce cost |
 | --- | --- |
-| Row trả về | SQL++ `LIMIT`, phân trang, projection. |
-| Index scan | Predicate chọn lọc, index phù hợp, `EXPLAIN`. |
-| Sort/aggregate | Index/order, query design, giới hạn tập dữ liệu. |
-| Nhiều queries đồng thời | Admission/bulkhead và concurrency budget. |
-| Buffer/response lớn | Row size, projection, bounded buffer. |
-| Client không còn nhận dữ liệu | Cancel đúng lifecycle, server timeout khi hỗ trợ. |
+| Returned rows | SQL++ `LIMIT`, pagination, projections. |
+| Index scans | Selective predicates, proper indexes, `EXPLAIN`. |
+| Sort/aggregate | Indexed ordering, query design, bounded datasets. |
+| Concurrent queries | Admission/bulkhead and concurrency budgets. |
+| Large buffers/responses | Row size, projections, bounded buffers. |
+| Client stops receiving | Proper lifecycle cancel, server timeouts where supported. |
 
-Cancellation là một phần của hệ thống quản trị tài nguyên, **không phải thay thế** query optimization.
+Cancellation is one piece of resource management, **not a substitute** for query optimization.
 
-## 13. Backpressure không cam kết từng `request(1)` ngừng/tiếp tục Server
+## 13. Backpressure Does Not Promise Each `request(1)` Pauses/Resumes the Server
 
-Reactor cho phép subscriber yêu cầu số item qua `request(n)`. Nhưng:
+Reactor lets subscribers request items via `request(n)`. However:
 
 ```java
 StepVerifier.create(Flux.just("C001", "C002"), 0)
@@ -566,99 +566,99 @@ StepVerifier.create(Flux.just("C001", "C002"), 0)
     .verifyComplete();
 ```
 
-Bài test cho thấy demand ở **publisher Reactor thuần**; nó không chứng minh SDK làm một KV request cho mỗi `request(1)`, hoặc Query Service chỉ scan một row khi Java yêu cầu một item.
+This test shows demand on a **pure Reactor publisher**; it does not prove the SDK fires one KV request per `request(1)`, or that Query Service scans one row only when Java asks for one item.
 
-Couchbase SDK có thể đã gửi statement và một số kết quả có thể được buffer/decode. Để kết luận mức độ tiết kiệm, cần quan sát SQL++/SDK/Server metrics và version cụ thể.
+The Couchbase SDK may already have sent the statement and buffered/decoded rows. To measure actual savings, inspect SQL++/SDK/Server metrics on your specific version.
 
-### 13.1. Backpressure và cancel khác rate limit
+### 13.1. Backpressure and Cancel Differ from Rate Limits
 
-`limitRate(n)` điều tiết demand trong một pipeline; `take(n)` giới hạn item downstream; `flatMap(..., concurrency)` giới hạn số inner publisher. Không operator nào tự tạo quota “tối đa n Couchbase queries/giây trên toàn cluster”.
+`limitRate(n)` regulates demand within one pipeline; `take(n)` caps downstream items; `flatMap(..., concurrency)` caps active inner publishers. None creates a cluster-wide quota of "at most n Couchbase queries/sec."
 
-Khi cần bảo vệ cluster trước nhiều HTTP requests, dùng giới hạn theo request/batch, bulkhead chia sẻ và rate/admission ở đúng phạm vi, không dùng cancel như một rate limiter.
+To protect the cluster across many HTTP requests, apply per-request/batch limits, shared bulkheads, and rate/admission controls at the proper scopes—never use cancel as a rate limiter.
 
-## 14. Mutation: hủy request không có nghĩa hủy commit
+## 14. Mutations: Cancelling a Request Does Not Cancel a Commit
 
-Đây là điểm cần nhớ khi làm create/update/delete:
+Keep this in mind for create/update/delete:
 
 ```text
-T0: HTTP PUT đến server
-T1: Service tạo publisher repository.save(customer)
-T2: Subscriber/WebFlux kích hoạt operation
-T3: SDK gửi mutation đến Couchbase
-T4: Client ngắt kết nối / timeout -> cancel
-T5: Couchbase có thể đã commit mutation
-T6: Client không nhận được success response
+T0: HTTP PUT arrives at server
+T1: Service creates repository.save(customer) publisher
+T2: Subscriber/WebFlux triggers operation
+T3: SDK sends mutation to Couchbase
+T4: Client disconnects / times out -> cancel
+T5: Couchbase may already have committed mutation
+T6: Client receives no success response
 ```
 
-Từ phía client, **outcome không rõ**. Việc ngừng nhận response không nói lên trạng thái cuối ở database.
+From the client's view, **the outcome is unknown**. Stopping response delivery tells you nothing about the final database state.
 
-### 14.1. Hai lịch sử đều có thể quan sát cùng một timeout
+### 14.1. Two Histories Can Produce the Same Timeout
 
-**Lịch sử A — chưa ghi:** Lệnh bị hủy trước khi được gửi hoặc server từ chối trước commit.
+**History A — not written:** Command was cancelled before dispatch or rejected by the server before commit.
 
-**Lịch sử B — đã ghi:** Server commit thành công nhưng response tới quá muộn hoặc bị mất, subscriber đã cancel.
+**History B — already written:** Server committed successfully, but the response arrived too late or was lost and the subscriber cancelled.
 
-Cả hai có thể dẫn đến cùng một biểu hiện “client timeout”. Vì vậy không lập trình:
+Both look identical as a "client timeout." Therefore never write:
 
 ```java
-// Anti-pattern: không biết outcome nhưng coi như chưa ghi.
+// Anti-pattern: unknown outcome treated as guaranteed not written.
 repository.save(customer)
     .timeout(Duration.ofSeconds(2))
     .onErrorResume(error -> createAgainWithAnotherId());
 ```
 
-`createAgainWithAnotherId()` là helper minh họa nhưng cách xử lý này sai với nghiệp vụ cần uniqueness: có thể tạo **hai document** cho cùng một yêu cầu.
+`createAgainWithAnotherId()` is an illustrative helper, yet doing this breaks uniqueness rules by potentially creating **two documents** for one request.
 
-### 14.2. Cần mô hình kết quả cho mutation chưa xác nhận
+### 14.2. Model Unconfirmed Mutation Outcomes Explicitly
 
-Một trạng thái công việc nghiệp vụ có thể phân biệt:
+A business job state model can distinguish:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `NOT_STARTED` | Chưa có bằng chứng lệnh bắt đầu. |
-| `IN_PROGRESS` | Có công việc đang chạy, chưa biết kết quả. |
-| `SUCCEEDED` | Đã xác minh mutation đạt trạng thái đích. |
-| `FAILED_FINAL` | Lỗi chắc chắn, không được tự thử lại. |
-| `UNKNOWN_OUTCOME` | Caller mất xác nhận; phải đối chiếu backend. |
+| `NOT_STARTED` | No evidence the command started. |
+| `IN_PROGRESS` | Work running, outcome unknown. |
+| `SUCCEEDED` | Verified mutation reached target state. |
+| `FAILED_FINAL` | Definitive failure; do not auto-retry. |
+| `UNKNOWN_OUTCOME` | Caller lost confirmation; must reconcile with backend. |
 
-Đây là **mô hình thiết kế ứng dụng**, không phải enum mặc định của Spring Data Couchbase. Với operation quan trọng, lưu request ID/idempotency token và kết quả đã xác nhận để retry/reconcile an toàn.
+This is an **application design pattern**, not a built-in Spring Data Couchbase enum. For critical operations, persist request IDs/idempotency tokens and verified outcomes so retries/reconciliation stay safe.
 
-## 15. Create-only, upsert và idempotency khi caller ngắt kết nối
+## 15. Create-Only, Upsert, and Idempotency When Callers Disconnect
 
-Giả sử API POST tạo customer từ tenant đã xác thực và mã customer code.
+Suppose a POST API creates a customer from the authenticated tenant and customer code.
 
-ID xác định:
+Deterministic ID:
 
 ```text
 customer::<authenticated-tenant>::<customer-code>
 ```
 
-Giữ nguyên ID/idempotency key khi client gửi lại cùng yêu cầu. Nếu nghiệp vụ cần **chỉ tạo khi chưa tồn tại**, phải dùng insert-only API theo version, không mặc định `save` luôn có nghĩa “insert nếu ID mới, từ chối nếu trùng”.
+Keep the same ID/idempotency key when a client resends the same request. When business rules require **create only if absent**, use an insert-only API for your version rather than assuming `save` always means "insert if new ID, reject if duplicate."
 
-Một mẫu phương thức template tham khảo:
+Reference template pattern:
 
 ```java
-// Chỉ là dạng API ví dụ; xác minh signature theo release.
+// Illustrative API shape; verify exact signature for your release.
 Mono<Customer> created = template
     .insertById(Customer.class)
     .one(customer);
 ```
 
-Nếu thử lại gặp duplicate ID, cần phân biệt:
+If a retry hits duplicate ID, distinguish:
 
-- Document do **chính request trước** đã tạo thành công nhưng response bị mất.
-- Document đã tồn tại từ **request khác**.
-- Có xung đột ID với dữ liệu không cùng nội dung/tenant.
+- Document already created successfully by **the previous attempt of this same request** whose response was lost.
+- Document already existing from **a different request**.
+- ID collision with different payload or tenant.
 
-Không tự chuyển mọi duplicate thành HTTP 200. Phải đối chiếu idempotency token, dữ liệu/phiên bản hoặc bản ghi kết quả đã lưu, đồng thời kiểm soát quyền tenant.
+Never turn every duplicate automatically into HTTP 200. Reconcile idempotency tokens, document contents/versions, or saved outcome records while enforcing tenant authorization.
 
-### 15.1. Upsert cùng ID chưa chắc exactly-once
+### 15.1. Upsert with the Same ID Is Not Automatically Exactly-Once
 
-`repository.save(customer)` có thể sử dụng insert/replace/upsert tùy ID/version và release. Dù hai lần ghi cùng ID cuối cùng chỉ còn một document, các side effect như event, CAS thay đổi, auditing và TTL có thể khác. **Exactly-once** không xuất hiện chỉ vì cùng document key.
+`repository.save(customer)` may use insert, replace, or upsert depending on ID/version and release. Even if two writes to the same ID leave one final document, side effects such as events, CAS changes, audits, and TTL can differ. **Exactly-once** does not emerge solely from reusing a document key.
 
-## 16. Cập nhật và CAS sau cancellation
+## 16. Updates and CAS After Cancellation
 
-Một quy trình:
+A flow:
 
 ```java
 Mono<Customer> rename = repository.findById(id)
@@ -668,37 +668,37 @@ Mono<Customer> rename = repository.findById(id)
     });
 ```
 
-Nếu caller cancel sau khi save gửi đi, trạng thái cuối có thể không rõ. Với `@Version`/CAS đúng API, một cập nhật cạnh tranh có thể bị từ chối; nhưng **CAS conflict** và **không rõ outcome vì timeout** là hai vấn đề khác nhau.
+If the caller cancels after `save` is dispatched, final state is unknown. With `@Version`/CAS on the right API, concurrent updates can be rejected; yet **CAS conflict** and **unknown outcome from timeout** are separate issues.
 
-### 16.1. CAS conflict có nghĩa gì?
+### 16.1. What Does a CAS Conflict Mean?
 
-Hai request đọc cùng CAS V1. Request A save và đổi CAS thành V2; B save với V1 bị conflict nếu optimistic locking được áp dụng. Đây là tín hiệu về cạnh tranh dữ liệu có thể được giải quyết bằng thông báo 409 hoặc đọc lại theo nghiệp vụ.
+Two requests read the same CAS V1. Request A saves and advances CAS to V2; B saving with V1 hits a conflict when optimistic locking is enforced. This signals concurrent modification, resolvable via 409 or a business-approved re-read.
 
-### 16.2. Timeout không chứng minh conflict
+### 16.2. Timeout Does Not Prove Conflict
 
-Nếu A save nhưng timeout, có thể A **đã thành công**. Retry bằng cách đọc lại rồi tiếp tục thay đổi có thể tạo tác động **lặp** nếu operation là cộng điểm hoặc chuyển trạng thái có side effect. Cần xác nhận idempotency theo request ID trước khi thử lại.
+If A saves and times out, A may **have succeeded**. Retrying by re-reading and modifying again can **duplicate** effects if the operation increments points or triggers state-transition side effects. Verify idempotency by request ID before retrying.
 
-### 16.3. Không retry vô hạn một object mang CAS cũ
+### 16.3. Never Infinitely Retry an Object Holding a Stale CAS
 
-Nếu đã biết CAS conflict, gửi lại cùng entity stale qua `retryWhen` có thể tiếp tục conflict. Chỉ retry một pipeline **đọc lại → xác thực tenant/trạng thái → tính lại → lưu** khi nghiệp vụ cho phép và có giới hạn. Đừng dùng cancel để suy ra không còn cạnh tranh.
+Once a CAS conflict occurs, re-sending the exact same stale entity in `retryWhen` will keep conflicting. Only retry a **re-read → authorize tenant/status → recompute → save** pipeline when business rules permit and within limits. Never infer from cancellation that contention disappeared.
 
-## 17. Xóa document: tại sao cancel đặc biệt nguy hiểm?
+## 17. Deleting Documents: Why Is Cancel Especially Risky?
 
 ```java
 Mono<Void> removed = repository.deleteById(documentId);
 ```
 
-`Mono<Void>` không phát một entity. Nếu HTTP DELETE bị hủy trước khi nhận completion, có thể:
+`Mono<Void>` emits no entity. If an HTTP DELETE cancels before completion arrives, it could be that:
 
-- Chưa có remove nào được gửi.
-- Remove đã được gửi nhưng chưa biết kết quả.
-- Remove đã commit và response bị mất.
-- Document đã hết TTL trước thao tác.
-- Có mutation khác với cùng ID/cùng CAS trong lúc đó.
+- No remove was ever sent.
+- Remove was sent with unknown outcome.
+- Remove committed and its response was lost.
+- Document expired via TTL beforehand.
+- Another mutation touched that ID/CAS concurrently.
 
-Một chính sách có thể quy định “xóa lại khi document đã không tồn tại là thành công”, **chỉ** khi ID không được tái sử dụng theo cách khiến xóa nhầm document mới. Với xóa có điều kiện tenant/trạng thái/retention, cần CAS hoặc điều kiện mutation/giao dịch phù hợp.
+A policy might treat "deleting an already absent document as success" **only** when IDs cannot be reused in a way that accidentally deletes a newly created document. For deletes conditioned on tenant/status/retention, use CAS, conditional mutations, or transactions.
 
-### 17.1. Read → authorize → delete không nguyên tử chỉ nhờ `flatMap`
+### 17.1. Read → Authorize → Delete Is Not Atomic Just Because of `flatMap`
 
 ```java
 Mono<Void> deletion = repository.findById(id)
@@ -709,11 +709,11 @@ Mono<Void> deletion = repository.findById(id)
     .flatMap(repository::delete);
 ```
 
-`CustomerNotFoundException` là class minh họa do ứng dụng định nghĩa. Đoạn này cho thấy kiểm tra tenant, nhưng **không** chứng minh repository delete dùng CAS trong mọi release. Một request khác có thể sửa/xóa document giữa read và delete. Cần kiểm chứng đường mutation thực tế và CAS/transaction nếu có tiền điều kiện quan trọng.
+`CustomerNotFoundException` is an illustrative application-defined class. This snippet checks tenant ownership, yet **does not** prove repository delete enforces CAS in every release. Another request can modify or delete the document between read and delete. Verify the actual mutation path and use CAS/transactions when preconditions matter.
 
-## 18. Transaction: ngắt subscription không thay thế abort protocol
+## 18. Transactions: Cancelling a Subscription Does Not Replace Abort Protocols
 
-Một workflow lưu customer A và audit B:
+A workflow saving customer A and audit B:
 
 ```java
 Mono<Void> workflow = repository.save(customerA)
@@ -721,20 +721,20 @@ Mono<Void> workflow = repository.save(customerA)
     .then();
 ```
 
-`then` bảo đảm thứ tự subscription sau khi nguồn trước hoàn tất bình thường, nhưng không tạo transaction. Nếu client cancel sau khi lưu A, A **có thể đã commit**, còn B chưa ghi.
+`then` orders subscriptions after normal completion, without creating a transaction. If the client cancels after saving A, A **may already be committed** while B was never written.
 
-Nếu yêu cầu all-or-nothing nhiều document, phải dùng **transaction API Couchbase SDK/Spring Data Couchbase mà phiên bản thực sự hỗ trợ**, bảo đảm các operation tham gia cùng transaction context. Khi caller hủy:
+When multi-document all-or-nothing is required, use **the Couchbase SDK/Spring Data Couchbase transaction API actually supported by your version**, ensuring operations share the transaction context. When the caller cancels:
 
-- Không tự kết luận transaction đã abort thành công.
-- Không tự kết luận callback ngoài transaction chưa chạy.
-- Theo dõi transaction result/state theo API và quy trình recovery phù hợp.
-- Tránh side effect không idempotent như gửi email/thanh toán trong callback có thể retry.
+- Never assume the transaction aborted cleanly.
+- Never assume callbacks outside the transaction did not run.
+- Track transaction results/state per API and proper recovery procedures.
+- Keep non-idempotent side effects like emails or payments out of callbacks that might retry.
 
-`@Transactional` thông thường hoặc `Mono.when` không được xem là bảo đảm nguyên tử cho mọi API Couchbase reactive/SDK mà không kiểm chứng.
+Generic `@Transactional` or `Mono.when` must never be assumed to guarantee atomicity across reactive/SDK APIs without verification.
 
-## 19. Retry sau timeout/cancel: cần phân biệt tình huống
+## 19. Retrying After Timeout/Cancel: Distinguish the Cases
 
-Retry của Reactor thường hoạt động khi upstream phát `onError`, **không** tự chạy chỉ vì downstream cancel. Nhưng `timeout` có thể tạo `onError(TimeoutException)` phía downstream, khiến `retryWhen` nếu đặt phía sau được kích hoạt.
+Reactor retry triggers when upstream emits `onError`, **not** simply because downstream cancelled. However, `timeout` can emit `onError(TimeoutException)` downstream, triggering any `retryWhen` placed after it.
 
 ```java
 Mono<Customer> read = repository.findById(id)
@@ -742,9 +742,9 @@ Mono<Customer> read = repository.findById(id)
     .retryWhen(readRetrySpec);
 ```
 
-`readRetrySpec` do ứng dụng cấu hình, có thể lọc lỗi tạm thời và giới hạn số lần thử. Với **read-only** và deadline phù hợp, retry có thể chấp nhận. Với **mutation**, không thêm retry timeout tương tự mà chưa giải quyết unknown outcome.
+`readRetrySpec` is application-configured to filter transient errors and bound attempts. For **read-only** operations within deadlines, retrying can be acceptable. For **mutations**, never add timeout retries without solving unknown outcomes first.
 
-### 19.1. `timeout` trong/ngoài retry khác nhau
+### 19.1. `timeout` Inside vs. Outside Retry Differs
 
 ```java
 Mono<Customer> timeoutPerAttempt = repository.findById(id)
@@ -756,35 +756,35 @@ Mono<Customer> timeoutTotal = repository.findById(id)
     .timeout(Duration.ofSeconds(3));
 ```
 
-Mẫu đầu có thể kéo dài tổng thời gian qua nhiều attempts/backoff; mẫu sau đặt thời hạn cho cả pipeline `Mono` tại vị trí đó. Cả hai là giới hạn chờ Reactor, không phải cam kết SDK/Server ngừng operation.
+The first pattern can span longer across attempts and backoff; the second caps total `Mono` time at that point. Both are Reactor wait limits, not guarantees the SDK/Server halts operations.
 
-### 19.2. Cancellation không tự tạo re-subscription
+### 19.2. Cancellation Should Not Spawn Ad-Hoc Re-Subscriptions
 
-Nếu HTTP client disconnect, không nên tự chạy một background `subscribe()` để “cứu” thao tác đang chờ nếu không có owner/job có trách nhiệm lưu kết quả, audit và retry bền vững. Ngược lại, nếu nghiệp vụ **bắt buộc hoàn tất sau khi request bị ngắt**, nên chuyển thành một **durable job** với ID, idempotency, checkpoint và API kiểm tra trạng thái; HTTP subscription không phải owner phù hợp.
+If an HTTP client disconnects, never fire a background `subscribe()` to "rescue" the pending operation without a proper job owner responsible for persisting results, auditing, and durable retries. Conversely, if business rules **require completion even after disconnect**, turn it into a **durable job** with an ID, idempotency, checkpoints, and a status-polling API; an HTTP subscription is the wrong owner.
 
-## 20. `flatMap`, concurrency và hủy các inner publishers
+## 20. `flatMap`, Concurrency, and Cancelling Inner Publishers
 
-Một batch:
+A batch:
 
 ```java
 Flux<Customer> results = Flux.fromIterable(customerIds)
     .flatMap(repository::findById, 8);
 ```
 
-`8` giới hạn số inner publishers đồng thời trong operator này. Nếu một inner lỗi và `flatMap` phát lỗi xuống downstream, những inner khác có thể nhận cancellation. Tuy nhiên, những KV requests đã gửi **có thể vẫn chạy**. Với batch mutation, một số ghi có thể đã commit.
+`8` caps concurrent inner publishers inside this operator. If one inner errors and `flatMap` propagates the error downstream, sibling inners can receive cancellation. Yet KV requests already dispatched **may still run**. For batch mutations, some writes may already have committed.
 
-### 20.1. Cancellation không tạo rollback cho batch
+### 20.1. Cancellation Does Not Roll Back a Batch
 
 ```java
 Flux<Customer> saves = Flux.fromIterable(customersToSave)
     .flatMap(repository::save, 8);
 ```
 
-Nếu HTTP client hủy giữa chừng, một số `save` có thể thành công, số khác chưa bắt đầu hoặc có outcome không rõ. Không thông báo “không document nào bị sửa” chỉ vì response Flux không complete.
+If the HTTP client cancels mid-flight, some `save` calls may succeed while others never started or have unknown outcomes. Never report "zero documents were modified" simply because the response Flux did not complete.
 
-### 20.2. Kết quả từng item nếu cho phép partial success
+### 20.2. Per-Item Outcomes When Partial Success Is Allowed
 
-Một kiểu outcome ứng dụng:
+An application outcome type:
 
 ```java
 public record SaveOutcome(
@@ -813,19 +813,19 @@ Flux<SaveOutcome> outcomes = Flux.fromIterable(customersToSave)
     );
 ```
 
-`classifyForClient` là helper minh họa chỉ trả mã lỗi đã được duyệt; không để lộ exception/stack trace. **Điểm cần sửa trong hệ thống thực:** outcome `confirmed=false` có thể là **UNKNOWN_OUTCOME**, không nhất thiết “chắc chắn chưa ghi”. Nếu caller cancel toàn batch, một số item có thể không phát outcome nào; để bảo đảm theo dõi bền vững, lưu checkpoint/job result bên ngoài HTTP pipeline.
+`classifyForClient` is an illustrative helper returning only approved error codes without exposing exceptions or stack traces. **Important refinement for real systems:** `confirmed=false` may mean **`UNKNOWN_OUTCOME`**, not necessarily "definitely not written." If the caller cancels the entire batch, some items may emit no outcome at all; for durable tracking, persist checkpoints/job outcomes outside the HTTP pipeline.
 
-### 20.3. `concatMap` không tạo all-or-nothing
+### 20.3. `concatMap` Does Not Provide All-or-Nothing
 
-`concatMap(repo::save)` xử lý trong pipeline theo thứ tự, nhưng các ghi trước vẫn có thể commit nếu bước sau bị hủy/lỗi. Chọn operator theo thứ tự nghiệp vụ; dùng transaction hoặc công việc bền vững nếu cần bảo đảm khác.
+`concatMap(repo::save)` serializes execution inside the pipeline, yet earlier writes still commit if a later step cancels or errors. Choose operators for business ordering; use transactions or durable jobs when stronger guarantees are required.
 
-## 21. Cleanup trong Reactor: không làm rò rỉ tài nguyên
+## 21. Cleanup in Reactor: Avoid Leaking Resources
 
-Cancellation có thể ngăn đường complete thông thường. Vì vậy nếu một pipeline **sở hữu** tài nguyên tạm thời, cần cleanup cho cả normal complete, error và cancel.
+Cancellation bypasses normal completion paths. Therefore, if a pipeline **owns** temporary resources, clean them up on normal completion, error, and cancellation alike.
 
-### 21.1. `doFinally` cho permit/counter
+### 21.1. `doFinally` for Permits/Counters
 
-Một bulkhead **fail-fast** không blocking minh họa:
+Illustrative non-blocking **fail-fast** bulkhead:
 
 ```java
 import java.util.concurrent.RejectedExecutionException;
@@ -861,35 +861,35 @@ public final class ReactiveBulkhead {
 }
 ```
 
-Ưu điểm:
+Benefits:
 
-- `tryAcquire()` không block event loop.
-- `Mono.defer` chỉ xin permit khi có subscription.
-- `doFinally` trả permit khi complete, error **hoặc cancel**.
-- Bộ bulkhead phải là instance **được chia sẻ** cho các request cần cùng budget.
+- `tryAcquire()` never blocks the event loop.
+- `Mono.defer` acquires a permit only upon subscription.
+- `doFinally` releases the permit on completion, error, **or cancel**.
+- The bulkhead must be a **shared** instance across requests sharing that budget.
 
-**Giới hạn của phép đo:** permit được trả khi subscription bị cancel, **không chứng minh SDK/Server đã dừng ngay**. Vì vậy số permit đang giữ là số publisher được app coi đang hoạt động, không phải con số tuyệt đối về task Couchbase đang còn chạy sau mọi tình huống cancel.
+**Measurement caveat:** releasing a permit on subscription cancel **does not prove the SDK/Server stopped immediately**. Thus held permits reflect app-perceived active publishers, not an exact count of server-side Couchbase tasks still running after cancellations.
 
-### 21.2. Đừng giải phóng permit hai lần
+### 21.2. Never Release a Permit Twice
 
-Một anti-pattern là vừa `doOnCancel(release)` vừa `doFinally(release)` trên cùng permit:
+An anti-pattern is combining `doOnCancel(release)` and `doFinally(release)` on the same permit:
 
 ```java
-// Sai: CANCEL có thể chạy cả hai hook và release hai lần.
+// Wrong: CANCEL can invoke both hooks and release twice.
 publisher
     .doOnCancel(() -> permits.release())
     .doFinally(signal -> permits.release());
 ```
 
-`publisher` và `permits` là biến minh họa. Double release làm semaphore đếm sai, cho phép in-flight vượt cap dự kiến. Chọn **một** đường cleanup có vòng đời rõ ràng, hoặc sử dụng resource manager được kiểm chứng.
+`publisher` and `permits` are illustrative variables. Double-releasing corrupts semaphore accounting and allows in-flight load above the cap. Pick **one** clear lifecycle cleanup hook or a verified resource manager.
 
-### 21.3. Tài nguyên chia sẻ không nên đóng mỗi request
+### 21.3. Shared Resources Must Not Close per Request
 
-Couchbase `Cluster`/SDK connection và Spring Data repository thường là các tài nguyên **dùng chung**, do application lifecycle quản lý. Không đưa `cluster.disconnect()`/close vào `doFinally` của mỗi HTTP request. Chỉ giải phóng resource **mà subscription đó sở hữu**.
+The Couchbase `Cluster`/SDK connection and Spring Data repositories are **shared** resources managed by the application lifecycle. Never put `cluster.disconnect()`/close inside a per-request `doFinally`. Release only resources **owned by that subscription**.
 
-## 22. `usingWhen` cho tài nguyên cần cleanup bất đồng bộ
+## 22. `usingWhen` for Resources Needing Asynchronous Cleanup
 
-Với tài nguyên tạm thời có `acquire` và `release` bất đồng bộ, Reactor có `usingWhen`. Mẫu mô tả:
+For temporary resources with async `acquire` and `release`, Reactor offers `usingWhen`. Descriptive pattern:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -903,21 +903,21 @@ Mono<Customer> result = Mono.usingWhen(
 );
 ```
 
-`leaseService`/`lease` là **resource/lease minh họa do ứng dụng cung cấp**, không phải một API built-in của Couchbase. Các callback tương ứng cleanup khi hoàn tất, lỗi hoặc cancel; semantics bất đồng bộ và lỗi cleanup cần được kiểm tra theo Reactor version.
+`leaseService`/`lease` are **illustrative application-provided resources/leases**, not built-in Couchbase APIs. The callbacks handle cleanup on completion, error, or cancellation; check async semantics and cleanup errors in your Reactor version.
 
-Dùng `usingWhen` khi subscription thực sự sở hữu một tài nguyên tạm thời và cleanup cần tham gia lifecycle reactive. Không dùng nó để “rollback” một mutation đã commit, hoặc giả định cleanup remote chắc chắn hoàn tất khi process bị kill giữa chừng.
+Use `usingWhen` when a subscription truly owns a temporary resource whose cleanup participates in the reactive lifecycle. Never use it to "roll back" a committed mutation, or assume remote cleanup always finishes if the JVM process is killed mid-flight.
 
-### 22.1. Phân biệt cleanup local với rollback nghiệp vụ
+### 22.1. Separate Local Cleanup from Business Rollback
 
-- **Cleanup local:** trả semaphore permit, đóng file/temporary resource, release lease.
-- **Bảo vệ dữ liệu:** CAS, transaction, idempotency, audit/outbox, reconcile unknown outcome.
-- **Ngừng query server:** khả năng SDK/Query Service/version cụ thể, không suy từ cleanup local.
+- **Local cleanup:** releasing semaphore permits, closing temporary files/streams, releasing leases.
+- **Data protection:** CAS, transactions, idempotency, audits/outbox, reconciling unknown outcomes.
+- **Stopping server queries:** specific to SDK/Query Service/version capabilities, never inferred from local cleanup.
 
-Một pipeline có cleanup tốt vẫn có thể để lại một document vừa được ghi trước lúc caller hủy.
+A pipeline with spotless cleanup can still leave behind a document written just before the caller cancelled.
 
-## 23. Blocking I/O và cơ chế hủy không tức thì
+## 23. Blocking I/O and Non-Instant Cancellation
 
-Khi tích hợp API blocking trong Reactor:
+When wrapping a blocking API in Reactor:
 
 ```java
 Mono<Customer> legacy = Mono.fromCallable(
@@ -926,17 +926,17 @@ Mono<Customer> legacy = Mono.fromCallable(
     .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
 ```
 
-`blockingClient` là thư viện cũ minh họa; với SDK reactive thực sự không cần bọc mọi lệnh trong `boundedElastic`.
+`blockingClient` is an illustrative legacy library; with true reactive SDK calls you do not wrap every command in `boundedElastic`.
 
-Nếu downstream cancel, việc cancel subscription **không bảo đảm** lời gọi blocking đã bắt đầu sẽ được interrupt hoặc dừng an toàn; còn phụ thuộc API blocking và thread/scheduler. Vì vậy blocking call cần timeout riêng, giới hạn concurrency và quản lý resource, không chỉ `Mono.timeout`.
+If downstream cancels, subscription cancellation **does not guarantee** an already-started blocking call is interrupted or stops safely; that depends on the blocking API and thread/scheduler. Blocking calls therefore need dedicated timeouts, concurrency caps, and resource management—not just `Mono.timeout`.
 
-### 23.1. Không chặn event loop để chờ hủy
+### 23.1. Never Block the Event Loop Waiting for Cancellation
 
-`Thread.sleep`, `Semaphore.acquire()` và `block()` trong event loop có thể làm nhiều request khác bị trễ. Cần thiết kế admission/cleanup không blocking hoặc cô lập API blocking đúng scheduler và giới hạn tải.
+`Thread.sleep`, `Semaphore.acquire()`, and `block()` on event-loop threads stall unrelated requests. Use non-blocking admission/cleanup, or isolate blocking APIs onto a bounded scheduler with load limits.
 
-## 24. WebFlux: ai sở hữu subscription?
+## 24. WebFlux: Who Owns the Subscription?
 
-Một controller WebFlux trả publisher:
+A WebFlux controller returns the publisher:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -967,43 +967,43 @@ public class CustomerController {
 }
 ```
 
-`CustomerService.findForAuthenticatedTenant` là service do ứng dụng triển khai, lấy tenant từ security context tin cậy và kiểm tra quyền. Controller **không** nên tự `subscribe()`:
+`CustomerService.findForAuthenticatedTenant` is an application-implemented service extracting the tenant from a trusted security context and verifying permissions. Controllers must **not** call `subscribe()` themselves:
 
 ```java
-// Anti-pattern: hai owners, mất khả năng quản lý cancellation.
+// Anti-pattern: two owners, losing cancellation control.
 Mono<Customer> pending = repository.findById(id);
 pending.subscribe();
 return pending;
 ```
 
-Subscription thứ nhất không thuộc lifecycle HTTP, có thể tiếp tục sau khi client disconnect; subscription thứ hai do WebFlux quản lý. Với mutation, tác động ghi có thể xảy ra lặp.
+The first subscription sits outside the HTTP lifecycle and can keep running after client disconnect; the second is managed by WebFlux. For mutations, writes can execute twice.
 
-### 24.1. HTTP disconnect không phải hợp đồng “server-side rollback”
+### 24.1. HTTP Disconnect Is Not a "Server-Side Rollback" Contract
 
-Việc WebFlux nhận ra ngắt kết nối và propagate cancel có thể phụ thuộc cách response được encode/buffer, tầng proxy và thời điểm ngắt. Không thiết kế chính sách tài chính/kiểm kê dựa trên giả định cứ client đóng tab là transaction bị rollback.
+Whether WebFlux detects disconnects and propagates cancel depends on response encoding/buffering, proxies, and disconnect timing. Never build financial or inventory policies assuming closing a browser tab rolls back transactions.
 
-### 24.2. Job cần tiếp tục sau disconnect phải có owner khác
+### 24.2. Jobs That Must Survive Disconnect Need Another Owner
 
-Nếu yêu cầu là “đơn hàng vẫn phải xử lý, dù trình duyệt đóng”, cách phù hợp là nhận request, tạo **job ID**, lưu trạng thái bền vững, xử lý bởi worker có retry/idempotency và cho client kiểm tra trạng thái. Không chỉ gọi `subscribe()` trong controller như cơ chế “fire-and-forget”.
+If the requirement is "orders must still process even if the browser closes," accept the request, create a **job ID**, persist durable state, execute via a worker with retries/idempotency, and let clients poll status. Never just call `subscribe()` inside a controller as "fire-and-forget."
 
-### 24.3. Streaming HTTP và response đã gửi một phần
+### 24.3. Streaming HTTP and Partially Sent Responses
 
-Với `Flux<Customer>` trả JSON streaming/SSE, một số item có thể đã gửi trước khi client hủy. Không thể thay response đang mở thành lỗi HTTP 500 sau khi headers/body đã gửi một phần theo cách mọi client đều hiểu. Định nghĩa protocol/response metadata và observability cho partial delivery.
+With `Flux<Customer>` streaming JSON/SSE, some items may already have flushed before the client cancels. You cannot retroactively turn an already-open response after partial headers/body into an HTTP 500 cleanly across all clients. Define partial-delivery protocols, response metadata, and observability.
 
-## 25. Phân quyền tenant khi query dừng sớm
+## 25. Tenant Authorization When Queries Stop Early
 
-Cancellation **không** bù cho một query sai điều kiện tenant.
+Cancellation **never** compensates for a missing tenant predicate.
 
-Sai:
+Wrong:
 
 ```java
-// Anti-pattern: có thể đọc data chéo tenant rồi lọc ở Java.
+// Anti-pattern: can read cross-tenant data and filter in Java.
 Flux<Customer> preview = repository.findAll()
     .filter(c -> tenantId.equals(c.getTenantId()))
     .take(10);
 ```
 
-Đúng về hướng kiến trúc: truy vấn tại nguồn bằng tenant đã xác thực, kèm index/limit server-side:
+Architecturally sound: filter at the source using the authenticated tenant, backed by server-side indexes and limits:
 
 ```sql
 SELECT c.customer_code, c.display_name
@@ -1014,17 +1014,17 @@ ORDER BY c.customer_code
 LIMIT 10;
 ```
 
-Tầng ứng dụng phải bảo đảm `authenticatedTenant` lấy từ identity server kiểm soát, không tin query param của client. Với KV fan-out theo document IDs do client gửi, phải kiểm tra quyền từng document trước khi trả dữ liệu.
+The application must ensure `authenticatedTenant` comes from a server-controlled identity, never trusting client query parameters. For KV fan-outs on client-supplied document IDs, verify authorization on every document before returning data.
 
-## 26. TTL và scan consistency làm kết quả khi cancel/retry thay đổi
+## 26. TTL and Scan Consistency Change Results Across Cancellations/Retries
 
-### 26.1. TTL có thể hết hạn giữa các attempts
+### 26.1. TTL Can Expire Between Attempts
 
-Một `findById` đầu tiên có thể tìm thấy customer; một retry/resubscription sau vài giây có thể trả empty vì document đã hết TTL. Đừng suy rằng cancel làm document bị xóa: expiration là chính sách lưu trữ riêng.
+A first `findById` may locate a customer; a retry/re-subscription seconds later may return empty because the document expired via TTL. Never assume cancellation deleted the document: expiration is a separate storage policy.
 
-Nếu ứng dụng cache `Mono<Customer>`, cache có thể giữ giá trị lâu hơn TTL Couchbase; cần TTL cache và phân quyền phù hợp.
+If the app caches `Mono<Customer>`, cached entries can outlive Couchbase TTL; set cache TTLs and tenant scoping appropriately.
 
-### 26.2. SQL++ query có thể chưa thấy mutation vừa ghi
+### 26.2. SQL++ Queries May Not Yet See Fresh Mutations
 
 ```java
 Flux<Customer> visible = repository.save(customer)
@@ -1036,46 +1036,46 @@ Flux<Customer> visible = repository.save(customer)
     );
 ```
 
-`flatMapMany` bảo đảm query được nối sau save thành công, nhưng index có thể cập nhật trễ ở scan consistency mặc định. Không biến `Flux.empty()` thành “cancel query rồi retry mãi” chỉ vì chưa thấy data.
+`flatMapMany` sequences the query after save succeeds, yet the index may lag under default scan consistency. Never turn `Flux.empty()` into "cancel and retry forever" just because data has not appeared yet.
 
-Nếu nghiệp vụ cần read-your-own-write qua SQL++, đánh giá scan consistency tương đương `REQUEST_PLUS` hoặc mutation-state options khi release hỗ trợ, với cân nhắc latency và deadline. Hoặc dùng KV read theo ID nếu phù hợp.
+When read-your-own-write via SQL++ is required, evaluate scan consistency equivalent to `REQUEST_PLUS` or mutation-state options if supported by your release, accounting for latency and deadlines. Or read by ID via KV when appropriate.
 
-### 26.3. Một số cancellation có thể do query bị timeout trước row đầu
+### 26.3. Some Cancellations Occur Because Queries Time Out Before Row One
 
-Nếu Query Service phải sort/aggregate trước khi phát row, subscriber có thể chờ tới timeout và cancel. Đó không chứng minh dataset trống hoặc query đã bị server ngừng; cần xem `EXPLAIN`, index, thời gian và server metrics.
+If the Query Service must sort/aggregate before emitting row one, the subscriber may wait until timeout and cancel. That proves neither an empty dataset nor that the server stopped the query; inspect `EXPLAIN`, indexes, timings, and server metrics.
 
-## 27. Observability: đừng đánh đồng “cancelled” với “aborted”
+## 27. Observability: Do Not Equate "Cancelled" with "Aborted"
 
-Nên thu thập bằng chứng ở nhiều tầng:
+Gather evidence across layers:
 
-| Tầng | Metric/sự kiện | Câu hỏi |
+| Layer | Metrics/events | Question |
 | --- | --- | --- |
-| HTTP | Client disconnect, status, response bytes | Client nhận được bao nhiêu dữ liệu? |
-| Reactor | Subscription started, `doFinally` signal, retries | Upstream đã bị hủy ở đoạn nào? |
-| Bulkhead | Permit acquire/release, in-flight, reject | App có dọn slot đúng không? |
-| SDK | Operation type, latency, error/timeout, trace/context ID | Request đã được gửi và SDK thấy outcome gì? |
-| Query Service | Query request ID, latency, rows, status/metrics nếu hỗ trợ | Query đã xử lý tới đâu? |
-| Index Service | Index scan/fetch/plan | Chi phí query trước khi client ngắt lớn không? |
-| KV Service | Mutation outcomes, CAS conflict, timeout | Ghi đã commit hay chưa xác nhận? |
-| Business job | Idempotency key, state, reconciliation | Có thể xác minh trạng thái cuối không? |
+| HTTP | Client disconnect, status, response bytes | How much data did the client receive? |
+| Reactor | Subscription started, `doFinally` signal, retries | Where in the pipeline did cancellation occur? |
+| Bulkhead | Permit acquire/release, in-flight, rejects | Did the app free slots properly? |
+| SDK | Operation type, latency, error/timeout, trace/context ID | Was the request sent and what outcome did SDK see? |
+| Query Service | Query request ID, latency, rows, status/metrics if supported | How far did the query progress? |
+| Index Service | Index scan/fetch/plan | Was query cost high before disconnect? |
+| KV Service | Mutation outcomes, CAS conflicts, timeouts | Did the write commit or stay unconfirmed? |
+| Business job | Idempotency key, state, reconciliation | Can final state be verified? |
 
-Tên metrics và khả năng truy vấn từng trường phụ thuộc phiên bản SDK, Spring Boot/Micrometer và Couchbase Server. Không khẳng định mọi bản đều cung cấp một metric “server_cancelled” có thể ánh xạ 1:1 sang `doOnCancel`.
+Exact metric names and queryable fields depend on SDK, Spring Boot/Micrometer, and Couchbase Server versions. Never assume every release exposes a `server_cancelled` metric mapping 1:1 to `doOnCancel`.
 
-### 27.1. Correlation và quyền riêng tư
+### 27.1. Correlation and Privacy
 
-Dùng correlation ID/idempotency key (không chứa bí mật), loại operation, keyspace đã kiểm soát và thời điểm bắt đầu/kết thúc. Không log toàn bộ customer JSON, token, số điện thoại/email hoặc SQL++ parameters nhạy cảm.
+Log non-secret correlation IDs/idempotency keys, operation types, controlled keyspaces, and start/end timestamps. Never log full customer JSON, tokens, phone numbers/emails, or sensitive SQL++ parameters.
 
-### 27.2. Ba nhóm số liệu cần tách
+### 27.2. Three Separate Metrics to Track
 
-- **Subscriber cancellations:** số subscription bị hủy.
-- **Operation timeouts/errors:** theo SDK/Server, gồm outcome không rõ.
-- **Confirmed business mutations:** số mutation được xác minh thành công.
+- **Subscriber cancellations:** subscriptions cancelled.
+- **Operation timeouts/errors:** per SDK/Server, including unknown outcomes.
+- **Confirmed business mutations:** mutations verified successful.
 
-Ba số liệu không nhất thiết bằng nhau. Một request có thể bị cancel nhưng mutation vẫn thành công; hoặc một query có thể hoàn tất sau khi client không còn nhận response.
+These three counts do not have to match. A request can be cancelled while its mutation succeeds, or a query can finish after the client stopped reading.
 
-## 28. Kiểm thử cancellation bằng `StepVerifier`
+## 28. Testing Cancellation with `StepVerifier`
 
-### 28.1. Kiểm tra `cancel` đến nguồn
+### 28.1. Verifying `cancel` Reaches the Source
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1103,11 +1103,11 @@ class CancellationSignalsTest {
 }
 ```
 
-Test này **chỉ có Reactor**, không có Couchbase. Nó kiểm chứng hook của một source bất kết thúc nhận tín hiệu hủy.
+This test is **Reactor-only**, with no Couchbase involved. It verifies that a non-terminating source's cancel hook fires.
 
-### 28.2. `take` hoàn tất downstream nhưng cancel upstream
+### 28.2. `take` Completes Downstream While Cancelling Upstream
 
-Một ví dụ yêu cầu nguồn còn nhiều item hơn số downstream cần:
+An example where the source has more items than downstream wants:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1142,9 +1142,9 @@ void takeCompletesDownstreamAndCancelsUpstream() {
 }
 ```
 
-Đoạn test trên đặt **trong class JUnit phù hợp**, cùng imports của nó. `hide()` giảm các tối ưu fusion trong tình huống test, giúp ý nghĩa quan sát rõ. Đừng khẳng định hai signal luôn khác nhau với nguồn chỉ có hai item hoặc đã tự hoàn tất trước `take`.
+Place this test method **inside a suitable JUnit test class** with its imports. `hide()` suppresses operator fusion in the test so the observed signals stay clear. Do not assert the two signals always differ if the source has only two items and completes before `take`.
 
-### 28.3. Timeout gây lỗi downstream và có thể cancel upstream
+### 28.3. Timeout Emits Error Downstream and Can Cancel Upstream
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1173,11 +1173,11 @@ void timeoutCancelsNeverEndingSource() {
 }
 ```
 
-`withVirtualTime` làm việc chờ Reactor timer không phụ thuộc hai giây wall-clock, nhờ tạo publisher trong supplier sau khi virtual scheduler được thiết lập. Test chứng minh Reactor đã cancel nguồn giả lập, **không** chứng minh Query Service của Couchbase ngừng request.
+`withVirtualTime` avoids waiting two wall-clock seconds by constructing the publisher inside the supplier once the virtual scheduler is active. This proves Reactor cancelled the simulated source, **not** that Couchbase Query Service stopped a request.
 
-## 29. Test cleanup permit sau cancel
+## 29. Testing Permit Cleanup After Cancellation
 
-Với `ReactiveBulkhead` ở mục 21, có thể dùng một `Mono.never()` giữ permit, rồi hủy để xem permit được trả:
+With `ReactiveBulkhead` from section 21, hold a permit using `Mono.never()`, then cancel to verify the permit is freed:
 
 ```java
 import java.util.concurrent.RejectedExecutionException;
@@ -1212,13 +1212,13 @@ void cancelledSubscriptionReleasesBulkheadSlot() {
 }
 ```
 
-Test xác minh **permit ở JVM được giải phóng sau cancellation**. Nó không xác minh operation Couchbase phía Server đã hoàn tất, nên không dùng kết quả này để khẳng định giới hạn số công việc server còn chạy là chính xác tuyệt đối sau mọi timeout/cancel.
+This confirms **the JVM permit is freed after cancellation**. It does not verify that a server-side Couchbase operation stopped, so never cite it to claim server work is strictly capped after every timeout/cancel.
 
-## 30. Integration test Couchbase: xác minh outcome, không giả lập rollback
+## 30. Couchbase Integration Tests: Verify Outcomes, Never Simulate Rollback
 
-Unit test `StepVerifier` ở trên không xác nhận behavior Couchbase thực tế. Cần test integration trên **bucket/scope/collection riêng**, có credentials, mapping, index, TTL, seed data và một cơ chế fault injection an toàn.
+The `StepVerifier` unit tests above do not confirm real Couchbase behavior. Run integration tests on a **dedicated bucket/scope/collection** with credentials, mappings, indexes, TTL, seeded fixtures, and safe fault injection.
 
-### 30.1. Một test đọc document
+### 30.1. A Document Read Test
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1247,181 +1247,181 @@ class ReactiveCustomerRepositoryIT {
 }
 ```
 
-Đoạn này là **khung tích hợp** đòi hỏi fixture `C001` và test configuration; nó chỉ kiểm tra đọc có kết quả. Để chứng minh cancellation có thể dẫn đến outcome không rõ, cần bài test/fault injection riêng, **không nên giả định** hủy publisher sẽ rollback mutation rồi assert document không tồn tại.
+This is an **integration skeleton** requiring fixture `C001` and test configuration; it only checks reading existing data. To verify that cancellation can leave ambiguous outcomes, write dedicated fault-injection tests and **never assume** cancelling a publisher rolls back a mutation and assert the document does not exist.
 
-### 30.2. Test cạnh tranh CAS
+### 30.2. CAS Contention Test
 
-1. Seed document với version/CAS rõ.
-2. Đọc hai entity **độc lập** cùng một phiên bản.
-3. Save bản A, đợi completion.
-4. Save bản B với CAS cũ, xác minh behavior conflict đúng release.
-5. Đọc lại từ KV để kiểm tra trạng thái cuối.
+1. Seed a document with known version/CAS.
+2. Read two **independent** entity instances at the same version.
+3. Save instance A and wait for completion.
+4. Save instance B with the stale CAS, verifying your release's conflict behavior.
+5. Re-read from KV to check final state.
 
-Test này không trực tiếp kiểm chứng cancellation, nhưng là lớp bảo vệ quan trọng khi client retry sau một outcome không rõ.
+This test does not directly test cancellation, yet provides a vital safeguard when clients retry after unknown outcomes.
 
-### 30.3. Test cancel query có dữ liệu lớn
+### 30.3. Cancelling a Large-Data Query Test
 
-Dùng query được giới hạn và dữ liệu thử đại diện, quan sát:
+Using a bounded query and representative test data, observe:
 
-- Client nhận bao nhiêu row trước cancel?
-- Hook Reactor báo tín hiệu gì ở trước/sau `take`?
-- SDK operation hoàn tất, cancel hay timeout theo metrics nào?
-- Server có còn xử lý query, trong bao lâu?
-- Index scan/rows/latency khác gì so với query-side `LIMIT`?
-- Có resource leak hoặc backlog khi nhiều client cancel đồng thời không?
+- How many rows did the client receive before cancel?
+- What signals did Reactor hooks report before/after `take`?
+- Did SDK metrics record completion, cancellation, or timeout?
+- Did the server keep processing the query, and for how long?
+- How did index scans/rows/latency compare to query-side `LIMIT`?
+- Did any resource leaks or backlogs appear when many clients cancelled concurrently?
 
-Không cố làm chậm hoặc giết production query chỉ để thử cancellation. Trên môi trường test, thực hiện có giám sát và giới hạn tải.
+Never slow down or kill production queries just to test cancellation. Run controlled, load-bounded tests in a test environment.
 
-### 30.4. Test mutation sau disconnect
+### 30.4. Testing Mutations After Disconnect
 
-Mục tiêu không phải ép mọi mutation bị hủy. Mục tiêu là kiểm chứng quy trình **xác minh state cuối và idempotency** sau response bị mất:
+The goal is not forcing every mutation to abort. The goal is verifying **final-state checks and idempotency** after a lost response:
 
-1. Gửi operation với ID/idempotency key xác định.
-2. Trong môi trường test, mô phỏng mất phản hồi hoặc client disconnect.
-3. Tra trạng thái thực qua KV/operation record.
-4. Gửi lại cùng request ID và xác minh không tạo side effect trùng.
-5. Test cả trường hợp lần đầu chưa commit và lần đầu đã commit.
+1. Send an operation with a deterministic ID/idempotency key.
+2. In the test environment, simulate a lost response or client disconnect.
+3. Inspect actual state via KV/operation records.
+4. Resend the same request ID and verify no duplicate side effects occur.
+5. Test both the case where the first attempt failed to commit and where it committed.
 
-Tùy implementation, một disconnect không dễ xảy ra tại cùng thời điểm trong mọi lần thử; dùng fault injection điều khiển được thay vì dựa vào `Thread.sleep` ngẫu nhiên.
+Depending on implementation, disconnects are hard to time identically on every run; use controlled fault injection instead of random `Thread.sleep`.
 
-## 31. Checklist theo loại operation
+## 31. Checklist by Operation Type
 
-| Operation | Khi cancel cần nhớ | Thiết kế an toàn |
+| Operation | What to remember on cancel | Safe design |
 | --- | --- | --- |
-| KV `findById` | Response có thể bị bỏ; server có thể đã đọc | Deadline, auth tenant, metrics. |
-| SQL++ SELECT | Scan/sort có thể đã làm nhiều việc | `LIMIT`, index, timeout SDK/Server khi hỗ trợ. |
-| SQL++ aggregate | Dù trả ít row vẫn có thể scan nhiều | Tối ưu query, kiểm soát workload. |
-| Insert-only | Commit có thể xảy ra trước khi caller timeout | ID/idempotency token ổn định, duplicate reconciliation. |
-| `save`/upsert | Không chắc chưa ghi; version/CAS có thể đổi | Kiểm tra trạng thái, CAS và side effects. |
-| Increment điểm | Retry sau cancel có thể cộng lặp | Atomic/conditional operation + idempotency. |
-| Delete theo ID | Có thể đã xóa; ID có thể bị tái sử dụng | Quy tắc ID, CAS, trạng thái và auth. |
-| Batch `flatMap` | Partial success/unknown outcome | Outcome từng item, checkpoint/job ID. |
-| Transaction nhiều document | Caller cancel không xác nhận rollback | Transaction protocol và recovery đúng release. |
-| HTTP streaming | Một phần body đã gửi | Protocol partial delivery/observability. |
-| Background job | Owner phải quản lý cancellation/shutdown | Durable state, checkpoint và resume. |
+| KV `findById` | Response may be dropped; server may already have read | Deadlines, tenant auth, metrics. |
+| SQL++ SELECT | Scans/sorts may already have done heavy work | `LIMIT`, indexes, SDK/Server timeouts where supported. |
+| SQL++ aggregate | Even returning few rows may scan many | Optimize queries, bound workloads. |
+| Insert-only | Commit may happen before caller times out | Stable IDs/idempotency tokens, duplicate reconciliation. |
+| `save`/upsert | May already have written; version/CAS may change | Check state, CAS, and side effects. |
+| Point increment | Retrying after cancel can double-add | Atomic/conditional ops + idempotency. |
+| Delete by ID | May already be deleted; IDs could be reused | ID rules, CAS, status, and authorization. |
+| `flatMap` batch | Partial success/unknown outcomes | Per-item outcomes, checkpoints/job IDs. |
+| Multi-document txn | Caller cancel does not prove rollback | Release-accurate txn protocol and recovery. |
+| HTTP streaming | Partial body already sent | Partial-delivery protocol/observability. |
+| Background job | Owner must manage cancellation/shutdown | Durable state, checkpoints, and resume. |
 
-## 32. Những hiểu nhầm thường gặp
+## 32. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách xử lý |
+| Misconception | Why it is wrong | How to handle |
 | --- | --- | --- |
-| “`cancel()` luôn hủy query server tức thì.” | SDK/Server có thể đã xử lý nhiều bước, behavior theo API/version. | Đo SDK/Query metrics; dùng query-side limit/timeout. |
-| “`take(10)` = `LIMIT 10`.” | Reactor chỉ giới hạn downstream items. | SQL++ limit/order + index. |
-| “`doFinally(CANCEL)` = rollback.” | Signal chỉ của subscription. | Xác minh state cuối/idempotency. |
-| “Client disconnect nên `save` chưa commit.” | Response có thể bị mất sau commit. | Request ID, reconcile, KV read. |
-| “CANCEL là `onError`.” | Cancel là tín hiệu từ downstream lên upstream. | Metric/handler riêng. |
-| “`Mono.empty()` là query bị cancel.” | Empty là normal completion không item. | Phân biệt not-found và cancel. |
-| “Hook sau `take` phải thấy CANCEL.” | Downstream thường complete, upstream cancel. | Đặt hook hai phía và ghi boundary. |
-| “Cancel một subscriber sẽ dừng shared publisher.” | Hot/cache source có lifecycle riêng. | Xem multicast/cache semantics. |
-| “`doFinally` luôn đóng Couchbase Cluster.” | Cluster là tài nguyên dùng chung. | Cleanup chỉ resource per-subscription. |
-| “Cancel permit là server hết tải.” | Lệnh server có thể còn chạy. | Đo in-flight ở cả app và Server. |
-| “Retry sau timeout với ID mới để chắc ăn.” | Có thể tạo trùng document. | ID ổn định + idempotency. |
-| “`concatMap` đảm bảo rollback batch.” | Nó chỉ serialize inner trong pipeline. | Transaction/partial outcome policy. |
-| “Cancel giống transaction abort.” | Transaction protocol riêng. | API transaction và recovery. |
-| “Index lag do Reactor làm rơi item.” | Query consistency khác KV. | Kiểm tra index/`REQUEST_PLUS` khi cần. |
-| “Drop item để chống quá tải luôn an toàn.” | Mutation/audit có thể bị mất. | Bounded queue/admission, không drop dữ liệu bắt buộc. |
-| “Mọi cancel là lỗi phía client.” | Timeout/short-circuit/other operator cũng cancel. | Ghi nguyên nhân và vị trí nếu có. |
+| "`cancel()` always stops the server query instantly." | SDK/Server may already be far along; varies by API/version. | Measure SDK/Query metrics; use query-side limits/timeouts. |
+| "`take(10)` = `LIMIT 10`." | Reactor only caps downstream items. | SQL++ limit/order + indexes. |
+| "`doFinally(CANCEL)` = rollback." | Signal reflects only the subscription. | Verify final state/idempotency. |
+| "Client disconnected, so `save` did not commit." | Response could have been lost after commit. | Request IDs, reconciliation, KV reads. |
+| "CANCEL is an `onError`." | Cancel flows from downstream to upstream. | Dedicated metrics/handlers. |
+| "`Mono.empty()` means the query was cancelled." | Empty is normal completion with no item. | Separate not-found from cancel. |
+| "Hook after `take` must see CANCEL." | Downstream normally completes; upstream cancels. | Instrument both sides and label boundaries. |
+| "Cancelling one subscriber stops a shared publisher." | Hot/cached sources have independent lifecycles. | Check multicast/cache semantics. |
+| "`doFinally` should close the Couchbase Cluster." | Cluster is a shared resource. | Clean up only per-subscription resources. |
+| "Releasing permit means server load is gone." | Server command may still be running. | Measure in-flight on both app and Server. |
+| "Retry after timeout with a new ID to be safe." | Can create duplicate documents. | Deterministic IDs + idempotency. |
+| "`concatMap` guarantees batch rollback." | It only serializes inners inside the pipeline. | Transactions/partial-outcome policies. |
+| "Cancel equals transaction abort." | Transactions have their own protocol. | Transaction APIs and recovery. |
+| "Index lag is Reactor dropping items." | Query consistency differs from KV. | Check indexes/`REQUEST_PLUS` when needed. |
+| "Dropping items under overload is always safe." | Mutations/audits can be lost. | Bounded queues/admission; never drop required data. |
+| "Every cancel is a client error." | Timeouts/short-circuits/operators also cancel. | Record reason and location where available. |
 
-## 33. Bài tập vận dụng
+## 33. Practice Exercises
 
-### Bài A — `take` và hai tín hiệu
+### Exercise A — `take` and Two Signals
 
-Một `Flux` từ query phát 100 customer. Ứng dụng áp `take(5)` và subscriber nhận 5 customer rồi complete. Hook đặt **trước** `take` có thể nhận gì?
+A query `Flux` emits 100 customers. The app applies `take(5)`, and the subscriber gets 5 customers and completes. What might a hook **before** `take` receive?
 
-**Đáp án:** Nếu upstream còn dữ liệu, hook có thể nhận `SignalType.CANCEL` do `take` ngừng nguồn; hook phía sau thường nhận `ON_COMPLETE`. Không suy từ đó Query Service đã ngừng scan tức thì.
+**Answer:** If upstream still has data, the upstream hook can receive `SignalType.CANCEL` as `take` stops the source, while the downstream hook receives `ON_COMPLETE`. Do not infer from this that the Query Service halted scanning instantly.
 
-### Bài B — Hủy trước khi response
+### Exercise B — Cancelling Before Response
 
-Client timeout 2 giây sau khi `repository.save(customer)` được subscribe. Có được kết luận customer chưa được ghi không?
+A client times out 2 seconds after `repository.save(customer)` is subscribed. Can you conclude the customer was not written?
 
-**Đáp án:** Không. Server có thể đã commit nhưng response bị mất/chậm. Cần ID/idempotency key ổn định và cách xác minh trạng thái cuối.
+**Answer:** No. The server may have committed while the response was lost or delayed. Use stable IDs/idempotency keys and a way to verify final state.
 
-### Bài C — Dừng truy vấn thật sự
+### Exercise C — Actually Stopping Slow Queries
 
-Một endpoint dùng `findByTenantIdAndStatus(...).take(20)`; SQL++ vẫn xử lý chậm. Bước nên làm là gì?
+An endpoint uses `findByTenantIdAndStatus(...).take(20)`; SQL++ is still slow. What steps should you take?
 
-**Đáp án:** Kiểm tra SQL++ thực thi, `WHERE`/`ORDER BY`/`LIMIT`, index/`EXPLAIN`, scan/sort cost và timeout Server; không chỉ thay operator Reactor.
+**Answer:** Inspect executed SQL++, `WHERE`/`ORDER BY`/`LIMIT`, indexes/`EXPLAIN`, scan/sort costs, and server timeouts—not just swapping Reactor operators.
 
-### Bài D — Cancellation và lỗi
+### Exercise D — Cancellation and Errors
 
-Tại sao không nên chuyển mọi `onError` thành `Mono.empty()` chỉ vì HTTP client có thể đã ngắt?
+Why should you avoid converting every `onError` into `Mono.empty()` just because an HTTP client might have disconnected?
 
-**Đáp án:** Error khác cancellation và empty. Nuốt lỗi khiến outage/timeout bị báo như not-found, che observability và có thể làm nghiệp vụ ra quyết định sai.
+**Answer:** Errors differ from cancellation and empty results. Swallowing errors reports outages/timeouts as not-found, blinds observability, and skews business decisions.
 
-### Bài E — Giải phóng permit
+### Exercise E — Releasing Permits
 
-Một bulkhead dùng cả `doOnCancel(permits.release)` và `doFinally(...release)`. Vấn đề?
+A bulkhead uses both `doOnCancel(permits.release)` and `doFinally(...release)`. What is the bug?
 
-**Đáp án:** Cancel có thể kích hoạt cả hai và giải phóng permit hai lần, khiến cap bị phá. Chọn một đường cleanup có vòng đời rõ.
+**Answer:** Cancellation can trigger both hooks and release the permit twice, breaking the cap. Pick a single lifecycle cleanup hook.
 
-### Bài F — Query aggregate
+### Exercise F — Aggregate Queries
 
-Query `COUNT(1)` trả một row. Hủy sau khi nhận row đó có chứng minh server chỉ scan một document?
+A `COUNT(1)` query returns one row. Does cancelling right after receiving that row prove the server scanned only one document?
 
-**Đáp án:** Không. Aggregate có thể cần xử lý tập lớn trước khi phát một kết quả.
+**Answer:** No. Aggregates may process a large dataset before emitting a single result.
 
-### Bài G — Batch ghi
+### Exercise G — Batch Writes
 
-Batch 100 `save` dùng `flatMap(..., 8)`. Client cancel khi một số item đã phát. Có được báo “0 document cập nhật” không?
+A batch of 100 `save` calls uses `flatMap(..., 8)`. The client cancels after a few items emit. Can you report "0 documents updated"?
 
-**Đáp án:** Không. Một số mutation đã commit, một số chưa bắt đầu hoặc outcome không rõ. Cần lưu outcome từng ID hoặc chạy job bền vững có checkpoint.
+**Answer:** No. Some mutations committed, others never started or have unknown outcomes. Persist per-ID outcomes or run a checkpointed durable job.
 
-### Bài H — CAS
+### Exercise H — CAS
 
-Sau timeout ghi, retry với entity cũ mang CAS V1. Điều gì có thể xảy ra?
+After a write timeout, you retry with the stale entity carrying CAS V1. What can happen?
 
-**Đáp án:** Nếu lần đầu đã ghi và CAS đổi, retry có thể conflict. Nếu attempt đầu chưa ghi, retry có thể thành công. Phải phân biệt unknown outcome với CAS conflict và không gửi lại vô hạn.
+**Answer:** If the first attempt succeeded and CAS changed, the retry can conflict. If the first attempt never wrote, the retry can succeed. Separate unknown outcomes from CAS conflicts and never retry endlessly.
 
-### Bài I — Giao dịch
+### Exercise I — Transactions
 
-Một transaction nhiều document đang chạy thì subscriber bị cancel. Có được kết luận transaction đã rollback đầy đủ?
+A multi-document transaction is running when the subscriber cancels. Can you conclude the transaction fully rolled back?
 
-**Đáp án:** Không. Phải dựa trên transaction API/protocol và trạng thái được xác minh. Cancellation không phải chứng cứ abort/rollback.
+**Answer:** No. Rely on the transaction API/protocol and verified state. Cancellation is not proof of abort/rollback.
 
-### Bài J — Shared publisher
+### Exercise J — Shared Publishers
 
-Hai HTTP subscribers dùng cùng `Mono.cache()` cho một query. Subscriber A cancel. Có chắc upstream Couchbase query dừng?
+Two HTTP subscribers share a `Mono.cache()` for a query. Subscriber A cancels. Is the upstream Couchbase query guaranteed to stop?
 
-**Đáp án:** Không. Publisher dùng chung/cache có lifecycle khác, có thể tiếp tục vì B hoặc chính cơ chế cache. Cần xem semantics cụ thể và freshness/tenant isolation.
+**Answer:** No. Shared/cached publishers have independent lifecycles and can continue for B or cache semantics. Verify specific behavior, freshness, and tenant isolation.
 
-### Bài K — Deadline
+### Exercise K — Deadlines
 
-`Mono.timeout(2s)` gây lỗi và `doOnCancel` báo true. Câu nào đúng hơn: “upstream đã nhận cancel” hay “server đã rollback”?
+`Mono.timeout(2s)` signals an error and `doOnCancel` becomes true. Which statement is more accurate: "upstream received cancel" or "the server rolled back"?
 
-**Đáp án:** Chỉ có thể khẳng định hook upstream nhận cancellation. Server rollback không được suy ra.
+**Answer:** You can only state that the upstream hook received cancellation. Server rollback cannot be inferred.
 
-### Bài L — SQL++ sau save
+### Exercise L — SQL++ After Save
 
-`save` complete nhưng query theo `status` chưa trả document. Có thể do cancellation không?
+`save` completes, yet a `status` query does not return the document. Could cancellation be the cause?
 
-**Đáp án:** Chưa đủ cơ sở. Kiểm tra query thực sự được subscribe, mapping, collection, type discriminator và scan consistency/secondary-index lag. Nếu không có cancel, đừng quy vấn đề cho hủy đăng ký.
+**Answer:** Insufficient evidence. Check whether the query was actually subscribed, mapping, collection, type discriminator, and scan consistency/secondary-index lag. If no cancellation occurred, do not blame cancellation.
 
-### Bảng kiểm trước khi đưa vào vận hành
+### Pre-Production Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Đã phân biệt empty/error/cancel/complete? | Unit test signals và error mapping. |
-| Ai là owner subscription? | WebFlux/job có lifecycle rõ, không fire-and-forget. |
-| `doFinally` đặt trước hay sau short-circuit? | Test hai phía của `take`/`timeout`. |
-| Có cleanup khi complete/error/cancel? | Permit/resource tests, không double release. |
-| Resource có thuộc subscription không? | Không đóng SDK Cluster dùng chung per request. |
-| Có shared/hot/cache publisher không? | Kiểm tra cancellation và freshness semantics. |
-| Query có `WHERE`/`ORDER BY`/`LIMIT` tại server? | Statement thật và `EXPLAIN`. |
-| Có index phù hợp với query đã tạo? | Plan, scan/fetch/sort/latency. |
-| SDK/Query có timeout/cancel capability gì? | Tài liệu đúng version và metrics thực tế. |
-| Cancel có thể đến sau khi gửi mutation? | Unknown outcome policy rõ ràng. |
-| Tạo mới có ID/idempotency key ổn định? | Test duplicate/replay response. |
-| Update/delete có CAS/điều kiện nghiệp vụ? | Conflict/authorization tests. |
-| Retry timeout có gây mutation lặp không? | Per-operation policy, idempotency. |
-| Batch cancel có partial success không? | Outcome từng document và checkpoint. |
-| Transaction được quản lý bởi API thật chưa? | Transaction result/recovery, không dựa vào Reactor. |
-| HTTP disconnect có được đo riêng không? | Response bytes, trace và operator metrics. |
-| Có dữ liệu tenant khác được đọc/trả không? | Auth context và cross-tenant fixtures. |
-| TTL/scan consistency có ảnh hưởng kết quả? | Expiration/read-after-write tests. |
-| Có kiểm thử Reactor và Couchbase riêng? | `StepVerifier` + integration/fault tests. |
-| Có ghi version và cấu hình deadline? | Spring Data/SDK/Server/Query options. |
+| Are empty/error/cancel/complete distinguished? | Signal unit tests and error mappings. |
+| Who owns the subscription? | Clear WebFlux/job lifecycle; no fire-and-forget. |
+| Is `doFinally` placed before or after short-circuiting? | Tests on both sides of `take`/`timeout`. |
+| Does cleanup run on complete/error/cancel? | Permit/resource tests without double releases. |
+| Do resources belong to the subscription? | Never close shared SDK `Cluster` per request. |
+| Are shared/hot/cached publishers used? | Verify cancellation and freshness semantics. |
+| Does the query have server-side `WHERE`/`ORDER BY`/`LIMIT`? | Executed statement and `EXPLAIN`. |
+| Do indexes fit the generated query? | Execution plan, scans/fetches/sorts/latency. |
+| What timeout/cancel capabilities do SDK/Query have? | Release-specific docs and real metrics. |
+| Can cancel arrive after a mutation is sent? | Clear unknown-outcome policy. |
+| Does creation use stable IDs/idempotency keys? | Duplicate/replay response tests. |
+| Do updates/deletes check CAS/business conditions? | Conflict and authorization tests. |
+| Can timeout retries repeat mutations? | Per-operation policies and idempotency. |
+| Can batch cancellation leave partial success? | Per-document outcomes and checkpoints. |
+| Are transactions managed by a real transaction API? | Transaction result/recovery, not Reactor. |
+| Are HTTP disconnects measured separately? | Response bytes, traces, and operator metrics. |
+| Could other tenants' data be read/returned? | Auth context and cross-tenant fixtures. |
+| Do TTL/scan consistency affect results? | Expiration and read-after-write tests. |
+| Are Reactor and Couchbase tested separately? | `StepVerifier` + integration/fault tests. |
+| Are versions and deadline configs documented? | Spring Data/SDK/Server/Query options. |
 
-## 34. Ghi nhớ
+## 34. Summary
 
-**Hủy đăng ký trong Reactive Streams** là thông báo của downstream rằng subscription không còn cần dữ liệu. Nó có thể giúp upstream ngừng phát kết quả và dọn tài nguyên, nhưng **khả năng dừng tác vụ đang thực hiện** còn phụ thuộc đường Reactor → Spring Data Couchbase → SDK → KV/Query Service, phiên bản và thời điểm yêu cầu đã được gửi. `take`/`next` có thể làm downstream complete trong khi upstream nhận cancel; `timeout` có thể làm downstream nhận error trong khi upstream nhận cancel.
+**Cancellation in Reactive Streams** is a downstream notification that a subscription no longer needs data. It can help upstream stop emitting results and free resources, yet **whether in-flight work stops** depends on the Reactor → Spring Data Couchbase → SDK → KV/Query Service path, versions, and whether the request was already dispatched. `take`/`next` can complete downstream while cancelling upstream; `timeout` can error downstream while cancelling upstream.
 
-Với thao tác đọc lớn, **giảm tải ngay tại SQL++** bằng predicate, `ORDER BY`, `LIMIT`, projection và index, rồi dùng cancellation như một lớp tối ưu bổ sung. Với thao tác ghi, **không coi cancel/timeout là rollback**: cần ID/idempotency key, CAS/transaction theo đúng API, xác nhận outcome và quy trình xử lý sự cố khi response bị mất. Thiết kế đáng tin cậy phải phân biệt **subscription đã hủy**, **tài nguyên phía app đã dọn**, và **dữ liệu phía Couchbase thực sự đã thay đổi hay chưa**.
+For large reads, **cut cost directly in SQL++** with predicates, `ORDER BY`, `LIMIT`, projections, and indexes, using cancellation as a secondary optimization. For writes, **never treat cancel/timeout as rollback**: use deterministic IDs/idempotency keys, version-appropriate CAS/transactions, outcome verification, and reconciliation procedures when responses are lost. Reliable design separates **subscription cancelled**, **app-side resources cleaned up**, and **whether Couchbase data actually changed**.

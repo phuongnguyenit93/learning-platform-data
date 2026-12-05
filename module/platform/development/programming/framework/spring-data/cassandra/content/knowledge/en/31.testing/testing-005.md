@@ -1,79 +1,79 @@
-# Cung cấp cấu hình kết nối động và chờ node sẵn sàng
+# Providing Dynamic Connection Configuration and Waiting for Node Readiness
 
-**Chương: Kiểm thử — Spring Data Cassandra**
+**Chapter: Testing — Spring Data Cassandra**
 
-Khi kiểm thử tích hợp ứng dụng **Spring Data Cassandra**, bài toán đầu tiên thường không nằm ở phương thức `save()` hay `findById()` mà ở việc **kết nối đến đúng Cassandra đang chạy trong môi trường test**. Với Testcontainers, cổng CQL 9042 trong container được ánh xạ sang một cổng ngẫu nhiên trên máy chạy test. Đồng thời, Cassandra cần thời gian khởi động gossip, storage, native transport và chuẩn bị schema trước khi nhận truy vấn.
+When integration testing a **Spring Data Cassandra** application, the first hurdle is often not `save()` or `findById()`, but **connecting to the exact Cassandra instance running in the test environment**. With Testcontainers, CQL port 9042 inside the container is mapped to a random port on the test host. At the same time, Cassandra needs time to start gossip, storage, native transport, and prepare its schema before accepting queries.
 
-Vì thế, một bài test đáng tin cậy cần giải quyết **hai việc riêng biệt**:
+Therefore, a reliable test needs to solve **two separate tasks**:
 
-1. **Cấp cấu hình kết nối động** cho Spring trước khi tạo `CqlSession`, `CassandraTemplate` và repository.
-2. **Chờ Cassandra thực sự sẵn sàng** ở mức cần thiết cho test, không chỉ kiểm tra rằng tiến trình container hoặc cổng TCP đã mở.
+1. **Supply dynamic connection configuration** to Spring before creating `CqlSession`, `CassandraTemplate`, and repositories.
+2. **Wait until Cassandra is genuinely ready** to the level required by the test, rather than only checking that the container process is running or the TCP port is open.
 
-Các kỹ thuật trong bài áp dụng cho kiểm thử entity mapping, `CassandraRepository`, `CassandraTemplate` và truy vấn CQL. Chúng cũng tạo nền tảng để kiểm thử partition key, paging và consistency mà không phụ thuộc cổng cố định của máy phát triển.
+The techniques in this lesson apply to testing entity mapping, `CassandraRepository`, `CassandraTemplate`, and CQL queries. They also establish a foundation for testing partition keys, paging, and consistency without relying on fixed ports on a developer's machine.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `localhost:9042` không phải endpoint đáng tin cậy khi Testcontainers ánh xạ cổng động.
-- Sử dụng `@DynamicPropertySource` và `DynamicPropertyRegistry` để truyền host, port, local datacenter, keyspace vào Spring Boot trước lúc tạo kết nối.
-- Phân biệt **container đang chạy**, **TCP lắng nghe**, **Driver tạo session thành công**, và **CQL/query/schema đã sẵn sàng**.
-- Dùng `CassandraContainer` cùng một phép thăm dò CQL có giới hạn thời gian để tránh race condition lúc khởi động.
-- Chuẩn bị keyspace/schema, chạy bài test repository và template có thể lặp lại; chẩn đoán các lỗi thường gặp trong CI.
-- Hiểu giới hạn của bài test Cassandra một node khi đánh giá consistency, replication, paging và hiệu năng.
+- Explain why `localhost:9042` is not a reliable endpoint when Testcontainers maps ports dynamically.
+- Use `@DynamicPropertySource` and `DynamicPropertyRegistry` to pass host, port, local datacenter, and keyspace into Spring Boot before connection creation.
+- Distinguish between **container running**, **TCP listening**, **driver successfully creating a session**, and **CQL/query/schema ready**.
+- Use `CassandraContainer` alongside a bounded-timeout CQL probe to avoid startup race conditions.
+- Prepare keyspaces/schemas, run repeatable repository and template tests, and diagnose common CI failures.
+- Understand the limitations of single-node Cassandra tests when evaluating consistency, replication, paging, and performance.
 
-## 2. Vì sao cấu hình Cassandra cần được xác định lúc chạy test?
+## 2. Why Must Cassandra Configuration Be Determined at Test Runtime?
 
-Trong Docker, `9042` thường là **cổng native CQL bên trong container**. Testcontainers có thể tạo endpoint thật của JVM như:
+In Docker, `9042` is typically the **native CQL port inside the container**. Testcontainers can expose a real endpoint to the JVM such as:
 
 ~~~text
 Container: 172.x.x.x:9042
-JVM test:  127.0.0.1:32781
+Test JVM:  127.0.0.1:32781
 ~~~
 
-Con số `32781` chỉ là ví dụ; mỗi lần chạy, máy khác hoặc runner CI có thể được cấp một cổng khác. Trên Docker từ xa, `getHost()` thậm chí có thể trả địa chỉ khác `localhost`. Vì vậy cấu hình sau dễ gây test thất bại:
+The number `32781` is only an example; each run, different machine, or CI runner may receive a different port. On remote Docker hosts, `getHost()` may even return an address other than `localhost`. Consequently, the following configuration easily causes test failures:
 
 ~~~yaml
-# Ví dụ cần tránh khi Cassandra do Testcontainers tự khởi động
+# Example to avoid when Cassandra is started by Testcontainers
 spring:
   cassandra:
     contact-points: localhost
     port: 9042
 ~~~
 
-Thay vào đó, lấy host và **mapped port** từ chính container đang chạy, rồi đăng ký chúng vào môi trường Spring.
+Instead, obtain the host and **mapped port** from the running container itself, and register them into the Spring environment.
 
-| Thuộc tính Spring Boot 3.x | Giá trị trong test | Vì sao quan trọng? |
+| Spring Boot 3.x Property | Test Value | Why It Matters |
 |---|---|---|
-| `spring.cassandra.contact-points` | `cassandra.getHost()` | Địa chỉ JVM có thể kết nối tới container |
-| `spring.cassandra.port` | `cassandra.getMappedPort(9042)` | Cổng thực tế, không mặc định 9042 |
-| `spring.cassandra.local-datacenter` | DC được cấu hình trong Cassandra, ví dụ `datacenter1` | Java Driver 4.x cần biết local DC khi chọn node |
-| `spring.cassandra.keyspace-name` | Keyspace test đã được tạo | Repository/template cần keyspace hợp lệ |
-| `spring.cassandra.schema-action` | Ví dụ `CREATE_IF_NOT_EXISTS` trong test | Cho phép Spring Data tạo bảng ánh xạ nếu chưa tồn tại |
+| `spring.cassandra.contact-points` | `cassandra.getHost()` | Address the JVM can use to connect to the container |
+| `spring.cassandra.port` | `cassandra.getMappedPort(9042)` | Actual mapped port, not the hardcoded 9042 default |
+| `spring.cassandra.local-datacenter` | DC configured in Cassandra, e.g., `datacenter1` | Java Driver 4.x requires the local DC when selecting nodes |
+| `spring.cassandra.keyspace-name` | Pre-created test keyspace | Repositories/templates need a valid keyspace |
+| `spring.cassandra.schema-action` | e.g., `CREATE_IF_NOT_EXISTS` in tests | Allows Spring Data to create mapped tables if missing |
 
-Trong Spring Boot 2.x, các cấu hình Cassandra được đặt dưới tiền tố `spring.data.cassandra.*`. Bài này sử dụng **Spring Boot 3.x / Spring Data Cassandra với Java Driver 4.x**. Khi áp dụng cho dự án cụ thể, phải đối chiếu tiền tố cấu hình và API của phiên bản đã khai báo.
+In Spring Boot 2.x, Cassandra settings sit under the `spring.data.cassandra.*` prefix. This lesson uses **Spring Boot 3.x / Spring Data Cassandra with Java Driver 4.x**. When applying this to a specific project, verify the property prefix and APIs for your declared version.
 
-### 2.1. Trình tự khởi tạo mong muốn
+### 2.1. Desired Initialization Sequence
 
 ~~~mermaid
 flowchart TD
-    A["JUnit bắt đầu khởi tạo lớp test"] --> B["Testcontainers start Cassandra"]
-    B --> C{"CQL đã truy vấn được?"}
-    C -->|"Chưa"| D["Thăm dò lại trong thời hạn có giới hạn"]
+    A["JUnit starts initializing test class"] --> B["Testcontainers starts Cassandra"]
+    B --> C{"Is CQL queryable?"}
+    C -->|"No"| D["Retry probe within bounded timeout"]
     D --> C
-    C -->|"Rồi"| E["Tạo keyspace test (nếu chưa có)"]
-    E --> F["@DynamicPropertySource cung cấp host, mapped port, DC, keyspace"]
-    F --> G["Spring TestContext tạo CqlSession, CassandraTemplate, repository"]
-    G --> H["Spring Data tạo/kiểm tra schema test"]
-    H --> I["JUnit chạy kiểm thử đọc/ghi và assertion"]
-    C -->|"Quá hạn"| J["Fail rõ nguyên nhân khởi động"]
+    C -->|"Yes"| E["Create test keyspace (if missing)"]
+    E --> F["@DynamicPropertySource supplies host, mapped port, DC, keyspace"]
+    F --> G["Spring TestContext creates CqlSession, CassandraTemplate, repository"]
+    G --> H["Spring Data creates/verifies test schema"]
+    H --> I["JUnit runs read/write tests and assertions"]
+    C -->|"Timed out"| J["Fail clearly with startup cause"]
 ~~~
 
-Điểm mấu chốt là **Spring phải nhận được giá trị cấu hình trước lúc tạo connection factory/session**. Việc thay `application.yml` sau khi Spring context đã chạy không làm session đang tồn tại tự động chuyển sang cổng mới.
+The key point is that **Spring must receive the configuration values before building the connection factory/session**. Changing `application.yml` after the Spring context is already running does not automatically switch an existing session to a new port.
 
-### 2.2. `@DynamicPropertySource` hoạt động thế nào?
+### 2.2. How Does `@DynamicPropertySource` Work?
 
-`@DynamicPropertySource` là tiện ích của Spring TestContext. Một phương thức `static` nhận `DynamicPropertyRegistry` và đăng ký các supplier cung cấp giá trị thuộc tính:
+`@DynamicPropertySource` is a Spring TestContext facility. A `static` method receives a `DynamicPropertyRegistry` and registers suppliers that provide property values:
 
 ~~~java
 @DynamicPropertySource
@@ -85,31 +85,31 @@ static void registerProperties(DynamicPropertyRegistry registry) {
 }
 ~~~
 
-Trong ví dụ này, `cassandra` là `CassandraContainer<?>` đã được khởi động. Supplier được Spring đọc khi cần giải quyết thuộc tính; **supplier không thay thế bước `container.start()`**. Nếu Spring dùng thuộc tính khi container chưa start, `getMappedPort(9042)` không có endpoint hợp lệ.
+In this example, `cassandra` is a `CassandraContainer<?>` that has already started. Suppliers are evaluated by Spring when resolving properties; **suppliers do not replace `container.start()`**. If Spring resolves the properties before the container starts, `getMappedPort(9042)` has no valid endpoint.
 
-Thuộc tính được đăng ký qua `@DynamicPropertySource` có ưu tiên cao trong môi trường test, thuận lợi khi muốn ghi đè giá trị của `application.yml` hoặc cấu hình profile. Không cần ghi cổng Docker ngẫu nhiên vào file theo dõi bởi Git.
+Properties registered through `@DynamicPropertySource` have high precedence in the test environment, which is convenient for overriding `application.yml` or profile settings. There is no need to write random Docker ports into Git-tracked files.
 
-## 3. Khi nào được coi là “node đã sẵn sàng”?
+## 3. When Is a "Node Ready"?
 
-Trạng thái sẵn sàng cần gắn với **việc mà test sắp làm**:
+Readiness state should match **what the test is about to do**:
 
-| Mốc quan sát | Điều đã biết | Điều **chưa** được bảo đảm |
+| Observed Milestone | What Is Known | What Is **Not** Yet Guaranteed |
 |---|---|---|
-| Docker báo container `running` | Tiến trình chính đã bắt đầu | Cassandra đã mở CQL |
-| Cổng TCP có thể kết nối | Có listener nhận kết nối | Driver có thể bắt tay và thực thi query |
-| `CqlSession` khởi tạo thành công | Driver có thể giao tiếp và khám phá node | Keyspace/bảng mà test cần đã tồn tại |
-| `SELECT ... FROM system.local` trả kết quả | Native CQL xử lý được truy vấn cơ bản | Schema, RF hay dữ liệu thử đã chuẩn bị đầy đủ |
-| Keyspace/bảng được tạo và query kiểm tra thành công | Test có thể bắt đầu thao tác trên schema cần thiết | Cluster nhiều node đã hoàn thành mọi đồng bộ/repair |
+| Docker reports container `running` | Main process has started | Cassandra has opened CQL |
+| TCP port accepts connections | A listener is accepting connections | Driver can handshake and execute queries |
+| `CqlSession` initializes cleanly | Driver can communicate and discover the node | Keyspace/tables needed by the test already exist |
+| `SELECT ... FROM system.local` returns a row | Native CQL can process basic queries | Schema, RF, or test seed data is ready |
+| Keyspace/tables created and check query succeeds | Test can begin operating on the required schema | Multi-node cluster has completed all syncing/repair |
 
-`CassandraContainer` cung cấp cơ chế chờ khởi động mặc định của module Testcontainers. Nên dùng cơ chế chuyên biệt này trước. Với bài test cần bảo đảm **CQL đã trả kết quả và keyspace đã có trước khi Spring khởi động**, bổ sung một phép thăm dò CQL là hợp lý.
+`CassandraContainer` provides the Testcontainers module's default startup wait mechanism. Use this specialized mechanism first. For tests that need assurance that **CQL is responding and the keyspace exists before Spring starts**, adding a CQL probe is reasonable.
 
-Không dùng `Thread.sleep(30_000)` cố định rồi cho rằng đã sẵn sàng. Máy phát triển có thể khởi động sau 5 giây, runner CI chậm có thể cần hơn 30 giây. Cách tốt hơn là **thăm dò điều kiện thực tế**, có thời hạn tối đa và báo lỗi gốc khi không đạt.
+Do not use a fixed `Thread.sleep(30_000)` and assume readiness. Developer laptops might boot in 5 seconds, while a slow CI runner might need over 30 seconds. A better practice is **probing the actual condition** with a maximum deadline and surfacing the root error if it fails.
 
-## 4. Chuẩn bị dependency cho kiểm thử tích hợp
+## 4. Preparing Dependencies for Integration Tests
 
-Một dự án Spring Boot dùng Spring Data Cassandra thường có dependency chính `spring-boot-starter-data-cassandra`. Khi kiểm thử, cần `spring-boot-starter-test` và module Cassandra của Testcontainers.
+A Spring Boot project using Spring Data Cassandra usually has `spring-boot-starter-data-cassandra` as its main dependency. For testing, you need `spring-boot-starter-test` and Testcontainers' Cassandra module.
 
-Ví dụ **Maven với Testcontainers 1.x** (phiên bản nên được quản lý bởi BOM phù hợp với Spring Boot):
+Example **Maven with Testcontainers 1.x** (versions should be managed by a BOM compatible with Spring Boot):
 
 ~~~xml
 <dependencies>
@@ -132,7 +132,7 @@ Ví dụ **Maven với Testcontainers 1.x** (phiên bản nên được quản l
 </dependencies>
 ~~~
 
-Với Gradle, các dependency tương ứng có thể là:
+With Gradle, the corresponding dependencies can be:
 
 ~~~groovy
 implementation 'org.springframework.boot:spring-boot-starter-data-cassandra'
@@ -140,11 +140,11 @@ testImplementation 'org.springframework.boot:spring-boot-starter-test'
 testImplementation 'org.testcontainers:cassandra'
 ~~~
 
-Đoạn mẫu phía dưới dùng package `org.testcontainers.containers.CassandraContainer` của **Testcontainers 1.x**. Một số phiên bản Testcontainers mới có thể đổi tọa độ artifact hoặc package; cần kiểm tra tài liệu theo phiên bản thực tế nếu nâng cấp. Máy/runner chạy bài test phải có môi trường Docker tương thích để Testcontainers tạo container.
+The sample code below uses the `org.testcontainers.containers.CassandraContainer` package from **Testcontainers 1.x**. Newer Testcontainers versions may change artifact coordinates or packages; consult documentation for your exact version when upgrading. The machine/runner executing tests must have a compatible Docker environment so Testcontainers can create containers.
 
-## 5. Ví dụ đầy đủ: repository, template và Cassandra khởi động động
+## 5. Complete Example: Repository, Template, and Dynamically Started Cassandra
 
-Giả sử cần kiểm thử tính năng lưu hồ sơ theo `profile_id`. Bảng Cassandra được thiết kế theo truy vấn truy xuất bằng partition key:
+Suppose we need to test saving profiles by `profile_id`. The Cassandra table is designed around lookup by partition key:
 
 ~~~sql
 CREATE TABLE profiles_by_id (
@@ -153,7 +153,7 @@ CREATE TABLE profiles_by_id (
 );
 ~~~
 
-Entity tương ứng (ví dụ trong package `example.cassandra`):
+Corresponding entity (for example, in package `example.cassandra`):
 
 ~~~java
 package example.cassandra;
@@ -172,7 +172,7 @@ public class Profile {
     private String displayName;
 
     protected Profile() {
-        // Spring Data dùng constructor mặc định để đọc entity.
+        // Spring Data uses the default constructor to read the entity.
     }
 
     public Profile(UUID id, String displayName) {
@@ -202,9 +202,9 @@ public interface ProfileRepository extends CassandraRepository<Profile, UUID> {
 }
 ~~~
 
-### 5.1. Test class tự khởi động container và đăng ký cấu hình động
+### 5.1. Test Class That Starts the Container and Registers Dynamic Properties
 
-Ví dụ sau sử dụng `@DataCassandraTest` để tải phần cấu hình Cassandra, repository và template; test cần nằm trong cấu trúc package mà Spring Boot nhận diện được cấu hình ứng dụng và repository.
+The following example uses `@DataCassandraTest` to load the Cassandra configuration, repository, and template; the test must reside in a package structure where Spring Boot detects the application configuration and repository.
 
 ~~~java
 package example.cassandra;
@@ -236,10 +236,10 @@ class ProfileRepositoryIntegrationTest {
                     .withStartupTimeout(Duration.ofMinutes(5));
 
     static {
-        // 1. Khởi động trước khi Spring đọc supplier của @DynamicPropertySource.
+        // 1. Start before Spring reads @DynamicPropertySource suppliers.
         CASSANDRA.start();
 
-        // 2. Chờ CQL đáp ứng rồi chuẩn bị keyspace cho Spring Data.
+        // 2. Wait for CQL to respond, then prepare keyspace for Spring Data.
         awaitCqlReadyAndCreateKeyspace();
     }
 
@@ -250,7 +250,7 @@ class ProfileRepositoryIntegrationTest {
         registry.add("spring.cassandra.local-datacenter", () -> LOCAL_DC);
         registry.add("spring.cassandra.keyspace-name", () -> KEYSPACE);
 
-        // Chỉ dành cho test: để Spring Data tạo bảng mapped nếu chưa có.
+        // Test-only: let Spring Data create mapped tables if they do not exist.
         registry.add("spring.cassandra.schema-action", () -> "CREATE_IF_NOT_EXISTS");
     }
 
@@ -283,12 +283,12 @@ class ProfileRepositoryIntegrationTest {
                     .withLocalDatacenter(LOCAL_DC)
                     .build()) {
 
-                // Kiểm tra bằng CQL thật, không chỉ bằng trạng thái cổng TCP.
+                // Verify with real CQL, not just TCP port state.
                 if (probe.execute("SELECT release_version FROM system.local").one() == null) {
                     throw new IllegalStateException("system.local returned no row");
                 }
 
-                // Keyspace đơn node cho kiểm thử; không dùng RF=1 làm mẫu production.
+                // Single-node keyspace for testing; do not use RF=1 as a production template.
                 probe.execute(
                         "CREATE KEYSPACE IF NOT EXISTS integration_test "
                                 + "WITH replication = {"
@@ -298,8 +298,8 @@ class ProfileRepositoryIntegrationTest {
             } catch (RuntimeException ex) {
                 lastFailure = ex;
                 try {
-                    // Khoảng nghỉ giữa hai phép thăm dò, không phải lời đoán
-                    // rằng Cassandra chắc chắn đã sẵn sàng sau hai giây.
+                    // Pause between probes, not an assumption
+                    // that Cassandra is guaranteed ready after two seconds.
                     TimeUnit.SECONDS.sleep(2);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
@@ -315,30 +315,30 @@ class ProfileRepositoryIntegrationTest {
 }
 ~~~
 
-**Diễn giải những điểm đáng chú ý:**
+**Noteworthy points explained:**
 
-1. `CASSANDRA.start()` được gọi trong static initializer, nên trước lúc Spring resolve các supplier và tạo `CqlSession` đã có container để lấy host/mapped port.
-2. `getHost()` cùng `getMappedPort(9042)` tạo endpoint ở **góc nhìn JVM test**. Không dùng IP nội bộ Docker hoặc giả định cổng host là 9042.
-3. `getContactPoint()` cung cấp endpoint cho phiên `CqlSession` thăm dò; `withLocalDatacenter(LOCAL_DC)` phải khớp với DC thực tế. Ví dụ mặc định Cassandra trong container dùng `datacenter1`; nếu cấu hình image khác, hãy đổi cả hai nơi.
-4. Chỉ khi truy vấn `system.local` chạy được, đoạn mã mới tạo keyspace `integration_test`. Điều này tránh trường hợp Spring tạo session với keyspace chưa tồn tại.
-5. `CREATE_IF_NOT_EXISTS` để Spring Data chuẩn bị bảng từ entity mapping. Schema hành vi này dành riêng cho môi trường test; hệ thống production thường quản lý schema bằng migration/quy trình triển khai riêng.
-6. Bài test khẳng định dữ liệu đã ghi bằng repository có thể đọc lại qua `CassandraTemplate` — tức là cả hai abstraction cùng dùng đúng cấu hình Cassandra.
+1. `CASSANDRA.start()` is called in the static initializer, so before Spring resolves suppliers and creates `CqlSession`, the container is already running to provide its host and mapped port.
+2. `getHost()` and `getMappedPort(9042)` build the endpoint from **the test JVM's perspective**. Do not use Docker's internal IP or assume the host port is 9042.
+3. `getContactPoint()` supplies the endpoint for the probing `CqlSession`; `withLocalDatacenter(LOCAL_DC)` must match the actual DC. The default Cassandra container image uses `datacenter1`; if you configure another image, update both places.
+4. Only after querying `system.local` succeeds does the code create keyspace `integration_test`. This avoids Spring creating a session against a nonexistent keyspace.
+5. `CREATE_IF_NOT_EXISTS` lets Spring Data create tables from entity mappings. This schema behavior is strictly for test environments; production systems typically manage schemas via migrations/dedicated deployment workflows.
+6. The test asserts that data written via the repository can be read back via `CassandraTemplate` — meaning both abstractions share the exact same Cassandra configuration.
 
-### 5.2. Vì sao phải tạo keyspace trước Spring context?
+### 5.2. Why Must the Keyspace Be Created Before the Spring Context?
 
-Nếu cấu hình `spring.cassandra.keyspace-name=integration_test` nhưng keyspace chưa tồn tại, Driver hoặc quá trình khởi tạo thành phần Spring có thể gặp lỗi như `Keyspace integration_test does not exist`. Lúc này, `schema-action` tạo bảng **không cứu được** một connection đang cần keyspace chưa có.
+If `spring.cassandra.keyspace-name=integration_test` is configured before the keyspace exists, the driver or Spring bean initialization can fail with errors like `Keyspace integration_test does not exist`. At that point, table-creating `schema-action` **cannot rescue** a connection requesting a missing keyspace.
 
-Trong ví dụ chính, test tạo keyspace **qua session không chọn keyspace trước**, rồi mới để Spring tạo session sử dụng keyspace đó. Một số cách thay thế hợp lệ:
+In the main example, the test creates the keyspace **via a session that does not select a keyspace first**, and only then lets Spring build a session targeting that keyspace. Valid alternatives include:
 
-- Chạy script CQL khởi tạo keyspace bằng cơ chế init script của Cassandra Testcontainers.
-- Chuẩn bị keyspace từ fixture/migration có thứ tự khởi chạy xác định trước khi Spring tạo session.
-- Với test sử dụng Cassandra có sẵn trên CI, chạy bước provisioning idempotent và chờ xác nhận keyspace/schema trước khi dựng ApplicationContext.
+- Executing a CQL keyspace initialization script via Testcontainers Cassandra's init script mechanism.
+- Preparing the keyspace via fixtures/migrations with a deterministic startup order before Spring creates its session.
+- For tests targeting a pre-existing Cassandra on CI, running an idempotent provisioning step and awaiting keyspace/schema confirmation before building the ApplicationContext.
 
-Tránh phụ thuộc việc hai component khởi tạo song song rồi “may mắn” một bên tạo keyspace xong trước bên còn lại.
+Avoid letting two components initialize concurrently and hoping by "luck" one finishes creating the keyspace before the other connects.
 
-## 6. Cách thay thế: lifecycle của JUnit và init script
+## 6. Alternative: JUnit Lifecycle and Init Script
 
-Nếu muốn Testcontainers quản lý việc start/stop cho từng lớp test, có thể dùng `@Testcontainers` và `@Container` (cần thêm dependency `org.testcontainers:junit-jupiter` với Testcontainers 1.x). Với cách này, **chuẩn bị keyspace bằng init script của container** để không phải tự mở phiên CQL trong static initializer.
+If you want Testcontainers to manage start/stop per test class, use `@Testcontainers` and `@Container` (requires adding `org.testcontainers:junit-jupiter` with Testcontainers 1.x). With this approach, **prepare the keyspace using the container's init script** so you do not have to manually open a CQL session in a static initializer.
 
 ~~~java
 import java.time.Duration;
@@ -372,54 +372,54 @@ class CassandraWithInitScriptTest {
 
     @Test
     void contextCanConnect() {
-        // Các assertion repository/template được viết như ví dụ trước.
+        // Repository/template assertions are written like the previous example.
     }
 }
 ~~~
 
-Nội dung file `src/test/resources/cassandra/init-test.cql`:
+Contents of `src/test/resources/cassandra/init-test.cql`:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS integration_test
 WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};
 ~~~
 
-Hai ví dụ mô tả **hai lựa chọn độc lập**, không kết hợp cả hai cơ chế khởi tạo keyspace vào cùng một test. Mẫu đầu minh họa kiểm tra readiness trực tiếp bằng CQL; mẫu này tiện hơn khi có script schema đã kiểm soát trong test resources. Dù dùng cách nào, một phép query smoke test vẫn hữu ích nếu yêu cầu của test cao hơn mức readiness mặc định của Testcontainers.
+The two examples describe **two independent options**, rather than combining both keyspace-initialization mechanisms in the same test. The first sample illustrates checking readiness directly with CQL; this second one is more convenient when you maintain controlled schema scripts in test resources. Either way, a smoke-test query remains helpful if your test's requirements exceed Testcontainers' default readiness check.
 
-**Vòng đời cần chú ý:** Với `@Container` static, JUnit extension start/stop container theo lớp test. Spring có cơ chế **cache ApplicationContext** giữa các lớp. Nếu hai lớp có chung cấu hình nhưng dùng container khác cổng, context tái sử dụng có thể trỏ về endpoint đã bị stop. Hãy dùng một container chia sẻ ổn định cho các test dùng chung context, hoặc làm mới context có chủ đích, ví dụ `@DirtiesContext` ở lớp phù hợp. Không bật reuse container toàn cục mà không hiểu yêu cầu cô lập dữ liệu giữa các test.
+**Lifecycle caveat:** With a static `@Container`, the JUnit extension starts/stops the container per test class. Spring **caches ApplicationContexts** across test classes. If two classes share identical configuration properties but use containers on different ports, a reused context can point at a stopped endpoint. Either share one stable container across tests reusing the context, or intentionally refresh the context, e.g., with `@DirtiesContext` on the appropriate class. Do not enable global container reuse without understanding data isolation requirements between tests.
 
-## 7. Kiểm tra readiness chính xác: từ TCP đến CQL
+## 7. Accurate Readiness Checks: From TCP to CQL
 
-### 7.1. Tại sao wait-for-port có thể báo “xong” quá sớm?
+### 7.1. Why Can Wait-for-Port Report "Done" Too Early?
 
-Một health check chỉ mở socket đến 9042 chứng minh rằng có process đang nhận kết nối TCP. Cassandra vẫn có thể đang khởi tạo các thành phần nội bộ, chưa ổn định schema hoặc chưa sẵn sàng trả truy vấn. Một lệnh `SELECT release_version FROM system.local` qua Java Driver kiểm tra được nhiều lớp hơn: connect, protocol handshake, session và thực thi CQL.
+A health check that merely opens a socket to 9042 proves only that a process is accepting TCP connections. Cassandra may still be initializing internal subsystems, stabilizing schema, or not yet ready to serve queries. Executing `SELECT release_version FROM system.local` via the Java Driver tests far more layers: connection, protocol handshake, session setup, and CQL execution.
 
-Khi có **cluster nhiều node**, khả năng query một coordinator trả lời được chưa có nghĩa tất cả replica đã vào trạng thái phục vụ, schema đã thống nhất, hay dữ liệu mới được replicate đủ. Với bài test consistency hoặc failover, phải thăm dò đúng điều kiện mà test cần, thay vì lấy kết quả `system.local` của một node làm tiêu chuẩn cho toàn cluster.
+With a **multi-node cluster**, one coordinator answering a query does not mean all replicas are up, schema is converged, or newly written data is sufficiently replicated. For consistency or failover tests, probe the exact condition the test requires instead of using one node's `system.local` result as a proxy for the entire cluster.
 
-### 7.2. Thời hạn chờ và cách xử lý lỗi
+### 7.2. Wait Deadlines and Error Handling
 
-Mẫu thăm dò đúng hướng có các đặc điểm:
+A well-designed probing pattern has these characteristics:
 
-| Thành phần | Khuyến nghị | Ý nghĩa |
+| Component | Recommendation | Meaning |
 |---|---|---|
-| Điều kiện | Truy vấn CQL thật trả kết quả; nếu cần thì xác nhận keyspace/bảng | Kiểm tra khả năng dùng được |
-| Deadline | Ví dụ 2 phút sau khi container start | Không để CI treo vô hạn |
-| Poll interval | Ví dụ 2 giây | Tránh bắn yêu cầu dồn dập khi node khởi động |
-| Error handling | Lưu exception cuối làm `cause` khi quá hạn | Giúp phân biệt kết nối, auth, local DC, schema |
-| Interrupt | Khôi phục cờ interrupt và fail | Cho phép test runner dừng công việc đúng cách |
-| Failure | Fail test setup rõ ràng | Không biến lỗi hạ tầng thành kết quả kiểm thử nghiệp vụ |
+| Condition | Real CQL query returns a result; verify keyspace/tables too if needed | Checks actual usability |
+| Deadline | e.g., 2 minutes after container start | Prevents CI from hanging indefinitely |
+| Poll interval | e.g., 2 seconds | Avoids hammering the node while it boots |
+| Error handling | Preserve the last exception as `cause` on timeout | Distinguishes connection, auth, local DC, and schema errors |
+| Interrupt | Restore interrupt flag and fail | Allows the test runner to stop work cleanly |
+| Failure | Fail test setup explicitly | Prevents infrastructure errors from masquerading as business test failures |
 
-Đừng bọc toàn bộ test trong `catch (Exception e)` rồi bỏ qua hoặc cho test pass. Một môi trường Cassandra không hoạt động phải được báo là **setup/infrastructure failure**, không được trình bày thành “repository hoạt động”.
+Never wrap an entire test in `catch (Exception e)` and swallow it or let the test pass. A non-functional Cassandra environment must be reported as a **setup/infrastructure failure**, never presented as "the repository works."
 
-### 7.3. Điều chỉnh deadline theo CI
+### 7.3. Tuning Deadlines for CI
 
-`withStartupTimeout(Duration.ofMinutes(5))` trong ví dụ đặt hạn chờ khởi động container; vòng thăm dò CQL đặt thêm hạn chờ hữu hạn cho giai đoạn sau đó. Hai ngưỡng là **giới hạn**, không phải mỗi test bắt buộc phải đợi đủ số phút. Test sẽ tiếp tục ngay khi điều kiện thành công.
+`withStartupTimeout(Duration.ofMinutes(5))` in the example caps container startup wait time; the CQL probe loop sets an additional bounded timeout for the subsequent phase. Both thresholds are **upper limits**, not fixed delays every test must wait through. Execution proceeds immediately once the condition succeeds.
 
-Nếu Cassandra khởi động rất chậm trên runner dùng chung, hãy đo thời gian bootstrap thực tế, CPU/memory pressure và log container trước khi tăng timeout. Không nên chỉnh deadline để che việc image, Docker daemon hoặc cấu hình tài nguyên đang có vấn đề.
+If Cassandra boots very slowly on shared runners, measure actual bootstrap duration, CPU/memory pressure, and container logs before increasing timeouts. Do not tweak deadlines merely to mask broken images, Docker daemon trouble, or resource starvation.
 
-## 8. Kiểm thử với nhiều đối tượng Spring Data Cassandra
+## 8. Testing Across Spring Data Cassandra Components
 
-Kết nối động cần đi xuyên suốt các thành phần Spring Data. Khi Spring tạo chúng từ cùng cấu hình, chúng sẽ cùng trỏ đến Cassandra test:
+Dynamic connection details must flow through all Spring Data components. When Spring builds them from the same configuration, they all point to the test Cassandra instance:
 
 ~~~mermaid
 flowchart LR
@@ -427,127 +427,127 @@ flowchart LR
     S --> R["CassandraRepository"]
     S --> T["CassandraTemplate"]
     S --> Q["CQL operations"]
-    R --> K["Keyspace test"]
+    R --> K["Test keyspace"]
     T --> K
     Q --> K
 ~~~
 
-### 8.1. Entity mapping và khóa phân vùng
+### 8.1. Entity Mapping and Partition Keys
 
-Trường `@PrimaryKey("profile_id")` trong ví dụ tương ứng partition key đơn của bảng. Test nên xác nhận được round-trip: ghi qua repository, đọc lại qua repository hoặc template và so sánh giá trị. Nếu entity đổi `@Column` hoặc cách đặt tên cột, một test chạy trên Cassandra thật sẽ phát hiện sai khác giữa mapping và schema rõ hơn so với mock repository.
+The `@PrimaryKey("profile_id")` field in the example corresponds to the table's single partition key. Tests should verify round-trip behavior: write via repository, read back via repository or template, and compare values. If an entity changes `@Column` or field naming, running a test on real Cassandra reveals mapping-vs-schema mismatches much more clearly than mocking a repository.
 
-Đối với bảng có partition key tổng hợp hoặc clustering key, hãy tạo fixture thể hiện đúng khóa và truy vấn mà ứng dụng thực hiện. Đừng dùng dữ liệu test tình cờ nằm ở một partition quá nhỏ để kết luận mô hình sẽ chịu tải tốt trong production.
+For tables with composite partition keys or clustering keys, craft fixtures reflecting the exact keys and queries the application runs. Never use test data that happens to sit in a tiny partition to conclude the model will scale in production.
 
 ### 8.2. Paging
 
-Ví dụ khi test luồng phân trang, hãy tạo đủ số row để buộc Driver đọc nhiều page. Cấu hình `fetchSize`/page size phải nhất quán với test, rồi kiểm tra không mất hoặc lặp row khi lấy các trang. Cần phân biệt **Driver paging state** với số trang tự đặt ở tầng API; một truy vấn có nhiều page không nhất thiết tương đương với phân trang `LIMIT/OFFSET` như database quan hệ.
+For instance, when testing pagination flows, insert enough rows to force the driver to read multiple pages. `fetchSize`/page size settings must align with the test, then verify no rows are dropped or duplicated across pages. Distinguish **driver paging state** from API-level page numbers; a multi-page query does not behave like `LIMIT/OFFSET` pagination in relational databases.
 
-Sự kiện node sẵn sàng ở đầu test chỉ bảo đảm điều kiện kết nối ban đầu. Khi đo độ trễ truy vấn phân trang, còn phải kiểm soát số partition, clustering order, tombstone, kích thước dữ liệu và số round-trip. Testcontainers một node không phải phép đo p95/p99 đại diện cho production.
+Node readiness at the start of a test only guarantees initial connectivity. When measuring paging query latency, you must also control partition counts, clustering order, tombstones, payload sizes, and round-trip counts. Single-node Testcontainers is not a representative p95/p99 benchmark for production.
 
-### 8.3. Consistency và replication
+### 8.3. Consistency and Replication
 
-Keyspace demo dùng `SimpleStrategy` với replication factor 1 để thiết lập nhanh một node. Đây là **điều kiện test chức năng**, không phải bài test đầy đủ về nhất quán phân tán. Với RF=1, các kịch bản như `LOCAL_QUORUM` của nhiều replica, node failure, replica lag hoặc read repair cần cluster nhiều node và keyspace/CL thiết kế tương ứng.
+The demo keyspace uses `SimpleStrategy` with replication factor 1 for fast single-node setup. This is a **functional test setup**, not a comprehensive distributed consistency test. With RF=1, scenarios like `LOCAL_QUORUM` across multiple replicas, node failures, replica lag, or read repair require a multi-node cluster and matching keyspace/CL design.
 
-Không dựa vào việc repository `save()` thành công trong cluster đơn để kết luận rằng cùng thao tác sẽ thành công khi production yêu cầu mức consistency cao hơn hoặc replica phân bố qua nhiều DC.
+Do not rely on `repository.save()` succeeding on a single-node cluster to conclude that the same operation will succeed when production demands higher consistency levels or replicas spread across multiple DCs.
 
-### 8.4. Reactive và template tùy biến
+### 8.4. Reactive and Custom Templates
 
-Nếu ứng dụng dùng `ReactiveCassandraRepository` hoặc `ReactiveCassandraTemplate`, các thành phần đó cũng cần cùng endpoint động. Khác biệt chủ yếu nằm ở thời điểm truy vấn được kích hoạt và cách quan sát lỗi trong `Mono`/`Flux`. Khi kiểm thử reactive, phải subscribe/assert đầy đủ bằng công cụ test phù hợp, tránh gọi phương thức tạo publisher mà không kích hoạt luồng.
+If the application uses `ReactiveCassandraRepository` or `ReactiveCassandraTemplate`, those components need the same dynamic endpoint. The main differences lie in when queries are subscribed/triggered and how errors are observed in `Mono`/`Flux`. When testing reactive code, subscribe and assert properly using suitable test utilities instead of calling publisher-returning methods without triggering execution.
 
-Nếu ứng dụng tự khởi tạo `CqlSession` bằng bean cấu hình riêng, hãy kiểm tra rằng bean ấy thực sự đọc các thuộc tính động. Một bean hard-code `localhost:9042` có thể bỏ qua hoàn toàn `@DynamicPropertySource` mặc dù annotation đã đăng ký đúng.
+If the application instantiates a custom `CqlSession` bean via its own configuration, verify that the bean actually reads the dynamic properties. A bean hardcoding `localhost:9042` can bypass `@DynamicPropertySource` completely even when the annotation is properly registered.
 
-## 9. Chẩn đoán lỗi kết nối và khởi động
+## 9. Diagnosing Connection and Startup Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh và xử lý |
+| Symptom | Common Causes | Verification and Fix |
 |---|---|---|
-| `IllegalStateException` khi gọi `getMappedPort` | Container chưa start | Kiểm tra thứ tự lifecycle; khởi động trước khi supplier được đánh giá |
-| Driver không tìm thấy node / `AllNodesFailedException` | Sai host/port, Docker networking, node chưa sẵn sàng | Log `getHost()` và mapped port, kiểm tra lỗi theo node và log Cassandra |
-| `NoNodeAvailableException` | Driver không có node phù hợp/sẵn sàng | Kiểm tra endpoint, local DC, kết nối và node state |
-| “Local datacenter ...” không hợp lệ | Giá trị DC không khớp node thực | Kiểm tra `system.local`/image config, truyền `spring.cassandra.local-datacenter` chính xác |
-| “Keyspace does not exist” | Spring session khởi tạo trước khi tạo keyspace | Khởi tạo keyspace trước Spring context; không chỉ bật tạo bảng |
-| “Unconfigured table” | SchemaAction không chạy, entity không được scan hoặc migration chưa chạy | Kiểm tra keyspace, entity mapping, schema-action, thứ tự setup |
-| Test pass local nhưng fail CI | Thiếu Docker, tài nguyên yếu, endpoint khác localhost | Kiểm tra runner, image pull, container log, mapped host/port, timeout |
-| Test đầu pass, test sau lỗi kết nối | Context cache trỏ tới container đã stop | Đồng bộ vòng đời context/container hoặc dùng `@DirtiesContext` |
-| Test chậm bất thường | Boot Cassandra tốn tài nguyên hoặc tạo mới container cho từng method | Chia sẻ container theo phạm vi phù hợp, giảm fixture, đo boot time |
-| Bị lỗi đăng nhập/TLS | Test cluster và cấu hình client không cùng chế độ security | Đăng ký credentials/SSL tương ứng; không lưu secret trong log |
+| `IllegalStateException` when calling `getMappedPort` | Container has not started yet | Check lifecycle order; start container before suppliers are evaluated |
+| Driver cannot find node / `AllNodesFailedException` | Wrong host/port, Docker networking, node not ready | Log `getHost()` and mapped port, inspect per-node errors and Cassandra logs |
+| `NoNodeAvailableException` | Driver has no eligible/ready node | Check endpoint, local DC, connectivity, and node state |
+| Invalid "Local datacenter ..." | DC value does not match real node | Check `system.local`/image config, pass exact `spring.cassandra.local-datacenter` |
+| "Keyspace does not exist" | Spring session initializes before keyspace is created | Create keyspace before Spring context starts; enabling table creation alone is not enough |
+| "Unconfigured table" | `SchemaAction` did not run, entity not scanned, or migration not applied | Check keyspace, entity mapping, schema-action, and setup order |
+| Tests pass locally but fail in CI | Missing Docker, weak resources, endpoint differs from `localhost` | Inspect runner, image pull, container logs, mapped host/port, and timeouts |
+| First test passes, later test fails to connect | Cached context points to stopped container | Align context/container lifecycles or use `@DirtiesContext` |
+| Unusually slow tests | Resource-heavy Cassandra boot or starting a new container per method | Share container at an appropriate scope, shrink fixtures, measure boot time |
+| Login/TLS failure | Test cluster and client config use mismatched security modes | Register matching credentials/SSL; never print secrets in logs |
 
-### 9.1. Đừng chẩn đoán chỉ dựa trên exception bề ngoài
+### 9.1. Do Not Diagnose Only from Top-Level Exceptions
 
-Khi Driver báo `AllNodesFailedException`, các lỗi cụ thể theo từng node có thể nằm trong `getAllErrors()` (tùy phiên bản Java Driver). Một node từ chối kết nối, một node hết timeout, hoặc Driver chọn sai datacenter sẽ có cách xử lý khác nhau. Có thể ghi loại lỗi, node identifier, test class và trace ID; tránh log mật khẩu hoặc dữ liệu cá nhân trong fixture.
+When the driver throws `AllNodesFailedException`, per-node errors may be inside `getAllErrors()` (depending on Java Driver version). A node refusing connections, a node timing out, or the driver picking the wrong datacenter each have different fixes. You can log error types, node identifiers, test class names, and trace IDs; avoid logging passwords or personal data from fixtures.
 
-### 9.2. Lỗi readiness khác lỗi assertion nghiệp vụ
+### 9.2. Readiness Errors Differ from Business Assertion Failures
 
-Phân loại nhanh:
+Quick classification:
 
-- **Container không start / không đạt CQL probe:** môi trường test chưa sẵn sàng. Cần xem Docker, startup logs, host/port, datacenter, tài nguyên.
-- **CQL probe thành công nhưng Spring context lỗi:** xem keyspace, mapping, bean config, schema-action hoặc cấu hình Spring Boot.
-- **Spring context thành công nhưng assertion sai:** xem repository query, entity mapping, dữ liệu fixture, consistency và logic nghiệp vụ.
+- **Container fails to start / fails CQL probe:** test environment is not ready. Check Docker, startup logs, host/port, datacenter, and resources.
+- **CQL probe succeeds but Spring context fails:** check keyspace, mapping, bean config, schema-action, or Spring Boot configuration.
+- **Spring context succeeds but assertions fail:** check repository queries, entity mapping, fixture data, consistency, and business logic.
 
-Phân chia này giúp tránh sửa logic repository khi thực tế nguyên nhân là một port Docker đã đổi.
+This separation avoids debugging repository logic when the real root cause is a changed Docker port.
 
-## 10. Thực hành tốt cho bộ test ổn định
+## 10. Best Practices for Stable Test Suites
 
-### 10.1. Cô lập và dọn dữ liệu
+### 10.1. Data Isolation and Cleanup
 
-Tạo ID ngẫu nhiên cho dữ liệu thử; xóa bản ghi do chính test tạo khi dùng chung keyspace hoặc thiết kế fixture không phụ thuộc thứ tự thực thi. Tránh dựa vào trạng thái từ bài test trước. Nếu test chạy song song, cần thiết kế keyspace/partition test để các luồng không ghi đè lẫn nhau.
+Generate random IDs for test data; delete records created by the test when sharing a keyspace, or design fixtures independent of execution order. Avoid relying on state left by previous tests. If tests run in parallel, design test keyspaces/partitions so concurrent threads do not overwrite one another.
 
-Đối với test yêu cầu khởi tạo schema giống production, nên áp dụng **cùng migration/schema contract**. `CREATE_IF_NOT_EXISTS` thuận tiện cho ví dụ đơn giản nhưng không kiểm tra rằng migration sản xuất có đầy đủ index, UDT, cột và bảng mà ứng dụng cần.
+For tests requiring production-like schema initialization, apply **the same migration/schema contract**. `CREATE_IF_NOT_EXISTS` is convenient for simple examples, but does not verify that production migrations contain every index, UDT, column, and table the application needs.
 
-### 10.2. Chọn phạm vi test phù hợp
+### 10.2. Choosing the Right Test Scope
 
-| Loại test | Hạ tầng | Nên kiểm tra |
+| Test Type | Infrastructure | What to Verify |
 |---|---|---|
-| Unit test | Mock repository, không cần Cassandra | Quy tắc nghiệp vụ, mapping lỗi sang kết quả API |
-| Slice test `@DataCassandraTest` | Cassandra Testcontainers | Entity/repository/template, CQL đơn giản, mapping |
-| Integration test `@SpringBootTest` | Cassandra và các thành phần thực sự cần thiết | Toàn luồng service/config/event, kết nối Spring |
-| Cluster/failure test | Cassandra nhiều node/DC, kiểm soát lỗi mạng/node | Consistency, retry, failover, replication |
-| Performance test | Dataset và topology đại diện | Partition hotspot, paging latency, throughput, p95/p99 |
+| Unit test | Mock repositories, no Cassandra needed | Business rules, mapping errors to API responses |
+| Slice test `@DataCassandraTest` | Testcontainers Cassandra | Entity/repository/template, basic CQL, mapping |
+| Integration test `@SpringBootTest` | Cassandra and strictly necessary components | Full service/config/event flow, Spring wiring |
+| Cluster/failure test | Multi-node/multi-DC Cassandra, controlled network/node faults | Consistency, retries, failover, replication |
+| Performance test | Representative dataset and topology | Partition hotspots, paging latency, throughput, p95/p99 |
 
-Không cần dựng cluster nhiều node cho mọi test CRUD. Ngược lại, không dùng kết quả của một bài test một node để khẳng định về hành vi phân tán của hệ thống.
+You do not need a multi-node cluster for every CRUD test. Conversely, never use results from a single-node test to make claims about distributed system behavior.
 
-### 10.3. Cấu hình dành riêng cho kiểm thử
+### 10.3. Test-Specific Configuration
 
-Một vài nguyên tắc quan trọng:
+A few important rules:
 
-- Cấu hình động phải đến từ **đúng Cassandra instance** mà bài test đã start.
-- Không ghi host/port ngẫu nhiên vào `application.yml` hay source code cố định.
-- Các giá trị DC, keyspace, credentials và SSL phải nhất quán giữa node và Driver.
-- Container readiness cần có **timeout hữu hạn** và giữ nguyên nguyên nhân thất bại cuối cùng.
-- DDL tạo keyspace/bảng phải có thứ tự xác định trước các assertion truy vấn.
-- Test context cache và container lifecycle phải tương thích; dùng lại context chỉ khi endpoint còn sống.
-- Chỉ thêm retry có giới hạn cho **giai đoạn chờ hạ tầng**; không retry vô hạn các assertion thất bại hoặc lỗi CQL sai.
+- Dynamic properties must come from **the exact Cassandra instance** started by the test.
+- Never hardcode random hosts/ports into `application.yml` or source code.
+- DC, keyspace, credentials, and SSL values must match between node and driver.
+- Container readiness must have a **finite timeout** and preserve the final failure cause.
+- DDL creating keyspaces/tables must be deterministically ordered before query assertions.
+- Test context caching and container lifecycles must be compatible; reuse a context only while its endpoint remains alive.
+- Add bounded retries only for the **infrastructure readiness phase**; never blindly retry failed assertions or invalid CQL errors.
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-Check Scenarios
 
-**Tình huống A.** Cassandra Testcontainers báo `getMappedPort(9042) = 32817` nhưng `application-test.yml` vẫn cấu hình `port: 9042`. Bài test báo không kết nối được. Cần sửa ở đâu?
+**Scenario A.** Testcontainers Cassandra reports `getMappedPort(9042) = 32817`, yet `application-test.yml` still sets `port: 9042`. The test fails to connect. What needs fixing?
 
-**Gợi ý:** Đăng ký `spring.cassandra.port` qua `@DynamicPropertySource` bằng mapped port của đúng container; lấy host qua `getHost()` thay vì luôn giả định `localhost`.
+**Hint:** Register `spring.cassandra.port` via `@DynamicPropertySource` using the container's mapped port; obtain the host via `getHost()` instead of always assuming `localhost`.
 
-**Tình huống B.** Docker báo container `running` và port 9042 mở; `@DataCassandraTest` vẫn lỗi “Keyspace integration_test does not exist”. Có phải lỗi Java Driver?
+**Scenario B.** Docker reports the container `running` and port 9042 is open; `@DataCassandraTest` still fails with "Keyspace integration_test does not exist". Is this a Java Driver bug?
 
-**Gợi ý:** Không nhất thiết. Native CQL có thể đã hoạt động nhưng keyspace test chưa được tạo. Chuẩn bị keyspace trước khi Spring khởi tạo session sử dụng nó.
+**Hint:** Not necessarily. Native CQL may already be working, while the test keyspace has not been created yet. Prepare the keyspace before Spring initializes the session that uses it.
 
-**Tình huống C.** Một static `@Container` dừng sau lớp test thứ nhất, trong khi Spring dùng lại ApplicationContext cho lớp thứ hai. Lớp sau gặp lỗi kết nối. Phương án nào phù hợp?
+**Scenario C.** A static `@Container` stops after the first test class, while Spring reuses the ApplicationContext for the second class. The second class hits connection errors. What is an appropriate fix?
 
-**Gợi ý:** Bảo đảm container còn sống trong toàn vòng đời context được cache, hoặc tách/đánh dấu dirty để Spring tạo context mới với endpoint còn hoạt động.
+**Hint:** Ensure the container stays alive across the entire cached context lifetime, or isolate/mark the context dirty so Spring builds a fresh context pointing to an active endpoint.
 
-**Tình huống D.** Test repository thành công với Cassandra một node, RF=1. Có thể xem đó là bằng chứng `LOCAL_QUORUM` sẽ hoạt động đúng khi một replica production bị down không?
+**Scenario D.** A repository test passes with single-node Cassandra, RF=1. Can this be taken as proof that `LOCAL_QUORUM` will work properly when a production replica goes down?
 
-**Gợi ý:** Không. Bài test này chỉ xác nhận chức năng truy cập cơ bản; cần kịch bản cluster nhiều replica với RF, DC và consistency được cấu hình phù hợp.
+**Hint:** No. That test only verifies basic access functionality; you need a multi-replica cluster scenario with appropriately configured RF, DC, and consistency.
 
-**Tình huống E.** Một pipeline lúc nhanh lúc chậm. Có nên thay vòng thăm dò CQL bằng `Thread.sleep(120000)` để “chắc chắn” Cassandra khởi động xong?
+**Scenario E.** A CI pipeline is sometimes fast and sometimes slow. Should we replace the CQL probe loop with `Thread.sleep(120000)` to "be sure" Cassandra has finished starting?
 
-**Gợi ý:** Không. Giữ phép thăm dò theo điều kiện, có deadline và khoảng nghỉ giữa các lần thử; khi quá hạn, báo nguyên nhân kỹ thuật để điều tra.
+**Hint:** No. Keep conditional probing with a deadline and an interval between attempts; if it times out, report the technical root cause for investigation.
 
-## 12. Tổng kết
+## 12. Summary
 
-Trong **Spring Data Cassandra**, kiểm thử tích hợp đáng tin cậy bắt đầu từ việc kết nối đúng Cassandra và chờ node đủ sẵn sàng để phục vụ truy vấn. `@DynamicPropertySource` giải quyết **cấu hình kết nối động**, còn `CassandraContainer` và thăm dò CQL giải quyết **thứ tự khởi động và readiness**. Hai cơ chế bổ sung cho nhau.
+In **Spring Data Cassandra**, reliable integration testing begins with connecting to the right Cassandra instance and waiting until the node is ready enough to serve queries. `@DynamicPropertySource` solves **dynamic connection configuration**, while `CassandraContainer` and CQL probing solve **startup ordering and readiness**. The two mechanisms complement each other.
 
-Sau khi kết nối ổn định, cần chuẩn bị keyspace/schema trước lúc dùng `CassandraRepository`, `CassandraTemplate` hoặc CQL. Test phải phân biệt lỗi hạ tầng với assertion nghiệp vụ, xử lý vòng đời context/container nhất quán và nhớ rằng test một node chỉ xác nhận một phần hành vi của Cassandra phân tán.
+Once connectivity is stable, prepare the keyspace/schema before using `CassandraRepository`, `CassandraTemplate`, or CQL. Tests should separate infrastructure errors from business assertions, keep context/container lifecycles consistent, and remember that single-node tests verify only part of distributed Cassandra behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — Dynamic Property Sources trong TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)
+- [Spring Framework — Dynamic Property Sources in TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html)
 - [Testcontainers Java — Cassandra module](https://java.testcontainers.org/modules/databases/cassandra/)
 - [Spring Boot — Testcontainers support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
 - [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)

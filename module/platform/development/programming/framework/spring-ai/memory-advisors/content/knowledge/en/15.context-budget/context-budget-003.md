@@ -1,60 +1,60 @@
-# Cắt ngắn theo số thông điệp, số token hoặc ranh giới lượt
+# Trimming by Message Count, Token Count, or Turn Boundaries
 
-## 1. Mục tiêu và bài toán
+## 1. Goal and Problem Statement
 
-Một trợ lý học Java dùng **Spring AI Memory Advisors** thường phải trả lời theo các lượt trò chuyện trước. Tuy nhiên, mọi lần gọi mô hình đều có giới hạn về **context window**, còn việc gửi lại quá nhiều lịch sử làm tăng token, độ trễ và chi phí.
+A Java learning assistant built with **Spring AI Memory Advisors** often needs to answer based on prior conversation turns. However, every model call has a **context window** limit, and resending too much history increases tokens, latency, and cost.
 
-Ví dụ, học viên có thể trò chuyện 50 lượt về Spring Boot rồi hỏi: “Tóm tắt ba điều tôi vừa quyết định”. Nếu ứng dụng:
+For example, a learner might chat for 50 turns about Spring Boot and then ask: “Summarize the three things I just decided.” If the application:
 
-- Chỉ giữ một số message gần nhất, có thể bỏ mất câu quyết định quan trọng.
-- Cắt văn bản đến đúng một số token nhất định, có thể cắt rời kết quả tool khỏi lời gọi tool.
-- Cắt cả lượt hỏi đáp theo ranh giới, thường giữ mạch hội thoại tốt hơn nhưng số message hoặc token còn lại không cố định.
+- Keeps only a few recent messages, it may lose the crucial decision sentence.
+- Truncates text to an exact token count, it may sever a tool result from its tool call.
+- Cuts entire Q&A turns on turn boundaries, it usually preserves conversation flow better, though the remaining message or token count is not fixed.
 
-**Không có một giới hạn duy nhất phù hợp cho mọi loại câu hỏi.** Bài này đặt ba chính sách cạnh nhau: **số thông điệp**, **số token** và **ranh giới lượt**, sau đó trình bày cách kết hợp chúng.
+**No single limit fits every type of question.** This lesson places three policies side by side—**message count**, **token count**, and **turn boundaries**—and then explains how to combine them.
 
-Bài thuộc chương **Ngân sách ngữ cảnh** trong module **SPRING_AI_MEMORY_ADVISORS**, gắn với `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `ChatClient` và truy xuất ngữ nghĩa qua Vector Store. Sau khi học, bạn có thể:
+This lesson belongs to the **Context Budget** chapter in the **SPRING_AI_MEMORY_ADVISORS** module, working with `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `ChatClient`, and semantic retrieval via Vector Store. After studying, you will be able to:
 
-1. Phân biệt **message**, **turn**, **request**, **token** và **context window**.
-2. Thiết lập `MessageWindowChatMemory.maxMessages(...)` và hiểu giới hạn của nó.
-3. Giải thích vì sao cắt giữa một lượt có tool calling có thể làm hỏng ngữ cảnh.
-4. Thiết kế ngân sách token có chừa chỗ cho system prompt, tool schema, RAG và output.
-5. Lựa chọn chính sách giảm ngữ cảnh không làm lộ dữ liệu, phá vỡ thứ tự hay xóa mất lịch sử cần lưu.
-6. Quan sát token thực tế từ `ChatResponse.getMetadata().getUsage()`.
-7. Nhận biết khác biệt giữa bộ nhớ ngắn hạn, bản ghi lịch sử đầy đủ và Session Memory.
+1. Distinguish **message**, **turn**, **request**, **token**, and **context window**.
+2. Configure `MessageWindowChatMemory.maxMessages(...)` and understand its limits.
+3. Explain why cutting in the middle of a turn with tool calling can corrupt context.
+4. Design a token budget that leaves room for the system prompt, tool schemas, RAG, and output.
+5. Choose a context-reduction policy that avoids leaking data, breaking order, or deleting history that must be preserved.
+6. Observe actual tokens from `ChatResponse.getMetadata().getUsage()`.
+7. Recognize the differences between short-term memory, full historical records, and Session Memory.
 
-> **Lưu ý phiên bản:** Ví dụ chính dùng API `ChatMemory`/`MessageWindowChatMemory`/`MessageChatMemoryAdvisor` của Spring AI 1.x và 2.x. Trong tài liệu **Spring AI 2.1.0**, nhóm API Chat Memory truyền thống được đánh dấu *deprecated* để chuyển sang **Session Memory**; `VectorStoreChatMemoryAdvisor` không bị deprecated. Tên API và chính sách cắt lượt cần đối chiếu với phiên bản thực tế khi triển khai.
+> **Version note:** Main examples use the `ChatMemory`/`MessageWindowChatMemory`/`MessageChatMemoryAdvisor` APIs from Spring AI 1.x and 2.x. In **Spring AI 2.1.0** documentation, the traditional Chat Memory API group is marked *deprecated* in favor of **Session Memory**; `VectorStoreChatMemoryAdvisor` is not deprecated. Verify exact API names and turn-trimming policies against your target version when implementing.
 
-## 2. Những đại lượng thường bị nhầm lẫn
+## 2. Frequently Confused Quantities
 
-| Đại lượng | Ý nghĩa | Ví dụ | Điều không nên suy ra |
+| Quantity | Meaning | Example | What not to infer |
 |---|---|---|---|
-| **Message** | Một đối tượng thông điệp như `UserMessage`, `AssistantMessage`, `SystemMessage`, `ToolResponseMessage` | Một câu hỏi user = 1 message | 1 message không đồng nghĩa 1 lượt |
-| **Turn (lượt)** | Một đơn vị hội thoại bắt đầu bằng `UserMessage`, có thể bao gồm phản hồi assistant và các bước công cụ cho đến user message kế tiếp | User hỏi → model gọi tool → tool trả lời → model trả lời cuối | Một lượt không bắt buộc chỉ có 2 message |
-| **Model request/call** | Một lần trao đổi với mô hình | Một lượt có tool calling có thể gọi model nhiều lần | Một lượt không bằng một model call |
-| **Token** | Đơn vị được tokenizer/model dùng để xử lý nội dung | Một đoạn văn ngắn hay dài có số token khác nhau | Không bằng số ký tự hay số từ |
-| **Context window** | Giới hạn lượng ngữ cảnh mà model chấp nhận cho lần suy luận theo quy định của nhà cung cấp/model | 8K, 32K, 128K token là những cỡ tham khảo, không phải số cố định của Spring AI | Không phải tất cả token đều được dành cho lịch sử |
-| **Output reserve** | Phần ngân sách chừa cho câu trả lời và bước sinh tiếp theo | Dự trù 600 token để model phản hồi | Không nên dùng hết window cho input |
-| **Context budget** | Ngân sách ứng dụng cho phép đưa vào prompt sau khi tính các khoản bắt buộc | 2.000 token còn lại cho history/RAG | Không tự đồng nhất với `maxMessages` |
+| **Message** | A message object such as `UserMessage`, `AssistantMessage`, `SystemMessage`, `ToolResponseMessage` | One user question = 1 message | 1 message does not equal 1 turn |
+| **Turn** | A conversational unit starting with a `UserMessage`, potentially including assistant replies and tool steps until the next user message | User asks → model calls tool → tool responds → final model answer | A turn is not required to have only 2 messages |
+| **Model request/call** | A single exchange with the model | One turn with tool calling can invoke the model multiple times | One turn is not equal to one model call |
+| **Token** | The unit used by the tokenizer/model to process content | Short vs. long paragraphs have different token counts | Not equal to character count or word count |
+| **Context window** | The amount of context a model accepts for inference per provider/model rules | 8K, 32K, 128K tokens are reference sizes, not fixed Spring AI values | Not all tokens are available for history |
+| **Output reserve** | Budget slice reserved for the answer and next generation steps | Reserving 600 tokens for the model to respond | Do not spend the entire window on input |
+| **Context budget** | Budget the application allows into the prompt after accounting for mandatory parts | 2,000 tokens remaining for history/RAG | Do not equate directly with `maxMessages` |
 
-### Ví dụ một lượt với nhiều message
+### Example of a Multi-Message Turn
 
 ~~~text
-UserMessage:      "Thời tiết ở Hà Nội thế nào?"     ─┐
-AssistantMessage: tool call: getWeather("Hanoi")       │ 1 turn
-ToolResponseMessage: {"temp": 26, "condition":"rain"}   │
-AssistantMessage: "Hôm nay khoảng 26 độ, có mưa."   ─┘
+UserMessage:      "What is the weather in Hanoi?"          ─┐
+AssistantMessage: tool call: getWeather("Hanoi")          │ 1 turn
+ToolResponseMessage: {"temp": 26, "condition":"rain"}     │
+AssistantMessage: "Today it is around 26°C, with rain."  ─┘
 
-UserMessage:      "Có nên mang áo mưa không?"       ─┐ 1 turn khác
-AssistantMessage: "Nên mang theo."                  ─┘
+UserMessage:      "Should I bring a raincoat?"           ─┐ 1 more turn
+AssistantMessage: "You should bring one."                ─┘
 ~~~
 
-Nếu chỉ tính message, ví dụ có **6 message**; nếu tính turn, chỉ có **2 lượt**. Một luồng triển khai có thể có thêm message trung gian, và không phải repository nào cũng bảo toàn tất cả tool call/message; đó là vấn đề **lưu trữ**, khác với quy tắc **cắt ngữ cảnh**.
+If counting messages, the example has **6 messages**; if counting turns, there are only **2 turns**. An implementation flow can have extra intermediate messages, and not every repository preserves all tool calls/messages; that is a **storage** issue, distinct from **context trimming** rules.
 
-## 3. Ngân sách thực tế: không phải toàn bộ window đều dành cho lịch sử
+## 3. Realistic Budget: Not the Entire Window Is for History
 
-Một lần gọi `ChatClient` có thể gồm system instructions, các message từ `ChatMemory`, user message hiện tại, tài liệu RAG, tool declarations và các phần bao gói do model/provider sử dụng.
+A `ChatClient` call can contain system instructions, messages from `ChatMemory`, the current user message, RAG documents, tool declarations, and wrappers used by the model/provider.
 
-Một mô hình ngân sách dễ hiểu là:
+An intuitive budget model is:
 
 ~~~text
 contextLimit
@@ -67,7 +67,7 @@ contextLimit
    + safetyMarginTokens
 ~~~
 
-Do đó:
+Therefore:
 
 ~~~text
 historyBudget
@@ -80,35 +80,35 @@ historyBudget
   - toolDefinitionsAndCallOverheadTokens
 ~~~
 
-**Đây là công thức lập kế hoạch**, không phải một property Spring AI cung cấp sẵn. Giới hạn context thực, chính sách cộng input/output và cách tính multimodal/tool của mỗi model phải được xác minh theo nhà cung cấp.
+**This is a planning formula**, not a built-in Spring AI property. Each model's actual context limit, input/output accounting rules, and multimodal/tool calculations must be verified with the provider.
 
-Ví dụ một request trên model có **giới hạn 2.048 token** (giá trị giả định):
+Example of a request on a model with an **assumed 2,048-token limit** (illustrative value):
 
-| Thành phần | Token dự kiến |
+| Component | Projected tokens |
 |---|---:|
-| Lịch sử gồm system và các turn cũ | 830 |
-| Prompt/template và tool definitions bổ sung | 160 |
-| Nội dung RAG truy xuất | 650 |
-| Câu hỏi hiện tại | 120 |
-| Chừa cho đầu ra | 400 |
-| Dự phòng cho sai số/overhead | 150 |
-| **Tổng dự kiến** | **2.310** |
+| History including system and old turns | 830 |
+| Extra prompt/template and tool definitions | 160 |
+| Retrieved RAG content | 650 |
+| Current question | 120 |
+| Output reserve | 400 |
+| Buffer for error/overhead | 150 |
+| **Projected total** | **2,310** |
 
-**Vượt ngân sách 262 token**. Chỉ vì history có ít message không có nghĩa request hợp lệ.
+**Over budget by 262 tokens**. Simply having few messages in history does not mean the request is valid.
 
-Trong bảng này, **830 token đã bao gồm system message 60 token** của ví dụ lịch sử; **160 token** là phần template/tool bổ sung, không bao gồm lại 60 token đó. Khi triển khai công thức tổng quát ở trên, hãy phân loại mỗi thành phần prompt **đúng một lần** để tránh đếm trùng system message hoặc câu hỏi hiện tại.
+In this table, **830 tokens already includes the 60-token system message** from the history example; **160 tokens** covers extra templates/tools and does not double-count those 60 tokens. When applying the general formula above, classify each prompt component **exactly once** to avoid double-counting the system message or current question.
 
-Một cách giảm là thu gọn RAG từ **650 xuống 350 token**, giảm 300 token, khiến tổng dự kiến còn **2.010 token**. Phần dự phòng 150 token vẫn đã được tính vào con số này. Nếu không thể cắt RAG, ứng dụng phải cân nhắc bỏ **các turn cũ hoàn chỉnh** hoặc tóm tắt lịch sử.
+One reduction approach is shrinking RAG from **650 to 350 tokens**, saving 300 tokens and bringing the projected total to **2,010 tokens**. The 150-token buffer is already factored into this figure. If RAG cannot be trimmed, the application must consider dropping **complete old turns** or summarizing history.
 
-### Vì sao phải dự phòng?
+### Why Reserve a Buffer?
 
-Đếm token có thể khác nhau khi dùng tokenizer không phù hợp model, khi hệ thống thêm role/tool schema, khi lịch sử chứa ảnh/âm thanh, hoặc khi nội dung RAG thay đổi ngay trước lúc gọi. Nếu dùng 100% giới hạn theo ước lượng thiếu chính xác, ứng dụng dễ bị lỗi “context length exceeded”, dù `maxMessages` vẫn hợp lệ.
+Token counts can vary when using a tokenizer mismatched to the model, when the system adds roles/tool schemas, when history includes images/audio, or when RAG content changes right before the call. Using 100% of the limit based on an imprecise estimate makes the app prone to “context length exceeded” errors, even when `maxMessages` is still valid.
 
-**Không được giảm bớt chỉ dẫn an toàn hoặc vô hiệu hóa kiểm tra phân quyền để lấy thêm chỗ.** Nếu phần prompt bắt buộc đã chiếm quá ngân sách, hãy chọn model/window lớn hơn, giảm tài liệu không thiết yếu hoặc từ chối request một cách có kiểm soát.
+**Never strip safety instructions or disable authorization checks to free up space.** If mandatory prompt sections already exceed the budget, choose a larger model/window, reduce non-essential documents, or reject the request in a controlled manner.
 
-## 4. Chính sách thứ nhất: cắt theo số thông điệp
+## 4. First Policy: Trimming by Message Count
 
-`MessageWindowChatMemory` là cách tích hợp sẵn của Spring AI để giữ một cửa sổ message trượt. Mặc định nó giữ tối đa **20 message**; có thể cấu hình một giá trị nhỏ hơn hoặc lớn hơn.
+`MessageWindowChatMemory` is Spring AI's built-in way to maintain a sliding message window. By default it keeps up to **20 messages**; a smaller or larger value can be configured.
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -121,119 +121,119 @@ ChatMemory chatMemory = MessageWindowChatMemory.builder()
     .build();
 ~~~
 
-Từ đây, mọi thao tác thêm/đọc bộ nhớ thông qua `chatMemory` sẽ chịu chính sách cửa sổ của implementation này.
+From here on, every add/read operation through `chatMemory` is subject to this implementation's window policy.
 
-**Đặc điểm:**
+**Characteristics:**
 
-- Dễ cấu hình, dễ dự đoán **mức trần số Message**.
-- Không cần tokenizer để quyết định giới hạn message.
-- Trong Spring AI 2.x hiện hành, giữ `SystemMessage` khi cần cắt và cố gắng cắt đúng ranh giới lượt.
-- Không trực tiếp giới hạn token: một message rất dài vẫn tính là **một**.
-- Dùng repository bền vững không làm các message đã bị eviction tự quay lại.
+- Easy to configure, easy to predict the **maximum Message count**.
+- Requires no tokenizer to decide message limits.
+- In current Spring AI 2.x, preserves `SystemMessage` when trimming and attempts to cut cleanly on turn boundaries.
+- Does not directly limit tokens: one very long message still counts as **one**.
+- Using a persistent repository does not automatically bring back evicted messages.
 
-### 4.1. maxMessages không phải maxTurns
+### 4.1. maxMessages Is Not maxTurns
 
-Với hai câu hỏi user và hai câu trả lời assistant, bạn có **4 message nhưng 2 turn**. Nếu có tool calling, chỉ một turn có thể chứa **4, 6 hoặc nhiều message**.
+With two user questions and two assistant answers, you have **4 messages but 2 turns**. With tool calling, a single turn can contain **4, 6, or more messages**.
 
-`maxMessages(8)` không đồng nghĩa “giữ 8 lượt gần nhất”. Con số cuối cùng có thể thấp hơn 8 vì thuật toán không giữ nửa lượt.
+`maxMessages(8)` does not mean “keep the last 8 turns.” The final count can even be under 8 because the algorithm does not keep half a turn.
 
-### 4.2. Khi nào nên chọn giới hạn message?
+### 4.2. When to Choose Message Limits?
 
-Ưu tiên khi:
+Prefer it when:
 
-- Bạn cần một chính sách đơn giản để bắt đầu triển khai memory.
-- Câu hỏi và câu trả lời có độ dài tương đối đồng đều.
-- Chưa có công cụ đo token trước khi gọi model.
-- Muốn giới hạn lượng dữ liệu mà repository memory quản lý.
+- You need a simple policy to start implementing memory.
+- Questions and answers have relatively uniform lengths.
+- You do not yet have a pre-call token-measurement utility.
+- You want to cap the amount of data managed by the memory repository.
 
-Tuy nhiên, **không nên chỉ dùng `maxMessages` làm biện pháp ngăn tràn context** nếu prompt có nhiều tài liệu dài, tool output lớn hoặc đầu vào đa phương thức.
+However, **do not rely solely on `maxMessages` to prevent context overflow** if prompts include long documents, large tool outputs, or multimodal inputs.
 
-## 5. Chính sách thứ hai: cắt theo ranh giới lượt
+## 5. Second Policy: Trimming by Turn Boundaries
 
-Trong Spring AI 2.0/2.1, tài liệu chính thức mô tả **turn-boundary eviction** cho `MessageWindowChatMemory`:
+In Spring AI 2.0/2.1, the official documentation describes **turn-boundary eviction** for `MessageWindowChatMemory`:
 
-- Một turn bắt đầu tại một `UserMessage`.
-- Turn đó gồm các assistant replies, tool calls, tool responses tiếp theo cho đến trước `UserMessage` mới.
-- Khi phải loại bớt, nếu vị trí cắt thô rơi giữa turn (ví dụ ngay trước một tool response), chính sách **dịch điểm cắt tới UserMessage tiếp theo**.
-- `SystemMessage` được giữ theo quy tắc của memory.
-- Vì vậy `maxMessages` là **giới hạn trên**, còn số message thực còn lại có thể thấp hơn.
+- A turn starts at a `UserMessage`.
+- That turn includes subsequent assistant replies, tool calls, and tool responses up until the next `UserMessage`.
+- When eviction is needed, if the raw cut point falls mid-turn (for instance right before a tool response), the policy **shifts the cut point to the next UserMessage**.
+- `SystemMessage` entries are preserved per the memory's rules.
+- Therefore, `maxMessages` is an **upper bound**, while the actual remaining message count can be lower.
 
-### 5.1. Ví dụ đầy đủ: 11 message với maxMessages(8)
+### 5.1. Complete Example: 11 Messages with maxMessages(8)
 
-Bảng dưới là **dữ liệu minh họa**; số token được giả định để so sánh, không phải kết quả tokenizer thực.
+The table below uses **illustrative data**; token counts are assumed for comparison, not output from a real tokenizer.
 
-| Vị trí | Loại message | Nội dung rút gọn | Turn | Token giả định |
+| Position | Message type | Abbreviated content | Turn | Assumed tokens |
 |---:|---|---|---|---:|
-| 1 | SYSTEM | “Bạn là trợ lý dạy Java” | — | 60 |
-| 2 | USER | “Giải thích dependency injection” | T1 | 25 |
-| 3 | ASSISTANT | “Đó là cách cấp dependency…” | T1 | 45 |
-| 4 | USER | “Tạo ví dụ Controller” | T2 | 35 |
-| 5 | ASSISTANT | “Đây là ví dụ…” | T2 | 90 |
-| 6 | USER | “Chạy kiểm tra mã nguồn này” | T3 | 30 |
-| 7 | ASSISTANT | Yêu cầu gọi tool | T3 | 45 |
-| 8 | TOOL | Kết quả chạy tool nhiều dòng | T3 | 300 |
-| 9 | ASSISTANT | Phân tích kết quả cuối | T3 | 100 |
-| 10 | USER | “Tóm tắt lỗi chính” | T4 | 25 |
-| 11 | ASSISTANT | “Lỗi nằm ở…” | T4 | 75 |
-| **Tổng** | **11 message** | | **4 turn + system** | **830** |
+| 1 | SYSTEM | “You are a Java teaching assistant” | — | 60 |
+| 2 | USER | “Explain dependency injection” | T1 | 25 |
+| 3 | ASSISTANT | “It is a way of providing dependencies…” | T1 | 45 |
+| 4 | USER | “Create a Controller example” | T2 | 35 |
+| 5 | ASSISTANT | “Here is an example…” | T2 | 90 |
+| 6 | USER | “Run checks on this source code” | T3 | 30 |
+| 7 | ASSISTANT | Tool call request | T3 | 45 |
+| 8 | TOOL | Multi-line tool execution result | T3 | 300 |
+| 9 | ASSISTANT | Final result analysis | T3 | 100 |
+| 10 | USER | “Summarize the main errors” | T4 | 25 |
+| 11 | ASSISTANT | “The error is in…” | T4 | 75 |
+| **Total** | **11 messages** | | **4 turns + system** | **830** |
 
-Nếu giữ system message ở vị trí 1, ta còn **7 chỗ** trong giới hạn 8 message cho non-system.
+Keeping the system message at position 1 leaves **7 slots** in the 8-message limit for non-system messages.
 
-Một phép cắt “giữ 7 non-system cuối cùng” sẽ bắt đầu ở **ASSISTANT của T2** (vị trí 5). Nhưng bắt đầu từ câu trả lời khi thiếu câu hỏi T2 sẽ tạo ngữ cảnh không trọn vẹn.
+A naive “keep the last 7 non-system messages” cut would start at **T2's ASSISTANT** (position 5). Starting from an answer without T2's question creates incomplete context.
 
-Chính sách tôn trọng ranh giới turn chuyển điểm bắt đầu sang **USER của T3** (vị trí 6). Kết quả:
+A turn-boundary-respecting policy moves the starting point to **T3's USER** (position 6). Result:
 
 ~~~text
-GIỮ:
+KEEP:
   SYSTEM (1)
   USER T3 (6)
-  ASSISTANT gọi tool T3 (7)
-  TOOL phản hồi T3 (8)
-  ASSISTANT cuối T3 (9)
+  ASSISTANT calls tool T3 (7)
+  TOOL response T3 (8)
+  Final ASSISTANT T3 (9)
   USER T4 (10)
   ASSISTANT T4 (11)
 
-LOẠI:
-  Toàn bộ T1 (2–3)
-  Toàn bộ T2 (4–5)
+DROP:
+  All of T1 (2–3)
+  All of T2 (4–5)
 
-Còn 7 message, không phải 8.
+7 messages remaining, not 8.
 ~~~
 
-Lợi ích: không giữ câu trả lời tool mà đánh mất yêu cầu tool hay câu hỏi gốc. Đổi lại, có thể **bỏ thêm một số message** so với cách cắt thuần số lượng.
+Benefit: never keeping a tool response while losing the tool request or original question. In exchange, it may **drop additional messages** compared to pure count-based trimming.
 
-### 5.2. Nếu một turn quá lớn?
+### 5.2. What If One Turn Is Too Large?
 
-Giả sử một turn gồm một UserMessage, nhiều AssistantMessage gọi tool và nhiều ToolResponseMessage, tổng cộng **12 non-system message**, trong khi `maxMessages=8`.
+Suppose one turn contains a UserMessage, multiple tool-calling AssistantMessages, and multiple ToolResponseMessages, totaling **12 non-system messages**, while `maxMessages=8`.
 
-Không có cách nào giữ **toàn bộ** turn đó mà vẫn thỏa trần 8 message. Tài liệu Spring AI cảnh báo trường hợp này có thể làm **tất cả non-system message bị loại** cho tới khi xuất hiện `UserMessage` tiếp theo.
+There is no way to keep that **entire** turn while still obeying the 8-message cap. Spring AI docs warn that this case can cause **all non-system messages to be evicted** until the next `UserMessage` arrives.
 
-Phương án xử lý:
+Mitigation approaches:
 
-1. Chọn `maxMessages` đủ rộng để chứa **ít nhất một turn đại diện** của ứng dụng.
-2. Rút gọn tool output trước khi lưu hoặc trước khi đưa lại vào prompt, nhưng không làm mất thông tin cần cho tác vụ.
-3. Dùng tóm tắt có nguồn, lưu metadata quan trọng và giữ phần tiếp nối phù hợp.
-4. Với các luồng tool calling phức tạp, cân nhắc kiến trúc **Session Memory** lưu đủ event và tạo view context riêng.
+1. Choose `maxMessages` wide enough to hold **at least one representative turn** for your application.
+2. Condense tool outputs before storing or re-injecting into the prompt, without losing task-critical data.
+3. Use sourced summaries, preserve critical metadata, and retain appropriate continuity.
+4. For complex tool-calling flows, consider a **Session Memory** architecture that stores all events and builds a separate context view.
 
-**Không tách tool-call request khỏi tool-response một cách tùy tiện**: tùy model/provider, chuỗi message không hợp lệ có thể bị từ chối hoặc khiến kết quả thiếu căn cứ.
+**Never arbitrarily separate a tool-call request from its tool-response**: depending on the model/provider, an invalid message sequence may be rejected or lead to ungrounded outputs.
 
-## 6. Chính sách thứ ba: cắt theo số token
+## 6. Third Policy: Trimming by Token Count
 
-Đếm token gần với giới hạn thực tế của model hơn đếm message. Tuy nhiên, **Spring AI `MessageWindowChatMemory.maxMessages` không tự chuyển thành giới hạn token** và không nên giả định có một class built-in `TokenWindowChatMemory` với cùng hành vi nếu phiên bản chưa tài liệu hóa.
+Counting tokens aligns much better with actual model limits than counting messages. However, **Spring AI's `MessageWindowChatMemory.maxMessages` does not automatically become a token limit**, and you should not assume a built-in `TokenWindowChatMemory` class exists with identical behavior if your version does not document it.
 
-Một chiến lược token-budget có thể được xây ở **tầng tạo prompt hoặc Advisor tùy biến**:
+A token-budget strategy can be built at the **prompt-assembly layer or in a custom Advisor**:
 
-1. Chọn model và giới hạn context phù hợp.
-2. Xác định ngân sách output (ví dụ 400 token) và safety margin.
-3. Tính token cho **system instructions, user prompt, tool definitions, RAG và phần nội dung bắt buộc**.
-4. Số token còn lại là **ngân sách lịch sử**.
-5. Chia history thành các **turn nguyên vẹn** (tách system message ra).
-6. Duyệt từ **turn mới nhất về cũ nhất**, thêm nguyên turn nếu không vượt ngân sách.
-7. Khi turn kế tiếp quá dài, dừng hoặc áp dụng chính sách tóm tắt/rút gọn đã xác định; không giữ nửa lượt một cách vô tình.
-8. Kiểm tra lại toàn bộ prompt sau khi mọi Advisor bổ sung nội dung, trước khi gửi model.
-9. Ghi nhận usage thực tế và điều chỉnh ước lượng cho các lần sau.
+1. Select the model and matching context limit.
+2. Determine the output budget (e.g., 400 tokens) and safety margin.
+3. Count tokens for **system instructions, user prompt, tool definitions, RAG, and mandatory content**.
+4. Remaining tokens form the **history budget**.
+5. Split history into **intact turns** (separating out system messages).
+6. Iterate from **newest turn to oldest**, adding full turns while within budget.
+7. When the next turn is too long, stop or apply a defined summarization/condensation policy; never accidentally keep half a turn.
+8. Re-check the entire prompt after all Advisors add content, prior to sending to the model.
+9. Record actual usage and calibrate estimates for subsequent calls.
 
-### 6.1. Pseudocode (không phải API có sẵn trong Spring AI)
+### 6.1. Pseudocode (Not a Built-In Spring AI API)
 
 ~~~text
 function selectRecentWholeTurns(
@@ -265,7 +265,7 @@ function selectRecentWholeTurns(
         cost = estimateForModel(turn.messages)
 
         if cost > remaining:
-            break // Giữ một suffix liên tục; không nhảy cóc sang turn cũ hơn.
+            break // Keep a contiguous suffix; do not skip over to older turns.
 
         selected.addFirst(turn)
         remaining = remaining - cost
@@ -280,54 +280,54 @@ function selectRecentWholeTurns(
     return finalPrompt
 ~~~
 
-Hàm `estimateForModel(...)` trong pseudocode là **bộ đếm token do ứng dụng cung cấp**, cần phù hợp với model và format tin nhắn. Đây không phải phương thức thực của `ChatMemory`. Với ảnh, âm thanh, structured tool calls, JSON schema và token phụ trợ, việc đếm cần đi theo quy tắc của provider.
+The `estimateForModel(...)` function in pseudocode is an **application-provided token counter** that must match the model and message format. It is not an actual `ChatMemory` method. For images, audio, structured tool calls, JSON schemas, and auxiliary tokens, counting must follow provider rules.
 
-### 6.2. Ước lượng token khác đếm ký tự
+### 6.2. Token Estimation Differs from Character Counting
 
-Không có tỷ lệ cố định “1 token = 4 ký tự” đúng cho mọi ngôn ngữ hoặc mô hình. Tiếng Việt có dấu, Java source code, URL, JSON, UUID hay văn bản nhiều ký tự đặc biệt có phân bố token rất khác nhau.
+No fixed “1 token = 4 characters” ratio holds across every language or model. Accented Vietnamese, Java source code, URLs, JSON, UUIDs, or symbol-heavy text have vastly different token distributions.
 
-Các phương pháp ước lượng:
+Estimation methods:
 
-| Phương pháp | Điểm mạnh | Rủi ro |
+| Method | Strength | Risk |
 |---|---|---|
-| Tokenizer đúng phiên bản/model | Gần thực tế nhất | Cần cập nhật khi đổi model, vẫn phải tính overhead/tool |
-| Bộ đếm do provider cung cấp | Có thể bao quát định dạng request đặc thù | Không phải provider nào cũng có API đếm trước |
-| Mô hình ước lượng từ độ dài văn bản | Dễ triển khai làm cảnh báo thô | Sai số lớn, đặc biệt với mã nguồn và đa phương thức |
-| Usage sau khi request trả về | Phản ánh token thực do provider tính | Được biết **sau khi** đã gọi; không tự tránh lỗi vượt window |
+| Tokenizer matching exact model/version | Closest to reality | Needs updating when switching models; still must add overhead/tools |
+| Provider-supplied counter | Can cover provider-specific request formatting | Not all providers offer a pre-call counting API |
+| Text-length estimation model | Easy to implement as a coarse warning | Large error, especially on source code and multimodal inputs |
+| Post-request returned usage | Reflects actual tokens billed by provider | Known **after** calling; cannot itself prevent window-exceeded errors |
 
-Vì thế, nếu chưa có tokenizer đáng tin cậy, hãy dùng biên an toàn đủ rộng và **kiểm tra context budget trước khi gọi**, rồi học từ usage thực nhận.
+Therefore, if no reliable tokenizer is available, use a sufficiently wide safety margin, **check the context budget before calling**, and learn from observed usage.
 
-## 7. Kết hợp chính sách: giới hạn message, token và toàn vẹn turn
+## 7. Combining Policies: Message Limit, Token Limit, and Turn Integrity
 
-Trong thực tế, ba tiêu chí có vai trò bổ sung:
+In practice, the three criteria play complementary roles:
 
 ~~~mermaid
 flowchart TD
-    A["Lịch sử thuộc đúng conversationId"] --> B["Tách SystemMessage và các turn"]
-    B --> C["Lọc quyền truy cập và nội dung hợp lệ"]
-    C --> D["Giới hạn sơ bộ bằng số message / turn"]
-    D --> E["Ước lượng token của prompt + RAG + tools"]
-    E --> F{"Trong context budget?"}
-    F -->|Có| G["Gửi model, theo dõi usage"]
-    F -->|Không| H["Giảm RAG / tóm tắt / bỏ turn cũ trọn vẹn"]
+    A["History for verified conversationId"] --> B["Separate SystemMessage and turns"]
+    B --> C["Filter access permissions and valid content"]
+    C --> D["Coarse cap by message / turn count"]
+    D --> E["Estimate tokens of prompt + RAG + tools"]
+    E --> F{"Within context budget?"}
+    F -->|Yes| G["Send to model, monitor usage"]
+    F -->|No| H["Reduce RAG / summarize / drop whole old turns"]
     H --> E
-    H -->|Không thể rút gọn an toàn| I["Trả lỗi kiểm soát hoặc chọn model khác"]
+    H -->|Cannot shrink safely| I["Return controlled error or pick another model"]
 ~~~
 
-Một chính sách phối hợp có thể là:
+A coordinated policy might look like:
 
-- **`maxMessages=20`** để giới hạn lượng memory thường trực.
-- **Cắt ở ranh giới turn** để giữ chuỗi tool calling đầy đủ.
-- **Giới hạn token trước model call** ở tầng prompt khi biết input cuối cùng.
-- **RAG top K** có trần và giới hạn kích thước các Document.
-- **Chừa output reserve và safety margin**.
-- **Ghi transcript vào kho riêng** nếu cần lịch sử đầy đủ; summary hoặc vector memory phục vụ thông tin dài hạn.
+- **`maxMessages=20`** to cap resident memory size.
+- **Cut on turn boundaries** to keep tool-calling chains intact.
+- **Enforce token limits before the model call** at the prompt layer once final inputs are known.
+- **Capped RAG top K** with per-Document size limits.
+- **Reserve output reserve and safety margin**.
+- **Write transcripts to a separate store** if full history is needed; use summaries or vector memory for long-term info.
 
-**Không nên tạo ba lớp cắt riêng rẽ không biết nhau**. Nếu ChatMemory đã xóa những message cũ, bộ kiểm tra token phía sau không thể lấy lại chúng từ repository. Nếu một RAG Advisor bổ sung tài liệu **sau** khi bạn đo token, phép đo trước đó không còn đại diện cho prompt cuối cùng.
+**Do not build three disconnected trimming layers unaware of each other**. If ChatMemory has already deleted old messages, a downstream token checker cannot recover them from the repository. If a RAG Advisor adds documents **after** you measure tokens, your earlier measurement no longer represents the final prompt.
 
-## 8. Tích hợp MessageWindowChatMemory và ChatClient
+## 8. Integrating MessageWindowChatMemory and ChatClient
 
-Ví dụ Spring AI truyền thống:
+Classic Spring AI example:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -361,33 +361,33 @@ class MemoryBudgetConfiguration {
 }
 ~~~
 
-Mỗi request phải cung cấp conversation ID tương ứng:
+Each request must supply the corresponding conversation ID:
 
 ~~~java
 String id = "study-session-001";
 
 String first = chatClient.prompt()
-    .user("Tôi chỉ có 35 phút học Java mỗi tối.")
+    .user("I only have 35 minutes to study Java each evening.")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
     .call()
     .content();
 
 String next = chatClient.prompt()
-    .user("Nhắc lại thời lượng tôi có thể học mỗi tối.")
+    .user("Remind me how much time I can study each evening.")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
     .call()
     .content();
 ~~~
 
-Đây là một **cửa sổ theo số message có xử lý ranh giới turn trong phiên bản phù hợp**. Mã **chưa** giới hạn token của toàn prompt. Nếu bạn cần hard limit, phải thêm bước lập ngân sách/trimming có kiểm tra token vào pipeline thích hợp, không chỉ đổi `maxMessages`.
+This provides a **message-count window with turn-boundary handling in supported versions**. The code does **not** yet bound tokens for the entire prompt. If you need a hard limit, add token-checked budgeting/trimming into the appropriate pipeline rather than just tweaking `maxMessages`.
 
-### Khi dùng trực tiếp ChatModel
+### When Using ChatModel Directly
 
-Ở tầng thấp hơn, bạn có thể lấy `chatMemory.get(id)` và tạo `Prompt` từ các message sau khi áp dụng chính sách token/turn do ứng dụng quản lý. Khi chọn cách này, **đừng gắn thêm MessageChatMemoryAdvisor rồi tự đưa cùng lịch sử vào prompt lần nữa**; nếu không, các message có thể bị lặp khiến token tăng.
+At a lower level, you can fetch `chatMemory.get(id)` and construct a `Prompt` from messages after applying application-managed token/turn policies. When taking this route, **do not also attach MessageChatMemoryAdvisor and manually insert the same history into the prompt again**; otherwise messages can be duplicated, inflating tokens.
 
-## 9. Thử nghiệm ranh giới lượt với ChatMemory
+## 9. Testing Turn Boundaries with ChatMemory
 
-Bạn có thể kiểm tra chính sách message window **mà không cần API key hoặc gọi ChatModel**.
+You can test the message window policy **without an API key or calling ChatModel**.
 
 ~~~java
 import java.util.List;
@@ -415,34 +415,34 @@ memory.add(id, List.of(
 ));
 
 List<Message> kept = memory.get(id);
-System.out.println("Số message còn giữ: " + kept.size());
+System.out.println("Remaining message count: " + kept.size());
 kept.forEach(m -> System.out.println(m.getMessageType()
     + ": " + m.getText()));
 ~~~
 
-Ở phiên bản có **turn-boundary eviction** như tài liệu Spring AI 2.x hiện hành:
+In versions with **turn-boundary eviction** as documented in current Spring AI 2.x:
 
-- Dữ liệu đầu vào có 6 message = 3 lượt hoàn chỉnh.
-- Nếu cắt 1 message cũ chỉ để còn đúng 5, lịch sử sẽ bắt đầu bằng `AssistantMessage("A1")`, không có câu hỏi tương ứng.
-- Vì thế implementation sẽ loại **trọn T1** và giữ `Q2, A2, Q3, A3`: **4 message**.
-- Không được mặc định áp dụng kết quả này cho mọi phiên bản cũ của thư viện khi chưa kiểm tra implementation.
+- Input data has 6 messages = 3 complete turns.
+- Dropping 1 old message just to leave exactly 5 would make history start with `AssistantMessage("A1")`, with no corresponding question.
+- Therefore the implementation evicts **all of T1** and keeps `Q2, A2, Q3, A3`: **4 messages**.
+- Do not assume this exact result applies to every older library version without inspecting the implementation.
 
-Nếu kết quả khác, hãy xác minh phiên bản Spring AI, trạng thái dữ liệu đã có của ID và các quy tắc cắt mà bạn đang dùng. Không nên đưa nhiều turn giả lập vào một repository chung với dữ liệu production.
+If results differ, verify your Spring AI version, existing state for the ID, and active eviction rules. Do not mix test turns into a repository shared with production data.
 
-### Thử riêng SystemMessage
+### Testing SystemMessage Separately
 
-Thêm `SystemMessage` ở đầu dữ liệu và tạo đủ lượt để vượt cửa sổ. Trong phiên bản tài liệu hiện hành, `SystemMessage` được ưu tiên giữ khi eviction. Nhưng **system message vẫn tiêu tốn token**: ứng dụng phải tính nó vào ngân sách đầu vào, không thể coi là miễn phí.
+Add a `SystemMessage` at the start and create enough turns to exceed the window. In current documented versions, `SystemMessage` is prioritized during eviction. However, **the system message still consumes tokens**: the application must include it in the input budget rather than treating it as free.
 
-## 10. Theo dõi token thực tế bằng ChatResponse
+## 10. Tracking Actual Tokens with ChatResponse
 
-Spring AI cung cấp metadata usage do model/provider trả về. Trong phiên bản hỗ trợ, bạn có thể lấy `ChatResponse` từ `ChatClient`:
+Spring AI exposes usage metadata returned by the model/provider. In supported versions, you can obtain `ChatResponse` from `ChatClient`:
 
 ~~~java
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.metadata.Usage;
 
 ChatResponse response = chatClient.prompt()
-    .user("Tóm tắt ba quyết định quan trọng gần đây.")
+    .user("Summarize the three key recent decisions.")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .chatResponse();
@@ -459,198 +459,197 @@ if (response != null
 }
 ~~~
 
-Một số model/provider không gửi đủ trường usage hoặc báo cáo theo cách riêng. Với tool calling, usage của phản hồi `ChatClient` có thể tổng hợp qua nhiều lần gọi model. **Usage đo token đã sử dụng sau request**, không phải bộ kiểm tra token trước khi gửi.
+Some models/providers do not populate all usage fields or report them differently. With tool calling, `ChatClient` response usage may aggregate across multiple model invocations. **Usage measures tokens consumed after a request**, not a pre-send token validator.
 
-Hãy đo ít nhất:
+Measure at least:
 
-| Chỉ số | Giá trị của việc quan sát |
+| Metric | Value of observing |
 |---|---|
-| `promptTokens` | Input thực tế tăng bao nhiêu theo số message/RAG |
-| `completionTokens` | Phần output đã sinh |
-| `totalTokens` | Tổng tiêu thụ liên quan tới chi phí |
-| Số message đưa vào prompt | Kiểm tra chính sách cắt đã áp dụng |
-| Số turn trọn vẹn còn giữ | Phát hiện ranh giới bị hỏng |
-| Số tài liệu RAG và tổng độ dài | Đánh giá phần ngân sách ngoài lịch sử |
-| Tỷ lệ request vượt context limit | Phát hiện ước lượng quá lạc quan |
-| Độ chính xác các câu hỏi phụ thuộc lịch sử | Chỉ ra tình huống cắt quá mạnh |
+| `promptTokens` | How much actual input grows with message/RAG counts |
+| `completionTokens` | Amount of generated output |
+| `totalTokens` | Total consumption linked to cost |
+| Messages included in prompt | Verify applied trimming policy |
+| Intact turns retained | Detect broken boundaries |
+| RAG document count and total length | Assess budget outside history |
+| Rate of requests exceeding context limit | Spot overly optimistic estimates |
+| Accuracy on history-dependent questions | Identify overly aggressive trimming |
 
-### Điều cần tránh khi log
+### What to Avoid Logging
 
-Không in toàn bộ prompt, nội dung message hay tool response vào log tập trung nếu chúng có thể chứa thông tin cá nhân hoặc bí mật. Nên ghi token counts, số lượt bị loại, conversation ID đã được che/băm phù hợp và mã truy vết được kiểm soát.
+Never print entire prompts, message contents, or tool responses into centralized logs if they may contain personal data or secrets. Log token counts, evicted turn counts, appropriately masked/hashed conversation IDs, and controlled trace IDs.
 
-## 11. Cắt ngữ cảnh khác xóa dữ liệu gốc
+## 11. Trimming Context vs. Deleting Original Data
 
-Có hai câu hỏi hoàn toàn khác nhau:
+There are two completely different questions:
 
-1. **Hôm nay model cần thấy gì?** → context view/window của lần gọi.
-2. **Ứng dụng cần lưu gì để ngày mai tra cứu, hỗ trợ, kiểm toán hoặc xóa theo yêu cầu?** → chính sách transcript/session repository.
+1. **What does the model need to see today?** → the call's context view/window.
+2. **What does the application need to store for tomorrow's lookup, support, auditing, or deletion on request?** → transcript/session repository policy.
 
-Với `MessageWindowChatMemory`, eviction có thể ghi trạng thái bộ nhớ đã cắt xuống `ChatMemoryRepository`. Nếu repository chỉ còn cửa sổ hiện tại, tăng `maxMessages` về sau **không tự khôi phục được** những message từng bị loại.
+With `MessageWindowChatMemory`, eviction can persist the trimmed memory state to `ChatMemoryRepository`. If the repository only retains the current window, increasing `maxMessages` later **cannot restore** previously evicted messages.
 
-Nếu cần cả hai khả năng:
+If both capabilities are needed:
 
 ~~~text
-        Một cuộc trò chuyện
+        A conversation
                 |
         +-------+---------+
         |                 |
         v                 v
-  Lưu transcript     Chọn context cho LLM
-  đầy đủ có quyền    (window/turn/token)
-  và retention          |
-        |               +--> ChatMemory / Advisor
-        |               +--> Summary / RAG
+  Store full transcript   Select context for LLM
+  with permissions &      (window/turn/token)
+  retention               |
+        |                 +--> ChatMemory / Advisor
+        |                 +--> Summary / RAG
         v
-  Kho dữ liệu riêng
+  Separate data store
 ~~~
 
-Ở dòng Spring AI **2.1+**, **Session Memory** được thiết kế như log sự kiện append-only, trong đó window/compaction tạo **view** phục vụ prompt mà không nhất thiết xóa toàn bộ lịch sử gốc. Điều này phù hợp với hệ thống phải giữ transcript và muốn quản lý context window linh hoạt.
+In the Spring AI **2.1+** line, **Session Memory** is designed as an append-only event log where windowing/compaction creates a **view** for prompts without necessarily deleting the full original history. This fits systems that must keep transcripts while managing the context window flexibly.
 
-### Lưu ý Session Memory không giải quyết mọi giới hạn
+### Note That Session Memory Does Not Solve Every Limit
 
-- Một view vẫn có thể dài hơn context limit nếu không đo token.
-- Tóm tắt vẫn có thể bỏ mất chi tiết cần thiết.
-- Lưu transcript lâu dài cần chính sách phân quyền, retention và xóa dữ liệu.
-- Tool output và các event phức tạp vẫn cần cấu trúc turn được bảo toàn.
-- Một câu trả lời luôn phải được đánh giá trên chất lượng thực, không chỉ tổng token.
+- A view can still exceed the context limit if tokens are not measured.
+- Summarization can still drop necessary details.
+- Long-term transcript storage requires authorization, retention, and deletion policies.
+- Tool outputs and complex events still require turn structure preservation.
+- An answer must always be evaluated on actual quality, not merely total tokens.
 
-## 12. Vai trò của tóm tắt và Vector Store
+## 12. Role of Summarization and Vector Store
 
-Ba phương án thường phối hợp để vừa tiết kiệm token vừa hạn chế mất thông tin:
+Three approaches are commonly combined to save tokens while minimizing information loss:
 
-| Phương án | Cách chọn nội dung | Phù hợp nhất |
+| Approach | Content selection method | Best suited for |
 |---|---|---|
-| **Recent-window** | Giữ các lượt mới nhất | “Tôi vừa nói gì?” hoặc bước tiếp theo của tác vụ |
-| **Summary/compaction** | Rút lịch sử thành các quyết định, yêu cầu, trạng thái | Hội thoại dài cần mạch chính |
-| **Vector retrieval** | Tìm đoạn liên quan ngữ nghĩa với câu hỏi hiện tại | Dữ kiện cũ xuất hiện từ nhiều lượt trước |
+| **Recent-window** | Keeps the latest turns | “What did I just say?” or immediate next task steps |
+| **Summary/compaction** | Condenses history into decisions, requirements, state | Long conversations needing the main thread |
+| **Vector retrieval** | Finds passages semantically related to current question | Older facts from many turns ago |
 
-Ví dụ, trong phiên học Java kéo dài một tháng:
+For example, in a month-long Java study session:
 
-- Cửa sổ gần nhất lưu ba lượt hỏi đáp cuối về Spring Security.
-- Summary ghi lại mục tiêu học, tiến độ và những quyết định đang có hiệu lực.
-- Vector Store giúp tìm thông tin “người dùng học tối thứ Ba” khi câu hỏi hiện tại liên quan.
+- The recent window keeps the last three Q&A turns on Spring Security.
+- A summary records learning goals, progress, and active decisions.
+- A Vector Store helps locate “the user studies on Tuesday nights” when relevant to the current question.
 
-**VectorStoreChatMemoryAdvisor** có cơ chế lấy ký ức theo độ tương đồng, không nhất thiết theo ranh giới lượt hay thời gian. Top K của truy xuất vector **không thay cho giới hạn token**: K nhỏ vẫn có thể lấy các đoạn rất dài.
+**VectorStoreChatMemoryAdvisor** retrieves memories by similarity, not necessarily by turn boundaries or recency. Vector retrieval's top K **does not replace token limits**: a small K can still pull very long passages.
 
-Khi kết hợp nhiều Advisor, phải chú ý **thứ tự xử lý** và đo kích thước của **prompt cuối cùng**. Nếu RAG hoặc bộ nhớ ngữ nghĩa bổ sung dữ liệu sau bước trimming, prompt có thể lại vượt ngân sách.
+When combining multiple Advisors, pay attention to **execution order** and measure the **final prompt** size. If RAG or semantic memory adds data after your trimming step, the prompt can exceed the budget again.
 
-### Tóm tắt có thể làm mất ngữ nghĩa gì?
+### What Meaning Can Summarization Lose?
 
-Câu gốc: “Tôi rảnh 35 phút mỗi tối, trừ thứ Sáu chỉ có 10 phút.”
+Original sentence: “I am free 35 minutes every evening, except Friday when I only have 10 minutes.”
 
-Tóm tắt thiếu chính xác: “Người dùng rảnh 35 phút mỗi tối.”
+Inaccurate summary: “User is free 35 minutes every evening.”
 
-Lỗi này làm mất **ngoại lệ thứ Sáu**, dù số token giảm. Vì vậy cần các bài kiểm thử tóm tắt giữ nguyên ngoại lệ, ràng buộc, số liệu, nguồn và thời điểm hiệu lực.
+This error drops the **Friday exception**, even though token count decreases. Therefore, test summarization to ensure it preserves exceptions, constraints, numbers, sources, and effective timestamps.
 
-## 13. Quyền riêng tư, chi phí và tính nhất quán
+## 13. Privacy, Cost, and Consistency
 
-**Quyền riêng tư.** Chỉ truy xuất memory theo `conversationId` đã được kiểm tra quyền ở phía server. Khi lấy summary, transcript hoặc Vector Store, phải kiểm tra owner/tenant và phạm vi được phép trước khi đưa dữ liệu vào prompt. Thu gọn token **không** biến dữ liệu nhạy cảm thành vô hại; summary và embedding cũng có thể chứa thông tin cần bảo vệ.
+**Privacy.** Only retrieve memory for a `conversationId` whose permissions were verified server-side. When fetching summaries, transcripts, or Vector Store items, check owner/tenant and allowed scope before placing data into a prompt. Token reduction **does not** render sensitive data harmless; summaries and embeddings can also contain protected information.
 
-**Chi phí.** Gửi nhiều lịch sử hoặc RAG tăng token input; tóm tắt/embedding lại phát sinh chi phí xử lý riêng. Cần đo **tổng chi phí của cả pipeline** thay vì chỉ so promptTokens của một lời gọi. Ví dụ, nếu một phép tóm tắt tốn 2.000 token nhưng chỉ tiết kiệm 50 token ở một lượt đơn lẻ, lợi ích phụ thuộc việc bản tóm tắt còn được tái sử dụng bao nhiêu lần.
+**Cost.** Sending extensive history or RAG increases input tokens; summarization/embedding incurs its own processing costs. Measure **total cost across the entire pipeline** rather than comparing only `promptTokens` of one call. For example, if a summarization step costs 2,000 tokens yet saves only 50 tokens on a single turn, net benefit depends on how many times that summary is reused.
 
-**Tính nhất quán.** Hai request cùng conversation ID chạy đồng thời có thể cùng lấy view cũ rồi cập nhật bộ nhớ theo những thứ tự khác nhau. Trimming và `saveAll` ghi thay thế trong repository truyền thống có thể tạo điều kiện mất cập nhật nếu không có chiến lược đồng bộ. Ở hệ nhiều instance, cân nhắc lock/lease, versioning hoặc xử lý tuần tự theo conversation ID.
+**Consistency.** Two concurrent requests with the same conversation ID can both read the old view and update memory in different orders. Trimming and overwriting `saveAll` in traditional repositories can create lost-update conditions without synchronization. In multi-instance systems, consider locks/leases, versioning, or serializing per conversation ID.
 
-**An toàn prompt.** Nội dung tool output và tài liệu RAG có thể là dữ liệu không đáng tin cậy. Không vì thiếu token mà xóa các ranh giới chỉ dẫn/dữ liệu hay ghép tool output thành chỉ dẫn system. Giữ phân quyền, nguyên tắc thực thi công cụ và cách biểu diễn role an toàn.
+**Prompt safety.** Tool outputs and RAG documents may contain untrusted data. Never remove instruction/data boundaries or merge tool outputs into system instructions just because tokens are scarce. Maintain authorization, tool execution principles, and safe role representations.
 
-**Retention.** Giới hạn context không phải là chính sách xóa dữ liệu. Khi có yêu cầu xóa hội thoại, xác định và xử lý cả memory repository, transcript, bản tóm tắt, cache, vector embeddings và các bản sao theo chính sách áp dụng.
+**Retention.** Context limits are not data deletion policies. Upon a conversation deletion request, identify and process the memory repository, transcripts, summaries, caches, vector embeddings, and replicas according to applicable policy.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `maxMessages=10` nhưng model vẫn báo quá dài | Một hoặc vài message dài; RAG, tool schema chiếm nhiều token | Đo budget token cuối cùng, giảm RAG/tool output hoặc chọn model phù hợp |
-| Chỉ còn 7 message dù `maxMessages=8` | Cắt tới ranh giới turn tiếp theo | Đây có thể là hành vi đúng; kiểm tra vị trí UserMessage |
-| Mô hình không hiểu tool response | Cắt giữa tool call và tool response | Loại cả turn hoặc quản lý context theo cấu trúc tool |
-| Một turn quá lớn, bộ nhớ dường như trống | Giới hạn message nhỏ hơn số message của turn | Tăng hợp lý maxMessages, rút gọn tool output, dùng Session Memory |
-| ChatMemoryRepository không còn message cũ | Window eviction đã loại chúng | Lưu transcript riêng hoặc dùng kiến trúc session log |
-| Đã đo token mà vẫn vượt giới hạn | Đếm trước khi Advisor RAG thêm tài liệu hoặc tokenizer sai | Đo tại thời điểm cuối, có safety margin |
-| Mô hình “quên” dữ kiện quan trọng | Dữ kiện đã nằm ngoài recent window | Tóm tắt có kiểm chứng hoặc truy xuất vector theo quyền |
-| Tóm tắt trả dữ kiện sai | Lược mất số, ngoại lệ hoặc cập nhật mới | Giữ nguồn và thời điểm, kiểm tra chất lượng summary |
-| Request bị lộ dữ liệu của hội thoại khác | Dùng ID sai hoặc chưa xác minh ownership | Kiểm tra quyền trước khi gọi ChatClient/Advisor |
-| Usage thấp nhưng chi phí tổng cao | Bỏ qua chi phí embedding/tóm tắt và các model calls do tools | Quan sát toàn pipeline |
-| Số message ít hơn UI | Context view khác full transcript | Tách lưu trữ lịch sử và cửa sổ |
-| Thứ tự chat sai khi có concurrency | Hai request ghi cùng conversation ID | Đồng bộ hoặc versioning theo ID |
+| `maxMessages=10` yet model still says too long | One or more long messages; RAG or tool schemas take many tokens | Measure final token budget, reduce RAG/tool output, or pick a suitable model |
+| Only 7 messages left despite `maxMessages=8` | Shifted cut to next turn boundary | Likely expected behavior; check UserMessage positions |
+| Model fails to understand tool response | Cut between tool call and tool response | Drop the entire turn or manage context by tool structure |
+| One turn is huge, memory appears empty | Message limit smaller than messages in that turn | Increase maxMessages reasonably, trim tool output, use Session Memory |
+| ChatMemoryRepository lacks old messages | Window eviction removed them | Store transcripts separately or use a session log architecture |
+| Measured tokens yet still exceeded limit | Counted before RAG Advisor added docs or wrong tokenizer | Measure at the final point, with a safety margin |
+| Model “forgets” important facts | Facts fell outside recent window | Use verified summaries or permission-filtered vector retrieval |
+| Summary returns wrong facts | Omitted numbers, exceptions, or newer updates | Keep sources and timestamps, test summary quality |
+| Request leaks another conversation's data | Wrong ID used or ownership unverified | Verify permissions before calling ChatClient/Advisors |
+| Low usage yet high total cost | Ignored embedding/summarization costs and tool-triggered model calls | Observe the full pipeline |
+| Fewer messages than UI shows | Context view differs from full transcript | Separate history storage from the prompt window |
+| Wrong chat order under concurrency | Two requests writing same conversation ID | Synchronize or version by ID |
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài A — Đếm message và turn
+### Exercise A — Counting Messages and Turns
 
-Tạo lịch sử gồm 1 system message, 2 lượt hỏi đáp bình thường, 1 lượt có tool calling gồm 4 message và 1 lượt hỏi đáp cuối. Đếm riêng:
+Create a history with 1 system message, 2 normal Q&A turns, 1 tool-calling turn with 4 messages, and 1 final Q&A turn. Separately count:
 
-- Tổng message.
-- Số turn.
-- Số token giả định nếu biết kích thước từng message.
-- Số lần gọi model có thể xảy ra khi tool calling.
+- Total messages.
+- Number of turns.
+- Assumed tokens if individual message sizes are known.
+- Number of model calls that may occur during tool calling.
 
-Sau đó đặt `maxMessages(8)` và giải thích vì sao cắt theo ranh giới có thể giữ lại **7 message** thay vì đúng 8 trong ví dụ ở mục 5.
+Then set `maxMessages(8)` and explain why boundary trimming can leave **7 messages** instead of exactly 8, as in Section 5's example.
 
-**Tiêu chí đạt:** chỉ ra được `AssistantMessage` đầu tiên của vùng cắt thô không phải điểm bắt đầu một turn.
+**Pass criterion:** show that the first `AssistantMessage` in the raw cut region is not a valid turn start.
 
-### Bài B — Thử trực tiếp MessageWindowChatMemory
+### Exercise B — Testing MessageWindowChatMemory Directly
 
-Dùng code ở mục 9 để thêm 3 lượt vào memory với `maxMessages(5)`. Đọc `memory.get(id)` và xác nhận số message còn lại. Thêm một `SystemMessage`, tạo đủ lượt để cần eviction rồi quan sát việc giữ system message.
+Use the code in Section 9 to add 3 turns into memory with `maxMessages(5)`. Read `memory.get(id)` and confirm the remaining message count. Add a `SystemMessage`, add enough turns to trigger eviction, and observe how the system message is retained.
 
-**Tiêu chí đạt:** không giả định “mỗi lần thêm đúng một message là một turn”; biết cách kiểm tra ranh giới thực tế.
+**Pass criterion:** do not assume “each added message equals one turn”; verify actual boundaries.
 
-### Bài C — Thiết kế ngân sách token
+### Exercise C — Designing a Token Budget
 
-Cho contextLimit = 2.048, history = 830, system/tool khác = 160, RAG = 650, user = 120, output reserve = 400 và buffer = 150.
+Given contextLimit = 2,048, history = 830, other system/tools = 160, RAG = 650, user = 120, output reserve = 400, and buffer = 150.
 
-1. Tính tổng token dự kiến.
-2. Xác định mức vượt ngân sách.
-3. Đề xuất ít nhất **hai phương án**: giảm RAG hoặc loại nguyên turn cũ.
-4. Đánh giá chi phí về độ chính xác của từng phương án.
-5. Viết pseudocode chọn suffix gồm các turn nguyên vẹn theo budget.
+1. Compute projected total tokens.
+2. Determine the budget overrun.
+3. Propose at least **two options**: reducing RAG or dropping complete older turns.
+4. Evaluate the accuracy cost of each option.
+5. Write pseudocode selecting a suffix of intact turns within budget.
 
-**Tiêu chí đạt:** tổng đúng **2.310 token**, vượt **262 token**, và giải pháp không cắt nửa lượt.
+**Pass criterion:** exact total **2,310 tokens**, overrun **262 tokens**, and solution never cuts mid-turn.
 
-### Bài D — Theo dõi usage của ChatClient
+### Exercise D — Monitoring ChatClient Usage
 
-Tạo ChatClient có `MessageChatMemoryAdvisor` và repository test. Dùng conversation ID ổn định, chạy vài request với độ dài user prompt khác nhau và lấy `ChatResponse` cùng `getMetadata().getUsage()`.
+Create a ChatClient with `MessageChatMemoryAdvisor` and a test repository. Using a stable conversation ID, run several requests with varying user prompt lengths and inspect `ChatResponse` with `getMetadata().getUsage()`.
 
-Ghi lại: `promptTokens`, `completionTokens`, `totalTokens`, số message đang được giữ, sự xuất hiện của RAG documents và độ trễ. Không lưu toàn văn dữ liệu người dùng vào log.
+Record: `promptTokens`, `completionTokens`, `totalTokens`, retained message count, presence of RAG documents, and latency. Do not log full user text.
 
-**Tiêu chí đạt:** thấy rõ `maxMessages` không tạo giới hạn token cứng và usage sau request không thay cho kiểm tra trước request.
+**Pass criterion:** clearly demonstrate that `maxMessages` does not enforce a hard token cap and post-request usage does not replace pre-request checks.
 
-### Bài E — Thông tin quan trọng ngoài cửa sổ
+### Exercise E — Important Information Outside the Window
 
-Người dùng nói “tối thứ Sáu chỉ có 10 phút” ở một lượt sớm. Trò chuyện nhiều lượt sau đó, yêu cầu mô hình lên kế hoạch cho thứ Sáu. So sánh ba phương án:
+The user says “Friday evening I only have 10 minutes” in an early turn. Several turns later, ask the model to plan Friday's schedule. Compare three options:
 
-1. Recent window thuần túy.
-2. Recent window cộng summary giữ ngoại lệ thứ Sáu.
-3. Recent window cộng Vector Store retrieval.
+1. Pure recent window.
+2. Recent window plus a summary retaining the Friday exception.
+3. Recent window plus Vector Store retrieval.
 
-**Tiêu chí đạt:** nêu được ưu/nhược điểm về độ chính xác, riêng tư, chi phí và khả năng truy xuất dữ kiện cũ.
+**Pass criterion:** articulate pros/cons across accuracy, privacy, cost, and ability to retrieve older facts.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `maxMessages(20)` không có nghĩa là 20 lượt hội thoại?
-2. Khi tool call tạo thêm nhiều message, cắt ở giữa lượt có rủi ro gì?
-3. Theo Spring AI 2.x, eviction của `MessageWindowChatMemory` xử lý `SystemMessage` và turn boundary ra sao?
-4. Nếu một turn có nhiều message hơn `maxMessages`, chuyện gì có thể xảy ra?
-5. Ngân sách token phải trừ những khoản nào trước khi dành chỗ cho lịch sử?
-6. Vì sao một phép đếm token theo ký tự có thể sai trên tiếng Việt/JSON/code?
-7. `ChatResponse.getMetadata().getUsage()` giúp đo điều gì, và tại sao nó không đủ để ngăn lỗi trước request?
-8. Vector Store top K có thay thế kiểm soát token hoặc bảo toàn thứ tự turn không?
-9. Lưu `ChatMemoryRepository` bền vững có chắc chắn giữ toàn bộ transcript không?
-10. Session Memory thay đổi quan hệ giữa event log và context view như thế nào?
-11. Nếu summary bỏ mất một ngoại lệ thời gian, ứng dụng nên xử lý ra sao?
-12. Vì sao trimming không thay thế việc kiểm tra owner/tenant cho conversation ID?
+1. Why does `maxMessages(20)` not mean 20 conversation turns?
+2. When a tool call creates multiple extra messages, what is the risk of cutting mid-turn?
+3. In Spring AI 2.x, how does `MessageWindowChatMemory` eviction handle `SystemMessage` and turn boundaries?
+4. If one turn has more messages than `maxMessages`, what can happen?
+5. Which allocations must a token budget subtract before reserving room for history?
+6. Why can character-based token counting be inaccurate on Vietnamese/JSON/code?
+7. What does `ChatResponse.getMetadata().getUsage()` measure, and why is it insufficient to prevent pre-request failures?
+8. Does Vector Store top K replace token control or preserve turn order?
+9. Does persisting `ChatMemoryRepository` guarantee keeping the entire transcript?
+10. How does Session Memory change the relationship between the event log and the context view?
+11. If a summary drops a time exception, how should the application handle it?
+12. Why does trimming not replace owner/tenant verification for a conversation ID?
 
-## 16. Tổng kết
+## 16. Summary
 
-**Cắt theo số message** đơn giản và dễ cấu hình bằng `MessageWindowChatMemory.maxMessages(...)`, nhưng **không trực tiếp giới hạn token**. **Cắt theo token** phản ánh sức chứa thực của model hơn, song đòi hỏi tokenizer/ước lượng phù hợp và kiểm tra toàn bộ request, gồm system prompt, tool schemas, RAG, current user, output reserve và safety margin. **Cắt theo ranh giới turn** giữ nguyên mạch câu hỏi–trả lời–công cụ, tránh tạo một lịch sử bắt đầu bằng đoạn phản hồi rời rạc.
+**Trimming by message count** is simple and easy to configure via `MessageWindowChatMemory.maxMessages(...)`, yet **does not directly limit tokens**. **Trimming by token count** better reflects actual model capacity, but requires a suitable tokenizer/estimator and checking the entire request—including system prompt, tool schemas, RAG, current user input, output reserve, and safety margin. **Trimming by turn boundaries** keeps Q&A–tool chains intact and avoids starting history with a dangling reply.
 
-Trong Spring AI 2.x, `MessageWindowChatMemory` kết hợp trần số message với turn-boundary eviction và bảo toàn `SystemMessage`; số message cuối cùng có thể **thấp hơn** `maxMessages`. Với hệ thực tế, nên kết hợp **context view có ranh giới lượt + token budget cuối cùng + lựa chọn thông tin phù hợp**, đồng thời lưu transcript/sự kiện riêng nếu nghiệp vụ cần lịch sử đầy đủ.
+In Spring AI 2.x, `MessageWindowChatMemory` combines a message-count ceiling with turn-boundary eviction and `SystemMessage` preservation; the resulting message count may be **lower** than `maxMessages`. In real systems, combine a **turn-bounded context view + final token budget + appropriate information selection**, while storing transcripts/events separately if the business requires full history.
 
-**Ngân sách ngữ cảnh là quyết định kỹ thuật lẫn sản phẩm**: giảm token phải được cân bằng với độ chính xác, quyền riêng tư, chi phí, độ trễ và tính nhất quán. Ứng dụng mới trên Spring AI 2.1+ nên xem xét **Session Memory** để tách log hội thoại khỏi view của prompt, mà vẫn triển khai kiểm tra token và phân quyền tường minh.
+**Context budgeting is both a technical and product decision**: reducing tokens must be balanced against accuracy, privacy, cost, latency, and consistency. New applications on Spring AI 2.1+ should consider **Session Memory** to decouple conversation logs from prompt views, while still implementing explicit token checks and authorization.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory`, default 20 message, system message, turn-boundary eviction và Session Memory.
-- [Spring AI 2.0 Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html): cách cắt toàn lượt, tình huống turn vượt `maxMessages`.
-- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient`, advisor context, và Memory Advisor.
-- [Spring AI Reference — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `Usage.getPromptTokens()`, `getCompletionTokens()` và `getTotalTokens()`.
-- [Spring AI API — Usage](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/metadata/Usage.html): contract metadata usage.
-- [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): Advisor và bổ sung nội dung từ Vector Store vào prompt.
-
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageWindowChatMemory`, 20-message default, system messages, turn-boundary eviction, and Session Memory.
+- [Spring AI 2.0 Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html): whole-turn eviction and cases where a turn exceeds `maxMessages`.
+- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient`, advisor context, and Memory Advisors.
+- [Spring AI Reference — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `Usage.getPromptTokens()`, `getCompletionTokens()`, and `getTotalTokens()`.
+- [Spring AI API — Usage](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/metadata/Usage.html): usage metadata contract.
+- [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): Advisors and injecting Vector Store content into prompts.

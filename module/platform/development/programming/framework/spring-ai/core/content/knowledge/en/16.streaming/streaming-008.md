@@ -1,82 +1,82 @@
-# Hủy yêu cầu, ngắt kết nối và giải phóng tài nguyên
+# Request Cancellation, Disconnection, and Resource Release
 
-Streaming trong Spring AI cho phép ứng dụng nhận nội dung model sinh ra theo từng phần thay vì chờ toàn bộ câu trả lời. Khi người dùng đóng trang, trình duyệt hủy request, mạng bị ngắt hoặc server áp dụng timeout, luồng không còn người nhận kết quả. Nếu ứng dụng tiếp tục giữ kết nối tới provider, giữ buffer hoặc giữ tài nguyên dành riêng cho request, hệ thống có thể tốn chi phí và tài nguyên cho một tác vụ không còn hữu ích.
+Streaming in Spring AI lets an application receive model-generated content incrementally instead of waiting for the entire answer. When a user closes a page, the browser aborts a request, the network drops, or the server enforces a timeout, the stream no longer has a consumer for its result. If the application keeps holding the provider connection, buffers, or per-request resources, the system can waste cost and resources on work that is no longer useful.
 
-Trong Spring WebFlux và Reactor, việc hủy subscription được biểu diễn bằng tín hiệu cancellation. Tín hiệu này có thể lan ngược qua chuỗi reactive tới publisher nguồn. Spring AI adapter và HTTP client quyết định mức độ cancellation có thể dừng request đang gửi tới provider. Vì vậy, ứng dụng cần thiết kế luồng để xử lý cancellation, giải phóng tài nguyên, phân biệt kết quả hoàn tất với kết quả dở dang và kiểm thử hành vi khi subscriber hủy.
+In Spring WebFlux and Reactor, cancelling a subscription is represented by a cancellation signal. This signal can propagate upstream through the reactive chain to the source publisher. The Spring AI adapter and HTTP client determine the extent to which cancellation can stop the in-flight request to the provider. Therefore, applications must design streams to handle cancellation, release resources, distinguish complete results from unfinished ones, and test behavior when a subscriber cancels.
 
-Bài học này tập trung vào vòng đời của một stream, cách xử lý khi client disconnect, cách dùng `doOnCancel`, `doFinally` và `usingWhen`, cùng các lưu ý về timeout, backpressure, persistence và quan sát vận hành.
+This lesson focuses on the lifecycle of a stream, handling client disconnects, using `doOnCancel`, `doFinally`, and `usingWhen`, as well as considerations around timeouts, backpressure, persistence, and runtime observability.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vòng đời subscription của một luồng streaming trong Reactor.
-- Phân biệt complete, error và cancel.
-- Giải thích cancellation khi client ngắt kết nối trong Spring WebFlux.
-- Dùng `doOnCancel` và `doFinally` để quan sát vòng đời request.
-- Giải phóng tài nguyên đồng bộ và bất đồng bộ đúng cách.
-- Kết hợp timeout, cancellation và xử lý lỗi mà không giữ tài nguyên thừa.
-- Tránh lưu kết quả stream chưa hoàn tất như một câu trả lời hoàn chỉnh.
-- Kiểm thử cancellation, cleanup, disconnect và nhiều request đồng thời.
+- Describe the subscription lifecycle of a streaming flow in Reactor.
+- Distinguish complete, error, and cancel signals.
+- Explain cancellation when a client disconnects in Spring WebFlux.
+- Use `doOnCancel` and `doFinally` to observe the request lifecycle.
+- Release synchronous and asynchronous resources properly.
+- Combine timeouts, cancellation, and error handling without retaining excess resources.
+- Avoid saving unfinished stream results as complete answers.
+- Test cancellation, cleanup, disconnects, and concurrent requests.
 
-## 1. Vòng đời của một stream
+## 1. Lifecycle of a Stream
 
-### Từ request đến subscription
+### From Request to Subscription
 
-Với `ChatClient`, có thể yêu cầu nội dung theo luồng bằng `.stream().content()`. Với `ChatModel`, có thể dùng `chatModel.stream(prompt)` để nhận các `ChatResponse` theo từng phần, tùy adapter và phiên bản hỗ trợ.
+With `ChatClient`, you can request streaming content using `.stream().content()`. With `ChatModel`, you can use `chatModel.stream(prompt)` to receive `ChatResponse` elements incrementally, depending on the adapter and version support.
 
-Một luồng đơn giản:
+A simple flow:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant Server as Spring WebFlux
     participant Reactor as Flux pipeline
     participant AI as Spring AI adapter
     participant Provider as Model provider
     Browser->>Server: HTTP request
     Server->>Reactor: Subscribe
-    Reactor->>AI: Yêu cầu stream
-    AI->>Provider: Gửi prompt
+    Reactor->>AI: Request stream
+    AI->>Provider: Send prompt
     Provider-->>AI: Chunk 1, chunk 2, ...
     AI-->>Reactor: onNext(chunk)
-    Reactor-->>Server: Phát nội dung
+    Reactor-->>Server: Emit content
     Server-->>Browser: Stream response
     Browser-->>Server: Disconnect / cancel
     Server->>Reactor: Cancel subscription
-    Reactor->>AI: Lan truyền cancellation
-    AI->>Provider: Hủy request nếu transport hỗ trợ
+    Reactor->>AI: Propagate cancellation
+    AI->>Provider: Cancel request if transport supports it
 ```
 
-`Flux` mô tả một chuỗi phần tử bất đồng bộ. Khi có subscriber, pipeline bắt đầu xử lý theo cơ chế của publisher. Subscriber có thể nhận dữ liệu, nhận lỗi, nhận tín hiệu hoàn tất hoặc hủy subscription trước khi hoàn tất.
+`Flux` describes an asynchronous sequence of elements. When subscribed to, the pipeline starts executing according to the publisher's mechanism. The subscriber may receive data, receive an error, receive a completion signal, or cancel the subscription before completion.
 
-### Ba tín hiệu kết thúc cần phân biệt
+### Three Terminal Signals to Distinguish
 
-| Tín hiệu | Ý nghĩa | Hành động thường phù hợp |
+| Signal | Meaning | Typical Appropriate Action |
 |---|---|---|
-| `ON_COMPLETE` | Publisher kết thúc bình thường | Đánh dấu stream hoàn tất, chốt kết quả nếu hợp lệ |
-| `ON_ERROR` | Publisher kết thúc do lỗi | Ghi nhận lỗi, giải phóng tài nguyên, đánh dấu thất bại |
-| `CANCEL` | Subscriber không muốn nhận tiếp dữ liệu | Dừng công việc có thể dừng, giải phóng tài nguyên, không coi kết quả là hoàn chỉnh |
+| `ON_COMPLETE` | Publisher terminated normally | Mark stream complete, finalize result if valid |
+| `ON_ERROR` | Publisher terminated with an error | Log error, release resources, mark failure |
+| `CANCEL` | Subscriber no longer wants further data | Stop stoppable work, release resources, do not treat result as complete |
 
-Cancellation không nhất thiết là một exception được gửi xuống subscriber. Nó là tín hiệu điều khiển từ phía downstream về upstream. Vì vậy, không thể chỉ dựa vào `onError` hoặc `onComplete` để phát hiện mọi trường hợp người dùng rời đi.
+Cancellation is not necessarily an exception sent down to the subscriber. It is a control signal sent from downstream to upstream. Consequently, you cannot rely solely on `onError` or `onComplete` to detect every case where a user leaves.
 
-### Cancellation có thể đến từ đâu?
+### Where Can Cancellation Originate?
 
-- Người dùng đóng tab hoặc điều hướng sang trang khác.
-- Frontend chủ động abort `fetch` hoặc hủy subscription.
-- Trình duyệt mất mạng hoặc thiết bị chuyển mạng.
-- Reverse proxy hoặc load balancer đóng kết nối.
-- Một operator như `timeout`, `take` hoặc `switchMap` hủy upstream.
-- Code phía server gọi `Disposable.dispose()` trên subscription do chính nó quản lý.
-- Ứng dụng đóng hoặc hủy tác vụ theo chính sách vận hành.
+- User closes the tab or navigates to another page.
+- Frontend explicitly aborts `fetch` or cancels the subscription.
+- Browser loses connectivity or device switches networks.
+- Reverse proxy or load balancer closes the connection.
+- An operator such as `timeout`, `take`, or `switchMap` cancels upstream.
+- Server-side code calls `Disposable.dispose()` on a subscription it manages directly.
+- The application shuts down or cancels tasks per operational policy.
 
-Không phải mọi cancellation đều có nghĩa người dùng chủ động bấm nút dừng. Khi quan sát, nên ghi nhận loại tín hiệu và request ID; nếu cần biết nguyên nhân cụ thể, ứng dụng phải có metadata riêng từ tầng HTTP hoặc use case.
+Not every cancellation means the user explicitly clicked a stop button. When observing, record the signal type and request ID; if you need the specific cause, the application needs separate metadata from the HTTP layer or use case.
 
-## 2. Client disconnect trong Spring WebFlux
+## 2. Client Disconnect in Spring WebFlux
 
-Khi controller WebFlux trả về `Flux`, framework đăng ký và quản lý subscription để ghi dữ liệu ra HTTP response. Nếu kết nối client bị đóng và server phát hiện được, subscription gắn với response có thể bị hủy. Cancellation sau đó được lan truyền qua reactive pipeline.
+When a WebFlux controller returns a `Flux`, the framework subscribes and manages the subscription to write data to the HTTP response. If the client connection closes and the server detects it, the subscription bound to the response can be cancelled. Cancellation then propagates through the reactive pipeline.
 
-Ví dụ controller trả stream:
+Example controller returning a stream:
 
 ```java
 @RestController
@@ -95,46 +95,46 @@ public class AssistantController {
 }
 ```
 
-Controller chỉ trả về publisher. Không gọi `subscribe()` thủ công và không dùng `block()` để chờ kết quả. Khi tự subscribe bên trong controller, ứng dụng tách công việc khỏi vòng đời HTTP request; framework không còn quản lý subscription đó theo cùng cách và client disconnect có thể không hủy tác vụ nền.
+The controller simply returns the publisher. Do not call `subscribe()` manually and do not use `block()` to wait for results. Subscribing manually inside a controller detaches the work from the HTTP request lifecycle; the framework no longer manages that subscription the same way, and client disconnects may fail to cancel the background work.
 
-### Không phải disconnect nào cũng được phát hiện tức thì
+### Not Every Disconnect Is Detected Immediately
 
-Server có thể chỉ biết client đã rời đi khi lần ghi tiếp theo thất bại hoặc TCP/proxy phát hiện kết nối đóng. Mạng trung gian có thể giữ kết nối thêm một khoảng thời gian. Vì vậy:
+The server may only discover that the client left when the next write fails or TCP/proxy detects a closed connection. Intermediate networks may keep connections open for a period. Therefore:
 
-- Không dựa vào disconnect làm cơ chế timeout duy nhất.
-- Cấu hình timeout và idle timeout ở các tầng phù hợp.
-- Kiểm tra timeout của reverse proxy/load balancer và server.
-- Theo dõi thời gian từ lúc client rời đi tới lúc cancellation được ghi nhận.
-- Kiểm thử qua đúng kiểu deployment nếu ứng dụng đi qua proxy hoặc gateway.
+- Do not rely on disconnects as your sole timeout mechanism.
+- Configure timeouts and idle timeouts at appropriate layers.
+- Check reverse proxy/load balancer and server timeouts.
+- Monitor the elapsed time between client departure and cancellation recording.
+- Test through the actual deployment topology if the application sits behind a proxy or gateway.
 
-### MVC và WebFlux có vòng đời khác nhau
+### MVC and WebFlux Have Different Lifecycles
 
-Ví dụ trong bài sử dụng Spring WebFlux và Reactor `Flux`. Nếu ứng dụng dùng Spring MVC với `SseEmitter` hoặc cơ chế streaming servlet, callback đóng kết nối và cách cleanup sẽ khác. Không sao chép trực tiếp operator Reactor vào luồng servlet mà không kiểm tra API lifecycle của cơ chế streaming đang dùng.
+The examples in this lesson use Spring WebFlux and Reactor `Flux`. If the application uses Spring MVC with `SseEmitter` or servlet streaming mechanisms, connection-close callbacks and cleanup patterns differ. Do not copy Reactor operators directly into servlet streams without checking the lifecycle API of the streaming mechanism in use.
 
-## 3. Cancellation lan tới provider đến đâu?
+## 3. How Far Does Cancellation Propagate to the Provider?
 
-Reactor có thể hủy subscription upstream, nhưng điều đó không tự động bảo đảm model provider đã dừng tính toán hoặc ngừng tính phí ngay lập tức. Khả năng dừng request phụ thuộc vào:
+Reactor can cancel the upstream subscription, but that does not automatically guarantee the model provider immediately stops computing or stops billing. The ability to stop a request depends on:
 
-- Spring AI provider adapter đang sử dụng.
-- HTTP client và transport hỗ trợ cancel request như thế nào.
-- Request đã được gửi tới provider ở giai đoạn nào.
-- Provider có hỗ trợ hủy generation hoặc đóng stream ở phía server hay không.
-- Proxy/gateway có chuyển tiếp việc đóng kết nối hay tiếp tục xử lý request.
+- Which Spring AI provider adapter is used.
+- How the HTTP client and transport support request cancellation.
+- What stage the request to the provider has reached.
+- Whether the provider supports cancelling generation or closing the stream server-side.
+- Whether proxies/gateways forward connection closure or continue processing the request.
 
-Nếu adapter phản ánh cancellation xuống HTTP transport, kết nối có thể được đóng hoặc request bị hủy. Nếu transport/provider không hỗ trợ hủy generation đã bắt đầu, model có thể tiếp tục xử lý ở phía server dù ứng dụng không còn nhận chunk. Cần kiểm tra tài liệu và hành vi thực tế của adapter/model đang triển khai.
+If the adapter reflects cancellation down to the HTTP transport, the connection may be closed or the request aborted. If the transport/provider does not support cancelling an already-started generation, the model may continue processing server-side even though the application no longer receives chunks. Check the documentation and actual behavior of the adapter/model you deploy.
 
-Do đó, nên phân biệt hai mục tiêu:
+Therefore, distinguish two goals:
 
-1. **Giải phóng tài nguyên phía ứng dụng**: dừng subscription, ngừng xử lý chunk, đóng tài nguyên và không giữ buffer vô ích.
-2. **Dừng generation phía provider**: phụ thuộc khả năng cancellation của adapter, transport và provider.
+1. **Releasing application-side resources**: stopping the subscription, stopping chunk processing, closing resources, and avoiding holding useless buffers.
+2. **Stopping provider-side generation**: depends on the cancellation capabilities of the adapter, transport, and provider.
 
-Ứng dụng có thể bảo đảm mục tiêu thứ nhất trong pipeline của mình; không nên hứa chắc mục tiêu thứ hai nếu chưa xác minh được.
+The application can guarantee the first goal within its pipeline; do not promise the second goal unless verified.
 
-## 4. Dùng `doOnCancel` và `doFinally`
+## 4. Using `doOnCancel` and `doFinally`
 
 ### `doOnCancel`
 
-`doOnCancel(...)` chạy khi subscription bị hủy. Nó phù hợp cho hành động quan sát hoặc cleanup đơn giản, không blocking:
+`doOnCancel(...)` runs when the subscription is cancelled. It is suitable for observation or simple, non-blocking cleanup:
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -146,13 +146,13 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-Trong ứng dụng thực tế, nên ghi request ID, task type và thời gian xử lý thay vì chỉ ghi một dòng log chung. Không ghi câu hỏi hoặc nội dung prompt nếu có thể chứa dữ liệu nhạy cảm.
+In real applications, log the request ID, task type, and processing duration rather than a generic log message alone. Do not log the question or prompt content if it could contain sensitive data.
 
-`doOnCancel` không được gọi khi publisher hoàn tất bình thường hoặc kết thúc bằng lỗi. Vì vậy, nó không thay thế cleanup cần chạy trong mọi đường kết thúc.
+`doOnCancel` is not called when the publisher completes normally or terminates with an error. Hence, it does not replace cleanup that must run on all termination paths.
 
 ### `doFinally`
 
-`doFinally(...)` nhận `SignalType` khi pipeline kết thúc bằng complete, error hoặc cancel. Nó phù hợp để ghi nhận kết quả cuối cùng và thực hiện cleanup đồng bộ, ngắn gọn:
+`doFinally(...)` receives a `SignalType` when the pipeline ends by complete, error, or cancel. It is suitable for recording the final outcome and performing brief, synchronous cleanup:
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -171,13 +171,13 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-`doFinally` có thể chạy cho cả ba trạng thái kết thúc. Callback của nó chạy đồng bộ trên thread đang phát tín hiệu; không thực hiện thao tác blocking hoặc gọi dịch vụ mạng chậm bên trong callback. Nếu cần ghi dữ liệu bất đồng bộ, hãy chuyển event sang cơ chế phù hợp hoặc dùng resource lifecycle operator.
+`doFinally` can run for all three terminal states. Its callback runs synchronously on the thread emitting the signal; do not perform blocking operations or slow network calls inside the callback. If asynchronous persistence is needed, route the event to an appropriate mechanism or use a resource lifecycle operator.
 
-### Vị trí operator ảnh hưởng tín hiệu được quan sát
+### Operator Placement Affects Observed Signals
 
-Các operator có thể thay đổi tín hiệu nhìn thấy ở phía trước và phía sau chúng. Ví dụ, `timeout` có thể hủy upstream rồi phát `TimeoutException` downstream. Một `doFinally` đặt trước `timeout` có thể quan sát `CANCEL`; một `doFinally` đặt sau `timeout` có thể quan sát `ON_ERROR`.
+Operators can alter the signals observed before and after them. For instance, `timeout` can cancel upstream and then emit `TimeoutException` downstream. A `doFinally` placed before `timeout` may observe `CANCEL`; a `doFinally` placed after `timeout` may observe `ON_ERROR`.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<String> providerStream = chatClient.prompt()
@@ -193,35 +193,35 @@ return providerStream
         error -> metrics.recordRequestTimeout());
 ```
 
-Khi timeout, upstream stream bị hủy; phía downstream nhận timeout error. Đặt metric ở đúng vị trí giúp phân biệt provider stream bị cancel bởi operator với request kết thúc lỗi ở phía caller.
+Upon timeout, the upstream stream is cancelled while downstream receives a timeout error. Placing metrics at the right points lets you distinguish a provider stream cancelled by an operator from a request that failed at the caller side.
 
-## 5. Giải phóng tài nguyên đúng vòng đời
+## 5. Releasing Resources with the Proper Lifecycle
 
-Một request streaming có thể giữ nhiều tài nguyên:
+A streaming request may hold multiple resources:
 
-- Kết nối HTTP tới provider.
-- Slot concurrency hoặc semaphore permit.
-- Buffer chứa chunk hoặc nội dung đang ghép.
-- Tài nguyên tạm như file, stream đọc dữ liệu hoặc handle.
-- Transaction hoặc session do ứng dụng tự mở.
-- Subscription tới một publisher khác.
+- HTTP connection to the provider.
+- Concurrency slot or semaphore permit.
+- Buffers holding chunks or accumulated content.
+- Temporary resources such as files, read streams, or handles.
+- Transactions or sessions opened by the application.
+- Subscriptions to another publisher.
 
-Tài nguyên cần được giải phóng khi hoàn tất, lỗi hoặc cancellation. Chỉ dùng `doOnCancel` để đóng tài nguyên sẽ bỏ sót complete và error. Chỉ dùng `doFinally` cũng không phù hợp nếu cleanup cần thao tác bất đồng bộ hoặc phải chờ hoàn tất.
+Resources must be released on completion, error, or cancellation. Closing resources only in `doOnCancel` misses completion and errors. Using only `doFinally` is also unsuitable if cleanup needs asynchronous operations or must wait for completion.
 
-### Cleanup đồng bộ đơn giản
+### Simple Synchronous Cleanup
 
-Nếu tài nguyên có thao tác đóng đồng bộ, có thể dùng `doFinally`:
+If a resource has a synchronous close operation, `doFinally` can be used:
 
 ```java
 return source
     .doFinally(signal -> localHandle.close());
 ```
 
-Đảm bảo `close()` nhanh, an toàn khi gọi và không ném lỗi làm che mất kết quả gốc. Nếu cleanup có thể block, không chạy trực tiếp trên event loop.
+Ensure `close()` is fast, safe to call, and does not throw an exception that masks the original outcome. If cleanup can block, do not run it directly on the event loop.
 
-### Cleanup bất đồng bộ bằng `usingWhen`
+### Asynchronous Cleanup with `usingWhen`
 
-Với tài nguyên cần acquire/release bất đồng bộ, Reactor cung cấp `usingWhen`. Operator này cho phép định nghĩa cách giải phóng khi complete, error và cancel:
+For resources requiring asynchronous acquire/release, Reactor provides `usingWhen`. This operator lets you define release logic for complete, error, and cancel:
 
 ```java
 public Flux<String> streamWithPermit(String question) {
@@ -238,17 +238,17 @@ public Flux<String> streamWithPermit(String question) {
 }
 ```
 
-Ví dụ giả định `acquire()` trả về `Publisher<Permit>` và `release()` trả về `Publisher<?>` phù hợp. `usingWhen` gọi nhánh cleanup tương ứng với complete, error hoặc cancel, giúp tránh giữ permit khi client ngắt kết nối. Trong production, cần bảo đảm `release()` idempotent hoặc được thiết kế để chỉ giải phóng một lần.
+This example assumes `acquire()` returns a `Publisher<Permit>` and `release()` returns an appropriate `Publisher<?>`. `usingWhen` invokes the cleanup branch corresponding to complete, error, or cancel, preventing leaked permits when clients disconnect. In production, ensure `release()` is idempotent or designed to release only once.
 
-Không acquire permit trước khi tạo publisher rồi quên release nếu publisher chưa được subscribe. Hãy gắn việc acquire với subscription bằng `usingWhen` hoặc một cơ chế quản lý resource reactive tương đương.
+Do not acquire a permit before creating the publisher and risk forgetting to release it if the publisher is never subscribed to. Bind acquisition to subscription using `usingWhen` or an equivalent reactive resource management mechanism.
 
-### Không blocking trong cleanup
+### No Blocking in Cleanup
 
-Trong WebFlux, event loop xử lý nhiều kết nối. Gọi `block()`, chờ lock lâu hoặc thực hiện I/O đồng bộ trong `doFinally` có thể làm chậm các request khác. Nếu buộc phải gọi API cleanup blocking, hãy chuyển sang scheduler phù hợp và cân nhắc liệu resource đó có thể được quản lý bất đồng bộ tốt hơn hay không.
+In WebFlux, the event loop handles many connections. Calling `block()`, waiting on long locks, or performing synchronous I/O inside `doFinally` can stall other requests. If you must call a blocking cleanup API, offload it to a suitable scheduler and consider whether the resource could be managed asynchronously instead.
 
-## 6. Xây dựng service streaming có cancellation hook
+## 6. Building a Streaming Service with Cancellation Hooks
 
-Một service có thể dùng `Flux.defer` để tạo prompt và stream riêng khi có subscription. Điều này giúp dữ liệu request và metric state được tạo trong phạm vi từng lần subscribe:
+A service can use `Flux.defer` to create per-subscription prompts and streams. This scopes request data and metric state to each individual subscription:
 
 ```java
 @Service
@@ -270,7 +270,7 @@ public class AssistantStreamingService {
             long startedAt = System.nanoTime();
 
             return chatClient.prompt()
-                .system("Trả lời bằng tiếng Việt, rõ ràng và đúng trọng tâm.")
+                .system("Answer in English, clearly and to the point.")
                 .user(validatedQuestion)
                 .stream()
                 .content()
@@ -293,13 +293,13 @@ public class AssistantStreamingService {
 }
 ```
 
-`Flux.defer` tạo pipeline khi có subscription; biến `startedAt` được giữ riêng cho subscription đó. Mỗi subscription mới có thể tạo một lần gọi model mới và phát sinh chi phí mới, tùy cách adapter thực hiện request. Vì vậy, không phát lại cùng publisher cho nhiều subscriber nếu chưa chủ đích thiết kế multicast/cache và hiểu rõ tác động dữ liệu, cancellation và billing.
+`Flux.defer` creates the pipeline upon subscription; `startedAt` is isolated to that subscription. Each new subscription may trigger a new model call and incur new cost depending on how the adapter executes requests. Therefore, never replay the same publisher to multiple subscribers without intentionally designing multicasting/caching and understanding the data, cancellation, and billing implications.
 
-Trong ví dụ, validation xảy ra trước khi trả publisher. Nếu cần validation cũng diễn ra trong subscription, có thể chuyển nó vào trong `Flux.defer` và dùng `Flux.error(...)` cho lỗi. Hãy chọn cách nhất quán với hợp đồng API và cách controller xử lý lỗi.
+In the example, validation occurs before returning the publisher. If validation should also occur inside the subscription, move it inside `Flux.defer` and emit `Flux.error(...)` on failure. Choose the style consistent with your API contract and controller error handling.
 
-## 7. Timeout và hủy tác vụ dài
+## 7. Timeouts and Cancelling Long-Running Tasks
 
-Cancellation có thể được kích hoạt bởi timeout ở tầng ứng dụng:
+Cancellation can be triggered by an application-layer timeout:
 
 ```java
 return chatClient.prompt()
@@ -309,70 +309,70 @@ return chatClient.prompt()
     .timeout(Duration.ofSeconds(45));
 ```
 
-Nếu không có phần tử mới trong thời gian timeout, operator có thể phát `TimeoutException` và hủy upstream. Với streaming, cần phân biệt timeout tổng của request và timeout giữa hai chunk (idle timeout). `timeout(Duration)` áp dụng theo tín hiệu upstream; nếu stream có chunk đều đặn nhưng tổng thời gian quá dài, timeout kiểu idle có thể không giới hạn tổng thời lượng.
+If no new element arrives within the timeout period, the operator can emit `TimeoutException` and cancel upstream. For streaming, distinguish overall request timeout from inter-chunk timeout (idle timeout). `timeout(Duration)` applies per upstream signal; if a stream emits chunks steadily yet runs too long overall, an idle-style timeout may not cap total duration.
 
-Có thể đặt timeout tổng riêng bằng cách theo dõi thời gian từ lúc bắt đầu subscription hoặc dùng cơ chế timeout phù hợp. Chọn giá trị dựa trên tác vụ, provider, proxy và yêu cầu trải nghiệm người dùng.
+You can enforce a separate total timeout by tracking elapsed time from subscription start or using an appropriate timeout mechanism. Choose values based on the task, provider, proxy, and user experience requirements.
 
-### Khi timeout xảy ra sau khi đã phát một phần nội dung
+### When a Timeout Happens After Partial Content Is Emitted
 
-Người dùng có thể đã nhận một số chunk trước khi timeout. Phần nội dung đó là output dở dang, không mặc nhiên là câu trả lời hoàn chỉnh. API nên có cách biểu diễn lỗi hoặc trạng thái kết thúc để frontend biết stream bị dừng.
+The user may have already received several chunks before the timeout. That content is unfinished output, not automatically a complete answer. The API should provide a way to represent the error or end state so the frontend knows the stream stopped.
 
-Không bắt timeout rồi phát thêm một chuỗi như “Hoàn tất” nếu model chưa hoàn tất. Nếu cần fallback, hãy biểu diễn rõ đó là kết quả dự phòng và giữ trạng thái ban đầu của lần gọi.
+Do not catch a timeout and emit a string like “Done” if the model did not finish. If a fallback is needed, clearly represent it as a fallback result and preserve the original call status.
 
-### Timeout ở nhiều tầng
+### Timeouts Across Multiple Layers
 
-Ứng dụng có thể có timeout tại:
+An application can have timeouts at:
 
-- HTTP client gọi provider.
-- Provider adapter hoặc SDK.
-- Reactive pipeline của service.
-- Web server và reverse proxy.
-- Gateway hoặc load balancer.
+- HTTP client calling the provider.
+- Provider adapter or SDK.
+- Service reactive pipeline.
+- Web server and reverse proxy.
+- Gateway or load balancer.
 - Client/browser.
 
-Các timeout cần tương thích. Nếu proxy đóng kết nối sau 30 giây nhưng service timeout sau 90 giây, ứng dụng có thể tiếp tục làm việc trong 60 giây sau khi client đã rời đi. Hãy xác định tầng nào là giới hạn tổng, tầng nào là idle timeout và cách cancellation lan giữa chúng.
+Timeouts must align. If a proxy closes the connection after 30 seconds while the service times out after 90 seconds, the application may keep working for 60 seconds after the client has left. Define which layer enforces the total limit, which enforces idle timeouts, and how cancellation propagates between them.
 
-## 8. Backpressure và buffer khi client nhận chậm
+## 8. Backpressure and Buffering with Slow Clients
 
-Backpressure là cơ chế subscriber báo cho publisher lượng phần tử mà nó sẵn sàng nhận. Reactor hỗ trợ truyền nhu cầu qua pipeline, nhưng HTTP transport và provider có thể có buffer riêng. Vì vậy, backpressure trong pipeline không tự động bảo đảm provider chỉ sinh đúng tốc độ client đang đọc.
+Backpressure is the mechanism by which a subscriber informs a publisher how many elements it is ready to receive. Reactor supports propagating demand through the pipeline, yet the HTTP transport and provider may have their own buffers. Thus, backpressure in the pipeline does not automatically ensure the provider generates at the exact pace the client reads.
 
-Các nguyên tắc:
+Principles:
 
-- Không gom toàn bộ stream vào `collectList()` nếu mục tiêu là phát từng chunk.
-- Tránh `cache()` hoặc `replay()` trên stream chứa dữ liệu người dùng nếu không có yêu cầu rõ ràng.
-- Không dùng `onBackpressureBuffer()` không giới hạn cho luồng có thể kéo dài.
-- Giới hạn kích thước buffer nếu cần buffering.
-- Xử lý chunk nhanh và tránh blocking event loop.
-- Theo dõi số chunk, buffer, thời gian chờ và tốc độ tiêu thụ.
-- Xem xét hủy request nếu downstream không còn khả năng tiêu thụ trong thời gian cho phép.
+- Do not collect the entire stream with `collectList()` if the goal is to emit chunk by chunk.
+- Avoid `cache()` or `replay()` on streams carrying user data without an explicit requirement.
+- Do not use unbounded `onBackpressureBuffer()` for potentially long-running streams.
+- Cap buffer sizes when buffering is needed.
+- Process chunks quickly and avoid blocking the event loop.
+- Monitor chunk counts, buffers, wait times, and consumption rates.
+- Consider cancelling the request if downstream can no longer consume within an allowed window.
 
-Nếu dùng `publishOn` hoặc `subscribeOn`, hãy hiểu scheduler và queue được tạo ra. Việc chuyển scheduler không tự sửa được buffer không giới hạn hoặc một tác vụ blocking kéo dài.
+If using `publishOn` or `subscribeOn`, understand the scheduler and queues created. Switching schedulers alone does not fix an unbounded buffer or a long blocking task.
 
-## 9. Xử lý dữ liệu dở dang và lưu kết quả
+## 9. Handling Unfinished Data and Persisting Results
 
-Một stream có thể kết thúc theo ba cách: complete, error hoặc cancel. Nếu ứng dụng lưu câu trả lời vào database, cần phân biệt trạng thái:
+A stream can end in three ways: complete, error, or cancel. If the application persists answers to a database, distinguish statuses:
 
-| Trạng thái | Ý nghĩa | Cách lưu phù hợp |
+| Status | Meaning | Appropriate Persistence |
 |---|---|---|
-| `COMPLETED` | Model stream kết thúc bình thường và output đã được xác thực | Có thể lưu kết quả hoàn chỉnh |
-| `FAILED` | Stream lỗi hoặc response không hợp lệ | Lưu trạng thái lỗi và mã chẩn đoán đã lọc |
-| `CANCELLED` | Subscriber hủy trước khi hoàn tất | Đánh dấu dở dang hoặc không lưu nội dung tùy chính sách |
-| `TIMED_OUT` | Hết thời gian cho phép | Đánh dấu timeout; không coi chunk đã nhận là kết quả cuối |
+| `COMPLETED` | Model stream ended normally and output passed validation | Can save complete result |
+| `FAILED` | Stream errored or response invalid | Save error status and sanitized diagnostic code |
+| `CANCELLED` | Subscriber cancelled before completion | Mark unfinished or discard content depending on policy |
+| `TIMED_OUT` | Allowed duration exceeded | Mark timeout; do not treat received chunks as final result |
 
-Nếu cần giữ nội dung đã phát để hỗ trợ tiếp tục hoặc kiểm toán, hãy lưu dưới dạng bản nháp/partial với trạng thái rõ ràng. Không đưa partial output vào quy trình nghiệp vụ như thể model đã hoàn tất.
+If you need to keep emitted content to support resuming or auditing, store it as a draft/partial record with an explicit status. Do not pass partial output into downstream business workflows as though the model completed.
 
-### Ghi trạng thái hoàn tất
+### Recording Completion Status
 
-Không nên ghi trạng thái `COMPLETED` trong `doOnNext`, vì mỗi chunk chỉ là một phần nội dung. Hãy ghi hoàn tất khi publisher kết thúc bình thường và các bước parse/validation đã thành công. Với luồng có side effect, đảm bảo chỉ thực hiện commit một lần.
+Do not record `COMPLETED` inside `doOnNext`, because each chunk is only part of the content. Record completion only when the publisher ends normally and parsing/validation steps have succeeded. For flows with side effects, ensure commit happens only once.
 
-Nếu cleanup hoặc ghi audit cần bất đồng bộ, hãy nối thao tác đó vào pipeline bằng operator phù hợp thay vì khởi chạy một tác vụ fire-and-forget trong `doFinally` rồi giả định nó đã hoàn tất trước khi request kết thúc.
+If cleanup or audit logging must be asynchronous, chain that operation into the pipeline with an appropriate operator instead of launching a fire-and-forget task in `doFinally` and assuming it finished before the request ended.
 
-## 10. Tránh subscription và công việc nền ngoài ý muốn
+## 10. Avoiding Unintended Subscriptions and Background Work
 
-Một lỗi thường gặp là gọi `subscribe()` bên trong service:
+A common mistake is calling `subscribe()` inside a service:
 
 ```java
-// Không nên cho HTTP streaming: service tự tạo subscription tách rời.
+// Avoid for HTTP streaming: the service creates a detached subscription.
 public void start(String question) {
     chatClient.prompt()
         .user(question)
@@ -382,50 +382,50 @@ public void start(String question) {
 }
 ```
 
-Trong cách này, caller không nhận được publisher để gắn vòng đời công việc với HTTP response. Client disconnect không tự động hủy subscription mà service đã tạo riêng. Nếu thật sự cần một tác vụ nền độc lập với client, hãy thiết kế job có ID, trạng thái, timeout, cancellation endpoint, persistence và quản lý tài nguyên riêng. Đừng vô tình biến một endpoint streaming thành job nền.
+With this pattern, the caller does not receive a publisher to tie work lifecycle to the HTTP response. Client disconnects will not automatically cancel the detached subscription created by the service. If you genuinely need a background task independent of the client, design a proper job with an ID, status, timeout, cancellation endpoint, persistence, and resource management. Do not accidentally turn a streaming endpoint into an unmanaged background job.
 
-Với controller WebFlux, trả `Flux` để framework subscribe. Với service, trả publisher để caller quyết định cách compose và quản lý lifecycle.
+For WebFlux controllers, return `Flux` so the framework subscribes. For services, return the publisher so callers decide how to compose and manage its lifecycle.
 
-## 11. Quan sát cancellation và cleanup
+## 11. Observing Cancellation and Cleanup
 
-Nên ghi nhận các số liệu:
+Record metrics such as:
 
-- Số stream bắt đầu, hoàn tất, lỗi, bị hủy và timeout.
-- Thời gian từ lúc bắt đầu tới lúc kết thúc.
-- Thời gian phát chunk đầu tiên (time to first token/chunk).
-- Số chunk hoặc lượng dữ liệu đã phát trước khi hủy.
-- Số request provider còn hoạt động sau khi HTTP response kết thúc.
-- Số permit/connection đang sử dụng và số cleanup thất bại.
-- Provider, model, task type và prompt version đã được lọc.
+- Counts of streams started, completed, failed, cancelled, and timed out.
+- Elapsed time from start to termination.
+- Time to first chunk (time to first token/chunk).
+- Number of chunks or bytes emitted before cancellation.
+- Number of provider requests still active after the HTTP response ends.
+- Active permits/connections and cleanup failures.
+- Sanitized provider, model, task type, and prompt version.
 
-Gắn request ID hoặc trace ID để liên kết controller, service, adapter và provider call. Không ghi prompt đầy đủ, API key, Authorization header hoặc dữ liệu cá nhân chỉ để chẩn đoán disconnect.
+Attach a request ID or trace ID to correlate controller, service, adapter, and provider calls. Do not log full prompts, API keys, Authorization headers, or personal data merely to diagnose disconnects.
 
-### Phân biệt cancel và timeout trong metric
+### Distinguishing Cancel and Timeout in Metrics
 
-Một timeout operator có thể hủy upstream nhưng phát lỗi ở downstream. Nếu chỉ đếm `CANCEL` ở một vị trí, có thể không biết timeout đã xảy ra. Hãy ghi nhận timeout ở operator tạo timeout và ghi nhận termination của provider stream ở vị trí upstream. Dùng cùng request ID để liên kết hai sự kiện.
+A timeout operator can cancel upstream while emitting an error downstream. If you only count `CANCEL` in one place, you might not know a timeout occurred. Record the timeout at the timeout operator and record provider stream termination upstream. Use the same request ID to link both events.
 
-### Cảnh báo về metric cardinality
+### Warning on Metric Cardinality
 
-Không dùng question text, user ID, conversation ID hoặc request ID làm nhãn metric. Những giá trị này có thể có số lượng rất lớn và làm hệ thống metrics phình to. Đưa định danh vào log/trace có kiểm soát; metric chỉ nên dùng nhãn có tập giá trị giới hạn như provider, model family, task type và outcome.
+Do not use question text, user ID, conversation ID, or request ID as metric labels. Those values can have huge cardinality and bloat the metrics system. Put identifiers into controlled logs/traces; metrics should only use bounded label sets such as provider, model family, task type, and outcome.
 
-## 12. Kiểm thử cancellation và cleanup
+## 12. Testing Cancellation and Cleanup
 
-### Unit test bằng `StepVerifier`
+### Unit Tests with `StepVerifier`
 
-Reactor Test cung cấp `StepVerifier` để kiểm tra publisher phát dữ liệu và phản ứng khi subscriber hủy.
+Reactor Test provides `StepVerifier` to verify that a publisher emits data and reacts when a subscriber cancels.
 
 ```java
-StepVerifier.create(service.streamAnswer("Giải thích Spring AI"))
+StepVerifier.create(service.streamAnswer("Explain Spring AI"))
     .expectNextCount(1)
     .thenCancel()
     .verify();
 ```
 
-Ví dụ yêu cầu stream phát ít nhất một phần tử trước khi hủy. Trong test thực tế, dùng fake hoặc mock provider stream có thể điều khiển được để tránh gọi model thật và tránh phụ thuộc vào tốc độ mạng.
+This example requires the stream to emit at least one element before cancelling. In real tests, use a controllable fake or mocked provider stream to avoid calling a real model and depending on network speed.
 
-### Xác nhận cancellation lan upstream
+### Verifying Cancellation Propagates Upstream
 
-Có thể tạo publisher test ghi nhận callback khi bị hủy:
+You can build a test publisher that records a callback when cancelled:
 
 ```java
 AtomicBoolean upstreamCancelled = new AtomicBoolean();
@@ -441,60 +441,60 @@ StepVerifier.create(source)
 assertThat(upstreamCancelled).isTrue();
 ```
 
-Test này xác nhận hành vi Reactor của publisher giả lập. Nó không chứng minh provider thật đã dừng generation; việc đó cần integration test với adapter/transport đang dùng và quan sát phía provider nếu có thể.
+This test verifies Reactor behavior on a simulated publisher. It does not prove a real provider stopped generating; that requires integration tests with the active adapter/transport and provider-side observation if possible.
 
-### Kiểm thử cleanup ở cả ba đường kết thúc
+### Testing Cleanup Across All Three Termination Paths
 
-Với resource quản lý bằng `usingWhen`, viết test cho:
+For resources managed with `usingWhen`, write tests for:
 
-- Publisher complete: release được gọi.
-- Publisher error: nhánh cleanup error được gọi.
-- Subscriber cancel: nhánh cleanup cancel được gọi.
+- Publisher completes: release is called.
+- Publisher errors: error cleanup branch is called.
+- Subscriber cancels: cancel cleanup branch is called.
 
-Kiểm tra permit hoặc handle được trả lại đúng một lần và lỗi cleanup không che mất nguyên nhân gốc nếu publisher đã thất bại.
+Verify that permits or handles are returned exactly once and that cleanup errors do not mask the original cause if the publisher failed.
 
-### Kiểm thử HTTP disconnect
+### Testing HTTP Disconnects
 
-Ở mức integration, dùng WebFlux test client hoặc môi trường test gần production để mở stream rồi hủy subscription/đóng kết nối. Xác nhận controller không giữ tác vụ vô thời hạn, cancellation được ghi nhận và resource count trở về mức bình thường.
+At the integration level, use a WebFlux test client or near-production test environment to open a stream and then cancel the subscription/close the connection. Verify the controller does not hold tasks indefinitely, cancellation is recorded, and resource counts return to baseline.
 
-Disconnect qua proxy có thể khác disconnect trực tiếp tới server. Nếu production dùng gateway/load balancer, cần có test hoặc kiểm tra vận hành qua chính đường mạng đó.
+Disconnects through a proxy can behave differently from direct disconnects to the server. If production uses a gateway/load balancer, test or verify operations along that exact network path.
 
-### Kiểm thử timeout và partial output
+### Testing Timeouts and Partial Output
 
-Giả lập publisher phát một số chunk rồi không phát tiếp. Xác nhận timeout được báo, upstream bị hủy, kết quả không được đánh dấu hoàn tất và cleanup vẫn chạy. Kiểm tra cả trường hợp timeout trước chunk đầu tiên và sau khi đã phát một phần nội dung.
+Simulate a publisher that emits several chunks and then stops emitting. Verify the timeout fires, upstream is cancelled, the result is not marked complete, and cleanup still runs. Test both timeout before the first chunk and timeout after partial content has been emitted.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi `subscribe()` bên trong controller/service | Subscription tách khỏi vòng đời HTTP | Trả `Flux` cho WebFlux quản lý |
-| Chỉ xử lý `onComplete` và `onError` | Bỏ sót cancellation | Dùng `doOnCancel` hoặc `doFinally` |
-| Chỉ cleanup trong `doOnCancel` | Rò tài nguyên khi complete/error | Dùng lifecycle cleanup cho cả ba đường kết thúc |
-| Giả định cancel Reactor chắc chắn dừng model phía provider | Có thể còn generation và chi phí ở provider | Xác minh adapter, HTTP client và provider |
-| Gọi cleanup blocking trong `doFinally` | Chặn event loop | Dùng cleanup nhanh hoặc cơ chế bất đồng bộ |
-| Lưu partial output như kết quả hoàn chỉnh | Dữ liệu dở dang đi vào nghiệp vụ | Theo dõi trạng thái complete/error/cancel |
-| Dùng buffer không giới hạn | Tăng RAM khi client đọc chậm | Giới hạn buffer và xử lý backpressure |
-| Dùng một publisher cho nhiều người nhận mà không chủ đích | Có thể lặp hoặc chia sẻ dữ liệu không đúng | Xác định rõ cold/hot, multicast và subscription lifecycle |
-| Không test disconnect qua proxy | Tài nguyên có thể tồn tại lâu hơn dự kiến | Kiểm thử trên đường mạng gần production |
+| Calling `subscribe()` inside controller/service | Subscription detaches from HTTP lifecycle | Return `Flux` for WebFlux to manage |
+| Handling only `onComplete` and `onError` | Misses cancellation | Use `doOnCancel` or `doFinally` |
+| Cleaning up only in `doOnCancel` | Leaks resources on complete/error | Use lifecycle cleanup across all three terminal paths |
+| Assuming Reactor cancel definitely stops the provider model | Provider generation and costs may continue | Verify adapter, HTTP client, and provider |
+| Running blocking cleanup in `doFinally` | Blocks the event loop | Use fast cleanup or asynchronous mechanisms |
+| Saving partial output as a complete result | Incomplete data enters business workflows | Track complete/error/cancel statuses |
+| Using unbounded buffers | High RAM usage when clients read slowly | Bound buffers and handle backpressure |
+| Sharing one publisher across multiple consumers unintentionally | Duplicate calls or improper data sharing | Clarify cold/hot, multicasting, and subscription lifecycle |
+| Not testing disconnects through proxies | Resources may linger longer than expected | Test over a production-like network path |
 
-## 14. Quy trình triển khai stream có cancellation
+## 14. Implementation Workflow for Cancellable Streams
 
-Khi triển khai một tính năng Spring AI streaming, có thể thực hiện theo thứ tự:
+When implementing a Spring AI streaming feature, follow this order:
 
-1. Xác định ai sở hữu subscription: thường là Spring WebFlux khi controller trả `Flux`.
-2. Tạo prompt và stream riêng cho request/subscription hiện tại.
-3. Tránh lưu dữ liệu request hoặc conversation state trong field singleton.
-4. Để cancellation lan qua pipeline tới provider adapter.
-5. Dùng `doFinally` cho metric complete/error/cancel và `doOnCancel` cho xử lý cancel chuyên biệt.
-6. Dùng `usingWhen` hoặc lifecycle operator tương ứng cho resource cần cleanup bất đồng bộ.
-7. Đặt timeout tổng và idle timeout phù hợp với provider, server và proxy.
-8. Giới hạn buffer, tránh blocking và kiểm soát concurrency.
-9. Đánh dấu partial output rõ ràng; chỉ commit khi stream hoàn tất và output đã được xác thực.
-10. Kiểm thử complete, error, cancel, timeout, disconnect, cleanup và concurrency.
-11. Theo dõi request còn hoạt động, cancellation, thời gian cleanup và usage sau khi client rời đi.
+1. Determine who owns the subscription: typically Spring WebFlux when the controller returns `Flux`.
+2. Create separate prompts and streams per current request/subscription.
+3. Avoid storing request data or conversation state in singleton fields.
+4. Let cancellation propagate through the pipeline to the provider adapter.
+5. Use `doFinally` for complete/error/cancel metrics and `doOnCancel` for cancel-specific handling.
+6. Use `usingWhen` or equivalent lifecycle operators for resources needing asynchronous cleanup.
+7. Set total and idle timeouts aligned with the provider, server, and proxy.
+8. Bound buffers, avoid blocking, and enforce concurrency controls.
+9. Clearly mark partial outputs; commit only when the stream completes and output passes validation.
+10. Test complete, error, cancel, timeout, disconnect, cleanup, and concurrency.
+11. Monitor in-flight requests, cancellations, cleanup duration, and post-disconnect usage.
 
-## Kết luận
+## Conclusion
 
-Trong Spring AI streaming, cancellation là một phần bình thường của vòng đời request. Khi client disconnect hoặc một operator hủy subscription, Reactor có thể lan truyền tín hiệu cancel ngược qua pipeline. `doOnCancel` giúp xử lý trường hợp hủy; `doFinally` quan sát complete, error và cancel; `usingWhen` quản lý tài nguyên cần acquire/release bất đồng bộ.
+In Spring AI streaming, cancellation is a normal part of the request lifecycle. When a client disconnects or an operator cancels a subscription, Reactor can propagate the cancel signal back through the pipeline. `doOnCancel` helps handle cancellation; `doFinally` observes complete, error, and cancel; `usingWhen` manages resources needing asynchronous acquire/release.
 
-Hãy để WebFlux quản lý subscription bằng cách trả `Flux` từ controller, tránh tự `subscribe()` cho HTTP stream, không giữ trạng thái request trong bean singleton và không coi partial output là kết quả hoàn chỉnh. Cancellation ở tầng Reactor không bảo đảm provider đã dừng generation; cần xác minh hành vi adapter/transport thực tế. Kiểm thử cả ba đường kết thúc, timeout và disconnect qua proxy để bảo đảm tài nguyên được giải phóng và trạng thái tác vụ được ghi nhận chính xác.
+Let WebFlux manage subscriptions by returning `Flux` from controllers, avoid manual `subscribe()` for HTTP streams, do not hold request state in singleton beans, and never treat partial outputs as complete results. Cancellation at the Reactor layer does not guarantee the provider stopped generating; verify actual adapter/transport behavior. Test all three termination paths, timeouts, and disconnects through proxies to ensure resources are freed and task statuses are recorded accurately.

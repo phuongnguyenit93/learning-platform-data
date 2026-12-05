@@ -1,19 +1,19 @@
-# Tách context chỉ đọc và context đọc–ghi
+# Separating Read-Only Contexts and Read-Write Contexts
 
-Khi ứng dụng dùng **Spring Data LDAP** để tra cứu danh tính và quản lý entry, phần lớn yêu cầu có thể chỉ là **đọc** người dùng hoặc nhóm, trong khi một tỷ lệ nhỏ cần **ghi**: thêm entry, sửa thuộc tính, đổi DN hoặc xóa entry. Nếu mọi yêu cầu đều dùng cùng một tài khoản LDAP có quyền sửa dữ liệu, một lỗi lập trình ở đường đọc có thể biến thành thao tác ghi ngoài ý muốn. Nếu mọi kết nối cùng dùng một pool, truy vấn tìm kiếm tải lớn còn có thể chiếm hết kết nối cần cho thao tác cập nhật quan trọng.
+When an application uses **Spring Data LDAP** to look up identities and manage entries, the vast majority of requests may only be **reading** users or groups, while a small percentage need to **write**: adding entries, modifying attributes, renaming DNs, or deleting entries. If every request uses the same LDAP account with write privileges, a coding bug on a read path can turn into an unintended write operation. If every connection shares the same pool, heavy search queries can also exhaust the connections needed for critical update operations.
 
-Trong chương **Pool kết nối**, bài học này hướng dẫn **tách context chỉ đọc và context đọc–ghi** bằng cách thiết kế hai đường truy cập Spring LDAP với danh tính bind, quyền ACL, `ContextSource`, `LdapTemplate` và tài nguyên pool độc lập. Người học sẽ áp dụng điều đó khi ánh xạ LDAP entry phân cấp thành đối tượng Java, truy vấn repository/`LdapTemplate`, xử lý CRUD, giới hạn base DN và LDAP filter, bảo vệ kết nối cũng như kiểm thử với directory.
+In the **Connection Pool** chapter, this lesson shows how to **separate read-only contexts and read-write contexts** by designing two Spring LDAP access paths with independent bind identities, ACL permissions, `ContextSource`, `LdapTemplate`, and pool resources. You will apply this when mapping hierarchical LDAP entries to Java objects, querying repositories/`LdapTemplate`, handling CRUD, scoping base DNs and LDAP filters, securing connections, and testing against a directory.
 
-> **Nguyên tắc cốt lõi:** tên API `getReadOnlyContext()` và `getReadWriteContext()` mô tả **cách yêu cầu context** trong Spring LDAP; nó **không tự tạo hai tài khoản LDAP với ACL khác nhau**. Ranh giới bảo mật có thể kiểm chứng phải đến từ **tài khoản bind và ACL thực sự được LDAP server thực thi**.
+> **Core principle:** the API method names `getReadOnlyContext()` and `getReadWriteContext()` describe **how a context is requested** in Spring LDAP; they **do not automatically create two LDAP accounts with different ACLs**. A verifiable security boundary must come from **the actual bind accounts and ACLs enforced by the LDAP server**.
 
-## 1. Hai loại thao tác cần được phân luồng
+## 1. Two categories of operations that need separate routing
 
-Giả sử ứng dụng quản lý tài khoản nhân viên có hai nghiệp vụ:
+Suppose an employee account management application has two business workflows:
 
-- `GET /directory/users/u1001`: đọc thông tin người dùng, nhóm và trạng thái.
-- `PATCH /directory/users/u1001/email`: cập nhật `mail` sau khi đã xác thực và phân quyền người thực hiện.
+- `GET /directory/users/u1001`: reads user details, groups, and status.
+- `PATCH /directory/users/u1001/email`: updates `mail` after authenticating and authorizing the caller.
 
-Directory thử nghiệm có cấu trúc:
+The test directory has the following structure:
 
 ```text
 dc=example,dc=org
@@ -23,11 +23,11 @@ dc=example,dc=org
 ├── ou=groups
 │   └── cn=developers
 └── ou=service-accounts
-    ├── cn=svc-reader  ← chỉ đọc entry/thuộc tính đã duyệt
-    └── cn=svc-writer  ← được sửa một tập entry/thuộc tính được duyệt
+    ├── cn=svc-reader  ← read-only for approved entries/attributes
+    └── cn=svc-writer  ← permitted to modify an approved set of entries/attributes
 ```
 
-Ví dụ một entry người dùng:
+Example user entry:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -41,41 +41,41 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-Trong ví dụ, `dn` là địa chỉ entry trong cây, còn `objectClass` và schema quy định các thuộc tính hợp lệ. Đổi `mail` khác với đổi RDN `uid=u1001` hoặc chuyển entry sang OU khác. **Đường đọc không cần quyền ghi chỉ để dùng chung DTO với đường cập nhật.**
+In this example, `dn` is the entry's address in the tree, while `objectClass` and the schema define valid attributes. Changing `mail` is different from renaming the RDN `uid=u1001` or moving the entry to another OU. **The read path does not need write permissions just to share a DTO with the update path.**
 
-| Nhu cầu | Đường truy cập nên dùng | Quyền LDAP tối thiểu gợi ý |
+| Requirement | Access path to use | Suggested minimum LDAP permissions |
 |---|---|---|
-| Search người dùng theo UID | **Read** | Search/read các thuộc tính cần thiết trong `ou=people` |
-| Lookup user theo DN | **Read** | Read đúng entry và thuộc tính |
-| Đọc nhóm/quyền | **Read** | Read nhóm và membership theo ACL đã duyệt |
-| Đổi `mail` của nhân viên | **Write** | Modify thuộc tính `mail` trên tập entry được phép |
-| Tạo tài khoản | **Write, theo luồng provisioning** | Add entry dưới OU được phép, đúng schema |
-| Đổi RDN/OU, xóa tài khoản | **Write đặc quyền cao hơn** | Rename/delete chỉ khi quy trình phê duyệt riêng cho phép |
+| Search user by UID | **Read** | Search/read required attributes under `ou=people` |
+| Lookup user by DN | **Read** | Read the specific entry and attributes |
+| Read groups/roles | **Read** | Read groups and memberships per approved ACLs |
+| Update employee's `mail` | **Write** | Modify `mail` attribute on permitted entries |
+| Create account | **Write, via provisioning flow** | Add entries under approved OU, matching schema |
+| Rename RDN/OU, delete account | **Higher-privilege write** | Rename/delete only when explicitly authorized by a separate approval flow |
 
-Tài khoản `svc-writer` **không nên mặc nhiên có toàn quyền quản trị directory**. Nếu nghiệp vụ chỉ sửa email, hãy giới hạn quyền `modify` ở `mail` và những entry phù hợp. Cách biểu đạt ACL chi tiết khác nhau giữa OpenLDAP, Active Directory và các sản phẩm LDAP khác.
+The `svc-writer` account **should not have full directory administrator rights by default**. If the business flow only edits email, restrict `modify` rights to `mail` and the appropriate entries. Exact ACL syntax varies across OpenLDAP, Active Directory, and other LDAP products.
 
-## 2. Ba lớp “chỉ đọc” cần phân biệt
+## 2. Three layers of "read-only" to distinguish
 
-Trong Spring LDAP, interface `ContextSource` cung cấp các cách lấy context, ví dụ:
+In Spring LDAP, the `ContextSource` interface provides methods to acquire contexts, for example:
 
 ```java
 DirContext readerContext = contextSource.getReadOnlyContext();
 DirContext writerContext = contextSource.getReadWriteContext();
 ```
 
-Hai phương thức trên hữu ích cho cách Spring LDAP **phân biệt mục đích** khi thực thi thao tác. Tuy nhiên:
+These two methods are useful for how Spring LDAP **distinguishes intent** when executing operations. However:
 
-1. **Loại context trong API** (`readOnly`/`readWrite`) không phải bằng chứng LDAP server áp dụng quyền khác nhau. Một `LdapContextSource` thông thường có thể sử dụng **cùng user DN và password** khi tạo cả hai context.
-2. **ACL của directory** mới quyết định tài khoản bind được đọc, thêm, sửa hoặc xóa entry/thuộc tính nào. Muốn chặn ghi từ luồng đọc, hãy kiểm thử `modify` bằng chính tài khoản đọc và xác nhận **server từ chối**.
-3. **Phân luồng ở ứng dụng** giúp lập trình viên chỉ được tiêm bean đọc vào code chỉ đọc. Đây là lớp phòng vệ bổ sung, nhưng không thể thay thế ACL server nếu bean writer bị sử dụng sai.
+1. **The context type in the API** (`readOnly`/`readWrite`) is not proof that the LDAP server enforces different permissions. A standard `LdapContextSource` may use **the same user DN and password** when creating both contexts.
+2. **Directory ACLs** are what actually determine which entries/attributes a bind account can read, add, modify, or delete. To block writes on the read path, test a `modify` using the read account itself and verify **the server rejects it**.
+3. **Application-level routing** ensures developers only inject the read bean into read-only code. This is an additional defense layer, but cannot replace server ACLs if the writer bean is misused.
 
-Không nhầm `DirContext.READ_ONLY` hoặc tên method Java với chính sách **read-only replica**. Một replica LDAP có thể nhận search nhưng từ chối write do vai trò máy chủ; đó là quy tắc triển khai/phân quyền của directory, không phải kết quả tự động khi gọi `getReadOnlyContext()`.
+Do not confuse `DirContext.READ_ONLY` or Java method names with a **read-only replica** policy. An LDAP replica may accept searches while rejecting writes due to its server role; that is a directory deployment/authorization rule, not an automatic effect of calling `getReadOnlyContext()`.
 
-### Tách theo mục đích không nhất thiết đồng nghĩa tách theo máy chủ
+### Separating by purpose does not necessarily mean separating by server
 
-Hai đường kết nối có thể cùng dùng `ldap.example.org` nhưng **khác tài khoản bind và pool**. Nếu hạ tầng có read replica và node nhận ghi riêng, ứng dụng còn có thể cấu hình **endpoint khác nhau**. Quyết định chọn endpoint thuộc kiến trúc directory; không mặc định mọi LDAP server đều có mô hình primary/replica như một cơ sở dữ liệu quan hệ.
+Both access paths can point to `ldap.example.org` while using **different bind accounts and pools**. If your infrastructure provides separate read replicas and writable nodes, the application can also configure **different endpoints**. Endpoint selection belongs to the directory architecture; do not assume every LDAP server uses a relational-database-style primary/replica topology.
 
-## 3. Kiến trúc đề xuất: hai ContextSource và hai pool
+## 3. Recommended architecture: two ContextSources and two pools
 
 ```text
                      Spring Boot application
@@ -86,44 +86,44 @@ Hai đường kết nối có thể cùng dùng `ldap.example.org` nhưng **khá
               │                                 │
         readLdapTemplate                    writeLdapTemplate
               │                                 │
-        [read pool, nếu dùng]               [write pool, nếu dùng]
+        [read pool, if used]                [write pool, if used]
               │                                 │
         readContextSource                   writeContextSource
               │                                 │
         bind: svc-reader                    bind: svc-writer
               │                                 │
-       LDAP endpoint đọc                  LDAP endpoint ghi
+       LDAP read endpoint                  LDAP write endpoint
               └───────────────┬─────────────────┘
                               │
                  Directory schema + ACL
 ```
 
-Trong sơ đồ này, **pool đọc không tái sử dụng context đã bind bằng `svc-writer`**, và **pool ghi không mượn context đã bind bằng `svc-reader`**. Tách pool vừa giúp bảo vệ danh tính bind, vừa tạo khả năng đặt giới hạn tài nguyên khác nhau cho hai workload.
+In this diagram, **the read pool never reuses contexts bound as `svc-writer`**, and **the write pool never borrows contexts bound as `svc-reader`**. Separating the pools protects bind identities and lets you set independent resource limits for the two workloads.
 
-**Tại sao nên tách pool?** Giả sử 100 truy vấn đọc đồng thời giữ nhiều connection. Nếu cùng pool với thao tác cập nhật mật khẩu hoặc trạng thái tài khoản, cập nhật có thể phải đợi hết lượt. Hai pool cho phép đặt ngưỡng, hàng đợi và timeout độc lập; tuy nhiên **không giảm tổng số connection được LDAP server cho phép**. Cần tính tổng tài nguyên trên mọi instance ứng dụng và mọi tài khoản bind.
+**Why separate the pools?** Suppose 100 concurrent read queries hold most connections. If they shared a pool with password or account status updates, updates could end up waiting in line. Two pools allow independent caps, queues, and timeouts; however, **they do not increase the total connections permitted by the LDAP server**. You must account for total resources across all application instances and all bind accounts.
 
-## 4. Ma trận quyền là bước đầu tiên, không phải chỉnh pool
+## 4. Permission matrix comes first, not pool tuning
 
-Trước khi viết cấu hình Java, hãy thống nhất danh sách nghiệp vụ/thuộc tính và quyền:
+Before writing Java configuration, agree on the list of operations/attributes and permissions:
 
-| Nhánh/thuộc tính | `svc-reader` | `svc-writer` | Ghi chú |
+| Branch/attribute | `svc-reader` | `svc-writer` | Notes |
 |---|---|---|---|
-| `ou=people`: `uid,cn,sn,mail` | Đọc/tìm kiếm | Đọc cần thiết + sửa `mail` | Chỉ sửa trên tập entry thuộc phạm vi được duyệt |
-| `ou=groups`: `cn,member` | Đọc nếu nghiệp vụ cần | Không ghi nếu không có provisioning nhóm | Membership ảnh hưởng phân quyền |
-| `ou=service-accounts` | Không đọc secret | Không thay mật khẩu tài khoản khác | Tách vùng nhạy cảm khỏi các query phổ thông |
-| `userPassword`, `unicodePwd` | Không đọc | Không sửa trong workflow email | Thuộc tính mật khẩu có quy tắc riêng theo server |
-| Xóa/đổi DN/tạo account | Không | Theo quy trình và account chuyên biệt nếu cần | Không suy từ quyền sửa email sang quyền quản trị |
+| `ou=people`: `uid,cn,sn,mail` | Read/search | Necessary reads + modify `mail` | Modify only on entries within the approved scope |
+| `ou=groups`: `cn,member` | Read if required by business logic | No writes unless group provisioning is needed | Membership affects authorization |
+| `ou=service-accounts` | Do not read secrets | Do not change other accounts' passwords | Isolate sensitive branches from routine queries |
+| `userPassword`, `unicodePwd` | Do not read | Do not modify in the email workflow | Password attributes have server-specific rules |
+| Delete/rename DN/create account | No | Follow workflow and use a dedicated account if needed | Do not infer admin rights from email edit rights |
 
-Một số directory có quyền **search**, **compare** và **read** được kiểm soát riêng; truy vấn có thể trả rỗng khi thuộc tính không được phép xét hoặc entry bị che. **Tài khoản chỉ đọc không đồng nghĩa mọi thuộc tính đều được đọc.**
+Some directories control **search**, **compare**, and **read** permissions separately; queries may return empty results when attributes cannot be evaluated or entries are hidden. **A read-only account does not mean every attribute is readable.**
 
-Hai lớp kiểm soát phải đồng thời tồn tại:
+Both control layers must exist together:
 
-- **Authorization trong ứng dụng:** ai được gọi API thay email, ai được cập nhật tài khoản nào; lựa chọn context không được phụ thuộc hoàn toàn vào trường `mode=write` từ client.
-- **Authorization tại LDAP server:** khi bean writer bị gọi nhầm hoặc logic ứng dụng lỗi, ACL vẫn ngăn ghi ngoài tập quyền.
+- **Authorization in the application:** who may call the email-change API, and which accounts they may update; context selection must never depend blindly on a client-supplied `mode=write` parameter.
+- **Authorization on the LDAP server:** if the writer bean is called by mistake or application logic has a bug, ACLs still prevent writes outside the permitted scope.
 
-## 5. Cấu hình hai `LdapContextSource` độc lập
+## 5. Configuring two independent `LdapContextSource` beans
 
-Ví dụ Spring Boot dưới đây dùng **thuộc tính riêng** của ứng dụng để cấu hình hai source. Cả hai cùng có suffix `dc=example,dc=org` nhưng sử dụng hai principal khác nhau.
+The Spring Boot example below uses **application-specific properties** to configure two sources. Both share the `dc=example,dc=org` suffix but use two distinct principals.
 
 ```yaml
 app:
@@ -139,9 +139,9 @@ app:
       password: ${LDAP_WRITE_PASSWORD}
 ```
 
-Đây là **cấu hình minh họa**. Hai URL chỉ có thể trỏ tới hai endpoint khác nhau khi hạ tầng xác nhận endpoint đọc và ghi được phân vai phù hợp. Dùng **LDAPS với xác minh chứng chỉ**; nếu dùng StartTLS thì URL phải là `ldap://` và cấu hình **TLS authentication strategy** phù hợp, không chỉ đổi scheme.
+This is an **illustrative configuration**. The two URLs should only target separate endpoints when your infrastructure confirms read and write endpoints are assigned those roles. Use **LDAPS with certificate verification**; if using StartTLS, the URL must be `ldap://` with an appropriate **TLS authentication strategy**, not just a scheme change.
 
-Tạo các bean tách biệt (ví dụ dùng các API Spring LDAP phổ biến):
+Create separate beans (using standard Spring LDAP APIs):
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -180,7 +180,7 @@ public class DirectoryContextConfiguration {
         source.setBase(base);
         source.setUserDn(userDn);
         source.setPassword(password);
-        source.setPooled(false); // Không bật native JNDI LDAP pooling.
+        source.setPooled(false); // Do not enable native JNDI LDAP pooling.
         return source;
     }
 
@@ -198,15 +198,15 @@ public class DirectoryContextConfiguration {
 }
 ```
 
-**Vì sao chưa tạo pool ngay?** Ví dụ khởi đầu với **hai context source và hai template không pool** để bạn có thể kiểm tra riêng credential/ACL/endpoint. Sau khi chứng minh luồng đọc và ghi đúng, mới thêm pooling bao quanh từng source để tránh vừa sửa lỗi kết nối vừa sửa lỗi pool cùng lúc.
+**Why not create the pools right away?** The example starts with **two non-pooled context sources and two templates** so you can verify credentials, ACLs, and endpoints independently. Once both read and write flows are proven correct, wrap each source with pooling so you are not debugging connection issues and pooling issues simultaneously.
 
-Spring container gọi bước khởi tạo của `LdapContextSource` trong lifecycle bean phù hợp. Nếu bạn tự tạo source **ngoài Spring container**, phải hoàn tất thuộc tính và gọi `afterPropertiesSet()` trước khi sử dụng theo contract API. Khi tạo hai `ContextSource` và hai `LdapTemplate`, có thể có nhiều ứng viên để autowire theo kiểu; vì vậy hãy dùng `@Qualifier` ở mọi điểm tiêu thụ, đồng thời kiểm tra cơ chế tự cấu hình bean LDAP của Spring Boot phiên bản đang dùng.
+The Spring container invokes `LdapContextSource` initialization at the proper bean lifecycle phase. If you instantiate a source **outside the Spring container**, finish setting its properties and call `afterPropertiesSet()` before use per the API contract. When declaring two `ContextSource` beans and two `LdapTemplate` beans, multiple candidates exist for autowiring by type; use `@Qualifier` at every injection point and inspect Spring Boot's LDAP auto-configuration behavior for your version.
 
-**Không cho Spring Boot tự chọn nhầm một `LdapTemplate` mặc định** qua `@Primary` chỉ để tránh lỗi injection rồi vô tình gửi tác vụ `save` vào source đọc. Tốt nhất là điểm truy cập LDAP phải nói rõ mục đích và bean được chọn.
+**Do not let Spring Boot accidentally pick a default `LdapTemplate`** via `@Primary` just to silence an injection error, risking `save` operations going to the read source. Every LDAP access point should explicitly state its intent and selected bean.
 
-## 6. Gọi luồng đọc: luôn dùng bean chỉ đọc
+## 6. Calling the read path: always use the read-only bean
 
-Khi chỉ cần đọc dữ liệu, service phải phụ thuộc **`readLdapTemplate`**:
+When only reading data, services must depend on **`readLdapTemplate`**:
 
 ```java
 import java.util.List;
@@ -258,15 +258,15 @@ public class ReadDirectoryService {
 }
 ```
 
-Giả sử context base là `dc=example,dc=org`; `.base("ou=people")` sẽ chọn nhánh tương đối với base đó. Filter builder xử lý escaping giá trị LDAP filter; **không nối `"(uid=" + uid + ")"`** từ input không tin cậy.
+Assuming the context base is `dc=example,dc=org`, `.base("ou=people")` selects the branch relative to that base. The filter builder handles escaping LDAP filter values; **never concatenate `"(uid=" + uid + ")"`** from untrusted input.
 
-Đây là một phép **search theo thuộc tính**, không phải lookup theo DN. Nếu đã biết DN chính xác, có thể dùng `ldap.lookup(relativeDn, mapper)` với DN được xây bằng `LdapNameBuilder`. Trong cả hai trường hợp, query vẫn phải tuân theo ACL và giới hạn dữ liệu ứng dụng được phép trả về.
+This is an **attribute-based search**, not a DN lookup. If the exact DN is known, you can use `ldap.lookup(relativeDn, mapper)` with a DN built using `LdapNameBuilder`. In either case, the query must respect ACLs and data-exposure boundaries.
 
-`PersonView` là DTO minh họa. Với thuộc tính `objectClass`, `member` đa trị, dữ liệu binary hoặc giá trị không phải `String`, phải dùng mapper phù hợp schema. Một thành công ở lớp TLS không bảo đảm `mail` sẽ luôn tồn tại hoặc đọc được.
+`PersonView` is an illustrative DTO. For multi-valued attributes like `objectClass` or `member`, binary data, or non-`String` values, use an appropriate schema-aware mapper. Success at the TLS layer does not guarantee `mail` is present or readable.
 
-## 7. Gọi luồng ghi: bean riêng và quyền nghiệp vụ riêng
+## 7. Calling the write path: separate bean and separate business authorization
 
-Ví dụ luồng cập nhật `mail` cho một entry đã biết RDN dạng `uid` dưới `ou=people`. Service **chỉ được gọi sau khi kiểm tra quyền của người yêu cầu và danh tính tài khoản đích**; ví dụ chỉ minh họa phần LDAP:
+Example workflow updating `mail` for an entry with a `uid`-style RDN under `ou=people`. The service **must only be invoked after verifying the caller's permissions and the target account's identity**; the example focuses on the LDAP portion:
 
 ```java
 import javax.naming.Name;
@@ -287,7 +287,7 @@ public class WriteDirectoryService {
         this.ldap = ldap;
     }
 
-    // Chỉ tầng nghiệp vụ đã xác thực + phân quyền mới được gọi method này.
+    // Only the authenticated + authorized business layer may call this method.
     public void replaceMail(String approvedUid, String approvedMail) {
         if (approvedUid == null || approvedUid.isBlank() ||
                 approvedMail == null || approvedMail.isBlank()) {
@@ -307,19 +307,19 @@ public class WriteDirectoryService {
 }
 ```
 
-Các điểm then chốt:
+Key points:
 
-- `writeLdapTemplate` được tạo từ `writeContextSource`, nên thao tác LDAP dùng principal writer đã cấu hình.
-- `LdapNameBuilder` xây **DN tương đối với context base** và escape giá trị RDN. Không tự ghép `"uid=" + value` hoặc cho người dùng gửi DN ngoài OU được phép.
-- Ví dụ có giả định **RDN thật sự là `uid`**. Trên Active Directory, user có thể có RDN `CN=...`; không áp dụng máy móc công thức này khi DN thật khác.
-- `REPLACE_ATTRIBUTE` thay giá trị `mail`; hãy kiểm tra thuộc tính, schema, chính sách ghi và ACL của directory. Không dùng logic cập nhật email để tự động sửa mật khẩu, trạng thái tài khoản hoặc group membership.
-- `writeContextSource` không cần quyền xóa entry hoặc thay mọi thuộc tính. Server phải từ chối thao tác vượt quyền ngay cả khi code gửi được yêu cầu.
+- `writeLdapTemplate` is built from `writeContextSource`, so LDAP operations use the configured writer principal.
+- `LdapNameBuilder` constructs a **DN relative to the context base** and escapes RDN values. Never manually concatenate `"uid=" + value` or allow users to submit DNs outside the permitted OU.
+- The example assumes **the RDN is indeed `uid`**. On Active Directory, users often have a `CN=...` RDN; do not apply this pattern blindly when actual DNs differ.
+- `REPLACE_ATTRIBUTE` replaces the `mail` value; check attributes, schema, write policies, and directory ACLs. Never let an email update flow alter passwords, account status, or group memberships.
+- `writeContextSource` does not need entry-deletion rights or permissions across all attributes. The server must reject over-privileged operations even if code sends the request.
 
-**Quan trọng:** không chỉ dựa vào hai bean `ReadDirectoryService` và `WriteDirectoryService` để bảo mật. Nếu write service bị gọi từ controller không phân quyền, nó vẫn có thể thực hiện thao tác trong phạm vi tài khoản writer. Cần kết hợp kiểm soát ở API/service, ACL và audit.
+**Important:** do not rely solely on `ReadDirectoryService` and `WriteDirectoryService` for security. If the write service is invoked from an unauthorized controller, it can still execute operations within the writer account's scope. Combine API/service authorization, server ACLs, and auditing.
 
-## 8. Tích hợp `LdapRepository` mà không làm lẫn đường đọc–ghi
+## 8. Integrating `LdapRepository` without mixing read and write paths
 
-Repository của **Spring Data LDAP** rất tiện để ánh xạ entry qua ODM:
+**Spring Data LDAP** repositories are convenient for ODM-based entry mapping:
 
 ```java
 import javax.naming.Name;
@@ -361,44 +361,44 @@ public class DirectoryPerson {
 }
 ```
 
-Với `LdapRepository<DirectoryPerson>`, các phương thức `findBy...`, `findById`, `save`, `delete` có thể cùng thuộc một interface. Do đó **không được nghĩ rằng cứ đặt tên repository là `ReadOnlyRepository` thì `save()` sẽ bị khóa**. Một repository vẫn phụ thuộc vào `LdapTemplate`/context source được repository factory chọn.
+With `LdapRepository<DirectoryPerson>`, `findBy...`, `findById`, `save`, and `delete` can all belong to the same interface. Therefore, **never assume naming a repository `ReadOnlyRepository` locks out `save()`**. A repository still delegates to the `LdapTemplate`/context source selected by the repository factory.
 
-Các cách kiểm soát:
+Ways to enforce separation:
 
-1. **Đường đọc:** có thể khai báo interface repository chỉ công bố các method đọc cần dùng (ví dụ dựa trên `Repository<DirectoryPerson, Name>`, không bắt buộc kế thừa tất cả CRUD). Kiểm chứng khả năng tạo query method ở Spring Data LDAP phiên bản thực tế.
-2. **Đường ghi:** đặt facade/service riêng với method nghiệp vụ cụ thể (như `replaceMail`), không để controller dùng raw `LdapRepository.save` theo dữ liệu request chưa kiểm soát.
-3. **Wiring:** nếu dùng repository factory, cấu hình rõ bean `LdapTemplate` mà tập repository sử dụng (các phiên bản Spring Data LDAP có cơ chế cấu hình repository cụ thể). Tránh giả định `@Qualifier` trên một `LdapTemplate` service sẽ tự điều hướng mọi repository bean.
-4. **An toàn:** ngay cả khi repository đọc vô tình có method ghi, LDAP ACL của `svc-reader` vẫn phải từ chối ghi.
+1. **Read path:** declare a repository interface exposing only the needed read methods (e.g., extending `Repository<DirectoryPerson, Name>` without inheriting full CRUD). Verify query-method derivation in your exact Spring Data LDAP version.
+2. **Write path:** place a dedicated facade/service with narrow business methods (like `replaceMail`), rather than letting controllers call raw `LdapRepository.save` with unvalidated request payloads.
+3. **Wiring:** when using a repository factory, explicitly configure the `LdapTemplate` bean that the repository set uses (Spring Data LDAP versions offer specific repository configuration attributes). Avoid assuming `@Qualifier` on a service's `LdapTemplate` automatically routes repository beans.
+4. **Defense in depth:** even if a read repository accidentally exposes a write method, `svc-reader`'s LDAP ACL must still reject writes.
 
-Nếu ứng dụng cần hai nhóm repository thực sự tách biệt, nên kiểm chứng khả năng đăng ký hai cấu hình repository và template ref theo **phiên bản Spring Data LDAP** đang dùng. Ví dụ ở phần 5–7 dùng `LdapTemplate` được qualify tường minh để ranh giới đọc–ghi dễ quan sát và kiểm thử.
+If your application truly needs two distinct repository groups, verify how to register two repository configurations and `ldapTemplateRef` bindings for your **Spring Data LDAP version**. Examples in Sections 5–7 use explicitly qualified `LdapTemplate` beans so the read-write boundary is easy to inspect and test.
 
-## 9. Từ hai ContextSource đến hai pool kết nối
+## 9. From two ContextSources to two connection pools
 
-Sau khi cấu hình và ACL hoạt động đúng khi **chưa có pool**, có thể thêm pooling để giảm chi phí tạo context/kết nối/bind/TLS nhiều lần.
+Once your configuration and ACLs work properly **without pooling**, you can add pooling to reduce repeated context/connection/bind/TLS setup costs.
 
-**Mô hình đúng:**
+**Correct model:**
 
 ```text
 readLdapTemplate  → read PoolingContextSource  → readContextSource
 writeLdapTemplate → write PoolingContextSource → writeContextSource
 ```
 
-Một pool không nên chứa context từ **các danh tính bind khác nhau** theo kiểu không được kiểm soát. Tối thiểu, hãy phân nhóm kết nối theo **endpoint, cấu hình TLS, danh tính bind, cơ chế xác thực và quyền**. Vì vậy, không lấy một pool dùng tài khoản writer rồi cho cả reader/writer dùng chung chỉ để giảm số socket.
+A single pool must never hold contexts from **different bind identities** in an uncontrolled manner. At a minimum, partition connections by **endpoint, TLS configuration, bind identity, authentication mechanism, and permissions**. Do not share one writer-bound pool across both readers and writers merely to save sockets.
 
-### Chọn loại pooling
+### Choosing a pooling mechanism
 
-| Cơ chế | Đặc điểm | Lưu ý |
-|---|---|---|
-| Không pool | Mỗi context theo vòng đời thông thường | Dễ xác minh ACL, chi phí kết nối có thể cao |
-| **Native JNDI LDAP pooling** | Cơ chế pool của LDAP provider JNDI | Không luôn phù hợp StartTLS/vòng đời bind; ít tùy chọn giám sát theo nghiệp vụ |
-| **Spring LDAP PoolingContextSource** | Wrapper pool cho context theo API Spring LDAP, thường dựa Commons Pool/Pool2 ở phiên bản thích hợp | Cần đúng module, cấu hình, validator, policy và hai instance pool tách biệt |
-| Pool tại proxy/server | Có thể tái sử dụng backend connection theo proxy | Không thay thế việc bảo đảm isolation danh tính/ACL và routing chính xác |
+| Mechanism | Characteristics | Notes |
+| --- | --- | --- |
+| No pool | Each context follows normal lifecycle | Easy to verify ACLs, potentially higher connection overhead |
+| **Native JNDI LDAP pooling** | JNDI LDAP provider's pooling mechanism | Not always compatible with StartTLS/bind lifecycle; limited business-level observability |
+| **Spring LDAP PoolingContextSource** | Pool wrapper for contexts via Spring LDAP API, typically backed by Commons Pool/Pool2 depending on version | Requires matching module, configuration, validator, policy, and two separate pool instances |
+| Proxy/server-level pooling | May reuse backend connections at the proxy | Does not replace verifying identity/ACL isolation and accurate routing |
 
-Đặc biệt, **khi sử dụng StartTLS qua `DirContextAuthenticationStrategy`**, không nên bật **native JNDI LDAP pooling**. Cần dùng giải pháp pooling có vòng đời TLS/context phù hợp và kiểm thử trực tiếp với server. Với LDAPS cũng phải xác minh chứng chỉ, hostname và cách refresh credential.
+In particular, **when using StartTLS via `DirContextAuthenticationStrategy`**, you should not enable **native JNDI LDAP pooling**. Use a pooling solution with proper TLS/context lifecycle support and test directly against the server. With LDAPS, also verify certificates, hostnames, and credential refresh procedures.
 
-### Gắn pool vào từng source
+### Attaching a pool to each source
 
-API cấu hình chi tiết của `PoolingContextSource`, các setter giới hạn pool và namespace `org.springframework.ldap.pool...` hoặc `org.springframework.ldap.pool2...` **phụ thuộc phiên bản Spring LDAP và module pooling được sử dụng**. Vì vậy, ví dụ dưới đây mô tả **quan hệ bean cần đạt**, không phải class Java hoàn chỉnh để copy vào mọi phiên bản:
+The exact configuration API of `PoolingContextSource`, pool limit setters, and the `org.springframework.ldap.pool...` or `org.springframework.ldap.pool2...` namespace **depend on your Spring LDAP version and pooling module**. Therefore, the diagram below describes the **target bean relationships**, not a complete Java class to copy across all versions:
 
 ```text
 readSource  --wrap with--> readPool  --inject into--> readLdapTemplate
@@ -406,165 +406,165 @@ writeSource --wrap with--> writePool --inject into--> writeLdapTemplate
 
 readPool:
   bind principal = svc-reader
-  maxTotal       = 8      # giá trị ví dụ, chọn theo tải thực tế
-  borrow timeout = giới hạn hữu hạn
-  validate       = khi mượn/định kỳ theo khả năng provider
+  maxTotal       = 8      # example value, choose based on actual load
+  borrow timeout = finite limit
+  validate       = on borrow/periodically per provider capabilities
 
 writePool:
   bind principal = svc-writer
-  maxTotal       = 3      # ví dụ: nhỏ hơn nhưng có phần tài nguyên riêng
-  borrow timeout = giới hạn hữu hạn
-  validate       = khi mượn/định kỳ theo khả năng provider
+  maxTotal       = 3      # example: smaller, with dedicated resource budget
+  borrow timeout = finite limit
+  validate       = on borrow/periodically per provider capabilities
 ```
 
-Hãy cấu hình **`LdapTemplate` nhận wrapper pool** (thay vì raw source) khi đã xác nhận phiên bản và làm lại kiểm thử ACL. Nếu một pool tự phân biệt read-only/read-write context bên trong thì vẫn cần xác nhận danh tính bind và ranh giới quyền; điều đó **không thay thế** việc tách hai source với hai credential.
+Configure **`LdapTemplate` to inject the pool wrapper** (instead of the raw source) once versions are verified, and re-run your ACL tests. Even if a pool distinguishes read-only and read-write contexts internally, you must still verify bind identities and permission boundaries; internal keying **does not replace** separating two sources with two credentials.
 
-Không có con số `maxTotal=8` hoặc `3` đúng cho mọi ứng dụng. Hãy đo thời gian giữ context, số request đồng thời, giới hạn connection của LDAP server, tỷ lệ đọc/ghi và tài nguyên của từng instance. Nếu có nhiều instance ứng dụng, **tổng số kết nối tiềm năng** là tổng cấu hình pool của tất cả instance, không chỉ một node.
+There is no universal `maxTotal=8` or `3` valid for every application. Measure context hold duration, concurrent requests, LDAP server connection limits, read/write ratio, and per-instance resources. When running multiple application instances, the **total potential connections** equals the sum of pool limits across all instances, not a single node.
 
-## 10. Các bất biến cần giữ khi pool vận hành
+## 10. Invariants to preserve while pools operate
 
-Một thiết kế pooling an toàn phải duy trì những bất biến sau:
+A safe pooling design must maintain these invariants:
 
-1. **Danh tính:** context mượn từ read pool luôn thực hiện LDAP operations dưới danh tính được phép đọc; write pool dùng principal được phép ghi.
-2. **Endpoint:** read pool chỉ kết nối tới endpoint đọc đã duyệt; write pool chỉ tới endpoint được phép ghi, kể cả sau failover.
-3. **TLS:** từng kết nối thực sự được bảo vệ và xác minh đúng chứng chỉ; pool không làm bỏ qua TLS handshake bắt buộc của kết nối mới.
-4. **Vòng đời:** context hỏng hoặc hết hạn không được trả lại như còn hợp lệ; sau TLS/bind failure không phát cho request khác.
-5. **Quyền:** không vì pool đã bind thành công mà bỏ qua phân quyền nghiệp vụ cho từng thao tác.
-6. **Giới hạn tài nguyên:** có ngưỡng mượn và thời gian chờ hữu hạn; nếu hết pool, phải trả lỗi hạ tầng có kiểm soát thay vì đợi vô hạn.
-7. **Credential rotation:** khi secret bị đổi, context cũ trong pool có thể còn phiên đã xác thực; cần chính sách làm mới/drain pool và thử bind bằng secret mới.
+1. **Identity:** contexts borrowed from the read pool always execute LDAP operations under the read-authorized identity; the write pool uses the write-authorized principal.
+2. **Endpoint:** the read pool only connects to approved read endpoints; the write pool only connects to write-authorized endpoints, even after failover.
+3. **TLS:** every physical connection is properly encrypted and certificate-verified; pooling never bypasses mandatory TLS handshakes for new connections.
+4. **Lifecycle:** broken or expired contexts are never returned as valid; after a TLS or bind failure, a context is never handed to another request.
+5. **Permissions:** a successful bind in the pool never substitutes for business-level authorization on each operation.
+6. **Resource caps:** finite borrow limits and wait timeouts exist; if the pool is exhausted, return a controlled infrastructure error instead of blocking indefinitely.
+7. **Credential rotation:** when a secret changes, older contexts in the pool may still hold authenticated sessions; maintain a policy to drain/refresh the pool and re-bind with the new secret.
 
-### Không pool context xác thực từng người dùng một cách tùy tiện
+### Do not pool per-user authentication contexts indiscriminately
 
-Nếu ứng dụng kiểm tra mật khẩu LDAP cho từng end user bằng cách tạo context với danh tính người đó, **không đẩy các context này vào pool service account chung**. Một kết nối còn bind bằng user A được trao cho request user B là lỗi cô lập danh tính nghiêm trọng. Luồng kiểm tra credential từng người dùng cần thiết kế vòng đời riêng, không nhầm với hai pool cố định `svc-reader`/`svc-writer`.
+If the application verifies end-user LDAP passwords by creating contexts with each user's identity, **never put those contexts into the shared service-account pool**. Handing a connection bound as user A to a request for user B is a severe identity-isolation breach. Per-user credential verification requires its own lifecycle design and must not be conflated with the two fixed `svc-reader`/`svc-writer` pools.
 
-Trong một số hệ thống, LDAP bind có thể được dùng để xác minh mật khẩu người dùng nhưng **không nên giữ và tái sử dụng quyền của người dùng cuối** cho những thao tác không liên quan nếu chưa có mô hình phân quyền và pooling được thiết kế tường minh.
+In some systems, an LDAP bind is used to verify a user's password, yet you **should not retain and reuse end-user privileges** for unrelated operations without an explicitly designed authorization and pooling model.
 
-## 11. Read replica, write endpoint và tính nhất quán
+## 11. Read replicas, write endpoints, and consistency
 
-Tách context cho phép đọc từ một endpoint và ghi tới endpoint khác, nhưng không có nghĩa dữ liệu vừa ghi sẽ hiển thị ngay ở điểm đọc.
+Separating contexts lets you read from one endpoint and write to another, but it does not mean newly written data immediately appears on the read endpoint.
 
 ```text
 writeTemplate → writable directory node → replication → read replica
-       │                                     (có thể trễ)
-       └──────── trả kết quả MODIFY thành công
+       │                                     (may lag)
+       └──────── returns MODIFY success
 
-readTemplate  → read replica → có thể vẫn trả mail cũ trong một khoảng ngắn
+readTemplate  → read replica → may still return old mail briefly
 ```
 
-Đây là vấn đề **read-after-write consistency**. Ví dụ luồng cập nhật email thành công trên endpoint ghi rồi ngay lập tức đọc từ replica có thể thấy email cũ, tùy topology và cơ chế replication.
+This is the **read-after-write consistency** problem. For instance, updating an email on the write endpoint and immediately reading from a replica may return the old email, depending on topology and replication mechanics.
 
-Các chính sách có thể áp dụng:
+Policies you can apply:
 
-- **Read-your-writes theo yêu cầu:** sau khi sửa, đọc/xác minh trên endpoint ghi (hoặc node được bảo đảm đã có thay đổi), sau đó cho phép các truy vấn thông thường đi qua read endpoint.
-- **Chấp nhận eventual consistency:** giao diện có thể hiển thị trạng thái “đang đồng bộ” và chỉ thông báo dữ liệu đã sẵn sàng khi thỏa quy tắc nghiệp vụ.
-- **Không chấp nhận độ trễ cho quyền bảo mật:** nếu vừa vô hiệu hóa tài khoản hoặc thu hồi nhóm, cần cơ chế đồng bộ/xác thực bảo đảm yêu cầu an toàn; không dựa đơn thuần vào replica có thể trễ.
+- **Targeted read-your-writes:** after modifying, read/verify against the write endpoint (or a node guaranteed to have the update), then let routine queries go through the read endpoint.
+- **Accept eventual consistency:** the UI can indicate a "syncing" status and only report readiness once business rules are satisfied.
+- **Zero lag tolerance for security permissions:** if an account was just disabled or group access revoked, use synchronous/authoritative verification to meet security requirements; never rely blindly on a lagging replica.
 
-Thao tác **modify trên một LDAP entry** không nên bị diễn giải thành một transaction ACID xuyên nhiều entry. Nếu một workflow cập nhật người dùng rồi cập nhật nhiều nhóm, phải thiết kế kiểm tra kết quả và cách khôi phục khi chỉ thành công một phần.
+A **modify operation on a single LDAP entry** must not be interpreted as a multi-entry ACID transaction. If a workflow updates a user and then updates multiple groups, design result checks and compensation/recovery for partial success.
 
-**Đối với Active Directory**, khả năng ghi ở domain controller, Global Catalog, quyền ghi và phạm vi attribute có những quy tắc riêng. Global Catalog thường cung cấp tập thuộc tính một phần cho tìm kiếm cross-domain; không được mặc định dùng một GC endpoint để ghi mọi entry.
+**For Active Directory**, write capabilities on domain controllers, Global Catalog, write permissions, and attribute scopes follow specific rules. Global Catalog typically exposes a partial attribute set for cross-domain searches; never assume a GC endpoint can handle arbitrary writes.
 
-## 12. Tối ưu đọc–ghi bằng số liệu, không bằng cảm tính
+## 12. Tuning read-write pools with metrics, not guesswork
 
-Để biết nên tăng read pool hay write pool, cần đo được **thời gian, thông lượng và số LDAP operation thực tế**:
+To decide whether to grow the read pool or write pool, measure **actual durations, throughput, and LDAP operation counts**:
 
-| Chỉ số | Đọc | Ghi | Vì sao quan trọng |
-|---|---|---|---|
-| Thời gian chờ mượn context | p50/p95/p99 | p50/p95/p99 | Biết tắc ở pool hay LDAP server |
-| Thời gian LDAP operation | Search/lookup | Modify/add/delete/rename | Phân biệt độ chậm của từng workload |
-| Active/idle/waiting | Theo read pool | Theo write pool | Chẩn đoán cạn tài nguyên và overprovision |
-| Connection/bind/TLS handshake | Theo principal reader | Theo principal writer | Nhìn chi phí mở lại kết nối |
-| Error rate | Timeout, ACL, base/filter | ACL, schema, write conflict | Phát hiện cấu hình quyền và lỗi vận hành |
-| Operations/s | Search + compare (nếu có) | Modify/add/delete | Giải thích tổng tải directory |
-| Replica lag | Nếu đọc replica | Nếu ghi node khác | Giải thích dữ liệu cũ sau ghi |
+| Metric | Read | Write | Why it matters |
+| --- | --- | --- | --- |
+| Borrow wait time | p50/p95/p99 | p50/p95/p99 | Shows whether contention is in the pool or the LDAP server |
+| LDAP operation duration | Search/lookup | Modify/add/delete/rename | Isolates slowness per workload |
+| Active/idle/waiting | Per read pool | Per write pool | Diagnoses resource exhaustion and over-provisioning |
+| Connection/bind/TLS handshakes | Per reader principal | Per writer principal | Reveals cost of reopening connections |
+| Error rate | Timeouts, ACL, base/filter | ACL, schema, write conflicts | Surfaces permission misconfigurations and operational faults |
+| Operations/s | Search + compare (if any) | Modify/add/delete | Explains overall directory load |
+| Replica lag | If reading a replica | If writing to another node | Explains stale reads after writes |
 
-Ví dụ giả định: trong cửa sổ tải ổn định, read pool thường có 7/8 connection active và p95 chờ borrow tăng, trong khi write pool chỉ dùng 1/3 connection và LDAP server chưa quá tải. Có thể xem xét tăng giới hạn read pool **nếu** hạ tầng cho phép và sau khi loại trừ search quá rộng, N+1 lookup hoặc không trả context đúng vòng đời.
+Hypothetical example: during a steady load window, the read pool regularly sits at 7/8 active connections with rising p95 borrow wait time, while the write pool uses only 1/3 connections and the LDAP server is not overloaded. You can consider raising the read pool limit **if** infrastructure permits and after ruling out overly broad searches, N+1 lookups, or context leaks.
 
-Ngược lại, nếu cả read/write pool ít connection nhưng LDAP server có CPU cao hoặc search filter thiếu index, tăng pool có thể làm tăng áp lực lên server. Nếu writer bị **ACL denied**, mở rộng pool hoàn toàn không giải quyết được lỗi.
+Conversely, if both read and write pools show low utilization while the LDAP server has high CPU or search filters lack indexes, increasing pool size may increase server pressure. And if the writer receives **ACL denied**, expanding the pool will not fix the error at all.
 
-**Cách tính dung lượng cần theo tải thực tế:** tổng số connection có thể mở là tổng trên tất cả instance. Một instance có read max 8 và write max 3, triển khai nhiều instance, có thể nhanh chóng chạm giới hạn phía LDAP server. Cần cân nhắc connection limit theo **principal/IP/node**, chính sách hạ tầng và tác động khi failover dồn lưu lượng sang một node.
+**Sizing capacity for real load:** total openable connections equal the sum across all instances. One instance with read max 8 and write max 3, scaled across many replicas, can quickly hit LDAP server quotas. Account for connection limits per **principal/IP/node**, infrastructure policies, and failover traffic concentration onto a surviving node.
 
-## 13. Các lỗi cấu hình hay gặp
+## 13. Common configuration errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely cause | How to investigate |
 |---|---|---|
-| Read API thực hiện được MODIFY | `svc-reader` có quyền ghi; hoặc tiêm nhầm writer template | Thử thao tác ghi với account reader; rà soát wiring và ACL |
-| Write API báo `Insufficient access rights` | `svc-writer` thiếu quyền attribute/entry cụ thể | Kiểm tra ACL, DN, objectClass và quyền cập nhật đó |
-| Repository `save` dùng account reader | Repository factory trỏ tới read template mặc định | Xác định `LdapTemplate`/context source được repository dùng |
-| GET tài khoản đôi khi rất chậm | Read pool bị cạn, search rộng hoặc server chậm | Đo thời gian borrow, operation và metric directory |
-| Write thành công, GET vẫn thấy dữ liệu cũ | Đọc từ replica có replication lag | Đối chiếu endpoint, kiểm tra read-your-writes policy |
-| Sau đổi password, request đột nhiên lỗi | Pool còn context cũ, credential mới chưa được áp dụng | Drain/rebuild pool và kiểm thử bind bằng secret mới |
-| StartTLS lỗi khi pooling | Native JNDI pool không tương thích vòng đời TLS | Tắt native pool, dùng wrapper tương thích và kiểm thử |
-| Lỗi không tìm thấy dù LDAP chứa user | Sai base DN/scope/filter hoặc đọc endpoint khác | Xác minh RootDSE, DN thực, search base và ACL |
-| Kết nối tăng tới mức server từ chối | Tổng giới hạn pool nhiều instance quá cao | Tính tổng connection và quota directory |
-| User A đọc được dữ liệu của user B | Context bind theo người dùng bị tái sử dụng sai | Cô lập credential, bỏ pooling kiểu không an toàn, điều tra quyền |
+| Read API succeeds in performing MODIFY | `svc-reader` has write rights; or writer template was injected by mistake | Attempt a write using the reader account; audit bean wiring and ACLs |
+| Write API reports `Insufficient access rights` | `svc-writer` lacks permission on the specific attribute/entry | Inspect ACLs, DN, `objectClass`, and update permissions |
+| Repository `save` uses the reader account | Repository factory points to the default read template | Check which `LdapTemplate`/context source the repository uses |
+| Account GETs are occasionally very slow | Read pool exhausted, broad search, or slow server | Measure borrow wait time, operation latency, and directory metrics |
+| Write succeeds, GET still sees stale data | Reading from a replica with replication lag | Check endpoints and read-your-writes policy |
+| After password rotation, requests suddenly fail | Pool holds old contexts; new credential not yet applied | Drain/rebuild the pool and test binding with the new secret |
+| StartTLS fails when pooling | Native JNDI pool incompatible with TLS lifecycle | Disable native pooling, use a compatible wrapper, and test |
+| Not found error even though user exists in LDAP | Wrong base DN/scope/filter or querying a different endpoint | Verify RootDSE, actual DN, search base, and ACLs |
+| Connections grow until server rejects new ones | Combined pool limits across instances are too high | Sum connection budgets against directory quotas |
+| User A reads User B's data | Per-user bound context reused improperly | Isolate credentials, remove unsafe pooling, investigate authorization |
 
-Khi debug, log **tên luồng read/write, tên bean, endpoint đã định danh, loại operation, mã lỗi và correlation ID**; tránh ghi password, secret, toàn bộ LDAP filter chứa dữ liệu riêng tư hoặc DN nhạy cảm không cần thiết.
+When debugging, log **the read/write flow name, bean name, identified endpoint, operation type, error code, and correlation ID**; avoid logging passwords, secrets, full LDAP filters containing personal data, or unnecessary sensitive DNs.
 
-## 14. Kiểm thử tích hợp: xác nhận ranh giới bằng directory thật
+## 14. Integration testing: verify boundaries with a real directory
 
-Mock `LdapTemplate` có thể chứng minh service được tiêm đúng bean, nhưng **không chứng minh LDAP server đã áp ACL chính xác**. Do đó cần kiểm thử tích hợp với directory test có hai service account và dữ liệu/schema gần môi trường vận hành.
+Mocking `LdapTemplate` can prove a service receives the right bean, but **cannot prove the LDAP server enforces ACLs correctly**. Therefore, run integration tests against a test directory containing both service accounts and production-like data/schema.
 
-| Ca thử | Thiết lập | Kỳ vọng |
+| Test case | Setup | Expectation |
 |---|---|---|
-| Reader search hợp lệ | `svc-reader` đọc `uid=u1001` trong OU được duyệt | Trả đúng entry và các thuộc tính được phép |
-| Reader thử modify | Dùng read context gửi thay `mail` trên entry test | LDAP server **từ chối**, dữ liệu không đổi |
-| Writer modify hợp lệ | `svc-writer` sửa `mail` của entry được duyệt | Thành công, hậu kiểm đọc thấy giá trị mới theo consistency policy |
-| Writer sửa trường cấm | Thử sửa attribute/entry ngoài allowlist | Server từ chối, không chỉ UI chặn |
-| Writer delete khi chưa được phép | Thử với entry test và ACL hạn chế | Delete bị từ chối |
-| Hai tài khoản có password khác nhau | Cấu hình riêng `readSource`/`writeSource` | Bind đúng danh tính và quyền, không phụ thuộc bean mặc định |
-| Cùng UID, sai OU | Entry nằm ngoài `ou=people` | Code không mở rộng tìm kiếm ngoài phạm vi cho phép |
-| Input ký tự đặc biệt | UID có RDN/filter cần escape | `LdapNameBuilder`/`LdapQueryBuilder` không làm lệch cấu trúc |
-| Read pool bão hòa | Nhiều query đồng thời trong test | Giới hạn borrow timeout, không chiếm hết write pool |
-| Server đóng idle connection | Context idle bị ngắt | Pool phát hiện/loại bỏ kết nối hỏng theo policy |
-| Password rotation | Thay secret riêng của reader | Chỉ đường reader được làm mới; write path không bị thay credential |
-| StartTLS/LDAPS lỗi | Chứng chỉ sai hoặc server từ chối TLS | Không fallback plain LDAP; fail closed |
-| Replica lag | Đọc endpoint khác writer | Hậu kiểm tuân theo chính sách nhất quán đã chọn |
+| Valid reader search | `svc-reader` reads `uid=u1001` under approved OU | Returns the exact entry and permitted attributes |
+| Reader attempts modify | Use read context to modify `mail` on a test entry | LDAP server **rejects**, data remains unchanged |
+| Valid writer modify | `svc-writer` modifies `mail` on an approved entry | Succeeds; post-check read sees new value per consistency policy |
+| Writer edits forbidden field | Attempt to modify an attribute/entry outside allowlist | Server rejects, not just UI validation |
+| Writer deletes without permission | Test against a test entry with restricted ACL | Delete is rejected |
+| Two accounts with different passwords | Separate `readSource`/`writeSource` configs | Binds with correct identity and permissions without relying on default beans |
+| Same UID, wrong OU | Entry resides outside `ou=people` | Code does not broaden search beyond allowed scope |
+| Special character input | UID contains RDN/filter characters needing escaping | `LdapNameBuilder`/`LdapQueryBuilder` prevent structural injection |
+| Read pool saturation | Many concurrent queries in test | Bounded by borrow timeout; does not starve the write pool |
+| Server closes idle connection | Idle context is dropped | Pool detects/evicts the broken connection per policy |
+| Password rotation | Rotate reader secret only | Only the read path refreshes; write path credentials remain unaffected |
+| StartTLS/LDAPS failure | Invalid certificate or server rejects TLS | Never falls back to plain LDAP; fails closed |
+| Replica lag | Read endpoint differs from writer | Post-write verification follows chosen consistency policy |
 
-Một phép thử quan trọng là **cố ý thử thao tác ghi qua read template ở directory test**. Nếu thao tác thành công, thiết kế **chưa thực sự tách quyền**, dù trong Java đã đặt tên bean `readLdapTemplate` rất rõ. Không chạy phép thử ghi trái phép trên entry production.
+A critical test is **deliberately attempting a write through the read template against the test directory**. If the operation succeeds, the design **has not truly separated permissions**, no matter how clearly you named the Java bean `readLdapTemplate`. Never run unauthorized write tests against production entries.
 
-### Các bước xác minh có thể làm thủ công ở môi trường test
+### Manual verification steps in a test environment
 
-1. Dùng `ldapwhoami` hoặc công cụ directory tương ứng để xác nhận principal reader và writer qua LDAPS/StartTLS hợp lệ.
-2. Với cùng DN và cùng base, dùng reader để search; xác nhận phạm vi và danh sách thuộc tính.
-3. Dùng writer thực hiện một thay đổi đã được phê duyệt trên entry giả lập; hậu kiểm từ endpoint ghi và đọc.
-4. Dùng reader thử thao tác tương tự trên entry giả lập, kỳ vọng **không được cấp quyền**.
-5. Chạy tải có kiểm soát và xem log LDAP server: principal của các search đọc là reader; principal của modify là writer. Một số luồng có thể đọc qua writer để kiểm tra sau ghi nếu chính sách ghi nhận điều đó, nhưng phải có lý do rõ.
+1. Use `ldapwhoami` or the corresponding directory tool to verify reader and writer principals over valid LDAPS/StartTLS.
+2. With the same DN and base, search using the reader account; verify scope and returned attributes.
+3. Use the writer account to perform an approved change on a synthetic entry; verify from both write and read endpoints.
+4. Use the reader account to attempt the same change on the synthetic entry, expecting **insufficient access**.
+5. Run controlled load and inspect LDAP server logs: search principals are the reader; modify principals are the writer. Some flows may read through the writer for post-write checks if policy allows, but only with explicit justification.
 
-Nếu LDAP server che dữ liệu theo ACL và trả kết quả tìm kiếm rỗng, đừng tự kết luận DN không tồn tại. Phân loại lỗi bind, quyền, base, schema và TLS theo từng tầng.
+If the LDAP server hides entries via ACLs and returns empty search results, do not jump to the conclusion that the DN does not exist. Isolate bind, permission, base, schema, and TLS errors layer by layer.
 
-## 15. Bài tập tình huống
+## 15. Case study exercise
 
-Một ứng dụng quản trị danh tính có 20 request tra cứu cho mỗi request cập nhật. Tài khoản LDAP `svc-admin` hiện được cả `GET` lẫn `PATCH` sử dụng. LDAP server có thể phục vụ hai endpoint: `ldap-read.example.org` và `ldap-write.example.org`, cùng suffix `dc=example,dc=org`.
+An identity management application serves 20 lookup requests for every update request. The LDAP account `svc-admin` is currently used for both `GET` and `PATCH`. The LDAP server exposes two endpoints: `ldap-read.example.org` and `ldap-write.example.org`, sharing the suffix `dc=example,dc=org`.
 
-Yêu cầu:
+Requirements:
 
-- Đường `GET` chỉ được đọc `uid,cn,sn,mail` ở `ou=people`.
-- Đường `PATCH` chỉ được cập nhật `mail` của tài khoản đã được phép.
-- Không endpoint nào được tự ý xóa user, đổi DN hoặc sửa nhóm.
-- Thao tác cập nhật email thành công phải có cách kiểm tra kết quả không bị nhầm bởi replication lag.
+- The `GET` path may only read `uid,cn,sn,mail` under `ou=people`.
+- The `PATCH` path may only update `mail` on authorized accounts.
+- Neither endpoint may arbitrarily delete users, rename DNs, or modify groups.
+- Successful email updates must have a verification approach that is not misled by replication lag.
 
-Hãy trả lời:
+Answer the following:
 
-1. Nên có bao nhiêu `LdapContextSource`, `LdapTemplate` và pool? Phân biệt credential từng đường.
-2. Chỉ gọi `getReadOnlyContext()` trên source dùng `svc-admin` có đáp ứng yêu cầu bảo mật không? Vì sao?
-3. Những quyền LDAP nào cần đặt cho `svc-reader` và `svc-writer`? Làm sao kiểm chứng ACL thực sự được áp dụng?
-4. Khi các query đọc làm pool cạn, vì sao hai pool độc lập giúp giảm ảnh hưởng tới nghiệp vụ ghi nhưng không làm biến mất giới hạn tổng connection trên server?
-5. Vì sao `repository.save()` không nên xuất hiện trực tiếp trong REST controller xử lý email?
-6. Sau khi sửa email ở endpoint ghi, khi nào đọc ở replica có thể chưa thấy giá trị mới? Hãy đề xuất cách hậu kiểm phù hợp.
+1. How many `LdapContextSource`, `LdapTemplate`, and pool instances should exist? Distinguish credentials per path.
+2. Does calling `getReadOnlyContext()` on a source configured with `svc-admin` satisfy the security requirement? Why or why not?
+3. Which LDAP permissions should be granted to `svc-reader` and `svc-writer`? How do you verify ACLs are actually enforced?
+4. When read queries exhaust their pool, why do two independent pools protect write operations yet fail to eliminate the server's total connection limit?
+5. Why should `repository.save()` not appear directly inside the email-handling REST controller?
+6. After updating email on the write endpoint, when might a read from the replica miss the new value? Propose an appropriate post-write check.
 
-**Gợi ý đối chiếu:** tạo hai context source với hai bind account và hai template tách biệt; sau khi xác minh quyền, thêm hai pool nếu cần. Reader không có quyền modify, writer chỉ sửa những attribute/entry được duyệt. `getReadOnlyContext()` không tự cấp lại ACL khi principal vẫn là admin. Tầng nghiệp vụ kiểm tra quyền trước khi gọi write service. Để kiểm tra ngay sau ghi, có thể đọc lại từ endpoint ghi hoặc sử dụng cơ chế bảo đảm consistency được directory hỗ trợ.
+**Reference solution:** create two context sources with two bind accounts and two separate templates; once permissions are verified, add two pools if needed. The reader has no modify permission, and the writer can only modify approved attributes/entries. `getReadOnlyContext()` does not restrict ACLs when the principal is still admin. The business layer enforces authorization before calling the write service. For immediate post-write verification, re-read from the write endpoint or use a directory-supported consistency guarantee.
 
-## 16. Checklist triển khai và tổng kết
+## 16. Implementation checklist and summary
 
-Trước khi đưa thiết kế vào vận hành, kiểm tra:
+Before putting the design into production, verify:
 
-1. **Mục đích và danh tính:** hai luồng read/write có tài khoản bind độc lập, quyền tối thiểu, secret tách biệt và cơ chế rotation.
-2. **Wiring:** các service và repository được gắn đúng `LdapTemplate`/`ContextSource`; không phụ thuộc một bean mặc định dễ nhầm.
-3. **Directory model:** base DN, DN/RDN, OU, `objectClass`, schema và LDAP filter builder đúng cho từng thao tác.
-4. **Pool:** chỉ thêm sau khi đường truy cập không pool hoạt động; hai pool tách biệt, timeout/validation hợp lý, tổng connection không vượt khả năng directory.
-5. **TLS:** LDAPS hoặc StartTLS với xác thực chứng chỉ; không dùng native JNDI pooling tùy tiện với StartTLS.
-6. **An toàn ghi:** write service kiểm tra quyền nghiệp vụ, ACL ở LDAP server giới hạn thuộc tính, audit mọi sửa đổi, không mở sẵn delete/rename.
-7. **Nhất quán:** biết endpoint nào nhận ghi, độ trễ nhân bản và phương án read-after-write cho trường hợp cần thiết.
-8. **Đo lường và kiểm thử:** đo borrow wait/p95, LDAP operations, lỗi bind/ACL; thử đọc, ghi được phép, ghi bị từ chối, lỗi TLS, hết pool và đổi credential.
+1. **Purpose and identity:** read and write paths have independent bind accounts, least-privilege permissions, separate secrets, and a rotation mechanism.
+2. **Wiring:** services and repositories receive the exact `LdapTemplate`/`ContextSource`; nothing relies on an ambiguous default bean.
+3. **Directory model:** base DN, DN/RDN, OU, `objectClass`, schema, and LDAP filter builders are accurate for every operation.
+4. **Pooling:** added only after non-pooled access works; two separate pools, sensible timeouts/validation, total connections within directory capacity.
+5. **TLS:** LDAPS or StartTLS with certificate verification; never use native JNDI pooling indiscriminately with StartTLS.
+6. **Write safety:** write service validates business authorization, LDAP server ACLs restrict modifiable attributes, all edits are audited, and delete/rename are not left open.
+7. **Consistency:** clear understanding of which endpoint accepts writes, replication lag, and a read-after-write strategy where needed.
+8. **Measurement and testing:** measure borrow wait/p95, LDAP operations, and bind/ACL errors; test reads, permitted writes, rejected writes, TLS failures, pool exhaustion, and credential rotation.
 
-**Kết luận:** tách context chỉ đọc và đọc–ghi trong Spring Data LDAP không chỉ là đặt hai tên bean. Cần tạo **hai ranh giới truy cập có thể kiểm chứng** từ service → `LdapTemplate`/repository → `ContextSource` → pool → principal LDAP → ACL ở directory. Khi các lớp này thống nhất, ứng dụng vừa giảm nguy cơ ghi ngoài quyền, vừa kiểm soát được tài nguyên kết nối và xử lý chính xác khác biệt giữa đường đọc và đường ghi.
+**Conclusion:** separating read-only and read-write contexts in Spring Data LDAP is more than naming two beans. You must establish **two verifiable access boundaries** from service → `LdapTemplate`/repository → `ContextSource` → pool → LDAP principal → directory ACLs. When all layers align, the application reduces the risk of unauthorized writes, keeps connection resources under control, and handles the differences between read and write paths cleanly.

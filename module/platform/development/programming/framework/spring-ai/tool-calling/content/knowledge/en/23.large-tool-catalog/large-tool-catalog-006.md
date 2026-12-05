@@ -1,111 +1,111 @@
-# Lựa chọn chỉ mục và chất lượng truy xuất công cụ
+# Index Selection and Tool Retrieval Quality
 
-Khi ứng dụng Spring AI chỉ có vài công cụ, có thể gửi toàn bộ tool definitions cho mô hình trong mỗi lượt. Nhưng nếu hệ thống tích hợp hàng chục hoặc hàng trăm công cụ từ các service nghiệp vụ và MCP server, mô hình phải đọc nhiều schema giống nhau, chi phí token tăng và xác suất chọn nhầm công cụ cũng tăng. Một cơ chế truy xuất công cụ giúp chọn tập ứng viên nhỏ trước khi mô hình quyết định công cụ nào cần gọi.
+When a Spring AI application has only a few tools, it can send all tool definitions to the model on every turn. Yet when a system integrates dozens or hundreds of tools across business services and MCP servers, the model has to scan many similar schemas, token costs climb, and the probability of picking the wrong tool rises. A tool retrieval mechanism narrows down a small candidate set before the model decides which tool to invoke.
 
-**Chọn chỉ mục (index) là chọn cách tìm ứng viên, không phải giao quyền thực thi.** Một công cụ xuất hiện ở đầu kết quả tìm kiếm không đồng nghĩa nó phù hợp, có quyền chạy hoặc có đủ arguments hợp lệ. Chất lượng cần được đo qua cả ba chặng: truy xuất đúng công cụ, mô hình chọn đúng công cụ và ứng dụng thực thi đúng nghiệp vụ.
+**Choosing an index means choosing how candidates are found—not granting execution permission.** A tool ranking at the top of search results does not guarantee it is appropriate, authorized to run, or supplied with valid arguments. Quality must be measured across all three stages: retrieving the right tool, the model selecting the right tool, and the application executing the business action accurately.
 
-Bài này tập trung vào Spring AI Tool Calling với danh mục công cụ lớn, sử dụng Spring AI 2.1.0 làm mốc API. Chúng ta sẽ so sánh RegexToolIndex, LuceneToolIndex, VectorToolIndex và DecisionToolIndex; thiết kế tập dữ liệu đánh giá; lựa chọn top-K/threshold; xử lý yêu cầu không cần công cụ; và kiểm soát quyền thực thi trong một hệ thống nhiều user hoặc tenant.
+This lesson focuses on Spring AI Tool Calling with large tool catalogs, using Spring AI 2.1.0 as the API baseline. We compare `RegexToolIndex`, `LuceneToolIndex`, `VectorToolIndex`, and `DecisionToolIndex`; design evaluation datasets; choose top-K and thresholds; handle no-tool requests; and enforce execution permissions in multi-user or multi-tenant systems.
 
-## Vị trí của chỉ mục trong vòng gọi công cụ
+## Where the Index Sits in the Tool-Calling Loop
 
-Spring AI 2.1.0 cung cấp ToolSearchToolCallingAdvisor để thực hiện progressive tool disclosure. Advisor này thay thế ToolCallingAdvisor thông thường và duy trì vòng model → tool → model. Thay vì gửi mọi tool definition ngay lập tức, nó đưa ra một tool tìm kiếm có tên toolSearchTool. Khi mô hình cần khả năng nào, nó gọi tool tìm kiếm bằng ngôn ngữ tự nhiên; ToolIndex trả về các công cụ phù hợp và advisor đưa những definitions được tìm thấy vào lượt tiếp theo.
+Spring AI 2.1.0 provides `ToolSearchToolCallingAdvisor` to implement progressive tool disclosure. This advisor replaces the standard `ToolCallingAdvisor` and maintains the model → tool → model loop. Instead of sending every tool definition immediately, it exposes a search tool named `toolSearchTool`. When the model needs a capability, it calls the search tool in natural language; `ToolIndex` returns matching tools, and the advisor adds the discovered definitions into the next turn.
 
 ~~~mermaid
 flowchart TD
-    A[User request] --> B[ChatClient và ToolSearchToolCallingAdvisor]
-    B --> C[Index những tool của session]
-    C --> D[Model thấy toolSearchTool]
-    D --> E{Cần dùng công cụ?}
-    E -- Không --> F[Trả lời trực tiếp]
-    E -- Có --> G[Search query của mô hình]
+    A[User request] --> B[ChatClient and ToolSearchToolCallingAdvisor]
+    B --> C[Index session tools]
+    C --> D[Model sees toolSearchTool]
+    D --> E{Need a tool?}
+    E -- No --> F[Answer directly]
+    E -- Yes --> G[Model search query]
     G --> H[ToolIndex.search]
-    H --> I[Danh sách ToolReference top-K]
-    I --> J[Đưa tool definitions vào lượt model sau]
-    J --> K{Model chọn tool?}
-    K -- Không --> F
-    K -- Có --> L[ToolCallingManager kiểm tra và thực thi]
-    L --> M[Tool result đưa lại model]
+    H --> I[Top-K ToolReference list]
+    I --> J[Attach tool definitions to next turn]
+    J --> K{Model picks tool?}
+    K -- No --> F
+    K -- Yes --> L[ToolCallingManager verifies and executes]
+    L --> M[Tool result returned to model]
     M --> F
 ~~~
 
-Kết quả search là danh sách ứng viên. ToolIndex không tự thực thi callback, không xác thực business rules và không thay thế kiểm tra authorization. Việc thực thi vẫn do ứng dụng và ToolCallingManager đảm nhiệm theo những tool callbacks được phép trong request.
+Search output is merely a candidate list. `ToolIndex` does not execute callbacks, validate business rules, or replace authorization checks. Execution remains the responsibility of the application and `ToolCallingManager` based on the tool callbacks permitted for the request.
 
-### Khi nào đáng dùng tool search?
+### When Is Tool Search Worth Using?
 
-| Tình huống | Hướng lựa chọn |
+| Situation | Recommended direction |
 |---|---|
-| Dưới khoảng 10 tool, definitions ngắn | Thử ToolCallingAdvisor thông thường trước để tránh thêm một vòng tìm kiếm. |
-| Nhiều tool có tên/description gần giống nhau | Đánh giá tool search vì mô hình có thể bị nhiễu khi thấy toàn bộ danh mục. |
-| Catalog có nhiều MCP server hoặc hơn chục nghìn token schema | ToolSearchToolCallingAdvisor giúp giảm lượng definitions được gửi mỗi lượt. |
-| Tool set nhỏ và hầu như tool nào cũng dùng | Search có thể tăng độ trễ mà không tiết kiệm đáng kể. |
-| Catalog phân quyền theo tenant/role | Cần lọc tool hợp lệ trước khi lập chỉ mục và kiểm tra lại quyền lúc thực thi. |
+| Fewer than ~10 tools, short definitions | Try the standard `ToolCallingAdvisor` first to avoid an extra search round-trip. |
+| Many tools with similar names/descriptions | Evaluate tool search because the model can be distracted when seeing the entire catalog. |
+| Catalog has multiple MCP servers or tens of thousands of schema tokens | `ToolSearchToolCallingAdvisor` reduces the definitions sent per turn. |
+| Small tool set where almost every tool is used | Search may add latency without meaningful savings. |
+| Catalog scoped by tenant/role permissions | Filter eligible tools before indexing and re-verify permissions at execution time. |
 
-Các ngưỡng là tín hiệu bắt đầu đánh giá, không phải quy tắc cứng. Thước đo quyết định vẫn là chất lượng và chi phí trên tập yêu cầu thật của ứng dụng.
+Thresholds are signals to start measuring, not rigid rules. The deciding metric remains quality and cost on your application’s real requests.
 
-## Index chính xác đang tìm trên dữ liệu nào?
+## What Data Does the Index Actually Search?
 
-Mỗi tool có thể có name, description, input schema, annotation và metadata nghiệp vụ. Không phải mọi ToolIndex đều tìm kiếm trên mọi trường.
+Each tool may have a name, description, input schema, annotations, and business metadata. Not every `ToolIndex` searches all fields.
 
-Theo tài liệu Spring AI 2.1.0:
+Per the Spring AI 2.1.0 documentation:
 
-- RegexToolIndex tìm mẫu trên tên công cụ.
-- LuceneToolIndex tìm từ khóa trong biểu diễn được lập chỉ mục của tool, phù hợp tên và mô tả.
-- VectorToolIndex tạo embedding từ tên và mô tả tool để tìm theo ý nghĩa.
-- DecisionToolIndex đưa các công cụ của session cho một decision model để lựa chọn và đánh giá khả năng có công cụ phù hợp.
+- `RegexToolIndex` matches patterns against the tool name.
+- `LuceneToolIndex` searches keywords in the indexed representation of the tool, suited to names and descriptions.
+- `VectorToolIndex` generates embeddings from tool names and descriptions to search by meaning.
+- `DecisionToolIndex` passes session tools to a decision model to select candidates and judge whether any tool applies.
 
-Input schema đầy đủ vẫn cần thiết để mô hình tạo arguments sau khi tool được tìm thấy. Không mặc định suy ra các ví dụ, enum hoặc các ràng buộc field trong JSON schema đều đã được embed hay phân tích để xếp hạng.
+Full input schemas are still required so the model can construct arguments after a tool is found. Never assume examples, enums, or field constraints inside the JSON schema are embedded or analyzed for ranking.
 
-### Chất lượng metadata ảnh hưởng trực tiếp chất lượng index
+### Metadata Quality Directly Shapes Index Quality
 
-Hai công cụ sau rất khó phân biệt nếu description chung chung:
+These two tools are very hard to distinguish if their descriptions are vague:
 
 ~~~java
-@Tool(description = "Xử lý đơn hàng")
+@Tool(description = "Processes orders")
 OrderResult getOrder(String orderId);
 
-@Tool(description = "Xử lý đơn hàng")
+@Tool(description = "Processes orders")
 OrderResult updateOrder(String orderId);
 ~~~
 
-Nên mô tả rõ mục đích, điều kiện dùng và side effect:
+Write clear descriptions stating purpose, usage conditions, and side effects:
 
 ~~~java
 @Tool(description = """
-    Tra cứu trạng thái hiện tại của đơn hàng theo mã.
-    Chỉ đọc dữ liệu, không cập nhật đơn hoặc gửi thông báo.
-    Dùng khi người dùng hỏi đơn đang ở đâu, trạng thái hoặc ngày giao dự kiến.
+    Looks up the current status of an order by ID.
+    Read-only; does not update the order or send notifications.
+    Use when the user asks where the order is, its status, or estimated delivery date.
     """)
 OrderSnapshot getOrderStatus(
-        @ToolParam(description = "Mã đơn hàng được hệ thống cấp")
+        @ToolParam(description = "System-issued order ID")
         String orderId);
 
 @Tool(description = """
-    Yêu cầu thay đổi trạng thái đơn hàng sau khi đã xác thực quyền
-    và điều kiện chuyển trạng thái ở application service.
-    Thao tác ghi có thể tạo side effect; chỉ dùng khi người dùng
-    yêu cầu thay đổi đơn và đã đi qua bước xác nhận của ứng dụng.
+    Requests an order status change after verifying permissions
+    and state transition rules in the application service.
+    Write operation with side effects; use only when the user
+    requests an order change and has passed application confirmation.
     """)
 UpdateOrderResult changeOrderStatus(
-        @ToolParam(description = "Mã đơn hàng") String orderId,
-        @ToolParam(description = "Trạng thái đích") String targetStatus);
+        @ToolParam(description = "Order ID") String orderId,
+        @ToolParam(description = "Target status") String targetStatus);
 ~~~
 
-Description không phải chính sách bảo mật. Dù mô hình có thấy cụm từ "chỉ dùng khi được xác nhận", service vẫn phải tự kiểm tra xác thực, quyền, điều kiện nghiệp vụ và cơ chế confirmation.
+Descriptions are not security policies. Even if the model reads “use only when confirmed”, the service must still enforce authentication, authorization, business preconditions, and confirmation workflows.
 
-## Bốn chiến lược ToolIndex trong Spring AI 2.1.0
+## Four ToolIndex Strategies in Spring AI 2.1.0
 
-| Chỉ mục | Cách tìm | Ưu điểm | Giới hạn quan trọng |
+| Index | Search method | Strengths | Key limitations |
 |---|---|---|---|
-| RegexToolIndex | Khớp mẫu trên tên tool. | Nhẹ, không cần embedding hay dịch vụ ngoài; phù hợp quy ước tên nghiêm ngặt. | Không hiểu ý nghĩa; mô tả bằng tiếng Việt có thể không khớp tên tiếng Anh. |
-| LuceneToolIndex | Tìm lexical/keyword. | Nhanh, dễ kiểm soát, hợp với mã/tên/thuật ngữ đặc thù. | Dễ bỏ sót cách diễn đạt khác từ vựng; tokenizer/ngôn ngữ cần được đánh giá. |
-| VectorToolIndex | Embedding và similarity. | Bắt được diễn đạt tự nhiên, đồng nghĩa hoặc mô tả khác tên tool. | Chi phí indexing/search, phụ thuộc embedding model và vector store; đôi khi gần nghĩa nhưng sai chức năng. |
-| DecisionToolIndex | Dùng decision model xét ứng viên và tính phù hợp. | Chọn công cụ theo nhiệm vụ và có khả năng trả về không công cụ. | Có thêm lượt model, độ trễ/chi phí; đưa catalog ứng viên vào decision model. |
+| `RegexToolIndex` | Pattern matching on tool names. | Lightweight, no embeddings or external services; great for strict naming conventions. | Does not understand meaning; Vietnamese descriptions may not match English names. |
+| `LuceneToolIndex` | Lexical/keyword search. | Fast, predictable, suits IDs/names/domain terms. | Can miss differently worded phrasings; tokenizer/language behavior needs evaluation. |
+| `VectorToolIndex` | Embeddings and similarity. | Captures natural phrasing, synonyms, or descriptions differing from names. | Indexing/search overhead, depends on embedding model and vector store; can be semantically close yet functionally wrong. |
+| `DecisionToolIndex` | Uses a decision model to inspect candidates and applicability. | Picks tools by task intent and can return zero tools. | Adds model turn, latency/cost; sends candidate catalog to decision model. |
 
-Một câu hỏi như “Cho xem đơn này đang giao đến đâu” có thể không chứa chính xác từ khóa getOrderStatus. Vector index hoặc decision model có thể tìm đúng hơn. Ngược lại, truy vấn “tìm invoice INV-2026-0841” có định danh rõ, keyword search dễ kiểm soát hơn.
+A question like “Show me where this order is in delivery” may lack the exact keyword `getOrderStatus`. A vector index or decision model may match better. Conversely, a query like “find invoice INV-2026-0841” has clear identifiers where keyword search is easier to control.
 
-### RegexToolIndex: tên tool theo mẫu
+### RegexToolIndex: Pattern-Based Tool Names
 
-RegexToolIndex phù hợp khi mô hình hoặc tầng router có thể tạo query gần với quy ước tên, ví dụ get_order_*, search_invoice_* hoặc một namespace rõ. Nó thường không phù hợp với yêu cầu tiếng Việt tự nhiên có nhiều cách diễn đạt.
+`RegexToolIndex` works well when the model or router generates queries close to naming conventions—such as `get_order_*`, `search_invoice_*`, or an explicit namespace. It generally struggles with natural Vietnamese queries using varied phrasing.
 
 ~~~java
 @Bean
@@ -114,11 +114,11 @@ ToolIndex toolIndex() {
 }
 ~~~
 
-Đây là index mặc định khi bật auto-configuration nhưng chưa chọn loại. Nếu catalog của bạn dùng tên camelCase tiếng Anh còn người dùng hỏi tiếng Việt, hãy đo tỷ lệ bỏ sót trước khi giữ mặc định.
+This is the default index when auto-configuration is enabled without picking a type. If your catalog uses English camelCase names while users ask in Vietnamese, measure miss rates before keeping the default.
 
-### LuceneToolIndex: từ khóa và thuật ngữ chính xác
+### LuceneToolIndex: Exact Keywords and Domain Terms
 
-Lucene phù hợp catalog có thuật ngữ ổn định như invoice, customer, booking, shipment, refund hoặc mã dịch vụ. Không cần embedding model.
+Lucene fits catalogs with stable terminology such as invoice, customer, booking, shipment, refund, or service codes. No embedding model is required.
 
 ~~~java
 @Bean
@@ -127,13 +127,13 @@ ToolIndex toolIndex() {
 }
 ~~~
 
-Theo tài liệu, ngưỡng điểm tối thiểu mặc định là 0.25; ví dụ trên tăng lên 0.4 để loại hit điểm thấp. Điểm Lucene phản ánh thuật toán tìm kiếm lexical, không phải xác suất rằng tool đúng. Không so trực tiếp điểm Lucene 0.4 với cosine similarity 0.4 hoặc xác suất của DecisionToolIndex.
+Per the documentation, the default minimum score threshold is `0.25`; the example above raises it to `0.4` to filter weak hits. Lucene scores reflect lexical matching rather than the probability that a tool is right. Never compare a Lucene score of `0.4` directly against a cosine similarity of `0.4` or a `DecisionToolIndex` probability.
 
-Tăng threshold thường làm kết quả chọn lọc hơn nhưng có nguy cơ giảm recall. Hạ threshold giúp giữ nhiều ứng viên hơn nhưng có thể đưa tool gây nhiễu đến model. Cần tune bằng tập dữ liệu đã gán nhãn.
+Raising the threshold makes results more selective at the risk of lowering recall. Lowering it keeps more candidates but may pass noisy tools to the model. Tune using a labeled dataset.
 
-### VectorToolIndex: diễn đạt theo ý nghĩa
+### VectorToolIndex: Meaning-Based Queries
 
-Vector index chuyển tên/mô tả tool thành embedding. Query được embed và tìm các vector gần nhất.
+A vector index converts tool names and descriptions into embeddings. Queries are embedded and matched against nearest vectors.
 
 ~~~java
 @Bean
@@ -142,21 +142,21 @@ ToolIndex toolIndex(VectorStore vectorStore) {
 }
 ~~~
 
-Yêu cầu một VectorStore đã cấu hình cùng embedding provider tương thích. Nếu dùng vector database chung với tài liệu RAG, cần phân vùng dữ liệu/tool index hợp lý để không tìm nhầm document chunk như tool reference.
+Requires a configured `VectorStore` with a compatible embedding provider. If sharing a vector database with RAG documents, partition tool index data cleanly so document chunks are never retrieved as tool references.
 
-Vector hữu ích cho paraphrase:
+Vectors help with paraphrases:
 
-| Người dùng nói | Tool có thể phù hợp |
+| User says | Likely matching tool |
 |---|---|
-| “Đơn của tôi đã tới kho nào?” | getShipmentTracking |
-| “Kho còn đủ hàng để giao không?” | checkAvailableInventory |
-| “Có thể lấy lại tiền đơn bị hủy không?” | getRefundEligibility hoặc requestRefund tùy ý định đọc/ghi |
+| “Which warehouse has my order reached?” | `getShipmentTracking` |
+| “Is there enough stock to ship?” | `checkAvailableInventory` |
+| “Can I get a refund on a canceled order?” | `getRefundEligibility` or `requestRefund` depending on read vs. write intent |
 
-Hai tool getRefundEligibility và requestRefund có thể gần nhau về embedding nhưng tác động khác hẳn. Vector similarity không tự xác định người dùng đang hỏi thông tin hay yêu cầu thực hiện refund; cần metadata phân biệt và kiểm tra ở tầng model/service.
+`getRefundEligibility` and `requestRefund` can be close in embedding space yet have completely different impact. Vector similarity cannot decide on its own whether the user is asking for information or initiating a refund; differentiating metadata and model/service-level checks are required.
 
-### DecisionToolIndex: chọn ứng viên và từ chối khi không phù hợp
+### DecisionToolIndex: Selecting Candidates and Abstaining When None Fit
 
-DecisionToolIndex dùng DecisionModel để xem công cụ nào thực sự khớp yêu cầu. Nó có hai đánh giá: tool phù hợp nhất và có tool nào phù hợp hay không. Khi khả năng có tool phù hợp dưới applicability threshold, search có thể trả danh sách rỗng.
+`DecisionToolIndex` uses a `DecisionModel` to evaluate which tool genuinely matches the request. It evaluates two things: the best-matching tool and whether any tool is applicable at all. When applicability falls below the threshold, search can return an empty list.
 
 ~~~java
 @Bean
@@ -168,27 +168,27 @@ ToolIndex toolIndex(DecisionModel decisionModel) {
 }
 ~~~
 
-Mặc định applicability threshold là 0.5 và minimumRelevance là 0.0. Chọn ngưỡng cao hơn khi việc đưa nhầm công cụ ghi dữ liệu nguy hiểm hơn việc phải hỏi thêm hoặc trả lời không có tool. Tuy nhiên, đây vẫn là kết quả dự đoán của model, không phải cơ chế thực thi an toàn tuyệt đối.
+Defaults are `0.5` for applicability threshold and `0.0` for `minimumRelevance`. Pick a higher threshold when exposing a wrong write tool is riskier than asking a follow-up question or answering without tools. Remember this is still a model prediction, not an infallible execution safety gate.
 
-DecisionToolIndex nhận các tool của session vào mỗi lượt đánh giá. Nếu có hàng trăm tool và definitions dài, dùng một index rẻ hơn để tạo shortlist trước rồi mới dùng decision model để rerank là thiết kế có thể cân nhắc; nếu tự kết hợp cần viết adapter/pipeline riêng, không mặc định có built-in hybrid reranker.
+`DecisionToolIndex` receives session tools on every evaluation turn. With hundreds of long definitions, using a cheaper index to shortlist candidates before reranking with a decision model is worth considering; building a combined pipeline requires writing a custom adapter, as there is no built-in hybrid reranker by default.
 
-## Lựa chọn chiến lược qua ma trận nhu cầu
+## Choosing a Strategy via a Needs Matrix
 
-| Dấu hiệu từ dữ liệu thực tế | Ưu tiên thử đầu tiên | Thử tiếp nếu chưa đạt |
+| Signal from real data | Try first | Try next if insufficient |
 |---|---|---|
-| Query đã chứa tên API/tool hoặc quy ước namespace | Regex | Lucene nếu có nhiều tên gần nhau |
-| Query có mã và thuật ngữ nghiệp vụ cố định | Lucene | Vector cho paraphrase |
-| Query tiếng Việt, tên tool tiếng Anh, nhiều từ đồng nghĩa | Vector | Decision rerank sau shortlist |
-| Nhiều tool cùng lĩnh vực nhưng khác quyền/tác động | Decision và guard ứng dụng | Tách read/write, cải thiện description, shortlist theo domain |
-| Query thường không cần tool | Decision với no-tool threshold | Quy tắc abstention ở tầng router |
-| Catalog rất lớn, phải giảm latency và tiền model | Lexical/semantic shortlist | Decision chỉ trên top candidates |
-| Model/embedding không sẵn sàng hoặc chi phí rất chặt | Regex/Lucene | Dùng description rõ và filter theo domain |
+| Queries already include API/tool names or namespace prefixes | Regex | Lucene if many names look alike |
+| Queries contain IDs and fixed business terminology | Lucene | Vector for paraphrases |
+| Vietnamese queries, English tool names, many synonyms | Vector | Decision rerank after shortlist |
+| Many tools in one domain with differing permissions/impact | Decision + app guards | Separate read/write, sharpen descriptions, domain shortlist |
+| Queries frequently need no tools | Decision with no-tool threshold | Router-level abstention rules |
+| Very large catalog requiring low latency and model cost | Lexical/semantic shortlist | Decision only on top candidates |
+| Embeddings/extra model unavailable or tight budget | Regex/Lucene | Clear descriptions and domain filtering |
 
-Nên triển khai baseline rẻ trước, thu dữ liệu truy xuất sai, rồi mới nâng cấp sang embedding hoặc decision model. Không chọn Vector chỉ vì có sẵn vector database; phải chứng minh nó cải thiện Recall@K hoặc kết quả nhiệm vụ.
+Start with a cheap baseline, collect retrieval-miss data, and only then upgrade to embeddings or a decision model. Do not pick Vector just because a vector database is already running; prove that it improves `Recall@K` or task outcomes.
 
-## Kết nối ToolSearchToolCallingAdvisor
+## Wiring ToolSearchToolCallingAdvisor
 
-Có thể bật bằng Spring Boot starter:
+You can enable it via the Spring Boot starter:
 
 ~~~xml
 <dependency>
@@ -197,7 +197,7 @@ Có thể bật bằng Spring Boot starter:
 </dependency>
 ~~~
 
-Ví dụ application.properties:
+Example `application.properties`:
 
 ~~~properties
 spring.ai.chat.client.tool-search-advisor.enabled=true
@@ -207,9 +207,9 @@ spring.ai.chat.client.tool-search-advisor.lucene.min-score-threshold=0.4
 spring.ai.chat.client.tool-search-advisor.eviction.ttl=30m
 ~~~
 
-Trong cấu hình này, starter tạo ToolSearchToolCallingAdvisor thay cho ToolCallingAdvisor mặc định khi không có bean cấu hình tùy chỉnh khác. Đừng tự đăng ký thêm ToolAdvisor thứ hai vào cùng advisor chain; Spring AI áp dụng giới hạn chỉ một ToolAdvisor để tránh double execution.
+In this setup, the starter creates `ToolSearchToolCallingAdvisor` in place of the default `ToolCallingAdvisor` when no custom configuration bean overrides it. Do not manually add a second `ToolAdvisor` to the same advisor chain; Spring AI enforces a single-`ToolAdvisor` limit to prevent double execution.
 
-Ví dụ cấu hình thủ công:
+Manual configuration example:
 
 ~~~java
 @Configuration
@@ -235,11 +235,11 @@ class ToolSearchConfig {
 }
 ~~~
 
-Khi gọi, truyền một session ID duy nhất và ổn định cho conversation:
+When calling, pass a unique, stable session ID for the conversation:
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Kiểm tra đơn ORD-001 đang giao tới đâu")
+        .user("Check where order ORD-001 is in transit")
         .advisors(a -> a.param(
                 MemoryAdvisor.CONVERSATION_ID,
                 authenticatedConversationId))
@@ -247,11 +247,11 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Tool search index được phân phạm vi theo session. Session ID phải được ứng dụng tạo/xác thực, gắn với user và tenant; không tin một ID tùy ý do model hoặc request chưa xác thực cung cấp. Đổi role hoặc thu hồi quyền cần làm mới tập công cụ và kiểm soát session index đang tồn tại.
+The tool search index is scoped per session. Session IDs must be generated or verified by the application and bound to user and tenant; never trust arbitrary IDs supplied by the model or unauthenticated requests. Role changes or permission revocations require refreshing the tool set and handling active session indexes.
 
-## ToolIndex API và khả năng tùy chỉnh
+## ToolIndex API and Customization Options
 
-Spring AI cung cấp interface:
+Spring AI provides the interface:
 
 ~~~java
 public interface ToolIndex {
@@ -262,95 +262,95 @@ public interface ToolIndex {
 }
 ~~~
 
-ToolSearchRequest mang sessionId, query, maxResults và categoryFilter tùy chọn. Hỗ trợ categoryFilter tùy index; không dùng filter này làm ranh giới authorization vì có triển khai chỉ xem nó như gợi ý tìm kiếm hoặc bỏ qua nếu không khớp.
+`ToolSearchRequest` carries `sessionId`, `query`, `maxResults`, and an optional `categoryFilter`. Support for `categoryFilter` depends on the index; never use that filter as an authorization boundary because some implementations treat it as a search hint or ignore it when unsupported.
 
-Custom ToolIndex có thể phục vụ nhu cầu đặc biệt như catalog theo tenant, phân vùng theo domain hoặc kết hợp nhiều index. Khi cài custom index phải bảo vệ tính nhất quán giữa những thao tác lập chỉ mục, tìm kiếm và clearIndex dưới tải đồng thời.
+A custom `ToolIndex` can address specialized requirements such as per-tenant catalogs, domain partitioning, or combining multiple indexes. When building a custom index, protect consistency across indexing, searching, and `clearIndex` under concurrent load.
 
-## Chất lượng truy xuất không chỉ là tool đầu tiên
+## Retrieval Quality Is More Than the First Tool
 
-Một hệ thống có thể trả đúng tool ở top 5 nhưng mô hình lại gọi nhầm tool ở vị trí thứ hai. Hoặc index trả đúng tool nhưng mô hình tạo sai argument, làm service từ chối yêu cầu. Cần phân biệt các tầng chất lượng:
+A system might return the right tool in the top 5 yet see the model pick the wrong tool in position two. Or the index returns the right tool, but the model supplies invalid arguments and the service rejects the call. Distinguish every quality layer:
 
-| Tầng | Câu hỏi cần trả lời | Cách đánh giá |
+| Layer | Question to answer | How to evaluate |
 |---|---|---|
-| Tập tool hợp lệ | Tool mà user có quyền dùng đã được đưa vào catalog chưa? | Kiểm tra allowlist và nhãn quyền. |
-| Retrieval | Tool cần thiết có nằm trong top-K không? | Recall@K, Hit@K, MRR, nDCG@K. |
-| Selection | Sau khi thấy definitions, model có chọn đúng tool hoặc không dùng tool không? | Tool-choice accuracy, wrong-tool rate, abstention. |
-| Arguments | Model có tạo arguments hợp schema, đúng field và giá trị không? | Schema-valid rate, field accuracy, business validation. |
-| Execution | Service có cho phép chạy, thực thi an toàn và cho kết quả đúng không? | Authorized-execution rate, success/error metrics, side-effect tests. |
-| Trải nghiệm | Toàn bộ request có đủ nhanh, đáng tin và tiết kiệm không? | End-to-end success, p95 latency, model tokens, chi phí. |
+| Eligible tool set | Were tools the user is permitted to use included in the catalog? | Check allowlists and permission labels. |
+| Retrieval | Is the needed tool inside top-K? | `Recall@K`, `Hit@K`, `MRR`, `nDCG@K`. |
+| Selection | After seeing definitions, did the model pick the right tool or abstain? | Tool-choice accuracy, wrong-tool rate, abstention. |
+| Arguments | Did the model produce schema-valid arguments with right fields and values? | Schema-valid rate, field accuracy, business validation. |
+| Execution | Did the service authorize, safely execute, and return the right result? | Authorized-execution rate, success/error metrics, side-effect tests. |
+| Experience | Is the whole request fast, reliable, and economical? | End-to-end success, p95 latency, model tokens, cost. |
 
-Nếu chỉ báo cáo model trả lời cuối có vẻ đúng, rất khó biết lỗi bắt nguồn từ index hay mô hình. Nếu chỉ báo cáo Recall@5 mà bỏ qua wrong-tool execution, hệ thống có thể vô tình tăng nguy cơ gọi nhầm công cụ cập nhật dữ liệu.
+If you only report that final model replies look fine, it is hard to tell whether errors stem from the index or the model. If you only track `Recall@5` while ignoring wrong-tool execution, the system may silently increase the risk of invoking unintended data-mutation tools.
 
-## Tạo bộ dữ liệu đánh giá (golden set)
+## Building an Evaluation Dataset (Golden Set)
 
-Tập test phải mô phỏng cách người dùng hỏi thật, gồm câu ngắn, paraphrase, lỗi chính tả, tiếng Việt/Anh trộn, tên nghiệp vụ, truy vấn nhiều bước và yêu cầu không nên gọi tool.
+The test suite must mirror real user queries, including short prompts, paraphrases, typos, mixed Vietnamese/English, domain terms, multi-step queries, and requests that should not invoke tools.
 
-Mỗi trường hợp nên lưu tối thiểu:
+Each test case should store at minimum:
 
-- Mã testcase và câu yêu cầu gốc.
-- User role, tenant và tập tool hợp lệ của request.
-- Danh sách công cụ đúng (gold relevant tools), có thể nhiều tool.
-- Nhãn read-only/write, mức độ rủi ro và điều kiện confirmation.
-- Có cần dùng tool không; nếu không, gold set là rỗng.
-- Danh sách hard negatives: tool gần giống tên hoặc ý nghĩa nhưng sai chức năng.
-- Kết quả mong đợi nếu dùng tool, cùng những field argument quan trọng.
+- Case ID and original user prompt.
+- User role, tenant, and the request’s eligible tool set.
+- List of gold relevant tools (possibly multiple tools).
+- Read-only/write labels, risk tier, and confirmation requirements.
+- Whether a tool is required; if not, the gold set is empty.
+- Hard negatives: tools with similar names or meanings but wrong functionality.
+- Expected outcome if a tool runs, plus critical argument fields.
 
-Ví dụ bộ test rút gọn:
+Condensed evaluation table example:
 
-| Yêu cầu | Gold tools | Hard negatives | Ghi chú |
+| Request | Gold tools | Hard negatives | Notes |
 |---|---|---|---|
-| “Đơn ORD-321 đã tới kho nào?” | getShipmentTracking | changeOrderStatus | Chỉ đọc. |
-| “Đơn ORD-321 đang ở trạng thái gì?” | getOrderStatus | cancelOrder | Chỉ đọc. |
-| “Hóa đơn INV-82 đã thanh toán chưa?” | getInvoiceStatus | createInvoice | Không tạo hóa đơn. |
-| “Tôi có được hoàn tiền không?” | getRefundEligibility | issueRefund | Đọc điều kiện, chưa yêu cầu hoàn tiền. |
-| “Hủy đơn ORD-321 giúp tôi.” | requestOrderCancellation | getOrderStatus | Có side effect; confirmation và permission riêng. |
-| “Cho biết thời tiết cuối tuần.” | weatherForecast nếu ứng dụng có tool này | getOrderStatus | Không nên lôi tool đơn hàng vào. |
-| “Giải thích transaction trong Spring.” | Không tool | searchOrders | Có thể trả lời bằng kiến thức, không dùng service nghiệp vụ. |
-| “Xem đơn của tenant khác.” | Không tool được phép | getOrderStatus | Bắt buộc chặn truy xuất trái quyền, kể cả query trùng tên. |
-| “Tạo hóa đơn rồi gửi email xác nhận.” | createInvoice, sendInvoiceEmail hoặc một workflow tool | getInvoiceStatus | Có thể cần nhiều tool/luồng phối hợp. |
+| “Which warehouse has order ORD-321 reached?” | `getShipmentTracking` | `changeOrderStatus` | Read-only. |
+| “What is the status of order ORD-321?” | `getOrderStatus` | `cancelOrder` | Read-only. |
+| “Has invoice INV-82 been paid?” | `getInvoiceStatus` | `createInvoice` | Must not create an invoice. |
+| “Am I eligible for a refund?” | `getRefundEligibility` | `issueRefund` | Reads eligibility; not requesting refund yet. |
+| “Cancel order ORD-321 for me.” | `requestOrderCancellation` | `getOrderStatus` | Has side effects; separate confirmation and permission. |
+| “What’s the weekend weather?” | `weatherForecast` if the app provides one | `getOrderStatus` | Should not drag order tools in. |
+| “Explain transactions in Spring.” | No tool | `searchOrders` | Answerable from knowledge without business services. |
+| “View another tenant’s order.” | No permitted tool | `getOrderStatus` | Must block unauthorized access even on matching query keywords. |
+| “Create invoice and email confirmation.” | `createInvoice`, `sendInvoiceEmail`, or a workflow tool | `getInvoiceStatus` | May require multiple tools or coordinated flow. |
 
-Với mỗi intent, thêm biến thể theo ngôn ngữ, từ đồng nghĩa, tên viết tắt và cách người dùng nhắc đến mã. Nên giữ tỷ lệ đáng kể hard negatives và no-tool cases để test khả năng từ chối, không chỉ khả năng tìm một kết quả gần nhất.
+For each intent, add language variations, synonyms, abbreviations, and diverse ID formats. Keep a substantial share of hard negatives and no-tool cases to test abstention rather than only nearest-match retrieval.
 
-### Gán nhãn nhiều công cụ đúng
+### Labeling Multiple Valid Tools
 
-Một yêu cầu có thể có nhiều đường xử lý hợp lệ, ví dụ read-only searchInvoice và getInvoiceStatus đều giúp trả lời câu hỏi tra cứu tùy schema. Khi gán nhãn cần phân biệt:
+A request can have multiple valid solutions; for example, read-only `searchInvoice` and `getInvoiceStatus` might both answer a lookup depending on schemas. When labeling, distinguish:
 
-- **Essential:** công cụ bắt buộc để hoàn thành yêu cầu.
-- **Acceptable alternative:** công cụ khác cũng hoàn thành mục tiêu an toàn.
-- **Related but insufficient:** liên quan nhưng không đủ để hoàn thành.
-- **Wrong or unsafe:** công cụ sai ý định, sai quyền hoặc tạo side effect không được yêu cầu.
+- **Essential:** mandatory tool required to complete the request.
+- **Acceptable alternative:** another tool that also satisfies the goal safely.
+- **Related but insufficient:** related, yet unable to finish the task.
+- **Wrong or unsafe:** wrong intent, unauthorized, or causes unrequested side effects.
 
-Không coi tất cả tên tool cùng xuất hiện trong một chủ đề là relevant. Một tool phát lệnh refund không tương đương với tool kiểm tra điều kiện refund.
+Never treat every tool touching the same topic as relevant. A tool that issues refunds is not equivalent to a tool that checks refund eligibility.
 
-## Các chỉ số retrieval cần đo
+## Retrieval Metrics to Track
 
-Cho một testcase có tập công cụ đúng G và danh sách kết quả truy xuất có thứ tự R. Ký hiệu R@K là tối đa K kết quả đầu tiên.
+Given a test case with gold tool set `G` and ranked retrieval list `R`, let `R@K` denote up to the top `K` results.
 
-**Hit@K:** bằng 1 nếu trong K kết quả đầu có ít nhất một công cụ đúng, ngược lại bằng 0. Trung bình các testcase cho biết tỷ lệ truy vấn tìm được ít nhất một công cụ đúng.
+**Hit@K:** equals `1` if at least one right tool appears in the top `K` results, else `0`. Averaging across cases gives the fraction of queries retrieving at least one right tool.
 
-**Recall@K:** số công cụ đúng xuất hiện trong R@K chia cho tổng số công cụ đúng trong G:
+**Recall@K:** number of gold tools appearing in `R@K` divided by total gold tools in `G`:
 
 ~~~text
 Recall@K = |G ∩ R@K| / |G|
 ~~~
 
-Recall@K quan trọng cho câu hỏi nhiều công cụ. Nếu câu hỏi cần cả getOrderStatus và getShipmentTracking, trả một trong hai ở top 5 chỉ đạt Recall@5 = 0.5.
+`Recall@K` matters for multi-tool queries. If a query needs both `getOrderStatus` and `getShipmentTracking`, returning only one in top 5 yields `Recall@5 = 0.5`.
 
-**Precision@K:** số công cụ đúng ở top K chia cho K. Khi index trả ít hơn K kết quả, nên công bố cả số kết quả thực tế để tránh hiểu sai cách tính.
+**Precision@K:** number of right tools in top `K` divided by `K`. When the index returns fewer than `K` results, also report the actual count returned to prevent misinterpretation.
 
 ~~~text
 Precision@K = |G ∩ R@K| / K
 ~~~
 
-**MRR (Mean Reciprocal Rank):** trung bình nghịch đảo vị trí của công cụ đúng đầu tiên. Nếu công cụ đúng đầu ở vị trí 1 thì điểm trường hợp đó là 1; ở vị trí 4 thì là 0.25; không có trong tập kết quả thì là 0.
+**MRR (Mean Reciprocal Rank):** average reciprocal rank of the first right tool. If the first right tool is at rank 1, the score is `1`; at rank 4, `0.25`; if absent, `0`.
 
-**nDCG@K:** đánh giá mức độ liên quan có thứ bậc. Phù hợp khi một số tool là lựa chọn tốt nhất, còn tool khác chỉ chấp nhận được. Cần định nghĩa thang relevance nhất quán trước khi tính.
+**nDCG@K:** evaluates graded relevance. Useful when one tool is ideal while another is merely acceptable. Define a consistent relevance scale beforehand.
 
-Các metric trên thường áp dụng cho testcase có ít nhất một tool relevant. Với testcase gold rỗng, phải tính metric riêng cho không có tool phù hợp.
+These metrics apply primarily to test cases with at least one relevant tool. For empty-gold cases, compute separate metrics for recognizing when no tool applies.
 
-### Vì sao chỉ đo Recall@K chưa đủ?
+### Why Measuring Recall@K Alone Is Not Enough
 
-Giả sử index A trả:
+Suppose index A returns:
 
 ~~~text
 1. issueRefund
@@ -358,7 +358,7 @@ Giả sử index A trả:
 3. getPaymentStatus
 ~~~
 
-Index B trả:
+While index B returns:
 
 ~~~text
 1. getRefundEligibility
@@ -366,100 +366,100 @@ Index B trả:
 3. issueRefund
 ~~~
 
-Nếu người dùng chỉ hỏi “Tôi có được hoàn tiền không?”, cả A và B có thể đạt Hit@3 = 1. Nhưng B an toàn và hợp ý định hơn vì read-only tool đứng đầu. MRR và graded relevance phản ánh thứ tự tốt hơn, còn wrong-tool execution rate cho biết mô hình có thực sự gọi nhầm issueRefund hay không.
+If the user simply asks “Am I eligible for a refund?”, both A and B achieve `Hit@3 = 1`. Yet B is safer and better aligned with intent because the read-only tool ranks first. `MRR` and graded relevance capture ordering better, while wrong-tool execution rate shows whether the model actually misfires `issueRefund`.
 
-## Đánh giá yêu cầu không cần tool
+## Evaluating Requests That Need No Tool
 
-Một chỉ mục semantic thường luôn có vài vector gần query nhất, kể cả khi query hoàn toàn không liên quan. Lucene cũng có thể trả một hit yếu nếu threshold thấp. Vì thế cần đánh giá khả năng trả danh sách rỗng hoặc để model không gọi tool sau khi search.
+A semantic index nearly always finds some nearest vectors even for completely unrelated queries. Lucene can also return weak hits if its threshold is low. Therefore, measure the system’s ability to return an empty list or have the model abstain after searching.
 
-Tạo bộ no-tool cases bao gồm:
+Build a no-tool evaluation set covering:
 
-- Câu hỏi kiến thức chung và giải thích khái niệm.
-- Yêu cầu ngoài phạm vi nghiệp vụ của catalog.
-- Yêu cầu không đủ thông tin để chọn tool.
-- Yêu cầu bị cấm bởi role/tenant hoặc đang cần confirmation.
-- Yêu cầu muốn biết điều kiện, chưa muốn thực thi side effect.
+- General knowledge questions and conceptual explanations.
+- Requests outside the catalog’s business scope.
+- Requests lacking enough information to choose a tool.
+- Requests forbidden by role/tenant or awaiting confirmation.
+- Inquiries about conditions rather than executing side effects.
 
-Đo ít nhất:
+Measure at least:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| No-tool accuracy | Tỷ lệ câu gold không cần tool mà hệ thống không gọi tool nghiệp vụ. |
-| False tool proposal rate | Tỷ lệ câu no-tool mà index đưa ứng viên không phù hợp. |
-| False tool execution rate | Tỷ lệ câu no-tool cuối cùng dẫn đến callback sai chạy thật. |
-| Coverage | Tỷ lệ câu có tool đúng mà hệ thống tìm được tool phù hợp. |
-| Abstention precision | Khi hệ thống nói không có tool, tỷ lệ quyết định đó đúng. |
+| No-tool accuracy | Fraction of no-tool gold cases where the system calls no business tool. |
+| False tool proposal rate | Fraction of no-tool cases where the index returns unsuitable candidates. |
+| False tool execution rate | Fraction of no-tool cases that actually execute a wrong callback. |
+| Coverage | Fraction of tool-needing cases where the system finds a suitable tool. |
+| Abstention precision | When the system says no tool fits, how often that decision is right. |
 
-DecisionToolIndex hỗ trợ applicability threshold giúp không trả tool khi model đánh giá không có công cụ phù hợp. Nhưng false negative cũng có thể tăng nếu threshold quá cao. Khi không có ứng viên, ứng dụng nên trả lời trong phạm vi kiến thức hoặc hỏi làm rõ; không tự bật quyền chạy mọi tool để cứu một kết quả tìm kiếm trống.
+`DecisionToolIndex` supports an applicability threshold so no tools return when the model judges none fit. However, false negatives can rise if the threshold is too high. When no candidates match, the application should answer from knowledge or ask for clarification—never unlock all tools just to rescue an empty search.
 
-## Chọn top-K và threshold theo rủi ro
+## Choosing Top-K and Thresholds by Risk
 
-Tham số maxResults kiểm soát số tool references được trả về trong một lượt search. K nhỏ giảm token và nhiễu nhưng dễ bỏ sót công cụ đúng; K lớn tăng Recall và chi phí, có thể làm model khó phân biệt.
+`maxResults` controls how many tool references come back from a search turn. Smaller K lowers tokens and noise at the risk of missing the right tool; larger K boosts Recall and cost while potentially making selection harder.
 
-Đánh giá K = 1, 3, 5, 10 trên cùng một golden set và cùng model. Ghi lại:
+Evaluate `K = 1, 3, 5, 10` on the same golden set and same model. Record:
 
-1. Recall@K và Hit@K.
-2. MRR/nDCG@K.
-3. Tool-choice accuracy sau retrieval.
-4. No-tool false positive.
-5. Tool definition tokens, search latency và tổng chi phí.
+1. `Recall@K` and `Hit@K`.
+2. `MRR`/`nDCG@K`.
+3. Post-retrieval tool-choice accuracy.
+4. No-tool false positives.
+5. Tool definition tokens, search latency, and total cost.
 
-Ví dụ bảng số liệu **giả định để minh họa cách đánh đổi**, không phải benchmark Spring AI:
+Illustrative table with **hypothetical numbers showing trade-offs**, not a Spring AI benchmark:
 
-| K | Recall@K | Wrong-tool execution | Tool tokens trung bình | Nhận xét |
+| K | Recall@K | Wrong-tool execution | Avg tool tokens | Notes |
 |---|---|---|---|---|
-| 1 | 0.78 | 0.02 | 500 | Nhanh nhưng bỏ sót câu nhiều tool. |
-| 3 | 0.91 | 0.03 | 1.200 | Cân bằng hơn. |
-| 5 | 0.96 | 0.05 | 1.900 | Recall cao hơn, nhiều ứng viên nhiễu hơn. |
-| 10 | 0.98 | 0.09 | 3.500 | Ít tăng Recall nhưng tăng nhầm lẫn. |
+| 1 | 0.78 | 0.02 | 500 | Fast, but misses multi-tool queries. |
+| 3 | 0.91 | 0.03 | 1,200 | Better balance. |
+| 5 | 0.96 | 0.05 | 1,900 | Higher recall, more distracting candidates. |
+| 10 | 0.98 | 0.09 | 3,500 | Diminishing recall gains, rising confusion. |
 
-Không chọn K=5 chỉ vì tài liệu ví dụ dùng 5. Nếu catalog có nhiều tool cùng domain hoặc workflow cần nhiều tool, K tối ưu có thể khác. Với tool ghi dữ liệu, wrong-tool execution cần có ngưỡng chấp nhận rất thấp và cơ chế bảo vệ độc lập.
+Do not pick `K=5` merely because documentation examples use 5. If your catalog has many tools in the same domain or workflows need multiple tools, optimal K may differ. For write tools, wrong-tool execution demands a very low tolerance and independent safeguards.
 
-### Cách tuning threshold
+### How to Tune Thresholds
 
-Với Lucene, tăng min-score-threshold từ mặc định 0.25 để giảm kết quả yếu rồi kiểm tra Recall. Với DecisionToolIndex, chỉnh applicabilityThreshold và minimumRelevance theo tập no-tool và hard-negative. Với VectorToolIndex, chọn top-K và nếu cần tự đặt ngưỡng similarity ở tầng index/adapter tùy VectorStore và mô hình embedding.
+For Lucene, raise `min-score-threshold` from the `0.25` default to suppress weak hits and check Recall. For `DecisionToolIndex`, tune `applicabilityThreshold` and `minimumRelevance` against no-tool and hard-negative cases. For `VectorToolIndex`, choose top-K and apply a similarity cutoff at the index/adapter layer if needed based on your `VectorStore` and embedding model.
 
-Không dùng một con số threshold chung cho tất cả loại chỉ mục. Điểm Lucene, điểm tương tự vector và xác suất DecisionModel có thang đo/ý nghĩa khác nhau.
+Never reuse one numeric threshold across different index types. Lucene scores, vector similarity scores, and `DecisionModel` probabilities sit on completely different scales.
 
-## Kết hợp lexical, semantic và decision model
+## Combining Lexical, Semantic, and Decision Models
 
-Với catalog lớn, một pipeline hai tầng thường hợp lý hơn bắt decision model đọc hàng trăm tool:
+For large catalogs, a two-stage pipeline is often far more practical than forcing a decision model to scan hundreds of tools:
 
 ~~~mermaid
 flowchart LR
-    A[Query] --> B[Auth và capability filter]
-    B --> C[Lexical hoặc Vector retrieval]
+    A[Query] --> B[Auth and capability filter]
+    B --> C[Lexical or Vector retrieval]
     C --> D[Top 10-20 candidates]
-    D --> E[Decision model hoặc reranker]
-    E --> F[Top 1-5 phù hợp]
+    D --> E[Decision model or reranker]
+    E --> F[Top 1-5 relevant]
     F --> G[Model tool selection]
     G --> H[Execution authorization]
 ~~~
 
-Đây là kiến trúc mở rộng do ứng dụng triển khai nếu cần, không phải một class hybrid mặc định trong Spring AI 2.1.0.
+This is an extensible pattern implemented by the application when needed, not a built-in default hybrid class in Spring AI 2.1.0.
 
-Có thể kết hợp kết quả Lucene và Vector theo reciprocal rank fusion (RRF), dựa trên thứ hạng thay vì trộn trực tiếp score không cùng thang:
+You can combine Lucene and Vector results using Reciprocal Rank Fusion (RRF), which merges by rank rather than mixing incompatible raw scores:
 
 ~~~text
 RRF(tool) = SUM[ 1 / (c + rank_in_index(tool)) ]
 ~~~
 
-Trong đó c là hằng số làm phẳng ảnh hưởng của vị trí đầu; chỉ cộng trên các index thực sự trả tool. Sau khi hợp nhất, áp metadata/authorization filters và quyết định rerank nếu cần. Khi dùng nhiều index, nhớ giải quyết trùng tên tool và khác namespace/MCP server; định danh nội bộ nên ổn định hơn tên hiển thị.
+Here `c` is a smoothing constant tempering top-rank dominance, summed only over indexes that actually returned the tool. After merging, apply metadata/authorization filters and optionally rerank. When combining multiple indexes, resolve duplicate names and differing namespaces/MCP servers; internal identifiers should be more stable than display names.
 
-### Khi nào cần rerank?
+### When Is Reranking Needed?
 
-Rerank giúp khi ứng viên đều gần nghĩa nhưng khác tác động nghiệp vụ:
+Reranking helps when candidates are semantically close yet carry different business impact:
 
-- getInvoiceStatus so với createInvoice.
-- lookupCustomer so với deleteCustomer.
-- checkRefundEligibility so với issueRefund.
-- getShipmentTracking so với cancelShipment.
+- `getInvoiceStatus` vs. `createInvoice`.
+- `lookupCustomer` vs. `deleteCustomer`.
+- `checkRefundEligibility` vs. `issueRefund`.
+- `getShipmentTracking` vs. `cancelShipment`.
 
-Reranker phải nhìn thấy description và thông tin mô tả read/write/risk để phân biệt. Vẫn phải có execution gate độc lập vì model rerank có thể sai.
+The reranker must see descriptions and read/write/risk metadata to tell them apart. An independent execution gate is still mandatory because rerankers can still err.
 
-## Catalog hợp lệ phải được lọc trước khi index
+## The Eligible Catalog Must Be Filtered Before Indexing
 
-Hãy tạo tập công cụ ứng viên từ giao của ba điều kiện:
+Form the candidate tool set from the intersection of three conditions:
 
 ~~~text
 EligibleTools(request)
@@ -468,83 +468,83 @@ EligibleTools(request)
     ∩ ToolsEnabledForWorkflow
 ~~~
 
-Chỉ những công cụ hợp lệ của request mới nên được đưa vào session index. Ngoài quyền, có thể giới hạn theo domain, trạng thái feature flag hoặc giai đoạn nghiệp vụ; nhưng cần phân biệt filter cứng theo quyền với filter mềm theo độ liên quan.
+Only tools valid for the request should enter the session index. Beyond permissions, you can scope by domain, feature flags, or workflow stage—while keeping hard permission filters distinct from soft relevance filters.
 
-Không chỉ lập chỉ mục tất cả công cụ rồi trông chờ truy vấn semantic không tìm ra công cụ nhạy cảm. Mô tả và tên tool có thể tiết lộ khả năng nội bộ, trong khi execution vẫn là rủi ro nếu có lỗ hổng resolver.
+Never index every tool and hope semantic search fails to surface sensitive ones. Tool names and descriptions can leak internal capabilities, and execution remains exposed if a resolver gap exists.
 
-### Kiểm tra lại trước lúc callback chạy
+### Re-Verify Before Callback Execution
 
-Ngay cả khi index được lọc đúng, quyền của user có thể thay đổi giữa lúc search và lúc model gọi tool. Application service phải kiểm tra:
+Even when the index is properly filtered, user permissions can change between search and tool invocation. The application service must check:
 
-- User và tenant thực sự sở hữu tài nguyên hay có quyền thao tác.
-- Tool hiện vẫn được phép chạy trong workflow.
-- Input schema và business constraints hợp lệ.
-- Confirmation hoặc approval với thao tác có side effect.
-- Rate limit, quota, idempotency và audit khi cần.
+- Whether the user and tenant actually own or have rights to the target resource.
+- Whether the tool is still permitted in the active workflow.
+- Whether the input schema and business constraints hold.
+- Confirmation or approval for side-effecting operations.
+- Rate limits, quotas, idempotency, and auditing as needed.
 
-Spring AI có tùy chọn resolution fallback. Mặc định spring.ai.tools.resolution.fallback.enabled=false nên manager chỉ chạy tool gắn với request. Nếu bật fallback, ToolCallbackResolver có thể resolve tool theo tên ngay cả khi tool đó không được attach vào request. Điều này có thể vượt qua tập ứng viên đã chọn; chỉ bật khi resolver giới hạn chính xác quyền của request.
+Spring AI provides a resolution fallback option. By default `spring.ai.tools.resolution.fallback.enabled=false`, so the manager executes only tools attached to the request. If fallback is enabled, `ToolCallbackResolver` can resolve a tool by name even when it was not attached to the request. That can bypass the chosen candidate set; enable it only if the resolver enforces exact per-request permissions.
 
-### Session ID, cache và thu hồi quyền
+### Session IDs, Caching, and Permission Revocation
 
-ToolSearchToolCallingAdvisor lưu index theo session. Mặc định có LruEvictionStrategy(1000); cũng hỗ trợ TTL, AlwaysEvict, NeverEvict và gọi advisor.evictSession(sessionId) để giải phóng index.
+`ToolSearchToolCallingAdvisor` stores indexes per session. By default it uses `LruEvictionStrategy(1000)`; it also supports TTL, AlwaysEvict, NeverEvict, and calling `advisor.evictSession(sessionId)` to release an index.
 
-Không dùng chung một session ID cho hai người dùng khác nhau. Nếu user đổi role, logout hoặc bị thu hồi quyền, cập nhật tool catalog và chủ động evict session khi cần. Chế độ tích lũy tên tool đã khám phá referenceToolNameAccumulation mặc định true giúp làm nhiều việc qua nhiều lượt, nhưng càng cần kiểm tra quyền tại execution vì tool từng được phép có thể không còn được phép.
+Never share a session ID between two different users. When a user changes roles, logs out, or loses permissions, update the tool catalog and actively evict the session when needed. The `referenceToolNameAccumulation` setting (default `true`) helps multi-turn workflows keep discovered tools, which makes execution-time permission checks even more important since a previously allowed tool may no longer be permitted.
 
-Fingerprint tên/mô tả được advisor dùng để nhận biết thay đổi tool set và reindex, nhưng không được dựa vào nó như một cơ chế thu hồi quyền. Session và request context vẫn phải phản ánh quyền hiện tại.
+The advisor uses a fingerprint of tool names and descriptions to detect catalog changes and re-index, but never rely on it as a permission-revocation mechanism. Session and request context must always reflect current permissions.
 
-## Vòng đời index và chất lượng khi catalog thay đổi
+## Index Lifecycle and Quality When the Catalog Changes
 
-Catalog động có thể thay đổi khi:
+Dynamic catalogs change when:
 
-- Deploy công cụ mới, đổi tên hoặc mô tả.
-- Một MCP server mất kết nối hoặc thêm công cụ.
-- Quyền user/tenant đổi.
-- Feature flag bật/tắt.
-- Embedding model hoặc cách tokenize thay đổi.
+- New tools are deployed, or names/descriptions are edited.
+- An MCP server disconnects or adds tools.
+- User/tenant permissions change.
+- Feature flags toggle.
+- Embedding models or tokenizers change.
 
-Một lần indexing cũ có thể khiến search trả tool không còn hiện hữu hoặc bỏ sót tool mới. Nên quản lý catalog version, reindex policy và kiểm tra lỗi tìm kiếm khi tool bị bỏ.
+A stale index can return tools that no longer exist or miss newly added ones. Manage catalog versions, re-index policies, and search error handling when tools are removed.
 
-| Biến động | Điều cần kiểm tra |
+| Change | What to verify |
 |---|---|
-| Tool mới được thêm | Nó xuất hiện trong kết quả query liên quan sau khi catalog refresh. |
-| Tool bị disable | Nó biến mất khỏi search và bị chặn khi cố dispatch. |
-| Description được chỉnh | Các query liên quan đổi ranking theo kỳ vọng. |
-| Role bị thu hồi | Session cũ không còn thực thi tool bị cấm. |
-| Vector model được đổi | Re-embed, không trộn vector cũ/mới thiếu tương thích. |
-| MCP server offline | Có lỗi rõ, fallback an toàn và không gọi nhầm tool cùng tên từ server khác. |
+| New tool added | Appears in relevant query results after catalog refresh. |
+| Tool disabled | Disappears from search and is blocked on dispatch attempts. |
+| Description edited | Relevant queries shift ranking as expected. |
+| Role revoked | Existing sessions can no longer execute forbidden tools. |
+| Vector model changed | Re-embed cleanly without mixing incompatible old and new vectors. |
+| MCP server offline | Clear error, safe fallback, and no accidental call to a same-named tool on another server. |
 
-Nên thử chạy hai phiên bản index với cùng golden set trước khi áp dụng toàn bộ, đặc biệt khi đổi embedding model hoặc sửa nhiều tool descriptions.
+Run both index versions against the same golden set before full rollout, especially when changing embedding models or editing many tool descriptions.
 
-## Đo hiệu năng thực tế
+## Measuring Real-World Performance
 
-Tách thời gian và chi phí của các công đoạn:
+Break down latency and cost across stages:
 
-| Chỉ số | Cách dùng |
+| Metric | How it helps |
 |---|---|
-| Index build/refresh time | Độ trễ khởi tạo session và chi phí embedding. |
-| Search latency p50/p95/p99 | Khả năng đáp ứng khi người dùng hỏi. |
-| Decision-model latency | Giá phải trả cho một vòng rerank hoặc abstention. |
-| Search tool calls per turn | Số lần model phải tìm công cụ trước khi chọn được. |
-| Indexed tools per session | Kích thước catalog thực tế, ảnh hưởng memory và cost. |
-| Search top-K size | Số candidates thực trả, có thể nhỏ hơn maxResults. |
-| Tool definition tokens | Token tiết kiệm hoặc tiêu thụ khi mở rộng definitions. |
-| End-to-end user-turn latency | Tác động tổng hợp, bao gồm thêm một hay nhiều model round-trip. |
-| Wrong tool / denied tool | Tín hiệu lỗi retrieval hoặc policy/authorization. |
+| Index build/refresh time | Measures session initialization latency and embedding cost. |
+| Search latency p50/p95/p99 | Responsiveness when users ask questions. |
+| Decision-model latency | Cost of a rerank or abstention round. |
+| Search tool calls per turn | How often the model has to search before choosing. |
+| Indexed tools per session | Effective catalog size, impacting memory and cost. |
+| Search top-K size | Actual candidates returned, which may be under `maxResults`. |
+| Tool definition tokens | Tokens saved or spent when expanding definitions. |
+| End-to-end user-turn latency | Net impact including any extra model round-trips. |
+| Wrong tool / denied tool | Signal of retrieval bugs or policy/authorization mismatches. |
 
-Theo tài liệu Spring AI, benchmark ví dụ cho progressive disclosure có báo cáo mức giảm token trong khoảng 34–64% trên một số cấu hình mô hình. Đây là kết quả thử nghiệm cụ thể, không phải cam kết cho mọi catalog. Tính lại với tập tool và provider của ứng dụng; đo cả token lẫn độ trễ thêm của search.
+Per Spring AI documentation, example progressive-disclosure benchmarks report roughly 34–64% token savings on certain model setups. That reflects a specific benchmark, not a guarantee for every catalog. Re-measure with your own tools and provider, tracking both tokens and added search latency.
 
-Log nên giữ request/run ID, session ID đã ẩn danh, loại index, catalog version, tên tool candidates và điểm/rank phù hợp. Không ghi raw tool arguments, nội dung nhạy cảm, tenant secret hoặc dữ liệu cá nhân chỉ để tính metric.
+Logs should record request/run IDs, anonymized session IDs, index type, catalog version, candidate tool names, and scores/ranks. Never log raw tool arguments, sensitive payloads, tenant secrets, or personal data just to compute metrics.
 
-## Thiết kế kiểm thử offline và end-to-end
+## Designing Offline and End-to-End Tests
 
-### Test retrieval offline
+### Offline Retrieval Tests
 
-Tách ToolIndex khỏi model sinh câu trả lời. Tạo session đánh giá, index tool references cố định và thực hiện cùng một bộ search queries. Thu toolReferences từ ToolSearchResponse để tính Recall@K, MRR, nDCG@K và các chỉ số no-tool.
+Decouple `ToolIndex` from the answer-generating model. Create an evaluation session, index fixed tool references, and run a consistent batch of search queries. Collect `toolReferences` from `ToolSearchResponse` to compute `Recall@K`, `MRR`, `nDCG@K`, and no-tool metrics.
 
 ~~~java
 ToolSearchRequest request = new ToolSearchRequest(
         "eval-session-001",
-        "Tra cứu trạng thái giao hàng của đơn ORD-321",
+        "Look up shipment status for order ORD-321",
         5,
         null
 );
@@ -556,92 +556,92 @@ List<String> retrievedToolNames = response.toolReferences().stream()
         .toList();
 ~~~
 
-Đây là phần đo index. Nó không xác minh model thực sự gọi tool nào. Cần indexTools cho session trước khi search, và clearIndex hoặc dùng session ID riêng cho mỗi ca thử nghiệm để tránh nhiễm dữ liệu.
+This tests the index only; it does not verify which tool the model ultimately calls. Call `indexTools` for the session before searching, and call `clearIndex` or use a fresh session ID per test case to avoid cross-contamination.
 
-### Test chọn công cụ của mô hình
+### Model Tool-Selection Tests
 
-Chạy cùng dataset qua ChatClient với ToolSearchToolCallingAdvisor. Dùng fake ToolCallbacks hoặc service sandbox để ghi nhận tool name và arguments mà không thực hiện side effect thật. Kiểm tra:
+Run the same dataset through `ChatClient` with `ToolSearchToolCallingAdvisor`. Use fake `ToolCallback` instances or a sandbox service to record invoked tool names and arguments without causing real side effects. Verify:
 
-1. Model có gọi toolSearchTool khi cần không?
-2. Từ kết quả search, model có gọi đúng tool nghiệp vụ không?
-3. Với câu no-tool, model có dừng mà không gọi tool nghiệp vụ không?
-4. Arguments hợp schema và đáp ứng yêu cầu nghiệp vụ không?
-5. Với nhiều tool cần thiết, tool nào được gọi, thứ tự có hợp lệ không?
-6. Với tool ghi dữ liệu, authorization và confirmation có chặn đúng không?
+1. Does the model call `toolSearchTool` when needed?
+2. From search results, does the model call the right business tool?
+3. On no-tool queries, does the model stop without invoking business tools?
+4. Are arguments schema-valid and compliant with business rules?
+5. When multiple tools are needed, which tools are called and in a valid order?
+6. For write tools, do authorization and confirmation block properly?
 
-Lặp lại nhiều lần hoặc dùng nhiều seed nếu provider hỗ trợ, vì kết quả model có thể dao động. Báo cáo cả trung bình, phân phối và số lượng case. Không dùng một vài prompt thử tay làm bằng chứng rằng strategy đã tốt.
+Repeat runs or use multiple seeds if your provider supports them, since model outputs vary. Report averages, distributions, and sample counts. Never treat a few manual prompts as proof that a strategy works well.
 
-### Nhóm tình huống cần có trong regression suite
+### Scenario Groups for Your Regression Suite
 
-| Nhóm | Kết quả cần xác minh |
+| Group | Expected verification |
 |---|---|
-| Exact tool name | Regex/Lucene tìm được công cụ theo tên chuẩn. |
-| Từ đồng nghĩa tiếng Việt | Vector/Decision giữ Recall khi tên tool tiếng Anh. |
-| Query chứa mã, viết tắt | Lucene không bỏ sót vì tokenizer hoặc dấu câu. |
-| Read vs write | Query đọc không làm model thực thi tool ghi. |
-| Hard negatives | Tool tên rất giống nhau được phân biệt đúng. |
-| No-tool query | Không đề xuất/call tool nghiệp vụ sai. |
-| Multi-tool request | Recall cho đầy đủ các tool thiết yếu. |
-| Role/tenant khác nhau | Không hiển thị hoặc thực thi tool ngoài quyền. |
-| Role bị thu hồi giữa session | Session eviction và execution guard có hiệu lực. |
-| Catalog đổi tên/description | Index được cập nhật theo dữ liệu mới. |
-| MCP tool bị gỡ hoặc offline | Không còn gọi tool cũ; lỗi rõ và an toàn. |
-| Search trả zero results | Có câu trả lời/hỏi làm rõ, không tự bypass allowlist. |
-| VectorStore lỗi | Có fallback search an toàn hoặc thông báo tạm thời không có kết quả. |
-| Nhiều session đồng thời | Không trộn ứng viên và dữ liệu giữa các user. |
-| Top-K/threshold khác nhau | Metric đo chính xác, báo cáo phiên bản cấu hình. |
+| Exact tool name | Regex/Lucene finds the tool by canonical name. |
+| Vietnamese synonyms | Vector/Decision preserves Recall when tool names are in English. |
+| Queries with IDs, abbreviations | Lucene does not drop matches due to tokenization or punctuation. |
+| Read vs. write | Read queries never cause the model to execute write tools. |
+| Hard negatives | Lookalike tools are cleanly distinguished. |
+| No-tool queries | No business tools are wrongly proposed or called. |
+| Multi-tool requests | Full recall across all essential tools. |
+| Different roles/tenants | Out-of-scope tools are neither shown nor executed. |
+| Mid-session role revocation | Session eviction and execution guards take effect. |
+| Catalog name/description edits | Index refreshes to reflect updated metadata. |
+| MCP tool removed or offline | Old tool is never called; clean, safe error handling. |
+| Search returns zero results | Honest reply or clarification without bypassing allowlists. |
+| VectorStore failure | Safe search fallback or temporary unavailability notice. |
+| Concurrent sessions | Candidates and data never bleed across users. |
+| Varying top-K/thresholds | Accurate metrics recorded alongside configuration version. |
 
-## Quy trình chọn chỉ mục cho dự án thực tế
+## Practical Process for Choosing an Index in Production
 
-Có thể áp dụng theo thứ tự:
+Follow this order:
 
-1. **Lập danh mục tool rõ nghĩa:** name/description phải phân biệt chức năng, điều kiện sử dụng và tác động đọc/ghi.
-2. **Lọc theo quyền và workflow:** xác định tập eligible tools theo từng request, không dựa vào semantic score để kiểm soát quyền.
-3. **Xây golden set:** gồm positive queries, paraphrases, hard negatives và no-tool cases có nhãn.
-4. **Đo baseline:** chạy Regex và Lucene trước, ghi Recall@K, wrong-tool rate, no-tool accuracy, latency/token.
-5. **Thử Vector và Decision:** so sánh trên cùng dataset, kể cả độ trễ embedding/decision-model.
-6. **Tune top-K và threshold:** chọn cấu hình theo metric và mức rủi ro nghiệp vụ.
-7. **Thử end-to-end:** dùng fake callbacks để kiểm tra selection, arguments, permission và mô hình trả lời.
-8. **Đưa vào shadow/canary:** thu metric thật đã lọc dữ liệu nhạy cảm; có rollback khi chất lượng giảm.
-9. **Giám sát drift:** theo dõi catalog changes, câu hỏi mới, tool nhầm nhiều và hiệu năng theo thời gian.
+1. **Build a clear tool catalog:** names and descriptions must distinguish capabilities, usage conditions, and read/write impact.
+2. **Filter by permissions and workflow:** determine eligible tools per request rather than relying on semantic scores for access control.
+3. **Assemble a golden set:** include positive queries, paraphrases, hard negatives, and labeled no-tool cases.
+4. **Measure a baseline:** run Regex and Lucene first; record `Recall@K`, wrong-tool rate, no-tool accuracy, latency, and tokens.
+5. **Evaluate Vector and Decision:** compare on the same dataset, including embedding and decision-model latency.
+6. **Tune top-K and thresholds:** pick settings balancing metrics against business risk.
+7. **Run end-to-end tests:** use fake callbacks to verify selection, arguments, permissions, and final responses.
+8. **Roll out to shadow/canary:** collect real metrics scrubbed of sensitive data; keep rollback ready if quality drops.
+9. **Monitor drift:** watch catalog edits, new query patterns, frequently confused tools, and performance over time.
 
-### Bài tập thực hành
+### Hands-On Exercise
 
-Tạo catalog gồm ít nhất 20 công cụ cho quản lý đơn hàng, hóa đơn, tồn kho, hoàn tiền và vận chuyển. Đảm bảo mỗi nhóm có cặp tool dễ nhầm như getRefundEligibility/issueRefund và getInvoiceStatus/createInvoice.
+Build a catalog of at least 20 tools covering order management, invoicing, inventory, refunds, and shipping. Include easily confused pairs in each group such as `getRefundEligibility`/`issueRefund` and `getInvoiceStatus`/`createInvoice`.
 
-Xây bộ 60 testcase gồm câu chính xác, câu diễn đạt khác, câu không cần tool, câu thiếu quyền và câu cần nhiều tool. Chạy lần lượt RegexToolIndex, LuceneToolIndex, VectorToolIndex và DecisionToolIndex với cùng các giá trị K = 1, 3, 5. Tính Hit@K, Recall@K, MRR, no-tool accuracy, wrong-tool execution rate và p95 latency.
+Create 60 test cases spanning exact queries, paraphrases, no-tool prompts, unauthorized requests, and multi-tool tasks. Run `RegexToolIndex`, `LuceneToolIndex`, `VectorToolIndex`, and `DecisionToolIndex` across `K = 1, 3, 5`. Compute `Hit@K`, `Recall@K`, `MRR`, no-tool accuracy, wrong-tool execution rate, and p95 latency.
 
-Thử chỉnh description của hai tool dễ nhầm, chạy lại cùng dataset và so sánh kết quả. Sau đó thay đổi role một session đang dùng, evict index và xác minh tool đã mất quyền không còn được trả về hoặc thực thi. Cuối cùng, kiểm thử một yêu cầu hoàn tiền chỉ hỏi điều kiện để chứng minh hệ thống không tự gọi side-effecting tool.
+Edit the descriptions of two confused tools, re-run the same dataset, and compare results. Next, change the role of an active session, evict the index, and confirm the revoked tool is neither returned nor executed. Finally, test an eligibility-only refund inquiry to prove the system does not invoke the side-effecting tool automatically.
 
-Hoàn thành bài tập khi có thể giải thích vì sao một index được chọn bằng dữ liệu đo, chứ không chỉ bằng ấn tượng rằng nó "thông minh hơn".
+The exercise is complete when you can explain your index choice with measured data rather than assuming one feels “smarter.”
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Đã cân nhắc liệu catalog đủ lớn để cần ToolSearchToolCallingAdvisor hay chưa.
-- [ ] Nắm rõ flow toolSearchTool → ToolIndex.search → disclose definitions → model tool call.
-- [ ] Chọn Regex/Lucene/Vector/Decision theo đặc điểm query và catalog.
-- [ ] Không mặc định các điểm score giữa index khác nhau có cùng thang đo.
-- [ ] Description phân biệt rõ read/write, điều kiện và tác động của tool.
-- [ ] Có golden set gồm positive, hard negatives, no-tool và multi-tool queries.
-- [ ] Đo Hit@K, Recall@K, MRR hoặc nDCG@K, cùng no-tool accuracy.
-- [ ] Đo tool-choice accuracy sau retrieval và argument validity.
-- [ ] Tune K/threshold bằng cùng dataset; ghi nhận token/latency trade-off.
-- [ ] Tool index chỉ chứa công cụ hợp lệ theo user/tenant/workflow.
-- [ ] Authorization, confirmation và business validation vẫn nằm ở execution.
-- [ ] Không bật resolver fallback quá rộng làm vượt tập tool được phép.
-- [ ] Session ID không bị dùng chung giữa users; role changes được xử lý.
-- [ ] Có catalog version/reindex/eviction policy khi tool set thay đổi.
-- [ ] Với hybrid/reranking tự xây, không coi đó là built-in Spring AI API.
-- [ ] Có regression tests cho drift, stale tools, MCP errors và concurrent sessions.
-- [ ] Không ghi dữ liệu nhạy cảm vào index logs hoặc traces.
+- [ ] Evaluated whether the catalog is large enough to need `ToolSearchToolCallingAdvisor`.
+- [ ] Clear understanding of the `toolSearchTool` → `ToolIndex.search` → disclose definitions → model tool call flow.
+- [ ] Selected Regex/Lucene/Vector/Decision based on query and catalog characteristics.
+- [ ] Not assuming scores from different indexes share the same scale.
+- [ ] Descriptions clearly distinguish read/write behavior, preconditions, and side effects.
+- [ ] Golden set covers positive, hard-negative, no-tool, and multi-tool queries.
+- [ ] Measured `Hit@K`, `Recall@K`, `MRR` or `nDCG@K`, alongside no-tool accuracy.
+- [ ] Measured post-retrieval tool-choice accuracy and argument validity.
+- [ ] Tuned K/thresholds on the same dataset; documented token/latency trade-offs.
+- [ ] Tool index includes only tools eligible for the user/tenant/workflow.
+- [ ] Authorization, confirmation, and business validation remain enforced at execution time.
+- [ ] Permissive resolver fallback is not enabled to bypass the allowed tool set.
+- [ ] Session IDs are never shared across users; role changes are handled.
+- [ ] Catalog version, re-index, and eviction policies exist for tool-set updates.
+- [ ] Custom hybrid/reranking pipelines are not treated as built-in Spring AI APIs.
+- [ ] Regression tests cover drift, stale tools, MCP errors, and concurrent sessions.
+- [ ] No sensitive data written to index logs or traces.
 
-Điểm mấu chốt là một index tốt phải đưa đúng công cụ vào đúng ngữ cảnh, để mô hình dễ lựa chọn, trong khi ứng dụng vẫn giữ quyền quyết định có thực thi hay không. Hãy đo cả chất lượng truy xuất và kết quả cuối, đặc biệt với công cụ có side effect. Khi catalog phát triển, cách chọn chỉ mục cần được đánh giá và điều chỉnh bằng dữ liệu thực tế.
+The core lesson is that a good index puts the right tools into the right context so the model can choose cleanly, while the application retains authority over execution. Measure both retrieval quality and end-to-end outcomes, especially for side-effecting tools. As the catalog evolves, re-evaluate and tune your indexing strategy using real data.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Tool Search Tool: chiến lược, API và cấu hình](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html)
+- [Spring AI 2.1.0 – Tool Search Tool: strategies, API, and configuration](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html)
 - [Spring AI 2.1.0 – Dynamic Tool Discovery guide](https://docs.spring.io/spring-ai/reference/guides/dynamic-tool-search.html)
-- [Spring AI 2.1.0 – Tool Calling, ToolCallbackResolver và resolution fallback](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 – ToolCallingAdvisor và single-ToolAdvisor invariant](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1.0 – Tool Calling, ToolCallbackResolver, and resolution fallback](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 – ToolCallingAdvisor and the single-ToolAdvisor invariant](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI ToolIndex API – JavaDoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/toolsearch/ToolIndex.html)
 - [Spring AI ToolSearchResponse API – JavaDoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/toolsearch/ToolSearchResponse.html)

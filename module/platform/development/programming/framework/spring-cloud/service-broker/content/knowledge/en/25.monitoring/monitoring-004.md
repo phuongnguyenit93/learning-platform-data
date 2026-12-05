@@ -1,30 +1,30 @@
-# Đo thời gian cấp phát, số tác vụ chờ và tuổi tác vụ chưa hoàn tất
+# Measuring Provisioning Duration, Pending Tasks, and Oldest Incomplete Task Age
 
-## Bối cảnh
+## Context
 
-Service broker theo Open Service Broker API (OSB API) tiếp nhận các yêu cầu provision, update, deprovision và binding từ platform. Một số thao tác hoàn tất ngay trong HTTP request; các thao tác dài thường được broker chấp nhận bằng response 202 Accepted, lưu thành operation rồi xử lý qua queue và worker. Khi số lượng service instance tăng, operator cần biết broker đang cấp phát nhanh hay chậm, backlog có đang tăng hay không và operation nào đã chờ quá lâu.
+A service broker implementing the Open Service Broker API (OSB API) handles provision, update, deprovision, and binding requests from the platform. Some operations complete immediately within the HTTP request; longer operations are typically accepted by the broker with a `202 Accepted` response, persisted as an operation, and processed via a queue and workers. As the number of service instances grows, operators need to know whether the broker is provisioning fast or slowly, whether the backlog is growing, and which operation has been waiting too long.
 
-Ba chỉ số trong bài có ý nghĩa khác nhau:
+The three metrics in this lesson have distinct meanings:
 
-- **Thời gian cấp phát (provision duration):** khoảng thời gian từ khi broker chấp nhận yêu cầu provision đến khi operation đạt trạng thái terminal như succeeded hoặc failed.
-- **Số tác vụ chờ (pending/backlog):** số operation đã được chấp nhận nhưng chưa được worker hoàn tất, cần phân biệt queued, retry-wait, đang chạy và đang reconcile.
-- **Tuổi tác vụ chưa hoàn tất (oldest incomplete operation age):** thời gian đã trôi qua kể từ lúc operation cũ nhất được chấp nhận mà vẫn chưa terminal.
+- **Provision duration:** the elapsed time from when the broker accepts a provision request until the operation reaches a terminal state such as `succeeded` or `failed`.
+- **Pending tasks / backlog:** the number of accepted operations not yet completed by a worker, distinguishing queued, retry-wait, running, and reconciling states.
+- **Oldest incomplete operation age:** the elapsed time since the oldest accepted operation that has not yet reached a terminal state.
 
-Đo cả ba giúp phân biệt provider chậm, worker thiếu năng lực, queue bị nghẽn, retry storm và operation bị kẹt. Chỉ nhìn CPU hoặc HTTP request latency không đủ: một request có thể trả 202 trong vài mili giây nhưng database chỉ sẵn sàng sau nhiều phút.
+Measuring all three helps distinguish a slow provider, insufficient worker capacity, a congested queue, a retry storm, and a stuck operation. Looking only at CPU or HTTP request latency is insufficient: a request can return `202` in milliseconds while the database is only ready minutes later.
 
-## 1. Xác định vòng đời cần đo
+## 1. Defining the Lifecycle to Measure
 
-Một operation provision bất đồng bộ có thể đi qua các mốc:
+An asynchronous provision operation can pass through these milestones:
 
-1. received_at: broker nhận HTTP request.
-2. accepted_at: broker đã xác thực, validate, ghi instance/operation bền vững và cam kết xử lý.
-3. enqueued_at: operation được đưa vào hàng đợi xử lý.
-4. claimed_at: worker nhận quyền xử lý.
-5. provider_started_at: broker bắt đầu gọi provider.
-6. provider_finished_at: lần gọi provider kết thúc.
-7. completed_at: broker xác minh kết quả và ghi operation terminal.
+1. `received_at`: the broker receives the HTTP request.
+2. `accepted_at`: the broker has authenticated, validated, durably persisted the instance/operation, and committed to processing it.
+3. `enqueued_at`: the operation is placed into the processing queue.
+4. `claimed_at`: a worker acquires ownership to process it.
+5. `provider_started_at`: the broker begins calling the provider.
+6. `provider_finished_at`: the provider call finishes.
+7. `completed_at`: the broker verifies the outcome and records the terminal operation state.
 
-Không phải hệ thống nào cũng cần lưu mọi timestamp. Tuy nhiên, accepted_at và completed_at cần có để đo tuổi operation và thời gian end-to-end một cách nhất quán. Nếu cần chẩn đoán sâu, lưu thêm timestamp cho queue, provider call và từng attempt.
+Not every system needs to store every timestamp. However, `accepted_at` and `completed_at` are necessary to measure operation age and end-to-end duration consistently. If deep diagnostics are needed, also store timestamps for the queue, provider calls, and individual attempts.
 
 ~~~mermaid
 flowchart LR
@@ -38,59 +38,59 @@ flowchart LR
     C -. accepted_at .-> H
 ~~~
 
-### Thời điểm bắt đầu của provision duration
+### Start Time of Provision Duration
 
-Với thao tác async, nên đo thời gian nghiệp vụ từ accepted_at đến completed_at. Thời gian trước khi accept thuộc request processing/validation và nên được đo bằng HTTP server timer riêng. Nếu dùng received_at làm mốc cho mọi trường hợp, một request bị từ chối trước khi tạo operation có thể làm sai số liệu provision.
+For async operations, measure business duration from `accepted_at` to `completed_at`. Time prior to acceptance belongs to request processing/validation and should be measured by a separate HTTP server timer. If you use `received_at` as the baseline for everything, requests rejected before creating an operation can skew provision metrics.
 
-Với thao tác đồng bộ, có thể đo từ lúc bắt đầu xử lý provision đến khi response kết thúc. Nếu muốn so sánh sync và async, hãy định nghĩa metric rõ ràng và gắn execution_mode với tập giá trị hữu hạn (SYNC, ASYNC).
+For synchronous operations, you can measure from the start of provision processing until the response finishes. If you want to compare sync and async, define the metrics clearly and attach `execution_mode` with a bounded set of values (`SYNC`, `ASYNC`).
 
-### Terminal và non-terminal
+### Terminal and Non-Terminal
 
-Một số trạng thái tham khảo:
+Some reference states:
 
-| Nhóm | Trạng thái ví dụ | Có tính vào backlog chưa hoàn tất? |
+| Group | Example States | Counted in Incomplete Backlog? |
 |---|---|---|
-| Chờ xử lý | ACCEPTED, QUEUED, PENDING | Có |
-| Đang chạy | RUNNING, IN_PROGRESS | Có |
-| Chờ retry | RETRY_WAIT | Có |
-| Đang xác minh kết quả | RECONCILING, UNKNOWN | Có |
-| Hoàn tất thành công | SUCCEEDED | Không |
-| Kết thúc lỗi | FAILED, CANCELLED | Không |
+| Waiting for processing | ACCEPTED, QUEUED, PENDING | Yes |
+| Running | RUNNING, IN_PROGRESS | Yes |
+| Waiting for retry | RETRY_WAIT | Yes |
+| Verifying outcome | RECONCILING, UNKNOWN | Yes |
+| Completed successfully | SUCCEEDED | No |
+| Ended in failure | FAILED, CANCELLED | No |
 
-Tên state thực tế phụ thuộc state machine của broker. Cần định nghĩa một tập terminal duy nhất và dùng cùng quy tắc ở database query, metric, dashboard và alert.
+Actual state names depend on the broker's state machine. Define a single set of terminal states and apply the same rule across database queries, metrics, dashboards, and alerts.
 
-## 2. Bộ metric tối thiểu
+## 2. Minimal Metric Set
 
-Một bộ metric khởi đầu có thể gồm:
+A starter metric set can include:
 
-| Metric logic | Loại | Ý nghĩa |
+| Logical Metric | Type | Meaning |
 |---|---|---|
-| service_broker_operation_duration_seconds | Histogram/Timer | Thời gian từ accept đến terminal |
-| service_broker_operation_queue_wait_seconds | Histogram/Timer | Thời gian từ enqueue đến lần worker claim đầu tiên |
-| service_broker_provider_call_duration_seconds | Histogram/Timer | Thời gian một lần gọi provider |
-| service_broker_operations | Gauge | Số operation theo state |
-| service_broker_operations_oldest_age_seconds | Gauge | Tuổi operation non-terminal cũ nhất |
-| service_broker_operation_attempts_total | Counter | Tổng số attempt provider/worker theo loại thao tác và kết quả |
-| service_broker_operation_transitions_total | Counter | Số lần chuyển trạng thái theo transition |
-| service_broker_operation_failures_total | Counter | Số operation terminal failed theo error category |
+| service_broker_operation_duration_seconds | Histogram/Timer | Time from acceptance to terminal state |
+| service_broker_operation_queue_wait_seconds | Histogram/Timer | Time from enqueue to first worker claim |
+| service_broker_provider_call_duration_seconds | Histogram/Timer | Duration of a single provider call |
+| service_broker_operations | Gauge | Number of operations by state |
+| service_broker_operations_oldest_age_seconds | Gauge | Age of the oldest non-terminal operation |
+| service_broker_operation_attempts_total | Counter | Total provider/worker attempts by operation type and outcome |
+| service_broker_operation_transitions_total | Counter | Number of state transitions by transition |
+| service_broker_operation_failures_total | Counter | Number of terminal failed operations by error category |
 
-Tên hiển thị khi export Prometheus có thể được chuẩn hóa từ tên Micrometer. Chọn một naming convention, dùng hậu tố đơn vị _seconds cho duration và _total cho counter, rồi giữ ổn định qua các lần phát hành.
+Exported Prometheus names can be normalized from Micrometer names. Choose a naming convention, use the `_seconds` unit suffix for durations and `_total` for counters, and keep them stable across releases.
 
-### Không gộp mọi duration thành một số
+### Do Not Merge All Durations into One Number
 
-Provision duration end-to-end trả lời người dùng phải chờ bao lâu. Queue wait cho biết operation mất bao lâu trước khi worker bắt đầu. Provider duration cho biết dependency mất bao lâu cho một lần gọi. Reconciliation duration cho biết broker mất bao lâu để xác minh target state. Các metric này giúp xác định đúng tầng gây chậm.
+End-to-end provision duration answers how long the user had to wait. Queue wait shows how long the operation waited before a worker started. Provider duration shows how long the dependency took for a single call. Reconciliation duration shows how long the broker took to verify target state. These metrics pinpoint the exact layer causing slowness.
 
-Ví dụ:
+For example:
 
-- Provision p95 tăng, queue wait ổn định, provider duration tăng: điều tra provider.
-- Provision p95 tăng, queue wait tăng, provider duration ổn định: điều tra worker capacity hoặc queue.
-- Provider call nhanh nhưng oldest operation age tăng: có thể worker bị kẹt ở phase khác, retry schedule sai hoặc reconciliation không hoàn tất.
+- Provision p95 increases, queue wait is stable, provider duration increases: investigate the provider.
+- Provision p95 increases, queue wait increases, provider duration is stable: investigate worker capacity or the queue.
+- Provider calls are fast, yet oldest operation age increases: workers may be stuck in another phase, retry scheduling may be misconfigured, or reconciliation may not be completing.
 
-## 3. Đo thời gian provision end-to-end
+## 3. Measuring End-to-End Provision Duration
 
-Với asynchronous operation, không giữ một Timer.Sample trong bộ nhớ từ HTTP request tới lúc worker kết thúc. Worker có thể chạy ở process khác hoặc sau khi broker restart. Hãy lưu accepted_at trong operation record, sau đó tính duration khi operation chuyển sang terminal.
+For asynchronous operations, do not hold a `Timer.Sample` in memory from the HTTP request until the worker finishes. The worker may run in another process or after a broker restart. Persist `accepted_at` in the operation record, then calculate duration when the operation transitions to terminal.
 
-Ví dụ record:
+Example record:
 
 ~~~sql
 CREATE TABLE service_operation (
@@ -109,9 +109,9 @@ CREATE TABLE service_operation (
 );
 ~~~
 
-Đây là schema minh họa. Có thể tách attempt thành bảng riêng để lưu lịch sử nhiều provider call. platform_id, tenant_id và instance_id là dữ liệu nghiệp vụ; không đưa chúng thành label metric không giới hạn.
+This is an illustrative schema. You can split attempts into a separate table to track history across multiple provider calls. `platform_id`, `tenant_id`, and `instance_id` are business data; do not turn them into unbounded metric labels.
 
-Khi operation chuyển sang terminal:
+When the operation transitions to terminal:
 
 ~~~java
 Duration duration = Duration.between(
@@ -126,41 +126,41 @@ Timer.builder("service.broker.operation.duration")
         .record(duration);
 ~~~
 
-Đoạn mã minh họa cách ghi Timer bằng Micrometer. Trong ứng dụng thực tế, nên đăng ký Timer một lần qua component/builder phù hợp thay vì tạo meter mới theo mỗi request; Micrometer tái sử dụng meter cùng tên và tập tags, nhưng tránh tạo tags động.
+This snippet demonstrates recording a `Timer` with Micrometer. In a real application, register `Timer` once via an appropriate component/builder rather than constructing a new meter per request; Micrometer reuses meters with the same name and tag set, but avoid creating dynamic tags.
 
-### Ghi nhận đúng một lần
+### Record Exactly Once
 
-Operation có thể được xử lý lại do queue redelivery, worker retry hoặc restart. Chỉ ghi duration khi state transition thực sự chuyển từ non-terminal sang terminal. Dùng optimistic locking, compare-and-set hoặc transaction để bảo đảm chỉ một worker thắng transition.
+An operation may be reprocessed due to queue redelivery, worker retries, or restarts. Only record duration when the state transition genuinely moves from non-terminal to terminal. Use optimistic locking, compare-and-set, or a transaction to ensure only one worker wins the transition.
 
-Nếu worker nhận lại event sau khi operation đã SUCCEEDED, không ghi thêm một mẫu duration cho cùng operation. Metrics là dữ liệu quan sát, không phải nguồn sự thật nghiệp vụ; database operation record vẫn là nguồn chuẩn để đối soát.
+If a worker receives the event again after the operation has already `SUCCEEDED`, do not record another duration sample for the same operation. Metrics are observability data, not the business source of truth; the database operation record remains the authoritative source for reconciliation.
 
-### Phân biệt success và failure
+### Distinguish Success and Failure
 
-Ghi outcome với tập giá trị hữu hạn, ví dụ SUCCEEDED, FAILED, CANCELLED. Không đưa exception message hoặc operation ID vào tag. Khi tính p95 thời gian provision thành công, lọc outcome=SUCCEEDED; theo dõi duration tới failure riêng vì failure sớm không có nghĩa trải nghiệm provision thành công nhanh.
+Record `outcome` with a bounded value set, such as `SUCCEEDED`, `FAILED`, `CANCELLED`. Do not put exception messages or operation IDs into tags. When computing p95 of successful provision time, filter `outcome=SUCCEEDED`; track time-to-failure separately because failing early does not mean provisioning succeeded quickly.
 
-## 4. Đo queue wait và provider duration
+## 4. Measuring Queue Wait and Provider Duration
 
-### Queue wait
+### Queue Wait
 
-Queue wait ban đầu có thể được tính:
+Initial queue wait can be calculated as:
 
 \[
 queue\_wait = first\_claimed\_at - enqueued\_at
 \]
 
-Chỉ đo từ lần enqueue đầu đến lần worker claim đầu tiên. Nếu operation bị retry, thời gian chờ retry nên được đo riêng (retry_wait_seconds) hoặc lưu theo attempt. Nếu gộp toàn bộ khoảng chờ vào queue wait, dashboard sẽ khó phân biệt backlog mới với retry delay.
+Measure only from initial enqueue to the first worker claim. If an operation is retried, retry wait time should be measured separately (`retry_wait_seconds`) or stored per attempt. If all wait intervals are merged into queue wait, dashboards cannot easily distinguish new backlog from retry delays.
 
-### Provider call duration
+### Provider Call Duration
 
-Mỗi lần gọi provider nên có Timer riêng với các tags giới hạn như:
+Each provider call should have its own `Timer` with bounded tags such as:
 
-- provider: tên adapter hoặc nhóm provider.
-- operation_type: PROVISION, UPDATE, DEPROVISION, BIND, UNBIND.
-- outcome: SUCCESS, RETRYABLE_ERROR, PERMANENT_ERROR, TIMEOUT.
+- `provider`: adapter name or provider group.
+- `operation_type`: `PROVISION`, `UPDATE`, `DEPROVISION`, `BIND`, `UNBIND`.
+- `outcome`: `SUCCESS`, `RETRYABLE_ERROR`, `PERMANENT_ERROR`, `TIMEOUT`.
 
-Không gắn instance_id, tenant_id, request_identity, URL đầy đủ hoặc resource name vào tag. Các giá trị này có cardinality lớn hoặc có thể chứa dữ liệu nhạy cảm; ghi chúng trong structured log/trace đã kiểm soát thay vì metric label.
+Do not attach `instance_id`, `tenant_id`, `request_identity`, full URLs, or resource names as tags. These values have high cardinality or may contain sensitive data; log them in controlled structured logs/traces instead of metric labels.
 
-Ví dụ:
+Example:
 
 ~~~java
 Timer.Sample sample = Timer.start(meterRegistry);
@@ -188,20 +188,20 @@ try {
 }
 ~~~
 
-Mỗi loại exception cần được ánh xạ sang một outcome hữu hạn. Nhánh RuntimeException cuối cùng bảo đảm lỗi chưa được phân loại không bị ghi nhầm thành SUCCESS. Mã trên là khung minh họa; điều chỉnh các kiểu exception theo taxonomy của provider adapter thực tế.
+Each exception type should map to a bounded outcome. The final `RuntimeException` catch ensures unclassified errors are not mistakenly recorded as `SUCCESS`. The code above is an illustrative skeleton; adapt exception types to your actual provider adapter taxonomy.
 
-## 5. Đo số tác vụ chờ
+## 5. Measuring Pending Tasks
 
-Một queue có thể chứa nhiều loại message: operation mới, retry, reconcile, event cleanup. Độ dài queue hạ tầng và số operation chưa hoàn tất là hai số liệu khác nhau.
+A queue may hold multiple message types: new operations, retries, reconciliations, and event cleanups. Infrastructure queue length and incomplete operations are two different numbers.
 
-- **Queue depth/consumer lag:** số message đang chờ trong RabbitMQ, Kafka hoặc queue backend.
-- **Operation backlog:** số operation trong database vẫn ở trạng thái non-terminal.
+- **Queue depth/consumer lag:** number of messages waiting in RabbitMQ, Kafka, or the queue backend.
+- **Operation backlog:** number of operations in the database still in a non-terminal state.
 
-Message có thể đã được lấy khỏi queue nhưng worker vẫn đang xử lý; ngược lại một operation có thể ở RETRY_WAIT trong database nhưng chưa có message sẵn sàng trong queue. Dashboard nên hiển thị cả hai.
+A message may already have been popped from the queue while the worker is still processing it; conversely, an operation may sit in `RETRY_WAIT` in the database without a ready message in the queue yet. Dashboards should display both.
 
-### Đếm theo state
+### Counting by State
 
-Ví dụ query:
+Example query:
 
 ~~~sql
 SELECT state, COUNT(*) AS operation_count
@@ -210,9 +210,9 @@ WHERE completed_at IS NULL
 GROUP BY state;
 ~~~
 
-Nếu state terminal không luôn đồng nghĩa completed_at có giá trị, hãy dùng điều kiện theo state machine đã chuẩn hóa. Tốt nhất là có invariant: mọi terminal transition đều ghi completed_at trong cùng transaction.
+If a terminal state does not always imply `completed_at` is populated, filter according to your normalized state machine. Best practice is an invariant: every terminal transition sets `completed_at` in the same transaction.
 
-Metric gauge có thể được export theo state:
+Gauge metrics can be exported by state:
 
 ~~~text
 service_broker_operations{state="QUEUED"} 120
@@ -221,37 +221,37 @@ service_broker_operations{state="RETRY_WAIT"} 7
 service_broker_operations{state="RECONCILING"} 3
 ~~~
 
-Đây là ví dụ số liệu. Tập state phải cố định; không tạo label từ state tự do hoặc exception message.
+These are example figures. The state set must be fixed; do not generate labels from free-form states or exception messages.
 
-### Lấy snapshot backlog
+### Taking Backlog Snapshots
 
-Không nên chạy query COUNT/GROUP BY tốn kém mỗi lần Prometheus scrape. Có thể chạy một scheduled sampler theo chu kỳ, truy vấn aggregate một lần và cập nhật snapshot trong bộ nhớ. Gauge đọc snapshot gần nhất. Nếu snapshot quá cũ hoặc query thất bại, export thêm metric tuổi snapshot hoặc đánh dấu telemetry stale để operator biết dashboard không còn mới.
+Do not run expensive `COUNT/GROUP BY` queries on every Prometheus scrape. You can run a periodic scheduled sampler, execute the aggregate query once, and update an in-memory snapshot. Gauges read the latest snapshot. If the snapshot becomes stale or the query fails, export a snapshot age metric or mark telemetry stale so operators know the dashboard is no longer fresh.
 
-Với broker có nhiều replica, snapshot cục bộ của từng replica có thể bị cộng trùng hoặc không đầy đủ. Nên chọn một cách:
+For brokers with multiple replicas, local per-replica snapshots can be double-counted or incomplete. Choose one approach:
 
-- Mỗi replica query aggregate toàn cục và export cùng giá trị; khi scrape nhiều target, dashboard dùng max hoặc chọn một collector chuyên trách, không sum các bản sao giống nhau.
-- Dùng một metrics collector/leader duy nhất để export aggregate toàn cục.
-- Dùng metrics của database/queue exporter và query ở Prometheus.
+- Every replica queries the global aggregate and exports the same value; when scraping multiple targets, dashboards use `max` or select one dedicated collector instead of summing identical copies.
+- Use a single metrics collector/leader to export global aggregates.
+- Use database/queue exporter metrics and query them in Prometheus.
 
-Chọn cách phù hợp, ghi rõ semantics và tránh cộng số gauge global từ mọi replica.
+Pick an appropriate strategy, document its semantics, and avoid summing global gauges across all replicas.
 
-## 6. Đo tuổi operation chưa hoàn tất
+## 6. Measuring Incomplete Operation Age
 
-Tuổi operation là thời gian kể từ lúc broker chấp nhận công việc đến thời điểm hiện tại:
+Operation age is the elapsed time from when the broker accepted the job to the current time:
 
 \[
 age = now - accepted\_at
 \]
 
-Để phát hiện backlog bị kẹt, chỉ số quan trọng là tuổi của operation non-terminal cũ nhất:
+To detect a stuck backlog, the key indicator is the age of the oldest non-terminal operation:
 
 \[
 oldest\_age = now - \min(accepted\_at \mid state \notin terminal)
 \]
 
-Nếu không còn operation non-terminal, gauge bằng 0 hoặc không có sample theo convention đã chọn. Nên giữ một convention thống nhất để alert không diễn giải nhầm missing series.
+If no non-terminal operations remain, the gauge reports 0 or emits no sample depending on the chosen convention. Keep a consistent convention so alerts do not misinterpret a missing series.
 
-Ví dụ query:
+Example query:
 
 ~~~sql
 SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(accepted_at)))
@@ -266,24 +266,24 @@ WHERE state IN (
 );
 ~~~
 
-Tên state trong ví dụ cần thay bằng state thực tế của broker. Nếu database lưu completed_at, có thể lọc completed_at IS NULL với điều kiện invariant terminal đã được bảo đảm.
+State names in the example should be replaced with your broker's actual states. If the database stores `completed_at`, you can filter `completed_at IS NULL` provided the terminal invariant is enforced.
 
-### Vì sao oldest age khác backlog count?
+### Why Does Oldest Age Differ from Backlog Count?
 
-100 operation vừa được nhận trong một giây có thể là tải bình thường nếu worker đang xử lý nhanh. Chỉ số count cao chưa chắc có sự cố. Ngược lại, chỉ một operation bị kẹt nhiều giờ có thể quan trọng dù queue depth gần bằng 0.
+100 operations received within one second may be normal load if workers are draining them fast. A high count alone does not prove an incident. Conversely, a single operation stuck for hours can be critical even when queue depth is near zero.
 
-Kết hợp:
+Combined view:
 
-- Backlog count cho biết khối lượng.
-- Oldest age cho biết thời gian chờ tệ nhất.
-- Provision duration histogram cho biết phân phối trải nghiệm đã hoàn tất.
-- Queue wait và provider duration cho biết điểm nghẽn.
+- Backlog count shows volume.
+- Oldest age shows worst-case wait time.
+- Provision duration histogram shows the distribution of completed experiences.
+- Queue wait and provider duration show bottlenecks.
 
-Có thể bổ sung tuổi p95 của operation đang mở bằng query percentile trên now - accepted_at, nhưng cần đánh giá chi phí query. Oldest age dễ tính và hữu ích cho alert stuck operation; histogram terminal duration phù hợp để đo phân phối đã hoàn tất.
+You can also measure p95 age of open operations by computing a percentile over `now - accepted_at`, but evaluate query cost first. Oldest age is cheap to compute and effective for stuck-operation alerts; terminal duration histograms are suited for completed distributions.
 
-## 7. Triển khai metric bằng Micrometer trong Spring Boot
+## 7. Implementing Metrics with Micrometer in Spring Boot
 
-Spring Boot Actuator và Micrometer cung cấp abstraction cho Timer, Counter, Gauge và registry. Ví dụ cấu hình Prometheus:
+Spring Boot Actuator and Micrometer provide abstractions for `Timer`, `Counter`, `Gauge`, and registries. Example Prometheus configuration:
 
 ~~~xml
 <dependency>
@@ -296,9 +296,9 @@ Spring Boot Actuator và Micrometer cung cấp abstraction cho Timer, Counter, G
 </dependency>
 ~~~
 
-Dependency version nên được quản lý bởi Spring Boot dependency management của dự án. Không tự gán version khác với BOM nếu chưa kiểm tra compatibility.
+Dependency versions should be managed by the project's Spring Boot dependency management. Do not override versions away from the BOM without checking compatibility.
 
-Ví dụ cấu hình endpoint:
+Example endpoint configuration:
 
 ~~~yaml
 management:
@@ -314,9 +314,9 @@ management:
       application: spring-cloud-service-broker
 ~~~
 
-Các thuộc tính Actuator có thể thay đổi theo phiên bản Spring Boot. Chỉ expose endpoint cần thiết; bảo vệ endpoint metrics bằng network policy, authentication hoặc scrape network riêng. Không công khai toàn bộ Actuator ra Internet.
+Actuator properties may vary across Spring Boot versions. Expose only necessary endpoints; protect metrics endpoints with network policies, authentication, or a dedicated scrape network. Do not expose all Actuator endpoints to the public Internet.
 
-### Component ghi operation duration
+### Component Recording Operation Duration
 
 ~~~java
 @Component
@@ -354,9 +354,9 @@ public class OperationMetrics {
 }
 ~~~
 
-Trước khi gọi recordTerminal, application service phải xác nhận state transition thành công. Nếu update database thất bại hoặc một worker khác đã terminal operation, không ghi mẫu duration lần nữa.
+Before calling `recordTerminal`, the application service must confirm the state transition succeeded. If the database update fails or another worker already terminated the operation, do not record the duration sample again.
 
-### Gauge cho backlog snapshot
+### Gauge for Backlog Snapshot
 
 ~~~java
 public final class BacklogSnapshot {
@@ -387,7 +387,7 @@ public final class BacklogSnapshot {
 }
 ~~~
 
-Đăng ký Gauge từ snapshot singleton:
+Register Gauges from the singleton snapshot:
 
 ~~~java
 Gauge.builder("service.broker.operations", snapshot, s -> s.queued())
@@ -407,9 +407,9 @@ Gauge.builder("service.broker.operations.oldest.age.seconds", snapshot,
         .register(registry);
 ~~~
 
-Đây là ví dụ cấu trúc. Cần đăng ký các Gauge đúng một lần trong lifecycle của ứng dụng. Snapshot phải được cập nhật từ aggregate query hoặc nguồn metrics có semantics toàn cục; không tạo Gauge mới mỗi lần scheduler chạy.
+This is a structural example. Register Gauges exactly once during the application lifecycle. The snapshot must be updated from an aggregate query or metrics source with global semantics; do not create new Gauges on every scheduler run.
 
-### Scheduled sampler
+### Scheduled Sampler
 
 ~~~java
 @Component
@@ -438,27 +438,27 @@ public class BacklogSampler {
 }
 ~~~
 
-Đây là pseudocode Spring. Cần constructor injection, bật scheduling có kiểm soát và xử lý exception để một lần query lỗi không làm scheduler dừng vĩnh viễn. Với nhiều replica, chọn semantics aggregate global như phần trên; không để mọi replica export cùng gauge rồi cộng tất cả.
+This is Spring pseudocode. Add constructor injection, enable scheduling in a controlled way, and handle exceptions so a single query failure does not permanently halt the scheduler. With multiple replicas, adopt global aggregate semantics as discussed earlier; do not have every replica export the same gauge and then sum them all.
 
-## 8. Histogram buckets và percentile
+## 8. Histogram Buckets and Percentiles
 
-Timer/histogram cho phép theo dõi p50, p90, p95, p99 thay vì chỉ trung bình. Trung bình có thể che khuất một nhóm operation rất chậm.
+Timers/histograms allow tracking p50, p90, p95, and p99 instead of just averages. Averages can conceal a subset of very slow operations.
 
-Ví dụ ngưỡng bucket cho provision:
+Example bucket thresholds for provision:
 
-| Bucket | Ý nghĩa |
+| Bucket | Meaning |
 |---:|---|
-| 5 giây | Provision rất nhanh |
-| 15 giây | Hoàn tất trong thời gian ngắn |
-| 30 giây | Một mức chờ thường cần theo dõi |
-| 60 giây | Có thể vượt kỳ vọng của một số plan |
-| 180 giây | Thao tác dài |
-| 600 giây | Cần phân tích theo loại service |
-| 1800 giây | Provision rất dài, có thể chạm deadline |
+| 5 seconds | Very fast provision |
+| 15 seconds | Completed in a short time |
+| 30 seconds | A wait level worth monitoring |
+| 60 seconds | May exceed expectations for some plans |
+| 180 seconds | Long operation |
+| 600 seconds | Needs analysis by service type |
+| 1800 seconds | Very long provision, may approach deadline |
 
-Đây chỉ là bucket ví dụ. Database tạo mới, cluster provisioning hoặc dịch vụ cần backup/restore có đặc tính thời gian khác nhau. Chọn bucket dựa trên SLO, phân phối latency thực tế và thời hạn platform chấp nhận.
+These are only example buckets. Creating a new database, provisioning a cluster, or services needing backup/restore have different timing profiles. Choose buckets based on SLOs, actual latency distributions, and platform-accepted deadlines.
 
-Trong Micrometer có thể cấu hình percentile histogram:
+In Micrometer, you can configure percentile histograms:
 
 ~~~yaml
 management:
@@ -470,15 +470,15 @@ management:
         service.broker.operation.duration: 5s,15s,30s,60s,180s,600s
 ~~~
 
-Kiểm tra property binding theo Spring Boot/Micrometer version đang dùng. Với Prometheus, histogram buckets được tổng hợp từ các series _bucket; percentile thường được tính ở PromQL bằng histogram_quantile.
+Verify property bindings for your Spring Boot/Micrometer version. With Prometheus, histogram buckets are aggregated across `_bucket` series; percentiles are typically calculated in PromQL with `histogram_quantile`.
 
-Không bật histogram cho mọi metric có tags động. Mỗi tổ hợp tag nhân số series với số bucket, làm tăng memory, scrape payload và chi phí lưu trữ.
+Do not enable histograms on every metric with dynamic tags. Every tag combination multiplies series count by the number of buckets, increasing memory, scrape payload, and storage cost.
 
-## 9. PromQL và dashboard
+## 9. PromQL and Dashboards
 
-Các ví dụ sau giả định Prometheus scrape metric đã được export với tên tương ứng. Tên thực tế có thể khác do naming convention của Micrometer.
+The following examples assume Prometheus scrapes metrics exported with matching names. Actual names may differ depending on Micrometer's naming conventions.
 
-### p95 provision thành công
+### p95 Successful Provision Duration
 
 ~~~promql
 histogram_quantile(
@@ -492,25 +492,25 @@ histogram_quantile(
 )
 ~~~
 
-Biểu đồ cho biết 95% operation provision thành công trong cửa sổ đo có duration không vượt quá giá trị ước lượng. Cần xem theo thời gian và so với SLO, không đánh giá từ một điểm đơn lẻ.
+The chart shows that 95% of successful provision operations in the window had a duration not exceeding the estimated value. View trends over time and against the SLO rather than judging from a single data point.
 
-### Số operation đang mở
+### Open Operations Count
 
 ~~~promql
 sum by (state) (service_broker_operations)
 ~~~
 
-Hiển thị queued, running, retry-wait và reconciling. Nếu metric đã export là gauge global lặp ở nhiều replica, không sum trực tiếp qua instance; dùng collector duy nhất hoặc phép tổng hợp phù hợp semantics.
+Displays queued, running, retry-wait, and reconciling counts. If the exported metric is a global gauge duplicated across replicas, do not sum directly across instances; use a single collector or semantically appropriate aggregation.
 
-### Tuổi operation cũ nhất
+### Oldest Operation Age
 
 ~~~promql
 max(service_broker_operations_oldest_age_seconds)
 ~~~
 
-Nếu mỗi replica export snapshot khác nhau, max có thể hữu ích để nhìn giá trị lớn nhất nhưng vẫn cần xác định replica nào có quyền tính aggregate. Với một global gauge được export lặp, dùng max tránh nhân số; cách tốt hơn là có một nguồn metric global rõ ràng.
+If each replica exports a different snapshot, `max` is useful for seeing the largest value, though you should still clarify which replica owns global aggregation. For a duplicated global gauge, using `max` avoids multiplying counts; a cleaner approach is a single clear global metric source.
 
-### Queue wait p95
+### p95 Queue Wait
 
 ~~~promql
 histogram_quantile(
@@ -521,7 +521,7 @@ histogram_quantile(
 )
 ~~~
 
-### Tỷ lệ lỗi terminal
+### Terminal Failure Rate
 
 ~~~promql
 sum(rate(service_broker_operation_transitions_total{
@@ -536,41 +536,41 @@ clamp_min(
 )
 ~~~
 
-Ví dụ này yêu cầu metric transition có label to_state với tập giá trị hữu hạn. Nếu implementation dùng counter khác, thay query theo schema metric thực tế.
+This example requires the transition metric to have a `to_state` label with a bounded set of values. If your implementation uses a different counter, adapt the query to the actual metric schema.
 
-### Bố cục dashboard
+### Dashboard Layout
 
-Một dashboard vận hành nên có:
+An operational dashboard should include:
 
-1. Provision duration p50/p95/p99 theo operation type.
-2. Số operation theo state.
+1. Provision duration p50/p95/p99 by operation type.
+2. Operation count by state.
 3. Oldest incomplete operation age.
-4. Queue depth/consumer lag của queue backend.
-5. Queue wait p95 và provider call p95.
-6. Retry attempts, retry exhaustion và provider error category.
+4. Queue depth/consumer lag of the queue backend.
+5. p95 queue wait and p95 provider call duration.
+6. Retry attempts, retry exhaustion, and provider error categories.
 7. Operation completed/failed rate.
-8. Worker active count, throughput và error rate.
+8. Worker active count, throughput, and error rate.
 
-Đặt oldest age và backlog ở phần đầu dashboard vì đây là tín hiệu dễ cho biết công việc đã bị ùn tắc. Dùng drill-down từ metric sang log/trace qua operation ID trong log context, không gắn operation ID vào metric label.
+Place oldest age and backlog at the top of the dashboard because they are the clearest signals that work is piling up. Drill down from metrics to logs/traces using `operation_id` in log context, without attaching `operation_id` as a metric label.
 
-## 10. Alert và SLO
+## 10. Alerts and SLOs
 
-Alert nên dựa trên ngưỡng nghiệp vụ và duy trì trong một khoảng thời gian để tránh báo động do spike ngắn. Không dùng cùng một ngưỡng provision cho mọi plan.
+Alerts should rely on business thresholds sustained over a duration to avoid noise from brief spikes. Do not apply the same provision threshold to all plans.
 
-Ví dụ policy minh họa:
+Illustrative policy examples:
 
-| Tín hiệu | Điều kiện ví dụ | Hành động |
+| Signal | Example Condition | Action |
 |---|---|---|
-| Oldest operation age | Lớn hơn 10 phút liên tục 5 phút | Kiểm tra worker, queue và provider |
-| Queue backlog | Tăng liên tục và throughput không theo kịp | Kiểm tra capacity/consumer lag |
-| Provision p95 | Vượt SLO của plan trong 15 phút | Phân tích queue/provider phase |
-| Retry exhaustion | Tăng đột biến | Kiểm tra provider errors và retry policy |
-| RECONCILING age | Một operation vượt deadline | Kiểm tra unknown outcome/resource orphan |
-| Snapshot stale | Không cập nhật trong nhiều chu kỳ | Kiểm tra sampler/database |
+| Oldest operation age | Greater than 10 minutes for 5 continuous minutes | Check workers, queue, and provider |
+| Queue backlog | Continuously rising and throughput cannot keep up | Check capacity/consumer lag |
+| Provision p95 | Exceeds plan SLO for 15 minutes | Analyze queue/provider phase |
+| Retry exhaustion | Sudden spike | Check provider errors and retry policy |
+| RECONCILING age | An operation exceeds deadline | Check unknown outcomes/orphaned resources |
+| Snapshot stale | Not updated for multiple cycles | Check sampler/database |
 
-Các ngưỡng trên không phải mặc định cho production. Cần đặt SLO theo loại service, plan, provider và cam kết với Platform.
+These thresholds are not production defaults. Set SLOs by service type, plan, provider, and Platform commitments.
 
-### Ví dụ alert rule
+### Example Alert Rule
 
 ~~~yaml
 groups:
@@ -586,85 +586,85 @@ groups:
           description: Check queue backlog, worker health and provider status.
 ~~~
 
-Alert cần có runbook: kiểm tra dashboard, operation state distribution, queue lag, worker availability, provider status và database latency. Không tự động xóa operation cũ để làm gauge giảm; trước hết phải reconcile hoặc xử lý theo quy trình phục hồi.
+Alerts need a runbook: check dashboards, operation state distribution, queue lag, worker availability, provider status, and database latency. Never auto-delete old operations just to make the gauge drop; first reconcile or process them through recovery procedures.
 
-### SLO cho thời gian provision
+### SLO for Provision Duration
 
-Ví dụ SLO có thể là 95% provision của plan standard hoàn tất trong 5 phút trong cửa sổ 30 ngày. Cần xác định rõ:
+For example, an SLO might state that 95% of standard-plan provisions complete within 5 minutes over a 30-day window. Define clearly:
 
-- Bắt đầu tính từ accepted_at.
-- Kết thúc ở terminal succeeded.
-- Failed operation được theo dõi riêng trong availability/error budget.
-- Retry do provider và queue đều nằm trong thời gian end-to-end.
-- Hủy bởi caller có semantics riêng.
-- Chỉ tính các operation hợp lệ đã được accept.
+- Starts from `accepted_at`.
+- Ends at terminal `succeeded`.
+- Failed operations are tracked separately in availability/error budgets.
+- Provider and queue retries count toward end-to-end time.
+- Caller cancellations have separate semantics.
+- Only valid accepted operations are counted.
 
-Không loại operation chậm hoặc failed ra khỏi báo cáo chỉ để làm đẹp percentile.
+Do not exclude slow or failed operations from reports just to make percentiles look better.
 
-## 11. Đo backlog trong hệ thống nhiều replica
+## 11. Measuring Backlog in Multi-Replica Systems
 
-Broker thường có nhiều API replica và worker replica. Metric phải có semantics rõ ràng giữa các instance.
+Brokers typically run multiple API replicas and worker replicas. Metrics must have clear semantics across instances.
 
-### Per-instance và global metric
+### Per-Instance and Global Metrics
 
-| Metric | Phạm vi phù hợp |
+| Metric | Appropriate Scope |
 |---|---|
-| HTTP request rate/latency | Per instance, sau đó tổng hợp |
+| HTTP request rate/latency | Per instance, then aggregated |
 | Worker active count | Per instance |
-| Provider call duration | Per instance hoặc global histogram tổng hợp |
-| Operation state count | Global theo database, hoặc per-shard có nhãn shard hữu hạn |
-| Oldest incomplete age | Global hoặc theo queue/operation type |
-| Queue consumer lag | Theo queue/topic/consumer group |
+| Provider call duration | Per instance or aggregated global histogram |
+| Operation state count | Global by database, or per-shard with bounded shard label |
+| Oldest incomplete age | Global or by queue/operation type |
+| Queue consumer lag | By queue/topic/consumer group |
 
-Không cộng global database count được lặp ở mọi replica. Nếu mỗi replica chạy sampler query cùng một bảng, Prometheus sẽ có nhiều sample cùng giá trị; dùng max/min phù hợp hoặc triển khai collector chuyên trách.
+Do not sum a global database count duplicated across every replica. If every replica runs a sampler querying the same table, Prometheus receives multiple samples of the same value; use `max`/`min` appropriately or deploy a dedicated collector.
 
-### Leader election và collector
+### Leader Election and Collectors
 
-Có thể dùng leader election để chỉ một replica cập nhật global snapshot, nhưng cần xử lý khi leader mất và tránh stale gauge. Cách khác là dùng exporter chuyên đọc database/queue. Nếu dùng singleton collector, dashboard cần có alert khi target đó down.
+Leader election can ensure only one replica updates the global snapshot, though you must handle leader loss and avoid stale gauges. Alternatively, use a dedicated exporter reading the database/queue. If using a singleton collector, dashboards need an alert when that target goes down.
 
 ### Sharding
 
-Nếu operation được chia theo shard/tenant region, metric có thể gắn shard hoặc region khi tập giá trị được giới hạn và được quản trị. Dashboard tính tổng backlog và oldest age bằng aggregation phù hợp. Không dùng tenant ID tùy ý làm label.
+If operations are partitioned by shard/tenant region, metrics can carry a shard or region label when the value set is bounded and governed. Dashboards calculate total backlog and oldest age with appropriate aggregations. Never use arbitrary tenant IDs as labels.
 
-## 12. Độ tin cậy của timestamp và metric
+## 12. Reliability of Timestamps and Metrics
 
-Timestamp cần được lưu ở UTC và dùng cùng quy ước. Instant phù hợp trong Java cho mốc thời gian tuyệt đối. Để đo một call trong cùng process, có thể dùng monotonic clock (System.nanoTime) qua Micrometer Timer; không dùng wall clock nếu có thể bị điều chỉnh giữa hai lần đọc.
+Timestamps should be stored in UTC using a consistent convention. `Instant` is appropriate in Java for absolute timestamps. To measure a single in-process call, use a monotonic clock (`System.nanoTime`) via Micrometer `Timer`; do not use wall-clock time if clock adjustments can occur between reads.
 
-Đối với operation tồn tại qua restart hoặc nhiều replica, cần timestamp bền vững như accepted_at. Khi tính oldest age, dùng clock đồng bộ và cân nhắc lấy CURRENT_TIMESTAMP từ database để tránh clock skew giữa broker replicas.
+For operations surviving restarts or spanning replicas, durable timestamps like `accepted_at` are required. When computing oldest age, use synchronized clocks and consider reading `CURRENT_TIMESTAMP` from the database to avoid clock skew across broker replicas.
 
-Các nguyên tắc:
+Principles:
 
-- Không để completed_at trước accepted_at; validate timestamp và ghi nhận clock anomaly.
-- Dùng transaction để ghi terminal state và completed_at cùng nhau.
-- Nếu update terminal bị retry, không thay completed_at hoặc ghi duration thêm lần nữa.
-- Nếu sampler query lỗi, giữ snapshot cuối cùng nhưng đánh dấu stale.
-- Metrics process-local có thể reset khi restart; database vẫn là nguồn sự thật để phục hồi gauge.
-- Counter Prometheus reset khi process restart là bình thường; không dùng counter process-local làm số liệu audit chính xác lâu dài.
+- Never allow `completed_at` before `accepted_at`; validate timestamps and log clock anomalies.
+- Use transactions to write terminal state and `completed_at` together.
+- If a terminal update is retried, do not overwrite `completed_at` or record duration a second time.
+- If the sampler query fails, retain the last snapshot but mark it stale.
+- Process-local metrics reset on restart; the database remains the source of truth to rebuild gauges.
+- Prometheus counters resetting on process restart are normal; never use process-local counters as exact long-term audit figures.
 
-### Metrics không phải nguồn dữ liệu nghiệp vụ
+### Metrics Are Not the Business Data Source
 
-Metric có thể bị mất trong lúc process crash hoặc scrape gián đoạn. Nếu cần báo cáo chính xác số provision thành công theo ngày/tháng, truy vấn operation ledger hoặc analytics store. Không dùng Counter trong bộ nhớ để quyết toán hoặc audit.
+Metrics can be lost during process crashes or scrape interruptions. If you need exact daily/monthly counts of successful provisions, query the operation ledger or analytics store. Do not use in-memory `Counter`s for billing or auditing.
 
-## 13. Log và trace bổ sung cho metrics
+## 13. Logs and Traces Complementing Metrics
 
-Metrics cho biết xu hướng; log và trace giúp điều tra một operation cụ thể.
+Metrics show trends; logs and traces help investigate a specific operation.
 
-Structured log nên có:
+Structured logs should include:
 
-- operation_id
-- instance_id
-- platform_id/tenant reference theo policy
-- operation_type
-- state_from, state_to
-- attempt
-- queue_name hoặc worker pool
-- provider
-- duration_ms
-- error_category
+- `operation_id`
+- `instance_id`
+- `platform_id`/tenant reference per policy
+- `operation_type`
+- `state_from`, `state_to`
+- `attempt`
+- `queue_name` or worker pool
+- `provider`
+- `duration_ms`
+- `error_category`
 
-Các ID này nên nằm trong log có kiểm soát, không phải metric labels. Không ghi password, token, private key hoặc binding credentials.
+These IDs belong in controlled logs, not metric labels. Never log passwords, tokens, private keys, or binding credentials.
 
-Trace có thể tách span:
+Traces can split spans:
 
 ~~~text
 osb.provision
@@ -675,28 +675,28 @@ osb.provision
   └── provider.reconcile
 ~~~
 
-Với async worker, truyền trace context qua message hoặc tạo trace mới có liên kết tới trace nhận request ban đầu. Không phụ thuộc ThreadLocal của HTTP request. Giữ sampling policy để tránh trace volume quá lớn khi polling hoặc retry dồn dập.
+For async workers, propagate trace context via messages or start a new trace linked to the initial request trace. Do not depend on the HTTP request's `ThreadLocal`. Maintain a sampling policy to avoid excessive trace volume during heavy polling or retries.
 
-## 14. Kiểm thử metric và alert
+## 14. Testing Metrics and Alerts
 
-Không chỉ kiểm tra metric có xuất hiện. Test phải xác minh giá trị và thời điểm cập nhật theo state transition.
+Do not only test that a metric exists. Tests must verify values and update timing upon state transitions.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Accept provision | Non-terminal count tăng; oldest age bắt đầu từ accepted_at |
-| Worker claim | Queued giảm, running tăng; queue wait được ghi khi claim đầu |
-| Provider retry | Attempt counter tăng; operation vẫn non-terminal |
-| Retry wait | Operation vẫn được tính trong backlog và oldest age tiếp tục tăng |
-| Provision succeeded | Non-terminal count giảm; terminal duration được ghi đúng một lần |
-| Provision failed | Failed count tăng; duration failure được ghi riêng |
-| Duplicate queue event | Không ghi duration terminal lần hai |
-| Broker restart | Gauge được dựng lại từ operation repository |
-| Sampler lỗi | Snapshot stale được phát hiện |
-| Không còn operation mở | Oldest age trở về 0 hoặc absent theo convention |
-| Nhiều API replica | Global backlog không bị nhân lên do scrape nhiều target |
-| Tenant ID mới | Không tạo metric series mới theo tenant |
+| Accept provision | Non-terminal count increases; oldest age starts from `accepted_at` |
+| Worker claim | Queued decreases, running increases; queue wait recorded on first claim |
+| Provider retry | Attempt counter increments; operation remains non-terminal |
+| Retry wait | Operation still counts toward backlog and oldest age keeps rising |
+| Provision succeeded | Non-terminal count decreases; terminal duration recorded once |
+| Provision failed | Failed count increases; failure duration recorded separately |
+| Duplicate queue event | Terminal duration is not recorded a second time |
+| Broker restart | Gauges are reconstructed from the operation repository |
+| Sampler failure | Stale snapshot is detected |
+| No open operations | Oldest age returns to 0 or absent per convention |
+| Multiple API replicas | Global backlog is not multiplied by scraping multiple targets |
+| New tenant ID | No new metric series created per tenant |
 
-### Unit test với SimpleMeterRegistry
+### Unit Test with SimpleMeterRegistry
 
 ~~~java
 @Test
@@ -720,82 +720,82 @@ void recordsProvisionDurationOnTerminalTransition() {
 }
 ~~~
 
-Đây là ví dụ unit test cho recorder. Test state transition cần bổ sung để chứng minh recorder chỉ được gọi khi database compare-and-set thành công.
+This is an example unit test for the recorder. State transition tests should also prove the recorder is called only when the database compare-and-set succeeds.
 
-### Test oldest age với clock giả
+### Testing Oldest Age with a Fake Clock
 
-Dùng Clock.fixed hoặc clock có thể điều khiển để tạo operation accepted tại một thời điểm xác định. Sau khi tăng clock 120 giây, sampler phải báo oldest age xấp xỉ 120 giây. Test này tránh phụ thuộc Thread.sleep và giảm flaky test.
+Use `Clock.fixed` or a controllable clock to create an accepted operation at a fixed time. After advancing the clock by 120 seconds, the sampler must report oldest age near 120 seconds. This avoids `Thread.sleep` and reduces flaky tests.
 
-### Integration test với database
+### Integration Testing with a Database
 
-Dùng database test tương thích production để:
+Use a production-compatible test database to:
 
-- Tạo operation ở từng state.
-- Kiểm tra aggregate count theo state.
-- Kiểm tra oldest accepted_at chỉ tính non-terminal.
-- Chuyển một operation sang terminal và xác nhận count/age thay đổi.
-- Kiểm tra transaction rollback không làm snapshot sai.
-- Chạy nhiều worker transition đồng thời để xác nhận chỉ một terminal event được ghi nhận.
+- Create operations in each state.
+- Verify aggregate counts by state.
+- Verify oldest `accepted_at` considers only non-terminal operations.
+- Transition an operation to terminal and confirm counts/age update.
+- Verify transaction rollbacks do not corrupt snapshots.
+- Run concurrent worker transitions to confirm only one terminal event is recorded.
 
-## 15. Lỗi quan sát thường gặp
+## 15. Common Observability Pitfalls
 
-### Chỉ đo HTTP latency
+### Measuring Only HTTP Latency
 
-Request trả 202 nhanh không có nghĩa service đã provision xong. Cần đo end-to-end operation duration và oldest age.
+A fast `202` response does not mean the service finished provisioning. Measure end-to-end operation duration and oldest age.
 
-### Chỉ đếm queue message
+### Counting Only Queue Messages
 
-Message đã được worker claim có thể không còn trong queue nhưng operation vẫn chạy hoặc bị kẹt. Theo dõi operation backlog từ durable state.
+A message claimed by a worker may no longer sit in the queue while the operation is still running or stuck. Track operation backlog from durable state.
 
-### Không tính RETRY_WAIT là backlog
+### Excluding RETRY_WAIT from Backlog
 
-Operation chờ retry vẫn chưa hoàn tất. Nếu loại nó khỏi gauge, dashboard có thể báo queue rỗng trong khi hàng trăm operation đang chờ retry.
+An operation waiting to retry is still incomplete. Excluding it from the gauge can make dashboards show an empty queue while hundreds of operations wait for retry.
 
-### Ghi duration mỗi lần polling
+### Recording Duration on Every Poll
 
-GET last_operation có thể được gọi nhiều lần. Không ghi provision duration ở endpoint polling; chỉ ghi khi operation chuyển terminal một lần.
+`GET last_operation` may be called many times. Do not record provision duration on the polling endpoint; record it once when the operation transitions to terminal.
 
-### Gắn instance/tenant ID vào metric label
+### Putting Instance/Tenant IDs into Metric Labels
 
-Cardinality tăng nhanh và có nguy cơ lộ metadata. Đưa ID vào log/trace có kiểm soát, dùng metric label hữu hạn.
+Cardinality grows rapidly and risks exposing metadata. Put IDs into controlled logs/traces and use bounded metric labels.
 
-### Cộng global gauge từ mọi replica
+### Summing Global Gauges Across All Replicas
 
-Một giá trị count toàn database được export giống nhau bởi năm replica có thể bị Prometheus cộng thành năm lần. Xác định global/per-instance semantics và aggregation.
+A global database count exported identically by five replicas can be summed fivefold by Prometheus. Define global/per-instance semantics and aggregation rules.
 
-### Chỉ lưu metric trong bộ nhớ
+### Keeping Metrics Only in Memory
 
-Restart làm mất gauge/counter process-local. Gauge backlog và oldest age phải có thể dựng lại từ operation store; counter quan sát không thay thế ledger.
+Restarts wipe process-local gauges and counters. Backlog gauges and oldest age must be rebuildable from the operation store; observability counters do not replace the ledger.
 
-### Đo provider call nhưng quên reconciliation
+### Measuring Provider Calls While Forgetting Reconciliation
 
-Provider call có thể nhanh nhưng tài nguyên vẫn chưa READY. Theo dõi thời gian từ provider response đến khi broker xác minh target state.
+Provider calls may be fast while the resource is not yet READY. Track the time from provider response until the broker verifies the target state.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Định nghĩa accepted_at, completed_at và tập terminal state.
-- [ ] Đo provision duration từ accept đến terminal.
-- [ ] Đo riêng HTTP request latency, queue wait và provider call duration.
-- [ ] Ghi duration terminal đúng một lần sau state transition thành công.
-- [ ] Đếm operation theo state, gồm retry-wait và reconciling.
-- [ ] Đo oldest incomplete operation age từ accepted_at.
-- [ ] Phân biệt operation backlog với queue depth/consumer lag.
-- [ ] Dựng lại global gauge từ durable operation store sau restart.
-- [ ] Xác định global/per-instance metric và tránh cộng trùng giữa replica.
-- [ ] Dùng Timer/histogram và bucket theo SLO của plan.
-- [ ] Dùng labels hữu hạn; không gắn tenant, instance, binding hoặc operation ID.
-- [ ] Bảo vệ endpoint Prometheus/Actuator.
-- [ ] Có dashboard p95/p99, backlog, oldest age, retry và provider latency.
-- [ ] Có alert kèm runbook và ngưỡng theo loại service.
-- [ ] Có test SimpleMeterRegistry, fake Clock và database aggregate.
-- [ ] Kiểm tra stale snapshot, duplicate event và restart recovery.
-- [ ] Dùng log/trace để drill-down mà không ghi credentials.
+- [ ] Define `accepted_at`, `completed_at`, and the terminal state set.
+- [ ] Measure provision duration from acceptance to terminal state.
+- [ ] Measure HTTP request latency, queue wait, and provider call duration separately.
+- [ ] Record terminal duration exactly once after a successful state transition.
+- [ ] Count operations by state, including retry-wait and reconciling.
+- [ ] Measure oldest incomplete operation age from `accepted_at`.
+- [ ] Distinguish operation backlog from queue depth/consumer lag.
+- [ ] Rebuild global gauges from the durable operation store after restarts.
+- [ ] Define global vs. per-instance metrics and prevent double-counting across replicas.
+- [ ] Use `Timer`/histograms with buckets aligned to plan SLOs.
+- [ ] Use bounded labels; never attach tenant, instance, binding, or operation IDs.
+- [ ] Secure Prometheus/Actuator endpoints.
+- [ ] Provide dashboards for p95/p99, backlog, oldest age, retries, and provider latency.
+- [ ] Configure alerts with runbooks and service-specific thresholds.
+- [ ] Write tests using `SimpleMeterRegistry`, a fake `Clock`, and database aggregates.
+- [ ] Test stale snapshots, duplicate events, and restart recovery.
+- [ ] Use logs/traces to drill down without recording credentials.
 
-## Kết luận
+## Conclusion
 
-Để vận hành service broker hiệu quả, cần đo thời gian provision end-to-end từ lúc operation được chấp nhận đến khi terminal, số operation còn mở theo state và tuổi operation non-terminal cũ nhất. Queue depth, queue wait và provider duration bổ sung góc nhìn để tìm đúng điểm nghẽn. Trong Spring Boot, Micrometer Timer/Counter/Gauge có thể xuất dữ liệu qua Actuator/Prometheus; các gauge backlog phải được dựng từ trạng thái bền vững và có semantics rõ ràng giữa nhiều replica. Ghi duration đúng một lần, tính cả retry-wait/reconciliation, tránh metric cardinality cao và kiểm thử bằng clock/database giả lập sẽ giúp operator phát hiện backlog và operation bị kẹt trước khi người dùng marketplace chịu ảnh hưởng kéo dài.
+To operate a service broker effectively, measure end-to-end provision duration from operation acceptance to terminal state, open operations by state, and the age of the oldest non-terminal operation. Queue depth, queue wait, and provider duration add the perspective needed to pinpoint bottlenecks. In Spring Boot, Micrometer `Timer`/`Counter`/`Gauge` can export telemetry through Actuator/Prometheus; backlog gauges must be built from durable state with clear multi-replica semantics. Recording duration exactly once, accounting for retry-wait and reconciliation, avoiding high metric cardinality, and testing with simulated clocks and databases allow operators to detect backlogs and stuck operations before marketplace users suffer prolonged impact.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Micrometer Documentation — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)

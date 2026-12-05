@@ -1,30 +1,30 @@
-# Cấu hình và phiên bản
+# Configuration and Versions
 
-## Đọc appendix để phát hiện thuộc tính deprecated
+## Reading the Appendix to Detect Deprecated Properties
 
-Khi nâng cấp Spring Modulith, một cấu hình YAML vẫn có thể trông hợp lệ dù tên thuộc tính đã cũ. Nếu chỉ đọc ví dụ trong một bài hướng dẫn, nhóm dễ bỏ sót thuộc tính đã được thay thế hoặc khác biệt giữa các phiên bản. Appendix của tài liệu Spring Modulith là nơi tra cứu tập trung để kiểm tra khả năng tương thích, thuộc tính cấu hình, các module thư viện và thông tin migration.
+When upgrading Spring Modulith, a YAML configuration may still look valid even if a property name is outdated. If a team only reads examples in a tutorial, it is easy to miss properties that have been replaced or differences between versions. The Spring Modulith documentation appendix is the centralized reference for checking compatibility, configuration properties, library modules, and migration details.
 
-Mục tiêu của việc đọc appendix là xác định **thuộc tính nào đang được phiên bản dự án hỗ trợ, thuộc tính nào đã deprecated, thuộc tính thay thế là gì và cần xác minh điều gì trước khi xóa cấu hình cũ**. Không nên nâng cấp bằng cách đổi tên thuộc tính hàng loạt mà không đối chiếu phiên bản và ý nghĩa của cấu hình.
+The goal of reading the appendix is to determine **which properties are supported by the project's version, which are deprecated, what the replacement properties are, and what needs to be verified before removing old configuration**. Do not upgrade by batch-renaming properties without cross-referencing the version and the meaning of the configuration.
 
-### 1. Appendix chứa những thông tin nào?
+### 1. What Information Does the Appendix Contain?
 
-Appendix của Spring Modulith được chia thành các phần phục vụ những câu hỏi khác nhau. Tên và số thứ tự appendix có thể thay đổi theo phiên bản tài liệu, vì vậy hãy đọc mục lục của đúng trang phiên bản dự án đang dùng.
+The Spring Modulith appendix is divided into sections answering different questions. Section names and numbering can vary across documentation versions, so read the table of contents for the exact version your project uses.
 
-| Phần | Nội dung | Câu hỏi cần trả lời |
+| Section | Content | Question to answer |
 |---|---|---|
-| Spring Boot Compatibility | Ma trận phiên bản Spring Modulith, Spring Boot và jMolecules | Phiên bản thư viện đang chọn có tương thích với nền tảng không? |
-| Spring Modulith Configuration Properties | Danh sách property, giá trị mặc định và mô tả | Property có tên chính xác là gì, giá trị mặc định và phạm vi ảnh hưởng ra sao? |
-| Spring Modulith modules | Starter và JAR thành phần cùng scope điển hình | Nên dùng starter hay dependency riêng, và dependency thuộc compile, runtime hay test? |
-| Event publication registry schemas | Schema cần có cho các database được hỗ trợ | Cấu trúc bảng hoặc collection có phù hợp với cấu hình hiện tại không? |
-| Migration information | Thay đổi tên API, package hoặc cách sử dụng từ phiên bản trước | Khi nâng cấp cần đổi mã nguồn hoặc cấu hình nào? |
+| Spring Boot Compatibility | Version matrix for Spring Modulith, Spring Boot, and jMolecules | Is the chosen library version compatible with the platform? |
+| Spring Modulith Configuration Properties | Property list, default values, and descriptions | What is the exact property name, default value, and scope of impact? |
+| Spring Modulith modules | Starters and component JARs along with typical scopes | Should you use a starter or individual dependencies, and do they belong in compile, runtime, or test? |
+| Event publication registry schemas | Required schemas for supported databases | Does the table or collection structure match the current configuration? |
+| Migration information | API, package, or usage changes from previous versions | Which source code or configuration needs updating during an upgrade? |
 
-Trong bài này, phần Configuration Properties là trọng tâm để phát hiện deprecated property. Các phần còn lại giúp xác nhận rằng property được đọc trong đúng bối cảnh phiên bản và module thư viện.
+In this lesson, the Configuration Properties section is the primary focus for spotting deprecated properties. The remaining sections help confirm that properties are read in the right version and library module context.
 
-### 2. Luôn mở appendix theo đúng phiên bản
+### 2. Always Open the Appendix for the Exact Version
 
-Trang tài liệu mặc định thường trỏ đến phiên bản mới nhất. Trong khi đó, dự án có thể đang dùng một nhánh Spring Modulith cũ hơn. Một property được đánh dấu deprecated trong tài liệu 1.4 có thể đã không còn xuất hiện trong bảng property của tài liệu 2.2; ngược lại, property mới trong phiên bản hiện tại có thể chưa tồn tại trong phiên bản cũ.
+The default documentation page typically points to the latest version, whereas a project may be on an older Spring Modulith branch. A property marked deprecated in the 1.4 docs may no longer appear in the 2.2 property table; conversely, a new property in the current version might not exist in an older version.
 
-Trước khi tra cứu, xác định phiên bản thực tế từ dependency management của dự án:
+Before looking things up, identify the actual version from your project's dependency management:
 
 ```kotlin
 dependencies {
@@ -36,71 +36,71 @@ dependencies {
 }
 ```
 
-Nếu dự án dùng Spring Boot dependency management hoặc một version catalog, hãy kiểm tra nơi phiên bản Spring Modulith được quản lý ở đó. Đừng suy ra phiên bản chỉ từ tên starter hoặc từ trang tài liệu đang mở.
+If the project uses Spring Boot dependency management or a version catalog, check where the Spring Modulith version is managed there. Do not infer the version solely from starter names or from whichever docs page happens to be open.
 
-Sau đó mở appendix tương ứng với dòng phiên bản. Đọc ma trận Spring Boot Compatibility trước để kiểm tra nền tảng. Khi phiên bản Spring Modulith được quản lý gián tiếp, hãy kiểm tra dependency tree hoặc dependency insight để biết phiên bản đã được phân giải thực tế.
+Then open the appendix corresponding to that release line. Read the Spring Boot Compatibility matrix first to check the platform. When the Spring Modulith version is managed transitively, inspect the dependency tree or dependency insight to find the actually resolved version.
 
-### 3. Tìm dấu hiệu deprecated trong bảng Configuration Properties
+### 3. Finding Deprecation Signs in the Configuration Properties Table
 
-Ở phần Configuration Properties, mỗi dòng thường có tên property đầy đủ, giá trị mặc định và mô tả. Khi đọc bảng, tìm những cụm từ như:
+In the Configuration Properties section, each row typically includes the full property name, default value, and description. When scanning the table, look for phrases such as:
 
-- `Deprecated as of ...`: property đã bị đánh dấu deprecated từ phiên bản được nêu.
-- `Prefer ...`: tài liệu chỉ ra property thay thế được khuyến nghị.
-- `Use ... instead` hoặc `replaced by ...`: tên mới hoặc API mới cần chuyển sang.
-- `Removed in ...`: dấu hiệu property đã bị loại bỏ ở phiên bản cụ thể, nếu tài liệu hoặc migration notes ghi rõ.
+- `Deprecated as of ...`: the property was marked deprecated starting in the stated version.
+- `Prefer ...`: the docs indicate the recommended replacement property.
+- `Use ... instead` or `replaced by ...`: the new name or API to migrate to.
+- `Removed in ...`: indication that the property was removed in a specific version, if explicitly noted in the docs or migration notes.
 
-Ví dụ trong appendix Spring Modulith 1.4, thuộc tính sau được đánh dấu deprecated từ 1.3:
+For example, in the Spring Modulith 1.4 appendix, the following property is marked deprecated as of 1.3:
 
 ```properties
 spring.modulith.republish-outstanding-events-on-restart=true
 ```
 
-Mô tả chỉ rõ property thay thế là:
+The description specifies the replacement property:
 
 ```properties
 spring.modulith.events.republish-outstanding-events-on-restart=true
 ```
 
-Đây là thay đổi vị trí của property trong namespace `events`. Giá trị `true` vẫn biểu đạt mong muốn republish các event publication còn outstanding khi ứng dụng khởi động lại. Tài liệu cũng lưu ý không nên bật tùy chọn này một cách thiếu cân nhắc trong môi trường nhiều instance, vì instance khác có thể vẫn đang xử lý event.
+This is a relocation of the property under the `events` namespace. Setting `true` still expresses the intent to republish outstanding event publications when the application restarts. The docs also note not to enable this option indiscriminately in multi-instance deployments, as another instance may still be processing the events.
 
-Trong YAML, cấu hình cần được chuyển như sau:
+In YAML, the configuration should be migrated as follows:
 
 ```yaml
-# Tên cũ: deprecated từ Spring Modulith 1.3
+# Old name: deprecated since Spring Modulith 1.3
 spring:
   modulith:
     republish-outstanding-events-on-restart: true
 ```
 
 ```yaml
-# Tên mới được khuyến nghị
+# Recommended new name
 spring:
   modulith:
     events:
       republish-outstanding-events-on-restart: true
 ```
 
-Khi chuyển đổi, xóa cấu hình cũ sau khi đã xác nhận cấu hình mới được bind. Tránh để cả hai tên cùng tồn tại trong nhiều file hoặc nhiều profile vì người bảo trì sau này sẽ khó xác định property nào là nguồn cấu hình chính.
+When migrating, delete the old configuration once you have verified the new configuration binds properly. Avoid leaving both names across multiple files or profiles, as future maintainers will struggle to tell which property is the primary source of configuration.
 
-### 4. Đối chiếu thay đổi giữa các appendix
+### 4. Comparing Changes Across Appendices
 
-Một ví dụ tốt về cách đọc lịch sử là so sánh appendix 1.4 với appendix hiện tại. Tài liệu 1.4 ghi rõ property cũ `spring.modulith.republish-outstanding-events-on-restart` deprecated từ 1.3 và khuyến nghị property mới có tiền tố `events`. Appendix 2.2 liệt kê property mới trong bảng cấu hình chính.
+A good example of reading version history is comparing the 1.4 appendix with the current appendix. The 1.4 docs explicitly state that the old `spring.modulith.republish-outstanding-events-on-restart` property is deprecated as of 1.3 and recommend the new `events`-prefixed property. The 2.2 appendix lists the new property in the main configuration table.
 
-| Phiên bản tài liệu | Cách thể hiện | Cách diễn giải |
+| Documentation version | How it appears | How to interpret |
 |---|---|---|
-| 1.2 | Property cũ được liệt kê như property cấu hình | Tên cũ vẫn là tên được tài liệu phiên bản này công bố |
-| 1.4 | Property cũ có ghi chú deprecated as of 1.3 và nêu replacement | Nên chuyển cấu hình sang tên mới khi nâng cấp |
-| 2.2 | Bảng cấu hình liệt kê property mới | Dùng tên mới làm cấu hình chuẩn; kiểm tra metadata và migration notes nếu cần xác định khả năng tương thích của alias cũ |
+| 1.2 | Old property is listed as a configuration property | The old name is still the published name in this version's docs |
+| 1.4 | Old property has a `deprecated as of 1.3` note and states replacement | Migrate configuration to the new name when upgrading |
+| 2.2 | Configuration table lists the new property | Use the new name as the standard configuration; check metadata and migration notes if you need to determine backward compatibility of the old alias |
 
-**Không kết luận rằng property đã bị xóa chỉ vì nó không còn xuất hiện trong bảng của phiên bản mới.** Bảng appendix là tài liệu tham khảo về cấu hình được công bố, không phải lúc nào cũng mô tả đầy đủ mọi alias tương thích ngược. Hãy kiểm tra thêm configuration metadata, API constant hoặc release notes trước khi khẳng định property cũ không còn được bind.
+**Do not conclude that a property has been removed just because it no longer appears in the newer version's table.** The appendix table is a reference for published configuration and does not always list every backward-compatible alias. Also check configuration metadata, API constants, or release notes before concluding the old property no longer binds.
 
-Điều này đặc biệt quan trọng với property đã deprecated: một phiên bản có thể tiếp tục nhận tên cũ để hỗ trợ migration, dù tài liệu chỉ khuyến nghị tên mới. Việc giữ alias tương thích không có nghĩa nhóm nên tiếp tục sử dụng alias đó trong cấu hình mới.
+This is especially important for deprecated properties: a version may continue accepting the old name to aid migration, even though the documentation only recommends the new name. Keeping a compatible alias does not mean the team should continue using that alias in new configuration.
 
-### 5. Kiểm tra configuration metadata của Spring Boot
+### 5. Checking Spring Boot Configuration Metadata
 
-Spring Boot hỗ trợ metadata mô tả các property được cung cấp bởi thư viện. Metadata thường được đóng gói trong `META-INF/spring-configuration-metadata.json`. Công cụ IDE có thể đọc metadata để gợi ý property, kiểu dữ liệu, giá trị mặc định và cảnh báo deprecation.
+Spring Boot supports metadata describing properties provided by libraries. Metadata is typically packaged in `META-INF/spring-configuration-metadata.json`. IDEs can read this metadata to suggest properties, data types, default values, and deprecation warnings.
 
-Một property deprecated có thể có metadata dạng:
+A deprecated property can have metadata like:
 
 ```json
 {
@@ -115,56 +115,56 @@ Một property deprecated có thể có metadata dạng:
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc metadata deprecation của Spring Boot; nội dung thực tế cần đọc từ JAR và phiên bản dependency của dự án.
+This is an illustrative example of Spring Boot's deprecation metadata structure; read the actual contents from the JAR and dependency version used in your project.
 
-Các trường metadata quan trọng:
+Key metadata fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `level` | `warning` hoặc `error` |
-| `reason` | Lý do property bị deprecated |
-| `replacement` | Tên property thay thế đầy đủ, nếu có |
-| `since` | Phiên bản bắt đầu deprecated, nếu được cung cấp |
+| `level` | `warning` or `error` |
+| `reason` | Reason why the property was deprecated |
+| `replacement` | Full replacement property name, if any |
+| `since` | Version when deprecation began, if provided |
 
-`warning` có nghĩa property vẫn được bind nhưng nên được thay thế. `error` có nghĩa property không còn được quản lý và không được bind. Do đó, cảnh báo deprecated không tự động đồng nghĩa với việc ứng dụng đã ngừng hoạt động; nó báo rằng cấu hình cần được chuyển đổi trước khi alias bị loại bỏ.
+`warning` means the property still binds but should be replaced. `error` means the property is no longer managed and does not bind. Thus, a deprecation warning does not automatically mean the application has stopped working; it signals that configuration should be migrated before the alias is removed.
 
-Khi IDE không hiển thị cảnh báo, hãy kiểm tra metadata trong dependency JAR thực tế. Một thư viện có thể không cung cấp đầy đủ metadata cho tất cả property; khi đó cần đối chiếu thêm appendix, release notes và mã nguồn của đúng phiên bản.
+When the IDE does not display a warning, inspect the metadata inside the actual dependency JAR. A library might not provide complete metadata for every property; in that case, also cross-reference the appendix, release notes, and source code of the exact version.
 
-### 6. Quy trình audit property trước khi nâng cấp
+### 6. Property Audit Process Before Upgrading
 
-Có thể thực hiện một lượt audit ngắn trước mỗi lần nâng cấp Spring Modulith:
+You can run a short audit pass before every Spring Modulith upgrade:
 
-1. Ghi nhận phiên bản đang dùng và phiên bản đích từ BOM hoặc dependency management.
-2. Mở Appendix A của cả hai phiên bản để xác nhận Spring Boot compatibility.
-3. Mở Appendix B và tìm toàn bộ property có tiền tố `spring.modulith` đang được ứng dụng cấu hình.
-4. Đánh dấu những dòng có ghi chú deprecated, replacement hoặc thay đổi default value.
-5. Đối chiếu metadata trong JAR và migration notes để xác định property còn được bind hay đã bị loại bỏ.
-6. Chuyển cấu hình sang tên mới, cập nhật tài liệu vận hành và xóa alias cũ.
-7. Kiểm tra cấu hình ở tất cả profile, file YAML, biến môi trường và tham số command line.
-8. Chạy kiểm tra khởi động hoặc integration test để xác nhận property mới được bind và hành vi thực tế vẫn đúng.
+1. Record the current version and target version from the BOM or dependency management.
+2. Open Appendix A of both versions to confirm Spring Boot compatibility.
+3. Open Appendix B and list all `spring.modulith`-prefixed properties configured by the application.
+4. Flag rows with deprecation notices, replacements, or default value changes.
+5. Cross-reference JAR metadata and migration notes to determine whether each property still binds or has been removed.
+6. Migrate configuration to the new names, update operational documentation, and remove old aliases.
+7. Check configuration across all profiles, YAML files, environment variables, and command-line arguments.
+8. Run startup checks or integration tests to confirm the new properties bind and actual behavior remains correct.
 
-Ví dụ, tìm các property Spring Modulith trong thư mục cấu hình bằng ripgrep:
+For example, search for Spring Modulith properties in config directories using ripgrep:
 
 ```bash
 rg -n "spring\.modulith" src/main/resources src/test/resources
 ```
 
-Sau đó kiểm tra các file `application-*.yml`, `application-*.yaml` và `application-*.properties`, cũng như cấu hình được truyền qua môi trường triển khai. Một property có thể đã được đổi trong `application.yml` nhưng vẫn còn tên cũ trong profile production hoặc Helm values.
+Then inspect `application-*.yml`, `application-*.yaml`, and `application-*.properties` files, as well as configuration passed through the deployment environment. A property might have been updated in `application.yml` while still retaining the old name in a production profile or Helm values.
 
-Nên tạo một bảng audit có trạng thái rõ ràng:
+Create an audit table with clear statuses:
 
-| Property hiện tại | Trạng thái theo appendix | Replacement | Hành động |
+| Current property | Status per appendix | Replacement | Action |
 |---|---|---|---|
-| `spring.modulith.republish-outstanding-events-on-restart` | Deprecated as of 1.3 | `spring.modulith.events.republish-outstanding-events-on-restart` | Chuyển sang tên mới và kiểm tra hành vi khi restart |
-| `spring.modulith.events.republish-outstanding-events-on-restart` | Property được công bố trong phiên bản mới | — | Dùng làm tên cấu hình chuẩn |
+| `spring.modulith.republish-outstanding-events-on-restart` | Deprecated as of 1.3 | `spring.modulith.events.republish-outstanding-events-on-restart` | Switch to the new name and verify restart behavior |
+| `spring.modulith.events.republish-outstanding-events-on-restart` | Published property in the new version | — | Use as the standard configuration name |
 
-### 7. Xác minh sau khi đổi property
+### 7. Verifying After Renaming Properties
 
-Đổi tên property là một thay đổi cấu hình runtime. Test chỉ kiểm tra file YAML tồn tại chưa đủ; cần xác minh Spring Boot đã bind giá trị và thành phần sử dụng property nhận đúng hành vi.
+Renaming a property is a runtime configuration change. Tests that merely check whether a YAML file exists are not sufficient; verify that Spring Boot binds the value and that the component consuming the property exhibits the expected behavior.
 
-Với property có thể bind qua `@ConfigurationProperties`, có thể viết test context để kiểm tra giá trị sau khi application context khởi tạo. Với property điều khiển hành vi event publication, nên kiểm tra hành vi tương ứng trong một integration test: event publication đang outstanding có được xử lý theo cấu hình mới hay không, và các listener hoặc registry có hoạt động đúng không.
+For properties bound via `@ConfigurationProperties`, you can write a context test to inspect the value after the application context initializes. For properties controlling event publication behavior, test the corresponding behavior in an integration test: whether outstanding event publications are handled according to the new configuration, and whether listeners or the registry operate properly.
 
-Ví dụ kiểm tra một property application-specific bằng `@SpringBootTest`:
+Example checking an application-specific property with `@SpringBootTest`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -191,47 +191,47 @@ class EventConfigurationTests {
 }
 ```
 
-Test trên xác nhận Spring Environment nhìn thấy property với tên mới. Nó chưa chứng minh toàn bộ cơ chế republish hoạt động đúng; hành vi đó cần integration test có event publication registry và listener phù hợp. Khi kiểm tra property của thư viện, ưu tiên assertion về hành vi mà property điều khiển thay vì chỉ đọc lại cùng chuỗi từ Environment.
+The test above confirms Spring's `Environment` sees the property under its new name. It does not prove the entire republish mechanism works correctly; that behavior requires an integration test with an appropriate event publication registry and listener. When testing library properties, prefer assertions on the behavior controlled by the property rather than merely reading back the same string from `Environment`.
 
-### 8. Đọc giá trị mặc định và mô tả cùng với deprecation
+### 8. Reading Default Values and Descriptions Alongside Deprecation
 
-Một property không deprecated vẫn có thể thay đổi default value hoặc ý nghĩa giữa các phiên bản. Khi đọc Appendix B, hãy so sánh cả ba thành phần:
+A non-deprecated property can still change its default value or semantics between versions. When reading Appendix B, compare all three aspects:
 
-- Tên property và namespace.
+- Property name and namespace.
 - Default value.
-- Mô tả hành vi và những giới hạn vận hành.
+- Behavior description and operational limitations.
 
-Ví dụ, `spring.modulith.events.republish-outstanding-events-on-restart` có default `false`. Việc chuyển từ tên cũ sang tên mới không phải lý do để tự động bật property. Chỉ bật khi hệ thống có nhu cầu khôi phục publication còn outstanding và đã đánh giá rủi ro triển khai nhiều instance.
+For example, `spring.modulith.events.republish-outstanding-events-on-restart` defaults to `false`. Switching from the old name to the new name is not a reason to automatically enable the property. Enable it only when the system needs to recover outstanding publications and multi-instance deployment risks have been evaluated.
 
-Tương tự, property `spring.modulith.runtime.verification-enabled` có default `false` và yêu cầu artifact `spring-modulith-runtime` trên classpath. Chỉ thêm property vào YAML mà thiếu runtime dependency sẽ không tạo ra cơ chế kiểm tra lúc startup như mong muốn.
+Similarly, `spring.modulith.runtime.verification-enabled` defaults to `false` and requires the `spring-modulith-runtime` artifact on the classpath. Adding the property to YAML without the runtime dependency will not create the desired startup check mechanism.
 
-### 9. Những lỗi thường gặp khi đọc appendix
+### 9. Common Mistakes When Reading the Appendix
 
-| Lỗi | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Đọc appendix của latest thay vì phiên bản dự án | Dùng property chưa có trong dependency hiện tại | Xác định phiên bản từ dependency management trước |
-| Chỉ tìm tên property, bỏ qua mô tả | Bỏ sót deprecation hoặc thay đổi default | Đọc cả cột Description và phần migration |
-| Coi deprecated đồng nghĩa đã bị xóa | Tạo giả định sai về khả năng bind | Kiểm tra deprecation level và metadata thực tế |
-| Thấy property biến mất rồi kết luận chắc chắn đã bị loại bỏ | Có thể bỏ qua alias tương thích ngược | Kiểm tra release notes, metadata và API của đúng phiên bản |
-| Đổi tên ở một file cấu hình duy nhất | Profile khác vẫn dùng property cũ | Audit tất cả nguồn cấu hình và môi trường triển khai |
-| Giữ cả property cũ và mới | Khó xác định nguồn cấu hình có hiệu lực | Chỉ giữ tên chuẩn sau khi migration được xác minh |
-| Không đọc default value | Hành vi runtime thay đổi dù tên property không đổi | So sánh default và viết test cho hành vi quan trọng |
+| Reading the latest appendix instead of the project's version | Using properties not yet available in the current dependency | Determine the version from dependency management first |
+| Searching only property names and skipping descriptions | Missing deprecations or default value changes | Read both the Description column and migration sections |
+| Treating deprecated as already removed | Making false assumptions about binding behavior | Check the deprecation level and actual metadata |
+| Seeing a property disappear and concluding it was definitely removed | May overlook backward-compatible aliases | Check release notes, metadata, and APIs of the exact version |
+| Renaming in only a single configuration file | Other profiles still use the old property | Audit all configuration sources and deployment environments |
+| Keeping both old and new properties | Hard to tell which configuration source takes effect | Keep only the standard name once migration is verified |
+| Not reading default values | Runtime behavior changes even when the property name stays the same | Compare defaults and write tests for critical behavior |
 
-### 10. Checklist trước khi hoàn tất nâng cấp
+### 10. Pre-Completion Upgrade Checklist
 
-- [ ] Phiên bản Spring Modulith đang dùng và phiên bản đích đã được xác định.
-- [ ] Appendix của cả hai phiên bản đã được đối chiếu.
-- [ ] Các property `spring.modulith.*` đang sử dụng đã được lập danh sách.
-- [ ] Property deprecated đã có replacement hoặc quyết định xử lý rõ ràng.
-- [ ] Metadata deprecation đã được kiểm tra khi cần xác định warning hay error.
-- [ ] Các file profile, biến môi trường và cấu hình triển khai đã được audit.
-- [ ] Default value và ý nghĩa của property đã được so sánh.
-- [ ] Test xác nhận property mới được bind và hành vi runtime quan trọng vẫn đúng.
-- [ ] Cấu hình cũ và ghi chú migration đã được loại bỏ hoặc cập nhật.
+- [ ] Current Spring Modulith version and target version have been identified.
+- [ ] Appendices of both versions have been cross-referenced.
+- [ ] All `spring.modulith.*` properties in use have been inventoried.
+- [ ] Deprecated properties have a replacement or a clear handling decision.
+- [ ] Deprecation metadata has been checked where needed to distinguish `warning` vs `error`.
+- [ ] Profile files, environment variables, and deployment configuration have been audited.
+- [ ] Default values and property semantics have been compared.
+- [ ] Tests confirm new properties bind and critical runtime behaviors remain correct.
+- [ ] Legacy configuration and migration notes have been removed or updated.
 
-Đọc appendix là một bước nhỏ nhưng quan trọng trong mỗi lần nâng cấp. Khi kết hợp bảng compatibility, danh sách configuration properties, metadata deprecation và migration notes, nhóm có thể phát hiện cấu hình lỗi thời sớm, chuyển sang tên property được hỗ trợ và giữ hành vi của ứng dụng có thể dự đoán.
+Reading the appendix is a small yet crucial step in every upgrade. Combining the compatibility table, configuration properties list, deprecation metadata, and migration notes allows teams to detect outdated configuration early, move to supported property names, and keep application behavior predictable.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Appendix (latest stable)](https://docs.spring.io/spring-modulith/reference/appendix.html)
 - [Spring Modulith 1.4 — Appendix](https://docs.spring.io/spring-modulith/reference/1.4-SNAPSHOT/appendix.html)

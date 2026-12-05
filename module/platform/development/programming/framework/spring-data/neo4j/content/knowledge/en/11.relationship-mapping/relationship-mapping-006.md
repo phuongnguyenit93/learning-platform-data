@@ -1,12 +1,12 @@
-# Quan hệ tự tham chiếu và chu trình trong mô hình Java
+# Self-referencing relationships and cycles in the Java model
 
-Trong graph, một node có thể liên kết với node khác cùng label và cùng kiểu entity. Ví dụ, một danh mục có danh mục con, một nhân viên có người quản lý cũng là nhân viên, hoặc một dịch vụ phụ thuộc vào dịch vụ khác. Đây là quan hệ tự tham chiếu (self-referencing relationship). Khi các liên kết nối vòng lại điểm xuất phát, graph hình thành chu trình (cycle).
+In a graph, a node can link to another node with the same label and the same entity type. For example, a category has subcategories, an employee has a manager who is also an employee, or a service depends on another service. This is a self-referencing relationship. When links loop back to the starting point, the graph forms a cycle.
 
-Spring Data Neo4j (SDN) có thể ánh xạ quan hệ tự tham chiếu bằng cách khai báo thuộc tính quan hệ ngay trong entity của chính kiểu đó. Tuy nhiên, cần phân biệt cấu trúc graph với object graph trong Java: một chu trình trong Neo4j có thể là dữ liệu hợp lệ, còn các tham chiếu vòng trong object Java có thể gây đệ quy vô hạn khi in log, so sánh object hoặc chuyển thành JSON. Bài học này trình bày cách mô hình hóa, định hướng quan hệ, phát hiện chu trình và kiểm soát việc tải, cập nhật cũng như tuần tự hóa graph.
+Spring Data Neo4j (SDN) can map self-referencing relationships by declaring a relationship property directly inside the entity of that same type. However, you must distinguish between the graph structure and the Java object graph: a cycle in Neo4j can be valid data, whereas circular references in Java objects can cause infinite recursion when logging, comparing objects, or serializing to JSON. This lesson covers how to model, orient relationships, detect cycles, and control graph loading, updating, and serialization.
 
-## Quan hệ tự tham chiếu trong Neo4j
+## Self-referencing relationships in Neo4j
 
-Quan hệ tự tham chiếu xảy ra khi hai đầu của relationship cùng là node thuộc một kiểu hoặc label. Ví dụ, cây danh mục có thể dùng một label **Category** cho cả danh mục cha và danh mục con:
+A self-referencing relationship occurs when both ends of a relationship are nodes of the same type or label. For example, a category tree can use a single **Category** label for both parent and child categories:
 
 ~~~cypher
 CREATE (books:Category {id: "CAT-BOOKS", name: "Books"})
@@ -16,22 +16,22 @@ CREATE (books)-[:PARENT_OF]->(fiction)
 CREATE (books)-[:PARENT_OF]->(history);
 ~~~
 
-Cả ba node đều mang label **Category**. Relationship **PARENT_OF** cho biết hướng từ danh mục cha tới danh mục con. Graph không cần tạo label riêng như **ParentCategory** và **ChildCategory**, bởi vai trò cha/con được xác định bởi hướng relationship trong từng kết nối.
+All three nodes carry the **Category** label. The **PARENT_OF** relationship indicates the direction from the parent category to the child category. The graph does not need separate labels like **ParentCategory** and **ChildCategory**, because the parent/child role is determined by the relationship direction in each connection.
 
-Quan hệ tự tham chiếu thường xuất hiện trong các mô hình:
+Self-referencing relationships commonly appear in these models:
 
-- Danh mục cha và danh mục con.
-- Nhân viên và người quản lý.
-- Người dùng theo dõi hoặc giới thiệu người dùng khác.
-- Thành phần phần mềm phụ thuộc vào thành phần khác.
-- Trang hoặc tài liệu liên kết tới trang hoặc tài liệu liên quan.
-- Các bước trong quy trình có quan hệ trước/sau.
+- Parent and child categories.
+- Employees and managers.
+- Users following or referring other users.
+- Software components depending on other components.
+- Pages or documents linking to related pages or documents.
+- Workflow steps with predecessor/successor relationships.
 
-Một node có thể có nhiều quan hệ cùng kiểu. Ví dụ một danh mục có nhiều con; một danh mục con có thể có một cha trong cây phân cấp hoặc nhiều cha trong đồ thị phân loại dạng DAG. Cần xác định quy tắc nghiệp vụ trước khi chọn kiểu thuộc tính Java là một đối tượng hay một collection.
+A node can have multiple relationships of the same type. For example, a category has many children; a subcategory can have one parent in a hierarchical tree or multiple parents in a DAG-style taxonomy graph. Determine the business rules before choosing whether the Java property type is a single object or a collection.
 
-## Ánh xạ self-reference bằng Spring Data Neo4j
+## Mapping a self-reference with Spring Data Neo4j
 
-Giả sử ứng dụng quản lý cây danh mục và mỗi danh mục có thể có nhiều danh mục con. Có thể biểu diễn bằng entity **Category** với thuộc tính **children** tham chiếu lại chính kiểu **Category**:
+Suppose an application manages a category tree where each category can have many subcategories. This can be represented by a **Category** entity with a **children** property referencing the **Category** type itself:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -87,42 +87,42 @@ public class Category {
 }
 ~~~
 
-Các thành phần quan trọng:
+Key components:
 
-- **@Node("Category")** ánh xạ mọi danh mục vào label **Category**.
-- **@Id** đánh dấu thuộc tính định danh của entity.
-- **@GeneratedValue(UUIDStringGenerator.class)** sinh ID dạng chuỗi cho node mới.
-- **Set<Category>** cho biết một danh mục có thể liên kết với nhiều danh mục con.
-- **@Relationship(type = "PARENT_OF")** xác định kiểu relationship trong graph.
-- **Direction.OUTGOING** xác định relationship đi từ node hiện tại tới các phần tử trong **children**.
+- **@Node("Category")** maps all categories to the **Category** label.
+- **@Id** marks the entity's identifier property.
+- **@GeneratedValue(UUIDStringGenerator.class)** generates a string ID for new nodes.
+- **Set<Category>** indicates that a category can link to multiple subcategories.
+- **@Relationship(type = "PARENT_OF")** defines the relationship type in the graph.
+- **Direction.OUTGOING** defines the relationship going from the current node to the elements in **children**.
 
-Với mapping này, thuộc tính **children** mô tả các cạnh đi ra từ danh mục hiện tại. Ví dụ **books.getChildren()** biểu diễn các node được nối bởi **(:Category)-[:PARENT_OF]->(:Category)**. Hướng mặc định của **@Relationship** là outgoing, nhưng ghi rõ **Direction.OUTGOING** giúp người đọc nhận biết quy ước graph ngay tại entity.
+With this mapping, the **children** property describes the outgoing edges from the current category. For instance, **books.getChildren()** represents the nodes connected by **(:Category)-[:PARENT_OF]->(:Category)**. The default direction of **@Relationship** is outgoing, but explicitly specifying **Direction.OUTGOING** helps readers recognize the graph convention directly on the entity.
 
-### Ánh xạ chiều ngược
+### Mapping the reverse direction
 
-Nếu use case chính là truy cập danh mục cha từ một danh mục con, có thể ánh xạ quan hệ incoming:
+If the primary use case is accessing the parent category from a subcategory, you can map the incoming relationship:
 
 ~~~java
 @Relationship(type = "PARENT_OF", direction = Direction.INCOMING)
 private Category parent;
 ~~~
 
-Trong khai báo này, **parent** là node ở đầu relationship trỏ vào node hiện tại. Quan hệ trong graph vẫn có hướng **parent -[:PARENT_OF]-> child**; **Direction.INCOMING** chỉ cách SDN đọc mối liên kết từ góc nhìn của entity con.
+In this declaration, **parent** is the node at the start of the relationship pointing into the current node. The relationship in the graph still has the direction **parent -[:PARENT_OF]-> child**; **Direction.INCOMING** tells SDN how to read the link from the child entity's perspective.
 
-Nếu một danh mục có thể có nhiều cha, dùng collection:
+If a category can have multiple parents, use a collection:
 
 ~~~java
 @Relationship(type = "PARENT_OF", direction = Direction.INCOMING)
 private Set<Category> parents = new LinkedHashSet<>();
 ~~~
 
-Hãy chọn cách ánh xạ theo hướng truy cập chính của ứng dụng. Không cần khai báo cả **children** và **parent** chỉ để có thể đi hai chiều; có thể truy vấn chiều còn lại bằng Cypher hoặc một repository method chuyên biệt. Nếu cố ý ánh xạ cả hai phía trong cùng mô hình, cần xác minh hành vi đọc/ghi bằng integration test và không cập nhật hai collection một cách thiếu nhất quán.
+Choose the mapping according to the application's primary access direction. You do not need to declare both **children** and **parent** just to traverse in both directions; the other direction can be queried with Cypher or a dedicated repository method. If you intentionally map both sides in the same model, verify read/write behavior with integration tests and do not update the two collections inconsistently.
 
-## Phân biệt chu trình trong graph và vòng tham chiếu trong Java
+## Distinguishing between graph cycles and Java reference cycles
 
-Hai khái niệm này liên quan nhưng không giống nhau.
+These two concepts are related but not identical.
 
-**Chu trình trong graph** là một đường đi bắt đầu và kết thúc ở cùng một node. Ví dụ:
+A **graph cycle** is a path that starts and ends at the same node. For example:
 
 ~~~cypher
 CREATE (a:Service {name: "Catalog"})
@@ -133,30 +133,30 @@ CREATE (b)-[:DEPENDS_ON]->(c)
 CREATE (c)-[:DEPENDS_ON]->(a);
 ~~~
 
-Graph trên có chu trình **Catalog -> Pricing -> Inventory -> Catalog**. Chu trình có thể hợp lệ trong một số miền nghiệp vụ, chẳng hạn mạng quan hệ xã hội hoặc liên kết giữa các tài liệu. Nhưng nếu mô hình biểu diễn cây phân cấp, chu trình thường vi phạm quy tắc: một danh mục không thể là tổ tiên của chính nó.
+The graph above contains the cycle **Catalog -> Pricing -> Inventory -> Catalog**. Cycles can be valid in certain business domains, such as social networks or links between documents. However, if the model represents a hierarchical tree, a cycle usually violates the rule: a category cannot be its own ancestor.
 
-**Vòng tham chiếu trong Java object graph** xuất hiện khi các object giữ tham chiếu qua lại. Ví dụ, **parent.children** chứa **child**, đồng thời **child.parent** lại trỏ về **parent**. Khi tuần tự hóa object đầy đủ, bộ tuần tự hóa có thể đi từ cha sang con rồi quay lại cha, lặp vô hạn nếu không có cơ chế xử lý identity hoặc giới hạn độ sâu.
+A **reference cycle in a Java object graph** occurs when objects hold mutual references. For example, **parent.children** contains **child**, while **child.parent** points back to **parent**. During full object serialization, the serializer may walk from parent to child and back to parent, looping infinitely unless there is identity handling or depth limiting.
 
-Vì vậy, không thể kết luận graph sai chỉ vì Java object graph có tham chiếu vòng. Cần xác định chu trình có được domain cho phép hay không, và xử lý tuần tự hóa object riêng biệt.
+Therefore, you cannot conclude a graph is invalid just because the Java object graph has circular references. You must determine whether cycles are permitted by the domain, and handle object serialization separately.
 
-## Khi nào chu trình được phép?
+## When are cycles allowed?
 
-Quy tắc phụ thuộc loại graph:
+The rule depends on the graph type:
 
-| Mô hình | Chu trình có hợp lệ? | Quy tắc thường dùng |
+| Model | Is a cycle valid? | Common rule |
 |---|---|---|
-| Cây danh mục | Không | Mỗi node con có tối đa một cha; không node nào là tổ tiên của chính nó |
-| Cây tổ chức | Thường không | Quan hệ quản lý không tạo đường quay lại cấp trên |
-| Mạng xã hội | Có thể có | Người dùng có thể theo dõi lẫn nhau |
-| Đồ thị phụ thuộc | Thường không nếu cần thứ tự build | Chu trình khiến không thể sắp xếp thứ tự thực thi topo |
-| Đồ thị liên kết tài liệu | Có thể có | Tài liệu có thể tham chiếu lẫn nhau |
-| Quy trình trạng thái | Tùy thiết kế | Chỉ cho phép chu trình nếu nghiệp vụ có vòng lặp được kiểm soát |
+| Category tree | No | Each child node has at most one parent; no node is its own ancestor |
+| Organization chart | Usually no | Reporting lines do not loop back to a superior |
+| Social network | Possibly | Users can follow each other |
+| Dependency graph | Usually no if build order is needed | Cycles prevent topological execution ordering |
+| Document link graph | Possibly | Documents can cross-reference each other |
+| State workflow | Depends on design | Allow cycles only if business rules have controlled loops |
 
-Với cây danh mục, quan hệ **PARENT_OF** cần tạo thành cấu trúc không chu trình. Với mạng xã hội, **FOLLOWS** có thể tạo vòng hai chiều hoặc chu trình dài và điều đó không nhất thiết là lỗi. Không nên áp dụng một quy tắc cấm chu trình chung cho mọi graph.
+For a category tree, the **PARENT_OF** relationship should form an acyclic structure. For a social network, **FOLLOWS** can form two-way loops or long cycles, which is not necessarily an error. Do not apply a single blanket rule banning cycles across every graph.
 
-## Phát hiện thao tác có thể tạo chu trình
+## Detecting operations that could create a cycle
 
-Giả sử graph hiện tại có các cạnh:
+Suppose the current graph has the following edges:
 
 ~~~cypher
 CREATE (a:Category {id: "A", name: "Root"})
@@ -166,9 +166,9 @@ CREATE (a)-[:PARENT_OF]->(b)
 CREATE (b)-[:PARENT_OF]->(c);
 ~~~
 
-Nếu muốn thêm quan hệ **C -[:PARENT_OF]-> A**, graph sẽ tạo chu trình **A -> B -> C -> A**. Trước khi thêm cạnh từ **parent** tới **child**, cần kiểm tra xem đã tồn tại đường đi từ **child** quay lại **parent** hay chưa.
+If you want to add the relationship **C -[:PARENT_OF]-> A**, the graph would form the cycle **A -> B -> C -> A**. Before adding an edge from **parent** to **child**, you need to check whether a path already exists from **child** back to **parent**.
 
-Truy vấn sau trả về **true** nếu thao tác thêm cạnh có thể tạo chu trình:
+The following query returns **true** if adding the edge would create a cycle:
 
 ~~~cypher
 MATCH (child:Category {id: $childId})
@@ -178,16 +178,16 @@ RETURN EXISTS {
 } AS wouldCreateCycle;
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Tìm node sẽ trở thành con và node sẽ trở thành cha.
-2. Tìm đường đi theo hướng **PARENT_OF** từ node con hiện tại tới node cha dự kiến.
-3. Nếu đường đi tồn tại, thêm cạnh **parent -> child** sẽ khép kín một chu trình.
-4. Nếu không có đường đi, thao tác không tạo chu trình theo trạng thái graph vừa kiểm tra.
+1. Find the node that will become the child and the node that will become the parent.
+2. Search for a directed **PARENT_OF** path from the current child node to the intended parent node.
+3. If such a path exists, adding the edge **parent -> child** will close a cycle.
+4. If no path exists, the operation does not create a cycle based on the inspected graph state.
 
-Ngoài kiểm tra đường đi, cần từ chối trường hợp **parentId** và **childId** giống nhau. Truy vấn chỉ tìm đường có độ dài từ một relationship trở lên, vì vậy trường hợp một node nối chính nó nên được kiểm tra riêng.
+In addition to checking paths, reject the case where **parentId** and **childId** are identical. The query only looks for paths of length one relationship or more, so a node connecting to itself should be checked separately.
 
-Có thể đưa truy vấn vào repository:
+You can place this query in a repository:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -210,11 +210,11 @@ public interface CategoryRepository extends Neo4jRepository<Category, String> {
 }
 ~~~
 
-Đoạn query dùng cú pháp text block của Java và existential subquery của Cypher. Hãy bảo đảm phiên bản Java và Neo4j trong dự án hỗ trợ các cú pháp này. Với phiên bản cũ hơn, có thể viết query thành chuỗi nối hoặc dùng **OPTIONAL MATCH** cùng phép đếm đường đi.
+The query uses Java text block syntax and Cypher existential subqueries. Ensure the Java and Neo4j versions in your project support these features. For older versions, you can write the query as concatenated strings or use **OPTIONAL MATCH** with path counting.
 
-### Kiểm tra trong service trước khi ghi relationship
+### Checking in the service before writing the relationship
 
-Quy tắc nghiệp vụ nên nằm ở service để mọi endpoint cùng dùng một cách kiểm tra:
+Business rules should live in the service so every endpoint applies the same validation:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -251,22 +251,22 @@ public class CategoryService {
 }
 ~~~
 
-Thứ tự xử lý rất quan trọng: kiểm tra ID tự tham chiếu, xác nhận cả hai node tồn tại, kiểm tra đường đi có thể tạo chu trình rồi mới cập nhật graph. Ví dụ giả định **Category** chỉ quản lý cạnh đi ra qua **children**.
+The processing order matters: check for self-referencing IDs, verify both nodes exist, check for paths that would create a cycle, and only then update the graph. The example assumes **Category** only manages outgoing edges via **children**.
 
-**@Transactional** giúp nhóm thao tác đọc và ghi trong một transaction, nhưng không tự tạo constraint tổng quát để bảo đảm graph luôn không chu trình. Nếu nhiều request đồng thời có thể thay đổi cùng một cây hoặc cùng một vùng graph, hai request có thể cùng kiểm tra trạng thái cũ rồi ghi các cạnh tạo thành chu trình. Với hệ thống có cập nhật đồng thời, cần tuần tự hóa các thao tác thay đổi cấu trúc trên cùng phạm vi hoặc dùng cơ chế khóa/đồng bộ phù hợp, đồng thời kiểm tra lại trước khi ghi.
+**@Transactional** groups read and write operations into a single transaction, but it does not automatically create a general constraint guaranteeing the graph always remains acyclic. If multiple concurrent requests can modify the same tree or the same graph region, two requests might both inspect the old state and write edges that form a cycle. For systems with concurrent updates, serialize structural changes on the same scope or use an appropriate locking/synchronization mechanism, and re-verify before writing.
 
-## Giới hạn traversal và tải object graph
+## Limiting traversal and object graph loading
 
-Một self-reference có thể dẫn tới graph rất sâu hoặc có nhiều nhánh. Nếu tải toàn bộ cấu trúc mỗi lần gọi repository, lượng dữ liệu và số object được tạo có thể lớn. Với graph có chu trình, traversal không giới hạn còn có nguy cơ sinh ra rất nhiều đường đi khác nhau.
+A self-reference can lead to a very deep or heavily branched graph. Loading the entire structure on every repository call can produce a large volume of data and objects. In graphs with cycles, unbounded traversal also risks generating a huge number of distinct paths.
 
-Hãy xác định rõ use case đọc:
+Clearly define the read use case:
 
-- Màn hình danh mục chỉ cần danh mục gốc và các con trực tiếp: chỉ lấy một cấp.
-- Trang chi tiết cần cây con tới độ sâu cố định: dùng traversal có giới hạn.
-- Báo cáo cần tất cả hậu duệ: dùng truy vấn chuyên biệt và phân trang hoặc giới hạn kết quả phù hợp.
-- API chỉ cần hiển thị danh sách ID liên quan: trả DTO hoặc projection thay vì toàn bộ entity graph.
+- A category screen that only needs the root category and direct children: fetch only one level.
+- A detail page needing a subtree up to a fixed depth: use bounded traversal.
+- A report needing all descendants: use a dedicated query with appropriate pagination or result limits.
+- An API that only needs to display a list of related IDs: return a DTO or projection instead of the full entity graph.
 
-Ví dụ lấy các node trong cây con tối đa ba cấp:
+Example retrieving nodes in a subtree up to three levels deep:
 
 ~~~cypher
 MATCH path = (root:Category {id: $rootId})-[:PARENT_OF*0..3]->(node:Category)
@@ -276,17 +276,17 @@ RETURN node.id AS id,
 ORDER BY depth, name;
 ~~~
 
-Đây là kết quả phẳng gồm ID, tên và độ sâu. Có thể ánh xạ thành DTO rồi nhóm theo quan hệ cha/con ở tầng ứng dụng nếu giao diện cần cây lồng nhau. Cách này giúp giới hạn số cấp dữ liệu trả về và tránh buộc API phải serialize toàn bộ object graph.
+This is a flat result containing ID, name, and depth. It can be mapped to DTOs and grouped by parent/child relationships at the application layer if the UI needs a nested tree. This approach limits the depth of returned data and avoids forcing the API to serialize the entire object graph.
 
-Đối với mạng có chu trình, hãy cân nhắc truy vấn theo tập node đã thăm hoặc giới hạn độ dài đường đi. Một truy vấn tìm đường trong graph có chu trình có thể trả nhiều path; nếu chỉ cần biết có kết nối hay không, dùng **EXISTS** để dừng ngay khi tìm được đường phù hợp.
+For networks with cycles, consider querying by visited node sets or limiting path length. A path-finding query in a cyclic graph can return many paths; if you only need to know whether a connection exists, use **EXISTS** to stop as soon as a matching path is found.
 
-## Tránh đệ quy vô hạn khi dùng object trong Java
+## Avoiding infinite recursion when using objects in Java
 
-### Không đưa relationship vào equals, hashCode và toString một cách tự động
+### Do not automatically include relationships in equals, hashCode, and toString
 
-Nếu dùng Lombok **@Data** cho entity có quan hệ tự tham chiếu, Lombok có thể sinh **equals**, **hashCode** và **toString** dựa trên các trường. Khi một object chứa object khác rồi object kia lại tham chiếu về object ban đầu, các phương thức này có thể gọi lặp vô hạn hoặc gây **StackOverflowError**.
+If you use Lombok **@Data** on an entity with self-referencing relationships, Lombok may generate **equals**, **hashCode**, and **toString** based on all fields. When one object contains another and that object references the original one, these methods can recurse infinitely or throw **StackOverflowError**.
 
-Với entity dùng Lombok **@Data** (hoặc **@ToString** và **@EqualsAndHashCode**), nên loại trừ trường quan hệ khỏi các phương thức do Lombok sinh:
+For entities using Lombok **@Data** (or **@ToString** and **@EqualsAndHashCode**), exclude relationship fields from Lombok-generated methods:
 
 ~~~java
 import lombok.EqualsAndHashCode;
@@ -298,11 +298,11 @@ import lombok.ToString;
 private Set<Category> children = new LinkedHashSet<>();
 ~~~
 
-Không đưa collection relationship vào **equals** hoặc **hashCode** của entity. Nếu dùng **Set**, quy tắc so sánh phần tử cần ổn định; các trường quan hệ có thể thay đổi trong lúc object đang nằm trong hash-based collection.
+Do not include relationship collections in an entity's **equals** or **hashCode**. If using **Set**, element comparison rules must remain stable; relationship fields may change while the object is stored inside a hash-based collection.
 
-### Không serialize trực tiếp entity graph thành JSON
+### Do not serialize the entity graph directly to JSON
 
-Một entity có **children** và một entity con có **parent** có thể tạo vòng tham chiếu khi Jackson chuyển object thành JSON. Cách an toàn hơn là tạo DTO với dữ liệu cần thiết:
+An entity with **children** and a child entity with **parent** can create circular references when Jackson converts objects to JSON. A safer approach is to create a DTO with only the required data:
 
 ~~~java
 import java.util.List;
@@ -315,7 +315,7 @@ public record CategoryResponse(
 }
 ~~~
 
-Chuyển entity thành DTO bằng cách chỉ lấy ID các node con:
+Convert the entity to a DTO by taking only the IDs of child nodes:
 
 ~~~java
 CategoryResponse toResponse(Category category) {
@@ -331,11 +331,11 @@ CategoryResponse toResponse(Category category) {
 }
 ~~~
 
-DTO không giữ tham chiếu ngược về entity cha, do đó không tạo chu trình object khi serialize. Nếu API cần cây lồng nhau, hãy giới hạn độ sâu hoặc dùng một tập ID đã thăm để tránh thêm lại node đã xuất hiện. Có thể dùng cơ chế identity của Jackson trong những trường hợp phù hợp, nhưng DTO thường giúp hợp đồng API rõ ràng và không phụ thuộc cấu trúc persistence.
+The DTO holds no back-reference to the parent entity, so it does not create an object cycle during serialization. If the API needs a nested tree, limit the depth or use a visited-ID set to avoid re-adding already seen nodes. Jackson's identity handling can be used where appropriate, but DTOs generally keep the API contract clear and decoupled from persistence structures.
 
-## Kiểm tra chu trình và tính nhất quán của dữ liệu
+## Checking for cycles and data consistency
 
-Ngoài kiểm tra trước khi ghi, có thể chạy truy vấn kiểm toán để phát hiện chu trình đã tồn tại. Ví dụ tìm các đường quay về node xuất phát:
+In addition to pre-write checks, you can run audit queries to detect existing cycles. For example, finding paths that return to the starting node:
 
 ~~~cypher
 MATCH path = (start:Category)-[:PARENT_OF*1..]->(start)
@@ -343,43 +343,42 @@ RETURN path
 LIMIT 20;
 ~~~
 
-Truy vấn này có thể tốn tài nguyên nếu graph lớn hoặc có nhiều chu trình. Chỉ chạy trên phạm vi cần kiểm tra, cân nhắc lọc theo node gốc và giới hạn kết quả. Không nên chạy một truy vấn liệt kê tất cả đường đi trong graph dày đặc như một bước kiểm tra thường xuyên.
+This query can be resource-intensive if the graph is large or has many cycles. Run it only on the scope that needs inspection, consider filtering by root node, and limit the results. Do not run a query enumerating all paths in a dense graph as a routine check.
 
-Với mô hình cây, cần kiểm tra thêm các quy tắc:
+For tree models, verify these additional rules:
 
-- Node không được tự làm cha của chính nó.
-- Một node con chỉ có tối đa một node cha nếu domain yêu cầu cấu trúc cây.
-- Không tồn tại đường đi từ node con quay về node cha trước khi thêm cạnh cha-con.
-- Xóa hoặc di chuyển một node phải giữ các quy tắc về cha, con và node gốc.
-- Nếu cho phép nhiều cha, cần xác định rõ mô hình là DAG hay graph tổng quát và chính sách xử lý chu trình.
+- A node must not be its own parent.
+- A child node has at most one parent node if the domain requires a tree structure.
+- No path exists from the child node back to the parent node before adding a parent-child edge.
+- Deleting or moving a node must preserve rules regarding parents, children, and root nodes.
+- If multiple parents are allowed, clearly define whether the model is a DAG or a general graph, along with the cycle-handling policy.
 
-Neo4j có thể bảo vệ uniqueness của property và một số kiểu/ràng buộc tồn tại tùy phiên bản, nhưng không có uniqueness constraint tổng quát để bảo đảm một node chỉ có một relationship incoming hoặc để cấm mọi chu trình trong graph. Những quy tắc cấu trúc này cần được kiểm tra trong logic nghiệp vụ và các quy trình ghi dữ liệu.
+Neo4j can enforce property uniqueness and certain type/existence constraints depending on the version, but it does not have a general uniqueness constraint to guarantee a node has only one incoming relationship or to forbid all cycles in the graph. These structural rules must be checked in business logic and data write workflows.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Không khai báo đúng **Direction** | Truy vấn hoặc mapping nhìn sai chiều relationship | Chọn rõ **OUTGOING** hoặc **INCOMING** theo hướng cạnh trong graph |
-| Dùng một object thay cho collection dù node có nhiều node liên quan | Chỉ biểu diễn được một liên kết trong mô hình Java | Dùng **Set** hoặc **List** theo cardinality |
-| Coi mọi chu trình là dữ liệu sai | Loại bỏ các quan hệ hợp lệ như theo dõi lẫn nhau | Xác định quy tắc chu trình theo từng domain |
-| Cho phép cây danh mục tạo cạnh tùy ý | Có thể hình thành chu trình và làm sai cấu trúc phân cấp | Kiểm tra đường đi trước khi thêm cạnh |
-| Duy trì hai chiều object reference mà không đồng bộ | Java object graph và graph trong Neo4j không còn nhất quán | Chọn một phía ánh xạ hoặc cập nhật hai phía qua helper/service |
-| Để Lombok sinh **toString**, **equals**, **hashCode** trên relationship | Đệ quy vô hạn hoặc so sánh object không ổn định | Loại trừ trường quan hệ và dùng identity ổn định |
-| Trả entity graph trực tiếp qua REST | JSON tuần tự hóa lặp, payload quá lớn hoặc lộ dữ liệu persistence | Dùng DTO/projection có giới hạn |
-| Tải toàn bộ graph tự tham chiếu cho một màn hình nhỏ | Tốn bộ nhớ và thời gian truy vấn | Dùng Cypher có giới hạn độ sâu và projection |
-| Chỉ kiểm tra chu trình ở controller | Đường ghi khác có thể bỏ qua quy tắc | Đặt kiểm tra ở service/domain và áp dụng cho batch/import |
+| Not declaring the right **Direction** | Queries or mappings view the relationship in the wrong direction | Explicitly choose **OUTGOING** or **INCOMING** according to the edge direction in the graph |
+| Using a single object instead of a collection even though a node has multiple related nodes | Only one link can be represented in the Java model | Use **Set** or **List** according to cardinality |
+| Treating every cycle as invalid data | Rejects valid relationships such as mutual following | Define cycle rules per domain |
+| Allowing a category tree to add edges arbitrarily | Cycles can form and corrupt the hierarchy | Check paths before adding edges |
+| Maintaining bidirectional object references without synchronization | Java object graph and Neo4j graph fall out of sync | Map only one side or update both sides through a helper/service |
+| Letting Lombok generate **toString**, **equals**, **hashCode** on relationships | Infinite recursion or unstable object comparisons | Exclude relationship fields and use stable identity |
+| Returning entity graphs directly via REST | Circular JSON serialization, oversized payloads, or leaking persistence details | Use bounded DTOs/projections |
+| Loading the entire self-referencing graph for a small screen | High memory usage and query latency | Use depth-limited Cypher and projections |
+| Checking for cycles only in the controller | Other write paths can bypass the rule | Place checks in the service/domain and apply to batch/imports as well |
 
-## Bài tập thực hành
+## Practice Exercises
 
-Xây dựng mô hình cây danh mục với label **Category** và relationship **PARENT_OF**:
+Build a category tree model with the **Category** label and **PARENT_OF** relationship:
 
-1. Tạo entity **Category** có ID dạng String, tên và collection **children** tự tham chiếu.
-2. Ánh xạ **children** bằng **@Relationship** với hướng outgoing.
-3. Tạo repository hỗ trợ tìm danh mục và kiểm tra đường đi từ node con tới node cha dự kiến.
-4. Viết service thêm danh mục con; từ chối khi hai ID giống nhau hoặc khi thao tác tạo chu trình.
-5. Tạo dữ liệu **Books -> Fiction -> Mystery**, sau đó thử thêm **Mystery -> Books** và xác nhận service từ chối.
-6. Tạo DTO chỉ chứa ID, tên và danh sách ID con; xác nhận API không tuần tự hóa vòng tham chiếu entity.
-7. Thử mô hình mạng xã hội với quan hệ **FOLLOWS** và giải thích vì sao chu trình có thể được phép trong miền này.
+1. Create a **Category** entity with a String ID, name, and self-referencing **children** collection.
+2. Map **children** using **@Relationship** with the outgoing direction.
+3. Create a repository supporting category lookup and checking for a path from the child node to the intended parent node.
+4. Write a service to add a subcategory; reject when both IDs are identical or when the operation creates a cycle.
+5. Create data **Books -> Fiction -> Mystery**, then try adding **Mystery -> Books** and confirm the service rejects it.
+6. Create a DTO containing only ID, name, and list of child IDs; verify the API does not serialize circular entity references.
+7. Try modeling a social network with a **FOLLOWS** relationship and explain why cycles may be permitted in that domain.
 
-Khi thiết kế quan hệ tự tham chiếu trong Spring Data Neo4j, hãy xác định rõ chiều relationship, cardinality và quy tắc chu trình của domain. Ánh xạ một phía khi có thể, kiểm soát traversal và dùng DTO để bảo vệ tầng API khỏi vòng tham chiếu trong Java object graph.
-
+When designing self-referencing relationships in Spring Data Neo4j, clearly define the relationship direction, cardinality, and domain cycle rules. Map one side when possible, control traversal depth, and use DTOs to protect the API layer from reference cycles in the Java object graph.

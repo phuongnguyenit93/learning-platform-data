@@ -1,45 +1,45 @@
-# Ứng xử khi Secret chưa tồn tại hoặc thiếu khóa bắt buộc
+# Handling Missing Secrets or Missing Required Keys
 
-Trong chương **Secret** của module **Spring Cloud Kubernetes**, đọc được một đối tượng Secret chưa đủ để kết luận ứng dụng có thể phục vụ. Secret có thể chưa được tạo, nằm sai namespace, thiếu một key, chứa giá trị rỗng hoặc chứa thông tin đăng nhập đã hết hiệu lực. Mỗi tình huống cần một cách xử lý phù hợp.
+In the **Secret** chapter of the **Spring Cloud Kubernetes** module, reading a Secret object is not enough to conclude that the application can serve traffic. The Secret might not exist yet, reside in the wrong namespace, lack a key, hold an empty value, or contain expired credentials. Each scenario needs an appropriate handling strategy.
 
-Bài này xây dựng chính sách cho `payment-service` chạy trong namespace `payments-dev`. Dịch vụ cần hai thuộc tính `payments.gateway.username` và `payments.gateway.token` để thực hiện thanh toán. Hai thuộc tính này là bắt buộc: ứng dụng không được thay chúng bằng tài khoản dùng chung hoặc tự bỏ bước xác thực khi thiếu cấu hình.
+This lesson establishes a policy for `payment-service` running in the `payments-dev` namespace. The service needs two properties—`payments.gateway.username` and `payments.gateway.token`—to process payments. Both properties are mandatory: the application must not substitute a shared account or skip authentication when configuration is missing.
 
-Mục tiêu là xác định lỗi xảy ra ở đâu, ngăn ứng dụng nhận việc khi chưa đủ cấu hình và cung cấp thông tin chẩn đoán mà không làm lộ giá trị bí mật.
+The goal is to pinpoint where the error occurs, prevent the application from accepting work when configuration is incomplete, and provide diagnostic information without leaking secret values.
 
-## 1. Phân loại tình huống trước khi chọn cách xử lý
+## 1. Classifying Scenarios Before Choosing How to Handle Them
 
-| Tình huống | Ví dụ | Chính sách cho chức năng thanh toán bắt buộc |
+| Scenario | Example | Policy for Mandatory Payment Functionality |
 |---|---|---|
-| Secret chưa tồn tại | Chưa tạo `payment-gateway` | Dừng khởi động hoặc chờ có giới hạn theo thiết kế |
-| Chọn sai nguồn | Đọc nhầm namespace hoặc sai tên | Báo lỗi cấu hình nguồn; sửa khai báo triển khai |
-| Không có quyền đọc | Kubernetes API trả 403 | Sửa RBAC cho đúng danh tính, không thay bằng cấu hình rỗng |
-| Secret tồn tại nhưng thiếu key | Không có `payments.gateway.token` | Từ chối khởi động với tên key còn thiếu |
-| Key có giá trị rỗng | Token là chuỗi rỗng hoặc chỉ có khoảng trắng | Từ chối theo hợp đồng thuộc tính |
-| Giá trị không đúng định dạng | Tệp chứng thư không đọc được | Báo lỗi định dạng mà không in nội dung |
-| Giá trị có định dạng hợp lệ nhưng không dùng được | Gateway trả 401 | Xử lý lỗi xác thực và quy trình cập nhật thông tin đăng nhập |
+| Secret does not exist yet | `payment-gateway` not created yet | Stop startup or wait with bounded retries per design |
+| Wrong source selected | Reading wrong namespace or wrong name | Report source configuration error; fix deployment declaration |
+| Missing read permission | Kubernetes API returns 403 | Fix RBAC for the right identity; do not replace with empty config |
+| Secret exists but lacks key | Missing `payments.gateway.token` | Reject startup with the missing key name |
+| Key has empty value | Token is an empty string or whitespace-only | Reject per property contract |
+| Malformed value | Unreadable certificate file | Report format error without printing contents |
+| Valid format but unusable | Gateway returns 401 | Handle authentication failure and credential update workflow |
 
-Các chính sách ở bảng là lựa chọn thiết kế cho ví dụ. Một tính năng phụ, chẳng hạn gửi bản tin tiếp thị, có thể được tắt khi thiếu Secret. Chức năng thanh toán cốt lõi cần hợp đồng nghiêm ngặt hơn.
+The policies in the table are design choices for the example. A secondary feature, such as sending marketing newsletters, can be disabled when its Secret is missing. Core payment functionality requires a stricter contract.
 
-Cần phân biệt ba mức kiểm tra:
+Distinguish three verification levels:
 
-1. **Có nguồn:** xác định được đối tượng hoặc tệp cấu hình cần đọc.
-2. **Đủ cấu hình:** có đủ key bắt buộc với giá trị chấp nhận được.
-3. **Dùng được:** thông tin đăng nhập thực sự được hệ thống đích chấp nhận.
+1. **Source present:** the target configuration object or file is located.
+2. **Configuration complete:** all required keys exist with acceptable values.
+3. **Usable:** credentials are actually accepted by the target system.
 
-Kiểm tra mức trước không tự bảo đảm mức sau.
+Passing an earlier level does not automatically guarantee the next level.
 
-## 2. Xác định lớp nào đang đọc Secret
+## 2. Identifying Which Layer Is Reading the Secret
 
-Có hai đường triển khai thường gặp và hành vi lỗi khác nhau:
+There are two common deployment paths with different failure behaviors:
 
-| Đường cung cấp dữ liệu | Thành phần đọc Secret | Lỗi có thể xuất hiện lúc nào? |
+| Data Delivery Path | Component Reading the Secret | When Can Failures Appear? |
 |---|---|---|
-| Pod dùng `secretKeyRef` hoặc Secret volume | Kubernetes/kubelet chuẩn bị dữ liệu cho container | Trước khi tiến trình Java chạy |
-| Spring Cloud Kubernetes gọi API để tạo PropertySource | Kubernetes client trong ứng dụng | Trong quá trình nạp cấu hình Spring |
+| Pod uses `secretKeyRef` or Secret volume | Kubernetes/kubelet prepares container data | Before the Java process starts |
+| Spring Cloud Kubernetes calls API to build PropertySource | Kubernetes client inside the application | During Spring configuration loading |
 
-Với tham chiếu Secret không tùy chọn trong Pod, Kubernetes yêu cầu Secret sẵn có; tham chiếu đến key cụ thể còn yêu cầu key đó tồn tại. `optional: true` cho phép bỏ qua phần tham chiếu vắng mặt. Tùy chọn này không tự cung cấp giá trị mặc định hợp lệ cho ứng dụng. [Optional Secrets trong Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/#optional-secrets).
+With a non-optional Secret reference in a Pod, Kubernetes requires the Secret to exist; referencing a specific key also requires that key to exist. `optional: true` allows skipping an absent reference. This option does not automatically supply a valid default value for the application. [Optional Secrets in Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/#optional-secrets).
 
-Ví dụ dưới là **đoạn trích của một container** trong Deployment, dùng cho phương án nhận token qua biến môi trường:
+The example below is a **container fragment** inside a Deployment, for receiving the token via an environment variable:
 
 ```yaml
 env:
@@ -51,13 +51,13 @@ env:
         optional: false
 ```
 
-Nếu Secret hoặc key không có, container có thể ở trạng thái chờ như `CreateContainerConfigError`; với Secret volume có thể gặp Event `FailedMount`. Khi Java chưa chạy, sửa `spring.cloud.kubernetes.secrets.fail-fast` không giải quyết được lỗi chuẩn bị container.
+If the Secret or key is absent, the container may remain in a waiting state such as `CreateContainerConfigError`; with a Secret volume, a `FailedMount` event may appear. When Java has not started yet, editing `spring.cloud.kubernetes.secrets.fail-fast` cannot resolve container preparation errors.
 
-Ngược lại, nếu Pod không tham chiếu Secret ở phần env/volume mà ứng dụng tự đọc qua API, container có thể chạy được rồi ứng dụng mới thất bại. Hai cách này là các phương án triển khai khác nhau; không cần bật cả hai chỉ để kiểm tra cùng một token.
+Conversely, if the Pod does not reference the Secret in `env`/volumes and the application reads via the API, the container may start and then the application fails. These two approaches are distinct deployment options; there is no need to enable both just to check the same token.
 
-## 3. Hiểu đúng giới hạn của fail-fast
+## 3. Understanding the Exact Limits of `fail-fast`
 
-Các ví dụ Spring trong bài lấy **Spring Cloud Kubernetes 3.3.x**, **Fabric8**, **Spring Boot 3.x tương thích** và cơ chế **Config Data** làm mốc. Dependency nạp Secret là:
+The Spring examples in this lesson use **Spring Cloud Kubernetes 3.3.x**, **Fabric8**, a **compatible Spring Boot 3.x**, and the **Config Data** mechanism as the baseline. The dependency for loading Secrets is:
 
 ```xml
 <dependency>
@@ -66,9 +66,9 @@ Các ví dụ Spring trong bài lấy **Spring Cloud Kubernetes 3.3.x**, **Fabri
 </dependency>
 ```
 
-Quản lý phiên bản bằng Spring Cloud BOM tương thích với Spring Boot của dự án. Không thêm các starter DiscoveryClient hay LoadBalancer chỉ để xử lý Secret thiếu.
+Manage versions using a Spring Cloud BOM compatible with your project's Spring Boot version. Do not add DiscoveryClient or LoadBalancer starters just to handle missing Secrets.
 
-Trong `application.yaml`:
+In `application.yaml`:
 
 ```yaml
 spring:
@@ -91,19 +91,19 @@ spring:
           enabled: false
 ```
 
-Cấu hình này chủ động bật đọc Secret qua API và tắt ConfigMap trong ví dụ. `retry.enabled: false` giúp tập trung vào một lần nạp và lỗi nhận được; chính sách thử lại được bàn riêng ở phần sau.
+This configuration explicitly enables reading Secrets via the API and disables ConfigMaps in the example. `retry.enabled: false` keeps focus on a single load attempt and the error received; retry policy is discussed separately later.
 
-`fail-fast: true` yêu cầu thất bại khi quá trình nạp nguồn gặp lỗi. Đây là xử lý ở lớp đọc cấu hình, không phải danh sách các key nghiệp vụ bắt buộc. [Secret PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+`fail-fast: true` instructs Spring to fail when loading a source encounters an error. This operates at the configuration-reading layer, not as a list of mandatory business keys. [Secret PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-Có một chi tiết cần đặc biệt lưu ý ở mốc **3.3.0**: xử lý nguồn theo tên có thể trả về nguồn rỗng khi không tìm thấy Secret; nhánh này không nhất thiết ném exception để kích hoạt `fail-fast`. [NamedSourceData 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java).
+One detail deserves special attention at the **3.3.0** milestone: name-based source handling can return an empty source when the Secret is not found; that branch does not necessarily throw an exception to trigger `fail-fast`. [NamedSourceData 3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java).
 
-Vì vậy, không xây dựng hợp đồng “thiếu Secret bắt buộc thì ứng dụng dừng” chỉ bằng một cờ. Cần kiểm tra thêm các thuộc tính bắt buộc của ứng dụng.
+Therefore, do not build the contract “stop the application if a mandatory Secret is missing” around a single flag alone. You must also validate the application's required properties.
 
-Tương tự, việc đổi thành `optional:kubernetes:` không khai báo key nào là bắt buộc, không tạo token và không thay thế kiểm tra dữ liệu. Bài dùng `spring.config.import`; không trộn cơ chế này với bootstrap cũ. [Kubernetes PropertySource và Config Data](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+Similarly, changing to `optional:kubernetes:` does not declare any key as mandatory, does not create a token, and does not replace data validation. This lesson uses `spring.config.import`; do not mix this mechanism with legacy bootstrap. [Kubernetes PropertySource and Config Data](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 4. Khai báo hợp đồng dữ liệu và kiểm tra ngay lúc tạo bean
+## 4. Declaring the Data Contract and Validating at Bean Creation
 
-Secret mẫu dưới đây chỉ chứa dữ liệu giả dành cho lab:
+The sample Secret below contains only dummy data for the lab:
 
 ```yaml
 apiVersion: v1
@@ -117,15 +117,15 @@ stringData:
   payments.gateway.token: demo-only-token
 ```
 
-Hợp đồng của ví dụ:
+The example's contract:
 
-- Cả `payments.gateway.username` và `payments.gateway.token` đều phải có.
-- Giá trị rỗng hoặc chỉ có khoảng trắng không hợp lệ.
-- Thông báo lỗi chỉ chứa tên thuộc tính.
-- Không tự cắt khoảng trắng hay sửa nội dung token để cố làm cho nó hợp lệ.
-- Không cung cấp token mặc định cho môi trường triển khai.
+- Both `payments.gateway.username` and `payments.gateway.token` must be present.
+- Empty or whitespace-only values are invalid.
+- Error messages contain only property names.
+- Never trim whitespace or alter token contents to force validity.
+- Never supply default tokens for deployment environments.
 
-Một cách thực hiện trực tiếp là tạo bean chứa thông tin đăng nhập sau khi kiểm tra cấu hình. Đặt lớp dưới trong package thuộc phạm vi component scan của ứng dụng:
+A direct implementation is creating a bean holding the credentials after checking configuration. Place the class below in a package within the application's component scan scope:
 
 ```java
 import java.util.ArrayList;
@@ -157,7 +157,7 @@ public class GatewayConfiguration {
 
         if (!missing.isEmpty()) {
             throw new IllegalStateException(
-                    "Thiếu cấu hình bắt buộc hoặc giá trị rỗng: "
+                    "Missing required configuration or empty value: "
                             + String.join(", ", missing));
         }
 
@@ -190,114 +190,114 @@ public class GatewayConfiguration {
 }
 ```
 
-Bean được tạo sớm, không trì hoãn việc kiểm tra đến request thanh toán đầu tiên. `@Lazy(false)` thể hiện yêu cầu này ngay tại bean. Thành phần gọi gateway nên nhận `GatewayCredentials` qua constructor, để việc tạo client phụ thuộc vào cấu hình đã qua kiểm tra.
+The bean is created eagerly, rather than deferring validation until the first payment request. `@Lazy(false)` states this requirement directly on the bean. The component calling the gateway should inject `GatewayCredentials` via its constructor so client creation depends on validated configuration.
 
-Nếu chỉ thiếu token, thông báo sẽ có dạng:
+If only the token is missing, the message looks like:
 
 ```text
-Thiếu cấu hình bắt buộc hoặc giá trị rỗng: payments.gateway.token
+Missing required configuration or empty value: payments.gateway.token
 ```
 
-Nếu Secret không có và không nguồn nào khác cung cấp hai thuộc tính, thông báo liệt kê cả hai tên. Không đưa giá trị đã đọc vào exception, log hoặc health details.
+If the Secret is absent and no other source provides the two properties, the message lists both names. Do not include read values in exceptions, logs, or health details.
 
-Có thể dùng `@ConfigurationProperties` kết hợp validation để tổ chức cấu hình lớn hơn. Khi chọn cách đó, vẫn cần kiểm soát thông báo lỗi và phần giá trị bị từ chối, tránh để thông tin bí mật xuất hiện trong log chẩn đoán.
+You can use `@ConfigurationProperties` combined with validation to organize larger configurations. When choosing that approach, still control error messages and rejected values so secret information does not appear in diagnostic logs.
 
-### Kiểm tra Environment không chứng minh nguồn gốc dữ liệu
+### Checking `Environment` Does Not Prove Data Origin
 
-Ví dụ Java kiểm tra cấu hình **hiệu lực** trong Spring Environment. Một biến môi trường, tham số chạy hoặc nguồn cấu hình khác có thể cung cấp cùng key.
+The Java example checks the **effective** configuration in the Spring `Environment`. An environment variable, launch argument, or other configuration source can supply the same keys.
 
-Nếu yêu cầu triển khai bắt buộc dữ liệu phải đến từ một Secret cụ thể, ngoài kiểm tra thuộc tính còn phải kiểm soát các nguồn ghi đè và xác minh tên/namespace của Secret. Không để giá trị giả trong `application.yaml` che khuất việc thiếu nguồn bí mật.
+If deployment requirements mandate that data comes from a specific Secret, in addition to checking properties you must control overriding sources and verify the Secret's name/namespace. Do not let dummy values in `application.yaml` mask a missing secret source.
 
-Ví dụ dễ che lỗi:
+Example that easily masks errors:
 
 ```java
-// Không dùng giá trị giả này cho token bắt buộc.
+// Do not use this dummy value for a required token.
 String token = environment.getProperty(
         "payments.gateway.token", "demo-only-token");
 ```
 
-Trong ví dụ trên, kiểm tra “không rỗng” vẫn có thể đạt dù Secret chưa được tạo.
+In the snippet above, a “non-empty” check still passes even when the Secret has not been created.
 
-## 5. Chọn dừng, chờ hoặc tắt tính năng
+## 5. Choosing to Stop, Wait, or Disable a Feature
 
-### 5.1. Dừng khởi động khi cấu hình bắt buộc thiếu
+### 5.1. Stopping Startup When Required Configuration Is Missing
 
-Đây là chính sách của mẫu Java ở trên. Nó phù hợp khi hệ thống triển khai có thể bảo đảm Secret được chuẩn bị trước ứng dụng.
+This is the policy of the Java sample above. It fits when the deployment system can guarantee the Secret is prepared before the application.
 
-Luồng triển khai nên là:
+The deployment flow should be:
 
 ```mermaid
 flowchart TD
-    A["Tạo hoặc đồng bộ Secret"] --> B["Xác nhận đúng namespace và đủ key"]
-    B --> C["Triển khai payment-service"]
-    C --> D{"Cấu hình hiệu lực đủ?"}
-    D -->|Có| E["Khởi tạo client và hoàn thành startup"]
-    D -->|Không| F["Dừng với tên key còn thiếu"]
-    E --> G["Readiness cho phép nhận traffic"]
+    A["Create or sync Secret"] --> B["Confirm exact namespace and all keys"]
+    B --> C["Deploy payment-service"]
+    C --> D{"Effective configuration complete?"}
+    D -->|Yes| E["Initialize client and finish startup"]
+    D -->|No| F["Stop with missing key names"]
+    E --> G["Readiness permits receiving traffic"]
 ```
 
-Nếu dùng bộ điều khiển đồng bộ bí mật từ kho bên ngoài, việc đã tạo tài nguyên yêu cầu đồng bộ chưa có nghĩa Secret đích đã xuất hiện. Pipeline cần đợi điều kiện đồng bộ và kiểm tra hợp đồng của Secret đích trước khi triển khai ứng dụng.
+If using a controller to sync secrets from an external vault, creating the sync request resource does not mean the target Secret already exists. The pipeline must wait for the sync condition and verify the target Secret's contract before deploying the application.
 
-Khi cấu hình sai và ứng dụng liên tục thoát, Kubernetes có thể đưa container vào `CrashLoopBackOff`. Tăng số lần restart không sửa được tên Secret sai hoặc key còn thiếu.
+When configuration is wrong and the application exits repeatedly, Kubernetes may place the container in `CrashLoopBackOff`. Increasing restart counts cannot fix a wrong Secret name or missing key.
 
-### 5.2. Chờ có giới hạn khi biết Secret sẽ xuất hiện sau
+### 5.2. Bounded Waiting When the Secret Will Appear Later
 
-Một số hệ thống tạo Secret bất đồng bộ sau khi Pod được tạo. Nếu cho phép chờ, cần quy định rõ:
+Some systems create Secrets asynchronously after the Pod is created. If waiting is permitted, define it explicitly:
 
-| Quyết định | Ví dụ chính sách |
+| Decision | Policy Example |
 |---|---|
-| Thời gian chờ tối đa | 60 giây cho giai đoạn chuẩn bị thông tin đăng nhập |
-| Nhịp đọc lại | Backoff có giới hạn, kèm độ lệch ngẫu nhiên giữa các Pod |
-| Trạng thái phục vụ | Chưa nhận thanh toán trong lúc chờ |
-| Điều kiện thành công | Đọc lại được nguồn và đủ các key bắt buộc |
-| Hết hạn | Dừng khởi động hoặc chuyển trạng thái lỗi đã được thiết kế |
-| Quan sát | Ghi mã lỗi, tên nguồn và số lần thử; không ghi token |
+| Maximum wait time | 60 seconds for the credential preparation phase |
+| Re-read cadence | Bounded backoff with jitter across Pods |
+| Serving state | Do not accept payments while waiting |
+| Success condition | Source re-read succeeds and all required keys are present |
+| Timeout exceeded | Stop startup or enter a designed error state |
+| Observability | Log error code, source name, and attempt count; do not log token |
 
-Đây là ví dụ chính sách, không phải hành vi tự động của cấu hình ở phần 3. Muốn chờ, hệ thống cần một cơ chế thực sự đọc lại nguồn: pipeline đợi đồng bộ, bước chuẩn bị riêng, hoặc thành phần tải cấu hình được thiết kế cho việc đó.
+This is a policy example, not automatic behavior of the configuration in section 3. To wait, the system needs a mechanism that genuinely re-reads the source: a pipeline waiting on sync, a separate preparation step, or a configuration loader designed for it.
 
-Không đặt vòng lặp `while` chờ vô hạn trong hàm tạo bean và không cho readiness báo thành công khi client thanh toán chưa được tạo. Mẫu kiểm tra ở phần 4 chọn **dừng ngay**, không triển khai chế độ chờ.
+Do not put an infinite `while` loop inside a bean constructor, and do not report readiness as successful before the payment client is created. The validation sample in section 4 chooses **fail immediately** and does not implement a waiting mode.
 
-### 5.3. Thiếu Secret của tính năng tùy chọn
+### 5.3. Missing Secret for an Optional Feature
 
-Giả sử dịch vụ có thêm chức năng gửi báo cáo cho một đối tác, nhưng chức năng này có thể tắt mà thanh toán vẫn hoạt động. Khi đó:
+Suppose the service also has a feature to send reports to a partner, and this feature can be disabled while payments keep working. In that case:
 
-- Dùng một cờ bật tính năng rõ ràng.
-- Khi cờ tắt, không khởi tạo client và không yêu cầu thông tin đăng nhập của tính năng đó.
-- Khi cờ bật, kiểm tra đủ cấu hình trước khi cho phép sử dụng.
-- Nếu cho phép hoạt động suy giảm, trả trạng thái tính năng không khả dụng theo hợp đồng API.
+- Use an explicit feature-enablement flag.
+- When the flag is off, do not initialize that client and do not require that feature's credentials.
+- When the flag is on, validate full configuration before allowing usage.
+- If degraded operation is permitted, return feature-unavailable status per the API contract.
 
-Không dùng một token mặc định hoặc tự chuyển sang chế độ không xác thực. `optional: true` trong Pod chỉ giúp bỏ qua tham chiếu vắng mặt; ứng dụng vẫn phải thực hiện chính sách tính năng của mình.
+Do not use a default token or silently fall back to unauthenticated mode. `optional: true` in the Pod only ignores an absent reference; the application must still enforce its feature policy.
 
-Cũng không hạ `fail-fast` cho toàn bộ việc nạp cấu hình chỉ để bỏ qua lỗi của một tính năng phụ, nếu điều đó làm mất kiểm soát cấu hình thanh toán bắt buộc.
+Also do not turn off `fail-fast` for all configuration loading just to ignore errors in a secondary feature if doing so loses control over mandatory payment configuration.
 
-## 6. Thử lại phải phù hợp với nguyên nhân lỗi
+## 6. Retries Must Match the Root Cause
 
-| Nguyên nhân | Thử lại có tự giải quyết không? | Hướng xử lý |
+| Root Cause | Can Retrying Resolve It Automatically? | Remediation |
 |---|---|---|
-| Timeout, API tạm thời không truy cập được | Có thể | Thử lại có giới hạn và theo dõi thời gian chờ |
-| Secret đang được đồng bộ | Có thể, nếu có bước đọc lại | Đồng bộ thứ tự triển khai hoặc chờ nguồn với thời hạn |
-| 403 do RBAC | Thường không | Sửa Role/RoleBinding và ServiceAccount |
-| Sai namespace hoặc sai tên | Không nếu cấu hình không đổi | Sửa nguồn được chọn |
-| Thiếu key nghiệp vụ | Không nếu Secret không đổi | Sửa dữ liệu và kiểm tra lại hợp đồng |
-| Token bị gateway từ chối | Không chỉ bằng cách gọi lại | Xác minh thông tin đăng nhập và quy trình xoay vòng |
+| Timeout, API temporarily unreachable | Possibly | Bounded retry with wait-time monitoring |
+| Secret currently being synced | Possibly, if re-reading occurs | Order deployment steps or wait for source with timeout |
+| 403 due to RBAC | Usually no | Fix Role/RoleBinding and ServiceAccount |
+| Wrong namespace or wrong name | No, if config does not change | Fix the selected source |
+| Missing business key | No, if Secret does not change | Fix data and re-verify contract |
+| Token rejected by gateway | Not just by re-calling | Verify credentials and rotation procedure |
 
-Spring Cloud Kubernetes 3.3 có cơ chế retry cho việc nạp nguồn. Khi dùng cơ chế đó, cần bật `fail-fast`, có các dependency hỗ trợ theo tài liệu và cấu hình `retry.*` phù hợp. Retry của loader xử lý lỗi nạp nguồn; nó không thay thế kiểm tra key trong bean nghiệp vụ. [Cấu hình retry của PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+Spring Cloud Kubernetes 3.3 includes a retry mechanism for loading sources. When using it, enable `fail-fast`, include the supporting dependencies per the docs, and configure `retry.*` appropriately. Loader retries handle source-loading errors; they do not replace key validation in business beans. [PropertySource retry configuration 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Đặc biệt, nếu việc không tìm thấy Secret chỉ tạo nguồn rỗng thì có thể không có exception để kích hoạt retry. [Nhánh xử lý tên nguồn không tồn tại](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
+Specifically, if a missing Secret only yields an empty source, there may be no exception to trigger retries. [Handling non-existent source names](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
 
-Khi tính thời gian khởi động, cộng cả timeout của từng lần gọi API, khoảng nghỉ giữa các lần thử và thời gian khởi tạo ứng dụng. Chỉ đếm số lần thử không cho biết tổng thời gian chờ thực tế.
+When budgeting startup time, add up the timeout of each API call, backoff intervals between attempts, and application initialization time. Counting only the number of retries does not tell you total actual wait time.
 
-## 7. Phối hợp startup, readiness và liveness
+## 7. Coordinating Startup, Readiness, and Liveness
 
-Với một ứng dụng cần thông tin đăng nhập thanh toán trước khi phục vụ:
+For an application that needs payment credentials before serving:
 
-- **Startup:** cho ứng dụng thời gian hoàn tất quá trình khởi động đã được giới hạn.
-- **Readiness:** chỉ cho phép nhận traffic khi ứng dụng có thể phục vụ theo hợp đồng.
-- **Liveness:** phát hiện tình trạng tiến trình cần được khởi động lại; tránh phụ thuộc trực tiếp vào tình trạng của gateway bên ngoài.
+- **Startup:** gives the application a bounded window to complete initialization.
+- **Readiness:** allows receiving traffic only when the application can serve per contract.
+- **Liveness:** detects process states that require restarting; avoid depending directly on external gateway health.
 
-Spring Boot Actuator cung cấp các nhóm health cho readiness và liveness. Những kiểm tra tùy chỉnh không tự được đưa vào nhóm readiness; nếu dùng cơ chế chờ nền, phải tích hợp trạng thái sẵn sàng của cấu hình vào nhóm này hoặc quản lý ApplicationAvailability tương ứng. [Kubernetes Probes trong Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot Actuator provides health groups for readiness and liveness. Custom checks are not automatically included in the readiness group; if using background waiting, integrate configuration readiness state into this group or manage `ApplicationAvailability` accordingly. [Kubernetes Probes in Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Nếu ứng dụng đã có Actuator, có thể bật endpoint kiểm tra:
+If the application already includes Actuator, you can enable the probe endpoints:
 
 ```yaml
 management:
@@ -312,7 +312,7 @@ management:
       show-details: never
 ```
 
-Đoạn dưới đặt trong cấu hình container, giả sử ứng dụng dùng cổng HTTP 8080 và Actuator phục vụ trên cùng cổng:
+Place the snippet below in container configuration, assuming the application uses HTTP port 8080 and Actuator serves on the same port:
 
 ```yaml
 startupProbe:
@@ -335,15 +335,15 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Các con số chỉ là ví dụ cần điều chỉnh theo ngân sách khởi động. Startup probe trì hoãn các probe còn lại cho đến khi thành công; nó không tạo Secret hoặc bù cho key thiếu. [Cấu hình startup, readiness và liveness probe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+The numbers are examples that should be tuned to your startup budget. The startup probe delays the other probes until it succeeds; it does not create Secrets or compensate for missing keys. [Configuring startup, readiness, and liveness probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Với mẫu bean kiểm tra sớm, thiếu thuộc tính sẽ làm khởi động thất bại. Với thiết kế chờ nền, HTTP server có thể đã chạy trong khi cấu hình chưa sẵn sàng; readiness phải phản ánh trạng thái đó.
+With the eager-validation bean example, missing properties cause startup to fail. With a background-waiting design, the HTTP server may already be running while configuration is not yet ready; readiness must reflect that state.
 
-## 8. Chẩn đoán mà không in nội dung Secret
+## 8. Diagnosing Without Printing Secret Contents
 
-### 8.1. Xem trạng thái Pod và Events
+### 8.1. Checking Pod Status and Events
 
-Các lệnh dưới là ví dụ cho cluster lab:
+The commands below are examples for a lab cluster:
 
 ```shell
 kubectl get pods -n payments-dev -l app=payment-service
@@ -353,9 +353,9 @@ kubectl get events -n payments-dev --field-selector involvedObject.kind=Pod --so
 kubectl get secret payment-gateway -n payments-dev -o name
 ```
 
-Quan sát xem lỗi xuất hiện trước hay sau khi Java chạy. Không có log ứng dụng có thể đơn giản là container chưa khởi động vì tham chiếu Secret chưa hợp lệ.
+Observe whether the failure occurs before or after Java starts. Having no application logs can simply mean the container has not started because a Secret reference is invalid.
 
-Nếu container đã chạy rồi thoát, lấy tên Pod thực tế từ kết quả trước và xem log, kể cả log lần chạy trước khi có restart:
+If the container started and exited, take the actual Pod name from the previous output and inspect logs, including the previous run's logs after a restart:
 
 ```shell
 kubectl logs <pod-name> -n payments-dev -c payment-service
@@ -363,9 +363,9 @@ kubectl logs <pod-name> -n payments-dev -c payment-service
 kubectl logs <pod-name> -n payments-dev -c payment-service --previous
 ```
 
-Tên container phải khớp Deployment. Mục tiêu là tìm tên key thiếu và loại lỗi, không tăng mức log để in toàn bộ Environment.
+The container name must match the Deployment. The goal is finding missing key names and error types, not raising log levels to print the entire Environment.
 
-### 8.2. Kiểm tra đúng danh tính đọc API
+### 8.2. Checking the Exact Identity Reading the API
 
 ```shell
 kubectl auth can-i get secrets/payment-gateway -n payments-dev --as=system:serviceaccount:payments-dev:payment-service
@@ -373,56 +373,55 @@ kubectl auth can-i get secrets/payment-gateway -n payments-dev --as=system:servi
 kubectl auth can-i list secrets -n payments-dev --as=system:serviceaccount:payments-dev:payment-service
 ```
 
-Client có thể cần `list` để nạp tài nguyên theo namespace; chỉ kiểm tra `get` chưa đủ trong mọi cách đọc. Người chạy `--as` cần có quyền impersonation. Đồng thời kiểm tra Pod đang dùng ServiceAccount nào; quyền của kubeconfig trên máy cá nhân không đại diện cho quyền trong Pod.
+The client may need `list` to load resources across a namespace; checking only `get` is not enough for every reading approach. The user running `--as` needs impersonation permission. Also check which ServiceAccount the Pod actually uses; your personal machine's kubeconfig permissions do not represent in-Pod permissions.
 
-### 8.3. Chỉ xuất tên key khi cần kiểm tra cấu trúc
+### 8.3. Printing Only Key Names When Checking Structure
 
-Lệnh dưới sử dụng go-template để chỉ in tên các key trong `data`:
+The command below uses a go-template to print only key names inside `data`:
 
 ```shell
 kubectl get secret payment-gateway -n payments-dev -o go-template='{{range $key, $value := .data}}{{printf "%s\n" $key}}{{end}}'
 ```
 
-Lệnh không in giá trị nhưng vẫn thực hiện yêu cầu đọc đối tượng Secret; cần dùng trong phiên thao tác được cấp quyền. Đừng coi cách định dạng đầu ra là cơ chế hạn chế quyền API.
+The command does not print values, yet still executes a read request against the Secret object; use it in an authorized session. Do not treat output formatting as an API permission-restriction mechanism.
 
-Nếu Secret lưu một tệp `application.yaml` thay vì các key phẳng, danh sách key của đối tượng chỉ cho thấy tên tệp. Phải phân biệt cấu trúc Secret với các thuộc tính Spring sau khi nội dung tệp được xử lý.
+If the Secret stores an `application.yaml` file instead of flat keys, the object's key list shows only the filename. Distinguish Secret object structure from Spring properties parsed after the file contents are processed.
 
-Không dùng `kubectl get secret -o yaml`, giải mã Base64 hoặc bật endpoint `env` chỉ để chứng minh token có mặt. Bằng chứng chẩn đoán nên gồm namespace, tên nguồn, tên key thiếu, danh tính gọi API và thời điểm xảy ra lỗi.
+Do not run `kubectl get secret -o yaml`, Base64-decode values, or expose the `env` endpoint just to prove a token is present. Diagnostic evidence should cover the namespace, source name, missing key names, API-calling identity, and timestamp of the error.
 
-## 9. Khôi phục sau khi Secret được bổ sung
+## 9. Recovering After the Secret Is Added
 
-Sau khi sửa nguồn hoặc thêm key, phải xác định dữ liệu được cung cấp cho ứng dụng theo đường nào:
+After fixing the source or adding keys, determine how data is delivered to the application:
 
-| Đường cung cấp dữ liệu | Điều cần làm để khôi phục |
+| Data Delivery Path | What to Do to Recover |
 |---|---|
-| Container chưa chạy do secretKeyRef/volume bắt buộc thiếu | Kiểm tra kubelet đã đọc lại nguồn và container có bắt đầu chạy không |
-| Biến môi trường của container đang chạy | Tạo lại container/rollout theo quy trình để nhận giá trị mới |
-| Secret volume của container đang chạy | Kiểm tra dữ liệu tệp đã cập nhật và ứng dụng có đọc lại tệp hay không |
-| Spring Cloud Kubernetes nạp PropertySource lúc startup | Khởi động lại hoặc dùng cơ chế cập nhật cấu hình đã thiết kế |
-| Thông tin đăng nhập được giữ trong client | Bảo đảm client được tạo lại hoặc cập nhật phù hợp |
+| Container not running due to missing required `secretKeyRef`/volume | Check whether kubelet re-read the source and the container started |
+| Environment variable of a running container | Recreate container/roll out per procedure to pick up new values |
+| Secret volume of a running container | Check whether file data updated and whether the app re-reads files |
+| Spring Cloud Kubernetes loading PropertySource at startup | Restart or use the designed configuration update mechanism |
+| Credentials held inside a client | Ensure the client is recreated or updated appropriately |
 
-Biến môi trường lấy từ Secret không tự đổi trong container đang chạy. Secret volume có cơ chế cập nhật, nhưng ứng dụng đọc giá trị một lần không tự thay đổi đối tượng cấu hình đã tạo. [Cung cấp thông tin đăng nhập bằng Secret](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+Environment variables sourced from a Secret do not change automatically inside a running container. Secret volumes have an update mechanism, yet an application that reads values once does not automatically update already-created configuration objects. [Distributing credentials using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-Với mẫu `GatewayCredentials` bất biến ở phần 4, không giả định chỉ cập nhật Secret là bean tự nhận token mới. Nếu dùng Configuration Watcher hoặc refresh, cần thiết kế cả vòng đời bean và client phụ thuộc vào nó.
+With the immutable `GatewayCredentials` example in section 4, do not assume updating the Secret alone causes the bean to receive the new token. If using Configuration Watcher or refresh, design both the bean lifecycle and dependent clients.
 
-Nếu thiếu Secret do triển khai sai thứ tự, sửa pipeline để lần triển khai tiếp theo không lặp lại sự cố. Nếu thiếu key do thay đổi schema, cần phối hợp phiên bản ứng dụng và phiên bản dữ liệu bí mật.
+If the Secret was missing due to wrong deployment ordering, fix the pipeline so future deployments do not repeat the failure. If a key was missing due to a schema change, coordinate the application version and secret data version.
 
-## 10. Thực hành các tình huống thiếu cấu hình
+## 10. Practicing Missing-Configuration Scenarios
 
-Thực hiện trong môi trường lab với dữ liệu giả; không dùng Secret của hệ thống thật. Chuẩn bị ứng dụng theo cấu hình API ở phần 3, lớp kiểm tra ở phần 4 và quyền đọc tương ứng.
+Execute in a lab environment with dummy data; do not use production Secrets. Prepare the application with the API configuration from section 3, the validation class from section 4, and corresponding read permissions.
 
-| Lần thử | Điều kiện đầu vào | Kết quả mong đợi |
+| Trial | Input Condition | Expected Outcome |
 |---|---|---|
-| 1 | Chưa tạo payment-gateway, không có giá trị ghi đè | Không hoàn tất khởi động; báo tên hai thuộc tính thiếu |
-| 2 | Secret chỉ có username | Báo thiếu payments.gateway.token |
-| 3 | Có token nhưng giá trị rỗng | Từ chối theo hợp đồng giá trị |
-| 4 | Có đủ dữ liệu giả | Qua bước kiểm tra cấu hình; chưa chứng minh xác thực với gateway thật |
-| 5 | Secret đủ nhưng ServiceAccount thiếu quyền | Nhận diện lỗi truy cập nguồn, không che bằng token mặc định |
-| 6 | Secret thiếu nhưng biến môi trường cung cấp token | Nhận ra kiểm tra Environment có thể đạt nhờ nguồn khác |
-| 7 | Đổi token khi container còn chạy | Đối chiếu cách cấp dữ liệu và cơ chế cập nhật, không giả định tự nhận |
-| 8 | Thiếu Secret của tính năng phụ đã tắt | Dịch vụ cốt lõi vẫn hoạt động theo chính sách đã chọn |
+| 1 | `payment-gateway` not created yet, no overriding values | Fails to complete startup; reports both missing property names |
+| 2 | Secret contains only `username` | Reports missing `payments.gateway.token` |
+| 3 | Token present but empty value | Rejected per value contract |
+| 4 | All dummy data present | Passes config validation; does not yet prove auth with a real gateway |
+| 5 | Secret complete but ServiceAccount lacks permissions | Identifies source access error; not masked by a default token |
+| 6 | Secret missing but env var supplies token | Observes that `Environment` check passes thanks to another source |
+| 7 | Change token while container is running | Cross-check delivery path and update mechanism; do not assume auto-pickup |
+| 8 | Missing Secret for a disabled secondary feature | Core service continues operating per chosen policy |
 
-Ở lần thử 6, cung cấp cả các thuộc tính còn lại cần thiết rồi đối chiếu nguồn cấu hình; kết quả nhằm chứng minh giới hạn của kiểm tra sự hiện diện.
+In trial 6, also supply the remaining required properties and then inspect the configuration source; the result demonstrates the limit of mere presence checks.
 
-Ghi nhận mã lỗi, tên nguồn, tên key thiếu và trạng thái Pod/readiness. Với ví dụ thanh toán, tiêu chí đạt là ứng dụng không nhận giao dịch khi cấu hình bắt buộc chưa sẵn sàng, đồng thời người vận hành biết cần sửa nguồn, quyền truy cập hay hợp đồng key. Không đưa giá trị token vào kết quả thực hành.
-
+Record the error code, source name, missing key names, and Pod/readiness status. For the payment example, the passing criterion is that the application accepts no transactions when mandatory configuration is not ready, while operators know whether to fix the source, access permissions, or key contract. Do not include token values in practice results.

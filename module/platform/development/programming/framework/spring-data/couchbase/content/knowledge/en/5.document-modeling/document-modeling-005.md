@@ -1,35 +1,35 @@
-# Nhúng dữ liệu so với tham chiếu bằng khóa tài liệu trong Spring Data Couchbase
+# Embedding Data vs. Referencing by Document Key in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nhúng dữ liệu (embedding)** với **tham chiếu bằng document key (referencing)** trong Couchbase.
-2. Chọn cách lưu phù hợp theo **vòng đời dữ liệu, bất biến nghiệp vụ, tần suất đọc/ghi, kích thước và mức độ dùng chung**.
-3. Xây dựng document vừa chứa dữ liệu lồng nhau vừa lưu khóa của document khác, ánh xạ bằng Spring Data Couchbase.
-4. Thiết kế cách lấy dữ liệu liên quan qua **Key-Value (KV)**, repository, `CouchbaseTemplate` và **SQL++ JOIN ON KEYS**.
-5. Giải quyết các vấn đề thực tế: **ảnh chụp lịch sử, tham chiếu bị mất, CAS, giao dịch đa document, TTL, N+1 và chỉ mục**.
+1. Distinguish **embedding** data from **referencing by document key** in Couchbase.
+2. Choose the right storage strategy based on **data lifecycle, business invariants, read/write frequency, size, and sharing scope**.
+3. Design a document that both embeds nested data and stores keys to other documents, mapped with Spring Data Couchbase.
+4. Design retrieval of related data via **Key-Value (KV)**, repositories, `CouchbaseTemplate`, and **SQL++ JOIN ON KEYS**.
+5. Solve real-world issues: **historical snapshots, dangling references, CAS, multi-document transactions, TTL, N+1 reads, and indexing**.
 
-Chủ đề thuộc chương **Mô hình tài liệu** của module **SPRING_DATA_COUCHBASE**. Spring Data Couchbase giúp ánh xạ Java object sang JSON, truy cập bằng repository và `CouchbaseTemplate`, hoặc truy vấn SQL++. Tuy vậy, framework không tự quyết định quan hệ nào nên nhúng và quan hệ nào nên tham chiếu: quyết định đó phải bắt đầu từ miền nghiệp vụ và mẫu truy cập thực tế.
+This topic belongs to the **Document Modeling** chapter of the **SPRING_DATA_COUCHBASE** module. Spring Data Couchbase maps Java objects to JSON, accesses them via repositories and `CouchbaseTemplate`, or queries them with SQL++. However, the framework does not decide which relationships should be embedded and which should be referenced: that decision must start from the business domain and actual access patterns.
 
-## 1. Hai cách biểu diễn quan hệ dữ liệu
+## 1. Two Ways to Represent Data Relationships
 
-Giả sử ứng dụng bán hàng có `Order`, `Customer`, `Product` và `OrderLine`.
+Suppose an e-commerce application has `Order`, `Customer`, `Product`, and `OrderLine`.
 
-**Nhúng** nghĩa là ghi dữ liệu con vào **JSON body của chính document gốc**:
+**Embedding** means writing child data into the **JSON body of the root document itself**:
 
 ~~~json
 {
   "status": "CONFIRMED",
   "shipping_address": {
     "recipient": "Minh",
-    "city": "Hồ Chí Minh",
-    "detail": "Số 10, đường A"
+    "city": "Ho Chi Minh City",
+    "detail": "10 Street A"
   },
   "lines": [
     {
       "productId": "product::coffee250",
-      "productNameAtPurchase": "Cà phê 250 g",
+      "productNameAtPurchase": "Coffee 250 g",
       "unitPriceVnd": 150000,
       "quantity": 2
     }
@@ -37,9 +37,9 @@ Giả sử ứng dụng bán hàng có `Order`, `Customer`, `Product` và `Order
 }
 ~~~
 
-`shipping_address` và các phần tử `lines` nằm **trong cùng document Order**; chúng không tự có document key, CAS hoặc TTL độc lập.
+`shipping_address` and the `lines` elements reside **inside the same Order document**; they do not have their own independent document keys, CAS, or TTL.
 
-**Tham chiếu bằng khóa** nghĩa là document chỉ lưu key của document khác:
+**Referencing by key** means the document only stores the key of another document:
 
 ~~~json
 {
@@ -50,112 +50,112 @@ Giả sử ứng dụng bán hàng có `Order`, `Customer`, `Product` và `Order
 }
 ~~~
 
-Một Product riêng có key `product::coffee250`:
+A separate `Product` has key `product::coffee250`:
 
 ~~~json
 {
-  "display_name": "Cà phê 250 g",
+  "display_name": "Coffee 250 g",
   "current_price_vnd": 165000,
   "active": true
 }
 ~~~
 
-Ở cách thứ hai, `productId` chỉ là một **chuỗi trong JSON**. Couchbase không tự xem chuỗi đó là foreign key có ràng buộc, và Spring Data Couchbase không tự tải Product khi đọc Order. Ứng dụng quyết định có đọc thêm document đích hay không.
+In the second approach, `productId` is just a **string in JSON**. Couchbase does not automatically treat that string as a constrained foreign key, and Spring Data Couchbase does not automatically load `Product` when reading `Order`. The application decides whether to fetch the target document additionally.
 
 ~~~mermaid
 flowchart LR
-    O["Order document"] -->|nhúng| A["ShippingAddress"]
-    O -->|nhúng| L["OrderLine array"]
+    O["Order document"] -->|embeds| A["ShippingAddress"]
+    O -->|embeds| L["OrderLine array"]
     O -.->|customerId| C["Customer document"]
     L -.->|productId| P["Product document"]
 ~~~
 
-**Câu hỏi trọng tâm:** dữ liệu có cần nằm trong cùng đơn vị cập nhật nguyên tử và thường được đọc cùng nhau không, hay cần tồn tại và được sửa độc lập?
+**Core question:** does the data belong in the same atomic update unit and typically get read together, or must it exist and be modified independently?
 
-## 2. Đơn vị nguyên tử và giới hạn của embedding
+## 2. Atomic Units and the Limits of Embedding
 
-Một mutation trên **một document Couchbase** là nguyên tử. Nếu Order lưu các dòng hàng và tổng tiền trong cùng body, một lần ghi thành công có thể lưu các thay đổi đó như một trạng thái document thống nhất. Còn khi Order và Inventory là hai document khác nhau, hai lệnh `save` độc lập **không tạo thành một transaction nguyên tử**.
+A mutation on **one Couchbase document** is atomic. If `Order` stores its order lines and total amount in the same body, a single successful write saves those changes as one consistent document state. Conversely, when `Order` and `Inventory` are two different documents, two independent `save` calls **do not form an atomic transaction**.
 
-Khái niệm **aggregate** trong Domain-Driven Design giúp chọn ranh giới: aggregate root bảo vệ những điều kiện phải luôn đúng (*invariants*). Dữ liệu con có cùng vòng đời và được thay đổi qua root là ứng viên tốt để nhúng. Tuy nhiên, **aggregate là ranh giới nghiệp vụ, document là đơn vị lưu trữ**; chúng thường có thể khớp nhau nhưng không mặc nhiên là một.
+The **aggregate** concept in Domain-Driven Design helps determine boundaries: the aggregate root protects conditions that must always hold true (*invariants*). Child data sharing the same lifecycle and modified through the root is a good candidate for embedding. However, **an aggregate is a business boundary, whereas a document is a storage unit**; they often align, but are not automatically identical in every system.
 
-| Tiêu chí | Nhúng trong document gốc | Tham chiếu bằng document key |
+| Criterion | Embed in Root Document | Reference by Document Key |
 | --- | --- | --- |
-| Đọc dữ liệu liên quan | Một lần đọc root thường đã đủ | Thường cần đọc thêm key hoặc truy vấn JOIN |
-| Ghi nhiều trường liên quan | Có thể cùng một mutation document | Cần phối hợp nhiều document nếu cùng thay đổi |
-| Vòng đời | Gắn với root | Có thể độc lập |
-| Dữ liệu dùng chung | Có thể bị nhân bản ở nhiều root | Một document nguồn có thể được nhiều nơi tham chiếu |
-| Thay đổi dữ liệu nguồn | Bản nhúng chỉ thay đổi nếu được ghi lại | Lần đọc document nguồn có thể thấy giá trị mới |
-| Tăng trưởng dữ liệu | Làm phình document gốc | Tăng số document, root thường nhỏ |
-| Tranh chấp ghi | Nhiều tác nhân sửa cùng root có thể xung đột CAS | Writer của các document tách biệt ít đụng cùng CAS |
-| TTL | Cùng TTL của root | Mỗi document có expiry riêng |
-| Truy vấn liên quan | Đọc qua đường dẫn JSON, array index khi cần | KV lấy theo key hoặc SQL++ JOIN ON KEYS |
+| Reading related data | One root read is usually sufficient | Usually requires extra key reads or JOIN queries |
+| Writing multiple related fields | Can happen in one document mutation | Requires multi-document coordination if changed together |
+| Lifecycle | Bound to the root | Can be independent |
+| Shared data | May be duplicated across many roots | One source document can be referenced from many places |
+| Source data changes | Embedded copy only updates if rewritten | Reading source document can return latest values |
+| Data growth | Bloats the root document | Increases document count; root stays small |
+| Write contention | Multiple actors editing the same root can hit CAS conflicts | Writers to separate documents rarely hit the same CAS |
+| TTL | Shares the root's TTL | Each document has its own expiry |
+| Related queries | Read via JSON paths, array index if needed | KV fetch by key or SQL++ JOIN ON KEYS |
 
-Đừng chọn theo ý nghĩ “NoSQL luôn nhúng” hoặc “chuẩn hóa dữ liệu luôn tốt hơn”. Couchbase hỗ trợ **cả hai**, thậm chí dùng đồng thời trong một document.
+Do not choose based on dogma like "NoSQL always embeds" or "normalization is always better." Couchbase supports **both**, even simultaneously within the same document.
 
-## 3. Quy trình quyết định embed hay reference
+## 3. Decision Process: Embed vs. Reference
 
-Trước khi tạo class Java, liệt kê **các thao tác thực tế**. Ví dụ:
+Before creating Java classes, list **actual operations**. For example:
 
-| Mẫu truy cập | Dữ liệu cần | Gợi ý ban đầu |
+| Access Pattern | Required Data | Initial Recommendation |
 | --- | --- | --- |
-| Xem chi tiết đơn đã chốt | Order, danh sách dòng, địa chỉ giao lúc mua, số tiền | Nhúng các giá trị đã chốt vào Order |
-| Xem thông tin khách hàng hiện tại | Customer và thông tin liên hệ mới nhất | Tham chiếu `customerId` |
-| Xem tên/giá Product trong catalog | Product hiện hành | Document Product độc lập |
-| Chốt giá đơn hàng | Giá và tên tại thời điểm mua | Nhúng **snapshot** trong OrderLine |
-| Ghi nhận thay đổi tồn kho | Số lượng khả dụng của Product | Inventory là document/aggregate riêng |
-| Danh sách đánh giá sản phẩm | Có thể rất nhiều Review | Review riêng, lọc theo `productId` |
-| Báo cáo đơn theo khách | Nhiều Order theo `customerId`, có phân trang | Order riêng, index theo customerId/thời gian |
+| View confirmed order details | Order, line list, shipping address at purchase, amounts | Embed confirmed values inside Order |
+| View current customer details | Customer and latest contact info | Reference `customerId` |
+| View Product name/price in catalog | Current Product | Independent Product document |
+| Lock in order line pricing | Price and name at purchase time | Embed **snapshot** in OrderLine |
+| Record stock changes | Available quantity of Product | Inventory as a separate document/aggregate |
+| Product review list | Potentially huge number of Reviews | Separate Review, filtered by `productId` |
+| Customer order report | Many Orders by `customerId`, paginated | Separate Order, indexed by customerId/time |
 
-Sau khi liệt kê workload, áp dụng các câu hỏi theo thứ tự:
+After listing the workload, apply these questions in order:
 
-1. **Tính nhất quán:** các field có phải thay đổi cùng nhau để giữ bất biến không? Nếu có, ưu tiên cùng aggregate và cân nhắc cùng document.
-2. **Vòng đời:** thành phần con có còn ý nghĩa khi root bị xóa không, và có ai cập nhật nó độc lập không?
-3. **Mức độ đọc cùng:** màn hình có thường cần cả root và dữ liệu con không? Bao nhiêu lượt KV/SQL++ sẽ tiết kiệm được khi nhúng?
-4. **Giới hạn tăng trưởng:** mảng/object có số phần tử tối đa đáng tin cậy không? Document có thể lớn đến mức tốn băng thông hoặc gần giới hạn kích thước không?
-5. **Mức độ dùng chung:** một thông tin có được nhiều root cùng tham chiếu không? Nếu sao chép, ai chịu trách nhiệm đồng bộ?
-6. **Cạnh tranh ghi:** nhiều request có đồng thời sửa những phần khác nhau của cùng document không? Embedding có tạo **hot document** không?
-7. **Lịch sử và tính mới:** cần bản chụp tại thời điểm giao dịch hay giá trị mới nhất ở nguồn? Hai yêu cầu này đôi khi phải lưu cả snapshot lẫn reference.
-8. **Retention/TTL:** dữ liệu con có thời hạn sống, quyền truy cập hoặc chính sách xóa khác root không?
+1. **Consistency:** must fields change together to uphold invariants? If yes, favor the same aggregate and consider the same document.
+2. **Lifecycle:** does the child component still make sense if the root is deleted, and does anything update it independently?
+3. **Co-reading:** does the screen usually need both root and child data? How many KV/SQL++ round-trips does embedding save?
+4. **Growth bounds:** does the array/object have a reliable upper bound on element count? Could the document grow large enough to waste bandwidth or approach size limits?
+5. **Sharing scope:** is a piece of data referenced by many roots? If duplicated, who owns synchronization?
+6. **Write contention:** do concurrent requests modify different parts of the same document? Would embedding create a **hot document**?
+7. **History vs. freshness:** do you need a point-in-time snapshot or the latest source value? Sometimes both a snapshot and a reference must be stored.
+8. **Retention/TTL:** does child data have a different lifespan, access control, or deletion policy than the root?
 
-**Quy tắc thực hành:** nhúng **dữ liệu con hữu hạn và thuộc cùng vòng đời**; tham chiếu **thực thể độc lập, dùng chung hoặc có tăng trưởng/ghi lớn**. Quy tắc này là điểm khởi đầu, phải kiểm chứng bằng số liệu.
+**Practical rule:** embed **bounded child data sharing the same lifecycle**; reference **independent, shared, or high-growth/high-write-contention entities**. This rule is a starting point that must be verified with metrics.
 
-## 4. Trường hợp cần nhúng: value object, dòng hàng và snapshot
+## 4. When to Embed: Value Objects, Order Lines, and Snapshots
 
-### 4.1. Value object được đọc và ghi cùng root
+### 4.1. Value Objects Read and Written with the Root
 
-Địa chỉ giao hàng đã chốt của một Order thường được nhúng:
+The confirmed shipping address of an `Order` is typically embedded:
 
 ~~~json
 {
   "shipping_address": {
     "recipient": "Minh",
     "phone_last4": "1234",
-    "city": "Hồ Chí Minh",
-    "detail": "Số 10, đường A"
+    "city": "Ho Chi Minh City",
+    "detail": "10 Street A"
   }
 }
 ~~~
 
-Địa chỉ giao hàng của **đơn đã chốt** là một sự kiện lịch sử. Khi khách đổi địa chỉ mặc định trên hồ sơ, đơn cũ vẫn cần giữ nơi giao đã xác nhận. Vì vậy, thay vì chỉ tham chiếu `customer.addressId`, Order có thể giữ snapshot phù hợp với nghiệp vụ, đồng thời lưu `customerId` để tra cứu hồ sơ khách hiện hành khi cần.
+The shipping address of a **confirmed order** is a historical fact. When a customer changes their default profile address, old orders must retain the confirmed delivery destination. Thus, rather than referencing `customer.addressId` alone, `Order` can store a business-appropriate snapshot while keeping `customerId` to look up the current customer profile when needed.
 
-Một đối tượng `ShippingAddress` lồng trong Order không cần `@Document`, `@Id` hay repository riêng nếu nó chỉ sống cùng Order.
+A `ShippingAddress` object nested inside `Order` needs no `@Document`, `@Id`, or separate repository if it only lives with `Order`.
 
-### 4.2. Dòng hàng thường là thành phần của Order
+### 4.2. Order Lines Are Usually Part of Order
 
-Giả sử mỗi đơn có tối đa 50 dòng, và khi thay đổi dòng, tổng tiền cần đồng bộ. Nhúng `List<OrderLine>` thường hợp lý:
+Suppose each order has at most 50 lines, and modifying lines requires keeping the total amount in sync. Embedding `List<OrderLine>` is usually sensible:
 
 ~~~json
 {
   "lines": [
     {
       "productId": "product::coffee250",
-      "productNameAtPurchase": "Cà phê 250 g",
+      "productNameAtPurchase": "Coffee 250 g",
       "unitPriceVnd": 150000,
       "quantity": 2
     },
     {
       "productId": "product::cup01",
-      "productNameAtPurchase": "Ly sứ",
+      "productNameAtPurchase": "Ceramic Mug",
       "unitPriceVnd": 50000,
       "quantity": 1
     }
@@ -164,25 +164,25 @@ Giả sử mỗi đơn có tối đa 50 dòng, và khi thay đổi dòng, tổng
 }
 ~~~
 
-`productId` vẫn là **tham chiếu tới Product hiện tại**, nhưng `productNameAtPurchase` và `unitPriceVnd` là **snapshot đã chốt**. Khi catalog thay tên hoặc tăng giá, dữ liệu đơn cũ không bị thay đổi vô ý. Điều này minh họa **nhúng và tham chiếu hoàn toàn có thể kết hợp**.
+`productId` remains a **reference to the current Product**, whereas `productNameAtPurchase` and `unitPriceVnd` are **locked-in snapshots**. When the catalog changes a name or raises a price, past order data is not unintentionally altered. This demonstrates that **embedding and referencing can easily be combined**.
 
-### 4.3. Snapshot không phải bản sao cần đồng bộ mãi
+### 4.3. A Snapshot Is Not a Copy Requiring Perpetual Sync
 
-Cần phân loại rõ từng field được nhân bản:
+Clearly classify every duplicated field:
 
-- **Snapshot lịch sử:** giá lúc mua, tên hàng ghi trên hóa đơn, địa chỉ giao lúc chốt. Chủ ý **không cập nhật** khi dữ liệu nguồn thay đổi.
-- **Bản sao phục vụ đọc (denormalized read copy):** tên khách hiện hành hiển thị ở danh sách đơn. Có thể phải cập nhật theo sự kiện, chấp nhận độ trễ hoặc đọc trực tiếp từ Customer.
-- **Nguồn sự thật:** Product giữ giá hiện hành; Inventory giữ lượng tồn; Customer giữ thông tin hồ sơ. Nếu nhiều nơi đều được sửa tùy ý, dễ phát sinh dữ liệu mâu thuẫn.
+- **Historical snapshot:** purchase price, item name on invoice, confirmed shipping address. Intentionally **not updated** when source data changes.
+- **Denormalized read copy:** current customer name shown in an order list. May require event-driven updates, tolerating lag, or reading directly from Customer.
+- **Source of truth:** `Product` owns current price; `Inventory` owns stock count; `Customer` owns profile info. Allowing arbitrary edits in multiple places easily breeds conflicting data.
 
-Việc đặt tên field có hậu tố `AtPurchase`, `AtCheckout` hoặc `Snapshot` giúp diễn đạt chính sách; đây là quy ước ứng dụng, không phải annotation Couchbase.
+Naming fields with suffixes like `AtPurchase`, `AtCheckout`, or `Snapshot` expresses the policy; this is an application convention, not a Couchbase annotation.
 
-## 5. Trường hợp cần tham chiếu: thực thể độc lập, dùng chung, tăng trưởng lớn
+## 5. When to Reference: Independent, Shared, and High-Growth Entities
 
-### 5.1. Product và Customer
+### 5.1. Product and Customer
 
-Catalog Product có vòng đời và quy tắc chỉnh sửa độc lập với Order. Một Product có thể được hàng nghìn Order tham chiếu; không hợp lý nếu mọi thay đổi giá hiện hành buộc cập nhật toàn bộ Order. Tương tự, Customer có nhiều Order và quản lý quyền truy cập, chính sách xóa/thông tin cá nhân riêng.
+The `Product` catalog has an independent lifecycle and editing rules from `Order`. One `Product` can be referenced by thousands of `Order`s; having every current-price change rewrite every `Order` makes no sense. Likewise, a `Customer` has many `Order`s and manages its own access controls, deletion policies, and personal data.
 
-Document Order vì vậy có thể lưu:
+An `Order` document can therefore store:
 
 ~~~json
 {
@@ -193,52 +193,52 @@ Document Order vì vậy có thể lưu:
 }
 ~~~
 
-**Không có foreign key tự động:** Couchbase không chặn bạn lưu `customerId` sai hoặc trỏ tới document đã bị xóa. Ứng dụng phải chọn một trong các cách xử lý: kiểm tra tồn tại khi ghi, lưu snapshot đủ cho lịch sử, **soft-delete** thực thể nguồn, hiển thị “không còn tồn tại”, hoặc có quy trình dọn tham chiếu.
+**No automatic foreign keys:** Couchbase does not prevent you from saving an invalid `customerId` or one pointing to a deleted document. The application must choose a handling strategy: validate existence on write, keep sufficient history snapshots, **soft-delete** source entities, display "no longer exists," or run reference cleanup jobs.
 
-### 5.2. Review, sự kiện và dữ liệu không có giới hạn trên
+### 5.2. Reviews, Events, and Unbounded Data
 
-Một Product có thể có rất nhiều Review. Nếu nhúng mọi Review vào mảng `product.reviews`:
+A `Product` can accumulate a vast number of `Review`s. Embedding all `Review`s in a `product.reviews` array causes:
 
-- Kích thước document tăng theo số Review.
-- Mỗi lần đọc Product phải xử lý body lớn dù màn hình chỉ cần tên/giá.
-- Nhiều người đánh giá đồng thời dễ cùng ghi vào một document, tạo xung đột CAS.
-- Phân trang, giữ/xóa đánh giá và kiểm soát quyền sửa riêng khó hơn.
+- Document size to grow with review count.
+- Every `Product` read to process a huge body even when the screen only needs name/price.
+- Concurrent reviewers to write to the same document, causing CAS conflicts.
+- Harder pagination, review retention/deletion, and per-author edit controls.
 
-Nên lưu `Review` thành document riêng với `productId` là field tham chiếu, thiết kế index theo `productId`, thời gian và trạng thái duyệt. Có thể lưu **tóm tắt** như số lượng/rating trung bình trong Product dưới dạng read model, nhưng phải quy định cơ chế tính lại và chấp nhận độ trễ.
+Store `Review` as a separate document with a `productId` reference field, and design indexes on `productId`, timestamp, and moderation status. You can store a **summary** such as review count or average rating on `Product` as a read model, provided you define the recomputation mechanism and accept lag.
 
-### 5.3. Inventory và các workflow cạnh tranh ghi
+### 5.3. Inventory and High-Contention Workflows
 
-Inventory cần bảo vệ invariant không bán vượt số lượng khả dụng, thường được nhiều đơn cập nhật đồng thời. Nếu nhúng tồn kho vào Product hay Order, nhiều luồng sẽ cùng sửa một root không phù hợp. Tách aggregate/document Inventory cho phép tối ưu đường ghi riêng; phối hợp với Order có thể dùng transaction đa document hoặc reservation/workflow bù tùy yêu cầu.
+`Inventory` must uphold the invariant of never overselling available stock and is frequently updated concurrently by many orders. Embedding stock into `Product` or `Order` forces unrelated flows onto one unsuitable root. Separating the `Inventory` aggregate/document lets you optimize its write path; coordination with `Order` can use multi-document transactions or reservations/compensating workflows depending on requirements.
 
-**Không tách chỉ vì có quan hệ tham chiếu:** một `OrderLine` luôn được sửa cùng Order, không có vòng đời riêng và số lượng hữu hạn vẫn có thể nhúng dù nó chứa `productId`.
+**Do not split merely because a reference exists:** an `OrderLine` that always changes with `Order`, has no separate lifecycle, and is bounded in count can still be embedded even though it holds `productId`.
 
-## 6. Thiết kế document key và nơi lưu
+## 6. Designing Document Keys and Storage Locations
 
-Couchbase tổ chức dữ liệu bằng **bucket, scope, collection**. Document key là duy nhất **trong collection**; key giống nhau có thể tồn tại ở các collection khác. Ví dụ minh họa dưới cùng bucket `shop`:
+Couchbase organizes data by **bucket, scope, collection**. Document keys are unique **within a collection**; identical keys can exist in different collections. Illustrative examples under bucket `shop`:
 
-| Keyspace | Document key | Chức năng |
+| Keyspace | Document Key | Purpose |
 | --- | --- | --- |
-| `shop.sales.orders` | `order::2026::00125` | Root Order với các giá trị con |
-| `shop.crm.customers` | `customer::u100` | Hồ sơ khách hàng |
-| `shop.catalog.products` | `product::coffee250` | Thông tin sản phẩm hiện tại |
-| `shop.catalog.reviews` | `review::01J...` | Review độc lập, có `productId` |
-| `shop.stock.inventory` | `stock::coffee250` | Số lượng và reservation theo thiết kế |
+| `shop.sales.orders` | `order::2026::00125` | `Order` root with child values |
+| `shop.crm.customers` | `customer::u100` | Customer profile |
+| `shop.catalog.products` | `product::coffee250` | Current product info |
+| `shop.catalog.reviews` | `review::01J...` | Independent review with `productId` |
+| `shop.stock.inventory` | `stock::coffee250` | Stock counts and reservations per design |
 
-Các key trên chỉ là quy ước ví dụ. Có thể dùng UUID/ULID hoặc khóa miền đã chuẩn hóa; chọn ID **ổn định**, đủ duy nhất, tránh chứa bí mật hoặc dữ liệu nhạy cảm, không đổi theo tên hiển thị. Khi tham chiếu giữa collection, biết **key thôi chưa đủ** nếu ứng dụng không biết collection của đích; phải quy định nơi tra cứu hoặc lưu thêm kiểu/thông tin định tuyến khi thực sự cần.
+The keys above are illustrative conventions. You can use UUID/ULID or normalized domain keys; pick **stable**, sufficiently unique IDs that avoid secrets or sensitive data and do not change when display names change. When referencing across collections, knowing the **key alone is not enough** if the application does not know the target collection; standardize lookup locations or store type/routing metadata when genuinely needed.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Document key:** được truy cập bằng `@Id` và KV.
-- **Field tham chiếu:** như `customerId` hay `productId` nằm trong JSON; không biến thành liên kết bắt buộc chỉ vì chứa chuỗi trông giống key.
-- **Đường dẫn SQL++:** dùng đúng `bucket.scope.collection` và tên field thực tế khi truy vấn.
+- **Document key:** accessed via `@Id` and KV.
+- **Reference field:** fields like `customerId` or `productId` in JSON; they do not become enforced links merely because they contain key-like strings.
+- **SQL++ path:** use the exact `bucket.scope.collection` and actual field names when querying.
 
-Không dùng `@Id` cho mỗi `OrderLine` lồng trong Order nếu không chủ định lưu riêng một document. Một phần tử trong mảng có thể có `lineId` **nghiệp vụ** để sửa đúng phần tử, nhưng `lineId` đó không trở thành Couchbase document key độc lập.
+Do not put `@Id` on each nested `OrderLine` inside `Order` if you do not intend to save separate documents. An array element can carry a **domain** `lineId` to target edits to that element, but that `lineId` does not become an independent Couchbase document key.
 
-## 7. Ánh xạ bằng Spring Data Couchbase
+## 7. Mapping with Spring Data Couchbase
 
-Ví dụ sau ánh xạ **Order là root**, **ShippingAddress và OrderLine được nhúng**, **Customer và Product được tham chiếu bằng chuỗi ID**. Bucket `shop` được cấu hình từ kết nối; annotation scope/collection chọn nơi lưu entity.
+The example below maps **Order as root**, **ShippingAddress and OrderLine as embedded**, and **Customer and Product referenced by string IDs**. Bucket `shop` is configured at the connection layer; scope/collection annotations select where the entity lives.
 
-### 7.1. Entity Order.java
+### 7.1. Order.java Entity
 
 ~~~java
 package com.example.shop.sales;
@@ -266,7 +266,7 @@ public class Order {
     private Long version;
 
     @Field
-    private String customerId;  // document key của Customer, không tự JOIN
+    private String customerId;  // Customer document key, not auto-JOINed
 
     @Field("shipping_address")
     private ShippingAddress shippingAddress;
@@ -288,7 +288,7 @@ public class Order {
     public Order(String id, String customerId, ShippingAddress address) {
         if (id == null || id.isBlank() ||
                 customerId == null || customerId.isBlank() || address == null) {
-            throw new IllegalArgumentException("Thiếu thông tin đơn hàng");
+            throw new IllegalArgumentException("Missing order information");
         }
         this.id = id;
         this.customerId = customerId;
@@ -298,10 +298,10 @@ public class Order {
 
     public void addLine(OrderLine line) {
         if (!"DRAFT".equals(status)) {
-            throw new IllegalStateException("Không thể sửa đơn đã chốt");
+            throw new IllegalStateException("Cannot modify confirmed order");
         }
         if (line == null || lines.size() >= 50) {
-            throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order line");
         }
         long lineTotal = Math.multiplyExact(
             line.getUnitPriceVnd(), line.getQuantity()
@@ -317,9 +317,9 @@ public class Order {
 }
 ~~~
 
-`@Version` giữ CAS metadata để Spring Data phát hiện ghi đồng thời. `@Id` giữ document key; `@Field` điều khiển JSON body. `customerId` được lưu như chuỗi bình thường, nên việc load Order không tự gọi repository Customer.
+`@Version` holds CAS metadata so Spring Data detects concurrent writes. `@Id` holds the document key; `@Field` controls the JSON body. `customerId` is saved as a plain string, so loading `Order` does not automatically invoke the `Customer` repository.
 
-### 7.2. Các value object được nhúng
+### 7.2. Embedded Value Objects
 
 ~~~java
 package com.example.shop.sales;
@@ -342,7 +342,7 @@ public class ShippingAddress {
         if (recipient == null || recipient.isBlank() ||
                 city == null || city.isBlank() ||
                 detail == null || detail.isBlank()) {
-            throw new IllegalArgumentException("Địa chỉ không hợp lệ");
+            throw new IllegalArgumentException("Invalid address");
         }
         this.recipient = recipient;
         this.city = city;
@@ -372,7 +372,7 @@ public class OrderLine {
                 productNameAtPurchase == null ||
                 productNameAtPurchase.isBlank() ||
                 unitPriceVnd < 0 || quantity <= 0) {
-            throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order line");
         }
         this.productId = productId;
         this.productNameAtPurchase = productNameAtPurchase;
@@ -386,11 +386,11 @@ public class OrderLine {
 }
 ~~~
 
-Trong dự án Java thật, đặt hai lớp `public` trên vào **hai tệp `.java` tương ứng**. Có thể dùng record/immutable value object nếu phiên bản mapper xử lý được constructor; nên xác minh vòng ghi–đọc trên Couchbase thật.
+In a real Java project, place these two `public` classes in **two separate `.java` files**. You can use records or immutable value objects if your mapper version handles their constructors; verify write–read round-trips against real Couchbase.
 
-### 7.3. Document JSON của Order
+### 7.3. Order JSON Document
 
-Một đơn hai dòng được lưu dưới key `order::2026::00125` trong `shop.sales.orders`:
+A two-line order stored under key `order::2026::00125` in `shop.sales.orders`:
 
 ~~~json
 {
@@ -398,19 +398,19 @@ Một đơn hai dòng được lưu dưới key `order::2026::00125` trong `shop
   "customerId": "customer::u100",
   "shipping_address": {
     "recipient": "Minh",
-    "city": "Hồ Chí Minh",
-    "detail": "Số 10, đường A"
+    "city": "Ho Chi Minh City",
+    "detail": "10 Street A"
   },
   "lines": [
     {
       "productId": "product::coffee250",
-      "productNameAtPurchase": "Cà phê 250 g",
+      "productNameAtPurchase": "Coffee 250 g",
       "unitPriceVnd": 150000,
       "quantity": 2
     },
     {
       "productId": "product::cup01",
-      "productNameAtPurchase": "Ly sứ",
+      "productNameAtPurchase": "Ceramic Mug",
       "unitPriceVnd": 50000,
       "quantity": 1
     }
@@ -421,11 +421,11 @@ Một đơn hai dòng được lưu dưới key `order::2026::00125` trong `shop
 }
 ~~~
 
-`_class` có thể được thêm bởi mapping mặc định để nhận biết loại entity, tùy cấu hình. `id` và `version` là key/CAS metadata, không cần nằm trong body. `ShippingAddress` và `OrderLine` là các object JSON con, trong khi `customerId`/`productId` trỏ đến document độc lập.
+`_class` may be added by default mapping to identify the entity type, depending on configuration. `id` and `version` are key/CAS metadata and do not need to appear in the body. `ShippingAddress` and `OrderLine` are nested JSON objects, while `customerId`/`productId` point to independent documents.
 
-## 8. Repository: load root trước, tham chiếu khi thật sự cần
+## 8. Repositories: Load the Root First, Dereference When Truly Needed
 
-Khai báo repository:
+Repository declarations:
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -437,36 +437,36 @@ public interface ProductRepository extends CouchbaseRepository<Product, String> 
 }
 ~~~
 
-`Product` ở đây là một entity riêng được ánh xạ đến `shop.catalog.products`, có `@Id`, `displayName`, `currentPriceVnd` và các getter tương ứng.
+Here `Product` is a separate entity mapped to `shop.catalog.products`, with `@Id`, `displayName`, `currentPriceVnd`, and corresponding getters.
 
-### Đọc Order khi biết key
+### Reading Order by Known Key
 
 ~~~java
 Order order = orderRepository.findById("order::2026::00125")
     .orElseThrow();
 ~~~
 
-Đây thường là truy cập **KV theo ID**, không đòi secondary index trên `customerId` hoặc `lines.productId`. Các object lồng trong Order được ánh xạ cùng với root. Trường chuỗi `customerId` vẫn chỉ chứa key.
+This is normally a **KV lookup by ID**, requiring no secondary index on `customerId` or `lines.productId`. Nested objects inside `Order` are mapped along with the root. The string field `customerId` still holds only the key.
 
-### Đọc Product để tạo snapshot đúng thời điểm
+### Reading Product to Capture a Point-in-Time Snapshot
 
-Ví dụ service thêm dòng dựa trên Product hiện tại:
+Example service adding a line based on the current `Product`:
 
 ~~~java
 public Order addProduct(
         String orderId, String productId, int quantity) {
     if (quantity <= 0) {
-        throw new IllegalArgumentException("Số lượng phải dương");
+        throw new IllegalArgumentException("Quantity must be positive");
     }
 
     Product product = productRepository.findById(productId)
         .orElseThrow(() ->
-            new IllegalArgumentException("Không tìm thấy Product")
+            new IllegalArgumentException("Product not found")
         );
 
     Order order = orderRepository.findById(orderId)
         .orElseThrow(() ->
-            new IllegalArgumentException("Không tìm thấy Order")
+            new IllegalArgumentException("Order not found")
         );
 
     order.addLine(new OrderLine(
@@ -479,29 +479,29 @@ public Order addProduct(
 }
 ~~~
 
-Trong code trên, lấy Product theo key để tạo **snapshot** trong OrderLine. `save(order)` không tự lưu Product và cũng không tạo transaction với Product. Giá có thể bị sửa trong catalog ngay sau khi đọc; hệ thống thật phải xác định thời điểm khóa giá, chính sách xác nhận lại giá khi checkout và cách xử lý thay đổi đồng thời.
+In the code above, fetching `Product` by key creates a **snapshot** inside `OrderLine`. `save(order)` does not automatically save `Product` and does not form a transaction with `Product`. Prices in the catalog could change right after reading; a production system must define when prices lock, re-validation policies at checkout, and how concurrent changes are handled.
 
-**Không giả định reference là quan hệ ORM tự động:** thêm `Product product` làm field trong Order có thể khiến mapper **nhúng object Product** vào JSON, trừ khi bạn chủ động xây cơ chế reference riêng. Với cách lưu key, hãy khai báo `String productId` rõ ràng và nạp Product ở service/read model khi cần.
+**Do not assume a reference is an automatic ORM relation:** adding `Product product` as a field on `Order` may cause the mapper to **embed the Product object** into JSON unless you explicitly build a custom referencing mechanism. When storing keys, declare `String productId` explicitly and load `Product` in the service or read model when needed.
 
-## 9. Truy xuất dữ liệu tham chiếu: KV, SQL++ và tránh N+1
+## 9. Retrieving Referenced Data: KV, SQL++, and Avoiding N+1
 
-### 9.1. Lấy từng document theo key
+### 9.1. Fetching Individual Documents by Key
 
-Khi mở chi tiết Order, có thể chỉ cần snapshot của dòng hàng, hoàn toàn không phải đọc Product. Khi màn hình cần trạng thái còn bán của Product, service có thể lấy các `productId` cần thiết từ Order và gọi repository/SDK KV.
+When opening `Order` details, the line snapshots may suffice without reading `Product` at all. When a screen needs `Product`'s live availability status, the service can collect the needed `productId`s from `Order` and call the repository or KV SDK.
 
-Nếu tải danh sách 20 đơn, mỗi đơn 10 dòng, việc gọi KV tuần tự cho 200 tham chiếu có thể gây **N+1 reads** và độ trễ lớn. Cách giảm chi phí:
+If loading a list of 20 orders with 10 lines each, calling KV sequentially for 200 references causes **N+1 reads** and high latency. Ways to reduce cost:
 
-- Chỉ tải Product khi màn hình cần dữ liệu hiện tại.
-- Loại khóa trùng (`distinct productId`) để tránh tải cùng Product nhiều lần.
-- Dùng truy cập đồng thời **có giới hạn** hoặc cơ chế đa truy xuất KV phù hợp ở SDK; không mở vô hạn request.
-- Cache thông tin catalog có chính sách hết hạn, invalidation và quyền truy cập rõ ràng.
-- Khi cần hàng loạt kết quả theo filter, cân nhắc SQL++/read model thay vì chuỗi gọi KV nhỏ.
+- Only load `Product` when the screen needs live data.
+- Deduplicate keys (`distinct productId`) to avoid fetching the same `Product` repeatedly.
+- Use **bounded** concurrent access or appropriate SDK multi-key KV retrieval; never launch unbounded requests.
+- Cache catalog data with explicit expiration, invalidation, and access policies.
+- When needing bulk filtered results, consider SQL++ or a read model instead of many tiny KV calls.
 
-Reactive repository/template có thể hỗ trợ tổ chức I/O không chặn và giới hạn concurrency, nhưng **không giảm số document bắt buộc phải đọc** hay tự giải quyết consistency.
+Reactive repositories/templates help orchestrate non-blocking I/O and bound concurrency, but **they do not reduce the number of documents that must be read** or solve consistency automatically.
 
-### 9.2. JOIN ON KEYS qua các collection
+### 9.2. JOIN ON KEYS Across Collections
 
-Couchbase SQL++ có **lookup JOIN** bằng document key. Giả sử `shop.sales.orders` và `shop.crm.customers` thuộc những collection mà tài khoản truy vấn có quyền:
+Couchbase SQL++ provides **lookup JOINs** by document key. Assume `shop.sales.orders` and `shop.crm.customers` are collections the query user can access:
 
 ~~~sql
 SELECT META(o).id AS orderId,
@@ -514,16 +514,16 @@ LEFT JOIN `shop`.`crm`.`customers` AS c
 ON KEYS o.customerId;
 ~~~
 
-- `USE KEYS $orderId` chọn Order gốc theo key đã biết.
-- `LEFT JOIN ... ON KEYS o.customerId` tra cứu Customer bằng key được lưu trong Order.
-- `LEFT JOIN` giữ hàng Order kể cả khi Customer bị thiếu; `currentCustomerName` khi đó có thể không có giá trị.
-- Kết quả là **projection cho việc đọc**; không mặc nhiên thành entity `Order` đầy đủ. Nếu viết `@Query` của Spring Data để materialize entity, phải chọn đúng field và metadata ID/type mà mapper yêu cầu.
+- `USE KEYS $orderId` selects the root `Order` by known key.
+- `LEFT JOIN ... ON KEYS o.customerId` looks up `Customer` using the key stored in `Order`.
+- `LEFT JOIN` preserves the `Order` row even if `Customer` is missing; `currentCustomerName` may then have no value.
+- The result is a **read projection**; it does not automatically become a full `Order` entity. If writing a Spring Data `@Query` to materialize entities, you must select the exact fields and ID/type metadata required by the mapper.
 
-JOIN có thể tiện nhưng không miễn phí: server vẫn cần tra cứu document đích, quyền truy cập các collection và bộ nhớ/CPU thực thi query. Với những thao tác chỉ có một ID đã biết, KV trực tiếp thường đơn giản hơn. Khi không có tham chiếu hợp lệ, chọn quy tắc hiển thị hoặc báo lỗi thay vì bỏ qua dữ liệu âm thầm.
+JOINs can be convenient but are not free: the server still fetches target documents, checks collection permissions, and consumes CPU/memory during execution. For single-ID lookups, direct KV is usually simpler. When a target reference is missing, decide on display rules or error handling rather than silently dropping data.
 
-### 9.3. Tìm tất cả Order của Customer
+### 9.3. Finding All Orders for a Customer
 
-Tìm theo **field tham chiếu** `customerId` là một truy vấn theo thuộc tính JSON, nên thường cần secondary index:
+Filtering by a **reference field** like `customerId` is a JSON-attribute query, so it typically needs a secondary index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
@@ -541,11 +541,11 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Truy vấn danh sách cần index trên trường **của Order**; một câu `get(Customer)` theo key không cần index `customerId`. Kiểm tra `EXPLAIN` và số liệu thật trước khi chọn thêm index; mỗi index có chi phí cập nhật, lưu trữ và vận hành.
+The list query needs an index on fields **of Order**; a `get(Customer)` by key needs no `customerId` index. Check `EXPLAIN` and real metrics before adding indexes; every index incurs update, storage, and operational costs.
 
-### 9.4. Tham chiếu trong mảng
+### 9.4. References Inside Arrays
 
-Khi cần tìm đơn có một dòng tham chiếu Product cụ thể:
+When finding orders with a line referencing a specific `Product`:
 
 ~~~sql
 SELECT META(o).id AS orderId, o.status
@@ -554,7 +554,7 @@ WHERE ANY line IN o.lines
       SATISFIES line.productId = $productId END;
 ~~~
 
-Với truy vấn thường xuyên, cân nhắc array index:
+For frequent queries, consider an array index:
 
 ~~~sql
 CREATE INDEX ix_orders_line_product
@@ -562,118 +562,118 @@ ON `shop`.`sales`.`orders`
 (DISTINCT ARRAY line.productId FOR line IN lines END);
 ~~~
 
-Không tạo index chỉ vì field tồn tại. Xem planner có sử dụng index, đo latency, chi phí ghi và cân nhắc liệu chức năng có cần một read model danh sách đơn theo Product hay không.
+Do not create an index solely because the field exists. Check whether the planner uses the index, measure latency and write overhead, and consider whether the feature needs a dedicated read model of orders per `Product`.
 
-## 10. Tính nhất quán: giá trị nhúng và document được tham chiếu
+## 10. Consistency: Embedded Values vs. Referenced Documents
 
-### 10.1. Thay đổi cùng một document
+### 10.1. Changing the Same Document
 
-Nếu thêm `OrderLine` và cập nhật `total_amount_vnd` trong một lần `save(order)`, body mới được ghi như một document. Khi có hai request đồng thời sửa Order:
+If you add an `OrderLine` and update `total_amount_vnd` in a single `save(order)`, the new body is written as one document. When two requests modify `Order` concurrently:
 
-1. Cả hai đọc Order cùng CAS.
-2. Request A thêm dòng, ghi thành công.
-3. Request B cố ghi dựa trên CAS cũ và có thể nhận `OptimisticLockingFailureException` nếu dùng `@Version`.
+1. Both read `Order` with the same CAS.
+2. Request A adds a line and writes successfully.
+3. Request B tries to write using the stale CAS and receives `OptimisticLockingFailureException` if `@Version` is present.
 
-Cách xử lý là **đọc lại, kiểm tra lại bất biến và thử lại cả thao tác nghiệp vụ** với giới hạn retry; không gọi lại `save` trên snapshot cũ. Tránh lặp side effect như trừ tiền hoặc gửi email trong đoạn có thể retry.
+The fix is to **re-read, re-check invariants, and retry the entire business operation** with a retry cap; do not re-call `save` on the stale snapshot. Avoid repeating side effects like charging payments or sending emails inside retryable sections.
 
-### 10.2. Thay đổi nhiều document
+### 10.2. Changing Multiple Documents
 
-Khi xác nhận đơn và giữ tồn kho, Order và Inventory độc lập. Có hai chiến lược chính:
+When confirming an order and reserving stock, `Order` and `Inventory` are independent. Two main strategies exist:
 
-| Chiến lược | Phù hợp khi | Cần kiểm soát |
+| Strategy | Suitable When | Must Control |
 | --- | --- | --- |
-| **Transaction đa document** | Bắt buộc commit nguyên tử Order và các document Inventory liên quan | Cấu hình transaction, CAS/lock contention, retry và độ trễ |
-| **Reservation/workflow** | Có thể có trạng thái `PENDING` và xử lý nhiều bước | Idempotency, timeout, hủy giữ hàng, bù trừ, tái xử lý event |
+| **Multi-document transaction** | Atomic commit of `Order` and related `Inventory` documents is mandatory | Transaction config, CAS/lock contention, retries, and latency |
+| **Reservation/workflow** | A `PENDING` state and multi-step processing are acceptable | Idempotency, timeouts, reservation release, compensation, event replay |
 
-Couchbase có transaction nhiều document; Spring Data Couchbase hỗ trợ tham gia transaction theo cấu hình phù hợp. Nhưng không nên biến mọi quan hệ reference thành một transaction: chỉ phối hợp khi **bất biến nghiệp vụ** yêu cầu. Việc `orderRepository.save(order)` rồi `inventoryRepository.save(inventory)` liên tiếp **không tự bảo đảm nguyên tử**.
+Couchbase supports multi-document transactions; Spring Data Couchbase supports participating in transactions with proper configuration. However, do not turn every reference relationship into a transaction: coordinate only when **business invariants** demand it. Calling `orderRepository.save(order)` followed by `inventoryRepository.save(inventory)` **does not automatically ensure atomicity**.
 
-### 10.3. Độ tươi của SQL++ và KV
+### 10.3. Freshness of SQL++ vs. KV
 
-KV theo key và query dùng secondary index có cơ chế quan sát dữ liệu khác nhau. Sau khi ghi một Order, SQL++ lọc theo `customerId` có thể chưa nhìn thấy document mới ngay nếu scan consistency mặc định cho phép index cập nhật bất đồng bộ. Nếu cần read-your-own-write, cân nhắc đọc theo key hoặc thiết lập mức scan consistency phù hợp, rồi đo tác động tới latency.
+Key-based KV and secondary-index queries observe data differently. After writing an `Order`, a SQL++ query filtering on `customerId` might not see the new document immediately if default scan consistency allows asynchronous index updates. If read-your-own-writes is required, consider key-based reads or setting an appropriate scan consistency level, then measure the latency impact.
 
-### 10.4. Reference bị mất và việc xóa nguồn
+### 10.4. Broken References and Source Deletions
 
-Nếu Product bị xóa nhưng Order còn giữ `productId`, Order không biến mất và reference không tự được sửa. Bởi vậy:
+If `Product` is deleted while `Order` still holds `productId`, `Order` does not disappear and the reference is not repaired automatically. Therefore:
 
-- Với dữ liệu lịch sử, snapshot tên/giá trong Order phải đủ để hiển thị chứng từ mà không cần Product hiện hành.
-- Với dữ liệu đang hoạt động, kiểm tra tồn tại/active status của Product ở thời điểm thực hiện hành động quan trọng.
-- Với Customer/Inventory, chọn **soft-delete**, tombstone hoặc chính sách cleanup có chủ đích khi được phép.
-- Luôn xác định hành vi UI/API khi đích vắng mặt: không tìm thấy, bỏ qua một phần, hoặc hiển thị bản chụp lịch sử.
+- For historical data, snapshots of name/price inside `Order` must suffice to render receipts without needing the live `Product`.
+- For active operations, verify `Product` existence/active status at critical action points.
+- For `Customer`/`Inventory`, choose **soft-delete**, tombstones, or intentional cleanup workflows when permitted.
+- Always define UI/API behavior when the target is absent: not found, partial skip, or render historical snapshot.
 
-## 11. TTL, kích thước document, hot key và vận hành
+## 11. TTL, Document Size, Hot Keys, and Operations
 
-### TTL thuộc về document
+### TTL Belongs to the Document
 
-Nếu giỏ hàng `Cart` chứa các dòng nhúng và có TTL, khi Cart hết hạn thì **toàn bộ document** hết hạn. Một dòng hàng nhúng không có TTL riêng. Nếu một reservation cần hạn 15 phút còn Order phải giữ lâu dài, reservation có thể cần document riêng với expiry độc lập hoặc một cơ chế kiểm tra thời hạn nghiệp vụ.
+If a `Cart` contains embedded lines and has a TTL, when `Cart` expires, **the entire document** expires. An embedded line has no independent TTL. If a reservation needs a 15-minute expiry while `Order` must persist long-term, the reservation may need its own document with independent expiry or a business-level expiration check.
 
-Reference cũng có thể trỏ tới document đã hết hạn: phải xử lý **dangling reference** khi đọc. Không nên áp TTL lên Order cần giữ chứng từ chỉ vì một trong các thành phần con là dữ liệu tạm thời.
+References can also point to expired documents: handle **dangling references** on reads. Do not put a TTL on an `Order` needed for long-term records simply because one child component is temporary.
 
-### Kích thước và tần suất ghi
+### Size and Write Frequency
 
-Một document nhúng nhiều dữ liệu gây:
+A document embedding too much data causes:
 
-- Payload đọc lớn hơn, đặc biệt khi lấy cả root chỉ để hiện vài field.
-- Chi phí chuyển đổi Java/JSON và truyền mạng tăng.
-- Một CAS chung cho các writer làm tăng khả năng conflict.
-- Vấn đề tăng trưởng mảng và giới hạn dung lượng document.
+- Larger read payloads, especially when loading the whole root just to show a few fields.
+- Higher Java/JSON serialization and network transfer costs.
+- Shared CAS across unrelated writers, increasing conflict rates.
+- Unbounded array growth and document size limit issues.
 
-Một thiết kế reference quá mức lại gây nhiều lượt KV, JOIN phức tạp, độ trễ và sự phụ thuộc vào tính sẵn có của các collection khác. Cần đo **p95 latency**, số KV request mỗi API, kích thước document p95/max, số phần tử mảng, tỷ lệ CAS conflict, chi phí index và throughput ghi.
+Over-referencing, on the other hand, causes many KV round-trips, complex JOINs, higher latency, and availability coupling across collections. Measure **p95 latency**, KV requests per API, p95/max document size, array element counts, CAS conflict rate, index overhead, and write throughput.
 
-### Reactive không sửa mô hình dữ liệu
+### Reactive Does Not Fix the Data Model
 
-Dùng `ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate` hữu ích khi cần I/O không chặn dưới tải đồng thời. Nhưng reactive không làm reference tự dereference, không tự quản lý invariant giữa document và không thay đổi lựa chọn embed/reference. Khi load hàng trăm Product, vẫn cần giới hạn concurrency/backpressure và xử lý lỗi từng tham chiếu.
+Using `ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate` helps achieve non-blocking I/O under concurrent load. However, reactive does not automatically dereference pointers, manage cross-document invariants, or alter the embed-vs-reference trade-off. When loading hundreds of `Product`s, you still need concurrency limits, backpressure, and per-reference error handling.
 
-## 12. Những phương án kết hợp thường hiệu quả
+## 12. Hybrid Patterns That Work Well in Practice
 
-| Nhu cầu | Cấu trúc đề xuất | Lý do |
+| Requirement | Recommended Structure | Rationale |
 | --- | --- | --- |
-| Chi tiết Order sau khi mua | Embed OrderLine + giá/tên snapshot, reference Customer/Product | Bảo toàn lịch sử, vẫn liên kết dữ liệu mới |
-| Giỏ hàng có vài chục dòng | Embed CartLine, lưu `productId` | Ghi/xóa dòng cùng Cart, kích thước có trần |
-| Danh sách Order của Customer | Order riêng, field `customerId`, index | Phân trang và tránh Customer document phình to |
-| Product có hàng triệu Review | Review riêng có `productId`, Product giữ tổng hợp nhỏ | Tránh hot document, dễ phân trang/kiểm duyệt |
-| Thông tin Profile dùng ở nhiều nơi | Customer document riêng, reference bằng key | Một nguồn sự thật |
-| Địa chỉ giao nhận đã chốt | Snapshot nhúng vào Order | Không đổi khi Customer cập nhật hồ sơ |
-| Danh mục nhãn ít, không trùng | `Set<String>` nhúng vào Product | Đọc một lần, số phần tử có giới hạn |
-| Dữ liệu tồn kho tranh chấp cao | Inventory riêng, Order tham chiếu SKU/Product | Tối ưu thao tác ghi và nhất quán kho |
+| Order details after purchase | Embed `OrderLine` + price/name snapshots, reference `Customer`/`Product` | Preserves history while linking to live records |
+| Cart with a few dozen lines | Embed `CartLine`, store `productId` | Add/remove lines with `Cart`; bounded size |
+| Customer's order list | Separate `Order`, `customerId` field, index | Enables pagination and avoids bloating `Customer` |
+| Product with millions of Reviews | Separate `Review` with `productId`, `Product` keeps small summary | Avoids hot documents; easier pagination/moderation |
+| Profile info used in many places | Separate `Customer` document, reference by key | Single source of truth |
+| Confirmed delivery address | Snapshot embedded in `Order` | Unchanged when `Customer` updates profile |
+| Small, unique tag list | `Set<String>` embedded in `Product` | Single read; bounded count |
+| High-contention inventory data | Separate `Inventory`, `Order` references SKU/Product | Optimizes write paths and stock consistency |
 
-Điểm then chốt của mô hình kết hợp là xác định **field nào biểu diễn lịch sử bất biến** và **field nào luôn phải phản ánh trạng thái hiện hành**. Nếu hai nhóm có mục đích khác nhau, cố ép một dạng tham chiếu hoặc một dạng nhúng cho toàn bộ quan hệ có thể tạo lỗi nghiệp vụ.
+The crux of hybrid modeling is identifying **which fields represent immutable history** and **which must always reflect current state**. When those two groups have different purposes, forcing pure referencing or pure embedding across all relationships causes business bugs.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Nhúng toàn bộ Order vào Customer.** Khi lịch sử tăng không giới hạn, document Customer phình to và khó phân trang. Lưu Order riêng có `customerId` và index.
-2. **Chỉ lưu `productId` trong Order đã chốt.** Khi Product đổi tên hoặc giá, không thể khôi phục chính xác dữ liệu lúc mua nếu thiếu snapshot. Lưu các trường lịch sử cần thiết trong OrderLine.
-3. **Nhúng toàn bộ Product vào mỗi dòng Order.** Sao chép quá nhiều thuộc tính không cần thiết, gây tăng dung lượng và nhầm tưởng phải đồng bộ. Chỉ snapshot đúng trường phục vụ chứng từ.
-4. **Cho rằng một chuỗi ID là foreign key.** Couchbase không tự enforce quan hệ tồn tại hoặc cascade delete. Kiểm tra và định nghĩa chính sách xóa ở tầng nghiệp vụ.
-5. **Cho rằng Spring Data tự JOIN khi có `customerId`.** Repository đọc Order thông qua mapping của chính Order; reference phải được nạp chủ động.
-6. **Gọi `findById` trong vòng lặp lớn mà không giới hạn.** Dẫn tới N+1 và độ trễ; hãy deduplicate, giới hạn concurrency, cache hoặc chọn query/read model hợp lý.
-7. **Quên index cho truy vấn theo field tham chiếu.** `findById` dùng KV, nhưng tìm Order bằng `customerId` thường cần secondary index.
-8. **Bỏ `@Version` khi nhiều writer cùng sửa một root lớn.** Ghi dựa trên snapshot cũ có nguy cơ mất dữ liệu. Dùng CAS/optimistic locking hoặc thiết kế lại hot aggregate.
-9. **Giữ dữ liệu có TTL độc lập trong document lâu dài.** TTL document không tác động riêng một item trong mảng; tách document hoặc kiểm tra expiry nghiệp vụ.
-10. **Dùng transaction cho mọi cập nhật tham chiếu.** Tăng overhead mà không giải quyết được mô hình. Chỉ đưa document vào cùng transaction khi bất biến thật sự đòi hỏi.
-11. **Đổi document key khi thuộc tính hiển thị thay đổi.** Tất cả reference cũ trở nên sai. Chọn ID ổn định, tách khỏi tên/số điện thoại/email có thể đổi.
-12. **Phân tán bản sao dữ liệu hiện hành nhưng không có cơ chế cập nhật.** Quy định nguồn sự thật, sự kiện cập nhật, retry/idempotency hoặc đọc trực tiếp khi cần độ tươi.
+1. **Embedding all Orders inside Customer.** As history grows without bound, the `Customer` document bloats and pagination suffers. Store `Order` separately with `customerId` and an index.
+2. **Storing only `productId` in confirmed Orders.** When `Product` changes name or price, purchase-time figures cannot be reconstructed without snapshots. Store required historical fields in `OrderLine`.
+3. **Embedding the entire Product in every OrderLine.** Duplicates unneeded attributes, inflates size, and creates confusion about syncing. Snapshot only invoice-relevant fields.
+4. **Assuming an ID string is a foreign key.** Couchbase does not automatically enforce existence or cascade deletes. Validate and define deletion policies in the business layer.
+5. **Assuming Spring Data auto-JOINs `customerId`.** Repositories read `Order` using `Order`'s own mapping; references must be fetched explicitly.
+6. **Calling `findById` in a large unbounded loop.** Causes N+1 reads and latency; deduplicate, bound concurrency, cache, or choose an appropriate query/read model.
+7. **Forgetting indexes for queries on reference fields.** `findById` uses KV, while finding `Order` by `customerId` usually needs a secondary index.
+8. **Omitting `@Version` when multiple writers edit a large root.** Writes based on stale snapshots risk losing updates. Use CAS/optimistic locking or redesign hot aggregates.
+9. **Keeping data with independent TTLs inside long-lived documents.** Document TTL does not expire individual array items; split documents or check business expiration timestamps.
+10. **Wrapping every reference update in transactions.** Increases overhead without fixing the model. Only group documents in a transaction when invariants truly demand it.
+11. **Changing document keys when display attributes change.** Every existing reference breaks. Choose stable IDs decoupled from mutable names, phone numbers, or emails.
+12. **Spreading copies of live state without an update mechanism.** Define the source of truth, update events, retries/idempotency, or read directly when freshness is required.
 
-## 14. Bài thực hành: mô hình hóa hệ thống khóa học
+## 14. Practice Exercise: Modeling an Online Course Platform
 
-Một nền tảng học trực tuyến có:
+An online learning platform has:
 
-- `Course`: tên khóa học, mô tả ngắn, danh sách tối đa 20 `Section`; mỗi section có vài `LessonRef` với `lessonId` và thứ tự.
-- `Lesson`: nội dung có thể dài, được biên tập độc lập, có lịch sử version.
-- `Instructor`: hồ sơ giảng viên, có thể giảng nhiều khóa, thông tin thường được cập nhật.
-- `Enrollment`: mỗi học viên có nhiều lượt ghi tiến độ và trạng thái theo khóa.
-- Màn hình Course detail cần cấu trúc section nhanh; màn hình Lesson detail chỉ tải nội dung bài khi người học mở.
+- `Course`: course title, short description, up to 20 `Section`s; each section has several `LessonRef`s with `lessonId` and ordering.
+- `Lesson`: potentially long content, edited independently, with version history.
+- `Instructor`: instructor profile, may teach many courses, details updated frequently.
+- `Enrollment`: each student generates many progress updates and statuses per course.
+- The Course detail screen needs fast section structure; the Lesson detail screen loads lesson content only when the learner opens it.
 
-**Yêu cầu:** chọn embed/reference cho từng quan hệ và giải thích cách truy cập.
+**Task:** choose embed vs. reference for each relationship and explain the access paths.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-- **Course** là root. Nhúng **Section** và danh sách `LessonRef {lessonId, position}` vào Course vì chúng hữu hạn và thường đọc cùng cấu trúc khóa học.
-- **Lesson** là document riêng vì nội dung lớn, được sửa/version độc lập, và người dùng chỉ tải khi mở bài. Course chỉ lưu `lessonId`.
-- **Instructor** là document riêng; Course lưu `instructorId`, có thể nhúng snapshot tên giảng viên nếu UI cần đọc nhanh và có chính sách cập nhật hoặc đó là tên lịch sử được chấp nhận.
-- **Enrollment/Progress** là document riêng theo học viên/khóa học hoặc theo phân vùng phù hợp với tần suất ghi, không nhúng vào Course vốn được mọi học viên đọc chung.
-- **Truy cập:** Course detail đọc KV Course theo ID, đã có section/lesson IDs; Lesson detail đọc KV Lesson; danh sách khóa của Instructor dùng SQL++ lọc `instructorId` có index hoặc read model.
+- **Course** is the root. Embed **Section** and the list of `LessonRef {lessonId, position}` in `Course` because they are bounded and usually read together with the course outline.
+- **Lesson** is a separate document because content is large, edited/versioned independently, and users only load it upon opening a lesson. `Course` stores only `lessonId`.
+- **Instructor** is a separate document; `Course` stores `instructorId`, optionally embedding an instructor-name snapshot if the UI needs fast reads with an update policy or acceptable historical naming.
+- **Enrollment/Progress** is a separate document per student/course or partitioned to fit write frequency, never embedded inside `Course` which is read concurrently by all learners.
+- **Access:** Course detail performs a KV read on `Course` by ID, obtaining section/lesson IDs immediately; Lesson detail performs a KV read on `Lesson`; an instructor's course list uses SQL++ filtering `instructorId` with an index or a read model.
 
-JSON Course minh họa:
+Illustrative `Course` JSON:
 
 ~~~json
 {
@@ -681,7 +681,7 @@ JSON Course minh họa:
   "instructorId": "instructor::42",
   "sections": [
     {
-      "title": "Mô hình tài liệu",
+      "title": "Document Modeling",
       "lessons": [
         {"lessonId": "lesson::embed-reference", "position": 1},
         {"lessonId": "lesson::cas", "position": 2}
@@ -691,40 +691,40 @@ JSON Course minh họa:
 }
 ~~~
 
-Ở đây `sections` và `lessons` bên trong chúng là **danh sách giá trị cấu trúc khóa học**, còn `lessonId` trỏ đến nội dung Lesson độc lập. Việc dùng tên `LessonRef` trong Java giúp tránh vô tình nhúng toàn bộ nội dung Lesson.
+Here `sections` and the `lessons` inside them are **course structure value lists**, while `lessonId` points to independent `Lesson` content. Naming the Java type `LessonRef` helps prevent accidentally embedding full `Lesson` bodies.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Nếu OrderLine được nhúng, nó có CAS riêng không?** Không. CAS thuộc document Order chứa nó.
-2. **Lưu `productId` trong Order có tự thực thi khóa ngoại không?** Không. Phải có kiểm tra và chính sách xử lý reference bị mất.
-3. **Vì sao vừa giữ `productId` vừa giữ `unitPriceAtPurchase`?** ID giúp tra Product hiện hành, còn snapshot giá giữ đúng lịch sử giao dịch.
-4. **Đọc Order bằng `findById` có cần secondary index không?** Không, vì đây là thao tác KV theo key.
-5. **Tìm mọi Order có `customerId` có cần index không?** Thường có; đó là tìm theo field JSON chứ không theo key của Order.
-6. **Mảng Review của Product phát triển không giới hạn nên làm gì?** Đưa Review thành document riêng, index theo `productId`, phân trang.
-7. **Hai lần `save` trên Order và Inventory có tự là một transaction không?** Không. Cần cấu hình transaction hoặc thiết kế workflow phối hợp.
-8. **TTL 15 phút của Cart có khiến một dòng hàng riêng lẻ hết hạn trước các dòng khác không?** Không. TTL áp dụng cho toàn bộ Cart document.
-9. **Reactive API có tự loại N+1 hoặc xử lý consistency không?** Không; vẫn phải thiết kế số request, concurrency và ranh giới giao dịch.
+1. **If OrderLine is embedded, does it have its own CAS?** No. CAS belongs to the containing `Order` document.
+2. **Does storing `productId` in Order enforce foreign-key integrity?** No. You must add validation and missing-reference policies.
+3. **Why keep both `productId` and `unitPriceAtPurchase`?** The ID links to the live `Product`, while the price snapshot preserves accurate transaction history.
+4. **Does reading Order via `findById` need a secondary index?** No, because it is a key-based KV operation.
+5. **Does finding all Orders with a given `customerId` need an index?** Usually yes; it filters by a JSON field rather than `Order`'s key.
+6. **What should you do if Product's Review array grows unboundedly?** Move `Review` to its own document, index by `productId`, and paginate.
+7. **Do two consecutive `save` calls on Order and Inventory form a transaction?** No. You must configure transactions or design a coordinated workflow.
+8. **Does a 15-minute TTL on Cart expire one line item earlier than others?** No. TTL applies to the entire `Cart` document.
+9. **Do reactive APIs automatically eliminate N+1 reads or handle consistency?** No; you still must design request counts, concurrency, and transaction boundaries.
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-Deployment Checklist
 
-- [ ] Liệt kê các API đọc/ghi có tần suất và độ trễ mục tiêu.
-- [ ] Xác định invariant, aggregate root và vòng đời của dữ liệu con.
-- [ ] Quyết định từng quan hệ dùng embed, reference, snapshot hay read model.
-- [ ] Đặt trần kích thước, số phần tử và mức cạnh tranh ghi cho document nhúng.
-- [ ] Dùng document key ổn định; biết chính xác collection của reference đích.
-- [ ] Thiết kế đọc theo key trước, query theo field reference/array sau; kiểm tra index và `EXPLAIN`.
-- [ ] Định nghĩa hành vi khi reference đích bị xóa, hết TTL hoặc tạm thời không sẵn sàng.
-- [ ] Dùng `@Version`/CAS khi root có writer đồng thời; đánh giá transaction nếu thay đổi nhiều document.
-- [ ] Xác định nguồn sự thật, dữ liệu snapshot và chính sách đồng bộ các read model.
-- [ ] Đo p95, kích thước payload, số lượt KV/JOIN, index lag và tỷ lệ conflict trên workload thật.
-- [ ] Kiểm thử vòng đọc–ghi, trường hợp xóa reference, thay đổi Product sau khi tạo Order và ghi đồng thời.
+- [ ] List read/write APIs with target frequency and latency.
+- [ ] Identify invariants, aggregate roots, and child data lifecycles.
+- [ ] Decide embed, reference, snapshot, or read model for each relationship.
+- [ ] Set upper bounds on size, element count, and write contention for embedded documents.
+- [ ] Use stable document keys; know the exact target collection of every reference.
+- [ ] Design key-based reads first and reference/array queries second; inspect indexes and `EXPLAIN`.
+- [ ] Define behavior when a referenced document is deleted, expired by TTL, or temporarily unavailable.
+- [ ] Use `@Version`/CAS when roots have concurrent writers; evaluate transactions if modifying multiple documents.
+- [ ] Define the source of truth, snapshot fields, and synchronization policies for read models.
+- [ ] Measure p95 latency, payload sizes, KV/JOIN counts, index lag, and conflict rates under real workloads.
+- [ ] Test read–write round-trips, deleted references, Product updates after Order creation, and concurrent writes.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase — Document Data Model](https://docs.couchbase.com/server/current/learn/data/document-data-model.html): cấu trúc JSON, nhúng/tham chiếu và góc nhìn document-oriented.
-- [Couchbase — Key-Value Operations](https://docs.couchbase.com/server/current/guides/kv-operations.html): truy cập document trực tiếp theo key.
-- [Couchbase — SQL++ JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): các kiểu JOIN, bao gồm lookup JOIN theo document key.
-- [Couchbase — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): chỉ mục trên field JSON và biểu thức mảng.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): ánh xạ `@Document`, `@Id`, field và optimistic locking.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV, các phương thức repository và truy vấn.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): giao dịch nhiều document và các giới hạn cần cân nhắc.
+- [Couchbase — Document Data Model](https://docs.couchbase.com/server/current/learn/data/document-data-model.html): JSON structure, embedding/referencing, and the document-oriented perspective.
+- [Couchbase — Key-Value Operations](https://docs.couchbase.com/server/current/guides/kv-operations.html): accessing documents directly by key.
+- [Couchbase — SQL++ JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): JOIN types, including lookup JOINs by document key.
+- [Couchbase — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): indexes on JSON fields and array expressions.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): mapping `@Document`, `@Id`, fields, and optimistic locking.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV, repository methods, and queries.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): multi-document transactions and limits to consider.

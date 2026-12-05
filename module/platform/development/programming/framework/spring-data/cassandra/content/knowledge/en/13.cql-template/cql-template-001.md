@@ -1,32 +1,32 @@
-# CQL và khác biệt với ngôn ngữ truy vấn quan hệ
+# CQL and Differences from Relational Query Languages
 
-**CQL (Cassandra Query Language)** là ngôn ngữ truy vấn của **Apache Cassandra**. Cú pháp của CQL có nhiều điểm giống SQL, chẳng hạn `CREATE TABLE`, `SELECT`, `INSERT`, `UPDATE` và `DELETE`. Tuy nhiên, **CQL không phải SQL trên một cơ sở dữ liệu quan hệ khác tên**: Cassandra phân phối dữ liệu theo **partition key**, sắp xếp hàng bằng **clustering columns**, và tối ưu cho những đường đọc/ghi đã được thiết kế trước. Cú pháp quen thuộc có thể che giấu những khác biệt rất lớn về truy vấn, tính nhất quán và hiệu năng.
+**CQL (Cassandra Query Language)** is the query language of **Apache Cassandra**. CQL's syntax shares many similarities with SQL, such as `CREATE TABLE`, `SELECT`, `INSERT`, `UPDATE`, and `DELETE`. However, **CQL is not SQL on a relational database under another name**: Cassandra distributes data by **partition key**, orders rows by **clustering columns**, and optimizes for pre-designed read/write paths. Familiar syntax can hide major differences in querying, consistency, and performance.
 
-Bài thuộc chương **CQL và CqlTemplate** của module **SPRING_DATA_CASSANDRA**. Trong Spring Data Cassandra, developer có thể dùng entity mapping, repository, `CassandraTemplate` hoặc `CqlTemplate` để làm việc với CQL. Hiểu đúng CQL là điều kiện để chọn partition key, viết truy vấn hợp lệ, phân trang và kiểm soát tải của một hệ thống dữ liệu phân tán.
+This lesson belongs to the **CQL and CqlTemplate** chapter of the **SPRING_DATA_CASSANDRA** module. In Spring Data Cassandra, developers can use entity mapping, repositories, `CassandraTemplate`, or `CqlTemplate` to work with CQL. Understanding CQL properly is essential for choosing partition keys, writing valid queries, handling pagination, and controlling the load of a distributed data system.
 
-## 1. CQL giống SQL ở cú pháp, khác ở mô hình vận hành
+## 1. CQL Is Similar to SQL in Syntax, Different in Operational Model
 
-| Khía cạnh | SQL quan hệ thường gặp | CQL trong Cassandra |
+| Aspect | Common Relational SQL | CQL in Cassandra |
 | --- | --- | --- |
-| Đơn vị tổ chức | Database, schema, table | Keyspace, table, partition |
-| Mô hình dữ liệu | Thường chuẩn hóa, liên kết bằng khóa ngoại | Thường **thiết kế bảng theo truy vấn**, có thể nhân bản dữ liệu |
-| Khóa chính | Xác định duy nhất hàng, có thể phục vụ index | Xác định **partition** và thứ tự/định danh hàng trong partition |
-| Phân phối dữ liệu | Tùy hệ quản trị, có thể không phân tán | Partition key được băm để định tuyến dữ liệu đến replica |
-| `JOIN` | Là thao tác phổ biến | **Không hỗ trợ SQL JOIN giữa bảng** |
-| `WHERE` | Có nhiều dạng predicate, optimizer chọn plan | Bị ràng buộc mạnh bởi partition key, clustering key và index |
-| `ORDER BY` | Có thể sắp xếp tập kết quả rộng, với chi phí tương ứng | Chủ yếu dựa trên **thứ tự clustering trong partition** |
-| `GROUP BY`/aggregate | Thường hỗ trợ phân tích đa dạng | Hạn chế; không thay thế công cụ phân tích dữ liệu quy mô lớn |
-| `OFFSET` | Có ở nhiều SQL dialect | Không có cơ chế truy cập offset ngẫu nhiên tương đương |
-| `INSERT`/`UPDATE` | Có thể có phân biệt tồn tại/chưa tồn tại theo ràng buộc | **Upsert** theo khóa là hành vi thông thường |
-| Transaction | Nhiều hệ hỗ trợ giao dịch ACID nhiều hàng/bảng | Không có transaction SQL tổng quát tương đương; có LWT cho điều kiện cụ thể |
+| Organizational unit | Database, schema, table | Keyspace, table, partition |
+| Data model | Usually normalized, linked via foreign keys | Usually **query-driven table design**, may duplicate data |
+| Primary key | Uniquely identifies a row, may support indexes | Determines the **partition** and row ordering/identity within the partition |
+| Data distribution | Depends on the DBMS, may not be distributed | Partition key is hashed to route data to replicas |
+| `JOIN` | A common operation | **No SQL JOIN support between tables** |
+| `WHERE` | Supports many predicate forms; optimizer picks a plan | Strongly constrained by partition key, clustering key, and indexes |
+| `ORDER BY` | Can sort broad result sets, at corresponding cost | Primarily based on **clustering order within a partition** |
+| `GROUP BY`/aggregate | Usually supports diverse analytics | Limited; does not replace large-scale data analytics tools |
+| `OFFSET` | Present in many SQL dialects | No equivalent random-offset access mechanism |
+| `INSERT`/`UPDATE` | Can distinguish existing/non-existing rows via constraints | **Upsert** by key is standard behavior |
+| Transaction | Many systems support multi-row/multi-table ACID transactions | No equivalent general-purpose SQL transactions; LWT exists for specific conditions |
 
-Không nên suy ra rằng PostgreSQL/MySQL và Cassandra có cùng bộ tối ưu hóa truy vấn chỉ vì cùng viết `SELECT ... FROM ... WHERE ...`. Trong Cassandra, cách chọn khóa và vị trí dữ liệu là một phần của **thiết kế API truy vấn**, không chỉ là chi tiết lưu trữ.
+Do not assume that PostgreSQL/MySQL and Cassandra share the same query optimizer just because both use `SELECT ... FROM ... WHERE ...`. In Cassandra, how keys are chosen and where data resides is part of **query API design**, not merely a storage detail.
 
-## 2. Keyspace, replication và bảng đầu tiên
+## 2. Keyspace, Replication, and the First Table
 
-Trong SQL quan hệ, developer thường tạo một database rồi thêm bảng. Trong Cassandra, **keyspace** còn chứa chính sách replication dùng để xác định dữ liệu được nhân bản thế nào.
+In relational SQL, developers typically create a database and then add tables. In Cassandra, a **keyspace** also holds the replication policy used to determine how data is replicated.
 
-Ví dụ CQL:
+CQL example:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS commerce_ks
@@ -36,15 +36,15 @@ WITH replication = {
 };
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `commerce_ks` là tên keyspace.
-- `NetworkTopologyStrategy` cho phép cấu hình replication theo datacenter.
-- `'dc1': 3` là số replica mục tiêu của keyspace trong datacenter có tên `dc1`.
+- `commerce_ks` is the keyspace name.
+- `NetworkTopologyStrategy` allows configuring replication per datacenter.
+- `'dc1': 3` is the target number of replicas for the keyspace in the datacenter named `dc1`.
 
-**Ví dụ giả định datacenter thực sự tên `dc1` và có đủ node.** Không đặt RF = 3 trên cluster một node rồi cho rằng ứng dụng thực sự có ba replica độc lập. Với nhiều datacenter, phải thiết kế số replica cho từng datacenter và tính đến consistency level, capacity, repair.
+**The example assumes there is actually a datacenter named `dc1` with enough nodes.** Do not set RF = 3 on a single-node cluster and assume the application actually has three independent replicas. With multiple datacenters, you must design the replica count for each datacenter and account for consistency level, capacity, and repair.
 
-Tạo bảng đơn hàng:
+Creating the orders table:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_customer_day (
@@ -58,11 +58,11 @@ CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC);
 ~~~
 
-Mục tiêu truy vấn đã biết: **“Lấy các đơn hàng gần nhất của một khách hàng trong một ngày.”** Bảng được tổ chức để đáp ứng trực tiếp mẫu đọc đó.
+Known query goal: **“Fetch the most recent orders of a customer on a given day.”** The table is organized to directly satisfy that read pattern.
 
-## 3. Primary key không chỉ để chống trùng
+## 3. The Primary Key Is Not Just for Uniqueness
 
-Cấu trúc khóa trong ví dụ:
+Key structure in the example:
 
 ~~~text
 PRIMARY KEY (
@@ -72,12 +72,12 @@ PRIMARY KEY (
 )
 ~~~
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `customer_id` + `order_day` | Cặp giá trị **partition key**; dùng để tính token và định tuyến đến replica |
-| `placed_at` | Clustering column, giúp sắp xếp đơn theo thời gian trong partition |
-| `order_id` | Clustering column bổ sung, phân biệt các đơn có cùng thời điểm |
-| Cả bốn thành phần | Primary key đầy đủ để định danh một hàng trong bảng |
+| `customer_id` + `order_day` | The **partition key** pair; used to compute tokens and route to replicas |
+| `placed_at` | Clustering column, used to order orders by time within the partition |
+| `order_id` | Additional clustering column, distinguishes orders with the same timestamp |
+| All four components | The full primary key that uniquely identifies a row in the table |
 
 ~~~text
 Partition (customer=A, day=2026-11-25)
@@ -86,25 +86,25 @@ Partition (customer=A, day=2026-11-25)
     └── placed_at=08:00, order_id=001
 
 Partition (customer=A, day=2026-11-26)
-    └── các đơn ngày 26, ở partition khác
+    └── orders on the 26th, in a different partition
 
 Partition (customer=B, day=2026-11-25)
-    └── các đơn của khách B, ở partition khác
+    └── customer B's orders, in a different partition
 ~~~
 
-Để chia partition theo **khách hàng và ngày**, phải dùng hai lớp ngoặc ở `PRIMARY KEY ((customer_id, order_day), ...)`. Nếu chỉ dùng:
+To partition by **customer and day**, you must use two levels of parentheses in `PRIMARY KEY ((customer_id, order_day), ...)`. If you only write:
 
 ~~~sql
 PRIMARY KEY (customer_id, order_day, placed_at, order_id)
 ~~~
 
-thì **chỉ `customer_id` là partition key**, còn `order_day` trở thành clustering column. Dữ liệu của một khách có thể dồn vào partition ngày càng lớn, dù cú pháp trông gần như giống nhau.
+then **only `customer_id` is the partition key**, and `order_day` becomes a clustering column. A single customer's data can accumulate into an ever-growing partition, even though the syntax looks almost identical.
 
-Clustering columns **không** giúp rải dữ liệu của một partition thành nhiều token. Cần giới hạn số hàng, dung lượng và tốc độ truy cập của partition bằng thiết kế key/time bucket/shard khi cần.
+Clustering columns do **not** spread a single partition's data across multiple tokens. You need to bound a partition's row count, size, and access rate through key/time-bucket/shard design when needed.
 
-## 4. SELECT theo partition: tình huống CQL hoạt động tốt
+## 4. SELECT by Partition: Where CQL Works Well
 
-Truy vấn gần nhất:
+Fetching the most recent orders:
 
 ~~~sql
 SELECT placed_at, order_id, status, total_amount
@@ -114,9 +114,9 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Ký hiệu `?` là placeholder dùng cho tham số **bind** trong prepared statement, không phải literal chạy trực tiếp bằng `cqlsh` nếu chưa chuẩn bị statement. Truy vấn cung cấp **đủ partition key**, nên Cassandra có thể định tuyến đến các replica chịu trách nhiệm cho một partition. Thứ tự clustering đã định trong DDL là `placed_at DESC, order_id DESC`.
+The `?` symbol is a placeholder for **bind** parameters in a prepared statement, not a literal you can run directly in `cqlsh` without preparing a statement. The query provides the **full partition key**, so Cassandra can route directly to the replicas responsible for that partition. The clustering order defined in the DDL is `placed_at DESC, order_id DESC`.
 
-Đọc trong một khoảng thời gian của cùng partition:
+Reading within a time range of the same partition:
 
 ~~~sql
 SELECT placed_at, order_id, status
@@ -128,32 +128,32 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Ở đây điều kiện equality trên partition key được cung cấp đầy đủ, sau đó range áp dụng cho clustering column đầu tiên. Nếu `order_day` là ngày được tính từ `placed_at` theo UTC, reader và writer phải dùng **cùng quy tắc tính bucket**. Một khoảng thời gian qua ranh giới ngày phải được tách thành nhiều partition ngày, thay vì chỉ thêm điều kiện range trên `placed_at` rồi bỏ `order_day`.
+Here, full equality conditions on the partition key are provided, and then a range is applied to the first clustering column. If `order_day` is the date computed from `placed_at` in UTC, both reader and writer must use the **same bucketing rule**. A time range crossing a day boundary must be split across multiple day partitions, rather than just adding a range condition on `placed_at` and omitting `order_day`.
 
-## 5. WHERE không phải bộ lọc tùy ý trên mọi cột
+## 5. WHERE Is Not an Arbitrary Filter on Any Column
 
-Trong SQL quan hệ, câu sau có thể được optimizer xử lý bằng index hoặc table scan:
+In relational SQL, the following statement might be handled by the optimizer using an index or table scan:
 
 ~~~sql
--- Ví dụ phong cách SQL quan hệ, không phải truy vấn thích hợp
--- cho bảng Cassandra ở trên.
+-- Relational SQL-style example, not an appropriate query
+-- for the Cassandra table above.
 SELECT *
 FROM orders
 WHERE status = 'PAID';
 ~~~
 
-Với bảng CQL `orders_by_customer_day`, `status` **không nằm trong partition key hoặc clustering key**, và không có index phục vụ truy vấn này. Viết:
+For the CQL table `orders_by_customer_day`, `status` **is not part of the partition key or clustering key**, and there is no index serving this query. Writing:
 
 ~~~sql
--- Không phù hợp với mô hình khóa của bảng ví dụ.
+-- Does not fit the key model of the example table.
 SELECT *
 FROM commerce_ks.orders_by_customer_day
 WHERE status = 'PAID';
 ~~~
 
-thường bị Cassandra từ chối do thiếu đường truy cập phù hợp. Thêm `ALLOW FILTERING` có thể cho phép một số truy vấn chạy, nhưng thường tạo việc đọc/lọc tốn kém và độ trễ khó dự đoán. **Không coi `ALLOW FILTERING` là cách khắc phục thiết kế bảng thiếu đường truy vấn.**
+is typically rejected by Cassandra due to the lack of a suitable access path. Adding `ALLOW FILTERING` may allow some queries to run, but usually causes expensive reads/filtering and unpredictable latency. **Do not treat `ALLOW FILTERING` as a fix for a table design missing a query path.**
 
-Nếu chức năng thật sự cần **“liệt kê đơn PAID theo ngày”**, hãy xem đó là một **access pattern khác** và thiết kế bảng đọc riêng, ví dụ:
+If the feature genuinely needs **“list PAID orders by day”**, treat it as a **different access pattern** and design a dedicated read table, for example:
 
 ~~~sql
 CREATE TABLE commerce_ks.orders_by_status_day (
@@ -167,7 +167,7 @@ CREATE TABLE commerce_ks.orders_by_status_day (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC);
 ~~~
 
-Khi đó:
+Then:
 
 ~~~sql
 SELECT placed_at, order_id, customer_id, total_amount
@@ -176,83 +176,83 @@ WHERE status = 'PAID' AND order_day = ?
 LIMIT 20;
 ~~~
 
-**Đánh đổi:** dữ liệu đơn hàng bị nhân bản giữa hai bảng; service phải duy trì đồng bộ khi trạng thái thay đổi. Nếu chuyển từ `NEW` sang `PAID`, cần cập nhật đường đọc mới và xử lý dữ liệu hàng cũ ở bảng theo status. Không có JOIN hoặc foreign key tự động duy trì mối liên hệ. Partition theo `(status, order_day)` cũng có thể **quá lớn/hot** vì số lượng trạng thái ít; phải đo và cân nhắc shard/bucket khác khi quy mô tăng.
+**Trade-offs:** order data is duplicated across two tables; the service must keep them synchronized when status changes. When transitioning from `NEW` to `PAID`, you must update the new read path and handle the old row in the status-indexed table. There are no JOINs or foreign keys to automatically maintain relationships. A partition keyed by `(status, order_day)` can also become **too large/hot** because the number of distinct statuses is small; you must measure and consider additional sharding/bucketing as scale grows.
 
-Một số phiên bản Cassandra có **secondary index hoặc Storage-Attached Index (SAI)** phục vụ các trường hợp truy vấn bổ sung. Tuy nhiên index có giới hạn về phiên bản, toán tử và chi phí; không thay thế mặc định cho bảng được thiết kế theo access pattern, nhất là ở những truy vấn tần suất cao.
+Some Cassandra versions support **secondary indexes or Storage-Attached Indexes (SAI)** for supplementary query cases. However, indexes have limitations in versions, operators, and overhead; they are not a default replacement for tables designed around access patterns, especially for high-frequency queries.
 
-## 6. Cassandra không thực hiện JOIN giữa những bảng nghiệp vụ
+## 6. Cassandra Does Not Perform JOINs Between Business Tables
 
-Trong SQL quan hệ, ta có thể dùng:
+In relational SQL, you can use:
 
 ~~~sql
--- Minh họa truy vấn SQL quan hệ.
+-- Illustrates a relational SQL query.
 SELECT o.order_id, o.total_amount, c.full_name
 FROM orders o
 JOIN customers c ON o.customer_id = c.customer_id
 WHERE o.order_id = ?;
 ~~~
 
-CQL không cung cấp một phép `JOIN` tổng quát để ghép hai bảng nghiệp vụ giống truy vấn trên. Các lựa chọn thường gặp:
+CQL does not provide a general-purpose `JOIN` operation to combine two business tables like the query above. Common alternatives include:
 
-1. **Denormalization:** lưu những thông tin cần hiển thị cùng hàng trong bảng phục vụ truy vấn, khi phù hợp vòng đời dữ liệu và chi phí đồng bộ.
-2. **Nhiều truy vấn có kiểm soát:** đọc đơn rồi đọc khách hàng theo một khóa đã biết, sau đó ghép ở tầng service; cần quản lý số lần đọc và consistency.
-3. **Bảng theo từng access pattern:** ví dụ `orders_by_customer_day` để liệt kê, `order_by_id` để tìm theo mã đơn, bảng tổng hợp phục vụ báo cáo cụ thể.
-4. **Hệ phân tích/tìm kiếm khác:** nếu yêu cầu JOIN ad hoc, thống kê liên bảng phức tạp hoặc tìm kiếm trên dữ liệu rất lớn.
+1. **Denormalization:** store the display fields alongside the row in the query-serving table when data lifecycle and synchronization costs make sense.
+2. **Multiple controlled queries:** read the order and then read the customer by a known key, then join at the service layer; read counts and consistency must be managed.
+3. **Tables per access pattern:** for example `orders_by_customer_day` for listing, `order_by_id` for lookup by order ID, and summary tables for specific reports.
+4. **Separate analytics/search systems:** if requirements call for ad hoc JOINs, complex cross-table aggregations, or search over very large datasets.
 
-Đừng đưa mô hình chuẩn hóa quan hệ sang Cassandra theo kiểu “mỗi entity một bảng, lúc cần sẽ JOIN” rồi cố xử lý bằng `ALLOW FILTERING`. Trong Cassandra, việc cần đọc dữ liệu thế nào nên được xác định **trước khi quyết định bảng và khóa**.
+Do not bring a relational normalized model into Cassandra along the lines of “one table per entity, JOIN whenever needed” and then try to patch it with `ALLOW FILTERING`. In Cassandra, how data needs to be read should be determined **before deciding on tables and keys**.
 
-## 7. ORDER BY chỉ có ý nghĩa trong khuôn khổ clustering
+## 7. ORDER BY Only Makes Sense Within Clustering Constraints
 
-Trong SQL, có thể viết `ORDER BY total_amount DESC` để sắp xếp kết quả bất kỳ (với chi phí xử lý). Trên bảng CQL ở ví dụ, thứ tự tự nhiên đã được tổ chức bằng clustering columns:
+In SQL, you can write `ORDER BY total_amount DESC` to sort arbitrary results (at a processing cost). On the CQL table in the example, the natural order is already organized by clustering columns:
 
 ~~~sql
 WITH CLUSTERING ORDER BY (placed_at DESC, order_id DESC)
 ~~~
 
-Khi đọc **một partition**, Cassandra có thể trả các hàng theo thứ tự clustering được lưu. CQL cho phép điều khiển hướng sắp xếp clustering trong những giới hạn của định nghĩa bảng và phiên bản, **không phải sắp xếp tùy ý theo mọi cột**.
+When reading **a single partition**, Cassandra can return rows in the stored clustering order. CQL allows controlling clustering sort direction within the limits of the table definition and version, **not arbitrary sorting on any column**.
 
-Ví dụ sau không nên kỳ vọng chạy như một SQL query thông thường:
+You should not expect the following example to run like a normal SQL query:
 
 ~~~sql
--- total_amount không phải clustering column.
+-- total_amount is not a clustering column.
 SELECT order_id, total_amount
 FROM commerce_ks.orders_by_customer_day
 WHERE customer_id = ? AND order_day = ?
 ORDER BY total_amount DESC;
 ~~~
 
-Thay vì buộc Cassandra sắp xếp theo `total_amount` trên mỗi request, hãy hỏi lại: ứng dụng thực sự cần top đơn theo giá trị lớn nhất? Nếu đó là truy vấn nóng, có thể cần **bảng đọc riêng** với clustering columns phục vụ thứ tự đó.
+Instead of forcing Cassandra to sort by `total_amount` on every request, ask again: does the application truly need top orders by largest amount? If that is a hot query, it may need a **dedicated read table** with clustering columns serving that order.
 
-**Lưu ý:** thứ tự clustering có hiệu lực trong **từng partition**, không tự tạo thứ tự toàn cục của toàn cluster. Khi ghép kết quả từ nhiều partition/ngày, service phải quản lý thứ tự và pagination.
+**Note:** clustering order applies within **each individual partition**, not as a global cluster-wide order. When merging results from multiple partitions/days, the service must manage ordering and pagination.
 
-## 8. GROUP BY, DISTINCT và COUNT có phạm vi hẹp
+## 8. GROUP BY, DISTINCT, and COUNT Have Narrow Scope
 
-Một truy vấn SQL quan hệ phổ biến:
+A common relational SQL query:
 
 ~~~sql
--- SQL quan hệ minh họa:
+-- Illustrative relational SQL:
 SELECT status, COUNT(*)
 FROM orders
 GROUP BY status;
 ~~~
 
-CQL không cung cấp mô hình aggregation ad hoc rộng như một hệ phân tích quan hệ. Cassandra có một số phép aggregate và `GROUP BY` nhưng bị **giới hạn theo các thành phần primary key và mẫu truy vấn**; không tự động nhóm/sắp xếp mọi cột trên toàn cluster.
+CQL does not provide a broad ad hoc aggregation model like a relational analytical system. Cassandra has some aggregate functions and `GROUP BY`, but they are **constrained by primary key components and query patterns**; it does not automatically group/sort arbitrary columns across the entire cluster.
 
-Tương tự, `DISTINCT` trong CQL **không phải** một công cụ lấy mọi giá trị duy nhất của mọi cột tùy ý. Tính năng này được giới hạn bởi cách Cassandra tổ chức partition.
+Similarly, `DISTINCT` in CQL is **not** a tool for fetching all unique values of any arbitrary column. This feature is constrained by how Cassandra organizes partitions.
 
-Không dùng định kỳ:
+Do not run routinely:
 
 ~~~sql
--- Tránh dùng làm metric nóng trên bảng lớn.
+-- Avoid using as a hot metric on large tables.
 SELECT COUNT(*)
 FROM commerce_ks.orders_by_customer_day;
 ~~~
 
-Đếm trên dữ liệu nhiều partition có thể phải đọc rất nhiều hàng/partition và tốn tài nguyên. Để xây dashboard thống kê, cân nhắc bảng tổng hợp được cập nhật theo luồng ghi, hệ thống streaming/analytics, hoặc metrics từ pipeline nhập liệu. Các phép tổng hợp cần được thiết kế cho tính chính xác và chấp nhận độ trễ phù hợp, không đơn giản thay bằng CQL `GROUP BY`.
+Counting across many partitions may require reading vast numbers of rows/partitions and consume heavy resources. To build analytics dashboards, consider summary tables updated along the write path, streaming/analytics systems, or metrics from ingestion pipelines. Aggregations must be designed for appropriate accuracy and latency trade-offs, not simply replaced with CQL `GROUP BY`.
 
-## 9. INSERT và UPDATE thường mang ngữ nghĩa upsert
+## 9. INSERT and UPDATE Typically Have Upsert Semantics
 
-Ví dụ thêm đơn:
+Example of inserting an order:
 
 ~~~sql
 INSERT INTO commerce_ks.orders_by_customer_day (
@@ -260,9 +260,9 @@ INSERT INTO commerce_ks.orders_by_customer_day (
 ) VALUES (?, ?, ?, ?, ?, ?);
 ~~~
 
-Cassandra định danh hàng bằng **toàn bộ primary key**. Nếu ghi lại cùng khóa, các cột được ghi có thể cập nhật giá trị theo timestamp/last-write-wins; không tạo thêm hàng logic có cùng primary key.
+Cassandra identifies rows by the **full primary key**. If you write again with the same key, the written columns may update their values according to timestamp/last-write-wins; it does not create an extra logical row with the same primary key.
 
-Tương tự:
+Similarly:
 
 ~~~sql
 UPDATE commerce_ks.orders_by_customer_day
@@ -273,9 +273,9 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Lệnh `UPDATE` thông thường không bắt buộc hàng đã tồn tại từ trước; nó có thể tạo dữ liệu tại khóa được chỉ định. Đây là khác biệt đáng lưu ý so với kỳ vọng “UPDATE ảnh hưởng 0 hàng nếu chưa có bản ghi” trong nhiều RDBMS.
+A regular `UPDATE` statement does not require the row to already exist; it can create data at the specified key. This is a notable difference from the expectation in many RDBMSs that “UPDATE affects 0 rows if no record exists.”
 
-Để thực hiện **“chỉ tạo nếu chưa có”**, CQL hỗ trợ light-weight transaction (LWT):
+To achieve **“create only if not exists”**, CQL supports lightweight transactions (LWT):
 
 ~~~sql
 INSERT INTO commerce_ks.orders_by_customer_day (
@@ -284,11 +284,11 @@ INSERT INTO commerce_ks.orders_by_customer_day (
 IF NOT EXISTS;
 ~~~
 
-LWT có chi phí và hành vi phối hợp replica khác ghi thông thường; cần kiểm tra kết quả **applied** và đánh giá nhu cầu nghiệp vụ. LWT **không** biến Cassandra thành hệ quản trị có giao dịch ACID tổng quát với JOIN và rollback tùy ý trên nhiều bảng.
+LWTs have different costs and replica coordination behavior than normal writes; you need to check the **applied** result and evaluate business needs. LWTs do **not** turn Cassandra into a DBMS with general-purpose ACID transactions supporting arbitrary JOINs and rollbacks across multiple tables.
 
-### TTL và dữ liệu hết hạn
+### TTL and Expiring Data
 
-CQL hỗ trợ thời gian sống của giá trị được ghi:
+CQL supports time-to-live for written values:
 
 ~~~sql
 INSERT INTO commerce_ks.orders_by_customer_day (
@@ -297,9 +297,9 @@ INSERT INTO commerce_ks.orders_by_customer_day (
 USING TTL 604800;
 ~~~
 
-Giá trị `604800` là 7 ngày tính bằng giây. TTL có thể làm dữ liệu hết hạn về mặt logic, nhưng **không đồng nghĩa SSTable được thu hồi ngay sau 7 ngày**: tombstone và compaction quyết định lúc thu hồi vật lý. TTL cũng có thể khác giữa các cell được ghi trong những lần khác nhau.
+The value `604800` is 7 days in seconds. TTL expires data logically, but **does not mean SSTable space is reclaimed immediately after 7 days**: tombstones and compaction determine when physical reclamation occurs. TTL can also differ across cells written in separate operations.
 
-## 10. DELETE tạo tombstone, không nhất thiết “xóa khỏi đĩa ngay”
+## 10. DELETE Creates Tombstones, Not Necessarily “Immediate Disk Removal”
 
 ~~~sql
 DELETE FROM commerce_ks.orders_by_customer_day
@@ -309,89 +309,89 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Trong hệ phân tán, xóa phải được truyền đạt tới các replica. Cassandra sử dụng **tombstone** để ghi nhận việc xóa, hỗ trợ cơ chế đồng bộ và ngăn dữ liệu cũ xuất hiện trở lại trong những điều kiện vận hành bình thường.
+In a distributed system, deletions must be propagated to replicas. Cassandra uses **tombstones** to record deletions, supporting synchronization mechanisms and preventing old data from reappearing under normal operating conditions.
 
-Các hệ quả quan trọng:
+Important consequences:
 
-- Câu `DELETE` thông thường không tự chứng minh rằng hàng từng tồn tại.
-- Xóa/TTL nhiều trong partition rộng có thể tạo chi phí đọc và compaction.
-- Đọc trước rồi xóa không thành transaction nguyên tử.
-- Khi nghiệp vụ đòi hỏi không mất dấu lịch sử, có thể phù hợp hơn với trạng thái soft-delete hoặc mô hình event append-only.
+- A normal `DELETE` statement does not by itself prove that the row previously existed.
+- Heavy deletes/TTLs in wide partitions can incur read and compaction overhead.
+- Reading first and then deleting does not form an atomic transaction.
+- When business requirements demand preserving history, soft-delete status or an append-only event model may be more appropriate.
 
-Trong một số trường hợp, CQL cũng cho phép xóa theo phạm vi của khóa partition/clustering; hãy kiểm tra phạm vi thật trước khi chạy, tránh xóa cả partition khi chỉ muốn một hàng.
+In some cases, CQL also allows range deletes on partition/clustering keys; verify the exact scope before running to avoid deleting an entire partition when you only meant to delete a single row.
 
-## 11. BATCH CQL không phải cách “đổ dữ liệu hàng loạt” mặc định
+## 11. CQL BATCH Is Not the Default Way to “Bulk Load Data”
 
-CQL có cú pháp `BEGIN BATCH ... APPLY BATCH`, ví dụ ghi hai bản ghi phục vụ cùng một nghiệp vụ. Tuy nhiên, **batch Cassandra không có mục đích chính là tăng throughput cho hàng triệu ghi phân tán**.
+CQL has `BEGIN BATCH ... APPLY BATCH` syntax, for example to write two records serving the same business operation. However, **Cassandra batches are not primarily intended to increase throughput for millions of distributed writes**.
 
-Điểm cần nhớ:
+Key points to remember:
 
-| Tình huống | Đánh giá |
+| Scenario | Assessment |
 | --- | --- |
-| Vài thay đổi liên quan trong cùng partition | Có thể cân nhắc batch phù hợp ngữ nghĩa |
-| Nhiều partition trải rộng cluster | Batch có chi phí phối hợp và có thể tạo tải nóng lên coordinator |
-| Muốn bulk import dữ liệu lớn | Dùng cơ chế/pipeline nhập liệu phù hợp, giới hạn concurrency và backpressure |
-| Mong batch tương đương SQL transaction toàn cục có rollback | **Không** nên giả định như vậy |
+| A few related changes within the same partition | Batch may be considered for semantic atomicity |
+| Many partitions spread across the cluster | Batch incurs coordination overhead and can create hot load on the coordinator |
+| Large-scale bulk data import | Use an appropriate ingestion mechanism/pipeline, bounding concurrency and backpressure |
+| Expecting batch to equal a global SQL transaction with rollback | **Do not** assume this |
 
-**Logged batch** và **unlogged batch** có ý nghĩa khác nhau về điều phối/khả năng phục hồi, nhưng không nên tóm tắt rằng “batch thì luôn nhanh hơn” hoặc “batch cho phép transaction SQL đầy đủ”. Hãy hiểu ràng buộc tính nguyên tử cụ thể của Cassandra và kiểm thử các trường hợp lỗi/timeout.
+**Logged batches** and **unlogged batches** have different coordination and recoverability semantics, but you should not summarize this as “batches are always faster” or “batches provide full SQL transactions.” Understand Cassandra's specific atomicity guarantees and test failure/timeout cases.
 
-## 12. Paging: không có OFFSET ngẫu nhiên như SQL
+## 12. Paging: No Random OFFSET Like SQL
 
-Một SQL query phổ biến:
+A common SQL query:
 
 ~~~sql
--- Ví dụ SQL quan hệ:
+-- Relational SQL example:
 SELECT *
 FROM orders
 ORDER BY placed_at DESC
 LIMIT 20 OFFSET 1000;
 ~~~
 
-Cassandra **không** có cách lấy ngẫu nhiên “bỏ qua 1.000 hàng rồi lấy 20 hàng” tương đương về mặt API/chi phí. Java Driver hỗ trợ **paging state** để tiếp tục một truy vấn từ vị trí đã đọc.
+Cassandra does **not** have an equivalent API or cost model for randomly “skipping 1,000 rows and fetching 20 rows.” The Java Driver supports **paging state** to continue a query from where it left off.
 
-Phân biệt:
+Distinctions:
 
-1. **`LIMIT`:** giới hạn tổng số hàng cần trả cho truy vấn.
-2. **Page size/fetch size:** quy định số hàng driver lấy theo mỗi đợt, không nhất thiết bằng `LIMIT`.
-3. **Paging state:** dấu mốc tiếp tục gắn với cùng câu CQL và tham số; không nên dùng lại cho truy vấn khác.
-4. **Quét nhiều partition:** cần chiến lược fan-out, sắp xếp/gộp dữ liệu, giữ continuation state; một paging state không tự biểu diễn toàn bộ kết quả ghép.
+1. **`LIMIT`:** limits the total number of rows to return for the query.
+2. **Page size/fetch size:** specifies how many rows the driver fetches per round-trip, not necessarily equal to `LIMIT`.
+3. **Paging state:** a continuation marker tied to the exact same CQL query and parameters; should not be reused for a different query.
+4. **Scanning multiple partitions:** requires a fan-out strategy, sorting/merging results, and maintaining continuation state; a single paging state does not represent the entire merged result.
 
-Với bảng theo ngày, API lịch sử 30 ngày thường cần đọc các partition tương ứng theo thứ tự gần nhất trước, có giới hạn số bucket. Thay vì giả định có `OFFSET`, thiết kế cursor/continuation phù hợp với Cassandra và nhu cầu UI.
+With daily-bucketed tables, a 30-day history API typically needs to read the corresponding partitions in most-recent-first order, bounding the number of buckets. Instead of assuming `OFFSET` exists, design cursor/continuation pagination suited to Cassandra and UI requirements.
 
-Dữ liệu có thể tiếp tục được ghi hoặc xóa giữa các trang, nên paging **không bảo đảm** một snapshot cố định như một số luồng dữ liệu có transaction snapshot trong hệ quan hệ.
+Data can continue to be written or deleted between pages, so paging **does not guarantee** a fixed snapshot like certain transaction-snapshot streams in relational systems.
 
-## 13. Consistency và replication nằm trong quyết định truy vấn
+## 13. Consistency and Replication Are Part of Query Decisions
 
-Trong hệ quan hệ đơn node, developer thường giả định một điểm đọc/ghi. Trong Cassandra, một partition có thể được nhân bản trên nhiều node. **Consistency level (CL)** xác định số replica cần phản hồi đối với thao tác đọc/ghi.
+In a single-node relational system, developers often assume a single read/write point. In Cassandra, a partition can be replicated across multiple nodes. The **consistency level (CL)** determines how many replicas must respond for a read/write operation.
 
-Giả sử keyspace có RF = 3 trong một datacenter phù hợp:
+Suppose a keyspace has RF = 3 in a suitable datacenter:
 
-| Consistency level | Yêu cầu minh họa | Đánh đổi |
+| Consistency level | Illustrative requirement | Trade-off |
 | --- | --- | --- |
-| `ONE` | Một replica phản hồi | Tăng khả năng phản hồi khi ít replica khả dụng, có thể đọc giá trị cũ trong một số trường hợp |
-| `LOCAL_QUORUM` | Ít nhất hai trong ba replica cục bộ | Yêu cầu nhiều replica hơn; có thể tăng độ trễ/giảm khả dụng khi replica lỗi |
-| `ALL` | Tất cả replica liên quan | Nhạy với lỗi replica, độ sẵn sàng thấp hơn |
+| `ONE` | One replica responds | Increases availability when fewer replicas are reachable; may return stale data in some cases |
+| `LOCAL_QUORUM` | At least two of the three local replicas | Requires more replicas; may increase latency/reduce availability when replicas fail |
+| `ALL` | All involved replicas | Sensitive to replica failures, lower availability |
 
-CL không thay đổi schema hay giúp CQL truy vấn theo một cột không thuộc khóa/index. Một partition key bị ghi quá nóng vẫn làm các replica của partition chịu tải; chỉ tăng RF không phải chiến lược chia nhỏ partition.
+CL does not change the schema or enable CQL to query on a column outside the key/index. A heavily written partition key still concentrates load on that partition's replicas; merely increasing RF is not a strategy for splitting a partition.
 
-**Lỗi timeout không có nghĩa chắc chắn dữ liệu chưa được ghi.** Cần xử lý retry/idempotency, nhất là khi code tự sinh `order_id` mới mỗi lần retry hoặc có side effect ở hệ thống ngoài.
+**A timeout error does not guarantee that data was not written.** You must handle retries/idempotency, especially when code generates a new `order_id` on every retry or has side effects in external systems.
 
-## 14. CqlTemplate khác CassandraTemplate thế nào?
+## 14. How Is CqlTemplate Different from CassandraTemplate?
 
-Trong Spring Data Cassandra có hai lớp tên khá giống nhau nhưng ở **mức trừu tượng khác nhau**:
+Spring Data Cassandra has two similarly named classes at **different levels of abstraction**:
 
-| Tiêu chí | **CqlTemplate** | **CassandraTemplate** |
+| Criterion | **CqlTemplate** | **CassandraTemplate** |
 | --- | --- | --- |
-| Trọng tâm | Thực thi **CQL** và ánh xạ kết quả mức thấp | Thao tác **entity** theo metadata Spring Data |
-| Kiểu dữ liệu đầu vào | CQL string/bind và các đối tượng mức driver | Entity, primary key class, `Query`/`Update` |
-| Đọc kết quả | Có thể dùng `RowMapper` để tự dựng object | Converter tự map hàng vào entity Java |
-| Mức kiểm soát CQL | Rõ ràng hơn, gần truy vấn trực tiếp | Truy vấn được hỗ trợ/bổ sung qua abstraction |
-| Đảm bảo hiệu năng | Không tự giải quyết query thiếu khóa | Cũng không tự giải quyết query thiếu khóa |
-| Khi nên dùng | CQL tùy biến, chọn cột rõ ràng, kết quả không phải entity | CRUD theo entity và truy vấn có mapping ổn định |
+| Focus | Executing **CQL** and low-level result mapping | Operating on **entities** using Spring Data metadata |
+| Input data types | CQL strings/binds and driver-level objects | Entities, primary key classes, `Query`/`Update` |
+| Reading results | Can use `RowMapper` to construct objects manually | Converter automatically maps rows into Java entities |
+| Level of CQL control | More explicit, closer to direct queries | Queries supported/augmented through abstraction |
+| Performance guarantee | Does not fix queries missing keys | Also does not fix queries missing keys |
+| When to use | Custom CQL, explicit column selection, non-entity results | Entity-based CRUD and queries with stable mapping |
 
-§CqlTemplate§ ở package `org.springframework.data.cassandra.core.cql`, còn `CassandraTemplate` ở package `org.springframework.data.cassandra.core`. Hai lớp đều làm việc với Cassandra, nhưng **CqlTemplate không tự biến kết quả bất kỳ thành entity theo annotation giống CassandraTemplate**.
+§CqlTemplate§ is in package `org.springframework.data.cassandra.core.cql`, while `CassandraTemplate` is in package `org.springframework.data.cassandra.core`. Both classes work with Cassandra, but **CqlTemplate does not automatically turn arbitrary results into annotated entities like CassandraTemplate does**.
 
-Ví dụ nhỏ dùng `CqlTemplate` để đọc thông tin của chính node Cassandra mà session kết nối tới:
+Small example using `CqlTemplate` to read information about the Cassandra node to which the session is connected:
 
 ~~~java
 import org.springframework.data.cassandra.core.cql.CqlTemplate;
@@ -414,19 +414,19 @@ public class CassandraDiagnostics {
 }
 ~~~
 
-Ví dụ dùng truy vấn cố định không có input từ người dùng và cho thấy vai trò của **row mapper**. Cần thêm import `List`, `Service` và cấu hình bean/template phù hợp với phiên bản đang dùng. Các method/signature cụ thể có thể thay đổi giữa phiên bản Spring Data Cassandra; kiểm tra reference API dự án trước khi áp dụng.
+The example uses a fixed query with no user input and illustrates the role of a **row mapper**. You must add imports for `List` and `Service`, and configure the bean/template appropriate for your version. Specific methods/signatures can vary across Spring Data Cassandra versions; check your project's reference API before applying.
 
-### Truy vấn nghiệp vụ phải bind tham số
+### Business Queries Must Bind Parameters
 
-Với giá trị đầu vào từ HTTP request, **không nối chuỗi CQL** như:
+For input values from an HTTP request, **do not concatenate CQL strings** such as:
 
 ~~~java
-// KHÔNG dùng: lắp trực tiếp dữ liệu request vào CQL.
+// DO NOT use: interpolating request data directly into CQL.
 String bad = "SELECT * FROM orders_by_customer_day " +
              "WHERE customer_id = " + requestId;
 ~~~
 
-Thay vào đó, dùng binding của template theo API phiên bản đang dùng, hoặc **prepared statement** của Java Driver:
+Instead, use the template's binding support according to your version's API, or a Java Driver **prepared statement**:
 
 ~~~java
 PreparedStatement prepared = session.prepare("""
@@ -441,13 +441,13 @@ BoundStatement statement = prepared.bind(customerId, orderDay);
 ResultSet result = session.execute(statement);
 ~~~
 
-Trong đó `session` là `CqlSession` của Java Driver, `customerId` là `UUID`, `orderDay` là `LocalDate`. Nếu ứng dụng sử dụng `CqlTemplate`, ưu tiên các overload hỗ trợ bind parameters hoặc statement phù hợp **với đúng phiên bản**; không dùng nối chuỗi vì cú pháp dễ lỗi và có nguy cơ injection.
+Here `session` is the Java Driver's `CqlSession`, `customerId` is a `UUID`, and `orderDay` is a `LocalDate`. If the application uses `CqlTemplate`, prefer overloads that support bind parameters or statements appropriate **for your exact version**; avoid string concatenation due to syntax errors and injection risks.
 
-**Prepared statement không thể sửa một truy vấn thiếu partition key.** Nó chỉ chuẩn bị và bind tham số đúng kiểu; cách Cassandra định tuyến dữ liệu vẫn dựa trên schema và khóa.
+**Prepared statements cannot fix a query missing a partition key.** They only prepare and bind parameters with proper types; how Cassandra routes data still depends on the schema and keys.
 
-## 15. CQL với Spring Data Cassandra: ánh xạ đúng khóa
+## 15. CQL with Spring Data Cassandra: Mapping Keys Correctly
 
-Nếu đã có bảng `orders_by_customer_day`, một entity Spring Data Cassandra có thể dùng:
+Given the `orders_by_customer_day` table, a Spring Data Cassandra entity can use:
 
 ~~~java
 @PrimaryKeyClass
@@ -471,7 +471,7 @@ public class OrderKey implements Serializable {
                       ordering = Ordering.DESCENDING)
     private UUID orderId;
 
-    // Constructor/accessor/equals/hashCode theo mapping thực tế.
+    // Constructor/accessors/equals/hashCode per actual mapping.
 }
 
 @Table("orders_by_customer_day")
@@ -487,48 +487,48 @@ public class OrderRow {
 }
 ~~~
 
-Đoạn mã lược bỏ import/constructor và cấu hình Spring Boot. Nó minh họa rằng **Spring Data metadata phải khớp với CQL DDL**: hai cột partitioned ở Java, hai cột clustered đúng ordinal/thứ tự và tên cột tương ứng.
+The snippet omits imports, constructors, and Spring Boot configuration. It demonstrates that **Spring Data metadata must match the CQL DDL**: two partitioned columns in Java, two clustered columns with matching ordinals/ordering and corresponding column names.
 
-Repository hoặc `CassandraTemplate` giúp giảm code mapping, nhưng **không tự tạo JOIN**, không thực hiện group-by toàn cluster hiệu quả và không thay đổi giới hạn `WHERE` của CQL. Nếu dùng custom converters, giá trị đưa vào predicate cần được chuyển thành đúng kiểu/biểu diễn CQL mà database đã lưu.
+Repositories or `CassandraTemplate` reduce mapping boilerplate, but **do not automatically create JOINs**, do not perform efficient cluster-wide group-by, and do not alter CQL `WHERE` constraints. If custom converters are used, values passed into predicates must be converted into the exact CQL type/representation stored in the database.
 
-## 16. Checklist khi chuyển từ SQL sang CQL
+## 16. Checklist When Moving from SQL to CQL
 
-Trước khi viết câu CQL, hãy trả lời:
+Before writing a CQL statement, answer:
 
-- [ ] Truy vấn nghiệp vụ chính xác là gì: theo khách/ngày, theo mã đơn, theo trạng thái hay theo khoảng thời gian?
-- [ ] Bảng được thiết kế cho **access pattern** nào?
-- [ ] Có cung cấp đầy đủ partition key trong `WHERE` không?
-- [ ] Clustering columns có hỗ trợ thứ tự và range cần dùng không?
-- [ ] Partition lớn nhất dự kiến bao nhiêu hàng/byte, tốc độ ghi/đọc cao điểm thế nào?
-- [ ] Có đang cố mô phỏng SQL JOIN, GROUP BY, ORDER BY tùy ý hoặc OFFSET trên Cassandra không?
-- [ ] Nếu dùng bảng denormalized, có phương án cập nhật và dữ liệu nhất quán giữa các bảng chưa?
-- [ ] Với ghi/xóa, đã hiểu upsert, TTL, tombstone và conditional write chưa?
-- [ ] Paging, consistency level và timeout đã được giới hạn/kiểm thử theo tải thực tế chưa?
-- [ ] Các tham số đã được bind, không ghép chuỗi CQL từ input chưa tin cậy?
-- [ ] Đã biết khi nào nên dùng `CqlTemplate`, `CassandraTemplate` hoặc Java Driver trực tiếp?
+- [ ] What is the exact business query: by customer/day, by order ID, by status, or by time range?
+- [ ] Which **access pattern** is the table designed for?
+- [ ] Is the full partition key provided in `WHERE`?
+- [ ] Do the clustering columns support the required sort order and range?
+- [ ] What is the expected maximum partition size in rows/bytes, and what is the peak read/write rate?
+- [ ] Are you trying to emulate SQL JOIN, GROUP BY, arbitrary ORDER BY, or OFFSET on Cassandra?
+- [ ] If using denormalized tables, is there a strategy to update and keep data consistent across tables?
+- [ ] For writes/deletes, are upsert semantics, TTL, tombstones, and conditional writes understood?
+- [ ] Have paging, consistency level, and timeouts been bounded and tested under realistic load?
+- [ ] Are all parameters bound, with no CQL string concatenation from untrusted input?
+- [ ] Do you know when to use `CqlTemplate`, `CassandraTemplate`, or the Java Driver directly?
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** Với khóa `PRIMARY KEY ((customer_id, order_day), placed_at, order_id)`, partition key là gì?
+**Question 1.** With `PRIMARY KEY ((customer_id, order_day), placed_at, order_id)`, what is the partition key?
 
-**Đáp án:** Cặp `(customer_id, order_day)`. `placed_at` và `order_id` là clustering columns, không tự tạo thêm partition.
+**Answer:** The pair `(customer_id, order_day)`. `placed_at` and `order_id` are clustering columns and do not create additional partitions.
 
-**Câu 2.** Có thể viết `SELECT * FROM orders_by_customer_day WHERE status = 'PAID'` như SQL quan hệ mà không xét thiết kế khóa không?
+**Question 2.** Can you write `SELECT * FROM orders_by_customer_day WHERE status = 'PAID'` like relational SQL without considering key design?
 
-**Đáp án:** Không nên. `status` không thuộc khóa/index trong ví dụ và truy vấn không xác định partition. Cần bảng/index phù hợp với access pattern, không dựa vào `ALLOW FILTERING` như giải pháp mặc định.
+**Answer:** You should not. `status` is not part of a key/index in the example, and the query does not specify a partition. You need a table/index suited to the access pattern, rather than relying on `ALLOW FILTERING` as a default solution.
 
-**Câu 3.** CQL `UPDATE` thành công có chứng minh rằng hàng đã tồn tại trước khi cập nhật không?
+**Question 3.** Does a successful CQL `UPDATE` prove that the row existed before the update?
 
-**Đáp án:** Không. `UPDATE` thông thường có ngữ nghĩa upsert. Khi cần điều kiện, phải dùng cơ chế conditional write/LWT phù hợp.
+**Answer:** No. A normal `UPDATE` has upsert semantics. When existence conditions are needed, an appropriate conditional write/LWT mechanism must be used.
 
-**Câu 4.** Vì sao Cassandra không phù hợp với `LIMIT 20 OFFSET 1000` như một API phân trang tùy ý?
+**Question 4.** Why is Cassandra unsuitable for `LIMIT 20 OFFSET 1000` as an arbitrary pagination API?
 
-**Đáp án:** Cassandra phân trang dựa trên paging state/continuation, không có ngẫu nhiên offset rẻ tương đương SQL. Cần thiết kế cursor và giới hạn số partition được đọc.
+**Answer:** Cassandra paginates using paging state/continuation and has no cheap random offset equivalent to SQL. You must design cursor-based pagination and limit the number of partitions read.
 
-**Câu 5.** `CqlTemplate` có tự thay đổi ngữ nghĩa `WHERE` của Cassandra so với Java Driver không?
+**Question 5.** Does `CqlTemplate` change Cassandra's `WHERE` semantics compared to the Java Driver?
 
-**Đáp án:** Không. Nó hỗ trợ thực thi và ánh xạ kết quả CQL, nhưng quy tắc partition key, clustering, index và consistency vẫn do Cassandra/driver quyết định.
+**Answer:** No. It assists with CQL execution and result mapping, but partition key, clustering, index, and consistency rules are still governed by Cassandra and the driver.
 
 ---
 
-**Ghi nhớ:** **CQL có cú pháp giống SQL nhưng được tối ưu cho mô hình dữ liệu phân tán theo partition, không phải JOIN và truy vấn tùy ý**. Hãy bắt đầu từ câu hỏi mà ứng dụng cần trả lời, thiết kế bảng/partition key/clustering key cho câu hỏi đó, rồi dùng `CqlTemplate`, `CassandraTemplate` hoặc repository để thực hiện CQL đúng. Một câu truy vấn có bind chính xác và mapping đẹp vẫn sẽ chậm hoặc không hợp lệ nếu **access pattern không phù hợp với bảng**.
+**Remember:** **CQL has SQL-like syntax but is optimized for a partition-distributed data model, not JOINs and arbitrary queries.** Start from the questions the application must answer, design tables, partition keys, and clustering keys for those questions, and then use `CqlTemplate`, `CassandraTemplate`, or repositories to execute valid CQL. A properly bound query with clean mapping will still be slow or invalid if the **access pattern does not match the table**.

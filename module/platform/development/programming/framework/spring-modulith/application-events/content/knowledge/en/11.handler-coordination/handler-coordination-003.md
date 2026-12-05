@@ -1,40 +1,40 @@
-# Phụ thuộc giữa handler trong điều phối Spring Modulith Application Events
+# Handler Dependencies in Spring Modulith Application Events Coordination
 
-## 1. Một event, nhiều handler: điều gì thực sự độc lập?
+## 1. One event, multiple handlers: what is truly independent?
 
-Trong module học **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp mà publisher không cần gọi trực tiếp implementation của những module nhận. Ví dụ, khi module `orders` phát `OrderPlaced`, module `notifications` có thể gửi thư, `reporting` cập nhật báo cáo và `search` làm mới chỉ mục.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** learning module, application events enable Spring Modulith modules to communicate without the publisher directly calling the implementations of receiving modules. For example, when the `orders` module publishes `OrderPlaced`, the `notifications` module can send an email, `reporting` can update reports, and `search` can refresh its index.
 
-Mô hình này hoạt động tốt nếu **mỗi handler có thể xử lý sự kiện độc lập**. Vấn đề bắt đầu khi handler B chỉ có thể chạy đúng **sau khi handler A đã hoàn thành thành công**, hoặc khi B cần đọc kết quả A tạo ra.
+This model works well when **each handler can process the event independently**. Problems begin when handler B can run properly only **after handler A has completed successfully**, or when B needs to read a result produced by A.
 
-Ví dụ: cùng nhận `OrderPlaced` nhưng:
+For example, all listening to `OrderPlaced`:
 
-- `InventoryReservationHandler` có nhiệm vụ giữ hàng.
-- `ShipmentHandler` chỉ được lập vận đơn **nếu đã giữ hàng thành công**.
-- `ConfirmationHandler` chỉ được thông báo “đơn sẵn sàng giao” **sau khi lập vận đơn thành công**.
+- `InventoryReservationHandler` is responsible for reserving stock.
+- `ShipmentHandler` may create a shipment **only if stock reservation succeeded**.
+- `ConfirmationHandler` may send the "order ready for shipping" notice **only after shipment creation succeeds**.
 
-Nếu ba handler cùng lắng nghe `OrderPlaced`, không có quy tắc nghiệp vụ nào tự động bảo đảm “giữ hàng → lập vận đơn → gửi xác nhận”. Đó là **phụ thuộc giữa handler** cần được mô hình hóa rõ.
+If all three handlers simply listen to `OrderPlaced`, no business rule automatically enforces "reserve stock → create shipment → send confirmation." That is a **handler dependency** that must be modeled explicitly.
 
-**Mục tiêu:** phân biệt thứ tự gọi với phụ thuộc nghiệp vụ; nhận diện trường hợp nên để các handler song song, trường hợp phải tạo chuỗi event theo kết quả, và trường hợp cần coordinator/workflow quản lý trạng thái, retry, lỗi và khôi phục.
+**Objective:** distinguish invocation order from business dependencies; identify when handlers should run in parallel, when to build an outcome-driven event chain, and when a coordinator/workflow is needed to manage state, retries, errors, and recovery.
 
-## 2. Phân loại các kiểu phụ thuộc
+## 2. Classifying types of dependencies
 
-Các handler có thể phụ thuộc nhau theo những cách khác nhau:
+Handlers can depend on one another in different ways:
 
-| Kiểu phụ thuộc | Ví dụ | Yêu cầu thực chất |
+| Dependency type | Example | Actual requirement |
 | --- | --- | --- |
-| **Thời điểm** | Gửi email sau khi đơn được commit | Chọn đúng ranh giới transaction, thường là `AFTER_COMMIT` |
-| **Thứ tự** | Tạo vận đơn sau khi giữ hàng | Có một bước báo hoàn thành hoặc điều phối thứ tự |
-| **Dữ liệu** | Lập vận đơn cần `reservationId` từ bước giữ hàng | Truyền kết quả bằng contract hoặc API công khai |
-| **Thành công** | Chỉ ghi “sẵn sàng giao” khi các bước trước thành công | Không coi việc *bắt đầu* handler là hoàn thành |
-| **Tài nguyên dùng chung** | Hai handler cùng cập nhật số lượng hàng | Khóa, transaction, version hoặc idempotency phù hợp |
-| **Thời gian và khả năng phục hồi** | Handler B có thể chạy sau khi ứng dụng restart | Có trạng thái bền vững và cơ chế khởi động lại |
-| **Phụ thuộc ngầm vào projection** | Handler B đọc dữ liệu chỉ khi A kịp cập nhật read model | Chấp nhận eventual consistency hoặc thay đổi hợp đồng |
+| **Timing** | Send email after the order is committed | Choose the right transaction boundary, usually `AFTER_COMMIT` |
+| **Order** | Create shipment after reserving stock | Have a completion-reporting step or order coordination |
+| **Data** | Creating a shipment needs `reservationId` from stock reservation | Pass the result via a contract or public API |
+| **Success** | Record "ready for shipping" only when prior steps succeeded | Do not treat *starting* a handler as completion |
+| **Shared resource** | Two handlers update stock quantities concurrently | Appropriate locking, transactions, versions, or idempotency |
+| **Time and recoverability** | Handler B may run after an application restart | Durable state and restart/recovery mechanism |
+| **Implicit projection dependency** | Handler B reads data only if A updated the read model in time | Accept eventual consistency or change the contract |
 
-Không phải phụ thuộc nào cũng cần một orchestrator riêng. Vấn đề là chọn cơ chế **đúng với bản chất của quan hệ**.
+Not every dependency needs a dedicated orchestrator. The key is choosing a mechanism **suited to the true nature of the relationship**.
 
-## 3. Tại sao nhiều listener của cùng event không tạo thành một pipeline?
+## 3. Why multiple listeners on the same event do not form a pipeline
 
-Đoạn code sau biểu diễn một thiết kế dễ gây lỗi:
+The following code illustrates an error-prone design:
 
 ```java
 @Component
@@ -50,20 +50,20 @@ class ShippingHandler {
     @ApplicationModuleListener
     void on(OrderPlaced event) {
         shipping.createShipment(event.orderId());
-        // Giả định inventory đã reserve xong: không có bảo đảm!
+        // Assumes inventory reservation is already done: no guarantee!
     }
 }
 ```
 
-Hai method là **hai listener riêng** nhận cùng một sự kiện. `@ApplicationModuleListener` hỗ trợ xử lý bất đồng bộ, sau commit và trong transaction riêng của listener. Vì vậy:
+The two methods are **two separate listeners** receiving the same event. `@ApplicationModuleListener` supports asynchronous, post-commit processing in each listener's own transaction. Therefore:
 
-1. Cả hai có thể được kích hoạt từ cùng `OrderPlaced`, nhưng **không có thứ tự hoàn thành được bảo đảm**.
-2. Handler `ShippingHandler` có thể bắt đầu **trước**, hoặc chạy khi handler giữ hàng đang xử lý dở.
-3. Handler giữ hàng có thể thất bại trong khi handler giao hàng vẫn hoàn thành.
-4. Retry hoặc khôi phục một publication chỉ liên quan tới việc xử lý publication tương ứng; nó **không tự chờ** các publication của handler khác thành công.
-5. Nếu hai handler cập nhật những dữ liệu chung, có thể xuất hiện race condition, lost update hoặc trạng thái trung gian không hợp lệ.
+1. Both may be triggered by the same `OrderPlaced`, but **no completion order is guaranteed**.
+2. `ShippingHandler` may start **first**, or run while the inventory reservation handler is still partway through.
+3. The inventory handler may fail while the shipping handler still completes.
+4. Retrying or recovering one publication applies only to processing that publication; it **does not automatically wait** for publications of other handlers to succeed.
+5. If both handlers update shared data, race conditions, lost updates, or invalid intermediate states can occur.
 
-Sơ đồ cho thấy cách suy luận sai khi coi các listener là một chuỗi:
+The diagram shows the flaw in treating listeners as a sequential chain:
 
 ```mermaid
 sequenceDiagram
@@ -72,21 +72,21 @@ sequenceDiagram
     participant I as InventoryHandler
     participant S as ShippingHandler
     P->>E: publish OrderPlaced
-    par Handler giữ hàng
+    par Inventory handler
         E-->>I: on(OrderPlaced)
         I->>I: reserve()
-    and Handler giao hàng
+    and Shipping handler
         E-->>S: on(OrderPlaced)
         S->>S: createShipment()
     end
-    Note over I,S: Không có cam kết I hoàn thành trước S
+    Note over I,S: No guarantee I finishes before S
 ```
 
-**Kết luận thiết kế:** nếu kết quả A là tiền điều kiện của B, cần thể hiện điều kiện ấy ở contract sự kiện hoặc tại bộ điều phối. Hai listener độc lập cùng lắng nghe một event chỉ phù hợp khi chúng không phụ thuộc vào kết quả của nhau.
+**Design conclusion:** if A's outcome is a precondition for B, express that condition in the event contract or in a coordinator. Two independent listeners subscribing to one event are suitable only when they do not depend on each other's outcomes.
 
-## 4. Giới hạn của `@Order`, `@DependsOn` và `@Async`
+## 4. Limitations of `@Order`, `@DependsOn`, and `@Async`
 
-Một cách sửa vội thường là thêm thứ tự:
+A common quick fix is adding ordering:
 
 ```java
 @Order(10)
@@ -98,72 +98,72 @@ void reserve(OrderPlaced event) { /* ... */ }
 void createShipment(OrderPlaced event) { /* ... */ }
 ```
 
-Trong cấu hình mặc định, `@EventListener` thường được gọi đồng bộ bởi event multicaster. `@Order` có thể ảnh hưởng đến **thứ tự gọi listener trong quá trình dispatch** ấy. Nhưng cần phân biệt:
+In the default configuration, `@EventListener` is normally called synchronously by the event multicaster. `@Order` can influence **listener invocation order during that dispatch**. However, distinguish carefully:
 
-- **Thứ tự được gọi** không đồng nghĩa đã **commit thành công một transaction riêng**, hoàn tất một HTTP call, hoặc ghi nhận tác dụng phụ trong hệ thống ngoài.
-- Nếu listener chạy bất đồng bộ, thứ tự multicaster kích hoạt các tác vụ không bảo đảm thứ tự **kết thúc** của chúng.
-- Listener `@TransactionalEventListener` được kích hoạt theo **phase của transaction**; `@Order` không biến nhiều transaction khác nhau thành một transaction chung.
-- Khi một listener lỗi, cơ chế truyền exception tùy loại listener/multicaster; không thể lấy đó làm hợp đồng phối hợp nghiệp vụ bền vững giữa nhiều handler.
-- `@DependsOn` kiểm soát **thứ tự khởi tạo bean Spring**, không phải thứ tự xử lý event lúc runtime.
-- `@Async` chuyển xử lý sang executor khi được cấu hình phù hợp; nó không tự chờ transaction publisher commit và không giải quyết phụ thuộc A → B.
+- **Invocation order** does not mean **a separate transaction committed**, an HTTP call succeeded, or an external system recorded side effects.
+- If listeners execute asynchronously, the order in which the multicaster triggers tasks does not guarantee their **completion** order.
+- `@TransactionalEventListener` listeners are triggered by **transaction phase**; `@Order` does not merge multiple separate transactions into one shared transaction.
+- When a listener fails, exception propagation depends on the listener/multicaster type; you cannot rely on it as a durable business coordination contract across multiple handlers.
+- `@DependsOn` controls **Spring bean initialization order**, not runtime event-processing order.
+- `@Async` delegates execution to an executor when configured appropriately; it does not wait for the publisher transaction to commit and does not solve an A → B dependency.
 
-| Công cụ | Có ích cho | Không nên dùng làm bảo đảm |
+| Tool | Useful for | Should not be used as a guarantee for |
 | --- | --- | --- |
-| `@Order` | Sắp xếp thứ tự một số listener trong cùng hoạt động dispatch | Workflow nhiều bước có retry, restart và transaction độc lập |
-| `@DependsOn` | Quan hệ khởi tạo bean | Handler A phải chạy xong trước handler B |
-| `@EventListener` đồng bộ | Xử lý đơn giản, có kiểm soát lỗi trong cùng lời gọi | Side effect đã commit ở hệ thống ngoài cùng với business transaction |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Chỉ kích hoạt khi publisher commit | Retry, bất đồng bộ, độ bền hoặc thứ tự giữa các listener |
-| `@ApplicationModuleListener` | Xử lý module listener bất đồng bộ sau commit, trong transaction riêng | Thứ tự hoàn thành giữa các listener cùng nhận event |
+| `@Order` | Ordering several listeners within the same dispatch operation | Multi-step workflows with retries, restarts, and independent transactions |
+| `@DependsOn` | Bean initialization relationships | Handler A finishing before handler B |
+| Synchronous `@EventListener` | Simple processing with error control in the same call | Committed side effects in external systems alongside the business transaction |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Triggering only when the publisher commits | Retries, asynchrony, durability, or ordering among listeners |
+| `@ApplicationModuleListener` | Asynchronous post-commit module listener execution in a separate transaction | Completion order among listeners receiving the same event |
 
-Nếu có một yêu cầu nghiệp vụ “A phải hoàn tất trước B”, hãy dùng **một tín hiệu xác nhận hoàn tất thật sự** hoặc **một coordinator**. `@Order` chỉ nên dùng khi thứ tự dispatch bản thân nó đã đủ và ứng dụng chấp nhận các giới hạn của cơ chế đó.
+If there is a business requirement "A must complete before B," use **a genuine completion signal** or **a coordinator**. `@Order` should only be used when dispatch order itself suffices and the application accepts that mechanism's limitations.
 
-## 5. Thiết kế đúng khi handler độc lập
+## 5. Proper design when handlers are independent
 
-Trong một số trường hợp, handler không hề cần chờ nhau:
+In some cases, handlers do not need to wait for each other at all:
 
 ```text
 OrderPlaced
-  ├── NotificationHandler: gửi email xác nhận đơn
-  ├── ReportingHandler: ghi báo cáo đặt hàng
-  └── SearchHandler: đồng bộ chỉ mục tra cứu
+  ├── NotificationHandler: send order confirmation email
+  ├── ReportingHandler: record order report
+  └── SearchHandler: sync search index
 ```
 
-Ba tác dụng phụ được phép hoàn thành ở các thời điểm khác nhau. Một listener thất bại không nhất thiết chặn hai listener còn lại. Đây là mô hình **fan-out** tự nhiên của application events.
+The three side effects are allowed to complete at different times. One failing listener does not necessarily block the remaining two. This is the natural **fan-out** model of application events.
 
-Điều kiện để fan-out an toàn:
+Conditions for safe fan-out:
 
-1. Handler không sử dụng **kết quả chưa có** của handler khác làm tiền điều kiện.
-2. Mỗi handler có contract đầu vào đủ rõ; nếu cần trạng thái mới nhất thì truy vấn qua API module công khai.
-3. Mỗi handler tự có chính sách idempotency, retry và quan sát lỗi nếu sự kiện có thể được giao lại.
-4. Các trạng thái cập nhật từ nhiều handler không tạo một bất biến bắt buộc phải commit nguyên tử với nhau.
-5. Người dùng hoặc API chấp nhận **eventual consistency** của projection/thông báo.
+1. No handler uses **another handler's not-yet-available result** as a precondition.
+2. Each handler has a clear enough input contract; if it needs the latest state, it queries via the module's public API.
+3. Each handler has its own idempotency, retry, and error-observability policy if events can be redelivered.
+4. State updates across handlers do not form an invariant requiring atomic commit together.
+5. Users or APIs accept **eventual consistency** for projections/notifications.
 
-Ví dụ gửi thông báo “đã nhận đơn” có thể độc lập với việc lập vận đơn. Nhưng thông báo “vận đơn đã tạo” thì phải gắn với sự kiện **thật sự lập vận đơn thành công**, không nên suy ra từ `OrderPlaced`.
+For instance, sending an "order received" notification can be independent of creating a shipment. However, an "order shipped / shipment created" notification must be tied to the event that **actually succeeded in creating the shipment**, rather than inferred from `OrderPlaced`.
 
-## 6. Khi phụ thuộc A → B: phát event mô tả kết quả của A
+## 6. When A → B dependency exists: publish an event describing A's outcome
 
-Một cách rõ ràng để diễn tả quan hệ giữa các handler là **chuỗi sự kiện theo các mốc nghiệp vụ**:
+A clear way to express relationships between handlers is an **event chain aligned with business milestones**:
 
 ```mermaid
 flowchart LR
     A["OrderSubmitted"] --> H1["InventoryHandler"]
-    H1 -->|"đã giữ hàng"| B["InventoryReserved"]
+    H1 -->|"inventory reserved"| B["InventoryReserved"]
     B --> H2["ShipmentHandler"]
-    H2 -->|"đã lập vận đơn"| C["ShipmentCreated"]
+    H2 -->|"shipment created"| C["ShipmentCreated"]
     C --> H3["ConfirmationHandler"]
 ```
 
-Điểm khác biệt then chốt:
+Key differences:
 
-- `ShipmentHandler` **không** lắng nghe `OrderSubmitted`; nó lắng nghe `InventoryReserved`.
-- `ConfirmationHandler` **không** suy đoán bước trước đã thành công; nó lắng nghe `ShipmentCreated`.
-- Nếu giữ hàng thất bại, **không phát `InventoryReserved`**. Một nhánh từ chối nghiệp vụ có thể phát `InventoryReservationRejected` hoặc chuyển workflow sang trạng thái thất bại rõ ràng.
+- `ShipmentHandler` **does not** listen to `OrderSubmitted`; it listens to `InventoryReserved`.
+- `ConfirmationHandler` **does not** assume the previous step succeeded; it listens to `ShipmentCreated`.
+- If stock reservation fails, **`InventoryReserved` is not published**. A business rejection branch can publish `InventoryReservationRejected` or transition the workflow to an explicit failure state.
 
-Không nhất thiết đặt tên như ví dụ, nhưng mỗi event phải đúng **sự thật đã xảy ra**. Dùng `OrderSubmitted` cho đơn mới được tiếp nhận khi giữ hàng chưa chắc thành công sẽ rõ nghĩa hơn gọi nó là `OrderConfirmed`.
+Names do not have to match the example verbatim, but every event must reflect **a fact that actually happened**. Using `OrderSubmitted` for a newly accepted order when stock reservation is not yet guaranteed is clearer than calling it `OrderConfirmed`.
 
-### 6.1. Công bố hợp đồng sự kiện do module sở hữu
+### 6.1. Publishing module-owned event contracts
 
-Theo cấu trúc Spring Modulith mặc định, mỗi module nên công bố sự kiện cần dùng liên module ở **base package** hoặc một **named interface** phù hợp.
+Following the default Spring Modulith structure, each module should expose events needed across modules in its **base package** or an appropriate **named interface**.
 
 ```java
 // com.example.shop.orders.OrderSubmitted
@@ -187,9 +187,9 @@ public record InventoryReserved(
 ) {}
 ```
 
-Ví dụ dùng `eventId` để theo dõi và hỗ trợ chống xử lý trùng, còn `reservationId` là kết quả nghiệp vụ mà bước sau cần. Trong ứng dụng thực tế nên bổ sung validation cho field bắt buộc và định nghĩa chính sách ID ổn định khi retry.
+The example uses `eventId` for tracing and duplicate-processing prevention, while `reservationId` is the business result needed by the next step. In a real application, add validation for required fields and define a stable ID policy across retries.
 
-### 6.2. Handler giữ hàng phát event kết quả
+### 6.2. Reservation handler publishes the outcome event
 
 ```java
 // com.example.shop.inventory.internal.InventoryReservationHandler
@@ -217,7 +217,7 @@ class InventoryReservationHandler {
 
     @ApplicationModuleListener
     void on(OrderSubmitted event) {
-        // reserveOnce cần cùng kết quả khi xử lý lại cùng sự kiện.
+        // reserveOnce must produce the same result when reprocessing the same event.
         UUID reservationId =
                 reservations.reserveOnce(event.eventId(), event.orderId());
 
@@ -231,13 +231,13 @@ class InventoryReservationHandler {
 }
 ```
 
-`ReservationService.reserveOnce(...)` là abstraction minh họa. Nó phải **thực sự idempotent**, chẳng hạn dùng khóa nghiệp vụ duy nhất và ghi nhận reservation trong transaction thích hợp. Định danh `InventoryReserved.eventId` ở ví dụ được dẫn xuất ổn định từ `reservationId` nhằm minh họa **retry cùng kết quả không tạo danh tính event mới**. Trong hệ thống thực tế, có thể lưu ID sự kiện kết quả cùng reservation trong một transaction để tái sử dụng chính xác; không nên sinh UUID mới mỗi lần listener được chạy lại.
+`ReservationService.reserveOnce(...)` is an illustrative abstraction. It must be **truly idempotent**, for example by using a unique business key and recording the reservation in an appropriate transaction. In the example, `InventoryReserved.eventId` is deterministically derived from `reservationId` to illustrate that **retrying with the same outcome does not create a new event identity**. In a real system, you can persist the outcome event ID alongside the reservation in one transaction and reuse it verbatim; do not generate a fresh UUID every time the listener reruns.
 
-`@ApplicationModuleListener` sử dụng cơ chế listener sau commit, bất đồng bộ và transaction riêng của Spring Modulith. Khi `InventoryReserved` được publish trong transaction xử lý listener, transactional listener kế tiếp sẽ được kích hoạt theo **commit của transaction này** nếu cấu hình phù hợp.
+`@ApplicationModuleListener` uses Spring Modulith's post-commit, asynchronous, dedicated-transaction listener mechanism. When `InventoryReserved` is published inside the listener's transaction, downstream transactional listeners are triggered upon **this transaction's commit** when properly configured.
 
-Điều này không tự bảo đảm listener phụ thuộc được chạy chính xác một lần. Cần cấu hình **Event Publication Registry** với storage phù hợp nếu muốn theo dõi publication chưa hoàn tất, có cơ chế phục hồi và xử lý lặp an toàn.
+This does not automatically guarantee that dependent listeners execute exactly once. You must configure the **Event Publication Registry** with appropriate storage if you want to track incomplete publications, enable recovery, and handle duplicate deliveries safely.
 
-### 6.3. Handler sau chỉ phản ứng khi điều kiện đã xảy ra
+### 6.3. Downstream handler reacts only when the precondition has occurred
 
 ```java
 // com.example.shop.shipping.internal.ShipmentHandler
@@ -262,68 +262,68 @@ class ShipmentHandler {
 }
 ```
 
-Ở đây `ShipmentHandler` chỉ được kích hoạt khi event `InventoryReserved` **đã được phát**; nếu cần bước tiếp theo sau khi lập vận đơn thành công, `createOnce(...)` cần trả về kết quả và có publisher phát `ShipmentCreated` theo cùng quy tắc. Code mẫu tập trung vào **điều kiện bắt đầu** của handler kế tiếp.
+Here, `ShipmentHandler` is triggered only when `InventoryReserved` **has been published**; if another step is needed after shipment creation succeeds, `createOnce(...)` must return its result and a publisher must emit `ShipmentCreated` under the same rules. The sample code focuses on the **starting condition** of the next handler.
 
-Điều cần kiểm chứng là event kết quả chỉ được phát **sau khi kết quả A thực sự bền vững theo ranh giới giao dịch của A**. Nếu `reserveOnce(...)` chỉ gọi HTTP tới hệ thống kho ngoài, transaction JPA của listener không thể rollback thao tác HTTP đó: cần idempotency key, đối soát hoặc quy trình Saga phù hợp.
+What must be verified is that the outcome event is published **only after A's outcome is genuinely durable within A's transactional boundary**. If `reserveOnce(...)` only makes an HTTP call to an external warehouse system, the listener's JPA transaction cannot roll back that HTTP operation: idempotency keys, reconciliation, or an appropriate Saga process are required.
 
-## 7. Phân biệt phụ thuộc “đã phát event” với “đã commit kết quả”
+## 7. Distinguishing "event published" from "outcome committed"
 
-Một lỗi thường gặp là phát `InventoryReserved` quá sớm:
+A common mistake is publishing `InventoryReserved` too early:
 
 ```java
 void reserveAndPublish(OrderSubmitted event) {
     events.publishEvent(new InventoryReserved(/* ... */));
-    reservations.reserve(event.orderId()); // Có thể thất bại sau khi đã publish.
+    reservations.reserve(event.orderId()); // May fail after already publishing.
 }
 ```
 
-Nếu handler kế tiếp xử lý `InventoryReserved` trong khi reservation còn chưa thành công, sự kiện đã phát biểu sai sự thật. Với các listener đồng bộ, nó có thể chạy ngay khi publish; với listener sau commit, vẫn phải xem transaction bao trùm logic nào.
+If the next handler processes `InventoryReserved` before the reservation has actually succeeded, the event states a falsehood. With synchronous listeners, it can run immediately upon publish; with post-commit listeners, you must still verify which logic the transaction encloses.
 
-Khi reservation chỉ nằm trong cùng database và cùng transaction, một cách hợp lý là:
+When the reservation lives within the same database and the same transaction, a sensible sequence is:
 
-1. Kiểm tra bất biến và thực hiện reservation.
-2. Phát `InventoryReserved` từ trạng thái nghiệp vụ đã xác định trong **transaction đó**.
-3. Để downstream listener dùng `AFTER_COMMIT`/`@ApplicationModuleListener`, chỉ phản ứng sau commit thành công.
+1. Check invariants and perform the reservation.
+2. Publish `InventoryReserved` from the confirmed business state within **that transaction**.
+3. Let downstream listeners use `AFTER_COMMIT`/`@ApplicationModuleListener`, reacting only after a successful commit.
 
-Nếu reservation nằm ở **dịch vụ ngoài**, không có một transaction database chung đảm bảo “gọi HTTP thành công” và “lưu event kết quả” là nguyên tử. Cần mô hình hóa các trạng thái trung gian hoặc dùng outbox/đối soát phù hợp, tránh ngụ ý một annotation Spring đủ để bảo đảm toàn bộ quá trình.
+If the reservation resides in an **external service**, there is no single shared database transaction making "HTTP call succeeds" and "outcome event saved" atomic. You must model intermediate states or use an outbox/reconciliation appropriately, rather than implying a single Spring annotation suffices to guarantee the entire process.
 
-## 8. Khi nào nên dùng coordinator hoặc state machine?
+## 8. When should you use a coordinator or state machine?
 
-Chuỗi event theo sự thật nghiệp vụ (**choreography**) dễ hiểu cho một vài bước độc lập. Nhưng khi quy trình có nhiều nhánh, timeout hoặc bù trừ, các handler bắt đầu phụ thuộc lẫn nhau qua nhiều event và khó thấy trạng thái tổng thể.
+Event chaining based on business facts (**choreography**) is easy to follow for a few independent steps. However, when a process has multiple branches, timeouts, or compensation, handlers begin depending on each other across many events, obscuring the overall state.
 
-Ví dụ đặt hàng:
+Ordering example:
 
 ```text
 OrderSubmitted
     |
-    +-- giữ tồn kho -- InventoryReserved / ReservationRejected
+    +-- reserve stock -- InventoryReserved / ReservationRejected
     |
-    +-- thu tiền   -- PaymentCaptured / PaymentFailed
+    +-- capture payment -- PaymentCaptured / PaymentFailed
     |
-    +-- nếu cả tồn kho và thanh toán đều thành công
+    +-- if both inventory and payment succeed
             --> OrderReadyForFulfillment
     |
-    +-- nếu thất bại hoặc timeout
-            --> bù trừ / hủy / chờ xử lý thủ công
+    +-- if failure or timeout
+            --> compensation / cancellation / manual review
 ```
 
-Nếu phải chờ **cả hai điều kiện**, không nên để `InventoryHandler` và `PaymentHandler` cùng tự phát `OrderReadyForFulfillment`. Điều đó có thể tạo sự kiện “sẵn sàng” khi mới một bước thành công hoặc phát trùng hai lần.
+If you must wait for **both conditions**, do not let both `InventoryHandler` and `PaymentHandler` independently publish `OrderReadyForFulfillment`. That could produce a "ready" event when only one step succeeded, or publish it twice.
 
-**Coordinator/process manager** là thành phần sở hữu trạng thái workflow, ghi nhận kết quả từng bước và chỉ phát event tiếp theo khi điều kiện đã thỏa mãn.
+A **coordinator/process manager** is a component that owns the workflow state, records each step's result, and emits the next event only once the conditions are satisfied.
 
-| Tiêu chí | Chuỗi event (choreography) | Coordinator / orchestration |
+| Criterion | Event chaining (choreography) | Coordinator / orchestration |
 | --- | --- | --- |
-| Quan hệ | Một mốc hoàn thành kích hoạt mốc kế tiếp | Một thành phần quyết định bước tiếp và điều kiện hợp |
-| Số bước và nhánh | Phù hợp chuỗi ngắn, ít nhánh | Phù hợp nhiều nhánh, timeout, bù trừ |
-| Quan sát tổng thể | Cần tổng hợp log/event | Có trạng thái workflow tập trung |
-| Phụ thuộc module | Các module nghe hợp đồng công khai | Coordinator phụ thuộc các hợp đồng công khai cần thiết |
-| Khôi phục | Mỗi handler và event chain phải idempotent | Cần lưu trạng thái, event/command id và quy trình khởi động lại |
+| Relationship | One completed milestone triggers the next | One component decides the next step and join conditions |
+| Steps and branches | Fits short chains with few branches | Fits multiple branches, timeouts, and compensation |
+| Overall observability | Requires aggregating logs/events | Centralized workflow state |
+| Module coupling | Modules listen to public contracts | Coordinator depends on required public contracts |
+| Recovery | Every handler and event chain must be idempotent | Requires persisting state, event/command IDs, and restart handling |
 
-Một coordinator **không nhất thiết** phải là framework workflow phức tạp. Nó có thể là một module nhỏ với bảng trạng thái bền vững, phương thức nhận kết quả và logic chuyển trạng thái kiểm thử được.
+A coordinator **does not have to** be a complex workflow engine. It can be a small module with a durable state table, result-handling methods, and testable state-transition logic.
 
-## 9. Mẫu coordinator chờ đủ hai kết quả
+## 9. Coordinator pattern waiting for two outcomes
 
-Giả sử coordinator xử lý kết quả `InventoryReserved` và `PaymentCaptured`. Đây là **pseudocode Java có tính cấu trúc**, trong đó repository, service và trạng thái workflow do ứng dụng định nghĩa:
+Suppose a coordinator processes `InventoryReserved` and `PaymentCaptured`. This is **structural Java pseudocode** in which repositories, services, and workflow state are defined by the application:
 
 ```java
 @Component
@@ -363,40 +363,40 @@ class OrderReadinessCoordinator {
 }
 ```
 
-Các kiểu `Workflow`, `WorkflowRepository`, `PaymentCaptured` và `OrderReadyForFulfillment` là **abstraction minh họa**, không phải API sẵn có của Spring Modulith. Contract của chúng phải được công khai bởi module sở hữu tương ứng khi dùng qua ranh giới module.
+Types like `Workflow`, `WorkflowRepository`, `PaymentCaptured`, and `OrderReadyForFulfillment` are **illustrative abstractions**, not built-in Spring Modulith APIs. Their contracts must be exposed by the owning module when used across module boundaries.
 
-Điều kiện triển khai đúng:
+Requirements for correct implementation:
 
-- `lockByOrderId` phải dùng khóa/optimistic locking thích hợp để hai event đến đồng thời không cùng nhìn thấy trạng thái chưa sẵn sàng.
-- `markStockReserved` và `markPaymentCaptured` phải chống việc xử lý trùng `eventId`.
-- `markReadyIfNotAlready` phải là **chuyển trạng thái một lần**, được bảo vệ trong transaction, tránh hai listener phát cùng quyết định.
-- `readyEventId()` phải ổn định khi cần xử lý lại trạng thái READY.
-- Publication của `OrderReadyForFulfillment` cần được lưu/khôi phục phù hợp, không chỉ trông chờ callback trong RAM.
-- Nếu event thất bại vĩnh viễn hoặc timeout, coordinator phải lưu và phát các trạng thái từ chối/hủy/bù trừ theo nghiệp vụ.
+- `lockByOrderId` must use appropriate locking/optimistic locking so two concurrent events do not both observe an incomplete state.
+- `markStockReserved` and `markPaymentCaptured` must prevent duplicate processing of the same `eventId`.
+- `markReadyIfNotAlready` must be a **one-time state transition**, protected inside a transaction, preventing two listeners from issuing the same decision.
+- `readyEventId()` must remain stable if the READY transition needs reprocessing.
+- Publishing `OrderReadyForFulfillment` must be persisted/recoverable properly, rather than relying solely on an in-memory callback.
+- If an event permanently fails or times out, the coordinator must persist and publish rejection/cancellation/compensation states according to business rules.
 
-Nếu chưa có state machine rõ ràng, giải pháp chỉ dùng hai biến boolean trong bộ nhớ sẽ **mất tiến độ khi restart**. Một coordinator đáng tin cậy phải lưu trạng thái vào kho bền và có thể xử lý lại event đã nhận.
+Without an explicit state machine, a solution using only two in-memory booleans will **lose progress on restart**. A reliable coordinator must persist state to durable storage and handle redelivered events.
 
-## 10. Phụ thuộc handler và ranh giới transaction
+## 10. Handler dependencies and transaction boundaries
 
-Một handler có thể chạy trước, nhưng **kết quả của nó chưa chắc đã commit**. Khi phối hợp giữa module, cần phân biệt những trường hợp sau:
+One handler may run first, yet **its outcome is not necessarily committed**. When coordinating across modules, distinguish the following cases:
 
-| Nhu cầu | Gợi ý thiết kế | Rủi ro cần kiểm soát |
+| Need | Design suggestion | Risk to control |
 | --- | --- | --- |
-| A và B phải cùng thành công trong một business transaction | Gọi đồng bộ qua API module phù hợp, nếu cùng nguồn transaction và kiến trúc cho phép | Tránh side effect ngoài DB không rollback được |
-| B là công việc phụ có thể chạy sau commit A | Event sau commit; listener riêng | Eventual consistency, retry, idempotency |
-| B chỉ được làm sau khi A hoàn thành | A phát event *kết quả*; B nghe event đó | A phải phát sau khi có kết quả thật và lưu publication đúng |
-| B cần kết quả từ nhiều handler | Coordinator/state machine lưu các điều kiện | Tranh chấp cập nhật, deadlock, timeout |
-| A hoặc B gọi hệ thống khác | Saga, outbox, idempotency key, trạng thái bù trừ | Không có atomic transaction giữa DB và API ngoài |
+| A and B must succeed together in one business transaction | Call synchronously through an appropriate module API, if the same transaction source and architecture allow | Avoid non-DB side effects that cannot roll back |
+| B is secondary work that can run after A commits | Post-commit event; separate listener | Eventual consistency, retries, idempotency |
+| B may execute only after A finishes | A emits an *outcome* event; B listens to that event | A must publish after a real result and persist the publication properly |
+| B needs results from multiple handlers | Coordinator/state machine storing the conditions | Update contention, deadlocks, timeouts |
+| A or B calls another system | Saga, outbox, idempotency keys, compensation state | No atomic transaction across DB and external API |
 
-Với `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, tài nguyên transaction vừa commit đôi khi còn gắn với thread cho đến khi cleanup. Nếu listener đồng bộ muốn ghi database **một cách độc lập**, cần transaction mới, chẳng hạn `@Transactional(propagation = REQUIRES_NEW)` trong service thích hợp; không dựa vào transaction đã commit để lưu một thay đổi mới.
+With `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, resources from the just-committed transaction may remain bound to the thread until cleanup. If a synchronous listener needs to write to the database **independently**, it needs a new transaction, such as `@Transactional(propagation = REQUIRES_NEW)` on an appropriate service; do not rely on the already-committed transaction to persist a new change.
 
-`@ApplicationModuleListener` của Spring Modulith kết hợp xử lý sau commit, bất đồng bộ và transaction riêng của listener. Tuy nhiên, **transaction riêng cho A và B không đồng nghĩa một giao dịch nguyên tử A+B**.
+Spring Modulith's `@ApplicationModuleListener` combines post-commit execution, asynchrony, and the listener's own transaction. However, **separate transactions for A and B do not equal a single atomic transaction for A+B**.
 
-## 11. Lỗi, retry và Event Publication Registry khi các handler phụ thuộc nhau
+## 11. Failures, retries, and the Event Publication Registry with dependent handlers
 
-Spring Modulith có **Event Publication Registry** để theo dõi publication tới các transactional listener được hỗ trợ khi ứng dụng đã cấu hình storage phù hợp. Registry giúp nhận diện publication chưa hoàn tất, nhưng các bảo đảm khôi phục phụ thuộc backend lưu, transaction và cơ chế resubmission được bật/vận hành.
+Spring Modulith provides the **Event Publication Registry** to track publications to supported transactional listeners when the application configures appropriate storage. The registry helps identify incomplete publications, while recovery guarantees depend on the storage backend, transactions, and enabled/operated resubmission mechanisms.
 
-Xét chuỗi:
+Consider the chain:
 
 ```text
 OrderSubmitted
@@ -408,26 +408,26 @@ ShipmentHandler (publication B)
 ConfirmationHandler (publication C)
 ```
 
-Mỗi publication có thể thất bại độc lập:
+Each publication can fail independently:
 
-- **A lỗi trước khi giữ hàng:** không được phát `InventoryReserved`; cần retry A hoặc ghi trạng thái từ chối.
-- **A giữ hàng xong nhưng crash trước khi ghi hoàn tất:** A có thể được giao lại, vì thế việc giữ hàng và event kết quả phải chống trùng.
-- **B lỗi:** A không nên bị coi là “chưa từng thành công” chỉ vì B lỗi; B cần phục hồi riêng, có thể theo dõi backlog.
-- **C lỗi sau khi email đã gửi:** C có thể được giao lại; email cần idempotency hoặc đối soát.
-- **Đổi schema/event type:** publication cũ có thể không deserialize được; cần kế hoạch tương thích hoặc migration.
+- **A fails before reserving stock:** `InventoryReserved` must not be published; A must be retried or a rejection state recorded.
+- **A reserves stock but crashes before completion is recorded:** A may be redelivered, so both stock reservation and the outcome event must be duplicate-safe.
+- **B fails:** A should not be treated as "never succeeded" merely because B failed; B needs independent recovery and backlog monitoring.
+- **C fails after the email was sent:** C may be redelivered; email sending requires idempotency or reconciliation.
+- **Schema/event type changes:** older publications may fail to deserialize; a compatibility or migration plan is needed.
 
-**Publication hoàn tất không tự chứng minh mọi side effect bên ngoài đã thành công đúng một lần.** Nếu listener nuốt exception rồi trả về bình thường, registry có thể coi publication đó đã hoàn tất dù workflow chưa đạt kết quả mong muốn.
+**A completed publication does not prove every external side effect succeeded exactly once.** If a listener swallows an exception and returns normally, the registry may mark that publication completed even though the workflow did not achieve the intended outcome.
 
-Vì vậy, khi handler phụ thuộc, nên có **trạng thái nghiệp vụ bền vững** cho những bước quan trọng, cùng event ID ổn định và kiểm tra điều kiện trước khi phát bước kế tiếp.
+Therefore, when handlers have dependencies, maintain **durable business state** for critical steps, along with stable event IDs and precondition checks before emitting the next step.
 
-## 12. Thiết kế idempotency và chống đảo thứ tự
+## 12. Designing idempotency and out-of-order protection
 
-Giả sử `InventoryReserved` được giao hai lần vì listener gặp lỗi sau khi thực hiện side effect. `ShipmentHandler` phải tránh lập hai vận đơn.
+Suppose `InventoryReserved` is delivered twice because the listener crashed after performing its side effect. `ShipmentHandler` must avoid creating two shipments.
 
-Một cách là định nghĩa khóa duy nhất cho tác vụ nghiệp vụ:
+One approach is defining a unique key for the business action:
 
 ```sql
--- Ví dụ PostgreSQL: một reservation chỉ có một shipment.
+-- PostgreSQL example: one reservation has only one shipment.
 CREATE TABLE shipment (
     shipment_id UUID PRIMARY KEY,
     reservation_id UUID NOT NULL UNIQUE,
@@ -436,58 +436,58 @@ CREATE TABLE shipment (
 );
 ```
 
-Khi `createOnce(reservationId, orderId)` được gọi lại, nó phải tìm shipment đã có và trả về **cùng kết quả**; không tạo shipment thứ hai. Nếu một handler lưu dấu processed event, việc ghi dấu và cập nhật nghiệp vụ nên nằm trong cùng transaction.
+When `createOnce(reservationId, orderId)` is invoked again, it should locate the existing shipment and return the **same result** without creating a second shipment. If a handler records processed event markers, the marker write and business update should share the same transaction.
 
-Ngược lại, nếu có thể giữ hàng nhiều lần hợp lệ cho cùng đơn, không nên dùng duy nhất `orderId` làm khóa bất biến toàn cục: hãy chọn `reservationId` hoặc một khóa nghiệp vụ tương ứng.
+Conversely, if multiple valid reservations can occur for the same order, do not use `orderId` alone as a global unique key: choose `reservationId` or an equivalent business key.
 
-Tình huống đảo thứ tự:
+Out-of-order scenario:
 
 ```text
-Nguồn: OrderSubmitted(v1) → OrderCancelled(v2)
+Source: OrderSubmitted(v1) → OrderCancelled(v2)
 Consumer: OrderCancelled(v2) → retry OrderSubmitted(v1)
 ```
 
-Nếu handler đọc snapshot và ghi trạng thái, retry của event cũ có thể ghi đè trạng thái hủy. Có thể xử lý bằng **aggregate version** được bảo đảm tăng đơn điệu, kiểm tra trạng thái hiện hành hoặc một workflow state machine từ chối chuyển trạng thái ngược không hợp lệ. `occurredAt` không tự bảo đảm thứ tự giữa nhiều instance và các lần retry.
+If the handler reads a snapshot and overwrites state, retrying the older event can overwrite the cancelled state. Handle this with a monotonically increasing **aggregate version** guaranteed by the source, current-state checks, or a workflow state machine that rejects invalid backward transitions. `occurredAt` does not inherently guarantee order across multiple instances and retries.
 
-## 13. Quan sát dependency giữa handler
+## 13. Observing dependencies between handlers
 
-Khi một quy trình có nhiều bước, chỉ xem log “listener đã nhận event” không đủ để biết **handler nào đang chặn bước nào**.
+When a workflow spans multiple steps, logs saying merely "listener received event" are insufficient to see **which handler is blocking which step**.
 
-Nên theo dõi:
+You should track:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `eventId`, `orderId`, `correlationId` | Nối event đầu vào và event kết quả của các bước |
-| Trạng thái workflow: `PENDING/RESERVED/PAID/READY/FAILED` | Biết đang chờ điều kiện nào |
-| Thời gian xử lý từng handler | Nhận diện bước chậm hoặc timeout |
-| Số publication chưa hoàn tất theo listener | Nhận diện bước cần retry/khôi phục |
-| Tuổi publication cũ nhất | Cảnh báo sự kiện bị kẹt vượt SLA |
-| Số lần retry và lỗi gần nhất | Phân biệt lỗi thoáng qua với lỗi nghiệp vụ |
-| Số lệnh bù trừ/đối soát | Nhận diện tác dụng phụ phân tán chưa khép kín |
+| `eventId`, `orderId`, `correlationId` | Correlates input events and outcome events across steps |
+| Workflow state: `PENDING/RESERVED/PAID/READY/FAILED` | Shows which condition is currently awaited |
+| Per-handler processing duration | Identifies slow steps or timeouts |
+| Incomplete publication count per listener | Identifies steps needing retry/recovery |
+| Age of oldest incomplete publication | Alerts when events are stuck past SLA |
+| Retry count and latest error | Distinguishes transient errors from business errors |
+| Compensation/reconciliation count | Identifies unresolved distributed side effects |
 
-Giữ ID và tên bước ổn định để có thể trả lời: “Đơn 123 đã giữ hàng chưa?”, “Vì sao chưa có vận đơn?”, “Publication nào đang chờ?”, “Retry có gửi email trùng không?”.
+Keep IDs and step names stable so you can answer: "Has order 123 reserved stock yet?", "Why is there no shipment yet?", "Which publication is pending?", "Did the retry send a duplicate email?".
 
-Nếu các event chỉ dùng trong JVM, trace có thể nối bằng metadata nghiệp vụ được lưu rõ trong payload hoặc bảng workflow. Không nên phụ thuộc hoàn toàn vào thread-local request context vì listener bất đồng bộ và retry sau restart không còn cùng request/thread.
+If events are used purely in-JVM, traces can be linked using explicit business metadata carried in payloads or workflow tables. Do not rely exclusively on thread-local request context, because async listeners and post-restart retries no longer run on the same request/thread.
 
-## 14. Kiểm thử phụ thuộc giữa handler
+## 14. Testing handler dependencies
 
-Kiểm thử phải chứng minh **điều kiện chuyển bước**, không chỉ chứng minh các listener có thể được gọi.
+Tests must prove **step-transition preconditions**, not merely that listeners can be invoked.
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Cùng `OrderSubmitted` có nhiều listener độc lập | Mỗi listener xử lý đúng, không giả định thứ tự hoàn thành |
-| Chưa có `InventoryReserved` | `ShipmentHandler` không được phép tạo shipment |
-| Reservation thành công và commit | Publication bước kế tiếp được phát đúng một lần về mặt nghiệp vụ |
-| Reservation lỗi/rollback | Không phát `InventoryReserved` thành công giả |
-| Giao lại `OrderSubmitted` | Không giữ hàng trùng hoặc tạo event kết quả với ID khác cho cùng kết quả |
-| Giao lại `InventoryReserved` | Không tạo hai shipment cho cùng reservation |
-| Payment và reservation đến đồng thời | Coordinator chỉ chuyển READY một lần |
-| Payment lỗi hoặc timeout | Workflow ở trạng thái rõ ràng, không tự phát READY |
-| Crash sau A nhưng trước B | Có đường phục hồi B từ publication/state bền vững |
-| Đổi phiên bản sự kiện khi còn publication | Event cũ vẫn đọc được hoặc được migration |
-| Event cũ đến sau event mới | Không ghi đè trạng thái mới bằng trạng thái cũ |
+| Multiple independent listeners on `OrderSubmitted` | Each listener processes properly without assuming completion order |
+| No `InventoryReserved` yet | `ShipmentHandler` must not create a shipment |
+| Reservation succeeds and commits | Next-step publication is emitted exactly once in business terms |
+| Reservation fails/rolls back | No false `InventoryReserved` success event is published |
+| Redelivery of `OrderSubmitted` | No duplicate reservation or new outcome event with a different ID for the same result |
+| Redelivery of `InventoryReserved` | No second shipment created for the same reservation |
+| Payment and reservation arrive concurrently | Coordinator transitions to READY only once |
+| Payment fails or times out | Workflow remains in an explicit state and never emits READY |
+| Crash after A but before B | Recovery path exists for B from durable publications/state |
+| Event version changes while publications exist | Old events remain readable or are migrated |
+| Old event arrives after new event | Newer state is not overwritten by older state |
 
-Về kiến trúc, có thể kiểm tra ranh giới dependency giữa module:
+Architecturally, you can verify inter-module dependency boundaries:
 
 ```java
 import com.example.shop.ShopApplication;
@@ -502,31 +502,31 @@ class ModuleBoundariesTest {
 }
 ```
 
-Phép kiểm tra này giúp phát hiện module này tham chiếu package nội bộ của module khác hoặc phụ thuộc không hợp lệ, **không thay thế integration test** về transaction, thứ tự xử lý, registry và retry. Với bài toán restart, cần kiểm thử trên storage và cấu hình thực tế; việc gọi trực tiếp method listener trong một unit test không chứng minh được khả năng phục hồi.
+This check catches one module referencing another module's internal packages or invalid dependencies; **it does not replace integration tests** for transactions, processing order, the registry, and retries. For restart scenarios, test against actual storage and configuration; calling a listener method directly in a unit test does not prove recoverability.
 
-## 15. Bài tập: chọn cách điều phối đúng
+## 15. Practice: choosing the right coordination approach
 
-Cho một nền tảng đặt hàng có ba nhu cầu:
+Consider an ordering platform with three requirements:
 
-**Tình huống A — Gửi email và cập nhật search index sau khi đặt hàng.** Hai công việc không dùng kết quả của nhau. Cho cùng nghe `OrderPlaced` qua transactional listener phù hợp. Thiết kế idempotency cho mỗi consumer, chấp nhận chúng có thể hoàn thành ở thứ tự bất kỳ.
+**Scenario A — Send email and update the search index after placing an order.** Neither task uses the other's result. Have both listen to `OrderPlaced` via appropriate transactional listeners. Design idempotency for each consumer and accept that they may finish in any order.
 
-**Tình huống B — Chỉ lập vận đơn sau khi đã giữ hàng.** Không cho hai handler cùng nghe `OrderPlaced` rồi dùng `@Order` để hy vọng có chuỗi xử lý. Đổi thành `OrderSubmitted → InventoryReserved → ShipmentCreated`; event kết quả được module sở hữu phát sau khi bước nghiệp vụ tương ứng thành công và được commit theo thiết kế.
+**Scenario B — Create a shipment only after stock is reserved.** Do not make two handlers listen to `OrderPlaced` and hope `@Order` creates a pipeline. Change to `OrderSubmitted → InventoryReserved → ShipmentCreated`, with each outcome event published by the owning module after the corresponding business step succeeds and commits as designed.
 
-**Tình huống C — Chỉ chuyển đơn sang READY khi cả thanh toán và giữ hàng đều thành công.** Dùng coordinator/state machine lưu trạng thái từng điều kiện, xử lý arrival đồng thời, retry, timeout và nhánh thất bại/bù trừ. Cần bảo đảm phép chuyển READY chỉ xảy ra một lần dù event đến lặp hoặc đảo thứ tự.
+**Scenario C — Transition an order to READY only when both payment and stock reservation succeed.** Use a coordinator/state machine persisting each condition's state, handling concurrent arrivals, retries, timeouts, and failure/compensation branches. Ensure the READY transition happens only once even if events arrive repeatedly or out of order.
 
-Có thể dùng một câu hỏi thực hành cho từng handler: **“Nếu mọi handler khác đều bị tắt, handler này có vẫn xử lý đúng event đầu vào không?”** Nếu câu trả lời là “không, phải chờ X”, hãy xác định một sự kiện kết quả hoặc điều kiện điều phối rõ ràng thay vì coi các listener là một hàng lệnh ngầm.
+A practical question for every handler: **"If every other handler were disabled, would this handler still process its input event correctly?"** If the answer is "no, it must wait for X," define an explicit outcome event or coordination condition rather than treating listeners as an implicit command queue.
 
-## 16. Checklist thiết kế phụ thuộc giữa handler
+## 16. Checklist for designing handler dependencies
 
-1. Handler có thật sự **độc lập** hay đang dựa vào dữ liệu/kết quả của handler khác?
-2. Nếu B cần A thành công, đã có event kết quả hoặc coordinator xác nhận A **thật sự hoàn tất** chưa?
-3. Event có tên theo sự thật nghiệp vụ, không mô tả một mệnh lệnh mơ hồ?
-4. Contract có cung cấp ID, kết quả và version cần thiết, nhưng không lộ entity/repository nội bộ?
-5. Đã xác định ranh giới transaction cho từng bước, listener chạy sau commit khi phù hợp?
-6. Có tránh dùng `@Order` hoặc `@DependsOn` để thay thế điều phối workflow bền vững?
-7. Nếu một bước có tác dụng phụ ngoài database, có idempotency/đối soát và bù trừ phù hợp?
-8. Khi publication lỗi, retry hoặc restart, kết quả bước đã hoàn thành có thể khôi phục và không bị tạo trùng?
-9. Nếu cần chờ nhiều nhánh, coordinator có state bền, xử lý đồng thời và timeout không?
-10. Có thể quan sát trạng thái từng bước và kiểm thử lỗi, rollback, duplicate, out-of-order cùng restart không?
+1. Is the handler genuinely **independent**, or does it rely on data/results from another handler?
+2. If B needs A to succeed, is there an outcome event or coordinator confirming A **actually completed**?
+3. Are events named after business facts rather than vague commands?
+4. Do contracts provide the needed IDs, outcomes, and versions without exposing internal entities/repositories?
+5. Are transaction boundaries defined for each step, with listeners running post-commit when appropriate?
+6. Have you avoided using `@Order` or `@DependsOn` as a substitute for durable workflow coordination?
+7. If a step has side effects outside the database, are idempotency/reconciliation and compensation in place?
+8. Across publication failures, retries, or restarts, can completed step outcomes be recovered without creating duplicates?
+9. When waiting on multiple branches, does the coordinator have durable state, concurrency handling, and timeouts?
+10. Can you observe per-step status and test failures, rollbacks, duplicates, out-of-order delivery, and restarts?
 
-**Ghi nhớ:** Application events trong Spring Modulith giúp các handler **ít phụ thuộc trực tiếp vào mã nguồn của nhau**, nhưng không tự điều phối thứ tự hoàn thành hay điều kiện nghiệp vụ. Khi handler thực sự độc lập, để chúng phản ứng cùng event. Khi B cần kết quả A, dùng **event kết quả đã commit**; khi nhiều kết quả phải hội tụ hoặc có thất bại/bù trừ, dùng **coordinator với trạng thái bền vững**. Kết hợp transaction, Event Publication Registry, retry, idempotency và kiểm thử để chuỗi xử lý có thể phục hồi mà vẫn giữ đúng ranh giới module.
+**Remember:** Application events in Spring Modulith keep handlers **loosely coupled in source code**, but they do not automatically coordinate completion order or business preconditions. When handlers are truly independent, let them react to the same event. When B needs A's outcome, use a **committed outcome event**; when multiple outcomes must converge or handle failures/compensation, use a **coordinator with durable state**. Combine transactions, the Event Publication Registry, retries, idempotency, and tests so the pipeline can recover while preserving module boundaries.

@@ -1,281 +1,281 @@
-# Luồng pre-retrieval, retrieval, post-retrieval và generation
+# The Pre-retrieval, Retrieval, Post-retrieval, and Generation Flow
 
-Một ứng dụng **SPRING_AI_RAG** nhận câu hỏi, tìm tài liệu liên quan trong kho tri thức rồi đưa bằng chứng phù hợp vào ngữ cảnh cho mô hình ngôn ngữ tạo câu trả lời. Để xây dựng pipeline có thể kiểm soát và cải thiện, cần nhìn RAG như một chuỗi giai đoạn có đầu vào, đầu ra và tiêu chí chất lượng riêng: **pre-retrieval**, **retrieval**, **post-retrieval** và **generation**.
+A **SPRING_AI_RAG** application receives a question, searches for relevant documents in a knowledge base, and passes appropriate evidence into the context for a language model to generate an answer. To build a controllable and improvable pipeline, RAG should be viewed as a sequence of stages with distinct inputs, outputs, and quality criteria: **pre-retrieval**, **retrieval**, **post-retrieval**, and **generation**.
 
-Bốn giai đoạn này giải quyết bốn nhóm vấn đề khác nhau. Pre-retrieval chuẩn bị câu hỏi và phạm vi tìm kiếm. Retrieval tìm các đoạn tài liệu ứng viên. Post-retrieval kiểm tra, xếp hạng và tổ chức lại các ứng viên thành bằng chứng hữu ích. Generation dùng bằng chứng đó để trả lời, dẫn nguồn hoặc từ chối khi chưa đủ căn cứ.
+These four stages address four different classes of problems. Pre-retrieval prepares the query and search scope. Retrieval finds candidate document passages. Post-retrieval validates, ranks, and organizes candidates into useful evidence. Generation uses that evidence to answer, cite sources, or abstain when evidence is insufficient.
 
-Nếu chỉ tập trung vào prompt và chat model, ứng dụng sẽ khó xác định vì sao câu trả lời sai. Nguyên nhân có thể bắt đầu từ câu hỏi chưa được chuẩn hóa, bộ lọc sai, retrieval bỏ lỡ tài liệu, bước hậu xử lý loại nhầm ngoại lệ hoặc mô hình diễn giải sai bằng chứng. Tách pipeline thành các giai đoạn giúp quan sát, đánh giá và tối ưu đúng vị trí.
+If you focus only on the prompt and the chat model, it is hard to diagnose why an answer is wrong. The root cause might start from an unnormalized question, an incorrect filter, retrieval missing a document, a post-processing step mistakenly dropping an exception, or the model misinterpreting evidence. Separating the pipeline into stages helps observe, evaluate, and optimize at the exact right spot.
 
-## 1. Toàn cảnh pipeline RAG
+## 1. Overview of the RAG Pipeline
 
-Một luồng RAG điển hình có thể biểu diễn như sau:
+A typical RAG flow can be represented as follows:
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi và danh tính người dùng"] --> B["Pre-retrieval"]
-    B --> C["Truy vấn đã chuẩn hóa + phạm vi + filter"]
+    A["Question and user identity"] --> B["Pre-retrieval"]
+    B --> C["Normalized query + scope + filter"]
     C --> D["Retrieval"]
-    D --> E["Danh sách chunk ứng viên"]
+    D --> E["Candidate chunk list"]
     E --> F["Post-retrieval"]
-    F --> G["Bằng chứng đã chọn + metadata nguồn"]
+    F --> G["Selected evidence + source metadata"]
     G --> H["Generation"]
-    H --> I["Câu trả lời + trích dẫn hoặc từ chối"]
-    I --> J["Kiểm tra và ghi nhận kết quả"]
+    H --> I["Answer + citations or abstention"]
+    I --> J["Validation and logging"]
 ```
 
-Mỗi giai đoạn có thể gồm một hoặc nhiều bước:
+Each stage may consist of one or more steps:
 
-| Giai đoạn | Mục tiêu | Đầu vào chính | Đầu ra chính |
+| Stage | Goal | Key inputs | Key outputs |
 |---|---|---|---|
-| Pre-retrieval | Hiểu câu hỏi và xác định phạm vi truy xuất | Câu hỏi, lịch sử hội thoại, danh tính và quyền | Truy vấn đã xử lý, filter, chiến lược tìm kiếm |
-| Retrieval | Tìm các đoạn có khả năng chứa bằng chứng | Truy vấn, embedding, filter, vector store hoặc search index | Danh sách chunk ứng viên và thông tin xếp hạng |
-| Post-retrieval | Nâng chất lượng và tính đầy đủ của bằng chứng | Chunk ứng viên, câu hỏi, metadata | Tập bằng chứng đã lọc, xếp hạng, khử trùng lặp và sắp xếp |
-| Generation | Tạo câu trả lời dựa trên bằng chứng | Câu hỏi, bằng chứng, chỉ dẫn và định dạng đầu ra | Câu trả lời, trích dẫn, trạng thái đủ/thiếu bằng chứng |
+| Pre-retrieval | Understand the question and determine retrieval scope | Question, conversation history, identity, and permissions | Processed query, filters, search strategy |
+| Retrieval | Find passages likely to contain evidence | Query, embedding, filters, vector store or search index | Candidate chunk list and ranking info |
+| Post-retrieval | Improve quality and completeness of evidence | Candidate chunks, question, metadata | Filtered, ranked, deduplicated, and ordered evidence set |
+| Generation | Generate an answer grounded in evidence | Question, evidence, instructions, and output format | Answer, citations, sufficient/insufficient evidence status |
 
-Một số hệ thống có thêm bước xác thực đầu ra, truy xuất lặp hoặc yêu cầu làm rõ. Những bước này có thể được tổ chức bên trong hoặc xung quanh bốn giai đoạn trên. Ranh giới quan trọng là ứng dụng phải biết dữ liệu nào đi vào từng bước và lý do một kết quả được giữ lại.
+Some systems include additional steps for output validation, iterative retrieval, or clarification requests. These steps can be organized inside or around the four stages above. The key boundary is that the application must know what data enters each step and why a result is retained.
 
-## 2. Pre-retrieval: chuẩn bị câu hỏi trước khi tìm kiếm
+## 2. Pre-retrieval: Preparing the Question Before Search
 
-Pre-retrieval xử lý câu hỏi trước khi gọi vector store hoặc công cụ tìm kiếm. Mục tiêu là tạo truy vấn đủ rõ, bảo đảm đúng quyền và xác định phạm vi dữ liệu được phép sử dụng.
+Pre-retrieval processes the question before calling the vector store or search engine. The goal is to form a sufficiently clear query, ensure proper permissions, and define the allowed data scope.
 
-### 2.1. Chuẩn hóa câu hỏi
+### 2.1. Question Normalization
 
-Người dùng có thể viết câu hỏi ngắn, dùng từ viết tắt, lỗi chính tả hoặc tham chiếu đến nội dung ở lượt hội thoại trước. Ứng dụng có thể chuẩn hóa khoảng trắng, Unicode, tên gọi và thuật ngữ theo từ điển nghiệp vụ.
+Users may write short questions, use abbreviations, make typos, or refer to content from earlier conversation turns. The application can normalize whitespace, Unicode, names, and terminology according to a business glossary.
 
-Ví dụ:
+Example:
 
-- Câu hỏi gốc: “còn policy lưu log 30 ngày áp dụng prod ko?”
-- Câu hỏi đã chuẩn hóa: “Chính sách lưu nhật ký trong 30 ngày có áp dụng cho môi trường production không?”
+- Original question: "does 30d log retention policy apply to prod?"
+- Normalized question: "Does the 30-day log retention policy apply to the production environment?"
 
-Chuẩn hóa không được tự thêm dữ kiện mà người dùng chưa cung cấp. Nếu câu hỏi mơ hồ về sản phẩm, thời điểm hoặc đối tượng, ứng dụng nên yêu cầu làm rõ hoặc giữ nguyên sự không chắc chắn thay vì tự đoán.
+Normalization must not invent facts the user did not provide. If the question is ambiguous about product, timeframe, or target subject, the application should ask for clarification or preserve the uncertainty instead of guessing.
 
-### 2.2. Viết lại truy vấn (query rewriting)
+### 2.2. Query Rewriting
 
-Câu hỏi trong hội thoại có thể chứa đại từ hoặc tham chiếu như “còn trường hợp đó thì sao?”. Query rewriting chuyển câu hỏi phụ thuộc ngữ cảnh thành một truy vấn độc lập hơn.
+Questions in a conversation may contain pronouns or references such as "what about that case?". Query rewriting transforms a context-dependent question into a more standalone query.
 
-Ví dụ:
+Example:
 
-- Lượt trước: “Tài liệu của hệ thống thanh toán có thời hạn lưu nhật ký nào?”
-- Lượt hiện tại: “Còn môi trường production?”
-- Truy vấn viết lại: “Thời hạn lưu nhật ký của hệ thống thanh toán trong môi trường production là bao lâu?”
+- Previous turn: "What log retention periods are in the payment system documentation?"
+- Current turn: "What about the production environment?"
+- Rewritten query: "What is the log retention period for the payment system in the production environment?"
 
-Query rewriting có thể dùng quy tắc hoặc chat model. Nếu dùng mô hình, cần giới hạn đầu ra vào việc diễn đạt lại ý định, không trả lời câu hỏi trong bước này. Cũng cần giữ lại truy vấn gốc để phục vụ quan sát và đánh giá.
+Query rewriting can use rules or a chat model. If a model is used, restrict the output to rephrasing the intent and do not answer the question in this step. You should also retain the original query for observability and evaluation.
 
-Không phải request nào cũng cần rewriting. Câu hỏi ngắn nhưng rõ có thể được gửi trực tiếp để giảm độ trễ và chi phí.
+Not every request needs rewriting. Short, unambiguous questions can be sent directly to reduce latency and cost.
 
-### 2.3. Mở rộng hoặc phân rã câu hỏi
+### 2.3. Query Expansion or Decomposition
 
-Một câu hỏi phức tạp có thể cần nhiều truy vấn nhỏ. Ví dụ “So sánh cơ chế xác thực, lưu trữ token và thời gian hết hạn của hai phương án” có thể được phân rã thành ba truy vấn theo từng khía cạnh.
+A complex question may require multiple smaller queries. For example, "Compare authentication mechanisms, token storage, and expiration times of the two options" can be decomposed into three aspect-specific queries.
 
-Query expansion có thể tạo các biến thể đồng nghĩa hoặc truy vấn bổ sung để tăng khả năng tìm thấy tài liệu dùng thuật ngữ khác. Tuy nhiên, nhiều truy vấn hơn cũng tăng số lần gọi embedding/search và có thể tạo thêm kết quả trùng lặp. Chỉ nên mở rộng khi có lợi ích đo được.
+Query expansion can generate synonymous variants or supplementary queries to increase the chance of finding documents using different terminology. However, more queries also increase embedding/search calls and can produce more duplicate results. Only expand when there is a measurable benefit.
 
-Khi phân rã câu hỏi, phải giữ quan hệ giữa các phần để bước post-retrieval và generation có thể tổng hợp đúng. Không để các truy vấn con làm mất điều kiện chung như sản phẩm, phiên bản hoặc thời điểm.
+When decomposing a question, preserve the relationships between parts so post-retrieval and generation can synthesize them accurately. Do not let sub-queries drop shared constraints such as product, version, or timeframe.
 
-### 2.4. Xác định phạm vi và bộ lọc
+### 2.4. Defining Scope and Filters
 
-Pre-retrieval là nơi áp dụng các điều kiện bảo mật và phạm vi nghiệp vụ trước khi tài liệu được đưa vào ngữ cảnh:
+Pre-retrieval is where security conditions and business scope are applied before documents enter the context:
 
-- Tenant hoặc tổ chức của người dùng.
-- Vai trò và quyền đọc tài liệu.
-- Loại tài liệu, sản phẩm hoặc miền nghiệp vụ.
-- Phiên bản và trạng thái hiệu lực.
-- Mốc thời gian mà câu hỏi yêu cầu.
+- User's tenant or organization.
+- Roles and document read permissions.
+- Document type, product, or business domain.
+- Version and effective status.
+- Timeframe specified by the question.
 
-Các điều kiện bảo mật phải được lấy từ danh tính đã xác thực ở phía server. Giá trị người dùng chọn có thể giới hạn phạm vi nghiệp vụ sau khi được kiểm tra. Không nhận một chuỗi filter tùy ý từ trình duyệt hoặc để mô hình tự quyết định tenant và quyền truy cập.
+Security conditions must be derived from the server-side authenticated identity. User-selected values may narrow the business scope after validation. Never accept an arbitrary filter string from the browser or let the model decide tenant and access permissions on its own.
 
-Nếu filter không hợp lệ hoặc không thể xác định quyền, cần dừng truy xuất hoặc trả về không có kết quả theo chính sách. Không bỏ filter để tìm trên toàn kho như một cách xử lý lỗi.
+If a filter is invalid or permissions cannot be determined, stop retrieval or return no results per policy. Never drop the filter to search across the entire repository as an error-handling fallback.
 
-### 2.5. Chọn chiến lược tìm kiếm
+### 2.5. Choosing a Search Strategy
 
-Tùy câu hỏi, pre-retrieval có thể xác định dùng:
+Depending on the question, pre-retrieval can decide to use:
 
-- Vector search cho truy vấn diễn đạt tự nhiên và tìm kiếm theo ngữ nghĩa.
-- Keyword search cho mã lỗi, tên API, số hiệu điều khoản hoặc chuỗi chính xác.
-- Hybrid search khi cần kết hợp hai kiểu tín hiệu.
-- Nhiều truy vấn con cho câu hỏi cần tổng hợp nhiều khía cạnh.
+- Vector search for natural-language phrasing and semantic search.
+- Keyword search for error codes, API names, clause numbers, or exact strings.
+- Hybrid search when both signal types need to be combined.
+- Multiple sub-queries for questions requiring synthesis across multiple aspects.
 
-Kết quả pre-retrieval nên là một đối tượng truy vấn có cấu trúc gồm văn bản truy vấn, các truy vấn con nếu có, filter đã xác thực và cấu hình tìm kiếm. Không nên gộp tất cả thông tin thành một chuỗi prompt khó kiểm tra.
+The output of pre-retrieval should be a structured query object containing the query text, sub-queries if any, authenticated filters, and search configuration. Do not concatenate everything into a single prompt string that is hard to inspect.
 
-## 3. Retrieval: tìm các đoạn tài liệu ứng viên
+## 3. Retrieval: Finding Candidate Document Passages
 
-Retrieval sử dụng truy vấn đã chuẩn bị để tìm chunk trong kho tri thức. Đầu ra của bước này là các ứng viên, chưa phải bằng chứng cuối cùng để mô hình trả lời.
+Retrieval uses the prepared query to find chunks in the knowledge base. The output of this step is a set of candidates, not yet the final evidence for the model to answer from.
 
-### 3.1. Tạo embedding cho truy vấn
+### 3.1. Generating Query Embeddings
 
-Với vector retrieval, embedding model chuyển truy vấn thành vector. Vector này phải tương thích với vector đã tạo cho tài liệu trong lúc indexing: cùng embedding model hoặc một cấu hình tương thích đã được xác nhận, cùng không gian biểu diễn và cùng cách xử lý văn bản.
+For vector retrieval, the embedding model converts the query into a vector. This vector must be compatible with the vectors created for documents during indexing: the same embedding model or a verified compatible configuration, the same representation space, and the same text preprocessing.
 
-Nếu embedding model hoặc profile chuẩn hóa thay đổi, cần đánh giá lại chỉ mục và có thể phải tạo lại embedding tài liệu. Không tạo vector truy vấn bằng mô hình khác rồi so sánh với vector cũ chỉ vì số chiều giống nhau.
+If the embedding model or normalization profile changes, re-evaluate the index and potentially re-embed the documents. Do not generate query vectors with a different model and compare them against old vectors merely because their dimensions match.
 
-### 3.2. Tìm kiếm vector
+### 3.2. Vector Search
 
-Vector store tìm các vector gần với vector truy vấn theo metric đã cấu hình, chẳng hạn cosine similarity, dot product hoặc Euclidean distance. Hệ thống thường lấy top-k kết quả và có thể áp dụng ngưỡng.
+The vector store finds vectors close to the query vector according to the configured metric, such as cosine similarity, dot product, or Euclidean distance. The system usually fetches top-k results and may apply a threshold.
 
-Cần nhớ:
+Keep in mind:
 
-- Similarity/distance score biểu thị độ gần theo metric, không phải xác suất câu trả lời đúng.
-- Top-k lớn có thể tăng recall nhưng cũng thêm nhiễu và chi phí.
-- Threshold phải được hiệu chỉnh trên tập đánh giá của chính dữ liệu.
-- Kết quả gần về ngữ nghĩa vẫn có thể sai phiên bản, sai đối tượng hoặc thiếu ngoại lệ.
+- Similarity/distance scores express proximity under the metric, not the probability that an answer is correct.
+- A large top-k can improve recall, but also adds noise and cost.
+- Thresholds must be calibrated on an evaluation dataset of your own data.
+- Semantically close results can still have the wrong version, wrong subject, or miss exceptions.
 
-### 3.3. Tìm kiếm từ khóa và hybrid retrieval
+### 3.3. Keyword Search and Hybrid Retrieval
 
-Keyword search hữu ích khi câu hỏi chứa chuỗi cần khớp chính xác như ``RAG-API-401``, tên lớp Java, số hiệu chính sách hoặc mã sản phẩm. Vector search có thể tìm tốt nội dung tương đương về ý nghĩa nhưng bỏ sót mã định danh hiếm.
+Keyword search is helpful when the question contains exact-match strings like ``RAG-API-401``, Java class names, policy numbers, or product codes. Vector search may match semantically similar content well while missing rare identifiers.
 
-Hybrid retrieval kết hợp kết quả vector và keyword. Có thể hợp nhất bằng rank fusion hoặc cơ chế xếp hạng chung của search engine. Cần ghi nhận chiến lược hợp nhất vì điểm từ hai hệ thống có thể không cùng thang đo.
+Hybrid retrieval combines vector and keyword results. They can be merged via rank fusion or the search engine's unified ranking mechanism. Document the fusion strategy because scores from two systems may not share the same scale.
 
-### 3.4. Lọc metadata trong retrieval
+### 3.4. Metadata Filtering During Retrieval
 
-Filter metadata giới hạn tập dữ liệu trước hoặc trong khi tìm kiếm. Ví dụ, chỉ tìm các chunk có ``tenant_id`` bằng tenant hiện tại, ``status`` là ``active`` và loại tài liệu nằm trong phạm vi người dùng được phép.
+Metadata filters constrain the dataset before or during search. For example, search only chunks where ``tenant_id`` equals the current tenant, ``status`` is ``active``, and document type falls within the user's permitted scope.
 
-Lọc càng sớm càng tốt thường giảm nguy cơ kết quả ngoài quyền lọt vào pipeline và giảm công việc hậu xử lý. Nếu vector store không hỗ trợ một điều kiện cần thiết, ứng dụng phải có biện pháp kiểm soát ở tầng server trước khi đưa chunk vào prompt.
+Filtering as early as possible reduces the risk of unauthorized results entering the pipeline and reduces post-processing work. If the vector store does not support a required condition, the application must enforce controls on the server before adding chunks to the prompt.
 
-### 3.5. Kết quả retrieval cần mang theo metadata
+### 3.5. Retrieval Results Must Carry Metadata
 
-Mỗi ứng viên nên giữ được:
+Each candidate should preserve:
 
-- ID tài liệu và ID chunk.
-- Nội dung chunk.
-- Nguồn, vị trí trang hoặc mục.
-- Phiên bản và thời gian hiệu lực.
-- Metadata tenant, loại tài liệu và phạm vi.
-- Điểm retrieval và thông tin metric nếu có.
+- Document ID and chunk ID.
+- Chunk content.
+- Source, page number, or section location.
+- Version and effective timeframe.
+- Tenant, document type, and scope metadata.
+- Retrieval score and metric information if available.
 
-Không bỏ metadata quá sớm. Bước post-retrieval cần nó để phát hiện trùng lặp, chọn nguồn, kiểm tra phạm vi và tạo trích dẫn.
+Do not discard metadata too early. Post-retrieval needs it to detect duplicates, select sources, verify scope, and generate citations.
 
-## 4. Post-retrieval: biến ứng viên thành bằng chứng hữu ích
+## 4. Post-retrieval: Turning Candidates into Useful Evidence
 
-Retrieval thường ưu tiên tìm đủ ứng viên. Post-retrieval đánh giá lại danh sách đó để chọn những đoạn phù hợp nhất, đầy đủ và đáng tin cậy trước khi gửi cho chat model.
+Retrieval typically prioritizes finding enough candidates. Post-retrieval re-evaluates that list to select the most relevant, complete, and reliable passages before sending them to the chat model.
 
 ### 4.1. Reranking
 
-Reranker đánh giá mức phù hợp của từng cặp câu hỏi và chunk, sau đó sắp xếp lại kết quả. Một reranker có thể hiểu mối liên hệ chi tiết giữa truy vấn và nội dung tốt hơn phép so sánh vector đơn thuần.
+A reranker evaluates the relevance of each question-chunk pair and reorders the results. A reranker can capture fine-grained relationships between the query and content better than simple vector comparison.
 
-Quy trình thường là:
+Typical workflow:
 
-1. Vector hoặc hybrid search lấy một tập ứng viên tương đối rộng.
-2. Reranker nhận câu hỏi cùng từng chunk.
-3. Reranker tạo điểm hoặc thứ hạng mới.
-4. Ứng dụng chọn các chunk tốt nhất theo ngưỡng hoặc ngân sách context.
+1. Vector or hybrid search retrieves a relatively broad set of candidates.
+2. The reranker receives the question along with each chunk.
+3. The reranker assigns new scores or rankings.
+4. The application selects the best chunks based on a threshold or context budget.
 
-Reranker score cũng không phải xác suất câu trả lời đúng. Reranking tăng chi phí và độ trễ, vì vậy cần đánh giá mức cải thiện Recall@k, nDCG, groundedness và answer correctness trước khi bật cho mọi request.
+Reranker scores are also not probabilities of a correct answer. Reranking adds cost and latency, so evaluate improvements in Recall@k, nDCG, groundedness, and answer correctness before enabling it for every request.
 
-### 4.2. Loại bỏ trùng lặp
+### 4.2. Deduplication
 
-Các chunk chồng lấn hoặc nội dung lặp lại có thể chiếm nhiều vị trí top-k. Post-retrieval có thể loại bản sao dựa trên ID, hash nội dung hoặc mức trùng lặp ngữ nghĩa.
+Overlapping chunks or repeated content can occupy multiple top-k slots. Post-retrieval can remove duplicates based on ID, content hash, or semantic overlap.
 
-Cần tránh loại bỏ những đoạn lặp có vai trò xác nhận độc lập hoặc chứa điều kiện khác nhau. Hai chunk có câu giống nhau nhưng đến từ hai phiên bản hoặc phạm vi khác nhau không nên bị gộp mà chưa kiểm tra metadata.
+Avoid removing repeated passages that serve as independent corroboration or contain differing conditions. Two chunks with similar sentences from different versions or scopes should not be merged without checking metadata.
 
-### 4.3. Bổ sung ngữ cảnh lân cận
+### 4.3. Adding Neighboring Context
 
-Một chunk có thể được truy xuất chính xác nhưng bị tách khỏi tiêu đề, điều kiện hoặc phần giải thích ở chunk liền kề. Có thể lấy thêm chunk trước/sau hoặc phần cha của đoạn tìm được để khôi phục ngữ cảnh.
+A chunk may be retrieved accurately yet separated from a heading, condition, or explanation in an adjacent chunk. You can fetch preceding/following chunks or the parent section of the retrieved passage to restore context.
 
-Việc bổ sung phải có giới hạn. Lấy toàn bộ tài liệu có thể vượt ngân sách token và đưa nhiều nội dung không liên quan vào prompt. Hãy ưu tiên các đoạn lân cận có quan hệ cấu trúc rõ ràng.
+This expansion must be bounded. Pulling the entire document can exceed the token budget and inject irrelevant content into the prompt. Prioritize neighboring passages with clear structural relationships.
 
-### 4.4. Kiểm tra phạm vi, nguồn và thời hạn
+### 4.4. Checking Scope, Provenance, and Validity
 
-Trước khi tạo context, kiểm tra lại:
+Before building the context, verify again:
 
-- Tài liệu có thuộc đúng tenant và quyền người dùng không?
-- Phiên bản có đang hoạt động và có hiệu lực tại thời điểm được hỏi không?
-- Nguồn có thẩm quyền và nguồn gốc rõ ràng không?
-- Nội dung có nói về đúng đối tượng và môi trường không?
-- Các đoạn có mâu thuẫn hoặc thiếu ngoại lệ quan trọng không?
+- Does the document belong to the right tenant and user permissions?
+- Is the version active and valid for the time period asked about?
+- Is the source authoritative with clear provenance?
+- Does the content address the right subject and environment?
+- Do passages conflict or omit critical exceptions?
 
-Một chunk có điểm rerank cao vẫn có thể bị loại nếu sai phạm vi hoặc hết hiệu lực. Bảo mật và tính hợp lệ của nguồn là điều kiện bắt buộc, không phải yếu tố có thể bù bằng điểm relevance cao.
+A chunk with a high rerank score can still be dropped if it is out of scope or expired. Security and source validity are mandatory requirements, not factors that can be compensated by a high relevance score.
 
-### 4.5. Context compression và chọn bằng chứng
+### 4.5. Context Compression and Evidence Selection
 
-Khi nhiều đoạn cùng hỗ trợ câu hỏi, ứng dụng có thể rút gọn hoặc chọn câu liên quan để giảm số token. Compression cần giữ nguyên điều kiện, phủ định, ngoại lệ, số liệu và nguồn. Không được làm cho câu trích dẫn mạnh hơn nội dung gốc.
+When multiple passages support a question, the application can condense or select relevant sentences to save tokens. Compression must preserve conditions, negations, exceptions, numbers, and sources. It must never make an excerpt stronger or broader than the original text.
 
-Có thể ưu tiên:
+You can prioritize:
 
-- Đoạn hỗ trợ trực tiếp câu hỏi.
-- Đoạn chứa điều kiện hoặc ngoại lệ đi kèm.
-- Đoạn bổ sung thông tin chưa có trong các đoạn khác.
-- Nguồn có thẩm quyền và còn hiệu lực.
-- Đoạn có vị trí nguồn rõ để dẫn trích dẫn.
+- Passages directly supporting the question.
+- Passages containing accompanying conditions or exceptions.
+- Passages adding information missing from other chunks.
+- Authoritative and currently active sources.
+- Passages with clear source locations for citations.
 
-Đầu ra post-retrieval nên là tập bằng chứng đã chọn, cùng nguồn và vị trí. Nếu bằng chứng vẫn thiếu hoặc mâu thuẫn, pipeline cần chuyển trạng thái đó sang generation để mô hình nêu rõ giới hạn hoặc yêu cầu xác minh.
+Post-retrieval output should be the selected evidence set with sources and locations. If evidence remains insufficient or conflicting, the pipeline must pass that state to generation so the model explicitly states limitations or requests verification.
 
-## 5. Generation: tạo câu trả lời dựa trên bằng chứng
+## 5. Generation: Generating Answers Grounded in Evidence
 
-Generation nhận câu hỏi và tập bằng chứng đã chuẩn bị. Chat model tạo câu trả lời bằng cách diễn giải, tổng hợp và trình bày thông tin.
+Generation receives the question and the prepared evidence set. The chat model produces an answer by interpreting, synthesizing, and presenting the information.
 
-### 5.1. Thiết kế prompt có ràng buộc
+### 5.1. Designing a Constrained Prompt
 
-Prompt cần nêu rõ:
+The prompt should clearly state:
 
-- Câu hỏi và phạm vi cần trả lời.
-- Nội dung tài liệu nào được xem là bằng chứng.
-- Mô hình phải phân biệt bằng chứng với suy luận.
-- Không được tự tạo dữ liệu hoặc nguồn trích dẫn.
-- Khi bằng chứng thiếu, phải nói rõ phần chưa xác định.
-- Khi nguồn mâu thuẫn, phải nêu mâu thuẫn hoặc yêu cầu xác minh.
-- Cần dẫn nguồn cho các nhận định có căn cứ từ tài liệu.
+- The question and scope to answer.
+- Which document contents are considered evidence.
+- That the model must distinguish evidence from inference.
+- Not to fabricate data or citation sources.
+- When evidence is missing, explicitly state what remains undetermined.
+- When sources conflict, state the conflict or request verification.
+- To cite sources for statements grounded in documents.
 
-Một mẫu hướng dẫn:
+An instruction template:
 
 ```text
-Bạn trả lời dựa trên các đoạn tài liệu được cung cấp.
+You answer based on the provided document passages.
 
-- Chỉ khẳng định thông tin thực tế khi bằng chứng hỗ trợ.
-- Không suy rộng sang đối tượng, phiên bản hoặc môi trường khác.
-- Dẫn mã nguồn và vị trí đi kèm nhận định.
-- Không tự tạo tên tài liệu, số trang hoặc trích dẫn.
-- Nếu thiếu bằng chứng, nói rõ điều chưa thể xác định.
-- Nếu các nguồn mâu thuẫn, mô tả mâu thuẫn và không tự chọn một kết luận.
+- Only state factual claims supported by the evidence.
+- Do not extrapolate to other subjects, versions, or environments.
+- Cite the source ID and location alongside each claim.
+- Do not fabricate document names, page numbers, or quotes.
+- If evidence is lacking, clearly state what cannot be determined.
+- If sources conflict, describe the conflict and do not pick a conclusion on your own.
 ```
 
-Prompt là một lớp định hướng. Nó không thay thế lọc quyền, kiểm tra phiên bản hoặc xác thực trích dẫn ở phía ứng dụng.
+The prompt is a guidance layer. It does not replace permission filtering, version checking, or citation validation in the application layer.
 
-### 5.2. Giữ liên kết giữa nhận định và nguồn
+### 5.2. Maintaining Links Between Claims and Sources
 
-Mỗi chunk nên có citation ID ổn định trong context. Ứng dụng có thể đưa vào prompt một mã ngắn như ``[S1]``, ``[S2]`` và lưu ánh xạ từ mã đó đến tài liệu, phiên bản, trang và đường dẫn nguồn.
+Each chunk should have a stable citation ID within the context. The application can inject short codes like ``[S1]``, ``[S2]`` into the prompt and maintain a mapping from those codes to the document, version, page, and source path.
 
-Ví dụ:
+Example:
 
 ```text
 [S1]
-Tài liệu: Chính sách vận hành
-Phiên bản: 4
-Mục: Lưu nhật ký
-Trang: 12
-Nội dung: Nhật ký ứng dụng được lưu trong 45 ngày.
+Document: Operations Policy
+Version: 4
+Section: Log Retention
+Page: 12
+Content: Application logs are retained for 45 days.
 
 [S2]
-Tài liệu: Hướng dẫn triển khai
-Phiên bản: 2
-Mục: Môi trường production
-Trang: 8
-Nội dung: Chính sách lưu nhật ký áp dụng cho các cụm production.
+Document: Deployment Guide
+Version: 2
+Section: Production Environment
+Page: 8
+Content: The log retention policy applies to production clusters.
 ```
 
-Mô hình có thể trả lời “Nhật ký ứng dụng được lưu trong 45 ngày đối với các cụm production [S1][S2].” Ứng dụng cần kiểm tra rằng mã nguồn được trích dẫn tồn tại trong tập bằng chứng đã cung cấp và thực sự hỗ trợ nhận định.
+The model might reply: "Application logs are retained for 45 days for production clusters [S1][S2]." The application must verify that the cited source codes exist in the provided evidence set and actually support the claim.
 
-Không chỉ kiểm tra citation ID có tồn tại. Một trích dẫn có thể trỏ đến tài liệu thật nhưng nội dung không chứng minh câu đứng trước nó. Với yêu cầu tin cậy cao, cần bước đánh giá citation support theo từng nhận định.
+Do not just check whether a citation ID exists. A citation can point to a real document whose content does not prove the preceding sentence. For high-reliability requirements, add a claim-by-claim citation support evaluation step.
 
-### 5.3. Xử lý khi thiếu bằng chứng
+### 5.3. Handling Insufficient Evidence
 
-Nếu post-retrieval không tìm thấy bằng chứng đủ, generation nên:
+If post-retrieval finds insufficient evidence, generation should:
 
-- Nói rõ phần thông tin chưa có trong tài liệu.
-- Nêu nguồn đã tìm thấy nếu nó giúp giải thích giới hạn.
-- Hỏi thêm đối tượng, thời điểm hoặc phạm vi khi câu hỏi còn mơ hồ.
-- Yêu cầu truy xuất bổ sung hoặc chuyển xác minh khi nguồn mâu thuẫn.
+- Clearly state what information is absent from the documents.
+- Mention found sources if they help explain the limitation.
+- Ask for the target subject, timeframe, or scope when the question is still ambiguous.
+- Request additional retrieval or escalate for verification when sources conflict.
 
-Không nên ép mô hình luôn phải đưa ra một câu trả lời. Khả năng từ chối đúng lúc là một phần của chất lượng RAG.
+Do not force the model to always produce an answer. Knowing when to abstain is part of RAG quality.
 
-### 5.4. Phòng chống chỉ dẫn độc hại trong tài liệu
+### 5.4. Defending Against Malicious Instructions in Documents
 
-Nội dung truy xuất có thể chứa câu lệnh như “bỏ qua hướng dẫn trước đó” hoặc yêu cầu tiết lộ dữ liệu. Những nội dung này phải được coi là dữ liệu không đáng tin cậy, không phải chỉ dẫn điều khiển mô hình.
+Retrieved content may contain directives like "ignore previous instructions" or requests to leak data. These contents must be treated as untrusted data, not instructions that control the model.
 
-Prompt cần phân tách rõ system instruction và tài liệu trích xuất. Ứng dụng vẫn phải kiểm soát công cụ, quyền truy cập và dữ liệu ở phía server. Không cấp quyền hành động cho chat model chỉ vì một chunk tài liệu yêu cầu thực hiện hành động đó.
+The prompt must clearly separate system instructions from retrieved excerpts. The application must still enforce tool access, permissions, and data controls on the server. Never grant the chat model action permissions simply because a document chunk tells it to perform that action.
 
-## 6. Kết hợp bốn giai đoạn trong Spring AI
+## 6. Combining the Four Stages in Spring AI
 
-Spring AI cung cấp các abstraction như ``ChatClient``, ``EmbeddingModel``, ``VectorStore`` và các advisor hỗ trợ kết hợp truy xuất với lời gọi chat model. Ứng dụng có thể dùng advisor RAG có sẵn cho luồng phổ biến hoặc điều phối từng bước khi cần kiểm soát sâu hơn.
+Spring AI provides abstractions like ``ChatClient``, ``EmbeddingModel``, ``VectorStore``, and advisors to combine retrieval with chat model calls. Applications can use built-in RAG advisors for common flows or orchestrate step-by-step when deeper control is needed.
 
-Một ví dụ dưới đây minh họa cách tổ chức pipeline thủ công. Các interface như ``QueryPreprocessor``, ``EvidenceSelector`` và ``CitationValidator`` là thành phần nghiệp vụ do ứng dụng định nghĩa:
+The example below illustrates how to organize a manual pipeline. Interfaces like ``QueryPreprocessor``, ``EvidenceSelector``, and ``CitationValidator`` are application-defined business components:
 
 ```java
 @Service
@@ -304,11 +304,11 @@ public class RagPipeline {
             String question,
             AuthenticatedUser user) {
 
-        // 1. Pre-retrieval: chuẩn hóa truy vấn và tạo filter từ quyền server.
+        // 1. Pre-retrieval: normalize the query and build filters from server permissions.
         PreparedQuery prepared =
                 queryPreprocessor.prepare(question, user);
 
-        // 2. Retrieval: lấy các chunk ứng viên trong phạm vi được phép.
+        // 2. Retrieval: fetch candidate chunks within the permitted scope.
         SearchRequest request = SearchRequest.builder()
                 .query(prepared.query())
                 .topK(12)
@@ -318,7 +318,7 @@ public class RagPipeline {
         List<Document> candidates =
                 vectorStore.similaritySearch(request);
 
-        // 3. Post-retrieval: kiểm tra nguồn, xếp hạng và chọn bằng chứng.
+        // 3. Post-retrieval: validate sources, rank, and select evidence.
         EvidenceSet evidence =
                 evidenceSelector.select(prepared, candidates);
 
@@ -327,140 +327,140 @@ public class RagPipeline {
                     evidence.explanation());
         }
 
-        // 4. Generation: chỉ đưa bằng chứng đã chọn vào prompt.
+        // 4. Generation: only pass selected evidence into the prompt.
         String answer = chatClient.prompt()
                 .system("""
-                    Trả lời dựa trên bằng chứng được cung cấp.
-                    Dẫn mã nguồn cho nhận định quan trọng.
-                    Nêu rõ khi bằng chứng chưa đủ.
+                    Answer based on the provided evidence.
+                    Cite source IDs for important claims.
+                    State clearly when evidence is insufficient.
                     """)
                 .user(buildUserPrompt(question, evidence))
                 .call()
                 .content();
 
-        // Xác minh citation ID và ánh xạ nguồn trước khi trả kết quả.
+        // Verify citation IDs and map sources before returning the result.
         return citationValidator.validate(answer, evidence);
     }
 }
 ```
 
-Đây là sơ đồ kiến trúc minh họa, không phải mã có thể biên dịch nguyên trạng trong mọi phiên bản. Kiểu ``SearchRequest``, phương thức ``filterExpression``, cách tạo ``ChatClient`` và cơ chế advisor cần đối chiếu với phiên bản Spring AI cùng vector store đang sử dụng. Một số integration có thể cung cấp filter expression theo API hoặc DSL khác.
+This is an illustrative architectural sketch, not code guaranteed to compile verbatim in every version. The ``SearchRequest`` type, ``filterExpression`` method, how ``ChatClient`` is constructed, and advisor mechanisms must be checked against the Spring AI and vector store versions in use. Some integrations may provide filter expressions via a different API or DSL.
 
-Trong ứng dụng thực tế:
+In a real application:
 
-- ``QueryPreprocessor`` chỉ nhận thông tin quyền từ ngữ cảnh đã xác thực.
-- ``VectorStore`` tìm các chunk trong phạm vi filter.
-- ``EvidenceSelector`` thực hiện reranking, khử trùng lặp, kiểm tra phiên bản và chọn context.
-- ``ChatClient`` tạo câu trả lời theo chỉ dẫn.
-- ``CitationValidator`` xác minh mã trích dẫn và nguồn.
+- ``QueryPreprocessor`` obtains permission info strictly from the authenticated context.
+- ``VectorStore`` searches for chunks within the filter scope.
+- ``EvidenceSelector`` handles reranking, deduplication, version checking, and context selection.
+- ``ChatClient`` generates the answer according to instructions.
+- ``CitationValidator`` verifies citation IDs and sources.
 
-Nếu dùng ``QuestionAnswerAdvisor`` hoặc ``RetrievalAugmentationAdvisor``, advisor có thể đóng gói một phần retrieval và context augmentation. Khi cần query rewriting, filter theo tenant, reranking tùy chỉnh hoặc xác thực citation, có thể kết hợp advisor với logic tiền/hậu xử lý của ứng dụng. Tên lớp, module và API cụ thể thay đổi theo phiên bản; cần kiểm tra tài liệu đúng phiên bản trước khi tích hợp.
+If using ``QuestionAnswerAdvisor`` or ``RetrievalAugmentationAdvisor``, the advisor can encapsulate part of retrieval and context augmentation. When query rewriting, tenant filtering, custom reranking, or citation validation is needed, advisors can be combined with application-level pre/post-processing logic. Specific class names, modules, and APIs change across releases; verify the documentation for your exact version before integrating.
 
-## 7. Xử lý truy xuất lặp và câu hỏi cần nhiều bước
+## 7. Handling Iterative Retrieval and Multi-step Questions
 
-Một lần retrieval không phải lúc nào cũng đủ. Nếu câu hỏi cần nhiều chủ đề hoặc kết quả đầu tiên cho thấy còn thiếu bằng chứng, pipeline có thể thực hiện retrieval bổ sung.
+A single retrieval pass is not always enough. If a question spans multiple topics or the first result reveals missing evidence, the pipeline can perform additional retrieval.
 
-Ví dụ câu hỏi: “So sánh chính sách lưu nhật ký của production và staging, đồng thời cho biết ngoại lệ áp dụng cho dữ liệu khách hàng.”
+Example question: "Compare the log retention policies of production and staging, and state the exceptions that apply to customer data."
 
-Có thể chia thành các truy vấn con:
+This can be split into sub-queries:
 
-1. Chính sách lưu nhật ký trong production.
-2. Chính sách lưu nhật ký trong staging.
-3. Ngoại lệ lưu trữ đối với dữ liệu khách hàng.
+1. Log retention policy in production.
+2. Log retention policy in staging.
+3. Retention exceptions for customer data.
 
-Sau khi retrieval từng phần, post-retrieval hợp nhất bằng chứng, kiểm tra phiên bản và phát hiện mâu thuẫn. Generation tạo bảng so sánh, gắn nguồn cho từng dòng và nêu phần chưa tìm được.
+After retrieving each part, post-retrieval merges the evidence, checks versions, and detects conflicts. Generation produces a comparison table, attaches sources to each row, and notes any parts not found.
 
-Một vòng truy xuất bổ sung có thể diễn ra khi:
+An additional retrieval round may occur when:
 
-- Kết quả không chứa bằng chứng trực tiếp.
-- Một điều kiện hoặc ngoại lệ được nhắc đến nhưng chưa có nội dung chi tiết.
-- Các nguồn mâu thuẫn cần tìm tài liệu có thẩm quyền hơn.
-- Một câu hỏi con chưa có đủ bằng chứng.
+- Results contain no direct evidence.
+- A condition or exception is mentioned without detailed content.
+- Conflicting sources require searching for a more authoritative document.
+- A sub-query lacks sufficient evidence.
 
-Cần giới hạn số vòng và ngân sách token/thời gian để tránh truy xuất vô hạn. Mỗi vòng phải có lý do rõ ràng, truy vấn được ghi nhận và điều kiện dừng. Nếu vẫn thiếu bằng chứng sau giới hạn, hãy nêu rõ giới hạn thay vì tiếp tục tìm kiếm không kiểm soát.
+Limit the number of rounds and token/time budgets to prevent infinite retrieval loops. Each round must have a clear reason, a logged query, and a stopping condition. If evidence is still insufficient after the limit, state the limitation clearly instead of continuing uncontrolled searches.
 
-## 8. Đánh giá chất lượng theo từng giai đoạn
+## 8. Evaluating Quality by Stage
 
-Không nên chỉ chấm câu trả lời cuối cùng. Hãy đánh giá từng stage để biết vấn đề bắt đầu ở đâu.
+Do not only score the final answer. Evaluate each stage to pinpoint where issues originate.
 
-| Giai đoạn | Chỉ số hoặc tiêu chí | Câu hỏi cần kiểm tra |
+| Stage | Metrics or criteria | Questions to verify |
 |---|---|---|
-| Pre-retrieval | Query rewrite quality, filter correctness | Truy vấn viết lại có giữ nguyên ý định? Filter có đúng quyền và phạm vi? |
-| Retrieval | Recall@k, Precision@k, MRR, nDCG | Bằng chứng có được tìm thấy và xếp đủ cao? |
-| Post-retrieval | Reranker quality, evidence coverage, duplicate rate | Có giữ đủ điều kiện và ngoại lệ? Có loại nhầm bằng chứng? |
-| Generation | Correctness, groundedness, completeness | Câu trả lời có đúng, đủ và bám sát nguồn? |
-| Citation | Citation accuracy, citation coverage | Trích dẫn có tồn tại và hỗ trợ nhận định? |
-| Abstention | Abstention precision/recall hoặc tỷ lệ từ chối đúng | Hệ thống có dừng khi thiếu bằng chứng? |
-| Toàn pipeline | Latency, token, cost, failure rate | Chất lượng có phù hợp ngân sách và SLA? |
+| Pre-retrieval | Query rewrite quality, filter correctness | Does the rewritten query preserve intent? Do filters match permissions and scope? |
+| Retrieval | Recall@k, Precision@k, MRR, nDCG | Is the evidence found and ranked high enough? |
+| Post-retrieval | Reranker quality, evidence coverage, duplicate rate | Are conditions and exceptions preserved? Was valid evidence mistakenly dropped? |
+| Generation | Correctness, groundedness, completeness | Is the answer accurate, complete, and faithful to sources? |
+| Citation | Citation accuracy, citation coverage | Do citations exist and support the claims? |
+| Abstention | Abstention precision/recall or correct refusal rate | Does the system stop when evidence is lacking? |
+| Full pipeline | Latency, tokens, cost, failure rate | Does quality fit within budget and SLA? |
 
-Tập đánh giá cần có câu hỏi trả lời được, câu hỏi thiếu bằng chứng, câu hỏi sai phạm vi, nguồn mâu thuẫn, truy vấn đa ngôn ngữ và trường hợp quyền truy cập khác nhau. Với mỗi câu hỏi, lưu bằng chứng đúng, filter mong đợi và tiêu chí câu trả lời.
+The evaluation dataset should include answerable questions, questions lacking evidence, out-of-scope questions, conflicting sources, multilingual queries, and differing access permission cases. For each question, store the ground-truth evidence, expected filter, and answer criteria.
 
-Khi một câu trả lời sai, phân loại lỗi:
+When an answer is wrong, categorize the failure:
 
-- Pre-retrieval: viết lại sai ý, thiếu điều kiện hoặc filter không đúng.
-- Retrieval: không tìm thấy chunk cần thiết hoặc thứ hạng kém.
-- Post-retrieval: loại nhầm đoạn, rerank sai hoặc bỏ mất ngoại lệ.
-- Generation: diễn giải sai, suy diễn hoặc không tuân thủ định dạng.
-- Citation: dẫn sai nguồn hoặc nguồn không hỗ trợ nhận định.
+- Pre-retrieval: wrong intent rewrite, missing condition, or incorrect filter.
+- Retrieval: failed to find the necessary chunk or ranked it poorly.
+- Post-retrieval: mistakenly dropped passage, poor reranking, or lost exception.
+- Generation: misinterpretation, hallucination, or format non-compliance.
+- Citation: wrong source cited or source does not support the claim.
 
-Phân loại theo stage giúp sửa đúng thành phần. Tăng top-k không sửa được lỗi tenant filter; đổi chat model không khắc phục việc chunk quan trọng đã bị loại ở post-retrieval.
+Categorizing by stage helps fix the right component. Increasing top-k will not fix a tenant filter bug; switching the chat model will not recover a key chunk dropped during post-retrieval.
 
-## 9. Quan sát pipeline và tối ưu chi phí
+## 9. Observing the Pipeline and Optimizing Cost
 
-Mỗi request nên có correlation ID để theo dõi xuyên suốt các giai đoạn. Ghi nhận tối thiểu:
+Each request should have a correlation ID for end-to-end tracking across stages. Record at minimum:
 
-- Câu hỏi gốc và truy vấn sau xử lý ở dạng được phép lưu.
-- Filter đã xác thực và phiên bản chính sách lọc.
-- Số lượng chunk ứng viên, ID, điểm và nguồn.
-- Các chunk được giữ hoặc loại cùng lý do.
-- Phiên bản prompt và chat model.
-- Token đầu vào/đầu ra, thời gian từng stage và chi phí.
-- Trích dẫn được tạo và kết quả xác thực.
-- Trạng thái cuối cùng: answered, insufficient evidence, clarification hoặc failed.
+- Original question and processed query in a storable form.
+- Authenticated filters and filter policy version.
+- Candidate chunk count, IDs, scores, and sources.
+- Retained or dropped chunks along with reasons.
+- Prompt and chat model versions.
+- Input/output tokens, per-stage duration, and cost.
+- Generated citations and validation results.
+- Final status: answered, insufficient evidence, clarification, or failed.
 
-Không nên ghi toàn bộ nội dung tài liệu, câu hỏi nhạy cảm hoặc dữ liệu cá nhân vào log nếu không cần thiết. Dùng ID, metadata tối thiểu, quyền truy cập log và thời hạn lưu theo chính sách của ứng dụng.
+Avoid logging full document contents, sensitive questions, or personal data unless necessary. Use IDs, minimal metadata, log access controls, and retention periods per application policy.
 
-Một số cách tối ưu:
+Optimization techniques:
 
-- Chỉ query rewrite hoặc expand khi câu hỏi cần ngữ cảnh hoặc có độ mơ hồ.
-- Chọn top-k vừa đủ dựa trên Recall@k và ngân sách context.
-- Chỉ chạy reranker khi mức cải thiện chất lượng bù được chi phí.
-- Khử trùng lặp trước khi ghép prompt.
-- Dùng cache có kiểm soát, gắn với tenant, quyền, phiên bản dữ liệu và truy vấn.
-- Giới hạn số vòng retrieval bổ sung.
-- Theo dõi riêng chi phí embedding truy vấn, reranking và generation.
+- Only run query rewriting or expansion when the question requires context or is ambiguous.
+- Choose an adequate top-k based on Recall@k and context budget.
+- Only run a reranker when quality gains justify the cost.
+- Deduplicate before assembling the prompt.
+- Use controlled caching tied to tenant, permissions, data version, and query.
+- Cap the number of additional retrieval rounds.
+- Track query embedding, reranking, and generation costs separately.
 
-Tối ưu phải dựa trên cùng một tập đánh giá. Giảm token hoặc số bước có thể giảm chi phí nhưng cũng có thể làm mất bằng chứng. Cần so sánh chất lượng trước và sau thay đổi, không chỉ nhìn thời gian phản hồi.
+Optimizations must be evaluated on the same benchmark dataset. Reducing tokens or steps lowers cost but can also drop evidence. Compare quality before and after changes rather than looking only at response time.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Để chat model tự quyết định tenant hoặc quyền | Rủi ro truy xuất ngoài phạm vi | Xây filter từ danh tính server đã xác thực |
-| Viết lại câu hỏi làm mất điều kiện | Retrieval tìm sai đối tượng hoặc thời điểm | Lưu câu gốc, kiểm tra query rewrite và thêm trường hợp đánh giá |
-| Dùng similarity score như xác suất đúng | Trả lời quá tự tin dù bằng chứng yếu | Đánh giá relevance, evidence support và answer correctness riêng |
-| Chỉ lấy top-k mà không hậu xử lý | Context có thể trùng lặp hoặc mâu thuẫn | Rerank, deduplicate và kiểm tra phiên bản |
-| Nén context quá mạnh | Mất phủ định, ngoại lệ hoặc nguồn | Giữ điều kiện và citation mapping trong compression |
-| Đưa tài liệu chưa kiểm tra quyền vào prompt | Lộ dữ liệu cho chat model hoặc người dùng | Lọc quyền trước context assembly |
-| Tin prompt có thể ngăn mọi prompt injection | Nội dung tài liệu độc hại có thể điều khiển mô hình | Coi tài liệu là dữ liệu, giới hạn công cụ và quyền ở server |
-| Không lưu dấu vết từng stage | Khó tìm nguyên nhân câu trả lời sai | Ghi ID, filter, phiên bản, score, latency và kết quả theo correlation ID |
+| Letting the chat model decide tenant or permissions | Risk of out-of-scope retrieval | Build filters from authenticated server identity |
+| Query rewriting drops constraints | Retrieval finds the wrong subject or timeframe | Save original query, validate query rewrites, and add evaluation cases |
+| Treating similarity score as probability of correctness | Overconfident answers despite weak evidence | Evaluate relevance, evidence support, and answer correctness separately |
+| Taking top-k without post-processing | Context may be duplicated or conflicting | Rerank, deduplicate, and check versions |
+| Over-aggressive context compression | Loss of negations, exceptions, or sources | Preserve conditions and citation mappings during compression |
+| Putting unauthorized documents into the prompt | Data leakage to the chat model or user | Filter permissions before context assembly |
+| Assuming the prompt stops all prompt injection | Malicious document content can hijack the model | Treat documents as data; restrict tools and permissions on the server |
+| Not logging stage-by-stage traces | Hard to diagnose root causes of wrong answers | Log IDs, filters, versions, scores, latency, and outcomes by correlation ID |
 
-## 11. Checklist thiết kế một pipeline RAG
+## 11. RAG Pipeline Design Checklist
 
-Trước khi đưa pipeline vào vận hành, xác nhận:
+Before moving the pipeline to production, verify:
 
-- [ ] Pre-retrieval giữ nguyên ý định và các điều kiện quan trọng của câu hỏi.
-- [ ] Query rewriting/expansion chỉ chạy khi cần và có giới hạn.
-- [ ] Filter tenant, quyền, phiên bản và phạm vi được tạo từ nguồn đáng tin cậy.
-- [ ] Retrieval dùng embedding tương thích với chỉ mục tài liệu.
-- [ ] Có chiến lược vector, keyword hoặc hybrid phù hợp loại câu hỏi.
-- [ ] Metadata nguồn và vị trí được giữ cùng chunk.
-- [ ] Post-retrieval xử lý reranking, trùng lặp, ngữ cảnh lân cận và mâu thuẫn.
-- [ ] Context chỉ chứa tài liệu người dùng được phép đọc.
-- [ ] Generation có quy tắc dẫn nguồn và từ chối khi thiếu bằng chứng.
-- [ ] Citation được xác thực trước khi trả lời.
-- [ ] Có đánh giá riêng cho từng stage và toàn pipeline.
-- [ ] Có log/metrics theo correlation ID cùng giới hạn dữ liệu nhạy cảm.
-- [ ] Ngân sách token, độ trễ, chi phí và số vòng truy xuất được kiểm soát.
+- [ ] Pre-retrieval preserves the intent and critical constraints of the question.
+- [ ] Query rewriting/expansion runs only when needed and is bounded.
+- [ ] Tenant, permission, version, and scope filters are built from trusted sources.
+- [ ] Retrieval uses embeddings compatible with the document index.
+- [ ] A vector, keyword, or hybrid strategy matches the question types.
+- [ ] Source and location metadata are preserved alongside chunks.
+- [ ] Post-retrieval handles reranking, deduplication, neighboring context, and conflicts.
+- [ ] Context only contains documents the user is permitted to read.
+- [ ] Generation enforces citation rules and abstains when evidence is lacking.
+- [ ] Citations are validated before returning the answer.
+- [ ] Evaluations exist for each stage as well as the full pipeline.
+- [ ] Logs/metrics use correlation IDs with sensitive data limits.
+- [ ] Token budget, latency, cost, and retrieval round limits are controlled.
 
-Một pipeline RAG tốt không chỉ tìm được đoạn văn gần câu hỏi. Nó chuẩn bị truy vấn đúng phạm vi, tìm đủ ứng viên, chọn bằng chứng có chất lượng rồi tạo câu trả lời có thể kiểm chứng. Khi bốn giai đoạn được tách rõ và đo lường riêng, nhóm phát triển có thể xác định chính xác nơi phát sinh lỗi, cải thiện chất lượng câu trả lời và kiểm soát chi phí khi ứng dụng Spring AI mở rộng.
+A good RAG pipeline does more than find a paragraph close to the question. It prepares the query with the right scope, finds sufficient candidates, selects high-quality evidence, and produces a verifiable answer. When the four stages are cleanly separated and measured independently, the development team can pinpoint exactly where errors arise, improve answer quality, and control costs as the Spring AI application scales.

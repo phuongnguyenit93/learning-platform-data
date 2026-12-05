@@ -1,38 +1,38 @@
-# Tránh tạo partition quá nhỏ trong Spring Batch
+# Avoiding Overly Small Partitions in Spring Batch
 
-Khi muốn tăng tốc một Spring Batch job, phản xạ phổ biến là tăng số partition: “8 worker thì chia 8.000 partition để cân bằng tải tốt hơn”. Nhưng mỗi partition không chỉ chứa công việc nghiệp vụ. Framework còn phải tạo `StepExecution`, lưu metadata, chuẩn bị `ExecutionContext`, khởi tạo reader và transaction, xếp lịch worker, ghi checkpoint và tổng hợp kết quả. Nếu mỗi partition chỉ xử lý vài trăm bản ghi, chi phí quản lý có thể chiếm phần lớn tổng thời gian, khiến **nhiều partition hơn nhưng job chậm hơn**.
+When trying to speed up a Spring Batch job, a common reflex is to crank up the partition count: "We have 8 workers, so let's split into 8,000 partitions for better load balancing." Yet each partition carries more than business work. The framework must also create a `StepExecution`, persist metadata, prepare an `ExecutionContext`, instantiate readers and transactions, schedule workers, write checkpoints, and aggregate results. If each partition processes only a few hundred records, orchestration overhead can consume most of the runtime, making **more partitions actually slow the job down**.
 
-Bài học **“Tránh tạo partition quá nhỏ”** thuộc chương **Partitioner** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng đến mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán dựa trên số đo bottleneck, thread safety, retry/restart, tài nguyên thực tế và SLA. Trọng tâm ở đây là **chọn độ hạt partition hợp lý**, không cố tìm một con số cố định cho mọi workload.
+The lesson **"Avoiding Overly Small Partitions"** belongs to the **Partitioner** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims to scale Spring Batch using multi-threaded steps, parallel steps, partitioning, and distributed models guided by bottleneck measurements, thread safety, retries/restarts, real resources, and SLAs. The focus here is **choosing an appropriate partition granularity**, rather than hunting for one magic number for every workload.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **partition count**, **worker concurrency**, **chunk size** và **đơn vị dữ liệu vật lý**.
-2. Liệt kê chi phí cố định khi khởi tạo/đóng mỗi partition ở local và remote partitioning.
-3. Dùng số đo để xác định khi nào partition quá nhỏ so với overhead.
-4. Ước lượng số partition mục tiêu theo tổng khối lượng xử lý, SLA, concurrency và độ lệch tải.
-5. Gộp các shard nhỏ thành **logical partition** mà vẫn giữ đầy đủ coverage và không chồng lấn.
-6. Xử lý trường hợp partition lớn bất thường, ranh giới record, hot keys và nguồn dữ liệu thay đổi.
-7. Thiết kế `Partitioner` dựa trên **manifest bất biến** và restart ổn định.
-8. Benchmark và quan sát đúng chỉ số để tìm điểm cân bằng giữa throughput, skew, latency và chi phí metadata.
-9. Chọn thời điểm chuyển từ local sang remote partitioning mà không lạm dụng số partition.
+1. Distinguish **partition count**, **worker concurrency**, **chunk size**, and **physical data units**.
+2. Enumerate the fixed per-partition setup/teardown overhead in local and remote partitioning.
+3. Use measurements to spot when partitions are too small relative to overhead.
+4. Estimate a target partition count from total workload volume, SLA, concurrency, and load skew.
+5. Coalesce small shards into **logical partitions** while preserving full coverage and zero overlap.
+6. Handle abnormally large partitions, record boundaries, hot keys, and mutating data sources.
+7. Design a `Partitioner` backed by an **immutable manifest** and stable restarts.
+8. Benchmark and observe the right metrics to balance throughput, skew, latency, and metadata cost.
+9. Choose when to move from local to remote partitioning without abusing partition counts.
 
-## 2. Partition càng nhiều có luôn nhanh hơn?
+## 2. Are More Partitions Always Faster?
 
-Không. Partitioning cho phép chạy **nhiều worker StepExecution** trên những phần dữ liệu độc lập. Nếu mọi worker đều còn dữ liệu và hạ tầng còn năng lực, tăng độ song song có thể cải thiện tổng thời gian. Tuy nhiên, chia nhỏ vượt mức có ích sẽ tạo **overhead trên mỗi partition**.
+No. Partitioning allows **multiple worker `StepExecution`s** to run across independent data slices. When all workers stay fed and infrastructure has headroom, raising concurrency can reduce total runtime. Beyond the sweet spot, however, excessive splitting introduces **per-partition overhead**.
 
-Một `Partitioner` thông thường trả về:
+A typical `Partitioner` returns:
 
 ~~~java
 Map<String, ExecutionContext> partition(int gridSize);
 ~~~
 
-Mỗi phần tử của map có tên partition và context riêng. Splitter tạo/khôi phục một worker `StepExecution` dựa trên tên, còn `PartitionHandler` thực thi các StepExecution đó trong một JVM hoặc phân phối sang JVM khác.
+Each map entry has a partition name and its own context. The splitter creates or restores a worker `StepExecution` by name, and `PartitionHandler` executes those `StepExecution`s in one JVM or distributes them across JVMs.
 
 ~~~mermaid
 flowchart TB
-    P["Partitioner tạo N logical partitions"] --> S["StepExecutionSplitter"]
+    P["Partitioner creates N logical partitions"] --> S["StepExecutionSplitter"]
     S --> JR[("JobRepository<br/>StepExecution + ExecutionContext")]
     S --> H["PartitionHandler"]
     H --> Q["Executor / Broker / Worker queue"]
@@ -44,78 +44,78 @@ flowchart TB
     W3 --> JR
 ~~~
 
-**Một logical partition không đồng nghĩa một thread hay một transaction.** Trong ví dụ worker step có `chunk(500)`, partition 100.000 bản ghi có thể thực thi hàng trăm chunk transaction tuần tự trong chính worker đó.
+**One logical partition does not mean one thread or one transaction.** In an example where a worker step uses `chunk(500)`, a 100,000-record partition executes hundreds of sequential chunk transactions inside that single worker.
 
-### 2.1. Ba biến dễ nhầm
+### 2.1. Three Easily Confused Variables
 
-| Biến | Ý nghĩa | Ví dụ |
+| Variable | Meaning | Example |
 | --- | --- | --- |
-| `P` — số partition logic | Số phần việc có tên/context riêng | `P = 80` |
-| `C` — worker concurrency | Số worker StepExecution có thể chạy cùng lúc | `C = 8` |
-| `K` — chunk size | Số item đầu vào mỗi chunk thông thường trong một worker step | `K = 500` |
+| `P` — logical partition count | Number of named slices with distinct contexts | `P = 80` |
+| `C` — worker concurrency | Number of worker `StepExecution`s able to run simultaneously | `C = 8` |
+| `K` — chunk size | Number of input items per typical chunk inside a worker step | `K = 500` |
 
-Với `P = 80`, `C = 8`, `K = 500`, tối đa khoảng 8 **worker StepExecution** cùng hoạt động trong cấu hình local partitioning minh họa. Mỗi worker xử lý các chunk 500 item; **không** có 80 thread hoặc 80 × 500 item cùng nằm trong một transaction.
+With `P = 80`, `C = 8`, and `K = 500`, roughly up to 8 **worker `StepExecution`s** run concurrently in the illustrative local partitioning setup. Each worker processes chunks of 500 items; there are **not** 80 threads or `80 × 500` items committed in a single transaction.
 
-Một `gridSize(80)` trên manager step chỉ là **gợi ý** dành cho partitioner/splitter; không bắt buộc partitioner trả đúng 80 phần tử. `TaskExecutor`, consumer concurrency và tài nguyên downstream mới quyết định số worker đang chạy. Trong remote partitioning, số pod còn là một giới hạn riêng.
+Setting `gridSize(80)` on the manager step is only a **hint** for the partitioner/splitter; the partitioner does not have to return 80 entries. `TaskExecutor`, consumer concurrency, and downstream limits determine active worker count. In remote partitioning, pod count is another independent limit.
 
-## 3. Chi phí cố định của một partition đến từ đâu?
+## 3. Where Does Fixed Per-Partition Overhead Come From?
 
-Một partition thường có hai nhóm chi phí:
+A partition typically incurs two categories of cost:
 
-- **Công việc hữu ích:** đọc, biến đổi và ghi item mà nghiệp vụ cần.
-- **Chi phí điều phối/khởi tạo:** mọi hoạt động cần có để một partition được tạo, lên lịch, chạy, theo dõi và đóng.
+- **Useful work:** reading, transforming, and writing the items business logic requires.
+- **Orchestration/setup overhead:** everything required to create, schedule, launch, track, and close a partition.
 
-| Lớp | Ví dụ overhead | Khi tăng partition count |
+| Layer | Examples of Overhead | As Partition Count Grows |
 | --- | --- | --- |
-| Manager/partitioner | Tạo key, tính context, validate manifest | Thường tăng theo số partition và độ phức tạp plan |
-| JobRepository | Ghi `StepExecution`, `ExecutionContext`, status/counters | Nhiều records, metadata writes và truy vấn |
-| Scheduler/executor | Submit task, queue, context switch, tracking | Queue lớn, chi phí điều phối tăng |
-| Worker step lifecycle | `beforeStep`, khởi tạo scoped beans, `ItemStream.open/close` | Lặp lại cho mỗi StepExecution |
-| Reader | Mở file/cursor, tạo query, thiết lập fetch state | Nhiều file opens, queries và connection setup |
-| Writer/transaction | Tạo prepared statement, commit các chunk, flush/log | Tăng overhead đặc biệt với partition rất ít item |
-| Remote middleware | Serialize request/context, broker publish/consume/ACK/reply | Tăng messages, network RTT và lỗi có thể xảy ra |
-| Monitoring | Log/metrics per partition, tracing, aggregation | Cardinality và khối lượng log tăng |
-| Failure/restart | Theo dõi nhiều StepExecution, xử lý nhiều kết quả nhỏ | Lợi ích restart mịn hơn nhưng metadata phình ra |
+| Manager / partitioner | Generate keys, build contexts, validate manifest | Usually scales with partition count and plan complexity |
+| `JobRepository` | Persist `StepExecution`, `ExecutionContext`, statuses/counters | More records, metadata writes, and queries |
+| Scheduler / executor | Task submission, queuing, context switches, tracking | Deeper queues and higher scheduling cost |
+| Worker step lifecycle | `beforeStep`, scoped bean instantiation, `ItemStream.open/close` | Repeated for every `StepExecution` |
+| Reader | Open file/cursor, prepare query, initialize fetch state | More file opens, queries, and connection setups |
+| Writer / transaction | Prepare statements, commit chunks, flush/log | Overhead spikes especially for tiny-item partitions |
+| Remote middleware | Serialize request/context, broker publish/consume/ACK/reply | More messages, network RTTs, and potential failures |
+| Monitoring | Per-partition logs/metrics, tracing, aggregation | Higher cardinality and log volume |
+| Failure / restart | Tracking many `StepExecution`s, handling many tiny results | Finer-grained restart, yet bloated metadata |
 
-Không có “một overhead cố định 100 ms” áp dụng cho mọi hệ thống. Một worker đọc JDBC nhanh có thể mất vài mili giây khi khởi động, trong khi mở file từ object storage hoặc gọi API cấp token có thể mất hàng trăm mili giây.
+There is no universal "fixed 100 ms overhead" across all systems. A fast JDBC worker might start in a few milliseconds, whereas opening a file from object storage or fetching an auth token over HTTP can take hundreds of milliseconds.
 
-### 3.1. Local và remote có overhead khác nhau
+### 3.1. Local and Remote Partitioning Have Different Overheads
 
-**Local partitioning:** nhiều worker StepExecution chạy trong cùng JVM, thường qua `TaskExecutorPartitionHandler`. Không bắt buộc có broker, nhưng vẫn tốn lập lịch, thread/StepScope, reader open/close, metadata và transaction.
+**Local partitioning:** multiple worker `StepExecution`s run inside the same JVM, usually via `TaskExecutorPartitionHandler`. No broker is required, yet scheduling, threads/`@StepScope`, reader open/close, metadata, and transactions still incur cost.
 
-**Remote partitioning:** manager phân phối `StepExecutionRequest` cho worker JVM; worker tự đọc/xử lý/ghi shard. Ngoài chi phí kể trên còn có middleware, network, serialization, nhận request, cập nhật metadata từ xa và có thể có replies hoặc manager polling.
+**Remote partitioning:** the manager dispatches `StepExecutionRequest`s to worker JVMs; workers read/process/write shards themselves. On top of the costs above, you pay for middleware, network, serialization, request intake, remote metadata updates, and possibly replies or manager polling.
 
-Vì vậy một partition 100 ms công việc hữu ích có thể chấp nhận được trong một số trường hợp local nhưng rất tệ nếu remote cần 150–300 ms setup/transport mỗi lần. Phải **đo tại hệ thống thực** thay vì suy theo loại kiến trúc.
+Thus, a partition with 100 ms of useful work might be tolerable in some local setups yet terrible in a remote setup costing 150–300 ms of setup/transport every time. Always **measure on the real system** instead of guessing from architecture labels.
 
-## 4. Mô hình đơn giản về độ hạt
+## 4. A Simple Granularity Model
 
-Đặt:
+Let:
 
-- `w`: thời gian hữu ích của một partition nếu chạy một mình.
-- `h`: chi phí cố định trung bình của partition, có thể không song song hóa hoàn toàn.
-- `C`: số worker thực sự chạy đồng thời.
-- `P`: tổng số partition.
+- `w`: useful runtime of one partition if executed alone.
+- `h`: average fixed per-partition overhead, which may not parallelize fully.
+- `C`: number of workers actually running concurrently.
+- `P`: total number of partitions.
 
-Tỷ lệ thời gian hữu ích lý tưởng của một partition:
+Ideal useful-time ratio of a partition:
 
 \[
 \eta_{\mathrm{useful}} = \frac{w}{w+h}.
 \]
 
-Ví dụ giả định `h = 150\,\text{ms}`:
+Hypothetical example with `h = 150\,\text{ms}`:
 
-| Công việc hữu ích/partition | Overhead | Tỷ lệ hữu ích | Nhận định |
+| Useful Work / Partition | Overhead | Useful Ratio | Assessment |
 | ---: | ---: | ---: | --- |
-| 50 ms | 150 ms | 25% | Overhead chiếm phần lớn |
-| 150 ms | 150 ms | 50% | Mỗi đơn vị work phải trả overhead tương đương |
-| 1.350 ms | 150 ms | 90% | Tương đối hợp lý nếu skew không lớn |
-| 5.000 ms | 150 ms | 97,1% | Overhead thấp, nhưng cần kiểm tra tail/skew |
+| 50 ms | 150 ms | 25% | Overhead dominates |
+| 150 ms | 150 ms | 50% | Every unit of work pays equal overhead |
+| 1,350 ms | 150 ms | 90% | Reasonably healthy if skew is low |
+| 5,000 ms | 150 ms | 97.1% | Low overhead, though check tail/skew |
 
-**Đây là phép tính minh họa**, không phải ngưỡng của Spring Batch. Dùng tỷ lệ hữu ích khoảng 90–95% làm một giả thuyết thử nghiệm có thể hợp lý, nhưng không nên ép các partition thật lớn nếu một shard chậm đang làm kéo dài job hoặc khi cần restart mịn.
+**This is an illustrative calculation**, not a Spring Batch threshold. Using a 90–95% useful-work target as an experimental hypothesis can be sensible, though you should not force overly huge partitions if one slow shard drags out the job or when fine-grained restarts matter.
 
-### 4.1. Gần đúng về tổng thời gian
+### 4.1. Rough Approximation of Total Runtime
 
-Nếu tổng thời gian **công việc hữu ích tuần tự** là `W`, dữ liệu chia khá đều, overhead `h` trả cho mỗi partition và có `C` worker, mô hình lý tưởng là:
+If total **sequential useful work** is `W`, data is split fairly evenly, overhead `h` is paid per partition, and `C` workers run, an idealized lower bound is:
 
 \[
 T_{\mathrm{parallel}}
@@ -123,9 +123,9 @@ T_{\mathrm{parallel}}
 \frac{W+P h}{C}.
 \]
 
-Công thức đơn giản này giả định cả work và overhead có thể phân phối gần đều cho C workers. Thực tế còn các chi phí **tuần tự ở manager**, thời gian xếp lịch, đường đi critical path, skew, giới hạn DB/API và thời gian publish. Vì thế nó là **lower-bound/ước lượng thô**, không phải công thức dự đoán production.
+This simple formula assumes both work and overhead distribute roughly evenly across C workers. In reality, there are also **sequential manager costs**, scheduling delays, critical-path stragglers, skew, DB/API caps, and publish steps. Treat it as a **rough lower-bound intuition**, not a production forecasting formula.
 
-Một mô hình đáng ghi nhớ hơn:
+A more memorable mental model:
 
 \[
 T_{\mathrm{job}}
@@ -137,52 +137,52 @@ T_{\mathrm{plan}}
 +T_{\mathrm{validate/publish}}.
 \]
 
-Khi tăng P, `Tplan`, `Tdispatch` và overhead trên critical path có thể tăng, trong khi phần mất cân bằng có thể giảm. Mục tiêu là tìm **điểm cân bằng** của hai xu hướng.
+As `P` rises, `Tplan`, `Tdispatch`, and overhead on the critical path can grow while imbalance shrinks. The goal is finding the **balance point** between those two opposing forces.
 
-### 4.2. Ví dụ 12 triệu bản ghi
+### 4.2. 12-Million-Record Example
 
-Giả định:
+Assumptions:
 
-- `N = 12.000.000` item.
-- Một worker đạt `R = 5.000` item/s khi độc lập và chưa nghẽn downstream.
-- `C = 8` worker.
-- Overhead mỗi partition `h = 0,2` giây.
-- Các partition cân bằng, không có contention hay retry.
+- `N = 12,000,000` items.
+- One worker sustains `R = 5,000` items/s independently without downstream bottlenecks.
+- `C = 8` workers.
+- Per-partition overhead `h = 0.2` seconds.
+- Balanced partitions, zero contention or retries.
 
-Thời gian hữu ích tuần tự:
-
-\[
-W = \frac{12.000.000}{5.000}=2.400\text{ giây}.
-\]
-
-Giới hạn lý tưởng do tám workers:
+Sequential useful time:
 
 \[
-W/C = 300\text{ giây}.
+W = \frac{12,000,000}{5,000}=2,400\text{ seconds}.
 \]
 
-| Partition count `P` | Item trung bình/partition | Work/partition | Tổng overhead `P h` | Ước lượng gần đúng `(W+Ph)/C` |
+Ideal eight-worker floor:
+
+\[
+W/C = 300\text{ seconds}.
+\]
+
+| Partition Count `P` | Avg Items / Partition | Work / Partition | Total Overhead `P h` | Rough Estimate `(W+Ph)/C` |
 | ---: | ---: | ---: | ---: | ---: |
-| 8 | 1.500.000 | 300 s | 1,6 s | 300,2 s |
-| 80 | 150.000 | 30 s | 16 s | 302 s |
-| 800 | 15.000 | 3 s | 160 s | 320 s |
-| 8.000 | 1.500 | 0,3 s | 1.600 s | 500 s |
+| 8 | 1,500,000 | 300 s | 1.6 s | 300.2 s |
+| 80 | 150,000 | 30 s | 16 s | 302 s |
+| 800 | 15,000 | 3 s | 160 s | 320 s |
+| 8,000 | 1,500 | 0.3 s | 1,600 s | 500 s |
 
-Đều là **số giả định lý tưởng**, không phải benchmark thực. Ở đây P=8 và P=80 gần như giống nhau nếu tải cân bằng tuyệt đối. Nhưng nếu có một số shard nặng bất thường, P=80 có thể đạt kết quả thực tốt hơn P=8 nhờ giảm tail/skew. P=8.000 làm overhead quá lớn nếu mọi điều kiện khác giữ nguyên.
+All numbers are **idealized hypotheticals**, not real benchmarks. Here `P=8` and `P=80` look nearly identical under perfect balance. Yet if a few shards are abnormally heavy, `P=80` can outperform `P=8` in practice by reducing tail/skew. Meanwhile `P=8,000` lets overhead explode, all else equal.
 
-Câu hỏi đúng không phải “nhiều nhất được bao nhiêu partition?”, mà là **“cần bao nhiêu phần việc độc lập để đủ giữ C worker bận và không trả quá nhiều overhead?”**
+The right question is not "what is the maximum number of partitions?", but **"how many independent work units keep C workers busy without paying excessive overhead?"**
 
-## 5. Mối quan hệ giữa số partition và độ lệch tải
+## 5. Relationship Between Partition Count and Load Skew
 
-Nếu chỉ tạo đúng `P=C` partition mà một partition mất 30 phút còn bảy partition mất 2 phút, các worker còn lại sẽ rảnh lâu. Job không thể hoàn tất trước partition chậm nhất.
+If you create strictly `P=C` partitions and one partition takes 30 minutes while the other seven take 2 minutes, those seven workers sit idle for a long time. The job cannot finish before its slowest partition.
 
 ~~~mermaid
 gantt
-    title Ví dụ minh họa: 4 worker với partition skew
+    title Illustrative example: 4 workers with partition skew
     dateFormat  X
     axisFormat %s
     section Worker A
-    partition A (nặng) : 0, 30
+    partition A (heavy) : 0, 30
     section Worker B
     partition B       : 0, 4
     section Worker C
@@ -191,24 +191,24 @@ gantt
     partition D       : 0, 4
 ~~~
 
-Sơ đồ trên biểu diễn **đơn vị thời gian minh họa**, không phải lịch ngày thực tế. Với `P=C`, scheduler không thể chuyển nửa workload của A sang B nếu partition A là một StepExecution duy nhất chạy tuần tự.
+The chart uses **illustrative time units**, not real calendar dates. With `P=C`, the scheduler cannot move half of A's workload onto B if partition A is a single sequential `StepExecution`.
 
-Tạo nhiều partition **hơn C một cách vừa phải** giúp worker rảnh nhận phần việc tiếp theo, tăng khả năng cân bằng tải. Có thể thử tỷ lệ `P/C` bằng 2, 4 hoặc 8 khi work có skew, nhưng đây chỉ là **mức thử nghiệm**, không phải quy tắc của Spring Batch.
+Creating **moderately more partitions than C** lets idle workers pick up the next slice, improving load balance. Trying `P/C` ratios of 2, 4, or 8 when work is skewed is a reasonable **starting experiment**, not a Spring Batch rule.
 
-### 5.1. Đơn vị phân vùng nên dựa trên chi phí, không chỉ số record
+### 5.1. Partition Units Should Reflect Cost, Not Just Record Count
 
-100.000 dòng đơn hàng ngắn có thể xử lý nhanh hơn 10.000 dòng chứa JSON lớn hoặc phải gọi API chậm. Nếu chia đều số record nhưng khác độ khó, partition vẫn skew.
+100,000 short order lines can run faster than 10,000 lines carrying huge JSON blobs or slow API calls. Splitting equally by record count when item difficulty differs still produces skewed partitions.
 
-Các tín hiệu dùng để ước tính trọng số:
+Signals for estimating weights:
 
-- Số item dự kiến.
-- Tổng bytes cần đọc/ghi.
-- Độ phức tạp processor (loại record, số phép join, số API calls).
-- Thời gian trung bình/p95 trên dữ liệu mẫu.
-- Số và loại bản ghi dễ retry, khóa ghi nóng.
-- Data locality, shard/tenant affinity và giới hạn per-key ordering.
+- Expected item count.
+- Total bytes to read/write.
+- Processor complexity (record type, joins, external API calls).
+- Mean / `p95` duration on sample data.
+- Volume and type of retry-prone records or hot write locks.
+- Data locality, shard/tenant affinity, and per-key ordering constraints.
 
-Có thể định nghĩa **estimated work units**:
+You can define **estimated work units**:
 
 \[
 \widehat{W_i}
@@ -217,30 +217,30 @@ Có thể định nghĩa **estimated work units**:
 +c\cdot\text{expectedExternalCalls}_i.
 \]
 
-Các hệ số `a, b, c` phải được **calibrate bằng benchmark**. Không giả định rằng byte size luôn tỷ lệ tuyến tính với CPU time.
+Coefficients `a, b, c` must be **calibrated with benchmarks**. Never assume byte size always scales linearly with CPU time.
 
-### 5.2. Một file quá lớn không thể tự “cắt đôi” bằng cách đổi tên
+### 5.2. One Huge File Cannot Split Itself by Renaming
 
-Nếu đầu vào là một file 50 GB và hàng trăm file vài KB, gộp file nhỏ giải quyết được phần overhead ở file nhỏ nhưng **không chia được file lớn**. Muốn tách file lớn cần reader hỗ trợ split ở ranh giới record, đồng bộ encoding/newline, checkpoint đúng và snapshot bất biến. Với CSV có quoted newline hoặc format nén không hỗ trợ seek, chia byte range tùy tiện có thể làm sai dữ liệu.
+If inputs consist of one 50 GB file and hundreds of tiny KB files, coalescing the tiny files fixes the small-file overhead yet **cannot split the giant file**. Splitting a giant file requires a reader that splits cleanly at record boundaries, handles encoding/newlines, checkpoints accurately, and uses an immutable snapshot. For CSVs with quoted newlines or non-seekable compressed formats, arbitrary byte-range cuts corrupt data.
 
-Với bảng DB, range ID nửa mở `[minInclusive, maxExclusive)` có thể là lựa chọn nếu index và snapshot phù hợp. Tránh cắt theo offset thay đổi liên tục khi source bị insert/delete.
+For DB tables, half-open ID ranges `[minInclusive, maxExclusive)` work well when indexes and snapshots fit. Avoid cutting by shifting offsets when the source has concurrent inserts/deletes.
 
-## 6. Quy trình quyết định số partition
+## 6. Process for Choosing Partition Count
 
-Một quy trình thực tế nên chạy theo thứ tự:
+Follow a practical sequence:
 
-1. **Chốt SLA:** N item/bytes cần hoàn tất trong bao nhiêu phút xử lý sau khi trừ setup, validation, publish và recovery buffer?
-2. **Đo baseline:** một worker đọc–xử lý–ghi được bao nhiêu item/s, p95 chunk duration, chi phí khởi tạo StepExecution và overhead metadata?
-3. **Xác định trần concurrency `C`:** CPU cores, I/O, Hikari connections, API quotas, broker và database locks.
-4. **Đo độ lệch công việc:** histogram theo file/range/tenant và dự báo cost per shard.
-5. **Chọn P ban đầu:** đủ lớn để có work queue cho C workers, nhưng mỗi partition chứa lượng work đáng kể so với `h`.
-6. **Đánh giá restart:** shard rất lớn làm phải phục hồi dài khi lỗi; shard rất nhỏ làm metadata/dispatch phình ra.
-7. **Benchmark nhiều P:** giữ C và chunk size cố định khi quét P, rồi thử C theo dữ liệu đo được.
-8. **Xác minh output:** throughput đã commit và reconciliation phải đúng, không chỉ job báo `COMPLETED`.
+1. **Pin the SLA:** how many minutes of processing budget remain for N items/bytes after subtracting setup, validation, publishing, and recovery buffer?
+2. **Measure baseline:** how many items/s can a single worker read–process–write, plus `p95` chunk duration, `StepExecution` startup cost, and metadata overhead?
+3. **Determine concurrency ceiling `C`:** CPU cores, I/O, Hikari connections, API quotas, broker limits, and database locks.
+4. **Measure work skew:** build histograms by file/range/tenant and estimate per-shard cost.
+5. **Pick initial `P`:** large enough to keep a work queue ahead of `C` workers, while giving each partition substantial work relative to `h`.
+6. **Assess restarts:** huge shards mean longer recovery on failure; tiny shards bloat metadata and dispatch.
+7. **Benchmark multiple `P` values:** hold `C` and chunk size fixed while sweeping `P`, then tune `C` from measured data.
+8. **Verify outputs:** committed throughput and reconciliation must be accurate, not merely `COMPLETED` status.
 
-### 6.1. Ước lượng target work per partition từ overhead
+### 6.1. Estimating Target Work per Partition from Overhead
 
-Nếu muốn overhead chiếm không quá tỷ lệ mục tiêu `\alpha` của thời gian partition khi chạy bình thường:
+If you want overhead to stay below a target fraction `\alpha` of normal partition runtime:
 
 \[
 \frac{h}{w+h}\le\alpha
@@ -248,69 +248,69 @@ Nếu muốn overhead chiếm không quá tỷ lệ mục tiêu `\alpha` của t
 w\ge h\left(\frac{1}{\alpha}-1\right).
 \]
 
-Ví dụ `h=200` ms và mục tiêu overhead tối đa 5%:
+For example, `h=200` ms and a 5% overhead cap:
 
 \[
-w\ge0,2\times(20-1)=3,8\text{ giây}.
+w\ge0.2\times(20-1)=3.8\text{ seconds}.
 \]
 
-Đây là một **cận tối thiểu theo mô hình đơn giản**. Nó không đảm bảo rằng chọn work per partition = 3,8 giây đã tối ưu: p99 setup, skew, DB contention và headroom restart có thể đòi hỏi thay đổi.
+This is a **simple-model lower bound**. It does not guarantee `w = 3.8` seconds is optimal: `p99` setup spikes, skew, DB contention, and restart headroom may require adjusting higher or lower.
 
-### 6.2. Ước lượng số partition khả thi
+### 6.2. Estimating a Feasible Partition Count
 
-Giả sử tổng thời gian xử lý tuần tự `W=2.400` giây, với mục tiêu mỗi partition có ít nhất 3,8 giây work thì:
+Suppose total sequential processing time is `W=2,400` seconds, and each partition targets at least 3.8 seconds of work:
 
 \[
-P\lesssim \frac{2.400}{3,8}\approx631.
+P\lesssim \frac{2,400}{3.8}\approx631.
 \]
 
-Nếu có 8 worker, thử ban đầu P=32 hoặc P=64 có thể hợp lý hơn P=600 vì vẫn đủ nhiều phần việc cho scheduling mà tránh overhead không cần thiết. Đây chỉ là **điểm khởi đầu để đo**; nếu có vài hot ranges, cần xử lý skew hơn là áp số P từ công thức.
+With 8 workers, starting tests at `P=32` or `P=64` may make far more sense than `P=600` because it still supplies ample slices for scheduling while avoiding unnecessary overhead. This is only a **measurement starting point**; if a few hot ranges dominate, address skew rather than blindly trusting the formula's `P`.
 
-### 6.3. Vì sao “partition size” không nên đồng nhất với “chunk size”?
+### 6.3. Why "Partition Size" Should Not Be Equated with "Chunk Size"
 
-Với chunk size 500:
+With chunk size 500:
 
-- Partition chứa 50 item thường xử lý **một chunk nhỏ**, nhưng vẫn phải tạo StepExecution, mở reader và commit metadata.
-- Partition chứa 500 item thường xử lý khoảng một chunk dữ liệu.
-- Partition chứa 50.000 item có thể xử lý khoảng 100 chunk trong cùng worker step.
+- A 50-item partition runs **one small chunk**, yet still pays to create a `StepExecution`, open the reader, and commit metadata.
+- A 500-item partition runs roughly one chunk of data.
+- A 50,000-item partition runs roughly 100 chunks within the same worker step.
 
-Một khuyến nghị thực dụng là tránh tạo hàng nghìn partition mà mỗi partition chỉ xử lý vài chục item khi chi phí start/stop đã cao. Tuy nhiên, **không có quy tắc Spring Batch rằng partition phải chứa ít nhất X chunk**. Cần đo bằng thời gian/bytes/work units thực.
+A pragmatic guideline is to avoid spawning thousands of partitions that each process only a few dozen items when start/stop cost is high. Still, **there is no Spring Batch rule requiring a partition to contain at least X chunks**. Measure using actual runtime, bytes, and work units.
 
-## 7. Gộp shard vật lý nhỏ thành logical partition
+## 7. Coalescing Small Physical Shards into Logical Partitions
 
-Một cách giảm overhead là phân biệt:
+One way to cut overhead is separating:
 
-- **Physical shard:** file nhỏ, partition DB, object-storage object hoặc một khoảng ID nhỏ do nguồn dữ liệu tạo sẵn.
-- **Logical partition:** đơn vị công việc Spring Batch nhận `StepExecution` riêng; có thể gồm **nhiều physical shards**.
+- **Physical shard:** a small file, DB partition, object-storage object, or tiny ID interval produced by the source.
+- **Logical partition:** a Spring Batch work unit receiving its own `StepExecution`; it can contain **multiple physical shards**.
 
-Ví dụ 10.000 file CSV rất nhỏ:
+Example with 10,000 tiny CSV files:
 
 ~~~text
-Không gộp:
-  10.000 file -> 10.000 StepExecution
-  mỗi step mở 1 file, chạy 1 chunk, đóng
+Without coalescing:
+  10,000 files -> 10,000 StepExecutions
+  each step opens 1 file, runs 1 chunk, closes
 
-Có gộp:
-  10.000 file -> 100 logical partitions
-  mỗi step xử lý danh sách ~100 file
-  reader chuyển file bên trong một StepExecution
+With coalescing:
+  10,000 files -> 100 logical partitions
+  each step processes a list of ~100 files
+  reader advances across files inside one StepExecution
 ~~~
 
-Worker của logical partition cần hỗ trợ đọc tuần tự nhiều file, ví dụ `MultiResourceItemReader` hoặc custom reader theo một manifest group, đồng thời checkpoint **vị trí file và vị trí record** đúng. Không nên chỉ đặt một string URI ngẫu nhiên vào context mà bỏ qua các file còn lại.
+A logical partition's worker must support sequentially reading multiple files—for example `MultiResourceItemReader` or a custom reader over a manifest group—while checkpointing both **file position and record position** accurately. Never stuff a single random URI string into context and ignore the rest.
 
-### 7.1. Không gộp bất kỳ thứ gì vào một khoảng ID lớn
+### 7.1. Never Merge Disjoint Ranges into One Big Min/Max Range
 
-Giả sử một group gồm `[1,1000]` và `[5000,6000]`, nhưng các ID `[1001,4999]` thuộc group khác. Nếu worker của group đầu chạy:
+Suppose a group contains `[1,1000]` and `[5000,6000]`, while IDs `[1001,4999]` belong to another group. If the first group's worker runs:
 
 ~~~sql
--- SAI nếu group chỉ được gán hai range rời nhau:
+-- WRONG if the group was only assigned two disjoint ranges:
 SELECT * FROM orders
 WHERE order_id BETWEEN 1 AND 6000;
 ~~~
 
-Query này lấy cả vùng giữa, có thể đọc trùng dữ liệu của group khác. Worker phải giữ danh sách các đoạn không liên tiếp trong **manifest group** và query theo từng đoạn, hoặc chọn cách nhóm bảo toàn dải liên tục.
+This query pulls in the middle span and duplicates data owned by the other group. The worker must retain the list of disjoint segments in its **group manifest** and query segment by segment, or build groups that preserve contiguous ranges.
 
-Ví dụ đúng theo hai range của group:
+Valid query matching the group's two ranges:
 
 ~~~sql
 SELECT order_id, amount
@@ -320,49 +320,49 @@ WHERE (order_id BETWEEN 1 AND 1000)
 ORDER BY order_id;
 ~~~
 
-Với hàng nghìn range, không nhất thiết nối hàng nghìn điều kiện `OR` vào một query. Có thể dùng bảng staging chứa mapping `groupId → range` hoặc reader đọc từng đoạn; đánh giá execution plan/index và transaction theo database thực.
+With thousands of segments, you do not have to glue thousands of `OR` clauses into one query. Use a staging table mapping `groupId → range` or have the reader iterate segment by segment; inspect execution plans, indexes, and transactions on your real database.
 
-### 7.2. Giữ thứ tự theo khóa nghiệp vụ
+### 7.2. Preserving Per-Business-Key Ordering
 
-Nếu các record của cùng tài khoản phải được xử lý theo thứ tự, không gộp/chia theo cách làm hai worker khác nhau cùng cập nhật tài khoản không có quy tắc version. Có thể nhóm theo `customerId`/hash bucket ổn định và dùng writer kiểm soát version, optimistic lock hoặc serialization per key.
+If records for the same account must be processed in order, never group or split in a way that lets two workers update the same account concurrently without versioning rules. Group by `customerId`/stable hash bucket and use version-checked writers, optimistic locking, or per-key serialization.
 
-Gộp shard giải quyết **overhead điều phối**, không tự giải quyết thứ tự commit hoặc idempotency.
+Coalescing shards solves **orchestration overhead**; it does not automatically solve commit ordering or idempotency.
 
-## 8. Thiết kế partition plan bất biến trước khi chạy
+## 8. Designing an Immutable Partition Plan Before Execution
 
-Để gộp shard mà vẫn restart an toàn, cách dễ kiểm soát là tạo một **immutable work-group manifest** trước khi manager split job.
+To coalesce shards while keeping restarts safe, the easiest approach to verify is creating an **immutable work-group manifest** before the manager splits the job.
 
-Ví dụ bảng kế hoạch:
+Example plan table:
 
-| snapshot_id | group_key | group_manifest_uri | estimated_items | estimated_work_ms |
+| `snapshot_id` | `group_key` | `group_manifest_uri` | `estimated_items` | `estimated_work_ms` |
 | --- | --- | --- | ---: | ---: |
-| `daily-2026-11-25-v1` | `group-000` | `store://snapshot/v1/groups/000.json` | 125.000 | 30.000 |
-| `daily-2026-11-25-v1` | `group-001` | `store://snapshot/v1/groups/001.json` | 118.000 | 28.000 |
-| `daily-2026-11-25-v1` | `group-002` | `store://snapshot/v1/groups/002.json` | 130.000 | 32.000 |
+| `daily-2026-11-25-v1` | `group-000` | `store://snapshot/v1/groups/000.json` | 125,000 | 30,000 |
+| `daily-2026-11-25-v1` | `group-001` | `store://snapshot/v1/groups/001.json` | 118,000 | 28,000 |
+| `daily-2026-11-25-v1` | `group-002` | `store://snapshot/v1/groups/002.json` | 130,000 | 32,000 |
 
-Mỗi `group_manifest_uri` mô tả một danh sách shard nhỏ không trùng nhau. Worker StepExecution chỉ cần biết `snapshotId`, `groupKey` và URI/version, rồi đọc đúng group ấy. Không nhồi danh sách hàng chục nghìn file vào `ExecutionContext` vì context cần được serialize/persist trong JobRepository, có giới hạn kích thước và gây chi phí metadata.
+Each `group_manifest_uri` describes a non-overlapping list of small shards. A worker `StepExecution` only needs `snapshotId`, `groupKey`, and URI/version to read its exact group. Never stuff lists of tens of thousands of filenames into `ExecutionContext` because contexts are serialized/persisted in `JobRepository`, have size limits, and inflate metadata cost.
 
-### 8.1. Tạo manifest ở thời điểm nào?
+### 8.1. When Should the Manifest Be Created?
 
-- Chốt input cutoff/snapshot.
-- Xây thống kê kích cỡ/estimated work theo physical shard.
-- Chia/gộp thành work groups theo quy tắc xác định, có version.
-- Kiểm chứng coverage/disjointness và khóa immutable manifest.
-- **Sau đó** khởi chạy JobInstance có identifying `snapshotId`.
+- Lock in the input cutoff/snapshot.
+- Collect size/estimated-work statistics per physical shard.
+- Group shards into work groups using a deterministic, versioned rule.
+- Validate coverage/disjointness and freeze the immutable manifest.
+- **Then** launch the `JobInstance` with identifying `snapshotId`.
 
-Không nên tạo lại plan khác mỗi lần `partition(gridSize)` được gọi khi restart. Nếu manifest cần đổi vì workload tăng trưởng, áp dụng cho **JobInstance mới** hoặc thực hiện quy trình migration/reprocess có đối soát riêng.
+Never regenerate a different plan each time `partition(gridSize)` is called on restart. If the manifest must change because workload grew, apply it to a **new `JobInstance`** or run an explicitly reconciled migration/reprocessing workflow.
 
-### 8.2. Tên group phải ổn định
+### 8.2. Group Names Must Be Stable
 
-Nên dùng tên có thể tìm lại: `group-000`, `group-001`… gắn với một manifest version cố định. Không dùng `UUID.randomUUID()` hoặc thứ tự `File.listFiles()` không xác định khi restart. `PartitionNameProvider` có thể giúp lấy danh sách tên nhanh hơn khi restart mà không tính lại kế hoạch nhóm, nhưng không thay thế `Partitioner` ở lần đầu.
+Use traceable names like `group-000`, `group-001`, ... tied to a fixed manifest version. Never use `UUID.randomUUID()` or nondeterministic `File.listFiles()` order on restart. `PartitionNameProvider` can speed up retrieving the name list on restart without recomputing the grouping plan, though it does not replace `Partitioner` on the first run.
 
-**Quan trọng:** số worker/pod có thể thay đổi khi restart; điều đó **không có nghĩa** thay partition key hoặc phân phối lại các shard trong plan cũ. `JobRepository` gắn checkpoint với StepExecution identity của từng partition.
+**Important:** worker/pod counts can change on restart; that **never justifies** changing partition keys or redistributing shards from the old plan. `JobRepository` ties checkpoints to each partition's `StepExecution` identity.
 
-## 9. Thuật toán gộp shard nhỏ theo estimated work
+## 9. Algorithm for Coalescing Small Shards by Estimated Work
 
-Giải pháp đơn giản là **gộp các shard liên tiếp trong một danh sách đã sắp xếp ổn định** cho đến khi đạt target work units. Thuật toán này ưu tiên tính xác định và dễ kiểm chứng, không tuyên bố cân bằng tối ưu như các thuật toán bin packing phức tạp.
+A simple solution is **grouping consecutive shards in a deterministically sorted list** until reaching the target work units. This algorithm prioritizes determinism and verifiability rather than claiming optimal bin packing.
 
-Giả sử đầu vào:
+Suppose the input is:
 
 ~~~text
 shard-A:  80 work units
@@ -371,10 +371,10 @@ shard-C:  20
 shard-D: 200
 shard-E:  40
 shard-F: 140
-target per group: khoảng 200 units
+target per group: ~200 units
 ~~~
 
-Một kế hoạch hợp lý:
+A sensible plan:
 
 ~~~text
 group-000 -> [A, B]      = 200
@@ -382,11 +382,11 @@ group-001 -> [C, D]      = 220
 group-002 -> [E, F]      = 180
 ~~~
 
-Với physical shard quá lớn so với target, thuật toán gộp không chia nhỏ nó: cần xử lý riêng nếu muốn giảm skew.
+When a single physical shard is much larger than the target, coalescing alone cannot split it: handle it separately if you need to reduce skew.
 
-### 9.1. Ví dụ Java tính nhóm
+### 9.1. Java Example for Group Planning
 
-Code sau hoạt động độc lập với API Spring Batch và sử dụng Java 17+:
+The code below has no dependency on Spring Batch APIs and uses Java 17+:
 
 ~~~java
 import java.util.ArrayList;
@@ -422,8 +422,8 @@ public final class WorkGroupPlanner {
                 throw new IllegalArgumentException("Invalid shard");
             }
 
-            // Đã có việc và thêm shard này sẽ vượt mục tiêu:
-            // tạo group mới. Đây là heuristic, không phải tối ưu toàn cục.
+            // Already have work and adding this shard would exceed target:
+            // start a new group. This is a heuristic, not a global optimum.
             if (!pending.isEmpty() && weight > 0
                     && shard.estimatedUnits() > targetUnits - weight) {
                 groups.add(makeGroup(groups.size(), pending, weight));
@@ -450,35 +450,35 @@ public final class WorkGroupPlanner {
 }
 ~~~
 
-**Hợp đồng của ví dụ:**
+**Contract of the example:**
 
-- Sort theo shard ID giúp kết quả không phụ thuộc thứ tự listing ngẫu nhiên.
-- `Math.addExact` phát hiện overflow khi cộng estimated units.
-- Với shard lớn hơn target, có thể tạo group vượt target: đó là tình huống cần xem xét split physical shard, không nên im lặng bỏ dữ liệu.
-- Group cuối có thể rất nhỏ. Production có thể hợp nhất nhóm cuối với nhóm trước nếu không vi phạm giới hạn max size/memory và ràng buộc business.
-- Algorithm hiện tại **không tự kiểm tra duplicate shard ID** trong input; bước validate manifest bắt buộc phải đảm bảo ID duy nhất và không có physical shard chồng lấn.
-- Một estimated work unit bằng 0 không có nghĩa bỏ shard: các file 0 item vẫn có thể cần được ghi nhận hoặc loại bỏ theo chính sách dữ liệu trước khi lập plan.
-- Tên `group-00000` ổn định **chỉ khi input list, estimatedUnits, targetUnits và thuật toán lập nhóm không đổi**. Cần **persist kết quả** và dùng lại plan đã chốt khi restart; đừng chạy lại heuristic trên tập dữ liệu sống rồi tin rằng tên/mapping vẫn an toàn.
+- Sorting by shard ID keeps output independent of random listing order.
+- `Math.addExact` catches overflow when summing estimated units.
+- For a shard exceeding the target, it creates an oversized group: treat that as a signal to consider splitting the physical shard, never silently dropping data.
+- The final group can be tiny. Production planners may merge a tiny trailing group into the previous group if it stays within max size/memory and business constraints.
+- This algorithm **does not check for duplicate shard IDs** in the input; manifest validation must enforce unique IDs and non-overlapping physical shards.
+- Zero estimated work units does not mean dropping the shard: 0-item files may still need recording or filtering under explicit data policy before planning.
+- The name `group-00000` is stable **only as long as the input list, `estimatedUnits`, `targetUnits`, and grouping algorithm stay unchanged**. Persist the **planned output** and reuse the frozen plan on restart; never re-run the heuristic on live data expecting names/mappings to stay safe.
 
-### 9.2. Test coverage và tính xác định của planner
+### 9.2. Testing Coverage and Determinism of the Planner
 
-Với đầu vào hợp lệ, cần chứng minh:
+For valid inputs, verify:
 
 ~~~text
-set(shard IDs trong tất cả groups)
-    == set(shard IDs của snapshot)
+set(shard IDs across all groups)
+    == set(shard IDs in the snapshot)
 
-Mỗi shard ID xuất hiện trong đúng một group.
+Each shard ID appears in exactly one group.
 
-Cùng immutable input + target + planner version
-    -> cùng keys và cùng danh sách members của mỗi group.
+Same immutable input + target + planner version
+    -> same keys and same member list per group.
 ~~~
 
-Nếu hai shard IDs giống nhau trong manifest, `Set` có thể che mất duplicate; phải kiểm tra **tần suất xuất hiện** và unique constraint, không chỉ set equality.
+If two entries share the same shard ID in a manifest, a `Set` can mask duplicates; check **occurrence frequency** and unique constraints, not just set equality.
 
-## 10. Partitioner Spring Batch dùng work-group manifest
+## 10. Spring Batch Partitioner Using a Work-Group Manifest
 
-Sau khi lưu kết quả của `WorkGroupPlanner` thành **manifest bất biến**, `Partitioner` chỉ đọc các group đã chốt. Ví dụ một record đại diện cho group:
+After persisting the output of `WorkGroupPlanner` as an **immutable manifest**, `Partitioner` simply reads the finalized groups. Example record representing a group:
 
 ~~~java
 public record WorkGroup(
@@ -487,13 +487,13 @@ public record WorkGroup(
         long estimatedUnits) {}
 
 public interface WorkGroupStore {
-    // Phải truy cập plan bất biến gắn với snapshotId.
+    // Must access the immutable plan tied to snapshotId.
     List<WorkGroup> groupsFor(String snapshotId);
     List<String> groupKeysFor(String snapshotId);
 }
 ~~~
 
-Triển khai `Partitioner` cùng `PartitionNameProvider` để tối ưu restart:
+Implementing `Partitioner` together with `PartitionNameProvider` for restart optimization:
 
 ~~~java
 import java.util.Collection;
@@ -556,21 +556,21 @@ public final class CoalescedPartitioner
 }
 ~~~
 
-### 10.1. Những điều phải bổ sung khi đưa vào production
+### 10.1. Production Hardening Requirements
 
-- `WorkGroupStore` phải dùng **snapshot/plan immutable**, trả key hợp lệ và giữ thứ tự/identity đã chốt qua restart.
-- Kiểm tra `group.key()`/`manifestUri()` nonblank, estimatedUnits hợp lệ và toàn bộ group manifest không thiếu/đè nhau.
-- Có phiên bản planner và checksum manifest để phát hiện drift, thay vì tái tính plan dựa trên dữ liệu mới.
-- Dùng `@StepScope` cho partitioner nếu cần lấy `snapshotId` qua `jobParameters` và tránh singleton mutable dùng chung nhiều job.
-- `groupKeysFor` phải trả **tất cả key của kế hoạch gốc**, không chỉ group thất bại; splitter sẽ đối chiếu trạng thái trong `JobRepository`.
-- Không trả context phình ra với danh sách hàng nghìn URI; context chỉ giữ tham chiếu và metadata nhỏ.
-- Nếu input thực sự rỗng, định nghĩa chính sách “skip job/step với output rỗng” riêng, không mặc định coi thiếu manifest là thành công.
-- `gridSize` có thể không được dùng trong ví dụ vì manifest đã chốt P. Điều này hợp lệ khi có lý do rõ ràng và tên nhóm ổn định.
-- Khi chạy qua remote partitioning, worker cần đọc được group manifest trên shared/object storage và có quyền truy cập dữ liệu, không chỉ thấy đường dẫn trên manager.
+- `WorkGroupStore` must use an **immutable snapshot/plan**, returning valid keys and preserving finalized order/identity across restarts.
+- Validate non-blank `group.key()`/`manifestUri()`, valid `estimatedUnits`, and ensure group manifests neither omit nor overlap shards.
+- Version the planner and checksum manifests to detect drift instead of recomputing a plan from new data.
+- Scope the partitioner with `@StepScope` if it binds `snapshotId` via `jobParameters`, avoiding mutable singletons shared across jobs.
+- `groupKeysFor` must return **all keys of the original plan**, not just failed groups; the splitter reconciles statuses against `JobRepository`.
+- Keep contexts compact with references and small metadata instead of embedding thousands of URIs.
+- If inputs are genuinely empty, handle an explicit "skip job/step with empty output" policy rather than treating a missing manifest as success.
+- `gridSize` may be unused in this example because the manifest already fixed `P`. That is fine with clear intent and stable group names.
+- In remote partitioning, workers must be able to read the group manifest from shared/object storage and access the data—not just see paths valid on the manager.
 
-### 10.2. Cấu hình manager và worker
+### 10.2. Manager and Worker Configuration
 
-Một manager step local partitioning có thể sử dụng partitioner đã tạo:
+A local partitioning manager step using the partitioner:
 
 ~~~java
 @Bean
@@ -583,54 +583,54 @@ public Step orderManagerStep(
     return new StepBuilder("orderManagerStep", repository)
             .partitioner("orderWorkerStep", partitioner)
             .step(worker)
-            .gridSize(32) // hint; plan đã chốt có thể có số group khác
+            .gridSize(32) // hint; the finalized plan may have a different group count
             .taskExecutor(executor)
             .build();
 }
 ~~~
 
-Ví dụ cấu hình này dành cho **Spring Batch 5.2.x**, bỏ qua phần wiring executor, worker reader/writer và bean dependencies để tập trung vào `Partitioner`. Worker step sử dụng `@StepScope` để lấy `manifestUri`, lần lượt xử lý từng physical shard thuộc group và checkpoint đúng cả **shard index + record index**.
+This snippet targets **Spring Batch 5.2.x**, omitting executor, worker reader/writer, and bean wiring to stay focused on `Partitioner`. The worker step uses `@StepScope` to bind `manifestUri`, sequentially processes each physical shard in the group, and checkpoints both **shard index + record index**.
 
-Trong remote partitioning, `PartitionHandler` thay thế cách dispatch local bằng middleware/worker JVM nhưng **không** thay đổi hợp đồng logical partition hoặc yêu cầu checkpoint/idempotency.
+In remote partitioning, `PartitionHandler` replaces local dispatch with middleware/worker JVMs, without changing the logical partition contract or checkpoint/idempotency requirements.
 
-## 11. Restart: gộp nhỏ để giảm overhead nhưng không phá metadata
+## 11. Restart: Coalescing Small Shards Without Breaking Metadata
 
-Một partition có `StepExecution` và `ExecutionContext` riêng. Khi JobInstance lỗi, framework có thể dùng lịch sử trong `JobRepository` để chọn partition chưa hoàn tất cho lần restart.
+Each partition has its own `StepExecution` and `ExecutionContext`. When a `JobInstance` fails, the framework consults `JobRepository` history to pick incomplete partitions for restart.
 
-Ví dụ 32 logical partitions:
+Example with 32 logical partitions:
 
 ~~~text
 group-00000 ... group-00029 : COMPLETED
 group-00030                   : FAILED
 group-00031                   : COMPLETED
 
-Restart cùng JobInstance:
-  group-00000..00029 và 00031 -> bỏ qua theo mặc định
-  group-00030                 -> worker chạy lại từ checkpoint
+Restart same JobInstance:
+  group-00000..00029 and 00031 -> skipped by default
+  group-00030                 -> worker resumes from checkpoint
 ~~~
 
-**Không được nhân cơ hội restart để đổi từ 32 group sang 128 group**, vì tên `StepExecution` và mapping từ group key tới physical shards/context sẽ thay đổi. Việc thay số worker threads/pods không đòi thay đổi plan; hãy giữ group keys ổn định và điều chỉnh concurrency trong handler/executor.
+**Never use a restart as an excuse to switch from 32 groups to 128 groups**, because `StepExecution` names and group-key-to-shard mappings will shift. Changing worker thread/pod counts does not require changing the plan; keep group keys stable and tune concurrency in the handler/executor.
 
-### 11.1. Gộp quá lớn cũng có chi phí phục hồi
+### 11.1. Overly Large Coalesced Partitions Also Have Recovery Costs
 
-Partition lớn giúp giảm overhead nhưng khi một worker lỗi:
+Large partitions cut overhead, yet when a worker fails:
 
-- Có thể còn nhiều item phải xử lý trong partition đó.
-- Worker giữ một reader hoặc cursor lâu, tăng rủi ro resource timeout.
-- Một shard nặng gây tail latency.
-- Mất `ExecutionContext` hoặc input không ổn định có thể khiến phải làm lại phần lớn partition.
+- Many remaining items may still need processing in that partition.
+- The worker holds a reader or cursor open longer, raising resource-timeout risk.
+- One heavy shard can cause tail latency.
+- Losing `ExecutionContext` or having unstable inputs can force redoing most of the partition.
 
-Tuy nhiên, **partition lớn không bắt buộc chạy lại toàn bộ** nếu worker chunk-oriented lưu checkpoint hợp lệ. Cần phân biệt **đơn vị restart là partition StepExecution** và **vị trí resume là checkpoint của các chunk đã commit trong partition**. Chọn độ hạt phải dựa trên **thời gian phục hồi đo được**, không dựa vào giả định “cứ partition lớn là restart từ đầu”.
+Still, **a large partition does not necessarily re-run from scratch** if a chunk-oriented worker persists valid checkpoints. Distinguish the **restart unit (`StepExecution` partition)** from the **resume point (checkpoint of committed chunks inside that partition)**. Choose granularity from **measured recovery time**, not an assumption that "every large partition restarts from zero".
 
-### 11.2. Độ ổn định của tên và plan
+### 11.2. Name and Plan Stability
 
-Khi ứng dụng implement `PartitionNameProvider`, `getPartitionNames(gridSize)` trên restart chỉ trả tên group đã chốt; Spring Batch lấy context cũ. Interface giúp tránh phải tính lại thuật toán gộp tốn kém, nhưng không tái tạo metadata nếu `JobRepository` mất.
+When an application implements `PartitionNameProvider`, `getPartitionNames(gridSize)` on restart returns only the finalized group names, and Spring Batch loads old contexts. This interface avoids re-running expensive coalescing logic, yet cannot rebuild metadata if `JobRepository` is lost.
 
-Nếu plan bị sửa giữa hai JobExecution trong cùng JobInstance, dù tên vẫn giống nhau, mapping group-to-shards có thể sai. Vì vậy **immutable manifest phải là nguồn sự thật**, không cho sửa âm thầm.
+If a plan is modified between two `JobExecution`s of the same `JobInstance`, even if names stay the same, group-to-shard mappings can corrupt. Make the **immutable manifest the source of truth** and disallow silent edits.
 
-## 12. Khi một group chứa nhiều physical shards, reader checkpoint thế nào?
+## 12. When a Group Holds Multiple Physical Shards, How Does the Reader Checkpoint?
 
-Một logical partition có thể gồm 100 file nhỏ. Worker cần nhớ nó đang đọc **file thứ mấy** và **item thứ mấy trong file**. Ví dụ context khái niệm:
+A logical partition might contain 100 small files. The worker must remember **which file index** and **which item index within that file** it is reading. Conceptual context example:
 
 ~~~text
 groupKey         = group-00012
@@ -639,15 +639,15 @@ currentShardIndex = 37
 currentItemIndex  = 920
 ~~~
 
-Các key `currentShardIndex` và `currentItemIndex` chỉ là ví dụ minh họa; tên key thực tế phụ thuộc reader implementation. Không tự ghi những key này mỗi lần `read()` vào context rồi kết luận đã checkpoint. `ItemStream.update(...)` phải phối hợp với cơ chế commit của Spring Batch để vị trí được lưu **nhất quán với dữ liệu đã ghi**.
+Keys `currentShardIndex` and `currentItemIndex` are illustrative only; actual key names depend on the reader implementation. Do not manually write these keys into context on every `read()` and assume checkpointing is done. `ItemStream.update(...)` must coordinate with Spring Batch's commit lifecycle so positions persist **atomically with written data**.
 
-Cân nhắc dùng `MultiResourceItemReader` kết hợp `FlatFileItemReader` khi dữ liệu là nhiều file; cần kiểm tra sort order, resource version, tên reader và `saveState` theo API phiên bản đang chạy. Nếu nguồn đến từ object storage, không để danh sách file đang thay đổi sau khi job bắt đầu.
+Consider `MultiResourceItemReader` backed by `FlatFileItemReader` when reading multiple files; verify sort order, resource versions, reader name, and `saveState` against your exact Spring Batch version. If inputs live in object storage, prevent the file list from mutating after the job starts.
 
-### 12.1. Idempotency khi gộp file
+### 12.1. Idempotency When Coalescing Files
 
-Gộp nhiều file thành một partition **không** loại bỏ khả năng chunk bị xử lý lại sau rollback/crash. Writer cần unique business key hoặc idempotency key nếu tác dụng nghiệp vụ có thể lặp.
+Grouping multiple files into one partition does **not** eliminate the chance of chunks re-running after a rollback or crash. Writers need unique business keys or idempotency keys whenever business effects can replay.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 INSERT INTO normalized_order(order_id, source_version, amount)
@@ -659,104 +659,104 @@ DO UPDATE SET
 WHERE normalized_order.source_version < EXCLUDED.source_version;
 ~~~
 
-Writer này minh họa ngăn kết quả source version cũ ghi đè version mới và tránh tạo dòng trùng. Cần bổ sung xử lý trường hợp **cùng version nhưng payload khác** và quy tắc nghiệp vụ khác; đừng mặc định upsert giải quyết mọi tác dụng phụ như email hoặc chuyển tiền.
+This writer illustrates preventing an older source version from overwriting a newer version and avoiding duplicate rows. Add handling for **identical version with differing payloads** and other business rules; never assume an upsert handles side effects like emails or fund transfers.
 
-## 13. Benchmark để chọn độ hạt partition
+## 13. Benchmarking to Pick Partition Granularity
 
-Để biết P nào hợp lý, hãy thay **P** trong khi giữ **C**, chunk size và input snapshot cố định. Ví dụ giả định có tám worker, dữ liệu và DB giống nhau:
+To determine a sound `P`, sweep **P** while holding **C**, chunk size, and input snapshot fixed. Hypothetical example with eight workers and identical data/DB:
 
-| Số partition P | P/C | Avg item/partition | Tổng thời gian job *giả định* | p95 partition setup | Nhận định |
+| Partition Count `P` | `P/C` | Avg Items / Partition | *Hypothetical* Total Job Time | `p95` Partition Setup | Observation |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 8 | 1 | 1.500.000 | 9,5 phút | 200 ms | Skew làm worker rảnh |
-| 32 | 4 | 375.000 | 6,3 phút | 210 ms | Cân bằng tốt |
-| 64 | 8 | 187.500 | 6,1 phút | 210 ms | Có thể là điểm tốt |
-| 256 | 32 | 46.875 | 6,7 phút | 230 ms | Bắt đầu tốn metadata |
-| 2.048 | 256 | ~5.859 | 10,8 phút | 280 ms | Dispatch/setup quá nhiều |
-| 8.192 | 1.024 | ~1.465 | 21,4 phút | 390 ms | Overhead áp đảo |
+| 8 | 1 | 1,500,000 | 9.5 min | 200 ms | Skew leaves workers idle |
+| 32 | 4 | 375,000 | 6.3 min | 210 ms | Well balanced |
+| 64 | 8 | 187,500 | 6.1 min | 210 ms | Likely sweet spot |
+| 256 | 32 | 46,875 | 6.7 min | 230 ms | Metadata cost creeping up |
+| 2,048 | 256 | ~5,859 | 10.8 min | 280 ms | Excessive dispatch/setup |
+| 8,192 | 1,024 | ~1,465 | 21.4 min | 390 ms | Overhead dominates |
 
-**Các số liệu hoàn toàn giả định** nhằm cho thấy đường cong U: ban đầu chia thêm giúp giảm skew, sau một điểm thì tạo thêm partition làm chậm job. Benchmark thật có thể tạo đường cong khác, nhất là khi writer DB bão hòa hoặc mỗi partition có thời gian cố định lớn.
+**These figures are completely hypothetical**, illustrating the U-shaped curve: initially more splitting reduces skew, and past a threshold adding partitions slows the job. Real benchmarks may show a different curve, especially if DB writes saturate or per-partition fixed cost is high.
 
-### 13.1. Đo các thành phần nào?
+### 13.1. What Components Should Be Measured?
 
-| Nhóm | Metric cần ghi | Diễn giải |
+| Group | Metrics to Record | Interpretation |
 | --- | --- | --- |
-| Partition plan | `partition()` duration, số group, thời gian đọc manifest | Khâu lập kế hoạch có chiếm SLA không? |
-| JobRepository | StepExecution create/update latency, metadata rows, DB connections | P cao có gây quá tải metadata DB không? |
-| Worker startup | Từ dispatch đến first committed chunk, reader open time | Overhead trên mỗi partition bao nhiêu? |
-| Useful work | Committed items/s, bytes/s, CPU time và DB write TPS | Work nghiệp vụ có tăng thực không? |
-| Tail/skew | p50/p95/p99/max partition duration, longest partition | P lớn hơn có giảm straggler không? |
-| Scheduler/transport | Executor queue, broker oldest request age, reply/poll lag | Quá nhiều task đang đợi hoặc message chậm |
-| Resource saturation | CPU, heap, GC, Hikari pending, DB locks, IOPS, API 429 | Nút thắt nằm ở đâu? |
-| Correctness | Unique IDs, expected totals, checksum và restart result | Có mất/trùng item sau khi gộp không? |
-| SLA | End-to-end finish, validation/publish và recovery margin | Kiến trúc có đạt deadline thực tế không? |
+| Partition plan | `partition()` duration, group count, manifest read time | Is planning eating into the SLA? |
+| `JobRepository` | `StepExecution` create/update latency, metadata rows, DB connections | Does high `P` overload the metadata DB? |
+| Worker startup | Dispatch to first committed chunk, reader open time | How big is per-partition overhead? |
+| Useful work | Committed items/s, bytes/s, CPU time, and DB write TPS | Is business throughput actually rising? |
+| Tail / skew | `p50`/`p95`/`p99`/max partition duration, longest partition | Does higher `P` shrink stragglers? |
+| Scheduler / transport | Executor queue, broker oldest request age, reply/poll lag | Are tasks piling up or messages lagging? |
+| Resource saturation | CPU, heap, GC, Hikari pending, DB locks, IOPS, API 429s | Where is the bottleneck? |
+| Correctness | Unique IDs, expected totals, checksums, and restart result | Were items lost/duplicated after coalescing? |
+| SLA | End-to-end completion, validation/publish, and recovery margin | Does the design meet real deadlines? |
 
-Khi đo overhead, cố gắng phân biệt **queue wait** với **worker setup**; nếu một StepExecution nằm đợi 5 phút vì thread pool bận thì không thể kết luận bản thân reader open tốn 5 phút.
+When measuring overhead, distinguish **queue wait** from **worker setup**; if a `StepExecution` sat in queue for 5 minutes waiting for a busy thread pool, do not blame `reader.open()` for taking 5 minutes.
 
-### 13.2. A/B thử nghiệm nên có những mức nào?
+### 13.2. Which Levels Should A/B Benchmarks Test?
 
-Ví dụ với `C=8`, thử `P=8, 16, 32, 64, 128` trước; chỉ thử hàng nghìn partition khi kết quả và workload cho thấy cần làm thế. Sau khi chọn vùng P thích hợp, mới tune C theo CPU/DB/API budget và chunk size theo commit overhead.
+For example, with `C=8`, test `P=8, 16, 32, 64, 128` first; only test thousands of partitions if results and workload justify it. Once a healthy range for `P` is found, tune `C` within CPU/DB/API budgets and chunk size against commit overhead.
 
-Nên thử **typical day, peak day, skewed day, backfill** và lỗi restart. Một lựa chọn đạt SLA trên ngày trung bình nhưng trễ ngày cuối tháng vẫn chưa đủ.
+Test **typical day, peak day, skewed day, backfill**, and failure restarts. A setting that meets SLAs on an average day yet misses month-end peak is insufficient.
 
-## 14. Database pool và giới hạn điều phối
+## 14. Database Pool and Orchestration Limits
 
-Tăng P không trực tiếp tăng concurrency nếu `C` được giới hạn. Nhưng P quá cao vẫn gây tải metadata và mở/đóng reader thường xuyên; tăng C đồng thời còn gây thêm áp lực lên connection pool.
+Raising `P` does not directly raise concurrency when `C` is capped. Still, overly high `P` loads metadata and triggers frequent reader open/close cycles; raising `C` simultaneously adds pressure to the connection pool.
 
-Giả sử có 8 worker concurrent, mỗi worker mở một JDBC cursor connection và cần connection khác để ghi chunk, trong khi `maximumPoolSize` của Hikari là 12. Có thể có nhiều worker đang chờ connection, dù CPU thấp. Cần đo **connection hold time**, Hikari active/pending và DB wait events; không suy rằng “8 worker luôn cần đúng 8 connection”.
+Suppose 8 concurrent workers each hold one JDBC cursor connection and need another connection to commit chunks, while Hikari `maximumPoolSize` is 12. Multiple workers can stall waiting for connections even at low CPU. Measure **connection hold time**, Hikari active/pending counts, and DB wait events; never assume "8 workers always need only 8 connections".
 
-Trong remote partitioning, tổng trần connection từ nhiều worker pods cộng dồn. Ví dụ 10 pods, mỗi pod pool tối đa 12, một manager pool tối đa 8 thì trần cấu hình là:
+In remote partitioning, total connection ceilings across worker pods add up. For instance, 10 pods with max pool 12 each plus one manager pool of max 8 gives a configured ceiling of:
 
 \[
 C_{\mathrm{configured}}=10\times12+8=128
 \]
 
-chưa kể các ứng dụng khác. Không thiết kế 10.000 partition chỉ vì broker chịu được 10.000 message; database có thể không đủ năng lực ghi.
+before counting any other applications. Never design 10,000 partitions simply because your broker can queue 10,000 messages; the database may not sustain the write concurrency.
 
-### 14.1. Chọn giữa giảm partition và giảm concurrency
+### 14.1. Choosing Between Fewer Partitions and Lower Concurrency
 
-- **P quá cao, C phù hợp:** overhead metadata/lifecycle tăng; xem xét **gộp shard** và giảm P.
-- **P phù hợp, C quá cao:** connection/lock contention tăng; giảm worker concurrency hoặc tối ưu DB.
-- **P quá thấp, C cao:** một phần workers không có việc; tăng P hoặc split hot shards.
-- **P cao, C thấp nhưng stragglers nhiều:** cần đánh giá độ lệch tải và batching hơn là lập tức tăng C.
-- **DB writer đã bão hòa:** tăng P hay C đều không bảo đảm tăng throughput; tối ưu transaction, write pattern hoặc capacity downstream.
+- **`P` too high, `C` appropriate:** metadata/lifecycle overhead climbs; consider **coalescing shards** and lowering `P`.
+- **`P` appropriate, `C` too high:** connection/lock contention climbs; lower worker concurrency or tune the DB.
+- **`P` too low, `C` high:** some workers sit idle; raise `P` or split hot shards.
+- **`P` high, `C` low, yet many stragglers:** evaluate load skew and batching before rushing to raise `C`.
+- **DB writer already saturated:** raising either `P` or `C` will not reliably boost throughput; optimize transactions, write patterns, or downstream capacity.
 
-## 15. Những rủi ro khi tối ưu sai
+## 15. Risks of Misguided Optimization
 
-| Sai lầm | Hệ quả |
+| Mistake | Consequence |
 | --- | --- |
-| “Càng nhiều partition càng tận dụng nhiều CPU.” | Khi P vượt mức cần thiết, overhead/scheduling tăng mà C không đổi. |
-| “`gridSize` bằng số threads.” | `gridSize` chỉ là hint cho partitioner, concurrency do handler/executor. |
-| “Mỗi file phải là một partition.” | Hàng nghìn file nhỏ tạo quá nhiều StepExecution; có thể gộp. |
-| “Chunk size lớn sẽ chữa partition quá nhỏ.” | Chunk lớn không loại bỏ overhead StepExecution/open/close và có thể tăng memory/lock. |
-| “Gộp nhiều range bằng min/max.” | Với range rời nhau có thể đọc cả bản ghi ngoài group. |
-| “Chỉ cần các group có số item bằng nhau.” | Work CPU/I/O/API không tỷ lệ đều với item count. |
-| “Group càng lớn càng tốt.” | Tail/skew và thời gian khôi phục có thể tăng; reader giữ tài nguyên lâu. |
-| “Thay group keys trên restart sẽ cân bằng lại.” | Có thể phá metadata và checkpoint của JobInstance cũ. |
-| “Lưu toàn bộ file list vào ExecutionContext.” | Metadata payload lớn, serialization/DB pressure cao, restart chậm. |
-| “Partition đã COMPLETED thì output chắc chắn đúng.” | Vẫn phải đối soát coverage, checksum và business correctness. |
-| “Khi DB nghẽn, tăng số worker sẽ giải quyết.” | Có thể tăng locks, timeouts và retry storm. |
-| “Benchmark một lần với dữ liệu đều là đủ.” | Peak/skew/retry/remote latency có thể thay đổi điểm tối ưu. |
+| "More partitions always utilize more CPU." | Beyond the useful threshold, overhead/scheduling climbs while `C` stays fixed. |
+| "`gridSize` equals thread count." | `gridSize` is only a hint to the partitioner; handler/executor controls concurrency. |
+| "Every file must be its own partition." | Thousands of tiny files spawn excessive `StepExecution`s; coalesce them instead. |
+| "Large chunk sizes fix tiny partitions." | Big chunks do not eliminate `StepExecution`/open/close overhead and raise memory/lock footprint. |
+| "Coalesce multiple ranges via min/max." | Across disjoint ranges, queries read records belonging to other groups. |
+| "Equal item counts per group are enough." | CPU/I/O/API cost rarely scales uniformly with item count. |
+| "The larger the group, the better." | Tail/skew and recovery time grow; readers hold resources longer. |
+| "Changing group keys on restart rebalances load." | Corrupts metadata and checkpoints of the existing `JobInstance`. |
+| "Store the whole file list in `ExecutionContext`." | Bloats metadata payloads, serialization/DB pressure, and slows restarts. |
+| "A `COMPLETED` partition guarantees valid output." | You must still reconcile coverage, checksums, and business accuracy. |
+| "When DB bottlenecks, add more workers." | Increases lock contention, timeouts, and retry storms. |
+| "One benchmark on uniform data is enough." | Peak/skew/retry/remote latency shift the optimal point. |
 
-## 16. Kịch bản kiểm thử tính đúng đắn và hiệu năng
+## 16. Correctness and Performance Test Scenarios
 
-Giả sử một snapshot có **5.000 file** và 10 triệu item. Planner gộp thành 80 work groups; manager sử dụng tám workers.
+Suppose a snapshot has **5,000 files** and 10 million items. The planner coalesces them into 80 work groups; the manager runs eight workers.
 
-| Kịch bản | Hành động | Kết quả cần xác minh |
+| Scenario | Action | What to Verify |
 | --- | --- | --- |
-| Coverage | Kiểm tra mapping mọi file tới group | Không thiếu file; không file xuất hiện trong hai groups |
-| Deterministic plan | Trộn thứ tự input listing rồi tạo plan | Nếu manifest/costs bất biến, kế hoạch nhóm không đổi |
-| Duplicate shard ID | Đưa hai entry cùng ID vào manifest | Planner/validation phát hiện và fail |
-| Big shard | Một file có work > target | Không bỏ dữ liệu; nhận diện group nặng để xử lý riêng |
-| Tiny final group | Group cuối chỉ vài item | Có chính sách merge phù hợp hoặc chấp nhận có căn cứ |
-| Reader multi-file | Kill worker giữa file thứ 37 | Restart dùng checkpoint file + item chính xác |
-| DB multi-range | Group chứa hai range rời nhau | Worker không đọc toàn khoảng min–max |
-| Restart lỗi | 79 group COMPLETED, 1 FAILED | Chỉ phần cần phục hồi chạy; kế hoạch/tên không đổi |
-| Worker crash sau commit | Kill process rồi restart | Writer idempotent; không tác dụng nghiệp vụ trùng |
-| Resource limits | Giảm DB pool, tăng C | Phát hiện saturation; không kết luận tăng P giúp |
-| Performance | Thử P=8/32/80/320/2.000 với C=8 | Có biểu đồ throughput, setup overhead, metadata và tail |
-| SLA | Tăng data volume/peak và thêm recovery test | End-to-end đạt deadline với headroom đã thỏa thuận |
+| Coverage | Check mapping of every file to groups | Zero missing files; no file appears in two groups |
+| Deterministic plan | Shuffle input listing order and plan again | Given immutable manifest/costs, group plan stays identical |
+| Duplicate shard ID | Inject two manifest entries with same ID | Planner/validation detects and fails |
+| Oversized shard | One file exceeds target work | Data is never dropped; heavy group flagged for special handling |
+| Tiny trailing group | Last group has only a few items | Clear merge policy or justified acceptance |
+| Multi-file reader | Kill worker mid-way through the 37th file | Restart restores exact file + item checkpoint |
+| Multi-range DB | Group holds two disjoint ranges | Worker does not scan the entire min–max gap |
+| Failure restart | 79 groups `COMPLETED`, 1 `FAILED` | Only failed work runs; plan/names unchanged |
+| Worker crash post-commit | Kill process and restart | Writer is idempotent; no duplicate business effects |
+| Resource limits | Shrink DB pool, raise `C` | Detects saturation; confirms raising `P` does not help |
+| Performance | Sweep `P=8/32/80/320/2,000` at `C=8` | Plot throughput, setup overhead, metadata, and tail latency |
+| SLA | Increase peak volume/skew and add recovery tests | End-to-end meets deadline with agreed headroom |
 
-### 16.1. Bất biến nghiệm thu
+### 16.1. Acceptance Invariants
 
 ~~~text
 1. Every approved physical shard belongs to exactly one logical group.
@@ -768,54 +768,54 @@ Giả sử một snapshot có **5.000 file** và 10 triệu item. Planner gộp 
 7. Peak/skew scenarios still meet the agreed SLA and recovery policy.
 ~~~
 
-Không chỉ assert `readCount == writeCount`: các item bị filter có thể làm hai số khác nhau hợp lệ, còn duplicate và missing item có thể triệt tiêu nhau về số lượng. Dùng unique business keys, checksum/tổng tiền và quy tắc xử lý lỗi đã được chấp nhận.
+Never assert `readCount == writeCount` alone: filtered items legitimately make the two differ, while duplicates and omissions can cancel out in raw counts. Verify unique business keys, checksums/monetary totals, and approved error-handling rules.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Đã đo baseline: thời gian worker hữu ích, overhead setup/dispatch và metadata.
-- [ ] Đã định nghĩa `P`, `C` và `K` riêng, hiểu đúng ý nghĩa `gridSize`.
-- [ ] Đã đo workload điển hình, peak, phân bố file/ID và độ khó processor.
-- [ ] Đã chọn target work units dựa trên chi phí thực, không chỉ số record.
-- [ ] Đã gộp shard nhỏ khi overhead quá cao, đồng thời có cách split shard lớn nếu cần.
-- [ ] Mỗi physical shard thuộc đúng một logical group; không mất/trùng range.
-- [ ] Đã lưu **immutable work-group manifest** theo snapshot/JobInstance.
-- [ ] `ExecutionContext` chỉ giữ metadata/tham chiếu nhỏ, không nhồi dữ liệu lớn.
-- [ ] Group keys và mapping ổn định qua restart; `PartitionNameProvider` nếu cần.
-- [ ] Reader multi-file/multi-range lưu checkpoint đúng theo transaction.
-- [ ] Writer có transaction/idempotency và đối soát business output.
-- [ ] Đã đo saturation của JobRepository, DB/API và broker/worker pool.
-- [ ] Benchmark P ở các mức khác nhau với C, chunk size và input cố định.
-- [ ] Có test crash/restart, skew, overflow, duplicate shard và manifest drift.
-- [ ] SLA bao gồm setup, xử lý, validation, publish và recovery buffer.
+- [ ] Measured baseline: useful worker duration, setup/dispatch overhead, and metadata cost.
+- [ ] Defined `P`, `C`, and `K` separately and correctly applied `gridSize`.
+- [ ] Profiled typical, peak, file/ID distribution, and processor complexity.
+- [ ] Chose target work units from real cost rather than raw record counts alone.
+- [ ] Coalesced tiny shards when overhead was high, and planned splits for giant shards when needed.
+- [ ] Every physical shard maps to exactly one logical group with zero gaps or overlaps.
+- [ ] Persisted an **immutable work-group manifest** tied to snapshot/`JobInstance`.
+- [ ] Kept `ExecutionContext` limited to small references/metadata rather than large data lists.
+- [ ] Kept group keys and mappings stable across restarts; added `PartitionNameProvider` where warranted.
+- [ ] Multi-file/multi-range readers checkpoint atomically with transactions.
+- [ ] Writers use transactions/idempotency and reconcile business outputs.
+- [ ] Measured saturation across `JobRepository`, DB/API, and broker/worker pools.
+- [ ] Benchmarked multiple `P` levels holding `C`, chunk size, and input constant.
+- [ ] Tested crash/restart, skew, overflow, duplicate shards, and manifest drift.
+- [ ] SLA includes setup, processing, validation, publishing, and recovery buffer.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao 1.000 partition trên tám workers có thể chậm hơn 80 partition trên cùng tám workers?
-2. `P`, `C`, `K` và `gridSize` khác nhau thế nào?
-3. Với overhead `h=200` ms/partition và work `w=50` ms/partition, tỷ lệ hữu ích là bao nhiêu?
-4. Nếu muốn overhead không quá 5% với `h=200` ms, cần tối thiểu bao nhiêu giây work/partition theo mô hình đơn giản?
-5. Vì sao tạo đúng tám partition khi có tám workers có thể khiến bảy workers rảnh sau khi một hot partition chậm?
-6. Muốn xử lý 10.000 file rất nhỏ, vì sao có thể gộp nhiều file thành một logical partition?
-7. Vì sao không thể gộp các khoảng ID rời nhau chỉ bằng `BETWEEN minId AND maxId`?
-8. Partition có 100 file và worker crash tại file thứ 37. Cần checkpoint những thông tin gì để resume?
-9. Tại sao tăng worker pods từ 8 lên 16 khi restart không cho phép tùy tiện đổi group keys?
-10. Một shard lớn hơn target work rất nhiều nên xử lý thế nào khi heuristic chỉ gộp shard nhỏ?
-11. DB pool pending tăng và throughput đứng yên khi tăng concurrency; nên đo gì trước khi tăng thêm partition?
-12. Test nào chứng minh planner không làm mất/trùng dữ liệu khi listing object storage đổi thứ tự?
-13. Vì sao `readCount` tăng không đồng nghĩa throughput nghiệp vụ tăng?
-14. Nếu `P=32`, `C=8` và mỗi worker step dùng `chunk(500)`, tối đa bao nhiêu StepExecution hoạt động cùng lúc trong ví dụ local? Chunk size có nghĩa 500 thread không?
-15. Nên dùng chỉ số nào để tìm điểm tối ưu giữa quá ít partition và quá nhiều partition?
+1. Why can 1,000 partitions on eight workers run slower than 80 partitions on the same eight workers?
+2. How do `P`, `C`, `K`, and `gridSize` differ?
+3. With overhead `h=200` ms/partition and work `w=50` ms/partition, what is the useful-work ratio?
+4. To keep overhead at most 5% when `h=200` ms, what minimum seconds of work per partition does the simple model suggest?
+5. Why can creating strictly eight partitions for eight workers leave seven workers idle behind one slow hot partition?
+6. To process 10,000 tiny files, why should you coalesce multiple files into a single logical partition?
+7. Why can't disjoint ID ranges be merged simply using `BETWEEN minId AND maxId`?
+8. A partition holds 100 files and the worker crashes at file 37. What info must be checkpointed to resume?
+9. Why does scaling worker pods from 8 to 16 on restart not permit arbitrarily changing group keys?
+10. How should a shard much larger than target work be handled when the heuristic only coalesces small shards?
+11. DB pool pending count rises while throughput stalls as concurrency increases; what should you measure before adding partitions?
+12. Which test proves the planner neither drops nor duplicates data when object-storage listing order changes?
+13. Why does rising `readCount` not guarantee higher business throughput?
+14. If `P=32`, `C=8`, and each worker step uses `chunk(500)`, how many `StepExecution`s run concurrently at most in a local setup? Does chunk size mean 500 threads?
+15. Which metrics locate the sweet spot between too few and too many partitions?
 
-**Gợi ý trả lời:** (1) Mỗi partition tốn setup/metadata/dispatch; quá nhiều phần nhỏ khiến overhead lớn. (2) P là số phần logic, C là số workers đồng thời, K là item/chunk, gridSize là hint. (3) `50/(50+200)=20%`. (4) `0,2×(1/0,05−1)=3,8` giây. (5) Không chia lại workload của hot partition khi nó đang chạy tuần tự. (6) Giảm StepExecution/open/close overhead. (7) Query sẽ lấy cả vùng không thuộc group. (8) Snapshot/manifest version, chỉ số file và vị trí item/cursor đã commit. (9) Metadata/checkpoint gắn với tên và mapping cũ. (10) Split shard nếu format/reader hỗ trợ, hoặc chấp nhận hot shard và thiết kế quanh nó. (11) Hikari active/pending, DB locks, transaction duration, API quotas, CPU/IOPS. (12) So group membership và tần suất từng shard ID sau sắp xếp ổn định. (13) Có thể đọc trước, retry, rollback hoặc thiếu kết quả commit. (14) Khoảng tám StepExecution đồng thời; chunk size không phải threads. (15) End-to-end duration, committed throughput, per-partition setup overhead, p95/p99/max skew, metadata pressure và restart SLA.
+**Answer hints:** (1) Every partition pays setup/metadata/dispatch overhead; too many tiny slices inflate overhead. (2) `P` is logical slice count, `C` is concurrent workers, `K` is items/chunk, `gridSize` is a hint. (3) `50/(50+200)=20%`. (4) `0.2×(1/0.05−1)=3.8` seconds. (5) The hot partition's sequential work cannot be reassigned mid-run. (6) Cuts `StepExecution`/open/close overhead. (7) The query would pull in records belonging to other groups. (8) Snapshot/manifest version, file index, and committed item/cursor position. (9) Metadata/checkpoints are keyed to old names and mappings. (10) Split the shard if format/reader allow, or accept the hot shard and design around it. (11) Hikari active/pending, DB locks, transaction duration, API quotas, CPU/IOPS. (12) Compare group membership and per-shard frequency after deterministic sorting. (13) Reads may occur ahead of failures, retries, rollbacks, or uncommitted work. (14) Roughly eight concurrent `StepExecution`s; chunk size is not thread count. (15) End-to-end duration, committed throughput, per-partition setup overhead, `p95`/`p99`/max skew, metadata pressure, and restart SLA.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, `gridSize`, manager/worker, `Partitioner` và các mô hình mở rộng.
-- [Spring Batch 5.2 Reference — Scaling](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): cách `PartitionHandler` dispatch worker StepExecution và các điều kiện restart.
-- [Spring Batch API 5.2 — Partitioner](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/Partitioner.html): `partition(int gridSize)` trả `Map<String, ExecutionContext>`.
-- [Spring Batch API 5.2 — PartitionNameProvider](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/PartitionNameProvider.html): hợp đồng trả tên partition khi restart.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): quản lý `ItemStream`, `ExecutionContext` và checkpoint.
-- [Spring Batch Reference — Multi-file Input](https://docs.spring.io/spring-batch/reference/readers-and-writers/multi-file-input.html): các lựa chọn reader khi một logical partition xử lý nhiều file.
-- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): giới hạn JDBC connection pool và năng lực DB khi tăng concurrency.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, `gridSize`, manager/worker, `Partitioner`, and scaling models.
+- [Spring Batch 5.2 Reference — Scaling](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): how `PartitionHandler` dispatches worker `StepExecution`s and restart conditions.
+- [Spring Batch API 5.2 — Partitioner](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/Partitioner.html): `partition(int gridSize)` returning `Map<String, ExecutionContext>`.
+- [Spring Batch API 5.2 — PartitionNameProvider](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/PartitionNameProvider.html): contract for returning partition names on restart.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): managing `ItemStream`, `ExecutionContext`, and checkpoints.
+- [Spring Batch Reference — Multi-file Input](https://docs.spring.io/spring-batch/reference/readers-and-writers/multi-file-input.html): reader options when a logical partition processes multiple files.
+- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): JDBC connection pool bounds and DB capacity under concurrency.
 
-**Điểm cốt lõi:** Partition quá nhỏ không chỉ làm tăng số task mà còn tăng metadata, dispatch, reader lifecycle và transaction overhead. **Đừng đồng nhất `gridSize` với số workers hoặc chunk size.** Hãy đo chi phí cố định của partition, phân tích skew, gộp những physical shards nhỏ vào logical partitions có manifest bất biến và dùng checkpoint/idempotency khi restart. Số partition tốt là mức giúp worker đủ việc và hoàn tất đúng SLA **mà không tiêu tốn phần lớn thời gian vào việc điều phối chính các partition ấy**.
+> **Core takeaway:** Overly small partitions do not just multiply tasks—they multiply metadata, dispatch, reader lifecycle, and transaction overhead. **Never equate `gridSize` with worker count or chunk size.** Measure fixed per-partition cost, analyze skew, coalesce small physical shards into logical partitions backed by an immutable manifest, and rely on checkpoints and idempotency for restarts. The right partition count keeps workers busy and hits SLAs **without spending most of the runtime orchestrating the partitions themselves**.

@@ -1,28 +1,28 @@
-# Fluent find: chọn kiểu miền, projection và kết quả cuối
+# Fluent Find: Choosing Domain Type, Projection, and Terminal Result
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`Neo4jTemplate` cung cấp API tìm kiếm theo kiểu fluent để ứng dụng mô tả một thao tác đọc theo từng bước: chọn kiểu entity gốc, chọn kiểu kết quả nếu cần projection, thêm điều kiện truy vấn và chọn cách lấy kết quả. Cách viết này hữu ích khi một service cần truy vấn nhiều kiểu entity mà không muốn tạo repository riêng cho từng kiểu.
+`Neo4jTemplate` provides a fluent search API that lets an application describe a read operation step by step: select the root entity type, select a result type if a projection is needed, add query criteria, and choose how to retrieve results. This style is useful when a service needs to query multiple entity types without creating a separate repository for each type.
 
-Bài học tập trung vào ba quyết định của fluent find:
+This lesson focuses on the three decisions in fluent find:
 
-1. **Domain type:** node entity nào là gốc của thao tác đọc?
-2. **Projection type:** ứng dụng cần trả về entity đầy đủ hay một góc nhìn dữ liệu nhỏ hơn?
-3. **Terminal operation:** cần lấy tất cả kết quả, đúng không hoặc một kết quả, hay một giá trị nullable?
+1. **Domain type:** which node entity is the root of the read operation?
+2. **Projection type:** does the application need to return the full entity or a smaller view of the data?
+3. **Terminal operation:** do you need all results, zero or one result, or a nullable value?
 
-Bạn sẽ thực hành chuỗi `find(...).as(...).matching(...).all()`, hiểu khác biệt giữa `one()` và `oneValue()`, và tránh nhầm `one()` với thao tác lấy phần tử đầu tiên.
+You will practice the chain `find(...).as(...).matching(...).all()`, understand the difference between `one()` and `oneValue()`, and avoid confusing `one()` with fetching the first element.
 
-## 1. Fluent find giải quyết vấn đề gì?
+## 1. What problem does fluent find solve?
 
-Repository phù hợp khi ứng dụng muốn có một contract ổn định theo từng aggregate hoặc entity. Tuy nhiên, một service tổng hợp có thể cần đọc nhiều kiểu node, hoặc cần chọn projection tùy từng luồng nghiệp vụ. `Neo4jTemplate` cho phép thực hiện các thao tác này trực tiếp mà không phải tạo một repository chỉ để dùng một truy vấn.
+Repositories are suitable when the application wants a stable contract per aggregate or entity. However, an aggregating service may need to read multiple node types, or choose different projections depending on the business flow. `Neo4jTemplate` lets you perform these operations directly without creating a repository just for a single query.
 
-Ví dụ, một trang quản trị cần:
+For example, an admin screen needs:
 
-- Danh sách khách hàng đang hoạt động.
-- Một bản tóm tắt khách hàng theo email.
-- Một danh sách projection chỉ gồm tên và email.
+- A list of active customers.
+- A customer summary by email.
+- A projection list containing only name and email.
 
-Các truy vấn đều bắt đầu từ node `Person`, nhưng kiểu dữ liệu ứng dụng nhận về có thể khác nhau. Fluent find biểu đạt điều đó trong cùng một chuỗi thao tác.
+All of these queries start from the `Person` node, but the data type the application receives back can differ. Fluent find expresses this within a single chain of operations.
 
 ```java
 List<Person> people = neo4jTemplate
@@ -30,13 +30,13 @@ List<Person> people = neo4jTemplate
         .all();
 ```
 
-`find(Person.class)` bắt đầu thao tác với domain type `Person`. Vì không có điều kiện bổ sung, `all()` lấy tất cả entity kiểu đó. Với tập dữ liệu lớn, hãy thêm điều kiện và cân nhắc phân trang hoặc giới hạn kết quả thay vì tải toàn bộ node.
+`find(Person.class)` starts the operation with the `Person` domain type. With no additional condition, `all()` fetches all entities of that type. For large datasets, add filter conditions and consider pagination or result limits instead of loading all nodes.
 
-## 2. Chọn domain type bằng find(Class)
+## 2. Choosing the domain type with find(Class)
 
-`find(Class<T> domainType)` là điểm bắt đầu của fluent find. Kiểu được truyền vào là **domain type nguồn** mà SDN dùng để hiểu cấu trúc graph cần ánh xạ.
+`find(Class<T> domainType)` is the starting point of fluent find. The passed type is the **source domain type** that SDN uses to understand the graph structure to map.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 @Node("Person")
@@ -51,33 +51,33 @@ public class Person {
 
     private String status;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Bắt đầu truy vấn:
+Starting the query:
 
 ```java
 FluentFindOperation.ExecutableFind<Person> findPerson =
         neo4jTemplate.find(Person.class);
 ```
 
-Domain type cho SDN biết:
+The domain type tells SDN:
 
-- Label node cần ánh xạ, ở đây là `Person`.
-- Property Java nào thuộc entity.
-- Relationship nào được khai báo trong entity và cách ánh xạ chúng.
-- Metadata cần thiết để chuyển dữ liệu graph thành object Java.
+- Which node label to map, here `Person`.
+- Which Java properties belong to the entity.
+- Which relationships are declared on the entity and how to map them.
+- The metadata needed to convert graph data into Java objects.
 
-Hãy chọn đúng entity gốc của dữ liệu. Nếu muốn tìm node `Person`, hãy bắt đầu bằng `find(Person.class)`; nếu muốn tìm node `Order`, hãy bắt đầu bằng `find(Order.class)`. Không dùng DTO làm domain type chỉ vì đó là kiểu dữ liệu mà controller muốn trả về.
+Choose the true root entity of the data. If you want to find `Person` nodes, start with `find(Person.class)`; if you want to find `Order` nodes, start with `find(Order.class)`. Do not use a DTO as the domain type just because that is what the controller wants to return.
 
-Khi cần đọc nhiều kiểu entity, mỗi thao tác có thể bắt đầu bằng domain type tương ứng. Đây là một trong những lợi ích chính của template trong module có nhiều loại node.
+When you need to read multiple entity types, each operation can start with its corresponding domain type. This is one of the main benefits of the template in modules with many node types.
 
-## 3. Chọn kiểu kết quả bằng as(Class)
+## 3. Choosing the result type with as(Class)
 
-Mặc định, fluent find ánh xạ kết quả về chính domain type đã chọn. Khi ứng dụng chỉ cần một phần dữ liệu, dùng `as(Class<R> resultType)` để chọn projection type.
+By default, fluent find maps results to the selected domain type itself. When the application only needs a subset of data, use `as(Class<R> resultType)` to choose a projection type.
 
-Ví dụ, màn hình danh sách chỉ cần tên và email:
+For example, a list screen only needs name and email:
 
 ```java
 public interface PersonSummary {
@@ -88,7 +88,7 @@ public interface PersonSummary {
 }
 ```
 
-Thao tác đọc projection:
+Projection read operation:
 
 ```java
 List<PersonSummary> summaries = neo4jTemplate
@@ -97,16 +97,16 @@ List<PersonSummary> summaries = neo4jTemplate
         .all();
 ```
 
-Hai kiểu trong chuỗi có vai trò khác nhau:
+The two types in the chain have distinct roles:
 
-- `Person.class` là domain type nguồn, xác định node và metadata mapping.
-- `PersonSummary.class` là kiểu kết quả, xác định góc nhìn mà ứng dụng nhận về.
+- `Person.class` is the source domain type, defining the node and mapping metadata.
+- `PersonSummary.class` is the result type, defining the view that the application receives.
 
-Không cần tạo một entity Neo4j mới chỉ để phục vụ projection. Interface projection được Spring Data tạo thành proxy dựa trên entity nguồn; các getter như `getName()` và `getEmail()` phải tương ứng với property mà domain type có thể ánh xạ.
+There is no need to create a new Neo4j entity just for a projection. Interface projections are backed by Spring Data proxies based on the source entity; getters such as `getName()` and `getEmail()` must correspond to properties that the domain type can map.
 
-### Interface projection và DTO projection
+### Interface projection and DTO projection
 
-Interface projection phù hợp với một góc nhìn chỉ đọc, có các getter trỏ tới property của entity:
+Interface projections are suitable for a read-only view with getters pointing to entity properties:
 
 ```java
 public interface PersonCard {
@@ -117,7 +117,7 @@ public interface PersonCard {
 }
 ```
 
-DTO phù hợp khi ứng dụng cần một kiểu dữ liệu cụ thể để truyền qua các tầng hoặc trả về từ API:
+DTOs are suitable when the application needs a concrete data type to pass across layers or return from an API:
 
 ```java
 public record PersonCardDto(
@@ -127,7 +127,7 @@ public record PersonCardDto(
 }
 ```
 
-Có thể chọn DTO trong fluent find:
+You can select a DTO in fluent find:
 
 ```java
 List<PersonCardDto> cards = neo4jTemplate
@@ -136,17 +136,17 @@ List<PersonCardDto> cards = neo4jTemplate
         .all();
 ```
 
-Với projection dựa trên entity, tên property trong projection cần khớp với tên property Java của domain model. Nếu entity dùng `@Property("full_name")` cho trường Java `fullName`, projection nên dùng `getFullName()` hoặc component `fullName`, không dùng tên vật lý `full_name`.
+For entity-based projections, property names in the projection must match the Java property names of the domain model. If the entity uses `@Property("full_name")` on the Java field `fullName`, the projection should use `getFullName()` or record component `fullName`, not the physical property name `full_name`.
 
-Projection giúp giới hạn dữ liệu cần chuyển về ứng dụng, đặc biệt khi entity có nhiều property hoặc relationship mà một màn hình không sử dụng. Hãy thiết kế projection theo nhu cầu của từng use case, tránh tạo một projection quá rộng rồi dùng ở mọi nơi.
+Projections limit the data transferred back to the application, especially when an entity has many properties or relationships unused by a particular screen. Design projections around each use case's needs, avoiding an overly broad projection used everywhere.
 
-## 4. Thêm điều kiện bằng matching
+## 4. Adding conditions with matching
 
-Sau khi chọn domain type và projection, có thể thêm điều kiện bằng `matching(...)`. Fluent find hỗ trợ query dạng chuỗi cùng map tham số, hoặc một `Statement` được xây dựng bằng Cypher-DSL.
+After choosing the domain type and projection, you can add conditions using `matching(...)`. Fluent find supports a query string with a parameter map, or a `Statement` built with Cypher-DSL.
 
-Cách dùng Cypher-DSL giúp tạo điều kiện có cấu trúc và gắn giá trị tham số mà không nối trực tiếp dữ liệu đầu vào vào chuỗi Cypher.
+Using Cypher-DSL helps build structured conditions and attach parameter values without directly concatenating input data into a Cypher string.
 
-Ví dụ tìm những người có trạng thái `ACTIVE`:
+Example of finding people with status `ACTIVE`:
 
 ```java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -167,14 +167,14 @@ List<Person> activePeople = neo4jTemplate
         .all();
 ```
 
-Ở đây:
+Here:
 
-- `Cypher.node("Person").named("p")` mô tả node và bí danh dùng trong câu lệnh.
-- `Cypher.parameter("status", "ACTIVE")` tạo tham số có tên và giá trị.
-- `matching(activePeopleQuery)` đưa statement vào thao tác tìm kiếm.
-- `all()` thực thi và trả về danh sách entity phù hợp.
+- `Cypher.node("Person").named("p")` describes the node and alias used in the statement.
+- `Cypher.parameter("status", "ACTIVE")` creates a named parameter with its value.
+- `matching(activePeopleQuery)` supplies the statement to the find operation.
+- `all()` executes and returns the list of matching entities.
 
-Có thể kết hợp điều kiện với projection:
+You can combine conditions with projections:
 
 ```java
 List<PersonSummary> activeSummaries = neo4jTemplate
@@ -184,23 +184,23 @@ List<PersonSummary> activeSummaries = neo4jTemplate
         .all();
 ```
 
-Khi đó, SDN vẫn dùng metadata của `Person` làm domain type để ánh xạ graph, nhưng chuyển kết quả sang `PersonSummary`.
+In this case, SDN still uses `Person`'s metadata as the domain type to map the graph, but converts the results to `PersonSummary`.
 
-Nếu dùng dạng chuỗi, `matching(String query, Map<String, Object> parameters)` nhận câu truy vấn và map tham số. Hãy truyền giá trị động qua parameter map. Tránh ghép trực tiếp chuỗi từ request vào Cypher vì có thể làm sai cú pháp và tạo rủi ro injection.
+If using string queries, `matching(String query, Map<String, Object> parameters)` accepts the query string and a parameter map. Pass dynamic values via the parameter map. Avoid concatenating strings from requests directly into Cypher, as this can break syntax and introduce injection risks.
 
-## 5. Chọn terminal operation phù hợp
+## 5. Choosing the right terminal operation
 
-Fluent find chỉ thực thi truy vấn khi gọi một terminal operation. Terminal operation quyết định cách biểu diễn số lượng kết quả.
+Fluent find only executes the query when a terminal operation is called. The terminal operation determines how result multiplicity is represented.
 
-| Terminal operation | Kiểu trả về | Ý nghĩa |
+| Terminal operation | Return type | Meaning |
 |---|---|---|
-| `all()` | `List<T>` | Lấy tất cả kết quả phù hợp; danh sách không null |
-| `one()` | `Optional<T>` | Yêu cầu có không hoặc đúng một kết quả |
-| `oneValue()` | `T` hoặc null | Yêu cầu có không hoặc đúng một kết quả, không dùng Optional |
+| `all()` | `List<T>` | Fetch all matching results; non-null list |
+| `one()` | `Optional<T>` | Require zero or exactly one result |
+| `oneValue()` | `T` or null | Require zero or exactly one result, without Optional |
 
-### Lấy tất cả bằng all()
+### Fetching all results with all()
 
-Dùng `all()` khi truy vấn có thể trả về nhiều entity:
+Use `all()` when the query may return multiple entities:
 
 ```java
 List<Person> people = neo4jTemplate
@@ -209,11 +209,11 @@ List<Person> people = neo4jTemplate
         .all();
 ```
 
-Nếu không có node nào phù hợp, kết quả là danh sách rỗng. Không cần bọc `List` trong `Optional`.
+If no matching nodes exist, the result is an empty list. There is no need to wrap `List` in `Optional`.
 
-### Lấy không hoặc một kết quả bằng one()
+### Fetching zero or one result with one()
 
-Dùng `one()` khi điều kiện truy vấn có quy tắc duy nhất, ví dụ tìm theo ID hoặc email đã được bảo đảm duy nhất:
+Use `one()` when the query condition has a uniqueness rule, such as looking up by ID or by an email guaranteed to be unique:
 
 ```java
 Node person = Cypher.node("Person").named("p");
@@ -230,17 +230,17 @@ Optional<Person> result = neo4jTemplate
         .one();
 ```
 
-Kết quả:
+Results:
 
-- Không có node phù hợp: `Optional.empty()`.
-- Có đúng một node: `Optional.of(person)`.
-- Có nhiều hơn một node: SDN ném `IncorrectResultSizeDataAccessException`.
+- No matching node: `Optional.empty()`.
+- Exactly one node: `Optional.of(person)`.
+- More than one node: SDN throws `IncorrectResultSizeDataAccessException`.
 
-Vì vậy, `one()` không có nghĩa là lấy phần tử đầu tiên trong danh sách. Nó xác nhận hợp đồng truy vấn là tối đa một kết quả. Nếu email phải duy nhất, hãy bảo vệ quy tắc đó bằng uniqueness constraint trong Neo4j, không chỉ dựa vào giả định của code.
+Therefore, `one()` does not mean taking the first element of a list. It asserts the query contract of at most one result. If email must be unique, enforce that rule with a uniqueness constraint in Neo4j rather than relying solely on code assumptions.
 
-### Dùng oneValue() khi muốn giá trị nullable
+### Using oneValue() when you want a nullable value
 
-`oneValue()` cũng yêu cầu tối đa một kết quả, nhưng trả về trực tiếp entity hoặc `null`:
+`oneValue()` also requires at most one result, but returns the entity directly or `null`:
 
 ```java
 Person personValue = neo4jTemplate
@@ -249,19 +249,19 @@ Person personValue = neo4jTemplate
         .oneValue();
 
 if (personValue == null) {
-    // Không tìm thấy người phù hợp.
+    // No matching person found.
 }
 ```
 
-Chọn `one()` nếu ứng dụng đang dùng `Optional` để biểu đạt sự vắng mặt. Chọn `oneValue()` khi hợp đồng của tầng gọi dùng null. Cả hai đều báo lỗi nếu truy vấn trả về nhiều hơn một kết quả.
+Choose `one()` if the application uses `Optional` to express absence. Choose `oneValue()` when the caller's contract uses null. Both throw an error if the query returns more than one result.
 
-## 6. Không nhầm one() với lấy phần tử đầu tiên
+## 6. Do not confuse one() with fetching the first element
 
-Fluent find có các terminal operation `all()`, `one()` và `oneValue()`. Không có terminal operation `first()` trong API này.
+Fluent find has the terminal operations `all()`, `one()`, and `oneValue()`. There is no `first()` terminal operation in this API.
 
-Nếu nghiệp vụ muốn lấy người mới nhất, cần định nghĩa rõ thứ tự và giới hạn kết quả trong truy vấn. Chỉ sau khi truy vấn đã giới hạn tối đa một dòng, `one()` mới phù hợp.
+If business logic wants to retrieve the newest person, you must explicitly define the ordering and limit the result in the query. Only after the query has limited results to at most one row is `one()` appropriate.
 
-Ví dụ về ý tưởng truy vấn:
+Example query idea:
 
 ```cypher
 MATCH (p:Person)
@@ -271,13 +271,13 @@ ORDER BY p.createdAt DESC, p.id ASC
 LIMIT 1
 ```
 
-`ORDER BY` xác định người nào được ưu tiên; `LIMIT 1` giới hạn kết quả tối đa một node. Khóa phụ `id` giúp thứ tự ổn định nếu nhiều người có cùng thời điểm tạo.
+`ORDER BY` defines which person takes priority; `LIMIT 1` restricts the result to at most one node. The secondary key `id` keeps the order deterministic if multiple people share the same creation timestamp.
 
-Nếu bỏ `ORDER BY`, không nên giả định node đầu tiên sẽ luôn giống nhau giữa các lần thực thi. Nếu bỏ `LIMIT 1` rồi gọi `one()` cho điều kiện có nhiều kết quả, SDN sẽ báo lỗi thay vì tự chọn một node.
+If you omit `ORDER BY`, do not assume the first node will always be the same across executions. If you omit `LIMIT 1` and call `one()` on a condition with multiple results, SDN will throw an error instead of picking one node automatically.
 
-## 7. Ví dụ hoàn chỉnh trong service
+## 7. Complete example in a service
 
-Có thể gom thao tác fluent find trong một service dùng chung `Neo4jTemplate`:
+You can group fluent find operations in a service sharing `Neo4jTemplate`:
 
 ```java
 @Service
@@ -307,49 +307,49 @@ public class PersonLookupService {
 }
 ```
 
-Service không cần một repository riêng cho truy vấn này. Nó chọn entity nguồn `Person`, chọn projection `PersonSummary`, áp dụng điều kiện và trả danh sách.
+The service does not need a separate repository for this query. It picks the source entity `Person`, picks the projection `PersonSummary`, applies the condition, and returns the list.
 
-Với các thao tác đọc trong một nghiệp vụ chỉ đọc, có thể đặt service method trong transaction read-only:
+For read operations in a read-only business flow, you can place the service method in a read-only transaction:
 
 ```java
 @Transactional(readOnly = true)
 public List<PersonSummary> findActivePeople() {
-    // Tạo statement và gọi fluent find như ví dụ trên.
+    // Build the statement and call fluent find as in the example above.
 }
 ```
 
-Nếu service kết hợp đọc và ghi, hãy dùng transaction phù hợp với toàn bộ nghiệp vụ. Fluent find chỉ là cách xây dựng thao tác đọc; nó không thay thế transaction manager hoặc tự quyết định ranh giới transaction.
+If the service combines reads and writes, use a transaction matching the entire business operation. Fluent find is only a way to build read operations; it does not replace the transaction manager or decide transaction boundaries on its own.
 
-## 8. Chọn domain type và projection theo use case
+## 8. Choosing domain type and projection by use case
 
-Một vài tình huống thường gặp:
+Some common scenarios:
 
 | Use case | Domain type | Projection | Terminal |
 |---|---|---|---|
-| Đọc hồ sơ đầy đủ của một người theo ID | `Person.class` | Không cần `as()` | `one()` |
-| Hiển thị danh sách tên và email | `Person.class` | `PersonSummary.class` | `all()` |
-| Tìm người theo trạng thái | `Person.class` | Entity hoặc summary | `all()` |
-| Tìm người theo email duy nhất | `Person.class` | Entity hoặc summary | `one()` |
-| Đọc giá trị đơn nullable cho code cũ | `Person.class` | Entity | `oneValue()` |
-| Chọn người mới nhất | `Person.class` | Entity hoặc summary | Truy vấn có `ORDER BY` và `LIMIT 1`, sau đó `one()` |
+| Read a person's full profile by ID | `Person.class` | No `as()` needed | `one()` |
+| Display a list of names and emails | `Person.class` | `PersonSummary.class` | `all()` |
+| Find people by status | `Person.class` | Entity or summary | `all()` |
+| Find a person by unique email | `Person.class` | Entity or summary | `one()` |
+| Read a single nullable value for legacy code | `Person.class` | Entity | `oneValue()` |
+| Pick the newest person | `Person.class` | Entity or summary | Query with `ORDER BY` and `LIMIT 1`, then `one()` |
 
-Hãy chọn domain type dựa trên node gốc cần ánh xạ. Chọn projection dựa trên dữ liệu tầng gọi cần. Chọn terminal dựa trên cardinality của truy vấn. Ba quyết định này độc lập với nhau và nên được thể hiện rõ trong code.
+Choose the domain type based on the root node to map. Choose the projection based on the data the caller needs. Choose the terminal operation based on query cardinality. These three decisions are independent of each other and should be expressed clearly in code.
 
-## 9. Fluent find và các API truy cập dữ liệu khác
+## 9. Fluent find and other data access APIs
 
-`Neo4jTemplate` nằm giữa repository và Neo4j Client trong các abstraction của SDN:
+`Neo4jTemplate` sits between repositories and Neo4j Client among SDN abstractions:
 
-- **Repository:** phù hợp với contract truy cập dữ liệu theo aggregate và các truy vấn được dùng thường xuyên.
-- **Neo4jTemplate:** phù hợp với thao tác theo kiểu entity động, projection và các service cần dùng chung một API đọc/ghi cho nhiều domain type.
-- **Neo4jClient:** phù hợp khi cần điều khiển trực tiếp record và tự ánh xạ kết quả bằng mapper.
+- **Repository:** suitable for aggregate-oriented data access contracts and frequently used queries.
+- **Neo4jTemplate:** suitable for dynamic entity-style operations, projections, and services needing a shared read/write API across multiple domain types.
+- **Neo4jClient:** suitable when you need direct control over records and custom mapping via a mapper.
 
-Nếu kết quả cần hydrate thành entity hoặc projection dựa trên entity, fluent find giúp tận dụng metadata mapping của SDN. Nếu truy vấn trả về một cấu trúc record hoàn toàn riêng, không giống domain model, `Neo4jClient` với `fetchAs(...).mappedBy(...)` có thể phù hợp hơn vì ứng dụng tự định nghĩa cách chuyển từng record thành object.
+If the result needs to be hydrated into an entity or an entity-based projection, fluent find leverages SDN's mapping metadata. If a query returns a completely custom record structure unlike any domain model, `Neo4jClient` with `fetchAs(...).mappedBy(...)` may be more appropriate because the application defines how each record is converted into an object.
 
-Không nên dùng fluent find chỉ vì chuỗi method trông ngắn hơn. Hãy chọn abstraction phù hợp với hình dạng dữ liệu và mức độ kiểm soát mapping mà use case yêu cầu.
+Do not use fluent find just because the method chain looks shorter. Choose the abstraction that matches the data shape and level of mapping control required by the use case.
 
-## 10. Kiểm thử domain type, projection và terminal operation
+## 10. Testing domain type, projection, and terminal operations
 
-Một integration test nên kiểm tra cả dữ liệu trả về và hợp đồng số lượng:
+An integration test should verify both the returned data and the cardinality contract:
 
 ```java
 @DataNeo4jTest
@@ -360,67 +360,67 @@ class PersonFluentFindTest {
 
     @Test
     void shouldReturnPersonSummaryProjection() {
-        // Tạo và lưu một số Person có status khác nhau.
-        // Xây dựng Statement lọc status = ACTIVE.
-        // Gọi find(Person.class).as(PersonSummary.class)
+        // Create and save several Person entities with different statuses.
+        // Build a Statement filtering by status = ACTIVE.
+        // Call find(Person.class).as(PersonSummary.class)
         //     .matching(statement).all().
-        // Xác nhận chỉ người ACTIVE được trả về.
-        // Xác nhận projection có name và email.
+        // Assert that only ACTIVE people are returned.
+        // Assert that the projection contains name and email.
     }
 
     @Test
     void shouldReturnOptionalForUniqueMatch() {
-        // Tạo đúng một Person có email cần tìm.
-        // Gọi find(Person.class).matching(statement).one().
-        // Xác nhận Optional chứa Person đó.
+        // Create exactly one Person with the target email.
+        // Call find(Person.class).matching(statement).one().
+        // Assert that the Optional contains that Person.
     }
 }
 ```
 
-Nên bổ sung các trường hợp:
+Additional cases to cover:
 
-1. `all()` trả danh sách rỗng khi không có node phù hợp.
-2. `one()` trả `Optional.empty()` khi không có kết quả.
-3. `one()` trả entity khi có đúng một kết quả.
-4. `one()` ném `IncorrectResultSizeDataAccessException` khi có nhiều kết quả.
-5. `oneValue()` trả null khi không tìm thấy và báo lỗi khi có nhiều kết quả.
-6. Projection chỉ cung cấp các property được khai báo.
-7. Điều kiện được truyền bằng parameter không làm thay đổi cú pháp truy vấn.
-8. Truy vấn chọn phần tử đầu tiên có `ORDER BY` và `LIMIT` rõ ràng.
+1. `all()` returns an empty list when no nodes match.
+2. `one()` returns `Optional.empty()` when there are no results.
+3. `one()` returns the entity when there is exactly one result.
+4. `one()` throws `IncorrectResultSizeDataAccessException` when there are multiple results.
+5. `oneValue()` returns null when not found and throws an error when there are multiple results.
+6. Projections only expose declared properties.
+7. Conditions passed via parameters do not alter query syntax.
+8. Queries selecting a first element have explicit `ORDER BY` and `LIMIT`.
 
-Test cần dùng Neo4j thật hoặc Testcontainers/Test Harness phù hợp với dự án để xác nhận cả Cypher-DSL, transaction và mapping. Kiểm tra một chuỗi method bằng mock không chứng minh rằng Neo4j trả dữ liệu có cấu trúc đúng.
+Tests should use a real Neo4j instance or Testcontainers/Test Harness suitable for the project to verify Cypher-DSL, transactions, and mapping together. Testing a method chain with mocks does not prove that Neo4j returns data with the right structure.
 
-## 11. Lỗi thường gặp
+## 11. Common pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| Dùng DTO làm domain type trong `find(...)` | Nhầm kiểu nguồn với kiểu kết quả | Dùng entity trong `find`, DTO/interface trong `as` |
-| Bỏ `as()` nhưng mong nhận projection | Kiểu kết quả mặc định là domain type | Khai báo `as(Projection.class)` |
-| Getter projection không khớp property | Tên getter không tương ứng property Java | Đối chiếu domain model và mapping |
-| Dùng `one()` cho truy vấn nhiều kết quả | `one()` yêu cầu tối đa một record | Dùng `all()` hoặc giới hạn truy vấn rõ ràng |
-| Nghĩ `one()` lấy dòng đầu | Nhầm kiểm tra cardinality với giới hạn kết quả | Dùng `ORDER BY` và `LIMIT 1` nếu cần chọn đầu |
-| Dùng `oneValue()` nhưng không kiểm tra null | Bỏ qua trường hợp không tìm thấy | Xử lý null hoặc dùng `one()` |
-| Truyền dữ liệu đầu vào bằng nối chuỗi Cypher | Không dùng parameter binding | Dùng tham số Cypher hoặc Cypher-DSL |
-| Dùng projection quá rộng | Chuyển nhiều property/relationship không cần thiết | Tạo projection theo use case |
-| Dùng `all()` trên tập dữ liệu rất lớn | Tải toàn bộ kết quả vào bộ nhớ | Thêm điều kiện, giới hạn hoặc dùng chiến lược phân trang phù hợp |
-| Dùng template cho truy vấn record hoàn toàn tùy biến | Domain mapping không còn là mục tiêu chính | Cân nhắc `Neo4jClient` và mapper riêng |
+| Using a DTO as the domain type in `find(...)` | Confusing source type with result type | Use the entity in `find`, DTO/interface in `as` |
+| Omitting `as()` while expecting a projection | Default result type is the domain type | Declare `as(Projection.class)` |
+| Projection getter does not match property | Getter name does not correspond to Java property | Cross-check domain model and mapping |
+| Using `one()` for multi-result queries | `one()` requires at most one record | Use `all()` or explicitly limit the query |
+| Thinking `one()` takes the first row | Confusing cardinality check with result limiting | Use `ORDER BY` and `LIMIT 1` if picking the first |
+| Using `oneValue()` without null checks | Ignoring the not-found case | Handle null or use `one()` |
+| Passing input data via Cypher string concatenation | Not using parameter binding | Use Cypher parameters or Cypher-DSL |
+| Using overly broad projections | Transferring unnecessary properties/relationships | Create projections per use case |
+| Using `all()` on very large datasets | Loading all results into memory | Add conditions, limits, or an appropriate pagination strategy |
+| Using template for completely custom record queries | Domain mapping is no longer the main goal | Consider `Neo4jClient` and a custom mapper |
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-1. `find(Person.class)` xác định điều gì trong fluent find?
-2. Khác biệt giữa domain type và projection type là gì?
-3. `as(PersonSummary.class)` thay đổi phần nào của thao tác?
-4. Có thể thêm điều kiện truy vấn bằng những dạng tham số nào của `matching(...)`?
-5. `all()` trả về kiểu gì khi không có kết quả?
-6. Vì sao `one()` ném `IncorrectResultSizeDataAccessException` nếu có nhiều kết quả?
-7. `one()` khác `oneValue()` ở cách biểu diễn trường hợp không tìm thấy như thế nào?
-8. Vì sao `one()` không phải là thao tác lấy phần tử đầu tiên?
-9. Khi nào nên dùng `Neo4jClient` thay cho fluent find?
-10. Làm thế nào để giảm lượng dữ liệu được hydrate cho một màn hình chỉ đọc?
+1. What does `find(Person.class)` specify in fluent find?
+2. What is the difference between the domain type and the projection type?
+3. What part of the operation does `as(PersonSummary.class)` change?
+4. What argument forms can `matching(...)` accept to add query conditions?
+5. What does `all()` return when there are no results?
+6. Why does `one()` throw `IncorrectResultSizeDataAccessException` if there are multiple results?
+7. How does `one()` differ from `oneValue()` in representing the not-found case?
+8. Why is `one()` not an operation to fetch the first element?
+9. When should `Neo4jClient` be used instead of fluent find?
+10. How can you reduce the amount of data hydrated for a read-only screen?
 
-Hãy viết một service dùng `Neo4jTemplate` để tìm `Person` theo trạng thái. Trước tiên trả về `List<Person>`, sau đó thêm interface projection chỉ có tên và email. Tiếp theo viết truy vấn theo email dùng `one()` và kiểm tra ba trường hợp: không có kết quả, đúng một kết quả và nhiều kết quả. Cuối cùng, mô phỏng yêu cầu “lấy người mới nhất” bằng `ORDER BY` cùng khóa phụ duy nhất và `LIMIT 1`, rồi xác nhận `one()` nhận tối đa một kết quả.
+Write a service using `Neo4jTemplate` to find `Person` by status. First return `List<Person>`, then add an interface projection containing only name and email. Next, write a query by email using `one()` and test three cases: zero results, exactly one result, and multiple results. Finally, simulate a "get newest person" requirement using `ORDER BY` with a unique tie-breaker key and `LIMIT 1`, and verify that `one()` receives at most one result.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — FluentFindOperation API](https://docs.spring.io/spring-data/neo4j/docs/8.1.x/api/org/springframework/data/neo4j/core/FluentFindOperation.html)
 - [Spring Data Neo4j — FindWithProjection API](https://docs.spring.io/spring-data/neo4j/docs/8.1.x/api/org/springframework/data/neo4j/core/FluentFindOperation.FindWithProjection.html)

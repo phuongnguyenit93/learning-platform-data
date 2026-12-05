@@ -1,58 +1,58 @@
-# Prompt và type
+# Prompt and type
 
-## Mục tiêu
+## Objectives
 
-HAL-FORMS mô tả các thao tác mà client có thể thực hiện và các trường dữ liệu cần gửi khi thực hiện thao tác. Mỗi property trong một template có tên máy đọc được, nhưng giao diện người dùng thường cần thêm nhãn dễ hiểu và gợi ý loại điều khiển phù hợp.
+HAL-FORMS describes the actions a client can perform and the data fields required when performing an action. Each property in a template has a machine-readable name, but user interfaces usually also need a human-friendly label and a hint for the appropriate control type.
 
-Hai thuộc tính quan trọng là:
+Two key attributes are:
 
-- **prompt**: nhãn dành cho người dùng khi hiển thị trường nhập liệu, ví dụ “Họ và tên”.
-- **type**: loại input mà client có thể dùng để trình bày trường, ví dụ text, email, date hoặc tel.
+- **prompt**: a human-readable label when displaying the input field, such as "Full name".
+- **type**: the input type a client can use to render the field, such as text, email, date, or tel.
 
-Spring HATEOAS có thể suy ra type từ kiểu Java hoặc validation annotation, cho phép ghi đè bằng @InputType, và tra cứu prompt từ resource bundle rest-messages. Nhờ vậy, server có thể mô tả form có nhãn dễ hiểu và phù hợp với dữ liệu mà endpoint mong đợi.
+Spring HATEOAS can infer type from the Java type or validation annotations, lets you override it with @InputType, and looks up prompt from the rest-messages resource bundle. This allows the server to describe forms with clear labels tailored to the data the endpoint expects.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt name, prompt, placeholder và type trong HAL-FORMS.
-- Hiểu cách Spring HATEOAS tạo type từ kiểu Java và validation annotations.
-- Ghi đè input type bằng @InputType.
-- Định nghĩa prompt và placeholder qua rest-messages.properties.
-- Bản địa hóa prompt theo locale của request.
-- Kiểm thử prompt và type trong _templates.
+- Distinguish name, prompt, placeholder, and type in HAL-FORMS.
+- Understand how Spring HATEOAS derives type from Java types and validation annotations.
+- Override the input type with @InputType.
+- Define prompt and placeholder via rest-messages.properties.
+- Localize prompts according to the request locale.
+- Test prompt and type inside _templates.
 
-## Prompt và type trong một property
+## Prompt and type in a Property
 
-Trong HAL-FORMS, template nằm trong _templates. Mỗi phần tử của properties mô tả một giá trị client có thể gửi khi thực hiện thao tác:
+In HAL-FORMS, templates live inside _templates. Each element of properties describes a value the client can send when performing an action:
 
 ~~~json
 {
   "_templates": {
     "default": {
-      "title": "Tạo khách hàng",
+      "title": "Create customer",
       "method": "post",
       "contentType": "application/json",
       "properties": [
         {
           "name": "firstName",
-          "prompt": "Họ và tên",
+          "prompt": "First name",
           "type": "text",
           "required": true
         },
         {
           "name": "birthdate",
-          "prompt": "Ngày sinh",
+          "prompt": "Date of birth",
           "type": "date",
           "required": true
         },
         {
           "name": "email",
-          "prompt": "Địa chỉ email",
+          "prompt": "Email address",
           "type": "email",
           "required": true
         },
         {
           "name": "phone",
-          "prompt": "Số điện thoại",
+          "prompt": "Phone number",
           "placeholder": "+84 912 345 678",
           "type": "tel"
         }
@@ -62,33 +62,33 @@ Trong HAL-FORMS, template nằm trong _templates. Mỗi phần tử của proper
 }
 ~~~
 
-Các thuộc tính có vai trò khác nhau:
+Each attribute serves a distinct role:
 
-| Thuộc tính | Vai trò | Ví dụ |
+| Attribute | Role | Example |
 |---|---|---|
-| name | Tên property để client gửi dữ liệu đúng trường mà server mong đợi. | firstName |
-| prompt | Nhãn dễ đọc để hiển thị cạnh trường nhập liệu. | Họ và tên |
-| placeholder | Gợi ý ngắn bên trong trường, thường là ví dụ về định dạng. | +84 912 345 678 |
-| type | Gợi ý loại input hoặc điều khiển mà client nên dùng. | text, email, date, tel |
-| required | Cho biết property có bắt buộc trong template hay không. | true |
+| name | Property name so the client sends data to the exact field the server expects. | firstName |
+| prompt | Human-readable label displayed next to the input field. | First name |
+| placeholder | Short hint inside the field, usually a format example. | +84 912 345 678 |
+| type | Hint for the input or control type the client should render. | text, email, date, tel |
+| required | Indicates whether the property is required in the template. | true |
 
-name phục vụ hợp đồng dữ liệu giữa client và server; prompt phục vụ người dùng. Không nên đổi tên property chỉ để có nhãn hiển thị đẹp hơn. Hãy giữ name ổn định và dùng prompt để diễn đạt theo ngôn ngữ giao diện.
+name serves the data contract between client and server; prompt serves the user. Do not rename a property just to get a nicer display label. Keep name stable and use prompt to phrase it in the UI language.
 
-prompt là tùy chọn theo HAL-FORMS. Nếu không có prompt, client có thể dùng giá trị name làm nhãn mặc định. Spring HATEOAS chỉ đưa prompt vào response khi có metadata tương ứng, chẳng hạn giá trị được cấu hình trong resource bundle.
+prompt is optional according to HAL-FORMS. If prompt is absent, the client can fall back to using name as the default label. Spring HATEOAS only includes prompt in the response when corresponding metadata is available, such as a value configured in a resource bundle.
 
-placeholder không thay thế prompt. Placeholder chỉ là gợi ý định dạng hoặc ví dụ; nó không nên là nhãn duy nhất của trường vì một số giao diện có thể ẩn placeholder khi người dùng bắt đầu nhập.
+placeholder does not replace prompt. A placeholder is only a format hint or example; it should not be the field's sole label because some UIs hide the placeholder once the user starts typing.
 
-## Spring HATEOAS tạo type như thế nào?
+## How Does Spring HATEOAS Generate type?
 
-Thuộc tính type mô tả loại input theo ngữ nghĩa HTML. Spring HATEOAS có thể suy ra giá trị này từ:
+The type attribute describes the input type following HTML semantics. Spring HATEOAS can infer this value from:
 
-1. Annotation @InputType được khai báo trực tiếp trên property.
-2. Validation annotation như @Email.
-3. Kiểu Java của property, ví dụ String, LocalDate hoặc kiểu số.
+1. The @InputType annotation declared directly on the property.
+2. Validation annotations such as @Email.
+3. The property's Java type, such as String, LocalDate, or numeric types.
 
-Ví dụ các kết quả thường gặp:
+Common examples of inferred results:
 
-| Khai báo property | Type có thể được tạo |
+| Property declaration | Generated type |
 |---|---|
 | String firstName | text |
 | LocalDate birthdate | date |
@@ -96,11 +96,11 @@ Ví dụ các kết quả thường gặp:
 | @Email String email | email |
 | @InputType("tel") String phone | tel |
 
-Spring HATEOAS hỗ trợ các input type như text, email, date, number, tel, url, password, checkbox, radio, textarea, time và file. Đây là gợi ý cho client khi dựng giao diện; client có thể chọn cách hiển thị khác nếu nền tảng không hỗ trợ một loại input cụ thể.
+Spring HATEOAS supports input types such as text, email, date, number, tel, url, password, checkbox, radio, textarea, time, and file. These are hints for the client when building a UI; the client may choose another presentation if the platform does not support a specific input type.
 
-### Dùng kiểu Java và validation annotations
+### Using Java Types and Validation Annotations
 
-Nên định nghĩa một input representation riêng cho request thay vì dùng trực tiếp entity persistence. Ví dụ:
+Define a dedicated input representation for requests rather than using persistence entities directly. For example:
 
 ~~~java
 import java.time.LocalDate;
@@ -122,22 +122,22 @@ public class CustomerInput {
     @Pattern(regexp = "^[0-9+ -]{8,20}$")
     private String phone;
 
-    // Constructors, getters và setters.
+    // Constructors, getters, and setters.
 }
 ~~~
 
-Từ model này, Spring HATEOAS có thể suy ra:
+From this model, Spring HATEOAS can infer:
 
-- firstName là input text; @NotNull có thể làm property được mô tả là bắt buộc.
-- birthdate là input date vì kiểu Java là LocalDate.
-- email là input email nhờ @Email.
-- phone là input text theo kiểu String; @Pattern được biểu diễn bằng metadata regex.
+- firstName is a text input; @NotNull can mark the property as required.
+- birthdate is a date input because its Java type is LocalDate.
+- email is an email input thanks to @Email.
+- phone is a text input based on String; @Pattern is expressed via regex metadata.
 
-Các validation annotation cung cấp thông tin về dữ liệu hợp lệ, không chỉ để tạo giao diện. Ví dụ @Email vừa giúp suy ra input type email, vừa là ràng buộc validation khi server kiểm tra request. Tuy nhiên, client có thể bỏ qua metadata; server vẫn phải thực thi validation khi nhận dữ liệu.
+Validation annotations supply information about valid data, not only for UI rendering. For instance, @Email both helps infer the email input type and acts as a validation constraint when the server checks the request. However, clients can ignore metadata; the server must still execute validation upon receiving data.
 
-### Ghi đè type bằng @InputType
+### Overriding type with @InputType
 
-Khi kiểu Java không đủ để suy ra input phù hợp, dùng @InputType để khai báo rõ loại input:
+When the Java type is not enough to infer the desired input, use @InputType to declare the input type explicitly:
 
 ~~~java
 import org.springframework.hateoas.InputType;
@@ -149,19 +149,19 @@ public class CustomerInput {
     @InputType("tel")
     private String phone;
 
-    // Getters và setters.
+    // Getters and setters.
 }
 ~~~
 
-phone vẫn là String trong Java, nhưng HAL-FORMS có thể công bố type: tel để client chọn input dành cho số điện thoại. @InputType có thể đặt trên field hoặc getter. Annotation này ghi đè type được suy ra từ kiểu property hoặc validation annotations.
+phone remains a String in Java, but HAL-FORMS can publish type: tel so the client picks a telephone input control. @InputType can be placed on a field or getter. This annotation overrides the type inferred from the property type or validation annotations.
 
-Chỉ dùng giá trị type có ngữ nghĩa phù hợp với client. Ví dụ, không gán number cho số điện thoại chỉ vì dữ liệu chứa chữ số; số điện thoại có thể có dấu cộng, khoảng trắng hoặc số 0 ở đầu và không phải đại lượng dùng để tính toán.
+Only use type values whose semantics make sense for the client. For example, do not assign number to a phone number just because the data contains digits; a phone number can contain a plus sign, spaces, or leading zeros and is not a quantity used for arithmetic.
 
-## Định nghĩa prompt bằng rest-messages
+## Defining prompt with rest-messages
 
-Spring HATEOAS sử dụng resource bundle rest-messages để tra cứu các chuỗi hiển thị trong HAL-FORMS. Để định nghĩa prompt, thêm hậu tố ._prompt vào tên property.
+Spring HATEOAS uses the rest-messages resource bundle to look up display strings in HAL-FORMS. To define a prompt, append the ._prompt suffix to the property name.
 
-Ví dụ file rest-messages.properties:
+Example rest-messages.properties file:
 
 ~~~properties
 CustomerInput.firstName._prompt=First name
@@ -170,26 +170,26 @@ CustomerInput.email._prompt=Email address
 CustomerInput.phone._prompt=Phone number
 ~~~
 
-Các khóa có thể được khai báo ở phạm vi khác nhau:
+Keys can be declared at different scopes:
 
 ~~~properties
-# Áp dụng cho các property có tên firstName trên mọi kiểu.
+# Applies to properties named firstName across all types.
 firstName._prompt=First name
 
-# Áp dụng cho property firstName trong các kiểu có tên CustomerInput.
+# Applies to the firstName property in types named CustomerInput.
 CustomerInput.firstName._prompt=Customer first name
 
-# Áp dụng cho đúng kiểu có tên đầy đủ com.example.api.CustomerInput.
+# Applies to the exact fully qualified type com.example.api.CustomerInput.
 com.example.api.CustomerInput.firstName._prompt=Customer's legal name
 ~~~
 
-Phạm vi toàn cục hữu ích khi một property có cùng nhãn ở nhiều model. Khóa theo tên class hoặc tên đầy đủ giúp dùng nhãn riêng khi cùng một tên property có ý nghĩa khác nhau ở các model khác nhau.
+Global scope is helpful when a property carries the same label across many models. Scoping by class name or fully qualified name lets you assign distinct labels when the same property name has different meanings in different models.
 
-Không cần thêm thuộc tính prompt vào DTO chỉ để phục vụ giao diện. Prompt được lấy từ resource bundle và đưa vào metadata HAL-FORMS khi representation được serialize.
+You do not need to add prompt fields to your DTO just for UI purposes. Prompts are resolved from the resource bundle and inserted into HAL-FORMS metadata when the representation is serialized.
 
-## Placeholder cũng được cấu hình qua resource bundle
+## Placeholders Are Also Configured via the Resource Bundle
 
-Placeholder dùng hậu tố ._placeholder:
+Placeholders use the ._placeholder suffix:
 
 ~~~properties
 CustomerInput.phone._prompt=Phone number
@@ -198,7 +198,7 @@ CustomerInput.email._prompt=Email address
 CustomerInput.email._placeholder=name@example.com
 ~~~
 
-Ví dụ property được serialize:
+Example serialized property:
 
 ~~~json
 {
@@ -209,11 +209,11 @@ Ví dụ property được serialize:
 }
 ~~~
 
-Prompt nên ngắn gọn và mô tả dữ liệu cần nhập. Placeholder nên minh họa định dạng hoặc một giá trị mẫu. Không đưa dữ liệu cá nhân thật vào placeholder.
+Prompts should be concise and describe what data to enter. Placeholders should illustrate the format or provide a sample value. Never put real personal data into a placeholder.
 
-## Bản địa hóa prompt theo locale
+## Localizing Prompts by Locale
 
-Prompt và placeholder là văn bản hướng tới người dùng, nên có thể bản địa hóa bằng các resource bundle theo locale. Ví dụ:
+Prompts and placeholders are user-facing text, so they can be localized using locale-specific resource bundles. For example:
 
 rest-messages.properties:
 
@@ -235,7 +235,7 @@ CustomerInput.phone._prompt=Số điện thoại
 CustomerInput.phone._placeholder=+84 912 345 678
 ~~~
 
-Client gửi Accept-Language để yêu cầu locale:
+The client sends Accept-Language to request a locale:
 
 ~~~http
 GET /api/customers
@@ -243,19 +243,19 @@ Accept: application/prs.hal-forms+json
 Accept-Language: vi
 ~~~
 
-Spring HATEOAS sử dụng cơ chế resource bundle của Spring để phân giải chuỗi theo locale hiện tại. Khi có bản dịch tương ứng, prompt và placeholder trong response sẽ dùng ngôn ngữ được chọn. Nếu không có bản dịch phù hợp, resource bundle có thể quay về giá trị mặc định trong rest-messages.properties.
+Spring HATEOAS uses Spring's resource bundle mechanism to resolve strings according to the current locale. When a matching translation exists, the prompt and placeholder in the response use the selected language. If no translation matches, the resource bundle falls back to default values in rest-messages.properties.
 
-Prompt cho property khác với title của template:
+A property's prompt differs from a template's title:
 
-- _templates.default.title đặt tiêu đề cho cả form, ví dụ “Tạo khách hàng”.
-- CustomerInput.firstName._prompt đặt nhãn cho một trường, ví dụ “Họ và tên”.
-- CustomerInput.firstName._placeholder đặt gợi ý bên trong trường.
+- _templates.default.title sets the title for the entire form, such as "Create customer".
+- CustomerInput.firstName._prompt sets the label for a single field, such as "First name".
+- CustomerInput.firstName._placeholder sets the hint inside the field.
 
-Khi template là affordance duy nhất, tên template trong HAL-FORMS là default. Khi có nhiều affordances, tên template thường được suy ra từ tên method hoặc tên affordance đã cấu hình. Hãy dùng đúng tên template khi cấu hình title; prompt của property vẫn được phân giải theo input type.
+When a template is the sole affordance, its name in HAL-FORMS is default. When there are multiple affordances, template names are typically inferred from method names or configured affordance names. Use the exact template name when configuring title; property prompts are still resolved by input type.
 
-## Kết hợp prompt và type với affordance
+## Combining prompt and type with Affordances
 
-Để Spring HATEOAS tạo metadata cho property, input model phải được khai báo là kiểu request body của controller method được gắn affordance. Ví dụ:
+For Spring HATEOAS to generate property metadata, the input model must be declared as the request body type of the controller method referenced by an affordance. For example:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -294,15 +294,15 @@ class CustomerController {
             consumes = MediaType.APPLICATION_JSON_VALUE)
     EntityModel<CustomerSummary> create(
             @Valid @RequestBody CustomerInput input) {
-        // Validate input, tạo khách hàng và trả representation.
+        // Validate input, create customer, and return representation.
         return null;
     }
 }
 ~~~
 
-Controller công bố affordance POST trên link self của collection. Spring HATEOAS đọc kiểu CustomerInput, các annotation validation và metadata @InputType để tạo properties trong template. Vì mapping có consumes = application/json, template có thể công bố contentType tương ứng.
+The controller publishes a POST affordance on the collection's self link. Spring HATEOAS inspects the CustomerInput type, validation annotations, and @InputType metadata to build properties in the template. Because the mapping specifies consumes = application/json, the template can publish the corresponding contentType.
 
-Bật HAL-FORMS bằng cấu hình:
+Enable HAL-FORMS via configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -315,11 +315,11 @@ class HypermediaConfiguration {
 }
 ~~~
 
-Client yêu cầu media type application/prs.hal-forms+json để nhận _templates. HAL JSON và HAL-FORMS là hai media type riêng; không nên giả định client chỉ hỗ trợ HAL JSON sẽ hiển thị prompt hoặc type.
+The client requests the application/prs.hal-forms+json media type to receive _templates. HAL JSON and HAL-FORMS are two distinct media types; do not assume a client that only supports HAL JSON will display prompt or type.
 
-## Kiểm thử prompt và type
+## Testing prompt and type
 
-MockMvc có thể xác minh metadata mà server công bố. Giả sử thứ tự property trong input model là firstName, birthdate, email, phone:
+MockMvc can verify the metadata published by the server. Assuming the property order in the input model is firstName, birthdate, email, phone:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -346,73 +346,73 @@ mockMvc.perform(get("/api/customers")
                 .value("+84 912 345 678"));
 ~~~
 
-Ví dụ dùng chỉ số mảng để minh họa; trong test của ứng dụng, có thể tìm property theo name để tránh phụ thuộc thứ tự khai báo. Nếu có nhiều templates, thay default bằng tên template thực tế.
+This example uses array indices for illustration; in real application tests, locate properties by name to avoid depending on declaration order. If there are multiple templates, replace default with the actual template name.
 
-Nên kiểm thử các trường hợp:
+You should test these cases:
 
-- Prompt xuất hiện đúng ngôn ngữ khi gửi Accept-Language.
-- Placeholder không bị dùng nhầm làm prompt.
-- String, LocalDate và kiểu số tạo ra type mong đợi.
-- @Email tạo type email và @InputType ghi đè type theo yêu cầu.
-- @NotNull và validation annotations tạo metadata ràng buộc phù hợp.
-- Template PATCH không đánh dấu tất cả property là bắt buộc.
-- Khi thiếu bản dịch, resource bundle mặc định được dùng.
+- Prompts appear in the right language when Accept-Language is sent.
+- Placeholders are not mistakenly used as prompts.
+- String, LocalDate, and numeric types produce the expected type.
+- @Email produces type email and @InputType overrides the type as configured.
+- @NotNull and validation annotations produce appropriate constraint metadata.
+- PATCH templates do not mark all properties as required.
+- When a translation is missing, the default resource bundle is used.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-- **Dùng prompt thay cho name:** prompt dành cho người dùng; name là khóa property trong payload. Giữ name ổn định và bản địa hóa prompt.
-- **Dùng placeholder làm nhãn duy nhất:** placeholder có thể biến mất khi nhập liệu; hãy cung cấp prompt riêng.
-- **Cho rằng type là validation:** type: email gợi ý input email nhưng không thay thế @Email và validation phía server.
-- **Dùng kiểu Java để quyết định mọi input:** String mặc định thường là text; dùng @InputType khi cần tel, search hoặc loại phù hợp hơn.
-- **Dùng entity persistence làm input model:** entity có thể chứa trường không nên cho client gửi. Tạo request representation riêng.
-- **Cấu hình sai resource bundle key:** hậu tố phải là ._prompt hoặc ._placeholder, và tên class/property phải khớp input model.
-- **Nhầm template title với property prompt:** title đặt tên form; prompt đặt nhãn cho một trường.
-- **Giả định mọi client hiểu type giống nhau:** type là metadata cho client; giao diện thực tế phụ thuộc khả năng của client.
-- **Chỉ dựa vào metadata để bảo vệ dữ liệu:** server vẫn phải validate và kiểm tra quyền khi nhận request.
+- **Using prompt instead of name:** prompt is for users; name is the property key in the payload. Keep name stable and localize prompt.
+- **Using placeholder as the sole label:** placeholders can disappear when typing; provide a separate prompt.
+- **Assuming type performs validation:** type: email suggests an email input but does not replace @Email and server-side validation.
+- **Relying on Java types for every input control:** String defaults to text; use @InputType when tel, search, or a more specific type is needed.
+- **Using a persistence entity as the input model:** entities may contain fields clients should not submit. Create a separate request representation.
+- **Misconfiguring resource bundle keys:** the suffix must be ._prompt or ._placeholder, and the class/property name must match the input model.
+- **Confusing template title with property prompt:** title names the form; prompt labels a single field.
+- **Assuming every client interprets type identically:** type is metadata for clients; actual rendering depends on client capabilities.
+- **Relying solely on metadata to protect data:** the server must still validate and check permissions when requests arrive.
 
-## Quy trình thiết kế prompt và type
+## Workflow for Designing prompt and type
 
-1. Tạo input representation riêng mô tả chính xác dữ liệu client được phép gửi.
-2. Đặt tên property ổn định để server bind payload đúng trường.
-3. Dùng kiểu Java và validation annotations để cung cấp type và ràng buộc cơ bản.
-4. Dùng @InputType khi muốn ghi đè loại input được suy ra.
-5. Định nghĩa prompt và placeholder trong rest-messages.properties bằng hậu tố tương ứng.
-6. Bổ sung resource bundle theo locale và kiểm tra Accept-Language.
-7. Gắn input model vào controller method được tham chiếu bởi affordance.
-8. Kiểm thử _templates để bảo vệ prompt, type, placeholder và validation metadata.
+1. Create a dedicated input representation describing the exact data clients are allowed to submit.
+2. Assign stable property names so the server binds payloads to the right fields.
+3. Use Java types and validation annotations to supply basic types and constraints.
+4. Use @InputType when you want to override the inferred input type.
+5. Define prompt and placeholder in rest-messages.properties using the corresponding suffixes.
+6. Add locale-specific resource bundles and test Accept-Language.
+7. Associate the input model with the controller method referenced by the affordance.
+8. Test _templates to guard prompt, type, placeholder, and validation metadata.
 
-prompt giúp người dùng hiểu cần nhập dữ liệu gì; type giúp client chọn cách nhập phù hợp. Khi Spring HATEOAS suy ra type từ model và validation, còn prompt được quản lý qua resource bundle, HAL-FORMS có thể mô tả form vừa có cấu trúc máy đọc được vừa có nhãn phù hợp với ngôn ngữ người dùng.
+prompt helps users understand what data to enter; type helps clients choose an appropriate input control. When Spring HATEOAS infers type from models and validation while prompts are managed via resource bundles, HAL-FORMS can describe forms that have both machine-readable structure and user-friendly localized labels.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, HAL-FORMS metadata: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms
 - Spring HATEOAS Reference Documentation, internationalization of form attributes: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms.i18n
 - Spring HATEOAS API, @InputType: https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/InputType.html
 - HAL-FORMS media type specification: https://rwcbook.com/hal-forms/
-# Prompt và type
+# Prompt and type
 
-Trong HAL-FORMS, mỗi phần tử trong mảng `properties` mô tả một trường dữ liệu mà client có thể hiển thị hoặc gửi khi thực hiện một affordance. Hai metadata quan trọng là **prompt** và **type**. `prompt` cung cấp nhãn dễ hiểu cho người dùng; `type` gợi ý loại điều khiển nhập liệu mà client nên dùng, chẳng hạn text, email, date hoặc number.
+In HAL-FORMS, each element in the `properties` array describes a data field that a client can display or send when executing an affordance. Two key metadata attributes are **prompt** and **type**. `prompt` provides a human-friendly label for the user; `type` suggests the kind of input control the client should use, such as text, email, date, or number.
 
-Spring HATEOAS tạo metadata HAL-FORMS từ input model của controller và cho phép tùy biến nó bằng annotation cùng resource bundle. Nhờ đó, tên thuộc tính trong hợp đồng dữ liệu có thể giữ ổn định trong khi nhãn hiển thị được dịch theo ngôn ngữ người dùng và kiểu điều khiển được suy ra từ kiểu Java, validation annotation hoặc khai báo tường minh.
+Spring HATEOAS generates HAL-FORMS metadata from the controller's input model and lets you customize it with annotations and resource bundles. Consequently, property names in the data contract can stay stable while display labels are translated into the user's language and control types are inferred from Java types, validation annotations, or explicit declarations.
 
-Trong module SPRING_HATEOAS, prompt và type là một phần của cách mô tả hành động khả dụng trong REST API hypermedia. Bài học này tập trung vào ý nghĩa của từng thuộc tính, cách Spring HATEOAS tạo chúng, cách cấu hình nhãn đa ngôn ngữ bằng `rest-messages` và cách dùng `@InputType` để điều chỉnh input control.
+In the SPRING_HATEOAS module, prompt and type are part of describing available actions in a hypermedia REST API. This lesson focuses on the meaning of each attribute, how Spring HATEOAS generates them, how to configure multilingual labels with `rest-messages`, and how to use `@InputType` to adjust input controls.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `name`, `prompt`, `placeholder` và `type` trong HAL-FORMS.
-- Hiểu cách client sử dụng prompt làm nhãn trường.
-- Tùy biến prompt bằng resource bundle `rest-messages`.
-- Cung cấp prompt theo locale và `Accept-Language`.
-- Hiểu cách Spring HATEOAS suy ra type từ kiểu Java và validation annotation.
-- Override type bằng `@InputType`.
-- Phân biệt type với media type của request và với danh sách lựa chọn `options`.
-- Kiểm thử prompt, type và hành vi tương thích của HAL-FORMS response.
+- Distinguish `name`, `prompt`, `placeholder`, and `type` in HAL-FORMS.
+- Understand how clients use prompt as a field label.
+- Customize prompts using the `rest-messages` resource bundle.
+- Serve prompts according to locale and `Accept-Language`.
+- Understand how Spring HATEOAS infers type from Java types and validation annotations.
+- Override type using `@InputType`.
+- Distinguish type from the request's media type and from the `options` choice list.
+- Test prompt, type, and compatibility behavior of HAL-FORMS responses.
 
-## Prompt và type nằm ở đâu trong HAL-FORMS?
+## Where Do prompt and type Live in HAL-FORMS?
 
-HAL-FORMS mở rộng HAL bằng thuộc tính `_templates`. Mỗi template mô tả một thao tác có thể thực hiện, bao gồm HTTP method, target và danh sách các trường đầu vào. Một property có thể chứa `name`, `prompt`, `type`, `required`, `readOnly`, `placeholder` và các metadata validation khác.
+HAL-FORMS extends HAL with the `_templates` attribute. Each template describes an executable action, including its HTTP method, target, and list of input fields. A property can contain `name`, `prompt`, `type`, `required`, `readOnly`, `placeholder`, and other validation metadata.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -451,38 +451,38 @@ Ví dụ:
 }
 ~~~
 
-Client đọc template để dựng form. Với property `email`, client có thể dùng `name` làm tên trường gửi lên server, `prompt` làm nhãn hiển thị, `type` để chọn input email và `placeholder` làm gợi ý định dạng.
+The client reads the template to build a form. For the `email` property, the client can use `name` as the field name sent to the server, `prompt` as the display label, `type` to select an email input, and `placeholder` as a format hint.
 
-`prompt` và `type` không đứng độc lập. Chúng chỉ có ý nghĩa khi gắn với một property trong template được tạo từ affordance. Nếu controller không công bố affordance phù hợp hoặc client yêu cầu media type khác, response có thể không chứa `_templates`.
+`prompt` and `type` do not stand alone. They only have meaning when attached to a property in a template generated from an affordance. If the controller does not publish an appropriate affordance or the client requests a different media type, the response may omit `_templates`.
 
-## Phân biệt name, prompt, placeholder và type
+## Distinguishing name, prompt, placeholder, and type
 
-Bốn thuộc tính này phục vụ các mục đích khác nhau:
+These four attributes serve different purposes:
 
-| Thuộc tính | Vai trò | Ví dụ |
+| Attribute | Role | Example |
 | --- | --- | --- |
-| `name` | Tên thuộc tính trong payload hoặc tham số | `email` |
-| `prompt` | Nhãn dễ đọc để hiển thị cho người dùng | `Địa chỉ email` |
-| `placeholder` | Gợi ý ngắn về định dạng hoặc giá trị mẫu | `ten@example.com` |
-| `type` | Gợi ý loại input control và kiểu dữ liệu | `email` |
+| `name` | Property name in the payload or parameter | `email` |
+| `prompt` | Readable label displayed to the user | `Email address` |
+| `placeholder` | Short hint for format or sample value | `name@example.com` |
+| `type` | Hint for the input control type and data kind | `email` |
 
-Ví dụ, một form có thể gửi thuộc tính `email` nhưng hiển thị nhãn `Địa chỉ email liên hệ`. Đổi prompt không làm thay đổi tên trường trong JSON request. Đổi type cũng không đổi tên thuộc tính hoặc tự thay đổi hợp đồng JSON.
+For example, a form can send the `email` property while displaying the label `Contact email address`. Changing prompt does not change the field name in the JSON request. Changing type also does not rename the property or automatically alter the JSON contract.
 
-### name là tên dữ liệu
+### name Is the Data Field Name
 
-`name` liên kết property trong template với thuộc tính đầu vào. Client cần giữ tên này khi serialize dữ liệu gửi lên server.
+`name` binds a template property to an input field. The client must preserve this name when serializing data sent to the server.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "name": "phoneNumber",
-  "prompt": "Số điện thoại liên hệ",
+  "prompt": "Contact phone number",
   "type": "tel"
 }
 ~~~
 
-Request vẫn dùng key `phoneNumber`:
+The request still uses the key `phoneNumber`:
 
 ~~~json
 {
@@ -490,74 +490,74 @@ Request vẫn dùng key `phoneNumber`:
 }
 ~~~
 
-Client không được thay key thành `Số điện thoại liên hệ` chỉ vì đó là prompt. Prompt là metadata dành cho giao diện, không phải tên trường dữ liệu.
+The client must not replace the key with `Contact phone number` just because that is the prompt. Prompt is UI metadata, not the data field name.
 
-### prompt là nhãn hiển thị
+### prompt Is the Display Label
 
-`prompt` là chuỗi dành cho con người, thường được hiển thị bên cạnh hoặc phía trên input control. Theo HAL-FORMS, thuộc tính này là tùy chọn. Nếu không có prompt, client có thể dùng giá trị `name` làm nhãn mặc định.
+`prompt` is a human-oriented string, usually shown beside or above the input control. According to HAL-FORMS, this attribute is optional. If prompt is missing, the client can use `name` as the default label.
 
-Vì prompt hướng đến người dùng cuối, nên:
+Because prompt targets end users, you should:
 
-- Dùng từ ngữ rõ nghĩa, ngắn gọn và nhất quán.
-- Tránh đưa tên kỹ thuật như `cust_eml_addr` lên giao diện.
-- Dùng cùng thuật ngữ cho các trường có cùng ý nghĩa.
-- Cung cấp bản dịch theo locale khi API phục vụ nhiều ngôn ngữ.
+- Use clear, concise, and consistent wording.
+- Avoid exposing technical names like `cust_eml_addr` in the UI.
+- Use consistent terminology for fields with the same meaning.
+- Provide locale-specific translations when the API serves multiple languages.
 
-Prompt không thay thế mô tả nghiệp vụ dài, thông báo lỗi hoặc hướng dẫn validation. Nếu người dùng cần ví dụ định dạng, hãy dùng placeholder; nếu cần giới hạn dữ liệu, công bố metadata validation và vẫn xác thực ở server.
+Prompt does not replace long business descriptions, error messages, or validation rules. When users need format examples, use placeholder; when data restrictions are needed, publish validation metadata and still validate on the server.
 
-### placeholder là gợi ý, không phải nhãn
+### placeholder Is a Hint, Not a Label
 
-`placeholder` đưa ra một ví dụ hoặc gợi ý ngắn bên trong input. Nó không thay thế prompt vì placeholder có thể biến mất khi người dùng nhập dữ liệu và có thể không đủ rõ với công nghệ hỗ trợ.
+`placeholder` provides a short example or hint inside the input. It does not replace prompt because a placeholder can disappear once the user types and may not be accessible enough for assistive technologies.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "name": "email",
-  "prompt": "Địa chỉ email",
-  "placeholder": "ten@example.com",
+  "prompt": "Email address",
+  "placeholder": "name@example.com",
   "type": "email"
 }
 ~~~
 
-Prompt nói trường này là gì; placeholder minh họa một giá trị có định dạng phù hợp. Hai thuộc tính có thể được bản địa hóa độc lập.
+Prompt explains what the field is; placeholder illustrates a properly formatted value. Both attributes can be localized independently.
 
-### type là gợi ý loại input
+### type Is an Input Type Hint
 
-`type` cho biết loại điều khiển nhập liệu hoặc kiểu dữ liệu mà client có thể dùng để hiển thị property. Giá trị này thường tương ứng với HTML input type, ví dụ `text`, `email`, `date` hoặc `number`.
+`type` indicates the kind of input control or data type the client can use to render the property. This value usually aligns with HTML input types such as `text`, `email`, `date`, or `number`.
 
-Type không phải media type của toàn bộ request. `contentType` ở cấp template mới mô tả media type server mong đợi, ví dụ `application/json`. Một template có thể có `contentType: application/json` và từng property có `type: email` hoặc `type: date`.
+Type is not the media type of the whole request. `contentType` at the template level is what describes the media type the server expects, such as `application/json`. A template can have `contentType: application/json` while individual properties have `type: email` or `type: date`.
 
-## Prompt trong Spring HATEOAS
+## Prompt in Spring HATEOAS
 
-Spring HATEOAS cho phép định nghĩa prompt thông qua resource bundle tên `rest-messages`. Bundle này được cấu hình để Spring HATEOAS tra cứu các chuỗi hiển thị khi tạo HAL-FORMS metadata.
+Spring HATEOAS allows defining prompts via a resource bundle named `rest-messages`. This bundle is configured so Spring HATEOAS looks up display strings when generating HAL-FORMS metadata.
 
-Quy tắc đặt key cho prompt là:
+The key naming convention for prompts is:
 
 ~~~properties
-<property>._prompt=<nhãn hiển thị>
+<property>._prompt=<display label>
 ~~~
 
-Có thể khai báo key ở ba phạm vi:
+Keys can be declared in three scopes:
 
 ~~~properties
-# Áp dụng cho mọi property có tên email
+# Applies to any property named email
 email._prompt=Email address
 
-# Áp dụng cho property email trong kiểu CustomerInput
+# Applies to the email property in the CustomerInput type
 CustomerInput.email._prompt=Customer email
 
-# Áp dụng cho property email trong kiểu com.example.api.CustomerInput
+# Applies to the email property in com.example.api.CustomerInput
 com.example.api.CustomerInput.email._prompt=Customer email address
 ~~~
 
-Phạm vi toàn cục phù hợp khi cùng một property name luôn có cùng ý nghĩa. Phạm vi theo kiểu giúp dùng nhãn riêng cho DTO cụ thể. Phạm vi tên đầy đủ phù hợp khi nhiều package có các kiểu trùng tên.
+Global scope works well when the same property name always has the same meaning. Type scope lets you provide specific labels for a given DTO. Fully qualified name scope helps when multiple packages have types with the same simple name.
 
-### Cấu hình nhãn tiếng Việt
+### Configuring Vietnamese Labels
 
-Đặt resource bundle trong classpath, thường dưới `src/main/resources`:
+Place the resource bundle on the classpath, typically under `src/main/resources`:
 
-`rest-messages.properties` có thể chứa nhãn mặc định:
+`rest-messages.properties` can hold the default labels:
 
 ~~~properties
 CustomerInput.fullName._prompt=Customer name
@@ -566,7 +566,7 @@ CustomerInput.phoneNumber._prompt=Phone number
 CustomerInput.birthDate._prompt=Date of birth
 ~~~
 
-`rest-messages_vi.properties` chứa bản dịch tiếng Việt:
+`rest-messages_vi.properties` holds the Vietnamese translations:
 
 ~~~properties
 CustomerInput.fullName._prompt=Họ và tên
@@ -575,9 +575,9 @@ CustomerInput.phoneNumber._prompt=Số điện thoại
 CustomerInput.birthDate._prompt=Ngày sinh
 ~~~
 
-Khi client gửi `Accept-Language: vi`, Spring HATEOAS có thể chọn message tiếng Việt nếu bundle tương ứng có sẵn. Nếu không có bản dịch phù hợp, cơ chế MessageSource của Spring sẽ áp dụng fallback theo cấu hình locale và bundle mặc định.
+When a client sends `Accept-Language: vi`, Spring HATEOAS can pick the Vietnamese messages if the corresponding bundle is available. If no matching translation exists, Spring's MessageSource mechanism applies fallback rules according to locale configuration and the default bundle.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /customers HTTP/1.1
@@ -585,7 +585,7 @@ Accept: application/prs.hal-forms+json
 Accept-Language: vi
 ~~~
 
-Response có thể chứa:
+The response may contain:
 
 ~~~json
 {
@@ -609,9 +609,9 @@ Response có thể chứa:
 }
 ~~~
 
-### Định nghĩa placeholder bằng resource bundle
+### Defining placeholder via Resource Bundle
 
-Placeholder dùng cùng cơ chế tra cứu, với hậu tố `._placeholder`:
+Placeholders use the same lookup mechanism with the `._placeholder` suffix:
 
 ~~~properties
 CustomerInput.email._prompt=Địa chỉ email
@@ -620,45 +620,45 @@ CustomerInput.phoneNumber._prompt=Số điện thoại
 CustomerInput.phoneNumber._placeholder=+84 90 123 4567
 ~~~
 
-Prompt và placeholder có thể được dịch riêng. Không đưa thông tin nhạy cảm hoặc dữ liệu thật của người dùng vào placeholder.
+Prompts and placeholders can be translated separately. Never put sensitive information or real user data into placeholders.
 
-### Template title khác property prompt
+### Template title vs. Property prompt
 
-Template có thể có `title` riêng để mô tả toàn bộ thao tác, ví dụ `Tạo khách hàng`. Property prompt mô tả từng trường bên trong form.
+A template can have its own `title` describing the whole action, such as `Create customer`. Property prompts describe individual fields inside the form.
 
-Trong resource bundle, template title sử dụng key theo affordance name:
+In the resource bundle, template titles use keys based on the affordance name:
 
 ~~~properties
-_templates.createCustomer.title=Tạo khách hàng
-CustomerInput._template.createCustomer.title=Tạo khách hàng mới
+_templates.createCustomer.title=Create customer
+CustomerInput._template.createCustomer.title=Create new customer
 ~~~
 
-Tên template có thể là `default` khi chỉ có một template. Khi có nhiều affordance, tên template thường được suy ra từ tên method hoặc được cấu hình rõ. Không dùng key template title thay cho key property prompt.
+The template name may be `default` when there is only one template. When multiple affordances exist, template names are typically inferred from method names or explicitly configured. Do not use template title keys in place of property prompt keys.
 
-## Type trong Spring HATEOAS
+## Type in Spring HATEOAS
 
-Spring HATEOAS xây dựng type metadata dựa trên input model mà affordance trỏ tới. Thứ tự nguồn thông tin có thể gồm:
+Spring HATEOAS builds type metadata based on the input model referenced by an affordance. The precedence of sources can include:
 
-1. Annotation `@InputType` khai báo type tường minh trên field hoặc accessor.
-2. Validation annotation có ngữ nghĩa phù hợp, ví dụ `@Email`.
-3. Kiểu Java của property, ví dụ `String` hoặc `LocalDate`.
+1. The `@InputType` annotation explicitly declaring a type on a field or accessor.
+2. Validation annotations with relevant semantics, such as `@Email`.
+3. The property's Java type, such as `String` or `LocalDate`.
 
-Nếu không có type phù hợp hoặc client không hiểu type được công bố, HAL-FORMS cho phép client quay về cách nhập văn bản đơn giản theo quy tắc của đặc tả. Vì vậy, type nên là gợi ý tương thích, không phải điều kiện duy nhất để server chấp nhận dữ liệu.
+If no matching type exists or the client does not recognize the published type, HAL-FORMS allows the client to fall back to plain text input per the specification. Therefore, type should be treated as a compatibility hint, not the sole condition for server acceptance.
 
-### Type suy ra từ kiểu Java
+### Type Inferred from Java Types
 
-Spring HATEOAS có thể suy ra một số input type từ kiểu property. Ví dụ:
+Spring HATEOAS can infer several input types from property types. For example:
 
-| Kiểu hoặc metadata | Type thường được tạo |
+| Type or metadata | Commonly generated type |
 | --- | --- |
 | `String` | `text` |
 | `LocalDate` | `date` |
-| Kiểu số như `Integer`, `Long` hoặc `BigDecimal` | `number` |
+| Numeric types such as `Integer`, `Long`, or `BigDecimal` | `number` |
 | `@Email` | `email` |
 
-Đây là các ví dụ thường gặp; kết quả cụ thể phụ thuộc kiểu dữ liệu, validation metadata và phiên bản Spring HATEOAS. Hãy kiểm tra response thực tế khi thêm kiểu domain riêng hoặc kiểu wrapper.
+These are common examples; exact output depends on data types, validation metadata, and the Spring HATEOAS version. Verify the actual response when introducing custom domain types or wrapper types.
 
-Ví dụ input model:
+Example input model:
 
 ~~~java
 import java.math.BigDecimal;
@@ -686,13 +686,13 @@ public class CustomerInput {
 }
 ~~~
 
-Spring HATEOAS có thể tạo các property có type tương ứng như `text`, `email`, `date` và `number`. Validation annotation còn có thể đóng góp metadata khác như `required`, `min`, `max` hoặc `regex` tùy annotation được hỗ trợ.
+Spring HATEOAS can generate properties with corresponding types such as `text`, `email`, `date`, and `number`. Validation annotations can also contribute other metadata such as `required`, `min`, `max`, or `regex` depending on supported annotations.
 
-Lưu ý: `@Pattern` thường cung cấp metadata regex. Nó không có nghĩa mọi chuỗi có pattern đều tự chuyển thành một input type đặc biệt.
+Note: `@Pattern` typically supplies regex metadata. It does not mean any string with a pattern automatically turns into a specialized input type.
 
-### Override type bằng @InputType
+### Overriding type with @InputType
 
-Khi kiểu Java không diễn tả đúng loại input mong muốn, dùng `@InputType`:
+When the Java type does not accurately convey the desired input type, use `@InputType`:
 
 ~~~java
 import org.springframework.hateoas.InputType;
@@ -714,37 +714,37 @@ public class CustomerInput {
 }
 ~~~
 
-`@InputType` thuộc package `org.springframework.hateoas` và có thể đặt trên field hoặc method. Annotation nhận một chuỗi type. Nó dùng để override type được suy ra từ kiểu Java hoặc validation metadata.
+`@InputType` belongs to the `org.springframework.hateoas` package and can be placed on a field or method. The annotation accepts a type string. It is used to override the type inferred from Java types or validation metadata.
 
-Trong ví dụ, cả `phoneNumber` và `note` đều có kiểu Java `String`. Nếu chỉ dựa trên kiểu Java, chúng có thể được suy ra là `text`. Annotation giúp công bố `tel` cho số điện thoại và `textarea` cho nội dung nhiều dòng. Field mật khẩu có thể dùng `password` để client hiển thị điều khiển nhập mật khẩu.
+In this example, both `phoneNumber` and `note` have the Java type `String`. Relying solely on Java types would infer them as `text`. The annotation lets you publish `tel` for a phone number and `textarea` for multi-line text. A password field can use `password` so the client displays a password input control.
 
-### Các type thường gặp
+### Common Types
 
-Spring HATEOAS cung cấp các giá trị input type theo nhóm HTML phổ biến:
+Spring HATEOAS provides input type values aligned with standard HTML categories:
 
-| Type | Mục đích thường gặp |
+| Type | Common purpose |
 | --- | --- |
-| `text` | Văn bản một dòng |
-| `textarea` | Văn bản nhiều dòng |
-| `email` | Địa chỉ email |
-| `tel` | Số điện thoại |
+| `text` | Single-line text |
+| `textarea` | Multi-line text |
+| `email` | Email address |
+| `tel` | Telephone number |
 | `url` | URL |
-| `password` | Mật khẩu |
-| `number` | Giá trị số |
-| `range` | Giá trị trong một khoảng |
-| `date` | Ngày |
-| `datetime-local` | Ngày và giờ địa phương |
-| `month`, `week`, `time` | Tháng, tuần hoặc thời gian |
-| `checkbox`, `radio` | Điều khiển chọn |
-| `color`, `search`, `hidden` | Các loại input chuyên biệt |
+| `password` | Password |
+| `number` | Numeric value |
+| `range` | Value within a range |
+| `date` | Date |
+| `datetime-local` | Local date and time |
+| `month`, `week`, `time` | Month, week, or time |
+| `checkbox`, `radio` | Selection controls |
+| `color`, `search`, `hidden` | Specialized input types |
 
-Spring HATEOAS có các hằng số trong `HtmlInputType` cho những type được hỗ trợ. Đặc tả HAL-FORMS và client cụ thể có thể hỗ trợ tập con khác nhau. Client không hiểu type có thể dùng input text mặc định hoặc cách xử lý dự phòng.
+Spring HATEOAS provides constants in `HtmlInputType` for supported types. The HAL-FORMS specification and specific clients may support different subsets. Clients that do not recognize a type can fall back to a default text input or another fallback behavior.
 
-Với các lựa chọn có tập giá trị xác định, `type` không thay thế metadata `options`. Ví dụ danh sách phương thức vận chuyển nên công bố các giá trị có thể chọn bằng `options`; type chỉ gợi ý cách hiển thị điều khiển, như radio hoặc checkbox khi phù hợp.
+For choices with a fixed set of values, `type` does not replace `options` metadata. For example, a list of shipping methods should publish selectable values using `options`; type only hints at how to display the control, such as radio or checkbox when suitable.
 
-## Kết hợp prompt và type với affordance
+## Combining prompt and type with Affordances
 
-Prompt và type chỉ được tạo khi Spring HATEOAS có thông tin về input model của affordance. Một cách phổ biến là gắn affordance POST vào link collection hoặc self link:
+Prompt and type are only generated when Spring HATEOAS has information about the affordance's input model. A common pattern is attaching a POST affordance to a collection link or self link:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -786,9 +786,9 @@ class CustomerController {
 }
 ~~~
 
-Ví dụ giả định các dependency service và assembler được inject bằng constructor, cùng các kiểu Customer, CustomerInput và CustomerResponse đã được định nghĩa. Khi Spring HATEOAS phân tích affordance trỏ đến method `create`, nó đọc input model `CustomerInput` để tạo property metadata.
+This example assumes the service and assembler dependencies are constructor-injected, and that the Customer, CustomerInput, and CustomerResponse types are defined. When Spring HATEOAS inspects the affordance pointing to `create`, it reads the `CustomerInput` input model to generate property metadata.
 
-Nếu client gửi:
+If the client sends:
 
 ~~~http
 GET /customers HTTP/1.1
@@ -796,7 +796,7 @@ Accept: application/prs.hal-forms+json
 Accept-Language: vi
 ~~~
 
-response HAL-FORMS có thể chứa template tương tự:
+the HAL-FORMS response may contain a template similar to:
 
 ~~~json
 {
@@ -833,28 +833,28 @@ response HAL-FORMS có thể chứa template tương tự:
 }
 ~~~
 
-Response là ví dụ minh họa. Property order, giá trị required và các metadata khác phụ thuộc input model, annotation, affordance và phiên bản thư viện. Spring HATEOAS có thể bỏ qua các thuộc tính metadata khi chúng bằng giá trị mặc định theo đặc tả; không nên yêu cầu mọi property luôn phải có tường minh `required: false` hoặc `readOnly: false`.
+This response is an illustrative example. Property order, required values, and other metadata depend on the input model, annotations, affordances, and library version. Spring HATEOAS may omit metadata attributes when they match specification defaults; do not expect every property to explicitly include `required: false` or `readOnly: false`.
 
-## Type không thay thế validation phía server
+## Type Does Not Replace Server-Side Validation
 
-Type giúp client chọn input control và có thể hỗ trợ trình duyệt kiểm tra định dạng cơ bản. Nó không đảm bảo dữ liệu gửi lên hợp lệ.
+Type helps the client choose an input control and can help browsers run basic format checks. It does not guarantee that submitted data is valid.
 
-Ví dụ, `type: email` có thể khiến trình duyệt hiển thị input email, nhưng server vẫn phải kiểm tra:
+For instance, `type: email` may cause a browser to render an email input, yet the server must still check:
 
-- Email có đúng định dạng theo quy tắc ứng dụng không?
-- Email đã được sử dụng chưa?
-- Người gửi có quyền đăng ký email đó không?
-- Giá trị có vượt giới hạn độ dài không?
+- Does the email conform to the application's formatting rules?
+- Is the email already in use?
+- Does the caller have permission to register that email?
+- Does the value exceed length limits?
 
-Tương tự, `type: number` không tự xác định giá trị nhỏ nhất hoặc lớn nhất. Nếu có giới hạn, hãy công bố metadata như `min` và `max` khi có thể, đồng thời validate bằng annotation hoặc logic nghiệp vụ ở server.
+Similarly, `type: number` does not determine minimum or maximum values by itself. When bounds apply, publish metadata like `min` and `max` where possible while validating with annotations or business logic on the server.
 
-`prompt` cũng không phải thông báo lỗi. Prompt mô tả trường; lỗi validation cần được trả bằng response lỗi phù hợp, chẳng hạn Problem Details hoặc cấu trúc lỗi API mà ứng dụng quy định.
+`prompt` is not an error message either. Prompt describes the field; validation failures should be returned via an appropriate error response, such as Problem Details or the application's designated API error structure.
 
-## Tách input model khỏi domain model
+## Separating Input Models from Domain Models
 
-HAL-FORMS mô tả các trường mà client được phép gửi. Không nên mặc định dùng entity persistence làm input model, vì entity có thể chứa ID, trạng thái nội bộ, khóa ngoại hoặc thuộc tính mà client không được sửa.
+HAL-FORMS describes the fields clients are permitted to send. Do not use persistence entities as input models by default, because entities can contain IDs, internal state, foreign keys, or attributes clients must not modify.
 
-Hãy tạo DTO đầu vào riêng:
+Create a separate input DTO:
 
 ~~~java
 public class CustomerInput {
@@ -873,15 +873,15 @@ public class CustomerInput {
 }
 ~~~
 
-DTO này chỉ công bố các trường được phép nhập. Service nhận DTO, xác thực và chuyển thành domain object. Cách tách biệt này giúp metadata HAL-FORMS phản ánh đúng hợp đồng request và tránh vô tình công bố trường nội bộ.
+This DTO exposes only the allowed input fields. The service accepts the DTO, validates it, and maps it to domain objects. This separation ensures HAL-FORMS metadata accurately reflects the request contract and avoids accidentally exposing internal fields.
 
-Nếu cùng một domain type được dùng cho nhiều thao tác, mỗi affordance có thể trỏ đến input model riêng. Ví dụ thao tác tạo khách hàng cần tên và email, còn thao tác cập nhật địa chỉ chỉ cần địa chỉ. Prompt và type được tạo theo input model của từng affordance.
+If the same domain type is used across multiple actions, each affordance can point to a dedicated input model. For instance, creating a customer requires name and email, while updating an address only requires the address. Prompt and type are generated according to each affordance's input model.
 
-## Kiểm thử prompt và type
+## Testing prompt and type
 
-Kiểm thử nên xác minh response HAL-FORMS có đúng prompt, type và media type. Không chỉ kiểm tra template tồn tại.
+Tests should verify that the HAL-FORMS response has the expected prompt, type, and media type. Do not check only for template existence.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -921,50 +921,50 @@ class CustomerHalFormsMetadataTest {
 }
 ~~~
 
-Test giả định endpoint công bố affordance tạo khách hàng, bundle tiếng Việt được nạp và template duy nhất có tên `default`. Nếu response có nhiều template hoặc tên template khác, cập nhật JSONPath theo hợp đồng thực tế.
+This test assumes the endpoint publishes a customer-creation affordance, the Vietnamese bundle is loaded, and the sole template is named `default`. If the response has multiple templates or a different template name, update the JSONPath to match the actual contract.
 
-Trong test tích hợp đầy đủ, nên kiểm tra giá trị cụ thể thay vì chỉ kiểm tra field tồn tại. Có thể dùng JsonPath predicate hoặc parse JSON để tìm property theo `name`, sau đó so sánh prompt và type mong đợi. Cách tìm theo tên property bền vững hơn việc phụ thuộc vào thứ tự phần tử trong mảng.
+In thorough integration tests, assert specific values rather than merely checking field existence. You can use JsonPath predicates or parse the JSON to look up properties by `name`, then compare the expected prompt and type. Looking up by property name is more resilient than relying on array index ordering.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Property có prompt tùy biến được render đúng.
-2. Property không có prompt vẫn có thể dùng name làm nhãn dự phòng ở client.
-3. Prompt được dịch theo `Accept-Language`.
-4. Placeholder dùng key `._placeholder` và được dịch độc lập.
-5. Kiểu Java tạo type mong đợi.
-6. `@Email` tạo type email khi phù hợp.
-7. `@InputType` override type suy ra từ kiểu Java.
-8. Metadata type không làm thay đổi tên property trong request body.
-9. Validation phía server vẫn từ chối dữ liệu không hợp lệ.
-10. Client yêu cầu media type HAL-FORMS nhận đúng Content-Type.
+1. Properties with customized prompts render properly.
+2. Properties without prompts can still fall back to name as a client label.
+3. Prompts are translated according to `Accept-Language`.
+4. Placeholders use the `._placeholder` key and translate independently.
+5. Java types produce the expected types.
+6. `@Email` produces type email when applicable.
+7. `@InputType` overrides the type inferred from Java types.
+8. Type metadata does not alter the property name in the request body.
+9. Server-side validation still rejects invalid data.
+10. Clients requesting the HAL-FORMS media type receive the matching Content-Type.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-**Dùng prompt làm tên thuộc tính JSON.** Prompt là nhãn hiển thị. `name` mới là key client gửi lên server.
+**Using prompt as the JSON property name.** Prompt is a display label. `name` is the key the client sends to the server.
 
-**Dùng placeholder thay prompt.** Placeholder chỉ là gợi ý trong input và có thể biến mất khi người dùng nhập. Hãy cung cấp nhãn prompt riêng.
+**Using placeholder instead of prompt.** Placeholders are hints inside the input and can disappear when the user types. Always provide a distinct prompt label.
 
-**Nghĩ type là media type của request.** Type thuộc từng property; `contentType` thuộc template và mô tả media type của payload.
+**Thinking type is the request media type.** Type belongs to each property; `contentType` belongs to the template and describes the payload's media type.
 
-**Nghĩ type tự xác thực dữ liệu.** Type chỉ là metadata để client hiển thị điều khiển. Server vẫn phải validate request.
+**Thinking type validates data automatically.** Type is only metadata for client control rendering. The server must still validate requests.
 
-**Cố dùng kiểu Java để mô tả mọi input control.** Một trường String có thể là số điện thoại, mật khẩu hoặc văn bản nhiều dòng. Dùng `@InputType` khi suy luận mặc định không phù hợp.
+**Trying to use Java types to describe every input control.** A String field could be a phone number, password, or multi-line text. Use `@InputType` when default inference does not fit.
 
-**Dùng @Pattern để mong có type đặc biệt.** Pattern thường tạo metadata regex. Dùng `@InputType` để override input type.
+**Using @Pattern hoping for a special input type.** Pattern usually produces regex metadata. Use `@InputType` to override the input type.
 
-**Đưa nhãn giao diện vào DTO hoặc domain object.** Prompt và placeholder nên nằm trong resource bundle để có thể bản địa hóa mà không đổi hợp đồng dữ liệu.
+**Putting UI labels inside DTOs or domain objects.** Prompts and placeholders belong in resource bundles so they can be localized without changing the data contract.
 
-**Chỉ kiểm thử một locale.** Nếu API hỗ trợ nhiều ngôn ngữ, kiểm thử cả locale mặc định, locale được hỗ trợ và fallback.
+**Testing only one locale.** If the API supports multiple languages, test the default locale, supported locales, and fallback behavior.
 
-**Coi metadata HAL-FORMS là bắt buộc với mọi client.** Client có thể bỏ qua type hoặc prompt không hiểu. Server cần giữ validation và semantics request độc lập với giao diện.
+**Treating HAL-FORMS metadata as mandatory for all clients.** Clients may ignore unfamiliar types or prompts. The server should keep validation and request semantics independent of the UI.
 
-## Kết luận
+## Conclusion
 
-Trong HAL-FORMS, `prompt` là nhãn dành cho người dùng, còn `type` gợi ý loại input control phù hợp với một property. `name` vẫn là tên dữ liệu trong request; `placeholder` chỉ là gợi ý định dạng; `contentType` mới xác định media type của payload. Spring HATEOAS tạo prompt và type từ input model, validation metadata, kiểu Java và annotation tùy chỉnh.
+In HAL-FORMS, `prompt` is a user-facing label, while `type` suggests the appropriate input control for a property. `name` remains the data field name in the request; `placeholder` is only a format hint; `contentType` is what defines the payload media type. Spring HATEOAS generates prompt and type from input models, validation metadata, Java types, and custom annotations.
 
-Hãy dùng `rest-messages` để quản lý prompt và placeholder theo locale, dùng `@InputType` khi type suy ra không đúng ý nghĩa trường, và thiết kế DTO đầu vào riêng cho từng thao tác. Kiểm thử response HAL-FORMS với các locale và type khác nhau, đồng thời luôn xác thực dữ liệu ở server vì metadata giao diện không thay thế quy tắc nghiệp vụ.
+Use `rest-messages` to manage prompts and placeholders per locale, use `@InputType` when the inferred type does not match the field's semantics, and design separate input DTOs for each action. Test HAL-FORMS responses with different locales and types, and always validate data on the server because UI metadata never replaces business rules.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring HATEOAS Reference — Defining HAL-FORMS metadata and property prompts](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms).
 - [Spring HATEOAS 3.1.2 Javadoc — InputType](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/InputType.html).

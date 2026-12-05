@@ -1,50 +1,50 @@
-# Phối hợp tác vụ bằng thenCompose và thenCombine
+# Composing Tasks with thenCompose and thenCombine
 
-## 1. Khi một API cần nhiều truy vấn Cassandra
+## 1. When an API Requires Multiple Cassandra Queries
 
-Trong **Spring Data Cassandra**, ứng dụng Java thường truy cập Apache Cassandra bằng repository, `CassandraTemplate`, các câu CQL qua `CqlTemplate` hoặc trực tiếp bằng **Java Driver**. Ngoài API đồng bộ, Java Driver 4.x cung cấp `CqlSession.executeAsync(...)`, trả về `CompletionStage<AsyncResultSet>` để ứng dụng tiếp tục xử lý **khi Cassandra có kết quả** mà không cần chặn thread hiện tại để đợi I/O.
+In **Spring Data Cassandra**, Java applications commonly access Apache Cassandra via repositories, `CassandraTemplate`, CQL statements via `CqlTemplate`, or directly through the **Java Driver**. Alongside synchronous APIs, Java Driver 4.x provides `CqlSession.executeAsync(...)`, returning a `CompletionStage<AsyncResultSet>` so the application can continue processing **once Cassandra produces a result** without blocking the current thread waiting for I/O.
 
-Điều đó hữu ích với các endpoint phải phối hợp nhiều nguồn dữ liệu:
+This is useful for endpoints that coordinate multiple data sources:
 
-- Nhận `externalRef` từ API, tra ra `orderId`, rồi lấy chi tiết đơn: **truy vấn thứ hai phụ thuộc kết quả truy vấn thứ nhất**.
-- Có sẵn `orderId`, đồng thời đọc thông tin đơn và số lượt xem từ hai bảng: **hai truy vấn độc lập**, có thể chạy song song.
-- Tải một page sự kiện, rồi chỉ khi cần mới tải page tiếp theo: **bước tiếp theo phụ thuộc trạng thái page trước**.
-- Đọc nhiều read model, kết hợp thành DTO cho HTTP response nhưng vẫn phải tôn trọng **partition key, consistency và độ mới dữ liệu**.
+- Receive `externalRef` from the API, look up `orderId`, and then fetch order details: **the second query depends on the first query's result**.
+- Given an `orderId`, concurrently read order details and view counts from two tables: **two independent queries** that can run in parallel.
+- Load one page of events, then fetch the next page only if needed: **the next step depends on the previous page's state**.
+- Read multiple read models and combine them into an HTTP response DTO while still respecting **partition keys, consistency, and data freshness**.
 
-Ba phương thức Java thường bị nhầm:
+Three Java methods are frequently confused:
 
-| Phương thức | Hàm đầu vào | Kiểu kết quả | Khi nào dùng? |
+| Method | Input Function | Result Type | When to Use? |
 | --- | --- | --- | --- |
-| `thenApply(fn)` | `T -> U` | `CompletionStage<U>` | Biến đổi **giá trị** đã có, không khởi tạo tác vụ bất đồng bộ phụ thuộc |
-| `thenCompose(fn)` | `T -> CompletionStage<U>` | `CompletionStage<U>` | **Nối tuần tự**: chỉ có thể tạo tác vụ thứ hai sau khi biết kết quả thứ nhất |
-| `thenCombine(other, fn)` | `(T, U) -> V` | `CompletionStage<V>` | **Ghép hai tác vụ độc lập** đã được khởi chạy, khi cả hai có kết quả |
+| `thenApply(fn)` | `T -> U` | `CompletionStage<U>` | Transform an available **value** without starting a dependent async task |
+| `thenCompose(fn)` | `T -> CompletionStage<U>` | `CompletionStage<U>` | **Sequential chaining**: the second task can only be constructed after knowing the first result |
+| `thenCombine(other, fn)` | `(T, U) -> V` | `CompletionStage<V>` | **Combine two independent tasks** already started, once both have results |
 
 ```mermaid
 flowchart TD
-    A["Request"] --> B{"Quan hệ giữa hai truy vấn?"}
-    B -->|"Query B cần kết quả A"| C["thenCompose"]
-    B -->|"Đã biết khóa cho cả A và B"| D["thenCombine"]
-    B -->|"Chỉ mapping kết quả A"| E["thenApply"]
-    C --> F["A hoàn tất → bắt đầu B → mapping"]
-    D --> G["A và B chạy độc lập → ghép kết quả"]
-    E --> H["A hoàn tất → chuyển thành DTO"]
+    A["Request"] --> B{"Relationship between two queries?"}
+    B -->|"Query B needs A's result"| C["thenCompose"]
+    B -->|"Keys for both A and B already known"| D["thenCombine"]
+    B -->|"Only mapping A's result"| E["thenApply"]
+    C --> F["A completes → start B → map"]
+    D --> G["A and B run independently → combine results"]
+    E --> H["A completes → transform to DTO"]
 ```
 
-**Mục tiêu:** sử dụng đúng `thenCompose` và `thenCombine` với API asynchronous của Cassandra, tránh `CompletionStage<CompletionStage<T>>`, không blocking driver I/O threads, giới hạn số request in-flight, phân biệt kết quả không tìm thấy với lỗi, và kiểm thử những luồng phụ thuộc/phối hợp nhiều bảng.
+**Goal:** use `thenCompose` and `thenCombine` properly with Cassandra's asynchronous API, avoid `CompletionStage<CompletionStage<T>>`, never block driver I/O threads, bound in-flight requests, distinguish not-found results from errors, and test dependent/multi-table coordination flows.
 
-## 2. Phần chuẩn bị: thiết kế ba bảng theo truy vấn
+## 2. Setup: Query-Driven Design of Three Tables
 
-Ví dụ ứng dụng cần tra cứu đơn theo ID, tra ID từ mã bên ngoài và đọc thống kê lượt xem:
+Suppose the application needs to look up orders by ID, resolve an ID from an external reference, and read view count statistics:
 
 ```sql
--- Chỉ dùng SimpleStrategy/RF=1 cho môi trường học local một node.
+-- Use SimpleStrategy/RF=1 only for a single-node local learning environment.
 CREATE KEYSPACE IF NOT EXISTS shop_async
 WITH replication = {
     'class': 'SimpleStrategy',
     'replication_factor': 1
 };
 
--- Tra cứu chi tiết bằng primary key.
+-- Lookup details by primary key.
 CREATE TABLE IF NOT EXISTS shop_async.orders_by_id (
     order_id uuid PRIMARY KEY,
     customer_id uuid,
@@ -53,20 +53,20 @@ CREATE TABLE IF NOT EXISTS shop_async.orders_by_id (
     created_at timestamp
 );
 
--- Tra từ external reference tới ID.
+-- Lookup ID from external reference.
 CREATE TABLE IF NOT EXISTS shop_async.order_id_by_external_ref (
     external_ref text PRIMARY KEY,
     order_id uuid
 );
 
--- Số lượt xem là counter: bảng riêng, không trộn cột thường ngoài PK.
+-- View count is a counter: separate table, do not mix regular columns outside PK.
 CREATE TABLE IF NOT EXISTS shop_async.order_views_by_id (
     order_id uuid PRIMARY KEY,
     view_count counter
 );
 ```
 
-Seed dữ liệu:
+Seed data:
 
 ```sql
 INSERT INTO shop_async.orders_by_id
@@ -91,7 +91,7 @@ SET view_count = view_count + 5
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Ba bảng có **đường đọc theo primary key rõ ràng**:
+All three tables have **explicit primary-key read paths**:
 
 ```sql
 SELECT order_id
@@ -107,21 +107,21 @@ FROM shop_async.order_views_by_id
 WHERE order_id = ?;
 ```
 
-**Bất đồng bộ không làm một CQL sai trở nên hiệu quả.** Nếu thay query bằng `SELECT ... WHERE status='PAID'` trên bảng chỉ có partition key `order_id`, câu lệnh vẫn cần một đường truy cập được hỗ trợ (bảng theo truy vấn/index thích hợp), không thể chữa bằng `thenCompose` hoặc `thenCombine`.
+**Asynchronous execution does not make a bad CQL query efficient.** If you change a query to `SELECT ... WHERE status='PAID'` on a table whose only partition key is `order_id`, the statement still needs a supported access path (a query-specific table or suitable index)—neither `thenCompose` nor `thenCombine` can fix that.
 
-Các bảng là **read models độc lập**; một request ghép dữ liệu từ nhiều bảng không tự nhận snapshot ACID toàn hệ thống. Ví dụ total_amount có thể mới hơn giá trị thống kê, hoặc bảng lookup đã được ghi nhưng bảng chính chưa đồng bộ vì quy trình ghi bị lỗi.
+These tables are **independent read models**; a request combining data from multiple tables does not automatically receive a system-wide ACID snapshot. For instance, `total_amount` may be fresher than statistics, or a lookup table may be written while the main table lags behind due to a write failure.
 
-## 3. Từ `CqlSession.executeAsync` đến `CompletionStage`
+## 3. From `CqlSession.executeAsync` to `CompletionStage`
 
-Trong Java Driver 4.x:
+In Java Driver 4.x:
 
 ```java
 CompletionStage<AsyncResultSet> stage = session.executeAsync(boundStatement);
 ```
 
-Lời gọi này **trả về trước khi toàn bộ I/O hoàn tất**. Một callback có thể đọc `AsyncResultSet.one()` hoặc duyệt `currentPage()` sau khi stage hoàn tất. Nếu có nhiều page, `fetchNextPage()` trả **một `CompletionStage<AsyncResultSet>` khác**.
+This call **returns before all I/O finishes**. A callback can read `AsyncResultSet.one()` or iterate `currentPage()` once the stage completes. If more pages exist, `fetchNextPage()` returns **another `CompletionStage<AsyncResultSet>`**.
 
-Các kiểu chủ đạo:
+Core types:
 
 ```text
 CqlSession
@@ -130,32 +130,32 @@ CqlSession
 CompletionStage<AsyncResultSet>
       ↓ thenApply(...)
 CompletionStage<Optional<Order>>
-      ↓ thenCompose(...) hoặc thenCombine(...)
+      ↓ thenCompose(...) or thenCombine(...)
 CompletionStage<DTO>
 ```
 
-`CompletionStage<T>` biểu diễn **kết quả sẽ có sau** của một tác vụ. `CompletableFuture<T>` là một implementation phổ biến có thêm các phương thức tạo/hoàn tất/hủy và tiện ích `allOf`. Khi thiết kế adapter persistence, ưu tiên khai báo return type **`CompletionStage<T>`** nếu caller chỉ cần phối hợp; dùng `CompletableFuture<T>` khi phải giao tiếp với API yêu cầu kiểu cụ thể.
+`CompletionStage<T>` represents **the eventual result** of a task. `CompletableFuture<T>` is a common implementation adding factory/completion/cancellation methods and utilities like `allOf`. When designing persistence adapters, prefer declaring return types as **`CompletionStage<T>`** if callers only need to compose; use `CompletableFuture<T>` when interfacing with APIs requiring the concrete class.
 
-### 3.1. Chuẩn bị statement một lần
+### 3.1. Prepare Statements Once
 
-Không prepare lại mỗi request:
+Do not re-prepare on every request:
 
 ```java
-// Không nên đặt trong mỗi lượt HTTP:
+// Do not place this inside every HTTP request:
 PreparedStatement ps = session.prepare(
     "SELECT status FROM shop_async.orders_by_id WHERE order_id = ?"
 );
 ```
 
-Tốt hơn, tạo prepared statement khi adapter được khởi tạo hoặc dùng một cơ chế cache có kiểm soát, rồi `bind` giá trị của từng request. `CqlSession` là tài nguyên dùng chung được Spring quản lý; không tự tạo/đóng session ở mỗi lần gọi.
+Instead, create prepared statements when the adapter initializes or use a controlled cache, then `bind` values per request. `CqlSession` is a shared Spring-managed resource; never create/close a session per call.
 
-**Lưu ý:** `session.prepare(...)` là một thao tác **đồng bộ** tại thời điểm khởi tạo bean. Ví dụ dưới đây chấp nhận việc đó ở bootstrap, không có nghĩa toàn bộ vòng đời ứng dụng hoàn toàn non-blocking. Nếu bootstrap cần phi đồng bộ, Java Driver cũng có `prepareAsync(...)`, nhưng phải phối hợp startup/readiness đúng cách.
+**Note:** `session.prepare(...)` is a **synchronous** operation during bean initialization. The examples below accept that during bootstrap, which does not imply the entire application lifecycle is purely non-blocking. If bootstrap must be async, the Java Driver also offers `prepareAsync(...)`, though startup/readiness coordination is required.
 
-## 4. Adapter bất đồng bộ đầy đủ với Spring và Java Driver
+## 4. Complete Asynchronous Adapter with Spring and the Java Driver
 
-Ví dụ sau dùng Java 17+, Spring Boot và Java Driver 4.x. `CqlSession` được Spring cấu hình cho keyspace `shop_async` hoặc sử dụng tên bảng đầy đủ như trong CQL.
+The following example uses Java 17+, Spring Boot, and Java Driver 4.x. `CqlSession` is configured by Spring for the `shop_async` keyspace or uses fully qualified table names as in the CQL.
 
-### 4.1. Các record của tầng đọc
+### 4.1. Read-Layer Records
 
 ```java
 import java.math.BigDecimal;
@@ -176,9 +176,9 @@ public record OrderOverview(
 ) {}
 ```
 
-Các record dùng để **trả dữ liệu đọc**, không phải entity mà repository sẽ `save` lại. Với bảng chứa các field nullable, cần thiết kế nullability cho record phù hợp yêu cầu API.
+These records are for **returning read data**, not entities to be passed to repository `save`. For tables with nullable fields, design record nullability to match API contracts.
 
-### 4.2. Triển khai `AsyncOrderReader`
+### 4.2. Implementing `AsyncOrderReader`
 
 ```java
 import java.util.Optional;
@@ -263,8 +263,8 @@ public class AsyncOrderReader {
                 return Optional.empty();
             }
 
-            // Counter chưa được ghi có thể chưa có cell sống;
-            // chính sách view-count của ứng dụng coi thiếu là 0.
+            // An unwritten counter may not yet have a live cell;
+            // the application's view-count policy treats missing as 0.
             long count = row.isNull("view_count")
                 ? 0L
                 : row.getLong("view_count");
@@ -275,20 +275,20 @@ public class AsyncOrderReader {
 }
 ```
 
-**Những đặc điểm quan trọng:**
+**Important characteristics:**
 
-1. `executeAsync` được gọi trên **cùng `CqlSession` dùng chung**.
-2. Mỗi truy vấn có một **prepared CQL shape cố định**, và mỗi request dùng `bind` riêng.
-3. `thenApply` chỉ chuyển `Row` thành object, không tạo thêm lượt truy cập database.
-4. `Row == null` nghĩa là không tìm thấy hàng ở câu query đó; khác với một cell được chọn nhưng trả `null`.
-5. Counter không có giá trị sống được hiển thị là `0` **theo quy tắc của ứng dụng trong ví dụ**, không suy rằng Cassandra đã lưu cell số 0.
-6. Mọi query đều định vị **partition key**, không trông chờ `ALLOW FILTERING`.
+1. `executeAsync` is called on the **same shared `CqlSession`**.
+2. Each query has a **fixed prepared CQL shape**, and each request binds its own values.
+3. `thenApply` only maps a `Row` to an object without issuing another database call.
+4. `Row == null` means no row matched that query; this differs from a selected column cell returning `null`.
+5. Counters with no live value are displayed as `0` **by this example's application rule**, not by assuming Cassandra stored a 0 cell.
+6. Every query targets the **partition key**, never relying on `ALLOW FILTERING`.
 
-Nếu class sử dụng keyspace mặc định thay vì prefix đầy đủ, phải xác nhận cấu hình `spring.cassandra.keyspace-name` và `spring.cassandra.local-datacenter` trùng môi trường thật. Với production nhiều replica, consistency, timeout và execution profile phải được cấu hình theo workload.
+If the class relies on a default keyspace instead of fully qualified names, verify that `spring.cassandra.keyspace-name` and `spring.cassandra.local-datacenter` match the real environment. For multi-replica production clusters, configure consistency, timeouts, and execution profiles for the workload.
 
-## 5. `thenApply`: chuyển đổi một giá trị, không bắt đầu truy vấn phụ thuộc
+## 5. `thenApply`: Transform a Value, Do Not Start a Dependent Query
 
-Nhìn lại:
+Look again:
 
 ```java
 return session.executeAsync(bound).thenApply(result -> {
@@ -298,23 +298,23 @@ return session.executeAsync(bound).thenApply(result -> {
 });
 ```
 
-Hàm truyền cho `thenApply` nhận `AsyncResultSet` và **trả ra một giá trị** `Optional<String>`.
+The function passed to `thenApply` takes an `AsyncResultSet` and **returns a value** `Optional<String>`.
 
-Nếu chỉ cần kiểm tra trạng thái hiển thị:
+If you only need a display status:
 
 ```java
 CompletionStage<String> label = reader.findOrderById(orderId)
     .thenApply(maybeOrder -> maybeOrder
         .map(OrderDetail::status)
-        .orElse("Không tìm thấy đơn"));
+        .orElse("Order not found"));
 ```
 
-`thenApply` thích hợp cho những biến đổi nhanh: ánh xạ row, kiểm tra `Optional`, tạo DTO nhỏ, định dạng một nhãn. Nó **không nhất thiết thực thi callback trên một thread pool mới**. Callback không có hậu tố `Async` có thể chạy trên thread vừa hoàn tất stage, bao gồm thread liên quan tới callback của driver.
+`thenApply` suits fast transformations: mapping rows, inspecting `Optional`, constructing small DTOs, formatting a label. It **does not necessarily execute the callback on a new thread pool**. Callbacks without the `Async` suffix may run on the thread that completed the stage, including driver callback threads.
 
-### Phản mẫu: `thenApply` trả thêm một Future
+### Anti-Pattern: `thenApply` Returning Another Future
 
 ```java
-// Chạy được về mặt kiểu, nhưng tạo nested stage khó dùng.
+// Compiles cleanly, but creates an awkward nested stage.
 CompletionStage<CompletionStage<Optional<OrderDetail>>> nested =
     reader.findOrderIdByExternalRef(ref).thenApply(maybeId ->
         maybeId
@@ -327,15 +327,15 @@ CompletionStage<CompletionStage<Optional<OrderDetail>>> nested =
     );
 ```
 
-Kiểu `CompletionStage<CompletionStage<T>>` có nghĩa **tác vụ bên ngoài hoàn tất vẫn chưa có kết quả cuối**; caller còn phải giải quyết tác vụ bên trong. Nếu callback sinh một Future/stage mới và kết quả cuối phụ thuộc vào nó, hãy dùng `thenCompose`.
+The type `CompletionStage<CompletionStage<T>>` means **when the outer task finishes, the final result is still not ready**; callers still have to unwrap the inner task. Whenever a callback produces a new Future/stage that the final result depends on, use `thenCompose`.
 
-## 6. `thenCompose`: nối hai truy vấn khi truy vấn sau cần kết quả trước
+## 6. `thenCompose`: Chaining Two Queries When the Second Needs the First's Result
 
-Use case: người dùng chỉ biết `externalRef`. Ta phải:
+Use case: the user only knows `externalRef`. We must:
 
-1. Tra `order_id_by_external_ref` theo khóa `external_ref`.
-2. Khi có `orderId`, mới có đủ khóa để đọc `orders_by_id`.
-3. Nếu không có mã tham chiếu, không phát truy vấn thứ hai.
+1. Query `order_id_by_external_ref` by `external_ref`.
+2. Once `orderId` arrives, we have the key needed to read `orders_by_id`.
+3. If the reference does not exist, do not issue the second query.
 
 ```mermaid
 sequenceDiagram
@@ -346,10 +346,10 @@ sequenceDiagram
     IDX-->>API: orderId
     API->>ORDER: SELECT ... WHERE order_id=?
     ORDER-->>API: OrderDetail
-    Note over API: thenCompose nối hai CompletionStage
+    Note over API: thenCompose chains the two CompletionStages
 ```
 
-### 6.1. Code sử dụng `thenCompose`
+### 6.1. Code Using `thenCompose`
 
 ```java
 import java.util.Optional;
@@ -367,22 +367,22 @@ public CompletionStage<Optional<OrderDetail>> findByExternalRef(String ref) {
 }
 ```
 
-Trong đoạn code:
+In this code:
 
-- Stage thứ nhất có kiểu `CompletionStage<Optional<UUID>>`.
-- Function đưa vào `thenCompose` có kiểu **`Optional<UUID> -> CompletionStage<Optional<OrderDetail>>`**.
-- Khi mã không tồn tại, `completedFuture(Optional.empty())` trả một stage **đã hoàn tất**, không gọi Cassandra thêm.
-- Khi mã tồn tại, `reader.findOrderById(...)` tạo tác vụ async thứ hai.
-- Toàn bộ method có kiểu **`CompletionStage<Optional<OrderDetail>>`**, không lồng hai stage.
+- The first stage has type `CompletionStage<Optional<UUID>>`.
+- The function passed to `thenCompose` has type **`Optional<UUID> -> CompletionStage<Optional<OrderDetail>>`**.
+- When the reference does not exist, `completedFuture(Optional.empty())` returns an **already-completed** stage without hitting Cassandra again.
+- When it does exist, `reader.findOrderById(...)` launches the second async task.
+- The entire method has type **`CompletionStage<Optional<OrderDetail>>`**, with no nested stages.
 
-**Tính tuần tự là yêu cầu dữ liệu, không phải giới hạn của Future:** không thể bắt đầu query thứ hai sớm hơn khi chưa biết `orderId`. Không dùng `thenCombine` để ép chạy song song hai tác vụ nếu truy vấn sau phụ thuộc kết quả truy vấn trước.
+**Sequentiality is a data dependency, not a Future limitation:** you cannot start the second query earlier without knowing `orderId`. Never try to force parallel execution with `thenCombine` if the second query depends on the first's output.
 
-### 6.2. Cẩn thận với null và exceptional completion
+### 6.2. Watch Out for Nulls and Exceptional Completion
 
-Hàm trả cho `thenCompose` phải trả một `CompletionStage` **không null**. Nếu viết:
+The function given to `thenCompose` must return a **non-null** `CompletionStage`. If you write:
 
 ```java
-// Sai: nhánh không tìm thấy trả null thay vì CompletionStage.
+// Wrong: the not-found branch returns null instead of a CompletionStage.
 return reader.findOrderIdByExternalRef(ref)
     .thenCompose(maybeId -> maybeId.isPresent()
         ? reader.findOrderById(maybeId.get())
@@ -390,47 +390,47 @@ return reader.findOrderIdByExternalRef(ref)
     );
 ```
 
-thì callback gây lỗi khi rơi vào nhánh null. Dùng `CompletableFuture.completedFuture(Optional.empty())` hoặc `CompletableFuture.failedFuture(...)` tùy ngữ nghĩa:
+then the callback throws when hitting the null branch. Use `CompletableFuture.completedFuture(Optional.empty())` or `CompletableFuture.failedFuture(...)` according to semantics:
 
-- **Không có hàng:** giá trị thông thường `Optional.empty()`.
-- **Lỗi Cassandra, không đủ replica, timeout:** hoàn tất stage **exceptionally**; không được biến tất cả thành “không tìm thấy đơn”.
+- **No row found:** normal value `Optional.empty()`.
+- **Cassandra error, insufficient replicas, timeout:** complete the stage **exceptionally**; never collapse all failures into “order not found”.
 
-Nếu truy vấn thứ nhất bị lỗi, callback `thenCompose` **không chạy** và stage cuối báo lỗi. Nếu truy vấn thứ hai lỗi, lỗi đó cũng lan tới stage cuối; ứng dụng xử lý ở HTTP/service boundary.
+If the first query fails, the `thenCompose` callback **does not run** and the final stage reports the failure. If the second query fails, that failure also propagates to the final stage; the application handles it at the HTTP/service boundary.
 
-### 6.3. `thenCompose` không tạo transaction
+### 6.3. `thenCompose` Does Not Create a Transaction
 
-Hai query có thể cách nhau một khoảng thời gian đáng kể:
+Significant time can elapse between the two queries:
 
 ```text
 t0: externalRef PAY-001 -> orderId A
-t1: ứng dụng đọc orderId A
-t2: một service khác sửa/xóa order A
-t3: ứng dụng SELECT orders_by_id(A)
+t1: application reads orderId A
+t2: another service modifies/deletes order A
+t3: application runs SELECT orders_by_id(A)
 ```
 
-Kết quả có thể là `Optional.empty()` ở bước thứ hai. `thenCompose` chỉ **phối hợp thời điểm khởi chạy**; nó không khóa hai bảng, không tạo snapshot nhất quán và không giữ connection transaction giữa hai câu CQL.
+The second step may return `Optional.empty()`. `thenCompose` only **coordinates launch timing**; it does not lock both tables, create a consistent snapshot, or hold a transactional connection across two CQL statements.
 
-Nếu bảng lookup là read model có thể trễ, application service cần quyết định fallback/retry/reconciliation theo nghiệp vụ; không kỳ vọng việc chaining futures tự giải quyết vấn đề.
+If the lookup table is an eventually consistent read model, the application service must decide fallback/retry/reconciliation per business rules; do not expect future chaining alone to solve this.
 
-## 7. `thenCombine`: ghép hai truy vấn thực sự độc lập
+## 7. `thenCombine`: Combining Two Truly Independent Queries
 
-Use case: API đã nhận `orderId` và muốn trả:
+Use case: the API already received `orderId` and wants to return:
 
-- Chi tiết đơn từ `orders_by_id`.
-- Số lượt xem từ `order_views_by_id`.
+- Order details from `orders_by_id`.
+- View count from `order_views_by_id`.
 
-Hai câu query **đều đã đủ primary key ngay từ đầu**, vì vậy có thể phát cả hai trước khi đợi kết quả:
+Both queries **already have their full primary keys upfront**, so both can be launched before waiting for either result:
 
 ```mermaid
 flowchart LR
-    A["orderId từ request"] --> B["findOrderById(orderId)"]
+    A["orderId from request"] --> B["findOrderById(orderId)"]
     A --> C["findViewsById(orderId)"]
     B --> D["thenCombine"]
     C --> D
     D --> E["OrderOverview DTO"]
 ```
 
-### 7.1. Code `thenCombine`
+### 7.1. `thenCombine` Code
 
 ```java
 import java.util.Optional;
@@ -448,7 +448,7 @@ public CompletionStage<Optional<OrderOverview>> overview(UUID orderId) {
         (maybeOrder, maybeViews) -> maybeOrder.map(order -> {
             long views = maybeViews
                 .map(OrderViewCount::count)
-                .orElse(0L); // Thiếu hàng counter -> hiển thị 0.
+                .orElse(0L); // Missing counter row -> display 0.
 
             return new OrderOverview(order, views);
         })
@@ -456,19 +456,19 @@ public CompletionStage<Optional<OrderOverview>> overview(UUID orderId) {
 }
 ```
 
-**Hai truy vấn đã được khởi chạy** ở hai dòng gọi `reader...` phía trên. `thenCombine` không phải phương thức tự tạo network concurrency; nó **chờ cả hai stage có kết quả thông thường** rồi kết hợp bằng một hàm.
+**Both queries have already started** on the two `reader...` lines above. `thenCombine` is not what creates network concurrency; it **waits for both stages to produce normal results** and merges them with a function.
 
-Chi tiết:
+Details:
 
-- Nếu không có đơn hàng, kết quả cuối là `Optional.empty()` dù số lượt xem có tồn tại.
-- Nếu không có hàng counter, ví dụ áp dụng quy tắc **hiển thị 0**.
-- Nếu một query báo lỗi, không coi nó giống `Optional.empty()`; stage kết hợp sẽ hoàn tất exceptionally.
-- Có thể xuất hiện **thời điểm dữ liệu khác nhau** giữa hai bảng; `OrderOverview` không phải một snapshot ACID.
-- Khi không có đơn, truy vấn metrics đã được gửi và có thể là chi phí thừa. Đó là **trade-off của việc chạy độc lập**; nếu nhiều ID không tồn tại, cân nhắc `thenCompose` để chỉ đọc metrics sau khi xác nhận có order.
+- If the order does not exist, the final result is `Optional.empty()` even if view counts exist.
+- If the counter row is missing, this example applies the rule **display 0**.
+- If either query errors, do not treat it like `Optional.empty()`; the combined stage completes exceptionally.
+- **Data timestamps may differ** between the two tables; `OrderOverview` is not an ACID snapshot.
+- When no order exists, the metrics query was still sent and may be wasted work. That is the **trade-off of independent execution**; if many IDs do not exist, consider `thenCompose` to read metrics only after confirming the order exists.
 
-### 7.2. `thenCombine` không tự sắp thứ tự kết quả
+### 7.2. `thenCombine` Does Not Depend on Completion Order
 
-Hai truy vấn có thể hoàn thành theo bất kỳ thứ tự nào:
+The two queries may complete in either order:
 
 ```text
 Order query:   ────────────────●
@@ -476,12 +476,12 @@ View query:    ───────●
 Combine:                       ───●
 ```
 
-Hàm `(maybeOrder, maybeViews) -> ...` luôn nhận đối số thứ nhất từ `orderStage`, đối số thứ hai từ `viewsStage`, **không phụ thuộc stage nào trả trước**. Callback chỉ chạy khi đủ dữ liệu cần kết hợp.
+The lambda `(maybeOrder, maybeViews) -> ...` always receives its first argument from `orderStage` and its second from `viewsStage`, **regardless of which stage returns first**. The callback runs only once both inputs are ready.
 
-### 7.3. Một lỗi phổ biến: tạo stage thứ hai bên trong callback
+### 7.3. Common Mistake: Creating the Second Stage Inside a Callback
 
 ```java
-// Đây là truy vấn PHỤ THUỘC, không phải hai tác vụ chạy song song.
+// This is a DEPENDENT query sequence, not two parallel tasks.
 return reader.findOrderById(id).thenCompose(maybeOrder ->
     reader.findViewsById(id).thenApply(maybeViews -> {
         // ...
@@ -490,49 +490,49 @@ return reader.findOrderById(id).thenCompose(maybeOrder ->
 );
 ```
 
-Đoạn trên trì hoãn việc đọc metrics **đến sau khi** order hoàn tất, dù có sẵn `id` từ đầu. Nếu dữ liệu độc lập và cần cả hai, dùng `thenCombine` có thể giảm **critical-path latency**. Nhưng nếu muốn tránh đọc metrics cho order không tồn tại, kiểu tuần tự có thể tốt hơn.
+This delays the metrics read **until after** the order read finishes, even though `id` was known upfront. When data is independent and both are needed, `thenCombine` can reduce **critical-path latency**. Conversely, if you want to avoid querying metrics for non-existent orders, sequential execution may be better.
 
-## 8. So sánh bằng sơ đồ thời gian và chi phí
+## 8. Comparing Timing Diagrams and Cost
 
-Giả sử `A` mất 20 ms, `B` mất 40 ms, bỏ qua overhead và contention:
+Assume `A` takes 20 ms and `B` takes 40 ms, ignoring overhead and contention:
 
 ```text
-thenCompose (B cần kết quả A):
+thenCompose (B needs A's result):
   A:  [------ 20 ms ------]
   B:                     [----------- 40 ms -----------]
-  tổng critical path ≈ 60 ms
+  total critical path ≈ 60 ms
 
-thenCombine (A và B độc lập):
+thenCombine (A and B are independent):
   A:  [------ 20 ms ------]
   B:  [----------- 40 ms -----------]
-  tổng critical path ≈ 40 ms
+  total critical path ≈ 40 ms
 ```
 
-Các con số chỉ là ví dụ lý thuyết, **không phải benchmark Cassandra**. Khi chạy thực tế, RPC overhead, scheduling, số connection in-flight, coordinator, replica, consistency level, partition hotspot và server load đều có thể thay đổi.
+These numbers are theoretical illustrations, **not a Cassandra benchmark**. In real runs, RPC overhead, scheduling, in-flight connections, coordinators, replicas, consistency levels, partition hotspots, and server load all vary.
 
-| Tiêu chí | `thenCompose` | `thenCombine` |
+| Criterion | `thenCompose` | `thenCombine` |
 | --- | --- | --- |
-| Query B cần dữ liệu A? | **Có thể có** | **Không nên** |
-| Khi nào bắt đầu B? | Sau khi A hoàn tất và callback được gọi | Khi code tạo `stageB`, thường ngay từ đầu |
-| Latency critical path | Thường xấp xỉ A + B nếu tuần tự | Thường xấp xỉ `max(A, B)` nếu thực sự song song |
-| Tải đồng thời lên cluster | Có thể thấp hơn | Có thể cao hơn |
-| Có thể bỏ B khi A không có dữ liệu? | Dễ dàng | B đã khởi chạy, không tự dừng |
-| Có bảo đảm snapshot xuyên bảng? | **Không** | **Không** |
-| Có bảo đảm thứ tự kết quả không? | B luôn bắt đầu sau A | Kết hợp theo vị trí stage, không theo thời gian trả |
+| Does Query B need A's data? | **Potentially yes** | **Should not** |
+| When does B start? | After A completes and its callback runs | When code creates `stageB`, usually upfront |
+| Critical-path latency | Roughly A + B if sequential | Roughly `max(A, B)` if truly parallel |
+| Concurrent load on cluster | Potentially lower | Potentially higher |
+| Can B be skipped if A has no data? | Easily | B has already started; does not auto-cancel |
+| Cross-table snapshot guaranteed? | **No** | **No** |
+| Result ordering guaranteed? | B always starts after A | Combined by stage position, not arrival time |
 
-**Latency thấp hơn không đồng nghĩa tổng tải thấp hơn.** `thenCombine` có thể tạo hai request in-flight cho mỗi HTTP request. Nếu service nhận 10.000 request/s, việc tăng fan-out mà không có giới hạn có thể làm cluster nghẽn và **p99 tệ hơn** dù latency nhỏ ở bài test một người dùng.
+**Lower latency does not mean lower total load.** `thenCombine` can generate two in-flight requests per HTTP request. If a service handles 10,000 req/s, increasing fan-out without limits can saturate the cluster and **worsen p99** despite lower latency in a single-user test.
 
-## 9. Kết hợp chuỗi nhiều bước: `thenCompose` và `thenCombine` cùng nhau
+## 9. Multi-Step Pipelines: `thenCompose` and `thenCombine` Together
 
-Một use case phức tạp hơn: đầu vào là `externalRef`; sau khi tra được `orderId`, cần song song đọc order và metrics.
+A more complex use case: the input is `externalRef`; after resolving `orderId`, fetch order details and metrics in parallel.
 
 ```mermaid
 flowchart TD
     A["externalRef"] --> B["findOrderIdByExternalRef"]
-    B --> C{"Có orderId?"}
-    C -->|"Không"| D["Optional.empty"]
-    C -->|"Có"| E["findOrderById(orderId)"]
-    C -->|"Có"| F["findViewsById(orderId)"]
+    B --> C{"orderId found?"}
+    C -->|"No"| D["Optional.empty"]
+    C -->|"Yes"| E["findOrderById(orderId)"]
+    C -->|"Yes"| F["findViewsById(orderId)"]
     E --> G["thenCombine"]
     F --> G
     G --> H["OrderOverview"]
@@ -556,31 +556,31 @@ public CompletionStage<Optional<OrderOverview>> overviewByRef(String ref) {
 }
 ```
 
-`this::overview` là method ở phần 7, tự khởi chạy hai đọc độc lập và `thenCombine`. Như vậy:
+`this::overview` is the method from section 7, which launches two independent reads and calls `thenCombine`. Thus:
 
-1. `thenCompose` nối **lookup ID → đọc dữ liệu theo ID**.
-2. Khi đã có ID, `thenCombine` phối hợp **hai lượt đọc độc lập**.
-3. Đầu ra vẫn là một `CompletionStage<Optional<OrderOverview>>` phẳng.
+1. `thenCompose` chains **ID lookup → read data by ID**.
+2. Once the ID is known, `thenCombine` coordinates **two independent reads**.
+3. The output remains a flat `CompletionStage<Optional<OrderOverview>>`.
 
-Đây là mẫu phối hợp phổ biến khi một API có **dependency graph** gồm cả nhánh tuần tự và song song. Thiết kế luồng bằng cách vẽ **khóa nào có sẵn ở bước nào** trước khi chọn hàm CompletableFuture.
+This is a common composition pattern whenever an API has a **dependency graph** containing both sequential and parallel branches. Design the flow by mapping **which keys are available at which step** before picking CompletableFuture operators.
 
-## 10. Xử lý exception mà không biến lỗi thành “không có dữ liệu”
+## 10. Handling Exceptions Without Turning Errors into “Not Found”
 
-Các stage có hai dạng hoàn tất chính:
+Stages have two primary completion states:
 
-- **Hoàn tất bình thường:** chứa `Optional<OrderDetail>` có hoặc không có giá trị.
-- **Hoàn tất exceptionally:** ví dụ Cassandra timeout, `Unavailable`, lỗi mapping/driver hoặc callback Java ném exception.
+- **Normal completion:** contains `Optional<OrderDetail>`, present or empty.
+- **Exceptional completion:** e.g., Cassandra timeout, `Unavailable`, mapping/driver error, or a Java callback throwing an exception.
 
-Nếu `thenCompose` nhận một stage lỗi, callback tạo query kế tiếp không chạy. Nếu `thenCombine` có một nhánh lỗi, stage kết quả cũng không thể tạo DTO bình thường từ hai giá trị; nhánh còn lại **không tự được hủy** và có thể tiếp tục chạy.
+If `thenCompose` receives a failed stage, the callback creating the next query does not run. If one branch of `thenCombine` fails, the combined stage cannot produce a normal DTO from two values either; the other branch **is not automatically cancelled** and may continue running.
 
-### 10.1. `whenComplete` để quan sát, không mặc nhiên phục hồi
+### 10.1. `whenComplete` to Observe, Not Silently Recover
 
 ```java
 CompletionStage<Optional<OrderOverview>> stage = overview(orderId);
 
 return stage.whenComplete((value, error) -> {
     if (error != null) {
-        // Ghi metric/log gọn, không blocking, không lộ dữ liệu nhạy cảm.
+        // Record compact metrics/logs; non-blocking; never expose sensitive data.
         metrics.recordFailure("order-overview");
     } else {
         metrics.recordSuccess("order-overview");
@@ -588,11 +588,11 @@ return stage.whenComplete((value, error) -> {
 });
 ```
 
-Trong ví dụ, `metrics` là dependency quan sát được inject vào service. `whenComplete` thích hợp với side effect quan sát **ngắn và an toàn**. Nếu callback ném exception mới, nó có thể làm stage phụ thuộc kết thúc khác dự tính; không nên đặt logic phức tạp hoặc blocking I/O ở đây.
+Here `metrics` is an observability dependency injected into the service. `whenComplete` fits **brief, safe** observation side effects. If the callback throws a new exception, it can cause the dependent stage to finish differently than expected; avoid complex logic or blocking I/O here.
 
-### 10.2. `handle`/`exceptionally` phải có chính sách rõ
+### 10.2. `handle`/`exceptionally` Require Clear Policies
 
-Giả sử dashboard chấp nhận **số lượt xem không khả dụng**, nhưng không chấp nhận thiếu dữ liệu đơn. Có thể xử lý riêng nhánh metrics:
+Suppose a dashboard tolerates **unavailable view counts**, but never missing order data. You can handle the metrics branch separately:
 
 ```java
 public record ViewDisplay(boolean available, Long count) {
@@ -605,7 +605,7 @@ CompletionStage<ViewDisplay> viewsForDashboard =
     reader.findViewsById(orderId)
         .handle((maybeViews, error) -> {
             if (error != null) {
-                // Tăng metric degraded-read; không tự coi lỗi là count=0.
+                // Increment degraded-read metric; never treat error as count=0.
                 return ViewDisplay.unavailable();
             }
             long count = maybeViews
@@ -615,20 +615,20 @@ CompletionStage<ViewDisplay> viewsForDashboard =
         });
 ```
 
-Giờ UI có thể hiện “chưa tải được số lượt xem” thay vì số **0 sai**. Tuy nhiên:
+Now the UI can display “view count temporarily unavailable” instead of a **false 0**. However:
 
-- Chỉ dùng fallback này cho trường **không thiết yếu** theo hợp đồng sản phẩm.
-- Đối với thanh toán, trạng thái đơn, quyền truy cập hoặc tồn kho, không được che lỗi Cassandra bằng giá trị mặc định tùy ý.
-- Cần ghi metric cảnh báo và có cơ chế phục hồi; degraded response không thay thế vận hành cluster.
-- `handle` chạy cả trên thành công và thất bại, nên logic phân loại phải chính xác.
+- Apply such fallbacks only to **non-essential** fields per product contract.
+- For payments, order status, access control, or inventory, never mask Cassandra errors with arbitrary defaults.
+- Emit alert metrics and build recovery mechanisms; degraded responses do not replace cluster operations.
+- `handle` executes on both success and failure, so classification logic must be exact.
 
-### 10.3. Không dùng `.join()` hoặc `.get()` trong callback
+### 10.3. Never Call `.join()` or `.get()` Inside Callbacks
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 return reader.findOrderById(id).thenApply(maybeOrder -> {
-    // Không blocking thread hoàn tất stage để đợi một request mới.
+    // Never block the stage-completion thread waiting on another request.
     var views = reader.findViewsById(id)
         .toCompletableFuture()
         .join();
@@ -636,19 +636,19 @@ return reader.findOrderById(id).thenApply(maybeOrder -> {
 });
 ```
 
-Callback này có thể được gọi trên thread xử lý hoàn tất request của driver. `.join()` chặn thread cho tới khi request metrics hoàn tất, gây nghẽn hoặc deadlock trong một số cách cấu hình callback/executor. Hãy dùng **`thenCompose` hoặc `thenCombine`** để diễn đạt dependency thay vì khóa thread.
+This callback may run on the driver thread completing the request. `.join()` blocks that thread until the metrics request finishes, causing bottlenecks or deadlocks under certain callback/executor configurations. Use **`thenCompose` or `thenCombine`** to express dependencies instead of locking threads.
 
-## 11. Thread thực thi callback: không chặn driver I/O
+## 11. Callback Execution Threads: Never Block Driver I/O
 
-Các method `thenApply`, `thenCompose`, `thenCombine` **không có hậu tố `Async`**. Hàm callback có thể chạy trên thread đã hoàn tất stage hoặc thread trực tiếp hoàn tất future; không nên giả định nó tự tạo worker thread của Spring.
+Methods `thenApply`, `thenCompose`, and `thenCombine` **lack the `Async` suffix**. Callback functions may execute on the thread that completed the stage or the thread completing the future directly; never assume they automatically spawn a Spring worker thread.
 
-Vì thế:
+Accordingly:
 
-- **Phù hợp trong callback nhẹ:** đọc `Row`, tạo DTO nhỏ, kiểm tra `Optional`, cộng vài số đơn giản.
-- **Không phù hợp:** gọi HTTP sync, `Thread.sleep`, đọc file dung lượng lớn, serialize payload khổng lồ, xử lý CPU nặng, gọi `future.join()` đợi Cassandra.
-- Với tác vụ CPU nặng thật sự, dùng `thenApplyAsync(..., executor)` hoặc `thenCombineAsync(..., executor)` với **executor do ứng dụng quản lý và giới hạn hàng đợi**.
+- **Suitable for lightweight callbacks:** reading a `Row`, creating a small DTO, checking `Optional`, simple arithmetic.
+- **Unsuitable:** synchronous HTTP calls, `Thread.sleep`, reading large files, serializing huge payloads, heavy CPU work, calling `future.join()` waiting on Cassandra.
+- For genuinely heavy CPU tasks, use `thenApplyAsync(..., executor)` or `thenCombineAsync(..., executor)` with an **application-managed executor having bounded queues**.
 
-Ví dụ đưa phép tính nặng sang executor riêng:
+Example offloading heavy computation to a dedicated executor:
 
 ```java
 import java.util.concurrent.CompletionStage;
@@ -665,17 +665,17 @@ public CompletionStage<Report> analyzeAsync(
 }
 ```
 
-`RawData`, `Report`, `expensiveCpuTransformation` ở đây là kiểu và hàm minh họa; nó **không tạo I/O blocking** trên driver callback thread. Không dùng mặc định `ForkJoinPool.commonPool()` cho mọi tác vụ nặng mà không có capacity planning: hệ thống cần điều tiết concurrency ở cả Cassandra lẫn worker executor.
+`RawData`, `Report`, and `expensiveCpuTransformation` are illustrative types/functions; this **avoids blocking I/O** on driver callback threads. Do not default to `ForkJoinPool.commonPool()` for all heavy tasks without capacity planning: the system must regulate concurrency across both Cassandra and worker executors.
 
-Một executor nhỏ với bounded queue thường dễ theo dõi hơn việc tạo thread mới cho mỗi request. Khi kết thúc ứng dụng, shutdown executor theo lifecycle của Spring và không đóng session trước khi các request cần thiết hoàn tất.
+A small executor with a bounded queue is usually easier to monitor than spawning a new thread per request. On application shutdown, shut down the executor with the Spring lifecycle and never close the session before required requests complete.
 
-## 12. Giới hạn fan-out và số request đồng thời
+## 12. Bounding Fan-Out and Concurrent Requests
 
-`thenCombine` hữu ích khi cần ghép **hai hoặc vài** kết quả độc lập. Nhưng nếu một API cố đọc 10.000 partition một lúc bằng `allOf`, bạn có thể làm ngập connection pool/replica/coordinator.
+`thenCombine` is handy when combining **two or a few** independent results. However, if an API tries to read 10,000 partitions simultaneously via `allOf`, you can flood connection pools, replicas, and coordinators.
 
-### 12.1. Ghép danh sách nhỏ đã được giới hạn
+### 12.1. Combining a Small, Bounded List
 
-Với một danh sách ID **đã được kiểm tra giới hạn**, ta có thể khởi chạy những lượt đọc độc lập:
+For an ID list **already checked against an upper bound**, you can launch independent reads:
 
 ```java
 import java.util.List;
@@ -688,7 +688,7 @@ public CompletionStage<List<OrderDetail>> readSmallBatch(
         List<UUID> ids, AsyncOrderReader reader) {
 
     if (ids.size() > 20) {
-        throw new IllegalArgumentException("Tối đa 20 orderIds");
+        throw new IllegalArgumentException("At most 20 orderIds");
     }
 
     List<CompletableFuture<Optional<OrderDetail>>> futures = ids.stream()
@@ -702,35 +702,35 @@ public CompletionStage<List<OrderDetail>> readSmallBatch(
 
     return CompletableFuture.allOf(all).thenApply(ignored ->
         futures.stream()
-            .map(CompletableFuture::join) // Tất cả đã hoàn tất bình thường.
+            .map(CompletableFuture::join) // All have completed normally.
             .flatMap(Optional::stream)
             .toList()
     );
 }
 ```
 
-`join()` **chỉ xuất hiện sau** khi `allOf` hoàn tất bình thường, nên các future đã có kết quả và không còn phải đợi I/O. Đây là một ngoại lệ có kiểm soát; nó **không phải** pattern khuyến khích `join()` tùy ý trong callbacks. Nếu một query lỗi, `allOf` hoàn tất exceptionally và callback `thenApply` không chạy.
+`join()` **appears only after** `allOf` completes normally, so all futures already hold results and no longer wait on I/O. This is a controlled exception; it is **not** an endorsement of arbitrary `join()` inside callbacks. If one query fails, `allOf` completes exceptionally and the `thenApply` callback does not run.
 
-Giới hạn 20 chỉ là con số minh họa. Production cần limit theo budget latency, cluster capacity, tenant, timeout và số HTTP request đồng thời; **20 fan-out mỗi request nhân với 1.000 request in-flight** đã có thể tạo tải lớn.
+The limit of 20 is illustrative. Production limits must reflect latency budgets, cluster capacity, tenants, timeouts, and concurrent HTTP requests; **a fan-out of 20 per request multiplied by 1,000 in-flight requests** already generates substantial load.
 
-### 12.2. Fan-out lớn cần concurrency cap
+### 12.2. Large Fan-Out Needs a Concurrency Cap
 
-Nếu cần quét hàng trăm bucket/partition:
+If you need to scan hundreds of buckets/partitions:
 
-1. Tách thành các nhóm công việc có kích thước giới hạn.
-2. Dùng semaphore/queue/bulkhead hoặc một scheduler có capacity rõ ràng.
-3. Chỉ gửi số lượng Cassandra requests đang bay trong giới hạn.
-4. Thu thập kết quả theo từng nhóm/cursor và có cơ chế backpressure.
-5. Dừng hoặc trả lỗi sau deadline thay vì để backlog tăng vô hạn.
-6. Nếu là công việc analytics/export lớn, cân nhắc luồng xử lý riêng thay vì fan-out đồng bộ từ một HTTP request.
+1. Split work into bounded-size groups.
+2. Use a semaphore/queue/bulkhead or scheduler with explicit capacity.
+3. Keep only a bounded number of Cassandra requests in flight.
+4. Collect results per group/cursor with backpressure mechanisms.
+5. Stop or error out after a deadline rather than letting backlogs grow unboundedly.
+6. For heavy analytics/export jobs, consider a dedicated processing pipeline instead of synchronous fan-out from an HTTP request.
 
-`CompletableFuture.allOf` chỉ **phối hợp các future đã được tạo**. Nó không tự đặt concurrency cap, không giới hạn số partition và không bảo đảm Cassandra đã có snapshot chung ở thời điểm đọc.
+`CompletableFuture.allOf` only **coordinates already-created futures**. It imposes no concurrency cap, imposes no partition limit, and does not guarantee Cassandra holds a consistent snapshot at read time.
 
-## 13. Phân trang bất đồng bộ: `fetchNextPage` đi với `thenCompose`
+## 13. Async Pagination: `fetchNextPage` Pairs with `thenCompose`
 
-`AsyncResultSet` trong Java Driver cho phép truy cập page hiện tại bằng `currentPage()`. Nếu còn nhiều page, `fetchNextPage()` trả `CompletionStage<AsyncResultSet>`. Đây là ví dụ điển hình của **dependency tuần tự**: chỉ khi đã xử lý page hiện tại và cần thêm hàng, ta mới quyết định lấy page tiếp.
+`AsyncResultSet` in the Java Driver accesses the current page via `currentPage()`. If more pages remain, `fetchNextPage()` returns `CompletionStage<AsyncResultSet>`. This is a classic **sequential dependency**: only after processing the current page and determining more rows are needed do we fetch the next page.
 
-Schema ví dụ:
+Example schema:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_async.order_events_by_id (
@@ -742,7 +742,7 @@ CREATE TABLE IF NOT EXISTS shop_async.order_events_by_id (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-CQL giới hạn vào một partition:
+CQL scoped to a single partition:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -751,7 +751,7 @@ WHERE order_id = ?
 LIMIT ?;
 ```
 
-### 13.1. Ví dụ tải tối đa 100 events mà không chặn thread
+### 13.1. Example Loading Up to 100 Events Without Blocking Threads
 
 ```java
 import java.time.Instant;
@@ -796,7 +796,7 @@ private CompletionStage<List<OrderEvent>> collectPages(
 }
 ```
 
-Trong adapter, gọi:
+In the adapter, call:
 
 ```java
 int maxRows = 100;
@@ -810,20 +810,20 @@ return session.executeAsync(bound)
     );
 ```
 
-`eventsStatement` là `PreparedStatement` được chuẩn bị một lần từ query trên; `session` và `orderId` có sẵn trong adapter. Đoạn `collectPages` được gọi **theo một chuỗi tuần tự** nên danh sách `collected` không bị nhiều callback đồng thời thay đổi. Nếu triển khai concurrent page processing khác, phải thiết kế lại việc chia sẻ bộ nhớ.
+`eventsStatement` is a `PreparedStatement` prepared once from the query above; `session` and `orderId` exist on the adapter. `collectPages` executes in a **sequential chain** so `collected` is never modified by multiple concurrent callbacks. If implementing concurrent page processing differently, redesign shared memory access.
 
-**Cần phân biệt:**
+**Distinctions to keep clear:**
 
-- `LIMIT 100` giới hạn tổng số hàng CQL cho query.
-- `setPageSize(20)` định kích thước page mục tiêu, **không có nghĩa cả API chỉ trả 20 hàng**.
-- `hasMorePages()`/`fetchNextPage()` thể hiện state paging của driver.
-- Paging state không phải offset tự do; token API phải gắn với query, bind parameters, tenant/partition và phiên bản truy vấn.
+- `LIMIT 100` caps the total CQL rows returned by the query.
+- `setPageSize(20)` sets the target page size; **it does not mean the API returns only 20 rows**.
+- `hasMorePages()`/`fetchNextPage()` represent the driver's paging state.
+- Paging state is not an arbitrary offset; API tokens must be tied to the query, bind parameters, tenant/partition, and query version.
 
-Nếu endpoint chỉ muốn trả **một page** cho mỗi HTTP request, đừng gọi `collectPages` tới khi hết dữ liệu; trả page hiện tại với cursor opaque được kiểm soát. Việc tải nhiều page trong một request có thể làm tăng latency và memory, dù mọi thao tác đều bất đồng bộ.
+If an endpoint should return only **one page** per HTTP request, do not call `collectPages` until exhaustion; return the current page with a controlled opaque cursor. Loading multiple pages in a single request increases latency and memory even though every operation is async.
 
-## 14. HTTP boundary: không block servlet thread để đợi Cassandra
+## 14. HTTP Boundary: Never Block Servlet Threads Waiting for Cassandra
 
-Trong một Spring MVC application, controller có thể trả một `CompletableFuture` để framework xử lý kết quả khi hoàn tất, thay vì gọi `join()` trên request thread:
+In a Spring MVC application, a controller can return a `CompletableFuture` so the framework completes the response when ready, rather than calling `join()` on the request thread:
 
 ```java
 import java.util.UUID;
@@ -858,73 +858,73 @@ public class OrderOverviewController {
 }
 ```
 
-`OrderReadService` ở đây cung cấp `CompletionStage<Optional<OrderOverview>> overview(UUID)` như phần 7. Với controller thực tế cần có `@ExceptionHandler`/`ControllerAdvice` để chuyển **lỗi Cassandra** thành HTTP response phù hợp, phân quyền theo tenant và giới hạn lưu lượng; ví dụ chỉ minh họa **non-blocking composition tại controller**.
+Here `OrderReadService` provides `CompletionStage<Optional<OrderOverview>> overview(UUID)` as in section 7. A production controller needs `@ExceptionHandler`/`ControllerAdvice` to map **Cassandra errors** to proper HTTP responses, tenant authorization, and rate limiting; the snippet focuses solely on **non-blocking composition in the controller**.
 
-**Không viết:**
+**Do not write:**
 
 ```java
-// Chặn thread xử lý HTTP khi Cassandra chưa phản hồi.
+// Blocks the HTTP worker thread while Cassandra has not yet responded.
 OrderOverview value = service.overview(id)
     .toCompletableFuture()
     .join()
     .orElseThrow();
 ```
 
-Đặc biệt, với Spring WebFlux, nên cân nhắc **ReactiveCassandraTemplate/ReactiveCassandraRepository** và `Mono`/`Flux` khi cần backpressure, lifecycle/cancellation theo reactive pipeline. Reactor `flatMap`/`zip` có ý nghĩa phối hợp tương tự nhưng **không phải** `thenCompose`/`thenCombine` và không tự dùng chung cơ chế thread. Không pha trộn reactive với blocking `join()` chỉ vì muốn có kiểu Java đồng bộ.
+In particular, with Spring WebFlux, consider **`ReactiveCassandraTemplate`/`ReactiveCassandraRepository`** and `Mono`/`Flux` when you need backpressure and reactive pipeline lifecycle/cancellation. Reactor's `flatMap`/`zip` serve analogous composition roles, yet they **are not** `thenCompose`/`thenCombine` and do not share the same threading model. Never mix reactive pipelines with blocking `join()` just to obtain a synchronous Java return type.
 
-## 15. Timeout, deadline, cancellation và retry
+## 15. Timeouts, Deadlines, Cancellation, and Retries
 
-### 15.1. Có nhiều mức timeout
+### 15.1. Multiple Timeout Levels Exist
 
-| Mức | Ví dụ | Ý nghĩa |
+| Level | Example | Meaning |
 | --- | --- | --- |
-| Cassandra/Driver request timeout | Execution profile hoặc statement option | Ngân sách chờ request với driver/server theo cấu hình |
-| Application deadline | Toàn bộ luồng lookup + detail + metrics | Ngân sách tổng cho use case |
-| HTTP/gateway timeout | Client hoặc reverse proxy không chờ thêm | Không có nghĩa Cassandra request đã bị hủy/rollback |
-| Retry budget | Giới hạn số lần thử bổ sung | Chặn amplification khi cluster chậm |
+| Cassandra/Driver request timeout | Execution profile or statement option | Per-request wait budget at driver/server per config |
+| Application deadline | Entire lookup + detail + metrics flow | Total budget for the use case |
+| HTTP/gateway timeout | Client or reverse proxy stops waiting | Does not mean the Cassandra request was cancelled/rolled back |
+| Retry budget | Cap on additional retry attempts | Prevents amplification when cluster slows |
 
-Hai truy vấn nối bằng `thenCompose` có thể cùng tiêu thụ thời gian của một request; nếu mỗi query có timeout 2 giây nhưng deadline HTTP chỉ 2 giây, không thể suy rằng toàn bộ pipeline chắc chắn hoàn tất trong 2 giây.
+Two queries chained with `thenCompose` both consume wall-clock time within one request; if each query has a 2-second timeout while the HTTP deadline is 2 seconds, you cannot assume the full pipeline always completes within 2 seconds.
 
-### 15.2. `.orTimeout()` không phải thao tác rollback
+### 15.2. `.orTimeout()` Is Not a Rollback Operation
 
-Với một `CompletableFuture` do ứng dụng quản lý, Java cung cấp `orTimeout(...)` và `completeOnTimeout(...)` tùy yêu cầu. Nhưng timeout ở future là **hành vi quan sát** của client; không chứng minh underlying Cassandra mutation dừng hoặc chưa được áp dụng.
+For an application-managed `CompletableFuture`, Java provides `orTimeout(...)` and `completeOnTimeout(...)` as needed. However, a future timeout is **client-side observation behavior**; it does not prove the underlying Cassandra mutation stopped or was never applied.
 
-Đối với các **lệnh ghi**, đặc biệt counter increment, conditional LWT, list append hoặc các side effects khác, retry sau timeout có thể dẫn tới ghi lặp hoặc **kết quả chưa xác định**. Khi phối hợp nhiều truy vấn:
+For **write commands**, especially counter increments, conditional LWTs, list appends, or other side effects, retrying after a timeout can cause duplicate writes or **unknown outcomes**. When composing multiple queries:
 
-- Nếu chỉ có các phép đọc idempotent, có thể thiết kế bounded retry ở tầng phù hợp theo SLO.
-- Nếu có **ghi**, phân loại từng thao tác, dùng stable request ID/ledger và đối soát khi cần.
-- Không tự coi việc cancel một future là **DELETE, rollback hoặc cancellation server-side thành công**.
-- Nếu một nhánh của `thenCombine` thất bại, nhánh kia có thể đã hoàn tất hoặc còn đang chạy.
-- Không tự retry **toàn bộ** pipeline có ghi khi chỉ nhánh sau bị lỗi; dễ lặp các bước đã thành công.
+- For idempotent reads only, bounded retries can be configured at an appropriate layer per SLO.
+- For **writes**, classify each operation, use a stable request ID/ledger, and reconcile when needed.
+- Never treat cancelling a future as a **DELETE, rollback, or confirmed server-side cancellation**.
+- If one branch of `thenCombine` fails, the other branch may already have finished or still be running.
+- Never retry the **entire** write pipeline when only a later branch fails; earlier steps may easily be duplicated.
 
-### 15.3. Bounded retry và backoff
+### 15.3. Bounded Retries and Backoff
 
-Hãy thiết kế một **retry owner**: driver, adapter hoặc service, tránh tất cả các tầng cùng retry vô hạn. Với các thao tác cho phép retry, cần deadline tổng, số lần tối đa, jitter, theo dõi retry count và phân biệt `Timeout`, `Unavailable`, rate limit và lỗi mapping.
+Designate a single **retry owner**—driver, adapter, or service—so layers do not multiply retries unboundedly. For retryable operations, enforce an overall deadline, maximum attempt count, jitter, retry-count telemetry, and distinguish `Timeout`, `Unavailable`, rate limits, and mapping errors.
 
-`setIdempotent(true)` chỉ là lời khai báo với driver về tính an toàn khi thực hiện lại; không tự tạo idempotency nghiệp vụ. Một `INSERT` sinh UUID mới ở mỗi lần retry hoặc counter `+1` **không trở nên an toàn** chỉ vì chạy bất đồng bộ.
+`setIdempotent(true)` is merely a hint to the driver regarding safe re-execution; it does not automatically create business idempotency. An `INSERT` generating a fresh UUID on every retry or a counter `+1` **does not become safe** simply by running asynchronously.
 
-## 16. Kiểm soát consistency khi ghép nhiều read models
+## 16. Controlling Consistency When Combining Multiple Read Models
 
-Ví dụ:
-
-```text
-orders_by_id        -> thông tin đơn
-order_views_by_id   -> số lượt xem
-```
-
-Hai query có thể dùng consistency khác nhau theo use case. `LOCAL_QUORUM` cho một lượt đọc và `LOCAL_ONE` cho lượt đọc khác **không tạo snapshot nguyên tử chung**; chúng chỉ điều khiển điều kiện phản hồi của từng truy vấn.
-
-Nếu service vừa:
+Example:
 
 ```text
-1. Ghi trạng thái PAID vào orders_by_id
-2. Ghi projection vào orders_by_customer_day
-3. Đọc hai bảng đồng thời để tạo response
+orders_by_id        -> order details
+order_views_by_id   -> view count
 ```
 
-thì `thenCombine` không đảm bảo bước 2 đã thành công hoặc read model thứ hai đã hội tụ. Phải kiểm soát thứ tự nghiệp vụ và **idempotency/reconciliation** bằng workflow; `@Transactional` của Spring không tự tạo giao dịch ACID xuyên các bảng Cassandra.
+Two queries may use different consistency levels per use case. Using `LOCAL_QUORUM` for one read and `LOCAL_ONE` for another **does not yield an atomic joint snapshot**; they solely control response conditions for each individual query.
 
-**Khi nào cần `thenCompose` để giữ thứ tự ghi?**
+If a service performs:
+
+```text
+1. Write status PAID to orders_by_id
+2. Write projection to orders_by_customer_day
+3. Read both tables concurrently to build a response
+```
+
+then `thenCombine` does not guarantee step 2 succeeded or the second read model has converged. You must manage business ordering and **idempotency/reconciliation** via workflows; Spring's `@Transactional` does not create ACID transactions across Cassandra tables.
+
+**When is `thenCompose` needed to preserve write ordering?**
 
 ```java
 return writeSourceOfTruth(orderId)
@@ -932,44 +932,44 @@ return writeSourceOfTruth(orderId)
     .thenApply(ignored -> buildResponse());
 ```
 
-Sơ đồ này chỉ mô tả **thứ tự**; `writeSourceOfTruth`, `updateReadModel`, `buildResponse` là các hàm minh họa. Nếu cập nhật read model thất bại sau khi nguồn sự thật ghi thành công, source không tự được rollback. Service phải lưu trạng thái cần đối soát và quyết định response đúng.
+This diagram only expresses **ordering**; `writeSourceOfTruth`, `updateReadModel`, and `buildResponse` are illustrative functions. If updating the read model fails after the source of truth succeeds, the source is not automatically rolled back. The service must persist reconciliation state and choose the proper response.
 
-**Không dùng `thenCombine` cho hai ghi phụ thuộc nghiệp vụ** chỉ để giảm latency nếu bước sau cần cam kết của bước trước. Nếu hai lệnh ghi độc lập thật sự, chạy song song vẫn không cho phép suy ra tính nguyên tử/khả năng rollback.
+**Never use `thenCombine` for two business-dependent writes** solely to cut latency if the second step requires commitment of the first. Even when two writes are genuinely independent, running them in parallel still implies neither atomicity nor rollback capability.
 
-## 17. Quan sát hiệu năng: đo nhiều chiều thay vì chỉ thời gian Future
+## 17. Performance Observability: Measure Multiple Dimensions Beyond Future Time
 
-Để xác định lời ích và chi phí của composition, nên đo:
+To evaluate the benefits and costs of composition, measure:
 
-| Nhóm metric | Ý nghĩa |
+| Metric Group | Meaning |
 | --- | --- |
-| Latency query lookup theo `externalRef` | Chi phí bước đầu của `thenCompose` |
-| Latency query by `orderId` | Chi phí đọc bảng chính |
-| Latency query metrics | Chi phí bảng counter/read model |
-| End-to-end p50/p95/p99 | Độ trễ thực API sau composition |
-| In-flight Cassandra requests | Tải do `thenCombine`/fan-out tạo ra |
-| Timeout, unavailable, retries | Độ ổn định và retry amplification |
-| Callback executor queue/CPU | Tìm blocking callback hoặc quá tải mapping |
-| Hot partition, số partition/endpoint | Tìm bottleneck do data model |
-| Read model divergence/age | Phân biệt lỗi phối hợp future với consistency lag |
-| Page fetch count và bytes returned | Kiểm soát chi phí pagination |
+| Lookup query latency by `externalRef` | Cost of the first `thenCompose` step |
+| Query latency by `orderId` | Cost of reading the main table |
+| Metrics query latency | Cost of the counter/read-model table |
+| End-to-end p50/p95/p99 | Real API latency after composition |
+| In-flight Cassandra requests | Load generated by `thenCombine`/fan-out |
+| Timeouts, unavailable, retries | Stability and retry amplification |
+| Callback executor queue/CPU | Detect blocking callbacks or mapping overload |
+| Hot partitions, partitions/endpoint | Detect data-model bottlenecks |
+| Read model divergence/age | Separate composition bugs from consistency lag |
+| Page fetch count and bytes returned | Control pagination cost |
 
-Không log nguyên chuỗi `externalRef`, `orderId` hoặc dữ liệu khách hàng vào metric labels có cardinality không giới hạn. Dùng correlation ID, query-family label, sampling và cấu hình tracing có kiểm soát.
+Never log raw `externalRef`, `orderId`, or customer values into unbounded-cardinality metric labels. Use correlation IDs, query-family labels, sampling, and controlled tracing configuration.
 
-### Phân tích một request chậm
+### Analyzing a Slow Request
 
-1. Xem `thenCompose` có chuỗi phụ thuộc nhiều bước không.
-2. Xem `thenCombine` có thực sự khởi chạy các stage độc lập trước không.
-3. Kiểm tra coordinator/replica/consistency và partition key của từng query.
-4. Kiểm tra có `join()`, `get()`, sleep hoặc synchronous I/O trong callback không.
-5. Đo executor queue, request in-flight và connection/pool saturation.
-6. Kiểm tra page fetch, `LIMIT`, payload và số partition phải đọc.
-7. Nếu một bảng chưa có read model mới, xử lý replication/reconciliation thay vì đổ lỗi cho future composition.
+1. Check if `thenCompose` chains too many dependent steps.
+2. Check if `thenCombine` actually launched independent stages upfront.
+3. Inspect coordinator/replica/consistency and partition keys of every query.
+4. Check for `join()`, `get()`, sleep, or synchronous I/O inside callbacks.
+5. Inspect executor queues, in-flight requests, and connection/pool saturation.
+6. Inspect page fetches, `LIMIT`, payload sizes, and partition count read.
+7. If one table lacks a fresh read model, address replication/reconciliation instead of blaming future composition.
 
-## 18. Kiểm thử `thenCompose` và `thenCombine`
+## 18. Testing `thenCompose` and `thenCombine`
 
-### 18.1. Unit test điều kiện khởi chạy
+### 18.1. Unit Testing Launch Conditions
 
-Với `thenCompose`, dùng hai `CompletableFuture` có thể tự hoàn tất:
+For `thenCompose`, use two manually completable `CompletableFuture`s:
 
 ```java
 CompletableFuture<Optional<UUID>> idFuture =
@@ -978,124 +978,124 @@ CompletableFuture<Optional<UUID>> idFuture =
 CompletableFuture<Optional<OrderDetail>> orderFuture =
     new CompletableFuture<>();
 
-// Trong stub, findOrderIdByExternalRef trả idFuture.
-// findOrderById trả orderFuture và tăng biến đếm số lần gọi.
+// In the stub, findOrderIdByExternalRef returns idFuture.
+// findOrderById returns orderFuture and increments an invocation counter.
 
 CompletionStage<Optional<OrderDetail>> result =
     service.findByExternalRef("PAY-001");
 
-// Trước khi idFuture hoàn tất:
-// assert findOrderById chưa được gọi.
+// Before idFuture completes:
+// assert findOrderById has not been called yet.
 
 idFuture.complete(Optional.of(orderId));
 
-// Sau khi có ID:
-// assert findOrderById được gọi đúng 1 lần.
-// result vẫn chưa hoàn tất nếu orderFuture chưa complete.
+// Once ID is available:
+// assert findOrderById was called exactly once.
+// result is still incomplete if orderFuture has not completed.
 
 orderFuture.complete(Optional.of(order));
 
-// assert result có order tương ứng.
+// assert result contains the matching order.
 ```
 
-Đoạn này là **test outline**; `service`, `orderId`, `order` và stub được tạo trong test fixture. Nó kiểm tra **thứ tự dependency**, không cần Cassandra thật.
+This snippet is a **test outline**; `service`, `orderId`, `order`, and stubs are constructed in the test fixture. It verifies **dependency ordering** without needing a real Cassandra cluster.
 
-Test thêm nhánh `idFuture.complete(Optional.empty())`: phải trả `Optional.empty()` và **không gọi** `findOrderById`. Test lỗi stage đầu: callback tra order không chạy; lỗi lan đến caller.
+Also test `idFuture.complete(Optional.empty())`: it must return `Optional.empty()` and **never invoke** `findOrderById`. Test failure on the first stage: the order lookup callback must not run, and the error must propagate to the caller.
 
-### 18.2. Unit test chạy hai nhánh độc lập
+### 18.2. Unit Testing Two Independent Branches
 
-Với `thenCombine`:
+For `thenCombine`:
 
-1. Stub `findOrderById` trả `orderFuture` chưa hoàn tất.
-2. Stub `findViewsById` trả `viewsFuture` chưa hoàn tất.
-3. Gọi `service.overview(id)` và xác nhận **cả hai method đã được gọi**.
-4. Chỉ hoàn tất `viewsFuture`: stage cuối **chưa** có DTO.
-5. Hoàn tất `orderFuture`: stage cuối ghép đúng order và view count.
-6. Đảo thứ tự hoàn tất: kết quả phải như nhau.
-7. Cho một future hoàn tất exceptionally: stage cuối phải báo lỗi, không tự cho `0` trừ khi hợp đồng đã cấu hình fallback.
-8. Cho order `Optional.empty()` với metrics có giá trị: response không được tạo order ảo.
+1. Stub `findOrderById` to return an incomplete `orderFuture`.
+2. Stub `findViewsById` to return an incomplete `viewsFuture`.
+3. Call `service.overview(id)` and assert **both methods were invoked**.
+4. Complete only `viewsFuture`: the final stage does **not yet** produce a DTO.
+5. Complete `orderFuture`: the final stage combines order and view count properly.
+6. Reverse completion order: the result must be identical.
+7. Fail one future exceptionally: the final stage must error out, never defaulting to `0` unless the contract explicitly configures a fallback.
+8. Test order `Optional.empty()` with present metrics: the response must not fabricate a phantom order.
 
-Các test có thể sử dụng `CompletableFuture` để kiểm soát **thứ tự hoàn tất**, tránh `Thread.sleep` dễ flaky.
+Tests can use `CompletableFuture` to control **completion order** deterministically, avoiding flaky `Thread.sleep` calls.
 
-### 18.3. Integration test với Cassandra thật
+### 18.3. Integration Testing with Real Cassandra
 
-Một test Spring Boot cùng Cassandra test instance nên:
+A Spring Boot test with a real Cassandra test instance should:
 
-- Tạo schema ba bảng và seed dữ liệu như phần 2.
-- Kiểm tra `findByExternalRef` trả đúng order và ID không tồn tại không tạo query phụ vô ích theo logic service.
-- Kiểm tra `overview(orderId)` ghép đúng dữ liệu hai bảng.
-- Thử khi **chỉ có order** nhưng không có counter row; xác nhận quy tắc hiển thị 0.
-- Thử khi **chỉ có counter row** nhưng không có order; không tạo `OrderOverview` ảo.
-- Thử lỗi statement, thiếu keyspace hoặc disconnect, đảm bảo stage hoàn tất exceptionally.
-- Với paging, seed nhiều events cùng `order_id`, so sánh thứ tự và số lượng giữa các page.
-- Trên cluster nhiều replica, đo consistency/timeout/read-model staleness thay vì suy từ môi trường RF=1.
+- Create the three-table schema and seed data as in section 2.
+- Verify `findByExternalRef` returns the right order and missing IDs do not trigger unnecessary secondary queries per service logic.
+- Verify `overview(orderId)` combines data from both tables properly.
+- Test when **only the order exists** without a counter row; verify the display-0 rule.
+- Test when **only the counter row exists** without an order; never fabricate a phantom `OrderOverview`.
+- Test statement errors, missing keyspaces, or disconnects, ensuring stages complete exceptionally.
+- For paging, seed multiple events for the same `order_id`, verifying order and counts across pages.
+- On a multi-replica cluster, test consistency/timeouts/read-model staleness rather than extrapolating from RF=1.
 
-Unit test không chứng minh `Row` mapping, CQL `WHERE` hay driver paging đúng; integration test phải sử dụng **đúng phiên bản Spring Data Cassandra và Java Driver** của dự án.
+Unit tests do not verify `Row` mapping, CQL `WHERE` clauses, or driver paging; integration tests must use the project's **exact Spring Data Cassandra and Java Driver versions**.
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Cách làm sai | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| `thenApply` trả `CompletionStage<T>` | Tạo nested future, khó propagate kết quả | Dùng `thenCompose` |
-| Gọi `thenCombine` khi query B cần kết quả A | Không có khóa để phát query B | `thenCompose` trước, rồi combine khi độc lập |
-| Khởi chạy B bên trong callback A dù B đã biết key | Tăng critical-path latency không cần thiết | Tạo cả hai stage trước `thenCombine` |
-| `.join()` trong callback driver | Có thể block I/O/callback thread | Compose stages thay vì đợi sync |
-| Ném mọi lỗi vào `Optional.empty()` | Che timeout như “không tìm thấy đơn” | Phân biệt empty result và exceptional completion |
-| Lỗi metrics mặc định hiển thị `0` | Hiển thị dữ liệu sai như sự thật | Trả `available=false` nếu degraded |
-| `thenCombine` tự được hiểu là transaction | Hai bảng có thể lệch thời điểm và trạng thái | Idempotency/reconciliation theo use case |
-| Fan-out 10.000 CQL cùng lúc | Bão request, tăng p99/timeout | Concurrency cap, bucket/cursor |
-| `.setPageSize(20)` tưởng API trả đúng 20 | Driver có thể fetch tiếp | `LIMIT`, cursor và giới hạn kết quả rõ |
-| Future timeout coi như ghi không thành công | Retry có thể tạo side effect trùng | Unknown outcome, request ID và đối soát |
-| Tạo `CqlSession` mỗi HTTP request | Tốn connection/threads và khó quản lý | Inject một session dùng chung |
-| Callback heavy CPU trên driver thread | Delay hoàn tất các I/O khác | Bounded executor dùng `thenApplyAsync` |
-| Khai báo `@Async` cho mọi method rồi gọi blocking CQL | Tăng thread nhưng không dùng driver async thực sự | Dùng `executeAsync`/reactive đúng mô hình |
-| Dùng `ALLOW FILTERING` vì có Future | Query phân tán vẫn nặng | Thiết kế bảng theo partition key |
+| `thenApply` returning `CompletionStage<T>` | Creates nested futures, awkward propagation | Use `thenCompose` |
+| Calling `thenCombine` when Query B needs A's result | Lacks key to issue Query B | `thenCompose` first, then combine independent reads |
+| Launching B inside A's callback even when B's key is known | Unnecessarily inflates critical-path latency | Start both stages before `thenCombine` |
+| Calling `.join()` inside a driver callback | Can block I/O/callback threads | Compose stages instead of waiting synchronously |
+| Turning every error into `Optional.empty()` | Masks timeouts as “order not found” | Separate empty results from exceptional completion |
+| Defaulting metrics errors to `0` | Presents false data as truth | Return `available=false` when degraded |
+| Treating `thenCombine` as a transaction | Two tables can diverge in freshness and state | Business-level idempotency/reconciliation |
+| Firing 10,000 CQL queries simultaneously | Request storm, spikes p99/timeouts | Concurrency caps, buckets/cursors |
+| Assuming `.setPageSize(20)` caps the API at 20 rows | Driver can fetch more pages | Explicit `LIMIT`, cursors, and result bounds |
+| Treating a future timeout as a failed write | Retries can duplicate side effects | Unknown outcome, request ID, and reconciliation |
+| Creating a `CqlSession` per HTTP request | Wastes connections/threads, hard to manage | Inject a single shared session |
+| Heavy CPU work in callbacks on driver threads | Delays other I/O completions | Bounded executor via `thenApplyAsync` |
+| Marking methods `@Async` and calling blocking CQL | Spawns threads without real driver async | Use `executeAsync`/reactive properly |
+| Using `ALLOW FILTERING` because queries use Futures | Distributed queries stay expensive | Query-driven table design by partition key |
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-**Bài 1 — Phân loại.** Với ba use case “đọc ID → đọc order”, “đọc order và metrics theo cùng ID” và “đọc một page rồi lấy page kế”, hãy chọn `thenApply`, `thenCompose` hoặc `thenCombine` và vẽ dependency graph.
+**Exercise 1 — Classification.** For three use cases—“read ID → read order”, “read order and metrics by the same ID”, and “read a page then fetch the next page”—choose `thenApply`, `thenCompose`, or `thenCombine` and draw the dependency graph.
 
-**Bài 2 — Sửa nested future.** Cho code `CompletionStage<CompletionStage<OrderDetail>>` được tạo bởi `thenApply` bên trong gọi `findOrderById`. Viết lại bằng `thenCompose` để trả `CompletionStage<OrderDetail>`.
+**Exercise 2 — Fixing Nested Futures.** Given code producing `CompletionStage<CompletionStage<OrderDetail>>` by calling `findOrderById` inside `thenApply`, rewrite it with `thenCompose` to return `CompletionStage<OrderDetail>`.
 
-**Bài 3 — Lookup theo external reference.** Tạo bảng `order_id_by_external_ref` và `orders_by_id` đúng primary key. Viết adapter `executeAsync` và service `findByExternalRef`. Test `externalRef` không tồn tại để đảm bảo **không phát query thứ hai**.
+**Exercise 3 — External Reference Lookup.** Create tables `order_id_by_external_ref` and `orders_by_id` with proper primary keys. Write an `executeAsync` adapter and `findByExternalRef` service. Test a missing `externalRef` to confirm **no second query is issued**.
 
-**Bài 4 — Đọc song song.** Có sẵn `orderId`, gọi bất đồng bộ hai câu `SELECT` theo ID từ hai bảng. Dùng `thenCombine` tạo `OrderOverview`. Test đảo thứ tự hoàn tất của hai future.
+**Exercise 4 — Parallel Reads.** Given `orderId`, execute two asynchronous `SELECT` queries by ID across two tables. Use `thenCombine` to build `OrderOverview`. Test reversing the completion order of both futures.
 
-**Bài 5 — Khi nào tránh song song?** Nếu 95% external references không tồn tại, hãy đánh giá lợi ích của `thenCompose` so với khởi chạy sẵn cả order/metrics. Chi phí request thừa ảnh hưởng cluster ra sao?
+**Exercise 5 — When to Avoid Parallelism?** If 95% of external references do not exist, evaluate the benefit of `thenCompose` compared to eagerly firing both order and metrics reads. How does wasted query load affect the cluster?
 
-**Bài 6 — Phân biệt lỗi và dữ liệu thiếu.** Cho `findViewsById` trả `Optional.empty()` và một lần khác ném timeout. Hãy thiết kế response để **thiếu counter** có thể hiển thị 0, còn **timeout** hiển thị unavailable, không trộn hai trường hợp.
+**Exercise 6 — Distinguishing Errors from Missing Data.** Have `findViewsById` return `Optional.empty()` in one case and fail with a timeout in another. Design a response so **missing counters** display 0 while **timeouts** show unavailable, without conflating the two.
 
-**Bài 7 — Đếm fan-out.** Endpoint nhận 50 IDs và mỗi HTTP request đồng thời tạo 50 Cassandra requests. Với 200 HTTP requests in-flight, số request CQL có thể đang bay là bao nhiêu? Đề xuất cap và lịch xử lý theo nhóm.
+**Exercise 7 — Counting Fan-Out.** An endpoint accepts 50 IDs and each HTTP request concurrently fires 50 Cassandra requests. With 200 in-flight HTTP requests, how many CQL requests can be in flight? Propose a cap and grouped processing schedule.
 
-**Bài 8 — Async paging.** Bảng `order_events_by_id` có 300 events. Dùng `currentPage()`, `hasMorePages()`, `fetchNextPage()` và `thenCompose` để tải tối đa 60 events, page size 20. Giải thích khác nhau giữa `LIMIT` và page size.
+**Exercise 8 — Async Paging.** Table `order_events_by_id` holds 300 events. Use `currentPage()`, `hasMorePages()`, `fetchNextPage()`, and `thenCompose` to load at most 60 events with page size 20. Explain the difference between `LIMIT` and page size.
 
-**Bài 9 — Thread blocking.** Một callback `thenApply` gọi REST sync mất 2 giây. Vì sao điều này nguy hiểm với driver I/O threads? Viết lại bằng adapter async riêng hoặc `thenApplyAsync` có bounded executor khi phù hợp.
+**Exercise 9 — Thread Blocking.** A `thenApply` callback makes a 2-second synchronous REST call. Why is this dangerous for driver I/O threads? Rewrite it with a dedicated async adapter or `thenApplyAsync` with a bounded executor when appropriate.
 
-**Bài 10 — Partial failure.** Sau khi LWT cập nhật source-of-truth thành công, service dùng `thenCompose` cập nhật read model nhưng request thứ hai timeout. Kết quả cuối có được coi là transaction rollback không? Thiết kế reconciliation và response phù hợp.
+**Exercise 10 — Partial Failure.** After an LWT successfully updates the source of truth, a service uses `thenCompose` to update a read model, and the second request times out. Can the overall outcome be considered a transactional rollback? Design appropriate reconciliation and responses.
 
-**Bài 11 — Deadline.** Hai query phụ thuộc A/B mỗi query có timeout 2 giây, HTTP deadline 2,5 giây. Tại sao tổng pipeline không chắc hoàn tất trong 2,5 giây? Nêu cách thiết kế deadline tổng.
+**Exercise 11 — Deadlines.** Two dependent queries A and B each have a 2-second timeout, while the HTTP deadline is 2.5 seconds. Why is the full pipeline not guaranteed to finish in 2.5 seconds? Outline how to design an overall deadline.
 
-**Bài 12 — Đo hiệu năng.** Benchmark query tuần tự và song song theo cùng dataset, RF, consistency và concurrency. Thu thập p50/p95/p99, in-flight CQL, errors, bytes/page fetches, hot partitions và executor queue.
+**Exercise 12 — Benchmarking.** Benchmark sequential vs. parallel queries using the same dataset, RF, consistency, and concurrency. Collect p50/p95/p99, in-flight CQL counts, errors, bytes/page fetches, hot partitions, and executor queue depths.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `thenApply`, `thenCompose`, `thenCombine` nhận function và trả kiểu gì?
-2. Vì sao `thenApply` đôi khi tạo `CompletionStage<CompletionStage<T>>`?
-3. Khi nào nên tránh chạy song song hai truy vấn?
-4. `thenCombine` có tự phát query CQL thứ hai không?
-5. Nếu một nhánh của `thenCombine` lỗi, nhánh còn lại có tự bị hủy không?
-6. Vì sao callback `thenApply` không nên gọi `.join()` để chờ Cassandra?
-7. `Row == null`, một cell null và exceptional completion khác nhau thế nào?
-8. Tại sao `Optional.empty()` không thay thế kết quả timeout?
-9. Vì sao một `OrderOverview` từ hai bảng không phải snapshot ACID?
-10. `AsyncResultSet.fetchNextPage()` trả kiểu gì và vì sao dùng `thenCompose`?
-11. `setPageSize(20)` và `LIMIT 20` khác nhau ra sao?
-12. `CompletableFuture.allOf` có tự giới hạn số request cùng lúc không?
-13. Cần làm gì nếu mapping callback phải thực hiện CPU work nặng?
-14. Timeout/cancel một Future có chứng minh mutation Cassandra đã rollback không?
-15. Hai query chạy song song luôn nhanh hơn mọi workload hay không?
-16. Vì sao cần integration test trên Cassandra thật ngoài unit test với Future?
+1. What functions do `thenApply`, `thenCompose`, and `thenCombine` accept and what types do they return?
+2. Why does `thenApply` sometimes produce `CompletionStage<CompletionStage<T>>`?
+3. When should you avoid running two queries in parallel?
+4. Does `thenCombine` automatically launch the second CQL query?
+5. If one branch of `thenCombine` fails, is the other branch automatically cancelled?
+6. Why shouldn't a `thenApply` callback call `.join()` to wait on Cassandra?
+7. How do `Row == null`, a null cell, and exceptional completion differ?
+8. Why shouldn't `Optional.empty()` substitute for a timeout outcome?
+9. Why is an `OrderOverview` built from two tables not an ACID snapshot?
+10. What type does `AsyncResultSet.fetchNextPage()` return and why use `thenCompose`?
+11. How do `setPageSize(20)` and `LIMIT 20` differ?
+12. Does `CompletableFuture.allOf` automatically bound concurrent requests?
+13. What must you do if a mapping callback performs heavy CPU work?
+14. Does a Future timeout/cancel prove a Cassandra mutation rolled back?
+15. Are two parallel queries always faster for every workload?
+16. Why are integration tests against real Cassandra needed alongside Future unit tests?
 
-## Kết luận
+## Conclusion
 
-Trong **Spring Data Cassandra**, `thenCompose` và `thenCombine` giúp ứng dụng phối hợp các **`CompletionStage` từ Java Driver `CqlSession.executeAsync`** mà không phải chặn thread để đợi từng truy vấn. **`thenCompose`** dành cho dependency thật sự — phải tra `orderId` trước rồi mới đọc đơn — và tránh nested future. **`thenCombine`** dành cho các nhánh đã biết đủ primary key ngay từ đầu, có thể đọc đồng thời và ghép thành DTO khi cả hai hoàn tất; đây là lựa chọn đổi **critical-path latency** lấy **nhiều request in-flight hơn**. `thenApply` chỉ nên dùng cho mapping giá trị nhẹ. Các API này **không thay đổi ngữ nghĩa Cassandra**: truy vấn vẫn phải theo partition key, kết quả nhiều bảng không là snapshot giao dịch, timeout ghi có thể có kết quả chưa rõ và paging phải được giới hạn. Hãy xử lý exceptional completion riêng với `Optional.empty()`, tránh blocking trên driver callbacks, dùng executor/bulkhead phù hợp, giới hạn fan-out và kiểm thử cả thứ tự hoàn tất, lỗi, cạnh tranh lẫn độ trễ p95/p99 trước khi triển khai.
+In **Spring Data Cassandra**, `thenCompose` and `thenCombine` help applications coordinate **`CompletionStage`s from the Java Driver's `CqlSession.executeAsync`** without blocking threads waiting on each query. **`thenCompose`** is for true dependencies—looking up `orderId` first before reading the order—and avoids nested futures. **`thenCombine`** is for branches whose full primary keys are known upfront, allowing concurrent reads combined into a DTO once both complete; it trades **more in-flight requests** for **lower critical-path latency**. Reserve `thenApply` for lightweight value mapping. These APIs **do not alter Cassandra semantics**: queries must still respect partition keys, multi-table reads are not transactional snapshots, write timeouts can leave unknown outcomes, and paging must be bounded. Handle exceptional completions separately from `Optional.empty()`, avoid blocking driver callbacks, apply appropriate executors/bulkheads, bound fan-out, and test completion order, failures, concurrency, and p95/p99 latency before deploying.

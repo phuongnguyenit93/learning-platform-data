@@ -1,41 +1,41 @@
-# Phân biệt telemetry chưa được tạo với telemetry chưa được chuyển đi
+# Distinguishing Uncreated Telemetry from Undelivered Telemetry
 
-## 1. Đặt đúng câu hỏi khi dashboard không có dữ liệu
+## 1. Asking the Right Question When a Dashboard Shows No Data
 
-Khi một dashboard trống hoặc không tìm thấy trace của request vừa chạy, có ít nhất hai nhóm nguyên nhân khác nhau:
+When a dashboard is empty or a trace for a just-executed request cannot be found, at least two distinct failure categories exist:
 
-- **Telemetry chưa được tạo:** operation chưa chạy, component chưa được instrument, Observation không được phát sinh, handler không ghi meter/span, hoặc dữ liệu bị sampling/filter loại ngay tại nguồn.
-- **Telemetry đã được tạo nhưng chưa được chuyển đi hoặc chưa truy vấn được:** meter/span tồn tại trong ứng dụng nhưng endpoint scrape/export, network, authentication, Collector, backend, retention hoặc query có vấn đề.
+- **Telemetry was never created:** the operation did not run, the component lacked instrumentation, no `Observation` was emitted, no handler recorded a meter/span, or sampling/filtering dropped it right at the source.
+- **Telemetry was created but never delivered or cannot be queried:** the meter/span exists inside the app, yet the scrape/export endpoint, network, authentication, Collector, backend, retention, or query has an issue.
 
-Không thể chẩn đoán hai nhóm này bằng cách chỉ mở Grafana. Cần kiểm tra theo chuỗi từ operation trong ứng dụng đến nơi lưu dữ liệu.
+You cannot diagnose these two categories merely by opening Grafana. You must trace the chain from the operation inside the application all the way to data storage.
 
-Trong module SPRING_AI_EVALUATION_OBSERVABILITY, việc phân biệt này giúp nhóm xác định đúng nguyên nhân khi chất lượng RAG, tool calling, factual correctness, latency hoặc chi phí thay đổi giữa các phiên bản prompt/model/pipeline.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, distinguishing these two helps teams pinpoint root causes when RAG quality, tool calling, factual correctness, latency, or cost shifts across prompt/model/pipeline versions.
 
-Một quy trình chẩn đoán hữu ích là:
+A practical diagnostic workflow is:
 
-1. Xác nhận operation có thực sự chạy.
-2. Xác nhận instrumentation tạo Observation.
-3. Xác nhận Observation được handler chuyển thành meter/span.
-4. Xác nhận meter/span còn tồn tại sau sampling/filter.
-5. Xác nhận ứng dụng expose hoặc export được dữ liệu.
-6. Xác nhận Prometheus/Collector nhận được dữ liệu.
-7. Xác nhận backend lưu dữ liệu và query đúng.
+1. Confirm the operation actually executed.
+2. Confirm instrumentation emitted an `Observation`.
+3. Confirm handlers converted that `Observation` into a meter/span.
+4. Confirm the meter/span survived sampling/filtering.
+5. Confirm the application exposed or exported the data.
+6. Confirm Prometheus/Collector received the data.
+7. Confirm the backend stored the data and the query is accurate.
 
-Mỗi bước có bằng chứng riêng. Nếu bỏ qua các bước giữa, nhóm dễ sửa sai tầng: ví dụ tăng sampling khi vấn đề thật là request chưa đi qua VectorStore, hoặc sửa Collector trong khi ứng dụng chưa hề tạo span.
+Each step has its own evidence. Skipping intermediate steps leads teams to fix the wrong layer—such as raising sampling when the request never hit `VectorStore`, or tweaking the Collector when the app never emitted a span.
 
-## 2. Chuỗi tạo và chuyển telemetry
+## 2. The Telemetry Creation and Delivery Chain
 
 ~~~mermaid
 flowchart TD
-    A["Business operation chạy"] --> B["Instrumentation / Observation"]
-    B --> C{"Observation có được phát sinh?"}
-    C -->|Không| N1["Chưa tạo: kiểm tra code path, instrument và registry"]
-    C -->|Có| D{"Có handler phù hợp?"}
-    D -->|Không| N2["Observation có nhưng chưa có meter/span"]
-    D -->|Có| E["Meter và/hoặc span được ghi"]
-    E --> F{"Có sampling hoặc filter?"}
-    F -->|Bị loại| N3["Đã quan sát nhưng bị sampling/filter loại"]
-    F -->|Được giữ| G{"Signal path"}
+    A["Business operation executes"] --> B["Instrumentation / Observation"]
+    B --> C{"Is Observation emitted?"}
+    C -->|No| N1["Not created: check code path, instrumentation, and registry"]
+    C -->|Yes| D{"Is a matching handler registered?"}
+    D -->|No| N2["Observation exists, but no meter/span"]
+    D -->|Yes| E["Meter and/or span recorded"]
+    E --> F{"Sampling or filter applied?"}
+    F -->|Dropped| N3["Observed, but dropped by sampling/filter"]
+    F -->|Kept| G{"Signal path"}
     G --> H["Metrics: MeterRegistry / Actuator"]
     G --> I["Traces: Span processor / exporter"]
     H --> J["Prometheus scrape"]
@@ -44,45 +44,45 @@ flowchart TD
     K --> M["Trace backend"]
     L --> Q["Dashboard / query"]
     M --> Q
-    N1 --> Z["Bằng chứng và bước kiểm tra tiếp"]
+    N1 --> Z["Evidence and next check"]
     N2 --> Z
     N3 --> Z
 ~~~
 
-| Giai đoạn | Metrics | Traces |
+| Stage | Metrics | Traces |
 |---|---|---|
-| Operation | HTTP request, model call, vector query, tool execution | Cùng operation đó |
-| Instrumentation | Micrometer meter/Observation | Observation/Tracing bridge |
-| Ghi nhận | MeterRegistry nhận Counter/Timer/Gauge | Tracer tạo Span |
-| Loại bỏ tại nguồn | MeterFilter/Observation predicate hoặc không đăng ký meter | Sampler, span processor/filter |
-| Rời ứng dụng | Expose qua Actuator để scrape; hoặc exporter nếu dùng push metrics | Span processor/exporter gửi OTLP/Zipkin |
-| Receiver | Prometheus scrape target hoặc metrics receiver | Collector OTLP receiver |
-| Lưu trữ | Prometheus/metrics backend | Tempo/Jaeger/trace backend |
-| Truy vấn | PromQL, Grafana | TraceQL/search, Jaeger query, Grafana |
+| Operation | HTTP request, model call, vector query, tool execution | Same operation |
+| Instrumentation | Micrometer meter/`Observation` | `Observation`/Tracing bridge |
+| Recording | `MeterRegistry` records Counter/Timer/Gauge | `Tracer` creates Span |
+| Dropped at source | `MeterFilter`/`Observation` predicate or unregistered meter | Sampler, span processor/filter |
+| Leaving app | Exposed via Actuator for scraping; or exporter for push metrics | Span processor/exporter sends OTLP/Zipkin |
+| Receiver | Prometheus scrape target or metrics receiver | Collector OTLP receiver |
+| Storage | Prometheus/metrics backend | Tempo/Jaeger/trace backend |
+| Querying | PromQL, Grafana | TraceQL/search, Jaeger query, Grafana |
 
-**Metrics và traces có đường đi khác nhau.** Với Prometheus, ứng dụng thường expose metrics và Prometheus chủ động scrape. Với OTLP tracing, ứng dụng thường export spans đến Collector. Vì vậy, việc Collector không nhận spans không nói gì về việc Prometheus scrape metrics; ngược lại, up=1 không chứng minh trace exporter đang hoạt động.
+**Metrics and traces travel different paths.** With Prometheus, the app exposes metrics and Prometheus actively scrapes them. With OTLP tracing, the app exports spans to the Collector. Hence, the Collector receiving no spans says nothing about Prometheus scraping; conversely, `up=1` does not prove the trace exporter works.
 
-## 3. Phân biệt ba trạng thái: chưa tạo, đã tạo nhưng bị loại, và chưa chuyển đi
+## 3. Distinguishing Three States: Never Created, Created Then Dropped, and Undelivered
 
-Không phải mọi trường hợp không thấy dữ liệu đều thuộc đúng hai nhóm đầu bài. Có một trạng thái trung gian quan trọng: telemetry đã được tạo nhưng bị sampling hoặc filter loại trước khi gửi.
+Not every missing-data case falls neatly into just the two headline categories. There is an important middle state: telemetry was created, then dropped by sampling or filtering before dispatch.
 
-| Trạng thái | Dấu hiệu | Ví dụ |
+| State | Symptom | Example |
 |---|---|---|
-| Chưa tạo | Không có Observation/meter/span tại nguồn | Request không gọi ChatModel; client bypass instrumented ChatClient |
-| Có Observation nhưng không ghi tín hiệu | Observation chạy nhưng thiếu meter/tracing handler | Registry chỉ có một loại handler hoặc wiring sai |
-| Đã tạo rồi bị loại | Có operation nhưng sampler/filter quyết định drop | Head sampler loại trace; MeterFilter deny meter |
-| Đã tạo và đang giữ ở ứng dụng | Actuator có meter hoặc exporter có queue | Prometheus chưa scrape; exporter chưa gửi thành công |
-| Đã rời ứng dụng nhưng receiver không nhận | Lỗi network/auth/protocol/endpoint | OTLP 401, TLS failure, connection refused |
-| Receiver nhận nhưng không lưu | Collector pipeline/exporter/backend lỗi | Receiver accepted spans nhưng exporter send failed |
-| Đã lưu nhưng không tìm thấy | Query sai, time range, tenant, retention | Trace có trong backend nhưng Grafana dùng sai datasource |
+| Never created | No `Observation`/meter/span at source | Request skipped `ChatModel`; client bypassed instrumented `ChatClient` |
+| `Observation` exists, no signal recorded | `Observation` ran, yet meter/tracing handler missing | Registry holds only one handler type or is miswired |
+| Created then dropped | Operation ran, yet sampler/filter dropped it | Head sampler dropped trace; `MeterFilter` denied meter |
+| Created and buffered in app | Actuator shows meter or exporter queues span | Prometheus hasn't scraped yet; exporter hasn't succeeded yet |
+| Left app, receiver missed it | Network/auth/protocol/endpoint failure | OTLP 401, TLS failure, connection refused |
+| Receiver accepted, not stored | Collector pipeline/exporter/backend failure | Receiver accepted spans, yet exporter send failed |
+| Stored, yet not found | Wrong query, time range, tenant, or retention | Trace exists in backend, yet Grafana queries wrong data source |
 
-Khi báo cáo, hãy mô tả trạng thái bằng bằng chứng. Câu “không có trace” chỉ là triệu chứng; “app không tạo span”, “head sampler drop”, “Collector không nhận” và “backend query không tìm thấy” là các chẩn đoán khác nhau.
+When reporting findings, describe the state using concrete evidence. Saying "no trace" is merely a symptom; "app never created a span," "head sampler dropped it," "Collector rejected it," and "backend query missed it" are distinct diagnoses.
 
-## 4. Bằng chứng đầu tiên: operation có thực sự chạy không?
+## 4. First Evidence: Did the Operation Actually Execute?
 
-Trước khi kiểm tra telemetry pipeline, hãy xác nhận operation nghiệp vụ đã xảy ra.
+Before inspecting telemetry pipelines, confirm the business operation occurred.
 
-Ví dụ một request Spring AI:
+Example Spring AI request:
 
 ~~~text
 POST /api/answers
@@ -90,69 +90,69 @@ POST /api/answers
   -> QuestionAnswerAdvisor
   -> VectorStore.query()
   -> ChatModel.call()
-  -> Tool execution (chỉ khi model yêu cầu)
+  -> Tool execution (only if the model requests it)
   -> HTTP response
 ~~~
 
-Luồng thực tế có thể khác. Một endpoint có thể dùng ChatModel trực tiếp, không gọi ChatClient; có thể không bật RAG; model có thể trả lời mà không gọi tool; hoặc retry/advisor có thể làm model được gọi nhiều lần.
+Actual execution may differ. An endpoint might call `ChatModel` directly without `ChatClient`; RAG might be disabled; the model might answer without calling a tool; or retries/advisors might invoke the model multiple times.
 
-Hãy ghi expected path trước khi chạy:
+Write down the expected path before running:
 
-| Operation | Bằng chứng nghiệp vụ |
+| Operation | Business Evidence |
 |---|---|
-| HTTP endpoint | HTTP status, access log đã lọc, request counter |
-| ChatClient | Call/stream hoàn tất, response hoặc test stub được xác nhận |
-| ChatModel | Provider request thực sự được gửi và nhận response |
-| VectorStore | Query thực sự chạy, có fixture/source IDs |
-| Tool | Tool event được ghi bởi fixture hoặc mock service |
-| Evaluation | Runner lưu result theo run/case/attempt |
+| HTTP endpoint | HTTP status, sanitized access logs, request counter |
+| `ChatClient` | Call/stream completed; response or test stub confirmed |
+| `ChatModel` | Provider request actually sent and response received |
+| `VectorStore` | Query actually executed; fixture/source IDs present |
+| Tool | Tool event recorded by fixture or mock service |
+| Evaluation | Runner stored result by run/case/attempt |
 
-Nếu tool không chạy vì model không yêu cầu, thiếu tool span là đúng. Nếu request không đi qua RAG, thiếu vector-store metric là đúng. Đừng xem một component không được gọi là lỗi export.
+If a tool did not run because the model did not request it, a missing tool span is expected. If a request skipped RAG, a missing vector-store metric is expected. Never treat an uninvoked component as an export failure.
 
-### Tách operation nghiệp vụ khỏi việc gọi model
+### Separating Business Operations from Model Calls
 
-Một request có thể trả lời từ cache, từ rule hoặc từ dữ liệu có sẵn mà không gọi model. Khi đó HTTP metric có thể tăng nhưng GenAI model metric không tăng. Điều này phản ánh code path thực tế, không nhất thiết là instrumentation hỏng.
+A request can be answered from cache, rules, or precomputed data without calling a model. HTTP metrics will increment while GenAI model metrics stay flat. That reflects the real code path, not necessarily broken instrumentation.
 
-Tương tự, nếu unit test mock ChatModel, test có thể tạo HTTP/ChatClient observation nhưng không tạo provider call hoặc token usage thật. Ghi rõ test dùng mock hay model thật trong kết quả.
+Similarly, if a unit test mocks `ChatModel`, the test may emit HTTP/`ChatClient` observations without making real provider calls or producing real token usage. Clearly note in results whether a test used a mock or a real model.
 
-## 5. Kiểm tra instrumentation của từng component
+## 5. Checking Instrumentation of Each Component
 
-Spring AI dùng Micrometer Observation để đo các operation ở ChatClient, ChatModel, advisor, EmbeddingModel và VectorStore. Tool execution cũng có observation khi tool được thực thi. Spring MVC/WebFlux và HTTP client có instrumentation riêng.
+Spring AI uses Micrometer `Observation` to measure `ChatClient`, `ChatModel`, advisor, `EmbeddingModel`, and `VectorStore` operations. Tool execution also emits observations when tools run. Spring MVC/WebFlux and HTTP clients have their own instrumentation.
 
-| Component | Câu hỏi kiểm tra | Điều kiện để có tín hiệu |
+| Component | Diagnostic Question | Prerequisite for Signal |
 |---|---|---|
-| HTTP server | Request đi qua Spring MVC/WebFlux không? | Web instrumentation và registry đang hoạt động |
-| ChatClient | Code gọi builder/client có instrumentation không? | Dùng Spring-managed/instrumented client phù hợp version |
-| ChatModel | Model operation thực sự được gọi không? | Client/provider path có observation support |
-| Advisor | Advisor có chạy trong ChatClient chain không? | Advisor observation được hỗ trợ và bật |
-| VectorStore | Query/add/delete có thực thi không? | VectorStore implementation được instrument |
-| Tool | Tool có được gọi thật không? | Tool callback thực thi qua Spring AI tool mechanism |
-| HTTP client | Request provider đi qua client nào? | Client/SDK có Micrometer/OTel instrumentation |
+| HTTP server | Did request flow through Spring MVC/WebFlux? | Web instrumentation and registry active |
+| `ChatClient` | Did code call an instrumented builder/client? | Use Spring-managed/instrumented client matching version |
+| `ChatModel` | Was a model operation actually invoked? | Client/provider path has observation support |
+| Advisor | Did the advisor execute in the `ChatClient` chain? | Advisor observation supported and enabled |
+| `VectorStore` | Did query/add/delete execute? | `VectorStore` implementation is instrumented |
+| Tool | Was the tool actually invoked? | Tool callback executes via Spring AI tool mechanism |
+| HTTP client | Which client handled provider requests? | Client/SDK has Micrometer/OTel instrumentation |
 
-Nếu một implementation tùy chỉnh tự gọi SDK hoặc HTTP client trực tiếp, instrumentation của Spring AI có thể không bao phủ operation đó. Hãy kiểm tra đúng adapter và version; nếu cần, thêm Observation ở ranh giới business/service do ứng dụng sở hữu.
+If a custom implementation invokes an SDK or HTTP client directly, Spring AI instrumentation may not cover that operation. Verify the exact adapter and version; if needed, add an `Observation` at the application-owned business/service boundary.
 
-### Phiên bản là một phần của bằng chứng
+### Versions Are Part of the Evidence
 
-Ghi lại Spring Boot, Spring AI, Micrometer, OpenTelemetry SDK/exporter, Collector và provider SDK. Với dòng ví dụ Boot 3.5 dùng Spring AI 1.1.x; dòng Boot 4.x dùng Spring AI 2.x. Luôn đối chiếu compatibility matrix của release thực tế trước khi kết luận một metric/span “phải có”.
+Record Spring Boot, Spring AI, Micrometer, OpenTelemetry SDK/exporter, Collector, and provider SDK versions. For example, Boot 3.5 pairs with Spring AI 1.1.x; Boot 4.x pairs with Spring AI 2.x. Always check the compatibility matrix of the running release before concluding a metric/span "must exist."
 
-Tên meter, span convention, property và tags có thể thay đổi theo version. Tìm đúng release docs hoặc dependency metadata đã khóa trong build của ứng dụng.
+Meter names, span conventions, properties, and tags can change across versions. Consult release docs or dependency metadata locked in the application's build.
 
-## 6. Observation có được phát sinh và có handler nhận không?
+## 6. Was an `Observation` Emitted and Handled?
 
-Micrometer Observation là lớp trung gian để một operation có thể được xử lý thành nhiều tín hiệu. Observation không tự động bảo đảm rằng cả meter và span đều được tạo. Kết quả phụ thuộc các handler đã đăng ký trong ObservationRegistry.
+Micrometer `Observation` is an abstraction layer allowing one operation to feed multiple signals. An `Observation` does not automatically guarantee both meters and spans are produced; output depends on handlers registered in `ObservationRegistry`.
 
-Ví dụ:
+For example:
 
-- DefaultMeterObservationHandler ghi metrics từ Observation.
-- Tracing observation handlers tạo và kết thúc spans.
-- Observation predicate có thể quyết định không bắt đầu một Observation.
-- Observation filter có thể bổ sung hoặc chuẩn hóa context trước khi handler xử lý.
+- `DefaultMeterObservationHandler` records metrics from an `Observation`.
+- Tracing observation handlers create and finish spans.
+- An `ObservationPredicate` can prevent an `Observation` from starting.
+- An `ObservationFilter` can enrich or normalize context before handlers process it.
 
-Một registry có meter handler nhưng không có tracing handler có thể tạo metrics mà không tạo spans. Một registry có tracing handler nhưng không có meter handler có thể tạo spans mà không có meter tương ứng.
+A registry with a meter handler but no tracing handler emits metrics without spans. A registry with a tracing handler but no meter handler emits spans without corresponding meters.
 
-### Tạo một custom Observation để kiểm tra đường instrumentation
+### Creating a Custom `Observation` to Test the Instrumentation Path
 
-Ví dụ minh họa một business operation:
+Illustrative example of a business operation:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -190,66 +190,66 @@ class AnswerWorkflow {
 }
 ~~~
 
-Đây là ví dụ để hiểu cơ chế, không phải yêu cầu tạo custom meter trùng với meter Spring AI. Nếu meter handler được đăng ký, Observation có thể tạo Timer tương ứng; nếu tracing handler được đăng ký và sampler giữ trace, nó có thể tạo span. Dữ liệu cụ thể phụ thuộc cấu hình registry.
+This example explains the mechanism, not a requirement to create custom meters duplicating Spring AI meters. When a meter handler is registered, the `Observation` can produce a `Timer`; when a tracing handler is registered and the sampler keeps the trace, it can produce a span. Exact output depends on registry configuration.
 
-### Dùng custom Observation để khoanh vùng
+### Using a Custom `Observation` to Isolate Issues
 
-Nếu app.answer.workflow có meter nhưng không có span, operation và meter path đã chạy; tập trung kiểm tra tracing handler, sampler và exporter. Nếu cả meter lẫn span đều vắng mặt, kiểm tra code path, registry được inject, predicate và lifecycle start/stop.
+If `app.answer.workflow` emits a meter yet no span, the operation and meter path work—focus on the tracing handler, sampler, and exporter. If both meter and span are absent, check the code path, injected registry, predicates, and start/stop lifecycle.
 
-Nếu không muốn tạo custom Observation trong production chỉ để debug, dùng một test nhỏ trong profile local hoặc kiểm tra operation hiện có qua Actuator.
+If you do not want a custom `Observation` in production just for debugging, test in a local profile or inspect existing operations via Actuator.
 
-## 7. Registry NOOP, registry sai và handler bị thiếu
+## 7. NOOP Registries, Wrong Registries, and Missing Handlers
 
-Một nguyên nhân thường gặp của “không có telemetry” là code dùng registry không hoạt động hoặc không phải registry mà Spring Boot đã cấu hình.
+A frequent root cause of "no telemetry" is code referencing an inactive registry or a different registry from the one Spring Boot configured.
 
-Kiểm tra:
+Check:
 
-- Service nhận ObservationRegistry từ Spring container hay tự tạo một registry mới?
-- ObservationRegistry.NOOP có bị truyền vào client/custom component không?
-- MeterRegistry được inject có phải registry mà Actuator expose không?
-- Spring AI client có dùng ObservationRegistry được cấu hình bởi framework không?
-- Các ObservationHandler có được đăng ký ở registry đang thực sự được dùng không?
-- Có nhiều ApplicationContext hoặc nhiều MeterRegistry khiến dữ liệu nằm ở registry khác không?
+- Does the service receive `ObservationRegistry` from the Spring container, or construct a fresh instance manually?
+- Was `ObservationRegistry.NOOP` passed into a client or custom component?
+- Is the injected `MeterRegistry` the exact one Actuator exposes?
+- Does the Spring AI client use the framework-configured `ObservationRegistry`?
+- Are `ObservationHandler`s registered on the registry actually in use?
+- Do multiple `ApplicationContext`s or multiple `MeterRegistry` beans split data across registries?
 
-Tránh tự tạo một SimpleMeterRegistry trong bean production chỉ để test rồi kỳ vọng /actuator/prometheus hiển thị meter đó. Registry được Actuator expose phải là registry được cấu hình trong application context và được nối với endpoint.
+Avoid manually instantiating a `SimpleMeterRegistry` inside a production bean just to test and expecting `/actuator/prometheus` to show that meter. The registry Actuator exposes must be the context-managed registry wired to the endpoint.
 
-### Kiểm tra custom code
+### Inspecting Custom Code
 
-Nếu một service tự tạo client bằng constructor hoặc builder không được Spring quản lý, client có thể không nhận cùng ObservationRegistry/configuration với client do auto-configuration tạo ra. So sánh bean thực tế và cách khởi tạo; xác nhận client sử dụng trong request là client đã được instrument.
+If a service constructs clients manually via constructors or builders outside Spring management, those clients may miss the `ObservationRegistry` and configuration applied by auto-configuration. Compare actual beans and instantiation paths; confirm requests use the instrumented client.
 
-## 8. Telemetry bị loại tại nguồn: predicate, filter và sampling
+## 8. Telemetry Dropped at Source: Predicates, Filters, and Sampling
 
-Ngay cả khi operation chạy và Observation được tạo, meter/span có thể không được ghi hoặc không được giữ.
+Even when the operation runs and an `Observation` is created, meters or spans may not be recorded or retained.
 
-| Cơ chế | Áp dụng | Hệ quả |
+| Mechanism | Applies To | Effect |
 |---|---|---|
-| ObservationPredicate | Observation | Có thể ngăn Observation bắt đầu |
-| MeterFilter | Meter registration/ID | Có thể deny, rename hoặc giới hạn meter |
-| Tracing sampler | Root/child trace | Có thể loại span/trace trước khi export |
-| Span processor/filter | Span đã tạo | Có thể drop hoặc sửa attributes trước export |
-| Collector filter/tail sampler | Dữ liệu đã tới Collector | Có thể loại trace sau khi nhận |
-| Prometheus metric relabeling | Samples khi scrape | Có thể drop/đổi labels hoặc series |
-| Log filter/level | Logs | Có thể bỏ log event dù operation vẫn chạy |
+| `ObservationPredicate` | `Observation` | Can prevent an `Observation` from starting |
+| `MeterFilter` | Meter registration/ID | Can deny, rename, or cap meters |
+| Tracing sampler | Root/child trace | Can drop span/trace before export |
+| Span processor/filter | Created span | Can drop or alter attributes before export |
+| Collector filter/tail sampler | Data arriving at Collector | Can drop trace after ingestion |
+| Prometheus metric relabeling | Scraped samples | Can drop/alter labels or series |
+| Log filter/level | Logs | Can omit log events even while operation runs |
 
-Phải xác định filter nằm ở đâu. Nếu trace bị head-sampled out trong SDK, Collector không thể khôi phục trace đó. Nếu trace tới Collector rồi bị tail sampler drop, receiver vẫn có thể ghi nhận spans đã nhận dù backend không có trace.
+Locate where filtering happens. If the SDK's head sampler drops a trace, the Collector cannot recover it. If a trace reaches the Collector and gets dropped by a tail sampler, the receiver may still count accepted spans even though the backend holds no trace.
 
-### Kiểm tra sampling
+### Verifying Sampling
 
-Trong local test, đặt sampling đủ cao (thường 100%) để xác minh đường tracing, sau đó thử tỷ lệ thấp hơn. Nếu dùng parent-based sampler, sampled flag trong traceparent từ upstream có thể chi phối quyết định của child. Một request con nhận parent không sampled có thể không xuất trace dù local probability lớn hơn 0.
+In local tests, set sampling high enough (often 100%) to verify the tracing path, then test lower rates. With a parent-based sampler, the sampled flag in an incoming `traceparent` can govern child decisions. A child request receiving an unsampled parent may emit no trace even when local probability is above `0`.
 
-Để kiểm tra root sampling, tạo request không có remote parent hoặc đặt trace context phù hợp với test. Không suy luận sampler hỏng chỉ từ một request có parent context bị loại.
+To test root sampling, send requests without a remote parent or configure trace context to match the test. Do not declare the sampler broken based on a single request carrying a dropped parent context.
 
-### Sampling metrics và traces không giống nhau
+### Metric and Trace Sampling Are Not the Same
 
-Sampling trace không làm Prometheus counter/timer tự giảm theo cùng tỷ lệ. MeterFilter hoặc metric relabeling mới có thể ảnh hưởng series metrics. Đánh giá dataset sampling cũng là một quyết định riêng, không liên quan đến trace sampling.
-## 9. Xác minh meter đã được tạo trong ứng dụng
+Trace sampling does not proportionally shrink Prometheus counters or timers. Only a `MeterFilter` or metric relabeling affects metric series. Dataset evaluation sampling is also an independent choice unrelated to trace sampling.
+## 9. Verifying Meters Were Created in the Application
 
-Với Spring Boot Actuator, hai endpoint thường hữu ích:
+With Spring Boot Actuator, two endpoints are especially useful:
 
-- GET /actuator/metrics: liệt kê meter names mà registry expose.
-- GET /actuator/metrics/{name}: đọc measurement và available tags của một meter.
+- `GET /actuator/metrics`: lists meter names exposed by the registry.
+- `GET /actuator/metrics/{name}`: reads measurements and available tags for a specific meter.
 
-Ví dụ:
+Examples:
 
 ~~~text
 GET http://localhost:8080/actuator/metrics
@@ -258,17 +258,17 @@ GET http://localhost:8080/actuator/metrics/gen_ai.client.operation
 GET http://localhost:8080/actuator/metrics/db.vector.client.operation
 ~~~
 
-Tên meter ví dụ phải đối chiếu với version Spring AI/Micrometer thực tế. Nếu /actuator/metrics không liệt kê meter, kiểm tra instrumentation/registry/filter trước khi xem Prometheus.
+Verify example meter names against your actual Spring AI/Micrometer version. If `/actuator/metrics` does not list a meter, inspect instrumentation, registries, and filters before looking at Prometheus.
 
-Nếu meter có trong /actuator/metrics/{name} nhưng không có ở /actuator/prometheus, kiểm tra Prometheus registry dependency, exporter endpoint, meter naming/filters và cấu hình exposure.
+If a meter appears in `/actuator/metrics/{name}` yet is missing from `/actuator/prometheus`, inspect the Prometheus registry dependency, exporter endpoint, meter naming/filters, and exposure configuration.
 
-Endpoint Actuator có thể bị bảo vệ bởi Spring Security. Hãy dùng credential có quyền phù hợp; 401/403 là lỗi truy cập endpoint, không phải bằng chứng meter chưa được tạo.
+Actuator endpoints may be protected by Spring Security. Use appropriately authorized credentials; 401/403 indicates an endpoint access failure, not proof that the meter was never created.
 
-## 10. Xác minh metrics đã được expose hay chưa
+## 10. Verifying Whether Metrics Are Exposed
 
-Prometheus thường dùng pull model: ứng dụng expose exposition endpoint, Prometheus scrape theo scrape_interval.
+Prometheus typically uses a pull model: the application exposes an exposition endpoint, and Prometheus scrapes it on `scrape_interval`.
 
-Ví dụ cấu hình local cho Spring Boot 3.5:
+Local configuration example for Spring Boot 3.5:
 
 ~~~yaml
 management:
@@ -282,17 +282,17 @@ management:
       environment: local
 ~~~
 
-Cần dependency runtime micrometer-registry-prometheus tương thích với BOM. Chỉ expose endpoint chưa bảo đảm Prometheus đã scrape; đây là hai bước riêng.
+A BOM-compatible `micrometer-registry-prometheus` runtime dependency is required. Exposing the endpoint alone does not mean Prometheus has scraped it; those are two separate steps.
 
-### So sánh ba endpoint
+### Comparing Three Endpoints
 
-| Endpoint | Câu hỏi trả lời |
+| Endpoint | Question Answered |
 |---|---|
-| /actuator/metrics | Registry có meter name nào? |
-| /actuator/metrics/{name} | Meter cụ thể có measurement/tag nào? |
-| /actuator/prometheus | Registry có render series theo Prometheus exposition không? |
+| `/actuator/metrics` | Which meter names exist in the registry? |
+| `/actuator/metrics/{name}` | Which measurements/tags does a specific meter have? |
+| `/actuator/prometheus` | Does the registry render series in Prometheus exposition format? |
 
-Ví dụ kiểm tra:
+Verification commands:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/metrics
@@ -300,21 +300,21 @@ curl -i http://localhost:8080/actuator/metrics/gen_ai.client.operation
 curl -s http://localhost:8080/actuator/prometheus | grep -E 'gen_ai|http_server|db_vector'
 ~~~
 
-Nếu metrics endpoint có meter nhưng Prometheus exposition không có, kiểm tra registry/exporter và meter filter. Nếu exposition có series nhưng Prometheus không có, chuyển sang kiểm tra scrape target.
+If `/actuator/metrics` has the meter while Prometheus exposition lacks it, check the registry/exporter and meter filters. If exposition has the series while Prometheus lacks it, move on to inspect the scrape target.
 
-## 11. Phân biệt metrics chưa tạo với metrics chưa được scrape
+## 11. Distinguishing Uncreated Metrics from Unscraped Metrics
 
-| Quan sát | Kết luận có thể rút ra | Bước tiếp theo |
+| Observation | Valid Conclusion | Next Step |
 |---|---|---|
-| Meter không có ở Actuator metrics | Chưa có meter trong registry được expose | Kiểm tra operation, instrumentation, registry, handler, filter |
-| Meter có ở Actuator metrics, không có ở Prometheus exposition | Meter có trong registry nhưng chưa render/đăng ký đúng registry hoặc bị filter | Kiểm tra Prometheus registry, naming và filter |
-| Series có ở /actuator/prometheus, up=0 | Ứng dụng expose series nhưng Prometheus scrape thất bại | Kiểm tra DNS, port, path, TLS, auth, network |
-| Series có ở exposition, up=1, không có series trong query | Có thể scrape relabel/drop, sai job/labels/time range hoặc query | Kiểm tra target, metric relabeling, raw series và thời gian |
-| Series có trong Prometheus nhưng dashboard trống | Query/dashboard/variable/tenant/time range sai | Chạy PromQL trực tiếp |
+| Meter absent from Actuator metrics | No meter in the exposed registry | Check operation, instrumentation, registry, handlers, filters |
+| Meter in Actuator metrics, absent from Prometheus exposition | Meter exists in registry, yet missing from Prometheus registry/render or filtered | Check Prometheus registry, naming, and filters |
+| Series in `/actuator/prometheus`, `up=0` | App exposes series, yet Prometheus scrape fails | Check DNS, port, path, TLS, auth, network |
+| Series in exposition, `up=1`, absent from query | Likely dropped/relabeled on scrape, or wrong job/labels/time range/query | Check target, metric relabeling, raw series, and time |
+| Series in Prometheus, dashboard empty | Wrong query/dashboard/variable/tenant/time range | Run PromQL directly |
 
-up=1 chỉ nói rằng Prometheus scrape target thành công. Nó không chứng minh mọi meter mong đợi đã được tạo. Tương tự, up=0 cho biết scrape không thành công; không kết luận app không tạo metric.
+`up=1` only proves Prometheus scraped the target successfully. It does not prove every expected meter was created. Likewise, `up=0` shows the scrape failed—do not conclude the app failed to create metrics.
 
-### Kiểm tra target và scrape samples
+### Checking Targets and Scrape Samples
 
 PromQL:
 
@@ -330,28 +330,28 @@ scrape_samples_scraped{job="spring-ai"}
 scrape_samples_post_metric_relabeling{job="spring-ai"}
 ~~~
 
-Nếu số samples sau metric relabeling thấp hơn đáng kể số samples scrape, xem các rule relabeling có drop series hay không. Metric nội bộ và tên series có thể thay đổi theo phiên bản Prometheus; xác nhận với phiên bản đang chạy.
+If post-relabeling sample counts are substantially lower than scraped samples, inspect relabeling rules for dropped series. Internal metric and series names may vary by Prometheus version; verify against your running instance.
 
-## 12. Phân biệt trace chưa tạo với trace chưa export
+## 12. Distinguishing Uncreated Traces from Unexported Traces
 
-Với tracing, phải kiểm tra nhiều điểm hơn vì span có thể bị loại trước khi rời ứng dụng.
+For tracing, more checkpoints must be inspected because spans can be dropped before leaving the application.
 
-| Bằng chứng | Diễn giải |
+| Evidence | Interpretation |
 |---|---|
-| Không có Observation cho operation | Instrumentation/code path chưa phát sinh observation |
-| Observation có nhưng không có meter/span | Handler hoặc registry wiring chưa đầy đủ |
-| Meter có nhưng không có span | Metrics handler hoạt động; tracing handler/sampler/config cần kiểm tra |
-| Span được tạo nhưng sampled out | Quyết định sampler không giữ trace |
-| App exporter báo send failure | Span có thể đã được tạo nhưng không chuyển thành công |
-| Collector accepted spans tăng | Collector đã nhận dữ liệu; chưa chứng minh backend lưu thành công |
-| Collector exporter send failed tăng | Receiver nhận được nhưng downstream exporter gặp lỗi |
-| Backend có trace nhưng query không thấy | Query, tenant, time range hoặc retention có vấn đề |
+| No `Observation` for the operation | Instrumentation/code path did not emit an observation |
+| `Observation` exists, no meter/span | Incomplete handler or registry wiring |
+| Meter exists, no span | Metrics handler works; inspect tracing handler/sampler/config |
+| Span created, then sampled out | Sampler decided not to retain trace |
+| App exporter logs send failures | Span was likely created, yet failed to ship |
+| Collector `accepted_spans` increments | Collector received data; does not prove backend stored it |
+| Collector `exporter_send_failed` increments | Receiver ingested spans, yet downstream exporter failed |
+| Backend holds trace, query misses it | Query, tenant, time range, or retention problem |
 
-Nếu SDK có diagnostic logging, exporter metrics hoặc in-memory test exporter, dùng chúng để xác định span có được tạo và exporter có cố gửi hay không. Không bật log payload/secret trong production chỉ để chẩn đoán.
+When the SDK offers diagnostic logging, exporter metrics, or an in-memory test exporter, use them to distinguish whether spans were created and whether the exporter attempted delivery. Never turn on payload/secret logging in production just to diagnose.
 
-## 13. Kiểm tra tracing sampler và parent context
+## 13. Checking the Tracing Sampler and Parent Context
 
-Ví dụ cấu hình local Spring Boot 3.5:
+Local Spring Boot 3.5 configuration example:
 
 ~~~yaml
 management:
@@ -363,30 +363,30 @@ management:
       endpoint: http://localhost:4318/v1/traces
 ~~~
 
-Đây là cấu hình kiểm thử local. Xác suất 1.0 chỉ giúp sampler không loại trace ở bước head sampling theo tỷ lệ; exporter vẫn có thể thất bại, Collector vẫn có thể drop, và backend vẫn có thể không lưu.
+This is a local test configuration. Probability `1.0` only prevents the ratio head sampler from dropping traces; the exporter can still fail, the Collector can still drop spans, and the backend can still fail to store them.
 
-Khi chẩn đoán, kiểm tra:
+During diagnosis, check:
 
-- Có remote parent không?
-- traceparent có sampled flag 01 hay 00?
-- Sampler là parent-based, ratio hay always-on/off?
-- Có SDK-level sampler khác ghi đè cấu hình không?
-- Trace có bị drop ở span processor hoặc Collector filter không?
+- Is there a remote parent?
+- Does `traceparent` carry sampled flag `01` or `00`?
+- Is the sampler parent-based, ratio, or always-on/off?
+- Does another SDK-level sampler override the configuration?
+- Is the trace dropped by a span processor or Collector filter?
 
-Đừng nhầm việc span không được export với việc span không bao giờ được tạo. Với head sampler, quyết định thường xảy ra trước khi trace được giữ để export; với tail sampler, dữ liệu đã tới Collector rồi mới được quyết định giữ/drop.
+Never confuse a span never being exported with a span never being created. With a head sampler, the drop usually happens before retention for export; with a tail sampler, data reaches the Collector before the keep/drop decision.
 
-## 14. Xác minh OTLP exporter có thực sự gửi đi
+## 14. Verifying the OTLP Exporter Actually Sends Data
 
-Khi app có span được giữ, exporter phải gửi đúng protocol, host, port và path.
+Once the app retains spans, the exporter must send using the right protocol, host, port, and path.
 
-| Protocol | Port thường gặp | Endpoint traces |
+| Protocol | Common Port | Traces Endpoint |
 |---|---:|---|
-| OTLP/HTTP | 4318 | http://collector:4318/v1/traces |
-| OTLP/gRPC | 4317 | collector:4317 qua gRPC exporter |
+| OTLP/HTTP | 4318 | `http://collector:4318/v1/traces` |
+| OTLP/gRPC | 4317 | `collector:4317` via gRPC exporter |
 
-Không dùng HTTP path /v1/traces cho gRPC channel. Không nối path hai lần nếu framework tự thêm signal path vào common endpoint. Endpoint thực tế phụ thuộc property và SDK version.
+Do not put the HTTP `/v1/traces` path on a gRPC channel. Do not append the path twice if the framework appends signal paths onto a common endpoint. Exact endpoints depend on property semantics and SDK version.
 
-Với Spring Boot 3.5, ví dụ:
+With Spring Boot 3.5, for example:
 
 ~~~yaml
 management:
@@ -397,34 +397,34 @@ management:
       timeout: 10s
 ~~~
 
-Kiểm tra:
+Check:
 
-- DNS hostname resolve được từ container/network namespace của ứng dụng.
-- Port đang listen và receiver đúng protocol đã bật.
-- Path signal đúng.
-- Timeout hữu hạn.
-- TLS trust, hostname và mTLS đúng nếu dùng HTTPS.
-- Bearer token/header hợp lệ nếu receiver yêu cầu.
-- Exporter không bị disable hoặc thay thế bởi cấu hình khác.
+- DNS hostname resolves from inside the app's container/network namespace.
+- Port is listening and a receiver for that protocol is enabled.
+- Signal path is accurate.
+- Timeout is finite.
+- TLS trust, hostname, and mTLS are right when using HTTPS.
+- Bearer tokens/headers are valid if required by the receiver.
+- The exporter is not disabled or overridden by another setting.
 
-HTTP 401/403 là vấn đề auth/authorization. 404 thường gợi ý path hoặc receiver route. 415/400 có thể là protocol/content type/payload mismatch. Connection refused hoặc timeout thường liên quan listener, DNS, network hoặc backend quá tải.
+HTTP 401/403 indicates auth/authorization issues. 404 usually suggests a wrong path or unrouted receiver. 415/400 can indicate protocol/content-type/payload mismatches. Connection refused or timeouts usually point to listeners, DNS, networking, or an overloaded backend.
 
-## 15. Kiểm tra Collector: nhận được chưa và chuyển tiếp được chưa?
+## 15. Checking the Collector: Did It Receive and Forward?
 
-Collector chia thành receiver, processor và exporter. Phải kiểm tra cả ba.
+The Collector comprises receivers, processors, and exporters. Check all three.
 
-| Collector stage | Bằng chứng | Cách diễn giải |
+| Collector Stage | Evidence | Interpretation |
 |---|---|---|
-| Receiver | Accepted spans/metrics/logs | Dữ liệu đã tới receiver |
-| Receiver | Refused spans hoặc auth failures | Receiver từ chối hoặc không xử lý được |
-| Processor | Pipeline được cấu hình và không có lỗi/drop bất thường | Dữ liệu đi qua processor |
-| Exporter | Sent spans | Exporter chuyển tiếp thành công theo metric nội bộ |
-| Exporter | Send failures/retries | Downstream backend/network/auth lỗi |
-| Queue | Queue size/capacity | Phát hiện backpressure và nguy cơ drop |
+| Receiver | Accepted spans/metrics/logs | Data arrived at receiver |
+| Receiver | Refused spans or auth failures | Receiver rejected or could not process data |
+| Processor | Pipeline configured without abnormal errors/drops | Data flowed through processors |
+| Exporter | Sent spans | Exporter forwarded successfully per internal metrics |
+| Exporter | Send failures/retries | Downstream backend/network/auth failure |
+| Queue | Queue size/capacity | Detects backpressure and drop risk |
 
-Một số tên metric nội bộ thường gặp ở Collector gồm otelcol_receiver_accepted_spans, otelcol_receiver_refused_spans, otelcol_exporter_sent_spans, otelcol_exporter_send_failed_spans và các queue metrics. Tên, labels và trạng thái deprecated phụ thuộc Collector version/distribution; xác minh qua telemetry endpoint của binary đang chạy.
+Common internal Collector metric names include `otelcol_receiver_accepted_spans`, `otelcol_receiver_refused_spans`, `otelcol_exporter_sent_spans`, `otelcol_exporter_send_failed_spans`, and queue metrics. Exact names, labels, and deprecation status depend on Collector version/distribution; verify against your running binary's telemetry endpoint.
 
-### Ví dụ cấu hình pipeline traces
+### Traces Pipeline Configuration Example
 
 ~~~yaml
 receivers:
@@ -451,145 +451,145 @@ service:
       exporters: [otlp_http/backend]
 ~~~
 
-Đây là skeleton minh họa. Backend có thể yêu cầu path, auth, TLS, tenant header hoặc exporter type riêng. Receiver chỉ listen trên interface phù hợp network topology; không mở receiver không xác thực ra public network.
+This is an illustrative skeleton. Backends may require specific paths, auth, TLS, tenant headers, or exporter types. Receivers should listen only on interfaces appropriate for your network topology; never open unauthenticated receivers to public networks.
 
-### Accepted không đồng nghĩa stored
+### Accepted Does Not Mean Stored
 
-Nếu otelcol_receiver_accepted_spans tăng nhưng backend không có trace, kiểm tra exporter pipeline, backend endpoint, auth, queue, retry và storage. Nếu otelcol_exporter_send_failed_spans tăng, dữ liệu đã tới Collector nhưng downstream export đang thất bại.
+If `otelcol_receiver_accepted_spans` rises while the backend has no traces, check the exporter pipeline, backend endpoint, auth, queue, retries, and storage. If `otelcol_exporter_send_failed_spans` rises, data reached the Collector yet downstream export is failing.
 
-Nếu receiver accepted không tăng, quay lại app exporter: sampler, endpoint, protocol, network, TLS và auth.
+If receiver accepted spans do not increase, return to the app exporter: sampler, endpoint, protocol, network, TLS, and auth.
 
-## 16. Backend đã lưu nhưng truy vấn không thấy
+## 16. Stored in Backend, Yet Queries Find Nothing
 
-Khi exporter gửi thành công, vẫn còn các nguyên nhân khiến trace/metric không xuất hiện trong giao diện:
+Even when exporters succeed, traces/metrics can still be invisible in the UI due to:
 
-- Query sai datasource hoặc sai endpoint query.
-- Sai tenant/project/namespace.
-- Sai service name hoặc resource attributes.
-- Chọn khoảng thời gian không chứa request.
-- Clock của app/Collector/backend lệch.
-- Retention đã xóa dữ liệu.
-- Dashboard variable hoặc filter loại hết series.
-- Backend indexing/compaction chưa hoàn tất.
-- Người dùng không có quyền đọc trace/metric.
+- Querying the wrong data source or wrong query endpoint.
+- Wrong tenant/project/namespace.
+- Wrong service name or resource attributes.
+- Selecting a time range that excludes the request.
+- Clock skew across app, Collector, and backend.
+- Retention already expired and purged the data.
+- Dashboard variables or filters excluding all series.
+- Backend indexing/compaction not yet finished.
+- User lacking read permissions for traces/metrics.
 
-Đối với trace, tìm theo trace ID trước; nếu không có, tìm theo service và khoảng thời gian chính xác. Với metrics, chạy PromQL trực tiếp trước khi mở dashboard. Đừng dùng Grafana dashboard như công cụ duy nhất để xác định telemetry có tồn tại hay không.
-## 17. Phân biệt metric chưa ghi với metric chưa export khi dùng OTLP metrics
+For traces, search by trace ID first; if unavailable, search by exact service and time window. For metrics, run raw PromQL directly before inspecting dashboards. Never treat a Grafana dashboard as the sole authority on whether telemetry exists.
+## 17. Distinguishing Unrecorded vs. Unexported Metrics with OTLP Metrics
 
-Một số hệ thống dùng OTLP metrics push thay vì Prometheus scrape. Khi đó cần kiểm tra MeterRegistry/OTLP registry, export schedule, endpoint và Collector metrics receiver. Quy trình gần giống tracing nhưng signal type là metrics:
+Some stacks use OTLP push metrics rather than Prometheus scraping. You must check `MeterRegistry`/OTLP registry, export schedule, endpoint, and the Collector metrics receiver. The workflow mirrors tracing, targeting the metrics signal:
 
-1. Xác nhận meter được tạo trong registry.
-2. Xác nhận registry có OTLP exporter/reader phù hợp.
-3. Xác nhận export interval đã đến.
-4. Kiểm tra exporter errors/queue.
-5. Kiểm tra Collector metrics receiver accepted/refused.
-6. Kiểm tra metrics pipeline/exporter và backend.
-7. Query đúng metric name/resource attributes.
+1. Confirm meters are created in the registry.
+2. Confirm the registry has an appropriate OTLP exporter/reader.
+3. Confirm the export interval has elapsed.
+4. Inspect exporter errors and queues.
+5. Check Collector metrics receiver accepted/refused counters.
+6. Check the metrics pipeline/exporter and backend.
+7. Query exact metric names and resource attributes.
 
-Không áp dụng giả định Prometheus scrape cho OTLP push. Một ứng dụng có thể đồng thời expose Prometheus endpoint và push OTLP metrics; đây là hai pipeline độc lập, cần kiểm tra từng pipeline.
+Do not apply Prometheus scrape assumptions to OTLP push. An application can concurrently expose a Prometheus endpoint and push OTLP metrics; these are two independent pipelines that must each be verified separately.
 
-## 18. Logs: phân biệt không phát sinh với không thu thập
+## 18. Logs: Distinguishing Unemitted from Uncollected
 
-Logs cũng có hai điểm khác nhau:
+Logs also split into two distinct failure modes:
 
-- Log event không được phát sinh vì code path không ghi log, log level cao hơn event hoặc logger bị tắt.
-- Log event được ghi ở process stdout/file nhưng agent/collector không đọc, parse, enrich hoặc export.
+- Log events were never emitted because the code path skipped logging, the log level exceeded the event level, or the logger was disabled.
+- Log events were written to process stdout/files, yet the agent/collector failed to read, parse, enrich, or export them.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Có log event tại process console/file không?
-2. Logger level và appender có cho phép event không?
-3. Container runtime có giữ stdout/stderr không?
-4. Agent/Collector có đọc đúng file/stream và parser không?
-5. Exporter có gửi đến log backend không?
-6. Backend query đúng service, labels, tenant và time range không?
+1. Does the log event appear in process console/files?
+2. Do logger levels and appenders permit the event?
+3. Does the container runtime retain stdout/stderr?
+4. Does the agent/Collector read the right file/stream and parser?
+5. Does the exporter ship to the log backend?
+6. Does the backend query the right service, labels, tenant, and time range?
 
-Không dùng raw prompt, completion, tool arguments hoặc secret để chứng minh logging hoạt động. Log một event tổng hợp với correlation ID không nhạy cảm và trạng thái operation.
+Never log raw prompts, completions, tool arguments, or secrets just to prove logging works. Log a concise synthetic event with a non-sensitive correlation ID and operation status.
 
-## 19. Bảng chẩn đoán nhanh theo bằng chứng
+## 19. Evidence-Based Quick Diagnostic Table
 
-| Bằng chứng đầu tiên bị thiếu | Nhóm nguyên nhân ưu tiên | Kiểm tra tiếp |
+| First Missing Evidence | Priority Root-Cause Group | Next Check |
 |---|---|---|
-| Business event/request | Request không tới app hoặc code path khác | Client, ingress, routing, app logs |
-| Observation | Instrumentation không chạy, predicate skip, registry sai | Client wiring, ObservationRegistry, version |
-| Meter tại Actuator | Meter handler/registry/filter | /actuator/metrics, MeterFilter, context |
-| Span tại SDK/test exporter | Tracing handler/sampler/SDK | Observation handlers, parent context, sampler |
-| Series tại Prometheus exposition | Prometheus registry/Actuator | Dependency, endpoint, exposure |
-| Series trong Prometheus | Scrape config/network/relabel | up, targets, samples, relabeling |
-| Span tại Collector receiver | App exporter/network/auth | OTLP endpoint, protocol, TLS, token |
-| Span ở trace backend | Collector pipeline/exporter/backend | Accepted/sent/failed, queue, auth |
-| Dữ liệu trong backend query | Query/dashboard/time range/tenant/RBAC | Raw query, datasource, retention |
+| Business event/request | Request never reached app or took another path | Client, ingress, routing, app logs |
+| `Observation` | Instrumentation didn't run, predicate skipped, wrong registry | Client wiring, `ObservationRegistry`, version |
+| Meter in Actuator | Meter handler/registry/filter | `/actuator/metrics`, `MeterFilter`, context |
+| Span in SDK/test exporter | Tracing handler/sampler/SDK | Observation handlers, parent context, sampler |
+| Series in Prometheus exposition | Prometheus registry/Actuator | Dependencies, endpoint, exposure |
+| Series in Prometheus | Scrape config/network/relabeling | `up`, targets, samples, relabeling |
+| Span at Collector receiver | App exporter/network/auth | OTLP endpoint, protocol, TLS, token |
+| Span in trace backend | Collector pipeline/exporter/backend | Accepted/sent/failed, queue, auth |
+| Data in backend query | Query/dashboard/time range/tenant/RBAC | Raw query, data source, retention |
 
-## 20. Ví dụ điều tra 1: HTTP metric có nhưng ChatModel metric không có
+## 20. Investigation Example 1: HTTP Metric Exists, Yet ChatModel Metric Is Missing
 
-Giả sử http_server_requests_seconds_count tăng sau request nhưng không thấy gen_ai_client_operation_seconds_count.
+Suppose `http_server_requests_seconds_count` increments after a request, yet `gen_ai_client_operation_seconds_count` stays absent.
 
-Điều này chứng minh HTTP request đã được instrument và ghi meter. Nó chưa chứng minh ChatModel được gọi.
+This proves the HTTP request was instrumented and recorded a meter. It does not prove `ChatModel` was called.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Endpoint có trả từ cache/rule hoặc short-circuit trước ChatModel không?
-2. Code có gọi ChatClient/ChatModel thật hay chỉ dùng mock?
-3. Có exception xảy ra trước khi model call bắt đầu không?
-4. Client/provider path đang dùng có instrumentation support không?
-5. Có custom ObservationPredicate hoặc MeterFilter loại meter không?
-6. Actuator đang expose đúng MeterRegistry không?
+1. Did the endpoint respond from cache/rules or short-circuit before `ChatModel`?
+2. Did the code invoke a real `ChatClient`/`ChatModel` or a mock?
+3. Did an exception occur before the model call began?
+4. Does the used client/provider path support instrumentation?
+5. Did a custom `ObservationPredicate` or `MeterFilter` drop the meter?
+6. Does Actuator expose the right `MeterRegistry`?
 
-Nếu model call chưa xảy ra, đây là vấn đề code path. Nếu model call xảy ra nhưng meter không có ở Actuator, xem instrumentation/handler/registry. Nếu meter có ở Actuator nhưng không có ở Prometheus, xem scrape/export.
+If no model call occurred, this is a code-path issue. If the model call ran yet Actuator lacks the meter, inspect instrumentation/handlers/registries. If Actuator has the meter yet Prometheus lacks it, inspect scraping/export.
 
-## 21. Ví dụ điều tra 2: metrics có nhưng trace không có
+## 21. Investigation Example 2: Metrics Exist, Yet Traces Are Missing
 
-Giả sử ChatClient và ChatModel metrics tăng, nhưng trace backend không tìm thấy request.
+Suppose `ChatClient` and `ChatModel` metrics increment, yet the trace backend cannot find the request.
 
-Có thể rút ra rằng metrics path có ít nhất một handler đang hoạt động. Tracing path cần được kiểm tra riêng:
+This establishes that the metrics path has at least one working handler. Inspect the tracing path separately:
 
-1. Có tracing bridge/SDK và tracing handler phù hợp không?
-2. ObservationRegistry đang dùng có tracing handler không?
-3. Sampler có giữ root/child trace không?
-4. Remote parent trong traceparent có sampled flag 00 không?
-5. Span processor/exporter có được cấu hình không?
-6. App exporter có gửi đúng OTLP endpoint/protocol/path không?
-7. Collector receiver có accepted spans không?
-8. Collector exporter có sent spans hay send failures?
-9. Backend có lưu trace nhưng query sai tenant/time range không?
+1. Are a matching tracing bridge/SDK and tracing handler present?
+2. Does the active `ObservationRegistry` hold a tracing handler?
+3. Does the sampler retain root/child traces?
+4. Did a remote parent in `traceparent` carry sampled flag `00`?
+5. Are a span processor and exporter configured?
+6. Does the app exporter target the right OTLP endpoint/protocol/path?
+7. Did the Collector receiver accept spans?
+8. Does the Collector exporter show `sent_spans` or `send_failed`?
+9. Did the backend store the trace while the query used the wrong tenant/time range?
 
-Không tăng sampling khi chưa biết trace bị drop ở đâu. Nếu exporter endpoint sai, tăng sampling chỉ làm nhiều span thất bại hơn.
+Never increase sampling before knowing where the trace is dropped. If the exporter endpoint is wrong, higher sampling only makes more spans fail.
 
-## 22. Ví dụ điều tra 3: Collector nhận span nhưng Tempo không thấy
+## 22. Investigation Example 3: Collector Receives Spans, Yet Tempo Shows Nothing
 
-Giả sử Collector receiver accepted spans tăng, nhưng query Tempo không tìm thấy trace.
+Suppose the Collector receiver's accepted spans increment, yet Tempo queries find no traces.
 
-Đã có bằng chứng span rời ứng dụng và tới Collector. Chuyển sang kiểm tra:
+You now have evidence that spans left the app and reached the Collector. Pivot to checking:
 
-- Traces pipeline có exporter đến Tempo hay không?
-- Exporter endpoint là ingest endpoint đúng chưa?
-- Có auth token/tenant header/TLS phù hợp không?
-- otelcol_exporter_send_failed_spans có tăng không?
-- Queue có đầy hoặc retry quá lâu không?
-- Tempo receiver/ingester có nhận dữ liệu không?
-- Query datasource có trỏ đến Tempo query API không?
-- Trace ID, service name, time range và tenant có chính xác không?
+- Does the traces pipeline include an exporter to Tempo?
+- Is the exporter endpoint Tempo's actual ingest endpoint?
+- Are auth tokens, tenant headers, and TLS properly configured?
+- Is `otelcol_exporter_send_failed_spans` increasing?
+- Is the queue full or retrying excessively?
+- Are Tempo's receiver/ingester accepting data?
+- Does the query data source point to Tempo's query API?
+- Are trace ID, service name, time range, and tenant accurate?
 
-Nếu exporter send failures tăng, tập trung vào Collector → backend. Nếu sent spans tăng nhưng query không thấy, kiểm tra backend ingestion, tenant và truy vấn. sent_spans là bằng chứng exporter đã gửi thành công theo định nghĩa của exporter; nó không thay thế kiểm tra dữ liệu đã được index và truy vấn ở backend.
+If exporter send failures rise, focus on Collector → backend. If `sent_spans` rises yet queries find nothing, inspect backend ingestion, tenants, and query parameters. `sent_spans` proves the exporter sent per its own definition; it does not replace verifying indexing and querying in the backend.
 
-## 23. Thiết kế smoke test để phân biệt hai nhóm lỗi
+## 23. Designing Smoke Tests to Separate the Two Failure Categories
 
-Một smoke test nên thu thập bằng chứng ở nhiều tầng cho cùng một request:
+A smoke test should capture multi-layer evidence for a single request:
 
-| Mốc | Dữ liệu cần lưu |
+| Checkpoint | Data to Record |
 |---|---|
-| Trước request | Meter baseline, app version, sampling config |
+| Before request | Meter baseline, app version, sampling config |
 | Request | HTTP status, test trace ID, fixture/case ID |
-| Sau request | Meter delta, Actuator metric snapshot |
-| Prometheus | Target up, raw series, scrape timestamp |
-| Collector | Accepted/refused/sent/failed counters và queue |
-| Trace backend | Trace lookup result và span count |
+| After request | Meter deltas, Actuator metric snapshot |
+| Prometheus | Target `up`, raw series, scrape timestamp |
+| Collector | Accepted/refused/sent/failed counters and queue |
+| Trace backend | Trace lookup result and span count |
 | Evaluation | Quality score, tool events, dataset/rubric version |
 
 ### Pseudocode
 
 ~~~java
-// Pseudocode: thay helper bằng client/test harness của dự án.
+// Pseudocode: replace helpers with the project's actual client/test harness.
 long modelBefore = actuatorCounter("gen_ai.client.operation");
 long vectorBefore = actuatorCounter("db.vector.client.operation");
 
@@ -602,7 +602,7 @@ long modelAfter = actuatorCounter("gen_ai.client.operation");
 long vectorAfter = actuatorCounter("db.vector.client.operation");
 
 assertThat(modelAfter).isGreaterThan(modelBefore);
-assertThat(vectorAfter).isGreaterThan(vectorBefore); // chỉ khi request có RAG
+assertThat(vectorAfter).isGreaterThan(vectorBefore); // only when the request uses RAG
 
 boolean traceFound = traceBackendContains(traceId);
 boolean metricsScraped = prometheusHasExpectedSeries();
@@ -616,104 +616,104 @@ recordDiagnosticResult(
 );
 ~~~
 
-Đây là pseudocode, không phải test class biên dịch nguyên trạng. Nếu request không có RAG, bỏ assertion VectorStore. Nếu provider không trả usage metadata, không bắt buộc token metric tăng. Đợi scrape interval và export schedule trước khi kiểm tra backend.
+This is pseudocode, not a compilable test class as written. If the request omits RAG, omit the `VectorStore` assertion. If the provider omits usage metadata, do not require token metrics to increment. Wait for the scrape interval and export schedule before asserting against backends.
 
-### Bốn kết quả chẩn đoán mẫu
+### Four Sample Diagnostic Outcomes
 
-| Actuator meter | Prometheus | Collector/backend trace | Chẩn đoán ưu tiên |
+| Actuator Meter | Prometheus | Collector/Backend Trace | Priority Diagnosis |
 |---|---|---|---|
-| Không có | Không có | Không có | Operation/instrumentation/registry chưa tạo |
-| Có | Không có | Không có | Metrics scrape/export lỗi; tracing cần chẩn đoán riêng |
-| Có | Có | Không có | Metrics path tốt; tracing path chưa tạo, bị sampling hoặc export lỗi |
-| Có | Có | Có ở Collector nhưng không ở backend | Collector downstream/backend/query lỗi |
+| Absent | Absent | Absent | Operation/instrumentation/registry did not emit |
+| Present | Absent | Absent | Metrics scrape/export failed; tracing needs separate diagnosis |
+| Present | Present | Absent | Metrics path healthy; tracing path uncreated, sampled out, or export failed |
+| Present | Present | Present in Collector, absent in backend | Collector downstream/backend/query failure |
 
-Bảng này là điểm khởi đầu. Hãy bổ sung bằng chứng trung gian như span processor diagnostics, exporter failures và backend query để thu hẹp chính xác hơn.
+This table is a starting point. Gather intermediate evidence such as span processor diagnostics, exporter failures, and backend queries to narrow down the exact cause.
 
-## 24. Những sai lầm thường gặp khi chẩn đoán
+## 24. Common Diagnostic Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why It Is Wrong | Right Approach |
 |---|---|---|
-| Grafana trống nghĩa là app không tạo telemetry | Dashboard là cuối pipeline | Kiểm tra Actuator, exporter, receiver và backend |
-| up=1 nghĩa là mọi metric đã tạo | up chỉ phản ánh scrape target | Kiểm tra series cụ thể và meter registry |
-| Không có trace nghĩa là chưa tạo span | Có thể bị sampling/filter hoặc export fail | Kiểm tra sampler, SDK diagnostics và Collector |
-| Collector accepted nghĩa là backend lưu thành công | Accepted chỉ chứng minh receiver nhận | Kiểm tra exporter sent/failed và query backend |
-| Tăng sampling sẽ sửa mọi lỗi trace | Sampling không sửa endpoint/auth/SDK | Xác định điểm drop trước |
-| Không có vector span nghĩa là instrumentation hỏng | Request có thể không chạy RAG | Xác nhận expected path |
-| Không có tool span nghĩa là tool integration lỗi | Model có thể không gọi tool | Xác minh tool event |
-| Token metric thiếu nghĩa là model call không chạy | Provider có thể không trả usage | Kiểm tra response metadata |
-| HTTP 401/403 nghĩa là telemetry chưa tạo | Đây là lỗi truy cập receiver/endpoint | Kiểm tra identity/authorization |
-| Thấy meter ở một registry nghĩa là Actuator cũng thấy | Có thể là registry khác | Xác nhận đúng application context/registry |
+| Empty Grafana means app produced no telemetry | Dashboards sit at the end of the pipeline | Check Actuator, exporter, receiver, and backend |
+| `up=1` means all metrics were created | `up` reflects only scrape target reachability | Check specific series and meter registry |
+| No trace means no span was created | Trace may have been sampled/filtered or failed export | Check sampler, SDK diagnostics, and Collector |
+| Collector accepted means backend stored it | Accepted proves only receiver ingestion | Check exporter sent/failed and query backend |
+| Raising sampling fixes every missing trace | Sampling cannot fix endpoints/auth/SDK | Locate the drop point first |
+| Missing vector span means broken instrumentation | Request may not have run RAG | Verify expected execution path |
+| Missing tool span means broken tool integration | Model may not have invoked a tool | Check tool events |
+| Missing token metric means model didn't run | Provider may not return usage | Inspect response metadata |
+| HTTP 401/403 means telemetry wasn't created | This is a receiver/endpoint access failure | Check identity/authorization |
+| Meter visible in one registry means Actuator sees it | It may belong to a different registry | Confirm active application context/registry |
 
-## 25. Bài thực hành: phân loại telemetry bị thiếu
+## 25. Practical Exercise: Classifying Missing Telemetry
 
-Chuẩn bị một dịch vụ Spring AI dùng dữ liệu tổng hợp:
+Prepare a Spring AI service using synthetic data:
 
-- Endpoint POST /api/answers.
-- ChatClient và ChatModel có instrumentation.
-- RAG dùng VectorStore fixture.
-- Tool đọc trạng thái giả, chỉ được gọi khi model yêu cầu.
-- Actuator expose metrics; Prometheus scrape.
-- OTLP exporter gửi traces đến Collector, Collector export đến Tempo.
+- Endpoint `POST /api/answers`.
+- Instrumented `ChatClient` and `ChatModel`.
+- RAG backed by a `VectorStore` fixture.
+- Mock read-only status tool, invoked only when requested by the model.
+- Actuator exposes metrics; Prometheus scrapes them.
+- OTLP exporter sends traces to Collector; Collector exports to Tempo.
 
-Thực hiện các tình huống:
+Execute these scenarios:
 
-1. Gửi request baseline và xác nhận HTTP, ChatClient, ChatModel meter.
-2. Gửi request có RAG; xác nhận VectorStore operation và span.
-3. Gửi request buộc gọi tool fixture; xác nhận tool event/span.
-4. Bỏ qua ChatModel bằng cache/rule; xác nhận HTTP meter có thể tăng mà model meter không tăng.
-5. Dùng mock ChatModel; ghi rõ các tín hiệu provider/usage không xuất hiện.
-6. Tạm thời loại Observation bằng predicate trong test; xác nhận operation vẫn chạy nhưng meter/span tương ứng không được tạo.
-7. Dùng MeterFilter deny một meter trong profile test; quan sát khác biệt giữa observation và meter registry.
-8. Đặt trace sampling về 0 trong test; xác nhận metrics vẫn tăng nhưng trace không được export.
-9. Đặt sai OTLP endpoint; xác nhận span có thể được tạo nhưng exporter không gửi thành công.
-10. Dừng Collector; quan sát export retry/failure và queue.
-11. Để Collector nhận span nhưng làm sai downstream exporter; xác nhận accepted tăng và backend không có trace.
-12. Sửa pipeline, xác nhận trace được lưu và query theo trace ID.
-13. Chụp bằng chứng ở từng tầng, ghi rõ trạng thái “chưa tạo”, “bị loại” hay “chưa chuyển đi”.
+1. Send a baseline request and verify HTTP, `ChatClient`, and `ChatModel` meters.
+2. Send a RAG request; verify `VectorStore` operation and span.
+3. Send a request forcing the tool fixture; verify tool event/span.
+4. Bypass `ChatModel` via cache/rule; confirm HTTP meters increment while model meters do not.
+5. Swap in a mock `ChatModel`; note which provider/usage signals disappear.
+6. Temporarily suppress `Observation` via a predicate in a test; confirm the operation runs while its meter/span are not created.
+7. Deny one meter via `MeterFilter` in a test profile; observe the gap between observation and meter registry.
+8. Set trace sampling to `0` in a test; confirm metrics still increment while no traces export.
+9. Misconfigure the OTLP endpoint; confirm spans may be created yet exporter fails delivery.
+10. Stop the Collector; observe export retries/failures and queueing.
+11. Let the Collector receive spans while breaking its downstream exporter; confirm `accepted` increments while backend lacks traces.
+12. Restore the pipeline and confirm traces are stored and queryable by trace ID.
+13. Capture evidence at each layer, explicitly labeling each state as "uncreated," "dropped," or "undelivered."
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Actuator không có meter của ChatModel. Có nên kiểm tra Tempo trước không?
+**Question 1:** Actuator lacks `ChatModel` meters. Should you inspect Tempo first?
 
-Không. Trước tiên xác nhận operation, instrumentation, registry/handler và filter tại ứng dụng.
+**No.** First verify operation execution, instrumentation, registry/handlers, and filters inside the application.
 
-**Câu 2:** Actuator có meter, nhưng Prometheus không có series. Meter đã được tạo chưa?
+**Question 2:** Actuator has the meter, yet Prometheus lacks the series. Was the meter created?
 
-Có bằng chứng meter tồn tại trong registry được Actuator expose. Kiểm tra Prometheus registry/exposition và scrape pipeline.
+**Yes—evidence shows** the meter exists in the registry exposed by Actuator. Inspect the Prometheus registry/exposition and scrape pipeline.
 
-**Câu 3:** Prometheus up=1 nhưng một meter mong đợi không xuất hiện. Điều đó có chứng minh meter đã tạo không?
+**Question 3:** Prometheus reports `up=1`, yet an expected meter does not appear. Does `up=1` prove the meter was created?
 
-Không. up=1 chỉ chứng minh scrape thành công; phải kiểm tra meter cụ thể ở Actuator và series cụ thể trong Prometheus.
+**No.** `up=1` only proves the scrape succeeded; verify the specific meter in Actuator and the specific series in Prometheus.
 
-**Câu 4:** Collector accepted spans tăng, nhưng Tempo query trống. Span có rời app không?
+**Question 4:** Collector `accepted_spans` increments, yet Tempo queries return empty. Did spans leave the app?
 
-Có bằng chứng Collector đã nhận span. Tiếp tục kiểm tra Collector processor/exporter, backend ingest, tenant và query.
+**Yes—evidence shows** the Collector received spans. Continue checking Collector processors/exporters, backend ingestion, tenants, and queries.
 
-**Câu 5:** Trace không có tool span. Có kết luận tool instrumentation lỗi được không?
+**Question 5:** A trace has no tool span. Can you conclude tool instrumentation is broken?
 
-Chưa. Xác minh tool có thực sự được gọi qua tool event/fixture trước.
+**Not yet.** First verify via tool events/fixtures whether the tool was actually invoked.
 
-## 26. Checklist chẩn đoán trước khi thay đổi cấu hình
+## 26. Diagnostic Checklist Before Changing Configuration
 
-- [ ] Ghi rõ operation và expected path của request.
-- [ ] Xác nhận HTTP/model/RAG/tool operation thực sự đã chạy.
-- [ ] Ghi lại Spring Boot, Spring AI, Micrometer, OTel SDK, Collector và backend version.
-- [ ] Xác nhận client dùng đúng ObservationRegistry/MeterRegistry của application context.
-- [ ] Kiểm tra ObservationPredicate, ObservationHandler, MeterFilter và tracing handler.
-- [ ] Kiểm tra meter cụ thể tại /actuator/metrics/{name}.
-- [ ] Kiểm tra series render tại /actuator/prometheus nếu dùng Prometheus registry.
-- [ ] Phân biệt Prometheus scrape với OTLP metrics push.
-- [ ] Kiểm tra trace sampling, remote parent và sampled flag.
-- [ ] Xác nhận exporter đúng protocol, endpoint, path, TLS và authentication.
-- [ ] Kiểm tra Collector receiver accepted/refused và pipeline traces.
-- [ ] Kiểm tra exporter sent/failed, retry và queue pressure.
-- [ ] Query trực tiếp backend theo trace ID, service, tenant và time range.
-- [ ] Phân biệt telemetry bị sampling/filter loại với telemetry export thất bại.
-- [ ] Không tăng sampling hoặc expose endpoint rộng hơn trước khi xác định tầng lỗi.
-- [ ] Không bật raw prompt/completion/tool payload để thay cho kiểm tra instrumentation.
-- [ ] Lưu bằng chứng và kết luận theo từng tầng để lần sau tái hiện được.
+- [ ] Documented the operation and expected request path.
+- [ ] Confirmed HTTP/model/RAG/tool operations actually executed.
+- [ ] Recorded Spring Boot, Spring AI, Micrometer, OTel SDK, Collector, and backend versions.
+- [ ] Confirmed clients use the application context's `ObservationRegistry`/`MeterRegistry`.
+- [ ] Checked `ObservationPredicate`, `ObservationHandler`, `MeterFilter`, and tracing handlers.
+- [ ] Inspected the specific meter at `/actuator/metrics/{name}`.
+- [ ] Checked rendered series at `/actuator/prometheus` when using the Prometheus registry.
+- [ ] Distinguished Prometheus scraping from OTLP push metrics.
+- [ ] Checked trace sampling, remote parents, and sampled flags.
+- [ ] Verified exporter protocol, endpoint, path, TLS, and authentication.
+- [ ] Checked Collector receiver accepted/refused counters and traces pipeline.
+- [ ] Checked exporter sent/failed counters, retries, and queue pressure.
+- [ ] Queried the backend directly by trace ID, service, tenant, and time range.
+- [ ] Distinguished telemetry dropped by sampling/filtering from failed exports.
+- [ ] Did not raise sampling or broaden endpoint exposure before isolating the failing layer.
+- [ ] Did not enable raw prompt/completion/tool payload logging as a substitute for checking instrumentation.
+- [ ] Saved layer-by-layer evidence and conclusions for future reproducibility.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - Spring AI Observability: https://docs.spring.io/spring-ai/reference/observability/
 - Spring Boot 3.5 Metrics: https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html
@@ -721,4 +721,4 @@ Chưa. Xác minh tool có thực sự được gọi qua tool event/fixture trư
 - Micrometer Observation: https://docs.micrometer.io/micrometer/reference/observation.html
 - OpenTelemetry Collector troubleshooting: https://opentelemetry.io/docs/collector/troubleshooting/
 
-**Kết luận:** hãy tìm điểm cuối cùng còn bằng chứng telemetry và điểm đầu tiên bị thiếu. Nếu meter/span chưa tồn tại tại nguồn, xử lý operation, instrumentation, registry, handler hoặc filter. Nếu dữ liệu đã có tại nguồn, lần theo scrape/export, network, Collector, backend và query. Cách phân tầng này giúp xử lý đúng nguyên nhân và tránh làm tăng tải, chi phí hoặc rủi ro dữ liệu khi thay đổi sampling hay cấu hình telemetry.
+**Conclusion:** Locate the last point with telemetry evidence and the first point where it is missing. If meters/spans do not exist at the source, fix operations, instrumentation, registries, handlers, or filters. If data exists at the source, trace through scraping/export, networking, Collector, backend, and queries. This layered approach addresses the real root cause and avoids increasing load, cost, or data risk by blindly changing sampling or telemetry configuration.

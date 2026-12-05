@@ -1,63 +1,63 @@
-# Chỉ định nhiều ConfigMap theo tên và namespace
+# Specifying Multiple ConfigMaps by Name and Namespace
 
-Trong chương **ConfigMap** của module **SPRING_CLOUD_KUBERNETES**, một ứng dụng có thể cần đọc cấu hình từ nhiều ConfigMap: cấu hình dùng chung, cấu hình riêng của dịch vụ và phần điều chỉnh cho môi trường triển khai. Những resource này có thể nằm cùng namespace hoặc ở các namespace khác nhau.
+In the **ConfigMap** chapter of the **SPRING_CLOUD_KUBERNETES** module, an application may need to read configuration from multiple ConfigMaps: shared configuration, service-specific configuration, and deployment-environment adjustments. These resources can reside in the same namespace or in different namespaces.
 
-Spring Cloud Kubernetes cung cấp danh sách `spring.cloud.kubernetes.config.sources` để mô tả các nguồn đó. Để sử dụng đúng, cần xác định đầy đủ **resource nào được đọc, thứ tự nguồn, tên thuộc tính sau khi nạp và quyền truy cập của Pod**. Bài này thực hành đọc cấu hình qua Kubernetes API; không sử dụng `envFrom` hoặc volume làm đường nạp chính.
+Spring Cloud Kubernetes provides the `spring.cloud.kubernetes.config.sources` list to describe those sources. To use it properly, you must clearly specify **which resources are read, source ordering, property names after loading, and Pod access permissions**. This lesson practices reading configuration via the Kubernetes API; it does not use `envFrom` or volumes as the primary loading path.
 
-## 1. Mỗi nguồn được xác định bằng tên và namespace
+## 1. Each source is identified by name and namespace
 
-Với ConfigMap, hai resource sau là hai nguồn riêng biệt:
+For ConfigMaps, the following two resources are two distinct sources:
 
 ```text
 shared-config/settings
 team-catalog/settings
 ```
 
-Chúng trùng `metadata.name` nhưng khác namespace. Khi ghi một bản thiết kế hoặc điều tra lỗi, nên ghi cặp `namespace/name` thay vì chỉ ghi tên resource.
+They share the same `metadata.name` but differ in namespace. When documenting a design or investigating an issue, write the `namespace/name` pair rather than only the resource name.
 
-Có ba loại namespace cần phân biệt:
+There are three kinds of namespaces to distinguish:
 
-| Namespace | Vai trò |
+| Namespace | Role |
 | --- | --- |
-| Namespace của Pod | Nơi ứng dụng chạy |
-| Namespace của ServiceAccount | Một phần danh tính dùng để gọi Kubernetes API |
-| Namespace của ConfigMap | Nơi resource cấu hình được đọc |
+| Pod's namespace | Where the application runs |
+| ServiceAccount's namespace | Part of the identity used to call the Kubernetes API |
+| ConfigMap's namespace | Where the configuration resource is read from |
 
-Pod trong `team-catalog` có thể dùng ServiceAccount `team-catalog/catalog-reader` để đọc ConfigMap trong `shared-config` nếu được cấp quyền phù hợp. Việc chỉ định namespace đích không di chuyển Pod hay thay đổi danh tính của tiến trình.
+A Pod in `team-catalog` can use the ServiceAccount `team-catalog/catalog-reader` to read a ConfigMap in `shared-config` if granted appropriate permissions. Specifying a target namespace does not move the Pod or change the process's identity.
 
-Kubernetes cho phép cấp quyền truy cập qua namespace bằng RBAC, như được mô tả trong [Service Accounts: cross-namespace access](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Kubernetes allows granting cross-namespace access permissions using RBAC, as described in [Service Accounts: cross-namespace access](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-## 2. Mô hình thực hành: ba lớp cấu hình
+## 2. Practice model: three configuration layers
 
-Giả sử ứng dụng `catalog-service` chạy trong namespace `team-catalog` và cần các nguồn theo thứ tự:
+Suppose the `catalog-service` application runs in the `team-catalog` namespace and needs sources in the following order:
 
-| Thứ tự trong sources | Namespace | Tên ConfigMap | Mục đích |
+| Order in sources | Namespace | ConfigMap name | Purpose |
 | --- | --- | --- | --- |
-| 1 | `shared-config` | `platform-defaults` | Giá trị nền dùng chung |
-| 2 | `team-catalog` | `catalog-service` | Giá trị riêng của dịch vụ |
-| 3 | `team-catalog` | `catalog-prod` | Điều chỉnh cho bản triển khai production |
+| 1 | `shared-config` | `platform-defaults` | Shared baseline values |
+| 2 | `team-catalog` | `catalog-service` | Service-specific values |
+| 3 | `team-catalog` | `catalog-prod` | Adjustments for the production deployment |
 
-Thiết kế này chủ động cho lớp sau ghi đè những khóa trùng với lớp trước. Namespace không quyết định độ ưu tiên; thứ tự trong danh sách mới thể hiện chính sách ghi đè giữa các nguồn này.
+This design intentionally lets later layers override matching keys from earlier layers. The namespace does not determine precedence; the order in the list expresses the override policy among these sources.
 
 ```mermaid
 flowchart TD
-    A["shared-config/platform-defaults<br/>Giá trị nền"] --> D["Kubernetes Config PropertySources"]
-    B["team-catalog/catalog-service<br/>Điều chỉnh của dịch vụ"] --> D
-    C["team-catalog/catalog-prod<br/>Điều chỉnh của môi trường"] --> D
-    D --> E["Environment: phân giải theo từng khóa"]
-    E --> F["Bean cấu hình và thành phần sử dụng"]
-    G["ServiceAccount team-catalog/catalog-reader"] -. "RBAC trong từng namespace đích" .-> A
-    G -. "RBAC trong từng namespace đích" .-> B
-    G -. "RBAC trong từng namespace đích" .-> C
+    A["shared-config/platform-defaults<br/>Baseline values"] --> D["Kubernetes Config PropertySources"]
+    B["team-catalog/catalog-service<br/>Service adjustments"] --> D
+    C["team-catalog/catalog-prod<br/>Environment adjustments"] --> D
+    D --> E["Environment: resolved key by key"]
+    E --> F["Configuration beans and consumer components"]
+    G["ServiceAccount team-catalog/catalog-reader"] -. "RBAC in each target namespace" .-> A
+    G -. "RBAC in each target namespace" .-> B
+    G -. "RBAC in each target namespace" .-> C
 ```
 
-Sơ đồ biểu diễn nguồn và quyền truy cập. Nó không mô tả thứ tự hoàn thành các request mạng; không dùng thời gian phản hồi API làm căn cứ chọn giá trị thắng.
+The diagram illustrates the sources and access permissions. It does not depict the completion order of network requests; do not use API response timing as the basis for which value wins.
 
-## 3. Khai báo danh sách sources rõ ràng
+## 3. Declaring an explicit sources list
 
-Ứng dụng cần dependency Spring Cloud Kubernetes Config tương thích với Spring Boot/Spring Cloud đang dùng. Ví dụ, khi chọn Fabric8, có thể sử dụng starter `spring-cloud-starter-kubernetes-fabric8-config` theo bộ phiên bản của dự án.
+The application needs a Spring Cloud Kubernetes Config dependency compatible with the Spring Boot/Spring Cloud versions in use. For example, when choosing Fabric8, you can use the `spring-cloud-starter-kubernetes-fabric8-config` starter aligned with the project's version train.
 
-Cấu hình khởi động trong `application.yaml`:
+Startup configuration in `application.yaml`:
 
 ```yaml
 spring:
@@ -84,29 +84,29 @@ spring:
         enabled: false
 ```
 
-Mỗi phần tử trong `sources` là một mô tả nguồn. Không viết `name` thành một chuỗi ngăn cách bằng dấu phẩy và không viết `namespace` thành một mảng thay cho cấu trúc danh sách trên.
+Each entry in `sources` is a source descriptor. Do not write `name` as a comma-separated string and do not write `namespace` as an array instead of the list structure above.
 
-Trong ví dụ:
+In the example:
 
-- Một `spring.config.import` kích hoạt đường nạp Kubernetes Config Data.
-- `sources` mô tả ba ConfigMap cần chọn trong đường nạp đó.
-- Tắt prefix để các lớp cấu hình cùng cung cấp những khóa nghiệp vụ như `app.client.timeout`.
-- Tắt việc tự tìm thêm resource theo profile để tập trung vào ba nguồn đã nêu.
-- Tắt Secret và discovery vì chúng không phục vụ ví dụ đọc ConfigMap này.
+- A single `spring.config.import` activates the Kubernetes Config Data loading path.
+- `sources` specifies the three ConfigMaps to select along that loading path.
+- Prefixing is disabled so that all configuration layers supply the same business keys such as `app.client.timeout`.
+- Automatic profile-specific resource lookup is disabled to stay focused on the three listed sources.
+- Secrets and discovery are disabled because they do not serve this ConfigMap reading example.
 
-Cơ chế import và yêu cầu chọn một trong hai cách Config Data hoặc legacy bootstrap được nêu trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html). Bài này sử dụng Config Data; không thêm bootstrap context để nạp lại cùng nguồn.
+The import mechanism and the requirement to choose one of either Config Data or legacy bootstrap are stated in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html). This lesson uses Config Data; do not add a bootstrap context to load the same sources again.
 
-Tên resource, namespace và danh sách sources phải có sẵn lúc loader lựa chọn nguồn. Đừng đặt duy nhất danh sách cần tìm bên trong một ConfigMap mà ứng dụng chưa biết cách đọc.
+The resource names, namespaces, and `sources` list must be available when the loader selects sources. Do not place the list of sources to look up solely inside a ConfigMap that the application does not yet know how to read.
 
-### Không tự bổ sung một nguồn ngoài danh sách
+### No extra source is automatically added outside the list
 
-Khi đã cấu hình `sources`, hãy liệt kê mọi nguồn mong muốn một cách rõ ràng. Đừng kỳ vọng một ConfigMap có tên bằng `spring.application.name` hoặc `config.name` luôn được thêm thành nguồn thứ tư ngoài danh sách.
+Once `sources` is configured, list every desired source explicitly. Do not expect a ConfigMap named after `spring.application.name` or `config.name` to always be appended as a fourth source outside the list.
 
-Nếu muốn dùng `catalog-service` như một lớp cấu hình, hãy ghi nó trong `sources`, như ví dụ trên. Cách này cũng giúp người đọc nhìn thấy ngay thứ tự ưu tiên dự định.
+If you want to use `catalog-service` as a configuration layer, list it in `sources`, as shown in the example above. This also lets readers immediately see the intended precedence order.
 
-## 4. Khi bỏ name hoặc namespace, giá trị nào được dùng?
+## 4. When name or namespace is omitted, what value is used?
 
-Có thể rút gọn cấu hình nhờ giá trị mặc định ở cấp `config`. Xét ví dụ độc lập sau:
+You can shorten the configuration using defaults at the `config` level. Consider this standalone example:
 
 ```yaml
 spring:
@@ -124,29 +124,29 @@ spring:
             namespace: team-catalog
 ```
 
-Kết quả xác định nguồn:
+Source resolution result:
 
-| Phần tử sources | Tên được dùng | Namespace được dùng | Cặp nguồn |
+| sources entry | Name used | Namespace used | Source pair |
 | --- | --- | --- | --- |
-| Chỉ có `name: platform-defaults` | `platform-defaults` | `team-catalog` | `team-catalog/platform-defaults` |
-| Chỉ có `namespace: shared-config` | `application-defaults` | `shared-config` | `shared-config/application-defaults` |
-| Có cả name và namespace | `catalog-prod` | `team-catalog` | `team-catalog/catalog-prod` |
+| Only `name: platform-defaults` | `platform-defaults` | `team-catalog` | `team-catalog/platform-defaults` |
+| Only `namespace: shared-config` | `application-defaults` | `shared-config` | `shared-config/application-defaults` |
+| Both name and namespace present | `catalog-prod` | `team-catalog` | `team-catalog/catalog-prod` |
 
-Ở đây, `config.name` và `config.namespace` là giá trị mặc định cho phần tử thiếu trường tương ứng, không phải một cặp nguồn được tự thêm vào trước danh sách. Các quy tắc và ví dụ nguồn theo tên được trình bày trong [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+Here, `config.name` and `config.namespace` act as defaults for entries missing the corresponding field, not as a source pair automatically prepended before the list. Rules and examples for name-based sources are presented in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Ví dụ rút gọn trên không tương đương danh sách ba nguồn ở mục trước: nguồn đầu đổi sang namespace `team-catalog`, nguồn thứ hai đổi tên thành `application-defaults`. Không sao chép phần rút gọn mà bỏ qua những thay đổi này.
+The shortened example above is not equivalent to the three-source list in the previous section: the first source changed to the `team-catalog` namespace, and the second source changed its name to `application-defaults`. Do not copy the shortened snippet while overlooking these changes.
 
-Nếu không đặt `config.name`, tên mặc định được xác định từ tên ứng dụng nếu có; khi không có tên ứng dụng thì dùng `application`. Nếu không có namespace ở phần tử hoặc cấp ConfigMap, framework tiếp tục phân giải namespace từ cấu hình client và môi trường chạy.
+If `config.name` is not set, the default name is determined from the application name if present; when no application name exists, `application` is used. If no namespace is set on the entry or at the ConfigMap level, the framework continues resolving the namespace from client configuration and the runtime environment.
 
-Quá trình phân giải có thể sử dụng `spring.cloud.kubernetes.client.namespace`, thông tin namespace của ServiceAccount và Kubernetes client. Không mặc định mọi trường hợp thiếu namespace đều có nghĩa là namespace tên `default`. Xem [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/namespace-resolution.html).
+The resolution process can use `spring.cloud.kubernetes.client.namespace`, ServiceAccount namespace information, and the Kubernetes client. Do not assume every case with a missing namespace means the `default` namespace. See [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/namespace-resolution.html).
 
-Với nguồn quan trọng nằm ngoài namespace của Pod, nên ghi cả tên lẫn namespace để tránh phụ thuộc ngầm vào môi trường.
+For critical sources located outside the Pod's namespace, specify both name and namespace to avoid implicit environment dependencies.
 
-## 5. Tạo dữ liệu cho ba ConfigMap
+## 5. Creating data for the three ConfigMaps
 
-Các namespace `shared-config` và `team-catalog` được giả định đã tồn tại.
+The `shared-config` and `team-catalog` namespaces are assumed to already exist.
 
-### 5.1. Giá trị nền
+### 5.1. Baseline values
 
 ```yaml
 apiVersion: v1
@@ -160,7 +160,7 @@ data:
   app.client.max-attempts: "2"
 ```
 
-### 5.2. Cấu hình dịch vụ
+### 5.2. Service configuration
 
 ```yaml
 apiVersion: v1
@@ -173,7 +173,7 @@ data:
   app.client.base-url: "https://inventory.example.invalid"
 ```
 
-### 5.3. Điều chỉnh cho môi trường
+### 5.3. Environment adjustments
 
 ```yaml
 apiVersion: v1
@@ -186,27 +186,27 @@ data:
   app.feature.recommendations-enabled: "true"
 ```
 
-Các giá trị thuộc `data` được viết dưới dạng chuỗi. Địa chỉ trong miền `example.invalid` chỉ để minh họa cấu hình, không phải dịch vụ để gọi thử.
+Values under `data` are written as strings. The address under the `example.invalid` domain is only for configuration illustration, not a service to invoke in tests.
 
-`catalog-prod` trong ví dụ là một tên đã được liệt kê tường minh. Nó được chọn vì có trong `sources`, không phải vì ứng dụng nhất thiết đang active profile `prod`. Nếu giữ nguyên danh sách khi triển khai development, ứng dụng vẫn có thể đọc nguồn đó. Danh sách nguồn phải phù hợp với bản triển khai thực tế.
+`catalog-prod` in the example is an explicitly listed name. It is selected because it appears in `sources`, not because the application necessarily has the `prod` profile active. If you keep the same list in a development deployment, the application can still read that source. The `sources` list must match the actual deployment.
 
-## 6. Tính kết quả sau khi ghép các nguồn
+## 6. Computing the result after merging sources
 
-Giả sử mọi nguồn đều được nạp, prefix vẫn tắt và không có nguồn ưu tiên cao hơn ghi đè:
+Assuming all sources are loaded, prefixing remains disabled, and no higher-priority source overrides them:
 
-| Khóa | platform-defaults | catalog-service | catalog-prod | Giá trị hiệu lực |
+| Key | platform-defaults | catalog-service | catalog-prod | Effective value |
 | --- | --- | --- | --- | --- |
 | `app.region` | `ap-southeast-1` | — | — | `ap-southeast-1` |
 | `app.client.timeout` | `1s` | `1500ms` | `2s` | `2s` |
 | `app.client.max-attempts` | `2` | — | — | `2` |
-| `app.client.base-url` | — | URL minh họa | — | URL minh họa |
+| `app.client.base-url` | — | Illustrative URL | — | Illustrative URL |
 | `app.feature.recommendations-enabled` | — | — | `true` | `true` |
 
-Dấu “—” biểu thị nguồn không cung cấp khóa đó.
+A "—" indicates that the source does not provide that key.
 
-Chính sách “ConfigMap đứng sau thắng khi trùng khóa” của danh sách nguồn được tài liệu [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) mô tả. Việc thay thế diễn ra theo từng khóa; một ConfigMap phía sau không tự xóa mọi thuộc tính của nguồn trước.
+The "later ConfigMap wins on duplicate keys" policy of the sources list is described in the [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html) documentation. Replacement happens key by key; a later ConfigMap does not automatically wipe out all properties from an earlier source.
 
-Nếu đổi hai mục cuối:
+If you swap the last two entries:
 
 ```yaml
 sources:
@@ -218,20 +218,20 @@ sources:
     namespace: team-catalog
 ```
 
-Kết quả của `app.client.timeout` trở thành `1500ms`. Khóa recommendations vẫn tồn tại vì `catalog-service` không cung cấp giá trị khác cho nó.
+The result for `app.client.timeout` becomes `1500ms`. The recommendations key still remains because `catalog-service` does not supply a different value for it.
 
-Cần tách hai tầng ưu tiên:
+Two precedence layers must be separated:
 
-1. **Giữa các ConfigMap đã chọn:** xét thứ tự nguồn và quy tắc xử lý bên trong chúng.
-2. **Giữa nguồn Kubernetes với các nguồn Spring Boot khác:** xét chính sách của Environment.
+1. **Among selected ConfigMaps:** determined by source order and internal processing rules within them.
+2. **Between Kubernetes sources and other Spring Boot sources:** determined by Environment precedence policy.
 
-Ví dụ, biến môi trường `APP_CLIENT_TIMEOUT=4s` có thể thắng giá trị `2s` từ Kubernetes Config Data. Đưa `catalog-prod` xuống cuối danh sách không làm ConfigMap vượt mọi biến môi trường hoặc tham số ứng dụng. Quy tắc này được nêu trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+For example, an environment variable `APP_CLIENT_TIMEOUT=4s` can beat the `2s` value from Kubernetes Config Data. Placing `catalog-prod` at the bottom of the list does not make the ConfigMap override environment variables or application arguments. This rule is stated in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-## 7. RBAC khi đọc hai namespace
+## 7. RBAC when reading across two namespaces
 
-Danh sách `sources` chỉ mô tả nguồn muốn đọc. Nó không cấp quyền cho ServiceAccount.
+The `sources` list only describes the sources to read. It does not grant permissions to the ServiceAccount.
 
-Giả sử Pod chạy với ServiceAccount:
+Suppose the Pod runs with the ServiceAccount:
 
 ```yaml
 apiVersion: v1
@@ -241,7 +241,7 @@ metadata:
   namespace: team-catalog
 ```
 
-Gắn danh tính này vào Pod template của Deployment hiện có:
+Attach this identity to the Pod template of the existing Deployment:
 
 ```yaml
 spec:
@@ -250,7 +250,7 @@ spec:
       serviceAccountName: catalog-reader
 ```
 
-Để đọc các ConfigMap trong namespace của dịch vụ:
+To read ConfigMaps in the service's namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -278,7 +278,7 @@ roleRef:
   name: config-reader
 ```
 
-Để cùng ServiceAccount đó đọc cấu hình chung:
+To allow that same ServiceAccount to read shared configuration:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -306,47 +306,47 @@ roleRef:
   name: config-reader
 ```
 
-Điểm cần đọc kỹ ở RoleBinding thứ hai:
+Points to read carefully in the second RoleBinding:
 
-- `metadata.namespace: shared-config` là nơi quyền được cấp.
-- Subject vẫn là ServiceAccount `team-catalog/catalog-reader`.
-- `roleRef` tham chiếu Role `config-reader` trong cùng namespace `shared-config`.
+- `metadata.namespace: shared-config` is where the permission is granted.
+- The subject is still the ServiceAccount `team-catalog/catalog-reader`.
+- `roleRef` references the `config-reader` Role in the same `shared-config` namespace.
 
-Không tạo một ServiceAccount mới cùng tên trong `shared-config` rồi kỳ vọng Pod đang dùng ServiceAccount ở `team-catalog` tự nhận quyền của nó. Hai danh tính đó khác nhau.
+Do not create a new ServiceAccount with the same name in `shared-config` and expect a Pod using the ServiceAccount in `team-catalog` to inherit its permissions. Those two identities are distinct.
 
-Quan hệ namespace của RoleBinding và Role được định nghĩa trong [RoleBinding API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
+The namespace relationship between RoleBinding and Role is defined in the [RoleBinding API](https://kubernetes.io/docs/reference/kubernetes-api/rbac/role-binding-v1/).
 
-### Phạm vi quyền thực tế
+### Practical permission scope
 
-Các Role mẫu cho phép `get` và `list` ConfigMap trong từng namespace. Quyền `list` có thể cần khi client đọc danh sách rồi lọc theo nguồn cấu hình; phạm vi quyền này rộng hơn ba tên trong `sources`.
+The sample Roles allow `get` and `list` on ConfigMaps within each namespace. The `list` permission may be required when the client lists resources and filters for configuration sources; this permission scope is broader than the three names in `sources`.
 
-Không coi danh sách nguồn là hàng rào bảo mật. Nếu cần giới hạn đến từng resource, phải đối chiếu chế độ đọc mà phiên bản client/framework hỗ trợ và request API thực tế. Chỉ thêm `resourceNames` vào Role trong khi client vẫn list không có selector phù hợp có thể làm việc nạp bị từ chối.
+Do not treat the `sources` list as a security boundary. If you need to restrict down to individual resources, verify the read mode supported by your client/framework version and the actual API requests issued. Merely adding `resourceNames` to a Role while the client still issues list calls without a matching selector can cause loading to be denied.
 
-Bài không bật theo dõi thay đổi nên không bổ sung `watch`. Không cấp quyền đọc Secret, ghi ConfigMap hoặc quyền toàn cluster để giải quyết một lỗi thiếu quyền đọc cấu hình. Các quy tắc về `resourceNames`, `list` và phạm vi Role được trình bày trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+This lesson does not enable change watching, so `watch` is not added. Do not grant Secret read permissions, ConfigMap write permissions, or cluster-wide permissions just to fix a missing config-read permission error. Rules regarding `resourceNames`, `list`, and Role scope are explained in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 8. Namespace không tự tách tên thuộc tính
+## 8. Namespaces do not automatically separate property names
 
-Giả sử hai nguồn khác namespace cùng chứa:
+Suppose two sources in different namespaces both contain:
 
 ```text
 app.client.timeout
 ```
 
-Sau khi nạp không prefix, cả hai cùng cung cấp đúng khóa đó. Spring không tự tạo:
+When loaded without a prefix, both provide that exact same key. Spring does not automatically create:
 
 ```text
 shared-config.app.client.timeout
 team-catalog.app.client.timeout
 ```
 
-Có hai mục đích thiết kế khác nhau:
+There are two distinct design goals:
 
-| Mục đích | Cách tổ chức |
+| Goal | Organization approach |
 | --- | --- |
-| Các lớp cùng điều chỉnh một bộ thuộc tính | Giữ khóa chung, xác định thứ tự ghi đè |
-| Cần sử dụng đồng thời hai giá trị độc lập | Đặt khóa nghiệp vụ khác nhau hoặc cấu hình prefix |
+| Layers adjust a single shared set of properties | Keep shared keys, define override order |
+| Two independent values must be used simultaneously | Use distinct business keys or configure prefixes |
 
-Ví dụ độc lập, hai namespace đều có ConfigMap tên `settings` và đều chứa `app.client.timeout`. Có thể chọn prefix tường minh ở cấp nguồn:
+Standalone example: two namespaces both have a ConfigMap named `settings` and both contain `app.client.timeout`. You can choose explicit prefixes at the source level:
 
 ```yaml
 spring:
@@ -362,22 +362,22 @@ spring:
             explicit-prefix: service
 ```
 
-Các khóa để ứng dụng đọc trở thành:
+The keys for the application to read become:
 
 ```text
 shared.app.client.timeout
 service.app.client.timeout
 ```
 
-Đây là ví dụ thay thế để tách giá trị, không phải phần ghép thêm vào cấu hình chính. Bean đang bind prefix `app.client` sẽ không tự chuyển sang đọc `service.app.client`; hợp đồng đọc cũng phải được điều chỉnh.
+This is an alternative example for separating values, not an addition to merge into the main configuration. A bean binding the `app.client` prefix will not automatically switch to reading `service.app.client`; the reading contract must also be updated.
 
-Nếu chỉ dùng tên resource làm prefix, hai ConfigMap cùng tên `settings` vẫn không được phân biệt bởi tên đó. Prefix tường minh giúp thể hiện rõ mục đích. Hỗ trợ `explicitPrefix` và `useNameAsPrefix` được mô tả trong [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+If you only use the resource name as a prefix, two ConfigMaps both named `settings` are still not differentiated by that name. An explicit prefix makes the intent clear. Support for `explicitPrefix` and `useNameAsPrefix` is described in [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-## 9. Profile có thể làm xuất hiện thêm nguồn
+## 9. Profiles can introduce additional sources
 
-Khi bật tìm nguồn theo profile, khai báo một ConfigMap theo tên có thể khiến framework tìm thêm các biến thể tương ứng với active profile. Chẳng hạn nguồn `catalog-service` có thể dẫn đến việc tìm `catalog-service-prod` khi `prod` đang active.
+When profile-specific source lookup is enabled, declaring a ConfigMap by name can cause the framework to also search for variants matching active profiles. For instance, the `catalog-service` source can trigger a lookup for `catalog-service-prod` when `prod` is active.
 
-Vì vậy, số phần tử trong `sources` không phải lúc nào cũng bằng số resource được thử đọc. Ví dụ chính đặt:
+Therefore, the number of items in `sources` does not always equal the number of resources attempted to be read. The main example sets:
 
 ```yaml
 spring:
@@ -387,18 +387,18 @@ spring:
         include-profile-specific-sources: false
 ```
 
-Mục đích là tránh vô tình đưa biến thể profile vào sơ đồ ba lớp đã thiết kế. Nếu muốn sử dụng profile-aware sources, cần bổ sung chúng vào sơ đồ nguồn dự kiến và kiểm tra lại giá trị trùng.
+The purpose is to avoid unintentionally pulling profile variants into the designed three-layer diagram. If you want to use profile-aware sources, include them in the expected source map and re-check duplicate values.
 
-Không nhầm hai trường hợp:
+Do not confuse two cases:
 
-- Nêu tường minh `name: catalog-prod` thì đó là nguồn được chọn theo tên.
-- Nêu `name: catalog-service` rồi bật tìm theo profile là cơ chế tự tìm biến thể.
+- Explicitly stating `name: catalog-prod` is a source selected by name.
+- Specifying `name: catalog-service` and enabling profile-based lookup is the automatic variant-lookup mechanism.
 
-Trước khi sử dụng tùy chọn này trong dự án có sẵn, đối chiếu tài liệu của phiên bản đang dùng, đặc biệt khi ứng dụng có thêm nguồn chọn bằng label. Bài này chỉ sử dụng nguồn theo tên.
+Before using this option in an existing project, consult the documentation for your version, especially if the application also has label-selected sources. This lesson uses name-based sources only.
 
-## 10. Quan sát các giá trị sau khi nạp
+## 10. Observing values after loading
 
-Có thể thêm bean sau vào lớp cấu hình Spring của ứng dụng demo:
+You can add the following bean to the Spring configuration class of the demo application:
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -428,9 +428,9 @@ ApplicationRunner inspectConfiguration(
 }
 ```
 
-Đoạn khai báo `@Bean` cần nằm trong lớp `@Configuration` hoặc `@SpringBootApplication`; các dòng import đặt ở đầu file Java tương ứng.
+The `@Bean` declaration must reside inside a `@Configuration` or `@SpringBootApplication` class; the import statements go at the top of the corresponding Java file.
 
-Với dữ liệu và thứ tự ban đầu, dự kiến:
+With the initial data and ordering, the expected output is:
 
 ```text
 app.region = ap-southeast-1
@@ -440,17 +440,17 @@ app.client.base-url = https://inventory.example.invalid
 app.feature.recommendations-enabled = true
 ```
 
-Đây là kết quả suy luận theo ví dụ, không phải log của một lần chạy đã thực hiện. Tên các PropertySource thực tế có thể khác theo client và phiên bản; không viết logic nghiệp vụ phụ thuộc vào chuỗi tên nguồn trong log.
+This is expected output deduced from the example, not a log from an executed run. Actual PropertySource names may differ by client and version; do not write business logic that depends on source name strings in logs.
 
-Một nguồn có thể được biểu diễn trong composite hoặc adapter. Khi cần biết nguồn vật lý của một khóa, hãy dùng thông tin nguồn/origin mà công cụ chẩn đoán của ứng dụng cung cấp, thay vì chỉ dựa vào tên đầu tiên nhìn thấy.
+A source may be represented inside a composite or adapter. When you need to know the physical origin of a key, use the origin information provided by the application's diagnostic tools rather than relying solely on the first name you see.
 
-Đọc được đủ các khóa cũng chưa chứng minh mọi ConfigMap đều được nạp: một nguồn khác có thể đang cung cấp giá trị thay thế. Trong ví dụ, `app.client.timeout=2s` riêng lẻ không chứng minh `platform-defaults` đã được đọc; nên đối chiếu cả khóa riêng của từng lớp và dữ liệu nguồn.
+Reading all expected keys also does not prove every ConfigMap was loaded: another source may be providing a replacement value. In the example, `app.client.timeout=2s` alone does not prove `platform-defaults` was read; compare both layer-specific keys and source metadata.
 
-## 11. Kiểm tra resource, danh tính và quyền theo từng namespace
+## 11. Checking resources, identity, and permissions per namespace
 
-Các lệnh dưới phục vụ môi trường thực hành khi đã có các resource ví dụ. Chúng là hướng dẫn cho người học, không phải kết quả đã được chạy.
+The commands below are for a practice environment where the example resources already exist. They are instructions for learners, not output from a run that was executed.
 
-### Xác nhận đúng ba resource
+### Confirm the exact three resources
 
 ```bash
 kubectl -n shared-config get configmap platform-defaults -o yaml
@@ -458,21 +458,21 @@ kubectl -n team-catalog get configmap catalog-service -o yaml
 kubectl -n team-catalog get configmap catalog-prod -o yaml
 ```
 
-Không dùng namespace mặc định của phiên `kubectl` để kết luận một resource không tồn tại ở namespace mà ứng dụng thực sự chọn.
+Do not use the default namespace of your `kubectl` session to conclude that a resource does not exist in the namespace the application actually targets.
 
-### Xác nhận ServiceAccount của Pod
+### Confirm the Pod's ServiceAccount
 
-Thay `<pod-name>` bằng tên Pod của ứng dụng:
+Replace `<pod-name>` with the application's Pod name:
 
 ```bash
 kubectl -n team-catalog get pod <pod-name> -o 'jsonpath={.spec.serviceAccountName}'
 ```
 
-Giá trị mong đợi của ví dụ là `catalog-reader`. Quyền của tài khoản người vận hành đang dùng với `kubectl` không phải quyền của Pod.
+The expected value for the example is `catalog-reader`. The permissions of the operator account used with `kubectl` are not the Pod's permissions.
 
-### Kiểm tra quyền đích
+### Check target permissions
 
-Nếu tài khoản thao tác được phép impersonate ServiceAccount, có thể kiểm tra:
+If the operating account is allowed to impersonate the ServiceAccount, you can check:
 
 ```bash
 kubectl auth can-i get configmaps -n shared-config --as=system:serviceaccount:team-catalog:catalog-reader
@@ -481,36 +481,36 @@ kubectl auth can-i get configmaps -n team-catalog --as=system:serviceaccount:tea
 kubectl auth can-i list configmaps -n team-catalog --as=system:serviceaccount:team-catalog:catalog-reader
 ```
 
-Nếu lệnh bị từ chối ở bước impersonation, cần phân biệt với kết quả kiểm tra quyền của ServiceAccount. Với Role mẫu đã áp dụng đúng, các quyền đọc được hỏi là quyền dự kiến có.
+If a command is denied at the impersonation step, distinguish that from the ServiceAccount's permission check result. With the sample Role applied correctly, all requested read permissions are expected to be allowed.
 
-Sau khi xác nhận resource và quyền, mới điều tra nguồn Spring đã nạp, prefix, profile và nguồn ghi đè. Thứ tự này giúp tránh sửa mã Java trong khi lỗi thực tế là chọn sai namespace.
+After confirming resources and permissions, investigate the Spring-loaded sources, prefixes, profiles, and overriding sources. This order helps avoid modifying Java code when the real issue is choosing the wrong namespace.
 
-## 12. Nguồn thiếu, lỗi tải và cập nhật cấu hình
+## 12. Missing sources, loading errors, and configuration updates
 
-Một thiết kế nhiều nguồn có thể tạo ra trạng thái chỉ nạp được một phần:
+A multi-source design can produce a partially loaded state:
 
-| Hiện tượng | Nguyên nhân cần phân biệt |
+| Symptom | Causes to distinguish |
 | --- | --- |
-| Không tìm thấy cấu hình nền | Sai tên, sai namespace hoặc resource chưa có |
-| API trả Forbidden | Thiếu quyền ở namespace đích hoặc dùng sai ServiceAccount |
-| Có khóa nhưng giá trị khác | Thứ tự nguồn, prefix, profile hoặc override ngoài Kubernetes |
-| Ứng dụng chạy dù thiếu một lớp | Giá trị mặc định hoặc nguồn khác đã che sự thiếu hụt |
-| Resource đổi nhưng bean vẫn giữ giá trị cũ | Chưa có đường nạp lại hoặc vòng đời bean chưa được cập nhật |
+| Baseline configuration not found | Wrong name, wrong namespace, or resource does not exist yet |
+| API returns Forbidden | Missing permission in target namespace or wrong ServiceAccount used |
+| Key present, but value differs | Source order, prefix, profile, or override outside Kubernetes |
+| Application runs despite missing a layer | Default value or another source masked the absence |
+| Resource changed, yet bean retains old value | No reload path configured or bean lifecycle not updated |
 
-Không đánh đồng resource không tồn tại, lỗi kết nối, lỗi phân quyền và lỗi dữ liệu. Cách xử lý cần dựa trên log và chính sách lỗi của phiên bản đang dùng.
+Do not conflate nonexistent resources, connectivity errors, authorization errors, and data errors. Handling should be based on logs and the failure policy of the version in use.
 
-Nếu cần dừng khởi động khi xảy ra lỗi tải ConfigMap, xem tùy chọn `spring.cloud.kubernetes.config.fail-fast` của phiên bản tương ứng. Tuy nhiên, chính sách lỗi tải không thay thế việc validate hợp đồng cấu hình: đủ giá trị cuối cùng không tự chứng minh từng resource bắt buộc đã được đọc.
+If startup needs to fail when a ConfigMap loading error occurs, check the `spring.cloud.kubernetes.config.fail-fast` option for your version. However, a loading failure policy does not replace configuration contract validation: having all final values does not automatically prove every mandatory resource was read.
 
-Đối với cấu hình nghiệp vụ quan trọng, nên xác định rõ:
+For critical business configuration, clearly specify:
 
-1. Nguồn nào bắt buộc và nguồn nào được phép thiếu.
-2. Khóa nào chỉ được phép do một lớp sở hữu.
-3. Những khóa nào chủ động cho phép ghi đè.
-4. Cách phát hiện một lớp bị bỏ sót hoặc đọc sai namespace.
-5. Cách đưa cấu hình mới vào các Pod và thành phần đang chạy.
+1. Which sources are mandatory and which are allowed to be missing.
+2. Which keys may only be owned by a single layer.
+3. Which keys are intentionally allowed to be overridden.
+4. How to detect a skipped layer or a wrong namespace read.
+5. How to deliver updated configuration to running Pods and components.
 
-Danh sách `sources` phục vụ việc chọn nguồn, không tự bật Configuration Watcher. Nếu cần cập nhật động qua nhiều namespace, phần theo dõi và quyền của watcher cũng phải bao phủ các nguồn tương ứng, đồng thời có đường refresh phù hợp. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+The `sources` list serves source selection; it does not automatically enable Configuration Watcher. If dynamic updates across multiple namespaces are needed, the watcher's watch scope and permissions must also cover the corresponding sources, alongside an appropriate refresh path. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Cấu hình discovery, load balancing và health indicator có phạm vi chức năng riêng. Không bật quét toàn bộ namespace cho discovery để giải quyết việc ConfigMap nằm ở namespace khác. Hãy cấu hình đúng nguồn ConfigMap và đúng quyền đọc cho nhu cầu cụ thể.
+Discovery, load balancing, and health indicator settings have their own functional scopes. Do not enable cluster-wide or all-namespace scanning for discovery to solve a ConfigMap living in another namespace. Configure the exact ConfigMap sources and exact read permissions for the specific need.
 
-Một danh sách nguồn dễ vận hành phải giải thích được từng cặp **namespace/name**, lý do của vị trí trong danh sách và danh tính có quyền truy cập. Khi ba yếu tố đó rõ ràng, việc tìm nguồn thắng của một khóa và chẩn đoán lỗi triển khai sẽ có căn cứ.
+An operable `sources` list must be able to explain every **namespace/name** pair, the reason for its position in the list, and the identity authorized to access it. When those three factors are clear, finding the winning source for a key and diagnosing deployment issues rests on solid evidence.

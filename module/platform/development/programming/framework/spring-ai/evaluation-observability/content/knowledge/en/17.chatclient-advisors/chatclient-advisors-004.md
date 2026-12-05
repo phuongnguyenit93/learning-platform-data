@@ -1,56 +1,56 @@
-# Thời gian advisor bao gồm các bước nằm bên trong
+# Advisor Duration Includes Nested Steps
 
-## 1. Khi một advisor mất 1,5 giây, điều đó có nghĩa gì?
+## 1. When an advisor takes 1.5 seconds, what does that mean?
 
-Một ứng dụng hỏi đáp nội bộ dùng Spring AI có ba bước: lấy lịch sử hội thoại, truy xuất tài liệu RAG, rồi gọi model tạo câu trả lời. Khi xem metrics, nhóm phát triển thấy:
+An internal Q&A application built with Spring AI runs three steps: fetching conversation history, retrieving RAG documents, and calling a model to generate an answer. Looking at metrics, the development team sees:
 
-| Observation | Thời gian giả định |
+| Observation | Hypothetical duration |
 |---|---:|
-| `spring.ai.chat.client` | 1.600 ms |
-| `spring.ai.advisor` — memory | 1.570 ms |
-| `spring.ai.advisor` — RAG | 1.480 ms |
+| `spring.ai.chat.client` | 1,600 ms |
+| `spring.ai.advisor` — memory | 1,570 ms |
+| `spring.ai.advisor` — RAG | 1,480 ms |
 | `db.vector.client.operation` | 260 ms |
-| `gen_ai.client.operation` — chat | 1.040 ms |
+| `gen_ai.client.operation` — chat | 1,040 ms |
 
-Nếu cộng tất cả các số, ta được **5.950 ms**, trong khi người dùng chỉ chờ khoảng 1.600 ms tại tầng ChatClient. Có phải Spring AI đo sai? **Không.** Những observation này chủ yếu nằm **lồng nhau**: thời gian của advisor memory đã chứa thời gian của RAG và model; thời gian của RAG đã chứa thời gian truy xuất và model.
+If you sum all those numbers, you get **5,950 ms**, whereas the user only waited around 1,600 ms at the `ChatClient` layer. Did Spring AI measure wrongly? **No.** Those observations are mostly **nested**: the memory advisor's duration already contains RAG and the model; RAG's duration already contains retrieval and the model.
 
-**Quy tắc trung tâm của bài học: thời gian advisor là thời gian *inclusive*, tức là bao gồm công việc của các bước nằm bên trong nó.**
+**Core rule of this lesson: advisor duration is *inclusive* time, meaning it includes the work of steps executing inside it.**
 
-Bài thuộc chương **ChatClient và advisor** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Mục tiêu của module là đánh giá chất lượng ứng dụng Spring AI theo dataset, relevance, fact checking, luồng RAG/tool calling, đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm chất lượng qua phiên bản prompt, model và pipeline.
+This lesson belongs to the **ChatClient and Advisors** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module aims to evaluate Spring AI application quality with datasets, relevance, fact checking, and RAG/tool-calling flows while measuring metrics, traces, cost, and latency to uncover root causes of quality regressions across prompt, model, and pipeline versions.
 
-Sau bài, bạn cần có thể đọc chính xác một trace lồng nhau, phân biệt inclusive time với self time, tính thời gian không được các span con bao phủ, hiểu các trường hợp tool loop/streaming và xây báo cáo chất lượng–hiệu năng mà không cộng trùng.
+After this lesson, you should be able to accurately read a nested trace, distinguish inclusive time from self time, compute time uncovered by child spans, understand tool loop and streaming scenarios, and build quality–performance reports without double-counting.
 
-## 2. Spring AI định nghĩa observation của advisor như thế nào?
+## 2. How does Spring AI define advisor observations?
 
-Tài liệu Observability Spring AI 2.1.0 nêu:
+Spring AI 2.1.0 Observability documentation states:
 
-- Mỗi khi một advisor thực thi, Spring AI có thể ghi observation tên `spring.ai.advisor`.
-- Observation mang thông tin tên advisor và order trong chuỗi.
-- **Thời gian được đo bao gồm thời gian của các advisor bên trong**.
-- Tracing context được chuyển tiếp để các hoạt động bên trong có thể xuất hiện dưới dạng span con.
-- Muốn thấy metrics/traces trong backend, ứng dụng cần hạ tầng Micrometer Observation, registry/handler và exporter phù hợp.
+- Whenever an advisor executes, Spring AI can record an observation named `spring.ai.advisor`.
+- The observation carries the advisor name and its order in the chain.
+- **Measured duration includes the duration of inner advisors**.
+- Tracing context is propagated so inner activities can appear as child spans.
+- To see metrics and traces in a backend, the application needs Micrometer Observation infrastructure, appropriate registries/handlers, and exporters.
 
-Các thuộc tính chính:
+Key attributes:
 
-| Key | Cardinality theo tài liệu | Ý nghĩa |
+| Key | Documented cardinality | Meaning |
 |---|---|---|
-| `gen_ai.operation.name` | Thấp | `framework` |
-| `gen_ai.system` | Thấp | `spring_ai` |
-| `spring.ai.kind` | Thấp | `advisor` |
-| `spring.ai.advisor.name` | Thấp | Tên advisor |
-| `spring.ai.advisor.order` | Cao | Vị trí advisor trong chuỗi |
+| `gen_ai.operation.name` | Low | `framework` |
+| `gen_ai.system` | Low | `spring_ai` |
+| `spring.ai.kind` | Low | `advisor` |
+| `spring.ai.advisor.name` | Low | Advisor name |
+| `spring.ai.advisor.order` | High | Advisor position in the chain |
 
-Thuộc tính có cardinality thấp phù hợp làm chiều nhóm metrics. Thuộc tính có cardinality cao thường dành cho traces; không tự thêm câu hỏi người dùng hoặc nguyên văn tài liệu vào metric labels.
+Low-cardinality attributes work well as metric grouping dimensions. High-cardinality attributes are typically meant for traces; never add user questions or verbatim documents into metric labels.
 
-**Lưu ý:** một observation không phải là phép đo sử dụng CPU thuần. Duration là **thời gian tường (wall-clock elapsed time)**, có thể chứa mạng, I/O, chờ model, xử lý tool, bộ đệm, retry và các bước downstream.
+**Note:** an observation is not a pure CPU usage measurement. Duration is **wall-clock elapsed time**, which can include network, I/O, model wait, tool execution, buffering, retries, and downstream steps.
 
-Tài liệu chính thức: [Spring AI Observability](https://docs.spring.io/spring-ai/reference/observability/).
+Official documentation: [Spring AI Observability](https://docs.spring.io/spring-ai/reference/observability/).
 
-## 3. Tại sao advisor có thể bao quanh advisor khác?
+## 3. Why can one advisor wrap another?
 
-Mỗi advisor được sắp xếp trong chain theo `getOrder()`. Ở chiều **request**, số order nhỏ hơn chạy trước; ở chiều **response**, chính advisor ấy chạy sau cùng.
+Advisors are ordered in the chain by `getOrder()`. On the **request** path, lower order values run earlier; on the **response** path, those same advisors finish last.
 
-Hình dung ba advisor A, B, C:
+Visualize three advisors A, B, and C:
 
 ```text
 request
@@ -64,24 +64,24 @@ request
 response
 ```
 
-Nếu A được instrument quanh toàn bộ phần thực thi từ `before` đến `after`, đồng hồ A vẫn chạy khi B, C hoặc ChatModel đang hoạt động. Tương tự đồng hồ B vẫn chạy trong lúc C và model xử lý.
+If A is instrumented across its full execution from `before` to `after`, A's clock keeps ticking while B, C, or `ChatModel` is running. Likewise, B's clock keeps ticking while C and the model execute.
 
-Đây là một **ngăn xếp lời gọi** chứ không phải danh sách các bước nối tiếp mà mỗi timer chỉ đo một việc riêng.
+This is a **call stack**, not a flat list of sequential steps where each timer measures only a separate task.
 
-### 3.1. Quan hệ order và quyền bao ngoài
+### 3.1. Order relationships and wrapping scope
 
-| Advisor | Order minh họa | Vị trí trong chain | Thời gian có thể bao gồm |
+| Advisor | Illustrative order | Position in chain | What time it can include |
 |---|---:|---|---|
-| A — Session | -100 | Ngoài cùng | B, C, model, response processing |
-| B — RAG | 0 | Bên trong A | C, retrieval, model, postprocessing |
-| C — Guardrail | 100 | Bên trong B | Model hoặc kết quả trả sớm |
-| ChatModel advisor | Cuối chuỗi | Trong cùng | Model call/provider path |
+| A — Session | -100 | Outermost | B, C, model, response processing |
+| B — RAG | 0 | Inside A | C, retrieval, model, postprocessing |
+| C — Guardrail | 100 | Inside B | Model or short-circuited response |
+| ChatModel advisor | End of chain | Innermost | Model call/provider path |
 
-Các giá trị -100, 0, 100 trong bảng **chỉ minh họa thứ tự**, không mô tả default order của mọi advisor tích hợp.
+The values -100, 0, and 100 in this table **illustrate ordering only**, not the default orders of all built-in advisors.
 
-Hai advisor có cùng `getOrder()` **không được bảo đảm thứ tự tương đối**. Nếu việc bao ngoài/bên trong là yêu cầu bắt buộc của instrumentation hoặc nghiệp vụ, hãy đặt order phân biệt và kiểm tra trace thực tế.
+Two advisors with the same `getOrder()` have **no guaranteed relative order**. If outer/inner wrapping is required by instrumentation or business rules, assign distinct orders and verify with real traces.
 
-### 3.2. Sơ đồ chiều gọi và các vùng thời gian
+### 3.2. Call flow diagram and time regions
 
 ```mermaid
 sequenceDiagram
@@ -100,35 +100,35 @@ sequenceDiagram
     A-->>U: end A
 ```
 
-Trong sơ đồ này:
+In this diagram:
 
-- Thời gian A bao gồm **B + retrieval + model**.
-- Thời gian B bao gồm **retrieval + model**.
-- VectorStore và ChatModel đo các bước chuyên biệt bên trong B.
-- Nếu model trả lỗi, observation A và B vẫn có thể kết thúc với lỗi; duration của chúng không trở thành “thời gian xử lý riêng của advisor”.
+- A's duration includes **B + retrieval + model**.
+- B's duration includes **retrieval + model**.
+- `VectorStore` and `ChatModel` measure specialized steps inside B.
+- If the model returns an error, observations A and B may still terminate with an error; their durations do not become "advisor self-processing time".
 
-## 4. Phân biệt inclusive, exclusive và critical path
+## 4. Distinguishing inclusive, exclusive, and critical path
 
-Ba khái niệm nên được ghi rõ trong tài liệu và dashboard:
+Three concepts should be clearly documented in reports and dashboards:
 
-| Khái niệm | Định nghĩa | Tình huống sử dụng |
+| Concept | Definition | When to use |
 |---|---|---|
-| **Inclusive duration** | Khoảng thời gian từ bắt đầu đến kết thúc một span, bao gồm phần việc trong nó | Hiểu một boundary/chain mất bao lâu |
-| **Exclusive/self time ước tính** | Phần của khoảng span cha không nằm trong **hợp khoảng thời gian** của các span con trực tiếp đã quan sát được | Tìm các khoảng chưa được gán cho child spans |
-| **Critical path** | Đường phụ thuộc có tổng thời gian quyết định thời điểm hoàn tất | Tìm bottleneck trong xử lý song song |
+| **Inclusive duration** | Time from start to end of a span, including work inside it | Understand how long a boundary/chain took |
+| **Estimated exclusive/self time** | Portion of the parent span not covered by the **union of intervals** of observed direct child spans | Find gaps not yet attributed to child spans |
+| **Critical path** | Dependency chain whose total time determines completion time | Locate bottlenecks in parallel execution |
 
-**Exclusive/self time suy ra từ traces không đồng nghĩa CPU time của Java.** Khoảng không được span con bao phủ có thể gồm I/O chưa instrument, queue, lock, serialization, bộ nhớ, scheduling hoặc công việc bất đồng bộ chưa nối trace.
+**Exclusive/self time derived from traces is not synonymous with Java CPU time.** Intervals uncovered by child spans may include uninstrumented I/O, queues, locks, serialization, memory lookups, scheduling, or unlinked async work.
 
-Trong tài liệu Spring AI, `spring.ai.advisor` trực tiếp mô tả **inclusive duration**; không có nghĩa Spring AI luôn cung cấp sẵn một metric `advisor.self.duration`.
+In Spring AI documentation, `spring.ai.advisor` directly represents **inclusive duration**; Spring AI does not guarantee a built-in `advisor.self.duration` metric.
 
-### 4.1. Công thức với một span cha và các span con
+### 4.1. Formula for one parent span and child spans
 
-Gọi:
+Let:
 
-- \(P=[s_P,e_P)\) là khoảng thời gian span cha.
-- \(C_i=[s_i,e_i)\) là khoảng thời gian các span con trực tiếp, được cắt theo biên của P.
+- \(P=[s_P,e_P)\) be the parent span interval.
+- \(C_i=[s_i,e_i)\) be the direct child span intervals, clipped to the bounds of \(P\).
 
-Khi đó:
+Then:
 
 \[
 T_{\mathrm{inclusive}}=e_P-s_P
@@ -140,30 +140,30 @@ T_{\mathrm{uncovered}}
 -\left|\bigcup_i(C_i\cap P)\right|
 \]
 
-Ký hiệu \(\left|\bigcup_i(C_i\cap P)\right|\) là **độ dài hợp của các khoảng**, không phải tổng độ dài các khoảng.
+The notation \(\left|\bigcup_i(C_i\cap P)\right|\) denotes the **length of the union of intervals**, not the sum of interval lengths.
 
-Chỉ với những span con tuần tự, không giao nhau, ta mới có thể viết đơn giản:
+Only when child spans are sequential and non-overlapping can you simplify to:
 
 \[
 T_{\mathrm{uncovered}}
 =T_{\mathrm{parent}}-\sum_i T_{\mathrm{child},i}
 \]
 
-Nếu children chồng lấn, phép trừ tổng durations sẽ sai.
+If children overlap, subtracting the sum of durations yields wrong results.
 
-## 5. Ví dụ thời gian: cùng một request, nhiều span lồng nhau
+## 5. Timing example: one request, multiple nested spans
 
-Giả sử trace có các mốc sau (đơn vị ms, cùng clock của trace):
+Suppose a trace has these timestamps (in ms, using the same trace clock):
 
-| Span | Bắt đầu | Kết thúc | Inclusive |
+| Span | Start | End | Inclusive |
 |---|---:|---:|---:|
-| ChatClient | 0 | 1.600 | 1.600 |
-| SessionAdvisor | 20 | 1.580 | 1.560 |
-| RagAdvisor | 50 | 1.500 | 1.450 |
+| ChatClient | 0 | 1,600 | 1,600 |
+| SessionAdvisor | 20 | 1,580 | 1,560 |
+| RagAdvisor | 50 | 1,500 | 1,450 |
 | VectorStore query | 100 | 360 | 260 |
-| ChatModel chat | 410 | 1.450 | 1.040 |
+| ChatModel chat | 410 | 1,450 | 1,040 |
 
-Cấu trúc là:
+Timeline structure:
 
 ```text
 ChatClient       [0................................1600] 1600 ms
@@ -173,41 +173,41 @@ ChatClient       [0................................1600] 1600 ms
    ChatModel                         [410..........1450] 1040 ms
 ```
 
-Trong giả định này, VectorStore và ChatModel đều là child spans trực tiếp của RagAdvisor, không chồng lấn nhau.
+In this assumption, `VectorStore` and `ChatModel` are both direct child spans of `RagAdvisor` and do not overlap.
 
-### 5.1. Những phép tính hợp lệ
+### 5.1. Valid calculations
 
-Tổng thời gian RagAdvisor không bị hai child spans này bao phủ:
+Total `RagAdvisor` time not covered by these two child spans:
 
 \[
 1450-260-1040=150\ \text{ms}
 \]
 
-**150 ms không nhất thiết là thời gian logic retrieval-advisor tự tính toán.** Nó có thể chứa các đoạn chuẩn bị prompt, chuyển đổi tài liệu, scheduling, giao tiếp với một dependency chưa instrument hoặc công việc khác.
+**150 ms is not necessarily time spent computing retrieval-advisor logic.** It can include prompt preparation, document formatting, scheduling, calling an uninstrumented dependency, or other work.
 
-Thời gian SessionAdvisor không nằm trong **span RagAdvisor trực tiếp** là:
+`SessionAdvisor` time outside the **direct `RagAdvisor` span** is:
 
 \[
 1560-1450=110\ \text{ms}
 \]
 
-Nhưng nếu muốn biết tổng thời gian ngoài model của *toàn yêu cầu*, phải xét **các span đúng cấp** hoặc các khoảng trên timeline; không cộng 150 + 110 với toàn bộ thời gian RagAdvisor như thể chúng là các request khác nhau.
+However, to find total non-model time for the *entire request*, inspect **spans at the appropriate levels** or timeline intervals; do not add 150 + 110 onto the full `RagAdvisor` duration as if they were separate requests.
 
-### 5.2. Phép tính sai
+### 5.2. Invalid calculation
 
 ```text
 ChatClient + SessionAdvisor + RagAdvisor + VectorStore + ChatModel
 = 1600 + 1560 + 1450 + 260 + 1040
 = 5910 ms
 
-=> KHÔNG PHẢI thời gian một request!
+=> NOT the duration of a single request!
 ```
 
-Con số 5.910 ms là tổng durations của nhiều vùng **đè lên nhau**. Nó có thể hữu ích cho thống kê tổng lượng thời gian ghi nhận ở các loại span khác nhau, nhưng **không phải latency đầu cuối**.
+The figure 5,910 ms sums durations of multiple **overlapping** regions. It may reflect cumulative recorded span-time across span types, but it is **never end-to-end latency**.
 
-## 6. Khi các bước con song song, không được lấy tổng durations để trừ
+## 6. When child steps run in parallel, never subtract the sum of durations
 
-Giả định một advisor có span cha:
+Suppose an advisor has a parent span:
 
 ```text
 Parent      [0--------------------------------1000] 1000 ms
@@ -215,49 +215,49 @@ Child A        [100--------------700]            600 ms
 Child B              [400--------------900]      500 ms
 ```
 
-Child A và B chồng nhau trong khoảng `[400,700)` dài 300 ms.
+Child A and Child B overlap over `[400,700)` for 300 ms.
 
-Vì vậy:
+Therefore:
 
 \[
 T_A+T_B=600+500=1100\ \text{ms}
 \]
 
-nhưng:
+but:
 
 \[
 T_{A\cup B}=600+500-300=800\ \text{ms}
 \]
 
-Phần cha chưa được các span con trực tiếp bao phủ:
+Parent time uncovered by direct child spans:
 
 \[
 T_{\mathrm{uncovered}}=1000-800=200\ \text{ms}
 \]
 
-Nếu trừ ngây thơ `1000 - 1100`, nhận **-100 ms** — một kết quả vô nghĩa cho thời gian chưa được bao phủ.
+Naively subtracting `1000 - 1100` produces **-100 ms** — a nonsensical result for uncovered time.
 
-### 6.1. Không nhầm tổng công việc với thời gian chờ
+### 6.1. Do not confuse total work with wait time
 
-Hai truy vấn chạy song song:
+Two queries run in parallel:
 
-- Vector retrieval A mất 350 ms.
-- Search keyword B mất 200 ms.
-- Cả hai khởi động cùng lúc và phải hoàn tất trước reranker.
+- Vector retrieval A takes 350 ms.
+- Keyword search B takes 200 ms.
+- Both launch together and must finish before the reranker starts.
 
-Bỏ qua overhead, thời gian chờ của phần song song gần:
+Ignoring overhead, wait time for the parallel stage is close to:
 
 \[
 \max(350,200)=350\ \text{ms}
 \]
 
-không phải 550 ms. **Tổng 550 ms** có thể biểu thị tổng thời gian hoạt động của hai task, nhưng không phải wall-clock latency mà request phải chờ trước reranker.
+not 550 ms. The **550 ms total** may represent cumulative active time across both tasks, but not the wall-clock latency the request waited before reranking.
 
-Để tối ưu, tìm nhánh **nằm trên critical path** thay vì chỉ tìm loại span có tổng durations lớn nhất.
+To optimize latency, target the branch **on the critical path**, not merely the span category with the largest summed duration.
 
-## 7. Ví dụ Java: tính phần thời gian chưa được child spans bao phủ
+## 7. Java example: computing time uncovered by child spans
 
-Với dữ liệu trace đã được thu thập theo **cùng một hệ tọa độ thời gian**, có thể tính độ dài hợp của các khoảng child và trừ khỏi parent.
+Given trace data collected on the **same clock coordinate system**, you can compute the length of the union of child intervals and subtract it from the parent.
 
 ```java
 import java.util.Comparator;
@@ -268,12 +268,12 @@ public final class SpanWindowMath {
 
     private SpanWindowMath() {}
 
-    // Đơn vị thời gian do caller quyết định: nano hoặc microseconds.
+    // Caller chooses the time unit: nanoseconds or microseconds.
     public record Window(long start, long end) {
         public Window {
             if (end < start) {
                 throw new IllegalArgumentException(
-                    "end không được nhỏ hơn start"
+                    "end must not be less than start"
                 );
             }
         }
@@ -284,8 +284,8 @@ public final class SpanWindowMath {
     }
 
     /**
-     * Chỉ truyền các child spans TRỰC TIẾP của parent.
-     * Trả phần thời gian parent không nằm trong bất kỳ child nào.
+     * Pass ONLY DIRECT child spans of the parent.
+     * Returns the portion of parent time not inside any child.
      */
     public static long uncovered(
             Window parent,
@@ -325,9 +325,9 @@ public final class SpanWindowMath {
 }
 ```
 
-**Giới hạn của hàm:** caller phải cung cấp **immediate child spans** chứ không lặp cả con, cháu và chắt (sẽ làm phân tích parent-child bị sai nghĩa). Những khoảng con bị cắt về biên parent. Ví dụ này giả định start/end đã được chuẩn hóa về **cùng clock và cùng đơn vị**; không được lấy `System.nanoTime()` từ hai máy khác nhau rồi so trực tiếp.
+**Function limitations:** callers must supply **immediate child spans** rather than mixing children, grandchildren, and great-grandchildren (which distorts parent-child analysis). Child intervals are clipped to parent bounds. This example assumes start/end values are already normalized to the **same clock and unit**; never compare raw `System.nanoTime()` values from two different machines.
 
-### 7.1. Unit test cho ví dụ overlap
+### 7.1. Unit test for overlap handling
 
 ```java
 import java.util.List;
@@ -372,7 +372,7 @@ class SpanWindowMathTest {
             new SpanWindowMath.Window(1500, 1800)
         );
 
-        // Hợp của các phần nằm trong parent dài 200 ms.
+        // Union of portions inside parent has length 200 ms.
         assertEquals(
             600,
             SpanWindowMath.uncovered(parent, children)
@@ -381,17 +381,17 @@ class SpanWindowMathTest {
 }
 ```
 
-Đây là test deterministic của **phép tính khoảng thời gian**, không cần model hoặc Spring Boot. Nó không chứng minh toàn bộ trace của một ứng dụng là đầy đủ hoặc các spans có chung parent đúng; việc đó phải kiểm tra ở backend tracing.
+This is a deterministic unit test of **interval arithmetic**, requiring neither a model nor Spring Boot. It does not prove an application's full trace is complete or that spans share the right parent; verify that in your tracing backend.
 
-### 7.2. Tại sao không dùng output này làm “CPU time”?
+### 7.2. Why not label this output as "CPU time"?
 
-Hàm chỉ tính phần khoảng tường cha chưa được **các child spans đã đưa vào** bao phủ. Nếu truy vấn mạng không instrument, 200 ms đó có thể chứa 150 ms chờ mạng. Vì vậy nên đặt tên chỉ số là `uncoveredDuration` hoặc `residualWallTime`, không gọi `advisorCpuTime`.
+The function only computes the parent wall interval not covered by the **supplied child spans**. If an uninstrumented network call occurs, those 200 ms might contain 150 ms of network wait. Therefore, name the metric `uncoveredDuration` or `residualWallTime`, not `advisorCpuTime`.
 
-Muốn đo CPU thật phải dùng CPU profiling hoặc công cụ đo CPU chuyên biệt.
+To measure true CPU usage, use CPU profiling or dedicated CPU measurement tools.
 
-## 8. Các tầng thời gian của một pipeline RAG
+## 8. Time layers of a RAG pipeline
 
-Một pipeline có thể gồm:
+A pipeline may include:
 
 ```mermaid
 flowchart TD
@@ -404,18 +404,18 @@ flowchart TD
     MODEL --> PROVIDER["Provider HTTP"]
 ```
 
-**RAG advisor duration không phải retrieval latency thuần.** Nó có thể bao gồm:
+**RAG advisor duration is not pure retrieval latency.** It can include:
 
-1. Biến đổi câu hỏi hoặc thêm lịch sử hội thoại.
-2. Một hay nhiều truy vấn search/vector store.
-3. Reranking, lọc nguồn, gom context và định dạng prompt.
-4. Gọi downstream advisor và ChatModel.
-5. Xử lý response hoặc đính kèm metadata.
-6. Retry/loop do advisor ở phía trong gây ra.
+1. Rewriting the query or prepending conversation history.
+2. One or more search/vector store queries.
+3. Reranking, source filtering, context assembly, and prompt formatting.
+4. Calling downstream advisors and `ChatModel`.
+5. Processing the response or attaching metadata.
+6. Retries/loops triggered by inner advisors.
 
-Do đó, câu “RAG advisor chậm 2 giây” không xác định được vector store mất 2 giây. Cần trace VectorStore, reranker, query rewrite hoặc custom stage timers.
+Hence, saying "the RAG advisor took 2 seconds" does not mean the vector store took 2 seconds. You need VectorStore, reranker, query rewrite traces, or custom stage timers.
 
-### 8.1. Ví dụ chẩn đoán có số liệu
+### 8.1. Diagnostic example with numbers
 
 ```text
 RagAdvisor inclusive:       1800 ms
@@ -423,167 +423,167 @@ RagAdvisor inclusive:       1800 ms
   VectorStore:               150 ms
   Reranker:                   90 ms
   Generation ChatModel:     1050 ms
-  Phần còn lại/overhead:     290 ms
+  Remaining/overhead:        290 ms
 ```
 
-Các số chỉ cộng được như ví dụ khi bốn nhánh **không giao nhau** và đều nằm trọn bên trong advisor, với phân rã đã xác minh trên timeline. Nếu một model call xảy ra **bên trong một child advisor khác**, không nên đếm cả child advisor và model span thêm một lần nữa.
+These numbers only add up as shown when the four branches **do not overlap**, all sit completely inside the advisor, and the breakdown is verified on the timeline. If a model call occurs **inside another child advisor**, do not count both the child advisor and the model span separately.
 
-### 8.2. Retrieval đúng quan trọng hơn chỉ nhanh
+### 8.2. Accurate retrieval matters more than mere speed
 
-Cùng một RAG advisor có thể nhanh hơn sau khi giảm `topK` từ 8 xuống 3, nhưng câu trả lời thiếu chứng cứ. Để quyết định thay đổi có tốt không, ngoài timings còn phải theo dõi:
+The same RAG advisor can become faster by reducing `topK` from 8 to 3, yet leave answers lacking evidence. To decide whether a change is beneficial, track alongside timings:
 
-- ID/version của tài liệu truy xuất thực tế.
-- Chất lượng retrieval trên gold documents (ví dụ recall@k).
-- Context cuối cùng được cấp cho model.
-- Kết quả factuality/relevance trên dataset.
-- Token, chi phí và P95 latency sau khi đổi pipeline.
+- IDs/versions of documents actually retrieved.
+- Retrieval quality against gold documents (e.g., recall@k).
+- Final context supplied to the model.
+- Factuality/relevance scores on the dataset.
+- Tokens, cost, and P95 latency after the pipeline change.
 
-Observation chỉ cho biết **đã mất bao lâu**, còn evaluation cho biết **có đáp ứng tiêu chí không**.
+Observations tell you **how long it took**, while evaluation tells you **whether it met quality criteria**.
 
-## 9. Khi có ToolCallingAdvisor, cùng một advisor có thể chạy nhiều lần
+## 9. With ToolCallingAdvisor, the same advisor can run multiple times
 
-Trong Spring AI 2.1, `ToolCallingAdvisor` là một **recursive advisor**: sau khi model yêu cầu gọi công cụ, nó có thể gọi lại phần chain nằm sau nó để model xử lý kết quả công cụ.
+In Spring AI 2.1, `ToolCallingAdvisor` is a **recursive advisor**: after the model requests a tool call, it can re-invoke the downstream portion of the chain so the model can process the tool output.
 
-Giả sử một lượt:
+Suppose a single turn runs:
 
 ```text
-ChatClient (một câu hỏi người dùng)
-└─ SessionTurnAdvisor (ngoài vòng tool, chạy một lần)
-   └─ ToolCallingAdvisor (điều phối hai vòng)
+ChatClient (one user question)
+└─ SessionTurnAdvisor (outside tool loop, runs once)
+   └─ ToolCallingAdvisor (orchestrates two rounds)
       ├─ Round 1: RagAdvisor → ChatModel → Tool lookupOrder
       └─ Round 2: RagAdvisor → ChatModel → final answer
 ```
 
-Trên trace, RagAdvisor có thể xuất hiện **hai spans**, còn SessionTurnAdvisor có thể xuất hiện **một span bao trùm cả vòng**.
+In the trace, `RagAdvisor` may appear as **two spans**, while `SessionTurnAdvisor` appears as **one span wrapping the entire loop**.
 
-Đây không phải bug tạo observation trùng. Số lần chạy phụ thuộc vị trí `getOrder()`:
+This is not a duplicate-observation bug. Execution count depends on `getOrder()` position:
 
-- Order **nhỏ hơn** ToolCallingAdvisor: advisor nằm **ngoài** vòng, thường chạy một lần cho một lượt ChatClient.
-- Order **lớn hơn**: advisor nằm **trong** vòng, có thể chạy mỗi model round.
-- Recursive advisor khác (như structured-output validation) cũng có thể lặp phần downstream.
-- Nếu một advisor trả kết quả sớm, số model calls có thể bằng 0.
+- Order **lower** than `ToolCallingAdvisor`: advisor sits **outside** the loop, typically running once per ChatClient turn.
+- Order **higher**: advisor sits **inside** the loop, potentially running on every model round.
+- Other recursive advisors (such as structured-output validation) can also repeat downstream steps.
+- If an advisor short-circuits early, model call count can be 0.
 
-**Không suy từ tổng số advisor observations ra số người dùng, số câu hỏi hay số HTTP requests.**
+**Never equate total advisor observation counts with user count, question count, or HTTP request count.**
 
-### 9.1. Thời gian recursive advisor không nên nhân hoặc cộng bừa
+### 9.1. Do not multiply or blindly sum recursive advisor durations
 
-Giả sử:
+Suppose:
 
-| Hoạt động | Thời gian |
+| Activity | Duration |
 |---|---:|
-| ToolCallingAdvisor (bao cả vòng) | 2.200 ms |
+| ToolCallingAdvisor (wraps entire loop) | 2,200 ms |
 | Round 1 RagAdvisor | 800 ms |
 | Round 1 ChatModel | 600 ms |
 | Tool execution | 300 ms |
-| Round 2 RagAdvisor | 1.000 ms |
+| Round 2 RagAdvisor | 1,000 ms |
 | Round 2 ChatModel | 800 ms |
 
-Không cộng `2.200 + 800 + 600 + 300 + 1.000 + 800` thành một “tool request duration”. Model spans nằm trong các round, và các round nằm trong ToolCallingAdvisor.
+Never sum `2,200 + 800 + 600 + 300 + 1,000 + 800` as a "tool request duration". Model spans sit inside the rounds, and the rounds sit inside `ToolCallingAdvisor`.
 
-Trong một pipeline thực sự tuần tự, tổng thời gian của hai **round spans không giao nhau** có thể là thước đo tổng thời gian của chính hai rounds. Nhưng cần xem liệu tool execution được tính trong round nào và có span nào chồng lấn không.
+In a strictly sequential pipeline, the sum of two **non-overlapping round spans** can measure the combined time of those two rounds. Still, verify which round contains tool execution and whether any spans overlap.
 
-### 9.2. Tool correctness khác thời gian tool
+### 9.2. Tool correctness differs from tool duration
 
-Tool span có thể cho biết `lookupOrder` chạy 300 ms và trả HTTP thành công. Nó **không chứng minh** tham số `orderId` đúng. Muốn kiểm tra luồng gọi công cụ, cần dữ liệu expected/actual tool selection, arguments, result và nhãn của dataset.
+A tool span may show `lookupOrder` took 300 ms and returned HTTP success. That **does not prove** the `orderId` argument was correct. Verifying tool flows requires expected vs. actual tool selection, arguments, results, and dataset labels.
 
-## 10. Call và stream: duration inclusive được đo theo vòng đời khác nhau
+## 10. Call and stream: inclusive duration follows different lifecycles
 
-Với synchronous call, thường có lời gọi:
+For synchronous calls, you typically write:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Thời hạn hoàn tiền là bao lâu?")
+    .user("What is the refund deadline?")
     .call()
     .content();
 ```
 
-Đoạn thực thi cần quan sát là thời gian lấy kết quả từ terminal operation, không chỉ thời gian dựng request/spec.
+The execution to observe is retrieving the result from the terminal operation, not merely building the request/spec.
 
-Với streaming:
+For streaming:
 
 ```java
 import reactor.core.publisher.Flux;
 
 Flux<String> chunks = chatClient.prompt()
-    .user("Thời hạn hoàn tiền là bao lâu?")
+    .user("What is the refund deadline?")
     .stream()
     .content();
 ```
 
-Việc có `Flux` chưa đồng nghĩa một stream đã được xử lý xong. Trong cách dùng reactive thông thường, publisher được tiêu thụ khi có subscription. Duration của observation streaming cần được hiểu theo lifecycle của framework/provider, bao gồm complete, error và có thể cancel theo implementation.
+Holding a `Flux` does not mean a stream has been processed. In standard reactive usage, the publisher is consumed upon subscription. Streaming observation duration must be understood according to the framework/provider lifecycle, covering complete, error, and potentially cancel depending on implementation.
 
-| Tình huống | Ý nghĩa duration |
+| Scenario | Meaning of duration |
 |---|---|
-| `call()` thành công | Thời gian từ khi operation thực thi đến khi kết quả hoàn chỉnh |
-| `stream()` complete | Từ phần thực thi stream đến terminal completion theo instrumentation |
-| `stream()` error | Khoảng thời gian chạy trước khi phát lỗi |
-| `stream()` cancel | Khoảng chạy trước khi subscriber hủy, cần kiểm tra bản hiện dùng có ghi nhận đúng |
-| Stream có chunk đầu sớm | Cho UX nhanh hơn; không nhất thiết giảm total duration |
+| `call()` success | From operation execution until full result returns |
+| `stream()` complete | From stream execution until terminal completion per instrumentation |
+| `stream()` error | Time elapsed before emitting the error |
+| `stream()` cancel | Time elapsed before subscriber cancellation; verify how your version records it |
+| Stream with early first chunk | Improves perceived UX; does not necessarily reduce total duration |
 
-**Không gọi thời gian của advisor streaming là “thời gian gửi token đầu tiên”**. Nó có thể bao gồm tất cả các chunks, tool calls và xử lý downstream cho đến khi stream kết thúc.
+**Do not call a streaming advisor's duration "time to first token"**. It can span all chunks, tool calls, and downstream processing until the stream terminates.
 
-### 10.1. First chunk và full duration là hai KPI khác nhau
+### 10.1. First chunk and full duration are two distinct KPIs
 
-Ví dụ:
+Example:
 
 ```text
 RAG preparation:    400 ms
-First model chunk:  200 ms sau khi model bắt đầu
-Complete stream:   1400 ms sau khi model bắt đầu
+First model chunk:  200 ms after model starts
+Complete stream:   1400 ms after model starts
 
-Time-to-first-chunk từ đầu RAG ≈ 600 ms
-Total RAG+stream duration       ≈ 1800 ms
+Time-to-first-chunk from RAG start ≈ 600 ms
+Total RAG+stream duration          ≈ 1800 ms
 ```
 
-Các con số chỉ minh họa cho đường tuần tự. User có thể thấy chữ đầu sau 600 ms nhưng toàn bộ câu trả lời vẫn cần 1.800 ms. Muốn biết model chậm hay retrieval chậm, đo thêm thời điểm model call bắt đầu và VectorStore duration; chỉ quan sát advisor inclusive không đủ.
+Numbers illustrate a sequential path. The user may see the first text after 600 ms, yet the full answer still takes 1,800 ms. To know whether the model or retrieval is slow, also measure when the model call begins and `VectorStore` duration; inclusive advisor observation alone is insufficient.
 
-### 10.2. Hủy stream không phải completion
+### 10.2. Stream cancellation is not completion
 
-Nếu client ngắt sau 700 ms, advisor span có thể kết thúc với cancel hoặc bị xử lý đặc biệt tùy phiên bản/reactive context. Một câu trả lời chỉ có 3 chunks không nên được đưa vào bộ fact checking như **full output** nếu không gắn nhãn partial.
+If the client disconnects after 700 ms, the advisor span may end with cancel or be handled specially depending on version and reactive context. An answer with only 3 chunks must not be fed into fact checking as a **full output** unless explicitly tagged as partial.
 
-Khi viết custom streaming instrumentation, `doFinally` hoặc cơ chế tương đương giúp phân biệt `ON_COMPLETE`, `ON_ERROR` và `CANCEL`. Không tự gọi `subscribe()` trong service rồi cho rằng HTTP response và trace đã được quản lý đúng.
+When writing custom streaming instrumentation, `doFinally` or an equivalent hook distinguishes `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`. Never call `subscribe()` inside a service and assume the HTTP response and trace are managed properly.
 
-## 11. Phép quan sát của ChatClient, Advisor và ChatModel là ba mức khác nhau
+## 11. ChatClient, Advisor, and ChatModel observations sit at three distinct levels
 
-Tài liệu Spring AI mô tả các operation:
+Spring AI documentation describes these operations:
 
-| Metric/observation | Đo ranh giới nào? | Không nên hiểu là |
+| Metric/observation | Boundary measured | What NOT to mistake it for |
 |---|---|---|
-| `spring.ai.chat.client` | Một ChatClient invocation, bao gồm advisor chain | Thuần model inference |
-| `spring.ai.advisor` | Một advisor invocation, bao gồm downstream | Self CPU time của advisor |
-| `gen_ai.client.operation` | Một model operation được instrument | Toàn latency của một yêu cầu RAG |
-| `db.vector.client.operation` | Một thao tác vector store | RAG correctness |
-| `spring.ai.tool` | Một lượt gọi công cụ | Tool selection correctness |
-| `gen_ai.client.token.usage` | Token usage khi provider trả dữ liệu | Chi phí USD đã thanh toán |
+| `spring.ai.chat.client` | One ChatClient invocation, including advisor chain | Pure model inference |
+| `spring.ai.advisor` | One advisor invocation, including downstream | Advisor self CPU time |
+| `gen_ai.client.operation` | One instrumented model operation | Full latency of a RAG request |
+| `db.vector.client.operation` | One vector store operation | RAG correctness |
+| `spring.ai.tool` | One tool invocation | Tool selection correctness |
+| `gen_ai.client.token.usage` | Token usage when provider reports data | USD billed cost |
 
-Với một request có nhiều model rounds, số lượng `gen_ai.client.operation` có thể lớn hơn số lượng `spring.ai.chat.client`.
+In a request with multiple model rounds, the count of `gen_ai.client.operation` can exceed the count of `spring.ai.chat.client`.
 
-### 11.1. Sự khác biệt giữa model timer và provider processing time
+### 11.1. Difference between model timer and provider processing time
 
-Model timer đo hoạt động model ở phía ứng dụng. Nó có thể bao gồm network, SDK, queue, parsing và các bước liên quan. Không tự gọi con số ấy là “GPU inference time”, bởi phần xử lý nội bộ provider không nhất thiết được tách riêng cho caller.
+The model timer measures model activity on the application side. It can include network, SDK overhead, queueing, parsing, and related steps. Never label that number "GPU inference time", because internal provider execution is not necessarily isolated for the caller.
 
-Trong một số luồng streaming async, trace provider HTTP có thể mất quan hệ cha–con với model span do giới hạn context propagation. Không tự suy từ việc thiếu một HTTP child span rằng provider không được gọi.
+In certain async streaming flows, provider HTTP traces may lose their parent–child link to the model span due to context propagation limits. Never deduce from a missing HTTP child span that the provider was not called.
 
-## 12. Xem metrics advisor theo tên mà không cộng trùng
+## 12. Inspecting advisor metrics by name without double-counting
 
-Từ Micrometer Observation, backend metrics có thể xuất timer cho:
+From Micrometer Observation, metrics backends can export a timer for:
 
 ```text
 spring.ai.advisor
 ```
 
-Theo ví dụ Prometheus của tài liệu Spring AI 2.1, series có thể mang prefix:
+Per Prometheus examples in Spring AI 2.1 documentation, series may share prefixes like:
 
 ```text
 spring_ai_advisor_seconds_count
 spring_ai_advisor_seconds_sum
 ```
 
-Cách đặt tên phụ thuộc exporter/version; phải xác nhận qua `/actuator/prometheus` hoặc truy vấn backend.
+Naming depends on exporter and version; verify via `/actuator/prometheus` or backend queries.
 
-### 12.1. Mean inclusive duration cho mỗi advisor
+### 12.1. Mean inclusive duration per advisor
 
-Ví dụ PromQL:
+PromQL example:
 
 ```promql
 sum by (spring_ai_advisor_name) (
@@ -595,21 +595,21 @@ sum by (spring_ai_advisor_name) (
 )
 ```
 
-Giá trị trả về là **mean elapsed time** của những invocation đã hoàn tất trong cửa sổ, **theo tên advisor**. Nó không phải tự động là self time, và một advisor recursive có thể có nhiều invocation trên mỗi user request.
+The returned value is **mean elapsed time** of completed invocations in the window, **by advisor name**. It is not automatically self time, and a recursive advisor can have multiple invocations per user request.
 
-Cần lọc theo môi trường, model/pipeline version và status khi thật sự có nhãn tương ứng. Không dùng trường danh tính người dùng hoặc từng prompt làm label để phân tích.
+Filter by environment, model/pipeline version, and status when those labels actually exist. Never use user identities or individual prompts as analysis labels.
 
-### 12.2. P95/P99 phải có histogram
+### 12.2. P95/P99 requires histograms
 
-Timer `_sum` và `_count` chỉ đủ tính mean, không đủ tính percentile. Muốn P95 ở Prometheus cần histogram buckets hoặc cơ chế percentile có hỗ trợ.
+Timer `_sum` and `_count` suffice only for means, not percentiles. Computing P95 in Prometheus requires histogram buckets or supported percentile mechanisms.
 
-Ví dụ cấu hình Micrometer/Boot minh họa:
+Illustrative Micrometer/Boot configuration:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.spring.ai.advisor=true
 ```
 
-Sau khi có series `_bucket`, có thể dùng:
+Once `_bucket` series exist, you can use:
 
 ```promql
 histogram_quantile(
@@ -620,43 +620,43 @@ histogram_quantile(
 )
 ```
 
-Phải kiểm tra tên series, histogram buckets, số lượng mẫu và cấu hình exporter thực tế. Không bật histogram cho mọi metric một cách mù quáng vì có chi phí lưu trữ.
+Verify actual series names, histogram buckets, sample counts, and exporter settings. Do not blindly enable histograms on every metric due to storage costs.
 
-### 12.3. Không trừ mean hoặc P95 từ hai tập khác nhau
+### 12.3. Never subtract means or P95s from different sets
 
-Ví dụ:
+Example:
 
 ```text
 P95 RagAdvisor = 2.2 s
 P95 ChatModel  = 1.4 s
 ```
 
-Không thể kết luận **P95 retrieval = 0.8 s**. Hai P95 có thể đến từ những lần gọi khác nhau, và percentile không tuyến tính:
+You cannot conclude **P95 retrieval = 0.8 s**. The two P95s can come from different requests, and percentiles are nonlinear:
 
 \[
 P_{95}(R-M)\ne P_{95}(R)-P_{95}(M)
 \]
 
-nói chung.
+in general.
 
-Nếu cần `R - M`, phải ghép **cùng run**, kiểm tra interval của model nằm trong interval RAG, xử lý nhiều/overlapping model spans và tính đại lượng mới **theo từng ca**. Sau đó mới lấy P95 của phân phối ấy.
+To compute `R - M`, match **the same run**, verify the model interval sits inside the RAG interval, account for multiple or overlapping model spans, and compute the derived metric **per case**. Only then take the P95 of that distribution.
 
-## 13. Khi nào nên thêm custom timer bên cạnh spring.ai.advisor?
+## 13. When should you add custom timers alongside spring.ai.advisor?
 
-Spring AI đã đo inclusive advisor duration. Đừng viết thêm một custom timer **cùng ranh giới** rồi lưu hai series có cùng ý nghĩa, trừ khi phục vụ nhu cầu cụ thể.
+Spring AI already measures inclusive advisor duration. Avoid writing a custom timer with **the exact same boundary** and storing two series with identical meaning, unless serving a specific need.
 
-Các tình huống custom timer có giá trị:
+Valuable custom timer scenarios:
 
-- Đo riêng việc biến đổi prompt **trước khi** gọi downstream.
-- Đo riêng postprocessing **sau khi** downstream trả lời.
-- Đo cache lookup và cache hit/miss.
-- Đo reranking không có observation riêng.
-- Đo thời gian chờ bắt đầu nhận chunk đầu, phân biệt với full stream duration.
-- Ghi outcome cancel/error của một luồng với ngữ nghĩa ứng dụng rõ ràng.
+- Measuring prompt transformation **before** calling downstream.
+- Measuring postprocessing **after** downstream returns.
+- Measuring cache lookup and cache hit/miss rates.
+- Measuring reranking that lacks its own built-in observation.
+- Measuring wait time until the first chunk, distinct from full stream duration.
+- Recording stream outcomes cancel/error with clear application semantics.
 
-### 13.1. Ví dụ: tách các pha của một custom CallAdvisor
+### 13.1. Example: separating phases in a custom CallAdvisor
 
-Giả sử một advisor cần ghi vào context phiên bản chính sách trước khi chuyển tiếp. Ta đo riêng **phần code trong before** và **phần nextCall** bằng hai timer có tên khác nhau:
+Suppose an advisor records a policy version in context before forwarding. We measure **logic inside before** and **nextCall** separately using two differently tagged timers:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -706,7 +706,7 @@ public final class PolicyContextTimingAdvisor implements CallAdvisor {
             return chain.nextCall(enriched);
         }
         finally {
-            // Đo cả vector/tool/model/advisors bên trong.
+            // Measures inner vector/tool/model/advisors as well.
             record("downstream",
                 System.nanoTime() - downstreamStart);
         }
@@ -722,27 +722,27 @@ public final class PolicyContextTimingAdvisor implements CallAdvisor {
 }
 ```
 
-**Cách hiểu:**
+**How to interpret this:**
 
-- `phase=before` đo phần rất nhỏ của việc tạo request có context mới.
-- `phase=downstream` đo **toàn bộ thời gian `nextCall(...)`**, bao gồm các advisor và model phía sau.
-- Cả hai không phải mặc định là toàn `spring.ai.advisor` duration, vì observation tích hợp còn có thể bao gồm việc khác ở ranh giới framework.
-- Ví dụ chỉ triển khai `CallAdvisor`, **không xử lý streaming**. Nếu ứng dụng dùng cả `stream()`, cần bổ sung `StreamAdvisor` với đo từ subscription đến terminal signal.
-- Dữ liệu context ví dụ dùng khóa do ứng dụng đặt; không có nghĩa model tự hiểu phiên bản chính sách v3 nếu advisor khác không đưa thông tin ấy vào prompt.
+- `phase=before` measures the tiny cost of building a request with updated context.
+- `phase=downstream` measures **the entire `nextCall(...)` duration**, including subsequent advisors and the model.
+- Neither necessarily equals the full `spring.ai.advisor` duration, because the built-in observation may include additional framework boundary work.
+- This example implements only `CallAdvisor` and **does not handle streaming**. If the app also uses `stream()`, implement `StreamAdvisor` measuring from subscription to terminal signal.
+- Context data uses an application-defined key; the model will not automatically know policy version v3 unless another advisor injects that information into the prompt.
 
-**Giới hạn:** nếu logic before trả exception trước khi gọi `record(...)`, timer before không được ghi. Trong production có thể dùng `try/finally` cho pha before và gắn outcome/error riêng. Đo `System.nanoTime()` trong cùng JVM thích hợp cho duration; không dùng để so thời điểm trên nhiều máy.
+**Limitations:** if the before logic throws an exception before `record(...)`, the before timer is not recorded. In production, wrap the before phase in `try/finally` with separate outcome/error tags. `System.nanoTime()` within the same JVM is valid for durations, not for comparing wall-clock timestamps across machines.
 
-### 13.2. Vì sao không dùng phase=downstream làm CPU time?
+### 13.2. Why not treat phase=downstream as CPU time?
 
-`chain.nextCall(...)` có thể chờ nhiều lần gọi model qua mạng và vector store. Timer này đo elapsed time của **đường phía sau**, không chỉ thời gian Java xử lý bên trong advisor.
+`chain.nextCall(...)` may block on multiple network calls to the model and vector store. This timer measures **downstream elapsed time**, not just Java execution inside the advisor.
 
-Nếu cần CPU profiling, dùng công cụ khác. Nếu cần đo prompt assembly, đặt timer trực tiếp quanh phần assembly, không quanh next chain.
+If you need CPU profiling, use a profiler. If you need to time prompt assembly, place the timer directly around the assembly code, not around the next chain.
 
-## 14. Quan sát streaming mà không đo nhầm lúc dựng Flux
+## 14. Observing streaming without mistaking Flux creation for execution
 
-Với `StreamAdvisor`, phần downstream trả publisher reactive. Mục tiêu là đo từ **subscription** tới complete/error/cancel, không chỉ lúc gọi hàm tạo `Flux`.
+With `StreamAdvisor`, downstream returns a reactive publisher. The goal is to measure from **subscription** to complete/error/cancel, not just when the `Flux`-building method runs.
 
-Một đoạn minh họa trong custom advisor:
+Illustrative snippet inside a custom advisor:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -750,7 +750,7 @@ import java.util.concurrent.TimeUnit;
 import io.micrometer.core.instrument.Timer;
 import reactor.core.publisher.Flux;
 
-// Trong StreamAdvisor.adviseStream(request, chain):
+// Inside StreamAdvisor.adviseStream(request, chain):
 return Flux.defer(() -> {
     long started = System.nanoTime();
 
@@ -775,73 +775,73 @@ return Flux.defer(() -> {
 });
 ```
 
-Đây là **đoạn nằm trong một class** có `meters`, `getName()` và `chain` đã được khai báo. Nó minh họa lifecycle của Reactor chứ không phải file Java tự biên dịch độc lập.
+This is a **snippet inside a class** where `meters`, `getName()`, and `chain` are already declared. It illustrates the Reactor lifecycle rather than a standalone compilable Java file.
 
-Chú ý:
+Notes:
 
-- `Flux.defer` tạo đồng hồ riêng cho từng subscription.
-- `doFinally` chạy với `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL`.
-- Một subscriber cancel sớm không có full answer; không đưa partial content vào evaluator như full answer trừ khi dataset có rubric riêng.
-- Trace context propagation qua scheduler, SDK/provider hoặc cross-thread cần được kiểm tra bằng trace thật.
-- Timer streaming đo **downstream inclusive duration**, không phải CPU hay first-token latency.
+- `Flux.defer` creates a dedicated clock per subscription.
+- `doFinally` runs for `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`.
+- An early subscriber cancellation lacks a full answer; do not pass partial content to an evaluator as a full answer unless the dataset has a dedicated rubric.
+- Trace context propagation across schedulers, SDKs/providers, or cross-thread boundaries must be verified with real traces.
+- This streaming timer measures **downstream inclusive duration**, not CPU or first-token latency.
 
-## 15. Diễn giải các trường hợp bất thường
+## 15. Interpreting anomalous patterns
 
-| Hiện tượng | Giải thích có thể có | Cần kiểm tra |
+| Symptom | Possible explanation | What to check |
 |---|---|---|
-| Advisor A ~ ChatClient duration | A bao ngoài phần lớn chain | Order và nested spans |
-| RagAdvisor chậm nhưng VectorStore nhanh | Model hoặc reranking/logic bên trong chậm | Model spans và self gaps |
-| RagAdvisor nhanh nhưng retrieval sai | Nguồn sai/thiếu nhưng truy vấn nhanh | Gold document IDs và factuality |
-| Model span không tồn tại | Cache/guardrail short-circuit hoặc instrumentation thiếu | Trace, advisor logic, sampling |
-| Một tên advisor xuất hiện 3 lần | Tool loop, validation retry, nhiều invocation | Order, round và parent spans |
-| Tổng model spans lớn hơn ChatClient wall time | Model calls song song hoặc spans chồng lấn | Start/end và critical path |
-| Advisor P95 tăng nhưng model P95 không đổi | Có thể tăng retrieval, tool, retries hoặc tập ca thay đổi | Traces per-run và version |
-| Span cha ngắn hơn span con | Context sai, clock skew hoặc span boundaries không khớp | Trace consistency, SDK/exporter |
-| First chunk nhanh nhưng advisor stream dài | Stream tiếp tục sinh nhiều nội dung | Total duration, chunk count, tokens |
-| Lỗi judge làm pipeline evaluation chậm | Judge là phép chấm riêng, không phải serving | Tách span generation và judge |
+| Advisor A ~ ChatClient duration | A wraps most of the chain | Order and nested spans |
+| RagAdvisor slow while VectorStore fast | Model or inner reranking/logic is slow | Model spans and self gaps |
+| RagAdvisor fast but wrong retrieval | Wrong/missing sources fetched quickly | Gold document IDs and factuality |
+| Missing model span | Cache/guardrail short-circuit or missing instrumentation | Trace, advisor logic, sampling |
+| Same advisor name appears 3 times | Tool loop, validation retry, multiple invocations | Order, rounds, and parent spans |
+| Sum of model spans exceeds ChatClient wall time | Parallel model calls or overlapping spans | Start/end timestamps and critical path |
+| Advisor P95 rises while model P95 stays flat | Retrieval, tools, retries, or case mix shifted | Per-run traces and versions |
+| Parent span shorter than child span | Broken context, clock skew, or mismatched boundaries | Trace consistency, SDK/exporter |
+| Fast first chunk but long stream advisor | Stream keeps generating long output | Total duration, chunk count, tokens |
+| Judge errors slow down evaluation pipeline | Judge is a separate scoring step, not live serving | Separate generation and judge spans |
 
-### 15.1. Điều tra từ một trace cụ thể
+### 15.1. Investigating from a specific trace
 
-Bắt đầu bằng một ca trượt SLA, thay vì suy luận từ một bảng aggregate:
+Start from a specific SLA-violating case rather than guessing from an aggregate table:
 
-1. Xác nhận trace thuộc endpoint, prompt/model/pipeline version nào.
-2. Xem thời gian HTTP server và ChatClient spans, xác định phần nào nằm ngoài ChatClient.
-3. Tìm chuỗi `spring.ai.advisor` theo thứ tự order.
-4. Mở child spans và kiểm tra khoảng start/end; xác định chúng tuần tự hay song song.
-5. Mở VectorStore, ChatModel và Tool spans cho từng round.
-6. Xác định cache hit, retries, tool loop hoặc short-circuit.
-7. Nếu thiếu spans, kiểm tra sampling, context propagation và provider limitation.
-8. Gắn kết quả với câu trả lời, nguồn và quality verdict để biết tối ưu cần thực hiện ở đâu.
+1. Confirm which endpoint and prompt/model/pipeline version the trace belongs to.
+2. Check HTTP server and `ChatClient` spans to isolate work outside `ChatClient`.
+3. Inspect the `spring.ai.advisor` sequence by order.
+4. Expand child spans and inspect start/end intervals; determine whether they are sequential or parallel.
+5. Inspect VectorStore, ChatModel, and Tool spans for each round.
+6. Identify cache hits, retries, tool loops, or short-circuits.
+7. If spans are missing, check sampling, context propagation, and provider limitations.
+8. Correlate findings with the answer, sources, and quality verdict to decide where to optimize.
 
-Không giả định khoảng trống lớn giữa spans là “Advisor CPU overhead” khi chưa có instrumentation chi tiết.
+Never assume a large gap between spans is "Advisor CPU overhead" without finer-grained instrumentation.
 
-## 16. Kết hợp đo duration với đánh giá relevance và fact checking
+## 16. Combining duration tracking with relevance and fact checking
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, tăng tốc một advisor chỉ là cải thiện nếu ứng dụng vẫn đáp ứng chất lượng cần thiết.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, speeding up an advisor is only an improvement if the application still satisfies quality requirements.
 
-Giả sử một nhóm tối ưu RAG:
+Suppose a team optimizes RAG:
 
-| Phiên bản | RAG inclusive mean | VectorStore mean | Factuality pass rate | Judge coverage |
+| Version | RAG inclusive mean | VectorStore mean | Factuality pass rate | Judge coverage |
 |---|---:|---:|---:|---:|
-| v1 | 1.800 ms | 400 ms | 92% | 99% |
-| v2 | 1.300 ms | 180 ms | 79% | 99% |
+| v1 | 1,800 ms | 400 ms | 92% | 99% |
+| v2 | 1,300 ms | 180 ms | 79% | 99% |
 
-Các số minh họa. Có thể v2 đã đổi `topK`, filter, index hoặc cách cắt context để truy xuất nhanh hơn, nhưng bỏ sót chứng cứ quan trọng.
+Illustrative numbers. Version v2 may have altered `topK`, filters, the index, or context truncation to retrieve faster while dropping vital evidence.
 
-Cần phân tích:
+Investigate:
 
-- Nguồn nào đã được retrieval ở mỗi phiên bản?
-- Context cuối cùng model thật sự được cấp là gì?
-- Model/embedding/reranker có đổi không?
-- Judge và rubric đánh giá có giữ nguyên không?
-- Các ca chuyển từ pass sang fail có chung nguyên nhân nào?
-- Độ trễ generation, tool và judge có bị gộp nhầm vào advisor timer không?
+- Which sources were actually retrieved in each version?
+- What final context did the model actually receive?
+- Did the model, embedding, or reranker change?
+- Were the judge and evaluation rubric kept identical?
+- Do cases that flipped from pass to fail share a common cause?
+- Was generation, tool, or judge latency accidentally folded into the advisor timer?
 
-**Không thay chất lượng bằng duration.** `spring.ai.advisor` trả lời “đường xử lý mất bao lâu”; `EvaluationResponse.isPass()` trả lời “câu trả lời có đạt tiêu chí đã chọn không”, còn `getScore()` phụ thuộc implementation.
+**Never substitute duration for quality.** `spring.ai.advisor` answers "how long did the processing path take"; `EvaluationResponse.isPass()` answers "did the answer satisfy the chosen criterion", while `getScore()` depends on the implementation.
 
-### 16.1. Manifest dùng cho so sánh có thể tái lập
+### 16.1. Manifest for reproducible comparisons
 
-Một bản ghi do ứng dụng thiết kế:
+An application-designed record:
 
 ```json
 {
@@ -860,19 +860,19 @@ Một bản ghi do ứng dụng thiết kế:
 }
 ```
 
-Đây **không** phải JSON tự sinh từ Spring AI. Trong hệ thống thật, lưu `runId/traceId`, version và kết quả ở báo cáo/test store. Đừng đưa ID duy nhất này vào low-cardinality metric label. Có thể cần thêm `generationLatency`, usage tokens và chi phí riêng theo model.
+This is **not** JSON auto-generated by Spring AI. In real systems, store `runId/traceId`, versions, and verdicts in a report/test store. Never put unique IDs into low-cardinality metric labels. You may also need `generationLatency`, token usage, and per-model cost.
 
-## 17. Tách chi phí và token khỏi inclusive duration
+## 17. Separating cost and tokens from inclusive duration
 
-Một advisor rất chậm không nhất thiết dùng nhiều tokens. Ngược lại, một advisor truy xuất nhanh có thể thêm hàng chục tài liệu vào prompt, làm tăng token input của ChatModel.
+A very slow advisor does not necessarily consume many tokens. Conversely, a fast retrieval advisor might stuff dozens of documents into the prompt, inflating `ChatModel` input tokens.
 
-Theo Spring AI:
+In Spring AI:
 
-- `gen_ai.client.token.usage` đo token được provider báo cáo.
-- `gen_ai.client.operation` đo lượt model operation.
-- `spring.ai.advisor` đo thời gian advisor **bao gồm các operations bên trong**.
+- `gen_ai.client.token.usage` tracks tokens reported by the provider.
+- `gen_ai.client.operation` tracks model operation invocations.
+- `spring.ai.advisor` tracks advisor duration **including inner operations**.
 
-Không dùng duration advisor để tính giá tiền trực tiếp. Chi phí có thể ước tính bằng:
+Never use advisor duration directly to calculate monetary cost. Cost can be estimated as:
 
 \[
 C_{\mathrm{model}}=
@@ -880,29 +880,29 @@ N_{\mathrm{input}}\times p_{\mathrm{input}}+
 N_{\mathrm{output}}\times p_{\mathrm{output}}
 \]
 
-cộng phí embedding, reranking, tool hoặc retrieval nếu có. Phải giữ đơn vị giá (thường theo triệu token), phiên bản bảng giá, provider và dữ liệu usage thực tế. Một retry hoặc tool loop có thể tạo nhiều model calls trong **một** advisor observation.
+plus embedding, reranking, tool, or retrieval fees if applicable. Preserve pricing units (often per million tokens), pricing table version, provider, and actual usage data. A single retry or tool loop can trigger multiple model calls inside **one** advisor observation.
 
-Nếu provider không trả usage cho stream bị hủy, cần ghi trạng thái thiếu dữ liệu thay vì coi chi phí bằng 0.
+If a provider omits usage on a cancelled stream, record a missing-data status rather than treating cost as zero.
 
-### 17.1. Không cộng token input/output/total ba lần
+### 17.1. Do not triple-count input/output/total tokens
 
-Metric Prometheus có thể xuất `gen_ai_client_token_usage_total` với `gen_ai_token_type=input`, `output` và `total`. Nếu `total` đã bao gồm hai thành phần, không cộng cả ba. Dùng **total** hoặc **input + output**, tùy dữ liệu có sẵn và mục tiêu báo cáo.
+Prometheus metrics may emit `gen_ai_client_token_usage_total` with `gen_ai_token_type=input`, `output`, and `total`. When `total` already includes the two components, never sum all three. Use **total** or **input + output**, depending on available data and reporting goals.
 
-## 18. Kiểm thử quan hệ lồng nhau và khả năng quan sát
+## 18. Testing nesting behavior and observability
 
-Bài toán cần ít nhất ba cấp test:
+This problem requires at least three test levels:
 
-| Cấp | Mục tiêu | Có cần model thật? |
+| Level | Objective | Needs a real model? |
 |---|---|---|
-| Unit test phép tính time windows | Đảm bảo hợp khoảng chồng lấn tính đúng | Không |
-| Unit test custom advisor | Đảm bảo tiếp tục chain một lần, không sửa response | Không, có thể dùng mock |
-| Integration test Spring AI observations | Kiểm tra spans advisor/model/vector thực sự xuất hiện | Có thể dùng model giả lập và registry/tracing test |
-| Test RAG/tool end-to-end | Đo pipeline thật và bảo toàn chất lượng | Tùy hạ tầng test, thường có provider |
-| Dataset regression | So sánh pass rate và duration theo version | Tùy judge, có thể tốn token |
+| Time window math unit tests | Ensure overlapping interval unions compute accurately | No |
+| Custom advisor unit tests | Ensure chain proceeds once without altering response | No, mocks suffice |
+| Spring AI observation integration tests | Verify advisor/model/vector spans actually appear | Can use mock model + test registry/tracing |
+| End-to-end RAG/tool tests | Measure real pipeline and preserve quality | Depends on test infra, often uses provider |
+| Dataset regressions | Compare pass rate and duration across versions | Depends on judge, may consume tokens |
 
-### 18.1. Kiểm thử custom advisor không gọi model thật
+### 18.1. Testing a custom advisor without calling a real model
 
-Nếu dùng `PolicyContextTimingAdvisor` trong mục 13, có thể kiểm tra nó chuyển tiếp request với context mới và giữ nguyên response qua Mockito và SimpleMeterRegistry.
+Using `PolicyContextTimingAdvisor` from section 13, you can verify it forwards requests with updated context and preserves the response via Mockito and `SimpleMeterRegistry`.
 
 ```java
 import io.micrometer.core.instrument.Timer;
@@ -928,7 +928,7 @@ class PolicyContextTimingAdvisorTest {
     void recordsSeparateBeforeAndDownstreamTimers() {
         try (SimpleMeterRegistry registry = new SimpleMeterRegistry()) {
             ChatClientRequest request = new ChatClientRequest(
-                new Prompt("Thời hạn hoàn tiền?"),
+                new Prompt("Refund deadline?"),
                 java.util.Map.of()
             );
             ChatClientResponse response = mock(ChatClientResponse.class);
@@ -967,113 +967,113 @@ class PolicyContextTimingAdvisorTest {
 }
 ```
 
-Test này gọi thật `adviseCall(...)` trên advisor tự viết, nhưng dùng `CallAdvisorChain` giả lập để không gọi model. Nó kiểm tra request được chuyển tiếp với context mới, response được giữ nguyên và hai timer được ghi mỗi cái một lượt. Test **không chứng minh** Spring AI đã xuất `spring.ai.advisor` mặc định trong môi trường Spring Boot; việc đó cần integration test có `ObservationRegistry` và handler phù hợp.
+This test invokes the real `adviseCall(...)` on our custom advisor, using a mocked `CallAdvisorChain` to avoid calling a model. It verifies the request forwards with the new context, the response stays intact, and both timers record once. This test **does not prove** Spring AI emits the default `spring.ai.advisor` in a Spring Boot runtime; that requires an integration test with an `ObservationRegistry` and appropriate handlers.
 
-### 18.2. Những case cần có trong suite thật
+### 18.2. Cases to include in a real test suite
 
-- Outer advisor bao được inner advisor và model; các spans có quan hệ cha–con đúng.
-- Advisor chỉ chạy một lần khi nằm trước tool loop, nhiều lần khi nằm sau tool loop.
-- Retrieval/cache short-circuit khiến model span không xuất hiện nhưng không gây lỗi trace.
-- Lỗi next chain làm timer của outer advisor kết thúc đúng với outcome/error.
-- Streaming complete/error/cancel được phân nhóm.
-- Khi tracing sampling bật thấp, không phải request nào cũng có trace; metric counts có thể vẫn đầy đủ.
-- Các chỉ số được xuất đúng tên/đơn vị ở backend.
-- Không có prompt, PII, secrets hoặc tool args xuất hiện trong tags ngoài chủ đích.
+- Outer advisor wraps inner advisors and model; spans show accurate parent–child links.
+- Advisor runs once when placed before the tool loop, and multiple times when placed after the tool loop.
+- Retrieval/cache short-circuit omits the model span without breaking the trace.
+- Downstream chain exceptions terminate the outer advisor timer cleanly with outcome/error.
+- Streaming complete/error/cancel outcomes are categorized distinctly.
+- When tracing sampling is low, not every request yields a trace while metric counts remain complete.
+- Metrics export with the expected names and units in the backend.
+- No prompts, PII, secrets, or tool arguments leak unintentionally into tags.
 
-## 19. Lỗi thường gặp và cách sửa
+## 19. Common mistakes and fixes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 |---|---|---|
-| Cộng tất cả thời gian advisor | Span cha chứa span con | Xem nested waterfall |
-| Coi RAG advisor duration là thời gian VectorStore | RAG còn chứa model và processing | Đo riêng vector query |
-| Lấy tổng child duration để trừ khi các child song song | Đếm chồng overlap | Tính hợp các khoảng |
-| Coi residual wall time là CPU của advisor | Có uninstrumented work, waiting | Dùng profiler nếu cần CPU |
-| Trừ P95 advisor và P95 model | Hai phân phối có thể lệch ca | Tính per-run rồi lấy P95 |
-| Nhân count advisor thành count người dùng | Tool loop/retry làm lặp | Gắn correlation ID và round |
-| Đổi order chỉ để span có vẻ đẹp | Có thể làm đổi memory/tool semantics | Test lại hành vi |
-| Lấy thời gian tạo Flux làm stream duration | Chưa có subscription | Đo theo reactive lifecycle |
-| Chấm partial stream như full answer | Thiếu dữ liệu phản hồi | Gắn partial/cancel, chấm riêng |
-| Tạo metric riêng trùng với spring.ai.advisor | Tăng telemetry cost vô ích | Chỉ đo phase khác biệt có ích |
-| Dùng model timer làm “GPU time” | Có mạng, SDK, queue | Xem provider metrics nếu có |
-| Dùng trace ID hoặc nội dung câu hỏi làm tag metric | Cardinality và rò rỉ PII | Tag hữu hạn, chi tiết ở trace/report |
-| Tối ưu advisor duration mà không đo chất lượng | Có thể bỏ chứng cứ RAG | Chấm factuality/relevance song song |
+| Summing all advisor durations | Parent spans contain child spans | Inspect nested waterfall |
+| Treating RAG advisor duration as VectorStore time | RAG also includes model and processing | Measure vector query separately |
+| Subtracting sum of child durations when children run in parallel | Double-counts overlaps | Compute the union of intervals |
+| Treating residual wall time as advisor CPU | Includes uninstrumented work and waits | Use a profiler if CPU data is needed |
+| Subtracting advisor P95 and model P95 | Distributions may reflect different runs | Compute per-run difference then take P95 |
+| Treating advisor count as user count | Tool loops/retries repeat calls | Attach correlation IDs and round numbers |
+| Changing order just to make spans look neat | Can alter memory/tool semantics | Re-test full behavior |
+| Using Flux creation time as stream duration | No subscription has happened yet | Measure along the reactive lifecycle |
+| Evaluating partial streams as full answers | Incomplete response data | Tag partial/cancel and score separately |
+| Adding custom metrics duplicating `spring.ai.advisor` | Wastes telemetry cost | Measure only distinct meaningful phases |
+| Calling the model timer "GPU time" | Includes network, SDK, and queueing | Check provider metrics if available |
+| Using trace ID or question text as metric tags | Cardinality explosion and PII leak | Finite tags; details in traces/reports |
+| Optimizing advisor duration without checking quality | May drop crucial RAG evidence | Evaluate factuality/relevance in parallel |
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-### Bài 1 — Tính thời gian lồng nhau
+### Exercise 1 — Computing nested durations
 
-Một ChatClient mất 1.200 ms; MemoryAdvisor mất 1.150 ms; RagAdvisor mất 1.000 ms; ChatModel mất 750 ms. Có thể cộng thành 4.100 ms không?
+A `ChatClient` takes 1,200 ms; `MemoryAdvisor` takes 1,150 ms; `RagAdvisor` takes 1,000 ms; `ChatModel` takes 750 ms. Can you sum these to 4,100 ms?
 
-**Đáp án:** Không. Đây là các khoảng lồng nhau; request vẫn khoảng 1.200 ms tại ranh giới ChatClient. Không thể suy riêng retrieval mất 250 ms khi còn nhiều công việc khác ở RagAdvisor.
+**Answer:** No. These are nested intervals; the request still took around 1,200 ms at the `ChatClient` boundary. Nor can you deduce that retrieval alone took 250 ms while other work happens inside `RagAdvisor`.
 
-### Bài 2 — Hai child spans giao nhau
+### Exercise 2 — Two overlapping child spans
 
-Span cha [0,1000], child A [100,700], child B [400,900]. Phần cha chưa được child bao phủ là bao nhiêu?
+Parent span `[0,1000]`, child A `[100,700]`, child B `[400,900]`. How much of the parent is uncovered by children?
 
-**Đáp án:** Hợp child là [100,900], dài 800; phần còn lại 200 ms. Không dùng tổng 600 + 500 để trừ.
+**Answer:** The union of children is `[100,900]`, length 800; the remaining uncovered portion is 200 ms. Do not subtract `600 + 500`.
 
-### Bài 3 — P95 không thể trừ trực tiếp
+### Exercise 3 — P95 cannot be subtracted directly
 
-Advisor P95 = 2,1 s, model P95 = 1,4 s. Có thể khẳng định P95 phần ngoài model = 0,7 s không?
+Advisor P95 = 2.1 s, model P95 = 1.4 s. Can you assert non-model P95 = 0.7 s?
 
-**Đáp án:** Không. Cần ghép theo run, xử lý các span con và tính percentile trên giá trị per-run đã xây dựng.
+**Answer:** No. You must match per run, handle child spans properly, and compute percentiles over the resulting per-run values.
 
-### Bài 4 — Tool loop làm tăng count
+### Exercise 4 — Tool loop increases counts
 
-Một người gửi một câu hỏi, ToolCallingAdvisor chạy hai rounds và RagAdvisor nằm phía trong vòng. Bao nhiêu lượt RagAdvisor có thể xuất hiện?
+A user sends one question, `ToolCallingAdvisor` runs two rounds, and `RagAdvisor` sits inside the loop. How many `RagAdvisor` spans may appear?
 
-**Đáp án:** Có thể hai, hoặc khác tùy đường loop và short-circuit thực tế. Không dùng count RagAdvisor để thay count user requests.
+**Answer:** Potentially two, or another count depending on the actual loop path and short-circuits. Never substitute `RagAdvisor` count for user request count.
 
-### Bài 5 — Khi nào truy vấn vector không phải nguyên nhân?
+### Exercise 5 — When vector queries are not the culprit
 
-RagAdvisor = 1,8 s, VectorStore query = 70 ms, model = 1,5 s. Có thể coi vector store là bottleneck lớn nhất không?
+`RagAdvisor` = 1.8 s, `VectorStore` query = 70 ms, model = 1.5 s. Can you treat the vector store as the main bottleneck?
 
-**Đáp án:** Không có cơ sở từ các con số này. Model chiếm phần lớn elapsed time được quan sát; cần mở trace các khoảng còn lại và kiểm tra context.
+**Answer:** There is no basis for that from these numbers. The model accounts for most of the observed elapsed time; inspect traces for the remaining intervals and verify context.
 
-### Bài 6 — Stream bị hủy
+### Exercise 6 — Cancelled stream
 
-Subscriber nhận hai chunks rồi hủy. Vì sao duration của advisor không thể thay thế đánh giá chất lượng câu trả lời?
+A subscriber receives two chunks and cancels. Why can advisor duration not replace answer quality evaluation?
 
-**Đáp án:** Duration đo thời gian thực thi; output bị cắt không phải câu trả lời hoàn chỉnh. Cần phân loại cancel và chỉ dùng rubric riêng cho partial output nếu muốn chấm.
+**Answer:** Duration measures execution time; truncated output is not a complete answer. Classify as cancelled and use a dedicated rubric for partial outputs if you choose to evaluate them.
 
-### Bài 7 — Tối ưu RAG nhưng pass rate giảm
+### Exercise 7 — Optimizing RAG while pass rate drops
 
-Sau khi giảm thời gian RAG advisor từ 1,5 s xuống 0,9 s, factuality pass rate giảm từ 95% còn 82%. Việc tối ưu có thành công không?
+After reducing RAG advisor duration from 1.5 s to 0.9 s, factuality pass rate drops from 95% to 82%. Was the optimization successful?
 
-**Đáp án:** Không thể kết luận chỉ từ latency. Cần kiểm tra nguồn thực tế truy xuất, context final, dataset, rubric, judge version và các ca regression.
+**Answer:** You cannot judge solely from latency. Inspect actually retrieved sources, final context, dataset, rubric, judge version, and regressed cases.
 
-## 21. Checklist trước khi công bố một biểu đồ advisor latency
+## 21. Checklist before publishing an advisor latency chart
 
-- [ ] Đã xác nhận phiên bản Spring AI/Boot/Micrometer và tên metric thực tế?
-- [ ] Có hiểu `spring.ai.advisor` là inclusive time, không phải self CPU?
-- [ ] Biết `getOrder()` và cấu trúc parent-child của chain?
-- [ ] Không cộng spans nested hay child spans chồng lấn?
-- [ ] Không trừ hai P95 để suy P95 phần dư?
-- [ ] Có kiểm tra recursive advisors và số vòng model/tool?
-- [ ] Có phân biệt ChatClient vs ChatModel vs VectorStore vs Tool observations?
-- [ ] Với stream, có phân biệt subscription, complete, error và cancel?
-- [ ] Đã xử lý các trace thiếu span, sampling hoặc lost context?
-- [ ] Nếu dùng custom timer, ranh giới có rõ và không trùng vô ích?
-- [ ] Có giữ cùng dataset/versions trước khi so sánh hiệu năng?
-- [ ] Có đánh giá relevance/factuality/tool correctness cùng độ trễ?
-- [ ] Có tách usage/cost của model generation và judge?
-- [ ] Metrics tags có tập giá trị hữu hạn và không chứa PII?
-- [ ] Có bảo vệ Prometheus/Actuator và trace/log của ứng dụng?
+- [ ] Verified exact Spring AI/Boot/Micrometer versions and actual metric names?
+- [ ] Understood `spring.ai.advisor` is inclusive time, not self CPU?
+- [ ] Know `getOrder()` and parent–child structure of the chain?
+- [ ] Avoided summing nested spans or overlapping child spans?
+- [ ] Avoided subtracting two P95s to infer remaining P95?
+- [ ] Accounted for recursive advisors and model/tool rounds?
+- [ ] Distinguished ChatClient vs. ChatModel vs. VectorStore vs. Tool observations?
+- [ ] For streams, separated subscription, complete, error, and cancel?
+- [ ] Handled traces with missing spans, sampling, or lost context?
+- [ ] Ensured any custom timers have clear, non-redundant boundaries?
+- [ ] Held datasets and versions constant before comparing performance?
+- [ ] Evaluated relevance/factuality/tool correctness alongside latency?
+- [ ] Separated model generation usage/cost from judge usage/cost?
+- [ ] Kept metric tags finite-cardinality and free of PII?
+- [ ] Secured Prometheus/Actuator endpoints and application traces/logs?
 
-## 22. Tổng kết và tài liệu tham khảo
+## 22. Summary and references
 
-Điểm phải nhớ khi đọc Spring AI observability là **thời gian của một advisor bao gồm các bước chạy phía trong nó**. Advisor memory có thể bao phủ RAG; RAG có thể bao phủ truy xuất vector và gọi model; tool loop có thể gọi lại một phần chuỗi. Do vậy, những con số từ nhiều observations **không độc lập để cộng** thành tổng latency.
+The key takeaway when reading Spring AI observability is that **an advisor's duration includes the steps executing inside it**. A memory advisor can wrap RAG; RAG can wrap vector retrieval and model calls; a tool loop can re-invoke part of the chain. Consequently, figures across multiple observations **are not independent quantities that can be summed** into total latency.
 
-Để phân tích đúng, bắt đầu từ trace theo từng run, kiểm tra parent/child, khoảng start/end và overlap; đo riêng các bước quan trọng như VectorStore, ChatModel, tool, reranker và xử lý prompt. Với streaming, phân biệt complete/error/cancel và phần nội dung chưa hoàn tất. Cuối cùng, liên kết kết quả quan sát với các tiêu chí chất lượng và chi phí để tránh tối ưu “nhanh nhưng sai”.
+For accurate analysis, start with per-run traces, inspect parent/child links, start/end intervals, and overlaps; measure critical steps such as `VectorStore`, `ChatModel`, tools, rerankers, and prompt processing separately. For streaming, distinguish complete/error/cancel and incomplete text. Finally, correlate telemetry with quality criteria and cost to avoid optimizing into "fast but wrong".
 
-**Nguồn chính thức:**
+**Official sources:**
 
-1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): khẳng định observation `spring.ai.advisor` tính cả inner advisors; thuộc tính name/order, model, tool và vector observations.
-2. [Spring AI 2.1.0 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): advisor chain, `getOrder()`, quan hệ trước/sau và cách viết advisor.
-3. [Spring AI — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): timer naming, mean, histogram và metric token usage. Đường dẫn snapshot phải đối chiếu bản ổn định đang triển khai.
-4. [Spring AI — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html): `ToolCallingAdvisor`, `copy(after)` và vòng gọi downstream.
-5. [Spring AI — Writing an Advisor](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): custom `CallAdvisor` / `StreamAdvisor` / `BaseAdvisor` và request context.
-6. [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): terminal operations, streaming và cấu hình advisor.
-7. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) và [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer, tracing/exporter, histogram và sampling.
+1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): confirms `spring.ai.advisor` includes inner advisors; name/order attributes, model, tool, and vector observations.
+2. [Spring AI 2.1.0 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): advisor chain, `getOrder()`, before/after relationships, and writing advisors.
+3. [Spring AI — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): timer naming, means, histograms, and token usage metrics. Snapshot URLs must be checked against your deployed stable release.
+4. [Spring AI — Recursive Advisors](https://docs.spring.io/spring-ai/reference/api/advisors-recursive.html): `ToolCallingAdvisor`, `copy(after)`, and downstream loops.
+5. [Spring AI — Writing an Advisor](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/advisors/custom.html): custom `CallAdvisor` / `StreamAdvisor` / `BaseAdvisor` and request context.
+6. [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): terminal operations, streaming, and advisor configuration.
+7. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) and [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer, tracing/exporters, histograms, and sampling.
 
-*Các bảng thời gian, biểu đồ, công thức áp dụng trên khoảng mẫu và các metric `app.ai.*` trong bài là ví dụ giảng dạy. Khi vận hành production phải xác minh boundaries, tính đầy đủ của traces, dữ liệu token/chi phí và chất lượng trên dataset thật trước khi ra quyết định.*
+*Timing tables, charts, interval-math examples, and `app.ai.*` metrics in this lesson are teaching illustrations. In production, verify measurement boundaries, trace completeness, token/cost data, and quality on real datasets before making decisions.*

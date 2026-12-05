@@ -1,48 +1,48 @@
-# Kotlin suspend listener khi dự án sử dụng Kotlin
+# Kotlin suspend Listeners When Using Kotlin
 
-> **Chương:** Xử lý bất đồng bộ  
-> **Module:** SPRING_AMQP — tích hợp RabbitMQ với Spring AMQP qua `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; kiểm soát giao nhận, retry, dead-letter, giao dịch và khả năng quan sát.  
-> **Phạm vi:** Ứng dụng dùng Kotlin và Spring AMQP **AMQP 0.9.1** với RabbitMQ. Bài này tập trung vào vòng đời `suspend @RabbitListener`, không nhầm với việc gửi message bất đồng bộ từ producer.
+> **Chapter:** Asynchronous Processing  
+> **Module:** SPRING_AMQP — integrating RabbitMQ with Spring AMQP via `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; controlling delivery, retries, dead-lettering, transactions, and observability.  
+> **Scope:** Applications using Kotlin and Spring AMQP **AMQP 0.9.1** with RabbitMQ. This lesson focuses on the `suspend @RabbitListener` lifecycle; do not confuse it with asynchronous message publishing from producers.
 
-## 1. Học xong bài này, bạn làm được gì?
+## 1. What Will You Be Able to Do After This Lesson?
 
-1. Xác định khi nào nên khai báo `suspend fun` cho `@RabbitListener` và kiểm tra phiên bản, dependency cần thiết.
-2. Giải thích được broker delivery, coroutine suspension/resumption, `MANUAL` acknowledgment và thời điểm Spring AMQP gửi ack/nack.
-3. Cấu hình exchange, queue, dead-letter và một Kotlin listener minh họa xử lý I/O bất đồng bộ.
-4. Phân loại lỗi để tránh vòng lặp requeue, bảo toàn idempotency và kiểm soát prefetch/concurrency.
-5. Nhận diện các lỗi dễ gặp khi kết hợp coroutine với `RabbitTemplate`, thư viện blocking, `@Transactional`, timeout và tiến trình shutdown.
-6. Kiểm thử được tình huống thành công, thất bại, redelivery, DLQ, duplicate và xử lý lâu.
+1. Determine when to declare `suspend fun` for `@RabbitListener` and check required versions and dependencies.
+2. Explain broker delivery, coroutine suspension/resumption, `MANUAL` acknowledgement, and when Spring AMQP sends ack/nack.
+3. Configure exchanges, queues, dead-lettering, and an illustrative Kotlin listener handling asynchronous I/O.
+4. Classify errors to avoid requeue loops, preserve idempotency, and control prefetch/concurrency.
+5. Identify common pitfalls when combining coroutines with `RabbitTemplate`, blocking libraries, `@Transactional`, timeouts, and shutdown.
+6. Test success, failure, redelivery, DLQ, duplicate, and long-running scenarios.
 
-### Tình huống thực tế
+### Real-World Scenario
 
-Một dịch vụ Kotlin nhận `ReserveStock` khi người dùng đặt hàng. Để hoàn tất, consumer cần kiểm tra tồn kho qua API nội bộ và cập nhật dữ liệu. Nếu dùng lời gọi I/O bất đồng bộ kiểu coroutine, một listener dạng:
+A Kotlin service receives `ReserveStock` when a user places an order. To complete, the consumer must check inventory via an internal API and update data. When using coroutine-style asynchronous I/O calls, a listener like:
 
 ```kotlin
 @RabbitListener(queues = ["stock.reserve.q"], ackMode = "MANUAL")
 suspend fun onReserve(message: Message) {
     val request = decodeAndValidate(message)
-    reservationService.reserve(request)  // suspend trong lúc chờ I/O
-} // hoàn tất bình thường -> adapter xử lý ack
+    reservationService.reserve(request)  // suspends while waiting for I/O
+} // completes normally -> adapter handles ack
 ```
 
-có thể chờ I/O mà không giữ một thread bị khóa trong toàn bộ thời gian chờ. Tuy nhiên, **suspension không thay thế RabbitMQ acknowledgment, retry hay khả năng chống xử lý trùng**. Các cơ chế đó vẫn cần được thiết kế.
+can wait on I/O without holding a thread blocked for the entire wait time. However, **suspension does not replace RabbitMQ acknowledgement, retries, or duplicate protection**. Those mechanisms still must be designed.
 
-## 2. Phân biệt “message bất đồng bộ” và “suspend listener”
+## 2. Distinguishing "Asynchronous Messages" and "Suspend Listeners"
 
-RabbitMQ vốn phân phối message bất đồng bộ giữa các dịch vụ. Spring AMQP lại có hai cách xử lý ở tầng ứng dụng:
+RabbitMQ inherently distributes messages asynchronously across services. Spring AMQP, meanwhile, has two processing styles at the application layer:
 
-| Khía cạnh | `fun onMessage(...)` thông thường | `suspend fun onMessage(...)` |
+| Aspect | Regular `fun onMessage(...)` | `suspend fun onMessage(...)` |
 |---|---|---|
-| Cách định nghĩa | Hàm Kotlin đồng bộ | Hàm Kotlin có thể tạm dừng rồi tiếp tục |
-| Chờ I/O | Lời gọi blocking thường giữ thread | Lời gọi **suspending thực sự** có thể nhường thread |
-| Khi kết thúc delivery | Container xử lý theo `AUTO`/`MANUAL` đã cấu hình | Với async listener, Spring AMQP xử lý kết quả coroutine và ack/nack khi hoàn tất |
-| Exception | Ném trực tiếp từ lời gọi handler | Có thể xuất hiện sau điểm `suspend` và được truyền qua kết quả bất đồng bộ |
-| Thứ tự message | Phụ thuộc queue, consumer, prefetch và xử lý | Vẫn phụ thuộc các yếu tố đó; `suspend` không bảo đảm FIFO |
-| Truyền ngữ cảnh | Thread-local có thể phù hợp với luồng đồng bộ | Coroutine có thể resume trên thread khác; cần quản lý context rõ ràng |
+| Definition | Synchronous Kotlin function | Kotlin function that can suspend and resume |
+| Waiting on I/O | Blocking calls normally hold the thread | **Truly suspending** calls can yield the thread |
+| When delivery finishes | Container handles per configured `AUTO`/`MANUAL` | For async listeners, Spring AMQP handles the coroutine result and acks/nacks on completion |
+| Exceptions | Thrown directly from handler invocation | May occur after a `suspend` point and propagate through the async result |
+| Message ordering | Depends on queue, consumers, prefetch, and processing | Still depends on those factors; `suspend` does not guarantee FIFO |
+| Context propagation | Thread-local may fit synchronous flows | Coroutines can resume on a different thread; context must be managed explicitly |
 
-`suspend` là khả năng của **hàm Kotlin**. Nó không làm cho một lời gọi JDBC, `RabbitTemplate.convertAndSend()` hoặc `Thread.sleep()` tự động trở thành non-blocking. Chỉ những API hỗ trợ suspension/non-blocking thực sự (hoặc đoạn blocking được offload phù hợp) mới mang lại lợi ích tiết kiệm thread.
+`suspend` is a capability of a **Kotlin function**. It does not magically make JDBC calls, `RabbitTemplate.convertAndSend()`, or `Thread.sleep()` non-blocking. Only genuinely suspending/non-blocking APIs (or properly offloaded blocking segments) yield thread-saving benefits.
 
-### 2.1. Vòng đời của một delivery
+### 2.1. Lifecycle of a Delivery
 
 ```mermaid
 sequenceDiagram
@@ -52,44 +52,44 @@ sequenceDiagram
     participant S as Service / I-O
     R->>C: Deliver message
     C->>K: Invoke suspend @RabbitListener
-    K->>S: Gọi hàm suspend
-    Note over K,S: Coroutine có thể suspend, không giữ thread chờ I/O
-    S-->>K: Hoàn tất hoặc lỗi
-    alt Coroutine hoàn tất thành công
+    K->>S: Call suspend function
+    Note over K,S: Coroutine can suspend without holding a thread waiting on I/O
+    S-->>K: Complete or fail
+    alt Coroutine completes successfully
         K-->>C: Completion success
         C->>R: basicAck
-    else Coroutine hoàn tất với exception
+    else Coroutine completes with exception
         K-->>C: Completion failure
-        C->>R: basicReject/basicNack (theo chính sách)
+        C->>R: basicReject/basicNack (per policy)
     end
 ```
 
-Đây là luồng **do adapter/container Spring AMQP quản lý** đối với listener bất đồng bộ. Bạn không cần tự gọi `channel.basicAck()` trong một `suspend @RabbitListener` theo mô hình này. Nếu vừa tự ack, vừa để framework ack khi coroutine hoàn tất, có nguy cơ **ack trùng delivery tag** và làm channel bị đóng.
+This is a flow **managed by Spring AMQP's adapter/container** for async listeners. You do not need to manually call `channel.basicAck()` inside a `suspend @RabbitListener` under this model. If you both ack manually and let the framework ack when the coroutine completes, you risk **duplicate acking on the delivery tag** and closing the channel.
 
-**Hai mốc phải tách riêng:** Spring AMQP hoàn tất consumer handler và gửi ack tới broker; broker có nhận ack hay không còn chịu ảnh hưởng của kết nối. Nếu cập nhật DB đã commit nhưng kết nối mất trước ack, RabbitMQ có thể giao lại cùng message. Vì thế luôn cần idempotency.
+**Two milestones must be kept separate:** Spring AMQP completes the consumer handler and sends ack to the broker; whether the broker receives the ack is still subject to connection health. If a DB update committed and the connection dropped before ack, RabbitMQ may redeliver the same message. Therefore, idempotency is always required.
 
-## 3. Kiểm tra phiên bản và dependency trước khi viết `suspend`
+## 3. Checking Versions and Dependencies Before Writing `suspend`
 
-Theo tài liệu Spring AMQP, hỗ trợ Kotlin `suspend` trên `@RabbitListener`/`@RabbitHandler` có từ **Spring AMQP 3.0.5** trên nhánh 3.x; nhánh bảo trì 2.4.x đã bổ sung từ **2.4.16**. Với các nhánh hiện đại hơn, kiểm tra tài liệu tương ứng và bảo đảm đủ dependency.
+Per Spring AMQP documentation, Kotlin `suspend` support on `@RabbitListener`/`@RabbitHandler` starts in **Spring AMQP 3.0.5** on the 3.x branch; the 2.4.x maintenance branch backported it starting in **2.4.16**. On newer branches, check the corresponding documentation and ensure all required dependencies are present.
 
-| Thành phần | Điều kiện / mục đích |
+| Component | Requirement / purpose |
 |---|---|
-| Kotlin compiler và coroutine library | Để khai báo/chạy hàm `suspend`, `delay`, `coroutineScope`, v.v. |
-| Spring AMQP hỗ trợ suspend listener | Ví dụ Spring AMQP 3.0.5+ trên nhánh 3.0, hoặc 2.4.16+ trên nhánh 2.4. |
-| `org.jetbrains.kotlinx:kotlinx-coroutines-reactor` | **Bắt buộc có trên classpath** cho cơ chế gọi Kotlin suspend listener của Spring AMQP. |
-| `spring-rabbit` và container `@RabbitListener` | Tích hợp RabbitMQ qua AMQP 0.9.1. |
-| Message converter | Chọn cách xử lý String, raw `Message` hoặc chuyển JSON thành DTO; không mặc định converter nào cũng đọc được kiểu Kotlin. |
+| Kotlin compiler and coroutine library | To declare/run `suspend` functions, `delay`, `coroutineScope`, etc. |
+| Spring AMQP supporting suspend listeners | For example, Spring AMQP 3.0.5+ on 3.0, or 2.4.16+ on 2.4. |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-reactor` | **Required on the classpath** for Spring AMQP's Kotlin suspend listener invocation mechanism. |
+| `spring-rabbit` and `@RabbitListener` container | RabbitMQ integration over AMQP 0.9.1. |
+| Message converter | Choose how to handle String, raw `Message`, or JSON-to-DTO conversion; not every converter handles Kotlin types by default. |
 
-Ví dụ dependency cho **Spring Boot 3.x** với Gradle Kotlin DSL; các phiên bản cụ thể do Spring Boot BOM/plugin của dự án quản lý:
+Example dependencies for **Spring Boot 3.x** with Gradle Kotlin DSL; exact versions are managed by your project's Spring Boot BOM/plugin:
 
 ```kotlin
-// build.gradle.kts — trích phần dependencies
+// build.gradle.kts — dependencies excerpt
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-amqp")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
 
-    // Ví dụ bên dưới tự giải mã JSON bằng Jackson.
+    // The example below decodes JSON manually with Jackson.
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -97,25 +97,25 @@ dependencies {
 }
 ```
 
-Nếu dùng **Spring Boot 4.x**, cần chú ý bộ starter đã được phân chia: tích hợp RabbitMQ AMQP 0.9.1 sử dụng `spring-boot-starter-rabbitmq` theo tài liệu Boot 4.x; `spring-boot-starter-amqp` lúc đó phục vụ AMQP 1.0 tổng quát. Đừng trộn dependency và API của hai giao thức. Các ví dụ mã trong bài này theo API Spring AMQP/RabbitMQ 0.9.1.
+If using **Spring Boot 4.x**, note that the starters were split: RabbitMQ AMQP 0.9.1 integration uses `spring-boot-starter-rabbitmq` per Boot 4.x documentation; `spring-boot-starter-amqp` there serves generic AMQP 1.0. Do not mix dependencies and APIs of the two protocols. The code examples in this lesson follow Spring AMQP/RabbitMQ 0.9.1 APIs.
 
-**Dấu hiệu thiếu dependency:** Ứng dụng có thể khởi tạo listener thất bại hoặc báo không thể gọi đúng dạng hàm Kotlin suspend. Khi điều tra, kiểm tra dependency tree và đúng phiên bản `spring-rabbit` đang chạy; chỉ thêm `kotlinx-coroutines-core` chưa thay thế được yêu cầu `kotlinx-coroutines-reactor`.
+**Signs of missing dependencies:** The application may fail to initialize the listener or report that it cannot invoke the Kotlin suspend function form properly. When investigating, inspect the dependency tree and the exact `spring-rabbit` version at runtime; adding only `kotlinx-coroutines-core` does not satisfy the `kotlinx-coroutines-reactor` requirement.
 
-## 4. Ví dụ xuyên suốt: queue nhận yêu cầu giữ hàng
+## 4. End-to-End Example: Queue Receiving Stock Reservation Requests
 
-Chúng ta xây luồng:
+We build the flow:
 
 ```mermaid
 flowchart LR
     P[Producer: RabbitTemplate] -->|routing key: reserve| X[stock.work.x]
     X --> Q[stock.reserve.q]
     Q --> L[Kotlin suspend @RabbitListener]
-    L -->|thành công, ack| A[Hoàn tất]
-    L -->|thất bại, requeue=false| DX[stock.dead.x]
+    L -->|success, ack| A[Done]
+    L -->|failure, requeue=false| DX[stock.dead.x]
     DX --> D[stock.reserve.dlq]
 ```
 
-### 4.1. Khai báo exchange, queue và binding
+### 4.1. Declaring Exchange, Queue, and Binding
 
 ```kotlin
 import org.springframework.amqp.core.BindingBuilder
@@ -158,12 +158,12 @@ class StockRabbitConfiguration {
 }
 ```
 
-Ở đây, khi RabbitMQ nhận reject/nack với `requeue=false` từ queue nguồn, broker có thể đưa message tới DLX và định tuyến sang DLQ theo binding. Để bảo đảm đường đi đúng, kiểm tra cả **queue arguments, exchange lẫn binding**. Thực tế có thể dùng RabbitMQ policy để quản lý DLX thay vì hardcode queue arguments; policy dễ điều chỉnh hơn khi vận hành.
+Here, when RabbitMQ receives a reject/nack with `requeue=false` from the source queue, the broker can send the message to the DLX and route it to the DLQ via the binding. To guarantee the right path, verify **queue arguments, exchange, and binding** alike. In practice, RabbitMQ policies can manage DLX instead of hardcoding queue arguments; policies are easier to adjust in operations.
 
-### 4.2. Cấu hình listener và retry policy cơ bản
+### 4.2. Configuring the Listener and Basic Retry Policy
 
 ```yaml
-# application.yml — Spring Boot 3.x, container kiểu simple
+# application.yml — Spring Boot 3.x, simple container
 spring:
   rabbitmq:
     host: localhost
@@ -175,16 +175,16 @@ spring:
         default-requeue-rejected: false
 ```
 
-- `concurrency: 2`: có hai consumer đồng thời ở container simple trong ví dụ.
-- `prefetch: 8`: giới hạn số delivery chưa ack mà mỗi consumer được cấp theo cách RabbitMQ áp dụng prefetch. Giá trị này giúp kiểm soát lượng tác vụ đang chờ I/O; tùy workload mà hiệu chỉnh.
-- `default-requeue-rejected: false`: khi handler thất bại và không có ngoại lệ ép requeue, container từ chối message mà không requeue ngay. DLQ đã cấu hình sẽ nhận message lỗi thay vì lặp nóng.
-- `ackMode = "MANUAL"` đặt ngay trên annotation bên dưới để làm rõ quy tắc của **async return type**. Ở các phiên bản được hỗ trợ, Spring AMQP cũng phát hiện async handler và tự chuyển acknowledgment mode phù hợp; khai báo tường minh giúp người đọc nhận ra yêu cầu.
+- `concurrency: 2`: two concurrent consumers on the simple container in the example.
+- `prefetch: 8`: limits how many unacked deliveries each consumer is granted under RabbitMQ's prefetch rules. This helps bound tasks awaiting I/O; tune according to workload.
+- `default-requeue-rejected: false`: when the handler fails and no exception forces requeue, the container rejects the message without immediate requeue. The configured DLQ receives failed messages instead of a hot loop.
+- `ackMode = "MANUAL"` is placed directly on the annotation below to highlight the **async return type** rule. On supported versions, Spring AMQP also detects the async handler and switches acknowledgement mode accordingly; declaring it explicitly helps readers see the requirement.
 
-Đây là chính sách tối giản cho bài học: không tự retry trực tiếp. Trong production, áp dụng retry có giới hạn và backoff, sau đó đưa tới DLQ hoặc quarantine. Nếu hệ thống dùng `DirectRabbitListenerContainerFactory` hoặc factory do ứng dụng tự định nghĩa, các thuộc tính cấu hình cần đặt trên đúng factory.
+This is a minimal policy for the lesson: no direct retries. In production, apply bounded retries with backoff, then route to a DLQ or quarantine. If the system uses `DirectRabbitListenerContainerFactory` or a custom factory bean, place configuration properties on the corresponding factory.
 
-### 4.3. Message và service Kotlin có thể suspend
+### 4.3. Message and Suspending Kotlin Service
 
-Payload minh họa:
+Illustrative payload:
 
 ```json
 {
@@ -206,22 +206,22 @@ data class ReserveStock(
 ```
 
 ```kotlin
-// ReservationService.kt — chỉ mô phỏng I/O bất đồng bộ để thử listener
+// ReservationService.kt — simulates async I/O only to test the listener
 import kotlinx.coroutines.delay
 import org.springframework.stereotype.Service
 
 @Service
 class ReservationService {
     suspend fun reserve(event: ReserveStock) {
-        delay(150) // Mô phỏng chờ I/O mà không khóa thread.
+        delay(150) // Simulates waiting on I/O without blocking a thread.
         println("DEMO reserved sku=${event.sku} order=${event.orderId}")
     }
 }
 ```
 
-**Quan trọng:** `delay(150)` chỉ để quan sát coroutine; đoạn demo **chưa thực sự đặt giữ tồn kho**, chưa có transaction/idempotency. Khi thay bằng API hoặc DB thật, chỉ coi message là xử lý thành công sau khi thay đổi nghiệp vụ cần thiết đã được xác nhận.
+**Important:** `delay(150)` is only for observing coroutines; the demo snippet **does not actually reserve inventory** and has no transaction/idempotency yet. When replacing it with a real API or DB, consider the message processed successfully only after the required business state change is confirmed.
 
-### 4.4. Listener Kotlin dùng raw `Message` và tự giải mã JSON
+### 4.4. Kotlin Listener Using Raw `Message` and Manual JSON Decoding
 
 ```kotlin
 // ReserveStockListener.kt
@@ -257,23 +257,23 @@ class ReserveStockListener(
             )
         }
 
-        // Đợi service hoàn tất; exception được để lan tới container.
+        // Wait for service completion; let exceptions propagate to the container.
         reservationService.reserve(event)
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `raw: Message` là message của **Spring AMQP** (`org.springframework.amqp.core.Message`); người viết không phụ thuộc vào việc container cấu hình JSON converter nào.
-2. `mapper.readValue(...)` chạy đồng bộ và phù hợp cho JSON nhỏ; nếu payload lớn hoặc cần thao tác blocking lâu, phải xem xét tài nguyên xử lý.
-3. Validation lỗi ném `AmqpRejectAndDontRequeueException` để không requeue các bản tin hỏng. Với DLX đã khai báo, RabbitMQ có thể đưa chúng vào DLQ.
-4. `reservationService.reserve(event)` là hàm `suspend`; khi kết thúc bình thường, adapter thực hiện ack. Nếu ném exception, adapter/container hoàn tất thất bại và xử lý nack/reject theo chính sách.
-5. Không có `Channel.basicAck()`, `Channel.basicNack()` hay `runBlocking {}` bên trong listener. Nếu chọn cách tự quản lý ack qua RabbitMQ channel, cần thiết kế một cơ chế riêng, tránh để cả framework lẫn ứng dụng cùng ack một delivery.
+1. `raw: Message` is the **Spring AMQP** message (`org.springframework.amqp.core.Message`); the code does not depend on which JSON converter the container configures.
+2. `mapper.readValue(...)` runs synchronously and suits small JSON payloads; if payloads are large or require long blocking operations, account for processing resources.
+3. Validation errors throw `AmqpRejectAndDontRequeueException` so malformed messages are not requeued. With the declared DLX, RabbitMQ can move them to the DLQ.
+4. `reservationService.reserve(event)` is a `suspend` function; when it completes normally, the adapter performs ack. If it throws an exception, the adapter/container completes exceptionally and handles nack/reject per policy.
+5. There is no `Channel.basicAck()`, `Channel.basicNack()`, or `runBlocking {}` inside the listener. If choosing to manage ack manually via the RabbitMQ channel, design a dedicated mechanism and avoid having both the framework and application ack the same delivery.
 
-**Lưu ý về JSON converter:** Nếu bạn đổi tham số từ `Message` thành `ReserveStock`, cần cấu hình `MessageConverter` phù hợp (ví dụ Jackson JSON converter) và bảo đảm producer đặt content type/type metadata đúng. Việc gắn `suspend` không tự sửa lỗi chuyển đổi payload.
+**Note on JSON converters:** If you change the parameter from `Message` to `ReserveStock`, configure a suitable `MessageConverter` (such as a Jackson JSON converter) and ensure the producer sets content type/type metadata properly. Adding `suspend` does not fix payload conversion errors.
 
-### 4.5. Producer: gửi message bằng `RabbitTemplate`
+### 4.5. Producer: Sending Messages with `RabbitTemplate`
 
 ```kotlin
 // ReserveStockProducer.kt
@@ -297,75 +297,75 @@ class ReserveStockProducer(
 }
 ```
 
-`convertAndSend` ở đây là API **đồng bộ** của `RabbitTemplate`, dù message được RabbitMQ giao tới consumer vào thời điểm khác. Gọi nó từ một `suspend fun` cũng không làm thao tác publish tự biến thành non-blocking. Trong production, producer cần publisher confirm/return, đánh giá độ bền của message và thiết kế outbox nếu cần nhất quán với transaction DB.
+`convertAndSend` here is a **synchronous** `RabbitTemplate` API, even though RabbitMQ delivers the message to the consumer at a later time. Calling it from a `suspend fun` does not make publishing non-blocking either. In production, producers need publisher confirms/returns, message durability evaluation, and an outbox design if consistency with DB transactions is required.
 
-### 4.6. Chạy và quan sát
+### 4.6. Running and Observing
 
-Để chạy ví dụ, cần RabbitMQ đang hoạt động trên `localhost:5672`, ứng dụng Spring Boot đã cấu hình Kotlin/Jackson, có bean `ObjectMapper` và đã tạo topology như trên. Khi ứng dụng khởi động, dùng producer gửi một `ReserveStock` hợp lệ.
+To run the example, you need RabbitMQ running on `localhost:5672`, a Spring Boot application configured with Kotlin/Jackson, an `ObjectMapper` bean, and the topology created as above. Once the app starts, use the producer to send a valid `ReserveStock`.
 
-1. Kiểm tra Management UI xem exchange `stock.work.x` được binding tới `stock.reserve.q` bằng routing key `reserve`.
-2. Gửi payload đúng và xem dòng `DEMO reserved...`. Message sẽ không ở trạng thái unacked lâu sau khi coroutine hoàn thành và Spring AMQP gửi ack.
-3. Gửi JSON hỏng hoặc `quantity=-1`; quan sát `stock.reserve.dlq` tăng nếu DLX/binding hoạt động.
-4. Thay `delay(150)` bằng `delay(5_000)` trong môi trường thử nghiệm và kiểm tra chỉ số unacked trong lúc coroutine chưa kết thúc.
-5. Khi kết nối RabbitMQ bị ngắt giữa xử lý, có thể xuất hiện redelivery; tránh đánh giá chỉ dựa vào số lần in log.
+1. Check the Management UI to verify exchange `stock.work.x` is bound to `stock.reserve.q` with routing key `reserve`.
+2. Send a valid payload and watch for the `DEMO reserved...` line. The message will not stay unacked long after the coroutine completes and Spring AMQP sends ack.
+3. Send malformed JSON or `quantity=-1`; watch `stock.reserve.dlq` grow if DLX/binding are working.
+4. Replace `delay(150)` with `delay(5_000)` in a test environment and inspect the unacked metric while the coroutine has not finished.
+5. When the RabbitMQ connection is interrupted mid-processing, redelivery may occur; avoid judging purely by log print counts.
 
-## 5. Ai gửi ack khi listener là `suspend fun`?
+## 5. Who Sends the Ack When a Listener Is `suspend fun`?
 
-Spring AMQP xem Kotlin suspend listener như một handler bất đồng bộ: kết quả thực thi được nối với thời điểm hoàn tất coroutine. Phần tài liệu chính thức về *Asynchronous @RabbitListener Return Types* yêu cầu cơ chế `AcknowledgeMode.MANUAL` cho async handler để container không ack trước khi công việc hoàn tất.
+Spring AMQP treats a Kotlin suspend listener as an async handler: execution outcome is tied to coroutine completion time. The official *Asynchronous @RabbitListener Return Types* documentation requires `AcknowledgeMode.MANUAL` mechanics for async handlers so the container does not ack before work finishes.
 
-**Điều dễ gây hiểu nhầm:** `MANUAL` trong ngữ cảnh **async annotated listener** là chế độ acknowledgment của container. Framework quản lý ack/nack dựa trên kết quả async; bạn không cần tự gọi RabbitMQ `Channel.basicAck()` ở cuối `suspend fun`. Với listener thủ công đồng bộ không đi qua async completion adapter, `MANUAL` thường có nghĩa ứng dụng phải tự ack.
+**Common misunderstanding:** `MANUAL` in the context of an **async annotated listener** is the container's acknowledgement mode. The framework manages ack/nack based on the async result; you do not call RabbitMQ's `Channel.basicAck()` yourself at the end of `suspend fun`. With synchronous manual listeners not going through the async completion adapter, `MANUAL` normally means the application must ack itself.
 
-| Kết quả listener | Cách container xử lý khi đã nhận completion | Cần kiểm tra thêm |
+| Listener outcome | How container handles received completion | What else to check |
 |---|---|---|
-| Hoàn thành bình thường | Ack delivery | Đã commit hiệu ứng nghiệp vụ cần thiết trước completion chưa? |
-| Ném `AmqpRejectAndDontRequeueException` | Reject/nack không requeue | Queue có DLX/binding đúng không? |
-| Ném exception thường, `defaultRequeueRejected=false` | Reject/nack không requeue | Có dẫn tới DLQ; có cần retry với backoff trước đó không? |
-| Ném exception thường, `defaultRequeueRejected=true` (mặc định) | Có thể requeue | Có nguy cơ message độc hại được giao lặp liên tục. |
-| Ném `ImmediateRequeueException` | Ép requeue, kể cả khi mặc định false | Chỉ dùng khi thực sự muốn requeue; cần cơ chế tránh vòng lặp nóng. |
-| Bị cancel, tắt ứng dụng hoặc mất channel trước ack | Có thể bị redeliver khi broker biết delivery chưa được ack | Consumer phải idempotent; không dựa vào số lần xử lý là một. |
+| Completes normally | Ack delivery | Were required business side effects committed before completion? |
+| Throws `AmqpRejectAndDontRequeueException` | Reject/nack without requeue | Does the queue have proper DLX/binding? |
+| Throws regular exception, `defaultRequeueRejected=false` | Reject/nack without requeue | Routes to DLQ; are retries with backoff needed beforehand? |
+| Throws regular exception, `defaultRequeueRejected=true` (default) | May requeue | Risk of poison messages redelivered repeatedly. |
+| Throws `ImmediateRequeueException` | Forces requeue, even if default is false | Use only when requeue is truly desired; guard against hot loops. |
+| Cancelled, app stopped, or channel lost before ack | May redeliver once broker sees delivery unacked | Consumer must be idempotent; never assume processing count equals one. |
 
-**Không nuốt exception để “ghi log rồi bỏ qua”**:
+**Do not swallow exceptions to "log and ignore"**:
 
 ```kotlin
-// SAI nếu mục tiêu là DLQ hoặc retry khi nghiệp vụ thất bại:
+// WRONG if the goal is DLQ or retry when business logic fails:
 @RabbitListener(queues = ["stock.reserve.q"], ackMode = "MANUAL")
 suspend fun wrongListener(raw: Message) {
     try {
         callExternalService(raw)
     } catch (ex: Exception) {
         logger.error("Failed", ex)
-        // Trả về bình thường -> framework có thể ack message lỗi!
+        // Returns normally -> framework may ack the failed message!
     }
 }
 ```
 
-Các hàm `callExternalService` và `logger` trong đoạn trên chỉ để minh họa lỗi lập trình. Nếu muốn lỗi được xử lý bởi container, **ném lại exception**, hoặc chuyển thành exception có ý nghĩa nghiệp vụ. Đặc biệt không bắt `CancellationException` rồi âm thầm trả về thành công; cancellation là tín hiệu dừng coroutine và cần được truyền tiếp.
+`callExternalService` and `logger` above are purely for illustrating the coding mistake. If you want errors handled by the container, **rethrow the exception**, or translate it into a meaningful business exception. In particular, never catch `CancellationException` and silently return normally; cancellation is the coroutine stop signal and must propagate.
 
-### 5.1. Vì sao không tự gọi `basicAck` sau điểm `suspend`?
+### 5.1. Why Not Call `basicAck` Yourself After a `suspend` Point?
 
-RabbitMQ `Channel` và delivery tag có ràng buộc với connection/channel nhận message. Coroutine có thể resume trên thread khác; thao tác channel thủ công sai thời điểm hoặc cùng lúc với callback adapter dễ gây race, trùng ack và lỗi protocol. Cách an toàn cho bài này là để Spring AMQP kiểm soát acknowledgment theo completion. Nếu yêu cầu tự ack thật sự cần thiết, hãy lựa chọn một mô hình xử lý/callback được thiết kế riêng, xác minh phiên bản và loại container, không trộn hai cách quản lý.
+RabbitMQ's `Channel` and delivery tag are bound to the connection/channel that received the message. A coroutine can resume on a different thread; manual channel operations at the wrong time or concurrently with the adapter callback easily cause races, duplicate acks, and protocol errors. The safe path for this lesson is letting Spring AMQP control acknowledgement on completion. If manual acking is genuinely required, select a dedicated handler/callback design, verify version and container type, and never mix the two management styles.
 
-## 6. Coroutines đúng cách trong service
+## 6. Using Coroutines Properly in Services
 
-### 6.1. `delay` khác `Thread.sleep`
+### 6.1. `delay` vs. `Thread.sleep`
 
 ```kotlin
 import kotlinx.coroutines.delay
 
 suspend fun nonBlockingWait() {
-    delay(1_000)        // suspend, có thể trả thread cho tác vụ khác
+    delay(1_000)        // suspends, can yield the thread to other tasks
 }
 
 suspend fun blockingWait() {
-    Thread.sleep(1_000) // giữ thread một giây, dù hàm có từ khóa suspend
+    Thread.sleep(1_000) // blocks the thread for one second, despite the suspend keyword
 }
 ```
 
-Chỉ `suspend` ở khai báo không đủ. Hiệu quả phụ thuộc implementation của các lời gọi sâu bên trong. Ví dụ `WebClient` với coroutine extensions có thể đợi HTTP bất đồng bộ; `RestTemplate`, JDBC/JPA truyền thống thường blocking.
+Having `suspend` on the declaration is not enough. Effectiveness depends on the implementation of underlying calls. For instance, `WebClient` with coroutine extensions can wait on HTTP asynchronously; `RestTemplate` and traditional JDBC/JPA are typically blocking.
 
-### 6.2. Dùng client hỗ trợ coroutine khi có thể
+### 6.2. Use Coroutine-Capable Clients Whenever Possible
 
-Nếu dự án dùng Spring WebFlux và coroutine extension, service có thể gọi API như sau:
+If your project uses Spring WebFlux and coroutine extensions, a service can call APIs like this:
 
 ```kotlin
 import org.springframework.stereotype.Service
@@ -386,9 +386,9 @@ class StockGateway(private val webClient: WebClient) {
 }
 ```
 
-Ví dụ này cần `spring-boot-starter-webflux` (hoặc Spring WebFlux tương thích) và một `WebClient` bean có base URL được cấu hình; `awaitBody` sử dụng coroutine interop. Trong production, cần đặt timeout, xử lý HTTP status và giới hạn request đồng thời; **trả về `available=true` chỉ sau khi API xác nhận**. Không sử dụng ví dụ này như bảo đảm đặt giữ hàng nguyên tử.
+This example needs `spring-boot-starter-webflux` (or compatible Spring WebFlux) and a configured `WebClient` bean with a base URL; `awaitBody` uses coroutine interop. In production, configure timeouts, handle HTTP statuses, and cap concurrent requests; **return `available=true` only after API confirmation**. Do not treat this example as an atomic reservation guarantee.
 
-### 6.3. Khi buộc phải dùng thư viện blocking
+### 6.3. When You Must Use Blocking Libraries
 
 ```kotlin
 import kotlinx.coroutines.Dispatchers
@@ -401,11 +401,11 @@ suspend fun readLegacyRepository(orderId: String): OrderEntity =
     }
 ```
 
-`OrderEntity` và `legacyJpaRepository` là các kiểu giả định của hệ thống đang dùng JPA. `Dispatchers.IO` giúp đưa đoạn blocking ra khỏi thread đang chạy coroutine, **không biến JDBC thành non-blocking**. Bạn vẫn cần giới hạn pool connection, số tác vụ đồng thời và timeout. Dùng thread pool chuyên biệt/giới hạn nếu hệ thống có nhiều tác vụ blocking lâu.
+`OrderEntity` and `legacyJpaRepository` are assumed types from a JPA-based system. `Dispatchers.IO` moves the blocking segment off the coroutine thread, yet **does not turn JDBC into non-blocking I/O**. You still need connection pool limits, concurrency bounds, and timeouts. Use a dedicated/bounded thread pool if the system runs many long blocking tasks.
 
-Không nên giả định transaction dùng `ThreadLocal` của JDBC/JPA sẽ tự đi qua mọi lần chuyển dispatcher. Với transaction imperative, đặt các thao tác DB cần nguyên tử trong cùng service method giao dịch **đồng bộ** phù hợp; với reactive transaction, sử dụng đúng transaction manager/reactive context tương ứng. Đừng gắn `@Transactional` vào bất kỳ `suspend fun` nào rồi mặc nhiên cho rằng toàn bộ các HTTP call + JDBC operation đã thuộc một giao dịch phân tán.
+Do not assume JDBC/JPA `ThreadLocal` transactions automatically travel across dispatcher switches. For imperative transactions, keep DB operations requiring atomicity inside an appropriate **synchronous** transactional service method; for reactive transactions, use the corresponding reactive transaction manager/context. Do not annotate an arbitrary `suspend fun` with `@Transactional` assuming all HTTP calls + JDBC operations form one distributed transaction.
 
-### 6.4. Structured concurrency: chỉ ack sau khi các công việc con hoàn tất
+### 6.4. Structured Concurrency: Ack Only After Child Tasks Complete
 
 ```kotlin
 import kotlinx.coroutines.async
@@ -427,39 +427,39 @@ suspend fun validateBeforeReservation(
 }
 ```
 
-`CustomerGateway` là một interface giả định với hàm `suspend fun isActive(...): Boolean`. `coroutineScope` đợi các child coroutine hoàn tất; exception không được xử lý sẽ lan lên listener và dẫn tới ack/nack phù hợp. Chỉ chạy song song các tác vụ **độc lập**; nếu thứ tự nghiệp vụ quan trọng, giữ lời gọi tuần tự.
+`CustomerGateway` is an assumed interface with `suspend fun isActive(...): Boolean`. `coroutineScope` waits for child coroutines to finish; unhandled exceptions propagate to the listener and lead to appropriate ack/nack. Run only **independent** tasks in parallel; if business order matters, keep calls sequential.
 
-**Tránh detached coroutine**:
+**Avoid detached coroutines**:
 
 ```kotlin
-// SAI: listener trả về trước khi xử lý nghiệp vụ hoàn tất.
+// WRONG: listener returns before business processing finishes.
 @RabbitListener(queues = ["stock.reserve.q"], ackMode = "MANUAL")
 suspend fun detachedListener(raw: Message) {
     GlobalScope.launch {
-        performReservation(raw) // có thể lỗi sau khi message đã ack
+        performReservation(raw) // may fail after message is already acked
     }
 }
 ```
 
-`GlobalScope.launch` ở đây cố tình minh họa anti-pattern, không phải đề xuất sử dụng. Một coroutine chạy độc lập sẽ không được listener đợi, khiến kết quả completion không phản ánh kết quả xử lý. Nếu cần công việc kéo dài độc lập, nên dùng **job bền vững**: ghi nhận tác vụ theo transaction, ack message sau khi lưu yêu cầu thành công và để một worker khác xử lý kèm trạng thái, retry và idempotency.
+`GlobalScope.launch` here intentionally illustrates an anti-pattern, not a recommendation. A detached coroutine is not awaited by the listener, so completion does not reflect processing outcome. If independent long-running work is needed, use a **durable job**: record the task transactionally, ack the message after saving the request succeeds, and let a separate worker process it with status tracking, retries, and idempotency.
 
-## 7. Retry, dead-letter và timeout khi có suspend listener
+## 7. Retries, Dead-Lettering, and Timeouts with Suspend Listeners
 
-### 7.1. Không requeue nóng khi downstream lỗi
+### 7.1. Avoid Hot Requeues When Downstream Fails
 
-Giả sử API tồn kho trả `503 Service Unavailable` trong 10 phút. Nếu listener ném exception và container mặc định `defaultRequeueRejected=true`, message có thể bị giao lại ngay, chiếm consumer và tạo hàng nghìn request lỗi. Có ba hướng:
+Suppose the inventory API returns `503 Service Unavailable` for 10 minutes. If the listener throws an exception and the container defaults to `defaultRequeueRejected=true`, the message can be redelivered immediately, saturating consumers and firing thousands of failing requests. There are three directions:
 
-| Loại lỗi | Xử lý gợi ý | Ví dụ |
+| Error type | Suggested handling | Example |
 |---|---|---|
-| Payload bất hợp lệ, thiếu dữ liệu bắt buộc | `AmqpRejectAndDontRequeueException` để chuyển DLQ/quarantine | `quantity <= 0` |
-| Lỗi tạm thời | Retry có giới hạn + backoff; hết ngưỡng thì DLQ | HTTP 503, connection timeout |
-| Lỗi nghiệp vụ không còn hợp lệ | Không tự động replay | Đơn hàng đã hủy |
+| Invalid payload, missing required data | `AmqpRejectAndDontRequeueException` to move to DLQ/quarantine | `quantity <= 0` |
+| Transient error | Bounded retries + backoff; DLQ after threshold | HTTP 503, connection timeout |
+| Business error no longer valid | Do not auto-replay | Order already cancelled |
 
-Có thể thiết kế retry queue sử dụng TTL + DLX để trì hoãn, có bộ đếm/budget, rồi quay về work exchange. Mỗi lần thử cần có giới hạn, audit và chính sách dừng. Không tạo vòng `work → retry → work` vô hạn.
+You can design a retry queue using TTL + DLX for delay, with a counter/budget, returning to the work exchange. Each attempt needs a limit, audit trail, and stop policy. Never create an infinite `work → retry → work` loop.
 
-**Lưu ý AOP/retry:** Các interceptor hoặc annotation retry đồng bộ có thể chỉ quan sát thời điểm gọi hàm trả về kết quả async chứ không chờ coroutine kết thúc; cần kiểm chứng rằng cơ chế retry được chọn **hỗ trợ async/suspend completion**. Không tự cho rằng `@Retryable` kiểu đồng bộ sẽ áp dụng đầy đủ cho exception ném sau `suspend`. Một giải pháp dễ quan sát là retry ở mức message/broker với trạng thái rõ ràng.
+**AOP/retry note:** Synchronous retry interceptors or annotations may observe only the call returning the async result rather than waiting for the coroutine to finish; verify that your chosen retry mechanism **supports async/suspend completion**. Do not assume synchronous `@Retryable` covers exceptions thrown after `suspend`. An easily observable alternative is message/broker-level retry with explicit state.
 
-### 7.2. Timeout tác vụ
+### 7.2. Task Timeouts
 
 ```kotlin
 import kotlinx.coroutines.withTimeout
@@ -474,164 +474,164 @@ suspend fun reserveWithDeadline(
 }
 ```
 
-`withTimeout` sẽ hủy coroutine theo cơ chế cooperative cancellation nếu vượt 3 giây; nó không bảo đảm ngắt được mọi lời gọi blocking không hỗ trợ cancellation. Timeout là **tín hiệu thất bại**, không đồng nghĩa các side effect phía hệ thống ngoài chưa xảy ra. Cần idempotency key và đối soát sau timeout.
+`withTimeout` cancels the coroutine via cooperative cancellation if it exceeds 3 seconds; it does not guarantee interrupting blocking calls that do not support cancellation. Timeout is a **failure signal**, not proof that external side effects did not occur. You need idempotency keys and post-timeout reconciliation.
 
-Đồng thời phân biệt deadline của ứng dụng với **delivery acknowledgment timeout** phía RabbitMQ: nếu handler giữ message unacked quá lâu, broker có thể đóng channel; message có thể được giao lại. Với tác vụ thực sự kéo dài nhiều phút/giờ, cân nhắc kiến trúc lưu job bền vững rồi ack, thay vì giữ một delivery unacked suốt vòng đời công việc.
+Also distinguish application deadlines from RabbitMQ **delivery acknowledgment timeouts**: if a handler holds a message unacked for too long, the broker can close the channel and messages can be redelivered. For tasks genuinely taking minutes or hours, consider persisting a durable job and acking, instead of holding a delivery unacked for the job's entire lifetime.
 
-### 7.3. Spring AMQP error handler và suspend exception
+### 7.3. Spring AMQP Error Handlers and Suspend Exceptions
 
-Trong các phiên bản hỗ trợ, `RabbitListenerErrorHandler` có thể được cấu hình để nhận lỗi sau khi async/suspend handler thất bại. Cần phân biệt nó với container error handler, và hiểu thứ tự xử lý exception khi quyết định requeue. Không viết error handler luôn trả một giá trị thành công nếu yêu cầu là chuyển message lỗi sang DLQ; điều đó có thể biến thất bại thành completion thành công.
+On supported versions, `RabbitListenerErrorHandler` can be configured to receive errors after an async/suspend handler fails. Distinguish it from the container error handler, and understand exception-processing order when deciding requeue. Never write an error handler that always returns a normal success value when the requirement is to move failed messages to a DLQ; that can turn failures into successful completions.
 
-## 8. Idempotency, thứ tự và giao dịch
+## 8. Idempotency, Ordering, and Transactions
 
-### 8.1. Vì sao suspend không giải quyết trùng message?
+### 8.1. Why Suspend Does Not Solve Duplicate Messages
 
-Trình tự có thể xảy ra:
+This sequence can happen:
 
-1. Consumer gọi API và ghi trạng thái đặt giữ hàng thành công.
-2. Coroutine hoàn tất, Spring AMQP chuẩn bị gửi `basicAck`.
-3. Kết nối tới RabbitMQ đứt trước khi broker nhận ack.
-4. RabbitMQ giao lại cùng message sau khi phát hiện delivery chưa được ack.
+1. Consumer calls an API and records the stock reservation successfully.
+2. Coroutine finishes, Spring AMQP prepares to send `basicAck`.
+3. Connection to RabbitMQ drops before the broker receives the ack.
+4. RabbitMQ redelivers the same message after detecting the unacked delivery.
 
-Nếu consumer trừ tồn kho lần nữa, trạng thái bị sai. Giải pháp là gắn `eventId` ổn định, xử lý idempotent và ghi nhận trạng thái trong cùng transaction khi có thể.
+If the consumer deducts inventory a second time, state becomes corrupted. The solution is attaching a stable `eventId`, processing idempotently, and recording state within the same transaction whenever possible.
 
 ```sql
--- Mô hình tham khảo PostgreSQL, cần chạy cùng transaction nghiệp vụ.
+-- PostgreSQL reference model, must run in the same business transaction.
 CREATE TABLE consumed_events (
     event_id VARCHAR(128) PRIMARY KEY,
     processed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Trong transaction, thử ghi eventId trước khi cập nhật tồn kho:
+-- Inside the transaction, try recording eventId before updating inventory:
 INSERT INTO consumed_events(event_id)
 VALUES (:eventId)
 ON CONFLICT DO NOTHING;
 
--- Nếu insert tạo được 1 hàng: cập nhật tồn kho trong cùng transaction.
--- Nếu insert tạo 0 hàng: event đã được xử lý, không lặp side effect.
--- Chỉ ack RabbitMQ sau khi transaction commit thành công.
+-- If insert affects 1 row: update inventory in the same transaction.
+-- If insert affects 0 rows: event already processed, skip side effect.
+-- Ack RabbitMQ only after the transaction commits successfully.
 ```
 
-Mẫu trên áp dụng khi marker và thay đổi dữ liệu nghiệp vụ ở **cùng database**. Nếu phải gọi hệ thống bên ngoài, dùng idempotency key ở phía API nhận, outbox/inbox hoặc quy trình đối soát; transaction DB không thể bảo đảm nguyên tử với HTTP side effect.
+This pattern applies when the marker and business data mutations live in the **same database**. If calling external systems, use idempotency keys on the receiving API, outbox/inbox tables, or reconciliation workflows; a DB transaction cannot make HTTP side effects atomic.
 
-### 8.2. Thứ tự message không tự được giữ
+### 8.2. Message Ordering Is Not Automatically Preserved
 
-Với `concurrency: 2` và `prefetch: 8`, các message của cùng một đơn hàng có thể xử lý chồng lấn và hoàn tất theo thứ tự khác thứ tự vào queue. Coroutine suspension có thể làm thời gian xử lý khác nhau thêm rõ rệt.
+With `concurrency: 2` and `prefetch: 8`, messages for the same order can overlap and finish in a different order than they entered the queue. Coroutine suspension can widen processing-time differences further.
 
-Nếu nghiệp vụ yêu cầu xử lý tuần tự, cân nhắc một consumer/prefetch thấp, routing theo khóa aggregate sang các queue/partition phù hợp, hoặc optimistic locking/kiểm tra version ở DB. Chỉ đặt `concurrency: 1` không bảo đảm thứ tự tuyệt đối trong mọi tình huống redelivery, retry và nhiều producer.
+If business logic requires sequential processing, consider one consumer/low prefetch, routing by aggregate key to appropriate queues/partitions, or optimistic locking/version checks in the DB. Merely setting `concurrency: 1` does not guarantee strict ordering across all redeliveries, retries, and multiple producers.
 
-### 8.3. Transaction và boundary của ack
+### 8.3. Transactions and Ack Boundaries
 
-Một lời gọi `suspend` có thể chuyển thread, còn transaction manager kiểu JDBC/JPA thường dựa vào ngữ cảnh thread. Cần kiểm tra tài liệu transaction của stack thực tế trước khi kết hợp `@Transactional` với suspending service; tránh giữ một JDBC transaction mở trong khi coroutine đợi remote API lâu.
+A `suspend` call can switch threads, whereas JDBC/JPA transaction managers typically rely on thread-bound context. Check transaction documentation for your exact stack before combining `@Transactional` with suspending services; avoid holding a JDBC transaction open while a coroutine waits long on a remote API.
 
-Thiết kế phổ biến:
+Common design:
 
-- Trong transaction DB ngắn, kiểm tra idempotency và cập nhật trạng thái; commit.
-- Chỉ coi handler thành công sau khi transaction cần thiết đã hoàn thành.
-- Đối với publish message mới khi thay đổi DB, cân nhắc **transactional outbox** để tránh cửa sổ “DB commit thành công nhưng publish thất bại”.
-- Với API ngoài, dùng idempotency/compensation và theo dõi trạng thái; không giả định một transaction bao trùm RabbitMQ + HTTP + database.
+- In a short DB transaction, verify idempotency and update state; commit.
+- Consider the handler successful only after required transactions have completed.
+- When publishing new messages on DB changes, consider a **transactional outbox** to avoid the "DB commit succeeded but publish failed" window.
+- With external APIs, use idempotency/compensation and state tracking; never assume one transaction spans RabbitMQ + HTTP + database.
 
-## 9. Điều chỉnh tài nguyên và khả năng quan sát
+## 9. Resource Tuning and Observability
 
-### 9.1. Prefetch và concurrency vẫn có ý nghĩa
+### 9.1. Prefetch and Concurrency Still Matter
 
-Với một listener chờ HTTP 300 ms, tăng số consumer có thể nâng throughput, nhưng số request đồng thời tới downstream cũng tăng. `suspend` giảm sự lãng phí thread khi đợi I/O, **không làm CPU, memory hay connection pool trở nên vô hạn**.
+For a listener waiting 300 ms on HTTP, adding consumers can boost throughput, yet concurrent downstream requests also rise. `suspend` reduces wasted threads waiting on I/O; **it does not make CPU, memory, or connection pools infinite**.
 
-| Biến kiểm soát | Điều gì xảy ra khi tăng | Rủi ro cần theo dõi |
+| Control knob | What happens when increased | Risks to monitor |
 |---|---|---|
-| `concurrency` | Có thêm consumer xử lý đồng thời | Tăng số kết nối, xử lý song song, đảo thứ tự |
-| `prefetch` | Broker giao nhiều message chưa ack hơn | Nhiều việc tồn tại trong bộ nhớ, unacked tăng |
-| Số HTTP request đồng thời | Tăng độ sử dụng downstream | HTTP 429/503, timeout, queueing |
-| Dispatcher/connection pool | Cho phép nhiều tác vụ blocking hơn | Tăng pressure DB, chiếm thread/connection |
-| Timeout và retry budget | Ảnh hưởng thời gian mỗi delivery | Retry storm hoặc giữ unacked quá lâu |
+| `concurrency` | More consumers process concurrently | More connections, parallel execution, out-of-order completion |
+| `prefetch` | Broker delivers more unacked messages | More work buffered in memory, unacked count rises |
+| Concurrent HTTP requests | Increases downstream utilization | HTTP 429/503, timeouts, queueing |
+| Dispatcher/connection pool | Allows more blocking tasks | Higher DB pressure, thread/connection exhaustion |
+| Timeout and retry budget | Affects duration of each delivery | Retry storms or holding unacked too long |
 
-Không tối ưu chỉ theo throughput. Quan sát thêm p95/p99 xử lý, số message unacked, tốc độ nack/DLQ, retry rate và thời gian nằm trong queue.
+Do not optimize solely for throughput. Monitor p95/p99 latency, unacked counts, nack/DLQ rates, retry rates, and queue dwell time.
 
-### 9.2. Log và trace
+### 9.2. Logging and Tracing
 
-Gắn `eventId`, `correlationId` và `orderId` vào log có cấu trúc (ẩn dữ liệu nhạy cảm). Với coroutine, không dựa hoàn toàn vào `ThreadLocal MDC` mà không có cơ chế truyền context thích hợp; khi cần dùng `MDCContext` của `kotlinx-coroutines-slf4j` hoặc tích hợp observability hỗ trợ propagation.
+Include `eventId`, `correlationId`, and `orderId` in structured logs (masking sensitive fields). With coroutines, do not rely solely on `ThreadLocal MDC` without proper context propagation; when needed, use `MDCContext` from `kotlinx-coroutines-slf4j` or observability integrations supporting propagation.
 
-Các dấu hiệu cần dashboard:
+Dashboard signals to include:
 
-- Queue depth: `messages_ready` và `messages_unacknowledged`.
-- Tốc độ consumer ack/nack, redelivery, dead-letter và retry.
-- Thời gian chạy handler (bao gồm thời gian suspend), tỉ lệ exception, timeout và cancellation.
-- Số duplicate bị chặn qua idempotency.
-- Tải downstream API và số connection pool đang sử dụng.
+- Queue depth: `messages_ready` and `messages_unacknowledged`.
+- Consumer ack/nack, redelivery, dead-letter, and retry rates.
+- Handler execution time (including suspend time), exception rate, timeouts, and cancellations.
+- Duplicates blocked by idempotency.
+- Downstream API load and connection pool utilization.
 
-Kết nối quan sát Spring (Micrometer/Observation nếu dự án cấu hình) với RabbitMQ Management/Prometheus; tên metric cụ thể tùy phiên bản, không mặc định mọi metric trên đã tồn tại. Tránh dùng `eventId` làm metric label vì cardinality rất cao.
+Connect Spring observability (Micrometer/Observation if configured) with RabbitMQ Management/Prometheus; exact metric names vary by version, so do not assume all metrics above already exist. Avoid using `eventId` as a metric label due to extreme cardinality.
 
-### 9.3. Shutdown và khả năng redelivery
+### 9.3. Shutdown and Redelivery Possibility
 
-Khi triển khai phiên bản mới, coroutine đang xử lý có thể bị cancel, listener container dừng hoặc channel bị đóng. Broker sẽ có cơ chế redeliver đối với message chưa ack. Chọn timeout dừng phù hợp, không nhận thêm quá nhiều việc vào cuối vòng đời tiến trình, và dựa vào idempotency khi khởi động lại. Không dùng cờ “đã bắt đầu xử lý” thay thế cho trạng thái transaction đã commit.
+During new deployments, in-flight coroutines may be cancelled, listener containers stopped, or channels closed. The broker will redeliver unacked messages. Pick appropriate shutdown timeouts, avoid accepting too much extra work near the end of process lifetime, and rely on idempotency on restart. Never use a "processing started" flag in place of committed transaction state.
 
-## 10. Những lỗi thường gặp khi triển khai
+## 10. Common Implementation Pitfalls
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/sửa |
+| Symptom | Likely cause | How to check/fix |
 |---|---|---|
-| `suspend @RabbitListener` không được gọi đúng | Spring AMQP cũ hoặc thiếu `kotlinx-coroutines-reactor` | Kiểm tra phiên bản runtime và dependency tree |
-| Message được ack trước khi API hoàn tất | Dùng `GlobalScope.launch`/`CompletableFuture` tách rời hoặc bắt exception rồi trả về | Giữ xử lý trong coroutine có cấu trúc, đợi hoàn tất |
-| Delivery tag lỗi / channel bị đóng | Vừa tự `basicAck`, vừa để adapter ack | Chọn một cơ chế acknowledgment nhất quán |
-| DLQ tăng không kiểm soát | Lỗi JSON, bug consumer hoặc dependency timeout | Phân loại reason, đối chiếu log và policy retry |
-| Requeue nóng | Mặc định `defaultRequeueRejected=true` và thiếu backoff | Giới hạn retry, thêm delay queue/DLQ, tránh immediate requeue |
-| CPU/thread vẫn cao | Thực thi JDBC/HTTP blocking hoặc `Thread.sleep` ngay trong `suspend` | Dùng client suspending hoặc offload có giới hạn |
-| Message xử lý trùng | Mất ack sau commit, restart, replay | Dedupe theo `eventId` nghiệp vụ, transaction/outbox |
-| Lỗi mất context log/transaction | Coroutine resume trên thread khác | Propagate context phù hợp, giữ boundary transaction rõ |
-| Khả năng xử lý giảm dù có coroutine | Prefetch/consumer không cân bằng, downstream quá tải | Đo throughput, unacked, timeout và giới hạn concurrency |
-| Phát sinh lỗi chỉ sau điểm suspend | Retry/error handler không theo dõi async completion | Kiểm tra hỗ trợ async/suspend ở phiên bản và cấu hình |
+| `suspend @RabbitListener` not invoked properly | Older Spring AMQP or missing `kotlinx-coroutines-reactor` | Check runtime version and dependency tree |
+| Message acked before API completes | Detached `GlobalScope.launch`/`CompletableFuture`, or catching exception and returning | Keep work in structured coroutines and await completion |
+| Delivery tag errors / closed channel | Both calling `basicAck` manually and letting adapter ack | Pick one consistent acknowledgement mechanism |
+| Uncontrolled DLQ growth | JSON errors, consumer bugs, or dependency timeouts | Classify reasons, inspect logs and retry policies |
+| Hot requeue loop | Default `defaultRequeueRejected=true` and missing backoff | Cap retries, add delay queue/DLQ, avoid immediate requeue |
+| CPU/threads still high | Blocking JDBC/HTTP or `Thread.sleep` inside `suspend` | Use suspending clients or bounded offloading |
+| Duplicate processing | Lost ack after commit, restarts, replays | Deduplicate by business `eventId`, transactions/outbox |
+| Lost log/transaction context | Coroutine resumed on another thread | Propagate context properly, keep transaction boundaries clear |
+| Throughput drops despite coroutines | Imbalanced prefetch/consumers, overloaded downstream | Measure throughput, unacked, timeouts, and cap concurrency |
+| Errors only surface after suspend point | Retry/error handler not tracking async completion | Verify async/suspend support in version and config |
 
-## 11. Thực hành và tự đánh giá
+## 11. Practice and Self-Assessment
 
-### Bài thực hành 1 — Xác minh ack đúng thời điểm
+### Lab 1 — Verify Timely Ack
 
-Tạo listener từ ví dụ ở mục 4, đổi `delay(150)` thành `delay(4_000)`; publish một message. Quan sát `messages_unacknowledged` trong lúc coroutine chưa hoàn tất. Sau khi delay kết thúc, kiểm tra message được ack và không tồn tại ở DLQ. Thực hiện với payload không hợp lệ, kiểm tra nó vào DLQ nhờ `AmqpRejectAndDontRequeueException` và binding đúng.
+Create the listener from section 4, change `delay(150)` to `delay(4_000)`, and publish one message. Observe `messages_unacknowledged` while the coroutine has not finished. Once the delay ends, verify the message is acked and does not appear in the DLQ. Test with an invalid payload and verify it lands in the DLQ via `AmqpRejectAndDontRequeueException` and the proper binding.
 
-**Kỳ vọng:** Không có lần ack trước khi logic của listener hoàn tất; lỗi không bị che bằng một `catch` trả về bình thường.
+**Expectation:** No ack before listener logic finishes; errors are not masked by a `catch` returning normally.
 
-### Bài thực hành 2 — Đánh giá lỗi timeout
+### Lab 2 — Evaluate Timeout Errors
 
-Thay service bằng một client suspend gọi API mô phỏng `503`. Thử với `default-requeue-rejected=false` và so sánh khi bật lại `true` trong môi trường thử nghiệm. Quan sát redelivery rate, unacked, DLQ và tải API. Đề xuất một retry policy có tối đa số lần, backoff, ngưỡng dừng và quy tắc DLQ.
+Replace the service with a suspending client calling a simulated `503` API. Test with `default-requeue-rejected=false` and compare against enabling `true` in a test environment. Observe redelivery rate, unacked count, DLQ, and API load. Propose a retry policy with max attempts, backoff, stop threshold, and DLQ rules.
 
-**Kỳ vọng:** Giải thích được tại sao `ImmediateRequeueException` hoặc requeue mặc định dễ tạo vòng lặp; không thiết kế retry vô hạn.
+**Expectation:** Explain why `ImmediateRequeueException` or default requeue easily creates loops; never design infinite retries.
 
-### Bài thực hành 3 — Xác minh idempotency
+### Lab 3 — Verify Idempotency
 
-Cho consumer ghi nhận `eventId` vào database cùng transaction với xử lý tồn kho. Publish hai message có cùng `eventId`; có thể cho `messageId` RabbitMQ khác nhau. Kiểm tra hiệu ứng nghiệp vụ xảy ra đúng một lần. Mô phỏng kết nối RabbitMQ mất ngay trước ack và quan sát redelivery.
+Have the consumer record `eventId` in the database within the same transaction as inventory processing. Publish two messages with the same `eventId`; RabbitMQ `messageId` values may differ. Verify the business side effect happens exactly once. Simulate losing the RabbitMQ connection right before ack and observe redelivery.
 
-**Kỳ vọng:** Đếm delivery có thể lớn hơn một, nhưng hiệu ứng nghiệp vụ chỉ thực hiện một lần.
+**Expectation:** Delivery count may exceed one, yet the business side effect executes only once.
 
-### Bộ kiểm thử gợi ý
+### Suggested Test Suite
 
-| Kịch bản | Quan sát bắt buộc |
+| Scenario | Required observation |
 |---|---|
-| JSON hợp lệ, service hoàn tất | Handler kết thúc, delivery ack |
-| JSON hỏng / quantity âm | Message chuyển DLQ, không vòng lặp requeue |
-| Service ném exception sau `delay` | Completion thất bại vẫn được container nhận và nack/reject |
-| Service bị cancellation | Không bị nuốt cancellation và ack như thành công |
-| Publish lặp cùng `eventId` | Idempotency chặn side effect lặp |
-| API chậm hơn deadline | Timeout, chính sách xử lý nhất quán, không tưởng rằng side effect chưa xảy ra |
-| Consumer restart trước ack | Message có thể redeliver; trạng thái nghiệp vụ nhất quán |
-| Prefetch/concurrency thay đổi | Đo unacked, latency, throughput và sức khỏe downstream |
+| Valid JSON, service completes | Handler finishes, delivery acked |
+| Invalid JSON / negative quantity | Message moves to DLQ, no requeue loop |
+| Service throws exception after `delay` | Failed completion still caught by container and nacked/rejected |
+| Service cancelled | Cancellation not swallowed or acked as success |
+| Repeated publish of same `eventId` | Idempotency blocks duplicate side effects |
+| API slower than deadline | Timeout, consistent failure policy, do not assume side effects didn't happen |
+| Consumer restarts before ack | Message can redeliver; business state remains consistent |
+| Changing prefetch/concurrency | Measure unacked, latency, throughput, and downstream health |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao không thể nói “hàm có `suspend` nên toàn bộ I/O bên trong không blocking”?
-2. Khi khai báo `ackMode = "MANUAL"` cho suspend listener, ai gửi `basicAck` sau khi coroutine hoàn tất?
-3. Nếu exception bị bắt rồi chỉ ghi log, message sẽ ra sao?
-4. Khi service đã commit DB nhưng RabbitMQ chưa nhận ack, hệ thống cần cơ chế gì?
-5. `RabbitTemplate.convertAndSend()` có tự trở thành non-blocking nếu được gọi từ `suspend fun` không?
-6. Tại sao không dùng `GlobalScope.launch` bên trong listener để tăng tốc mà không đợi?
-7. Nếu consumer xử lý hàng trăm message cùng lúc nhưng API ngoài chỉ cho phép 20 kết nối, cần điều chỉnh những giới hạn nào?
+1. Why can't you say "because the function has `suspend`, all I/O inside is non-blocking"?
+2. When declaring `ackMode = "MANUAL"` on a suspend listener, who sends `basicAck` after the coroutine completes?
+3. If an exception is caught and only logged, what happens to the message?
+4. When the service has committed to the DB but RabbitMQ has not received the ack, what mechanism does the system need?
+5. Does `RabbitTemplate.convertAndSend()` automatically become non-blocking if called from a `suspend fun`?
+6. Why shouldn't you use `GlobalScope.launch` inside a listener to speed things up without waiting?
+7. If consumers handle hundreds of messages concurrently while an external API allows only 20 connections, which limits need adjustment?
 
-## 12. Ghi nhớ và tài liệu tham khảo
+## 12. Key Takeaways and References
 
-`suspend @RabbitListener` là lựa chọn hữu ích khi dự án **đã dùng Kotlin** và có các lời gọi I/O hỗ trợ coroutine. Spring AMQP quản lý acknowledgment dựa trên kết quả bất đồng bộ; người triển khai cần chú ý dependency, `MANUAL` ack, exception propagation, prefetch và chính sách retry/DLQ. Hoàn tất coroutine chỉ phản ánh kết quả xử lý của handler; muốn hệ thống đáng tin cậy còn phải bảo đảm idempotency, kiểm soát transaction và theo dõi trạng thái nghiệp vụ.
+`suspend @RabbitListener` is a useful option when a project **already uses Kotlin** and has coroutine-capable I/O calls. Spring AMQP manages acknowledgement based on asynchronous completion; implementers must pay attention to dependencies, `MANUAL` ack, exception propagation, prefetch, and retry/DLQ policies. Coroutine completion only reflects handler execution outcome; building a reliable system also requires idempotency, transaction control, and business state tracking.
 
-Tài liệu chính thức:
+Official documentation:
 
 - Spring AMQP — *Asynchronous @RabbitListener Return Types*: https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html
 - Spring AMQP — *Annotation-driven Listener Endpoints*: https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html
 - Spring AMQP — *Message Listener Container Configuration*: https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html
-- Spring Boot — *AMQP* (xem phần RabbitMQ AMQP 0.9.1 theo phiên bản Boot đang dùng): https://docs.spring.io/spring-boot/reference/messaging/amqp.html
+- Spring Boot — *AMQP* (see the RabbitMQ AMQP 0.9.1 section for your Boot version): https://docs.spring.io/spring-boot/reference/messaging/amqp.html
 - Kotlin — *Coroutines guide*: https://kotlinlang.org/docs/coroutines-guide.html
 - RabbitMQ — *Consumer Acknowledgements and Publisher Confirms*: https://www.rabbitmq.com/docs/confirms

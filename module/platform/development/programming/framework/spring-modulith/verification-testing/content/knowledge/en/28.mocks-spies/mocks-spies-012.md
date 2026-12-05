@@ -1,8 +1,8 @@
-# Không dùng mock để che lỗi bootstrap
+# Never Use Mocks to Mask Bootstrap Failures
 
-## 1. Một context khởi động được sau khi thêm mock chưa chắc là context đúng
+## 1. A Context That Boots After Adding a Mock Is Not Necessarily the Right Context
 
-Giả sử `@ApplicationModuleTest` không khởi động:
+Suppose `@ApplicationModuleTest` fails to start:
 
 ~~~text
 UnsatisfiedDependencyException: Error creating bean 'orderService'
@@ -10,85 +10,85 @@ UnsatisfiedDependencyException: Error creating bean 'orderService'
     No qualifying bean of type '...catalog.api.StockAvailability'
 ~~~
 
-Developer thêm:
+A developer adds:
 
 ~~~java
 @MockitoBean StockAvailability stock;
 ~~~
 
-và test xanh. Có **hai cách diễn giải rất khác nhau**:
+and the test turns green. There are **two very different interpretations**:
 
-- **Cô lập đúng:** `orders` đang chạy ở `STANDALONE`, còn `StockAvailability` là **public API** của module `catalog` được cố ý loại khỏi test context. Mock giúp kiểm tra module `orders` độc lập; phải có một bài test khác kiểm chứng `catalog` thật và wiring tích hợp.
-- **Che lỗi thật:** bean đáng lẽ phải xuất hiện trong context đang kiểm chứng, nhưng implementation không được scan, điều kiện `@ConditionalOnProperty` sai, qualifier sai, configuration thiếu hoặc dependency bị hỏng. `@MockitoBean` tự tạo một bean và làm mất tín hiệu đó.
+- **Proper isolation:** `orders` is running in `STANDALONE`, and `StockAvailability` is a **public API** of the `catalog` module intentionally excluded from the test context. The mock lets you test `orders` independently; a separate test must verify real `catalog` and integration wiring.
+- **Masking a real failure:** the bean ought to exist in the context under verification, yet its implementation was not scanned, `@ConditionalOnProperty` failed, qualifiers are wrong, configuration is missing, or a dependency is broken. `@MockitoBean` fabricates a bean and silences that signal.
 
-Khác biệt nằm ở **mục tiêu bootstrap của bài test**, không nằm ở chỗ annotation Mockito có làm ApplicationContext start được hay không.
+The difference lies in **the test's bootstrap objective**, not whether a Mockito annotation happens to make the `ApplicationContext` start.
 
-Bài thuộc chương **Mock và spy** trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**: kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc module; thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, kết hợp quality gate CI nhằm ngăn phụ thuộc sai/hồi quy. Trọng tâm trực tiếp ở đây là **không dùng mock để che lỗi bootstrap** — không ôn lại cách Mockito stubbing cơ bản.
+This lesson belongs to the **Mocks and Spies** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** course: verifying architectural boundaries with `ApplicationModules` and module dependency rules; practicing `@ApplicationModuleTest`, event, database, and integration testing; and combining CI quality gates to prevent invalid dependencies and regressions. The direct focus here is **never using mocks to mask bootstrap failures** — not revisiting basic Mockito stubbing.
 
-**Quy tắc quyết định:** Chỉ thêm mock khi bạn có thể hoàn thành câu sau một cách chính xác:
+**Decision rule:** Add a mock only when you can complete the following sentence accurately:
 
-> “Trong test này, bean **X** thuộc boundary **Y** được cố ý không bootstrap; tôi thay **đúng public contract của X** để kiểm chứng hành vi **Z**, còn một test khác sẽ kiểm chứng bean thực của X tồn tại và kết nối được.”
+> "In this test, bean **X** belonging to boundary **Y** is intentionally not bootstrapped; I am replacing **only X's public contract** to verify behavior **Z**, while another test verifies that X's real bean exists and wires properly."
 
-Nếu không thể xác định Y, Z và test đối chứng, hãy **giữ lỗi bootstrap hiển thị** và chẩn đoán nguyên nhân trước khi mock.
+If you cannot identify Y, Z, and the companion control test, **leave the bootstrap failure visible** and diagnose the root cause before mocking.
 
-### Cấp độ bằng chứng cần phân biệt
+### Evidence Levels to Separate
 
-| Test xanh | Có thể kết luận | Chưa thể kết luận |
+| Passing test | What you can conclude | What you CANNOT conclude yet |
 | --- | --- | --- |
-| `@ApplicationModuleTest(STANDALONE)` + mock public API ngoài module | Hành vi nội bộ của module với đầu vào do mock cung cấp | Bean implementation ngoài module tồn tại/wire đúng trong runtime |
-| `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` **không mock** public API đang kiểm tra | Bean trực tiếp phụ thuộc được nạp và wiring tương ứng hoạt động | Toàn bộ application, broker hoặc provider ngoài đều đúng |
-| `@SpringBootTest` **không mock** collaborator cần kiểm chứng | Full Spring context bootstrap và autowiring được kiểm chứng ở test profile | Mọi điều kiện production profile/hạ tầng ngoài đều được kiểm chứng |
-| `ApplicationModules.verify()` | Phụ thuộc và public module boundaries hợp lệ theo Modulith | Bean runtime tồn tại, database/transaction/event chạy đúng |
+| `@ApplicationModuleTest(STANDALONE)` + mock cross-module public API | Internal module behavior under mock-supplied inputs | That the external module implementation bean exists/wires properly at runtime |
+| `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` **without mocking** the tested public API | Direct dependency beans load and corresponding wiring works | That the entire application, brokers, or external providers are healthy |
+| `@SpringBootTest` **without mocking** the collaborator under verification | Full Spring context bootstrap and autowiring work under the test profile | That all production profile conditions/external infrastructure are verified |
+| `ApplicationModules.verify()` | Dependencies and public module boundaries are valid per Modulith | That runtime beans exist or DB/transactions/events execute properly |
 
-Điều đầu tiên phải biết là **bạn đang yêu cầu context nào bootstrap**.
+The first thing to know is **which context you are asking to bootstrap**.
 
-## 2. Phân loại lỗi: thiếu bean có chủ ý khác lỗi cấu hình thực
+## 2. Classifying Errors: Intentional Missing Beans vs. Real Configuration Failures
 
-Spring Modulith cung cấp ba chế độ bootstrap cho module test:
+Spring Modulith provides three bootstrap modes for module tests:
 
-| Mode | Modules được nạp | Thiếu bean nào có thể là điều kiện hợp lệ? |
+| Mode | Loaded modules | Which missing beans can be valid? |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | Chỉ module đang test | Public collaborator của **module khác**, nếu module kia cố ý bị loại khỏi context |
-| `DIRECT_DEPENDENCIES` | Module hiện tại và các module nó phụ thuộc **trực tiếp** | Bean thuộc module ngoài phạm vi vừa nạp |
-| `ALL_DEPENDENCIES` | Module hiện tại cùng cây phụ thuộc bắc cầu | Bean nằm ngoài cây phụ thuộc được nạp |
+| `STANDALONE` (default) | Only the module under test | Public collaborators of **other modules**, when those modules are intentionally excluded |
+| `DIRECT_DEPENDENCIES` | Current module and modules it depends on **directly** | Beans from modules outside the loaded scope |
+| `ALL_DEPENDENCIES` | Current module and its transitive dependency tree | Beans outside the loaded dependency tree |
 
-Các mode tác động đến **bootstrap scope**; chúng không sửa code dependency graph. Nếu `orders` gọi class nội bộ của `catalog`, dùng một mock cho class ấy không biến dependency thành hợp lệ.
+Modes govern **bootstrap scope**; they do not fix the code dependency graph. If `orders` calls an internal class of `catalog`, mocking that class does not make the dependency valid.
 
-### Cây quyết định chẩn đoán
+### Diagnostic Decision Tree
 
 ~~~mermaid
 flowchart TD
-    F["ApplicationContext bootstrap thất bại"] --> R["Đọc deepest root cause"]
-    R --> Q{"Thực sự là NoSuchBeanDefinitionException?"}
-    Q -->|"Không"| O["Xử lý lỗi thật: DB, config, qualifier, migration, bean creation..."]
-    Q -->|"Có"| M{"Bean thuộc module nào?"}
-    M -->|"Module ngoài, bị STANDALONE loại"| P{"Là public contract hợp lệ?"}
-    P -->|"Có"| A["Mock boundary trong isolated module test"]
-    P -->|"Không"| V["Sửa module boundary; verify architecture"]
-    M -->|"Module đang test / hạ tầng bắt buộc"| B["Sửa bean/config/scan; KHÔNG mock để chữa"]
-    A --> I["Bổ sung test wiring không mock"]
+    F["ApplicationContext bootstrap fails"] --> R["Read deepest root cause"]
+    R --> Q{"Is it really NoSuchBeanDefinitionException?"}
+    Q -->|"No"| O["Fix real cause: DB, config, qualifier, migration, bean creation..."]
+    Q -->|"Yes"| M{"Which module owns the bean?"}
+    M -->|"External module, excluded by STANDALONE"| P{"Is it a valid public contract?"}
+    P -->|"Yes"| A["Mock boundary in isolated module test"]
+    P -->|"No"| V["Fix module boundary; verify architecture"]
+    M -->|"Module under test / required infrastructure"| B["Fix bean/config/scan; DO NOT mock to patch"]
+    A --> I["Add non-mocked wiring test"]
     B --> I
 ~~~
 
-Một thông báo `UnsatisfiedDependencyException` ở đầu stack trace chỉ nói Spring **không thể tạo một bean**. Nó có thể do `NoSuchBeanDefinitionException`, `NoUniqueBeanDefinitionException`, lỗi tạo bean bên dưới, datasource không kết nối, thiếu configuration property hoặc migration thất bại. Nếu chỉ thấy chữ “dependency” rồi thêm `@MockitoBean`, bạn có thể đang chữa sai bệnh.
+An `UnsatisfiedDependencyException` at the top of a stack trace merely states Spring **could not create a bean**. Underlying causes include `NoSuchBeanDefinitionException`, `NoUniqueBeanDefinitionException`, nested bean creation failures, unreachable datasources, missing configuration properties, or failed migrations. Seeing the word "dependency" and slapping on `@MockitoBean` can treat the wrong disease.
 
-### Các lớp nguyên nhân cần giữ riêng
+### Root-Cause Classes to Keep Distinct
 
-| Dấu hiệu | Nguồn lỗi có khả năng | Có nên thêm mock? |
+| Symptom | Likely error source | Should you add a mock? |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException` cho `catalog.api.StockAvailability` ở module `orders` chạy `STANDALONE` | Module `catalog` không được bootstrap **đúng thiết kế** | Có thể mock **public boundary** để cô lập |
-| `NoSuchBeanDefinitionException` cho `orders.internal.OrderRepository` | Repository/entity scan, starter JPA hoặc configuration sai | **Không** nếu test cần JPA thật |
-| `NoUniqueBeanDefinitionException` | Nhiều candidates, thiếu qualifier/`@Primary` | Sửa bean selection; mock có thể che ambiguity |
-| `BeanCreationException` bên dưới có lỗi DB | Datasource/schema/migration/SQL không hợp lệ | Sửa test infrastructure; mock repository không kiểm chứng DB |
-| `ConfigurationPropertiesBindException` hoặc validation fail | Property thiếu/sai kiểu/sai profile | Sửa profile/fixture/config, không giả tạo config bean |
-| `NoSuchBeanDefinitionException` cho gateway ở full-context wiring test | Auto-configuration, component scan hoặc `@Conditional` sai | **Không**; cần nhìn thấy lỗi bean thật bị thiếu |
-| Test dùng `@MockitoBean` cho chính SUT | Service thật không chạy | Không phù hợp để tuyên bố module behavior/wiring đã được kiểm chứng |
+| `NoSuchBeanDefinitionException` for `catalog.api.StockAvailability` in `orders` running `STANDALONE` | `catalog` module was excluded from bootstrap **by design** | Can mock the **public boundary** for isolation |
+| `NoSuchBeanDefinitionException` for `orders.internal.OrderRepository` | Repository/entity scan, JPA starter, or config is wrong | **No** if the test needs real JPA |
+| `NoUniqueBeanDefinitionException` | Multiple candidates, missing qualifier/`@Primary` | Fix bean selection; mocks can hide ambiguity |
+| `BeanCreationException` wrapping a DB error | Invalid datasource/schema/migration/SQL | Fix test infrastructure; mocking repositories does not verify DB |
+| `ConfigurationPropertiesBindException` or validation failure | Missing/wrong-typed property or wrong profile | Fix profile/fixture/config; do not fake config beans |
+| `NoSuchBeanDefinitionException` for gateway in a full-context wiring test | Broken auto-configuration, component scan, or `@Conditional` | **No**; missing real beans must be visible |
+| Test uses `@MockitoBean` on the SUT itself | Real service never runs | Invalid for claiming module behavior/wiring was verified |
 
-**Lưu ý:** Một lỗi runtime thực có thể chỉ xuất hiện với một `@Profile` hoặc property cụ thể. Một `@SpringBootTest` chạy test profile không tự chứng minh production profile sẽ bootstrap giống hệt. Test wiring cần cấu hình/profile đại diện cho contract đang bảo vệ.
+**Note:** A real runtime error may appear only under a specific `@Profile` or property. An `@SpringBootTest` running under a `test` profile does not automatically prove the `production` profile boots identically. Wiring tests need config/profiles representative of the protected contract.
 
-## 3. Ví dụ xuyên suốt: orders phụ thuộc catalog qua public API
+## 3. Running Example: orders Depends on catalog via a Public API
 
-Ta dùng một Spring Boot app có root package `com.example.shop`, hai application modules `orders` và `catalog`:
+We use a Spring Boot app with root package `com.example.shop` and two application modules `orders` and `catalog`:
 
 ~~~text
 com.example.shop
@@ -113,7 +113,7 @@ com.example.shop
         └── OrderRepository.java
 ~~~
 
-### Contract có chủ đích giữa modules
+### Intentional Contract Between Modules
 
 File `catalog/api/StockAvailability.java`:
 
@@ -142,9 +142,9 @@ File `orders/package-info.java`:
 package com.example.shop.orders;
 ~~~
 
-Module `orders` chỉ được dùng public API `catalog :: api`; nó không được gọi `catalog.internal.StockRepository`. Trong `STANDALONE`, bean triển khai `StockAvailability` ở `catalog` **bị bỏ ra khỏi component scan theo scope test**. Đó là một dependency thiếu có thể hợp lệ.
+The `orders` module may use only the public API `catalog :: api`; it must not call `catalog.internal.StockRepository`. In `STANDALONE`, the `StockAvailability` implementation bean in `catalog` is **left out of component scanning by the test scope**. That is a potentially valid missing dependency.
 
-### Producer nội bộ cần giữ thật
+### Internal Producer Components to Keep Real
 
 File `orders/internal/OrderEntity.java`:
 
@@ -266,9 +266,9 @@ public class OrderService {
 }
 ~~~
 
-**Giới hạn nghiệp vụ:** `isAvailable` chỉ là một truy vấn tồn kho, **không đặt giữ hàng atomic** khi nhiều đơn cùng mua. Ví dụ dùng nó để kiểm tra bootstrap và bean boundaries; quy tắc reservation/concurrency cần contract và integration tests riêng trong hệ thống production.
+**Business scope note:** `isAvailable` is only a stock query, **not an atomic stock reservation** when concurrent orders buy the same SKU. This example uses it to examine bootstrap and bean boundaries; reservation/concurrency rules require dedicated contracts and integration tests in production systems.
 
-### Bean thực của module catalog
+### Real Bean in the catalog Module
 
 File `catalog/internal/StockEntity.java`:
 
@@ -333,13 +333,13 @@ public class DatabaseStockAvailability
 }
 ~~~
 
-Ba lớp của `catalog.internal` **không được import trực tiếp vào service thuộc `orders`**. Chúng sẽ được nạp khi chạy test catalog, `DIRECT_DEPENDENCIES` của orders, hoặc full context. Nếu `DatabaseStockAvailability` bị xóa `@Service`, đặt sai package hoặc thiếu JPA infrastructure, test wiring **không mock** phải phát hiện điều đó.
+These three `catalog.internal` classes **must never be imported directly into `orders` services**. They are loaded when running `catalog` tests, `DIRECT_DEPENDENCIES` for `orders`, or the full context. If `@Service` is deleted from `DatabaseStockAvailability`, it moves to the wrong package, or JPA infrastructure is missing, **non-mocked** wiring tests must catch it.
 
-## 4. Test STANDALONE: khi mock là ranh giới cô lập hợp lệ
+## 4. STANDALONE Tests: When Mocking Is a Valid Isolation Boundary
 
-Test class đặt trong package `com.example.shop.orders` để Spring Modulith xác định module chủ sở hữu. Trong `STANDALONE`, Spring nạp `OrderService` và repository của `orders`, **không nạp** `DatabaseStockAvailability` thuộc module `catalog`.
+Place the test class in `com.example.shop.orders` so Spring Modulith identifies the owning module. In `STANDALONE`, Spring loads `OrderService` and `orders`'s repository, **not** `DatabaseStockAvailability` from `catalog`.
 
-Mục tiêu của test **không phải** chứng minh catalog bootstrap; mục tiêu là: khi public `StockAvailability` trả **đủ hàng/thiếu hàng**, module `orders` có lưu order và phát event đúng hay không.
+The test's objective is **not** proving `catalog` bootstraps; the objective is: when public `StockAvailability` returns **in stock / out of stock**, does `orders` save orders and publish events properly?
 
 ~~~java
 package com.example.shop.orders;
@@ -366,7 +366,7 @@ class OrdersIsolatedModuleTests {
     @Autowired OrderService orders;
     @Autowired OrderRepository repository;
 
-    // Đúng: dependency public thuộc catalog cố ý không bootstrap.
+    // Right: public dependency from catalog intentionally excluded from bootstrap.
     @MockitoBean StockAvailability stock;
 
     @Test
@@ -412,43 +412,43 @@ class OrdersIsolatedModuleTests {
 }
 ~~~
 
-**Phạm vi bằng chứng chính xác:**
+**Exact evidence scope:**
 
-- Bean `OrderService`, JPA `OrderRepository` và Spring `ApplicationEventPublisher` đều chạy **thật** trong module.
-- Bean public `StockAvailability` từ module ngoài được **cố ý tạo bằng Mockito**; test kiểm tra outcome nội bộ cho hai câu trả lời đã biết.
-- `PublishedEvents` chỉ xác nhận event đã được phát; nó không tự chứng minh listener ở module khác đã hoàn tất.
-- Test **không chứng minh** có một bean `DatabaseStockAvailability` hợp lệ trong app đầy đủ hoặc có row stock thật trong `catalog`.
+- `OrderService`, JPA `OrderRepository`, and Spring `ApplicationEventPublisher` all execute **for real** inside the module.
+- Public `StockAvailability` from the external module is **intentionally provided by Mockito**; the test checks internal outcomes for two known responses.
+- `PublishedEvents` confirms only that the event was emitted; it does not prove another module's listener finished.
+- The test **does not prove** a valid `DatabaseStockAvailability` bean exists in the full app or that real stock rows exist in `catalog`.
 
-Lưu ý cấu hình: cần Spring Modulith test starter, Spring Data JPA, transaction manager và schema test cho bảng `shop_orders`. Không gắn outer `@Transactional` vào class test nếu cần chứng minh service đã hoàn tất commit khi truy vấn read-back; Spring Test transaction mặc định rollback làm thay đổi thời điểm và ý nghĩa assertion.
+Config note: needs Spring Modulith test starter, Spring Data JPA, transaction manager, and test schema for `shop_orders`. Omit outer `@Transactional` on the test class if you need to prove the service completed committing before read-back queries; Spring Test's default-rollback transaction changes assertion timing and meaning.
 
-### Điều không nên đưa vào test này
+### Things That Must Not Enter This Test
 
 ~~~java
-// Anti-pattern: mock repo nội bộ của module orders.
+// Anti-pattern: mocking the orders module's internal repository.
 @MockitoBean OrderRepository repository;
 
-// Anti-pattern: mock chính system under test.
+// Anti-pattern: mocking the system under test itself.
 @MockitoBean OrderService orders;
 
-// Anti-pattern: mock publisher trong bài muốn PublishedEvents thật.
+// Anti-pattern: mocking publisher when expecting real PublishedEvents.
 @MockitoBean ApplicationEventPublisher publisher;
 ~~~
 
-Ba khai báo trên là **phản ví dụ**. Chúng có thể khiến context khởi động bằng cách thay đúng những thành phần mà test muốn xác minh: service wiring, JPA persistence hoặc event publication. Đừng kết luận “module đã được kiểm chứng” chỉ vì `verify(mock)` xanh.
+These three declarations are **counterexamples**. They can make a context start by replacing the exact components the test aims to verify: service wiring, JPA persistence, or event publication. Never declare "the module is verified" solely because `verify(mock)` passed.
 
-### Không phải mọi dependency ngoài module đều phải mock
+### Not Every Cross-Module Dependency Should Be Mocked
 
-Nếu `orders` có nhiều dependency từ `catalog`, `customers`, `pricing` chỉ để dựng một case, hãy đánh giá kiến trúc:
+If `orders` pulls in many dependencies across `catalog`, `customers`, and `pricing` just to set up one case, review the architecture:
 
-- Dependency thật sự đồng bộ và cần decision ngay? Mock đúng public port ở isolated test và bảo đảm contract của producer được test riêng.
-- Chỉ cần thông báo một thay đổi sau khi commit? Có thể dùng domain event thay vì thêm một dependency đồng bộ.
-- Nhiều public ports từ nhiều modules khiến bootstrap test phức tạp? Đây có thể là dấu hiệu coupling cao, không phải lời mời thêm vô hạn mocks.
+- Is the dependency truly synchronous needing an immediate decision? Mock only the public port in isolated tests and ensure the producer's contract is tested separately.
+- Only notifying another module after commit? Consider domain events instead of adding synchronous dependencies.
+- Multiple public ports from many modules making test bootstrap heavy? That may signal high coupling, not an invitation to pile on endless mocks.
 
-## 5. Test wiring không mock: đối chứng bắt buộc của bài STANDALONE
+## 5. Non-Mocked Wiring Tests: Mandatory Companion to STANDALONE Tests
 
-Một isolated test ở mục 4 **có thể tiếp tục xanh ngay cả khi implementation catalog bị xóa `@Service`**. Điều đó không khiến isolated test sai — nó chỉ có phạm vi bằng chứng hẹp. Lỗ hổng xuất hiện nếu pipeline **chỉ chạy isolated test** và tuyên bố toàn ứng dụng đã wire đúng.
+The isolated test in Section 4 **can keep passing even if `@Service` is removed from `catalog`'s implementation**. That does not make the isolated test wrong — it merely has a narrow evidence scope. A blind spot opens if the pipeline **runs only isolated tests** and claims the full application wires cleanly.
 
-Tạo một bài test khác **không có `@MockitoBean StockAvailability`**.
+Create a separate test **without `@MockitoBean StockAvailability`**:
 
 ~~~java
 package com.example.shop.orders;
@@ -480,25 +480,25 @@ class OrdersCatalogWiringTests {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `DIRECT_DEPENDENCIES` nạp `orders` và module trực tiếp được khai báo phụ thuộc là `catalog`.
-2. Trong ví dụ, `DatabaseStockAvailability` được annotate `@Service`, nên nó là bean thật.
-3. Nếu annotation `@Service` biến mất hoặc condition của bean không thỏa, việc inject `StockAvailability` sẽ thất bại; **test cần fail**, không nên “sửa” bằng mock.
-4. Nếu bean có Spring AOP proxy bình thường, `mockingDetails(stock).isMock()` thông thường vẫn trả `false`; khi dự án có test-specific spy/override, cần kiểm tra policy context riêng.
+1. `DIRECT_DEPENDENCIES` loads `orders` and its declared direct dependency module `catalog`.
+2. In our example, `DatabaseStockAvailability` is annotated `@Service`, so it is a real bean.
+3. If `@Service` disappears or a bean condition fails, injecting `StockAvailability` fails; **the test must fail**, never "fixed" with a mock.
+4. For beans with normal Spring AOP proxies, `mockingDetails(stock).isMock()` typically still returns `false`; if a project uses test-specific spies/overrides, check its own context policy.
 
-**Điều kiện test:** `catalog` có JPA repository và datasource tương ứng. Nếu context fail vì migration thiếu bảng `catalog_stock`, đó là lỗi infrastructure của bài wiring; **không thêm `@MockitoBean StockRepository` để làm giả một runtime catalog đang chạy tốt**.
+**Test prerequisite:** `catalog` needs its JPA repository and matching datasource. If the context fails because migrations lack the `catalog_stock` table, that is an infrastructure bug in the wiring test; **do not add `@MockitoBean StockRepository` to fake a healthy catalog runtime**.
 
-### Bao giờ dùng ALL_DEPENDENCIES hoặc @SpringBootTest?
+### When to Use ALL_DEPENDENCIES or @SpringBootTest?
 
-| Mục đích | Test phù hợp | Có mock StockAvailability không? |
+| Goal | Suitable test | Should StockAvailability be mocked? |
 | --- | --- | --- |
-| Chỉ kiểm tra hành vi module `orders` dưới inputs đã kiểm soát | `@ApplicationModuleTest` mặc định | **Có**, nếu public API thuộc module ngoài bị loại |
-| Kiểm tra wiring `orders` ↔ `catalog` thật | `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` | **Không** |
-| Cần các dependencies bắc cầu của `catalog` | `ALL_DEPENDENCIES` | Không mock bean thuộc đường tích hợp đang xác minh |
-| Kiểm tra toàn bộ Spring runtime bean graph trong test profile | `@SpringBootTest` smoke, có cấu hình hạ tầng thích hợp | Không mock những bean cấu thành điều kiện runtime cần kiểm chứng |
+| Verify `orders` module behavior alone under controlled inputs | Default `@ApplicationModuleTest` | **Yes**, when external module's public API is excluded |
+| Verify real `orders` ↔ `catalog` wiring | `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` | **No** |
+| Need transitive dependencies of `catalog` | `ALL_DEPENDENCIES` | Do not mock beans along the integration path under test |
+| Verify full Spring runtime bean graph under test profile | `@SpringBootTest` smoke with matching infrastructure | Do not mock beans forming the runtime condition under test |
 
-Một smoke test full application:
+A full-application smoke test:
 
 ~~~java
 package com.example.shop;
@@ -525,22 +525,22 @@ class ShopRealWiringSmokeTests {
 }
 ~~~
 
-Nếu `StockAvailability` không còn implementation khi chạy với profile của bài smoke test, context không khởi động. Đây là **tín hiệu mong muốn**, không phải test cần được cứu bằng `@MockitoBean`.
+If `StockAvailability` loses its implementation under the smoke test's profile, the context refuses to start. That is the **desired signal**, not a test to be "rescued" with `@MockitoBean`.
 
-**Caveat:** Full `@SpringBootTest` cũng chỉ kiểm chứng **test context/configuration đang chạy**. Không suy rằng credentials production, DNS, TLS hoặc broker bên ngoài đều hợp lệ chỉ vì local test profile boot được. Muốn bao phủ những điều ấy, cần kiểm thử môi trường/integration tương ứng.
+**Caveat:** A full `@SpringBootTest` still verifies only the **active test context/configuration**. Never infer that production credentials, DNS, TLS, or external brokers are valid just because a local test profile boots. Covering those requires corresponding environment/integration checks.
 
-### Một đối chứng về behavior, không chỉ bean presence
+### Verify Behavior Too, Not Only Bean Presence
 
-Bean tồn tại không chứng minh implementation đáp ứng mọi hợp đồng. Ở phía module `catalog`, viết một `@ApplicationModuleTest` với `StockRepository` **thật**: tạo fixture có `available=3`, assert `isAvailable(skuId,2)` là `true` và `isAvailable(skuId,4)` là `false`. Đó là contract test của producer. Giữ fixture **trong package test của catalog**, không để test production module `orders` import `catalog.internal.StockRepository`.
+A bean existing does not prove its implementation meets every contract. Inside `catalog`, write an `@ApplicationModuleTest` with a **real `StockRepository`**: set up a fixture with `available=3`, assert `isAvailable(skuId, 2)` is `true` and `isAvailable(skuId, 4)` is `false`. That is the producer's contract test. Keep fixtures **in `catalog`'s test package**; never let `orders` module tests import `catalog.internal.StockRepository`.
 
-## 6. @MockitoBean REPLACE_OR_CREATE: cơ chế dễ che thiếu bean nhất
+## 6. @MockitoBean REPLACE_OR_CREATE: The Mechanism Most Likely to Mask Missing Beans
 
-Spring Framework 6.2+ dùng chiến lược **`REPLACE_OR_CREATE`** mặc định với `@MockitoBean`. Nghĩa là khi không tìm thấy bean target phù hợp, Spring Test có thể **tạo một bean mock mới**. Đây là tính năng cần thiết cho `STANDALONE`, nhưng cũng là lý do một full-context test có thể xanh khi implementation thực vắng mặt.
+Spring Framework 6.2+ uses the **`REPLACE_OR_CREATE`** strategy by default for `@MockitoBean`. When no matching target bean is found, Spring Test can **create a brand-new mock bean**. That feature is essential for `STANDALONE`, yet it is also why a full-context test can pass when the real implementation is absent.
 
-### Full-context mock khiến kiểm tra wiring trở nên vô nghĩa
+### Full-Context Mocks Make Wiring Checks Meaningless
 
 ~~~java
-// ANTI-PATTERN nếu tên/mục tiêu test là "real app bootstrap".
+// ANTI-PATTERN if test name/goal is "real app bootstrap."
 @SpringBootTest
 class MisleadingApplicationBootstrapTests {
 
@@ -554,11 +554,11 @@ class MisleadingApplicationBootstrapTests {
 }
 ~~~
 
-Nếu bean `DatabaseStockAvailability` bị xóa hoặc bị một condition loại khỏi runtime, mock có thể được **tạo thay**. Bài test vẫn pass, nhưng không còn chứng minh adapter/catalog implementation tồn tại.
+If `DatabaseStockAvailability` is deleted or excluded at runtime by a condition, the mock can be **created in its place**. The test stays green, yet no longer proves the adapter/catalog implementation exists.
 
-Đây là **anti-pattern theo mục tiêu**. Trong một full-context test mà mục tiêu là cố ý cô lập external provider có I/O tốn kém, mock một outbound gateway có thể hợp lý; nhưng test đó phải nói rõ “behavior with gateway mocked” và **không thay thế smoke test của real wiring**.
+This is a **goal-based anti-pattern**. In a full-context test whose explicit goal is isolating an expensive external I/O provider, mocking an outbound gateway can make sense; that test must state "behavior with gateway mocked" and **must never replace real-wiring smoke tests**.
 
-### enforceOverride = true là một công cụ chẩn đoán, không phải công thức cho mọi module test
+### enforceOverride = true Is a Diagnostic Tool, Not a Recipe for Every Module Test
 
 ~~~java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -566,32 +566,32 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @SpringBootTest
 class ExistingStockBeanOverrideTests {
 
-    // Với full context, yêu cầu bean target thực sự đã tồn tại
-    // để thay, thay vì tự tạo mock mới.
+    // In a full context, require the target bean to already exist
+    // to be replaced, rather than creating a fresh mock.
     @MockitoBean(enforceOverride = true)
     StockAvailability stock;
 
     @Test
     void usesExplicitlyOverriddenBean() {
-        // Khi context khởi động, đã tồn tại target bean để override.
+        // When context boots, an existing target bean was overridden.
     }
 }
 ~~~
 
-`enforceOverride = true` chuyển strategy sang **`REPLACE`**: nếu không có bean phù hợp để thay, context **fail** thay vì tạo một mock mới. Nó hữu ích khi một test **cố ý dùng mock cho bean mà runtime context phải có** (chẳng hạn HTTP gateway đang được thay bằng mock trong contract test). Tuy vậy:
+`enforceOverride = true` switches the strategy to **`REPLACE`**: if no matching bean exists to replace, the context **fails** instead of creating a new mock. It is helpful when a test **intentionally mocks a bean that the runtime context must have** (such as an HTTP gateway mocked in a contract test). Still:
 
-- Nó chỉ kiểm tra bean definition target tồn tại, **không chứng minh implementation target đã thực sự khởi tạo/chạy đúng**; bean được thay trước khi đi qua các post-processors bình thường.
-- Bean mock thay vào là object trần; nếu bean gốc được AOP proxy cho `@Transactional`, `@Cacheable`, `@Retryable`, mock **không mang semantics AOP thực** của bean đó.
-- Nếu mục tiêu là **real wiring**, cách mạnh nhất vẫn là **không override** bean đang kiểm chứng.
-- Trong **`STANDALONE`**, `StockAvailability` ngoài module **không có bean để replace**. Dùng `enforceOverride=true` ở đó sẽ fail đúng cơ chế, nhưng **không phải bằng chứng kiến trúc hỏng**. Ở isolated test, default `REPLACE_OR_CREATE` mới đúng.
+- It checks only that the target bean definition exists, **not that the target implementation actually initialized or runs properly**; the bean is swapped before normal post-processors finish.
+- The replacement mock is a bare object; if the original bean carried AOP proxies for `@Transactional`, `@Cacheable`, or `@Retryable`, the mock **does not retain that real AOP semantics**.
+- When the goal is **real wiring**, the strongest proof remains **not overriding** the bean under verification.
+- In **`STANDALONE`**, cross-module `StockAvailability` **has no bean to replace**. Using `enforceOverride=true` there fails by design, which is **not evidence of broken architecture**. In isolated tests, default `REPLACE_OR_CREATE` is right.
 
-### @MockitoSpyBean không phải cách cứu bean không tồn tại
+### @MockitoSpyBean Cannot Rescue Nonexistent Beans
 
-`@MockitoSpyBean` dùng chiến lược `WRAP`, yêu cầu **đúng một bean** đã tồn tại để wrap. Nếu bootstrap fail do không có bean, đổi `@MockitoBean` thành spy **không khôi phục được implementation**. Kể cả khi spy được tạo, real method vẫn có thể chạy, tạo SQL/I/O ngoài ý muốn.
+`@MockitoSpyBean` uses the `WRAP` strategy, requiring **an exact existing bean** to wrap. If bootstrap fails for a missing bean, switching `@MockitoBean` to a spy **does not restore the implementation**. Even when a spy is created, real methods still execute, risking unintended SQL/I/O.
 
-### Bean name, qualifier và context cache cũng là một phần chẩn đoán
+### Bean Names, Qualifiers, and Context Cache Are Also Part of Diagnostics
 
-Khi một type có nhiều beans, Spring dùng `@Qualifier`, tên field hoặc tên bean để tìm target override. Ví dụ:
+When multiple beans share a type, Spring uses `@Qualifier`, field name, or bean name to locate the override target. For example:
 
 ~~~java
 @MockitoBean(name = "primaryStockAvailability",
@@ -599,77 +599,77 @@ Khi một type có nhiều beans, Spring dùng `@Qualifier`, tên field hoặc t
 StockAvailability stock;
 ~~~
 
-Chỉ dùng snippet này nếu production context thật sự có bean tên `primaryStockAvailability`; ví dụ ở mục 3 **không** khai báo tên ấy. Nếu chọn nhầm tên và không enforce, test có thể tạo mock mới trong khi bean thực khác vẫn tồn tại — khiến ngữ nghĩa wiring và context cache khó hiểu.
+Use this snippet only if the production context actually defines a bean named `primaryStockAvailability`; Section 3's example does **not** declare that name. Picking the wrong name without enforcing can create a brand-new mock while the real bean remains untouched — confusing wiring semantics and context caching.
 
-Hãy xác nhận **tên bean/type/qualifier cụ thể** trước khi override và dùng cùng field/qualifier conventions trong các test classes để tránh Spring tạo không cần thiết những cached contexts khác nhau.
+Verify the **exact bean name/type/qualifier** before overriding, and follow consistent field/qualifier conventions across test classes so Spring does not spawn unnecessary cached contexts.
 
-## 7. Không mock hạ tầng để làm lỗi bootstrap “biến mất”
+## 7. Never Mock Infrastructure to Make Bootstrap Errors "Disappear"
 
-Khi thiếu một dependency, giải pháp nhanh thường là tiếp tục mock bean tiếp theo cho đến khi context xanh. Với module test có JPA và events, điều này có thể **loại bỏ toàn bộ đường thực thi cần xác minh**.
+When a dependency is missing, the quick shortcut is mocking the next bean until the context goes green. In module tests using JPA and events, that can **strip away the entire execution path under verification**.
 
-### Repository, transaction và entity scanning
+### Repositories, Transactions, and Entity Scanning
 
-Giả sử sau khi thêm mock `StockAvailability`, test lại fail:
+Suppose after mocking `StockAvailability`, the test fails again:
 
 ~~~text
 NoSuchBeanDefinitionException:
   No qualifying bean of type '...orders.internal.OrderRepository'
 ~~~
 
-**Không nên:**
+**Do not do this:**
 
 ~~~java
 @MockitoBean OrderRepository orders;
 ~~~
 
-Nếu mục tiêu là kiểm tra `orders.place()` **ghi database**, mock repository biến phép kiểm tra thành `verify(orders).save(...)` — chỉ còn lời gọi Java. Nguyên nhân thật có thể là:
+If the goal is checking `orders.place()` **writes to the database**, mocking the repository turns the check into `verify(orders).save(...)` — just a Java call. Likely real causes:
 
-- Chưa có `spring-boot-starter-data-jpa`/starter test phù hợp.
-- Test module không scan được `orders.internal.OrderEntity` hoặc repository.
-- Datasource/driver/schema thiếu; JPA auto-configuration không được kích hoạt như dự kiến.
-- Bean repository được định nghĩa ở package/scan location không thuộc bootstrap scope.
-- Profile hoặc test configuration thay đổi `@EnableJpaRepositories`/`@EntityScan` không chủ đích.
+- Missing `spring-boot-starter-data-jpa` or appropriate test starters.
+- Module test failing to scan `orders.internal.OrderEntity` or the repository.
+- Missing datasource/driver/schema; JPA auto-configuration did not activate as expected.
+- Repository bean placed in a package/scan location outside bootstrap scope.
+- Profiles or test configurations unintentionally altering `@EnableJpaRepositories`/`@EntityScan`.
 
-**Cách sửa:** bảo đảm Spring Data JPA/repository và test datasource được cấu hình phù hợp, rồi assert **read-back state** qua repository thật. Nếu test thuần business-rule thật sự không cần JPA, chuyển nó về unit test không Spring thay vì tuyên bố đó là persistence module test.
+**Fix:** ensure Spring Data JPA/repositories and test datasources are properly configured, then assert **read-back state** through the real repository. If a pure business-rule test genuinely needs no JPA, make it a clear Spring-less unit test rather than claiming it is a persistence module test.
 
-### Event publisher và listener
+### Event Publishers and Listeners
 
-Một anti-pattern khác:
+Another anti-pattern:
 
 ~~~java
 @MockitoBean ApplicationEventPublisher publisher;
 ~~~
 
-Nếu bài test muốn dùng `PublishedEvents`, mock publisher làm mất đường phát event thật và giảm phạm vi bằng chứng. Nếu listener của **module khác** vắng mặt trong `STANDALONE`, đó có thể là điều kiện **đúng**: producer test không cần listener để phát event. Nếu muốn xác nhận listener `@ApplicationModuleListener` chạy sau commit, hãy viết test receiver/integration nạp listener thật; **không tạo listener mock để tuyên bố đã kiểm chứng delivery**.
+If the test intends to use `PublishedEvents`, mocking the publisher destroys the real emission path and shrinks evidence. If another module's listener is absent in `STANDALONE`, that may be **completely intentional**: producer tests do not need listeners to emit events. To confirm an `@ApplicationModuleListener` runs after commit, write receiver/integration tests loading the real listener; **never mock listeners to claim delivery is verified**.
 
-Nhớ tách:
+Keep milestones separate:
 
-| Mốc | Cần kiểm chứng bằng |
+| Milestone | Must be verified with |
 | --- | --- |
-| `OrderService` đã yêu cầu publish | Mockito publisher mock chỉ phù hợp ở unit test thuần |
-| Spring publisher thật đã phát event | `@ApplicationModuleTest` + `PublishedEvents` |
-| Transaction nguồn đã commit | JPA transaction thật và database read-back |
-| Listener `AFTER_COMMIT` chạy | Listener thật, commit/rollback positive-negative controls |
-| Event Publication Registry completed | Registry store/target và integration test riêng |
-| Broker/HTTP provider thực nhận | Adapter/transport integration test |
+| `OrderService` requested publish | Mockito publisher mock fits pure unit tests only |
+| Real Spring publisher emitted event | `@ApplicationModuleTest` + `PublishedEvents` |
+| Source transaction committed | Real JPA transactions and database read-back |
+| `AFTER_COMMIT` listener ran | Real listener, commit/rollback positive-negative controls |
+| Event Publication Registry completed | Registry store/targets and dedicated integration tests |
+| Broker/HTTP provider received | Adapter/transport integration tests |
 
-**Mock không nên tạo ra cảm giác “các tầng phía sau đã hoạt động”** chỉ vì `publishEvent` hoặc `save` được gọi.
+**Mocks must never create the illusion that "downstream layers worked"** merely because `publishEvent` or `save` was called.
 
-### AOP/proxy và những annotation mất hiệu lực khi thay bean bằng mock
+### AOP/Proxies and Annotations Lose Effect When Beans Are Replaced with Mocks
 
-Bean `OrderService` có `@Transactional`. Nếu dùng:
+`OrderService` carries `@Transactional`. If you declare:
 
 ~~~java
 @MockitoBean OrderService orders;
 ~~~
 
-thì bản thân `OrderService` thật bị thay bởi Mockito mock, không còn thực hiện code business; mock được thay trực tiếp, **không được Spring AOP wrap như bean gốc**. Một test inject service mock rồi `verify(orders).place(...)` không chứng minh transaction, persistence hoặc event. Tương tự, thay `@Cacheable`/`@Retryable` service bằng mock khiến bạn không kiểm chứng cache/retry advice thật.
+the real `OrderService` is replaced by a Mockito mock and executes zero business code; the mock replaces it directly and **is not wrapped by Spring AOP like the original bean**. A test injecting that mock service and running `verify(orders).place(...)` proves neither transactions, persistence, nor events. Similarly, replacing `@Cacheable`/`@Retryable` services with mocks skips real cache/retry advice.
 
-**Phải đặc biệt cảnh giác** với cơ chế `REPLACE_OR_CREATE`: ngoài việc che bean missing, nó còn có thể **thay đổi chính semantics runtime** cần kiểm tra. Những bài test đó có giá trị như unit/orchestration tests nếu đặt tên đúng và không suy kết luận vượt phạm vi.
+**Be especially alert** with `REPLACE_OR_CREATE`: beyond hiding missing beans, it can **alter the exact runtime semantics** under test. Such tests have value only as unit/orchestration tests when named honestly and never extrapolated beyond their scope.
 
-### ConfigurationProperties và ConditionalOnProperty
+### ConfigurationProperties and ConditionalOnProperty
 
-Ví dụ một biến thể production của `DatabaseStockAvailability` được bật có điều kiện:
+Suppose a production variant of `DatabaseStockAvailability` is enabled conditionally:
 
 ~~~java
 package com.example.shop.catalog.internal;
@@ -679,8 +679,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import java.util.UUID;
 
-// Chỉ minh họa biến thể cấu hình, không gắn đồng thời
-// với @Service unconditional của ví dụ mục 3.
+// Illustrates a configuration variant only; do not register alongside
+// the unconditional @Service from Section 3.
 @Service
 @ConditionalOnProperty(
         prefix = "catalog.stock",
@@ -705,24 +705,24 @@ class ConditionalDatabaseStockAvailability
 }
 ~~~
 
-Nếu `DIRECT_DEPENDENCIES` test không cấu hình `catalog.stock.enabled=true`, bean có thể vắng mặt **đúng theo condition**. Giải pháp là:
+If a `DIRECT_DEPENDENCIES` test fails to configure `catalog.stock.enabled=true`, the bean may be absent **strictly per its condition**. The fix is:
 
-1. Xác định intended profile/property cho wiring test.
-2. Nếu contract yêu cầu bean trong cấu hình này, cấp property test phù hợp và cho **implementation thật** khởi tạo.
-3. Nếu contract yêu cầu bean vắng mặt khi feature tắt, test rằng context/consumer behavior thay đổi **có chủ đích** (fallback, disabled feature hoặc startup fail có kiểm soát).
-4. Không thêm `@MockitoBean StockAvailability` vào chính wiring test chỉ để nó khởi động.
+1. Identify the intended profile/properties for the wiring test.
+2. If the contract requires the bean under this config, supply the right test property and let the **real implementation** initialize.
+3. If the contract requires the bean to be absent when the feature is disabled, test that context/consumer behavior changes **intentionally** (fallback, disabled feature, or controlled startup failure).
+4. Never add `@MockitoBean StockAvailability` to the wiring test itself just to make it boot.
 
-Tương tự, nếu `@ConfigurationProperties` không bind được URL/credentials/timeout hoặc validation fail, hãy dùng **cấu hình test hợp lệ** và assertion phù hợp; mock configuration bean có thể che những validation/runtime wiring errors đó.
+Likewise, if `@ConfigurationProperties` fails to bind URLs/credentials/timeouts or fails validation, supply **valid test configuration** and matching assertions; mocking configuration beans hides those validation and runtime wiring bugs.
 
-**Lưu ý:** Không nên kiểm tra provider credentials thật trong mọi unit/module test. Ta có thể dùng fake HTTP server và test properties cho adapter, nhưng vẫn cần một smoke/contract test **có real adapter bean** để chắc chắn Spring configuration được bind, tạo bean và kết nối tới fake transport đúng.
+**Note:** Do not test real production provider credentials in every unit/module test. Use a fake HTTP server and test properties for adapters, while keeping a smoke/contract test **with the real adapter bean** so Spring config binding, bean creation, and transport connection to the fake server are proven.
 
-## 8. Chẩn đoán bootstrap bằng chứng cứ, thay vì thêm mocks theo stack trace
+## 8. Diagnosing Bootstrap with Evidence Instead of Mocking Stack Traces
 
-Khi một module test bootstrap fail, dùng quy trình sau và **giữ nguyên test không mock** trong lúc chẩn đoán:
+When a module test fails to bootstrap, follow this procedure and **keep mocks out** while diagnosing:
 
-### Bước 1 — Đọc deepest cause, không chỉ dòng đầu
+### Step 1 — Read the Deepest Cause, Not Just the First Line
 
-Các exception cần tách:
+Separate the exception chains:
 
 ~~~text
 UnsatisfiedDependencyException
@@ -739,35 +739,35 @@ BeanCreationException
   └─ BindException / ConfigurationPropertiesBindException
 ~~~
 
-Không có một mock nào là câu trả lời chung cho cả bốn nhánh. Với DB fail, kiểm tra datasource/schema/migration; với nhiều beans, xem `@Qualifier`/`@Primary`; với properties fail, xem profile và binding/validation; với NoSuchBean, hỏi **scope module** trước khi chọn mock.
+No single mock answers all four branches. For DB failures, inspect datasources/schemas/migrations; for multiple beans, inspect `@Qualifier`/`@Primary`; for property errors, inspect profiles and binding/validation; for `NoSuchBean`, check **module scope** before choosing a mock.
 
-### Bước 2 — Xác nhận test có nằm đúng module không
+### Step 2 — Confirm the Test Lives in the Right Module
 
-`@ApplicationModuleTest` xác định module qua package của test class. Nếu test lớp đặt ở `com.example.shop.orders` hoặc một subpackage của nó, mục tiêu là `orders`. Nếu chuyển lớp sang package `com.example.shop.integration` mà không xem xét module discovery, bootstrap có thể thay đổi hoặc fail. Đừng dùng `@MockitoBean` để “sửa” việc chọn sai module test.
+`@ApplicationModuleTest` infers the module from the test class's package. Placed in `com.example.shop.orders` or a subpackage, the target is `orders`. Moving the class into `com.example.shop.integration` without considering module discovery can alter or break bootstrap. Never use `@MockitoBean` to "fix" targeting the wrong test module.
 
-### Bước 3 — Xem các modules được nạp thực sự
+### Step 3 — Inspect Which Modules Actually Loaded
 
-Theo Spring Modulith, tăng mức logging cho package `org.springframework.modulith` lên `DEBUG` giúp thấy chi tiết cách module test giới hạn component/entity scan. Ví dụ trong cấu hình test:
+In Spring Modulith, raising logging to `DEBUG` for `org.springframework.modulith` shows exactly how the module test scopes component/entity scanning. For example in test config:
 
 ~~~properties
 logging.level.org.springframework.modulith=DEBUG
 ~~~
 
-Quan sát xem module `catalog` có được bootstrap hay không. Với `STANDALONE`, việc catalog không có trong context là **expected**; với `DIRECT_DEPENDENCIES`, thiếu catalog trong graph phụ thuộc trực tiếp cần được điều tra thêm.
+Observe whether `catalog` was bootstrapped. Under `STANDALONE`, `catalog` being absent from the context is **expected**; under `DIRECT_DEPENDENCIES`, a missing `catalog` in the direct dependency graph requires investigation.
 
-### Bước 4 — Kiểm tra condition report và bean candidates
+### Step 4 — Inspect Condition Reports and Bean Candidates
 
-Trong Spring Boot, condition evaluation report giúp phân biệt:
+In Spring Boot, the condition evaluation report distinguishes:
 
-- Auto-configuration nào khớp/không khớp.
-- `@ConditionalOnClass`, `@ConditionalOnBean`, `@ConditionalOnMissingBean` hoặc `@ConditionalOnProperty` nào đã loại bean.
-- Một bean definition bị override hay chưa từng được đăng ký.
+- Which auto-configurations matched or failed to match.
+- Which `@ConditionalOnClass`, `@ConditionalOnBean`, `@ConditionalOnMissingBean`, or `@ConditionalOnProperty` excluded a bean.
+- Whether a bean definition was overridden or never registered.
 
-Có thể bật Spring Boot debug report trong môi trường chẩn đoán (tùy cách chạy test) hoặc dùng `ConditionEvaluationReport` trong một test setup phù hợp. **Không lấy việc bean được inject sau `@MockitoBean` làm bằng chứng condition của bean thật đã được thỏa.**
+Enable Spring Boot's debug report in diagnostics (per test runner) or inspect `ConditionEvaluationReport` in a suitable test setup. **Never treat a bean injected via `@MockitoBean` as proof the real bean's conditions were satisfied.**
 
-### Bước 5 — Kiểm tra biến thể theo profile và bean name
+### Step 5 — Check Profile Variants and Bean Names
 
-Ví dụ, bean thực có:
+For instance, a real bean has:
 
 ~~~java
 @Profile("production")
@@ -778,43 +778,43 @@ class ProductionStockAvailability
 }
 ~~~
 
-Nếu test chạy `test` profile, `ProductionStockAvailability` có thể không tồn tại vì profile filter; điều này **không tự chứng minh production có hoặc không có lỗi**. Hãy chọn profile/fixture thích hợp cho gate đang kiểm tra. Nếu một type có nhiều candidates, cần xác định qualifier/name thay vì mock một candidate ngẫu nhiên.
+If the test runs the `test` profile, `ProductionStockAvailability` may be absent due to profile filtering; that **proves neither presence nor absence of bugs in production**. Select profiles/fixtures matching the gate under verification. When a type has multiple candidates, specify qualifiers/names instead of mocking one candidate blindly.
 
-### Bước 6 — Sau khi sửa, thêm một test âm tính bảo vệ chính nguyên nhân
+### Step 6 — After Fixing, Add a Negative Guard Test for That Root Cause
 
-Nếu lỗi là “`StockAvailability` biến mất trong real wiring”, hãy giữ một test **không mock** như mục 5. Nếu lỗi là migration thiếu `catalog_stock`, giữ JPA/integration test chạy schema thật. Nếu lỗi là `allowedDependencies` sai, giữ `ApplicationModules.verify()`.
+If the bug was "`StockAvailability` vanished from real wiring," keep a **non-mocked** test as in Section 5. If a migration lacked `catalog_stock`, keep a JPA/integration test running the real schema. If `allowedDependencies` was wrong, keep `ApplicationModules.verify()`.
 
-Đừng chỉ sửa configuration để context xanh một lần; biến **lỗi từng xảy ra** thành một quality gate có tên và assertion chính xác, giúp CI phát hiện khi hồi quy.
+Do not merely tweak configuration to turn a context green once; turn **past failures** into named quality gates with exact assertions so CI catches regressions.
 
-### Bước 7 — Không mở rộng module test vô tội vạ để chữa missing bean
+### Step 7 — Never Widen Module Tests Indiscriminately to Cure Missing Beans
 
-Từ `STANDALONE` đổi sang `ALL_DEPENDENCIES` có thể khiến test bootstrap được vì nhiều bean mới xuất hiện. Nhưng scope lớn hơn có thể:
+Switching from `STANDALONE` to `ALL_DEPENDENCIES` can make a test bootstrap because new beans appear. Yet wider scope can:
 
-- Khiến một bài test business đơn giản phụ thuộc database của nhiều modules khác.
-- Che coupling cao hoặc dependency trái intent.
-- Tăng thời gian khởi động context, khiến suite chậm.
-- Làm khó phân biệt lỗi nội bộ `orders` với lỗi tích hợp.
+- Force a simple business test to depend on databases of many other modules.
+- Mask high coupling or unintended dependencies.
+- Increase context startup time, slowing the suite.
+- Blur internal `orders` bugs with integration bugs.
 
-Nên giữ **hai test riêng có mục tiêu rõ**: isolated behavior ở `STANDALONE` và real wiring ở `DIRECT_DEPENDENCIES`/full context. Chỉ dùng `ALL_DEPENDENCIES` khi test cần toàn cây phụ thuộc thật sự.
+Maintain **two separate tests with clear goals**: isolated behavior in `STANDALONE` and real wiring in `DIRECT_DEPENDENCIES`/full context. Use `ALL_DEPENDENCIES` only when the test genuinely needs the full dependency tree.
 
-## 9. Quality gate CI: chứng minh cả isolation lẫn wiring thật
+## 9. CI Quality Gates: Proving Both Isolation and Real Wiring
 
-Một pipeline chỉ có `@ApplicationModuleTest` với nhiều `@MockitoBean` không đủ để bảo vệ **khả năng khởi động ứng dụng thật**. Ngược lại, chỉ có full-context smoke test cũng không đủ để chứng minh ranh giới `orders` và hành vi DB/event đúng cho các trường hợp nghiệp vụ.
+A pipeline containing only `@ApplicationModuleTest` with heavy `@MockitoBean` usage cannot protect **real application startup**. Conversely, full-context smoke tests alone cannot cleanly verify `orders` boundaries and DB/event behavior across business edge cases.
 
-### Ma trận kiểm chứng theo mục tiêu
+### Goal-Oriented Verification Matrix
 
-| Gate | Cách chạy | Mock được chấp nhận | Lỗi bắt được |
+| Gate | How it runs | Acceptable mocks | Bugs caught |
 | --- | --- | --- | --- |
-| **Module architecture** | `ApplicationModules.verify()` | Không áp dụng | Dependency cycle, import package nội bộ, sai `allowedDependencies` |
-| **orders isolated behavior** | `@ApplicationModuleTest(STANDALONE)` + JPA thật + `PublishedEvents` | `@MockitoBean StockAvailability` tại public API catalog | Sai điều kiện đặt hàng, persistence/event của orders |
-| **catalog implementation contract** | `@ApplicationModuleTest` trong package catalog | Chỉ outbound dependency ngoài scope nếu cần | `DatabaseStockAvailability` đọc dữ liệu tồn kho sai; repository/JPA lỗi |
-| **orders ↔ catalog wiring** | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` | **Không mock StockAvailability** | Bean implementation thiếu, auto-scan/condition sai, dependency trực tiếp không wire |
-| **full application smoke** | `@SpringBootTest` với profile/hạ tầng đại diện | Không mock những beans đang kiểm tra | Lỗi autowiring/bean graph ở cấu hình full |
-| **schema/transaction** | JPA/Testcontainers/migration integration | Không mock repository/transaction manager | Bảng/schema sai, SQL/constraint/commit/rollback lỗi |
-| **event receiver** | Listener/module integration, transaction commit | Có thể mock external I/O port | Listener thiếu hoặc phase `AFTER_COMMIT` sai |
-| **outbound adapter contract** | HTTP fake server hoặc provider sandbox | Fake server **ngoài Spring port** | Request/response/transport mapping sai |
+| **Module architecture** | `ApplicationModules.verify()` | Not applicable | Dependency cycles, internal package imports, bad `allowedDependencies` |
+| **`orders` isolated behavior** | `@ApplicationModuleTest(STANDALONE)` + real JPA + `PublishedEvents` | `@MockitoBean StockAvailability` at `catalog` public API | Broken order rules, `orders` persistence/event bugs |
+| **`catalog` implementation contract** | `@ApplicationModuleTest` inside `catalog` package | Only out-of-scope outbound dependencies if needed | `DatabaseStockAvailability` misreading stock; repository/JPA bugs |
+| **`orders` ↔ `catalog` wiring** | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` | **Do not mock `StockAvailability`** | Missing implementation beans, bad auto-scan/conditions, broken direct wiring |
+| **Full application smoke** | `@SpringBootTest` with representative profile/infra | Do not mock the beans being verified | Autowiring/bean graph errors in full config |
+| **Schema/transactions** | JPA/Testcontainers/migration integration | Do not mock repositories/transaction managers | Bad tables/schemas, SQL/constraint/commit/rollback bugs |
+| **Event receiver** | Listener/module integration, committing transactions | May mock external I/O ports | Missing listeners or wrong `AFTER_COMMIT` phase |
+| **Outbound adapter contract** | Fake HTTP server or provider sandbox | Fake server **outside Spring ports** | Wrong request/response/transport mappings |
 
-### Architecture gate cụ thể
+### Concrete Architecture Gate
 
 ~~~java
 package com.example.shop;
@@ -831,142 +831,141 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-Kiến trúc đúng **không có nghĩa** bean `DatabaseStockAvailability` chắc chắn được Spring tạo. `verify()` kiểm tra cấu trúc dependency và public APIs theo Modulith, **không bootstrap Spring ApplicationContext**. Đó là lý do gate architecture và gate wiring cần chạy độc lập.
+Valid architecture **does not mean** Spring will definitely instantiate `DatabaseStockAvailability`. `verify()` checks dependency structure and public APIs per Modulith **without bootstrapping a Spring `ApplicationContext`**. That is why architecture gates and wiring gates must run independently.
 
-### Thử nghiệm hồi quy có đối chứng
+### Controlled Regression Testing
 
-Để đánh giá chất lượng của bộ test, hãy tưởng tượng các mutation và xác định **test nào phải đỏ**:
+To evaluate suite protection, imagine mutations and ask **which test must turn red**:
 
-| Mutation | STANDALONE với mock catalog | DIRECT_DEPENDENCIES/full không mock | Gate cần đỏ |
+| Mutation | `STANDALONE` with mocked catalog | `DIRECT_DEPENDENCIES`/full without mock | Gate that must fail |
 | --- | --- | --- | --- |
-| Xóa `@Service` của `DatabaseStockAvailability` | **Có thể vẫn xanh** | Fail khi thiếu `StockAvailability` | Wiring |
-| Đặt `catalog.stock.enabled=false` khi real bean bắt buộc | **Có thể vẫn xanh** | Fail nếu bean không được đăng ký | Wiring/profile |
-| Sai `@Entity`/`OrderRepository` của orders | Fail nếu JPA thực được giữ | Thường fail | Module persistence/JPA |
-| `OrderService` bỏ `publisher.publishEvent` | Fail vì `PublishedEvents` thiếu event | Có thể fail nếu có assertion event | Producer event |
-| `orders` import `catalog.internal.StockRepository` | Có thể vẫn bootstrap nếu mock bù thiếu bean | Có thể bootstrap tùy context | **Architecture** |
-| Lỗi wiring do hai `StockAvailability` beans không có qualifier | Test mock có thể thay đổi candidate set và che lỗi | Fail `NoUniqueBeanDefinitionException` | Wiring/qualifier |
-| Thiếu listener `notifications` nhưng `OrderPlaced` vẫn phát | Isolated producer có thể vẫn xanh | Full smoke có thể vẫn xanh nếu listener không bắt buộc | Receiver integration |
-| Migration `catalog_stock` không tồn tại | STANDALONE có thể không cần catalog | DIRECT_DEPENDENCIES chạy DB có thể fail | Catalog/JPA/wiring |
+| Delete `@Service` on `DatabaseStockAvailability` | **May still pass** | Fails on missing `StockAvailability` | Wiring |
+| Set `catalog.stock.enabled=false` when real bean is required | **May still pass** | Fails if bean is unregistered | Wiring/profile |
+| Break `@Entity`/`OrderRepository` in `orders` | Fails when real JPA is kept | Usually fails | Module persistence/JPA |
+| `OrderService` drops `publisher.publishEvent` | Fails because `PublishedEvents` lacks event | May fail if event assertions exist | Producer event |
+| `orders` imports `catalog.internal.StockRepository` | May bootstrap if mock fills missing bean | May bootstrap depending on context | **Architecture** |
+| Wiring bug from two `StockAvailability` beans lacking qualifier | Mocked test can alter candidate set and hide bug | Fails with `NoUniqueBeanDefinitionException` | Wiring/qualifier |
+| Missing `notifications` listener while `OrderPlaced` emits | Isolated producer may pass | Full smoke may pass if listener is optional | Receiver integration |
+| Missing `catalog_stock` migration | `STANDALONE` may not need `catalog` | `DIRECT_DEPENDENCIES` hitting DB can fail | Catalog/JPA/wiring |
 
-Một test suite bảo vệ tốt không cần mọi test đỏ với mọi mutation. Nó cần **ít nhất một gate phù hợp** làm đỏ mỗi loại hồi quy có ý nghĩa. Việc biết trước “gate nào phải đỏ” là dấu hiệu phạm vi mocks và test architecture được thiết kế có chủ đích.
+A protective test suite does not need every test to fail on every mutation. It needs **at least one suitable gate** to turn red for every meaningful regression. Knowing upfront "which gate must turn red" is the hallmark of intentional mock scoping and test architecture.
 
-### Khi nào nên chạy trong CI?
+### When Should Each Run in CI?
 
-- **Pull request:** architecture + isolated module tests + các wiring tests đủ nhanh. Đây là các gate rất nên giữ bắt buộc.
-- **Integration stage:** migration/DB production-like, real module dependency graph, listener phase/registry và adapter tests.
-- **Pre-release/deployment:** smoke test theo profile/env đại diện, external service contract, secret/config readiness, không tái sử dụng mock để tuyên bố các kết nối thật đã hoạt động.
+- **Pull requests:** architecture + isolated module tests + fast wiring tests. Strongly keep these mandatory.
+- **Integration stage:** production-like migrations/DB, real module dependency graphs, listener phases/registry, and adapter tests.
+- **Pre-release/deployment:** smoke tests under representative profiles/envs, external service contracts, secret/config readiness — never reusing mocks to claim real connections work.
 
-Không có nghĩa mọi test đều phải kết nối provider production. **Mục tiêu quan trọng là không thay bean thật bằng Mockito tại chính ranh giới bạn đang muốn kiểm chứng.**
+Not every test needs to call production providers. **The essential rule is never replacing the real bean with Mockito right at the boundary you claim to verify.**
 
-### Kiểm tra các lỗi do test configuration tự gây ra
+### Checking Errors Caused by Test Configuration Itself
 
-Đôi khi bộ test có `@Import(TestConfiguration.class)`, `@Primary`, `@TestBean` hoặc `@MockitoBean` được thừa kế từ base class/annotation dùng chung. Khi một wiring gate xanh bất thường, xem cả **cấu hình test được kế thừa** và context hierarchy:
+Sometimes tests inherit `@Import(TestConfiguration.class)`, `@Primary`, `@TestBean`, or `@MockitoBean` from shared base classes or meta-annotations. When a wiring gate passes suspiciously, inspect **inherited test configuration** and context hierarchy:
 
-1. Có base class chung nào auto-mock `StockAvailability` không?
-2. Có test profile/conditional config đang thay implementation thật bằng fake không?
-3. Bean nào thực sự được inject vào SUT (type, name và qualifier)?
-4. Context đó có bị giới hạn bởi `STANDALONE` hay đã nạp `DIRECT_DEPENDENCIES`?
-5. Có một *test-only* bean trùng type được `@Primary` chọn thay vì production implementation không?
+1. Does a shared base class auto-mock `StockAvailability`?
+2. Does a test profile or conditional config swap the real implementation for a fake?
+3. Which exact bean was actually injected into the SUT (type, name, and qualifier)?
+4. Was that context scoped to `STANDALONE` or did it load `DIRECT_DEPENDENCIES`?
+5. Was a *test-only* bean of the same type picked via `@Primary` over the production implementation?
 
-Trong bài real wiring, nên tránh kế thừa một base class “mock tất cả external dependencies” vì nó vô hiệu hóa chính phép kiểm chứng cần có.
+In real-wiring tests, avoid inheriting a "mock all external dependencies" base class, as it neutralizes the exact check you need.
 
-## 10. Bài tập: năm lỗi bootstrap, một quyết định đúng cho mỗi trường hợp
+## 10. Exercise: Five Bootstrap Failures, One Right Decision Each
 
-Giả sử nhóm phát triển Spring Modulith với modules `orders`, `catalog`, `payments` và `notifications`. Một pull request làm `OrdersIntegrationTests` không start được; developer định thêm một danh sách `@MockitoBean` đến khi context xanh.
+Suppose a team builds a Spring Modulith app with modules `orders`, `catalog`, `payments`, and `notifications`. A pull request breaks `OrdersIntegrationTests` at startup; a developer proposes adding `@MockitoBean` fields until the context goes green.
 
-### Tình huống A — Isolated orders thiếu public stock API
+### Scenario A — Isolated orders Missing Public Stock API
 
 ~~~text
 @ApplicationModuleTest // STANDALONE
 NoSuchBeanDefinitionException: catalog.api.StockAvailability
 ~~~
 
-**Câu hỏi:** Có nên mock không? Sau khi test xanh, còn thiếu gate nào?
+**Question:** Should you mock it? Once the test passes, which gate is still missing?
 
-**Đáp án:** Có thể dùng `@MockitoBean StockAvailability` vì đó là public API của module ngoài **cố ý không được bootstrap**. Giữ `OrderService`, `OrderRepository` và publisher thật; assert DB/event outcome. Đồng thời phải có test catalog riêng, `DIRECT_DEPENDENCIES` hoặc full smoke **không mock stock** để bắt lỗi implementation/wiring runtime.
+**Answer:** Using `@MockitoBean StockAvailability` is appropriate because it is an external module's public API **intentionally excluded from bootstrap**. Keep `OrderService`, `OrderRepository`, and the publisher real; assert DB/event outcomes. Also maintain separate `catalog` tests and `DIRECT_DEPENDENCIES` or full smoke tests **without mocking stock** to catch runtime implementation/wiring bugs.
 
-### Tình huống B — Orders thiếu repository của chính mình
+### Scenario B — orders Missing Its Own Repository
 
 ~~~text
 @ApplicationModuleTest
 NoSuchBeanDefinitionException: orders.internal.OrderRepository
 ~~~
 
-**Câu hỏi:** Thêm `@MockitoBean OrderRepository` có phải giải pháp không?
+**Question:** Is adding `@MockitoBean OrderRepository` the solution?
 
-**Đáp án:** Không, nếu mục tiêu là persistence của module orders. Chẩn đoán JPA starter/repository scan/entity scan/datasource/transaction configuration. Nếu mục tiêu chỉ là business rule và không cần DB, chuyển thành unit test rõ ràng; không giả một module persistence test đã chạy qua JPA.
+**Answer:** No, if `orders` module persistence is the goal. Diagnose JPA starters, repository scanning, entity scanning, datasource, or transaction configuration. If the goal is pure business rules needing no DB, rewrite it as an explicit unit test; never pretend a mocked-repository test exercised JPA.
 
-### Tình huống C — Full-context smoke thiếu payment gateway
+### Scenario C — Full-Context Smoke Missing Payment Gateway
 
 ~~~text
 @SpringBootTest
 NoSuchBeanDefinitionException: payments.api.PaymentGateway
 ~~~
 
-Developer đề nghị:
+Developer proposes:
 
 ~~~java
 @MockitoBean PaymentGateway gateway;
 ~~~
 
-**Câu hỏi:** Test “application boots with real payment integration” còn ý nghĩa không?
+**Question:** Does the test "application boots with real payment integration" still mean anything?
 
-**Đáp án:** Không. Mặc định `REPLACE_OR_CREATE` có thể tạo gateway mock và che việc bean thật không được đăng ký. Phải xác nhận profile, `@ConditionalOnProperty`, component scan, `@ConfigurationProperties` và factory bean; sửa cấu hình. Một **test behavior riêng** có thể mock external provider để tránh gọi mạng, nhưng không được thay real-wiring smoke.
+**Answer:** No. Default `REPLACE_OR_CREATE` can fabricate a mock gateway and hide that the real bean was never registered. Verify profiles, `@ConditionalOnProperty`, component scanning, `@ConfigurationProperties`, and factory beans, then fix configuration. A **separate behavior test** may mock external providers to avoid network calls, yet must never replace the real-wiring smoke test.
 
-### Tình huống D — orders gọi repository nội bộ catalog
+### Scenario D — orders Calls catalog's Internal Repository
 
 ~~~java
-// Trong OrderService thuộc orders: sai ranh giới.
+// Inside OrderService in orders: wrong boundary.
 import com.example.shop.catalog.internal.StockRepository;
 ~~~
 
-**Câu hỏi:** Nếu thêm `@MockitoBean StockRepository` làm `STANDALONE` start, bài test đã hợp lệ chưa?
+**Question:** If adding `@MockitoBean StockRepository` lets `STANDALONE` start, is the test valid?
 
-**Đáp án:** Chưa. Dependency vi phạm public/named interface. Đổi thành `catalog.api.StockAvailability`, chạy `ApplicationModules.of(ShopApplication.class).verify()`. Một test Mockito xanh không làm kiến trúc đúng.
+**Answer:** No. The dependency violates public/named interfaces. Switch to `catalog.api.StockAvailability` and run `ApplicationModules.of(ShopApplication.class).verify()`. A green Mockito test does not fix broken architecture.
 
-### Tình huống E — Mock publisher để sửa lỗi listener
+### Scenario E — Mocking Publisher to "Fix" Missing Listener
 
 ~~~text
-OrderPlaced xuất hiện trong PublishedEvents của orders
-nhưng notifications listener không có trong STANDALONE context
+OrderPlaced appears in orders's PublishedEvents
+yet the notifications listener is absent from the STANDALONE context
 ~~~
 
-**Câu hỏi:** Có nên tạo mock `NotificationListener` hoặc mock `ApplicationEventPublisher`?
+**Question:** Should you create a mock `NotificationListener` or mock `ApplicationEventPublisher`?
 
-**Đáp án:** Không cần để test producer. `STANDALONE` chủ ý không nạp module notifications; `PublishedEvents` đã quan sát publisher thật. Nếu cần chứng minh receiver chạy, viết test của `notifications` hoặc integration test với listener thật, transaction commit, `Scenario`/Awaitility và side effect phù hợp. Không dùng publisher mock để thay một kiểm chứng delivery.
+**Answer:** Unnecessary for testing the producer. `STANDALONE` intentionally omits `notifications`; `PublishedEvents` already observed the real publisher. To prove the receiver runs, write `notifications` module tests or integration tests with real listeners, committing transactions, `Scenario`/Awaitility, and matching side effects. Never mock the publisher as a substitute for delivery verification.
 
-### Checklist quyết định trước khi thêm @MockitoBean
+### Decision Checklist Before Adding @MockitoBean
 
-- [ ] Đã đọc **deepest cause**, không chỉ `UnsatisfiedDependencyException` ở đầu log.
-- [ ] Đã xác định `@ApplicationModuleTest` đang dùng `STANDALONE`, `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES`.
-- [ ] Test class đặt trong đúng package module, không làm thay module discovery ngoài ý muốn.
-- [ ] Bean thiếu nằm trong **module ngoài bị loại có chủ đích**, không phải repository/service/hạ tầng của module đang test.
-- [ ] Target mock là **public API hoặc I/O boundary** được phép dùng, không phải class internal của module khác.
-- [ ] Đã viết rõ: “mock X để kiểm tra behavior Y”; không đặt tên test là “real bootstrap/wiring” khi X là mock.
-- [ ] Không dùng `@MockitoBean` để thay chính SUT, JPA repository, transaction manager hoặc event publisher nếu chúng thuộc bằng chứng cần kiểm tra.
-- [ ] Hiểu `REPLACE_OR_CREATE` có thể tạo bean không tồn tại; `enforceOverride=true` chỉ phù hợp khi bean target **phải có mặt** trong context đó.
-- [ ] Không dùng `enforceOverride=true` cho public collaborator vắng mặt đúng thiết kế ở `STANDALONE`.
-- [ ] Với nhiều candidates, đã kiểm tra bean name/`@Qualifier` và profile/conditional config.
-- [ ] Biết `@MockitoSpyBean` cần bean thật và có thể chạy side effect.
-- [ ] Nếu lỗi là DB/schema/property binding/auto-config, sửa **hạ tầng thực** thay vì mock.
-- [ ] Có test `DIRECT_DEPENDENCIES` hoặc `@SpringBootTest` **không mock** đường wiring đang bảo vệ.
-- [ ] Có contract test của module cung cấp public API, không chỉ câu trả lời do consumer mock tạo.
-- [ ] `ApplicationModules.verify()` được chạy trong CI để bắt import sai boundary và cycle.
-- [ ] Có DB read-back và `PublishedEvents` khi cần bằng chứng persistence và event thật.
-- [ ] Test listener `AFTER_COMMIT`/registry/broker được đặt ở tầng tích hợp thích hợp, không suy từ producer test.
-- [ ] Không mở rộng bootstrap mode hoặc thêm mocks hàng loạt chỉ để context xanh.
-- [ ] CI có ít nhất một gate phải **thất bại khi implementation thực của collaborator biến mất**.
+- [ ] Read the **deepest cause**, not only the top-level `UnsatisfiedDependencyException`.
+- [ ] Identified whether `@ApplicationModuleTest` uses `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES`.
+- [ ] Placed the test class in the right module package without distorting module discovery.
+- [ ] Confirmed the missing bean belongs to an **intentionally excluded external module**, not the tested module's own repository/service/infrastructure.
+- [ ] Mock target is a permitted **public API or I/O boundary**, not another module's internal class.
+- [ ] Can clearly state: "mock X to verify behavior Y"; never name a test "real bootstrap/wiring" when X is mocked.
+- [ ] Never use `@MockitoBean` to replace the SUT, JPA repository, transaction manager, or event publisher when they belong to the required evidence.
+- [ ] Understand `REPLACE_OR_CREATE` can fabricate nonexistent beans; `enforceOverride=true` applies only when the target bean **must exist** in that context.
+- [ ] Never set `enforceOverride=true` for public collaborators absent by design in `STANDALONE`.
+- [ ] With multiple candidates, checked bean names/`@Qualifier` and profile/conditional config.
+- [ ] Understand `@MockitoSpyBean` requires a real bean and can execute side effects.
+- [ ] When failures stem from DB/schema/property binding/auto-config, fix the **real infrastructure** instead of mocking.
+- [ ] Have `DIRECT_DEPENDENCIES` or `@SpringBootTest` tests **not mocking** the protected wiring path.
+- [ ] Have contract tests on the module providing the public API, not solely consumer-mocked responses.
+- [ ] Run `ApplicationModules.verify()` in CI to catch cross-boundary imports and cycles.
+- [ ] Have DB read-back and `PublishedEvents` when real persistence and event evidence are needed.
+- [ ] Place `AFTER_COMMIT`/registry/broker listener tests at the right integration layer rather than inferring from producer tests.
+- [ ] Never widen bootstrap modes or pile on mocks wholesale just to make a context turn green.
+- [ ] CI has at least one gate guaranteed to **fail if a collaborator's real implementation disappears**.
 
-**Kết luận:** Lỗi bootstrap là một **tín hiệu kiểm thử** cần được diễn giải trước khi sửa. Trong `@ApplicationModuleTest(STANDALONE)`, thiếu public collaborator của module khác có thể là điều kiện cô lập đúng, nên một `@MockitoBean` có chủ đích là hợp lý. Nhưng `@MockitoBean` mặc định **có thể tạo bean mới khi bean thực vắng mặt**, nên dễ che lỗi wiring/configuration nếu dùng trong test lẽ ra phải bootstrap implementation thật. Giữ hai phép kiểm chứng song song: **isolated behavior có mock đúng boundary** và **real wiring không mock**; bổ sung `ApplicationModules.verify()`, JPA/event/receiver tests theo bằng chứng cần bảo vệ. Một context chỉ đáng tin khi nó khởi động **đúng những beans mà test cam kết kiểm tra**, chứ không chỉ vì log báo “Started”.
+**Conclusion:** A bootstrap failure is a **test signal** that must be interpreted before patching. In `@ApplicationModuleTest(STANDALONE)`, a missing cross-module public collaborator can be valid isolation, making a deliberate `@MockitoBean` appropriate. Because default `@MockitoBean` **can create new beans when real ones are absent**, however, it easily masks wiring and configuration bugs if placed in tests meant to bootstrap real implementations. Keep both checks running side by side — **isolated behavior with targeted boundary mocks** and **non-mocked real wiring** — backed by `ApplicationModules.verify()` and JPA/event/receiver tests matched to the evidence you need. A context is trustworthy only when it boots **the exact beans the test committed to verify**, not merely because the log printed "Started."
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): bootstrap modes, cô lập module và public collaborator mocks.
-- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): `REPLACE_OR_CREATE`, `enforceOverride`, qualifier, context cache và AOP.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()`, public/named interfaces, `allowedDependencies`.
-- [Spring Boot — Auto-configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html): conditional configuration và condition evaluation report.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, test profiles và integration context.
-- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): context lifecycle, test configuration và bean overrides.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): bootstrap modes, module isolation, and public collaborator mocks.
+- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): `REPLACE_OR_CREATE`, `enforceOverride`, qualifiers, context caching, and AOP.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()`, public/named interfaces, and `allowedDependencies`.
+- [Spring Boot — Auto-configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html): conditional configuration and condition evaluation reports.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, test profiles, and integration contexts.
+- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): context lifecycle, test configuration, and bean overrides.
 
-> Ghi chú tương thích: Ví dụ dùng Spring Framework 6.2+ cho `@MockitoBean`, Spring Modulith với `@ApplicationModuleTest`, Spring Boot/JPA/JUnit 5. Với Spring Boot cũ hơn, các annotation mock và package imports có thể khác. Ví dụ giả định có test datasource, migrations/schema và transaction manager đúng; chúng **chưa được compile hoặc chạy Gradle** theo STEP_4. Vòng Content QA chuyên môn thuộc bước sau, không nằm trong nhiệm vụ biên soạn này.
-
+> Compatibility note: examples use Spring Framework 6.2+ for `@MockitoBean`, Spring Modulith with `@ApplicationModuleTest`, and Spring Boot/JPA/JUnit 5. Older Spring Boot versions may differ in mock annotations and package imports. Examples assume a working test datasource, migrations/schema, and transaction manager; they have **not yet been compiled or run with Gradle** per STEP_4. Specialist Content QA belongs to a subsequent step outside this authoring task.

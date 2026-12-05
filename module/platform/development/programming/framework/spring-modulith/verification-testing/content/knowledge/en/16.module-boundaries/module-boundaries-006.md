@@ -1,6 +1,6 @@
-# Dùng event để thay giao tiếp gọi trực tiếp
+# Using Events to Replace Direct Method Calls
 
-Trong một ứng dụng Spring Boot có nhiều application module, một use case có thể bắt đầu bằng cách gọi service của module khác:
+In a Spring Boot application with multiple application modules, a use case might start by calling services of other modules directly:
 
 ```text
 orders -> inventory.reserve(...)
@@ -8,37 +8,37 @@ orders -> notifications.send(...)
 orders -> analytics.track(...)
 ```
 
-Cách gọi đồng bộ này có thể đúng khi phía gọi **cần kết quả tức thì**. Nhưng nếu `orders` chỉ muốn thông báo rằng một yêu cầu đặt hàng đã được tiếp nhận, việc biết trực tiếp các implementation của `inventory`, `notifications` và `analytics` khiến module đặt hàng bị gắn vào những phần không thuộc trách nhiệm của nó.
+This synchronous call pattern can be right when the caller **needs an immediate result**. Yet if `orders` merely wants to announce that an order request was accepted, knowing the concrete implementations of `inventory`, `notifications`, and `analytics` directly couples the orders module to responsibilities that are not its own.
 
-**Spring Modulith** hỗ trợ thiết kế theo module và giao tiếp bằng **sự kiện nghiệp vụ**. Producer công bố điều đã xảy ra; các consumer đăng ký phản ứng qua hợp đồng sự kiện được công bố. Nhờ đó, producer không cần biết consumer cụ thể, đồng thời Spring Modulith giúp kiểm tra **chiều dependency**, ranh giới public/internal API, kiểm thử module và luồng sự kiện.
+**Spring Modulith** supports modular design and communication via **business events**. A producer announces what happened; consumers subscribe to react through a published event contract. As a result, producers do not need to know specific consumers, while Spring Modulith verifies **dependency direction**, public/internal API boundaries, module tests, and event flows.
 
-Tuy nhiên, **dùng event không tự xóa coupling, không tự làm xử lý bất đồng bộ, không tự bảo đảm delivery hay “exactly once”**. Những vấn đề về transaction, retry, idempotency, quan sát trạng thái và kiểm thử hồi quy vẫn phải được giải quyết rõ ràng.
+However, **using events does not automatically eliminate coupling, make processing asynchronous, or guarantee delivery or "exactly once" semantics**. Transactions, retries, idempotency, state observability, and regression testing still require explicit design.
 
-Bài thuộc chương **Module boundaries** của **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là thay giao tiếp gọi trực tiếp bằng event khi hợp lý, kiểm chứng ranh giới với `ApplicationModules.verify()`, viết `@ApplicationModuleTest` và kiểm thử sự kiện, cơ sở dữ liệu, tích hợp, rồi đưa các phép kiểm tra vào **CI quality gate** để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Module boundaries** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The focus is replacing direct calls with events when appropriate, verifying boundaries with `ApplicationModules.verify()`, writing `@ApplicationModuleTest` and event, database, and integration tests, and putting checks into a **CI quality gate** to prevent invalid dependencies and regressions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt khi nào **gọi đồng bộ qua public API** hợp lý và khi nào nên cân nhắc **publish sự kiện nghiệp vụ**.
-2. Chuyển một liên kết producer → consumer trực tiếp thành giao tiếp dựa trên **event contract** mà vẫn giữ ranh giới module rõ ràng.
-3. Đọc đúng chiều **type/module dependency** so với chiều **thông tin lúc runtime**.
-4. Dùng `@NamedInterface` và `@ApplicationModule(allowedDependencies = ...)` để công bố event và giới hạn dependency phía consumer.
-5. Viết `ApplicationModules.of(...).verify()` để chặn truy cập implementation package, dependency ngoài policy và vòng module.
-6. Dùng `@ApplicationModuleTest` cùng `PublishedEvents` để chứng minh producer phát đúng loại và payload của sự kiện.
-7. Viết consumer module test để chứng minh **kết quả xử lý** mà không cần khởi chạy producer thật.
-8. Giải thích sự khác nhau giữa `@EventListener`, `@TransactionalEventListener` và `@ApplicationModuleListener`, đặc biệt về commit và async.
-9. Xác định rủi ro về mất sự kiện, xử lý lặp, thứ tự, idempotency và eventual consistency.
-10. Xây dựng ma trận test và CI quality gate cho các hợp đồng kiến trúc, event, database và tích hợp.
+1. Distinguish when a **synchronous call via public API** is appropriate versus when to consider **publishing a business event**.
+2. Convert a direct producer → consumer link into **event contract** communication while preserving crisp module boundaries.
+3. Read **type/module dependency direction** accurately compared to **runtime information flow**.
+4. Use `@NamedInterface` and `@ApplicationModule(allowedDependencies = ...)` to expose events and restrict consumer dependencies.
+5. Write `ApplicationModules.of(...).verify()` to block implementation-package access, out-of-policy dependencies, and module cycles.
+6. Use `@ApplicationModuleTest` with `PublishedEvents` to prove the producer emits the right event type and payload.
+7. Write consumer module tests proving **handling outcomes** without needing to run the real producer.
+8. Explain the differences among `@EventListener`, `@TransactionalEventListener`, and `@ApplicationModuleListener`, particularly around commits and async execution.
+9. Identify risks around lost events, duplicate handling, ordering, idempotency, and eventual consistency.
+10. Build a test matrix and CI quality gate for architectural, event, database, and integration contracts.
 
-## 2. Giao tiếp gọi trực tiếp có vấn đề gì?
+## 2. What Is Wrong with Direct Calls?
 
-Giả sử `orders` tiếp nhận yêu cầu đặt hàng và chủ động gọi hai module khác:
+Suppose `orders` accepts an order request and proactively calls two other modules:
 
 ```java
 package com.acme.shop.orders;
 
-// MẪU CỐ TÌNH COUPLING, không phải thiết kế đề xuất.
+// INTENTIONALLY COUPLED pattern, not a recommended design.
 import com.acme.shop.inventory.internal.InventoryReservationService;
 import com.acme.shop.notifications.internal.EmailSender;
 import java.util.UUID;
@@ -62,17 +62,17 @@ class CoupledOrderService {
 }
 ```
 
-Trong ví dụ giả định, các type `InventoryReservationService` và `EmailSender` nằm trong package `internal` của module đích. Chúng được giả định là Java `public` để ví dụ có thể biên dịch, nhưng **không phải public module API**.
+In this hypothetical example, `InventoryReservationService` and `EmailSender` reside in the `internal` packages of their target modules. They are assumed Java `public` so the example compiles, yet they are **not public module APIs**.
 
-Có ít nhất ba vấn đề:
+There are at least three problems:
 
-- **Sai ranh giới:** `orders` truy cập implementation nội bộ của `inventory` và `notifications`.
-- **Coupling về hành vi:** việc tiếp nhận đơn có thể phụ thuộc vào email hoặc việc đặt giữ hàng, kể cả khi nghiệp vụ không cần hoàn tất chúng trước khi trả phản hồi.
-- **Khó tiến hóa:** muốn đổi cách thông báo hoặc thêm analytics, đội phát triển phải sửa producer `orders`.
+- **Broken boundaries:** `orders` accesses internal implementations of `inventory` and `notifications`.
+- **Behavioral coupling:** accepting an order may depend on email delivery or inventory reservation even when the business does not need them completed before returning a response.
+- **Hard to evolve:** to change notifications or add analytics, developers must modify the `orders` producer.
 
-### 2.1. Không phải mọi lời gọi trực tiếp đều sai
+### 2.1. Not Every Direct Call Is Wrong
 
-Nếu nghiệp vụ quy định **không được xác nhận đơn khi chưa biết kho có đủ hàng**, `orders` có thể cần một **public API đồng bộ của `inventory`** để hỏi kết quả ngay. Ví dụ:
+If business rules dictate **an order must never be confirmed before verifying warehouse availability**, `orders` may need a **synchronous public API on `inventory`** to query immediately. For example:
 
 ```java
 package com.acme.shop.inventory;
@@ -84,42 +84,42 @@ public interface AvailabilityQuery {
 }
 ```
 
-Gọi `AvailabilityQuery` qua public API, có chiều phụ thuộc hợp lệ, **không phải một anti-pattern chỉ vì nó đồng bộ**.
+Calling `AvailabilityQuery` through a public API with a valid dependency direction is **not an anti-pattern merely because it is synchronous**.
 
-Điều cần xem xét là **mối quan hệ thời gian và trách nhiệm**:
+What matters is **timing and responsibility**:
 
-- Producer có bắt buộc phải đợi consumer trả lời để đưa ra quyết định hiện tại không?
-- Consumer phản ứng với một sự kiện đã xảy ra hay thực hiện một lệnh mà producer đang chờ?
-- Nếu consumer tạm lỗi, nghiệp vụ có cho phép trạng thái `PENDING` và xử lý lại không?
-- Nếu tác dụng phụ hoàn tất muộn, người dùng sẽ quan sát kết quả qua kênh nào?
+- Must the producer wait for the consumer's reply to make its immediate decision?
+- Is the consumer reacting to a past fact or executing a command the producer is waiting on?
+- If the consumer temporarily fails, does the domain allow a `PENDING` status and retry?
+- If a side effect finishes later, through which channel will users observe the outcome?
 
-Event thường phù hợp với **thông báo về một sự kiện đã xảy ra**, không phải một cách che giấu lời gọi RPC bắt buộc trả kết quả tức thời.
+Events generally fit **announcing something that happened**, not disguising an RPC call that demands an immediate answer.
 
-## 3. So sánh direct call và event-based collaboration
+## 3. Comparing Direct Calls and Event-Based Collaboration
 
-| Khía cạnh | Gọi trực tiếp qua API | Publish sự kiện và listener |
+| Aspect | Direct Call via API | Event Publishing and Listeners |
 |---|---|---|
-| Quan hệ producer–consumer | Caller biết một API cần gọi | Producer biết hợp đồng event, không cần biết listener cụ thể |
-| Chiều dependency | Caller → module cung cấp API | Consumer → module công bố event type, khi event thuộc producer |
-| Kết quả tức thì | Dễ diễn đạt qua return/exception | Không mặc định có kết quả trả về cho producer |
-| Độ trễ phản ứng | Thường thuộc cùng call chain | Có thể đồng bộ hoặc bất đồng bộ tùy cơ chế |
-| Lỗi consumer | Có thể ảnh hưởng trực tiếp call chain | Phụ thuộc listener type, transaction, retry và dispatch |
-| Mở rộng số consumer | Producer có thể phải gọi thêm API | Có thể thêm consumer mà không sửa producer nếu hợp đồng phù hợp |
-| Tính nhất quán | Có thể phối hợp đồng bộ trong một transaction khi phù hợp | Có thể eventual consistency; cần xử lý thời điểm commit |
-| Kiểm thử | Unit/module test caller + integration | Producer event test + consumer test + transaction/integration |
-| Rủi ro chính | Coupling, latency, lỗi dây chuyền | Contract drift, duplication, ordering, stale state và delivery |
+| Producer–consumer relationship | Caller knows an API to invoke | Producer knows the event contract, not specific listeners |
+| Dependency direction | Caller → API-providing module | Consumer → module exposing event type (when owned by producer) |
+| Immediate result | Easily expressed via return/exception | No built-in return value back to producer |
+| Response latency | Usually in the same call chain | Synchronous or asynchronous depending on mechanism |
+| Consumer failure | Can directly affect call chain | Depends on listener type, transaction, retry, and dispatch |
+| Adding new consumers | Producer may have to call extra APIs | Consumers can be added without modifying producer if contract fits |
+| Consistency | Can coordinate synchronously in one transaction when appropriate | Potentially eventual consistency; must manage commit timing |
+| Testing | Caller unit/module tests + integration | Producer event tests + consumer tests + transaction/integration |
+| Key risks | Coupling, latency, cascading failures | Contract drift, duplication, ordering, stale state, and delivery |
 
-**Điểm cốt lõi:** event là một **lựa chọn thiết kế giao tiếp**. Nó giảm dependency trực tiếp từ producer tới implementation consumer, nhưng không biến mọi tương tác thành độc lập hoàn toàn.
+**Core point:** events are a **communication design choice**. They reduce direct dependencies from producer to consumer implementations, yet do not make every interaction completely independent.
 
-## 4. Ví dụ xuyên suốt: orders và inventory
+## 4. Running Example: orders and inventory
 
-Ta xây ứng dụng Spring Boot với:
+Let us build a Spring Boot application with:
 
-- `orders`: tiếp nhận yêu cầu đặt hàng và phát `OrderSubmitted`.
-- `inventory`: nhận event, ghi nhận rằng có yêu cầu xử lý tồn kho.
-- `notifications`: có thể được bổ sung về sau như một consumer khác của cùng hợp đồng.
+- `orders`: accepts order requests and emits `OrderSubmitted`.
+- `inventory`: receives the event and records that an inventory action was requested.
+- `notifications`: can be added later as another consumer of the same contract.
 
-Cấu trúc package:
+Package layout:
 
 ```text
 com.acme.shop
@@ -143,26 +143,26 @@ com.acme.shop
         └── OnOrderSubmitted.java
 ```
 
-Với cơ chế nhận diện **mặc định**, các package con trực tiếp dưới package gốc ứng dụng thường là application module. Nếu dự án thay đổi cách nhận diện module, phải kiểm tra mô hình thực tế do Spring Modulith tạo ra.
+Under **default** detection, direct subpackages under the application's root package are typically application modules. If a project customizes module detection, verify against the actual model produced by Spring Modulith.
 
-### 4.1. Đồ thị dependency sau khi thay direct call
+### 4.1. Dependency Graph After Replacing Direct Calls
 
 ```mermaid
 flowchart LR
-    Inventory["inventory"] -->|"tham chiếu Java event type"| Contract["orders::events"]
-    Notifications["notifications"] -->|"tham chiếu Java event type"| Contract
-    Orders["orders"] -.->|"publish event, không import consumer"| Contract
+    Inventory["inventory"] -->|"references Java event type"| Contract["orders::events"]
+    Notifications["notifications"] -->|"references Java event type"| Contract
+    Orders["orders"] -.->|"publishes event, imports no consumer"| Contract
 ```
 
-Mũi tên đặc biệt quan trọng:
+Especially important arrows:
 
-- `inventory` phụ thuộc vào **hợp đồng `orders::events`** vì listener dùng `OrderSubmitted` làm parameter.
-- `notifications` cũng có thể dùng contract đó.
-- `orders` không phải import `inventory.internal.OnOrderSubmitted` hoặc `notifications.internal.EmailSender`.
+- `inventory` depends on **contract `orders::events`** because its listener takes `OrderSubmitted` as a parameter.
+- `notifications` can likewise consume that contract.
+- `orders` never has to import `inventory.internal.OnOrderSubmitted` or `notifications.internal.EmailSender`.
 
-Trong mô hình mặc định này, event type được **sở hữu bởi module phát sự kiện**. Nếu event được đưa vào một module hợp đồng trung lập, đồ thị dependency sẽ khác; cần kiểm chứng theo cấu trúc được chọn.
+In this default model, the event type is **owned by the publishing module**. If events are placed in a neutral contract module, the dependency graph shifts; verify according to the chosen structure.
 
-### 4.2. Chiều runtime khác chiều dependency
+### 4.2. Runtime Direction Differs from Dependency Direction
 
 ```mermaid
 sequenceDiagram
@@ -179,15 +179,15 @@ sequenceDiagram
     Orders-->>Client: orderId
 ```
 
-**Luồng dữ liệu runtime** đi từ orders tới inventory/notifications. **Type dependency** trong mã consumer lại đi về phía contract do orders công bố.
+**Runtime data flow** goes from orders to inventory/notifications. **Type dependencies** in consumer code point back toward the contract published by orders.
 
-Đó là lý do việc đổi từ gọi service trực tiếp sang event **có thể đảo chiều dependency về mặt type**. Cần vẽ cả hai đồ thị khi review kiến trúc.
+That is why switching from direct service calls to events **can invert type-level dependency direction**. Draw both graphs during architectural reviews.
 
-## 5. Hợp đồng event phải diễn tả nghiệp vụ rõ ràng
+## 5. Event Contracts Must Express Business Meaning Clearly
 
-Một event tốt mô tả **một sự kiện có ý nghĩa đã xảy ra**, không chỉ là một tên method khác được đóng gói.
+A good event describes **a meaningful fact that occurred**, not simply a wrapped method name.
 
-Trong demo, tên `OrderSubmitted` được hiểu là “đã chấp nhận một yêu cầu đặt hàng hợp lệ ở cấp input”. Ta cố ý **không** nói đơn hàng đã lưu database hoặc đã đặt giữ kho thành công vì mã ví dụ chưa có bước đó.
+In the demo, `OrderSubmitted` means "an order request passed input validation." We intentionally **do not** claim the order was saved to a database or inventory was reserved, because the demo code has no such steps yet.
 
 File `orders/events/OrderSubmitted.java`:
 
@@ -203,42 +203,42 @@ public record OrderSubmitted(
 ) {}
 ```
 
-### 5.1. Event payload là một hợp đồng công khai
+### 5.1. Event Payloads Are Public Contracts
 
-| Thành phần | Ý nghĩa theo ví dụ | Cần làm rõ khi dùng production |
+| Element | Meaning in Example | Must Be Clarified for Production |
 |---|---|---|
-| `orderId` | ID của yêu cầu được tiếp nhận | Là ID bền vững hay ID tạm? Có dùng làm khóa idempotency không? |
-| `productId` | Định danh sản phẩm | Có đủ để consumer lấy dữ liệu cần thiết mà không đọc bảng nội bộ không? |
-| `quantity` | Số lượng khách yêu cầu | Đơn vị đo, điều kiện hợp lệ và cách xử lý nhiều dòng hàng |
-| Tên `OrderSubmitted` | Yêu cầu đã được tiếp nhận | Đã commit trong DB hay chỉ vượt kiểm tra input? |
-| Thời điểm phát | Do producer quyết định | Trước commit, trong transaction hay sau commit? |
-| Xử lý lại | Do hệ thống và consumer quyết định | Idempotency, retry, ordering và lỗi ngoại vi |
+| `orderId` | Accepted request ID | Is it a persistent ID or transient ID? Used as idempotency key? |
+| `productId` | Product identifier | Enough for consumers to fetch needed data without reading internal tables? |
+| `quantity` | Requested quantity | Unit of measure, validity rules, and multi-line order handling |
+| Name `OrderSubmitted` | Request was accepted | Committed in DB or merely passed input validation? |
+| Emission timing | Decided by producer | Before commit, inside transaction, or after commit? |
+| Reprocessing | Decided by system and consumers | Idempotency, retries, ordering, and external errors |
 
-Không nên đặt tên `OrderCompleted` nếu lúc publish đơn hàng vẫn chưa qua các bước mà nghiệp vụ gọi là “completed”.
+Never name an event `OrderCompleted` if at publish time the order has not yet gone through the steps the business calls "completed."
 
-### 5.2. Event không phải command ngầm
+### 5.2. Events Are Not Disguised Commands
 
-So sánh hai câu:
+Compare two statements:
 
-- **Command:** “Hãy giữ 2 sản phẩm cho đơn A và báo ngay có thành công không”.
-- **Event:** “Yêu cầu đặt hàng A với 2 sản phẩm đã được tiếp nhận”.
+- **Command:** "Reserve 2 units for order A and tell me immediately if it succeeded."
+- **Event:** "Order request A for 2 units was accepted."
 
-Command nhấn mạnh **hành động cần thực hiện** và thường có người chịu trách nhiệm xử lý. Event nhấn mạnh **sự kiện đã xảy ra**, có thể có nhiều subscriber.
+Commands emphasize **work to be done** and usually target an executor. Events emphasize **something that happened** and may have multiple subscribers.
 
-Nếu producer publish một “event” nhưng chờ listener thực thi đồng bộ và trả lời trước khi tiếp tục, đó có thể là **RPC trá hình**. Không phải lúc nào điều đó sai về mặt kỹ thuật, nhưng nó làm mất một phần lợi ích decoupling và cần ghi rõ ngữ nghĩa lỗi/timeout.
+If a producer publishes an "event" yet waits synchronously for a listener to run and answer before continuing, it may be **RPC in disguise**. That is not always technically wrong, yet it sacrifices part of the decoupling benefit and requires explicit error/timeout semantics.
 
-## 6. Công bố event contract bằng @NamedInterface
+## 6. Exposing the Event Contract with @NamedInterface
 
-Với Spring Modulith, package `orders.events` là package con của application module `orders`. Trong mô hình mặc định, package con không tự là API công khai cho module khác.
+In Spring Modulith, `orders.events` is a subpackage of application module `orders`. Under the default model, subpackages are not automatically public API for other modules.
 
-Đặt file `orders/events/package-info.java`:
+Add `orders/events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ```
 
-Sau đó module inventory có thể phụ thuộc có chủ đích vào `orders::events` thay vì toàn bộ implementation `orders`.
+Then the inventory module can intentionally depend on `orders::events` rather than all of `orders`'s implementation.
 
 File `inventory/package-info.java`:
 
@@ -249,7 +249,7 @@ File `inventory/package-info.java`:
 package com.acme.shop.inventory;
 ```
 
-Nếu có notifications:
+If notifications exists:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -258,33 +258,33 @@ Nếu có notifications:
 package com.acme.shop.notifications;
 ```
 
-Cú pháp `orders::events` gồm **tên application module** và **tên named interface** được công bố. Nó không phải tên một Spring bean và không có tác dụng tự đăng ký event listener.
+The `orders::events` syntax comprises the **application module name** and the exposed **named interface name**. It is not a Spring bean name and does not register event listeners.
 
-### 6.1. Hai điều kiện độc lập để dependency hợp lệ
+### 6.1. Two Independent Conditions for a Valid Dependency
 
-Muốn inventory import `OrderSubmitted`:
+For inventory to import `OrderSubmitted`:
 
-1. Type thuộc **giao diện module được công bố**, ở đây là `orders::events`.
-2. Module nguồn `inventory` được phép phụ thuộc vào giao diện đó theo `allowedDependencies`.
+1. The type belongs to an **exposed module interface**, here `orders::events`.
+2. Source module `inventory` is permitted to depend on that interface via `allowedDependencies`.
 
-Ngược lại:
+Conversely:
 
 ```java
-// Sai vì nằm ngoài giao diện orders::events được cho phép:
+// Invalid because it lies outside the permitted orders::events interface:
 import com.acme.shop.orders.internal.OrderRepository;
 ```
 
-Ngay cả khi `OrderRepository` là Java `public`, nó không tự trở thành public module API. `allowedDependencies = "orders::events"` càng không cấp quyền dùng implementation nội bộ.
+Even if `OrderRepository` is Java `public`, it does not automatically become public module API. `allowedDependencies = "orders::events"` certainly grants no permission to use internal implementations.
 
-### 6.2. Không mở rộng API chỉ để verification xanh
+### 6.2. Do Not Widen APIs Just to Make Verification Pass
 
-Một cách sửa sai là chuyển toàn bộ repository/entity của orders vào `orders.events` hoặc gắn `@NamedInterface` cho package `orders.internal`. Điều này có thể làm test kiến trúc bớt báo lỗi nhưng khiến consumer phụ thuộc vào chi tiết lưu trữ.
+A bad fix is moving all of orders's repositories/entities into `orders.events` or putting `@NamedInterface` on `orders.internal`. That can silence architecture test errors while coupling consumers to storage details.
 
-**Chỉ công bố những type thực sự là hợp đồng lâu dài.** Khi consumer cần dữ liệu khác, đánh giá ý nghĩa nghiệp vụ và bổ sung payload/API phù hợp thay vì mở implementation package.
+**Expose only types that are truly long-lived contracts.** When a consumer needs additional data, evaluate business semantics and update payloads/APIs properly instead of opening implementation packages.
 
-## 7. Viết producer không biết consumer
+## 7. Writing a Producer That Knows Nothing About Consumers
 
-Trong phần demo chưa có database, `OrderSubmission` chỉ xác thực input rồi publish event.
+In the database-free demo, `OrderSubmission` simply validates input and publishes an event.
 
 File `orders/OrderSubmission.java`:
 
@@ -323,28 +323,28 @@ public class OrderSubmission {
 }
 ```
 
-Các quan hệ trong mã:
+Relationships in this code:
 
-- `OrderSubmission` phụ thuộc `OrderSubmitted` do **chính orders sở hữu**.
-- `ApplicationEventPublisher` thuộc Spring Framework.
-- **Không có dependency Java** từ `orders` tới `inventory` hoặc `notifications`.
-- Producer không quyết định tên class listener hoặc cách consumer lưu dữ liệu.
+- `OrderSubmission` depends on `OrderSubmitted` owned by **orders itself**.
+- `ApplicationEventPublisher` belongs to Spring Framework.
+- **No Java dependency** exists from `orders` to `inventory` or `notifications`.
+- The producer dictates neither listener class names nor how consumers store data.
 
-Điều này làm giảm lý do phải sửa orders khi có consumer mới chỉ cần nhận cùng hợp đồng sự kiện.
+This reduces reasons to modify orders whenever a new consumer wants to react to the same event contract.
 
-### 7.1. Một cảnh báo về ý nghĩa kết quả
+### 7.1. A Warning on Result Semantics
 
-Method `submit(...)` trả `orderId` sau khi gọi `publishEvent(...)`. Trong ví dụ:
+`submit(...)` returns `orderId` after calling `publishEvent(...)`. In this example:
 
-- ID đã được tạo trong bộ nhớ.
-- Event đã được gửi tới cơ chế Spring Events trong context hiện tại.
-- **Không có repository nào được gọi** và không có transaction lưu đơn.
+- The ID was generated in memory.
+- The event was handed to Spring Events in the current context.
+- **No repository was called** and no transaction persisted an order.
 
-Vì vậy bài test chỉ có thể kết luận **đầu vào được kiểm tra và event được publish**. Không nên ghi rằng “đơn đã lưu thành công” hoặc “kho đã giữ xong” khi mã chưa làm những việc đó.
+Tests can therefore conclude only that **inputs were validated and an event was published**. Never write "the order saved successfully" or "stock was reserved" when the code has not done so.
 
-## 8. Consumer nhận event qua hợp đồng công khai
+## 8. Consumer Receives Events via Public Contract
 
-Định nghĩa một API nhỏ để test quan sát kết quả của module inventory.
+Define a small API for tests to observe inventory module outcomes.
 
 File `inventory/ReservationStatus.java`:
 
@@ -358,7 +358,7 @@ public interface ReservationStatus {
 }
 ```
 
-Implementation in-memory, file `inventory/internal/ReservationProjection.java`:
+In-memory implementation, file `inventory/internal/ReservationProjection.java`:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -411,31 +411,31 @@ class OnOrderSubmitted {
 }
 ```
 
-**Lưu ý:** `ReservationProjection` chỉ ghi nhận ID trong bộ nhớ JVM, không thực hiện reservation hàng tồn thực tế. `Set` tránh ghi ID hai lần trong cùng instance nhưng **không chứng minh idempotency bền vững**, xử lý nhiều tiến trình, concurrency database hoặc khả năng phục hồi sau restart.
+**Note:** `ReservationProjection` only records IDs in JVM memory; it performs no real inventory reservation. A `Set` avoids recording an ID twice within one instance, yet **does not prove durable idempotency**, multi-process handling, database concurrency, or restart recovery.
 
-### 8.1. Producer không phụ thuộc consumer; consumer vẫn phụ thuộc contract
+### 8.1. Producer Does Not Depend on Consumers; Consumers Still Depend on the Contract
 
-`OnOrderSubmitted` import `orders.events.OrderSubmitted`. Đây là một type dependency **inventory → orders::events** được định nghĩa và cho phép.
+`OnOrderSubmitted` imports `orders.events.OrderSubmitted`. That is an explicit, permitted `inventory → orders::events` type dependency.
 
-Việc dùng event chuyển một phần coupling thành **contract coupling**:
+Using events converts part of the coupling into **contract coupling**:
 
-- Nếu xóa hoặc đổi kiểu `quantity`, consumer có thể bị ảnh hưởng khi compile.
-- Nếu đổi **ý nghĩa** của `quantity` nhưng vẫn giữ kiểu `int`, compile có thể xanh mà hành vi sai.
-- Nếu đổi tên hoặc ngữ nghĩa event, nhiều consumer có thể phải cập nhật.
+- Removing or changing `quantity`'s type can break consumer compilation.
+- Changing the **meaning** of `quantity` while keeping `int` can compile cleanly yet break behavior.
+- Renaming or altering event semantics can require updating multiple consumers.
 
-Do đó event contract cần được thiết kế, version hóa/thay đổi có kiểm soát và có test phù hợp.
+Hence event contracts need intentional design, controlled versioning/evolution, and appropriate tests.
 
-## 9. @EventListener có mặc định bất đồng bộ không?
+## 9. Is @EventListener Asynchronous by Default?
 
-**Không.** `@EventListener` của Spring Framework với event multicaster mặc định thường được gọi **đồng bộ** trong cùng call chain của `publishEvent(...)`. Nếu listener ném ngoại lệ, ngoại lệ có thể lan tới producer và tác động transaction đang mở.
+**No.** Spring Framework's `@EventListener` with the default event multicaster is typically invoked **synchronously** within the `publishEvent(...)` call chain. If a listener throws an exception, it can propagate to the producer and affect an open transaction.
 
-Vì vậy chuyển code từ:
+So changing code from:
 
 ```java
 inventory.reserve(orderId, productId, quantity);
 ```
 
-sang:
+to:
 
 ```java
 events.publishEvent(new OrderSubmitted(
@@ -443,30 +443,30 @@ events.publishEvent(new OrderSubmitted(
 ));
 ```
 
-**không tự bảo đảm** rằng producer trả về nhanh hơn hay không bị lỗi consumer ảnh hưởng. Những kết luận này phụ thuộc vào cách event multicaster/listener được cấu hình và transaction.
+**does not automatically guarantee** that the producer returns faster or is insulated from consumer errors. Those properties depend on event multicaster/listener configuration and transaction boundaries.
 
-### 9.1. Bốn trường hợp cần phân biệt
+### 9.1. Four Cases to Distinguish
 
-| Cơ chế | Thời điểm chính | Đặc điểm kiểm thử |
+| Mechanism | Primary Timing | Testing Characteristic |
 |---|---|---|
-| `@EventListener`, multicaster đồng bộ mặc định | Xử lý ngay lúc publish | Có thể assert kết quả consumer ngay sau publish trong cùng context |
-| `@EventListener` + async multicaster hoặc `@Async` phù hợp | Xử lý trên luồng khác | Phải chờ kết quả quan sát được; xử lý lỗi khác đồng bộ |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Sau khi transaction liên quan commit | Producer cần có transaction phù hợp, trừ khi cấu hình fallback |
-| `@ApplicationModuleListener` | Mẫu listener Spring Modulith cho xử lý sau commit/bất đồng bộ và transaction thích hợp | Cần setup producer transaction, cơ chế retry/idempotency và test async |
+| `@EventListener`, default synchronous multicaster | Handled immediately at publish time | Can assert consumer outcome right after publish in same context |
+| `@EventListener` + async multicaster or appropriate `@Async` | Handled on another thread | Must wait for observable outcome; error handling differs from sync |
+| `@TransactionalEventListener(AFTER_COMMIT)` | After associated transaction commits | Producer needs an active transaction unless fallback configured |
+| `@ApplicationModuleListener` | Spring Modulith listener pattern for after-commit/async & transactional handling | Requires producer transaction, retry/idempotency setup, and async tests |
 
-Bảng mô tả hành vi thông thường; hãy kiểm tra **phiên bản Spring/Spring Modulith và cấu hình event infrastructure** trong dự án thực tế.
+This table summarizes typical behavior; check your project's **actual Spring/Spring Modulith version and event infrastructure configuration**.
 
-### 9.2. Khi nào nên giữ listener đồng bộ?
+### 9.2. When Should Listeners Stay Synchronous?
 
-Một listener đồng bộ có thể phù hợp với phản ứng nhỏ, rẻ, không có tác dụng phụ xa và khi producer **chấp nhận** hậu quả lỗi listener trong cùng call chain.
+A synchronous listener can fit small, cheap reactions without remote side effects when the producer **accepts** listener failure semantics in the same call chain.
 
-Nhưng nếu consumer làm HTTP call chậm, gửi email, truy cập hệ thống ngoài hoặc cần retry tách biệt, thực hiện đồng bộ trong transaction của producer có thể tạo coupling runtime và latency không mong muốn.
+However, if a consumer makes slow HTTP calls, sends emails, touches external systems, or needs isolated retries, running synchronously inside the producer's transaction creates unwanted runtime coupling and latency.
 
-**Không chọn sync/async chỉ dựa vào annotation.** Hãy bắt đầu từ hợp đồng độ trễ, nhất quán, mức độ quan trọng của tác dụng phụ và cách xử lý lỗi.
+**Never choose sync vs. async from annotations alone.** Start from latency contracts, consistency needs, side-effect criticality, and failure handling.
 
-## 10. Kiểm chứng architecture sau khi chuyển sang event
+## 10. Verifying Architecture After Switching to Events
 
-Tạo architecture test trong package gốc `com.acme.shop`:
+Create an architecture test in root package `com.acme.shop`:
 
 ```java
 package com.acme.shop;
@@ -483,47 +483,47 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` dựng mô hình application module. `verify()` kiểm tra những quy tắc mà Spring Modulith hỗ trợ, điển hình:
+`ApplicationModules.of(ShopApplication.class)` constructs the module model. `verify()` enforces rules supported by Spring Modulith, typically:
 
-- Không có **module dependency cycle**.
-- Không dùng type thuộc **implementation/internal package** của module khác.
-- Tuân thủ `allowedDependencies` và các giới hạn API được công bố.
+- No **module dependency cycles**.
+- No usage of types in another module's **implementation/internal package**.
+- Adherence to `allowedDependencies` and published API limits.
 
-Trong thiết kế ví dụ:
+In our example design:
 
-- `orders` không import `inventory.internal.*`.
-- `inventory` chỉ dùng `orders::events`.
-- `notifications` (nếu có) cũng chỉ dùng `orders::events`.
-- Không xuất hiện vòng orders ↔ inventory do dependency type ngoài contract.
+- `orders` does not import `inventory.internal.*`.
+- `inventory` uses only `orders::events`.
+- `notifications` (if present) likewise uses only `orders::events`.
+- No orders ↔ inventory cycle arises from out-of-contract type dependencies.
 
-### 10.1. Cách kiểm tra event refactor thật sự làm yếu coupling trực tiếp
+### 10.1. How to Verify the Event Refactor Truly Weakened Direct Coupling
 
-Một phép thử trong nhánh thực hành:
+A check on a practice branch:
 
-1. Tạo một interface `public` ở `inventory.internal`, ví dụ `LegacyInventoryReservation`.
-2. Cho `orders` dùng type này trong một field/constructor parameter thật (không chỉ thêm import thừa).
-3. Chạy `ModuleArchitectureTests`; mong đợi architecture verification báo vi phạm ranh giới.
-4. Xóa phụ thuộc nội bộ, chỉ publish `OrderSubmitted`.
-5. Chạy lại architecture test và xác nhận đạt.
+1. Create a `public` interface in `inventory.internal`, e.g., `LegacyInventoryReservation`.
+2. Make `orders` reference that type in a real field/constructor parameter (not just an unused import).
+3. Run `ModuleArchitectureTests`; expect architecture verification to report a boundary violation.
+4. Remove the internal dependency and publish only `OrderSubmitted`.
+5. Re-run the architecture test and confirm it passes.
 
-Việc mã Java có thể biên dịch không đủ để kết luận hợp lệ vì type `public` trong `internal` vẫn là API nội bộ ở cấp application module.
+Compiling cleanly in Java is insufficient to declare validity because a `public` type in `internal` remains internal at the application module level.
 
-### 10.2. Đừng hiểu verify() xanh là toàn bộ event hoạt động
+### 10.2. Do Not Treat a Green verify() as Proof That All Events Work
 
-`verify()` không tự kiểm tra:
+`verify()` does not automatically check whether:
 
-- Sự kiện có được publish khi input hợp lệ không.
-- Payload có đúng `orderId/productId/quantity` không.
-- Consumer có được nạp trong runtime context không.
-- Consumer có xử lý event và lưu database thành công không.
-- After-commit listener có chạy sau transaction phù hợp không.
-- Retry/idempotency có bảo đảm tác dụng nghiệp vụ như yêu cầu không.
+- Events are published on valid inputs.
+- Payloads carry the right `orderId/productId/quantity`.
+- Consumers are loaded in the runtime context.
+- Consumers process events and persist to the database properly.
+- After-commit listeners fire after the right transaction.
+- Retries/idempotency enforce required business side effects.
 
-Những câu hỏi này cần **test hành vi và tích hợp** riêng. Architecture test là lớp bảo vệ cấu trúc, không phải bằng chứng bao trùm mọi hợp đồng runtime.
+Those questions require dedicated **behavioral and integration tests**. Architecture tests guard structure; they are not blanket proof of every runtime contract.
 
-## 11. Kiểm thử producer bằng @ApplicationModuleTest và PublishedEvents
+## 11. Testing the Producer with @ApplicationModuleTest and PublishedEvents
 
-Ở `@ApplicationModuleTest` chế độ `STANDALONE`, Spring TestContext tập trung vào module được kiểm thử. Vì `orders` không cần biết inventory hay notifications, producer test có thể chạy mà không nạp các consumer.
+In `@ApplicationModuleTest` `STANDALONE` mode, Spring TestContext focuses on the module under test. Because `orders` needs no knowledge of inventory or notifications, producer tests run without loading consumers.
 
 File `orders/OrderSubmissionModuleTests.java`:
 
@@ -585,30 +585,30 @@ class OrderSubmissionModuleTests {
 }
 ```
 
-### 11.1. Test này chứng minh điều gì?
+### 11.1. What Does This Test Prove?
 
-- Input hợp lệ khiến `OrderSubmission` publish đúng **một** `OrderSubmitted`.
-- Event mang đúng ID, product và quantity.
-- Input không hợp lệ bị từ chối và không publish.
-- Bean `OrderSubmission` hoạt động trong Spring TestContext của module orders.
+- Valid input causes `OrderSubmission` to publish exactly **one** `OrderSubmitted`.
+- The event carries the expected ID, product, and quantity.
+- Invalid inputs are rejected without publishing.
+- The `OrderSubmission` bean works inside orders's Spring TestContext.
 
-### 11.2. Test này không chứng minh điều gì?
+### 11.2. What Does This Test Not Prove?
 
-- `inventory` đã nhận hoặc xử lý event.
-- `notifications` gửi email thành công.
-- Bản ghi đơn được lưu/commit.
-- Event sẽ được phát lại nếu consumer lỗi.
-- Cơ sở dữ liệu hay broker đã bảo đảm delivery.
+- Whether `inventory` received or processed the event.
+- Whether `notifications` sent an email successfully.
+- Whether an order record was saved/committed.
+- Whether the event will be replayed if a consumer fails.
+- Whether a database or broker guarantees delivery.
 
-`PublishedEvents` là bằng chứng **producer đã phát**, không phải bằng chứng **consumer đã xử lý**. Phân biệt này đặc biệt quan trọng khi dùng `@ApplicationModuleListener` hoặc listener async.
+`PublishedEvents` is evidence that **the producer emitted**, not that **the consumer handled**. This distinction is especially critical with `@ApplicationModuleListener` or async listeners.
 
-### 11.3. Đừng chỉ assert event tồn tại
+### 11.3. Never Assert Only Event Presence
 
-Một test chỉ kiểm tra “có một event cùng loại” có thể bỏ sót event phát hai lần hoặc sai `quantity`. Hãy assert **số lần, payload và trường hợp không được phát** theo hợp đồng nghiệp vụ.
+A test checking merely "an event of that type exists" can miss duplicate emissions or wrong `quantity` values. Assert **count, payload, and non-publication cases** per the business contract.
 
-## 12. Kiểm thử consumer độc lập với producer
+## 12. Testing Consumers Independently of Producers
 
-Module inventory có thể được kiểm tra bằng cách tự publish `OrderSubmitted` làm input. Nó không phải chạy `OrderSubmission.submit(...)` của orders để xác minh logic listener.
+The inventory module can be tested by publishing `OrderSubmitted` directly as input. It does not need to execute orders's `OrderSubmission.submit(...)` to verify listener logic.
 
 File `inventory/InventoryModuleTests.java`:
 
@@ -643,17 +643,17 @@ class InventoryModuleTests {
 }
 ```
 
-Điều kiện của ví dụ:
+Conditions of this example:
 
-- `@EventListener` được cấu hình đồng bộ mặc định.
-- `ReservationProjection` là Spring bean thuộc module inventory.
-- State chỉ nằm trong bộ nhớ; ID test mới cho mỗi case.
+- `@EventListener` uses default synchronous configuration.
+- `ReservationProjection` is a Spring bean in the inventory module.
+- State is in-memory only; fresh test IDs per case.
 
-Test này chứng minh **consumer phản ứng với một input event** theo assertion, không chứng minh producer phát đúng payload ở mọi nhánh. Producer test và consumer test là **hai phía của cùng một contract**.
+This test proves **the consumer reacts to an input event** as asserted, not that the producer emits valid payloads in every branch. Producer tests and consumer tests are **two halves of the same contract**.
 
-### 12.1. Kiểm tra trường hợp nhận lại event
+### 12.1. Testing Duplicate Event Delivery
 
-Nếu consumer ghi nhận ID vào `Set` in-memory, có thể thêm test cùng event hai lần:
+If the consumer records IDs in an in-memory `Set`, you might add a test publishing the same event twice:
 
 ```java
 @Test
@@ -670,15 +670,15 @@ void recordsDuplicateIdOnlyOnceInMemory() {
 }
 ```
 
-Đoạn test này **chỉ chứng minh có ID trong tập**, không chứng minh “đã xử lý đúng một lần”, vì API `ReservationStatus.recorded` không trả số lần tác dụng hoặc kết quả ghi bền vững. Muốn kiểm tra duplicate thật sự, cần thiết kế một **observable outcome** tốt hơn (ví dụ đếm reservation record trong database với khóa unique) và assert đúng kết quả.
+This snippet **only proves the ID is in the set**, not "processed exactly once," because `ReservationStatus.recorded` returns neither effect count nor durable persistence results. To test duplicates seriously, design a stronger **observable outcome** (for example counting reservation rows in a database with a unique constraint) and assert that exact outcome.
 
-Đó là ví dụ điển hình cho việc **assertion phải đủ mạnh để hỗ trợ kết luận**.
+That is a textbook example of **assertions needing to be strong enough to support the conclusion**.
 
-## 13. Khi chuyển sang @ApplicationModuleListener
+## 13. When Switching to @ApplicationModuleListener
 
-Một ứng dụng production có thể yêu cầu inventory chỉ bắt đầu xử lý sau khi dữ liệu orders đã commit. Spring Framework có `@TransactionalEventListener`; Spring Modulith cung cấp `@ApplicationModuleListener` để hỗ trợ mẫu listener của application module gắn với transaction và xử lý bất đồng bộ.
+A production application may require inventory to begin processing only after orders data commits. Spring Framework offers `@TransactionalEventListener`; Spring Modulith provides `@ApplicationModuleListener` to support application-module listener patterns tied to transactions and async execution.
 
-Minh họa consumer sau commit:
+Illustrative after-commit consumer:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -706,11 +706,11 @@ class InventoryAfterCommitListener {
 }
 ```
 
-**Đây là fragment kiến trúc:** `ReservationApplicationService` là collaborator nội bộ giả định phải được cài đặt và kiểm thử riêng. Không dùng cùng lúc listener `@EventListener` ở mục 8 và listener này để xử lý **cùng tác dụng nghiệp vụ** nếu không cố ý muốn tạo hai consumer.
+**This is an architectural fragment:** `ReservationApplicationService` is a hypothetical internal collaborator that must be implemented and tested separately. Do not keep both Section 8's `@EventListener` and this listener active for **the same business effect** unless you intentionally want two consumers.
 
-### 13.1. Producer cần transaction phù hợp
+### 13.1. Producers Need Matching Transactions
 
-Với listener kích hoạt theo pha after-commit, ví dụ service ghi dữ liệu thực tế:
+For after-commit listeners, consider a service that persists real data:
 
 ```java
 @Service
@@ -728,7 +728,7 @@ class PersistedOrderSubmission {
 
     @Transactional
     public UUID submit(UUID productId, int quantity) {
-        // Validate input và tạo order entity phù hợp với domain.
+        // Validate input and create a domain-appropriate order entity.
         Order order = Order.create(productId, quantity);
         orders.save(order);
 
@@ -741,68 +741,68 @@ class PersistedOrderSubmission {
 }
 ```
 
-Đây **không phải file có thể copy chạy độc lập**: `Order`, `OrderRepository`, import Spring/JPA và cấu hình database phải được xây dựng cho dự án cụ thể. Mục đích của fragment là làm rõ:
+This is **not a standalone copy-paste file**: `Order`, `OrderRepository`, Spring/JPA imports, and database configuration must be built for your specific project. The fragment aims to clarify:
 
-1. Producer lưu dữ liệu trong transaction.
-2. Producer publish event khi transaction vẫn đang hoạt động.
-3. Listener theo after-commit được kích hoạt theo **kết quả commit**, không giống listener đồng bộ chạy ngay.
-4. Consumer phải có transaction và chính sách retry/idempotency phù hợp.
+1. The producer persists data inside a transaction.
+2. The producer publishes the event while the transaction is active.
+3. After-commit listeners trigger on **commit outcome**, unlike synchronous listeners running immediately.
+4. Consumers must have their own transactions and retry/idempotency policies.
 
-Nếu dùng `@ApplicationModuleListener` với producer từ **mục 7** vốn không có transaction, đừng giả định listener sẽ hoạt động như `@EventListener`. Để dùng đúng ngữ nghĩa sau commit, cần thiết kế producer transaction thực.
+If you pair `@ApplicationModuleListener` with Section 7's non-transactional producer, do not assume the listener behaves like `@EventListener`. To leverage after-commit semantics properly, design real producer transactions.
 
-### 13.2. Ba trạng thái cần được quan sát tách biệt
+### 13.2. Three States to Observe Separately
 
 ```mermaid
 flowchart LR
-    P["Publisher gọi publishEvent"] --> C["Transaction của producer commit"]
-    C --> H["Consumer nhận và xử lý"]
-    H --> D["Dữ liệu consumer commit"]
+    P["Publisher calls publishEvent"] --> C["Producer transaction commits"]
+    C --> H["Consumer receives and handles"]
+    H --> D["Consumer data commits"]
 ```
 
-Một test producer đơn lẻ không chứng minh các bước còn lại. Nếu production API trả ID ngay sau khi producer commit nhưng consumer còn đang xử lý, UI hoặc API cần thể hiện trạng thái **PENDING** hoặc trạng thái tương đương theo nghiệp vụ.
+A standalone producer test proves none of the subsequent stages. If a production API returns an ID immediately after producer commit while the consumer is still working, the UI or API should reflect **`PENDING`** or an equivalent domain status.
 
-### 13.3. Chọn loại listener theo mục tiêu
+### 13.3. Choosing Listener Type by Goal
 
-- Dùng `@EventListener` đồng bộ nếu tác dụng phụ rất nhỏ và nghiệp vụ chấp nhận coupling cùng call chain.
-- Dùng `@TransactionalEventListener` khi hành động phải gắn với một pha transaction cụ thể.
-- Dùng `@ApplicationModuleListener` khi cần mẫu listener theo Spring Modulith cho giao tiếp module bất đồng bộ/sau commit với cấu hình phù hợp.
+- Use synchronous `@EventListener` for tiny, cheap reactions where the business accepts same-call-chain coupling.
+- Use `@TransactionalEventListener` when execution must bind to a specific transaction phase.
+- Use `@ApplicationModuleListener` when you want Spring Modulith's pattern for async/after-commit inter-module communication with matching configuration.
 
-Không coi ba annotation là các cách viết tương đương. Chúng có **hành vi transaction và lỗi khác nhau**, nên phải có test tương ứng.
+Do not treat the three annotations as interchangeable syntax. They have **different transaction and failure semantics**, requiring matching tests.
 
-## 14. Transaction rollback và tính nhất quán dữ liệu
+## 14. Transaction Rollbacks and Data Consistency
 
-Giả sử producer publish event bên trong một transaction, sau đó transaction bị rollback. Ý nghĩa của event là gì?
+Suppose a producer publishes an event inside a transaction, and the transaction then rolls back. What happens to the event?
 
-| Cơ chế listener | Điều có thể xảy ra |
+| Listener Mechanism | What Can Happen |
 |---|---|
-| `@EventListener` đồng bộ | Listener có thể đã thực thi khi publish, trước khi transaction hoàn tất |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Listener chỉ chạy khi có commit phù hợp, trừ các cấu hình fallback đặc biệt |
-| `@ApplicationModuleListener` | Mẫu sau commit/bất đồng bộ phụ thuộc transaction producer và cấu hình Modulith |
-| Consumer dùng database khác hoặc external API | Cần chính sách transaction, compensation/idempotency và phục hồi riêng |
+| Synchronous `@EventListener` | Listener may have already executed during publish, before transaction completion |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Listener runs only on matching commit, barring special fallback configs |
+| `@ApplicationModuleListener` | After-commit/async pattern depends on producer transaction and Modulith config |
+| Consumer using another database or external API | Needs dedicated transaction, compensation/idempotency, and recovery policies |
 
-Khi producer còn trong transaction, việc gửi email hoặc gọi API bên ngoài ngay lập tức có thể tạo tác dụng không thể rollback, ngay cả khi dữ liệu orders sau đó rollback.
+While a producer transaction is still open, sending an email or calling an external API immediately can cause irreversible side effects even if orders data later rolls back.
 
-### 14.1. Ranh giới transaction của test có thể gây hiểu nhầm
+### 14.1. Test Transaction Boundaries Can Mislead
 
-Một bài Spring test gắn `@Transactional` có thể được Spring Test quản lý bằng transaction bao ngoài rồi rollback sau khi test. Listener `AFTER_COMMIT` có thể không được kích hoạt tại thời điểm test mong đợi.
+A Spring test annotated with `@Transactional` may run inside a test-managed outer transaction that rolls back after the test. An `AFTER_COMMIT` listener may not trigger when the test expects.
 
-Khi test event sau commit:
+When testing after-commit events:
 
-1. Xác định transaction của **use case production** và của **test**.
-2. Tạo dữ liệu với commit rõ ràng khi hợp đồng yêu cầu.
-3. Chờ listener theo điều kiện observable thay vì sleep cố định.
-4. Đọc lại dữ liệu sau commit qua context/transaction thích hợp.
-5. Kiểm tra nhánh rollback **không** tạo tác dụng sai.
+1. Clarify the transactions of **the production use case** and **the test**.
+2. Create data with explicit commits when the contract demands it.
+3. Wait for the listener on an observable condition instead of a fixed sleep.
+4. Read data post-commit through an appropriate context/transaction.
+5. Verify rollback branches produce **no** invalid side effects.
 
-**Không kết luận “đã commit thành công” từ việc entity còn nằm trong persistence context của test transaction chưa commit.**
+**Never conclude "committed successfully" from an entity sitting in an uncommitted test transaction's persistence context.**
 
-## 15. Bảo đảm xử lý sự kiện: publication registry và giới hạn
+## 15. Guaranteeing Event Processing: Publication Registry and Its Limits
 
-Nếu producer đã commit nhưng consumer lỗi, ứng dụng cần biết **publication nào chưa hoàn tất** để có thể xử lý lại. Spring Modulith có các cơ chế **event publication registry** và hỗ trợ khôi phục publication theo phiên bản/cấu hình được sử dụng.
+If a producer commits yet a consumer fails, the application must know **which publications remain incomplete** so they can be retried. Spring Modulith provides **event publication registry** mechanisms and publication recovery features depending on version and configuration.
 
-Nhưng không nên diễn giải các tính năng đó thành bảo đảm mặc định rằng mọi event được xử lý **chính xác một lần**.
+However, do not interpret those capabilities as a default guarantee that every event is processed **exactly once**.
 
-Một timeline cần được thiết kế rõ:
+A timeline needs explicit design:
 
 ```mermaid
 sequenceDiagram
@@ -811,43 +811,43 @@ sequenceDiagram
     participant Inventory as Consumer
     participant DB as Inventory DB
 
-    Orders->>Registry: Theo dõi publication theo cấu hình
-    Orders-->>Inventory: Dispatch event sau commit
-    Inventory->>DB: Ghi reservation
-    alt Consumer thành công
-        Inventory-->>Registry: Đánh dấu xử lý hoàn tất theo cơ chế registry
-    else Consumer lỗi hoặc timeout
-        Inventory--xRegistry: Chưa ghi nhận hoàn tất
-        Note over Registry,Inventory: Cần chính sách xử lý lại và quan sát lỗi
+    Orders->>Registry: Track publication per configuration
+    Orders-->>Inventory: Dispatch event after commit
+    Inventory->>DB: Write reservation
+    alt Consumer succeeds
+        Inventory-->>Registry: Mark completion per registry mechanism
+    else Consumer fails or times out
+        Inventory--xRegistry: Completion not recorded
+        Note over Registry,Inventory: Requires retry policy and failure observability
     end
 ```
 
-Sơ đồ minh họa ý tưởng; thứ tự ghi publication, commit, dispatch và đánh dấu hoàn tất **phụ thuộc bản Spring Modulith, loại repository và cách cấu hình**. Không lấy sơ đồ như tuyên bố chi tiết triển khai của một phiên bản cụ thể.
+This diagram illustrates the concept; the exact ordering of recording publications, committing, dispatching, and marking completion **depends on Spring Modulith version, repository type, and configuration**. Do not cite this diagram as a version-specific implementation specification.
 
-### 15.1. Những điều registry có thể hỗ trợ
+### 15.1. What the Registry Can Help With
 
-- Ghi nhận các publication hướng tới listener theo cơ chế được cấu hình.
-- Phân biệt publication hoàn tất và chưa hoàn tất.
-- Hỗ trợ cơ chế xử lý lại những publication chưa hoàn tất theo API/cấu hình tương ứng.
+- Tracking publications targeted at listeners per configured setup.
+- Distinguishing completed from incomplete publications.
+- Supporting reprocessing mechanisms for incomplete publications via corresponding APIs/config.
 
-### 15.2. Những điều registry không tự giải quyết
+### 15.2. What the Registry Does Not Solve Automatically
 
-- Consumer thực hiện side effect hai lần khi event bị replay.
-- Hai consumer cập nhật đồng thời một bản ghi gây race condition.
-- Thứ tự xử lý các event cạnh tranh.
-- Một HTTP call ngoài đã thành công nhưng consumer crash trước khi ghi nhận hoàn tất.
-- Schema event thay đổi không tương thích.
-- Các tác dụng trong database khác không nằm trong cùng transaction.
+- Consumers executing side effects twice when events are replayed.
+- Two consumers updating the same record concurrently and causing race conditions.
+- Ordering across competing events.
+- An external HTTP call succeeding before the consumer crashes prior to marking completion.
+- Incompatible event schema changes.
+- Effects in separate databases outside the same transaction.
 
-Vì vậy **retry phải đi cùng idempotency**. Không chỉ dựa vào registry để tránh tác dụng phụ trùng.
+Therefore **retries must be paired with idempotency**. Never rely solely on the registry to prevent duplicate side effects.
 
-## 16. Idempotency: event có thể đến nhiều lần
+## 16. Idempotency: Events Can Arrive Multiple Times
 
-Giả sử inventory nhận cùng `OrderSubmitted` hai lần. Nếu mỗi lần listener đều giảm tồn kho, một đơn có thể giữ hàng hai lần.
+Suppose inventory receives the same `OrderSubmitted` twice. If the listener decrements stock each time, one order reserves inventory twice.
 
-### 16.1. Khóa nghiệp vụ
+### 16.1. Business Key
 
-Một khóa idempotency thường có thể là:
+An idempotency key typically looks like:
 
 ```text
 consumer = inventory
@@ -857,11 +857,11 @@ businessKey = orderId
 unique(consumer, operation, businessKey)
 ```
 
-Nếu cùng `orderId` có nhiều dòng hàng, khóa có thể phải bao gồm `orderLineId` hoặc một ID reservation riêng. Không có một khóa chung đúng cho mọi domain.
+If one `orderId` has multiple line items, the key may need `orderLineId` or a distinct reservation ID. No single key fits every domain.
 
-### 16.2. Unique constraint trong database
+### 16.2. Unique Constraints in the Database
 
-Ví dụ phác thảo schema:
+Illustrative schema sketch:
 
 ```sql
 CREATE TABLE inventory_reservation (
@@ -875,11 +875,11 @@ CREATE TABLE inventory_reservation (
 );
 ```
 
-Đây là thiết kế minh họa **một reservation cho mỗi đơn**. Nếu nghiệp vụ cho phép nhiều dòng sản phẩm, cần unique key và mô hình bảng khác. Không dùng schema demo này như cấu trúc production cho mọi hệ thống.
+This design illustrates **one reservation per order**. If the domain allows multiple product lines, you need a different unique key and table model. Do not copy this demo schema as a universal production design.
 
-### 16.3. Cần atomicity, không chỉ kiểm tra rồi ghi
+### 16.3. Atomicity Is Required, Not Check-Then-Insert
 
-Đoạn xử lý:
+Code like:
 
 ```text
 if (!existsReservation(orderId)) {
@@ -887,40 +887,40 @@ if (!existsReservation(orderId)) {
 }
 ```
 
-có race condition khi hai thread cùng thấy “chưa tồn tại”. Cần unique constraint/transaction hoặc cơ chế atomic tương ứng. Kiểm thử concurrency phải xác nhận chỉ một tác dụng bền vững xảy ra trong tình huống tranh chấp.
+has a race condition when two threads both observe "does not exist." Use unique constraints/transactions or atomic operations. Concurrency tests must confirm only one durable effect occurs under contention.
 
-### 16.4. Idempotency test đúng cần assert gì?
+### 16.4. What Should Real Idempotency Tests Assert?
 
-- Gửi cùng event nhiều lần (hoặc gọi handler nhiều lần theo cách test phù hợp).
-- Đọc lại database sau khi các transaction liên quan hoàn tất.
-- Đảm bảo số record hoặc số lượng tồn kho thay đổi **đúng như hợp đồng**.
-- Xác minh phản ứng khi duplicate conflict: bỏ qua, trả kết quả đã có hay xử lý lỗi có kiểm soát.
-- Chạy thêm ca concurrent nếu nghiệp vụ đòi hỏi.
+- Deliver the same event multiple times (or invoke the handler repeatedly appropriately).
+- Query the database after relevant transactions finish.
+- Ensure row counts or stock quantities changed **precisely per contract**.
+- Verify conflict behavior on duplicates: ignore, return existing result, or fail cleanly.
+- Run concurrent delivery cases when required by the domain.
 
-Một test chỉ assert `ReservationStatus.recorded(orderId) == true` sau hai lần gửi **không đủ** chứng minh idempotency, vì cùng một kết quả boolean có thể xuất hiện ngay cả khi hệ thống đã trừ kho hai lần.
+A test asserting only `ReservationStatus.recorded(orderId) == true` after two deliveries is **insufficient** to prove idempotency, because the same boolean appears even if the system deducted stock twice.
 
-## 17. Ordering, stale state và eventual consistency
+## 17. Ordering, Stale State, and Eventual Consistency
 
-Thay direct call bằng event thường làm xuất hiện **độ trễ giữa hành động producer và trạng thái consumer** khi xử lý async.
+Replacing direct calls with events often introduces **lag between producer actions and consumer state** when handled asynchronously.
 
-Giả sử producer phát:
+Suppose the producer emits:
 
 ```text
 OrderSubmitted(orderId=A)
 OrderCancelled(orderId=A)
 ```
 
-Nếu hai listener/event được xử lý bất đồng bộ, không nên tự giả định trạng thái đến consumer luôn giữ đúng thứ tự mong muốn. Cần thiết kế:
+If two listeners/events run asynchronously, do not assume consumer state always preserves intended order automatically. Design for:
 
-- Phiên bản hoặc sequence trên aggregate nếu order quan trọng.
-- Quy tắc trạng thái hợp lệ: đã hủy thì không được tiếp tục tạo reservation mới.
-- Kiểm tra **stale event** và event đến lại.
-- Mức nhất quán mà người dùng nhìn thấy: `PENDING`, `RESERVED`, `REJECTED`.
-- Cơ chế đồng bộ và truy vấn trạng thái sau xử lý.
+- Aggregate versions or sequence numbers when ordering matters.
+- Valid state transitions: once cancelled, never create a new reservation.
+- Checking for **stale events** and re-delivered events.
+- User-visible consistency states: `PENDING`, `RESERVED`, `REJECTED`.
+- Status synchronization and post-processing query mechanisms.
 
-### 17.1. Đừng trả trạng thái “đã hoàn tất” quá sớm
+### 17.1. Never Return "Completed" Too Early
 
-Nếu HTTP endpoint chỉ mới publish event:
+If an HTTP endpoint has only published an event:
 
 ```json
 {
@@ -929,26 +929,26 @@ Nếu HTTP endpoint chỉ mới publish event:
 }
 ```
 
-có thể trung thực hơn một phản hồi `RESERVED`, nếu inventory chưa xác nhận.
+is far more honest than returning `RESERVED` before inventory has confirmed.
 
-Nếu nghiệp vụ bắt buộc phản hồi “còn hàng và đã giữ thành công” ngay, **gọi đồng bộ qua public API hoặc một workflow điều phối rõ ràng** có thể là lựa chọn phù hợp hơn event fire-and-forget.
+If the domain mandates an immediate "in stock and reserved" response, **a synchronous public API call or explicit orchestration workflow** may fit better than fire-and-forget events.
 
-### 17.2. Tránh suy luận về transaction phân tán
+### 17.2. Avoid Assuming Distributed Transactions
 
-Các module cùng JVM có thể dùng chung một database transaction trong một số luồng đồng bộ. Nhưng khi consumer chạy async/sau commit, transaction producer đã kết thúc; không nên giả định thay đổi của consumer là một phần của cùng transaction.
+Modules in the same JVM may share one database transaction in synchronous flows. Once a consumer runs async/after commit, however, the producer transaction has already ended; never assume consumer mutations belong to that same transaction.
 
-Nếu có nhiều database/service, cần các cơ chế phù hợp với nghiệp vụ như retry, idempotency, compensation và quan sát trạng thái; event annotation không tự cung cấp atomicity xuyên các hệ thống.
+Across multiple databases or services, apply domain-appropriate retries, idempotency, compensation, and state observability; event annotations do not provide cross-system atomicity automatically.
 
-## 18. Một bẫy kiến trúc: dùng event hai chiều vẫn có thể tạo vòng
+## 18. An Architectural Trap: Bidirectional Events Can Still Form Cycles
 
-Giả sử inventory tiêu thụ `orders::events`, rồi inventory phát `StockReserved` cho orders tiêu thụ:
+Suppose inventory consumes `orders::events`, and inventory then emits `StockReserved` for orders to consume:
 
 ```text
 inventory -> orders::events
 orders -> inventory::events
 ```
 
-Nếu cả hai type contract được sở hữu bởi hai module tương ứng và hai module import type của nhau, ta có thể tạo **dependency cycle** dù giao tiếp runtime là event.
+If each module owns its event contract and imports the other's event type, you create a **dependency cycle** even though runtime communication uses events.
 
 ```mermaid
 flowchart LR
@@ -956,40 +956,40 @@ flowchart LR
     Inventory -->|"OrderSubmitted"| Orders
 ```
 
-**Event không tự bảo đảm module graph không có vòng.** Cần giải quyết bằng thiết kế hợp đồng và trách nhiệm.
+**Events do not automatically guarantee an acyclic module graph.** Solve cycles through contract and responsibility design.
 
-### 18.1. Những phương án thiết kế có thể cân nhắc
+### 18.1. Design Options to Consider
 
-- Chuyển orchestration sang một **application module điều phối** có dependency một chiều phù hợp.
-- Đưa các event contract thực sự ổn định vào **module hợp đồng trung lập** nếu phù hợp với bounded context và ownership.
-- Dùng một mô hình quy trình với trạng thái riêng, để các module chỉ xuất bản và không trực tiếp import type ngược chiều.
-- Điều chỉnh chiều dependency và responsibility theo domain, không chỉ đổi tên package.
+- Move orchestration to an **orchestrating application module** with clean one-way dependencies.
+- Place truly stable event contracts in a **neutral contract module** when aligned with bounded contexts and ownership.
+- Use a dedicated process/state model so modules publish without importing reverse-direction types.
+- Realign dependency direction and responsibilities around the domain, rather than merely renaming packages.
 
-Mỗi phương án có trade-off. Không được biến một module `shared` thành kho chứa toàn bộ entity, repository và service chỉ để làm `verify()` xanh.
+Each option has trade-offs. Never turn a `shared` module into a dumping ground for every entity, repository, and service just to make `verify()` pass.
 
-### 18.2. Cần kiểm tra lại sau refactor
+### 18.2. Re-Verify After Refactoring
 
-Sau khi thay đổi:
+After modifying boundaries:
 
-1. Vẽ đồ thị dependency code/type mới.
-2. Kiểm tra hợp đồng nào là public/named interface.
-3. Chạy `ApplicationModules.verify()`.
-4. Viết producer test và consumer test ở mỗi phía.
-5. Thêm integration test cho kết quả nghiệp vụ xuyên event.
-6. Đặt gate trong CI để phòng tái xuất hiện vòng.
+1. Draw the updated code/type dependency graph.
+2. Check which contracts are public/named interfaces.
+3. Run `ApplicationModules.verify()`.
+4. Write producer tests and consumer tests on each side.
+5. Add integration tests for cross-event business outcomes.
+6. Enforce CI gates so cycles cannot return.
 
-## 19. Kiểm thử bất đồng bộ bằng Scenario hoặc điều kiện quan sát
+## 19. Testing Asynchronous Flows with Scenario or Observable Conditions
 
-Một consumer dùng `@ApplicationModuleListener` có thể không hoàn tất trước khi `publishEvent(...)` trả về. Viết:
+A consumer using `@ApplicationModuleListener` may not finish before `publishEvent(...)` returns. Writing:
 
 ```java
 publisher.publishEvent(event);
 assertThat(database.findReservation(orderId)).isPresent();
 ```
 
-ngay lập tức có thể tạo **flaky test** nếu consumer chưa xử lý xong.
+immediately can create **flaky tests** when the consumer hasn't finished yet.
 
-Spring Modulith Test hỗ trợ `Scenario` để diễn đạt **hành động kích hoạt** và **điều kiện chờ**. Ví dụ định hướng (giả định có event kết quả `ReservationRecorded` và listener tương ứng):
+Spring Modulith Test supports `Scenario` to express **stimulus actions** and **wait conditions**. Illustrative pattern (assuming a `ReservationRecorded` outcome event and matching listener exist):
 
 ```java
 @Autowired Scenario scenario;
@@ -1010,62 +1010,62 @@ void waitsForReservationResult() {
 }
 ```
 
-**Đây là ví dụ minh họa, không phải test tự chạy:** cần định nghĩa `ReservationRecorded`, thiết lập event consumer/transaction và kiểm tra API theo phiên bản Spring Modulith đang dùng.
+**This is an illustrative example, not a standalone runnable test:** you must define `ReservationRecorded`, configure event consumers/transactions, and verify the API for your Spring Modulith version.
 
-### 19.1. Vì sao tốt hơn Thread.sleep(...)
+### 19.1. Why This Beats Thread.sleep(...)
 
-`Thread.sleep(500)` chờ thời gian cố định mà không biết consumer đã hoàn tất hay chưa:
+`Thread.sleep(500)` waits a fixed duration without knowing whether the consumer finished:
 
-- Máy nhanh: test lãng phí thời gian.
-- CI chậm: test có thể thất bại vì không đủ thời gian.
-- Consumer lỗi: ngủ đủ lâu vẫn không tạo bằng chứng về kết quả.
+- Fast machines: tests waste time.
+- Slow CI: tests fail from insufficient wait time.
+- Broken consumer: sleeping long enough still produces no positive evidence.
 
-Chờ một **điều kiện quan sát được** với timeout có ý nghĩa giúp test bền vững hơn. Nhưng kể cả khi một event kết quả đã xuất hiện, nếu hợp đồng yêu cầu database đã commit, cần **đọc trạng thái bền vững sau commit** và có assertion tương ứng.
+Waiting on an **observable condition** with a sensible timeout makes tests resilient. Still, even when an outcome event arrives, if the contract demands committed database state, **read durable post-commit state** and assert it explicitly.
 
-### 19.2. Thiết kế test không phụ thuộc thứ tự
+### 19.2. Keep Tests Order-Independent
 
-Với consumer async hoặc registry recovery:
+With async consumers or registry recovery:
 
-- Dùng ID mới cho mỗi case.
-- Làm sạch fixture DB/publication theo cách có kiểm soát.
-- Không dựa vào thứ tự chạy JUnit methods.
-- Đặt timeout phù hợp hạ tầng, không kéo dài vô hạn.
-- Phân biệt failure do business logic với do container/broker chưa sẵn sàng.
-- Kiểm tra retry không tạo duplicate side effect.
+- Use fresh IDs per test case.
+- Clean up DB/publication fixtures in a controlled way.
+- Never depend on JUnit method execution order.
+- Set infrastructure-appropriate timeouts rather than infinite waits.
+- Distinguish business-logic failures from container/broker unavailability.
+- Verify retries do not create duplicate side effects.
 
-## 20. Database và Testcontainers: bảo vệ tác dụng thật
+## 20. Databases and Testcontainers: Protecting Real Side Effects
 
-Module test có mock repository hoặc state in-memory chỉ chứng minh phần hành vi quan sát được trong môi trường đó. Khi event cập nhật database, thêm integration test là thiết yếu nếu nghiệp vụ phụ thuộc vào commit, constraint, isolation hoặc concurrency.
+Module tests with mocked repositories or in-memory state prove only behavior observable within that setup. When events mutate a database, integration tests are essential if the business relies on commits, constraints, isolation, or concurrency.
 
-| Rủi ro | Phép kiểm tra phù hợp | Assertion có ý nghĩa |
+| Risk | Appropriate Check | Meaningful Assertion |
 |---|---|---|
-| Consumer ghi sai reservation | Database integration test | Bản ghi khớp ID/số lượng/trạng thái |
-| Event trùng làm ghi trùng | Unique constraint + idempotency test | Một reservation bền vững cho khóa nghiệp vụ |
-| Hai consumer cạnh tranh | Concurrency integration test | Không có hai tác dụng ngoài yêu cầu |
-| Producer rollback sau publish | Transaction/event integration | Listener after-commit không thực hiện tác dụng không hợp lệ |
-| Consumer lỗi sau producer commit | Failure/retry integration | Publication còn có thể xử lý lại và trạng thái cuối đúng |
-| Schema migration lỗi | Database bootstrap/migration test | Schema và constraint tạo đúng |
-| Contract payload thay đổi | Producer/consumer contract test | Consumer vẫn hiểu dữ liệu hoặc fail rõ ràng |
+| Consumer writes wrong reservation | Database integration test | Row matches ID, quantity, and status |
+| Duplicate event causes duplicate write | Unique constraint + idempotency test | One durable reservation per business key |
+| Two consumers race | Concurrency integration test | No duplicate unwanted effects |
+| Producer rolls back after publish | Transaction/event integration | After-commit listener makes no invalid mutation |
+| Consumer fails after producer commit | Failure/retry integration | Incomplete publication recovers to right final state |
+| Schema migration error | Database bootstrap/migration test | Schema and constraints match |
+| Payload contract changes | Producer/consumer contract tests | Consumer understands data or fails clearly |
 
-Testcontainers có thể dùng PostgreSQL/MySQL hoặc hạ tầng phù hợp với production. Tuy nhiên, **container được khởi động thành công không tự chứng minh** persistence hoặc transaction đúng. Hãy đưa vào test những assertion cần thiết.
+Testcontainers can run production-aligned PostgreSQL/MySQL infrastructure. However, **a container starting cleanly does not prove** persistence or transactions work. Put the needed assertions inside the test.
 
-### 20.1. Bài test cần đi qua commit thật
+### 20.1. Tests Must Cross Real Commit Boundaries
 
-Nếu muốn xác nhận consumer đọc đơn đã commit:
+To confirm a consumer reads committed orders:
 
-1. Producer lưu dữ liệu trong transaction.
-2. Transaction thực sự commit.
-3. Listener được kích hoạt theo phase phù hợp.
-4. Consumer mở transaction riêng nếu cần ghi dữ liệu.
-5. Bài test quan sát kết quả cuối ngoài phạm vi dữ liệu chưa commit.
+1. Producer writes data inside a transaction.
+2. Transaction genuinely commits.
+3. Listener triggers in the matching phase.
+4. Consumer opens its own transaction if writing data.
+5. Test observes final state outside uncommitted transaction boundaries.
 
-Một test `@Transactional` mặc định rollback có thể không kích hoạt listener after-commit như production. Không khẳng định “after-commit đã hoạt động” khi test chưa đi qua ranh giới commit.
+A `@Transactional` test that rolls back by default may not trigger after-commit listeners as production does. Never claim "after-commit works" if the test never crossed a real commit boundary.
 
-## 21. Public API và event contract phải được version hóa có chủ đích
+## 21. Public APIs and Event Contracts Must Be Versioned Intentionally
 
-Event contract là một dạng public API. Khi consumer đã phụ thuộc `OrderSubmitted`, mọi thay đổi payload hoặc semantics đều có thể ảnh hưởng nó.
+An event contract is a form of public API. Once consumers depend on `OrderSubmitted`, any payload or semantic change can affect them.
 
-Ví dụ:
+Example:
 
 ```text
 v1: OrderSubmitted(orderId, productId, quantity)
@@ -1073,55 +1073,55 @@ v1: OrderSubmitted(orderId, productId, quantity)
 v2: OrderSubmitted(orderId, productId, quantity, currency)
 ```
 
-Trong một monolith cùng biên dịch, thay đổi type có thể khiến lỗi compile xuất hiện sớm. Nhưng nếu event được lưu, phát lại sau triển khai hoặc externalize tới hệ thống ngoài, consumer cũ/mới có thể cùng tồn tại; khi đó còn cần chiến lược schema compatibility và migration.
+Within one compiled monolith, type changes may surface compile errors early. However, if events are persisted, replayed across deployments, or externalized to other systems, old and new consumers may coexist; then you also need schema compatibility and migration strategies.
 
-### 21.1. Các quyết định cần công bố
+### 21.1. Decisions to Document Explicitly
 
-- Event có **ID riêng** để trace và deduplicate không?
-- Event thể hiện **trạng thái trước hay sau commit**?
-- Trường mới có default/optional hợp lý không?
-- Consumer có được phép đọc dữ liệu bổ sung qua API riêng hay event phải self-contained?
-- Khi cần đổi ý nghĩa của trường, có nên tạo **event type/version mới**?
-- Những publication chưa hoàn tất từ phiên bản cũ sẽ được xử lý ra sao?
+- Does the event carry a **unique event ID** for tracing and deduplication?
+- Does the event represent **pre-commit or post-commit** state?
+- Do new fields have sensible defaults or optionality?
+- May consumers fetch extra data via a separate API, or must the event be self-contained?
+- When field semantics change, should you create a **new event type/version**?
+- How will incomplete publications from older versions be handled?
 
-### 21.2. Consumer test nên đóng vai trò contract test
+### 21.2. Consumer Tests Should Act as Contract Tests
 
-Khi producer thêm hoặc đổi dữ liệu:
+When producers add or alter data:
 
-- Producer test assert payload mong đợi.
-- Consumer test nhận event phù hợp và assert kết quả.
-- Nếu externalization tồn tại, có thêm schema/serialization/compatibility test.
-- Integration test chứng minh transaction, retry và dữ liệu cuối.
+- Producer tests assert expected payloads.
+- Consumer tests consume matching events and assert outcomes.
+- When externalization exists, add schema/serialization/compatibility tests.
+- Integration tests prove transactions, retries, and final data.
 
-Không dùng architecture test để thay thế những hợp đồng ngữ nghĩa này. `verify()` kiểm tra đồ thị và API visibility, **không biết ý nghĩa “currency phải là VND”** nếu bạn chưa có assertion tương ứng.
+Do not use architecture tests as substitutes for semantic contracts. `verify()` checks graphs and API visibility; it **does not know "currency must be VND"** unless you write assertions for it.
 
-## 22. Quy trình chuyển đổi an toàn từ direct call sang event
+## 22. Safe Migration Workflow from Direct Calls to Events
 
-Một refactor giao tiếp nên thực hiện theo từng bước, thay vì chỉ thay service call bằng `publishEvent(...)` rồi xóa test cũ.
+Communication refactoring should proceed step by step rather than replacing service calls with `publishEvent(...)` and deleting old tests.
 
-**Bước 1 — Xác định use case và yêu cầu phản hồi.** Nếu producer cần kết quả tức thì để quyết định response, không tự động đổi sang event bất đồng bộ.
+**Step 1 — Clarify use case and response requirements.** If the producer needs an immediate outcome to decide its response, do not switch blindly to async events.
 
-**Bước 2 — Xác định ownership.** Producer sở hữu sự kiện gì? Consumer sở hữu tác dụng phụ gì? Dữ liệu nào là public contract?
+**Step 2 — Clarify ownership.** What event does the producer own? What side effect does the consumer own? What data is public contract?
 
-**Bước 3 — Thiết kế event contract.** Đặt tên theo nghiệp vụ, định nghĩa ID/payload/ngữ nghĩa, thời điểm publish và chính sách xử lý trùng/lỗi.
+**Step 3 — Design the event contract.** Name it around the domain, define ID/payload/semantics, publish timing, and duplicate/error policies.
 
-**Bước 4 — Công bố có chủ đích.** Dùng `@NamedInterface("events")` khi event nằm ở package con; dùng `allowedDependencies` để chỉ cho consumer phụ thuộc giao diện được công bố.
+**Step 4 — Expose intentionally.** Use `@NamedInterface("events")` for event subpackages; use `allowedDependencies` so consumers depend only on the exposed interface.
 
-**Bước 5 — Thay direct call trong producer.** Không còn import implementation consumer; chỉ publish event mà producer sở hữu.
+**Step 5 — Replace direct calls in the producer.** Remove consumer implementation imports; publish only events owned by the producer.
 
-**Bước 6 — Tạo consumer listener.** Lựa chọn `@EventListener` hay cơ chế after-commit/async phù hợp với transaction và độ trễ.
+**Step 6 — Create consumer listeners.** Choose `@EventListener` or after-commit/async mechanisms matching transaction and latency requirements.
 
-**Bước 7 — Bảo vệ kiến trúc.** Chạy `ApplicationModules.verify()`; bảo đảm không có import internal, dependency ngoài policy hoặc vòng.
+**Step 7 — Guard architecture.** Run `ApplicationModules.verify()`; ensure no internal imports, out-of-policy dependencies, or cycles remain.
 
-**Bước 8 — Kiểm thử producer và consumer riêng.** `PublishedEvents` cho event producer; consumer module test cho phản ứng phía nhận.
+**Step 8 — Test producer and consumer separately.** `PublishedEvents` for event producers; consumer module tests for receiver behavior.
 
-**Bước 9 — Bổ sung integration test cần thiết.** Database, idempotency, retry, failure recovery, transaction và concurrency nếu rủi ro yêu cầu.
+**Step 9 — Add required integration tests.** Database, idempotency, retries, failure recovery, transactions, and concurrency where risks warrant.
 
-**Bước 10 — Đưa vào CI quality gate.** Chạy các nhóm test bắt buộc trên commit mới nhất và chặn merge khi vi phạm.
+**Step 10 — Put into CI quality gate.** Run mandatory test groups on the latest commit and block merges on violations.
 
-### 22.1. Không để refactor tạo double processing
+### 22.1. Never Leave Double Processing During Migration
 
-Trong giai đoạn chuyển đổi, dễ vô tình giữ **cả** lời gọi trực tiếp cũ và listener mới:
+During transition, it is easy to accidentally leave **both** the old direct call and the new listener active:
 
 ```text
 orders -> inventory.reserve(...)
@@ -1129,37 +1129,37 @@ orders -> publish OrderSubmitted
                  -> inventory listener -> reserve(...)
 ```
 
-Nếu cùng một tác dụng bị kích hoạt hai lần, hệ thống có thể trừ kho hoặc tạo reservation trùng. Khi chuyển đổi, phải xác định **một đường xử lý nghiệp vụ chính** hoặc có idempotency/deduplication rõ ràng cho giai đoạn song song.
+Triggering the same side effect twice can double-deduct stock or create duplicate reservations. During migration, keep **one primary business execution path** or enforce clear idempotency/deduplication for any parallel period.
 
-## 23. Ma trận truy vết hợp đồng → test → bằng chứng
+## 23. Traceability Matrix: Contract → Test → Evidence
 
-| ID | Hợp đồng cần bảo vệ | Bài test | Dấu hiệu hồi quy |
+| ID | Contract to Protect | Test | Regression Signal |
 |---|---|---|---|
-| ARCH-01 | Orders không dùng type nội bộ inventory | `ApplicationModules.verify()` | Thêm tham chiếu `inventory.internal.*` làm test đỏ |
-| ARCH-02 | Inventory chỉ dùng `orders::events` | `verify()` + `allowedDependencies` | Inventory import API ngoài policy làm test đỏ |
-| ARCH-03 | Không có vòng module | `verify()` | Hai chiều dependency type làm test đỏ |
-| ORD-01 | Input không hợp lệ bị từ chối | `OrderSubmissionModuleTests` | Producer chấp nhận quantity = 0 |
-| ORD-02 | Một `OrderSubmitted` đúng payload được publish | `PublishedEvents` test | Thiếu event, phát lặp hoặc sai field |
-| INV-01 | Inventory nhận event đúng | `InventoryModuleTests` | Listener không cập nhật projection |
-| INV-02 | Event lặp không gây tác dụng bền vững sai | Consumer DB integration | Duplicate reservation hoặc giảm kho hai lần |
-| TX-01 | Consumer chỉ xử lý sau commit khi yêu cầu | Transaction/event integration | Rollback vẫn tạo tác dụng không hợp lệ |
-| REC-01 | Publication chưa hoàn tất được xử lý theo chính sách | Failure/retry integration | Lỗi consumer làm mất kết quả không thể phục hồi |
-| API-01 | HTTP thể hiện trạng thái đúng | System/API test | Trả “completed” dù consumer còn pending |
-| CI-01 | Mọi check bắt buộc chạy trên PR | CI report/required checks | Architecture/event/DB tests bị skip hoặc không chạy |
+| ARCH-01 | Orders uses no inventory internal types | `ApplicationModules.verify()` | Adding `inventory.internal.*` reference fails test |
+| ARCH-02 | Inventory uses only `orders::events` | `verify()` + `allowedDependencies` | Inventory importing out-of-policy API fails test |
+| ARCH-03 | No module cycles | `verify()` | Bidirectional type dependencies fail test |
+| ORD-01 | Invalid input rejected | `OrderSubmissionModuleTests` | Producer accepts quantity = 0 |
+| ORD-02 | One `OrderSubmitted` with right payload published | `PublishedEvents` test | Missing event, duplicate emission, or wrong field |
+| INV-01 | Inventory receives event properly | `InventoryModuleTests` | Listener fails to update projection |
+| INV-02 | Duplicate event causes no invalid durable effect | Consumer DB integration | Duplicate reservation or double stock deduction |
+| TX-01 | Consumer runs only after commit when required | Transaction/event integration | Rollback still causes invalid side effect |
+| REC-01 | Incomplete publications recover per policy | Failure/retry integration | Consumer failure permanently loses outcome |
+| API-01 | HTTP reflects accurate status | System/API test | Returns "completed" while consumer is still pending |
+| CI-01 | All required checks run on PR | CI report/required checks | Architecture/event/DB tests skipped or omitted |
 
-Đây là **kế hoạch kiểm chứng**, không phải báo cáo kết quả thực thi ở một dự án thật. Khi áp dụng phải điền tên test, môi trường, số test, revision và kết quả từ pipeline.
+This is a **verification plan**, not an execution report from a live project. When applying it, fill in actual test names, environment, counts, revision, and pipeline results.
 
-## 24. CI quality gate cho giao tiếp bằng event
+## 24. CI Quality Gate for Event-Based Communication
 
-Một refactor từ direct call sang event có thể làm code compile và unit test xanh nhưng tạo:
+Refactoring from direct calls to events can leave code compiling and unit tests passing while introducing:
 
-- Một dependency vòng do orders bắt đầu tiêu thụ event inventory.
-- Một listener không còn được Spring scan.
-- Một event sai payload.
-- Một transaction không commit nhưng listener được kích hoạt sai.
-- Một retry tạo tác dụng trùng.
+- A dependency cycle because orders starts consuming inventory events.
+- A listener no longer picked up by Spring component scanning.
+- An event with a wrong payload.
+- An uncommitted transaction triggering a listener prematurely.
+- A retry producing duplicate side effects.
 
-CI cần bảo vệ từng loại rủi ro bằng nhóm test phù hợp.
+CI must guard each risk category with matching test suites.
 
 ```mermaid
 flowchart TD
@@ -1168,148 +1168,148 @@ flowchart TD
     MOD --> CONSUMER["Consumer module tests"]
     CONSUMER --> DB["DB / transaction / retry integration"]
     DB --> SYSTEM["Selected system/API tests"]
-    ARCH --> GATE{"Required checks đạt<br/>và không skip ngoài kế hoạch?"}
+    ARCH --> GATE{"Required checks pass<br/>with no unplanned skips?"}
     SYSTEM --> GATE
-    GATE -->|Có| REVIEW["Có thể xem xét merge"]
-    GATE -->|Không| FIX["Chặn merge; sửa nguyên nhân"]
+    GATE -->|Yes| REVIEW["Eligible for merge review"]
+    GATE -->|No| FIX["Block merge; fix root cause"]
 ```
 
-### 24.1. Những lệnh chạy thường gặp
+### 24.1. Common Execution Commands
 
-Khi dự án có wrapper:
+When the project has wrappers:
 
 ```bash
-# Maven: chạy test thuộc phase test
+# Maven: runs tests in the test phase
 ./mvnw test
 
-# Maven: chạy các phase đến verify theo plugin đã cấu hình
+# Maven: runs phases through verify per configured plugins
 ./mvnw verify
 
-# Gradle: chạy task test được cấu hình
+# Gradle: runs configured test task
 ./gradlew test
 ```
 
-Không tự suy ra các lệnh trên đã chạy toàn bộ integration test. Maven có thể tách test qua Failsafe/profile; Gradle có thể có `integrationTest` task; CI cần gọi đúng phần được nhóm quy định.
+Never assume those commands automatically run the entire integration suite. Maven may split tests via Failsafe/profiles; Gradle may have an `integrationTest` task; CI must execute the exact suites defined by the team.
 
-### 24.2. Bằng chứng CI cần ghi nhận
+### 24.2. CI Evidence to Record
 
-- Commit SHA của code được kiểm tra.
-- Những module nào được nhận diện trong architecture test.
-- Số test chạy, failed, skipped cho từng nhóm.
-- Database/container/event configuration của integration tests.
-- Các required checks có thật sự chặn merge khi đỏ không.
-- Phạm vi chưa được chứng minh (ví dụ chưa test broker bên ngoài, chưa test concurrent retry).
+- Commit SHA tested.
+- Modules detected in the architecture test.
+- Executed, failed, and skipped counts per test group.
+- Database/container/event configuration of integration tests.
+- Whether failing required checks genuinely block merge.
+- Unproven scope (for instance external brokers not tested, concurrent retries not tested).
 
-Một dòng `BUILD SUCCESS` **không đủ** nếu architecture test hoặc consumer integration test đã bị exclude.
+A `BUILD SUCCESS` line **is insufficient** if architecture tests or consumer integration tests were excluded.
 
-## 25. Bài tập thực hành: thay direct call bằng event
+## 25. Hands-On Exercise: Replacing Direct Calls with Events
 
-**Bối cảnh:** tạo Spring Boot application có `orders` và `inventory`; `notifications` là phần mở rộng tùy chọn. Bắt đầu từ use case cần thông báo sau khi tiếp nhận yêu cầu, không yêu cầu kết quả reservation ngay.
+**Context:** create a Spring Boot application with `orders` and `inventory`; `notifications` is an optional extension. Start from a use case that notifies downstream after accepting an order request without requiring an immediate reservation response.
 
-### Vòng A — Xác định giao tiếp cần thay
+### Round A — Identify Communication to Replace
 
-1. Viết sơ đồ direct call `orders → inventory.reserve(...)`.
-2. Đánh dấu những tham chiếu type đi vào implementation package của inventory.
-3. Giải thích vì sao một public synchronous API có thể đúng nếu producer cần kết quả tức thì.
-4. Chọn trường hợp **không cần trả kết quả ngay**, đủ điều kiện để thử thiết kế event.
+1. Diagram the direct call `orders → inventory.reserve(...)`.
+2. Highlight type references reaching into inventory's implementation package.
+3. Explain why a synchronous public API can still be right if the producer needs an immediate answer.
+4. Select a case **not requiring an immediate reply**, eligible for event-based design.
 
-### Vòng B — Thiết kế hợp đồng và ranh giới
+### Round B — Design Contracts and Boundaries
 
-1. Tạo `ShopApplication` ở `com.acme.shop`.
-2. Tạo `orders.events.OrderSubmitted` với `orderId`, `productId`, `quantity`.
-3. Công bố `orders::events` qua `@NamedInterface("events")`.
-4. Giới hạn inventory bằng `@ApplicationModule(allowedDependencies = "orders::events")`.
-5. Viết `OrderSubmission` chỉ publish event, không import inventory.
-6. Vẽ đồ thị Java type dependency và runtime event flow, giải thích hai chiều khác nhau.
+1. Place `ShopApplication` in `com.acme.shop`.
+2. Create `orders.events.OrderSubmitted` with `orderId`, `productId`, and `quantity`.
+3. Expose `orders::events` via `@NamedInterface("events")`.
+4. Constrain inventory with `@ApplicationModule(allowedDependencies = "orders::events")`.
+5. Write `OrderSubmission` publishing only events without importing inventory.
+6. Draw the Java type dependency graph and runtime event flow, explaining why their directions differ.
 
-### Vòng C — Kiểm chứng kiến trúc
+### Round C — Verify Architecture
 
-1. Viết JUnit test `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Tạm thêm tham chiếu `inventory.internal.LegacyReservationService` vào production code orders.
-3. Đảm bảo đó là type reference thực sự và biên dịch được ở mức Java; chạy verify để thấy vi phạm.
-4. Gỡ dependency nội bộ, trở lại phát event, rồi chạy verify đạt.
-5. Thử thiết kế một event phản hồi từ inventory, phân tích nguy cơ vòng module trước khi thêm.
+1. Write a JUnit test calling `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Temporarily add a reference to `inventory.internal.LegacyReservationService` in orders production code.
+3. Ensure it is a real compiled Java type reference; run verify to observe the violation.
+4. Remove the internal dependency, return to event publishing, and verify it passes.
+5. Try designing a reply event from inventory and analyze module cycle risks before adding it.
 
-### Vòng D — Kiểm thử producer và consumer
+### Round D — Test Producer and Consumer
 
-1. Viết `@ApplicationModuleTest` cho orders.
-2. Dùng `PublishedEvents` assert đúng một `OrderSubmitted` và payload mong đợi.
-3. Viết negative test quantity bằng 0 phải từ chối và không publish.
-4. Viết `@ApplicationModuleTest` cho inventory, publish trực tiếp `OrderSubmitted` rồi assert `ReservationStatus.recorded(orderId)`.
-5. Ghi rõ giới hạn in-memory, không kết luận idempotency bền vững từ boolean assertion.
+1. Write an `@ApplicationModuleTest` for orders.
+2. Use `PublishedEvents` to assert exactly one `OrderSubmitted` with expected payload.
+3. Write a negative test where quantity = 0 must reject and publish nothing.
+4. Write an `@ApplicationModuleTest` for inventory, publish `OrderSubmitted` directly, and assert `ReservationStatus.recorded(orderId)`.
+5. Document in-memory limits; do not claim durable idempotency from a boolean assertion.
 
-### Vòng E — Transaction, database và bất đồng bộ
+### Round E — Transactions, Database, and Asynchrony
 
-1. Bổ sung repository thật và producer `@Transactional` nếu nghiệp vụ yêu cầu đơn được commit.
-2. Thử chuyển consumer sang `@ApplicationModuleListener` với cấu hình phù hợp.
-3. Kiểm thử cả commit và rollback; không dựa vào test transaction mặc định rồi giả định after-commit đã chạy.
-4. Thêm unique key/idempotency cho reservation; thử gửi event lặp và kiểm tra trạng thái database.
-5. Khi consumer async, dùng điều kiện chờ như `Scenario` hoặc cơ chế phù hợp, tránh sleep cố định.
-6. Nếu cần Testcontainers, sử dụng DB engine/schema/constraint phản ánh rủi ro thật.
+1. Add a real repository and `@Transactional` producer if the domain requires persisted orders.
+2. Try switching the consumer to `@ApplicationModuleListener` with matching configuration.
+3. Test both commit and rollback; do not rely on default test transactions and assume after-commit ran.
+4. Add a unique key/idempotency check for reservations; test duplicate events and inspect database state.
+5. For async consumers, use wait conditions like `Scenario` or equivalent rather than fixed sleeps.
+6. If using Testcontainers, run a DB engine, schema, and constraints reflecting real risks.
 
-### Vòng F — CI và báo cáo bằng chứng
+### Round F — CI and Evidence Report
 
-1. Đưa architecture, producer module, consumer module và integration tests bắt buộc vào CI.
-2. Gây lỗi `inventory.internal` ở orders để architecture gate đỏ.
-3. Gây lỗi payload `quantity` để producer test đỏ.
-4. Gây lỗi consumer bỏ ghi trạng thái để consumer test đỏ.
-5. Hoàn nguyên và xác nhận các required checks đạt trên revision mới nhất.
-6. Ghi: commit, module được phát hiện, assertion chính, test đã chạy/skipped, môi trường và rủi ro còn ngoài phạm vi.
+1. Put architecture, producer module, consumer module, and required integration tests into CI.
+2. Break `inventory.internal` in orders so the architecture gate fails.
+3. Break `quantity` payload so the producer test fails.
+4. Disable consumer state recording so the consumer test fails.
+5. Revert and confirm required checks pass on the latest revision.
+6. Record: commit, detected modules, key assertions, executed/skipped tests, environment, and out-of-scope risks.
 
-**Tiêu chí hoàn thành:** producer không import implementation consumer, consumer chỉ tham chiếu named event interface, `verify()` bắt được dependency bị cấm, module tests chứng minh hai phía hợp đồng và integration/CI test bảo vệ những yêu cầu về transaction, idempotency và hồi quy đã chọn.
+**Completion criteria:** producer imports no consumer implementations, consumer references only the named event interface, `verify()` catches forbidden dependencies, module tests prove both contract sides, and integration/CI tests guard selected transaction, idempotency, and regression requirements.
 
-## 26. Câu hỏi ôn tập
+## 26. Review Questions
 
-**1. Dùng event có nghĩa producer không còn phụ thuộc bất kỳ module nào không?**
+**1. Does using events mean a producer no longer depends on any module?**
 
-Không. Producer không phải biết implementation consumer, nhưng vẫn sở hữu type/payload event và có thể phụ thuộc các API khác theo thiết kế. Consumer thường phụ thuộc vào event contract của producer.
+No. The producer does not need to know consumer implementations, yet still owns event types/payloads and may depend on other APIs by design. Consumers usually depend on the producer's event contract.
 
-**2. Vì sao chiều event runtime và chiều module dependency có thể khác nhau?**
+**2. Why can runtime event flow and module dependency direction differ?**
 
-Vì producer phát dữ liệu tới consumer khi chạy, còn Java listener của consumer phải import event type do producer công bố. Vì thế type dependency đi consumer → event contract.
+Because the producer sends data to consumers at runtime, while the consumer's Java listener must import the event type published by the producer. Thus type dependency goes consumer → event contract.
 
-**3. Có phải lời gọi đồng bộ giữa module luôn sai?**
+**3. Are synchronous calls between modules always wrong?**
 
-Không. Gọi public API hợp lệ khi producer cần kết quả ngay là lựa chọn đúng trong nhiều trường hợp. Vấn đề là coupling vào implementation nội bộ hoặc chọn cơ chế không phù hợp hợp đồng nghiệp vụ.
+No. Calling a valid public API when the producer needs an immediate result is often right. The problem is coupling to internal implementations or picking a mechanism mismatched to the business contract.
 
-**4. `@NamedInterface("events")` có tự làm event bất đồng bộ không?**
+**4. Does `@NamedInterface("events")` make events asynchronous automatically?**
 
-Không. Nó công bố package/type như một named interface của application module. Tính đồng bộ, transaction và delivery là vấn đề khác.
+No. It exposes a package/type as a named interface of an application module. Synchronicity, transactions, and delivery are separate concerns.
 
-**5. `@EventListener` mặc định chạy sau commit không?**
+**5. Does `@EventListener` run after commit by default?**
 
-Không. Với cấu hình multicaster đồng bộ thông thường, listener được gọi ngay khi publish. Muốn sau commit phải dùng cơ chế transaction-aware phù hợp.
+No. Under standard synchronous multicaster configuration, listeners run immediately on publish. After-commit execution requires an appropriate transaction-aware mechanism.
 
-**6. `@ApplicationModuleListener` có dùng y hệt `@EventListener` trong demo không transaction được không?**
+**6. Can `@ApplicationModuleListener` be used identically to `@EventListener` in a non-transactional demo?**
 
-Không nên giả định. Mẫu listener này dựa trên xử lý transaction/after-commit, nên producer và test cần thiết lập transaction phù hợp.
+Do not assume so. That listener pattern relies on transaction/after-commit semantics, so producers and tests must configure matching transactions.
 
-**7. `PublishedEvents` chứng minh gì?**
+**7. What does `PublishedEvents` prove?**
 
-Nó quan sát event được publish trong test, giúp assert type, số lượng và payload; không tự chứng minh listener consumer hoàn tất hoặc database đã commit.
+It observes events published in a test, helping assert type, count, and payload; it does not prove consumer listeners finished or databases committed.
 
-**8. Tại sao consumer có thể được test mà không chạy producer?**
+**8. Why can consumers be tested without running the producer?**
 
-Vì consumer xử lý một hợp đồng sự kiện đầu vào. Test có thể publish trực tiếp event hợp lệ rồi assert kết quả consumer trong context được chọn.
+Because consumers handle an input event contract. Tests can publish a valid event directly and assert consumer outcomes within the chosen context.
 
-**9. Một event có thể bị xử lý lặp không?**
+**9. Can an event be processed more than once?**
 
-Có, tùy delivery, retry và failure. Consumer cần idempotency phù hợp; không dựa vào một annotation để tuyên bố chính xác một lần.
+Yes, depending on delivery, retries, and failures. Consumers need appropriate idempotency; never claim "exactly once" from an annotation alone.
 
-**10. Vì sao event trả lời từ inventory có thể tạo dependency cycle?**
+**10. Why can a reply event from inventory create a dependency cycle?**
 
-Nếu inventory tham chiếu `orders::events` còn orders tham chiếu `inventory::events`, hai module có type dependencies hai chiều. Cần thiết kế lại contract/ownership hoặc orchestration.
+If inventory references `orders::events` and orders references `inventory::events`, the two modules have bidirectional type dependencies. Redesign contracts/ownership or orchestration.
 
-**11. Khi nào Testcontainers giúp kiểm chứng event tốt hơn?**
+**11. When does Testcontainers improve event verification?**
 
-Khi cần test SQL, constraint, transaction, concurrency hoặc trạng thái bền vững với database giống production. Container không thay thế assertion và thiết kế transaction đúng.
+When testing SQL, constraints, transactions, concurrency, or durable state against a production-like database. Containers do not replace proper assertions and transaction design.
 
-**12. Nếu CI xanh nhưng consumer integration test bị skip, có thể kết luận đã chống hồi quy đầy đủ chưa?**
+**12. If CI is green yet consumer integration tests were skipped, can you conclude regressions are prevented?**
 
-Chưa. Phải xác nhận các check bắt buộc thực sự chạy trên revision được xét; test bị skip có thể để lại khoảng trống bằng chứng.
+No. You must confirm required checks actually ran on the target revision; skipped tests leave gaps in evidence.
 
-## Kết luận
+## Conclusion
 
-**Dùng event để thay giao tiếp gọi trực tiếp** giúp một producer trong Spring Modulith không phải tham chiếu implementation của những module phản ứng với một sự kiện nghiệp vụ. Consumer có thể dùng **named event interface** được công bố, còn `ApplicationModules.verify()` kiểm chứng những quy tắc cấu trúc như dependency nội bộ bị cấm, `allowedDependencies` và vòng module.
+**Using events to replace direct method calls** frees a producer in Spring Modulith from referencing implementations of modules that react to a business event. Consumers can rely on published **named event interfaces**, while `ApplicationModules.verify()` enforces structural rules such as forbidden internal dependencies, `allowedDependencies`, and module cycles.
 
-Giá trị của event chỉ bền vững khi hiểu đúng **hợp đồng và giới hạn**: event không mặc định bất đồng bộ, không đồng nghĩa consumer đã xử lý hoặc database đã commit, và không tự giải quyết retry, ordering, idempotency hay eventual consistency. Kết hợp `@ApplicationModuleTest`, `PublishedEvents`, consumer tests, database/transaction integration tests và **CI quality gate** giúp bảo vệ cả ranh giới kiến trúc lẫn hành vi runtime, để việc chuyển từ direct call sang event thực sự giảm coupling thay vì chỉ chuyển lỗi sang một chỗ khó quan sát hơn.
+The value of events endures only when **contracts and limits** are understood: events are not asynchronous by default, publishing does not mean consumers handled or databases committed, and annotations do not solve retries, ordering, idempotency, or eventual consistency alone. Combining `@ApplicationModuleTest`, `PublishedEvents`, consumer tests, database/transaction integration tests, and a **CI quality gate** protects both architectural boundaries and runtime behavior—so replacing direct calls with events genuinely reduces coupling instead of hiding failures in harder-to-observe places.

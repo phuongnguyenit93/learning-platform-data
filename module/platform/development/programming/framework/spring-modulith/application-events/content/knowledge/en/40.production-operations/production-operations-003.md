@@ -1,148 +1,148 @@
-# Quản lý credential
+# Credential Management
 
-## Mục tiêu
+## Objectives
 
-Ứng dụng Spring Modulith có thể giao tiếp với Kafka, RabbitMQ, Schema Registry, database, HTTP API và hệ thống quản lý khóa. Mỗi kết nối có thể cần username/password, API key, token, client certificate hoặc private key. Nếu credential bị hard-code, dùng chung quá rộng, không xoay vòng hoặc xuất hiện trong log, một lỗi cấu hình nhỏ có thể trở thành sự cố bảo mật production.
+A Spring Modulith application can communicate with Kafka, RabbitMQ, Schema Registry, databases, HTTP APIs, and key management systems. Each connection may require a username/password, API key, token, client certificate, or private key. If credentials are hardcoded, overly shared, never rotated, or leaked in logs, a minor misconfiguration can escalate into a production security incident.
 
-**Quản lý credential** là quá trình cấp phát, lưu trữ, sử dụng, luân chuyển, thu hồi và kiểm toán thông tin xác thực của workload. Mục tiêu là để mỗi thành phần chỉ có danh tính và quyền cần thiết, credential có vòng đời rõ ràng và có thể thu hồi nhanh khi bị lộ.
+**Credential management** is the process of issuing, storing, using, rotating, revoking, and auditing workload authentication credentials. The goal is for every component to hold only the identity and permissions it needs, with a clear credential lifecycle and rapid revocation upon compromise.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt password, API key, token, certificate và private key.
-- Xác định credential theo từng kết nối trong luồng application event.
-- Lưu và cấp credential qua secret manager hoặc workload identity.
-- Cấu hình Spring Boot để tham chiếu secret mà không đưa giá trị bí mật vào source code.
-- Áp dụng least privilege, credential riêng cho từng workload và môi trường.
-- Xoay vòng, thu hồi, kiểm toán và xử lý credential bị lộ.
+- Distinguish passwords, API keys, tokens, certificates, and private keys.
+- Identify credentials per connection in an application event flow.
+- Store and provision credentials via a secret manager or workload identity.
+- Configure Spring Boot to reference secrets without putting secret values in source code.
+- Apply least privilege with separate credentials per workload and environment.
+- Rotate, revoke, audit, and respond to exposed credentials.
 
-## 1. Credential trong luồng application event
+## 1. Credentials in the application event flow
 
-`ApplicationEventPublisher` dùng để phát event trong cùng Spring application context và bản thân lời gọi này không cần password hoặc API key. Credential xuất hiện khi event được lưu trữ hoặc đi qua ranh giới hạ tầng.
+`ApplicationEventPublisher` publishes events within the same Spring application context and does not itself require a password or API key. Credentials enter the picture when events are persisted or cross infrastructure boundaries.
 
-Các kết nối thường gặp:
+Common connections:
 
-| Thành phần | Credential có thể cần | Mục đích |
+| Component | Credentials potentially needed | Purpose |
 | --- | --- | --- |
-| Kafka producer | SASL username/password, OAuth token hoặc client certificate | Xác thực workload được phép publish. |
-| Kafka consumer | SASL/OAuth identity hoặc client certificate | Xác thực workload được phép consume. |
-| RabbitMQ | Username/password hoặc client certificate | Xác thực kết nối tới broker và vhost. |
-| Schema Registry | API key, OAuth token hoặc service credential | Đăng ký/đọc schema theo quyền được cấp. |
-| Database của Event Publication Registry | Database username/password, certificate hoặc workload identity | Lưu và truy vấn trạng thái publication. |
-| Outbox/inbox database | Database credential | Lưu message cần phát và message đã xử lý. |
-| HTTP webhook/API | OAuth access token, API key hoặc mTLS certificate | Xác thực lời gọi tới hệ thống nhận. |
-| KMS/secret manager | Workload identity hoặc token ngắn hạn | Lấy/unwrap key và đọc secret được cấp quyền. |
+| Kafka producer | SASL username/password, OAuth token, or client certificate | Authenticates the workload allowed to publish. |
+| Kafka consumer | SASL/OAuth identity or client certificate | Authenticates the workload allowed to consume. |
+| RabbitMQ | Username/password or client certificate | Authenticates connections to the broker and vhost. |
+| Schema Registry | API key, OAuth token, or service credential | Registers/reads schemas within granted permissions. |
+| Event Publication Registry database | Database username/password, certificate, or workload identity | Stores and queries publication state. |
+| Outbox/inbox database | Database credential | Stores outbound messages and processed messages. |
+| HTTP webhook/API | OAuth access token, API key, or mTLS certificate | Authenticates calls to receiving systems. |
+| KMS/secret manager | Workload identity or short-lived token | Fetches/unwraps keys and reads authorized secrets. |
 
-Mỗi kết nối là một ranh giới bảo mật riêng. Credential Kafka không nên được dùng để truy cập Schema Registry hoặc database nếu các hệ thống đó có thể cấp danh tính riêng. Consumer cũng không nên dùng chung credential với producer khi hai vai trò có quyền khác nhau.
+Each connection is a distinct security boundary. Kafka credentials should not be reused to access Schema Registry or databases if those systems can issue separate identities. Nor should consumers share credentials with producers when the two roles require different permissions.
 
-### Credential không phải event payload
+### Credentials are not event payloads
 
-Không đưa password, API key, access token, refresh token, private key hoặc nội dung secret vào application event, header, message key hay metadata broker. Event chỉ nên mang dữ liệu nghiệp vụ và định danh tham chiếu cần thiết. Nếu consumer cần truy cập một hệ thống, consumer lấy credential bằng danh tính workload của chính nó.
+Never put passwords, API keys, access tokens, refresh tokens, private keys, or secret contents into application events, headers, message keys, or broker metadata. Events should carry only business data and necessary reference identifiers. If a consumer needs to access another system, the consumer obtains credentials using its own workload identity.
 
-Không gửi secret qua `ApplicationEventPublisher` để “chuyển” cho module khác. Các module nên gọi API nội bộ được kiểm soát hoặc lấy secret theo identity và quyền của workload.
+Do not send secrets over `ApplicationEventPublisher` to "pass" them to another module. Modules should call controlled internal APIs or retrieve secrets according to workload identity and authorization.
 
-## 2. Phân loại credential và vòng đời
+## 2. Credential types and lifecycle
 
-Credential có nhiều dạng và yêu cầu vận hành khác nhau:
+Credentials come in several forms with different operational requirements:
 
-| Loại | Ví dụ | Điểm cần quản lý |
+| Type | Example | Operational focus |
 | --- | --- | --- |
-| Password | Database password, RabbitMQ password | Độ mạnh, quyền, rotation, tránh lộ trong log/process arguments. |
-| API key | Schema Registry key, webhook key | Scope, ngày hết hạn, giới hạn dịch vụ và khả năng thu hồi. |
-| Access token | OAuth2 bearer token | Audience, scope, expiry, issuer và cách refresh. |
-| Client certificate | mTLS certificate | Certificate chain, SAN, EKU, expiry và private key tương ứng. |
-| Private key | TLS key, signing key | Bảo vệ key material, quyền sử dụng và quy trình rotation/revocation. |
-| Cloud/workload identity | Managed identity, service account identity | Trust relationship, role binding và phạm vi tài nguyên được phép truy cập. |
+| Password | Database password, RabbitMQ password | Strength, privileges, rotation, avoiding leaks in logs/process arguments. |
+| API key | Schema Registry key, webhook key | Scope, expiration date, service limits, and revocability. |
+| Access token | OAuth2 bearer token | Audience, scope, expiry, issuer, and refresh strategy. |
+| Client certificate | mTLS certificate | Certificate chain, SAN, EKU, expiry, and matching private key. |
+| Private key | TLS key, signing key | Key material protection, usage permissions, and rotation/revocation procedures. |
+| Cloud/workload identity | Managed identity, service account identity | Trust relationship, role binding, and permitted resource scope. |
 
-Mỗi credential nên có metadata:
+Every credential should carry metadata:
 
-- `credentialId`: định danh tham chiếu, không phải giá trị secret.
-- `owner`: service/team chịu trách nhiệm.
-- `purpose`: kết nối hoặc thao tác được phép.
-- `environment`: dev, test, staging hoặc production.
-- `scope`: topic, queue, database/schema hoặc API cụ thể.
-- `issuedAt`, `expiresAt`, `rotationDueAt` nếu có.
-- `source`: secret manager, workload identity provider hoặc PKI.
-- `status`: active, rotation-pending, revoked hoặc expired.
-- `lastRotatedAt` và thông tin audit liên quan.
+- `credentialId`: reference identifier, not the secret value.
+- `owner`: responsible service/team.
+- `purpose`: permitted connection or operation.
+- `environment`: dev, test, staging, or production.
+- `scope`: specific topic, queue, database/schema, or API.
+- `issuedAt`, `expiresAt`, `rotationDueAt` where applicable.
+- `source`: secret manager, workload identity provider, or PKI.
+- `status`: active, rotation-pending, revoked, or expired.
+- `lastRotatedAt` and related audit metadata.
 
-Không ghi giá trị password/token/private key vào catalog. Catalog chỉ lưu metadata và tham chiếu tới secret manager theo quyền truy cập phù hợp.
+Never record password/token/private key values in a catalog. The catalog stores only metadata and references to the secret manager with appropriate access controls.
 
-## 3. Lưu credential an toàn
+## 3. Storing credentials securely
 
-### Secret manager là nguồn quản lý chính
+### Secret manager as the primary source of truth
 
-Production credential nên được lưu trong secret manager hoặc hệ thống quản lý danh tính của nền tảng, chẳng hạn Vault, cloud secret manager, Kubernetes integration với secret provider hoặc dịch vụ PKI/KMS được tổ chức phê duyệt.
+Production credentials should be stored in a secret manager or the platform's identity management system, such as Vault, a cloud secret manager, Kubernetes secret provider integration, or an organization-approved PKI/KMS service.
 
-Secret manager thường cung cấp:
+Secret managers typically provide:
 
-- Mã hóa khi lưu và kiểm soát truy cập theo identity.
-- Audit ai đọc hoặc thay đổi secret, vào thời điểm nào.
-- Versioning và rotation.
-- Secret động hoặc credential có thời hạn ngắn.
-- Phân tách quyền đọc, ghi, rotate và revoke.
-- Khả năng thu hồi hoặc thay thế secret khi có sự cố.
+- Encryption at rest and identity-based access control.
+- Auditing of who read or modified a secret and when.
+- Versioning and rotation.
+- Dynamic secrets or short-lived credentials.
+- Separation of read, write, rotate, and revoke permissions.
+- Rapid revocation or replacement during an incident.
 
-Ứng dụng nên lấy đúng secret cần thiết lúc khởi động hoặc theo cơ chế refresh được hỗ trợ. Không tải toàn bộ secret của môi trường vào một process nếu service chỉ cần một vài credential.
+Applications should fetch only the exact secrets required at startup or via a supported refresh mechanism. Do not load every secret in the environment into a process if the service needs only a few credentials.
 
-### Không hard-code secret
+### Never hardcode secrets
 
-Không đặt giá trị bí mật trực tiếp trong:
+Do not place secret values directly in:
 
-- Java source, YAML/properties hoặc file cấu hình được commit.
-- Dockerfile, container image, Helm values công khai hoặc manifest lưu trong Git.
-- Test fixture, sample payload, tài liệu, screenshot hoặc ticket.
-- Command line, shell history hoặc log startup.
-- CI output, build artifact và file dump.
+- Java source files, YAML/properties, or committed configuration files.
+- Dockerfiles, container images, public Helm values, or manifests stored in Git.
+- Test fixtures, sample payloads, documentation, screenshots, or tickets.
+- Command lines, shell history, or startup logs.
+- CI outputs, build artifacts, and dump files.
 
-Các file `.env` dùng cho local development cũng cần nằm ngoài version control, có quyền truy cập phù hợp và không được dùng làm cơ chế quản lý credential production.
+Local development `.env` files must also remain outside version control, have restrictive permissions, and never serve as a production credential management mechanism.
 
-### Environment variable chỉ là kênh cấp phát
+### Environment variables are only a delivery channel
 
-Tham chiếu secret qua environment variable có thể tiện cho ứng dụng, nhưng environment variable không tự trở thành secret manager. Cần kiểm soát ai có thể đọc process environment, cấu hình container/orchestrator, crash dump và công cụ debug.
+Referencing secrets via environment variables can be convenient for applications, but environment variables do not turn into a secret manager. You must control who can inspect process environments, container/orchestrator configurations, crash dumps, and debugging tools.
 
-Với nền tảng hỗ trợ, ưu tiên workload identity hoặc mount secret qua volume có quyền hạn chế. Nếu dùng environment variable, chỉ cấp cho đúng container/process, không in toàn bộ environment khi debug và có quy trình refresh/restart khi secret đổi.
+Where the platform supports it, prefer workload identity or mounting secrets via restricted-permission volumes. When using environment variables, inject them only into the target container/process, never dump the entire environment during debugging, and maintain a refresh/restart procedure when secrets change.
 
-### Phân tách theo môi trường
+### Separation by environment
 
-Dev, test, staging và production phải dùng credential riêng. Không sao chép credential production xuống máy developer hoặc CI. Test dùng secret giả lập và broker/database riêng. Staging nên có identity và quyền gần production nhưng chỉ truy cập tài nguyên staging.
+Dev, test, staging, and production must use separate credentials. Never copy production credentials onto developer laptops or CI runners. Tests use mock secrets and isolated brokers/databases. Staging should mirror production identity and permissions structurally while accessing only staging resources.
 
-## 4. Workload identity và nguyên tắc least privilege
+## 4. Workload identity and the principle of least privilege
 
-Khi nền tảng hỗ trợ, dùng workload identity/managed identity để ứng dụng chứng minh danh tính mà không cần lưu một password dài hạn. Ví dụ Kubernetes service account được liên kết với cloud IAM role, hoặc workload trong cloud dùng managed identity để đọc secret từ vault.
+When supported by the platform, use workload identity/managed identity so the application proves its identity without storing a long-lived password. Examples include Kubernetes service accounts bound to cloud IAM roles, or cloud workloads using managed identities to read secrets from a vault.
 
-Ưu tiên credential ngắn hạn và tự động cấp phát khi phù hợp. Token ngắn hạn giảm thời gian một credential bị lộ còn có thể sử dụng; tuy vậy, issuer, audience, scope, clock skew và refresh failure vẫn cần được quản lý.
+Prefer short-lived credentials and automated issuance where appropriate. Short-lived tokens shrink the window in which a leaked credential remains usable; however, issuer, audience, scope, clock skew, and refresh failures still require management.
 
-### Mỗi workload một identity
+### One identity per workload
 
-Tạo identity riêng cho producer, consumer và service quản trị. Ví dụ:
+Create dedicated identities for producers, consumers, and administrative services. For example:
 
-| Identity | Quyền tối thiểu gợi ý |
+| Identity | Suggested least-privilege permissions |
 | --- | --- |
-| `orders-event-producer` | Ghi topic `orders.events` cần thiết. |
-| `inventory-event-consumer` | Đọc topic cần thiết và dùng consumer group được cấp. |
-| `schema-reader-orders` | Đọc subject/schema của Orders. |
-| `schema-publisher-orders` | Đăng ký schema cho subject được chỉ định. |
-| `event-ops-admin` | Quyền quản trị theo quy trình break-glass, không dùng cho runtime. |
+| `orders-event-producer` | Write to the required `orders.events` topic. |
+| `inventory-event-consumer` | Read required topics and use the assigned consumer group. |
+| `schema-reader-orders` | Read Orders subjects/schemas. |
+| `schema-publisher-orders` | Register schemas for designated subjects. |
+| `event-ops-admin` | Administrative access via break-glass procedures, never used at runtime. |
 
-Tên trên là ví dụ. Quyền thực tế phải theo ACL và cấu trúc broker của hệ thống.
+The names above are examples. Actual permissions must align with the system's ACLs and broker structure.
 
 ### Least privilege
 
-Credential chỉ nên có quyền cần thiết cho một mục đích:
+A credential should hold only the permissions needed for a single purpose:
 
-- Producer không cần quyền consume mọi topic.
-- Consumer không cần quyền tạo/xóa topic hoặc quản trị broker.
-- Runtime service không cần quyền đọc mọi secret trong vault.
-- Ứng dụng không cần quyền rotate/revoke credential của chính nó nếu nền tảng có thể thực hiện việc đó.
-- Quyền production không nên được cấp cho developer hoặc pipeline không có nhiệm vụ triển khai production.
+- Producers do not need permission to consume every topic.
+- Consumers do not need permission to create/delete topics or administer the broker.
+- Runtime services do not need permission to read every secret in the vault.
+- Applications do not need permission to rotate/revoke their own credentials if the platform handles it.
+- Production access must not be granted to developers or pipelines not responsible for production deployment.
 
-Tách quyền đọc secret khỏi quyền quản trị secret. Người hoặc workload có quyền deploy ứng dụng không nhất thiết cần đọc plaintext mọi credential được ứng dụng sử dụng.
+Separate secret-read permissions from secret-administration permissions. People or workloads authorized to deploy an application do not necessarily need plaintext access to every credential the application uses.
 
-## 5. Cấp secret cho Spring Boot
+## 5. Supplying secrets to Spring Boot
 
-Ứng dụng nên tham chiếu secret qua property placeholder hoặc cơ chế secret integration được nền tảng hỗ trợ. File cấu hình chứa tên property và cấu trúc, không chứa giá trị bí mật.
+Applications should reference secrets via property placeholders or a platform-supported secret integration mechanism. Configuration files hold property names and structure, never secret values.
 
-Ví dụ Kafka SASL_SSL:
+Kafka `SASL_SSL` example:
 
 ```yaml
 spring:
@@ -155,9 +155,9 @@ spring:
       ssl.endpoint.identification.algorithm: https
 ```
 
-`KAFKA_SASL_JAAS_CONFIG` được cấp từ secret manager hoặc cơ chế injection của runtime. Không ghi giá trị JAAS chứa username/password vào YAML đã commit. Mechanism và protocol phải khớp cấu hình broker.
+`KAFKA_SASL_JAAS_CONFIG` is supplied by the secret manager or runtime injection mechanism. Never place JAAS values containing usernames/passwords into committed YAML. Mechanisms and protocols must match broker configuration.
 
-Ví dụ RabbitMQ:
+RabbitMQ example:
 
 ```yaml
 spring:
@@ -171,7 +171,7 @@ spring:
       enabled: true
 ```
 
-Ví dụ database:
+Database example:
 
 ```yaml
 spring:
@@ -181,196 +181,196 @@ spring:
     password: ${EVENT_DATABASE_PASSWORD}
 ```
 
-Các property SSL, trust store và client certificate cần được cấu hình thêm theo driver và phiên bản Spring Boot/connector đang dùng. Placeholder chỉ giải quyết việc đưa giá trị vào cấu hình; nó không tự bật TLS, xác minh chứng thư hoặc giới hạn quyền database.
+SSL, trust store, and client certificate properties must be configured further according to the driver and Spring Boot/connector version in use. Placeholders only solve injecting values into configuration; they do not automatically enable TLS, verify certificates, or restrict database privileges.
 
-### Kiểm tra cấu hình bắt buộc khi khởi động
+### Validating required configuration at startup
 
-Nếu một credential bắt buộc bị thiếu, ứng dụng nên fail fast với thông báo chỉ nêu tên property/secret reference, không in giá trị. Tránh fallback sang tài khoản mặc định, anonymous access hoặc plaintext chỉ để service khởi động được.
+If a required credential is missing, the application should fail fast with a message naming only the property/secret reference, without printing any secret value. Avoid falling back to default accounts, anonymous access, or plaintext just to let the service start.
 
-Có thể dùng validation cho cấu hình typed `@ConfigurationProperties`, nhưng không log object cấu hình chứa password/token. Nếu dùng `toString()` tự sinh, bảo đảm trường nhạy cảm được che hoặc loại khỏi output.
+You can validate typed `@ConfigurationProperties`, but never log configuration objects containing passwords/tokens. If relying on an auto-generated `toString()`, ensure sensitive fields are masked or excluded from output.
 
-## 6. Credential cho từng hạ tầng event
+## 6. Credentials for each event infrastructure component
 
 ### Kafka
 
-Kafka có thể xác thực bằng SASL/SCRAM, SASL/OAUTHBEARER hoặc TLS client certificate tùy cấu hình cluster. Kết nối có xác thực phải đi qua TLS (`SASL_SSL`) khi dùng password/token để credential không truyền dưới dạng plaintext.
+Kafka can authenticate using SASL/SCRAM, SASL/OAUTHBEARER, or TLS client certificates depending on cluster configuration. Authenticated connections using passwords/tokens must run over TLS (`SASL_SSL`) so credentials are never transmitted in plaintext.
 
-Quản lý riêng:
+Manage separately:
 
-- Principal producer và consumer.
-- ACL theo topic, consumer group và transactional ID nếu có.
-- Secret/token cho từng môi trường.
-- Trust store và client certificate nếu dùng mTLS.
-- Credential cho Schema Registry nếu registry tách biệt.
+- Producer and consumer principals.
+- ACLs per topic, consumer group, and transactional ID where applicable.
+- Secrets/tokens per environment.
+- Trust stores and client certificates if using mTLS.
+- Credentials for Schema Registry if the registry is separate.
 
-Không dùng superuser/admin credential trong `spring.kafka` của runtime service. Khi một consumer chỉ cần đọc `orders.events`, không cấp quyền đọc toàn bộ cluster.
+Never use superuser/admin credentials in a runtime service's `spring.kafka` configuration. When a consumer only needs to read `orders.events`, do not grant read access to the entire cluster.
 
 ### RabbitMQ
 
-Mỗi service nên có RabbitMQ user hoặc identity riêng, gắn với vhost và permissions phù hợp. Giới hạn quyền configure/write/read theo exchange, queue và routing key cần dùng. Không dùng `guest` hoặc tài khoản quản trị mặc định cho ứng dụng production.
+Each service should have its own RabbitMQ user or identity, bound to the appropriate vhost and permissions. Restrict configure/write/read permissions to the required exchanges, queues, and routing keys. Never use `guest` or default administrative accounts for production applications.
 
-Nếu dùng TLS/mTLS, quản lý client certificate và private key riêng cho workload. Password broker và certificate là hai credential khác nhau, cần rotation và audit tương ứng.
+When using TLS/mTLS, manage client certificates and private keys per workload. The broker password and the certificate are two separate credentials, each requiring appropriate rotation and auditing.
 
 ### Schema Registry
 
-Schema Registry thường có credential và authorization riêng với broker. Producer đăng ký schema có thể cần quyền ghi subject; consumer chỉ cần đọc schema. Không cấp một API key có quyền quản trị toàn registry cho mọi ứng dụng.
+Schema Registry typically has separate credentials and authorization from the broker. Producers registering schemas may need write access to a subject; consumers only need schema read access. Do not issue a single admin-level registry API key to all applications.
 
-### Database và Event Publication Registry
+### Database and Event Publication Registry
 
-Database credential dùng cho Event Publication Registry/outbox/inbox phải thuộc service identity của ứng dụng. Dùng account runtime riêng, không dùng tài khoản migration/admin. Tách quyền DDL migration khỏi quyền DML cần thiết khi chạy ứng dụng.
+Database credentials used for the Event Publication Registry/outbox/inbox must belong to the application's service identity. Use a dedicated runtime account rather than a migration/admin account. Separate DDL migration privileges from the DML privileges needed at runtime.
 
-Nếu database hỗ trợ IAM authentication hoặc certificate-based authentication, cân nhắc credential ngắn hạn thay cho password tĩnh. Bật TLS cho kết nối database từ xa theo policy của nền tảng.
+If the database supports IAM authentication or certificate-based authentication, consider short-lived credentials instead of static passwords. Enable TLS for remote database connections per platform policy.
 
-### HTTP API và webhook
+### HTTP APIs and webhooks
 
-Ưu tiên OAuth2 client credentials hoặc workload identity khi hệ thống đích hỗ trợ. Token nên có audience và scope cụ thể, thời hạn ngắn, được cache/refresh an toàn. Nếu dùng API key, giới hạn key cho một service và endpoint cần thiết; không dùng chung key trên nhiều ứng dụng.
+Prefer OAuth2 client credentials or workload identity when supported by the target system. Tokens should have specific audiences and scopes, short lifetimes, and secure caching/refreshing. If using API keys, scope each key to a single service and required endpoint; never share keys across multiple applications.
 
-## 7. Rotation không gây gián đoạn
+## 7. Zero-downtime rotation
 
-Credential cần được xoay vòng định kỳ theo policy và ngay khi có dấu hiệu bị lộ. Rotation cần được thiết kế trước để tránh downtime hoặc tạo ra một khoảng thời gian không có credential hợp lệ.
+Credentials must be rotated periodically per policy and immediately upon suspected compromise. Rotation must be designed in advance to avoid downtime or creating a window with no valid credential.
 
-Một quy trình rotation thường gồm:
+A typical rotation workflow consists of:
 
-1. Tạo credential mới hoặc version mới trong secret manager/identity provider.
-2. Cấp quyền tối thiểu tương đương cho credential mới.
-3. Cấu hình broker/API/database chấp nhận credential mới; giữ credential cũ trong khoảng overlap nếu nền tảng hỗ trợ.
-4. Cập nhật secret reference hoặc mount cho workload.
-5. Rolling restart/reload theo cơ chế ứng dụng hỗ trợ.
-6. Xác minh mọi instance kết nối thành công bằng credential mới.
-7. Theo dõi authentication failure và traffic còn dùng credential cũ.
-8. Thu hồi credential cũ sau khi xác nhận không còn workload sử dụng.
-9. Ghi nhận thời điểm, người thực hiện và kết quả rotation.
+1. Creating a new credential or new version in the secret manager/identity provider.
+2. Granting equivalent least-privilege permissions to the new credential.
+3. Configuring the broker/API/database to accept the new credential while keeping the old credential active during an overlap window if supported by the platform.
+4. Updating the secret reference or mount for the workload.
+5. Performing a rolling restart/reload according to what the application supports.
+6. Verifying all instances connect successfully using the new credential.
+7. Monitoring authentication failures and any traffic still using the old credential.
+8. Revoking the old credential after confirming no workloads still use it.
+9. Recording the timestamp, operator, and outcome of the rotation.
 
-### Chiến lược overlap
+### Overlap strategies
 
-Nếu broker cho phép nhiều principal, có thể tạo principal mới, triển khai ứng dụng chuyển sang principal mới rồi thu hồi principal cũ. Với password của một user chỉ có một giá trị hoạt động, cần dùng cơ chế hỗ trợ đổi password có phối hợp hoặc tạo user thay thế để có thời gian overlap.
+If the broker allows multiple principals, you can create a new principal, roll out the application to switch to it, and then revoke the old principal. For single-active-password users, use coordinated password change mechanisms or create a replacement user to provide an overlap window.
 
-Với mTLS, có thể cập nhật trust store để tin CA/certificate mới trước, triển khai certificate client mới, xác minh kết nối rồi mới loại bỏ trust cũ. Trình tự cụ thể phụ thuộc PKI và broker.
+With mTLS, update the trust store to trust the new CA/certificate first, roll out the new client certificate, verify connectivity, and only then remove trust for the old one. Exact ordering depends on the PKI and broker.
 
-Không giả định mọi secret tự động được reload khi secret manager đổi version. Một số thư viện chỉ đọc credential lúc khởi tạo connection factory; khi đó cần refresh bean, recreate client hoặc rolling restart theo cách đã kiểm thử.
+Do not assume every secret automatically reloads when the secret manager updates a version. Some libraries read credentials only when initializing the connection factory; in those cases, refresh beans, recreate clients, or execute a tested rolling restart.
 
-### Theo dõi hạn dùng
+### Tracking expirations
 
-Theo dõi `expiresAt` của token/certificate/API key và đặt cảnh báo trước thời hạn. Cảnh báo cần đủ sớm để xử lý lỗi cấp phát, deploy hoặc đồng bộ giữa nhiều instance. Không chỉ cảnh báo vào ngày hết hạn.
+Track `expiresAt` for tokens/certificates/API keys and set alerts ahead of expiration. Alerts must trigger early enough to resolve provisioning, deployment, or multi-instance synchronization failures—never alert only on the expiration day itself.
 
-## 8. Thu hồi và xử lý credential bị lộ
+## 8. Revoking and handling compromised credentials
 
-Khi nghi ngờ credential bị lộ, ưu tiên giới hạn khả năng sử dụng credential đó và xác định phạm vi ảnh hưởng.
+When credential compromise is suspected, prioritize limiting the credential's usability and determining blast radius.
 
-Quy trình phản ứng:
+Incident response workflow:
 
-1. Xác định credential ID, owner, service và các tài nguyên nó có thể truy cập.
-2. Thu hồi hoặc disable credential bị lộ; nếu cần, chặn principal/identity ở broker hoặc API.
-3. Cấp credential thay thế và triển khai theo quy trình khẩn cấp có kiểm soát.
-4. Kiểm tra audit log để tìm thời điểm, nguồn và thao tác đáng ngờ.
-5. Xác định message, topic, database hoặc secret khác có thể bị truy cập.
-6. Xoay các credential liên quan nếu có nguy cơ lộ chéo.
-7. Kiểm tra log, CI artifact, image, dump và repository để tìm bản sao còn tồn tại.
-8. Ghi incident timeline, quyết định thu hồi và bằng chứng xác minh.
+1. Identify the credential ID, owner, service, and accessible resources.
+2. Revoke or disable the exposed credential; if needed, block the principal/identity at the broker or API.
+3. Issue a replacement credential and deploy it through a controlled emergency process.
+4. Inspect audit logs for suspicious timestamps, sources, and operations.
+5. Identify messages, topics, databases, or other secrets that may have been accessed.
+6. Rotate related credentials if cross-exposure is possible.
+7. Scan logs, CI artifacts, images, dumps, and repositories for remaining copies.
+8. Document the incident timeline, revocation decisions, and verification evidence.
 
-Xóa secret khỏi file hiện tại không làm credential cũ mất hiệu lực. Nếu secret từng được commit, phải rotate/revoke giá trị đó và xử lý lịch sử repository/artifact theo quy trình incident. Không dựa vào việc xóa một dòng code để coi sự cố đã được giải quyết.
+Removing a secret from the current file does not invalidate the old credential. If a secret was ever committed, rotate/revoke that value and handle repository/artifact history per incident procedures. Never treat deleting a line of code as resolving the incident.
 
 ### Break-glass access
 
-Tài khoản khẩn cấp cần được kiểm soát riêng, có MFA/approval theo policy, thời hạn ngắn và audit đầy đủ. Không dùng break-glass credential cho ứng dụng runtime hoặc tác vụ định kỳ. Sau khi sử dụng, rà soát hành động và rotate nếu policy yêu cầu.
+Emergency accounts require separate controls, policy-mandated MFA/approval, short lifetimes, and full auditing. Never use break-glass credentials for runtime applications or recurring jobs. After use, review all actions taken and rotate the credential if required by policy.
 
-## 9. Bảo vệ secret trong log, trace và công cụ vận hành
+## 9. Protecting secrets in logs, traces, and operational tools
 
-Credential có thể bị lộ gián tiếp qua exception, startup log, HTTP header, debug dump hoặc actuator endpoint.
+Credentials can leak indirectly via exceptions, startup logs, HTTP headers, debug dumps, or actuator endpoints.
 
-- Không log `Authorization`, `Cookie`, SASL JAAS config, password hoặc private key.
-- Che token/API key trong request/response logging và tracing instrumentation.
-- Không log toàn bộ environment variables hoặc `@ConfigurationProperties` chứa secret.
-- Không đưa secret vào metric label, span attribute, exception message hoặc correlation metadata.
-- Hạn chế quyền truy cập heap dump, thread dump và crash dump vì chúng có thể chứa credential trong bộ nhớ.
-- Giới hạn quyền truy cập actuator/configuration endpoint và tắt endpoint không cần thiết.
-- Không gửi secret trong event, header broker hoặc dead-letter payload.
+- Never log `Authorization`, `Cookie`, SASL JAAS config, passwords, or private keys.
+- Mask tokens/API keys in request/response logging and tracing instrumentation.
+- Never log full environment variables or `@ConfigurationProperties` containing secrets.
+- Never place secrets into metric labels, span attributes, exception messages, or correlation metadata.
+- Restrict access to heap dumps, thread dumps, and crash dumps because they may hold credentials in memory.
+- Restrict access to actuator/configuration endpoints and disable unnecessary endpoints.
+- Never send secrets in events, broker headers, or dead-letter payloads.
 
-Nếu cần chẩn đoán, log credential reference, principal ID, endpoint logic và error category thay vì giá trị bí mật. Ví dụ `credentialRef=secret/orders/kafka-producer` hữu ích hơn username/password thật.
+When diagnostics are required, log the credential reference, principal ID, logical endpoint, and error category rather than the secret value. For example, `credentialRef=secret/orders/kafka-producer` is far more useful and safer than real usernames/passwords.
 
-## 10. CI/CD và quản lý credential triển khai
+## 10. CI/CD and deployment credential management
 
-Pipeline build/test không nên cần production secret. Unit test và module test dùng fake credential; integration test dùng secret tạm thời cho broker/container hoặc môi trường test riêng.
+Build/test pipelines must not require production secrets. Unit and module tests use fake credentials; integration tests use ephemeral credentials for local brokers/containers or isolated test environments.
 
-Trong pipeline deploy:
+In deployment pipelines:
 
-- Dùng workload identity/OIDC federation tới cloud hoặc secret manager khi có thể.
-- Tránh lưu long-lived cloud access key trong CI variables nếu có cơ chế identity ngắn hạn.
-- Chỉ job deploy production được cấp quyền đọc secret production.
-- Tách quyền build artifact khỏi quyền triển khai và đọc credential.
-- Không in secret khi step thất bại; mask output nhưng không coi masking là biện pháp bảo vệ duy nhất.
-- Không đóng gói secret vào JAR, image hoặc artifact.
-- Audit pipeline identity và lần truy cập secret.
+- Use workload identity/OIDC federation to the cloud or secret manager wherever possible.
+- Avoid storing long-lived cloud access keys in CI variables if short-lived identity mechanisms are available.
+- Grant production secret read access only to production deployment jobs.
+- Separate artifact-building permissions from deployment and credential-reading permissions.
+- Never print secrets when a step fails; mask output, though never rely on masking as the sole safeguard.
+- Never package secrets into JARs, images, or build artifacts.
+- Audit pipeline identities and secret access events.
 
-Pull request chỉ chứa secret reference và cấu hình không nhạy cảm. Secret thật được cấp khi workload chạy trong môi trường đích.
+Pull requests should contain only secret references and non-sensitive configuration. Real secrets are injected when the workload runs in the target environment.
 
-## 11. Quan sát và kiểm toán credential
+## 11. Observing and auditing credentials
 
-Vận hành production cần biết credential nào sắp hết hạn, workload nào đang dùng và lần rotation gần nhất có thành công không.
+Production operations must know which credentials are expiring soon, which workloads are using them, and whether the most recent rotation succeeded.
 
-Các chỉ số/trạng thái hữu ích:
+Useful metrics/states:
 
-- Credential sắp hết hạn theo owner/service/environment.
-- Tuổi credential kể từ lần rotate gần nhất.
-- Authentication failure theo endpoint và principal (không chứa secret value).
-- Số instance còn dùng credential version cũ sau rotation.
-- Secret access denied hoặc access pattern bất thường.
-- Token refresh failure và tỷ lệ token sắp hết hạn.
-- Certificate handshake failure và certificate expiry.
-- Lần đọc/rotate/revoke secret trong audit log.
+- Credentials nearing expiration by owner/service/environment.
+- Credential age since last rotation.
+- Authentication failures by endpoint and principal (excluding secret values).
+- Number of instances still using an old credential version after rotation.
+- Secret access denials or anomalous access patterns.
+- Token refresh failures and percentage of tokens nearing expiry.
+- Certificate handshake failures and certificate expiry.
+- Secret read/rotate/revoke events in audit logs.
 
-Metric nên dùng dimension có cardinality giới hạn như service, credential type, environment và endpoint. Không dùng secret value, token subject tùy ý hoặc request ID làm label metric. Credential ID chỉ nên đưa vào log/audit có kiểm soát nếu số lượng lớn.
+Metrics must use bounded-cardinality dimensions such as service, credential type, environment, and endpoint. Never use secret values, arbitrary token subjects, or request IDs as metric labels. Credential IDs belong in controlled logs/audits if volumes are high.
 
 ### Audit trail
 
-Audit cần ghi ai hoặc workload nào đã đọc, tạo, rotate, revoke credential; secret reference nào bị tác động; thời gian và kết quả. Không ghi plaintext secret vào audit. Đồng bộ thời gian hệ thống giúp đối chiếu log giữa secret manager, broker, orchestrator và ứng dụng.
+Audits must record who or which workload read, created, rotated, or revoked a credential; which secret reference was affected; the timestamp; and the outcome. Never write plaintext secrets to audit records. Synchronized system clocks help correlate logs across the secret manager, broker, orchestrator, and application.
 
-## 12. Kiểm thử quản lý credential
+## 12. Testing credential management
 
-Các bài kiểm thử nên xác minh cả cấu hình hợp lệ và nhánh từ chối:
+Tests should verify both valid configurations and rejection paths:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Thiếu credential bắt buộc | Ứng dụng fail fast; thông báo không lộ giá trị secret. |
-| Credential sai | Broker/API từ chối xác thực và metric/log ghi nhận đúng loại lỗi. |
-| Credential hợp lệ nhưng thiếu ACL | Authentication thành công nhưng thao tác bị từ chối. |
-| Producer và consumer dùng identity riêng | Mỗi identity chỉ có quyền đúng vai trò. |
-| Secret được rotate | Workload chuyển sang version mới và kết nối hoạt động. |
-| Credential cũ bị revoke | Instance còn dùng credential cũ không thể tiếp tục truy cập. |
-| Token hết hạn | Refresh hoặc tái xác thực theo policy; không fallback sang anonymous. |
-| Certificate sai hostname/CA | TLS client từ chối kết nối. |
-| Secret manager unavailable | Ứng dụng xử lý theo policy an toàn, không log secret hoặc chuyển sang credential mặc định. |
-| Log/trace khi lỗi | Không xuất hiện password, token, API key hay private key. |
+| Missing required credential | Application fails fast; message does not leak secret values. |
+| Invalid credential | Broker/API rejects authentication and metrics/logs record the right error category. |
+| Valid credential missing ACL | Authentication succeeds, but the operation is denied. |
+| Separate producer and consumer identities | Each identity holds only role-appropriate permissions. |
+| Secret rotated | Workloads switch to the new version and connections work. |
+| Old credential revoked | Instances still holding the old credential can no longer connect. |
+| Expired token | Refreshed or re-authenticated per policy; never falls back to anonymous. |
+| Wrong hostname/CA certificate | TLS client rejects the connection. |
+| Secret manager unavailable | Application handles per safe policy without logging secrets or falling back to default credentials. |
+| Error logs/traces | No passwords, tokens, API keys, or private keys appear. |
 
-Test nên dùng broker/database/container riêng và credential giả lập. Không bao giờ đưa production credential vào integration test, snapshot, fixture hoặc báo cáo CI.
+Tests should use isolated brokers/databases/containers and synthetic credentials. Never include production credentials in integration tests, snapshots, fixtures, or CI reports.
 
-## 13. Những lỗi quản lý credential thường gặp
+## 13. Common credential management mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Hard-code password trong YAML/Git | Secret tồn tại trong history và artifact. | Dùng secret manager và rotate giá trị đã lộ. |
-| Dùng chung admin credential | Một service bị xâm nhập có thể kiểm soát toàn hệ thống. | Identity riêng, ACL và least privilege. |
-| Dùng environment variable như secret vault | Credential có thể lộ qua process/debug/dump. | Kiểm soát injection, ưu tiên workload identity/secret volume. |
-| Không có rotation plan | Credential tồn tại quá lâu và khó thay khi có sự cố. | Rotation schedule, overlap và expiry alert. |
-| Rotate secret nhưng không reload client | Một số instance tiếp tục dùng credential cũ. | Xác minh refresh/recreate connection và rolling restart. |
-| Chỉ xóa secret khỏi source | Credential đã commit vẫn còn hiệu lực. | Revoke/rotate và xử lý bản sao lịch sử/artifact. |
-| Log request header hoặc config object | Token/password xuất hiện trong log. | Redact và chỉ log reference/error category. |
-| Dùng credential production trong CI/test | Tăng phạm vi lộ secret và khó kiểm soát truy cập. | Identity/secret riêng cho từng môi trường. |
-| Coi TLS là authorization | Workload đã mã hóa vẫn có thể có quyền quá rộng. | ACL, scope và database grants riêng. |
+| Hardcoding passwords in YAML/Git | Secrets persist in history and artifacts. | Use a secret manager and rotate exposed values. |
+| Sharing admin credentials | One compromised service can control the entire system. | Dedicated identities, ACLs, and least privilege. |
+| Treating environment variables as a secret vault | Credentials can leak via processes/debug/dumps. | Control injection, prefer workload identity/secret volumes. |
+| Lacking a rotation plan | Credentials live too long and are hard to replace during incidents. | Rotation schedules, overlap, and expiry alerts. |
+| Rotating secrets without reloading clients | Some instances continue using the old credential. | Verify connection refresh/recreation and rolling restarts. |
+| Only deleting secrets from source | Already-committed credentials remain valid. | Revoke/rotate and scrub history/artifacts. |
+| Logging request headers or config objects | Tokens/passwords appear in logs. | Redact and log only references/error categories. |
+| Using production credentials in CI/tests | Widens exposure surface and weakens access control. | Distinct identities/secrets per environment. |
+| Treating TLS as authorization | Encrypted workloads can still hold excessive privileges. | Explicit ACLs, scopes, and database grants. |
 
-## 14. Quy trình áp dụng
+## 14. Implementation checklist
 
-Khi quản lý credential cho ứng dụng Spring Modulith:
+When managing credentials for a Spring Modulith application:
 
-1. Lập danh sách mọi kết nối: Kafka, RabbitMQ, Schema Registry, database, HTTP API và KMS.
-2. Xác định loại credential, owner, purpose, environment, scope và expiry cho từng kết nối.
-3. Tạo workload identity riêng cho producer, consumer và service quản trị.
-4. Lưu secret trong secret manager/PKI; cấp qua identity hoặc secret injection có kiểm soát.
-5. Cấu hình Spring Boot bằng secret reference; fail fast nếu credential bắt buộc thiếu.
-6. Áp dụng TLS, authentication và least privilege/ACL ở từng hạ tầng.
-7. Thiết lập rotation, overlap, reload/rolling restart và cảnh báo hết hạn.
-8. Chuẩn bị quy trình revoke và incident response khi credential bị lộ.
-9. Redact secret khỏi log, trace, dump, CI output và event payload.
-10. Kiểm thử credential sai/hết hạn, quyền thiếu, rotation, revocation và audit trail.
+1. Inventory every connection: Kafka, RabbitMQ, Schema Registry, databases, HTTP APIs, and KMS.
+2. Define credential type, owner, purpose, environment, scope, and expiry for each connection.
+3. Create separate workload identities for producers, consumers, and admin services.
+4. Store secrets in a secret manager/PKI; provision via identity or controlled secret injection.
+5. Configure Spring Boot using secret references; fail fast if required credentials are missing.
+6. Enforce TLS, authentication, and least privilege/ACLs across each infrastructure layer.
+7. Establish rotation, overlap, reload/rolling restart, and expiration alerting.
+8. Prepare revocation and incident response procedures for compromised credentials.
+9. Redact secrets from logs, traces, dumps, CI output, and event payloads.
+10. Test invalid/expired credentials, missing permissions, rotation, revocation, and audit trails.
 
-Quản lý credential tốt giúp từng producer, consumer và thành phần vận hành có danh tính riêng, quyền vừa đủ và vòng đời có thể kiểm soát. Khi secret được cấp từ nguồn tin cậy, không xuất hiện trong source/event/log, được xoay vòng và thu hồi có kiểm chứng, luồng application event của Spring Modulith có thể vận hành production an toàn và dễ điều tra hơn.
+Strong credential management gives each producer, consumer, and operational component its own identity, right-sized permissions, and a controllable lifecycle. When secrets are sourced from trusted stores, excluded from source/events/logs, and rotated and revoked reliably, Spring Modulith application event flows can run safely and remain straightforward to investigate in production.

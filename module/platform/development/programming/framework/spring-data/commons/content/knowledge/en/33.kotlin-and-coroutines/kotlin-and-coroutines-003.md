@@ -1,210 +1,210 @@
-# Data class, constructor mặc định và giá trị tham số thiếu
+# Data Classes, Default Constructors, and Missing Parameter Values
 
-## 1. Một giá trị mặc định có thể thuộc nhiều lớp khác nhau
+## 1. A Default Value Can Belong to Different Layers
 
-Trong chương **Kotlin và coroutine** của module **SPRING_DATA_COMMONS**, Kotlin data class giúp mô tả entity và dữ liệu truy vấn bằng một primary constructor ngắn gọn. Tuy nhiên, cần xác định rõ ai tạo object và giá trị nào thực sự được truyền vào constructor.
+In the **Kotlin and Coroutines** chapter of the **SPRING_DATA_COMMONS** module, Kotlin data classes help describe entities and query results with a concise primary constructor. However, it is important to clarify who instantiates the object and what values are actually passed to the constructor.
 
-Ví dụ:
+For example:
 
 ~~~kotlin
 data class Customer(
     val id: String,
-    val displayName: String = "Chưa đặt tên"
+    val displayName: String = "Unnamed"
 )
 ~~~
 
-Giá trị `"Chưa đặt tên"` là default argument của Kotlin. Nó không tự là:
+The value `"Unnamed"` is a Kotlin default argument. By itself, it is not:
 
-- Một default constraint trong database.
-- Một thao tác cập nhật các bản ghi cũ.
-- Một quy tắc thay mọi chuỗi rỗng bằng tên mặc định.
-- Một cách sửa mọi lỗi chuyển đổi dữ liệu.
-- Một lời bảo đảm rằng mọi persistence provider đều gọi constructor giống nhau.
+- A database default constraint.
+- An update operation on existing records.
+- A rule that replaces every empty string with the default name.
+- A fix for every data conversion error.
+- A guarantee that every persistence provider invokes the constructor the same way.
 
-Khi đọc dữ liệu bằng Spring Data, object mapping của module phải lựa chọn constructor hoặc creator, lấy giá trị từ nguồn dữ liệu rồi tạo instance. Sự kết hợp giữa metadata Kotlin và khả năng của mapper quyết định default argument có được áp dụng hay không.
+When reading data with Spring Data, the module's object mapping must select a constructor or creator, retrieve values from the data source, and instantiate the object. The combination of Kotlin metadata and mapper capabilities determines whether default arguments are applied.
 
-## 2. Kotlin áp dụng default argument khi đối số được bỏ qua
+## 2. Kotlin Applies Default Arguments When Parameters Are Omitted
 
-Với class trên, các lời gọi thông thường có ý nghĩa:
+With the class above, standard calls behave as follows:
 
 ~~~kotlin
 val first = Customer(id = "c-1")
 val second = Customer(id = "c-2", displayName = "An")
 val third = Customer(id = "c-3", displayName = "")
 
-check(first.displayName == "Chưa đặt tên")
+check(first.displayName == "Unnamed")
 check(second.displayName == "An")
 check(third.displayName == "")
 ~~~
 
-Trong lời gọi thứ nhất, `displayName` bị bỏ qua nên Kotlin dùng biểu thức mặc định. Lời gọi thứ hai và thứ ba truyền giá trị cụ thể, nên Kotlin giữ giá trị được truyền.
+In the first call, `displayName` is omitted, so Kotlin uses the default expression. The second and third calls pass explicit values, so Kotlin keeps the passed values.
 
-Chuỗi rỗng không phải một đối số bị thiếu. Nếu nghiệp vụ không cho phép tên rỗng, cần xác thực riêng.
+An empty string is not a missing argument. If business rules forbid empty names, validate that separately.
 
-### 2.1. Truyền null không giống bỏ đối số
+### 2.1. Passing Null Is Not the Same as Omitting an Argument
 
-Với kiểu không nullable:
+With a non-nullable type:
 
 ~~~kotlin
 data class Customer(
     val id: String,
-    val displayName: String = "Chưa đặt tên"
+    val displayName: String = "Unnamed"
 )
 ~~~
 
-Lời gọi Kotlin trực tiếp sau không hợp lệ về kiểu:
+The following direct Kotlin call is type-invalid:
 
 ~~~kotlin
-// Không biên dịch: displayName có kiểu String, không phải String?.
+// Does not compile: displayName has type String, not String?.
 Customer(id = "c-1", displayName = null)
 ~~~
 
-Nếu tham số nullable, null trở thành một giá trị hợp lệ nhưng vẫn không có nghĩa là bỏ tham số:
+If the parameter is nullable, null becomes a valid value but still does not mean omitting the parameter:
 
 ~~~kotlin
 data class Message(
-    val text: String? = "Nội dung mặc định"
+    val text: String? = "Default content"
 )
 
 val omitted = Message()
 val explicitNull = Message(text = null)
 
-check(omitted.text == "Nội dung mặc định")
+check(omitted.text == "Default content")
 check(explicitNull.text == null)
 ~~~
 
-Đây là quy tắc của lời gọi Kotlin thông thường. Cách một mapper chuyển dữ liệu thiếu hoặc null thành lời gọi constructor cần được xem xét thêm; không nên đồng nhất hai lớp này.
+These are the rules for normal Kotlin calls. How a mapper translates missing or null data into constructor calls must be examined further; the two layers should not be conflated.
 
-### 2.2. Biểu thức default được đánh giá khi cần dùng
+### 2.2. Default Expressions Are Evaluated When Needed
 
-Một default như `Instant.now()` hoặc `UUID.randomUUID()` là biểu thức thực thi, không phải hằng số cố định được lưu trong schema.
+A default such as `Instant.now()` or `UUID.randomUUID()` is an executable expression, not a fixed constant stored in the schema.
 
-Nếu một mapper phải dùng default đó khi đọc một field bị thiếu, mỗi lần materialize có thể nhận một giá trị mới. Vì vậy, default động cần được dùng đúng mục đích, đặc biệt với ID, thời gian tạo và dữ liệu lịch sử.
+If a mapper must apply that default when reading a missing field, each materialization may receive a new value. Therefore, dynamic defaults should be used intentionally, especially for IDs, creation timestamps, and historical data.
 
-## 3. “Constructor mặc định” là một cách gọi dễ gây nhầm
+## 3. "Default Constructor" Is a Potentially Confusing Term
 
-Ba khái niệm nên được tách riêng:
+Three concepts should be kept separate:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Primary constructor có default argument | `data class Label(val text: String = "Mới")` | Một số tham số có thể được bỏ qua khi gọi theo cơ chế Kotlin |
-| Constructor không đối số | `constructor()` | Một constructor có chữ ký không nhận tham số |
-| Giá trị default tại database | `DEFAULT 'DRAFT'` | Quy tắc tại kho dữ liệu khi thao tác ghi đáp ứng điều kiện áp dụng default |
+| Primary constructor with default arguments | `data class Label(val text: String = "New")` | Certain parameters can be omitted in calls via Kotlin mechanisms |
+| No-argument constructor | `constructor()` | A constructor whose signature takes no parameters |
+| Database-level default value | `DEFAULT 'DRAFT'` | A rule at the data store when a write operation meets default-application conditions |
 
-Một constructor có vài tham số default chưa chắc là constructor không đối số. Nếu còn một tham số bắt buộc, caller vẫn phải cung cấp tham số đó.
+A constructor with some default parameters is not necessarily a no-argument constructor. If any required parameter remains, the caller must still supply it.
 
-### 3.1. Data class không bắt buộc có constructor rỗng để được object mapping
+### 3.1. Data Classes Do Not Require an Empty Constructor for Object Mapping
 
-Ví dụ:
+For example:
 
 ~~~kotlin
 data class Customer(
     val id: String,
-    val displayName: String = "Chưa đặt tên"
+    val displayName: String = "Unnamed"
 )
 ~~~
 
-Ở đây, `id` bắt buộc. Không thể gọi `Customer()` trong Kotlin mà không cung cấp ID.
+Here, `id` is required. You cannot call `Customer()` in Kotlin without supplying an ID.
 
-Các mapper Spring Data hỗ trợ Kotlin có thể tạo object thông qua primary constructor với dữ liệu được cung cấp từ store. Không cần thêm một constructor rỗng chỉ để loại bỏ mọi tham số bắt buộc.
+Spring Data mappers that support Kotlin can instantiate objects via the primary constructor using data supplied by the store. You do not need to add an empty constructor just to eliminate all required parameters.
 
-### 3.2. Khi mọi tham số đều có default
+### 3.2. When Every Parameter Has a Default
 
 ~~~kotlin
 data class DraftLabel(
-    val text: String = "Mới",
+    val text: String = "New",
     val visible: Boolean = false
 )
 
 val label = DraftLabel()
 ~~~
 
-Trên JVM, trường hợp primary constructor có default cho mọi tham số còn có thể cung cấp constructor không đối số theo cơ chế của Kotlin. Điều đó không có nghĩa mọi mapper sẽ ưu tiên constructor rỗng thay vì primary constructor.
+On the JVM, when a primary constructor has defaults for every parameter, Kotlin may also generate a no-argument constructor. That does not mean every mapper will prefer the empty constructor over the primary constructor.
 
-Các cơ chế constructor tổng hợp của Kotlin, `@JvmOverloads` hoặc plugin tạo no-arg phục vụ những mục đích tương tác và khởi tạo cụ thể. Chúng không phải cách thay thế cho việc xác định đúng creator mà persistence stack sử dụng.
+Kotlin's synthetic constructor mechanisms, `@JvmOverloads`, or the no-arg plugin serve specific interoperability and instantiation purposes. They are not substitutes for identifying the exact creator used by the persistence stack.
 
-## 4. Spring Data lựa chọn creator rồi mới áp dụng tham số
+## 4. Spring Data Selects a Creator Before Applying Parameters
 
-Trong object mapping của Spring Data, việc tạo entity gồm các bước khái quát:
+In Spring Data object mapping, entity instantiation follows these general steps:
 
 ~~~mermaid
 flowchart LR
-    A["Document hoặc row"] --> B["Chuyển đổi giá trị nguồn"]
-    B --> C["Creator được mapper lựa chọn"]
-    C --> D["Binding tham số và metadata Kotlin"]
+    A["Document or row"] --> B["Source value conversion"]
+    B --> C["Creator chosen by mapper"]
+    C --> D["Parameter binding and Kotlin metadata"]
     D --> E["Instance"]
-    E --> F["Population thuộc tính còn lại nếu có"]
+    E --> F["Population of remaining properties if any"]
 ~~~
 
-Với data class đơn giản, primary constructor là điểm khởi tạo quan trọng trong cơ chế mapping hỗ trợ Kotlin của Spring Data. Với model có nhiều đường khởi tạo, cần hiểu quy tắc lựa chọn creator của mapper đang dùng.
+For simple data classes, the primary constructor is the key instantiation point in Spring Data's Kotlin-aware mapping. For models with multiple creation paths, understand the creator selection rules of the mapper in use.
 
-Spring Data có annotation `@PersistenceCreator` để chỉ định creator phù hợp trong những trường hợp được hỗ trợ:
+Spring Data provides the `@PersistenceCreator` annotation to designate the appropriate creator where supported:
 
 ~~~kotlin
 import org.springframework.data.annotation.PersistenceCreator
 
 data class Customer @PersistenceCreator constructor(
     val id: String,
-    val displayName: String = "Chưa đặt tên"
+    val displayName: String = "Unnamed"
 )
 ~~~
 
-Annotation thường không cần thiết cho một data class đơn giản có primary constructor rõ ràng. Nó cũng không biến một creator không tương thích với dữ liệu thành creator hợp lệ.
+The annotation is usually unnecessary for a simple data class with a clear primary constructor. Nor does it turn a creator incompatible with the data into a valid one.
 
-Không thêm hàng loạt constructor phụ chỉ để che lỗi mapping. Constructor được chọn phải có tham số và quy tắc có ý nghĩa với dữ liệu được lưu.
+Do not add numerous auxiliary constructors just to mask mapping errors. The selected constructor should have parameters and rules that make sense for the persisted data.
 
-### 4.1. Thông tin Kotlin là một phần của hợp đồng runtime
+### 4.1. Kotlin Metadata Is Part of the Runtime Contract
 
-Mapper cần nhận diện được cấu trúc constructor, tên tham số, tính nullable và default argument theo khả năng của stack đang dùng.
+The mapper must be able to recognize constructor structure, parameter names, nullability, and default arguments according to the capabilities of the stack in use.
 
-Một model biên dịch được không tự chứng minh mọi metadata và thành phần hỗ trợ Kotlin đã sẵn sàng khi chạy. Khi cấu hình module hoặc đóng gói ứng dụng thay đổi, cần kiểm chứng đường materialize thực tế thay vì chỉ kiểm tra lời gọi constructor trong unit test.
+A model that compiles does not prove all metadata and Kotlin support components are available at runtime. When module configuration or application packaging changes, verify the actual materialization path rather than only testing direct constructor calls in unit tests.
 
-### 4.2. Không tự tạo hoặc gọi constructor tổng hợp
+### 4.2. Do Not Create or Call Synthetic Constructors Yourself
 
-Compiler Kotlin có cơ chế tổng hợp để biểu diễn các default argument trên JVM. Ứng dụng không nên tự phụ thuộc vào mask tham số hoặc constructor tổng hợp như một API persistence.
+The Kotlin compiler uses synthetic mechanisms to represent default arguments on the JVM. Applications should not rely on parameter bitmasks or synthetic constructors as a persistence API.
 
-Hãy khai báo model rõ ràng và dùng cơ chế mapping công khai của module. Chi tiết compiler không phải hợp đồng dữ liệu của ứng dụng.
+Declare models clearly and use the module's public mapping mechanisms. Compiler implementation details are not the application's data contract.
 
-## 5. Giá trị thiếu và null trong object mapping hỗ trợ Kotlin
+## 5. Missing and Null Values in Kotlin-Aware Object Mapping
 
-Một điểm quan trọng của Spring Data là mapper có hỗ trợ Kotlin có thể nhận diện tham số có default. Khi nguồn dữ liệu không cung cấp giá trị hoặc trả null, cơ chế binding có thể bỏ tham số đó để Kotlin áp dụng default.
+An important point in Spring Data is that Kotlin-aware mappers can recognize parameters with defaults. When the data source provides no value or returns null, the binding mechanism can omit that parameter so Kotlin applies the default.
 
-Vì vậy, đối với đường mapping này, dữ liệu nguồn null có thể dẫn tới default argument, dù lời gọi Kotlin trực tiếp với tham số nullable và giá trị null không làm như vậy.
+Thus, along this mapping path, null source data can result in the default argument, even though a direct Kotlin call with a nullable parameter and null does not do so.
 
-Đây là hành vi của quá trình binding, không phải quy tắc “Kotlin luôn thay null bằng default”. Cần kiểm tra mapper, converter và module thực tế, đặc biệt nếu có custom conversion hoặc creator riêng.
+This is behavior of the binding process, not a universal rule that "Kotlin always replaces null with default." Verify the actual mapper, converters, and module, especially when custom conversions or custom creators are involved.
 
-### 5.1. Ma trận cần hiểu
+### 5.1. Matrix to Understand
 
-| Khai báo tham số | Khi gọi Kotlin mà bỏ đối số | Khi mapper hỗ trợ Kotlin nhận giá trị thiếu/null |
+| Parameter Declaration | Direct Kotlin Call Omitting Argument | Kotlin-Aware Mapper Receiving Missing/Null |
 | --- | --- | --- |
-| `val name: String` | Không hợp lệ vì thiếu tham số bắt buộc | Không có default để dùng; không thể tạo một giá trị String hợp lệ từ null chỉ nhờ null-safety |
-| `val name: String = "Mới"` | Dùng `"Mới"` | Có thể dùng default theo cơ chế binding tham số optional |
-| `val note: String?` | Vẫn phải truyền đối số khi gọi trực tiếp | Có thể nhận null nếu đường mapping cung cấp null |
-| `val note: String? = null` | Dùng null | Kết quả null không phân biệt được thiếu với null đã lưu |
-| `val note: String? = "Mới"` | Dùng `"Mới"` | Không nên mặc định null nguồn được giữ nguyên; binding optional có thể chọn default |
+| `val name: String` | Invalid due to missing required parameter | No default to use; cannot fabricate a valid String from null via null-safety alone |
+| `val name: String = "New"` | Uses `"New"` | Can apply default via optional parameter binding |
+| `val note: String?` | Argument must still be passed in direct calls | Can receive null if the mapping path supplies null |
+| `val note: String? = null` | Uses null | Null result does not distinguish missing from stored null |
+| `val note: String? = "New"` | Uses `"New"` | Do not assume source null is preserved as-is; optional binding may pick the default |
 
-Một tham số nullable không có default vẫn là tham số bắt buộc đối với cú pháp gọi Kotlin trực tiếp. Nullable nói về miền giá trị, còn default nói về khả năng bỏ đối số.
+A nullable parameter without a default is still a required parameter in direct Kotlin call syntax. Nullability concerns the value domain, whereas defaults concern omitting arguments.
 
-### 5.2. Các giá trị hợp lệ không phải là “thiếu”
+### 5.2. Valid Values Are Not "Missing"
 
-Các giá trị sau cần được giữ theo dữ liệu nguồn nếu mapping hợp lệ:
+The following values should be preserved from source data under valid mapping:
 
-- `0` cho một số nguyên.
-- `false` cho một boolean.
-- Chuỗi rỗng `""`.
-- Một collection rỗng.
+- `0` for an integer.
+- `false` for a boolean.
+- Empty string `""`.
+- An empty collection.
 
-Không dùng kiểm tra truthy/falsy hoặc “giá trị có vẻ rỗng” để tự chuyển tất cả sang default. Đó là một quy tắc nghiệp vụ khác, cần được viết tường minh nếu thực sự mong muốn.
+Do not use truthy/falsy checks or "empty-looking values" to convert everything to a default. That is a separate business rule and must be written explicitly if genuinely desired.
 
-### 5.3. Default không xử lý mọi lỗi chuyển đổi
+### 5.3. Defaults Do Not Handle Every Conversion Error
 
-Nếu store chứa một chuỗi không chuyển đổi được vào một field số, có thể phát sinh lỗi ở bước conversion trước khi constructor được gọi.
+If the store contains an unparseable string for a numeric field, a conversion error can occur before the constructor is invoked.
 
-Ví dụ, `sortOrder: Int = 0` không phải lời hứa rằng giá trị nguồn `"không-phải-số"` sẽ trở thành 0. Muốn có conversion đặc biệt phải thiết kế converter và quy tắc lỗi riêng.
+For example, `sortOrder: Int = 0` is not a promise that a source value `"not-a-number"` becomes 0. Special conversion behavior requires dedicated converters and error rules.
 
-## 6. Ví dụ document mapping với Kotlin data class
+## 6. Document Mapping Example with a Kotlin Data Class
 
-Ví dụ sau minh họa model cho Spring Data MongoDB. Các đoạn code cần một ứng dụng đã cấu hình mapping và repository phù hợp; chúng không phải cấu hình kết nối hoàn chỉnh.
+The following example illustrates a model for Spring Data MongoDB. The snippets assume an application with appropriate mapping and repository configuration; they are not a complete connection setup.
 
 ~~~kotlin
 import org.springframework.data.annotation.Id
@@ -214,64 +214,64 @@ import org.springframework.data.mongodb.core.mapping.Document
 data class CatalogItem(
     @field:Id val id: String? = null,
     val name: String,
-    val displayLabel: String = "Chưa đặt nhãn",
+    val displayLabel: String = "Unlabeled",
     val sortOrder: Int = 0,
     val active: Boolean = false,
     val note: String? = null
 )
 ~~~
 
-`name` là tham số bắt buộc. Các field khác có default rõ ràng theo mục đích minh họa. Giá trị `id = null` cũng hỗ trợ biểu diễn một object mới chưa có ID; nó không phải lý do để bỏ qua kiểm tra ID ở mọi dữ liệu đã lưu.
+`name` is a required parameter. Other fields have explicit defaults for illustration. Having `id = null` also helps represent a new object not yet assigned an ID; it is not a reason to skip ID checks on persisted data.
 
-### 6.1. Document cũ thiếu field mới
+### 6.1. Legacy Document Missing New Fields
 
 ~~~json
 {
   "_id": "item-1",
-  "name": "Sổ tay"
+  "name": "Notebook"
 }
 ~~~
 
-Khi được materialize qua mapper hỗ trợ các default trên, object có thể nhận:
+When materialized via a mapper supporting the defaults above, the object can receive:
 
 ~~~text
 id           = item-1
-name         = Sổ tay
-displayLabel = Chưa đặt nhãn
+name         = Notebook
+displayLabel = Unlabeled
 sortOrder    = 0
 active       = false
 note         = null
 ~~~
 
-Default giúp model đọc được một số dữ liệu cũ trong quá trình tiến hóa schema. Tuy nhiên, nó chưa ghi bổ sung các field đó vào document gốc.
+Defaults help the model read certain legacy data during schema evolution. However, they do not retroactively write those fields into the original document.
 
-### 6.2. Document có null tường minh
+### 6.2. Document with Explicit Null
 
 ~~~json
 {
   "_id": "item-2",
-  "name": "Bút chì",
+  "name": "Pencil",
   "displayLabel": null
 }
 ~~~
 
-Với cơ chế constructor defaulting được hỗ trợ, null của `displayLabel` có thể dẫn tới `"Chưa đặt nhãn"`. Nếu yêu cầu nghiệp vụ cần phân biệt “không có field” với “field đã bị xóa về null”, model này không giữ đủ sự phân biệt đó sau materialization.
+With supported constructor defaulting, a null `displayLabel` can result in `"Unlabeled"`. If business logic needs to distinguish "field absent" from "field cleared to null," this model does not preserve that distinction after materialization.
 
-### 6.3. Document có giá trị cụ thể
+### 6.3. Document with Concrete Values
 
 ~~~json
 {
   "_id": "item-3",
-  "name": "Tập giấy",
+  "name": "Paper pad",
   "displayLabel": "",
   "sortOrder": 0,
   "active": false
 }
 ~~~
 
-Chuỗi rỗng, số 0 và false là các giá trị được cung cấp, không phải trường hợp tự dùng default do thiếu tham số.
+An empty string, 0, and false are supplied values, not cases where defaults apply due to missing parameters.
 
-### 6.4. Document thiếu dữ liệu bắt buộc
+### 6.4. Document Missing Required Data
 
 ~~~json
 {
@@ -279,55 +279,55 @@ Chuỗi rỗng, số 0 và false là các giá trị được cung cấp, không
 }
 ~~~
 
-`name` không nullable và không có default. Trong đường mapping thông thường, đây là một trường hợp không thể materialize model như đã khai báo; có thể xuất hiện lỗi khởi tạo được framework bọc lại.
+`name` is non-nullable and has no default. In the normal mapping path, this model cannot be materialized as declared; an instantiation error wrapped by the framework can occur.
 
-Không nên giải quyết bằng cách đổi `name` thành nullable hoặc thêm một tên giả nếu tên thực sự là dữ liệu nghiệp vụ bắt buộc. Cần xác định dữ liệu cũ, schema và quy tắc chuyển đổi phù hợp.
+Do not solve this by changing `name` to nullable or inserting a fake name if the name is genuinely required business data. Determine legacy data handling, schema rules, and appropriate conversion policies instead.
 
-## 7. Default khi đọc không phải migration hay default của database
+## 7. Read-Time Defaults Are Neither Migration Nor Database Defaults
 
-Ba thao tác sau có tác dụng khác nhau:
+The following three mechanisms have different effects:
 
-| Cơ chế | Khi nào tác động? | Có sửa dữ liệu cũ chỉ nhờ đọc không? |
+| Mechanism | When It Takes Effect | Fixes Legacy Data Merely by Reading? |
 | --- | --- | --- |
-| Default argument của constructor | Khi lời gọi creator bỏ tham số tương ứng | Không |
-| Default tại database | Khi thao tác ghi thỏa điều kiện áp dụng của store | Không tự backfill mọi bản ghi cũ |
-| Migration/backfill | Khi chạy thao tác chuyển đổi dữ liệu được thiết kế | Có thể, theo phạm vi thao tác |
+| Constructor default argument | When the creator call omits the corresponding parameter | No |
+| Database default | When a write operation meets the store's application conditions | Does not backfill existing records automatically |
+| Migration/backfill | When executing a designed data transformation operation | Possibly, within the operation's scope |
 
-Ví dụ, một SQL column có default không có nghĩa mọi lần insert một giá trị null đều được đổi thành default. Cần xét câu lệnh ghi, ràng buộc null và hành vi database cụ thể.
+For example, a SQL column having a default does not mean every insert of a null value turns into the default. Inspect the write statement, null constraints, and specific database behavior.
 
-Tương tự, việc constructor dùng `"DRAFT"` không có nghĩa database đã có một default constraint tương ứng.
+Similarly, a constructor using `"DRAFT"` does not mean the database has a matching default constraint.
 
-### 7.1. Query chạy trước object mapping
+### 7.1. Queries Run Before Object Mapping
 
-Nếu một document không lưu `displayLabel`, query tìm field có giá trị `"Chưa đặt nhãn"` không tự xét default Kotlin của model để quyết định document đó có khớp hay không.
+If a document does not store `displayLabel`, a query searching for fields equal to `"Unlabeled"` does not inspect the model's Kotlin default to decide whether that document matches.
 
-Luồng xử lý thông thường là:
+The typical processing flow is:
 
 ~~~text
-Store áp dụng filter/sort/limit
-    → trả dữ liệu nguồn
-    → mapper tạo object Kotlin
+Store applies filter/sort/limit
+    → returns source data
+    → mapper creates Kotlin object
 ~~~
 
-Vì vậy, các document có cùng `displayLabel` sau khi đọc có thể không có cùng hình dạng dữ liệu được lưu.
+Therefore, documents with the same `displayLabel` after reading may not share the same persisted data shape.
 
-Điều này ảnh hưởng derived query, Query by Example, count và projection. Không dùng giá trị nhìn thấy trên object làm bằng chứng rằng mọi bản ghi trong store đều chứa field đó.
+This affects derived queries, Query by Example, counts, and projections. Do not use values observed on the mapped object as proof that every record in the store contains that field.
 
-### 7.2. Sort cũng dựa vào dữ liệu nguồn
+### 7.2. Sorting Also Relies on Source Data
 
-Một mapper có thể biểu diễn `sortOrder` bị thiếu thành 0. Nhưng store đã sắp xếp dữ liệu trước khi mapper áp dụng default.
+A mapper may represent a missing `sortOrder` as 0. However, the store already sorted the data before the mapper applied defaults.
 
-Nếu backend có quy tắc riêng cho field thiếu hoặc null, thứ tự đó không tự giống việc mọi dòng thực sự lưu số 0.
+If the backend has special ordering rules for missing or null fields, that order will not automatically match every row actually storing 0.
 
-Nếu cần filter và sort có cùng ngữ nghĩa với model mới, có thể cần backfill, một query biểu diễn fallback rõ ràng hoặc một chiến lược chuyển đổi schema phù hợp.
+If filtering and sorting must match the new model's semantics, you may need a backfill, a query expressing explicit fallback logic, or a suitable schema migration strategy.
 
-## 8. Data class không đồng nghĩa bất biến hoàn toàn
+## 8. Data Classes Do Not Guarantee Complete Immutability
 
-Các `val` trong primary constructor thuận tiện cho constructor binding, nhưng `val` chỉ ngăn gán lại property qua API thông thường của Kotlin.
+Using `val` in the primary constructor is convenient for constructor binding, but `val` only prevents reassigning the property via standard Kotlin APIs.
 
-Một object được tham chiếu bởi property vẫn có thể mutable. Một `List` đọc qua interface Kotlin cũng không tự chứng minh không có ai thay đổi collection bên dưới.
+An object referenced by a property can still be mutable. A `List` viewed through Kotlin's interface also does not guarantee nothing mutates the underlying collection.
 
-Ví dụ:
+For example:
 
 ~~~kotlin
 data class Basket(
@@ -342,32 +342,32 @@ second.tags.add("gift")
 check("gift" in first.tags)
 ~~~
 
-`copy()` tạo bản sao nông: hai object trong ví dụ vẫn tham chiếu cùng collection. Đây là đặc tính model Kotlin, không phải một lỗi của repository.
+`copy()` makes a shallow copy: both objects in the example still reference the same collection. This is a Kotlin model characteristic, not a repository bug.
 
-Nếu cần bất biến theo nghiệp vụ, hãy kiểm soát cấu trúc dữ liệu và cách sao chép, không chỉ đổi `var` thành `val`.
+If business rules require immutability, control data structures and copying rather than merely changing `var` to `val`.
 
-### 8.1. Các property trong thân class là một nhóm khác
+### 8.1. Properties in the Class Body Are a Separate Category
 
 ~~~kotlin
 data class Label(
     val id: String,
-    val text: String = "Mới"
+    val text: String = "New"
 ) {
     var selected: Boolean = false
 }
 ~~~
 
-`selected` có initializer của property, không phải default argument của primary constructor. Nó cũng không được đưa vào các thành phần data class sinh tự động theo cùng cách với property trong primary constructor.
+`selected` has a property initializer, not a primary constructor default argument. It is also excluded from data-class-generated methods in the same way primary constructor properties are handled.
 
-Mapper có thể còn population các property sau khi tạo instance tùy model và module. Không suy rằng mọi property có `= ...` đều đi qua cùng cơ chế constructor defaulting.
+The mapper may still populate properties after instantiation depending on the model and module. Do not assume every property with `= ...` goes through the same constructor-defaulting mechanism.
 
-## 9. copy không áp dụng lại mọi default của constructor
+## 9. copy Does Not Reapply Constructor Defaults
 
-Các tham số bị bỏ qua của `copy()` lấy giá trị từ instance nguồn. Chúng không tự quay về biểu thức default ban đầu của primary constructor.
+Omitted parameters in `copy()` take their values from the source instance. They do not automatically revert to the primary constructor's initial default expressions.
 
 ~~~kotlin
 data class Message(
-    val text: String? = "Nội dung mặc định"
+    val text: String? = "Default content"
 )
 
 val original = Message(text = null)
@@ -376,21 +376,21 @@ val copied = original.copy()
 check(copied.text == null)
 ~~~
 
-Muốn thay một field, cần truyền giá trị mong muốn:
+To change a field, pass the desired value:
 
 ~~~kotlin
-val changed = original.copy(text = "Nội dung mới")
+val changed = original.copy(text = "New content")
 ~~~
 
-Trong persistence model, `copy()` còn có thể giữ ID, version và các field khác của object cũ. Nó không tự tạo một entity mới theo nghĩa nghiệp vụ hay theo chiến lược nhận diện entity mới của module.
+In persistence models, `copy()` can also carry over IDs, versions, and other fields of the old object. It does not automatically create a new entity in the business sense or according to the module's new-entity detection strategy.
 
-Nếu repository trả lại một instance sau khi lưu, ứng dụng cần hiểu và dùng kết quả đó theo hợp đồng của module, nhất là khi ID hoặc version được bổ sung. Không mặc định mọi lần lưu cập nhật chính instance bất biến đầu vào.
+If a repository returns an instance after saving, the application should understand and use that result per the module's contract, especially when IDs or versions are populated. Do not assume every save mutates the immutable input instance in place.
 
-## 10. Projection thiếu field có thể bị default che đi
+## 10. Projections Missing Fields Can Be Masked by Defaults
 
-Giả sử query chỉ lấy ID và tên, nhưng ứng dụng lại map vào toàn bộ `CatalogItem`.
+Suppose a query selects only ID and name, yet the application maps the result into the full `CatalogItem`.
 
-Nếu mapper cho phép và áp dụng default cho các field không có, object kết quả có thể trông như sau:
+If the mapper allows it and applies defaults for missing fields, the resulting object may look like:
 
 ~~~text
 active = false
@@ -398,13 +398,13 @@ sortOrder = 0
 note = null
 ~~~
 
-Những giá trị đó có thể là fallback do query không lấy field, không phải dữ liệu thực tế của bản ghi đầy đủ.
+Those values may be fallbacks because the query omitted the fields, not actual data from the full record.
 
-Nguy hiểm xuất hiện khi code coi object này là entity đầy đủ rồi dùng nó cho một thao tác ghi thay thế. Tùy store và API ghi, các field chưa đọc có thể bị ghi lại bằng fallback.
+Danger arises when code treats this object as a complete entity and passes it to a replacement write operation. Depending on the store and write API, unread fields can be overwritten with fallback values.
 
-### 10.1. Dùng kiểu kết quả phù hợp với query
+### 10.1. Use a Result Type Matching the Query
 
-Một DTO rõ ràng hơn:
+A clearer DTO:
 
 ~~~kotlin
 data class CatalogItemSummary(
@@ -413,27 +413,27 @@ data class CatalogItemSummary(
 )
 ~~~
 
-DTO này không tuyên bố biết active, note hoặc sortOrder. Nó giúp ranh giới dữ liệu đọc và dữ liệu đầy đủ trở nên dễ kiểm tra.
+This DTO makes no claim to know `active`, `note`, or `sortOrder`. It makes the boundary between read-projected data and full entity state easy to verify.
 
-Projection không cần được thiết kế thành một entity có mọi default chỉ để query không lỗi. Hình dạng kết quả nên phản ánh những field query thực sự cung cấp.
+Projections do not need to be designed as entities with all defaults just to keep a query from failing. The result shape should reflect the fields the query actually supplies.
 
-### 10.2. Default ID không làm partial entity thành entity hợp lệ để ghi
+### 10.2. A Default ID Does Not Make a Partial Entity Valid for Writes
 
-Nếu query không lấy ID và model có `id: String? = null`, object có thể mất định danh cần thiết cho thao tác cập nhật.
+If a query omits the ID and the model has `id: String? = null`, the object may lack the identifier needed for update operations.
 
-Không nên tự tạo một ID ngẫu nhiên khi đọc để che trường hợp này. Cần chọn đúng projection, lấy đủ ID hoặc không đưa dữ liệu đọc thiếu vào đường ghi entity.
+Do not generate a random ID during reads to mask this case. Choose the right projection, fetch the ID when needed, or keep partial read data out of entity write paths.
 
-## 11. Default có thể làm mất ba trạng thái của cập nhật một phần
+## 11. Defaults Can Collapse the Three States of a Partial Update
 
-Một API patch thường cần phân biệt:
+A patch API often needs to distinguish:
 
-1. Client không gửi field: giữ nguyên giá trị.
-2. Client gửi null: xóa giá trị nếu được phép.
-3. Client gửi giá trị cụ thể: thay giá trị.
+1. Client omits the field: keep the current value.
+2. Client sends null: clear the value if permitted.
+3. Client sends a concrete value: replace the value.
 
-Nếu chỉ dùng `note: String? = null`, hai trường hợp đầu có thể cùng trở thành null sau binding. Nếu dùng một default khác, vẫn có thể làm mất thông tin nguồn theo một cách khác.
+If you only use `note: String? = null`, the first two cases can both become null after binding. Using another default can still lose source information in a different way.
 
-Có thể mô tả thay đổi bằng một model tường minh:
+Changes can be modeled explicitly:
 
 ~~~kotlin
 sealed interface NoteChange {
@@ -454,19 +454,19 @@ fun applyNote(
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `Keep` có nghĩa không đổi.
-- `Set(null)` có nghĩa đặt về null.
-- `Set("Ghi chú")` có nghĩa đặt nội dung mới.
+- `Keep` means unchanged.
+- `Set(null)` means set to null.
+- `Set("Note")` means set new content.
 
-Lớp tiếp nhận request phải chuyển dữ liệu nguồn thành model này đúng cách. Đoạn code không tự cấu hình JSON deserialization và không có nghĩa một mapper persistence bất kỳ sẽ tự tạo ba trạng thái giúp ứng dụng.
+The request-handling layer must convert source input into this model properly. The snippet does not configure JSON deserialization by itself and does not imply an arbitrary persistence mapper automatically creates three-state semantics for the application.
 
-Model command của API và model entity có thể có các nhu cầu khác nhau. Không nên dùng cùng một data class chỉ vì các field có tên giống nhau.
+API command models and entity models can have different requirements. Do not reuse the same data class solely because field names match.
 
-## 12. Default động cần được giới hạn ở đúng thời điểm tạo mới
+## 12. Dynamic Defaults Must Be Restricted to Creation Time
 
-Xét model:
+Consider the model:
 
 ~~~kotlin
 data class Entry(
@@ -475,33 +475,33 @@ data class Entry(
 )
 ~~~
 
-`Instant` trong ví dụ thuộc `java.time`. Nếu một đường đọc áp dụng default khi `createdAt` không có, kết quả là thời gian materialize, không phải bằng chứng về thời gian bản ghi được tạo.
+`Instant` in the example belongs to `java.time`. If a read path applies the default when `createdAt` is absent, the result is the materialization time, not evidence of when the record was created.
 
-Hai lần đọc cùng dữ liệu thiếu có thể cho hai giá trị khác nhau. Điều này làm sai cách diễn giải auditing và có thể che dữ liệu lịch sử chưa hoàn chỉnh.
+Two reads of the same missing data can produce two different values. This distorts auditing interpretation and can mask incomplete historical data.
 
-Các lựa chọn cần được cân nhắc theo nghiệp vụ:
+Consider business-appropriate alternatives:
 
-- Tạo timestamp tường minh trong luồng tạo mới, bằng một nguồn thời gian kiểm soát được.
-- Dùng auditing đúng khả năng của module nếu đó là metadata do ứng dụng quản lý.
-- Biểu diễn dữ liệu lịch sử chưa biết bằng kiểu/hợp đồng phù hợp.
-- Backfill theo một quy tắc có căn cứ nếu cần chuẩn hóa dữ liệu cũ.
+- Generate the timestamp explicitly in the creation flow using a controlled time source.
+- Use auditing capabilities supported by the module if it is application-managed metadata.
+- Represent unknown historical data with an appropriate type/contract.
+- Backfill according to a well-founded rule if legacy data needs normalization.
 
-Không tự bịa thời điểm lịch sử chỉ để thỏa một kiểu không nullable.
+Do not fabricate historical timestamps just to satisfy a non-nullable type.
 
-Tương tự, một default cấp quyền cao, số dư giả hoặc trạng thái nghiệp vụ hoàn tất có thể làm dữ liệu thiếu trở nên trông hợp lệ. Default phải có ý nghĩa khi áp dụng cho dữ liệu nguồn, không chỉ giúp constructor chạy được.
+Similarly, a default granting elevated privileges, fake balances, or completed business states can make missing data look valid. Defaults must make sense when applied to source data, not merely make the constructor run.
 
-## 13. Null-safety của Kotlin không thay thế kiểm tra dữ liệu
+## 13. Kotlin Null-Safety Does Not Replace Data Validation
 
-`String` và `String?` mô tả miền giá trị trong Kotlin. Chúng không tự tạo:
+`String` and `String?` describe value domains in Kotlin. They do not automatically create:
 
-- Ràng buộc `NOT NULL` ở mọi database.
-- Kiểm tra chuỗi không rỗng.
-- Kiểm tra độ dài hoặc định dạng.
-- Foreign key hay kiểm tra giá trị nghiệp vụ.
+- `NOT NULL` constraints in every database.
+- Non-empty string checks.
+- Length or format validation.
+- Foreign keys or business-value checks.
 
-Ví dụ, `name: String` vẫn cho phép `""` hoặc chuỗi chỉ có khoảng trắng nếu không có validation riêng.
+For example, `name: String` still allows `""` or whitespace-only strings without dedicated validation.
 
-Một model có thể đặt điều kiện trong `init`:
+A model can enforce conditions in `init`:
 
 ~~~kotlin
 data class ValidatedName(
@@ -515,13 +515,13 @@ data class ValidatedName(
 }
 ~~~
 
-Nếu persistence creator đi qua điều kiện đó, dữ liệu cũ không hợp lệ cũng có thể làm materialization thất bại. Đây có thể là điều mong muốn, nhưng phải được đánh giá khi thay đổi schema hoặc quy tắc model.
+If the persistence creator goes through that check, invalid legacy data can also cause materialization to fail. That may be desirable, but it must be evaluated when changing schemas or model rules.
 
-Không nên đưa fallback ở mọi nơi để che dữ liệu hỏng. Hãy phân biệt một field mới có default hợp lệ với một invariant đang bị vi phạm.
+Do not scatter fallbacks everywhere to hide broken data. Distinguish a new field with a valid default from a violated invariant.
 
-## 14. Coroutine thay đổi cách chờ, không thay quy tắc constructor
+## 14. Coroutines Change How Results Are Awaited, Not Constructor Rules
 
-Một repository coroutine có thể trả data class như sau trong module hỗ trợ:
+A coroutine repository can return a data class as follows in a supporting module:
 
 ~~~kotlin
 import kotlinx.coroutines.flow.Flow
@@ -534,9 +534,9 @@ interface CatalogItemRepository :
 }
 ~~~
 
-Ví dụ này cần module và hạ tầng repository coroutine phù hợp; chỉ khai báo interface không tự làm mọi store hỗ trợ coroutine.
+This example requires a suitable module and coroutine repository infrastructure; merely declaring the interface does not make every store support coroutines.
 
-Khi tìm một item:
+When looking up an item:
 
 ~~~kotlin
 suspend fun requireItem(
@@ -546,79 +546,79 @@ suspend fun requireItem(
     ?: throw NoSuchElementException("Catalog item not found")
 ~~~
 
-Cần phân biệt:
+Distinguish between:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| Repository trả null cho kết quả đơn phù hợp | Không tìm thấy bản ghi theo hợp đồng query |
-| Tìm thấy dữ liệu nhưng creator không nhận được `name` hợp lệ | Lỗi materialize, không phải “không tìm thấy” |
-| Một field optional được dùng default | Instance được tạo theo quy tắc binding của mapper |
-| Coroutine bị hủy hoặc I/O lỗi | Một tín hiệu điều khiển/lỗi khác, không phải một field bị thiếu |
+| Repository returns null for a matching single result | No record found per query contract |
+| Data found but creator cannot receive a valid `name` | Materialization error, not "not found" |
+| An optional field uses a default | Instance created according to mapper binding rules |
+| Coroutine cancelled or I/O error | A different control/error signal, not a missing field |
 
-Không dùng một catch quá rộng rồi đổi mọi lỗi thành null. Cách đó có thể biến dữ liệu không hợp lệ, lỗi kết nối hoặc cancellation thành một thông báo “không có bản ghi” sai.
+Do not use an overly broad catch that converts all errors into null. Doing so can turn invalid data, connection errors, or cancellation into a false "no record" outcome.
 
-Với `Flow`, lỗi materialize có thể xuất hiện khi collect, không phải khi mới nhận đối tượng Flow. `suspend` và `Flow` không sửa được dữ liệu thiếu hay thêm default ngoài các quy tắc mapper đã có.
+With `Flow`, materialization errors may surface during collection rather than when receiving the Flow object. `suspend` and `Flow` cannot repair missing data or add defaults beyond existing mapper rules.
 
-## 15. Đối chiếu khả năng của từng persistence stack
+## 15. Comparing Capabilities Across Persistence Stacks
 
-| Stack hoặc module | Điểm cần xác định |
+| Stack or Module | Points to Determine |
 | --- | --- |
-| Object mapping của Spring Data có hỗ trợ Kotlin | Creator được chọn, binding optional, nullability và conversion |
-| Spring Data MongoDB | Document thiếu field, field null, projection và converter ảnh hưởng thế nào tới constructor |
-| Spring Data JDBC/R2DBC | Row/column thực sự được query trả về, mapping của module và sự khác biệt giữa query đầy đủ với projection |
-| Spring Data JPA | Entity do JPA provider materialize; không mặc định áp dụng cùng đường constructor mapping của Commons |
-| Module khác hoặc custom converter | Có đi qua cơ chế Kotlin defaulting đang xét hay đã thay thế đường khởi tạo |
+| Kotlin-aware Spring Data object mapping | Selected creator, optional binding, nullability, and conversion |
+| Spring Data MongoDB | How missing document fields, null fields, projections, and converters affect the constructor |
+| Spring Data JDBC/R2DBC | Rows/columns actually returned by queries, module mapping, and full queries vs. projections |
+| Spring Data JPA | Entities materialized by the JPA provider; do not assume Commons' constructor mapping path applies identically |
+| Other modules or custom converters | Whether they go through the Kotlin defaulting mechanism under consideration or replace instantiation |
 
-Với JPA, yêu cầu constructor, proxy và cách provider điền state là một chủ đề riêng. Các plugin Kotlin dành cho JPA có thể hỗ trợ những yêu cầu đó, nhưng không phải lời hứa rằng một column null sẽ tự được thay bằng default argument trong primary constructor.
+With JPA, constructor requirements, proxies, and how providers populate state are a separate topic. Kotlin plugins for JPA can help satisfy those requirements, but they are not a promise that a null column automatically becomes a primary constructor default argument.
 
-Với row mapping, một column không được chọn cũng chưa chắc đi tới creator giống hệt một column được chọn và có SQL NULL. Module hoặc custom mapper có thể xử lý hoặc báo lỗi trước đó. Không khái quát hành vi của document mapping thành quy tắc cho mọi driver.
+With row mapping, an unselected column does not necessarily reach the creator the same way a selected column with SQL NULL does. Modules or custom mappers may handle or reject it earlier. Do not generalize document-mapping behavior as a rule for every driver.
 
-## 16. Tiến hóa schema bằng default cần một kế hoạch rõ ràng
+## 16. Evolving Schemas with Defaults Needs a Clear Plan
 
-Giả sử thêm `displayLabel` vào model đang có dữ liệu cũ. Một cách triển khai có thể gồm:
+Suppose `displayLabel` is added to a model with existing legacy data. An implementation plan might include:
 
-1. Xác định default có đúng với dữ liệu cũ hay chỉ đúng khi tạo mới.
-2. Cho phép đọc dữ liệu cũ theo hợp đồng đã chọn.
-3. Cập nhật luồng ghi để lưu field mới khi cần.
-4. Quyết định có backfill hay không, nhất là khi query/sort phụ thuộc field đó.
-5. Sau khi dữ liệu đã chuẩn hóa, đánh giá lại fallback và các invariant.
+1. Determine whether the default applies accurately to legacy data or only to newly created records.
+2. Allow reading legacy data under the chosen contract.
+3. Update write paths to persist the new field when needed.
+4. Decide whether to backfill, especially if queries/sorts depend on that field.
+5. Once data is normalized, re-evaluate fallbacks and invariants.
 
-Default constructor có thể là một phần của quá trình tương thích, nhưng không thay toàn bộ kế hoạch.
+Default constructors can be part of a compatibility plan, but they do not replace the full plan.
 
-Đặc biệt, nếu fallback che cả một projection thiếu field, cần kiểm soát để code không tưởng rằng quá trình backfill đã hoàn thành chỉ vì mọi object trong ứng dụng đều có một giá trị.
+In particular, if fallbacks mask a projection missing fields, guard against code assuming backfill is complete just because every in-memory object has a value.
 
-## 17. Các tình huống cần kiểm chứng
+## 17. Scenarios to Verify
 
-Các tình huống dưới đây là tiêu chí thiết kế kiểm thử, không phải báo cáo đã chạy code hoặc xác nhận cấu hình module cụ thể:
+The scenarios below are test-design criteria, not reports of executed code or confirmation of a specific module configuration:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Gọi constructor Kotlin bỏ optional argument | Default được dùng theo quy tắc ngôn ngữ |
-| Gọi constructor với nullable argument bằng null | Null được giữ trong lời gọi trực tiếp |
-| Nguồn thiếu field optional | Hành vi defaulting của mapper/module thực tế |
-| Nguồn chứa null cho field có default | Xác nhận null được chuyển thành default hay được xử lý theo đường riêng |
-| Nguồn thiếu field bắt buộc không có default | Không che lỗi bằng dữ liệu giả |
-| Nguồn chứa 0, false hoặc chuỗi rỗng | Không tự coi là tham số thiếu |
-| Nguồn sai kiểu | Conversion lỗi hoặc chạy đúng converter đã thiết kế |
-| Query projection bỏ một số field | DTO và đường ghi không hiểu nhầm fallback là state đầy đủ |
-| Lưu rồi đọc lại entity bất biến | ID, version và các giá trị được store bổ sung được sử dụng đúng |
-| Field có default thời gian hoặc ID động | Không phát sinh lịch sử/định danh giả khi đọc |
-| Dùng Flow hoặc suspend repository | Lỗi mapping được phân biệt với không tìm thấy và cancellation |
-| Đổi từ mapper Commons sang JPA provider | Kiểm chứng lại constructor và null/default semantics |
+| Call Kotlin constructor omitting optional argument | Default is used per language rules |
+| Call constructor with nullable argument set to null | Null is preserved in direct calls |
+| Source missing optional field | Actual mapper/module defaulting behavior |
+| Source contains null for a field with a default | Confirm whether null becomes the default or follows a separate path |
+| Source missing required field without default | Error is not masked by fake data |
+| Source contains 0, false, or empty string | Not treated as a missing parameter |
+| Source has wrong type | Conversion fails or runs designed converter |
+| Query projection omits some fields | DTO and write paths do not mistake fallbacks for full state |
+| Save and re-read immutable entity | Store-populated IDs, versions, and values are used properly |
+| Field has dynamic time or ID default | No fake history/identifiers generated on read |
+| Using Flow or suspend repositories | Mapping errors distinguished from not-found and cancellation |
+| Switching from Commons mapper to JPA provider | Re-verify constructor and null/default semantics |
 
-Unit test chỉ gọi `CatalogItem(name = "Sổ tay")` chứng minh default argument của Kotlin, chưa chứng minh mapper xử lý document hoặc row thiếu field đúng như mong muốn.
+A unit test calling only `CatalogItem(name = "Notebook")` proves Kotlin default arguments, not that the mapper handles documents or rows with missing fields as intended.
 
-Muốn kiểm chứng persistence, cần dữ liệu nguồn và module thực tế hoặc một phép materialize tương ứng. Khi đánh giá null và missing, phải tạo hai trường hợp riêng nếu store có khả năng phân biệt chúng.
+To verify persistence, use actual source data and the real module or an equivalent materialization step. When evaluating null vs. missing, create two separate test cases if the store can distinguish them.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-1. Vì sao `String?` không đồng nghĩa “có thể bỏ tham số” trong mọi lời gọi Kotlin?
-2. Với `text: String? = "Mới"`, lời gọi trực tiếp truyền null khác việc mapper chọn bỏ tham số như thế nào?
-3. Vì sao data class có một tham số bắt buộc vẫn có thể được Spring Data tạo qua primary constructor?
-4. Một field mặc định là 0 trên object có chứng minh database đang lưu số 0 không?
-5. Vì sao query và sort có thể không phản ánh fallback vừa được mapper áp dụng?
-6. Tại sao `copy()` không phải cách tự khôi phục các default ban đầu hoặc tạo một entity mới hoàn chỉnh?
-7. Khi nào một default động như `Instant.now()` làm sai cách diễn giải dữ liệu lịch sử?
-8. Vì sao lỗi constructor trong coroutine không nên bị đổi thành kết quả “không tìm thấy”?
+1. Why does `String?` not mean "can omit the parameter" in all Kotlin calls?
+2. With `text: String? = "New"`, how does a direct call passing null differ from a mapper choosing to omit the parameter?
+3. Why can a data class with a required parameter still be instantiated by Spring Data via its primary constructor?
+4. Does a field defaulting to 0 on an object prove the database stores 0?
+5. Why might queries and sorts not reflect fallbacks just applied by the mapper?
+6. Why is `copy()` not a way to restore initial constructor defaults or create a complete new entity?
+7. When does a dynamic default like `Instant.now()` distort interpretation of historical data?
+8. Why should constructor errors in coroutines not be converted into "not found" results?
 
-Điểm cần giữ khi dùng data class cho Spring Data là mô tả đúng miền giá trị và đường khởi tạo: default argument thuộc constructor, dữ liệu thiếu/null được giải thích bởi mapper, còn ràng buộc và default tại store thuộc một lớp khác. Khả năng đọc dữ liệu cũ chỉ có ý nghĩa khi các lớp đó thống nhất với hợp đồng nghiệp vụ và query của ứng dụng.
+The key takeaway when using data classes with Spring Data is to describe value domains and instantiation paths accurately: default arguments belong to the constructor, missing/null data is interpreted by the mapper, and store constraints and defaults belong to a separate layer. Being able to read legacy data only makes sense when those layers align with the application's business contracts and queries.

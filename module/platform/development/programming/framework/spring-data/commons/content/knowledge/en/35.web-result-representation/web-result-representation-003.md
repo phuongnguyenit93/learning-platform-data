@@ -1,33 +1,33 @@
 # org.springframework.data.web.PagedModel
 
-`org.springframework.data.web.PagedModel<T>` là kiểu biểu diễn một trang dữ liệu ở tầng web của Spring Data Commons. Nó bọc một `Page<T>` để tạo JSON có phần nội dung và metadata phân trang rõ ràng, thay vì để client phụ thuộc trực tiếp vào cách serialize implementation `PageImpl`.
+`org.springframework.data.web.PagedModel<T>` is the type that represents a page of data at the web layer of Spring Data Commons. It wraps a `Page<T>` to produce JSON with clear content and pagination metadata, rather than letting clients depend directly on how the `PageImpl` implementation is serialized.
 
-Bài học thuộc chương **Biểu diễn kết quả web** của module **SPRING_DATA_COMMONS**. Trọng tâm là cách chuyển kết quả repository thành hợp đồng phản hồi HTTP, giữ đúng ý nghĩa của phân trang, projection và metadata mà không gán thêm khả năng truy vấn cho store.
+This lesson belongs to the **Web Result Representation** chapter of the **SPRING_DATA_COMMONS** module. The focus is on turning repository results into an HTTP response contract, preserving the semantics of pagination, projections, and metadata without attributing extra query capabilities to the store.
 
-## 1. Vì sao cần một kiểu biểu diễn riêng?
+## 1. Why Do We Need a Dedicated Representation Type?
 
-Một repository có thể trả:
+A repository may return:
 
 ```java
 Page<ProductView> page = queries.findProducts(pageable);
 ```
 
-`Page` là abstraction hữu ích trong Java: chứa dữ liệu trang hiện tại, thông tin vị trí và tổng số phần tử. Nhưng một HTTP response cần một cấu trúc mà client có thể dựa vào lâu dài.
+`Page` is a useful abstraction in Java: it holds the current page's data, position information, and total element count. However, an HTTP response needs a structure that clients can rely on over the long term.
 
-Nếu trả một `PageImpl` trực tiếp để serializer khám phá các getter, JSON có thể gắn với API của lớp implementation. Những thay đổi phục vụ nội bộ thư viện có thể ảnh hưởng hình dạng phản hồi dù nghiệp vụ của endpoint không đổi.
+If a `PageImpl` is returned directly so a serializer discovers its getters, the JSON becomes coupled to the implementation class's API. Changes made for library internals can alter the response shape even when the endpoint's business logic has not changed.
 
-`PagedModel` tạo một lớp biểu diễn riêng cho công việc này. Lớp có từ Spring Data Commons **3.3**, nhận một `Page` qua constructor và không bắt buộc phải thêm Spring HATEOAS chỉ để dùng kiểu bọc đơn giản này. Xem [PagedModel API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedModel.html).
+`PagedModel` provides a dedicated representation layer for this job. Introduced in Spring Data Commons **3.3**, it accepts a `Page` via its constructor and does not require adding Spring HATEOAS just to use this simple wrapper. See [PagedModel API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedModel.html).
 
-Luồng trách nhiệm có thể diễn tả như sau:
+The flow of responsibilities can be illustrated as follows:
 
 ```text
-Store thực thi truy vấn
+Store executes query
         |
         v
-Page<Entity> hoặc Page<Projection>
+Page<Entity> or Page<Projection>
         |
         v
-Page<DTO> dùng cho API
+Page<DTO> for API
         |
         v
 org.springframework.data.web.PagedModel<DTO>
@@ -36,17 +36,17 @@ org.springframework.data.web.PagedModel<DTO>
 JSON response
 ```
 
-Không phải endpoint nào cũng cần bước entity sang DTO: repository có thể đã trả projection hoặc kiểu dữ liệu phù hợp. Điều quan trọng là chọn nội dung công khai trước khi tạo biểu diễn web.
+Not every endpoint needs an entity-to-DTO step: the repository may already return a projection or suitable data type. What matters is choosing the public content before building the web representation.
 
-## 2. Cấu trúc JSON: content và page
+## 2. JSON Structure: content and page
 
-Với cấu hình JSON thông thường, phản hồi có dạng:
+With standard JSON configuration, the response has the form:
 
 ```json
 {
   "content": [
-    {"id": 103, "name": "Bàn làm việc"},
-    {"id": 104, "name": "Đèn bàn"}
+    {"id": 103, "name": "Desk"},
+    {"id": 104, "name": "Desk Lamp"}
   ],
   "page": {
     "size": 2,
@@ -57,23 +57,23 @@ Với cấu hình JSON thông thường, phản hồi có dạng:
 }
 ```
 
-Ý nghĩa trong ví dụ:
+Meaning in this example:
 
-| Trường | Diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| `content` | Hai sản phẩm của trang đang được trả về |
-| `page.size` | Kích thước trang là 2 |
-| `page.number` | Chỉ số trang là 1, tức trang thứ hai nếu đánh số từ 0 |
-| `page.totalElements` | Có tổng cộng 5 sản phẩm trong tập kết quả |
-| `page.totalPages` | Có 3 trang với kích thước trang hiện tại |
+| `content` | The two products of the page being returned |
+| `page.size` | Page size is 2 |
+| `page.number` | Page index is 1, i.e., the second page when zero-indexed |
+| `page.totalElements` | There are 5 total products in the result set |
+| `page.totalPages` | There are 3 pages at the current page size |
 
-Đây là tập kết quả sau điều kiện lọc của truy vấn, không nhất thiết là toàn bộ sản phẩm trong database.
+This is the result set after query filtering, not necessarily all products in the database.
 
-Thứ tự các property trong một JSON object không phải ý nghĩa nghiệp vụ. Client nên đọc theo tên trường, không dựa vào việc `number` xuất hiện trước hay sau `totalPages`.
+The order of properties in a JSON object carries no business meaning. Clients should read by field name, not rely on whether `number` appears before or after `totalPages`.
 
-### 2.1. Tên getter Java khác tên trường JSON
+### 2.1. Java Getter Names Differ from JSON Field Names
 
-Trong Java:
+In Java:
 
 ```java
 List<ProductView> products = body.getContent();
@@ -83,13 +83,13 @@ long number = metadata.number();
 long total = metadata.totalElements();
 ```
 
-Trong JSON, metadata nằm dưới key **`page`**, không phải `metadata`. Việc ánh xạ tên này được khai báo trên kiểu biểu diễn; xem [mã nguồn PagedModel](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/PagedModel.java).
+In JSON, metadata resides under the **`page`** key, not `metadata`. This name mapping is declared on the representation type; see [PagedModel source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/web/PagedModel.java).
 
-`PageMetadata` là record có các thành phần `size`, `number`, `totalElements`, `totalPages`, đều có kiểu `long`. Vì là record, truy cập bằng `metadata.number()`, không phải tự suy ra một phương thức `metadata.getNumber()`. Xem [PageMetadata API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedModel.PageMetadata.html).
+`PageMetadata` is a record with components `size`, `number`, `totalElements`, and `totalPages`, all of type `long`. Because it is a record, access them with `metadata.number()`, rather than assuming a `metadata.getNumber()` method. See [PageMetadata API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedModel.PageMetadata.html).
 
-### 2.2. Không mặc định có tất cả property của PageImpl
+### 2.2. Does Not Include All Properties of PageImpl by Default
 
-Biểu diễn đơn giản này không tự xuất toàn bộ các trường như:
+This simple representation does not automatically output fields such as:
 
 ```text
 pageable
@@ -100,13 +100,13 @@ numberOfElements
 _links
 ```
 
-Nếu client cũ đang đọc `pageable.pageNumber` hoặc `first`, chuyển sang `PagedModel` là thay đổi hợp đồng phản hồi cần được xử lý. Không chỉ đổi kiểu trả về Java rồi mặc định frontend vẫn đọc được cấu trúc cũ.
+If an existing client reads `pageable.pageNumber` or `first`, switching to `PagedModel` is a response contract change that must be managed. Do not simply change the Java return type and assume the frontend can still read the old structure.
 
-Độ dài `content` cho biết số phần tử thực tế trong phản hồi. Nó có thể nhỏ hơn `page.size`, chẳng hạn ở trang cuối.
+The length of `content` indicates the actual number of elements in the response. It can be smaller than `page.size`, such as on the last page.
 
-## 3. Ví dụ nhỏ không cần repository
+## 3. Minimal Example Without a Repository
 
-Ví dụ sau dùng Java 17 trở lên và Spring Data Commons có `PagedModel`. Dữ liệu được tạo trong bộ nhớ để nhìn rõ mối liên hệ giữa nội dung và metadata:
+The following example uses Java 17 or later and Spring Data Commons with `PagedModel`. Data is constructed in memory to clearly see the relationship between content and metadata:
 
 ```java
 import java.util.List;
@@ -123,8 +123,8 @@ class PageRepresentationExample {
 
     static PagedModel<ProductView> example() {
         List<ProductView> content = List.of(
-                new ProductView(103L, "Bàn làm việc"),
-                new ProductView(104L, "Đèn bàn"));
+                new ProductView(103L, "Desk"),
+                new ProductView(104L, "Desk Lamp"));
 
         Page<ProductView> page = new PageImpl<>(
                 content,
@@ -136,15 +136,15 @@ class PageRepresentationExample {
 }
 ```
 
-Khi kết quả được serialize bằng hạ tầng JSON phù hợp, nó tương ứng với cấu trúc ở phần 2.
+When the result is serialized by appropriate JSON infrastructure, it corresponds to the structure in Section 2.
 
-Ba tham số của `PageImpl` ở đây là nội dung trang, thông tin yêu cầu trang và tổng số phần tử. Tổng 5 là giả định của dữ liệu minh họa. Trong ứng dụng thật, không được thay tổng số phần tử bằng một con số tùy ý chỉ để tạo đủ metadata.
+The three arguments of `PageImpl` here are page content, page request info, and total number of elements. The total of 5 is assumed for the illustrative data. In a real application, never replace the total element count with an arbitrary number just to populate metadata.
 
-Đặc biệt, `new PageImpl<>(content)` không tương đương với việc đưa vào nội dung của một trang bất kỳ trong tập lớn hơn. Constructor chỉ nhận danh sách xem danh sách đó như toàn bộ kết quả. Ý nghĩa các constructor được mô tả trong [PageImpl API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/PageImpl.html).
+In particular, `new PageImpl<>(content)` is not equivalent to passing in the content of an arbitrary page from a larger set. That single-argument constructor treats the supplied list as the entire result set. Constructor semantics are described in [PageImpl API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/PageImpl.html).
 
-## 4. Trả PagedModel trực tiếp từ controller
+## 4. Returning PagedModel Directly from a Controller
 
-Giả định ứng dụng đã có Spring MVC, hỗ trợ binding `Pageable`, hạ tầng JSON và một implementation của `ProductQueries`.
+Assume the application already has Spring MVC, `Pageable` binding support, JSON infrastructure, and an implementation of `ProductQueries`.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -180,28 +180,28 @@ interface ProductQueries {
 }
 ```
 
-`ProductView` dùng lại record ở ví dụ trước. `ProductQueries` là cổng truy vấn do ứng dụng cài đặt; tên phương thức trên interface này không tự làm nó trở thành một Spring Data repository.
+`ProductView` reuses the record from the previous example. `ProductQueries` is an application-implemented query port; method names on this interface do not automatically make it a Spring Data repository.
 
-Implementation có thể gọi repository với store hỗ trợ phân trang và áp dụng điều kiện truy vấn cần thiết. Ví dụ request:
+The implementation can call a repository on a store that supports pagination and apply necessary query criteria. Example request:
 
 ```http
 GET /api/products?page=1&size=2&sort=id,asc
 ```
 
-Trong luồng này:
+In this flow:
 
-- Resolver chuyển tham số HTTP thành `Pageable`.
-- Service hoặc repository thực hiện truy vấn để có `Page`.
-- Controller bọc trang thành `PagedModel`.
-- HTTP message converter serialize mô hình thành JSON.
+- The resolver converts HTTP parameters into `Pageable`.
+- The service or repository executes the query to obtain a `Page`.
+- The controller wraps the page into a `PagedModel`.
+- The HTTP message converter serializes the model into JSON.
 
-Constructor của `PagedModel` không tự truy vấn database, không tìm repository và không tạo endpoint. Mapping `/api/products` vẫn do controller khai báo.
+The `PagedModel` constructor does not query the database, look up repositories, or create endpoints. The `/api/products` mapping is still declared by the controller.
 
-## 5. Chuyển phần tử sang DTO trước khi bọc
+## 5. Converting Elements to DTOs Before Wrapping
 
-### 5.1. Page.map giữ cấu trúc phân trang
+### 5.1. Page.map Preserves Pagination Structure
 
-Giả sử service đã có một `Page<Product>`, trong đó domain `Product` có các getter `getId()` và `getName()`. Có thể chuyển phần tử như sau:
+Suppose the service already has a `Page<Product>`, where the domain `Product` has `getId()` and `getName()` getters. Elements can be converted as follows:
 
 ```java
 Page<ProductView> viewPage = productPage.map(
@@ -212,35 +212,35 @@ Page<ProductView> viewPage = productPage.map(
 PagedModel<ProductView> body = new PagedModel<>(viewPage);
 ```
 
-`Page.map` là thao tác chuyển từng phần tử sang kiểu mới, được định nghĩa trong [Page API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html). Với `PageImpl`, cách ánh xạ này giữ thông tin phân trang và tổng của trang nguồn.
+`Page.map` is the operation that transforms each element to a new type, defined in [Page API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html). With `PageImpl`, this mapping preserves pagination info and the total from the source page.
 
-Không cần lấy danh sách ra rồi tự lắp lại một `PageImpl` chỉ để đổi kiểu phần tử. Làm như vậy dễ bỏ mất số trang hoặc tổng số bản ghi.
+You do not need to extract the list and manually reassemble a `PageImpl` just to change the element type. Doing so easily drops the page number or total record count.
 
-### 5.2. Generic không tự biến entity thành DTO
+### 5.2. Generics Do Not Automatically Turn Entities into DTOs
 
-Viết `PagedModel<ProductView>` không phải một lệnh ánh xạ các field của entity. Đối tượng được bọc phải có kiểu nội dung phù hợp.
+Writing `PagedModel<ProductView>` is not a command to map entity fields. The wrapped object must already have the appropriate content type.
 
-Nếu bọc `Page<Product>`, nội dung vẫn là các đối tượng `Product`. `PagedModel` không tự loại bỏ field, không tự áp dụng projection và không thay thế chính sách serialize của từng phần tử.
+If you wrap `Page<Product>`, the content remains `Product` objects. `PagedModel` does not strip fields, apply projections, or override the serialization policy of individual elements.
 
-Với store có hỗ trợ projection, có thể chọn projection ngay tại truy vấn. Tuy nhiên, dùng `Page.map` sau khi đã tải entity không tự làm database chỉ select những cột có trong DTO. Chi phí tải dữ liệu do truy vấn và mapping của store quyết định.
+For stores that support projections, you can select a projection directly at query time. However, using `Page.map` after loading an entity does not automatically make the database select only the columns present in the DTO. Data loading cost is determined by the store's query and mapping.
 
-### 5.3. Lọc dữ liệu sau phân trang dễ làm metadata sai nghĩa
+### 5.3. Post-Pagination Filtering Easily Makes Metadata Misleading
 
-Một mẫu xử lý dễ gây nhầm:
+An error-prone handling pattern:
 
 ```text
-Lấy Page có tổng 100 phần tử
-    -> Bỏ các phần tử không được phép xem khỏi content
-    -> Vẫn trả metadata tổng 100
+Fetch Page with total 100 elements
+    -> Remove unauthorized elements from content
+    -> Still return metadata total 100
 ```
 
-Khi đó danh sách và metadata không còn mô tả cùng một tập kết quả. Nếu cần giới hạn dữ liệu theo tenant, quyền đọc hoặc điều kiện nghiệp vụ, hãy áp dụng phạm vi phù hợp vào truy vấn và cách tính tổng.
+At that point, the list and metadata no longer describe the same result set. If data must be restricted by tenant, read permissions, or business rules, apply the appropriate scope to the query and total calculation.
 
-DTO giúp kiểm soát biểu diễn của phần tử; nó không sửa một truy vấn có phạm vi dữ liệu sai.
+A DTO helps control element representation; it does not fix a query with the wrong data scope.
 
-## 6. Bật VIA_DTO để đơn giản hóa biểu diễn PageImpl
+## 6. Enabling VIA_DTO to Simplify PageImpl Representation
 
-Không nhất thiết phải sửa từng handler từ `Page<T>` sang `PagedModel<T>`. Spring Data Web Support có chế độ serialize gián tiếp qua DTO:
+You do not necessarily have to rewrite every handler from `Page<T>` to `PagedModel<T>`. Spring Data Web Support provides an indirect serialization mode via DTO:
 
 ```java
 import static org.springframework.data.web.config
@@ -255,9 +255,9 @@ class PageJsonConfiguration {
 }
 ```
 
-Ví dụ giả định cấu hình Spring MVC của ứng dụng đã tồn tại. Nếu ứng dụng đã có cấu hình web support tương ứng, cần tích hợp lựa chọn này vào cấu hình đó thay vì tạo các đăng ký cạnh tranh.
+This example assumes the application's Spring MVC configuration already exists. If the application already has corresponding web support configuration, integrate this option there rather than creating competing registrations.
 
-Handler có thể tiếp tục khai báo:
+The handler can continue declaring:
 
 ```java
 @GetMapping("/api/products")
@@ -266,42 +266,42 @@ Page<ProductView> list(Pageable pageable) {
 }
 ```
 
-Đây là phương án thay thế cho handler trả `PagedModel`, không phải mapping thứ hai để đặt đồng thời vào cùng controller.
+This is an alternative to the handler returning `PagedModel`, not a second mapping to place concurrently in the same controller.
 
-Chế độ `VIA_DTO` làm các instance `PageImpl` đi qua kiểu bọc `PagedModel` khi render JSON. Chế độ `DIRECT` để chúng được render trực tiếp. Ý nghĩa hai lựa chọn được định nghĩa trong [PageSerializationMode API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/config/EnableSpringDataWebSupport.PageSerializationMode.html).
+`VIA_DTO` mode routes `PageImpl` instances through the `PagedModel` wrapper when rendering JSON. `DIRECT` mode renders them directly. The meaning of both options is defined in [PageSerializationMode API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/config/EnableSpringDataWebSupport.PageSerializationMode.html).
 
-### 6.1. Chữ ký Java và hình dạng JSON là hai việc khác nhau
+### 6.1. Java Signature and JSON Shape Are Two Different Things
 
-Khi dùng `VIA_DTO`:
+When using `VIA_DTO`:
 
 ```text
-Kiểu trả về Java: Page<ProductView>
-Implementation thực tế thường gặp: PageImpl<ProductView>
+Java return type: Page<ProductView>
+Common runtime implementation: PageImpl<ProductView>
 JSON: content + page
 ```
 
-Đổi chế độ serialize không chuyển biến cục bộ trong service thành một `PagedModel`. Mã Java vẫn làm việc với `Page`; phép chuyển thuộc tầng biểu diễn JSON.
+Changing the serialization mode does not turn a local variable in a service into a `PagedModel`. Java code continues working with `Page`; the conversion belongs to the JSON representation layer.
 
-Tài liệu API hoặc schema mà client dùng cần mô tả JSON thực tế, kể cả khi công cụ tạo schema nhìn thấy chữ ký Java là `Page<T>`.
+API documentation or schemas used by clients must describe the actual JSON, even when schema generation tools see the Java signature as `Page<T>`.
 
-### 6.2. Không suy rộng sang mọi kiểu trả về
+### 6.2. Do Not Generalize to Every Return Type
 
-Cơ chế được công bố nhắm đến `PageImpl`. Không giả định một implementation `Page` tùy biến, một `Slice`, một `Window` hay một danh sách bất kỳ đều được tự đổi thành cùng biểu diễn.
+The documented mechanism targets `PageImpl`. Do not assume a custom `Page` implementation, a `Slice`, a `Window`, or an arbitrary list is automatically converted to the same representation.
 
-Nếu muốn chủ động xác định kiểu phản hồi tại một endpoint, bọc trực tiếp `new PagedModel<>(page)` làm ý định dễ thấy hơn. Nếu muốn áp dụng thống nhất cho các handler đang trả `PageImpl`, `VIA_DTO` là một lựa chọn cấu hình dùng chung.
+If you want to explicitly specify the response type at an endpoint, wrapping directly with `new PagedModel<>(page)` makes the intent clearer. If you want to apply it uniformly across handlers returning `PageImpl`, `VIA_DTO` is a shared configuration option.
 
-Cấu hình serialize còn phụ thuộc hạ tầng JSON thực tế của ứng dụng. Một ObjectMapper hoặc message converter do ứng dụng tự dựng cần có tích hợp phù hợp với bộ phiên bản đang sử dụng; annotation không bảo đảm mọi mapper độc lập tự nhận cùng hành vi.
+Serialization configuration also depends on the application's actual JSON infrastructure. A custom `ObjectMapper` or message converter built by the application needs proper integration with the version in use; the annotation does not guarantee every standalone mapper automatically inherits the same behavior.
 
-## 7. Hiểu đúng metadata ở các trường hợp biên
+## 7. Understanding Metadata in Edge Cases
 
-### 7.1. Trang cuối có ít phần tử hơn size
+### 7.1. Last Page Has Fewer Elements Than Size
 
-Với tổng 5 phần tử và size 2, trang có number 2 có thể trả:
+With 5 total elements and size 2, the page with number 2 can return:
 
 ```json
 {
   "content": [
-    {"id": 105, "name": "Kệ sách"}
+    {"id": 105, "name": "Bookshelf"}
   ],
   "page": {
     "size": 2,
@@ -312,11 +312,11 @@ Với tổng 5 phần tử và size 2, trang có number 2 có thể trả:
 }
 ```
 
-`size` vẫn là 2; số phần tử thực tế của trang này là 1.
+`size` remains 2; the actual number of elements on this page is 1.
 
-### 7.2. Không có dữ liệu phù hợp
+### 7.2. No Matching Data
 
-Có thể biểu diễn trang rỗng có thông tin yêu cầu cụ thể:
+An empty page with explicit request info can be represented as:
 
 ```java
 Page<ProductView> emptyPage =
@@ -325,7 +325,7 @@ Page<ProductView> emptyPage =
 PagedModel<ProductView> body = new PagedModel<>(emptyPage);
 ```
 
-Với trang có phân trang này, phản hồi thông thường là:
+With this paged empty page, the typical response is:
 
 ```json
 {
@@ -339,91 +339,91 @@ Với trang có phân trang này, phản hồi thông thường là:
 }
 ```
 
-Không thay trang rỗng bằng `null` hoặc biến mất trường `content` nếu hợp đồng API đã chọn một mảng nội dung. Constructor `PagedModel` yêu cầu `Page` không null.
+Do not replace an empty page with `null` or omit the `content` field if the API contract chose a content array. The `PagedModel` constructor requires a non-null `Page`.
 
-Cũng không áp đặt rằng mọi kiểu trang rỗng, kể cả trường hợp không phân trang, phải có metadata giống hệt ví dụ này. Wrapper đọc thông tin từ trang nguồn.
+Also do not insist that every kind of empty page, including unpaged cases, must have metadata identical to this example. The wrapper reads values from the source page.
 
-### 7.3. Yêu cầu trang vượt quá tổng số trang
+### 7.3. Requesting a Page Beyond Total Pages
 
-Nếu tập kết quả có 3 trang mà client yêu cầu chỉ số trang 8, `PagedModel` không tự đưa number về 2. Nó không phải bộ kiểm tra hợp lệ của request và không tự chọn mã lỗi HTTP.
+If the result set has 3 pages and the client requests page index 8, `PagedModel` does not automatically clamp `number` back to 2. It is not a request validator and does not choose HTTP error codes.
 
-Ứng dụng cần có chính sách về việc trả trang rỗng hay báo lỗi. Metadata phản hồi phải tương ứng với kết quả và chính sách đó; không sửa số trang để giả vờ đã thực hiện một request khác mà không có hợp đồng rõ ràng.
+The application needs a policy on whether to return an empty page or report an error. Response metadata must correspond to the result and that policy; do not alter the page number to pretend a different request was executed without an explicit contract.
 
-### 7.4. Request bắt đầu từ 1 không tự đổi metadata đầu ra
+### 7.4. One-Indexed Requests Do Not Automatically Change Output Metadata
 
-Resolver có thể được cấu hình nhận trang đầu là `page=1` từ HTTP, nhưng `Page` nội bộ vẫn thường đánh số từ 0. `PagedModel` lấy number từ trang nguồn.
+A resolver can be configured to accept the first page as `page=1` from HTTP, yet internal `Page` objects typically still use 0-based indexing. `PagedModel` takes `number` from the source page.
 
-Nếu API muốn cả request lẫn response đều bắt đầu từ 1, cần thiết kế biểu diễn đầu ra tương ứng, chẳng hạn DTO riêng. Chỉ bật one-indexed cho resolver chưa thực hiện chuyển đổi này.
+If an API wants both requests and responses to be 1-based, design a corresponding output representation, such as a custom DTO. Enabling one-indexed parameters on the resolver alone does not perform that output conversion.
 
-## 8. Phân biệt hai lớp cùng tên PagedModel
+## 8. Distinguishing Two Classes Named PagedModel
 
-| Đặc điểm | `org.springframework.data.web.PagedModel` | `org.springframework.hateoas.PagedModel` |
+| Characteristic | `org.springframework.data.web.PagedModel` | `org.springframework.hateoas.PagedModel` |
 | --- | --- | --- |
-| Thuộc mô-đun | Spring Data Commons | Spring HATEOAS |
-| Mục đích ở đây | Biểu diễn trang đơn giản với nội dung và metadata | Mô hình collection phân trang có khả năng mang liên kết |
-| Cách tạo phổ biến | `new PagedModel<>(page)` | Dùng API của HATEOAS hoặc assembler phù hợp |
-| Liên kết chuyển trang | Không tự tạo | Có thể mang các link được xây dựng hoặc bổ sung |
-| Nhu cầu thêm HATEOAS | Không bắt buộc cho kiểu bọc đơn giản | Cần Spring HATEOAS |
+| Module | Spring Data Commons | Spring HATEOAS |
+| Purpose here | Simple page representation with content and metadata | Paginated collection model capable of carrying links |
+| Common construction | `new PagedModel<>(page)` | Using HATEOAS APIs or an appropriate assembler |
+| Page navigation links | Not automatically generated | Can carry built or added links |
+| Need for HATEOAS | Not required for this simple wrapper | Requires Spring HATEOAS |
 
-Khả năng mang metadata và liên kết của lớp HATEOAS được thể hiện trong [Spring HATEOAS PagedModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/PagedModel.html).
+The HATEOAS class's ability to carry metadata and links is shown in [Spring HATEOAS PagedModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/PagedModel.html).
 
-Một lỗi dễ gặp là IDE tự import lớp HATEOAS, sau đó `new PagedModel<>(page)` không còn khớp API đang học. Hãy kiểm tra toàn bộ package, không chỉ tên ngắn.
+A common mistake is letting the IDE auto-import the HATEOAS class, after which `new PagedModel<>(page)` no longer matches the API being studied. Check the full package name, not just the short class name.
 
-Các lời gọi như `PagedModel.of(...)` hoặc `PagedModel.empty(...)` thuộc API của lớp HATEOAS, không phải cách tạo của lớp Commons trong bài này. Với Commons, muốn trả trang rỗng thì tạo một `Page` rỗng rồi bọc nó.
+Calls such as `PagedModel.of(...)` or `PagedModel.empty(...)` belong to the HATEOAS class API, not the Commons class covered in this lesson. With Commons, to return an empty page, create an empty `Page` and wrap it.
 
-Nếu yêu cầu có link `next`, `prev` và biểu diễn hypermedia phù hợp, cần chọn hạ tầng HATEOAS và assembler tương ứng. Chỉ đổi tên import không tự xây dựng chính sách link cho API.
+If `next`, `prev` links and a proper hypermedia representation are required, choose the corresponding HATEOAS infrastructure and assembler. Merely renaming an import does not build a link policy for an API.
 
-## 9. PagedModel không thay đổi khả năng của repository
+## 9. PagedModel Does Not Change Repository Capabilities
 
-Đặt kết quả vào `PagedModel` không làm phát sinh những khả năng sau:
+Putting results inside a `PagedModel` does not create the following capabilities:
 
-- Tự bổ sung phân trang cho một query hoặc store chưa hỗ trợ.
-- Chuyển một `Slice` thành một `Page` có tổng số phần tử đúng.
-- Tự chạy hoặc tối ưu truy vấn count.
-- Chuyển đường truy cập blocking thành non-blocking.
-- Tự sửa sort không hợp lệ hoặc thêm một khóa sort duy nhất.
-- Tự bật auditing hoặc tự xuất repository thành REST API.
+- Automatically adding pagination to a query or store that does not support it.
+- Turning a `Slice` into a `Page` with an accurate total element count.
+- Automatically executing or optimizing count queries.
+- Turning a blocking access path into a non-blocking one.
+- Automatically fixing invalid sorting or adding a unique sort key.
+- Automatically enabling auditing or exporting repositories as REST APIs.
 
-Một `Page` có tổng số phần tử cần có nguồn tổng hợp lệ. Store có thể thực hiện count, sử dụng thông tin có sẵn hoặc tối ưu theo tình huống. Wrapper không loại bỏ chi phí đó.
+A `Page` with a total element count needs a valid source for that total. The store may run a count query, use available information, or optimize based on context. The wrapper does not eliminate that cost.
 
-Khi endpoint chỉ cần dữ liệu và dấu hiệu còn trang kế tiếp, một hợp đồng dựa trên `Slice` có thể hợp lý hơn. Không dựng tổng bằng độ dài trang hiện tại chỉ để ép kết quả vào `PagedModel`.
+When an endpoint only needs data and an indicator of whether a next page exists, a `Slice`-based contract may be more sensible. Do not fabricate a total from the current page's length just to force results into `PagedModel`.
 
-Với dữ liệu thay đổi giữa các request, một biểu diễn JSON nhất quán cũng không tạo snapshot của toàn bộ tập dữ liệu. Tính ổn định của schema, thứ tự kết quả và độ nhất quán giữa các lần đọc là những vấn đề khác nhau.
+With data changing between requests, a consistent JSON representation also does not snapshot the entire dataset. Schema stability, result ordering, and consistency across reads are separate concerns.
 
-Metadata của `page` là metadata phân trang. Nó không thay thế metadata domain như người tạo, thời điểm tạo hay phiên bản bản ghi.
+`page` metadata is pagination metadata. It does not replace domain metadata such as creator, creation timestamp, or record version.
 
-## 10. Đưa kiểu biểu diễn này vào hợp đồng API
+## 10. Incorporating This Representation into the API Contract
 
-Trước khi dùng `PagedModel`, cần chọn nội dung phần tử và ý nghĩa metadata mà client sẽ nhận. Có thể diễn tả hợp đồng như sau:
+Before using `PagedModel`, decide on the element content and metadata semantics clients will receive. The contract can be stated as:
 
 ```text
 GET /api/products
 
 Response:
-- content: mảng ProductView
-- page.size: kích thước trang
-- page.number: chỉ số trang bắt đầu từ 0
-- page.totalElements: tổng số phần tử của cùng tập lọc
-- page.totalPages: tổng số trang
+- content: array of ProductView
+- page.size: page size
+- page.number: zero-based page index
+- page.totalElements: total elements in the same filtered set
+- page.totalPages: total number of pages
 
-Không công bố trong biểu diễn này:
-- cấu trúc nội bộ của Pageable
-- liên kết điều hướng tự động
+Not exposed in this representation:
+- internal structure of Pageable
+- automatic navigation links
 ```
 
-Khi thay một phản hồi đang serialize `PageImpl` trực tiếp, cần đối chiếu những trường frontend đang dùng. Thay đổi từ nhiều property nội bộ sang `content` và `page` có thể đòi hỏi cập nhật client hoặc quản lý phiên bản API.
+When replacing a response that directly serializes `PageImpl`, cross-check the fields the frontend currently reads. Moving from many top-level internal properties to `content` and `page` may require client updates or API versioning.
 
-Những tình huống có giá trị để xác nhận trong ứng dụng gồm:
+Valuable scenarios to verify in the application include:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Trang giữa | Số trang, size và tổng khớp truy vấn |
-| Trang cuối chưa đủ size | `content.length` nhỏ hơn size mà metadata vẫn đúng |
-| Không có kết quả | Mảng rỗng và metadata phù hợp với trang nguồn |
-| Map entity sang DTO | Kiểu phần tử đổi, thông tin phân trang được giữ |
-| Bật `VIA_DTO` | JSON thực tế chuyển sang biểu diễn dự kiến |
-| Import nhầm lớp HATEOAS | Phát hiện sai package và sai API tạo đối tượng |
-| Phân quyền hoặc lọc theo tenant | Nội dung và tổng mô tả cùng một phạm vi |
-| Nâng phiên bản thư viện | Schema HTTP tiếp tục đáp ứng hợp đồng đã công bố |
+| Middle page | Page number, size, and total match the query |
+| Partial last page | `content.length` is smaller than size while metadata remains accurate |
+| No results | Empty array and metadata consistent with the source page |
+| Mapping entity to DTO | Element type changes, pagination info is preserved |
+| Enabling `VIA_DTO` | Actual JSON switches to the expected representation |
+| Importing HATEOAS class by mistake | Detect wrong package and wrong construction API |
+| Authorization or tenant filtering | Content and total describe the same scope |
+| Library version upgrade | HTTP schema continues to satisfy the published contract |
 
-Sử dụng lớp này ở biên web giúp giữ ranh giới rõ ràng: repository tạo kết quả dữ liệu, ứng dụng chọn DTO cho phần tử, còn `PagedModel` cung cấp biểu diễn trang để client sử dụng.
+Using this class at the web boundary maintains clear boundaries: the repository produces data results, the application selects the element DTO, and `PagedModel` provides the page representation for clients to consume.

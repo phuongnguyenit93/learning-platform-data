@@ -1,38 +1,38 @@
-# Đổi khóa nghiệp vụ, dữ liệu nhập ngoài và nguy cơ tạo node trùng
+# Changing Business Keys, External Ingestion Data, and Duplicate Node Risks
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao khóa nghiệp vụ có thể thay đổi và ảnh hưởng của việc thay đổi khóa được dùng làm `@Id`.
-- Phân biệt định danh của node với mã do hệ thống bên ngoài gửi đến.
-- Thiết kế khóa có namespace khi nhập dữ liệu từ nhiều nguồn.
-- Dùng `MERGE`, tham số và unique constraint để nhập dữ liệu theo cách có thể chạy lặp lại.
-- Phát hiện, đánh giá và xử lý node trùng mà không làm mất các relationship đang tồn tại.
+- Explain why business keys can change and the impact of changing a key used as `@Id`.
+- Distinguish a node's identifier from codes sent by external systems.
+- Design namespaced keys when ingesting data from multiple sources.
+- Use `MERGE`, parameters, and unique constraints for repeatable data ingestion.
+- Detect, evaluate, and resolve duplicate nodes without losing existing relationships.
 
-## 1. Khóa nghiệp vụ và định danh của node
+## 1. Business Keys and Node Identity
 
-Một entity trong Spring Data Neo4j cần một định danh để ánh xạ đối tượng Java với node trong Neo4j. Định danh thường được đánh dấu bằng `@Id`. Giá trị này giúp SDN tìm đúng node khi đọc hoặc cập nhật dữ liệu.
+An entity in Spring Data Neo4j needs an identifier to map the Java object to a node in Neo4j. The identifier is usually annotated with `@Id`. This value helps SDN find the right node when reading or updating data.
 
-Khóa nghiệp vụ (business key) là mã có ý nghĩa với quy trình của tổ chức, chẳng hạn mã khách hàng, mã hợp đồng hoặc mã tài khoản. Khóa nghiệp vụ có thể được dùng làm định danh nếu nó ổn định và duy nhất trong phạm vi ứng dụng. Tuy nhiên, một số mã nghiệp vụ có thể thay đổi do sáp nhập, chuẩn hóa dữ liệu, chuyển hệ thống hoặc thay đổi quy tắc đánh số.
+A business key is a code meaningful to organizational processes, such as a customer code, contract code, or account number. A business key can serve as an identifier if it is stable and unique within the application's scope. However, some business codes can change due to mergers, data standardization, system migrations, or numbering rule changes.
 
-Ví dụ, một khách hàng ban đầu có mã `CUS-0018`, sau đó được đổi thành `CUS-1042`. Nếu mã khách hàng đồng thời là `@Id`, việc đổi mã có nghĩa là thay đổi định danh mà SDN dùng để tìm node.
+For example, a customer initially has code `CUS-0018`, which is later changed to `CUS-1042`. If the customer code is simultaneously `@Id`, changing the code means changing the identifier SDN uses to locate the node.
 
-Cần phân biệt ba loại giá trị:
+Three types of values must be distinguished:
 
-| Loại | Ví dụ | Vai trò |
+| Type | Example | Role |
 | --- | --- | --- |
-| Định danh kỹ thuật ổn định | UUID | Nhận diện node xuyên suốt vòng đời dữ liệu |
-| Khóa nghiệp vụ | `CUS-0018` | Mã người dùng hoặc hệ thống nghiệp vụ nhìn thấy |
-| ID từ nguồn ngoài | `ERP-77` | Mã do một hệ thống tích hợp gửi đến; có thể chỉ duy nhất trong hệ thống nguồn |
+| Stable technical identifier | UUID | Identifies the node throughout the data lifecycle |
+| Business key | `CUS-0018` | Code visible to users or business systems |
+| External source ID | `ERP-77` | Code sent by an integrated system; may only be unique within the source system |
 
-Không nên mặc định ba giá trị này là một. Khi một mã có thể thay đổi, dùng nó làm định danh duy nhất của node sẽ khiến việc đổi mã trở thành một thao tác thay đổi identity, có ảnh hưởng đến ánh xạ, tham chiếu và tích hợp.
+Do not assume these three values are the same. When a code can change, using it as the node's sole identifier turns a code update into an identity change operation, impacting mapping, references, and integrations.
 
-## 2. Chọn định danh ổn định khi khóa nghiệp vụ có thể đổi
+## 2. Choosing a Stable Identifier When Business Keys Can Change
 
-Nếu mã nghiệp vụ có khả năng thay đổi, cách thiết kế thường an toàn hơn là dùng một ID kỹ thuật ổn định làm `@Id`, còn business key được lưu như property có unique constraint.
+If a business code is likely to change, a safer design is usually to use a stable technical ID as `@Id`, while storing the business key as a property with a unique constraint.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -44,7 +44,7 @@ import org.springframework.data.neo4j.core.schema.Property;
 public class Customer {
 
     @Id
-    private String id; // UUID ổn định
+    private String id; // Stable UUID
 
     @Property("customerCode")
     private String customerCode;
@@ -76,13 +76,13 @@ public class Customer {
 }
 ```
 
-Ở đây:
+Here:
 
-- `id` nhận diện node trong suốt vòng đời của entity.
-- `customerCode` là property nghiệp vụ có thể được đổi theo quy trình.
-- `version` hỗ trợ SDN nhận biết trạng thái entity và optimistic locking.
+- `id` identifies the node throughout the entity's lifecycle.
+- `customerCode` is a business property that can change per business workflows.
+- `version` supports SDN entity state detection and optimistic locking.
 
-Unique constraint cho mã khách hàng:
+Unique constraint for the customer code:
 
 ```cypher
 CREATE CONSTRAINT customer_code_unique IF NOT EXISTS
@@ -90,25 +90,25 @@ FOR (c:Customer)
 REQUIRE c.customerCode IS UNIQUE
 ```
 
-Khi khách hàng đổi mã, ứng dụng cập nhật `customerCode` trên cùng node. Giá trị `id` không thay đổi, do đó các relationship đang trỏ đến node vẫn kết nối với cùng thực thể.
+When a customer's code changes, the application updates `customerCode` on the same node. The `id` value does not change, so relationships pointing to the node remain connected to the same entity.
 
-Nếu hệ thống bắt buộc dùng business key làm `@Id`, hãy xem việc đổi khóa như một quy trình migration identity có kiểm soát. Không nên tạo một object mới mang mã mới rồi giả định rằng `save()` sẽ tự hiểu đó là cùng khách hàng. Với SDN, giá trị `@Id` mới có thể được xem là định danh của một entity khác; kết quả có thể là node mới hoặc lỗi khi trạng thái/version không khớp. Cần xác định rõ node hiện tại, kiểm tra khóa đích chưa được sử dụng, cập nhật định danh bằng quy trình có transaction và tải lại entity sau migration.
+If the system is required to use a business key as `@Id`, treat changing the key as a controlled identity migration workflow. Do not construct a new object carrying the new code and assume `save()` will automatically recognize it as the same customer. To SDN, a new `@Id` value can be treated as the identifier of a different entity; the result can be a new node or an error on state/version mismatch. Clearly locate the existing node, verify the target key is unused, update the identifier in a transactional workflow, and reload the entity after migration.
 
-## 3. Khi dữ liệu đến từ hệ thống bên ngoài
+## 3. When Data Arrives from External Systems
 
-Dữ liệu nhập từ ERP, CRM, nền tảng thanh toán hoặc tệp CSV thường có mã riêng. Một mã chỉ duy nhất trong hệ thống nguồn chưa chắc duy nhất trong toàn bộ đồ thị.
+Data ingested from an ERP, CRM, payment platform, or CSV files typically carries its own codes. A code unique within a source system is not necessarily unique across the entire graph.
 
-Ví dụ:
+For example:
 
-- ERP có khách hàng mã `10025`.
-- CRM cũng có khách hàng mã `10025`.
-- Hai bản ghi này có thể là hai khách hàng khác nhau, hoặc là cùng một khách hàng được biểu diễn trong hai hệ thống.
+- The ERP has a customer with code `10025`.
+- The CRM also has a customer with code `10025`.
+- These two records may be two distinct customers, or the same customer represented in two systems.
 
-Nếu chỉ lưu `externalId = "10025"` và dùng property đó làm khóa toàn cục, dữ liệu có thể bị nhập nhầm hoặc ghi đè.
+If you only store `externalId = "10025"` and use that property as a global key, data can be mis-ingested or overwritten.
 
-### 3.1. Đưa nguồn dữ liệu vào phạm vi định danh
+### 3.1. Including the Data Source in the Identity Scope
 
-Một khóa ngoài nên bao gồm namespace của nguồn, chẳng hạn `sourceSystem` cùng `externalId`. Với hệ thống nhiều tenant, phạm vi có thể cần thêm `tenantId`.
+An external key should include the source namespace, such as `sourceSystem` together with `externalId`. In multi-tenant systems, the scope may also require `tenantId`.
 
 ```text
 sourceSystem = "ERP"
@@ -116,7 +116,7 @@ externalId   = "10025"
 tenantId     = "tenant-a"
 ```
 
-Đối với SDN, entity vẫn có thể dùng một ID kỹ thuật ổn định (chẳng hạn UUID) làm `@Id`, trong khi `sourceSystem` và `externalId` biểu diễn identity của bản ghi ở hệ thống nguồn. Tạo unique constraint trên các property thành phần để Neo4j bảo vệ tính duy nhất của khóa nguồn:
+For SDN, the entity can still use a stable technical ID (such as a UUID) as `@Id`, while `sourceSystem` and `externalId` represent the record's identity in the source system. Create a unique constraint on the component properties so Neo4j protects the uniqueness of the source key:
 
 ```cypher
 CREATE CONSTRAINT customer_external_identity IF NOT EXISTS
@@ -124,7 +124,7 @@ FOR (c:ImportedCustomer)
 REQUIRE (c.sourceSystem, c.externalId) IS UNIQUE
 ```
 
-Nếu dữ liệu được phân vùng theo tenant, đưa `tenantId` vào constraint:
+If data is partitioned by tenant, include `tenantId` in the constraint:
 
 ```cypher
 CREATE CONSTRAINT customer_tenant_external_identity IF NOT EXISTS
@@ -132,41 +132,41 @@ FOR (c:ImportedCustomer)
 REQUIRE (c.tenantId, c.sourceSystem, c.externalId) IS UNIQUE
 ```
 
-Nếu ứng dụng cần một khóa tổng hợp dễ tra cứu, hãy thống nhất cách tạo nó để cùng một bộ giá trị luôn tạo ra cùng một khóa. Nếu ghép chuỗi bằng dấu phân cách, cần bảo đảm dữ liệu đầu vào không làm mơ hồ cách tách; có thể dùng định dạng mã hóa có cấu trúc hoặc hàm băm từ biểu diễn chuẩn hóa.
+If the application needs a single composite key for easy lookups, standardize how it is constructed so the same set of values always yields the same key. If concatenating strings with a delimiter, ensure input values cannot make splitting ambiguous; you can use a structured encoding format or a hash of the normalized representation.
 
-### 3.2. Chuẩn hóa trước khi xác định identity
+### 3.2. Normalizing Before Resolving Identity
 
-Hai giá trị như `"erp-77"` và `" ERP-77 "` có thể là cùng một mã theo quy tắc nghiệp vụ. Trước khi tạo khóa, cần xác định quy tắc chuẩn hóa rõ ràng:
+Two values such as `"erp-77"` and `" ERP-77 "` might represent the same code under business rules. Before forming a key, define clear normalization rules:
 
-- Loại bỏ khoảng trắng đầu và cuối nếu nguồn cho phép.
-- Quy định có phân biệt chữ hoa và chữ thường hay không.
-- Giữ số 0 ở đầu nếu nó là một phần của mã.
-- Chuẩn hóa Unicode nếu dữ liệu có thể chứa ký tự tương đương ở nhiều dạng.
-- Không tự ý chuyển mã thành số nếu định dạng mã có thể chứa ký tự hoặc số 0 ở đầu.
-- Xử lý giá trị null hoặc rỗng trước khi chạy truy vấn.
+- Trim leading and trailing whitespace if allowed by the source.
+- Specify whether comparison is case-sensitive or case-insensitive.
+- Preserve leading zeros if they are part of the code.
+- Normalize Unicode if data can contain equivalent characters in multiple forms.
+- Do not arbitrarily convert codes to numbers if the code format can include letters or leading zeros.
+- Handle null or blank values before running queries.
 
-Chuẩn hóa phải nhất quán ở mọi đường nhập dữ liệu và ở các truy vấn tìm kiếm. Nếu lúc ghi dùng một quy tắc nhưng lúc tra cứu dùng quy tắc khác, ứng dụng có thể tạo bản ghi mới cho một thực thể đã tồn tại.
+Normalization must be consistent across all ingestion paths and lookup queries. Using one rule when writing and a different rule when looking up can cause the application to create a new record for an already existing entity.
 
-## 4. Vì sao dữ liệu nhập ngoài có thể tạo node trùng?
+## 4. Why Can External Ingestion Data Create Duplicate Nodes?
 
-Một số nguyên nhân phổ biến:
+Some common causes:
 
-1. **Dùng `CREATE` cho mọi dòng nhập:** mỗi lần chạy tạo node mới, kể cả khi cùng một thực thể đã tồn tại.
-2. **Không có unique constraint:** hai thao tác đồng thời có thể cùng kiểm tra chưa có node rồi tạo hai node có cùng khóa.
-3. **Dùng khóa không đủ phạm vi:** ID từ hai hệ thống khác nhau bị xem là cùng một khóa hoặc cùng một thực thể.
-4. **Dùng thuộc tính thay đổi làm khóa:** thay đổi email, tên hoặc mã khách hàng khiến truy vấn không tìm được node cũ.
-5. **Đặt cả thuộc tính biến động trong `MERGE`:** chỉ cần tên hoặc trạng thái khác, pattern không còn khớp và có thể tạo node mới.
-6. **Dữ liệu đầu vào không được chuẩn hóa:** khác biệt về khoảng trắng, chữ hoa/thường hoặc định dạng tạo ra nhiều khóa.
-7. **Nhập lại dữ liệu không có tính idempotent:** chạy lại cùng một tệp hoặc nhận lại cùng một message tạo thêm node.
-8. **Gộp các nguồn không có quy tắc đối chiếu:** hai ID khác nhau của cùng một thực thể tạo ra hai node mà không có liên kết định danh nguồn.
+1. **Using `CREATE` for every ingested row:** each run creates a new node, even when the same entity already exists.
+2. **Missing unique constraints:** two concurrent operations can both check that no node exists yet and then create two nodes with the same key.
+3. **Using an under-scoped key:** IDs from two different systems are treated as the same key or the same entity.
+4. **Using mutable properties as keys:** changing an email, name, or customer code prevents queries from finding the old node.
+5. **Putting volatile properties inside `MERGE`:** even a differing name or status causes the pattern not to match and can create a new node.
+6. **Unnormalized input data:** differences in whitespace, casing, or formatting produce multiple keys.
+7. **Non-idempotent re-ingestion:** re-running the same file or redelivering the same message creates extra nodes.
+8. **Merging sources without reconciliation rules:** two different IDs for the same entity create two nodes without a source-identity link.
 
-Node trùng không chỉ làm dữ liệu phình to. Nó có thể làm sai số liệu tổng hợp, gợi ý, phân tích đường đi, phân quyền và các truy vấn tìm quan hệ. Nếu hai node trùng có các relationship khác nhau, việc xóa một node mà không hợp nhất các liên kết còn có thể làm mất dữ liệu nghiệp vụ.
+Duplicate nodes do not merely bloat data. They can skew aggregations, recommendations, path analysis, authorization checks, and relationship queries. If two duplicate nodes hold different relationships, deleting one node without merging its links can also cause business data loss.
 
-## 5. Dùng MERGE để nhập dữ liệu có thể chạy lặp lại
+## 5. Using MERGE for Repeatable Ingestion
 
-Trong Cypher, `CREATE` luôn tạo node hoặc relationship mới. `MERGE` tìm một pattern khớp; nếu không tìm thấy, nó tạo pattern đó. Vì vậy, `MERGE` thường phù hợp với thao tác upsert dữ liệu nhập ngoài.
+In Cypher, `CREATE` always creates a new node or relationship. `MERGE` looks for a matching pattern; if none is found, it creates that pattern. Therefore, `MERGE` is generally suitable for upserting externally ingested data.
 
-Ví dụ nhập khách hàng theo cặp nguồn và mã ngoài:
+Example ingesting a customer by source and external code pair:
 
 ```cypher
 MERGE (c:ImportedCustomer {
@@ -182,22 +182,22 @@ ON MATCH SET
 RETURN c
 ```
 
-Cách đọc:
+How to read this:
 
-- `MERGE` tìm node có label `ImportedCustomer` và đúng cả `sourceSystem`, `externalId`.
-- Nếu chưa có node, `ON CREATE SET` gán các thuộc tính khởi tạo.
-- Nếu đã có node, `ON MATCH SET` cập nhật các thuộc tính được phép đồng bộ.
-- `RETURN c` trả node được tạo hoặc tìm thấy.
+- `MERGE` looks for a node with label `ImportedCustomer` and matching both `sourceSystem` and `externalId`.
+- If no node exists yet, `ON CREATE SET` assigns the initialization properties.
+- If a node already exists, `ON MATCH SET` updates the properties allowed to synchronize.
+- `RETURN c` returns the created or matched node.
 
-Chỉ đưa các thuộc tính xác định identity vào pattern `MERGE`. Các thuộc tính thường thay đổi như tên hiển thị, địa chỉ hoặc trạng thái nên được đặt trong `ON CREATE` và `ON MATCH`, hoặc được xử lý theo chính sách đồng bộ riêng. Nếu đưa `displayName` vào map của `MERGE`, cùng một khách hàng nhưng tên đổi sẽ tạo ra một pattern khác.
+Include only identity-defining properties in the `MERGE` pattern. Frequently changing properties such as display name, address, or status should go in `ON CREATE` and `ON MATCH`, or be governed by a dedicated sync policy. If `displayName` is placed in the `MERGE` map, the same customer with a changed name will form a different pattern.
 
-`MERGE` giúp truy vấn có thể chạy lại mà không cố ý tạo node mới cho cùng khóa. Tuy nhiên, trong môi trường có nhiều giao dịch đồng thời, `MERGE` một mình không thay thế unique constraint. Constraint là hàng rào bảo vệ ở cấp cơ sở dữ liệu.
+`MERGE` allows a query to be re-run without intentionally creating new nodes for the same key. However, in environments with concurrent transactions, `MERGE` alone does not replace a unique constraint. The constraint is the database-level safeguard.
 
-### 5.1. Đặt unique constraint trước khi nhập dữ liệu
+### 5.1. Creating Unique Constraints Before Ingesting Data
 
-Quy trình nhập nên tạo constraint trước khi chạy tải đồng thời. Nếu constraint được tạo sau khi dữ liệu đã nhập, cần kiểm tra và xử lý các bản ghi trùng trước.
+The ingestion pipeline should create constraints before running concurrent loads. If a constraint is added after data has already been ingested, check and resolve duplicate records first.
 
-Với khóa ngoài theo nguồn:
+For a source-scoped external key:
 
 ```cypher
 CREATE CONSTRAINT imported_customer_identity IF NOT EXISTS
@@ -205,20 +205,20 @@ FOR (c:ImportedCustomer)
 REQUIRE (c.sourceSystem, c.externalId) IS UNIQUE
 ```
 
-Unique constraint chỉ áp dụng khi property có giá trị; nó không bắt buộc mọi node đều phải có đủ các property đó. Vì vậy, ứng dụng vẫn phải từ chối bản ghi thiếu `sourceSystem` hoặc `externalId` trước khi gọi `MERGE`.
+A unique constraint applies only when the properties have values; it does not force every node to possess all those properties. Thus, the application must still reject records missing `sourceSystem` or `externalId` before invoking `MERGE`.
 
-Một quy trình nhập an toàn thường gồm:
+A safe ingestion pipeline typically consists of:
 
-1. Kiểm tra schema và constraint.
-2. Xác thực, chuẩn hóa và loại bản ghi thiếu khóa.
-3. Gom các dòng có cùng identity trong một batch.
-4. Chạy upsert theo khóa đã chuẩn hóa.
-5. Ghi nhận số lượng tạo mới, cập nhật, bỏ qua và lỗi.
-6. Đối soát kết quả sau khi nhập.
+1. Verifying schema and constraints.
+2. Validating, normalizing, and rejecting records missing keys.
+3. Deduplicating/grouping rows with the same identity within a batch.
+4. Running upserts by the normalized key.
+5. Recording counts of created, updated, skipped, and failed items.
+6. Reconciling results after ingestion.
 
-### 5.2. Tránh MERGE trên toàn bộ pattern có nhiều node
+### 5.2. Avoiding MERGE Across Large Multi-Node Patterns
 
-Khi nhập cả node và relationship, nên tách việc tìm node theo identity khỏi việc tạo relationship:
+When ingesting both nodes and relationships, separate locating nodes by identity from creating relationships:
 
 ```cypher
 MERGE (customer:ImportedCustomer {
@@ -231,13 +231,13 @@ ON CREATE SET r.firstSeenAt = datetime()
 SET r.lastSeenAt = datetime()
 ```
 
-Các node được xác định riêng theo khóa của chúng, sau đó relationship được nối giữa hai node đã tìm thấy hoặc tạo mới. Cách này làm rõ identity của từng thực thể và giảm nguy cơ tạo lại cả một pattern dài khi một phần của pattern không khớp.
+Nodes are resolved individually by their keys, and then the relationship is connected between the two found or newly created nodes. This clarifies each entity's identity and reduces the risk of recreating an entire long pattern when one part of the pattern fails to match.
 
-Mỗi loại node cần có khóa và constraint phù hợp. Nếu `productCode` không duy nhất, việc `MERGE` product vẫn có thể khớp sai hoặc tạo thêm node. Nếu nghiệp vụ cho phép nhiều lần mua cùng sản phẩm, hãy quyết định relationship `PURCHASED` biểu diễn một quan hệ tổng hợp hay một sự kiện mua riêng; nếu là từng sự kiện, mỗi lần mua nên có identity riêng thay vì gộp tất cả vào một relationship.
+Each node type needs an appropriate key and constraint. If `productCode` is not unique, `MERGE` on product can still match the wrong node or create extra nodes. If the business allows repeated purchases of the same product, decide whether the `PURCHASED` relationship represents an aggregated link or a separate purchase event; if individual events, each purchase should have its own identity instead of collapsing all of them into one relationship.
 
-## 6. Dùng Cypher trong Spring Data Neo4j
+## 6. Using Cypher in Spring Data Neo4j
 
-Có thể đặt truy vấn upsert trong repository bằng `@Query`. Các giá trị đầu vào được truyền qua tham số để không ghép trực tiếp dữ liệu vào chuỗi truy vấn.
+You can place upsert queries on a repository using `@Query`. Input values are passed through parameters rather than concatenated directly into the query string.
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -275,7 +275,7 @@ public interface ImportedCustomerRepository
 }
 ```
 
-Ứng dụng tạo trước một UUID làm ID kỹ thuật cho lần gọi upsert, ví dụ `UUID.randomUUID().toString()`. Nếu node đã tồn tại, `MERGE` giữ nguyên ID cũ và bỏ qua giá trị `$id`; nếu node mới được tạo, ID và version ban đầu được ghi cùng node. Entity tương ứng:
+The application pre-generates a UUID as the technical ID for the upsert call, such as `UUID.randomUUID().toString()`. If the node already exists, `MERGE` keeps the old ID and ignores `$id`; if a new node is created, the initial ID and version are written with the node. Corresponding entity:
 
 ```java
 @Node("ImportedCustomer")
@@ -296,38 +296,38 @@ public class ImportedCustomer {
 }
 ```
 
-Trong hệ thống thực tế, hãy kiểm tra kiểu kết quả của custom query và các trường bắt buộc của entity. Ví dụ này tăng `version` khi cập nhật để entity trả về có version mới, nhưng custom Cypher không tự áp dụng optimistic locking như thao tác `save()` tiêu chuẩn; cần bổ sung điều kiện version hoặc chính sách so sánh timestamp nguồn nếu các luồng ghi có thể cạnh tranh. Các node cũ phải được backfill ID và version trước khi ánh xạ thành entity theo cấu trúc này.
+In a real system, verify the custom query's return type and the entity's required fields. This example increments `version` on update so the returned entity has the new version, but custom Cypher does not automatically apply optimistic locking like a standard `save()` operation; add a version condition or source-timestamp comparison policy if write flows can race. Legacy nodes must have ID and version backfilled before being mapped into an entity with this structure.
 
-Khi dữ liệu nhập được xử lý theo batch lớn, có thể dùng `Neo4jClient` hoặc `Neo4jTemplate` để kiểm soát kết quả và cách chia batch. Dù dùng API nào, nguyên tắc identity vẫn giống nhau: tham số hóa đầu vào, tìm theo khóa ổn định, đặt constraint và xác định rõ thuộc tính nào được phép cập nhật.
+When ingested data is processed in large batches, you can use `Neo4jClient` or `Neo4jTemplate` to control results and batching. Regardless of the API used, the identity principles stay the same: parameterize inputs, match by stable keys, add constraints, and clearly specify which properties are allowed to update.
 
-## 7. Đổi khóa nghiệp vụ đang được dùng làm @Id
+## 7. Changing a Business Key Currently Used as @Id
 
-Nếu hệ thống hiện tại dùng mã nghiệp vụ làm `@Id`, thay đổi mã cần được xử lý như một thay đổi định danh. Không nên chỉ sửa một trường trên object rồi gọi `save()` mà không kiểm tra node đích, trạng thái version và các hệ thống đang tham chiếu mã cũ.
+If the current system uses a business code as `@Id`, changing the code must be handled as an identity change. Do not merely edit a field on the object and call `save()` without checking the target node, version state, and systems referencing the old code.
 
-Giả sử `customerCode` hiện là `@Id` và cần đổi từ `CUS-0018` sang `CUS-1042`. Quy trình an toàn:
+Suppose `customerCode` is currently `@Id` and must change from `CUS-0018` to `CUS-1042`. Safe process:
 
-1. Xác nhận đây là cùng một khách hàng, không phải hai hồ sơ cần hợp nhất.
-2. Kiểm tra mã mới chưa thuộc về node khác.
-3. Kiểm tra unique constraint và các tham chiếu bên ngoài đang lưu mã cũ.
-4. Thực hiện migration trong transaction phù hợp để cập nhật property định danh trên đúng node.
-5. Nếu entity dùng `@Version`, bảo đảm migration phối hợp với version; sau migration, tải lại entity để tránh dùng object cũ có version hoặc ID lỗi thời.
-6. Cập nhật hệ thống nguồn, API, cache, message và các bảng đối chiếu theo kế hoạch chuyển đổi.
-7. Đối soát số node và quan hệ trước khi kết thúc migration.
+1. Confirm this is the same customer, not two profiles that need merging.
+2. Verify the new code does not already belong to another node.
+3. Check unique constraints and external references still storing the old code.
+4. Perform the migration in an appropriate transaction to update the identifier property on the exact node.
+5. If the entity uses `@Version`, ensure the migration coordinates with the version; after migration, reload the entity to avoid using a stale object with an outdated version or ID.
+6. Update source systems, APIs, caches, messages, and lookup tables according to the cutover plan.
+7. Reconcile node and relationship counts before concluding the migration.
 
-Ví dụ kiểm tra mã đích đã tồn tại:
+Example checking whether the target code already exists:
 
 ```cypher
 MATCH (c:Customer {customerCode: $newCode})
 RETURN c
 ```
 
-Nếu có kết quả, phải xác định chủ sở hữu của mã đó trước khi đổi. Không được ghi đè hoặc gộp hai khách hàng chỉ vì chúng có thông tin tên hoặc địa chỉ giống nhau.
+If a result is returned, identify the owner of that code before changing anything. Never overwrite or merge two customers merely because they share similar names or addresses.
 
-Khi cập nhật trực tiếp property đang được dùng làm `@Id`, cần phối hợp với cơ chế version và trạng thái của các entity trong ứng dụng. Tùy cách triển khai, có thể thực hiện migration bằng truy vấn Cypher được quản lý rõ ràng, sau đó đọc lại entity. Với hệ thống có thể thiết kế lại, chuyển sang một UUID ổn định làm `@Id` và giữ business key ở property riêng sẽ giúp các lần đổi mã tiếp theo đơn giản hơn.
+When updating a property currently used as `@Id` directly, coordinate with the version mechanism and entity state in the application. Depending on the implementation, migration can be carried out with a carefully managed Cypher query, followed by reloading the entity. For systems that can be redesigned, switching to a stable UUID as `@Id` and keeping the business key in a separate property makes future code changes simpler.
 
-## 8. Phát hiện và xử lý node trùng
+## 8. Detecting and Resolving Duplicate Nodes
 
-Trước khi hợp nhất dữ liệu hoặc tạo constraint, cần tìm các node có cùng khóa nguồn:
+Before merging data or creating constraints, find nodes sharing the same source key:
 
 ```cypher
 MATCH (c:ImportedCustomer)
@@ -344,63 +344,63 @@ RETURN source,
 ORDER BY duplicateCount DESC
 ```
 
-Truy vấn này nhóm node theo identity nguồn và hiển thị nhóm có nhiều hơn một node. Nó chỉ phục vụ kiểm tra; không tự xóa dữ liệu.
+This query groups nodes by source identity and displays groups with more than one node. It is strictly for inspection; it does not delete data automatically.
 
-Không nên xử lý node trùng bằng cách xóa tùy tiện một node. Trước khi hợp nhất, cần:
+Do not handle duplicate nodes by arbitrarily deleting one node. Before merging, you must:
 
-- Xác định node chuẩn dựa trên nguồn có thẩm quyền và quy tắc nghiệp vụ.
-- So sánh các property, lịch sử thay đổi và nguồn gốc dữ liệu.
-- Kiểm tra toàn bộ relationship đi vào và đi ra của từng node.
-- Chuyển các relationship cần giữ sang node chuẩn; kiểm tra relationship trùng sau khi chuyển.
-- Ghi lại mapping từ ID cũ sang ID chuẩn để cập nhật tham chiếu bên ngoài.
-- Chỉ xóa node dư sau khi đối soát và có thể khôi phục theo chính sách vận hành.
+- Determine the canonical node based on the authoritative source and business rules.
+- Compare properties, change history, and data provenance.
+- Inspect all incoming and outgoing relationships of each node.
+- Move relationships that should be kept onto the canonical node; check for duplicate relationships after moving.
+- Record the mapping from old IDs to the canonical ID to update external references.
+- Delete redundant nodes only after reconciliation and with recoverability per operational policy.
 
-Với dữ liệu lớn, nên chạy quy trình hợp nhất theo batch, có log, checkpoint và khả năng tiếp tục sau lỗi. Tránh thực hiện một truy vấn xóa hàng loạt chỉ dựa trên việc hai node có cùng tên.
+For large datasets, run the merge workflow in batches with logging, checkpoints, and resumability after failures. Avoid executing a bulk delete query solely because two nodes share the same name.
 
-## 9. Tính idempotent và đồng bộ nhiều lần
+## 9. Idempotency and Repeated Synchronization
 
-Một quy trình nhập là idempotent khi chạy lại cùng một đầu vào không tạo thêm thực thể hoặc làm thay đổi kết quả ngoài chính sách đã định. Tính idempotent rất quan trọng vì message có thể được gửi lại, batch có thể chạy lại sau sự cố hoặc hệ thống nguồn có thể phát lại dữ liệu. `MERGE` giúp tránh tạo thêm node theo cùng identity, nhưng một câu lệnh vẫn có thể tạo side effect mỗi lần chạy nếu `ON MATCH` luôn đổi timestamp, bộ đếm hoặc version.
+An ingestion process is idempotent when re-running the same input creates no extra entities and causes no unintended state changes outside the defined policy. Idempotency is critical because messages can be redelivered, batches can be retried after failures, or source systems can replay data. `MERGE` helps avoid creating extra nodes for the same identity, yet a statement can still produce side effects on every run if `ON MATCH` always mutates timestamps, counters, or versions.
 
-Để đạt được điều này:
+To achieve this:
 
-- Xác định identity ổn định và chuẩn hóa trước khi ghi.
-- Dùng `MERGE` theo identity, không dùng các thuộc tính biến động trong khóa.
-- Đặt unique constraint tương ứng.
-- Tách thuộc tính chỉ được đặt lúc tạo khỏi thuộc tính được phép cập nhật khi đồng bộ.
-- Lưu nguồn và thời điểm đồng bộ để có thể truy vết.
-- Xác định quy tắc xử lý dữ liệu cũ đến muộn: dùng timestamp/version từ nguồn để tránh ghi đè dữ liệu mới hơn.
-- Xử lý lỗi unique constraint bằng cách đọc lại node theo khóa chuẩn và quyết định retry phù hợp; không tự động chuyển sang `CREATE`.
+- Define stable identity and normalize before writing.
+- Use `MERGE` on identity, keeping volatile properties out of the key.
+- Establish corresponding unique constraints.
+- Separate properties set only on creation from properties allowed to update during synchronization.
+- Record source and synchronization timestamp for traceability.
+- Define rules for late-arriving stale data: use source timestamps/versions to avoid overwriting newer data.
+- Handle unique constraint errors by reloading the node by canonical key and deciding an appropriate retry; never automatically fall back to `CREATE`.
 
-Ví dụ, nếu nguồn gửi một bản ghi có `updatedAt` cũ hơn dữ liệu đang có, `ON MATCH SET` không nên ghi đè thông tin mới nhất. Có thể so sánh timestamp hoặc source version trong truy vấn hoặc xử lý quy tắc đồng bộ ở service trước khi cập nhật. Nếu cần chống phát lại cùng một sự kiện, hãy lưu event ID hoặc source version đã áp dụng và chỉ cập nhật property cùng version khi nhận được sự kiện mới hơn; không tăng version cho một message đã được xử lý.
+For example, if a source sends a record with an `updatedAt` older than existing data, `ON MATCH SET` should not overwrite the latest information. You can compare timestamps or source versions in the query, or enforce sync rules in the service before updating. If replaying the same event must be prevented, store the applied event ID or source version and update properties and version only when receiving a newer event; do not increment version for an already processed message.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Cách phòng tránh |
+| Mistake | Prevention |
 | --- | --- |
-| Dùng mã nghiệp vụ có thể đổi làm `@Id` | Dùng surrogate ID ổn định và giữ mã nghiệp vụ ở property riêng nếu có thể |
-| Dùng ID ngoài mà không kèm namespace | Kết hợp nguồn, tenant và external ID theo phạm vi duy nhất thực tế |
-| Đưa tên hoặc trạng thái vào map của `MERGE` | Chỉ dùng thuộc tính identity trong pattern; cập nhật thuộc tính biến động bằng `ON MATCH SET` |
-| Dùng `CREATE` khi nhập lại cùng dữ liệu | Dùng `MERGE` theo khóa chuẩn và unique constraint |
-| Nghĩ rằng `MERGE` tự bảo đảm duy nhất khi có ghi đồng thời | Tạo unique constraint ở Neo4j |
-| Cho phép external ID null hoặc rỗng | Xác thực đầu vào trước khi gọi Cypher |
-| Xóa node trùng trước khi chuyển relationship | Lập kế hoạch hợp nhất, chuyển liên kết và đối soát trước |
-| Đổi `@Id` rồi tiếp tục dùng entity cũ | Tải lại entity và đồng bộ version sau migration |
-| Ghi đè dữ liệu mới bằng bản tin cũ | So sánh timestamp hoặc version của nguồn |
+| Using a mutable business code as `@Id` | Use a stable surrogate ID and keep the business code in a separate property when possible |
+| Using an external ID without a namespace | Combine source, tenant, and external ID according to the actual uniqueness scope |
+| Putting name or status into the `MERGE` map | Use only identity properties in the pattern; update volatile properties with `ON MATCH SET` |
+| Using `CREATE` when re-ingesting the same data | Use `MERGE` by canonical key and unique constraints |
+| Assuming `MERGE` alone guarantees uniqueness under concurrent writes | Create unique constraints in Neo4j |
+| Allowing null or blank external IDs | Validate inputs before calling Cypher |
+| Deleting duplicate nodes before migrating relationships | Plan the merge, transfer links, and reconcile first |
+| Changing `@Id` and continuing to use the old entity | Reload the entity and synchronize version after migration |
+| Overwriting newer data with older messages | Compare source timestamps or versions |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao một business key có thể không phù hợp làm `@Id`?
-2. Khi nào nên dùng UUID ổn định làm định danh và giữ business key thành property?
-3. Vì sao external ID cần namespace của hệ thống nguồn hoặc tenant?
-4. Khác biệt giữa `CREATE` và `MERGE` trong quy trình nhập dữ liệu là gì?
-5. Vì sao unique constraint vẫn cần thiết khi truy vấn đã dùng `MERGE`?
-6. Thuộc tính nào nên nằm trong pattern `MERGE`, thuộc tính nào nên cập nhật bằng `ON MATCH SET`?
-7. Cần làm gì trước khi đổi business key đang được dùng làm `@Id`?
-8. Vì sao không nên xóa node trùng trước khi kiểm tra các relationship của chúng?
-9. Một quy trình nhập dữ liệu idempotent giúp hệ thống xử lý việc phát lại message như thế nào?
+1. Why can a business key be unsuitable as `@Id`?
+2. When should you use a stable UUID as the identifier and keep the business key as a property?
+3. Why do external IDs need a source system or tenant namespace?
+4. What is the difference between `CREATE` and `MERGE` in data ingestion pipelines?
+5. Why is a unique constraint still necessary even when queries already use `MERGE`?
+6. Which properties belong in the `MERGE` pattern, and which belong in `ON MATCH SET`?
+7. What must be done before changing a business key currently used as `@Id`?
+8. Why should you not delete duplicate nodes before inspecting their relationships?
+9. How does an idempotent data ingestion pipeline help a system handle message replays?
 
-## Kết luận
+## Conclusion
 
-Khóa nghiệp vụ và ID từ hệ thống ngoài là dữ liệu quan trọng, nhưng không phải lúc nào cũng là định danh ổn định của node. Khi business key có thể thay đổi, dùng một ID kỹ thuật ổn định làm `@Id` và lưu mã nghiệp vụ thành property riêng sẽ giúp việc cập nhật ít ảnh hưởng đến identity và relationship.
+Business keys and IDs from external systems are important data, yet they are not always stable node identifiers. When a business key can change, using a stable technical ID as `@Id` and storing the business code in a separate property ensures updates have minimal impact on identity and relationships.
 
-Với dữ liệu nhập ngoài, cần xác định namespace, chuẩn hóa khóa, kiểm tra dữ liệu thiếu, dùng `MERGE` theo các thuộc tính identity và tạo unique constraint ở Neo4j. Khi phát hiện node trùng, phải đối chiếu nguồn, hợp nhất property và relationship có kiểm soát trước khi xóa dữ liệu dư. Những nguyên tắc này giúp quy trình đồng bộ có thể chạy lặp lại và giảm nguy cơ tạo bản ghi trùng trong tầng dữ liệu đồ thị.
+For externally ingested data, define namespaces, normalize keys, check for missing values, use `MERGE` on identity properties, and create unique constraints in Neo4j. When duplicate nodes are found, reconcile sources and merge properties and relationships in a controlled way before deleting redundant data. These principles make synchronization pipelines repeatable and reduce the risk of duplicate records in the graph data layer.

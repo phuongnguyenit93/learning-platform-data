@@ -1,31 +1,31 @@
-# Thêm, bỏ hoặc đổi ý nghĩa cột và tác động tới mã ánh xạ trong Spring Data Cassandra
+# Adding, Dropping, or Repurposing Columns and Their Impact on Mapping Code in Spring Data Cassandra
 
-Trong ứng dụng sử dụng **Spring Data Cassandra**, một cột trong Apache Cassandra đồng thời tồn tại ở nhiều nơi: định nghĩa bảng CQL, dữ liệu đã được ghi, câu truy vấn từ `CassandraRepository` hoặc `CassandraTemplate`, entity Java, API trả về và logic nghiệp vụ. Khi thêm, bỏ hoặc đổi ý nghĩa cột, sửa một chỗ rồi triển khai ngay có thể khiến các phiên bản ứng dụng không tương thích, đọc sai dữ liệu lịch sử hoặc vô tình ghi đè dữ liệu.
+In an application using **Spring Data Cassandra**, a column in Apache Cassandra exists simultaneously across multiple places: the CQL table definition, already-written data, queries from `CassandraRepository` or `CassandraTemplate`, Java entities, API responses, and business logic. When adding, dropping, or repurposing a column, editing one place and deploying immediately can cause application versions to become incompatible, misread historical data, or unintentionally overwrite data.
 
-Bài thuộc chương **Tiến hóa và di trú** của module `SPRING_DATA_CASSANDRA`. Trọng tâm là tiến hóa schema có kiểm soát, xử lý dữ liệu cũ và giữ tính tương thích trong lúc triển khai. Cassandra là cơ sở dữ liệu phân tán được thiết kế theo **truy vấn và partition key**; vì vậy những thay đổi tưởng như chỉ liên quan một cột đôi khi phải đánh giá lại bảng, đường đọc/ghi, consistency level, chi phí backfill và hiệu năng trên toàn cluster.
+This lesson belongs to the **Evolution and Migration** chapter of the `SPRING_DATA_CASSANDRA` module. The focus is on controlled schema evolution, handling legacy data, and maintaining compatibility during deployment. Cassandra is a distributed database designed around **queries and partition keys**; therefore, changes that appear to affect only a single column sometimes require re-evaluating tables, read/write paths, consistency levels, backfill costs, and cluster-wide performance.
 
-## 1. Phân biệt ba loại thay đổi
+## 1. Distinguishing the Three Types of Changes
 
-| Loại thay đổi | Ví dụ | Vấn đề chính |
+| Change Type | Example | Main Issue |
 | --- | --- | --- |
-| **Thêm cột** | Thêm `preferred_locale text` vào hồ sơ khách hàng | Row cũ không tự có giá trị; ứng dụng cũ và mới phải cùng tồn tại |
-| **Bỏ cột** | Bỏ `legacy_note` đã ngừng sử dụng | Query hoặc mapping cũ có thể vẫn tham chiếu cột; dữ liệu bị loại khỏi schema |
-| **Đổi ý nghĩa cột** | Tên `customer_tier` trước đây là nhóm marketing, nay muốn dùng làm hạng thanh toán | Cùng tên/kiểu dữ liệu nhưng ý nghĩa đã khác; dữ liệu cũ có thể bị diễn giải sai |
+| **Add column** | Add `preferred_locale text` to customer profile | Existing rows do not automatically get a value; old and new application versions must coexist |
+| **Drop column** | Drop deprecated `legacy_note` | Old queries or mappings may still reference the column; data is removed from the schema |
+| **Repurpose column** | `customer_tier` previously meant marketing segment, now intended for billing tier | Same name/data type but different meaning; historical data may be misinterpreted |
 
-**Đổi ý nghĩa** thường nguy hiểm hơn đổi kiểu dữ liệu. Một cột `text` vẫn có thể chứa chuỗi hợp lệ nhưng mang ý nghĩa nghiệp vụ không còn đúng. Ví dụ giá trị `"gold"` theo chương trình marketing không thể tự suy ra là khách hàng đã mua gói thanh toán `"gold"`.
+**Repurposing a column** is often more dangerous than changing its data type. A `text` column may still contain valid strings that carry a business meaning that is no longer accurate. For example, a value `"gold"` from a marketing campaign cannot automatically be assumed to mean the customer purchased the `"gold"` billing plan.
 
-Cần tách bốn lớp hợp đồng:
+Four contract layers should be separated:
 
-1. **Hợp đồng lưu trữ:** tên bảng, tên cột, CQL type, partition/clustering key, TTL và các đặc điểm schema.
-2. **Hợp đồng ứng dụng:** `@Table`, `@Column`, `@PrimaryKey`, constructor, converter, query và repository.
-3. **Hợp đồng dữ liệu:** giá trị nào hợp lệ, `null` có nghĩa gì, nguồn dữ liệu nào có thẩm quyền.
-4. **Hợp đồng triển khai:** trong thời gian rollout, phiên bản ứng dụng cũ và mới có thể đọc/ghi ra sao.
+1. **Storage contract:** table name, column name, CQL type, partition/clustering keys, TTL, and schema characteristics.
+2. **Application contract:** `@Table`, `@Column`, `@PrimaryKey`, constructors, converters, queries, and repositories.
+3. **Data contract:** which values are valid, what `null` means, and which data source is authoritative.
+4. **Deployment contract:** how old and new application versions read/write during a rollout.
 
-Không nên xem `ALTER TABLE` thành công là dấu hiệu migration đã hoàn tất; đó chỉ là một bước của quá trình.
+A successful `ALTER TABLE` should not be treated as proof that migration is complete; it is only one step in the process.
 
-## 2. Tình huống xuyên suốt: hồ sơ khách hàng
+## 2. Running Scenario: Customer Profile
 
-Giả sử hệ thống CRM đang lưu hồ sơ theo mã khách hàng trong keyspace `crm`:
+Suppose a CRM system stores profiles by customer ID in the `crm` keyspace:
 
 ~~~sql
 CREATE TABLE crm.profiles_by_id (
@@ -36,20 +36,20 @@ CREATE TABLE crm.profiles_by_id (
 );
 ~~~
 
-Giả sử bảng và keyspace đã được quản lý bằng migration trước đó. Ở ví dụ này:
+Assume the table and keyspace were already managed by an earlier migration. In this example:
 
-- `customer_id` là partition key, giúp đọc một khách hàng theo ID.
-- `display_name` là tên hiển thị.
-- `customer_tier` là **nhóm marketing** như `bronze`, `silver`, `gold`.
-- `legacy_note` là ghi chú được nhập từ một hệ thống cũ.
+- `customer_id` is the partition key, enabling single-customer lookups by ID.
+- `display_name` is the display name.
+- `customer_tier` is the **marketing segment**, such as `bronze`, `silver`, `gold`.
+- `legacy_note` is a note imported from a legacy system.
 
-Yêu cầu mới gồm ba phần:
+The new requirements consist of three parts:
 
-- Bổ sung `preferred_locale` để hiển thị nội dung theo ngôn ngữ ưa thích.
-- Ngừng sử dụng `legacy_note` sau khi những màn hình và luồng xử lý liên quan đã chuyển đổi.
-- Thêm khái niệm **gói thanh toán đang có hiệu lực**. Nó khác ý nghĩa của `customer_tier`, do đó không được gán lại tên cột cũ cho mục đích mới.
+- Add `preferred_locale` to render content in the preferred language.
+- Deprecate `legacy_note` after all related screens and processing flows have been migrated.
+- Add the concept of an **active billing plan**. Its meaning differs from `customer_tier`, so the old column name must not be reassigned for the new purpose.
 
-Thiết kế mong muốn là bổ sung hai cột:
+The target design is to add two columns:
 
 ~~~sql
 ALTER TABLE crm.profiles_by_id
@@ -59,52 +59,52 @@ ALTER TABLE crm.profiles_by_id
 ADD billing_plan_code text;
 ~~~
 
-Sau quá trình chuyển đổi, hệ thống có thể loại `legacy_note` và cuối cùng cả `customer_tier` nếu không còn consumer nào sử dụng:
+After the transition period, the system can drop `legacy_note` and eventually `customer_tier` as well once no consumers use it:
 
 ~~~sql
 ALTER TABLE crm.profiles_by_id
 DROP legacy_note;
 ~~~
 
-**Không chạy lệnh DROP ngay sau khi ADD**. Các câu CQL trên là những thao tác minh họa; quyết định triển khai cần dựa trên dữ liệu thật, ứng dụng đang chạy và trạng thái schema agreement.
+**Do not run DROP right after ADD**. The CQL statements above are illustrative operations; deployment decisions must be based on actual data, running applications, and schema agreement status.
 
-## 3. Thêm cột: schema thay đổi, dữ liệu lịch sử chưa đổi
+## 3. Adding a Column: Schema Changes, Historical Data Does Not
 
-`ALTER TABLE ... ADD` bổ sung định nghĩa cột cho bảng. Nó **không tự backfill** tất cả partition/row đã tồn tại và không tạo ra một giá trị business default cho lịch sử dữ liệu.
+`ALTER TABLE ... ADD` adds the column definition to the table. It **does not automatically backfill** all existing partitions/rows and does not generate a business default value for historical data.
 
-Giả sử sau khi thêm cột, row cũ là:
+Suppose after adding the columns, an existing row looks like:
 
 ~~~text
 customer_id        = 11111111-1111-1111-1111-111111111111
 display_name       = "Lan"
 customer_tier      = "gold"
 legacy_note        = "Imported in 2024"
-preferred_locale   = null (chưa từng ghi)
-billing_plan_code  = null (chưa có nguồn dữ liệu xác nhận)
+preferred_locale   = null (never written)
+billing_plan_code  = null (no confirmed data source yet)
 ~~~
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-- **Giá trị mặc định khi hiển thị:** nếu `preferred_locale` chưa có, UI tạm hiển thị tiếng Việt (`vi-VN`).
-- **Giá trị thực sự được lưu:** chỉ ghi `preferred_locale = 'vi-VN'` sau khi có quy tắc migration/business rõ ràng.
+- **Display default:** if `preferred_locale` is not set, the UI temporarily displays Vietnamese (`vi-VN`).
+- **Actually stored value:** only write `preferred_locale = 'vi-VN'` once a clear migration/business rule exists.
 
-Nếu ứng dụng tự áp dụng fallback `"vi-VN"` trong Java, điều đó **không có nghĩa** Cassandra đã lưu `"vi-VN"`. Chọn default trong code thuận tiện để giữ tương thích, nhưng không thay thế bước backfill khi reporting, indexing hoặc nghiệp vụ sau này yêu cầu giá trị thực tồn tại.
+If the application applies a `"vi-VN"` fallback in Java, that **does not mean** Cassandra has stored `"vi-VN"`. Choosing a default in code is convenient for preserving compatibility, but it does not replace a backfill step when reporting, indexing, or downstream business logic later requires an actual persisted value.
 
-### Quy tắc an toàn khi thêm cột
+### Safety Rules When Adding Columns
 
-1. Áp dụng DDL **trước** khi phiên bản ứng dụng mới phát ra CQL tham chiếu cột mới.
-2. Kiểm tra schema agreement và xác nhận cột có mặt ở schema cluster theo quy trình triển khai.
-3. Cho phép application logic xử lý row cũ thiếu dữ liệu, bao gồm `null`.
-4. Xác định có cần backfill hay chỉ cần giá trị cho những bản ghi được tạo mới.
-5. Đặt giới hạn phạm vi đọc/ghi cho quá trình backfill để không gây áp lực bất thường lên cluster.
+1. Apply DDL **before** the new application version emits CQL referencing the new column.
+2. Check schema agreement and verify that the column exists in the cluster schema according to the deployment procedure.
+3. Allow application logic to handle old rows missing data, including `null`.
+4. Decide whether a backfill is needed or values are only required for newly created records.
+5. Set read/write rate/scope limits for the backfill process so it does not put abnormal pressure on the cluster.
 
-Không nên dựa vào một lần chạy `SELECT *` thành công trên một node để kết luận tất cả node và mọi phiên bản ứng dụng đều đã sẵn sàng.
+Do not rely on a single successful `SELECT *` on one node to conclude that all nodes and all application instances are ready.
 
-## 4. Tác động trực tiếp đến entity mapping
+## 4. Direct Impact on Entity Mapping
 
-Spring Data Cassandra dùng annotation và converter để ánh xạ giữa CQL column và thuộc tính Java. Nếu tên hoặc kiểu cột không khớp, lỗi có thể xuất hiện khi đọc, ghi hoặc chuyển đổi object.
+Spring Data Cassandra uses annotations and converters to map between CQL columns and Java properties. If column names or types do not match, errors can occur when reading, writing, or converting objects.
 
-Ví dụ entity **giai đoạn chuyển tiếp**:
+Example **transitional** entity:
 
 ~~~java
 import java.util.UUID;
@@ -121,14 +121,14 @@ public class CustomerProfile {
     @Column("display_name")
     private String displayName;
 
-    // Dữ liệu cũ vẫn được đọc trong giai đoạn migration.
+    // Legacy data is still read during the migration phase.
     @Column("customer_tier")
     private String customerTier;
 
     @Column("legacy_note")
     private String legacyNote;
 
-    // Hai cột mới có thể chưa tồn tại trên các row lịch sử.
+    // The two new columns may not exist yet on historical rows.
     @Column("preferred_locale")
     private String preferredLocale;
 
@@ -199,7 +199,7 @@ public interface CustomerProfileRepository
 }
 ~~~
 
-Cấu hình keyspace (Spring Boot 3.x) cần trỏ về `crm`:
+Keyspace configuration (Spring Boot 3.x) should point to `crm`:
 
 ~~~yaml
 spring:
@@ -208,21 +208,21 @@ spring:
     schema-action: NONE
 ~~~
 
-`schema-action: NONE` giúp ví dụ làm rõ rằng việc thay đổi schema do **migration bên ngoài ứng dụng** quản lý. Tên property và hành vi auto-configuration phải được đối chiếu với Spring Boot đang dùng. Không để nhiều application instance tự phát hành DDL không được điều phối khi khởi động.
+`schema-action: NONE` makes it clear in the example that schema changes are managed by **migrations external to the application**. Property names and auto-configuration behavior must be verified against the Spring Boot version in use. Do not let multiple application instances issue uncoordinated DDL at startup.
 
-### Lưu ý mapping và kiểu Java
+### Mapping and Java Type Considerations
 
-- Ưu tiên `String`, `Boolean`, `Integer` hoặc kiểu wrapper có thể biểu diễn giá trị chưa có; primitive như `boolean` dễ làm `null` lịch sử biến thành `false` mà nghiệp vụ không phân biệt được.
-- Với immutable entity, record hoặc constructor binding, cập nhật constructor, tên tham số, mapping annotation và các converter. Thêm thuộc tính mới có thể khiến constructor hiện tại không phù hợp dữ liệu cũ.
-- Nếu dùng enum cho `billing_plan_code`, đừng giả định mọi chuỗi lịch sử đều là enum hợp lệ; xử lý mã chưa nhận diện theo chính sách nghiệp vụ.
-- `@Transient` có thể đánh dấu thuộc tính Java không lưu vào Cassandra, nhưng nó **không** đổi schema hoặc xóa cột phía server.
-- Cột mới có thể mang `null` ở row cũ; phương thức đọc cần xét cả giá trị chưa có, được xóa và hết TTL nếu bảng dùng TTL.
+- Prefer `String`, `Boolean`, `Integer`, or wrapper types that can represent a missing value; primitives such as `boolean` can turn historical `null` into `false` without business logic being able to tell the difference.
+- For immutable entities, records, or constructor binding, update constructors, parameter names, mapping annotations, and converters. Adding a new property can make an existing constructor incompatible with legacy data.
+- If using an enum for `billing_plan_code`, do not assume every historical string is a valid enum constant; handle unrecognized codes according to business policy.
+- `@Transient` marks a Java property as not persisted to Cassandra, but it **does not** alter the schema or drop the column on the server.
+- New columns may hold `null` on old rows; read methods must account for missing values, deleted values, and expired TTLs if the table uses TTL.
 
-Quan trọng hơn, trong các phiên bản Spring Data Cassandra, cách tạo câu CQL khi `save(entity)` hoặc `CassandraTemplate.insert/update(...)` gặp thuộc tính `null` có thể phụ thuộc mapping, write options và cách gửi giá trị `null`/`UNSET`. Với Cassandra, ghi **explicit null** có thể tạo tombstone, khác với **UNSET** (không ghi cột đó). Vì vậy cần kiểm tra CQL hoặc driver behavior thực tế; đừng giả định “entity có null thì luôn giữ nguyên dữ liệu cũ”.
+More importantly, across Spring Data Cassandra versions, how CQL is generated when `save(entity)` or `CassandraTemplate.insert/update(...)` encounters `null` properties can depend on mapping, write options, and how `null`/`UNSET` values are sent. In Cassandra, writing an **explicit null** can create a tombstone, unlike **UNSET** (not writing that column). Therefore, verify the actual generated CQL or driver behavior; do not assume "an entity with null always preserves existing data."
 
-## 5. Nguy cơ khi dùng entity đọc thiếu rồi lưu lại
+## 5. Risk of Reading a Partial Entity and Saving It Back
 
-Một vấn đề phổ biến là query chọn ít cột để tối ưu API:
+A common issue is selecting only a few columns to optimize an API:
 
 ~~~sql
 SELECT customer_id, display_name, preferred_locale
@@ -230,26 +230,26 @@ FROM crm.profiles_by_id
 WHERE customer_id = ?;
 ~~~
 
-Nếu ánh xạ kết quả này vào **entity đầy đủ** `CustomerProfile`, các trường chưa tải như `customer_tier`, `legacy_note` và `billing_plan_code` có thể là `null` trong object Java.
+If this result is mapped into the **full entity** `CustomerProfile`, unloaded fields such as `customer_tier`, `legacy_note`, and `billing_plan_code` may be `null` in the Java object.
 
-Một luồng dễ gây sai:
+An error-prone flow:
 
 ~~~java
-// Minh họa nguy cơ, không phải mã nên triển khai.
+// Illustrates the risk, not code to deploy.
 CustomerProfile partial = readOnlySomeColumns(customerId);
-partial.setDisplayName("Tên mới");
+partial.setDisplayName("New name");
 repository.save(partial);
 ~~~
 
-Tùy write semantics, lưu lại entity thiếu trường có thể phát ra CQL xử lý các cột chưa tải, dẫn đến xóa/ghi đè dữ liệu hoặc ít nhất khiến ý định cập nhật không rõ ràng.
+Depending on write semantics, saving an entity with missing fields may emit CQL that touches the unloaded columns, leading to deleted/overwritten data or at least making update intent unclear.
 
-Cách an toàn hơn:
+Safer approaches:
 
-- Dùng **read DTO/projection riêng** cho màn hình chỉ đọc.
-- Khi sửa một cột, phát **UPDATE rõ cột cần thay đổi** thay vì lưu object thiếu thông tin.
-- Giữ quyền ghi tập trung vào service nắm đủ ý nghĩa dữ liệu và trạng thái migration.
+- Use a **separate read DTO/projection** for read-only screens.
+- When updating a single column, issue an **explicit UPDATE for only the columns being changed** instead of saving a partially loaded object.
+- Keep write authority centralized in a service that understands the full data semantics and migration state.
 
-Ví dụ CQL cập nhật một cột theo partition key:
+Example CQL updating a single column by partition key:
 
 ~~~sql
 UPDATE crm.profiles_by_id
@@ -257,91 +257,91 @@ SET display_name = ?
 WHERE customer_id = ?;
 ~~~
 
-Câu CQL trên chỉ yêu cầu cập nhật `display_name`. Khi dùng `CassandraTemplate` hoặc Java Driver, có thể xây dựng equivalent bằng query/update API phù hợp; cần xác minh CQL sinh ra không chứa cột ngoài ý định.
+This CQL statement only requests updating `display_name`. When using `CassandraTemplate` or the Java Driver, an equivalent can be built with the appropriate query/update API; verify that the generated CQL does not include unintended columns.
 
-## 6. Đổi ý nghĩa cột: thêm tên mới thay vì tái diễn giải dữ liệu cũ
+## 6. Repurposing a Column: Add a New Name Instead of Reinterpreting Old Data
 
-Giả sử `customer_tier = 'gold'` từng có nghĩa “nhóm khách hàng dành cho chiến dịch khuyến mại”. Bộ phận billing nay có `billing_plan_code = 'gold'` là “gói dịch vụ trả phí”. Dù hai giá trị giống chữ, chúng có thể hoàn toàn khác nhau:
+Suppose `customer_tier = 'gold'` previously meant "customer segment for promotional campaigns." The billing department now has `billing_plan_code = 'gold'` meaning "paid service plan." Even though the two strings are identical, they can mean completely different things:
 
-| Trường | Nguồn dữ liệu | Ý nghĩa | Chủ sở hữu |
+| Field | Data Source | Meaning | Owner |
 | --- | --- | --- | --- |
-| `customer_tier` | CRM/marketing | Phân nhóm ưu đãi và chăm sóc | Marketing |
-| `billing_plan_code` | Hệ thống đăng ký/thu phí | Gói thanh toán đang có hiệu lực | Billing |
+| `customer_tier` | CRM/marketing | Promotion and customer care segmentation | Marketing |
+| `billing_plan_code` | Subscription/billing system | Active paid billing plan | Billing |
 
-Nếu chỉ sửa code để đổi getter `getCustomerTier()` thành `getBillingPlanCode()` nhưng vẫn map vào cột `customer_tier`, dữ liệu sẽ **có vẻ hợp lệ về kiểu** nhưng có thể đưa ra quyết định billing sai. Đây là lỗi hợp đồng nghiệp vụ mà test mapping đơn giản chưa chắc phát hiện.
+If you merely rename the getter `getCustomerTier()` to `getBillingPlanCode()` in code while still mapping to the `customer_tier` column, the data will **appear type-valid** yet can drive wrong billing decisions. This is a business contract bug that simple mapping tests are unlikely to catch.
 
-Giải pháp:
+Solution:
 
-1. Thêm cột **tên đúng ý nghĩa**: `billing_plan_code`.
-2. Xác định **nguồn dữ liệu authoritative** cho billing.
-3. Chỉ backfill `billing_plan_code` từ nguồn đó, hoặc từ quy tắc chuyển đổi đã được chủ nghiệp vụ xác nhận.
-4. Cho phép hai cột cùng tồn tại trong một thời gian, ghi/đọc theo trách nhiệm riêng.
-5. Cập nhật API, DTO, event contract, báo cáo và job dùng `customer_tier` để không âm thầm suy ra gói billing.
-6. Sau khi tất cả consumers chuyển đổi, mới cân nhắc bỏ cột marketing nếu nó thực sự hết nhu cầu.
+1. Add a column with a **semantically accurate name**: `billing_plan_code`.
+2. Identify the **authoritative data source** for billing.
+3. Backfill `billing_plan_code` only from that source, or from a conversion rule confirmed by the business owner.
+4. Allow both columns to coexist for a period, reading/writing according to separate responsibilities.
+5. Update APIs, DTOs, event contracts, reports, and jobs using `customer_tier` so they do not silently infer a billing plan.
+6. Only after all consumers have migrated should you consider dropping the marketing column if it is truly no longer needed.
 
-**Không backfill bằng câu như** `UPDATE ... SET billing_plan_code = customer_tier`. CQL Cassandra không có cùng mô hình `UPDATE` biểu thức đọc một cột rồi gán trực tiếp sang cột khác như một số hệ SQL quan hệ, và quan trọng hơn, về nghiệp vụ phép chuyển này chưa chắc đúng. Phải có logic chuyển đổi rõ và phương án chạy migration phù hợp.
+**Do not backfill using a statement like** `UPDATE ... SET billing_plan_code = customer_tier`. Cassandra CQL does not share the same expression-based `UPDATE` model that reads one column and assigns it directly to another like some relational SQL databases, and more importantly, the conversion is not guaranteed to be valid business-wise. There must be explicit transformation logic and an appropriate migration execution strategy.
 
-### Khi nào được dùng fallback từ cột cũ?
+### When Is a Fallback from the Old Column Allowed?
 
-Chỉ khi hai cột có **cùng ngữ nghĩa** hoặc có phép ánh xạ một-một đã kiểm chứng. Ví dụ đổi tên hiển thị của mã ngôn ngữ từ `language_code` sang `preferred_locale` với cùng tập giá trị, khi đã đánh giá đầy đủ dữ liệu lịch sử thì có thể cân nhắc đọc cột mới, nếu null thì đọc cột cũ trong giai đoạn chuyển tiếp.
+Only when the two columns share **the exact same semantics** or have a verified one-to-one mapping. For example, renaming a language code representation from `language_code` to `preferred_locale` with the same value set: once historical data has been thoroughly evaluated, you may consider reading the new column and falling back to the old column if null during the transition period.
 
-Với trường hợp **marketing tier → billing plan**, fallback này không hợp lệ vì tương quan dữ liệu không phải xác nhận quyền sử dụng gói trả phí. Nên trả trạng thái “chưa xác định”, gọi nguồn dữ liệu billing hoặc áp dụng chính sách nghiệp vụ đã được phê duyệt.
+For **marketing tier -> billing plan**, this fallback is invalid because data correlation is not authorization for a paid plan. Instead, return an "undetermined" state, query the billing data source, or apply an approved business policy.
 
-## 7. Expand → migrate → contract: lộ trình triển khai tương thích
+## 7. Expand -> Migrate -> Contract: Compatible Rollout Roadmap
 
-Schema evolution nên diễn ra theo các giai đoạn rõ ràng để nhiều phiên bản ứng dụng cùng hoạt động trong khi rolling deployment.
+Schema evolution should proceed through clear phases so multiple application versions can operate concurrently during a rolling deployment.
 
 ~~~mermaid
 flowchart TD
-    A["0. Kiểm kê schema, writer, reader và dữ liệu"] --> B["1. EXPAND: ADD cột mới"]
-    B --> C["2. Triển khai code tương thích + đo lường"]
-    C --> D["3. MIGRATE: backfill / điều chỉnh writes"]
-    D --> E{"Đã xác minh độ phủ và tính đúng?"}
-    E -->|Chưa| D
-    E -->|Rồi| F["4. Chuyển read path sang cột mới"]
-    F --> G["5. Ngừng mọi writer/reader cột cũ"]
-    G --> H["6. CONTRACT: DROP khi đủ điều kiện"]
+    A["0. Inventory schema, writers, readers, and data"] --> B["1. EXPAND: ADD new columns"]
+    B --> C["2. Deploy compatible code + observability"]
+    C --> D["3. MIGRATE: backfill / adjust writes"]
+    D --> E{"Coverage and correctness verified?"}
+    E -->|No| D
+    E -->|Yes| F["4. Switch read path to new column"]
+    F --> G["5. Stop all old-column writers/readers"]
+    G --> H["6. CONTRACT: DROP when eligible"]
 ~~~
 
-Một lộ trình cho ví dụ:
+A roadmap for the example:
 
-| Giai đoạn | CQL/schema | Ứng dụng | Điểm kiểm soát |
+| Phase | CQL/schema | Application | Checkpoints |
 | --- | --- | --- | --- |
-| 0. Baseline | Bảng cũ | Chỉ đọc/ghi trường cũ | Thống kê row lịch sử, phụ thuộc, API, job |
-| 1. Expand | `ADD preferred_locale`; `ADD billing_plan_code` | Code cũ vẫn chạy | Schema agreement, quyền CQL |
-| 2. App tương thích | Giữ cả cột cũ và mới | Đọc null an toàn; bắt đầu ghi cột mới ở đúng nguồn | Error rate, write semantics |
-| 3. Migrate | Schema giữ nguyên | Backfill có kiểm soát, kiểm chứng dữ liệu | Độ phủ, sai lệch, retry/backoff |
-| 4. Cutover | Schema giữ nguyên | Consumer mới dùng cột mới; old consumer dần rút | Không còn lệ thuộc cột cũ |
-| 5. Contract | `DROP legacy_note` và cột không còn cần | Bỏ mapping, query, job của cột cũ | Không còn query/statement cũ, rollback plan |
+| 0. Baseline | Old table | Reads/writes only old fields | Historical row stats, dependencies, APIs, jobs |
+| 1. Expand | `ADD preferred_locale`; `ADD billing_plan_code` | Old code still runs | Schema agreement, CQL permissions |
+| 2. Compatible app | Keep both old and new columns | Reads null safely; starts writing new column from right source | Error rate, write semantics |
+| 3. Migrate | Schema unchanged | Controlled backfill, data verification | Coverage, drift, retry/backoff |
+| 4. Cutover | Schema unchanged | New consumers use new column; old consumers gradually retired | No remaining reliance on old column |
+| 5. Contract | `DROP legacy_note` and unneeded columns | Remove old column mappings, queries, jobs | No old queries/statements left, rollback plan |
 
-Không nhất thiết mọi thay đổi ADD đều phải qua backfill. Với cột tùy chọn chỉ áp dụng cho dữ liệu mới, có thể chấp nhận row cũ không có giá trị. Nhưng **quyết định bỏ qua backfill phải được ghi rõ**, tránh ứng dụng sau này xem `null` như dữ liệu bị lỗi.
+Not every `ADD` change requires a backfill. For an optional column that applies only to new data, leaving existing rows without a value can be acceptable. However, **the decision to skip backfill must be documented explicitly**, preventing future application code from treating `null` as corrupted data.
 
-### Khi nào dual write?
+### When to Dual Write?
 
-Dual write phù hợp nếu cần giữ hai cách biểu diễn **tương đương về ý nghĩa** để hỗ trợ cả consumer cũ và mới. Trong giai đoạn này, tránh tình trạng:
+Dual writing is appropriate when two **semantically equivalent** representations must be maintained to support both old and new consumers. During this phase, avoid scenarios where:
 
-- Writer cũ ghi `old_column` nhưng không ghi `new_column`.
-- Writer mới cập nhật `new_column` nhưng một consumer vẫn đọc `old_column`.
-- Backfill chạy sau lại đè lên một giá trị mới hơn.
-- Hai đường ghi dùng TTL hoặc write timestamp khác nhau.
+- An old writer writes `old_column` without writing `new_column`.
+- A new writer updates `new_column` while a consumer still reads `old_column`.
+- A backfill running later overwrites a newer value.
+- The two write paths use different TTLs or write timestamps.
 
-Nếu hai cột có ý nghĩa khác nhau như `customer_tier` và `billing_plan_code`, không nên “dual write cùng một giá trị” chỉ để thuận tiện chuyển đổi. Mỗi cột phải được ghi từ nguồn dữ liệu đúng.
+If two columns have different meanings like `customer_tier` and `billing_plan_code`, do not "dual write the same value" just for transition convenience. Each column must be written from its proper data source.
 
-## 8. Backfill Cassandra: cập nhật theo partition key, giới hạn tải
+## 8. Cassandra Backfill: Update by Partition Key, Throttle Load
 
-Backfill là bước bổ sung dữ liệu cột mới cho các row đã tồn tại. Trong Cassandra, không nên mặc định một migration SQL duy nhất có thể quét toàn bộ bảng và cập nhật mọi row với chi phí thấp.
+Backfill is the step of populating new column data for existing rows. In Cassandra, you should not assume a single migration SQL statement can scan the entire table and update every row cheaply.
 
-Hướng thực hiện thường đáng tin cậy hơn:
+A generally more reliable approach:
 
-1. Xác định nguồn **danh sách khóa** từ nghiệp vụ, sự kiện, export có kiểm soát hoặc công cụ bulk/Spark/DSBulk phù hợp với cluster.
-2. Xử lý theo batch nhỏ và **partition key đầy đủ**.
-3. Dùng prepared statements, không ghép chuỗi CQL từ dữ liệu.
-4. Áp dụng rate limit/concurrency cap theo tốc độ cluster chịu được.
-5. Lưu tiến độ ở hệ thống job; cho phép resume sau lỗi và chạy lại an toàn.
-6. So sánh dữ liệu đã migrate với nguồn authoritative bằng phép kiểm tra có thể lặp lại.
-7. Theo dõi latency, timeout, dropped messages, compaction, tombstone và ảnh hưởng lên request production.
+1. Identify the source of the **key list** from business records, events, a controlled export, or bulk/Spark/DSBulk tooling suited to the cluster.
+2. Process in small batches using the **full partition key**.
+3. Use prepared statements; never concatenate CQL strings from data.
+4. Apply rate limits/concurrency caps according to what the cluster can sustain.
+5. Persist progress in a job system; support resuming after failures and safe re-runs.
+6. Compare migrated data against the authoritative source via repeatable verification checks.
+7. Monitor latency, timeouts, dropped messages, compaction, tombstones, and impact on production requests.
 
-Ví dụ CQL cập nhật locale của một hồ sơ:
+Example CQL to update a profile's locale:
 
 ~~~sql
 UPDATE crm.profiles_by_id
@@ -349,7 +349,7 @@ SET preferred_locale = ?
 WHERE customer_id = ?;
 ~~~
 
-Ví dụ logic backfill minh họa với Java Driver 4.x:
+Illustrative backfill logic with Java Driver 4.x:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -370,107 +370,107 @@ public final class LocaleBackfillWriter {
     }
 
     public void update(UUID customerId, String locale) {
-        // Caller chịu trách nhiệm xác minh nguồn locale và rate limit.
+        // Caller is responsible for verifying the locale source and rate limiting.
         session.execute(updateLocale.bind(locale, customerId));
     }
 }
 ~~~
 
-Đoạn mã chỉ minh họa phần ghi cho **một khóa**. Job thực tế cần kiểm soát retry, trạng thái tiến độ, lỗi từng bản ghi và điều kiện tránh ghi đè giá trị mới. Không tạo một `CqlSession` mới cho từng row.
+This snippet illustrates writing for **one key** only. A production job must manage retries, progress state, per-record errors, and conditions to avoid overwriting newer values. Never create a new `CqlSession` per row.
 
-### Tránh đọc toàn bộ bảng theo kiểu OLTP
+### Avoid OLTP-Style Full Table Reads
 
-Một câu `SELECT * FROM crm.profiles_by_id LIMIT 100000` không phải chiến lược backfill hoàn chỉnh: `LIMIT` không bảo đảm đi hết tất cả token range, không tạo checkpoint bền vững và có thể gây tải lớn.
+A statement like `SELECT * FROM crm.profiles_by_id LIMIT 100000` is not a complete backfill strategy: `LIMIT` does not guarantee covering all token ranges, creates no durable checkpoints, and can cause heavy load.
 
-Để xử lý toàn bộ dữ liệu, dùng luồng quét phân tán có kiểm soát, chia token range hoặc công cụ bulk phù hợp. Nếu có nguồn khóa nghiệp vụ đầy đủ, đọc/ghi theo các partition key có thể dễ kiểm soát hơn. Việc có dùng token range scan hay export cần dựa vào kích thước bảng và công cụ vận hành thực tế.
+To process all data, use controlled distributed scanning, token-range splitting, or appropriate bulk tools. If a complete business key source exists, reading/writing by partition keys can be easier to control. Whether to use a token range scan or an export should be based on table size and actual operational tooling.
 
-### Tính idempotent và tranh chấp với writer đang chạy
+### Idempotency and Contention with Live Writers
 
-Cassandra dùng write timestamp để quyết định giá trị hiển thị cho các cell xung đột. Một backfill đến muộn có thể **ghi đè dữ liệu mới hơn**, tùy timestamp gắn với write; chỉ gọi cùng câu `UPDATE` nhiều lần không chứng minh migration đúng dưới concurrent writes.
+Cassandra uses write timestamps to decide the visible value for conflicting cells. A late-arriving backfill can **overwrite newer data**, depending on the timestamp attached to the write; merely calling the same `UPDATE` multiple times does not prove a migration is safe under concurrent writes.
 
-Ví dụ rủi ro:
+Risk example:
 
 ~~~text
-09:00  Job đọc locale cũ.
-09:01  User đổi locale từ vi-VN sang en-US trên ứng dụng mới.
-09:02  Job ghi lại vi-VN theo snapshot cũ.
-Kết quả: dữ liệu có nguy cơ quay về vi-VN nếu write của job thắng theo timestamp.
+09:00  Job reads old locale.
+09:01  User changes locale from vi-VN to en-US on the new app.
+09:02  Job writes vi-VN from the stale snapshot.
+Result: data risks reverting to vi-VN if the job's write wins by timestamp.
 ~~~
 
-Giảm nguy cơ bằng cách thiết kế thứ tự rollout, nguồn sự thật, checkpoints và chính sách đối chiếu. Có thể cân nhắc conditional update/LWT trong những trường hợp cụ thể khi cần compare-and-set, nhưng phải đánh giá hiệu năng, consistency và điều kiện hỗ trợ CQL; không bật LWT cho mọi row một cách mặc định.
+Mitigate this risk by designing rollout order, source of truth, checkpoints, and reconciliation policies. Conditional updates/LWT may be considered in specific cases when compare-and-set is required, but performance, consistency, and CQL support constraints must be evaluated; do not enable LWT for every row by default.
 
-## 9. Bỏ cột: mã cũ phải ngừng dùng trước khi DROP
+## 9. Dropping a Column: Old Code Must Stop Using It Before DROP
 
-Lệnh:
+The statement:
 
 ~~~sql
 ALTER TABLE crm.profiles_by_id
 DROP legacy_note;
 ~~~
 
-thay đổi schema, khiến tên cột không còn hợp lệ cho các câu CQL mới dựa vào cột đó. Tuy nhiên, nhiều nơi có thể vẫn tham chiếu:
+changes the schema, making the column name invalid for new CQL statements referencing that column. However, many places may still reference it:
 
-- Field `@Column("legacy_note")` trong entity.
-- Query viết tay qua `@Query` hoặc `CassandraTemplate`, hoặc CQL phát từ repository.
-- Prepared statement tạo trước khi schema thay đổi.
-- Job import/export, ETL, dashboard, báo cáo, consumer của event.
-- Bản ứng dụng cũ vẫn chạy trong rolling deployment.
+- `@Column("legacy_note")` fields in entities.
+- Hand-written queries via `@Query` or `CassandraTemplate`, or repository-generated CQL.
+- Prepared statements created before the schema change.
+- Import/export jobs, ETL, dashboards, reports, and event consumers.
+- Old application instances still running during a rolling deployment.
 
-Vì vậy cần làm hai việc **trước** khi DROP:
+Therefore, two things must be done **before** dropping:
 
-1. **Dừng cả đường đọc lẫn đường ghi cột cũ** trên mọi phiên bản đang chạy.
-2. **Xác minh bằng quan sát thực tế** rằng không còn query/statement hoặc job cần cột đó, thay vì chỉ xóa field từ một class Java.
+1. **Stop both read and write paths for the old column** across every running version.
+2. **Verify through actual observability** that no queries/statements or jobs still need that column, rather than merely deleting a field from a Java class.
 
-Sau đó mới phát hành migration `DROP` với kế hoạch khôi phục. Nếu một ứng dụng cũ ghi câu CQL có tên cột đã bị xóa, truy vấn có thể trả lỗi; không thể sửa bằng cách refresh schema đơn thuần.
+Only then should the `DROP` migration be released alongside a recovery plan. If an older application executes CQL containing a dropped column name, the query may fail with an error; a simple schema refresh cannot fix it.
 
-### DROP không đồng nghĩa dữ liệu vật lý biến mất ngay
+### DROP Does Not Mean Physical Data Vanishes Immediately
 
-Cassandra lưu dữ liệu dưới dạng cấu trúc phân tán (memtable/SSTable) và xử lý xóa thông qua cơ chế tombstone, schema metadata và compaction. Một cột bị DROP có thể còn dữ liệu vật lý trong SSTable cho đến khi vòng đời lưu trữ/compaction xử lý. **Không xem ALTER TABLE DROP là thao tác xóa dữ liệu nhạy cảm tức thời hoặc bảo đảm xóa khỏi backup.** Nếu yêu cầu là tiêu hủy dữ liệu theo chính sách bảo mật, phải có quy trình xóa/retention/backup riêng.
+Cassandra stores data in distributed structures (memtables/SSTables) and handles deletions via tombstones, schema metadata, and compaction. A dropped column may still have physical data in SSTables until the storage/compaction lifecycle processes it. **Do not treat ALTER TABLE DROP as an instant sensitive-data purge or assume it removes data from backups.** If the requirement is data destruction per security policy, a separate deletion/retention/backup process is required.
 
-Việc **thêm lại một cột cùng tên** sau khi DROP có các ràng buộc và rủi ro liên quan dữ liệu lịch sử, type và schema version. Không dùng “DROP rồi ADD lại cùng tên” như cách thông thường để đổi ý nghĩa hoặc đổi kiểu cột; chọn tên cột mới và migration rõ ràng.
+**Re-adding a column with the same name** after a DROP carries constraints and risks around historical data, types, and schema versions. Do not use "DROP then ADD the same name" as a routine way to change a column's meaning or type; choose a new column name and an explicit migration.
 
-## 10. Đổi tên hoặc kiểu cột khác gì đổi ý nghĩa?
+## 10. How Does Renaming or Changing Column Type Differ from Repurposing?
 
-Với nhiều hệ SQL quan hệ, người học quen với việc `ALTER COLUMN ... TYPE` hoặc `RENAME COLUMN` bất kỳ. Cassandra có các hạn chế theo **phiên bản** và **loại cột**, nên không thể áp dụng máy móc cùng một cách.
+With many relational SQL databases, learners are accustomed to arbitrary `ALTER COLUMN ... TYPE` or `RENAME COLUMN`. Cassandra has restrictions by **version** and **column kind**, so the same approach cannot be applied mechanically.
 
-| Mong muốn | Hướng xử lý an toàn thường dùng | Lý do |
+| Goal | Typical Safe Approach | Reason |
 | --- | --- | --- |
-| Đổi tên một cột dữ liệu thông thường | Thêm cột tên mới, chuyển code và dữ liệu, cuối cùng bỏ cột cũ | Khả năng rename trực tiếp bị giới hạn tùy loại cột/phiên bản |
-| Đổi `text` sang `int` hoặc type không tương thích | Thêm cột mới có type đúng; chuyển đổi và kiểm tra dữ liệu | Không nên giả định sửa type tại chỗ được hỗ trợ/an toàn |
-| Đổi ý nghĩa business của một cột | Thêm cột mang tên/định nghĩa mới và dùng nguồn dữ liệu đúng | Chuỗi cũ có thể hợp lệ về CQL type nhưng sai nghĩa |
-| Thay partition key | Tạo **bảng mới** thiết kế theo truy vấn và chuyển đường đọc/ghi | Partition key quyết định phân phối dữ liệu, không thể sửa như một thuộc tính thông thường |
-| Thay clustering key/order | Thiết kế bảng mới nếu mô hình query thay đổi | Clustering thuộc primary key và trật tự lưu trữ trong partition |
+| Rename a regular data column | Add a new column name, migrate code and data, then drop the old column | Direct renaming is limited depending on column kind/version |
+| Change `text` to `int` or an incompatible type | Add a new column with the right type; convert and validate data | In-place type changes should not be assumed supported/safe |
+| Change business meaning of a column | Add a column with a new name/definition and use the right data source | Old strings may be CQL-type-valid yet semantically wrong |
+| Change partition key | Create a **new table** designed for the query and migrate read/write paths | Partition key determines data distribution and cannot be altered like an ordinary attribute |
+| Change clustering key/order | Design a new table if the query model changes | Clustering belongs to the primary key and storage order within a partition |
 
-Một số phiên bản Cassandra cho phép rename trong những tình huống có giới hạn, đặc biệt liên quan các thành phần primary key, nhưng còn ràng buộc về schema và truy vấn. Không dùng các cú pháp rename như công thức chung mà chưa xác nhận phiên bản cluster và sự tương thích của ứng dụng.
+Some Cassandra versions permit renames in limited situations, particularly involving primary key components, but schema and query constraints still apply. Do not use rename syntax as a universal recipe without verifying the cluster version and application compatibility.
 
-### Khi partition key cần đổi
+### When the Partition Key Needs to Change
 
-Giả sử yêu cầu mới là đọc nhiều hồ sơ theo `region` trong khi bảng `profiles_by_id` phân vùng theo `customer_id`. Thêm cột `region` không tự làm truy vấn `WHERE region = ?` trở nên hiệu quả. Cần thiết kế một bảng phục vụ access pattern mới (ví dụ `profiles_by_region` với cơ chế bucket hợp lý), cân nhắc cập nhật đồng bộ, backfill và xử lý consistency giữa các read models.
+Suppose a new requirement is to read many profiles by `region` while `profiles_by_id` is partitioned by `customer_id`. Adding a `region` column does not automatically make `WHERE region = ?` efficient. You need to design a table serving the new access pattern (e.g., `profiles_by_region` with an appropriate bucketing strategy), consider synchronized updates, backfill, and handling consistency across read models.
 
-Spring Data Cassandra hỗ trợ ánh xạ nhiều bảng theo nhu cầu đọc, nhưng không tự thay đổi cơ chế phân vùng của Cassandra. Đánh giá partition size, hot partitions, paging, fan-out và chi phí ghi khi tiến hóa mô hình.
+Spring Data Cassandra supports mapping multiple tables for read needs, but it does not alter Cassandra's partitioning mechanics. Evaluate partition size, hot partitions, paging, fan-out, and write amplification when evolving the model.
 
-## 11. Repository, CassandraTemplate và CQL viết tay bị ảnh hưởng thế nào?
+## 11. How Are Repositories, CassandraTemplate, and Hand-Written CQL Affected?
 
-Một migration có thể làm một số đường đọc/ghi hỏng dù các đường khác vẫn chạy. Khi thêm/bỏ cột, kiểm tra đồng thời:
+A migration can break some read/write paths even while others keep working. When adding/dropping columns, inspect all of the following concurrently:
 
-| Thành phần | Điểm cần rà soát | Hệ quả nếu bỏ sót |
+| Component | Areas to Review | Consequence if Missed |
 | --- | --- | --- |
-| Entity `@Table`/`@Column` | Tên và type cột; nullability; converter; constructor | Conversion exception, null không mong muốn, CQL sai cột |
-| `@PrimaryKey` và `@PrimaryKeyClass` | Partition/clustering key vẫn tương thích | Không đọc đúng partition, write/update sai khóa |
-| `CassandraRepository` | Query method, `@Query`, custom repository | Câu CQL dùng cột đã drop; projection chưa đổi |
-| `CassandraTemplate` | Query/update criteria, entity class, select columns | Chọn/ghi cột không còn tồn tại hoặc đọc entity thiếu dữ liệu |
-| Java Driver / `CqlSession` | Prepared CQL, bind type, row mapper | Query hoặc mapper dùng vị trí/tên cột cũ |
-| DTO và API | Field mới, fallback, enum, backward compatibility | Khách hàng API hiểu sai ý nghĩa hoặc thiếu trường |
-| Event/ETL/analytics | Schema của message, export và báo cáo | Pipeline ngoài service vẫn cần dữ liệu cũ |
+| Entity `@Table`/`@Column` | Column name and type; nullability; converters; constructors | Conversion exception, unexpected nulls, wrong column in CQL |
+| `@PrimaryKey` and `@PrimaryKeyClass` | Partition/clustering key compatibility | Reading wrong partition, writing/updating wrong key |
+| `CassandraRepository` | Query methods, `@Query`, custom repositories | CQL referencing dropped column; outdated projections |
+| `CassandraTemplate` | Query/update criteria, entity class, selected columns | Selecting/writing nonexistent columns or reading incomplete entities |
+| Java Driver / `CqlSession` | Prepared CQL, bind types, row mappers | Queries or mappers referencing old column positions/names |
+| DTOs and APIs | New fields, fallbacks, enums, backward compatibility | API clients misinterpret semantics or miss fields |
+| Events/ETL/analytics | Message schemas, exports, reports | External pipelines still expect old data |
 
-Ví dụ nếu entity đã đổi sang:
+For example, if the entity has changed to:
 
 ~~~java
 @Column("billing_plan_code")
 private String billingPlanCode;
 ~~~
 
-nhưng một query viết tay vẫn là:
+but a hand-written query still says:
 
 ~~~sql
 SELECT customer_id, customer_tier
@@ -478,24 +478,24 @@ FROM crm.profiles_by_id
 WHERE customer_id = ?;
 ~~~
 
-thì giá trị `billingPlanCode` **không xuất hiện** chỉ vì getter đổi tên. CQL phải đọc `billing_plan_code`, mapper phải lấy đúng cột, và business logic phải hiểu chính xác ngữ nghĩa mới.
+then `billingPlanCode` **will not be populated** merely because the getter was renamed. The CQL must select `billing_plan_code`, the mapper must read the right column, and business logic must interpret the new semantics accurately.
 
-### Kiểm chứng ánh xạ bằng dữ liệu thật
+### Verifying Mapping Against Real Data
 
-Unit test mock repository có thể xác nhận service gọi `save()` nhưng không chứng minh schema CQL phù hợp. Integration test với Cassandra thật nên:
+Unit tests mocking a repository can confirm the service calls `save()`, but they do not prove the CQL schema matches. Integration tests against real Cassandra should:
 
-1. Tạo schema **trước migration** và ghi mẫu dữ liệu cũ.
-2. Chạy `ALTER TABLE ... ADD` vào schema thử nghiệm.
-3. Khởi động phiên bản code mới và kiểm chứng đọc row thiếu cột mới không lỗi.
-4. Ghi giá trị mới bằng repository/template, đọc lại bằng CQL độc lập.
-5. Kiểm chứng migration của dữ liệu cũ và các trường hợp không ánh xạ được.
-6. Xác minh không còn query tới cột bị drop trước khi test `DROP`.
+1. Create the **pre-migration** schema and insert old sample data.
+2. Run `ALTER TABLE ... ADD` against the test schema.
+3. Start the new code version and verify reading rows missing the new column succeeds without error.
+4. Write new values via the repository/template and read them back with independent CQL.
+5. Verify migration of legacy data and unmappable edge cases.
+6. Confirm no queries touch the column to be dropped before testing `DROP`.
 
-`CassandraContainer` với Testcontainers phù hợp cho integration test schema/mapping ở **một node**, nhưng không mô phỏng đầy đủ schema agreement, replication, network partition hoặc rolling deployment nhiều node. Các khía cạnh này cần môi trường cluster phù hợp.
+`CassandraContainer` with Testcontainers is suitable for **single-node** schema/mapping integration tests, but it does not fully simulate schema agreement, replication, network partitions, or multi-node rolling deployments. Those aspects require an appropriate cluster environment.
 
-## 12. Mẫu truy cập tương thích trong giai đoạn chuyển tiếp
+## 12. Compatible Access Patterns During Transition
 
-Xét trường hợp cột mới `preferred_locale` chưa được backfill hết. Đường **đọc** có thể dùng fallback hiển thị:
+Consider the case where the new `preferred_locale` column has not been fully backfilled. The **read** path can apply a display fallback:
 
 ~~~java
 public final class LocaleResolver {
@@ -503,18 +503,18 @@ public final class LocaleResolver {
     public String resolveForDisplay(CustomerProfile profile) {
         String stored = profile.getPreferredLocale();
         if (stored == null || stored.isBlank()) {
-            return "vi-VN";  // Default UI, chưa phải dữ liệu đã lưu.
+            return "vi-VN";  // UI default, not yet persisted data.
         }
         return stored;
     }
 }
 ~~~
 
-Giải pháp này phù hợp nếu quy tắc UI thật sự chấp nhận mặc định `vi-VN`. Không tự sử dụng fallback này trong báo cáo “khách hàng đã chọn ngôn ngữ nào” vì nó sẽ biến giá trị **chưa xác định** thành **đã lựa chọn**.
+This solution is suitable if the UI rule genuinely accepts defaulting to `vi-VN`. Do not use this fallback in a report asking "which language did the customer choose," because it turns an **unknown** value into an **explicit choice**.
 
-Với `billing_plan_code`, không dùng giá trị `customer_tier` làm fallback nếu chưa có chứng cứ tương đương. Đường đọc nên tìm nguồn billing có thẩm quyền hoặc biểu diễn trạng thái chưa xác định.
+For `billing_plan_code`, do not fall back to `customer_tier` without proof of equivalence. The read path should consult the authoritative billing source or represent an undetermined state.
 
-Nếu một endpoint chỉ cần thông tin tóm tắt, có thể dùng câu CQL projection:
+If an endpoint only needs summary information, a CQL projection query can be used:
 
 ~~~sql
 SELECT customer_id, display_name, preferred_locale
@@ -522,47 +522,47 @@ FROM crm.profiles_by_id
 WHERE customer_id = ?;
 ~~~
 
-Nhớ phân biệt projection/read DTO và entity ghi đầy đủ. Đọc một phần entity rồi gọi `save()` mà không kiểm soát các trường chưa tải là lỗi dễ xuất hiện trong migration.
+Remember to distinguish projections/read DTOs from full write entities. Reading a partial entity and calling `save()` without guarding unloaded fields is an easy bug to introduce during migration.
 
-## 13. Schema agreement, driver metadata và prepared statements
+## 13. Schema Agreement, Driver Metadata, and Prepared Statements
 
-Một lệnh DDL đã trả thành công trên một node không có nghĩa mọi node và mọi client đã lập tức có góc nhìn schema giống nhau.
+A DDL statement returning success on one node does not mean every node and every client immediately shares the same schema view.
 
-Trong Cassandra:
+In Cassandra:
 
-- Schema changes cần lan truyền/hội tụ giữa các node; quy trình triển khai cần kiểm tra schema agreement theo công cụ/driver phù hợp.
-- Java Driver giữ metadata về keyspace/bảng/cột và có cơ chế cập nhật khi cluster phát sự kiện schema; sự kiện hoặc refresh có thể bị trễ khi mạng lỗi.
-- Prepared statement có metadata về tham số/result và được chuẩn bị trên server. Sau thay đổi schema hoặc restart node, có thể xảy ra lỗi prepare/reprepare hoặc query không còn hợp lệ.
-- Làm mới schema metadata của client **không tự tạo cột**, **không đổi type** và **không biến CQL cũ thành tương thích**.
+- Schema changes must propagate/converge across nodes; deployment workflows must check schema agreement using appropriate tooling/driver mechanisms.
+- The Java Driver caches metadata for keyspaces/tables/columns and updates it when the cluster emits schema events; events or refreshes can be delayed during network issues.
+- Prepared statements carry parameter/result metadata and are prepared on the server. After a schema change or node restart, prepare/reprepare errors or invalidated queries can occur.
+- Refreshing client schema metadata **does not create columns**, **does not change types**, and **does not make old CQL compatible**.
 
-Một checklist lúc phát hành DDL:
+A checklist when issuing DDL:
 
 ~~~text
-1. Kiểm tra cluster khỏe và quyền quản trị DDL hợp lệ.
-2. Chạy migration qua một luồng có kiểm soát.
-3. Chờ/xác minh schema agreement và schema thực tế.
-4. Deploy/enable đường đọc-ghi dùng cột mới.
-5. Theo dõi lỗi CQL và mapping trên từng phiên bản app.
-6. Chỉ contract (DROP) khi mọi consumer cũ đã ngừng.
+1. Verify cluster health and valid DDL administrative privileges.
+2. Execute the migration through one controlled pipeline.
+3. Wait for/verify schema agreement and the actual schema.
+4. Deploy/enable read-write paths using the new column.
+5. Monitor CQL and mapping errors per application version.
+6. Only contract (DROP) once all old consumers have stopped.
 ~~~
 
-Không chạy DDL từ mọi pod Spring Boot mỗi lần startup để “đảm bảo bảng đúng”. Điều này có thể tạo tranh chấp, làm mất khả năng kiểm soát phiên bản và che lỗi migration.
+Do not run DDL from every Spring Boot pod on every startup to "ensure the table is right." This can cause contention, break version control, and mask migration errors.
 
-## 14. TTL, tombstone và tính nhất quán khi backfill
+## 14. TTL, Tombstones, and Consistency During Backfill
 
-Các thay đổi cột không tách rời cơ chế lưu trữ Cassandra:
+Column changes are not isolated from Cassandra's storage mechanics:
 
-**TTL:** Một cột được ghi với TTL có thể hết hạn trước các cột khác cùng row. Khi backfill hoặc dual write, cần làm rõ giá trị mới có kế thừa TTL hay là dữ liệu tồn tại lâu dài. Việc tự ghi giá trị mới không kèm TTL vào một cột trước đây được quản lý vòng đời có thể làm thay đổi retention.
+**TTL:** A column written with a TTL can expire earlier than other columns in the same row. When backfilling or dual writing, clarify whether the new value inherits the TTL or is long-lived data. Writing a new value without a TTL to a column previously governed by lifecycle rules can alter data retention.
 
-**Tombstone:** Xóa cột hoặc ghi explicit `null` có thể tạo tombstone. Một migration ồ ạt liên tục tạo xóa có thể tăng tombstone/read amplification. Tránh “xóa sạch rồi ghi lại” trên toàn bảng nếu không cần thiết.
+**Tombstones:** Deleting columns or writing explicit `null` values can create tombstones. A bulk migration that repeatedly produces deletes can increase tombstone/read amplification. Avoid unnecessary full-table "wipe and rewrite" patterns.
 
-**Write timestamp:** Cassandra sử dụng timestamp trong giải quyết xung đột ghi. Backfill sử dụng thời điểm/timestamp không phù hợp có thể lấn át giá trị được cập nhật mới hơn. Cần xác định chiến lược giữ giá trị mới với concurrent writes, không chỉ tin rằng job có thể chạy lại nhiều lần là an toàn.
+**Write timestamps:** Cassandra uses timestamps for write conflict resolution. A backfill using an inappropriate timestamp can override more recently updated values. Define a strategy to preserve newer values under concurrent writes rather than simply assuming a re-runnable job is safe.
 
-**Consistency level:** Chọn consistency phù hợp cho cả đường ứng dụng và backfill, dựa trên replication factor và khả năng replica. Consistency level mạnh hơn không tự ngăn những xung đột do cả hai writer ghi cùng cell với timestamp khác nhau.
+**Consistency level:** Choose an appropriate consistency level for both application traffic and backfill, based on replication factor and replica availability. A stronger consistency level does not by itself prevent conflicts caused by two writers updating the same cell with different timestamps.
 
-**Partition access:** Dù migration chỉ thêm một cột, job quét tất cả partition có thể ảnh hưởng latency của workload production. Tối ưu batching, paging và rate limit, theo dõi hot partitions và compaction.
+**Partition access:** Even if a migration only adds one column, a job scanning all partitions can impact production workload latency. Tune batching, paging, and rate limits, and watch hot partitions and compaction.
 
-Để chẩn đoán giá trị hiện có, CQL cho phép dùng các hàm như `WRITETIME(column)` hoặc `TTL(column)` với những loại cột/kiểu truy vấn được hỗ trợ:
+To inspect existing values, CQL provides functions such as `WRITETIME(column)` or `TTL(column)` for supported column types/queries:
 
 ~~~sql
 SELECT preferred_locale,
@@ -572,105 +572,104 @@ FROM crm.profiles_by_id
 WHERE customer_id = 11111111-1111-1111-1111-111111111111;
 ~~~
 
-Kết quả phải được diễn giải theo ngữ nghĩa giá trị và loại cột; không suy ra từ `WRITETIME` rằng nguồn dữ liệu business đã đúng. Đây là phép chẩn đoán một partition, không phải cơ chế quét/kiểm định toàn bảng.
+Results must be interpreted according to value semantics and column type; do not infer from `WRITETIME` that the business data source was correct. This is a single-partition diagnostic check, not a whole-table scan/verification mechanism.
 
-## 15. Kiểm thử những gì trước và sau rollout?
+## 15. What Should Be Tested Before and After Rollout?
 
-Nên kiểm thử cả **logic mapping** lẫn **giao thức chuyển đổi dữ liệu**. Một ma trận mẫu:
+Both **mapping logic** and the **data transition protocol** should be tested. An example matrix:
 
-| Phiên bản ứng dụng | Phiên bản schema | Kỳ vọng |
+| Application Version | Schema Version | Expectation |
 | --- | --- | --- |
-| Cũ | Cũ | Hành vi hiện tại vẫn đúng (baseline) |
-| Cũ | Đã ADD cột mới | Code cũ vẫn đọc/ghi được các cột quen thuộc |
-| Mới tương thích | Đã ADD cột mới | Đọc row lịch sử có `null` đúng; ghi cột mới thành công |
-| Mới sau cutover | Đã backfill | Tất cả đường đọc chủ chốt dùng dữ liệu đúng ngữ nghĩa |
-| Cũ | Đã DROP cột cũ | **Không triển khai tổ hợp này** nếu code còn dùng cột bị xóa |
-| Mới sau contract | Đã DROP cột cũ | Không còn entity/query/job tham chiếu cột cũ |
+| Old | Old | Existing behavior remains correct (baseline) |
+| Old | New column ADDED | Old code still reads/writes familiar columns |
+| New compatible | New column ADDED | Reads historical rows with `null` cleanly; writes new column successfully |
+| New post-cutover | Backfilled | All key read paths use semantically accurate data |
+| Old | Old column DROPPED | **Never deploy this combination** if code still uses the dropped column |
+| New post-contract | Old column DROPPED | No entities/queries/jobs reference the old column |
 
-Các ca kiểm thử quan trọng:
+Critical test cases:
 
-- **Row cũ thiếu cột mới:** `preferred_locale` là `null`, fallback hiển thị hoạt động theo chính sách.
-- **Giá trị lạ:** `billing_plan_code` chứa một mã không nhận diện; hệ thống xử lý được và log đủ an toàn.
-- **Write đồng thời:** backfill và người dùng cùng cập nhật, dữ liệu mới không bị phục hồi thành giá trị cũ.
-- **Mixed-version deployment:** app cũ và app mới cùng chạy trên schema đã mở rộng.
-- **Projection:** query trả read DTO không vô tình ghi đè các cột chưa tải.
-- **Migration gián đoạn:** job chạy lại từ checkpoint không tạo sai dữ liệu.
-- **TTL:** dữ liệu được chuyển đổi vẫn có retention đúng.
-- **Drop:** quét cấu hình, source query, scheduled job và dashboard để tìm consumer còn dùng cột cũ.
+- **Old rows missing new column:** `preferred_locale` is `null`, display fallback behaves per policy.
+- **Unknown values:** `billing_plan_code` contains an unrecognized code; the system handles it and logs safely.
+- **Concurrent writes:** backfill and user update concurrently; new data is not reverted to the old value.
+- **Mixed-version deployment:** old app and new app run simultaneously against the expanded schema.
+- **Projection:** queries returning read DTOs do not inadvertently overwrite unloaded columns.
+- **Interrupted migration:** job resumes from checkpoint without corrupting data.
+- **TTL:** migrated data retains the expected TTL/retention.
+- **Drop:** scan configs, query sources, scheduled jobs, and dashboards for remaining consumers of the old column.
 
-Nếu code mới bắt buộc phụ thuộc cột mới, integration test phải tạo schema từ đúng migration chain. Một test tự tạo bảng phiên bản cuối cùng bằng `CREATE TABLE` có thể bỏ sót lỗi thứ tự DDL hoặc tình huống bảng lịch sử chứa row thiếu dữ liệu.
+If new code strictly depends on a new column, integration tests must construct the schema from the actual migration chain. A test that creates the final table directly with `CREATE TABLE` can miss DDL ordering bugs or scenarios where historical tables contain rows missing data.
 
-## 16. Quan sát và rollback khi thay schema
+## 16. Observability and Rollback During Schema Changes
 
-Theo dõi các tín hiệu sau trong suốt rollout:
+Monitor the following signals throughout the rollout:
 
-| Tín hiệu | Vì sao hữu ích |
+| Signal | Why It Helps |
 | --- | --- |
-| Tỷ lệ `InvalidQueryException`, lỗi unknown column/type mismatch | Phát hiện application/schema không tương thích |
-| Lỗi conversion/mapping trong Spring Data | Phát hiện enum, converter, constructor hoặc null handling sai |
-| Tỷ lệ row chưa có cột mới | Theo dõi độ phủ migration; cần đo theo phương pháp sampling/job kiểm định rõ ràng |
-| Sai lệch giữa nguồn authoritative và cột mới | Phát hiện backfill sai ngữ nghĩa |
-| Thời gian p95/p99 của request Cassandra | Phát hiện tác động tải backfill hoặc cột lớn |
-| Write/read timeout, retry, compaction, tombstones | Phát hiện nguy cơ vận hành cluster |
-| Phiên bản ứng dụng và migration đang hoạt động | Xác định liệu còn consumer cũ trước contract hay không |
+| `InvalidQueryException` rate, unknown column/type mismatch errors | Detects application/schema incompatibility |
+| Conversion/mapping errors in Spring Data | Detects broken enums, converters, constructors, or null handling |
+| Percentage of rows missing the new column | Tracks migration coverage; measure via clear sampling/verification jobs |
+| Drift between authoritative source and new column | Detects semantically wrong backfills |
+| Cassandra request p95/p99 latency | Detects backfill load or large-column impact |
+| Write/read timeouts, retries, compaction, tombstones | Detects cluster operational risks |
+| Active application and migration versions | Confirms whether old consumers remain before contract |
 
-**Rollback cần theo từng giai đoạn.** Khi chỉ mới ADD cột, có thể tắt feature flag hoặc rollback code mới mà vẫn giữ cột mới vô hại trong schema. Sau khi backfill và nhiều writer đã đổi, rollback có thể yêu cầu đồng bộ lại dữ liệu/đọc từ nguồn cũ; cần có kế hoạch trước. Sau khi DROP cột, không thể giả định chạy `ADD` cùng tên sẽ khôi phục giá trị cũ. Backup và log sự kiện chỉ hữu ích nếu có quy trình phục hồi đã được kiểm chứng.
+**Rollback must be staged.** When a column has only been ADDED, you can turn off a feature flag or roll back new code while leaving the new column harmlessly in the schema. After backfill and once multiple writers have switched, rolling back may require re-syncing data or reading from the old source; plan this ahead of time. Once a column is DROPPED, do not assume running `ADD` with the same name will restore old values. Backups and event logs are only useful if a recovery procedure has been verified.
 
-Đặt “điểm dừng” cho mỗi giai đoạn: nếu lỗi mapping tăng, backfill sai tỉ lệ cho phép hoặc p99 tăng vượt mục tiêu, dừng rollout và điều tra. Không chuyển sang DROP chỉ vì migration job báo đã xử lý đủ số record.
+Define "stop gates" for each phase: if mapping errors spike, backfill error rates exceed thresholds, or p99 exceeds target, halt the rollout and investigate. Do not proceed to `DROP` solely because a migration job reports processing the expected record count.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thêm cột và nghĩ mọi row có default | Dữ liệu lịch sử trả `null` | Fallback có ý nghĩa hoặc backfill có kiểm soát |
-| Dùng primitive Java cho cột tùy chọn | Không phân biệt “chưa có” với giá trị mặc định | Dùng wrapper, xử lý null rõ ràng |
-| Đổi ý nghĩa nhưng giữ tên cột | Hợp lệ về kiểu nhưng sai nghiệp vụ | Thêm tên cột mới theo domain |
-| DROP khi còn phiên bản cũ | Query/statement cũ lỗi runtime | Loại mọi consumer trước khi DROP |
-| Đọc projection rồi `save()` entity | Có thể ghi/xóa trường chưa tải | DTO chỉ đọc, UPDATE đúng cột |
-| Đổi type cột trực tiếp theo thói quen RDBMS | CQL không hỗ trợ hoặc dữ liệu không tương thích | Cột/bảng mới và migration |
-| Backfill toàn bảng không kiểm soát tải | Timeout, tác động p99, disk/compaction | Batch, paging, throttle, checkpoint |
-| Backfill từ snapshot cũ không xử lý concurrent writes | Đè lên giá trị mới | Xác định source of truth và chiến lược ghi |
-| Cho rằng metadata refresh sửa được query cũ | Lỗi không biến mất | Sửa CQL/entity và schema thực tế |
-| Coi DROP là xóa dữ liệu vật lý ngay | Không đáp ứng yêu cầu bảo mật/retention | Quy trình dữ liệu và backup riêng |
+| Adding a column and assuming all rows have a default | Historical data returns `null` | Meaningful fallback or controlled backfill |
+| Using Java primitives for optional columns | Cannot distinguish "unset" from default value | Use wrappers, handle null explicitly |
+| Repurposing meaning while keeping column name | Type-valid yet wrong business logic | Add a new domain-named column |
+| Dropping while old app versions still run | Old queries/statements fail at runtime | Remove all consumers before DROP |
+| Reading a projection then calling `save()` on entity | May overwrite/erase unloaded fields | Read-only DTOs, explicit column UPDATE |
+| Altering column type in place out of RDBMS habit | CQL unsupported or incompatible data | New column/table and migration |
+| Unthrottled full-table backfill | Timeouts, p99 impact, disk/compaction pressure | Batching, paging, throttling, checkpoints |
+| Backfilling from stale snapshot without handling concurrent writes | Overwrites newer values | Define source of truth and write strategy |
+| Assuming metadata refresh fixes old queries | Errors persist | Fix CQL/entity and actual schema |
+| Treating DROP as immediate physical deletion | Fails security/retention requirements | Dedicated data and backup purge processes |
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Thêm cột nhưng row cũ thiếu giá trị.** Bảng `profiles_by_id` vừa thêm `preferred_locale`. API muốn hiển thị tiếng Việt nếu chưa có lựa chọn, trong khi báo cáo cần phân biệt “chưa từng chọn” với “đã chọn tiếng Việt”. Thiết kế thế nào?
+**Exercise 1 — Added column missing on old rows.** The `profiles_by_id` table just added `preferred_locale`. The API wants to display Vietnamese when no choice exists, whereas reports must distinguish "never chosen" from "explicitly chose Vietnamese." How should you design this?
 
-**Gợi ý:** Ở UI, có thể fallback `vi-VN`; báo cáo giữ trạng thái chưa biết của giá trị gốc. Chỉ backfill nếu nghiệp vụ xác nhận được giá trị thực. Không tự ghi fallback vào mọi row chỉ vì hiển thị.
+**Hint:** In the UI, fall back to `vi-VN`; keep the unknown state of the underlying value in reports. Only backfill if the business can confirm actual values. Do not write the fallback into every row solely for display purposes.
 
-**Bài 2 — Đổi ý nghĩa.** Cột `customer_tier` lưu `gold` cho marketing, nhóm sản phẩm muốn dùng nó để quyết định quyền mở tính năng trả phí. Có thể đổi tên getter rồi sử dụng ngay không?
+**Exercise 2 — Repurposing a column.** Column `customer_tier` stores `gold` for marketing, and the product team wants to use it to gate paid features. Can you rename the getter and use it right away?
 
-**Gợi ý:** Không. Tạo `billing_plan_code` theo nguồn billing, thêm quy tắc xác nhận và backfill từ nguồn có thẩm quyền. Dùng giá trị marketing làm billing plan có nguy cơ cấp quyền sai.
+**Hint:** No. Create `billing_plan_code` backed by the billing source, add validation rules, and backfill from the authoritative source. Using marketing values as billing plans risks granting unauthorized access.
 
-**Bài 3 — Lỗi sau DROP.** Tất cả pod mới đã triển khai nhưng một scheduled export job cũ vẫn chạy câu `SELECT legacy_note FROM ...`. Sau khi DROP, job thất bại. Thiếu bước nào?
+**Exercise 3 — Failure after DROP.** All new pods are deployed, but an old scheduled export job still runs `SELECT legacy_note FROM ...`. After DROP, the job fails. Which step was missed?
 
-**Gợi ý:** Kiểm kê toàn bộ consumer ngoài ứng dụng HTTP: job, report, ETL, query viết tay, prepared statements. DROP chỉ an toàn sau khi chúng đều ngừng dùng cột.
+**Hint:** Inventory all consumers outside the HTTP application: jobs, reports, ETL, hand-written queries, and prepared statements. DROP is only safe after every one of them stops using the column.
 
-**Bài 4 — Backfill ghi đè.** Migration đọc `preferred_locale` lúc 10:00, khách hàng sửa lúc 10:01, migration ghi kết quả cũ lúc 10:02. Làm sao ngăn dữ liệu bị quay về giá trị cũ?
+**Exercise 4 — Backfill overwrite.** A migration reads `preferred_locale` at 10:00, the customer updates it at 10:01, and the migration writes the old result at 10:02. How do you prevent data from reverting to the old value?
 
-**Gợi ý:** Đánh giá write timestamp, nguồn authoritative, thứ tự rollout và cơ chế cập nhật có điều kiện khi cần. Backfill phải có chiến lược tránh ghi đè dữ liệu mới, không chỉ retry idempotent trên cùng snapshot cũ.
+**Hint:** Evaluate write timestamps, the authoritative source, rollout ordering, and conditional updates where needed. Backfill must have a strategy to avoid overwriting newer data, not just idempotent retries over the same stale snapshot.
 
-**Bài 5 — Đổi partition key.** Hệ thống bổ sung nhu cầu đọc hồ sơ theo vùng, trong khi primary key hiện tại chỉ là `customer_id`. Có thể thêm cột `region` rồi gọi repository query theo `region` để đảm bảo hiệu năng không?
+**Exercise 5 — Changing the partition key.** The system adds a requirement to read profiles by region, while the current primary key is only `customer_id`. Can you add a `region` column and call a repository query by `region` for guaranteed performance?
 
-**Gợi ý:** Không tự động. Cần thiết kế bảng/read model theo access pattern mới hoặc lựa chọn index có đánh giá phù hợp. Partition key của bảng hiện tại không thay đổi bởi việc thêm cột.
+**Hint:** Not automatically. You need to design a table/read model tailored to the new access pattern or evaluate an index option carefully. Adding a column does not change the existing table's partition key.
 
-## 19. Checklist trước khi kết thúc migration
+## 19. Pre-Completion Migration Checklist
 
-- [ ] Đã xác định chính xác **ý nghĩa nghiệp vụ** của cột cũ/mới và nguồn dữ liệu có thẩm quyền.
-- [ ] Biết mọi reader/writer: entity, repository, template, CQL viết tay, scheduled job, ETL, API, event và report.
-- [ ] DDL ADD được thực hiện trước khi code mới phụ thuộc vào cột mới; đã kiểm tra schema agreement.
-- [ ] Entity mapping, constructor/converter, wrapper null, enum, projection và query được cập nhật phù hợp.
-- [ ] Đã phân biệt default hiển thị với giá trị thực được lưu.
-- [ ] Đã kiểm chứng write semantics của `null` so với `UNSET`, tránh ghi đè các cột chưa tải.
-- [ ] Backfill có key scope, throughput limit, checkpoint, retry/backoff và cơ chế tránh stale writes.
-- [ ] Có kiểm tra ngữ nghĩa giá trị, TTL, consistency, tombstone và tác động tới hiệu năng cluster.
-- [ ] Mixed-version rollout được kiểm thử với dữ liệu lịch sử, không chỉ schema mới hoàn toàn.
-- [ ] Đã đo độ phủ migration và sai lệch với nguồn authoritative.
-- [ ] Mọi consumer cột cũ đã được loại trước khi `DROP`; có kế hoạch rollback phù hợp.
-- [ ] Nếu thay đổi partition key hoặc mẫu truy vấn, đã đánh giá bảng mới và cách chuyển dữ liệu.
-- [ ] Không xem thao tác DROP là biện pháp xóa vật lý tức thời hoặc phục hồi được bằng ADD.
-- [ ] Đã quan sát query errors, mapping errors, latency, timeout và metadata/schema trong rollout.
+- [ ] Accurately identified the **business meaning** of old/new columns and the authoritative data source.
+- [ ] Identified all readers/writers: entities, repositories, templates, hand-written CQL, scheduled jobs, ETL, APIs, events, and reports.
+- [ ] Executed DDL ADD before new code depends on the new column; verified schema agreement.
+- [ ] Updated entity mapping, constructors/converters, nullable wrappers, enums, projections, and queries appropriately.
+- [ ] Distinguished display defaults from actually persisted values.
+- [ ] Verified write semantics of `null` versus `UNSET`, avoiding overwriting unloaded columns.
+- [ ] Backfill includes key scope, throughput limits, checkpoints, retry/backoff, and stale-write prevention.
+- [ ] Checked value semantics, TTL, consistency, tombstones, and cluster performance impact.
+- [ ] Tested mixed-version rollout against historical data, not only a brand-new schema.
+- [ ] Measured migration coverage and drift against the authoritative source.
+- [ ] Removed all consumers of old columns before `DROP`; prepared an appropriate rollback plan.
+- [ ] Evaluated a new table and data migration strategy if changing partition keys or query patterns.
+- [ ] Did not treat DROP as an instant physical purge or something recoverable via ADD.
+- [ ] Monitored query errors, mapping errors, latency, timeouts, and metadata/schema during rollout.
 
-**Ghi nhớ:** Tiến hóa cột trong Spring Data Cassandra là tiến hóa **hợp đồng dữ liệu** trên một hệ thống phân tán. Hãy mở rộng schema trước, giữ ứng dụng tương thích, di trú dữ liệu theo partition key và nguồn có thẩm quyền, chuyển đường đọc/ghi, rồi mới bỏ cột cũ. Với thay đổi ý nghĩa nghiệp vụ hoặc partition key, hãy ưu tiên mô hình cột/bảng mới có tên và access pattern rõ ràng thay vì sửa tên getter hoặc tái diễn giải dữ liệu cũ.
-
+**Key takeaway:** Column evolution in Spring Data Cassandra is **data contract** evolution on a distributed system. Expand the schema first, keep the application compatible, migrate data by partition key and authoritative source, switch read/write paths, and only then drop old columns. For changes in business meaning or partition key, favor new column/table models with clear names and access patterns rather than renaming getters or reinterpreting legacy data.

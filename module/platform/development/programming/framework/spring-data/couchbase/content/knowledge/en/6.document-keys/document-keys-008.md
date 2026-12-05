@@ -1,12 +1,12 @@
-# Giới hạn độ dài khóa theo byte và dữ liệu Unicode trong Spring Data Couchbase
+# Key Byte-Length Limits and Unicode Data in Spring Data Couchbase
 
-## 1. Vì sao phải đo document key bằng byte?
+## 1. Why Must Document Keys Be Measured in Bytes?
 
-Trong Couchbase, **document ID (document key)** xác định duy nhất một document trong phạm vi **collection**. Các thao tác key-value (KV) như `get`, `insert`, `replace` và `remove` cần đúng document ID và đúng collection. Spring Data Couchbase ánh xạ khóa này qua thuộc tính `@Id`; repository có thể đọc bằng `findById(id)` khi ứng dụng đã biết ID.
+In Couchbase, a **document ID (document key)** uniquely identifies a document within a **collection**. Key-value (KV) operations such as `get`, `insert`, `replace`, and `remove` require the exact document ID and the exact collection. Spring Data Couchbase maps this key through the `@Id` property; repositories can read with `findById(id)` when the application already knows the ID.
 
-Một ràng buộc phải kiểm tra trước khi lưu là: **document ID Couchbase không được dài quá 250 byte**. Đơn vị ở đây là **byte trong biểu diễn UTF-8**, không phải số ký tự hiển thị, số Unicode code point hoặc kết quả `String.length()` của Java.
+A constraint that must be checked before saving is: **a Couchbase document ID must not exceed 250 bytes**. The unit here is **bytes in UTF-8 encoding**, not visible character count, Unicode code point count, or Java's `String.length()`.
 
-Ví dụ, ứng dụng đào tạo đa tenant có khóa:
+For example, a multi-tenant training application has keys:
 
 ```text
 course::acme::JAVA-101
@@ -14,37 +14,37 @@ course::acme::lập-trình-java
 course::acme::khóa-học-🎓
 ```
 
-Các ID đều có thể được biểu diễn dưới dạng Unicode, nhưng dấu tiếng Việt và emoji thường cần nhiều byte hơn ký tự ASCII. Một khóa nhìn có vẻ ngắn vẫn có thể vượt giới hạn nếu nó chứa nhiều ký tự Unicode, có prefix dài hoặc đã trải qua encoding.
+All of these IDs can be represented in Unicode, yet Vietnamese diacritics and emojis typically take more bytes than ASCII characters. A key that looks short can still exceed the limit if it contains many Unicode characters, has a long prefix, or has gone through encoding.
 
-**Mục tiêu bài học:** đo độ dài đúng, lựa chọn quy tắc Unicode nhất quán, tránh va chạm do chuẩn hóa/ghép khóa và triển khai việc kiểm tra ngay tại tầng truy cập Spring Data Couchbase.
+**Lesson goal:** measure length accurately, choose a consistent Unicode policy, prevent collisions caused by normalization or key assembly, and implement checks right at the Spring Data Couchbase access layer.
 
-## 2. Phân biệt ký tự hiển thị, code point, UTF-16 và UTF-8
+## 2. Distinguishing Visible Characters, Code Points, UTF-16, and UTF-8
 
-Java lưu `String` theo các **code unit UTF-16**. `String.length()` trả về số code unit UTF-16, không phải số Unicode code point và càng không phải kích thước UTF-8 của document ID.
+Java stores `String` values as **UTF-16 code units**. `String.length()` returns the number of UTF-16 code units, not the number of Unicode code points and certainly not the UTF-8 byte size of the document ID.
 
-Để tránh nhầm lẫn, cần phân biệt bốn phép đo:
+To avoid confusion, distinguish four measurements:
 
-| Khái niệm | Ý nghĩa | Cách kiểm tra trong Java |
+| Concept | Meaning | How to check in Java |
 | --- | --- | --- |
-| Ký tự người dùng nhìn thấy (*grapheme cluster*) | Một đơn vị hiển thị có thể gồm nhiều code point | Cần thư viện/thuật toán phân đoạn Unicode phù hợp |
-| Unicode code point | Giá trị Unicode như U+00E9 hoặc U+1F600 | `s.codePointCount(0, s.length())` |
-| Code unit UTF-16 | Đơn vị của chuỗi Java | `s.length()` |
-| Byte UTF-8 | Kích thước chuỗi mã hóa khi dùng UTF-8 | `s.getBytes(StandardCharsets.UTF_8).length` |
+| User-perceived character (*grapheme cluster*) | A display unit that may span multiple code points | Requires an appropriate Unicode segmentation library/algorithm |
+| Unicode code point | A Unicode scalar/code value such as U+00E9 or U+1F600 | `s.codePointCount(0, s.length())` |
+| UTF-16 code unit | Unit of a Java `String` | `s.length()` |
+| UTF-8 bytes | Encoded string size in UTF-8 | `s.getBytes(StandardCharsets.UTF_8).length` |
 
-Một vài ví dụ minh họa:
+A few illustrative examples:
 
-| Chuỗi | Code unit UTF-16 | Code point | Byte UTF-8 | Giải thích |
+| String | UTF-16 code units | Code points | UTF-8 bytes | Explanation |
 | --- | ---: | ---: | ---: | --- |
 | `A` | 1 | 1 | 1 | ASCII |
-| `é` (U+00E9) | 1 | 1 | 2 | Ký tự dựng sẵn |
-| `e` + U+0301 | 2 | 2 | 3 | Chữ `e` cộng dấu kết hợp |
-| `ắ` (U+1EAF) | 1 | 1 | 3 | Chữ tiếng Việt dựng sẵn |
-| `a` + U+0306 + U+0301 | 3 | 3 | 5 | Cách viết phân rã của `ắ` |
-| `😀` (U+1F600) | 2 | 1 | 4 | Emoji ngoài BMP dùng cặp surrogate trong UTF-16 |
+| `é` (U+00E9) | 1 | 1 | 2 | Precomposed character |
+| `e` + U+0301 | 2 | 2 | 3 | Letter `e` plus combining accent |
+| `ắ` (U+1EAF) | 1 | 1 | 3 | Precomposed Vietnamese letter |
+| `a` + U+0306 + U+0301 | 3 | 3 | 5 | Decomposed spelling of `ắ` |
+| `😀` (U+1F600) | 2 | 1 | 4 | Non-BMP emoji using a UTF-16 surrogate pair |
 
-Hai biểu diễn của chữ `é` có thể trông giống nhau nhưng Java và Couchbase có thể nhận những **chuỗi byte khác nhau** nếu ứng dụng không thống nhất chuẩn hóa. Tương tự, chữ `ắ` có thể biểu diễn bằng một code point U+1EAF hoặc dạng phân rã **`a` + dấu breve (U+0306) + dấu sắc (U+0301)**. Phải kiểm tra code point và dạng chuẩn hóa thay vì so sánh bằng mắt.
+Two representations of `é` can look identical, yet Java and Couchbase can receive **different byte sequences** if the application does not normalize consistently. Likewise, `ắ` can be represented as a single code point U+1EAF or in decomposed form as **`a` + breve (U+0306) + acute (U+0301)**. Inspect code points and normalization forms rather than comparing visually.
 
-### 2.1. Một chương trình Java để quan sát số byte
+### 2.1. A Java Program to Observe Byte Counts
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -52,11 +52,11 @@ import java.nio.charset.StandardCharsets;
 public class UnicodeLengthDemo {
     public static void main(String[] args) {
         report("A");
-        report("\u00E9");       // é dựng sẵn, NFC
-        report("e\u0301");      // e + dấu sắc kết hợp
-        report("\u1EAF");       // ắ dựng sẵn
+        report("\u00E9");       // precomposed é, NFC
+        report("e\u0301");      // e + combining acute accent
+        report("\u1EAF");       // precomposed ắ
         report("a\u0306\u0301"); // a + breve + acute
-        report("\uD83D\uDE00"); // 😀, một code point ngoài BMP
+        report("\uD83D\uDE00"); // 😀, a code point outside the BMP
     }
 
     private static void report(String s) {
@@ -70,9 +70,9 @@ public class UnicodeLengthDemo {
 }
 ```
 
-Trong thực tế, hiển thị một emoji hoặc một chữ ghép dấu có thể phụ thuộc font và trình kết xuất. **Chỉ byte UTF-8 của document ID cuối cùng** mới là đại lượng cần so với giới hạn 250 byte.
+In practice, how an emoji or accented letter renders can depend on fonts and renderers. **Only the UTF-8 byte count of the final document ID** is the quantity compared against the 250-byte limit.
 
-### 2.2. Ví dụ ranh giới 250 byte
+### 2.2. 250-Byte Boundary Example
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -85,32 +85,32 @@ System.out.println(a.getBytes(StandardCharsets.UTF_8).length); // 250
 System.out.println(b.getBytes(StandardCharsets.UTF_8).length); // 252
 ```
 
-Chuỗi `a` đạt đúng 250 byte nếu dùng **toàn bộ chuỗi làm ID**. Nhưng nếu thêm prefix `course::acme::` thì tổng vượt giới hạn. Không được kiểm tra riêng thành phần nghiệp vụ rồi quên phần namespace hoặc delimiter.
+String `a` hits exactly 250 bytes if **the entire string is used as the ID**. But adding the prefix `course::acme::` pushes the total past the limit. Never check only the business component and forget the namespace or delimiters.
 
-## 3. Tính ngân sách byte cho toàn bộ khóa ghép
+## 3. Calculating the Byte Budget for the Full Composite Key
 
-Một khóa có thể gồm các thành phần:
+A key may consist of components:
 
 ```text
 <type>::<tenant>::<stable-id>
 ```
 
-Nếu tất cả là ASCII, kích thước đơn giản là tổng số byte của từng thành phần và dấu phân cách. Ví dụ:
+If all segments are ASCII, the size is simply the sum of bytes of each component and delimiter. For example:
 
 ```text
 order::acme::<uuid>
      ^^    ^^
 ```
 
-- `order`: 5 byte.
-- Hai dấu `::`: 4 byte.
-- `acme`: 4 byte.
-- UUID chuẩn ở dạng chuỗi: 36 byte.
-- **Tổng: 49 byte** cho `order::acme::<uuid>` khi UUID đúng 36 ký tự ASCII.
+- `order`: 5 bytes.
+- Two `::` delimiters: 4 bytes.
+- `acme`: 4 bytes.
+- Standard UUID in string form: 36 bytes.
+- **Total: 49 bytes** for `order::acme::<uuid>` when the UUID is 36 ASCII characters.
 
-Do vậy, phần cố định `order::acme::` chiếm **13 byte**, còn tối đa **237 byte** dành cho phần ID động nếu không có thành phần nào khác.
+Thus, the fixed part `order::acme::` takes **13 bytes**, leaving at most **237 bytes** for the dynamic ID segment if no other components exist.
 
-Một công thức dễ áp dụng:
+An easy formula to apply:
 
 ```text
 totalKeyBytes = UTF8_BYTES(prefixes + delimiters + encodedComponents + suffixes)
@@ -118,41 +118,41 @@ totalKeyBytes = UTF8_BYTES(prefixes + delimiters + encodedComponents + suffixes)
 totalKeyBytes <= 250
 ```
 
-Điểm quan trọng là **đếm sau tất cả các bước biến đổi**: chuẩn hóa Unicode, escaping, encoding, chèn prefix/suffix và delimiter.
+The crucial point is to **measure after all transformations**: Unicode normalization, escaping, encoding, and inserting prefixes, suffixes, and delimiters.
 
-### 3.1. Emoji cho thấy lỗi kiểm tra bằng `String.length()`
+### 3.1. Emojis Expose Bugs in `String.length()` Checks
 
 ```java
 import java.nio.charset.StandardCharsets;
 
-String prefix = "order::acme::"; // 13 byte
-String emoji = "\uD83D\uDE00";   // 😀, 4 byte UTF-8
+String prefix = "order::acme::"; // 13 bytes
+String emoji = "\uD83D\uDE00";   // 😀, 4 UTF-8 bytes
 
-String fits = prefix + emoji.repeat(59);     // 13 + 59*4 = 249 byte
-String tooLong = prefix + emoji.repeat(60);  // 13 + 60*4 = 253 byte
+String fits = prefix + emoji.repeat(59);     // 13 + 59*4 = 249 bytes
+String tooLong = prefix + emoji.repeat(60);  // 13 + 60*4 = 253 bytes
 
 System.out.println(fits.getBytes(StandardCharsets.UTF_8).length);    // 249
 System.out.println(tooLong.getBytes(StandardCharsets.UTF_8).length); // 253
 ```
 
-Cả hai chuỗi đều có số code unit UTF-16 ít hơn 250. Một hàm chỉ kiểm tra `key.length() <= 250` sẽ chấp nhận cả chuỗi không hợp lệ `tooLong`.
+Both strings have fewer than 250 UTF-16 code units. A function that checks only `key.length() <= 250` will mistakenly accept the invalid `tooLong` string.
 
-### 3.2. Encoding làm phần ID dài thêm
+### 3.2. Encoding Makes the ID Segment Longer
 
-Nếu ứng dụng mã hóa một thành phần Unicode thành Base64 URL-safe để tránh ký tự phân cách, kích thước ID sau encoding có thể **lớn hơn** byte UTF-8 gốc. Base64 thường cần khoảng bốn ký tự ASCII cho mỗi ba byte đầu vào, tùy phần dư và có dùng dấu `=` đệm hay không.
+If the application encodes a Unicode component into URL-safe Base64 to avoid delimiter characters, the encoded ID size can be **larger** than the original UTF-8 bytes. Base64 typically requires roughly four ASCII characters per three input bytes, depending on remainder bytes and whether `=` padding is included.
 
-Vì vậy, không thể cấp ngân sách 237 byte cho **dữ liệu gốc** rồi mặc định Base64 vẫn vừa giới hạn; phải đo **chuỗi ID cuối cùng**. Nếu yêu cầu chỉ dùng ASCII, URI-encoding hoặc các cách escape khác cũng có chi phí độ dài tương tự cần tính đến.
+Consequently, you cannot allocate a 237-byte budget to **raw input** and assume Base64 still fits the limit; you must measure **the final ID string**. If ASCII-only keys are required, URI encoding or other escaping schemes carry similar expansion overhead that must be accounted for.
 
-## 4. Unicode normalization: hai chuỗi trông giống nhau có thể khác byte
+## 4. Unicode Normalization: Visually Identical Strings Can Differ in Bytes
 
-Unicode cho phép một số ký tự hiển thị theo nhiều biểu diễn. Chẳng hạn:
+Unicode allows several characters to be represented in more than one way. For instance:
 
 ```text
-café          // chữ é dựng sẵn: U+00E9
-cafe + ◌́     // ký tự e và dấu sắc kết hợp: U+0065 U+0301
+café          // precomposed é: U+00E9
+cafe + ◌́     // character e and combining acute accent: U+0065 U+0301
 ```
 
-Trong Java:
+In Java:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -169,80 +169,80 @@ String normalized = Normalizer.normalize(decomposed, Normalizer.Form.NFC);
 System.out.println(composed.equals(normalized)); // true
 ```
 
-Nếu không có chính sách chuẩn hóa, ứng dụng có thể lưu hai document với hai ID khác nhau mà người dùng nhìn thấy cùng một tên. Couchbase không nên bị giả định sẽ tự chuẩn hóa các thành phần Unicode theo cách ứng dụng mong muốn.
+Without a normalization policy, an application can store two documents under two different IDs while users see the exact same name. Couchbase should not be assumed to automatically normalize Unicode components the way your application expects.
 
-### 4.1. NFC và NFD
+### 4.1. NFC and NFD
 
-- **NFC** (*Normalization Form C*): ưu tiên biểu diễn chuẩn đã tổ hợp khi có thể.
-- **NFD** (*Normalization Form D*): phân rã chuẩn thành các thành phần cơ sở và dấu kết hợp.
+- **NFC** (*Normalization Form C*): prefers canonically composed representations where possible.
+- **NFD** (*Normalization Form D*): canonically decomposes into base characters and combining marks.
 
-Cả hai là những cách biểu diễn **tương đương chuẩn** của Unicode, nhưng chuỗi byte thu được có thể khác. Chọn **một chính sách** và áp dụng tại tất cả điểm tạo, đọc, cập nhật và xóa document key.
+Both are **canonically equivalent** Unicode forms, yet their resulting byte sequences differ. Choose **one policy** and apply it at every point where document keys are created, read, updated, or deleted.
 
-Ví dụ nếu miền nghiệp vụ xem hai dạng của `café` là cùng một mã, chuẩn hóa NFC là một lựa chọn phù hợp. Nếu định danh đến từ một hệ thống bên ngoài mà **chính xác từng byte** mới là danh tính, không được tự chuẩn hóa mà chưa có thỏa thuận: phép biến đổi có thể làm mất khả năng phân biệt các ID mà hệ thống nguồn coi là khác nhau.
+For example, if the business domain treats both forms of `café` as the same code, NFC normalization is a suitable choice. If identifiers come from an external system where **exact byte-for-byte identity** defines identity, never normalize without agreement: transforming bytes could erase distinctions that the source system considers different IDs.
 
-### 4.2. Cẩn thận với NFKC và thay đổi chữ hoa/thường
+### 4.2. Be Careful with NFKC and Case Folding
 
-**NFKC** là dạng chuẩn hóa tương thích: nó có thể chuyển một số ký tự tương thích về dạng khác, rộng hơn NFC. Việc dùng NFKC, lower-case, bỏ dấu hoặc bỏ khoảng trắng có thể hợp nhất hai mã vốn khác nhau.
+**NFKC** is compatibility normalization: it converts compatibility characters into canonical forms, altering more inputs than NFC. Applying NFKC, lowercasing, stripping accents, or stripping whitespace can merge two codes that were originally distinct.
 
-Ví dụ:
+For example:
 
 ```text
-SKU-A   và   sku-a
-a-b     và   ab
+SKU-A   and   sku-a
+a-b     and   ab
 ```
 
-Không được tự cho rằng hai cặp này tương đương. Nếu nghiệp vụ yêu cầu so sánh không phân biệt hoa/thường, phải công bố rõ quy tắc canonicalization và kiểm tra xung đột dữ liệu trước khi áp dụng; nếu mã phân biệt hoa/thường, giữ nguyên.
+Do not assume these pairs are equivalent. If business rules require case-insensitive matching, publish an explicit canonicalization rule and check for data conflicts before applying it; if codes are case-sensitive, preserve case.
 
-**Một policy tốt là policy phiên bản hóa và kiểm thử được**, không phải các bước “làm sạch” âm thầm có thể gây va chạm.
+**A good policy is versioned and testable**, not silent "cleanup" steps that can introduce collisions.
 
-### 4.3. Ký tự trông giống nhau chưa chắc tương đương Unicode
+### 4.3. Visually Similar Characters Are Not Necessarily Unicode Equivalent
 
-Một số ký tự thuộc những hệ chữ khác nhau có hình dáng giống hoặc gần giống nhau. NFC/NFD **không** biến mọi ký tự trông giống nhau thành một giá trị. Nếu mã định danh cho phép nhiều hệ chữ, hãy xác định quy tắc chấp nhận đầu vào, kiểm tra spoofing/confusables khi cần; đừng dùng việc “nhìn thấy giống nhau” làm ràng buộc duy nhất.
+Some characters from different scripts look identical or nearly identical. NFC/NFD **does not** collapse all lookalike characters into one value. If identifiers allow multiple scripts, define strict input acceptance rules and check for spoofing/confusables when needed; never rely on "looking the same" as a uniqueness constraint.
 
-## 5. Chọn cách biểu diễn Unicode trong key
+## 5. Choosing How to Represent Unicode in Keys
 
-Có ba phương án thường gặp tùy nguồn dữ liệu và nhu cầu truy cập.
+Three options are common depending on data sources and access needs.
 
-| Phương án | Ví dụ | Ưu điểm | Rủi ro hoặc đánh đổi |
+| Option | Example | Advantages | Risks or trade-offs |
 | --- | --- | --- | --- |
-| **ID ASCII ổn định** | `course::acme::<uuid>` | Dễ đo kích thước, ít vấn đề Unicode | Muốn tìm theo tên/mã hiển thị phải có truy vấn hoặc ánh xạ |
-| **Unicode trực tiếp** | `course::acme::lập-trình` | Dễ đọc trong log | Phải chuẩn hóa, escape delimiter và kiểm soát byte |
-| **Mã hóa thành phần Unicode** | `course::acme::<base64url(UTF8(NFC(code)))>` | Phân cách không nhập nhằng nếu có quy ước | Tăng độ dài, khó đọc, Base64 không che giấu dữ liệu |
+| **Stable ASCII ID** | `course::acme::<uuid>` | Easy to size, few Unicode issues | Finding by display name/code requires a query or lookup mapping |
+| **Direct Unicode** | `course::acme::lập-trình` | Readable in logs | Must normalize, escape delimiters, and check bytes |
+| **Encoded Unicode component** | `course::acme::<base64url(UTF8(NFC(code)))>` | Unambiguous delimiters with a clear rule | Increases length, harder to read, Base64 does not hide sensitive data |
 
-Với **dữ liệu cá nhân** như email, số điện thoại hoặc tên người, ưu tiên một ID kỹ thuật ổn định thay vì nhúng trực tiếp vào key. Base64 chỉ là mã hóa biểu diễn có thể đảo ngược, **không phải mã hóa bảo mật**; dữ liệu nhạy cảm vẫn có thể bị khôi phục từ log hoặc URL.
+For **personal data** such as emails, phone numbers, or people's names, prefer a stable technical ID instead of embedding it directly into the key. Base64 is merely reversible representation encoding, **not security encryption**; sensitive data can still be recovered from logs or URLs.
 
-### 5.1. Delimiter và Unicode có liên quan thế nào?
+### 5.1. How Do Delimiters and Unicode Interact?
 
-Giả sử dùng `::` làm delimiter nhưng một thành phần nghiệp vụ cũng chứa `::`:
+Suppose `::` is the delimiter, yet a business component also contains `::`:
 
 ```text
 ["course", "acme::school", "JAVA-101"]
 ["course", "acme", "school::JAVA-101"]
 ```
 
-Nếu nối chuỗi trực tiếp, cả hai tạo ra:
+With direct string concatenation, both yield:
 
 ```text
 course::acme::school::JAVA-101
 ```
 
-Đây là **va chạm do định dạng**, không phải do Unicode có bao nhiêu byte. Có thể giải bằng:
+This is a **formatting collision**, regardless of how many bytes Unicode takes. It can be solved by:
 
-1. Chỉ cho phép định danh nội bộ thuộc bộ ký tự không chứa `:`.
-2. Hoặc encode từng thành phần theo một phép ánh xạ một-một trước khi ghép.
-3. Hoặc dùng một định dạng có độ dài tường minh cho từng thành phần và parser tương ứng.
+1. Allowing only internal identifiers from a character set that excludes `:`.
+2. Or encoding each component with a one-to-one mapping before joining.
+3. Or using an explicit length-prefixed format for every component and a matching parser.
 
-Nếu dùng Base64 URL-safe *không padding* cho mỗi thành phần, kết quả chỉ dùng các ký tự chữ-số, `-`, `_`; sẽ không xuất hiện `:` bên trong thành phần đã mã hóa. Tuy nhiên, mọi thành phần phải được encode nhất quán và key hoàn chỉnh phải vượt qua kiểm tra byte.
+Using *unpadded* URL-safe Base64 for each component yields only alphanumeric characters, `-`, and `_`; `:` will never appear inside an encoded component. However, every component must be encoded consistently, and the complete key must still pass the byte check.
 
-## 6. Viết hàm kiểm tra UTF-8 nghiêm ngặt trong Java
+## 6. Writing a Strict UTF-8 Check in Java
 
-Đối với các ID đã được kiểm soát là Unicode hợp lệ, phép đo thường dùng là:
+For IDs already verified as valid Unicode, the common measurement is:
 
 ```java
 int bytes = key.getBytes(StandardCharsets.UTF_8).length;
 ```
 
-Nhưng trong Java, `String` về mặt kỹ thuật có thể chứa **surrogate không tạo thành cặp hợp lệ**. `String.getBytes(StandardCharsets.UTF_8)` có thể thay thế dữ liệu lỗi trong quá trình encoding. Nếu cần một hợp đồng ID không âm thầm biến dữ liệu không hợp lệ thành cùng chuỗi byte, nên dùng `CharsetEncoder` ở chế độ **REPORT**:
+However, in Java, a `String` can technically hold **unpaired surrogates**. `String.getBytes(StandardCharsets.UTF_8)` can silently substitute replacement bytes during encoding. If you need an ID contract that never silently collapses invalid sequences into the same byte array, use `CharsetEncoder` in **REPORT** mode:
 
 ```java
 import java.nio.ByteBuffer;
@@ -258,7 +258,7 @@ public final class Utf8KeyLengths {
 
     public static byte[] encodeStrict(String value) {
         if (value == null) {
-            throw new IllegalArgumentException("Document ID không được null");
+            throw new IllegalArgumentException("Document ID must not be null");
         }
 
         try {
@@ -272,7 +272,7 @@ public final class Utf8KeyLengths {
             return bytes;
         } catch (CharacterCodingException ex) {
             throw new IllegalArgumentException(
-                "Document ID chứa chuỗi Unicode không hợp lệ", ex);
+                "Document ID contains an invalid Unicode sequence", ex);
         }
     }
 
@@ -281,30 +281,30 @@ public final class Utf8KeyLengths {
 
         if (bytes == 0) {
             throw new IllegalArgumentException(
-                "Document ID không được rỗng");
+                "Document ID must not be empty");
         }
         if (bytes > MAX_DOCUMENT_KEY_BYTES) {
             throw new IllegalArgumentException(
-                "Document ID dài " + bytes + " byte, vượt giới hạn 250 byte");
+                "Document ID is " + bytes + " bytes, exceeding the 250-byte limit");
         }
         return key;
     }
 }
 ```
 
-Lớp trên đo đúng **byte UTF-8** và chủ động báo lỗi nếu chuỗi không mã hóa hợp lệ. Đây là phần kiểm tra kỹ thuật; ứng dụng vẫn phải xác minh ý nghĩa nghiệp vụ, bộ ký tự được phép, quyền tenant, delimiter, dạng chuẩn hóa và khả năng định danh duy nhất.
+This class measures **UTF-8 bytes** accurately and fails fast if a string cannot be encoded cleanly. This is the technical validation layer; the application must still enforce business semantics, allowed character sets, tenant authorization, delimiters, normalization form, and uniqueness.
 
-Một document key bằng đúng **250 byte** là trường hợp nằm trong giới hạn; **251 byte** là không hợp lệ. Không tự giảm giới hạn về 250 *ký tự* và không cắt ID dài.
+A document key of exactly **250 bytes** is within the limit; **251 bytes** is invalid. Do not artificially lower the cap to 250 *characters* and never truncate long IDs.
 
-## 7. KeyFactory Unicode cho Spring Data Couchbase
+## 7. A Unicode KeyFactory for Spring Data Couchbase
 
-Xây dựng một factory có hợp đồng rõ:
+Build a factory with an explicit contract:
 
-- `kind` cố định là `course`.
-- `tenantId` là ID nội bộ ASCII đã chuẩn hóa và kiểm tra quyền trước khi gọi.
-- `courseCode` có thể chứa tiếng Việt hoặc emoji và được ứng dụng quy định **NFC tương đương về nghiệp vụ**.
-- Mỗi `courseCode` được chuyển thành UTF-8 nghiêm ngặt, rồi Base64 URL-safe **không padding** để tránh delimiter.
-- Toàn bộ key được kiểm tra giới hạn byte sau khi ghép.
+- `kind` is fixed to `course`.
+- `tenantId` is a normalized internal ASCII ID already authorized before the call.
+- `courseCode` may contain Vietnamese diacritics or emojis and is defined by the application as **NFC business-equivalent**.
+- Each `courseCode` is converted strictly to UTF-8, then encoded as *unpadded* URL-safe Base64 to avoid delimiters.
+- The entire key is checked against the byte limit after assembly.
 
 ```java
 import java.text.Normalizer;
@@ -325,17 +325,17 @@ public final class CourseDocumentKeys {
 
         if (!TENANT.matcher(authorizedTenantId).matches()) {
             throw new IllegalArgumentException(
-                "tenantId chưa chuẩn hóa hoặc không hợp lệ");
+                "tenantId is unnormalized or invalid");
         }
         if (courseCode.isBlank()) {
-            throw new IllegalArgumentException("courseCode không được rỗng");
+            throw new IllegalArgumentException("courseCode must not be blank");
         }
         if (courseCode.codePoints().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException(
-                "courseCode không được chứa ký tự điều khiển");
+                "courseCode must not contain control characters");
         }
 
-        // Policy nghiệp vụ minh họa: dạng tương đương chuẩn dùng cùng mã.
+        // Illustrative business policy: canonically equivalent forms share the same key.
         String canonical = Normalizer.normalize(
             courseCode, Normalizer.Form.NFC);
 
@@ -352,47 +352,47 @@ public final class CourseDocumentKeys {
 }
 ```
 
-Các điều kiện ở đây **minh họa một chính sách cụ thể**. Không tự chuẩn hóa NFC mọi mã ngoài nếu hệ thống nguồn yêu cầu phân biệt chính xác chuỗi đầu vào. Nếu mã course có thể thay đổi, dùng UUID bất biến cho ID của course và giữ `courseCode` dưới dạng thuộc tính truy vấn.
+The checks here **illustrate one concrete policy**. Do not automatically NFC-normalize every external code if the source system requires preserving exact input strings. If a course code can change, use an immutable UUID for the course ID and keep `courseCode` as a queryable attribute.
 
-Với cùng input sau canonicalization, factory luôn trả cùng chuỗi. Ví dụ:
+For identical inputs after canonicalization, the factory always returns the same string. For example:
 
 ```java
 String first = CourseDocumentKeys.byCode("acme", "caf\u00E9");
 String second = CourseDocumentKeys.byCode("acme", "cafe\u0301");
 
-System.out.println(first.equals(second)); // true với policy NFC
+System.out.println(first.equals(second)); // true under NFC policy
 System.out.println(first); // course::acme::Y2Fmw6k
 ```
 
-**Vì sao cùng ID?** Ứng dụng đã **chủ động tuyên bố** hai dạng Unicode là cùng một mã nghiệp vụ bằng normalization NFC. Đây là một quyết định về định danh; trước khi sử dụng trên dữ liệu đã có, cần phát hiện liệu hai giá trị gốc từng được dùng cho **hai thực thể khác nhau** hay không.
+**Why the same ID?** The application **deliberately declared** both Unicode forms to be the same business code via NFC normalization. This is an identity decision; before adopting it on existing data, check whether two distinct raw strings were ever used for **two different entities**.
 
-### 7.1. Kiểm tra trước và sau mã hóa
+### 7.1. Checking Before vs. After Encoding
 
-Không nên chỉ đo:
+Do not measure only:
 
 ```java
 int rawBytes = Utf8KeyLengths.encodeStrict(courseCode).length;
 ```
 
-vì prefix và Base64 có thể khiến ID cuối dài hơn. Trong `CourseDocumentKeys`, bước `requireValidDocumentKey(documentId)` nằm **sau** normalization, encoding và ghép tất cả thành phần. Đây là vị trí kiểm tra phù hợp.
+because prefixes and Base64 can make the final ID longer. In `CourseDocumentKeys`, `requireValidDocumentKey(documentId)` runs **after** normalization, encoding, and assembling all components. That is the right place for the check.
 
-Nếu nghiệp vụ dùng ID Unicode trực tiếp thay vì Base64, vẫn phải kiểm tra sau khi ghép delimiter; đồng thời từ chối/escape dấu phân cách để không có hai bộ thành phần tạo cùng key.
+If your domain uses raw Unicode IDs instead of Base64, you must still validate after joining delimiters while rejecting or escaping delimiters so no two component tuples produce the same key.
 
-### 7.2. Dùng Unicode trực tiếp khi nào?
+### 7.2. When Should You Use Direct Unicode?
 
-Nếu mã nghiệp vụ gồm tập ký tự nhỏ, đã chuẩn hóa và bị giới hạn chiều dài chặt chẽ, một key dễ đọc như `course::acme::lập-trình` có thể thuận tiện. Tuy nhiên, cần:
+If business codes come from a small, normalized character set with tight length bounds, a readable key like `course::acme::lập-trình` can be convenient. However, it requires:
 
-- Một danh sách ký tự được phép rõ ràng.
-- Một policy NFC/NFD thống nhất nếu chọn chuẩn hóa.
-- Quy tắc dấu phân cách không nhập nhằng.
-- Kiểm tra byte sau khi thêm mọi prefix/suffix.
-- Kế hoạch migration nếu sau này đổi policy.
+- An explicit allowlist of permitted characters.
+- A unified NFC/NFD policy if normalization is chosen.
+- Unambiguous delimiter rules.
+- Byte checks after adding all prefixes and suffixes.
+- A migration plan if the policy changes later.
 
-Trong hệ thống có nhiều nguồn mã không kiểm soát được, cách dùng surrogate ID thường đơn giản hơn về lâu dài.
+In systems receiving codes from many uncontrolled sources, a surrogate ID is usually simpler in the long run.
 
-## 8. Ánh xạ entity và repository trong Spring Data Couchbase
+## 8. Entity Mapping and Repositories in Spring Data Couchbase
 
-Khi cần một bước encoding Unicode riêng, cách dễ kiểm soát là **cấp document ID tường minh** từ factory thay vì trông chờ `@GeneratedValue(USE_ATTRIBUTES)` tự áp dụng các bước normalization/Base64 của ứng dụng.
+When a custom Unicode encoding step is needed, the easiest approach to control is **assigning the document ID explicitly** from the factory rather than expecting `@GeneratedValue(USE_ATTRIBUTES)` to apply your application's normalization/Base64 pipeline automatically.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -438,7 +438,7 @@ public interface CourseRepository
 }
 ```
 
-Một service có thể tạo khóa trước khi lưu:
+A service can construct the key before saving:
 
 ```java
 import java.text.Normalizer;
@@ -476,13 +476,13 @@ public final class CourseService {
 }
 ```
 
-Đoạn service dùng `prepareNewCourse` để minh họa giai đoạn **xác định ID**. Khi thực sự tạo document, ứng dụng còn cần chọn ngữ nghĩa ghi phù hợp; `repository.save(...)` không nên bị mặc định coi là thao tác chống tạo trùng trong mọi tình huống.
+The service uses `prepareNewCourse` to illustrate the **ID construction phase**. When actually persisting a new document, the application must also choose the right write semantics; `repository.save(...)` should not be assumed to prevent duplicate creation in all situations.
 
-Lưu ý `normalizedCourseCode` trong body có thể hỗ trợ tra cứu/report; khi xử lý ghi hoặc cập nhật cần đảm bảo nó được tính bằng **cùng policy NFC** với key. Nếu `courseCode` là giá trị định danh bất biến, không đổi nó trong body mà giữ key cũ. Nếu business cho phép đổi mã, chọn surrogate ID hoặc thiết kế migration.
+Note that `normalizedCourseCode` in the body can support lookup/reporting; on writes or updates, ensure it is computed with the **exact same NFC policy** as the key. If `courseCode` is the immutable identifier, do not mutate it in the body while keeping the old key. If business rules allow changing the code, pick a surrogate ID or design a migration.
 
-### 8.1. Còn `@GeneratedValue(USE_ATTRIBUTES)` thì sao?
+### 8.1. What About `@GeneratedValue(USE_ATTRIBUTES)`?
 
-Spring Data Couchbase có thể ghép các field được đánh dấu `@IdPrefix`, `@IdAttribute` và `@IdSuffix` khi dùng `@GeneratedValue(strategy = GenerationStrategy.USE_ATTRIBUTES)`. Ví dụ:
+Spring Data Couchbase can concatenate fields annotated with `@IdPrefix`, `@IdAttribute`, and `@IdSuffix` when using `@GeneratedValue(strategy = GenerationStrategy.USE_ATTRIBUTES)`. For example:
 
 ```java
 @Id
@@ -500,59 +500,59 @@ private String tenantId;
 private String courseCode;
 ```
 
-Cách này thích hợp khi policy key được biểu diễn đúng bằng các thành phần và delimiter của framework. **Không tự giả định** framework sẽ thực hiện cùng normalization Unicode, escaping hoặc Base64 URL-safe như factory riêng. Nếu đường ghi dùng annotation mà đường đọc dùng factory đã encode, cần integration test với phiên bản Spring Data Couchbase thực tế; tốt nhất chọn một hợp đồng duy nhất và kiểm thử đường ghi/đọc khớp nhau.
+This works well when the key policy is expressed directly by the framework's components and delimiter. **Do not assume** the framework performs the same Unicode normalization, escaping, or URL-safe Base64 encoding as a custom factory. If writes use annotations while reads use an encoded factory, run integration tests against your real Spring Data Couchbase version; ideally choose one unified contract and verify writes and reads match.
 
-Dù dùng annotation, vẫn cần kiểm tra **kích thước ID cuối cùng theo UTF-8** trước khi đưa vào Couchbase. Đừng coi việc các field riêng lẻ ngắn là đủ.
+Even when using annotations, you still need to check the **final ID size in UTF-8** before sending it to Couchbase. Never assume short individual fields guarantee the total fits.
 
-## 9. Khi key quá dài: xử lý thế nào?
+## 9. When a Key Is Too Long: How Should You Handle It?
 
-Nếu ID cuối vượt 250 byte, có một số lựa chọn:
+If the final ID exceeds 250 bytes, several options exist:
 
-| Lựa chọn | Khi nào nên dùng? | Lưu ý |
+| Option | When to use | Notes |
 | --- | --- | --- |
-| Giới hạn chiều dài dữ liệu đầu vào | Mã nghiệp vụ được phép ngắn theo hợp đồng | Giới hạn theo **byte sau toàn bộ encoding**, kiểm tra thông báo lỗi |
-| Dùng UUID/surrogate ID | Tên hoặc mã bên ngoài có thể dài/biến động | Lưu mã bên ngoài trong body để truy vấn |
-| Dùng token/digest ổn định | Cần dựng key xác định từ input dài | Chọn thuật toán, kích thước, namespace, xử lý va chạm và ràng buộc bảo mật |
-| Thiết kế lại phần định danh | Prefix quá dài hoặc chứa thuộc tính không cần thiết | Không bỏ tenant/loại nếu làm mất tính duy nhất |
+| Bound input length | Business codes are allowed to be short by contract | Bound in **bytes after full encoding**, verify error messages |
+| Use UUID / surrogate ID | Names or external codes can be long or volatile | Store the external code in the body for queries |
+| Use a stable token / digest | Must derive a deterministic key from long input | Choose algorithm, size, namespace, collision handling, and security bounds |
+| Redesign the identity segment | Overly long prefix or unnecessary attributes | Never drop tenant/type if doing so breaks uniqueness |
 
-**Không cắt cụt** document key xuống 250 byte. Ví dụ hai tên đều bắt đầu bằng một chuỗi dài giống nhau nhưng khác ở cuối sẽ trở thành cùng key sau khi cắt.
+**Never truncate** a document key to 250 bytes. For example, two names starting with the same long prefix and differing only at the end would collapse into the exact same key after truncation.
 
-Nếu dùng digest như SHA-256 rồi biểu diễn thành hex/Base64url, hãy nhớ:
+If using a digest such as SHA-256 encoded as hex/Base64url, keep in mind:
 
-- Digest là một **giá trị dẫn xuất**, không phải phép mã hóa có thể đảo ngược.
-- Về lý thuyết vẫn có xác suất va chạm; thiết kế phải chọn kích thước đủ phù hợp và có cách phát hiện xung đột nghiệp vụ.
-- Với email hoặc dữ liệu dễ đoán, hash không khóa **không bảo vệ bí mật**; có thể cần HMAC với khóa bí mật và chính sách quay vòng khóa rõ ràng.
-- Phải giữ bản gốc/canonical code trong body để xác minh ID có thực sự thuộc cùng một thực thể.
-- Đừng thay thuật toán/digest length tùy ý vì thay kết quả ID đồng nghĩa migration dữ liệu.
+- A digest is a **derived value**, not reversible encryption.
+- Theoretically collision probability still exists; the design must choose an adequate digest size and detect business-level conflicts.
+- For emails or guessable inputs, an unkeyed hash **does not protect confidentiality**; HMAC with a secret key and a clear key-rotation policy may be needed.
+- Always store the original/canonical code in the body to verify whether the ID truly belongs to the same entity.
+- Never change the hash algorithm or digest length casually, as changing ID outputs requires migrating data.
 
-### 9.1. Tại sao không nên chỉ xử lý lỗi từ server?
+### 9.1. Why Shouldn't You Rely Solely on Server Errors?
 
-Nếu request đi đến Couchbase rồi mới bị từ chối vì ID quá dài, việc phát hiện lỗi sẽ phụ thuộc vào SDK, log và luồng retry. Kiểm tra sớm tại tầng service giúp trả lỗi đầu vào có ý nghĩa, kiểm thử ranh giới dễ dàng và tránh lặp những thao tác không thể thành công.
+If a request reaches Couchbase only to be rejected for an oversized ID, error handling depends on SDK exceptions, logs, and retry loops. Checking early in the service layer produces meaningful input errors, simplifies boundary testing, and avoids retrying operations that can never succeed.
 
-Kiểm tra ở client/application không loại bỏ việc xử lý lỗi của SDK hoặc kiểm soát đồng thời khi ghi. Cả hai lớp đều có vai trò riêng.
+Client/application validation does not eliminate the need for SDK error handling or write-time concurrency control. Each layer has its own responsibility.
 
-## 10. Duy nhất theo byte, idempotency và ghi đồng thời
+## 10. Byte-Level Uniqueness, Idempotency, and Concurrent Writes
 
-Cùng một khóa Unicode có thể bị xử lý thành nhiều document ID nếu hai đường code dùng policy khác nhau:
+The same logical Unicode key can become multiple document IDs if two code paths apply different policies:
 
 ```text
-Writer A: key từ "café" ở dạng NFC
-Writer B: key từ "cafe\u0301" ở dạng NFD
+Writer A: key from "café" in NFC form
+Writer B: key from "cafe\u0301" in NFD form
 ```
 
-Nếu chúng tạo ra hai key byte khác nhau, thao tác `insert` cho cả hai có thể đều thành công trong cùng collection. Điều này tạo **trùng lặp nghiệp vụ** dù không vi phạm tính duy nhất vật lý theo document ID.
+If they produce two different byte keys, `insert` for both can succeed inside the same collection. That creates a **business duplicate** without violating physical document ID uniqueness.
 
-Ngược lại, nếu hai input khác nhau bị canonicalization quá mức làm thành cùng key, chúng có thể **tranh chấp** một document ngoài dự kiến.
+Conversely, if two distinct inputs are collapsed into the same key by overly aggressive canonicalization, they can unexpectedly **contend** on the same document.
 
-Các bước phòng tránh:
+Preventive steps:
 
-1. Xác định chính sách canonicalization theo nghĩa của định danh nghiệp vụ.
-2. Tạo key bằng **một factory thống nhất** ở mọi đường đọc/ghi.
-3. Kiểm tra cấu trúc, byte length và khả năng nhập nhằng trước khi gọi Couchbase.
-4. Dùng `insert-if-absent` cho hành động tạo-mới khi không được phép ghi đè.
-5. Khi gặp `DocumentExistsException`, phân biệt retry cùng yêu cầu với hai thực thể khác nhau tranh chấp cùng ID.
+1. Define the canonicalization policy based on business identity semantics.
+2. Build keys through **one shared factory** across every read/write path.
+3. Validate structure, byte length, and ambiguity before calling Couchbase.
+4. Use `insert-if-absent` for create-new actions when overwrites are forbidden.
+5. When `DocumentExistsException` occurs, distinguish a retry of the same request from two different entities contending on the same ID.
 
-Ví dụ với Couchbase Java SDK:
+Example with the Couchbase Java SDK:
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -573,23 +573,23 @@ public void createCourseIfAbsent(Collection collection,
         collection.insert(id, body);
     } catch (DocumentExistsException ex) {
         throw new IllegalStateException(
-            "Khóa học với mã này đã tồn tại", ex);
+            "A course with this code already exists", ex);
     }
 }
 ```
 
-Đây là ví dụ **SDK độc lập** để minh họa `insert`. Khi ứng dụng trộn SDK với Spring Data, cần giữ body/metadata tương thích với mapping của repository; không mặc định JSON tối giản do SDK ghi có thể được ánh xạ hoàn chỉnh qua mọi cấu hình Spring Data.
+This is a **standalone SDK example** illustrating `insert`. When mixing the SDK with Spring Data, keep body/metadata compatible with repository mapping; do not assume minimal JSON written via the SDK maps cleanly across all Spring Data configurations.
 
-Lưu ý thêm: nếu một request retry tạo một UUID **mới** mỗi lần, ID khác nhau có thể khiến hai lần `insert` đều thành công. Vì vậy, idempotency cần một ID hoặc requestId **ổn định qua retry**. Với document đang tồn tại, `@Version`/CAS bảo vệ cập nhật đồng thời trong các đường mapping phù hợp; nó không thay đổi quy tắc mã hóa ID. TTL khiến document có thể hết hạn và cùng ID được dùng lại sau đó.
+Also note: if a retried request generates a **new** UUID each time, different IDs allow both `insert` calls to succeed. Idempotency therefore requires an ID or `requestId` that stays **stable across retries**. For existing documents, `@Version`/CAS protects concurrent updates on matching mapping paths; it does not change ID encoding rules. TTL allows documents to expire and the same ID to be reused afterward.
 
-## 11. SQL++ và chỉ mục cho tìm kiếm Unicode
+## 11. SQL++ and Indexes for Unicode Search
 
-Khi document key là UUID hoặc một token Base64url, API có thể không biết ID khi chỉ có tên/mã hiển thị. Hãy lưu thuộc tính tra cứu trong body rồi thiết kế index SQL++.
+When the document key is a UUID or a Base64url token, APIs may not know the ID when given only a display name or code. Store the lookup attribute in the body and design a SQL++ index.
 
-Giả sử ứng dụng cần tìm course theo mã đã chuẩn hóa NFC trong một tenant:
+Suppose the application needs to find a course by NFC-normalized code within a tenant:
 
 ```sql
--- Bucket learning, scope academy, collection courses là ví dụ.
+-- Bucket learning, scope academy, collection courses are examples.
 CREATE INDEX ix_course_tenant_normalized_code
 ON `learning`.`academy`.`courses`(
     tenantId, normalizedCourseCode
@@ -605,40 +605,40 @@ WHERE c.tenantId = $tenantId
   AND c.normalizedCourseCode = $normalizedCode;
 ```
 
-Giá trị `$normalizedCode` phải được tạo theo **cùng policy canonicalization** dùng khi ghi và bind qua API query, không nối chuỗi SQL++ bằng input của người dùng.
+`$normalizedCode` must be computed with the **same canonicalization policy** used on writes and bound through the query API, never concatenated into SQL++ strings from user input.
 
-SQL++ và chỉ mục phục vụ tìm kiếm, phân trang, sắp xếp. Chúng **không tự tạo ràng buộc unique theo mã nghiệp vụ**. Nếu phải bảo đảm một mã chỉ thuộc một course, cần mô hình ID/ghi có kiểm tra tồn tại hoặc một cơ chế giữ chỗ duy nhất được đồng bộ đúng.
+SQL++ and indexes serve search, pagination, and sorting. They **do not enforce business-code uniqueness**. If a code must belong to at most one course, you need an ID/write model with existence checks or a properly synchronized reservation mechanism.
 
-Tương tự, key có prefix `course::acme::` không tạo API KV để quét tất cả course theo prefix. Truy vấn SQL++ cần trường body/index tương ứng, và mức scan consistency phải được lựa chọn nếu yêu cầu nhìn thấy ngay dữ liệu vừa ghi. Khi đã biết chính xác ID, KV `findById` thường là con đường đọc gọn hơn.
+Likewise, a key prefixed with `course::acme::` does not create a KV API to scan all courses by prefix. SQL++ queries need matching body fields and indexes, and scan consistency must be chosen if just-written data must be visible immediately. When the exact ID is already known, KV `findById` is usually the cleaner read path.
 
-## 12. Thay đổi Unicode policy là thay hợp đồng ID
+## 12. Changing the Unicode Policy Changes the ID Contract
 
-Một hệ thống ban đầu có thể lưu trực tiếp:
+A system might initially store raw Unicode directly:
 
 ```text
 course::acme::café
 course::acme::cafe◌́
 ```
 
-Sau đó nhóm phát triển quyết định **chuẩn hóa NFC và dùng Base64url**. Nếu chỉ đổi factory, các document cũ vẫn tồn tại theo key cũ; `findById` theo key mới sẽ không tìm thấy chúng.
+Later the team decides to **NFC-normalize and use Base64url**. Changing only the factory leaves old documents under the old keys; `findById` using the new key will miss them.
 
-Một quá trình migration cần:
+A migration process requires:
 
-1. Kiểm kê dữ liệu theo policy cũ, đặc biệt những mã khác byte nhưng trở thành tương đương sau normalization.
-2. Quy định cách giải quyết hai document cũ có thể ánh xạ về **cùng key mới**; không tự ghi đè rồi mất dữ liệu.
-3. Chọn thời điểm hoặc cách phối hợp writer/reader để tránh lưu dữ liệu dưới hai policy song song.
-4. Tạo document key mới, di chuyển body và cập nhật các tham chiếu, cache, sự kiện, idempotency record.
-5. Đảm bảo TTL/tuổi thọ document và ngữ nghĩa CAS/transaction phù hợp khi chuyển dữ liệu.
-6. Xác minh đầy đủ các thao tác đọc mới trước khi xóa key cũ.
-7. Giữ test vectors của policy cũ và mới trong thời gian hỗ trợ tương thích.
+1. Inventorying existing data under the old policy, especially codes that differed in bytes but become equivalent after normalization.
+2. Defining how to resolve two old documents that map to **the same new key**; never silently overwrite and lose data.
+3. Choosing a cutover window or coordinating writers/readers to avoid writing data under two policies simultaneously.
+4. Writing documents under the new keys, migrating bodies, and updating references, caches, events, and idempotency records.
+5. Ensuring TTL/document lifetimes and CAS/transaction semantics are handled properly during migration.
+6. Verifying all new read paths before deleting old keys.
+7. Keeping test vectors for both old and new policies during any compatibility window.
 
-Nếu chỉ thay biểu diễn Unicode của một trường **hiển thị**, hãy giữ ID kỹ thuật ổn định và cập nhật body; không buộc đổi khóa mỗi lần tên học viên hoặc tên khóa học được sửa.
+If only the Unicode representation of a **display** field changes, keep the technical ID stable and update the body; never force key changes every time a learner name or course title is edited.
 
-## 13. Kiểm thử ranh giới byte và Unicode
+## 13. Testing Byte Boundaries and Unicode
 
-Nên có **unit test cho factory/encoding** và **integration test cho thao tác Spring Data/Couchbase**.
+Maintain **unit tests for the factory/encoding** and **integration tests for Spring Data/Couchbase operations**.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -695,57 +695,57 @@ class DocumentKeyUnicodeTest {
 }
 ```
 
-Các unit test trên kiểm tra logic ứng dụng. Integration test bổ sung nên xác minh rằng key được Spring Data/Couchbase chấp nhận ở ranh giới đúng, trả lỗi khi vượt giới hạn, và document đọc lại bằng `findById` đúng collection.
+These unit tests verify application logic. Additional integration tests should verify that Spring Data/Couchbase accepts keys right at the boundary, rejects keys past the limit, and reads documents back with `findById` from the right collection.
 
-### 13.1. Ma trận lỗi nên kiểm tra
+### 13.1. Error Matrix to Test
 
-| Đầu vào | Điều phải xác nhận |
+| Input | What to verify |
 | --- | --- |
-| 250 byte UTF-8 | Được chấp nhận theo giới hạn |
-| 251 byte UTF-8 | Bị từ chối trước khi lưu |
-| 125 ký tự `é` dựng sẵn | Tương ứng 250 byte nếu không có prefix |
-| 60 emoji `😀` sau `order::acme::` | Vượt giới hạn 250 byte |
-| NFC/NFD tương đương | Cùng key **nếu policy chọn NFC** |
-| Hai ID khác nhau sau canonicalization | Không vô tình trùng do bỏ dấu/lower-case |
-| Thành phần chứa `::` | Không gây va chạm key ghép |
-| Unicode lỗi/chuỗi surrogate không hợp lệ | Bị từ chối trong strict encoder |
-| Dữ liệu chứa ký tự điều khiển | Bị từ chối theo policy |
-| Base64url của dữ liệu rất dài | Kiểm tra kích thước **sau encoding** |
-| Prefix hoặc tenant tăng độ dài | Tính vào tổng byte budget |
-| Hai tenant cùng mã course | Hai key khác nhau |
-| Đổi policy đang chạy | Có migration và giải quyết trùng khóa |
+| 250 UTF-8 bytes | Accepted at the limit |
+| 251 UTF-8 bytes | Rejected before saving |
+| 125 precomposed `é` characters | Equals 250 bytes without prefix |
+| 60 `😀` emojis after `order::acme::` | Exceeds the 250-byte limit |
+| NFC/NFD equivalents | Same key **if policy chooses NFC** |
+| Two distinct IDs after canonicalization | Do not accidentally collide due to accent stripping / lowercasing |
+| Component containing `::` | Does not cause composite-key collision |
+| Malformed Unicode / unpaired surrogates | Rejected by strict encoder |
+| Input containing control characters | Rejected by policy |
+| Base64url of very long input | Size checked **after encoding** |
+| Longer prefix or tenant | Included in total byte budget |
+| Two tenants with the same course code | Two distinct keys |
+| Changing a live policy | Migration and duplicate-key resolution in place |
 
-## 14. Bài tập tình huống: mã khóa học đa ngôn ngữ
+## 14. Case Study Exercise: Multilingual Course Codes
 
-Một nền tảng học trực tuyến cho phép quản trị viên đặt mã khóa học chứa tiếng Việt và emoji. Các tenant dùng chung collection `courses`. API tạo và tra cứu course theo `tenantId + courseCode`. Một course có thể đổi **tên hiển thị**, nhưng `courseCode` được quy định bất biến.
+An online learning platform lets administrators define course codes containing Vietnamese characters and emojis. Tenants share the `courses` collection. APIs create and look up courses by `tenantId + courseCode`. A course can change its **display name**, whereas `courseCode` is defined as immutable.
 
-Yêu cầu:
+Tasks:
 
-1. Thiết kế key có namespace tenant.
-2. Chỉ ra vì sao kiểm tra `courseCode.length() <= 200` chưa đủ.
-3. Quy định chính sách khi courseCode ở dạng NFC hoặc NFD.
-4. Đề xuất cách tránh va chạm nếu courseCode chứa delimiter.
-5. Nêu thao tác ghi phù hợp khi hai request cùng tạo một course và cách xử lý khi code vượt 250 byte sau encoding.
+1. Design a key with a tenant namespace.
+2. Explain why checking `courseCode.length() <= 200` is insufficient.
+3. Define the policy when `courseCode` arrives in NFC or NFD form.
+4. Propose how to prevent collisions if `courseCode` contains the delimiter.
+5. Specify the right write operation when two requests create the same course concurrently and how to handle codes exceeding 250 bytes after encoding.
 
-**Gợi ý giải pháp:** dùng `CourseDocumentKeys.byCode(tenantId, courseCode)` với policy NFC, Base64url của UTF-8 và kiểm tra tổng độ dài. Nếu ID cuối quá dài, từ chối mã hoặc chuyển thiết kế sang surrogate ID và truy vấn bằng `normalizedCourseCode`. Dùng `insert-if-absent` để ngăn hai creator ghi đè; nếu có retry, phải nhận diện đúng yêu cầu đã xử lý. Tên hiển thị nằm trong body và thay đổi không làm đổi ID.
+**Suggested solution:** use `CourseDocumentKeys.byCode(tenantId, courseCode)` with an NFC policy, URL-safe Base64 of UTF-8, and a total length check. If the final ID is too long, reject the code or switch the design to a surrogate ID and query by `normalizedCourseCode`. Use `insert-if-absent` to prevent two creators from overwriting each other; for retries, recognize the already-processed request reliably. Display name resides in the body, so updating it does not change the ID.
 
-## 15. Checklist đưa vào production
+## 15. Production Readiness Checklist
 
-1. Document ID được kiểm tra **theo UTF-8 byte**, không dùng riêng `String.length()`?
-2. Tính đủ prefix, tenant, delimiter, suffix và **phần đã encoding** trước khi so với 250 byte?
-3. Unicode policy (giữ nguyên, NFC, NFD hoặc khác) đã được quyết định **theo ý nghĩa nghiệp vụ**?
-4. Policy được dùng chung cho create, read, update, delete, job và các service tích hợp?
-5. Có kiểm soát đầu vào không hợp lệ, surrogate lỗi, ký tự điều khiển hoặc delimiter nhập nhằng?
-6. Không xóa dấu, cắt key hay lower-case tùy tiện làm mất tính duy nhất?
-7. Có giới hạn kích thước đầu vào sớm để tránh chi phí xử lý dữ liệu quá dài?
-8. Nếu dùng Base64url, có hiểu đây không phải mã hóa bảo mật và có tính chi phí tăng byte?
-9. Không đưa PII/bí mật hoặc trường dễ thay đổi vào key nếu có giải pháp định danh ổn định khác?
-10. `@Id` và mọi key factory tạo đúng một hợp đồng; nếu dùng `@GeneratedValue` đã kiểm chứng kết quả và byte limit?
-11. Repository/`CouchbaseTemplate`/SDK KV trỏ đúng collection?
-12. Create có điều kiện tồn tại, update có CAS/`@Version` khi cần, retry có idempotency rõ ràng?
-13. Nhu cầu tìm kiếm theo chuỗi Unicode có trường body và SQL++ index đúng với canonicalization?
-14. Có test NFC/NFD, emoji, 250/251 byte, delimiter và policy migration?
+1. Are document IDs checked in **UTF-8 bytes**, never solely with `String.length()`?
+2. Are prefixes, tenant, delimiters, suffixes, and **encoded segments** all included before comparing against 250 bytes?
+3. Is the Unicode policy (preserve as-is, NFC, NFD, or other) decided **based on business semantics**?
+4. Is that policy shared across create, read, update, delete, background jobs, and integrated services?
+5. Do you reject invalid inputs, malformed surrogates, control characters, and ambiguous delimiters?
+6. Do you avoid arbitrarily stripping accents, truncating keys, or lowercasing where uniqueness could be lost?
+7. Are input sizes bounded early to avoid wasting work on overly long inputs?
+8. If using Base64url, is it clear that it is not security encryption and that byte expansion is accounted for?
+9. Do you keep PII/secrets and mutable fields out of keys whenever a stable identifier option exists?
+10. Do `@Id` and all key factories enforce a single contract; if using `@GeneratedValue`, have output and byte limits been verified?
+11. Do repositories, `CouchbaseTemplate`, and KV SDK calls point to the exact same collection?
+12. Do creates enforce existence checks, updates use CAS/`@Version` when needed, and retries handle idempotency explicitly?
+13. Do Unicode search needs have body fields and SQL++ indexes aligned with canonicalization?
+14. Are there tests for NFC/NFD, emojis, 250/251 bytes, delimiters, and policy migration?
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Couchbase, giới hạn document key **250 byte UTF-8** khiến việc thiết kế khóa Unicode cần chính xác ở cấp biểu diễn byte. `String.length()` của Java, số code point và số ký tự người dùng nhìn thấy không thể thay cho phép đo UTF-8. Hãy chọn policy Unicode rõ ràng, chuẩn hóa hoặc encode theo hợp đồng không nhập nhằng, kiểm tra **toàn bộ ID sau khi ghép**, và giữ định danh bất biến xuyên suốt vòng đời document. Sau đó mới kết hợp `@Id`, repository/`CouchbaseTemplate`, KV insert, CAS, TTL và SQL++/index để bảo đảm hệ thống truy cập dữ liệu đúng, nhất quán và có thể vận hành lâu dài.
+In Spring Data Couchbase, the **250-byte UTF-8** document key limit makes byte-accurate Unicode key design essential. Java's `String.length()`, code point counts, and visible character counts cannot substitute for UTF-8 byte measurement. Choose an explicit Unicode policy, normalize or encode under an unambiguous contract, validate **the entire assembled ID**, and keep identity immutable throughout the document lifecycle. Then combine `@Id`, repositories/`CouchbaseTemplate`, KV `insert`, CAS, TTL, and SQL++/indexes to ensure accurate, consistent, and long-term operable data access.

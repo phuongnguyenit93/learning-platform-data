@@ -1,14 +1,14 @@
-# Phương án khi kho vector, reranker hoặc mô hình sinh mất kết nối
+# Handling Vector Store, Reranker, or Generation Model Outages
 
-Một hệ thống Retrieval-Augmented Generation (RAG) phụ thuộc vào nhiều dịch vụ có vòng đời và đặc tính lỗi khác nhau. Kho vector có thể ngừng nhận truy vấn, reranker có thể quá tải hoặc mô hình sinh có thể trả timeout, rate limit hay lỗi từ nhà cung cấp. Nếu mọi lỗi đều được xử lý bằng cách retry liên tục, toàn bộ pipeline có thể chậm, cạn connection pool và làm sự cố lan sang các thành phần vốn vẫn khỏe mạnh.
+A Retrieval-Augmented Generation (RAG) system depends on multiple services with different lifecycles and failure modes. The vector store may stop accepting queries, the reranker may overload, or the generation model may return timeouts, rate limits, or provider errors. If every failure is handled with continuous retries, the entire pipeline can slow down, exhaust connection pools, and cascade the incident to otherwise healthy components.
 
-Vận hành SPRING_AI_RAG cần xác định trước hệ thống sẽ phản ứng thế nào khi từng dependency mất kết nối: khi nào retry, khi nào mở circuit breaker, khi nào chuyển sang đường dự phòng, khi nào trả lời thiếu bằng chứng và khi nào từ chối phục vụ tạm thời. Mỗi chế độ suy giảm phải giữ nguyên ACL, nguồn dẫn, quy tắc grounded answer và giới hạn dữ liệu. Một câu trả lời được tạo ra trong lúc dependency lỗi vẫn phải đáp ứng cùng tiêu chuẩn kiểm chứng như câu trả lời bình thường.
+Operating SPRING_AI_RAG requires defining in advance how the system responds when each dependency loses connectivity: when to retry, when to open a circuit breaker, when to switch to a fallback path, when to return an insufficient-evidence response, and when to temporarily refuse service. Every degraded mode must preserve ACLs, source citations, grounded-answer rules, and data boundaries. An answer produced during a dependency outage must still meet the same verification standards as a normal answer.
 
-Bài học này xây dựng runbook cho ba điểm lỗi chính: vector store, reranker và mô hình sinh. Nội dung bao gồm phân loại lỗi, timeout, retry có giới hạn, exponential backoff, circuit breaker, bulkhead, fallback, health/readiness, theo dõi vận hành, phục hồi và fault-injection testing. Các ví dụ Spring AI, Spring Boot, Spring Cloud CircuitBreaker và Resilience4j là mẫu cấu hình để điều chỉnh theo provider, vector database và phiên bản thư viện đang triển khai.
+This lesson builds a runbook for three primary failure points: the vector store, the reranker, and the generation model. It covers error classification, timeouts, bounded retries, exponential backoff, circuit breakers, bulkheads, fallbacks, health/readiness, operational observability, recovery, and fault-injection testing. The Spring AI, Spring Boot, Spring Cloud CircuitBreaker, and Resilience4j examples serve as configuration templates to adapt to your deployed providers, vector database, and library versions.
 
-## 1. Phân biệt ba miền lỗi trong pipeline RAG
+## 1. Distinguishing Three Failure Domains in a RAG Pipeline
 
-Một request RAG thường đi qua ba dependency quan trọng:
+A RAG request typically passes through three critical dependencies:
 
 ```mermaid
 flowchart LR
@@ -21,175 +21,175 @@ flowchart LR
     G --> H[Validated answer and citations]
 ```
 
-Mỗi dependency có tác động khác nhau đến chất lượng và khả năng phục vụ.
+Each dependency has a different impact on quality and availability.
 
-| Dependency | Vai trò | Khi mất kết nối | Rủi ro chính |
+| Dependency | Role | When disconnected | Primary risk |
 |---|---|---|---|
-| Vector store | Tìm chunk và metadata theo truy vấn | Không có evidence mới từ kho vector | Model có thể trả lời không có căn cứ nếu pipeline vẫn gọi generation |
-| Reranker | Xếp hạng lại candidate theo mức phù hợp | Không xác định được thứ tự tối ưu sau retrieval | Candidate nhiễu có thể lọt vào context hoặc context bị giảm chất lượng |
-| Generation model | Tổng hợp evidence thành câu trả lời | Không tạo được câu trả lời mới | Retry quá mức làm tăng độ trễ, chi phí hoặc trùng nội dung stream |
+| Vector store | Find chunks and metadata for a query | No fresh evidence from the vector store | Model may answer without grounding if the pipeline still calls generation |
+| Reranker | Re-rank candidates by relevance | Optimal post-retrieval ordering cannot be determined | Noisy candidates may enter context or context quality drops |
+| Generation model | Synthesize evidence into an answer | Unable to generate new answers | Excessive retries increase latency, cost, or duplicate streamed content |
 
-Một dependency bị lỗi không có nghĩa toàn bộ ứng dụng phải dừng. Tuy nhiên, chế độ suy giảm chỉ được bật nếu có đường thay thế vẫn đáp ứng các yêu cầu bắt buộc. Ví dụ, vector store lỗi có thể chuyển sang một lexical index độc lập có cùng ACL; nhưng nếu không còn nguồn evidence đáng tin cậy, hệ thống phải abstain thay vì yêu cầu mô hình trả lời từ kiến thức nội bộ của nó.
+A failing dependency does not mean the entire application must halt. However, degraded mode may only be enabled if an alternative path still satisfies mandatory requirements. For example, a failing vector store can fail over to an independent lexical index enforcing the same ACLs; however, if no trustworthy evidence source remains, the system must abstain rather than asking the model to answer from its internal knowledge.
 
-### 1.1. Dependency outage khác với dữ liệu rỗng
+### 1.1. A Dependency Outage Differs from Empty Results
 
-Phải phân biệt:
+Distinguish between:
 
-- **Empty result:** truy vấn hoàn tất bình thường nhưng không có document phù hợp.
-- **Timeout:** dependency không trả lời trong deadline.
-- **Connection failure:** DNS, TCP, TLS, connection pool hoặc endpoint không thể kết nối.
-- **Rate limit / quota:** provider từ chối vì vượt giới hạn tốc độ hoặc hạn mức.
-- **Server error:** dependency trả 5xx hoặc lỗi nội bộ tạm thời.
-- **Configuration/authentication error:** credential sai, quyền thiếu, endpoint sai hoặc schema không tương thích.
-- **Data/index error:** collection không tồn tại, index chưa sẵn sàng, embedding dimension không khớp hoặc dữ liệu hỏng.
+- **Empty result:** the query completed normally, but no matching document exists.
+- **Timeout:** the dependency did not respond within the deadline.
+- **Connection failure:** DNS, TCP, TLS, connection pool, or endpoint cannot connect.
+- **Rate limit / quota:** the provider rejected the call due to exceeding rate or quota limits.
+- **Server error:** the dependency returned 5xx or a transient internal error.
+- **Configuration/authentication error:** wrong credentials, missing permissions, wrong endpoint, or incompatible schema.
+- **Data/index error:** collection does not exist, index is not ready, embedding dimensions mismatch, or data is corrupted.
 
-Empty result là outcome nghiệp vụ. Timeout và connection failure là lỗi hạ tầng. Không bắt exception rồi chuyển thành `List.of()` vì dashboard sẽ báo “không có dữ liệu” trong khi vector store thực tế đang mất kết nối.
+An empty result is a business outcome. Timeouts and connection failures are infrastructure failures. Never catch an exception and convert it into `List.of()`, because dashboards will report "no data" while the vector store is actually unreachable.
 
-### 1.2. Phân biệt lỗi tạm thời và lỗi không thể tự hết
+### 1.2. Distinguishing Transient Errors from Non-Self-Healing Errors
 
-| Loại lỗi | Ví dụ | Hành động thường phù hợp |
+| Error type | Examples | Usually appropriate action |
 |---|---|---|
-| Tạm thời | Connection reset, timeout ngắn, 502/503, 429 có `Retry-After` | Retry có giới hạn, backoff, circuit breaker |
-| Có thể tự hết nhưng cần chờ | Provider đang quá tải, quota theo cửa sổ thời gian | Tôn trọng `Retry-After`, rate limiter, queue hoặc fallback |
-| Lỗi cấu hình | API key sai, endpoint sai, TLS certificate hết hạn | Dừng retry nhanh, cảnh báo và sửa cấu hình |
-| Lỗi request | Query không hợp lệ, schema sai, payload quá lớn | Không retry nguyên request; sửa input hoặc contract |
-| Lỗi dữ liệu | Vector dimension không khớp, collection sai | Cách ly request/record, điều tra index và mapping |
-| Empty result | Không có chunk phù hợp | Xử lý theo policy thiếu bằng chứng, không mở circuit breaker |
+| Transient | Connection reset, brief timeout, 502/503, 429 with `Retry-After` | Bounded retry, backoff, circuit breaker |
+| Self-healing with wait | Provider overloaded, time-window quota | Honor `Retry-After`, rate limiter, queue, or fallback |
+| Configuration error | Wrong API key, wrong endpoint, expired TLS certificate | Stop retrying fast, alert, and fix configuration |
+| Request error | Invalid query, bad schema, payload too large | Do not retry the same request; fix input or contract |
+| Data error | Vector dimension mismatch, wrong collection | Quarantine request/record, investigate index and mapping |
+| Empty result | No matching chunks | Handle per insufficient-evidence policy; do not open circuit breaker |
 
-Circuit breaker chỉ nên tính các lỗi phản ánh dependency không khỏe. Một truy vấn hợp lệ trả về rỗng không phải failure. Lỗi authorization hoặc validation cũng không nên làm breaker mở nếu chúng không phản ánh sức khỏe của dependency.
+Circuit breakers should only count failures reflecting an unhealthy dependency. A valid query returning empty results is not a failure. Authorization or validation errors also should not trip a breaker if they do not reflect dependency health.
 
-## 2. Đặt mục tiêu phục vụ và ngân sách thời gian
+## 2. Setting Serving Goals and Time Budgets
 
-Trước khi chọn timeout hay số lần retry, hãy xác định thời gian tối đa mà một request được phép sử dụng. Nếu mỗi dependency tự retry mà không biết deadline toàn request, tổng thời gian có thể vượt xa thời gian người dùng chờ.
+Before choosing timeouts or retry counts, define the maximum time a single request is allowed to spend. If each dependency retries independently without knowing the overall request deadline, total duration can far exceed what the user will wait.
 
-Ví dụ ngân sách cho một request đồng bộ:
+Example budget for a synchronous request:
 
-| Stage | Ngân sách minh họa |
+| Stage | Illustrative budget |
 |---|---:|
-| Query preparation và policy | 150 ms |
+| Query preparation and policy | 150 ms |
 | Vector retrieval | 800 ms |
 | Reranking | 500 ms |
-| Context assembly và validation | 250 ms |
-| Generation | 5.000 ms |
-| Response validation và serialize | 300 ms |
-| Dự phòng network/queue | 1.000 ms |
-| Tổng mục tiêu | 8.000 ms |
+| Context assembly and validation | 250 ms |
+| Generation | 5,000 ms |
+| Response validation and serialization | 300 ms |
+| Network/queue reserve | 1,000 ms |
+| Total target | 8,000 ms |
 
-Đây là ví dụ để minh họa cách chia budget, không phải giá trị mặc định cho mọi provider. Hãy đo p50, p95, p99 theo workload thực tế rồi đặt deadline phù hợp với SLO sản phẩm.
+These are illustrative budget allocations, not universal defaults for every provider. Measure p50, p95, and p99 on real workloads and set deadlines aligned with product SLOs.
 
-### 2.1. Timeout phải nằm trong deadline tổng
+### 2.1. Timeouts Must Fit Within the Overall Deadline
 
-Một request có deadline 8 giây không thể dành 8 giây cho vector search rồi tiếp tục chờ model. Mỗi stage cần timeout nhỏ hơn phần ngân sách còn lại. Khi retry, phải tính cả thời gian chờ backoff và các lần gọi trước.
+A request with an 8-second deadline cannot spend 8 seconds on vector search and then keep waiting on the model. Each stage needs a timeout smaller than the remaining budget. When retrying, include backoff wait times and prior attempts.
 
-Nếu request còn 1 giây mà generation cần tối thiểu 4 giây, không nên bắt đầu generation. Hãy trả fallback đã được định nghĩa hoặc trạng thái tạm thời không thể phục vụ.
+If a request has 1 second remaining while generation requires at least 4 seconds, do not start generation. Return the defined fallback or a temporarily unavailable status.
 
-### 2.2. Phân biệt connect timeout, read timeout và overall timeout
+### 2.2. Distinguishing Connect Timeout, Read Timeout, and Overall Timeout
 
-- **Connect timeout:** giới hạn thời gian thiết lập kết nối TCP/TLS.
-- **Read/response timeout:** giới hạn thời gian chờ dữ liệu từ dependency sau khi kết nối.
-- **Overall operation timeout:** giới hạn tổng thời gian của một lần gọi, bao gồm các bước bên trong client.
-- **Request deadline:** giới hạn tổng thời gian từ lúc nhận request đến khi hoàn tất response.
+- **Connect timeout:** bounds the time to establish a TCP/TLS connection.
+- **Read/response timeout:** bounds the time waiting for data from the dependency after connecting.
+- **Overall operation timeout:** bounds total duration of one invocation, including internal client steps.
+- **Request deadline:** bounds total elapsed time from receiving the request to completing the response.
 
-Chỉ cấu hình read timeout mà không giới hạn connect hoặc tổng request có thể khiến thread bị giữ quá lâu. Với streaming, cần thêm idle timeout và quy tắc xử lý khi stream ngừng phát dữ liệu.
+Configuring only a read timeout without bounding connect or total request time can hold threads indefinitely. For streaming, add an idle timeout and rules for handling a stalled stream.
 
-### 2.3. SLO cần đo cả khả năng phục vụ và chất lượng
+### 2.3. SLOs Must Measure Both Availability and Quality
 
-Một request trả HTTP 200 nhưng tạo câu trả lời không có evidence không nên được tính là thành công đầy đủ. Có thể tách các chỉ số:
+A request returning HTTP 200 with an ungrounded answer should not count as a full success. Separate these metrics:
 
-- Availability: request được xử lý trong deadline.
-- Dependency availability: vector store, reranker và model có đáp ứng không.
-- Grounded-answer rate: câu trả lời có đủ bằng chứng hỗ trợ.
-- Valid citation rate: citation trỏ đúng evidence của request.
-- Degraded-response rate: request phải dùng fallback.
-- Abstention rate: request trả trạng thái thiếu bằng chứng hoặc tạm thời không thể phục vụ.
-- Cost per successful answer: chi phí của request hoàn tất với chất lượng đạt yêu cầu.
+- Availability: requests completed within deadline.
+- Dependency availability: whether the vector store, reranker, and model respond.
+- Grounded-answer rate: answers backed by sufficient supporting evidence.
+- Valid citation rate: citations pointing accurately to the request's evidence.
+- Degraded-response rate: requests served via fallback.
+- Abstention rate: requests returning insufficient evidence or temporarily unavailable.
+- Cost per successful answer: cost of requests completed at acceptable quality.
 
-Không tăng availability bằng cách biến mọi lỗi thành câu trả lời tự tin. Trạng thái suy giảm phải được ghi nhận rõ để người dùng và vận hành hiểu giới hạn của response.
+Do not inflate availability by turning every failure into a confident answer. Degraded states must be explicitly recorded so users and operators understand response limitations.
 
-## 3. Các nguyên tắc chịu lỗi
+## 3. Resilience Principles
 
-Một cấu hình vận hành tốt thường kết hợp nhiều cơ chế. Mỗi cơ chế giải quyết một vấn đề riêng:
+A well-operated configuration combines multiple mechanisms, each solving a distinct problem:
 
-| Cơ chế | Mục đích | Điều cần tránh |
+| Mechanism | Purpose | What to avoid |
 |---|---|---|
-| Timeout | Không để request chờ vô hạn | Timeout lớn hơn deadline tổng |
-| Retry | Thử lại lỗi tạm thời | Retry lỗi cấu hình hoặc retry vô hạn |
-| Exponential backoff + jitter | Giãn khoảng cách giữa các lần thử | Nhiều instance retry cùng thời điểm |
-| Circuit breaker | Ngừng gọi dependency đang lỗi | Mở breaker vì empty result hoặc lỗi người dùng |
-| Bulkhead | Giới hạn tài nguyên dành cho từng dependency | Một provider chậm chiếm hết thread/connection |
-| Rate limiter | Giữ request trong quota provider | Dồn request bị từ chối vào retry storm |
-| Fallback | Dùng đường thay thế đã kiểm chứng | Bỏ ACL hoặc bỏ grounded-answer policy |
-| Cache | Giảm phụ thuộc vào dependency khi phù hợp | Dùng evidence cũ mà không kiểm tra quyền/version |
-| Queue | Tách công việc không cần trả lời ngay | Đánh dấu công việc hoàn tất trước khi ghi bền vững |
+| Timeout | Prevent requests from waiting forever | Timeouts larger than the overall deadline |
+| Retry | Reattempt transient failures | Retrying config errors or retrying infinitely |
+| Exponential backoff + jitter | Space out retry attempts | Multiple instances retrying in lockstep |
+| Circuit breaker | Stop calling a failing dependency | Tripping on empty results or user errors |
+| Bulkhead | Isolate resources per dependency | One slow provider exhausting all threads/connections |
+| Rate limiter | Keep requests within provider quota | Funneling rejected requests into a retry storm |
+| Fallback | Switch to a verified alternative path | Dropping ACLs or grounded-answer policies |
+| Cache | Reduce dependency reliance when appropriate | Serving stale evidence without checking permissions/version |
+| Queue | Decouple work not needing immediate answers | Marking work complete before durable persistence |
 
-Không nhất thiết mọi dependency đều cần cùng một cấu hình. Vector store có thể cần timeout ngắn và retry một lần; generation model có thể cần timeout dài hơn, quota riêng và failover sang provider thứ hai; reranker có thể cho phép bỏ qua trong chế độ suy giảm.
+Not every dependency needs identical settings. The vector store might use a short timeout and one retry; the generation model might need a longer timeout, separate quota, and failover to a secondary provider; the reranker might allow bypassing in degraded mode.
 
-## 4. Retry có giới hạn và exponential backoff
+## 4. Bounded Retries and Exponential Backoff
 
-Retry phù hợp khi lỗi có khả năng tự hết và thao tác có thể thực hiện lại an toàn. Ví dụ, vector similarity search và rerank thường là thao tác đọc không làm thay đổi dữ liệu. Tuy nhiên, gọi model sinh có thể phát sinh chi phí mỗi lần, và một request streaming có thể đã gửi một phần nội dung cho người dùng trước khi lỗi.
+Retries are appropriate when failures are likely transient and the operation can be re-executed safely. For example, vector similarity search and reranking are typically non-mutating reads. However, calling a generation model can incur cost per attempt, and a streaming request may have already sent partial content to the user before failing.
 
-### 4.1. Chỉ retry loại lỗi được chọn
+### 4.1. Retry Only Selected Error Types
 
-| Lỗi | Retry? | Lý do |
+| Error | Retry? | Rationale |
 |---|---|---|
-| Connection reset trước khi nhận response | Có, giới hạn | Lỗi mạng tạm thời |
-| Timeout trước khi có kết quả | Có thể, nếu còn deadline | Phải giới hạn tổng attempts và tránh trùng tác vụ |
-| HTTP 429 | Theo `Retry-After`/quota policy | Retry ngay có thể làm quá tải thêm |
-| HTTP 502/503/504 | Thường có, giới hạn | Có thể là lỗi gateway hoặc dịch vụ tạm thời |
-| HTTP 400/401/403 | Không | Input hoặc quyền/cấu hình cần sửa |
-| HTTP 404 collection/model | Không retry liên tục | Sai endpoint hoặc tài nguyên chưa được provision |
-| Vector result rỗng | Không | Đây là kết quả nghiệp vụ hợp lệ |
-| Reranker trả danh sách rỗng hợp lệ | Không | Không phải lỗi kết nối |
-| Model refusal/content filter | Không retry để né refusal | Phải tôn trọng policy của provider |
+| Connection reset before receiving response | Yes, bounded | Transient network error |
+| Timeout before receiving result | Possibly, if deadline remains | Must cap total attempts and avoid duplicate work |
+| HTTP 429 | Per `Retry-After`/quota policy | Immediate retry worsens overload |
+| HTTP 502/503/504 | Usually yes, bounded | Often transient gateway or service error |
+| HTTP 400/401/403 | No | Input, permissions, or configuration must be fixed |
+| HTTP 404 collection/model | Do not retry continuously | Wrong endpoint or unprovisioned resource |
+| Empty vector result | No | Valid business outcome |
+| Reranker returns valid empty list | No | Not a connectivity failure |
+| Model refusal/content filter | Do not retry to evade refusal | Must respect provider policy |
 
-Các status code không phải lúc nào cũng đủ để phân loại. Provider có thể trả lỗi quota bằng 429 hoặc một mã riêng. Hãy đọc error code và header theo tài liệu của provider, sau đó ánh xạ về nhóm lỗi nội bộ.
+HTTP status codes alone are not always sufficient for classification. Providers may signal quota exhaustion with 429 or a custom code. Consult the provider's documentation for error codes and headers, then map them to internal error classes.
 
-### 4.2. Exponential backoff
+### 4.2. Exponential Backoff
 
-Backoff tăng thời gian chờ sau mỗi lần thất bại. Một công thức đơn giản:
+Backoff increases wait time after each failure. A simple formula:
 
 \[
 delay_n = \min(delay_{max}, delay_{initial} \times multiplier^{n-1})
 \]
 
-Ví dụ `initial=200 ms`, `multiplier=2`, `max=1.5 s`:
+Example with `initial=200 ms`, `multiplier=2`, `max=1.5 s`:
 
-| Lần chờ | Khoảng chờ chưa có jitter |
+| Wait turn | Wait duration before jitter |
 |---|---:|
-| Trước attempt 2 | 200 ms |
-| Trước attempt 3 | 400 ms |
-| Trước attempt 4 | 800 ms |
-| Các lần tiếp theo | Tối đa 1.500 ms |
+| Before attempt 2 | 200 ms |
+| Before attempt 3 | 400 ms |
+| Before attempt 4 | 800 ms |
+| Subsequent waits | Up to 1,500 ms |
 
-Jitter thêm một độ ngẫu nhiên để các instance không cùng retry đúng một thời điểm. Với HTTP 429, nếu provider trả `Retry-After`, phải xem header đó là tín hiệu điều phối chính, đồng thời vẫn tuân thủ deadline của request.
+Jitter adds randomness so instances do not retry at the exact same instant. For HTTP 429, if the provider returns `Retry-After`, treat that header as the primary pacing signal while still honoring the request deadline.
 
-### 4.3. Tránh retry lồng nhau
+### 4.3. Avoiding Nested Retries
 
-Một request có thể bị retry ở nhiều tầng:
+A request can be retried across multiple layers:
 
-- SDK của provider.
+- Provider SDK.
 - Spring AI model integration.
-- Spring Cloud CircuitBreaker hoặc Resilience4j.
+- Spring Cloud CircuitBreaker or Resilience4j.
 - HTTP client.
 - Application service.
-- API gateway hoặc job runner.
+- API gateway or job runner.
 
-Nếu mỗi tầng cho phép ba attempts, số lần gọi thực tế có thể tăng theo tích của các tầng. Cần lập bảng retry ownership cho từng dependency và chỉ định một tầng chịu trách nhiệm chính. Ghi nhận số attempt thực tế, không chỉ cấu hình ở application layer.
+If every layer allows three attempts, actual call count can multiply across layers. Create a retry ownership table per dependency and assign one primary layer. Record actual attempt counts, not just application-layer config.
 
-### 4.4. Spring AI retry phụ thuộc model integration
+### 4.4. Spring AI Retries Depend on the Model Integration
 
-Spring AI 2.1.0 hỗ trợ retry cho một số model integration; mỗi integration có thể dùng `RetryTemplate` của Spring AI hoặc cơ chế retry của provider SDK. Vì vậy, không được giả định `spring.ai.retry.*` điều khiển tất cả provider.
+Spring AI 2.1.0 supports retries for several model integrations; each integration may use Spring AI's `RetryTemplate` or the provider SDK's retry mechanism. Therefore, never assume `spring.ai.retry.*` governs every provider.
 
-Trước khi đổi cấu hình, hãy kiểm tra trang retry của đúng model integration đang dùng và xác nhận:
+Before changing settings, check the retry documentation for your exact model integration and confirm:
 
-- Ai sở hữu retry: Spring AI hay SDK.
-- Loại exception nào được retry.
-- Số attempts bao gồm lần gọi đầu hay chỉ lần retry.
-- Provider có tự xử lý 429 và `Retry-After` không.
-- Streaming có cùng chính sách retry với non-streaming không.
-- Retry có làm vượt request deadline hoặc nhân đôi chi phí không.
+- Who owns retries: Spring AI or the SDK.
+- Which exception types are retried.
+- Whether attempt count includes the initial call or only retries.
+- Whether the provider handles 429 and `Retry-After` internally.
+- Whether streaming shares the same retry policy as non-streaming.
+- Whether retries breach request deadlines or double costs.
 
-Ví dụ cấu hình ngắn hơn cho những integration thực sự sử dụng `spring.ai.retry`:
+A shorter example configuration for integrations that actually use `spring.ai.retry`:
 
 ```yaml
 spring:
@@ -202,92 +202,92 @@ spring:
         max-interval: 1500ms
 ```
 
-Đây là cấu hình minh họa. Hãy kiểm tra tên property và semantics trong tài liệu của provider cụ thể; property này không thay thế cấu hình retry của các SDK tự quản lý retry.
+This is an illustrative configuration. Verify property names and semantics in your specific provider's documentation; this property does not override retry settings in SDKs that manage retries themselves.
 
-Trong tài liệu retry Spring AI 2.1.0, `spring.ai.retry.max-attempts` được mô tả là số lần retry sau lần gọi đầu; giá trị mặc định 10 có thể dẫn đến tối đa 11 lần gọi. Tên property dễ khiến người đọc hiểu nhầm là tổng số attempts. Vì vậy, khi đặt giá trị nhỏ như ví dụ trên, hãy tính tổng số lần gọi theo semantics của integration đang dùng và kiểm tra số attempt thực tế trong trace. Tài liệu cũng nêu OpenAI sử dụng retry của Java SDK với property riêng, còn Anthropic dùng retry của SDK; các provider khác có thể có cơ chế khác.
+In Spring AI 2.1.0 retry documentation, `spring.ai.retry.max-attempts` is described as the number of retries after the initial call; the default value of 10 can result in up to 11 total calls. The property name can easily mislead readers into assuming total attempts. Therefore, when setting a small value like the example above, calculate total calls according to your integration's semantics and verify actual attempt counts in traces. Documentation also notes that OpenAI uses the Java SDK's retry with its own properties and Anthropic uses SDK retries; other providers may differ.
 
-### 4.5. Cẩn trọng khi retry generation
+### 4.5. Caution When Retrying Generation
 
-Generation có thể tiêu thụ token và chi phí ở mỗi attempt. Nếu provider đã xử lý request nhưng response bị mất trên đường về, retry có thể tạo một generation thứ hai. Với stream đã phát một phần nội dung, không tự động khởi động lại rồi nối output mới vào output cũ vì người dùng có thể nhận nội dung lặp hoặc mâu thuẫn.
+Generation can consume tokens and incur charges on every attempt. If the provider processed a request but the response dropped in transit, retrying can trigger a second generation. For streams that have already emitted partial content, never automatically restart and append new output onto old output, as users may receive duplicated or contradictory text.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Chỉ retry generation khi chưa phát nội dung ra client hoặc protocol có cơ chế resume/idempotency đã được xác minh.
-- Giới hạn số lần thử và tổng token/cost budget.
-- Giữ nguyên evidence snapshot và prompt version trong một lần retry.
-- Không retry refusal hoặc content-filter result để tìm model dễ dãi hơn.
-- Nếu failover sang model khác, chạy lại schema validation, citation validation và guardrails.
-- Ghi nhận model/provider cuối cùng đã tạo response.
+- Only retry generation when no content has been flushed to the client yet or the protocol provides a verified resume/idempotency mechanism.
+- Cap attempt counts and total token/cost budgets.
+- Keep the evidence snapshot and prompt version constant across retry attempts.
+- Never retry refusals or content-filter responses hoping for a more permissive outcome.
+- If failing over to another model, re-run schema validation, citation validation, and guardrails.
+- Record the final model/provider that produced the response.
 
-## 5. Circuit breaker để ngăn lỗi lan rộng
+## 5. Circuit Breakers to Prevent Cascading Failures
 
-Circuit breaker theo dõi kết quả gọi dependency và có ba trạng thái phổ biến:
+A circuit breaker tracks dependency call outcomes and has three standard states:
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 |---|---|
-| `CLOSED` | Cho phép request đi qua; ghi nhận thành công và thất bại. |
-| `OPEN` | Tạm chặn request; trả fallback hoặc lỗi có kiểm soát. |
-| `HALF_OPEN` | Cho một số probe giới hạn thử lại dependency. |
+| `CLOSED` | Allows requests through; records successes and failures. |
+| `OPEN` | Temporarily blocks requests; returns fallback or controlled error. |
+| `HALF_OPEN` | Allows a limited number of probes to retest the dependency. |
 
-Khi tỷ lệ lỗi hoặc slow call vượt ngưỡng trên cửa sổ quan sát và đủ số mẫu tối thiểu, breaker chuyển sang OPEN. Sau thời gian chờ, nó chuyển HALF_OPEN để kiểm tra khả năng phục hồi. Nếu probe thành công đủ điều kiện, breaker đóng lại; nếu thất bại, breaker mở lại.
+When failure rate or slow-call rate exceeds thresholds over an observation window with enough minimum samples, the breaker transitions to OPEN. After a wait duration, it moves to HALF_OPEN to probe recovery. If enough probes succeed, the breaker closes; if they fail, it reopens.
 
-### 5.1. Mỗi dependency có breaker riêng
+### 5.1. Dedicated Breaker per Dependency
 
-Không dùng một breaker chung cho cả pipeline. Nên tách ít nhất:
+Do not share a single breaker across the entire pipeline. Separate at least:
 
-- `vectorStore`: truy vấn vector database.
-- `reranker`: gọi dịch vụ hoặc model rerank.
-- `generationPrimary`: model sinh chính.
-- `generationSecondary`: model dự phòng nếu có.
-- `embeddingProvider`: embedding cho ingestion hoặc query nếu nằm ngoài dependency vector store.
+- `vectorStore`: vector database queries.
+- `reranker`: rerank service or model calls.
+- `generationPrimary`: primary generation model.
+- `generationSecondary`: backup model if configured.
+- `embeddingProvider`: ingestion or query embeddings if separate from the vector store dependency.
 
-Như vậy, reranker lỗi không làm breaker generation mở; vector store lỗi không làm ngừng health của các dịch vụ khác. Mỗi breaker có timeout, failure predicate, sliding window và recovery policy riêng.
+That way, a reranker failure does not open the generation breaker; a vector store failure does not degrade health of unrelated services. Each breaker gets its own timeout, failure predicate, sliding window, and recovery policy.
 
-### 5.2. Không ghi empty result thành breaker failure
+### 5.2. Do Not Record Empty Results as Breaker Failures
 
-Ví dụ vector store trả danh sách rỗng không phải failure. Nếu coi empty là lỗi, một đợt traffic có nhiều câu hỏi ngoài phạm vi có thể mở breaker dù database khỏe.
+For instance, a vector store returning an empty list is not a failure. Treating empty results as failures means a burst of out-of-scope queries could trip the breaker even though the database is healthy.
 
-Ngược lại, timeout, connection refused hoặc 5xx cần được tính là lỗi dependency theo policy. Lỗi 401/403 do credential hoặc quyền có thể cần cảnh báo cấu hình và mở breaker nhanh hơn, nhưng không nên retry liên tục.
+Conversely, timeouts, connection refused, or 5xx responses should count as dependency failures per policy. Credential or permission 401/403 errors may warrant configuration alerts and tripping the breaker sooner, but should not be retried continuously.
 
-### 5.3. Tránh breaker quá nhạy
+### 5.3. Avoiding Overly Sensitive Breakers
 
-Nếu `minimumNumberOfCalls` quá thấp, vài lỗi đầu lúc khởi động có thể mở breaker. Nếu cửa sổ quá lớn, hệ thống tiếp tục gửi nhiều request vào dependency đã hỏng trước khi breaker phản ứng. Cần cân bằng theo lưu lượng và mức độ ảnh hưởng.
+If `minimumNumberOfCalls` is too low, a few startup errors can trip the breaker. If the window is too large, the system keeps sending requests to a broken dependency before reacting. Balance settings according to traffic and blast radius.
 
-Không mở breaker chỉ dựa trên một lần timeout nếu traffic thấp, trừ khi đó là chính sách chủ động cho dependency cực kỳ quan trọng. Dùng slow-call threshold khi latency tăng trước khi tỷ lệ lỗi tăng.
+Do not trip a breaker on a single timeout under low traffic unless that is an explicit policy for a critical dependency. Use slow-call thresholds when latency degrades before error rates spike.
 
-### 5.4. Circuit breaker không thay thế timeout
+### 5.4. Circuit Breakers Do Not Replace Timeouts
 
-Breaker không tự ngắt một request đang treo nếu tầng gọi không có timeout phù hợp. Timeout giới hạn một lần gọi; breaker quyết định có cho phép lần gọi tiếp theo hay không. Cần dùng cả hai.
+A breaker does not interrupt an already-hanging request if the calling layer lacks an appropriate timeout. Timeouts bound individual calls; breakers decide whether subsequent calls are permitted. Both are required.
 
-## 6. Bulkhead và giới hạn đồng thời
+## 6. Bulkheads and Concurrency Limits
 
-Một dependency chậm có thể chiếm hết thread, connection hoặc queue. Bulkhead chia tài nguyên thành các vùng độc lập để sự cố ở một dịch vụ không làm nghẽn mọi request.
+One slow dependency can exhaust all threads, connections, or queue slots. Bulkheads partition resources into isolated pools so trouble in one service does not stall every request.
 
-Ví dụ:
+Example:
 
-| Pool | Giới hạn minh họa | Lý do |
+| Pool | Illustrative limit | Rationale |
 |---|---:|---|
-| Vector store calls | 30 concurrent | Tránh cạn connection pool database |
-| Reranker calls | 12 concurrent | Reranker thường tốn CPU/GPU riêng |
-| Primary generation | 20 concurrent | Giữ giới hạn quota và connection |
-| Secondary generation | 5 concurrent | Không để failover làm quá tải model dự phòng |
-| Health probes | 2 concurrent | Không để health check cạnh tranh với traffic chính |
+| Vector store calls | 30 concurrent | Avoid exhausting database connection pools |
+| Reranker calls | 12 concurrent | Rerankers often consume dedicated CPU/GPU |
+| Primary generation | 20 concurrent | Respect quota and connection limits |
+| Secondary generation | 5 concurrent | Prevent failover from overloading backup model |
+| Health probes | 2 concurrent | Keep health checks from competing with primary traffic |
 
-Giới hạn thực tế phải dựa trên capacity của backend, thread pool, connection pool và quota provider. Nếu queue chờ quá dài, request có thể hết deadline trước khi bắt đầu. Một bulkhead có bounded queue hoặc `maxWaitDuration=0` có thể từ chối sớm để bảo vệ hệ thống.
+Actual limits must reflect backend capacity, thread pools, connection pools, and provider quotas. If wait queues grow too long, requests may miss deadlines before even starting. A bulkhead with a bounded queue or `maxWaitDuration=0` fails fast to protect the system.
 
-### 6.1. Tách connection pool và executor
+### 6.1. Separating Connection Pools and Executors
 
-Nếu vector store, reranker và generation dùng chung một HTTP connection pool hoặc executor, một dependency chậm có thể giữ hết slot. Dùng pool riêng khi thư viện và topology cho phép. Theo dõi active calls, pending queue, rejected calls và pool saturation.
+If the vector store, reranker, and generation share a single HTTP connection pool or executor, one slow dependency can occupy all slots. Use dedicated pools where libraries and topology permit. Monitor active calls, pending queues, rejected calls, and pool saturation.
 
-### 6.2. Bulkhead không phải rate limiter
+### 6.2. A Bulkhead Is Not a Rate Limiter
 
-Bulkhead giới hạn số request đồng thời. Rate limiter giới hạn tốc độ request trong một khoảng thời gian. Provider có thể có quota theo requests/second hoặc tokens/minute; khi đó cần rate limiter và token budget cùng bulkhead.
+Bulkheads limit concurrent requests. Rate limiters limit request rates over time windows. Providers may enforce quotas in requests/second or tokens/minute; in those cases, combine rate limiters and token budgets with bulkheads.
 
-## 7. Cấu hình resilience với Spring Cloud CircuitBreaker và Resilience4j
+## 7. Configuring Resilience with Spring Cloud CircuitBreaker and Resilience4j
 
-Spring Cloud CircuitBreaker cung cấp adapter cho Resilience4j. Với ứng dụng blocking, starter thường dùng là `spring-cloud-starter-circuitbreaker-resilience4j`; với ứng dụng reactive, dùng starter Reactor tương ứng. Chọn release train Spring Cloud tương thích với phiên bản Spring Boot của ứng dụng.
+Spring Cloud CircuitBreaker provides adapters for Resilience4j. For blocking applications, the usual starter is `spring-cloud-starter-circuitbreaker-resilience4j`; for reactive applications, use the corresponding Reactor starter. Choose a Spring Cloud release train compatible with your Spring Boot version.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
 resilience4j:
@@ -338,11 +338,11 @@ resilience4j:
         maxWaitDuration: 0
 ```
 
-Các giá trị là điểm khởi đầu minh họa, không phải cấu hình khuyến nghị chung. `TimeLimiter` có semantics phụ thuộc kiểu thực thi bất đồng bộ và việc cancellation có được client/backend hỗ trợ hay không. Với blocking call, cấu hình timeout của HTTP client và deadline ứng dụng vẫn cần được đặt đúng.
+These values are illustrative starting points, not universal recommendations. `TimeLimiter` semantics depend on asynchronous execution and whether client/backend cancellation is supported. For blocking calls, HTTP client timeouts and application deadlines still must be configured properly.
 
-### 7.1. Tạo breaker theo dependency
+### 7.1. Creating Per-Dependency Breakers
 
-Ví dụ dùng Spring Cloud CircuitBreaker cho một call đồng bộ:
+Example using Spring Cloud CircuitBreaker for a synchronous call:
 
 ```java
 @Service
@@ -374,127 +374,127 @@ public class VectorSearchGateway {
 }
 ```
 
-`CircuitBreakerFactory`, `VectorStore` và `SearchRequest` là API/thành phần tương ứng của Spring Cloud CircuitBreaker và Spring AI; `DependencyUnavailableException` là exception do ứng dụng định nghĩa. Ví dụ fallback cố ý trả trạng thái unavailable để tầng orchestration quyết định dùng lexical fallback hoặc abstain. Không trả `List.of()` ở đây vì như vậy sẽ che mất outage thành empty result.
+`CircuitBreakerFactory`, `VectorStore`, and `SearchRequest` are APIs/components from Spring Cloud CircuitBreaker and Spring AI; `DependencyUnavailableException` is an application-defined exception. The fallback deliberately throws an unavailable state so the orchestration layer can choose lexical fallback or abstention. Never return `List.of()` here, as doing so disguises an outage as empty results.
 
-Với ứng dụng reactive, dùng reactive factory và chuỗi `Mono`/`Flux` tương ứng; không bọc một blocking call trong reactive pipeline rồi giả định timeout có thể hủy tác vụ.
+For reactive applications, use the reactive factory and `Mono`/`Flux` chains; never wrap a blocking call inside a reactive pipeline and assume timeouts can cancel the underlying work.
 
-### 7.2. Retry và circuit breaker cần có thứ tự rõ ràng
+### 7.2. Retries and Circuit Breakers Need Explicit Ordering
 
-Thứ tự decorator ảnh hưởng cách breaker đếm lỗi:
+Decorator order affects how breakers count failures:
 
-- Breaker nằm bên trong retry có thể quan sát từng attempt.
-- Breaker nằm bên ngoài retry có thể quan sát kết quả cuối của logical operation.
+- Placing the breaker inside retry observes every individual attempt.
+- Placing the breaker outside retry observes the final outcome of the logical operation.
 
-Không có một thứ tự phù hợp cho mọi dependency. Với retry nhiều lần bên trong breaker, lỗi tạm thời có thể làm breaker mở nhanh hơn. Với breaker ngoài retry, một logical request có thể mất nhiều thời gian trước khi được ghi nhận là failure. Cần kiểm tra aspect order nếu dùng annotation và ưu tiên functional composition khi cần kiểm soát chính xác.
+No single order fits every dependency. With multiple retries inside the breaker, transient failures may trip the breaker faster. With the breaker outside retry, a logical request may take longer before being recorded as a failure. Verify aspect order if using annotations and prefer functional composition when precise control is required.
 
-Không retry `CallNotPermittedException` do breaker đang OPEN. Gọi lại trong lúc breaker đã mở không thể giúp dependency khỏe hơn.
+Never retry `CallNotPermittedException` thrown by an OPEN breaker. Re-calling while the breaker is open cannot make the dependency healthier.
 
-## 8. Khi vector store mất kết nối
+## 8. When the Vector Store Loses Connectivity
 
-Vector store thường là nguồn retrieval chính. Nếu nó không khả dụng, generation không còn evidence mới để tổng hợp. Hãy áp dụng runbook theo thứ tự sau.
+The vector store is typically the primary retrieval source. When unavailable, generation has no fresh evidence to synthesize. Follow this runbook sequence.
 
-### 8.1. Nhận diện và khoanh vùng
+### 8.1. Detect and Isolate
 
-Kiểm tra:
+Check:
 
-- Error rate, timeout và latency của thao tác `query`.
-- Circuit breaker state của vector store.
-- Connection pool, DNS, TLS, credential và network route.
-- Sức khỏe cluster, primary/replica, disk, memory và index status.
-- Số request lỗi theo backend và operation.
-- Ingestion lag, queue depth và lần upsert/delete gần nhất.
+- Error rate, timeouts, and latency of `query` operations.
+- Vector store circuit breaker state.
+- Connection pools, DNS, TLS, credentials, and network routes.
+- Cluster health, primary/replicas, disk, memory, and index status.
+- Failing request counts by backend and operation.
+- Ingestion lag, queue depth, and most recent upsert/delete.
 
-Phân biệt outage toàn cluster với một collection, tenant hoặc partition. Nếu chỉ một collection lỗi, không nên chuyển toàn bộ hệ thống sang chế độ degraded.
+Distinguish a cluster-wide outage from an issue scoped to one collection, tenant, or partition. If only a single collection is failing, do not shift the entire system into degraded mode.
 
-### 8.2. Chọn đường fallback
+### 8.2. Choosing a Fallback Path
 
-| Đường thay thế | Có thể dùng khi | Điều kiện bắt buộc |
+| Alternative path | Usable when | Mandatory conditions |
 |---|---|---|
-| Read replica hoặc vector cluster dự phòng | Replica có dữ liệu đủ mới và cùng schema | Kiểm tra lag, embedding version, ACL và collection mapping |
-| Keyword/full-text index | Index độc lập vẫn hoạt động | Áp dụng cùng tenant/ACL, version và document status |
-| Cache evidence đã xác minh | Có cache theo request/scope hoặc query key đủ chặt | TTL, source version và quyền hiện tại còn hợp lệ |
-| Không có fallback | Mọi nguồn evidence đều không khả dụng | Trả trạng thái thiếu bằng chứng hoặc tạm thời unavailable |
+| Read replica or backup vector cluster | Replica data is fresh enough and shares schema | Verify lag, embedding version, ACLs, and collection mapping |
+| Keyword/full-text index | Independent index remains healthy | Enforce identical tenant/ACL, version, and document status filters |
+| Verified evidence cache | Cache exists per request/scope or strict query key | TTL, source version, and current permissions remain valid |
+| No fallback available | All evidence sources unavailable | Return insufficient-evidence or temporarily unavailable status |
 
-Không dùng model knowledge để thay vector retrieval trong một sản phẩm yêu cầu grounded answer. Không truy vấn một kho không phân quyền để “cứu” request. Không dùng cache của tenant khác hoặc cache đã hết hiệu lực.
+Never substitute model internal knowledge for vector retrieval in a product requiring grounded answers. Never query an unpartitioned store to "save" a request. Never serve another tenant's cache or an expired cache.
 
-### 8.3. Cache evidence phải được kiểm tra lại
+### 8.3. Cached Evidence Must Be Revalidated
 
-Cache có thể giúp giảm tác động của outage nhưng cần lưu tối thiểu:
+Caching can cushion outages, but entries must store at least:
 
 - Tenant/security scope.
-- Query key hoặc retrieval request identity.
-- Evidence IDs và document versions.
-- ACL/policy version hoặc authorization epoch.
-- Thời điểm tạo và TTL.
-- Embedding/index version nếu ảnh hưởng đến retrieval semantics.
+- Query key or retrieval request identity.
+- Evidence IDs and document versions.
+- ACL/policy version or authorization epoch.
+- Creation timestamp and TTL.
+- Embedding/index version if it affects retrieval semantics.
 
-Trước khi dùng cached evidence, kiểm tra quyền hiện tại và trạng thái tài liệu. Nếu document đã bị thu hồi, đổi classification hoặc hết hiệu lực, loại khỏi cache. Cache stale không phải lý do để bỏ qua ACL.
+Before using cached evidence, recheck current permissions and document status. If a document was revoked, reclassified, or expired, drop it from cache usage. Stale caches never justify bypassing ACLs.
 
-### 8.4. Khi không còn evidence
+### 8.4. When No Evidence Remains
 
-Nếu không có vector store, replica, lexical index hoặc cache hợp lệ:
+If no vector store, replica, lexical index, or valid cache is available:
 
-1. Không gọi generation model với context rỗng để tạo câu trả lời kiến thức chung.
-2. Trả `TEMPORARILY_UNAVAILABLE` nếu retrieval dependency là bắt buộc để phục vụ request.
-3. Có thể trả thông báo không thể truy xuất nguồn hiện tại, không khẳng định rằng dữ liệu không tồn tại.
-4. Ghi nhận dependency outage và request correlation ID.
-5. Cho phép người dùng thử lại sau khi dịch vụ phục hồi theo retry policy phía client.
+1. Never call the generation model with empty context to generate general-knowledge answers.
+2. Return `TEMPORARILY_UNAVAILABLE` if retrieval is mandatory to serve the request.
+3. Inform the user that sources cannot currently be retrieved rather than claiming no data exists.
+4. Log the dependency outage and request correlation ID.
+5. Allow the user to retry once the service recovers per client retry policy.
 
-### 8.5. Nếu vector store hỏng trong lúc ingestion
+### 8.5. If the Vector Store Fails During Ingestion
 
-Không đánh dấu document đã index thành công trước khi vector write được xác nhận. Dùng durable queue hoặc outbox để giữ ingestion event; lưu checkpoint và trạng thái `PENDING_INDEX`. Khi vector store phục hồi, worker xử lý lại theo idempotency key/document version.
+Never mark a document as successfully indexed before the vector write is confirmed. Use a durable queue or outbox to retain ingestion events; persist checkpoints and `PENDING_INDEX` status. When the vector store recovers, workers reprocess using idempotency keys/document versions.
 
-Nếu có upsert retry, thao tác cần idempotent theo document/chunk ID và version. Đưa record không thể xử lý vào dead-letter queue sau số lần thử hữu hạn; không bỏ âm thầm. Khi phục hồi, kiểm tra số record nguồn, số record đã embed, số record đã upsert và số lỗi trước khi đánh dấu backlog đã xử lý.
+On upsert retries, operations must be idempotent by document/chunk ID and version. Route unprocessable records to a dead-letter queue after bounded attempts; never drop silently. Upon recovery, reconcile source record counts, embedded counts, upserted counts, and errors before marking the backlog cleared.
 
-## 9. Khi reranker mất kết nối
+## 9. When the Reranker Loses Connectivity
 
-Reranker cải thiện thứ tự candidate nhưng thường không phải nguồn evidence duy nhất. Vì vậy, có thể có chế độ suy giảm cho phép dùng thứ tự retrieval ban đầu, nếu pipeline đã được đánh giá rằng chất lượng vẫn chấp nhận được.
+The reranker improves candidate ordering but is usually not the sole evidence source. Therefore, a degraded mode can fall back to the initial retrieval ordering if evaluation has confirmed quality remains acceptable.
 
-### 9.1. Chế độ suy giảm
+### 9.1. Degraded Mode
 
-Khi breaker reranker OPEN:
+When the reranker breaker is OPEN:
 
-1. Giữ nguyên candidate đã qua ACL và validation.
-2. Dùng thứ tự similarity score hoặc lexical/hybrid rank từ retriever.
-3. Áp dụng threshold đã hiệu chỉnh cho chế độ không rerank.
-4. Giảm số chunk đưa vào context nếu cần giảm nhiễu.
-5. Đánh dấu `retrieval_mode=WITHOUT_RERANKER` trong trace/response metadata nội bộ.
-6. Tiếp tục citation validation và grounded-answer checks như bình thường.
+1. Keep candidates that already passed ACLs and validation.
+2. Use the similarity score ordering or lexical/hybrid rank from the retriever.
+3. Apply thresholds calibrated specifically for non-reranked mode.
+4. Reduce the number of chunks passed into context if needed to limit noise.
+5. Record `retrieval_mode=WITHOUT_RERANKER` in internal traces/response metadata.
+6. Continue citation validation and grounded-answer checks as normal.
 
-Không coi thứ tự vector similarity và điểm reranker là cùng một thang đo. Không dùng threshold của reranker cho similarity score hoặc ngược lại. Cần có cấu hình riêng cho chế độ degraded.
+Never treat vector similarity scores and reranker scores as the same scale. Never apply a reranker threshold to similarity scores or vice versa. Maintain separate configuration for degraded mode.
 
-### 9.2. Khi nào không được bỏ qua reranker?
+### 9.2. When Must the Reranker Not Be Bypassed?
 
-Không bypass reranker nếu:
+Do not bypass the reranker if:
 
-- Reranker là bước bắt buộc để lọc nội dung nhạy cảm hoặc phân loại trước khi đưa vào model.
-- Candidate ban đầu có nhiều chunk nhiễu và chưa có threshold an toàn.
-- Reranker thực hiện policy/business ranking không thể thay bằng similarity score.
-- Tập đánh giá cho thấy bỏ reranker làm citation support hoặc answer quality giảm dưới SLO.
+- The reranker is a mandatory step to filter sensitive or classified content before entering the model.
+- Initial candidates contain heavy noise with no safe threshold.
+- The reranker enforces business/policy ranking that similarity scores cannot replace.
+- Evaluation shows bypassing the reranker drops citation support or answer quality below SLO.
 
-Trong các trường hợp đó, trả trạng thái tạm thời unavailable hoặc dùng một reranker dự phòng đã được đánh giá.
+In those cases, return temporarily unavailable or fail over to an evaluated backup reranker.
 
-### 9.3. Fallback sang reranker khác
+### 9.3. Failing Over to Another Reranker
 
-Nếu có reranker dự phòng, kiểm tra:
+If a backup reranker exists, verify:
 
-- Input schema và output score semantics tương thích.
-- Model/version và ngưỡng được hiệu chỉnh riêng.
-- Chính sách dữ liệu cho phép gửi nội dung đến endpoint dự phòng.
-- Latency budget còn đủ.
-- Kết quả vẫn giữ document IDs và metadata provenance.
+- Compatible input schema and output score semantics.
+- Model/version and thresholds calibrated separately.
+- Data policies permit sending content to the backup endpoint.
+- Sufficient latency budget remains.
+- Output preserves document IDs and provenance metadata.
 
-Không chuyển dữ liệu sang region/provider khác nếu chưa được policy dữ liệu cho phép. Không để fallback model có quyền đọc nhiều dữ liệu hơn reranker chính.
+Never route data to another region/provider unless permitted by data policy. Never allow a fallback model broader data access than the primary reranker.
 
-## 10. Khi mô hình sinh mất kết nối
+## 10. When the Generation Model Loses Connectivity
 
-Generation là bước cuối tạo câu trả lời. Nếu model không phản hồi, pipeline có thể vẫn có evidence hợp lệ nhưng chưa thể tạo câu trả lời hoàn chỉnh.
+Generation is the final step producing the answer. If the model stops responding, the pipeline may hold valid evidence yet be unable to synthesize a complete answer.
 
-### 10.1. Failover sang model dự phòng
+### 10.1. Failing Over to a Backup Model
 
-Có thể cấu hình nhiều `ChatModel` và tạo `ChatClient` riêng cho từng model. Spring AI cung cấp API portable cho nhiều provider, nhưng khả năng structured output, tool calling, context window, safety filter và streaming khác nhau theo model.
+You can configure multiple `ChatModel` beans and build separate `ChatClient`s per model. Spring AI provides a portable API across providers, though structured output, tool calling, context windows, safety filters, and streaming capabilities vary by model.
 
-Ví dụ tạo hai client:
+Example creating two clients:
 
 ```java
 @Configuration
@@ -514,75 +514,75 @@ class ChatClientConfiguration {
 }
 ```
 
-Tên bean `primaryChatModel` và `secondaryChatModel` phụ thuộc cấu hình provider của ứng dụng. Khi failover, giữ cùng câu hỏi, evidence snapshot, system policy và output contract; chỉ thay model theo routing policy đã được kiểm thử.
+Bean names `primaryChatModel` and `secondaryChatModel` depend on your application's provider configuration. During failover, keep the same question, evidence snapshot, system policy, and output contract; change only the model according to a tested routing policy.
 
-### 10.2. Điều kiện trước khi dùng model dự phòng
+### 10.2. Prerequisites Before Using a Backup Model
 
-Model dự phòng cần được kiểm tra:
+Verify the backup model:
 
-- Có được phép xử lý loại dữ liệu và khu vực dữ liệu này không?
-- Có context window đủ cho prompt hiện tại không?
-- Có hỗ trợ response format/structured output cần thiết không?
-- Có giữ được citation IDs và output schema không?
-- Có cùng chính sách tool, guardrail và refusal không?
-- Có quota, concurrency và latency budget không?
-- Có được đánh giá chất lượng trên gold set của domain không?
+- Is approved for this data classification and data residency region.
+- Has a context window large enough for the current prompt.
+- Supports required response format/structured output.
+- Preserves citation IDs and output schema.
+- Enforces equivalent tool, guardrail, and refusal policies.
+- Has sufficient quota, concurrency, and latency budget.
+- Has been evaluated for quality on the domain's gold set.
 
-Nếu không đáp ứng các điều kiện, không failover tự động. Một model rẻ hơn hoặc nhanh hơn không mặc nhiên là fallback an toàn.
+If prerequisites are not met, do not fail over automatically. A cheaper or faster model is not automatically a safe fallback.
 
-### 10.3. Giữ nguyên validation sau failover
+### 10.3. Keep Full Validation After Failover
 
-Response từ model dự phòng phải đi qua các bước tương tự model chính:
+Responses from the backup model must pass the same checks as the primary model:
 
-1. Parse và schema validation.
-2. Kiểm tra claim/citation IDs thuộc evidence set của request.
-3. Kiểm tra claim có được evidence hỗ trợ.
-4. Kiểm tra status, abstention và policy.
-5. Kiểm tra nội dung nhạy cảm và tool result nếu có.
-6. Ghi model/provider đã sử dụng và degraded mode.
+1. Parsing and schema validation.
+2. Verification that claim/citation IDs belong to the request's evidence set.
+3. Verification that claims are supported by evidence.
+4. Status, abstention, and policy checks.
+5. Sensitive content and tool result checks if applicable.
+6. Recording the model/provider used and degraded mode flag.
 
-Không bỏ evaluator hoặc citation validation để giảm latency trong lúc failover. Nếu không đủ thời gian hoàn tất validation, trả trạng thái chưa hoàn tất hoặc unavailable theo API contract.
+Never skip evaluators or citation validation to save latency during failover. If insufficient time remains to complete validation, return an incomplete or unavailable status per the API contract.
 
-### 10.4. Khi không có model dự phòng
+### 10.4. When No Backup Model Exists
 
-Nếu generation model chính lỗi và không có model dự phòng hợp lệ, có thể:
+If the primary generation model fails and no valid backup model is available, you can:
 
-- Trả `TEMPORARILY_UNAVAILABLE`.
-- Nếu sản phẩm hỗ trợ, trả danh sách evidence/citation đã được kiểm tra cùng thông báo chưa tổng hợp được câu trả lời.
-- Đưa tác vụ vào queue để xử lý bất đồng bộ nếu người dùng đã đồng ý với kiểu workflow đó.
-- Không tạo câu trả lời giả hoặc dùng câu trả lời cũ không cùng evidence snapshot.
+- Return `TEMPORARILY_UNAVAILABLE`.
+- If the product supports it, return the verified evidence/citation list with a notice that answer synthesis failed.
+- Enqueue the task for asynchronous processing if the user consented to that workflow.
+- Never fabricate an answer or serve a cached answer from a different evidence snapshot.
 
-### 10.5. Xử lý streaming bị ngắt
+### 10.5. Handling Interrupted Streaming
 
-Nếu stream chưa phát chunk nào, ứng dụng có thể thử model dự phòng nếu còn deadline và retry policy cho phép. Nếu đã phát một phần:
+If the stream has not emitted any chunks yet, the application may try a backup model if deadline and retry policy permit. If partial output has already been sent:
 
-- Đánh dấu stream là incomplete; không xem phần đã phát là answer hoàn chỉnh.
-- Không nối output từ model khác vào giữa câu trả lời cũ nếu không có giao thức continuation rõ ràng.
-- Gửi terminal event hoặc trạng thái lỗi để client biết response bị ngắt.
-- Nếu tạo lại toàn bộ answer, bắt đầu một response mới có request/attempt ID mới.
-- Không phát citation như đã xác minh trước khi validation cuối cùng hoàn tất.
+- Mark the stream incomplete; do not treat partial output as a complete answer.
+- Never splice output from another model onto the middle of the previous answer without an explicit continuation protocol.
+- Emit a terminal event or error status so the client knows the response was interrupted.
+- If regenerating the full answer, start a fresh response with a new request/attempt ID.
+- Never emit citations as verified before final validation completes.
 
-Với API streaming, cần thống nhất semantics của terminal event, cancellation và retry với frontend. Không để client treo vô hạn khi provider ngừng stream.
+For streaming APIs, align terminal event, cancellation, and retry semantics with the frontend. Never leave the client hanging indefinitely when the provider stops streaming.
 
-## 11. Phối hợp fallback giữa các dependency
+## 11. Coordinating Fallbacks Across Dependencies
 
-Một dependency lỗi có thể kéo theo dependency khác. Ví dụ vector store mất kết nối khiến reranker không còn input; không cần gọi reranker với danh sách rỗng. Reranker lỗi nhưng vector store khỏe có thể dùng ranking ban đầu. Generation lỗi không có nghĩa retrieval phải chạy lại.
+One failing dependency can affect another. For instance, vector store disconnect leaves the reranker with no input; do not call the reranker on an empty list. A reranker failure with a healthy vector store can use initial ranking. A generation failure does not mean retrieval must rerun.
 
-| Tình huống | Hành động | Không nên làm |
+| Situation | Action | What not to do |
 |---|---|---|
-| Vector store down, lexical index khỏe | Chuyển sang lexical search cùng ACL | Bỏ ACL hoặc dùng model knowledge |
-| Vector store down, replica có lag | Dùng replica chỉ khi lag nằm trong policy freshness | Giả định replica luôn đồng bộ |
-| Vector store down, cache hợp lệ | Revalidate ACL/version rồi dùng cache | Dùng cache tenant khác hoặc hết TTL |
-| Vector store down, không còn evidence | Trả unavailable/insufficient theo contract | Gọi generation với context rỗng |
-| Reranker down, retrieval khỏe | Dùng ranking ban đầu nếu đã đánh giá | Dùng threshold reranker trên score vector |
-| Reranker down, reranker thứ hai khỏe | Failover có kiểm tra schema/data policy | Gửi dữ liệu sang provider chưa được phép |
-| Generation primary down, secondary khỏe | Failover và chạy toàn bộ validation | Bỏ guardrails hoặc citation checks |
-| Generation down, retrieval khỏe | Trả evidence hoặc unavailable | Trình bày candidate như answer hoàn chỉnh |
-| Nhiều dependency cùng down | Dùng chế độ an toàn thấp nhất | Retry mọi dependency cùng lúc |
+| Vector store down, lexical index healthy | Switch to lexical search with same ACLs | Drop ACLs or fall back to model knowledge |
+| Vector store down, replica lagging | Use replica only if lag fits freshness policy | Assume replicas are always in sync |
+| Vector store down, valid cache | Revalidate ACL/version then use cache | Serve another tenant's or expired cache |
+| Vector store down, no evidence remains | Return unavailable/insufficient per contract | Call generation with empty context |
+| Reranker down, retrieval healthy | Use evaluated initial ranking | Apply reranker thresholds to vector scores |
+| Reranker down, secondary reranker healthy | Fail over after schema/data-policy checks | Send data to unapproved providers |
+| Primary generation down, secondary healthy | Fail over and run full validation | Skip guardrails or citation checks |
+| Generation down, retrieval healthy | Return evidence or unavailable | Present raw candidates as a complete answer |
+| Multiple dependencies down simultaneously | Use lowest safe degraded mode | Retry every dependency concurrently |
 
-### 11.1. Tránh fallback cascade
+### 11.1. Avoiding Fallback Cascades
 
-Một fallback chain không nên dài vô hạn. Ví dụ:
+A fallback chain must not grow unbounded. For example:
 
 ```text
 Primary vector store
@@ -592,43 +592,43 @@ Primary vector store
   -> insufficient evidence
 ```
 
-Đặt giới hạn thời gian và số nhánh. Nếu mỗi fallback tự gọi thêm nhiều dịch vụ, latency và chi phí có thể tăng nhanh. Mỗi nhánh phải có circuit breaker, timeout và telemetry riêng.
+Cap total time and branch depth. If each fallback triggers additional service calls, latency and cost can surge quickly. Each branch must have its own circuit breaker, timeout, and telemetry.
 
-### 11.2. Không dùng fallback để vượt qua policy
+### 11.2. Never Use Fallbacks to Bypass Policy
 
-Mọi đường dự phòng phải áp dụng cùng:
+Every fallback path must enforce the exact same:
 
-- Tenant isolation và document ACL.
-- Classification, retention và source version.
-- Evidence provenance và citation mapping.
-- Quy tắc không trả lời khi không có bằng chứng.
-- Data residency và provider allowlist.
-- Guardrail và tool permission.
+- Tenant isolation and document ACLs.
+- Classification, retention, and source versions.
+- Evidence provenance and citation mapping.
+- Abstention rules when evidence is missing.
+- Data residency and provider allowlists.
+- Guardrails and tool permissions.
 
-Fallback chỉ đổi đường thực thi, không đổi quyền hoặc tiêu chuẩn chất lượng.
+Fallbacks only change the execution path, never permissions or quality standards.
 
-## 12. Health, readiness và liveness khi dependency lỗi
+## 12. Health, Readiness, and Liveness During Dependency Outages
 
-Spring Boot Actuator cung cấp health endpoint và các health group cho liveness/readiness. Không nên đưa mọi external dependency vào liveness. Nếu vector database hoặc model provider dùng chung bị lỗi, Kubernetes restart mọi pod không thể sửa dependency và có thể tạo cascading restart.
+Spring Boot Actuator provides health endpoints and liveness/readiness health groups. Do not put every external dependency into liveness. If a shared vector database or model provider fails, having Kubernetes restart every pod cannot fix the dependency and can trigger cascading restarts.
 
-### 12.1. Liveness phản ánh tiến trình ứng dụng
+### 12.1. Liveness Reflects Application Process Health
 
-Liveness trả lời: process có còn hoạt động đủ để tiếp tục chạy không? Nó nên kiểm tra trạng thái nội bộ của ứng dụng, không phụ thuộc trực tiếp vào vector store, reranker hoặc model provider.
+Liveness answers: is the process healthy enough to keep running? It should inspect internal application state, without directly depending on the vector store, reranker, or model provider.
 
-### 12.2. Readiness phản ánh khả năng nhận traffic
+### 12.2. Readiness Reflects Ability to Serve Traffic
 
-Readiness cần được thiết kế theo chế độ phục vụ:
+Design readiness around serving modes:
 
-- Nếu vector store là bắt buộc và không có fallback, instance có thể chuyển unready.
-- Nếu lexical fallback hoặc replica còn phục vụ được, instance có thể vẫn ready ở chế độ degraded.
-- Nếu generation provider chính lỗi nhưng model dự phòng còn khỏe, readiness có thể vẫn ready.
-- Nếu mọi phương án generation đều không khả dụng và API không thể trả bất kỳ response hữu ích nào, có thể đánh dấu unready theo policy.
+- If the vector store is mandatory with no fallback, instances may become unready.
+- If a lexical fallback or replica can still serve, instances can remain ready in degraded mode.
+- If the primary generation provider fails while the backup model is healthy, readiness can stay ready.
+- If all generation options are unavailable and the API cannot return any useful response, mark unready per policy.
 
-Không đưa một dependency không thiết yếu vào readiness nếu circuit breaker/fallback cho phép ứng dụng tiếp tục phục vụ. Nếu tất cả instance cùng unready, load balancer có thể ngừng gửi traffic và người dùng không nhận được response HTTP thông thường.
+Do not tie readiness to non-essential dependencies when circuit breakers/fallbacks allow continued serving. If all instances go unready at once, load balancers stop routing traffic and users receive generic proxy errors instead of structured HTTP responses.
 
-### 12.3. Expose health group có chọn lọc
+### 12.3. Selectively Exposing Health Groups
 
-Ví dụ:
+Example:
 
 ```yaml
 management:
@@ -641,182 +641,182 @@ management:
           include: readinessState,ragServingCapability
 ```
 
-`ragServingCapability` là custom health contributor do ứng dụng định nghĩa. Nó có thể phản ánh khả năng phục vụ theo policy tổng hợp, không nhất thiết fail chỉ vì một breaker đang OPEN nếu fallback vẫn hoạt động. Bảo vệ Actuator endpoint bằng network policy và authentication; không expose chi tiết endpoint, provider hoặc cấu hình nội bộ cho người dùng không có quyền.
+`ragServingCapability` is an application-defined custom health contributor. It reflects aggregate serving capability per policy and need not fail merely because one breaker is OPEN while a fallback remains operational. Protect Actuator endpoints with network policies and authentication; never expose internal endpoints, providers, or configs to unauthorized callers.
 
-### 12.4. Health check không được tạo tải lớn
+### 12.4. Health Checks Must Not Generate Heavy Load
 
-Không gọi một generation prompt đầy đủ mỗi vài giây từ mọi pod để kiểm tra model. Health probe nên nhẹ, có timeout ngắn và tần suất giới hạn. Dùng provider status endpoint hoặc synthetic probe riêng theo lịch, có rate limit và circuit breaker.
+Do not run a full generation prompt every few seconds from every pod to probe a model. Health probes should be lightweight, short-timeout, and rate-limited. Use provider status endpoints or scheduled synthetic probes protected by rate limiters and circuit breakers.
 
-## 13. Observability cho outage và chế độ suy giảm
+## 13. Observability for Outages and Degraded Modes
 
-Spring AI 2.1.0 cung cấp metrics/tracing cho `ChatClient`, `ChatModel`, `EmbeddingModel`, `VectorStore` và advisor. Ứng dụng cần bổ sung metric cho breaker, fallback và degraded mode để biết người dùng đang được phục vụ bằng đường nào.
+Spring AI 2.1.0 provides metrics/tracing for `ChatClient`, `ChatModel`, `EmbeddingModel`, `VectorStore`, and advisors. Applications must add metrics for breakers, fallbacks, and degraded modes to reveal which path is serving users.
 
-### 13.1. Metric cần theo dõi
+### 13.1. Metrics to Monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Dependency call count | Số lần gọi vector store, reranker và từng model |
-| Dependency latency | p50/p95/p99 theo operation |
-| Error rate | Timeout, connection failure, 429, 5xx và lỗi cấu hình |
-| Retry count | Số attempt bổ sung và tổng attempts/request |
-| Circuit state | OPEN/CLOSED/HALF_OPEN theo dependency |
-| Bulkhead rejection | Request bị từ chối vì hết concurrency/queue |
-| Fallback count | Số request chuyển sang replica, lexical, cache hoặc model thứ hai |
-| Degraded response rate | Tỷ lệ request trả trong chế độ suy giảm |
-| Empty evidence rate | Request không có evidence sau retrieval/selection |
-| Generation token/cost | Input/output token và chi phí theo provider/model |
-| Queue depth/age | Backlog ingestion hoặc tác vụ async đang chờ |
+| Dependency call count | Calls to vector store, reranker, and each model |
+| Dependency latency | p50/p95/p99 by operation |
+| Error rate | Timeouts, connection failures, 429, 5xx, and config errors |
+| Retry count | Extra attempts and total attempts/request |
+| Circuit state | OPEN/CLOSED/HALF_OPEN per dependency |
+| Bulkhead rejection | Requests rejected due to exhausted concurrency/queue |
+| Fallback count | Requests routed to replica, lexical, cache, or backup model |
+| Degraded response rate | Share of requests served in degraded mode |
+| Empty evidence rate | Requests lacking evidence after retrieval/selection |
+| Generation token/cost | Input/output tokens and cost per provider/model |
+| Queue depth/age | Ingestion backlog or queued async tasks |
 
-Giữ metric labels có cardinality thấp: `dependency`, `operation`, `error_class`, `fallback_mode`, `outcome` và `model_tier` trong tập giá trị hữu hạn. Không gắn raw query, user ID, tenant ID, document ID hoặc exception message vào metric label.
+Keep metric labels low-cardinality: `dependency`, `operation`, `error_class`, `fallback_mode`, `outcome`, and `model_tier` from finite sets. Never attach raw queries, user IDs, tenant IDs, document IDs, or exception messages as metric labels.
 
-### 13.2. Trace theo một request
+### 13.2. Per-Request Traces
 
-Trace nên cho biết:
+Traces should show:
 
-- Vector search attempt và latency.
-- Breaker state và timeout outcome.
-- Fallback strategy đã chọn.
-- Candidate/selected counts.
-- Reranker call hoặc skip reason.
-- Generation provider/model đã sử dụng.
-- Retry count và tổng thời gian.
-- Citation/evaluation result.
+- Vector search attempts and latency.
+- Breaker state and timeout outcomes.
+- Selected fallback strategy.
+- Candidate and selected counts.
+- Reranker call or skip reason.
+- Generation provider/model used.
+- Retry count and total duration.
+- Citation/evaluation outcome.
 
-Không ghi prompt hoặc document content mặc định. Spring AI mặc định không export prompt/completion và vector response content vì có thể chứa dữ liệu riêng tư; bật logging nội dung chỉ trong môi trường điều tra được kiểm soát và có thời hạn.
+Do not log prompts or document content by default. Spring AI disables exporting prompt/completion and vector response content by default since they may hold private data; enable content logging only in controlled, time-bounded investigations.
 
-### 13.3. Alert theo tác động người dùng
+### 13.3. Alerts Driven by User Impact
 
-Alert nên tập trung vào:
+Alerts should focus on:
 
-- Circuit breaker mở liên tục hoặc số dependency call thất bại tăng.
-- Fallback rate vượt baseline.
-- Request timeout hoặc 5xx vượt SLO.
-- Secondary model gần chạm quota.
-- Degraded mode kéo dài quá thời gian cho phép.
-- Queue age hoặc ingestion lag vượt ngưỡng freshness.
-- Citation validation failure hoặc grounded-answer rate giảm.
-- Bulkhead rejection tăng do dependency chậm.
+- Circuit breakers repeatedly opening or rising dependency call failures.
+- Fallback rate exceeding baseline.
+- Request timeouts or 5xx exceeding SLO.
+- Secondary model approaching quota.
+- Degraded mode lasting beyond allowed thresholds.
+- Queue age or ingestion lag breaching freshness thresholds.
+- Rising citation validation failures or falling grounded-answer rates.
+- Rising bulkhead rejections due to slow dependencies.
 
-Không alert chỉ vì một request empty hợp lệ. Alert cần dựa trên tỷ lệ, thời gian kéo dài và mức độ ảnh hưởng.
+Do not alert on a single valid empty result. Alerts must reflect rates, sustained duration, and user impact.
 
-## 14. Runbook khi vector store mất kết nối
+## 14. Runbook When the Vector Store Loses Connectivity
 
-Runbook dưới đây giúp đội vận hành xử lý theo thứ tự, tránh hành động làm sự cố lan rộng.
+The runbook below guides operators in order, avoiding actions that widen the incident.
 
-### Bước 1: Xác nhận sự cố
+### Step 1: Confirm the Incident
 
-- Kiểm tra vector operation error rate và latency.
-- Xác định collection/cluster/region bị ảnh hưởng.
-- Kiểm tra DNS, TLS, credential, connection pool và network route.
-- Xem breaker state và số request bị bulkhead từ chối.
-- Phân biệt query outage với ingestion/upsert outage.
+- Check vector operation error rates and latency.
+- Identify affected collections/clusters/regions.
+- Check DNS, TLS, credentials, connection pools, and network routes.
+- Inspect breaker states and bulkhead rejections.
+- Distinguish query outages from ingestion/upsert outages.
 
-### Bước 2: Giữ ổn định ứng dụng
+### Step 2: Stabilize the Application
 
-- Để breaker chặn các call mới nếu dependency đang lỗi.
-- Dừng retry vượt quá ngân sách.
-- Không restart toàn bộ application instance chỉ vì database ngoài ứng dụng bị down.
-- Giữ các dependency độc lập hoạt động nếu chúng vẫn khỏe.
-- Nếu có fallback, bật đúng chế độ đã được kiểm thử và ghi nhận degraded mode.
+- Let breakers block new calls if the dependency is failing.
+- Stop retries exceeding budgets.
+- Do not restart all application instances merely because an external database is down.
+- Keep independent dependencies serving if healthy.
+- If fallback exists, activate only tested modes and record degraded state.
 
-### Bước 3: Chọn đường phục vụ
+### Step 3: Select Serving Path
 
-- Ưu tiên replica đã xác nhận freshness và ACL.
-- Nếu không có replica, dùng lexical index hoặc cache hợp lệ theo policy.
-- Nếu không có evidence hợp lệ, trả trạng thái tạm thời unavailable/insufficient.
-- Không gọi generation model với context rỗng để tạo câu trả lời.
+- Prefer a replica with verified freshness and ACLs.
+- If no replica exists, use a lexical index or policy-valid cache.
+- If no valid evidence exists, return temporarily unavailable/insufficient status.
+- Never call the generation model with empty context to fabricate an answer.
 
-### Bước 4: Điều tra và khắc phục
+### Step 4: Investigate and Remediate
 
-- Kiểm tra health cluster, disk, memory, index, connection limits và server logs.
-- Kiểm tra schema metadata, vector dimension và embedding version.
-- Khôi phục network/credential/config hoặc chuyển traffic theo quy trình DBA/platform.
-- Với lỗi dữ liệu, cách ly collection/record hỏng và lên kế hoạch reindex.
+- Inspect cluster health, disk, memory, indexes, connection limits, and server logs.
+- Check metadata schemas, vector dimensions, and embedding versions.
+- Restore network/credentials/configs or fail over traffic per DBA/platform procedures.
+- For data corruption, quarantine affected collections/records and plan reindexing.
 
-### Bước 5: Phục hồi có kiểm soát
+### Step 5: Controlled Recovery
 
-- Chờ breaker chuyển HALF_OPEN hoặc dùng probe nội bộ có giới hạn.
-- Chạy synthetic query với dữ liệu test không nhạy cảm.
-- Xác nhận query, metadata filter và ACL hoạt động.
-- Kiểm tra ingestion backlog và index freshness.
-- Tăng traffic dần, theo dõi latency/error rate.
-- Tắt fallback sau khi primary ổn định qua cửa sổ quan sát.
+- Wait for breakers to enter HALF_OPEN or run bounded internal probes.
+- Execute synthetic queries using non-sensitive test data.
+- Verify queries, metadata filters, and ACL enforcement work.
+- Inspect ingestion backlog and index freshness.
+- Ramp traffic gradually while monitoring latency/error rates.
+- Disable fallback only after primary stability holds across an observation window.
 
-### Bước 6: Đóng incident
+### Step 6: Close the Incident
 
-- Ghi thời điểm bắt đầu/kết thúc, nguyên nhân và phạm vi ảnh hưởng.
-- Ghi số request degraded, unavailable và bị timeout.
-- Kiểm tra cache/replica có tạo answer stale không.
-- Đối soát ingestion events chưa hoàn tất.
-- Tạo action item cho timeout, capacity, alert hoặc runbook còn thiếu.
+- Record start/end times, root cause, and blast radius.
+- Record degraded, unavailable, and timed-out request counts.
+- Verify whether caches/replicas produced stale answers.
+- Reconcile unfinished ingestion events.
+- File action items for missing timeouts, capacity, alerts, or runbooks.
 
-## 15. Runbook khi reranker mất kết nối
+## 15. Runbook When the Reranker Loses Connectivity
 
-### Bước 1: Xác nhận lỗi
+### Step 1: Confirm the Failure
 
-- Theo dõi reranker latency, timeout, 429/5xx và breaker state.
-- Xác định lỗi ở model server, network, GPU capacity hay input schema.
-- Kiểm tra candidate count và kích thước batch.
-- Kiểm tra liệu lỗi chỉ xảy ra với một model/version hay toàn dịch vụ.
+- Check reranker latency, timeouts, 429/5xx, and breaker state.
+- Pinpoint whether the issue lies in the model server, network, GPU capacity, or input schema.
+- Check candidate counts and batch sizes.
+- Determine whether errors affect one model/version or the whole service.
 
-### Bước 2: Chọn degraded mode
+### Step 2: Select Degraded Mode
 
-- Nếu đã được đánh giá, chuyển sang ranking ban đầu từ retriever.
-- Dùng threshold dành riêng cho chế độ không rerank.
-- Có thể giảm `topK`/context size để hạn chế nhiễu, nhưng không thay đổi ACL.
-- Nếu reranker là lớp policy bắt buộc, không bypass; chuyển unavailable hoặc failover sang reranker đã được phê duyệt.
+- If evaluated, switch to initial retriever ranking.
+- Apply thresholds tuned specifically for non-reranked mode.
+- Reduce `topK`/context size if needed to limit noise, without altering ACLs.
+- If the reranker is a mandatory policy layer, do not bypass; return unavailable or fail over to an approved reranker.
 
-### Bước 3: Khôi phục
+### Step 3: Recover
 
-- Kiểm tra model endpoint, GPU memory, queue và concurrency.
-- Warm up model nếu cold start là nguyên nhân.
-- Chạy test input/output schema và ranking sanity cases.
-- Đóng breaker sau các probe thành công.
-- Bật lại reranker theo tỷ lệ traffic tăng dần.
-- So sánh citation support và answer quality trước/sau phục hồi.
+- Check model endpoints, GPU memory, queues, and concurrency.
+- Warm up models if cold starts caused failures.
+- Run input/output schema tests and ranking sanity cases.
+- Close breakers after successful probes.
+- Re-enable the reranker across incremental traffic steps.
+- Compare citation support and answer quality before and after recovery.
 
-## 16. Runbook khi generation model mất kết nối
+## 16. Runbook When the Generation Model Loses Connectivity
 
-### Bước 1: Phân loại lỗi provider
+### Step 1: Classify the Provider Error
 
-- 429/quota: xem `Retry-After`, requests/minute, tokens/minute và quota theo model.
-- 5xx: kiểm tra status page, region và provider gateway.
-- Timeout: xem thời gian queue, prompt size, output limit và network.
-- 401/403: kiểm tra credential, scope, billing hoặc access policy; không retry liên tục.
-- Content filter/refusal: giữ nguyên kết quả refusal; không xem là outage.
-- Streaming disconnect: xác định đã gửi bao nhiêu chunk cho client.
+- 429/quota: inspect `Retry-After`, requests/minute, tokens/minute, and per-model quotas.
+- 5xx: check status pages, regions, and provider gateways.
+- Timeout: inspect queue times, prompt sizes, output limits, and networking.
+- 401/403: check credentials, scopes, billing, or access policies; do not keep retrying.
+- Content filter/refusal: preserve the refusal outcome; do not treat as an outage.
+- Streaming disconnect: determine how many chunks already reached the client.
 
-### Bước 2: Quyết định failover
+### Step 2: Decide on Failover
 
-- Nếu secondary model đã được phê duyệt và còn quota, dùng cùng evidence snapshot.
-- Kiểm tra data residency, provider policy, schema và context window.
-- Tắt hoặc giới hạn tool calling nếu secondary model chưa hỗ trợ cùng capability.
-- Chạy structured output, citation validation và evaluator như bình thường.
-- Nếu không có secondary model hợp lệ, trả unavailable hoặc queue theo workflow đã công bố.
+- If an approved secondary model has remaining quota, reuse the same evidence snapshot.
+- Verify data residency, provider policies, schemas, and context windows.
+- Disable or restrict tool calling if the secondary model lacks equivalent capabilities.
+- Run structured output, citation validation, and evaluators as normal.
+- If no valid secondary model exists, return unavailable or enqueue per published workflow.
 
-### Bước 3: Kiểm soát chi phí và retry
+### Step 3: Control Cost and Retries
 
-- Xác nhận retry ở SDK, Spring AI và application layer.
-- Tắt retry chồng lặp nếu provider đã tự retry.
-- Không retry request streaming sau khi đã phát output một phần.
-- Đặt token/cost budget theo request.
-- Theo dõi secondary provider quota để tránh chuyển toàn bộ tải sang một dependency dự phòng đang gần quá tải.
+- Audit retry configuration across SDK, Spring AI, and application layers.
+- Disable overlapping retries if the provider already retries.
+- Never retry streaming requests after partial output has already flushed.
+- Enforce per-request token/cost budgets.
+- Monitor secondary provider quotas to avoid overloading a backup dependency near capacity.
 
-### Bước 4: Phục hồi
+### Step 4: Recover
 
-- Kiểm tra provider status và quota.
-- Chạy một số request synthetic với prompt không chứa dữ liệu thật.
-- Xác nhận response schema, finish reason và citation validation.
-- Chuyển traffic về primary theo canary hoặc tỷ lệ tăng dần.
-- Giữ secondary sẵn sàng nhưng tránh gửi traffic vượt capacity.
+- Check provider status and quotas.
+- Run synthetic requests with prompts containing no real user data.
+- Verify response schemas, finish reasons, and citation validation.
+- Shift traffic back to primary via canary or gradual ramp.
+- Keep secondary ready while avoiding exceeding its capacity.
 
-## 17. Xử lý ingestion và dữ liệu trong thời gian outage
+## 17. Handling Ingestion and Data During Outages
 
-Outage vector store có thể ảnh hưởng cả query lẫn ingestion. Hai luồng cần có trạng thái riêng.
+A vector store outage can impact both queries and ingestion. Keep separate state machines for the two flows.
 
-### 17.1. Không đánh dấu ingestion hoàn tất sớm
+### 17.1. Never Mark Ingestion Complete Prematurely
 
-Quy trình an toàn:
+Safe workflow:
 
 ```mermaid
 flowchart TD
@@ -831,185 +831,185 @@ flowchart TD
     H -->|Yes| I[Dead-letter and alert]
 ```
 
-Không xóa event trước khi vector store xác nhận upsert. Dùng idempotency key theo source/document/version/chunk để replay không tạo bản ghi trùng. Khi source đã đổi phiên bản mới trong lúc queue backlog, worker cần xử lý theo version policy để tránh ghi bản cũ đè bản mới.
+Never delete an event before the vector store confirms the upsert. Use idempotency keys based on source/document/version/chunk so replays never create duplicate records. When a source updates to a newer version while backlog sits in the queue, workers must obey version ordering so older versions never overwrite newer ones.
 
-### 17.2. Kiểm tra freshness khi phục hồi
+### 17.2. Verify Freshness Upon Recovery
 
-Sau outage, đối chiếu:
+After an outage, reconcile:
 
-- Số event đã nhận.
-- Số event đang pending.
-- Số event trong dead-letter queue.
-- Số document/chunk đã embed.
-- Số document/chunk đã upsert thành công.
-- Version mới nhất của source so với version trong index.
-- Các delete/revoke event đã được áp dụng chưa.
+- Events received.
+- Events pending.
+- Events in dead-letter queues.
+- Documents/chunks embedded.
+- Documents/chunks successfully upserted.
+- Latest source versions vs. versions in the index.
+- Whether delete/revoke events were applied.
 
-Không tuyên bố kho tri thức đã đồng bộ chỉ vì health endpoint trả UP. Cần kiểm tra dữ liệu thực và freshness lag.
+Never declare the knowledge base synchronized merely because health endpoints report UP. Verify actual data and freshness lag.
 
-### 17.3. Embedding provider cũng có thể tạo backlog
+### 17.3. Embedding Providers Can Also Build Backlogs
 
-Nếu embedding provider lỗi trong ingestion, giữ source event ở trạng thái pending và retry theo policy riêng. Không upsert vector với embedding rỗng hoặc dimension không khớp. Query embedding failure cũng cần được phân loại riêng với vector database outage; database khỏe không có nghĩa retrieval hoàn tất nếu query embedding không tạo được.
+If the embedding provider fails during ingestion, hold source events in pending state and retry under a dedicated policy. Never upsert vectors with empty embeddings or mismatched dimensions. Classify query embedding failures separately from vector database outages; a healthy database cannot complete retrieval if query embeddings cannot be generated.
 
-## 18. Phục hồi circuit breaker và đưa traffic trở lại
+## 18. Recovering Circuit Breakers and Restoring Traffic
 
-Khi dependency báo khỏe trở lại, không nên đóng mọi breaker và chuyển toàn bộ traffic ngay lập tức.
+When a dependency reports healthy again, do not close every breaker and shift all traffic immediately.
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra health/status của dependency bằng probe nhẹ.
-2. Để breaker chuyển HALF_OPEN hoặc cho phép một số probe được kiểm soát.
-3. Gửi synthetic request có dữ liệu test và không chứa thông tin nhạy cảm.
-4. Xác nhận latency, error rate và response schema.
-5. Với vector store, xác nhận filter, collection, vector dimension và freshness.
-6. Với reranker, xác nhận ranking sanity và score semantics.
-7. Với generation, xác nhận token usage, structured output, refusal handling và citation validation.
-8. Mở rộng concurrency/traffic dần.
-9. Theo dõi fallback rate giảm và primary success rate tăng.
-10. Chỉ tắt degraded mode sau khi qua cửa sổ ổn định.
+1. Check dependency health/status with lightweight probes.
+2. Allow breakers to enter HALF_OPEN or admit controlled probes.
+3. Send synthetic requests with non-sensitive test data.
+4. Confirm latency, error rate, and response schemas.
+5. For the vector store, verify filters, collections, vector dimensions, and freshness.
+6. For the reranker, verify ranking sanity and score semantics.
+7. For generation, verify token usage, structured outputs, refusal handling, and citation validation.
+8. Ramp concurrency/traffic gradually.
+9. Watch fallback rates drop and primary success rates rise.
+10. Turn off degraded mode only after clearing a stability window.
 
-Nếu dependency phục hồi rồi lại lỗi, breaker nên mở lại. Không ép đóng breaker bằng thao tác thủ công nếu chưa hiểu nguyên nhân. Việc reset thủ công chỉ dành cho người có quyền vận hành và phải được audit.
+If a dependency recovers and fails again, breakers should reopen. Never force-close a breaker manually before understanding root cause. Manual resets should be restricted to authorized operators and audited.
 
-## 19. Kiểm thử fault injection và chaos scenarios
+## 19. Testing Fault Injection and Chaos Scenarios
 
-Không thể xác nhận runbook chỉ bằng cách đọc cấu hình. Cần chủ động tạo lỗi trong môi trường test/staging và xác nhận pipeline phản ứng đúng.
+Runbooks cannot be verified merely by reading config files. Actively inject faults in test/staging environments and verify pipeline responses.
 
-| Dependency | Fault injection | Kết quả mong đợi |
+| Dependency | Fault injection | Expected outcome |
 |---|---|---|
-| Vector store | Connection refused | Retry giới hạn, breaker mở, fallback hoặc unavailable |
-| Vector store | Response chậm vượt timeout | Request kết thúc trong deadline; không giữ thread vô hạn |
-| Vector store | Trả empty list | Empty outcome, không mở breaker |
-| Vector store | 401/403 | Không retry storm; cảnh báo credential/permission |
-| Vector store | Replica lag | Fallback bị từ chối nếu vượt freshness policy |
-| Reranker | Timeout/503 | Bypass chỉ khi degraded mode được phê duyệt |
-| Reranker | Output sai schema | Fail validation; không âm thầm dùng score hỏng |
-| Generation | 429 với Retry-After | Chờ đúng policy hoặc failover trong deadline |
-| Generation | 5xx/connection reset | Retry giới hạn hoặc secondary model |
-| Generation | Streaming disconnect sau chunk đầu | Không nối output mới vào response cũ |
-| Generation | Refusal/content filter | Giữ refusal, không retry để né policy |
-| Nhiều dependency | Vector và model cùng lỗi | Không tạo fallback cascade hoặc retry storm |
-| Bulkhead | Vượt concurrency | Từ chối sớm, không làm cạn tài nguyên chung |
+| Vector store | Connection refused | Bounded retries, breaker opens, fallback or unavailable |
+| Vector store | Slow response past timeout | Request completes within deadline; no thread leaks |
+| Vector store | Returns empty list | Empty outcome, breaker stays closed |
+| Vector store | 401/403 | No retry storm; credential/permission alert |
+| Vector store | Replica lag | Fallback rejected if exceeding freshness policy |
+| Reranker | Timeout/503 | Bypassed only if degraded mode is approved |
+| Reranker | Malformed output schema | Fails validation; broken scores never used silently |
+| Generation | 429 with Retry-After | Honors policy wait or fails over within deadline |
+| Generation | 5xx/connection reset | Bounded retries or secondary model |
+| Generation | Streaming disconnect after first chunk | New output never spliced onto old response |
+| Generation | Refusal/content filter | Preserves refusal, does not retry to evade policy |
+| Multiple dependencies | Vector and model fail together | No fallback cascade or retry storm |
+| Bulkhead | Concurrency exceeded | Fails fast without exhausting shared resources |
 
-### 19.1. Test timeout và retry budget
+### 19.1. Testing Timeouts and Retry Budgets
 
-Với fake server hoặc mock, cấu hình dependency phản hồi chậm. Xác nhận:
+With a fake server or mock, configure a dependency to respond slowly. Verify:
 
-- Số attempts không vượt cấu hình.
-- Tổng thời gian không vượt request deadline cộng sai số cho phép.
-- Backoff có hoạt động.
-- Không retry lỗi 4xx không được phép.
-- Không retry khi breaker OPEN.
-- Request cancellation giải phóng tài nguyên nếu client hỗ trợ.
+- Attempt count does not exceed configuration.
+- Total duration does not exceed request deadline plus allowed tolerance.
+- Backoff executes properly.
+- Non-transient 4xx errors are not retried.
+- No retries occur while breaker is OPEN.
+- Request cancellation releases resources if supported by the client.
 
-### 19.2. Test breaker state
+### 19.2. Testing Breaker States
 
-Gửi đủ số failure để breaker chuyển OPEN, xác nhận call tiếp theo bị chặn và fallback chạy. Sau thời gian chờ, xác nhận chỉ số probe giới hạn được gửi ở HALF_OPEN. Kiểm tra success đóng breaker và failure mở lại.
+Send enough failures to transition the breaker to OPEN, then confirm subsequent calls are blocked and fallbacks run. After the wait duration, confirm only bounded probes run in HALF_OPEN. Verify successes close the breaker and failures reopen it.
 
-Không dựa vào sleep dài trong unit test. Dùng clock/time abstraction hoặc cấu hình thời gian ngắn cho test nếu thư viện hỗ trợ.
+Never rely on long sleeps in unit tests. Use clock/time abstractions or short test configurations if supported by the library.
 
-### 19.3. Test fallback không làm rò rỉ dữ liệu
+### 19.3. Testing Fallbacks Do Not Leak Data
 
-Tạo hai tenant với evidence riêng. Khi vector store primary down và lexical fallback hoạt động, xác nhận:
+Create two tenants with separate evidence. When the primary vector store goes down and lexical fallback activates, verify:
 
-- Filter tenant được truyền sang fallback.
-- Citation ID thuộc evidence set của request.
-- Cache key bao gồm scope.
-- Model dự phòng không nhận dữ liệu ngoài quyền.
-- Log không chứa document body hoặc token.
+- Tenant filters propagate to the fallback.
+- Citation IDs belong to the request's evidence set.
+- Cache keys include security scope.
+- Backup models receive no out-of-scope data.
+- Logs contain no document bodies or tokens.
 
-### 19.4. Test chất lượng trong degraded mode
+### 19.4. Testing Quality in Degraded Mode
 
-Chạy gold set ở hai chế độ: normal và degraded. So sánh:
+Run the gold set in two modes: normal and degraded. Compare:
 
-- Recall/precision của retrieval.
-- Citation coverage và citation support.
+- Retrieval recall/precision.
+- Citation coverage and citation support.
 - Grounded-answer rate.
 - Abstention rate.
-- Latency và cost.
-- Tỷ lệ response bị validation từ chối.
+- Latency and cost.
+- Rate of responses rejected by validation.
 
-Nếu degraded mode làm chất lượng thấp hơn ngưỡng chấp nhận, không bật tự động cho traffic thật. Hãy giảm phạm vi tính năng hoặc trả unavailable.
+If degraded mode lowers quality below acceptable thresholds, do not enable it automatically for live traffic. Reduce feature scope or return unavailable.
 
-## 20. Bảng quyết định vận hành
+## 20. Operational Decision Table
 
-| Dependency | Primary state | Fallback được phép | Response cuối |
+| Dependency | Primary state | Allowed fallback | Final response |
 |---|---|---|---|
-| Vector store | Healthy | Vector retrieval bình thường | Answer theo evidence đã chọn |
-| Vector store | Unavailable, replica fresh | Replica cùng ACL/version | Answer, đánh dấu degraded nội bộ |
-| Vector store | Unavailable, lexical index fresh | Keyword/hybrid fallback cùng ACL | Answer theo evidence fallback |
-| Vector store | Unavailable, cache hợp lệ | Cache đã revalidate | Answer theo evidence cache, ghi rõ freshness |
-| Vector store | Unavailable, không evidence | Không có | `TEMPORARILY_UNAVAILABLE` hoặc `INSUFFICIENT_EVIDENCE` theo API contract |
-| Reranker | Unavailable, vector candidates tốt | Ranking ban đầu đã được đánh giá | Answer degraded, vẫn validate citation |
-| Reranker | Unavailable, ranking ban đầu không an toàn | Không có | Unavailable hoặc reranker dự phòng |
-| Generation | Primary unavailable, secondary approved | Secondary model cùng policy | Answer sau validation đầy đủ |
-| Generation | Tất cả model unavailable | Evidence-only response hoặc queue | Unavailable; không bịa câu trả lời |
+| Vector store | Healthy | Normal vector retrieval | Answer grounded in selected evidence |
+| Vector store | Unavailable, fresh replica | Replica with same ACL/version | Answer, internally flagged degraded |
+| Vector store | Unavailable, fresh lexical index | Keyword/hybrid fallback with same ACL | Answer grounded in fallback evidence |
+| Vector store | Unavailable, valid cache | Revalidated cache | Answer from cached evidence, freshness noted |
+| Vector store | Unavailable, no evidence | None | `TEMPORARILY_UNAVAILABLE` or `INSUFFICIENT_EVIDENCE` per API contract |
+| Reranker | Unavailable, good vector candidates | Evaluated initial ranking | Degraded answer, citations still validated |
+| Reranker | Unavailable, unsafe initial ranking | None | Unavailable or backup reranker |
+| Generation | Primary unavailable, secondary approved | Secondary model under same policy | Answer after full validation |
+| Generation | All models unavailable | Evidence-only response or queue | Unavailable; never fabricate answers |
 
-`INSUFFICIENT_EVIDENCE` có nghĩa retrieval hoàn tất nhưng không có đủ bằng chứng. `TEMPORARILY_UNAVAILABLE` có nghĩa dependency không cho phép hoàn tất tác vụ hiện tại. Hai trạng thái không nên bị gộp vì cách người dùng xử lý khác nhau.
+`INSUFFICIENT_EVIDENCE` means retrieval completed yet lacked enough evidence. `TEMPORARILY_UNAVAILABLE` means a dependency prevented completing the current task. These two states should not be merged because users act on them differently.
 
-## 21. Lỗi thường gặp và cách khắc phục
+## 21. Common Issues and Fixes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Outage nhỏ làm request chờ rất lâu | Timeout lớn hoặc retry không giới hạn | Đặt timeout theo stage và deadline tổng |
-| Provider quá tải nặng hơn sau khi retry | Retry đồng loạt, không jitter | Backoff, jitter, tôn trọng Retry-After và rate limiter |
-| Breaker mở dù vector store vẫn khỏe | Empty result hoặc lỗi input bị tính là failure | Tách business outcome khỏi dependency failure |
-| Breaker không mở khi dependency treo | Thiếu timeout hoặc failure predicate sai | Cấu hình timeout và record slow call/failure đúng |
-| Reranker down làm toàn pipeline dừng | Không có degraded mode | Dùng ranking ban đầu nếu đã được đánh giá |
-| Fallback model trả output không hợp lệ | Khác schema/capability | Chạy schema, citation và evaluator giống primary |
-| Secondary provider quá tải sau failover | Không có quota/bulkhead riêng | Giới hạn concurrency và failover rate |
-| Stream lặp câu hoặc citation | Retry sau khi đã phát partial output | Không nối stream mới; dùng terminal event hoặc response mới |
-| Lỗi auth bị retry liên tục | Retry predicate quá rộng | Loại 4xx không transient và phát cảnh báo cấu hình |
-| App bị restart khi vector store down | Liveness phụ thuộc external health | Giữ liveness nội bộ, readiness theo khả năng degraded |
-| Cache trả evidence cũ | Không revalidate ACL/version/TTL | Kiểm tra policy hiện tại và freshness trước khi dùng |
-| Ingestion mất document sau outage | Xóa event trước khi upsert xác nhận | Durable queue, checkpoint, idempotency và DLQ |
-| Dashboard báo empty khi backend timeout | Exception bị chuyển thành list rỗng | Tách `EMPTY` và `DEPENDENCY_ERROR` |
-| Hết thread khi reranker chậm | Không có bulkhead/pool riêng | Giới hạn concurrency và queue bounded |
+| Minor outage makes requests hang | Large timeouts or unbounded retries | Set per-stage timeouts and overall deadline |
+| Provider overload worsens after retries | Synchronized retries without jitter | Backoff, jitter, honor Retry-After, and rate limit |
+| Breaker opens while vector store is healthy | Empty results or input errors counted as failures | Separate business outcomes from dependency failures |
+| Breaker never opens when dependency hangs | Missing timeout or wrong failure predicate | Configure timeouts and record slow calls/failures properly |
+| Reranker outage stops whole pipeline | No degraded mode configured | Fall back to evaluated initial ranking |
+| Backup model returns invalid output | Different schema/capabilities | Run identical schema, citation, and evaluator checks |
+| Secondary provider overloads on failover | No dedicated quota/bulkhead | Cap concurrency and failover rate |
+| Stream repeats sentences or citations | Retried after emitting partial output | Never splice streams; emit terminal event or fresh response |
+| Auth errors retried endlessly | Overly broad retry predicate | Exclude non-transient 4xx and fire configuration alert |
+| App restarts when vector store goes down | Liveness depends on external health | Keep liveness internal, readiness reflects degraded capability |
+| Cache returns stale evidence | Skipped ACL/version/TTL revalidation | Check current policy and freshness before use |
+| Ingestion loses documents after outage | Event deleted before upsert confirmed | Durable queue, checkpoints, idempotency, and DLQ |
+| Dashboard reports empty on backend timeout | Exceptions swallowed into empty lists | Distinguish `EMPTY` from `DEPENDENCY_ERROR` |
+| Threads exhausted when reranker slows | No dedicated bulkhead/pool | Cap concurrency with bounded queues |
 
-## 22. Quy trình chuẩn bị trước sự cố
+## 22. Pre-Incident Preparation Checklist
 
-Trước khi triển khai production, đội vận hành cần có:
+Before deploying to production, operations teams need:
 
-1. Danh sách dependency, endpoint, owner, quota và data classification.
-2. Timeout và retry budget cho từng dependency.
-3. Circuit breaker và bulkhead riêng cho vector store, reranker và từng model.
-4. Fallback decision table đã được phê duyệt.
-5. Health/readiness policy không gây restart cascade.
-6. Dashboard, alert và trace cho dependency state/fallback mode.
-7. Runbook khôi phục credential, network, cluster, index và provider quota.
-8. Cơ chế ingestion queue/checkpoint/DLQ nếu vector write bị gián đoạn.
-9. Gold set đánh giá degraded mode.
-10. Fault-injection test và lịch diễn tập outage.
+1. Inventory of dependencies, endpoints, owners, quotas, and data classifications.
+2. Timeouts and retry budgets per dependency.
+3. Dedicated circuit breakers and bulkheads for vector store, reranker, and each model.
+4. Approved fallback decision table.
+5. Health/readiness policies that avoid restart cascades.
+6. Dashboards, alerts, and traces for dependency states/fallback modes.
+7. Runbooks for restoring credentials, networking, clusters, indexes, and provider quotas.
+8. Ingestion queue/checkpoint/DLQ mechanisms when vector writes are interrupted.
+9. Gold set evaluating degraded mode.
+10. Fault-injection tests and scheduled outage drills.
 
-Không chờ đến khi provider mất kết nối mới quyết định có thể dùng model thứ hai hay không. Fallback cần được kiểm thử, phê duyệt về dữ liệu, capacity và chất lượng trước khi bật tự động.
+Do not wait until a provider disconnects to decide whether a second model can be used. Fallbacks must be tested and approved for data compliance, capacity, and quality before enabling automatic failover.
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercise
 
-Giả sử SPRING_AI_RAG dùng vector store chính, một reranker service và một chat model chính. Hệ thống có một lexical index độc lập và một chat model dự phòng đã được phê duyệt. Trong giờ cao điểm, vector store trả timeout, reranker bắt đầu 503 và chat model chính trả 429.
+Suppose SPRING_AI_RAG uses a primary vector store, a reranker service, and a primary chat model. The system also has an independent lexical index and an approved backup chat model. During peak hours, the vector store times out, the reranker starts returning 503, and the primary chat model returns 429.
 
-Hãy thực hiện:
+Implement:
 
-1. Vẽ dependency graph và xác định failure domain của ba dịch vụ.
-2. Đặt request deadline và timeout riêng cho vector, reranker và generation.
-3. Xác định lỗi nào được retry, số attempts và backoff/jitter.
-4. Tạo breaker và bulkhead riêng cho từng dependency.
-5. Thiết kế fallback vector sang lexical index với cùng tenant/ACL và freshness policy.
-6. Thiết kế degraded mode bỏ reranker chỉ khi ranking ban đầu đã được đánh giá.
-7. Thiết kế failover model chính sang model dự phòng, giữ nguyên evidence snapshot và output validation.
-8. Xác định response khi cả vector và lexical index đều không có evidence.
-9. Xác định cách xử lý nếu stream generation đã phát một phần rồi bị ngắt.
-10. Viết test breaker OPEN/HALF_OPEN và retry không vượt deadline.
-11. Viết fault-injection test cho timeout, 429, 503, connection reset và auth failure.
-12. Kiểm tra liveness/readiness không tạo restart cascade khi dependency dùng chung bị down.
-13. Tạo dashboard fallback rate, degraded response rate, dependency latency và circuit state.
-14. Diễn tập phục hồi, kiểm tra ingestion backlog, cache freshness và citation validity.
+1. Draw the dependency graph and identify the failure domains of the three services.
+2. Set an overall request deadline and per-stage timeouts for vector search, reranker, and generation.
+3. Define which errors are retried, attempt counts, and backoff/jitter.
+4. Configure separate circuit breakers and bulkheads per dependency.
+5. Design vector fallback to the lexical index enforcing identical tenant/ACL and freshness policies.
+6. Design degraded mode bypassing the reranker only when initial ranking has been evaluated.
+7. Design failover from primary to backup model preserving the evidence snapshot and output validation.
+8. Define the response when neither vector nor lexical index yields evidence.
+9. Define how to handle streaming generation disconnecting after emitting partial output.
+10. Write tests for OPEN/HALF_OPEN breaker states and retries staying within deadline.
+11. Write fault-injection tests for timeouts, 429, 503, connection resets, and auth failures.
+12. Verify liveness/readiness do not trigger restart cascades when a shared dependency goes down.
+13. Build dashboards for fallback rate, degraded response rate, dependency latency, and circuit states.
+14. Rehearse recovery, checking ingestion backlog, cache freshness, and citation validity.
 
-Bài tập đạt yêu cầu khi hệ thống không retry vô hạn, không gửi context rỗng cho generation, không bypass ACL/citation checks, không dùng model dự phòng chưa được phê duyệt và có thể quay về primary theo quy trình có kiểm soát.
+The exercise passes when the system never retries infinitely, never sends empty context to generation, never bypasses ACL/citation checks, never uses unapproved backup models, and recovers back to primary through a controlled workflow.
 
-## Kết luận
+## Conclusion
 
-Khi kho vector, reranker hoặc mô hình sinh mất kết nối, SPRING_AI_RAG cần phản ứng theo từng failure domain. Timeout giới hạn thời gian của một lần gọi; retry có giới hạn và backoff xử lý lỗi tạm thời; circuit breaker ngăn tiếp tục gọi dependency đang lỗi; bulkhead bảo vệ tài nguyên của các nhánh khác. Vector store có thể chuyển sang replica, lexical index hoặc cache đã revalidate; reranker có thể được bỏ qua nếu chế độ đó đã được đánh giá; generation có thể failover sang model được phê duyệt và phải chạy lại toàn bộ validation. Khi không còn evidence hoặc model hợp lệ, hệ thống cần trả trạng thái thiếu bằng chứng hoặc tạm thời unavailable. Liveness không phụ thuộc dịch vụ ngoài ứng dụng, readiness phản ánh khả năng phục vụ thực tế, còn runbook phải bao gồm cả phục hồi index, backlog và chất lượng câu trả lời sau outage.
+When the vector store, reranker, or generation model loses connectivity, SPRING_AI_RAG must react per failure domain. Timeouts bound individual calls; bounded retries and backoff absorb transient errors; circuit breakers stop calling failing dependencies; bulkheads protect shared resources across branches. The vector store can fail over to a replica, lexical index, or revalidated cache; the reranker can be bypassed if that degraded mode has been evaluated; generation can fail over to an approved model while rerunning full validation. When no valid evidence or model remains, the system returns insufficient-evidence or temporarily unavailable status. Liveness remains independent of external services, readiness reflects actual serving capability, and runbooks cover post-outage recovery of indexes, backlogs, and answer quality.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference: Retry](https://docs.spring.io/spring-ai/reference/resilience/retry.html)
 - [Spring AI 2.1.0 Reference: Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)

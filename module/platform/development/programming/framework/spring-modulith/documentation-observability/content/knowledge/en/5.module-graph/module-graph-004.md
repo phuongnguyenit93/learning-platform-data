@@ -1,71 +1,71 @@
-# Dependencies và target module
+# Dependencies and Target Module
 
-## 1. Bối cảnh: đọc đúng một cạnh trong module graph
+## 1. Context: Reading an Edge in the Module Graph Correctly
 
-Trong ứng dụng Spring Boot theo kiến trúc **modular monolith**, các package nghiệp vụ được tổ chức thành **application module**. Spring Modulith phân tích mã nguồn để nhận diện module, API được công bố, các phần triển khai nội bộ và những quan hệ phụ thuộc giữa module. Những thông tin này có thể dùng để sinh tài liệu module graph và kiểm chứng kiến trúc. Khi bật tích hợp Actuator, ứng dụng còn có thể công bố metadata module qua endpoint `/actuator/modulith`.
+In a Spring Boot application following a **modular monolith** architecture, business packages are organized into **application modules**. Spring Modulith analyzes source code to identify modules, exposed APIs, internal implementations, and dependency relationships between modules. This information can be used to generate module graph documentation and verify architecture. When Actuator integration is enabled, the application can also expose module metadata via the `/actuator/modulith` endpoint.
 
-Bài học thuộc chương **Module graph** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: sử dụng Spring Modulith để tạo tài liệu ranh giới module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Trọng tâm ở đây là hai khái niệm nền tảng của đồ thị:
+This lesson belongs to the **Module graph** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module: using Spring Modulith to generate module boundary documentation and observe interactions between parts of a Spring Boot application. The focus here is on two foundational graph concepts:
 
-- **Dependencies:** Những quan hệ cho biết module nguồn phụ thuộc vào module nào khác, theo kiểu nào.
-- **Target module:** Module **đích được tham chiếu** bởi một quan hệ phụ thuộc; trong JSON của Actuator, nó được ghi ở trường `dependencies[].target`.
+- **Dependencies:** Relationships indicating which other modules a source module depends on, and in what way.
+- **Target module:** The **referenced target** module of a dependency relationship; in Actuator JSON, this is recorded in the `dependencies[].target` field.
 
-Hiểu đúng hai khái niệm này giúp trả lời các câu hỏi kiến trúc:
+Understanding these two concepts accurately helps answer architectural questions:
 
-1. Module nào đang phụ thuộc module nào, và **chiều mũi tên** đi về đâu?
-2. Một module được những module khác sử dụng nhiều đến mức nào?
-3. Quan hệ là tham chiếu kiểu Java, sử dụng Spring bean hay lắng nghe sự kiện?
-4. Việc một listener xử lý event do module khác phát ra có tạo dependency theo cùng chiều với luồng sự kiện không?
-5. Những cạnh nào vi phạm ranh giới module, tạo chu trình hoặc không phù hợp với thiết kế?
-6. Khi hệ thống đang chạy, nên đối chiếu module graph với **Actuator, event metrics và tracing** như thế nào?
+1. Which module depends on which module, and which way does the **arrow** point?
+2. How heavily is a module used by other modules?
+3. Is the relationship a Java type reference, Spring bean usage, or event listening?
+4. Does a listener handling an event published by another module create a dependency in the same direction as the event flow?
+5. Which edges violate module boundaries, create cycles, or deviate from design?
+6. While the system is running, how should the module graph be reconciled with **Actuator, event metrics, and tracing**?
 
-Sau bài này, người học phải đọc được một dependency record, xác định chính xác **source → target**, dựng lại đồ thị, phân biệt quan hệ cấu trúc và luồng thực thi, rồi dùng Spring Modulith để xác minh các ràng buộc mong muốn.
+After this lesson, learners should be able to read a dependency record, accurately identify **source → target**, reconstruct the graph, distinguish structural relationships from execution flows, and use Spring Modulith to verify desired constraints.
 
-## 2. Mô hình tư duy: đồ thị có hướng
+## 2. Mental Model: A Directed Graph
 
-### 2.1. Node, edge, source và target
+### 2.1. Nodes, edges, source, and target
 
-Một **module graph** có thể biểu diễn như một đồ thị có hướng `G = (V, E)`:
+A **module graph** can be represented as a directed graph `G = (V, E)`:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Notation | Meaning | Example |
 | --- | --- | --- |
-| `V` | Tập các application module (node/đỉnh) | `orders`, `inventory`, `payments` |
-| `E` | Tập các quan hệ phụ thuộc giữa module (edge/cạnh) | `orders → inventory` |
-| **Source** | Module đứng ở **đầu xuất phát** của một dependency | `orders` |
-| **Target** | Module đứng ở **đầu được tham chiếu** của dependency | `inventory` |
-| **Type** | Phân loại cách phụ thuộc được phát hiện | `USES_COMPONENT` |
+| `V` | Set of application modules (nodes/vertices) | `orders`, `inventory`, `payments` |
+| `E` | Set of dependency relationships between modules (edges) | `orders → inventory` |
+| **Source** | Module at the **originating end** of a dependency | `orders` |
+| **Target** | Module at the **referenced end** of a dependency | `inventory` |
+| **Type** | Classification of how the dependency was detected | `USES_COMPONENT` |
 
-Viết `A → B` nghĩa là **A phụ thuộc B**. Đây là một quan hệ **outgoing** đối với A và **incoming** đối với B.
+Writing `A → B` means **A depends on B**. This is an **outgoing** relationship for A and an **incoming** relationship for B.
 
-Không nên đọc ngược thành “B phụ thuộc A”. Cũng không được tự hiểu `A → B` là “A gửi HTTP đến B” hay “mọi request đều chạy qua B”. Đồ thị của Spring Modulith chủ yếu là **đồ thị phụ thuộc cấu trúc mã nguồn**, không phải bản đồ lời gọi mạng hay số lượt gọi runtime.
+Do not read it backward as “B depends on A”. Nor should you automatically assume `A → B` means “A sends HTTP requests to B” or “every request runs through B”. Spring Modulith's graph is primarily a **source-code structural dependency graph**, not a network call map or runtime call counter.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    O["orders"] -->|"sử dụng Spring bean"| I["inventory"]
-    P["payments"] -->|"lắng nghe event"| O
+    O["orders"] -->|"uses Spring bean"| I["inventory"]
+    P["payments"] -->|"listens to event"| O
 ```
 
-Đọc lần lượt:
+Reading step by step:
 
-- `orders → inventory`: module `orders` cần một API/thành phần thuộc `inventory`.
-- `payments → orders`: module `payments` phụ thuộc kiểu event/API do `orders` công bố để đăng ký listener.
-- Trong đồ thị trên **không có cạnh `orders → payments`**. Dù nghiệp vụ đặt hàng có thể gây ra xử lý thanh toán thông qua event, điều đó không tự tạo một dependency Java ngược từ publisher sang listener.
+- `orders → inventory`: the `orders` module requires an API/component belonging to `inventory`.
+- `payments → orders`: the `payments` module depends on the event/API type exposed by `orders` in order to register a listener.
+- In the diagram above, **there is no edge `orders → payments`**. Even though placing an order triggers payment processing via an event, that does not automatically create a reverse Java dependency from publisher to listener.
 
-### 2.2. Incoming và outgoing dependencies
+### 2.2. Incoming and outgoing dependencies
 
-Hai góc nhìn trên cùng một cạnh:
+Two perspectives on the same edge:
 
-| Từ module | Quan hệ | Đối với module đích |
+| From module | Relationship | Toward target module |
 | --- | --- | --- |
-| `orders` | **Outgoing**: `orders → inventory` | **Incoming** vào `inventory` từ `orders` |
-| `payments` | **Outgoing**: `payments → orders` | **Incoming** vào `orders` từ `payments` |
+| `orders` | **Outgoing**: `orders → inventory` | **Incoming** into `inventory` from `orders` |
+| `payments` | **Outgoing**: `payments → orders` | **Incoming** into `orders` from `payments` |
 
-**Outgoing dependency** giúp đánh giá module cần những gì để biên dịch và hoạt động. **Incoming dependency** giúp nhận diện những module đang sử dụng API của một module; đây là thông tin hữu ích khi cân nhắc sửa hợp đồng công khai. Việc nhiều module cùng phụ thuộc vào một module chưa đủ kết luận thiết kế xấu; cần xét vai trò, API và mức độ ổn định của module đích.
+**Outgoing dependencies** help assess what a module needs in order to compile and operate. **Incoming dependencies** help identify which modules use a module's API; this is useful when considering changes to a public contract. Having many modules depend on one module is not enough by itself to conclude a bad design; you must consider the target module's role, API, and stability.
 
-### 2.3. Phụ thuộc trực tiếp và phụ thuộc gián tiếp
+### 2.3. Direct vs. indirect dependencies
 
-Giả sử:
+Suppose:
 
 ```mermaid
 flowchart LR
@@ -73,15 +73,15 @@ flowchart LR
     B --> C["tax"]
 ```
 
-Đồ thị có hai **cạnh trực tiếp**: `catalog → pricing` và `pricing → tax`. Từ đó tồn tại đường đi gián tiếp `catalog ⇒ tax`. Tuy nhiên, **không vì thế mà tự thêm cạnh trực tiếp `catalog → tax`** vào JSON Actuator. Một dependency record được hiểu là mối phụ thuộc mà trình phân tích phát hiện giữa hai module, không phải mọi module có thể đi tới bằng thuật toán đồ thị.
+The graph has two **direct edges**: `catalog → pricing` and `pricing → tax`. Hence an indirect path `catalog ⇒ tax` exists. However, **this does not automatically add a direct edge `catalog → tax`** into Actuator JSON. A dependency record represents a dependency the analyzer detected between two modules, not every module reachable by graph traversal.
 
-Phân biệt phụ thuộc trực tiếp và phụ thuộc bắc cầu đặc biệt quan trọng khi xác định phạm vi thay đổi, phân tầng kiến trúc và tránh phóng đại số lượng cạnh.
+Distinguishing direct dependencies from transitive dependencies is especially important when determining blast radius, layering architecture, and avoiding edge count inflation.
 
-## 3. Spring Modulith xác định application module như thế nào?
+## 3. How Does Spring Modulith Identify Application Modules?
 
-### 3.1. Ranh giới package mặc định
+### 3.1. Default package boundaries
 
-Với cấu hình phát hiện mặc định, các package con trực tiếp của package chứa lớp `@SpringBootApplication` thường là ứng viên application module:
+With the default detection configuration, direct subpackages of the package containing the `@SpringBootApplication` class are typically application module candidates:
 
 ```text
 com.example.shop
@@ -101,19 +101,19 @@ com.example.shop
         └── PaymentGatewayAdapter.java
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `orders`, `inventory` và `payments` là ba module.
-- Các kiểu công khai đặt trực tiếp trong package gốc của từng module thường nằm trong **API module** (unnamed interface).
-- Package con `internal` chứa chi tiết triển khai, mặc định **không được module khác truy cập trực tiếp** khi module ở chế độ đóng.
-- `@NamedInterface` có thể được dùng để công bố thêm các nhóm API trong package con.
-- Module lồng nhau và chiến lược phát hiện tùy chỉnh có thể khiến mô hình khác cấu trúc mặc định; không suy đoán identifier chỉ từ tên thư mục.
+- `orders`, `inventory`, and `payments` are three modules.
+- Public types placed directly in each module's root package typically belong to the **module API** (unnamed interface).
+- The `internal` subpackage holds implementation details and by default **cannot be accessed directly by other modules** when the module is closed.
+- `@NamedInterface` can be used to expose additional API groups in subpackages.
+- Nested modules and custom detection strategies can make the model differ from the default structure; do not guess identifiers solely from directory names.
 
-Spring Modulith còn hỗ trợ module mở (`Type.OPEN`), cho phép một số truy cập mà module đóng sẽ từ chối. Tính năng này hỗ trợ quá trình chuyển đổi từ hệ thống cũ, nhưng không nên coi nó là thiết kế ranh giới mặc định cho mọi module.
+Spring Modulith also supports open modules (`Type.OPEN`), allowing certain accesses that a closed module rejects. This feature aids migration from legacy systems, but should not be treated as the default boundary design for every module.
 
-### 3.2. Ví dụ tạo một cạnh bằng Spring bean dependency
+### 3.2. Example creating an edge via a Spring bean dependency
 
-API của module `inventory`:
+API of the `inventory` module:
 
 ```java
 package com.example.shop.inventory;
@@ -125,7 +125,7 @@ public interface InventoryOperations {
 }
 ```
 
-Module `orders` phụ thuộc API đó:
+The `orders` module depends on that API:
 
 ```java
 package com.example.shop.orders;
@@ -146,22 +146,22 @@ public class OrderManagement {
 
     public void place(UUID orderId, String sku, int quantity) {
         inventory.reserve(orderId, sku, quantity);
-        // Lưu đơn, công bố event... theo nghiệp vụ thực tế.
+        // Save order, publish event... per actual business logic.
     }
 }
 ```
 
-Do `OrderManagement` trong `orders` phụ thuộc vào `InventoryOperations` được công bố bởi `inventory`, Spring Modulith có thể nhận diện quan hệ `orders → inventory` với loại `USES_COMPONENT`. Đây là **sự phụ thuộc của Spring bean**, được nhận diện từ cấu trúc/injection point; số lần thực sự chạy `reserve()` lại là câu hỏi thuộc runtime observability.
+Because `OrderManagement` in `orders` depends on `InventoryOperations` exposed by `inventory`, Spring Modulith can detect the relationship `orders → inventory` with type `USES_COMPONENT`. This is a **Spring bean dependency**, detected from code structure/injection point; how many times `reserve()` actually runs is a runtime observability question.
 
-Mã ví dụ chỉ minh họa quan hệ giữa module; để chạy được cần một Spring bean triển khai `InventoryOperations`, cơ chế lưu đơn và cấu hình dự án phù hợp.
+The example code only illustrates the inter-module relationship; to run, it requires a Spring bean implementing `InventoryOperations`, order persistence, and appropriate project configuration.
 
-## 4. Đọc dependencies và target module từ Actuator JSON
+## 4. Reading Dependencies and Target Modules from Actuator JSON
 
-### 4.1. Nguồn dữ liệu
+### 4.1. Data source
 
-Với `spring-modulith-actuator` (hoặc `spring-modulith-starter-insight`) và Spring Boot Actuator được cấu hình thích hợp, endpoint `/actuator/modulith` cung cấp cấu trúc module dưới dạng JSON.
+With `spring-modulith-actuator` (or `spring-modulith-starter-insight`) and Spring Boot Actuator properly configured, the `/actuator/modulith` endpoint exposes the module structure as JSON.
 
-Ví dụ cấu hình local chỉ công bố các endpoint cần cho bài thực hành:
+Example local configuration exposing only the endpoints needed for the exercise:
 
 ```yaml
 management:
@@ -171,16 +171,16 @@ management:
         include: "health,modulith,metrics"
 ```
 
-Sau khi ứng dụng khởi động ở cổng 8080:
+After the application starts on port 8080:
 
 ```bash
 curl -i http://localhost:8080/actuator
 curl -i http://localhost:8080/actuator/modulith
 ```
 
-Endpoint thực sự truy cập được còn tùy dependency, cấu hình access/exposure, port, base path và chính sách bảo mật. Không nên mở công khai những thông tin về package/module graph khi triển khai production.
+Whether an endpoint is actually reachable depends on dependencies, access/exposure settings, port, base path, and security policies. Package/module graph details should not be publicly exposed in production deployments.
 
-### 4.2. Một response minh họa
+### 4.2. An illustrative response
 
 ```json
 {
@@ -212,35 +212,35 @@ Endpoint thực sự truy cập được còn tùy dependency, cấu hình acces
 }
 ```
 
-**Đây là JSON giả lập để minh họa cách đọc**, không phải dữ liệu lấy từ một dịch vụ thật. Các trường và mảng thực tế phụ thuộc cấu trúc mã nguồn, kiểu dependency được phát hiện và phiên bản Spring Modulith.
+**This is mock JSON to illustrate how to read it**, not data captured from a real service. Actual fields and arrays depend on source code structure, detected dependency types, and the Spring Modulith version.
 
-### 4.3. Ý nghĩa chính xác của từng đường dẫn
+### 4.3. Exact meaning of each path
 
-| JSONPath | Ý nghĩa |
+| JSONPath | Meaning |
 | --- | --- |
-| `$.orders` | Đối tượng metadata của module có **technical identifier** là `orders` |
-| `$.orders.displayName` | Tên hiển thị dành cho người đọc |
-| `$.orders.basePackage` | Package gốc của module |
-| `$.orders.dependencies[]` | **Toàn bộ dependency outgoing** được trình bày cho `orders` |
-| `$.orders.dependencies[0].target` | Identifier của module đích: `inventory` |
-| `$.orders.dependencies[0].types[]` | Các phân loại của quan hệ `orders → inventory` |
-| `$.inventory.dependencies` | Mảng rỗng: không có dependency outgoing được biểu diễn cho `inventory` |
-| `$.payments.dependencies[0].target` | Đích của cạnh `payments → orders` |
+| `$.orders` | Metadata object of the module whose **technical identifier** is `orders` |
+| `$.orders.displayName` | Human-readable display name |
+| `$.orders.basePackage` | Base package of the module |
+| `$.orders.dependencies[]` | **All outgoing dependencies** represented for `orders` |
+| `$.orders.dependencies[0].target` | Identifier of the target module: `inventory` |
+| `$.orders.dependencies[0].types[]` | Classifications of the `orders → inventory` relationship |
+| `$.inventory.dependencies` | Empty array: no outgoing dependencies represented for `inventory` |
+| `$.payments.dependencies[0].target` | Target of the `payments → orders` edge |
 
-**Quy tắc đọc quan trọng:** Trong JSON này, **source không nằm trong trường `target`**. Source chính là **khóa đối tượng bao ngoài** chứa mảng `dependencies`. Vì record `{"target": "inventory", ...}` nằm bên trong `"orders".dependencies` nên cạnh là `orders → inventory`.
+**Key reading rule:** In this JSON, **the source is not inside the `target` field**. The source is the **enclosing object key** holding the `dependencies` array. Because the record `{"target": "inventory", ...}` sits inside `"orders".dependencies`, the edge is `orders → inventory`.
 
-Khóa top-level `orders` và `inventory` là **technical identifiers**, khác với `displayName`. Trong cấu trúc endpoint, `target` tham chiếu một identifier module, **không phải URL, bean name, tên class Java, tên bảng CSDL hoặc tên service trong hệ thống tracing**.
+The top-level keys `orders` and `inventory` are **technical identifiers**, distinct from `displayName`. In the endpoint structure, `target` references a module identifier, **not a URL, bean name, Java class name, database table name, or service name in a tracing system**.
 
-### 4.4. Chuyển JSON thành danh sách cạnh
+### 4.4. Converting JSON to an edge list
 
-Từ response minh họa:
+From the illustrative response:
 
 | Source | Target | Types |
 | --- | --- | --- |
 | `orders` | `inventory` | `DEFAULT`, `USES_COMPONENT` |
 | `payments` | `orders` | `EVENT_LISTENER` |
 
-Từ bảng trên, bạn có thể vẽ sơ đồ hoặc thực hiện các thao tác phân tích đồ thị. Một cách đọc JSON bằng `jq`:
+From the table above, you can draw a diagram or perform graph analysis. One way to parse the JSON with `jq`:
 
 ```bash
 curl -s http://localhost:8080/actuator/modulith \
@@ -249,18 +249,18 @@ curl -s http://localhost:8080/actuator/modulith \
            | "\($module.key) -> \(.target) [\(.types | join(","))]"'
 ```
 
-Kết quả **kỳ vọng trên JSON ví dụ**:
+**Expected output on the example JSON**:
 
 ```text
 orders -> inventory [DEFAULT,USES_COMPONENT]
 payments -> orders [EVENT_LISTENER]
 ```
 
-Biểu thức `to_entries[]` biến khóa module thành giá trị để truy cập; `dependencies[]?` bỏ qua module không có phần tử dependency. Trong dữ liệu thật, cú pháp và thứ tự phần tử có thể khác, nhưng ý nghĩa `source → target` giữ nguyên.
+The `to_entries[]` expression turns module keys into accessible values; `dependencies[]?` skips modules with no dependency elements. In real data, syntax and element order may differ, but the `source → target` meaning remains the same.
 
-### 4.5. Một target có thể có nhiều types
+### 4.5. One target can have multiple types
 
-Mảng `types` không phải danh sách nhiều module đích. Nó là danh sách các **lý do/loại** phụ thuộc giữa **một cặp module**. Ví dụ:
+The `types` array is not a list of multiple target modules. It is a list of **reasons/types** of dependency between **a single pair of modules**. For example:
 
 ```json
 {
@@ -269,25 +269,25 @@ Mảng `types` không phải danh sách nhiều module đích. Nó là danh sác
 }
 ```
 
-Nghĩa là cùng quan hệ `orders → inventory` được phát hiện ở nhiều hình thức, ví dụ vừa tham chiếu kiểu Java vừa sử dụng Spring component. Không nên vẽ thành hai module `inventory` khác nhau, cũng không nên tự cộng thành hai lượt gọi runtime.
+This means the same `orders → inventory` relationship was detected in multiple forms, such as both a Java type reference and Spring component usage. Do not draw two separate `inventory` modules, nor add them up into two runtime calls.
 
-Nếu phân tích **số module khác nhau** mà source phụ thuộc, hãy đếm các target phân biệt; nếu phân tích **loại coupling**, hãy xét tập `types` trên từng cạnh.
+If analyzing **how many distinct modules** a source depends on, count distinct targets; if analyzing **kinds of coupling**, examine the `types` set on each edge.
 
-## 5. Phân biệt các dependency types
+## 5. Distinguishing Dependency Types
 
-Spring Modulith Actuator phân loại những quan hệ giữa application module theo các kiểu chính sau:
+Spring Modulith Actuator classifies relationships between application modules into these main types:
 
-| Type | Ý nghĩa | Ví dụ | Điều không thể suy ra |
+| Type | Meaning | Example | What cannot be inferred |
 | --- | --- | --- | --- |
-| `DEFAULT` | Tham chiếu kiểu Java thông thường tới một module khác | Kiểu tham số, field, return type, import được dùng trong mã | Đã có lệnh gọi thật ở runtime |
-| `USES_COMPONENT` | Sử dụng Spring component/bean được cung cấp bởi module khác | Constructor injection `InventoryOperations` | Đã gọi phương thức bao nhiêu lần |
-| `EVENT_LISTENER` | Module chứa listener phụ thuộc loại event/API của module khác | `payments` lắng nghe `OrderPlaced` của `orders` | Listener đã xử lý thành công một event nào đó |
+| `DEFAULT` | Ordinary Java type reference to another module | Parameter type, field, return type, import used in code | That an actual runtime call occurred |
+| `USES_COMPONENT` | Uses a Spring component/bean provided by another module | Constructor injection of `InventoryOperations` | How many times the method was called |
+| `EVENT_LISTENER` | Module contains a listener depending on another module's event/API type | `payments` listens to `OrderPlaced` from `orders` | That the listener successfully processed any event |
 
-Các loại này mô tả **mối phụ thuộc trong mô hình**, không phải trạng thái vận hành. Cạnh `EVENT_LISTENER` cũng không chứng minh một event đã từng được phát; nó chỉ cho biết code listener có quan hệ với event của module kia.
+These types describe **dependencies in the model**, not operational state. Nor does an `EVENT_LISTENER` edge prove an event was ever published; it only indicates the listener code relates to the other module's event.
 
-### 5.1. DEFAULT: sử dụng một kiểu được công bố
+### 5.1. `DEFAULT`: using an exposed type
 
-Ví dụ module `shipping` dùng kiểu dữ liệu `OrderReference` từ `orders`:
+For example, the `shipping` module uses the `OrderReference` data type from `orders`:
 
 ```java
 package com.example.shop.shipping;
@@ -298,26 +298,26 @@ public record ShipmentRequest(OrderReference order) {
 }
 ```
 
-Đây là sự phụ thuộc kiểu Java từ `shipping` đến `orders`. Nó có thể tạo cạnh `shipping → orders` loại `DEFAULT`, ngay cả khi không có một lời gọi Spring bean trực tiếp.
+This is a Java type dependency from `shipping` to `orders`. It can create a `shipping → orders` edge of type `DEFAULT`, even without any direct Spring bean call.
 
-Tham chiếu tới **API công khai** là điều bình thường nếu được chính sách cho phép. Ngược lại, việc code `shipping` tham chiếu `orders.internal.JpaOrderRepository` là dấu hiệu xâm phạm chi tiết triển khai của module đóng.
+Referencing a **public API** is normal if permitted by policy. Conversely, `shipping` code referencing `orders.internal.JpaOrderRepository` is a sign of intruding on a closed module's implementation details.
 
-### 5.2. USES_COMPONENT: phụ thuộc Spring bean
+### 5.2. `USES_COMPONENT`: Spring bean dependency
 
-Constructor injection, tham số Spring component hoặc các mối quan hệ bean được nhận diện có thể tạo dependency kiểu `USES_COMPONENT`. Điều cần kiểm tra là **module nào sở hữu bean/API mà module nguồn sử dụng**.
+Constructor injection, Spring component parameters, or recognized bean relationships can create a `USES_COMPONENT` dependency. What needs to be checked is **which module owns the bean/API used by the source module**.
 
-Trong ví dụ `OrderManagement(InventoryOperations inventory)`:
+In the `OrderManagement(InventoryOperations inventory)` example:
 
 - Source: `orders`.
 - Target: `inventory`.
 - Type: `USES_COMPONENT`.
-- API mong muốn: `com.example.shop.inventory.InventoryOperations`.
+- Expected API: `com.example.shop.inventory.InventoryOperations`.
 
-Việc Spring dependency injection thành công không đủ đảm bảo ranh giới mô-đun đúng. Java có thể cho phép một kiểu `public` trong package `internal` được import, nhưng Spring Modulith có thể xem đó là vi phạm kiến trúc.
+Successful Spring dependency injection does not by itself guarantee proper module boundaries. Java allows importing a `public` type in an `internal` package, yet Spring Modulith may treat that as an architectural violation.
 
-### 5.3. EVENT_LISTENER: chiều cạnh dễ bị hiểu sai nhất
+### 5.3. `EVENT_LISTENER`: the most easily misunderstood edge direction
 
-Giả sử `orders` công bố sự kiện:
+Suppose `orders` publishes an event:
 
 ```java
 package com.example.shop.orders;
@@ -328,7 +328,7 @@ public record OrderPlaced(UUID orderId) {
 }
 ```
 
-Module `payments` khai báo listener:
+The `payments` module declares a listener:
 
 ```java
 package com.example.shop.payments;
@@ -342,34 +342,34 @@ public class PaymentOrderListener {
 
     @EventListener
     public void on(OrderPlaced event) {
-        // Khởi tạo bước xử lý thanh toán cho đơn hàng vừa tạo.
+        // Initiate payment processing step for the newly created order.
     }
 }
 ```
 
-Trong **dependency graph**, `payments` biết kiểu `OrderPlaced` của `orders`. Vì vậy, quan hệ là **`payments → orders`**, có thể được phân loại là `EVENT_LISTENER`.
+In the **dependency graph**, `payments` knows about `OrderPlaced` from `orders`. Therefore, the relationship is **`payments → orders`**, which can be classified as `EVENT_LISTENER`.
 
-Nhưng trong **luồng nghiệp vụ**, dữ liệu đi theo hướng khác: `orders` **phát** event, và listener trong `payments` **nhận/xử lý** event.
+In the **business flow**, however, data moves the other way: `orders` **publishes** the event, and the listener in `payments` **receives/handles** it.
 
 ```mermaid
 flowchart TB
-    subgraph structure["Đồ thị phụ thuộc mã nguồn"]
+    subgraph structure["Source Code Dependency Graph"]
       PS["payments"] -->|"EVENT_LISTENER"| OS["orders"]
     end
-    subgraph runtime["Luồng xử lý sự kiện"]
-      OR["orders phát OrderPlaced"] -. "event delivery" .-> PR["payments xử lý OrderPlaced"]
+    subgraph runtime["Event Processing Flow"]
+      OR["orders publishes OrderPlaced"] -. "event delivery" .-> PR["payments handles OrderPlaced"]
     end
 ```
 
-Hai sơ đồ không mâu thuẫn: **cái thứ nhất** diễn tả module nào tham chiếu API/event type của module khác; **cái thứ hai** diễn tả sự kiện được công bố và listener nào có thể được kích hoạt.
+The two diagrams do not contradict each other: **the first** describes which module references another module's API/event type; **the second** describes an event being published and which listener may be triggered.
 
-Điểm này đặc biệt quan trọng khi phân tích coupling. Giao tiếp sự kiện giúp publisher không cần import trực tiếp listener, nhưng subscriber vẫn có thể phụ thuộc vào hợp đồng event của publisher. Bản thân event-driven architecture không có nghĩa là “không tồn tại dependency”.
+This point is especially important when analyzing coupling. Event-driven communication keeps the publisher from importing listeners directly, yet the subscriber can still depend on the publisher's event contract. Event-driven architecture itself does not mean “zero dependencies exist”.
 
-## 6. Phân tích target module có chủ đích
+## 6. Analyzing Target Modules Intentionally
 
-### 6.1. Đếm incoming và outgoing edges
+### 6.1. Counting incoming and outgoing edges
 
-Cho đồ thị:
+Given the graph:
 
 ```mermaid
 flowchart LR
@@ -379,52 +379,52 @@ flowchart LR
   R["reporting"] --> O
 ```
 
-Từ biểu đồ:
+From the diagram:
 
-| Module | Outgoing (module đích mà nó phụ thuộc) | Incoming (module nguồn phụ thuộc vào nó) |
+| Module | Outgoing (target modules it depends on) | Incoming (source modules depending on it) |
 | --- | --- | --- |
 | `orders` | `inventory` | `shipping`, `payments`, `reporting` |
-| `inventory` | *(không có)* | `orders` |
-| `shipping` | `orders` | *(không có)* |
-| `payments` | `orders` | *(không có)* |
-| `reporting` | `orders` | *(không có)* |
+| `inventory` | *(none)* | `orders` |
+| `shipping` | `orders` | *(none)* |
+| `payments` | `orders` | *(none)* |
+| `reporting` | `orders` | *(none)* |
 
-`orders` có nhiều **incoming edges**, có thể cho biết nhiều module khác sử dụng hợp đồng công khai của nó. Nếu thay đổi các event/API của `orders`, phải đánh giá ảnh hưởng đến những module sử dụng. Tuy nhiên, chỉ số bậc vào/bậc ra **không tự xác định chất lượng kiến trúc**: một module “shared kernel” hoặc module cung cấp hợp đồng lõi có thể có nhiều consumer một cách có chủ đích.
+`orders` has many **incoming edges**, which may indicate many other modules use its public contract. If `orders`'s events/APIs change, impact on those consuming modules must be assessed. However, in-degree/out-degree metrics **do not by themselves determine architectural quality**: a “shared kernel” module or a module providing core contracts may intentionally have many consumers.
 
-### 6.2. Target module không phải dependency ngoài hệ thống
+### 6.2. A target module is not an external system dependency
 
-Ví dụ `orders` dùng `java.time.Instant` hoặc thư viện bên thứ ba, các kiểu đó **không tự tạo application module node** trong Spring Modulith. Một cạnh được mô tả ở `dependencies[].target` tham chiếu **module được Spring Modulith nhận diện trong mô hình ứng dụng**, chứ không đại diện cho mọi Maven/Gradle dependency, JDBC connection, API gateway hoặc remote service.
+For example, if `orders` uses `java.time.Instant` or a third-party library, those types **do not automatically create application module nodes** in Spring Modulith. An edge described in `dependencies[].target` references **a module recognized by Spring Modulith in the application model**, rather than representing every Maven/Gradle dependency, JDBC connection, API gateway, or remote service.
 
-Để đánh giá phụ thuộc tới hạ tầng bên ngoài, cần phối hợp với sơ đồ tích hợp, cấu hình Spring, kiểm thử và dữ liệu tracing tương ứng; Actuator module graph một mình không cung cấp topology toàn mạng.
+To evaluate dependencies on external infrastructure, combine this with integration diagrams, Spring configuration, tests, and corresponding tracing data; the Actuator module graph alone does not provide the full network topology.
 
-### 6.3. Module được nhóm và module lồng nhau
+### 6.3. Grouped modules and nested modules
 
-Một số hệ thống sử dụng **nested application modules**. Endpoint có thể chứa trường `parent` (module cha) và `nested` (các module con), tùy mô hình. Khi đó:
+Some systems use **nested application modules**. Depending on the model, the endpoint may include `parent` and `nested` fields. In that case:
 
-- Xác định identifier chính xác của module nguồn/đích từ **khóa top-level** và cấu trúc JSON.
-- Không suy diễn rằng một cạnh tới module cha cũng tự động là cạnh trực tiếp tới mọi module con.
-- Kiểm tra chính sách truy cập đặc thù của nested modules theo cách tổ chức hiện tại.
-- Không lấy `displayName` thay cho identifier khi đối chiếu `target`.
+- Identify the exact identifier of source/target modules from **top-level keys** and the JSON structure.
+- Do not infer that an edge to a parent module is automatically a direct edge to every child module.
+- Check access policies specific to nested modules under the current organization.
+- Do not substitute `displayName` for the identifier when matching `target`.
 
-Quy tắc thực hành: dùng **technical identifier** làm khóa xử lý; dùng `displayName` để trình bày cho con người.
+Practical rule: use the **technical identifier** as the processing key; use `displayName` for human presentation.
 
-### 6.4. Thay đổi target có thể làm đảo chiều kiến trúc
+### 6.4. Changing a target can invert the architecture
 
-Giả sử mục tiêu thiết kế là:
+Suppose the design goal is:
 
 ```text
 api -> application -> domain
 ```
 
-Nếu module `domain` bắt đầu phụ thuộc `api` để lấy DTO của controller, đồ thị xuất hiện cạnh ngược `domain → api`. Dù code vẫn biên dịch, thiết kế phân tầng đã bị đảo hướng. Cần xem lại vị trí đặt DTO, hợp đồng công khai và cách dịch dữ liệu giữa các tầng.
+If the `domain` module starts depending on `api` to use a controller DTO, the graph acquires a backward edge `domain → api`. Even though the code still compiles, the layered design has been inverted. You need to revisit where DTOs live, public contracts, and how data is mapped between layers.
 
-Một module graph có hướng cho phép thảo luận bằng bằng chứng: **module nào** tạo cạnh, **module nào** là target, **kiểu phụ thuộc nào** và **có phù hợp quy tắc kiến trúc không**.
+A directed module graph enables evidence-based discussion: **which module** creates the edge, **which module** is the target, **what dependency type**, and **whether it complies with architectural rules**.
 
-## 7. Kiểm chứng dependencies bằng Spring Modulith
+## 7. Verifying Dependencies with Spring Modulith
 
-### 7.1. Lấy application module model và gọi verify()
+### 7.1. Obtaining the application module model and calling `verify()`
 
-Spring Modulith cung cấp `ApplicationModules` để tạo mô hình từ một Spring Boot application class:
+Spring Modulith provides `ApplicationModules` to build a model from a Spring Boot application class:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -440,17 +440,17 @@ class ModuleArchitectureTests {
 }
 ```
 
-Kiểm chứng mặc định của `verify()` bao gồm:
+Default checks of `verify()` include:
 
-1. **Không có phụ thuộc vòng** giữa các application module.
-2. **Không truy cập trái phép** vào kiểu thuộc package nội bộ của module đóng.
-3. **Chỉ phụ thuộc module được phép**, nếu tác giả đã khai báo `allowedDependencies`.
+1. **No dependency cycles** between application modules.
+2. **No unauthorized access** to types in internal packages of closed modules.
+3. **Only allowed module dependencies**, if the author declared `allowedDependencies`.
 
-Kiểm thử trên giúp phát hiện vi phạm kiến trúc ở thời điểm build/test, thay vì chỉ dựa vào việc ứng dụng đã chạy. Endpoint `/actuator/modulith` hỗ trợ **quan sát**, còn `verify()` kiểm tra **quy tắc kiến trúc**.
+The test above detects architectural violations at build/test time rather than relying only on whether the application starts. The `/actuator/modulith` endpoint aids **observation**, whereas `verify()` enforces **architectural rules**.
 
-### 7.2. Không được có vòng phụ thuộc
+### 7.2. Dependency cycles are not allowed
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -459,13 +459,13 @@ flowchart LR
   C --> A
 ```
 
-Chuỗi `orders → inventory → payments → orders` là một **cycle**. Khi xác minh kiến trúc, Spring Modulith có thể báo vi phạm vì graph không còn là đồ thị có hướng phi chu trình (DAG).
+The chain `orders → inventory → payments → orders` is a **cycle**. During architectural verification, Spring Modulith can report a violation because the graph is no longer a directed acyclic graph (DAG).
 
-Tách vòng phụ thuộc thường cần chỉnh lại trách nhiệm và hợp đồng giữa module: di chuyển API/event type về module có trách nhiệm phù hợp, sử dụng cách phối hợp nghiệp vụ khác hoặc loại bỏ một cạnh không cần thiết. Chỉ đổi tên module hoặc ẩn một dòng trong sơ đồ không xử lý nguyên nhân.
+Breaking a dependency cycle typically requires adjusting responsibilities and contracts between modules: moving an API/event type to the module with the right responsibility, using a different business coordination pattern, or removing an unnecessary edge. Renaming a module or hiding a line on a diagram does not fix the root cause.
 
-### 7.3. Khai báo allowedDependencies theo chiều source → target
+### 7.3. Declaring `allowedDependencies` in the `source → target` direction
 
-Có thể giới hạn module `orders` chỉ được phụ thuộc vào `inventory` bằng `package-info.java`:
+You can restrict the `orders` module to depend only on `inventory` via `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -474,7 +474,7 @@ Có thể giới hạn module `orders` chỉ được phụ thuộc vào `invent
 package com.example.shop.orders;
 ```
 
-Và module `payments` được phép tham chiếu `orders` để lắng nghe `OrderPlaced`:
+And allow the `payments` module to reference `orders` to listen to `OrderPlaced`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -483,25 +483,25 @@ Và module `payments` được phép tham chiếu `orders` để lắng nghe `Or
 package com.example.shop.payments;
 ```
 
-Với các khai báo này:
+With these declarations:
 
-- `orders → inventory` được cho phép; `orders → payments` sẽ không hợp lệ nếu tạo một phụ thuộc mà không được khai báo.
-- `payments → orders` được cho phép do listener phụ thuộc kiểu event `OrderPlaced`.
-- Giá trị `allowedDependencies` là các **module mà source được phép phụ thuộc**, **không phải** các module được phép phụ thuộc **vào** source.
-- Những dependency khác do shared-module policy hoặc phạm vi ngoài application module có thể được xử lý theo quy tắc riêng; không diễn giải cấu hình trên như firewall runtime.
+- `orders → inventory` is allowed; `orders → payments` will be invalid if an undeclared dependency is introduced.
+- `payments → orders` is allowed because the listener depends on the `OrderPlaced` event type.
+- The `allowedDependencies` values specify **modules the source is allowed to depend on**, **not** modules allowed to depend **on** the source.
+- Other dependencies governed by shared-module policy or outside application module scope may be handled by separate rules; do not interpret this configuration as a runtime firewall.
 
-**Lưu ý:** Không khai báo `allowedDependencies` có nghĩa là **chưa giới hạn danh sách target bằng quy tắc này**; nó không có nghĩa “cấm phụ thuộc tất cả”. Một danh sách rỗng được khai báo rõ là tình huống khác, cần hiểu theo chính xác quy tắc Spring Modulith của phiên bản đang dùng.
+**Note:** Omitting `allowedDependencies` means **not restricting the target list by this rule**; it does not mean “forbid all dependencies”. Explicitly declaring an empty list is a different case, which must be understood according to your Spring Modulith version's exact rules.
 
-### 7.4. Giới hạn phụ thuộc tới Named Interface
+### 7.4. Restricting dependencies to a Named Interface
 
-Không phải lúc nào cũng nên cho phép module nguồn dùng **mọi** API của module đích. Giả sử `inventory` có named interface `stock`:
+It is not always wise to let a source module use **every** API of a target module. Suppose `inventory` has a named interface `stock`:
 
 ```java
 @org.springframework.modulith.NamedInterface("stock")
 package com.example.shop.inventory.stock;
 ```
 
-Khi đó `orders` có thể giới hạn:
+Then `orders` can restrict its dependency:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -510,30 +510,30 @@ Khi đó `orders` có thể giới hạn:
 package com.example.shop.orders;
 ```
 
-Ý nghĩa là `orders` chỉ được phép phụ thuộc vào phần API công bố dưới named interface `stock` của `inventory` (ngoại trừ các trường hợp shared-module policy tương ứng). Đây là mức kiểm soát **chi tiết hơn quan hệ module-to-module**.
+This means `orders` is only allowed to depend on the API exposed under the `stock` named interface of `inventory` (subject to applicable shared-module policies). This provides **finer-grained control than module-to-module relationships**.
 
-Cần phân biệt: trong `allowedDependencies`, cú pháp `module :: namedInterface` kiểm soát phần API được phép dùng; còn trong JSON Actuator, `dependencies[].target` chỉ định **module đích**. Trường `target` không nhất thiết biểu diễn trực tiếp named interface đang được sử dụng.
+Note the distinction: in `allowedDependencies`, the `module :: namedInterface` syntax controls which API slice may be used; whereas in Actuator JSON, `dependencies[].target` specifies the **target module**. The `target` field does not necessarily display the named interface being used directly.
 
-### 7.5. Giữ internal implementation ở sau ranh giới
+### 7.5. Keeping internal implementations behind the boundary
 
-Không nên viết:
+Avoid writing:
 
 ```java
 package com.example.shop.orders;
 
-// Ví dụ một tham chiếu sai ranh giới của module đóng:
+// Example of an invalid reference across a closed module's boundary:
 import com.example.shop.inventory.internal.JpaStockRepository;
 ```
 
-Một lớp `public` vẫn có thể được Java cho phép import, nhưng `inventory.internal` không phải API công bố mặc định của `inventory`. `verify()` giúp phát hiện kiểu coupling này. Cách sửa là công bố một hợp đồng phù hợp ở API module, chẳng hạn `InventoryOperations`, rồi phụ thuộc vào hợp đồng đó.
+Java may still allow importing a `public` class, yet `inventory.internal` is not `inventory`'s default exposed API. `verify()` helps catch this kind of coupling. The fix is to expose an appropriate contract in the module API, such as `InventoryOperations`, and depend on that contract instead.
 
-## 8. Từ graph đến tài liệu kiến trúc và quan sát runtime
+## 8. From Graph to Architectural Documentation and Runtime Observation
 
-### 8.1. Biểu diễn đồ thị khi sinh tài liệu
+### 8.1. Representing the graph when generating documentation
 
-Spring Modulith có `Documenter` để tạo sơ đồ module và **Application Module Canvas** từ mô hình `ApplicationModules`. Sơ đồ này hỗ trợ đọc dependency ở cấp kiến trúc, thảo luận về ranh giới và xem những thành phần được công bố.
+Spring Modulith provides `Documenter` to produce module diagrams and **Application Module Canvases** from the `ApplicationModules` model. These diagrams support reading dependencies at the architectural level, discussing boundaries, and reviewing exposed components.
 
-Ví dụ trong một bài test/generator có dependency `spring-modulith-docs` phù hợp:
+Example in a test/generator with the appropriate `spring-modulith-docs` dependency:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -553,28 +553,28 @@ class ModuleGraphDocumentationTests {
 }
 ```
 
-Mục đích là tạo **ảnh chụp kiến trúc tại phiên bản mã đang phân tích**. Đường nối trong sơ đồ phụ thuộc là quan hệ cấu trúc, không biểu diễn trực tiếp tần suất lời gọi hay latency.
+The purpose is to produce an **architectural snapshot at the analyzed code version**. Connecting lines on the dependency diagram represent structural relationships, not directly call frequency or latency.
 
-Khi so sánh tài liệu và endpoint Actuator, phải xác nhận cả hai xuất phát từ **cùng phiên bản build và cùng cấu hình phát hiện module**; nếu không, một cạnh mới/cũ có thể do sai khác phiên bản, không nhất thiết là lỗi phân tích.
+When comparing documentation with the Actuator endpoint, verify both come from the **same build version and same module detection configuration**; otherwise, a new/old edge may reflect a version mismatch rather than an analysis bug.
 
-### 8.2. Kết hợp event metrics để xem hoạt động
+### 8.2. Combining event metrics to observe activity
 
-Với Insight starter và instrumentation thích hợp, Spring Modulith có thể công bố counter `module.events.published` để ghi nhận các lần phát domain event, kèm các tag như module identifier hoặc event type.
+With the Insight starter and suitable instrumentation, Spring Modulith can publish the `module.events.published` counter to record domain event publications, accompanied by tags such as module identifier or event type.
 
-Ví dụ:
+Example:
 
 ```bash
 curl http://localhost:8080/actuator/metrics
 curl http://localhost:8080/actuator/metrics/module.events.published
 ```
 
-Chỉ đọc được counter khi meter phù hợp đã được đăng ký và thực sự có event/hoạt động phát sinh. Counter publication **không xác nhận listener trong module target đã hoàn tất thành công**.
+The counter can only be read when the appropriate meter is registered and events/activities actually occur. A publication counter **does not confirm that listeners in target modules finished successfully**.
 
-Nếu đồ thị hiển thị `payments → orders` thuộc `EVENT_LISTENER` nhưng không có metric công bố `OrderPlaced`, các khả năng gồm: nghiệp vụ chưa tạo event, instrumentation chưa bật, meter chưa xuất hiện hoặc bộ lọc truy vấn không đúng. Không tự suy ra listener bị lỗi.
+If the graph shows `payments → orders` as `EVENT_LISTENER` yet there is no publication metric for `OrderPlaced`, possibilities include: the business flow has not emitted the event, instrumentation is not enabled, the meter has not appeared yet, or query filters are wrong. Do not automatically assume the listener failed.
 
-### 8.3. Kết hợp tracing để xem tương tác
+### 8.3. Combining tracing to observe interactions
 
-Spring Modulith Observability và Micrometer có thể tạo spans tại các điểm vào API module được instrument. Trace backend có thể giúp thấy hoạt động như:
+Spring Modulith Observability and Micrometer can create spans at instrumented module API entry points. A trace backend can reveal activity such as:
 
 ```text
 HTTP POST /orders
@@ -584,117 +584,117 @@ HTTP POST /orders
         └── payments.PaymentOrderListener.on
 ```
 
-Đây là sơ đồ **khả năng quan sát**, không phải cam kết mọi lời gọi Java/event đều có span. Sự hiện diện của span phụ thuộc instrumentation, Spring bean/proxy, sampling và cấu hình exporter.
+This is an **observability illustration**, not a guarantee that every Java call or event produces a span. Span presence depends on instrumentation, Spring beans/proxies, sampling, and exporter configuration.
 
-Với listener bất đồng bộ (ví dụ `@Async`), ngữ cảnh tracing có thể cần **context propagation** qua executor để tiếp tục được trace cha–con. Nếu thiếu span hoặc trace bị tách, cần kiểm tra propagation, sampling và exporter, trước khi kết luận code không chạy.
+For asynchronous listeners (e.g., `@Async`), the tracing context may require **context propagation** across executors to maintain parent–child trace linkage. If spans are missing or traces split, inspect propagation, sampling, and exporters before concluding code did not run.
 
-Tóm lại:
+In summary:
 
-| Nguồn dữ liệu | Trả lời được | Không khẳng định được nếu chỉ có nguồn này |
+| Data source | Can answer | Cannot assert from this source alone |
 | --- | --- | --- |
-| Module graph / `/actuator/modulith` | Quan hệ source → target và dependency types | Lời gọi chạy bao nhiêu lần, mất bao lâu |
-| `ApplicationModules.verify()` | Quan hệ có thỏa ràng buộc cấu trúc không | Nghiệp vụ có thành công ngoài thực tế không |
-| Event publication metrics | Event đã được công bố bao nhiêu lần theo phạm vi instrument | Listener đã xử lý thành công không |
-| Traces | Một luồng xử lý được instrument đi qua các bước nào, kéo dài bao lâu | Toàn bộ luồng xử lý nếu bị sampling/thiếu instrumentation |
-| Logs / trạng thái nghiệp vụ | Chi tiết kết quả, lỗi hoặc trạng thái cụ thể | Toàn bộ module graph nếu không có phân tích mã |
+| Module graph / `/actuator/modulith` | `source → target` relationships and dependency types | How many times calls ran, how long they took |
+| `ApplicationModules.verify()` | Whether relationships satisfy structural constraints | Whether business logic succeeded in practice |
+| Event publication metrics | How many times events were published within instrumented scope | Whether listeners handled them successfully |
+| Traces | Which steps an instrumented flow passed through and their duration | Complete execution flow if sampled out or uninstrumented |
+| Logs / business state | Specific outcome details, errors, or state | Entire module graph without code analysis |
 
-## 9. Thực hành: tìm source, target và xác minh kiến trúc
+## 9. Practice: Finding Source, Target, and Verifying Architecture
 
-Giả sử một cửa hàng trực tuyến có ba module `orders`, `inventory`, `payments`.
+Suppose an online store has three modules: `orders`, `inventory`, `payments`.
 
-**Mục tiêu thiết kế:** `orders` sử dụng API `inventory` để giữ hàng; `payments` lắng nghe `OrderPlaced` do `orders` công bố. Thiết kế chủ ý không cho `orders` gọi trực tiếp API của `payments`.
+**Design goal:** `orders` uses the `inventory` API to reserve stock; `payments` listens to `OrderPlaced` published by `orders`. The design intentionally disallows `orders` from calling `payments` APIs directly.
 
-### Bước 1 — Xác nhận module được phát hiện
+### Step 1 — Confirm detected modules
 
-Chạy hoặc chuẩn bị test `ApplicationModules.of(ShopApplication.class)`. Kiểm tra các package dưới package gốc và những customizations có liên quan. Cần xác nhận ba identifier module được nhận diện đúng.
+Run or prepare a test using `ApplicationModules.of(ShopApplication.class)`. Inspect packages under the root package and relevant customizations. Confirm that all three module identifiers are recognized properly.
 
-### Bước 2 — Đọc JSON graph
+### Step 2 — Read the JSON graph
 
-Gọi `/actuator/modulith` trên bản chạy phù hợp. Tìm `orders.dependencies` và `payments.dependencies`:
+Call `/actuator/modulith` on an appropriate running instance. Locate `orders.dependencies` and `payments.dependencies`:
 
-- Kỳ vọng một record trong `orders.dependencies` có `target = "inventory"`.
-- Kỳ vọng một record trong `payments.dependencies` có `target = "orders"`.
-- Không kỳ vọng có `orders.dependencies` record với `target = "payments"` khi publisher chỉ phát event.
+- Expect a record in `orders.dependencies` with `target = "inventory"`.
+- Expect a record in `payments.dependencies` with `target = "orders"`.
+- Do not expect an `orders.dependencies` record with `target = "payments"` when the publisher only emits events.
 
-Nếu có một cạnh ngoài dự kiến, hãy truy từ **source** tới kiểu/bean/event của **target** bị tham chiếu trong mã, thay vì suy đoán từ tên nghiệp vụ.
+If an unexpected edge appears, trace from **source** to the referenced type/bean/event of **target** in the code rather than guessing from business names.
 
-### Bước 3 — Kiểm tra dependency type
+### Step 3 — Inspect dependency types
 
-Đối với `orders → inventory`, xác minh record có `USES_COMPONENT` nếu `OrderManagement` được injection một `InventoryOperations`. Đối với `payments → orders`, xác minh type `EVENT_LISTENER` phù hợp với cách listener được nhận diện.
+For `orders → inventory`, verify the record contains `USES_COMPONENT` if `OrderManagement` is injected with an `InventoryOperations`. For `payments → orders`, verify the `EVENT_LISTENER` type matches how the listener is detected.
 
-Nếu một cặp có nhiều `types`, giữ chúng trên **cùng một cạnh** và phân tích từng loại coupling.
+If a pair has multiple `types`, keep them on the **same edge** and analyze each coupling kind.
 
-### Bước 4 — Thêm chính sách allowedDependencies
+### Step 4 — Add an `allowedDependencies` policy
 
-Trong package `orders`, đặt `allowedDependencies = "inventory"`. Trong `payments`, đặt `allowedDependencies = "orders"`. Thực thi test `ApplicationModules.verify()`.
+In the `orders` package, set `allowedDependencies = "inventory"`. In `payments`, set `allowedDependencies = "orders"`. Execute the `ApplicationModules.verify()` test.
 
-Điều cần đạt: không có dependency vòng, không có tham chiếu trái phép tới implementation package và không có target vượt danh sách cho phép.
+Expected outcome: no dependency cycles, no unauthorized references to internal packages, and no targets outside the allowed list.
 
-### Bước 5 — Tạo một vi phạm có kiểm soát (trên nhánh thử nghiệm)
+### Step 5 — Introduce a controlled violation (on an experimental branch)
 
-Để hiểu cách kiểm chứng hoạt động, tưởng tượng có người thay `InventoryOperations` bằng tham chiếu trực tiếp tới `inventory.internal.JpaStockRepository`. Test cấu trúc cần phát hiện việc truy cập API nội bộ nếu module đóng; cách sửa là quay về API công bố. Tương tự, nếu `orders` import `payments.PaymentManagement`, quy tắc `allowedDependencies = "inventory"` sẽ không cho phép cạnh `orders → payments`.
+To understand how verification works, imagine someone replaces `InventoryOperations` with a direct reference to `inventory.internal.JpaStockRepository`. The structural test should catch access to internal APIs if the module is closed; the fix is to return to the exposed API. Similarly, if `orders` imports `payments.PaymentManagement`, `allowedDependencies = "inventory"` will disallow the `orders → payments` edge.
 
-Không cần cố tình phá mã nguồn production để luyện tập: có thể mô phỏng bằng một dự án sandbox.
+There is no need to intentionally break production source code to practice: simulate it in a sandbox project.
 
-### Bước 6 — Đối chiếu với runtime observability
+### Step 6 — Reconcile with runtime observability
 
-Phát một `OrderPlaced` thực tế. Kiểm tra:
+Publish an actual `OrderPlaced` event. Check:
 
-- Counter công bố event có tăng hay không.
-- Traces có biểu diễn những lần đi vào module được instrument không.
-- Nếu event được xử lý async, mối liên hệ trace có được tiếp tục không.
-- Nếu xử lý thất bại, kết quả nghiệp vụ/logs có nhất quán với các tín hiệu trên không.
+- Whether the event publication counter increments.
+- Whether traces show instrumented entries into modules.
+- If the event is handled asynchronously, whether trace correlation continues.
+- If processing fails, whether business state/logs are consistent with the signals above.
 
-Qua đó, module graph chứng minh **điểm phụ thuộc của mã**, còn metrics/traces giúp **quan sát hoạt động** của các điểm phối hợp đó.
+Thus, the module graph proves **code dependency points**, while metrics/traces help **observe runtime activity** at those coordination points.
 
-### Bước 7 — Ghi nhận bằng bảng kiểm
+### Step 7 — Record with a checklist table
 
-| Điều cần kiểm chứng | Bằng chứng | Kết quả mong muốn |
+| Verification item | Evidence | Expected outcome |
 | --- | --- | --- |
-| Module được nhận diện | JSON `/actuator/modulith` | Có `orders`, `inventory`, `payments` |
-| Chiều source → target | `dependencies[].target` của từng module | `orders → inventory`, `payments → orders` |
-| Phân loại coupling | `dependencies[].types[]` | Bean và listener phản ánh thiết kế |
-| Không có dependency vòng | `ApplicationModules.verify()` | PASS |
-| Không truy cập internals trái phép | `ApplicationModules.verify()` | PASS |
-| Chính sách target module được tuân thủ | `allowedDependencies` + `verify()` | PASS |
-| Event đã công bố | Metric `module.events.published` | Có dữ liệu khi thực sự publish |
-| Dấu vết liên module | Trace backend | Span phù hợp khi instrumentation/exporter hoạt động |
+| Modules recognized | `/actuator/modulith` JSON | Contains `orders`, `inventory`, `payments` |
+| `source → target` direction | `dependencies[].target` per module | `orders → inventory`, `payments → orders` |
+| Coupling classification | `dependencies[].types[]` | Beans and listeners reflect design |
+| No dependency cycles | `ApplicationModules.verify()` | PASS |
+| No unauthorized internals access | `ApplicationModules.verify()` | PASS |
+| Target module policy respected | `allowedDependencies` + `verify()` | PASS |
+| Event published | `module.events.published` metric | Data present when actually published |
+| Cross-module traces | Trace backend | Appropriate spans when instrumentation/exporter work |
 
-## 10. Các lỗi hiểu sai và cách xử lý
+## 10. Common Misunderstandings and How to Handle Them
 
-| Lỗi hiểu sai | Cách diễn giải đúng |
+| Misunderstanding | Accurate interpretation |
 | --- | --- |
-| “`target` là module đang gọi” | `target` là **module bị phụ thuộc**; module nguồn là khóa bên ngoài chứa `dependencies` |
-| “`orders → inventory` nghĩa là inventory gọi orders” | Chiều mũi tên đi từ **source** đến **module mà source phụ thuộc** |
-| “Event từ orders đến payments phải tạo `orders → payments`” | Với listener nhập `OrderPlaced` của orders, **payments → orders** có thể là dependency loại `EVENT_LISTENER` |
-| “Hai `types` nghĩa là hai module target” | Đây là nhiều **kiểu quan hệ** cho cùng một cặp source–target |
-| “Không có incoming edge nghĩa là module chưa được dùng ở runtime” | Graph cấu trúc không phản ánh mọi call/event đã diễn ra hoặc các tác nhân ngoài mô hình |
-| “`displayName` dùng làm `target`” | `target` tham chiếu **technical identifier** của module |
-| “Cứ import một class public là hợp lệ” | Kiểm tra class thuộc API công bố hay internal package và có nằm trong `allowedDependencies` không |
-| “Cạnh trong graph = HTTP request” | Quan hệ ứng dụng module chủ yếu là coupling trong code; không nhất thiết có giao tiếp mạng |
-| “`verify()` PASS là runtime an toàn và nhanh” | `verify()` kiểm tra kiến trúc; hiệu năng, lỗi nghiệp vụ và tracing cần công cụ quan sát riêng |
-| “Có metric publication nghĩa là listener hoàn tất” | Counter publication chỉ xác nhận ghi nhận việc **phát** event |
+| “`target` is the calling module” | `target` is the **depended-on module**; the source module is the outer key holding `dependencies` |
+| “`orders → inventory` means inventory calls orders” | The arrow runs from **source** to **the module the source depends on** |
+| “Events from orders to payments must create `orders → payments`” | When a listener imports `OrderPlaced` from orders, **payments → orders** can be an `EVENT_LISTENER` dependency |
+| “Two `types` mean two target modules” | These are multiple **relationship types** for the same source–target pair |
+| “No incoming edge means the module is unused at runtime” | Structural graphs do not reflect every call/event that occurred or external actors outside the model |
+| “`displayName` is used as `target`” | `target` references the module's **technical identifier** |
+| “Importing any `public` class is valid” | Check whether the class belongs to the exposed API or an internal package and whether it is in `allowedDependencies` |
+| “An edge in the graph = HTTP request” | Application module relationships are primarily code coupling; network communication is not implied |
+| “`verify()` passing means runtime is safe and fast” | `verify()` checks architecture; performance, business bugs, and tracing require dedicated observability tools |
+| “A publication metric means the listener completed” | The publication counter only confirms recording the **publishing** of an event |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Trong JSON `{"orders":{"dependencies":[{"target":"inventory","types":["USES_COMPONENT"]}]}}`, module nào là source, module nào là target?
-2. Nếu `payments` lắng nghe `OrderPlaced` của `orders`, tại sao dependency graph có thể chứa `payments → orders` dù event được phát từ orders?
-3. `DEFAULT`, `USES_COMPONENT` và `EVENT_LISTENER` khác nhau ở đâu?
-4. Một record có hai `types` có tạo hai target module không? Nên đếm incoming/outgoing như thế nào?
-5. Vì sao tham chiếu kiểu trong `inventory.internal` có thể làm `verify()` thất bại dù Java vẫn biên dịch?
-6. `@ApplicationModule(allowedDependencies = "inventory")` viết trong module `orders` giới hạn chiều cạnh nào?
-7. Nếu muốn chỉ sử dụng API `stock` của module `inventory`, cú pháp named interface trong `allowedDependencies` là gì?
-8. Tại sao cạnh gián tiếp `catalog ⇒ tax` không tự động là record dependency trực tiếp?
-9. Muốn xác nhận một listener đã xử lý thành công, vì sao JSON module graph và event publication counter chưa đủ?
-10. Trong trường hợp thiếu trace xuyên qua `@Async`, cần kiểm tra cơ chế nào để tiếp tục ngữ cảnh?
+1. In the JSON `{"orders":{"dependencies":[{"target":"inventory","types":["USES_COMPONENT"]}]}}`, which module is the source and which is the target?
+2. If `payments` listens to `OrderPlaced` from `orders`, why can the dependency graph contain `payments → orders` even though the event is emitted by `orders`?
+3. How do `DEFAULT`, `USES_COMPONENT`, and `EVENT_LISTENER` differ?
+4. Does one record with two `types` create two target modules? How should incoming/outgoing counts be calculated?
+5. Why can referencing a type in `inventory.internal` cause `verify()` to fail even though Java still compiles?
+6. Which edge direction does `@ApplicationModule(allowedDependencies = "inventory")` written in the `orders` module restrict?
+7. If you want to use only the `stock` API of the `inventory` module, what is the named interface syntax in `allowedDependencies`?
+8. Why does the indirect path `catalog ⇒ tax` not automatically become a direct dependency record?
+9. To confirm a listener finished processing successfully, why are the module graph JSON and event publication counter insufficient?
+10. When traces are missing across `@Async`, which mechanism must be checked to propagate context?
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application module, API, internal packages, nested modules, named interfaces và `allowedDependencies`.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): JSON schema của `/actuator/modulith`; `dependencies[].target`; `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER`; event metrics/traces.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): ràng buộc dependency vòng, ranh giới API và allowed dependencies.
-- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): `Documenter` và sơ đồ module.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): điều kiện truy cập endpoint, exposure và bảo mật.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation và context propagation.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application modules, APIs, internal packages, nested modules, named interfaces, and `allowedDependencies`.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): JSON schema of `/actuator/modulith`; `dependencies[].target`; `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER`; event metrics/traces.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): cycle constraints, API boundaries, and allowed dependencies.
+- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): `Documenter` and module diagrams.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint access conditions, exposure, and security.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation and context propagation.
 
-> **Ghi nhớ:** Một dependency record trả lời **“module nguồn phụ thuộc module đích nào, theo kiểu nào?”**. Trong JSON Actuator, **source** là khóa module chứa `dependencies[]`, **target** là `dependencies[].target`, còn `types[]` mô tả hình thức coupling. Đọc đúng chiều cạnh là tiền đề để kiểm chứng ranh giới bằng Spring Modulith, dựng tài liệu module graph và đối chiếu với metrics/traces khi ứng dụng vận hành.
+> **Remember:** A dependency record answers **“which target module does a source module depend on, and in what way?”**. In Actuator JSON, **source** is the module key holding `dependencies[]`, **target** is `dependencies[].target`, and `types[]` describes the form of coupling. Reading edge direction accurately is the prerequisite for verifying boundaries with Spring Modulith, generating module graph documentation, and reconciling with metrics/traces at runtime.

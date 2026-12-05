@@ -1,26 +1,26 @@
-# Giới hạn callback khi ghi Cypher trực tiếp hoặc dùng driver
+# Callback Limitations When Writing Raw Cypher or Using the Driver
 
-Spring Data Neo4j (SDN) cung cấp entity callback để bổ sung dữ liệu trước khi lưu hoặc điều chỉnh object sau khi đọc. Ví dụ, `BeforeBindCallback` có thể tự điền `updatedAt`, `updatedBy` trước khi SDN chuyển entity thành map tham số cho Cypher. Cơ chế này rất hữu ích khi ứng dụng lưu entity qua repository hoặc `Neo4jTemplate`.
+Spring Data Neo4j (SDN) provides entity callbacks to populate data before saving or adjust objects after reading. For instance, `BeforeBindCallback` can automatically populate `updatedAt` and `updatedBy` before SDN converts an entity into a parameter map for Cypher. This mechanism is very useful when the application saves entities through a repository or `Neo4jTemplate`.
 
-Tuy nhiên, callback là một điểm móc trong quy trình mapping entity của SDN, không phải trigger chạy ở database cho mọi thay đổi graph. Khi ghi bằng Cypher tùy chỉnh qua `@Query`, `Neo4jClient` hoặc Neo4j Java Driver, câu lệnh được thực thi trực tiếp theo nội dung đã khai báo. Không nên dựa vào `BeforeBindCallback` để tự bổ sung audit field, tạo domain event hoặc thực hiện logic nghiệp vụ cho những lệnh ghi đó. Muốn bảo đảm hành vi nhất quán, hãy đưa logic vào service/query dùng chung hoặc ghi rõ dữ liệu cần thiết trong Cypher.
+However, a callback is a hook in SDN's entity mapping pipeline, not a database trigger firing for every graph change. When writing via custom Cypher through `@Query`, `Neo4jClient`, or the Neo4j Java Driver, the statement executes directly as declared. You should not rely on `BeforeBindCallback` to automatically populate audit fields, emit domain events, or execute business logic for those write commands. To guarantee consistent behavior, place the logic into a shared service/query or explicitly write the required data in Cypher.
 
-## 1. Callback nằm ở đâu trong vòng đời SDN?
+## 1. Where do callbacks sit in the SDN lifecycle?
 
-Entity callback được gọi tại một điểm cụ thể trong quy trình làm việc với object Java. Callback không quan sát mọi câu lệnh Bolt hay mọi transaction được gửi tới Neo4j.
+Entity callbacks are invoked at a specific point in the workflow with Java objects. Callbacks do not observe every Bolt statement or every transaction sent to Neo4j.
 
-| Callback | Thời điểm | Mục đích |
+| Callback | Timing | Purpose |
 |---|---|---|
-| `BeforeBindCallback<T>` | Trước khi entity được chuyển thành map để bind vào câu lệnh ghi | Sửa hoặc bổ sung dữ liệu trước khi lưu |
-| `ReactiveBeforeBindCallback<T>` | Cùng điểm trước bind trong luồng reactive | Thực hiện logic bất đồng bộ và trả `Publisher<T>` |
-| `AfterConvertCallback<T>` | Sau khi record đã được chuyển thành entity và các association đã được xử lý | Điều chỉnh object vừa hydrate |
+| `BeforeBindCallback<T>` | Before the entity is converted into a map to bind to a write statement | Modify or populate data before saving |
+| `ReactiveBeforeBindCallback<T>` | Same pre-bind point in a reactive flow | Perform asynchronous logic and return `Publisher<T>` |
+| `AfterConvertCallback<T>` | After the record has been converted into an entity and associations have been processed | Adjust the newly hydrated object |
 
-`BeforeBindCallback` và `ReactiveBeforeBindCallback` được hỗ trợ từ SDN 6.0.2. `AfterConvertCallback` được bổ sung từ SDN 6.3.0 và không có biến thể reactive riêng; callback này có thể dùng cho cả luồng imperative lẫn reactive.
+`BeforeBindCallback` and `ReactiveBeforeBindCallback` have been supported since SDN 6.0.2. `AfterConvertCallback` was added in SDN 6.3.0 and has no separate reactive variant; it can be used for both imperative and reactive flows.
 
-Một callback chỉ chạy khi luồng xử lý SDN đi qua đúng điểm lifecycle tương ứng. Ví dụ, `BeforeBindCallback` chạy trước khi SDN chuyển domain object thành map record. Một câu lệnh Cypher viết sẵn trong `@Query` không cần SDN phân rã một entity để tạo câu lệnh ghi, nên không thể xem `@Query` là một lời gọi `save(entity)` có thêm cú pháp Cypher.
+A callback only runs when SDN's processing flow passes through the corresponding lifecycle checkpoint. For example, `BeforeBindCallback` runs before SDN converts a domain object into a map record. A pre-written Cypher statement in `@Query` does not require SDN to decompose an entity to build a write statement, so `@Query` cannot be treated as a `save(entity)` call with extra Cypher syntax.
 
-## 2. Ví dụ callback trước khi bind entity
+## 2. Example callback before binding an entity
 
-Giả sử `Person` có các trường kiểm toán:
+Suppose `Person` has audit fields:
 
 ```java
 import java.util.ArrayList;
@@ -72,7 +72,7 @@ public class Person {
 }
 ```
 
-Đăng ký callback như một Spring bean:
+Registering the callback as a Spring bean:
 
 ```java
 import java.time.Clock;
@@ -95,13 +95,13 @@ public class PersonCallbackConfiguration {
 }
 ```
 
-Với bean `Clock` đã được cấu hình, mỗi lần SDN lưu một `Person` qua entity persistence path, callback có thể cập nhật `updatedAt` trước khi entity được chuyển thành map và bind vào Cypher. Callback có thể trả về cùng instance đã sửa hoặc một instance mới, điều này cũng hỗ trợ entity immutable.
+With a configured `Clock` bean, every time SDN saves a `Person` through the entity persistence path, the callback can update `updatedAt` before the entity is converted into a map and bound into Cypher. The callback can return the same modified instance or a new instance, which also supports immutable entities.
 
-Nếu có nhiều callback cùng loại, SDN gọi chúng theo thứ tự được xác định bởi `Ordered` hoặc `@Order`. Hãy làm cho callback có thể dự đoán được; tránh để thứ tự không rõ ràng quyết định giá trị cuối cùng của một field.
+If multiple callbacks of the same type exist, SDN invokes them in the order defined by `Ordered` or `@Order`. Keep callbacks predictable; avoid letting unclear ordering decide the final value of a field.
 
-## 3. Callback reactive có hợp đồng riêng
+## 3. Reactive callbacks have their own contract
 
-Repository reactive cần callback reactive tương ứng. Không triển khai callback imperative rồi kỳ vọng reactive repository sẽ tự gọi nó.
+Reactive repositories require corresponding reactive callbacks. Do not implement an imperative callback and expect a reactive repository to invoke it automatically.
 
 ```java
 import java.time.Clock;
@@ -126,18 +126,18 @@ public class ReactivePersonCallbackConfiguration {
 }
 ```
 
-`ReactiveBeforeBindCallback` trả về `Publisher<T>`, nên có thể kết hợp dữ liệu bất đồng bộ vào luồng reactive. Không gọi `.block()` bên trong callback; việc chặn thread có thể làm hỏng lợi ích của reactive pipeline và gây nghẽn event loop.
+`ReactiveBeforeBindCallback` returns a `Publisher<T>`, allowing asynchronous data to be composed into the reactive stream. Do not call `.block()` inside the callback; blocking threads breaks the benefits of a reactive pipeline and risks stalling the event loop.
 
-Không có `ReactiveAfterConvertCallback` riêng trong SDN hiện hành. `AfterConvertCallback` dùng chung cho cả hai loại workload. Callback sau convert chỉ sửa object sau khi đọc; nó không ghi lại thay đổi đó vào Neo4j.
+There is no separate `ReactiveAfterConvertCallback` in current SDN. `AfterConvertCallback` is shared across both workload types. Post-conversion callbacks only modify the object after reading; they do not write those changes back to Neo4j.
 
-## 4. Auditing cũng dựa trên entity persistence path
+## 4. Auditing also relies on the entity persistence path
 
-SDN hỗ trợ các annotation auditing của Spring Data:
+SDN supports Spring Data auditing annotations:
 
-- `@CreatedBy` và `@CreatedDate` cho thông tin tạo mới.
-- `@LastModifiedBy` và `@LastModifiedDate` cho thông tin cập nhật.
+- `@CreatedBy` and `@CreatedDate` for creation info.
+- `@LastModifiedBy` and `@LastModifiedDate` for update info.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Instant;
@@ -162,13 +162,13 @@ public class AuditableFields {
 }
 ```
 
-`AuditableFields` chỉ minh họa các annotation; trong ứng dụng thật, đưa những field này vào entity được đánh dấu `@Node`. Bật auditing bằng `@EnableNeo4jAuditing` và cung cấp `AuditorAware<T>` cùng `DateTimeProvider` khi cần nguồn người dùng hoặc thời gian tùy chỉnh. Với reactive, dùng `ReactiveAuditorAware<T>`.
+`AuditableFields` only illustrates the annotations; in real applications, place these fields on the entity annotated with `@Node`. Enable auditing with `@EnableNeo4jAuditing` and provide an `AuditorAware<T>` along with a `DateTimeProvider` when custom user or time sources are needed. For reactive flows, use `ReactiveAuditorAware<T>`.
 
-Auditing được triển khai thông qua các callback trước bind. Vì vậy, nó áp dụng cho thao tác lưu entity do SDN quản lý. Nếu câu lệnh `@Query` tự chạy `SET p.updatedAt = ...`, SDN không tự chèn `@LastModifiedDate` vào Cypher đó. Tương tự, raw Driver không tự gọi auditing callback chỉ vì node được cập nhật.
+Auditing is implemented via before-bind callbacks. Consequently, it applies to entity save operations managed by SDN. If a `@Query` statement manually executes `SET p.updatedAt = ...`, SDN does not automatically inject `@LastModifiedDate` into that Cypher. Likewise, the raw Driver does not automatically invoke auditing callbacks merely because a node was updated.
 
-## 5. @Query ghi trực tiếp không phải repository.save
+## 5. Direct-write @Query is not repository.save
 
-`@Query` cho phép khai báo Cypher tùy chỉnh ngay trên repository. Repository proxy thực thi câu lệnh đã khai báo và bind các method argument vào named parameter. Ví dụ:
+`@Query` lets you declare custom Cypher directly on a repository. The repository proxy executes the declared statement and binds method arguments to named parameters. Example:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -192,17 +192,17 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Ở đây Cypher tự ghi `updatedAt` và `updatedBy`. `BeforeBindCallback<Person>` không phải nơi để chờ SDN bổ sung hai field này cho câu lệnh `SET`. Nếu logic audit là bắt buộc, phải đưa nó vào query hoặc gọi một service dùng chung để tạo các giá trị cần bind.
+Here Cypher writes `updatedAt` and `updatedBy` itself. `BeforeBindCallback<Person>` is not where you should expect SDN to populate these two fields for the `SET` statement. If audit logic is mandatory, put it directly into the query or call a shared service to produce the values to bind.
 
-Nếu query trả về `Person`, SDN có thể chuyển record trả về thành entity theo mapping đã khai báo. Đây là bước ánh xạ kết quả đọc. Không nhầm nó với callback trước bind của thao tác lưu. Một query trả entity cũng không có nghĩa SDN đã gọi `save(entity)` trước khi chạy Cypher.
+If the query returns `Person`, SDN can convert the returned record into an entity according to the declared mapping. That is the read-result mapping step. Do not confuse it with the before-bind callback of a save operation. Nor does a query returning an entity mean SDN called `save(entity)` before running Cypher.
 
-Đặc biệt, khi `@Query` chỉ trả một phần thuộc tính hoặc relationship, object trả về có thể chưa được hydrate đầy đủ. Không dùng object đó như một aggregate hoàn chỉnh rồi gọi `save` toàn phần nếu chưa nạp lại graph cần thiết; những field hoặc relationship thiếu có thể bị ghi đè hoặc xóa khi đồng bộ.
+In particular, when `@Query` returns only partial properties or relationships, the returned object may not be fully hydrated. Do not treat that object as a complete aggregate and pass it to a full `save` without reloading the required graph; missing fields or relationships may be overwritten or deleted during synchronization.
 
-## 6. Neo4jClient giữ transaction integration, nhưng mapping do bạn chọn
+## 6. Neo4jClient keeps transaction integration, while mapping is your choice
 
-`Neo4jClient` cho phép chạy Cypher tùy chỉnh, bind tham số và ánh xạ kết quả bằng `mappedBy`. Client tích hợp với transaction management của Spring, nhưng không biến mọi query thành thao tác lưu entity qua lifecycle callback.
+`Neo4jClient` allows running custom Cypher, binding parameters, and mapping results with `mappedBy`. The client integrates with Spring's transaction management, yet it does not turn every query into an entity save passing through lifecycle callbacks.
 
-Ví dụ cập nhật trực tiếp:
+Direct update example:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -229,13 +229,13 @@ public class PersonGraphWriter {
 }
 ```
 
-Nếu method service gọi `updateName` trong `@Transactional`, query của `Neo4jClient` có thể tham gia transaction Spring hiện hành. Tuy nhiên, `BeforeBindCallback<Person>` không được gọi chỉ vì câu Cypher đã thay đổi node `Person`: không có entity `Person` nào được đưa qua bước bind map của SDN.
+If a service method calls `updateName` inside `@Transactional`, the `Neo4jClient` query can participate in the active Spring transaction. However, `BeforeBindCallback<Person>` is not invoked just because the Cypher statement modified a `Person` node: no `Person` entity was passed through SDN's map-binding step.
 
-Khi dùng `fetchAs(Person.class).mappedBy(...)`, bạn đang chọn cách chuyển record thành kết quả. Nếu tự viết mapper, hãy chịu trách nhiệm cho logic mapping và mọi bước hậu xử lý cần thiết. Không giả định callback lifecycle của entity sẽ tự chạy cho mọi object được tạo bằng một lambda mapping tùy chỉnh.
+When using `fetchAs(Person.class).mappedBy(...)`, you choose how records are converted into results. If you write a custom mapper, you are responsible for the mapping logic and any necessary post-processing steps. Do not assume entity lifecycle callbacks will automatically run for every object constructed by a custom mapping lambda.
 
-## 7. Neo4j Java Driver trực tiếp nằm ngoài entity lifecycle của SDN
+## 7. Direct Neo4j Java Driver sits outside SDN's entity lifecycle
 
-Driver thực thi Cypher ở mức thấp hơn. Khi code mở `Session`, chạy `tx.run(...)` và commit, nó không gọi repository save hoặc entity converter của SDN.
+The Driver executes Cypher at a lower level. When code opens a `Session`, runs `tx.run(...)`, and commits, it does not invoke SDN's repository save or entity converter.
 
 ```java
 import java.util.Map;
@@ -270,45 +270,45 @@ public class DriverPersonWriter {
 }
 ```
 
-Driver không biết `Person` là entity SDN, không biết callback bean nào được đăng ký và không tự thực hiện auditing annotation. Các quy tắc như cập nhật `updatedAt`, ghi lịch sử, tạo domain event hoặc kiểm tra quyền phải được thể hiện trong code/query mà ứng dụng chủ động gọi.
+The Driver does not know `Person` is an SDN entity, does not know which callback beans are registered, and does not automatically execute auditing annotations. Rules such as updating `updatedAt`, recording history, creating domain events, or checking permissions must be expressed in the code/queries the application explicitly invokes.
 
-Ngoài giới hạn callback, raw `driver.session()` tạo session/transaction theo vòng đời Driver. Một session mới mở thủ công không tự động tham gia transaction Spring đang chạy. Nếu cần query tùy chỉnh vẫn nằm trong transaction Spring, ưu tiên `Neo4jClient` hoặc API query runner được quản lý bởi client thay vì tự mở transaction Driver độc lập.
+Beyond callback limitations, raw `driver.session()` creates sessions and transactions following the Driver lifecycle. A manually opened session does not automatically participate in an active Spring transaction. If custom queries still need to participate in Spring transactions, prefer `Neo4jClient` or a client-managed query runner API rather than opening independent Driver transactions manually.
 
-## 8. So sánh đường ghi và callback có thể kỳ vọng
+## 8. Comparing write paths and expected callbacks
 
-| Đường thực thi | `BeforeBindCallback` | Auditing trước bind | Transaction Spring | Ghi chú |
+| Execution path | `BeforeBindCallback` | Pre-bind auditing | Spring transaction | Notes |
 |---|---|---|---|---|
-| `repository.save(entity)` | Có | Có, nếu auditing được bật và cấu hình đúng | Có thể tham gia transaction hiện hành | SDN chuyển entity thành dữ liệu ghi |
-| `repository.saveAll(entities)` | Có cho các entity được lưu qua persistence path | Có | Có thể tham gia transaction hiện hành | Callback có thể chạy theo từng entity |
-| `Neo4jTemplate.save(entity)` | Có | Có, nếu được cấu hình | Có thể tham gia transaction hiện hành | Vẫn là entity persistence path |
-| `repository` method với `@Query` ghi Cypher | Không nên dựa vào | Không tự động | Có thể tham gia transaction Spring | Query tự quyết định property được ghi |
-| `Neo4jClient.query(...).run()` | Không | Không tự động | Có thể tham gia transaction hiện hành; nếu không có thì dùng auto-commit | Cypher được chạy trực tiếp, không bind domain entity |
-| Neo4j Java Driver `tx.run(...)` | Không | Không tự động | Không tự động; session tự mở có transaction độc lập | Code tự quản lý transaction và dữ liệu ghi |
+| `repository.save(entity)` | Yes | Yes, if auditing is enabled and properly configured | Can participate in current transaction | SDN converts entity into write data |
+| `repository.saveAll(entities)` | Yes, for entities saved via persistence path | Yes | Can participate in current transaction | Callback may run per entity |
+| `Neo4jTemplate.save(entity)` | Yes | Yes, if configured | Can participate in current transaction | Still uses the entity persistence path |
+| `repository` method with write Cypher `@Query` | Do not rely on it | Not automatic | Can participate in Spring transaction | Query decides which properties are written |
+| `Neo4jClient.query(...).run()` | No | Not automatic | Can participate in current transaction; uses auto-commit if none exists | Cypher executes directly, no domain entity binding |
+| Neo4j Java Driver `tx.run(...)` | No | Not automatic | Not automatic; manually opened session has an independent transaction | Code manages transactions and write data itself |
 
-`AfterConvertCallback` là callback phía đọc. Nó có thể được áp dụng khi SDN thực sự hydrate entity qua conversion path tương ứng, nhưng không biến một lệnh ghi trực tiếp thành entity save. Khi dùng mapper thủ công trên `Neo4jClient` hoặc Driver, hãy xác định rõ phần hậu xử lý do ứng dụng chịu trách nhiệm.
+`AfterConvertCallback` is a read-side callback. It can apply when SDN genuinely hydrates an entity through the corresponding conversion path, but it does not turn a direct write command into an entity save. When using manual mappers on `Neo4jClient` or the Driver, explicitly define the post-processing handled by the application.
 
-## 9. Domain event cũng có giới hạn theo repository method
+## 9. Domain events are also scoped by repository method
 
-Spring Data hỗ trợ `@DomainEvents` trên aggregate root. Repository infrastructure gọi phương thức này để lấy event khi một số repository method nhận aggregate instance được gọi, chẳng hạn `save(...)`, `saveAll(...)`, `delete(...)` và các biến thể xóa nhận entity/collection.
+Spring Data supports `@DomainEvents` on aggregate roots. Repository infrastructure calls this method to collect events when certain repository methods accepting an aggregate instance are invoked, such as `save(...)`, `saveAll(...)`, `delete(...)`, and deletion variants accepting an entity/collection.
 
-Entity `Person` ở ví dụ đầu bài có thể giữ domain event phát sinh từ thay đổi trạng thái. Khi gọi `person.rename(...)` rồi `personRepository.save(person)`, repository infrastructure đọc `@DomainEvents`, phát các event như Spring application event và gọi `@AfterDomainEventPublication` để dọn danh sách event.
+The `Person` entity in the opening example can hold domain events generated by state changes. When calling `person.rename(...)` followed by `personRepository.save(person)`, the repository infrastructure reads `@DomainEvents`, publishes the events as Spring application events, and calls `@AfterDomainEventPublication` to clear the event list.
 
-Event có thể là một record bất biến:
+Events can be immutable records:
 
 ```java
 public record PersonRenamedEvent(String personCode, String name, String actor) {
 }
 ```
 
-`deleteById(...)` là trường hợp cần lưu ý: repository có thể xóa trực tiếp theo ID mà không nạp aggregate instance, nên không có event từ aggregate để công bố. Tương tự, `@Query` ghi/xóa Cypher, `Neo4jClient` và Driver không tự gọi phương thức `@DomainEvents` chỉ vì graph đã thay đổi.
+`deleteById(...)` is a case to note carefully: the repository can delete directly by ID without loading the aggregate instance, so there are no aggregate events to publish. Similarly, write/delete Cypher `@Query`, `Neo4jClient`, and the Driver do not automatically invoke `@DomainEvents` methods just because the graph changed.
 
-Nếu dùng custom Cypher, service cần chủ động công bố event hoặc ghi một outbox record trong cùng transaction. Đừng coi `@DomainEvents` là database change stream hoặc trigger toàn cục.
+When using custom Cypher, the service must explicitly publish an event or write an outbox record within the same transaction. Do not treat `@DomainEvents` as a database change stream or global trigger.
 
-Entity callback và application event có mục đích khác nhau. Dùng callback để sửa entity tại một điểm đồng bộ, có thứ tự trong persistence lifecycle. Dùng event để thông báo cho thành phần khác về điều đã xảy ra. Application event được phân phối qua `ApplicationEventMulticaster`; nếu cấu hình executor bất đồng bộ, listener có thể chạy ở thread khác và không còn nằm trong transaction context ban đầu. Khi cần hành động sau commit, dùng `@TransactionalEventListener` và không giả định listener bất đồng bộ có thể sửa entity trước khi lưu.
+Entity callbacks and application events serve different purposes. Use callbacks to modify an entity at a synchronous, ordered point in the persistence lifecycle. Use events to notify other components about something that happened. Application events are dispatched via `ApplicationEventMulticaster`; if an asynchronous executor is configured, listeners may run on another thread and leave the original transaction context. When post-commit action is required, use `@TransactionalEventListener` and do not assume an asynchronous listener can modify an entity before saving.
 
-## 10. Dùng application event cho thông báo sau khi commit
+## 10. Using application events for post-commit notifications
 
-Với một custom query, service có thể công bố application event sau khi gọi repository method. Dùng `@TransactionalEventListener` để listener chỉ xử lý sau khi transaction commit:
+With a custom query, the service can publish an application event after calling the repository method. Use `@TransactionalEventListener` so the listener processes only after the transaction commits:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -347,22 +347,22 @@ public class PersonNotificationListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onPersonRenamed(PersonRenamedEvent event) {
-        // Gửi thông báo hoặc cập nhật hệ thống phụ sau khi Neo4j commit.
+        // Send notifications or update secondary systems after Neo4j commits.
     }
 }
 ```
 
-Event được công bố thủ công từ service, nên logic này áp dụng cả khi thao tác ghi là `@Query` hoặc `Neo4jClient`. Listener chỉ chạy sau commit khi có transaction tương ứng. Cách này tránh gửi thông báo cho một thay đổi đã rollback.
+The event is published manually from the service, so this logic applies even when the write operation is `@Query` or `Neo4jClient`. The listener only runs after commit when a corresponding transaction exists. This prevents sending notifications for changes that rolled back.
 
-Application event vẫn là thông báo trong tiến trình. Nếu ứng dụng dừng đột ngột sau khi Neo4j commit nhưng trước khi listener hoàn thành, thông báo có thể bị mất. Với yêu cầu giao nhận bền vững, hãy ghi outbox node trong cùng transaction với thay đổi graph rồi dùng worker riêng để phát lại event và đánh dấu đã xử lý.
+Application events are still in-process notifications. If the application stops abruptly after Neo4j commits but before the listener finishes, notifications can be lost. For durable delivery requirements, write an outbox node in the same transaction as the graph change and use a separate worker to relay events and mark them processed.
 
-## 11. Giữ audit logic nhất quán giữa save và custom Cypher
+## 11. Keeping audit logic consistent between save and custom Cypher
 
-Nếu một domain có cả `repository.save(entity)` và custom Cypher write, có ba cách thường dùng:
+If a domain uses both `repository.save(entity)` and custom Cypher writes, there are three common approaches:
 
-### Đưa giá trị audit vào service dùng chung
+### Pass audit values from a shared service
 
-Service lấy actor và thời điểm một lần, sau đó truyền chúng cho repository hoặc custom query. Cách này làm rõ nghiệp vụ và tránh phụ thuộc vào callback trong đường ghi trực tiếp.
+The service obtains the actor and timestamp once, then passes them to the repository or custom query. This clarifies business intent and avoids relying on callbacks in direct write paths.
 
 ```java
 import java.time.Instant;
@@ -375,7 +375,7 @@ public AuditContext currentAuditContext() {
 }
 ```
 
-### Ghi audit field tường minh trong Cypher
+### Write audit fields explicitly in Cypher
 
 ```cypher
 MATCH (p:Person {code: $code})
@@ -385,85 +385,85 @@ SET p.name = $name,
 RETURN p;
 ```
 
-Với custom query, hãy dùng named parameter và cùng quy tắc tên property với entity mapping. Nếu cần audit cả quan hệ, cập nhật property của relationship ngay trong query đó.
+For custom queries, use named parameters and the same property naming conventions as entity mapping. If relationships also need auditing, update relationship properties right inside that query.
 
-### Dùng helper hoặc repository fragment dùng chung
+### Use a shared helper or repository fragment
 
-Nếu nhiều method custom query cần cùng quy tắc, gom phần lấy audit context và cách tạo query vào một service hoặc repository fragment. Tránh copy-paste mỗi câu lệnh một bộ quy tắc khác nhau. `Neo4jClient` phù hợp khi cần viết Cypher nhưng vẫn muốn giữ transaction integration của Spring.
+If multiple custom query methods need the same rules, centralize resolving the audit context and building queries into a service or repository fragment. Avoid copy-pasting diverging rule sets across individual statements. `Neo4jClient` is suitable when you need to write Cypher while keeping Spring's transaction integration.
 
-## 12. Không dùng callback như cơ chế bảo vệ toàn vẹn dữ liệu
+## 12. Do not use callbacks as a data integrity mechanism
 
-Callback chạy ở ứng dụng và chỉ ở những đường thực thi có gọi nó. Một script chạy trong Neo4j Browser, một ứng dụng khác, một job dùng Driver hoặc một câu lệnh Cypher tùy chỉnh có thể thay đổi graph mà không đi qua callback.
+Callbacks execute in the application and only along execution paths that invoke them. A script run in Neo4j Browser, another application, a Driver-based job, or a custom Cypher statement can alter the graph without passing through callbacks.
 
-Vì vậy:
+Therefore:
 
-- Dùng unique constraint và constraint phù hợp của Neo4j để bảo vệ các quy tắc database hỗ trợ.
-- Kiểm tra quyền và invariant nghiệp vụ tại service/use case, kể cả khi đường ghi là custom Cypher.
-- Đặt audit field trong chính query ghi nếu query bỏ qua entity callback.
-- Dùng transaction để nhóm thay đổi graph và outbox record khi cần phát event bền vững.
-- Kiểm tra mọi đường ghi được phép trong ứng dụng: repository save, `@Query`, `Neo4jClient`, Driver và script vận hành.
+- Use unique constraints and appropriate Neo4j constraints to enforce database-supported rules.
+- Verify permissions and business invariants in services/use cases, even when the write path is custom Cypher.
+- Set audit fields in the write query itself if the query bypasses entity callbacks.
+- Use transactions to group graph changes and outbox records when durable event emission is needed.
+- Review every write path permitted in the application: repository save, `@Query`, `Neo4jClient`, Driver, and operational scripts.
 
-Không có callback Java nào có thể bảo đảm một quy tắc được thực thi cho mọi client kết nối trực tiếp tới Neo4j. Nếu một invariant phải đúng bất kể client nào ghi dữ liệu, hãy dùng cơ chế database hỗ trợ hoặc kiểm soát quyền truy cập để chỉ cho phép các đường ghi đã được quản lý.
+No Java callback can guarantee a rule is enforced for every client connecting directly to Neo4j. If an invariant must hold regardless of which client writes data, use database-enforced constraints or access controls that restrict writes to managed paths.
 
-## 13. Kiểm thử để chứng minh giới hạn callback
+## 13. Testing to verify callback boundaries
 
-Nên có integration test kiểm tra riêng từng đường ghi. Có thể dùng callback ghi nhận số lần được gọi hoặc kiểm tra audit field trong graph.
+You should write integration tests checking each write path separately. You can use a callback that counts invocations or inspect audit fields directly in the graph.
 
-| Bài kiểm thử | Thao tác | Kỳ vọng |
+| Test case | Action | Expectation |
 |---|---|---|
-| Entity save | Gọi `repository.save(person)` | `BeforeBindCallback` chạy; field do callback bổ sung được lưu |
-| Template save | Gọi `neo4jTemplate.save(person)` | Callback trước bind chạy theo entity persistence path |
-| Custom Cypher | Gọi repository method `@Query` có `SET` | Query chỉ ghi các field được khai báo; không dựa vào callback để bổ sung audit |
-| Neo4jClient | Chạy `neo4jClient.query(...).run()` | Query chạy theo Cypher; service/query phải tự ghi audit |
-| Raw Driver | Chạy `tx.run(...)` | Không có entity callback SDN; kiểm tra trực tiếp property sau commit |
-| Domain event | Gọi repository `save(aggregate)` | Event từ `@DomainEvents` được công bố |
-| Custom query event | Gọi `@Query` cập nhật graph | Không tự gọi `@DomainEvents`; event chỉ có nếu service chủ động công bố |
-| Rollback | Ghi graph và publish event trong transaction rồi làm transaction rollback | Listener `AFTER_COMMIT` không chạy |
+| Entity save | Call `repository.save(person)` | `BeforeBindCallback` runs; fields added by callback are saved |
+| Template save | Call `neo4jTemplate.save(person)` | Pre-bind callback runs via the entity persistence path |
+| Custom Cypher | Call `@Query` repository method containing `SET` | Query writes only declared fields; do not rely on callback to add audit fields |
+| Neo4jClient | Run `neo4jClient.query(...).run()` | Query executes per Cypher; service/query must write audit fields itself |
+| Raw Driver | Run `tx.run(...)` | No SDN entity callbacks; inspect properties directly after commit |
+| Domain event | Call repository `save(aggregate)` | Events from `@DomainEvents` are published |
+| Custom query event | Call `@Query` updating the graph | Does not auto-trigger `@DomainEvents`; event exists only if service publishes explicitly |
+| Rollback | Write graph and publish event inside transaction, then roll back transaction | `AFTER_COMMIT` listener does not run |
 
-Khi kiểm thử `AfterConvertCallback`, cần thực hiện một thao tác đọc thực sự hydrate entity qua SDN converter. Khi mapper kết quả do ứng dụng tự viết, kiểm tra rõ mapper đó có gọi logic hậu xử lý cần thiết hay không.
+When testing `AfterConvertCallback`, perform a read operation that genuinely hydrates the entity via SDN's converter. When using an application-written result mapper, explicitly verify whether that mapper calls the required post-processing logic.
 
-## 14. Lỗi thường gặp
+## 14. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `updatedAt` không đổi sau custom `@Query` | Chờ `BeforeBindCallback` chạy cho câu Cypher viết sẵn | Đưa timestamp vào query hoặc service parameter |
-| `@LastModifiedBy` không được ghi khi dùng Driver | Driver không chạy SDN auditing callback | Bind actor và ghi property trực tiếp bằng Cypher |
-| Domain event không được phát sau `@Query` | `@DomainEvents` gắn với repository method nhận aggregate instance | Công bố application event từ service hoặc ghi outbox |
-| Listener gửi thông báo dù transaction rollback | Dùng listener thông thường ngay khi event được publish | Dùng `@TransactionalEventListener(AFTER_COMMIT)` |
-| Callback chạy cho save nhưng không chạy cho delete theo ID | Delete method không có aggregate instance hoặc không đi qua entity bind path | Xử lý delete audit/event tại service hoặc query |
-| Kết quả `@Query` không có giá trị hậu xử lý như mong đợi | Nhầm read-side conversion với write-side callback | Xác định result có được SDN hydrate hay do mapper tự viết |
-| Raw Driver và repository có hành vi audit khác nhau | Chỉ một đường ghi đi qua callback | Chuẩn hóa audit context và ghi tường minh trong các đường custom |
-| Application event bị mất khi ứng dụng dừng đột ngột | Event chỉ tồn tại trong bộ nhớ sau commit | Dùng transactional outbox cho yêu cầu giao nhận bền vững |
+| `updatedAt` unchanged after custom `@Query` | Expecting `BeforeBindCallback` to run for a pre-written Cypher statement | Pass timestamp in query or service parameter |
+| `@LastModifiedBy` not written when using Driver | Driver does not execute SDN auditing callbacks | Bind actor and write properties directly in Cypher |
+| Domain event not emitted after `@Query` | `@DomainEvents` is tied to repository methods accepting aggregate instances | Publish application event from service or write outbox |
+| Listener sends notification despite transaction rollback | Using a standard listener immediately on event publication | Use `@TransactionalEventListener(AFTER_COMMIT)` |
+| Callback runs for save but not for delete by ID | Delete method has no aggregate instance or bypasses entity bind path | Handle delete audit/events in service or query |
+| `@Query` result lacks expected post-processed values | Confusing read-side conversion with write-side callback | Determine whether the result is hydrated by SDN or a custom mapper |
+| Raw Driver and repository have inconsistent audit behavior | Only one write path goes through callbacks | Standardize audit context and write explicitly in custom paths |
+| Application event lost when application crashes | Event exists only in memory after commit | Use transactional outbox for durable delivery requirements |
 
-## 15. Quy trình chọn đúng cơ chế
+## 15. Workflow for choosing the right mechanism
 
-1. Xác định thao tác có đi qua `save(entity)`/`Neo4jTemplate.save(entity)` hay thực thi Cypher trực tiếp.
-2. Nếu cần sửa entity trước khi SDN bind dữ liệu, dùng `BeforeBindCallback` hoặc `ReactiveBeforeBindCallback` tương ứng.
-3. Nếu cần xử lý object sau khi SDN hydrate record, dùng `AfterConvertCallback` và nhớ đây là logic phía đọc.
-4. Nếu query ghi qua `@Query`, `Neo4jClient` hoặc Driver, đưa audit field và logic cần thiết vào service/query.
-5. Nếu cần công bố domain event từ aggregate, dùng `@DomainEvents` với repository method hỗ trợ; với custom Cypher, công bố event thủ công hoặc ghi outbox.
-6. Dùng `@TransactionalEventListener(AFTER_COMMIT)` cho side effect cần chạy sau commit.
-7. Nếu dùng raw Driver, quản lý transaction/session đúng cách và không giả định session tự mở tham gia transaction Spring.
-8. Kiểm thử tất cả đường ghi được ứng dụng hỗ trợ để bảo đảm audit và event không phụ thuộc vào một callback bị bỏ qua.
+1. Determine whether the operation goes through `save(entity)`/`Neo4jTemplate.save(entity)` or executes Cypher directly.
+2. If you need to modify the entity before SDN binds data, use `BeforeBindCallback` or `ReactiveBeforeBindCallback` accordingly.
+3. If you need to process the object after SDN hydrates a record, use `AfterConvertCallback` and remember this is read-side logic.
+4. If writing via `@Query`, `Neo4jClient`, or Driver, include audit fields and required logic directly in the service/query.
+5. If publishing domain events from an aggregate, use `@DomainEvents` with supported repository methods; for custom Cypher, publish events manually or write an outbox.
+6. Use `@TransactionalEventListener(AFTER_COMMIT)` for side effects that must run after commit.
+7. If using the raw Driver, manage transactions/sessions properly and do not assume manually opened sessions join Spring transactions.
+8. Test every write path supported by the application to ensure auditing and events do not depend on a bypassed callback.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. `BeforeBindCallback` được gọi ở bước nào của entity persistence?
-2. Vì sao callback không phải database trigger cho mọi câu lệnh Cypher?
-3. Khác biệt giữa `BeforeBindCallback` và `AfterConvertCallback` là gì?
-4. Vì sao `@LastModifiedDate` không tự động cập nhật khi raw Driver chạy `SET`?
-5. `Neo4jClient` có tích hợp transaction Spring không, và điều đó có đồng nghĩa nó gọi entity callback không?
-6. Vì sao một repository method `@Query` ghi Cypher không nên được xem như `repository.save(entity)`?
-7. Khi nào `@DomainEvents` được gọi và vì sao `deleteById` là trường hợp đặc biệt?
-8. Làm thế nào phát application event sau khi custom Cypher commit thành công?
-9. Khi nào nên dùng transactional outbox thay vì chỉ dùng application event?
-10. Làm thế nào kiểm thử để chứng minh từng đường ghi đã ghi đầy đủ audit field?
+1. At which step of entity persistence is `BeforeBindCallback` invoked?
+2. Why is a callback not a database trigger for every Cypher statement?
+3. What is the difference between `BeforeBindCallback` and `AfterConvertCallback`?
+4. Why does `@LastModifiedDate` not update automatically when the raw Driver executes `SET`?
+5. Does `Neo4jClient` integrate with Spring transactions, and does that mean it invokes entity callbacks?
+6. Why should a repository `@Query` method executing write Cypher not be treated like `repository.save(entity)`?
+7. When is `@DomainEvents` invoked, and why is `deleteById` a special case?
+8. How do you publish an application event after custom Cypher commits successfully?
+9. When should a transactional outbox be used instead of only application events?
+10. How do you write tests proving that each write path populates all audit fields?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j — FAQ: Auditing, BeforeBindCallback và ReactiveBeforeBindCallback](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j — FAQ: Auditing, BeforeBindCallback, and ReactiveBeforeBindCallback](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — BeforeBindCallback API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/mapping/callback/BeforeBindCallback.html)
 - [Spring Data Neo4j — ReactiveBeforeBindCallback API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/mapping/callback/ReactiveBeforeBindCallback.html)
 - [Spring Data Neo4j — AfterConvertCallback API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/mapping/callback/AfterConvertCallback.html)
 - [Spring Data Neo4j — Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/neo4j/reference/repositories/core-domain-events.html)
-- [Spring Data Neo4j — FAQ: Custom queries, Neo4jClient và transaction integration](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j — FAQ: Custom queries, Neo4jClient, and transaction integration](https://docs.spring.io/spring-data/neo4j/reference/faq.html)

@@ -1,23 +1,23 @@
-# Thiết kế thao tác lũy đẳng và đối soát trạng thái thực tế
+# Designing Idempotent Operations and Reconciling Actual State
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tính lũy đẳng của thao tác LDAP với việc một request có thể gửi lại mà không gặp lỗi.
-2. Thiết kế API theo trạng thái mong muốn: bảo đảm một giá trị tồn tại hoặc không tồn tại, thay vì chỉ phát lệnh ADD/DELETE theo từng lần gọi.
-3. Xử lý timeout và mất kết nối khi chưa biết LDAP server đã commit thay đổi hay chưa.
-4. Đối soát trạng thái thực tế bằng cách đọc lại entry, sử dụng LDAP equality matching rule và nguồn đọc có read-after-write phù hợp.
-5. Phân biệt lỗi trùng giá trị, thiếu giá trị, sai DN, thiếu quyền và lỗi tạm thời; không nuốt mọi exception như một lần chạy thành công.
-6. Kiểm soát lost update và race condition khi nhiều worker cùng sửa một entry bằng LDAP Assertion Control hoặc cơ chế phiên bản do server hỗ trợ.
-7. Xây dựng operation journal/outbox, retry có giới hạn và reconciliation job cho workflow cập nhật nhiều entry.
-8. Kiểm thử lặp request, timeout sau commit, replica lag, xung đột đồng thời và partial failure với LDAP directory thật.
+1. Distinguish idempotency of an LDAP operation from whether a request can be resent without errors.
+2. Design desired-state APIs: ensure a value is present or absent, rather than merely issuing per-call ADD/DELETE commands.
+3. Handle timeouts and connection drops when it is unknown whether the LDAP server committed the change.
+4. Reconcile actual state by re-reading the entry, relying on LDAP equality matching rules and a read source with appropriate read-after-write consistency.
+5. Distinguish duplicate-value, missing-value, invalid-DN, insufficient-permission, and transient errors; never swallow all exceptions as a successful run.
+6. Control lost updates and race conditions when multiple workers edit the same entry using LDAP Assertion Control or server-supported versioning mechanisms.
+7. Build an operation journal/outbox, bounded retries, and reconciliation jobs for multi-entry update workflows.
+8. Test repeated requests, post-commit timeouts, replica lag, concurrent conflicts, and partial failures against a real LDAP directory.
 
-Bài thuộc chương **Đồng thời và nhất quán** của module `SPRING_DATA_LDAP`. Ứng dụng Java truy cập dịch vụ thư mục LDAP qua Spring Data LDAP repository, ánh xạ entry phân cấp sang object Java, dùng DN, `objectClass`, schema, repository/`LdapTemplate`, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory. Khi có nhiều request hoặc worker cùng cập nhật directory, ứng dụng cần bảo đảm trạng thái cuối đúng dù một thao tác được gửi lại, timeout hoặc chỉ hoàn thành một phần.
+This lesson belongs to the **Concurrency and Consistency** chapter of the `SPRING_DATA_LDAP` module. A Java application accesses an LDAP directory service via Spring Data LDAP repositories, mapping hierarchical entries to Java objects, using DNs, `objectClass`, schema, repositories/`LdapTemplate`, CRUD, safe filters, connection security, and directory testing. When multiple requests or workers update the directory concurrently, the application must ensure the final state is correct even if an operation is retried, times out, or completes only partially.
 
-## 1. Vì sao cần thao tác lũy đẳng?
+## 1. Why Are Idempotent Operations Needed?
 
-Giả sử ứng dụng thêm user An vào group `developers`:
+Suppose an application adds user An to the `developers` group:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -27,7 +27,7 @@ cn: developers
 member: uid=lan.tran,ou=people,dc=example,dc=org
 ```
 
-Ứng dụng gửi LDAP Modify ADD:
+The application sends an LDAP Modify ADD:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -36,126 +36,126 @@ add: member
 member: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Server có thể đã thực hiện thay đổi, nhưng response bị mất do mạng đứt. Client chỉ thấy timeout và không biết request đã được commit hay chưa.
+The server may apply the change, yet the response is lost due to a network drop. The client sees only a timeout and does not know whether the request committed.
 
-Nếu gửi lại ngay, server có thể trả `attributeOrValueExists` vì An đã là member. Nếu ứng dụng coi mọi exception là thất bại và chạy compensation, nó có thể xóa nhầm dữ liệu đã đúng.
+If it retries immediately, the server may return `attributeOrValueExists` because An is already a member. If the application treats every exception as a failure and runs compensation, it could mistakenly remove valid data.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant LDAP as LDAP server
     App->>LDAP: ADD member = DN An
-    LDAP->>LDAP: Commit thay đổi
-    LDAP--xApp: Response bị mất / timeout
+    LDAP->>LDAP: Commit change
+    LDAP--xApp: Response lost / timeout
     App->>LDAP: Retry ADD member = DN An
     LDAP-->>App: attributeOrValueExists
-    App->>LDAP: Đọc lại group.member
-    LDAP-->>App: DN An đang tồn tại
-    App->>App: Đánh dấu trạng thái đã đạt
+    App->>LDAP: Re-read group.member
+    LDAP-->>App: DN An is present
+    App->>App: Mark state as achieved
 ```
 
-Đây là tình huống phổ biến trong hệ thống phân tán: **client không thể suy ra trạng thái commit chỉ từ việc không nhận được response**.
+This is a classic distributed-systems scenario: **the client cannot infer commit status solely from not receiving a response**.
 
-### 1.1. Lũy đẳng là thuộc tính của kết quả trạng thái
+### 1.1. Idempotency Is a Property of the Resulting State
 
-Một thao tác lũy đẳng có dạng:
+An idempotent operation satisfies:
 
 \[
 f(f(x)) = f(x)
 \]
 
-Nghĩa là áp dụng cùng một ý định nhiều lần sẽ không làm trạng thái cuối thay đổi thêm sau lần đầu.
+That means applying the same intent multiple times causes no further state changes after the first application.
 
-Trong LDAP, cần phân biệt:
+In LDAP, distinguish clearly:
 
-| Khái niệm | Ví dụ | Có thể lặp nguyên request không? |
+| Concept | Example | Can the Raw Request Be Repeated Without Error? |
 | --- | --- | --- |
-| Lệnh ADD một giá trị | Thêm DN vào `member` | Có thể bị lỗi nếu giá trị đã tồn tại |
-| Lệnh DELETE một giá trị | Xóa DN khỏi `member` | Có thể bị lỗi nếu giá trị đã bị xóa |
-| Ý định ensure-present | Bảo đảm DN đang có trong `member` | Có thể thiết kế lũy đẳng bằng đọc, sửa và đối soát |
-| Ý định ensure-absent | Bảo đảm DN không còn trong `member` | Có thể thiết kế lũy đẳng bằng đọc, sửa và đối soát |
-| REPLACE toàn bộ tập | Đặt `member` bằng một tập giá trị | Trạng thái có thể lặp lại, nhưng dễ ghi đè cập nhật đồng thời |
+| Single-value ADD command | Add DN to `member` | May fail if the value already exists |
+| Single-value DELETE command | Remove DN from `member` | May fail if the value was already removed |
+| Ensure-present intent | Ensure DN is present in `member` | Can be made idempotent via read, modify, and reconciliation |
+| Ensure-absent intent | Ensure DN is no longer in `member` | Can be made idempotent via read, modify, and reconciliation |
+| Full-set REPLACE | Set `member` to a specific set of values | State is repeatable, yet easily overwrites concurrent updates |
 
-**Lệnh LDAP ADD/DELETE không nhất thiết trả success khi lặp lại.** Tính lũy đẳng cần được thiết kế ở tầng nghiệp vụ bằng cách xác định trạng thái đích, kiểm tra trạng thái thực tế và xử lý các kết quả cạnh tranh.
+**Raw LDAP ADD/DELETE commands do not necessarily return success when repeated.** Idempotency must be designed at the business layer by defining the target state, inspecting actual state, and handling competing outcomes.
 
-### 1.2. Desired state và imperative command
+### 1.2. Desired State vs. Imperative Command
 
-So sánh hai cách diễn đạt:
+Compare two ways of expressing intent:
 
-- **Command:** “Thêm An vào developers.”
-- **Desired state:** “Bảo đảm An là member của developers.”
+- **Command:** "Add An to developers."
+- **Desired state:** "Ensure An is a member of developers."
 
-Command chỉ mô tả một lần thay đổi. Desired state mô tả **điều kiện phải đúng sau khi xử lý**.
+A command describes only a single transition. Desired state describes **the condition that must hold after processing**.
 
-| Command | Desired state |
+| Command | Desired State |
 | --- | --- |
-| ADD `member=DN An` | `member` phải chứa DN An |
-| DELETE `member=DN An` | `member` không được chứa DN An |
-| REPLACE `mail` | Tập email phải bằng tập email authoritative |
-| Rename user | User phải ở DN đích và vẫn là cùng identity |
-| Xóa entry | Entry thuộc identity cần xóa không còn tồn tại |
-| Đồng bộ group | Membership trong LDAP phải khớp nguồn dữ liệu được chọn |
+| ADD `member=DN An` | `member` must contain DN An |
+| DELETE `member=DN An` | `member` must not contain DN An |
+| REPLACE `mail` | Email set must equal the authoritative email set |
+| Rename user | User must reside at target DN and remain the same identity |
+| Delete entry | Entry belonging to the deleted identity must no longer exist |
+| Sync group | Membership in LDAP must match the chosen source of truth |
 
-## 2. Các kết quả LDAP khiến retry phải được xử lý cẩn thận
+## 2. LDAP Outcomes That Require Careful Retry Handling
 
-LDAP trả result code cho request. Một số kết quả thường gặp:
+LDAP returns a result code for each request. Common results:
 
-| Result code | Tên | Ý nghĩa trong tình huống cập nhật |
+| Result Code | Name | Meaning During Updates |
 | --- | --- | --- |
-| 0 | `success` | Server báo thao tác thành công |
-| 16 | `noSuchAttribute` | Attribute hoặc giá trị được yêu cầu xóa không tồn tại |
-| 20 | `attributeOrValueExists` | ADD một giá trị đã tồn tại theo equality matching rule |
-| 32 | `noSuchObject` | DN entry đích không tồn tại |
-| 34 | `invalidDNSyntax` | DN không hợp lệ |
-| 49 | `invalidCredentials` | Credentials không hợp lệ |
-| 50 | `insufficientAccessRights` | Bind identity không có quyền cần thiết |
-| 51 | `busy` | Server đang bận; có thể thử lại theo policy |
-| 52 | `unavailable` | Server không sẵn sàng |
-| 65 | `objectClassViolation` | Thay đổi làm entry vi phạm schema/objectClass |
-| 68 | `entryAlreadyExists` | ADD entry có DN đã tồn tại |
-| 122 | `assertionFailed` | Assertion Control không thỏa điều kiện |
+| 0 | `success` | Server reports the operation succeeded |
+| 16 | `noSuchAttribute` | Attribute or value requested for removal does not exist |
+| 20 | `attributeOrValueExists` | ADD of a value that already exists per equality matching rule |
+| 32 | `noSuchObject` | Target entry DN does not exist |
+| 34 | `invalidDNSyntax` | Invalid DN syntax |
+| 49 | `invalidCredentials` | Invalid bind credentials |
+| 50 | `insufficientAccessRights` | Bind identity lacks required permissions |
+| 51 | `busy` | Server is busy; may retry per policy |
+| 52 | `unavailable` | Server unavailable |
+| 65 | `objectClassViolation` | Change violates entry schema/objectClass |
+| 68 | `entryAlreadyExists` | ADD entry whose DN already exists |
+| 122 | `assertionFailed` | Assertion Control condition did not hold |
 
-### 2.1. Duplicate không luôn có nghĩa request thất bại về nghiệp vụ
+### 2.1. Duplicate Does Not Always Mean Business Failure
 
-Nếu mục tiêu là **ensure-present**, nhận result code 20 có thể nghĩa:
+If the goal is **ensure-present**, receiving result code 20 can mean:
 
-- Một lần gọi trước đã thêm thành công.
-- Worker khác đã thêm giá trị.
-- Một quản trị viên vừa cập nhật group.
-- DN khác cách viết nhưng tương đương theo matching rule của server.
+- An earlier attempt already succeeded.
+- Another worker added the value.
+- An administrator just updated the group.
+- The DN was formatted differently yet matches an existing value under the server's matching rule.
 
-Sau khi đọc lại và xác nhận đúng group/đúng member, ứng dụng có thể trả kết quả `ALREADY_SATISFIED`.
+After re-reading and verifying the right group and member, the application can return `ALREADY_SATISFIED`.
 
-### 2.2. Missing value không luôn có nghĩa request thất bại về nghiệp vụ
+### 2.2. Missing Value Does Not Always Mean Business Failure
 
-Nếu mục tiêu là **ensure-absent**, nhận result code 16 có thể nghĩa:
+If the goal is **ensure-absent**, receiving result code 16 can mean:
 
-- Giá trị đã được xóa bởi lần gọi trước.
-- Worker khác vừa xóa giá trị.
-- Giá trị chưa từng tồn tại.
-- DN được đưa vào request không khớp với giá trị thực tế theo schema/matching rule.
+- The value was already removed by an earlier attempt.
+- Another worker just removed the value.
+- The value never existed.
+- The DN in the request does not match the actual value per schema/matching rules.
 
-Đọc lại group và xác minh trạng thái đích. Nếu DN đã vắng mặt và group vẫn tồn tại, mục tiêu có thể đã đạt.
+Re-read the group and verify the target state. If the DN is absent and the group still exists, the goal may already be satisfied.
 
-### 2.3. Không biến mọi exception thành thành công
+### 2.3. Never Turn Every Exception into Success
 
-Không nên viết:
+Never write:
 
 ```java
 try {
     ldapTemplate.modifyAttributes(groupDn, changes);
 } catch (Exception ignored) {
-    // Sai: không biết trạng thái thực tế.
+    // Wrong: actual state is unknown.
 }
 ```
 
-Exception có thể do sai credentials hoặc TLS, không đủ ACL, entry đích không tồn tại, vi phạm schema, server bận/unavailable, timeout trước commit hoặc sau commit, giá trị trùng hay không tồn tại.
+An exception may indicate wrong credentials or TLS failure, missing ACLs, missing target entry, schema violation, server busy/unavailable, pre-commit or post-commit timeout, or duplicate/missing values.
 
-Chỉ có thể coi là **đã đạt desired state** sau khi đọc lại đúng entry và xác minh điều kiện cần thiết.
+Only treat the operation as having **reached the desired state** after re-reading the exact entry and verifying the required conditions.
 
-## 3. Thiết kế ensure-present và ensure-absent cho một member
+## 3. Designing Ensure-Present and Ensure-Absent for One Member
 
-Giả sử group dùng `groupOfNames`:
+Assume the group uses `groupOfNames`:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -165,60 +165,60 @@ cn: developers
 member: uid=lan.tran,ou=people,dc=example,dc=org
 ```
 
-Ứng dụng muốn bảo đảm DN An có trong `member`, hoặc muốn bảo đảm DN An không còn trong `member`.
+The application wants to ensure An's DN is in `member`, or ensure An's DN is absent from `member`.
 
-### 3.1. Luồng ensure-present
-
-```mermaid
-flowchart TD
-    A["Nhận yêu cầu: ensure An thuộc developers"] --> B["Xác minh group tồn tại và quyền caller"]
-    B --> C["Đọc trạng thái member theo LDAP matching rule"]
-    C --> D{"An đã là member?"}
-    D -->|Có| E["ALREADY_SATISFIED"]
-    D -->|Không| F["LDAP Modify ADD đúng một giá trị"]
-    F --> G{"Có response rõ ràng?"}
-    G -->|Success| H["APPLIED"]
-    G -->|Duplicate / timeout| I["Đọc lại group từ nguồn đọc phù hợp"]
-    I --> J{"An đang là member?"}
-    J -->|Có| E
-    J -->|Không hoặc không đọc được| K["Giữ trạng thái lỗi/UNKNOWN để xử lý tiếp"]
-```
-
-### 3.2. Luồng ensure-absent
+### 3.1. Ensure-Present Flow
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu: ensure An không thuộc developers"] --> B["Xác minh group tồn tại và quyền caller"]
-    B --> C["Đọc trạng thái member"]
-    C --> D{"An đang là member?"}
-    D -->|Không| E["ALREADY_SATISFIED"]
-    D -->|Có| F["LDAP Modify DELETE đúng một giá trị"]
-    F --> G{"Có response rõ ràng?"}
+    A["Receive request: ensure An is in developers"] --> B["Verify group exists and caller permissions"]
+    B --> C["Read member state per LDAP matching rule"]
+    C --> D{"Is An already a member?"}
+    D -->|Yes| E["ALREADY_SATISFIED"]
+    D -->|No| F["LDAP Modify ADD single value"]
+    F --> G{"Clear response received?"}
     G -->|Success| H["APPLIED"]
-    G -->|Missing value / timeout| I["Đọc lại group"]
-    I --> J{"An còn là member?"}
-    J -->|Không| E
-    J -->|Có hoặc không đọc được| K["Giữ trạng thái lỗi/UNKNOWN để xử lý tiếp"]
+    G -->|Duplicate / timeout| I["Re-read group from consistent read source"]
+    I --> J{"Is An currently a member?"}
+    J -->|Yes| E
+    J -->|No or unreadable| K["Keep error/UNKNOWN state for follow-up"]
 ```
 
-### 3.3. Phải kiểm tra group tồn tại riêng
+### 3.2. Ensure-Absent Flow
 
-Một search filter `(member=DN An)` trả rỗng có thể do group tồn tại nhưng An không là member, group không tồn tại, account bind không có quyền đọc/search hoặc search base/scope sai.
+```mermaid
+flowchart TD
+    A["Receive request: ensure An is not in developers"] --> B["Verify group exists and caller permissions"]
+    B --> C["Read member state"]
+    C --> D{"Is An currently a member?"}
+    D -->|No| E["ALREADY_SATISFIED"]
+    D -->|Yes| F["LDAP Modify DELETE single value"]
+    F --> G{"Clear response received?"}
+    G -->|Success| H["APPLIED"]
+    G -->|Missing value / timeout| I["Re-read group"]
+    I --> J{"Is An still a member?"}
+    J -->|No| E
+    J -->|Yes or unreadable| K["Keep error/UNKNOWN state for follow-up"]
+```
 
-Do đó, nếu nghiệp vụ yêu cầu “bảo đảm membership của **group hiện hữu**”, hãy xác minh group tồn tại riêng trước khi coi kết quả filter rỗng là `ALREADY_ABSENT`.
+### 3.3. Verify Group Existence Separately
 
-Với API có mục tiêu tạo group nếu chưa có, đó là workflow khác: phải phân biệt **create group** và **ensure membership**.
+A search filter `(member=DN An)` returning empty may happen because the group exists without An, the group does not exist, the bind account lacks read/search permissions, or the search base/scope is wrong.
 
-## 4. Ví dụ Java với Spring LDAP
+Therefore, when the business rule requires "ensuring membership of an **existing group**", verify group existence separately before treating an empty filter match as `ALREADY_ABSENT`.
 
-Ví dụ sau áp dụng cho `groupOfNames` và `ContextSource.base` là `dc=example,dc=org`:
+For APIs intended to create the group if missing, that is a distinct workflow: separate **create group** from **ensure membership**.
 
-- `groupRelativeDn` là DN tương đối của group, ví dụ `cn=developers,ou=groups`.
-- `memberFullDn` là full DN của user, ví dụ `uid=an.nguyen,ou=people,dc=example,dc=org`.
-- Query kiểm tra dùng `LdapQueryBuilder` để LDAP server áp dụng equality matching rule cho `member`.
-- Write dùng `LdapTemplate.modifyAttributes` để ADD/REMOVE đúng một giá trị.
+## 4. Java Example with Spring LDAP
 
-### 4.1. Mã minh họa
+The following example applies to `groupOfNames` with `ContextSource.base` set to `dc=example,dc=org`:
+
+- `groupRelativeDn` is the group's relative DN, e.g., `cn=developers,ou=groups`.
+- `memberFullDn` is the user's full DN, e.g., `uid=an.nguyen,ou=people,dc=example,dc=org`.
+- The check query uses `LdapQueryBuilder` so the LDAP server evaluates the equality matching rule for `member`.
+- Writes use `LdapTemplate.modifyAttributes` to ADD/REMOVE exactly one value.
+
+### 4.1. Illustrative Code
 
 ```java
 import java.util.List;
@@ -272,7 +272,7 @@ public final class GroupMembershipService {
             );
             return Result.APPLIED;
         } catch (RuntimeException writeFailure) {
-            // Response có thể bị mất sau khi server đã commit.
+            // Response may have been lost after server commit.
             try {
                 if (containsMember(groupRelativeDn, memberFullDn)) {
                     return Result.ALREADY_SATISFIED;
@@ -308,7 +308,7 @@ public final class GroupMembershipService {
             );
             return Result.APPLIED;
         } catch (RuntimeException writeFailure) {
-            // Chỉ coi là đã đạt nếu group vẫn tồn tại và member đã vắng mặt.
+            // Consider satisfied only if the group still exists and member is absent.
             try {
                 assertGroupExists(groupRelativeDn);
                 if (!containsMember(groupRelativeDn, memberFullDn)) {
@@ -356,30 +356,30 @@ public final class GroupMembershipService {
 }
 ```
 
-### 4.2. Điều code này bảo đảm và giới hạn của nó
+### 4.2. What This Code Guarantees and Its Limits
 
-Code thể hiện một **mẫu ensure-state có đối soát sau lỗi**:
+This code demonstrates an **ensure-state pattern with post-error reconciliation**:
 
-- Kiểm tra group tồn tại trước khi sửa.
-- Nếu trạng thái đích đã đúng thì không gửi Modify.
-- Chỉ ADD hoặc REMOVE **một giá trị `member`**.
-- Nếu write ném exception, đọc lại để xem trạng thái đích có thể đã được đạt hay không.
-- Nếu readback không xác minh được, giữ exception gốc và đính kèm lỗi đọc lại để caller xử lý trạng thái chưa rõ.
+- Verifies the group exists before modifying.
+- Skips sending Modify if the target state already holds.
+- ADDs or REMOVEs only **one `member` value**.
+- If writing throws an exception, re-reads to check whether the target state was nonetheless reached.
+- If readback fails to verify, preserves the original exception and attaches the readback error so the caller can handle the uncertain state.
 
-Tuy nhiên, đây **chưa phải thao tác compare-and-set tuyến tính**:
+However, it is **not a linearizable compare-and-set operation**:
 
-- Có race giữa bước đọc và bước Modify.
-- Một worker khác có thể thay đổi group sau khi đọc.
-- Kết quả readback chỉ đáng tin khi đọc từ endpoint có consistency phù hợp, không phải replica đang trễ.
-- Hàm chỉ hỗ trợ schema `groupOfNames`/`member`; group dùng `uniqueMember` hoặc `memberUid` cần adapter riêng.
-- Caller vẫn phải xác minh quyền nghiệp vụ, không chỉ dựa vào ACL của service account.
-- Nếu group bị xóa sau lần lookup ban đầu, Modify có thể thất bại; không được coi group không tồn tại là membership đã vắng mặt.
+- A race window exists between the read and Modify steps.
+- Another worker can mutate the group after the read.
+- Readback results are trustworthy only when reading from an endpoint with appropriate consistency, not a lagging replica.
+- The methods support only `groupOfNames`/`member`; groups using `uniqueMember` or `memberUid` need separate adapters.
+- Callers must still enforce business authorization rather than relying solely on the service account's ACLs.
+- If the group is deleted after the initial lookup, Modify may fail; never mistake a non-existent group for absent membership.
 
-Nếu query đọc không truy cập được do ACL hoặc server unavailable, code ném lỗi thay vì tự kết luận thành công. Đây là hành vi cần thiết khi trạng thái thực tế chưa được xác minh.
+If the read query fails due to ACLs or server unavailability, the code throws an error instead of assuming success. That behavior is essential whenever actual state cannot be verified.
 
-### 4.3. DN tương đối và full DN
+### 4.3. Relative DN and Full DN
 
-Ví dụ gọi:
+Example invocation:
 
 ```java
 import javax.naming.Name;
@@ -400,144 +400,144 @@ GroupMembershipService.Result result =
     service.ensureMemberPresent(groupRelativeDn, memberFullDn);
 ```
 
-Không hoán đổi hai loại DN:
+Never swap the two DN forms:
 
-- DN của group là **địa chỉ entry được sửa**, thường tương đối với base của `ContextSource` trong ví dụ.
-- DN user là **giá trị lưu trong `member`**, thường là full DN.
-- Dùng builder thay vì nối chuỗi từ dữ liệu người dùng.
-- DN parse được không chứng minh entry tồn tại; cần lookup/search đúng server.
+- The group DN is the **address of the entry being modified**, typically relative to the `ContextSource` base in these examples.
+- The user DN is the **value stored in `member`**, typically a full DN.
+- Use a builder rather than concatenating strings from user input.
+- A parseable DN does not prove an entry exists; look up or search against the right server.
 
-## 5. Đối soát trạng thái thực tế thay vì chỉ nhìn response
+## 5. Reconciling Actual State Instead of Only Inspecting Responses
 
-Một response success cho biết server đã chấp nhận operation, nhưng ứng dụng nhiều replica/worker còn cần kiểm tra **trạng thái mà nghiệp vụ quan tâm**.
+A success response shows the server accepted the operation, yet multi-replica/multi-worker applications must still check **the state the business cares about**.
 
-### 5.1. Đối soát theo điều kiện đích
+### 5.1. Target-Condition Reconciliation
 
-Ví dụ mục tiêu:
+Example goal:
 
 ```text
 Desired:
-  group developers có member An
-  group developers không có member Mai
+  group developers has member An
+  group developers does not have member Mai
 
 Actual:
   member = {Lan, An, Mai}
 ```
 
-Kết quả reconciliation:
+Reconciliation outcome:
 
 ```text
 An:
-  Đã có -> không gửi ADD
+  Already present -> do not send ADD
 
 Mai:
-  Đang có -> gửi REMOVE một giá trị
+  Present -> send single-value REMOVE
 
 Lan:
-  Không nằm trong desired change -> giữ nguyên
+  Outside desired change -> leave untouched
 ```
 
-Không nên đọc cả danh sách rồi REPLACE bằng snapshot cũ nếu chỉ muốn sửa An/Mai. Một thao tác REPLACE có thể xóa thành viên khác vừa được quản trị viên thêm vào.
+Do not read the full list and REPLACE with a stale snapshot when you only want to change An/Mai. A REPLACE could wipe out another member just added by an administrator.
 
-### 5.2. Reconcile cần có nguồn dữ liệu authoritative
+### 5.2. Reconciliation Requires an Authoritative Source
 
-Trước khi sửa drift, xác định **hệ thống nào sở hữu trạng thái mong muốn**:
+Before fixing drift, establish **which system owns the desired state**:
 
-| Mô hình | Nguồn desired state | LDAP giữ vai trò |
+| Model | Source of Desired State | Role of LDAP |
 | --- | --- | --- |
-| LDAP là hệ thống chủ | LDAP entries/attributes | Nguồn dữ liệu authoritative |
-| Ứng dụng quản lý group | Database ứng dụng hoặc service quản lý danh tính | Projection được đồng bộ sang LDAP |
-| Đồng bộ hai chiều | Cần quy tắc sở hữu từng attribute/field | Hai hệ thống trao đổi thay đổi có version |
-| Nhiều ứng dụng cùng ghi | Cần phân quyền và quy tắc hợp nhất | Directory là nơi nhiều actor cạnh tranh |
+| LDAP is system of record | LDAP entries/attributes | Authoritative data source |
+| Application manages groups | Application database or identity service | Projection synchronized to LDAP |
+| Bidirectional sync | Requires per-attribute/field ownership rules | Both systems exchange versioned changes |
+| Multiple apps writing | Requires authorization and merge rules | Directory is shared by competing actors |
 
-Nếu database và LDAP đều được coi là nguồn authoritative cho cùng một membership mà không có quy tắc phân xử, reconciliation có thể liên tục thêm rồi xóa cùng một giá trị.
+If both a database and LDAP are treated as authoritative for the same membership without arbitration rules, reconciliation can endlessly add and delete the same value.
 
-**Không có một nguồn mong muốn rõ ràng thì không thể kết luận dữ liệu LDAP nào là drift.**
+**Without a clear source of desired state, you cannot decide which LDAP data constitutes drift.**
 
-### 5.3. Mô hình so sánh
+### 5.3. Comparison Model
 
 ```mermaid
 flowchart LR
-    D["Desired state từ nguồn authoritative"] --> R["Reconciliation worker"]
-    L["Actual state trong LDAP"] --> R
-    R --> C{"Có khác biệt?"}
-    C -->|Không| S["Đánh dấu đồng bộ"]
-    C -->|Có| P["Tạo operation có thể lặp"]
+    D["Desired state from authoritative source"] --> R["Reconciliation worker"]
+    L["Actual state in LDAP"] --> R
+    R --> C{"Difference?"}
+    C -->|No| S["Mark synchronized"]
+    C -->|Yes| P["Create repeatable operation"]
     P --> W["LDAP Modify"]
-    W --> V["Đọc lại và xác minh"]
+    W --> V["Re-read and verify"]
     V --> S
 ```
 
-Reconciliation worker cần giới hạn phạm vi attribute và entry mà ứng dụng có quyền quản lý. Không quét rồi sửa toàn bộ DIT nếu service chỉ sở hữu một OU/group cụ thể.
+The reconciliation worker must scope itself to attributes and entries the application is authorized to manage. Never scan and overwrite the whole DIT if the service owns only one specific OU/group.
 
-## 6. Xử lý timeout và kết quả không xác định
+## 6. Handling Timeouts and Unknown Outcomes
 
-### 6.1. Timeout không có nghĩa operation chưa chạy
+### 6.1. A Timeout Does Not Mean the Operation Did Not Run
 
-Có nhiều thời điểm client có thể timeout:
+A client can time out at several points:
 
-1. Request chưa tới server.
-2. Server nhận request nhưng chưa thực hiện.
-3. Server thực hiện xong nhưng response chưa gửi.
-4. Response gửi đi nhưng mạng bị ngắt.
-5. Client nhận response nhưng process crash trước khi lưu kết quả vào database.
+1. The request never reached the server.
+2. The server received the request but did not execute it yet.
+3. The server finished executing, before sending the response.
+4. The response was sent, but the network dropped.
+5. The client received the response, then crashed before saving the outcome to its database.
 
-Trong các trường hợp 3–5, trạng thái directory có thể đã thay đổi dù ứng dụng không ghi nhận success.
+In cases 3–5, the directory state may have changed even though the application never recorded success.
 
 ```mermaid
 sequenceDiagram
     participant Worker
     participant LDAP
     participant Journal as Operation journal
-    Worker->>Journal: Ghi PENDING
-    Worker->>Journal: Ghi APPLYING
+    Worker->>Journal: Write PENDING
+    Worker->>Journal: Write APPLYING
     Worker->>LDAP: Modify ADD/DELETE
     LDAP->>LDAP: Commit
     LDAP--xWorker: Timeout / process crash
-    Worker->>Journal: Đọc lại operation chưa kết thúc
-    Worker->>LDAP: Query trạng thái thực tế
-    LDAP-->>Worker: Trạng thái hiện tại
-    Worker->>Journal: APPLIED hoặc UNKNOWN/CONFLICT
+    Worker->>Journal: Re-read unfinished operation
+    Worker->>LDAP: Query actual state
+    LDAP-->>Worker: Current state
+    Worker->>Journal: APPLIED or UNKNOWN/CONFLICT
 ```
 
-### 6.2. Trạng thái của một operation
+### 6.2. States of an Operation
 
-Một operation journal có thể dùng các trạng thái:
+An operation journal can track statuses such as:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `PENDING` | Ý định đã được ghi, chưa gửi LDAP |
-| `APPLYING` | Worker đang thực hiện request |
-| `UNKNOWN` | Không biết chắc request đã commit hay chưa |
-| `APPLIED` | Đã xác minh desired state trong LDAP |
-| `ALREADY_SATISFIED` | Trạng thái đích đã đúng trước khi ghi hoặc do actor khác đạt |
-| `CONFLICT` | Trạng thái thực tế mâu thuẫn với ý định hoặc identity không còn khớp |
-| `RETRYABLE` | Lỗi tạm thời, đủ điều kiện thử lại |
-| `FAILED` | Lỗi không thể tự retry, cần sửa cấu hình/quyền/dữ liệu |
+| `PENDING` | Intent recorded, not yet sent to LDAP |
+| `APPLYING` | Worker is executing the request |
+| `UNKNOWN` | Uncertain whether the request committed |
+| `APPLIED` | Desired state verified in LDAP |
+| `ALREADY_SATISFIED` | Target state already matched before write or was achieved by another actor |
+| `CONFLICT` | Actual state conflicts with intent or identity no longer matches |
+| `RETRYABLE` | Transient error eligible for retry |
+| `FAILED` | Non-retryable error requiring config/permission/data fixes |
 
-`UNKNOWN` là trạng thái quan trọng: không được tự biến nó thành `FAILED` hoặc `APPLIED` chỉ dựa trên timeout.
+`UNKNOWN` is a critical state: never convert it into `FAILED` or `APPLIED` solely on the basis of a timeout.
 
-### 6.3. Quy trình phục hồi
+### 6.3. Recovery Procedure
 
-Khi worker khởi động lại:
+When a worker restarts:
 
-1. Tìm operation `APPLYING` hoặc `UNKNOWN` đã quá thời gian lease.
-2. Đọc lại **entry đúng identity** trên LDAP.
-3. Kiểm tra điều kiện desired state.
-4. Nếu đã đạt, đánh dấu `APPLIED`/`ALREADY_SATISFIED`.
-5. Nếu chưa đạt và không có conflict, gửi lại thao tác ensure-state.
-6. Nếu DN đã được tái sử dụng cho entry khác hoặc nguồn desired state đã đổi, đánh dấu `CONFLICT` để xử lý.
-7. Nếu không thể đọc vì LDAP unavailable/ACL, giữ `UNKNOWN` hoặc `RETRYABLE` và thử lại theo backoff.
+1. Find `APPLYING` or `UNKNOWN` operations whose lease has expired.
+2. Re-read the **entry matching the exact identity** in LDAP.
+3. Evaluate the desired-state condition.
+4. If already achieved, mark `APPLIED`/`ALREADY_SATISFIED`.
+5. If not yet achieved and no conflict exists, re-send the ensure-state operation.
+6. If the DN was reused for a different entry or the desired-state source changed, mark `CONFLICT` for handling.
+7. If unreadable due to LDAP unavailability/ACL, keep `UNKNOWN` or `RETRYABLE` and retry with backoff.
 
-**Không rollback tự động chỉ vì client không nhận được response.** Rollback có thể đảo ngược một thao tác đã commit và phá thay đổi hợp lệ của worker khác.
+**Never automatically roll back simply because the client missed a response.** A rollback could undo a committed operation and destroy another worker's valid change.
 
-## 7. Operation ID, journal và outbox
+## 7. Operation IDs, Journals, and Outbox
 
-### 7.1. Vì sao cần operation ID?
+### 7.1. Why Is an Operation ID Needed?
 
-Giả sử client gửi cùng yêu cầu hai lần do người dùng double-click, gateway retry và worker queue redeliver. Ứng dụng cần nhận diện đó là **cùng một ý định nghiệp vụ**.
+Suppose a client submits the same request twice due to double-clicking, gateway retries, and queue redelivery. The application needs to recognize them as **the same business intent**.
 
-Một operation record có thể chứa:
+An operation record might store:
 
 ```text
 operationId: 8c0f... (UUID)
@@ -554,93 +554,93 @@ createdAt: ...
 updatedAt: ...
 ```
 
-Các trường này là minh họa; tránh lưu password, access token hoặc thông tin cá nhân không cần thiết. DN có thể là dữ liệu nhạy cảm theo chính sách tổ chức, nên cần giới hạn quyền đọc journal và thời hạn lưu.
+These fields are illustrative; avoid storing passwords, access tokens, or unnecessary personal data. DNs may be sensitive under organizational policy, so restrict journal read access and retention periods.
 
-**LDAP server không tự hiểu operationId này.** Journal ở tầng ứng dụng dùng để deduplicate request và phục hồi workflow. Để nhận ra trạng thái commit sau crash, worker vẫn cần đọc actual state trên directory.
+**The LDAP server does not understand this operationId on its own.** The application-tier journal deduplicates requests and recovers workflows. To determine commit status after a crash, the worker still must inspect actual directory state.
 
-### 7.2. Outbox khi database ứng dụng là nguồn authoritative
+### 7.2. Outbox When the Application Database Is Authoritative
 
-Nếu database ứng dụng quản lý membership và LDAP là projection, có thể dùng **transactional outbox**:
+If the application database manages membership and LDAP is a projection, a **transactional outbox** can be used:
 
 ```mermaid
 flowchart TD
-    A["API nhận yêu cầu thêm user vào group"] --> B["DB transaction"]
-    B --> C["Cập nhật desired membership"]
-    B --> D["Ghi outbox event cùng transaction"]
-    D --> E["Worker đọc outbox"]
-    E --> F["Ensure membership trong LDAP"]
-    F --> G["Đọc lại actual state"]
-    G --> H["Đánh dấu event đã áp dụng"]
+    A["API receives request to add user to group"] --> B["DB transaction"]
+    B --> C["Update desired membership"]
+    B --> D["Write outbox event in same transaction"]
+    D --> E["Worker reads outbox"]
+    E --> F["Ensure membership in LDAP"]
+    F --> G["Re-read actual state"]
+    G --> H["Mark event applied"]
     H --> I["Periodic reconciliation"]
 ```
 
-Database transaction bảo đảm desired state và outbox event được ghi cùng nhau **trong database**. Nó không biến thao tác LDAP sau đó thành một phần của cùng transaction.
+The database transaction ensures desired state and outbox event are written atomically **inside the database**. It does not make the subsequent LDAP operation part of that same transaction.
 
-Nếu worker crash sau khi LDAP commit nhưng trước khi đánh dấu outbox event, event sẽ được giao lại. **Ensure-state lũy đẳng** và reconciliation giúp lần chạy sau nhận ra trạng thái đã đạt.
+If the worker crashes after LDAP commits but before marking the outbox event done, the event will be redelivered. **Idempotent ensure-state** and reconciliation allow the subsequent attempt to recognize that the state is already satisfied.
 
-### 7.3. Không giả định exactly-once delivery
+### 7.3. Do Not Assume Exactly-Once Delivery
 
-Trong hệ thống có network, queue và process crash, thực tế thường thiết kế theo:
+With networks, queues, and process crashes, practical systems are designed around:
 
-- **At-least-once delivery:** một event có thể được giao nhiều lần.
-- **Idempotent consumer:** worker lặp lại vẫn hội tụ về desired state.
-- **Durable journal:** biết công việc nào còn pending/unknown.
-- **Reconciliation:** phát hiện drift kể cả khi event bị mất hoặc lỗi ngoài dự kiến.
+- **At-least-once delivery:** an event can be delivered multiple times.
+- **Idempotent consumer:** repeated worker execution still converges on the desired state.
+- **Durable journal:** tracks which work remains pending/unknown.
+- **Reconciliation:** detects drift even if events were lost or unexpected failures occurred.
 
-Không tuyên bố “exactly once” chỉ vì message queue có acknowledgement. Queue acknowledgement không chứng minh LDAP và database đã commit nguyên tử.
+Never claim "exactly once" merely because a message queue supports acknowledgements. Queue acknowledgements do not prove LDAP and the database committed atomically.
 
-## 8. ADD, DELETE, RENAME và DELETE entry cũng cần đối soát
+## 8. ADD, DELETE, and RENAME of Entries Also Need Reconciliation
 
-### 8.1. ADD một entry
+### 8.1. Adding an Entry
 
-Request ADD có thể timeout sau khi server đã tạo entry:
+An ADD request can time out after the server already created the entry:
 
-- Nếu retry và nhận `entryAlreadyExists`, lookup DN đích.
-- So sánh stable identity hoặc những thuộc tính authoritative cần thiết.
-- Nếu entry đúng là đối tượng mà operation dự định tạo, có thể coi desired state đã đạt.
-- Nếu DN đã bị một entry khác chiếm, phải trả `CONFLICT`; không coi mọi `entryAlreadyExists` là success.
+- On retry, if `entryAlreadyExists` is returned, look up the target DN.
+- Compare the stable identity or required authoritative attributes.
+- If the entry matches the exact object the operation intended to create, the desired state can be considered achieved.
+- If the DN is already occupied by a different entry, return `CONFLICT`; never treat every `entryAlreadyExists` as success.
 
-Không dùng riêng `cn` hoặc DN làm bằng chứng identity nếu các giá trị đó có thể được đổi hoặc tái sử dụng.
+Never rely solely on `cn` or DN as proof of identity if those values can be renamed or reused.
 
-### 8.2. DELETE một entry
+### 8.2. Deleting an Entry
 
-Nếu retry DELETE và nhận `noSuchObject`:
+If retrying DELETE returns `noSuchObject`:
 
-- Xác minh entry thuộc identity cần xóa đã thực sự vắng mặt.
-- Nếu DN có thể được tái sử dụng, kiểm tra stable ID trước khi xóa hoặc kết luận.
-- Không xóa một entry mới được tạo ở cùng DN sau khi operation ban đầu hoàn thành.
+- Verify the entry belonging to the target identity is truly absent.
+- If DNs can be reused, check the stable ID before deleting or concluding.
+- Never delete a newly created entry at the same DN after the original operation already completed.
 
-Nếu nghiệp vụ muốn xóa “đối tượng có ID X”, phải phân biệt **đối tượng X** với **bất kỳ entry nào hiện đang nằm ở DN cũ**.
+If the business goal is to delete "the object with ID X", distinguish **object X** from **whatever entry currently occupies the old DN**.
 
-### 8.3. Rename/move một entry
+### 8.3. Renaming/Moving an Entry
 
-Sau timeout của Modify DN:
+After a Modify DN timeout:
 
-| Trạng thái đọc lại | Cách xử lý |
+| Re-Read State | Action |
 | --- | --- |
-| DN cũ có đúng stable ID, DN mới trống | Rename có thể chưa được commit; có thể tiếp tục theo policy |
-| DN cũ trống, DN mới có đúng stable ID | Rename đã đạt trạng thái mong muốn |
-| DN mới có stable ID khác | Conflict; không ghi đè entry đích |
-| DN cũ và mới đều có entry | Điều tra; không tự kết luận thành công |
-| Không đọc được cả hai DN | UNKNOWN; chờ khả năng đọc/đối soát |
-| DN cũ trống, DN mới trống | Có thể bị xóa hoặc lookup sai; kiểm tra journal/audit |
+| Old DN has matching stable ID, new DN empty | Rename likely did not commit; may proceed per policy |
+| Old DN empty, new DN has matching stable ID | Rename already reached desired state |
+| New DN holds a different stable ID | Conflict; do not overwrite target entry |
+| Both old and new DNs hold entries | Investigate; do not assume success |
+| Neither DN is readable | UNKNOWN; await readability/reconciliation |
+| Both old and new DNs empty | May have been deleted or wrong lookup; inspect journal/audit |
 
-DN là **địa chỉ**, không nhất thiết là identity bất biến. Khi server hỗ trợ ID bền vững như `entryUUID` hoặc `objectGUID`, dùng nó để xác minh cùng một entry qua rename/move. Các thuộc tính này phụ thuộc server và không được mặc định có cùng semantics ở mọi directory.
+A DN is an **address**, not necessarily an immutable identity. When the server provides durable IDs such as `entryUUID` or `objectGUID`, use them to verify the same entry across renames/moves. These attributes are server-dependent and must not be assumed identical across all directories.
 
-## 9. Đồng thời: read-modify-write có thể làm mất cập nhật
+## 9. Concurrency: Read-Modify-Write Can Lose Updates
 
-Giả sử group có:
+Suppose a group has:
 
 ```text
 member = {An, Lan}
 ```
 
-Hai worker cùng đọc snapshot:
+Two workers both read the snapshot:
 
-- Worker A muốn thêm Minh.
-- Worker B muốn thêm Mai.
+- Worker A wants to add Minh.
+- Worker B wants to add Mai.
 
-Nếu mỗi worker tạo một tập mới rồi dùng REPLACE:
+If each builds a new set and sends REPLACE:
 
 ```mermaid
 sequenceDiagram
@@ -653,121 +653,121 @@ sequenceDiagram
     B->>B: Build {An, Lan, Mai}
     A->>LDAP: REPLACE member = {An, Lan, Minh}
     B->>LDAP: REPLACE member = {An, Lan, Mai}
-    Note over LDAP: Minh bị mất vì snapshot của B cũ
+    Note over LDAP: Minh is lost because B used a stale snapshot
 ```
 
-Cả hai request có thể thành công nhưng kết quả cuối chỉ còn Mai. Đây là **lost update**.
+Both requests may succeed, leaving only Mai in the final result. This is a **lost update**.
 
-### 9.1. Sửa một giá trị bằng ADD/DELETE
+### 9.1. Modifying One Value with ADD/DELETE
 
-Nếu mục tiêu là thêm riêng Minh và Mai, mỗi worker nên gửi:
+If the goal is to add Minh and Mai independently, each worker should send:
 
 ```text
 Worker A: ADD member = DN Minh
 Worker B: ADD member = DN Mai
 ```
 
-Hai ModifyRequest trên cùng entry được server xử lý; mỗi request chỉ thay đổi một giá trị. Đây thường là cách tránh ghi đè tập member do snapshot cũ.
+Both ModifyRequests on the same entry are processed by the server; each modifies only one value. This typically avoids overwriting the membership set from stale snapshots.
 
-Tuy nhiên, vẫn cần xử lý:
+Still, you must handle:
 
-- Hai worker cùng ADD một DN.
-- Một worker ADD trong lúc worker khác DELETE cùng DN.
-- Chính sách nghiệp vụ cho phép hay cấm hai ý định trái ngược.
-- Thứ tự commit có thể quyết định trạng thái cuối.
+- Two workers concurrently ADDing the same DN.
+- One worker ADDing while another DELETEs the same DN.
+- Whether business rules allow or forbid conflicting intents.
+- Commit order potentially determining the final state.
 
-**Lũy đẳng không giải quyết xung đột ý định.** Nếu hai actor cùng muốn trạng thái khác nhau, cần một quy tắc sở hữu, version hoặc conflict policy.
+**Idempotency does not resolve conflicting intents.** If two actors desire different states, you need ownership rules, versioning, or a conflict policy.
 
-### 9.2. REPLACE có thể lũy đẳng nhưng vẫn không an toàn
+### 9.2. REPLACE Can Be Idempotent Yet Still Unsafe
 
-Lặp `REPLACE member={An,Lan,Mai}` nhiều lần sẽ hội tụ về cùng một tập nếu không có writer khác. Nhưng nó có thể xóa thay đổi mới của actor khác.
+Repeating `REPLACE member={An,Lan,Mai}` multiple times converges to the same set when no other writer interferes. Yet it can erase newer changes from other actors.
 
-Phân biệt:
+Distinguish:
 
-- **Idempotent:** lặp lại cùng operation cho ra cùng trạng thái.
-- **Concurrent-safe:** không làm mất cập nhật hợp lệ của actor khác.
-- **Atomic:** server không để lộ trạng thái trung gian một phần.
-- **Consistent:** các reader quan sát được trạng thái theo guarantee đã xác định.
+- **Idempotent:** repeating the same operation yields the same state.
+- **Concurrent-safe:** does not lose valid updates from other actors.
+- **Atomic:** server does not expose partial intermediate states.
+- **Consistent:** readers observe states satisfying defined guarantees.
 
-Một thao tác có thể idempotent nhưng **không concurrent-safe**.
+An operation can be idempotent yet **not concurrent-safe**.
 
-## 10. LDAP Assertion Control để kiểm tra điều kiện khi ghi
+## 10. LDAP Assertion Control for Precondition Checks During Writes
 
-RFC 4528 định nghĩa **LDAP Assertion Control**, OID:
+RFC 4528 defines **LDAP Assertion Control**, OID:
 
 ```text
 1.3.6.1.1.12
 ```
 
-Control cho phép client gắn một filter làm **điều kiện tiên quyết** của LDAP operation. Server đánh giá assertion trên entry đích khi thực hiện operation; nếu điều kiện không đúng, operation thất bại với `assertionFailed` (result code 122).
+This control lets the client attach a filter as a **precondition** on an LDAP operation. The server evaluates the assertion against the target entry while executing the operation; if the condition is false, the operation fails with `assertionFailed` (result code 122).
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Chỉ thực hiện thay đổi nếu entry vẫn có:
-  modifyTimestamp = timestamp đã đọc
+Apply change only if entry still has:
+  modifyTimestamp = previously read timestamp
 
-Hoặc:
+Or:
   appRevision = 42
 ```
 
-Điều này giúp phát hiện snapshot đã cũ trước khi thay đổi.
+This detects stale snapshots before mutating data.
 
-### 10.1. So sánh read-check-write và assertion
+### 10.1. Comparing Read-Check-Write and Assertions
 
-| Cách làm | Vấn đề |
+| Approach | Issue |
 | --- | --- |
-| Read rồi Compare request rồi Modify | Actor khác có thể sửa giữa Compare và Modify |
-| Read rồi Modify không điều kiện | Có thể ghi đè state mới |
-| Modify có Assertion Control | Server kiểm tra precondition cùng operation trên entry đích |
-| LDAP transaction extension | Có thể gom nhiều operation nếu server hỗ trợ; không portable |
+| Read, then Compare request, then Modify | Another actor can modify between Compare and Modify |
+| Read, then unconditional Modify | Can overwrite newer state |
+| Modify with Assertion Control | Server evaluates precondition atomically with the operation on target entry |
+| LDAP transaction extension | Can group multiple operations if server supports it; not portable |
 
-**Một Compare operation riêng không tạo compare-and-set.** Cần assertion control gắn với chính operation muốn thực hiện.
+**A separate Compare operation does not create compare-and-set.** Attach the assertion control to the write operation itself.
 
-### 10.2. Dùng version attribute khi có thể
+### 10.2. Using a Version Attribute When Possible
 
-Nếu ứng dụng sở hữu schema tùy chỉnh, có thể có attribute revision:
+If your application owns a custom schema, it can define a revision attribute:
 
 ```text
 appRevision: 42
 ```
 
-Client đọc revision 42 rồi gửi Modify kèm assertion rằng revision vẫn bằng 42, đồng thời tăng lên 43 trong cùng request. Nếu actor khác đã cập nhật trước, assertion thất bại và client phải đọc lại rồi quyết định.
+The client reads revision 42 and sends a Modify asserting revision is still 42 while incrementing it to 43 in the same request. If another actor updated first, the assertion fails and the client must re-read and decide.
 
-Một số directory có operational change token riêng:
+Some directories have their own operational change tokens:
 
-- OpenLDAP có thể cung cấp `entryCSN` theo replication/provider semantics.
-- Active Directory có `uSNChanged` theo naming context/DC.
-- `modifyTimestamp` là thuộc tính operational phổ biến nhưng độ phân giải và semantics không phải version counter portable.
+- OpenLDAP can provide `entryCSN` per replication/provider semantics.
+- Active Directory has `uSNChanged` per naming context/DC.
+- `modifyTimestamp` is a common operational attribute, yet its resolution and semantics do not make it a portable version counter.
 
-Không dùng các attribute này như version toàn cục nếu chưa hiểu phạm vi, replication và cách server cập nhật.
+Never use these attributes as global versions without understanding their scope, replication behavior, and server update semantics.
 
-### 10.3. Giới hạn của Assertion Control
+### 10.3. Limits of Assertion Control
 
-- Server phải hỗ trợ RFC 4528 và cho phép control đó.
-- Client phải gửi control đúng cách; không giả định mọi API `LdapTemplate` tự thêm assertion.
-- Assertion kiểm tra **entry đang bị thao tác**, không tự tạo transaction cho nhiều entry.
-- Control critical không được hỗ trợ thường dẫn đến lỗi unavailable critical extension; không âm thầm bỏ control.
-- Nếu condition dùng attribute không đọc được hoặc không có matching rule mong muốn, cần thiết kế khác.
+- The server must support RFC 4528 and permit the control.
+- The client must send the control properly; do not assume every `LdapTemplate` API attaches assertions automatically.
+- An assertion checks **the entry being operated on**, and does not create a multi-entry transaction.
+- An unsupported critical control typically fails with unavailable critical extension; never silently drop the control.
+- If the condition references an unreadable attribute or lacks the expected matching rule, choose another design.
 
-Khi dùng JNDI, control được gửi qua cơ chế LDAPv3 control của `LdapContext`; với Spring LDAP cần kiểm tra API/context callback và phiên bản cụ thể để cài control đúng vòng đời context. Không sao chép một snippet control từ provider khác mà chưa integration test.
+With JNDI, controls are sent through `LdapContext` LDAPv3 controls; with Spring LDAP, inspect your exact version's API/context callbacks to manage control lifecycles safely. Never copy a control snippet from another provider without integration testing.
 
-## 11. Transaction LDAP không phải tính năng portable mặc định
+## 11. LDAP Transactions Are Not a Default Portable Feature
 
-RFC 5805 mô tả LDAP Transactions Extension, nhưng đây là extension có **hỗ trợ phụ thuộc server**. Không phải mọi OpenLDAP deployment, Active Directory hay LDAP appliance đều cung cấp cùng khả năng.
+RFC 5805 describes the LDAP Transactions Extension, but support is **server-dependent**. Not every OpenLDAP deployment, Active Directory domain, or LDAP appliance provides the same capabilities.
 
-Nếu server hỗ trợ transaction extension, có thể gom một số operation LDAP vào transaction theo semantics mà sản phẩm công bố. Tuy nhiên:
+If a server supports the transaction extension, multiple LDAP operations can be grouped according to the product's documented semantics. However:
 
-- Không mặc định Spring `@Transactional` tạo transaction LDAP.
-- Không mặc định một transaction LDAP bao trùm database ứng dụng.
-- Không mặc định replication và các hệ thống ngoài cùng commit như một giao dịch phân tán.
-- Cần kiểm tra extension support, ACL, giới hạn operation và hành vi khi transaction abort/connection drop.
+- Spring `@Transactional` does not create an RFC 5805 LDAP transaction by default.
+- An LDAP transaction does not encompass the application database.
+- Replication and external systems do not commit as part of a distributed transaction automatically.
+- You must verify extension support, ACLs, operation limits, and abort/disconnect behavior.
 
-Với workflow nhiều group hoặc nhiều entry, thường dễ vận hành hơn nếu dùng **journal + idempotent operation + reconciliation** thay vì dựa vào một transaction extension không portable.
+For multi-group or multi-entry workflows, **journal + idempotent operations + reconciliation** is usually far easier to operate than relying on a non-portable transaction extension.
 
-## 12. Reconciliation cho workflow nhiều entry
+## 12. Reconciliation for Multi-Entry Workflows
 
-Giả sử ứng dụng cần thêm An vào ba group:
+Suppose an application needs to add An to three groups:
 
 ```text
 developers
@@ -775,7 +775,7 @@ reviewers
 engineering
 ```
 
-Kết quả:
+Outcome:
 
 ```text
 developers: success
@@ -783,163 +783,163 @@ reviewers: timeout (unknown)
 engineering: insufficientAccessRights
 ```
 
-Không được trả “đã hoàn tất” chỉ vì một trong ba group thành công.
+Never report "completed" merely because one of the three groups succeeded.
 
-### 12.1. Ghi tiến độ theo từng mục tiêu
+### 12.1. Recording Progress per Target
 
-Một operation cha có thể chứa các task con:
+A parent operation can contain child tasks:
 
-| Operation | Target | Desired state | Trạng thái |
+| Operation | Target | Desired State | Status |
 | --- | --- | --- | --- |
 | op-100 | developers | An PRESENT | APPLIED |
 | op-100 | reviewers | An PRESENT | UNKNOWN |
 | op-100 | engineering | An PRESENT | FAILED / ACL |
-| op-100 | Tổng thể | An thuộc cả ba group | PARTIAL |
+| op-100 | Overall | An in all three groups | PARTIAL |
 
-Mỗi task con cần có operation ID hoặc khóa idempotency riêng, target identity, desired state, số lần thử và kết quả đối soát.
+Each subtask needs its own operation ID or idempotency key, target identity, desired state, attempt count, and reconciliation outcome.
 
-### 12.2. Không bù trừ một cách mù quáng
+### 12.2. Never Compensate Blindly
 
-Một cách xử lý nguy hiểm:
+A dangerous handling pattern:
 
-- developers thành công.
-- reviewers timeout.
-- engineering bị ACL từ chối.
-- Ứng dụng tự xóa An khỏi developers để “rollback tất cả”.
+- developers succeeded.
+- reviewers timed out.
+- engineering was rejected by ACL.
+- The application automatically removes An from developers to "roll back everything".
 
-Trong lúc đó, quản trị viên có thể đã thêm An vào developers vì một lý do hợp lệ. Compensation mù sẽ xóa thay đổi của người khác.
+Meanwhile, an administrator may have added An to developers for a separate valid reason. Blind compensation erases someone else's change.
 
-Trước khi compensation:
+Before compensating:
 
-1. Xác định operation nào thực sự commit.
-2. Kiểm tra hiện trạng và actor/owner của giá trị nếu có audit.
-3. Xác định compensation có còn đúng theo desired state mới không.
-4. Nếu không đủ bằng chứng, đánh dấu PARTIAL/CONFLICT và yêu cầu reconciliation hoặc người có quyền xử lý.
+1. Determine which operations actually committed.
+2. Inspect current state and value actor/owner if audit history exists.
+3. Verify whether compensation still aligns with the latest desired state.
+4. If evidence is insufficient, mark PARTIAL/CONFLICT and escalate to reconciliation or an authorized operator.
 
-Với nhiều workflow danh tính, **tiến về desired state đã được phê duyệt** thường an toàn hơn rollback theo giả định cũ.
+In many identity workflows, **moving forward toward the approved desired state** is safer than rolling back on stale assumptions.
 
-### 12.3. Saga/outbox và trạng thái cuối
+### 12.3. Saga/Outbox and Final State
 
 ```mermaid
 flowchart TD
-    A["DB cập nhật desired memberships + outbox"] --> B["Worker xử lý developers"]
+    A["DB updates desired memberships + outbox"] --> B["Worker processes developers"]
     B --> C["Ensure + readback"]
-    C --> D["Worker xử lý reviewers"]
+    C --> D["Worker processes reviewers"]
     D --> E["Ensure + readback"]
-    E --> F["Worker xử lý engineering"]
+    E --> F["Worker processes engineering"]
     F --> G["Ensure + readback"]
-    G --> H{"Tất cả đã đạt?"}
-    H -->|Có| I["COMPLETED"]
-    H -->|Không, lỗi tạm thời| J["RETRYABLE / UNKNOWN"]
-    H -->|Không, conflict hoặc ACL| K["PARTIAL / NEEDS_ATTENTION"]
-    J --> L["Retry có backoff + reconcile"]
+    G --> H{"All achieved?"}
+    H -->|Yes| I["COMPLETED"]
+    H -->|No, transient error| J["RETRYABLE / UNKNOWN"]
+    H -->|No, conflict or ACL| K["PARTIAL / NEEDS_ATTENTION"]
+    J --> L["Retry with backoff + reconcile"]
 ```
 
-Một workflow có thể kéo dài qua nhiều lần worker chạy. Trạng thái tổng thể chỉ chuyển `COMPLETED` khi **mọi task bắt buộc đã được xác minh**.
+A workflow may span multiple worker runs. The overall status transitions to `COMPLETED` only when **every mandatory task has been verified**.
 
-## 13. Retry có phân loại và giới hạn
+## 13. Classified and Bounded Retries
 
-Không retry mọi lỗi theo cùng một cách.
+Do not retry every error the same way.
 
-| Nhóm lỗi | Ví dụ | Chính sách |
+| Error Category | Example | Policy |
 | --- | --- | --- |
-| Trạng thái đã đạt | Duplicate ADD nhưng readback xác nhận member có | Trả ALREADY_SATISFIED |
-| Trạng thái đã vắng | Missing value DELETE nhưng readback xác nhận absent | Trả ALREADY_SATISFIED |
-| Lỗi tạm thời | Server busy/unavailable, network reset | Backoff, giới hạn attempt, đối soát |
-| Kết quả không xác định | Timeout sau khi gửi Modify | Đọc actual state trước retry |
-| Lỗi dữ liệu | Invalid DN, objectClassViolation | Không retry đến khi dữ liệu/schema được sửa |
-| Lỗi quyền | Invalid credentials, insufficientAccessRights | Không retry liên tục; sửa cấu hình/ACL |
-| Xung đột | Assertion failed, DN đích bị chiếm bởi identity khác | Đọc lại và áp dụng conflict policy |
-| Vượt giới hạn | Size/time/admin limit | Giảm scope, paging, tối ưu query hoặc yêu cầu quyền phù hợp |
+| State already reached | Duplicate ADD, readback confirms member present | Return ALREADY_SATISFIED |
+| State already absent | Missing-value DELETE, readback confirms absent | Return ALREADY_SATISFIED |
+| Transient failure | Server busy/unavailable, network reset | Backoff, max attempts, reconciliation |
+| Unknown outcome | Timeout after sending Modify | Read actual state before retrying |
+| Data error | Invalid DN, objectClassViolation | Do not retry until data/schema is fixed |
+| Permission error | Invalid credentials, insufficientAccessRights | Do not keep retrying; fix config/ACLs |
+| Conflict | Assertion failed, target DN claimed by other identity | Re-read and apply conflict policy |
+| Limit exceeded | Size/time/admin limit | Reduce scope, paginate, optimize query, or request proper privileges |
 
-### 13.1. Exponential backoff và jitter
+### 13.1. Exponential Backoff and Jitter
 
-Ví dụ chiến lược:
+Example strategy:
 
 ```text
-attempt 1: delay khoảng 200 ms
-attempt 2: delay khoảng 400 ms
-attempt 3: delay khoảng 800 ms
-attempt 4: delay khoảng 1.6 s
+attempt 1: delay ~200 ms
+attempt 2: delay ~400 ms
+attempt 3: delay ~800 ms
+attempt 4: delay ~1.6 s
 ...
 delay = min(maxDelay, baseDelay * 2^attempt) + randomJitter
 ```
 
-Đây chỉ là giá trị minh họa; cần điều chỉnh theo latency, SLA và giới hạn LDAP server. Đặt:
+These are illustrative values; tune according to latency, SLAs, and LDAP server limits. Configure:
 
-- Số lần thử tối đa.
-- Deadline tổng của operation.
-- Jitter để nhiều worker không retry đồng loạt.
-- Circuit breaker hoặc giới hạn concurrency khi server quá tải.
-- Queue dead-letter/needs-attention cho lỗi không thể tự phục hồi.
+- Maximum attempt count.
+- Overall operation deadline.
+- Jitter so multiple workers do not retry in lockstep.
+- Circuit breaker or concurrency limits when the server is overloaded.
+- Dead-letter/needs-attention queue for non-recoverable errors.
 
-Sau mỗi timeout, phải **reconcile trước khi gửi lại write**. Backoff không thay thế việc đọc trạng thái.
+After every timeout, **reconcile before re-sending a write**. Backoff does not replace reading state.
 
-### 13.2. Không retry khi lỗi không thể tự hết
+### 13.2. Do Not Retry Non-Recoverable Errors
 
-Ví dụ `invalidCredentials` hoặc `insufficientAccessRights` thường không được giải quyết bằng chờ 500 ms rồi thử lại. Retry liên tục còn có thể kích hoạt account lockout hoặc làm tăng tải server.
+Errors such as `invalidCredentials` or `insufficientAccessRights` are rarely resolved by waiting 500 ms and trying again. Relentless retries can trigger account lockouts or amplify server load.
 
-## 14. Reconciliation định kỳ và phát hiện drift
+## 14. Periodic Reconciliation and Drift Detection
 
-Một event-driven worker có thể bỏ sót event do lỗi cấu hình, queue, deployment hoặc dữ liệu ngoài luồng. Vì vậy hệ thống quan trọng thường cần **reconciliation định kỳ**.
+An event-driven worker can miss events due to misconfiguration, queue issues, deployments, or out-of-band edits. Critical systems therefore need **periodic reconciliation**.
 
-### 14.1. Phạm vi reconcile
+### 14.1. Reconciliation Scope
 
-- Chỉ những group/user do ứng dụng sở hữu.
-- Chỉ những attribute được định nghĩa trong contract đồng bộ.
-- Chỉ những naming context/OU mà service được phép quản lý.
-- Có giới hạn page size, thời gian và tốc độ truy vấn.
-- Có chế độ **dry-run** báo drift mà không sửa.
-- Có audit mỗi lần tự sửa và số giá trị thay đổi.
+- Only groups/users owned by the application.
+- Only attributes defined in the sync contract.
+- Only naming contexts/OUs the service is authorized to manage.
+- Bounded page sizes, runtimes, and query rates.
+- A **dry-run** mode reporting drift without mutating data.
+- Auditing of every auto-fix and count of changed values.
 
-Không quét toàn DIT rồi tự xóa mọi giá trị không có trong database nếu database chỉ là nguồn của một phần membership.
+Never scan the entire DIT and delete every value missing from your database if your database is only authoritative for a subset of memberships.
 
-### 14.2. Các kiểu drift thường gặp
+### 14.2. Common Types of Drift
 
-| Drift | Ví dụ | Hành động |
+| Drift | Example | Action |
 | --- | --- | --- |
-| Missing value | Desired có An, LDAP không có | Ensure-present |
-| Extra value | Desired không có Mai, LDAP còn Mai | Ensure-absent nếu app sở hữu giá trị đó |
-| Stale DN | User đổi DN nhưng group giữ DN cũ | Resolve identity mới rồi reconcile |
-| Duplicate event | Cùng request được xử lý nhiều lần | Deduplicate + ensure-state |
-| Partial update | Một group thành công, group khác timeout | Resume theo task con |
-| Replica lag | Writer đã cập nhật nhưng reader chưa thấy | Chờ consistency, đọc đúng endpoint |
-| Identity conflict | DN cũ được tái sử dụng | Không tự sửa; xác minh stable ID |
-| Schema drift | Attribute/objectClass không như contract | Cảnh báo, không ép ghi |
+| Missing value | Desired has An, LDAP does not | Ensure-present |
+| Extra value | Desired omits Mai, LDAP still has Mai | Ensure-absent if app owns that value |
+| Stale DN | User's DN changed, group retains old DN | Resolve new identity then reconcile |
+| Duplicate event | Same request processed multiple times | Deduplicate + ensure-state |
+| Partial update | One group succeeded, another timed out | Resume per subtask |
+| Replica lag | Writer updated, reader does not see it yet | Wait for consistency; read proper endpoint |
+| Identity conflict | Old DN reused by another entry | Do not auto-fix; verify stable ID |
+| Schema drift | Attribute/objectClass deviates from contract | Alert; do not force writes |
 
-### 14.3. Cursor, watermark và full scan
+### 14.3. Cursors, Watermarks, and Full Scans
 
-Nếu directory lớn, có thể dùng:
+For large directories, you can use:
 
-- Incremental change tracking theo cơ chế của sản phẩm.
-- Operational change attributes như `entryCSN` hoặc `uSNChanged` khi hiểu rõ semantics.
-- LDAP Content Synchronization hoặc persistent search nếu server hỗ trợ.
-- Periodic full scan có phân trang để phát hiện drift còn sót.
+- Product-specific incremental change tracking.
+- Operational change attributes such as `entryCSN` or `uSNChanged` when semantics are thoroughly understood.
+- LDAP Content Synchronization or persistent search if supported by the server.
+- Paginated periodic full scans to catch residual drift.
 
-Không dùng `modifyTimestamp` như một change feed hoàn hảo trên mọi server: replication, độ phân giải timestamp và semantics update có thể khác nhau.
+Never use `modifyTimestamp` as a flawless change feed across every server: replication, timestamp resolution, and update semantics vary.
 
-## 15. Bảo mật và an toàn dữ liệu trong thao tác lặp
+## 15. Security and Data Safety in Repeatable Operations
 
-Một API lũy đẳng vẫn có thể nguy hiểm nếu caller không được phép yêu cầu desired state đó.
+An idempotent API is still dangerous if the caller is unauthorized to request that desired state.
 
-- Kiểm tra **quyền nghiệp vụ** của caller trước khi dùng service account ghi LDAP.
-- Service account chỉ được sửa những entry/attribute cần thiết.
-- Dùng LDAPS/StartTLS với certificate validation.
-- Dùng `LdapNameBuilder` cho DN và `LdapQueryBuilder` cho filter động.
-- Không ghi bind password, token hoặc raw credentials vào operation journal.
-- Bảo vệ journal vì DN/group membership có thể là dữ liệu nhạy cảm.
-- Không cho client tự chọn group DN tùy ý rồi gọi writer đặc quyền.
-- Đặt giới hạn batch size, retry count, request rate và thời gian reconcile.
-- Audit operation ID, actor, target identity, desired state, kết quả và thời điểm theo policy.
-- Với thay đổi role nhạy cảm, xác minh lại authority/cache/session sau khi directory đã hội tụ.
+- Verify the caller's **business authorization** before writing to LDAP with a service account.
+- Grant the service account write access only to required entries/attributes.
+- Use LDAPS/StartTLS with certificate validation.
+- Use `LdapNameBuilder` for DNs and `LdapQueryBuilder` for dynamic filters.
+- Never log or store bind passwords, tokens, or raw credentials in the operation journal.
+- Protect the journal because DNs and group memberships may be sensitive data.
+- Never allow clients to supply arbitrary group DNs to a privileged writer.
+- Enforce limits on batch sizes, retry counts, request rates, and reconciliation runtime.
+- Audit operation ID, actor, target identity, desired state, outcome, and timestamp per policy.
+- For sensitive role changes, re-verify authorities/caches/sessions after directory convergence.
 
-**Lũy đẳng không đồng nghĩa được phép thực hiện.** Authorization phải được đánh giá cho từng ý định nghiệp vụ và target.
+**Idempotency does not imply authorization.** Authorization must be evaluated for every business intent and target.
 
-## 16. Kiểm thử tính lũy đẳng, đồng thời và đối soát
+## 16. Testing Idempotency, Concurrency, and Reconciliation
 
-Mock có thể xác minh service gọi đúng API, nhưng không chứng minh LDAP server xử lý schema, matching rule, ACL, transaction/control hoặc replication đúng.
+Mocks can verify that a service calls the right API, yet cannot prove an LDAP server handles schema, matching rules, ACLs, transactions/controls, or replication accurately.
 
-### 16.1. Fixture LDAP tối thiểu
+### 16.1. Minimal LDAP Fixture
 
 ```ldif
 dn: dc=example,dc=org
@@ -982,38 +982,38 @@ cn: developers
 member: uid=lan.tran,ou=people,dc=example,dc=org
 ```
 
-Fixture có Lan làm member ban đầu; An là user mới sẽ được thêm/xóa trong test.
+The fixture starts with Lan as initial member; An is the new user added/removed in tests.
 
-### 16.2. Ma trận kiểm thử
+### 16.2. Test Matrix
 
-| Test | Thực hiện | Kết quả mong đợi |
+| Test | Action | Expected Outcome |
 | --- | --- | --- |
-| Ensure-present lần đầu | Thêm An | APPLIED, An xuất hiện |
-| Ensure-present lần hai | Gửi lại cùng ý định | ALREADY_SATISFIED, không duplicate |
-| Ensure-absent lần đầu | Xóa An | APPLIED, An vắng mặt |
-| Ensure-absent lần hai | Gửi lại | ALREADY_SATISFIED |
-| Duplicate do race | Hai worker cùng ADD An | Một worker thay đổi; worker còn lại đọc lại và hội tụ |
-| Delete race | Hai worker cùng REMOVE An | Một worker xóa; worker còn lại xác minh absent |
-| Timeout trước commit | Request không tới server | Readback thấy chưa đạt; retry có giới hạn |
-| Timeout sau commit | Server commit, response mất | Readback thấy desired state; không ghi lặp mù |
-| Crash sau LDAP commit | Process chết trước khi cập nhật journal | Worker mới reconcile và đánh dấu applied |
-| Replica lag | Write primary, read replica cũ | Không kết luận operation thất bại từ stale read |
-| Group không tồn tại | Ensure member | Lỗi target missing, không báo absent thành công |
-| ACL chỉ đọc | Gửi Modify | insufficientAccessRights; không retry vô hạn |
-| Xóa member cuối | GroupOfNames chỉ có một member | Schema từ chối hoặc policy xử lý group rõ ràng |
-| Concurrent REPLACE | Hai worker dùng snapshot khác nhau | Test phát hiện lost update |
-| Assertion Control | Revision thay đổi trước Modify | assertionFailed, worker đọc lại |
-| DN bị tái sử dụng | Entry khác chiếm DN cũ | CONFLICT dựa trên stable identity |
-| Multi-group partial | Một group fail, group khác success | Journal giữ tiến độ từng group |
-| Reconciliation dry-run | Tạo drift | Báo drift, không sửa LDAP |
-| Retry deadline | Server unavailable kéo dài | Dừng retry, chuyển trạng thái cần chú ý |
+| First ensure-present | Add An | APPLIED, An appears |
+| Second ensure-present | Resend same intent | ALREADY_SATISFIED, no duplicate |
+| First ensure-absent | Remove An | APPLIED, An absent |
+| Second ensure-absent | Resend | ALREADY_SATISFIED |
+| Race duplicate | Two workers concurrently ADD An | One mutates; other re-reads and converges |
+| Delete race | Two workers concurrently REMOVE An | One deletes; other verifies absent |
+| Pre-commit timeout | Request fails to reach server | Readback sees unmet state; bounded retry |
+| Post-commit timeout | Server commits, response dropped | Readback sees desired state; no blind re-write |
+| Crash after LDAP commit | Process dies before updating journal | New worker reconciles and marks applied |
+| Replica lag | Write primary, read stale replica | Do not conclude failure from stale read |
+| Non-existent group | Ensure member | Target-missing error; never report absent success |
+| Read-only ACL | Send Modify | insufficientAccessRights; no infinite retries |
+| Remove last member | GroupOfNames has one member left | Schema rejects or explicit group policy handles it |
+| Concurrent REPLACE | Two workers use different snapshots | Test exposes lost update |
+| Assertion Control | Revision changes before Modify | assertionFailed, worker re-reads |
+| Reused DN | Another entry claims old DN | CONFLICT based on stable identity |
+| Multi-group partial | One group fails, another succeeds | Journal preserves per-group progress |
+| Dry-run reconciliation | Introduce drift | Reports drift without modifying LDAP |
+| Retry deadline | Prolonged server unavailability | Stops retrying and transitions to needs-attention |
 
-### 16.3. Kiểm thử với hai worker đồng thời
+### 16.3. Testing with Two Concurrent Workers
 
-Có thể dùng `CountDownLatch` hoặc barrier trong JUnit để cho hai thread cùng đọc trạng thái trước khi gửi ADD. Mục tiêu là tạo race có kiểm soát:
+Use a `CountDownLatch` or barrier in JUnit so two threads read state before dispatching ADD. The goal is to trigger a controlled race:
 
 ```java
-// Phác thảo kiểm thử: fixture LDAP và service là tài nguyên test.
+// Test sketch: LDAP fixture and service are test resources.
 CountDownLatch ready = new CountDownLatch(2);
 CountDownLatch start = new CountDownLatch(1);
 
@@ -1032,114 +1032,114 @@ start.countDown();
 GroupMembershipService.Result r1 = first.get();
 GroupMembershipService.Result r2 = second.get();
 
-// Đọc group trên LDAP server: member An chỉ có một giá trị.
+// Read group on LDAP server: member An appears once.
 assertTrue(readMembers(groupDn).contains(anDn));
 ```
 
-Đây là phác thảo; cần tạo/shutdown executor, xử lý timeout test và reset fixture trong test thực tế. Đừng chỉ assert hai future không ném lỗi; phải **đọc lại LDAP state** và xác nhận các member khác vẫn nguyên vẹn.
+This is a sketch; create/shut down the executor, handle test timeouts, and reset fixtures in real tests. Never merely assert the two futures threw no errors; **re-read the LDAP state** and verify other members remain intact.
 
-### 16.4. Fault injection cho timeout sau commit
+### 16.4. Fault Injection for Post-Commit Timeouts
 
-Một test quan trọng:
+An essential test:
 
-1. LDAP server nhận Modify ADD và commit.
-2. Test proxy chặn hoặc bỏ response về client.
-3. Ứng dụng nhận timeout và ghi operation `UNKNOWN`.
-4. Worker restart hoặc retry.
-5. Worker query group từ endpoint nhất quán.
-6. Worker nhận ra An đã là member và đánh dấu `APPLIED`/`ALREADY_SATISFIED`.
-7. Kiểm tra member Lan không bị mất.
+1. LDAP server receives Modify ADD and commits.
+2. A test proxy blocks or drops the response to the client.
+3. Application catches the timeout and records operation `UNKNOWN`.
+4. Worker restarts or retries.
+5. Worker queries the group from a consistent endpoint.
+6. Worker sees An is already a member and marks `APPLIED`/`ALREADY_SATISFIED`.
+7. Verify existing member Lan was not lost.
 
-Test này chứng minh ứng dụng chịu được tình huống **server đã thay đổi nhưng client không biết**.
+This test proves the application survives scenarios where **the server changed state without the client knowing**.
 
-### 16.5. Kiểm thử reconciliation nhiều entry
+### 16.5. Testing Multi-Entry Reconciliation
 
-Tạo ba group; làm cho một group thành công, một group timeout sau commit và một group bị ACL từ chối. Kiểm tra:
+Create three groups; arrange for one to succeed, one to time out post-commit, and one to fail with an ACL error. Verify:
 
-- Operation tổng thể không báo COMPLETED.
-- Task thành công không bị ghi lại một cách phá hoại.
-- Task UNKNOWN được đọc lại.
-- Task ACL được chuyển NEEDS_ATTENTION/FAILED, không retry liên tục.
-- Khi quyền được sửa, reconciliation tiếp tục và hội tụ.
-- Không compensation mù xóa membership hợp lệ đã được actor khác thêm.
+- Overall operation does not report COMPLETED.
+- The successful task is not destructively re-written.
+- The UNKNOWN task is re-read.
+- The ACL task moves to NEEDS_ATTENTION/FAILED without endless retries.
+- Once permissions are fixed, reconciliation resumes and converges.
+- No blind compensation removes valid memberships added by other actors.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Retry ADD nhận lỗi duplicate | Lần trước đã commit hoặc actor khác thêm | Readback, nếu member có thì ALREADY_SATISFIED |
-| Retry DELETE nhận noSuchAttribute | Giá trị đã bị xóa | Readback, xác minh group vẫn tồn tại và member vắng mặt |
-| Timeout bị coi là thất bại chắc chắn | Client không nhận response | Đặt UNKNOWN và reconcile |
-| Mọi exception đều bị nuốt | Không phân loại lỗi | Chỉ coi là đạt khi actual state được xác minh |
-| Retry không giới hạn | Không có deadline/backoff | Giới hạn attempt, exponential backoff và jitter |
-| Member khác bị mất sau sync | REPLACE theo snapshot cũ | ADD/REMOVE từng giá trị hoặc assertion/version |
-| Hai worker thêm/xóa trái chiều | Không có conflict policy | Quy định owner, version hoặc xử lý conflict |
-| Group không tồn tại nhưng báo absent | Filter rỗng bị hiểu là membership absent | Lookup group riêng |
-| Readback thấy giá trị cũ | Đọc replica trễ | Đọc writer/endpoint có consistency phù hợp |
-| Rename retry đụng DN đã có | DN đích bị entry khác chiếm hoặc rename đã commit | So sánh stable identity, không kết luận từ DN đơn lẻ |
-| Rollback xóa thay đổi actor khác | Compensation dựa trên snapshot cũ | Reconcile theo desired state hiện hành |
-| Outbox xử lý lặp gây nhiều lần ghi | Consumer không lũy đẳng | Operation ID + ensure-state + readback |
-| Assertion failed bị retry mù | Precondition đã thay đổi | Đọc lại và quyết định theo state mới |
-| LDAP transaction không hoạt động | Server không hỗ trợ extension | Dùng workflow journal/reconciliation |
+| Retry ADD gets duplicate error | Prior attempt committed or another actor added | Readback; if member present, return ALREADY_SATISFIED |
+| Retry DELETE gets noSuchAttribute | Value already removed | Readback; verify group still exists and member is absent |
+| Timeout treated as definite failure | Client missed response | Mark UNKNOWN and reconcile |
+| All exceptions swallowed | Missing error classification | Mark achieved only after verifying actual state |
+| Unbounded retries | Missing deadline/backoff | Bound attempts; add exponential backoff and jitter |
+| Other members lost after sync | REPLACE from stale snapshot | Single-value ADD/REMOVE or assertion/versioning |
+| Two workers add/remove opposite ways | No conflict policy | Define owner, version, or conflict resolution |
+| Missing group reported as absent | Empty filter treated as membership absent | Look up group separately |
+| Readback shows stale value | Reading lagging replica | Read from writer or consistency-guaranteed endpoint |
+| Rename retry hits existing DN | Target DN claimed or rename already committed | Compare stable identity; never conclude from DN alone |
+| Rollback erases other actor's edit | Compensation based on old snapshot | Reconcile toward current desired state |
+| Duplicate outbox processing writes repeatedly | Non-idempotent consumer | Operation ID + ensure-state + readback |
+| Assertion failed blindly retried | Precondition changed | Re-read and decide from new state |
+| LDAP transaction does not work | Server lacks extension support | Use workflow journal/reconciliation |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-Giả sử group developers ban đầu có Lan. Ứng dụng muốn bảo đảm An có mặt và Mai vắng mặt.
+Suppose the `developers` group initially contains Lan. The application wants to ensure An is present and Mai is absent.
 
-**Câu A.** Vì sao một LDAP ADD đã commit nhưng client timeout vẫn có thể khiến lần retry nhận `attributeOrValueExists`?
+**Question A.** Why can a committed LDAP ADD that timed out on the client still cause a retry to receive `attributeOrValueExists`?
 
-**Câu B.** Với desired state “An phải là member”, khi ADD nhận result code 20, cần làm gì trước khi trả thành công?
+**Question B.** With desired state "An must be a member", when ADD returns result code 20, what must be done before returning success?
 
-**Câu C.** Với desired state “Mai không phải member”, tại sao `noSuchAttribute` có thể là kết quả đã đạt?
+**Question C.** With desired state "Mai is not a member", why can `noSuchAttribute` indicate the goal is already met?
 
-**Câu D.** Tại sao search `member=DN` trả rỗng chưa đủ chứng minh group không tồn tại?
+**Question D.** Why is an empty `member=DN` search insufficient to prove the group does not exist?
 
-**Câu E.** Vì sao một hàm ensure-present đọc trước rồi ADD vẫn chưa tuyến tính khi có hai worker?
+**Question E.** Why is an ensure-present method that reads first and then ADDs still not linearizable with two workers?
 
-**Câu F.** LDAP Assertion Control khác một Compare request riêng như thế nào?
+**Question F.** How does LDAP Assertion Control differ from a separate Compare request?
 
-**Câu G.** Vì sao `REPLACE_ATTRIBUTE` với tập member được đọc từ trước có thể làm mất update của actor khác dù lệnh REPLACE có tính lũy đẳng?
+**Question G.** Why can `REPLACE_ATTRIBUTE` with a previously read member set lose another actor's update even though REPLACE is idempotent?
 
-**Câu H.** Sau timeout của Modify DN, vì sao không thể kết luận chỉ dựa trên việc DN đích tồn tại?
+**Question H.** After a Modify DN timeout, why can you not conclude success solely because the target DN exists?
 
-**Câu I.** Transactional outbox bảo đảm điều gì trong database, và không bảo đảm điều gì giữa database với LDAP?
+**Question I.** What does a transactional outbox guarantee inside the database, and what does it not guarantee between the database and LDAP?
 
-**Câu J.** Khi một workflow cập nhật ba group nhưng chỉ hai group đã được xác minh, trạng thái tổng thể nên là gì?
+**Question J.** When a workflow updates three groups and only two have been verified, what should the overall status be?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **A:** Server có thể commit trước khi response bị mất; lần retry ADD gặp giá trị đã tồn tại.
-- **B:** Đọc lại đúng group từ endpoint phù hợp; nếu member thật sự có thì desired state đã đạt, nếu không thì giữ lỗi/UNKNOWN.
-- **C:** Giá trị đã được xóa bởi lần trước hoặc actor khác; xác minh group tồn tại và member vắng mặt.
-- **D:** Group không tồn tại, ACL/scope/filter sai cũng có thể trả kết quả rỗng; lookup group riêng.
-- **E:** Actor khác có thể thay đổi giữa read và ADD; duplicate có thể xảy ra. Muốn CAS cần assertion control/version nếu server hỗ trợ.
-- **F:** Compare request và Modify là hai operation riêng, có race giữa chúng; assertion control gắn điều kiện vào chính Modify.
-- **G:** REPLACE có thể ghi đè member mới được thêm sau snapshot, dù lặp lại cùng tập thì trạng thái vẫn giống nhau.
-- **H:** DN đích có thể đã thuộc entry khác; phải kiểm tra stable identity, DN cũ và trạng thái thực tế.
-- **I:** Outbox ghi desired state và event nguyên tử trong database; nó không tạo transaction chung với LDAP.
-- **J:** PARTIAL/UNKNOWN hoặc NEEDS_ATTENTION tùy lỗi; chỉ COMPLETED khi tất cả target bắt buộc đã được xác minh.
+- **A:** The server may have committed before the response was lost; the retried ADD hits the already-present value.
+- **B:** Re-read the exact group from a consistent endpoint; if the member is genuinely present, the desired state is met; otherwise preserve error/UNKNOWN.
+- **C:** The value was removed by an earlier attempt or another actor; verify the group still exists and the member is absent.
+- **D:** A missing group, ACL restrictions, wrong scope, or wrong filter can also return empty results; look up the group separately.
+- **E:** Another actor can mutate between read and ADD; duplicates can occur. True CAS requires assertion control/versioning if supported by the server.
+- **F:** Compare and Modify are two separate operations with a race window in between; assertion control attaches the condition to Modify itself.
+- **G:** REPLACE can overwrite a member added after the snapshot was read, even though repeating the same set leaves the same state.
+- **H:** The target DN might already belong to a different entry; inspect stable identity, old DN, and actual state.
+- **I:** Outbox records desired state and event atomically inside the database; it does not form a shared transaction with LDAP.
+- **J:** PARTIAL/UNKNOWN or NEEDS_ATTENTION depending on errors; only COMPLETED when every mandatory target is verified.
 
-## 19. Ghi nhớ cốt lõi
+## 19. Key Takeaways
 
-- **Thiết kế theo desired state:** ensure-present và ensure-absent thường hữu ích hơn việc retry một lệnh ADD/DELETE nguyên trạng.
-- **Timeout là trạng thái chưa rõ**, không phải bằng chứng server chưa commit.
-- **Đọc lại đúng entry và đúng endpoint** trước khi retry; dùng LDAP matching rule thay vì chỉ so sánh chuỗi Java.
-- **Duplicate/missing value chỉ là tín hiệu để đối soát**, không phải lý do nuốt mọi exception.
-- **Idempotent không đồng nghĩa concurrent-safe:** REPLACE có thể lặp lại được nhưng vẫn làm mất cập nhật của actor khác.
-- Dùng ADD/REMOVE từng giá trị, Assertion Control hoặc versioning khi cần phát hiện race.
-- Với workflow nhiều entry, dùng operation journal/outbox, tiến độ theo từng task, retry có giới hạn và reconciliation định kỳ.
-- Không compensation mù; luôn kiểm tra identity và desired state mới nhất trước khi đảo ngược thay đổi.
-- Kiểm thử timeout sau commit, crash, replica lag, duplicate request, ACL và partial failure trên LDAP server thật hoặc môi trường test cô lập.
+- **Design around desired state:** ensure-present and ensure-absent are far more resilient than retrying raw ADD/DELETE commands as-is.
+- **A timeout is an unknown state**, not proof the server failed to commit.
+- **Re-read the right entry from the right endpoint** before retrying; rely on LDAP matching rules rather than Java string comparisons alone.
+- **Duplicate/missing value errors are signals to reconcile**, not excuses to swallow every exception.
+- **Idempotent does not mean concurrent-safe:** REPLACE can be repeatable yet still lose updates from other actors.
+- Use single-value ADD/REMOVE, Assertion Control, or versioning when race detection is required.
+- For multi-entry workflows, use an operation journal/outbox, per-task progress tracking, bounded retries, and periodic reconciliation.
+- Never compensate blindly; always verify identity and the latest desired state before reverting changes.
+- Test post-commit timeouts, crashes, replica lag, duplicate requests, ACLs, and partial failures against a real LDAP server or isolated test environment.
 
-## Tài liệu tham khảo
+## References
 
-1. [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) — Modify, Add, Delete, Modify DN và result codes.
-2. [RFC 4528 — Lightweight Directory Access Protocol (LDAP) Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html) — điều kiện atomic gắn với operation.
-3. [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805.html) — transaction extension tùy hỗ trợ server.
+1. [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) — Modify, Add, Delete, Modify DN, and result codes.
+2. [RFC 4528 — Lightweight Directory Access Protocol (LDAP) Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html) — atomic conditions attached to operations.
+3. [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805.html) — server-dependent transaction extension.
 4. [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517.html) — equality matching rules.
-5. [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) và [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html) — DN và filter escaping.
-6. [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html) — `groupOfNames` và `member`.
-7. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `lookup`, `search` và `modifyAttributes`.
-8. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ContextSource, query builder và LDAP operations.
-9. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repository và Object-Directory Mapping.
-10. [Microsoft — LDAP Result Codes](https://learn.microsoft.com/en-us/windows/win32/ldap/ldap-result-codes) — các mã kết quả trong Active Directory LDAP client API.
+5. [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html) and [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html) — DN and filter escaping.
+6. [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html) — `groupOfNames` and `member`.
+7. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `lookup`, `search`, and `modifyAttributes`.
+8. [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — ContextSource, query builder, and LDAP operations.
+9. [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — repositories and Object-Directory Mapping.
+10. [Microsoft — LDAP Result Codes](https://learn.microsoft.com/en-us/windows/win32/ldap/ldap-result-codes) — result codes in the Active Directory LDAP client API.

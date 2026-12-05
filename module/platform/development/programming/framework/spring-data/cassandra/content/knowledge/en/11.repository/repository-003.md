@@ -1,23 +1,23 @@
-# save, insert và ngữ nghĩa upsert của Cassandra
+# save, insert, and Cassandra's Upsert Semantics
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `INSERT` và `UPDATE` trong Apache Cassandra đều có **ngữ nghĩa upsert** và tại sao `repository.save(…)` không được hiểu như lệnh `INSERT` có ràng buộc duy nhất của RDBMS.
-- Phân biệt trách nhiệm của `CassandraRepository`, `CassandraTemplate`, Java Driver và CQL trong việc ghi một entity.
-- Phân tích tác động của **primary key**, **write timestamp**, **last-write-wins theo cell**, `null`, TTL, tombstone và ghi từng phần.
-- Sử dụng CQL `IF NOT EXISTS`, `IF EXISTS` hoặc `IF <điều kiện>` khi nghiệp vụ cần cập nhật có điều kiện; hiểu chi phí và giới hạn của lightweight transaction (LWT).
-- Xây dựng thao tác ghi an toàn trước retry, timeout không rõ kết quả, sự kiện sai thứ tự, thay đổi khóa và việc dữ liệu được nhân bản vào nhiều bảng phục vụ truy vấn.
-- Kiểm chứng hành vi insert/upsert bằng ví dụ CQL, Spring Data repository, `CassandraTemplate` và kịch bản kiểm thử thực tế.
+- Explain why both `INSERT` and `UPDATE` in Apache Cassandra have **upsert semantics**, and why `repository.save(…)` must not be understood as an RDBMS `INSERT` with a unique constraint.
+- Distinguish the responsibilities of `CassandraRepository`, `CassandraTemplate`, the Java Driver, and CQL when writing an entity.
+- Analyze the impact of **primary keys**, **write timestamps**, **per-cell last-write-wins**, `null`, TTL, tombstones, and partial writes.
+- Use CQL `IF NOT EXISTS`, `IF EXISTS`, or `IF <condition>` when business logic requires conditional updates; understand the cost and limits of lightweight transactions (LWT).
+- Build write operations that are safe against retries, ambiguous timeouts, out-of-order events, key changes, and data replication across multiple query tables.
+- Verify insert/upsert behavior using CQL examples, Spring Data repositories, `CassandraTemplate`, and realistic test scenarios.
 
-Bài thuộc chương **Repository** của **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL. Cassandra là cơ sở dữ liệu phân tán, thiết kế bảng **theo truy vấn** với partition key, clustering column, consistency level, paging và giới hạn tài nguyên. Khi thực hiện thao tác `save`, cần hiểu rõ những nguyên tắc đó vì Spring Data chỉ giúp lập và gửi câu lệnh; nó không biến Cassandra thành một RDBMS có giao dịch ACID và quản lý entity kiểu JPA.
+This lesson belongs to the **Repository** chapter of **SPRING_DATA_CASSANDRA**: accessing Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL. Cassandra is a distributed database with **query-driven** table design involving partition keys, clustering columns, consistency levels, paging, and resource limits. When performing `save` operations, it is essential to understand these principles because Spring Data only helps construct and send statements; it does not turn Cassandra into an RDBMS with ACID transactions and JPA-style entity management.
 
-> **Nguyên tắc nền tảng:** Trong Cassandra, một mutation thông thường được định danh bởi **primary key và các cột được ghi**. `INSERT` hay `UPDATE` có thể tạo dữ liệu nếu chưa tồn tại, đồng thời ghi đè giá trị cột tương ứng nếu khóa đã tồn tại. Nếu cần hành vi “chỉ tạo mới khi chưa tồn tại”, phải dùng cơ chế ghi có điều kiện như `IF NOT EXISTS` và kiểm tra kết quả.
+> **Foundational Principle:** In Cassandra, an ordinary mutation is identified by **the primary key and the written columns**. Both `INSERT` and `UPDATE` can create data if it does not exist yet, while overwriting the corresponding column values if the key already exists. If you need "create only if not exists" behavior, you must use a conditional write mechanism such as `IF NOT EXISTS` and check the result.
 
-## 1. Hình dung đúng về thao tác ghi của Cassandra
+## 1. Forming the Right Mental Model of Cassandra Writes
 
-Xét một ứng dụng đặt hàng, cần tra cứu chi tiết đơn hàng theo mã. Bảng CQL:
+Consider an ordering application that needs to look up order details by ID. CQL table:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -30,9 +30,9 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-`order_id` là **partition key** của bảng này. Mỗi giá trị `order_id` định danh một row trong bảng `orders_by_id`.
+`order_id` is the **partition key** of this table. Each `order_id` value identifies one row in `orders_by_id`.
 
-Giả sử bảng ban đầu chưa có đơn hàng. Chạy:
+Suppose the table initially has no orders. Run:
 
 ~~~sql
 INSERT INTO orders_by_id (
@@ -51,7 +51,7 @@ VALUES (
 );
 ~~~
 
-Kết quả là một row. Nhưng chạy tiếp câu lệnh với **cùng primary key**:
+The result is one row. Next, run another statement with the **same primary key**:
 
 ~~~sql
 INSERT INTO orders_by_id (
@@ -65,13 +65,13 @@ VALUES (
 );
 ~~~
 
-Cassandra **không tự báo lỗi duplicate primary key** như một bảng SQL quan hệ thường làm khi gọi `INSERT`. Câu lệnh mới ghi các cột tương ứng trên row đã có khóa đó. Nếu các write timestamp khiến mutation mới thắng, kết quả là `status = PAID` và `revision = 2`. Cột `customer_id` không được liệt kê trong lệnh `INSERT` thứ hai thì không tự bị xóa chỉ vì vắng mặt trong danh sách cột.
+Cassandra **does not throw a duplicate primary key error** the way a relational SQL table typically does on `INSERT`. The new statement writes the specified columns onto the row with that key. If write timestamps cause the newer mutation to win, the result is `status = PAID` and `revision = 2`. The `customer_id` column, not listed in the second `INSERT`, is not deleted merely because it was omitted from the column list.
 
-Đây là hành vi upsert: **update nếu row/cell đã có, insert nếu chưa có**. Cassandra không cần một bước đọc trước để quyết định nhánh tồn tại.
+This is upsert behavior: **update if the row/cell already exists, insert if it does not**. Cassandra does not perform a prior read step to branch on existence.
 
-### 1.1. INSERT và UPDATE đều có thể upsert
+### 1.1. Both INSERT and UPDATE Can Upsert
 
-Với cùng bảng, câu lệnh:
+On the same table, the statement:
 
 ~~~sql
 UPDATE orders_by_id
@@ -80,34 +80,34 @@ SET status = 'SHIPPED',
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-cập nhật row theo khóa. Nếu một `order_id` chưa từng tồn tại, lệnh `UPDATE ... WHERE order_id = ...` thông thường cũng có thể tạo dữ liệu mới cho khóa đó, miễn là câu lệnh hợp lệ theo CQL và không có điều kiện ngăn ghi.
+updates the row by key. If an `order_id` did not previously exist, an ordinary `UPDATE ... WHERE order_id = ...` statement can also create new data for that key, provided the statement is valid CQL and has no condition preventing the write.
 
-Vì thế:
+Therefore:
 
-| Lệnh | Khóa chưa tồn tại | Khóa đã tồn tại | Mặc định có kiểm tra tồn tại không? |
+| Statement | Key Does Not Exist | Key Already Exists | Checks Existence by Default? |
 | --- | --- | --- | --- |
-| `INSERT INTO ... VALUES ...` | Ghi dữ liệu mới | Ghi các giá trị cột được chỉ định | Không |
-| `UPDATE ... SET ... WHERE full_primary_key = ...` | Có thể tạo row/cell mới | Cập nhật các cột chỉ định | Không |
-| `INSERT ... IF NOT EXISTS` | Chỉ ghi nếu điều kiện thỏa | Không áp dụng mutation nếu row đã tồn tại | Có, qua LWT |
-| `UPDATE ... IF EXISTS` | Không áp dụng nếu row không tồn tại | Cập nhật nếu kiểm tra có row | Có, qua LWT |
-| `UPDATE ... IF status = 'CREATED'` | Không tự tạo theo cách upsert vô điều kiện | Chỉ cập nhật nếu giá trị hiện tại thỏa điều kiện | Có, qua LWT |
+| `INSERT INTO ... VALUES ...` | Writes new data | Writes the specified column values | No |
+| `UPDATE ... SET ... WHERE full_primary_key = ...` | Can create a new row/cell | Updates the specified columns | No |
+| `INSERT ... IF NOT EXISTS` | Writes only if condition holds | Does not apply mutation if row already exists | Yes, via LWT |
+| `UPDATE ... IF EXISTS` | Does not apply if row does not exist | Updates if check finds row | Yes, via LWT |
+| `UPDATE ... IF status = 'CREATED'` | Does not create via unconditional upsert | Updates only if current value meets condition | Yes, via LWT |
 
-Các lệnh có điều kiện phải được dùng ở **đúng primary key**, với chi phí điều phối/đồng thuận cao hơn ghi thông thường. Điều kiện không biến thao tác trên nhiều bảng và nhiều partition thành một giao dịch RDBMS tổng quát.
+Conditional statements must target the **exact primary key**, at a higher coordination/consensus cost than regular writes. Conditions do not turn operations across multiple tables and partitions into a general RDBMS transaction.
 
-### 1.2. Upsert không phải “ghi đè toàn bộ object”
+### 1.2. Upsert Is Not "Overwrite the Entire Object"
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Các cột được gửi trong mutation:** có thể nhận write timestamp và giá trị mới.
-- **Các cột không được gửi:** nhìn chung vẫn giữ trạng thái hiện tại, nhưng kết quả thực tế còn phụ thuộc các mutation khác, TTL và delete đã xảy ra.
-- **Các cột được gửi với `null`:** có thể tương ứng với thao tác xóa/tombstone, tùy lệnh CQL và cơ chế binding.
-- **Một row Cassandra:** tập các cell chịu ảnh hưởng bởi timestamp/tombstone, không giống entity managed có trạng thái thống nhất được flush trong một giao dịch JPA.
+- **Columns sent in the mutation:** can receive a new write timestamp and value.
+- **Columns not sent:** generally keep their current state, though the actual outcome still depends on other mutations, TTL, and deletes that occurred.
+- **Columns sent as `null`:** can correspond to a delete/tombstone operation, depending on the CQL statement and binding mechanism.
+- **A Cassandra row:** a collection of cells affected by timestamps/tombstones, unlike a managed entity with unified state flushed inside a JPA transaction.
 
-Khi ứng dụng gọi `repository.save(entity)`, không nên tự suy rằng Spring Data luôn sinh đúng một câu `UPDATE status = ?` để chỉ sửa trường status. Phạm vi cột được ghi phụ thuộc metadata entity và thao tác mà lớp Spring Data sử dụng. Nếu chỉ muốn cập nhật một vài cột và giữ nguyên phần còn lại, hãy dùng một lệnh `UPDATE`/query **tường minh** và xác minh câu CQL được phát ra.
+When an application calls `repository.save(entity)`, do not assume Spring Data always generates a single `UPDATE status = ?` statement to modify only the status field. The set of columns written depends on entity metadata and the operation used by Spring Data. If you only want to update a few columns and leave the rest untouched, use an **explicit** `UPDATE`/query and verify the CQL emitted.
 
-## 2. CassandraRepository.save(…) thực chất cam kết gì?
+## 2. What Does CassandraRepository.save(…) Actually Promise?
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -142,7 +142,7 @@ public class OrderById {
     public OrderById() {
     }
 
-    // Constructor, getters và setters phù hợp...
+    // Appropriate constructors, getters, and setters...
 }
 ~~~
 
@@ -157,7 +157,7 @@ public interface OrderByIdRepository
 }
 ~~~
 
-Service có thể lưu entity:
+A service can save the entity:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -177,41 +177,41 @@ public class OrderService {
 }
 ~~~
 
-`CassandraRepository` cung cấp giao diện lưu/đọc quen thuộc, chuyển metadata mapping thành thao tác CQL. Điều quan trọng khi gọi `save`:
+`CassandraRepository` provides a familiar save/read interface that translates mapping metadata into CQL operations. Key points when calling `save`:
 
-1. **Khóa chính xác định địa chỉ row.** Hai entity mang cùng `orderId` đều nhắm cùng row trong bảng này.
-2. **`save` không đồng nghĩa với kiểm tra duy nhất.** Không được kỳ vọng một lần gọi `save` thứ hai cùng ID mặc định ném lỗi duplicate key.
-3. **`save` không mở ra giao dịch JPA.** Entity vừa được đọc rồi sửa thuộc tính trong Java sẽ không tự flush nếu không gọi thao tác ghi.
-4. **Không suy đoán câu CQL cụ thể chỉ từ tên phương thức.** Cách Spring Data quyết định INSERT/UPDATE và tùy chọn ghi phụ thuộc phiên bản, trạng thái entity và lớp repository/operations. Nhưng lệnh CQL vô điều kiện tương ứng vẫn mang ngữ nghĩa upsert.
-5. **`save` chỉ thao tác với bảng entity được ánh xạ.** Nếu cùng đơn hàng có trong `orders_by_customer_month`, repository này không tự cập nhật read model đó.
+1. **The primary key addresses the row.** Two entities with the same `orderId` target the same row in this table.
+2. **`save` does not imply a uniqueness check.** Do not expect a second `save` call with the same ID to throw a duplicate key error by default.
+3. **`save` does not open a JPA transaction.** An entity read and modified in Java will not flush automatically without calling a write operation.
+4. **Do not infer exact CQL from the method name alone.** How Spring Data chooses INSERT/UPDATE and write options depends on version, entity state, and the repository/operations class. Still, the corresponding unconditional CQL statement retains upsert semantics.
+5. **`save` only operates on the entity's mapped table.** If the same order also lives in `orders_by_customer_month`, this repository will not automatically update that read model.
 
-### 2.1. Khác với save của JPA ở đâu?
+### 2.1. How Does It Differ from JPA's save?
 
-| Khía cạnh | Spring Data JPA trên RDBMS | Spring Data Cassandra |
+| Aspect | Spring Data JPA on RDBMS | Spring Data Cassandra |
 | --- | --- | --- |
-| `save` / entity lifecycle | Có thể quản lý trạng thái managed/detached trong persistence context | Không có persistence context và dirty checking kiểu JPA |
-| INSERT trùng primary key | Thường vi phạm unique/PK constraint | `INSERT` CQL thông thường là upsert |
-| Ghi nhiều bảng | Có thể nằm trong transaction DB có rollback phù hợp | Không mặc định có transaction ACID đa bảng |
-| Thay đổi object sau khi đọc | Có thể flush khi commit nếu managed | Phải có lời gọi ghi tường minh |
-| Đổi primary key | Thường bị hạn chế/đòi hỏi xử lý riêng trong ORM | Địa chỉ row thay đổi; row cũ không tự biến mất |
-| Truy vấn theo trường bất kỳ | SQL/index/join tùy schema và kế hoạch thực thi | Phải thiết kế partition/clustering/index theo access pattern |
-| Conflict resolution | Isolation/locking/version tùy RDBMS | Write timestamp theo cell; LWT nếu cần CAS |
+| `save` / entity lifecycle | Can manage managed/detached state in a persistence context | No persistence context or JPA-style dirty checking |
+| INSERT with duplicate primary key | Usually violates unique/PK constraint | Regular CQL `INSERT` is an upsert |
+| Multi-table writes | Can reside inside a DB transaction with proper rollback | No default multi-table ACID transaction |
+| Modifying object after read | May flush on commit if managed | Requires an explicit write call |
+| Changing primary key | Usually restricted/requires special ORM handling | Row address changes; old row does not vanish automatically |
+| Querying by arbitrary field | SQL/indexes/joins depending on schema and execution plan | Must design partition/clustering/indexes around access patterns |
+| Conflict resolution | Isolation/locking/versioning depending on RDBMS | Per-cell write timestamp; LWT if CAS is needed |
 
-Tình huống hay nhầm:
+Common pitfall:
 
 ~~~java
 OrderById order = repository.findById(orderId).orElseThrow();
 order.setStatus("PAID");
 
-// Chỉ sửa object Java chưa bảo đảm Cassandra đã nhận mutation.
-// Cần thực hiện repository.save(order) hoặc UPDATE tường minh.
+// Modifying the Java object alone does not guarantee Cassandra received the mutation.
+// You must execute repository.save(order) or an explicit UPDATE.
 ~~~
 
-Không nên coi entity Cassandra là managed entity của Hibernate.
+Do not treat Cassandra entities as Hibernate managed entities.
 
-### 2.2. Kiểm tra tồn tại trước khi save có bảo vệ được không?
+### 2.2. Does Checking Existence Before save Protect You?
 
-Một cách viết thường gặp:
+A common pattern:
 
 ~~~java
 if (!repository.existsById(orderId)) {
@@ -219,7 +219,7 @@ if (!repository.existsById(orderId)) {
 }
 ~~~
 
-Đây là mô hình **check-then-act** có race condition:
+This is a **check-then-act** pattern with a race condition:
 
 ~~~mermaid
 sequenceDiagram
@@ -229,48 +229,48 @@ sequenceDiagram
 
     A->>C: SELECT/existsById(orderId)
     B->>C: SELECT/existsById(orderId)
-    C-->>A: Không thấy row
-    C-->>B: Không thấy row
+    C-->>A: Row not found
+    C-->>B: Row not found
     A->>C: save(order A)
     B->>C: save(order B)
-    Note over C: Cả hai có thể ghi cùng khóa
+    Note over C: Both can write to the same key
 ~~~
 
-Hai client cùng đọc trạng thái “chưa tồn tại” rồi cùng ghi. Chúng không tự loại trừ nhau. Consistency level cao hơn có thể cải thiện cách đọc replica nhưng không biến hai bước tách rời thành một thao tác atomic compare-and-set.
+Both clients read "does not exist" and then both write. They do not mutually exclude each other. A higher consistency level may improve replica reads, but it does not turn two separate steps into an atomic compare-and-set operation.
 
-Nếu yêu cầu nghiệp vụ là **chỉ một request được quyền tạo đơn với ID đó**, hãy dùng `INSERT ... IF NOT EXISTS` hoặc cơ chế phối hợp phù hợp và kiểm tra kết quả LWT.
+If the business requirement is **only one request may create an order with that ID**, use `INSERT ... IF NOT EXISTS` or an appropriate coordination mechanism and check the LWT result.
 
-## 3. Dùng CassandraTemplate.insert và update khi cần chọn thao tác tường minh
+## 3. Using CassandraTemplate.insert and update When You Need Explicit Operation Selection
 
-`CassandraTemplate` cho phép làm việc gần tầng CQL hơn repository. API Spring Data thường có các phương thức:
+`CassandraTemplate` lets you work closer to the CQL layer than repositories. The Spring Data API typically provides:
 
 ~~~java
-// cassandraTemplate được inject vào service qua constructor.
+// cassandraTemplate is injected into the service via constructor.
 OrderById inserted = cassandraTemplate.insert(order);
 OrderById updated  = cassandraTemplate.update(order);
 ~~~
 
-Tên phương thức tách thao tác **INSERT** và **UPDATE** trong tầng Spring Data. Tuy nhiên, không được chuyển ý nghĩa từ RDBMS sang Cassandra:
+The method names separate **INSERT** and **UPDATE** operations within the Spring Data layer. However, do not carry RDBMS meanings over to Cassandra:
 
-- `insert(entity)` phát sinh thao tác theo ngữ nghĩa `INSERT` CQL; khi trùng primary key, nếu không có điều kiện LWT, Cassandra vẫn có thể ghi đè cell.
-- `update(entity)` phát sinh thao tác theo ngữ nghĩa `UPDATE` CQL; với khóa chưa có, UPDATE thông thường vẫn có thể tạo row/cell.
-- Hai phương thức không tự bảo đảm “create-only” hay “update-only” nếu không có **điều kiện tồn tại**.
-- Tùy phiên bản Spring Data, các tùy chọn ghi như TTL, timestamp, consistency, conditional insert và update có thể được đặt qua options/builder hoặc CQL. Luôn đối chiếu API của version đang dùng.
+- `insert(entity)` generates an operation with CQL `INSERT` semantics; on a duplicate primary key without an LWT condition, Cassandra can still overwrite cells.
+- `update(entity)` generates an operation with CQL `UPDATE` semantics; for a non-existent key, an ordinary UPDATE can still create a row/cell.
+- Neither method guarantees "create-only" or "update-only" without an **existence condition**.
+- Depending on the Spring Data version, write options such as TTL, timestamp, consistency, conditional insert, and update can be set via options/builders or CQL. Always check the API of your exact version.
 
-Bảng ra quyết định:
+Decision table:
 
-| Mục tiêu | Cách tiếp cận phù hợp | Điều cần kiểm chứng |
+| Goal | Suitable Approach | What to Verify |
 | --- | --- | --- |
-| Lưu snapshot theo ID, ghi lại cùng ID được chấp nhận | `repository.save(entity)` | Những field nào được ghi, null/TTL và chính sách retry |
-| Cần biểu đạt INSERT trong lớp persistence | `cassandraTemplate.insert(entity)` | Mặc định vẫn upsert nếu không có điều kiện |
-| Chỉ thay `status` hoặc một vài cột | CQL `UPDATE ... SET ... WHERE full key` | Không ghi nhầm null lên các cột khác |
-| Chỉ tạo khi ID chưa có | `INSERT ... IF NOT EXISTS` | Phải đọc kết quả `[applied]` và xử lý xung đột |
-| Cập nhật nếu có và trạng thái đúng | `UPDATE ... IF status = ...` | Chi phí LWT, retry và kết quả thất bại |
-| Tăng counter | `UPDATE counter = counter + delta` | Không áp dụng save thông thường, retry không idempotent |
+| Save snapshot by ID; overwriting same ID is acceptable | `repository.save(entity)` | Which fields are written, null/TTL, and retry policy |
+| Need to express INSERT in the persistence layer | `cassandraTemplate.insert(entity)` | Still upserts by default without a condition |
+| Change only `status` or a few columns | CQL `UPDATE ... SET ... WHERE full key` | Do not accidentally write nulls to other columns |
+| Create only if ID does not exist | `INSERT ... IF NOT EXISTS` | Must read `[applied]` result and handle conflicts |
+| Update if present and in the right state | `UPDATE ... IF status = ...` | LWT cost, retries, and failure outcomes |
+| Increment counter | `UPDATE counter = counter + delta` | Do not use regular save; retries are not idempotent |
 
-### 3.1. Ví dụ cập nhật một cột với CqlSession
+### 3.1. Example: Updating One Column with CqlSession
 
-Khi cần kiểm soát chính xác mutation:
+When precise mutation control is needed:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -295,25 +295,25 @@ public class OrderStatusWriter {
 }
 ~~~
 
-Ví dụ trên giả định `CqlSession` do Spring Boot quản lý được inject vào adapter. Nó dùng **prepared statement** để tránh tự ghép tham số vào CQL, có thể tái sử dụng ở nhiều request. Ở bảng `orders_by_id`, `WHERE order_id = ?` là điều kiện đầy đủ theo partition key và primary key.
+This example assumes a Spring Boot-managed `CqlSession` is injected into the adapter. It uses a **prepared statement** to avoid manually concatenating parameters into CQL and can be reused across requests. In `orders_by_id`, `WHERE order_id = ?` is a complete condition covering both the partition key and primary key.
 
-**Giới hạn:** UPDATE này vẫn tạo row/cell cho `order_id` chưa có; đồng thời không kiểm tra thứ tự chuyển trạng thái nghiệp vụ. Nếu cần “chỉ cập nhật đơn tồn tại và đang CREATED”, phải dùng `IF EXISTS` / `IF status = 'CREATED'` và kiểm tra LWT.
+**Limitation:** This UPDATE still creates a row/cell for a non-existent `order_id`, and it does not validate business state transitions. If you need "update only an existing order currently in CREATED", you must use `IF EXISTS` / `IF status = 'CREATED'` and inspect the LWT result.
 
-## 4. CQL INSERT/UPDATE ghi theo cell và write timestamp
+## 4. CQL INSERT/UPDATE Writes by Cell and Write Timestamp
 
-Trong Cassandra, một row có thể gồm nhiều cell. Đối với các mutation cạnh tranh thông thường, mỗi cell có **write timestamp** dùng để giải quyết xung đột. Nguyên tắc phổ biến là **last-write-wins theo timestamp**, không phải “request nào về sau theo đồng hồ ứng dụng” hay “transaction nào commit sau” như ta có thể suy luận từ RDBMS.
+In Cassandra, a row can consist of multiple cells. For ordinary competing mutations, each cell has a **write timestamp** used for conflict resolution. The prevailing rule is **last-write-wins by timestamp**, not "whichever request arrived later by application wall-clock" or "whichever transaction committed later" as one might assume from an RDBMS.
 
-Ví dụ hai client cập nhật cùng `status`:
+Example of two clients updating the same `status`:
 
 ~~~text
-Client A: status = PAID     timestamp = T1
+Client A: status = PAID      timestamp = T1
 Client B: status = CANCELLED timestamp = T2
 
-Nếu T2 > T1, trạng thái quyết định theo cell là CANCELLED,
-ngay cả khi request A được quan sát hoàn tất muộn hơn request B.
+If T2 > T1, the winning state for the cell is CANCELLED,
+even if request A is observed completing later than request B.
 ~~~
 
-Điểm dễ bỏ sót: conflict resolution diễn ra **theo cell**, không nhất thiết theo một version object/row:
+An easily missed detail: conflict resolution happens **per cell**, not necessarily per whole object/row version:
 
 ~~~text
 Mutation A, timestamp T1: status = PAID, total_amount = 100
@@ -321,11 +321,11 @@ Mutation B, timestamp T2: status = CANCELLED
 Mutation C, timestamp T3: total_amount = 110
 ~~~
 
-Một row đọc được có thể là `status = CANCELLED` và `total_amount = 110`, kết hợp giá trị từ nhiều mutation. Cassandra không tự bảo đảm một “snapshot entity” thống nhất về nghiệp vụ nếu nhiều writer ghi các cột vào những thời điểm khác nhau.
+A read of the row can return `status = CANCELLED` and `total_amount = 110`, combining values from multiple mutations. Cassandra does not automatically enforce a business-consistent "entity snapshot" when different writers update different columns at different times.
 
-### 4.1. Write timestamp không đồng nghĩa business revision
+### 4.1. Write Timestamp Does Not Equal Business Revision
 
-Giả sử một hệ thống có trường `revision`:
+Suppose a system has a `revision` field:
 
 ~~~sql
 UPDATE orders_by_id
@@ -334,7 +334,7 @@ SET status = 'PAID',
 WHERE order_id = ?;
 ~~~
 
-Nếu một worker nhận lại event revision 7 và chạy:
+If a worker later receives an old revision 7 event and runs:
 
 ~~~sql
 UPDATE orders_by_id
@@ -343,20 +343,20 @@ SET status = 'CREATED',
 WHERE order_id = ?;
 ~~~
 
-sau đó, mutation cũ có thể nhận write timestamp mới hơn và **làm lùi trạng thái ứng dụng** về revision 7. Cassandra không tự hiểu rằng 8 > 7 là version nghiệp vụ cần thắng.
+afterward, the older mutation can receive a newer write timestamp and **roll the application state backward** to revision 7. Cassandra does not inherently know that business version 8 > 7 should win.
 
-Giải pháp phụ thuộc nhu cầu:
+The solution depends on requirements:
 
-- Dùng **một writer theo khóa** với bảo đảm thứ tự, có cơ chế phục hồi/replay và kiểm soát hoạt động khi thay topology.
-- Dùng **LWT so sánh revision/trạng thái** cho một row khi cần CAS và chấp nhận chi phí.
-- Dùng mô hình event/snapshot có idempotency và quy tắc xử lý version rõ ràng.
-- Giám sát, đối soát khi có nhiều read model hoặc projector bất đồng bộ.
+- Use a **single writer per key** with ordering guarantees, replay/recovery mechanisms, and operational controls during topology changes.
+- Use **LWT comparing revision/status** on a single row when CAS is required and the cost is acceptable.
+- Use an event/snapshot model with idempotency and explicit version-handling rules.
+- Monitor and reconcile when multiple read models or asynchronous projectors exist.
 
-Chỉ thêm cột `revision` rồi tiếp tục `save` vô điều kiện **không** giải quyết race condition.
+Merely adding a `revision` column and continuing unconditional `save` calls **does not** solve race conditions.
 
-### 4.2. Tự đặt TIMESTAMP: quyền lực đi kèm trách nhiệm
+### 4.2. Setting TIMESTAMP Manually: Power with Responsibility
 
-CQL cho phép chỉ định write timestamp, ví dụ:
+CQL allows specifying a write timestamp, for example:
 
 ~~~sql
 UPDATE orders_by_id
@@ -365,58 +365,58 @@ SET status = 'PAID'
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Giá trị `TIMESTAMP` trong `USING TIMESTAMP` là **microseconds** kể từ Unix epoch, khác với cột CQL `timestamp` được lưu ở độ phân giải mili giây. Đây là hai khái niệm khác nhau dù cùng tên.
+The `TIMESTAMP` value in `USING TIMESTAMP` is in **microseconds** since the Unix epoch, unlike the CQL `timestamp` column type stored at millisecond resolution. These are two different concepts despite sharing a name.
 
-Dùng client-supplied timestamp tùy tiện có thể tạo xung đột khó xử lý:
+Using arbitrary client-supplied timestamps can create hard-to-debug conflicts:
 
-- Đồng hồ các writer lệch nhau.
-- Retry cũ dùng timestamp lớn hơn update mới.
-- Một write timestamp tương lai có thể chặn cập nhật hợp lệ cho đến khi đồng hồ bắt kịp.
-- Timestamp bằng nhau có quy tắc tie-break riêng, không thay thế business ordering.
+- Clock skew across writers.
+- An old retry carrying a larger timestamp than a newer update.
+- A future write timestamp blocking valid updates until the clock catches up.
+- Equal timestamps follow internal tie-breaking rules, which do not replace business ordering.
 
-Chỉ chọn custom timestamp khi kiến trúc đã định nghĩa chặt trách nhiệm tạo timestamp, phân vùng writer và cơ chế khôi phục. Với nghiệp vụ cần cập nhật có điều kiện, LWT/coordination thường dễ chứng minh tính đúng đắn hơn việc dựa vào timestamp do mỗi client tự nghĩ ra.
+Only choose custom timestamps when your architecture strictly defines timestamp generation ownership, writer partitioning, and recovery mechanisms. For business logic needing conditional updates, LWT/coordination is usually easier to prove correct than relying on timestamps invented by each client.
 
-## 5. Null, cột vắng mặt và tombstone khi save
+## 5. Nulls, Omitted Columns, and Tombstones During save
 
-Giả sử một entity Java:
+Suppose a Java entity:
 
 ~~~java
 OrderById patch = new OrderById();
 patch.setOrderId(orderId);
 patch.setStatus("PAID");
 
-// customerId, createdAt, totalAmount, revision chưa được thiết lập.
+// customerId, createdAt, totalAmount, and revision are not set.
 repository.save(patch);
 ~~~
 
-Đây là cách rất dễ phát sinh lỗi. Tùy đường mapping và chiến lược ghi của Spring Data, các property `null` có thể được đưa vào CQL, bỏ qua hoặc được biểu diễn khác nhau. Nếu mutation thực sự ghi `null` vào cột Cassandra, Cassandra có thể tạo **tombstone** để thể hiện việc xóa cell. Nếu field bị bỏ qua, trạng thái cũ có thể còn nguyên.
+This is a very error-prone pattern. Depending on Spring Data's mapping path and write strategy, `null` properties may be included in CQL, omitted, or represented differently. If the mutation actually writes `null` to a Cassandra column, Cassandra can create a **tombstone** representing cell deletion. If the field is omitted, the old state may remain.
 
-**Không được giả định rằng “save object mới chỉ chứa field muốn sửa” tương đương PATCH.** Nếu muốn cập nhật duy nhất `status`, sử dụng câu CQL `UPDATE ... SET status = ?` hoặc API update tường minh chỉ nhắm cột đó.
+**Never assume that "saving a new object containing only the field to edit" equals a PATCH.** If you want to update only `status`, use `UPDATE ... SET status = ?` or an explicit update API targeting only that column.
 
-### 5.1. Ba ý nghĩa cần phân biệt
+### 5.1. Three Meanings to Distinguish
 
-| Tình trạng | Ý nghĩa dự kiến | Nguy cơ |
+| State | Intended Meaning | Risk |
 | --- | --- | --- |
-| Field không được gửi trong mutation | Không thay đổi cell tương ứng | Đường mapping có thể không đúng như bạn nghĩ |
-| Field được gửi bằng `null` | Xóa/đánh dấu cell không còn giá trị | Sinh tombstone, có thể làm mất dữ liệu cũ |
-| Field được gửi bằng `UNSET` (nếu đường binding hỗ trợ) | Không tác động lên cell đó | Không giống null, cần hiểu API và version driver |
+| Field not sent in mutation | Leave corresponding cell unchanged | Mapping path may not behave as you expect |
+| Field sent as `null` | Delete/mark cell as having no value | Generates tombstones; may wipe existing data |
+| Field sent as `UNSET` (if binding path supports it) | Do not touch that cell | Not the same as null; requires understanding driver API and version |
 
-Trong các thao tác Java Driver dùng prepared/bound statement, Cassandra Java Driver 4.x có phân biệt trạng thái **set**, **null** và **unset**. Spring Data repository áp dụng các cơ chế mapping riêng, nên cần xác minh statement phát sinh của phiên bản thực tế.
+In Java Driver operations using prepared/bound statements, Cassandra Java Driver 4.x distinguishes **set**, **null**, and **unset** states. Spring Data repositories apply their own mapping rules, so verify the generated statement in your actual version.
 
-### 5.2. Tombstone không phải lỗi ngay lập tức, nhưng cần kiểm soát
+### 5.2. Tombstones Are Not Immediate Errors, Yet Must Be Controlled
 
-Xóa cell, xóa row và hết hạn TTL trong Cassandra có thể tạo **tombstone**. Tombstone giúp replicas biết dữ liệu cũ không được tái xuất hiện trong quá trình đồng bộ. Nếu ứng dụng liên tục ghi null, xóa/reinsert hoặc đặt TTL không phù hợp, lượng tombstone có thể gây:
+Deleting cells, deleting rows, and TTL expiration in Cassandra can generate **tombstones**. Tombstones tell replicas that deleted data must not resurrect during synchronization. If an application continually writes nulls, deletes/reinserts, or sets improper TTLs, tombstone accumulation can cause:
 
-- Đọc chậm vì phải duyệt nhiều dấu xóa.
-- Tăng chi phí compaction và repair.
-- Tăng tải hệ thống khi partition lớn hoặc truy vấn quét nhiều row.
-- Khó dự đoán tail latency và memory pressure.
+- Slow reads from scanning through many deletion markers.
+- Higher compaction and repair overhead.
+- Increased system load on large partitions or multi-row range scans.
+- Unpredictable tail latency and memory pressure.
 
-Không nên giải quyết việc “tạo mới” bằng mô hình xóa row cũ rồi insert lại ở mỗi lần save; cách này có thêm mutation/tombstone và cũng không cung cấp semantics giao dịch mong muốn.
+Do not implement "create fresh" by deleting the old row and reinserting it on every save; this produces extra mutations/tombstones and still provides no transactional semantics.
 
-## 6. TTL: upsert có thể thay đổi thời điểm hết hạn
+## 6. TTL: Upserts Can Shift Expiration Times
 
-Cassandra hỗ trợ TTL (time-to-live) trên mutation/cell. Ví dụ:
+Cassandra supports TTL (time-to-live) on mutations/cells. Example:
 
 ~~~sql
 INSERT INTO order_drafts_by_id (
@@ -430,25 +430,25 @@ VALUES (
 USING TTL 3600;
 ~~~
 
-Giả định bảng `order_drafts_by_id` đã được tạo với các cột tương ứng và `draft_id` là primary key. Dữ liệu được ghi có thời gian sống một giờ theo TTL được áp dụng. Sau khi hết hạn, giá trị có thể bị coi là không còn tồn tại và việc dọn dẹp vật lý diễn ra sau theo cơ chế Cassandra.
+Assuming `order_drafts_by_id` has been created with matching columns and `draft_id` as its primary key, the written data has a one-hour lifetime under the applied TTL. After expiration, the value is treated as non-existent and physical cleanup occurs later via Cassandra's mechanisms.
 
-### 6.1. Retry không luôn giữ nguyên TTL
+### 6.1. Retries Do Not Always Preserve TTL
 
-Một request đầu tiên đặt TTL 3.600 giây. Nếu client timeout nhưng server đã ghi, rồi client retry sau một phút bằng cùng câu lệnh `USING TTL 3600`, mutation mới có thể **làm mới thời điểm hết hạn** của các cell được ghi. Như vậy:
+A first request sets a 3,600-second TTL. If the client times out even though the server wrote it, and the client retries a minute later with the same `USING TTL 3600`, the new mutation can **refresh the expiration time** of the written cells. Thus:
 
-- Ghi hai lần cùng khóa, cùng giá trị không nhất thiết hoàn toàn vô tác dụng phụ về TTL.
-- Retry có thể làm thay đổi thời gian lưu giữ thực tế.
-- Cần chọn hợp đồng lưu dữ liệu: hết hạn sau lần tạo đầu, hay hết hạn sau lần cập nhật gần nhất?
+- Writing the same key and values twice is not necessarily side-effect-free with respect to TTL.
+- Retries can extend the actual retention period.
+- You must define the retention contract: expire relative to initial creation, or expire relative to the latest update?
 
-Nếu nghiệp vụ yêu cầu **hết hạn tại thời điểm cố định**, hãy lưu thời gian hết hạn nghiệp vụ và thiết kế cách suy ra TTL/cơ chế kiểm tra phù hợp, thay vì mặc định retry với TTL cố định luôn idempotent.
+If business rules require **expiring at a fixed point in time**, store the business expiration timestamp and design a way to derive TTL or enforce expiration checks, instead of assuming retries with a fixed TTL are always idempotent.
 
-### 6.2. TTL không phải “xóa tất cả read model”
+### 6.2. TTL Is Not "Delete Across All Read Models"
 
-Nếu cùng một đơn nằm ở ba bảng, đặt TTL ở một bảng không buộc hai bảng khác hết hạn cùng lúc. TTL và tombstone thuộc phạm vi dữ liệu được ghi. Các bảng denormalized cần chính sách vòng đời rõ ràng, nhất là khi một bảng giữ lịch sử lâu hơn bảng khác.
+If the same order lives in three tables, setting a TTL on one table does not force the other two tables to expire simultaneously. TTLs and tombstones belong to the written data. Denormalized tables need clear lifecycle policies, especially when one table retains history longer than another.
 
-## 7. Chỉ tạo mới: INSERT IF NOT EXISTS
+## 7. Create-Only: INSERT IF NOT EXISTS
 
-Khi nghiệp vụ yêu cầu **một ID chỉ được tạo một lần**, CQL hỗ trợ điều kiện:
+When business rules require **an ID to be created only once**, CQL supports conditions:
 
 ~~~sql
 INSERT INTO orders_by_id (
@@ -462,9 +462,9 @@ VALUES (?, ?, 'CREATED', ?, 1)
 IF NOT EXISTS;
 ~~~
 
-Cassandra thực thi điều kiện bằng **lightweight transaction (LWT)**. Đây là cơ chế so sánh-và-đặt (compare-and-set) với đồng thuận cho phạm vi được hỗ trợ, đắt hơn write thông thường.
+Cassandra executes conditional statements using **lightweight transactions (LWT)**. This is a compare-and-set mechanism using consensus within the supported scope, and is more expensive than regular writes.
 
-Với Java Driver 4.x:
+With Java Driver 4.x:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -499,45 +499,45 @@ public class CreateOrderWriter {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Kết quả `true`: điều kiện đã được thỏa và mutation được áp dụng.
-- Kết quả `false`: điều kiện không thỏa tại thời điểm kiểm tra; row đã tồn tại, nên không ghi đè bằng nội dung mới.
-- Timeout/lỗi khi chờ phản hồi: **chưa thể chắc chắn server đã áp dụng hay chưa**. Cần kiểm tra trạng thái theo khóa hoặc retry an toàn theo hợp đồng của lệnh tạo.
-- Nếu hai request cùng tạo với cùng ID, LWT giúp tránh cả hai cùng nhận áp dụng thành công cho **cùng primary key**. Nó không tự bảo vệ ràng buộc duy nhất khác nằm ở bảng/partition riêng.
+- Result `true`: the condition held and the mutation was applied.
+- Result `false`: the condition did not hold at check time; the row already existed, so it was not overwritten with the new content.
+- Timeout/error while waiting for a response: **you cannot be sure whether the server applied it or not**. You must check state by key or safely retry according to the create command contract.
+- If two requests attempt to create with the same ID, LWT prevents both from succeeding on the **same primary key**. It does not automatically enforce another uniqueness constraint located in a separate table/partition.
 
-`ResultSet.wasApplied()` tương ứng với cột ảo `[applied]` mà CQL trả về cho conditional statements. Ứng dụng không được hiểu “session.execute không ném exception” là chắc chắn đã tạo mới; một câu `IF NOT EXISTS` hợp lệ có thể trả `[applied] = false`.
+`ResultSet.wasApplied()` corresponds to the virtual `[applied]` column CQL returns for conditional statements. Applications must not treat "no exception from `session.execute`" as proof of creation; a valid `IF NOT EXISTS` statement can return `[applied] = false`.
 
-### 7.1. Nếu ID đã tồn tại nhưng payload khác nhau?
+### 7.1. What If the ID Exists but the Payload Differs?
 
-Giả sử request A tạo đơn có `amount = 100`, request B cùng `orderId` nhưng `amount = 200`. Khi B nhận `wasApplied() == false`, có ít nhất hai khả năng nghiệp vụ:
+Suppose request A creates an order with `amount = 100`, and request B uses the same `orderId` with `amount = 200`. When B gets `wasApplied() == false`, there are at least two business possibilities:
 
-1. B là retry hợp lệ của cùng yêu cầu, payload giống dữ liệu đã lưu.
-2. B cố dùng ID đã được chiếm cho một yêu cầu khác, payload khác.
+1. B is a valid retry of the same request, with a payload matching the stored data.
+2. B attempts to reuse an already claimed ID for a different request with a different payload.
 
-Không mặc định cả hai là “thành công idempotent”. Nên đọc hoặc truy xuất một **business request ID / idempotency key** và so sánh định danh nghiệp vụ/payload theo quy tắc đã định. Nếu cùng ID nhưng khác nội dung, trả xung đột có ý nghĩa thay vì lặng lẽ ghi đè.
+Do not assume both cases are "idempotent success". Read or look up a **business request ID / idempotency key** and compare the business identifier/payload according to defined rules. If the same ID has different content, return a meaningful conflict rather than silently overwriting.
 
-### 7.2. LWT không phải giao dịch toàn bộ luồng xử lý
+### 7.2. LWT Is Not a Transaction Across the Entire Processing Flow
 
-Tạo row đơn hàng bằng `INSERT IF NOT EXISTS` chỉ bảo đảm điều kiện **ở row/partition được xét**. Nó không đồng thời bảo đảm:
+Creating an order row with `INSERT IF NOT EXISTS` only guarantees the condition **for the targeted row/partition**. It does not simultaneously guarantee:
 
-- Gửi thông báo/email chính xác một lần.
-- Cập nhật bảng `orders_by_customer_month` cùng lúc và có rollback.
-- Trừ hàng tồn kho ở một partition khác một cách ACID với tạo đơn.
-- Phát sự kiện ra broker đúng một lần trong mọi tình huống.
+- Sending a notification/email exactly once.
+- Updating `orders_by_customer_month` atomically with rollback.
+- Deducting inventory in another partition in an ACID transaction with order creation.
+- Publishing an event to a broker exactly once in all scenarios.
 
-Đối với luồng nhiều bước, cần idempotency nghiệp vụ, cơ chế sự kiện bền vững, retry, outbox/đồng bộ hoặc đối soát tùy thiết kế. LWT chỉ là một công cụ trong tổng thể đó.
+For multi-step workflows, you need business idempotency, durable event mechanisms, retries, outbox/sync, or reconciliation depending on design. LWT is just one tool within that overall picture.
 
-## 8. Chỉ cập nhật khi điều kiện đúng: UPDATE IF ...
+## 8. Conditional Updates: UPDATE IF ...
 
-Trạng thái đơn hàng có thể cần luồng chuyển:
+Order statuses may require a transition workflow:
 
 ~~~text
 CREATED -> PAID -> SHIPPED -> COMPLETED
-     \-> CANCELLED (nếu nghiệp vụ cho phép)
+     \-> CANCELLED (if business rules permit)
 ~~~
 
-Một lệnh upsert vô điều kiện dễ tạo thay đổi không hợp lệ, ví dụ retry cũ ghi `CREATED` sau khi đã `PAID`. Dùng CAS:
+An unconditional upsert can easily cause invalid state transitions, such as an old retry writing `CREATED` after the order is already `PAID`. Use CAS:
 
 ~~~sql
 UPDATE orders_by_id
@@ -547,9 +547,9 @@ WHERE order_id = ?
 IF status = 'CREATED' AND revision = 1;
 ~~~
 
-Trong cùng row, Cassandra kiểm tra điều kiện và áp dụng nếu thỏa theo cơ chế LWT. Khi không thỏa, kết quả chứa `[applied] = false`, có thể kèm giá trị hiện có tùy câu lệnh.
+Within the same row, Cassandra checks the condition and applies the update via LWT if satisfied. When not satisfied, the result contains `[applied] = false`, optionally along with current values depending on the query.
 
-Ví dụ Java Driver:
+Java Driver example:
 
 ~~~java
 PreparedStatement payIfCreated = session.prepare(
@@ -563,15 +563,15 @@ boolean applied = session.execute(
 ).wasApplied();
 
 if (!applied) {
-    // Đọc trạng thái mới nhất và quyết định:
-    // đã PAID bởi retry trước, đang CANCELLED,
-    // hoặc trạng thái không phù hợp để chuyển.
+    // Read the latest state and decide:
+    // already PAID by an earlier retry, currently CANCELLED,
+    // or invalid state for this transition.
 }
 ~~~
 
-**Đừng xử lý `applied = false` chỉ bằng cách lặp lại vô hạn.** Một client khác có thể đã chuyển trạng thái hợp lệ; ứng dụng phải trả kết quả hoặc thực hiện workflow tiếp theo theo quy tắc nghiệp vụ.
+**Do not handle `applied = false` simply by retrying in an infinite loop.** Another client may have already transitioned the state legitimately; the application must return an appropriate outcome or execute the next workflow step per business rules.
 
-### 8.1. IF EXISTS không thay thế IF status = ...
+### 8.1. IF EXISTS Does Not Replace IF status = ...
 
 ~~~sql
 UPDATE orders_by_id
@@ -580,20 +580,20 @@ WHERE order_id = ?
 IF EXISTS;
 ~~~
 
-Lệnh này chỉ ngăn việc vô tình tạo row chưa tồn tại. Nó **không** ngăn chuyển từ `CANCELLED` sang `PAID` nếu row đã tồn tại. Khi cần xác nhận trạng thái cụ thể, dùng CAS so sánh cột trạng thái/revision hoặc cơ chế phối hợp khác.
+This statement only prevents accidentally creating a non-existent row. It **does not** prevent transitioning from `CANCELLED` to `PAID` if the row already exists. When you need to assert a specific state, use CAS comparing the status/revision columns or another coordination mechanism.
 
-### 8.2. Serial consistency của LWT khác consistency thông thường
+### 8.2. LWT Serial Consistency Differs from Regular Consistency
 
-Java Driver/Cassandra phân biệt:
+The Java Driver/Cassandra distinguishes:
 
-- **Regular consistency level:** ví dụ `LOCAL_ONE`, `LOCAL_QUORUM` cho phần đọc/ghi thông thường.
-- **Serial consistency level:** ví dụ `SERIAL` hoặc `LOCAL_SERIAL`, dùng cho pha điều phối của conditional mutation LWT.
+- **Regular consistency level:** e.g., `LOCAL_ONE`, `LOCAL_QUORUM` for ordinary reads/writes.
+- **Serial consistency level:** e.g., `SERIAL` or `LOCAL_SERIAL`, used for the consensus coordination phase of conditional LWT mutations.
 
-Không gán `SERIAL` thay thế `LOCAL_QUORUM` cho mọi thao tác `INSERT` thông thường. Khi LWT chạy nhiều data center, phải hiểu phạm vi DC, khả năng chịu lỗi và yêu cầu consistency của nghiệp vụ. LWT có chi phí round-trip/latency cao hơn, vì vậy nên đặt trên những đường ghi cần điều kiện thực sự, không bật đại trà “cho an toàn”.
+Do not set `SERIAL` in place of `LOCAL_QUORUM` for all ordinary `INSERT` operations. When LWT runs across multiple data centers, you must understand DC scope, fault tolerance, and business consistency requirements. LWT incurs higher round-trip/latency costs, so reserve it for write paths that truly need conditions rather than enabling it everywhere "just to be safe".
 
-## 9. Retry, timeout và idempotency
+## 9. Retries, Timeouts, and Idempotency
 
-Trong một hệ thống phân tán, client có thể nhận timeout dù mutation đã được một số replica hoặc quorum áp dụng. Tình huống cơ bản:
+In a distributed system, a client can experience a timeout even though the mutation was applied by some replicas or a quorum. Basic scenario:
 
 ~~~mermaid
 sequenceDiagram
@@ -602,32 +602,32 @@ sequenceDiagram
     participant C as Cassandra Cluster
 
     API->>D: INSERT order O
-    D->>C: Gửi mutation
-    C-->>D: Ghi hoàn tất nhưng phản hồi bị mất
-    D-->>API: Timeout / không rõ kết quả
+    D->>C: Send mutation
+    C-->>D: Write succeeds but response is lost
+    D-->>API: Timeout / unknown outcome
     API->>D: Retry INSERT order O
-    D->>C: Mutation tiếp theo
-    C-->>D: Thành công
-    D-->>API: Kết quả
+    D->>C: Subsequent mutation
+    C-->>D: Success
+    D-->>API: Result
 ~~~
 
-Nếu cả hai request cùng primary key và cùng giá trị, upsert có thể làm cho **giá trị cuối** trùng với điều mong muốn. Nhưng không phải mọi thao tác Cassandra đều idempotent theo nghĩa nghiệp vụ:
+If both requests have the same primary key and the same values, upsert can make the **final value** match what was intended. However, not every Cassandra operation is business-idempotent:
 
-| Kiểu thao tác | Retry an toàn đến đâu? |
+| Operation Type | How Safe Is Retrying? |
 | --- | --- |
-| `INSERT` cùng khóa, cùng các cột và không TTL hoặc hiệu ứng ngoài | Thường gần với idempotent về giá trị cuối, nhưng vẫn có write timestamp và các tương tác đồng thời cần xét |
-| `UPDATE ... SET status = 'PAID'` | Thường idempotent về giá trị status trong môi trường không có writer cạnh tranh, nhưng có thể ghi đè thay đổi mới hơn |
-| `INSERT ... USING TTL 3600` | Retry có thể kéo dài thời điểm hết hạn |
-| `UPDATE counter = counter + 1` | **Không idempotent**; retry có thể tăng hai lần |
-| `UPDATE list_col = list_col + [...]` | Một số phép biến đổi list không idempotent; retry có thể lặp phần tử |
-| `INSERT IF NOT EXISTS` | Dùng điều kiện giúp tránh tạo trùng row; timeout vẫn phải xác minh kết quả và phân biệt retry với xung đột |
-| `UPDATE ... IF revision = n` | Phù hợp với điều phối theo revision, nhưng phải xử lý CAS thất bại và kết quả không rõ |
+| `INSERT` with same key, same columns, no TTL or external side effects | Often close to idempotent for final values, though write timestamps and concurrent interactions still matter |
+| `UPDATE ... SET status = 'PAID'` | Often idempotent for status when there are no competing writers, though it can overwrite newer changes |
+| `INSERT ... USING TTL 3600` | Retries can extend the expiration timestamp |
+| `UPDATE counter = counter + 1` | **Not idempotent**; retries can increment twice |
+| `UPDATE list_col = list_col + [...]` | Some list mutations are not idempotent; retries can duplicate elements |
+| `INSERT IF NOT EXISTS` | Condition prevents duplicate row creation; timeouts still require verifying outcomes and distinguishing retries from conflicts |
+| `UPDATE ... IF revision = n` | Suitable for revision-based coordination, but must handle CAS failures and ambiguous outcomes |
 
-### 9.1. Idempotency của driver khác idempotency nghiệp vụ
+### 9.1. Driver Idempotency Differs from Business Idempotency
 
-Java Driver 4.x có flag `idempotent` cho statement, ảnh hưởng việc driver có thể retry hoặc speculative execute tùy chính sách. Đánh dấu một lệnh ghi là idempotent **không tự tạo idempotency**.
+Java Driver 4.x has an `idempotent` flag on statements, affecting whether the driver may retry or speculatively execute according to policy. Marking a write statement as idempotent **does not automatically make it idempotent**.
 
-Ví dụ chỉ nên đánh dấu khi đã xác định rõ ngữ nghĩa:
+For example, only mark statements whose semantics are clearly established:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
@@ -639,11 +639,11 @@ SimpleStatement readById = SimpleStatement.builder(
     .build();
 ~~~
 
-Đây là truy vấn đọc theo khóa; việc thử lại thường không tạo hiệu ứng ghi. Ngược lại, không bật `setIdempotent(true)` hàng loạt cho counter, thao tác thêm list, chuyển trạng thái cạnh tranh hoặc write có hiệu ứng ngoài.
+This is a key-based read query; retrying it normally produces no write side effects. Conversely, do not enable `setIdempotent(true)` across the board for counters, list appends, competing state transitions, or writes with side effects.
 
-### 9.2. Thiết kế create request có idempotency key
+### 9.2. Designing Create Requests with an Idempotency Key
 
-Giả sử API nhận:
+Suppose an API receives:
 
 ~~~json
 {
@@ -654,20 +654,20 @@ Giả sử API nhận:
 }
 ~~~
 
-Hợp đồng đề xuất:
+Recommended contract:
 
-1. Client gửi một `requestId` ổn định khi retry cùng lệnh.
-2. Server định danh request này với `orderId`/payload và quyết định cách ghi có điều kiện hoặc lưu trạng thái xử lý.
-3. Nếu đã xử lý cùng request và payload, trả lại kết quả đã biết.
-4. Nếu cùng `requestId` nhưng payload khác, trả xung đột.
-5. Nếu trạng thái “không rõ” vì timeout, tra cứu trạng thái đã được ghi/điều phối trước khi retry hiệu ứng ngoài.
-6. Duy trì quy trình đối soát khi ghi Cassandra thành công nhưng bước publish event/đồng bộ read model gặp lỗi.
+1. The client sends a stable `requestId` when retrying the same command.
+2. The server associates this request with `orderId`/payload and decides how to perform a conditional write or persist processing state.
+3. If the same request and payload were already processed, return the known result.
+4. If the same `requestId` arrives with a different payload, return a conflict.
+5. If the outcome is "unknown" due to a timeout, look up the recorded/coordinated state before retrying external side effects.
+6. Maintain a reconciliation process for cases where the Cassandra write succeeded but event publishing/read-model synchronization failed.
 
-Không có một annotation Spring Data repository nào tự cung cấp đầy đủ hợp đồng idempotency cho toàn bộ API.
+No single Spring Data repository annotation provides a complete idempotency contract for an entire API.
 
-## 10. Save và primary key: đổi khóa nghĩa là row khác
+## 10. Save and Primary Keys: Changing the Key Means a Different Row
 
-Giả sử hệ thống còn cần truy vấn “đơn mới nhất của khách trong tháng”:
+Suppose the system also needs the query "latest orders of a customer in a month":
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -681,7 +681,7 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-Một entity cho bảng thứ hai có khóa ghép:
+An entity for the second table with a composite key:
 
 ~~~java
 @PrimaryKeyClass
@@ -713,7 +713,7 @@ public class OrderByCustomerMonthKey implements Serializable {
         ordering = Ordering.ASCENDING)
     private UUID orderId;
 
-    // Constructor, getters, setters, equals(), hashCode()...
+    // Constructors, getters, setters, equals(), hashCode()...
 }
 
 @Table("orders_by_customer_month")
@@ -728,51 +728,51 @@ public class OrderByCustomerMonth {
     @Column("total_amount")
     private BigDecimal totalAmount;
 
-    // Constructor, getters, setters...
+    // Constructors, getters, setters...
 }
 ~~~
 
-Đoạn ví dụ lược bỏ imports/boilerplate, class khóa cần `equals()`/`hashCode()` đúng theo tất cả thành phần khóa.
+The snippet omits imports/boilerplate; the key class must implement `equals()`/`hashCode()` across all key components.
 
-### 10.1. Đổi khóa không phải sửa field bình thường
+### 10.1. Changing a Key Is Not an Ordinary Field Edit
 
-Giả sử `monthBucket` đổi từ `"2026-10"` sang `"2026-11"` rồi bạn gọi `save` một entity có key mới. Cassandra ghi vào **partition mới**. Row trong partition tháng 10 không tự bị xóa.
+Suppose `monthBucket` changes from `"2026-10"` to `"2026-11"` and you call `save` on an entity with the new key. Cassandra writes to the **new partition**. The row in the October partition is not automatically deleted.
 
-Cũng tương tự nếu `createdAt` là clustering key và bạn “chỉnh lại” timestamp: row ở địa chỉ khóa cũ có thể vẫn tồn tại.
+The same applies if `createdAt` is a clustering key and you "adjust" the timestamp: the row at the old key address can still remain.
 
-Quy tắc thiết kế:
+Design rules:
 
-- Giữ các trường dùng làm partition/clustering key ổn định sau khi tạo.
-- Nếu cần chuyển địa chỉ, phải biết khóa cũ và khóa mới, xử lý ghi mới/xóa cũ, retry và tombstone có kiểm soát.
-- Với bảng theo truy vấn, sự chuyển khóa còn phải được đồng bộ đến tất cả read model liên quan.
-- Không dùng `repository.save` và kỳ vọng JPA sẽ tự di chuyển row khóa cũ.
+- Keep fields used as partition/clustering keys immutable after creation.
+- If re-addressing is required, you must know both the old and new keys and handle writing the new row, deleting the old row, retries, and controlled tombstones.
+- With query-driven tables, key changes must also be synchronized to all related read models.
+- Do not call `repository.save` expecting JPA to automatically relocate the old-key row.
 
-### 10.2. Một repository không cập nhật nhiều bảng
+### 10.2. One Repository Does Not Update Multiple Tables
 
 ~~~java
 orderByIdRepository.save(orderById);
 ~~~
 
-không tự gọi:
+does not automatically invoke:
 
 ~~~java
 orderByCustomerMonthRepository.save(orderByCustomerMonth);
 ~~~
 
-Spring Data Cassandra không tự duy trì foreign key/quan hệ giữa hai bảng như JPA. Nếu cùng một đơn được denormalize sang nhiều bảng, ứng dụng cần đường ghi hoặc projector để cập nhật chúng.
+Spring Data Cassandra does not maintain foreign keys/relationships between two tables like JPA. If the same order is denormalized across multiple tables, the application needs a write path or projector to update them.
 
-Kết quả thực tế có thể là:
+The practical state could be:
 
 ~~~text
 orders_by_id:              status = PAID
-orders_by_customer_month:  status = CREATED  (view đang trễ)
+orders_by_customer_month:  status = CREATED  (view is lagging)
 ~~~
 
-Đây là **hai biểu diễn nghiệp vụ** khác nhau, không nhất thiết do các replica của một bảng thiếu consistency. `LOCAL_QUORUM` không buộc hai bảng ứng dụng đồng bộ.
+These are **two separate business representations**, not necessarily caused by a lack of consistency among replicas of one table. `LOCAL_QUORUM` does not keep two separate application tables synchronized.
 
-## 11. Batch có giúp save nhiều bảng như transaction không?
+## 11. Do Batches Help Save Multiple Tables Like a Transaction?
 
-Một số người cố gói nhiều lệnh thành batch:
+Some developers try wrapping multiple statements in a batch:
 
 ~~~sql
 BEGIN LOGGED BATCH
@@ -787,69 +787,69 @@ BEGIN LOGGED BATCH
 APPLY BATCH;
 ~~~
 
-CQL batch có **phạm vi bảo đảm và chi phí riêng**. Logged batch nhằm hỗ trợ atomic application theo cơ chế eventual của Cassandra cho các mutation trong batch, nhưng:
+CQL batches have their **own scope of guarantees and costs**. A logged batch aims to provide eventual atomic application of the mutations within the batch in Cassandra, yet:
 
-- Không cung cấp isolation kiểu transaction RDBMS giữa các reader.
-- Không thể tự động rollback nghiệp vụ khi có bước xử lý ngoài Cassandra.
-- Cross-partition batch có thể làm tăng độ trễ và tạo thêm tài nguyên điều phối.
-- Không bảo đảm toàn bộ vòng đời đồng bộ read models, replay và thứ tự event.
-- Không nên gói hàng nghìn partition vào một batch để kỳ vọng “bulk insert nhanh” như SQL.
+- It does not provide RDBMS transaction-style isolation to concurrent readers.
+- It cannot automatically roll back business state when non-Cassandra steps are involved.
+- Cross-partition batches can increase latency and coordinator resource usage.
+- It does not guarantee the entire lifecycle of read-model synchronization, replay, and event ordering.
+- You should never pack thousands of partitions into a batch expecting "fast bulk inserts" as in SQL.
 
-Nếu nhiều mutation thuộc **cùng partition**, một batch nhỏ có thể phù hợp một số trường hợp nhưng vẫn cần đánh giá. Với nhiều bảng theo truy vấn, chiến lược event-driven có idempotent projector, cơ chế phục hồi và đối soát thường cho khả năng mở rộng/quan sát tốt hơn khi khối lượng lớn. Lựa chọn phụ thuộc yêu cầu consistency và topology thật.
+If multiple mutations target the **same partition**, a small batch may fit certain cases, though it still requires evaluation. Across multiple query-driven tables, an event-driven strategy with idempotent projectors, recovery, and reconciliation usually scales and observes better at high volume. The choice depends on consistency requirements and actual topology.
 
-## 12. Consistency level và durability của một upsert
+## 12. Consistency Level and Durability of an Upsert
 
-Cassandra có replication factor (RF) tại keyspace và consistency level (CL) cho request. Chúng quyết định số replica được ghi/đọc để thao tác thành công, **không thay thế cơ chế LWT**.
+Cassandra uses a keyspace replication factor (RF) and per-request consistency level (CL). They determine how many replicas must be written/read for an operation to succeed, **not as a replacement for LWT**.
 
-Ví dụ trong một data center có RF = 3:
+Example in a data center with RF = 3:
 
-| CL | Yêu cầu phản hồi tiêu biểu | Ý nghĩa vận hành |
+| CL | Typical Response Requirement | Operational Meaning |
 | --- | --- | --- |
-| `LOCAL_ONE` | Một replica trong DC cục bộ | Latency/yêu cầu replica thấp hơn, có thể đọc bản sao chưa cập nhật |
-| `LOCAL_QUORUM` | Hai replica trong DC cục bộ | Có sự giao nhau khi đọc/ghi quorum phù hợp, đổi lại độ trễ/khả năng sẵn sàng |
-| `ALL` | Tất cả ba replica | Nhạy với lỗi một replica |
+| `LOCAL_ONE` | One replica in the local DC | Lower latency/replica requirement; may read stale copies |
+| `LOCAL_QUORUM` | Two replicas in the local DC | Overlap between quorum reads and writes when configured properly, trading off latency/availability |
+| `ALL` | All three replicas | Sensitive to a single replica failure |
 
-Một `INSERT` thành công tại `LOCAL_QUORUM` có nghĩa đã nhận đủ xác nhận cho mức CL yêu cầu, **không** có nghĩa “khóa này chỉ được phép tạo một lần”. Một `UPDATE` có CL cao vẫn có thể ghi đè status mới hơn về mặt nghiệp vụ nếu mutation có timestamp thắng.
+An `INSERT` succeeding at `LOCAL_QUORUM` means enough acknowledgments were received for the requested CL; it does **not** mean "this key could only be created once". An `UPDATE` at a high CL can still overwrite a newer business status if the mutation carries a winning timestamp.
 
-Với multi-DC và `LOCAL_QUORUM`, thao tác tại DC A không tự bảo đảm mọi replica của DC B đã áp dụng mutation ngay khi client nhận thành công. Khi thiết kế read-after-write xuyên DC, cần xác định hợp đồng rõ ràng và kiểm tra topology/consistency.
+With multi-DC and `LOCAL_QUORUM`, an operation in DC A does not guarantee that every replica in DC B has applied the mutation at the moment the client receives success. When designing cross-DC read-after-write behavior, define clear contracts and verify topology/consistency.
 
-### 12.1. Timeout không xác định chắc kết quả
+### 12.1. Timeouts Do Not Concretely Determine Outcome
 
-Driver hoặc coordinator timeout không nhất thiết đồng nghĩa thao tác không được áp dụng. Có thể một số replica đã nhận mutation, hoặc coordinator đã đạt đủ replica nhưng phản hồi về client bị mất. Phần quan trọng là **trạng thái xác nhận không rõ**, nên workflow cần biết cách xử lý retry, kiểm tra theo khóa và tránh tạo thêm hiệu ứng nghiệp vụ.
+A driver or coordinator timeout does not necessarily mean the operation was not applied. Some replicas may have received the mutation, or the coordinator may have reached enough replicas while the response to the client was lost. The key point is **uncertain acknowledgment state**, so the workflow must know how to handle retries, look up state by key, and avoid triggering duplicate business side effects.
 
-Nếu dùng `IF NOT EXISTS` và nhận timeout, không thể lập tức nói “đơn chưa được tạo”. Nếu retry nhận `[applied] = false`, có thể request đầu tiên đã tạo row. Cần so sánh requestId/payload để nhận ra đây là cùng thao tác hay xung đột thật.
+If you use `IF NOT EXISTS` and encounter a timeout, you cannot immediately conclude "the order was not created". If a retry gets `[applied] = false`, the initial request may have already created the row. You must compare requestId/payload to tell whether it is the same operation or a real conflict.
 
-## 13. saveAll, hiệu năng và giới hạn tài nguyên
+## 13. saveAll, Performance, and Resource Limits
 
-Repository có phương thức `saveAll(…)` cho nhiều entity, nhưng đừng coi nó đồng nghĩa:
+Repositories provide `saveAll(…)` for multiple entities, but do not treat it as synonymous with:
 
-- Một transaction ACID trên nhiều entity.
-- Một batch CQL tối ưu cho mọi partition.
-- Một đảm bảo “all-or-nothing” ngay lập tức giữa nhiều bảng.
-- Một giải pháp bulk insert vô hạn mà không cần điều tiết tốc độ.
+- An ACID transaction across multiple entities.
+- An optimal CQL batch across all partitions.
+- An immediate "all-or-nothing" guarantee across multiple tables.
+- An unbounded bulk-insert solution requiring no rate control.
 
-Hành vi nội bộ của `saveAll` và cách các thao tác được thực thi phải được kiểm tra theo **phiên bản Spring Data Cassandra**. Về mặt hệ thống, mỗi entity có partition key riêng và mutation có chi phí kết nối/replication, nên cần giới hạn throughput, quan sát timeout và tránh bão retry.
+The internal behavior of `saveAll` and how operations execute must be checked for your **Spring Data Cassandra version**. At the system level, each entity has its own partition key and mutations carry connection/replication overhead, so you must throttle throughput, watch timeouts, and prevent retry storms.
 
-### 13.1. Tối ưu một workload ghi theo bảng truy vấn
+### 13.1. Optimizing a Write Workload for Query Tables
 
-Giả sử mỗi giây phải ghi hàng nghìn sự kiện đơn hàng:
+Suppose thousands of order events must be written every second:
 
-1. **Kiểm tra access pattern.** `orders_by_customer_month` cần partition key theo khách/bucket và clustering theo thời gian; tránh một partition cho toàn bộ hệ thống.
-2. **Giữ mutation nhỏ.** Không nhét lịch sử vô hạn vào `list` lớn; mỗi sự kiện nên là row theo khóa phù hợp.
-3. **Dùng prepared statements cho CQL lặp lại.** Giảm công việc parse/bind, tránh ghép chuỗi tham số thủ công.
-4. **Giới hạn đồng thời.** Quá nhiều request in-flight có thể gây nghẽn driver, coordinator, CPU, đĩa hoặc compaction.
-5. **Đo p95/p99 và lỗi.** Quan sát latency, timeout, unavailable, retry, tombstone, partition size và tải cụm.
-6. **Đánh giá CL và RF theo SLA.** Tăng CL có thể cải thiện bảo đảm xác nhận nhưng tăng đòi hỏi về replica.
-7. **Chỉ dùng LWT nơi cần.** Nếu tất cả mutation đều đi qua CAS không cần thiết, contention và latency có thể tăng đáng kể.
-8. **Đối soát read model.** Nếu ghi vào nhiều bảng hoặc dùng projector, theo dõi độ trễ đồng bộ và các row thiếu/sai phiên bản.
+1. **Check access patterns.** `orders_by_customer_month` needs a partition key by customer/bucket and clustering by time; avoid one global partition for the entire system.
+2. **Keep mutations small.** Do not append unbounded history into huge `list` columns; each event should be a row under an appropriate key.
+3. **Use prepared statements for repeated CQL.** Reduces parse/bind work and avoids manual parameter concatenation.
+4. **Bound concurrency.** Too many in-flight requests can overwhelm the driver, coordinators, CPU, disk, or compaction.
+5. **Measure p95/p99 and errors.** Watch latency, timeouts, unavailable exceptions, retries, tombstones, partition sizes, and cluster load.
+6. **Evaluate CL and RF against SLAs.** Raising CL improves acknowledgment guarantees while increasing replica demands.
+7. **Use LWT only where needed.** Routing all mutations through unnecessary CAS can significantly increase contention and latency.
+8. **Reconcile read models.** When writing to multiple tables or using projectors, monitor sync lag and missing/out-of-version rows.
 
-### 13.2. Ghi nóng trên cùng partition
+### 13.2. Hot Writes on the Same Partition
 
-Nếu mọi request ghi vào một partition lớn, có thể tạo **hot partition**, kể cả khi cluster có rất nhiều node. Tăng pool driver không giúp phân phối thêm dữ liệu nếu partition key cố định. Cần bucket/shard hợp lý, cân bằng giữa phân tán tải và chi phí đọc nhiều partition.
+If all requests write to one large partition, a **hot partition** can form even when the cluster has many nodes. Growing the driver connection pool will not distribute data further if the partition key is fixed. Use appropriate bucketing/sharding, balancing write distribution against multi-partition read costs.
 
-### 13.3. Paging trong luồng đọc sau save
+### 13.3. Paging in the Read Flow After save
 
-Sau khi ghi, màn hình có thể cần “20 đơn mới nhất”:
+After writing, a screen may need the "20 latest orders":
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -859,38 +859,38 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Câu này tận dụng partition/clustering nếu schema phù hợp. `LIMIT` giới hạn hàng, trong khi Java Driver paging state/page size phục vụ việc fetch kết quả theo trang. Không dùng offset SQL tùy ý khi Cassandra không thiết kế cho kiểu phân trang đó. Nếu view được cập nhật bất đồng bộ, danh sách có thể trễ so với chi tiết đơn ngay sau save.
+This query leverages partition/clustering keys if the schema matches. `LIMIT` caps rows, while Java Driver paging state/page size handles fetching results page by page. Do not use arbitrary SQL offsets when Cassandra is not designed for that pagination style. If the view is updated asynchronously, the list may lag behind order details right after a save.
 
-## 14. Các trường hợp thực tế cần phân biệt
+## 14. Real-World Scenarios to Distinguish
 
-### 14.1. “Tạo đơn một lần”
+### 14.1. "Create Order Once"
 
-Yêu cầu: một `orderId` chỉ được tạo một lần, retry cùng yêu cầu phải an toàn.
+Requirement: an `orderId` may be created only once, and retries of the same request must be safe.
 
-Hướng xử lý:
+Approach:
 
-- Lựa chọn khóa/định danh nghiệp vụ ổn định.
-- Dùng `INSERT ... IF NOT EXISTS` nếu cần đảm bảo create-only trên đúng row.
-- Gắn requestId/idempotency key với payload.
-- Kiểm tra `[applied]`, và khi timeout xác minh trạng thái trước khi tạo hiệu ứng tiếp.
-- Gửi sự kiện/đồng bộ read model qua cơ chế có replay/đối soát.
+- Choose a stable key/business identifier.
+- Use `INSERT ... IF NOT EXISTS` when create-only on that row must be enforced.
+- Tie a requestId/idempotency key to the payload.
+- Inspect `[applied]`, and on timeout verify state before applying downstream effects.
+- Emit events/sync read models through a mechanism supporting replay and reconciliation.
 
-### 14.2. “Ghi snapshot mới nhất”
+### 14.2. "Write Latest Snapshot"
 
-Yêu cầu: ingest snapshot trạng thái từ một nguồn tin cậy, các bản lặp giống nhau có thể được nhận nhiều lần.
+Requirement: ingest state snapshots from an authoritative source where identical duplicates may arrive multiple times.
 
-Hướng xử lý:
+Approach:
 
-- Upsert theo một primary key ổn định thường phù hợp.
-- Nếu sự kiện có version, chỉ nhận snapshot mới hơn bằng CAS/điều phối phù hợp.
-- Không để retry cũ có timestamp mới ghi đè snapshot mới.
-- Nếu nguồn có nhiều writer, định nghĩa quy tắc conflict rõ ràng thay vì dựa vào arrival order.
+- Upsert by a stable primary key is often suitable.
+- If events carry versions, accept only newer snapshots via CAS or proper coordination.
+- Prevent old retries with newer timestamps from overwriting a newer snapshot.
+- If the source has multiple writers, define explicit conflict rules instead of relying on arrival order.
 
-### 14.3. “Chỉnh một trường”
+### 14.3. "Edit One Field"
 
-Yêu cầu: thay `status` nhưng giữ nguyên `amount`, `customerId`.
+Requirement: change `status` while keeping `amount` and `customerId` untouched.
 
-Hướng xử lý:
+Approach:
 
 ~~~sql
 UPDATE orders_by_id
@@ -898,19 +898,19 @@ SET status = ?
 WHERE order_id = ?;
 ~~~
 
-Nếu chuyển trạng thái phải hợp lệ, thêm điều kiện `IF status = ?`. Không tạo một entity chỉ có `orderId` và `status` rồi giả định `save` tự patch mà không ảnh hưởng field khác.
+If state transitions must be valid, add `IF status = ?`. Do not construct an entity with only `orderId` and `status` and assume `save` will patch without touching other fields.
 
-### 14.4. “Ghi nhật ký sự kiện”
+### 14.4. "Write Event Log"
 
-Yêu cầu: thêm nhiều event theo người dùng và thời gian, không được ghi đè nhau.
+Requirement: append multiple events per user and time without overwriting one another.
 
-Hướng xử lý: dùng bảng có partition theo người dùng/bucket và clustering key định danh event. Nếu hai event dùng cùng primary key, upsert có thể làm chúng va chạm. Chọn key đủ phân biệt, ví dụ timestamp kết hợp `event_id` ổn định.
+Approach: use a table partitioned by user/bucket with clustering keys uniquely identifying events. If two events share the same primary key, upsert will cause them to collide. Choose sufficiently distinct keys, such as timestamp combined with a stable `event_id`.
 
-### 14.5. “Đếm số lần xem”
+### 14.5. "Count Page Views"
 
-Yêu cầu: tăng lượt xem một đơn vị cho mỗi event.
+Requirement: increment view count by one per event.
 
-Không dùng upsert set giá trị cũ + 1 sau SELECT như phép tăng atomic. CQL counter có cơ chế riêng:
+Do not use an upsert setting `old_value + 1` after a `SELECT` as an atomic increment. CQL counters have a dedicated mechanism:
 
 ~~~sql
 CREATE TABLE views_by_page (
@@ -923,13 +923,13 @@ SET views = views + 1
 WHERE page_id = ?;
 ~~~
 
-Counter update **không idempotent** khi retry. Nếu cần “mỗi event chỉ được đếm một lần”, cần cơ chế deduplication hoặc tổng hợp từ event bền vững; không chỉ dựa vào `save` hay retry của driver.
+Counter updates are **not idempotent** on retries. If you need "each event counted exactly once", you need deduplication or aggregation from durable events; do not rely solely on `save` or driver retries.
 
-## 15. Kiểm thử thực hành bằng CQL
+## 15. Hands-On Verification with CQL
 
-Môi trường test có thể dùng keyspace riêng, RF/CL phù hợp topology test. Các lệnh dưới đây minh họa hành vi; không chạy trực tiếp trên dữ liệu production.
+A test environment can use a dedicated keyspace with RF/CL suited to the test topology. The commands below demonstrate behavior; do not run them directly on production data.
 
-### 15.1. Kiểm chứng INSERT cùng khóa
+### 15.1. Verifying INSERT with the Same Key
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS upsert_lab (
@@ -946,7 +946,7 @@ VALUES (
     10
 );
 
--- Cùng khóa, chỉ gửi label:
+-- Same key, sending only label:
 INSERT INTO upsert_lab (id, label)
 VALUES (
     44444444-4444-4444-8444-444444444444,
@@ -957,9 +957,9 @@ SELECT * FROM upsert_lab
 WHERE id = 44444444-4444-4444-8444-444444444444;
 ~~~
 
-Kỳ vọng: row có `label = 'B'` và `counter_value = 10` nếu không có mutation khác cạnh tranh hoặc TTL/delete xen vào. `counter_value` chỉ là tên cột `int` thử nghiệm, không phải kiểu CQL `counter`.
+Expected result: the row has `label = 'B'` and `counter_value = 10`, assuming no competing mutations, TTLs, or deletes intervened. `counter_value` is just a test `int` column name, not the CQL `counter` type.
 
-### 15.2. Kiểm chứng UPDATE trên khóa chưa có
+### 15.2. Verifying UPDATE on a Non-Existent Key
 
 ~~~sql
 UPDATE upsert_lab
@@ -970,9 +970,9 @@ SELECT * FROM upsert_lab
 WHERE id = 55555555-5555-4555-8555-555555555555;
 ~~~
 
-Kỳ vọng: có row/cell với label mới tại ID chưa tồn tại trước đó. Đây là minh chứng `UPDATE` không tự yêu cầu row hiện hữu.
+Expected result: a row/cell exists with the new label at the previously non-existent ID. This demonstrates that `UPDATE` does not inherently require an existing row.
 
-### 15.3. Kiểm chứng IF NOT EXISTS
+### 15.3. Verifying IF NOT EXISTS
 
 ~~~sql
 INSERT INTO upsert_lab (id, label)
@@ -993,9 +993,9 @@ SELECT * FROM upsert_lab
 WHERE id = 66666666-6666-4666-8666-666666666666;
 ~~~
 
-Kỳ vọng: lệnh đầu có `[applied] = true`, lệnh sau có `[applied] = false`, label vẫn là `FIRST` nếu không có mutation ngoài kịch bản.
+Expected result: the first statement yields `[applied] = true`, the second yields `[applied] = false`, and `label` remains `FIRST` barring outside mutations.
 
-### 15.4. Kiểm chứng IF EXISTS và IF theo giá trị
+### 15.4. Verifying IF EXISTS and Value-Based IF
 
 ~~~sql
 UPDATE upsert_lab
@@ -1009,9 +1009,9 @@ WHERE id = 66666666-6666-4666-8666-666666666666
 IF label = 'FIRST';
 ~~~
 
-Kỳ vọng: lệnh `IF EXISTS` với ID chưa có trả không áp dụng; lệnh `IF label = 'FIRST'` với ID trước đó có thể được áp dụng, chuyển thành `FINAL`. Nếu một writer khác đã sửa label, điều kiện có thể không thỏa.
+Expected result: the `IF EXISTS` statement for the missing ID returns not applied; the `IF label = 'FIRST'` statement for the earlier ID can be applied, changing it to `FINAL`. If another writer modified `label`, the condition may fail.
 
-### 15.5. Kiểm chứng xóa/tombstone
+### 15.5. Verifying Delete / Tombstones
 
 ~~~sql
 DELETE label FROM upsert_lab
@@ -1021,28 +1021,28 @@ SELECT * FROM upsert_lab
 WHERE id = 66666666-6666-4666-8666-666666666666;
 ~~~
 
-Xóa một cell làm nó không còn giá trị quan sát được trong row theo điều kiện thông thường. Cassandra quản lý tombstone để tránh dữ liệu cũ tái xuất hiện từ replica còn giữ giá trị cũ. Không suy diễn rằng bản ghi được xóa vật lý ngay lập tức hoặc `SELECT` sẽ luôn trả về số hàng giống nhau sau thao tác này khi các cột khác vẫn tồn tại.
+Deleting a cell removes its observable value from the row under normal conditions. Cassandra manages tombstones to prevent stale data from resurrecting from replicas still holding old values. Do not assume the record is physically purged immediately or that `SELECT` will always return the same row count after this operation when other columns still exist.
 
-## 16. Bài thực hành Spring Data Cassandra: chọn đúng thao tác
+## 16. Spring Data Cassandra Lab: Choosing the Right Operation
 
-Một nhóm xây dựng dịch vụ đơn hàng với các API:
+A team builds an order service with these APIs:
 
-- `POST /orders`: tạo đơn mới, chống client retry tạo trùng.
-- `PATCH /orders/{id}/status`: chuyển trạng thái theo quy tắc.
-- `GET /orders/{id}`: đọc nhanh theo ID.
-- `GET /customers/{id}/orders`: hiển thị đơn mới nhất theo tháng.
+- `POST /orders`: create a new order, preventing client retries from creating duplicates.
+- `PATCH /orders/{id}/status`: transition status according to rules.
+- `GET /orders/{id}`: fast lookup by ID.
+- `GET /customers/{id}/orders`: display latest orders by month.
 
-Bảng `orders_by_id` và `orders_by_customer_month` được thiết kế như ví dụ ở trên.
+Tables `orders_by_id` and `orders_by_customer_month` are designed as in the examples above.
 
-### 16.1. Bước 1 — Xác định nguồn sự thật
+### 16.1. Step 1 — Identify the Source of Truth
 
-Định nghĩa `orders_by_id` là nguồn trạng thái chính cho thao tác đơn; các bảng danh sách là read model. Tạo đơn bằng một thao tác có điều kiện trên `order_id` nếu ID cần duy nhất.
+Define `orders_by_id` as the primary state source for order commands; list tables are read models. Create orders using a conditional operation on `order_id` if IDs must be unique.
 
-Dòng lệnh tạo có thể dùng adapter `CreateOrderWriter` với CQL `INSERT ... IF NOT EXISTS` như phần 7. Khi thành công, trả snapshot đã tạo hoặc ID cho client. Khi nhận `[applied] = false`, kiểm tra requestId/payload và trả idempotent success hoặc conflict phù hợp.
+The creation command can use the `CreateOrderWriter` adapter with CQL `INSERT ... IF NOT EXISTS` as shown in Section 7. On success, return the created snapshot or ID to the client. When receiving `[applied] = false`, check requestId/payload and return either idempotent success or an appropriate conflict.
 
-### 16.2. Bước 2 — Chuyển trạng thái có điều kiện
+### 16.2. Step 2 — Conditional Status Transitions
 
-Không viết:
+Do not write:
 
 ~~~java
 OrderById order = repository.findById(orderId).orElseThrow();
@@ -1050,9 +1050,9 @@ order.setStatus("PAID");
 repository.save(order);
 ~~~
 
-như một **cam kết CAS**, vì có khoảng trống giữa đọc và ghi. Hai request có thể cùng đọc `CREATED` rồi ghi hai trạng thái không tương thích.
+as a **CAS guarantee**, because there is a gap between reading and writing. Two requests could both read `CREATED` and then write incompatible states.
 
-Thay vào đó dùng:
+Instead use:
 
 ~~~sql
 UPDATE orders_by_id
@@ -1062,108 +1062,108 @@ WHERE order_id = ?
 IF status = 'CREATED' AND revision = 1;
 ~~~
 
-Khi `[applied] = false`, xử lý dựa trên trạng thái hiện có, không retry vô hạn. Nếu nhiều giai đoạn revision, sử dụng giá trị revision thực tế của request và đảm bảo điều kiện cập nhật đúng.
+When `[applied] = false`, handle based on the current state rather than retrying endlessly. With multiple revision stages, use the request's actual revision value and ensure the update condition matches.
 
-### 16.3. Bước 3 — Đồng bộ danh sách đơn
+### 16.3. Step 3 — Synchronize the Order List
 
-Phát thay đổi trạng thái từ nguồn có cơ chế bền vững/replay phù hợp. Một worker cập nhật `orders_by_customer_month` theo khóa đầy đủ. Vì đây là bảng denormalized, phải ngăn event cũ ghi đè state mới, bằng revision/CAS/điều phối theo khóa và cơ chế đối soát.
+Emit state changes from a source with appropriate durability/replay mechanisms. A worker updates `orders_by_customer_month` using the full key. Since this is a denormalized table, you must prevent older events from overwriting newer state via revisions/CAS/key-ordered coordination and reconciliation.
 
-Không cho rằng một lần `repository.save(orderById)` có thể tự cập nhật bảng danh sách. Cũng không dựa vào replication factor để đồng bộ hai bảng nghiệp vụ.
+Do not assume a single `repository.save(orderById)` automatically updates the list table. Likewise, do not rely on the replication factor to synchronize two business tables.
 
-### 16.4. Bước 4 — Xử lý timeout và retry
+### 16.4. Step 4 — Handle Timeouts and Retries
 
-Giả sử API timeout khi tạo đơn. Trước khi retry tác dụng ngoài, tra cứu theo `order_id`/`requestId` và xác định:
+Suppose the API times out while creating an order. Before retrying external side effects, look up by `order_id`/`requestId` and determine:
 
-- Đã tạo bởi đúng request hay chưa?
-- Dữ liệu đã tạo có khớp payload của request?
-- Sự kiện/read model đã phát hoặc có cơ chế phát lại chưa?
-- Cần trả kết quả gì nếu request khác đã dùng cùng ID?
+- Was it already created by this exact request?
+- Does the stored data match the request payload?
+- Has the event/read model been emitted, or is there a replay mechanism?
+- What response should be returned if another request already claimed the same ID?
 
-Kiểm tra cùng một request gửi hai lần; hai request khác payload cùng ID; hai cập nhật trạng thái cạnh tranh; sự kiện revision 7 đến sau revision 8; timeout trước/sau khi server áp dụng.
+Test sending the same request twice; two requests with different payloads and the same ID; two competing status updates; a revision 7 event arriving after revision 8; and timeouts before/after server application.
 
-### 16.5. Bước 5 — Đo đúng các chỉ số
+### 16.5. Step 5 — Measure the Right Metrics
 
-| Chỉ số | Vì sao hữu ích |
+| Metric | Why It Is Useful |
 | --- | --- |
-| Số lần `[applied] = false` ở create-only | Phát hiện retry, ID conflict hoặc idempotency key được dùng lại |
-| Tỷ lệ CAS thất bại theo trạng thái/revision | Phát hiện contention và lệnh chuyển trạng thái không hợp lệ |
-| Request timeout, unavailable, retries | Phân biệt vấn đề đường mạng/quorum với lỗi nghiệp vụ |
-| p95/p99 latency của ghi thường và LWT | Cân đối chính xác và chi phí đồng thuận |
-| Projection lag, số read model sai revision | Kiểm tra chất lượng đồng bộ giữa các bảng |
-| Partition size, tombstone, compaction, read latency | Phát hiện hệ quả schema, null/TTL và quá tải dữ liệu |
-| Số create request có kết quả không rõ | Kiểm chứng quy trình retry và khả năng đối soát |
+| Count of `[applied] = false` on create-only | Detects retries, ID conflicts, or reused idempotency keys |
+| CAS failure rate by status/revision | Detects contention and invalid state transition commands |
+| Request timeouts, unavailable errors, retries | Separates network/quorum issues from business errors |
+| p95/p99 latency of normal writes vs. LWT | Balances correctness against consensus cost |
+| Projection lag, count of read models with stale revision | Tracks synchronization quality across tables |
+| Partition size, tombstones, compaction, read latency | Reveals schema, null/TTL, and data-overload effects |
+| Count of create requests with ambiguous outcome | Validates retry workflows and reconciliation capability |
 
-## 17. Sai lầm phổ biến
+## 17. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “`repository.save` sẽ lỗi nếu ID đã tồn tại.” | Ghi Cassandra vô điều kiện có tính upsert; muốn create-only phải dùng điều kiện và kiểm tra kết quả |
-| “`insert` chỉ tạo, `update` chỉ sửa, như SQL quan hệ.” | CQL `INSERT` và `UPDATE` đều có thể upsert |
-| “`existsById` rồi `save` là đủ để tạo duy nhất.” | Đây là hai bước có race condition; cần LWT/coordination nếu yêu cầu |
-| “`save` chỉ sửa field tôi vừa đặt.” | Phạm vi mutation phụ thuộc mapping và statement; PATCH cần câu cập nhật tường minh |
-| “`null` trong entity chắc chắn được bỏ qua.” | Có thể được bind thành null/tombstone tùy đường ghi; phải xác minh |
-| “Ghi cùng giá trị lần nữa luôn hoàn toàn vô tác dụng phụ.” | Write timestamp, TTL và tương tác đồng thời có thể khác nhau |
-| “Cứ tăng `revision` rồi `save` là chống được retry cũ.” | Cassandra không tự so sánh business revision nếu không có điều kiện |
-| “`LOCAL_QUORUM` tự chống ghi đè.” | CL là mức phản hồi replica, không phải uniqueness/business CAS |
-| “Logged batch có rollback/isolation đa bảng như JPA.” | Batch có giới hạn bảo đảm/chi phí; không thay thế transaction nghiệp vụ đa bảng |
-| “Timeout nghĩa là server chưa ghi.” | Kết quả có thể không rõ; cần kiểm tra hoặc retry idempotent |
-| “`saveAll` là một transaction hoặc luôn nhanh hơn nhiều `save`.” | Phụ thuộc implementation/version và workload; không có cam kết ACID |
-| “Đổi primary key rồi `save` sẽ xóa row cũ.” | Ghi sang địa chỉ khóa mới; row cũ cần xử lý riêng |
-| “Replication sẽ tự đồng bộ `orders_by_id` và `orders_by_customer_month`.” | Replica vật lý khác với hai read model do ứng dụng thiết kế |
-| “Dùng counter với `save` như số nguyên thường.” | Counter có lệnh cập nhật riêng và không idempotent khi retry |
+| "`repository.save` will fail if the ID already exists." | Unconditional Cassandra writes are upserts; create-only requires a condition and result check |
+| "`insert` only creates and `update` only modifies, like relational SQL." | Both CQL `INSERT` and `UPDATE` can upsert |
+| "`existsById` followed by `save` is enough for unique creation." | That two-step sequence has a race condition; LWT/coordination is needed if required |
+| "`save` only modifies the field I just set." | Mutation scope depends on mapping and statement; PATCH needs an explicit update query |
+| "`null` in an entity is definitely ignored." | It may be bound as null/tombstone depending on the write path; must be verified |
+| "Writing the same value again is always completely side-effect-free." | Write timestamps, TTL, and concurrent interactions can differ |
+| "Incrementing `revision` and calling `save` prevents old retries." | Cassandra does not compare business revisions automatically without a condition |
+| "`LOCAL_QUORUM` automatically prevents overwrites." | CL governs replica acknowledgments, not uniqueness or business CAS |
+| "Logged batches provide multi-table rollback/isolation like JPA." | Batches have specific guarantees/costs; they do not replace multi-table business transactions |
+| "A timeout means the server did not write." | The outcome may be ambiguous; check state or perform idempotent retries |
+| "`saveAll` is a transaction or always faster than multiple `save` calls." | Depends on implementation/version and workload; offers no ACID guarantees |
+| "Changing the primary key and calling `save` deletes the old row." | It writes to a new key address; the old row must be handled separately |
+| "Replication automatically keeps `orders_by_id` and `orders_by_customer_month` in sync." | Physical replicas differ from separate application-designed read models |
+| "Use counters with `save` like ordinary integers." | Counters have dedicated update statements and are not retry-idempotent |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Vì sao chạy hai lần `INSERT` với cùng primary key trong Cassandra không tự động báo duplicate key?
+**Question 1.** Why does running `INSERT` twice with the same primary key in Cassandra not automatically report a duplicate key error?
 
-*Gợi ý:* `INSERT` thông thường là upsert, xung đột được xử lý theo cell/write timestamp; chỉ khi cần create-only mới dùng điều kiện `IF NOT EXISTS`.
+*Hint:* Regular `INSERT` is an upsert, with conflicts resolved per cell/write timestamp; only `IF NOT EXISTS` enforces create-only behavior.
 
-**Câu 2.** `CassandraTemplate.insert(entity)` có tự bảo đảm chỉ tạo mới nếu khóa chưa tồn tại không?
+**Question 2.** Does `CassandraTemplate.insert(entity)` automatically guarantee creation only when the key does not exist?
 
-*Gợi ý:* Tên API biểu đạt thao tác INSERT, nhưng INSERT CQL vô điều kiện vẫn là upsert. Cần điều kiện để chống tạo trùng.
+*Hint:* The API name expresses an INSERT operation, yet unconditional CQL INSERT remains an upsert. A condition is required to prevent duplicates.
 
-**Câu 3.** Tại sao không nên triển khai “chỉ tạo một lần” bằng `existsById` rồi `save`?
+**Question 3.** Why should "create only once" not be implemented with `existsById` followed by `save`?
 
-*Gợi ý:* Hai client có thể cùng thấy chưa tồn tại và cùng ghi, vì không có một thao tác CAS chung.
+*Hint:* Two clients can both observe non-existence and both write, because there is no single shared CAS operation.
 
-**Câu 4.** Sau khi `repository.save(order)` timeout, có thể kết luận đơn chưa tồn tại không?
+**Question 4.** After `repository.save(order)` times out, can you conclude that the order does not exist?
 
-*Gợi ý:* Không; request có thể đã được ghi và phản hồi bị mất. Cần xác minh theo khóa/idempotency key.
+*Hint:* No; the request may have been written while the response was lost. Verify by key/idempotency key.
 
-**Câu 5.** Nếu `revision=8` đã ghi thành công, tại sao retry của revision 7 có thể làm lùi dữ liệu?
+**Question 5.** If `revision=8` was written successfully, why can a retry of revision 7 roll the data backward?
 
-*Gợi ý:* Business revision không tự tham gia conflict resolution; cell write timestamp mới có thể thắng.
+*Hint:* Business revisions do not automatically participate in conflict resolution; a newer cell write timestamp can win.
 
-**Câu 6.** Vì sao ghi `null` có thể ảnh hưởng hiệu năng Cassandra khi lặp lại nhiều lần?
+**Question 6.** Why can repeatedly writing `null` hurt Cassandra performance?
 
-*Gợi ý:* Mutation xóa tạo tombstone; nhiều tombstone làm tăng chi phí đọc/compaction.
+*Hint:* Delete mutations create tombstones; excessive tombstones increase read and compaction costs.
 
-**Câu 7.** Khi nào `IF EXISTS` đủ và khi nào phải có `IF status = ...`?
+**Question 7.** When is `IF EXISTS` sufficient, and when do you need `IF status = ...`?
 
-*Gợi ý:* `IF EXISTS` chỉ kiểm tra row có tồn tại; chuyển trạng thái nghiệp vụ cần so sánh giá trị.
+*Hint:* `IF EXISTS` only checks whether the row exists; business state transitions require comparing column values.
 
-**Câu 8.** Một đơn xuất hiện ở hai bảng khác nhau. `save` một repository có bảo đảm bảng còn lại đồng bộ ngay không?
+**Question 8.** An order appears in two different tables. Does calling `save` on one repository guarantee the other table is immediately synchronized?
 
-*Gợi ý:* Không. Đây là hai biểu diễn nghiệp vụ; cần đường đồng bộ/đối soát riêng.
+*Hint:* No. These are two distinct business representations; a separate synchronization/reconciliation path is needed.
 
-**Câu 9.** Vì sao đổi `month_bucket` trong khóa ghép rồi `save` có thể để lại row cũ?
+**Question 9.** Why can changing `month_bucket` in a composite key and calling `save` leave an old row behind?
 
-*Gợi ý:* Khóa mới xác định partition khác; Cassandra không tự di chuyển/xóa row ở khóa cũ.
+*Hint:* The new key addresses a different partition; Cassandra does not automatically move or delete the row at the old key.
 
-**Câu 10.** Vì sao retry `UPDATE views = views + 1` nguy hiểm?
+**Question 10.** Why is retrying `UPDATE views = views + 1` dangerous?
 
-*Gợi ý:* Counter update không idempotent; một event có thể bị tính hai lần.
+*Hint:* Counter updates are not idempotent; a single event can be counted twice.
 
-**Câu 11.** Nếu ghi `INSERT ... USING TTL 3600` hai lần cách nhau một phút, điều gì có thể khác so với ghi một lần?
+**Question 11.** If `INSERT ... USING TTL 3600` is executed twice one minute apart, what can differ compared to writing once?
 
-*Gợi ý:* Retry có thể làm mới thời điểm hết hạn của cell được ghi.
+*Hint:* The retry can refresh the expiration timestamp of the written cells.
 
-**Câu 12.** `[applied] = false` khi `INSERT IF NOT EXISTS` có phải lúc nào là lỗi hệ thống không?
+**Question 12.** Is `[applied] = false` on `INSERT IF NOT EXISTS` always a system error?
 
-*Gợi ý:* Không. Đây là kết quả điều kiện không thỏa; có thể là retry cùng request hoặc xung đột ID, phải phân biệt theo nghiệp vụ.
+*Hint:* No. It indicates the condition was not met; it may be a retry of the same request or an ID conflict, which must be distinguished by business logic.
 
-## Kết luận
+## Conclusion
 
-`save` và `insert` là các API thuận tiện của Spring Data Cassandra, nhưng tính đúng đắn phụ thuộc vào ngữ nghĩa của Apache Cassandra: **`INSERT` và `UPDATE` thông thường đều là upsert**. Không được suy từ tên phương thức rằng Cassandra luôn tạo mới, cấm ID trùng hoặc có giao dịch như JPA. Các mutation được xử lý theo primary key, cell và write timestamp; `null`, TTL và retry có thể tạo hiệu ứng quan trọng lên dữ liệu.
+`save` and `insert` are convenient Spring Data Cassandra APIs, yet correctness hinges on Apache Cassandra's semantics: **both ordinary `INSERT` and `UPDATE` are upserts**. You must not infer from method names that Cassandra always inserts fresh, forbids duplicate IDs, or provides JPA-style transactions. Mutations are processed by primary key, cell, and write timestamp; `null` values, TTLs, and retries can have major effects on data.
 
-Với **SPRING_DATA_CASSANDRA**, hãy dùng `repository.save` cho đường ghi snapshot phù hợp, `CassandraTemplate` hoặc CQL tường minh khi cần chọn cột/điều kiện, `IF NOT EXISTS` cho create-only và `IF ...` cho chuyển trạng thái có điều kiện. Luôn xử lý timeout không rõ kết quả, idempotency, business revision, partition key ổn định, paging và việc đồng bộ read model giữa các bảng. Khi kiểm chứng đúng các ranh giới này, ứng dụng sẽ tận dụng được mô hình dữ liệu phân tán của Cassandra mà vẫn giữ được tính nhất quán nghiệp vụ cần thiết.
+With **SPRING_DATA_CASSANDRA**, use `repository.save` for appropriate snapshot writes, `CassandraTemplate` or explicit CQL when choosing specific columns/conditions, `IF NOT EXISTS` for create-only, and `IF ...` for conditional state transitions. Always account for ambiguous timeouts, idempotency, business revisions, stable partition keys, paging, and read-model synchronization across tables. When these boundaries are properly verified, applications can leverage Cassandra's distributed data model while preserving required business consistency.

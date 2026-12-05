@@ -1,20 +1,20 @@
-# Mô hình tài liệu JSON và truy cập theo khóa trong Spring Data Couchbase
+# JSON Document Model and Key-Based Access in Spring Data Couchbase
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Bài học thuộc chương **Tổng quan** của **Spring Data Couchbase**. Trọng tâm là cách Couchbase tổ chức document JSON, cách ứng dụng tìm đúng document bằng **document key** và cách Spring Data chuyển thao tác trên Java object thành thao tác truy cập dữ liệu.
+This lesson is part of the **Overview** chapter of **Spring Data Couchbase**. Its focus is how Couchbase organizes JSON documents, how applications locate the exact document by **document key**, and how Spring Data translates operations on Java objects into data access operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mối quan hệ giữa bucket, scope, collection, document ID, JSON body và metadata của document.
-- Chọn cách tổ chức trường JSON, dữ liệu lồng nhau và tham chiếu document phù hợp với mẫu đọc/ghi nghiệp vụ.
-- Thiết kế document ID ổn định, phân biệt truy cập key–value (KV) với truy vấn SQL++ qua chỉ mục.
-- Thực hiện CRUD theo ID bằng Spring Data Couchbase Repository và nhận diện khi cần `CouchbaseTemplate` hoặc SDK.
-- Nhận biết ảnh hưởng của CAS, TTL, tính nguyên tử trên một document và lựa chọn reactive API khi ứng dụng có nhiều thao tác I/O đồng thời.
+- Explain the relationships among bucket, scope, collection, document ID, JSON body, and document metadata.
+- Choose how to structure JSON fields, nested data, and document references to match business read/write patterns.
+- Design stable document IDs and distinguish key–value (KV) access from SQL++ queries via indexes.
+- Perform ID-based CRUD using Spring Data Couchbase Repository and recognize when `CouchbaseTemplate` or the SDK is needed.
+- Recognize the impact of CAS, TTL, single-document atomicity, and when to choose reactive APIs for applications with high concurrent I/O.
 
-## 2. Couchbase lưu cái gì? Document JSON và khóa truy cập
+## 2. What Does Couchbase Store? JSON Documents and Access Keys
 
-Trong mô hình document, đối tượng nghiệp vụ thường được lưu thành một JSON document có cấu trúc lồng nhau. Ví dụ hồ sơ người dùng:
+In the document model, a business object is typically stored as a JSON document with a potentially nested structure. For example, a user profile:
 
 ~~~json
 {
@@ -33,15 +33,15 @@ Trong mô hình document, đối tượng nghiệp vụ thường được lưu 
 }
 ~~~
 
-Couchbase lưu document trên với một **document ID**, ví dụ `profile::u-1001`. ID đó thuộc **metadata của document**; trong JSON phía trên không cần lặp thêm trường `id`. Spring Data ánh xạ trường Java có `@Id` thành document ID, trong khi các trường nghiệp vụ thông thường được chuyển thành JSON body.
+Couchbase stores this document under a **document ID**, such as `profile::u-1001`. That ID belongs to **document metadata**; the JSON above does not need to repeat an `id` field. Spring Data maps the Java field annotated with `@Id` to the document ID, while ordinary business fields are serialized into the JSON body.
 
-Hình dung một document theo hai phần:
+Picture a document in two parts:
 
 ~~~text
-Địa chỉ logic: bucket = app, scope = identity, collection = profiles
-Khóa (metadata ID): profile::u-1001
+Logical address: bucket = app, scope = identity, collection = profiles
+Key (metadata ID): profile::u-1001
 
-Giá trị (JSON body):
+Value (JSON body):
 {
   "name": "Nguyen An",
   "email": "an@example.com",
@@ -49,16 +49,16 @@ Giá trị (JSON body):
   "addresses": [{ "label": "home", "city": "Da Nang" }]
 }
 
-Metadata do Couchbase quản lý:
-  CAS: thay đổi sau mỗi lần document được sửa
-  Expiry/TTL: có thể được thiết lập để document hết hạn
+Metadata managed by Couchbase:
+  CAS: changes after every document modification
+  Expiry/TTL: can be set so the document expires
 ~~~
 
-**Phân biệt quan trọng:** `id` đặt bên trong JSON chỉ là một thuộc tính JSON nếu ứng dụng chủ động lưu nó. Nó không tự động trở thành khóa truy cập. Ngược lại, `@Id` trên Java entity biểu thị khóa metadata của document được Spring Data quản lý.
+**Important distinction:** Placing an `id` property inside JSON only creates a regular JSON field if the application explicitly saves it. It does not automatically become the access key. Conversely, `@Id` on a Java entity represents the document metadata key managed by Spring Data.
 
-Couchbase có thể chứa các kiểu giá trị khác ở tầng KV; trong ứng dụng **Spring Data Couchbase với document mapping**, ta tập trung vào JSON document để ánh xạ qua các lớp Java.
+Couchbase can store other value types at the KV layer; in **Spring Data Couchbase applications with document mapping**, we focus on JSON documents mapped to Java classes.
 
-## 3. Địa chỉ của một document: bucket → scope → collection → key
+## 3. A Document's Address: bucket → scope → collection → key
 
 ~~~mermaid
 flowchart TB
@@ -73,21 +73,21 @@ flowchart TB
     C3 --> D3["ID: cart::u-1001"]
 ~~~
 
-| Cấp | Vai trò | Câu hỏi cần trả lời |
+| Level | Role | Question to Answer |
 | --- | --- | --- |
-| **Bucket** | Không gian lưu trữ ở cấp cao; liên quan chính sách và tài nguyên của dữ liệu | Ứng dụng dùng bucket nào? |
-| **Scope** | Nhóm collection theo một miền logic | Đây là dữ liệu nhận dạng hay bán hàng? |
-| **Collection** | Tập document có mục đích và mô hình truy cập gần nhau | Lưu hồ sơ, session hay giỏ hàng? |
-| **Document ID** | Khóa duy nhất **trong một collection** dùng để định vị một document | ID nào giúp lấy đúng đối tượng? |
-| **JSON body** | Giá trị chứa các trường nghiệp vụ | Dữ liệu nào cần đọc và thay đổi cùng nhau? |
+| **Bucket** | High-level storage namespace; tied to data policies and resources | Which bucket does the application use? |
+| **Scope** | Group of collections for a logical domain | Is this identity data or commerce data? |
+| **Collection** | Set of documents with similar purpose and access patterns | Does it store profiles, sessions, or carts? |
+| **Document ID** | Unique key **within a collection** used to locate a document | Which ID retrieves the exact object? |
+| **JSON body** | Value containing business fields | Which data needs to be read and changed together? |
 
-Một cặp `(collection, document ID)` xác định document trong ngữ cảnh bucket/scope đã chọn. Hai collection khác nhau có thể cùng một chuỗi ID mà không phải cùng một document. Vì vậy, không được bỏ qua collection khi lý giải tính duy nhất của khóa.
+A `(collection, document ID)` pair identifies a document within the chosen bucket/scope context. Two different collections can hold the same ID string without referring to the same document. Therefore, never ignore collection scope when reasoning about key uniqueness.
 
-Couchbase có scope/collection mặc định tên `_default`. Trong môi trường sản xuất, phân chia collection thường cần xét mô hình truy cập, phân quyền, vòng đời dữ liệu và nhu cầu index. **Một lớp Java không bắt buộc tương ứng với một collection riêng**, và cũng không nên dồn mọi loại document vào một collection chỉ vì ứng dụng có một bucket.
+Couchbase provides a default scope/collection named `_default`. In production environments, separating collections usually depends on access patterns, permissions, data lifecycle, and indexing needs. **One Java class does not necessarily map to its own collection**, nor should every document type be dumped into a single collection merely because the application uses one bucket.
 
-## 4. Tại sao JSON lồng nhau hữu ích?
+## 4. Why Is Nested JSON Useful?
 
-Một đơn hàng có thể chứa thông tin tóm tắt và các dòng hàng:
+An order can contain summary details alongside its line items:
 
 ~~~json
 {
@@ -106,23 +106,23 @@ Một đơn hàng có thể chứa thông tin tóm tắt và các dòng hàng:
 }
 ~~~
 
-Nếu màn hình chi tiết đơn hàng luôn cần dòng hàng và địa chỉ giao hàng, lưu các phần đó **lồng vào cùng document** cho phép lấy chúng bằng một lần đọc theo ID. Mô hình này hỗ trợ thao tác nguyên tử trên **một document** (tùy loại thao tác), nhưng cũng đòi hỏi giới hạn kích thước và cách cập nhật phù hợp.
+If the order detail screen always needs line items and the shipping address, storing those parts **nested inside the same document** lets you retrieve them in a single ID-based read. This model supports atomic operations on a **single document** (depending on the operation type), while also requiring sensible size limits and update patterns.
 
-### 4.1. Chọn embed hay tham chiếu ID?
+### 4.1. Choosing Embed vs. ID Reference
 
-| Tình huống | Gợi ý mô hình | Lý do |
+| Scenario | Suggested Model | Rationale |
 | --- | --- | --- |
-| Danh sách dòng hàng trong đơn mua đã chốt | Embed trong document đơn hàng | Thường đọc cùng đơn hàng; số lượng tương đối giới hạn |
-| Địa chỉ giao hàng tại thời điểm đặt mua | Embed bản chụp thông tin | Đơn hàng không bị thay đổi lịch sử khi người dùng sửa địa chỉ cá nhân |
-| Toàn bộ đơn hàng của khách hàng nhiều năm | Mỗi đơn hàng là document riêng, chứa `customerId` | Danh sách tăng liên tục, vòng đời độc lập, cần truy vấn/phân trang |
-| Giỏ hàng hiện tại của một người dùng | Một document với mảng items có giới hạn | Đọc và cập nhật theo người dùng |
-| Mọi đánh giá của một sản phẩm phổ biến | Các document đánh giá riêng | Dữ liệu có thể rất lớn và có nhiều cập nhật đồng thời |
+| Line items in a finalized order | Embed inside the order document | Typically read with the order; relatively bounded count |
+| Shipping address at checkout time | Embed a snapshot of the info | Order history does not change when the user edits their personal address |
+| All customer orders over many years | Each order as its own document containing `customerId` | Continuously growing list, independent lifecycle, needs queries/pagination |
+| A user's current shopping cart | One document with a bounded items array | Read and updated per user |
+| All reviews of a popular product | Separate review documents | Data can grow very large with heavy concurrent writes |
 
-**Nguyên tắc:** Embed các thành phần có vòng đời và đường đọc gần nhau; tham chiếu khi dữ liệu có thể tăng không giới hạn, được chia sẻ hoặc cần thay đổi độc lập. Tránh làm một document thành điểm nóng khi hàng nghìn yêu cầu cập nhật chung một khóa.
+**Rule of thumb:** Embed parts with closely coupled lifecycles and read paths; reference by ID when data can grow unboundedly, is shared, or must mutate independently. Avoid turning one document into a hotspot where thousands of requests contend on the same key.
 
-### 4.2. JSON linh hoạt không có nghĩa là thiếu hợp đồng dữ liệu
+### 4.2. Flexible JSON Does Not Mean No Data Contract
 
-Hai document trong một collection có thể có tập trường khác nhau:
+Two documents in the same collection can have different sets of fields:
 
 ~~~json
 { "name": "Mai", "phone": null }
@@ -132,62 +132,62 @@ Hai document trong một collection có thể có tập trường khác nhau:
 { "name": "Nam", "preferences": { "language": "vi" } }
 ~~~
 
-Trường `phone` bằng `null` khác với việc trường đó **không tồn tại**; hành vi truy vấn và mapping có thể khác nhau tùy điều kiện và converter. Khi đổi schema, cần có quy ước dữ liệu bắt buộc/tùy chọn, giá trị mặc định và tương thích với document cũ. JSON không tự bảo đảm khóa ngoại, uniqueness của email hay các quy tắc nghiệp vụ; ứng dụng và thiết kế lưu trữ phải xử lý những bất biến đó.
+Having a `phone` field set to `null` differs from the field being **absent**; query and mapping behavior can differ depending on predicates and converters. When evolving schemas, define conventions for required vs. optional fields, defaults, and backward compatibility with older documents. JSON does not automatically enforce foreign keys, email uniqueness, or business rules; the application and storage design must enforce those invariants.
 
-## 5. Thiết kế document ID cho truy cập theo khóa
+## 5. Designing Document IDs for Key-Based Access
 
-Document ID là yếu tố quyết định xem ứng dụng có thể truy cập trực tiếp bằng KV hay phải tìm kiếm trước.
+The document ID determines whether an application can access a document directly via KV or must search for it first.
 
-Ví dụ ID đề xuất:
+Suggested ID examples:
 
-| Loại dữ liệu | ID minh họa | Cách xác định |
+| Data Type | Illustrative ID | How It Is Determined |
 | --- | --- | --- |
-| Hồ sơ người dùng | `profile::u-1001` | Từ ID người dùng bất biến |
-| Giỏ hàng đang hoạt động | `cart::u-1001` | Từ ID người dùng nếu mỗi người chỉ có một giỏ |
-| Đơn hàng | `order::ord-09f4` | ID đơn hàng duy nhất được cấp khi tạo |
-| Phiên truy cập | `session::7f28c...` | Token/ID ngẫu nhiên không đoán được, với chính sách bảo mật phù hợp |
+| User profile | `profile::u-1001` | From an immutable user ID |
+| Active shopping cart | `cart::u-1001` | From the user ID if each user has at most one cart |
+| Order | `order::ord-09f4` | Unique order ID assigned at creation |
+| Session | `session::7f28c...` | Unpredictable random token/ID with appropriate security policies |
 
-Dấu `::` chỉ là **quy ước đặt tên** giúp con người hiểu khóa; Couchbase không yêu cầu tiền tố đó và không tự phân loại document theo dấu này. Không nên nhét email, số điện thoại, mật khẩu, token gốc hoặc dữ liệu riêng tư vào ID; khóa thường có mặt trong log, trace và thông báo lỗi. Nếu yêu cầu một người dùng chỉ có một giỏ hàng, ID xác định như `cart::u-1001` hỗ trợ tìm ngay giỏ mà không cần truy vấn theo `customerId`.
+The `::` delimiter is merely a **naming convention** for human readability; Couchbase neither requires that prefix nor classifies documents automatically by it. Never place emails, phone numbers, passwords, raw tokens, or private data into IDs; keys routinely appear in logs, traces, and error messages. If a business rule guarantees one cart per user, a deterministic ID like `cart::u-1001` lets you fetch the cart directly without querying by `customerId`.
 
-**Quy tắc chọn ID:**
+**Rules for choosing IDs:**
 
-1. Dùng giá trị ổn định qua vòng đời document. Không chọn email làm ID hồ sơ khi email có thể đổi.
-2. Biết rõ phạm vi định danh: bucket/scope/collection và tenant liên quan.
-3. Không để hai luồng tạo đối tượng khác nhau nhưng vô tình cấp cùng ID.
-4. Dùng định danh ngẫu nhiên phù hợp cho đối tượng không có khóa nghiệp vụ ổn định.
-5. Chỉ đưa tenant vào ID khi đó là chiến lược định danh đã thống nhất; vẫn phải kiểm soát quyền truy cập theo tenant ở tầng dịch vụ/database.
-6. Đừng mặc định tìm theo tiền tố ID là truy cập KV. KV yêu cầu **biết chính xác toàn bộ khóa**; tìm các khóa cùng tiền tố là bài toán truy vấn hoặc cơ chế liệt kê khác.
+1. Use a value that stays stable across the document's lifecycle. Do not use email as a profile ID when emails can change.
+2. Be explicit about identifier scope: bucket/scope/collection and tenant context.
+3. Prevent two creation flows for distinct objects from accidentally issuing the same ID.
+4. Use suitable random identifiers for objects without a stable natural key.
+5. Include tenant in the ID only when it is an agreed naming strategy; still enforce tenant access control at the service/database layer.
+6. Never assume ID-prefix search is KV access. KV requires **knowing the exact full key**; finding keys sharing a prefix is a query or separate enumeration problem.
 
-### Từ khóa nghiệp vụ đến ID
+### From Business Key to ID
 
 ~~~mermaid
 flowchart LR
-    R["GET /customers/u-1001"] --> ID["Tạo ID: profile::u-1001"]
+    R["GET /customers/u-1001"] --> ID["Build ID: profile::u-1001"]
     ID --> KV["KV get: collection + ID"]
-    KV --> D{"Có document?"}
-    D -->|Có| OK["Ánh xạ JSON → Java"]
-    D -->|Không| NF["Trả 404 theo quy ước API"]
+    KV --> D{"Document exists?"}
+    D -->|Yes| OK["Map JSON → Java"]
+    D -->|No| NF["Return 404 per API convention"]
 ~~~
 
-Nếu ứng dụng nhận email thay cho ID, không thể suy ra chắc chắn khóa `profile::u-1001` nếu thiếu bảng ánh xạ/thiết kế riêng. Lúc này có thể tìm qua SQL++ với index hoặc thiết kế document ánh xạ phụ, nhưng phải cân nhắc độ nhất quán và cập nhật đồng bộ.
+If an application receives an email instead of an ID, it cannot deterministically derive `profile::u-1001` without a lookup table or dedicated mapping design. In that case, you can search via SQL++ with an index or maintain a secondary lookup document, carefully weighing consistency and synchronized updates.
 
-## 6. Đọc ghi theo KV khác gì SQL++?
+## 6. How Does KV Read/Write Differ from SQL++?
 
-Couchbase hỗ trợ hai nhóm đường truy cập thường gặp:
+Couchbase supports two common access paths:
 
-| Tiêu chí | KV theo document ID | SQL++ theo trường JSON |
+| Criterion | KV by Document ID | SQL++ by JSON Fields |
 | --- | --- | --- |
-| Đầu vào | Collection và **chính xác ID** | Điều kiện lọc, sắp xếp, join, projection… |
-| Ví dụ | Đọc `cart::u-1001` | Tìm các giỏ cập nhật sau một thời điểm |
-| Cơ chế | Data/KV Service định vị document | Query Service thực thi SQL++, thường dựa vào index |
-| Secondary index | Không cần để lấy chính xác ID | Thường cần index phù hợp với truy vấn |
-| Kết quả | Một document hoặc không tồn tại | Không, một hoặc nhiều dòng |
-| Tính nhất quán ngay sau ghi | Thường dùng KV để lấy trạng thái document mới nhất theo key và semantics được cấu hình | Cần xét độ trễ cập nhật index và scan consistency |
-| Phù hợp | Tra cứu chi tiết, session, giỏ hàng, cập nhật theo ID | Màn hình tìm kiếm, lọc danh sách, báo cáo theo tiêu chí |
+| Input | Collection and **exact ID** | Filter predicates, sorting, joins, projections… |
+| Example | Read `cart::u-1001` | Find carts updated after a timestamp |
+| Mechanism | Data/KV Service locates the document | Query Service executes SQL++, typically backed by indexes |
+| Secondary index | Not needed to fetch an exact ID | Usually requires an index matching the query |
+| Result | One document or not found | Zero, one, or multiple rows |
+| Immediate post-write consistency | KV is typically used to fetch the latest document state by key under configured semantics | Must consider index update lag and scan consistency |
+| Best suited for | Detail lookups, sessions, carts, updates by ID | Search screens, filtered lists, criteria-based reports |
 
-**KV không thể tự thực hiện** yêu cầu “cho tôi 20 người có email thuộc domain X”. Việc biết giá trị trường JSON không đồng nghĩa biết document ID.
+**KV cannot on its own fulfill** a request like "give me 20 users whose email belongs to domain X". Knowing a JSON field value does not mean knowing the document ID.
 
-Ví dụ truy vấn SQL++ tìm theo email ở keyspace `app.identity.profiles`:
+Example SQL++ query searching by email in keyspace `app.identity.profiles`:
 
 ~~~sql
 SELECT META(p).id AS documentId, p.name, p.email
@@ -195,37 +195,37 @@ FROM `app`.`identity`.`profiles` AS p
 WHERE p.email = "an@example.com";
 ~~~
 
-Một index minh họa:
+An illustrative index:
 
 ~~~sql
 CREATE INDEX ix_profiles_email
 ON `app`.`identity`.`profiles`(email);
 ~~~
 
-Hai câu SQL++ này dùng để làm rõ mô hình truy cập, **không phải** SQL++ chính xác mà mọi phương thức Spring Data Repository sẽ sinh ra. Derived queries của Spring Data có thể kèm điều kiện phân biệt kiểu entity; hãy xem query thực và `EXPLAIN` khi thiết kế index. Ghi thêm index có chi phí lưu trữ và cập nhật; đừng tạo index chỉ để cải thiện thao tác `findById`.
+These two SQL++ statements clarify the access model and are **not** necessarily the exact SQL++ generated by every Spring Data Repository method. Spring Data derived queries may include entity-type discriminator conditions; inspect actual generated queries and `EXPLAIN` output when designing indexes. Adding extra indexes carries storage and write costs; never create an index just to optimize `findById`.
 
-### 6.1. Các thao tác KV và ngữ nghĩa thường gặp
+### 6.1. Common KV Operations and Semantics
 
-| Thao tác | Ý nghĩa | Khi sử dụng |
+| Operation | Meaning | When Used |
 | --- | --- | --- |
-| `get` | Đọc document theo ID | Xem hồ sơ, lấy giỏ hàng |
-| `insert` | Chỉ tạo nếu ID chưa có; trùng ID thì báo lỗi | Tạo đối tượng cần ngăn ghi đè |
-| `upsert` | Tạo mới hoặc thay thế giá trị theo ID | Trường hợp thực sự cho phép ghi đè |
-| `replace` | Thay document đã tồn tại; có thể kèm CAS | Cập nhật có kiểm soát |
-| `remove` | Xóa theo ID | Xóa đối tượng theo yêu cầu |
-| `exists` | Kiểm tra ID tồn tại | Kiểm tra tồn tại (vẫn phải xử lý race condition) |
+| `get` | Read document by ID | View profile, fetch cart |
+| `insert` | Create only if ID does not exist; fail if duplicate ID | Create objects where overwrites must be prevented |
+| `upsert` | Create or replace value at ID | Cases where overwriting is explicitly intended |
+| `replace` | Replace an existing document; can include CAS | Controlled updates |
+| `remove` | Delete by ID | Delete an object on request |
+| `exists` | Check whether ID exists | Existence check (still must handle race conditions) |
 
-Bảng trên mô tả ngữ nghĩa **ở mức KV/SDK**. Phương thức `save` trong Spring Data là API mức entity và hành vi cụ thể còn chịu ảnh hưởng của metadata/versioning; không đồng nhất máy móc `save` với mọi thao tác trong bảng.
+The table above describes semantics **at the KV/SDK level**. Spring Data's `save` method is an entity-level API whose exact behavior is also influenced by metadata/versioning; do not mechanically equate `save` with every operation in the table.
 
-Lỗi race condition điển hình: gọi `exists` trước rồi `insert` **không** bảo đảm không xảy ra cạnh tranh. Hai request đều có thể đọc “chưa tồn tại” trước khi một request ghi. Cần để thao tác tạo có điều kiện (như insert) hoặc cơ chế ràng buộc nghiệp vụ quyết định kết quả cuối cùng.
+Classic race condition bug: calling `exists` followed by `insert` **does not** guarantee no contention occurs. Two requests can both read "does not exist" before either writes. Let conditional creation (such as `insert`) or a business constraint mechanism determine the final outcome.
 
-## 7. Truy cập JSON bằng Spring Data Couchbase
+## 7. Accessing JSON with Spring Data Couchbase
 
-Mục tiêu của Spring Data Couchbase là ánh xạ giữa Java object và JSON document, hỗ trợ Repository, `CouchbaseTemplate` và Reactive API mà không yêu cầu service tự chuyển đổi JSON trong các trường hợp thông thường.
+Spring Data Couchbase aims to map between Java objects and JSON documents, supporting Repository, `CouchbaseTemplate`, and Reactive APIs without requiring services to manually convert JSON in typical cases.
 
-### 7.1. Entity và mapping
+### 7.1. Entities and Mapping
 
-Ví dụ sau minh họa kiểu Java cho document hồ sơ. Giả sử ứng dụng đã cấu hình Couchbase connection, bucket và mapping tới collection phù hợp với phiên bản Spring Boot/Spring Data đang sử dụng.
+The following example illustrates a Java type for a profile document. Assume the application has configured the Couchbase connection, bucket, and collection mapping compatible with the Spring Boot/Spring Data version in use.
 
 ~~~java
 import java.util.List;
@@ -301,17 +301,17 @@ public class CustomerProfile {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `@Document`: đánh dấu entity được Couchbase mapping.
-- `@Id`: định danh document ở Couchbase, **không yêu cầu lưu vào JSON body**.
-- `@Field`: đưa thuộc tính vào JSON, bao gồm object lồng nhau như `preferences`.
-- `@Version`: Spring Data dùng thông tin phiên bản/CAS để hỗ trợ optimistic locking. CAS là metadata do server quản lý, không phải số tăng tuần tự do ứng dụng tự ghi trong JSON.
-- Dữ liệu thực tế có thể có trường metadata phân biệt loại entity do Spring Data thêm, ví dụ `_class`, tùy cấu hình mapper. Cần xác nhận JSON và query generated trong môi trường thật.
+- `@Document`: marks the entity as mapped to Couchbase.
+- `@Id`: identifies the document in Couchbase, **without requiring it to be stored in the JSON body**.
+- `@Field`: includes properties in JSON, including nested objects such as `preferences`.
+- `@Version`: Spring Data uses version/CAS metadata to support optimistic locking. CAS is server-managed metadata, not a sequential counter written into JSON by the application.
+- Actual stored data may contain an entity-type discriminator field added by Spring Data, such as `_class`, depending on mapper configuration. Verify actual JSON and generated queries in a real environment.
 
-Ví dụ nhằm làm rõ cách ánh xạ; kiểu Java và chú thích collection, độ tương thích Java/Boot phải được thống nhất với dependency cụ thể của dự án.
+This example is meant to clarify mapping; Java types, collection annotations, and Java/Boot compatibility must match your project's specific dependencies.
 
-### 7.2. Repository và truy cập theo key
+### 7.2. Repository and Key-Based Access
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -354,132 +354,132 @@ public class CustomerProfileService {
 }
 ~~~
 
-Tuyến chính của `findById(documentId)` là lookup theo khóa, không phải quét tập document tìm trường `id` trong JSON. `save(profile)` làm việc trên entity; khi dùng `@Version`, phiên bản của entity ảnh hưởng đến cách Spring Data kiểm soát insert/update và xung đột ghi. API xóa cần được service bảo vệ bởi phân quyền và quy tắc nghiệp vụ; không nên nhận trực tiếp khóa tùy ý từ client rồi tin tưởng tuyệt đối.
+The primary path of `findById(documentId)` is key-based lookup, not scanning a set of documents for an `id` field in JSON. `save(profile)` operates on the entity; when `@Version` is present, the entity version influences how Spring Data controls insert/update and write conflicts. Delete APIs should be guarded by authorization and business rules in the service; never accept arbitrary keys directly from a client and trust them blindly.
 
-Để tìm theo `email`, có thể thêm phương thức dẫn xuất `findByEmail`; lúc đó API không còn là lookup thuần theo key, cần xem truy vấn SQL++/index. Đây là hai cách truy cập cần được đo và thiết kế riêng.
+To search by `email`, you can add a derived method `findByEmail`; at that point the API is no longer a pure key lookup and requires examining the SQL++ query and index. These are two distinct access paths that should be measured and designed separately.
 
-### 7.3. Khi nào chọn Template hoặc SDK?
+### 7.3. When to Choose Template or SDK?
 
-- **Repository:** CRUD entity theo ID, phương thức tìm kiếm phổ biến, phù hợp phần lớn thao tác tầng ứng dụng.
-- **`CouchbaseTemplate`:** cần kiểm soát trực tiếp hơn cấu hình query/mapping/thao tác trên entity trong hệ sinh thái Spring Data.
-- **Couchbase Java SDK:** thao tác chuyên sâu, điều chỉnh KV đặc thù, sub-document operations hoặc lựa chọn tính năng mà abstraction hiện dùng chưa phơi bày thuận tiện.
-- **Reactive Repository/Template:** với ứng dụng đã dùng Reactor/WebFlux và muốn chuỗi I/O không chặn; API reactive không làm một query thiếu index trở nên nhanh.
+- **Repository:** Entity CRUD by ID and common search methods, suited for most application-layer operations.
+- **`CouchbaseTemplate`:** When you need tighter control over query/mapping configuration or entity operations within the Spring Data ecosystem.
+- **Couchbase Java SDK:** Deep operations, specialized KV tuning, sub-document operations, or features not conveniently exposed by the current abstraction.
+- **Reactive Repository/Template:** For applications already using Reactor/WebFlux that want a non-blocking I/O pipeline; reactive APIs do not make an unindexed query fast.
 
-Không có một API tối ưu cho mọi workload. Chọn theo đường truy cập, yêu cầu concurrency và khả năng quan sát vận hành.
+No single API is optimal for every workload. Choose based on access paths, concurrency needs, and operational observability.
 
-## 8. Cập nhật document và xử lý ghi đồng thời
+## 8. Updating Documents and Handling Concurrent Writes
 
-Hình dung hai request cùng đọc một hồ sơ:
+Imagine two requests concurrently reading the same profile:
 
 ~~~text
-T0: Request A đọc profile::u-1001, CAS = C1
-T1: Request B đọc profile::u-1001, CAS = C1
-T2: A đổi locale và ghi -> thành công, CAS = C2
-T3: B đổi receiveEmail trên bản cũ, ghi với CAS = C1
-T4: Nếu dùng optimistic locking -> xung đột thay vì ghi đè thay đổi của A
+T0: Request A reads profile::u-1001, CAS = C1
+T1: Request B reads profile::u-1001, CAS = C1
+T2: A updates locale and writes -> succeeds, CAS = C2
+T3: B updates receiveEmail on stale copy, writes with CAS = C1
+T4: With optimistic locking -> conflict instead of overwriting A's change
 ~~~
 
-Dùng `@Version` cho entity thường giúp phát hiện xung đột khi lưu. Khi bắt được xung đột, service có thể yêu cầu người dùng làm mới dữ liệu hoặc **đọc lại bản mới, áp dụng lại thay đổi nghiệp vụ rồi retry có giới hạn**. Retry phải có quy tắc để tránh gửi lại tác dụng phụ như gọi thanh toán hay gửi email.
+Adding `@Version` to an entity typically enables conflict detection on save. When a conflict is caught, the service can ask the user to refresh or **re-read the latest version, reapply the business change, and perform a bounded retry**. Retries must follow strict rules to avoid re-triggering side effects like charging payments or sending emails.
 
-### 8.1. Ghi nguyên document hay cập nhật một phần?
+### 8.1. Write the Whole Document or Update Partially?
 
-Có hai cách tư duy:
+There are two mental models:
 
-- **Đọc–sửa–ghi entity**: lấy document thành Java object, thay đổi thuộc tính, lưu trở lại. Cách này rõ ràng trong domain code; với concurrency phải nghĩ tới CAS.
-- **Sub-document KV operation**: SDK có thao tác cập nhật một đường dẫn JSON hoặc một phần của document mà không cần truyền toàn bộ body giữa client và server. Đây là lựa chọn để tối ưu một số phép thay đổi nhưng vẫn cần kiểm soát đường dẫn, kiểu dữ liệu, điều kiện cập nhật và xung đột.
+- **Read–modify–write entity**: fetch the document into a Java object, mutate properties, and save it back. This is clean in domain code; under concurrency, account for CAS.
+- **Sub-document KV operation**: the SDK offers operations to update a single JSON path or part of a document without transferring the whole body between client and server. This can optimize certain mutations, though you still must control paths, data types, update conditions, and conflicts.
 
-Một thay đổi trong một document có thể được xử lý nguyên tử ở cấp document, nhưng không vì thế tự suy ra hai document khác nhau được cập nhật nguyên tử cùng nhau. Nếu chuyển hàng từ kho A sang kho B, hoặc tạo đơn và trừ tồn kho ở các document riêng, phải thiết kế giao dịch đa document hoặc workflow bù trừ theo yêu cầu nhất quán.
+A change within one document can be handled atomically at the document level, but do not assume two separate documents are updated atomically together. Moving inventory from warehouse A to warehouse B, or creating an order while deducting stock in separate documents, requires multi-document transactions or a compensating workflow matching consistency requirements.
 
-### 8.2. CAS khác TTL và durability
+### 8.2. How CAS Differs from TTL and Durability
 
-| Cơ chế | Trả lời câu hỏi | Ví dụ |
+| Mechanism | Question Answered | Example |
 | --- | --- | --- |
-| **CAS** | Có ai thay document kể từ khi tôi đọc? | Không làm mất thay đổi giữa hai tab |
-| **TTL/expiry** | Document nên tự hết hạn khi nào? | Phiên tạm hết hạn theo thời gian |
-| **Durability** | Ghi đã đạt mức xác nhận/lưu bền yêu cầu chưa? | Chọn mức bảo đảm khi ghi dữ liệu quan trọng |
-| **Transaction** | Nhiều thao tác liên quan có cần cùng thành công/thất bại? | Tạo đơn và cập nhật dữ liệu đi kèm |
+| **CAS** | Has anyone changed the document since I read it? | Avoid losing changes between two tabs |
+| **TTL/expiry** | When should the document automatically expire? | Temporary session expires after a timeout |
+| **Durability** | Has the write reached the required acknowledgment/persistence level? | Choose guarantees when writing critical data |
+| **Transaction** | Must multiple related operations succeed or fail together? | Create order and update accompanying data |
 
-Bốn vấn đề này độc lập về mục đích. TTL nằm trong metadata, không phải một trường `expiresAt` thông thường mà Couchbase tự hiểu. Cách thiết lập/thay đổi expiry qua entity, template và SDK cần đối chiếu tài liệu theo phiên bản; không giả định mọi thao tác `save` sẽ giữ nguyên expiry trong mọi cấu hình.
+These four concerns serve independent purposes. TTL resides in metadata, not in an ordinary `expiresAt` JSON field understood automatically by Couchbase. How expiry is set or updated across entities, templates, and the SDK should be checked against version-specific docs; never assume every `save` preserves existing expiry in every configuration.
 
-## 9. Truy vấn ngay sau khi ghi: vấn đề nhìn thấy dữ liệu
+## 9. Querying Immediately After Writing: Data Visibility
 
-Giả sử ứng dụng tạo hồ sơ và thực hiện liên tiếp:
+Suppose an application creates a profile and executes in sequence:
 
-1. `repository.save(profile)` ghi document.
-2. `repository.findById("profile::u-1001")` truy cập theo key.
-3. `repository.findByEmail("an@example.com")` truy vấn theo thuộc tính và index.
+1. `repository.save(profile)` writes the document.
+2. `repository.findById("profile::u-1001")` accesses by key.
+3. `repository.findByEmail("an@example.com")` queries by attribute and index.
 
-Bước 2 và bước 3 có đường thực thi khác nhau. Với query dùng secondary index, việc cập nhật index có thể chưa bắt kịp thao tác ghi; kết quả query mặc định có thể **tạm thời chưa phản ánh** document vừa ghi. Khi hệ thống cần khả năng read-your-writes ở query, phải xác định scan consistency phù hợp, chẳng hạn `request_plus` hoặc chính sách consistency theo mutation token khi API cung cấp, đồng thời đo độ trễ tăng thêm.
+Steps 2 and 3 follow different execution paths. For queries using a secondary index, index updates may lag behind the write; default query results may **temporarily omit** the newly written document. When a system requires read-your-writes in queries, specify an appropriate scan consistency—such as `request_plus` or mutation-token consistency where exposed by the API—and measure the added latency.
 
-Đọc KV trực tiếp theo ID giúp tránh sự phụ thuộc vào secondary index cho tình huống biết khóa. Tuy nhiên, không nên gom mọi khái niệm nhất quán, khả dụng và độ bền ghi thành một bảo đảm đơn giản: timeout, failover, durability và tính nhất quán truy vấn vẫn cần xem xét theo cluster và API đang dùng.
+Direct KV reads by ID avoid depending on secondary indexes when the key is known. Still, avoid collapsing consistency, availability, and write durability into a single simplistic guarantee: timeouts, failover, durability, and query consistency all need evaluation against your cluster and API.
 
-## 10. Hiệu năng: khi nào document key mang lại lợi ích rõ nhất?
+## 10. Performance: When Do Document Keys Deliver the Clearest Benefits?
 
-### Trường hợp A — Xem giỏ hàng của người dùng
+### Case A — Viewing a User's Shopping Cart
 
-API nhận `userId = u-1001`. Nếu ID giỏ được quy ước là `cart::u-1001` trong collection `carts`, service biết luôn collection và key. Một lần `findById` có thể lấy cả danh sách items và tổng tiền tạm tính, không cần tìm theo trường `userId`.
+An API receives `userId = u-1001`. If the cart ID is defined as `cart::u-1001` in collection `carts`, the service immediately knows both collection and key. A single `findById` fetches both the item list and subtotal without searching by a `userId` field.
 
-Rủi ro: nếu hai request thay đổi giỏ đồng thời, phải dùng optimistic locking/CAS hoặc thao tác có điều kiện; một document quá lớn hay bị cập nhật quá dày sẽ gây contention.
+Risk: if two requests modify the cart simultaneously, use optimistic locking/CAS or conditional operations; an oversized or heavily contended document creates contention.
 
-### Trường hợp B — Xem đơn hàng từ URL
+### Case B — Viewing an Order from a URL
 
-`GET /orders/ord-09f4` ánh xạ tới `order::ord-09f4`. Đọc theo key phù hợp cho màn hình chi tiết. Ngược lại, “liệt kê đơn hàng của người dùng trong tháng này” cần truy vấn theo `customerId` và `placedAt` (hoặc cơ chế index/tổng hợp riêng); không thể dùng một KV get duy nhất.
+`GET /orders/ord-09f4` maps to `order::ord-09f4`. Reading by key fits the detail screen. By contrast, "list a user's orders this month" needs queries by `customerId` and `placedAt` (or a dedicated index/aggregation mechanism); a single KV get cannot do this.
 
-### Trường hợp C — Session hết hạn
+### Case C — Expiring Sessions
 
-Ứng dụng lưu document session theo khóa phiên ngẫu nhiên, với expiry thích hợp. Truy cập session bằng đúng khóa phù hợp KV; TTL giúp quản lý vòng đời. Cần lưu ý xóa do hết hạn có cơ chế xử lý theo hệ thống, không phải bộ hẹn giờ chính xác đến từng mili giây để kích hoạt một nghiệp vụ khác.
+The application stores session documents under random session keys with an appropriate expiry. Accessing a session by exact key fits KV; TTL manages lifecycle. Note that expiration cleanup runs via system background mechanics, not a millisecond-accurate timer that triggers downstream business workflows.
 
-### Trường hợp D — Tìm hồ sơ bằng email
+### Case D — Finding a Profile by Email
 
-Nếu API chỉ nhận email, `findById` không giải quyết được vì không biết ID người dùng. Dùng truy vấn SQL++ với index email hoặc cơ chế ánh xạ email–ID được thiết kế riêng. Nếu email phải duy nhất, đừng suy rằng tạo secondary index thông thường tự bảo đảm tính duy nhất của email; phải thiết kế ràng buộc và thao tác tạo/cập nhật phù hợp.
+If an API receives only an email, `findById` cannot resolve it because the user ID is unknown. Use a SQL++ query with an email index or a dedicated email-to-ID lookup design. If emails must be unique, do not assume a regular secondary index enforces email uniqueness; design explicit constraints and creation/update operations.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách cải thiện |
+| Symptom | Cause | Improvement |
 | --- | --- | --- |
-| Truy vấn theo ID lại chậm vì phải lọc toàn bộ document | Lưu khóa chỉ trong JSON, không biết metadata key | Thiết kế quy ước ID ổn định và truy cập `findById` |
-| Document hồ sơ đổi email khiến phải đổi ID | Dùng email làm khóa chính | Dùng ID bất biến; email là thuộc tính thay đổi |
-| Giỏ hàng mất dữ liệu của một tab | Ghi đè document không kiểm tra bản cũ | `@Version`/CAS, giải quyết xung đột |
-| Danh sách đánh giá được embed mãi trong sản phẩm | Mảng không giới hạn, cập nhật tập trung | Tách đánh giá thành document riêng |
-| Tìm theo email vừa lưu lại không thấy | Query qua index, consistency chưa đáp ứng | Kiểm tra index và scan consistency |
-| `findById` hoạt động nhưng `findByEmail` lỗi | Thiếu index hoặc sai collection/điều kiện query | Tạo index phù hợp, xem SQL++ sinh ra và `EXPLAIN` |
-| Dữ liệu trong JSON đọc sang Java sai | Khác tên trường, kiểu dữ liệu hoặc schema qua các phiên bản | Chuẩn hóa mapper, default, migration và kiểm thử tương thích |
-| Hai collection có cùng ID bị xem là cùng document | Hiểu sai phạm vi duy nhất của key | Luôn định danh cùng bucket/scope/collection |
+| Lookup by ID is slow because it filters all documents | Key stored only inside JSON, metadata key unknown | Design a stable ID convention and use `findById` |
+| Changing a profile's email forces changing its ID | Using email as the primary key | Use an immutable ID; keep email as a mutable attribute |
+| Cart loses changes from another tab | Overwriting document without checking stale version | Use `@Version`/CAS and resolve conflicts |
+| Product reviews embedded indefinitely inside product | Unbounded array, high write contention | Split reviews into separate documents |
+| Newly saved email not found in search | Index-backed query, consistency not strict enough | Verify index and scan consistency |
+| `findById` works, `findByEmail` fails | Missing index or wrong collection/query condition | Create proper index, inspect generated SQL++ and `EXPLAIN` |
+| JSON deserializes incorrectly into Java | Field name, data type, or schema drift across versions | Standardize mappers, defaults, migrations, and compatibility tests |
+| Same ID in two collections treated as the same document | Misunderstanding key uniqueness scope | Always identify documents together with bucket/scope/collection |
 
-Để vận hành ổn định, cần thêm timeout, retry có giới hạn, xác thực/phân quyền, theo dõi độ trễ KV và SQL++, số lỗi CAS, dung lượng document, tác động của index và load test với phân bố key thực tế. Với workload reactive, giữ pipeline không chặn và quan sát cả mức dùng connection/tài nguyên server.
+For stable operations, also configure timeouts, bounded retries, authentication/authorization, monitoring for KV and SQL++ latency, CAS error rates, document sizes, index overhead, and load tests with realistic key distributions. For reactive workloads, keep the pipeline non-blocking and monitor both connection usage and server resources.
 
-## 12. Thực hành tư duy thiết kế
+## 12. Design Thinking Exercise
 
-**Bài tập:** Một nền tảng học trực tuyến quản lý hồ sơ học viên, khóa học, tiến độ từng học viên và lịch sử xem bài. API phổ biến:
+**Exercise:** An online learning platform manages student profiles, courses, per-student progress, and lesson-viewing history. Common APIs:
 
-- Xem hồ sơ từ ID học viên.
-- Xem tiến độ của một học viên trong một khóa học.
-- Liệt kê toàn bộ khóa học mà học viên đang học.
-- Ghi sự kiện mỗi lần người dùng xem bài.
-- Hết hạn mã truy cập tạm sau 15 phút.
+- View a profile by student ID.
+- View a student's progress in a course.
+- List all courses a student is enrolled in.
+- Record an event each time a user watches a lesson.
+- Expire temporary access codes after 15 minutes.
 
-**Phương án gợi ý:**
+**Suggested approach:**
 
-| Dữ liệu | Khóa gợi ý | Chiến lược truy cập |
+| Data | Suggested Key | Access Strategy |
 | --- | --- | --- |
-| Hồ sơ học viên | `student::s-123` | KV get theo ID |
-| Tiến độ học viên–khóa học | `progress::s-123::course-456` | KV get khi biết cặp ID; CAS khi cập nhật đồng thời |
-| Danh sách khóa đã đăng ký | Document enrollment riêng hoặc mô hình tổng hợp có giới hạn | Query/index theo học viên hoặc cache/tổng hợp được cập nhật có kiểm soát |
-| Lịch sử xem bài | ID sự kiện duy nhất cho mỗi lần xem | Ghi độc lập, query theo học viên/thời gian khi cần |
-| Mã truy cập tạm | ID ngẫu nhiên có entropy phù hợp | KV get và expiry được cấu hình |
+| Student profile | `student::s-123` | KV get by ID |
+| Student–course progress | `progress::s-123::course-456` | KV get when ID pair is known; CAS for concurrent updates |
+| Enrolled course list | Separate enrollment documents or a bounded summary model | Query/index by student or controlled cache/summary updates |
+| Lesson viewing history | Unique event ID per view | Independent writes, query by student/time when needed |
+| Temporary access code | Random ID with sufficient entropy | KV get and configured expiry |
 
-Không nhất thiết phải lấy toàn bộ lịch sử xem bài bằng một document học viên; lịch sử tăng liên tục. Với tiến độ, cặp ID định danh giúp truy cập trực tiếp, nhưng vẫn phải quyết định cách xử lý nhiều thiết bị đồng thời và quy tắc chỉ tiến lên của phần trăm hoàn thành.
+There is no reason to cram all lesson-viewing history into one student document; history grows continuously. For progress, a composite ID enables direct access, though you still must decide how to handle multiple concurrent devices and monotonic progress rules.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-1. Nếu hai collection đều có khóa `student::s-123`, có phải cùng một document không? **Không** — key chỉ có ý nghĩa trong collection tương ứng.
-2. Khi đã biết ID chính xác, cần tạo secondary index để `findById` hoạt động không? **Không**.
-3. Lưu `"id": "student::s-123"` vào JSON có tự động biến nó thành document key không? **Không** — phải dùng metadata key thông qua API/mapping phù hợp.
-4. `@Version` giải quyết trường hợp gì? **Phát hiện xung đột cập nhật**, không thay thế giao dịch nhiều document.
-5. Vì sao truy vấn theo email có thể chưa thấy document vừa tạo? **Index/query consistency** có thể khác đường đọc KV.
+1. If two collections both have key `student::s-123`, are they the same document? **No** — a key only has meaning within its collection.
+2. When the exact ID is already known, do you need a secondary index for `findById` to work? **No**.
+3. Does saving `"id": "student::s-123"` in JSON automatically make it the document key? **No** — you must set the metadata key through the appropriate API/mapping.
+4. What does `@Version` solve? **Detecting update conflicts**, not replacing multi-document transactions.
+5. Why might an email query miss a newly created document? **Index/query consistency** can differ from the KV read path.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Mô hình JSON document của Couchbase cho phép lưu một đơn vị nghiệp vụ dưới dạng cấu trúc có thể lồng nhau; **document ID là địa chỉ truy cập trực tiếp** tới đơn vị đó trong collection. Thiết kế key bền vững, chọn ranh giới embed/tham chiếu và hiểu rõ KV là nền tảng để tầng truy cập Spring Data Couchbase đạt hiệu năng tốt.
+Couchbase's JSON document model lets you store a business unit as a potentially nested structure; the **document ID is the direct access address** to that unit within a collection. Designing durable keys, choosing embed/reference boundaries, and understanding KV are the foundation for a performant Spring Data Couchbase data access layer.
 
-`CouchbaseRepository` giúp ánh xạ Java object và thực hiện CRUD theo key; `CouchbaseTemplate` và SDK mở thêm lựa chọn cho thao tác đặc thù, còn reactive API thích hợp với luồng xử lý I/O không chặn. Để dữ liệu đúng và có thể vận hành, cần kết hợp thiết kế document với **index SQL++, CAS, TTL, durability và transaction** theo nhu cầu thực tế.
+`CouchbaseRepository` maps Java objects and handles key-based CRUD; `CouchbaseTemplate` and the SDK open up options for specialized operations, while reactive APIs fit non-blocking I/O pipelines. For correctness and operability, combine document modeling with **SQL++ indexes, CAS, TTL, durability, and transactions** tailored to real requirements.

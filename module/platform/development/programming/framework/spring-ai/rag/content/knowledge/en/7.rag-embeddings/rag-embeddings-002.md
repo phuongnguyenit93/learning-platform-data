@@ -1,151 +1,151 @@
-# Dùng mô hình và cấu hình embedding nhất quán giữa lập chỉ mục và truy vấn
+# Using Consistent Embedding Models and Configurations Between Indexing and Querying
 
-Trong một hệ thống RAG, tài liệu được chuyển thành vector embedding khi lập chỉ mục. Khi người dùng đặt câu hỏi, câu hỏi cũng được chuyển thành vector để tìm những đoạn tài liệu gần về mặt ngữ nghĩa. Hai vector chỉ có thể so sánh có ý nghĩa khi chúng thuộc cùng một không gian embedding tương thích.
+In a RAG system, documents are converted into embedding vectors during indexing. When a user asks a question, the question is also converted into a vector to find semantically close document passages. Two vectors can only be compared meaningfully when they belong to the same compatible embedding space.
 
-Điều này nghe có vẻ đơn giản: dùng cùng một mô hình embedding cho tài liệu và câu hỏi. Nhưng trong ứng dụng thực tế, cấu hình còn bao gồm phiên bản mô hình, số chiều đầu ra, cách chuẩn hóa vector, tiền xử lý văn bản, chỉ dẫn riêng cho truy vấn và tài liệu, giới hạn token và metric tìm kiếm. Một thay đổi ở bất kỳ phần nào trong số đó cũng có thể làm kết quả truy xuất suy giảm.
+This sounds simple: use the same embedding model for both documents and questions. In real applications, however, configuration also includes the model version, output dimensions, vector normalization, text preprocessing, specific instructions for queries and documents, token limits, and search metrics. A change in any of these parts can degrade retrieval results.
 
-Spring AI cung cấp abstraction EmbeddingModel và VectorStore để kết nối mô hình embedding với kho vector. Khi xây dựng pipeline, cần bảo đảm quá trình thêm Document và quá trình tìm kiếm bằng câu hỏi dùng cấu hình tương thích. Bài học này giải thích nguyên tắc đó, cách tổ chức cấu hình, cách thay đổi mô hình an toàn và cách đánh giá chất lượng truy xuất.
+Spring AI provides the `EmbeddingModel` and `VectorStore` abstractions to connect embedding models with vector stores. When building a pipeline, you must ensure that adding Documents and searching with questions use compatible configurations. This lesson explains that principle, how to organize configurations, how to change models safely, and how to evaluate retrieval quality.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao vector tài liệu và vector truy vấn cần thuộc cùng không gian embedding.
-- Phân biệt số chiều vector với khả năng tương thích ngữ nghĩa giữa hai mô hình.
-- Xác định các cấu hình cần được giữ nhất quán khi lập chỉ mục và truy vấn.
-- Nhận biết trường hợp mô hình retrieval dùng cách mã hóa riêng cho query và document.
-- Tổ chức EmbeddingModel và VectorStore trong ứng dụng Spring AI.
-- Lập kế hoạch tạo lại embedding khi đổi mô hình hoặc cấu hình.
-- Đánh giá chất lượng truy xuất và theo dõi cấu hình embedding trong vận hành.
+- Explain why document vectors and query vectors need to belong to the same embedding space.
+- Distinguish vector dimensions from semantic compatibility between two models.
+- Identify the configurations that must be kept consistent between indexing and querying.
+- Recognize when a retrieval model uses separate encoding modes for queries and documents.
+- Organize `EmbeddingModel` and `VectorStore` in a Spring AI application.
+- Plan re-embedding when changing models or configurations.
+- Evaluate retrieval quality and monitor embedding configurations in production.
 
-## Hai phía của phép tìm kiếm vector
+## Two Sides of Vector Search
 
-### Lập chỉ mục tài liệu
+### Document Indexing
 
-Ở giai đoạn nạp dữ liệu, ứng dụng đọc tài liệu, chuẩn hóa, chia thành các chunk và tạo embedding cho từng chunk. Vector cùng nội dung và metadata được lưu trong vector store.
+During the data ingestion phase, the application reads documents, normalizes them, splits them into chunks, and generates embeddings for each chunk. The vectors, along with the content and metadata, are stored in the vector store.
 
-Ví dụ, một tài liệu có đoạn:
-
-~~~text
-Yêu cầu hoàn tiền trên 5.000.000 đồng cần trưởng bộ phận
-phê duyệt trước khi chuyển đến bộ phận tài chính.
-~~~
-
-Ứng dụng gửi đoạn văn đã chuẩn bị đến embedding model. Kết quả là một vector có số chiều do mô hình và cấu hình đầu ra quyết định. Vector store lưu vector này cùng Document hoặc tham chiếu đến nội dung, cũng như metadata như tên tài liệu, mục, trang và phiên bản.
-
-### Truy vấn bằng câu hỏi
-
-Khi người dùng hỏi:
+For example, a document contains the passage:
 
 ~~~text
-Ai cần phê duyệt yêu cầu hoàn tiền trên 5 triệu đồng?
+Expense reimbursement requests over 5,000,000 VND require department head
+approval before being forwarded to the finance department.
 ~~~
 
-Ứng dụng chuyển câu hỏi thành vector truy vấn. Vector store so sánh vector truy vấn với các vector tài liệu, xếp hạng các bản ghi theo metric được cấu hình và trả về những Document phù hợp.
+The application sends the prepared passage to the embedding model. The result is a vector whose dimensions are determined by the model and output configuration. The vector store saves this vector along with the Document or a reference to the content, as well as metadata such as document name, section, page, and version.
+
+### Querying with a Question
+
+When a user asks:
+
+~~~text
+Who needs to approve reimbursement requests over 5 million VND?
+~~~
+
+The application converts the question into a query vector. The vector store compares the query vector against document vectors, ranks the records according to the configured metric, and returns matching Documents.
 
 ~~~mermaid
 flowchart TD
-    A["Tài liệu nguồn"] --> B["Đọc, chuẩn hóa và chia chunk"]
+    A["Source documents"] --> B["Read, normalize, and chunk"]
     B --> C["EmbeddingModel: document input"]
     C --> D[("VectorStore: document vectors")]
 
-    Q["Câu hỏi người dùng"] --> E["Chuẩn hóa query"]
+    Q["User question"] --> E["Normalize query"]
     E --> F["EmbeddingModel: query input"]
     F --> G["Query vector"]
-    D --> H["So sánh trong cùng vector space"]
+    D --> H["Compare in the same vector space"]
     G --> H
-    H --> I["Top-k Document"]
-    I --> J["Bổ sung ngữ cảnh cho LLM"]
-    J --> K["Câu trả lời"]
+    H --> I["Top-k Documents"]
+    I --> J["Augment context for LLM"]
+    J --> K["Answer"]
 ~~~
 
-Phép tìm kiếm dựa trên khoảng cách hoặc độ tương đồng giữa các vector. Nếu vector tài liệu được tạo bởi một mô hình và vector truy vấn được tạo bởi một mô hình khác không tương thích, việc so sánh có thể vẫn chạy về mặt kỹ thuật nhưng thứ hạng không còn đáng tin cậy.
+Search relies on distance or similarity between vectors. If document vectors are created by one model and query vectors are created by another incompatible model, the comparison may still run technically, but the rankings will no longer be reliable.
 
-## Cùng số chiều chưa đủ để bảo đảm tương thích
+## Same Dimension Is Not Enough to Guarantee Compatibility
 
-Vector có số chiều là số lượng phần tử trong mảng số. Ví dụ, một mô hình có thể tạo vector 768 chiều, một mô hình khác cũng tạo vector 768 chiều. Hai vector có cùng độ dài nên có thể được đưa vào phép tính cosine similarity hoặc dot product, nhưng điều đó không có nghĩa chúng biểu diễn ý nghĩa theo cùng một hệ tọa độ.
+A vector's dimension is the number of elements in its numeric array. For example, one model might produce 768-dimensional vectors, and another model might also produce 768-dimensional vectors. Because both vectors have the same length, they can be fed into a cosine similarity or dot product calculation, but that does not mean they represent meaning in the same coordinate system.
 
-Hãy hình dung hai bản đồ cùng có 100 điểm đánh dấu nhưng dùng hệ tọa độ và tỷ lệ khác nhau. Hai điểm có cùng cặp số không nhất thiết chỉ cùng một địa điểm. Tương tự, vector của hai embedding model có cùng số chiều vẫn có thể nằm trong hai không gian ngữ nghĩa khác nhau.
+Imagine two maps that both have 100 marker points but use different coordinate systems and scales. Two points with the same pair of numbers do not necessarily refer to the same physical location. Similarly, vectors from two embedding models with the same dimensionality can still reside in two completely different semantic spaces.
 
-| Tình huống | Có thể so sánh trực tiếp không? | Cách xử lý |
+| Scenario | Directly Comparable? | How to Handle |
 | --- | --- | --- |
-| Cùng model, cùng phiên bản và cùng cấu hình | Thường có, nếu metric và preprocessing phù hợp | Dùng chung cấu hình cho index và query |
-| Cùng họ model nhưng khác phiên bản | Không nên mặc định tương thích | Kiểm tra cam kết tương thích; thường cần đánh giá và lập chỉ mục lại |
-| Hai model khác nhau nhưng cùng số chiều | Không thể kết luận tương thích | Không trộn vector; tạo chỉ mục riêng và kiểm thử |
-| Cùng model nhưng một bên đổi số chiều đầu ra | Không tương thích với schema vector hiện tại | Tạo collection hoặc index mới với dimension phù hợp |
-| Cùng model nhưng đổi cách tiền xử lý hoặc chỉ dẫn tác vụ | Có thể làm lệch phân bố vector | Đánh giá tác động; nếu thay đổi phía tài liệu thì tạo lại embedding |
-| Model có encoder riêng cho query và document | Có thể tương thích nếu model được thiết kế như vậy | Dùng đúng hai chế độ mã hóa theo hướng dẫn của model |
+| Same model, same version, and same configuration | Usually yes, if metric and preprocessing align | Share configuration between indexing and querying |
+| Same model family but different version | Should not be assumed compatible | Check compatibility guarantees; usually requires evaluation and re-indexing |
+| Two different models with the same dimensions | Cannot conclude compatibility | Do not mix vectors; create separate indexes and test |
+| Same model but one side changed output dimensions | Incompatible with current vector schema | Create a new collection or index with matching dimensions |
+| Same model but changed preprocessing or task instructions | Can skew vector distribution | Evaluate impact; if document side changed, re-generate embeddings |
+| Model with separate encoders for query and document | Compatible if designed that way by the model | Use the two encoding modes strictly per the model guide |
 
-Số chiều là điều kiện kỹ thuật cần đáp ứng với schema của vector store. Không nên dùng nó làm bằng chứng duy nhất cho tính tương thích. Quan trọng hơn là vector tài liệu và vector truy vấn được tạo theo cùng không gian mà mô hình retrieval định nghĩa.
+Dimension count is a technical requirement that must satisfy the vector store schema. It should not be used as the sole proof of compatibility. More importantly, document vectors and query vectors must be generated in the same space defined by the retrieval model.
 
-## Những cấu hình cần được quản lý nhất quán
+## Configurations That Must Be Managed Consistently
 
-### Nhà cung cấp và định danh mô hình
+### Provider and Model Identifier
 
-Ghi nhận nhà cung cấp, tên model và phiên bản hoặc revision cụ thể nếu nhà cung cấp hỗ trợ. Một tên deployment hoặc alias có thể được nhà cung cấp trỏ sang phiên bản mới theo thời gian. Nếu ứng dụng âm thầm nhận phiên bản mới trong khi vector cũ vẫn nằm trong kho, chất lượng truy xuất có thể thay đổi mà không có thay đổi trong mã nguồn.
+Record the provider, model name, and specific version or revision if the provider supports it. A deployment name or alias may be pointed by the provider to a newer version over time. If the application silently picks up a new version while old vectors remain in the store, retrieval quality can shift without any code changes.
 
-Đối với môi trường production, nên cố định phiên bản hoặc định danh deployment có thể kiểm soát. Khi nhà cung cấp không công bố revision bất biến, cần theo dõi thông tin model trả về, chạy bộ câu hỏi đánh giá định kỳ và coi việc thay đổi model phía nhà cung cấp là một thay đổi cần kiểm chứng.
+For production environments, pin a controllable version or deployment identifier. When a provider does not publish immutable revisions, monitor the model information returned, run an evaluation question set periodically, and treat provider-side model updates as changes requiring verification.
 
-### Số chiều embedding
+### Embedding Dimensions
 
-Một số nhà cung cấp cho phép chọn số chiều đầu ra. Việc giảm chiều có thể tiết kiệm dung lượng lưu trữ và chi phí tính toán, nhưng có thể ảnh hưởng khả năng phân biệt các nội dung gần nghĩa.
+Some providers allow selecting the output dimension count. Reducing dimensions can save storage space and computation cost, but it may affect the ability to distinguish closely related meanings.
 
-Số chiều phải phù hợp với schema của vector store. Nếu collection được tạo cho vector 1.536 chiều, không thể ghi vector 768 chiều vào đó như thể chúng tương đương. Cần tạo index hoặc collection mới khi thay đổi dimension, sau đó tạo lại embedding cho toàn bộ tài liệu.
+The dimension count must match the vector store schema. If a collection was created for 1,536-dimensional vectors, you cannot write 768-dimensional vectors into it as if they were equivalent. Create a new index or collection when changing dimensions, then re-embed all documents.
 
-### Chuẩn hóa vector và metric tìm kiếm
+### Vector Normalization and Search Metrics
 
-Một số mô hình hoặc dịch vụ trả vector đã chuẩn hóa độ dài; một số cấu hình có thể yêu cầu ứng dụng hoặc vector store chuẩn hóa. Metric phổ biến gồm:
+Some models or services return length-normalized vectors; some configurations may require the application or vector store to normalize them. Common metrics include:
 
-- **Cosine similarity:** so sánh góc giữa hai vector, thường được dùng để đo mức tương đồng hướng.
-- **Dot product:** tính tích vô hướng; độ lớn vector có thể ảnh hưởng kết quả nếu vector không được chuẩn hóa.
-- **Euclidean distance:** đo khoảng cách hình học giữa hai vector.
+- **Cosine similarity:** compares the angle between two vectors, commonly used to measure directional similarity.
+- **Dot product:** computes the scalar product; vector magnitude can affect results if vectors are not normalized.
+- **Euclidean distance:** measures the geometric distance between two vectors.
 
-Metric và cách chuẩn hóa cần phù hợp với đặc tính đầu ra của model và cấu hình index. Không nên thay metric tùy tiện sau khi đã lập chỉ mục mà không đánh giá lại. Với vector đã chuẩn hóa, dot product có quan hệ với cosine similarity; với vector chưa chuẩn hóa, kết quả có thể khác đáng kể.
+The metric and normalization strategy must match the output characteristics of the model and the index configuration. Do not arbitrarily change the metric after indexing without re-evaluating. For normalized vectors, dot product is related to cosine similarity; for unnormalized vectors, results can differ significantly.
 
-### Tiền xử lý văn bản
+### Text Preprocessing
 
-Nội dung dùng để tạo embedding cần được xử lý nhất quán về quy tắc làm sạch, chuẩn hóa Unicode, khoảng trắng, cách ghép tiêu đề và metadata vào text, cũng như cách cắt hoặc loại bỏ nội dung.
+Content used to generate embeddings must be processed consistently regarding cleaning rules, Unicode normalization, whitespace, how headings and metadata are concatenated into text, as well as how content is truncated or stripped.
 
-Không nhất thiết văn bản truy vấn phải trải qua cùng một phép biến đổi chi tiết như tài liệu. Một số model được huấn luyện theo cặp query-document và có hướng dẫn riêng cho từng loại đầu vào. Tuy nhiên, mọi khác biệt phải có chủ đích và tuân theo cách model được huấn luyện.
+Query text does not necessarily undergo the exact same detailed transformations as documents. Some models are trained on query-document pairs and have distinct instructions for each input type. However, every difference must be intentional and follow how the model was trained.
 
-Ví dụ, nếu lúc lập chỉ mục ứng dụng thêm đường dẫn tiêu đề vào trước mỗi chunk, lúc truy vấn không cần thêm đường dẫn tài liệu vào câu hỏi của người dùng. Điều cần bảo đảm là hai loại đầu vào vẫn được mã hóa vào cùng không gian theo quy tắc mà model mong đợi.
+For example, if the application prepends a heading path before each chunk at indexing time, it does not need to prepend a document path to the user's question at query time. What must be ensured is that both input types are still encoded into the same space according to the rules expected by the model.
 
-### Chỉ dẫn tác vụ và mô hình retrieval bất đối xứng
+### Task Instructions and Asymmetric Retrieval Models
 
-Một số embedding model được tối ưu cho truy xuất bất đối xứng: văn bản tài liệu thường dài, còn câu hỏi thường ngắn. Model có thể yêu cầu tiền tố hoặc task instruction khác nhau cho document và query, hoặc cung cấp phương thức riêng cho hai loại đầu vào.
+Some embedding models are optimized for asymmetric retrieval: document text is typically long, whereas questions are typically short. The model may require different prefixes or task instructions for documents and queries, or provide dedicated methods for the two input types.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-document:passage: Nội dung điều khoản hoàn tiền...
+document:passage: Refund policy clause content...
 
-query:query: Ai phê duyệt yêu cầu hoàn tiền?
+query:query: Who approves refund requests?
 ~~~
 
-Các tiền tố trên chỉ là ví dụ khái niệm; cần dùng chính xác chỉ dẫn của model đang triển khai. Việc dùng tiền tố khác nhau không phải là thiếu nhất quán nếu model được huấn luyện để đưa cả hai loại đầu vào vào cùng không gian retrieval. Ngược lại, tự thêm tiền tố không được model hỗ trợ có thể làm giảm chất lượng.
+The prefixes above are purely conceptual examples; use the exact instructions of the model being deployed. Using different prefixes is not an inconsistency if the model was trained to map both input types into the same retrieval space. Conversely, adding unsupported prefixes on your own can degrade quality.
 
-Quy tắc cần giữ là: **dùng cùng model retrieval và đúng chế độ document/query mà model quy định**. Không tự suy ra rằng query và document phải có chuỗi đầu vào giống hệt nhau.
+The rule to follow is: **use the same retrieval model and the exact document/query modes specified by the model**. Do not assume on your own that queries and documents must have identical input string formats.
 
-### Tokenizer, giới hạn đầu vào và truncation
+### Tokenizer, Input Limits, and Truncation
 
-Mô hình embedding có giới hạn token đầu vào. Nếu chunk dài hơn giới hạn, nhà cung cấp hoặc thư viện có thể từ chối yêu cầu, cắt phần cuối hoặc áp dụng cách xử lý khác. Việc cắt âm thầm có thể làm mất điều kiện hoặc phần kết luận trong tài liệu.
+Embedding models have input token limits. If a chunk exceeds the limit, the provider or library may reject the request, truncate the tail, or apply other handling. Silent truncation can drop conditions or concluding clauses in a document.
 
-Quy tắc chunking cần dựa trên tokenizer và giới hạn của model embedding thực tế. Cần theo dõi tỷ lệ đầu vào bị cắt, lỗi do vượt giới hạn và phân bố token của chunk. Query cũng cần được kiểm soát độ dài; với câu hỏi rất dài, có thể chuẩn hóa hoặc tóm tắt truy vấn có kiểm soát, nhưng phải giữ lại ý định và các điều kiện quan trọng.
+Chunking rules should be based on the tokenizer and limits of the actual embedding model. Monitor the rate of truncated inputs, errors caused by exceeding limits, and chunk token distributions. Queries must also have controlled lengths; for very long questions, you can normalize or summarize the query in a controlled manner, while preserving intent and critical constraints.
 
-## Tổ chức embedding nhất quán trong Spring AI
+## Organizing Consistent Embeddings in Spring AI
 
-Spring AI cung cấp abstraction EmbeddingModel để chuyển văn bản hoặc Document thành vector. Các triển khai VectorStore tích hợp với embedding model để thêm tài liệu và tìm kiếm theo nội dung truy vấn. Cách cấu hình cụ thể phụ thuộc vector store và nhà cung cấp embedding đang dùng.
+Spring AI provides the `EmbeddingModel` abstraction to convert text or Documents into vectors. `VectorStore` implementations integrate with an embedding model to add documents and search by query content. Specific configuration details depend on the vector store and embedding provider being used.
 
-Về mặt kiến trúc, ứng dụng nên quản lý một cấu hình embedding dùng chung cho cả hai luồng:
+Architecturally, the application should manage a shared embedding configuration across both flows:
 
-| Luồng | Đầu vào | Thành phần thực hiện | Kết quả |
+| Flow | Input | Executing Component | Output |
 | --- | --- | --- | --- |
-| Lập chỉ mục | Text của Document đã chuẩn hóa và chia chunk | EmbeddingModel được cấu hình cho index | Document vector được lưu trong VectorStore |
-| Truy vấn | Câu hỏi đã chuẩn hóa theo quy tắc query | Cùng không gian embedding, đúng chế độ query nếu model yêu cầu | Query vector dùng để tìm Document |
+| Indexing | Normalized and chunked Document text | `EmbeddingModel` configured for the index | Document vector stored in `VectorStore` |
+| Querying | Question normalized per query rules | Same embedding space, proper query mode if required by the model | Query vector used to find Documents |
 
-### Ví dụ dùng cùng VectorStore cho hai luồng
+### Example Using the Same VectorStore for Both Flows
 
-Ví dụ dưới đây minh họa cách tách trách nhiệm lập chỉ mục và truy xuất trong ứng dụng. VectorStore được cấu hình bằng embedding model đã chọn; các chi tiết tạo bean và kết nối cơ sở dữ liệu phụ thuộc nhà cung cấp.
+The example below illustrates separating indexing and retrieval responsibilities in an application. `VectorStore` is configured with the chosen embedding model; bean creation and database connection details depend on the provider.
 
 ~~~java
 @Service
@@ -182,15 +182,15 @@ class KnowledgeRetriever {
 }
 ~~~
 
-Trong cấu hình tích hợp thông thường, VectorStore sử dụng embedding model được cung cấp cho nó để tạo vector khi thêm Document và khi tìm kiếm bằng chuỗi query. Cần kiểm tra cấu hình của triển khai cụ thể để xác nhận cả hai đường đi dùng cùng model, cùng revision và cùng tùy chọn embedding.
+In a typical integrated setup, `VectorStore` uses the embedding model supplied to it to generate vectors when adding Documents and when searching with a query string. Inspect the configuration of your specific implementation to verify that both paths use the same model, revision, and embedding options.
 
-Không nên tạo một embedding model riêng cho luồng truy vấn chỉ vì muốn tách service hoặc bean. Nếu cần hai bean cho các mục đích khác nhau, phải chứng minh chúng tạo vector tương thích và tuân theo đúng chế độ query/document của model. Cách đơn giản, dễ kiểm soát là dùng chung một cấu hình và để VectorStore quản lý việc embedding cho cả hai thao tác.
+Do not create a separate embedding model for the query flow just to separate services or beans. If two beans are needed for different purposes, you must prove they produce compatible vectors and follow the model's exact query/document modes. The simpler, more controllable approach is to share one configuration and let `VectorStore` manage embeddings for both operations.
 
-### Quản lý cấu hình theo môi trường
+### Managing Configuration Across Environments
 
-Không nên để tên model, số chiều hoặc tiền tố tác vụ rải rác trong nhiều lớp service. Hãy tập trung chúng vào cấu hình được quản lý, đồng thời ghi lại phiên bản cấu hình gắn với collection hoặc index.
+Do not scatter model names, dimensions, or task prefixes across multiple service classes. Centralize them in managed configuration while recording the configuration version associated with the collection or index.
 
-Một bản mô tả cấu hình có thể gồm:
+A configuration descriptor might look like:
 
 ~~~yaml
 embedding:
@@ -205,164 +205,164 @@ embedding:
   distance-metric: cosine
 ~~~
 
-Đây là cấu trúc minh họa để quản lý cấu hình, không phải tên property chuẩn của Spring Boot hoặc Spring AI. Tên thuộc tính thực tế cần theo starter và provider được chọn. Điều quan trọng là các giá trị này được quản lý tập trung, có thể truy vết và được liên kết với index đã tạo.
+This is an illustrative structure for configuration management, not standard Spring Boot or Spring AI property names. Actual property names must follow the chosen starter and provider. What matters is that these values are centrally managed, traceable, and linked to the created index.
 
-## Điều gì xảy ra khi thay đổi embedding model?
+## What Happens When You Change the Embedding Model?
 
-Khi đổi mô hình, revision, số chiều hoặc quy tắc tạo embedding cho tài liệu, vector cũ có thể không còn tương thích với vector mới. Việc chỉ đổi cấu hình của ứng dụng để query bằng model mới trong khi giữ nguyên index cũ là một lỗi vận hành phổ biến.
+When changing the model, revision, dimensions, or document embedding rules, old vectors may no longer be compatible with new vectors. Simply updating the application configuration to query with the new model while keeping the old index is a common operational mistake.
 
-Ví dụ:
+For example:
 
-- Index hiện tại được tạo bởi Model A, 1.536 chiều.
-- Ứng dụng chuyển query sang Model B, cũng 1.536 chiều.
-- Vector store vẫn nhận vector truy vấn và thực hiện cosine similarity.
-- Kết quả có thể trả về những đoạn không liên quan vì hai model không dùng chung không gian vector.
+- The existing index was created by Model A, 1,536 dimensions.
+- The application switches queries to Model B, also 1,536 dimensions.
+- The vector store still accepts the query vector and computes cosine similarity.
+- Results may return irrelevant passages because the two models do not share the same vector space.
 
-Không thể khắc phục vấn đề này bằng cách đổi dimension, chuẩn hóa lại vector cũ hoặc chuyển đổi từng phần tử bằng một hệ số đơn giản. Cần tạo embedding mới từ nội dung gốc bằng model và cấu hình mới.
+This cannot be fixed by changing dimensions, re-normalizing old vectors, or transforming elements with a simple scaling factor. New embeddings must be generated from the original content using the new model and configuration.
 
-### Quy trình migration an toàn
+### Safe Migration Process
 
-1. **Ghi nhận cấu hình hiện tại:** model, revision, dimension, preprocessing, task instruction, metric và schema của vector store.
-2. **Chọn cấu hình mới:** xác định model, revision và các tùy chọn; kiểm tra giới hạn token, ngôn ngữ và yêu cầu dữ liệu.
-3. **Tạo collection hoặc index mới:** dùng schema đúng số chiều và metric phù hợp. Gắn nhãn phiên bản embedding để không trộn dữ liệu.
-4. **Tạo lại embedding:** đọc lại tài liệu gốc hoặc bản chuẩn hóa có thể tái lập, chia chunk theo phiên bản pipeline và nạp vào index mới.
-5. **Đánh giá song song:** chạy cùng bộ câu hỏi kiểm thử trên index cũ và mới; so sánh retrieval metrics, độ trễ và chi phí.
-6. **Chuyển luồng truy vấn:** chỉ chuyển sang index mới khi kết quả đạt tiêu chí; giữ khả năng quay lại index cũ trong khoảng thời gian kiểm soát.
-7. **Dọn dẹp có kiểm soát:** sau khi xác nhận migration thành công và hết thời gian rollback, mới xóa index cũ theo chính sách lưu trữ.
+1. **Record the current configuration:** model, revision, dimensions, preprocessing, task instructions, metric, and vector store schema.
+2. **Select the new configuration:** specify the model, revision, and options; check token limits, language support, and data requirements.
+3. **Create a new collection or index:** use a schema with the right dimensions and matching metric. Tag the embedding version so data is never mixed.
+4. **Re-generate embeddings:** re-read original documents or a reproducible normalized version, chunk according to the pipeline version, and ingest into the new index.
+5. **Evaluate side-by-side:** run the same test query set against both the old and new indexes; compare retrieval metrics, latency, and cost.
+6. **Switch query traffic:** only switch to the new index once results meet criteria; retain the ability to fall back to the old index during a controlled window.
+7. **Controlled cleanup:** only after confirming migration success and passing the rollback period, delete the old index per retention policies.
 
 ~~~mermaid
 flowchart TD
-    A["Index hiện tại: Model A"] --> B["Chọn Model B và cấu hình mới"]
-    B --> C["Tạo collection mới"]
-    C --> D["Đọc lại tài liệu và chunk"]
-    D --> E["Tạo embedding bằng Model B"]
-    E --> F["Nạp vào collection mới"]
-    F --> G["Đánh giá cùng bộ query"]
-    G --> H{"Đạt tiêu chí?"}
-    H -->|Không| I["Điều chỉnh hoặc giữ index cũ"]
-    H -->|Có| J["Chuyển truy vấn sang index mới"]
-    J --> K["Theo dõi và giữ đường lui"]
-    K --> L["Dọn index cũ theo chính sách"]
+    A["Current index: Model A"] --> B["Choose Model B and new configuration"]
+    B --> C["Create new collection"]
+    C --> D["Re-read documents and chunk"]
+    D --> E["Generate embeddings with Model B"]
+    E --> F["Ingest into new collection"]
+    F --> G["Evaluate with same query set"]
+    G --> H{"Meets criteria?"}
+    H -->|No| I["Adjust or keep old index"]
+    H -->|Yes| J["Switch queries to new index"]
+    J --> K["Monitor and keep fallback path"]
+    K --> L["Clean up old index per policy"]
 ~~~
 
-Không nên ghi vector từ Model A và Model B vào cùng một collection chỉ vì chúng có cùng số chiều. Nếu cần phục vụ nhiều phiên bản model song song, hãy dùng collection, namespace hoặc trường định tuyến riêng để bảo đảm mỗi query chỉ so sánh với vector tương thích.
+Do not write vectors from Model A and Model B into the same collection just because they have the same number of dimensions. If multiple model versions must be served in parallel, use separate collections, namespaces, or routing fields to guarantee each query only compares against compatible vectors.
 
-### Cập nhật tài liệu cũng cần đúng cấu hình
+### Document Updates Also Require the Right Configuration
 
-Khi tài liệu mới được thêm hoặc một tài liệu cũ được sửa, embedding mới phải được tạo bằng đúng cấu hình đang gắn với index đích. Nếu một worker hoặc job nền vẫn dùng model cũ sau khi hệ thống đã chuyển model, collection có thể bị trộn vector từ hai không gian khác nhau.
+When new documents are added or an old document is modified, new embeddings must be generated with the exact configuration tied to the target index. If a background worker or job continues using an old model after the system has switched models, the collection can end up mixing vectors from two different spaces.
 
-Do đó, job nạp dữ liệu cần đọc phiên bản cấu hình của index, kiểm tra model và preprocessing trước khi ghi. Khi cấu hình không khớp, job nên dừng và phát cảnh báo thay vì tiếp tục ghi dữ liệu.
+Therefore, ingestion jobs should read the index configuration version and verify the model and preprocessing before writing. When configurations do not match, the job should stop and raise an alert rather than continuing to write data.
 
-## Cache embedding và kiểm soát chi phí
+## Embedding Caching and Cost Control
 
-Embedding tài liệu có thể chiếm phần đáng kể chi phí ban đầu, nhất là với kho tài liệu lớn. Có thể dùng batch, loại bỏ nội dung trùng và cache kết quả embedding để tránh gọi mô hình lặp lại. Tuy nhiên, cache phải nhận diện đầy đủ cấu hình đã tạo ra vector.
+Document embedding can represent a significant portion of initial costs, especially for large document repositories. You can batch requests, deduplicate content, and cache embedding results to avoid repeated model calls. However, the cache must fully identify the configuration that produced the vector.
 
-Khóa cache nên dựa trên ít nhất:
+The cache key should be based on at least:
 
-- Hash của nội dung đầu vào sau tiền xử lý.
-- Provider, model và revision.
-- Số chiều đầu ra.
-- Chế độ query hoặc document và task instruction liên quan.
-- Phiên bản preprocessing.
+- Hash of the input content after preprocessing.
+- Provider, model, and revision.
+- Output dimensions.
+- Query or document mode and related task instructions.
+- Preprocessing version.
 
-Nếu chỉ dùng hash văn bản làm khóa, cùng một đoạn có thể nhận nhầm vector đã tạo bởi model hoặc cấu hình cũ. Điều đó làm cho index âm thầm chứa dữ liệu không đồng nhất.
+If only a text hash is used as the key, the same passage could mistakenly receive a vector generated by an old model or configuration. That causes the index to silently accumulate inconsistent data.
 
-Các cách tối ưu khác:
+Other optimization approaches:
 
-- Gửi batch có kích thước phù hợp giới hạn của provider.
-- Tránh embedding lại chunk không thay đổi.
-- Dùng hash nội dung và version pipeline để phát hiện thay đổi.
-- Giới hạn số lần retry và xử lý rate limit có backoff.
-- Đánh giá trade-off giữa số chiều, dung lượng lưu trữ, độ trễ và chất lượng retrieval.
-- Theo dõi chi phí riêng cho nạp tài liệu và truy vấn trực tuyến.
+- Send batches sized within the provider's limits.
+- Avoid re-embedding unchanged chunks.
+- Use content hashes and pipeline versions to detect changes.
+- Limit retry counts and handle rate limits with backoff.
+- Evaluate trade-offs between dimensions, storage size, latency, and retrieval quality.
+- Track costs separately for document ingestion and online querying.
 
-Không nên giảm số chiều chỉ để tiết kiệm dung lượng mà chưa kiểm tra chất lượng tìm kiếm trên dữ liệu thật. Mọi thay đổi làm vector khác đi cần được coi là một phiên bản index mới và đánh giá trước khi áp dụng.
+Do not reduce dimensions just to save storage without testing search quality on real data. Any change that alters vectors should be treated as a new index version and evaluated before rollout.
 
-## Đánh giá tính nhất quán và chất lượng truy xuất
+## Evaluating Consistency and Retrieval Quality
 
-Một pipeline có thể chạy không lỗi nhưng vẫn truy xuất kém. Cần kiểm tra cả cấu hình và chất lượng thực tế.
+A pipeline can run without errors and still retrieve poorly. Both configuration and actual quality must be checked.
 
-### Kiểm tra cấu hình
+### Configuration Verification
 
-Trước khi nạp hoặc truy vấn, có thể xác minh:
+Before ingesting or querying, you can verify:
 
-- Provider và model identifier của hai luồng.
-- Revision hoặc deployment version.
-- Số chiều vector trả về và dimension của collection.
-- Task instruction hoặc prefix dùng cho document và query.
-- Quy tắc chuẩn hóa, preprocessing và giới hạn token.
-- Metric tìm kiếm và cách chuẩn hóa vector.
-- Phiên bản cấu hình index mà job đang ghi hoặc query đang đọc.
+- Provider and model identifier of both flows.
+- Revision or deployment version.
+- Returned vector dimensions and collection dimensions.
+- Task instructions or prefixes used for documents and queries.
+- Normalization rules, preprocessing, and token limits.
+- Search metric and vector normalization approach.
+- Index configuration version that the job writes to or the query reads from.
 
-Kiểm tra số chiều giúp phát hiện lỗi schema, nhưng không phát hiện được mọi trường hợp hai vector có cùng dimension mà khác không gian ngữ nghĩa. Vì vậy cần kết hợp kiểm tra cấu hình với bộ câu hỏi chuẩn.
+Checking dimensions helps catch schema mismatches, but it cannot detect cases where two vectors share the same dimensions yet lie in different semantic spaces. Configuration checks must therefore be combined with a benchmark query set.
 
-### Dùng bộ câu hỏi có bằng chứng mong đợi
+### Using a Query Set with Expected Evidence
 
-Tạo tập câu hỏi đại diện cho cách người dùng thực tế tìm kiếm. Mỗi câu hỏi cần gắn với một hoặc nhiều Document chứa bằng chứng mong đợi. Tập kiểm thử nên có:
+Create a set of questions representative of how real users search. Each question should be linked to one or more Documents containing the expected evidence. The test set should include:
 
-- Câu hỏi dùng đúng thuật ngữ trong tài liệu.
-- Câu hỏi dùng từ đồng nghĩa hoặc cách diễn đạt tự nhiên.
-- Câu hỏi tiếng Việt có từ viết tắt và thuật ngữ kỹ thuật.
-- Câu hỏi cần kết hợp nhiều đoạn.
-- Câu hỏi về mã định danh, con số hoặc tên chính xác.
-- Câu hỏi không có câu trả lời trong kho tri thức.
+- Questions using exact terminology from the documents.
+- Questions using synonyms or natural phrasing.
+- Vietnamese questions containing abbreviations and technical terms.
+- Questions requiring synthesis across multiple passages.
+- Questions about identifiers, numbers, or exact names.
+- Questions with no answer in the knowledge base.
 
-### Chỉ số truy xuất
+### Retrieval Metrics
 
-| Chỉ số | Ý nghĩa | Dùng để quan sát |
+| Metric | Meaning | What to Observe |
 | --- | --- | --- |
-| Recall@k | Tỷ lệ bằng chứng liên quan xuất hiện trong top-k | Hệ thống có tìm được đoạn cần thiết không |
-| Precision@k | Tỷ lệ kết quả trong top-k thực sự liên quan | Kết quả có nhiều nhiễu không |
-| MRR | Xếp hạng nghịch đảo của kết quả liên quan đầu tiên | Bằng chứng tốt có xuất hiện ở vị trí cao không |
-| nDCG | Chất lượng xếp hạng có xét mức độ liên quan | Thứ tự kết quả có phù hợp mức độ liên quan không |
+| Recall@k | Proportion of relevant evidence appearing in top-k | Whether the system finds the needed passages |
+| Precision@k | Proportion of results in top-k that are actually relevant | Whether results contain excessive noise |
+| MRR | Reciprocal rank of the first relevant result | Whether strong evidence appears near the top |
+| nDCG | Ranking quality accounting for relevance grades | Whether result order aligns with relevance levels |
 
-Khi so sánh hai model, cần dùng cùng tập câu hỏi, cùng quy tắc lọc, cùng chính sách top-k và cách đánh giá. Nếu thay đổi đồng thời model, chunking, filter và reranker, sẽ khó xác định yếu tố nào làm chất lượng tăng hoặc giảm.
+When comparing two models, use the same query set, filtering rules, top-k policy, and evaluation method. If model, chunking, filters, and reranker are changed simultaneously, it is hard to tell which factor improved or degraded quality.
 
-## Quan sát pipeline trong môi trường vận hành
+## Observing the Pipeline in Production
 
-Nên ghi nhận phiên bản cấu hình embedding cùng mỗi lần chạy nạp dữ liệu và truy vấn. Các thông tin hữu ích gồm:
+Record the embedding configuration version alongside every ingestion run and query. Useful details include:
 
-- Embedding model identifier và revision.
-- Phiên bản preprocessing và chunking.
-- Dimension và collection/index version.
-- Số Document được thêm, cập nhật, bỏ qua hoặc thất bại.
-- Số token đầu vào, thời gian gọi embedding và số lần retry.
-- Thời gian truy vấn, top-k và tỷ lệ không có kết quả.
-- Tỷ lệ lỗi do rate limit, timeout hoặc dimension không phù hợp.
+- Embedding model identifier and revision.
+- Preprocessing and chunking version.
+- Dimensions and collection/index version.
+- Counts of Documents added, updated, skipped, or failed.
+- Input token count, embedding call latency, and retry count.
+- Query latency, top-k, and zero-result rate.
+- Error rates from rate limits, timeouts, or dimension mismatches.
 
-Không ghi toàn bộ văn bản nhạy cảm hoặc vector vào log nếu không có nhu cầu và quyền phù hợp. Có thể dùng ID tài liệu, hash, metadata đã giảm nhạy cảm và trace ID để nối các bước trong pipeline. Vector embedding cũng cần được xem là dữ liệu có thể tiết lộ thông tin về nội dung nguồn và phải được bảo vệ theo chính sách dữ liệu của hệ thống.
+Do not log full sensitive text or vectors unless there is a clear need and appropriate authorization. You can use document IDs, hashes, redacted metadata, and trace IDs to correlate pipeline steps. Embedding vectors should also be treated as data that can reveal information about source content and must be protected under the system's data policies.
 
-## Các lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Nguyên nhân | Hướng xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Index dùng Model A, query dùng Model B | Hai vector thuộc không gian khác nhau | Dùng cấu hình tương thích và tạo lại index khi đổi model |
-| Chỉ kiểm tra dimension | Cùng số chiều bị hiểu nhầm là cùng không gian | Quản lý model, revision và pipeline version |
-| Provider âm thầm cập nhật alias | Model thực tế thay đổi nhưng index chưa được tạo lại | Pin revision nếu có thể, theo dõi và chạy đánh giá định kỳ |
-| Job nạp tài liệu dùng cấu hình cũ | Vector mới bị trộn vào collection hiện tại | Gắn index version và kiểm tra cấu hình trước khi ghi |
-| Đổi preprocessing mà không lập chỉ mục lại | Query và document được biểu diễn khác cách dự kiến | Version hóa preprocessing và tạo lại vector tài liệu khi cần |
-| Dùng sai query/document prefix | Model retrieval bất đối xứng nhận sai loại input | Dùng đúng task instruction theo tài liệu model |
-| Đổi metric mà không đánh giá | Thứ hạng kết quả thay đổi | Chọn metric phù hợp và kiểm thử trên bộ query chuẩn |
-| Cache chỉ theo nội dung | Vector cũ được tái sử dụng cho model mới | Đưa model, revision và preprocessing vào cache key |
-| Truncation không được theo dõi | Phần nội dung quan trọng bị cắt trước embedding | Đo token và chia chunk theo giới hạn thực tế |
+| Index uses Model A, query uses Model B | The two vectors belong to different spaces | Use compatible configurations and re-index when changing models |
+| Checking dimensions only | Same dimension count mistaken for same space | Manage model, revision, and pipeline version |
+| Provider silently updates an alias | Underlying model changes without re-indexing | Pin revisions where possible, monitor, and run periodic evaluations |
+| Ingestion job uses an outdated configuration | New vectors get mixed into the current collection | Tag index version and validate configuration before writing |
+| Changing preprocessing without re-indexing | Queries and documents are represented differently than expected | Version preprocessing and regenerate document vectors when needed |
+| Using wrong query/document prefix | Asymmetric retrieval model receives wrong input type | Use exact task instructions per model documentation |
+| Changing metric without evaluating | Result ranking changes | Pick the appropriate metric and test on a benchmark query set |
+| Caching by content only | Old vectors get reused for a new model | Include model, revision, and preprocessing in cache keys |
+| Unmonitored truncation | Important content gets cut off before embedding | Measure tokens and chunk within real limits |
 
-## Checklist trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Đã xác định provider, model và revision dùng cho embedding.
-- [ ] Document và query được mã hóa trong cùng không gian retrieval tương thích.
-- [ ] Nếu model dùng encoder hoặc prefix riêng, đã cấu hình đúng chế độ document và query.
-- [ ] Dimension của vector khớp schema collection.
-- [ ] Metric và quy tắc chuẩn hóa phù hợp với model.
-- [ ] Preprocessing, chunking và tokenizer được version hóa.
-- [ ] Job nạp dữ liệu và truy vấn dùng đúng phiên bản cấu hình index.
-- [ ] Không trộn vector từ các model hoặc revision không tương thích.
-- [ ] Cache key bao gồm model, revision và phiên bản preprocessing.
-- [ ] Có bộ câu hỏi chuẩn và chỉ số retrieval để so sánh thay đổi.
-- [ ] Có kế hoạch re-embedding, chuyển index và rollback khi đổi model.
-- [ ] Log và vector được bảo vệ theo chính sách dữ liệu.
+- [ ] Provider, model, and revision for embeddings are specified.
+- [ ] Documents and queries are encoded in the same compatible retrieval space.
+- [ ] If the model uses separate encoders or prefixes, document and query modes are properly configured.
+- [ ] Vector dimensions match the collection schema.
+- [ ] Metrics and normalization rules match the model.
+- [ ] Preprocessing, chunking, and tokenizer are versioned.
+- [ ] Ingestion jobs and queries use the right index configuration version.
+- [ ] Vectors from incompatible models or revisions are never mixed.
+- [ ] Cache keys include model, revision, and preprocessing version.
+- [ ] A benchmark query set and retrieval metrics are in place to compare changes.
+- [ ] A plan exists for re-embedding, index cutover, and rollback when changing models.
+- [ ] Logs and vectors are protected in accordance with data policies.
 
-## Ghi nhớ
+## Key Takeaways
 
-Lập chỉ mục và truy vấn là hai phía của cùng một phép tìm kiếm vector. Vector tài liệu và vector câu hỏi cần thuộc cùng không gian embedding tương thích. Cùng số chiều chỉ bảo đảm hình dạng dữ liệu phù hợp; nó không chứng minh hai mô hình có cùng hệ tọa độ ngữ nghĩa.
+Indexing and querying are two sides of the same vector search operation. Document vectors and question vectors must belong to the same compatible embedding space. Having the same dimensions only ensures compatible data shape; it does not prove two models share the same semantic coordinate system.
 
-Hãy quản lý provider, model, revision, dimension, preprocessing, task instruction, normalization và metric như một cấu hình có phiên bản gắn với index. Trong Spring AI, dùng EmbeddingModel và VectorStore được cấu hình nhất quán cho thao tác thêm Document và tìm kiếm. Khi đổi mô hình hoặc cấu hình làm thay đổi vector tài liệu, tạo index mới, embedding lại dữ liệu và đánh giá trước khi chuyển truy vấn. Cách làm này giữ cho kết quả retrieval có thể kiểm chứng, tái lập và vận hành ổn định.
+Manage provider, model, revision, dimensions, preprocessing, task instructions, normalization, and metric as a versioned configuration tied to the index. In Spring AI, use consistently configured `EmbeddingModel` and `VectorStore` for both adding Documents and searching. When changing a model or configuration that alters document vectors, create a new index, re-embed the data, and evaluate before switching query traffic. This approach keeps retrieval results verifiable, reproducible, and operationally stable.

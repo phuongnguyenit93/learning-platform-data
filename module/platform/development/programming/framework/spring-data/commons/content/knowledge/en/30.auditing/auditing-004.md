@@ -1,23 +1,23 @@
-# AuditorAware và giá trị người thao tác
+# AuditorAware and the Actor Value
 
-## 1. Ai được ghi nhận là người tạo hoặc người sửa?
+## 1. Who is recorded as the creator or modifier?
 
-Một ghi chú được người dùng `u-42` tạo, sau đó người dùng `u-73` sửa nội dung. Ứng dụng muốn giữ người tạo là `user:u-42` và người sửa gần nhất là `user:u-73`. Khi tác vụ nhập dữ liệu chạy, người thao tác có thể là `system:catalog-import` thay vì một tài khoản đang đăng nhập qua trình duyệt.
+A note is created by user `u-42`, and later edited by user `u-73`. The application wants to keep the creator as `user:u-42` and the most recent modifier as `user:u-73`. When a data-import job runs, the actor may be `system:catalog-import` rather than an account signed in via a browser.
 
-Bài học thuộc chương **Auditing** của module **SPRING_DATA_COMMONS**. Trọng tâm là abstraction `AuditorAware<T>`, kiểu dữ liệu đại diện cho người thao tác và cách nối nó với hạ tầng auditing của module lưu trữ. Những quyết định này liên quan đến metadata entity và luồng CRUD; chúng không tự cung cấp xác thực, phân quyền hoặc lịch sử thay đổi đầy đủ.
+This lesson belongs to the **Auditing** chapter of the **SPRING_DATA_COMMONS** module. The focus is on the `AuditorAware<T>` abstraction, the data type representing the actor, and how it connects to the storage module's auditing infrastructure. These decisions govern entity metadata and CRUD flows; they do not by themselves provide authentication, authorization, or a full change history.
 
-Một hợp đồng auditor cần trả lời được bốn câu hỏi:
+An auditor contract must answer four questions:
 
-1. Người thao tác được định danh bằng giá trị ổn định nào?
-2. Giá trị đó đến từ nguồn đã được ứng dụng tin cậy nào?
-3. Không có người thao tác thì bỏ trống, dùng tác nhân hệ thống đã xác định hay từ chối thao tác?
-4. Luồng ghi nào thực sự gọi hạ tầng auditing?
+1. Which stable value identifies the actor?
+2. Which application-trusted source provides that value?
+3. When no actor is available, should it be left empty, use a designated system actor, or reject the operation?
+4. Which write flows actually invoke the auditing infrastructure?
 
-Không nên chỉ thêm một annotation rồi kỳ vọng bốn quyết định này đã được giải quyết.
+Do not merely add an annotation and expect these four decisions to be resolved.
 
-## 2. Hợp đồng AuditorAware<T>
+## 2. The AuditorAware<T> contract
 
-`org.springframework.data.domain.AuditorAware<T>` có phương thức trả về `Optional<T>`:
+`org.springframework.data.domain.AuditorAware<T>` defines a method returning `Optional<T>`:
 
 ```java
 import java.util.Optional;
@@ -32,25 +32,25 @@ public final class ImportJobAuditor implements AuditorAware<String> {
 }
 ```
 
-`getCurrentAuditor()` cung cấp giá trị người thao tác hiện hành cho hạ tầng gọi nó. Đây là một SPI nhỏ, không phải phương thức lưu entity hoặc tạo người dùng. [API AuditorAware](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AuditorAware.html).
+`getCurrentAuditor()` supplies the current actor value to the calling infrastructure. It is a small SPI, not a method for saving entities or creating users. [AuditorAware API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AuditorAware.html).
 
-Provider cố định trong ví dụ phù hợp với một tiến trình hoặc cấu hình riêng dành cho tác vụ import đã được ứng dụng xác định. Không đăng ký nó làm nguồn chung cho mọi request người dùng chỉ vì nó luôn trả được một giá trị.
+The fixed provider in the example suits a process or dedicated configuration for an application-defined import job. Do not register it as a shared source for all user requests simply because it always returns a value.
 
-### Vai trò của generic T
+### Role of the generic parameter T
 
-Generic `T` phải phù hợp với kiểu property dùng để lưu auditor. Nếu provider trả `String`, các property `@CreatedBy` và `@LastModifiedBy` của thiết kế này dùng `String`. Nếu chọn một value object như `ActorId`, cần kiểm tra mapping và biểu diễn lưu trữ của kiểu đó.
+The generic `T` must match the property type used to store the auditor. If the provider returns `String`, the `@CreatedBy` and `@LastModifiedBy` properties in this design use `String`. If you choose a value object such as `ActorId`, verify mapping and storage representation for that type.
 
-Spring Data dùng `@CreatedBy` và `@LastModifiedBy` cho người tạo, người sửa; `@CreatedDate` và `@LastModifiedDate` cho thời điểm. Hạ tầng phải được bật theo module. Chỉ theo dõi thời gian thì không bắt buộc phải có nguồn auditor. [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+Spring Data uses `@CreatedBy` and `@LastModifiedBy` for creator and modifier; `@CreatedDate` and `@LastModifiedDate` for timestamps. Infrastructure must be enabled per module. Tracking timestamps alone does not require an auditor source. [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
-`AuditorAware` không cung cấp thời gian hiện tại; đó là trách nhiệm khác, chẳng hạn `DateTimeProvider`. Cũng không dùng kết quả auditor để thay thế kiểm tra quyền sửa entity.
+`AuditorAware` does not supply the current time; that is a separate responsibility, such as `DateTimeProvider`. Nor should you use the auditor result as a substitute for entity edit permission checks.
 
-## 3. Chọn giá trị người thao tác để lưu
+## 3. Choosing the actor value to store
 
-### 3.1. Ưu tiên định danh ổn định
+### 3.1. Prefer stable identifiers
 
-Tên hiển thị có thể thay đổi và hai người có thể trùng tên. Email cũng có thể được đổi hoặc dùng lại theo chính sách hệ thống. Nếu cần liên kết người thao tác lâu dài, hãy xác định một ID ổn định phù hợp với vòng đời tài khoản.
+Display names can change and two people can share the same name. Email addresses can also change or be recycled under system policies. If you need a durable link to the actor, pick a stable ID aligned with the account lifecycle.
 
-Trong bài, auditor được lưu dưới dạng chuỗi có quy ước:
+In this lesson, the auditor is stored as a string following a convention:
 
 ```text
 user:u-42
@@ -58,42 +58,42 @@ user:u-73
 system:catalog-import
 ```
 
-Tiền tố giúp phân biệt tác nhân người dùng và tác vụ hệ thống. Đây là hợp đồng của ứng dụng minh họa, không phải định dạng do Spring Data áp đặt.
+The prefix distinguishes user actors from system jobs. This is an application convention for the example, not a format imposed by Spring Data.
 
-| Kiểu giá trị | Lợi ích | Điều cần thiết kế thêm |
+| Value type | Benefit | Additional design considerations |
 | --- | --- | --- |
-| `String` chứa actor ID | Đơn giản, dễ lưu và truy vấn | Quy ước namespace, độ dài, tính duy nhất |
-| `UUID` hoặc kiểu ID riêng | Rõ kiểu, hạn chế truyền nhầm dữ liệu | Chuyển đổi và hỗ trợ của store |
-| Domain `User` hoặc tham chiếu người dùng | Có liên kết theo mô hình domain | Mapping quan hệ, tải dữ liệu và xử lý khi tài khoản bị xóa |
-| Đối tượng `Actor` gồm loại và ID | Biểu diễn người dùng, service, job rõ hơn | Schema và khả năng mapping kiểu phức hợp |
+| `String` containing actor ID | Simple, easy to store and query | Namespace convention, length, uniqueness |
+| `UUID` or dedicated ID type | Strongly typed, reduces passing wrong data | Conversions and store support |
+| Domain `User` or user reference | Linked in the domain model | Relationship mapping, data loading, and handling deleted accounts |
+| `Actor` object with type and ID | Represents users, services, and jobs more clearly | Schema and composite-type mapping support |
 
-Không lưu nguyên `Authentication`, access token, credentials hoặc toàn bộ security principal vào audit field. Các đối tượng ấy chứa dữ liệu phục vụ phiên xác thực và thường không phải một hợp đồng lưu trữ ổn định.
+Do not store the raw `Authentication`, access token, credentials, or entire security principal in an audit field. Those objects carry session-authentication data and are rarely a stable storage contract.
 
-### 3.2. Tenant và danh tính được ủy quyền
+### 3.2. Tenants and delegated identity
 
-Nếu user ID chỉ duy nhất trong từng tenant, chuỗi `user:42` chưa đủ phân biệt hai tenant. Có thể chọn ID toàn cục hoặc một cấu trúc định danh gồm cả tenant theo hợp đồng ứng dụng.
+If a user ID is unique only within a tenant, `user:42` alone does not distinguish two tenants. You can pick a globally unique ID or an identifier structure that includes the tenant according to your application contract.
 
-Nếu người dùng yêu cầu một job chạy thay mình, có thể có hai câu hỏi khác nhau: ai yêu cầu và tiến trình nào thực hiện. Một cặp `createdBy`/`lastModifiedBy` chỉ lưu một giá trị ở mỗi trường; không tự giữ đủ cả hai vai trò. Khi cần, bổ sung metadata như `requestedBy`, `executedBy` hoặc một bản ghi sự kiện riêng.
+If a user triggers a job to run on their behalf, two distinct questions may arise: who requested it and which process executed it. A single `createdBy`/`lastModifiedBy` pair stores only one value per field; it cannot retain both roles on its own. When needed, add metadata such as `requestedBy`, `executedBy`, or a separate event record.
 
-## 4. Lấy auditor từ Spring Security
+## 4. Resolving the auditor from Spring Security
 
-### 4.1. Đọc ngữ cảnh xác thực ở thời điểm được gọi
+### 4.1. Read the authentication context at call time
 
-Trong luồng servlet thông thường, `SecurityContextHolder` chứa `SecurityContext`, từ đó lấy `Authentication` và principal. Chiến lược mặc định lưu context theo thread. [Spring Security: Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html).
+In a standard servlet flow, `SecurityContextHolder` holds the `SecurityContext`, from which you obtain the `Authentication` and principal. The default strategy stores the context per thread. [Spring Security: Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html).
 
-Không chụp người dùng hiện hành trong constructor của một singleton `AuditorAware`. Constructor có thể chạy lúc khởi động, khi chưa có request, và singleton phục vụ nhiều người dùng khác nhau. Provider phải lấy danh tính của lần thực thi đang diễn ra mỗi khi được gọi.
+Do not capture the current user in the constructor of a singleton `AuditorAware`. The constructor may run at startup when no request exists, and the singleton serves many different users. The provider must resolve the identity of the active execution each time it is invoked.
 
-### 4.2. Không coi mọi Authentication là người dùng thật
+### 4.2. Do not treat every Authentication as a real user
 
-Ứng dụng có thể có `AnonymousAuthenticationToken` trong security context. Chỉ kiểm tra `isAuthenticated()` không đủ để diễn đạt chính sách “người dùng đã đăng nhập, không phải anonymous”. Spring Security cung cấp `AuthenticationTrustResolver` để nhận diện trạng thái anonymous. [Spring Security: Anonymous Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/anonymous.html).
+An application can have an `AnonymousAuthenticationToken` in the security context. Checking `isAuthenticated()` alone is insufficient to express the policy "an authenticated user, not anonymous." Spring Security provides `AuthenticationTrustResolver` to detect anonymous state. [Spring Security: Anonymous Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/anonymous.html).
 
-Ngoài ra, principal có thể là `UserDetails`, JWT, OAuth2 principal hoặc một kiểu riêng. Ép mọi principal thành domain `User` có thể gây lỗi kiểu. Hãy viết adapter cho đúng cơ chế xác thực đang sử dụng.
+In addition, the principal can be `UserDetails`, a JWT, an OAuth2 principal, or a custom type. Casting every principal to a domain `User` can cause type errors. Write an adapter tailored to the authentication mechanism in use.
 
-## 5. Ví dụ đầy đủ: auditor là String từ principal riêng
+## 5. Complete example: String auditor from a custom principal
 
-Các ví dụ dùng Java 17 và các phiên bản Spring Data, Spring Security tương thích. Mỗi lớp hoặc record `public` được đặt ở tệp Java riêng khi thực hành.
+The examples use Java 17 and compatible Spring Data and Spring Security versions. Place each `public` class or record in its own Java file when practicing.
 
-### 5.1. Principal của ứng dụng
+### 5.1. Application principal
 
 ```java
 import org.springframework.security.core.AuthenticatedPrincipal;
@@ -102,7 +102,7 @@ public record AppPrincipal(String userId) implements AuthenticatedPrincipal {
 
     public AppPrincipal {
         if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException("userId bắt buộc");
+            throw new IllegalArgumentException("userId is required");
         }
     }
 
@@ -113,11 +113,11 @@ public record AppPrincipal(String userId) implements AuthenticatedPrincipal {
 }
 ```
 
-`AuthenticatedPrincipal` cho phép ứng dụng công bố một principal riêng qua giao diện chung. [API AuthenticatedPrincipal](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/AuthenticatedPrincipal.html).
+`AuthenticatedPrincipal` lets an application expose a custom principal through a common interface. [AuthenticatedPrincipal API](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/AuthenticatedPrincipal.html).
 
-Việc `new AppPrincipal(...)` không tự xác thực một người dùng. Trong ứng dụng thực, lớp xác thực phải tạo hoặc ánh xạ principal sau khi kiểm tra danh tính. Không tạo principal từ ID tùy ý do request gửi lên rồi coi đó là bằng chứng người gọi sở hữu ID ấy.
+Calling `new AppPrincipal(...)` does not by itself authenticate a user. In a real application, the authentication layer must construct or map the principal after verifying identity. Do not build a principal from an arbitrary ID sent in a request and treat that as proof the caller owns that ID.
 
-### 5.2. Adapter từ Authentication sang audit ID
+### 5.2. Adapter from Authentication to audit ID
 
 ```java
 import java.util.Optional;
@@ -148,13 +148,13 @@ public final class AuditorIds {
 }
 ```
 
-Ví dụ chỉ chấp nhận `AppPrincipal`. Nếu ứng dụng đang dùng JWT hoặc OAuth2 principal, cần thay phần ánh xạ bằng logic lấy subject và issuer theo hợp đồng của hệ thống; không thêm một phép cast không kiểm tra.
+This example accepts only `AppPrincipal`. If your application uses JWT or OAuth2 principals, replace the mapping logic to extract subject and issuer per your system's contract; do not add an unchecked cast.
 
-Adapter không tự tìm người dùng trong repository và không gọi dịch vụ từ xa. Khi ID đã có trong principal được xác thực, lấy trực tiếp giúp việc auditing ít phụ thuộc hơn vào các thao tác I/O khác.
+The adapter does not query a user repository or call remote services. When the ID is already on the authenticated principal, reading it directly keeps auditing less coupled to extra I/O operations.
 
-`AuthenticationTrustResolverImpl` nhận diện anonymous dựa trên loại authentication tương ứng. Nếu ứng dụng dùng cơ chế riêng, phải kiểm tra cách nhận diện của cấu hình đó. [API AuthenticationTrustResolverImpl](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/authentication/AuthenticationTrustResolverImpl.html).
+`AuthenticationTrustResolverImpl` detects anonymous users based on the corresponding authentication type. If your application uses a custom mechanism, verify how that configuration detects anonymity. [AuthenticationTrustResolverImpl API](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/authentication/AuthenticationTrustResolverImpl.html).
 
-### 5.3. Provider đồng bộ
+### 5.3. Synchronous provider
 
 ```java
 import java.util.Optional;
@@ -171,13 +171,13 @@ public final class SecurityAuditorAware implements AuditorAware<String> {
 }
 ```
 
-Provider không giữ user ID trong field dùng chung. Hai request khác nhau sẽ được giải quyết dựa trên authentication hiện hành của mỗi lần gọi theo cơ chế quản lý context của ứng dụng.
+The provider does not hold a user ID in a shared field. Two different requests will be resolved based on each call's active authentication via the application's context management mechanism.
 
-Chính sách của ví dụ là trả `Optional.empty()` nếu không xác định được actor phù hợp. Đây là một lựa chọn cần được ứng dụng đánh giá, không phải cam kết rằng mọi thao tác ghi khi thiếu actor phải được chấp nhận.
+The policy in this example returns `Optional.empty()` when no suitable actor is identified. That is a choice the application must evaluate, not a guarantee that every write missing an actor should be accepted.
 
-## 6. Nối provider với auditing của MongoDB
+## 6. Wiring the provider with MongoDB auditing
 
-### 6.1. Bật hạ tầng và chỉ rõ bean được chọn
+### 6.1. Enable infrastructure and specify the chosen bean
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -198,13 +198,13 @@ public class MongoAuditConfiguration {
 }
 ```
 
-Ví dụ dành cho ứng dụng đã cấu hình Spring Data MongoDB đồng bộ. Cấu hình này đăng ký auditing, không thay thế kết nối database, mapping hoặc cơ chế xác thực.
+This example targets an application already configured for synchronous Spring Data MongoDB. This configuration registers auditing; it does not replace database connections, mapping, or authentication setup.
 
-Khi có nhiều implementation auditor, `auditorAwareRef` chỉ rõ bean được dùng thay vì trông chờ lựa chọn ngầm. MongoDB có cấu hình đồng bộ và reactive riêng. [Spring Data MongoDB: Auditing](https://docs.spring.io/spring-data/mongodb/reference/mongodb/auditing.html).
+When multiple auditor implementations exist, `auditorAwareRef` explicitly selects the bean to use rather than relying on implicit selection. MongoDB has separate synchronous and reactive configurations. [Spring Data MongoDB: Auditing](https://docs.spring.io/spring-data/mongodb/reference/mongodb/auditing.html).
 
-Không đăng ký thêm một instance cùng chức năng bằng cả `@Component` và `@Bean` nếu không có chủ đích. Trong ví dụ, `SecurityAuditorAware` không có `@Component`; cấu hình Java là nơi đăng ký duy nhất.
+Do not register an additional instance with the same role via both `@Component` and `@Bean` unintentionally. In the example, `SecurityAuditorAware` has no `@Component`; the Java configuration is the sole registration point.
 
-### 6.2. Entity có các audit fields phù hợp
+### 6.2. Entity with matching audit fields
 
 ```java
 import java.time.Instant;
@@ -233,9 +233,9 @@ public record Note(
 }
 ```
 
-`@CreatedBy` đánh dấu property đại diện người tạo entity; `@LastModifiedBy` đánh dấu người sửa gần nhất. [API CreatedBy](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/CreatedBy.html), [API LastModifiedBy](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/LastModifiedBy.html).
+`@CreatedBy` marks the property representing the entity creator; `@LastModifiedBy` marks the most recent modifier. [CreatedBy API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/CreatedBy.html), [LastModifiedBy API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/LastModifiedBy.html).
 
-Các trường actor dùng `String`, khớp với `AuditorAware<String>`. Hai trường thời gian dùng `Instant` và có nguồn thời gian riêng của auditing.
+The actor fields use `String`, matching `AuditorAware<String>`. The two temporal fields use `Instant` and rely on auditing's separate time source.
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -244,88 +244,88 @@ public interface NoteRepository extends CrudRepository<Note, String> {
 }
 ```
 
-Một lần tạo và một lần cập nhật về mặt sử dụng repository:
+One create and one update at the repository usage level:
 
 ```java
 Note saved = repository.save(
-        new Note(null, "Bản nháp", null, null, null, null, null));
+        new Note(null, "Draft", null, null, null, null, null));
 
-Note updated = repository.save(saved.withContent("Nội dung đã sửa"));
+Note updated = repository.save(saved.withContent("Updated content"));
 ```
 
-Đoạn này giả định repository và security context đã được ứng dụng cung cấp. Nó không tự đổi danh tính giữa hai lần lưu.
+This snippet assumes the repository and security context are supplied by the application. It does not switch identities between the two saves on its own.
 
-Với auditing hoạt động đúng, actor `user:u-42` ở lần tạo có thể được ghi vào cả `createdBy` và `lastModifiedBy` khi `modifyOnCreate=true`. Nếu một lần cập nhật sau thực hiện bởi `user:u-73`, kỳ vọng người tạo vẫn là `user:u-42`, còn người sửa gần nhất là `user:u-73`.
+With auditing working properly, actor `user:u-42` on creation can be written to both `createdBy` and `lastModifiedBy` when `modifyOnCreate=true`. If a subsequent update is performed by `user:u-73`, the creator is expected to remain `user:u-42`, while the most recent modifier becomes `user:u-73`.
 
-Phải giữ entity trả về từ `save`, đặc biệt với record hoặc kiểu bất biến. Bỏ qua kết quả có thể làm mất ID, version hoặc metadata đã được hạ tầng điền khi tiếp tục xử lý.
+Always keep the entity returned by `save`, especially with records or immutable types. Ignoring the return value can lose the ID, version, or metadata populated by infrastructure when continuing processing.
 
-### 6.3. Nhận biết entity mới và modifyOnCreate
+### 6.3. New-entity detection and modifyOnCreate
 
-`modifyOnCreate` quyết định có đánh dấu entity là đã sửa ngay lúc tạo hay không; cấu hình MongoDB cho phép đặt rõ thuộc tính này. [API EnableMongoAuditing](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/config/EnableMongoAuditing.html).
+`modifyOnCreate` controls whether an entity is marked modified immediately upon creation; MongoDB configuration lets you set this attribute explicitly. [EnableMongoAuditing API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/config/EnableMongoAuditing.html).
 
-Việc chọn nhánh tạo hay sửa còn phụ thuộc cơ chế nhận biết entity mới của module. Nếu ứng dụng gán ID trước hoặc tùy biến trạng thái mới, cần kiểm tra cơ chế ấy. Không suy từ `createdBy` đang null rằng hạ tầng chắc chắn coi entity là mới.
+Choosing the create or modify branch also depends on the module's new-entity detection mechanism. If the application pre-assigns IDs or customizes newness, verify that mechanism. Do not infer from `createdBy` being `null` that the infrastructure will definitely treat the entity as new.
 
-Khi tạo instance mới để cập nhật, phải giữ audit fields không thuộc trách nhiệm thay đổi của ứng dụng. Dựng lại entity từ một DTO chỉ có ID và content, rồi để mọi trường audit cũ thành null, có thể làm mất thông tin trước đó tùy đường mapping và ghi.
+When creating a new instance for an update, preserve audit fields that the application is not responsible for changing. Reconstructing an entity from a DTO containing only ID and content while leaving all old audit fields `null` can lose prior information depending on the mapping and write path.
 
-## 7. Optional.empty() có nghĩa gì trong auditing?
+## 7. What does Optional.empty() mean in auditing?
 
-`Optional.empty()` nói rằng provider không cung cấp một auditor hiện hành. Nó không có nghĩa “người dùng anonymous đã được phép sửa”, “hãy xóa actor cũ” hoặc “hãy tự chọn tài khoản hệ thống”.
+`Optional.empty()` states that the provider supplied no current auditor. It does not mean "anonymous user was permitted to edit," "clear the old actor," or "automatically pick a system account."
 
-Trong implementation auditing handler được dẫn, khi không có auditor, bước điền người thao tác được bỏ qua; phần xử lý ngày giờ có thể vẫn chạy độc lập. Nó không chủ động gán null để xóa các audit fields về người thao tác. [Mã nguồn AuditingHandlerSupport](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/auditing/AuditingHandlerSupport.java).
+In the linked auditing handler implementation, when no auditor is present, the actor population step is skipped; date handling can still run independently. It does not actively assign `null` to erase existing actor audit fields. [AuditingHandlerSupport source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/auditing/AuditingHandlerSupport.java).
 
-Điều này có một hệ quả thực tế: nếu `lastModifiedBy` cũ vẫn còn trên entity và một lần sửa không có auditor, ngày sửa có thể thay đổi trong khi người sửa vẫn giữ giá trị trước đó. Giá trị ấy không chứng minh người cũ vừa thực hiện lần sửa mới.
+This has a practical consequence: if an old `lastModifiedBy` remains on the entity and an edit happens without an auditor, the modification date may change while the modifier retains the previous value. That value does not prove the previous user performed the latest edit.
 
-Ứng dụng cần chọn chính sách rõ:
+The application must choose an explicit policy:
 
-| Trường hợp | Chính sách có thể chọn |
+| Case | Policy options |
 | --- | --- |
-| Dữ liệu cho phép không biết người thao tác | Cho phép thiếu auditor và mô tả giới hạn metadata |
-| Thao tác nghiệp vụ bắt buộc có actor | Từ chối trước khi ghi hoặc dùng provider có chính sách bắt buộc |
-| Job hệ thống đã được định danh | Cung cấp actor hệ thống rõ ràng trong ngữ cảnh job |
-| Principal không đúng kiểu kỳ vọng | Xem là không giải quyết được actor; chẩn đoán cấu hình thay vì giả một ID |
+| Data allows unknown actor | Permit missing auditor and document metadata limits |
+| Business operation requires an actor | Reject before writing or use a provider with a strict policy |
+| Identified system job | Supply an explicit system actor in the job context |
+| Principal is not of the expected type | Treat as unresolvable actor; diagnose configuration rather than fabricating an ID |
 
-Nếu chọn provider bắt buộc, có thể bọc nguồn auditor như sau trong cấu hình thay thế:
+If you choose a required provider, you can wrap the auditor source like this in an alternative configuration:
 
 ```java
 AuditorAware<String> requiredAuditor = () -> Optional.of(
         new SecurityAuditorAware().getCurrentAuditor()
                 .orElseThrow(() -> new IllegalStateException(
-                        "Thiếu người thao tác cho luồng ghi bắt buộc")));
+                        "Missing auditor for required write path")));
 ```
 
-Đây là lựa chọn chính sách thay cho provider tùy chọn, không phải chỉ dẫn đăng ký cả hai bean rồi để hạ tầng tự chọn. Trong mã ứng dụng, có thể truyền delegate đã tạo vào wrapper thay vì tạo mới trong mỗi lần gọi.
+This is a policy choice replacing the optional provider, not an instruction to register both beans and let infrastructure guess. In application code, pass an existing delegate into the wrapper rather than instantiating a new one on every call.
 
-Ném lỗi không thay thế cấu hình transaction. Nếu yêu cầu thao tác lớn phải rollback toàn bộ, cần kiểm tra ranh giới transaction và khả năng store của luồng ghi đó.
+Throwing an exception does not replace transaction configuration. If a larger operation must roll back entirely, verify transaction boundaries and store capabilities for that write path.
 
-## 8. Người dùng, job và xử lý bất đồng bộ
+## 8. Users, jobs, and asynchronous processing
 
-### 8.1. Không lấy auditor từ audit field do client gửi
+### 8.1. Do not take the auditor from client-supplied audit fields
 
-Một request có `createdBy="admin"` không phải nguồn bằng chứng về danh tính. DTO cập nhật nên chứa dữ liệu nghiệp vụ được phép thay đổi; actor được giải quyết từ ngữ cảnh đã được ứng dụng xác minh.
+A request containing `createdBy="admin"` is not proof of identity. An update DTO should contain only permitted business data; the actor must be resolved from an application-verified context.
 
-Không dùng ID đường dẫn, owner của entity hoặc người được gán công việc làm auditor chỉ vì các ID đó đang sẵn trong request. Người sở hữu dữ liệu và người thực hiện lần sửa là hai vai trò khác nhau.
+Do not use path IDs, the entity owner, or an assigned worker as the auditor simply because those IDs are present in the request. The data owner and the user performing an edit are two different roles.
 
-### 8.2. Job nền cần actor tường minh
+### 8.2. Background jobs need an explicit actor
 
-Một tác vụ định kỳ thường không có security context của request. Có thể dùng danh tính service hoặc job như `system:catalog-import`, nhưng chỉ trong luồng đã được thiết kế như vậy.
+A scheduled task normally has no request security context. You can use a service or job identity such as `system:catalog-import`, but only in flows explicitly designed that way.
 
-Không dùng `orElse("system")` ở mọi nơi để làm audit fields luôn có dữ liệu. Cách đó có thể che lỗi mất context của người dùng bằng cách biến mọi trường hợp không xác định thành một hành động hệ thống.
+Do not use `orElse("system")` everywhere just so audit fields are always populated. Doing so can hide bugs where user context was lost by turning every unidentified operation into a system action.
 
-Trong một ứng dụng phục vụ cả HTTP và job, cần một chính sách nguồn actor thống nhất: ai được đặt actor của job, phạm vi tồn tại của nó, và cách kết thúc phạm vi ấy. Không giữ actor trong biến static mutable hoặc một field singleton rồi sửa trước mỗi job.
+In an application serving both HTTP requests and jobs, enforce a unified actor-source policy: who may set a job actor, its scope lifetime, and how that scope is cleared. Do not store the actor in a mutable static variable or singleton field and mutate it before each job.
 
-### 8.3. @Async và thread pool
+### 8.3. @Async and thread pools
 
-Khi công việc chuyển sang thread khác, security context theo thread không mặc nhiên đi cùng. Spring Security có các abstraction như `DelegatingSecurityContextRunnable` và executor tương ứng để truyền context rồi dọn dẹp sau khi thực thi. [Spring Security: Concurrency Support](https://docs.spring.io/spring-security/reference/features/integrations/concurrency.html).
+When work moves to another thread, thread-bound security context does not automatically travel with it. Spring Security provides abstractions such as `DelegatingSecurityContextRunnable` and matching executors to propagate context and clean up after execution. [Spring Security: Concurrency Support](https://docs.spring.io/spring-security/reference/features/integrations/concurrency.html).
 
-Auditor cần phản ánh danh tính tại thời điểm auditing thực sự chạy. Với một job xếp hàng lâu, phải quyết định ghi người yêu cầu, service thực thi hay cả hai ở các metadata khác nhau.
+The auditor must reflect the identity at the time auditing actually runs. For a long-queued job, decide whether to record the requester, the executing service, or both in separate metadata fields.
 
-Không chỉ đổi sang biến toàn cục hoặc mặc nhiên dựa vào kế thừa ThreadLocal để xử lý mọi thread pool. Context tồn dư của một tác vụ trên thread tái sử dụng có thể gắn nhầm actor cho tác vụ sau nếu vòng đời không được quản lý đúng.
+Do not simply switch to a global variable or blindly rely on `ThreadLocal` inheritance across every thread pool. Leftover context from a previous task on a reused thread can misattribute the actor for the next task if lifecycle cleanup is not managed properly.
 
-## 9. ReactiveAuditorAware cho luồng reactive
+## 9. ReactiveAuditorAware for reactive flows
 
-`ReactiveAuditorAware<T>` trả `Mono<T>`; publisher rỗng biểu diễn trường hợp không biết auditor. Nó là SPI riêng, không phải `AuditorAware<Mono<T>>`. [API ReactiveAuditorAware](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ReactiveAuditorAware.html).
+`ReactiveAuditorAware<T>` returns `Mono<T>`; an empty publisher represents an unknown auditor. It is its own SPI, not `AuditorAware<Mono<T>>`. [ReactiveAuditorAware API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ReactiveAuditorAware.html).
 
-Có thể dùng lại adapter `AuditorIds` nhưng đọc security context từ Reactor Context:
+You can reuse the `AuditorIds` adapter while reading the security context from the Reactor Context:
 
 ```java
 import org.springframework.data.domain.ReactiveAuditorAware;
@@ -344,9 +344,9 @@ public final class ReactiveSecurityAuditorAware
 }
 ```
 
-`ReactiveSecurityContextHolder.getContext()` lấy security context từ Reactor Context. [API ReactiveSecurityContextHolder](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html).
+`ReactiveSecurityContextHolder.getContext()` retrieves the security context from the Reactor Context. [ReactiveSecurityContextHolder API](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html).
 
-Trong ứng dụng MongoDB reactive, đăng ký provider bằng cấu hình reactive tương ứng:
+In a reactive MongoDB application, register the provider using the matching reactive configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -365,45 +365,45 @@ public class ReactiveMongoAuditConfiguration {
 }
 ```
 
-Đây là cấu hình thay thế cho luồng reactive, không tự biến repository đồng bộ thành reactive. Không gọi `block()` để lấy auditor đồng bộ từ publisher trong lúc auditing reactive; giữ việc giải quyết danh tính trong pipeline đang thực thi.
+This is an alternative configuration for reactive flows; it does not turn a synchronous repository into a reactive one. Do not call `block()` to extract a synchronous auditor from a publisher during reactive auditing; keep identity resolution inside the executing pipeline.
 
-Nếu muốn bắt buộc có actor ở provider reactive, chính sách có thể dùng `switchIfEmpty(Mono.error(...))`. Cần kiểm thử lỗi khi publisher được thực thi; chỉ tạo publisher chưa chứng minh provider đã được gọi.
+If you want to require an actor in a reactive provider, the policy can use `switchIfEmpty(Mono.error(...))`. Test error behavior when the publisher is subscribed to and executed; merely creating the publisher does not prove the provider was invoked.
 
-## 10. Những giới hạn của audit fields về người thao tác
+## 10. Limitations of actor audit fields
 
-### 10.1. Không phải lịch sử thay đổi đầy đủ
+### 10.1. Not a complete change history
 
-`createdBy` và `lastModifiedBy` giữ thông tin đầu và gần nhất theo hợp đồng auditing. Nếu ba người cùng sửa qua ba thời điểm, một field người sửa cuối không lưu toàn bộ chuỗi sự kiện.
+`createdBy` and `lastModifiedBy` store initial and most recent information under the auditing contract. If three users edit at three times, a single last-modifier field does not store the entire sequence of events.
 
-Nếu cần biết từng lần đổi trạng thái, giá trị trước/sau, người yêu cầu hoặc correlation ID, cần một thiết kế lịch sử riêng. Không coi hai annotation là cơ chế tự tạo mọi bản ghi lịch sử.
+If you need each state transition, before/after values, requester, or correlation ID, build a separate history design. Do not treat these two annotations as a mechanism that automatically creates all history records.
 
-### 10.2. Không tự áp dụng cho mọi đường ghi
+### 10.2. Not automatically applied to every write path
 
-Raw driver, SQL trực tiếp hoặc update definition không mặc nhiên đi qua cùng checkpoint với lưu entity. Ví dụ, tài liệu Spring Data JDBC nêu modifying queries không gọi callback hoặc event; audit fields cần được cập nhật trong query nếu muốn thay đổi chúng. [Spring Data JDBC: Query Methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
+Raw drivers, direct SQL, or update definitions do not implicitly pass through the same checkpoints as entity saves. For example, Spring Data JDBC documentation notes that modifying queries do not invoke callbacks or events; audit fields must be updated in the query itself if you want them changed. [Spring Data JDBC: Query Methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
 
-Không sửa `AuditorAware` mãi khi đường update chưa từng gọi auditing infrastructure. Trước hết xác định API ghi, module và checkpoint thực tế.
+Do not keep tweaking `AuditorAware` when the update path never invokes auditing infrastructure. First identify the write API, module, and actual checkpoint.
 
-### 10.3. Cấu hình theo module
+### 10.3. Module-specific configuration
 
-`AuditorAware` thuộc Commons, nhưng enablement thuộc module. MongoDB dùng cấu hình Mongo auditing; JPA cần auditing cùng cơ chế listener phù hợp của JPA; các module khác có hướng dẫn riêng. [Spring Data JPA: Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html).
+`AuditorAware` belongs to Commons, while enablement belongs to each module. MongoDB uses Mongo auditing configuration; JPA requires JPA auditing and its entity listener mechanism; other modules have their own guides. [Spring Data JPA: Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html).
 
-Không sao chép `@EnableMongoAuditing` vào ứng dụng chỉ dùng JPA rồi mong provider sẽ tự được gọi. Cũng không mặc định kiểu auditor là domain `User` thì mọi store đều lưu được quan hệ ấy theo cùng cách.
+Do not copy `@EnableMongoAuditing` into a JPA-only application and expect the provider to be called automatically. Likewise, do not assume a domain `User` auditor type can be persisted identically as a relationship across every store.
 
-## 11. Kiểm thử nguồn auditor và dữ liệu được ghi
+## 11. Testing the auditor source and persisted data
 
-### 11.1. Kiểm thử provider trong bộ nhớ
+### 11.1. Testing the provider in memory
 
-Bộ tình huống tối thiểu:
+Minimum scenario set:
 
-| Authentication | Kết quả của adapter trong bài |
+| Authentication | Result of this lesson's adapter |
 | --- | --- |
-| Không có authentication | `Optional.empty()` |
-| Token chưa xác thực | `Optional.empty()` |
+| No authentication | `Optional.empty()` |
+| Unauthenticated token | `Optional.empty()` |
 | Anonymous authentication | `Optional.empty()` |
-| Token đã xác thực với `AppPrincipal("u-42")` | `Optional.of("user:u-42")` |
-| Token đã xác thực nhưng principal khác kiểu | `Optional.empty()` theo chính sách hiện tại |
+| Authenticated token with `AppPrincipal("u-42")` | `Optional.of("user:u-42")` |
+| Authenticated token with a different principal type | `Optional.empty()` under current policy |
 
-Một test JUnit Jupiter minh họa provider đồng bộ:
+An illustrative JUnit Jupiter test for the synchronous provider:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -458,36 +458,36 @@ public class SecurityAuditorAwareTest {
 }
 ```
 
-Các token được tạo trực tiếp trong test để giả lập ngữ cảnh. Đây không phải hướng dẫn cho endpoint tự gán một authentication đã xác thực từ dữ liệu người dùng chưa được kiểm tra.
+Tokens are constructed directly in tests to simulate context. This is not guidance for an endpoint to synthesize an authenticated token from unverified user input.
 
-Mỗi test thay bằng context mới và dọn context sau khi chạy để tránh danh tính của test trước ảnh hưởng test sau. Những đoạn kiểm thử trong bài là ví dụ để thực hành, không phải báo cáo đã chạy trong môi trường dự án.
+Each test sets a fresh context and clears it afterward to prevent one test's identity from leaking into the next. The test snippets in this lesson are practice examples, not reports of tests run in a project environment.
 
-### 11.2. Kiểm thử tích hợp với store
+### 11.2. Integration testing with the store
 
-Test provider đúng chưa chứng minh auditing được bật. Trong ứng dụng demo đã có store, cần:
+Testing that the provider returns the right value does not prove auditing is enabled. In a demo application backed by a store, you need to:
 
-1. Tạo entity mới với actor `user:u-42`, lưu và đọc lại để kiểm tra người tạo và người sửa theo cấu hình `modifyOnCreate`.
-2. Cập nhật entity bằng actor `user:u-73`, xác nhận người tạo được bảo toàn và người sửa thay đổi.
-3. Thử thiếu actor theo chính sách đã chọn: provider tùy chọn hay provider bắt buộc.
-4. Đặt đúng hai auditor bean trong cấu hình thử nghiệm, dùng `auditorAwareRef` để xác nhận bean được lựa chọn.
-5. Thực hiện tác vụ nền và kiểm tra actor hệ thống không bị dùng nhầm cho request người dùng.
-6. Với luồng reactive hoặc async, kiểm tra dữ liệu sau thực thi trong đúng ngữ cảnh thay vì chỉ gọi provider ngoài pipeline.
+1. Create a new entity with actor `user:u-42`, save it, and read it back to verify creator and modifier according to `modifyOnCreate`.
+2. Update the entity with actor `user:u-73`, confirming the creator is preserved and the modifier changes.
+3. Test missing actor behavior under the chosen policy: optional provider or required provider.
+4. Register two auditor beans in a test configuration and use `auditorAwareRef` to verify the intended bean is selected.
+5. Run a background task and verify the system actor is never mistakenly applied to user requests.
+6. For reactive or async flows, verify persisted data after execution in the proper context rather than only calling the provider outside the pipeline.
 
-Nếu audit fields không đúng, kiểm tra lần lượt annotation, kiểu field, bean được chọn, enablement của store, trạng thái mới của entity, thời điểm chạy và API ghi. Không chỉ nhìn vào việc có tồn tại một bean `AuditorAware` trong container.
+If audit fields are wrong, check in order: annotations, field types, selected bean, store enablement, entity newness state, execution timing, and write API. Do not merely check whether an `AuditorAware` bean exists in the container.
 
-## 12. Các quyết định cần giữ nhất quán
+## 12. Decisions to keep consistent
 
-| Quyết định | Ví dụ của bài |
+| Decision | Example in this lesson |
 | --- | --- |
-| Kiểu lưu actor | `String` |
-| ID người dùng | ID ổn định từ `AppPrincipal` đã được xác thực |
-| Định dạng | `user:<id>` và actor hệ thống được quy định riêng |
-| Anonymous | Không được coi là user auditor |
-| Principal ngoài hợp đồng | Không tự ép kiểu hoặc đoán ID |
-| Không xác định được auditor | Trả rỗng hoặc từ chối theo chính sách luồng ghi |
-| Job | Actor hệ thống tường minh, đúng phạm vi job |
-| Nhiều provider | Chọn rõ bằng cấu hình module |
-| Reactive | `ReactiveAuditorAware` và Reactor Context |
-| Lịch sử nhiều lần thay đổi | Thiết kế riêng ngoài cặp audit fields đầu/cuối |
+| Actor storage type | `String` |
+| User ID | Stable ID from authenticated `AppPrincipal` |
+| Format | `user:<id>` and explicitly defined system actors |
+| Anonymous | Must not be treated as a user auditor |
+| Out-of-contract principal | Do not force-cast or guess an ID |
+| Unresolvable auditor | Return empty or reject per write-path policy |
+| Jobs | Explicit system actor, scoped strictly to the job |
+| Multiple providers | Select explicitly via module configuration |
+| Reactive | `ReactiveAuditorAware` and Reactor Context |
+| Multi-change history | Separate design outside the initial/last audit field pair |
 
-Khi giải thích một giá trị `createdBy` hoặc `lastModifiedBy`, cần chỉ ra được nguồn danh tính, quy tắc ánh xạ, kiểu được lưu và đường ghi đã gọi auditing. Đó là cơ sở để `AuditorAware` cung cấp thông tin người thao tác có ý nghĩa trong hạ tầng Spring Data.
+When explaining a `createdBy` or `lastModifiedBy` value, you should be able to point to the identity source, mapping rule, stored type, and write path that invoked auditing. That is the basis on which `AuditorAware` provides meaningful actor metadata in Spring Data infrastructure.

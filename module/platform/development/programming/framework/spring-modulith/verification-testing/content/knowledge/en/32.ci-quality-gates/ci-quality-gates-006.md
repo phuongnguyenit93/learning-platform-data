@@ -1,53 +1,53 @@
-# Lưu log scenario và thông tin bootstrap
+# Saving Scenario Logs and Bootstrap Details
 
-## 1. Khi CI đỏ, phải biết scenario nào và context nào đã thất bại
+## 1. When CI Turns Red, You Must Know Which Scenario and Context Failed
 
-Một test `@ApplicationModuleTest` của `orders` thành công trên máy phát triển nhưng thất bại ở CI. Báo cáo chỉ có câu `Failed to load ApplicationContext`, hoặc `Expected 1 event but found 0`. Nếu thiếu mã scenario, bootstrap mode, profile đang bật và giai đoạn xử lý event, người điều tra thường phải chạy lại cả suite để đoán nguyên nhân.
+An `@ApplicationModuleTest` in `orders` passes on a developer machine yet fails in CI. The report shows only `Failed to load ApplicationContext`, or `Expected 1 event but found 0`. Without a scenario ID, bootstrap mode, active profiles, and event processing stage, investigators often have to re-run the entire suite to guess the cause.
 
-Chủ đề **“Lưu log scenario và thông tin bootstrap”** nằm trong chương *CI và quality gate* của `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc, kiểm thử module bằng `@ApplicationModuleTest`, sự kiện, database và tích hợp; ở đây ta xây dựng **hồ sơ log có thể đối chiếu** cho từng bài kiểm để các quality gate đó chẩn đoán được lỗi.
+The topic **"Saving Scenario Logs and Bootstrap Details"** sits in the *CI and quality gates* chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The course covers verifying architectural boundaries with `ApplicationModules` and dependency rules, testing modules with `@ApplicationModuleTest`, and safeguarding events, databases, and integrations; here we build a **correlatable log record** for each test so those quality gates can diagnose failures.
 
-Một hồ sơ hữu ích cần trả lời:
+A useful record must answer:
 
-1. **Scenario nào?** JUnit class/method, scenario ID, dữ liệu tổng hợp có thể tái tạo.
-2. **Bootstrap gì?** Module mục tiêu, `BootstrapMode`, profile, property được phép công bố, bean/collaborator kỳ vọng.
-3. **Bước nào đã hoàn tất?** Validation, gọi provider, publish domain event, commit/rollback, listener, broker acknowledgement nếu có test đến tầng đó.
-4. **Sai ở đâu?** Exception type/root cause, assertion, timeout hoặc test discovery.
-5. **Bằng chứng ở đâu?** JUnit XML/HTML, Gradle console, log có correlation ID, thông tin build commit/JDK.
-6. **Có bảo vệ dữ liệu không?** Không ghi secret, raw credentials, token, dữ liệu cá nhân hoặc cả environment dump vào artifact.
+1. **Which scenario?** JUnit class/method, scenario ID, reproducible synthetic data.
+2. **What bootstrap?** Target module, `BootstrapMode`, profiles, publishable properties, expected beans/collaborators.
+3. **Which steps completed?** Validation, provider calls, domain event publishing, commit/rollback, listeners, broker acknowledgements if tested at that tier.
+4. **Where did it fail?** Exception type/root cause, assertion, timeout, or test discovery.
+5. **Where is the evidence?** JUnit XML/HTML, Gradle console, logs with correlation IDs, build commit/JDK metadata.
+6. **Is data protected?** No secrets, raw credentials, tokens, personal data, or full environment dumps written to artifacts.
 
-**Hợp đồng quan sát không thay thế hợp đồng nghiệp vụ:** `PublishedEvents` xác minh domain publication, architecture test xác minh dependency graph, DB/broker integration xác minh side effect tương ứng. Log giúp **giải thích** vì sao các phép kiểm đỏ; không được thay assertion bằng `logger.info("OK")`.
+**Observability contracts do not replace business contracts:** `PublishedEvents` verifies domain publication, architecture tests verify the dependency graph, and DB/broker integration verifies the corresponding side effects. Logs help **explain** why those checks turned red; never replace assertions with `logger.info("OK")`.
 
-### Ma trận yêu cầu của bài
+### Requirement Matrix for This Lesson
 
-| Contract ID | Điều phải có | Bằng chứng |
+| Contract ID | What Must Exist | Evidence |
 | --- | --- | --- |
-| `LOG-01` | Log scenario có test identity và correlation ID | `scenario.start`, `stage=...`, `scenario.end` |
-| `LOG-02` | Business assertion kiểm kết quả/event, không chỉ kiểm log | `PublishedEvents` và AssertJ |
-| `BOOT-01` | Snapshot bootstrap chứa module/mode/profile/bean cần thiết | JUnit bootstrap snapshot test |
-| `BOOT-02` | Startup fail trước method vẫn để lại dấu vết | Gradle failure log + JUnit/CI artifact khi có |
-| `EVT-01` | Listener async/hậu commit có event ID xuyên thread | Event payload/handler log + integration assertion |
-| `CI-01` | Fail gate vẫn lưu evidence của cả attempt thất bại | GitHub Actions `if: always()` |
-| `SEC-01` | Log/attachment đã lọc dữ liệu nhạy cảm | Whitelist fields, review trước upload |
+| `LOG-01` | Scenario logs carry test identity and correlation ID | `scenario.start`, `stage=...`, `scenario.end` |
+| `LOG-02` | Business assertions check results/events, not just logs | `PublishedEvents` and AssertJ |
+| `BOOT-01` | Bootstrap snapshot captures required module/mode/profile/beans | JUnit bootstrap snapshot test |
+| `BOOT-02` | Startup failures before test methods still leave a trace | Gradle failure log + JUnit/CI artifacts when present |
+| `EVT-01` | Async/post-commit listeners log event ID across threads | Event payload/handler log + integration assertion |
+| `CI-01` | Failed gates still preserve evidence from the failed attempt | GitHub Actions `if: always()` |
+| `SEC-01` | Logs/attachments are scrubbed of sensitive data | Whitelisted fields, pre-upload review |
 
-## 2. Thiết kế schema log: scenario ID, event ID và bootstrap fingerprint
+## 2. Designing the Log Schema: Scenario ID, Event ID, and Bootstrap Fingerprint
 
-Đừng tạo một dòng log dài chứa mọi bean và toàn bộ `Environment`. Chọn những trường **ổn định, có ích, được phép công bố**.
+Never dump one giant log line containing every bean and the entire `Environment`. Pick fields that are **stable, diagnostic, and safe to publish**.
 
-| Trường | Ví dụ | Nguồn | Lưu ý |
+| Field | Example | Source | Note |
 | --- | --- | --- | --- |
-| `scenario_id` | `SCN-5e9...` | JUnit tạo một lần cho test | Nối các dòng cùng case |
-| `test_id` | `OrdersScenarioLogTest#acceptedOrder` | JUnit `TestInfo` | Không dùng tên hiển thị làm định danh vĩnh viễn |
-| `module` | `orders` | Annotation/test ownership | Phải đúng module mục tiêu |
-| `bootstrap_mode` | `STANDALONE` | `@ApplicationModuleTest` | Phân biệt với `DIRECT_DEPENDENCIES` |
-| `profiles` | `test` | Spring `Environment` | Chỉ log tên profile, không dump sources |
-| `context_id` | `application` hoặc ID framework cấp | Spring `ApplicationContext` | ID không phải trace ID toàn hệ thống |
-| `event_id` | UUID | Domain event/publication | Dùng được xuyên thread |
-| `stage` | `attempt`, `accepted`, `published`, `after_commit` | Code xử lý | Không tự suy bước kế tiếp đã thành công |
-| `outcome` | `PASS`, `REJECTED`, `FAIL` | Test/handler | Gắn với tầng đã được assert |
-| `elapsed_ms` | `34` | Monotonic clock | Là thời gian scenario, không phải toàn bộ bootstrap |
-| `commit_sha`/`run_id` | CI metadata | Runner | Không lấy từ request payload |
+| `scenario_id` | `SCN-5e9...` | Generated once per test by JUnit | Links lines within the same case |
+| `test_id` | `OrdersScenarioLogTest#acceptedOrder` | JUnit `TestInfo` | Don't use display names as permanent identifiers |
+| `module` | `orders` | Annotation/test ownership | Must match target module |
+| `bootstrap_mode` | `STANDALONE` | `@ApplicationModuleTest` | Distinguishes from `DIRECT_DEPENDENCIES` |
+| `profiles` | `test` | Spring `Environment` | Log profile names only, never dump sources |
+| `context_id` | `application` or framework-assigned ID | Spring `ApplicationContext` | Not a system-wide trace ID |
+| `event_id` | UUID | Domain event/publication | Usable across threads |
+| `stage` | `attempt`, `accepted`, `published`, `after_commit` | Application code | Never infer the next step succeeded |
+| `outcome` | `PASS`, `REJECTED`, `FAIL` | Test/handler | Tied to the asserted layer |
+| `elapsed_ms` | `34` | Monotonic clock | Scenario duration, not full bootstrap time |
+| `commit_sha`/`run_id` | CI metadata | Runner | Never sourced from request payloads |
 
-Một **trace contract** tối thiểu, có thể tìm bằng `scenario_id`:
+A minimal **trace contract**, searchable by `scenario_id`:
 
 ```text
 level=INFO  scenario_id=SCN-5e9 stage=scenario.start module=orders test_id=OrdersScenarioLogTest#acceptedOrder
@@ -56,11 +56,11 @@ level=INFO  scenario_id=SCN-5e9 stage=order.accepted event_type=OrderAccepted ev
 level=INFO  scenario_id=SCN-5e9 stage=scenario.end elapsed_ms=36
 ```
 
-Các dòng trên là **định dạng mong muốn**, không phải log mẫu lấy từ ứng dụng thật. `event_id` xác định **event cụ thể**; `scenario_id` xác định **test invocation**. Một scenario có thể phát nhiều event và một event có thể đi qua nhiều listener; **đừng dùng một giá trị cho cả hai mục đích**.
+These lines show the **target format**, not sample logs copied from a live app. `event_id` identifies a **specific event**; `scenario_id` identifies a **test invocation**. One scenario can emit multiple events and one event can pass through multiple listeners; **never reuse one value for both purposes**.
 
-### Bootstrap fingerprint không phải dump cấu hình
+### Bootstrap Fingerprint Is Not a Config Dump
 
-Một snapshot tốt:
+A clean snapshot:
 
 ```text
 stage=bootstrap.snapshot module=orders declared_mode=STANDALONE
@@ -68,19 +68,19 @@ profiles=[test] context_id=application order_service_count=1
 inventory_port_count=1 condition_sources=41
 ```
 
-`condition_sources` là số nguồn điều kiện mà Spring Boot ghi nhận (số minh họa), **không** có nghĩa 41 auto-configuration đều được bật. Không log danh sách raw properties, password, datasource URL chứa credentials, token hoặc `System.getenv()`.
+`condition_sources` is the count of condition sources recorded by Spring Boot (illustrative number); it does **not** mean 41 auto-configurations were enabled. Never log raw property lists, passwords, datasource URLs containing credentials, tokens, or `System.getenv()`.
 
-### MDC chỉ đi theo thread hiện tại
+### MDC Follows Only the Current Thread
 
-SLF4J MDC hỗ trợ đặt `scenario_id` lên log **trong cùng thread**. Với `@Async`, listener chạy trên executor khác có thể mất MDC nếu không có context propagation. Vì vậy:
+SLF4J MDC attaches `scenario_id` to logs **on the same thread**. With `@Async`, listeners running on another executor may lose MDC unless context propagation is configured. Therefore:
 
-- Test đồng bộ có thể dùng MDC để gom log cùng scenario.
-- Với listener async, lưu `event_id` trong **domain event**, rồi ghi lại event ID ở consumer.
-- Nếu dùng `TaskDecorator`/Micrometer context propagation, cần kiểm thử propagation thực; đừng mặc định MDC tự qua thread.
+- Synchronous tests can use MDC to group logs for the same scenario.
+- For async listeners, store `event_id` inside the **domain event**, and log the event ID in the consumer.
+- If using `TaskDecorator`/Micrometer context propagation, test actual propagation explicitly; never assume MDC crosses threads automatically.
 
-## 3. Ví dụ ứng dụng: log theo stage nhưng giữ public module boundary
+## 3. Sample Application: Stage Logging While Keeping Public Module Boundaries
 
-Ví dụ dùng Java 17+, Spring Boot 3.x và Spring Modulith tương thích. Module `orders` phụ thuộc API công khai của `inventory`.
+Example using Java 17+, Spring Boot 3.x, and a compatible Spring Modulith version. The `orders` module depends on the public API of `inventory`.
 
 ```text
 src/main/java/com/example/shop/
@@ -116,7 +116,7 @@ public class ShopApplication {
 }
 ```
 
-API công khai của provider:
+Provider public API:
 
 ```java
 // src/main/java/com/example/shop/inventory/StockAvailability.java
@@ -127,7 +127,7 @@ public interface StockAvailability {
 }
 ```
 
-Domain event có identity để nối log phía listener:
+Domain event carrying an identity to link listener logs:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderAccepted.java
@@ -143,7 +143,7 @@ public record OrderAccepted(
 }
 ```
 
-Service thật của `orders`, không mock trong module test:
+Real `orders` service, unmocked in module tests:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderService.java
@@ -180,8 +180,8 @@ public class OrderService {
                 "Invalid order input");
         }
 
-        // Chỉ log mã tổng hợp trong test; ở production
-        // cần phân loại/refactor trước khi log identifiers.
+        // Log synthetic IDs only in tests; in production,
+        // classify/redact before logging identifiers.
         log.info("stage=order.attempt order_ref={}", orderId);
 
         if (!stock.available(sku)) {
@@ -203,7 +203,7 @@ public class OrderService {
 }
 ```
 
-Chỉ cho `orders` phụ thuộc `inventory`:
+Restrict `orders` to depend only on `inventory`:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -213,13 +213,13 @@ Chỉ cho `orders` phụ thuộc `inventory`:
 package com.example.shop.orders;
 ```
 
-**Giới hạn ví dụ:** `publishEvent` công bố event trong JVM; log `stage=order.accepted` chỉ phản ánh lời gọi `publishEvent` đã trở về thành công trong flow này. Không có JPA, transaction commit, event publication registry hay Kafka acknowledgement. **Không đổi tên stage thành `kafka.delivered` khi chưa kiểm thử broker thật.**
+**Example limitation:** `publishEvent` publishes the event in-JVM; the log `stage=order.accepted` only reflects that `publishEvent` returned normally in this flow. There is no JPA, transaction commit, event publication registry, or Kafka acknowledgement. **Never rename the stage to `kafka.delivered` without actually testing a real broker.**
 
-Một module test `STANDALONE` sẽ mock `StockAvailability`; điều đó vẫn giữ đúng API boundary. Cần một bài integration khác nếu muốn chạy implementation `inventory` thật.
+A `STANDALONE` module test mocks `StockAvailability`; that still respects the API boundary. A separate integration test is required to run the real `inventory` implementation.
 
-## 4. JUnit: gắn scenario ID, bắt console log, assert business event
+## 4. JUnit: Attaching Scenario ID, Capturing Console Logs, Asserting Business Events
 
-JUnit 5 cung cấp `TestInfo` để nhận test identity; Spring Boot Test có `OutputCaptureExtension`/`CapturedOutput` để quan sát stdout/stderr của một bài test. Kết hợp với SLF4J MDC và `PublishedEvents`, ta kiểm được **hai loại bằng chứng khác nhau**: lời hứa nghiệp vụ và trace contract.
+JUnit 5 provides `TestInfo` for test identity; Spring Boot Test provides `OutputCaptureExtension`/`CapturedOutput` to observe stdout/stderr for a single test. Combined with SLF4J MDC and `PublishedEvents`, we verify **two distinct kinds of evidence**: the business promise and the trace contract.
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersScenarioLogTest.java
@@ -315,8 +315,8 @@ class OrdersScenarioLogTest {
                 assertThat(event.sku()).isEqualTo("SKU-1");
             });
 
-        // Đây là assertion riêng cho logging contract.
-        // Logback console appender ở mục 8 phải được nạp.
+        // Separate assertion for the logging contract.
+        // Logback console appender in section 8 must be loaded.
         assertThat(output.getAll())
             .contains(
                 scenarioId,
@@ -359,26 +359,26 @@ class OrdersScenarioLogTest {
 }
 ```
 
-### Điều test thực sự chứng minh
+### What the Test Actually Proves
 
-- `OrderService` thật chạy; `StockAvailability` là port **ngoài module** nên có test double.
-- Mỗi scenario nhận một ID mới ở `@BeforeEach`, MDC được xóa ở `@AfterEach` để không rò sang test khác dùng cùng thread.
-- `PublishedEvents` xác minh đúng **một event** ở nhánh thành công và **không có event** ở nhánh lỗi.
-- `CapturedOutput` kiểm tra trường log đã thống nhất, không thay assertion event bằng phép dò chuỗi.
-- `getAll()` chứa stdout và stderr mà extension capture được; kết quả phụ thuộc cấu hình logging và test runtime. Nếu log dùng async appender hoặc logger chuyển output ra file riêng, cần chọn capture mechanism đúng.
-- `@MockitoBean` cần Spring Framework 6.2+ cùng Boot/Modulith tương thích; ở stack cũ dùng annotation mock phù hợp, chẳng hạn `@MockBean`.
+- The real `OrderService` executes; `StockAvailability` is a **cross-module** port so it uses a test double.
+- Each scenario receives a fresh ID in `@BeforeEach`, and MDC is cleared in `@AfterEach` so it doesn't leak to another test reusing the thread.
+- `PublishedEvents` verifies **exactly one event** on the success branch and **zero events** on failure branches.
+- `CapturedOutput` verifies the agreed log fields, without replacing event assertions with string matching.
+- `getAll()` captures stdout and stderr intercepted by the extension; behavior depends on logging configuration and test runtime. If logs use async appenders or write directly to separate files, select the appropriate capture mechanism.
+- `@MockitoBean` requires Spring Framework 6.2+ with compatible Boot/Modulith; on older stacks, use the appropriate mock annotation such as `@MockBean`.
 
-**Một ranh giới thời gian quan trọng:** `@BeforeEach` chạy **sau khi Spring test context đã bootstrap**. Scenario ID gắn ở đây không thể có trong những log lỗi xảy ra **trước lúc JUnit test method được gọi**. Những lỗi đó phải được giữ qua Gradle/Spring startup log ở mục 6–9.
+**An important timing boundary:** `@BeforeEach` runs **after the Spring test context has bootstrapped**. The scenario ID attached here cannot appear in error logs emitted **before the JUnit test method is invoked**. Those errors must be captured via Gradle/Spring startup logs in sections 6–9.
 
-### Không coi test metadata là dữ liệu nhạy cảm được công bố tự động
+### Don't Treat Test Metadata as Automatically Safe to Publish
 
-Chỉ dùng `ORD-SYNTH-*` làm dữ liệu giả. Với order ID, địa chỉ, email hoặc bearer token thật, cần chính sách masking/hash/redaction. Không log toàn bộ event object theo `toString()` nếu payload có trường nhạy cảm.
+Only use `ORD-SYNTH-*` as synthetic data. For real order IDs, addresses, emails, or bearer tokens, apply masking/hashing/redaction policies. Never log entire event objects via `toString()` if payloads carry sensitive fields.
 
-## 5. JUnit: snapshot bootstrap sau khi context được tạo thành công
+## 5. JUnit: Capturing a Bootstrap Snapshot After Context Creation Succeeds
 
-Không nên viết `log.info("ApplicationContext đã lên")` rồi kết luận bootstrap đúng. Hãy **assert những điều kiện cần** và log một fingerprint không chứa secret.
+Never write `log.info("ApplicationContext is up")` and conclude bootstrap is right. **Assert the necessary conditions** and log a secret-free fingerprint.
 
-Dùng file test profile versioned chung, ví dụ `src/test/resources/application-test.yml`:
+Use a shared versioned test profile file, e.g., `src/test/resources/application-test.yml`:
 
 ```yaml
 shop:
@@ -389,7 +389,7 @@ spring:
     banner-mode: "off"
 ```
 
-Test riêng ở `orders`:
+Dedicated test in `orders`:
 
 ```java
 // src/test/java/com/example/shop/orders/
@@ -464,27 +464,27 @@ class OrdersBootstrapSnapshotTest {
 }
 ```
 
-**Cách đọc snapshot:**
+**How to read the snapshot:**
 
-| Trường | Dùng để chẩn đoán | Không nên suy ra |
+| Field | Used to Diagnose | Must Not Infer |
 | --- | --- | --- |
-| `module=orders`, `declared_mode=STANDALONE` | Xác định test bootstrap phạm vi nào | Framework chắc chắn đã nạp mọi phụ thuộc ngoài module |
-| `profiles=[test]` | Có test profile hiệu lực | Tất cả properties từ YAML đều không bị override |
-| `contract-mode=strict` assert | Không có drift cho key không nhạy cảm | Production config cũng giống test config |
-| `order_service_count=1` | Service nội bộ được tạo | Business rule đúng |
-| `stock_port_count=1` | Test double port đã được đăng ký | Provider `inventory` thật có hoạt động |
-| `context_id` | Phân biệt một phần các context | ID luôn duy nhất giữa CI invocations |
-| `condition_sources` | Số nguồn condition hiện diện | Tất cả auto-configs đều matched/enabled |
+| `module=orders`, `declared_mode=STANDALONE` | Identifies what scope the test bootstrapped | Framework definitely loaded all cross-module dependencies |
+| `profiles=[test]` | Test profile is active | No YAML properties were overridden |
+| `contract-mode=strict` assertion | No drift on non-sensitive key | Production config matches test config |
+| `order_service_count=1` | Internal service was created | Business rules are correct |
+| `stock_port_count=1` | Port test double was registered | Real `inventory` provider works |
+| `context_id` | Partially distinguishes contexts | ID is globally unique across CI invocations |
+| `condition_sources` | Count of present condition sources | All auto-configs matched/enabled |
 
-`ConditionEvaluationReport` của Spring Boot chứa **thông tin auto-configuration/condition diagnostics**, có thể lớn và bao gồm dữ liệu framework. Ví dụ chỉ log **số lượng nguồn**, không dump toàn bộ map. Nếu cần tìm bean auto-configuration bị loại trừ, xem condition report theo hướng dẫn framework trong môi trường kiểm soát và **lọc dữ liệu nhạy cảm trước khi lưu artifact**.
+Spring Boot's `ConditionEvaluationReport` contains **auto-configuration/condition diagnostics**, which can be large and include framework internals. The example logs only **the count of sources**, never dumping the full map. If you need to locate an excluded auto-configuration bean, inspect the condition report per framework docs in a controlled environment and **scrub sensitive data before archiving artifacts**.
 
-### Khi context cache ảnh hưởng cách diễn giải
+### When Context Caching Affects Interpretation
 
-Spring TestContext có thể tái sử dụng `ApplicationContext` giữa các test class có cấu hình tương đương. Một snapshot ghi khi **test method chạy** không chứng minh rằng context vừa được tạo mới cho method đó. Không dùng `context_id` làm bộ đếm bootstrap hoặc so hai thời gian test rồi suy cache behavior. Nếu điều tra cache, đọc Spring TestContext cache diagnostics/log cấp thích hợp và tách chi phí startup khỏi chi phí test method.
+Spring TestContext can reuse an `ApplicationContext` across test classes with equivalent configurations. A snapshot logged while **a test method runs** does not prove a fresh context was built for that method. Never use `context_id` as a bootstrap counter or compare two test durations to infer caching behavior. When investigating caching, check Spring TestContext cache diagnostics/logs at the proper level and separate startup cost from test method cost.
 
-## 6. Bootstrap thất bại trước `@Test`: giữ nguyên nguyên nhân gốc
+## 6. Bootstrap Failures Before `@Test`: Preserving the Root Cause
 
-Một lỗi phổ biến:
+A common failure:
 
 ```text
 Failed to load ApplicationContext
@@ -493,13 +493,13 @@ Failed to load ApplicationContext
       └─ invalid value for shop.orders.required-topic
 ```
 
-Nếu context fail lúc Spring TestContext chuẩn bị test instance, `@BeforeEach` và `@Test` trong phần 4–5 **không chạy**. Vì vậy **không thể đòi scenario ID hay `bootstrap.snapshot` do chính method in ra** xuất hiện trong log đó.
+If the context fails while Spring TestContext prepares the test instance, `@BeforeEach` and `@Test` from sections 4–5 **never run**. Therefore, **you cannot expect a scenario ID or `bootstrap.snapshot` printed by the test method itself** to appear in that log.
 
-Phải thu **lỗi bootstrap bằng console Gradle/JUnit report**, đồng thời có một negative configuration contract test để kiểm tra tình huống được dự kiến.
+Capture **bootstrap errors via Gradle console/JUnit reports**, and pair with a negative configuration contract test for anticipated failure modes.
 
-### Ví dụ `ApplicationContextRunner` quan sát startup failure
+### `ApplicationContextRunner` Example Observing Startup Failure
 
-Record cấu hình dùng Jakarta Bean Validation:
+Configuration record using Jakarta Bean Validation:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -518,7 +518,7 @@ public record RequiredEventProperties(
 }
 ```
 
-Trong một JUnit độc lập:
+In a standalone JUnit test:
 
 ```java
 // src/test/java/com/example/shop/orders/
@@ -586,26 +586,26 @@ class RequiredEventBootstrapContractTest {
 }
 ```
 
-**Phạm vi đúng:** runner chỉ kiểm **property binding/validation** của type đó; nó không bootstrap `OrderService` hoặc Kafka. `RequiredEventProperties` là một **minh họa hợp đồng config riêng**; không thêm nó vào `OrdersBootstrapSnapshotTest` khi bài test kia đang mô phỏng module không bắt buộc Kafka. Ví dụ cần Spring Boot Test và Bean Validation provider như `spring-boot-starter-validation`.
+**Right scope:** the runner only verifies **property binding/validation** for that type; it does not bootstrap `OrderService` or Kafka. `RequiredEventProperties` is a **separate config contract illustration**; do not add it into `OrdersBootstrapSnapshotTest` when that test models a module without mandatory Kafka. The example requires Spring Boot Test and a Bean Validation provider such as `spring-boot-starter-validation`.
 
-### Nên ghi gì khi startup thất bại?
+### What Should Be Logged When Startup Fails?
 
-- Exception **root cause/class** và stack trace trong CI artifact.
-- Tên test class, profile, build SHA/JDK/Gradle version.
-- Module dự kiến bootstrap và `BootstrapMode` theo annotation/test source.
-- Key/property *không nhạy cảm* liên quan lỗi; không xuất secret value.
-- Bean type/conditional configuration liên quan từ Spring diagnostics nếu cần.
-- Phân loại **missing bean**, **bind/validation**, **module boundary**, **DB/broker connection**; đừng gán tất cả là “flaky”.
+- Exception **root cause/class** and stack trace in the CI artifact.
+- Test class name, profiles, build SHA/JDK/Gradle versions.
+- Intended bootstrap module and `BootstrapMode` from annotations/test source.
+- *Non-sensitive* key/property involved in the failure; never print secret values.
+- Relevant bean types/conditional configurations from Spring diagnostics if needed.
+- Classify **missing bean**, **bind/validation**, **module boundary**, or **DB/broker connection**; never label everything "flaky".
 
-**Không ghi:** toàn bộ `Environment`, `System.getenv()`, `--debug` tràn lan trên CI chung, stack trace từ hệ thống chứa credentials chưa được review. Nếu log ghi nhầm secret, artifact cần được xử lý theo chính sách incident của tổ chức.
+**Do not log:** the full `Environment`, `System.getenv()`, blanket `--debug` on shared CI, or stack traces from systems carrying unreviewed credentials. If logs accidentally capture secrets, handle the artifact per organizational incident policy.
 
-## 7. Nối trace qua event sau commit, listener bất đồng bộ và Testcontainers
+## 7. Tracing Across Post-Commit Events, Async Listeners, and Testcontainers
 
-Trong kiến trúc event, `scenario_id` từ MDC của test thread **không tự vượt qua** transaction callback hoặc executor thread. Để tìm nguyên nhân “event đã publish nhưng listener không chạy”, cần một **event identity** xuất hiện ở cả producer và consumer.
+In event-driven architectures, `scenario_id` from the test thread's MDC **does not automatically cross** transaction callbacks or executor threads. To investigate "event was published yet listener didn't run", you need an **event identity** present in both producer and consumer.
 
-### Mẫu listener hậu commit: log theo `event_id`
+### Post-Commit Listener Pattern: Logging by `event_id`
 
-Trong module consumer `notifications`, listener nhận public event từ `orders`:
+In consumer module `notifications`, the listener receives the public event from `orders`:
 
 ```java
 // src/main/java/com/example/shop/notifications/internal/
@@ -633,23 +633,23 @@ class OrderAcceptedListener {
                 + "event_id={}",
             event.eventId());
 
-        // Delegate tới một consumer port/idempotent handler thật.
+        // Delegate to a real consumer port/idempotent handler.
     }
 }
 ```
 
-**Cần hiểu chính xác:**
+**Must be understood precisely:**
 
-- Listener thuộc module khác **không nhất thiết nằm trong `@ApplicationModuleTest(STANDALONE)` của `orders`**. Muốn kiểm listener thật, dùng integration scope chứa consumer.
-- Listener `AFTER_COMMIT` chỉ được gọi khi có **transaction commit phù hợp**. `OrderService` ở phần 3 **không có `@Transactional`**; tự gọi `orders.place(...)` rồi chờ listener sẽ không chứng minh gì về after-commit.
-- `@TransactionalEventListener` không tự bảo đảm durability/retry; nếu dùng `@ApplicationModuleListener` của Spring Modulith, phải kiểm publication registry và async handling theo version đã dùng.
-- Đoạn listener chỉ **log lúc được invoke**, không lưu business side effect. Log có thể giúp debug invocation nhưng **chưa đủ để khẳng định contract consumer thành công**.
+- A listener in another module **is not necessarily present in `orders`'s `@ApplicationModuleTest(STANDALONE)`**. To test the real listener, use an integration scope containing the consumer.
+- An `AFTER_COMMIT` listener only fires when a **suitable transaction commits**. `OrderService` in section 3 **lacks `@Transactional`**; calling `orders.place(...)` directly and waiting for the listener proves nothing about after-commit behavior.
+- `@TransactionalEventListener` does not automatically guarantee durability/retries; if using Spring Modulith's `@ApplicationModuleListener`, verify the publication registry and async behavior per your version.
+- The listener snippet only **logs upon invocation**, without persisting a business side effect. Logs aid debugging invocation, yet **are insufficient to confirm consumer contract success**.
 
-### Integration test tối thiểu có commit thật (fragment)
+### Minimal Integration Test with a Real Commit (Fragment)
 
 ```java
-// Fragment trong @SpringBootTest chạy với transaction manager,
-// publisher và listener thật đã được cấu hình.
+// Fragment inside a @SpringBootTest configured with a real
+// transaction manager, publisher, and listener.
 UUID eventId = UUID.randomUUID();
 
 new TransactionTemplate(transactionManager)
@@ -657,35 +657,35 @@ new TransactionTemplate(transactionManager)
         publisher.publishEvent(new OrderAccepted(
             eventId, "ORD-SYNTH-IT", "SKU-1")));
 
-// Sau commit: assert một state/probe thật của listener.
-// Với async listener: chờ điều kiện tối đa 5 giây,
-// không dùng Thread.sleep cố định.
+// After commit: assert a real state/probe of the listener.
+// For async listeners: wait for condition up to 5 seconds,
+// never use a fixed Thread.sleep.
 await().atMost(Duration.ofSeconds(5))
     .untilAsserted(() ->
         assertThat(notificationProbe.received(eventId))
             .isTrue());
 ```
 
-`transactionManager`, `publisher` và `notificationProbe` là collaborator **do integration fixture cung cấp**; `await()` thuộc Awaitility. Fragment không phải test chạy độc lập. Để kiểm rollback, dùng một scenario tương đương với `status.setRollbackOnly()` rồi assert consumer **không** tạo side effect.
+`transactionManager`, `publisher`, and `notificationProbe` are collaborators **supplied by the integration fixture**; `await()` comes from Awaitility. The fragment is not a standalone test. To test rollback, use an equivalent scenario with `status.setRollbackOnly()` and assert the consumer produced **no** side effect.
 
-**Không đánh đồng ba tín hiệu:**
+**Do not equate three distinct signals:**
 
-| Tín hiệu | Nó chứng minh | Nó chưa chứng minh |
+| Signal | What It Proves | What It Does Not Yet Prove |
 | --- | --- | --- |
-| `PublishedEvents` có `OrderAccepted` | Publisher đã công bố domain event trong context | Listener đã hoàn tất, commit, broker ack |
-| Log `listener.after_commit` | Callback được invoke | Side effect bền vững hoặc idempotency đúng |
-| Repository/consumer probe đã nhận `eventId` sau commit | Business effect quan sát được trong scope test | External delivery ngoài scope |
-| Kafka consumer đọc được record | Broker/route/serialization trong case test | Exactly-once cho mọi failure/replay |
+| `PublishedEvents` contains `OrderAccepted` | Publisher emitted the domain event in context | Listener completed, committed, or broker acknowledged |
+| `listener.after_commit` log | Callback was invoked | Durable side effect or proper idempotency |
+| Repository/consumer probe received `eventId` after commit | Observable business effect within test scope | External delivery outside scope |
+| Kafka consumer reads the record | Broker/routing/serialization in the test case | Exactly-once across all failures/replays |
 
-### Nếu có PostgreSQL/Kafka Testcontainers
+### If Using PostgreSQL/Kafka Testcontainers
 
-Sử dụng ID riêng per scenario, ghi tên image/version/container startup lifecycle, readiness và timeout. Có thể gắn `Slf4jLogConsumer` của Testcontainers vào logger **sau khi đảm bảo log không chứa secret/PII**; chỉ upload container logs cần điều tra. Không thu toàn bộ Docker daemon logs hoặc dump config không lọc.
+Use distinct IDs per scenario, logging image name/version/container startup lifecycle, readiness, and timeouts. You can attach Testcontainers' `Slf4jLogConsumer` to a logger **after ensuring logs contain no secrets/PII**; upload only container logs needed for investigation. Never collect full Docker daemon logs or unfiltered config dumps.
 
-Một tình huống hiếm: context cache vẫn giữ connection tới container đã dừng. Hãy log **test class, container lifecycle, selected endpoint đã mask**, không ghi password; sửa lifecycle/cache isolation chứ không chỉ tăng retry.
+A rare issue: context caching retains a connection to a stopped container. Log **test class, container lifecycle, and masked selected endpoint**, without passwords; fix lifecycle/cache isolation rather than just bumping retries.
 
-## 8. Logback và Gradle: giữ stdout/stderr, stack trace, JUnit XML đúng mục đích
+## 8. Logback and Gradle: Preserving stdout/stderr, Stack Traces, and JUnit XML Properly
 
-Để `CapturedOutput` ở mục 4 nhìn thấy `scenario_id` trong console, dùng một mẫu logging chung trong `src/test/resources/logback-test.xml`:
+So `CapturedOutput` in section 4 sees `scenario_id` on the console, use a shared logging template in `src/test/resources/logback-test.xml`:
 
 ```xml
 <configuration>
@@ -706,16 +706,16 @@ Một tình huống hiếm: context cache vẫn giữ connection tới container
 </configuration>
 ```
 
-**Chú ý:**
+**Notes:**
 
-- Đây là **mẫu Logback**; nếu project dùng Log4j2 hoặc logging config khác, không copy rồi kỳ vọng Logback được nạp.
-- Ký pháp `%X{scenarioId:-none}` lấy MDC value, dùng `none` khi không có ID. Các lỗi bootstrap trước `@BeforeEach` bình thường sẽ có `none`; đó là đúng vì scenario chưa bắt đầu.
-- Trong code production, không bắt buộc hardcode logging theo test. Schema stage và event ID nên có giá trị vận hành; test log pattern có thể bổ sung MDC/format có chủ đích.
-- Nếu `OutputCaptureExtension` không capture được appender của runtime hiện tại, kiểm cấu hình logging/testing trước; đừng đổi assertion nghiệp vụ để test pass.
+- This is a **Logback template**; if your project uses Log4j2 or another logging framework, don't copy it expecting Logback to load.
+- `%X{scenarioId:-none}` reads the MDC value, defaulting to `none` when absent. Bootstrap errors before `@BeforeEach` will normally show `none`; that is expected because the scenario has not started yet.
+- In production code, there is no need to hardcode test-specific logging. Stage schemas and event IDs should have operational value; test log patterns can intentionally add MDC/formatting.
+- If `OutputCaptureExtension` does not capture your current runtime's appender, inspect logging/testing configuration first; never relax business assertions to make tests pass.
 
-### Cấu hình task Gradle riêng cho log scenario
+### Dedicated Gradle Task Configuration for Scenario Logs
 
-Ví dụ `build.gradle` Groovy DSL với source set `test` và JUnit Platform:
+Sample `build.gradle` Groovy DSL with `test` source set and JUnit Platform:
 
 ```groovy
 tasks.register('scenarioTraceTest', Test) {
@@ -756,13 +756,13 @@ tasks.named('check') {
 }
 ```
 
-Chạy cùng command trên laptop và CI (Windows dùng wrapper `gradlew.bat`):
+Run the same command on laptops and CI (Windows uses wrapper `gradlew.bat`):
 
 ```bash
 ./gradlew --no-daemon --console=plain scenarioTraceTest
 ```
 
-Gradle thường ghi:
+Gradle typically writes:
 
 ```text
 build/test-results/scenarioTraceTest/
@@ -774,18 +774,18 @@ build/reports/tests/scenarioTraceTest/
     index.html
 ```
 
-**Không dựa vào `showStandardStreams=true` trong mọi production pipeline nếu logs chứa dữ liệu thật.** Chỉ bật ở test fixtures đã được redaction/whitelist và theo retention/security policy. `exceptionFormat='full'` hữu ích khi debug bootstrap, nhưng exception message đôi khi chứa URL/secret—cần kiểm soát đầu ra và quyền truy cập CI artifact.
+**Do not rely on `showStandardStreams=true` across every production pipeline if logs contain real data.** Enable it only on redacted/whitelisted test fixtures and in compliance with retention/security policies. `exceptionFormat='full'` helps debug bootstrap failures, though exception messages sometimes carry URLs/secrets—control outputs and CI artifact access carefully.
 
-### Cần bảo vệ test discovery
+### Test Discovery Must Be Guarded
 
-`failOnNoMatchingTests = true` từ chối trường hợp filter **không khớp bất kỳ test nào**. Tuy nhiên nếu một class bị đổi tên mà hai class khác vẫn match, task có thể pass. CI nên yêu cầu XML **từng class**, test count dương và skipped bằng 0. `@Disabled` có thể làm task xanh nhưng không chạy phép kiểm; đây là một lỗ hổng chất lượng log/gate nếu không kiểm report.
+`failOnNoMatchingTests = true` rejects filters that **match zero tests**. However, if one class is renamed while two others still match, the task can pass. CI should require **per-class** XML, positive test counts, and zero skipped tests. `@Disabled` can leave the task green without running the check; without report verification, that becomes a log/gate quality gap.
 
-## 9. GitHub Actions: lưu bằng chứng ngay cả khi module/bootstrap test thất bại
+## 9. GitHub Actions: Preserving Evidence Even When Module/Bootstrap Tests Fail
 
-Một workflow tối thiểu cho Gradle single-project và JUnit XML mặc định:
+Minimal workflow for single-project Gradle and default JUnit XML:
 
 ```yaml
-# Ví dụ .github/workflows/modulith-scenario-evidence.yml
+# Example .github/workflows/modulith-scenario-evidence.yml
 name: Modulith scenario and bootstrap evidence
 
 on:
@@ -858,90 +858,90 @@ jobs:
           retention-days: 7
 ```
 
-### Các tình trạng quan trọng
+### Critical States
 
-| Tình huống | Gate | Evidence |
+| Situation | Gate | Evidence |
 | --- | --- | --- |
-| Scenario pass và log stage đủ | PASS | Console + XML/HTML |
-| Event assertion fail | FAIL | Console/JUnit XML có failed assertion |
-| `ApplicationContext` fail trước `@Test` | FAIL | Gradle console/stack trace, có thể không có JUnit XML hoàn chỉnh |
-| Toàn bộ filter không match | FAIL | Gradle task failure |
-| Một class bị `@Disabled` | FAIL ở per-class evidence | XML có skipped |
-| Một class đổi tên nhưng class khác vẫn chạy | FAIL ở per-class evidence | XML của class cũ thiếu |
-| Log chứa token và bị upload | **Sự cố bảo mật** | Redaction/quyền truy cập artifact phải được xử lý, không xem là PASS |
-| Task fail nhưng `if: always()` upload | FAIL | Artifact còn lại phục vụ điều tra |
+| Scenario passes and stage logs complete | PASS | Console + XML/HTML |
+| Event assertion fails | FAIL | Console/JUnit XML showing failed assertion |
+| `ApplicationContext` fails before `@Test` | FAIL | Gradle console/stack trace; complete JUnit XML may be absent |
+| Entire filter matches nothing | FAIL | Gradle task failure |
+| One class is `@Disabled` | FAIL at per-class evidence | XML shows skipped |
+| One class renamed while others still run | FAIL at per-class evidence | Old class's XML is missing |
+| Log contains a token and gets uploaded | **Security incident** | Artifact redaction/access must be remediated; never treat as PASS |
+| Task fails yet `if: always()` uploads | FAIL | Artifacts preserved for investigation |
 
-**Hai điểm phải phân biệt:**
+**Two things to distinguish:**
 
-1. `if: always()` giúp **bước upload artifact** chạy kể cả khi task fail; nó **không** khiến quality gate pass. Không dùng `continue-on-error: true` cho test step để giữ PR xanh.
-2. Workflow YAML chưa tự chặn merge. Repository phải đánh dấu job **Scenario and bootstrap quality gate** là **required status check** trong branch protection/ruleset. Nếu chỉ là optional job, failure có thể bị bỏ qua.
+1. `if: always()` runs the **artifact upload step** even when the test task fails; it does **not** make the quality gate pass. Never put `continue-on-error: true` on the test step to keep PRs green.
+2. Workflow YAML alone does not block merges. The repository must mark the **Scenario and bootstrap quality gate** job as a **required status check** in branch protection/rulesets. As an optional job, failures can be bypassed.
 
-### Giới hạn kỹ thuật của ví dụ CI
+### Technical Limitations of the CI Example
 
-- `grep` phù hợp layout JUnit XML của Gradle trong demo; với multi-project hoặc report aggregator, dùng XML parser cộng số tests, failures, skipped/errors trên từng suite.
-- Khi Gradle fail ở compile hoặc context creation, report có thể không tồn tại hoặc không đầy đủ; do đó lưu **console log ngay từ đầu**, không chỉ dựa vào `build/test-results`.
-- `set -o pipefail` bảo toàn exit code thất bại của Gradle khi có `tee`; không để pipeline kết thúc với exit code 0 chỉ vì `tee` thành công.
-- Không bao giờ dùng `--debug` hoặc upload toàn bộ `env` chỉ để điều tra test fail; log và artifact có thể lưu quá lâu hoặc được nhiều người truy cập.
-- Với nhiều retry attempts, lưu từng attempt trong thư mục riêng; không để lần pass sau ghi đè log failed attempt đầu. Chính sách retry thuộc gate riêng, không nên âm thầm retry đến khi xanh.
+- `grep` fits Gradle's JUnit XML layout in this demo; in multi-project builds or report aggregators, use an XML parser summing tests, failures, skipped, and errors across suites.
+- When Gradle fails during compilation or context creation, reports may not exist or may be incomplete; hence capture **console logs from the start**, never relying solely on `build/test-results`.
+- `set -o pipefail` preserves Gradle's failing exit code alongside `tee`; never let a pipeline exit 0 merely because `tee` succeeded.
+- Never run `--debug` or upload full `env` just to debug test failures; logs and artifacts can persist too long or be broadly accessible.
+- Across multiple retry attempts, store each attempt in a separate directory; never let a later passing attempt overwrite the first failed attempt's logs. Retry policies belong to a separate gate and should not silently retry until green.
 
-## 10. Bài tập kiểm chứng và checklist vận hành log scenario/bootstrap
+## 10. Verification Drills and Scenario/Bootstrap Logging Operational Checklist
 
-### Negative drills cần thử trên branch hoặc fixture riêng
+### Negative Drills to Try on a Dedicated Branch or Fixture
 
-| Drill | Thay đổi có chủ đích | Kỳ vọng |
+| Drill | Intentional Change | Expected Result |
 | --- | --- | --- |
-| **D1: Event bị bỏ** | Xóa `events.publishEvent(event)` | `PublishedEvents` assertion đỏ; log trace giúp thấy thiếu publication |
-| **D2: Event phát hai lần** | Gọi `publishEvent` hai lần | `singleElement()` đỏ, tránh log “accepted” che duplicate |
-| **D3: Port từ chối** | Mock `stock.available` trả `false` | Không có `OrderAccepted`, có `stage=order.rejected` |
-| **D4: Mất scenario MDC** | Bỏ `MDC.put(...)` | Logging contract assertion không còn `scenario_id` khi appender đúng |
-| **D5: Sai profile** | Đổi `@ActiveProfiles("test")` thành `dev` | Bootstrap snapshot test đỏ |
-| **D6: Drift policy** | Override `shop.orders.contract-mode=loose` | Assertion effective config đỏ |
-| **D7: Missing bean** | Cố ý bỏ `@MockitoBean StockAvailability` ở STANDALONE | Context fail trước method; Gradle console vẫn có root cause |
-| **D8: Invalid config** | `shop.orders.required-topic=` | `ApplicationContextRunner` ghi loại expected startup failure và test case vẫn xanh theo contract |
-| **D9: Test bị bỏ** | Đặt `@Disabled` lên một class required | CI per-class XML evidence step đỏ |
-| **D10: Log leak** | Đưa token giả vào một log fixture rồi quét artifact | Phải phát hiện/mask; không upload lại fixture chứa token |
-| **D11: Listener chậm** | Dùng integration listener async có timeout thực | `event_id` nối được publisher/consumer; timeout không bị che bằng sleep vô hạn |
+| **D1: Dropped event** | Delete `events.publishEvent(event)` | `PublishedEvents` assertion turns red; trace logs highlight missing publication |
+| **D2: Duplicate event** | Call `publishEvent` twice | `singleElement()` turns red, preventing "accepted" logs from masking duplicates |
+| **D3: Port rejects** | Mock `stock.available` to return `false` | No `OrderAccepted`, `stage=order.rejected` present |
+| **D4: Lost scenario MDC** | Remove `MDC.put(...)` | Logging contract assertion misses `scenario_id` when appender is configured |
+| **D5: Wrong profile** | Change `@ActiveProfiles("test")` to `dev` | Bootstrap snapshot test turns red |
+| **D6: Policy drift** | Override `shop.orders.contract-mode=loose` | Effective config assertion turns red |
+| **D7: Missing bean** | Omit `@MockitoBean StockAvailability` in STANDALONE | Context fails before test method; Gradle console still preserves root cause |
+| **D8: Invalid config** | `shop.orders.required-topic=` | `ApplicationContextRunner` logs expected startup failure type and test passes per contract |
+| **D9: Disabled test** | Add `@Disabled` to a required class | CI per-class XML evidence step turns red |
+| **D10: Log leak** | Inject a dummy token into a log fixture and scan artifacts | Must be detected/masked; never leave token-containing fixture uploaded |
+| **D11: Slow listener** | Use an async integration listener with real timeout | `event_id` links producer/consumer; timeouts aren't hidden by arbitrary sleeps |
 
-**Không dùng production secret để thực hiện D10**; chỉ dùng chuỗi giả có định danh test rõ và xóa sau thử nghiệm. Không kiểm log schema bằng cách hardcode toàn bộ một timestamp hay thứ tự thread không được cam kết.
+**Never use production secrets for D10**; use clearly labeled synthetic test strings and remove them afterward. Never verify log schemas by hardcoding exact timestamps or unguaranteed thread ordering.
 
-### Quy trình điều tra CI đỏ trong năm bước
+### Five-Step Investigation Workflow for Red CI
 
-1. **Xác định identity:** commit, test class/method và `scenario_id` nếu test đã vào `@BeforeEach`.
-2. **Xác định phạm vi:** `module`, declared `BootstrapMode`, active profiles, critical bean counts và config key whitelist.
-3. **Đọc stage cuối:** `order.attempt`, `order.rejected`, `order.accepted`, `listener.after_commit`. Thiếu log chỉ là **manh mối**, chưa chứng minh thiếu event nếu logging có lỗi.
-4. **Đối chiếu evidence nguồn:** JUnit assertion/`PublishedEvents`, transaction/DB state, condition/root cause; với Kafka phải có producer/consumer transport evidence nếu gate yêu cầu.
-5. **Sửa nguyên nhân và thử phản chứng:** kiểm code/config/timing, chạy lại scenario có ID mới và kiểm quality gate vẫn bắt được mutation tương ứng.
+1. **Identify the test:** commit, test class/method, and `scenario_id` if the test entered `@BeforeEach`.
+2. **Identify the scope:** `module`, declared `BootstrapMode`, active profiles, critical bean counts, and whitelisted config keys.
+3. **Read the last stage:** `order.attempt`, `order.rejected`, `order.accepted`, `listener.after_commit`. Missing logs are only a **clue**, not proof an event wasn't sent if logging itself broke.
+4. **Cross-check source evidence:** JUnit assertions/`PublishedEvents`, transaction/DB state, condition/root causes; for Kafka, check producer/consumer transport evidence if required by the gate.
+5. **Fix root cause and counter-check:** fix code/config/timing, re-run the scenario with a fresh ID, and confirm the quality gate still catches the corresponding mutation.
 
-### Checklist Definition of Done
+### Definition of Done Checklist
 
-- [ ] Mỗi scenario log có test identity, correlation ID và stage có tên ổn định.
-- [ ] `MDC` được clear ở `@AfterEach`, không dựa vào thread-local xuyên async executor.
-- [ ] Domain event có `event_id` để nối log producer và listener.
-- [ ] `@ApplicationModuleTest` công bố `BootstrapMode` trong bài kiểm; collaborator mock đúng boundary.
-- [ ] `PublishedEvents` assert payload và số lượng; không chỉ dò log “published”.
-- [ ] Bootstrap snapshot assert profile, key không nhạy cảm, bean nội bộ/port; chỉ log fingerprint.
-- [ ] Startup failure trước `@Test` vẫn có Gradle console + stack trace được giữ.
-- [ ] `ApplicationContextRunner` có case cấu hình sai và expected failure rõ.
-- [ ] Listener after-commit/async được kiểm bằng **integration side effect**, không chỉ log invocation.
-- [ ] Test log pattern chung cho local/CI; không hardcode machine path/OS-specific format.
-- [ ] Gradle task ghi JUnit XML/HTML và failure diagnostics; không vô tình bật logging quá chi tiết chứa secret.
-- [ ] CI có `set -o pipefail` khi kết hợp Gradle với `tee`.
-- [ ] GitHub Actions `if: always()` upload artifact cả khi task fail; retention/quyền truy cập phù hợp.
-- [ ] Per-class XML evidence chặn test bị disabled, đổi tên hoặc không được chạy.
-- [ ] Branch protection đánh dấu gate là required; không `continue-on-error`.
-- [ ] Log không chứa token, password, raw connection string có secret hoặc PII.
-- [ ] Negative drills D1, D5, D7, D9 đã được thử ở branch tạm và revert.
-- [ ] Nếu có retry, các attempt giữ artifact **riêng**, không ghi đè first failure.
+- [ ] Every scenario log contains test identity, correlation ID, and stably named stages.
+- [ ] `MDC` is cleared in `@AfterEach`, never relying on thread-locals across async executors.
+- [ ] Domain events carry `event_id` to correlate producer and listener logs.
+- [ ] `@ApplicationModuleTest` declares `BootstrapMode` in the test; collaborators mock only proper boundaries.
+- [ ] `PublishedEvents` asserts payload and count, rather than merely grepping for "published" logs.
+- [ ] Bootstrap snapshot asserts profiles, non-sensitive keys, and internal/port beans; logs only a fingerprint.
+- [ ] Startup failures before `@Test` still preserve Gradle console + stack trace and artifacts.
+- [ ] `ApplicationContextRunner` includes invalid-config cases with clear expected failures.
+- [ ] After-commit/async listeners are verified by **integration side effects**, not just invocation logs.
+- [ ] Test log patterns work identically locally and in CI; no hardcoded machine paths or OS-specific formats.
+- [ ] Gradle tasks record JUnit XML/HTML and failure diagnostics without accidentally enabling verbose secret-leaking logging.
+- [ ] CI uses `set -o pipefail` when combining Gradle with `tee`.
+- [ ] GitHub Actions `if: always()` uploads artifacts even when tasks fail; retention/access controls are appropriate.
+- [ ] Per-class XML evidence blocks disabled, renamed, or unexecuted tests.
+- [ ] Branch protection marks the gate as required; no `continue-on-error`.
+- [ ] Logs contain zero tokens, passwords, raw connection strings with secrets, or PII.
+- [ ] Negative drills D1, D5, D7, and D9 were tested on a temporary branch and reverted.
+- [ ] On retries, each attempt stores **separate** artifacts without overwriting the first failure.
 
 ### Definition of Done
 
-Một quality gate về **lưu log scenario và thông tin bootstrap** đạt yêu cầu khi:
+A quality gate for **saving scenario logs and bootstrap details** is complete when:
 
-1. **Có correlation xuyên các stage** nhờ `scenario_id` và `event_id`, với giới hạn async được ghi rõ.
-2. **Có bootstrap evidence đủ dùng** về module/mode/profile/bean mà không lộ secret.
-3. **Có log cho cả failure trước test method** qua Gradle/Spring console và artifact.
-4. **Có assertions thực sự kiểm hợp đồng**: event, exception, transaction/DB/broker ở đúng tầng; log chỉ bổ trợ.
-5. **Có evidence được lưu và truy xuất** qua JUnit XML, Gradle console và CI artifact.
-6. **Không có silent skip hoặc xanh giả**: required checks và các negative drills chứng minh gate sẽ đỏ khi mất bằng chứng.
+1. **Cross-stage correlation exists** via `scenario_id` and `event_id`, with async boundaries clearly handled.
+2. **Sufficient bootstrap evidence exists** covering module/mode/profile/beans without exposing secrets.
+3. **Pre-method failures leave logs** via Gradle/Spring console and artifacts.
+4. **Assertions verify real contracts**: events, exceptions, and transactions/DB/brokers at the proper tier; logs only assist.
+5. **Evidence is stored and retrievable** via JUnit XML, Gradle console, and CI artifacts.
+6. **Zero silent skips or false greens**: required checks and negative drills prove the gate turns red whenever evidence is missing.
 
-**Ghi nhớ:** log scenario tốt không phải xuất mọi thứ ra console. Hãy lưu **đúng identity, đúng stage, đúng snapshot bootstrap và đúng failure evidence**; dùng MDC cho test thread, event ID cho xử lý bất đồng bộ, whitelist dữ liệu được phép log và giữ Gradle/JUnit artifacts ngay cả khi context không khởi động. Với Spring Modulith, các trace này giúp điều tra `@ApplicationModuleTest` và event/DB integrations, trong khi **assertions và required CI gates** vẫn là tiêu chuẩn quyết định PASS/FAIL.
+**Remember:** good scenario logging does not mean dumping everything to the console. Save **the right identities, stages, bootstrap snapshots, and failure evidence**; use MDC for test threads, event IDs for async processing, loggable field whitelists, and preserve Gradle/JUnit artifacts even when the context fails to start. With Spring Modulith, these traces make `@ApplicationModuleTest` and event/DB integrations straightforward to debug, while **assertions and required CI gates** remain the authority deciding PASS/FAIL.

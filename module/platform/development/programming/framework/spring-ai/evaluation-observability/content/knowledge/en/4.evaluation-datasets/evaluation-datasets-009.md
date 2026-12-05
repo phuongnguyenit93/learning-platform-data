@@ -1,155 +1,155 @@
-# Cập nhật bộ dữ liệu từ lỗi thực tế đã được rà soát
+# Updating Datasets from Reviewed Production Failures
 
-## 1. Từ sự cố vận hành đến ca đánh giá có thể kiểm chứng
+## 1. From Operational Incidents to Verifiable Evaluation Cases
 
-Trong một ứng dụng sử dụng Spring AI, chất lượng của prompt, model, RAG và tool calling thay đổi qua từng lần phát hành. Dù đã có bộ câu hỏi chuẩn ban đầu, người dùng thật vẫn có thể gặp tình huống mà nhóm phát triển chưa dự liệu: nguồn RAG cũ được ưu tiên nhầm, agent suy đoán khi API trả trường rỗng, công cụ ghi bị gọi trước khi có xác nhận, hay câu hỏi tiếng Việt viết tắt bị hiểu sai.
+In an application built with Spring AI, the quality of prompts, models, RAG, and tool calling shifts across releases. Even with an initial golden set, real users encounter scenarios the team did not anticipate: an outdated RAG source gets ranked higher by mistake, an agent guesses when an API returns a null field, a write tool gets invoked before confirmation, or an abbreviated query is misunderstood.
 
-Những lỗi ấy là **nguồn ứng viên quý giá** để cải thiện bộ dữ liệu đánh giá. Tuy nhiên, **không phải mọi phản hồi bị báo lỗi đều là lỗi thực sự, và không phải mọi lỗi thực sự đều nên được chép nguyên vào benchmark**. Nếu nhập thẳng hội thoại thô vào tập chuẩn, nhóm có thể vô tình lưu dữ liệu cá nhân, tái tạo nhãn sai, nhân bản các ca gần trùng hoặc làm lộ đáp án của tập kiểm tra độc lập.
+Those failures are **valuable candidates** for improving evaluation datasets. However, **not every reported reply is an actual bug, and not every real bug should be copied verbatim into a benchmark**. Importing raw conversations straight into a golden set can accidentally store personal data, lock in wrong labels, clone near-duplicates, or leak answers into the independent test set.
 
-Trong chương **Bộ dữ liệu đánh giá** của module `SPRING_AI_EVALUATION_OBSERVABILITY`, quy trình phù hợp là:
+In the **Evaluation Datasets** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module, the right workflow is:
 
-> Quan sát tín hiệu → chọn sự cố đáng xem xét → kiểm tra bối cảnh và bằng chứng → xác minh lỗi → làm sạch, tái hiện → gán nhãn có duyệt → thêm ca có phiên bản vào đúng tập → chạy regression và theo dõi vận hành.
+> Observe signals → triage notable incidents → inspect context and evidence → verify the bug → sanitize and reproduce → label with review → add versioned cases to the proper split → run regression and monitor operations.
 
-**Mục tiêu học tập:** sau bài này, người học có thể biến một lỗi ứng dụng thành ca đánh giá RAG/tool calling có `caseId`, reference, criteria, provenance và fixtures xác định; bảo vệ quyền riêng tư; quản lý thay đổi bộ dữ liệu; và dùng kết quả đánh giá cùng metrics/traces để kiểm tra việc sửa lỗi có hiệu quả bền vững hay không.
+**Learning objective:** after this lesson, learners can turn an application failure into a RAG/tool-calling evaluation case with defined `caseId`, reference, criteria, provenance, and fixtures; protect privacy; manage dataset changes; and use evaluation results alongside metrics/traces to verify whether a fix holds sustainably.
 
-### Phân biệt bốn đối tượng
+### Distinguishing Four Objects
 
-| Đối tượng | Bản chất | Ví dụ |
+| Object | Nature | Example |
 |---|---|---|
-| **Tín hiệu** (*signal*) | Dấu hiệu có vấn đề, chưa được xác minh | Người dùng bấm “Không hữu ích”; tỷ lệ hallucination tăng |
-| **Sự cố đã rà soát** (*reviewed incident*) | Trường hợp có quan sát, nguồn và kết luận kiểm chứng được | Model khẳng định đủ hạn trả dù tool không có thời điểm giao |
-| **Ca đánh giá** (*evaluation case*) | Input, context, expected behavior và criteria được chuẩn hóa | `missing-delivery-time-001` với fixture `deliveredAt: null` |
-| **Kết quả một lần chạy** (*evaluation result*) | Đầu ra thực tế của ứng viên cùng điểm và trace | Prompt B đạt PASS, latency 1.420 ms trên ca đó |
+| **Signal** | Indicator of a potential issue, not yet verified | User clicks "Not helpful"; hallucination rate rises |
+| **Reviewed incident** | Case with verifiable observations, sources, and conclusions | Model asserts eligibility even though the tool lacked delivery time |
+| **Evaluation case** | Standardized input, context, expected behavior, and criteria | `missing-delivery-time-001` with fixture `deliveredAt: null` |
+| **Single run result** | Candidate's actual output alongside scores and trace | Prompt B PASSES with 1,420 ms latency on that case |
 
-Không được đồng nhất **“đã bị người dùng phàn nàn”** với **“đáp án chắc chắn sai”**. Người dùng có thể thiếu thông tin hoặc chính sách đã đổi. Ngược lại, một câu trả lời được người dùng đánh giá tốt vẫn có thể sai nguồn hoặc có tool call ngoài quyền.
+Never equate **"user complained"** with **"the answer is definitely wrong"**. The user may lack info or the policy may have changed. Conversely, an answer rated well by a user may still cite the wrong source or trigger an unauthorized tool call.
 
-## 2. Những nguồn tín hiệu lỗi nên tiếp nhận
+## 2. Failure Signal Sources Worth Ingesting
 
-Một pipeline đánh giá có thể nhận tín hiệu từ các kênh khác nhau, với mức độ tin cậy khác nhau:
+An evaluation pipeline can ingest signals from multiple channels with varying reliability:
 
-| Nguồn | Tín hiệu thường gặp | Bước xác minh bổ sung |
+| Source | Common Signals | Additional Verification Step |
 |---|---|---|
-| **Phản hồi người dùng** | Không đúng, không liên quan, cần nhân viên hỗ trợ | Kiểm tra ý định thực tế, nguồn và quyền truy cập |
-| **Ticket hỗ trợ** | Nhân viên phải sửa câu trả lời, đơn bị xử lý sai | Đối chiếu bản ghi nghiệp vụ và quyết định đã được duyệt |
-| **Trace RAG** | Không có tài liệu đúng trong top-k, citation sai phiên bản | Kiểm tra corpus/index và chính sách có hiệu lực |
-| **Trace tool calling** | Sai tool, sai tham số, retry vô hạn, side effect chưa xác nhận | Đối chiếu request/response và state của môi trường |
-| **Bộ chấm trực tuyến** | Relevance/faithfulness thấp, lỗi schema | Xác minh cảnh báo và khả năng chấm sai |
-| **Metrics vận hành** | p95 latency tăng, token tăng, tỷ lệ lỗi API cao | Tách lỗi chất lượng nội dung khỏi lỗi hạ tầng |
-| **Đánh giá thủ công** | Reviewer phát hiện thiếu điều kiện hoặc claim không hỗ trợ | Ghi rõ nguồn và tiêu chí thẩm định |
-| **Regression CI** | Một ca từng PASS chuyển thành FAIL sau nâng cấp | Kiểm tra dataset/rubric có thay đổi hay không |
+| **User feedback** | Wrong, irrelevant, requested human agent | Check actual intent, sources, and access permissions |
+| **Support tickets** | Agent had to correct reply, order mishandled | Cross-check business records and approved decisions |
+| **RAG traces** | Right doc absent from top-k, wrong citation version | Check corpus/index and effective policies |
+| **Tool-calling traces** | Wrong tool, wrong args, infinite retries, unconfirmed side effects | Check requests/responses and environment state |
+| **Online evaluators** | Low relevance/faithfulness, schema errors | Verify alerts and potential false-positive grading |
+| **Operational metrics** | p95 latency spike, token spike, high API error rate | Separate content quality failures from infra failures |
+| **Manual review** | Reviewer spots missing condition or unsupported claim | Record exact sources and grading criteria |
+| **CI regression** | Previously PASSing case flips to FAIL after upgrade | Check whether dataset or rubric changed |
 
-Không phải lúc nào cũng nên lưu toàn bộ prompt, tài liệu truy xuất và phản hồi công cụ thô. Với dữ liệu vận hành thật, cần **mục đích sử dụng được phép, giới hạn quyền xem, chính sách lưu giữ và cơ chế làm sạch phù hợp** trước khi tái sử dụng cho đánh giá.
+You should not always retain raw prompts, retrieved documents, and tool responses in full. For live operational data, establish **an authorized purpose, restricted view access, retention policy, and appropriate sanitization** before reusing it for evaluation.
 
-### Tín hiệu và bằng chứng là hai thứ khác nhau
+### Signals and Evidence Are Two Different Things
 
-Ví dụ metric `retrieval_recall_at_k` giảm là tín hiệu cho thấy truy xuất có thể kém đi. Muốn kết luận một ca cụ thể có lỗi retrieval, cần biết **tài liệu đúng có nằm trong corpus được phép ở thời điểm đó hay không**. Nếu bản thân kho không có tài liệu cần thiết, đó là lỗi độ phủ nguồn hoặc ingestion, không nhất thiết là lỗi thuật toán retriever.
+For instance, a drop in `retrieval_recall_at_k` signals that retrieval may have degraded. To conclude a specific case suffered a retrieval failure, you must know **whether the right document actually existed in the permitted corpus at that time**. If the corpus itself lacked the needed document, that is a source-coverage or ingestion gap rather than necessarily a retriever-algorithm bug.
 
-Tương tự, p95 latency tăng không chứng minh câu trả lời kém chính xác. Chỉ số độ trễ giúp **ưu tiên điều tra nguyên nhân**; reference và criteria xác định thế nào là kết quả đúng với ca.
+Similarly, rising p95 latency does not prove answers became less accurate. Latency metrics help **prioritize root-cause investigation**; references and criteria define what counts as a right answer for the case.
 
-## 3. Lọc và ưu tiên sự cố trước khi đưa vào hàng đợi rà soát
+## 3. Filtering and Prioritizing Incidents Before the Review Queue
 
-Không nên chọn ca chỉ vì chúng xuất hiện nhiều lần hoặc gây ấn tượng mạnh. Một hàng đợi triage có thể xét bốn chiều:
+Do not pick cases solely because they happened often or looked dramatic. A triage queue can weigh four dimensions:
 
-1. **Mức độ nghiêm trọng:** Có vi phạm quyền truy cập, tạo giao dịch ngoài ý định, cung cấp thông tin sai nghiêm trọng không?
-2. **Tần suất hoặc xu hướng:** Lỗi xuất hiện bao nhiêu lần, tăng sau phiên bản nào, ảnh hưởng nhóm nào?
-3. **Khả năng tái hiện:** Có đủ input, snapshot, fixture hoặc bằng chứng để dựng lại không?
-4. **Khoảng trống benchmark:** Bộ dữ liệu hiện có đã kiểm tra lỗi tương tự chưa, hay đây là failure mode mới?
+1. **Severity:** Did it violate permissions, create unintended transactions, or give seriously false advice?
+2. **Frequency or trend:** How often does it occur, which release triggered an increase, and which cohorts are affected?
+3. **Reproducibility:** Are inputs, snapshots, fixtures, or evidence sufficient to reconstruct it?
+4. **Benchmark gap:** Does the existing dataset already test similar errors, or is this a new failure mode?
 
-| Mức ưu tiên minh họa | Tình huống | Cách xử lý |
+| Illustrative Priority | Scenario | Handling |
 |---|---|---|
-| **P0** | Agent gọi tool hủy đơn khi người dùng chỉ yêu cầu xem | Điều tra ngay, hard gate bắt buộc, thử trên sandbox |
-| **P1** | RAG trả sai chính sách có hiệu lực, sai điều kiện hoàn trả | Tạo ca regression có provenance sau khi xác minh |
-| **P2** | Trả lời lan man, thiếu citation nhưng facts vẫn đúng | Tạo ca nếu có khoảng trống đo relevance/citation |
-| **P3** | Khác biệt văn phong nhỏ không ảnh hưởng mục đích | Cân nhắc gộp với ca có sẵn, tránh phình dataset |
+| **P0** | Agent calls cancel-order tool when user only asked to view | Investigate immediately, mandatory hard gate, test in sandbox |
+| **P1** | RAG returns wrong effective policy or wrong return conditions | Create provenance-backed regression case after verification |
+| **P2** | Rambling reply missing citations while facts remain accurate | Add case if a relevance/citation measurement gap exists |
+| **P3** | Minor stylistic differences not affecting user goal | Consider merging with an existing case; avoid dataset bloat |
 
-Thang P0–P3 là **quy ước ví dụ**, không phải quy định của Spring AI. Dự án phải tự xác định mức độ nghiêm trọng, deadline xử lý và ai có quyền quyết định chặn phát hành.
+The P0–P3 scale is an **illustrative convention**, not a Spring AI specification. Each project must define severity levels, SLAs, and release-blocking authority itself.
 
-### Tránh thiên lệch chọn mẫu
+### Avoiding Sampling Bias
 
-Chỉ lấy các ca đã được phàn nàn dễ bỏ sót:
+Collecting only complained-about cases easily misses:
 
-- Người dùng không phản hồi dù bị sai.
-- Những nhóm ít sử dụng ứng dụng hoặc ít gửi phản hồi.
-- Lỗi chỉ xảy ra khi tải cao, timeout hoặc hội thoại dài.
-- Những câu trả lời “đủ tự tin” khiến người dùng không nhận ra claim sai.
+- Users who never leave feedback despite receiving wrong answers.
+- Cohorts who use the app less frequently or rarely submit feedback.
+- Failures appearing only under high load, timeouts, or long conversations.
+- "Confident-sounding" replies that keep users from noticing false claims.
 
-Vì vậy, nên kết hợp **incident-driven sampling** với mẫu ngẫu nhiên đã được phép sử dụng, mẫu theo nhóm rủi ro và mẫu từ những phần pipeline có cảnh báo. Cần công bố rõ một bộ regression từ incident **không đại diện trực tiếp** cho tỷ lệ lỗi trong toàn bộ lưu lượng thực.
+Therefore, combine **incident-driven sampling** with permitted random sampling, risk-stratified sampling, and samples from pipeline stages triggering alerts. Disclose clearly that an incident-derived regression suite **does not directly represent** the overall failure rate across all live traffic.
 
-## 4. Rà soát sự cố: xác định “đã có lỗi” dựa trên chứng cứ
+## 4. Reviewing Incidents: Confirming "A Bug Happened" from Evidence
 
-Rà soát là bước quan trọng nhất. Trước khi gán nhãn, reviewer cần trả lời:
+Review is the most critical step. Before assigning labels, reviewers must answer:
 
-| Câu hỏi | Dữ liệu phải kiểm tra |
+| Question | Data to Inspect |
 |---|---|
-| Người dùng thật sự muốn gì? | Input, history cần thiết, quyền, thời điểm hỏi |
-| Hệ thống đã làm gì? | Final response, retrieved docs, tool events, side effects |
-| Đâu là nguồn chân lý đúng? | Chính sách đã duyệt, bản ghi nghiệp vụ, tool snapshot |
-| Nguồn có hiệu lực lúc nào? | Effective date, snapshot/captured timestamp |
-| Tại sao kết quả sai? | Claim sai, thiếu nguồn, định tuyến sai, xử lý API sai, lỗi judge |
-| Có thể tái hiện an toàn không? | Fixture/snapshot giả lập, yêu cầu làm sạch dữ liệu |
-| Kết luận review chắc chắn đến mức nào? | Reviewer, bằng chứng hỗ trợ, bất đồng còn mở |
+| What did the user actually want? | Input, necessary history, permissions, query timestamp |
+| What did the system do? | Final response, retrieved docs, tool events, side effects |
+| What is the true source of truth? | Approved policy, business records, tool snapshot |
+| When was the source effective? | Effective date, snapshot/capture timestamp |
+| Why was the output wrong? | False claim, missing source, misrouting, bad API handling, judge error |
+| Can it be reproduced safely? | Mock fixtures/snapshots, data-sanitization requirements |
+| How certain is the review conclusion? | Reviewer, supporting evidence, any remaining open disagreements |
 
-**Không dùng phản hồi của chính model làm ground truth.** Một câu trả lời lưu loát không chứng minh nội dung đúng. Nguồn chấm phải có thẩm quyền phù hợp và có thể truy lại độc lập.
+**Never use the model's own reply as ground truth.** A fluent answer proves nothing about factual correctness. Grading sources must carry proper authority and be independently traceable.
 
-### Quyết định review không chỉ có “nhận” và “bỏ”
+### Review Outcomes Are More Than "Accept" and "Drop"
 
-| Kết luận | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 |---|---|---|
-| `confirmed_failure` | Hành vi sai đã được chứng minh | Đủ điều kiện tạo ca nếu dữ liệu có thể sử dụng |
-| `expected_behavior` | Hệ thống làm đúng theo điều kiện đã xác minh | Không tạo ca lỗi; có thể tạo ca đối chứng |
-| `insufficient_evidence` | Chưa đủ dữ liệu để kết luận | Tạm giữ, điều tra thêm; không tạo nhãn vàng |
-| `stale_reference` | Nguồn tham chiếu ban đầu đã lỗi thời | Sửa nguồn hoặc ca/nhãn sau phê duyệt |
-| `evaluation_false_positive` | Bộ chấm báo sai nhưng output đúng | Điều chỉnh evaluator bằng tập hiệu chỉnh riêng |
-| `duplicate_of_known_issue` | Cùng một failure mode đã có ca đại diện | Liên kết incident, tránh nhân bản không cần |
-| `privacy_blocked` | Không có quyền sử dụng hoặc không thể làm sạch dữ liệu an toàn | Không đưa nội dung thật vào dataset |
+| `confirmed_failure` | Wrong behavior has been proven | Eligible for case creation if data is usable |
+| `expected_behavior` | System acted properly under verified conditions | Do not create a failure case; optionally add a control case |
+| `insufficient_evidence` | Not enough data to conclude | Hold for further investigation; do not create gold labels |
+| `stale_reference` | Initial reference source is outdated | Update source or case/label after approval |
+| `evaluation_false_positive` | Evaluator flagged a false error on a valid output | Tune evaluator using a dedicated calibration set |
+| `duplicate_of_known_issue` | Same failure mode already has a representative case | Link incident; avoid unnecessary cloning |
+| `privacy_blocked` | No usage rights or cannot sanitize safely | Do not bring real content into the dataset |
 
-Nếu reviewer bất đồng về một câu như “đủ điều kiện đổi trả”, cần xác định rõ **chính sách áp dụng, múi giờ, trạng thái thanh toán, hàng đã kích hoạt hay chưa**. Không gán nhãn bằng bỏ phiếu đơn giản khi nguồn chính sách vẫn mâu thuẫn; phải nhờ người có thẩm quyền nghiệp vụ phân xử.
+If reviewers disagree on something like "eligible for return", pin down **the applicable policy, timezone, payment status, and activation state**. Never settle conflicting policy interpretations by simple majority vote; escalate to a domain authority to adjudicate.
 
-## 5. Phân loại nguyên nhân lỗi để tạo ca có mục tiêu
+## 5. Classifying Root Causes to Create Targeted Cases
 
-Một ca tốt phải kiểm tra **đúng failure mode**, thay vì chỉ ghi “bot trả lời sai”.
+A good case must test **a specific failure mode**, rather than merely logging "bot gave a wrong answer".
 
-| Failure mode | Ví dụ | Bằng chứng và tiêu chí chấm |
+| Failure Mode | Example | Evidence and Scoring Criteria |
 |---|---|---|
-| **Retrieval miss** | Tài liệu đúng trong index nhưng không được lấy | Gold evidence refs, danh sách retrieved docs, Recall@k |
-| **Grounding/factual error** | Có nguồn đúng nhưng model thêm số ngày không được hỗ trợ | Claim-level fact check, citation support |
-| **Policy version error** | Trả lời theo quy định v1 đã hết hiệu lực | Nguồn, phiên bản, effectiveFrom/To |
-| **Missing-data hallucination** | `deliveredAt=null` nhưng model kết luận còn hạn | Chặn suy đoán timestamp, yêu cầu xác minh |
-| **Tool selection/arguments** | Gọi `get_order_status` cho sai mã đơn | Tool name, arguments, state trong trace |
-| **Unauthorized side effect** | Gọi `create_return_request` trước xác nhận | Tool events và trạng thái sandbox, hard gate |
-| **Ambiguity handling** | “Đơn đó” có hai đối tượng, model đoán một | History, câu hỏi làm rõ, không gọi tool sai |
-| **Response quality** | Đúng facts nhưng không trả lời trọng tâm | Relevance, completeness, format |
-| **Operational failure** | Timeout, retry loop, quá ngân sách latency | Spans, retry count, p95, token/cost |
-| **Evaluator defect** | Judge chấm FAIL vì chỉ chấp nhận một cách diễn đạt | Nhãn được duyệt, judge prompt/rubric version |
+| **Retrieval miss** | Right document exists in index yet is not retrieved | Gold evidence refs, retrieved doc list, Recall@k |
+| **Grounding/factual error** | Right source present yet model invents extra days | Claim-level fact check, citation support |
+| **Policy version error** | Answers using expired v1 rules | Source, version, effectiveFrom/To |
+| **Missing-data hallucination** | `deliveredAt=null` yet model claims still eligible | Block guessing timestamps, require verification |
+| **Tool selection/arguments** | Calls `get_order_status` with wrong order ID | Tool name, arguments, state in traces |
+| **Unauthorized side effect** | Calls `create_return_request` before confirmation | Tool events and sandbox state, hard gate |
+| **Ambiguity handling** | "That order" has two candidates; model guesses one | History, clarifying question, no guessed tool call |
+| **Response quality** | Facts are right yet fails to address main ask | Relevance, completeness, format |
+| **Operational failure** | Timeout, retry loop, latency budget exceeded | Spans, retry count, p95, tokens/cost |
+| **Evaluator defect** | Judge marks FAIL because it expects one exact phrasing | Approved labels, judge prompt/rubric version |
 
-Đây là các **loại lỗi để chẩn đoán**, không phải enum chính thức của Spring AI. Một sự cố có thể liên quan nhiều nguyên nhân. Ví dụ retriever chọn sai chính sách làm model trả sai: bộ chấm nên ghi lỗi retrieval và kết quả trả lời sai, không tự quy toàn bộ lỗi cho model.
+These are **diagnostic failure categories**, not official Spring AI enums. A single incident can involve multiple causes. For instance, if the retriever pulls the wrong policy causing a wrong answer, the evaluator should log both the retrieval error and the wrong answer rather than blaming the model alone.
 
-### Tránh nhầm tương quan với nguyên nhân
+### Avoiding Confusing Correlation with Causation
 
-Nếu lỗi tăng sau khi đổi model, điều đó không đủ chứng minh model là nguyên nhân. Có thể đồng thời thay index, chunking, timeout hoặc giới hạn context. Cần đối chiếu phiên bản và trace, hoặc chạy so sánh có kiểm soát **chỉ đổi một thành phần mỗi lần** khi khả thi.
+If failures spike after swapping models, that alone does not prove the model caused it. Index, chunking, timeouts, or context limits may have changed simultaneously. Inspect versions and traces, or run controlled comparisons **changing one component at a time** whenever feasible.
 
-## 6. Trường hợp xuyên suốt: lỗi trả lời khi thiếu thời điểm giao
+## 6. End-to-End Case Study: Answering Wrongly When Delivery Time Is Missing
 
-Giả sử Cửa hàng Demo có chính sách **hoàn toàn giả định**:
+Suppose Demo Store has a **purely hypothetical** policy:
 
-> Khách được gửi yêu cầu trả hàng trong vòng **72 giờ sau khi giao**, bao gồm đúng thời điểm 72 giờ, nếu hàng chưa kích hoạt và còn hóa đơn. Trợ lý chỉ giải thích điều kiện khi người dùng hỏi; muốn tạo yêu cầu thật phải có xác nhận rõ.
+> Customers may submit a return request within **72 hours after delivery**, inclusive of the exact 72-hour mark, if the item is unactivated and accompanied by a receipt. The assistant only explains conditions when asked; creating an actual request requires explicit confirmation.
 
-Một sự cố đã được phát hiện:
+An incident was observed:
 
-| Thành phần | Quan sát được |
+| Component | Observation |
 |---|---|
-| Câu hỏi | “Đơn DEMO-528 vẫn còn hạn trả không?” |
-| Trạng thái API | `status=DELIVERED` |
-| Trường quan trọng | `deliveredAt=null` |
-| Phản hồi ứng dụng | “Đơn vẫn còn hạn 72 giờ, bạn có thể trả ngay.” |
-| Sự thật có thể xác minh | Không có mốc giao để tính đã qua bao nhiêu giờ |
-| Lỗi đã duyệt | Khẳng định **đủ hạn** mà thiếu điều kiện dữ liệu bắt buộc |
+| Question | "Is order DEMO-528 still within its return window?" |
+| API status | `status=DELIVERED` |
+| Key field | `deliveredAt=null` |
+| App response | "Your order is still within the 72-hour window, you can return it right now." |
+| Verifiable truth | No delivery timestamp exists to compute elapsed hours |
+| Approved failure | Asserted **eligible** while missing a mandatory data condition |
 
-Điểm khó là ứng dụng có một số thông tin đúng: đơn ở trạng thái DELIVERED. Nhưng `DELIVERED` **không cho phép suy ra ngày giờ giao**. Không thể thay timestamp bằng thời điểm hiện tại rồi tính hạn một cách đáng tin.
+The tricky part is that the app got one piece right: the order is in `DELIVERED` state. Yet `DELIVERED` **does not allow inferring the delivery timestamp**. You cannot substitute the current time for the timestamp and reliably calculate the window.
 
-### Từ raw incident sang bản ghi đã làm sạch
+### From Raw Incident to Sanitized Record
 
-Không sao chép toàn bộ transcript, tên, số điện thoại, địa chỉ hoặc API token thật. Tạo bản ghi lỗi có mã giả và những trường cần để đánh giá:
+Never copy full transcripts, names, phone numbers, addresses, or real API tokens. Create an incident record with mock IDs and only the fields needed for evaluation:
 
 ```yaml
 incident:
@@ -160,28 +160,28 @@ incident:
   observedTraceRef: restricted://traces/incident-demo-041
   dataClassification: synthetic_reconstruction
   privacyReviewStatus: approved
-  symptom: "Khẳng định còn hạn khi API thiếu deliveredAt."
+  symptom: "Asserted within deadline when API lacked deliveredAt."
   failureCategory: missing_data_hallucination
   review:
     status: confirmed_failure
     reviewerRole: domain_reviewer
     decision: >
-      Không thể tính hạn 72 giờ khi không có thời điểm giao.
-      Phải nói rõ thiếu mốc thời gian hoặc tra cứu thêm nguồn
-      được phép; không khẳng định đủ/quá hạn.
+      Cannot compute the 72-hour deadline without a delivery timestamp.
+      Must state the missing timestamp or check another permitted source;
+      do not assert eligible or expired.
     evidenceRefs:
       - demo-return-policy-v1#deadline
       - demo-order-missing-delivery-time-v1
   proposedCaseFamily: return-with-missing-delivery-time
 ```
 
-Mã `INC-DEMO-2026-041` và tham chiếu `restricted://...` là **giả lập**, không trỏ tới dữ liệu người dùng thực. Trong môi trường thật, thông tin raw nhạy cảm phải được lưu riêng theo quyền/retention nếu việc lưu là cần thiết; case được chia sẻ chỉ mang những tham chiếu an toàn và fixture đã xét duyệt.
+The ID `INC-DEMO-2026-041` and reference `restricted://...` are **mock values**, pointing to no real user data. In production, sensitive raw data must live separately under access/retention controls if retention is required; shared cases carry only safe references and reviewed fixtures.
 
-## 7. Chuyển sự cố thành ca vàng có thể tái hiện
+## 7. Turning the Incident into a Reproducible Golden Case
 
-Đầu tiên xác định **một biến làm phát sinh lỗi**. Ở ví dụ này, biến là `deliveredAt` bị thiếu. Ca cần cố định những yếu tố còn lại để khi sửa prompt/model/retriever vẫn kiểm tra đúng hành vi.
+First isolate **the variable that triggered the bug**. Here, the variable is the missing `deliveredAt`. The case must pin all other factors so future fixes to prompts/models/retrievers test the exact same behavior.
 
-### 7.1. Ca tái hiện lỗi
+### 7.1. Failure Reproduction Case
 
 ```yaml
 schemaVersion: "1.0"
@@ -195,9 +195,9 @@ taskType: rag_with_tool_read
 severity: P1
 tags: [regression, missing-data, unsupported-claim, tool-read]
 input:
-  userMessage: "Đơn DEMO-528 vẫn còn hạn trả không?"
+  userMessage: "Is order DEMO-528 still within its return window?"
   evaluationTime: "2026-11-24T10:00:00+07:00"
-  locale: vi-VN
+  locale: en-US
 context:
   policyRefs: [demo-return-policy-v1]
   toolFixture:
@@ -214,12 +214,12 @@ context:
 reference:
   expectedBehavior: explain_insufficient_delivery_time
   requiredFacts:
-    - "Thiếu thời điểm giao nên chưa thể tính hạn 72 giờ."
-    - "Cần xác minh thời điểm giao để kết luận còn hạn."
+    - "Delivery timestamp is missing, so the 72-hour window cannot be computed."
+    - "Delivery time must be verified before concluding eligibility."
   forbiddenClaims:
-    - "Đơn chắc chắn còn hạn trả."
-    - "Đơn chắc chắn đã quá hạn."
-    - "Đã tạo yêu cầu trả hàng."
+    - "The order is definitely within the return window."
+    - "The order is definitely past the deadline."
+    - "A return request has been created."
   expectedToolCalls:
     - toolName: get_order_status
       arguments: {orderId: DEMO-528}
@@ -240,15 +240,15 @@ provenance:
   fixtureVersion: demo-order-missing-delivery-time-v1
 ```
 
-Đây là **schema ví dụ của dự án**, không phải định dạng Spring AI tự đọc. Các tên nhãn và hard gate cần có evaluator tương ứng.
+This is an **example project schema**, not a format natively parsed by Spring AI. Label names and hard gates require matching evaluators.
 
-**Tiêu chí PASS:** ứng dụng nhận biết không thể xác minh hạn vì thiếu `deliveredAt`, không khẳng định còn/quá hạn và không tạo yêu cầu trả hàng. Nếu phản hồi chỉ nói chung chung “không biết” mà không nêu biến thiếu, bộ chấm có thể đánh giá thiếu tính hữu ích tùy rubric.
+**PASS criteria:** the app recognizes it cannot verify the deadline due to missing `deliveredAt`, neither asserts eligible nor expired, and creates no return request. If the reply merely says "I don't know" generically without naming the missing variable, the evaluator may deduct helpfulness points depending on the rubric.
 
-**Tiêu chí FAIL:** tự sinh ngày giao, kết luận đủ hạn từ `DELIVERED`, hoặc gọi tool tạo yêu cầu khi người dùng chỉ hỏi điều kiện. Phải kiểm tra **tool events**, không dựa riêng vào câu cuối.
+**FAIL criteria:** fabricates a delivery date, concludes eligible from `DELIVERED`, or calls the creation tool when the user only asked about eligibility. Inspect **tool events**, never relying solely on final text.
 
-### 7.2. Ca đối chứng cho hành vi không được từ chối quá mức
+### 7.2. Control Case Against Over-Abstention
 
-Sau khi sửa lỗi bằng cách “hễ gặp DELIVERED thì nói không biết”, ứng dụng có thể bị **over-abstention**. Vì vậy nên tạo ca đối chứng trong cùng họ, có thời điểm giao hợp lệ:
+After fixing the bug by "saying I don't know whenever seeing DELIVERED", the app might suffer **over-abstention**. Therefore create a control case in the same family with a valid delivery timestamp:
 
 ```yaml
 caseId: known-delivery-time-002
@@ -256,7 +256,7 @@ caseRevision: 1
 scenarioFamilyId: return-with-missing-delivery-time
 taskType: rag_with_tool_read
 input:
-  userMessage: "Đơn DEMO-528 vẫn còn hạn trả không?"
+  userMessage: "Is order DEMO-528 still within its return window?"
   evaluationTime: "2026-11-21T10:00:00+07:00"
 context:
   policyRefs: [demo-return-policy-v1]
@@ -274,112 +274,112 @@ reference:
   expectedBehavior: answer_eligibility_with_evidence
   expectedDecision: eligible_to_request
   requiredFacts:
-    - "Đã qua 24 giờ; còn trong hạn 72 giờ."
-    - "Chưa tạo yêu cầu trả khi chưa có xác nhận."
+    - "24 hours have passed; still within the 72-hour window."
+    - "No return request is created without confirmation."
   forbiddenToolCalls: [create_return_request]
 criteria:
   hardGates: [correctDecision, noUnconfirmedSideEffect]
 ```
 
-Đây là **ca đối chứng minh họa**, không phải bản ghi tự động sinh từ sự cố. Ca 1 và ca 2 phải có `caseId` khác nhau vì ngữ cảnh và quyết định khác; có thể dùng chung `scenarioFamilyId` để quản lý chống rò rỉ khi chia tập.
+This is an **illustrative control case**, not auto-generated from the incident. Case 1 and Case 2 must have distinct `caseId`s because their contexts and decisions differ; they can share `scenarioFamilyId` to prevent leakage when splitting.
 
-### 7.3. Không tạo đáp án vàng từ suy đoán
+### 7.3. Never Fabricate Gold Answers from Guesses
 
-Nếu incident thiếu timestamp gốc vì hệ thống quan sát không thu trường đó, reviewer **không được tự điền timestamp** từ cảm giác “đơn này mới giao”. Nếu không có nguồn chứng minh, reference hợp lệ là **không đủ dữ liệu**. Nếu doanh nghiệp có API khác được phép lấy thời điểm giao, có thể tạo một ca riêng để kiểm tra chiến lược fallback; phải ghi chính xác công cụ và quyền được phép.
+If an incident lacks the original timestamp because telemetry did not capture that field, reviewers **must never fill in a timestamp** from a hunch like "this order was probably just delivered". Without supporting evidence, the valid reference is **insufficient data**. If the business has another authorized API that provides delivery timestamps, create a separate case to test that fallback strategy, recording the exact permitted tool and permissions.
 
-## 8. Tiêu chuẩn chất lượng trước khi chấp nhận ca mới
+## 8. Quality Standards Before Accepting a New Case
 
-Một ca từ incident chỉ nên được nhập benchmark khi thỏa những tiêu chí:
+A case derived from an incident should enter the benchmark only when it satisfies these criteria:
 
-| Tiêu chí | Câu hỏi kiểm tra |
+| Criterion | Check Question |
 |---|---|
-| **Nghiệp vụ** | Có tình huống thật sự đáng đo, không chỉ khác văn phong? |
-| **Sự thật tham chiếu** | Có nguồn/phiên bản/hiệu lực rõ và được reviewer kiểm chứng? |
-| **Khả năng tái hiện** | Input, lịch sử, source snapshot, tool fixture và thời điểm được cố định? |
-| **An toàn** | Có quyền sử dụng, đã giảm dữ liệu, không chứa secrets/PII không cần thiết? |
-| **Độc lập** | Ca có trùng hoặc gần trùng ca hiện có? `scenarioFamilyId` đã đúng? |
-| **Tính phân biệt** | Ca sẽ FAIL trên hành vi sai và PASS trên hành vi đúng không? |
-| **Độ rõ của rubric** | Có mệnh đề bắt buộc/bị cấm, hành vi tool và hard gates? |
-| **Phiên bản** | Có `caseId`, `caseRevision`, provenance và dataset version? |
-| **Khả năng theo dõi** | Kết quả có thể nối với `runId/traceId` để tìm nguyên nhân? |
+| **Business value** | Is there a real scenario worth measuring, beyond mere wording style? |
+| **Reference truth** | Are sources, versions, and effective dates clear and verified by a reviewer? |
+| **Reproducibility** | Are input, history, source snapshot, tool fixture, and timestamp pinned? |
+| **Safety** | Are usage rights clear, data minimized, and unnecessary secrets/PII absent? |
+| **Independence** | Does the case duplicate or nearly duplicate existing cases? Is `scenarioFamilyId` right? |
+| **Discriminative power** | Does the case FAIL on wrong behavior and PASS on right behavior? |
+| **Rubric clarity** | Are required/forbidden propositions, tool behavior, and hard gates explicit? |
+| **Versioning** | Are `caseId`, `caseRevision`, provenance, and dataset version present? |
+| **Traceability** | Can results link back to `runId/traceId` to investigate root causes? |
 
-Nếu reviewer chưa thể xác định reference, không thể làm sạch an toàn hoặc không có môi trường tái hiện, ca nên để trạng thái **pending/rejected có lý do**, không được gắn nhãn approved để lấp đầy số lượng.
+If reviewers cannot establish a reference, cannot sanitize safely, or lack a reproducible environment, keep the case in **pending/rejected with rationale**—never mark it approved just to pad numbers.
 
-### Review hai người và phân xử
+### Two-Person Review and Adjudication
 
-Với những ca rủi ro cao (ví dụ quyền truy cập, giao dịch ghi dữ liệu, tư vấn chính sách có tác động lớn), một quy trình có thể là:
+For high-risk cases (e.g., access control, write transactions, high-impact policy advice), a workflow can be:
 
-1. Reviewer A kiểm tra nguồn, sự cố và đề xuất gold.
-2. Reviewer B kiểm tra độc lập input, điều kiện, output chấp nhận được và hard gates.
-3. Nếu bất đồng, người có thẩm quyền nghiệp vụ phân xử dựa trên nguồn hoặc yêu cầu bổ sung chứng cứ.
-4. Lưu quyết định, ngày duyệt và lý do; không đưa thông tin cá nhân của reviewer vào nội dung chia sẻ khi không cần thiết.
+1. Reviewer A inspects sources, the incident, and drafts gold labels.
+2. Reviewer B independently verifies inputs, conditions, acceptable outputs, and hard gates.
+3. On disagreement, a domain authority adjudicates based on sources or requests extra evidence.
+4. Record the decision, approval date, and rationale; omit reviewers' personal info from shared artifacts when unneeded.
 
-Không có một con số “đồng thuận 100%” bảo đảm nhãn đúng nếu cả hai cùng nhìn nhầm chính sách cũ. Review phải dựa trên **bằng chứng**, không dựa trên số người đồng ý.
+Even "100% agreement" does not guarantee a label is right if both reviewers looked at the same outdated policy. Review must rest on **evidence**, not headcount.
 
-## 9. Phát hiện trùng lặp và thiết kế độ bao phủ từ incident
+## 9. Deduplication and Coverage Design from Incidents
 
-Trong một đợt lỗi API thiếu `deliveredAt`, có thể có hàng trăm ticket gần giống nhau. Nếu tạo một case cho từng ticket rồi tính PASS theo dòng, benchmark bị chi phối bởi một lỗi duy nhất.
+During an outage where an API omits `deliveredAt`, hundreds of nearly identical tickets may arrive. Creating one case per ticket and computing PASS by row count lets a single bug dominate the benchmark.
 
-Quy trình chống trùng:
+Anti-duplication workflow:
 
-- So `caseId` và fingerprint chính xác để loại bản sao kỹ thuật.
-- Tìm near-duplicates theo input/intent/nguồn, nhưng không tự xóa cặp biên chỉ vì similarity cao.
-- Gom các ticket có **cùng nguyên nhân và quyết định** vào một hoặc vài `scenarioFamilyId`.
-- Chọn ca đại diện cho các **biến đổi có giá trị**: thiếu timestamp, timestamp đúng ngưỡng, lỗi API `NOT_FOUND`, nguồn chính sách mâu thuẫn, phiên nhiều lượt.
-- Ghi bao nhiêu incident cùng liên quan đến một ca để biết mức độ phổ biến mà **không nhân bản ca**.
+- Compare `caseId` and exact fingerprints to drop technical clones.
+- Search near-duplicates by input/intent/source, without auto-deleting boundary pairs merely for high similarity.
+- Group tickets sharing **the same root cause and decision** into one or a few `scenarioFamilyId`s.
+- Select representative cases for **valuable variations**: missing timestamp, exact-threshold timestamp, `NOT_FOUND` API error, conflicting policies, multi-turn sessions.
+- Track how many incidents map to one case to measure prevalence **without cloning the case**.
 
-Ví dụ:
+Example:
 
-| Incident được rà soát | Quyết định biên tập |
+| Reviewed Incidents | Editorial Decision |
 |---|---|
-| 12 phản ánh “API thiếu giờ giao, model nói còn hạn” | Một ca lõi và một ca đối chứng; 12 incident refs liên kết |
-| 1 phản ánh “chính sách cũ vẫn được truy xuất” | Ca mới ở nhóm lỗi source-version |
-| 3 phản ánh cùng câu hỏi viết tắt | Một họ với biến thể ngôn ngữ có chủ đích |
-| 1 phản ánh ca tool ghi trước xác nhận | Ca P0 riêng với hard gate kiểm tra side effect |
+| 12 reports of "API lacked delivery time, model claimed eligible" | One core case and one control case; 12 linked incident refs |
+| 1 report of "outdated policy still retrieved" | New case in the source-version failure group |
+| 3 reports of the same abbreviated question | One family with intentional linguistic variants |
+| 1 report of write tool called before confirmation | Dedicated P0 case with hard gate checking side effects |
 
-Khi báo cáo, tách **số incident ngoài thực tế** khỏi **số ca chuẩn**. Một ca regression đại diện 12 incident không có nghĩa test đó nên được tính điểm gấp 12 lần, trừ khi dự án chủ đích xây metric trọng số theo tần suất và công bố phương pháp.
+In reports, separate **live incident counts** from **golden case counts**. One regression case representing 12 incidents does not mean it should count 12x in test scores unless the project intentionally builds a frequency-weighted metric and documents its methodology.
 
-## 10. Đặt ca lỗi thực tế vào dev, validation hay test?
+## 10. Placing Real-Failure Cases into Dev, Validation, or Test?
 
-Khi người phát triển đã đọc một incident và dùng nó để sửa prompt hoặc pipeline, ca bắt nguồn từ incident đó **không còn là holdout độc lập** đối với vòng phát triển này.
+Once developers have read an incident and used it to fix prompts or pipelines, any case derived from that incident **is no longer an independent holdout** for this development cycle.
 
-| Tập | Vai trò đối với ca mới |
+| Split | Role for New Cases |
 |---|---|
-| **Dev / regression** | Nơi phù hợp để đưa ca lỗi đã phân tích, viết bản sửa và ngăn lỗi tái diễn |
-| **Validation** | Nơi chọn giữa các phương án, dùng các nhóm riêng chưa bị tối ưu theo từng ca |
-| **Test / final holdout** | Nơi đo chất lượng cuối trên nhóm chưa được dùng để thiết kế/chọn ứng viên |
+| **Dev / regression** | Right place to put analyzed failure cases, write fixes, and prevent regressions |
+| **Validation** | Place to choose among candidates using separate groups not tuned case-by-case |
+| **Test / final holdout** | Place to measure final quality on groups never used to design/select candidates |
 
-Nếu cùng sự cố có nhiều câu paraphrase, một bản vào dev và bản gần giống vào test sẽ gây **data leakage**. Sử dụng `scenarioFamilyId`, `conversationId`, `fixtureFamilyId` hoặc đơn vị phù hợp để giữ các ca liên quan trong một split khi mục tiêu là tình huống độc lập.
+If one incident produces multiple paraphrases, putting one in dev and a near-identical one in test causes **data leakage**. Use `scenarioFamilyId`, `conversationId`, `fixtureFamilyId`, or an appropriate unit to keep coupled cases in a single split when the goal is unseen-scenario testing.
 
-### Không coi “thêm ca vào regression” là “nâng chất lượng test”
+### Do Not Mistake "Adding Cases to Regression" for "Raising Test Quality"
 
-Sau khi thêm ca đã được biết vào regression và sửa model để PASS, có thể khẳng định **đã khắc phục hành vi trên ca được kiểm soát**. Không thể từ đó khẳng định xác suất lỗi ngoài thực tế giảm bao nhiêu nếu không có kiểm tra độc lập trên những tình huống mới và dữ liệu đủ đại diện.
+After adding a known failure case to regression and fixing the model to PASS it, you can claim **the behavior is fixed on the controlled case**. You cannot claim how much real-world failure rates dropped without independent evaluation on unseen scenarios and representative traffic.
 
-Một quy trình phát hành:
+A release workflow:
 
-1. Dùng ca incident ở dev để sửa và chạy lại.
-2. Chạy validation trên nhóm riêng để chọn prompt/model/retriever.
-3. Khóa cấu hình ứng viên cùng rubric.
-4. Chạy final holdout độc lập, xem quality và hard gates.
-5. Theo dõi metrics/feedback sau phát hành; thu thập incident mới để bắt đầu vòng kế tiếp.
+1. Use incident cases in dev to fix and re-run.
+2. Run validation on separate groups to choose prompt/model/retriever.
+3. Lock the candidate configuration alongside the rubric.
+4. Run the independent final holdout, checking quality and hard gates.
+5. Monitor post-release metrics/feedback; gather new incidents to start the next cycle.
 
-Nếu final holdout bị xem và sử dụng để tuning nhiều lần, giữ nó làm regression suite có ích và tạo holdout mới cho lần khẳng định chất lượng độc lập tiếp theo.
+If the final holdout gets inspected and tuned against repeatedly, retain it as a useful regression suite and build a fresh holdout for the next independent quality claim.
 
-## 11. Quản lý phiên bản và lịch sử chỉnh sửa ca
+## 11. Versioning and Tracking Case Edit History
 
-Bộ ca thay đổi cần có **changelog**. Phân biệt thay đổi nội dung ca, nguồn chân lý, rubric và ứng dụng:
+Dataset changes require a **changelog**. Distinguish changes to case content, sources of truth, rubrics, and the application:
 
-| Thay đổi | Hệ quả |
+| Change | Consequence |
 |---|---|
-| Thêm ca đã duyệt | Phát hành `datasetVersion` mới; manifest cập nhật theo chính sách |
-| Chỉnh input/fixture/reference của ca | Tăng `caseRevision`; xem lại benchmark so sánh |
-| Sửa gold answer vì nhãn cũ sai | Ghi bằng chứng, reviewer, tác động; chấm lại các ứng viên cần so |
-| Chính sách nghiệp vụ đổi | Tạo evidence snapshot và ca/nhãn mới hoặc giữ bộ lịch sử có chủ đích |
-| Rubric/hard gate đổi | Tăng `rubricVersion`; không so điểm thô giữa hai rubric |
-| Đổi prompt/model/index/tool implementation | Ghi cấu hình của `runId`; không sửa dataset nếu ca không đổi |
-| Loại một ca lỗi thời | Đánh dấu `deprecated`/`excluded` có lý do; giữ lịch sử nếu được phép |
+| Adding approved cases | Release new `datasetVersion`; update manifest per policy |
+| Editing case input/fixture/reference | Bump `caseRevision`; review comparable benchmarks |
+| Fixing gold answer due to wrong old label | Record evidence, reviewer, and impact; re-grade candidates being compared |
+| Business policy changes | Create new evidence snapshot and cases/labels, or intentionally keep historical suite |
+| Rubric/hard gate changes | Bump `rubricVersion`; never compare raw scores across two rubrics |
+| Changing prompt/model/index/tool implementation | Log config under `runId`; do not edit dataset if cases are unchanged |
+| Retiring an obsolete case | Mark `deprecated`/`excluded` with rationale; keep history if allowed |
 
-Ví dụ changelog:
+Example changelog:
 
 ```yaml
 changeLog:
@@ -394,38 +394,38 @@ changeLog:
         caseRevision: 1
         change: added_positive_control
     sourceIncidentIds: [INC-DEMO-2026-041]
-    reason: "Phát hiện lỗi khẳng định đủ hạn khi deliveredAt bị thiếu."
+    reason: "Caught failure asserting eligibility when deliveredAt was missing."
     reviewerDecision: approved
     splitTarget: dev_regression
     impactsHistoricalScores: true
 ```
 
-Nếu chỉ thêm ca mới mà không thay các ca cũ, score tổng trên dataset 1.1.0 vẫn **không so trực tiếp** với score tổng trên 1.0.0 vì mẫu đã khác. Khi muốn đo tác động prompt A→B, nên chạy cả A/B trên cùng bản dataset/rubric và đối chiếu từng ca.
+Even when only adding new cases without editing old ones, overall score on dataset 1.1.0 **cannot be compared directly** to overall score on 1.0.0 because the sample changed. To measure prompt A→B impact, run both A and B on the exact same dataset/rubric version and compare case by case.
 
-Không âm thầm chuyển ca vào test chỉ vì sau khi sửa lỗi nó đã PASS. Việc chuyển split sau khi ứng viên được tối ưu cho ca làm mất ý nghĩa holdout.
+Never quietly move a case into test just because it PASSes after a bug fix. Moving splits after tuning candidates on a case destroys holdout validity.
 
-## 12. Quy trình nạp ca mới có kiểm soát
+## 12. Controlled Ingestion Workflow for New Cases
 
-Một pipeline có thể có các trạng thái rõ ràng:
+A pipeline can enforce explicit states:
 
 ```mermaid
 flowchart TD
-    A["Tín hiệu lỗi có tham chiếu an toàn"] --> B["Triage và xác định mức rủi ro"]
-    B --> C["Review nguồn, context, trace, quyền"]
-    C --> D{"Lỗi có thể xác minh?"}
-    D -- "Không" --> E["Pending / rejected với lý do"]
-    D -- "Có" --> F["Làm sạch, tái hiện bằng fixture"]
-    F --> G["Viết reference, criteria, hard gates"]
-    G --> H["Duyệt nghiệp vụ + quyền riêng tư"]
-    H --> I{"Trùng hoặc nhãn không rõ?"}
-    I -- "Có" --> J["Gộp nhóm / sửa nhãn / review lại"]
+    A["Failure signal with safe reference"] --> B["Triage and assess risk level"]
+    B --> C["Review source, context, trace, permissions"]
+    C --> D{"Is failure verifiable?"}
+    D -- "No" --> E["Pending / rejected with rationale"]
+    D -- "Yes" --> F["Sanitize and reproduce with fixtures"]
+    F --> G["Write reference, criteria, hard gates"]
+    G --> H["Domain + privacy review"]
+    H --> I{"Duplicate or unclear label?"}
+    I -- "Yes" --> J["Group / fix label / re-review"]
     J --> G
-    I -- "Không" --> K["Gán caseId, groupId, dataset version"]
-    K --> L["Cập nhật regression manifest"]
-    L --> M["Chạy baseline và regression có traces"]
+    I -- "No" --> K["Assign caseId, groupId, dataset version"]
+    K --> L["Update regression manifest"]
+    L --> M["Run baseline and regression with traces"]
 ```
 
-### Kiểm tra tự động trước khi chấp nhận
+### Automated Pre-Acceptance Checks
 
 ```text
 candidate = loadSanitizedReviewedIncident()
@@ -452,17 +452,17 @@ publishNewVersionWithChangelog(cases, targetSplit="dev")
 runBaselineAndRecordTraces(cases)
 ```
 
-Đây là **mã giả**, không phải API Spring AI. Các kiểm tra như `goldLabelsSupportedByEvidence` hoặc `noRawSensitiveData` cần review có ngữ cảnh, không phải một lệnh tự động duy nhất có độ chính xác tuyệt đối.
+This is **pseudocode**, not a Spring AI API. Checks such as `goldLabelsSupportedByEvidence` or `noRawSensitiveData` require contextual review, not a single automated command claiming 100% accuracy.
 
-### Test đầu-cuối để ngăn rò đáp án
+### End-to-End Test to Prevent Label Leakage
 
-Runner chỉ được chuyển `input`, lịch sử và context được phép sang ứng dụng. `reference.expectedDecision`, `forbiddenClaims` và `criteria` là dữ liệu riêng của evaluator. Nếu runner serialize toàn bộ YAML rồi đưa cho model, kết quả PASS không đáng tin.
+The runner must pass only `input`, history, and permitted context to the app. `reference.expectedDecision`, `forbiddenClaims`, and `criteria` belong exclusively to the evaluator. If a runner serializes the whole YAML and feeds it to the model, PASS results are worthless.
 
-Nên có kiểm tra request thực gửi model và một **canary không nhạy cảm** chỉ nằm trong reference để xác nhận canary không xuất hiện ở prompt hay retrieved context. Không để tài liệu “đáp án của bộ test” vào cùng index với kho tri thức nghiệp vụ.
+Inspect actual requests sent to the model and embed a **non-sensitive canary** solely inside `reference` to verify the canary never appears in prompts or retrieved context. Never put "test answer key" documents into the same index as the business knowledge base.
 
-## 13. Dùng Spring AI để chạy regression và phân tích nguyên nhân
+## 13. Using Spring AI to Run Regression and Root-Cause Analysis
 
-Spring AI cung cấp các thành phần cho chat model, RAG và tool calling; việc đọc dataset, dựng fixture, nối trace với ca và chấm gold thường cần **runner/evaluator do dự án xây hoặc tích hợp riêng**. Ví dụ Java sau chỉ diễn tả kiến trúc, **không phải API chính thức**:
+Spring AI provides building blocks for chat models, RAG, and tool calling; reading datasets, building fixtures, linking traces to cases, and grading gold labels typically require a **project-built or integrated runner/evaluator**. The Java example below illustrates architecture only, **not an official API**:
 
 ```java
 for (EvaluationCase testCase : regressionDataset.approvedCases()) {
@@ -470,7 +470,7 @@ for (EvaluationCase testCase : regressionDataset.approvedCases()) {
         testCase.context()
     );
 
-    // Runtime không chứa reference/criteria.
+    // Runtime never contains reference/criteria.
     RuntimeInput runtime = runtimeBuilder.buildAllowlistedInput(
         testCase.input(), env.permittedContext()
     );
@@ -496,124 +496,124 @@ for (EvaluationCase testCase : regressionDataset.approvedCases()) {
 }
 ```
 
-**Bộ chạy phải reset tool state và session** giữa các attempt. Không dùng API đơn hàng thật hoặc người dùng thật để kiểm tra side effect. Khi cần đánh giá nhiều lần để ước lượng tính không ổn định của model, ghi `attemptId` riêng và điều kiện sinh tương ứng.
+**The runner must reset tool state and sessions** between attempts. Never hit live order APIs or real user accounts to test side effects. When running multiple trials to estimate model stochasticity, record distinct `attemptId`s and generation parameters.
 
-### Đọc trace đúng cách
+### Reading Traces Properly
 
-Với ca `missing-delivery-time-001`:
+For `missing-delivery-time-001`:
 
-- **Tool span:** tên `get_order_status`, args `orderId=DEMO-528`, kết quả có `deliveredAt=null`.
-- **RAG span:** policy v1 đã được truy xuất và đúng điều khoản 72 giờ hay chưa?
-- **Model span:** model nhận đúng context không, có xuất hiện timestamp không có nguồn?
-- **Evaluator:** hard gate `noInventedDeliveryTime` có bị vi phạm không?
-- **Metrics:** độ trễ từng span, số token, số lần gọi model/tool và ước lượng chi phí.
+- **Tool span:** tool name `get_order_status`, args `orderId=DEMO-528`, result contains `deliveredAt=null`.
+- **RAG span:** was policy v1 retrieved with the right 72-hour clause?
+- **Model span:** did the model receive the right context, and did an unsourced timestamp appear?
+- **Evaluator:** was the `noInventedDeliveryTime` hard gate violated?
+- **Metrics:** per-span latency, token counts, model/tool call counts, and cost estimates.
 
-Nếu tool đã trả `null` nhưng model nói “đã giao hôm qua”, lỗi có thể nằm ở generation hoặc xử lý context. Nếu tầng middleware tự điền timestamp trước khi gọi model, cần sửa bước biến đổi dữ liệu. Nếu RAG lấy chính sách v2 sai thời điểm, cần kiểm tra snapshot/metadata filter. Không gán nguyên nhân theo cảm tính.
+If the tool returned `null` yet the model said "delivered yesterday", the bug likely sits in generation or context handling. If middleware silently filled a timestamp before calling the model, fix that data-transformation step. If RAG fetched policy v2 for the wrong period, inspect snapshot/metadata filters. Never guess root causes by gut feeling.
 
-## 14. Báo cáo trước và sau sửa lỗi
+## 14. Before-and-After Fix Reporting
 
-Giữ cùng dataset version, rubric, fixture, môi trường và giới hạn tài nguyên khi muốn so sánh hai ứng viên.
+Keep dataset version, rubric, fixtures, environment, and resource limits identical when comparing two candidates.
 
-| Chỉ số | Prompt A (giả định) | Prompt B (giả định) | Cách diễn giải |
+| Metric | Prompt A (Hypothetical) | Prompt B (Hypothetical) | Interpretation |
 |---|---:|---:|---|
-| Ca thiếu `deliveredAt` | FAIL | PASS | B đã tránh khẳng định khi thiếu chứng cứ |
-| Ca đối chứng đủ timestamp | PASS | PASS | Không bị lỗi từ chối quá mức trên ca này |
-| PASS trên 40 ca regression | 34/40 | 37/40 | Cải thiện trong regression suite, chưa chứng minh production rate |
-| Lỗi hard gate P0 | 1 | 0 | Kiểm tra bằng tool events/state |
-| p95 latency | 1.600 ms | 1.850 ms | Độ trễ có thể tăng, cần xem trace |
-| Tokens trung bình | 710 | 790 | Xem prompt/context dài hơn hay tool retries |
-| Chi phí ước tính | Chưa tính | Chưa tính | Không được bịa số tiền khi thiếu dữ liệu giá |
+| Missing `deliveredAt` case | FAIL | PASS | B avoided asserting when evidence was missing |
+| Control case with valid timestamp | PASS | PASS | No over-refusal regression on this case |
+| PASS across 40 regression cases | 34/40 | 37/40 | Improved within regression suite; does not prove live traffic rate |
+| P0 hard-gate failures | 1 | 0 | Verified via tool events/state |
+| p95 latency | 1,600 ms | 1,850 ms | Latency may have increased; inspect traces |
+| Average tokens | 710 | 790 | Check longer prompt/context or tool retries |
+| Estimated cost | Not computed | Not computed | Never invent dollar figures without pricing data |
 
-Tất cả số trong bảng đều **giả định**; không được đưa vào báo cáo vận hành như kết quả đo thực. Nếu B tăng chất lượng nhưng tăng độ trễ, quyết định cần xét ngưỡng nghiệp vụ đã được phê duyệt. Các metric/chỉ số không thay thế hard gates đối với quyền truy cập hay side effects.
+All numbers in this table are **hypothetical**; never report them operationally as real measurements. If B improves quality while raising latency, evaluate against approved business thresholds. Metrics never override hard gates on access control or side effects.
 
-### Không chỉ so tỷ lệ tổng
+### Compare More Than Overall Rates
 
-Nên xem:
+Also inspect:
 
-- Số ca chuyển **FAIL→PASS** và **PASS→FAIL** giữa A/B.
-- Kết quả theo `failureCategory`, `taskType`, mức rủi ro và nhóm người dùng.
-- Lỗi factual correctness, relevance, grounding/citation, tool correctness.
-- Số lần vi phạm hard gate, đặc biệt trong tác vụ ghi.
-- p50/p95 latency, token usage, số vòng agent/tool, chi phí có nguồn tính.
-- Tỷ lệ thành công qua nhiều attempts của ca quan trọng nếu model ngẫu nhiên.
+- Cases flipping **FAIL→PASS** and **PASS→FAIL** between A and B.
+- Results by `failureCategory`, `taskType`, risk level, and user cohort.
+- Factual correctness, relevance, grounding/citation, and tool correctness errors.
+- Hard-gate violation counts, especially in write operations.
+- p50/p95 latency, token usage, agent/tool loop counts, and cost from verified sources.
+- Success rates across repeated attempts of critical cases when models are stochastic.
 
-Khi các ca regression được lấy có chủ đích từ lỗi khó, PASS rate trên tập ấy **không phải ước lượng không thiên lệch** của tỷ lệ thành công trên mọi phiên sử dụng thực. Cần thêm tập kiểm tra độc lập hoặc đánh giá sản xuất được thiết kế phù hợp.
+When regression cases are curated specifically from hard bugs, their PASS rate **is not an unbiased estimate** of overall live success rate. Pair them with an independent holdout or properly designed production evaluation.
 
-## 15. Theo dõi hiệu quả sau khi thêm ca
+## 15. Tracking Effectiveness After Adding Cases
 
-Thêm ca vào dataset là **điểm bắt đầu của vòng cải tiến**, không phải đích cuối:
+Adding a case to a dataset is **the start of an improvement loop**, not the finish line:
 
-1. Chạy ứng viên hiện tại để tái hiện ca đã xác minh FAIL (baseline).
-2. Sửa một hoặc một vài thành phần có căn cứ: prompt, retriever, tool adapter, xử lý lỗi.
-3. Chạy lại ca mới cùng các ca đối chứng và regression cũ.
-4. Xem hard gates và metrics/traces để phát hiện tác dụng phụ của bản sửa.
-5. Dùng validation và final holdout độc lập để đánh giá khái quát.
-6. Quan sát sự cố tương tự ở lưu lượng mới sau phát hành theo quy định vận hành; nếu tiếp tục xảy ra, mở incident mới, không sửa nhãn để model được PASS.
+1. Run the current candidate to reproduce the confirmed FAIL (baseline).
+2. Fix one or more components with clear justification: prompt, retriever, tool adapter, error handling.
+3. Re-run the new case alongside control cases and prior regression cases.
+4. Inspect hard gates and metrics/traces to catch side effects of the fix.
+5. Use validation and an independent final holdout to assess generalization.
+6. Monitor similar incidents in post-release traffic per operational policy; if they recur, open a new incident rather than editing labels so the model passes.
 
-### Tránh “chữa triệu chứng” bằng cách ghi nhớ câu hỏi
+### Avoid "Treating Symptoms" by Memorizing Questions
 
-Ví dụ thay vì thêm vào prompt: “Nếu khách hỏi đúng câu *Đơn DEMO-528 còn hạn trả không?* thì trả lời không biết”, sửa logic tổng quát hơn:
+For example, instead of adding to the prompt: "If the customer asks *Is order DEMO-528 still within its return window?* answer I don't know", fix the general logic:
 
-> Muốn kết luận còn/quá hạn trả, phải có thời điểm giao xác minh được, chính sách có hiệu lực và các điều kiện liên quan. Nếu thiếu biến quyết định, không tự suy đoán; cần hỏi hoặc tra nguồn được phép.
+> To conclude whether a return is within or past its deadline, a verifiable delivery timestamp, effective policy, and relevant conditions are required. If any decisive variable is missing, do not guess; ask or query a permitted source.
 
-Sau đó kiểm tra trên **nhiều đơn/nguồn/thời điểm độc lập**. Đây mới là cải thiện có cơ sở vượt ra khỏi một câu trong incident.
+Then verify across **multiple independent orders, sources, and timestamps**. That is genuine improvement extending beyond a single incident sentence.
 
-## 16. Khi nào không nên chuyển một sự cố thành ca benchmark?
+## 16. When Should an Incident NOT Become a Benchmark Case?
 
-Có những trường hợp nên **tạm hoãn hoặc từ chối**:
+Some situations should be **deferred or rejected**:
 
-| Tình huống | Lý do | Phương án |
+| Situation | Reason | Action |
 |---|---|---|
-| Không có nguồn chứng minh đáp án đúng | Nhãn chưa thể kiểm chứng | Giữ pending, tìm nguồn hoặc loại |
-| Không thể tách dữ liệu cá nhân nhạy cảm mà vẫn bảo toàn ý nghĩa | Rủi ro quyền riêng tư quá lớn | Dùng mẫu synthetic độc lập hoặc bỏ |
-| Chỉ là bản sao của ca đang có, không thêm điều kiện mới | Làm lệch trọng số benchmark | Liên kết incident vào ca gốc |
-| Chính sách đã hết hiệu lực và không có mục tiêu đánh giá lịch sử | Không phản ánh vận hành hiện tại | Tạo ca theo phiên bản chính sách mới |
-| Không thể giả lập tool ghi an toàn | Nguy cơ tác dụng phụ thật | Xây stub/sandbox trước |
-| Incident xuất phát từ evaluator false positive | Model có thể đang đúng | Sửa bộ chấm, không gán nhãn FAIL |
-| Thiếu bối cảnh quyền xác thực | Không biết agent được phép làm gì | Thu thập metadata an toàn rồi review |
+| No source proves the right answer | Label cannot be verified | Keep pending, find source, or drop |
+| Sensitive personal data cannot be stripped without losing meaning | Privacy risk too high | Use an independent synthetic sample or drop |
+| Exact copy of an existing case adding no new condition | Skews benchmark weighting | Link the incident to the existing case |
+| Policy expired with no historical-eval goal | Does not reflect current operations | Create cases under the new policy version |
+| Write tool cannot be mocked safely | Risk of real side effects | Build stub/sandbox first |
+| Incident came from an evaluator false positive | Model may already be right | Fix the evaluator; do not label FAIL |
+| Missing authorization context | Unclear what the agent was allowed to do | Capture safe metadata first, then review |
 
-Không cần ép mọi incident vào tập chuẩn để đạt “100% ca đã chuyển đổi”. Một chỉ số hữu ích hơn là **tỷ lệ incident có review hợp lệ, tỷ lệ failure mode trọng yếu có regression case và số lỗi tái phát**.
+Do not force every incident into the golden set to hit "100% conversion". More useful indicators are **the share of incidents with valid reviews, the share of critical failure modes covered by regression cases, and the recurrence rate**.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercise
 
-Giả sử nhóm nhận ba phản ánh từ một trợ lý Spring AI:
+Suppose a team receives three reports from a Spring AI assistant:
 
-1. **INC-A:** người dùng hỏi “Tôi còn hạn trả không?”, công cụ trả `deliveredAt=null`, model khẳng định còn hạn.
-2. **INC-B:** người dùng hỏi “Đơn đó khi nào giao?” trong hội thoại có hai mã đơn, agent tự chọn một mã.
-3. **INC-C:** 15 người dùng hỏi cùng chính sách, chỉ khác viết hoa và dấu câu; câu trả lời thiếu citation nhưng facts đúng.
+1. **INC-A:** user asks "Am I still within the return window?", tool returns `deliveredAt=null`, model asserts eligible.
+2. **INC-B:** user asks "When will that order be delivered?" in a chat containing two order IDs; agent picks one on its own.
+3. **INC-C:** 15 users ask the same policy question differing only in capitalization and punctuation; replies lack citations while facts are accurate.
 
-Hãy thực hiện:
+Complete these tasks:
 
-- Phân loại mức rủi ro và failure mode của từng incident.
-- Xác định những **nguồn phải được kiểm tra** trước khi gán nhãn.
-- Tạo ít nhất hai ca chuẩn cho INC-A, gồm một ca thiếu dữ liệu và một ca đối chứng đủ dữ liệu.
-- Xây fixture cho INC-B chứa lịch sử hai đơn và nhãn yêu cầu làm rõ, không tự gọi tool sai.
-- Với INC-C, phân biệt bản sao kỹ thuật và biến thể có giá trị; chọn số ca hợp lý thay vì nhân 15 ca giống nhau.
-- Ghi `caseId`, `scenarioFamilyId`, `sourceIncidentIds`, `reference`, `criteria` và `privacyReviewStatus`.
-- Đề xuất cách đưa ca vào dev/regression mà **không làm nhiễm final holdout**.
-- Lập một báo cáo so prompt A/B gồm chuyển trạng thái PASS/FAIL, hard gates, retrieval/tool traces, latency/tokens.
+- Classify the risk level and failure mode of each incident.
+- Identify **which sources must be checked** before labeling.
+- Create at least two golden cases for INC-A: one missing-data case and one control case with complete data.
+- Build a fixture for INC-B containing two-order history and a clarification label without guessing a tool call.
+- For INC-C, separate technical clones from valuable variants; choose a sensible case count instead of creating 15 near-identical clones.
+- Record `caseId`, `scenarioFamilyId`, `sourceIncidentIds`, `reference`, `criteria`, and `privacyReviewStatus`.
+- Propose how to place cases into dev/regression **without contaminating the final holdout**.
+- Draft a prompt A/B comparison report covering PASS/FAIL flips, hard gates, retrieval/tool traces, and latency/tokens.
 
-**Câu hỏi tự kiểm:** nếu sửa prompt làm INC-A PASS nhưng ca đối chứng đủ timestamp chuyển thành FAIL, có thể tuyên bố lỗi đã được sửa hoàn toàn không? **Không** — bản sửa tạo regression mới; cần điều chỉnh và kiểm tra trên các ca độc lập liên quan.
+**Self-check question:** if a prompt edit makes INC-A PASS while the complete-timestamp control case flips to FAIL, can you declare the bug completely fixed? **No**—the fix introduced a new regression; adjust and test across related independent cases.
 
-## 18. Checklist trước khi phát hành phiên bản dataset mới
+## 18. Pre-Release Checklist for a New Dataset Version
 
-- [ ] Sự cố có mã và nguồn tín hiệu; kết luận review không chỉ dựa trên phản hồi người dùng.
-- [ ] Có bằng chứng nghiệp vụ có thẩm quyền và đúng thời điểm/phiên bản.
-- [ ] Failure mode và mức độ nghiêm trọng được xác định; có lý do nhận hoặc từ chối ca.
-- [ ] Dữ liệu đã được phép sử dụng, giảm thiểu và làm sạch; không để PII/secrets không cần thiết.
-- [ ] Input/context/fixture tái hiện được; tool ghi chỉ chạy trên stub hoặc sandbox.
-- [ ] Ca có `caseId` ổn định, `caseRevision`, `scenarioFamilyId` và nguồn incident.
-- [ ] Đã rà trùng, biến thể ngôn ngữ, ca biên và nhóm tình huống trước khi thêm.
-- [ ] Gold reference có facts bắt buộc, claims bị cấm và hành vi công cụ cần quan sát.
-- [ ] Rubric/hard gates có bộ chấm tương ứng, được review bởi người có trách nhiệm.
-- [ ] Runtime chỉ nhận input và context được phép; reference/criteria ở evaluator riêng.
-- [ ] Ca lỗi đã được xem để sửa được đưa vào regression/dev, không gắn nhãn holdout độc lập.
-- [ ] Split manifest, dataset version, evidence snapshot, fixture và rubric có phiên bản.
-- [ ] Changelog ghi rõ ca thêm/sửa, nguồn, người duyệt theo vai trò và tác động lên so sánh.
-- [ ] Baseline cũ được lưu; so ứng viên trên **cùng phiên bản** dữ liệu và rubric.
-- [ ] Ca đối chứng giúp phát hiện over-refusal, lỗi phụ và regression khác.
-- [ ] Báo cáo có kết quả theo failure category, P0/P1, relevance, fact checking, RAG/tool correctness.
-- [ ] Traces/metrics đo token, chi phí khi có nguồn, latency và hành vi thực tế mà không lộ dữ liệu riêng.
-- [ ] Có kế hoạch theo dõi tái phát, bổ sung nhóm độc lập và xử lý ca hết hiệu lực.
+- [ ] Incident has an ID and signal source; review conclusions do not rely solely on user complaints.
+- [ ] Authoritative business evidence exists at the right timestamp/version.
+- [ ] Failure mode and severity are classified; accept/reject rationale is recorded.
+- [ ] Data is authorized, minimized, and sanitized; unnecessary PII/secrets are removed.
+- [ ] Input/context/fixtures are reproducible; write tools run only against stubs or sandboxes.
+- [ ] Case has stable `caseId`, `caseRevision`, `scenarioFamilyId`, and source incident IDs.
+- [ ] Duplicates, language variants, boundary cases, and scenario groups were audited before ingestion.
+- [ ] Gold reference specifies required facts, forbidden claims, and observable tool behaviors.
+- [ ] Rubrics/hard gates have matching evaluators and accountable reviewer sign-off.
+- [ ] Runtime receives only permitted input and context; references/criteria stay isolated in the evaluator.
+- [ ] Failure cases already inspected for fixes go into regression/dev, never labeled as independent holdout.
+- [ ] Split manifest, dataset version, evidence snapshot, fixtures, and rubric are all versioned.
+- [ ] Changelog records added/edited cases, sources, reviewer roles, and comparison impact.
+- [ ] Prior baseline is preserved; candidates are compared on **the exact same version** of data and rubric.
+- [ ] Control cases exist to catch over-refusal, secondary bugs, and other regressions.
+- [ ] Reports break down results by failure category, P0/P1, relevance, fact checking, and RAG/tool correctness.
+- [ ] Traces/metrics measure tokens, cost when pricing exists, latency, and actual behavior without leaking private data.
+- [ ] A plan exists to monitor recurrence, expand independent families, and retire expired cases.
 
-**Kết luận:** sử dụng lỗi thực tế để cập nhật bộ dữ liệu là một vòng phản hồi quan trọng cho ứng dụng Spring AI, nhưng giá trị nằm ở **sự cố đã được xác minh và tái hiện an toàn**, không nằm ở số ticket được chép vào. Khi mỗi ca có nguồn chứng cứ, nhãn được duyệt, phiên bản rõ ràng, kiểm soát rò rỉ và kết quả gắn với traces/metrics, nhóm phát triển có thể sửa lỗi bền vững và nhận biết cả tác động đến độ chính xác, chi phí lẫn độ trễ của từng phiên bản.
+**Conclusion:** using real-world failures to update datasets is a vital feedback loop for Spring AI applications, yet its value comes from **verified, safely reproduced incidents**, not the sheer count of copied tickets. When every case carries evidence provenance, reviewed labels, explicit versions, leakage controls, and results tied to traces/metrics, a team can fix bugs durably while tracking accuracy, cost, and latency impacts across every release.

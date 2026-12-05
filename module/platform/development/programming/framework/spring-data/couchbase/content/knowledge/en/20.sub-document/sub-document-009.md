@@ -1,45 +1,45 @@
-# Trường không tồn tại, sai kiểu và lỗi đường dẫn
+# Missing Fields, Type Mismatches, and Path Errors
 
-## 1. Vì sao một JSON path nhỏ vẫn có thể làm hỏng luồng nghiệp vụ?
+## 1. Why Can One Small JSON Path Break a Business Flow?
 
-Trong module **SPRING_DATA_COUCHBASE**, ứng dụng xây dựng tầng truy cập Couchbase bằng Spring Data: document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API. Khi chỉ cần đọc hoặc sửa vài trường của JSON document, **Sub-document KV API** từ Couchbase Java SDK dùng `lookupIn` và `mutateIn` để tránh truyền toàn bộ body.
+In the **SPRING_DATA_COUCHBASE** module, applications build their Couchbase data access layer with Spring Data: document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs. When you only need to read or edit a few fields of a JSON document, the **Sub-document KV API** from the Couchbase Java SDK uses `lookupIn` and `mutateIn` to avoid transferring the full body.
 
-Nhưng thao tác theo đường dẫn đòi hỏi hiểu rất rõ **trạng thái và kiểu dữ liệu hiện hữu**. Cùng một request:
+Yet path-based operations require a clear grasp of **current document state and data types**. The exact same request:
 
 ```java
 MutateInSpec.upsert("profile.contact.phone", "+84-901-234-567")
 ```
 
-có thể thành công trên một document, nhưng thất bại trên document khác vì:
+can succeed on one document and fail on another because:
 
-- `profile.contact` chưa tồn tại;
-- `profile.contact` là string thay vì object;
-- ứng dụng viết sai `contact` thành `contcat`;
-- document key không tồn tại;
-- JSON body lưu một schema cũ;
-- field ở JSON có tên khác vì `@Field` hoặc custom converter của Spring Data.
+- `profile.contact` does not exist yet;
+- `profile.contact` is a string instead of an object;
+- the application misspelled `contact` as `contcat`;
+- the document key does not exist;
+- the JSON body holds an older schema;
+- the JSON field has a different name due to Spring Data `@Field` or a custom converter.
 
-Đó là những **nguyên nhân khác nhau**, không thể xử lý bằng một lệnh catch-all rồi bật `createPath()` hoặc tự chuyển tất cả thành `upsert`.
+These are **distinct root causes** and cannot be solved with a catch-all block that enables `createPath()` or turns everything into `upsert`.
 
-> **Nguyên tắc:** Đọc được document không có nghĩa mọi path hợp lệ; path chưa tồn tại không đồng nghĩa JSON null; sai kiểu JSON không đồng nghĩa sai cú pháp đường dẫn; và lỗi của một spec trong `mutateIn` làm **toàn bộ mutation của document đó thất bại**.
+> **Rule:** Reading a document does not mean every path is valid; a non-existent path is not JSON null; a JSON type mismatch is not invalid path syntax; and a single failing spec inside `mutateIn` makes **the entire mutation on that document fail**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **document missing**, **path missing**, **JSON null**, **sai kiểu**, **đã tồn tại**, và **path invalid**.
-2. Dùng `LookupInSpec.get`, `exists`, `count` và `LookupInResult` theo đúng cơ chế lỗi từng spec.
-3. Giải thích `PathNotFoundException`, `PathExistsException`, `PathMismatchException`, `PathInvalidException` và các lỗi path quá sâu/quá dài.
-4. Chọn `insert`, `replace`, `upsert`, `remove` và `createPath()` theo hợp đồng dữ liệu.
-5. Biết khi nào cần sửa schema/migration thay vì retry hoặc tự tạo parent.
-6. Xử lý multi-spec `mutateIn` nguyên tử, giữ nguyên JSON khi một spec thất bại.
-7. Kết hợp CAS và error classification khi nhiều writers thao tác đồng thời.
-8. Kiểm tra khác biệt tên property Java, JSON path, mapping converter và SQL++ `MISSING`/`NULL`.
-9. Thiết kế typed adapter, logging/metrics, reactive error handling và integration tests.
+1. Distinguish **missing document**, **missing path**, **JSON null**, **type mismatch**, **already exists**, and **invalid path**.
+2. Use `LookupInSpec.get`, `exists`, `count`, and `LookupInResult` under per-spec error semantics.
+3. Explain `PathNotFoundException`, `PathExistsException`, `PathMismatchException`, `PathInvalidException`, and path depth/length errors.
+4. Select `insert`, `replace`, `upsert`, `remove`, and `createPath()` according to the data contract.
+5. Know when schema fixes or migrations are required instead of retrying or creating parents.
+6. Handle atomic multi-spec `mutateIn`, keeping JSON unchanged when one spec fails.
+7. Combine CAS and error classification when multiple writers operate concurrently.
+8. Check differences among Java property names, JSON paths, mapping converters, and SQL++ `MISSING`/`NULL`.
+9. Design typed adapters, logging/metrics, reactive error handling, and integration tests.
 
-## 2. Document mẫu: một key, nhiều tình huống khác nhau
+## 2. Sample Document: One Key, Many Edge Cases
 
-Giả sử bucket `shop`, scope `app`, collection `customers` có key `customer::42`. Body JSON:
+Suppose bucket `shop`, scope `app`, collection `customers` stores key `customer::42`. JSON body:
 
 ```json
 {
@@ -75,75 +75,75 @@ Giả sử bucket `shop`, scope `app`, collection `customers` có key `customer:
     }
   ],
   "settings": {
-    "display.name": "Tên hiển thị"
+    "display.name": "Display Name"
   }
 }
 ```
 
-Lưu ý các trạng thái:
+Note these states:
 
-| Path | Trạng thái | Có thể hiểu sai thành |
+| Path | State | Easy to Confuse With |
 | --- | --- | --- |
-| `profile.display_name` | Tồn tại, kiểu string | Tên property Java có thể là `displayName`. |
-| `profile.email` | Tồn tại, JSON `null` | Không phải MISSING. |
-| `profile.contact.phone` | Tồn tại, string | Parent `profile.contact` là object. |
-| `profile.contact.mobile` | **MISSING** | Không phải JSON null. |
-| `profile.contacts.mobile` | **MISSING** vì parent `contacts` thiếu | Không được tự đồng nhất với field đích thiếu khi parent vẫn có. |
-| `preferences.notifications` | Tồn tại, boolean `false` | Không phải field thiếu. |
-| `stats.visits` | Tồn tại, number `41` | Không phải string `"41"`. |
-| `tags` | Tồn tại, array | Không phải JSON object. |
-| `orders[1].status` | Tồn tại, string | Index 1 có thể thay đổi khi array bị chèn/xóa. |
-| Key literal `display.name` bên trong `settings` | Tồn tại, key có dấu chấm literal | Không phải nested `settings.display.name`. |
+| `profile.display_name` | Exists, string | Java property name may be `displayName`. |
+| `profile.email` | Exists, JSON `null` | Not MISSING. |
+| `profile.contact.phone` | Exists, string | Parent `profile.contact` is an object. |
+| `profile.contact.mobile` | **MISSING** | Not JSON null. |
+| `profile.contacts.mobile` | **MISSING** because parent `contacts` is absent | Do not conflate with a missing leaf when parent exists. |
+| `preferences.notifications` | Exists, boolean `false` | Not a missing field. |
+| `stats.visits` | Exists, number `41` | Not string `"41"`. |
+| `tags` | Exists, array | Not a JSON object. |
+| `orders[1].status` | Exists, string | Index 1 can shift when the array is modified. |
+| Literal key `display.name` inside `settings` | Exists, key contains literal dot | Not nested `settings.display.name`. |
 
-Key `customer::42` **không nằm trong body**. CAS, expiry/TTL và một số metadata khác cũng nằm ngoài JSON body; không nên truy cập chúng bằng một path tùy đoán.
+Key `customer::42` **is not inside the body**. CAS, expiry/TTL, and other server metadata also live outside the JSON body; never attempt to access them with guessed paths.
 
-### 2.1. Ba câu hỏi trước mọi Sub-document operation
+### 2.1. Three Questions Before Any Sub-document Operation
 
-1. **Outer document có tồn tại ở đúng bucket/scope/collection và key không?**
-2. **JSON path có hợp lệ theo grammar và có tương thích với cây JSON thực không?**
-3. **Operation đòi path tồn tại hay chưa tồn tại, và giá trị đang lưu có đúng kiểu không?**
+1. **Does the outer document exist in the right bucket/scope/collection and key?**
+2. **Is the JSON path syntactically valid per grammar and compatible with the actual JSON tree?**
+3. **Does the operation require the path to exist or be absent, and is the stored value the right type?**
 
-Một câu trả lời `false` cho câu 1, 2 hoặc 3 sẽ dẫn đến loại lỗi và cách xử lý khác nhau.
+A `false` answer to question 1, 2, or 3 leads to a different error class and recovery strategy.
 
-## 3. Mô hình lỗi theo ba tầng
+## 3. Three-Layer Error Model
 
 ```mermaid
 flowchart TD
-    A["Sub-document request"] --> B{"Đúng keyspace và key?"}
-    B -->|"Không"| C["DocumentNotFound / collection-routing error"]
-    B -->|"Có"| D{"Body hỗ trợ JSON subdoc?"}
-    D -->|"Không"| E["DocumentNotJson"]
-    D -->|"Có"| F{"Path hợp lệ về cú pháp?"}
-    F -->|"Không"| G["PathInvalid / PathTooDeep / path limits"]
-    F -->|"Có"| H{"Cây JSON và operation tương thích?"}
-    H -->|"Không có path/parent"| I["PathNotFound"]
-    H -->|"Parent / target sai kiểu"| J["PathMismatch"]
-    H -->|"Insert đè path hoặc unique duplicate"| K["PathExists"]
-    H -->|"Có"| L["Thực thi operation"]
+    A["Sub-document request"] --> B{"Valid keyspace and key?"}
+    B -->|"No"| C["DocumentNotFound / collection-routing error"]
+    B -->|"Yes"| D{"Does body support JSON subdoc?"}
+    D -->|"No"| E["DocumentNotJson"]
+    D -->|"Yes"| F{"Is path syntactically valid?"}
+    F -->|"No"| G["PathInvalid / PathTooDeep / path limits"]
+    F -->|"Yes"| H{"Are JSON tree and operation compatible?"}
+    H -->|"Missing path/parent"| I["PathNotFound"]
+    H -->|"Wrong parent / target type"| J["PathMismatch"]
+    H -->|"Insert over path or unique duplicate"| K["PathExists"]
+    H -->|"Yes"| L["Execute operation"]
 ```
 
-Sơ đồ mô tả các nhóm lỗi điển hình, **không phải** thứ tự kiểm tra nội bộ cố định của Couchbase Server. Một request có thể còn bị chặn bởi CAS mismatch, timeout, RBAC, durability hoặc serializer trước khi có kết quả JSON path.
+This diagram illustrates typical error groups, **not** Couchbase Server's fixed internal check order. A request may also be stopped by CAS mismatch, timeout, RBAC, durability, or serializers before reaching JSON path evaluation.
 
-### 3.1. Bảng chẩn đoán nhanh
+### 3.1. Quick Diagnostic Table
 
-| Nhóm lỗi | Ví dụ kích hoạt | Không nên xử lý bằng |
+| Error Group | Trigger Example | Never Handle By |
 | --- | --- | --- |
-| Document not found | Key `customer::404` không có | Tạo một field path rồi coi document hợp lệ. |
-| `PathNotFound` | `get("profile.unknown")`; `replace` field thiếu; `upsert` khi parent thiếu | Retry vô hạn, đổ lỗi mạng. |
-| `PathExists` | `insert("profile.display_name", ...)` khi field đã có | Upsert ghi đè bừa bãi nếu business chỉ cho insert một lần. |
-| `PathMismatch` | `arrayAppend("profile", ...)` dù `profile` là object | `createPath()` để âm thầm đổi object thành array. |
-| `PathInvalid` | `arrayInsert("tags", List.of("x"))` thiếu index đích | Sửa dữ liệu JSON khi lỗi thực ra thuộc cú pháp path. |
-| `DocumentNotJson` | Sub-doc access vào document có body binary/không JSON | Thay path liên tục. |
-| Too deep/too big | JSON path quá sâu/quá dài | Cố tăng retry count, bỏ qua hạn chế protocol. |
-| Decoder error | `contentAsObject` trên field string | Coi là chắc chắn `PathMismatch` ở server. |
-| CAS mismatch | Document đổi giữa lookup và mutate | Retry cùng business decision mà không đọc lại. |
-| Ambiguous timeout | Server có thể đã ghi, response mất | Gửi lại `increment`/`arrayAppend` ngay. |
+| Document not found | Key `customer::404` absent | Creating a field path and assuming the document is valid. |
+| `PathNotFound` | `get("profile.unknown")`; `replace` on missing field; `upsert` with missing parent | Infinite retries or blaming the network. |
+| `PathExists` | `insert("profile.display_name", ...)` when field already exists | Blindly overwriting via upsert if business rules allow create-once. |
+| `PathMismatch` | `arrayAppend("profile", ...)` when `profile` is an object | Using `createPath()` to turn an object into an array. |
+| `PathInvalid` | `arrayInsert("tags", List.of("x"))` missing target index | Editing JSON data when the bug is path syntax. |
+| `DocumentNotJson` | Sub-doc access on a binary/non-JSON document | Changing the path repeatedly. |
+| Too deep / too big | JSON path too deep or too long | Raising retry counts and ignoring protocol limits. |
+| Decoder error | `contentAsObject` on a string field | Assuming it was a server `PathMismatch`. |
+| CAS mismatch | Document changed between lookup and mutate | Retrying the same business decision without re-reading. |
+| Ambiguous timeout | Server may have written, response lost | Immediately resending `increment`/`arrayAppend`. |
 
-Lưu ý: tên chính xác của exception top-level/cause phụ thuộc phiên bản Java SDK và vị trí phát sinh. Bài sẽ minh họa cách phân loại **theo semantics**, không dựa vào chuỗi message.
+Note: exact top-level and cause exception names depend on Java SDK version and where the error occurs. This lesson classifies **by semantics**, not message strings.
 
-## 4. Phân biệt **MISSING**, **NULL** và giá trị “rỗng”
+## 4. Distinguishing **MISSING**, **NULL**, and "Empty" Values
 
-Bốn JSON documents sau **không tương đương**:
+The four JSON documents below **are not equivalent**:
 
 ```json
 {"profile": {}}
@@ -161,35 +161,35 @@ Bốn JSON documents sau **không tương đương**:
 {"profile": {"email": false}}
 ```
 
-Theo thứ tự:
+In order:
 
-1. Không có key `email` → `MISSING`.
-2. Có key `email`, value là JSON `null`.
-3. Có key `email`, value là empty string.
-4. Có key `email`, value boolean `false`.
+1. No `email` key → `MISSING`.
+2. `email` key exists with JSON `null`.
+3. `email` key exists with empty string.
+4. `email` key exists with boolean `false`.
 
-Tương tự, `0`, `[]` và `{}` là các giá trị tồn tại thực sự. Không dùng Java `if (value == null)` để suy rằng JSON path bị MISSING: converter, nullable field và deserializer có thể hợp nhất một số trạng thái ở tầng ứng dụng.
+Likewise, `0`, `[]`, and `{}` are real existing values. Never check Java `if (value == null)` to conclude a JSON path is MISSING: converters, nullable fields, and deserializers can collapse several states at the application layer.
 
-### 4.1. Tác động tới thao tác ghi
+### 4.1. Impact on Write Operations
 
-| Field `profile.email` | `insert` | `replace` | `upsert` | `remove` |
+| `profile.email` State | `insert` | `replace` | `upsert` | `remove` |
 | --- | --- | --- | --- | --- |
-| MISSING, parent `profile` đã có | Có thể tạo mới | Thất bại | Có thể tạo mới | Thất bại |
-| JSON null | Path **đã tồn tại**, insert thất bại | Thay được | Thay được | Xóa thành MISSING |
-| Empty string | Path đã tồn tại | Thay được | Thay được | Xóa |
-| Boolean false | Path đã tồn tại | Thay được về mặt JSON | Thay được về mặt JSON | Xóa |
+| MISSING, `profile` parent exists | Creates field | Fails | Creates field | Fails |
+| JSON null | Path **already exists**; insert fails | Replaces | Replaces | Deletes to MISSING |
+| Empty string | Path already exists | Replaces | Replaces | Deletes |
+| Boolean false | Path already exists | Replaceable in JSON | Replaceable in JSON | Deletes |
 
-Việc **thay được** về mặt KV không có nghĩa hợp đồng entity hoặc business cho phép. Ví dụ thay boolean bằng string có thể khiến Spring Data deserialize sai.
+Being **replaceable** in KV does not mean the entity contract or business logic allows it. Replacing a boolean with a string can break Spring Data deserialization.
 
-### 4.2. Vì sao không nên dùng `upsert` cho mọi trường hợp?
+### 4.2. Why Not Use `upsert` Everywhere?
 
-`upsert` cho phép cả tạo và ghi đè, nên có thể che một dữ liệu thiếu do migration hoặc producer lỗi. Nếu field bắt buộc của V2, `replace` giúp phát hiện bất thường. Nếu field phải được tạo **đúng một lần**, `insert` giúp phát hiện yêu cầu lặp hoặc race.
+`upsert` allows both creation and overwriting, which can mask missing data caused by migrations or buggy producers. For mandatory V2 fields, `replace` catches anomalies early. For create-**once** fields, `insert` catches duplicate requests and races.
 
-Đặt semantics API theo **mục đích nghiệp vụ**, không theo thao tác ít phát lỗi nhất.
+Choose API semantics based on **business intent**, not whichever operation throws fewest errors.
 
-## 5. `LookupInSpec.exists`: kiểm tra có path hay không
+## 5. `LookupInSpec.exists`: Checking Whether a Path Exists
 
-Khi chỉ cần biết field có tồn tại:
+When you only need to know if a field is present:
 
 ```java
 import java.util.List;
@@ -212,11 +212,11 @@ boolean hasMobile = result.exists(1); // false: MISSING
 boolean hasNotifications = result.exists(2); // true: false value
 ```
 
-Trong `LookupInResult`, các index `0`, `1`, `2` là **vị trí specs trong request**, không phải chỉ số JSON array.
+In `LookupInResult`, indexes `0`, `1`, and `2` are **spec positions in the request**, not JSON array indexes.
 
-**Ý nghĩa:** `exists(0) == true` không bảo đảm `email` có string hợp lệ; nó chỉ xác nhận path có mặt. Từ kết quả của `exists` không thể suy ra value, JSON type hoặc email đã được xác minh.
+**Meaning:** `exists(0) == true` does not guarantee `email` holds a valid string; it only confirms the path is present. From `exists` alone you cannot infer the value, JSON type, or whether the email was verified.
 
-### 5.1. Exists của path khác exists của document
+### 5.1. Path Existence vs. Document Existence
 
 ```java
 // SDK KV document existence:
@@ -224,7 +224,7 @@ boolean docExists =
     customers.exists("customer::42").exists();
 ```
 
-khác với:
+differs from:
 
 ```java
 // SDK Sub-document path existence:
@@ -234,11 +234,11 @@ boolean fieldExists = customers.lookupIn(
 ).exists(0);
 ```
 
-Câu đầu hỏi key có document không; câu sau hỏi field có trong một document **đã tìm thấy** hay không. Nếu outer document không tồn tại, `lookupIn` không trả một `LookupInResult` với mọi `exists=false`; bạn phải xử lý document-level error phù hợp.
+The first asks whether a key has a document; the second asks whether a field exists inside **an already found** document. If the outer document does not exist, `lookupIn` does not return a `LookupInResult` with all `exists=false`; you must handle the document-level error.
 
-## 6. `LookupInSpec.get` và lỗi truy cập path MISSING
+## 6. `LookupInSpec.get` and Missing-Path Errors
 
-Ví dụ đọc một field có thật:
+Reading an existing field:
 
 ```java
 LookupInResult r = customers.lookupIn(
@@ -251,7 +251,7 @@ LookupInResult r = customers.lookupIn(
 String name = r.contentAs(0, String.class);
 ```
 
-Nếu yêu cầu:
+If you request:
 
 ```java
 LookupInResult r = customers.lookupIn(
@@ -264,9 +264,9 @@ LookupInResult r = customers.lookupIn(
 String mobile = r.contentAs(0, String.class);
 ```
 
-thì `mobile` không tồn tại trong fixture, nên `contentAs(...)` có thể ném `PathNotFoundException`. Tài liệu Java SDK minh họa lỗi này tại bước **đọc nội dung từ `LookupInResult`**; đừng mặc định mọi `lookupIn` có một path thiếu sẽ ném exception ngay khi gọi.
+`mobile` does not exist in the fixture, so `contentAs(...)` throws `PathNotFoundException`. Java SDK documentation highlights that this error surfaces when **reading content from `LookupInResult`**; do not assume `lookupIn` itself always throws immediately on a missing path.
 
-### 6.1. Dùng `exists` khi optional field được phép thiếu
+### 6.1. Use `exists` When Optional Fields May Be Absent
 
 ```java
 LookupInResult r = customers.lookupIn(
@@ -277,42 +277,42 @@ LookupInResult r = customers.lookupIn(
 );
 
 if (!r.exists(0)) {
-    // Theo domain policy: không có mobile.
+    // Per domain policy: no mobile present.
 } else {
-    // Nếu cần value, thực hiện get hoặc xây request đọc phù hợp.
+    // If value is needed, run get or build an appropriate read spec.
 }
 ```
 
-`exists` tránh coi MISSING là lỗi đối với **field optional**. Tuy nhiên, nếu thực hiện `exists` trước rồi `get` ở request sau, có race: writer khác có thể thêm/xóa field ở giữa. Khi cần kiểm tra điều kiện rồi update theo snapshot, dùng CAS của kết quả đọc và xác minh lại khi conflict.
+`exists` avoids treating MISSING as an exception for **optional fields**. However, running `exists` first and `get` in a second request introduces a race: another writer may add or remove the field in between. When checking a condition before updating from a snapshot, use CAS from the read result and re-verify on conflict.
 
-### 6.2. Không bắt `PathNotFound` rồi trả giá trị mặc định mù
+### 6.2. Never Catch `PathNotFound` and Return Blind Defaults
 
-Nếu `profile.contact.phone` là required field theo schema V2, việc bắt lỗi và trả `""` hoặc `"unknown"` có thể che data corruption. Một API đọc nên phân biệt:
+If `profile.contact.phone` is required in V2, catching the error and returning `""` or `"unknown"` hides data corruption. A read API should distinguish:
 
-- Không có document key.
-- Có document nhưng field optional thiếu.
-- Có document nhưng field required thiếu.
-- Field tồn tại nhưng kiểu JSON sai.
-- Field có JSON null hợp lệ hoặc không hợp lệ.
+- Document key does not exist.
+- Document exists, optional field missing.
+- Document exists, required field missing.
+- Field exists with the wrong JSON type.
+- Field holds valid or invalid JSON null.
 
-Chính sách fallback cần được quyết định ở domain service, không phải ở mọi generic DAO.
+Fallback policies belong in the domain service, not every generic DAO.
 
-## 7. Nhiều lookup specs: một request, lỗi **độc lập theo spec**
+## 7. Multiple Lookup Specs: One Request, **Per-Spec** Independent Errors
 
-Đây là khác biệt trọng yếu so với `mutateIn`:
+This is a critical difference from `mutateIn`:
 
-- Các `LookupInSpec` trong một `lookupIn` được xử lý **trên cùng phiên bản document**.
-- Một lookup spec thiếu path **không làm mất** các giá trị lookup khác đã thành công trong cùng response.
-- Ở Java, khi lấy nội dung của spec lỗi qua `contentAs`, lỗi của spec đó có thể được ném.
-- `LookupInResult.exists(index)` trả boolean theo trạng thái tồn tại của path/spec phù hợp.
+- `LookupInSpec`s in a single `lookupIn` execute **against the same document version**.
+- One lookup spec missing its path **does not invalidate** other successful lookup specs in the same response.
+- In Java, reading a failed spec via `contentAs` throws that spec's error.
+- `LookupInResult.exists(index)` returns a boolean reflecting existence for that path/spec.
 
-Ví dụ:
+Example:
 
 ```java
 LookupInResult r = customers.lookupIn(
     "customer::42",
     List.of(
-        LookupInSpec.get("profile.display_name"), // index 0: có
+        LookupInSpec.get("profile.display_name"), // index 0: present
         LookupInSpec.get("profile.contact.mobile"), // index 1: MISSING
         LookupInSpec.exists("profile.email")       // index 2: true
     )
@@ -321,21 +321,21 @@ LookupInResult r = customers.lookupIn(
 String name = r.contentAs(0, String.class);
 boolean emailPathExists = r.exists(2);
 
-// Chỉ đọc path thiếu trong khối try, không che kết quả khác.
+// Read the missing path only inside try so other results are not hidden.
 try {
     r.contentAs(1, String.class);
 } catch (com.couchbase.client.core.error.subdoc.PathNotFoundException ex) {
-    // Optional mobile field chưa có.
+    // Optional mobile field is absent.
 }
 ```
 
-Đoạn `catch` xuống dòng có thể bất tiện theo coding style, trong dự án thực tế nên import `PathNotFoundException` thay cho tên đầy đủ. Cần test behavior của SDK version đang dùng, vì code xử lý per-spec status là nơi dễ lẫn với top-level error.
+Inline fully qualified `catch` blocks are verbose; in real projects import `PathNotFoundException` directly. Test your active SDK version's exact behavior, as per-spec status handling is easy to confuse with top-level errors.
 
-### 7.1. Điểm tránh hiểu nhầm
+### 7.1. Avoiding Misconceptions
 
-“Các lookup specs độc lập” **không** có nghĩa ba reads xảy ra ở ba thời điểm khác nhau. Chúng dùng cùng version của document cho request đó. Nhưng sau khi response đến client, writer khác vẫn có thể thay document; `LookupInResult.cas()` có thể được dùng cho conditional mutate tiếp theo.
+"Independent lookup specs" does **not** mean the three reads happened at three separate times. They read the same document version for that request. Yet once the response reaches the client, another writer can still change the document; `LookupInResult.cas()` can guard a follow-up conditional mutate.
 
-### 7.2. `LookupInSpec.count` không phải kiểm tra field string
+### 7.2. `LookupInSpec.count` Is Not for Checking String Fields
 
 ```java
 LookupInResult r = customers.lookupIn(
@@ -348,28 +348,28 @@ LookupInResult r = customers.lookupIn(
 int count = r.contentAs(0, Integer.class);
 ```
 
-`count` thích hợp để đếm phần tử của array/object theo semantics SDK. Nếu gọi `count` trên scalar/string thay vì container hợp lệ, request có thể nhận lỗi về kiểu/path tương ứng, không nên xử lý như mảng rỗng có count bằng 0.
+`count` counts elements in an array or object per SDK semantics. Calling `count` on a scalar/string instead of a valid container returns a type/path error; do not treat it like an empty array with count 0.
 
-## 8. `PathNotFound` có **nhiều ngữ cảnh** chứ không chỉ một
+## 8. `PathNotFound` Has **Multiple Contexts**, Not Just One
 
-Ví dụ với fixture `customer::42`:
+Examples on fixture `customer::42`:
 
-| Request | Lý do thiếu path |
+| Request | Reason Path Is Missing |
 | --- | --- |
-| `get("profile.no_such_field")` | Đích lookup không tồn tại. |
-| `replace("profile.contact.mobile", "...")` | Đích replace chưa được tạo. |
-| `remove("profile.contact.mobile")` | Đích remove chưa tồn tại. |
-| `upsert("profile.contacts.mobile", "...")` | Parent `profile.contacts` chưa tồn tại. |
-| `insert("profile.contacts.mobile", "...")` | Parent thiếu dù leaf muốn insert là field mới. |
-| `get("orders[999].status")` | Phần tử array ở index đó không tồn tại (lỗi cụ thể theo operation). |
-| `lookupIn` trên key không có | **Khác**: document-level not found, không phải path-level. |
+| `get("profile.no_such_field")` | Lookup target does not exist. |
+| `replace("profile.contact.mobile", "...")` | Replace target has not been created yet. |
+| `remove("profile.contact.mobile")` | Remove target does not exist. |
+| `upsert("profile.contacts.mobile", "...")` | Parent `profile.contacts` does not exist. |
+| `insert("profile.contacts.mobile", "...")` | Parent missing even though leaf to insert is new. |
+| `get("orders[999].status")` | Array element at that index does not exist (operation-specific error). |
+| `lookupIn` on nonexistent key | **Different**: document-level not found, not path-level. |
 
-Cùng một `PathNotFound` có thể dẫn đến hai quyết định domain khác nhau:
+The same `PathNotFound` can drive two opposite domain decisions:
 
-- Optional field không tồn tại: có thể là trạng thái bình thường, chẳng hạn khách hàng chưa khai báo số điện thoại phụ.
-- Required field không tồn tại: có thể là lỗi producer/schema, cần báo metric và migration.
+- Missing optional field: normal state, e.g., customer has not added a secondary phone.
+- Missing required field: producer/schema bug requiring metrics and migration.
 
-### 8.1. Path đích thiếu, parent có
+### 8.1. Target Path Missing, Parent Present
 
 JSON:
 
@@ -377,9 +377,9 @@ JSON:
 {"profile": {"contact": {}}}
 ```
 
-`MutateInSpec.insert("profile.contact.phone", "123")` có thể thành công. `replace` và `remove` trên cùng field sẽ thất bại khi field chưa tồn tại.
+`MutateInSpec.insert("profile.contact.phone", "123")` succeeds. `replace` and `remove` on that field fail because the field does not exist.
 
-### 8.2. Parent thiếu
+### 8.2. Parent Missing
 
 JSON:
 
@@ -387,19 +387,19 @@ JSON:
 {"profile": {}}
 ```
 
-`insert("profile.contact.phone", "123")` và `upsert("profile.contact.phone", "123")` sẽ lỗi nếu `contact` chưa có và spec **không** bật tạo parent. Phải cân nhắc `createPath()` nếu schema cho phép tạo object `contact`.
+`insert("profile.contact.phone", "123")` and `upsert("profile.contact.phone", "123")` fail because `contact` is absent and the spec **does not** enable parent creation. Consider `createPath()` if the schema permits creating `contact`.
 
-### 8.3. Đừng tạo path “để chữa” document missing
+### 8.3. Never Create Paths "to Fix" a Missing Document
 
-`createPath()` xử lý **parent JSON path** trong document; nó không mặc định tạo document key mới. Outer document creation có `Collection.insert`/`upsert` hoặc `MutateInOptions.storeSemantics(...)` theo contract SDK riêng.
+`createPath()` creates **parent JSON paths** inside a document; it does not create new document keys by default. Outer document creation uses `Collection.insert`/`upsert` or `MutateInOptions.storeSemantics(...)` per SDK contract.
 
-Không làm một khách hàng mới chỉ có `contact.phone` nếu domain yêu cầu ID, status, type hint, schema version và các field bắt buộc khác.
+Never create a new customer holding only `contact.phone` if the domain requires ID, status, type hint, schema version, and other mandatory fields.
 
-## 9. `createPath()` là lựa chọn có điều kiện, không phải thuốc chữa mọi lỗi
+## 9. `createPath()` Is a Conditional Option, Not a Cure-All
 
-Java SDK hỗ trợ `createPath()` trên một số spec như `insert`, `upsert` và array/counter operations phù hợp.
+The Java SDK supports `createPath()` on specs like `insert`, `upsert`, and compatible array/counter operations.
 
-Ví dụ tạo `profile.contacts.mobile` khi `contacts` thiếu:
+Creating `profile.contacts.mobile` when `contacts` is absent:
 
 ```java
 customers.mutateIn(
@@ -412,11 +412,11 @@ customers.mutateIn(
 );
 ```
 
-Server có thể tạo object `contacts` ở cấp cha phù hợp, rồi ghi `mobile`, nếu các ancestors khác tồn tại với kiểu hợp lệ.
+The server creates the parent `contacts` object and writes `mobile`, provided all ancestors exist with valid types.
 
-### 9.1. Không biến scalar thành object bằng `createPath()`
+### 9.1. Do Not Turn a Scalar Into an Object with `createPath()`
 
-Nếu JSON là:
+If JSON is:
 
 ```json
 {
@@ -426,42 +426,42 @@ Nếu JSON là:
 }
 ```
 
-thì `contacts` **đã tồn tại** nhưng là string. Lệnh `upsert("profile.contacts.mobile", value).createPath()` không thể giả định tự chuyển string sang object mà không làm mất dữ liệu. Đây là `PathMismatch`/schema conflict, cần migration rõ ràng.
+`contacts` **already exists** as a string. `upsert("profile.contacts.mobile", value).createPath()` cannot convert a string into an object without losing data. This is a `PathMismatch` / schema conflict needing explicit migration.
 
-### 9.2. Không để typo tạo nhánh JSON mới
+### 9.2. Do Not Let Typos Spawn New JSON Branches
 
 ```java
-// "contcats" là typo thay vì "contacts".
+// "contcats" is a typo for "contacts".
 MutateInSpec.upsert(
     "profile.contcats.mobile", "+84-901-111-111")
     .createPath();
 ```
 
-Bật `createPath()` có thể khiến đường sai trở thành **một field mới hợp lệ** và request thành công. Đây là lỗi nguy hiểm hơn `PathNotFound` vì người phát triển không còn tín hiệu fail fast.
+Enabling `createPath()` turns the typo into **a brand-new valid field** and the request succeeds. That is worse than `PathNotFound` because developers lose the fail-fast signal.
 
-Cách phòng:
+Prevention:
 
-- Chỉ dùng JSON paths hằng số hoặc typed adapter, không nhận từ query parameter.
-- Test raw JSON chính xác, không chỉ test repository round-trip.
-- Kiểm tra unknown fields, key naming và schema version trong migration.
-- Dùng `replace` cho required field nếu nó bắt buộc đã tồn tại.
-- Không bật `createPath()` đại trà cho mọi update.
+- Use constant JSON paths or typed adapters, never query parameters.
+- Assert exact raw JSON in tests, not only repository round-trips.
+- Audit unknown fields, key naming, and `schema_version` during migrations.
+- Use `replace` for required fields that must already exist.
+- Do not enable `createPath()` across every update indiscriminately.
 
-### 9.3. Không phải spec nào cũng hỗ trợ tạo path
+### 9.3. Not Every Spec Supports Path Creation
 
-`replace` và `remove` về bản chất yêu cầu path hiện có; không giả định chúng có `createPath()` giống `upsert`. `arrayInsert` có ràng buộc đặc biệt: Javadoc hiện hành cảnh báo server không hỗ trợ `createPath` cho `ArrayInsert` dù một phương thức deprecated có thể xuất hiện.
+`replace` and `remove` inherently require an existing path; never assume they offer `createPath()` like `upsert`. `arrayInsert` has a special restriction: current Javadoc warns the server does not support `createPath` for `ArrayInsert` even though a deprecated method may exist.
 
-Xác minh chữ ký với Java SDK **đã resolve** trước khi dùng fluent call.
+Verify signatures against your **resolved** Java SDK before chaining fluent calls.
 
-## 10. `PathExists`: path đã có hoặc giá trị unique bị trùng
+## 10. `PathExists`: Path Already Exists or Duplicate Unique Value
 
-Một field có JSON null vẫn **tồn tại**. Vì vậy:
+A field holding JSON null still **exists**. Thus:
 
 ```json
 {"profile":{"email":null}}
 ```
 
-và:
+and:
 
 ```java
 customers.mutateIn(
@@ -473,21 +473,21 @@ customers.mutateIn(
 );
 ```
 
-có thể lỗi `PathExists`: path `email` đã có, dù value là null.
+fail with `PathExists`: `email` already exists, even though its value is null.
 
-### 10.1. Phân biệt insert/upsert/replace
+### 10.1. Distinguishing Insert, Upsert, and Replace
 
-| Tình trạng path | `insert` | `upsert` | `replace` |
+| Path State | `insert` | `upsert` | `replace` |
 | --- | --- | --- | --- |
-| Field MISSING, parent tồn tại | Tạo mới | Tạo mới | Lỗi |
-| Field hiện có với null | Lỗi exists | Thay null | Thay null |
-| Field hiện có string/int/object | Lỗi exists | Thay value | Thay value |
-| Parent không tồn tại | Lỗi, trừ khi `createPath` phù hợp | Lỗi, trừ khi `createPath` phù hợp | Lỗi |
-| Parent sai kiểu | Lỗi mismatch | Lỗi mismatch | Lỗi mismatch |
+| Field MISSING, parent exists | Creates | Creates | Fails |
+| Field exists as null | Fails exists | Replaces null | Replaces null |
+| Field exists as string/int/object | Fails exists | Replaces value | Replaces value |
+| Parent missing | Fails unless `createPath` applies | Fails unless `createPath` applies | Fails |
+| Parent wrong type | Fails mismatch | Fails mismatch | Fails mismatch |
 
-**Không** bắt `PathExists` rồi tự chuyển sang `upsert` trong mọi tình huống. Nếu business yêu cầu chỉ tạo một lần (verification token, một field liên kết), overwrite có thể là lỗi bảo mật hoặc dữ liệu.
+**Never** catch `PathExists` and blindly switch to `upsert` everywhere. When business rules require create-once (verification tokens, immutable links), overwriting is a security or data bug.
 
-### 10.2. `arrayAddUnique` có thể trả `PathExists`
+### 10.2. `arrayAddUnique` Can Return `PathExists`
 
 ```java
 customers.mutateIn(
@@ -499,15 +499,15 @@ customers.mutateIn(
 );
 ```
 
-`"member"` đã nằm trong `tags`, nên có thể nhận `PathExists` theo semantics add-unique. Đây là **duplicate value**, không có nghĩa một JSON object field `tags.member` đã tồn tại.
+`"member"` is already inside `tags`, returning `PathExists` under add-unique semantics. That indicates a **duplicate value**, not that a JSON object field `tags.member` exists.
 
-`arrayAddUnique` không phải unique constraint theo một property của object. Với các mảng JSON objects, floats/arrays và yêu cầu giữ thứ tự, API này còn có giới hạn cần kiểm tra; không dùng để enforce unique `order_id` trong array objects.
+`arrayAddUnique` is not a unique constraint on an object property. It also has limits on arrays containing JSON objects, floats/arrays, and ordering; never use it to enforce unique `order_id`s in an array of objects.
 
-## 11. `PathMismatch`: cây JSON không phù hợp với đường dẫn
+## 11. `PathMismatch`: The JSON Tree Does Not Match the Path
 
-`PathMismatch` không phải vì string path chứa dấu chấm sai cách; đó là tình huống **path yêu cầu một kiểu container nhưng JSON thực có kiểu khác**, hoặc operation đòi number/array mà field không tương thích.
+`PathMismatch` does not mean a path string had bad dots; it means **the path expects one container type while stored JSON holds another**, or the operation requires a number/array incompatible with the field.
 
-### 11.1. Object bị dùng như array
+### 11.1. Object Treated as Array
 
 Fixture:
 
@@ -515,7 +515,7 @@ Fixture:
 {"profile":{"display_name":"Lan"}}
 ```
 
-Lệnh:
+Command:
 
 ```java
 customers.mutateIn(
@@ -527,9 +527,9 @@ customers.mutateIn(
 );
 ```
 
-sai vì `profile` là object, không phải array. `createPath()` không sửa được **parent đã tồn tại nhưng sai type**.
+fails because `profile` is an object, not an array. `createPath()` cannot fix **an existing parent of the wrong type**.
 
-### 11.2. Array bị dùng như object
+### 11.2. Array Treated as Object
 
 Fixture:
 
@@ -537,11 +537,11 @@ Fixture:
 {"tags":["member","online"]}
 ```
 
-Path `tags.member` muốn truy cập field `member` trong một object, nhưng `tags` là array. Đây là mismatch (tài liệu Couchbase dùng tình huống tương tự để giải thích `PathMismatch`).
+Path `tags.member` tries to access field `member` inside an object, yet `tags` is an array. This is a mismatch (Couchbase docs use a similar example for `PathMismatch`).
 
-Để đọc phần tử của array, dùng bracket index: `tags[0]`. Để kiểm tra membership, có thể dùng `arrayAddUnique` theo semantics hoặc SQL++ `ANY` khi truy vấn theo giá trị; đừng viết path kiểu `tags.member`.
+To read an array element, use bracket indexing: `tags[0]`. To check membership, use `arrayAddUnique` within its limits or SQL++ `ANY` for value queries; never write `tags.member`.
 
-### 11.3. Scalar bị dùng như object
+### 11.3. Scalar Treated as Object
 
 Fixture:
 
@@ -549,9 +549,9 @@ Fixture:
 {"profile":{"contact":"123"}}
 ```
 
-`replace("profile.contact.phone","456")` không thể đi sâu vào một string như object. Điều cần sửa là **schema representation** hoặc path, không phải thêm retry.
+`replace("profile.contact.phone","456")` cannot traverse into a string as an object. Fix the **schema representation** or path, not by adding retries.
 
-### 11.4. Counter sai kiểu
+### 11.4. Counter Type Mismatch
 
 Fixture:
 
@@ -559,20 +559,20 @@ Fixture:
 {"stats":{"visits":"41"}}
 ```
 
-Lệnh `increment("stats.visits",1)` không được giả định tự parse string `"41"` thành integer. Đó là type conflict; cần tìm producer hoặc migration đưa field về number JSON thực.
+`increment("stats.visits",1)` does not parse string `"41"` into an integer. This is a type conflict requiring producer fixes or migration to an actual JSON number.
 
-### 11.5. JSON null có thể là một kiểu không tương thích với thao tác sâu
+### 11.5. JSON Null Is Incompatible with Deeper Traversal
 
-Nếu `profile.contact = null`, path `profile.contact.phone` đòi `contact` là object, trong khi value hiện tại là null. Không xử lý như parent MISSING để tự động tạo object. Phân biệt bằng raw JSON/readback và chính sách migration.
+If `profile.contact = null`, path `profile.contact.phone` expects `contact` to be an object while its current value is null. Do not treat it like a MISSING parent to auto-create an object. Distinguish via raw JSON readback and a migration policy.
 
-## 12. `PathInvalid`: path sai cú pháp hoặc sai mẫu mà operation yêu cầu
+## 12. `PathInvalid`: Invalid Syntax or Wrong Path Shape for the Operation
 
-`PathInvalidException` thường liên quan **grammar hoặc shape của path đối với operation**, kể cả khi JSON body hoàn toàn hợp lệ.
+`PathInvalidException` relates to **path grammar or shape required by an operation**, even when the JSON body is completely valid.
 
-Ví dụ array insert có path sai:
+Array insert with wrong path shape:
 
 ```java
-// Sai: arrayInsert cần path kết thúc bằng một array index.
+// Wrong: arrayInsert requires the path to end with an array index.
 customers.mutateIn(
     "customer::42",
     List.of(
@@ -582,7 +582,7 @@ customers.mutateIn(
 );
 ```
 
-Dạng hợp lệ khi muốn chèn trước index 1 của một array đang có:
+Valid form inserting before index 1 of an existing array:
 
 ```java
 customers.mutateIn(
@@ -594,59 +594,59 @@ customers.mutateIn(
 );
 ```
 
-Ngược lại, `MutateInSpec.insert("profile.contact.phone", value)` nhắm **object field**, không phải thao tác chèn phần tử array. Nếu cần append/prepend, chọn API array phù hợp.
+Conversely, `MutateInSpec.insert("profile.contact.phone", value)` targets an **object field**, not array element insertion. For append/prepend, pick the corresponding array API.
 
-### 12.1. Index không hợp lệ khác grammar invalid
+### 12.1. Out-of-Bounds Index Differs from Invalid Grammar
 
-Dạng path `tags[999]` có thể đúng **cú pháp**, nhưng index nằm ngoài độ dài array. Lỗi thực tế có thể là path/index not found hoặc một subdoc status tương ứng tùy operation/SDK version. Không quy mọi index ngoài phạm vi thành `PathInvalid`.
+A path like `tags[999]` is **syntactically valid**, yet the index exceeds array length. The actual error is path/index not found or an operation-specific subdoc status depending on SDK version. Do not label every out-of-range index `PathInvalid`.
 
-### 12.2. Giới hạn path và độ sâu
+### 12.2. Path Length and Depth Limits
 
-Tài liệu Sub-document path hiện hành nêu những giới hạn cần quan tâm:
+Current Sub-document path documentation highlights these limits:
 
-- Path dài tối đa khoảng **1.024 ký tự** theo document/protocol được mô tả.
-- Độ sâu path khoảng **32 cấp**.
-- JSON body quá sâu có thể gây `DocumentTooDeepException`.
-- Tên field với ký tự đặc biệt phải dùng đúng cú pháp escape của path và JSON string.
-- Không vượt giới hạn số specs (`16`) cho một request.
+- Maximum path length around **1,024 characters** per documented protocol limits.
+- Path depth around **32 levels**.
+- Overly deep JSON bodies can trigger `DocumentTooDeepException`.
+- Field names with special characters must use valid path and JSON-string escaping.
+- Do not exceed the **16-spec** limit per request.
 
-Cần kiểm tra thông số server/SDK cụ thể khi triển khai, không dùng path lồng rất sâu hoặc chuỗi field được xây tự do từ input untrusted.
+Check exact server/SDK limits in your environment, and avoid deeply nested paths or paths built dynamically from untrusted input.
 
-### 12.3. Path root rỗng là trường hợp đặc biệt
+### 12.3. Empty Root Path Is a Special Case
 
-Trong một số specs, `""` đại diện cho **root body** và không có nghĩa field name trống/missing. Đây là một khả năng của API phục vụ những thao tác riêng, không phải cách chữa `PathNotFound` của một leaf.
+In certain specs, `""` represents the **root body**, not an empty/missing field name. It is an API feature for specific use cases, not a fix for leaf `PathNotFound`.
 
-Đừng ghi `replace("", partialObject)` khi chỉ muốn update một field; điều đó có thể thay cả body và làm mất dữ liệu ngoài phạm vi.
+Never call `replace("", partialObject)` when you only intend to update one field; that replaces the entire body and discards out-of-scope fields.
 
-## 13. Escaping: key chứa dấu chấm, ngoặc hoặc backtick
+## 13. Escaping: Keys Containing Dots, Brackets, or Backticks
 
-Trong JSON:
+In JSON:
 
 ```json
 {
   "settings": {
-    "display.name": "Tên hiển thị",
+    "display.name": "Display Name",
     "theme[old]": true
   }
 }
 ```
 
-Các keys `display.name` và `theme[old]` là **literal object property names**. Path:
+Keys `display.name` and `theme[old]` are **literal object property names**. The path:
 
 ```text
 settings.display.name
 ```
 
-không trỏ vào key literal `display.name`. Dấu chấm bị hiểu là separator giữa hai cấp object.
+does not address literal key `display.name`. The dot is parsed as a separator between two object levels.
 
-Couchbase Sub-document path hỗ trợ quoting component bằng **backtick**, ví dụ:
+Couchbase Sub-document paths support **backtick** quoting for components, e.g.:
 
 ```text
 settings.`display.name`
 settings.`theme[old]`
 ```
 
-Ví dụ Java:
+Java example:
 
 ```java
 String path = "settings.`display.name`";
@@ -659,17 +659,17 @@ LookupInResult r = customers.lookupIn(
 String value = r.contentAs(0, String.class);
 ```
 
-Ký tự backtick trong Java string không cần escape như dấu quote, nhưng nếu field có dấu quote, backslash hay backtick **bên trong key**, phải áp dụng đồng thời JSON-string escaping và path grammar. Trong path grammar, literal backtick còn có cơ chế double-backtick.
+Backticks inside Java string literals need no escaping like quotes, yet if a field name contains quotes, backslashes, or backticks **inside the key**, apply both JSON-string escaping and path grammar rules. In path grammar, literal backticks use double-backtick escaping.
 
-### 13.1. Lỗi do tên field đặc biệt dễ ngụy trang thành missing
+### 13.1. Special-Character Key Errors Masquerade as Missing Paths
 
-Nếu code dùng `settings.display.name` thay vì path có backtick bao quanh key literal `display.name` trong `settings`, server có thể báo `PathNotFound` vì cây JSON không có `settings.display`. Document không thiếu field; **code dùng sai path**.
+If code sends `settings.display.name` instead of backtick-quoting literal key `display.name` inside `settings`, the server reports `PathNotFound` because `settings.display` does not exist. The document is not missing the field; **the code used the wrong path**.
 
-Đừng xem lỗi này là tín hiệu nên tạo `settings.display` bằng `createPath()`; làm như vậy sẽ tạo **field khác** với key literal vốn đã có.
+Never treat that error as a cue to create `settings.display` with `createPath()`; doing so creates **a second field** alongside the existing literal key.
 
-### 13.2. Tránh ghép path từ input của người dùng
+### 13.2. Avoid Building Paths from User Input
 
-Không làm:
+Never do this:
 
 ```java
 String path = "profile." + userFieldName;
@@ -683,41 +683,41 @@ customers.mutateIn(
 );
 ```
 
-Client có thể chọn key sai, vượt quyền, tạo trường lạ hoặc nhắm tới `roles`/`schema_version`. Hãy dùng typed methods và whitelist paths theo domain.
+Clients can pick wrong keys, bypass permissions, inject arbitrary fields, or target `roles`/`schema_version`. Use typed methods and domain-whitelisted paths.
 
-## 14. `DocumentNotJson` và document-level errors
+## 14. `DocumentNotJson` and Document-Level Errors
 
-Sub-document API thao tác trên JSON body. Nếu một key lưu **binary document** hoặc non-JSON content, việc truy cập JSON path có thể nhận `DocumentNotJsonException`.
+The Sub-document API operates on JSON bodies. If a key stores a **binary document** or non-JSON content, path access throws `DocumentNotJsonException`.
 
-Đây không phải `PathNotFound`. Document **có thể tồn tại**, nhưng body không có cấu trúc JSON mà Sub-document engine có thể đọc.
+This is not `PathNotFound`. The document **exists**, yet its body is not JSON parseable by the Sub-document engine.
 
-Tương tự:
+Similarly:
 
-- `DocumentNotFoundException`: outer key không tồn tại.
-- `CollectionNotFoundException` / scope-bucket errors: routing hoặc cấu hình sai.
-- Permission/authentication error: user SDK không có quyền cần thiết.
-- CAS mismatch: version đã đổi giữa lúc đọc và ghi.
-- Timeout: có thể là lỗi hạ tầng hoặc outcome chưa xác định.
-- Durability error: cấu hình/replica không đáp ứng yêu cầu ghi.
+- `DocumentNotFoundException`: outer key does not exist.
+- `CollectionNotFoundException` / scope-bucket errors: wrong routing or configuration.
+- Permission/authentication error: SDK user lacks required permissions.
+- CAS mismatch: version changed between read and write.
+- Timeout: infrastructure failure or unknown outcome.
+- Durability error: cluster/replicas cannot satisfy write durability.
 
-Không gọi `createPath()` để xử lý một binary document, và không “tạo mới” nếu key không có do service trỏ nhầm collection.
+Never call `createPath()` to handle a binary document, and never "recreate" a missing key when the service was routed to the wrong collection.
 
-### 14.1. Kiểm tra keyspace trước khi sửa dữ liệu
+### 14.1. Verify Keyspace Before Modifying Data
 
-Nếu `findById` từ repository trả một entity nhưng SDK `lookupIn` báo document missing, cần kiểm tra:
+If repository `findById` returns an entity yet SDK `lookupIn` reports document missing, verify:
 
-1. Bucket có giống nhau không?
-2. Scope và collection có giống nhau không?
-3. Key generator của entity có prefix/tenant ID không?
-4. Môi trường dev/staging/prod có đang bị lẫn không?
-5. Tài khoản SDK có quyền truy cập collection không?
-6. TTL có khiến document hết hạn giữa các lượt đọc không?
+1. Are the buckets identical?
+2. Are the scope and collection identical?
+3. Does the entity key generator prepend a prefix or tenant ID?
+4. Are dev/staging/prod environments mixed?
+5. Does the SDK account have permissions on the collection?
+6. Did TTL expire the document between reads?
 
-Trước khi retry hoặc tự tạo document, xác minh routing contract.
+Confirm the routing contract before retrying or creating documents.
 
-## 15. Lỗi mã hóa/giải mã khác với JSON path mismatch trên server
+## 15. Client Encoding/Decoding Errors vs. Server JSON Path Mismatches
 
-Giả sử `profile.display_name` là string hợp lệ:
+Suppose `profile.display_name` is a valid string:
 
 ```java
 LookupInResult r = customers.lookupIn(
@@ -730,34 +730,34 @@ LookupInResult r = customers.lookupIn(
 String name = r.contentAs(0, String.class);
 ```
 
-Lệnh đọc bằng một Java target type không tương thích:
+Reading with an incompatible Java target type:
 
 ```java
-// Không phù hợp: JSON là string, không phải JSON object.
+// Invalid: JSON is a string, not a JSON object.
 var asObject = r.contentAsObject(0);
 ```
 
-có thể gây lỗi decoding/mapping ở client, không nhất thiết là `PathMismatchException` từ server. Server đã tìm thấy path và có thể đã trả raw JSON string thành công, nhưng application yêu cầu chuyển sang loại Java sai.
+causes a client-side decoding/mapping failure, not necessarily a server `PathMismatchException`. The server found the path and returned the raw JSON string, yet the application asked to decode it into the wrong Java type.
 
-### 15.1. Ba mức cần phân biệt
+### 15.1. Three Layers to Distinguish
 
-| Mức | Ví dụ | Đối tượng cần sửa |
+| Layer | Example | What to Fix |
 | --- | --- | --- |
-| Server path traversal | `profile.contact.phone` khi `contact` là string | Schema/path. |
-| Server operation/value validation | `arrayAppend` trên object; counter trên string | Operation/type contract. |
-| Client decoding/mapping | `contentAsObject` trên JSON string | Target Java type/serializer. |
+| Server path traversal | `profile.contact.phone` when `contact` is a string | Schema / path. |
+| Server operation/value validation | `arrayAppend` on object; counter on string | Operation / type contract. |
+| Client decoding/mapping | `contentAsObject` on JSON string | Target Java type / serializer. |
 
-Spring Data converter cũng có thể thất bại khi entity field type không khớp JSON thực; lỗi đó thuộc **mapping pipeline**, dù nguyên nhân gốc có thể là một raw SDK mutation dùng sai path/type.
+Spring Data converters can also fail when entity field types disagree with stored JSON; that failure belongs to **the mapping pipeline**, even if the root cause was a raw SDK mutation writing the wrong path or type.
 
-### 15.2. Không dùng kiểu Java như phép thử path tồn tại
+### 15.2. Do Not Use Java Types to Test Path Existence
 
-`contentAs(0,String.class)` thất bại **không chứng minh** field missing. Đầu tiên xem lỗi là `PathNotFound`, `PathMismatch` hay decoding error, sau đó đọc raw JSON bằng SDK `contentAsBytes`/`contentAsObject` hoặc `get` theo policy để xác minh.
+`contentAs(0,String.class)` failing **does not prove** the field is missing. First check whether the error is `PathNotFound`, `PathMismatch`, or a decoding error, then inspect raw JSON via `contentAsBytes`/`contentAsObject` or `get` per policy.
 
-## 16. `mutateIn` nhiều specs: **một** lỗi có thể hủy cả mutation
+## 16. Multi-Spec `mutateIn`: **One** Error Aborts the Whole Mutation
 
-Couchbase hỗ trợ nhiều `MutateInSpec` trong một request, tối đa **16 specs** theo tài liệu hiện hành. Chúng được áp dụng **nguyên tử trên cùng document**: nếu một spec không hợp lệ, các thay đổi khác không được commit một phần.
+Couchbase supports multiple `MutateInSpec`s per request, up to **16 specs** per current docs. They apply **atomically on the same document**: if any spec is invalid, no other edits commit partially.
 
-Ví dụ cố ý tạo lỗi:
+Example intentionally triggering an error:
 
 ```java
 import com.couchbase.client.java.kv.MutateInSpec;
@@ -775,37 +775,37 @@ customers.mutateIn(
 );
 ```
 
-Trong fixture, `profile.email` **đã có JSON null**, nên `insert` không hợp lệ (path exists). Kết quả mong đợi:
+In our fixture, `profile.email` **already holds JSON null**, so `insert` fails (path exists). Expected outcome:
 
-- `profile.display_name` **không** thành `WouldChange`.
-- `profile.email` vẫn JSON null.
-- `stats.visits` vẫn giữ giá trị ban đầu.
+- `profile.display_name` does **not** become `WouldChange`.
+- `profile.email` stays JSON null.
+- `stats.visits` keeps its original value.
 
-Đây là bằng chứng của **atomic failure**; không chỉ assert có exception, phải **đọc lại raw JSON** để xác minh không có partial commit.
+This demonstrates **atomic failure**; never assert only the exception—**read back raw JSON** to verify no partial commit occurred.
 
-### 16.1. `lookupIn` multi-spec khác `mutateIn` multi-spec
+### 16.1. Multi-Spec `lookupIn` vs. Multi-Spec `mutateIn`
 
-| API | Một spec bị lỗi | Kết quả quan trọng |
+| API | One Spec Fails | Key Result |
 | --- | --- | --- |
-| `lookupIn` nhiều specs | Những lookup specs còn lại có thể có kết quả, cùng snapshot | Xử lý trạng thái **từng** spec. |
-| `mutateIn` nhiều specs | **Không** commit một phần mutation | Nhận top-level failure/error context; đọc lại để xác minh. |
-| Hai `mutateIn` gọi liên tiếp | Request 1 có thể thành công, request 2 lỗi | **Không** có atomicity chung giữa hai requests. |
+| Multi-spec `lookupIn` | Remaining lookup specs still return results from the same snapshot | Handle status **per** spec. |
+| Multi-spec `mutateIn` | **No** partial mutation commits | Receive top-level failure/error context; read back to verify. |
+| Two sequential `mutateIn` calls | Request 1 can succeed while Request 2 fails | **No** joint atomicity across the two requests. |
 
-Đừng hiểu “lookup path thiếu” là transaction read rollback; lookup không thay đổi dữ liệu. Cũng đừng hiểu “mutation atomic” là đảm bảo một workflow trải nhiều document keys.
+Never interpret "lookup missing path" as a transactional read rollback; lookups do not mutate data. Likewise, never assume "atomic mutation" spans workflows across multiple document keys.
 
-## 17. Khi `mutateIn` báo `MultiMutationException`
+## 17. When `mutateIn` Throws `MultiMutationException`
 
-Tài liệu Java SDK mô tả trường hợp một subdoc mutation spec thất bại có thể được báo qua lỗi **top-level** như `MultiMutationException`, thay vì chỉ một `PathNotFoundException`/`PathExistsException` đơn giản.
+Java SDK documentation describes how a failing subdoc mutation spec may be reported via a **top-level** error such as `MultiMutationException`, rather than only a bare `PathNotFoundException` or `PathExistsException`.
 
-Điều đó có nghĩa:
+Implications:
 
-- Không nên chỉ bắt riêng `PathExistsException` trong một multi-spec request rồi giả định đã bao phủ mọi tình huống.
-- Cần xem SDK version, cause và `ErrorContext` để xác định loại failure.
-- Biết **index spec đầu tiên thất bại** hữu ích khi debug, nhưng API expose chi tiết này có thể khác giữa SDK 2.x và 3.x.
-- **Không dựa** vào Java SDK 2.x `firstFailureIndex()` mà không xác minh nó tồn tại trong dependency 3.x của dự án.
-- Với lỗi validation/path được server xác nhận, không cần retry; với CAS conflict hoặc ambiguous timeout, cách xử lý khác hoàn toàn.
+- Never catch only `PathExistsException` on a multi-spec request assuming every case is covered.
+- Inspect SDK version, cause, and `ErrorContext` to classify the failure.
+- Knowing **the index of the first failing spec** helps debugging, yet APIs exposing that detail can differ between SDK 2.x and 3.x.
+- **Do not rely** on Java SDK 2.x's `firstFailureIndex()` without verifying it exists in your 3.x dependency.
+- Server-confirmed path/validation errors should not be retried; CAS conflicts and ambiguous timeouts follow totally different strategies.
 
-### 17.1. Đánh số specs tường minh
+### 17.1. Numbering Specs Explicitly
 
 ```java
 List<MutateInSpec> specs = List.of(
@@ -820,30 +820,30 @@ List<MutateInSpec> specs = List.of(
 customers.mutateIn("customer::42", specs);
 ```
 
-Ghi log tên nghiệp vụ/whitelisted path theo spec index (không log dữ liệu nhạy cảm). Khi nhận error context, đối chiếu index với danh sách, không đoán vì thứ tự specs có thể thay đổi sau refactor.
+Log business names/whitelisted paths by spec index (without logging sensitive values). When inspecting an error context, match the index against the list rather than guessing, since spec order can shift after refactoring.
 
-### 17.2. Không parse thông điệp exception để điều khiển nghiệp vụ
+### 17.2. Never Parse Exception Messages to Drive Business Logic
 
 ```java
-// Anti-pattern, không dùng:
+// Anti-pattern, do not use:
 if (ex.getMessage().contains("path not found")) {
-    // tự tạo field rồi retry
+    // create the field and retry
 }
 ```
 
-Message, error context details và status strings có thể thay đổi giữa SDK/server. Phân loại theo **exception type/status được công bố** và mapping rõ trong adapter. Với lỗi chưa biết, fail closed và ghi telemetry, không tự ghi đè document.
+Messages, error-context formatting, and status strings can change across SDK/server versions. Classify using **documented exception types/statuses** and explicit adapter mappings. For unknown errors, fail closed and emit telemetry instead of overwriting documents.
 
-## 18. CAS khi kiểm tra path trước rồi mới ghi
+## 18. CAS When Checking Path Presence Before Writing
 
-Một luồng tưởng hợp lý:
+A seemingly reasonable flow:
 
-1. `lookupIn` xem `profile.contact.mobile` có tồn tại.
-2. Nếu thiếu, `insert` field.
-3. Nếu có, `replace` field.
+1. `lookupIn` checks whether `profile.contact.mobile` exists.
+2. If absent, `insert` the field.
+3. If present, `replace` the field.
 
-Nhưng giữa bước 1 và 2, một writer khác có thể tạo field; giữa bước 1 và 3, một writer khác có thể xóa field. Kết quả là `PathExists`/`PathNotFound` hoặc application overwrite sai.
+Yet between steps 1 and 2, another writer can create the field; between steps 1 and 3, another writer can delete it. The result is `PathExists`/`PathNotFound` or an unintended application overwrite.
 
-CAS bảo vệ snapshot:
+CAS protects the snapshot:
 
 ```java
 import com.couchbase.client.java.kv.MutateInOptions;
@@ -872,93 +872,93 @@ customers.mutateIn(
 );
 ```
 
-Nếu document thay đổi giữa lookup và mutate, server có thể trả `CasMismatchException`. Không đổi CAS một cách mù quáng; phải **đọc lại** và quyết định nghiệp vụ có còn cho phép operation không.
+If the document changes between lookup and mutate, the server returns `CasMismatchException`. Never swap CAS blindly; **re-read** and determine whether business rules still permit the operation.
 
-### 18.1. CAS thuộc toàn document
+### 18.1. CAS Belongs to the Entire Document
 
-Writer khác chỉ tăng `stats.visits` cũng có thể đổi CAS, làm request update mobile bị conflict dù field contact chưa thay. Đây là trade-off của optimistic locking trên document.
+Another writer merely incrementing `stats.views` changes CAS, causing a mobile update to conflict even though contact fields never changed. That is the trade-off of document-level optimistic locking.
 
-Khi chỉ muốn thêm field nếu chưa có, một `insert` duy nhất vốn đã kiểm tra path exists **tại thời điểm server thực hiện**. Không luôn cần lookup + CAS cho một invariant chỉ là “không ghi đè field tồn tại”. CAS đặc biệt hữu ích khi điều kiện liên quan nhiều fields hoặc một snapshot đã được đọc để đánh giá nghiệp vụ.
+When you simply want to add a field if absent, a single `insert` already checks path existence **atomically on the server at execution time**. You do not always need lookup + CAS when the sole invariant is "do not overwrite an existing field." CAS shines when conditions span multiple fields or depend on a read snapshot.
 
-### 18.2. Không giải thích CAS mismatch thành path not found
+### 18.2. Do Not Misdiagnose CAS Mismatch as Path Not Found
 
-CAS mismatch có thể xảy ra khi JSON path vẫn hợp lệ và chưa bị sửa. Đây là **version conflict**, không phải lỗi path hay network. Retry phải re-read và re-validate; không tự thêm `createPath()` để tránh conflict.
+CAS mismatch happens even when JSON paths are valid and untouched. It is a **version conflict**, not a path or network error. Retries must re-read and re-validate; never add `createPath()` to work around conflicts.
 
-## 19. Retry policy: lỗi xác định khác ambiguous timeout
+## 19. Retry Policy: Deterministic Errors vs. Ambiguous Timeouts
 
-| Loại lỗi | Retry giống hệt request? | Chính sách |
+| Error Type | Retry Identical Request? | Policy |
 | --- | --- | --- |
-| PathNotFound required field | **Không** | Sửa schema/migration hoặc báo contract violation. |
-| PathExists do insert trùng | **Không** tự động | Nếu idempotent workflow, kiểm tra value/operation ID. |
-| PathMismatch | **Không** | Sửa type/schema hoặc developer path. |
-| PathInvalid | **Không** | Sửa path/operation logic. |
-| DocumentNotJson | **Không** | Xác minh storage model và writer. |
-| DocumentNotFound | Tùy nghiệp vụ | Có thể key sai, TTL hết hoặc document chưa tạo; không tự upsert. |
-| CAS mismatch | Có thể, **sau readback** | Re-evaluate business rule, bounded retry. |
-| Ambiguous timeout | Không retry mù | Đối chiếu state/operation ID; xử lý idempotency. |
-| Durability unavailable | Không silently downgrade | Xem bucket topology/SLA. |
-| Serializer/decoder failure | Không | Sửa target type/representation. |
+| PathNotFound on required field | **No** | Fix schema/migration or report contract violation. |
+| PathExists on duplicate insert | **Not** automatically | If idempotent workflow, verify value/operation ID. |
+| PathMismatch | **No** | Fix type/schema or path in code. |
+| PathInvalid | **No** | Fix path/operation logic. |
+| DocumentNotJson | **No** | Verify storage model and producer. |
+| DocumentNotFound | Domain-dependent | Could be wrong key, expired TTL, or uncreated doc; never blindly upsert. |
+| CAS mismatch | Allowed **after readback** | Re-evaluate business rules; bounded retry. |
+| Ambiguous timeout | Never retry blindly | Reconcile state/operation ID; handle idempotency. |
+| Durability unavailable | Never silently downgrade | Check bucket topology/SLA. |
+| Serializer/decoder failure | **No** | Fix target type/representation. |
 
-`increment` và `arrayAppend` **không idempotent** khi gửi lại thành công hai lần. Một timeout có thể đến sau khi server commit mutation nhưng response bị mất; retry giống hệt request có thể tăng counter hai lần hoặc tạo duplicate event.
+`increment` and `arrayAppend` are **not idempotent** when successfully sent twice. A timeout can occur after the server committed the mutation and lost the response; blindly retrying the identical request can increment twice or create duplicate events.
 
-### 19.1. Đừng coi mọi PathExists là retry an toàn
+### 19.1. Do Not Treat Every PathExists as a Safe Retry
 
-Nếu một command `createPhoneNumber` được gửi lại và `insert` báo path exists, bạn chỉ có thể coi là “đã hoàn tất” khi **giá trị/operation ID thực tế** chứng minh đây là cùng command. Nếu path tồn tại với số điện thoại khác do actor khác ghi, đó là conflict cần xử lý.
+If a `createPhoneNumber` command is resent and `insert` throws path-exists, you can treat it as "already completed" only when **the stored value or operation ID** proves it came from that exact command. If the path holds a different phone number written by another actor, it is a conflict needing resolution.
 
-## 20. Array paths: lỗi thường xảy ra ở cuối đường dẫn
+## 20. Array Paths: Errors Often Happen at the End of the Path
 
-Giả sử:
+Suppose:
 
 ```json
 {"tags":["member","online"]}
 ```
 
-Các API khác nhau:
+Different APIs:
 
 ```java
-// Sửa phần tử đã có:
+// Replace an existing element:
 MutateInSpec.replace("tags[0]", "vip");
 
-// Xóa phần tử theo vị trí:
+// Remove an element by position:
 MutateInSpec.remove("tags[1]");
 
-// Append vào array:
+// Append to the array:
 MutateInSpec.arrayAppend(
     "tags", List.of("featured"));
 
-// Chèn trước phần tử tại index 1:
+// Insert before the element at index 1:
 MutateInSpec.arrayInsert(
     "tags[1]", List.of("preferred"));
 ```
 
-Lỗi điển hình:
+Typical errors:
 
-- `arrayAppend("tags[0]", ...)`: path trỏ phần tử string, không phải array.
-- `arrayInsert("tags", ...)`: path không kết thúc bằng array index.
-- `replace("tags[99]", ...)`: index không tồn tại.
-- `replace("tags[0].name", ...)`: phần tử là string, không phải object.
-- `remove("tags[0]")`: hợp lệ nhưng làm phần tử sau **dịch index**.
-- `arrayAddUnique` trên array có JSON objects/floats/arrays: kiểu không hỗ trợ theo SDK semantics, không phải unique constraint tùy biến.
+- `arrayAppend("tags[0]", ...)`: path points to a string element, not an array.
+- `arrayInsert("tags", ...)`: path does not end with an array index.
+- `replace("tags[99]", ...)`: index does not exist.
+- `replace("tags[0].name", ...)`: element is a string, not an object.
+- `remove("tags[0]")`: valid, yet **shifts indexes** of remaining elements.
+- `arrayAddUnique` on arrays containing JSON objects/floats/arrays: unsupported types per SDK semantics, not a custom unique constraint.
 
-### 20.1. Array index không phải định danh nghiệp vụ
+### 20.1. Array Indexes Are Not Business Identifiers
 
-Nếu `orders[1].status` hiện là đơn hàng `order::2`, client khác prepend order vào array thì `orders[1]` sẽ trỏ phần tử khác. Một `replace` vẫn có thể thành công trên **nhầm phần tử**, không cần trả PathNotFound hay PathMismatch.
+If `orders[1].status` currently belongs to `order::2` and another client prepends an order, `orders[1]` points to a different order. A `replace` can succeed **on the wrong element** without throwing `PathNotFound` or `PathMismatch`.
 
-Khi sửa theo `order_id`:
+When updating by `order_id`:
 
-1. Đọc array cùng CAS.
-2. Tìm index theo ID nghiệp vụ.
-3. Gửi conditional mutate với CAS.
-4. Nếu conflict, đọc và xác định index lại.
-5. Hoặc thiết kế keyed object/document-per-item nếu pattern này phổ biến.
+1. Read the array alongside CAS.
+2. Locate the index by business ID.
+3. Send a conditional mutate with CAS.
+4. On conflict, re-read and re-resolve the index.
+5. Or switch to a keyed-object / document-per-item model if this pattern is common.
 
-**Không phải mọi lỗi logic đều tạo exception từ SDK.** Đây là lý do contract test cần kiểm tra đúng identity, không chỉ success status.
+**Not every logic bug throws an SDK exception.** That is why contract tests must check item identity, not just request success.
 
-## 21. Numeric path: lỗi kiểu và phạm vi của counter
+## 21. Numeric Paths: Counter Type and Range Errors
 
-Sub-document `increment`/`decrement` thao tác trên numeric field **kiểu số nguyên phù hợp**, khác việc Java lấy string rồi parse. Tài liệu Couchbase Java SDK hiện hành giới hạn subdoc counter trong miền signed 64-bit và báo lỗi khi overflow/underflow.
+Sub-document `increment`/`decrement` operate on **integer-compatible** numeric fields, unlike Java reading a string and parsing it. Current Couchbase Java SDK docs bound subdoc counters to signed 64-bit integers and fail on overflow/underflow.
 
-Ví dụ JSON hợp lệ:
+Valid JSON:
 
 ```json
 {"stats":{"visits":41}}
@@ -974,30 +974,30 @@ customers.mutateIn(
 );
 ```
 
-JSON sai kiểu:
+Wrong-type JSON:
 
 ```json
 {"stats":{"visits":"41"}}
 ```
 
-`increment("stats.visits",1)` không được giả định tự parse string. Có thể gặp mismatch hoặc numeric error tùy SDK/server; đây là một **lỗi schema**, không phải transient error.
+`increment("stats.visits",1)` does not parse strings. It raises a mismatch or numeric error depending on SDK/server; this is a **schema bug**, not a transient failure.
 
-### 21.1. Counter thiếu path khác counter có parent thiếu
+### 21.1. Missing Counter Path vs. Missing Parent
 
-Theo Java SDK Sub-document counter semantics, một numeric field đích MISSING có thể được tạo với giá trị delta. Nếu parent `stats` không có, cần xét `createPath()` theo API hỗ trợ và schema contract.
+Per Java SDK Sub-document counter semantics, a MISSING numeric leaf field is created with value `delta`. If parent `stats` is absent, consider `createPath()` per API support and schema contract.
 
-Nếu document V2 bắt buộc có `stats.visits`, sự “tự tạo field” có thể che lỗi dữ liệu; nên test và báo metric khi required counter bất ngờ thiếu.
+If V2 documents require `stats.visits`, silent field creation can mask corrupted records; add tests and emit metrics whenever a required counter is unexpectedly missing.
 
-### 21.2. Overflow và invalid values
+### 21.2. Overflow and Invalid Values
 
-- Counter trên string/object/null không được xem là integer hợp lệ.
-- Giá trị number quá lớn hoặc delta không hợp lệ có thể gây nhóm lỗi number/delta.
-- Không dùng generic `catch(PathMismatch)` rồi ép value sang 0.
-- Với tiền tệ/stock có giới hạn không âm, cần domain validation + CAS/transaction; một `decrement` không tự enforce lower bound nghiệp vụ.
+- Counters on strings, objects, or null are never valid integers.
+- Out-of-range numbers or invalid deltas trigger number/delta errors.
+- Never catch `PathMismatch` generically and force-reset the value to 0.
+- For money/stock with non-negative floors, enforce domain validation + CAS/transactions; `decrement` never enforces business lower bounds automatically.
 
-## 22. Phân biệt lỗi path với SQL++ `MISSING`/`NULL`
+## 22. Separating Path Errors from SQL++ `MISSING`/`NULL`
 
-SQL++ có các predicate dành cho trường thiếu và null:
+SQL++ has explicit predicates for absent vs. null fields:
 
 ```sql
 SELECT META(c).id AS customerId
@@ -1011,13 +1011,13 @@ FROM `shop`.`app`.`customers` AS c
 WHERE c.profile.email IS NULL;
 ```
 
-Truy vấn đầu tìm tài liệu **không có** path email. Truy vấn sau tìm tài liệu có JSON null. Java `Optional.empty()` hoặc một getter trả null **không** đủ chứng minh record thuộc nhóm nào.
+The first query finds documents **without** an email path. The second finds documents holding JSON null. Java `Optional.empty()` or a getter returning null is **not** enough to tell which group a record belongs to.
 
-### 22.1. Cần index và query consistency phù hợp
+### 22.1. Appropriate Indexes and Query Consistency
 
-`lookupIn` theo ID dùng KV service; SQL++ trên collection qua Query service có thể dùng GSI và yêu cầu index phù hợp. Nếu vừa `mutateIn` tạo/xóa field, query ngay sau đó có thể chưa thấy mutation khi scan consistency chưa yêu cầu read-after-write.
+`lookupIn` by ID uses the KV service; SQL++ over a collection via the Query service may rely on GSI and require matching indexes. Right after `mutateIn` adds or deletes a field, an immediate query may not see the change unless scan consistency demands read-after-write.
 
-Ví dụ index phục vụ email reporting:
+Illustrative index for email reporting:
 
 ```sql
 CREATE INDEX ix_customers_email
@@ -1026,15 +1026,15 @@ ON `shop`.`app`.`customers`(
 );
 ```
 
-Thiết kế index cần xét leading key MISSING, predicate, số lượng rows, `EXPLAIN` và khả năng index coverage. Một query không thấy record **không chứng minh** mutation bị PathNotFound; hãy kiểm tra raw JSON theo key bằng KV trước, sau đó xem consistency/index plan.
+Index design must consider `MISSING` leading keys, predicates, row counts, `EXPLAIN`, and index coverage. A query missing a record **does not prove** the mutation threw `PathNotFound`; check raw JSON by key via KV first, then inspect consistency and index plans.
 
-### 22.2. Error taxonomy khác SQL++ syntax
+### 22.2. Error Taxonomy Differs from SQL++ Syntax
 
-Một query SQL++ bị syntax error không phải `PathInvalidException` của KV Sub-document. SQL++ có parser, path expression, query planner và lỗi riêng. Đừng gộp mọi lỗi có từ “path” hoặc “field” thành cùng một error code.
+A SQL++ syntax error is not KV Sub-document's `PathInvalidException`. SQL++ has its own parser, path expressions, query planner, and errors. Never lump every error mentioning "path" or "field" under one error code.
 
-## 23. Spring Data `@Field` và raw JSON path: nguồn lỗi rất phổ biến
+## 23. Spring Data `@Field` vs. Raw JSON Paths: A Common Source of Bugs
 
-Entity Java:
+Java entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -1053,14 +1053,14 @@ public class CustomerDocument {
     @Version
     private Long version;
 
-    // Constructor/getters/setters thuộc ứng dụng.
+    // Application constructors/getters/setters.
 }
 
 public class Profile {
     @Field("display_name")
     private String displayName;
 
-    // Getters/setters thuộc ứng dụng.
+    // Application getters/setters.
 }
 ```
 
@@ -1074,18 +1074,18 @@ Storage JSON:
 }
 ```
 
-Với raw SDK, path đúng là:
+With the raw SDK, the right path is:
 
 ```java
 MutateInSpec.replace(
     "profile.display_name", "Lan Nguyen");
 ```
 
-Nếu bạn gửi `profile.displayName`, `replace` có thể báo PathNotFound vì JSON không có field đó. Nếu dùng `upsert`, bạn có nguy cơ tạo **field thứ hai sai tên**, khiến entity reader vẫn đọc giá trị cũ.
+If you send `profile.displayName`, `replace` fails with `PathNotFound` because JSON has no such field. If you use `upsert`, you risk creating **a second misnamed field**, leaving entity readers reading the stale value.
 
-### 23.1. Property path của Template không giống raw JSON path
+### 23.1. Template Property Paths Are Not Raw JSON Paths
 
-Trong các phiên bản Spring Data Couchbase hỗ trợ `mutateInById` (từ dòng API 5.1 theo Javadoc), API Template nhận entity type/property paths:
+In Spring Data Couchbase versions supporting `mutateInById` (from 5.1 onward per Javadoc), Template takes entity types and property paths:
 
 ```java
 couchbaseTemplate.mutateInById(CustomerDocument.class)
@@ -1093,29 +1093,29 @@ couchbaseTemplate.mutateInById(CustomerDocument.class)
     .one(patch);
 ```
 
-`patch` là entity có ID và `profile.displayName` đã được validate. Hành vi mapping của nested paths/custom converters phải được kiểm chứng bằng **integration test trên JSON body** với version framework đang dùng.
+`patch` is an entity carrying an ID and validated `profile.displayName`. Mapping behavior for nested paths and custom converters must be verified via **integration tests against the JSON body** on your framework version.
 
-Raw SDK không tự áp dụng `@Field` hoặc `CouchbaseCustomConversions`, còn Template không nhất thiết expose toàn bộ array/counter/lookup SDK APIs. Không tự suy có `couchbaseTemplate.lookupInById(...)` khi Javadoc không có.
+Raw SDK calls do not apply `@Field` or `CouchbaseCustomConversions`, and Template does not expose every array/counter/lookup SDK API. Never assume `couchbaseTemplate.lookupInById(...)` exists if absent from Javadoc.
 
-### 23.2. Custom converter có thể đổi cả cấu trúc field
+### 23.2. Custom Converters Can Change Field Structure Completely
 
-Nếu Java `Money` được converter lưu thành string `"1999|USD"` thay vì object `{"amount_minor":1999,"currency":"USD"}`, path `price.amount_minor` **không hợp lệ trong raw JSON thực**. Một `replace` có thể gặp PathMismatch hoặc PathNotFound tùy shape.
+If a converter serializes Java `Money` as string `"1999|USD"` instead of `{"amount_minor":1999,"currency":"USD"}`, path `price.amount_minor` **does not exist in stored raw JSON**. A `replace` hits `PathMismatch` or `PathNotFound` depending on shape.
 
-Khi DTO/domain JSON representation thay đổi, phải cập nhật:
+Whenever DTO/domain JSON representation changes, update:
 
 - Repository mapping.
-- Template property-path behavior.
-- SDK raw JSON paths và serializers.
-- SQL++ queries/indexes.
-- Tests cho V1/V2 documents.
+- Template property-path usage.
+- Raw SDK JSON paths and serializers.
+- SQL++ queries and indexes.
+- Tests for both V1 and V2 documents.
 
-Không sửa bằng `createPath()` khi giá trị parent là một scalar đã encode theo converter.
+Never try to patch with `createPath()` when the parent value is a converter-encoded scalar.
 
-## 24. `@Version`, CAS và lỗi đường dẫn trong cùng workflow
+## 24. `@Version`, CAS, and Path Errors in the Same Workflow
 
-Spring Data entity có `@Version` có thể liên kết với CAS để phát hiện update stale. Raw SDK `mutateIn` không tự đọc `@Version` trên Java object: phải truyền `MutateInOptions.cas(expectedCas)` nếu logic cần điều kiện theo snapshot.
+Spring Data entities with `@Version` tie into CAS to detect stale updates. Raw SDK `mutateIn` does not read `@Version` from Java objects automatically: pass `MutateInOptions.cas(expectedCas)` whenever logic depends on a snapshot.
 
-Với Template, tài liệu mô tả `withCasProvided()` để gửi CAS từ field `@Version`:
+With Template, documentation describes `withCasProvided()` to send CAS from `@Version`:
 
 ```java
 couchbaseTemplate.mutateInById(CustomerDocument.class)
@@ -1124,25 +1124,25 @@ couchbaseTemplate.mutateInById(CustomerDocument.class)
     .one(patch);
 ```
 
-Mặc định Template mutation có thể không gửi CAS, tùy API contract. Nếu cần bảo vệ yêu cầu “field required vẫn tồn tại và document chưa đổi”, hãy chọn CAS rõ ràng.
+By default, Template mutations may omit CAS depending on the API contract. When you must enforce "required field still exists and document did not change," supply CAS explicitly.
 
-### 24.1. Đừng quy CAS conflict thành schema error
+### 24.1. Never Misclassify a CAS Conflict as a Schema Error
 
-Ví dụ A đã đọc document có `profile.contact.phone`, B xóa field rồi A gửi `replace` với CAS cũ. Error đầu tiên có thể là CAS mismatch hoặc path error tùy request/server semantics; ứng dụng phải đọc lại state khi conflict, không suy chắc phone luôn missing chỉ từ một loại exception.
+Suppose A reads a document containing `profile.contact.phone`, B deletes the field, and A submits `replace` with the old CAS. The first error may be a CAS mismatch or a path error depending on request/server semantics; on conflict, re-read state instead of assuming `phone` was always missing from one exception type.
 
-Tuy nhiên, **sau khi CAS mismatch rõ ràng**, không nên gửi lại blind `upsert` vì có thể phá ý định người dùng B đã xóa phone.
+However, **after a clear CAS mismatch**, never immediately issue a blind `upsert`, which could undo Writer B's intentional deletion.
 
-## 25. Async `CompletableFuture` và reactive `Mono`: lỗi thường xuất hiện ở signal
+## 25. Async `CompletableFuture` and Reactive `Mono`: Errors Surface in Signals
 
-Java SDK cung cấp các biến thể:
+The Java SDK provides these variants:
 
 - Blocking `customers.lookupIn(...)` / `customers.mutateIn(...)`.
-- Async `customers.async().lookupIn(...)` / `mutateIn(...)` trả `CompletableFuture`.
-- Reactive `customers.reactive().lookupIn(...)` / `mutateIn(...)` trả Reactor `Mono`.
+- Async `customers.async().lookupIn(...)` / `mutateIn(...)` returning `CompletableFuture`.
+- Reactive `customers.reactive().lookupIn(...)` / `mutateIn(...)` returning Reactor `Mono`.
 
-Semantics path errors không thay đổi, nhưng **vị trí/lớp bọc exception** có thể khác.
+Path error semantics stay identical, while **where and how exceptions are wrapped** differs.
 
-### 25.1. Async lookup
+### 25.1. Async Lookup
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -1162,9 +1162,9 @@ CompletableFuture<String> nameFuture =
     );
 ```
 
-Nếu `contentAs(0,...)` ném decoding/path exception trong callback, future có thể hoàn thành exceptionally. Khi gọi `join()`/`get()`, cần xem `CompletionException`/`ExecutionException` cause, không phân loại dựa trên wrapper đơn thuần.
+If `contentAs(0,...)` throws a decoding or path exception inside the callback, the future completes exceptionally. When calling `join()`/`get()`, unwrap `CompletionException`/`ExecutionException` causes rather than classifying based only on the wrapper.
 
-### 25.2. Reactive lookup
+### 25.2. Reactive Lookup
 
 ```java
 import reactor.core.publisher.Mono;
@@ -1179,9 +1179,9 @@ Mono<String> nameMono = customers.reactive()
     .map(r -> r.contentAs(0, String.class));
 ```
 
-Một path missing/decoding failure có thể được chuyển thành `onError` signal. Không dùng `onErrorResume(ex -> Mono.just(""))` cho mọi lỗi: như vậy DocumentNotFound, permission, timeout và schema violation đều thành empty string “thành công”.
+A missing path or decoding error emits an `onError` signal. Never attach `onErrorResume(ex -> Mono.just(""))` across all errors: that turns `DocumentNotFound`, permission failures, timeouts, and schema violations into "successful" empty strings.
 
-### 25.3. Reactive optional field được phép thiếu
+### 25.3. Reactive Optional Field Allowed to Be Absent
 
 ```java
 Mono<Boolean> mobilePresent =
@@ -1196,9 +1196,9 @@ Mono<Boolean> mobilePresent =
         .map(r -> r.exists(0));
 ```
 
-Nếu document key không tồn tại, publisher vẫn có thể error; `exists(0)==false` chỉ diễn tả path missing trong một document có response hợp lệ. Không biến error của outer key thành `false` khi domain muốn phân biệt “khách hàng không có” và “chưa có mobile”.
+If the document key does not exist, the publisher still errors; `exists(0)==false` only reports a missing path on a valid document response. Never turn an outer-key error into `false` when the domain must distinguish "customer does not exist" from "customer has no mobile yet."
 
-### 25.4. Reactive multi-spec mutation failure
+### 25.4. Reactive Multi-Spec Mutation Failure
 
 ```java
 Mono<?> mutation = customers.reactive()
@@ -1213,11 +1213,11 @@ Mono<?> mutation = customers.reactive()
     );
 ```
 
-Nếu spec insert fail, publisher error thay vì success. Khi test, `StepVerifier` kiểm tra error và **đọc lại raw JSON** để chắc không có partial commit.
+If the `insert` spec fails, the publisher emits an error instead of completing. In tests, verify the error with `StepVerifier` and **re-read raw JSON** to confirm no partial commit occurred.
 
-Không gắn `retry(3)` vô điều kiện vào mutation có `increment`/`arrayAppend`; timeout có thể mơ hồ về việc server đã commit.
+Never attach unconditional `retry(3)` to mutations containing `increment` or `arrayAppend`; timeouts leave commit state ambiguous.
 
-## 26. Data migration: từ field phẳng sang nested field
+## 26. Data Migration: From Flat Fields to Nested Fields
 
 Schema V1:
 
@@ -1243,18 +1243,18 @@ Schema V2:
 }
 ```
 
-Một `upsert("profile.contact.phone", oldPhone).createPath()` có thể tạo nested path V2 nhưng **không tự**:
+A single `upsert("profile.contact.phone", oldPhone).createPath()` creates the V2 nested path yet **does not automatically**:
 
-- Xóa field `phone` V1.
-- Thay `displayName` bằng `profile.display_name`.
-- Kiểm tra giá trị V1 có null/sai kiểu không.
-- Phát hiện V1 và V2 cùng tồn tại nhưng giá trị khác nhau.
-- Đổi `schema_version`.
-- Bảo vệ concurrent writer.
+- Delete the V1 `phone` field.
+- Replace `displayName` with `profile.display_name`.
+- Check whether V1 values are null or wrong-type.
+- Detect when V1 and V2 coexist with conflicting values.
+- Bump `schema_version`.
+- Protect against concurrent writers.
 
-### 26.1. Migration multi-spec có CAS
+### 26.1. CAS-Guarded Multi-Spec Migration
 
-Giả sử đã đọc và validate `oldPhone`, `oldDisplayName`, `expectedCas`; V1 fields và `schema_version` tồn tại, `profile` có thể tạo theo contract:
+Assume `oldPhone`, `oldDisplayName`, and `expectedCas` have been read and validated; V1 fields and `schema_version` exist, and `profile` can be created per contract:
 
 ```java
 customers.mutateIn(
@@ -1275,20 +1275,20 @@ customers.mutateIn(
 );
 ```
 
-**Cảnh báo:** Đây là ví dụ giả định cho V1 hợp lệ; việc tạo nhiều nested paths chung parent trong cùng mutation phải được test trên SDK/server thực tế. Nếu bất kỳ V1 field nào MISSING, `remove` có thể làm **toàn request thất bại**. Nếu parent `profile` là scalar, `createPath` không tự đổi kiểu. Vì vậy trước migration phải phân loại schemas và validate raw documents.
+**Warning:** this example assumes a valid V1 document; creating multiple nested paths sharing a newly created parent in one mutation must be tested on your actual SDK/server. If any V1 field is MISSING, `remove` fails **the whole request**. If `profile` is already a scalar, `createPath` cannot change its type. Always classify fixtures and validate raw documents before migrating.
 
-### 26.2. Phân biệt migration fail với lỗi client retry
+### 26.2. Separate Migration Failures from Client Retry Errors
 
-Khi một document sai schema V1 cần xử lý riêng, **không retry nguyên multi-spec list hàng trăm lần**. Ghi nhận category (missing field, incompatible parent, conflict), đưa vào remediation queue hoặc script migration được kiểm chứng. Trong bài thực hành, chỉ dùng test collection.
+When a malformed V1 document needs manual remediation, **never retry the same multi-spec list hundreds of times**. Record its failure category (missing field, incompatible parent, conflict) and route it to a remediation queue or verified migration script. For exercises, use a test collection only.
 
-## 27. Bảo mật: lỗi path không phải cơ chế authorization
+## 27. Security: Path Errors Are Not an Authorization Mechanism
 
-Sub-document biết JSON path và quyền DB của SDK user, **không tự biết actor có quyền sửa field nào theo nghiệp vụ**.
+Sub-document understands JSON paths and the SDK user's database privileges, **not which fields a business actor is permitted to modify**.
 
-Ví dụ endpoint nguy hiểm:
+Dangerous endpoint example:
 
 ```java
-// Không đưa vào production: path và value từ client.
+// Do not ship to production: path and value from client.
 customers.mutateIn(
     customerId,
     List.of(
@@ -1299,9 +1299,9 @@ customers.mutateIn(
 );
 ```
 
-Một client có thể nhắm `roles`, `schema_version`, `_class`, `balance_minor`, `tenant_id` hoặc field phân quyền. Ngay cả khi path tồn tại hợp lệ và mutation không báo lỗi, kết quả có thể sai nghiêm trọng.
+A client can target `roles`, `schema_version`, `_class`, `balance_minor`, `tenant_id`, or permission fields. Even when the path exists and the mutation succeeds cleanly, the business impact can be severe.
 
-### 27.1. Adapter typed theo intent
+### 27.1. Intent-Typed Adapters
 
 ```java
 public interface CustomerContactPort {
@@ -1315,23 +1315,23 @@ public interface CustomerContactPort {
 }
 ```
 
-Implement bằng paths tường minh và domain validation. Không gửi raw JSON path do controller quyết định.
+Implement with explicit constant paths and domain validation. Never pass raw JSON paths controlled by a controller.
 
-### 27.2. Đừng ghi dữ liệu nhạy cảm vào log
+### 27.2. Never Log Sensitive Data
 
-Khi debug path error, log:
+When debugging path errors, log:
 
 - Correlation/operation ID.
-- Bucket/scope/collection **đã chuẩn hóa**, document key theo policy.
-- Tên path **đã whitelist**, không log raw untrusted expression.
-- Error type/status, spec index, SDK version và schema version.
-- CAS conflict/latency khi cần.
+- **Normalized** bucket/scope/collection, and document key per policy.
+- **Whitelisted** path name, never raw untrusted expressions.
+- Error type/status, spec index, SDK version, and `schema_version`.
+- CAS conflict/latency when relevant.
 
-Không log phone/email/tracking token/balance raw values; chúng không cần thiết để phân loại PathNotFound vs PathMismatch.
+Never log raw phone numbers, emails, tracking tokens, or balances; none of those are needed to distinguish `PathNotFound` from `PathMismatch`.
 
-## 28. Một adapter Java mẫu: optional lookup và insert có điều kiện
+## 28. Sample Java Adapter: Optional Lookup and Conditional Insert
 
-Ví dụ dưới đây thể hiện ranh giới rõ giữa optional missing và required field.
+The example below illustrates a clean boundary between missing optional fields and required fields.
 
 ```java
 import java.util.List;
@@ -1369,7 +1369,7 @@ public final class CustomerContactGateway {
                 "Mobile is required");
         }
 
-        // insert là conditional-on-absence tại server.
+        // insert is conditional-on-absence on the server.
         customers.mutateIn(
             customerId,
             List.of(
@@ -1396,41 +1396,41 @@ public final class CustomerContactGateway {
 }
 ```
 
-Mẫu trên chưa tự xử lý business authorization, rate limits, idempotency, CAS khi cập nhật dựa vào state khác, error translation hoặc retention. Nó làm rõ **ba hành vi khác nhau**: kiểm tra field, chỉ tạo khi chưa có, chỉ thay khi đã có.
+This sample omits business authorization, rate limits, idempotency, CAS for multi-field state dependencies, error translation, and retention. It isolates **three distinct behaviors**: checking presence, creating only when absent, and updating only when present.
 
-### 28.1. Vì sao không gọi `hasMobile` trước `addMobileIfAbsent`?
+### 28.1. Why Not Call `hasMobile` Before `addMobileIfAbsent`?
 
-Nếu chỉ cần invariant “không overwrite field đã tồn tại”, `insert` đơn lẻ là một điều kiện phía server, giảm round trip và tránh race giữa check và insert. Có thể gọi `hasMobile` để hiển thị UI, nhưng đừng coi giá trị boolean đó là authorization/locking cho mutation tiếp theo.
+When the only invariant is "do not overwrite an existing field," a single `insert` enforces that condition on the server, saving a round trip and avoiding races between check and insert. You can call `hasMobile` for UI display, yet never rely on that boolean as locking or authorization for a subsequent mutation.
 
-### 28.2. Vì sao không auto-upsert trong `replaceMobile`?
+### 28.2. Why Not Auto-Upsert in `replaceMobile`?
 
-Nếu field được yêu cầu phải có mà đột nhiên MISSING, `replace` thất bại có ích cho phát hiện producer/schema lỗi. Auto-upsert có thể che sự thiếu hụt do V1 migration hoặc một writer đã xóa field có chủ đích.
+If a required field suddenly becomes MISSING, letting `replace` fail flags producer or schema bugs. Auto-upserting could mask gaps from a V1 migration or an intentional deletion by another writer.
 
-## 29. Sơ đồ xử lý lỗi dành cho persistence gateway
+## 29. Error-Handling Flowchart for a Persistence Gateway
 
 ```mermaid
 flowchart TD
     A["SDK Sub-document request failed"] --> B{"Document/keyspace error?"}
-    B -->|"Có"| C["Check key, TTL, routing, RBAC; policy 404/conflict"]
-    B -->|"Không"| D{"Path syntax/shape error?"}
-    D -->|"Invalid/too deep"| E["Fix code/path grammar; no retry"]
+    B -->|"Yes"| C["Check key, TTL, routing, RBAC; apply 404/conflict policy"]
+    B -->|"No"| D{"Path syntax/shape error?"}
+    D -->|"Invalid/too deep"| E["Fix code/path grammar; do not retry"]
     D -->|"Missing/exists/mismatch"| F{"Expected by domain?"}
-    F -->|"Có, optional"| G["Return typed absence/conflict after checking context"]
-    F -->|"Không"| H["Schema contract alert/migration"]
-    D -->|"Không"| I{"CAS mismatch?"}
-    I -->|"Có"| J["Reload and revalidate; bounded retry"]
-    I -->|"Không"| K{"Timeout ambiguous?"}
-    K -->|"Có"| L["Readback + operation ID; no blind retry"]
-    K -->|"Không"| M["Classify durability/network/mapping and alert"]
+    F -->|"Yes, optional"| G["Return typed absence/conflict after checking context"]
+    F -->|"No"| H["Schema contract alert / migration"]
+    D -->|"No"| I{"CAS mismatch?"}
+    I -->|"Yes"| J["Reload and revalidate; bounded retry"]
+    I -->|"No"| K{"Ambiguous timeout?"}
+    K -->|"Yes"| L["Readback + operation ID; no blind retry"]
+    K -->|"No"| M["Classify durability/network/mapping and alert"]
 ```
 
-Không chuyển mọi lỗi thành HTTP 404 hoặc HTTP 500. Ví dụ một missing optional field có thể không phải lỗi HTTP, một insert conflict có thể tương ứng business conflict, còn data corruption trên required field nên được quan sát riêng.
+Never map every error into HTTP 404 or HTTP 500. A missing optional field may not be an HTTP error at all, an insert conflict may map to a domain conflict, and data corruption on a required field needs dedicated observability.
 
-## 30. Integration test: fixture phải cô lập
+## 30. Integration Tests: Fixtures Must Be Isolated
 
-Để kiểm tra các lỗi này, nên dùng Couchbase Server tương thích phiên bản SDK và một test collection riêng. Không chạy các trường hợp cố ý sai schema trên production.
+To verify these failures, use a Couchbase Server version compatible with your SDK and a dedicated test collection. Never run intentional schema-error cases in production.
 
-Tạo fixture `customer::subdoc::test-009`:
+Create fixture `customer::subdoc::test-009`:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -1454,9 +1454,9 @@ JsonObject initial = JsonObject.fromJson(
 customers.insert(testId, initial);
 ```
 
-Trong test suite, dùng key duy nhất cho từng test hoặc reset fixture giữa các ca. `customers.insert` sẽ lỗi nếu test key đã tồn tại; cleanup phải được thực hiện theo môi trường test.
+In test suites, use unique per-test keys or reset fixtures between cases. `customers.insert` fails if the test key already exists; clean up via your test environment lifecycle.
 
-### 30.1. Test JSON null **vẫn tồn tại**
+### 30.1. Testing JSON Null **Still Exists**
 
 ```java
 LookupInResult r = customers.lookupIn(
@@ -1481,9 +1481,9 @@ customers.mutateIn(
 );
 ```
 
-Test cần bắt exception được SDK version trả về, sau đó đọc raw JSON và xác minh email vẫn JSON null. Không mong `insert` tự thay `null`.
+Catch the exception returned by your SDK version, then read back raw JSON and confirm `email` remains JSON null. Never expect `insert` to replace `null`.
 
-### 30.2. Test MISSING optional field
+### 30.2. Testing MISSING Optional Fields
 
 ```java
 LookupInResult r = customers.lookupIn(
@@ -1497,11 +1497,11 @@ LookupInResult r = customers.lookupIn(
 assert !r.exists(0);
 ```
 
-Sau đó gọi `get` trên path missing và assert `contentAs` báo `PathNotFound` trong đường Java SDK sử dụng. Nên test cả lookup nhiều specs: field display name vẫn đọc được dù mobile missing.
+Next, call `get` on the missing path and assert `contentAs` throws `PathNotFound` under your Java SDK path. Also test a multi-spec lookup: `display_name` remains readable even though `mobile` is missing.
 
-### 30.3. Test `PathMismatch` với parent scalar
+### 30.3. Testing `PathMismatch` with a Scalar Parent
 
-Ghi một fixture riêng:
+Seed a separate fixture:
 
 ```json
 {
@@ -1511,9 +1511,9 @@ Ghi một fixture riêng:
 }
 ```
 
-Gửi `MutateInSpec.upsert("profile.contact.mobile","456").createPath()` và kiểm tra lỗi: `createPath` không chuyển string thành object. Readback phải chứng minh `contact` vẫn là string ban đầu.
+Send `MutateInSpec.upsert("profile.contact.mobile","456").createPath()` and verify the error: `createPath` does not convert the string into an object. Readback must confirm `contact` remains the original string.
 
-### 30.4. Test `PathInvalid` với array insert
+### 30.4. Testing `PathInvalid` with Array Insert
 
 ```java
 customers.mutateIn(
@@ -1525,11 +1525,11 @@ customers.mutateIn(
 );
 ```
 
-Path thiếu array index cuối. Assert lỗi thuộc nhóm invalid path theo SDK version và raw body không đổi. Test đối chứng dùng `tags[1]` và xác minh được chèn đúng vị trí.
+The path lacks a trailing array index. Assert an invalid-path error per SDK version and confirm the raw body stayed untouched. Contrast with a positive test using `tags[1]` and verify the element landed at the right position.
 
-### 30.5. Test atomic multi-spec failure
+### 30.5. Testing Atomic Multi-Spec Failure
 
-Trên fixture mới với `profile.email = null`:
+On a fresh fixture with `profile.email = null`:
 
 ```java
 customers.mutateIn(
@@ -1545,17 +1545,17 @@ customers.mutateIn(
 );
 ```
 
-Request dự kiến thất bại do `insert` đụng path tồn tại. Sau khi bắt exception:
+The request is expected to fail because `insert` hits an existing path. After catching the exception:
 
-- Display name vẫn `Lan`.
-- Email vẫn JSON null.
-- Visits vẫn `41`.
+- Display name stays `Lan`.
+- Email stays JSON null.
+- Visits stays `41`.
 
-Chỉ assert exception là chưa đủ: cần **readback body** để chứng minh rollback atomic.
+Asserting the exception alone is not enough: **read back the body** to prove atomic rollback.
 
-### 30.6. Test `createPath` chỉ tạo missing parent hợp lệ
+### 30.6. Testing `createPath` Creates Only Valid Missing Parents
 
-Trên fixture có `profile` object nhưng thiếu `profile.contacts`:
+On a fixture having the `profile` object but lacking `profile.contacts`:
 
 ```java
 customers.mutateIn(
@@ -1568,22 +1568,22 @@ customers.mutateIn(
 );
 ```
 
-Đọc lại xác minh object `contacts` được tạo, không làm thay đổi `profile.contact.phone` đang có. Test thêm typo `contcats` để chứng minh “success nhưng sai data contract” có thể xảy ra.
+Read back to confirm `contacts` was created without altering existing `profile.contact.phone`. Also test typo `contcats` to demonstrate how "succeeds yet violates the data contract" happens.
 
-### 30.7. Test CAS stale và phân biệt với path error
+### 30.7. Testing Stale CAS vs. Path Errors
 
-1. A lookup tên và CAS.
-2. B mutate field `stats.visits`.
-3. A replace tên với CAS cũ.
-4. Kỳ vọng CAS mismatch rõ ràng.
-5. Kiểm tra A không ghi đè B và không tự chuyển thành upsert/createPath.
-6. A đọc lại rồi cân nhắc retry theo domain rule.
+1. A looks up name and CAS.
+2. B mutates `stats.visits`.
+3. A replaces name using stale CAS.
+4. Expect a clear CAS mismatch.
+5. Verify A does not overwrite B and does not silently fall back to `upsert`/`createPath`.
+6. A re-reads and evaluates domain rules before retrying.
 
-### 30.8. Test SQL++ MISSING/NULL và indexing
+### 30.8. Testing SQL++ MISSING/NULL and Indexing
 
-Tạo ba fixtures riêng: email MISSING, email JSON null, email string. Dùng hai SQL++ queries `IS MISSING`/`IS NULL` với query consistency/index phù hợp. Đối chiếu với `lookupIn` theo ID; phân biệt GSI lag với KV path failure.
+Create three separate fixtures: email MISSING, email JSON null, and email string. Run both SQL++ queries `IS MISSING`/`IS NULL` with appropriate query consistency and indexes. Compare against KV `lookupIn` by ID, separating GSI lag from KV path failures.
 
-### 30.9. Test async/reactive error signals
+### 30.9. Testing Async/Reactive Error Signals
 
 ```java
 import reactor.test.StepVerifier;
@@ -1597,184 +1597,183 @@ var mono = customers.reactive().lookupIn(
 
 StepVerifier.create(mono)
     .expectErrorSatisfies(ex -> {
-        // Assert đúng category PathNotFound
-        // theo exception chain của SDK đã resolve.
+        // Assert the exact PathNotFound category
+        // per your resolved SDK's exception chain.
     })
     .verify();
 ```
 
-Đây là test skeleton: phải thêm assertion thật vào callback trước khi coi test đạt, và không phụ thuộc riêng vào message string.
+This is a test skeleton: add real assertions inside the callback before marking the test passing, and avoid relying solely on message strings.
 
-## 31. Ma trận kiểm thử tối thiểu
+## 31. Minimum Test Matrix
 
-| Trường hợp | Input/fixture | Kỳ vọng |
+| Case | Input / Fixture | Expectation |
 | --- | --- | --- |
-| Outer document missing | Key không tồn tại | Document-level not found; không trả exists=false như field missing. |
-| Optional field missing | `profile.contact.mobile` thiếu | `exists=false`, `get` có lỗi tương ứng. |
-| Required field missing | `profile.display_name` không có | Báo schema/contract violation. |
-| JSON null | `profile.email=null` | Path exists; insert không overwrite. |
-| Empty string | `profile.email=""` | Path exists và value rỗng. |
-| Boolean false | `notifications=false` | Path exists, không coi false là missing. |
-| Parent missing | `profile.contacts` không có | Upsert/insert lỗi nếu không tạo parent. |
-| Parent createPath | Parent thiếu, ancestors hợp lệ | Tạo object cha và field đích. |
-| Parent scalar | `contacts="123"` | Mismatch; createPath không ép kiểu. |
+| Outer document missing | Nonexistent key | Document-level not found; not `exists=false` like a missing field. |
+| Optional field missing | `profile.contact.mobile` absent | `exists=false`; `get` throws corresponding error. |
+| Required field missing | `profile.display_name` absent | Reports schema/contract violation. |
+| JSON null | `profile.email=null` | Path exists; `insert` does not overwrite. |
+| Empty string | `profile.email=""` | Path exists with empty value. |
+| Boolean false | `notifications=false` | Path exists; false is not treated as missing. |
+| Parent missing | `profile.contacts` absent | `upsert`/`insert` fails unless creating parent. |
+| Parent createPath | Parent missing, valid ancestors | Creates parent object and target field. |
+| Scalar parent | `contacts="123"` | Mismatch; `createPath` does not coerce types. |
 | Array treated as object | `tags.member` | Mismatch. |
 | Object treated as array | `arrayAppend("profile",...)` | Mismatch. |
-| Path syntax invalid | `arrayInsert("tags",...)` | Invalid path. |
-| Out-of-range index | `tags[999]` | Path/index error, body không đổi. |
-| Literal dotted field | Key `display.name` trong `settings` | Quoting đúng mới đọc được. |
-| Path too deep/long | Hơn limits được hỗ trợ | Lỗi giới hạn; không retry mù. |
-| Binary document | Non-JSON body | DocumentNotJson. |
-| Insert duplicate | Field đã có | PathExists, không overwrite. |
-| Add-unique duplicate | Tag primitive đã có | Duplicate error theo semantics. |
-| Counter wrong type | String `"41"` | Type/numeric error, không ép về zero. |
-| Counter overflow | Gần giới hạn signed | Báo lỗi; không wrap im lặng. |
-| Lookup multi-spec | Một path thiếu, paths khác có | Kết quả lookup khác còn truy cập được. |
-| Mutate multi-spec success | Nhiều valid specs | Atomic success. |
-| Mutate multi-spec error | Một spec lỗi | Không partial commit. |
-| CAS stale | Writer khác đổi document | Conflict; re-read. |
-| Ambiguous timeout | Response mất sau mutate | Readback/idempotency, không blind retry. |
-| SDK/Template mapping | `@Field` đổi tên JSON | Raw SDK dùng tên storage; Template test đúng mapping. |
-| Schema V1/V2 | MISSING/NULL/parent scalar | Migration phân loại trước khi ghi. |
-| SQL++ vs KV | Query chưa thấy mutation | Kiểm tra GSI consistency/index plan. |
-| Security | Client chọn raw path nhạy cảm | Adapter từ chối trước SDK. |
+| Invalid path syntax | `arrayInsert("tags",...)` | Invalid path. |
+| Out-of-range index | `tags[999]` | Path/index error; body untouched. |
+| Literal dotted field | Key `display.name` inside `settings` | Readable only with proper quoting. |
+| Path too deep/long | Exceeds supported limits | Limit error; no blind retry. |
+| Binary document | Non-JSON body | `DocumentNotJson`. |
+| Duplicate insert | Field already present | `PathExists`; no overwrite. |
+| Duplicate add-unique | Primitive tag already present | Duplicate error per semantics. |
+| Wrong-type counter | String `"41"` | Type/numeric error; never reset to zero. |
+| Counter overflow | Near signed bounds | Fails without silent wraparound. |
+| Multi-spec lookup | One path missing, others present | Other lookup results remain readable. |
+| Multi-spec mutate success | Multiple valid specs | Atomic success. |
+| Multi-spec mutate failure | One failing spec | No partial commit. |
+| Stale CAS | Another writer modified document | Conflict; re-read. |
+| Ambiguous timeout | Response lost after mutate | Readback/idempotency; no blind retry. |
+| SDK/Template mapping | `@Field` renames JSON key | Raw SDK uses storage name; Template tests mapping. |
+| Schema V1/V2 | MISSING/NULL/scalar parent | Migration classifies before writing. |
+| SQL++ vs. KV | Query misses mutation | Check GSI consistency and index plan. |
+| Security | Client selects sensitive raw path | Adapter rejects before SDK. |
 
-## 32. Checklist xử lý sự cố production
+## 32. Production Troubleshooting Checklist
 
-Khi có log “sub-document path failed”, đừng vội sửa bằng `upsert`. Hỏi theo thứ tự:
+When logs report "sub-document path failed," resist fixing it immediately with `upsert`. Check in order:
 
-1. **Operation và SDK version** nào? `get`, `exists`, `insert`, `replace`, `arrayInsert` hay counter?
-2. **Bucket/scope/collection/key** có đúng route không?
-3. **Document tồn tại** chưa, có hết TTL hoặc bị xóa không?
-4. Body là **JSON hay binary**?
-5. Path có **đúng syntax** và đúng operation cuối path không?
-6. Cùng field name trong storage hay property Java? Có `@Field`/converter không?
-7. Field **MISSING hay NULL**? Parent có không?
-8. Parent là **object/array** hay scalar?
-9. Array index có còn hợp lệ theo snapshot không?
-10. Một spec trong multi-spec mutation lỗi, hay toàn request CAS/timeout/durability?
-11. Có **error context/cause** để gắn spec index không? Có lộ dữ liệu nhạy cảm trong log không?
-12. Retry có thể gây **double increment/array append** không?
-13. CAS có stale? Cần đọc lại điều kiện nghiệp vụ nào?
-14. Có schema V1/V2 cùng tồn tại không? Cần migration có kiểm soát?
-15. SQL++ query không thấy dữ liệu do **GSI consistency** hay JSON path thực sai?
-16. Có regression test cho đúng fixture và category lỗi chưa?
+1. **Which operation and SDK version?** `get`, `exists`, `insert`, `replace`, `arrayInsert`, or counter?
+2. **Are bucket, scope, collection, and key routed properly?**
+3. **Does the document exist**, or did TTL expire / someone delete it?
+4. Is the body **JSON or binary**?
+5. Is the path **syntactically valid** and matched to the operation's trailing requirement?
+6. Is the name a storage field name or a Java property? Any `@Field` or converter?
+7. Is the field **MISSING or NULL**? Does the parent exist?
+8. Is the parent an **object/array** or a scalar?
+9. Is the array index still valid against the current snapshot?
+10. Did one spec in a multi-spec mutation fail, or was it request-level CAS/timeout/durability?
+11. Is there an **error context/cause** identifying the spec index? Do logs leak sensitive data?
+12. Could retrying cause a **double increment or array append**?
+13. Is CAS stale? Which business preconditions must be re-read?
+14. Do V1 and V2 schemas coexist? Is a controlled migration needed?
+15. Is a SQL++ query missing data due to **GSI consistency** or the wrong actual JSON path?
+16. Is there a regression test for that exact fixture and error category?
 
-Đừng kết luận bài học đã giải quyết hết lỗi chỉ vì thêm `createPath()`. Những nguyên nhân khác nhau cần **chính sách khác nhau**.
+Never conclude that adding `createPath()` solves every error. Distinct root causes demand **distinct policies**.
 
-## 33. Bài thực hành
+## 33. Hands-on Exercises
 
-### Bài 1 — MISSING, NULL, empty và false
+### Exercise 1 — MISSING, NULL, Empty, and False
 
-Tạo bốn JSON fixtures lần lượt thiếu field, field null, empty string, boolean false. Dùng `LookupInSpec.exists` và `get`; ghi lại kết quả Java/SQL++ và giải thích vì sao không thể dùng getter trả null để phân loại đầy đủ.
+Create four JSON fixtures: missing field, null field, empty string, and boolean false. Run `LookupInSpec.exists` and `get`; record Java and SQL++ results and explain why a getter returning null cannot classify all four cases.
 
-### Bài 2 — Phân biệt outer document và field
+### Exercise 2 — Distinguishing Outer Document from Field
 
-Trên một key không tồn tại, gọi `Collection.exists` và `lookupIn`. Trên key tồn tại nhưng thiếu mobile, gọi `LookupInSpec.exists("profile.contact.mobile")`. Thiết kế API contract thể hiện hai tình huống khác nhau.
+On a missing key, call `Collection.exists` and `lookupIn`. On an existing key missing `mobile`, call `LookupInSpec.exists("profile.contact.mobile")`. Design an API contract representing both distinct cases.
 
-### Bài 3 — PathNotFound do parent thiếu
+### Exercise 3 — PathNotFound Due to Missing Parent
 
-Tạo `profile={}` rồi thử `insert("profile.contact.phone","123")` không có `createPath`. Thử lại sau khi tạo parent hợp lệ. Giải thích khác biệt giữa leaf missing và parent missing.
+Create `profile={}` and call `insert("profile.contact.phone","123")` without `createPath`. Retry after creating a valid parent. Explain the difference between a missing leaf and a missing parent.
 
-### Bài 4 — Tạo parent an toàn
+### Exercise 4 — Creating Parents Safely
 
-Bật `createPath()` cho nested field. Trên fixture khác, đặt parent là string và kiểm tra mismatch. Cố ý tạo typo path để thấy thành công sai schema; thiết kế path constants/adapter ngăn lỗi này.
+Enable `createPath()` for a nested field. On another fixture, set the parent to a string and observe the mismatch. Intentionally introduce a path typo to observe a schema-wrong success; design path constants/adapters to prevent it.
 
-### Bài 5 — Insert, replace, upsert, remove
+### Exercise 5 — Insert, Replace, Upsert, Remove
 
-Với field có/không có/null, chạy bốn operations trên fixtures độc lập. Lập truth table và giải thích khi nào lỗi PathExists/PathNotFound nên được coi là domain conflict.
+Across present, absent, and null field fixtures, run all four operations on isolated fixtures. Build a truth table and explain when `PathExists`/`PathNotFound` should be surfaced as domain conflicts.
 
-### Bài 6 — PathMismatch với array
+### Exercise 6 — PathMismatch with Arrays
 
-Tạo `tags=["member"]` rồi thử `tags.member`; tạo `profile={}` rồi gọi `arrayAppend("profile",...)`. Phân biệt mismatch với syntax invalid.
+Create `tags=["member"]` and try `tags.member`; create `profile={}` and call `arrayAppend("profile",...)`. Distinguish type mismatch from invalid syntax.
 
-### Bài 7 — Escaping key có dấu chấm
+### Exercise 7 — Escaping Keys Containing Dots
 
-Ghi JSON `{"settings":{"display.name":"x"}}`. Dùng path không quote rồi dùng path có backtick bao quanh key literal `display.name` (như ví dụ ở mục 13); đối chiếu raw body và kết quả lookup. Giải thích vì sao **không** nên dùng `createPath` để sửa lỗi quoting này.
+Write JSON `{"settings":{"display.name":"x"}}`. Test an unquoted path versus a backtick-quoted path wrapping literal key `display.name` (as in Section 13); compare the raw body and lookup results. Explain why `createPath` must **never** be used to paper over quoting mistakes.
 
-### Bài 8 — Multi-spec atomic failure
+### Exercise 8 — Multi-Spec Atomic Failure
 
-Trong một `mutateIn`, gửi replace display name, insert email đã tồn tại và increment visits. Bắt lỗi, đọc lại toàn body và chứng minh không có partial commit.
+In one `mutateIn`, send a display-name replace, an insert on an existing email, and a visits increment. Catch the failure, read back the entire body, and prove no partial commit occurred.
 
-### Bài 9 — CAS khi field thay đổi đồng thời
+### Exercise 9 — CAS on Concurrent Field Modification
 
-A đọc optional field + CAS, B xóa parent, A gửi patch với CAS cũ. Quan sát conflict; viết retry đọc lại và kiểm tra business state trước khi quyết định có tạo field nữa không.
+A reads an optional field + CAS, B deletes its parent, and A sends a patch with the stale CAS. Observe the conflict; write a retry that re-reads and checks business state before deciding whether to recreate the field.
 
-### Bài 10 — Counter sai kiểu/overflow
+### Exercise 10 — Counter Type Mismatch and Overflow
 
-Thử `increment` trên integer, string, JSON null và value gần giới hạn. Quan sát error types, cập nhật schema validation và business rules. Không dùng catch-all để ghi về zero.
+Test `increment` on an integer, string, JSON null, and near-limit value. Inspect error types and tighten schema validation and business rules. Never use a catch-all to overwrite with zero.
 
-### Bài 11 — Spring Data interoperability
+### Exercise 11 — Spring Data Interoperability
 
-Tạo entity có `@Field("display_name")` và `@Version`. Ghi bằng repository, sửa bằng raw SDK và đọc lại. Cố tình dùng sai raw JSON path `displayName`, phân biệt replace thất bại với upsert tạo field ngoài ý định.
+Create an entity with `@Field("display_name")` and `@Version`. Save via repository, mutate via raw SDK, and read back. Intentionally pass raw JSON path `displayName` to contrast a failed `replace` with an unintended extra field created by `upsert`.
 
-### Bài 12 — Reactive error mapping
+### Exercise 12 — Reactive Error Mapping
 
-Dùng `customers.reactive().lookupIn` cho một optional path và một required path. Dùng `StepVerifier` kiểm tra result/error signals; không tự `onErrorResume` mọi lỗi thành empty string. Ghi rõ SDK version và loại exception wrapper.
+Use `customers.reactive().lookupIn` for one optional path and one required path. Use `StepVerifier` to assert result and error signals without turning every error into an empty string via `onErrorResume`. Record your SDK version and exception wrapper types.
 
-### Bài 13 — SQL++ MISSING/NULL
+### Exercise 13 — SQL++ MISSING/NULL
 
-Trong test collection, lưu ba fixtures email missing/null/value; tạo index phù hợp, chạy `IS MISSING`/`IS NULL`, kiểm tra `EXPLAIN` và scan consistency. So sánh với raw KV lookup.
+In a test collection, store three fixtures: email missing, null, and string; create an index, run `IS MISSING`/`IS NULL`, and inspect `EXPLAIN` and scan consistency. Compare with raw KV lookup.
 
-### Bài 14 — Migration V1 → V2 có lỗi
+### Exercise 14 — Faulty V1 → V2 Migration
 
-Tạo các V1 fixtures: đầy đủ fields, thiếu phone, phone null, profile đã tồn tại sai kiểu, có cả V1/V2 khác nhau. Viết migration với CAS/multi-spec; lỗi phải được phân loại, không retry mù hoặc silently overwrite.
+Create V1 fixtures: complete fields, missing phone, null phone, wrong-type existing `profile`, and conflicting V1/V2 values. Write a CAS/multi-spec migration that classifies errors rather than blindly retrying or overwriting.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `PathNotFound` không đồng nghĩa DocumentNotFound?
-2. JSON null có được coi là path tồn tại không?
-3. `LookupInSpec.exists` trả lời điều gì và không trả lời điều gì?
-4. Vì sao `get` trên missing field có thể ném lỗi khi gọi `contentAs`?
-5. Khi lookup nhiều specs, spec thiếu path có làm mất kết quả lookup khác không?
-6. Multi-spec lookup có được thực hiện trên cùng version document không?
-7. Nếu một `mutateIn` có ba specs và spec hai lỗi, spec một có commit không?
-8. `insert` và `upsert` khác gì khi field đã tồn tại?
-9. Vì sao `replace` hữu ích để phát hiện field bắt buộc bị mất?
-10. Khi nào `createPath()` xử lý được missing parent?
-11. Vì sao `createPath()` không chuyển một string parent thành object?
-12. Bật `createPath()` có thể làm typo nguy hiểm thế nào?
-13. `PathMismatch` khác `PathInvalid` thế nào?
-14. Vì sao `tags.member` không hợp lệ cho một JSON array `tags`?
-15. `arrayInsert` yêu cầu dạng path nào?
-16. Vì sao array index không phải business ID ổn định?
-17. Key có dấu chấm literal trong tên nên được quote như thế nào?
-18. `PathExists` do insert khác gì `PathExists` do `arrayAddUnique`?
-19. Counter numeric field lưu string `"41"` có được tự tăng không?
-20. Khi nào lỗi do client decoding khác với server path mismatch?
-21. Vì sao error message string không nên làm cơ sở retry policy?
-22. CAS bảo vệ một path hay toàn document?
-23. Khi nào chỉ dùng `insert` mà không cần check `exists` trước?
-24. Vì sao timeout sau `increment` không được retry mù?
-25. `MutateInSpec.upsert` có tự tạo outer document key không?
-26. `StoreSemantics` giải quyết phạm vi nào khác với `createPath`?
-27. `@Field` ảnh hưởng tên path SDK như thế nào?
-28. Vì sao custom converter có thể khiến nested path không còn tồn tại?
-29. `@Version` của Spring Data có được raw SDK tự áp dụng không?
-30. Vì sao SQL++ `IS MISSING` khác `IS NULL`?
-31. KV lookup thành công nhưng SQL++ không thấy row ngay có thể do gì?
-32. Vì sao không được expose raw path từ HTTP request?
-33. Nếu một document binary, retry JSON path có giúp không?
-34. Error context nên ghi những thông tin nào và tránh những thông tin nào?
-35. Những test nào chứng minh atomicity của `mutateIn` khi có spec lỗi?
-36. Trong migration V1/V2, khi nào phải dừng thay vì tự tạo path?
-37. Async `CompletionException` khác nguyên nhân SDK gốc ra sao?
-38. Reactive `Mono.onError` nên phân loại optional missing và schema error thế nào?
+1. Why is `PathNotFound` not equivalent to `DocumentNotFound`?
+2. Is JSON null treated as an existing path?
+3. What does `LookupInSpec.exists` answer, and what does it not answer?
+4. Why can `get` on a missing field throw when calling `contentAs`?
+5. In a multi-spec lookup, does one missing path discard the other lookup results?
+6. Are multi-spec lookups executed on the same document version?
+7. If a `mutateIn` has three specs and the second fails, does the first commit?
+8. How do `insert` and `upsert` differ when a field already exists?
+9. Why is `replace` helpful for catching missing required fields?
+10. When can `createPath()` handle a missing parent?
+11. Why does `createPath()` not convert a string parent into an object?
+12. How can enabling `createPath()` make typos dangerous?
+13. How does `PathMismatch` differ from `PathInvalid`?
+14. Why is `tags.member` invalid for a JSON array `tags`?
+15. What path shape does `arrayInsert` require?
+16. Why is an array index not a stable business ID?
+17. How should a key containing a literal dot in its name be quoted?
+18. How does `PathExists` from `insert` differ from `PathExists` from `arrayAddUnique`?
+19. Will a counter increment automatically parse and increment string `"41"`?
+20. When does a client decoding error differ from a server path mismatch?
+21. Why must exception message strings never drive retry policies?
+22. Does CAS protect a single path or the entire document?
+23. When can you call `insert` directly without checking `exists` first?
+24. Why must a timeout after `increment` never be blindly retried?
+25. Does `MutateInSpec.upsert` automatically create a missing outer document key?
+26. Which scope does `StoreSemantics` control compared to `createPath`?
+27. How does `@Field` affect SDK path names?
+28. Why can a custom converter cause a nested path to stop existing?
+29. Does raw SDK access automatically apply Spring Data `@Version`?
+30. Why does SQL++ `IS MISSING` differ from `IS NULL`?
+31. If a KV lookup succeeds yet SQL++ does not see the row immediately, what could be happening?
+32. Why must raw paths from HTTP requests never be exposed to clients?
+33. If a document is binary, will retrying JSON paths ever succeed?
+34. What details should error contexts log, and what must they avoid logging?
+35. What test proves `mutateIn` atomicity when a spec fails?
+36. During a V1/V2 migration, when must you stop instead of auto-creating paths?
+37. How does async `CompletionException` differ from the underlying SDK cause?
+38. How should reactive `Mono.onError` distinguish optional missing fields from schema errors?
 
-## 34. Tài liệu tham khảo
+## 34. References
 
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): path semantics, `get`, `exists`, mutation specs, tạo parent, atomicity và lỗi.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): path semantics, `get`, `exists`, mutation specs, parent creation, atomicity, and errors.
 - [Couchbase Java SDK — LookupInSpec Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/LookupInSpec.html): `get`, `exists`, `count`.
-- [Couchbase Java SDK — LookupInResult Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/LookupInResult.html): `contentAs`, `exists(index)`, `cas` và per-spec output.
+- [Couchbase Java SDK — LookupInResult Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/LookupInResult.html): `contentAs`, `exists(index)`, `cas`, and per-spec output.
 - [Couchbase Java SDK — MutateInSpec Javadoc](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/MutateInSpec.html): `insert`, `replace`, `upsert`, `remove`, array/counter operations.
-- [Couchbase JVM Core IO — Subdocument Errors](https://docs.couchbase.com/sdk-api/couchbase-core-io/com/couchbase/client/core/error/subdoc/package-summary.html): `PathNotFoundException`, `PathExistsException`, `PathMismatchException`, `PathInvalidException` và các giới hạn.
-- [Couchbase JVM Core IO — SubDocumentOpResponseStatus](https://docs.couchbase.com/sdk-api/couchbase-core-io/com/couchbase/client/core/msg/kv/SubDocumentOpResponseStatus.html): các response statuses KV Subdocument.
-- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ErrorContext và phân loại retry/timeout.
-- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): CAS và optimistic concurrency.
-- [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `mutateInById`, fluent paths, CAS và exception translation.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Field`, `@Version` và type mapping.
-- [Couchbase Server — SQL++ Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html): `IS MISSING`, `IS NULL` và biểu thức.
-- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): GSI, index keys và các lựa chọn truy vấn.
+- [Couchbase JVM Core IO — Subdocument Errors](https://docs.couchbase.com/sdk-api/couchbase-core-io/com/couchbase/client/core/error/subdoc/package-summary.html): `PathNotFoundException`, `PathExistsException`, `PathMismatchException`, `PathInvalidException`, and limits.
+- [Couchbase JVM Core IO — SubDocumentOpResponseStatus](https://docs.couchbase.com/sdk-api/couchbase-core-io/com/couchbase/client/core/msg/kv/SubDocumentOpResponseStatus.html): KV Subdocument response statuses.
+- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): `ErrorContext` and retry/timeout classification.
+- [Couchbase Java SDK — Concurrent Document Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html): CAS and optimistic concurrency.
+- [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `mutateInById`, fluent paths, CAS, and exception translation.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Field`, `@Version`, and type mapping.
+- [Couchbase Server — SQL++ Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html): `IS MISSING`, `IS NULL`, and expressions.
+- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): GSI, index keys, and query options.
 
-> **Kết luận:** Khi truy cập Sub-document, hãy phân biệt thật rõ **MISSING, JSON null, path sai cú pháp, path không tồn tại, parent sai kiểu, và outer document không có**. `lookupIn` có thể trả các kết quả theo spec trên cùng snapshot, trong khi một `mutateIn` nhiều specs **không commit một phần** nếu spec thất bại. Chỉ dùng `createPath` khi schema cho phép, dùng CAS khi quyết định phụ thuộc snapshot, không retry mù lỗi xác định hay timeout ambiguous, và luôn kiểm chứng **raw JSON contract** khi Spring Data mapping, SQL++ và SDK cùng truy cập một collection.
-
+> **Conclusion:** When accessing Sub-documents, clearly separate **MISSING, JSON null, invalid path syntax, missing path, wrong-type parent, and missing outer document**. `lookupIn` can return per-spec results on the same snapshot, whereas a multi-spec `mutateIn` **never commits partially** when a spec fails. Use `createPath` only when the schema permits it, use CAS when decisions depend on a snapshot, never blindly retry deterministic errors or ambiguous timeouts, and always verify **the raw JSON contract** when Spring Data mapping, SQL++, and the SDK share a collection.

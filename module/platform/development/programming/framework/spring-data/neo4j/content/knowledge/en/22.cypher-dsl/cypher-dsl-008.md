@@ -1,24 +1,24 @@
-# Render Cypher, truyền tham số và kiểm tra tương thích dialect
+# Rendering Cypher, Passing Parameters, and Checking Dialect Compatibility
 
-Cypher-DSL cho phép xây dựng truy vấn Neo4j bằng Java API có kiểu thay vì nối chuỗi Cypher thủ công. Sau khi tạo cây biểu thức và hoàn thiện `Statement`, ứng dụng dùng `Renderer` để chuyển statement thành câu Cypher. Các tham số được giữ riêng với câu lệnh và bind khi thực thi qua Neo4j Java Driver hoặc `Neo4jClient`.
+Cypher-DSL lets you build Neo4j queries using a strongly typed Java API instead of manually concatenating Cypher strings. After building the expression tree and finalizing the `Statement`, the application uses `Renderer` to convert the statement into a Cypher query. Parameters are kept separate from the command and bound at execution time via the Neo4j Java Driver or `Neo4jClient`.
 
-Một truy vấn được render thành công chưa có nghĩa là máy chủ Neo4j đích chắc chắn hỗ trợ mọi cú pháp trong truy vấn. Cần chọn dialect phù hợp với phiên bản máy chủ, kiểm tra chuỗi Cypher được sinh ra và chạy integration test trên đúng phiên bản Neo4j mà ứng dụng triển khai.
+Successfully rendering a query does not guarantee that the target Neo4j server supports every syntax construct in that query. You must select a dialect matching the server version, inspect the generated Cypher string, and run integration tests against the exact Neo4j version your application deploys to.
 
-## 1. Vai trò của Statement, Renderer và Dialect
+## 1. Roles of Statement, Renderer, and Dialect
 
-Quy trình làm việc cơ bản với Cypher-DSL gồm ba phần:
+The basic workflow with Cypher-DSL consists of three parts:
 
-1. **Xây dựng Statement:** mô tả node, relationship, điều kiện, projection và thứ tự kết quả bằng Java API.
-2. **Render:** dùng `Renderer` chuyển statement thành chuỗi Cypher và giữ nguyên các placeholder tham số.
-3. **Thực thi:** bind giá trị vào placeholder rồi gửi câu lệnh đến Neo4j.
+1. **Building the Statement:** describe nodes, relationships, conditions, projections, and result ordering using the Java API.
+2. **Rendering:** use `Renderer` to convert the statement into a Cypher string while preserving parameter placeholders.
+3. **Execution:** bind values to placeholders and send the command to Neo4j.
 
-`Statement` biểu diễn cấu trúc truy vấn. `Renderer` quyết định cách biểu diễn cấu trúc đó thành văn bản Cypher. `Dialect` cho renderer biết phiên bản hoặc họ cú pháp Neo4j mục tiêu để lựa chọn cách render tương thích.
+`Statement` represents the query structure. `Renderer` determines how that structure is formatted as Cypher text. `Dialect` informs the renderer of the target Neo4j version or syntax family so it chooses compatible rendering rules.
 
-Renderer chỉ tạo câu truy vấn. Nó không kết nối máy chủ, không xác nhận quyền truy cập, không kiểm tra dữ liệu và không đảm bảo truy vấn sẽ chạy thành công trên database.
+The renderer only generates the query string. It does not connect to the server, verify permissions, check data, or guarantee that the query will execute successfully against the database.
 
-## 2. Khai báo dependency
+## 2. Declaring Dependencies
 
-Nếu ứng dụng sử dụng Cypher-DSL trực tiếp, khai báo thư viện `org.neo4j:neo4j-cypher-dsl` trong build. Ví dụ Maven:
+If the application uses Cypher-DSL directly, declare the `org.neo4j:neo4j-cypher-dsl` library in your build. Maven example:
 
 ```xml
 <dependency>
@@ -28,13 +28,13 @@ Nếu ứng dụng sử dụng Cypher-DSL trực tiếp, khai báo thư viện `
 </dependency>
 ```
 
-`neo4j-cypher-dsl.version` là property do dự án quản lý; hãy chọn phiên bản tương thích với Java, Spring Data Neo4j và Neo4j Java Driver đang dùng. Nếu dự án sử dụng dependency management hoặc BOM, hãy theo cấu hình phiên bản đã được tổ chức kiểm soát thay vì tự nâng riêng một dependency.
+`neo4j-cypher-dsl.version` is a project-managed property; choose a version compatible with your Java, Spring Data Neo4j, and Neo4j Java Driver versions. If your project uses dependency management or a BOM, follow the centrally managed version configuration rather than bumping a single dependency independently.
 
-Cypher-DSL và Spring Data Neo4j có vòng đời phát hành riêng. Việc starter SDN đã có một phiên bản thư viện gián tiếp không đồng nghĩa ứng dụng có thể gọi trực tiếp mọi API Cypher-DSL mà không khai báo dependency phù hợp.
+Cypher-DSL and Spring Data Neo4j have independent release cycles. The fact that an SDN starter brings in a version of the library transitively does not mean your application can call arbitrary Cypher-DSL APIs directly without declaring an explicit compatible dependency.
 
-## 3. Xây dựng Statement bằng Java API
+## 3. Building a Statement with the Java API
 
-Ví dụ truy vấn tìm một người theo tên. Ta khai báo node `Person`, đặt symbolic name là `p`, tạo điều kiện so sánh với named parameter `name`, rồi trả về node:
+Example query finding a person by name. We declare a `Person` node, give it the symbolic name `p`, create a comparison condition with a named parameter `name`, and return the node:
 
 ```java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -50,7 +50,7 @@ Statement statement = Cypher.match(person)
         .build();
 ```
 
-Statement biểu diễn truy vấn tương đương về mặt ý nghĩa với Cypher:
+The statement represents a query semantically equivalent to Cypher:
 
 ```cypher
 MATCH (p:Person)
@@ -58,13 +58,13 @@ WHERE p.name = $name
 RETURN p
 ```
 
-Điểm quan trọng là `Cypher.parameter("name")` tạo placeholder `$name`. Giá trị thực tế chưa được ghép vào câu lệnh ở bước xây dựng statement. Nhờ đó, cùng một statement có thể được dùng với nhiều tên khác nhau.
+The key point is that `Cypher.parameter("name")` creates the placeholder `$name`. The actual value is not embedded into the command during statement construction. As a result, the same statement can be reused with different names.
 
-Cypher-DSL cung cấp API cho node, relationship, property, điều kiện và nhiều biểu thức Cypher. Nên chia nhỏ việc tạo statement thành các phương thức có tên theo nghiệp vụ khi truy vấn dài, để phần code Java vẫn thể hiện rõ mục đích của truy vấn.
+Cypher-DSL provides APIs for nodes, relationships, properties, conditions, and many Cypher expressions. When a query grows long, split statement creation into business-named methods so the Java code clearly conveys the query's purpose.
 
-## 4. Render Statement thành Cypher
+## 4. Rendering a Statement to Cypher
 
-`Renderer` chuyển `Statement` thành văn bản. Có thể dùng renderer mặc định hoặc cấu hình renderer tường minh:
+`Renderer` converts a `Statement` into text. You can use the default renderer or configure an explicit renderer:
 
 ```java
 import org.neo4j.cypherdsl.core.renderer.Configuration;
@@ -79,19 +79,19 @@ Renderer renderer = Renderer.getRenderer(configuration);
 String cypher = renderer.render(statement).getCypher();
 ```
 
-`cypher` là câu lệnh văn bản có placeholder `$name`. Việc render không thay thế placeholder bằng dữ liệu đầu vào. Các giá trị sẽ được bind khi thực thi.
+`cypher` is the text command containing the `$name` placeholder. Rendering does not substitute placeholders with input data. Values are bound at execution time.
 
-Trong một ứng dụng, có thể cấu hình renderer một lần theo dialect của môi trường triển khai và tái sử dụng. Tránh tạo cấu hình renderer khác nhau rải rác trong nhiều service, vì các truy vấn cùng ứng dụng có thể được render theo cú pháp không nhất quán.
+Within an application, you can configure the renderer once for the deployment environment's dialect and reuse it. Avoid scattering different renderer configurations across multiple services, as queries in the same application might render with inconsistent syntax.
 
-### Render mặc định và render tường minh
+### Default Renderer vs. Explicit Renderer
 
-`Renderer.getDefaultRenderer()` phù hợp khi dialect mặc định của phiên bản Cypher-DSL khớp với môi trường mục tiêu và ứng dụng không cần chọn cấu hình riêng. Khi cần hỗ trợ một phiên bản Neo4j xác định, nên tạo `Configuration` với dialect tường minh.
+`Renderer.getDefaultRenderer()` is suitable when the Cypher-DSL version's default dialect matches your target environment and the application needs no custom configuration. When you need to support a specific Neo4j version, create a `Configuration` with an explicit dialect.
 
-Không dựa vào renderer mặc định nếu hệ thống có nhiều môi trường Neo4j với phiên bản khác nhau. Cấu hình rõ ràng giúp reviewer nhìn thấy phiên bản cú pháp mà ứng dụng hướng tới.
+Do not rely on the default renderer if your system spans multiple Neo4j environments with different versions. Explicit configuration makes the target syntax version immediately visible to reviewers.
 
-## 5. Bind named parameter khi thực thi
+## 5. Binding Named Parameters at Execution Time
 
-Sau khi render, truyền giá trị vào placeholder bằng `Neo4jClient`. Tên trong `.to("name")` phải trùng với tên trong `Cypher.parameter("name")`; không thêm dấu `$` vào chuỗi tên bind.
+After rendering, pass values to placeholders using `Neo4jClient`. The name in `.to("name")` must match the name in `Cypher.parameter("name")`; do not include the `$` prefix in the bind name string.
 
 ```java
 import java.util.List;
@@ -136,9 +136,9 @@ public class PersonSearchRepository {
 }
 ```
 
-Ví dụ minh họa toàn bộ luồng: tạo statement, render thành Cypher, bind `name` và ánh xạ kết quả. Trong dự án thực tế, hãy đưa renderer thành bean dùng chung thay vì tạo lại trong từng repository, đồng thời dùng entity hoặc projection phù hợp với use case. Đoạn mapping trên giả định mỗi node `Person` có property `personId` kiểu chuỗi.
+This example illustrates the full flow: building a statement, rendering to Cypher, binding `name`, and mapping results. In a real project, expose the renderer as a shared bean rather than creating one per repository, and use an entity or projection appropriate to the use case. The mapping snippet above assumes every `Person` node has a string `personId` property.
 
-Nếu statement cũng khai báo các placeholder `$name` và `$minimumAge`, bind từng tham số với tên tương ứng:
+If the statement also declares `$name` and `$minimumAge` placeholders, bind each parameter by its corresponding name:
 
 ```java
 neo4jClient.query(cypher)
@@ -150,23 +150,23 @@ neo4jClient.query(cypher)
         .all();
 ```
 
-Giữ tham số tách biệt với câu Cypher giúp giá trị người dùng không bị diễn giải như cú pháp truy vấn. Không nối chuỗi tên, email hoặc dữ liệu request vào nội dung Cypher đã render.
+Keeping parameters separate from the Cypher query prevents user values from being interpreted as query syntax. Never concatenate names, emails, or request data into rendered Cypher text.
 
-## 6. Named parameter và giá trị literal
+## 6. Named Parameters and Literal Values
 
-Với dữ liệu đến từ request hoặc nguồn bên ngoài, ưu tiên parameter:
+For data coming from requests or external sources, prefer parameters:
 
 ```java
 person.property("name").isEqualTo(Cypher.parameter("name"))
 ```
 
-Parameter cho phép cùng một statement được tái sử dụng với các giá trị khác nhau. Nó cũng giúp query plan cache có cơ hội tái sử dụng kế hoạch khi cấu trúc truy vấn không đổi.
+Parameters allow the same statement to be reused with varying values. They also give the query plan cache a chance to reuse plans when the query structure remains unchanged.
 
-Literal phù hợp với hằng số do ứng dụng kiểm soát và thực sự là một phần cố định của cấu trúc truy vấn. Không dùng literal để nhúng dữ liệu người dùng vào câu Cypher. Nếu cần tạo label, relationship type hoặc property key động, hãy chọn từ danh sách identifier được whitelist trong code; parameter thông thường dùng cho giá trị chứ không thay thế tùy ý cấu trúc Cypher.
+Literals are appropriate for application-controlled constants that are genuinely fixed parts of the query structure. Never use literals to embed user-supplied data into Cypher. If you need dynamic labels, relationship types, or property keys, select them from a code-level allow-listed set of identifiers; regular parameters are for values, not arbitrary structural Cypher substitution.
 
-## 7. Chọn dialect phù hợp với Neo4j mục tiêu
+## 7. Selecting a Dialect Matching the Target Neo4j Version
 
-Dialect mô tả tập cú pháp mà renderer hướng tới. Ví dụ, khi ứng dụng triển khai trên Neo4j 5, có thể cấu hình `Dialect.NEO4J_5`:
+The dialect specifies the syntax set the renderer targets. For example, when deploying on Neo4j 5, you can configure `Dialect.NEO4J_5`:
 
 ```java
 Configuration neo4j5Configuration = Configuration.newConfig()
@@ -176,7 +176,7 @@ Configuration neo4j5Configuration = Configuration.newConfig()
 Renderer neo4j5Renderer = Renderer.getRenderer(neo4j5Configuration);
 ```
 
-Nếu ứng dụng cần tương thích với một phiên bản Neo4j 4.x và phiên bản Cypher-DSL đang dùng cung cấp dialect tương ứng, có thể cấu hình dialect Neo4j 4:
+If the application must remain compatible with a Neo4j 4.x version and your Cypher-DSL version provides the corresponding dialect, you can configure the Neo4j 4 dialect:
 
 ```java
 Configuration neo4j4Configuration = Configuration.newConfig()
@@ -186,13 +186,13 @@ Configuration neo4j4Configuration = Configuration.newConfig()
 Renderer neo4j4Renderer = Renderer.getRenderer(neo4j4Configuration);
 ```
 
-Tên dialect và các tính năng renderer có thể thay đổi theo phiên bản Cypher-DSL. Hãy kiểm tra enum và tài liệu của đúng phiên bản dependency đã khóa trong dự án. Không sao chép một tên dialect từ ví dụ của phiên bản khác mà chưa xác minh nó tồn tại trong dependency hiện tại.
+Dialect names and renderer capabilities can change between Cypher-DSL versions. Inspect the enum and documentation for the exact dependency version locked in your project. Never copy a dialect name from another version's example without verifying it exists in your current dependency.
 
-Chọn dialect cũ không làm cho mọi cú pháp mới tự động trở nên tương thích. Nếu statement sử dụng một tính năng mà máy chủ đích không hỗ trợ, truy vấn vẫn có thể thất bại. Dialect là hướng dẫn render, không phải bộ giả lập toàn bộ khả năng của Neo4j server.
+Choosing an older dialect does not automatically make all newer syntax compatible. If a statement uses a feature the target server does not support, the query can still fail. A dialect is a rendering guide, not an emulator of the entire Neo4j server's capabilities.
 
-## 8. Kiểm tra đầu ra render
+## 8. Inspecting Rendered Output
 
-Nên kiểm tra statement sau khi render để phát hiện lỗi cấu trúc trước khi gửi đến database. Với truy vấn ví dụ, có thể kiểm tra các thành phần chính:
+Inspect the statement after rendering to catch structural mistakes before sending it to the database. For the example query, you can assert the key components:
 
 ```java
 String cypher = renderer.render(statement).getCypher();
@@ -204,20 +204,20 @@ assertThat(cypher).contains("RETURN");
 assertThat(cypher).doesNotContain("Lan");
 ```
 
-Kiểm tra nên tập trung vào ý nghĩa và các placeholder quan trọng, tránh phụ thuộc quá mức vào khoảng trắng hoặc cách xuống dòng do renderer định dạng. Nếu dự án cần snapshot của Cypher, hãy cố định phiên bản Cypher-DSL và chủ động cập nhật snapshot khi nâng cấp thư viện.
+Assertions should focus on semantics and key placeholders, avoiding brittle dependence on whitespace or line breaks formatted by the renderer. If the project maintains Cypher snapshots, pin the Cypher-DSL version and proactively update snapshots when upgrading the library.
 
-Kiểm tra chuỗi render không xác nhận được rằng Neo4j server chấp nhận truy vấn. Nó chỉ xác nhận phần Java tạo ra văn bản như mong đợi.
+Checking the rendered string does not prove the Neo4j server will accept the query. It only confirms that the Java code produced the expected text.
 
-## 9. Kiểm thử tương thích dialect theo nhiều lớp
+## 9. Multi-Layered Dialect Compatibility Testing
 
-Để giảm rủi ro khác biệt giữa môi trường phát triển và production, chia kiểm tra thành các lớp:
+To reduce the risk of differences between development and production environments, split verification into layers:
 
-1. **Unit test cho statement:** xác nhận cấu trúc statement được xây dựng đúng từ Java API.
-2. **Render test:** render bằng dialect mục tiêu và kiểm tra placeholder, label, relationship type, biểu thức cùng thứ tự các mệnh đề quan trọng.
-3. **Integration test:** chạy câu Cypher đã render trên đúng phiên bản Neo4j mà ứng dụng hỗ trợ.
-4. **Compatibility test khi nâng cấp:** chạy lại tập truy vấn đại diện khi thay phiên bản Neo4j hoặc Cypher-DSL.
+1. **Statement unit tests:** verify the statement structure is constructed properly from the Java API.
+2. **Render tests:** render with the target dialect and verify placeholders, labels, relationship types, expressions, and key clause ordering.
+3. **Integration tests:** run the rendered Cypher against the exact Neo4j version(s) the application supports.
+4. **Upgrade compatibility tests:** re-run a representative query suite when changing Neo4j or Cypher-DSL versions.
 
-Ví dụ unit test cho renderer:
+Example unit test for the renderer:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -253,15 +253,15 @@ class PersonStatementTest {
 }
 ```
 
-Unit test này xác nhận renderer tạo được named parameter theo dialect đã chọn. Nó không khởi động Neo4j và không chứng minh truy vấn hợp lệ ở runtime.
+This unit test confirms the renderer generates a named parameter using the selected dialect. It does not start Neo4j and does not prove runtime query validity.
 
-Integration test cần gửi đúng câu Cypher cùng tham số đến một Neo4j server có phiên bản nằm trong ma trận hỗ trợ của ứng dụng. Có thể dùng Neo4j Testcontainers hoặc môi trường test chuyên biệt. Dữ liệu test nên bao gồm node có và không có property tùy chọn, relationship cần duyệt và các trường hợp biên mà truy vấn thực tế gặp phải.
+Integration tests need to send the exact Cypher query and parameters to a Neo4j server whose version is in the application's support matrix. You can use Neo4j Testcontainers or a dedicated test environment. Test data should cover nodes with and without optional properties, traversed relationships, and edge cases real queries encounter.
 
-Nếu ứng dụng hỗ trợ nhiều phiên bản Neo4j, chạy cùng tập integration test trên từng phiên bản được hỗ trợ. Không suy ra tương thích với Neo4j 4 chỉ từ việc truy vấn đã chạy thành công trên Neo4j 5.
+If the application supports multiple Neo4j versions, run the same integration test suite against each supported version. Never infer Neo4j 4 compatibility merely because a query ran successfully on Neo4j 5.
 
-## 10. Quản lý renderer như cấu hình ứng dụng
+## 10. Managing the Renderer as Application Configuration
 
-Trong ứng dụng Spring, có thể khai báo renderer thành bean để mọi repository hoặc component sử dụng cùng dialect:
+In a Spring application, you can declare the renderer as a bean so every repository or component uses the same dialect:
 
 ```java
 import org.neo4j.cypherdsl.core.renderer.Configuration;
@@ -282,37 +282,37 @@ public class CypherDslConfiguration {
 }
 ```
 
-Nếu dự án cần hỗ trợ nhiều dialect, có thể tạo renderer riêng theo cấu hình môi trường hoặc inject một factory quản lý renderer. Tránh chọn dialect từ một giá trị request tùy ý; dialect là quyết định triển khai và cần được kiểm soát như một phần cấu hình hệ thống.
+If a project must support multiple dialects, you can create separate renderers per environment configuration or inject a factory managing renderers. Avoid selecting a dialect from an arbitrary request value; the dialect is a deployment decision and must be controlled as part of system configuration.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Nghĩ render đồng nghĩa với execute | Không có truy vấn nào được gửi đến Neo4j | Gọi `Neo4jClient` hoặc Driver sau khi render |
-| Quên bind một named parameter | Neo4j nhận truy vấn thiếu tham số và báo lỗi | Đối chiếu `Cypher.parameter("name")` với `.to("name")` |
-| Bind tên có dấu `$` | Tên bind không khớp quy ước API | Dùng `.to("name")`, giữ `$name` trong Cypher |
-| Nối dữ liệu người dùng vào Cypher | Có nguy cơ injection và lỗi escape | Dùng named parameter |
-| Dùng dialect không đúng phiên bản server | Câu Cypher có thể dùng cú pháp không được hỗ trợ | Chọn dialect mục tiêu và chạy integration test trên đúng server |
-| Nghĩ dialect bảo đảm tương thích tuyệt đối | Tính năng không được server hỗ trợ vẫn có thể lỗi | Xác minh cú pháp bằng test thực tế trên phiên bản Neo4j đích |
-| Dùng API Cypher-DSL không có trong dependency hiện tại | Lỗi biên dịch hoặc khác biệt hành vi | Khóa phiên bản và đối chiếu API của đúng release |
-| So sánh chuỗi render quá cứng | Test hỏng vì khác format dù ý nghĩa không đổi | Kiểm tra thành phần quan trọng hoặc snapshot có kiểm soát |
-| Cho phép request quyết định label hoặc relationship type tùy ý | Cấu trúc truy vấn có thể bị thao túng | Dùng danh sách identifier được whitelist |
+| Assuming render means execute | No query is ever sent to Neo4j | Call `Neo4jClient` or Driver after rendering |
+| Forgetting to bind a named parameter | Neo4j receives a query missing a parameter and errors | Match `Cypher.parameter("name")` with `.to("name")` |
+| Binding a name with a `$` prefix | Bind name mismatches the API convention | Use `.to("name")`, keeping `$name` in Cypher |
+| Concatenating user data into Cypher | Risks injection and escaping bugs | Use named parameters |
+| Using a dialect not matching server version | Cypher may use unsupported syntax | Choose the target dialect and run integration tests on the real server |
+| Thinking a dialect guarantees full compatibility | Features unsupported by the server can still fail | Verify syntax with real tests on the target Neo4j version |
+| Calling Cypher-DSL APIs missing in current dependency | Compile errors or behavioral differences | Pin versions and check API docs for the exact release |
+| Overly strict rendered string comparisons | Tests break on formatting changes despite unchanged semantics | Assert key components or use controlled snapshots |
+| Letting requests choose arbitrary labels or relationship types | Query structure can be manipulated | Use an allow-listed set of identifiers |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Xây dựng một truy vấn tìm người theo tên bằng Cypher-DSL:
+Build a query finding people by name with Cypher-DSL:
 
-1. Tạo `Node` có label `Person` và symbolic name `p`.
-2. Tạo điều kiện `p.name = $name` bằng `Cypher.parameter("name")`.
-3. Hoàn thiện `Statement` và render bằng `Renderer`.
-4. Chọn `Dialect.NEO4J_5` nếu môi trường test sử dụng Neo4j 5 và phiên bản DSL hỗ trợ dialect đó.
-5. Kiểm tra chuỗi render có `MATCH`, `WHERE`, `$name` và `RETURN`.
-6. Thực thi bằng `Neo4jClient`, bind giá trị qua `.bind(value).to("name")`.
-7. Viết integration test trên đúng phiên bản Neo4j mục tiêu.
-8. Nếu ứng dụng cần hỗ trợ một phiên bản Neo4j khác, tạo renderer tương ứng và chạy lại bộ kiểm thử tương thích.
+1. Create a `Node` with label `Person` and symbolic name `p`.
+2. Build the condition `p.name = $name` using `Cypher.parameter("name")`.
+3. Finalize the `Statement` and render it with `Renderer`.
+4. Choose `Dialect.NEO4J_5` if your test environment runs Neo4j 5 and the DSL version supports that dialect.
+5. Verify the rendered string contains `MATCH`, `WHERE`, `$name`, and `RETURN`.
+6. Execute with `Neo4jClient`, binding the value via `.bind(value).to("name")`.
+7. Write an integration test against the exact target Neo4j version.
+8. If the application needs to support another Neo4j version, create a corresponding renderer and re-run the compatibility test suite.
 
-Sau bài tập, cần giải thích được vai trò của `Statement`, `Renderer`, `Dialect`, vì sao parameter được bind sau khi render và vì sao unit render test chưa đủ để kết luận truy vấn tương thích với server.
+After completing the exercise, you should be able to explain the roles of `Statement`, `Renderer`, and `Dialect`, why parameters are bound after rendering, and why unit render tests alone are not enough to conclude a query is server-compatible.
 
-## Kết luận
+## Conclusion
 
-Cypher-DSL xây dựng truy vấn dưới dạng `Statement`, `Renderer` chuyển statement thành Cypher và named parameter giữ dữ liệu đầu vào tách khỏi cấu trúc câu lệnh. Chọn dialect tường minh theo phiên bản Neo4j mục tiêu, bind placeholder bằng `Neo4jClient` hoặc Driver và kiểm tra cả đầu ra render lẫn truy vấn thực tế. Unit test xác nhận cách render; integration test trên đúng phiên bản Neo4j mới xác nhận khả năng thực thi. Kết hợp các lớp kiểm tra này giúp truy vấn dễ bảo trì và giảm lỗi khi nâng cấp Cypher-DSL hoặc Neo4j.
+Cypher-DSL constructs queries as `Statement` objects, `Renderer` turns statements into Cypher, and named parameters keep input data separate from command structure. Explicitly select a dialect for your target Neo4j version, bind placeholders via `Neo4jClient` or the Driver, and verify both rendered output and real execution. Unit tests validate rendering; integration tests on the target Neo4j version validate execution. Combining these test layers keeps queries maintainable and reduces errors when upgrading Cypher-DSL or Neo4j.

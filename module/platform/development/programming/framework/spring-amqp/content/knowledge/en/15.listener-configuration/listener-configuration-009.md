@@ -1,12 +1,12 @@
-# @SendTo, giá trị trả về và thông điệp phản hồi
+# @SendTo, Return Values, and Reply Messages
 
-Trong chương **Listener khai báo** của **SPRING_AMQP**, phương thức **@RabbitListener** không chỉ nhận và xử lý message. Khi phương thức **trả về một giá trị**, Spring AMQP có thể chuyển giá trị đó thành một **reply message** và publish đến địa chỉ phản hồi phù hợp. Annotation **@SendTo** giúp khai báo **địa chỉ phản hồi dự phòng** cho trường hợp request không có thuộc tính **replyTo**.
+In the **Declarative Listeners** chapter of **SPRING_AMQP**, a **@RabbitListener** method does more than just receive and process messages. When the method **returns a value**, Spring AMQP can convert that value into a **reply message** and publish it to an appropriate reply destination. The **@SendTo** annotation declares a **fallback reply address** when the incoming request lacks a **replyTo** property.
 
-Chủ đề này kết nối ba phần của Spring AMQP: **RabbitTemplate** ở phía gửi, **exchange/queue/binding** ở tầng định tuyến, và **@RabbitListener** ở phía xử lý. Ví dụ xuyên suốt là một dịch vụ tính toán báo giá: caller gửi yêu cầu, listener tính kết quả và trả lại phản hồi. Bài học cũng làm rõ khi nào nên dùng request/reply, cách xử lý kết quả rỗng, timeout, exception, converter, correlation và những giới hạn độ tin cậy cần tính đến.
+This topic connects three parts of Spring AMQP: **RabbitTemplate** on the sending side, **exchanges/queues/bindings** at the routing layer, and **@RabbitListener** on the processing side. The running example is a quote calculation service: the caller sends a request, and the listener computes and returns a result. This lesson also clarifies when to use request/reply and how to handle empty results, timeouts, exceptions, converters, correlation, and reliability limits.
 
-> **Điểm quan trọng:** **@SendTo không phải lệnh gửi một message mới độc lập.** Nó xác định nơi listener gửi **giá trị trả về** khi phù hợp. Nếu request đã mang thuộc tính AMQP **replyTo**, Spring AMQP ưu tiên địa chỉ đó; **@SendTo chỉ là phương án dự phòng**.
+> **Key point:** **@SendTo is not a standalone command to send an arbitrary new message.** It specifies where the listener sends its **return value** when applicable. If the request already carries an AMQP **replyTo** property, Spring AMQP prioritizes that address; **@SendTo is only the fallback**.
 
-## 1. Một request và một reply được tạo như thế nào?
+## 1. How Are a Request and Reply Created?
 
 ~~~mermaid
 sequenceDiagram
@@ -16,58 +16,58 @@ sequenceDiagram
     participant L as @RabbitListener
     participant R as Reply destination
     C->>E: Publish request (replyTo + correlation)
-    E->>Q: Route theo binding
+    E->>Q: Route via binding
     Q->>L: Delivery
-    L->>L: Chạy nghiệp vụ
-    L->>R: Publish giá trị trả về
-    R-->>C: Reply tới địa chỉ do caller chỉ định
-    Note over C: Ghép reply với request tương ứng
+    L->>L: Run business logic
+    L->>R: Publish return value
+    R-->>C: Reply to caller-specified destination
+    Note over C: Correlate reply with matching request
 ~~~
 
-Ở phía caller:
+On the caller side:
 
-1. **RabbitTemplate** publish request đến một **exchange + routing key**.
-2. Khi gọi **convertSendAndReceive(...)**, template quản lý việc thiết lập địa chỉ reply và cơ chế correlation cần thiết.
-3. Caller chờ một reply hoặc kết thúc theo **replyTimeout**.
+1. **RabbitTemplate** publishes a request to an **exchange + routing key**.
+2. When calling **convertSendAndReceive(...)**, the template manages setting the reply address and required correlation mechanism.
+3. The caller waits for a reply or stops when **replyTimeout** expires.
 
-Ở phía listener:
+On the listener side:
 
-1. **@RabbitListener** nhận message từ **request queue**.
-2. Spring chuyển body đến tham số phương thức thông qua message converter.
-3. Listener trả về một giá trị khác **void/null**.
-4. Spring chuyển giá trị đó thành reply message và gửi đến địa chỉ **replyTo** trên request; nếu không có thì xét **@SendTo**.
-5. Consumer của reply nhận phản hồi; **RabbitTemplate** có thể ghép phản hồi với request đang chờ.
+1. **@RabbitListener** receives the message from the **request queue**.
+2. Spring converts the body into method arguments via the message converter.
+3. The listener returns a non-**void/null** value.
+4. Spring converts that value into a reply message and sends it to the request's **replyTo** address; if absent, it falls back to **@SendTo**.
+5. The reply consumer receives the response; **RabbitTemplate** correlates the response with the waiting request.
 
-**Request queue** và **reply destination** là hai vai trò khác nhau. Chúng có thể dùng các exchange/queue khác nhau; không phải cứ listener trả về một String là String đó tự xuất hiện trong cùng queue nhận request.
+The **request queue** and **reply destination** serve two different roles. They can use completely different exchanges/queues; returning a `String` from a listener does not mean that `String` lands back in the same request queue.
 
-## 2. Ba cách viết listener: void, trả về giá trị và trả về Message
+## 2. Three Ways to Write a Listener: `void`, Return Value, and Returning `Message`
 
-| Kiểu listener | Hành vi mong đợi | Trường hợp dùng |
+| Listener Style | Expected Behavior | When to Use |
 |---|---|---|
-| **void handle(Request)** | Không có giá trị kết quả để gửi làm reply | Event consumer, fire-and-forget |
-| **String handle(Request)** | Spring có thể tạo reply từ String | RPC đơn giản, phản hồi văn bản |
-| **ReplyDto handle(Request)** | Converter tuần tự hóa DTO thành reply | API bất đồng bộ có contract rõ |
-| **org.springframework.messaging.Message<ReplyDto>** | Trả payload và header bổ sung | Reply cần metadata |
-| **org.springframework.amqp.core.Message** | Trả body byte và AMQP properties đã tạo | Kiểm soát thấp tầng về reply |
-| **CompletableFuture<ReplyDto>** | Reply sau khi tác vụ bất đồng bộ hoàn tất nếu dùng phiên bản/config hỗ trợ | Tránh giữ thread listener trong lúc đợi I/O |
+| **void handle(Request)** | No return value sent as a reply | Event consumer, fire-and-forget |
+| **String handle(Request)** | Spring can build a reply from the `String` | Simple RPC, text responses |
+| **ReplyDto handle(Request)** | Converter serializes DTO into the reply | Async API with a clear contract |
+| **org.springframework.messaging.Message<ReplyDto>** | Returns payload plus extra headers | Replies needing metadata |
+| **org.springframework.amqp.core.Message** | Returns constructed body bytes and AMQP properties | Low-level control over the reply |
+| **CompletableFuture<ReplyDto>** | Replies once async work completes (in supported versions/configs) | Avoid holding listener threads during I/O waits |
 
-**Đừng nhầm kiểu trả về với địa chỉ trả về.** Kiểu trả về quyết định **body và metadata**; **replyTo/@SendTo** quyết định **route**. Một phương thức trả về DTO không có nghĩa message converter luôn biết cách serialize DTO đó thành JSON nếu chưa được cấu hình.
+**Do not confuse the return type with the reply destination.** The return type determines **body and metadata**; **replyTo/@SendTo** determines the **route**. Returning a DTO does not guarantee the message converter knows how to serialize it to JSON unless configured.
 
-### 2.1. Listener trả về null hoặc không trả gì
+### 2.1. Listener Returning `null` or Nothing
 
-Nếu phương thức trả về **void** hoặc giá trị **null**, thông thường sẽ **không có reply message** được gửi. Với caller dùng **convertSendAndReceive(...)**, điều này có thể dẫn đến **reply timeout**.
+If a method returns **void** or **null**, normally **no reply message** is sent. For a caller using **convertSendAndReceive(...)**, this can result in a **reply timeout**.
 
-Không nên dùng giá trị null như một thông báo nghiệp vụ “không tìm thấy” nếu caller cần kết luận chắc chắn. Hãy trả về một **reply DTO có trạng thái rõ ràng** như **NOT_FOUND** hoặc **VALIDATION_ERROR**.
+Do not use `null` to represent a "not found" business outcome when the caller needs a definite answer. Return a **reply DTO with an explicit status** such as **NOT_FOUND** or **VALIDATION_ERROR**.
 
-### 2.2. Exception không mặc nhiên trở thành reply lỗi
+### 2.2. Exceptions Do Not Automatically Become Error Replies
 
-Nếu listener ném exception trong lúc xử lý, Spring AMQP **không mặc định biến exception đó thành một response DTO thành công** cho caller. Tùy error handler, requeue, retry và DLX, request có thể bị gửi lại hoặc đưa vào dead-letter; caller có thể hết thời gian chờ reply.
+If a listener throws an exception during processing, Spring AMQP **does not turn that exception into a normal response DTO** for the caller by default. Depending on the error handler, requeue, retry, and DLX settings, the request may be redelivered or dead-lettered while the caller times out waiting for a reply.
 
-Muốn trả lỗi nghiệp vụ có cấu trúc, hãy thiết kế **ReplyDto** có status/errorCode và bắt những lỗi **được dự kiến thuộc hợp đồng**. Không biến lỗi hạ tầng tạm thời thành một response thành công giả.
+To return structured business errors, design a **ReplyDto** with status/errorCode fields and catch errors **expected by the contract**. Never disguise transient infrastructure failures as fake success responses.
 
-## 3. @SendTo chọn nơi gửi reply như thế nào?
+## 3. How Does `@SendTo` Pick the Reply Destination?
 
-Trong Spring AMQP, một phương thức **@RabbitListener** có thể khai báo:
+In Spring AMQP, a **@RabbitListener** method can declare:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -79,57 +79,57 @@ public class GreetingListener {
     @RabbitListener(queues = "greetings.requests.q")
     @SendTo("greetings.replies.q")
     public String greet(String name) {
-        return "Xin chao, " + name;
+        return "Hello, " + name;
     }
 }
 ~~~
 
-Khi listener trả về String, Spring AMQP sẽ gửi reply:
+When the listener returns a `String`, Spring AMQP sends the reply:
 
-- **Nếu request có replyTo:** dùng **replyTo** của request.
-- **Nếu request không có replyTo:** dùng **greetings.replies.q** từ **@SendTo**.
-- **Nếu không có cả hai:** không có địa chỉ phản hồi hợp lệ được xác định; việc trả về dữ liệu mà không chỉ định reply route không tạo ra một phản hồi có thể giao đến caller một cách đáng tin cậy.
+- **If the request has `replyTo`:** uses the request's **replyTo**.
+- **If the request has no `replyTo`:** uses **greetings.replies.q** from **@SendTo**.
+- **If neither is present:** no valid reply destination is defined; returning data without specifying a reply route will not reliably deliver a response to the caller.
 
-Ví dụ queue **greetings.replies.q** phải tồn tại hoặc được khai báo bởi ứng dụng/đội vận hành. Một chuỗi tên queue trong **@SendTo** không tự đảm bảo queue có sẵn.
+Here, the **greetings.replies.q** queue must already exist or be declared by the app/operations. A queue name string in **@SendTo** does not guarantee the queue exists.
 
-### 3.1. Cú pháp exchange/routingKey
+### 3.1. `exchange/routingKey` Syntax
 
-Giá trị của **@SendTo** không phải URL HTTP. Spring AMQP hiểu nó như địa chỉ reply với dạng **exchange/routingKey**:
+The value of **@SendTo** is not an HTTP URL. Spring AMQP parses it as a reply address in the form **exchange/routingKey**:
 
-| Giá trị @SendTo | Exchange reply | Routing key |
+| `@SendTo` Value | Reply Exchange | Routing Key |
 |---|---|---|
-| **greetings.replies.q** | Default exchange (tên rỗng) | greetings.replies.q |
+| **greetings.replies.q** | Default exchange (empty name) | greetings.replies.q |
 | **/greetings.replies.q** | Default exchange | greetings.replies.q |
 | **greetings.replies/rpc.result** | greetings.replies | rpc.result |
-| **greetings.replies/** | greetings.replies | Chuỗi rỗng |
-| **/** hoặc chuỗi rỗng | Default exchange | Chuỗi rỗng |
+| **greetings.replies/** | greetings.replies | Empty string |
+| **/** or empty string | Default exchange | Empty string |
 
-Trường hợp thứ nhất tiện khi reply sẽ được gửi trực tiếp tới **queue có tên cố định**: default exchange định tuyến theo queue name. Trường hợp có **exchange/routingKey** phù hợp khi cần binding và quản lý đường đi phản hồi rõ ràng.
+The first form is convenient when replies go straight to a **fixed-name queue**: the default exchange routes by queue name. The **exchange/routingKey** form fits when you want explicit bindings and managed reply routing.
 
-**Cẩn thận với dấu gạch chéo:** **exchange/routingKey** là quy ước parse của Spring AMQP cho địa chỉ phản hồi; không phải cú pháp routing key của topic exchange. Trong các ví dụ nên đặt tên exchange/queue rõ ràng, không nhúng dấu **/** vào tên để tránh nhập nhằng.
+**Watch out for slashes:** **exchange/routingKey** is Spring AMQP's reply-address parsing convention, not topic exchange routing-key syntax. Keep exchange/queue names clean and avoid embedding **/** in names to prevent ambiguity.
 
-### 3.2. Thứ tự ưu tiên của replyTo và @SendTo
+### 3.2. Precedence of `replyTo` vs. `@SendTo`
 
 ~~~mermaid
 flowchart TD
-    A["@RabbitListener xử lý xong"] --> B{"Có giá trị trả về khác null?"}
-    B -->|"Không"| X["Không tự gửi reply"]
-    B -->|"Có"| C{"Request có replyTo?"}
-    C -->|"Có"| D["Gửi đến replyTo của request"]
-    C -->|"Không"| E{"Có @SendTo hợp lệ?"}
-    E -->|"Có"| F["Gửi theo @SendTo"]
-    E -->|"Không"| G["Thiếu reply destination<br/>cần cấu hình hoặc xử lý lỗi"]
+    A["@RabbitListener finishes"] --> B{"Non-null return value?"}
+    B -->|"No"| X["No automatic reply sent"]
+    B -->|"Yes"| C{"Request has replyTo?"}
+    C -->|"Yes"| D["Send to request's replyTo"]
+    C -->|"No"| E{"Valid @SendTo present?"}
+    E -->|"Yes"| F["Send per @SendTo"]
+    E -->|"No"| G["Missing reply destination<br/>needs config or error handling"]
 ~~~
 
-Điều này giải thích tình huống thường gặp: bạn thêm **@SendTo("my.fixed.reply.queue")** nhưng khi caller dùng **RabbitTemplate.convertSendAndReceive(...)**, phản hồi **không đi vào queue cố định**. Đó là hành vi đúng, vì template đã đặt **replyTo** riêng cho lời gọi request/reply.
+This explains a common surprise: you add **@SendTo("my.fixed.reply.queue")**, yet when the caller uses **RabbitTemplate.convertSendAndReceive(...)**, the response **does not enter the fixed queue**. That is expected behavior, because the template attached its own **replyTo** for the request/reply call.
 
-## 4. Thực hành hoàn chỉnh: replyTo từ RabbitTemplate và @SendTo dự phòng
+## 4. Complete Practice: `replyTo` from `RabbitTemplate` and Fallback `@SendTo`
 
-Ví dụ dùng **Spring Boot + Spring AMQP** với một dịch vụ nhân đôi số nguyên. Để dễ quan sát, body request và reply đều là **String**, không phụ thuộc vào JSON converter.
+This example uses **Spring Boot + Spring AMQP** with an integer-doubling service. To keep things easy to observe, both request and reply bodies are **String**, without depending on a JSON converter.
 
-### 4.1. Dependency và kết nối
+### 4.1. Dependency and Connection
 
-Trong Maven:
+In Maven:
 
 ~~~xml
 <dependency>
@@ -138,7 +138,7 @@ Trong Maven:
 </dependency>
 ~~~
 
-Ví dụ **application.yml**, với RabbitMQ local đã có tài khoản và vhost:
+Sample **application.yml**, assuming local RabbitMQ already has the user and vhost:
 
 ~~~yaml
 spring:
@@ -152,11 +152,11 @@ spring:
       reply-timeout: 5s
 ~~~
 
-**reply-timeout** là giới hạn chờ phản hồi nghiệp vụ của **RabbitTemplate**; không phải **publisher confirm timeout**. Cấp mật khẩu thật qua biến môi trường/secret. Trong production cần xem SLO và thời gian xử lý thực tế trước khi chọn timeout.
+**reply-timeout** is the business response wait limit on **RabbitTemplate**, not the **publisher confirm timeout**. Supply real passwords via environment variables/secrets. In production, review SLOs and actual processing times before setting timeouts.
 
-### 4.2. Khai báo request/reply topology
+### 4.2. Declaring Request/Reply Topology
 
-Dùng request exchange và một reply exchange riêng để minh họa định tuyến. Reply queue cố định đóng vai trò **fallback** khi caller không đặt replyTo.
+Use a request exchange and a separate reply exchange to demonstrate routing. The fixed reply queue serves as the **fallback** when callers do not set `replyTo`.
 
 ~~~java
 import org.springframework.amqp.core.BindingBuilder;
@@ -206,9 +206,9 @@ public class RpcTopology {
 }
 ~~~
 
-**RabbitAdmin** có thể tự khai báo các bean trên khi Spring Boot đã cấu hình kết nối và cơ chế khai báo tự động được bật. Request và reply ở cùng vhost **app_dev**.
+**RabbitAdmin** can auto-declare these beans once Spring Boot establishes the connection and auto-declaration is enabled. Request and reply live in the same **app_dev** vhost.
 
-### 4.3. Viết @RabbitListener có @SendTo
+### 4.3. Writing `@RabbitListener` with `@SendTo`
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -227,13 +227,13 @@ public class DoubleNumberListener {
 }
 ~~~
 
-Khi nhận **"21"**, phương thức trả về **"result=42"**. Spring AMQP sử dụng message converter để tạo reply body từ String. Với **SimpleMessageConverter**, String thường được chuyển sang dữ liệu văn bản.
+Upon receiving **"21"**, the method returns **"result=42"**. Spring AMQP uses the message converter to build the reply body from the `String`. With **SimpleMessageConverter**, `String` is encoded as text data.
 
-Nếu request có replyTo, reply đi theo replyTo. Nếu request không có replyTo, Spring dùng địa chỉ **calc.rpc.replies/calc.result**, qua binding đến queue **calc.rpc.fallback.replies.q**.
+If the request has `replyTo`, the reply goes to `replyTo`. If not, Spring uses **calc.rpc.replies/calc.result**, routing via the binding to **calc.rpc.fallback.replies.q**.
 
-Đoạn code này đơn giản hóa validation. Trong hệ thống thật cần kiểm tra input, giới hạn giá trị, tránh overflow khi nhân và có reply status rõ ràng cho lỗi nghiệp vụ.
+This code simplifies validation. In a real system, validate inputs, enforce bounds to avoid integer overflow on multiplication, and return explicit status codes for business errors.
 
-### 4.4. Gọi request/reply bằng convertSendAndReceive
+### 4.4. Calling Request/Reply with `convertSendAndReceive`
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -256,12 +256,12 @@ public class DoubleNumberClient {
 
         if (result == null) {
             throw new IllegalStateException(
-                    "Khong nhan duoc reply trong thoi gian cho"
+                    "No reply received within timeout"
             );
         }
         if (!(result instanceof String)) {
             throw new IllegalStateException(
-                    "Reply khong dung kieu: " + result.getClass()
+                    "Unexpected reply type: " + result.getClass()
             );
         }
         return (String) result;
@@ -269,15 +269,15 @@ public class DoubleNumberClient {
 }
 ~~~
 
-Ví dụ gọi **calculate(21)** có kết quả **result=42** nếu listener phản hồi trước reply timeout và không có lỗi định tuyến hoặc chuyển đổi.
+Calling **calculate(21)** returns **result=42** if the listener replies before `replyTimeout` with no routing or conversion errors.
 
-**Chú ý:** **RabbitTemplate.convertSendAndReceive(...)** thường dùng cơ chế **direct reply-to** khi RabbitMQ hỗ trợ và template không cấu hình reply queue riêng. Spring AMQP quản lý **replyTo/correlation** cho lời gọi này. Vì vậy, reply **không đi qua fallback reply exchange** của ví dụ.
+**Note:** **RabbitTemplate.convertSendAndReceive(...)** typically uses **direct reply-to** when RabbitMQ supports it and no custom reply queue is configured on the template. Spring AMQP manages **replyTo/correlation** for the call. Therefore, the reply **does not pass through the fallback reply exchange** in the example.
 
-Nếu không có reply trước timeout, phiên bản Spring AMQP thông dụng trả về **null**; ứng dụng phải quyết định cách xử lý thay vì giả định null là kết quả nghiệp vụ hợp lệ.
+If no reply arrives before the timeout, standard Spring AMQP versions return **null**; the application must handle it explicitly rather than assuming `null` is a valid business outcome.
 
-### 4.5. Thử @SendTo khi không có replyTo
+### 4.5. Testing `@SendTo` Without `replyTo`
 
-Dùng một lệnh gửi **không chờ reply**:
+Use a fire-and-forget send **without waiting for a reply**:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -287,15 +287,15 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Trong tình huống publisher không tự đặt **replyTo**, listener vẫn trả về **result=42**; Spring sử dụng **@SendTo** để publish vào exchange **calc.rpc.replies** với key **calc.result**. Message sẽ được route tới **calc.rpc.fallback.replies.q**.
+When the publisher does not set **replyTo**, the listener still returns **result=42**; Spring uses **@SendTo** to publish to **calc.rpc.replies** with routing key **calc.result**. The message routes to **calc.rpc.fallback.replies.q**.
 
-Để quan sát, đừng chạy consumer riêng trên fallback queue; mở RabbitMQ Management UI, chọn đúng vhost, kiểm tra message **Ready** ở queue này.
+To observe it, do not run a separate consumer on the fallback queue; open RabbitMQ Management UI, select the right vhost, and inspect the **Ready** message in this queue.
 
-**Khác biệt quan trọng:** Lệnh **convertAndSend(...)** chỉ publish request và không tự lấy reply về. Nếu bạn cần nhận giá trị trả về trực tiếp trong caller, dùng request/reply hoặc tạo một consumer của reply queue cùng cơ chế correlation riêng.
+**Important difference:** **convertAndSend(...)** only publishes the request and does not retrieve a reply. If the caller needs the return value directly, use request/reply or set up a consumer on the reply queue with explicit correlation.
 
-## 5. Request/reply với direct reply-to
+## 5. Request/Reply with Direct Reply-To
 
-RabbitMQ cung cấp cơ chế **direct reply-to** phục vụ RPC nhẹ, để caller có thể nhận reply mà không cần tạo một reply queue độc lập cho mỗi request.
+RabbitMQ provides **direct reply-to** for lightweight RPC so callers can receive replies without creating a dedicated reply queue per request.
 
 ~~~mermaid
 flowchart LR
@@ -306,22 +306,22 @@ flowchart LR
     R --> C
 ~~~
 
-### 5.1. Direct reply-to và reply queue cố định
+### 5.1. Direct Reply-To vs. Fixed Reply Queue
 
-| Tiêu chí | Direct reply-to | Reply queue cố định |
+| Criterion | Direct Reply-To | Fixed Reply Queue |
 |---|---|---|
-| Cách dùng | RabbitTemplate có thể tự chọn khi hỗ trợ | Ứng dụng quản lý queue/listener reply |
-| Cần khai báo queue reply riêng | Thường không | Có |
-| Chi phí quản lý topology reply | Thấp | Cao hơn |
-| Persistence của reply | **Không phải queue durable thông thường** | Phụ thuộc cấu hình queue/message |
-| Trường hợp dùng | RPC ngắn, chấp nhận timeout và retry | Muốn kiểm soát reply consumer, concurrency hoặc topology riêng |
-| Correlation | Template hỗ trợ tự ghép request/reply | Phải cấu hình đúng, nhất là khi có nhiều request in-flight |
+| Usage | `RabbitTemplate` can choose it automatically when supported | Application manages the reply queue/listener |
+| Requires declaring a separate reply queue | Usually no | Yes |
+| Reply topology overhead | Low | Higher |
+| Reply persistence | **Not a normal durable queue** | Depends on queue/message settings |
+| Use case | Short RPCs that tolerate timeouts and retries | Need full control over reply consumers, concurrency, or custom topology |
+| Correlation | Template handles request/reply matching | Must be configured carefully, especially with concurrent in-flight requests |
 
-**Direct reply-to có ngữ nghĩa at-most-once đối với reply**: nếu caller ngắt kết nối hoặc không còn nhận reply, phản hồi có thể bị mất. Nó **không** là giải pháp thay thế durable queue hay quy trình công việc kéo dài.
+**Direct reply-to has at-most-once semantics for replies**: if the caller disconnects or stops listening, the reply is lost. It is **not** a substitute for durable queues or long-running workflows.
 
-Với reply queue cố định, việc làm queue durable cũng không tự bảo đảm caller đang chờ còn tồn tại, biết ID tương ứng hay xử lý được reply muộn; vẫn cần xử lý lifecycle và correlation rõ ràng.
+Even with a fixed durable reply queue, durability alone does not guarantee the waiting caller is still alive, knows the ID, or can handle a late reply; explicit lifecycle and correlation handling remain necessary.
 
-### 5.2. Timeout không hủy công việc
+### 5.2. Timeouts Do Not Cancel Work
 
 ~~~mermaid
 sequenceDiagram
@@ -330,34 +330,34 @@ sequenceDiagram
     participant L as Listener
     C->>Q: Request A
     Q->>L: Delivery A
-    Note over L: Tác vụ chạy lâu
-    Note over C: replyTimeout hết
-    C-->>C: convertSendAndReceive trả null
-    L->>C: Reply A đến muộn
-    Note over C: Request đã hết thời gian chờ<br/>Reply muộn có thể bị bỏ
+    Note over L: Long-running task
+    Note over C: replyTimeout expires
+    C-->>C: convertSendAndReceive returns null
+    L->>C: Reply A arrives late
+    Note over C: Request already timed out<br/>Late reply may be discarded
 ~~~
 
-**Reply timeout chỉ là giới hạn chờ của caller.** Nó không mặc nhiên gửi lệnh cancel tới listener. Nếu caller retry request A, listener có thể xử lý **hai lần**; request/reply không tự bảo đảm exactly-once.
+**A reply timeout is only the caller's wait limit.** It does not automatically send a cancel command to the listener. If the caller retries request A, the listener may execute it **twice**; request/reply does not guarantee exactly-once processing.
 
-Vì vậy, với nghiệp vụ có side effect (thanh toán, đặt chỗ, gửi hóa đơn), phải dùng **requestId/idempotency key** và chiến lược trạng thái phù hợp. Các thao tác cần thời gian dài thường phù hợp hơn với **command + event kết quả** thay vì giữ thread HTTP chờ RPC qua RabbitMQ.
+Therefore, for operations with side effects (payments, bookings, invoicing), always use a **requestId/idempotency key** and proper state transitions. Long-running work is generally better modeled as **command + result event** rather than blocking an HTTP thread on RabbitMQ RPC.
 
-## 6. Return value và MessageConverter
+## 6. Return Values and `MessageConverter`
 
-Giá trị Java trả về từ **@RabbitListener** được xử lý qua lớp chuyển đổi message. Nếu dùng sai converter, reply có thể đến nhưng caller không deserialize được.
+The Java value returned from **@RabbitListener** passes through the message conversion layer. With the wrong converter, a reply may arrive yet fail deserialization on the caller.
 
-| Giá trị listener trả về | Converter thông dụng | Reply body/properties |
+| Listener Return Type | Typical Converter | Reply Body / Properties |
 |---|---|---|
-| **String** | SimpleMessageConverter | Text bytes, thường contentType text/plain |
-| **byte[]** | SimpleMessageConverter | Binary bytes |
-| **DTO Java** | JSON MessageConverter | JSON, contentType application/json |
-| **Spring Messaging Message<T>** | Converter + header mapping | Payload và headers do phương thức cung cấp |
-| **Spring AMQP Message** | Không cần convert body lần nữa | Body bytes/properties do phương thức tạo |
+| **String** | `SimpleMessageConverter` | Text bytes, usually `contentType` `text/plain` |
+| **byte[]** | `SimpleMessageConverter` | Binary bytes |
+| **Java DTO** | JSON `MessageConverter` | JSON, `contentType` `application/json` |
+| **Spring Messaging `Message<T>`** | Converter + header mapping | Payload and headers supplied by the method |
+| **Spring AMQP `Message`** | No second body conversion needed | Body bytes/properties constructed by the method |
 
-Nếu client và listener không cùng codebase hoặc khác ngôn ngữ, nên thống nhất **contentType, charset, schemaVersion và reply DTO**, không dựa vào tên class Java có trong type headers nội bộ.
+When client and listener live in separate codebases or languages, standardize **contentType, charset, schemaVersion, and reply DTO** rather than relying on internal Java class names in type headers.
 
-### 6.1. Trả về DTO bằng JSON converter
+### 6.1. Returning DTOs with a JSON Converter
 
-Đối với Spring AMQP 3.x với Jackson 2, một cấu hình thường gặp:
+For Spring AMQP 3.x with Jackson 2, a common setup:
 
 ~~~java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -375,9 +375,9 @@ public class JsonReplyConverterConfig {
 }
 ~~~
 
-Để dùng kiểu converter này, dự án cần Jackson phù hợp và phải đảm bảo **RabbitTemplate** và **listener factory** đang dùng converter đó. Với Spring AMQP 4.x/Jackson 3, dùng converter và import tương ứng phiên bản.
+To use this converter, the project needs a compatible Jackson version and both **RabbitTemplate** and the **listener factory** must use it. For Spring AMQP 4.x/Jackson 3, use the version-appropriate converter and imports.
 
-DTO có thể là record:
+The DTO can be a record:
 
 ~~~java
 public record CalculationReply(
@@ -388,7 +388,7 @@ public record CalculationReply(
 ) {}
 ~~~
 
-Ví dụ listener **thay thế**, không chạy đồng thời với **DoubleNumberListener** trên cùng request queue nếu muốn thử một đường xử lý duy nhất:
+An **alternative** listener example—do not run it simultaneously with **DoubleNumberListener** on the same request queue if testing a single flow:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -411,13 +411,13 @@ public class JsonCalculationListener {
 }
 ~~~
 
-Giá trị trả về **CalculationReply** sẽ được JSON converter phù hợp tuần tự hóa thành JSON. Đoạn ví dụ chỉ minh họa cấu trúc reply; trong ứng dụng thật, cần khai báo request DTO và tính kết quả thực sự.
+The returned **CalculationReply** is serialized to JSON by the configured JSON converter. This snippet only demonstrates reply structure; in a real application, define a request DTO and compute the actual result.
 
-**Không mặc định** SimpleMessageConverter sẽ tạo JSON cho mọi DTO. Nếu chỉ nhận **byte[]** hoặc gặp lỗi parse ở phía caller, hãy kiểm tra converter được dùng thực tế và contentType của reply.
+**Do not assume** `SimpleMessageConverter` turns arbitrary DTOs into JSON. If the caller receives `byte[]` or fails parsing, verify the active converters and the reply's `contentType`.
 
-### 6.2. Trả thêm headers bằng Spring Messaging Message
+### 6.2. Returning Extra Headers with Spring Messaging `Message`
 
-Khi cần metadata trong reply, có thể trả về **org.springframework.messaging.Message<T>**:
+When replies need metadata, you can return **org.springframework.messaging.Message<T>**:
 
 ~~~java
 import org.springframework.messaging.Message;
@@ -435,20 +435,20 @@ public Message<String> handleWithHeader(String input) {
 }
 ~~~
 
-Đây là **phương thức minh họa đặt trong một bean được Spring quản lý**, không phải đoạn class hoàn chỉnh. Dùng như phương án thay thế listener khác trên cùng queue.
+This is an **illustrative method inside a Spring-managed bean**, not a complete class. Use it in place of other listeners on the same queue.
 
-Chú ý có **hai kiểu Message khác nhau**:
+Note there are **two distinct `Message` types**:
 
-- **org.springframework.messaging.Message<T>**: trừu tượng Spring Messaging, gồm payload và headers.
-- **org.springframework.amqp.core.Message**: AMQP message thấp tầng có body byte[] và MessageProperties.
+- **org.springframework.messaging.Message<T>**: Spring Messaging abstraction containing payload and headers.
+- **org.springframework.amqp.core.Message**: low-level AMQP message with `byte[]` body and `MessageProperties`.
 
-Khi cần đặt **contentType** cụ thể cho một reply đã được tuần tự hóa, Spring AMQP cung cấp thuộc tính như **replyContentType** và **converterWinsContentType** trên @RabbitListener, hoặc có thể trả về AMQP Message với properties được kiểm soát. Chọn cách phù hợp converter và phiên bản đang sử dụng.
+When you need a specific **contentType** on a serialized reply, Spring AMQP offers attributes such as **replyContentType** and **converterWinsContentType** on `@RabbitListener`, or you can return an AMQP `Message` with controlled properties. Pick what fits your converter and version.
 
-### 6.3. Dùng ReplyPostProcessor để thêm metadata
+### 6.3. Using `ReplyPostProcessor` to Add Metadata
 
-Spring AMQP hỗ trợ xử lý reply trước khi gửi, chẳng hạn thêm header truy vết hoặc version. **ReplyPostProcessor** có thể nhận cả request và reply, hữu ích khi muốn chuyển một số metadata vào response.
+Spring AMQP supports post-processing replies before sending, such as adding tracing or version headers. A **ReplyPostProcessor** receives both request and reply, which is useful when propagating select metadata to the response.
 
-Ví dụ tính chất nghiệp vụ:
+Example business behavior:
 
 ~~~text
 Request:
@@ -461,13 +461,13 @@ Reply:
   body = "result=42"
 ~~~
 
-Không sao chép tùy ý header nhạy cảm từ request sang reply. Đặc biệt, **correlationId/replyTo** là thông tin phục vụ ghép request/reply; không nên ghi đè nếu không hiểu cách RabbitTemplate quản lý.
+Never blindly copy sensitive headers from request to reply. In particular, **correlationId/replyTo** are used to match requests and replies; do not overwrite them without understanding how `RabbitTemplate` manages them.
 
-## 7. @SendTo có thể dùng placeholder và SpEL
+## 7. `@SendTo` Supports Placeholders and SpEL
 
-Ngoài đích reply cố định, **@SendTo** có thể dùng giá trị cấu hình hoặc biểu thức.
+Beyond a static reply destination, **@SendTo** accepts configuration placeholders or expressions.
 
-### 7.1. Placeholder từ cấu hình
+### 7.1. Configuration Placeholders
 
 ~~~yaml
 app:
@@ -475,7 +475,7 @@ app:
     fallback-reply-address: calc.rpc.replies/calc.result
 ~~~
 
-Ví dụ trên listener:
+Example on a listener:
 
 ~~~java
 @RabbitListener(queues = RpcTopology.REQUEST_QUEUE)
@@ -485,17 +485,17 @@ public String process(String input) {
 }
 ~~~
 
-Giá trị placeholder được Spring phân giải khi khởi tạo listener. Nó phù hợp việc đổi địa chỉ fallback theo môi trường, không phải định tuyến động theo nội dung từng message.
+Spring resolves the placeholder when initializing the listener. It suits varying fallback destinations across environments, not dynamic per-message routing.
 
-### 7.2. Biểu thức khởi tạo và biểu thức runtime khác nhau
+### 7.2. Initialization Expressions vs. Runtime Expressions
 
-| Cú pháp | Thời điểm đánh giá | Trường hợp dùng |
+| Syntax | Evaluation Time | Use Case |
 |---|---|---|
-| **#{...}** | Một lần khi khởi tạo listener | Lấy reply address từ bean/config |
-| **!{...}** | Với từng request/reply | Chọn đích dựa trên request và kết quả xử lý |
-| **${...}** | Placeholder cấu hình | Địa chỉ fallback theo application properties |
+| **#{...}** | Once when initializing the listener | Fetch reply address from a bean/config |
+| **!{...}** | Per request/reply | Pick destination dynamically from request and return value |
+| **${...}** | Configuration placeholder | Fallback address from application properties |
 
-Ví dụ **runtime SpEL**:
+Example **runtime SpEL**:
 
 ~~~java
 @RabbitListener(queues = "calc.rpc.request.dynamic.q")
@@ -505,15 +505,15 @@ public RoutedReply processDynamic(String input) {
 }
 ~~~
 
-Ở đây **RoutedReply** là DTO của ứng dụng có phương thức **routeKey()**; queue request và binding đích cần được khai báo riêng. Đoạn trên là minh họa cú pháp, không thay thế topology hoàn chỉnh mục 4.
+Here **RoutedReply** is an application DTO with a **routeKey()** method; the request queue and target bindings must be declared separately. This snippet demonstrates syntax and does not replace the complete topology in Section 4.
 
-Biểu thức runtime có ngữ cảnh chứa **request**, **source** và **result**. Đích được tạo phải là **địa chỉ hợp lệ được phép gửi**; không nên lấy nguyên một giá trị do caller kiểm soát rồi ghép trực tiếp thành tên exchange/routing key để tránh lỗi định tuyến hoặc gửi dữ liệu sai nơi.
+The runtime evaluation context includes **request**, **source**, and **result**. Generated destinations must be **valid, permitted addresses**; never concatenate untrusted caller-supplied values directly into exchange or routing key names, to prevent misrouting or sending data to unintended places.
 
-**Lưu ý thứ tự ưu tiên:** Những biểu thức **@SendTo** vẫn đóng vai trò fallback. Nếu request có **replyTo**, listener ưu tiên replyTo thay vì biểu thức fallback đã khai báo.
+**Precedence note:** these **@SendTo** expressions still act only as fallbacks. If the request carries **replyTo**, the listener uses `replyTo` instead of the declared fallback expression.
 
-## 8. Multi-method listener và @RabbitHandler
+## 8. Multi-Method Listeners and `@RabbitHandler`
 
-Một bean có thể khai báo **@RabbitListener ở cấp class** kết hợp các phương thức **@RabbitHandler** để xử lý các payload khác nhau. **@SendTo** cũng có thể được dùng ở cấp class như default reply address.
+A bean can declare a **class-level `@RabbitListener`** with multiple **@RabbitHandler** methods to handle different payloads. **@SendTo** can also be placed at the class level as a default reply address.
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitHandler;
@@ -538,13 +538,13 @@ public class CommandHandler {
 }
 ~~~
 
-Đây là mô hình minh họa; phải khai báo queue **commands.requests.q** và **commands.replies.q**, đồng thời có MessageConverter phân biệt/convert được payload String và Integer. Nếu converter chỉ trả String cho mọi request, nhánh Integer có thể không được chọn.
+This is an illustrative model; **commands.requests.q** and **commands.replies.q** must be declared, and a `MessageConverter` must distinguish and convert `String` and `Integer` payloads. If the converter returns `String` for everything, the `Integer` handler will never be selected.
 
-**@RabbitHandler** lựa chọn phương thức dựa trên kiểu payload sau conversion. **@SendTo cấp class** định nghĩa reply address dự phòng, còn thuộc tính **replyTo của request** vẫn được ưu tiên khi có.
+**@RabbitHandler** picks the method by converted payload type. **Class-level @SendTo** sets the fallback reply address, while the request's **replyTo** property still takes precedence when present.
 
-## 9. Trả về CompletableFuture và ACK bất đồng bộ
+## 9. Returning `CompletableFuture` and Asynchronous ACK
 
-Một listener có thể cần gọi service không đồng bộ và trả reply khi kết quả sẵn sàng.
+A listener may need to call an asynchronous service and send the reply once the result is ready.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -560,19 +560,19 @@ public CompletableFuture<String> processAsync(String input) {
 }
 ~~~
 
-Đây là **phương thức minh họa**, cần đặt trong Spring bean, khai báo queue và dùng executor phù hợp nếu triển khai thật. Không sử dụng common thread pool không kiểm soát cho công việc blocking dài hoặc có SLA rõ ràng.
+This is an **illustrative method**—place it in a Spring bean, declare the queue, and use an appropriate executor in real deployments. Never use an unbounded common thread pool for long blocking tasks or work with strict SLAs.
 
-Với các kiểu trả về bất đồng bộ được hỗ trợ như **CompletableFuture** (và **Mono** khi có Reactor), Spring AMQP cần cơ chế **manual acknowledgment** để không ACK request trước khi tương lai hoàn tất. Các phiên bản Spring AMQP hiện đại có thể tự chuyển sang MANUAL khi phát hiện async return type; vẫn nên xác nhận hành vi với phiên bản thư viện và listener factory đang dùng.
+For supported async return types like **CompletableFuture** (and **Mono** with Reactor), Spring AMQP requires **manual acknowledgment** semantics so the request is not ACKed before the future finishes. Modern Spring AMQP versions can switch automatically to `MANUAL` upon detecting async return types; verify exact behavior for your library version and listener factory.
 
-Nếu future kết thúc bằng exception, message có thể bị requeue hoặc reject theo loại exception, container configuration và error handler. Nếu exception xảy ra **trước khi tạo được future**, cần bảo đảm lỗi đó được phản ánh đúng, tránh ACK sớm hoặc mất message.
+If the future completes exceptionally, the message is requeued or rejected based on exception type, container config, and error handler. If an exception is thrown **before the future is even created**, ensure it surfaces cleanly so the message is not ACKed prematurely or lost.
 
-**Không xem async return là bảo đảm xử lý exactly once.** Request có thể được giao lại khi kết nối mất trước ACK; hàm nghiệp vụ vẫn phải idempotent nếu tạo tác dụng phụ.
+**Do not treat async returns as an exactly-once guarantee.** Requests can still be redelivered if a connection drops before ACK; business handlers must remain idempotent if they produce side effects.
 
-## 10. Thiết kế reply có trạng thái thay vì để caller đoán
+## 10. Designing Stateful Replies Instead of Leaving Callers Guessing
 
-Ví dụ bài toán báo giá: một request không hợp lệ vì mã sản phẩm không tồn tại không nên được biểu diễn bằng null reply rồi để caller chờ timeout.
+In the quote example, an invalid request due to a nonexistent product ID should not be represented by returning `null` and forcing the caller to time out.
 
-Một hợp đồng reply rõ ràng:
+A clear reply contract:
 
 ~~~json
 {
@@ -580,42 +580,42 @@ Một hợp đồng reply rõ ràng:
   "status": "NOT_FOUND",
   "result": null,
   "errorCode": "PRODUCT_NOT_FOUND",
-  "message": "Không tìm thấy sản phẩm"
+  "message": "Product not found"
 }
 ~~~
 
-Các trạng thái có thể được định nghĩa:
+Possible defined statuses:
 
-| Trạng thái | Ý nghĩa | Caller làm gì? |
+| Status | Meaning | What Should the Caller Do? |
 |---|---|---|
-| **OK** | Đã có kết quả | Sử dụng kết quả |
-| **VALIDATION_ERROR** | Request sai hợp đồng | Sửa request, không retry nguyên request |
-| **NOT_FOUND** | Không tồn tại thực thể | Xử lý nghiệp vụ phù hợp |
-| **CONFLICT** | Trạng thái không cho phép | Điều chỉnh quy trình hoặc dữ liệu |
-| **TEMPORARILY_UNAVAILABLE** | Không thể đáp ứng tạm thời | Retry có kiểm soát nếu operation idempotent |
+| **OK** | Result available | Use the result |
+| **VALIDATION_ERROR** | Request violates contract | Fix the request; do not retry verbatim |
+| **NOT_FOUND** | Entity does not exist | Handle appropriately in business logic |
+| **CONFLICT** | State transition disallowed | Adjust workflow or data |
+| **TEMPORARILY_UNAVAILABLE** | Temporarily unable to fulfill | Retry with backoff if the operation is idempotent |
 
-Các trạng thái trên là **hợp đồng ứng dụng**, không phải mã lỗi AMQP. RabbitMQ không tự thêm chúng vào response.
+These statuses are an **application contract**, not AMQP error codes. RabbitMQ does not automatically attach them to responses.
 
-Đối với exception bất ngờ, nên để cơ chế listener error handling/retry/DLQ xử lý và giúp người vận hành nhận biết. Nếu ứng dụng quyết định chuyển exception thành một reply lỗi, phải xác định rõ việc **ACK/requeue request gốc**, logging và cách caller retry để tránh vừa gửi response lỗi vừa âm thầm xử lý request lần nữa.
+For unexpected exceptions, let listener error handling/retry/DLQ process them and alert operators. If an application converts an exception into an error reply, explicitly define **ACK/requeue of the original request**, logging, and caller retry rules so you do not send an error response while silently reprocessing the request again.
 
-## 11. Chẩn đoán khi listener đã return nhưng caller không thấy reply
+## 11. Troubleshooting When Listener Returns Yet Caller Sees No Reply
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible Cause | Inspection Steps |
 |---|---|---|
-| **convertSendAndReceive trả null** | Reply timeout, listener không return, listener lỗi, reply không đến | Kiểm tra log listener và replyTimeout |
-| **@SendTo queue không có message** | Request có replyTo nên bỏ qua @SendTo | Quan sát property replyTo của request |
-| **Listener trả về null** | Không có response được gửi | Trả trạng thái reply rõ ràng |
-| **Listener trả DTO, caller đọc byte[]** | MessageConverter không thống nhất | Kiểm tra contentType và converter cả hai phía |
-| **Không có request delivery** | Exchange, binding, routing key hoặc vhost sai | Kiểm tra request queue/consumer count |
-| **Fallback queue có message nhưng caller chờ timeout** | Caller dùng convertSendAndReceive nhưng reply bị route sai do cấu hình thủ công | Kiểm tra replyTo/correlation |
-| **Reply đến sau khi timeout** | Xử lý chậm, network delay, timeout thấp | Theo dõi latency và late replies |
-| **Listener xử lý lại cùng request** | Request redelivery hoặc caller retry | Dùng requestId/idempotency key |
-| **Reply queue cố định không có binding** | @SendTo dùng exchange/routingKey không route được | Kiểm tra reply exchange và binding |
-| **Chỉ một vài phiên bản consumer lỗi** | Khác converter/schema giữa instance | Kiểm tra rollout và compatibility |
+| **convertSendAndReceive returns null** | Reply timeout, listener returned nothing/errored, reply never arrived | Inspect listener logs and `replyTimeout` |
+| **@SendTo queue has no messages** | Request carried `replyTo`, so `@SendTo` was skipped | Check the request's `replyTo` property |
+| **Listener returns null** | No response is sent | Return an explicit reply status |
+| **Listener returns DTO, caller reads byte[]** | Mismatched `MessageConverter` | Check `contentType` and converters on both sides |
+| **No request delivery** | Wrong exchange, binding, routing key, or vhost | Inspect request queue and consumer count |
+| **Fallback queue has messages, yet caller times out** | Caller used `convertSendAndReceive`, but reply was misrouted due to manual config | Inspect `replyTo`/correlation |
+| **Reply arrives after timeout** | Slow processing, network delay, too-low timeout | Monitor latency and late replies |
+| **Listener reprocesses the same request** | Request redelivery or caller retry | Use `requestId`/idempotency key |
+| **Fixed reply queue has no binding** | `@SendTo` uses an unroutable `exchange/routingKey` | Inspect reply exchange and bindings |
+| **Only some consumer instances fail** | Converter/schema mismatch across versions | Check rollout and compatibility |
 
-### 11.1. Cần theo dõi metadata gì?
+### 11.1. What Metadata Should Be Monitored?
 
-Khi debug, log những trường có ý nghĩa:
+When debugging, log meaningful fields:
 
 ~~~text
 requestId=req-1001
@@ -628,100 +628,100 @@ processingLatencyMs=28
 replyRoundTripMs=41
 ~~~
 
-Các giá trị chỉ minh họa, không giả định một replyTo cụ thể được tạo theo một hậu tố cố định. Tùy chế độ Spring AMQP, replyTo có thể là địa chỉ direct reply-to hoặc queue phản hồi được cấu hình.
+These values are illustrative—do not assume a specific `replyTo` suffix format. Depending on Spring AMQP mode, `replyTo` may be a direct reply-to address or a configured reply queue.
 
-Đừng log payload có thông tin nhạy cảm; lưu **requestId, correlationId, contentType, errorCode, latency** thường đã đủ để điều tra vấn đề routing/serialization.
+Never log payloads with sensitive data; keeping **requestId, correlationId, contentType, errorCode, and latency** is usually enough to diagnose routing and serialization issues.
 
-## 12. Khi nào nên dùng request/reply qua RabbitMQ?
+## 12. When Should You Use Request/Reply Over RabbitMQ?
 
-Request/reply tạo trải nghiệm gần giống RPC, nhưng caller vẫn phụ thuộc vào tốc độ xử lý của service bên kia.
+Request/reply provides an RPC-like experience, yet the caller still depends on the remote service's processing speed.
 
-| Nhu cầu | Request/reply bằng RabbitTemplate | Command + event kết quả |
+| Need | Request/Reply with `RabbitTemplate` | Command + Result Event |
 |---|---|---|
-| Kết quả nhanh, vài chục đến vài trăm ms | Phù hợp nếu độ trễ và timeout được quản lý | Có thể phức tạp không cần thiết |
-| Công việc vài phút/giờ | Không phù hợp khi giữ lời gọi chờ lâu | Thường phù hợp hơn |
-| Cần caller luôn có mặt để nhận kết quả | Có thể dùng direct reply-to | Event lưu vào durable queue để đọc sau |
-| Nhiều bước, retry, redelivery | Phải thiết kế thêm correlation và idempotency | Dễ mô hình hóa workflow bất đồng bộ hơn |
-| Cần chịu mất kết nối caller | Direct reply-to không bảo đảm reply durable | Durable result event và lưu trạng thái phù hợp |
+| Fast result, tens to hundreds of ms | Fits well if latency and timeouts are managed | May add unnecessary complexity |
+| Tasks taking minutes/hours | Poor fit to hold a caller waiting | Usually much better suited |
+| Caller always online to receive result | Can use direct reply-to | Events stored in durable queues for later consumption |
+| Multi-step flows, retries, redeliveries | Requires extra correlation and idempotency design | Easier to model asynchronous workflows |
+| Tolerating caller disconnects | Direct reply-to does not guarantee durable replies | Durable result events and persisted state |
 
-Ví dụ thay vì chờ kết quả dựng báo cáo trong **convertSendAndReceive(...)**, có thể:
+For example, instead of waiting for report generation inside **convertSendAndReceive(...)**, you can:
 
-1. Publish command **report.generate** với requestId.
-2. Worker nhận và ACK theo chính sách sau xử lý.
-3. Publish event **report.generated** hoặc **report.failed**.
-4. Caller kiểm tra trạng thái qua database/API hoặc nhận notification riêng.
+1. Publish a **report.generate** command with a `requestId`.
+2. Worker consumes and ACKs after processing per policy.
+3. Publish **report.generated** or **report.failed** events.
+4. Caller queries status via database/API or receives a dedicated notification.
 
-**@SendTo rất hữu ích cho reply ngắn và đơn giản**, nhưng không nên áp dụng nó như cơ chế job completion bảo đảm bền vững cho mọi loại công việc.
+**@SendTo is great for short, simple replies**, yet should not be forced as a durable job-completion mechanism for all workloads.
 
-## 13. Độ tin cậy: reply không thay thế publisher confirm hoặc consumer ACK
+## 13. Reliability: Replies Do Not Replace Publisher Confirms or Consumer ACKs
 
-Một luồng request/reply đáng tin cậy có ít nhất bốn điều cần phân biệt:
+A reliable request/reply flow separates at least four distinct steps:
 
-1. **Request publish:** Caller có thể bật publisher confirms/returns để biết broker xử lý publish và message có route được không.
-2. **Request delivery:** Listener nhận message từ queue theo cơ chế consumer.
-3. **Reply publish:** Listener trả về dữ liệu, Spring gửi reply; nếu reply path hỏng, caller có thể timeout.
-4. **Request ACK:** Listener container xác nhận delivery của request theo chế độ AUTO/MANUAL và chiến lược xử lý lỗi.
+1. **Request publish:** Caller can enable publisher confirms/returns to verify the broker accepted the publish and routed the message.
+2. **Request delivery:** Listener consumes the message from the queue.
+3. **Reply publish:** Listener returns data and Spring sends the reply; if the reply path fails, the caller may time out.
+4. **Request ACK:** Listener container settles the request delivery per `AUTO`/`MANUAL` mode and error strategy.
 
-**Không nên coi bốn bước này là một giao dịch nguyên tử.** Nếu listener đã ghi database nhưng lỗi khi gửi reply, request có thể bị xử lý lại hoặc caller retry, dẫn tới tác dụng phụ lặp. Cần idempotency, transaction, retry và DLQ tùy nghiệp vụ.
+**Never treat these four steps as a single atomic transaction.** If the listener commits to the database and fails while sending the reply, the request may be redelivered or retried by the caller, causing duplicate side effects. Apply idempotency, transactions, retries, and DLQs per business requirements.
 
-Trong listener **AUTO** thông dụng, container chịu trách nhiệm ACK khi xử lý thành công. Khi sử dụng **MANUAL**, ứng dụng phải ACK/NACK đúng delivery tag và channel; đối với async return, cần tuân thủ cơ chế acknowledgment của phiên bản Spring AMQP đang dùng.
+In standard **AUTO** listeners, the container ACKs upon successful execution. With **MANUAL**, the app must ACK/NACK with the right delivery tag and channel; for async returns, follow the acknowledgment behavior of your Spring AMQP version.
 
-**Reply timeout không phải bằng chứng nghiệp vụ đã thất bại.** Một tác vụ có thể đã hoàn tất nhưng reply bị mất hoặc đến muộn. Với yêu cầu quan trọng, dùng requestId và API tra cứu trạng thái để giải quyết tình huống chưa xác định.
+**A reply timeout is not proof that business execution failed.** Work may have completed while the reply was lost or delayed. For critical requests, use `requestId` and a status-lookup API to resolve ambiguous outcomes.
 
-## 14. Bài thực hành tự kiểm chứng
+## 14. Self-Check Practice Exercises
 
-### Bài A — Không có replyTo, @SendTo được sử dụng
+### Exercise A — Without `replyTo`, `@SendTo` Is Used
 
-1. Khai báo topology mục 4.
-2. Chạy **DoubleNumberListener** và bảo đảm fallback queue rỗng.
-3. Gọi **RabbitTemplate.convertAndSend(...)** với input **"21"**, không đặt replyTo.
-4. Kiểm tra fallback queue nhận **"result=42"**.
-5. Giải thích tại sao caller của convertAndSend không tự nhận chuỗi kết quả.
+1. Declare the topology from Section 4.
+2. Run **DoubleNumberListener** and ensure the fallback queue is empty.
+3. Call **RabbitTemplate.convertAndSend(...)** with input **"21"** and no `replyTo`.
+4. Verify the fallback queue receives **"result=42"**.
+5. Explain why the `convertAndSend` caller does not automatically receive the result string.
 
-### Bài B — Có replyTo, @SendTo bị bỏ qua
+### Exercise B — With `replyTo`, `@SendTo` Is Ignored
 
-1. Gọi **DoubleNumberClient.calculate(21)**.
-2. Kiểm tra trả về **"result=42"**.
-3. Theo dõi property replyTo trên request nếu có công cụ quan sát phù hợp.
-4. Xác nhận reply không cần đi qua **calc.rpc.fallback.replies.q**.
-5. Giải thích cơ chế direct reply-to và cách RabbitTemplate ghép reply với request.
+1. Call **DoubleNumberClient.calculate(21)**.
+2. Verify it returns **"result=42"**.
+3. Inspect the `replyTo` property on the request if you have an observation tool available.
+4. Confirm the reply does not need to pass through **calc.rpc.fallback.replies.q**.
+5. Explain direct reply-to and how `RabbitTemplate` correlates replies with requests.
 
-### Bài C — Listener trả về null
+### Exercise C — Listener Returns `null`
 
-Đổi phương thức listener trong môi trường thử nghiệm để trả null. Dùng **convertSendAndReceive** và ghi lại hành vi khi hết replyTimeout. Sau đó thay null bằng reply DTO có trạng thái **NOT_FOUND**, so sánh khả năng xử lý của caller.
+Modify the test listener to return `null`. Call **convertSendAndReceive** and record what happens when `replyTimeout` expires. Then replace `null` with a reply DTO carrying status **NOT_FOUND**, and compare how cleanly the caller handles it.
 
-### Bài D — Sai routing của fallback reply
+### Exercise D — Wrong Fallback Reply Routing
 
-Thay **@SendTo** thành địa chỉ **calc.rpc.replies/missing.key** nhưng không tạo binding tương ứng. Gửi request không có replyTo. Quan sát message có thể không vào fallback queue và thảo luận cách bật publisher return/giám sát của phía listener để phát hiện reply không route.
+Change **@SendTo** to **calc.rpc.replies/missing.key** without creating a matching binding. Send a request without `replyTo`. Observe how the message fails to enter the fallback queue and discuss how to enable publisher returns/monitoring on the listener side to detect unroutable replies.
 
-### Bài E — Trả về DTO và headers
+### Exercise E — Returning DTOs and Headers
 
-Thay String reply bằng **CalculationReply**, cấu hình JSON converter cho caller và listener, rồi thử:
+Replace the `String` reply with **CalculationReply**, configure a JSON converter on both caller and listener, and test:
 
-- Chuyển DTO đúng sang JSON có contentType application/json.
-- Trả thêm header **reply-schema-version**.
-- Thay đổi schema version không tương thích để quan sát lỗi deserialize.
-- Đảm bảo không có hai listener cùng nghe một queue khi đang cần kiểm chứng cùng một reply.
+- Serializing the DTO cleanly to JSON with `contentType` `application/json`.
+- Returning an extra **reply-schema-version** header.
+- Introducing an incompatible schema version change to observe deserialization failures.
+- Ensuring two listeners are not reading the same queue when verifying a single reply.
 
-### Bài F — Timeout và idempotency
+### Exercise F — Timeouts and Idempotency
 
-Tạo một request có **requestId=req-1001**, listener xử lý chậm hơn replyTimeout, sau đó caller retry cùng requestId. Giả lập một tác dụng phụ trong database và thiết kế để nó chỉ xảy ra **một lần** dù listener nhận nhiều delivery.
+Create a request with **requestId=req-1001**, make the listener take longer than `replyTimeout`, and have the caller retry with the same `requestId`. Simulate a database side effect and design it so the effect happens **only once** even across multiple deliveries.
 
-## 15. Những điều cần nhớ
+## 15. Things to Remember
 
-- **@RabbitListener** có thể **trả về giá trị**; Spring AMQP chuyển giá trị thành một reply message khi có reply destination hợp lệ.
-- **@SendTo là địa chỉ reply fallback**: chỉ được dùng khi request không mang **replyTo**.
-- **@SendTo("exchange/routingKey")** chọn exchange và routing key; **@SendTo("queueName")** gửi qua default exchange tới queue cùng tên.
-- **RabbitTemplate.convertSendAndReceive(...)** quản lý request/reply, correlation và thường dùng direct reply-to; **convertAndSend(...)** không chờ reply.
-- **Void/null** thường không tạo reply; exception không tự trở thành business error DTO.
-- **MessageConverter** quyết định cách serialize/deserialize giá trị trả về; JSON DTO cần converter/schema thống nhất.
-- **Reply timeout không hủy tác vụ**; request có thể đã xử lý nhưng reply bị mất hoặc đến muộn.
-- **Publisher confirm, return, consumer ACK, retry, dead-letter và idempotency** vẫn cần thiết để hệ thống dùng Spring AMQP xử lý bất đồng bộ đáng tin cậy.
+- **@RabbitListener** can **return a value**; Spring AMQP turns it into a reply message when a valid reply destination exists.
+- **@SendTo is a fallback reply address**: used only when the request lacks **replyTo**.
+- **@SendTo("exchange/routingKey")** targets an exchange and routing key; **@SendTo("queueName")** sends via the default exchange to that queue name.
+- **RabbitTemplate.convertSendAndReceive(...)** manages request/reply and correlation, usually via direct reply-to; **convertAndSend(...)** does not wait for replies.
+- **Void/null** normally sends no reply; exceptions do not automatically turn into business error DTOs.
+- **MessageConverter** controls how return values are serialized/deserialized; JSON DTOs require aligned converters and schemas.
+- **Reply timeouts do not cancel tasks**; the request may have succeeded while the reply was lost or delayed.
+- **Publisher confirms, returns, consumer ACKs, retries, dead-lettering, and idempotency** remain essential for reliable asynchronous processing in Spring AMQP.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP — Reply Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): giá trị trả về, @SendTo, replyTo, SpEL và ReplyPostProcessor.
-- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): RabbitTemplate, direct reply-to và replyTimeout.
-- [Spring AMQP — Reply ContentType](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply-content-type.html): converter và content type của reply.
-- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): CompletableFuture, Mono và acknowledgment.
-- [RabbitMQ — Direct Reply-to](https://www.rabbitmq.com/docs/direct-reply-to): cơ chế gửi reply và giới hạn at-most-once.
+- [Spring AMQP — Reply Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): return values, `@SendTo`, `replyTo`, SpEL, and `ReplyPostProcessor`.
+- [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): `RabbitTemplate`, direct reply-to, and `replyTimeout`.
+- [Spring AMQP — Reply ContentType](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply-content-type.html): converters and reply content types.
+- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): `CompletableFuture`, `Mono`, and acknowledgements.
+- [RabbitMQ — Direct Reply-to](https://www.rabbitmq.com/docs/direct-reply-to): reply mechanism and at-most-once limitations.

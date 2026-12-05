@@ -1,26 +1,26 @@
-# Không đưa dữ liệu nhạy cảm hoặc biểu thức không tin cậy vào log và truy vấn
+# Keeping Sensitive Data and Untrusted Expressions Out of Logs and Queries
 
-Ứng dụng dùng Spring Data KeyValue thường ghi nhận hoạt động lưu trữ để chẩn đoán lỗi, theo dõi hiệu năng và kiểm tra hành vi nghiệp vụ. Ứng dụng cũng nhận tham số từ API hoặc message để tạo điều kiện truy vấn. Hai việc này cần được thiết kế cẩn thận: log có thể làm lộ dữ liệu nhạy cảm, còn việc ghép trực tiếp biểu thức hoặc tên property do người dùng cung cấp vào truy vấn có thể làm thay đổi ý nghĩa truy vấn hoặc tạo tải không mong muốn.
+Applications using Spring Data KeyValue often log storage activity to diagnose errors, monitor performance, and verify business behavior. Applications also accept parameters from APIs or messages to build query conditions. Both must be designed carefully: logs can leak sensitive data, while concatenating user-supplied expressions or property names directly into queries can alter query semantics or trigger unintended load.
 
-Với Spring Data KeyValue, service thường thao tác qua `KeyValueTemplate` hoặc repository; query được mô tả bằng `KeyValueQuery` và `Criteria`, sau đó query engine cùng adapter thực thi trên keyspace. Cách xây dựng query bằng API có cấu trúc giúp tách giá trị đầu vào khỏi cấu trúc điều kiện. Tuy nhiên, ứng dụng vẫn phải kiểm soát property path, toán tử, sort, keyspace và các lệnh đặc thù nếu custom adapter gọi backend bằng command hoặc query language riêng.
+With Spring Data KeyValue, services typically operate through `KeyValueTemplate` or repositories; queries are expressed with `KeyValueQuery` and `Criteria`, then executed by the query engine and adapter on a keyspace. Building queries through a structured API separates input values from condition structure. Still, the application must control property paths, operators, sorting, keyspaces, and backend-specific commands if a custom adapter calls a backend using its own command or query language.
 
-## 1. Rủi ro khi ghi log và tạo truy vấn không an toàn
+## 1. Risks of Unsafe Logging and Query Construction
 
-Log và query có mục đích khác nhau nhưng đều có thể nhận dữ liệu từ entity hoặc request:
+Logs and queries serve different purposes, yet both can receive data from entities or requests:
 
-| Vùng xử lý | Rủi ro | Ví dụ |
+| Processing area | Risk | Example |
 |---|---|---|
-| Log ứng dụng | Lộ thông tin bí mật | Ghi toàn bộ entity chứa access token hoặc email |
-| Log ứng dụng | Log forging | Input chứa CR/LF tạo thêm dòng log giả |
-| Log ứng dụng | Tăng dung lượng và chi phí | Ghi payload lớn hoặc lặp log trong vòng lặp |
-| Query | Thay đổi ý nghĩa điều kiện | Ghép chuỗi đầu vào vào biểu thức query tự xây dựng |
-| Query | Truy cập property ngoài dự kiến | Dùng trực tiếp field path do client gửi |
-| Query | Tạo tải lớn | Cho phép filter/sort tùy ý hoặc giới hạn không kiểm soát |
-| Adapter tùy chỉnh | Command injection | Ghép giá trị vào câu lệnh riêng của backend |
+| Application logs | Secret disclosure | Logging an entire entity containing an access token or email |
+| Application logs | Log forging | Input containing CR/LF injects fake log lines |
+| Application logs | Bloat and cost | Logging large payloads or repeatedly logging inside loops |
+| Queries | Altered condition semantics | Concatenating input strings into a hand-built query expression |
+| Queries | Unintended property access | Using a client-supplied field path directly |
+| Queries | Heavy load | Allowing arbitrary filters/sorts or unbounded limits |
+| Custom adapter | Command injection | Concatenating values into a backend-specific command |
 
-Map adapter lưu dữ liệu trong JVM không làm các rủi ro này biến mất. Dữ liệu vẫn có thể xuất hiện trong log, và query vẫn có thể được xây dựng từ đầu vào không tin cậy. Nếu sau này thay Map adapter bằng backend khác, quy tắc an toàn ở tầng ứng dụng vẫn cần được giữ.
+The fact that the Map adapter stores data inside the JVM does not eliminate these risks. Data can still appear in logs, and queries can still be constructed from untrusted input. If the Map adapter is later replaced with another backend, application-layer safety rules still need to hold.
 
-Entity dùng trong các ví dụ truy vấn:
+Entity used in the query examples:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -59,23 +59,23 @@ public class Session {
 }
 ```
 
-## 2. Nhận diện dữ liệu không nên ghi vào log
+## 2. Identifying Data That Should Not Be Logged
 
-Không ghi trực tiếp toàn bộ entity, request DTO, Map entry hoặc query object nếu chúng có thể chứa dữ liệu nhạy cảm. Các loại dữ liệu cần tránh ghi nguyên văn gồm:
+Never log full entities, request DTOs, Map entries, or query objects directly if they can contain sensitive data. Data to avoid logging verbatim includes:
 
-- Mật khẩu, password hash, API key, access token, refresh token và session secret.
-- Cookie, authorization header, private key, credential hoặc chuỗi kết nối có thông tin xác thực.
-- Dữ liệu cá nhân hoặc dữ liệu nghiệp vụ nhạy cảm như địa chỉ, số điện thoại, email, thông tin thanh toán hay nội dung riêng tư.
-- Payload đầy đủ, nội dung file, dữ liệu người dùng nhập và các trường không cần thiết để chẩn đoán.
-- Query có chứa giá trị nhạy cảm hoặc biểu thức nội bộ của backend.
+- Passwords, password hashes, API keys, access tokens, refresh tokens, and session secrets.
+- Cookies, authorization headers, private keys, credentials, or connection strings containing authentication details.
+- Personal or sensitive business data such as addresses, phone numbers, emails, payment information, or private content.
+- Full payloads, file contents, user-entered data, and fields unnecessary for diagnostics.
+- Queries containing sensitive values or internal backend expressions.
 
-Ngay cả ID cũng có thể tiết lộ thông tin nếu ID chứa email, số điện thoại hoặc mã khách hàng có thể liên kết với một cá nhân. Hãy phân loại dữ liệu trước khi quyết định trường nào được phép xuất hiện trong log.
+Even IDs can reveal information if an ID contains an email, phone number, or customer code linkable to an individual. Classify data before deciding which fields are permitted in logs.
 
-Thông tin thường đủ cho log vận hành là operation, loại entity, keyspace cố định, kết quả thành công/thất bại, thời gian thực thi, số lượng kết quả đã giới hạn và correlation ID được tạo cho request. Chỉ ghi ID nghiệp vụ khi chính sách dữ liệu cho phép và thực sự cần thiết.
+Information usually sufficient for operational logs includes the operation, entity type, fixed keyspace, success/failure outcome, execution duration, bounded result count, and a correlation ID generated for the request. Log business IDs only when data policy allows it and it is genuinely necessary.
 
-## 3. Tránh log toàn bộ entity hoặc query
+## 3. Avoid Logging Entire Entities or Queries
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 log.info("Saving session: {}", session);
@@ -83,9 +83,9 @@ log.debug("Executing query: {}", query);
 log.error("Request failed: {}", requestDto, exception);
 ```
 
-Các lệnh trên gọi `toString()` hoặc đưa object vào logging framework. Nếu `toString()` của entity chứa token, dữ liệu cá nhân hoặc payload, những giá trị đó có thể bị ghi vào log. Query object cũng có thể chứa các giá trị lọc cần giữ kín.
+These calls invoke `toString()` or pass objects into the logging framework. If an entity's `toString()` includes tokens, personal data, or payloads, those values can be written to logs. Query objects can also contain filter values that should stay confidential.
 
-Nên log metadata đã chọn lọc:
+Log selected metadata instead:
 
 ```java
 log.info(
@@ -98,15 +98,15 @@ log.info(
 );
 ```
 
-Ví dụ này ghi tên thao tác, kiểu entity, keyspace, kết quả và thời gian. Nó không ghi toàn bộ entity, session ID hay query value. Các trường như entity type và keyspace nên lấy từ cấu hình hoặc metadata đáng tin cậy, không lấy tùy tiện từ request.
+This example logs the operation name, entity type, keyspace, outcome, and duration. It does not log the full entity, session ID, or query values. Fields like entity type and keyspace should come from trusted configuration or metadata, not arbitrarily from requests.
 
-### Placeholder không tự redaction
+### Placeholders Do Not Automatically Redact
 
-SLF4J placeholder (`{}`) giúp tránh nối chuỗi khi log level bị tắt, nhưng không tự che dữ liệu nhạy cảm. Lệnh `log.info("token={}", token)` vẫn ghi nguyên token nếu level INFO được bật. Redaction phải được thực hiện theo chính sách dữ liệu trước khi đưa giá trị vào logger; tốt hơn là không truyền secret vào logger ngay từ đầu.
+SLF4J placeholders (`{}`) avoid string concatenation when a log level is disabled, but they do not mask sensitive data. `log.info("token={}", token)` still writes the raw token if INFO level is enabled. Redaction must be performed per data policy before passing values to the logger; better yet, never pass secrets to the logger in the first place.
 
-## 4. Ghi log lỗi mà không làm lộ dữ liệu
+## 4. Logging Errors Without Leaking Data
 
-Khi bắt exception, không nên tự động ghi request hoặc entity liên quan:
+When catching exceptions, do not automatically log the associated request or entity:
 
 ```java
 try {
@@ -117,7 +117,7 @@ try {
 }
 ```
 
-Ví dụ trên có thể làm lộ ID hoặc giá trị trong exception message, tùy adapter và loại lỗi. Cách an toàn hơn là ghi mã lỗi, loại exception và correlation ID; chỉ ghi stack trace theo chính sách logging đã đánh giá nội dung exception:
+The example above can expose IDs or values inside exception messages, depending on the adapter and error type. A safer approach is logging the error code, exception type, and correlation ID; only log stack traces according to a logging policy that has evaluated exception contents:
 
 ```java
 try {
@@ -134,17 +134,17 @@ try {
 }
 ```
 
-Nếu cần stack trace để điều tra, hãy bảo đảm exception từ adapter không chứa secret hoặc dữ liệu nhạy cảm trong message, và log sink có phân quyền, thời hạn lưu cùng chính sách truy cập phù hợp. Không nên nuốt exception chỉ để tránh log; cần truyền lỗi theo hợp đồng của service và ghi thông tin an toàn đủ để truy vết.
+If stack traces are needed for investigation, ensure adapter exceptions do not embed secrets or sensitive data in messages, and that log sinks have appropriate permissions, retention, and access policies. Do not swallow exceptions just to avoid logging; propagate errors according to the service contract and log safe tracing information.
 
-## 5. Ngăn log forging từ dữ liệu không tin cậy
+## 5. Preventing Log Forging from Untrusted Data
 
-Nếu log một chuỗi do client gửi, ký tự xuống dòng có thể làm giả cấu trúc log:
+If logging a client-supplied string, newline characters can forge log structure:
 
 ```text
 input = "normal-value\nINFO authentication succeeded user=admin"
 ```
 
-Nếu logger ghi nguyên văn input, một dòng dữ liệu có thể xuất hiện như hai dòng log riêng. Ưu tiên không ghi raw input. Nếu một trường không nhạy cảm bắt buộc phải log, hãy chuẩn hóa ký tự điều khiển và giới hạn độ dài:
+If the logger writes the input verbatim, one data line can appear as two separate log lines. Prefer not logging raw input. If a non-sensitive field must be logged, normalize control characters and cap its length:
 
 ```java
 private String safeLogField(String value) {
@@ -159,11 +159,11 @@ private String safeLogField(String value) {
 }
 ```
 
-Hàm này chỉ là biện pháp giảm nguy cơ log forging cho một trường văn bản; nó không phải cơ chế che secret. Không dùng nó để biến password/token thành dữ liệu “an toàn để log”. Secret vẫn phải bị loại khỏi log.
+This helper only mitigates log forging for a text field; it is not a secret-masking mechanism. Never use it to turn a password or token into "safe-to-log" data. Secrets must still be excluded from logs.
 
-## 6. Xây dựng query bằng `Criteria`, không ghép biểu thức chuỗi
+## 6. Building Queries with `Criteria`, Not String Concatenation
 
-Với Spring Data KeyValue, nên tạo điều kiện bằng API có cấu trúc:
+With Spring Data KeyValue, build conditions using the structured API:
 
 ```java
 import org.springframework.data.keyvalue.core.query.Criteria;
@@ -178,35 +178,35 @@ KeyValueQuery<Criteria> query = new KeyValueQuery<>(
 Iterable<Session> sessions = template.find(query, Session.class);
 ```
 
-`status` là property cố định do ứng dụng định nghĩa; `requestedStatus` là giá trị được truyền vào điều kiện. Query model giữ cấu trúc điều kiện tách biệt với giá trị so sánh. Một chuỗi có ký tự đặc biệt được truyền như value vẫn là dữ liệu cần so sánh, không phải một phần cú pháp được nối vào query string.
+`status` is a fixed property defined by the application; `requestedStatus` is the value passed into the condition. The query model keeps condition structure separate from comparison values. A string containing special characters passed as a value remains data to compare against, not syntax appended to a query string.
 
-Không nên xây dựng một query language bằng cách nối trực tiếp đầu vào:
+Do not build a query language by concatenating input directly:
 
 ```java
-// Pseudocode không an toàn cho một query parser tự xây dựng.
+// Unsafe pseudocode for a custom-built query parser.
 String expression = "status = '" + request.status() + "'";
 executeExpression(expression);
 ```
 
-Đây là ví dụ minh họa rủi ro của query parser hoặc command builder tự viết, không phải API `KeyValueTemplate`. Nếu custom adapter dùng backend command language, hãy dùng API parameter/binding của client backend hoặc cơ chế encode chính thức; không ghép giá trị thô vào command.
+This illustrates the risk of a custom query parser or command builder, not the `KeyValueTemplate` API. If a custom adapter uses a backend command language, use the backend client's parameter/binding API or official encoding mechanism; never concatenate raw values into commands.
 
-## 7. Property path và toán tử phải nằm trong allowlist
+## 7. Property Paths and Operators Must Be Allowlisted
 
-Giá trị so sánh có thể đến từ request sau khi validate. Nhưng tên property và toán tử quyết định cấu trúc truy vấn, nên không nên nhận trực tiếp các giá trị đó từ client:
+Comparison values can come from requests after validation. However, property names and operators determine query structure, so never accept them directly from clients:
 
 ```java
-// Không an toàn: client kiểm soát cả cấu trúc query.
+// Unsafe: client controls the entire query structure.
 Criteria.where(request.field()).is(request.value());
 ```
 
-Client có thể gửi property nội bộ, nested path không dự kiến hoặc field có chi phí truy vấn lớn. Thay vào đó, ánh xạ lựa chọn công khai sang property cố định:
+Clients could submit internal properties, unintended nested paths, or fields with high query cost. Instead, map public choices to fixed properties:
 
 ```java
 private String resolveSearchProperty(String requestedField) {
     return switch (requestedField) {
         case "status" -> "status";
         case "customerName" -> "customerName";
-        default -> throw new IllegalArgumentException("Trường tìm kiếm không được hỗ trợ");
+        default -> throw new IllegalArgumentException("Unsupported search field");
     };
 }
 
@@ -221,9 +221,9 @@ public Iterable<Session> search(String field, String value) {
 }
 ```
 
-Allowlist xác định chính xác những property nào được phép truy vấn. Nếu mỗi property có kiểu dữ liệu hoặc toán tử khác nhau, hãy ánh xạ thành nhánh xử lý riêng thay vì dùng một chuỗi chung cho mọi trường hợp.
+An allowlist defines the exact properties permitted for querying. If each property has a different data type or allowed operators, map them to separate handling branches rather than using one generic path for everything.
 
-Tương tự, sort field và direction cần được kiểm soát:
+Likewise, sort fields and directions must be controlled:
 
 ```java
 private String resolveSortProperty(String requestedSort) {
@@ -235,37 +235,37 @@ private String resolveSortProperty(String requestedSort) {
 }
 ```
 
-Sau đó tạo `Sort` từ property đã ánh xạ và chiều sắp xếp được validate. Không đưa trực tiếp tên class, tên keyspace, property path hoặc toán tử do client cung cấp vào reflection hay query engine.
+Then construct `Sort` from the mapped property and a validated sort direction. Never pass client-supplied class names, keyspace names, property paths, or operators directly into reflection or the query engine.
 
-## 8. Validate giá trị và giới hạn chi phí truy vấn
+## 8. Validating Values and Bounding Query Cost
 
-Tách value khỏi cấu trúc query không loại bỏ nhu cầu validate. Giá trị đầu vào vẫn có thể làm query quá rộng hoặc gây tải lớn:
+Separating values from query structure does not eliminate the need for validation. Input values can still make a query overly broad or cause heavy load:
 
-- Giới hạn độ dài chuỗi tìm kiếm và kích thước tập giá trị trong `In`.
-- Kiểm tra kiểu dữ liệu, khoảng số và định dạng ngày giờ.
-- Giới hạn `offset`, `rows` hoặc `pageSize`; không cho phép client yêu cầu toàn bộ keyspace ngoài use case được phép.
-- Chỉ cho phép toán tử và property phù hợp với chức năng API.
-- Đặt timeout hoặc giới hạn tài nguyên ở tầng backend nếu adapter hỗ trợ.
-- Cẩn trọng với regex hoặc biểu thức có thể gây thời gian xử lý tăng rất lớn.
+- Cap search string lengths and collection sizes in `In`.
+- Validate data types, numeric ranges, and date/time formats.
+- Cap `offset`, `rows`, or `pageSize`; do not let clients request the entire keyspace outside permitted use cases.
+- Allow only operators and properties appropriate for the API's function.
+- Set timeouts or resource limits at the backend layer if the adapter supports them.
+- Be cautious with regexes or expressions that can cause excessive processing time.
 
-Ví dụ validate giới hạn trang:
+Example of validating page size limits:
 
 ```java
 private static final int MAX_PAGE_SIZE = 100;
 
 private int validatePageSize(int requestedSize) {
     if (requestedSize < 1 || requestedSize > MAX_PAGE_SIZE) {
-        throw new IllegalArgumentException("pageSize không hợp lệ");
+        throw new IllegalArgumentException("Invalid pageSize");
     }
     return requestedSize;
 }
 ```
 
-Với Map adapter, query theo property có thể phải duyệt nhiều value. Một query hợp lệ về cú pháp vẫn có thể gây tải lớn nếu keyspace tăng nhanh. Validate phạm vi và giới hạn kết quả là một phần của bảo vệ vận hành.
+With the Map adapter, querying by property may have to scan many values. A syntactically valid query can still generate heavy load if the keyspace grows quickly. Validating ranges and bounding results is part of operational protection.
 
-## 9. Kiểm soát keyspace và ID
+## 9. Controlling Keyspaces and IDs
 
-`@KeySpace` là metadata của entity, ví dụ:
+`@KeySpace` is entity metadata, for example:
 
 ```java
 @KeySpace("sessions")
@@ -275,37 +275,37 @@ public class Session {
 }
 ```
 
-Keyspace nên được xác định trong model/configuration của ứng dụng. Không nên để client truyền tên keyspace tùy ý rồi dùng trực tiếp trong `KeyValueOperations` hoặc custom adapter:
+Keyspaces should be determined in the application's model/configuration. Do not let clients pass arbitrary keyspace names and use them directly in `KeyValueOperations` or a custom adapter:
 
 ```java
-// Không an toàn nếu request.keyspace() không được kiểm soát.
+// Unsafe if request.keyspace() is not controlled.
 operations.findById(request.id(), request.keyspace());
 ```
 
-Hãy ánh xạ lựa chọn nghiệp vụ sang tập keyspace cố định, hoặc để service gọi repository gắn với entity type đã biết. ID cũng cần kiểm tra độ dài, định dạng và quyền truy cập; biết ID không đồng nghĩa người gọi được phép đọc hoặc sửa entity đó.
+Map business selections to a fixed set of keyspaces, or have services call repositories bound to known entity types. IDs must also be checked for length, format, and access permissions; knowing an ID does not mean the caller is allowed to read or modify that entity.
 
-## 10. Không thực thi biểu thức hoặc class name do người dùng cung cấp
+## 10. Do Not Execute User-Supplied Expressions or Class Names
 
-Một custom adapter hoặc query service có thể có nhu cầu hỗ trợ bộ lọc linh hoạt. Không nên nhận một đoạn expression, tên class Java, property path hoặc đoạn script rồi thực thi trực tiếp.
+A custom adapter or query service might need to support flexible filters. Never accept an expression snippet, Java class name, property path, or script snippet and execute it directly.
 
-Thay vào đó:
+Instead:
 
-1. Định nghĩa request DTO có các trường được hỗ trợ rõ ràng.
-2. Validate từng trường và kiểu dữ liệu.
-3. Ánh xạ field/operator qua enum hoặc allowlist nội bộ.
-4. Tạo `Criteria` từ các nhánh code đã kiểm soát.
-5. Truyền value như dữ liệu, không ghép vào cú pháp backend.
-6. Giới hạn số điều kiện, kích thước collection và độ sâu property path.
+1. Define a request DTO with explicitly supported fields.
+2. Validate each field and data type.
+3. Map fields/operators through an enum or internal allowlist.
+4. Build `Criteria` from controlled code branches.
+5. Pass values as data, without concatenating them into backend syntax.
+6. Bound the number of conditions, collection sizes, and property path depth.
 
-Nếu backend có query language riêng, dùng parameter binding hoặc API builder của backend. `KeyValueQuery` không phải bảo đảm rằng mọi adapter đều có cùng cơ chế binding hoặc cùng khả năng chống injection ở tầng command.
+If the backend has its own query language, use parameter binding or the backend's builder API. `KeyValueQuery` does not guarantee that every adapter has the same binding mechanism or identical command-level injection protection.
 
-## 11. Log audit và log chẩn đoán có mục tiêu khác nhau
+## 11. Audit Logs and Diagnostic Logs Have Different Goals
 
-Log chẩn đoán giúp vận hành tìm lỗi và đo hiệu năng. Audit log ghi lại hành động có ý nghĩa bảo mật hoặc nghiệp vụ, ví dụ ai đã thay đổi trạng thái của một đối tượng và khi nào.
+Diagnostic logs help operations troubleshoot errors and measure performance. Audit logs record security- or business-significant actions, such as who changed an object's state and when.
 
-Không nên dùng log debug chứa toàn bộ entity để thay thế audit log. Audit event cần được thiết kế theo schema có kiểm soát, có phân quyền đọc, chính sách lưu giữ và khả năng phát hiện sửa đổi nếu yêu cầu nghiệp vụ cần. Nếu audit phải tồn tại sau khi tiến trình dừng, không lưu duy nhất trong Map adapter hoặc log buffer trong bộ nhớ.
+Do not use debug logs containing full entities as a substitute for audit logs. Audit events must follow a controlled schema with read access control, retention policies, and tamper-detection capabilities if business requirements demand them. If audits must survive process termination, do not store them solely in the Map adapter or an in-memory log buffer.
 
-Ví dụ payload audit tối thiểu:
+Example minimal audit payload:
 
 ```java
 import java.time.Instant;
@@ -321,11 +321,11 @@ public record SessionStateChangedAudit(
 }
 ```
 
-`actorReference` nên là định danh nội bộ hoặc đã được pseudonymize theo chính sách. Không đưa token, mật khẩu hoặc toàn bộ session vào audit event. Nếu cần liên kết với entity cụ thể, dùng reference đã được đánh giá về mức độ nhạy cảm.
+`actorReference` should be an internal identifier or pseudonymized per policy. Never put tokens, passwords, or entire sessions in audit events. When linking to a specific entity is needed, use a reference whose sensitivity has been evaluated.
 
-## 12. Kiểm thử log không chứa secret
+## 12. Testing That Logs Do Not Contain Secrets
 
-Một kiểm thử có thể phát hiện secret bị ghi nhầm bằng cách dùng giá trị giả và xác minh output log không chứa giá trị đó. Ví dụ với Spring Boot `OutputCaptureExtension`:
+A test can catch accidentally logged secrets by using a dummy value and verifying log output does not contain it. Example with Spring Boot's `OutputCaptureExtension`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -358,11 +358,11 @@ class SessionLoggingTest {
 }
 ```
 
-Ví dụ gọi logger trực tiếp để minh họa rằng secret đang có trong entity nhưng không được đưa vào log. Trong test của ứng dụng, nên thay lời gọi logger bằng lời gọi service cần kiểm tra và giữ nguyên assertion rằng output không chứa secret. Ngoài secret, nên kiểm tra dữ liệu cá nhân, raw query và chuỗi chứa CR/LF không tạo log entry giả.
+The example calls the logger directly to illustrate that the secret exists on the entity while being excluded from logs. In application tests, replace the direct logger call with the service call under test while keeping the assertion that output does not contain the secret. Beyond secrets, verify personal data, raw queries, and strings containing CR/LF do not create forged log entries.
 
-## 13. Kiểm thử value không bị diễn giải thành cấu trúc query
+## 13. Testing That Values Are Not Interpreted as Query Structure
 
-Với query được xây dựng bằng `Criteria`, hãy kiểm tra chuỗi giống biểu thức tấn công được xử lý như một giá trị thông thường:
+For queries built with `Criteria`, verify that attack-like expression strings are treated as ordinary values:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -402,51 +402,51 @@ void treatsExpressionLikeInputAsAValue() {
 }
 ```
 
-Test này minh họa rằng giá trị chứa ký tự giống cú pháp được truyền vào `Criteria.is(...)` như dữ liệu so sánh. Hãy chạy test trên query engine/adapter thực tế. Nếu custom adapter chuyển Criteria thành command riêng, cần thêm integration test xác nhận adapter encode/bind value đúng cách.
+This test illustrates that a value containing syntax-like characters passed to `Criteria.is(...)` is treated as comparison data. Run tests against the actual query engine/adapter. If a custom adapter translates Criteria into custom commands, add integration tests verifying the adapter encodes/binds values properly.
 
-Các test khác nên bao gồm:
+Additional tests should cover:
 
-1. Field ngoài allowlist bị từ chối trước khi query được tạo.
-2. Toán tử không được hỗ trợ không thể được client bật tùy ý.
-3. Page size, offset và kích thước tập giá trị nằm trong giới hạn.
-4. Keyspace không được lấy tùy ý từ request.
-5. Log không chứa password, token, payload hoặc raw query.
-6. Chuỗi chứa CR/LF không thể giả mạo một log entry khác.
-7. Exception message từ adapter không làm lộ secret qua log.
+1. Fields outside the allowlist are rejected before a query is constructed.
+2. Unsupported operators cannot be arbitrarily enabled by clients.
+3. Page size, offset, and value collection sizes stay within bounds.
+4. Keyspaces cannot be chosen arbitrarily from requests.
+5. Logs contain no passwords, tokens, payloads, or raw queries.
+6. Strings containing CR/LF cannot forge another log entry.
+7. Adapter exception messages do not leak secrets into logs.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-**Log toàn bộ entity để debug.** `toString()` có thể chứa secret hoặc dữ liệu cá nhân. Hãy log metadata đã chọn lọc.
+**Logging entire entities for debugging.** `toString()` may contain secrets or personal data. Log selected metadata instead.
 
-**Nghĩ rằng placeholder `{}` tự che dữ liệu.** Placeholder chỉ hỗ trợ định dạng log; nó không redaction.
+**Assuming `{}` placeholders mask data.** Placeholders only format log messages; they do not redact.
 
-**Log query để biết vì sao kết quả rỗng.** Query có thể chứa giá trị nhạy cảm. Hãy log tên operation, loại query và số lượng kết quả thay vì raw query.
+**Logging queries to see why results are empty.** Queries can contain sensitive values. Log operation name, query type, and result count rather than the raw query.
 
-**Cho client quyết định property path.** Tên field là cấu trúc truy vấn; dùng allowlist và ánh xạ nội bộ.
+**Letting clients choose property paths.** Field names are query structure; use allowlists and internal mappings.
 
-**Ghép chuỗi đầu vào vào backend command.** Dùng Criteria hoặc API parameter/binding của backend.
+**Concatenating input strings into backend commands.** Use Criteria or the backend's parameter/binding API.
 
-**Chỉ validate cú pháp mà không giới hạn chi phí.** Query đúng cú pháp vẫn có thể quét toàn keyspace hoặc xử lý quá nhiều phần tử.
+**Validating syntax without bounding cost.** A syntactically valid query can still scan an entire keyspace or process too many items.
 
-**Cho rằng Map adapter không cần query safety.** Dữ liệu có thể vẫn bị truy vấn sai phạm vi hoặc gây tải lớn; adapter khác trong tương lai còn có command language riêng.
+**Assuming the Map adapter needs no query safety.** Data can still be queried out of scope or cause heavy load; future adapters also bring their own command languages.
 
-**Nuốt exception để tránh ghi dữ liệu nhạy cảm.** Hãy ghi metadata an toàn, giữ nguyên xử lý lỗi và kiểm soát exception message/stack trace.
+**Swallowing exceptions to avoid logging sensitive data.** Log safe metadata, preserve error handling, and control exception messages/stack traces.
 
-## 15. Checklist vận hành an toàn
+## 15. Safe Operations Checklist
 
-- Không log toàn bộ entity, DTO, Map entry, token hoặc query value.
-- Chỉ ghi trường log đã được phân loại và cho phép.
-- Dùng correlation ID và operation metadata để truy vết.
-- Kiểm soát CR/LF, ký tự điều khiển và độ dài nếu phải log input không nhạy cảm.
-- Không coi SLF4J placeholder là cơ chế redaction.
-- Tạo Criteria bằng API có cấu trúc; truyền giá trị như data.
-- Allowlist property, sort field và toán tử.
-- Không thực thi expression, class name hoặc backend command do client cung cấp.
-- Validate kiểu dữ liệu, độ dài, offset, page size và kích thước tập giá trị.
-- Xác định keyspace từ entity metadata hoặc cấu hình đáng tin cậy.
-- Kiểm tra quyền truy cập entity; ID không phải bằng chứng authorization.
-- Tách audit log khỏi log chẩn đoán và áp dụng retention/access control.
-- Kiểm thử log không chứa secret và query coi input đặc biệt là value.
-- Kiểm thử custom adapter trên backend thực tế nếu có query/command riêng.
+- Never log entire entities, DTOs, Map entries, tokens, or query values.
+- Log only classified and permitted fields.
+- Use correlation IDs and operation metadata for tracing.
+- Sanitize CR/LF, control characters, and length if non-sensitive input must be logged.
+- Never treat SLF4J placeholders as a redaction mechanism.
+- Build Criteria via the structured API; pass values as data.
+- Allowlist properties, sort fields, and operators.
+- Never execute client-supplied expressions, class names, or backend commands.
+- Validate data types, lengths, offsets, page sizes, and value set sizes.
+- Determine keyspaces from entity metadata or trusted configuration.
+- Check entity access permissions; an ID is not proof of authorization.
+- Separate audit logs from diagnostic logs and apply retention/access control.
+- Test that logs contain no secrets and queries treat special input as values.
+- Test custom adapters against the real backend if they have custom queries/commands.
 
-Không đưa dữ liệu nhạy cảm hoặc biểu thức không tin cậy vào log và truy vấn là nguyên tắc xuyên suốt từ service đến adapter. Hãy log metadata tối thiểu, xây query từ Criteria và property allowlist, validate giới hạn truy vấn, đồng thời kiểm thử cả rò rỉ log lẫn cách adapter xử lý value đầu vào.
+Keeping sensitive data and untrusted expressions out of logs and queries is an end-to-end principle from services down to adapters. Log minimal metadata, construct queries from Criteria and property allowlists, validate query limits, and test both log leakage and how adapters handle input values.

@@ -1,33 +1,33 @@
-# Query method và cách repository quyết định triển khai
+# Query Methods and How a Repository Decides Their Implementation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi khai báo một phương thức trong repository, bạn chỉ viết chữ ký Java; phần thực thi có thể đến từ lớp repository cơ sở, một fragment tùy biến hoặc một truy vấn do Spring Data chuẩn bị. Hiểu sự khác nhau này giúp bạn dự đoán hành vi, chọn cách truy vấn phù hợp và xác định đúng nguyên nhân khi ứng dụng không khởi tạo được repository.
+When you declare a method on a repository, you only write its Java signature; the implementation can come from the base repository class, a custom fragment, or a query prepared by Spring Data. Understanding this distinction helps you predict behavior, choose the right querying approach, and identify the exact cause when the application fails to initialize a repository.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phương thức CRUD, phương thức do fragment triển khai, phương thức `default` và query method.
-- Giải thích ba chiến lược `CREATE`, `USE_DECLARED_QUERY` và `CREATE_IF_NOT_FOUND`.
-- Đọc một tên query method thành điều kiện, tham số, giới hạn và thứ tự kết quả.
-- Nhận biết phần nào là abstraction của Spring Data Commons, phần nào phải được module lưu trữ cụ thể hỗ trợ.
-- Chọn giữa derived query, declared query và triển khai tùy biến theo yêu cầu thực tế.
+- Distinguish between CRUD methods, fragment-implemented methods, `default` methods, and query methods.
+- Explain the three strategies: `CREATE`, `USE_DECLARED_QUERY`, and `CREATE_IF_NOT_FOUND`.
+- Read a query method name into conditions, parameters, limits, and result ordering.
+- Recognize which parts are Spring Data Commons abstractions and which parts must be supported by a specific store module.
+- Choose between derived queries, declared queries, and custom implementations based on practical requirements.
 
-## 1. Spring Data Commons đặt ra hợp đồng; module lưu trữ thực thi truy vấn
+## 1. Spring Data Commons Defines the Contract; the Store Module Executes the Query
 
-Spring Data Commons cung cấp các abstraction dùng chung như `Repository`, `CrudRepository`, `Pageable`, `Sort`, metadata của repository và cơ chế tra cứu query method. Nó không tự cung cấp một bộ máy truy vấn chung để mọi cơ sở dữ liệu thực thi cùng một câu lệnh.
+Spring Data Commons provides shared abstractions such as `Repository`, `CrudRepository`, `Pageable`, `Sort`, repository metadata, and the query method lookup mechanism. It does not itself provide a single universal query engine that executes the same statement across every database.
 
-Ví dụ, Spring Data JPA chuyển thông tin truy vấn thành thao tác phù hợp với JPA và mô hình entity. Spring Data MongoDB xây dựng thao tác trên collection và document. Các module khác có tập khả năng riêng về điều kiện, phân trang, projection, truy vấn khai báo và thao tác ghi.
+For example, Spring Data JPA translates query information into operations tailored to JPA and the entity model. Spring Data MongoDB builds operations over collections and documents. Other modules have their own sets of capabilities for conditions, pagination, projections, declared queries, and write operations.
 
-Vì vậy, cần tách hai câu hỏi:
+Therefore, you need to separate two questions:
 
-1. **Repository sẽ lấy phần triển khai của phương thức từ đâu?** Đây là câu hỏi về phân loại phương thức và chiến lược tra cứu truy vấn.
-2. **Kho dữ liệu đích có thực thi được truy vấn đó không?** Đây là câu hỏi về module lưu trữ, mapping, toán tử và khả năng của backend.
+1. **Where will the repository obtain the method's implementation?** This is a question about method classification and query lookup strategy.
+2. **Can the target data store execute that query?** This is a question about the store module, mapping, operators, and backend capabilities.
 
-Một keyword xuất hiện trong tài liệu chung không có nghĩa mọi store đều hỗ trợ keyword đó. Tương tự, một interface chỉ phụ thuộc Spring Data Commons chưa đủ để kết nối và truy vấn cơ sở dữ liệu.
+A keyword appearing in general documentation does not mean every store supports that keyword. Likewise, an interface that depends only on Spring Data Commons is not enough to connect to and query a database.
 
-## 2. Không phải mọi phương thức trong repository đều là query method
+## 2. Not Every Method on a Repository Is a Query Method
 
-Xét mô hình khách hàng có các thuộc tính:
+Consider a customer model with the following properties:
 
 ```text
 Customer
@@ -39,9 +39,9 @@ Customer
 └── createdAt: Instant
 ```
 
-`tenantId` dùng để phân biệt dữ liệu của các đơn vị sử dụng hệ thống. Đây là mô hình minh họa; annotation và cấu hình mapping cần chọn theo store thực tế.
+`tenantId` is used to separate data belonging to different organizations using the system. This is an illustrative model; annotations and mapping configuration should be chosen according to your actual store.
 
-Repository có thể được khai báo như sau:
+A repository can be declared as follows:
 
 ```java
 import java.util.Optional;
@@ -70,219 +70,219 @@ interface CustomerRepository
 }
 ```
 
-Ví dụ này giả định store hỗ trợ các query method được sử dụng và fragment `CustomerChecks` đã được gắn với một implementation hợp lệ.
+This example assumes the store supports the query methods used and that the `CustomerChecks` fragment has been paired with a valid implementation.
 
-| Phương thức | Nguồn triển khai thông thường | Có cần suy diễn truy vấn từ tên không? |
+| Method | Typical Implementation Source | Does a Query Need to Be Derived from the Name? |
 | --- | --- | --- |
-| `save(customer)` kế thừa từ `CrudRepository` | Repository cơ sở của module lưu trữ | Không |
-| `findById(id)` kế thừa từ `CrudRepository` | Repository cơ sở, theo định danh của aggregate | Không |
-| `isEmailAvailable(tenantId, email)` | Implementation của fragment `CustomerChecks` | Không, khi fragment đã được cấu hình đúng |
-| `containsEmail(tenantId, email)` | Thân phương thức `default` trong interface | Không; thân phương thức có thể gọi query method khác |
-| `findByTenantIdAndEmailIgnoreCase(...)` | Cơ chế query method của store | Có thể dùng tên hoặc truy vấn khai báo, tùy chiến lược |
-| `findByTenantIdAndActiveTrue(...)` | Cơ chế query method của store | Có thể dùng tên hoặc truy vấn khai báo, tùy chiến lược |
+| `save(customer)` inherited from `CrudRepository` | Store module's base repository | No |
+| `findById(id)` inherited from `CrudRepository` | Base repository, by aggregate identifier | No |
+| `isEmailAvailable(tenantId, email)` | Implementation of the `CustomerChecks` fragment | No, when the fragment is properly configured |
+| `containsEmail(tenantId, email)` | `default` method body in the interface | No; the method body may call another query method |
+| `findByTenantIdAndEmailIgnoreCase(...)` | Store's query method mechanism | Can use the name or a declared query, depending on strategy |
+| `findByTenantIdAndActiveTrue(...)` | Store's query method mechanism | Can use the name or a declared query, depending on strategy |
 
-Khi phương thức `default` gọi một query method, truy vấn vẫn được thực hiện cho lời gọi bên trong. Việc phương thức ngoài có sẵn thân Java không làm cho thao tác đọc dữ liệu bên trong biến mất.
+When a `default` method calls a query method, a query is still executed for that inner call. The fact that the outer method has a Java body does not eliminate the underlying data read.
 
-Fragment là một phần của cấu trúc repository, không phải một annotation truy vấn. Nếu chỉ khai báo `CustomerChecks` nhưng không cung cấp implementation để Spring Data nhận diện, bạn chưa tạo ra phần triển khai tùy biến. Phương thức còn thiếu implementation có thể bị xem là ứng viên query method và dẫn tới lỗi phân tích tên hoặc lỗi khởi tạo.
+A fragment is part of the repository structure, not a query annotation. If you only declare `CustomerChecks` without providing an implementation that Spring Data can recognize, you have not created a custom implementation. A method missing an implementation may be treated as a query method candidate, leading to a name-parsing or initialization error.
 
-Trong cơ chế composition, fragment tùy biến có thể được dùng để thay đổi hành vi của phương thức cơ sở. Khi có nhiều fragment trùng chữ ký, thứ tự và cách kết hợp fragment có ý nghĩa. Đây là vấn đề tổ chức implementation, không phải chức năng của `queryLookupStrategy`.
+In repository composition, a custom fragment can be used to override the behavior of a base method. When multiple fragments share the same signature, their order and how fragments are composed matter. This is a matter of implementation organization, not a function of `queryLookupStrategy`.
 
-## 3. Query method là một hợp đồng gồm nhiều thành phần
+## 3. A Query Method Is a Multi-Part Contract
 
-Một query method không chỉ có tên. Để chuẩn bị việc thực thi, Spring Data còn xét:
+A query method is not just its name. To prepare execution, Spring Data also considers:
 
-- Domain type và kiểu định danh của repository.
-- Chữ ký phương thức, kiểu các tham số và kiểu trả về.
-- Annotation truy vấn hoặc metadata liên quan mà store hiểu.
-- Các tham số đặc biệt như `Pageable` và `Sort`.
-- Projection và khả năng ánh xạ kết quả của store.
+- The repository's domain type and identifier type.
+- The method signature, parameter types, and return type.
+- Query annotations or related metadata understood by the store.
+- Special parameters such as `Pageable` and `Sort`.
+- Projections and the store's result-mapping capabilities.
 
-Ví dụ:
+For example:
 
 ```java
 Page<Customer> findByTenantIdAndActiveTrue(
         String tenantId, Pageable pageable);
 ```
 
-Hợp đồng trên biểu đạt ba điều khác nhau:
+This contract expresses three distinct things:
 
-1. Chỉ lấy khách hàng có `tenantId` tương ứng và `active = true`.
-2. Dùng `Pageable` để mô tả trang và thứ tự mong muốn.
-3. Trả `Page<Customer>` để người gọi có dữ liệu trang cùng metadata về tổng số kết quả.
+1. Retrieve only customers matching `tenantId` and `active = true`.
+2. Use `Pageable` to describe the desired page and sort order.
+3. Return `Page<Customer>` so the caller receives page data along with total-count metadata.
 
-Chỉ nhìn tiền tố `find` sẽ không đủ để hiểu chi phí hoặc ý nghĩa của phương thức. Kiểu trả về `Page` có thể khiến store phải thực hiện thêm truy vấn đếm; việc đếm có thể được tối ưu hoặc bỏ qua trong những trường hợp đủ thông tin.
+Looking solely at the `find` prefix is not enough to understand the method's cost or meaning. The `Page` return type may require the store to execute an additional count query; counting can be optimized or skipped when sufficient information is available.
 
-## 4. Ba chiến lược tra cứu query method
+## 4. The Three Query Method Lookup Strategies
 
-`QueryLookupStrategy` xác định cách Spring Data tìm hoặc tạo phần truy vấn cho một query method. Ba khóa cấu hình có ý nghĩa như sau:
+`QueryLookupStrategy` determines how Spring Data finds or creates the query part for a query method. The three configuration keys mean:
 
-| Chiến lược | Cách xử lý | Khi không có declared query |
+| Strategy | Handling | When There Is No Declared Query |
 | --- | --- | --- |
-| `CREATE` | Xây dựng truy vấn bằng cách phân tích tên phương thức | Thử tạo từ tên; thất bại nếu tên hoặc khả năng của store không phù hợp |
-| `USE_DECLARED_QUERY` | Yêu cầu một truy vấn đã được khai báo theo cơ chế của store | Không suy diễn thay thế từ tên; việc chuẩn bị repository/query thất bại |
-| `CREATE_IF_NOT_FOUND` | Tìm truy vấn khai báo trước; nếu không có thì xây dựng từ tên | Chuyển sang tạo truy vấn từ tên |
+| `CREATE` | Builds a query by parsing the method name | Attempts to derive from the name; fails if the name or store capabilities do not fit |
+| `USE_DECLARED_QUERY` | Requires a query explicitly declared via the store's mechanism | Does not fall back to deriving from the name; repository/query preparation fails |
+| `CREATE_IF_NOT_FOUND` | Looks for a declared query first; if absent, builds one from the name | Falls back to deriving the query from the name |
 
-`CREATE_IF_NOT_FOUND` là chiến lược mặc định thường dùng của Spring Data repositories. Cấu hình cụ thể và mức hỗ trợ vẫn cần đối chiếu với module lưu trữ bạn sử dụng.
+`CREATE_IF_NOT_FOUND` is the common default strategy for Spring Data repositories. Specific configuration and support details still need to be checked against the store module you use.
 
-### 4.1. `CREATE`: tên phương thức là nguồn mô tả truy vấn
+### 4.1. `CREATE`: The Method Name Is the Source of the Query Description
 
-Với phương thức:
+With the method:
 
 ```java
 Optional<Customer> findByTenantIdAndEmailIgnoreCase(
         String tenantId, String email);
 ```
 
-Store phân tích các phần như `TenantId`, `And`, `Email`, `IgnoreCase`, rồi tạo biểu diễn truy vấn phù hợp với backend.
+The store parses parts such as `TenantId`, `And`, `Email`, and `IgnoreCase`, and builds a query representation appropriate for the backend.
 
-Chiến lược này phù hợp khi repository chủ yếu sử dụng những điều kiện đơn giản, dễ diễn đạt bằng tên. Nó không biến một tên Java bất kỳ thành truy vấn hợp lệ. Một thuộc tính không tồn tại hoặc một toán tử không được store hỗ trợ vẫn có thể gây lỗi.
+This strategy fits repositories that mostly use simple conditions easily expressed in method names. It does not turn an arbitrary Java name into a valid query. A nonexistent property or an operator unsupported by the store can still cause an error.
 
-### 4.2. `USE_DECLARED_QUERY`: thiếu khai báo là lỗi
+### 4.2. `USE_DECLARED_QUERY`: A Missing Declaration Is an Error
 
-Declared query là truy vấn được cung cấp rõ ràng qua cơ chế mà module lưu trữ hỗ trợ, chẳng hạn annotation truy vấn hoặc named query.
+A declared query is a query provided explicitly through a mechanism supported by the store module, such as a query annotation or a named query.
 
-Dưới chiến lược này, phương thức có tên suy diễn được vẫn thất bại nếu không tìm thấy declared query. Ví dụ, `findByEmail(...)` có thể là tên hợp lệ để tạo derived query, nhưng điều đó không đáp ứng yêu cầu của `USE_DECLARED_QUERY`.
+Under this strategy, even a method with a derivable name fails if no declared query is found. For instance, `findByEmail(...)` may be a valid name for creating a derived query, but that does not satisfy `USE_DECLARED_QUERY`.
 
-Chiến lược này hữu ích khi nhóm phát triển muốn mọi query method phải có phần truy vấn được khai báo rõ. Nó không bắt các phương thức CRUD đã có implementation phải khai báo lại truy vấn.
+This strategy is useful when a team wants every query method to have an explicitly declared query. It does not force CRUD methods that already have implementations to declare queries again.
 
-### 4.3. `CREATE_IF_NOT_FOUND`: ưu tiên khai báo rồi mới suy diễn
+### 4.3. `CREATE_IF_NOT_FOUND`: Prefer a Declared Query, Then Derive
 
-Trình tự khái niệm là:
+The conceptual sequence is:
 
 ```text
-Có declared query phù hợp?
-├── Có  → dùng declared query
-└── Không → thử tạo truy vấn từ tên phương thức
+Is there a matching declared query?
+├── Yes → use the declared query
+└── No  → try to derive the query from the method name
 ```
 
-Từ khóa quan trọng là **không tìm thấy**. Một declared query đã được tìm thấy nhưng có cú pháp sai hoặc binding tham số sai không nên được hiểu là tín hiệu để âm thầm chuyển sang suy diễn từ tên. Bạn phải sửa truy vấn hoặc cấu hình gây lỗi.
+The key phrase is **not found**. A declared query that was found but has invalid syntax or incorrect parameter binding should not be treated as a signal to silently fall back to deriving from the name. You must fix the broken query or configuration.
 
-Chiến lược được lựa chọn khi cấu hình repository và được dùng lúc chuẩn bị query method. Nó không thử lần lượt cả ba chiến lược cho mỗi lời gọi để chọn cách chạy nhanh nhất.
+The strategy is chosen when configuring repositories and applied when preparing query methods. It does not try all three strategies on every invocation to pick the fastest one.
 
-## 5. Mô hình quyết định của repository
+## 5. The Repository Decision Model
 
-Có thể dùng sơ đồ sau để hình dung nguồn xử lý một lời gọi:
+You can use the following diagram to visualize how an invocation's implementation source is resolved:
 
 ```mermaid
 flowchart TD
-    A[Phương thức trên repository] --> B{Đã có thân default hoặc implementation phù hợp?}
-    B -->|Có| C[Thực thi thân default, fragment hoặc repository cơ sở]
-    B -->|Không| D[Xử lý như ứng viên query method]
-    D --> E{Chiến lược được cấu hình}
-    E -->|CREATE| F[Phân tích tên để tạo truy vấn]
-    E -->|USE_DECLARED_QUERY| G[Tìm declared query hoặc báo lỗi]
-    E -->|CREATE_IF_NOT_FOUND| H[Tìm declared query]
-    H -->|Tìm thấy| I[Dùng declared query]
-    H -->|Không tìm thấy| F
-    F --> J[Store chuẩn bị và thực thi truy vấn]
+    A[Method on repository] --> B{Has default body or matching implementation?}
+    B -->|Yes| C[Execute default body, fragment, or base repository]
+    B -->|No| D[Treat as query method candidate]
+    D --> E{Configured strategy}
+    E -->|CREATE| F[Parse method name to create query]
+    E -->|USE_DECLARED_QUERY| G[Look up declared query or report error]
+    E -->|CREATE_IF_NOT_FOUND| H[Look up declared query]
+    H -->|Found| I[Use declared query]
+    H -->|Not found| F
+    F --> J[Store prepares and executes query]
     G --> J
     I --> J
 ```
 
-Đây là mô hình khái niệm, không phải thứ tự chính xác của mọi interceptor trong mọi module. Annotation đặc thù, repository composition và cấu hình của store còn ảnh hưởng cách phương thức được nhận diện.
+This is a conceptual model, not the exact order of every interceptor in every module. Store-specific annotations, repository composition, and store configuration also influence how a method is recognized.
 
-Repository factory của store tạo proxy và chuẩn bị thông tin cần thiết cho các phương thức. Khi ứng dụng gọi query method, phần thực thi tương ứng nhận tham số, thực hiện truy vấn và chuyển kết quả thành kiểu trả về đã khai báo.
+The store's repository factory creates a proxy and prepares the information needed for each method. When the application invokes a query method, the corresponding execution handler receives the arguments, runs the query, and converts the result into the declared return type.
 
-Quá trình này thường phát hiện nhiều lỗi ở lúc khởi tạo repository. Nếu ứng dụng dùng cơ chế khởi tạo trì hoãn, một số lỗi có thể chỉ lộ ra khi repository được khởi tạo muộn hoặc khi phương thức được dùng. Cơ sở dữ liệu, dữ liệu thực và binding cũng có thể tạo ra lỗi ở thời điểm thực thi.
+This process typically catches many errors during repository initialization. If the application uses lazy initialization, some errors may only surface when the repository is initialized later or when the method is called. The database, actual data, and binding can also produce runtime errors.
 
-## 6. Đọc derived query theo từng phần
+## 6. Reading a Derived Query Part by Part
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<Customer> findTop5ByTenantIdAndActiveTrueOrderByCreatedAtDescIdDesc(
         String tenantId);
 ```
 
-Có thể tách tên thành:
+Its name can be broken down as:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `find` | Yêu cầu đọc dữ liệu |
-| `Top5` | Giới hạn tối đa năm kết quả, nếu store hỗ trợ |
-| `By` | Bắt đầu phần điều kiện |
-| `TenantId` | So sánh thuộc tính `tenantId` với tham số tương ứng |
-| `AndActiveTrue` | Thêm điều kiện `active = true`, không cần tham số boolean |
-| `OrderByCreatedAtDescIdDesc` | Sắp xếp giảm dần theo `createdAt`, sau đó theo `id` |
+| `find` | Data read request |
+| `Top5` | Limit to at most five results, if supported by the store |
+| `By` | Begins the criteria section |
+| `TenantId` | Compares the `tenantId` property with the corresponding parameter |
+| `AndActiveTrue` | Adds the condition `active = true`, with no boolean parameter required |
+| `OrderByCreatedAtDescIdDesc` | Sorts descending by `createdAt`, then by `id` |
 
-Thêm `id` làm khóa sắp xếp phụ giúp thứ tự rõ ràng khi nhiều khách hàng có cùng `createdAt`. Điều này có ích khi hiển thị danh sách hoặc phân trang. Nó không bảo đảm nhiều lần đọc có cùng kết quả nếu dữ liệu thay đổi giữa các lần đọc.
+Adding `id` as a secondary sort key ensures a deterministic order when multiple customers share the same `createdAt`. This helps when rendering lists or paginating. It does not guarantee identical results across multiple reads if the underlying data changes between reads.
 
-Tên thuộc tính dựa trên mô hình domain và mapping mà store nhận diện, không phải cứ viết nguyên tên cột SQL vào phương thức. Ví dụ, thuộc tính Java `createdAt` có thể được ánh xạ sang cột hoặc trường lưu trữ có tên khác.
+Property names are based on the domain model and mappings recognized by the store, rather than writing raw SQL column names directly into the method name. For example, a Java property `createdAt` may be mapped to a differently named column or field in storage.
 
-### 6.1. Một số nhóm keyword thường gặp
+### 6.1. Common Keyword Groups
 
-| Nhóm | Ví dụ tên phương thức | Ý định |
+| Group | Example Method Name | Intent |
 | --- | --- | --- |
-| Đọc dữ liệu | `findByTenantId(...)` | Tìm các đối tượng theo điều kiện |
-| Kiểm tra tồn tại | `existsByTenantIdAndEmail(...)` | Kiểm tra có kết quả phù hợp hay không |
-| Đếm | `countByTenantIdAndActiveTrue(...)` | Đếm kết quả phù hợp |
-| Kết hợp điều kiện | `findByTenantIdAndLastName(...)` | Kết hợp các thuộc tính bằng `And` hoặc `Or` |
-| So sánh | `findByCreatedAtAfter(...)` | So sánh với một mốc thời gian |
-| Chuỗi | `findByLastNameStartingWith(...)` | Tìm theo tiền tố |
-| Không phân biệt hoa thường | `findByEmailIgnoreCase(...)` | Yêu cầu so sánh không phân biệt hoa thường |
-| Thứ tự tĩnh | `findByTenantIdOrderByLastNameAsc(...)` | Cố định thứ tự trong tên |
-| Giới hạn | `findTop5ByTenantIdOrderByCreatedAtDesc(...)` | Chỉ lấy một số kết quả đầu |
+| Read data | `findByTenantId(...)` | Find objects matching criteria |
+| Existence check | `existsByTenantIdAndEmail(...)` | Check whether any matching result exists |
+| Count | `countByTenantIdAndActiveTrue(...)` | Count matching results |
+| Combining conditions | `findByTenantIdAndLastName(...)` | Combine properties using `And` or `Or` |
+| Comparison | `findByCreatedAtAfter(...)` | Compare against a point in time |
+| String | `findByLastNameStartingWith(...)` | Search by prefix |
+| Case-insensitive | `findByEmailIgnoreCase(...)` | Request case-insensitive comparison |
+| Static ordering | `findByTenantIdOrderByLastNameAsc(...)` | Fix the sort order in the method name |
+| Limiting | `findTop5ByTenantIdOrderByCreatedAtDesc(...)` | Retrieve only the first few results |
 
-Bảng mô tả ngữ nghĩa thường gặp trong Spring Data; cần kiểm tra khả năng của store trước khi áp dụng. Cách so sánh chuỗi, xử lý `null`, collation và hiệu năng không thể suy ra đầy đủ chỉ từ tên keyword.
+This table describes common semantics in Spring Data; always verify your store's capabilities before applying them. String matching behavior, `null` handling, collation, and performance cannot be inferred solely from the keyword name.
 
-### 6.2. Tham số đi theo các phần điều kiện
+### 6.2. Parameters Follow the Condition Parts
 
 ```java
 List<Customer> findByTenantIdAndCreatedAtBetween(
         String tenantId, Instant from, Instant to);
 ```
 
-`TenantId` nhận một tham số. `Between` cần hai giá trị biên. Bạn phải cung cấp đúng số lượng và kiểu tham số phù hợp với thuộc tính và toán tử.
+`TenantId` takes one parameter. `Between` requires two boundary values. You must supply the exact count and types of parameters matching the properties and operators.
 
-Các ví dụ dùng `List` và `Instant` cần các import Java tương ứng khi đưa vào mã nguồn. Tính bao hàm của biên thời gian và độ chính xác lưu trữ phải được xác nhận theo store; với khoảng thời gian nghiệp vụ, hãy xác định rõ bạn cần khoảng đóng hay khoảng nửa mở trước khi chọn biểu thức.
+Examples using `List` and `Instant` require the corresponding Java imports when placed in source code. Whether time bounds are inclusive and what storage precision is used must be confirmed per store; for business time ranges, clarify whether you need a closed or half-open interval before choosing the expression.
 
-### 6.3. Đường dẫn thuộc tính lồng nhau
+### 6.3. Nested Property Paths
 
-Nếu `Customer` có `address.zipCode`, một tên như sau có thể biểu đạt đường dẫn lồng nhau:
+If `Customer` has `address.zipCode`, a name like the following can express the nested path:
 
 ```java
 List<Customer> findByAddress_ZipCode(String zipCode);
 ```
 
-Dấu `_` phân định điểm đi qua thuộc tính lồng nhau, giúp xử lý tình huống tên ghép có thể được hiểu theo nhiều cách. Ví dụ, một domain vừa có `addressZip` vừa có `address` có thể khiến tên dài thiếu dấu phân tách khó đọc và khó phân giải đúng ý định.
+The `_` character delimits the traversal point across nested properties, helping resolve situations where a compound name could be parsed in multiple ways. For example, a domain having both `addressZip` and `address` can make a long name without a delimiter hard to read and hard to resolve as intended.
 
-Dấu phân tách chỉ giúp diễn đạt đường dẫn. Việc store có hỗ trợ truy vấn theo đường dẫn đó, cần join hay truy cập nested document ra sao là câu chuyện riêng.
+The delimiter only expresses the path. Whether the store supports querying along that path, requires a join, or accesses a nested document is a separate concern.
 
-### 6.4. Cẩn thận khi trộn `And` và `Or`
+### 6.4. Be Careful When Mixing `And` and `Or`
 
-Ví dụ sau dễ tạo sai phạm vi dữ liệu:
+The following example easily produces an unintended data scope:
 
 ```java
 List<Customer> findByTenantIdAndEmailOrLastName(
         String tenantId, String email, String lastName);
 ```
 
-Cấu trúc điều kiện được hiểu theo các nhóm `Or`, trong đó mỗi nhóm chứa các phần `And`, tương ứng với:
+The condition structure is interpreted as `Or` groups, where each group contains `And` parts, corresponding to:
 
 ```text
 (tenantId = ? AND email = ?) OR lastName = ?
 ```
 
-Nó không có nghĩa:
+It does not mean:
 
 ```text
  tenantId = ? AND (email = ? OR lastName = ?)
 ```
 
-Với dữ liệu nhiều tenant, nhánh `lastName` ở biểu thức đầu không được giới hạn bởi `tenantId`. Khi cần nhóm ngoặc rõ ràng hoặc các điều kiện động, một truy vấn khai báo hay implementation tùy biến thường dễ kiểm tra hơn. Không nên kéo dài tên phương thức đến mức người đọc phải tự đoán logic.
+In multi-tenant data, the `lastName` branch in the first expression is not restricted by `tenantId`. When you need explicit parentheses or dynamic conditions, a declared query or custom implementation is usually easier to verify. Avoid stretching method names to the point where readers have to guess the logic.
 
-## 7. Phương thức dành riêng: trường hợp `findById`
+## 7. Reserved Methods: The Case of `findById`
 
-Các phương thức như `findById`, `existsById` và `deleteById` của repository cơ sở có ngữ nghĩa dành riêng cho định danh của aggregate. Không nên áp dụng máy móc quy tắc phân tích tên của derived query cho các chữ ký này.
+Base repository methods such as `findById`, `existsById`, and `deleteById` have dedicated semantics for the aggregate identifier. You should not mechanically apply derived-query name-parsing rules to those signatures.
 
-Giả sử một entity có hai thuộc tính:
+Suppose an entity has two properties:
 
 ```text
-pk: Long     ← thuộc tính được mapping làm định danh
-id: String   ← mã nghiệp vụ thông thường
+pk: Long     ← property mapped as the identifier
+id: String   ← regular business code
 ```
 
-Repository có thể khai báo:
+The repository can declare:
 
 ```java
 interface AccountRepository extends CrudRepository<Account, Long> {
@@ -291,20 +291,20 @@ interface AccountRepository extends CrudRepository<Account, Long> {
 }
 ```
 
-Khi đó:
+In this case:
 
-- `findById(Long value)` kế thừa từ `CrudRepository` tìm theo định danh `pk`.
-- `findAccountById(String value)` là tên query method có phần mô tả `Account` trước `By`; điều kiện của nó hướng đến thuộc tính thông thường `id`.
+- `findById(Long value)` inherited from `CrudRepository` looks up by the `pk` identifier.
+- `findAccountById(String value)` is a query method name with the descriptive subject `Account` before `By`; its condition targets the regular property `id`.
 
-Ví dụ giả định store hỗ trợ derived query tương ứng. Mapping nào đánh dấu `pk` là định danh phải được cấu hình đúng theo store.
+This example assumes the store supports the corresponding derived query. The mapping marking `pk` as the identifier must be configured properly for the store.
 
-Trong ví dụ này, `Account` trong tên phương thức là phần mô tả của tên; domain type vẫn do khai báo repository xác định. Việc thêm một từ vào tên không chuyển repository sang truy vấn một aggregate khác.
+In this example, `Account` in the method name is a descriptive part of the name; the domain type is still determined by the repository declaration. Adding a word to the method name does not switch the repository to querying a different aggregate.
 
-## 8. Declared query phụ thuộc module lưu trữ
+## 8. Declared Queries Depend on the Store Module
 
-Spring Data Commons không cung cấp một annotation `@Query` duy nhất với cùng cú pháp cho mọi store. Cần nhìn cả package import và ngôn ngữ truy vấn.
+Spring Data Commons does not provide a single `@Query` annotation with the same syntax across all stores. You need to look at both the package import and the query language.
 
-### 8.1. Ví dụ riêng cho Spring Data JPA
+### 8.1. Spring Data JPA-Specific Example
 
 ```java
 import java.util.Optional;
@@ -327,13 +327,13 @@ interface JpaCustomerRepository
 }
 ```
 
-Đây là JPQL của JPA. `Customer` trong câu truy vấn là tên entity, còn `tenantId` và `email` là thuộc tính entity. Ví dụ giả định entity có tên `Customer` và các mapping tương ứng đã tồn tại.
+This is JPA JPQL. `Customer` in the query is the entity name, while `tenantId` and `email` are entity properties. The example assumes an entity named `Customer` and its corresponding mappings already exist.
 
-Tên `lookupCustomer` không cần biểu đạt đầy đủ điều kiện vì truy vấn đã được khai báo. Phương thức cần một chiến lược sử dụng declared query, chẳng hạn `USE_DECLARED_QUERY` hoặc `CREATE_IF_NOT_FOUND`. Không nên cấu hình `CREATE` rồi kỳ vọng câu `@Query` này sẽ là nguồn thực thi.
+The name `lookupCustomer` does not need to express all the conditions because the query is already declared. The method requires a strategy that uses declared queries, such as `USE_DECLARED_QUERY` or `CREATE_IF_NOT_FOUND`. Do not configure `CREATE` and expect this `@Query` to be used as the execution source.
 
-`@Param` ở đây thể hiện rõ mối liên hệ giữa tên trong truy vấn và tham số Java. Nó giúp ví dụ không phụ thuộc việc trình biên dịch có giữ lại tên tham số hay không.
+Here, `@Param` explicitly links the names in the query to the Java parameters. It keeps the example independent of whether the compiler preserves parameter names.
 
-### 8.2. Ví dụ riêng cho Spring Data MongoDB
+### 8.2. Spring Data MongoDB-Specific Example
 
 ```java
 import java.util.List;
@@ -349,19 +349,19 @@ interface MongoCustomerRepository
 }
 ```
 
-Đây là truy vấn theo cơ chế của MongoDB repository; `?0` tham chiếu tham số đầu tiên của phương thức. Nó không phải JPQL và không được đưa nguyên sang repository JPA.
+This is a query using the MongoDB repository mechanism; `?0` references the first method parameter. It is not JPQL and must not be copied as-is into a JPA repository.
 
-Hai repository trên là hai phương án minh họa độc lập, không phải cấu hình yêu cầu đăng ký đồng thời cho cùng một domain type. Nếu ứng dụng sử dụng nhiều module Spring Data, việc phân vùng repository và mapping cần được cấu hình rõ.
+The two repositories above are two independent illustrative options, not a configuration requiring simultaneous registration for the same domain type. If an application uses multiple Spring Data modules, repository and mapping partitioning must be configured explicitly.
 
-### 8.3. Named query và thứ tự ưu tiên
+### 8.3. Named Queries and Precedence
 
-Một số module hỗ trợ named query và quy ước tìm named query dựa trên domain type, tên phương thức hoặc cấu hình. Một số module còn có quy tắc riêng khi vừa có named query vừa có annotation trên phương thức.
+Some modules support named queries and conventions for locating them based on the domain type, method name, or configuration. Some modules also define specific precedence rules when both a named query and a method annotation are present.
 
-`QueryLookupStrategy` trả lời câu hỏi có tìm declared query hay không và có fallback sang tên hay không. Thứ tự tra cứu cụ thể giữa các nguồn khai báo do module lưu trữ quyết định; không nên suy ra một thứ tự chung chỉ từ Commons.
+`QueryLookupStrategy` answers whether to look up a declared query and whether to fall back to the method name. The exact lookup order among declared query sources is decided by the store module; do not infer a universal order from Commons alone.
 
-## 9. Cấu hình chiến lược tại nơi kích hoạt repository
+## 9. Configuring the Strategy Where Repositories Are Enabled
 
-Ví dụ riêng cho JPA:
+JPA-specific example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -378,32 +378,32 @@ class CustomerRepositoryConfiguration {
 }
 ```
 
-`queryLookupStrategy` áp dụng cho nhóm repository được cấu hình tại đây. Các module khác sử dụng annotation hoặc cơ chế cấu hình tương ứng; không dùng `@EnableJpaRepositories` để kích hoạt repository MongoDB.
+`queryLookupStrategy` applies to the group of repositories configured here. Other modules use their corresponding annotations or configuration mechanisms; do not use `@EnableJpaRepositories` to enable MongoDB repositories.
 
-Ví dụ này chỉ thể hiện lựa chọn chiến lược. Ứng dụng vẫn cần dependency JPA, mapping entity, cấu hình persistence và kết nối phù hợp. Trong ứng dụng đã có cơ chế tự cấu hình repository, cần tích hợp cấu hình có chủ đích để tránh đăng ký chồng lặp.
+This example only shows selecting the strategy. The application still needs JPA dependencies, entity mappings, persistence configuration, and an appropriate connection. In an application with repository auto-configuration already active, integrate explicit configuration intentionally to avoid duplicate registration.
 
-Một hệ quả cần chú ý của `CREATE_IF_NOT_FOUND`: nếu xóa một declared query nhưng tên phương thức vẫn là derived query hợp lệ, repository có thể tiếp tục khởi tạo bằng truy vấn suy diễn. Ngữ nghĩa có thể thay đổi mà không xuất hiện lỗi thiếu truy vấn. Khi chuyển đổi giữa hai cách khai báo, cần kiểm tra hành vi mong muốn bằng dữ liệu có khả năng phân biệt chúng.
+An important consequence of `CREATE_IF_NOT_FOUND`: if you remove a declared query while the method name remains a valid derived query, the repository may still initialize using the derived query. Semantics can change without any missing-query error. When switching between the two declaration styles, verify the intended behavior with data capable of distinguishing them.
 
-## 10. Kiểu trả về và tham số đặc biệt ảnh hưởng cách thực thi
+## 10. Return Types and Special Parameters Affect Execution
 
-### 10.1. Chọn kiểu trả về theo hợp đồng dữ liệu
+### 10.1. Choosing a Return Type by Data Contract
 
-| Khai báo | Hợp đồng người gọi cần hiểu |
+| Declaration | Caller Contract to Understand |
 | --- | --- |
-| `Optional<Customer>` | Mong đợi tối đa một kết quả; không có kết quả được biểu diễn bằng `Optional.empty()` |
-| `List<Customer>` | Một tập kết quả; không tự có metadata tổng số trang |
-| `Page<Customer>` | Dữ liệu một trang và thông tin tổng số phần tử/trang; thường có chi phí tính tổng |
-| `Slice<Customer>` | Một lát dữ liệu với thông tin còn lát tiếp theo hay không; không yêu cầu tổng số như `Page` |
-| `boolean` với `existsBy...` | Kiểm tra tồn tại |
-| `long` với `countBy...` | Đếm số kết quả |
+| `Optional<Customer>` | Expects at most one result; absence of a result is represented by `Optional.empty()` |
+| `List<Customer>` | A collection of results; does not inherently include total page metadata |
+| `Page<Customer>` | One page of data plus total element/page counts; usually incurs a count calculation cost |
+| `Slice<Customer>` | A slice of data with information on whether a next slice exists; does not require a total count like `Page` |
+| `boolean` with `existsBy...` | Existence check |
+| `long` with `countBy...` | Result count |
 
-Tập kiểu trả về được hỗ trợ còn tùy store và mô hình truy cập đồng bộ hay reactive. Không được giả định mọi repository đều dùng được tất cả các kiểu trong bảng.
+The set of supported return types also depends on the store and whether the access model is synchronous or reactive. Do not assume every repository supports every type in the table.
 
-`Optional` không tự thêm giới hạn một kết quả và không sửa dữ liệu trùng lặp. Với truy vấn yêu cầu một kết quả mà thực tế có nhiều kết quả, repository có thể ném lỗi kích thước kết quả không đúng thay vì chọn tùy ý một bản ghi.
+`Optional` does not automatically add a single-result limit and does not fix duplicate data. For a query expecting a single result where multiple results actually exist, the repository may throw an incorrect result size error rather than arbitrarily picking one record.
 
-Nếu nghiệp vụ yêu cầu duy nhất email trong một tenant, cần ràng buộc dữ liệu phù hợp ở kho lưu trữ, có xét cả quy tắc chuẩn hóa và so sánh email. Một phương thức `existsBy...` chạy trước `save` không tự ngăn được hai yêu cầu đồng thời cùng ghi dữ liệu trùng.
+If business rules require email uniqueness within a tenant, add an appropriate constraint in the data store, taking into account email normalization and comparison rules. Running an `existsBy...` check before `save` does not by itself prevent two concurrent requests from writing duplicate data.
 
-### 10.2. `Pageable` và `Sort` không phải điều kiện thông thường
+### 10.2. `Pageable` and `Sort` Are Not Regular Conditions
 
 ```java
 Page<Customer> findByTenantId(
@@ -413,9 +413,9 @@ List<Customer> findByTenantIdAndActiveTrue(
         String tenantId, Sort sort);
 ```
 
-`tenantId` được bind vào điều kiện. `Pageable` và `Sort` là tham số đặc biệt, dùng để điều khiển việc lấy trang và thứ tự; tên phương thức không cần có các thuộc tính giả như `Pageable` hay `Sort` sau `By`.
+`tenantId` is bound to the condition. `Pageable` and `Sort` are special parameters used to control paging and ordering; the method name does not need artificial properties such as `Pageable` or `Sort` after `By`.
 
-Ví dụ tạo yêu cầu phân trang:
+Example of creating a page request:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -430,13 +430,13 @@ Pageable pageable = PageRequest.of(
 Page<Customer> page = repository.findByTenantId("tenant-a", pageable);
 ```
 
-Ví dụ cần import `PageRequest`, `Pageable`, `Page` và `Sort` từ `org.springframework.data.domain`. Chỉ số trang ở đây bắt đầu từ `0`; giá trị `20` là kích thước trang.
+This example requires importing `PageRequest`, `Pageable`, `Page`, and `Sort` from `org.springframework.data.domain`. The page index here starts at `0`; the value `20` is the page size.
 
-Tên thuộc tính trong `Sort` phải phù hợp với domain và khả năng truy vấn của store. Không cần thêm tham số `Sort` riêng khi đã truyền thứ tự qua `Pageable`.
+Property names in `Sort` must match the domain and the store's querying capabilities. You do not need to add a separate `Sort` parameter when ordering is already passed via `Pageable`.
 
-Phân trang không tự thay thế điều kiện phân quyền hoặc lọc tenant. Trong ví dụ, phạm vi dữ liệu đến từ điều kiện `tenantId`; `Pageable` chỉ mô tả cách lấy một phần kết quả trong phạm vi đó.
+Pagination does not replace authorization or tenant filtering conditions. In the example, the data scope comes from the `tenantId` condition; `Pageable` only describes how to take a portion of results within that scope.
 
-### 10.3. Projection thay đổi hình dạng kết quả
+### 10.3. Projections Change the Result Shape
 
 ```java
 interface CustomerSummary {
@@ -451,74 +451,74 @@ interface CustomerReadRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ví dụ cần import `Repository`, `Sort` và `List`. Khi store hỗ trợ dạng interface projection này, kiểu trả về mô tả các thuộc tính mà người gọi cần nhận.
+This example requires importing `Repository`, `Sort`, and `List`. When the store supports this interface projection style, the return type describes the properties the caller needs to receive.
 
-Projection không thay đổi ý nghĩa của điều kiện trong tên phương thức. Cũng không nên khẳng định cứ trả projection là backend chắc chắn chỉ đọc đúng hai trường; khả năng tối ưu truy vấn phụ thuộc loại projection và store.
+Projections do not change the meaning of conditions in the method name. Nor should you assume that returning a projection guarantees the backend reads only those exact two fields; query optimization capabilities depend on the projection type and the store.
 
-## 11. Chọn cách triển khai cho tình huống thực tế
+## 11. Choosing an Approach for Real-World Scenarios
 
-| Tình huống | Hướng lựa chọn | Lý do |
+| Scenario | Recommended Approach | Reason |
 | --- | --- | --- |
-| Tìm theo tenant và email | Derived query | Điều kiện ngắn, dễ đọc trực tiếp trong tên |
-| Lấy năm khách hàng mới nhất của tenant | Derived query có giới hạn và thứ tự, nếu store hỗ trợ | Ý định rõ và ít điều kiện |
-| Điều kiện cần ngoặc, nhiều nhánh `Or`, join hoặc tổng hợp | Declared query hay API truy vấn của store | Cần biểu diễn logic rõ hơn tên phương thức |
-| Có nhiều bộ lọc tùy chọn | Fragment tùy biến hoặc abstraction truy vấn động được store hỗ trợ | Tránh bùng nổ số tên phương thức |
-| Cần tích hợp API đặc thù của backend | Fragment tùy biến | Cần chủ động lập trình cách truy cập dữ liệu |
-| Chỉ cần kiểm tra tồn tại | `existsBy...` nếu store hỗ trợ | Hợp đồng diễn đạt trực tiếp nhu cầu của người gọi |
-| Chỉ cần biết còn dữ liệu tiếp theo | `Slice` nếu phù hợp và được hỗ trợ | Tránh yêu cầu tổng số phần tử không cần thiết |
+| Find by tenant and email | Derived query | Short conditions, easy to read directly in the name |
+| Get a tenant's five newest customers | Derived query with limit and ordering, if supported by the store | Clear intent and few conditions |
+| Conditions needing parentheses, multiple `Or` branches, joins, or aggregations | Declared query or store query API | Needs clearer logic expression than a method name provides |
+| Many optional filters | Custom fragment or dynamic query abstraction supported by the store | Avoids method name explosion |
+| Integration with backend-specific APIs | Custom fragment | Needs full programmatic control over data access |
+| Only need to check existence | `existsBy...` if supported by the store | Contract directly expresses the caller's need |
+| Only need to know if more data follows | `Slice` if suitable and supported | Avoids requesting an unnecessary total element count |
 
-Query by Example cũng là một lựa chọn ở những store hỗ trợ `QueryByExampleExecutor`, nhất là khi mô tả mẫu đối tượng và các quy tắc so khớp đáp ứng được bài toán. Nó có hợp đồng riêng; không phải một giá trị thứ tư của `QueryLookupStrategy`.
+Query by Example is also an option in stores supporting `QueryByExampleExecutor`, especially when an example object and matching rules fit the problem. It has its own contract; it is not a fourth value of `QueryLookupStrategy`.
 
-Tương tự, auditing ghi nhận metadata như người tạo hoặc thời điểm tạo. Nó không quyết định repository dùng derived query hay declared query. Nếu truy vấn dựa trên trường audit như `createdAt`, trường đó phải được mapping và được điền dữ liệu đúng trước khi có thể kỳ vọng kết quả chính xác.
+Similarly, auditing records metadata such as creator or creation time. It does not determine whether a repository uses derived or declared queries. If a query relies on an audit field such as `createdAt`, that field must be properly mapped and populated before you can expect accurate results.
 
-## 12. Nhận diện lỗi theo đúng tầng
+## 12. Identifying Errors by the Right Layer
 
-| Biểu hiện | Tầng cần kiểm tra trước | Câu hỏi chẩn đoán |
+| Symptom | Layer to Check First | Diagnostic Questions |
 | --- | --- | --- |
-| Không tìm thấy thuộc tính khi khởi tạo repository | Phân tích derived query | Tên thuộc tính có tồn tại trên domain không? Có nhầm tên cột với tên Java không? |
-| Thiếu declared query | Chiến lược tra cứu | Có đang dùng `USE_DECLARED_QUERY` không? Nguồn khai báo có được store nhận diện không? |
-| Câu truy vấn có cú pháp sai | Declared query và ngôn ngữ của store | Đây là JPQL, SQL hay truy vấn MongoDB? Import `@Query` có đúng module không? |
-| Sai số lượng hoặc kiểu tham số | Chữ ký và binding | Toán tử cần bao nhiêu giá trị? Tham số đặc biệt đã được hiểu đúng chưa? |
-| Phương thức fragment bị phân tích như tên truy vấn | Repository composition | Implementation tùy biến có được phát hiện và gắn vào repository không? |
-| Nhiều kết quả trong phương thức trả `Optional` | Hợp đồng kết quả và dữ liệu | Điều kiện có thật sự duy nhất? Kho dữ liệu có ràng buộc tương ứng không? |
-| Kết quả lẫn tenant | Logic điều kiện | Có nhánh `Or` nào nằm ngoài điều kiện tenant không? |
-| Truy vấn đúng nhưng chậm | Backend, index và kế hoạch thực thi | Điều kiện, thứ tự và phép đếm có được index phù hợp hỗ trợ không? |
+| Property not found during repository initialization | Derived query parsing | Does the property name exist on the domain? Was a column name confused with a Java name? |
+| Missing declared query | Lookup strategy | Is `USE_DECLARED_QUERY` enabled? Is the declaration source recognized by the store? |
+| Query has syntax error | Declared query and store language | Is this JPQL, SQL, or a MongoDB query? Is `@Query` imported from the right module? |
+| Wrong parameter count or types | Signature and binding | How many values does the operator need? Were special parameters handled correctly? |
+| Fragment method parsed as a query name | Repository composition | Was the custom implementation discovered and wired into the repository? |
+| Multiple results in a method returning `Optional` | Result contract and data | Is the condition truly unique? Does the data store enforce a corresponding constraint? |
+| Results leaked across tenants | Condition logic | Is any `Or` branch outside the tenant condition? |
+| Query is correct but slow | Backend, indexes, and execution plan | Are the conditions, sorting, and count supported by appropriate indexes? |
 
-Tên query method đúng không bảo đảm truy vấn nhanh. Ví dụ, tìm email không phân biệt hoa thường có thể tương tác với collation, biểu thức chuẩn hóa và index theo cách khác nhau giữa các backend. Cần đánh giá bằng công cụ và dữ liệu của store thực tế.
+A valid query method name does not guarantee a fast query. For example, case-insensitive email lookup can interact differently with collations, normalization expressions, and indexes across backends. Always evaluate with the actual store's tools and data.
 
-Khi cần xác minh một query method, nên chọn các ca dữ liệu có thể phát hiện sai ngữ nghĩa: hai tenant cùng họ khách hàng, email khác hoa thường, nhiều bản ghi có cùng thời điểm tạo, không có kết quả và có nhiều kết quả. Các ca này hữu ích hơn việc chỉ kiểm tra rằng repository khởi tạo được.
+When verifying a query method, pick data cases capable of exposing semantic bugs: two tenants sharing the same customer last name, emails differing in case, multiple records with the same creation timestamp, empty results, and multiple results. These cases are more valuable than merely checking that the repository initializes.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: Dự đoán nguồn triển khai
+### Exercise 1: Predicting the Implementation Source
 
-Một repository kế thừa `CrudRepository<Customer, Long>` và có phương thức `findByTenantId(String tenantId)` không gắn annotation.
+A repository extends `CrudRepository<Customer, Long>` and has a method `findByTenantId(String tenantId)` with no annotations.
 
-- `save(...)` lấy implementation từ đâu?
-- `findByTenantId(...)` sẽ hoạt động thế nào dưới từng chiến lược?
+- Where does `save(...)` get its implementation from?
+- How will `findByTenantId(...)` behave under each strategy?
 
-**Gợi ý đáp án:** `save(...)` sử dụng repository cơ sở. Với store hỗ trợ, `CREATE` tạo truy vấn từ tên; `CREATE_IF_NOT_FOUND` tìm khai báo trước rồi tạo từ tên nếu không có; `USE_DECLARED_QUERY` thất bại khi không có declared query phù hợp.
+**Answer Hint:** `save(...)` uses the base repository. With a supporting store, `CREATE` derives the query from the name; `CREATE_IF_NOT_FOUND` looks for a declaration first and derives from the name if none is found; `USE_DECLARED_QUERY` fails when no matching declared query exists.
 
-### Bài 2: Phân biệt thiếu khai báo và khai báo sai
+### Exercise 2: Distinguishing a Missing Declaration from a Malformed One
 
-Repository dùng `CREATE_IF_NOT_FOUND`. Trên một query method có annotation truy vấn nhưng câu truy vấn sai cú pháp. Có nên kỳ vọng repository bỏ qua annotation để thử phân tích tên không?
+A repository uses `CREATE_IF_NOT_FOUND`. A query method has a query annotation, but the query has a syntax error. Should you expect the repository to ignore the annotation and fall back to parsing the method name?
 
-**Gợi ý đáp án:** Không. Fallback phục vụ trường hợp không tìm thấy declared query, không phải cơ chế che lỗi của truy vấn đã được khai báo. Hãy sửa cú pháp, binding hoặc chọn lại cách triển khai có chủ đích.
+**Answer Hint:** No. Fallback applies when no declared query is found, not as a mechanism to mask errors in an already-declared query. Fix the syntax, binding, or deliberately choose another implementation approach.
 
-### Bài 3: Kiểm tra phạm vi tenant
+### Exercise 3: Checking Tenant Scope
 
-Yêu cầu là tìm khách hàng thuộc một tenant, trong đó email hoặc họ khớp dữ liệu đầu vào. Tên `findByTenantIdAndEmailOrLastName(...)` có đáp ứng đúng không?
+The requirement is to find customers belonging to a tenant where either their email or last name matches the input. Does the name `findByTenantIdAndEmailOrLastName(...)` satisfy this correctly?
 
-**Gợi ý đáp án:** Không. Tên biểu đạt `(tenantId AND email) OR lastName`, nên nhánh họ có thể trả dữ liệu ngoài tenant. Cần biểu diễn điều kiện `tenantId AND (email OR lastName)` bằng cách đủ rõ ràng và được store hỗ trợ.
+**Answer Hint:** No. The name expresses `(tenantId AND email) OR lastName`, so the last-name branch can return data from outside the tenant. You need to express `tenantId AND (email OR lastName)` clearly in a way supported by the store.
 
-### Bài 4: Chọn hợp đồng kết quả
+### Exercise 4: Choosing a Result Contract
 
-Màn hình chỉ hiển thị tối đa hai mươi khách hàng và nút “Tiếp”, không hiển thị tổng số trang. Bạn có bắt buộc trả `Page<Customer>` không?
+A screen displays at most twenty customers and a "Next" button, without showing the total number of pages. Are you forced to return `Page<Customer>`?
 
-**Gợi ý đáp án:** Không. Có thể cân nhắc `Slice<Customer>` với `Pageable` nếu store hỗ trợ và hợp đồng này đáp ứng yêu cầu. Việc đổi kiểu trả về cần đi cùng kiểm tra truy vấn thực tế và cách xử lý trang tiếp theo.
+**Answer Hint:** No. You can consider `Slice<Customer>` with `Pageable` if the store supports it and this contract meets the requirement. Changing the return type should be accompanied by checking the actual query and next-page handling.
 
-## Kết luận
+## Conclusion
 
-Để hiểu một phương thức repository, trước hết xác định nó đã có implementation từ repository cơ sở, fragment hay thân `default` chưa. Với query method, tiếp tục xác định chiến lược tra cứu, nguồn truy vấn, cách bind tham số và hợp đồng kết quả. Sau đó đối chiếu tất cả với khả năng của module lưu trữ cụ thể.
+To understand a repository method, first determine whether it already has an implementation from the base repository, a fragment, or a `default` body. For a query method, proceed to identify the lookup strategy, query source, parameter binding, and result contract. Then cross-check all of these against the capabilities of your specific store module.
 
-Cách đọc này giúp bạn giải thích được vì sao một phương thức chạy mà không cần viết implementation, vì sao một tên hợp lệ vẫn thất bại dưới `USE_DECLARED_QUERY`, và vì sao cùng abstraction Commons vẫn cần lựa chọn khác nhau cho JPA, MongoDB hay một loại kho dữ liệu khác.
+This reading approach helps you explain why a method works without writing an implementation, why a valid name still fails under `USE_DECLARED_QUERY`, and why the same Commons abstractions still call for different choices across JPA, MongoDB, or another type of data store.

@@ -1,29 +1,29 @@
-# Cấu hình exporter cho OTLP
+# Configuring the Exporter for OTLP
 
-Trong một ứng dụng Spring Boot dùng **Spring Modulith**, các điểm quan sát có thể ghi nhận HTTP request, lời gọi qua ranh giới application module và thao tác nghiệp vụ được instrument. Để xem các dấu vết ấy trong Jaeger, Tempo hoặc một nền tảng observability hỗ trợ OpenTelemetry, ứng dụng cần **xuất span ra khỏi tiến trình**. OTLP (OpenTelemetry Protocol) là giao thức phổ biến cho bước vận chuyển này.
+In a Spring Boot application using **Spring Modulith**, observation points can record HTTP requests, calls across application module boundaries, and instrumented business operations. To view those traces in Jaeger, Tempo, or an OpenTelemetry-compatible observability platform, the application needs to **export spans out of process**. OTLP (OpenTelemetry Protocol) is the standard protocol for this transport step.
 
-Một cấu hình hoàn chỉnh nối các thành phần: **Micrometer Observation/Tracing → OpenTelemetry tracer → OTLP exporter → receiver (thường là OpenTelemetry Collector) → tracing backend**. Chỉ thêm dependency exporter chưa đủ nếu thiếu endpoint nhận dữ liệu, sai transport hoặc sampling loại bỏ trace. Bài học này trình bày cách cấu hình exporter OTLP trong Spring Boot, dựng Collector tối thiểu để kiểm tra và xác minh module spans đã đến backend.
+A complete configuration connects the components: **Micrometer Observation/Tracing → OpenTelemetry tracer → OTLP exporter → receiver (typically OpenTelemetry Collector) → tracing backend**. Simply adding the exporter dependency is not enough if the receiving endpoint is missing, the transport is wrong, or sampling drops the traces. This lesson explains how to configure the OTLP exporter in Spring Boot, set up a minimal Collector for testing, and verify that module spans arrive at the backend.
 
-Bài thuộc chương **Export traces** của module `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Mục tiêu chung của module là sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Riêng bài này tập trung vào **xuất traces**, phân biệt rõ với xuất metrics hoặc logs.
+This lesson belongs to the **Export traces** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. The overall goal of the module is to generate application module boundary documentation and observe interactions between parts in Spring Boot via the module graph, Actuator, event metrics, tracing, and context propagation. This lesson specifically focuses on **exporting traces**, clearly distinguished from exporting metrics or logs.
 
-> **Phạm vi phiên bản:** Ví dụ cấu hình chính dùng **Spring Boot 3.5.x** với Micrometer Tracing và OpenTelemetry OTLP. Phần riêng bên dưới nêu khác biệt của **Spring Boot 4.2.x**, nơi starter và prefix cấu hình đã thay đổi. Hãy chọn đúng một bộ dependency/property theo BOM dự án, không trộn hai dòng phiên bản.
+> **Version scope:** The main configuration examples use **Spring Boot 3.5.x** with Micrometer Tracing and OpenTelemetry OTLP. A dedicated section below outlines the differences in **Spring Boot 4.2.x**, where the starter and configuration prefix have changed. Choose one consistent set of dependencies and properties matching your project BOM—do not mix the two version lines.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của Micrometer Tracing, OpenTelemetry bridge, OTLP exporter, Collector và tracing backend.
-2. Chọn dependency cho Spring Boot 3.5.x và cấu hình endpoint OTLP.
-3. Phân biệt OTLP/gRPC với OTLP/HTTP protobuf và cấu hình endpoint tương ứng.
-4. Thiết lập OpenTelemetry Collector receiver và trace pipeline để nhận span.
-5. Cấu hình service identity, sampling, timeout, compression và headers.
-6. Xác minh HTTP span hoặc module span đi từ ứng dụng đến backend.
-7. Chẩn đoán sai endpoint, sai protocol, container network, sampling và exporter không hoạt động.
-8. Nhận biết khác biệt cấu hình giữa Spring Boot 3.5.x và 4.2.x.
+1. Explain the roles of Micrometer Tracing, the OpenTelemetry bridge, the OTLP exporter, the Collector, and the tracing backend.
+2. Select dependencies for Spring Boot 3.5.x and configure the OTLP endpoint.
+3. Distinguish between OTLP/gRPC and OTLP/HTTP protobuf and configure the corresponding endpoint.
+4. Set up an OpenTelemetry Collector receiver and trace pipeline to receive spans.
+5. Configure service identity, sampling, timeout, compression, and headers.
+6. Verify that an HTTP span or module span travels from the application to the backend.
+7. Diagnose wrong endpoints, wrong protocols, container networking issues, sampling, and non-functioning exporters.
+8. Recognize configuration differences between Spring Boot 3.5.x and 4.2.x.
 
-## 2. OTLP exporter nằm ở đâu trong đường đi của trace?
+## 2. Where Does the OTLP Exporter Sit in the Trace Path?
 
-Khi request đi vào ứng dụng, Spring Boot và các instrumentation tương ứng có thể tạo observation. Micrometer Tracing kết nối observation với tracer OpenTelemetry. Span sau đó được exporter gửi tới receiver theo OTLP:
+When a request enters the application, Spring Boot and the corresponding instrumentations can create an observation. Micrometer Tracing connects the observation to the OpenTelemetry tracer. The span is then sent by the exporter to the receiver via OTLP:
 
 ~~~mermaid
 flowchart LR
@@ -37,36 +37,36 @@ flowchart LR
     Backend --> UI["Trace search / waterfall"]
 ~~~
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| **Spring Modulith instrumentation** | Instrument tương tác module thuộc phạm vi hỗ trợ | Lời gọi qua API của `order` và `inventory` |
-| **Micrometer Observation** | Mô tả thao tác, context, thời điểm và kết quả | HTTP observation, business observation |
-| **Micrometer Tracing bridge** | Chuyển abstraction sang tracer cụ thể | `micrometer-tracing-bridge-otel` |
-| **OpenTelemetry SDK/exporter** | Tạo và xuất span theo OTLP | HTTP protobuf hoặc gRPC |
-| **OpenTelemetry Collector** | Nhận, xử lý, định tuyến và chuyển tiếp telemetry | OTLP receiver + batch processor |
-| **Tracing backend** | Lưu và truy vấn trace/span | Jaeger, Tempo hoặc backend tương thích |
+| **Spring Modulith instrumentation** | Instruments module interactions within the supported scope | Calls across the API of `order` and `inventory` |
+| **Micrometer Observation** | Describes the operation, context, timing, and outcome | HTTP observation, business observation |
+| **Micrometer Tracing bridge** | Bridges the abstraction to a concrete tracer | `micrometer-tracing-bridge-otel` |
+| **OpenTelemetry SDK/exporter** | Creates and exports spans over OTLP | HTTP protobuf or gRPC |
+| **OpenTelemetry Collector** | Receives, processes, routes, and forwards telemetry | OTLP receiver + batch processor |
+| **Tracing backend** | Stores and queries traces/spans | Jaeger, Tempo, or a compatible backend |
 
-Không phải mọi lời gọi Java đều tự động sinh module span. Cần bật phần tích hợp Spring Modulith phù hợp, có module graph đúng và thực thi lời gọi nằm trong phạm vi instrumentation. Exporter chỉ vận chuyển những span đã được tạo và được sampling giữ lại.
+Not every Java call automatically produces a module span. You must enable the appropriate Spring Modulith integration, have a valid module graph, and execute calls within the instrumentation scope. The exporter only transports spans that have been created and kept by sampling.
 
-## 3. Phân biệt OTLP/HTTP và OTLP/gRPC
+## 3. Distinguishing OTLP/HTTP and OTLP/gRPC
 
-Hai transport thường gặp:
+Two common transports:
 
-| Đặc điểm | OTLP/HTTP protobuf | OTLP/gRPC |
+| Characteristic | OTLP/HTTP protobuf | OTLP/gRPC |
 | --- | --- | --- |
-| Giao thức | HTTP với payload protobuf | gRPC với protobuf |
-| Cổng Collector thường gặp | `4318` | `4317` |
-| Endpoint traces thường gặp | `http://collector:4318/v1/traces` | `http://collector:4317` |
-| Path tín hiệu | Có `/v1/traces` trong HTTP endpoint | Không thêm path HTTP như ví dụ |
+| Protocol | HTTP with protobuf payload | gRPC with protobuf |
+| Common Collector port | `4318` | `4317` |
+| Common traces endpoint | `http://collector:4318/v1/traces` | `http://collector:4317` |
+| Signal path | Includes `/v1/traces` in the HTTP endpoint | Does not add the HTTP path shown in the example |
 | Spring Boot 3.5 | `transport: http` | `transport: grpc` |
 
-Các cổng `4317` và `4318` là quy ước phổ biến, **không phải cổng bắt buộc**. Collector có thể được cấu hình cổng khác; ứng dụng phải khớp địa chỉ receiver thật.
+Ports `4317` and `4318` are common conventions, **not mandatory ports**. The Collector can be configured on different ports; the application must match the actual receiver address.
 
-Với OTLP/HTTP, URL traces thường kết thúc bằng `/v1/traces`. Với OTLP/gRPC, endpoint thường là địa chỉ server, không có path HTTP này. Nếu backend/gateway chỉ hỗ trợ một transport, ứng dụng phải dùng cùng giao thức.
+With OTLP/HTTP, the traces URL typically ends with `/v1/traces`. With OTLP/gRPC, the endpoint is typically the server address without this HTTP path. If the backend/gateway only supports one transport, the application must use the same protocol.
 
-## 4. Dependency cho Spring Boot 3.5.x
+## 4. Dependencies for Spring Boot 3.5.x
 
-Spring Boot 3.5.x dùng Actuator để quản lý Micrometer Tracing và auto-configuration. Để xuất traces bằng OpenTelemetry/OTLP, cần ba dependency chính:
+Spring Boot 3.5.x uses Actuator to manage Micrometer Tracing and auto-configuration. To export traces using OpenTelemetry/OTLP, three main dependencies are needed:
 
 ~~~xml
 <dependencies>
@@ -85,13 +85,13 @@ Spring Boot 3.5.x dùng Actuator để quản lý Micrometer Tracing và auto-co
 </dependencies>
 ~~~
 
-Vai trò:
+Roles:
 
-- `spring-boot-starter-actuator` cung cấp nền tảng observability và auto-configuration.
-- `micrometer-tracing-bridge-otel` kết nối Micrometer Observation/Tracing với OpenTelemetry.
-- `opentelemetry-exporter-otlp` cung cấp exporter gửi span tới OTLP receiver.
+- `spring-boot-starter-actuator` provides the observability foundation and auto-configuration.
+- `micrometer-tracing-bridge-otel` connects Micrometer Observation/Tracing with OpenTelemetry.
+- `opentelemetry-exporter-otlp` provides the exporter that sends spans to the OTLP receiver.
 
-Với ứng dụng cần quan sát tương tác application module, có thể thêm phần tích hợp Spring Modulith Insight tương thích:
+For applications that need to observe application module interactions, you can add the compatible Spring Modulith Insight integration:
 
 ~~~xml
 <dependency>
@@ -100,19 +100,19 @@ Với ứng dụng cần quan sát tương tác application module, có thể th
 </dependency>
 ~~~
 
-Insight phục vụ instrumentation liên quan module; nó **không thay thế** tracing bridge hoặc OTLP exporter. Phiên bản Spring Modulith phải tương thích với Spring Boot/BOM dự án. Không khai báo version tùy tiện cho từng artifact nếu dự án đã quản lý bằng dependency management.
+Insight handles module-related instrumentation; it **does not replace** the tracing bridge or the OTLP exporter. The Spring Modulith version must be compatible with your project's Spring Boot/BOM. Do not arbitrarily declare versions for individual artifacts if the project already manages them via dependency management.
 
-Kiểm tra dependency tree để xác nhận bridge và exporter đúng version, đồng thời tránh có nhiều tracing implementations xung đột:
+Inspect the dependency tree to confirm that the bridge and exporter use the right versions, while avoiding multiple conflicting tracing implementations:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Nếu dự án dùng Gradle, dùng lệnh dependency report tương ứng của Gradle.
+If the project uses Gradle, run the corresponding Gradle dependency report command.
 
-## 5. Cấu hình OTLP/HTTP trong Spring Boot 3.5.x
+## 5. Configuring OTLP/HTTP in Spring Boot 3.5.x
 
-Với HTTP protobuf, `application.yml` có thể như sau:
+For HTTP protobuf, `application.yml` can look like this:
 
 ~~~yaml
 spring:
@@ -132,23 +132,23 @@ management:
       compression: gzip
 ~~~
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `spring.application.name` | Tên ứng dụng; thường được dùng làm cơ sở cho resource identity như `service.name` |
-| `management.tracing.sampling.probability` | Tỷ lệ trace được lấy mẫu; `1.0` nghĩa là lấy mẫu 100% |
-| `management.otlp.tracing.endpoint` | URL HTTP API của Collector, gồm path `/v1/traces` |
-| `management.otlp.tracing.transport` | Chọn transport; `http` cho OTLP/HTTP protobuf |
-| `management.otlp.tracing.timeout` | Thời gian tối đa cho thao tác export |
-| `management.otlp.tracing.connect-timeout` | Thời gian chờ kết nối |
-| `management.otlp.tracing.compression` | Nén payload, ví dụ `gzip` nếu receiver hỗ trợ |
+| `spring.application.name` | Application name; usually used as the basis for resource identity such as `service.name` |
+| `management.tracing.sampling.probability` | Fraction of traces sampled; `1.0` means 100% sampling |
+| `management.otlp.tracing.endpoint` | Collector HTTP API URL, including the `/v1/traces` path |
+| `management.otlp.tracing.transport` | Selects the transport; `http` for OTLP/HTTP protobuf |
+| `management.otlp.tracing.timeout` | Maximum duration for an export operation |
+| `management.otlp.tracing.connect-timeout` | Connection wait timeout |
+| `management.otlp.tracing.compression` | Payload compression, e.g., `gzip` if the receiver supports it |
 
-Spring Boot mặc định chỉ lấy mẫu một phần request (thường 10%) để tránh gửi quá nhiều dữ liệu. `probability: 1.0` hữu ích khi thử nghiệm local vì giúp dễ thấy trace, nhưng **không nên mặc định dùng cho production** nếu chưa tính tải, chi phí lưu trữ và chính sách sampling.
+By default, Spring Boot samples only a fraction of requests (typically 10%) to avoid sending too much data. `probability: 1.0` is helpful during local testing because it makes traces easy to see, but **should not be used by default in production** without accounting for load, storage cost, and sampling policy.
 
-Endpoint trên giả định Collector có HTTP receiver lắng nghe tại máy cục bộ cổng `4318`. Nếu ứng dụng chạy trong container, `localhost` chỉ chính container ứng dụng; cần thay bằng hostname/service name có thể truy cập trong network.
+The endpoint above assumes the Collector has an HTTP receiver listening locally on port `4318`. If the application runs inside a container, `localhost` refers to the application container itself; replace it with a hostname/service name reachable within the network.
 
-## 6. Cấu hình OTLP/gRPC trong Spring Boot 3.5.x
+## 6. Configuring OTLP/gRPC in Spring Boot 3.5.x
 
-Nếu Collector nhận OTLP/gRPC, thay transport và endpoint:
+If the Collector accepts OTLP/gRPC, change the transport and endpoint:
 
 ~~~yaml
 management:
@@ -163,11 +163,11 @@ management:
       connect-timeout: 5s
 ~~~
 
-Trong Spring Boot 3.5.x, OTLP tracing auto-configuration hỗ trợ HTTP/protobuf và gRPC; mặc định là HTTP/protobuf. Đặt `management.otlp.tracing.transport: grpc` để dùng gRPC. Không dùng URL `/v1/traces` kiểu HTTP khi cấu hình endpoint gRPC.
+In Spring Boot 3.5.x, OTLP tracing auto-configuration supports both HTTP/protobuf and gRPC; the default is HTTP/protobuf. Set `management.otlp.tracing.transport: grpc` to use gRPC. Do not use an HTTP-style `/v1/traces` URL when configuring a gRPC endpoint.
 
-## 7. Khác biệt cấu hình ở Spring Boot 4.2.x
+## 7. Configuration Differences in Spring Boot 4.2.x
 
-Spring Boot 4.x đã thay đổi cách đóng gói và prefix cấu hình OpenTelemetry. Với Spring Boot 4.2.x, tài liệu hiện hành sử dụng starter:
+Spring Boot 4.x changed the packaging and configuration prefix for OpenTelemetry. In Spring Boot 4.2.x, current documentation uses the starter:
 
 ~~~xml
 <dependency>
@@ -176,7 +176,7 @@ Spring Boot 4.x đã thay đổi cách đóng gói và prefix cấu hình OpenTe
 </dependency>
 ~~~
 
-Thay vì ghép thủ công bridge và OTLP exporter như cấu hình 3.5, starter này cung cấp tích hợp OpenTelemetry theo cách Spring Boot 4.x quản lý. Cấu hình traces dùng prefix mới:
+Instead of manually combining the bridge and OTLP exporter as in 3.5, this starter provides OpenTelemetry integration managed the Spring Boot 4.x way. Trace configuration uses the new prefix:
 
 ~~~yaml
 spring:
@@ -196,15 +196,15 @@ management:
           timeout: 10s
 ~~~
 
-Ở Spring Boot 4.x, cấu hình export traces nằm dưới `management.opentelemetry.tracing.export.otlp.*`. Các property chung cho OTLP (endpoint, headers, compression) cũng có thể khai báo dưới `management.opentelemetry.otlp.*`; property riêng cho traces có độ ưu tiên cao hơn khi cùng được đặt.
+In Spring Boot 4.x, trace export configuration lives under `management.opentelemetry.tracing.export.otlp.*`. Common OTLP properties (endpoint, headers, compression) can also be declared under `management.opentelemetry.otlp.*`; trace-specific properties take higher precedence when both are set.
 
-**Không copy nguyên cấu hình 3.5 vào 4.2 hoặc ngược lại.** Dùng đúng starter, property prefix và tài liệu tương ứng với BOM. Nếu dự án dùng một bản 4.x khác, hãy kiểm tra application properties appendix của đúng minor version.
+**Do not copy a 3.5 configuration verbatim into 4.2 or vice versa.** Use the exact starter, property prefix, and documentation matching your BOM. If your project uses another 4.x release, check the application properties appendix for that exact minor version.
 
-## 8. Dựng OpenTelemetry Collector để nhận traces
+## 8. Setting Up OpenTelemetry Collector to Receive Traces
 
-Collector thường nằm giữa ứng dụng và backend. Nó có thể nhận OTLP, batch dữ liệu rồi chuyển tiếp tới tracing backend. Để kiểm tra exporter trước, có thể dùng `debug` exporter để Collector ghi thông tin span nhận được vào log.
+The Collector typically sits between the application and the backend. It can receive OTLP, batch the data, and forward it to the tracing backend. To verify the exporter first, you can use the `debug` exporter so the Collector logs received span details.
 
-Ví dụ cấu hình `otel-collector.yaml` tối thiểu cho local:
+Minimal local `otel-collector.yaml` configuration example:
 
 ~~~yaml
 receivers:
@@ -230,26 +230,26 @@ service:
       exporters: [debug]
 ~~~
 
-Pipeline này có ba phần:
+This pipeline has three parts:
 
-1. **Receiver:** nhận cả OTLP/gRPC và OTLP/HTTP.
-2. **Processor:** `batch` gom span trước khi chuyển tiếp.
-3. **Exporter:** `debug` in thông tin telemetry để kiểm tra; nó không phải nơi lưu trace để truy vấn dài hạn.
+1. **Receiver:** accepts both OTLP/gRPC and OTLP/HTTP.
+2. **Processor:** `batch` groups spans before forwarding.
+3. **Exporter:** `debug` prints telemetry details for inspection; it is not long-term trace storage for querying.
 
-Collector chỉ kích hoạt những component được khai báo trong pipeline thuộc phần `service`. Việc định nghĩa receiver hoặc exporter ở đầu file **chưa tự bật** component nếu pipeline không tham chiếu tới nó.
+The Collector only activates components declared in a pipeline under the `service` section. Defining a receiver or exporter at the top of the file **does not automatically enable** that component if no pipeline references it.
 
-Chạy và kiểm tra cấu hình bằng lệnh của bản Collector đã cài:
+Validate and run the configuration using the command for your installed Collector distribution:
 
 ~~~bash
 otelcol validate --config=otel-collector.yaml
 otelcol --config=otel-collector.yaml
 ~~~
 
-Tên executable có thể là `otelcol-contrib` hoặc tên khác tùy distribution. Dùng đúng binary được cài. Nếu ứng dụng và Collector chạy trên cùng máy, bind `127.0.0.1` phù hợp cho local. Nếu chạy trong container khác nhau, cần bind vào interface mạng mà ứng dụng truy cập được và giới hạn truy cập bằng network policy/firewall. Không mở receiver không xác thực ra Internet.
+The executable name may be `otelcol-contrib` or another name depending on the distribution. Use the exact binary installed. If the application and Collector run on the same machine, binding `127.0.0.1` is suitable for local use. If they run in separate containers, bind to a network interface reachable by the application and restrict access using network policies/firewalls. Do not expose an unauthenticated receiver to the Internet.
 
-### Chuyển tiếp tới backend thực tế
+### Forwarding to a Real Backend
 
-Khi muốn lưu trace vào backend, thay `debug` exporter bằng exporter tương ứng. Ví dụ nếu backend nhận OTLP/gRPC tại service `trace-backend:4317`:
+When you want to store traces in a backend, replace the `debug` exporter with the appropriate exporter. For example, if the backend receives OTLP/gRPC at service `trace-backend:4317`:
 
 ~~~yaml
 exporters:
@@ -266,24 +266,24 @@ service:
       exporters: [otlp/trace-backend]
 ~~~
 
-Đây là **mảnh cấu hình thay thế exporter** cho môi trường nội bộ thử nghiệm, không phải file Collector đầy đủ độc lập. `tls.insecure: true` chỉ minh họa kết nối không mã hóa trong mạng local/dev được kiểm soát; production nên cấu hình TLS và xác thực theo backend. Nếu backend nhận OTLP/HTTP thay vì gRPC, dùng exporter và endpoint/transport tương ứng.
+This is an **exporter replacement snippet** for an internal test environment, not a complete standalone Collector file. `tls.insecure: true` only illustrates an unencrypted connection in a controlled local/dev network; production should configure TLS and authentication as required by the backend. If the backend accepts OTLP/HTTP instead of gRPC, use the corresponding exporter and endpoint/transport.
 
-## 9. Đặt service identity và resource attributes
+## 9. Setting Service Identity and Resource Attributes
 
-Một trace cần cho biết **dịch vụ/tiến trình nào phát ra span**. Trong modular monolith, các module `order`, `inventory` và `billing` thường chạy cùng ứng dụng nên có thể dùng chung `service.name=shop-application`.
+A trace must indicate **which service/process emitted the span**. In a modular monolith, modules such as `order`, `inventory`, and `billing` typically run in the same application and therefore can share `service.name=shop-application`.
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 | --- | --- | --- |
-| `service.name` | `shop-application` | Nhận diện dịch vụ/tiến trình |
-| `service.version` | `2.4.0` | Phân biệt phiên bản deploy |
-| `deployment.environment.name` | `staging` | Nhận diện môi trường |
-| `module.identifier` | `inventory` | Phân biệt application module nếu instrumentation cung cấp |
-| `traceId` | ID của một trace | Liên kết các span trong một trace |
-| `spanId` | ID của một span | Định danh một thao tác |
+| `service.name` | `shop-application` | Identifies the service/process |
+| `service.version` | `2.4.0` | Distinguishes deployed versions |
+| `deployment.environment.name` | `staging` | Identifies the environment |
+| `module.identifier` | `inventory` | Distinguishes the application module if provided by instrumentation |
+| `traceId` | ID of a trace | Correlates spans within a trace |
+| `spanId` | ID of a span | Identifies a single operation |
 
-Không đặt mỗi application module thành một `service.name` khác nhau nếu chúng vẫn cùng ứng dụng/process. Làm vậy sẽ khiến người xem hiểu nhầm modular monolith thành nhiều service độc lập. Thông tin module nên được thể hiện qua span name/attributes mà instrumentation hỗ trợ.
+Do not give each application module a different `service.name` if they still run within the same application/process. Doing so misleads viewers into treating a modular monolith as multiple independent services. Module information should be represented via span names/attributes supported by instrumentation.
 
-Ví dụ tên ứng dụng:
+Example application name:
 
 ~~~yaml
 spring:
@@ -291,40 +291,40 @@ spring:
     name: shop-application
 ~~~
 
-Khi backend nhận trace, kiểm tra resource attributes để xác nhận `service.name` đúng. Nếu cần thêm môi trường hoặc version, cấu hình resource attributes theo property của Spring Boot đang dùng hoặc qua biến môi trường/OTel resource configuration tương ứng. Tránh đặt giá trị động như order ID hoặc request ID vào resource: resource mô tả nguồn phát telemetry, không mô tả từng request.
+When the backend receives traces, inspect resource attributes to verify `service.name` is accurate. If you need to add environment or version, configure resource attributes via your Spring Boot version's properties or the corresponding environment variables/OTel resource configuration. Avoid putting dynamic values such as order ID or request ID into the resource: the resource describes the telemetry producer, not individual requests.
 
-## 10. Sampling và batch export
+## 10. Sampling and Batch Export
 
 ### Sampling
 
-Sampling quyết định trace nào được giữ để xuất. Nếu xác suất là 10%, một số request sẽ không có trace trong backend dù ứng dụng vẫn xử lý thành công.
+Sampling decides which traces are kept for export. If the probability is 10%, some requests will not have traces in the backend even though the application processed them successfully.
 
-| Môi trường | Hướng cấu hình thường dùng |
+| Environment | Common configuration approach |
 | --- | --- |
-| Local/dev | Có thể dùng `1.0` để thấy mọi trace trong bài thực hành |
-| Test/integration | Chọn tỷ lệ đủ cao để kiểm tra luồng; chú ý chi phí và tính lặp lại |
-| Staging | Gần chính sách production để thử tải và xác minh pipeline |
-| Production | Chọn theo traffic, SLO, chi phí và yêu cầu điều tra; không mặc định 100% |
+| Local/dev | Can use `1.0` to observe every trace during hands-on exercises |
+| Test/integration | Choose a rate high enough to verify flows; mind cost and repeatability |
+| Staging | Close to production policy to load-test and verify the pipeline |
+| Production | Choose based on traffic, SLOs, cost, and investigation needs; do not default to 100% |
 
-Khi có parent trace, sampler kiểu parent-based có thể giữ tính nhất quán giữa span cha/con. Cấu hình sampler cụ thể phụ thuộc Spring Boot và tracer implementation.
+When a parent trace exists, a parent-based sampler can keep parent/child span decisions consistent. Exact sampler configuration depends on Spring Boot and the tracer implementation.
 
 ### Batch export
 
-Exporter thường gom span rồi gửi theo batch thay vì gửi một HTTP request riêng cho mỗi span. Cách này giảm overhead network, nhưng tạo độ trễ nhỏ giữa lúc request hoàn tất và lúc trace xuất hiện trong backend.
+The exporter typically batches spans before sending rather than making a separate HTTP request per span. This reduces network overhead, though it introduces a short delay between request completion and trace visibility in the backend.
 
-Các yếu tố cần điều chỉnh:
+Parameters to tune:
 
-- **Batch schedule delay:** khoảng chờ trước khi exporter gửi batch.
-- **Maximum batch size:** số span tối đa trong một lần gửi.
-- **Queue capacity:** số span chờ gửi khi backend tạm chậm.
-- **Export timeout:** thời gian tối đa cho một lần export.
-- **Retry/backoff:** cách xử lý lỗi tạm thời, nếu exporter/SDK hỗ trợ.
+- **Batch schedule delay:** wait interval before the exporter sends a batch.
+- **Maximum batch size:** maximum number of spans in a single export call.
+- **Queue capacity:** number of spans buffered when the backend is temporarily slow.
+- **Export timeout:** maximum duration for a single export attempt.
+- **Retry/backoff:** how transient errors are handled, if supported by the exporter/SDK.
 
-Spring Boot 3.5 có property timeout, connect timeout, compression và headers cho OTLP tracing. Các tham số batching chi tiết có thể được điều khiển ở OpenTelemetry SDK hoặc builder customizer tùy version; không giả định mọi property của OpenTelemetry Java Agent đều có tên tương ứng trong Spring Boot.
+Spring Boot 3.5 provides properties for timeout, connect timeout, compression, and headers for OTLP tracing. Detailed batching parameters may be controlled via the OpenTelemetry SDK or builder customizers depending on the version; do not assume every OpenTelemetry Java Agent property has a matching property name in Spring Boot.
 
-## 11. Headers, authentication và TLS
+## 11. Headers, Authentication, and TLS
 
-Collector hoặc backend từ xa có thể yêu cầu header xác thực. Với Spring Boot 3.5:
+A remote Collector or backend may require authentication headers. In Spring Boot 3.5:
 
 ~~~yaml
 management:
@@ -338,49 +338,49 @@ management:
       connect-timeout: 5s
 ~~~
 
-Trong deployment thật, token phải được lấy từ secret manager hoặc biến môi trường được bảo vệ. Không commit token thật vào Git, không in header ra log và không chia sẻ cấu hình chứa credential trong ticket.
+In real deployments, tokens must come from a secret manager or protected environment variables. Do not commit real tokens to Git, do not print headers to logs, and do not share configs containing credentials in tickets.
 
-Khi dùng HTTPS/gRPC TLS:
+When using HTTPS/gRPC TLS:
 
-- Cấu hình chứng thư CA đáng tin cậy trong runtime.
-- Dùng mTLS nếu backend yêu cầu client certificate.
-- Kiểm tra hostname/SAN của certificate khớp endpoint.
-- Không tắt xác minh chứng thư trong production để “sửa nhanh” lỗi kết nối.
-- Nếu Collector là gateway nội bộ, giới hạn nguồn có thể kết nối tới receiver.
+- Configure trusted CA certificates in the runtime.
+- Use mTLS if the backend requires a client certificate.
+- Verify that the certificate hostname/SAN matches the endpoint.
+- Never disable certificate verification in production as a "quick fix" for connection errors.
+- If the Collector is an internal gateway, restrict which sources can connect to the receiver.
 
-Spring Boot 3.5 cung cấp `OtlpHttpSpanExporterBuilderCustomizer` và `OtlpGrpcSpanExporterBuilderCustomizer` để tùy biến builder khi property thông thường không đủ. Chỉ thêm customizer khi có yêu cầu cụ thể như TLS/client authentication đặc biệt; ưu tiên cấu hình chuẩn trước.
+Spring Boot 3.5 provides `OtlpHttpSpanExporterBuilderCustomizer` and `OtlpGrpcSpanExporterBuilderCustomizer` to customize the builder when standard properties are insufficient. Only add customizers when specific requirements such as custom TLS/client authentication demand them; prefer standard configuration first.
 
-## 12. Kiểm chứng exporter đầu-cuối
+## 12. Verifying the Exporter End-to-End
 
-Quy trình xác minh nên theo đúng thứ tự dữ liệu:
+Verification should follow the exact order of data flow:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng khởi động với tracing bridge + exporter"] --> B["Gửi request có thể lặp lại"]
-    B --> C{"Observation/span được tạo?"}
-    C -->|"Không"| D["Kiểm tra instrumentation và sampling"]
-    C -->|"Có"| E{"Exporter gửi tới receiver?"}
-    E -->|"Không"| F["Kiểm tra endpoint, transport, auth, TLS, timeout"]
-    E -->|"Có"| G{"Collector nhận trace?"}
-    G -->|"Không"| H["Kiểm tra receiver và network"]
-    G -->|"Có"| I{"Backend truy vấn được?"}
-    I -->|"Không"| J["Kiểm tra Collector pipeline/exporter/backend"]
-    I -->|"Có"| K["Đối chiếu traceId, service.name và module spans"]
+    A["Application starts with tracing bridge + exporter"] --> B["Send a repeatable request"]
+    B --> C{"Observation/span created?"}
+    C -->|"No"| D["Check instrumentation and sampling"]
+    C -->|"Yes"| E{"Exporter sends to receiver?"}
+    E -->|"No"| F["Check endpoint, transport, auth, TLS, timeout"]
+    E -->|"Yes"| G{"Collector receives trace?"}
+    G -->|"No"| H["Check receiver and network"]
+    G -->|"Yes"| I{"Backend queryable?"}
+    I -->|"No"| J["Check Collector pipeline/exporter/backend"]
+    I -->|"Yes"| K["Verify traceId, service.name, and module spans"]
 ~~~
 
-### Bước 1 — Kiểm tra cấu hình và startup
+### Step 1 — Check configuration and startup
 
-Đảm bảo:
+Ensure:
 
-- Dependency bridge và exporter đúng version.
-- Property prefix đúng dòng Spring Boot.
-- Endpoint/transport khớp receiver.
-- Có Collector hoặc backend đang chạy.
-- Sampling không loại bỏ toàn bộ trace.
+- Bridge and exporter dependencies are on compatible versions.
+- Property prefixes match your Spring Boot version line.
+- Endpoint/transport matches the receiver.
+- A Collector or backend is running.
+- Sampling is not dropping all traces.
 
-### Bước 2 — Tạo một thao tác có span
+### Step 2 — Trigger an operation that produces a span
 
-Gửi request HTTP vào ứng dụng. Nếu muốn xác minh module spans, gọi qua API module đã được Spring Modulith Insight instrument. Nếu cần kiểm tra tracing độc lập, có thể tạo observation nghiệp vụ:
+Send an HTTP request to the application. To verify module spans, invoke a module API instrumented by Spring Modulith Insight. To test tracing independently, you can create a business observation:
 
 ~~~java
 package com.example.shop.order;
@@ -402,47 +402,47 @@ class OrderDiagnostics {
         Observation.createNotStarted("shop.order.inspect", observations)
                 .lowCardinalityKeyValue("application.module", "order")
                 .observe(() -> {
-                    // Thao tác kiểm tra trong môi trường thử nghiệm.
+                    // Verification operation in a test environment.
                 });
     }
 }
 ~~~
 
-Observation này có thể được chuyển thành span khi tracing handler được đăng ký. Nhãn `application.module` là do ví dụ tự đặt; nó không thay thế instrumentation module của Spring Modulith.
+This observation can be converted into a span when a tracing handler is registered. The `application.module` tag is custom to this example; it does not replace Spring Modulith module instrumentation.
 
-### Bước 3 — Kiểm tra Collector
+### Step 3 — Check the Collector
 
-Với `debug` exporter, xem log của Collector. Nếu Collector nhận spans, thông tin span sẽ được ghi ra log theo mức verbosity đã cấu hình. Nếu không có dữ liệu, kiểm tra ứng dụng có gửi đúng protocol/port và Collector có bật traces pipeline hay không.
+With the `debug` exporter, inspect the Collector logs. If the Collector receives spans, span details are written to the logs according to the configured verbosity level. If no data appears, check whether the application is sending to the right protocol/port and whether the Collector has enabled the traces pipeline.
 
-### Bước 4 — Kiểm tra backend
+### Step 4 — Check the backend
 
-Trong Jaeger/Tempo hoặc giao diện backend:
+In Jaeger/Tempo or the backend UI:
 
-1. Chọn đúng `service.name`, ví dụ `shop-application`.
-2. Chọn khoảng thời gian có request thử nghiệm; tính đến độ trễ batch/export.
-3. Tìm trace và mở waterfall để xem span.
-4. Đối chiếu `traceId`, span name, duration và resource attributes.
-5. Nếu có Spring Modulith instrumentation, tìm module-related spans/attributes; tên thực tế tùy version.
+1. Select the right `service.name`, e.g., `shop-application`.
+2. Select the time range covering your test request; account for batch/export delay.
+3. Locate the trace and open the waterfall view to inspect spans.
+4. Cross-check `traceId`, span names, durations, and resource attributes.
+5. If Spring Modulith instrumentation is active, look for module-related spans/attributes; exact names vary by version.
 
-### Bước 5 — So sánh với logs
+### Step 5 — Correlate with logs
 
-Spring Boot cùng Micrometer Tracing có thể thêm correlation ID chứa `traceId` và `spanId` vào log thông qua MDC. Dùng cùng ID để nối log với trace. Việc export traces qua OTLP **không tự động export application logs** đến cùng backend; log pipeline có thể cần agent/collector riêng.
+Spring Boot with Micrometer Tracing can add correlation IDs containing `traceId` and `spanId` to logs via MDC. Use the same IDs to link logs with traces. Exporting traces via OTLP **does not automatically export application logs** to the same backend; a log pipeline may require a separate agent/collector.
 
-## 13. Kiểm tra trong test và môi trường container
+## 13. Testing in Tests and Container Environments
 
-### Lưu ý với `@SpringBootTest`
+### Notes on `@SpringBootTest`
 
-Một test context có thể không auto-configure các thành phần tracing có nhiệm vụ **report dữ liệu ra ngoài** giống ứng dụng đang chạy bình thường. Vì vậy:
+A test context may not auto-configure tracing components responsible for **reporting data externally** the same way a normally running application does. Therefore:
 
-- Test bean/observation có thể xác nhận instrumentation tạo dữ liệu.
-- Test exporter có thể cần cấu hình riêng hoặc test double/collector test.
-- Kiểm tra end-to-end cuối cùng nên chạy ứng dụng trong profile/môi trường gần deployment thật.
+- Bean/observation tests can verify that instrumentation produces data.
+- Exporter tests may require explicit configuration or a test double/test collector.
+- Final end-to-end verification should run the application in a profile/environment close to real deployment.
 
-Không kết luận exporter production hỏng chỉ vì test context không gửi trace ra backend.
+Do not conclude that the production exporter is broken merely because a test context does not send traces to the backend.
 
-### Docker/Kubernetes network
+### Docker/Kubernetes networking
 
-Nếu ứng dụng và Collector ở hai container, cấu hình:
+If the application and Collector run in separate containers, configure:
 
 ~~~yaml
 management:
@@ -452,99 +452,99 @@ management:
       transport: http
 ~~~
 
-Tên `otel-collector` phải là hostname/service name phân giải được trong network của ứng dụng. `localhost` trong container ứng dụng không trỏ đến container Collector. Nếu Collector ở Kubernetes, dùng service DNS và port được khai báo trong cluster.
+The name `otel-collector` must be a hostname/service name resolvable on the application's network. `localhost` inside an application container does not point to the Collector container. If the Collector runs in Kubernetes, use the service DNS and port declared in the cluster.
 
-Nếu Collector bind receiver chỉ vào `127.0.0.1` trong container của nó, container ứng dụng khác sẽ không truy cập được. Khi cần bind ra interface mạng, giới hạn network và bảo vệ receiver bằng chính sách phù hợp; không mở cổng nhận telemetry ra public network.
+If the Collector binds its receiver only to `127.0.0.1` inside its container, other application containers will not be able to reach it. When binding to a network interface, restrict network access and protect the receiver with appropriate policies; do not expose telemetry ingestion ports to public networks.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Ứng dụng chạy nhưng backend không có trace | Chưa có bridge/exporter hoặc chưa có observation được instrument | Dependency tree, tracing handler, request thực tế |
-| Collector báo connection refused | Sai host/port hoặc receiver chưa chạy | Endpoint ứng dụng, Collector startup và network |
-| HTTP exporter trả 404 | Sai path `/v1/traces` hoặc receiver không dùng OTLP/HTTP | Transport, URL, cấu hình receiver |
-| gRPC exporter lỗi protocol | Ứng dụng dùng gRPC nhưng receiver chỉ mở HTTP, hoặc ngược lại | Cặp `transport` và receiver protocol |
-| Backend chỉ thấy một phần request | Sampling mặc định hoặc parent trace không được sample | Sampling probability và sampler |
-| Trace xuất hiện trễ | Batch, queue hoặc backend ingest delay | Chờ chu kỳ export, kiểm tra Collector/SDK logs |
-| Collector nhận trace nhưng backend trống | Exporter pipeline chưa được tham chiếu trong `service.pipelines.traces` hoặc exporter backend lỗi | Collector config, exporter logs, auth/TLS |
-| Backend không tìm thấy service | Resource `service.name` khác bộ lọc | Resource attributes và `spring.application.name` |
-| Chỉ có HTTP span, thiếu module span | Insight chưa bật, module detection sai hoặc lời gọi ngoài phạm vi instrument | Spring Modulith dependency, module graph, điểm gọi |
-| Trace bị tách ở listener async | Context propagation qua executor/broker chưa hoạt động | Executor, task decorator, messaging headers |
-| Export lỗi do TLS | CA, hostname hoặc client certificate không khớp | Certificate chain, endpoint DNS, mTLS config |
-| Request chậm khi bật tracing | Sampling quá cao, exporter/network chậm hoặc queue nghẽn | So latency, exporter timeout, Collector throughput |
+| Application runs but backend has no traces | Missing bridge/exporter or no instrumented observation | Dependency tree, tracing handler, actual request |
+| Collector reports connection refused | Wrong host/port or receiver not running | Application endpoint, Collector startup, and network |
+| HTTP exporter returns 404 | Wrong `/v1/traces` path or receiver does not use OTLP/HTTP | Transport, URL, receiver configuration |
+| gRPC exporter protocol error | Application uses gRPC while receiver only opens HTTP, or vice versa | Pair of `transport` and receiver protocol |
+| Backend only shows some requests | Default sampling or parent trace not sampled | Sampling probability and sampler |
+| Traces appear delayed | Batch, queue, or backend ingest delay | Wait for export interval, check Collector/SDK logs |
+| Collector receives traces but backend is empty | Pipeline exporter not referenced in `service.pipelines.traces` or backend exporter error | Collector config, exporter logs, auth/TLS |
+| Backend cannot find the service | Resource `service.name` differs from filter | Resource attributes and `spring.application.name` |
+| Only HTTP spans appear, missing module spans | Insight not enabled, wrong module detection, or call outside instrumentation scope | Spring Modulith dependency, module graph, call site |
+| Trace splits at async listener | Context propagation across executor/broker not working | Executor, task decorator, messaging headers |
+| Export fails due to TLS | Mismatched CA, hostname, or client certificate | Certificate chain, endpoint DNS, mTLS config |
+| Requests slow down when tracing is enabled | Sampling too high, slow exporter/network, or blocked queue | Compare latency, exporter timeout, Collector throughput |
 
-Khi xử lý, phân biệt **không tạo span**, **không gửi span**, **Collector không nhận**, và **backend không hiển thị**. Bốn tình huống này nằm ở các chặng khác nhau và cần bằng chứng khác nhau.
+When troubleshooting, distinguish between **spans not created**, **spans not sent**, **Collector not receiving**, and **backend not displaying**. These four situations occur at different stages and require different evidence.
 
-## 15. Lưu ý bảo mật và vận hành
+## 15. Security and Operational Considerations
 
-Trace có thể chứa route, method, exception, module name, database attributes và metadata nghiệp vụ. Trước khi gửi tới backend:
+Traces can contain routes, methods, exceptions, module names, database attributes, and business metadata. Before sending them to a backend:
 
-1. Không gắn mật khẩu, access token, session cookie hoặc thông tin thanh toán vào span attributes.
-2. Không đưa tenant ID, email, order ID hoặc dữ liệu cá nhân vào span nếu không có nhu cầu điều tra và chính sách bảo vệ rõ ràng.
-3. Giới hạn sampling theo tải và mục tiêu SLO; theo dõi queue/drop/export failures.
-4. Dùng TLS và xác thực khi truyền qua network không tin cậy.
-5. Giới hạn quyền truy cập tracing backend vì trace có thể tiết lộ cấu trúc nội bộ.
-6. Đặt thời gian lưu trữ và chính sách xóa phù hợp.
-7. Tránh expose Collector receiver công khai mà không có authentication/network controls.
-8. Theo dõi chính Collector: receiver accepted/refused spans, exporter sent/failed, queue size và memory pressure theo khả năng của distribution.
+1. Never attach passwords, access tokens, session cookies, or payment details to span attributes.
+2. Do not include tenant IDs, emails, order IDs, or personal data in spans without a clear investigative need and data protection policy.
+3. Limit sampling according to traffic and SLO targets; monitor queue/drop/export failures.
+4. Use TLS and authentication when transmitting across untrusted networks.
+5. Restrict access to the tracing backend because traces can reveal internal structure.
+6. Set appropriate retention periods and deletion policies.
+7. Avoid exposing Collector receivers publicly without authentication/network controls.
+8. Monitor the Collector itself: receiver accepted/refused spans, exporter sent/failed, queue size, and memory pressure as supported by your distribution.
 
-**OTLP không phải hệ thống lưu trữ.** Nó chỉ là giao thức truyền dữ liệu; retention, indexing, query, phân quyền và chi phí lưu trữ thuộc trách nhiệm của backend.
+**OTLP is not a storage system.** It is only a data transport protocol; retention, indexing, querying, access control, and storage costs are the backend's responsibility.
 
-## 16. Bài thực hành: xuất module spans qua OTLP
+## 16. Hands-On Exercise: Exporting Module Spans via OTLP
 
-Chuẩn bị ứng dụng Spring Boot có hai application module `order` và `inventory`, phần tích hợp Spring Modulith Insight tương thích, Micrometer Tracing bridge và OTLP exporter. Dùng một OpenTelemetry Collector local với `debug` exporter.
+Prepare a Spring Boot application with two application modules `order` and `inventory`, the compatible Spring Modulith Insight integration, the Micrometer Tracing bridge, and the OTLP exporter. Use a local OpenTelemetry Collector with the `debug` exporter.
 
-1. **Xác nhận phiên bản:** ghi Spring Boot/Spring Modulith, chọn đúng dependency và property prefix.
-2. **Bật instrumentation:** cấu hình Actuator, Insight và tracing bridge; xác nhận module graph nhận diện đúng hai module.
-3. **Cấu hình HTTP protobuf:** đặt endpoint `http://localhost:4318/v1/traces`, transport `http` và sampling 100% trong local.
-4. **Khởi động Collector:** bật receiver OTLP/HTTP và traces pipeline với batch processor + debug exporter.
-5. **Gửi request:** gọi endpoint trong `order` có tương tác qua API `inventory`.
-6. **Xem Collector logs:** xác nhận có span được nhận; nếu không, kiểm tra exporter endpoint, protocol và network.
-7. **Chuyển sang backend:** thay debug exporter bằng exporter tới backend tracing thử nghiệm, cấu hình TLS/auth theo môi trường.
-8. **Truy vấn trace:** tìm theo `service.name`, kiểm tra HTTP span và module spans nếu instrumentation hỗ trợ.
-9. **Thử gRPC:** bật Collector gRPC receiver, đổi ứng dụng sang `transport: grpc` và endpoint cổng `4317`; xác nhận trace vẫn đến backend.
-10. **Thử sampling thấp:** giảm xác suất, gửi nhiều request và giải thích vì sao không phải request nào cũng xuất hiện.
-11. **Thử lỗi có kiểm soát:** đổi sai port hoặc dừng receiver trong local; nhận diện lỗi ở chặng export, sau đó khôi phục.
-12. **Ghi nhận vận hành:** nêu service identity, sampling policy, transport, endpoint, timeout, bảo mật và bằng chứng đã xác minh.
+1. **Confirm versions:** note Spring Boot/Spring Modulith versions and select the matching dependencies and property prefix.
+2. **Enable instrumentation:** configure Actuator, Insight, and the tracing bridge; verify that the module graph accurately recognizes both modules.
+3. **Configure HTTP protobuf:** set endpoint `http://localhost:4318/v1/traces`, transport `http`, and 100% sampling locally.
+4. **Start the Collector:** enable the OTLP/HTTP receiver and the traces pipeline with batch processor + debug exporter.
+5. **Send a request:** call an endpoint in `order` that interacts with the `inventory` API.
+6. **Check Collector logs:** confirm spans are received; if not, check exporter endpoint, protocol, and network.
+7. **Switch to backend:** replace the debug exporter with an exporter targeting a test tracing backend, configuring TLS/auth for the environment.
+8. **Query traces:** search by `service.name` and inspect HTTP spans and module spans if supported by instrumentation.
+9. **Test gRPC:** enable the Collector gRPC receiver, switch the app to `transport: grpc` and port `4317`; verify traces still reach the backend.
+10. **Test low sampling:** reduce probability, send multiple requests, and explain why not every request appears.
+11. **Controlled failure test:** change the port to an invalid one or stop the receiver locally; identify the failure at the export stage, then restore it.
+12. **Document operations:** record service identity, sampling policy, transport, endpoint, timeout, security, and verified evidence.
 
-Mẫu ghi kết quả:
+Result recording template:
 
-| Kiểm tra | Kết quả mong đợi | Bằng chứng |
+| Check | Expected Result | Evidence |
 | --- | --- | --- |
-| Dependency | Bridge và OTLP exporter đúng version | Dependency tree |
-| Instrumentation | Có span cho thao tác đã gọi | Collector/backend |
-| HTTP/gRPC | Transport khớp receiver | Collector log |
-| Resource | `service.name` đúng ứng dụng | Trace resource attributes |
-| Module | Có module span nếu điểm gọi được instrument | Span attributes/name thực tế |
-| Sampling | Tỷ lệ trace phù hợp cấu hình | So request với trace nhận được |
-| Export | Không có lỗi gửi/receiver | Exporter/Collector logs |
-| Backend | Tìm được trace theo service và thời gian | Trace UI/query |
+| Dependency | Bridge and OTLP exporter on right versions | Dependency tree |
+| Instrumentation | Spans exist for invoked operations | Collector/backend |
+| HTTP/gRPC | Transport matches receiver | Collector log |
+| Resource | `service.name` matches the application | Trace resource attributes |
+| Module | Module spans appear if call site is instrumented | Actual span attributes/names |
+| Sampling | Trace ratio matches configuration | Compare requests with received traces |
+| Export | No send/receive errors | Exporter/Collector logs |
+| Backend | Traces queryable by service and time range | Trace UI/query |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `micrometer-tracing-bridge-otel` không tự gửi span nếu thiếu OTLP exporter?
-2. Khác biệt giữa OTLP/HTTP protobuf và OTLP/gRPC nằm ở transport và endpoint như thế nào?
-3. Vì sao endpoint HTTP traces thường có path `/v1/traces` nhưng endpoint gRPC không dùng cùng path đó?
-4. Một Collector có receiver nhưng không khai báo receiver trong `service.pipelines.traces` thì chuyện gì xảy ra?
-5. Vì sao Collector nhận span chưa đủ chứng minh backend đã lưu trace?
-6. Vì sao `spring.application.name`/`service.name` không nên đặt theo từng module trong modular monolith?
-7. Sampling 10% có thể làm bạn hiểu nhầm điều gì khi kiểm tra một request duy nhất?
-8. Vì sao `localhost` trong container ứng dụng không phải lúc nào cũng là Collector?
-9. Nếu thấy HTTP span nhưng thiếu module span, những thành phần nào cần kiểm tra trước khi kết luận exporter hỏng?
-10. Vì sao không nên đưa tenant ID hoặc order ID vào span attributes nếu không có nhu cầu và chính sách dữ liệu rõ ràng?
+1. Why can't `micrometer-tracing-bridge-otel` send spans on its own without an OTLP exporter?
+2. How do OTLP/HTTP protobuf and OTLP/gRPC differ in transport and endpoint?
+3. Why does the HTTP traces endpoint usually include `/v1/traces` while the gRPC endpoint does not use that path?
+4. What happens if a Collector defines a receiver but does not declare it in `service.pipelines.traces`?
+5. Why is the Collector receiving a span not sufficient proof that the backend has stored the trace?
+6. Why should `spring.application.name`/`service.name` not be set per module in a modular monolith?
+7. What misunderstanding can 10% sampling cause when testing with a single request?
+8. Why does `localhost` inside an application container not always reach the Collector?
+9. If HTTP spans appear but module spans are missing, which components should you check before concluding the exporter is broken?
+10. Why should tenant ID or order ID not be added to span attributes without clear need and data policy?
 
-## 17. Tổng kết
+## 17. Summary
 
-Để xuất traces bằng OTLP, ứng dụng Spring Boot cần **Micrometer Tracing bridge**, **OpenTelemetry OTLP exporter** và một **receiver** đang hoạt động. Với Spring Boot 3.5.x, cấu hình chính dùng `management.otlp.tracing.*` và các dependency `micrometer-tracing-bridge-otel` cùng `opentelemetry-exporter-otlp`. Với Spring Boot 4.2.x, starter và prefix đã chuyển sang `spring-boot-starter-opentelemetry` và `management.opentelemetry.tracing.export.otlp.*`.
+To export traces via OTLP, a Spring Boot application needs a **Micrometer Tracing bridge**, an **OpenTelemetry OTLP exporter**, and a running **receiver**. For Spring Boot 3.5.x, the main configuration uses `management.otlp.tracing.*` along with `micrometer-tracing-bridge-otel` and `opentelemetry-exporter-otlp`. For Spring Boot 4.2.x, the starter and prefix have moved to `spring-boot-starter-opentelemetry` and `management.opentelemetry.tracing.export.otlp.*`.
 
-OTLP/HTTP protobuf và OTLP/gRPC cần endpoint/transport khớp với Collector. Collector phải bật receiver trong traces pipeline, có processor/exporter phù hợp và chuyển tiếp đến backend. Sampling, batch, timeout, service identity, TLS và xác thực quyết định chất lượng vận hành của pipeline. Khi kiểm tra, hãy theo bằng chứng từ **span được tạo → exporter gửi → Collector nhận → backend lưu và truy vấn**; chỉ khi cả chuỗi hoạt động, module spans của Spring Modulith mới trở thành dữ liệu hữu ích để kiểm chứng tương tác trong kiến trúc mô-đun.
+OTLP/HTTP protobuf and OTLP/gRPC require endpoints/transports matching the Collector. The Collector must enable the receiver in the traces pipeline, use appropriate processors/exporters, and forward to the backend. Sampling, batching, timeouts, service identity, TLS, and authentication determine pipeline operational quality. When verifying, follow the evidence from **span created → exporter sent → Collector received → backend stored and queried**; only when the entire chain works do Spring Modulith module spans become useful data for validating interactions in a modular architecture.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.5 — Tracing và OpenTelemetry với OTLP](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html).
+- [Spring Boot 3.5 — Tracing and OpenTelemetry with OTLP](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html).
 - [Spring Boot 3.5 — OtlpTracingProperties API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/tracing/otlp/OtlpTracingProperties.html).
-- [Spring Boot 4.2 — Tracing và OpenTelemetry với OTLP](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
-- [Spring Boot — Observability và OpenTelemetry](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
+- [Spring Boot 4.2 — Tracing and OpenTelemetry with OTLP](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
+- [Spring Boot — Observability and OpenTelemetry](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
 - [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/).
 - [OpenTelemetry — OTLP Specification](https://opentelemetry.io/docs/specs/otlp/).
 - [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/).

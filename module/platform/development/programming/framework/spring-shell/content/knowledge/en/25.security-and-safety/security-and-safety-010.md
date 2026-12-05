@@ -1,68 +1,68 @@
-# Tính lặp lại an toàn và khôi phục sau lỗi cập nhật một phần
+# Idempotent Retries and Recovery After Partial Update Failures
 
-Một command có thể cập nhật nhiều bản ghi hoặc gọi nhiều dịch vụ trong cùng một nghiệp vụ. Nếu tiến trình dừng giữa chừng, người vận hành cần biết bước nào đã hoàn tất, bước nào chưa chạy và bước nào có kết quả chưa xác định. Chạy lại toàn bộ command mà không có cơ chế chống trùng có thể tạo bản ghi trùng, gửi thông báo nhiều lần hoặc áp dụng thay đổi hai lần.
+A command may update multiple records or call multiple services within a single business operation. If the process stops partway through, operators need to know which steps completed, which have not run yet, and which have an indeterminate outcome. Blindly rerunning the entire command without deduplication can create duplicate records, send notifications multiple times, or apply changes twice.
 
-Thiết kế an toàn cần kết hợp ba khả năng: nhận diện cùng một yêu cầu qua idempotency key, lưu trạng thái thực thi đủ bền để tiếp tục sau lỗi, và khôi phục phần đã hoàn tất bằng hành động bù khi nghiệp vụ yêu cầu. Các cơ chế này phải được bảo vệ bằng kiểm soát truy cập, giới hạn phạm vi tenant và audit trail để một lần retry hoặc resume không trở thành cách thực hiện lại thao tác ngoài quyền hạn.
+Safe design combines three capabilities: identifying the same request via an idempotency key, persisting execution state durably enough to resume after failure, and compensating already-completed steps via business actions when required. These mechanisms must be protected by access control, tenant scoping, and an audit trail so a retry or resume never becomes a way to replay operations outside a caller's authority.
 
-## Phân biệt retry, idempotency, rollback và compensation
+## Distinguishing retry, idempotency, rollback, and compensation
 
-Các khái niệm thường xuất hiện cùng nhau nhưng có trách nhiệm khác nhau:
+These concepts frequently appear together yet hold distinct responsibilities:
 
-| Khái niệm | Câu hỏi được giải quyết | Cơ chế |
+| Concept | Question addressed | Mechanism |
 |---|---|---|
-| Retry | Khi nào nên thử lại sau lỗi? | Phân loại lỗi, timeout, backoff, giới hạn lần thử |
-| Idempotency | Nếu cùng yêu cầu được gửi nhiều lần thì có tạo thêm tác động không? | Request ID ổn định, deduplication, lưu kết quả và ràng buộc duy nhất |
-| Rollback | Làm sao hủy mọi thay đổi trong một transaction cục bộ? | Transaction manager và rollback rule |
-| Compensation | Làm sao xử lý tác động đã commit ở nhiều bước/hệ thống? | Hành động nghiệp vụ bù, saga hoặc workflow phục hồi |
-| Reconciliation | Khi không biết request trước đã thành công hay chưa thì xác định trạng thái thế nào? | Tra cứu trạng thái thực tế và đối chiếu với operation ledger |
+| Retry | When should we try again after an error? | Error classification, timeouts, backoff, retry limits |
+| Idempotency | If the same request is sent multiple times, does it cause extra effects? | Stable request ID, deduplication, persisted outcome, unique constraints |
+| Rollback | How do we undo all changes within a local transaction? | Transaction manager and rollback rules |
+| Compensation | How do we handle committed effects across multiple steps/systems? | Compensating business actions, sagas, or recovery workflows |
+| Reconciliation | When it is unknown whether a prior request succeeded, how do we determine state? | Querying actual target state and reconciling against the operation ledger |
 
-Retry không tự làm một thao tác an toàn. Một request có thể đã được server xử lý nhưng phản hồi bị mất. Idempotency cho phép gửi lại cùng ý định mà không tạo side effect mới. Rollback chỉ bao phủ các thay đổi tham gia cùng transaction. Compensation là thao tác nghiệp vụ mới nhằm xử lý tác động đã commit; nó cũng có thể thất bại và cần được retry.
+Retrying alone does not make an operation safe. A request may have been processed by the server while the response was lost. Idempotency lets you resend the same intent without producing new side effects. Rollback covers only changes participating in the same transaction. Compensation is a new business operation addressing already-committed effects; it can also fail and need retries of its own.
 
-## Cửa sổ lỗi khi cập nhật nhiều bước
+## Failure windows during multi-step updates
 
-Giả sử command `release-apply` thực hiện ba bước:
+Suppose the command `release-apply` performs three steps:
 
-1. Tạo cấu hình release trong database.
-2. Gọi deployment service để cập nhật môi trường.
-3. Gửi sự kiện thông báo release đã triển khai.
+1. Create a release configuration in the database.
+2. Call the deployment service to update the environment.
+3. Emit an event notifying that the release was deployed.
 
-Nếu bước 2 thành công nhưng phản hồi timeout, command không thể kết luận deployment thất bại. Nếu người vận hành chạy lại với một request ID mới, dịch vụ có thể tạo một deployment thứ hai. Nếu bước 2 đã thành công nhưng tiến trình chết trước khi lưu checkpoint, operation ledger cũng có thể cho thấy bước này chưa hoàn tất.
+If step 2 succeeds yet the response times out, the command cannot conclude the deployment failed. If an operator retries with a new request ID, the service could trigger a second deployment. If step 2 succeeded yet the process died before saving a checkpoint, the operation ledger might also show that step as incomplete.
 
 ```text
-CLI gửi yêu cầu
+CLI sends request
       |
       v
-Ghi operation ID và request key
+Record operation ID and request key
       |
       v
-Step 1: cập nhật database --------> SUCCEEDED
+Step 1: update database --------> SUCCEEDED
       |
       v
-Step 2: gọi deployment service ---> timeout / chưa rõ kết quả
+Step 2: call deployment service ---> timeout / unknown outcome
       |
       v
-Process dừng
+Process stops
       |
       v
-Resume cùng operation ID
+Resume with same operation ID
       |
-      +--> tra cứu trạng thái/key ở deployment service
+      +--> look up status/key in deployment service
       |       |
-      |       +--> đã triển khai: ghi nhận SUCCEEDED
-      |       +--> chưa xử lý: gửi lại cùng idempotency key
-      |       +--> trạng thái không rõ: dừng và yêu cầu đối soát
+      |       +--> already deployed: mark SUCCEEDED
+      |       +--> not yet processed: resend with same idempotency key
+      |       +--> status unknown: stop and require reconciliation
       |
       v
-Step 3: chỉ gửi event sau khi Step 2 được xác nhận
+Step 3: emit event only after Step 2 is confirmed
 ```
 
-Điểm quan trọng là trạng thái của một bước không thể chỉ dựa trên việc client nhận được phản hồi. Khi mất phản hồi, phải giữ trạng thái `UNKNOWN` hoặc `RECONCILIATION_REQUIRED` cho đến khi kiểm tra được hệ thống đích.
+The critical insight is that a step's state cannot depend solely on whether the client received a response. When a response is lost, keep the state as `UNKNOWN` or `RECONCILIATION_REQUIRED` until the target system is verified.
 
-## Thiết kế idempotency key ổn định
+## Designing stable idempotency keys
 
-Một idempotency key nhận diện một ý định nghiệp vụ cụ thể. Cùng một ý định phải dùng cùng key trong mọi lần retry; một ý định mới phải có key mới, kể cả khi payload trông giống hệt.
+An idempotency key identifies one concrete business intent. The same intent must reuse the same key across every retry; a new intent must receive a new key, even if the payload looks identical.
 
-Ví dụ command triển khai:
+Example deployment command:
 
 ```text
 release-apply \
@@ -71,39 +71,39 @@ release-apply \
   --request-id 9e25f97a-3b28-4ef2-9f4c-2c31d94e9c11
 ```
 
-Nếu lệnh timeout, chạy lại với đúng `--request-id` đó. Khi người dùng chủ động tạo một release khác, hãy tạo key mới.
+If the command times out, rerun it with the exact same `--request-id`. When a user intentionally triggers another release, generate a new key.
 
-Không suy ra rằng hai request giống payload luôn là cùng ý định. Ví dụ, hai lần tạo hai bản sao cùng cấu hình có thể là hai yêu cầu hợp lệ. AWS Builders' Library khuyến nghị caller cung cấp request ID để thể hiện rõ ý định; cách này tránh việc server tự coi hai request giống nhau là một. <Link url="https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/" title="Making retries safe with idempotent APIs"/>.
+Never assume that two requests with identical payloads always represent the same intent. For example, creating two copies of the same configuration may be two valid distinct requests. AWS Builders' Library recommends having callers supply the request ID to express intent explicitly; this prevents the server from wrongly treating two identical requests as one. <Link url="https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/" title="Making retries safe with idempotent APIs"/>.
 
-### Phạm vi key và quyền sở hữu
+### Key scoping and ownership
 
-Không dùng key đơn lẻ làm khóa toàn cục. Phạm vi nên bao gồm caller/tenant và loại operation, ví dụ:
+Never use a bare key as a global key. The scope should include the caller/tenant and operation type, for example:
 
 ```text
 (tenant_id, operation_name, idempotency_key)
 ```
 
-Điều này ngăn hai tenant vô tình hoặc cố ý dùng cùng chuỗi key để đọc lại kết quả của nhau. Khi nhận request, service phải xác thực danh tính caller và kiểm tra caller có quyền thực hiện operation trong tenant đó. Idempotency key không phải password, bearer token hoặc bằng chứng authorization.
+This prevents two tenants from accidentally or intentionally using the same key string to read each other's results. Upon receiving a request, the service must authenticate the caller's identity and verify the caller is permitted to run that operation in that tenant. An idempotency key is not a password, bearer token, or proof of authorization.
 
-Key nên có entropy đủ lớn, không chứa email, username, account number, access token hoặc dữ liệu cá nhân. Tránh timestamp làm key vì đồng hồ lệch và nhiều client có thể tạo cùng giá trị. UUID ngẫu nhiên hoặc ID do caller tạo theo một chuẩn thống nhất thường phù hợp hơn.
+Keys should have sufficient entropy and must not contain emails, usernames, account numbers, access tokens, or personal data. Avoid timestamps as keys because clock skew and concurrent clients can collide. A random UUID or a caller-generated ID following a consistent standard is usually suitable.
 
-### Cùng key nhưng payload khác
+### Same key with a different payload
 
-Lưu fingerprint của request đã chuẩn hóa cùng key. Nếu key đã tồn tại:
+Store a fingerprint of the canonicalized request alongside the key. If the key already exists:
 
-- Cùng fingerprint: trả trạng thái/kết quả đã lưu hoặc hướng dẫn kiểm tra operation đang chạy.
-- Khác fingerprint: trả lỗi conflict/validation; không thực hiện request mới bằng key cũ.
-- Đang xử lý: trả operation ID và trạng thái `IN_PROGRESS`; không khởi chạy bản thực thi thứ hai.
+- Matching fingerprint: return the stored status/result or instruct the caller to inspect the in-flight operation.
+- Different fingerprint: return a conflict/validation error; never execute a new request under an old key.
+- Currently processing: return the operation ID and `IN_PROGRESS` status; never start a second execution.
 
-Fingerprint nên được tính từ các trường nghiệp vụ có ảnh hưởng đến kết quả, theo dạng canonical để thứ tự field hoặc cách serialize không làm thay đổi hash. Không lưu toàn bộ payload nếu chỉ cần hash và metadata. Không đưa secret vào fingerprint log hoặc lưu raw request có chứa credential.
+The fingerprint should be computed from the business fields that affect the outcome, in canonical form so field ordering or serialization quirks do not alter the hash. Do not store the entire payload when only a hash and metadata are needed. Never put secrets into fingerprint logs or persist raw requests containing credentials.
 
-AWS mô tả việc từ chối cùng request ID nhưng khác tham số như một validation error; giữ nguyên key nhưng đổi ý định sẽ làm kết quả retry khó dự đoán. <Link url="https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/" title="AWS Builders' Library"/>.
+AWS describes rejecting the same request ID with differing parameters as a validation error; reusing a key while changing intent makes retry outcomes unpredictable. <Link url="https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/" title="AWS Builders' Library"/>.
 
-## Lưu idempotency record cùng thay đổi dữ liệu
+## Storing idempotency records alongside data changes
 
-Với thay đổi nằm trong một database, ghi nhận idempotency key, mutation và kết quả trong cùng transaction. Nếu key được ghi trước nhưng mutation thất bại, request sau có thể bị coi nhầm là đã hoàn tất. Nếu mutation thành công nhưng key không được ghi, retry có thể áp dụng thay đổi lần nữa.
+For changes within a single database, record the idempotency key, mutation, and outcome in the same transaction. If the key is saved first and the mutation fails, later requests could falsely appear completed. If the mutation succeeds yet the key is not saved, retries could reapply the change.
 
-Một bảng tối thiểu có thể gồm:
+A minimal table might include:
 
 ```sql
 CREATE TABLE idempotency_record (
@@ -122,45 +122,45 @@ CREATE TABLE idempotency_record (
 );
 ```
 
-Đây là schema minh họa; kiểu dữ liệu và cú pháp timestamp cần điều chỉnh theo database. Không lưu password, access token, private key hoặc toàn bộ request nhạy cảm trong record. Lưu result reference hoặc kết quả đã được lọc để caller nhận lại cùng ý nghĩa khi retry.
+This is an illustrative schema; column types and timestamp syntax must be adapted to your database. Never store passwords, access tokens, private keys, or full sensitive requests in the record. Store a result reference or filtered outcome so callers receive the same semantic result upon retry.
 
-Một luồng xử lý đơn giản:
+A simple processing flow:
 
-1. Xác thực caller và quyền trên tenant/resource.
-2. Chuẩn hóa request và tính fingerprint.
-3. Tạo operation ID và thử insert idempotency record với unique key.
-4. Nếu insert xung đột, đọc record hiện có và so sánh fingerprint.
-5. Nếu key mới, thực hiện mutation và cập nhật status/result trong cùng transaction.
-6. Commit trước khi trả kết quả thành công.
+1. Authenticate the caller and verify permissions on the tenant/resource.
+2. Canonicalize the request and compute its fingerprint.
+3. Generate an operation ID and attempt to insert the idempotency record with the unique key.
+4. On insert conflict, read the existing record and compare fingerprints.
+5. If the key is new, perform the mutation and update status/result within the same transaction.
+6. Commit before returning a success response.
 
-Unique constraint là hàng rào cuối cùng chống hai process đồng thời cùng nhận một key. Chỉ làm `SELECT` trước rồi `INSERT` mà không có unique constraint/transaction phù hợp vẫn có race condition.
+The unique constraint is the final barrier preventing two concurrent processes from claiming the same key. Performing a `SELECT` followed by `INSERT` without an appropriate unique constraint/transaction still suffers from race conditions.
 
-Transaction trên phù hợp với thao tác ngắn nằm trong cùng database. Không giữ một transaction database mở trong lúc chờ nhiều API từ xa. Với workflow dài, transaction đầu tiên nên ghi operation/idempotency record và outbox event rồi commit; mỗi bước tiếp theo cập nhật ledger trong transaction cục bộ của nó và dùng idempotency key riêng khi gọi downstream. Cách này cho phép worker khác tiếp tục sau khi process ban đầu dừng.
+The transaction above suits short operations inside one database. Never hold a database transaction open while waiting on multiple remote APIs. For long workflows, the initial transaction should record the operation/idempotency record and an outbox event and commit; each subsequent step updates the ledger in its own local transaction and passes its own idempotency key downstream. This lets another worker resume if the initial process terminates.
 
-AWS Well-Architected khuyến nghị lưu trạng thái key, dùng transaction/lock/optimistic concurrency để kết hợp key với mutation, đặt TTL và chỉ lưu lượng state cần thiết thay vì toàn bộ payload. <Link url="https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04-bp04.html" title="Make mutating operations idempotent"/>.
+AWS Well-Architected recommends storing key state, using transactions/locks/optimistic concurrency to bind keys to mutations, setting a TTL, and storing only necessary state rather than full payloads. <Link url="https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04-bp04.html" title="Make mutating operations idempotent"/>.
 
-## Khi operation đi qua nhiều dịch vụ
+## When an operation spans multiple services
 
-Một transaction database không thể tự rollback một API call đã thành công ở dịch vụ khác, email đã gửi hoặc event đã được consumer xử lý. Với workflow nhiều hệ thống, lưu operation ledger và trạng thái từng bước.
+A database transaction cannot automatically roll back an API call that succeeded in another service, an email already sent, or an event already handled by a consumer. For multi-system workflows, persist an operation ledger and per-step states.
 
-Ví dụ các trạng thái của operation:
+Example operation states:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `ACCEPTED` | Request hợp lệ và đã được ghi nhận |
-| `RUNNING` | Đang thực hiện các bước |
-| `PARTIAL` | Một số bước đã hoàn tất, một số bước thất bại/chưa rõ |
-| `RETRY_WAIT` | Có bước gặp lỗi tạm thời và chờ retry |
-| `COMPENSATING` | Đang thực hiện hành động bù |
-| `COMPENSATED` | Các hành động bù đã hoàn tất theo chính sách |
-| `SUCCEEDED` | Tất cả bước bắt buộc đã được xác nhận thành công |
-| `FAILED` | Thất bại cuối cùng, không còn retry tự động |
-| `RECONCILIATION_REQUIRED` | Trạng thái hệ thống đích chưa xác định |
-| `MANUAL_REVIEW` | Cần người có thẩm quyền quyết định bước tiếp theo |
+| `ACCEPTED` | Request is valid and recorded |
+| `RUNNING` | Executing steps |
+| `PARTIAL` | Some steps completed, some failed or are indeterminate |
+| `RETRY_WAIT` | A step encountered a transient error and awaits retry |
+| `COMPENSATING` | Executing compensating actions |
+| `COMPENSATED` | Compensating actions completed per policy |
+| `SUCCEEDED` | All required steps confirmed successful |
+| `FAILED` | Terminal failure; no further automatic retries |
+| `RECONCILIATION_REQUIRED` | Target system state is unknown |
+| `MANUAL_REVIEW` | Requires an authorized human to decide the next step |
 
-Mỗi bước nên có record riêng với `step_id`, `attempt`, `status`, `started_at`, `completed_at`, `downstream_request_id`, `result_reference` và thông tin compensation. Lưu dữ liệu tối thiểu để tiếp tục hoặc đối soát; không đưa credential hay payload nhạy cảm vào operation ledger.
+Each step should have its own record with `step_id`, `attempt`, `status`, `started_at`, `completed_at`, `downstream_request_id`, `result_reference`, and compensation metadata. Store only the minimal data needed to resume or reconcile; never place credentials or sensitive payloads in the operation ledger.
 
-### State machine của từng bước
+### Per-step state machine
 
 ```text
 PENDING
@@ -182,47 +182,47 @@ RUNNING ----> SUCCEEDED
      COMPENSATED       MANUAL_REVIEW
 ```
 
-Chỉ đánh dấu `SUCCEEDED` sau khi có bằng chứng phù hợp từ hệ thống đích. Nếu timeout, đừng tự đổi thành `FAILED` rồi tạo key mới. Tra cứu bằng downstream request ID/idempotency key hoặc query resource state trước khi quyết định retry.
+Mark `SUCCEEDED` only after obtaining valid confirmation from the target system. On timeout, do not blindly transition to `FAILED` and mint a new key. Look up by downstream request ID/idempotency key or query target resource state before deciding to retry.
 
-## Bảo đảm lưu trạng thái và phát lệnh tiếp theo
+## Ensuring state persistence and downstream dispatch
 
-Một lỗi thường gặp là commit thay đổi database rồi gửi event; process có thể chết giữa hai hành động, làm dữ liệu đã đổi nhưng event không được gửi. Chiều ngược lại, event được gửi trước khi transaction commit có thể khiến consumer nhìn thấy trạng thái chưa tồn tại.
+A common bug is committing database changes and then publishing an event; the process can crash between those two actions, leaving data mutated while no event is emitted. Conversely, publishing an event before the transaction commits can expose consumers to uncommitted state.
 
-Với hệ thống dùng message broker, cân nhắc Transactional Outbox:
+For systems using a message broker, consider the Transactional Outbox pattern:
 
-1. Trong cùng transaction, cập nhật dữ liệu nghiệp vụ và ghi một outbox event.
-2. Một publisher đọc outbox và gửi event tới broker.
-3. Sau khi gửi thành công, đánh dấu event đã publish.
-4. Consumer xử lý event theo idempotency key/message ID vì broker có thể giao lại.
+1. In the same transaction, update business data and write an outbox event.
+2. A publisher reads the outbox and sends the event to the broker.
+3. Once published, mark the event as published.
+4. Consumers handle events using an idempotency key/message ID since brokers may redeliver.
 
-Outbox giảm cửa sổ mất event giữa commit và publish. Nó không tự bảo đảm consumer xử lý đúng một lần; consumer vẫn phải chống duplicate delivery. Mỗi bước downstream cần truyền operation ID hoặc request ID tương ứng để có thể truy vết xuyên suốt.
+An outbox closes the lost-event window between commit and publish. It does not by itself guarantee exactly-once consumer processing; consumers must still guard against duplicate delivery. Each downstream step should carry the corresponding operation ID or request ID for end-to-end traceability.
 
-## Retry có giới hạn và giữ nguyên ý định
+## Bounded retries that preserve intent
 
-Chỉ retry lỗi có khả năng tạm thời, ví dụ timeout kết nối, rate limit hoặc dịch vụ tạm thời unavailable theo hợp đồng của API. Không retry liên tục các lỗi validation, authorization, conflict hoặc lỗi nghiệp vụ không thể tự hết.
+Retry only errors likely to be transient, such as connection timeouts, rate limits, or temporary service unavailability per the API contract. Never keep retrying validation, authorization, conflict, or permanent business errors.
 
-| Loại lỗi | Cách xử lý |
+| Error category | Handling |
 |---|---|
-| Timeout/mất phản hồi | Query trạng thái theo cùng key; nếu chưa xử lý thì retry cùng key |
-| HTTP 429/503 hoặc lỗi mạng tạm thời | Retry có giới hạn, backoff và jitter theo retry policy của dịch vụ |
-| Validation/parameter mismatch | Dừng; sửa request hoặc tạo operation mới với key mới nếu đó là ý định mới |
-| Authorization denied | Dừng; xử lý quyền. Không tự retry bằng principal khác |
-| Conflict/version mismatch | Đọc lại trạng thái, reconcile và tạo quyết định nghiệp vụ mới |
-| Không rõ side effect đã xảy ra | Đánh dấu `UNKNOWN`, truy vấn hệ thống đích hoặc chuyển đối soát |
+| Timeout / lost response | Query state using the same key; if unprocessed, retry with the same key |
+| HTTP 429/503 or transient network error | Retry with bounded attempts, backoff, and jitter per service retry policy |
+| Validation / parameter mismatch | Stop; fix the request or start a new operation with a new key if intent changed |
+| Authorization denied | Stop; resolve permissions. Never silently retry under a different principal |
+| Conflict / version mismatch | Re-read state, reconcile, and make a fresh business decision |
+| Unknown whether side effect occurred | Mark `UNKNOWN`, query the target system, or route to reconciliation |
 
-Retry policy cần có số lần tối đa, deadline tổng, timeout cho từng lần và backoff tăng dần kèm jitter. Không để nhiều tầng retry nhân số lần gọi lên nhau. Khi retry, giữ nguyên key, operation ID và fingerprint. Chỉ tạo key mới khi caller chủ động tạo một ý định nghiệp vụ mới.
+A retry policy needs a max attempt count, overall deadline, per-attempt timeout, and exponential backoff with jitter. Avoid stacking multiple retry layers that multiply call counts. Across retries, keep the exact same key, operation ID, and fingerprint. Mint a new key only when the caller intentionally starts a new business intent.
 
-## Khôi phục sau cập nhật một phần
+## Recovering from partial updates
 
-Khi operation ở trạng thái `PARTIAL`, không chạy lại mọi bước một cách mù quáng. Đọc ledger, kiểm tra trạng thái thực tế và chọn một trong các cách:
+When an operation enters `PARTIAL`, never blindly rerun every step. Read the ledger, inspect actual target states, and choose one of these paths:
 
-- **Resume:** tiếp tục các bước `PENDING`/`RETRY_WAIT` sau khi xác nhận các bước trước đã hoàn tất.
-- **Retry một bước:** gửi lại đúng downstream request với cùng idempotency key.
-- **Reconcile:** query resource/service đích để xác định trạng thái của bước `UNKNOWN`.
-- **Compensate:** thực hiện hành động bù cho các bước đã commit nếu nghiệp vụ yêu cầu hủy toàn bộ.
-- **Manual review:** tạm dừng khi hành động bù có rủi ro cao hoặc trạng thái không thể xác định tự động.
+- **Resume:** continue `PENDING`/`RETRY_WAIT` steps after confirming earlier steps completed.
+- **Retry a single step:** resend the exact downstream request with the same idempotency key.
+- **Reconcile:** query the target resource/service to resolve `UNKNOWN` steps.
+- **Compensate:** run compensating actions for committed steps if business rules require aborting the whole operation.
+- **Manual review:** pause when compensation is high-risk or state cannot be determined automatically.
 
-Một CLI có thể cung cấp các command vận hành:
+A CLI can expose operational commands:
 
 ```text
 operation-status --operation-id op-7d1a...
@@ -231,64 +231,64 @@ operation-reconcile --operation-id op-7d1a...
 operation-compensate --operation-id op-7d1a... --reason "release cancelled"
 ```
 
-Đây là cú pháp minh họa. Command resume/compensate phải kiểm tra authorization riêng, ghi audit actor/reason và xác nhận operation thuộc tenant mà caller được phép truy cập. Không coi việc biết operation ID là quyền được xem hoặc thay đổi operation.
+This syntax is illustrative. Resume/compensate commands must enforce dedicated authorization checks, audit the actor/reason, and verify the operation belongs to a tenant the caller can access. Never treat knowing an operation ID as permission to view or modify that operation.
 
-## Compensation không phải rollback
+## Compensation is not rollback
 
-Rollback database trả transaction cục bộ về trạng thái trước commit. Compensation là hành động nghiệp vụ mới sau khi một hoặc nhiều bước đã commit. Nó không nhất thiết khôi phục byte-for-byte trạng thái cũ vì các actor khác có thể đã thay đổi dữ liệu trong lúc workflow chạy.
+Database rollback returns a local transaction to its pre-commit state. Compensation is a new business action executed after one or more steps have already committed. It does not necessarily restore byte-for-byte prior state because other actors may have modified data while the workflow ran.
 
-Ví dụ workflow cấp tài nguyên:
+Example resource-provisioning workflow:
 
-| Bước đã thực hiện | Hành động bù có thể có |
+| Executed step | Possible compensating action |
 |---|---|
-| Tạo reservation | Hủy reservation nếu vẫn thuộc operation này |
-| Cấp quyền tạm | Thu hồi đúng grant do operation tạo |
-| Tạo deployment | Roll back deployment về phiên bản trước nếu policy cho phép |
-| Gửi thông báo | Không thể thu hồi email đã gửi; gửi thông báo đính chính nếu nghiệp vụ yêu cầu |
-| Thu tiền | Tạo giao dịch refund theo policy, không xóa lịch sử payment |
+| Create reservation | Cancel reservation if it still belongs to this operation |
+| Grant temporary access | Revoke the exact grant created by this operation |
+| Create deployment | Roll back deployment to the prior version if policy allows |
+| Send notification | Sent emails cannot be unsent; send a correction notice if required |
+| Charge payment | Issue a refund transaction per policy; never delete payment history |
 
-Lưu trước thông tin cần thiết cho compensation: resource ID được tạo, version trước/sau, owner, downstream request ID và hành động bù hợp lệ. Hành động bù phải có idempotency key riêng nhưng liên kết với operation gốc. Nếu compensation chạy lại, không được thu hồi quyền của người khác hoặc refund hai lần.
+Persist the metadata required for compensation up front: created resource IDs, before/after versions, owner, downstream request IDs, and valid compensating actions. Compensating actions must have their own idempotency keys linked to the original operation. If compensation runs again, it must never revoke someone else's permissions or refund twice.
 
-Microsoft mô tả compensating transaction là workflow riêng có thể thất bại; cần lưu tiến độ để resume, làm cho từng bước bù idempotent, giữ correlation/audit và xác định điểm không thể đảo ngược. <Link url="https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction" title="Compensating Transaction pattern"/>.
+Microsoft describes compensating transactions as an independent workflow that can itself fail; progress must be persisted to resume, each compensating step made idempotent, correlation/audit preserved, and points of no return identified. <Link url="https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction" title="Compensating Transaction pattern"/>.
 
-### Xác định điểm không thể đảo ngược
+### Identifying points of no return
 
-Một số hành động không thể bù hoàn toàn, chẳng hạn email đã gửi, dữ liệu đã được tải xuống, thông tin đã công bố hoặc giao dịch pháp lý đã hoàn tất. Đặt các hành động không thể đảo ngược sau các bước validation và precondition quan trọng nhất. Nếu nghiệp vụ cần human approval, hãy dừng ở trạng thái chờ duyệt trước khi qua điểm không thể quay lại.
+Some actions cannot be fully compensated, such as sent emails, downloaded data, published disclosures, or finalized legal transactions. Place irreversible actions after the most critical validation and precondition checks. When human approval is required, pause in an awaiting-approval state before crossing the point of no return.
 
-Không tự động compensate một workflow có hậu quả tài chính/pháp lý lớn khi trạng thái chưa rõ. Chuyển `MANUAL_REVIEW`, hiển thị bằng chứng và yêu cầu người có thẩm quyền quyết định.
+Never auto-compensate a workflow with major financial/legal consequences when state is unclear. Transition to `MANUAL_REVIEW`, present the evidence, and require an authorized decision-maker to act.
 
-## Kiểm soát cạnh tranh và replay trái phép
+## Controlling concurrency and unauthorized replay
 
-Hai process có thể cùng nhận một request ID gần như đồng thời. Bảo vệ ở server bằng unique constraint, transaction hoặc optimistic locking; không dựa vào việc CLI chỉ chạy một instance.
+Two processes can receive the same request ID nearly simultaneously. Defend on the server side with unique constraints, transactions, or optimistic locking; never rely on the CLI running only a single instance.
 
-Với operation đang chạy:
+For an in-flight operation:
 
-- Chỉ một worker được claim bước tại một thời điểm; dùng lease có thời hạn hoặc optimistic version.
-- Worker cũ không được ghi đè kết quả worker mới sau khi lease hết hạn; kiểm tra fencing/version token.
-- Mỗi downstream request có key ổn định riêng hoặc được suy ra bền vững từ operation ID + step ID.
-- Khi cùng key và payload khác, từ chối thay vì dùng request mới để ghi đè operation cũ.
-- Kiểm tra tenant, caller và quyền trên resource ở mọi lệnh status/resume/compensate.
+- Only one worker may claim a step at a time; use a time-bounded lease or optimistic version.
+- Stale workers must not overwrite a newer worker's result after a lease expires; verify fencing/version tokens.
+- Each downstream request has its own stable key or one deterministically derived from operation ID + step ID.
+- On same key with different payload, reject rather than overwriting the old operation with the new request.
+- Check tenant, caller, and resource permissions on every status/resume/compensate command.
 
-Idempotency không thay thế authorization. Một caller đã mất quyền không được phép resume operation chỉ vì key đã tồn tại. Khi workflow chạy lâu, xác định rõ quyền được đánh giá tại thời điểm nhận request, tại từng bước hay cả hai; với hành động nhạy cảm, thường cần kiểm tra lại quyền trước khi thực hiện bước tiếp theo hoặc compensation.
+Idempotency does not replace authorization. A caller whose permissions were revoked must not be allowed to resume an operation just because the key already exists. For long-running workflows, clearly define whether permissions are evaluated at intake, at each step, or both; for sensitive actions, re-check permissions before proceeding to the next step or compensating.
 
-## Audit và bảo vệ dữ liệu vận hành
+## Auditing and protecting operational data
 
-Ghi log có cấu trúc theo operation ID, step ID, attempt number, state transition, duration, downstream status và actor ID. Dữ liệu này giúp điều tra và resume mà không cần ghi toàn bộ request.
+Emit structured logs keyed by operation ID, step ID, attempt number, state transition, duration, downstream status, and actor ID. These fields support investigation and resumption without logging the full request.
 
-Không log:
+Never log:
 
-- Password, API token, private key hoặc Authorization header.
-- Payload chứa dữ liệu cá nhân không cần thiết cho điều tra.
-- Toàn bộ request/response của dịch vụ bên ngoài nếu có secret hoặc dữ liệu nhạy cảm.
-- Nội dung file import/export có thể chứa thông tin khách hàng.
+- Passwords, API tokens, private keys, or Authorization headers.
+- Payloads containing personal data unnecessary for investigation.
+- Full external service requests/responses if they contain secrets or sensitive data.
+- Import/export file contents that may hold customer information.
 
-Idempotency key thường không phải credential, nhưng vẫn nên giới hạn quyền đọc log và tránh dùng key chứa PII. Nếu cần tra cứu, dùng operation ID hoặc key đã chuẩn hóa/ẩn một phần theo chính sách audit.
+Although idempotency keys are not normally credentials, still restrict log read access and avoid keys containing PII. When lookups are needed, use operation IDs or normalized/partially masked keys per audit policy.
 
-Record idempotency và operation ledger cũng cần retention policy. Giữ chúng ít nhất đủ lâu cho cửa sổ retry, thời gian xử lý workflow, compensation và late-arriving request. Xóa key quá sớm có thể làm request cũ được xử lý lại; giữ vô thời hạn có thể tăng chi phí và gây va chạm nếu key được tái sử dụng. Không tái sử dụng key trong cùng phạm vi ngay cả sau khi operation hoàn tất.
+Idempotency records and operation ledgers also need a retention policy. Retain them at least as long as the retry window, workflow duration, compensation window, and late-arriving request window. Purging keys too early risks reprocessing old requests; keeping them indefinitely raises storage costs and risks collisions if keys were reused. Never reuse keys within the same scope even after an operation completes.
 
-## Ví dụ tích hợp với Spring Shell 3.x
+## Example integration with Spring Shell 3.x
 
-Command nhận request ID không bí mật và file cấu hình. Service sở hữu idempotency, transaction và operation ledger; command không tự quyết định một bước đã thành công chỉ dựa trên output.
+The command accepts a non-secret request ID and a config file path. The service owns idempotency, transactions, and the operation ledger; the command never decides on its own whether a step succeeded based solely on output.
 
 ```java
 import java.nio.file.Path;
@@ -318,86 +318,86 @@ class ReleaseCommands {
         OperationReport report = operationService.execute(requestId, request);
 
         return switch (report.status()) {
-            case SUCCEEDED -> "Release hoàn tất: " + report.operationId();
-            case RUNNING, RETRY_WAIT -> "Operation đang xử lý: " + report.operationId();
+            case SUCCEEDED -> "Release completed: " + report.operationId();
+            case RUNNING, RETRY_WAIT -> "Operation in progress: " + report.operationId();
             case PARTIAL, RECONCILIATION_REQUIRED ->
-                    "Operation cần đối soát: " + report.operationId();
-            case MANUAL_REVIEW -> "Operation cần người có thẩm quyền xử lý: "
+                    "Operation requires reconciliation: " + report.operationId();
+            case MANUAL_REVIEW -> "Operation requires authorized manual handling: "
                     + report.operationId();
-            case FAILED -> "Operation thất bại: " + report.operationId();
+            case FAILED -> "Operation failed: " + report.operationId();
         };
     }
 }
 ```
 
-`ReleaseOperationService.execute()` phải xác thực caller, kiểm tra tenant, so sánh fingerprint, claim operation atomically và thực hiện các bước theo ledger. Ví dụ command trên chỉ minh họa adapter; cần bổ sung exit-code mapping để `PARTIAL`, `RECONCILIATION_REQUIRED` và `FAILED` trả status khác 0 theo hợp đồng CLI.
+`ReleaseOperationService.execute()` must authenticate the caller, verify tenant scope, compare fingerprints, atomically claim the operation, and execute steps per the ledger. The command example above illustrates only the adapter; add exit-code mapping so `PARTIAL`, `RECONCILIATION_REQUIRED`, and `FAILED` return non-zero statuses per the CLI contract.
 
-Vì `--config` nhận đường dẫn file, fingerprint phải bao gồm nội dung cấu hình đã chuẩn hóa hoặc checksum của nội dung tại thời điểm nhận request; chỉ băm chuỗi đường dẫn có thể khiến cùng key nhưng file đã đổi nội dung bị xem nhầm là cùng request. Lưu checksum và metadata cần thiết, không lưu secret trong file hoặc fingerprint log.
+Because `--config` accepts a file path, the fingerprint must include the normalized configuration contents or a checksum of those contents at intake time; hashing only the path string could cause the same key with modified file contents to be mistaken for the same request. Store only the checksum and required metadata, never secrets from files or fingerprint logs.
 
-Không đặt password/token trong `ReleaseRequest` rồi log record. Nếu service cần secret để gọi downstream, lấy secret từ secret manager hoặc credential provider và chỉ sử dụng tại bước cần thiết.
+Never put passwords/tokens into `ReleaseRequest` and log the record. If the service needs secrets to call downstream APIs, fetch them from a secret manager or credential provider and use them only at the exact step that needs them.
 
-## Kiểm thử tính lặp lại và phục hồi
+## Testing idempotency and recovery
 
-Test cần mô phỏng cả lỗi trước, trong và sau side effect. Đặc biệt, kiểm tra trường hợp server đã xử lý nhưng client không nhận được response.
+Tests must simulate failures before, during, and after side effects. Specifically, test the case where the server processed the request yet the client lost the response.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Gửi lần đầu với key mới | Tạo một operation và mutation dự kiến |
-| Gửi lại cùng key, cùng payload sau thành công | Trả cùng operation/result về mặt ngữ nghĩa; không tạo side effect mới |
-| Gửi cùng key nhưng payload khác | Conflict/validation error; không chạy mutation |
-| Hai request cùng key đồng thời | Chỉ một execution được claim; không tạo duplicate resource |
-| Timeout sau khi downstream commit | Reconcile hoặc retry cùng downstream key; không tạo bản sao |
-| Process chết sau mỗi bước | Resume từ ledger và không lặp bước đã xác nhận |
-| Checkpoint mất sau side effect | Downstream idempotency/reconciliation xác định kết quả |
-| Retry gặp validation/authorization error | Dừng, không retry vô hạn |
-| Compensation bị timeout | Dùng cùng compensation key và kiểm tra trạng thái trước khi gửi lại |
-| Compensation thất bại nhiều lần | Ghi `MANUAL_REVIEW`, cảnh báo và giữ đầy đủ audit |
-| Caller khác tenant dùng operation ID | Bị từ chối, không lộ status/result |
-| Caller mất quyền trước khi resume | Quyền được kiểm tra lại theo policy; không tiếp tục trái phép |
-| Idempotency record hết TTL | Hành vi với late request tuân theo retention contract; không vô tình xử lý lại operation cũ |
-| Payload/log chứa secret | Secret không xuất hiện trong log, report hoặc operation ledger |
+| First submission with a new key | Creates one operation and the expected mutation |
+| Resubmission with same key and payload after success | Returns the same semantic operation/result; creates no new side effects |
+| Submission with same key but different payload | Conflict/validation error; executes no mutation |
+| Two concurrent requests with the same key | Only one execution is claimed; no duplicate resources created |
+| Timeout after downstream commit | Reconciles or retries with the same downstream key; creates no duplicate |
+| Process crash after each step | Resumes from ledger without repeating confirmed steps |
+| Lost checkpoint after side effect | Downstream idempotency/reconciliation determines true outcome |
+| Retry hits validation/authorization error | Stops without infinite retries |
+| Compensation times out | Reuses the same compensation key and checks state before resending |
+| Compensation fails repeatedly | Records `MANUAL_REVIEW`, alerts, and preserves full audit trail |
+| Cross-tenant caller uses operation ID | Rejected without exposing status/result |
+| Caller loses permission before resume | Permissions re-checked per policy; unauthorized continuation blocked |
+| Idempotency record passes TTL | Late requests obey retention contract without silently re-executing old operations |
+| Payload/logs contain secrets | Secrets never appear in logs, reports, or the operation ledger |
 
-Nên có integration test dùng database thật hoặc containerized database để xác minh unique constraint và transaction race. Unit test mock repository không thể chứng minh hai request đồng thời được chống trùng ở tầng lưu trữ.
+Include integration tests backed by a real or containerized database to verify unique constraints and transaction races. Unit tests with mocked repositories cannot prove storage-layer deduplication under concurrent requests.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Chạy lại command tạo thêm tài nguyên | Mỗi lần retry tạo request ID mới | Giữ cùng key cho cùng ý định |
-| Cùng key nhưng request mới ghi đè dữ liệu cũ | Không lưu/so sánh request fingerprint | Trả conflict khi payload khác |
-| Có idempotency record nhưng mutation không xảy ra | Ghi key và mutation ở hai transaction độc lập | Kết hợp trong transaction hoặc workflow state machine có phục hồi |
-| Mutation đã xảy ra nhưng không có record | Side effect xảy ra trước khi lưu kết quả | Dùng transaction/outbox hoặc downstream idempotency và reconciliation |
-| Hai process cùng xử lý một key | Chỉ SELECT trước khi insert, thiếu unique constraint/lock | Dùng unique constraint và atomic claim |
-| Retry lặp lỗi vĩnh viễn | Không phân loại lỗi hoặc không có retry limit | Chỉ retry lỗi transient, đặt deadline/backoff/jitter |
-| Resume bỏ qua bước đã lỗi | Dựa vào log text thay vì operation ledger | Lưu state machine và status theo từng step |
-| Compensation hoàn tác nhầm thay đổi mới | Ghi đè trạng thái cũ mà không kiểm tra version/owner | Dùng version check, resource ownership và business-specific compensation |
-| Compensation chạy hai lần | Hành động bù không idempotent | Cấp compensation key ổn định và lưu kết quả |
-| Caller khác tenant đọc được operation | Không scope key/operation theo tenant và authorization | Kiểm tra tenant/caller ở mọi command |
-| Log lộ payload hoặc token | Log toàn bộ request/exception | Chỉ log metadata allowlist và result reference |
-| Xóa idempotency key quá sớm | TTL ngắn hơn retry/recovery window | Đặt retention theo vòng đời operation và late request |
+| Rerunning command creates extra resources | Every retry generates a new request ID | Reuse the same key for the same intent |
+| Same key overwrites old data with new request | Did not store/compare request fingerprint | Return conflict when payload differs |
+| Idempotency record exists but mutation did not happen | Saved key and mutation in separate transactions | Combine in one transaction or use a recoverable workflow state machine |
+| Mutation occurred yet no record exists | Side effect ran before persisting result | Use transaction/outbox or downstream idempotency and reconciliation |
+| Two processes handle the same key | Checked with SELECT before insert without unique constraint/lock | Use unique constraints and atomic claims |
+| Retries repeat permanent errors | Did not classify errors or lacked retry caps | Retry only transient errors; set deadlines/backoff/jitter |
+| Resume skips a failed step | Relied on log text instead of an operation ledger | Persist a state machine and per-step statuses |
+| Compensation undoes newer changes by mistake | Overwrote state without checking version/owner | Use version checks, ownership checks, and business-specific compensation |
+| Compensation runs twice | Compensating action is not idempotent | Assign a stable compensation key and persist outcomes |
+| Caller from another tenant reads operation | Keys/operations not scoped by tenant and authorization | Check tenant/caller on every command |
+| Logs leak payloads or tokens | Logged full requests/exceptions | Log only allowlisted metadata and result references |
+| Idempotency keys purged too early | TTL shorter than retry/recovery window | Align retention with operation lifecycle and late requests |
 
-## Quy trình triển khai an toàn
+## Safe implementation workflow
 
-1. Phân loại thao tác: read-only, mutation cục bộ, mutation nhiều dịch vụ hay side effect không thể đảo ngược.
-2. Xác định một request ID cho mỗi ý định; giữ key qua mọi lần retry.
-3. Scope key theo tenant/caller và operation; không dùng key làm authorization token.
-4. Chuẩn hóa request, lưu fingerprint và từ chối cùng key nhưng khác intent.
-5. Dùng unique constraint/transaction/optimistic lock để chống cạnh tranh.
-6. Kết hợp idempotency record với mutation trong cùng transaction khi có thể; dùng outbox cho bước publish.
-7. Lưu operation ledger và trạng thái từng bước trước khi thực hiện workflow dài.
-8. Phân loại transient/permanent/unknown; retry có giới hạn và giữ nguyên key.
-9. Khi partial failure, query trạng thái đích rồi chọn resume, retry, reconcile, compensate hoặc manual review.
-10. Thiết kế compensation idempotent, có audit và kiểm tra version/ownership.
-11. Xác định điểm không thể đảo ngược và đặt chúng sau validation/approval.
-12. Kiểm tra authorization ở mọi lệnh status/resume/compensate; không log secret hoặc payload nhạy cảm.
-13. Đặt retention/TTL đủ cho retry, recovery và late-arriving request.
-14. Kiểm thử duplicate, race, timeout-after-commit, process crash, compensation failure và cross-tenant access.
+1. Classify the operation: read-only, local mutation, multi-service mutation, or irreversible side effect.
+2. Assign one request ID per intent; preserve the key across all retries.
+3. Scope keys by tenant/caller and operation; never use keys as authorization tokens.
+4. Canonicalize requests, store fingerprints, and reject same key with different intent.
+5. Use unique constraints, transactions, or optimistic locks to prevent concurrency races.
+6. Combine idempotency records with mutations in the same transaction when possible; use an outbox for publishing steps.
+7. Persist an operation ledger and per-step statuses before running long workflows.
+8. Classify transient/permanent/unknown errors; bound retries and preserve the key.
+9. On partial failure, query target states then choose resume, retry, reconcile, compensate, or manual review.
+10. Design idempotent, audited compensation with version/ownership checks.
+11. Identify points of no return and place them after validation/approval.
+12. Enforce authorization on every status/resume/compensate command; never log secrets or sensitive payloads.
+13. Configure retention/TTL sufficient for retries, recovery, and late-arriving requests.
+14. Test duplicates, races, timeout-after-commit, process crashes, compensation failures, and cross-tenant access.
 
-Khi một lần cập nhật bị gián đoạn, hệ thống phải có khả năng chứng minh bước nào đã xảy ra, bước nào chưa và bước nào cần quyết định thêm. Idempotency ngăn cùng ý định tạo tác động lặp; operation ledger giúp tiếp tục đúng chỗ; compensation xử lý các tác động đã commit theo quy tắc nghiệp vụ. Kết hợp cả ba với authorization và audit giúp khôi phục trạng thái an toàn mà không biến retry thành một đường vòng để vượt quyền.
+When an update is interrupted, the system must be able to prove which steps happened, which did not, and which need further resolution. Idempotency prevents the same intent from causing duplicate effects; an operation ledger lets workflows resume at the exact right point; compensation resolves committed effects per business rules. Combining all three with authorization and auditing enables safe state recovery without turning retries into a privilege-escalation bypass.
 
-## Tài liệu tham khảo
+## References
 
-- [AWS Builders' Library — Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/): caller-provided request ID, atomicity giữa key và side effect, xử lý cùng key nhưng khác intent, late-arriving request và retention.
-- [AWS Well-Architected — REL04-BP04 Make mutating operations idempotent](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04-bp04.html): lưu idempotency state, transaction/concurrency control, TTL, propagation qua downstream và test duplicate requests.
-- [Microsoft Azure Architecture Center — Compensating Transaction pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction): operation ledger, compensation có thể thất bại, resume, idempotent compensation, audit và điểm không thể đảo ngược.
-- [Microsoft Azure Architecture Center — Saga distributed transactions pattern](https://learn.microsoft.com/azure/architecture/reference-architectures/saga/saga): local transactions, compensable/pivot/retryable transactions và xử lý anomaly trong workflow nhiều dịch vụ.
+- [AWS Builders' Library — Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/): caller-provided request IDs, atomicity between keys and side effects, handling same key with different intent, late-arriving requests, and retention.
+- [AWS Well-Architected — REL04-BP04 Make mutating operations idempotent](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel04-bp04.html): storing idempotency state, transaction/concurrency controls, TTLs, downstream propagation, and testing duplicate requests.
+- [Microsoft Azure Architecture Center — Compensating Transaction pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction): operation ledgers, failable compensation, resumption, idempotent compensation, auditing, and points of no return.
+- [Microsoft Azure Architecture Center — Saga distributed transactions pattern](https://learn.microsoft.com/azure/architecture/reference-architectures/saga/saga): local transactions, compensable/pivot/retryable transactions, and handling anomalies in multi-service workflows.

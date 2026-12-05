@@ -1,66 +1,66 @@
-# Khi nào dùng stream thay cho queue tiêu thụ thông thường
+# When to Use a Stream Instead of a Standard Consuming Queue
 
-Trong hệ thống dùng **RabbitMQ và Spring AMQP**, queue thông thường rất phù hợp để phân phối công việc bất đồng bộ: producer gửi message qua exchange, broker định tuyến tới queue, `@RabbitListener` nhận, xử lý rồi ACK. Nhưng có những bài toán cần giữ **lịch sử sự kiện** sau khi xử lý xong, cho nhiều ứng dụng đọc lại dữ liệu hoặc xây dựng lại bảng tổng hợp sau sự cố. Khi đó, **RabbitMQ Streams** là một lựa chọn đáng cân nhắc.
+In systems built with **RabbitMQ and Spring AMQP**, standard queues work very well for asynchronous work distribution: a producer sends a message through an exchange, the broker routes it to a queue, and a `@RabbitListener` receives, processes, and ACKs it. However, some workloads require keeping **event history** after processing finishes, allowing multiple applications to re-read data, or rebuilding an aggregation table after an incident. In those cases, **RabbitMQ Streams** are worth considering.
 
-Điểm quyết định không đơn thuần là “stream nhanh hơn queue”. **Queue thông thường phục vụ việc giao công việc cần hoàn thành; stream phục vụ việc lưu và đọc lại chuỗi sự kiện theo offset.** Hai mô hình có vòng đời dữ liệu, ACK/checkpoint, cách mở rộng consumer và cách xử lý lỗi khác nhau.
+The deciding point is not simply that “a stream is faster than a queue.” **Standard queues serve the delivery of work that needs to be completed; streams serve storing and re-reading an event sequence by offset.** The two models differ in data lifecycle, ACK/checkpointing, consumer scaling, and error handling.
 
-Bài học thuộc chương **RabbitMQ Streams** của module **SPRING_AMQP**. Ta sẽ phân biệt classic/quorum queue với stream, xác định khi nào cần replay, retention, nhiều nhóm consumer và thứ tự sự kiện; tiếp đó liên hệ `RabbitTemplate`, `@RabbitListener`, exchange, binding và tích hợp stream-native của Spring AMQP.
+This lesson belongs to the **RabbitMQ Streams** chapter of the **SPRING_AMQP** module. We will distinguish classic/quorum queues from streams, identify when replay, retention, multiple consumer groups, and event ordering are needed, and then connect those concepts to `RabbitTemplate`, `@RabbitListener`, exchanges, bindings, and Spring AMQP's stream-native integration.
 
-## 1. Hàng đợi công việc và nhật ký sự kiện
+## 1. Work Queues vs. Event Logs
 
-Giả sử hệ thống thương mại tạo các sự kiện `OrderCreated`, `OrderPaid` và `OrderShipped`.
+Suppose an e-commerce system produces `OrderCreated`, `OrderPaid`, and `OrderShipped` events.
 
-**Với queue tiêu thụ thông thường**, các instance consumer cùng đăng ký trên một queue là các **competing consumers**: mỗi message được giao cho một consumer tại một thời điểm. Khi consumer xử lý thành công và broker ghi nhận ACK, message rời hàng đợi. Nếu consumer mất kết nối trước ACK, broker có thể giao lại message. Để một nhóm nghiệp vụ khác nhận bản sao của cùng sự kiện, thường tạo queue riêng và binding vào exchange.
+**With a standard consuming queue**, consumer instances registered on the same queue act as **competing consumers**: each message is delivered to one consumer at a time. When the consumer finishes processing and the broker records the ACK, the message leaves the queue. If the consumer loses its connection before ACKing, the broker can redeliver the message. To give another business group a copy of the same event, you typically create a separate queue and bind it to the exchange.
 
-**Với stream**, broker lưu message như những bản ghi trong một **append-only log**. Mỗi bản ghi có vị trí gọi là **offset**. Consumer đọc theo offset, theo dõi tiến độ của riêng mình và có thể đọc lại từ một vị trí cũ khi dữ liệu còn trong thời hạn giữ lại (*retention*). Consumer đọc xong **không làm bản ghi biến mất** khỏi stream.
+**With a stream**, the broker stores messages as records in an **append-only log**. Each record has a position called an **offset**. Consumers read by offset, track their own progress, and can re-read from an earlier position as long as the data remains within the retention window (*retention*). Reading a record **does not remove it** from the stream.
 
 ~~~mermaid
 flowchart TB
-    subgraph Q["Queue thông thường"]
+    subgraph Q["Standard Queue"]
         P1["Producer"] --> EX1["Exchange"]
         EX1 --> W["orders.work.q"]
         W --> WA["Worker A"]
         W --> WB["Worker B"]
-        WA --> ACK["ACK: hoàn tất công việc"]
+        WA --> ACK["ACK: work completed"]
         WB --> ACK
     end
     subgraph S["RabbitMQ Stream"]
         P2["Event producer"] --> ST["Stream: offsets 0, 1, 2, 3..."]
         ST --> CA["Projection: offset 100"]
         ST --> CB["Analytics: offset 80"]
-        ST --> CC["Audit: replay lịch sử"]
+        ST --> CC["Audit: history replay"]
     end
 ~~~
 
-Trong phần queue, Worker A và B **chia nhau** công việc. Trong phần stream, Projection, Analytics và Audit có **tiến độ đọc độc lập** trên cùng một nguồn dữ liệu, nên tất cả đều có thể đọc cùng một sự kiện.
+In the queue model, Worker A and B **split** the work between them. In the stream model, Projection, Analytics, and Audit have **independent read progress** over the same data source, so all of them can read the exact same event.
 
-### So sánh bản chất
+### Core Comparison
 
-| Câu hỏi | Classic/quorum queue | RabbitMQ stream |
+| Question | Classic/quorum queue | RabbitMQ stream |
 |---|---|---|
-| Message còn lại sau ACK thành công? | Thông thường **không** | **Có**, đến khi retention dọn dữ liệu |
-| Vị trí đọc | Broker theo dõi delivery chưa ACK | Consumer theo dõi **offset/checkpoint** |
-| Đọc lại message đã xử lý? | Không thể replay từ chính queue sau khi message bị xóa | Có, nếu offset vẫn nằm trong retention |
-| Nhiều instance cùng một queue | Chia delivery giữa các competing consumers | Consumer độc lập có thể cùng đọc một bản ghi |
-| Nhiều ứng dụng cùng nhận sự kiện | Một queue/binding cho mỗi ứng dụng | Nhiều reader cùng một stream, mỗi reader có tiến độ riêng |
-| Cách quản lý dung lượng | ACK, TTL, chiều dài queue và policy phù hợp | Retention theo **thời gian và/hoặc dung lượng** |
-| Retry khi lỗi | ACK/NACK, requeue, DLX và retry queue | Retry tại reader, checkpoint, cách ly record lỗi |
-| Mục tiêu chính | Phân phối tác vụ, command, job | Event log, replay, nhiều reader, dữ liệu liên tục |
-| API Spring AMQP thường dùng | `RabbitTemplate`, `@RabbitListener` | Có tích hợp `spring-rabbit-stream` cho Stream Protocol |
+| Does the message remain after a successful ACK? | Typically **no** | **Yes**, until retention cleans up the data |
+| Read position | Broker tracks unACKed deliveries | Consumer tracks **offset/checkpoint** |
+| Re-reading processed messages? | Cannot replay from the queue itself after deletion | Yes, if the offset is still within retention |
+| Multiple instances on one queue | Split deliveries across competing consumers | Independent consumers can all read the same record |
+| Multiple applications receiving the event | One queue/binding per application | Multiple readers on one stream, each with its own progress |
+| Capacity management | ACK, TTL, queue length, and appropriate policies | Retention by **time and/or size** |
+| Retry on failure | ACK/NACK, requeue, DLX, and retry queues | Reader-side retry, checkpointing, quarantining failed records |
+| Primary goal | Distributing tasks, commands, and jobs | Event log, replay, multiple readers, continuous data |
+| Common Spring AMQP API | `RabbitTemplate`, `@RabbitListener` | `spring-rabbit-stream` integration for the Stream Protocol |
 
-**Quorum queue không phải stream.** Quorum queue là một loại queue có cơ chế replication/đồng thuận, vẫn dùng cách xử lý delivery và ACK của queue thông thường. Stream dùng nhật ký giữ bản ghi để các consumer có thể quay lại đọc.
+**A quorum queue is not a stream.** A quorum queue is a queue type with consensus-based replication that still uses standard queue delivery and ACK semantics. A stream uses a log that retains records so consumers can go back and read them.
 
-## 2. Khi nào nên giữ queue thông thường?
+## 2. When Should You Keep Standard Queues?
 
-Queue vẫn là lựa chọn tốt trong các trường hợp:
+Queues remain a strong choice in the following scenarios:
 
-- **Một job cần một worker thực hiện:** tạo PDF, gửi email, xử lý ảnh hoặc gọi API đối tác.
-- **Competing consumers:** nhiều instance `@RabbitListener` chia tải, sau xử lý thành công không có nhu cầu đọc lại job cũ.
-- **Retry và dead-letter theo từng delivery:** NACK, requeue, DLX, retry queue với TTL và parking-lot queue là các mẫu quen thuộc.
-- **Request/reply:** một yêu cầu cần một kết quả, có correlation ID và reply queue thích hợp.
-- **Backlog ngắn hạn:** cần prefetch, concurrency, ACK và redelivery khi worker chết, nhưng không cần giữ lịch sử đã ACK.
+- **One job needs one worker to execute it:** generating a PDF, sending an email, processing an image, or calling a partner API.
+- **Competing consumers:** multiple `@RabbitListener` instances share load, and after successful processing there is no need to re-read old jobs.
+- **Per-delivery retry and dead-lettering:** NACK, requeue, DLX, TTL-based retry queues, and parking-lot queues are well-established patterns.
+- **Request/reply:** one request expects one result, using correlation IDs and reply queues.
+- **Short-term backlog:** you need prefetch, concurrency, ACKs, and redelivery when a worker dies, without keeping ACKed history.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /orders
@@ -69,12 +69,12 @@ RabbitTemplate -> billing.requests.x -> billing.jobs.q
                                            |
                                  @RabbitListener workers
                                            |
-                              Tạo hóa đơn thành công -> ACK
+                              Invoice created successfully -> ACK
 ~~~
 
-Khi hóa đơn đã được tạo, giữ lại mọi message yêu cầu tạo hóa đơn nhiều ngày thường không có giá trị. Stream có thể tạo thêm chi phí quản lý offset và retention mà không phục vụ mục tiêu này.
+Once the invoice has been created, keeping every invoice-creation request message for days usually adds no value. A stream would introduce unnecessary offset and retention management overhead that does not serve this goal.
 
-Nếu **nhiều ứng dụng** muốn nhận cùng sự kiện nhưng **không cần replay**, một exchange với nhiều queue vẫn đáp ứng:
+If **multiple applications** want to receive the same event but **do not need replay**, an exchange with multiple queues still works well:
 
 ~~~text
 orders.events.x
@@ -83,62 +83,62 @@ orders.events.x
     +-- notification.events.q
 ~~~
 
-Mỗi queue có ACK/retry riêng. Việc có ba loại consumer **không tự động bắt buộc dùng stream**; câu hỏi là dữ liệu cũ có cần được đọc lại sau khi đã xử lý hay không.
+Each queue has its own ACK and retry handling. Having three types of consumers **does not automatically require a stream**; the real question is whether old data needs to be re-read after it has already been processed.
 
-## 3. Dấu hiệu nên chọn RabbitMQ Streams
+## 3. Signs You Should Choose RabbitMQ Streams
 
-### 3.1. Cần replay để xây dựng lại trạng thái
+### 3.1. Needing Replay to Rebuild State
 
-Ví dụ `sales_summary` được cập nhật từ các sự kiện đặt hàng. Khi phát hiện lỗi tính toán, bạn muốn sửa mã và **chạy lại sự kiện trong 30 ngày** để xây dựng bảng mới.
+Suppose `sales_summary` is updated from order events. When a calculation bug is discovered, you want to fix the code and **replay 30 days of events** to build a new table.
 
-Với queue đã ACK, dữ liệu cũ không còn để replay từ chính queue. Với stream có retention phù hợp, một consumer mới có thể bắt đầu từ offset cũ và dựng lại projection mà không cần các producer phát lại toàn bộ lịch sử.
+With a queue where messages are already ACKed, the old data is no longer in the queue to replay. With a stream that has adequate retention, a new consumer can start from an earlier offset and rebuild the projection without requiring producers to re-emit the entire history.
 
 ~~~mermaid
 flowchart LR
     P["Orders service"] --> ST["orders.events.stream"]
-    ST --> LIVE["Projection v1: đọc tiếp"]
-    ST --> NEW["Projection v2: replay từ offset cũ"]
-    ST --> AUD["Audit: truy xuất lịch sử"]
+    ST --> LIVE["Projection v1: continue reading"]
+    ST --> NEW["Projection v2: replay from old offset"]
+    ST --> AUD["Audit: query history"]
 ~~~
 
-**Giới hạn:** replay chỉ có dữ liệu **còn nằm trong stream**. Nếu retention là 7 ngày thì không thể dựng lại 1 năm lịch sử đã bị xóa. Với nhu cầu audit dài hạn, thường cần thêm kho lưu trữ riêng.
+**Limitation:** replay only covers data **still present in the stream**. If retention is 7 days, you cannot rebuild 1 year of history that has already been purged. For long-term audit needs, a separate archive store is usually required.
 
-### 3.2. Nhiều consumer độc lập, tiến độ khác nhau
+### 3.2. Multiple Independent Consumers with Different Progress
 
-Ví dụ: dịch vụ tìm kiếm cập nhật index nhanh; dịch vụ phân tích chạy chậm; dịch vụ phát hiện gian lận cần quét lại dữ liệu từ ngày triển khai mô hình mới. Các nhóm đó không muốn consumer nhanh xóa dữ liệu trước khi consumer chậm có cơ hội đọc. Stream phù hợp khi mỗi nhóm quản lý offset của mình và chấp nhận chính sách retention chung.
+For example: a search service updates its index quickly; an analytics service runs slowly; a fraud detection service needs to re-scan data from the day a new model was deployed. These groups do not want fast consumers to delete data before slow consumers have a chance to read it. A stream fits well when each group manages its own offset and accepts a shared retention policy.
 
-### 3.3. Sự kiện có giá trị vượt quá một lần xử lý
+### 3.3. Events Valuable Beyond a Single Processing Pass
 
-`OrderPaid`, `InventoryAdjusted` hoặc `AccountBalanceChanged` mô tả **sự kiện đã xảy ra**. Chúng có thể phục vụ nhiều ứng dụng hiện tại hoặc ứng dụng mới được triển khai sau này. Ngược lại, `SendEmailNow`, `GenerateReportJob` là **lệnh giao việc**, thường thích hợp hơn với queue.
+`OrderPaid`, `InventoryAdjusted`, or `AccountBalanceChanged` describe **facts that occurred**. They can serve multiple existing applications or new ones deployed later. In contrast, `SendEmailNow` or `GenerateReportJob` are **work commands**, which are usually better suited to queues.
 
-### 3.4. Dữ liệu liên tục, thông lượng lớn
+### 3.4. Continuous, High-Throughput Data
 
-Stream được thiết kế cho thao tác append/read tuần tự, có thể phù hợp với telemetry, clickstream và event pipeline. Nhưng “thông lượng cao” **không đủ để chứng minh stream tốt hơn**: phải benchmark cùng kích thước message, độ bền, replication, số producer/consumer, băng thông, disk I/O, batching và yêu cầu độ trễ.
+Streams are designed for sequential append/read operations and can fit telemetry, clickstreams, and event pipelines well. However, “high throughput” alone **is not enough to prove a stream is better**: you must benchmark with realistic message sizes, durability, replication, producer/consumer counts, network bandwidth, disk I/O, batching, and latency requirements.
 
-## 4. Offset, checkpoint và retention: bộ ba quyết định
+## 4. Offset, Checkpoint, and Retention: The Deciding Trio
 
-### 4.1. Offset là vị trí trong một stream
+### 4.1. An Offset Is a Position Within One Stream
 
-Offset thể hiện vị trí mà broker gán cho một record. Consumer có thể bắt đầu từ đầu dữ liệu còn giữ, một vị trí chỉ định, hoặc cuối log theo cơ chế hỗ trợ của stream client.
+An offset represents the position the broker assigns to a record. A consumer can start from the beginning of retained data, a specific position, or the tail of the log according to the capabilities of the stream client.
 
 ~~~text
 Stream:
     offset:     100   101   102   103   104   105
     event:       A     B     C     D     E     F
 
-Projection: đã xử lý đến offset 103
-Analytics:  đã xử lý đến offset 101
+Projection: processed up to offset 103
+Analytics:  processed up to offset 101
 
-Sau restart:
-    Projection tiếp tục từ 104
-    Analytics tiếp tục từ 102
+After restart:
+    Projection resumes from 104
+    Analytics resumes from 102
 ~~~
 
-Offset **không phải event ID nghiệp vụ** và **không phải sequence toàn cục giữa nhiều stream**. Khi chia dữ liệu ra nhiều partition, mỗi partition có offset riêng. Thứ tự nghiệp vụ theo `orderId` vẫn cần event version được cấp ở nguồn.
+An offset **is not a business event ID** and **is not a global sequence across multiple streams**. When data is split across multiple partitions, each partition has its own offsets. Business ordering by `orderId` still requires an event version assigned at the source.
 
-### 4.2. Checkpoint phải theo sau tác dụng nghiệp vụ
+### 4.2. Checkpointing Must Follow the Business Side Effect
 
-Giả sử consumer cần xử lý record offset 104 và cập nhật database. Nếu nó **lưu checkpoint 104 trước khi database commit**, rồi chết giữa chừng, lần khởi động sau có thể bỏ qua 104 dù chưa ghi nghiệp vụ thành công.
+Suppose a consumer needs to process the record at offset 104 and update a database. If it **saves checkpoint 104 before the database commits** and crashes partway through, the next startup could skip 104 even though the business write never succeeded.
 
 ~~~mermaid
 sequenceDiagram
@@ -147,83 +147,83 @@ sequenceDiagram
     participant DB as Database
     participant O as Offset store
     S->>C: Record offset 104
-    C->>DB: Ghi nghiệp vụ và dấu vết dedup
+    C->>DB: Write business state and dedup marker
     DB-->>C: COMMIT
-    C->>O: Lưu checkpoint 104
-    Note over C,O: Crash trước checkpoint có thể đọc lại 104
+    C->>O: Save checkpoint 104
+    Note over C,O: Crash before checkpoint can re-read 104
 ~~~
 
-Thứ tự thường dùng:
+Common execution order:
 
-1. Đọc record gồm `eventId` và offset.
-2. Trong database transaction, ghi tác dụng nghiệp vụ và dấu vết xử lý thành công theo `eventId`.
-3. Commit database trước.
-4. Sau commit, lưu offset/checkpoint để lần sau tiếp tục.
+1. Read the record containing `eventId` and its offset.
+2. Within a database transaction, write the business effect and a completion marker keyed by `eventId`.
+3. Commit the database transaction first.
+4. After the commit, save the offset/checkpoint so the next run can resume.
 
-Crash sau DB commit nhưng trước checkpoint vẫn gây **đọc lại**. Vì vậy, chỉ kiểm soát offset chưa tạo *exactly-once business effect*. Cần consumer **idempotent** với unique constraint, ví dụ `(consumer_name, event_id)`.
+Crashing after the DB commit but before the checkpoint still causes **re-reading**. Therefore, controlling offsets alone does not guarantee an *exactly-once business effect*. You need an **idempotent** consumer backed by a unique constraint, such as `(consumer_name, event_id)`.
 
-### 4.3. Retention không chờ consumer chậm
+### 4.3. Retention Does Not Wait for Slow Consumers
 
-Stream được giữ theo chính sách như **thời gian**, **dung lượng** hoặc kết hợp. Broker dọn dữ liệu theo **segment**, nên mốc thời gian/dung lượng xóa thực tế có thể không chính xác từng giây hay từng message.
+Streams retain data according to policies such as **time**, **size**, or a combination of both. The broker cleans up data by **segment**, so actual deletion timing or byte boundaries may not be exact to the second or individual message.
 
-**Consumer chậm có thể mất điểm đọc** nếu segment chứa offset cần thiết đã bị dọn, ngay cả khi consumer chưa xử lý xong. Khác với queue thường, retention của stream **độc lập** với tiến độ đọc.
+**A slow consumer can lose its read position** if the segment containing the required offset has already been deleted, even if the consumer has not finished processing it. Unlike a standard queue, stream retention is **independent** of read progress.
 
 ~~~text
-Stream retention: 3 ngày
-Analytics ngừng hoạt động: 5 ngày
+Stream retention: 3 days
+Analytics offline: 5 days
 
-Khi chạy lại, offset đã checkpoint có thể không còn trong stream.
-=> Phải phục hồi bằng snapshot, kho lưu trữ khác,
-   hoặc chính sách bắt đầu lại được quyết định rõ ràng.
+On restart, the checkpointed offset may no longer exist in the stream.
+=> Must recover via snapshot, another storage system,
+   or a clearly defined reset/restart policy.
 ~~~
 
-Đo **consumer lag**, tuổi record sớm nhất còn lưu và tốc độ sinh dữ liệu. Nếu cần replay 30 ngày, đừng chỉ khai báo retention 30 ngày rồi mặc định đủ: dung lượng, chính sách đồng thời, segment và lượng dữ liệu thực tế đều ảnh hưởng đến thời gian giữ khả dụng.
+Measure **consumer lag**, the age of the oldest retained record, and the data ingestion rate. If you need 30 days of replay, do not just configure 30-day retention and assume it is enough: size limits, concurrent policies, segments, and actual data volume all affect how long data stays available.
 
-## 5. Thứ tự và mở rộng consumer
+## 5. Ordering and Consumer Scaling
 
-### 5.1. Thứ tự trong log không tự là thứ tự nghiệp vụ
+### 5.1. Log Order Is Not Automatically Business Order
 
-Broker ghi record vào một stream theo thứ tự log mà consumer có thể đọc qua offset. Nhưng **nhiều producer sử dụng connection/channel khác nhau** có thể gửi event bị xen kẽ: `OrderPaid(v2)` đến trước `OrderCreated(v1)` dù nghiệp vụ tạo v1 trước. Offset là **thứ tự ghi thực tế của stream**, không chứng minh version nghiệp vụ đúng.
+The broker writes records into a stream in a log order that consumers can read via offsets. However, **multiple producers using different connections/channels** can emit events out of order: `OrderPaid(v2)` may arrive before `OrderCreated(v1)` even though v1 was created first in business logic. An offset reflects **actual write order in the stream**, not a guarantee of correct business version order.
 
-Ngay cả khi record được đọc theo offset, ứng dụng dùng executor bất đồng bộ có thể hoàn tất offset 102 trước 101. Nếu thật sự cần thứ tự theo `orderId`, phải dùng key partition nhất quán, version check, xử lý tuần tự trong partition phù hợp và chiến lược phục hồi khi thiếu version.
+Even when records are read strictly by offset, an application using an asynchronous executor might finish offset 102 before 101. If strict ordering by `orderId` is truly required, you must use a consistent partition key, version checks, sequential processing within the appropriate partition, and a recovery strategy for missing versions.
 
-### 5.2. Consumer độc lập không giống nhóm competing consumers
+### 5.2. Independent Consumers Are Not Competing Consumers
 
-Với queue, thêm worker vào một queue chia delivery và tăng parallelism. Với stream, mở thêm consumer **độc lập** có thể khiến mỗi consumer đều đọc toàn bộ record. Nếu muốn nhiều worker **chia nhau** dữ liệu theo khóa, cần mô hình phân vùng và assignment phù hợp.
+With a queue, adding workers to one queue splits deliveries and increases parallelism. With a stream, starting additional **independent** consumers can cause each consumer to read every record. If you want multiple workers to **partition** data by key, you need an appropriate partitioning and assignment model.
 
-**Super streams** là cơ chế RabbitMQ tổ chức luồng dữ liệu thành nhiều stream/partition để scale. Producer route theo key; consumer có thể được gán các partition theo cơ chế phía client/ứng dụng. Khi đó có thể giữ thứ tự *trong một partition* và xử lý song song giữa nhiều partition.
+**Super streams** are RabbitMQ's mechanism for organizing a data flow into multiple streams/partitions to scale. Producers route by key; consumers can be assigned partitions through client/application-side coordination. This preserves ordering *within a partition* while processing across multiple partitions in parallel.
 
 ~~~mermaid
 flowchart TB
-    P["Nhiều producers"] --> HASH["partition theo orderId"]
+    P["Multiple producers"] --> HASH["partition by orderId"]
     HASH --> S0["events.partition.0"]
     HASH --> S1["events.partition.1"]
     HASH --> S2["events.partition.2"]
-    S0 --> C0["Worker phụ trách P0"]
-    S1 --> C1["Worker phụ trách P1"]
-    S2 --> C2["Worker phụ trách P2"]
+    S0 --> C0["Worker owning P0"]
+    S1 --> C1["Worker owning P1"]
+    S2 --> C2["Worker owning P2"]
     C0 --> DB["Projection database"]
     C1 --> DB
     C2 --> DB
 ~~~
 
-Đừng xem `concurrency=8` của một listener AMQP thường là tương đương “8 workers chia stream”. Khi scale cần kiểm tra số partition, khóa định tuyến, cơ chế gán consumer, checkpoint và khả năng một record lỗi chặn partition. Thay đổi số partition cũng có thể làm đổi tuyến của key và ảnh hưởng thứ tự.
+Do not assume `concurrency=8` on a standard AMQP listener is equivalent to “8 workers sharding a stream.” When scaling, verify the partition count, routing key, consumer assignment mechanism, checkpointing, and whether a failing record blocks a partition. Changing the partition count can also alter key routing and affect ordering.
 
-## 6. Spring AMQP: chọn đúng giao thức và API
+## 6. Spring AMQP: Choosing the Right Protocol and API
 
-RabbitMQ có thể cung cấp stream qua **AMQP 0-9-1** ở dạng stream queue; đồng thời có **RabbitMQ Stream Protocol** riêng để khai thác khả năng stream-native. Cùng một tài nguyên stream nhưng API và cách theo dõi offset không giống nhau.
+RabbitMQ can expose a stream over **AMQP 0-9-1** as a stream queue, and also provides the dedicated **RabbitMQ Stream Protocol** to unlock stream-native capabilities. Although it is the same stream resource on the broker, the APIs and offset-tracking behavior differ.
 
-| Phương án | API trong Java/Spring | Phù hợp | Lưu ý |
+| Approach | API in Java/Spring | Best for | Notes |
 |---|---|---|---|
-| Classic/quorum queue | `RabbitTemplate`, `@RabbitListener`, SMLC/DMLC | Job/command, retry, DLQ | ACK/NACK, prefetch, concurrency |
-| Stream queue qua AMQP 0-9-1 | `RabbitTemplate` publish, AMQP consumer với arguments thích hợp | Tích hợp AMQP hiện có, dùng một phần tính năng stream | Chọn vị trí đọc và prefetch theo yêu cầu stream queue |
-| Stream Protocol | RabbitMQ Java Stream client, module `spring-rabbit-stream` | Replay, stream producer/consumer, offset | Environment, `RabbitStreamTemplate`, `StreamListenerContainer`, checkpoint |
+| Classic/quorum queue | `RabbitTemplate`, `@RabbitListener`, SMLC/DMLC | Jobs/commands, retries, DLQ | ACK/NACK, prefetch, concurrency |
+| Stream queue via AMQP 0-9-1 | `RabbitTemplate` publish, AMQP consumer with appropriate arguments | Existing AMQP integration using partial stream features | Choose read offset and prefetch as required by stream queues |
+| Stream Protocol | RabbitMQ Java Stream client, `spring-rabbit-stream` module | Replay, stream producer/consumer, offsets | Environment, `RabbitStreamTemplate`, `StreamListenerContainer`, checkpoints |
 
-**`RabbitTemplate` không tự chuyển sang Stream Protocol** chỉ vì routing key đi đến stream queue. Nó tiếp tục publish bằng AMQP 0-9-1. Tương tự, `@RabbitListener` thông thường không tự có mô hình offset/checkpoint của stream-native client. Khi dùng Stream Protocol, cần thư viện và listener container tương ứng của Spring AMQP.
+**`RabbitTemplate` does not automatically switch to the Stream Protocol** just because a routing key leads to a stream queue. It continues publishing over AMQP 0-9-1. Likewise, a standard `@RabbitListener` does not automatically provide the offset/checkpoint model of the stream-native client. When using the Stream Protocol, you need the corresponding Spring AMQP library and listener container.
 
-### 6.1. Khai báo một stream queue với Spring AMQP
+### 6.1. Declaring a Stream Queue with Spring AMQP
 
-Ví dụ khai báo stream queue, exchange và binding:
+Example declaring a stream queue, exchange, and binding:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -261,30 +261,30 @@ public class AuditStreamTopology {
 }
 ~~~
 
-Publisher AMQP có thể tiếp tục gửi qua exchange:
+An AMQP publisher can continue sending through the exchange:
 
 ~~~java
-// RabbitTemplate dùng AMQP 0-9-1 và có thể route tới stream queue.
+// RabbitTemplate uses AMQP 0-9-1 and can route to a stream queue.
 rabbitTemplate.convertAndSend(
         "audit.events.x",
         "audit.created",
         new AuditCreated(eventId, aggregateId, payload));
 ~~~
 
-Ví dụ giả định ứng dụng đã cấu hình `MessageConverter` cho `AuditCreated`. Broker cần hỗ trợ stream, phân quyền và topology phù hợp. Với Stream Protocol, cổng listener phổ biến là **5552**, tùy cấu hình triển khai.
+This example assumes the application has configured a `MessageConverter` for `AuditCreated`. The broker must have stream support, permissions, and matching topology enabled. For the Stream Protocol, the typical listener port is **5552**, depending on deployment configuration.
 
-**Không đổi một classic queue thành stream tại chỗ bằng cách đổi `x-queue-type` rồi redeclare cùng tên**. Kiểu queue là thuộc tính bất biến; cần lên kế hoạch tạo tài nguyên mới, chuyển producer/consumer và xử lý message đang còn ở queue cũ. Những arguments khác về retention cũng cần quản lý bằng phương thức phù hợp để tránh khai báo queue mâu thuẫn.
+**Do not convert a classic queue into a stream in place by changing `x-queue-type` and redeclaring with the same name.** Queue type is immutable; plan to create a new resource, migrate producers/consumers, and drain remaining messages from the old queue. Retention arguments must also be managed consistently to avoid conflicting queue declarations.
 
-### 6.2. Tích hợp stream-native qua Spring
+### 6.2. Stream-Native Integration via Spring
 
-Với Stream Protocol, module `spring-rabbit-stream` của Spring AMQP cung cấp các thành phần tích hợp trên RabbitMQ Java Stream client:
+For the Stream Protocol, Spring AMQP's `spring-rabbit-stream` module provides integration components built on top of the RabbitMQ Java Stream client:
 
-- `com.rabbitmq.stream.Environment`: kết nối, cấu hình stream client.
-- `RabbitStreamTemplate`: gửi record tới stream.
-- `StreamListenerContainer` và listener adapter/factory tương ứng: nhận record stream.
-- Cơ chế offset của stream client: chọn vị trí đọc, theo dõi checkpoint và khôi phục consumer.
+- `com.rabbitmq.stream.Environment`: connects to the broker and configures the stream client.
+- `RabbitStreamTemplate`: sends records to a stream.
+- `StreamListenerContainer` and the corresponding listener adapter/factory: consume stream records.
+- Stream client offset mechanisms: choose starting read positions, track checkpoints, and recover consumers.
 
-Ví dụ khai báo environment và producer template:
+Example declaring an environment and producer template:
 
 ~~~java
 import com.rabbitmq.stream.Environment;
@@ -309,9 +309,9 @@ public class NativeStreamConfiguration {
 }
 ~~~
 
-Đây là minh họa cấu hình producer, không bao gồm workflow triển khai stream hoặc consumer. Thư viện `spring-rabbit-stream`, RabbitMQ Stream Java client và Spring AMQP cần phiên bản tương thích; production nên cấu hình endpoint/TLS/credentials ngoài mã nguồn. API publish và tracking offset cụ thể phải theo đúng phiên bản thư viện mà ứng dụng đang dùng.
+This illustrates producer configuration and does not include stream deployment workflows or consumers. `spring-rabbit-stream`, the RabbitMQ Stream Java client, and Spring AMQP must be compatible versions; in production, externalize endpoints, TLS, and credentials outside source code. Exact publish and offset-tracking APIs must match the library version your application uses.
 
-Với consumer, nguyên tắc an toàn có thể diễn đạt bằng **pseudocode**:
+For consumers, the safe pattern can be expressed in **pseudocode**:
 
 ~~~text
 consumer = openStreamConsumer(
@@ -327,27 +327,27 @@ onRecord(record, offset):
         inbox.insert(record.eventId)
     commitDbTransaction()
 
-    storeCheckpoint(offset)  // Chỉ sau DB commit.
+    storeCheckpoint(offset)  // Only after DB commit.
 ~~~
 
-Khi triển khai thật, phải xử lý đồng thời việc checkpoint lỗi, event trùng, offset bị retention xóa và nhiều worker cùng xử lý một partition. Consumer mới có thể bắt đầu từ offset đầu còn tồn tại; consumer thường xuyên chạy nên phục hồi từ tiến độ đã lưu.
+In real implementations, you must also handle checkpoint write failures, duplicate events, offsets removed by retention, and multiple workers sharing a partition. A new consumer can start from the first available offset; a regularly running consumer should resume from its saved progress.
 
-## 7. Publisher confirms và at-least-once vẫn cần thiết
+## 7. Publisher Confirms and At-Least-Once Are Still Required
 
-Đối với queue thường, Spring AMQP hỗ trợ publisher confirms và returns để theo dõi publish đã được broker xử lý hay chưa và có được định tuyến đến queue hay không. Producer stream-native cũng có cơ chế **xác nhận publish** riêng. Cả hai đều phải xử lý tình huống kết nối mất khi chưa nhận được kết quả.
+For standard queues, Spring AMQP supports publisher confirms and returns to track whether a publish was processed by the broker and routed to a queue. Stream-native producers also have their own **publish confirmation** mechanism. Both must handle connection drops before a result arrives.
 
 ~~~text
-T1  Producer gửi eventId=e102
-T2  Broker ghi record e102 vào stream ở offset 500
-T3  Broker gửi publish confirmation
-T4  Kết nối đứt trước khi producer nhận confirmation
-T5  Producer retry e102
-T6  Stream có thể chứa thêm một record e102
+T1  Producer sends eventId=e102
+T2  Broker writes record e102 to stream at offset 500
+T3  Broker sends publish confirmation
+T4  Connection drops before producer receives confirmation
+T5  Producer retries e102
+T6  Stream may now contain a second e102 record
 ~~~
 
-**Không nhận được confirm không chứng minh broker chưa ghi record.** RabbitMQ Streams có thể hỗ trợ deduplication phía publisher theo producer name và publishing ID khi sử dụng đúng khả năng/configuration của Stream Protocol, nhưng đó không phải cam kết mọi tác dụng nghiệp vụ downstream đều xảy ra đúng một lần. Giữ `eventId` ổn định xuyên retry và chống trùng ở consumer vẫn rất quan trọng.
+**Not receiving a confirm does not prove the broker failed to write the record.** RabbitMQ Streams can support publisher-side deduplication using a producer name and publishing ID when the Stream Protocol's deduplication capability/configuration is used properly, but that does not guarantee every downstream business effect happens only once. Keeping `eventId` stable across retries and deduplicating on the consumer remain essential.
 
-Đặc biệt, nếu ứng dụng **ghi database rồi phát sự kiện**, dùng **transactional outbox** để giữ ý định gửi một cách bền vững:
+In particular, if an application **writes to a database and then emits an event**, use a **transactional outbox** to persist the intent to publish reliably:
 
 ~~~mermaid
 flowchart LR
@@ -358,88 +358,88 @@ flowchart LR
     REL --> ST["RabbitMQ Stream"]
     ST --> P["Projection consumer"]
     ST --> A["Analytics consumer"]
-    REL -->|"Publish xác nhận"| SENT["Đánh dấu outbox SENT"]
-    REL -->|"Không rõ kết quả"| RETRY["Giữ event, retry"]
+    REL -->|"Publish confirmed"| SENT["Mark outbox SENT"]
+    REL -->|"Unknown outcome"| RETRY["Keep event, retry"]
 ~~~
 
-Outbox bảo đảm dữ liệu nghiệp vụ và **ý định phát event** được commit cùng transaction SQL. Relay publish tới stream rồi đánh dấu đã gửi sau xác nhận. Nếu relay chết sau publish nhưng trước khi cập nhật outbox, record có thể được publish lại. Consumer phải dùng idempotency theo `eventId`.
+The outbox guarantees that business data and the **intent to emit an event** commit in the same SQL transaction. The relay publishes to the stream and marks the row as sent after confirmation. If the relay crashes after publishing but before updating the outbox, the record may be published again. Consumers must enforce idempotency by `eventId`.
 
-Spring `RabbitTemplate` với AMQP 0-9-1 và `RabbitStreamTemplate` với Stream Protocol có API gửi và xác nhận khác nhau. Khi chuyển đổi, hãy viết lại cách theo dõi publisher results dựa trên protocol thực tế; đừng giả định callback của hai API là một.
+Spring `RabbitTemplate` over AMQP 0-9-1 and `RabbitStreamTemplate` over the Stream Protocol have different send and confirmation APIs. When migrating, rewrite how publisher results are tracked based on the actual protocol; do not assume the two APIs share identical callbacks.
 
-## 8. Retry, poison event và checkpoint khác NACK của queue
+## 8. Retries, Poison Events, and Checkpoints Differ from Queue NACKs
 
-Với queue thông thường, mẫu thất bại quen thuộc là:
+With standard queues, the familiar failure flow is:
 
 ~~~text
-@RabbitListener lỗi
+@RabbitListener fails
   -> NACK/reject
-  -> DLX + retry queue có TTL
-  -> quay lại work queue
-  -> quá số lần: parking-lot queue
+  -> DLX + retry queue with TTL
+  -> back to work queue
+  -> max attempts exceeded: parking-lot queue
 ~~~
 
-Với stream, record vẫn còn trên log dù consumer đã đọc. Thay vì “NACK để đẩy message quay về queue”, reader phải quyết định **xử lý lại record, dừng tiến độ hay cách ly rồi tiến checkpoint**.
+With a stream, the record remains in the log even after a consumer reads it. Instead of “NACKing to push the message back onto a queue,” the reader must decide whether to **reprocess the record, halt progress, or quarantine it and advance the checkpoint**.
 
-| Chính sách | Cách làm | Lợi ích | Rủi ro |
+| Policy | How it works | Pros | Risks |
 |---|---|---|---|
-| Dừng tại record lỗi | Không tiến checkpoint, retry có backoff | Bảo toàn thứ tự nghiêm ngặt của partition | Một poison event chặn các record sau |
-| Retry hữu hạn trong reader | Xử lý lại lỗi tạm thời một số lần | Đơn giản khi lỗi nhanh hồi phục | Tăng lag, không giải quyết lỗi vĩnh viễn |
-| Cách ly lỗi rồi checkpoint | Lưu lỗi vào nơi bền vững, chờ xác nhận, sau đó cho tiến độ đi tiếp | Không chặn toàn luồng | Có thể mất thứ tự nghiệp vụ; cần kế hoạch replay |
-| Ghi record lỗi vào DB và có worker riêng | Lưu payload/metadata và trạng thái xử lý để sửa | Audit, truy vết rõ ràng | Thêm hạ tầng, code và công cụ vận hành |
+| Stop on failing record | Do not advance checkpoint; retry with backoff | Preserves strict partition ordering | One poison event blocks subsequent records |
+| Bounded in-reader retries | Retry transient errors a fixed number of times | Simple for errors that recover quickly | Increases lag; does not solve permanent errors |
+| Quarantine then checkpoint | Persist failure durably, wait for confirmation, then advance progress | Does not block the entire stream | May break business ordering; requires replay plan |
+| Persist failed record to DB with separate worker | Store payload/metadata and status for remediation | Clear auditing and traceability | Adds infrastructure, code, and operational tooling |
 
-**Không lưu checkpoint vượt qua một record chưa xử lý hoặc chưa được cách ly bền vững**, trừ khi đây là quyết định nghiệp vụ được ghi nhận rõ. Nếu record offset 100 lỗi nhưng bạn checkpoint đến 120, restart có thể bỏ qua 100–119 mà không có cơ chế tự phục hồi chúng.
+**Do not advance a checkpoint past an unprocessed or unquarantined record**, unless it is an explicitly documented business decision. If offset 100 fails and you checkpoint 120, a restart can skip offsets 100–119 with no automatic recovery.
 
-Ví dụ flow cách ly:
+Example quarantine flow:
 
 ~~~mermaid
 flowchart TB
-    R["Đọc offset 200"] --> OK{"Xử lý thành công?"}
-    OK -->|Có| TX["Commit DB"]
+    R["Read offset 200"] --> OK{"Processed successfully?"}
+    OK -->|Yes| TX["Commit DB"]
     TX --> CP["Checkpoint offset 200"]
-    OK -->|Không| RET{"Còn lượt retry?"}
-    RET -->|Có| DELAY["Backoff rồi xử lý lại offset 200"]
+    OK -->|No| RET{"Retries remaining?"}
+    RET -->|Yes| DELAY["Backoff and retry offset 200"]
     DELAY --> OK
-    RET -->|Hết lượt| PARK["Publish/quy lưu quarantine bền vững"]
-    PARK --> CONF{"Đã xác nhận lưu?"}
-    CONF -->|Có và policy cho phép skip| CP
-    CONF -->|Không| HOLD["Giữ tiến độ, cảnh báo"]
+    RET -->|Exhausted| PARK["Publish/store in durable quarantine"]
+    PARK --> CONF{"Storage confirmed?"}
+    CONF -->|Yes and policy allows skip| CP
+    CONF -->|No| HOLD["Hold progress, alert"]
 ~~~
 
-Với hệ thống phải xử lý chính xác **mọi version của một aggregate**, việc cách ly offset 200 rồi tiếp tục 201 có thể vi phạm thứ tự nghiệp vụ. Cần version guard hoặc cơ chế pause/buffer theo khóa. Nếu dừng quá lâu, retention có thể xóa record trước khi được xử lý; phải có cảnh báo gần ngưỡng hết hạn.
+For systems that must process **every version of an aggregate** in exact order, quarantining offset 200 and continuing with 201 can violate business ordering. You need version guards or per-key pause/buffering mechanisms. If progress halts for too long, retention may purge the record before it is resolved; configure alerts well before expiration thresholds.
 
-**Dead-letter exchange của queue thông thường không tự thay thế cơ chế xử lý record lỗi của stream-native consumer.** Muốn đưa record sang một parking queue, ứng dụng chủ động publish bằng `RabbitTemplate` hoặc API thích hợp, chờ xác nhận rồi mới chuyển checkpoint.
+**A standard queue's dead-letter exchange does not automatically replace error handling for a stream-native consumer.** To send a record to a parking queue, the application must explicitly publish it via `RabbitTemplate` or an appropriate API, wait for confirmation, and only then advance the checkpoint.
 
-## 9. Chi phí và giới hạn vận hành của RabbitMQ Streams
+## 9. Operational Costs and Limits of RabbitMQ Streams
 
-Stream cung cấp replay và nhiều reader, nhưng thêm các chi phí:
+Streams provide replay and multiple readers, at the cost of additional operational overhead:
 
-1. **Dung lượng lưu trữ:** record tồn tại đến khi retention dọn, kể cả sau khi mọi consumer đã xử lý. Dự trù dung lượng dựa trên events/giây × bytes/event × thời gian giữ × mức replication, cộng overhead và dung lượng dự phòng.
-2. **Consumer lag:** một reader chậm có thể mất khả năng replay vì retention. Đo khoảng cách giữa offset mới và checkpoint, cùng tuổi của record cũ nhất còn giữ.
-3. **Checkpoint:** cần tên consumer ổn định, chính sách restart, đặt lại offset có kiểm soát, và khôi phục khi offset đã bị xóa.
-4. **Replication và phục hồi:** cân nhắc khả năng chịu lỗi node, disk I/O, topology và disaster recovery. Stream không tự thay thế backup.
-5. **Scale và thứ tự:** super streams/partitioning tăng parallelism nhưng cần route theo key ổn định, quản lý assignment, ordering và retry.
-6. **Poison event:** một record lỗi có thể chặn cả partition. Cần backoff, quarantine và runbook can thiệp.
-7. **Schema evolution:** replay có thể đưa bản ghi do các phiên bản ứng dụng rất cũ phát ra. Consumer phải có versioning và backward compatibility phù hợp.
-8. **Bảo mật và retention:** lưu lịch sử lâu hơn nghĩa là dữ liệu nhạy cảm tồn tại lâu hơn; phân quyền đọc, che dữ liệu và đặt retention theo chính sách.
+1. **Storage capacity:** records stay on disk until retention purges them, even after all consumers have processed them. Estimate storage using events/sec × bytes/event × retention duration × replication factor, plus overhead and headroom.
+2. **Consumer lag:** a slow reader can lose the ability to replay due to retention. Monitor the gap between the latest offset and each checkpoint, as well as the age of the oldest retained record.
+3. **Checkpointing:** requires stable consumer names, clear restart policies, controlled offset resets, and recovery procedures when an offset has been purged.
+4. **Replication and recovery:** consider node fault tolerance, disk I/O, cluster topology, and disaster recovery. A stream does not replace backups.
+5. **Scaling and ordering:** super streams/partitioning increase parallelism but require stable key routing, assignment management, ordering guarantees, and retry handling.
+6. **Poison events:** one bad record can stall an entire partition. You need backoff, quarantine, and intervention runbooks.
+7. **Schema evolution:** replay can surface records emitted by much older application versions. Consumers must maintain appropriate versioning and backward compatibility.
+8. **Security and retention:** longer history means sensitive data persists longer; enforce read permissions, data masking, and policy-compliant retention.
 
-Stream không phải kho lưu trữ vô hạn. Nếu cần giữ lịch sử nhiều năm hoặc tìm kiếm tùy ý theo thuộc tính, nên cân nhắc thêm data lake/object storage/database truy vấn chuyên dụng thay vì đặt toàn bộ gánh nặng lên stream broker.
+A stream is not an infinite archive. If you need multi-year history or ad-hoc attribute queries, consider adding a data lake, object storage, or dedicated query database rather than placing the entire burden on the stream broker.
 
-## 10. Ma trận quyết định: queue hay stream?
+## 10. Decision Matrix: Queue or Stream?
 
-| Tình huống | Lựa chọn khởi đầu | Lý do |
+| Scenario | Starting choice | Reason |
 |---|---|---|
-| Giao một job tạo PDF cho một worker | **Classic/quorum queue** | Competing consumers, ACK và DLQ tự nhiên |
-| Lệnh gửi email với retry có delay | **Queue thông thường** | Retry/backoff và parking-lot thuận tiện |
-| `OrderPaid` cần replay để dựng projection mới | **Stream** | Có thể đọc lại khi còn trong retention |
-| Nhiều dịch vụ nhận event nhưng không cần replay | **Exchange + nhiều queues** vẫn hợp lý | Fan-out và ACK độc lập mà không cần log chung |
-| Nhiều nhóm phân tích tiến độ độc lập | **Stream** | Mỗi nhóm đọc theo offset riêng |
-| Telemetry liên tục, throughput cao | **Cân nhắc stream, benchmark** | Phù hợp append/read liên tục, cần đo thực tế |
-| Muốn tác dụng DB chỉ xuất hiện một lần | **Cả hai cần idempotency** | Replay/redelivery/duplicate vẫn xảy ra |
-| Cần thứ tự theo `accountId` cùng khả năng mở rộng | **Stream phân vùng hoặc queue shard** | Cả hai phải route theo key và kiểm version |
-| Lịch sử bất biến bắt buộc lưu nhiều năm | **Kho lưu trữ dài hạn chuyên dụng** | Retention stream không tự là lưu trữ pháp lý vô hạn |
-| Có cả event history và tác vụ cần ACK/retry | **Kết hợp queue + stream** | Mỗi loại dữ liệu cần semantics phù hợp |
+| Dispatching a PDF generation job to one worker | **Classic/quorum queue** | Competing consumers, ACKs, and DLQs fit naturally |
+| Email sending command with delayed retries | **Standard queue** | Retry/backoff and parking-lot queues are straightforward |
+| `OrderPaid` needing replay to build a new projection | **Stream** | Can re-read while still within retention |
+| Multiple services receiving events without needing replay | **Exchange + multiple queues** remains reasonable | Independent fan-out and ACKs without a shared log |
+| Multiple analytics groups with independent progress | **Stream** | Each group reads at its own offset |
+| Continuous high-throughput telemetry | **Consider stream, benchmark** | Suits continuous append/read; verify with real measurements |
+| Ensuring a DB side effect happens only once | **Both require idempotency** | Replay, redelivery, and duplicates can still occur |
+| Ordering by `accountId` alongside horizontal scaling | **Partitioned stream or sharded queues** | Both require key-based routing and version checks |
+| Immutable history legally required for years | **Dedicated long-term storage** | Stream retention is not an infinite compliance archive |
+| Both event history and tasks needing ACK/retry | **Combine queues + streams** | Each workload gets appropriate semantics |
 
-### Có thể kết hợp queue và stream
+### Combining Queues and Streams
 
 ~~~mermaid
 flowchart LR
@@ -454,75 +454,75 @@ flowchart LR
     Q --> WORK["Email workers + ACK / DLQ"]
 ~~~
 
-Lịch sử event nằm trên stream, còn command gửi email đi qua queue. Thành phần chuyển event thành job cần giữ `eventId`/idempotency key nhất quán; nếu nó replay một record cũ mà tạo lại job mới vô điều kiện, người dùng có thể nhận nhiều email.
+Event history lives in the stream, while email-sending commands flow through a queue. The component translating events into jobs must preserve a consistent `eventId`/idempotency key; if it replays an old record and unconditionally creates a new job, users could receive duplicate emails.
 
-## 11. Thực hành kiểm chứng khác biệt
+## 11. Hands-On Verification of Differences
 
-Dùng RabbitMQ thật ở môi trường tích hợp, một queue thường và một stream queue. Ghi `eventId`, offset, thời gian nhận và kết quả xử lý vào log.
+Use a real RabbitMQ instance in an integration environment with one standard queue and one stream queue. Log `eventId`, offset, receive timestamp, and processing outcome.
 
-### Thí nghiệm A: ACK và replay
+### Experiment A: ACK and Replay
 
-1. Publish `e1`, `e2`, `e3` vào queue thường và stream.
-2. Consumer queue nhận ba message, xử lý và ACK. Xác minh message đã hoàn tất rời queue.
-3. Consumer stream đọc ba record và lưu checkpoint.
-4. Khởi động consumer stream **mới** từ offset đầu còn tồn tại. Xác minh vẫn đọc được ba record nếu retention chưa xóa.
+1. Publish `e1`, `e2`, and `e3` to both the standard queue and the stream.
+2. Have the queue consumer receive, process, and ACK all three messages. Verify that completed messages leave the queue.
+3. Have the stream consumer read all three records and save its checkpoint.
+4. Start a **new** stream consumer from the earliest available offset. Verify it can still read all three records as long as retention has not purged them.
 
-### Thí nghiệm B: Hai reader độc lập
+### Experiment B: Two Independent Readers
 
-1. Tạo hai stream consumer với danh tính/progress riêng.
-2. Cho A đọc nhanh; B đọc chậm hoặc tạm dừng.
-3. Quan sát A tiến xa hơn B mà B vẫn đọc được record cũ trong retention.
-4. Trong môi trường thử nghiệm, giảm retention và kiểm tra hành vi khi offset của B không còn.
+1. Create two stream consumers with distinct identities/progress.
+2. Let A read fast; keep B slow or paused.
+3. Observe A advancing far ahead of B while B can still read older records within retention.
+4. In a test environment, lower retention and observe what happens when B's offset is no longer available.
 
-### Thí nghiệm C: Crash trước checkpoint
+### Experiment C: Crash Before Checkpoint
 
-1. Reader lấy record `e101` và commit nghiệp vụ vào DB.
-2. Dừng reader **trước khi ghi checkpoint**.
-3. Restart; record có thể được đọc lại.
-4. Kiểm tra unique key `(consumer_name, event_id)` ngăn ghi nghiệp vụ lần hai.
+1. Have the reader pull record `e101` and commit the business write to the DB.
+2. Stop the reader **before writing the checkpoint**.
+3. Restart it; the record may be delivered again.
+4. Verify that a unique key `(consumer_name, event_id)` prevents applying the business effect a second time.
 
-### Thí nghiệm D: Poison event và thứ tự
+### Experiment D: Poison Event and Ordering
 
-1. Publish version 1, 2, 3 cho cùng `orderId`.
-2. Làm version 2 thất bại liên tục, quan sát reader dừng/retry/cách ly theo policy.
-3. Xác minh version 3 không được áp dụng trái quy tắc thứ tự.
-4. Khôi phục version 2, kiểm tra checkpoint và tiến độ đọc tiếp.
+1. Publish versions 1, 2, and 3 for the same `orderId`.
+2. Make version 2 fail continuously and observe the reader halting, retrying, or quarantining per policy.
+3. Verify version 3 is not applied in violation of ordering rules.
+4. Recover version 2 and check the checkpoint and subsequent read progress.
 
-| Điều cần đo | Queue thông thường | Stream |
+| What to measure | Standard queue | Stream |
 |---|---|---|
-| Backlog | `ready`, `unacked` và DLQ | Offset lag, checkpoint và segments còn giữ |
-| Tiến độ | ACK/redelivery | Offset/checkpoint theo consumer |
-| Độ trễ | Publish tới consumer ACK | Append tới xử lý và checkpoint |
-| Lỗi | NACK/requeue, DLX/parking | Retry của reader, checkpoint bị chặn, quarantine |
-| Trùng lặp | Redelivery khi chưa ACK | Replay hoặc publish trùng |
-| Dung lượng | Độ sâu queue và message chờ | Retention, disk usage, replication |
+| Backlog | `ready`, `unacked`, and DLQ | Offset lag, checkpoint, and retained segments |
+| Progress | ACK/redelivery | Per-consumer offset/checkpoint |
+| Latency | Publish to consumer ACK | Append to processing and checkpoint |
+| Errors | NACK/requeue, DLX/parking | Reader retries, blocked checkpoint, quarantine |
+| Duplicates | Redelivery when unACKed | Replay or duplicate publishes |
+| Capacity | Queue depth and queued messages | Retention, disk usage, replication |
 
-## 12. Hiểu lầm cần tránh
+## 12. Common Misconceptions to Avoid
 
-| Nhận định sai | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| “Stream là queue nhưng nhanh hơn” | Stream có mô hình retention, log và offset khác queue |
-| “Consumer đọc xong stream sẽ xóa record” | Record tồn tại đến khi retention dọn |
-| “Stream đảm bảo exactly-once” | Publish/consume có thể trùng; cần idempotency |
-| “Stream thì không cần quarantine” | Poison event vẫn phải xử lý có kiểm soát |
-| “Thêm nhiều reader là tự chia việc” | Reader độc lập có thể cùng đọc mọi record; cần phân vùng/assignment |
-| “Retention giữ record cho mọi consumer chậm” | Retention có thể dọn record chưa được consumer đọc |
-| “Offset là sequence nghiệp vụ toàn cục” | Offset theo stream/partition, không thay version của aggregate |
-| “`RabbitTemplate` tự dùng stream protocol” | `RabbitTemplate` vẫn dùng AMQP 0-9-1; stream-native có API riêng |
-| “Queue thường không hỗ trợ fan-out” | Exchange có thể route tới nhiều queue |
-| “Stream thay thế đầy đủ event store/database” | Stream không tự có mọi kiểu truy vấn, retention dài hạn và transaction nghiệp vụ |
+| “A stream is just a faster queue” | Streams have a different retention, log, and offset model than queues |
+| “Reading from a stream deletes the record” | Records remain until retention cleans them up |
+| “Streams guarantee exactly-once” | Publishes/consumes can duplicate; idempotency is still required |
+| “Streams don't need quarantine” | Poison events still require controlled handling |
+| “Adding more readers automatically splits work” | Independent readers can each read every record; partitioning/assignment is needed |
+| “Retention waits for every slow consumer” | Retention can purge records not yet read by a consumer |
+| “An offset is a global business sequence” | Offsets are per stream/partition and do not replace aggregate versions |
+| “`RabbitTemplate` automatically uses the Stream Protocol” | `RabbitTemplate` still uses AMQP 0-9-1; stream-native has its own API |
+| “Standard queues don't support fan-out” | An exchange can route to multiple queues |
+| “A stream fully replaces an event store/database” | Streams lack general-purpose querying, indefinite retention, and business transactions |
 
-## 13. Checklist trước khi chuyển từ queue sang stream
+## 13. Checklist Before Moving from Queues to Streams
 
-1. **Có thực sự cần replay?** Cần đọc lại trong bao lâu và ai sẽ đọc?
-2. **Message là command hay sự kiện đã xảy ra?** Job một lần thường phù hợp hơn với queue.
-3. **Có mấy nhóm reader độc lập?** Mỗi nhóm có checkpoint và chính sách phục hồi riêng?
-4. **Thứ tự cần đến mức nào?** Theo toàn log, theo `orderId` hay không quan trọng?
-5. **Xử lý lỗi và tiến checkpoint ra sao?** Retry hữu hạn, dừng partition hay quarantine?
-6. **Có chấp nhận xử lý trùng?** Thiết kế event ID, publisher confirms và inbox idempotency.
-7. **Đã tính retention/dung lượng?** Đo lượng record, lag và độ tuổi dữ liệu còn giữ.
-8. **API nào phù hợp?** AMQP 0-9-1 ở mức giới hạn hay `spring-rabbit-stream` với Stream Protocol?
-9. **Có cần lưu trữ lâu hơn retention?** Bổ sung archive/snapshot hoặc data warehouse khi cần.
-10. **Đã benchmark đúng workload?** So thông lượng, latency, replication, disk và mức độ phức tạp vận hành.
+1. **Do you truly need replay?** How far back must you re-read, and who will read it?
+2. **Is the message a command or a past event?** One-off jobs usually fit queues better.
+3. **How many independent reader groups exist?** Does each group need its own checkpoint and recovery policy?
+4. **How strict is ordering?** Global across the log, per `orderId`, or unimportant?
+5. **How are errors and checkpoints handled?** Bounded retries, partition pause, or quarantine?
+6. **Can you tolerate duplicates?** Design event IDs, publisher confirms, and inbox idempotency.
+7. **Have you sized retention and storage?** Measure record volume, lag, and retained data age.
+8. **Which API fits?** Limited AMQP 0-9-1 usage or `spring-rabbit-stream` with the Stream Protocol?
+9. **Do you need storage beyond retention?** Add archives, snapshots, or a data warehouse if needed.
+10. **Have you benchmarked the actual workload?** Compare throughput, latency, replication, disk usage, and operational complexity.
 
-**Kết luận:** Chọn **queue thông thường** khi mục tiêu là giao một tác vụ cho worker, ACK sau khi hoàn tất và bỏ message khỏi hàng đợi. Chọn **RabbitMQ Streams** khi bản ghi sự kiện có giá trị lâu hơn một lần xử lý và cần **retention, replay, offset và nhiều reader độc lập**. Dù chọn mô hình nào, vẫn phải thiết kế routing, xác nhận publish, xử lý lỗi và idempotency. Với Spring AMQP, hãy chọn đúng API AMQP hoặc stream-native và coi **checkpoint + retention** là một phần của hợp đồng dữ liệu, không chỉ là thông số cấu hình.
+**Conclusion:** Choose **standard queues** when the goal is dispatching a task to a worker, ACKing upon completion, and removing the message from the queue. Choose **RabbitMQ Streams** when event records have value beyond a single processing pass and require **retention, replay, offsets, and multiple independent readers**. Whichever model you choose, you still must design routing, publish confirmations, error handling, and idempotency. With Spring AMQP, pick the right AMQP or stream-native API and treat **checkpoint + retention** as part of your data contract, not merely configuration parameters.

@@ -1,29 +1,29 @@
-# Tham số vị trí, tham số có tên và @Param trong Spring Data Couchbase
+# Positional Parameters, Named Parameters, and @Param in Spring Data Couchbase
 
-> **Mục tiêu:** Viết truy vấn SQL++ bằng `@Query` với tham số vị trí `$1`, `$2` hoặc tham số có tên `$category`, `$maxPrice`; dùng đúng annotation `@Param`; truyền các kiểu chuỗi, số, Boolean, danh sách và giá trị tùy chọn; phân biệt **binding giá trị** với **SpEL** và nhận diện các sai sót có thể gây lỗi truy vấn hoặc SQL++ injection.
+> **Goal:** Write SQL++ queries with `@Query` using positional parameters `$1`, `$2` or named parameters `$category`, `$maxPrice`; use the `@Param` annotation properly; pass string, numeric, Boolean, list, and optional values; distinguish **value binding** from **SpEL**; and recognize mistakes that can cause query errors or SQL++ injection.
 
-Trong module **SPRING_DATA_COUCHBASE**, Spring Data ánh xạ entity Java vào JSON document của Couchbase. Repository, `CouchbaseTemplate` và API reactive đều có thể làm việc với dữ liệu theo bucket, scope và collection. Với thao tác đọc document theo khóa đã biết, Key/Value API thường phù hợp; với yêu cầu tìm theo thuộc tính JSON, Spring Data dùng **SQL++** qua Query Service. SQL++ trước đây thường được gọi là **N1QL**, nên một số tên API Spring Data vẫn mang chữ `n1ql`.
+In the **SPRING_DATA_COUCHBASE** module, Spring Data maps Java entities to Couchbase JSON documents. Repositories, `CouchbaseTemplate`, and reactive APIs can all operate on data across buckets, scopes, and collections. For reading a document by known key, the Key/Value API is usually suitable; for searching by JSON attributes, Spring Data uses **SQL++** via the Query Service. SQL++ was formerly commonly called **N1QL**, so some Spring Data API names still contain `n1ql`.
 
-Khi khai báo truy vấn trên Repository bằng `@Query`, điều kiện nghiệp vụ thường thay đổi theo từng lần gọi. Ví dụ khách hàng chọn danh mục `keyboard`, mức giá tối đa 2 triệu, trạng thái còn bán. Những giá trị này không nên được ghép trực tiếp vào câu SQL++. **Tham số ràng buộc** (*query parameters*) giữ nguyên cấu trúc truy vấn và truyền giá trị vào đúng vị trí.
+When declaring queries on a Repository with `@Query`, business criteria often vary per invocation. For example, a customer picks category `keyboard`, max price 2 million, active status. These values should never be concatenated directly into the SQL++ statement. **Bound query parameters** preserve query structure and pass values into the exact target positions.
 
-| Cơ chế | Ví dụ SQL++ trong `@Query` | Giá trị Java lấy từ đâu? |
+| Mechanism | SQL++ Example in `@Query` | Where Does the Java Value Come From? |
 | --- | --- | --- |
-| **Tham số vị trí** | `category = $1 AND price <= $2` | Tham số Java thứ nhất, thứ hai |
-| **Tham số có tên** | `category = $category AND price <= $maxPrice` | Tham số Java khai báo `@Param("category")`, `@Param("maxPrice")` |
-| **Biểu thức SpEL** | `#{#n1ql.selectEntity}` | Spring Data phân giải metadata của entity để sinh cú pháp truy vấn |
+| **Positional parameters** | `category = $1 AND price <= $2` | First and second Java method parameters |
+| **Named parameters** | `category = $category AND price <= $maxPrice` | Java parameters annotated with `@Param("category")`, `@Param("maxPrice")` |
+| **SpEL expression** | `#{#n1ql.selectEntity}` | Spring Data resolves entity metadata to generate query syntax |
 
-**Quy tắc cốt lõi:** `$1` và `$category` là placeholder **giá trị** gửi tới Query Service. `#{#n1ql.selectEntity}` là biểu thức **Spring Data thay thế bằng một đoạn SQL++ trước khi thực thi**. Hai lớp cú pháp có nhiệm vụ khác nhau.
+**Core rule:** `$1` and `$category` are **value** placeholders sent to the Query Service. `#{#n1ql.selectEntity}` is an expression **Spring Data replaces with a SQL++ fragment prior to execution**. These two syntax layers serve different roles.
 
-## 1. Bối cảnh dữ liệu và entity dùng trong bài
+## 1. Data Context and Entity Used in This Lesson
 
-Giả sử ứng dụng quản lý sản phẩm có bucket `catalog`, scope `commerce`, collection `products`. Dữ liệu minh họa:
+Suppose a product management app has bucket `catalog`, scope `commerce`, and collection `products`. Illustrative data:
 
 **Document ID `product::KB-100`**
 
 ```json
 {
   "sku": "KB-100",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "category": "keyboard",
   "price": 1500000,
   "active": true,
@@ -37,7 +37,7 @@ Giả sử ứng dụng quản lý sản phẩm có bucket `catalog`, scope `com
 ```json
 {
   "sku": "KB-200",
-  "name": "Bàn phím không dây",
+  "name": "Wireless Keyboard",
   "category": "keyboard",
   "price": 1900000,
   "active": true,
@@ -51,7 +51,7 @@ Giả sử ứng dụng quản lý sản phẩm có bucket `catalog`, scope `com
 ```json
 {
   "sku": "MS-100",
-  "name": "Chuột văn phòng",
+  "name": "Office Mouse",
   "category": "mouse",
   "price": 450000,
   "active": false,
@@ -65,7 +65,7 @@ Giả sử ứng dụng quản lý sản phẩm có bucket `catalog`, scope `com
 ```json
 {
   "sku": "HS-100",
-  "name": "Tai nghe",
+  "name": "Headset",
   "category": "headset",
   "price": 800000,
   "active": true,
@@ -74,9 +74,9 @@ Giả sử ứng dụng quản lý sản phẩm có bucket `catalog`, scope `com
 }
 ```
 
-Lưu ý: các JSON trên chỉ mô tả thuộc tính nghiệp vụ; document do Spring Data ghi còn có thể chứa trường phân biệt kiểu như `_class`. Nếu tự chèn JSON bằng Query Workbench mà không có discriminator tương thích, `#{#n1ql.filter}` của Spring Data có thể không nhận diện những document này. Để kiểm thử Repository, nên lưu document bằng cùng cơ chế mapping đang sử dụng.
+Note: the JSON documents above only describe business properties; documents written by Spring Data may also contain a type discriminator field such as `_class`. If you manually insert JSON via Query Workbench without a compatible discriminator, Spring Data's `#{#n1ql.filter}` may not recognize those documents. To test Repositories, save documents via the same mapping mechanism in use.
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 import java.util.List;
@@ -106,15 +106,15 @@ public class Product {
         public Specs() {}
     }
 
-    // Bổ sung getter/setter hoặc constructor theo quy ước dự án.
+    // Add getters/setters or constructors per project convention.
 }
 ```
 
-`@Id` ánh xạ document ID, khác với một trường JSON `id` bắt buộc nằm trong body. `@Scope`/`@Collection` xác định collection của entity; bucket `catalog` phải được cấu hình trong ứng dụng. Ví dụ dùng kiểu số nguyên `Long` cho giá tính bằng đồng; với tiền tệ có phần thập phân, hãy lựa chọn kiểu và quy tắc làm tròn nhất quán.
+`@Id` maps the document ID, which differs from a mandatory `id` JSON field inside the body. `@Scope`/`@Collection` specify the entity's collection; bucket `catalog` must be configured in the application. Examples use integer `Long` for prices in Vietnamese Dong; for currencies with fractional units, pick consistent numeric types and rounding rules.
 
-## 2. Tham số vị trí: `$1`, `$2`, `$3`
+## 2. Positional Parameters: `$1`, `$2`, `$3`
 
-Ví dụ Repository đơn giản:
+Simple Repository example:
 
 ```java
 import java.util.List;
@@ -132,18 +132,18 @@ public interface ProductRepository
 }
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 List<Product> result =
     repository.findByCategoryBelowPrice("keyboard", 1600000);
 ```
 
-Ở đây `$1` nhận chuỗi `"keyboard"` và `$2` nhận số `1600000`. Kết quả nghiệp vụ trên dữ liệu mẫu chỉ có `KB-100`; `KB-200` vượt giá tối đa.
+Here `$1` receives string `"keyboard"` and `$2` receives number `1600000`. The business result on the sample data is only `KB-100`; `KB-200` exceeds the max price.
 
-**Đếm vị trí từ 1**: `$1` là tham số đầu tiên, `$2` là tham số thứ hai. Đây là placeholder của SQL++ dùng với `@Query` trong Spring Data Couchbase, không phải chỉ số Java bắt đầu từ 0. Đừng tự đổi thành `$0` theo thói quen của một số API khác.
+**1-based indexing**: `$1` is the first parameter, `$2` is the second. This is the SQL++ placeholder used with `@Query` in Spring Data Couchbase, not 0-based Java indexing. Do not change it to `$0` out of habit from other APIs.
 
-Thêm điều kiện thứ ba:
+Adding a third condition:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -155,17 +155,17 @@ List<Product> findByThreeCriteria(
 );
 ```
 
-| Vị trí Java | Tham số | Giá trị từ lời gọi | Placeholder SQL++ |
+| Java Position | Parameter | Value from Call | SQL++ Placeholder |
 | --- | --- | --- | --- |
 | 1 | `category` | `"keyboard"` | `$1` |
 | 2 | `maxPrice` | `2000000` | `$2` |
 | 3 | `enabled` | `true` | `$3` |
 
-`@Query` trên là ví dụ **khai báo phương thức bên trong Repository**, không phải một method Java đứng độc lập ngoài interface.
+The `@Query` snippet above is an example of **declaring a method inside a Repository**, not a standalone Java method outside an interface.
 
-### Ưu và nhược điểm của tham số vị trí
+### Pros and Cons of Positional Parameters
 
-Với một hoặc hai giá trị, `$1`/`$2` ngắn và dễ hiểu. Khi tăng lên năm, sáu điều kiện, mã trở nên khó đọc. Ví dụ:
+With one or two values, `$1`/`$2` are concise and clear. When growing to five or six conditions, code becomes harder to read. Example:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -176,11 +176,11 @@ List<Product> findFiltered(
 );
 ```
 
-Nếu người bảo trì đổi thứ tự `minPrice` và `maxPrice` ở chữ ký Java mà quên cập nhật `$3`/`$4` trong SQL++, câu truy vấn vẫn có thể chạy nhưng lọc sai. Với nhiều tham số cùng kiểu, rủi ro này càng lớn; đó là lúc tham số **có tên** trở nên hữu ích.
+If a maintainer swaps `minPrice` and `maxPrice` in the Java signature and forgets to update `$3`/`$4` in SQL++, the query may still execute but filter incorrectly. With multiple parameters of the same type, this risk grows; that is where **named** parameters become useful.
 
-## 3. Tham số có tên và annotation `@Param`
+## 3. Named Parameters and the `@Param` Annotation
 
-Khi dùng tham số có tên, placeholder SQL++ mang tên mô tả nghiệp vụ như `$category`, `$minPrice` hoặc `$enabled`. Trong Spring Data Repository, khai báo **`org.springframework.data.repository.query.Param`** để chỉ rõ tham số Java tương ứng:
+When using named parameters, SQL++ placeholders carry business-meaningful names such as `$category`, `$minPrice`, or `$enabled`. In Spring Data Repositories, declare **`org.springframework.data.repository.query.Param`** to identify the matching Java parameter:
 
 ```java
 import java.util.List;
@@ -199,9 +199,9 @@ List<Product> findByNamedFilters(
 );
 ```
 
-Đoạn mã trên là **một phương thức đặt bên trong `ProductRepository`**. Các tên biến Java (`fromPrice`, `toPrice`, `active`) không phải trùng với chuỗi trong `@Param`, vì `@Param` xác định tên mà Spring Data dùng để binding.
+The snippet above is **a method placed inside `ProductRepository`**. Java variable names (`fromPrice`, `toPrice`, `active`) do not need to match the string inside `@Param`, because `@Param` defines the name Spring Data uses for binding.
 
-Ví dụ lời gọi:
+Invocation example:
 
 ```java
 List<Product> products = repository.findByNamedFilters(
@@ -209,22 +209,22 @@ List<Product> products = repository.findByNamedFilters(
 );
 ```
 
-Kết quả gồm `KB-100` và `KB-200`. Điều kiện `BETWEEN ... AND ...` bao gồm hai đầu mút.
+The result includes `KB-100` and `KB-200`. The `BETWEEN ... AND ...` condition is inclusive of both endpoints.
 
-### Hiểu chính xác mối liên hệ giữa ba tên
+### Understanding the Exact Relationship Among the Names
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Tên trường JSON | `price` | Được Couchbase Query Service đọc từ document |
-| Tên placeholder SQL++ | `$minPrice` | Giá trị sẽ được ràng buộc vào vị trí điều kiện |
-| Tên trong `@Param` | `@Param("minPrice")` | Spring Data kết nối tham số Java với placeholder |
-| Tên biến Java | `fromPrice` | Tên do lập trình viên đặt trong chữ ký phương thức |
+| JSON field name | `price` | Read by Couchbase Query Service from the document |
+| SQL++ placeholder name | `$minPrice` | Value to be bound into the condition position |
+| Name in `@Param` | `@Param("minPrice")` | Spring Data links the Java parameter to the placeholder |
+| Java variable name | `fromPrice` | Name chosen by the developer in the method signature |
 
-Điểm cần giữ nhất quán là **`$minPrice` ↔ `@Param("minPrice")`**. Nếu sửa `@Param("minPrice")` thành `@Param("minimum")` thì phải sửa placeholder thành `$minimum`, nếu không binding sẽ thất bại.
+What must stay consistent is **`$minPrice` ↔ `@Param("minPrice")`**. If you change `@Param("minPrice")` to `@Param("minimum")`, you must change the placeholder to `$minimum`, otherwise binding fails.
 
-### Nhiều tham số cùng kiểu: lợi ích về khả năng bảo trì
+### Multiple Parameters of the Same Type: Maintainability Benefit
 
-Nếu phương thức dùng:
+If a method uses:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -235,23 +235,23 @@ List<Product> findBetweenPrices(
 );
 ```
 
-thì dù chữ ký Java đặt `upperBound` trước `lowerBound`, placeholder `$from` vẫn lấy giá trị của tham số gắn `@Param("from")`. Cách đặt tên giúp ý định dễ hiểu, nhưng **không làm mất trách nhiệm truyền các đối số đúng thứ tự khi gọi phương thức Java**. Với nhiều tham số liên quan, có thể cân nhắc một đối tượng điều kiện ở tầng service để giảm nhầm lẫn.
+then even though the Java signature places `upperBound` before `lowerBound`, placeholder `$from` still takes the value of the parameter annotated with `@Param("from")`. Naming makes intent clearer, though it **does not remove the caller's responsibility to pass arguments in the right order when invoking the Java method**. With many related parameters, consider a criteria object in the service layer to avoid confusion.
 
-### Có bắt buộc phải dùng `@Param` không?
+### Is `@Param` Mandatory?
 
-Một số cơ chế Spring Data có thể khám phá tên tham số Java khi project biên dịch với thông tin tên tham số, ví dụ flag `-parameters`, nhưng khả năng hoạt động phụ thuộc cách framework phân giải tham số và cấu hình build. Với truy vấn `@Query` dùng placeholder có tên, **khai báo `@Param` tường minh là lựa chọn dễ đọc và ít phụ thuộc build hơn**.
+Some Spring Data mechanisms can discover Java parameter names when a project is compiled with parameter name metadata, such as the `-parameters` flag, though reliability depends on how the framework resolves parameters and build configuration. For `@Query` queries with named placeholders, **explicitly declaring `@Param` is more readable and less build-dependent**.
 
-Import đúng:
+Correct import:
 
 ```java
 import org.springframework.data.repository.query.Param;
 ```
 
-Không dùng annotation của thư viện persistence khác chỉ vì chúng cũng có tên `@Param`. Tương tự, `@Query` trong bài thuộc package `org.springframework.data.couchbase.repository.Query`; `@Query` của JPA hoặc thư viện khác không tương đương.
+Do not import annotations from other persistence libraries just because they are also named `@Param`. Likewise, `@Query` here belongs to `org.springframework.data.couchbase.repository.Query`; `@Query` from JPA or other libraries is not equivalent.
 
-### Có thể lặp lại một tham số trong điều kiện
+### Reusing a Parameter in Multiple Conditions
 
-Khi cùng một giá trị xuất hiện ở nhiều vị trí, ta có thể dùng lại cùng placeholder:
+When the same value appears in multiple positions, you can reuse the same placeholder:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -261,19 +261,19 @@ List<Product> findByCategoryOrExactName(
 );
 ```
 
-Hai vị trí `$term` đều tham chiếu một giá trị được binding. Không cần khai báo hai tham số Java chỉ vì SQL++ dùng giá trị đó hai lần.
+Both `$term` positions refer to the same bound value. There is no need to declare two Java parameters simply because SQL++ references that value twice.
 
-## 4. Nên chọn tham số vị trí hay tham số có tên?
+## 4. Should You Choose Positional or Named Parameters?
 
-Hai cách tương đương khi chỉ khác kỹ thuật gắn giá trị:
+Both approaches are equivalent when only the binding style differs:
 
 ```java
-// Vị trí: đọc điều kiện phải đối chiếu thứ tự chữ ký.
+// Positional: reading conditions requires cross-checking signature order.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $1 AND price <= $2")
 List<Product> byPosition(String category, long maximumPrice);
 
-// Có tên: mỗi điều kiện thể hiện ngay ý nghĩa tham số.
+// Named: each condition immediately shows parameter intent.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $category AND price <= $maxPrice")
 List<Product> byName(
@@ -282,21 +282,21 @@ List<Product> byName(
 );
 ```
 
-| Tiêu chí | `$1`, `$2` | `$category`, `$maxPrice` |
+| Criterion | `$1`, `$2` | `$category`, `$maxPrice` |
 | --- | --- | --- |
-| Cách nhận diện tham số | Dựa trên vị trí trong chữ ký Java | Dựa vào tên khai báo `@Param` |
-| Độ ngắn gọn | Rất ngắn | Dài hơn nhưng rõ nghĩa |
-| Dễ đọc khi nhiều tham số | Giảm dần | Thường tốt hơn |
-| Khi đổi thứ tự tham số Java | Cần kiểm tra lại các placeholder vị trí | Mapping tên không đổi nếu annotation giữ nguyên |
-| Rủi ro phổ biến | Nhầm `$2` với `$3` | Sai chính tả tên trong `@Param` |
+| How parameters are identified | By position in the Java signature | By the name declared in `@Param` |
+| Conciseness | Very short | Longer but self-descriptive |
+| Readability with many parameters | Degrades | Usually better |
+| When reordering Java parameters | Must double-check positional placeholders | Name mapping stays intact if annotations stay |
+| Common mistake | Mixing up `$2` and `$3` | Typo in the `@Param` name |
 
-**Khuyến nghị cho nhóm phát triển:** chọn một kiểu binding nhất quán trong **cùng một câu `@Query`**, đặc biệt khi có nhiều điều kiện. Việc xen kẽ `$1` và `$category` khiến truy vấn khó rà soát và một số cách phân giải tham số có thể không hỗ trợ hỗn hợp như mong đợi.
+**Team recommendation:** pick one binding style consistently within **a single `@Query` statement**, especially with multiple conditions. Mixing `$1` and `$category` makes queries harder to audit, and some parameter-resolution paths may not support mixed styles as expected.
 
-Ở các tầng khác của ứng dụng, không cần áp đặt một kiểu cho mọi tình huống: truy vấn ngắn một giá trị có thể dùng `$1`, còn truy vấn dài thường có lợi khi dùng tên.
+Across different layers of the app, you do not need to force one style for every scenario: short single-value queries can use `$1`, whereas longer queries usually benefit from named parameters.
 
-## 5. Spring Data xử lý `@Query` như thế nào?
+## 5. How Does Spring Data Process `@Query`?
 
-Ví dụ:
+Example:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -307,25 +307,25 @@ List<Product> search(
 );
 ```
 
-Khi Repository được gọi, có hai loại thay thế tách biệt:
+When the Repository method is invoked, two distinct substitutions occur:
 
 ```mermaid
 flowchart TD
-    A["Gọi phương thức Repository"] --> B["Spring Data đọc @Query"]
-    B --> C["Phân giải SpEL #n1ql để sinh SELECT/FROM và type filter"]
-    C --> D["Tạo truy vấn SQL++ có placeholder"]
-    D --> E["Binding $category, $maxPrice từ tham số Java"]
+    A["Call Repository method"] --> B["Spring Data reads @Query"]
+    B --> C["Resolve SpEL #n1ql to generate SELECT/FROM and type filter"]
+    C --> D["Build SQL++ query with placeholders"]
+    D --> E["Bind $category, $maxPrice from Java parameters"]
     E --> F["Couchbase Java SDK / Query Service"]
-    F --> G["Các hàng JSON từ Query Service"]
-    G --> H["Spring Data mapping thành Product"]
+    F --> G["JSON rows from Query Service"]
+    G --> H["Spring Data maps into Product"]
 ```
 
-- **SpEL `#{#n1ql.selectEntity}`** tạo phần SQL++ dùng để trả về entity, kể cả metadata cần cho ID/CAS.
-- **SpEL `#{#n1ql.filter}`** tạo điều kiện phân biệt loại document nếu Spring Data mapping cần.
-- **Placeholder `$category` và `$maxPrice`** tồn tại như những chỗ nhận giá trị; chúng không biến thành tên trường hay đoạn SQL++ mới.
-- **Query Service** đánh giá `WHERE` trên các document, rồi Spring Data chuyển kết quả thành các đối tượng Java theo kiểu trả về.
+- **SpEL `#{#n1ql.selectEntity}`** generates the SQL++ portion used to return entities, including metadata needed for ID/CAS.
+- **SpEL `#{#n1ql.filter}`** generates the document type discriminator condition if Spring Data mapping needs it.
+- **Placeholders `$category` and `$maxPrice`** remain as value slots; they do not turn into field names or new SQL++ clauses.
+- **Query Service** evaluates `WHERE` over documents, and Spring Data converts results into Java objects matching the return type.
 
-Ví dụ SQL++ **thuần** để kiểm tra cùng một điều kiện trong Query Workbench:
+Example of **pure** SQL++ to test the same condition in Query Workbench:
 
 ```sql
 SELECT p.sku, p.category, p.price
@@ -334,24 +334,24 @@ WHERE p.category = "keyboard"
   AND p.price <= 2000000;
 ```
 
-Câu ở Workbench đã dùng giá trị literal, còn mã Spring Data dùng placeholder. Không dán nguyên `#{#n1ql.selectEntity}` vào Query Workbench: máy chủ không có trình phân giải SpEL của Spring.
+The Workbench query uses literal values, whereas Spring Data code uses placeholders. Do not paste raw `#{#n1ql.selectEntity}` into Query Workbench: the server does not have Spring's SpEL evaluator.
 
-**Lưu ý về entity:** câu thử ở Workbench chỉ chọn ba trường nên không tương đương hoàn toàn với phép chiếu cho full entity do `#n1ql.selectEntity` sinh. Khi trả về `List<Product>`, nên giữ phép chiếu metadata thích hợp; một `SELECT sku, price` thủ công có thể thiếu ID/CAS, field mapping và điều kiện phân biệt kiểu.
+**Note on entities:** the test query in Workbench selects only three fields, so it is not completely equivalent to the full-entity projection generated by `#n1ql.selectEntity`. When returning `List<Product>`, preserve appropriate metadata projection; a manual `SELECT sku, price` may omit ID/CAS, field mapping, and the type discriminator condition.
 
-## 6. Truyền đúng kiểu giá trị Java vào SQL++
+## 6. Passing the Right Java Types Into SQL++
 
-Binding cho phép truyền giá trị có kiểu, thay vì ghép chúng thành chuỗi SQL++ theo cách thủ công. Cách mỗi kiểu Java được chuyển sang JSON/SQL++ còn phụ thuộc converter của Spring Data và Couchbase SDK đang dùng, nên các kiểu phức tạp cần được kiểm chứng trong tích hợp thực tế.
+Binding passes typed values rather than manually concatenating them into SQL++ strings. How each Java type translates to JSON/SQL++ also depends on the Spring Data converters and Couchbase SDK version in use, so complex types should be verified in real integration tests.
 
-| Tham số Java | Ví dụ giá trị | Ý nghĩa khi binding |
+| Java Parameter | Example Value | Meaning When Bound |
 | --- | --- | --- |
-| `String` | `"keyboard"` | Giá trị chuỗi SQL++ |
-| `long` / `Long` | `2000000L` | Giá trị số |
-| `boolean` / `Boolean` | `true` | Giá trị Boolean |
-| `List<String>` | `List.of("keyboard", "mouse")` | Danh sách thường được biểu diễn thành JSON array |
-| `null` từ kiểu tham chiếu | `null` | Có thể đại diện JSON `NULL`; cần kiểm tra hợp đồng repository/binder |
-| Kiểu ngày giờ | `Instant` hoặc chuỗi ISO 8601 | Cần quy ước chuyển đổi và truy vấn nhất quán |
+| `String` | `"keyboard"` | SQL++ string value |
+| `long` / `Long` | `2000000L` | Numeric value |
+| `boolean` / `Boolean` | `true` | Boolean value |
+| `List<String>` | `List.of("keyboard", "mouse")` | List typically represented as a JSON array |
+| `null` from reference types | `null` | May represent JSON `NULL`; check repository/binder contract |
+| Date/time types | `Instant` or ISO 8601 string | Requires consistent conversion and query convention |
 
-### Chuỗi: ký tự nháy được xử lý như dữ liệu
+### Strings: Quotes Are Handled as Data
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -359,21 +359,21 @@ Binding cho phép truyền giá trị có kiểu, thay vì ghép chúng thành c
 List<Product> findByExactName(@Param("name") String name);
 ```
 
-Nếu tên sản phẩm là `"Bàn phím 'Pro'"`, hãy truyền nguyên giá trị Java vào `findByExactName(...)`. Framework/SDK binding đúng kiểu chuỗi; ta không tự thêm dấu nháy quanh placeholder hoặc tự thoát ký tự bằng cách nối chuỗi.
+If the product name is `"Keyboard 'Pro'"`, pass the raw Java string into `findByExactName(...)`. The framework/SDK binds the string type safely; never add quotes around placeholders or manually escape characters via string concatenation.
 
-**Sai:**
+**Wrong:**
 
 ```java
-// Dấu nháy sẽ làm $name thành phần của literal SQL++ chứ không còn
-// là placeholder được binding đúng cách.
+// Quotes will make $name part of a SQL++ literal rather than
+// a properly bound placeholder.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND name = '$name'")
 List<Product> wrongNamedParameter(@Param("name") String name);
 ```
 
-**Đúng:** `AND name = $name`. Dấu nháy nằm trong **giá trị** mà Java truyền, không bọc `$name` trong query string.
+**Right:** `AND name = $name`. Any quotes belong inside the **value** passed from Java, never wrapping `$name` inside the query string.
 
-### Số và Boolean: tránh đưa tất cả thành `String`
+### Numbers and Booleans: Avoid Turning Everything Into `String`
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -386,13 +386,13 @@ List<Product> findByRange(
 );
 ```
 
-Giá trị số `2000000` và chuỗi `"2000000"` không có cùng kiểu trong JSON. SQL++ có quy tắc so sánh kiểu của nó, nhưng nghiệp vụ tìm giá nên dùng số đúng kiểu và kiểm soát `minPrice <= maxPrice` trước khi gọi Repository.
+The number `2000000` and string `"2000000"` do not have the same JSON type. SQL++ has its own type comparison rules, so price search logic should use proper numeric types and validate `minPrice <= maxPrice` before calling the Repository.
 
-Với giá tiền có phần thập phân, cân nhắc biểu diễn bằng số nguyên đơn vị nhỏ nhất hoặc kiểu Java như `BigDecimal` theo quy ước miền nghiệp vụ. Không dùng `double` một cách tùy tiện để biểu diễn tiền nếu cần số học thập phân chính xác.
+For monetary values with decimal places, consider integer minor units or a Java type like `BigDecimal` per domain convention. Do not casually use `double` to represent money when exact decimal arithmetic is needed.
 
-### Truyền danh sách cho `IN`
+### Passing a List for `IN`
 
-Yêu cầu “chọn sản phẩm thuộc một trong nhiều danh mục”:
+Requirement "select products belonging to one of several categories":
 
 ```java
 import java.util.List;
@@ -411,21 +411,21 @@ List<Product> items = repository.findActiveInCategories(
 );
 ```
 
-Trên dữ liệu mẫu, kết quả nghiệp vụ có KB-100, KB-200 và HS-100. Khi danh sách được ràng buộc thành JSON array, điều kiện SQL++ tương đương về ngữ nghĩa với:
+On the sample dataset, business results include KB-100, KB-200, and HS-100. Once the list is bound as a JSON array, the SQL++ condition is semantically equivalent to:
 
 ```sql
 WHERE p.category IN ["keyboard", "headset"]
 ```
 
-**Cần kiểm tra contract đầu vào:**
+**Input contract checks:**
 
-- Danh sách rỗng có nghĩa “không chọn danh mục nào” hay “không áp dụng bộ lọc”? `category IN []` không khớp sản phẩm nào; nó không tự có nghĩa “chọn tất cả”.
-- Danh sách `null` cần được xử lý rõ. Không mặc định binder hoặc điều kiện `IN` sẽ tự bỏ qua bộ lọc.
-- Với danh sách quá lớn, cân nhắc giới hạn kích thước và hiệu năng thay vì truyền hàng chục nghìn giá trị qua một tham số.
+- Does an empty list mean "select no categories" or "apply no filter"? `category IN []` matches no products; it does not automatically mean "select all".
+- A `null` list must be handled explicitly. Do not assume the binder or `IN` clause will silently skip the filter.
+- For very large lists, consider size limits and performance rather than passing tens of thousands of values in a single parameter.
 
-Không tự chắp `"'" + String.join(...) + "'"` để tạo `IN (...)` từ dữ liệu người dùng. Binding giữ các phần tử danh sách ở vai trò **giá trị**.
+Never assemble `"'" + String.join(...) + "'"` to build `IN (...)` from user input. Binding keeps list elements strictly as **values**.
 
-### Tham số trong điều kiện trên JSON lồng nhau
+### Parameters in Nested JSON Conditions
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -435,9 +435,9 @@ List<Product> findByConnection(
 );
 ```
 
-Khi gọi `findByConnection("wireless")`, Query Service so sánh tham số với giá trị của `specs.connection` ở từng JSON document. KB-200 và MS-100 thỏa ví dụ này. Placeholder thay **giá trị muốn so sánh**, không thay cả đường dẫn `specs.connection`.
+When calling `findByConnection("wireless")`, the Query Service compares the parameter against `specs.connection` in each JSON document. KB-200 and MS-100 match this example. The placeholder substitutes **the target value to compare**, not the `specs.connection` path itself.
 
-### Tham số trong biểu thức `ANY` trên mảng
+### Parameters Inside `ANY` Over Arrays
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -449,9 +449,9 @@ List<Product> findByTag(
 );
 ```
 
-Gọi `findByTag("wireless")` trả KB-200 và MS-100. **`tag`** bên trái là biến cục bộ của SQL++ dùng duyệt mảng, còn **`$requestedTag`** là tham số được binding từ Java. Hai loại tên này không liên quan đến nhau dù có thể viết giống nhau.
+Calling `findByTag("wireless")` returns KB-200 and MS-100. **`tag`** on the left is a SQL++ local variable iterating the array, whereas **`$requestedTag`** is the parameter bound from Java. These two names are unrelated even if written identically.
 
-Nếu mảng gồm object, vẫn có thể binding nhiều giá trị trong cùng một `SATISFIES`:
+If an array contains objects, you can still bind multiple values inside the same `SATISFIES`:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -464,30 +464,30 @@ List<Product> findVariantByColorAndStock(
 );
 ```
 
-Đoạn này giả định collection có trường JSON `variants` là mảng object với `color` và `stock`; nếu cần mapping về `Product`, entity phải khai báo kiểu dữ liệu tương ứng. Hai điều kiện nằm trong cùng `SATISFIES` để bảo đảm **đúng màu và còn hàng trên cùng một biến thể**.
+This snippet assumes the collection has a `variants` JSON field containing an array of objects with `color` and `stock`; if mapping back to `Product`, the entity must declare the corresponding data structure. Both conditions sit inside the same `SATISFIES` to ensure **matching color and sufficient stock on the same variant**.
 
-### Trường hợp `null` và `MISSING`
+### `null` and `MISSING` Cases
 
-Couchbase phân biệt JSON `null` (trường tồn tại và có giá trị null) với `MISSING` (không có trường tại đường dẫn). Truyền Java `null` vào placeholder **không có nghĩa** bảo Query Service tìm các document thiếu trường.
+Couchbase distinguishes JSON `null` (field exists with value null) from `MISSING` (no field at that path). Passing Java `null` to a placeholder **does not** tell the Query Service to find documents missing that field.
 
-Giả sử muốn kiểm tra một field `discount`:
+Suppose you want to inspect a `discount` field:
 
 ```sql
--- Tìm trường tồn tại với giá trị JSON null.
+-- Find fields that exist with JSON null value.
 WHERE discount IS NULL
 
--- Tìm trường không tồn tại trong document.
+-- Find fields that do not exist in the document.
 WHERE discount IS MISSING
 
--- Tìm trường có giá trị khác NULL và MISSING.
+-- Find fields with a value other than NULL and MISSING.
 WHERE discount IS VALUED
 ```
 
-Không dùng `discount = $value` với `value = null` rồi mong nó hoạt động như `IS NULL` hay `IS MISSING`. Với các thao tác tìm trạng thái tồn tại/thiếu, hãy chọn query rõ ý nghĩa; nếu cần cho phép điều kiện tùy chọn, cân nhắc xây truy vấn động ở `CouchbaseTemplate` thay vì đưa một quy tắc null mơ hồ vào mọi phương thức.
+Do not use `discount = $value` with `value = null` expecting it to behave like `IS NULL` or `IS MISSING`. For existence/absence queries, pick an explicit query; if you need optional filters, consider building dynamic queries with `CouchbaseTemplate` instead of baking ambiguous null rules into every method.
 
-### Thời gian: đồng nhất cách lưu trước khi lọc
+### Timestamps: Standardize Storage Before Filtering
 
-Khi document lưu `createdAt` dưới dạng chuỗi ISO 8601 chuẩn hóa về UTC, một kiểu Repository minh họa có thể nhận chuỗi ranh giới cùng định dạng:
+When documents store `createdAt` as UTC-normalized ISO 8601 strings, an illustrative Repository signature can accept boundary strings in the same format:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -498,11 +498,11 @@ List<Product> findCreatedBetween(
 );
 ```
 
-Ví dụ `"2026-11-01T00:00:00Z"` và `"2026-12-01T00:00:00Z"`. Đây là truy vấn minh họa cho document **có trường `createdAt`**, không nằm trong JSON mẫu ở đầu bài. So sánh chuỗi chỉ có ý nghĩa thời gian đáng tin cậy khi toàn bộ giá trị dùng một biểu diễn ISO thống nhất (múi giờ, độ chính xác và định dạng). Nếu ứng dụng lưu epoch milliseconds hoặc dạng khác, hãy dùng tham số và biểu thức phù hợp với cách lưu đó.
+For example, `"2026-11-01T00:00:00Z"` and `"2026-12-01T00:00:00Z"`. This is an illustrative query for documents **having a `createdAt` field**, which is not in the initial sample JSON. String comparisons carry reliable chronological meaning only when all values share a uniform ISO representation (timezone, precision, and format). If the application stores epoch milliseconds or another representation, use parameters and expressions suited to that storage format.
 
-## 7. `LIKE` và các ký tự đặc biệt: binding không thay đổi nghĩa của mẫu
+## 7. `LIKE` and Special Characters: Binding Does Not Alter Pattern Semantics
 
-Tham số hóa ngăn dữ liệu người dùng bị hiểu thành một đoạn cú pháp SQL++ tùy ý, nhưng **không vô hiệu hóa ý nghĩa của các ký tự đại diện trong `LIKE`**:
+Parameterization prevents user data from being interpreted as arbitrary SQL++ syntax, yet it **does not disable the special meaning of wildcards in `LIKE`**:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -510,15 +510,15 @@ Tham số hóa ngăn dữ liệu người dùng bị hiểu thành một đoạn
 List<Product> findSkuLike(@Param("pattern") String pattern);
 ```
 
-Lời gọi `findSkuLike("KB-%")` tìm KB-100 và KB-200 vì `%` là ký tự đại diện cho một chuỗi bất kỳ. `_` thường đại diện một ký tự. Nếu người dùng nhập một mã có `%` hoặc `_` nhưng muốn tìm ký tự đó **theo nghĩa đen**, tầng ứng dụng phải xây mẫu và quy tắc escape phù hợp với SQL++ đang sử dụng. Không nên lẫn “tìm chuỗi khớp mẫu” với “tìm chuỗi chứa những ký tự này”.
+Calling `findSkuLike("KB-%")` finds KB-100 and KB-200 because `%` is a wildcard for any sequence of characters. `_` typically matches a single character. If a user enters a code containing `%` or `_` intending to match those characters **literally**, the application layer must construct the pattern and escaping rules according to the active SQL++ version. Do not confuse "match a string pattern" with "contains these literal characters".
 
-`LIKE` cũng khác với tìm kiếm toàn văn. Với nhu cầu gợi ý tên sản phẩm, sửa lỗi chính tả hoặc xếp hạng theo mức liên quan, hãy đánh giá Couchbase Search Service thay vì giả định `LIKE "%term%"` sẽ có hiệu năng tốt trên dữ liệu lớn.
+`LIKE` is also different from full-text search. For product name autocomplete, typo tolerance, or relevance scoring, evaluate the Couchbase Search Service rather than assuming `LIKE "%term%"` will perform well on large datasets.
 
-## 8. Những thứ không thể truyền qua placeholder giá trị
+## 8. Things That Cannot Be Passed Through Value Placeholders
 
-Các placeholder `$1`, `$category` được thiết kế để binding **giá trị**. Chúng không được dùng như macro thay tên bucket, tên collection, tên trường, toán tử hoặc từ khóa của SQL++.
+Placeholders `$1` and `$category` are designed for binding **values**. They must not be used like macros to substitute bucket names, collection names, field names, operators, or SQL++ keywords.
 
-### Ví dụ đúng: tham số thay một giá trị
+### Valid Example: Parameter Substituting a Value
 
 ```sql
 SELECT p.sku, p.price
@@ -527,35 +527,35 @@ WHERE p.category = $category
 ORDER BY p.price DESC;
 ```
 
-### Ví dụ sai về ý nghĩa: tham số thay định danh
+### Semantically Invalid Example: Parameter Substituting Identifiers
 
 ```sql
--- Không dùng các placeholder làm tên collection hoặc tên field.
+-- Do not use placeholders as collection names or field names.
 SELECT p.sku
 FROM $collection AS p
 WHERE $fieldName = "keyboard";
 ```
 
-Ở đây `$collection` không thể được hiểu như đường dẫn `catalog.commerce.products`. `$fieldName` cũng không phải “thay bằng tên thuộc tính JSON”; nó chỉ là **giá trị**. Nếu Query Service vẫn chấp nhận một cú pháp nào đó thì ngữ nghĩa sẽ không phải điều truy vấn động mong muốn.
+Here `$collection` cannot be interpreted as the path `catalog.commerce.products`. `$fieldName` is also not "replaced with a JSON property name"; it is merely a **value**. Even if the Query Service accepts certain syntax, the semantics will not produce the dynamic query intended.
 
-### Sắp xếp động cần whitelist
+### Dynamic Sorting Requires an Allowlist
 
-Giả sử người dùng có quyền chọn sắp xếp theo `sku` hoặc `price`. Không ghép trực tiếp nội dung bất kỳ của query parameter HTTP vào SQL++ như:
+Suppose users can choose to sort by `sku` or `price`. Never concatenate arbitrary HTTP query parameters directly into SQL++ like this:
 
 ```java
-// Sai: sortField có thể chứa cú pháp không tin cậy.
+// Wrong: sortField may contain untrusted syntax.
 String unsafeQuery =
     "SELECT p.* FROM `catalog`.`commerce`.`products` AS p "
     + "ORDER BY " + sortField;
 ```
 
-Tầng ứng dụng phải kiểm tra `sortField` theo danh sách cho phép, ví dụ `"sku"` và `"price"`, và hướng sắp xếp phải thuộc tập `ASC`/`DESC`. Sau đó có thể dùng cơ chế `Sort`/`Pageable` mà phiên bản Spring Data hỗ trợ hoặc xây một tập hữu hạn mẫu truy vấn đã kiểm soát. Giá trị tìm kiếm vẫn binding bình thường.
+The application layer must validate `sortField` against an allowlist, such as `"sku"` and `"price"`, and the sort direction must belong to `ASC`/`DESC`. You can then use the `Sort`/`Pageable` mechanism supported by your Spring Data version or select from a finite set of controlled query templates. Search values remain bound normally.
 
-**Không trộn lẫn hai loại xử lý:** whitelist dùng cho **định danh/cú pháp**; parameter binding dùng cho **giá trị**. Đây là ranh giới quan trọng để giảm rủi ro SQL++ injection.
+**Never mix the two mechanisms:** allowlisting is for **identifiers/syntax**; parameter binding is for **values**. This boundary is essential to mitigate SQL++ injection risks.
 
-### Phân trang với `LIMIT` và `OFFSET`
+### Pagination With `LIMIT` and `OFFSET`
 
-Trong câu SQL++ hỗ trợ các biểu thức giới hạn, có thể binding giới hạn và độ lệch bằng các tham số số nguyên:
+In SQL++ statements supporting limit clauses, limits and offsets can be bound via integer parameters:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -569,19 +569,19 @@ List<Product> findPageByCategory(
 );
 ```
 
-Ví dụ `findPageByCategory("keyboard", 10, 0)` lấy tối đa mười bàn phím đầu tiên theo `sku`. Tầng service cần giới hạn `limit` ở mức hợp lý, yêu cầu `offset >= 0` và bảo đảm thứ tự ổn định. Nếu có nhiều document trùng `sku`, thêm trường phân biệt trong `ORDER BY`.
+For example, `findPageByCategory("keyboard", 10, 0)` fetches up to the first ten keyboards ordered by `sku`. The service layer should enforce a reasonable upper bound on `limit`, require `offset >= 0`, and guarantee stable ordering. If multiple documents can share the same `sku`, add a tie-breaker field in `ORDER BY`.
 
-Đây là **phân trang thủ công**. Phương thức không tự trả `Page<Product>` hoặc truy vấn `count`. Khi dùng tham số đặc biệt `Pageable`/`Sort` của Spring Data, hãy kiểm tra hành vi của phiên bản Couchbase đang sử dụng và tránh kết hợp cơ chế bổ sung `LIMIT/OFFSET` tự động với một query đã viết chúng sẵn.
+This is **manual pagination**. The method does not automatically return `Page<Product>` or run a `count` query. When using Spring Data's special `Pageable`/`Sort` parameters, verify the behavior of your Couchbase library version and avoid combining automatic `LIMIT/OFFSET` injection with a query that already writes them manually.
 
-Với nhiều trang sâu, offset lớn có thể khiến Query Service phải duyệt/bỏ qua nhiều hàng; khi đó hãy cân nhắc phân trang theo khóa (`keyset`). Các document có thể thay đổi giữa hai lần gọi, nên không có bảo đảm snapshot chỉ nhờ `LIMIT/OFFSET`.
+With deep pages, large offsets can force the Query Service to scan and skip many rows; in those cases consider keyset pagination. Documents can change between calls, so `LIMIT/OFFSET` alone provides no snapshot guarantee.
 
-## 9. Giá trị tùy chọn và cách thiết kế bộ lọc
+## 9. Optional Values and Filter Design Patterns
 
-Một API tìm kiếm có thể cho phép bỏ trống `category`, `minPrice` hoặc `active`. Có hai hướng triển khai khác nhau:
+A search API might allow omitting `category`, `minPrice`, or `active`. There are two implementation approaches:
 
-### Hướng A — Chọn một truy vấn phù hợp theo điều kiện đã nhập
+### Approach A — Pick a Dedicated Query Based on Provided Inputs
 
-Định nghĩa một số phương thức Repository rõ ràng, ví dụ:
+Define several explicit Repository methods, for example:
 
 ```java
 List<Product> findByCategory(String category);
@@ -594,28 +594,28 @@ List<Product> findByCategoryAndPriceLimit(
 );
 ```
 
-Tầng service quyết định gọi phương thức nào dựa trên những trường đã nhập. Cách này hữu ích khi số tổ hợp điều kiện không lớn và mỗi truy vấn có thể được tối ưu bằng chỉ mục riêng.
+The service layer decides which method to call based on which fields were supplied. This works well when the number of condition combinations is small and each query can be tuned with dedicated indexes.
 
-### Hướng B — Tạo điều kiện động qua API truy vấn phù hợp
+### Approach B — Build Dynamic Conditions via a Suitable Query API
 
-Với rất nhiều trường tùy chọn, có thể dùng `CouchbaseTemplate` hoặc cơ chế truy vấn động để **chỉ đưa những điều kiện đang hoạt động** vào `WHERE`. Tên trường, toán tử và cấu trúc được xây từ mã đã kiểm soát; giá trị vẫn được binding. Hãy xem API cụ thể của phiên bản Spring Data đang dùng.
+With many optional fields, you can use `CouchbaseTemplate` or a dynamic query API to **include only active conditions** in `WHERE`. Field names, operators, and structure are built from controlled code; values are still bound. Check the exact API of your active Spring Data version.
 
-Một mẫu SQL++ thường thấy là:
+A commonly seen SQL++ pattern is:
 
 ```sql
 WHERE ($category IS NULL OR p.category = $category)
   AND ($maxPrice IS NULL OR p.price <= $maxPrice)
 ```
 
-Đây là **mẫu lý thuyết** để nói rằng `null` của tham số nghĩa là “bỏ qua điều kiện”, chứ không phải một hợp đồng mặc định của Spring Data. Nếu dùng mẫu này, phải xác nhận repository/binder nhận đúng giá trị `null`, đánh giá hành vi `NULL`/`MISSING` và xem `EXPLAIN`: các nhánh `OR` trên tham số tùy chọn có thể làm index khó được chọn tối ưu. Với nhu cầu nhiều bộ lọc và hiệu năng cao, phương án xây điều kiện động thường dễ kiểm soát hơn.
+This is a **theoretical pattern** to express that a `null` parameter means "skip condition", not a default Spring Data contract. If you use this pattern, confirm the repository/binder handles `null` properly, evaluate `NULL`/`MISSING` behavior, and inspect `EXPLAIN`: `OR` branches on optional parameters can prevent optimal index selection. For many filters and high performance, dynamic predicate construction is usually easier to control.
 
-**Điểm phân biệt:** Java `null` được binding (nếu được hỗ trợ) là **giá trị NULL**, không phải tình trạng document **MISSING**. Vì vậy, muốn tìm document thiếu thuộc tính `category` phải dùng `p.category IS MISSING`, không lấy `null` từ UI để suy ra phép kiểm tra đó.
+**Key distinction:** a bound Java `null` (when supported) is a **NULL value**, not the document's **MISSING** state. Therefore, to find documents lacking the `category` property, use `p.category IS MISSING`, rather than inferring that check from a UI `null`.
 
-## 10. Liên quan tới chỉ mục, consistency, TTL/CAS và reactive
+## 10. Relationship to Indexes, Consistency, TTL/CAS, and Reactive APIs
 
-Đổi `$1` sang `$category` chỉ thay cách **đặt tên và binding giá trị**. Chúng không làm SQL++ tự dùng một index tốt hơn. Điều kiện thực tế mới quyết định yêu cầu chỉ mục.
+Changing `$1` to `$category` only changes how **values are named and bound**. It does not make SQL++ use a better index on its own. Actual filter predicates determine index requirements.
 
-Ví dụ truy vấn:
+Example query:
 
 ```sql
 SELECT p.sku, p.category, p.price
@@ -624,14 +624,14 @@ WHERE p.category = "keyboard"
   AND p.price <= 1600000;
 ```
 
-Có thể cân nhắc secondary index:
+You can consider a secondary index:
 
 ```sql
 CREATE INDEX idx_products_category_price
 ON `catalog`.`commerce`.`products`(category, price);
 ```
 
-Sau đó dùng:
+Then run:
 
 ```sql
 EXPLAIN
@@ -641,19 +641,19 @@ WHERE p.category = "keyboard"
   AND p.price <= 1600000;
 ```
 
-Tìm index theo điều kiện thực tế, kiểm tra cách optimizer quét chỉ mục và số document phải đọc. Khi chuyển từ Query Workbench sang Repository, nhớ rằng `#{#n1ql.filter}` có thể sinh thêm điều kiện discriminator và `#{#n1ql.selectEntity}` sinh phép chiếu phục vụ entity. Truy vấn thử nên phản ánh đủ các yếu tố này trước khi kết luận về hiệu năng.
+Design indexes around real conditions, checking how the optimizer scans indexes and how many documents must be fetched. When moving from Query Workbench to a Repository, remember `#{#n1ql.filter}` may add a discriminator predicate and `#{#n1ql.selectEntity}` generates entity projections. Test queries should reflect all of those pieces before drawing performance conclusions.
 
-### Độ mới của kết quả
+### Result Freshness
 
-Couchbase Query/Index Service có thể cập nhật chỉ mục sau khi document đã được ghi thành công qua Key/Value. Nếu vừa gọi `repository.save(product)` rồi lập tức tìm qua `@Query` với scan consistency `NOT_BOUNDED`, kết quả có thể chưa thấy ghi mới. `REQUEST_PLUS` có thể đợi index bắt kịp các thay đổi trước yêu cầu nhưng đổi lại độ trễ có thể tăng.
+Couchbase's Query/Index Service can update indexes slightly after a document has been successfully written via Key/Value. Calling `repository.save(product)` and immediately searching via `@Query` under `NOT_BOUNDED` scan consistency may not yet see the new write. `REQUEST_PLUS` waits for the index to catch up with changes made prior to the request, at the cost of higher latency.
 
-Thay đổi tên placeholder không ảnh hưởng scan consistency. Nếu đã biết document ID và cần đọc ngay, `findById` thường là con đường phù hợp. Với dữ liệu báo cáo hoặc tìm kiếm, hãy chọn consistency theo yêu cầu nghiệp vụ và tải hệ thống.
+Renaming placeholders does not affect scan consistency. If you already know the document ID and need an immediate read, `findById` is usually the right path. For reporting or search queries, pick consistency according to business requirements and system load.
 
-**TTL** quy định thời hạn sống của document; **CAS** hỗ trợ kiểm soát cập nhật đồng thời; **transaction** chi phối một nhóm thao tác cần tính nguyên tử. `@Param` không thay thế hay tự kích hoạt các cơ chế đó. Chúng phải được cấu hình theo mô hình lưu trữ và quy trình giao dịch của ứng dụng.
+**TTL** sets document lifetime; **CAS** helps control concurrent updates; **transactions** govern groups of operations needing atomicity. `@Param` does not replace or trigger any of those mechanisms. They must be configured according to your application's storage model and transaction workflow.
 
-### Reactive Repository cũng dùng cùng quy tắc binding
+### Reactive Repositories Follow the Same Binding Rules
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -673,45 +673,45 @@ public interface ReactiveProductRepository
 }
 ```
 
-`Flux<Product>` thay cách tiêu thụ kết quả theo mô hình Reactor, nhưng SQL++ vẫn dùng placeholder `$category`/`$enabled` và Spring Data vẫn xử lý `@Param`. API reactive không loại bỏ nhu cầu index, không tự đảm bảo read-your-own-write qua index và không thay đổi ý nghĩa `NULL`/`MISSING`.
+`Flux<Product>` changes how results are consumed under Reactor, yet SQL++ still uses `$category`/`$enabled` placeholders and Spring Data still resolves `@Param`. Reactive APIs do not remove indexing needs, do not automatically guarantee read-your-own-write via indexes, and do not change `NULL`/`MISSING` semantics.
 
-## 11. Lỗi thường gặp và cách tìm nguyên nhân
+## 11. Common Errors and How to Find Their Cause
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Binding không tìm thấy tham số `$category` | `@Param("category")` bị thiếu hoặc tên không trùng | Đối chiếu nguyên văn tên placeholder và annotation |
-| Kết quả giá sai nhưng truy vấn vẫn chạy | Đổi vị trí `minPrice`/`maxPrice` nhưng không sửa `$1`, `$2` | Dùng tham số có tên hoặc kiểm tra thứ tự bằng kiểm thử tích hợp |
-| `WHERE name = '$name'` không tìm đúng tên | Placeholder bị đặt trong literal chuỗi | Viết `name = $name`, để binder xử lý dấu nháy |
-| Giá trị Boolean được truyền như chuỗi `"true"` | Sai kiểu dữ liệu đầu vào | Dùng kiểu `boolean/Boolean` cho điều kiện Boolean |
-| `IN` không trả kết quả với danh sách rỗng | `category IN []` không khớp giá trị nào | Định nghĩa rõ contract với danh sách rỗng |
-| Điều kiện `LIKE` khớp quá nhiều sản phẩm | `%`, `_` có nghĩa là ký tự đại diện | Escape mẫu hoặc chọn cơ chế tìm kiếm khác |
-| Dùng `$fieldName` để sắp xếp động nhưng không đúng | Placeholder là giá trị, không phải định danh | Whitelist field và dùng cơ chế Sort/query được kiểm soát |
-| SQL++ injection hoặc lỗi dấu nháy | Nối chuỗi dữ liệu người dùng vào câu lệnh | Binding `$1`/`$name`, tránh kết hợp chuỗi nguy hiểm |
-| Query Workbench hiểu SQL++ nhưng không hiểu `#{#n1ql.filter}` | SpEL là cú pháp phía Spring Data | Kiểm tra Workbench với SQL++ thuần; dùng SpEL trong Repository |
-| Workbench trả document nhưng Repository `@Query` trả rỗng | Discriminator kiểu, scope/collection hoặc giá trị tham số không khớp | Kiểm tra dữ liệu được lưu qua Spring Data và SQL++ thực tế |
-| Repository trả entity thiếu ID/CAS | `SELECT` tự viết không tạo phép chiếu metadata tương ứng | Dùng `#n1ql.selectEntity` cho full entity; projection cho DTO |
-| Truy vấn dùng `$limit` nhưng phân trang bất thường | Giới hạn/offset không hợp lệ hoặc thiếu thứ tự ổn định | Validate `limit/offset` và thêm `ORDER BY` xác định |
-| Truy vấn theo thuộc tính không thấy document vừa ghi | Chỉ mục cập nhật bất đồng bộ | Cân nhắc scan consistency hoặc đọc KV theo ID |
-| Truy vấn chậm dù tham số đã binding đúng | Thiếu chỉ mục hoặc điều kiện khó dùng index | Kiểm tra `EXPLAIN` trên query và dữ liệu tương ứng |
+| Binding cannot find parameter `$category` | `@Param("category")` missing or misspelled | Match placeholder and annotation text verbatim |
+| Price results are wrong yet the query still runs | Swapped `minPrice`/`maxPrice` without updating `$1`, `$2` | Use named parameters or verify ordering via integration tests |
+| `WHERE name = '$name'` fails to match names | Placeholder placed inside a string literal | Write `name = $name` and let the binder handle quoting |
+| Boolean value passed as string `"true"` | Wrong input data type | Use `boolean/Boolean` for Boolean predicates |
+| `IN` returns no results for an empty list | `category IN []` matches nothing | Define an explicit contract for empty lists |
+| `LIKE` condition matches too many products | `%`, `_` act as wildcards | Escape patterns or choose another search mechanism |
+| Using `$fieldName` for dynamic sorting fails | Placeholders are values, not identifiers | Allowlist fields and use controlled Sort/query mechanisms |
+| SQL++ injection or quote errors | Concatenated user input into statement string | Bind `$1`/`$name` and avoid unsafe string concatenation |
+| Query Workbench understands SQL++ but rejects `#{#n1ql.filter}` | SpEL is Spring Data-side syntax | Test Workbench with pure SQL++; use SpEL in Repositories |
+| Workbench returns documents but Repository `@Query` returns empty | Type discriminator, scope/collection, or parameter values mismatch | Check documents saved via Spring Data and actual SQL++ |
+| Repository returns entities missing ID/CAS | Hand-written `SELECT` lacks matching metadata projection | Use `#n1ql.selectEntity` for full entities; projections for DTOs |
+| Query using `$limit` paginates strangely | Invalid limit/offset or unstable ordering | Validate `limit/offset` and add deterministic `ORDER BY` |
+| Attribute query misses a newly saved document | Index updates asynchronously | Consider scan consistency or KV read by ID |
+| Query is slow even though parameters bind properly | Missing index or index-unfriendly predicates | Run `EXPLAIN` on the corresponding query and dataset |
 
-### Quy trình chẩn đoán nhanh
+### Quick Diagnostic Workflow
 
-1. **Kiểm tra đúng annotation:** dùng `org.springframework.data.couchbase.repository.Query` và `org.springframework.data.repository.query.Param`.
-2. **Đối chiếu placeholder:** `$1` bắt đầu từ tham số Java thứ nhất; `$name` phải khớp `@Param("name")`.
-3. **Kiểm tra kiểu giá trị:** chuỗi, số, Boolean, danh sách hay null; các kiểu này không tự hoán đổi tùy ý.
-4. **Xác minh cấu trúc SQL++:** phần SpEL phải được Spring Data phân giải; Query Service chỉ hiểu SQL++ cuối cùng.
-5. **Kiểm tra mapping:** bucket/scope/collection, entity discriminator, document ID/CAS và kiểu kết quả.
-6. **Kiểm tra vận hành:** chỉ mục, `EXPLAIN`, scan consistency và độ trễ dữ liệu.
+1. **Check the annotations:** use `org.springframework.data.couchbase.repository.Query` and `org.springframework.data.repository.query.Param`.
+2. **Match placeholders:** `$1` starts at the first Java parameter; `$name` must match `@Param("name")`.
+3. **Verify value types:** string, number, Boolean, list, or null; these types do not convert arbitrarily.
+4. **Verify SQL++ structure:** SpEL must be resolved by Spring Data; Query Service only understands the final SQL++.
+5. **Check mapping:** bucket/scope/collection, entity discriminator, document ID/CAS, and return type.
+6. **Check operations:** indexes, `EXPLAIN`, scan consistency, and data lag.
 
-Khi gỡ lỗi, cần tuân thủ chính sách logging của hệ thống. Không ghi các tham số chứa dữ liệu nhạy cảm, thông tin xác thực hoặc chuỗi kết nối nguyên văn chỉ để xác nhận binding hoạt động.
+When debugging, follow your system's logging policy. Do not log parameters containing sensitive data, credentials, or raw connection strings just to confirm binding works.
 
-## 12. Bài thực hành có đáp án
+## 12. Practice Exercises With Answers
 
-Các bài sau dựa trên bốn document ở phần 1. Với các phương thức trả về `Product`, hãy lưu dữ liệu theo cùng mapping Spring Data và tạo chỉ mục thứ cấp phù hợp trước khi chạy.
+The following exercises use the four documents from Section 1. For methods returning `Product`, save documents using the same Spring Data mapping and create suitable secondary indexes before running.
 
-### Bài 1 — Viết lại tham số vị trí thành tham số có tên
+### Exercise 1 — Rewrite Positional Parameters as Named Parameters
 
-**Đầu bài:**
+**Prompt:**
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -719,7 +719,7 @@ Các bài sau dựa trên bốn document ở phần 1. Với các phương thứ
 List<Product> searchA(String category, long maxPrice);
 ```
 
-**Đáp án:**
+**Answer:**
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -730,11 +730,11 @@ List<Product> searchB(
 );
 ```
 
-Hai câu khai báo có mục tiêu như nhau. Khi gọi `searchB("keyboard", 1600000)`, kết quả là KB-100.
+Both declarations share the same goal. Calling `searchB("keyboard", 1600000)` returns KB-100.
 
-### Bài 2 — Sửa lỗi thứ tự
+### Exercise 2 — Fix an Ordering Bug
 
-Một phương thức nhận `(String category, long minPrice, long maxPrice)` nhưng query lại dùng:
+A method accepts `(String category, long minPrice, long maxPrice)` yet the query uses:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -744,7 +744,7 @@ List<Product> wrongRange(
 );
 ```
 
-Vấn đề: `$2` là `minPrice` và `$3` là `maxPrice`, nên điều kiện bị đảo. **Đáp án sửa:**
+Problem: `$2` is `minPrice` and `$3` is `maxPrice`, so the bounds are inverted. **Fixed answer:**
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -754,11 +754,11 @@ List<Product> correctRange(
 );
 ```
 
-Lỗi kiểu này có thể không gây exception, vì SQL++ vẫn hợp lệ. Nó chỉ làm kết quả sai; kiểm thử với dữ liệu nằm đúng giữa đoạn giá là cách xác minh có ý nghĩa.
+This type of bug may not throw an exception because the SQL++ remains syntactically valid. It simply produces wrong results; testing with data inside the price range is a meaningful way to verify.
 
-### Bài 3 — Ràng buộc một danh sách danh mục
+### Exercise 3 — Bind a List of Categories
 
-**Yêu cầu:** Trả sản phẩm hoạt động thuộc danh sách danh mục, không nối chuỗi tạo `IN`.
+**Requirement:** Return active products belonging to a list of categories without string concatenation for `IN`.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -768,11 +768,11 @@ List<Product> findActiveByCategories(
 );
 ```
 
-**Đáp án khi gọi `findActiveByCategories(List.of("keyboard", "headset"))`:** KB-100, KB-200 và HS-100. Việc kiểm tra danh sách rỗng nên đặt ở tầng service dựa trên contract API đã chọn.
+**Answer when calling `findActiveByCategories(List.of("keyboard", "headset"))`:** KB-100, KB-200, and HS-100. Empty-list validation should live in the service layer according to the chosen API contract.
 
-### Bài 4 — Tìm sản phẩm theo một nhãn từ người dùng
+### Exercise 4 — Find Products by a User-Supplied Tag
 
-**Yêu cầu:** Duyệt array `tags`, tham số tên `$tag`, không giới hạn vào `tags[0]`.
+**Requirement:** Iterate the `tags` array with named parameter `$tag`, without restricting to `tags[0]`.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -780,47 +780,47 @@ List<Product> findActiveByCategories(
 List<Product> findByTagName(@Param("tag") String tag);
 ```
 
-**Đáp án khi gọi `findByTagName("wireless")`:** KB-200 và MS-100. Nếu cần chỉ sản phẩm hoạt động, thêm `AND active = true` vào điều kiện `WHERE`.
+**Answer when calling `findByTagName("wireless")`:** KB-200 and MS-100. To include only active products, add `AND active = true` to the `WHERE` clause.
 
-### Bài 5 — Phân biệt SQL++ injection và ký tự đặc biệt
+### Exercise 5 — Distinguish SQL++ Injection From Special Characters
 
-**Tình huống:** Tên sản phẩm có ký tự `'`. Một lập trình viên ghép trực tiếp tên vào câu SQL++ bằng dấu nháy, một người khác dùng `name = $name`.
+**Scenario:** A product name contains `'`. One developer concatenates the name directly into the SQL++ string with quotes, while another uses `name = $name`.
 
-**Đáp án:** Hãy dùng `name = $name` với tham số Java `@Param("name")`. Dữ liệu người dùng được truyền dưới dạng giá trị, không được phép thay cấu trúc điều kiện. Với `LIKE`, cần xử lý thêm các ký tự đại diện nếu muốn so sánh theo nghĩa đen: binding không tự làm `%` mất ý nghĩa wildcard.
+**Answer:** Use `name = $name` with Java parameter `@Param("name")`. User input is passed as data and cannot alter the predicate structure. With `LIKE`, wildcards must still be handled if literal matching is desired: binding does not strip `%` of its wildcard meaning.
 
-### Bài 6 — Thiết kế truy vấn tìm kiếm có trường tùy chọn
+### Exercise 6 — Design a Search Query With Optional Fields
 
-**Tình huống:** API có `category`, `active`, `minPrice`, `maxPrice`, tất cả có thể để trống. Nên chọn một `@Query` chứa nhiều biểu thức `OR $param IS NULL` hay tạo điều kiện động?
+**Scenario:** An API accepts `category`, `active`, `minPrice`, and `maxPrice`, all optional. Should you write one `@Query` full of `OR $param IS NULL` expressions or build dynamic conditions?
 
-**Đáp án tham khảo:** Với ít tổ hợp và biểu thức ổn định, có thể dùng những phương thức Repository riêng. Với nhiều bộ lọc có thể thiếu và yêu cầu chỉ mục nghiêm ngặt, cân nhắc `CouchbaseTemplate` hoặc API truy vấn động được thư viện hỗ trợ. Không xem Java null như `MISSING` của JSON; hãy định nghĩa rõ từng trường tùy chọn. Đối chiếu `EXPLAIN` trước khi quyết định mẫu tối ưu.
+**Reference answer:** With few combinations and stable predicates, dedicated Repository methods work well. With many optional filters and strict indexing requirements, consider `CouchbaseTemplate` or a library-supported dynamic query API. Do not treat Java `null` as JSON `MISSING`; define each optional field explicitly. Inspect `EXPLAIN` before settling on the optimal pattern.
 
-### Bài 7 — Kiểm tra sự khác nhau giữa truy vấn theo ID và theo thuộc tính
+### Exercise 7 — Observe the Difference Between ID Lookup and Attribute Query
 
-**Thực hiện:** Lưu một `Product` mới bằng Repository rồi gọi `findById(id)` và một `@Query` lọc theo `category`.
+**Action:** Save a new `Product` via the Repository, then call `findById(id)` and a `@Query` filtering by `category`.
 
-**Đáp án phân tích:** Đọc theo ID thường dùng Key/Value, còn truy vấn theo `category` dùng Query Service và index. Dưới scan consistency không yêu cầu index bắt kịp ngay, `@Query` có thể tạm thời chưa thấy ghi mới dù `findById` đã thấy. Đây là vấn đề consistency, không phải lỗi `@Param`.
+**Analysis answer:** Reading by ID normally uses Key/Value, whereas querying by `category` uses the Query Service and an index. Under scan consistency that does not wait for immediate index sync, `@Query` may temporarily miss the new write even when `findById` sees it. This is a consistency behavior, not a `@Param` bug.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. **Placeholder `$1` trỏ tới tham số Java nào?** Tham số vị trí thứ nhất, không phải tham số thứ hai.
-2. **`$maxPrice` lấy tên từ đâu?** Từ khai báo tên tham số của Spring Data, nên dùng `@Param("maxPrice")`.
-3. **Có cần tên biến Java `priceLimit` trùng với `@Param("maxPrice")`?** Không. Chuỗi trong `@Param` xác định tên SQL++.
-4. **Có nên đặt dấu nháy quanh `$category`?** Không. Binder sẽ truyền giá trị chuỗi đúng cách.
-5. **Có thể dùng `$collection` để chọn một collection theo yêu cầu HTTP không?** Không. Collection là định danh/cú pháp, không phải giá trị query.
-6. **Một tham số có thể dùng hai lần trong query không?** Có, cùng placeholder có tên có thể được lặp ở nhiều vị trí.
-7. **Vì sao `IN $categories` cần một contract với danh sách rỗng?** Vì mảng rỗng thường không khớp bất kỳ phần tử nào, không tự có nghĩa bỏ qua điều kiện.
-8. **Dùng Java `null` có đồng nghĩa tìm `MISSING` không?** Không. `MISSING` là trạng thái thiếu trường trong JSON document.
-9. **Thay `$1` thành `$category` có làm query nhanh hơn không?** Không. Hiệu năng phụ thuộc điều kiện, chỉ mục, lượng dữ liệu, sắp xếp và consistency.
-10. **`#n1ql.selectEntity` và `$category` giống nhau không?** Không. Biểu thức đầu sinh phần SQL++ thông qua Spring Data; biểu thức sau nhận giá trị qua binding.
+1. **Which Java parameter does placeholder `$1` refer to?** The first positional parameter, not the second.
+2. **Where does `$maxPrice` get its name from?** From Spring Data's parameter name declaration, so use `@Param("maxPrice")`.
+3. **Must the Java variable `priceLimit` match `@Param("maxPrice")`?** No. The string inside `@Param` defines the SQL++ parameter name.
+4. **Should you put quotes around `$category`?** No. The binder passes string values properly.
+5. **Can `$collection` be used to pick a collection from an HTTP request?** No. Collection names are identifiers/syntax, not query values.
+6. **Can a single parameter be used twice in a query?** Yes, the same named placeholder can appear in multiple places.
+7. **Why does `IN $categories` need an empty-list contract?** Because an empty array typically matches no elements rather than automatically skipping the filter.
+8. **Does passing Java `null` equate to searching for `MISSING`?** No. `MISSING` is the state where a field is absent from the JSON document.
+9. **Does changing `$1` to `$category` make a query faster?** No. Performance depends on conditions, indexes, data volume, sorting, and consistency.
+10. **Are `#n1ql.selectEntity` and `$category` the same mechanism?** No. The first generates SQL++ via Spring Data; the second receives a value via parameter binding.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, tham số vị trí, tham số có tên, SpEL và phương thức Repository.
-- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): ánh xạ bucket, scope và collection.
-- [Spring Data Couchbase — Template Query Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template-query-operations.html): API truy vấn và điều kiện động.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): cách thực thi SQL++ và ràng buộc tham số ở SDK.
-- [Couchbase SQL++ — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): `WHERE`, `ORDER BY`, `LIMIT/OFFSET` và hình dạng kết quả.
-- [Couchbase SQL++ — Collection Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/collectionops.html): dùng `ANY` trên mảng JSON.
-- [Couchbase SQL++ — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): thiết kế chỉ mục và phân tích kế hoạch truy vấn.
+- [Spring Data Couchbase — Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, positional parameters, named parameters, SpEL, and Repository methods.
+- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket, scope, and collection mapping.
+- [Spring Data Couchbase — Template Query Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template-query-operations.html): query APIs and dynamic conditions.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): executing SQL++ and binding parameters in the SDK.
+- [Couchbase SQL++ — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): `WHERE`, `ORDER BY`, `LIMIT/OFFSET`, and result shapes.
+- [Couchbase SQL++ — Collection Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/collectionops.html): using `ANY` over JSON arrays.
+- [Couchbase SQL++ — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): index design and query plan analysis.
 
-**Ghi nhớ:** trong Spring Data Couchbase `@Query`, **`$1/$2`** biểu thị tham số theo **vị trí**, còn **`$name` + `@Param("name")`** biểu thị tham số **có tên**. Cả hai đều binding **giá trị**, không thay thế định danh hay đoạn SQL++. Dùng đúng kiểu Java, giữ rõ ranh giới với SpEL `#{#n1ql...}`, bảo đảm entity mapping phù hợp và kiểm tra chỉ mục/consistency để có tầng truy cập Couchbase an toàn, dễ bảo trì.
+**Remember:** in Spring Data Couchbase `@Query`, **`$1/$2`** represent **positional** parameters, while **`$name` + `@Param("name")`** represent **named** parameters. Both bind **values**, never substituting identifiers or SQL++ syntax fragments. Use proper Java types, keep a clear boundary from SpEL `#{#n1ql...}`, ensure proper entity mapping, and verify indexes/consistency to build a safe, maintainable Couchbase access layer.

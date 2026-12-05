@@ -1,35 +1,35 @@
-# Chi phí khởi động container trong CI
+# Container Startup Costs in CI
 
-## 1. Tối ưu chi phí khởi động, không tối ưu bằng cách bỏ kiểm chứng
+## 1. Optimize Startup Costs—Never Optimize by Skipping Verification
 
-Trong chương **Testcontainers** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu là kiểm chứng ranh giới Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc, đồng thời kiểm tra hành vi module qua `@ApplicationModuleTest`, event, cơ sở dữ liệu và tích hợp trước khi cho phép thay đổi đi qua **quality gate CI**.
+In the **Testcontainers** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, the goal is to verify Spring Modulith boundaries with `ApplicationModules` and dependency rules, while testing module behavior via `@ApplicationModuleTest`, events, databases, and integrations before allowing changes through the **CI quality gate**.
 
-Đối với CI, mỗi PostgreSQL/Kafka/RabbitMQ Testcontainer được khởi động đều có thể phát sinh chi phí: kiểm tra Docker runtime, tải image còn thiếu, tạo container, start process, chờ readiness, cấu hình Spring beans, chạy migration và tạo fixture. Khi cùng một loại container bị tạo đi tạo lại giữa nhiều test, chi phí này có thể lớn hơn chính thời gian assertion.
+In CI, every PostgreSQL/Kafka/RabbitMQ Testcontainer started incurs cost: checking the Docker runtime, pulling missing images, creating containers, starting processes, waiting for readiness, configuring Spring beans, running migrations, and creating fixtures. When the same container type is recreated across many tests, this overhead can exceed the assertion runtime itself.
 
-**Câu hỏi của bài:** làm sao đo và giảm **thời gian đến lúc bài test thật sự bắt đầu kiểm chứng nghiệp vụ**, mà vẫn chạy đúng DB/broker, giữ trạng thái độc lập và không che lỗi?
+**This lesson's question:** how do you measure and reduce the **time until the test actually starts verifying business behavior**, while still running real DBs/brokers, keeping state isolated, and never hiding defects?
 
-### Xác định phạm vi tối ưu
+### Defining Optimization Scope
 
-| Phép kiểm | Cần Docker? | Vì sao |
+| Check | Needs Docker? | Why |
 | --- | --- | --- |
-| `ApplicationModules.of(Application.class).verify()` | Không | Kiểm chứng đồ thị phụ thuộc, API package và ranh giới module. |
-| Unit test nghiệp vụ thuần Java | Không | Không kiểm tra SQL dialect hay broker delivery. |
-| `@ApplicationModuleTest` với collaborator fake | Không nhất thiết | Kiểm thử module behavior, event Spring hoặc service orchestration. |
-| `@ApplicationModuleTest` có JDBC PostgreSQL thật | Có | Bắt lỗi migration, SQL, constraint và transaction. |
-| Kafka/RabbitMQ externalization và consumer thật | Có | Kiểm chứng broker endpoint, serialization và delivery. |
+| `ApplicationModules.of(Application.class).verify()` | No | Verifies the dependency graph, API packages, and module boundaries. |
+| Pure Java business unit tests | No | Does not test SQL dialects or broker delivery. |
+| `@ApplicationModuleTest` with fake collaborators | Not necessarily | Tests module behavior, Spring events, or service orchestration. |
+| `@ApplicationModuleTest` with real PostgreSQL JDBC | Yes | Catches migration, SQL, constraint, and transaction bugs. |
+| Kafka/RabbitMQ externalization and real consumers | Yes | Verifies broker endpoints, serialization, and delivery. |
 
-**Không giảm thời gian CI bằng cách thay PostgreSQL thật bằng H2 nếu lỗi cần phát hiện phụ thuộc PostgreSQL.** Tối ưu đúng là giảm startup **trùng lặp**, reuse theo vòng đời an toàn, quản lý image cache và chỉ dựng hạ tầng cho những phép kiểm thực sự cần nó.
+**Never reduce CI time by replacing real PostgreSQL with H2 if the bugs you need to catch depend on PostgreSQL.** The right optimization is eliminating **redundant** startups, reusing via safe lifecycles, managing image caches, and provisioning infrastructure only for checks that genuinely require it.
 
-## 2. Mô hình chi phí: cold start, warm start và critical path
+## 2. Cost Model: Cold Start, Warm Start, and Critical Path
 
-Để điều tra chậm, hãy tách những mốc này:
+To investigate slowness, separate these milestones:
 
 ```mermaid
 flowchart LR
     A["Runner / Docker ready"] --> B["Dependency resolve / compile"]
     B --> C["Image local?"]
-    C -->|"Không"| D["Pull image layers"]
-    C -->|"Có"| E["Create container"]
+    C -->|"No"| D["Pull image layers"]
+    C -->|"Yes"| E["Create container"]
     D --> E
     E --> F["Start + wait strategy"]
     F --> G["Spring context bootstrap"]
@@ -40,11 +40,11 @@ flowchart LR
     K --> L["Reports / teardown"]
 ```
 
-Một cách ghi chép hữu ích:
+A useful breakdown:
 
 \[
 T_{\mathrm{container\_ready}}
-\approx T_{\mathrm{image\_pull\;nếu\;thiếu}}
+\approx T_{\mathrm{image\_pull\;if\;missing}}
 +T_{\mathrm{create}}
 +T_{\mathrm{start/wait}}
 \]
@@ -57,34 +57,34 @@ T_{\mathrm{first\_assertion}}
 +T_{\mathrm{fixture}}
 \]
 
-Đây là **phân rã để chẩn đoán**, không phải công thức cộng chính xác khi có các thao tác chồng lấn hoặc container khởi động song song. **Thời gian wall-clock của CI** được quyết định bởi *critical path* qua các bước phụ thuộc, không chỉ bằng tổng CPU time của mọi container.
+This is a **diagnostic decomposition**, not an exact additive formula when operations overlap or containers start in parallel. **CI wall-clock duration** is governed by the *critical path* across dependent steps, not merely the sum of CPU time across all containers.
 
-| Trạng thái runner | Chi phí đặc trưng | Cách nhận biết |
+| Runner State | Characteristic Cost | How to Recognize |
 | --- | --- | --- |
-| **Cold image cache** | Pull image/layer trước khi start | Logs có download/extract image; runner mới, chưa có image |
-| **Warm image cache** | Không cần pull lại cùng image | `start()` vẫn phải tạo và khởi động process |
-| **Warm Spring context** | Có thể bỏ qua cả context/container bootstrap | Context cache hit, bean container còn sống |
-| **Warm DB process** | Migration đã chạy, data/connection còn | **Nguy cơ chia sẻ state** giữa các test |
-| **Fresh test process/fork** | Static Spring TestContext cache được tạo lại | Không tái sử dụng cache giữa các JVM |
+| **Cold image cache** | Pulls image/layers before starting | Logs show image download/extract; fresh runner lacking image |
+| **Warm image cache** | No re-pull for the same image | `start()` still creates and boots the process |
+| **Warm Spring context** | Can skip context/container bootstrap altogether | Context cache hit, container bean still alive |
+| **Warm DB process** | Migrations already ran; data/connections remain | **Risk of shared state** across tests |
+| **Fresh test process/fork** | Static Spring TestContext cache starts empty | Cache is not shared across JVMs |
 
-### Ví dụ tính chi phí *giả định*, không phải benchmark
+### Hypothetical Cost Illustration (Not a Benchmark)
 
-Giả sử **24 test** có thời gian logic trung bình **0,3 giây/test** và PostgreSQL startup **8 giây/lần** trong một runner nhất định, khi chạy **tuần tự**:
+Suppose **24 tests** have an average logic time of **0.3 seconds/test** and PostgreSQL startup takes **8 seconds/start** on a given runner, running **sequentially**:
 
-| Cách tổ chức | Số lượt PostgreSQL start | Ước tính phần startup + logic |
+| Organization | PostgreSQL Starts | Estimated Startup + Logic |
 | --- | ---: | ---: |
-| Mỗi test một PostgreSQL mới | 24 | `24 × 8 + 24 × 0,3 = 199,2 s` |
-| Hai Spring contexts dùng container riêng | 2 | `2 × 8 + 24 × 0,3 = 23,2 s` |
+| New PostgreSQL per test | 24 | `24 × 8 + 24 × 0.3 = 199.2 s` |
+| Two Spring contexts with dedicated containers | 2 | `2 × 8 + 24 × 0.3 = 23.2 s` |
 
-Các số trên chỉ minh họa **độ nhạy đối với số lần start**, không bao gồm compile, pull image, migration, cleanup và không dự đoán tốc độ CI thật. Nếu test chạy song song, phép cộng tuần tự này **không** cho thời gian thực. Phải đo sau khi thay đổi cấu hình.
+These numbers only illustrate **sensitivity to startup count**—they exclude compile, image pulls, migrations, and cleanup, and do not predict actual CI speed. If tests run in parallel, sequential addition **does not** give wall-clock time. Measure after configuration changes.
 
-**Tín hiệu cần thu thập:** số lần pull, số lần container start, số Spring contexts thực sự tạo, số fork JVM, thời gian migration, thời gian test logic và phần đuôi chậm p95.
+**Signals to collect:** pull count, container start count, Spring contexts actually created, JVM fork count, migration duration, test logic duration, and p95 slow tail.
 
-## 3. JUnit 5 đo chi phí container start và JDBC readiness thực tế
+## 3. JUnit 5 Measuring Real Container Start and JDBC Readiness Cost
 
-Không đo startup bằng một `@Test` thông thường sau `@Container static` rồi lấy thời gian của method: JUnit extension đã start container **trước khi method bắt đầu**, nên kết quả thiếu phần quan trọng nhất.
+Never measure startup with an ordinary `@Test` after `@Container static` by timing the method: the JUnit extension starts the container **before the method begins**, missing the largest chunk.
 
-Muốn đo `start()` trực tiếp, bài test **tự quản lý lifecycle**:
+To measure `start()` directly, let the test **manage the lifecycle itself**:
 
 ```java
 package com.acme.testing;
@@ -150,59 +150,59 @@ class PostgresStartupCostTests {
 }
 ```
 
-**Dependency cần có:** JUnit 5, AssertJ, PostgreSQL JDBC driver, và Testcontainers Java 2.x `org.testcontainers:testcontainers-postgresql` (import `org.testcontainers.postgresql.PostgreSQLContainer`). Bài test này **không cần `@Testcontainers`/`@Container`**: `try-with-resources` sở hữu việc `close()` ngay cả khi assertion lỗi.
+**Required dependencies:** JUnit 5, AssertJ, PostgreSQL JDBC driver, and Testcontainers Java 2.x `org.testcontainers:testcontainers-postgresql` (import `org.testcontainers.postgresql.PostgreSQLContainer`). This test **does not need `@Testcontainers`/`@Container`**: `try-with-resources` owns `close()` even when assertions fail.
 
-### Diễn giải ba số đo
+### Interpreting the Three Measurements
 
-- `container_ready_ms`: gồm Docker image availability/pull (nếu có), tạo process, start và wait strategy của `PostgreSQLContainer`. **Không thể** dùng một số này để suy riêng đúng thời gian tải image.
-- `jdbc_query_ms`: từ lúc container start trả về đến sau JDBC handshake và `SELECT 1`; có cả tạo connection/statement.
-- `close_ms`: phần đóng container theo đường Java bình thường, không đại diện mọi cleanup bất đồng bộ của Docker runner.
+- `container_ready_ms`: includes Docker image availability/pull (if any), container creation, start, and `PostgreSQLContainer`'s wait strategy. You **cannot** deduce exact image pull duration from this single number alone.
+- `jdbc_query_ms`: from when container start returns until after JDBC handshake and `SELECT 1`; includes creating the connection/statement.
+- `close_ms`: Java-side container shutdown, not representative of all asynchronous Docker runner cleanup.
 
-Test xác nhận PostgreSQL **thực sự trả lời JDBC**; nó không chạy schema migration hay `@ApplicationModuleTest`. Những bước sau cần được đo riêng trong suite Spring.
+The test confirms PostgreSQL **genuinely answers JDBC**; it does not run schema migrations or `@ApplicationModuleTest`. Those downstream steps must be measured separately in the Spring suite.
 
-**Cách kiểm chứng:** chạy bài test trên runner sạch và runner có image cache, thu các dòng `TC_METRIC` kèm logs pull image; so sánh các lần lặp trong cùng điều kiện CPU/RAM/runner. Không được gọi lượt chạy đầu trên máy phát triển là “cold” nếu image `postgres:17-alpine` đã tồn tại.
+**How to validate:** run the test on both a clean runner and a cached-image runner, collecting `TC_METRIC` lines alongside image pull logs; compare repeated runs under identical CPU/RAM/runner conditions. Never call the first run on a developer workstation "cold" if `postgres:17-alpine` is already cached locally.
 
-## 4. Thiết kế phép đo CI không gây kết luận sai
+## 4. Designing CI Benchmarks Without False Conclusions
 
-Đo một lần rất dễ gây nhiễu bởi network, image cache, CPU throttle, JVM JIT, disk hoặc parallel jobs. Hãy xác định **kịch bản** trước khi so số liệu.
+Single measurements are easily skewed by network variance, image caches, CPU throttling, JVM JIT, disk I/O, or parallel jobs. Define **scenarios** before comparing numbers.
 
-| Nhóm đo | Điều kiện giữ cố định | Thước đo chính |
+| Measurement Group | Held Constant | Primary Metric |
 | --- | --- | --- |
-| **Cold CI runner** | Runner mới, image không có sẵn, version image pin | Pull time, `container_ready_ms`, end-to-end job |
-| **Warm image cache** | Cùng image và runner đã có image, vẫn tạo container mới | `container_ready_ms` không chứa pull đáng kể |
-| **Warm context** | Cùng JVM, context cache key tương đương, không làm bẩn context | Số context loads, cache hit/miss, số container starts |
-| **Multiple containers** | Cùng bộ DB/broker và tài nguyên runner | Sequential vs parallel startup wall-clock |
-| **Full module suite** | Cùng test set, fixture, forks và CI resources | Job duration, p50/p95, failure rate, số lần rerun |
+| **Cold CI runner** | Fresh runner, image absent, pinned image version | Pull time, `container_ready_ms`, end-to-end job |
+| **Warm image cache** | Same image and runner already holding image, still creating new container | `container_ready_ms` without significant pull overhead |
+| **Warm context** | Same JVM, matching context cache key, no dirtying of context | Context loads, cache hits/misses, container starts |
+| **Multiple containers** | Same DB/broker set and runner resources | Sequential vs. parallel startup wall-clock |
+| **Full module suite** | Same test set, fixtures, forks, and CI resources | Job duration, p50/p95, failure rate, rerun count |
 
-### Checklist thu số liệu
+### Measurement Collection Checklist
 
-1. Ghi commit/build config, Docker/Testcontainers/Spring Boot version, image tag và CPU/RAM runner.
-2. Ghi loại runner: **ephemeral** hay **persistent**; image cache có sẵn không.
-3. Ghi số JVM forks, song song ở mức job/test class/method và số container đồng thời.
-4. Thu log mốc `container.start()`/readiness, Spring context load, Flyway/Liquibase, test methods và teardown.
-5. Chạy nhiều lượt tương đương; báo **median/p50, p95**, số lần timeout/fail và độ lệch, không chỉ “lần nhanh nhất”.
-6. Giữ nguyên assertions và dữ liệu test; tối ưu không được vô tình giảm lượng kiểm chứng.
-7. Chạy lại trên **runner sạch** để bảo đảm cấu hình không chỉ hoạt động nhờ state cũ.
+1. Record commit/build config, Docker/Testcontainers/Spring Boot versions, image tags, and runner CPU/RAM.
+2. Record runner type: **ephemeral** or **persistent**; whether image cache is pre-populated.
+3. Record JVM fork count, concurrency at job/test class/method level, and simultaneous containers.
+4. Collect logs for `container.start()`/readiness, Spring context load, Flyway/Liquibase, test methods, and teardown.
+5. Run multiple comparable iterations; report **median/p50, p95**, timeout/failure counts, and variance—never just "fastest run."
+6. Keep assertions and test data unchanged; optimization must never silently weaken verification.
+7. Re-run on a **clean runner** to ensure the setup doesn't rely on stale state.
 
-### Spring Context cache là một nguồn metric riêng
+### Spring Context Cache as a Dedicated Metric Source
 
-Spring Framework lưu `ApplicationContext` trong **static cache của cùng JVM**, dùng key tạo từ configuration, imports, active profiles, property sources, bean overrides và các customizers khác. Theo tài liệu, cache mặc định có giới hạn **32 contexts** và dùng LRU eviction.
+Spring Framework stores `ApplicationContext` instances in a **per-JVM static cache**, keyed by configuration, imports, active profiles, property sources, bean overrides, and other customizers. Per the documentation, the default cache holds **32 contexts** using LRU eviction.
 
-Bật log cache trong test profile hoặc cấu hình test:
+Enable cache logging in a test profile or test config:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
 ```
 
-Xem các lượt **hit/miss** và số context được load. Khi một test dùng `@DirtiesContext`, có thêm một lần bootstrap về sau; khi mỗi class có một `@MockitoBean`/test property khác nhau, các cache keys có thể khác và làm tăng startup.
+Inspect **hits/misses** and how many contexts are loaded. `@DirtiesContext` triggers an extra bootstrap later; giving each class a different `@MockitoBean` or test property changes cache keys and increases startups.
 
-**Không ép tăng `spring.test.context.cache.maxSize` ngay lập tức**: đó chỉ là một biến tham số. Phải xác nhận cache eviction thật sự là nguyên nhân chậm; giữ quá nhiều contexts còn tăng RAM và số container đang sống.
+**Do not immediately crank up `spring.test.context.cache.maxSize`**: that is only a tuning knob. Confirm cache eviction is truly the bottleneck first; retaining too many contexts increases RAM usage and live container count.
 
-## 5. Giảm số lần start bằng Spring-managed container và module context
+## 5. Reducing Starts with Spring-Managed Containers and Module Contexts
 
-Đối với các bài `@ApplicationModuleTest` thực sự cần PostgreSQL, cách giảm chi phí an toàn thường là **start container một lần trên mỗi Spring `ApplicationContext`**, dùng Spring Boot `@Bean @ServiceConnection`.
+For `@ApplicationModuleTest` tests that genuinely require PostgreSQL, a safe way to cut overhead is **starting the container once per Spring `ApplicationContext`** using Spring Boot `@Bean @ServiceConnection`.
 
-### 5.1. Cấu hình một PostgreSQL container cho module shipping
+### 5.1. Configuring One PostgreSQL Container for the Shipping Module
 
 `src/test/java/com/acme/shipping/ShippingPostgresITConfig.java`:
 
@@ -228,17 +228,17 @@ class ShippingPostgresITConfig {
 }
 ```
 
-Để biên dịch, project phải quản lý một bộ version **Spring Boot/Spring Modulith/Testcontainers tương thích**, có `spring-boot-testcontainers`, `testcontainers-postgresql`, `spring-modulith-starter-test`, PostgreSQL JDBC driver, `spring-boot-starter-test` và JDBC/JPA starter tương ứng.
+To compile, the project must manage a compatible **Spring Boot / Spring Modulith / Testcontainers** version set with `spring-boot-testcontainers`, `testcontainers-postgresql`, `spring-modulith-starter-test`, PostgreSQL JDBC driver, `spring-boot-starter-test`, and the corresponding JDBC/JPA starter.
 
-**Đặc tính lifecycle:**
+**Lifecycle traits:**
 
-- `@ServiceConnection` tạo connection details cho Spring Boot `DataSource`.
-- Container là **Spring bean**, được start trước các bean phụ thuộc và stop sau khi các bean đó bị destroy.
-- Khi Spring TestContext tái sử dụng context, container bean cũng có thể được dùng lại giữa các phương thức/lớp.
-- **Không** thêm `@Testcontainers`/`@Container` hoặc gọi `start()/stop()` thủ công với bean này.
-- Reuse **process** không tự xóa row DB; dữ liệu test phải độc lập.
+- `@ServiceConnection` supplies connection details for Spring Boot `DataSource`.
+- The container is a **Spring bean**, started before dependent beans and stopped after those beans are destroyed.
+- When Spring TestContext reuses the context, the container bean is reused across methods/classes.
+- **Do not** add `@Testcontainers`/`@Container` or call `start()/stop()` manually on this bean.
+- Reusing the **process** does not wipe DB rows automatically; test data must be independent.
 
-### 5.2. Hai phép kiểm cùng module, không tạo container cho mỗi method
+### 5.2. Two Checks in the Same Module Without Creating a Container per Method
 
 `src/test/java/com/acme/shipping/ShippingPostgresModuleTests.java`:
 
@@ -280,72 +280,72 @@ class ShippingPostgresModuleTests {
 }
 ```
 
-Hai test method **không cần tạo PostgreSQL mới** giữa chúng. Spring quản lý container theo context; xác nhận hiệu quả thực tế bằng cache DEBUG logs và Testcontainers container-start logs.
+The two test methods **do not spin up a new PostgreSQL** between them. Spring manages the container per context; confirm actual behavior via DEBUG cache logs and Testcontainers container-start logs.
 
-**Không suy rằng mọi test class dùng `@ApplicationModuleTest` đều tự động chia một context.** Import, properties, mock bean, profiles, test bootstrap mode hay JVM forks khác nhau đều có thể làm thay đổi cache key hoặc ngăn chia sẻ context.
+**Do not assume every `@ApplicationModuleTest` class automatically shares one context.** Differing imports, properties, mock beans, profiles, test bootstrap modes, or JVM forks alter cache keys or prevent context sharing.
 
-### 5.3. Vì sao kiểu JUnit container có thể làm CI chậm?
+### 5.3. Why Can JUnit-Style Containers Slow Down CI?
 
-| Khai báo | Số lần start trong tình huống đơn giản | Rủi ro |
+| Declaration | Start Frequency in Simple Cases | Risk |
 | --- | --- | --- |
-| Instance `@Container` | Mỗi test method | Startup cao nhất nếu có nhiều method |
-| Static `@Container` | Mỗi test class | Ít hơn, nhưng không sống qua nhiều class |
-| Spring `@Bean @ServiceConnection` | Mỗi Spring context được tạo | Phù hợp cache context; vẫn cần isolation DB |
-| Static singleton manual | Một lần trong JVM nếu quản lý đúng | Khó quản lý ownership, state giữa test classes |
-| `withReuse(true)` experimental | Có thể qua nhiều JVM/runs | **Không phù hợp CI**; state không tái lập |
+| Instance `@Container` | Per test method | Highest startup cost with many methods |
+| Static `@Container` | Per test class | Fewer starts, yet does not span multiple classes |
+| Spring `@Bean @ServiceConnection` | Per created Spring context | Aligns with context caching; still needs DB isolation |
+| Manual static singleton | Once per JVM if managed properly | Harder ownership and cross-class state management |
+| Experimental `withReuse(true)` | Potentially across JVMs/runs | **Unsuitable for CI**; non-reproducible state |
 
-Spring Boot cảnh báo trường hợp JUnit `static @Container` **đã dừng** sau class A trong khi cached Spring context vẫn sống và được tái sử dụng bởi class B. Việc tối ưu startup bằng cách “dùng static container” nhưng sai lifecycle có thể làm **CI flaky**, tốn nhiều thời gian rerun hơn số thời gian tiết kiệm.
+Spring Boot warns about JUnit `static @Container` **stopping** after Class A while the cached Spring context stays alive and gets reused by Class B. Optimizing startup via a "static container" with mismatched lifecycles can make **CI flaky**, burning more rerun time than it saves.
 
-## 6. Tối ưu image pull và runner: cold cache khác reuse container
+## 6. Optimizing Image Pulls and Runners: Cold Cache vs. Container Reuse
 
-Tại mỗi job, container startup còn phụ thuộc nơi đặt **Docker image layers**:
+In every job, container startup also depends on where **Docker image layers** reside:
 
-- **Runner ephemeral:** có thể phải pull image mỗi job nếu base image/runner cache chưa có layer.
-- **Runner persistent:** có thể dùng lại image layer đã tải; nhưng cần quản lý disk quota và không để dữ liệu test bị giữ ngoài ý muốn.
-- **Image registry:** latency, bandwidth, authentication và rate limit có thể chiếm phần lớn **cold startup**.
-- **Image tag:** dùng version pin (ví dụ `postgres:17-alpine`), không dùng `latest` để kiểm chứng tính tái lập.
-- **Image pull policy:** Testcontainers mặc định có thể dùng image từ local Docker cache nếu có; policy thay đổi hành vi tải image, không làm Spring tự reuse container.
+- **Ephemeral runners:** may pull images on every job unless base images or runner caches include those layers.
+- **Persistent runners:** reuse already-pulled image layers, yet require disk quota management and preventing unintended leftover test data.
+- **Image registries:** latency, bandwidth, authentication, and rate limits can dominate **cold startup**.
+- **Image tags:** pin explicit versions (e.g., `postgres:17-alpine`), never `latest`, to preserve reproducibility.
+- **Image pull policy:** Testcontainers defaults to using local Docker cache when present; pull policies govern image fetching, not Spring container reuse.
 
-### Quy trình an toàn
+### Safe Workflow
 
-1. Ghi lại **image tag** được các bài kiểm thử thực sự cần.
-2. Trên CI runner do tổ chức sở hữu/cho phép, cấu hình image caching hoặc pre-pull có quản lý theo chính sách runner.
-3. So sánh **cold runner** và **warm runner** riêng, không gộp hai loại thành một con số.
-4. Theo dõi disk pressure và số image tag; nhiều tag hơi khác nhau có thể làm cache mất tác dụng.
-5. Đừng chia sẻ **database data volume** chỉ để tận dụng Docker image cache. **Image layer cache** và **running container/data volume reuse** là hai cơ chế khác nhau.
+1. Document the exact **image tags** actually required by tests.
+2. On organization-owned/authorized CI runners, configure image caching or managed pre-pull per runner policy.
+3. Compare **cold runners** and **warm runners** separately—never merge both into one average.
+4. Monitor disk pressure and image tag proliferation; too many slightly different tags defeat caching.
+5. Never share **database data volumes** just to reuse a Docker image cache. **Image layer caching** and **reusing running containers/data volumes** are two entirely different mechanisms.
 
-Ví dụ lệnh pre-pull **chỉ trên runner có quyền sử dụng Docker**:
+Example pre-pull command **only on runners authorized to use Docker**:
 
 ```bash
 docker pull postgres:17-alpine
 ```
 
-Lệnh này tải image, **không** khởi động PostgreSQL và không tạo test database. Để kiểm chứng giá trị, đo riêng thời gian pre-pull và **tổng thời gian job**; di chuyển pull sang một step khác cùng job không tự làm tổng wall-clock giảm.
+This command fetches the image; it **does not** start PostgreSQL or create a test database. To verify its value, measure pre-pull time and **total job duration** separately; shifting the pull into an earlier step of the same job does not by itself shrink total wall-clock time.
 
-### Vì sao không bật experimental reusable containers trên CI?
+### Why Avoid Experimental Reusable Containers in CI?
 
-`withReuse(true)` cần opt-in và chủ động giữ container sau khi chương trình kết thúc. Testcontainers chính thức ghi rõ đây là tính năng **thực nghiệm và không phù hợp cho CI**, vì trạng thái cũ, cleanup và networking có thể gây vấn đề. Dùng lại **Spring container bean trong một run** thường là điểm tối ưu hợp lý hơn: giảm startup mà giữ lifecycle có chủ sở hữu và có điểm kết thúc.
+`withReuse(true)` requires opt-in and deliberately leaves containers running after the program exits. Testcontainers explicitly states it is **experimental and unsuitable for CI**, because stale state, cleanup, and networking cause issues. Reusing **Spring container beans within a single run** is usually the sweet spot: cutting startups while preserving clear lifecycle ownership and shutdown.
 
-**Bảo mật:** truy cập Docker daemon/socket trên CI là quyền nhạy cảm. Không đưa Docker socket của host production vào job chạy mã không đáng tin, và không dùng `docker system prune -a --volumes` trên daemon dùng chung để “dọn sau benchmark”.
+**Security:** Docker daemon/socket access in CI is a sensitive privilege. Never pass a production host's Docker socket into jobs running untrusted code, and never run `docker system prune -a --volumes` on a shared daemon to "clean up after benchmarking."
 
-## 7. Khởi động song song: khi nào giảm critical path, khi nào phản tác dụng?
+## 7. Parallel Startup: When Does It Cut the Critical Path, and When Does It Backfire?
 
-Nếu suite cần **PostgreSQL và Kafka độc lập**, start tuần tự có thể cho một critical path dài:
+If a suite needs **independent PostgreSQL and Kafka instances**, sequential startup creates a long critical path:
 
 ```text
-Sequential (minh họa)
+Sequential (illustrative)
 PostgreSQL startup ──────────┐
                              Kafka startup ──────────┐
                                                       Spring bootstrap
 ```
 
-Nếu chúng **không phụ thuộc nhau**, một số phiên bản Spring Boot cho phép các **container beans** start song song:
+If they **do not depend on each other**, some Spring Boot versions let **container beans** start in parallel:
 
 ```properties
 spring.testcontainers.beans.startup=parallel
 ```
 
-Tài liệu Spring Boot mô tả giá trị mặc định là `sequential` và lựa chọn `parallel` cho container beans. Đặt property này ở **test configuration** có chủ đích và đo lại. Không nhầm nó với “chạy JUnit test methods song song”.
+Spring Boot documentation specifies `sequential` as the default and `parallel` as an option for container beans. Set this property intentionally in **test configuration** and re-measure. Do not confuse it with "running JUnit test methods in parallel."
 
 ```mermaid
 flowchart TB
@@ -357,54 +357,54 @@ flowchart TB
     E --> F
 ```
 
-### Điều kiện nên bật song song
+### Conditions for Enabling Parallel Startup
 
-- Dependency thực sự độc lập; không có service phải **ready** trước khi service còn lại khởi động.
-- Runner có đủ CPU, RAM, network bandwidth và Docker capacity.
-- Không tạo quá nhiều broker/DB đồng thời khiến tất cả **tranh tài nguyên** và timeout.
-- Cấu hình không vô tình tạo nhiều Spring contexts riêng chỉ vì thay property ở từng class.
-- Metrics p50/p95 và số lỗi phải tốt hơn khi chạy tuần tự.
+- Dependencies are genuinely independent; neither service must be **ready** before the other starts.
+- Runners have ample CPU, RAM, network bandwidth, and Docker capacity.
+- Avoid launching too many simultaneous brokers/DBs that **contend for resources** and time out.
+- Configuration does not accidentally spawn extra Spring contexts by varying properties across classes.
+- Both p50/p95 metrics and failure rates improve over sequential runs.
 
-**Không khuyến nghị** bật parallel container startup cho mọi suite mà không thử nghiệm. Với CPU/RAM ít, chạy 4 PostgreSQL + 4 Kafka đồng thời có thể **chậm hơn** vì contention và làm tăng flaky tests.
+**Do not blindly enable** parallel container startup for every suite without testing. On low-CPU/RAM runners, booting 4 PostgreSQL + 4 Kafka containers simultaneously can run **slower** due to contention and increase flakiness.
 
-### Ba loại song song phải phân biệt
+### Three Types of Parallelism to Distinguish
 
-| Tầng | Ví dụ | Điều cần kiểm soát |
+| Layer | Example | What Must Be Controlled |
 | --- | --- | --- |
-| **Parallel container beans** | `spring.testcontainers.beans.startup=parallel` | Độc lập startup và Docker resources |
-| **Parallel JUnit methods/classes** | JUnit Jupiter parallel execution | Dữ liệu chung, Spring context, listener và test order |
-| **Parallel CI jobs/JVM forks** | Nhiều runner jobs/build workers | Image cache, RAM, volume/network, Spring cache không chia sẻ qua JVM |
+| **Parallel container beans** | `spring.testcontainers.beans.startup=parallel` | Startup independence and Docker resources |
+| **Parallel JUnit methods/classes** | JUnit Jupiter parallel execution | Shared data, Spring contexts, listeners, and test order |
+| **Parallel CI jobs/JVM forks** | Multiple runner jobs / build workers | Image caches, RAM, volumes/networks, unshared Spring caches across JVMs |
 
-Testcontainers JUnit Jupiter extension được tài liệu nêu là chỉ được thử nghiệm với **test execution tuần tự**; chạy parallel bằng extension không được hỗ trợ chính thức. Không dùng “test passed một lần khi parallel” làm bảo chứng cho cách tổ chức đó.
+Testcontainers' JUnit Jupiter extension is documented as tested only with **sequential test execution**; parallel execution via the extension is not officially supported. Never treat "tests passed once in parallel" as proof of thread-safety for that setup.
 
-**Đo độ lợi:** so thời gian từ trước khi start container đầu tiên tới khi **cả hai dependency sẵn sàng**, không cộng chồng các log duration rồi gọi đó là CI wall-clock.
+**Measuring the gain:** compare wall-clock duration from before the first container starts until **both dependencies are ready**, rather than adding overlapping log durations and calling it CI wall-clock time.
 
-## 8. Tối ưu migration và fixture nhưng không làm yếu test module
+## 8. Optimizing Migrations and Fixtures Without Weakening Module Tests
 
-Container đã sẵn sàng không có nghĩa Spring context đã bootstrap xong:
+A ready container does not mean the Spring context has finished bootstrapping:
 
-- JDBC driver/connection pool còn phải kết nối.
-- Flyway/Liquibase có thể chạy nhiều migrations.
-- Bean wiring và listener cần khởi tạo.
-- Kafka topics/consumer group cần chuẩn bị.
-- Given cho bài test phải được tạo/commit đúng transaction.
-- Event xử lý bất đồng bộ cần deadline riêng để quan sát state cuối.
+- JDBC drivers/connection pools still must connect.
+- Flyway/Liquibase may execute multiple migrations.
+- Bean wiring and listeners must initialize.
+- Kafka topics/consumer groups must be prepared.
+- Given fixtures for tests must be inserted/committed in proper transactions.
+- Async event processing needs its own deadline to observe final state.
 
-### Làm gì trước khi tối ưu?
+### What to Do Before Optimizing
 
-| Thao tác | Tối ưu hợp lý | Tránh |
+| Operation | Sensible Optimization | Avoid |
 | --- | --- | --- |
-| **Migration** | Chạy đúng chuỗi migration production; nhóm test cần DB clean dùng DB/schema riêng | Bỏ migrations/constraint chỉ để giảm thời gian |
-| **Fixture** | Tạo đúng bản ghi test cần; setup theo khóa riêng | Seed toàn bộ dump production cho mỗi method |
-| **DB cleanup** | `DELETE ... WHERE business_key = ?` khi test chia DB | `TRUNCATE` toàn bảng đang được test khác dùng |
-| **Async assertion** | `Scenario.andWaitForStateChange` theo state đã commit | `Thread.sleep(...)` hoặc chỉ chờ event input |
-| **Wait strategy** | Readiness phù hợp DB/broker | Thay health/protocol check bằng port-only để “nhanh hơn” |
-| **Test scope** | `@ApplicationModuleTest` tối thiểu đủ module | Mở rộng `ALL_DEPENDENCIES` không có lý do |
-| **Broker** | Dựng Kafka/RabbitMQ chỉ cho test external delivery | Kafka container trong unit/architecture test |
+| **Migrations** | Run the real production migration chain; clean-DB test group uses its own DB/schema | Skipping migrations/constraints just to shave seconds |
+| **Fixtures** | Insert only needed test records; key setup by unique ID | Seeding an entire production dump per method |
+| **DB cleanup** | `DELETE ... WHERE business_key = ?` when tests share a DB | `TRUNCATE` on a whole table used by other tests |
+| **Async assertions** | `Scenario.andWaitForStateChange` on committed state | `Thread.sleep(...)` or waiting only on input events |
+| **Wait strategies** | Readiness appropriate to the DB/broker | Replacing health/protocol checks with port-only to be "faster" |
+| **Test scope** | Minimum sufficient `@ApplicationModuleTest` module scope | Expanding to `ALL_DEPENDENCIES` without reason |
+| **Brokers** | Boot Kafka/RabbitMQ only for external delivery tests | Kafka containers in unit/architecture tests |
 
-### Ví dụ một phép kiểm nghiệp vụ chờ đúng state
+### Example of a Business Check Waiting for the Right State
 
-Giả sử shipping module có `ShipmentRequested(UUID id)` (public event contract), listener `@ApplicationModuleListener` ghi bảng `shipment_requests(id, state)` và `ShipmentRepository.statusOf(UUID)` query state đã commit. Đây là **các class do ứng dụng cung cấp**, không phải class của Testcontainers.
+Suppose the `shipping` module defines `ShipmentRequested(UUID id)` (public event contract), an `@ApplicationModuleListener` writes to `shipment_requests(id, state)`, and `ShipmentRepository.statusOf(UUID)` queries committed state. These are **application-provided classes**, not Testcontainers classes.
 
 ```java
 @Test
@@ -425,34 +425,34 @@ void eventEventuallyProducesCommittedState(Scenario scenario) {
 }
 ```
 
-Đoạn trên nằm trong `@ApplicationModuleTest` đã inject `TransactionTemplate transactions` và `ShipmentRepository shipments`, có import `java.util.UUID`, `java.time.Duration`, `org.springframework.modulith.test.Scenario` cùng AssertJ. Đây là **bước kiểm chứng nghiệp vụ**, không phải đo container startup.
+This snippet lives inside an `@ApplicationModuleTest` injecting `TransactionTemplate transactions` and `ShipmentRepository shipments`, importing `java.util.UUID`, `java.time.Duration`, `org.springframework.modulith.test.Scenario`, and AssertJ. This is **business verification**, not container startup measurement.
 
-**Tại sao đặc biệt liên quan tới chi phí CI?**
+**Why does this directly impact CI cost?**
 
-- Nếu thay cơ chế đợi bằng `Thread.sleep(3000)` ở 100 test, CI tốn thêm thời gian ngủ cố định dù listener hoàn tất sớm.
-- Nếu predicate không lọc `id`, một hàng từ test khác có thể khiến bài test pass giả khi container được reuse.
-- Nếu JUnit `@Transactional` rollback test-managed transaction nhưng listener đã commit trong transaction riêng, không cleanup sẽ làm suite chậm/flaky ở những lượt sau.
-- Nếu đặt timeout quá ngắn chỉ để “tối ưu”, CI có thể phát sinh rerun tốn hơn; timeout phải có căn cứ từ phân phối độ trễ thật.
+- Replacing condition waits with `Thread.sleep(3000)` across 100 tests wastes fixed sleep time even when listeners finish early.
+- If predicates don't filter by `id`, another test's row in a reused container can trigger a false pass.
+- If JUnit `@Transactional` rolls back the test-managed transaction while the listener committed in its own transaction, skipping cleanup slows down or destabilizes subsequent runs.
+- Setting timeouts too short merely to "optimize" triggers expensive CI reruns; base timeouts on real latency distributions.
 
-### Không nhập nhằng các deadline
+### Never Conflate Deadlines
 
-**Container startup timeout** kiểm soát khi nào dependency được coi là ready. **Scenario business timeout** kiểm soát khoảng thời gian sau stimulus mà state/event phải xuất hiện. Hai deadline không thay thế nhau và cần được đo/ghi log riêng.
+**Container startup timeout** governs when infrastructure is considered ready. **Scenario business timeout** governs the window after a stimulus within which state/events must appear. Neither deadline replaces the other, and both should be measured and logged separately.
 
-## 9. Quality gate theo chi phí và rủi ro: không bỏ mất loại lỗi quan trọng
+## 9. Cost- and Risk-Aligned Quality Gates: Don't Drop Critical Defect Classes
 
-Một cấu trúc pipeline minh họa:
+An illustrative pipeline structure:
 
 ```mermaid
 flowchart TD
     A["Commit / Pull request"] --> B["Compile + unit tests"]
     B --> C["ApplicationModules.verify()"]
-    C --> D["@ApplicationModuleTest không Docker"]
+    C --> D["Containerless @ApplicationModuleTest"]
     D --> E["PostgreSQL container tests"]
-    E --> F["Kafka/RabbitMQ tests khi có hợp đồng"]
+    E --> F["Kafka/RabbitMQ tests when contracted"]
     F --> G["Quality gate PASS"]
 ```
 
-Test kiến trúc tách riêng:
+Separate architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -467,96 +467,96 @@ class ModuleArchitectureTests {
 }
 ```
 
-Thay `Application.class` bằng lớp Spring Boot application thực tế. Bài test này không cần Docker; đừng buộc nó đợi PostgreSQL chỉ vì tất cả test đặt chung một integration suite.
+Replace `Application.class` with your real Spring Boot application class. This test needs no Docker; never force it to wait on PostgreSQL merely because everything lives in one integration suite.
 
-### Thiết kế các tầng theo ngân sách thời gian
+### Designing Layers Around Time Budgets
 
-| Tầng | Tần suất đề xuất | Chi phí lớn nhất | Gate cần giữ |
+| Layer | Suggested Cadence | Largest Cost | Gate to Preserve |
 | --- | --- | --- | --- |
-| Unit + architecture | Mỗi PR/commit | JVM/compile | Phải nhanh, không cần Docker |
-| Module tests không container | Mỗi PR/commit | Spring bootstrap | Phụ thuộc module và event behavior |
-| PostgreSQL container | Mỗi PR hoặc stage CI bắt buộc theo rủi ro | Pull, DB startup, migrations | SQL dialect, constraint, transaction |
-| Broker integration | Mỗi PR hoặc integration stage theo rủi ro | Broker startup, consumer readiness | Delivery, topic/routing, payload |
-| Recovery/migration-from-empty | Release/merge gate theo criticality | DB/broker sạch và setup đặc thù | Upgrade, duplicate retry, phục hồi |
+| Unit + architecture | Every PR/commit | JVM/compile | Must stay fast, Docker-free |
+| Containerless module tests | Every PR/commit | Spring bootstrap | Module dependencies and event behavior |
+| PostgreSQL container | Every PR or risk-mandated CI stage | Pull, DB startup, migrations | SQL dialects, constraints, transactions |
+| Broker integration | Every PR or risk-mandated integration stage | Broker startup, consumer readiness | Delivery, topics/routing, payloads |
+| Recovery/migration-from-empty | Release/merge gate per criticality | Clean DB/broker and specialized setup | Upgrades, duplicate retries, recovery |
 
-Đây là **gợi ý tổ chức**, không phải lý do tự động bỏ test rủi ro cao khỏi PR. Nếu thay đổi ảnh hưởng migration hoặc event broker contract, CI của thay đổi đó phải có phép kiểm tương ứng trước merge/release.
+This is an **organizational guideline**, not an excuse to automatically drop high-risk tests from PRs. If a change touches migrations or event broker contracts, that change's CI must run the matching checks before merge/release.
 
-### Ví dụ lệnh chạy (phụ thuộc cấu hình build của dự án)
+### Example Execution Commands (Depending on Project Build Config)
 
 ```bash
-# Maven: chạy test theo lifecycle đã được project khai báo.
+# Maven: run tests per the project's declared lifecycle.
 ./mvnw -B test
 
-# Gradle: chạy test theo các task đã được project cấu hình.
+# Gradle: run tests per the project's configured tasks.
 ./gradlew test
 ```
 
-Nếu project tách integration tests bằng Maven Failsafe hoặc Gradle `integrationTest` task, gate phải **gọi đúng stage/task đó**. Không mặc định `mvn test` hoặc `gradle test` đã chạy mọi `*IT`.
+If the project separates integration tests via Maven Failsafe or a Gradle `integrationTest` task, the gate must **invoke that exact stage/task**. Never assume `mvn test` or `gradle test` runs every `*IT`.
 
-**Không nên tự động skip container tests** khi Docker không sẵn trong một stage bắt buộc: gate sẽ chuyển từ “đã kiểm chứng” thành “không hề chạy”. Sửa runner hoặc phân tách stage rõ ràng, ghi nhận tình trạng test chưa được thực thi.
+**Never silently skip container tests** when Docker is missing in a mandatory stage: the gate silently degrades from "verified" to "never executed." Fix the runner or separate stages explicitly, recording unexecuted status clearly.
 
-## 10. Runbook chẩn đoán chi phí, checklist và bài tập
+## 10. Cost Diagnostics Runbook, Checklist, and Practice Exercises
 
-### Bảng giải thích số liệu bất thường
+### Anomaly Diagnostic Table
 
-| Triệu chứng CI | Nghi ngờ đầu tiên | Phép kiểm |
+| CI Symptom | First Suspect | Check |
 | --- | --- | --- |
-| Lần đầu rất chậm, lần sau nhanh | Image pull/cache | Logs image pull, runner mới/cũ, image tag |
-| Mỗi method tốn thời gian start PostgreSQL | Instance `@Container` | Đếm container start, chuyển scope khi hợp đồng cho phép |
-| Nhiều class tạo context mới | Cache key khác, forks, `@DirtiesContext` | Spring cache DEBUG hits/misses; imports/profiles/bean overrides |
-| Đổi sang static container thì suite flaky | JUnit stop container trước cached context | Chọn Spring-managed bean/lifecycle thích hợp |
-| Parallel startup chậm hơn sequential | CPU/RAM/network contention | So critical path, resource metrics, p95 timeout |
-| DB container start nhanh nhưng test chậm | Migration/fixture | Flyway logs, SQL setup, connection pool |
-| Kafka ready nhưng test đợi lâu | Consumer assignment/offset | Topic/group/partition/log listener |
-| `Scenario` tốn nhiều thời gian | Predicate yếu/sai hoặc listener lỗi | Correlation ID, state query, transaction logs |
-| Pipeline tổng không giảm sau pre-pull | Chi phí chỉ chuyển sang step pre-pull | So **job wall-clock**, không chỉ `container.start()` |
-| Test pass riêng nhưng fail suite | DB data/registry/async retry leakage | UUID, cleanup, context reuse và retry logs |
-| Image pull timeout hoặc registry throttling | Registry/network/permission | Registry status, tags, auth, retries có giới hạn |
-| CI cần rerun nhiều lần | Flaky test làm tăng chi phí tổng | Đo failure rate và root cause, không chỉ duration pass |
+| First run very slow, subsequent runs fast | Image pull/cache | Image pull logs, fresh/warm runner, image tag |
+| Every method pays PostgreSQL startup time | Instance `@Container` | Count container starts; widen scope if contract permits |
+| Many classes spawn new contexts | Different cache keys, forks, `@DirtiesContext` | Spring cache DEBUG hits/misses; imports/profiles/bean overrides |
+| Switching to static container made suite flaky | JUnit stopped container before cached context | Switch to Spring-managed bean/lifecycle |
+| Parallel startup slower than sequential | CPU/RAM/network contention | Compare critical path, resource metrics, p95 timeouts |
+| DB container starts fast yet tests are slow | Migrations/fixtures | Flyway logs, SQL setup, connection pools |
+| Kafka ready yet tests wait long | Consumer assignment/offsets | Topic/group/partition/listener logs |
+| `Scenario` takes a long time | Weak/wrong predicate or listener error | Correlation ID, state query, transaction logs |
+| Total pipeline didn't shrink after pre-pull | Cost merely moved to pre-pull step | Compare **job wall-clock**, not just `container.start()` |
+| Passes alone yet fails in suite | DB data/registry/async retry leakage | UUIDs, cleanup, context reuse, retry logs |
+| Image pull timeouts or registry throttling | Registry/network/permissions | Registry status, tags, auth, bounded retries |
+| CI needs frequent reruns | Flaky tests inflating total cost | Track failure rate and root causes, not only passing duration |
 
-### Checklist tối ưu có kiểm chứng
+### Verification-Backed Optimization Checklist
 
-- [ ] Có baseline theo **cùng code/test set/runner class**, phân biệt cold và warm cache.
-- [ ] Đã đo `container.start()` và first query; không dùng JUnit method time để suy container static startup.
-- [ ] Đếm Spring TestContext cache hits/misses, container starts và JVM forks.
-- [ ] Đã chọn scope thích hợp: module test không container, PostgreSQL hoặc broker thật khi cần.
-- [ ] Container trong Spring test có lifecycle gắn context; không bị JUnit stop trước khi context đóng.
-- [ ] Giữ image tag ổn định, có chính sách caching/pre-pull an toàn và đo **tổng job time**.
-- [ ] Không bật `withReuse(true)` experimental trên CI.
-- [ ] Chỉ bật parallel container startup nếu các service độc lập và runner đủ tài nguyên.
-- [ ] Không giảm độ mạnh wait strategy, bỏ migrations hoặc thay thế assertions bằng sleep.
-- [ ] Fixture và cleanup có business key riêng; state được quan sát **sau commit**.
-- [ ] Đo p50, p95, timeout rate và rerun rate trước/sau; tối ưu mà flaky tăng là chưa đạt.
-- [ ] Chạy architecture verify độc lập với Docker, tích hợp DB/broker vẫn có gate phù hợp.
-- [ ] Không xóa Docker resources của job khác, không dùng production credentials/runtime.
-- [ ] Khi cần migration-from-empty, dùng database/container mới, không dựa state reuse.
+- [ ] Baseline measured on the **same code/test set/runner class**, distinguishing cold and warm caches.
+- [ ] Measured `container.start()` and first query directly; not using JUnit method timing to infer static container startup.
+- [ ] Counted Spring TestContext cache hits/misses, container starts, and JVM forks.
+- [ ] Chose appropriate scopes: containerless module tests, PostgreSQL, or real brokers only when needed.
+- [ ] Containers in Spring tests tie lifecycles to the context; never stopped by JUnit before context closes.
+- [ ] Pinned stable image tags, adopted safe caching/pre-pull policies, and measured **total job time**.
+- [ ] Experimental `withReuse(true)` disabled in CI.
+- [ ] Parallel container startup enabled only when services are independent and runners have sufficient capacity.
+- [ ] Never weakened wait strategies, skipped migrations, or replaced assertions with sleeps.
+- [ ] Fixtures and cleanup use unique business keys; state observed **after commit**.
+- [ ] Measured p50, p95, timeout rate, and rerun rate before/after; optimizing at the expense of higher flakiness fails the goal.
+- [ ] Architecture verification runs independently of Docker while DB/broker gates remain intact.
+- [ ] Never deleting another job's Docker resources or using production credentials/runtimes.
+- [ ] Migration-from-empty tests use fresh databases/containers rather than relying on reused state.
 
-### Bài tập thực hành
+### Practice Exercises
 
-1. **Phân rã:** Với một job chậm 8 phút, nêu những mốc cần log để tách pull, startup, Spring bootstrap, migration, fixture và Scenario.
-2. **Đo đúng:** Vì sao đo duration bên trong `@Test` khi dùng `static @Container` không phản ánh container startup? Viết phép đo quanh `postgres.start()`.
-3. **Cold/warm:** Hai lượt chạy cùng image cho kết quả 70 s và 9 s. Những thông tin nào còn thiếu trước khi kết luận toàn bộ chênh lệch là network image pull?
-4. **Chi phí lặp:** Với 24 test/8 giây mỗi container start, tính phần startup khi tạo container theo method và khi chỉ có 2 context; nêu giả định tuần tự.
-5. **Context cache:** Hai lớp đều có `@ApplicationModuleTest` nhưng khác `@MockitoBean`. Vì sao có thể phát sinh hai contexts/container starts?
-6. **Lifecycle:** JUnit `static @Container` dừng trước khi cached Spring context được lớp khác dùng. Mô tả lỗi và cách sửa.
-7. **Image policy:** Tại sao pin `postgres:17-alpine` tốt hơn `latest` khi so benchmark giữa hai commit?
-8. **Parallel:** PostgreSQL và Kafka độc lập được start song song nhưng p95 CI xấu hơn. Nêu các chỉ số CPU/RAM/network cần thu và cách ra quyết định.
-9. **Migration:** DB startup chỉ 3 giây, Spring context mất 35 giây. Làm thế nào xác định chi phí migrations hay bean init mà không bỏ migration?
-10. **Quality gate:** Một thay đổi làm SQL `ON CONFLICT` sai trên PostgreSQL nhưng H2 test vẫn xanh. Có nên bỏ Testcontainers vì chậm? Chọn tối ưu phù hợp hơn.
-11. **Flaky:** Sau khi bật reuse, số lần rerun tăng từ mức nền lên đáng kể. Cần kiểm tra những shared states và transaction nào?
-12. **ROI:** Trình bày bảng trước/sau gồm median/p95 job time, số container starts, context cache misses và failure rate. Điều kiện nào xác nhận tối ưu thực sự thành công?
+1. **Decomposition:** Given a slow 8-minute job, list the milestones to log to separate image pull, startup, Spring bootstrap, migrations, fixtures, and Scenario.
+2. **Accurate measurement:** Why does timing inside `@Test` with `static @Container` miss container startup? Write a benchmark wrapping `postgres.start()`.
+3. **Cold/warm:** Two runs of the same image report 70 s and 9 s. What details are missing before concluding the entire gap was network image pull?
+4. **Repeated cost:** With 24 tests and 8 seconds per container start, calculate startup time when starting per method vs. across 2 contexts; state sequential assumptions.
+5. **Context cache:** Two classes both use `@ApplicationModuleTest` yet differ in `@MockitoBean`. Why can two contexts/container starts occur?
+6. **Lifecycle:** JUnit `static @Container` stops before another class uses the cached Spring context. Describe the error and fix.
+7. **Image policy:** Why is pinning `postgres:17-alpine` better than `latest` when comparing benchmarks across two commits?
+8. **Parallelism:** Independent PostgreSQL and Kafka start in parallel, yet CI p95 worsens. List CPU/RAM/network metrics to collect and how to decide.
+9. **Migrations:** DB startup takes 3 seconds while Spring context takes 35 seconds. How do you separate migration cost from bean init cost without skipping migrations?
+10. **Quality gate:** A change breaks `ON CONFLICT` SQL on PostgreSQL while H2 tests stay green. Should you drop Testcontainers because it's slow? Pick a better optimization.
+11. **Flakiness:** After enabling reuse, rerun counts jump significantly above baseline. Which shared states and transactions must be inspected?
+12. **ROI:** Design a before/after table including median/p95 job time, container starts, context cache misses, and failure rate. What confirms an optimization truly succeeded?
 
-**Gợi ý:** (1) đo mốc riêng; (2) startup nằm trước method; (3) runner/cache/CPU/network chưa đồng nhất; (4) 192 giây startup so với 16 giây startup trong giả định; (5) khác cache key; (6) Spring-managed container; (7) cố định phiên bản; (8) resource contention; (9) migration logs và bean startup logs; (10) giữ PostgreSQL thật, giảm số lượt startup; (11) ID/DB/registry/offset/listener; (12) CI nhanh hơn **và** không tăng fail/flaky.
+**Hints:** (1) measure distinct milestones; (2) startup happens before the method; (3) runner/cache/CPU/network may differ; (4) 192 s startup vs. 16 s startup under sequential assumptions; (5) different cache keys; (6) Spring-managed containers; (7) pinned versions; (8) resource contention; (9) migration logs and bean startup logs; (10) keep real PostgreSQL, reduce startup frequency; (11) IDs/DB/registry/offsets/listeners; (12) faster CI **and** no increase in failures/flakiness.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): lifecycle của Spring-managed container beans, `@ServiceConnection` và cảnh báo JUnit container/context cache.
-- [Spring Boot — Development-time Services](https://docs.spring.io/spring-boot/reference/features/dev-services.html): `spring.testcontainers.beans.startup=parallel` và lựa chọn sequential/parallel.
-- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys, static cache/JVM forks, LRU, DEBUG metrics và `@DirtiesContext`.
-- [Testcontainers for Java — Postgres Module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container, artifact và JDBC driver.
-- [Testcontainers for Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): instance/static `@Container`, lifecycle và lưu ý parallel execution.
-- [Testcontainers for Java — Startup and Wait Strategies](https://java.testcontainers.org/features/startup_and_waits/): startup/readiness timeout và wait strategy.
-- [Testcontainers for Java — Image Pull Policy](https://java.testcontainers.org/features/advanced_options/): local image cache và tùy chọn pull policy.
-- [Testcontainers for Java — Reusable Containers (Experimental)](https://java.testcontainers.org/features/reuse/): cảnh báo không dùng cross-run reuse trên CI.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và event/state waiting.
-- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm chứng ranh giới bằng `ApplicationModules.verify()`.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): lifecycle of Spring-managed container beans, `@ServiceConnection`, and JUnit container/context cache caveats.
+- [Spring Boot — Development-time Services](https://docs.spring.io/spring-boot/reference/features/dev-services.html): `spring.testcontainers.beans.startup=parallel` and sequential/parallel options.
+- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys, static cache/JVM forks, LRU, DEBUG metrics, and `@DirtiesContext`.
+- [Testcontainers for Java — Postgres Module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container, artifacts, and JDBC driver.
+- [Testcontainers for Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): instance/static `@Container`, lifecycles, and parallel execution caveats.
+- [Testcontainers for Java — Startup and Wait Strategies](https://java.testcontainers.org/features/startup_and_waits/): startup/readiness timeouts and wait strategies.
+- [Testcontainers for Java — Image Pull Policy](https://java.testcontainers.org/features/advanced_options/): local image cache and pull policy options.
+- [Testcontainers for Java — Reusable Containers (Experimental)](https://java.testcontainers.org/features/reuse/): warning against cross-run reuse in CI.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and event/state waiting.
+- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): boundary verification with `ApplicationModules.verify()`.

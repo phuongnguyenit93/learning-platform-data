@@ -1,36 +1,36 @@
-# Phần tử trong collection
+# Elements in a Collection
 
-## Mục tiêu
+## Objectives
 
-Một collection trong REST API thường chứa nhiều tài nguyên cùng loại, chẳng hạn danh sách đơn hàng, khách hàng hoặc sản phẩm. Với Spring HATEOAS, CollectionModel<T> biểu diễn tập các phần tử đó và có thể mang thêm links ở cấp collection. Mỗi phần tử cũng có thể là một hypermedia model riêng để chứa dữ liệu cùng links điều hướng tới chính tài nguyên hoặc hành động khả dụng.
+A collection in a REST API typically contains multiple resources of the same type, such as a list of orders, customers, or products. With Spring HATEOAS, CollectionModel<T> represents that set of elements and can also carry links at the collection level. Each element can also be its own hypermedia model containing data along with navigation links to the resource itself or available actions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu vai trò của CollectionModel<T> và kiểu phần tử T.
-- Chọn kiểu phần tử phù hợp: DTO, EntityModel hoặc custom RepresentationModel.
-- Chuyển từng phần tử thành hypermedia model bằng RepresentationModelAssembler.
-- Kiểm soát relation dùng cho collection nhúng trong HAL.
-- Xử lý collection rỗng và kiểm thử links ở cấp item lẫn cấp collection.
+- Understand the role of CollectionModel<T> and the element type T.
+- Choose the appropriate element type: DTO, EntityModel, or custom RepresentationModel.
+- Convert each element into a hypermedia model using RepresentationModelAssembler.
+- Control the relations used for embedded collections in HAL.
+- Handle empty collections and test both item-level and collection-level links.
 
-## CollectionModel và phần tử bên trong
+## CollectionModel and Its Elements
 
-CollectionModel<T> là một representation chứa một tập phần tử kiểu T cùng các links ở cấp collection. Bản thân CollectionModel cũng kế thừa RepresentationModel, vì vậy có thể gắn link self, link tìm kiếm, link tạo tài nguyên hoặc các link điều hướng khác.
+CollectionModel<T> is a representation containing a set of elements of type T along with collection-level links. CollectionModel itself also extends RepresentationModel, so you can attach a self link, search link, creation link, or other navigation links.
 
-Kiểu T quyết định nội dung mỗi phần tử:
+The type T determines the content of each element:
 
-| Kiểu phần tử | Đặc điểm | Khi phù hợp |
+| Element Type | Characteristics | When Suitable |
 |---|---|---|
-| DTO thuần, ví dụ OrderSummary | Chỉ chứa dữ liệu; không tự mang links. | Collection chỉ cần dữ liệu và links ở cấp collection. |
-| EntityModel<OrderSummary> | Bọc DTO và links riêng cho từng item. | DTO đã phù hợp, nhưng mỗi phần tử cần self hoặc action links. |
-| Custom model, ví dụ OrderModel extends RepresentationModel<OrderModel> | Kiểu response riêng, có dữ liệu và links. | API cần representation chuyên biệt, dùng nhất quán ở nhiều endpoint. |
+| Plain DTO, such as OrderSummary | Contains data only; does not carry links on its own. | The collection only needs data and collection-level links. |
+| EntityModel<OrderSummary> | Wraps the DTO and per-item links. | The DTO is already suitable, but each element needs self or action links. |
+| Custom model, such as OrderModel extends RepresentationModel<OrderModel> | A dedicated response type containing both data and links. | The API needs a specialized representation used consistently across multiple endpoints. |
 
-Ví dụ, CollectionModel<OrderSummary> có thể biểu diễn danh sách các DTO đơn giản. Nếu client cần mở từng đơn hàng bằng link self, dùng CollectionModel<EntityModel<OrderSummary>> hoặc CollectionModel<OrderModel>. Khi đó, mỗi phần tử có thể cung cấp điều hướng riêng, còn CollectionModel cung cấp điều hướng cho toàn bộ tập.
+For example, CollectionModel<OrderSummary> can represent a list of simple DTOs. If clients need to open each order via a self link, use CollectionModel<EntityModel<OrderSummary>> or CollectionModel<OrderModel>. Then each element can provide its own navigation, while CollectionModel provides navigation for the entire collection.
 
-Không nên đưa entity JPA trực tiếp vào collection response. Hãy chuyển entity thành DTO hoặc representation model để kiểm soát dữ liệu công khai, tránh serialize quan hệ persistence không mong muốn và giữ hợp đồng HTTP độc lập với schema lưu trữ.
+Do not place JPA entities directly into a collection response. Convert entities into DTOs or representation models to control exposed data, avoid serializing unwanted persistence relationships, and keep the HTTP contract independent of the storage schema.
 
-## Biểu diễn một phần tử có links
+## Representing an Element with Links
 
-Một phần tử có thể được bọc bằng EntityModel mà không cần DTO kế thừa Spring HATEOAS:
+An element can be wrapped with EntityModel without requiring the DTO to extend Spring HATEOAS:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -45,7 +45,7 @@ EntityModel<OrderSummary> item = EntityModel.of(summary)
                 .findById(order.getId())).withSelfRel());
 ~~~
 
-Khi có hành động phụ thuộc trạng thái, có thể bổ sung link vào chính item:
+When there are state-dependent actions, you can add links directly to the item:
 
 ~~~java
 if (order.canBeCancelled()) {
@@ -54,9 +54,9 @@ if (order.canBeCancelled()) {
 }
 ~~~
 
-Điều này giúp client tìm link self hoặc cancel ngay trong phần tử tương ứng. Client không phải ghép URL từ ID hoặc suy đoán hành động từ trường status. Endpoint vẫn phải kiểm tra quyền và trạng thái mới nhất khi request được thực hiện.
+This allows the client to find the self or cancel link directly on the corresponding element. The client does not have to assemble URLs from an ID or infer actions from the status field. The endpoint must still check permissions and the latest state when the request is executed.
 
-Nếu cần dùng kiểu representation riêng, tạo custom model kế thừa RepresentationModel:
+If a dedicated representation type is needed, create a custom model extending RepresentationModel:
 
 ~~~java
 import java.math.BigDecimal;
@@ -92,11 +92,11 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Mỗi OrderModel có dữ liệu của một đơn hàng và tập links riêng. Annotation @Relation khai báo tên relation của item và collection để hypermedia relation resolver có thể sử dụng khi serialize. Cần giữ các tên này ổn định vì client có thể dựa vào relation để tìm phần tử trong HAL.
+Each OrderModel holds the data of a single order and its own set of links. The @Relation annotation declares the item and collection relation names so the hypermedia relation resolver can use them during serialization. Keep these names stable because clients may rely on the relation to locate elements in HAL.
 
-## Dùng assembler để tạo collection
+## Using an Assembler to Build a Collection
 
-RepresentationModelAssembler<T, D> định nghĩa cách chuyển một đối tượng nguồn thành representation. Khi dùng custom OrderModel, assembler có thể tạo links cho từng phần tử và cung cấp phương thức toCollectionModel để chuyển cả tập:
+RepresentationModelAssembler<T, D> defines how to convert a source object into a representation. When using a custom OrderModel, the assembler can build links for each element and provide the toCollectionModel method to convert the entire collection:
 
 ~~~java
 import org.springframework.hateoas.server.RepresentationModelAssembler;
@@ -129,9 +129,9 @@ class OrderModelAssembler
 }
 ~~~
 
-Phương thức toCollectionModel mặc định gọi toModel cho từng phần tử và đóng gói kết quả trong CollectionModel. Vì toModel gắn link self và cancel, các phần tử trong collection cũng có đúng những links đó theo trạng thái riêng của từng đơn hàng. Có thể giữ implementation mặc định và không override phương thức này nếu không cần thay đổi cách chuyển collection.
+The default toCollectionModel method calls toModel for each element and wraps the results in a CollectionModel. Because toModel attaches the self and cancel links, the elements in the collection also have those exact links according to each order's individual state. You can keep the default implementation and avoid overriding this method if you do not need to change how the collection is converted.
 
-Controller bổ sung link cấp collection:
+The controller adds collection-level links:
 
 ~~~java
 import java.util.UUID;
@@ -171,16 +171,16 @@ class OrderController {
 }
 ~~~
 
-Ở đây có hai cấp điều hướng:
+There are two levels of navigation here:
 
-- Link ở cấp collection, chẳng hạn self, mô tả danh sách đang được trả về.
-- Links trong từng OrderModel, chẳng hạn self và cancel, mô tả tài nguyên đơn hàng tương ứng.
+- Links at the collection level, such as self, describe the list being returned.
+- Links inside each OrderModel, such as self and cancel, describe the corresponding order resource.
 
-Không nên đặt tất cả links của từng đơn hàng lên collection root. Nếu mỗi item có trạng thái hoặc quyền khác nhau, link phải nằm trên item tương ứng để client không nhầm hành động của tài nguyên này với hành động của tài nguyên khác.
+Do not place all links of individual orders onto the collection root. If each item has a different state or different permissions, links must reside on the corresponding item so clients do not confuse actions of one resource with those of another.
 
-## Collection trong HAL
+## Collections in HAL
 
-Khi CollectionModel được serialize thành HAL JSON, các phần tử thường được đặt trong _embedded; links của collection nằm trong _links. Với @Relation(itemRelation = "order", collectionRelation = "orders"), collection relation là orders:
+When CollectionModel is serialized to HAL JSON, elements are typically placed inside _embedded, while collection links reside in _links. With @Relation(itemRelation = "order", collectionRelation = "orders"), the collection relation is orders:
 
 ~~~json
 {
@@ -219,13 +219,13 @@ Khi CollectionModel được serialize thành HAL JSON, các phần tử thườ
 }
 ~~~
 
-Hai item có cấu trúc dữ liệu tương tự nhưng links khác nhau vì trạng thái khác nhau. Client đọc orders trong _embedded, sau đó đọc _links của từng item để điều hướng. Quan hệ orders là một phần hợp đồng API; đổi tên relation có thể làm client không còn tìm thấy collection dù URI endpoint vẫn giữ nguyên.
+The two items share a similar data structure, but their links differ because their states differ. The client reads orders under _embedded, then reads _links on each item to navigate. The orders relation is part of the API contract; renaming the relation can prevent clients from finding the collection even if the endpoint URI remains unchanged.
 
-itemRelation mô tả quan hệ của từng phần tử; collectionRelation mô tả quan hệ của collection trong representation hypermedia. Hãy chọn tên số ít và số nhiều rõ ràng theo quy ước của API. Khi sử dụng DTO hoặc EntityModel thay cho custom model, cần kiểm tra relation resolver thực tế hoặc cấu hình relation provider phù hợp; không nên mặc định tên class sẽ luôn tạo ra tên embedded như mong muốn.
+itemRelation describes the relation of an individual element; collectionRelation describes the relation of the collection in the hypermedia representation. Choose clear singular and plural names following the API's conventions. When using DTOs or EntityModel instead of a custom model, check the actual relation resolver or configure an appropriate relation provider; do not assume the class name will always produce the desired embedded key.
 
-## Collection rỗng và fallback type
+## Empty Collections and Fallback Types
 
-Collection rỗng vẫn là một response hợp lệ. Nó có thể mang link self và các link cấp collection khác dù không có item nào:
+An empty collection is still a valid response. It can carry a self link and other collection-level links even when there are no items:
 
 ~~~json
 {
@@ -237,7 +237,7 @@ Collection rỗng vẫn là một response hợp lệ. Nó có thể mang link s
 }
 ~~~
 
-Khi collection không có phần tử, serializer không thể suy luận kiểu phần tử từ một item thực tế. Nếu cần giữ relation ổn định cho collection rỗng, cung cấp fallback type cho CollectionModel:
+When a collection has no elements, the serializer cannot infer the element type from an actual item. If you need to keep a stable relation for an empty collection, provide a fallback type to CollectionModel:
 
 ~~~java
 CollectionModel<OrderModel> model = CollectionModel
@@ -247,25 +247,25 @@ CollectionModel<OrderModel> model = CollectionModel
                 .findAll()).withSelfRel());
 ~~~
 
-Fallback type cho serializer biết kiểu item dự kiến dù collection chưa có phần tử. Nhờ vậy, relation có thể được xác định nhất quán theo metadata của OrderModel. Hãy kiểm thử cả collection có dữ liệu và collection rỗng để xác nhận tên relation mà client nhận được. Với phiên bản Spring HATEOAS đang dùng, kiểm tra API CollectionModel tương ứng nếu overload hoặc cách khai báo generic có khác biệt.
+The fallback type tells the serializer the expected item type even when the collection has no elements yet. As a result, the relation can be resolved consistently based on OrderModel's metadata. Test both populated collections and empty collections to verify the relation names the client receives. Depending on the Spring HATEOAS version in use, check the corresponding CollectionModel API if overloads or generic declarations differ.
 
-## Phân trang và links cấp collection
+## Pagination and Collection-Level Links
 
-CollectionModel biểu diễn một tập phần tử. Nếu API cần metadata trang như số trang hiện tại, kích thước trang và tổng số phần tử, dùng PagedModel hoặc tích hợp Spring Data phù hợp thay vì tự thêm các trường phân trang rời rạc vào DTO.
+CollectionModel represents a set of elements. If the API needs page metadata such as current page number, page size, and total element count, use PagedModel or an appropriate Spring Data integration rather than adding ad-hoc pagination fields directly into DTOs.
 
-Một trang collection có thể công bố các quan hệ:
+A paged collection can advertise the following relations:
 
-- first: trang đầu tiên.
-- prev: trang trước nếu tồn tại.
-- self: trang hiện tại.
-- next: trang tiếp theo nếu tồn tại.
-- last: trang cuối cùng.
+- first: the first page.
+- prev: the previous page, if it exists.
+- self: the current page.
+- next: the next page, if it exists.
+- last: the last page.
 
-Các links này thuộc cấp collection, còn links self hoặc cancel của từng OrderModel vẫn thuộc item. Khi query, filter hoặc sort thay đổi, link trang phải giữ các tham số cần thiết để client tiếp tục điều hướng trong cùng tập kết quả. Không tự tạo URL trang bằng nối chuỗi; dùng cơ chế link builder hoặc assembler phân trang của Spring HATEOAS/Spring Data.
+These links belong at the collection level, while self or cancel links on each OrderModel remain on the item. When queries, filters, or sorts change, page links must preserve the necessary parameters so clients continue navigating within the same result set. Do not build page URLs by string concatenation; use Spring HATEOAS/Spring Data link builders or pagination assemblers.
 
-## Kiểm thử item relation và collection relation
+## Testing Item Relations and Collection Relations
 
-Kiểm thử response collection cần xác minh cả cấu trúc _embedded, links của collection và links của từng phần tử. Ví dụ với MockMvc:
+Testing a collection response should verify the _embedded structure, collection links, and per-element links. Example with MockMvc:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -285,28 +285,28 @@ mockMvc.perform(get("/api/orders")
         .andExpect(jsonPath("$._embedded.orders[0]._links.cancel.href").exists());
 ~~~
 
-Nên tạo fixture có ít nhất hai trạng thái khác nhau và kiểm tra item không thể hủy không có link cancel. Với collection rỗng, kiểm tra response vẫn có status phù hợp và link self; nếu hợp đồng yêu cầu relation _embedded ổn định ngay cả khi rỗng, kiểm tra thêm fallback type và relation thực tế theo cấu hình serializer.
+Create fixtures with at least two different states and verify that an un-cancellable item does not have a cancel link. For an empty collection, verify that the response still returns the appropriate status and self link; if the contract requires a stable _embedded relation even when empty, also verify the fallback type and actual relation according to the serializer configuration.
 
-Các kiểm thử này bảo vệ hợp đồng hypermedia ở cả hai cấp. Khi refactor assembler hoặc đổi tên @Relation, test sẽ phát hiện thay đổi ảnh hưởng client.
+These tests protect the hypermedia contract at both levels. When refactoring an assembler or renaming @Relation, tests will catch changes that affect clients.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Dùng DTO thuần nhưng mong có links trên từng item:** DTO không tự mang link. Bọc mỗi DTO bằng EntityModel hoặc dùng custom RepresentationModel.
-- **Đặt link item ở collection root:** client không biết link thuộc tài nguyên nào. Gắn links vào chính item.
-- **Nhầm link cấp collection với link cấp item:** self của collection trỏ tới danh sách; self của item trỏ tới một tài nguyên riêng.
-- **Không ổn định collection relation:** đổi orders thành purchases có thể phá client đang đọc _embedded.orders.
-- **Không xét collection rỗng:** serializer có thể thiếu thông tin kiểu phần tử để xác định relation. Dùng fallback type khi cần và kiểm thử response rỗng.
-- **Dùng CollectionModel cho dữ liệu phân trang mà không công bố điều hướng:** nếu có page metadata, cân nhắc PagedModel và links first/prev/next/last.
-- **Đưa entity JPA trực tiếp vào collection:** có thể làm lộ trường nội bộ hoặc kích hoạt lazy loading. Chuyển qua DTO/model công khai.
-- **Cho rằng links thay thế authorization:** endpoint vẫn phải kiểm tra quyền và trạng thái khi client gửi request.
+- **Using plain DTOs while expecting links on each item:** DTOs do not carry links on their own. Wrap each DTO in EntityModel or use a custom RepresentationModel.
+- **Placing item links on the collection root:** clients cannot tell which resource a link belongs to. Attach links to the item itself.
+- **Confusing collection-level links with item-level links:** the collection's self points to the list; an item's self points to an individual resource.
+- **Unstable collection relations:** renaming orders to purchases can break clients reading _embedded.orders.
+- **Overlooking empty collections:** the serializer may lack element type information to determine the relation. Use a fallback type when needed and test empty responses.
+- **Using CollectionModel for paginated data without advertising navigation:** if page metadata exists, consider PagedModel and first/prev/next/last links.
+- **Returning JPA entities directly in a collection:** this can expose internal fields or trigger lazy loading. Map through public DTOs/models.
+- **Assuming links replace authorization:** endpoints must still verify permissions and state when clients send requests.
 
-## Quy trình xây dựng collection representation
+## Workflow for Building a Collection Representation
 
-1. Chọn kiểu phần tử: DTO thuần, EntityModel hoặc custom RepresentationModel.
-2. Nếu item cần links, tạo chúng trong assembler dựa trên trạng thái của từng phần tử.
-3. Dùng toCollectionModel hoặc CollectionModel.of để tạo tập phần tử.
-4. Gắn links cấp collection như self, search hoặc điều hướng trang.
-5. Xác định item relation và collection relation ổn định cho HAL; xử lý fallback type nếu collection có thể rỗng.
-6. Kiểm thử collection có dữ liệu, collection rỗng, links từng item và links cấp collection.
+1. Choose the element type: plain DTO, EntityModel, or custom RepresentationModel.
+2. If items need links, build them in an assembler based on each element's state.
+3. Use toCollectionModel or CollectionModel.of to create the element collection.
+4. Attach collection-level links such as self, search, or page navigation.
+5. Define stable item and collection relations for HAL; handle the fallback type if the collection can be empty.
+6. Test populated collections, empty collections, per-item links, and collection-level links.
 
-CollectionModel giúp API biểu diễn tập tài nguyên như một hypermedia resource hoàn chỉnh. Khi mỗi phần tử giữ links phù hợp với trạng thái của chính nó và collection có links điều hướng riêng, client có thể khám phá cả danh sách lẫn từng tài nguyên mà không phải tự xây URL hoặc suy đoán hành động.
+CollectionModel helps APIs represent a resource collection as a complete hypermedia resource. When each element holds links appropriate to its own state and the collection has its own navigation links, clients can discover both the list and individual resources without building URLs themselves or guessing actions.

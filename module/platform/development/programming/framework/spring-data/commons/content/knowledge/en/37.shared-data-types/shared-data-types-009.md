@@ -1,94 +1,94 @@
-# Ý nghĩa điểm cao/thấp và sự chuẩn hóa phụ thuộc hàm chấm điểm
+# Higher/lower score semantics and scoring-function-dependent normalization
 
-Hai kết quả tìm kiếm có điểm 0,2 và 0,8 chưa đủ để quyết định kết quả nào tốt hơn. Nếu đó là cosine similarity theo quy ước thông thường, 0,8 thể hiện mức tương đồng cao hơn. Nếu đó là một khoảng cách cần tối thiểu hóa, 0,2 lại là kết quả gần hơn. Cùng một số trong khoảng từ 0 đến 1 cũng chưa chứng minh đó là xác suất đúng của kết quả.
+Two search results with scores of 0.2 and 0.8 are not enough to decide which result is better. If those are cosine similarities under the usual convention, 0.8 indicates higher similarity. If they are distances to be minimized, 0.2 is the closer result. Even a number between 0 and 1 does not prove it is the probability that the result is correct.
 
-Trong chương **Kiểu dữ liệu dùng chung** của **Spring Data Commons**, bài học này tập trung vào ngữ nghĩa của điểm trong kết quả truy vấn. Các abstraction dùng chung giúp mang giá trị và kết quả qua các lớp, nhưng ý nghĩa điểm, chiều xếp hạng và phép chuẩn hóa vẫn gắn với hàm chấm điểm, module, backend và cấu hình truy vấn. Không thể chọn ngưỡng hoặc đổi thứ tự chỉ từ tên trường `score`.
+In the **Shared Data Types** chapter of **Spring Data Commons**, this lesson focuses on the semantics of scores in query results. Shared abstractions carry values and results across layers, yet score meaning, ranking direction, and normalization remain tied to the scoring function, module, backend, and query configuration. You cannot pick thresholds or flip sort order solely from a field named `score`.
 
-## 1. Một điểm cần đi kèm hợp đồng ngữ nghĩa
+## 1. A score must be accompanied by a semantic contract
 
-Khi nhận một giá trị điểm, cần biết ít nhất:
+When receiving a score value, you need to know at least:
 
-| Thông tin | Câu hỏi |
+| Metadata | Question |
 |---|---|
-| Hàm chấm điểm | Đây là cosine similarity, cosine distance, L2, dot product hay điểm khác? |
-| Chiều tốt hơn | Giá trị lớn hơn hay nhỏ hơn được ưu tiên? |
-| Miền giá trị | Có thể âm không, có bị chặn không, có hữu hạn không? |
-| Phép biến đổi | Backend trả giá trị gốc hay một điểm đã được biến đổi? |
-| Ngữ cảnh tính | Query, mô hình, dữ liệu và cấu hình nào tạo ra điểm? |
-| Chính sách sử dụng | Dùng để xếp hạng, lọc ngưỡng, hiển thị hay kết hợp nhiều nguồn? |
+| Scoring function | Is this cosine similarity, cosine distance, L2, dot product, or another score? |
+| Better direction | Are larger or smaller values preferred? |
+| Value range | Can it be negative, is it bounded, is it finite? |
+| Transformation | Does the backend return raw values or a transformed score? |
+| Computation context | Which query, model, data, and configuration produced the score? |
+| Usage policy | Is it used for ranking, threshold filtering, display, or combining sources? |
 
-Một field Java kiểu `double` chỉ mang trị số. Một kiểu bao điểm hoặc kết quả tìm kiếm cũng cần được sử dụng theo hợp đồng của hàm chấm điểm và module tương ứng; tên kiểu không tự biến mọi trị số thành cùng một thang đo.
+A Java `double` field carries only a numeric value. A wrapper type for scores or search results must also be used according to the contract of the scoring function and module; type names do not automatically put all numbers on the same scale.
 
-Ví dụ hợp đồng rõ ràng:
+Example of an explicit contract:
 
 ```text
 function: cosine_similarity
 raw score: 0.8
 higher is better: true
-input vectors: nonzero, cùng không gian embedding
+input vectors: nonzero, same embedding space
 ```
 
-Hợp đồng khác:
+Another contract:
 
 ```text
 function: euclidean_distance
 raw score: 0.2
 higher is better: false
-input vectors: cùng số chiều và quy ước dữ liệu
+input vectors: same dimensions and data convention
 ```
 
-Hai trị số không được so sánh trực tiếp như thể chúng đến từ cùng một hàm.
+The two numbers must not be compared directly as if they came from the same function.
 
-## 2. Điểm tương đồng và khoảng cách có chiều khác nhau
+## 2. Similarity and distance have opposite directions
 
-Quy ước thường gặp:
+Common conventions:
 
-| Đại lượng | Chiều thường dùng | Lưu ý |
+| Quantity | Typical direction | Notes |
 |---|---|---|
-| Cosine similarity | Cao hơn tốt hơn | Với vector khác 0, giá trị toán học nằm trong [-1, 1] |
-| Cosine distance được định nghĩa là `1 - cosine` | Thấp hơn tốt hơn | Theo định nghĩa này, miền toán học là [0, 2] |
-| Euclidean/L2 distance | Thấp hơn tốt hơn | Không âm, không có cận trên cố định nếu không ràng buộc dữ liệu |
-| Squared L2 distance | Thấp hơn tốt hơn | Bình phương của L2, cùng thứ tự nhưng khác trị số/ngưỡng |
-| Dot product | Thường ưu tiên lớn hơn trong bài toán tìm tích vô hướng lớn nhất | Độ lớn vector ảnh hưởng trị số |
-| Điểm tìm kiếm văn bản | Thường ưu tiên lớn hơn | Thang điểm phụ thuộc hàm, query và thống kê dữ liệu |
+| Cosine similarity | Higher is better | For non-zero vectors, mathematical range is [-1, 1] |
+| Cosine distance defined as `1 - cosine` | Lower is better | Under this definition, mathematical range is [0, 2] |
+| Euclidean/L2 distance | Lower is better | Non-negative, no fixed upper bound without data constraints |
+| Squared L2 distance | Lower is better | Square of L2; same order, different values/thresholds |
+| Dot product | Usually higher is preferred for maximum inner product search | Vector magnitude affects the value |
+| Text search score | Usually higher is preferred | Scale depends on function, query, and corpus statistics |
 
-Bảng mô tả các đại lượng đã được định nghĩa rõ. Backend có thể trả một phép biến đổi của chúng, chẳng hạn khoảng cách, âm của tích vô hướng hoặc điểm đã đưa về một khoảng giới hạn.
+This table describes well-defined mathematical quantities. A backend may return a transformation of them, such as distance, negative dot product, or a score mapped to a bounded interval.
 
-Do đó, một cấu hình có từ `cosine` trong tên chưa đủ để biết response đang chứa cosine similarity hay một dạng distance được suy ra từ nó.
+Therefore, having the word `cosine` in a configuration name is not enough to know whether the response holds cosine similarity or a distance derived from it.
 
-Cần đọc hợp đồng của thao tác repository/template/backend đang dùng. Không suy ra chiều từ việc field được đặt tên là `score`, `distance`, `rank` hay `similarity` trong DTO của ứng dụng.
+Read the contract of the repository, template, or backend operation in use. Do not infer direction from whether an application DTO field is named `score`, `distance`, `rank`, or `similarity`.
 
-## 3. Cosine similarity và cosine distance
+## 3. Cosine similarity and cosine distance
 
-Với hai vector khác 0, cosine similarity được định nghĩa:
+For two non-zero vectors, cosine similarity is defined as:
 
 ```text
 c = (u · v) / (||u|| × ||v||)
 ```
 
-Nếu chọn cosine distance theo công thức:
+If cosine distance is defined by the formula:
 
 ```text
 d = 1 - c
 ```
 
-thì cùng một cặp vector có thể được mô tả bằng hai trị số khác nhau:
+then the same pair of vectors can be described by two different numbers:
 
-| Cosine similarity c | Cosine distance d | Cách hiểu tương đối |
+| Cosine similarity c | Cosine distance d | Relative interpretation |
 |---:|---:|---|
-| 1,0 | 0,0 | Cùng hướng |
-| 0,8 | 0,2 | Gần hướng nhau hơn trường hợp c = 0,2 |
-| 0,2 | 0,8 | Kém tương đồng hơn trường hợp c = 0,8 |
-| 0,0 | 1,0 | Vuông góc trong không gian vector |
-| -1,0 | 2,0 | Ngược hướng |
+| 1.0 | 0.0 | Same direction |
+| 0.8 | 0.2 | More aligned than the c = 0.2 case |
+| 0.2 | 0.8 | Less similar than the c = 0.8 case |
+| 0.0 | 1.0 | Orthogonal in vector space |
+| -1.0 | 2.0 | Opposite directions |
 
-Đây là quan hệ theo định nghĩa toán học đã chọn, không phải lời khẳng định mọi backend trả đúng dạng `1 - c`.
+This relationship follows the chosen mathematical definition, not a claim that every backend returns the exact `1 - c` form.
 
-Vector 0 không có cosine similarity xác định theo công thức trên vì mẫu số bằng 0. Cần có chính sách cho dữ liệu này theo mô hình và backend; không tự biến mọi trường hợp thành score 0 rồi coi đó là kết quả hợp lệ.
+A zero vector has no defined cosine similarity under the formula above because the denominator is 0. You need a policy for such data according to the model and backend; do not silently turn every case into a score of 0 and treat it as a valid match.
 
-Sai số số thực có thể làm một giá trị tính toán gần cận hơi lệch miền lý thuyết. Chính sách dung sai phải có chủ đích; không clamp mọi điểm lạ vào [-1, 1] để che việc đang đọc nhầm hàm chấm điểm.
+Floating-point error can push a computed value near a boundary slightly outside its theoretical range. Tolerance policies must be intentional; do not blindly clamp arbitrary odd scores into [-1, 1] to hide misreading the scoring function.
 
-## 4. L2 và L2 bình phương giữ thứ tự nhưng khác ngưỡng
+## 4. L2 and squared L2 preserve order but change thresholds
 
 Euclidean distance:
 
@@ -102,92 +102,92 @@ Squared L2:
 d_squared = sum((u_i - v_i)^2)
 ```
 
-Với khoảng cách không âm, phép bình phương giữ thứ tự: khoảng cách nhỏ hơn vẫn có bình phương nhỏ hơn. Tuy nhiên, ngưỡng không được giữ nguyên.
+For non-negative distances, squaring preserves order: a smaller distance still has a smaller square. However, thresholds are not preserved.
 
-Ví dụ:
+For example:
 
 ```text
 d <= 0.5
 ```
 
-tương ứng với:
+corresponds to:
 
 ```text
 d_squared <= 0.25
 ```
 
-Nếu chuyển backend từ trả L2 sang trả squared L2 mà giữ nguyên ngưỡng 0,5, phạm vi kết quả được chấp nhận đã thay đổi.
+If you switch a backend from returning L2 to returning squared L2 while keeping the 0.5 threshold unchanged, the accepted result range has changed.
 
-Khi vector đều được chuẩn hóa về độ dài 1, có quan hệ:
+When vectors are normalized to length 1, the following relation holds:
 
 ```text
 L2_squared = 2 - 2 × cosine_similarity
 ```
 
-Ví dụ cosine similarity 0,8 tương ứng squared L2 0,4 và L2 xấp xỉ 0,6325 trong điều kiện đó.
+For instance, a cosine similarity of 0.8 corresponds to squared L2 of 0.4 and L2 of approximately 0.6325 under that condition.
 
-Không dùng công thức này cho vector tùy ý chưa có điều kiện độ dài 1. Quan hệ giữa các hàm phụ thuộc giả thiết về dữ liệu, không chỉ tên trường điểm.
+Do not apply this formula to arbitrary vectors without the unit-length condition. Relationships between functions depend on assumptions about the data, not just score field names.
 
-## 5. Chuẩn hóa vector khác chuẩn hóa điểm
+## 5. Vector normalization vs. score normalization
 
-Hai thao tác thường bị gọi chung là chuẩn hóa:
+Two operations are often loosely called normalization:
 
-| Thao tác | Đối tượng được đổi | Mục tiêu |
+| Operation | What changes | Goal |
 |---|---|---|
-| Chuẩn hóa vector | Các thành phần hoặc độ dài vector | Đưa vector về một quy ước như unit norm |
-| Chuẩn hóa score | Trị số do hàm chấm điểm trả về | Đưa về chiều/thang điểm phù hợp hợp đồng sử dụng |
+| Vector normalization | Vector components or length | Bring vectors to a convention such as unit norm |
+| Score normalization | Value returned by scoring function | Bring scores to a direction/scale fitting the usage contract |
 
-Với vector unit norm, dot product bằng cosine similarity. Với vector không có điều kiện đó, dot product còn phụ thuộc độ lớn vector và không tự bị giới hạn trong [-1, 1].
+For unit-norm vectors, dot product equals cosine similarity. For vectors without that condition, dot product also depends on vector magnitude and is not bounded to [-1, 1].
 
-Ví dụ một vector cùng hướng nhưng có độ lớn lớn hơn có thể nhận dot product cao hơn, dù góc giữa hai vector không đổi.
+For example, a vector pointing in the same direction with a larger magnitude can receive a higher dot product, even though the angle between the two vectors did not change.
 
-Đưa score về [0, 1] sau truy vấn không tự chuẩn hóa vector đầu vào. Ngược lại, chuẩn hóa vector không chứng minh backend đã trả một score trong [0, 1].
+Mapping scores to [0, 1] after a query does not normalize input vectors. Conversely, normalizing vectors does not prove the backend returned a score in [0, 1].
 
-Cũng không được đồng nhất chuẩn hóa score tìm kiếm với việc đổi đơn vị của khoảng cách địa lý. Một kiểu khoảng cách có đơn vị km/mile và một điểm khoảng cách trong không gian embedding có hợp đồng khác nhau.
+Also do not conflate normalizing a search score with converting units of geographic distance. A distance type with km/miles units and a distance score in an embedding space have different contracts.
 
-## 6. Không có một công thức chuẩn hóa duy nhất cho mọi score
+## 6. There is no single normalization formula for all scores
 
-Giả sử ứng dụng muốn một giá trị càng lớn càng tốt trong [0, 1]. Có nhiều công thức hợp lệ trong những điều kiện khác nhau.
+Suppose the application wants a higher-is-better value in [0, 1]. Several valid formulas exist under different conditions.
 
-### 6.1. Đưa cosine similarity về [0, 1]
+### 6.1. Mapping cosine similarity to [0, 1]
 
-Với `c` trong [-1, 1]:
+For `c` in [-1, 1]:
 
 ```text
 s = (c + 1) / 2
 ```
 
-Ví dụ c = 0,8 cho s = 0,9. Công thức giữ thứ tự của cosine similarity.
+For example, c = 0.8 yields s = 0.9. This formula preserves the ordering of cosine similarity.
 
-### 6.2. Đảo chiều khoảng cách không âm
+### 6.2. Inverting a non-negative distance
 
-Với `d >= 0`, có thể chọn:
+For `d >= 0`, you can choose:
 
 ```text
 s = 1 / (1 + d)
 ```
 
-Với khoảng cách hữu hạn, kết quả nằm trong (0, 1]. Khoảng cách nhỏ hơn cho score lớn hơn. Khi d = 0, s = 1.
+For finite distances, the result lies in (0, 1]. Smaller distances yield larger scores. When d = 0, s = 1.
 
-Đây là một lựa chọn biến đổi, không phải công thức mặc định chung được mọi module Spring Data sử dụng.
+This is a transformation choice, not a universal default formula used by every Spring Data module.
 
-### 6.3. Từ cosine distance về cùng thang với mục 6.1
+### 6.3. From cosine distance to the same scale as section 6.1
 
-Nếu biết chắc `d = 1 - c`, có thể dùng:
+If you know for certain that `d = 1 - c`, you can use:
 
 ```text
 s = 1 - d / 2
 ```
 
-Với d = 0,2, kết quả là 0,9, nhất quán với `(c + 1) / 2` khi c = 0,8.
+With d = 0.2, the result is 0.9, consistent with `(c + 1) / 2` when c = 0.8.
 
-Nhưng nếu dùng `1 / (1 + d)` cho cùng d = 0,2, kết quả xấp xỉ 0,8333. Cả hai đều đảo chiều khoảng cách theo cách hữu ích, nhưng cho trị số và ngưỡng khác nhau.
+However, using `1 / (1 + d)` for the same d = 0.2 gives approximately 0.8333. Both invert distance usefully, yet produce different numbers and thresholds.
 
-Không gọi chung cả hai là “score chuẩn hóa 0,9” rồi áp dụng cùng một ngưỡng mà không ghi lại công thức.
+Do not refer to both generically as "a normalized score of 0.9" and apply the same threshold without documenting the formula.
 
-## 7. Ví dụ Java: đặt tên phép biến đổi theo điều kiện
+## 7. Java example: naming transformations after their preconditions
 
-Các hàm sau là **chính sách minh họa của ứng dụng**, không phải tên API chuyển đổi score bắt buộc của Spring Data:
+The following functions are an **illustrative application policy**, not mandatory Spring Data score-conversion API names:
 
 ```java
 final class ApplicationScoreNormalization {
@@ -196,7 +196,7 @@ final class ApplicationScoreNormalization {
         requireFinite(cosine);
         if (cosine < -1.0 || cosine > 1.0) {
             throw new IllegalArgumentException(
-                    "Cosine similarity phải nằm trong [-1, 1]");
+                    "Cosine similarity must lie in [-1, 1]");
         }
         return (cosine + 1.0) / 2.0;
     }
@@ -205,7 +205,7 @@ final class ApplicationScoreNormalization {
         requireFinite(distance);
         if (distance < 0.0 || distance > 2.0) {
             throw new IllegalArgumentException(
-                    "Ví dụ yêu cầu cosine distance = 1 - cosine, thuộc [0, 2]");
+                    "Example requires cosine distance = 1 - cosine, in [0, 2]");
         }
         return 1.0 - distance / 2.0;
     }
@@ -214,109 +214,109 @@ final class ApplicationScoreNormalization {
         requireFinite(distance);
         if (distance < 0.0) {
             throw new IllegalArgumentException(
-                    "Phép biến đổi này yêu cầu khoảng cách không âm");
+                    "This transformation requires a non-negative distance");
         }
         return 1.0 / (1.0 + distance);
     }
 
     private static void requireFinite(double value) {
         if (!Double.isFinite(value)) {
-            throw new IllegalArgumentException("Điểm phải hữu hạn");
+            throw new IllegalArgumentException("Score must be finite");
         }
     }
 }
 ```
 
-Tên hàm và kiểm tra miền giúp ngăn việc đưa một score văn bản không có cận trên vào công thức chỉ hợp lệ cho cosine similarity.
+Function names and domain checks help prevent feeding an unbounded text score into a formula valid only for cosine similarity.
 
-Ví dụ cố ý từ chối giá trị ngoài miền. Nếu ứng dụng cho phép sai số nhỏ tại cận, cần định nghĩa chính sách đó riêng và xác định nguồn sai số. Không bỏ toàn bộ kiểm tra chỉ vì backend dùng số thực.
+The example intentionally rejects out-of-range values. If an application permits slight floating-point boundary drift, define that policy explicitly and identify the source of error. Do not remove all checks merely because the backend uses floating-point numbers.
 
-Đặc biệt, phải biết backend đã biến đổi score hay chưa. Nếu một giá trị đã được đưa về [0, 1] lại đi qua công thức `(x + 1) / 2`, thang điểm bị đổi lần nữa và ngưỡng cũ không còn cùng ý nghĩa.
+In particular, you must know whether the backend already transformed the score. If a value already mapped to [0, 1] passes through `(x + 1) / 2` again, the scale shifts a second time and old thresholds lose their meaning.
 
-## 8. Giá trị trong [0, 1] không tự là xác suất
+## 8. A value in [0, 1] is not automatically a probability
 
-Một kết quả có normalized score 0,9 không tự có nghĩa “90% khả năng trả lời đúng” hoặc “90% chắc chắn thuộc cùng chủ đề”.
+A result with a normalized score of 0.9 does not automatically mean "90% chance of answering correctly" or "90% certainty of belonging to the same topic".
 
-Một phép biến đổi số học chỉ thay thang đo. Để diễn giải như xác suất cần một mô hình và quá trình hiệu chỉnh/đánh giá phù hợp với biến cố cụ thể, dữ liệu và miền sử dụng.
+An arithmetic transformation only changes the scale. Interpreting a number as a probability requires a model and calibration/evaluation process tailored to the specific event, dataset, and domain.
 
-Các cách diễn đạt cần phân biệt:
-
-```text
-Score tương đồng chuẩn hóa: 0.9
-```
-
-và:
+Expressions to distinguish:
 
 ```text
-Xác suất một nhãn đúng: 0.9
+Normalized similarity score: 0.9
 ```
 
-Cách thứ hai đòi hỏi bằng chứng khác với việc lấy cosine rồi dịch/đổi thang.
+and:
 
-Khi hiển thị cho người dùng, nên đặt tên theo ý nghĩa thật như mức tương đồng hoặc điểm xếp hạng. Không đổi nhãn thành độ tin cậy chỉ vì trị số có thể nhân với 100.
+```text
+Probability that a label is correct: 0.9
+```
 
-Một score tốt cho xếp hạng tương đối trong một truy vấn cũng chưa chắc tốt cho quyết định tự động chấp nhận/từ chối bằng một ngưỡng chung.
+The second statement requires different evidence than taking cosine and shifting/rescaling it.
 
-## 9. Ngưỡng lọc phải được chuyển cùng công thức
+When displaying to users, name it accurately such as similarity level or ranking score. Do not relabel it as confidence just because the number can be multiplied by 100.
 
-Giả sử hợp đồng yêu cầu cosine similarity ít nhất 0,8:
+A score that works well for relative ranking within one query is also not necessarily suitable for automatic accept/reject decisions using a single global threshold.
+
+## 9. Filtering thresholds must be converted with the same formula
+
+Suppose the contract requires cosine similarity of at least 0.8:
 
 ```text
 c >= 0.8
 ```
 
-Các dạng tương đương theo giả thiết đã nêu:
+Equivalent forms under the stated assumptions:
 
-| Dạng điểm | Điều kiện tương ứng |
+| Score form | Corresponding condition |
 |---|---|
-| Cosine similarity c | c >= 0,8 |
-| Cosine distance d = 1 - c | d <= 0,2 |
-| Điểm chuẩn hóa s = (c + 1) / 2 | s >= 0,9 |
-| Điểm inverse từ d, s = 1 / (1 + d) | s >= 1 / 1,2, xấp xỉ 0,8333 |
-| Squared L2 của vector unit norm | d_squared <= 0,4 |
+| Cosine similarity c | c >= 0.8 |
+| Cosine distance d = 1 - c | d <= 0.2 |
+| Normalized score s = (c + 1) / 2 | s >= 0.9 |
+| Inverse score from d, s = 1 / (1 + d) | s >= 1 / 1.2, approximately 0.8333 |
+| Squared L2 of unit-norm vectors | d_squared <= 0.4 |
 
-Không sao chép con số 0,8 sang tất cả các dạng score rồi coi đó là cùng điều kiện.
+Do not copy the number 0.8 across all score forms and treat it as the same condition.
 
-Với phép biến đổi giảm theo khoảng cách, hướng bất đẳng thức thay đổi khi chuyển sang thang càng lớn càng tốt. Cũng cần xác định có bao gồm đúng cận hay không và dùng giá trị chưa bị làm tròn trong quyết định lọc.
+With transformations that decrease as distance increases, the inequality direction flips when converting to a higher-is-better scale. Also clarify whether exact boundaries are inclusive and use unrounded values in filtering decisions.
 
-Ngưỡng được đặt ở backend và ngưỡng lọc sau truy vấn có thể tạo hành vi khác nhau về hiệu năng và số lượng kết quả. Nếu chỉ lấy top-k rồi lọc trong bộ nhớ, response có thể còn ít hơn k; bước lọc không tự lấy bù các kết quả chưa được truy hồi.
+A backend-enforced threshold and a post-query filter can behave differently in performance and result count. If you fetch only top-k and filter in memory, the response may contain fewer than k items; post-filtering does not fetch replacements for omitted candidates.
 
-Khả năng đưa ngưỡng vào truy vấn phụ thuộc module, loại truy vấn và backend. Một abstraction score ở Commons không tự bảo đảm mọi repository có cùng tham số threshold hoặc cùng kiểu kết quả.
+Whether a threshold can be pushed into the query depends on the module, query type, and backend. A score abstraction in Commons does not guarantee every repository has the same threshold parameter or result type.
 
-## 10. Min-max theo batch làm thay đổi ý nghĩa ngưỡng
+## 10. Batch min-max normalization changes threshold meaning
 
-Một cách chuẩn hóa điểm càng lớn càng tốt là:
+One way to normalize scores as higher-is-better is:
 
 ```text
 s = (raw - minRaw) / (maxRaw - minRaw)
 ```
 
-Công thức phụ thuộc tập kết quả đang dùng để tính min và max.
+This formula depends on the specific result set used to compute min and max.
 
-Giả sử ba kết quả có raw score A = 9, B = 8, C = 0:
+Suppose three results have raw scores A = 9, B = 8, C = 0:
 
 ```text
 A → 1
-B → 8/9, xấp xỉ 0.889
+B → 8/9, approximately 0.889
 C → 0
 ```
 
-Nếu chỉ lấy A và B để chuẩn hóa:
+If only A and B are taken for normalization:
 
 ```text
 A → 1
 B → 0
 ```
 
-Raw score của B không đổi, nhưng normalized score thay đổi mạnh chỉ vì tập kết quả khác nhau. Một ngưỡng 0,8 ở hai batch không còn diễn đạt cùng mức chất lượng.
+B's raw score did not change, yet its normalized score dropped drastically just because the candidate set changed. A 0.8 threshold across two batches no longer expresses the same quality level.
 
-Nếu mọi raw score bằng nhau, mẫu số bằng 0. Ứng dụng phải có chính sách cho tình huống đó; không để NaN đi vào JSON hoặc logic quyết định một cách ngầm định.
+If all raw scores are equal, the denominator is 0. The application must have a policy for that case; do not let NaN slip into JSON or decision logic implicitly.
 
-Min-max vẫn có thể hữu ích cho mục tiêu cụ thể, nhưng cần ghi rõ nó là chuẩn hóa theo tập kết quả. Không dùng nó như bằng chứng rằng điểm của các truy vấn, các trang hoặc các backend đã trở nên so sánh được toàn cục.
+Min-max can still be useful for specific purposes, provided it is clearly documented as result-set-relative normalization. Do not treat it as proof that scores across queries, pages, or backends have become globally comparable.
 
-## 11. Giữ chiều xếp hạng trong mã ứng dụng
+## 11. Maintaining ranking direction in application code
 
-Một hợp đồng ứng dụng minh họa:
+An illustrative application contract:
 
 ```java
 import java.util.Comparator;
@@ -334,7 +334,7 @@ record ScoreContract(String function, ScoreDirection direction) {
         Objects.requireNonNull(function);
         Objects.requireNonNull(direction);
         if (function.isBlank()) {
-            throw new IllegalArgumentException("Phải định danh hàm chấm điểm");
+            throw new IllegalArgumentException("Scoring function must be specified");
         }
     }
 }
@@ -345,7 +345,7 @@ record SearchHit(String id, String title, double rawScore) {
         Objects.requireNonNull(id);
         Objects.requireNonNull(title);
         if (!Double.isFinite(rawScore)) {
-            throw new IllegalArgumentException("Ví dụ chỉ nhận score hữu hạn");
+            throw new IllegalArgumentException("Example accepts finite scores only");
         }
     }
 }
@@ -370,45 +370,45 @@ final class SearchHitOrdering {
 }
 ```
 
-Các type trên do ứng dụng tự định nghĩa, không phải chữ ký API được hứa hẹn cho mọi module Spring Data. Ví dụ giả định mọi hit trong danh sách cùng `ScoreContract` và cùng ngữ cảnh có thể so sánh.
+These types are application-defined, not API signatures promised for every Spring Data module. The example assumes all hits in the list share the same `ScoreContract` and comparable context.
 
-Khóa `id` giúp phá hòa theo một quy tắc xác định trong danh sách đã có. Nó không tạo snapshot dữ liệu xuyên nhiều request và không thay chính sách thứ tự của backend khi truy hồi ứng viên.
+The `id` key breaks ties deterministically within the received list. It does not create a snapshot across requests and does not replace the backend's ordering policy during candidate retrieval.
 
-Hàm chỉ sắp xếp tập đã nhận. Nếu adapter lấy nhầm top-k theo chiều ngược, việc đảo danh sách sau đó không khôi phục được các kết quả tốt đã không được lấy.
+The function only sorts the received set. If the adapter fetched the wrong top-k in reverse order, reversing the list afterward cannot recover the good results that were never retrieved.
 
-Cần thiết kế chiều xếp hạng đúng ngay trong đường truy vấn, rồi dùng mã ứng dụng để duy trì hoặc kiểm chứng hợp đồng khi cần.
+Configure the right ranking direction right in the query path, then use application code to preserve or verify the contract when needed.
 
-## 12. Biên repository và adapter phải giữ metadata điểm
+## 12. Repository and adapter boundaries must preserve score metadata
 
-Một port tìm kiếm của ứng dụng có thể trả các hit và mô tả hợp đồng score. Adapter của module có trách nhiệm chuyển kết quả gốc mà không làm mất ngữ nghĩa.
+An application search port can return hits alongside a score contract description. The module adapter is responsible for converting native results without losing semantics.
 
-Những điều cần xác định ở adapter:
+Questions to settle at the adapter:
 
-| Nội dung | Ví dụ câu hỏi |
+| Topic | Example questions |
 |---|---|
-| Kiểu kết quả module | Điểm nằm trong hit, wrapper hay metadata riêng? |
-| Hàm truy vấn | Đang dùng cosine, L2, dot product hoặc hàm backend nào? |
-| Chiều trả về | Repository đã xếp tốt nhất trước chưa? |
-| Phép biến đổi | Điểm đang là raw distance hay similarity đã đổi thang? |
-| Giá trị thiếu | Không có score được biểu diễn thế nào? |
-| Giới hạn khả năng | Có hỗ trợ threshold, top-k, paging hoặc tìm kiếm xấp xỉ không? |
+| Module result type | Does the score live in a hit, wrapper, or separate metadata? |
+| Query function | Is it using cosine, L2, dot product, or which backend function? |
+| Returned direction | Did the repository already sort best-first? |
+| Transformation | Is the score raw distance or rescaled similarity? |
+| Missing values | How is the absence of a score represented? |
+| Capability limits | Are thresholds, top-k, paging, or approximate search supported? |
 
-Ở những phiên bản/module cung cấp kiểu bao điểm, similarity hoặc kết quả tìm kiếm chuyên dụng, hãy dùng chúng theo metadata và hợp đồng của API tương ứng. Không tự giả định mọi lớp có phương thức `getScore()` giống nhau hoặc mọi hàm chấm điểm có cùng factory/normalizer.
+In versions/modules that provide dedicated wrappers for scores, similarities, or search results, use them according to the metadata and contract of the corresponding API. Do not assume every class has an identical `getScore()` method or every scoring function has the same factory/normalizer.
 
-Chỉ kế thừa `Repository` không tự tạo mọi khả năng tìm kiếm vector. Derived query, template, repository fragment và cấu hình index phải phù hợp module đang dùng.
+Simply extending `Repository` does not automatically grant vector search capabilities. Derived queries, templates, repository fragments, and index configuration must match the active module.
 
-Nếu một kết quả không có score, không tự gán 0 để lấp dữ liệu. Với distance, 0 có thể là giá trị tốt nhất; với một hàm khác, 0 có ý nghĩa khác. Trạng thái không có điểm cần được biểu diễn rõ ràng.
+If a result has no score, do not fill in 0 to plug a gap. For distance, 0 may be the best possible value; for another function, 0 means something else. A missing-score state must be represented explicitly.
 
-Tương tự, không trả raw score mà bỏ metadata rồi để controller đoán hàm từ tên repository. Đây là một quyết định giao tiếp giữa các lớp cần được duy trì khi thay backend.
+Likewise, do not return a raw score without metadata and leave the controller to guess the function from the repository name. That is an inter-layer interface decision that must be maintained when swapping backends.
 
-## 13. Công bố raw và normalized score rõ ràng
+## 13. Exposing raw and normalized scores clearly
 
-Nếu API cần công khai cả hai dạng, có thể chọn schema minh họa:
+If an API needs to expose both forms, an illustrative schema can be chosen:
 
 ```json
 {
   "id": "doc-101",
-  "title": "Tài liệu A",
+  "title": "Document A",
   "rawScore": {
     "value": 0.2,
     "function": "cosine_distance_1_minus_cosine",
@@ -423,88 +423,88 @@ Nếu API cần công khai cả hai dạng, có thể chọn schema minh họa:
 }
 ```
 
-Đây là schema của ứng dụng, không phải JSON mặc định của mọi kết quả Spring Data. Tên transform diễn đạt công thức `1 - raw / 2` theo quy ước cosine distance đã chọn.
+This is an application schema, not the default JSON of every Spring Data result. The transform name expresses the `1 - raw / 2` formula under the chosen cosine distance convention.
 
-Không nhất thiết endpoint nào cũng phải công khai raw score. Tuy nhiên, các lớp nội bộ và công cụ chẩn đoán cần có đủ ngữ cảnh để hiểu tại sao một kết quả được chấp nhận hoặc xếp trước kết quả khác.
+Not every endpoint needs to expose raw scores publicly. However, internal layers and diagnostic tools need enough context to explain why a result was accepted or ranked ahead of another.
 
-Version của cấu hình có thể gắn với mô hình embedding, cách chuẩn hóa vector, hàm chấm điểm và quy tắc biến đổi. Thay đổi một phần quan trọng của hợp đồng cần được xem xét lại cùng ngưỡng và cách client diễn giải điểm.
+A configuration version can be tied to the embedding model, vector normalization, scoring function, and transformation rules. Changing a key part of the contract should be reviewed together with thresholds and how clients interpret scores.
 
-Làm tròn response là quyết định biểu diễn. Không dùng giá trị đã làm tròn để thay thế raw score trong logic lọc hoặc để chứng minh hai hit thực sự bằng nhau.
+Rounding in responses is a presentation decision. Do not use rounded values in place of raw scores in filtering logic or to claim two hits are truly tied.
 
-## 14. Không so điểm khác truy vấn/backend bằng một cách máy móc
+## 14. Do not compare scores across queries/backends mechanically
 
-Một score văn bản 12 từ truy vấn A và score 8 từ truy vấn B không tự chứng minh kết quả của A phù hợp hơn về mặt nghiệp vụ. Tương tự, cosine similarity từ hai mô hình embedding khác nhau không tự có cùng phân bố chất lượng dù cùng miền [-1, 1].
+A text score of 12 from query A and 8 from query B does not prove query A's result is a better business match. Likewise, cosine similarities from two different embedding models do not automatically share the same quality distribution despite sharing the [-1, 1] range.
 
-Các thay đổi có thể làm ngưỡng cũ mất ý nghĩa gồm:
+Changes that can invalidate old thresholds include:
 
-- Đổi mô hình embedding hoặc tiền xử lý đầu vào.
-- Đổi từ vector có chuẩn hóa độ dài sang vector chưa chuẩn hóa.
-- Đổi hàm khoảng cách hoặc dạng score backend trả về.
-- Đổi thống kê dữ liệu/index trong tìm kiếm văn bản.
-- Đổi phép chuẩn hóa theo batch hoặc cách chọn tập ứng viên.
-- Đổi chính sách kết hợp nhiều nguồn xếp hạng.
+- Changing the embedding model or input preprocessing.
+- Switching from unit-normalized vectors to unnormalized vectors.
+- Changing the distance function or the score form returned by the backend.
+- Changing corpus/index statistics in text search.
+- Changing batch normalization or candidate selection methods.
+- Changing multi-source ranking fusion policies.
 
-Nếu kết hợp điểm văn bản và vector bằng một tổng có trọng số, cần hiểu thang đo và mức đóng góp của từng nguồn. Chỉ đổi cả hai về [0, 1] không tự bảo đảm chúng đã được hiệu chỉnh để cộng với nhau như các bằng chứng cùng ý nghĩa.
+If combining text and vector scores via a weighted sum, understand the scale and contribution of each source. Simply rescaling both to [0, 1] does not guarantee they are calibrated to be summed as commensurate evidence.
 
-Một phương án khác là kết hợp thứ hạng thay vì trị số thô, chẳng hạn một chiến lược rank fusion có tham số riêng. Đây vẫn là chính sách tìm kiếm cần được thiết kế/đánh giá, không phải hành vi tự có chỉ vì kết quả mang kiểu score chung.
+Another approach is combining ranks instead of raw numbers, such as a rank fusion strategy with its own parameters. That remains a search policy to be designed and evaluated, not an automatic behavior obtained just from wrapping results in a shared score type.
 
-Tìm kiếm xấp xỉ cũng cần được hiểu riêng: chuẩn hóa điểm không làm tập ứng viên xấp xỉ trở thành tập hàng xóm chính xác toàn cục. Nếu kết quả thay đổi do index hoặc cấu hình truy hồi, một phép đổi thang không khôi phục ứng viên đã bị bỏ sót.
+Approximate search also requires separate consideration: score normalization does not turn an approximate candidate set into exact global nearest neighbors. If results shift due to index or retrieval configuration, rescaling cannot recover missed candidates.
 
-## 15. Tình huống kiểm chứng ngữ nghĩa score
+## 15. Scenarios for verifying score semantics
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Hai cosine similarity 0,2 và 0,8 | Theo quy ước này, 0,8 tốt hơn |
-| Hai distance 0,2 và 0,8 | Theo quy ước cần tối thiểu hóa, 0,2 tốt hơn |
-| Cosine similarity 0,8 được đổi về [0, 1] | Công thức `(c + 1) / 2` cho 0,9 |
-| Cosine distance 0,2 theo `1 - c` | Dùng `1 - d / 2` cho 0,9 |
-| Cùng d = 0,2 nhưng dùng inverse distance | Kết quả khoảng 0,8333, không phải 0,9 |
-| Đổi L2 sang squared L2 | Chuyển ngưỡng, không chỉ giữ cùng con số |
-| Backend đã normalize | Không biến đổi lặp lần nữa ngoài chủ đích |
-| Min-max với tập top-k khác nhau | Không coi ngưỡng là thước đo chất lượng toàn cục |
-| Vector 0 trong cosine | Theo chính sách dữ liệu/backend, không giả điểm hợp lệ |
-| Điểm bị thiếu, NaN hoặc vô cực | Biểu diễn/xử lý có chủ đích, không thay bằng 0 |
-| Cùng điểm sau làm tròn | Không suy ra raw score hoặc thứ hạng gốc bằng nhau |
-| Đổi mô hình/hàm chấm điểm | Đánh giá lại ngưỡng và version hợp đồng |
+| Two cosine similarities 0.2 and 0.8 | Under this convention, 0.8 is better |
+| Two distances 0.2 and 0.8 | Under a minimization convention, 0.2 is better |
+| Cosine similarity 0.8 mapped to [0, 1] | Formula `(c + 1) / 2` yields 0.9 |
+| Cosine distance 0.2 per `1 - c` | Using `1 - d / 2` yields 0.9 |
+| Same d = 0.2 with inverse distance | Result is approximately 0.8333, not 0.9 |
+| Switching L2 to squared L2 | Convert the threshold, do not keep the same number |
+| Backend already normalized | Do not apply the transformation a second time unintentionally |
+| Min-max across different top-k sets | Do not treat the threshold as a global quality gauge |
+| Zero vector in cosine | Follow data/backend policy, do not fake a valid score |
+| Missing, NaN, or infinite score | Represent/handle intentionally, do not replace with 0 |
+| Equal scores after rounding | Do not infer equal raw scores or original ranks |
+| Changing model/scoring function | Re-evaluate thresholds and contract version |
 
-Khi quan sát lỗi, cần giữ raw score, hàm, chiều xếp hạng và phép biến đổi liên quan. Chỉ ghi một con số cuối cùng có thể không đủ để xác định lỗi nằm ở truy vấn, adapter, normalize hay chính sách threshold.
+When debugging issues, record the raw score, function, ranking direction, and applied transformation. Recording only a final number may be insufficient to tell whether the bug lies in the query, adapter, normalization, or threshold policy.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-### Tình huống 1: Luôn sort score giảm dần
+### Scenario 1: Always sorting scores descending
 
-Một endpoint nhận raw Euclidean distance nhưng tái sử dụng comparator của similarity.
+An endpoint receives raw Euclidean distance yet reuses the similarity comparator.
 
-**Phân tích:** kết quả xa nhất trong tập đã nhận có thể bị đặt trước. Cần giữ chiều tốt hơn trong hợp đồng và cấu hình truy hồi/hiển thị theo đúng chiều đó.
+**Analysis:** the farthest result in the fetched set may be placed first. Keep the better-direction explicit in the contract and align retrieval and display with that direction.
 
-### Tình huống 2: Score 0,9 được hiển thị là 90% chính xác
+### Scenario 2: A score of 0.9 is displayed as 90% accuracy
 
-Score chỉ được tính từ cosine bằng một phép đổi thang tuyến tính.
+The score was computed from cosine via a linear rescaling formula.
 
-**Phân tích:** phép đổi thang không tạo xác suất. Cần gọi đúng ý nghĩa như mức tương đồng và chỉ diễn giải xác suất khi có mô hình cùng đánh giá phù hợp.
+**Analysis:** rescaling does not create probabilities. Label it accurately as similarity level, and only interpret as probability when supported by an appropriate model and calibration.
 
-### Tình huống 3: Đổi cosine similarity sang cosine distance nhưng giữ threshold >= 0,8
+### Scenario 3: Switching cosine similarity to cosine distance while keeping threshold >= 0.8
 
-Backend mới dùng `d = 1 - c`.
+The new backend uses `d = 1 - c`.
 
-**Phân tích:** hướng và trị số ngưỡng đã sai. Điều kiện `c >= 0,8` tương ứng `d <= 0,2` theo định nghĩa này.
+**Analysis:** both direction and threshold value are wrong. The condition `c >= 0.8` corresponds to `d <= 0.2` under this definition.
 
-### Tình huống 4: Cùng tài liệu có normalized score khác khi đổi limit
+### Scenario 4: The same document gets a different normalized score when changing limit
 
-Ứng dụng normalize bằng min-max trên tập kết quả hiện tại.
+The application normalizes with min-max over the current result set.
 
-**Phân tích:** thang điểm phụ thuộc min/max của batch. Đổi số ứng viên có thể đổi score dù raw score giữ nguyên; không dùng ngưỡng đó như một chuẩn cố định xuyên mọi request.
+**Analysis:** the scale depends on the batch's min/max. Changing candidate count can shift scores even when raw scores stay unchanged; do not treat that threshold as a fixed standard across requests.
 
-### Tình huống 5: Vector đã chuẩn hóa nên cho rằng mọi score đều trong [0, 1]
+### Scenario 5: Assuming normalized vectors mean every score is in [0, 1]
 
-Backend trả một đại lượng khác như cosine distance hoặc một score đã biến đổi theo quy ước riêng.
+The backend returns another measure such as cosine distance or a score transformed by a custom convention.
 
-**Phân tích:** chuẩn hóa vector và chuẩn hóa score là hai thao tác khác nhau. Cần biết chính xác hàm và dạng kết quả đang nhận.
+**Analysis:** vector normalization and score normalization are two different operations. Know the exact function and result form being received.
 
-### Tình huống 6: Gán 0 cho kết quả không có score
+### Scenario 6: Assigning 0 to results with no score
 
-Một adapter muốn tránh giá trị thiếu trong DTO.
+An adapter wants to avoid missing values in the DTO.
 
-**Phân tích:** 0 có thể là khoảng cách tốt nhất hoặc một giá trị hợp lệ khác. Trạng thái thiếu điểm phải được giữ riêng, không biến thành bằng chứng xếp hạng giả.
+**Analysis:** 0 can represent the best possible distance or another valid value. Missing-score states must be preserved separately rather than turned into fake ranking evidence.
 
-Một điểm có thể được sử dụng đúng khi ứng dụng giữ đủ hàm chấm điểm, chiều tốt hơn, miền giá trị và phép biến đổi. Hãy duy trì hợp đồng ấy từ module/repository qua service đến API, rồi chọn ngưỡng và cách hiển thị theo cùng ngữ nghĩa thay vì dựa vào trị số đơn lẻ.
+A score can be used correctly when the application preserves the scoring function, better direction, value range, and applied transformations. Maintain that contract from the module/repository through the service to the API, and choose thresholds and display rules matching those semantics rather than relying on a standalone number.

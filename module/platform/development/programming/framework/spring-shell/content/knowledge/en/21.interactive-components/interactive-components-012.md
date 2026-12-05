@@ -1,22 +1,22 @@
-# Phương án cho chạy tự động khi không có khả năng tương tác
+# Fallback Options for Automated Execution Without Interactivity
 
-Các thành phần tương tác của Spring Shell như `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector` và `MultiItemSelector` giúp người dùng nhập dữ liệu hoặc chọn giá trị ngay trên terminal. Chúng phù hợp với phiên làm việc có người dùng, nhưng có thể làm một command bị treo khi chạy trong CI/CD, cron, script hoặc tiến trình không có pseudo-terminal (PTY).
+Spring Shell's interactive components such as `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector`, and `MultiItemSelector` help users enter data or choose values right in the terminal. They fit sessions with a human user, but can cause a command to hang when executed in CI/CD, cron, scripts, or processes without a pseudo-terminal (PTY).
 
-Một command dùng được trong cả hai môi trường cần có hai đường nhập dữ liệu: hỏi người dùng khi shell thật sự tương tác được, và nhận toàn bộ giá trị qua option, file cấu hình hoặc biến môi trường khi chạy tự động. Spring Shell 3.x cung cấp `ShellContext` để kiểm tra chế độ tương tác và khả năng PTY trước khi gọi một flow.
+A command that works in both environments needs two input paths: prompting the user when the shell is genuinely interactive, and accepting all values via options, configuration files, or environment variables when running automatically. Spring Shell 3.x provides `ShellContext` to check the interaction mode and PTY availability before running a flow.
 
-## Vì sao không thể luôn gọi ComponentFlow?
+## Why can't ComponentFlow always be invoked?
 
-`ComponentFlow` ghép nhiều component thành một wizard. Khi gọi `flow.run()`, mỗi component chạy vòng đọc input, tạo context, render trạng thái rồi kết thúc. `StringInput` chờ nhập văn bản; `SingleItemSelector` chờ chọn một mục; `ConfirmationInput` chờ câu trả lời xác nhận.
+`ComponentFlow` composes multiple components into a wizard. When calling `flow.run()`, each component runs an input-reading loop, creates a context, renders status, and finishes. `StringInput` waits for text input; `SingleItemSelector` waits for an item choice; `ConfirmationInput` waits for a confirmation answer.
 
-Trong CI hoặc khi stdin/stdout được pipe, không có người dùng để nhấn phím. Nếu command vẫn gọi flow, tiến trình có thể chờ vô hạn, nhận EOF hoặc thất bại khi JLine không có terminal tương tác.
+In CI or when stdin/stdout are piped, there is no user pressing keys. If the command still invokes a flow, the process may hang indefinitely, hit EOF, or fail when JLine lacks an interactive terminal.
 
-Ví dụ một lệnh triển khai có thể hỏi:
+For example, a deployment command might ask:
 
-1. Chọn môi trường `dev`, `staging` hoặc `production`.
-2. Nhập phiên bản cần triển khai.
-3. Xác nhận có tiếp tục hay không.
+1. Choose environment `dev`, `staging`, or `production`.
+2. Enter the version to deploy.
+3. Confirm whether to proceed.
 
-Trong phiên terminal, wizard giúp thao tác nhanh. Trong pipeline, cùng thông tin phải được truyền tường minh:
+In a terminal session, a wizard makes the operation quick. In a pipeline, the same information must be passed explicitly:
 
 ```text
 java -jar deploy-cli.jar deploy \
@@ -25,22 +25,22 @@ java -jar deploy-cli.jar deploy \
   --yes
 ```
 
-Command tự động không nên tự chọn `production`, tự xác nhận thao tác nguy hiểm hoặc chờ người dùng nhập khi không có terminal.
+An automated command must never pick `production` on its own, auto-confirm dangerous actions, or wait for user input when no terminal exists.
 
-## Phân biệt interaction mode và PTY
+## Distinguishing interaction mode and PTY
 
-Spring Shell 3.x cung cấp `ShellContext` trong package `org.springframework.shell.context`. Hai thông tin quan trọng là:
+Spring Shell 3.x provides `ShellContext` in the `org.springframework.shell.context` package. Two key pieces of information are:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getInteractionMode()` | Cho biết shell đang ở `INTERACTIVE` hay `NONINTERACTIVE` |
-| `hasPty()` | Cho biết terminal có pseudo-terminal để hỗ trợ tương tác hay không |
+| `getInteractionMode()` | Indicates whether the shell is in `INTERACTIVE` or `NONINTERACTIVE` mode |
+| `hasPty()` | Indicates whether the terminal has a pseudo-terminal to support interaction |
 
-`InteractionMode` phản ánh chế độ chạy của shell. `hasPty()` phản ánh khả năng terminal. Khi output được pipe vào file hoặc command chạy trong CI không có terminal thật, `hasPty()` có thể trả `false`.
+`InteractionMode` reflects the shell's execution mode. `hasPty()` reflects terminal capability. When output is piped to a file or a command runs in CI without a real terminal, `hasPty()` can return `false`.
 
-Đoạn mã kiểm tra `ShellContext.hasPty()` trong bài này nhắm tới Spring Shell 3.3.x/3.4.x. Nếu ứng dụng còn ở 3.2.x, kiểm tra API của minor version đó trước khi dùng; `hasPty()` chưa có trong hợp đồng `ShellContext` của dòng 3.2.x. Khi chưa có cách kiểm tra PTY tương đương, hãy yêu cầu đầu vào tường minh cho entry point tự động và không gọi component tương tác.
+The `ShellContext.hasPty()` check in this article targets Spring Shell 3.3.x/3.4.x. If an application is still on 3.2.x, verify the API of that minor version before using it; `hasPty()` was not yet part of the `ShellContext` contract in the 3.2.x line. Without an equivalent PTY check, require explicit input for automated entry points and do not invoke interactive components.
 
-Vì vậy, điều kiện an toàn để gọi component tương tác là cả hai điều kiện đều đúng:
+Therefore, the safe condition to invoke interactive components is that both checks are true:
 
 ```java
 ShellContext shellContext = commandContext.getShellContext();
@@ -50,11 +50,11 @@ boolean canPrompt =
         && shellContext.hasPty();
 ```
 
-Không chỉ kiểm tra `InteractionMode.INTERACTIVE`: một môi trường có chế độ interactive nhưng không có PTY vẫn không thể nhận thao tác bàn phím như terminal thông thường. Ngược lại, có PTY cũng không có nghĩa command đang được yêu cầu chạy theo chế độ interactive.
+Do not check `InteractionMode.INTERACTIVE` alone: an environment in interactive mode without a PTY still cannot receive keyboard input like a regular terminal. Conversely, having a PTY does not mean the command was requested to run interactively.
 
-## Cách lấy ShellContext trong command
+## Obtaining ShellContext in a command
 
-Trong Spring Shell 3.x, `CommandContext` có phương thức `getShellContext()`. Có thể nhận `CommandContext` trực tiếp trong method command và dùng context đó để quyết định có hiển thị wizard hay không.
+In Spring Shell 3.x, `CommandContext` has a `getShellContext()` method. You can accept `CommandContext` directly in a command method and use that context to decide whether to display a wizard.
 
 ```java
 import org.springframework.shell.command.CommandContext;
@@ -68,28 +68,28 @@ boolean canPrompt(CommandContext commandContext) {
 }
 ```
 
-Đặt phép kiểm tra này ở ranh giới command hoặc một helper dùng chung. Service nghiệp vụ không nên phụ thuộc `ShellContext`, `Terminal` hoặc `ComponentFlow`; service chỉ nhận dữ liệu đã được thu thập và xác thực.
+Place this check at the command boundary or in a shared helper. Business services should not depend on `ShellContext`, `Terminal`, or `ComponentFlow`; services should only receive collected and validated data.
 
-## Ánh xạ component sang đầu vào tự động
+## Mapping components to automated inputs
 
-Mỗi component tương tác nên có một cách biểu diễn tương đương trong command line hoặc cấu hình:
+Every interactive component should have an equivalent representation in the command line or configuration:
 
-| Component tương tác | Dữ liệu người dùng nhập/chọn | Phương án cho script/CI |
+| Interactive Component | Data User Enters/Selects | Option for Scripts/CI |
 |---|---|---|
-| `StringInput` | Tên, phiên bản, nhãn | Option như `--version 2.7.1` |
-| `PathInput` | Đường dẫn file/thư mục | Option như `--config config/staging.yml` |
-| `ConfirmationInput` | Yes/No | Cờ tường minh như `--yes` hoặc `--confirm` |
-| `SingleItemSelector` | Chọn một môi trường/tài nguyên | Option như `--environment staging`; kiểm tra bằng enum/allowlist |
-| `MultiItemSelector` | Chọn nhiều tính năng/tài nguyên | Option dạng danh sách hoặc file cấu hình |
-| Nhập bí mật | Mật khẩu/token | Biến môi trường, secret store hoặc file secret có quyền truy cập giới hạn |
+| `StringInput` | Name, version, label | Option like `--version 2.7.1` |
+| `PathInput` | File/directory path | Option like `--config config/staging.yml` |
+| `ConfirmationInput` | Yes/No | Explicit flag like `--yes` or `--confirm` |
+| `SingleItemSelector` | Choose one environment/resource | Option like `--environment staging`; validate against enum/allowlist |
+| `MultiItemSelector` | Choose multiple features/resources | List-type option or config file |
+| Secret input | Password/token | Environment variable, secret store, or restricted secret file |
 
-Giữ cùng một mô hình dữ liệu ở cả hai đường nhập. Sau khi thu thập giá trị, gọi cùng một validator và cùng service nghiệp vụ. Không để nhánh interactive bỏ qua validation vì component đã hiển thị danh sách lựa chọn.
+Keep the same data model across both input paths. After collecting values, call the same validator and the same business service. Do not let the interactive branch skip validation just because the component showed a selection list.
 
-## Đặt option ở trạng thái optional để có thể hỏi trong phiên tương tác
+## Marking options optional so they can be prompted interactively
 
-Nếu option bắt buộc ở parser, command sẽ bị từ chối trước khi method được gọi; khi đó method không có cơ hội mở wizard để hỏi giá trị còn thiếu. Với command hỗ trợ cả hai chế độ, khai báo các giá trị có thể hỏi là optional, sau đó kiểm tra và xử lý trong method.
+If an option is required by the parser, the command will be rejected before the method is invoked; the method then has no chance to open a wizard to ask for the missing value. For commands supporting both modes, declare promptable values as optional, then inspect and handle them inside the method.
 
-Trong annotation legacy của Spring Shell 3.x, dùng `ShellOption.NULL` để biểu diễn giá trị mặc định là `null`:
+In Spring Shell 3.x legacy annotations, use `ShellOption.NULL` to represent a `null` default value:
 
 ```java
 import org.springframework.shell.standard.ShellMethod;
@@ -101,15 +101,15 @@ public String deploy(
         String environment,
         @ShellOption(value = "version", defaultValue = ShellOption.NULL)
         String version) {
-    // Thu thập giá trị thiếu trong interactive mode hoặc báo lỗi rõ ràng.
+    // Collect missing values in interactive mode or report a clear error.
 }
 ```
 
-`ShellOption.NULL` khác với việc không khai báo default: nó cho biết option có thể vắng mặt và tham số nhận `null`. Sau đó, command có thể chọn wizard hoặc yêu cầu người gọi truyền đủ option.
+`ShellOption.NULL` differs from omitting a default: it indicates the option may be absent and the parameter receives `null`. Afterward, the command can choose either to launch a wizard or require the caller to pass all options.
 
-## Xây dựng flow chỉ khi terminal hỗ trợ tương tác
+## Building a flow only when the terminal supports interaction
 
-Ví dụ dưới đây dùng Spring Shell 3.3.x và `ComponentFlow.Builder`. Flow có một selector cho môi trường và một input cho phiên bản. Nếu command line đã truyền một giá trị, flow chỉ hỏi những giá trị còn thiếu.
+The example below uses Spring Shell 3.3.x and `ComponentFlow.Builder`. The flow has a selector for environment and an input for version. If the command line already passed a value, the flow only prompts for the missing ones.
 
 ```java
 import java.util.Map;
@@ -137,7 +137,7 @@ class DeploymentPrompt {
 
         if (!StringUtils.hasText(environment)) {
             builder.withSingleItemSelector("environment")
-                    .name("Môi trường")
+                    .name("Environment")
                     .selectItems(Map.of(
                             "dev", "dev",
                             "staging", "staging",
@@ -147,13 +147,13 @@ class DeploymentPrompt {
 
         if (!StringUtils.hasText(version)) {
             builder.withStringInput("version")
-                    .name("Phiên bản")
+                    .name("Version")
                     .and();
         }
 
         if (askConfirmation) {
             builder.withConfirmationInput("confirm")
-                    .name("Xác nhận triển khai?")
+                    .name("Confirm deployment?")
                     .defaultValue(false)
                     .and();
         }
@@ -183,13 +183,13 @@ record DeploymentOptions(
 }
 ```
 
-`ComponentFlow.Builder` được clone và reset cho mỗi lần chạy để không dùng lại cấu hình của flow trước. Kết quả `flow.run()` cung cấp `ComponentFlowResult`; `getContext()` trả về `ComponentContext`, có thể đọc giá trị theo key và kiểu dữ liệu.
+`ComponentFlow.Builder` is cloned and reset on every run so it does not reuse previous flow configurations. Calling `flow.run()` yields `ComponentFlowResult`; `getContext()` returns `ComponentContext`, from which values can be read by key and data type.
 
-Trong ví dụ, `defaultValue(false)` làm lựa chọn ban đầu của confirmation là `false`. Nó không tự bỏ qua prompt. Tương tự, `defaultSelect(...)` trên selector chỉ đặt trước lựa chọn để người dùng xác nhận trong giao diện. Muốn tự động hóa, hãy bỏ qua cả flow khi không có khả năng tương tác và dùng option đã truyền.
+In the example, `defaultValue(false)` sets the confirmation's initial choice to `false`. It does not skip the prompt. Likewise, `defaultSelect(...)` on a selector only pre-selects an option for the user to confirm in the UI. To automate, skip the entire flow when interactivity is unavailable and use the supplied options.
 
-## Hoàn chỉnh command cho cả terminal và CI
+## Completing the command for both terminal and CI
 
-Command sau minh họa cách kết hợp option, kiểm tra `ShellContext`, wizard và cờ `--yes`. Nhánh non-interactive không gọi `ComponentFlow.run()`.
+The following command illustrates combining options, `ShellContext` checks, the wizard, and the `--yes` flag. The non-interactive branch never calls `ComponentFlow.run()`.
 
 ```java
 import org.springframework.shell.command.CommandContext;
@@ -213,7 +213,7 @@ class DeploymentCommands {
         this.deploymentService = deploymentService;
     }
 
-    @ShellMethod(key = "deploy", value = "Triển khai một phiên bản dịch vụ")
+    @ShellMethod(key = "deploy", value = "Deploy a service version")
     public String deploy(
             @ShellOption(value = "environment", defaultValue = ShellOption.NULL)
             String environment,
@@ -234,8 +234,8 @@ class DeploymentCommands {
 
         if ((missingValues || needsConfirmation) && !canPrompt) {
             throw new IllegalArgumentException(
-                    "Chạy tự động cần truyền --environment, --version và --yes. "
-                    + "Ví dụ: deploy --environment staging --version 2.7.1 --yes");
+                    "Automated runs require passing --environment, --version, and --yes. "
+                    + "Example: deploy --environment staging --version 2.7.1 --yes");
         }
 
         if (missingValues || needsConfirmation) {
@@ -245,28 +245,28 @@ class DeploymentCommands {
             version = options.version();
 
             if (!options.confirmed()) {
-                return "Đã hủy triển khai theo lựa chọn của người dùng.";
+                return "Deployment cancelled by user choice.";
             }
         }
 
         if (!StringUtils.hasText(environment) || !StringUtils.hasText(version)) {
             throw new IllegalArgumentException(
-                    "Môi trường và phiên bản là bắt buộc.");
+                    "Environment and version are required.");
         }
 
         deploymentService.deploy(environment, version);
-        return "Đã gửi yêu cầu triển khai " + version + " lên " + environment;
+        return "Submitted deployment request for " + version + " to " + environment;
     }
 }
 ```
 
-Trong ví dụ này, người dùng interactive có thể bỏ option để được hỏi; nếu truyền sẵn một số option, flow chỉ hỏi phần còn thiếu và confirmation. Khi không có PTY hoặc shell đang ở `NONINTERACTIVE`, command yêu cầu đủ ba giá trị tường minh.
+In this example, interactive users can omit options to be prompted; if some options are passed, the flow only prompts for the remaining items and confirmation. When there is no PTY or the shell is in `NONINTERACTIVE` mode, the command requires all three values explicitly.
 
-`--yes` chỉ xác nhận rằng caller muốn bỏ qua prompt xác nhận. Nó không thay thế kiểm tra quyền, validation, precondition hoặc policy bảo vệ production. `DeploymentService` vẫn phải kiểm tra người gọi có quyền triển khai môi trường đã chọn và phiên bản có hợp lệ hay không.
+`--yes` only confirms that the caller intends to skip the confirmation prompt. It does not replace permission checks, validation, preconditions, or production protection policies. `DeploymentService` must still verify that the caller is authorized to deploy to the chosen environment and that the version is valid.
 
-## Cách gọi trong script và CI/CD
+## Invoking in scripts and CI/CD
 
-Với non-interactive runner, truyền tất cả giá trị cần thiết ngay trên command line:
+With a non-interactive runner, pass all required values directly on the command line:
 
 ```bash
 java -jar deploy-cli.jar deploy \
@@ -275,7 +275,7 @@ java -jar deploy-cli.jar deploy \
   --yes
 ```
 
-Với Spring Shell 3.3.x, chỉ `NonInteractiveShellRunner` được bật mặc định. Nếu cần dùng script file dạng `@file`, bật script runner bằng property:
+In Spring Shell 3.3.x, only `NonInteractiveShellRunner` is enabled by default. If you need to execute script files via `@file`, enable the script runner with properties:
 
 ```yaml
 spring:
@@ -286,24 +286,24 @@ spring:
       enabled: true
 ```
 
-Ví dụ `release.shell`:
+Example `release.shell`:
 
 ```text
 deploy --environment staging --version 2.7.1 --yes
 deployment-verify --environment staging --version 2.7.1
 ```
 
-Chạy file:
+Running the file:
 
 ```bash
 java -jar deploy-cli.jar @release.shell
 ```
 
-Không bật interactive runner trong profile CI nếu pipeline không cần REPL. Từ Spring Shell 3.3.x, các runner interactive và script không còn bật mặc định; các phiên bản đến 3.2.x có mặc định khác. Hãy cấu hình runner theo version và mục đích triển khai.
+Do not enable the interactive runner in a CI profile if the pipeline does not need a REPL. Starting from Spring Shell 3.3.x, the interactive and script runners are no longer enabled by default; versions up to 3.2.x had different defaults. Configure runners according to your version and deployment purpose.
 
-## Dùng file cấu hình cho nhiều tham số
+## Using a configuration file for many parameters
 
-Khi command cần nhiều lựa chọn, truyền từng option có thể dài và dễ sai. Có thể cung cấp `--config` trỏ tới file YAML/JSON chứa cấu hình đã được kiểm tra:
+When a command needs many choices, passing each option individually can be verbose and error-prone. You can provide `--config` pointing to a validated YAML/JSON file containing the configuration:
 
 ```yaml
 environment: staging
@@ -312,47 +312,47 @@ replicas: 3
 region: ap-southeast-1
 ```
 
-Lệnh tự động:
+Automated command:
 
 ```text
 deploy --config config/staging-release.yml --yes
 ```
 
-Quy định rõ thứ tự ưu tiên khi một giá trị xuất hiện ở nhiều nơi, ví dụ: option CLI ghi đè file cấu hình, file cấu hình ghi đè giá trị mặc định an toàn. Validate toàn bộ cấu hình sau khi hợp nhất và trước khi tạo side effect.
+Define a clear precedence order when a value appears in multiple places—for example, CLI options override the config file, and the config file overrides safe defaults. Validate the entire configuration after merging and before causing side effects.
 
-Với thông tin bí mật, ưu tiên biến môi trường được CI secret store cấp hoặc secret manager. Không đưa token, mật khẩu hoặc private key trực tiếp vào command line vì có thể xuất hiện trong process list, shell history hoặc log pipeline.
+For sensitive data, prefer environment variables injected by a CI secret store or secret manager. Never pass tokens, passwords, or private keys directly on the command line because they can appear in process lists, shell history, or pipeline logs.
 
-## Chọn default an toàn
+## Choosing safe defaults
 
-Default có thể giúp người dùng nhập nhanh, nhưng không phải default nào cũng phù hợp cho automation:
+Defaults help users enter values faster, but not every default is safe for automation:
 
-| Dữ liệu | Default phù hợp khi | Khi không nên tự chọn |
+| Data | Default Appropriate When | When Not to Auto-Select |
 |---|---|---|
-| Tên profile | Có profile mặc định được tài liệu hóa như `dev` | Tác vụ có thể tác động nhiều tenant/environment |
-| Môi trường | Ứng dụng chỉ quản lý một môi trường được cố định bởi cấu hình | Có cả staging và production |
-| Phiên bản | Lấy từ artifact/version metadata đã xác định | Người dùng phải chọn release cụ thể |
-| Đường dẫn config | Có file mặc định rõ ràng trong package | File có thể chứa quyền hoặc cấu hình khác nhau |
-| Xác nhận | Thao tác đọc hoặc không gây side effect | Xóa dữ liệu, triển khai production, rotate credential |
+| Profile name | A documented default profile exists such as `dev` | Task can impact multiple tenants/environments |
+| Environment | Application manages only one environment fixed by configuration | Both staging and production exist |
+| Version | Derived from deterministic artifact/version metadata | User must choose a specific release |
+| Config path | A clear default file exists inside the package | Files may hold different permissions or configurations |
+| Confirmation | Read-only or side-effect-free operations | Deleting data, deploying to production, rotating credentials |
 
-Với thao tác nguy hiểm, không đặt `defaultValue(true)` cho confirmation. Nếu automation cần xác nhận, yêu cầu `--yes` rõ ràng hoặc một giá trị xác nhận gắn với mục tiêu, chẳng hạn `--confirm-environment production`. Cờ này vẫn không thay thế authorization.
+For dangerous operations, do not set `defaultValue(true)` on confirmation. If automation requires confirmation, require an explicit `--yes` or a target-bound confirmation value, such as `--confirm-environment production`. This flag still does not replace authorization.
 
-## Phân biệt command chỉ dành cho interactive và command hỗ trợ cả hai
+## Distinguishing interactive-only commands from dual-mode commands
 
-`@ShellMethod` có thuộc tính `interactionMode` với các giá trị `ALL`, `INTERACTIVE` và `NONINTERACTIVE`:
+`@ShellMethod` has an `interactionMode` attribute with values `ALL`, `INTERACTIVE`, and `NONINTERACTIVE`:
 
-- Dùng `INTERACTIVE` cho command chỉ có ý nghĩa khi có phiên REPL, ví dụ mở một màn hình chọn lựa liên tục.
-- Dùng `NONINTERACTIVE` cho command chỉ nhận tham số và kết thúc, phù hợp với script/CI.
-- Giữ `ALL` cho command có cả hai đường nhập như ví dụ `deploy` ở trên.
+- Use `INTERACTIVE` for commands that only make sense in a REPL session, such as opening a continuous selection UI.
+- Use `NONINTERACTIVE` for commands that only take arguments and exit, suited for scripts/CI.
+- Keep `ALL` for commands that support both input paths, like the `deploy` example above.
 
-`interactionMode` điều khiển command có khả dụng trong chế độ shell nào; nó không tự biến `ComponentFlow` thành non-interactive và không tự điền các tham số còn thiếu.
+`interactionMode` controls which shell modes make a command available; it does not automatically make `ComponentFlow` non-interactive and does not automatically populate missing parameters.
 
-## Kiểm thử cả hai đường chạy
+## Testing both execution paths
 
-Không chỉ kiểm tra flow hiển thị đúng trong terminal. Cần kiểm tra command không cố đọc bàn phím khi chạy non-interactive.
+Do not only test that the flow renders properly in a terminal. Verify that the command does not attempt to read keyboard input when running non-interactively.
 
-### Kiểm thử nhánh non-interactive
+### Testing the non-interactive branch
 
-Spring Shell test support cung cấp `ShellTestClient.nonInterative(...)` để chạy command không tương tác. Tên method trong API 3.x có cách viết `nonInterative`:
+Spring Shell test support provides `ShellTestClient.nonInterative(...)` to execute commands non-interactively. The method name in the 3.x API is spelled `nonInterative`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -373,7 +373,7 @@ class DeploymentNonInteractiveTests {
                 "deploy --environment staging --version 2.7.1 --yes").run();
 
         ShellAssertions.assertThat(session.screen())
-                .containsText("Đã gửi yêu cầu triển khai 2.7.1 lên staging");
+                .containsText("Submitted deployment request for 2.7.1 to staging");
     }
 
     @Test
@@ -381,18 +381,18 @@ class DeploymentNonInteractiveTests {
         var session = client.nonInterative("deploy").run();
 
         ShellAssertions.assertThat(session.screen())
-                .containsText("Chạy tự động cần truyền");
+                .containsText("Automated runs require passing");
     }
 }
 ```
 
-Test đầu xác nhận command chạy được khi truyền đủ tham số. Test thứ hai xác nhận thiếu tham số thì command trả thông báo có hướng dẫn, không chờ prompt.
+The first test confirms the command executes when all arguments are provided. The second test confirms that when arguments are missing, the command returns a helpful error message instead of waiting for a prompt.
 
-Trong Spring Shell 3.4.2 trở lên, `nonInterative(...)` đã deprecated và được thay bằng `nonInteractive(...)`; dùng tên mới khi dự án đã nâng lên phiên bản đó.
+In Spring Shell 3.4.2 and later, `nonInterative(...)` was deprecated and replaced by `nonInteractive(...)`; use the new name once the project upgrades to that version.
 
-### Kiểm thử nhánh interactive
+### Testing the interactive branch
 
-Spring Shell test support cũng có `client.interactive().run()` và cho phép gửi phím vào session. Dùng test này để xác nhận flow xuất hiện, giá trị được chọn/nhập được chuyển về command và confirmation mặc định là từ chối.
+Spring Shell test support also provides `client.interactive().run()` and allows sending keystrokes into the session. Use this test to verify the flow appears, selected/entered values reach the command, and confirmation defaults to decline.
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -422,70 +422,70 @@ class DeploymentInteractiveTests {
                 .build());
 
         await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
-                ShellAssertions.assertThat(session.screen()).containsText("Môi trường"));
+                ShellAssertions.assertThat(session.screen()).containsText("Environment"));
     }
 }
 ```
 
-Test minh họa cách khởi động phiên interactive. Với flow cụ thể, bổ sung các chuỗi phím chọn môi trường, nhập phiên bản, xác nhận và kiểm tra kết quả command. Dùng `@DirtiesContext` nếu test tạo phiên shell có vòng đời dài để tránh ảnh hưởng test khác.
+The test illustrates starting an interactive session. For specific flows, add key sequences to select an environment, enter a version, confirm, and assert the command result. Use `@DirtiesContext` if a test creates a long-lived shell session to avoid affecting subsequent tests.
 
-### Ma trận test cần có
+### Required test matrix
 
-| Chế độ | Đầu vào | Kết quả mong đợi |
+| Mode | Input | Expected Result |
 |---|---|---|
-| Interactive + PTY | Thiếu environment/version | Flow hỏi phần còn thiếu |
-| Interactive + PTY | Có đủ option, chưa có `--yes` | Flow hỏi xác nhận; mặc định là không |
-| Interactive + PTY | Người dùng từ chối | Không gọi service triển khai |
-| Non-interactive | Đủ option và `--yes` | Command chạy mà không gọi component |
-| Non-interactive | Thiếu environment | Báo option bắt buộc và ví dụ cách gọi |
-| Non-interactive | Thiếu `--yes` | Báo cần xác nhận tường minh |
-| Interactive mode nhưng không có PTY | Thiếu tham số | Không mở flow; trả lỗi hướng dẫn |
-| Script runner | Script có đủ option | Mỗi command chạy không cần prompt |
-| Giá trị không hợp lệ | Environment ngoài allowlist | Validation từ chối ở cả hai chế độ |
-| Thiếu quyền | Người gọi không được triển khai production | Authorization từ chối kể cả khi có `--yes` |
+| Interactive + PTY | Missing environment/version | Flow prompts for missing values |
+| Interactive + PTY | All options present, no `--yes` | Flow asks for confirmation; defaults to no |
+| Interactive + PTY | User declines | Deployment service is not called |
+| Non-interactive | All options and `--yes` | Command runs without invoking components |
+| Non-interactive | Missing environment | Reports required options and usage example |
+| Non-interactive | Missing `--yes` | Reports explicit confirmation is required |
+| Interactive mode without PTY | Missing parameters | Does not open flow; returns guidance error |
+| Script runner | Script has all options | Each command executes without prompting |
+| Invalid value | Environment outside allowlist | Validation rejects in both modes |
+| Missing permission | Caller unauthorized to deploy to production | Authorization rejects even with `--yes` |
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| CI treo ở prompt | Command gọi `ComponentFlow.run()` dù không có PTY | Kiểm tra cả `InteractionMode` và `hasPty()` trước khi chạy flow |
-| `defaultValue` được đặt nhưng CI vẫn chờ | Default chỉ là giá trị ban đầu của component | Dùng option/config để bỏ qua flow trong non-interactive mode |
-| Selector có `defaultSelect` nhưng vẫn chờ Enter | Mục chỉ được chọn trước, component vẫn tương tác | Dùng option `--environment` khi tự động |
-| Parser từ chối trước khi method chạy | Option được khai báo required dù muốn hỏi trong interactive mode | Khai báo optional/null, rồi kiểm tra trong command |
-| CI triển khai nhầm môi trường | Command tự chọn default nguy hiểm | Yêu cầu `--environment` rõ ràng và validate allowlist |
-| `--yes` làm bỏ qua cả kiểm tra quyền | Gộp xác nhận UI với authorization | Chỉ bỏ qua prompt; vẫn chạy policy và authorization |
-| Script runner không nhận `@file` | `spring.shell.script.enabled` chưa bật trong 3.3.x | Bật script runner trong profile phù hợp |
-| Test interactive ảnh hưởng test sau | Session shell còn chạy hoặc context được tái sử dụng | Đóng session/đánh dấu `@DirtiesContext` theo test support |
-| Flow dùng lại input từ lần trước | Dùng chung builder đã có cấu hình | Clone và reset builder trước mỗi flow |
+| CI hangs at prompt | Command calls `ComponentFlow.run()` without a PTY | Check both `InteractionMode` and `hasPty()` before running flow |
+| `defaultValue` is set but CI still waits | Default is only the component's initial value | Use options/config to bypass the flow in non-interactive mode |
+| Selector has `defaultSelect` but still waits for Enter | Item is only pre-selected; component remains interactive | Use `--environment` option when automating |
+| Parser rejects before method runs | Option is declared required even though interactive mode wants to prompt | Declare optional/null, then check inside the command |
+| CI deploys to the wrong environment | Command auto-picks a dangerous default | Require explicit `--environment` and validate against allowlist |
+| `--yes` bypasses permission checks too | Conflating UI confirmation with authorization | Only skip the prompt; still enforce policy and authorization |
+| Script runner ignores `@file` | `spring.shell.script.enabled` not enabled in 3.3.x | Enable script runner in the appropriate profile |
+| Interactive test affects subsequent tests | Shell session remains running or context is reused | Close session/annotate `@DirtiesContext` per test support docs |
+| Flow reuses input from an earlier run | Sharing a configured builder | Clone and reset builder before each flow |
 
-## Quy trình thiết kế command có interactive fallback
+## Design workflow for commands with interactive fallback
 
-1. Liệt kê tất cả giá trị mà wizard đang hỏi hoặc cho người dùng chọn.
-2. Tạo option tương ứng cho từng giá trị; dùng file cấu hình cho bộ tham số lớn.
-3. Khai báo option có thể được hỏi là optional để command method nhận được quyền quyết định.
-4. Đọc `CommandContext.getShellContext()` và kiểm tra `INTERACTIVE` cùng `hasPty()`.
-5. Chỉ gọi `ComponentFlow.run()` khi cả hai điều kiện cho phép tương tác.
-6. Nếu non-interactive, yêu cầu đủ tham số và trả lỗi có ví dụ nếu còn thiếu.
-7. Dùng `--yes` hoặc cờ xác nhận rõ ràng cho thao tác có side effect; không tự xác nhận bằng default.
-8. Validate dữ liệu và authorization giống nhau ở cả hai đường nhập.
-9. Giữ service nghiệp vụ độc lập với component/terminal.
-10. Kiểm thử interactive, non-interactive, không có PTY, script và dữ liệu không hợp lệ.
+1. List all values that the wizard asks for or lets the user select.
+2. Create a corresponding option for each value; use a config file for large parameter sets.
+3. Declare promptable options as optional so the command method retains control.
+4. Read `CommandContext.getShellContext()` and check `INTERACTIVE` along with `hasPty()`.
+5. Only call `ComponentFlow.run()` when both conditions permit interaction.
+6. If non-interactive, require all parameters and return an error with an example if any are missing.
+7. Use `--yes` or an explicit confirmation flag for operations with side effects; do not auto-confirm via defaults.
+8. Validate data and authorization identically across both input paths.
+9. Keep business services independent of components and terminals.
+10. Test interactive, non-interactive, no-PTY, script, and invalid-input scenarios.
 
-Thiết kế này giữ trải nghiệm wizard thuận tiện khi có người dùng và giúp command chạy ổn định trong pipeline. Phần nghiệp vụ nhận cùng một request đã xác thực, bất kể dữ liệu đến từ component tương tác, option CLI, file cấu hình hay biến môi trường.
+This design keeps the wizard convenient when a user is present and keeps the command reliable in pipelines. The business layer receives the exact same validated request, regardless of whether the data originated from interactive components, CLI options, config files, or environment variables.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): phân biệt interactive/non-interactive mode và các runner; từ 3.3.x chỉ non-interactive runner được bật mặc định.
-- [Spring Shell 3.3.0 API — ShellContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/context/ShellContext.html): `getInteractionMode()` và `hasPty()`.
-- [Spring Shell 3.3.0 API — CommandContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandContext.html): lấy `ShellContext` bằng `getShellContext()`.
-- [Spring Shell 3.3.4 — Flow](https://docs.spring.io/spring-shell/reference/3.3/components/flow/index.html): ghép nhiều component thành `ComponentFlow` và chạy flow.
-- [Spring Shell 3.3.0 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.Builder.html): builder cho string, path, confirmation, single selector và multi selector.
-- [Spring Shell 3.3.0 API — ComponentFlowResult](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html): lấy context kết quả qua `getContext()`.
-- [Spring Shell 3.3.0 API — ComponentContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/context/BaseComponentContext.html): đọc giá trị theo key và kiểu dữ liệu.
-- [Spring Shell 3.3.0 API — StringInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/StringInputSpec.html): cấu hình input văn bản và default value.
-- [Spring Shell 3.3.0 API — ConfirmationInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ConfirmationInputSpec.html): cấu hình xác nhận và giá trị mặc định.
-- [Spring Shell 3.3.0 API — SingleItemSelectorSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/SingleItemSelectorSpec.html): danh sách lựa chọn và `defaultSelect`.
-- [Spring Shell 3.3.0 API — ShellMethod](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/ShellMethod.html): thuộc tính `interactionMode` của command annotation.
-- [Spring Shell 3.3.0 API — ShellTestClient](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html): phiên kiểm thử interactive và non-interactive.
-- [Spring Shell 3.4.1 — Optional Value](https://docs.spring.io/spring-shell/reference/3.4/options/optional.html): khai báo option optional và dùng `ShellOption.NULL` trong annotation legacy.
-- [Spring Shell 3.4.1 — Testing Basics](https://docs.spring.io/spring-shell/reference/testing/basics.html): kiểm thử interactive và non-interactive bằng `ShellTestClient`.
+- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): distinguishing interactive/non-interactive modes and runners; from 3.3.x only the non-interactive runner is enabled by default.
+- [Spring Shell 3.3.0 API — ShellContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/context/ShellContext.html): `getInteractionMode()` and `hasPty()`.
+- [Spring Shell 3.3.0 API — CommandContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandContext.html): retrieving `ShellContext` via `getShellContext()`.
+- [Spring Shell 3.3.4 — Flow](https://docs.spring.io/spring-shell/reference/3.3/components/flow/index.html): combining multiple components into `ComponentFlow` and running flows.
+- [Spring Shell 3.3.0 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.Builder.html): builder for string, path, confirmation, single selector, and multi selector.
+- [Spring Shell 3.3.0 API — ComponentFlowResult](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html): retrieving the result context via `getContext()`.
+- [Spring Shell 3.3.0 API — ComponentContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/context/BaseComponentContext.html): reading values by key and data type.
+- [Spring Shell 3.3.0 API — StringInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/StringInputSpec.html): configuring text input and default value.
+- [Spring Shell 3.3.0 API — ConfirmationInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ConfirmationInputSpec.html): configuring confirmation and default value.
+- [Spring Shell 3.3.0 API — SingleItemSelectorSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/SingleItemSelectorSpec.html): selection list and `defaultSelect`.
+- [Spring Shell 3.3.0 API — ShellMethod](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/ShellMethod.html): `interactionMode` attribute of the command annotation.
+- [Spring Shell 3.3.0 API — ShellTestClient](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html): interactive and non-interactive test sessions.
+- [Spring Shell 3.4.1 — Optional Value](https://docs.spring.io/spring-shell/reference/3.4/options/optional.html): declaring optional options and using `ShellOption.NULL` in legacy annotations.
+- [Spring Shell 3.4.1 — Testing Basics](https://docs.spring.io/spring-shell/reference/testing/basics.html): interactive and non-interactive testing with `ShellTestClient`.

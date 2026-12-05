@@ -1,17 +1,17 @@
-# Kiểm thử Config Client với máy chủ thật hoặc HTTP giả lập
+# Testing Config Client with a Real Server or Mock HTTP
 
-Config Client thường tải cấu hình trong giai đoạn khởi động Spring Boot. Vì vậy, một bài kiểm thử chỉ gọi method của service sau khi context đã chạy chưa đủ để chứng minh ứng dụng có thể kết nối Config Server, yêu cầu đúng application/profile/label và bind được các property từ xa. Cần kiểm thử cả giao thức HTTP mà Config Client sử dụng lẫn kết quả cuối cùng trong Spring Environment và bean cấu hình.
+Config Client typically loads configuration during Spring Boot startup. Therefore, a test that only calls a service method after the context is already running is not enough to prove the application can connect to Config Server, request the right application/profile/label, and bind remote properties. Both the HTTP protocol used by Config Client and the final result in the Spring Environment and configuration beans must be tested.
 
-Có hai cách kiểm thử bổ sung cho nhau:
+There are two complementary testing approaches:
 
-- **HTTP giả lập:** dùng WireMock hoặc MockWebServer trả response theo giao thức Config Server. Cách này nhanh, xác định và phù hợp kiểm tra request path, response, lỗi mạng và các trường hợp biên.
-- **Config Server thật:** chạy một Config Server test cùng repository fixture. Cách này xác minh tích hợp end-to-end với backend và hành vi thực tế của EnvironmentRepository.
+- **Mock HTTP:** use WireMock or MockWebServer to return responses following the Config Server protocol. This approach is fast, deterministic, and suitable for testing request paths, responses, network errors, and edge cases.
+- **Real Config Server:** run a test Config Server with a repository fixture. This approach verifies end-to-end integration with the backend and actual `EnvironmentRepository` behavior.
 
-Nên kiểm thử theo nhiều lớp: property binding, Config Data import, HTTP contract, server/repository integration và smoke test sau triển khai. Dù dùng server thật hay giả lập, tiêu chí cuối cùng là ứng dụng nhận đúng cấu hình cho context đã yêu cầu và xử lý lỗi theo chính sách đã định.
+Testing should be layered: property binding, Config Data import, HTTP contract, server/repository integration, and post-deployment smoke tests. Whether using a real or mock server, the ultimate criterion is that the application receives the right configuration for the requested context and handles errors according to the defined policy.
 
-## 1. Kiến trúc kiểm thử
+## 1. Testing Architecture
 
-Khi ứng dụng khởi động với Config Data API, Config Client đọc location `configserver:...`, gửi HTTP request đến Config Server và chuyển các property source trong response thành Spring Environment.
+When an application starts with the Config Data API, Config Client reads the `configserver:...` location, sends an HTTP request to Config Server, and converts the property sources in the response into the Spring Environment.
 
 ~~~mermaid
 flowchart TD
@@ -28,21 +28,21 @@ flowchart TD
     P --> V[Assertions]
 ~~~
 
-Các lớp cần xác minh:
+Layers to verify:
 
-| Lớp | Nội dung cần kiểm tra |
+| Layer | What to Verify |
 |---|---|
-| Config Data | Import location được xử lý đúng khi bootstrap |
-| HTTP request | URL, application, profile, label, headers và authentication |
-| Environment response | JSON có metadata và propertySources đúng cấu trúc |
-| Property source | Key từ xa xuất hiện và có thứ tự ưu tiên mong muốn |
-| Binding | ConfigurationProperties/Value nhận đúng kiểu và giá trị |
-| Error handling | 404, 401/403, 5xx, timeout và response không hợp lệ |
-| Refresh | Client đọc lại cấu hình và bean hỗ trợ refresh nhận giá trị mới |
+| Config Data | Import location is processed properly during bootstrap |
+| HTTP request | URL, application, profile, label, headers, and authentication |
+| Environment response | JSON contains properly structured metadata and propertySources |
+| Property source | Remote keys appear with the expected precedence order |
+| Binding | ConfigurationProperties/Value receive the right types and values |
+| Error handling | 404, 401/403, 5xx, timeouts, and invalid responses |
+| Refresh | Client reloads configuration and refresh-capable beans receive new values |
 
-## 2. Chuẩn bị dependency kiểm thử
+## 2. Preparing Testing Dependencies
 
-Một Config Client dùng Maven thường có các dependency:
+A Config Client using Maven typically has these dependencies:
 
 ~~~xml
 <dependencies>
@@ -65,13 +65,13 @@ Một Config Client dùng Maven thường có các dependency:
 </dependencies>
 ~~~
 
-Quản lý phiên bản Spring Boot và Spring Cloud bằng BOM tương thích. Chọn phiên bản WireMock phù hợp với Java version của project và quy định của build. Nếu dùng OkHttp MockWebServer thay cho WireMock, thêm dependency test tương ứng; không cần cài cả hai thư viện nếu không có nhu cầu.
+Manage Spring Boot and Spring Cloud versions using a compatible BOM. Choose a WireMock version compatible with the project's Java version and build policies. If using OkHttp MockWebServer instead of WireMock, add the corresponding test dependency; there is no need to install both libraries unless required.
 
-Đối với kiểm thử Config Server thật, test module còn cần Config Server starter và backend fixture phù hợp. Ví dụ có thể chạy server trên cổng ngẫu nhiên với native test repository hoặc một Git repository tạm được tạo trong thư mục test.
+For testing a real Config Server, the test module also needs the Config Server starter and an appropriate backend fixture. For example, you can run the server on a random port with a native test repository or a temporary Git repository created inside the test directory.
 
-## 3. Tạo property class để kiểm tra kết quả
+## 3. Creating a Property Class to Verify Results
 
-Không chỉ xác nhận Config Client nhận HTTP 200. Hãy bind property vào bean giống cách ứng dụng thật sử dụng:
+Do not merely confirm Config Client receives HTTP 200. Bind properties into a bean the same way the real application uses them:
 
 ~~~java
 import java.time.Duration;
@@ -102,7 +102,7 @@ public class OrderProperties {
 }
 ~~~
 
-Đăng ký properties trong ứng dụng:
+Register the properties in the application:
 
 ~~~java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -114,20 +114,20 @@ public class OrdersClientApplication {
 }
 ~~~
 
-Trong test, assert trực tiếp bean đã bind:
+In the test, assert directly against the bound bean:
 
 ~~~java
 assertThat(properties.getTimeout()).isEqualTo(Duration.ofSeconds(3));
 assertThat(properties.getMaxItems()).isEqualTo(100);
 ~~~
 
-Kiểm tra binding giúp phát hiện sai kiểu dữ liệu, sai tên key và thiếu property bắt buộc. Nếu ứng dụng dùng validation, test cả giá trị hợp lệ lẫn giá trị ngoài miền.
+Verifying binding catches type mismatches, key typos, and missing required properties. If the application uses validation, test both valid values and out-of-range values.
 
-## 4. Mô phỏng Config Server bằng WireMock
+## 4. Simulating Config Server with WireMock
 
-Config Server trả Environment dưới dạng JSON. Response thường có metadata và danh sách propertySources; mỗi property source chứa tên nguồn và map key/value.
+Config Server returns the Environment as JSON. The response typically includes metadata and a `propertySources` list; each property source contains a source name and a key/value map.
 
-Ví dụ response rút gọn:
+Example condensed response:
 
 ~~~json
 {
@@ -148,23 +148,23 @@ Ví dụ response rút gọn:
 }
 ~~~
 
-Config Client yêu cầu endpoint theo dạng:
+Config Client requests an endpoint of the form:
 
 ~~~text
 /{application}/{profile}/{label}
 ~~~
 
-Ví dụ với application orders-service, profile prod và label release-2026.11:
+For example, with application `orders-service`, profile `prod`, and label `release-2026.11`:
 
 ~~~text
 /orders-service/prod/release-2026.11
 ~~~
 
-Đường dẫn và các chi tiết request cần được xác nhận với release train đang dùng, đặc biệt nếu có context path, prefix, discovery-first lookup hoặc cấu hình nhiều label.
+Paths and request details should be verified against the release train in use, especially if a context path, prefix, discovery-first lookup, or multi-label configuration is involved.
 
-### 4.1. Ví dụ kiểm thử bằng WireMock
+### 4.1. Example Test Using WireMock
 
-Ví dụ dưới đây khởi động client bằng SpringApplicationBuilder sau khi WireMock đã sẵn sàng. Cách này giúp đặt spring.config.import trước khi Config Data được nạp:
+The example below boots the client using `SpringApplicationBuilder` after WireMock is ready. This allows setting `spring.config.import` before Config Data is loaded:
 
 ~~~java
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
@@ -249,13 +249,13 @@ class ConfigClientWireMockTest {
 }
 ~~~
 
-Ví dụ minh họa cách dựng test context theo chương trình; hãy bổ sung các import, cấu hình logging và dependency phù hợp với project. Một số phiên bản Config Client có thể thêm query parameter hoặc gọi endpoint phụ trợ; khi đó xác minh request bằng path matcher và kiểm tra request thực tế từ WireMock.
+This example illustrates programmatically building a test context; add imports, logging configuration, and dependencies suitable for your project. Some Config Client versions may append query parameters or call auxiliary endpoints; in those cases, verify requests with a path matcher and inspect actual requests recorded by WireMock.
 
-Điểm quan trọng là WireMock phải chạy trước khi SpringApplication khởi động, vì Config Data import được xử lý trong quá trình chuẩn bị Environment. Nếu dùng một port cố định, bảo đảm port không xung đột và server được khởi động trước khi test context được tạo.
+Crucially, WireMock must be running before `SpringApplication` starts, because Config Data import is processed while preparing the Environment. If using a fixed port, ensure there are no port conflicts and the server starts before the test context is created.
 
-## 5. Dùng MockWebServer thay WireMock
+## 5. Using MockWebServer Instead of WireMock
 
-MockWebServer phù hợp nếu project đã sử dụng OkHttp hoặc muốn API đơn giản để enqueue response:
+MockWebServer is a good fit if the project already uses OkHttp or you prefer a simple API for enqueuing responses:
 
 ~~~java
 MockWebServer server = new MockWebServer();
@@ -289,25 +289,25 @@ try (ConfigurableApplicationContext context =
 }
 ~~~
 
-Đây là đoạn mã minh họa; cần khai báo `environmentJson`, import các lớp MockWebServer và bảo đảm server được khởi động trước client. Với request retry hoặc nhiều request, enqueue đủ response theo thứ tự và đọc từng RecordedRequest để tránh test phụ thuộc vào thứ tự không xác định.
+This is an illustrative snippet; declare `environmentJson`, import the MockWebServer classes, and ensure the server starts before the client. For retried or multiple requests, enqueue enough responses in order and read each `RecordedRequest` so tests do not depend on non-deterministic ordering.
 
-Không nên dùng mock HTTP để kiểm tra thuật toán nội bộ của Config Server. Mock chỉ xác nhận client xử lý đúng contract HTTP; việc Config Server đọc Git/JDBC/Vault phải được kiểm tra bằng integration test riêng.
+Do not use HTTP mocks to test Config Server's internal algorithms. Mocks only confirm the client handles the HTTP contract properly; Config Server reading Git/JDBC/Vault must be verified with separate integration tests.
 
-## 6. Kiểm tra application, profile và label
+## 6. Verifying Application, Profile, and Label
 
-Một lỗi phổ biến là client khởi động được nhưng yêu cầu sai context. Tạo test cases riêng cho:
+A common bug is a client starting up while requesting the wrong context. Create separate test cases for:
 
-| Thuộc tính | Giá trị test | Điều cần xác minh |
+| Property | Test Value | What to Verify |
 |---|---|---|
-| spring.application.name | orders-service | Request dùng đúng application |
-| spring.profiles.active | prod | Request gửi profile đúng |
-| spring.cloud.config.label | release-2026.11 | Request chọn đúng label |
-| spring.config.import | configserver URL | Client kết nối đúng base URL |
-| search path hoặc application config name | Theo deployment | Server trả đúng property sources |
+| spring.application.name | orders-service | Request uses the right application |
+| spring.profiles.active | prod | Request sends the right profile |
+| spring.cloud.config.label | release-2026.11 | Request selects the right label |
+| spring.config.import | configserver URL | Client connects to the right base URL |
+| search path or application config name | Per deployment | Server returns the right property sources |
 
-Với nhiều profile, xác minh chuỗi profile mà client gửi và response server trả về. Với label có dấu slash, branch hoặc ký tự đặc biệt, kiểm tra URL encoding và cách reverse proxy chuyển tiếp path.
+With multiple profiles, verify both the profile string sent by the client and the response returned by the server. For labels with slashes, branches, or special characters, test URL encoding and how any reverse proxy forwards the path.
 
-Có thể tạo WireMock stub cho mỗi context:
+You can create a WireMock stub per context:
 
 ~~~java
 configServer.stubFor(get(urlPathEqualTo(
@@ -319,13 +319,13 @@ configServer.stubFor(get(urlPathEqualTo(
     .willReturn(okJson(productionEnvironmentJson)));
 ~~~
 
-Sau đó khởi động hai client context với profile khác nhau và assert giá trị bind. Đảm bảo mỗi test có cấu hình độc lập, không để system property hoặc Spring context cache làm rò rỉ profile từ test trước.
+Then launch two client contexts with different profiles and assert bound values. Ensure each test has independent configuration without letting system properties or the Spring context cache leak profiles from an earlier test.
 
-## 7. Kiểm tra property source và thứ tự ưu tiên
+## 7. Verifying Property Sources and Precedence
 
-Config Client có thể nhận property từ nhiều nguồn: local application.yml, Config Server, profile-specific files, environment variables và command-line arguments. Một test tốt cần xác định nguồn nào được kỳ vọng thắng.
+Config Client can receive properties from multiple sources: local `application.yml`, Config Server, profile-specific files, environment variables, and command-line arguments. A good test needs to specify which source is expected to win.
 
-Ví dụ giả lập Config Server trả:
+For example, mock Config Server returning:
 
 ~~~json
 {
@@ -343,14 +343,14 @@ Ví dụ giả lập Config Server trả:
 }
 ~~~
 
-Trong test, có thể đặt local default:
+In the test, you might set a local default:
 
 ~~~yaml
 orders:
   max-items: 50
 ~~~
 
-Sau đó khởi động với Config Data import và kiểm tra giá trị thực tế:
+Then boot with Config Data import and inspect the effective value:
 
 ~~~java
 assertThat(context.getEnvironment()
@@ -358,9 +358,9 @@ assertThat(context.getEnvironment()
         .isEqualTo(100);
 ~~~
 
-Giá trị mong đợi phụ thuộc thứ tự property source của Config Data imports và nguồn local trong phiên bản Spring Boot/Spring Cloud đang dùng. Hãy xác nhận bằng test thay vì giả định remote luôn thắng local trong mọi cách khai báo import.
+The expected value depends on the property source ordering of Config Data imports and local sources in the Spring Boot/Spring Cloud version in use. Verify this with tests rather than assuming remote always beats local across every import declaration style.
 
-Nếu cần chẩn đoán, kiểm tra tên property source và origin mà không in secret:
+When diagnostics are needed, check property source names and origins without printing secrets:
 
 ~~~java
 import org.springframework.core.env.PropertySource;
@@ -370,11 +370,11 @@ assertThat(context.getEnvironment().getPropertySources())
                 assertThat(source.getName()).contains("configserver"));
 ~~~
 
-Ví dụ dùng AssertJ để duyệt các PropertySource. Không dump toàn bộ property source vào test report vì response có thể chứa credential đã được giải mã.
+This example uses AssertJ to iterate over `PropertySource` entries. Never dump all property sources into test reports because responses may contain decrypted credentials.
 
-## 8. Kiểm tra cấu hình bắt buộc và validation
+## 8. Verifying Required Configuration and Validation
 
-Test client nên xác nhận ứng dụng từ chối khởi động khi thiếu property bắt buộc hoặc giá trị ngoài miền:
+Client tests should confirm that the application refuses to start when a required property is missing or a value is out of range:
 
 ~~~java
 import java.time.Duration;
@@ -394,41 +394,41 @@ public class OrderProperties {
     @Min(1)
     private int maxItems;
 
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-Ví dụ dùng Jakarta Bean Validation cho Spring Boot 3; với ứng dụng Spring Boot 2, dùng package javax.validation tương ứng.
+The example uses Jakarta Bean Validation for Spring Boot 3; for Spring Boot 2 applications, use the corresponding `javax.validation` package.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-- Key bắt buộc không có trong response.
-- Giá trị Duration sai định dạng.
-- Số lượng bằng 0 hoặc âm.
-- Giá trị vượt giới hạn nghiệp vụ.
-- Hai key cũ/mới cùng tồn tại nhưng không đồng nhất.
-- Property từ local file vô tình che giá trị remote.
+- Required key missing from the response.
+- Malformed Duration value.
+- Count equal to 0 or negative.
+- Value exceeding business bounds.
+- Both legacy and new keys present simultaneously with conflicting values.
+- Property from a local file accidentally shadowing a remote value.
 
-Validation nên chạy ở startup để lỗi cấu hình được phát hiện trước khi nhận traffic. Test cần xác nhận loại exception hoặc failure condition phù hợp, nhưng tránh phụ thuộc vào toàn bộ nội dung stack trace.
+Validation should run at startup so configuration errors are caught before serving traffic. Tests should assert the appropriate exception type or failure condition, while avoiding coupling to the full stack trace text.
 
-## 9. Kiểm tra Config Server thật
+## 9. Testing Against a Real Config Server
 
-HTTP giả lập không kiểm tra Git clone, JDBC query, search paths hay cách Config Server hợp nhất property source. Để kiểm tra end-to-end, chạy một Config Server thật trong test với repository fixture có thể tái lập.
+Mock HTTP does not test Git cloning, JDBC queries, search paths, or how Config Server merges property sources. For end-to-end verification, run a real Config Server in tests with a reproducible repository fixture.
 
-Một mô hình kiểm thử:
+One test pattern:
 
-1. Tạo repository cấu hình tạm với application.yml, orders-service.yml và orders-service-prod.yml.
-2. Ghi các property không nhạy cảm có giá trị dễ phân biệt vào từng file.
-3. Khởi động Config Server trên cổng ngẫu nhiên với Git URI trỏ tới repository fixture.
-4. Chờ server sẵn sàng và xác nhận endpoint health.
-5. Khởi động Config Client với spring.config.import trỏ tới server thật.
-6. Assert Environment, property source, binding và giá trị ưu tiên.
-7. Thay đổi repository fixture, fetch/refresh theo cơ chế backend và xác minh label/commit mới.
-8. Đóng client/server và xóa tài nguyên tạm trong finally/cleanup.
+1. Create a temporary configuration repository with `application.yml`, `orders-service.yml`, and `orders-service-prod.yml`.
+2. Write non-sensitive properties with easily distinguishable values into each file.
+3. Start Config Server on a random port with the Git URI pointing to the fixture repository.
+4. Wait for the server to be ready and check the health endpoint.
+5. Start Config Client with `spring.config.import` pointing to the real server.
+6. Assert the Environment, property sources, binding, and precedence values.
+7. Modify the fixture repository, fetch/refresh per the backend mechanism, and verify the new label/commit.
+8. Close client/server and delete temporary resources in `finally`/cleanup.
 
-Với Git backend, có thể tạo local Git repository trong thư mục test bằng JGit hoặc script fixture được quản lý bởi test harness. Không phụ thuộc repository internet công khai trong test thường xuyên; network ngoài làm test chậm và không ổn định.
+With a Git backend, you can create a local Git repository in the test directory using JGit or a fixture script managed by the test harness. Do not depend on public Internet repositories in regular tests; external network calls make tests slow and flaky.
 
-Ví dụ khởi chạy server và client theo chương trình:
+Example launching server and client programmatically:
 
 ~~~java
 try (ConfigurableApplicationContext server =
@@ -460,11 +460,11 @@ try (ConfigurableApplicationContext server =
 }
 ~~~
 
-Đây là skeleton cần ghép với Config Server test application có @EnableConfigServer, Git fixture đã được tạo/commit và dependency tương ứng. Cổng ngẫu nhiên giúp tránh xung đột giữa các test chạy song song. Đảm bảo lấy đúng port do web server công bố sau khi startup; nếu phiên bản hoặc web server không đưa port vào Environment theo key trên, lấy từ WebServerApplicationContext.
+This is a skeleton that must be wired with a Config Server test application annotated with `@EnableConfigServer`, an initialized/committed Git fixture, and the matching dependencies. Random ports prevent conflicts across parallel tests. Ensure you retrieve the actual port published by the web server after startup; if your version or web server does not expose the port in the Environment under that key, retrieve it from `WebServerApplicationContext`.
 
-## 10. Kiểm tra mandatory và optional Config Data import
+## 10. Testing Mandatory and Optional Config Data Imports
 
-Với import bắt buộc:
+With a mandatory import:
 
 ~~~yaml
 spring:
@@ -472,9 +472,9 @@ spring:
     import: "configserver:http://localhost:8888"
 ~~~
 
-Nếu Config Server không truy cập được hoặc không thể nạp cấu hình bắt buộc, ứng dụng thường thất bại khi startup. Test nên xác nhận lỗi startup trong trường hợp server tắt hoặc trả lỗi.
+If Config Server is unreachable or cannot load required configuration, the application typically fails at startup. Tests should verify startup failure when the server is down or returns an error.
 
-Với import tùy chọn:
+With an optional import:
 
 ~~~yaml
 spring:
@@ -482,31 +482,31 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ~~~
 
-Ứng dụng có thể tiếp tục khởi động khi Config Server không khả dụng, miễn là các property bắt buộc vẫn có giá trị an toàn từ nguồn khác. Test optional cần xác nhận:
+The application can continue starting when Config Server is unavailable, provided required properties still have safe values from another source. Tests for optional imports should verify:
 
-- Context khởi động được khi server vắng mặt.
-- Property fallback có giá trị đúng.
-- Không có secret hoặc endpoint production bị thay bằng default yếu.
-- Log/metrics ghi nhận Config Server không truy cập được.
+- The context starts when the server is absent.
+- Fallback properties hold expected values.
+- No production secrets or endpoints are replaced by weak defaults.
+- Logs/metrics record that Config Server was unreachable.
 
-Không dùng optional để che giấu việc mất database password, signing key hoặc cấu hình bảo mật bắt buộc. Test phải phản ánh chính sách startup thật của ứng dụng.
+Do not use `optional:` to mask missing database passwords, signing keys, or mandatory security settings. Tests must reflect the application's actual startup policy.
 
-## 11. Kiểm tra lỗi HTTP và lỗi kết nối
+## 11. Testing HTTP and Connection Errors
 
-Tạo stub cho các lỗi phổ biến:
+Create stubs for common failure modes:
 
-| Tình huống | Mock response | Kỳ vọng cần kiểm tra |
+| Scenario | Mock Response | Expectation to Verify |
 |---|---|---|
-| Application/profile không tồn tại | 404 hoặc Environment rỗng theo contract server | Client xử lý theo chính sách cấu hình |
-| Authentication thiếu/sai | 401 | Startup/refresh thất bại có kiểm soát |
-| Không đủ quyền | 403 | Không retry vô hạn, log rõ lỗi quyền |
-| Backend lỗi | 500/503 | Retry/timeout/fail-fast theo cấu hình |
-| Network timeout | Không trả response | Client dừng hoặc fallback theo import policy |
-| JSON sai định dạng | Body không hợp lệ | Client báo lỗi parse rõ ràng |
-| Thiếu property bắt buộc | 200 nhưng source thiếu key | Binding/validation thất bại |
-| Label không tồn tại | 404 hoặc response theo backend | Client không âm thầm dùng label sai |
+| Application/profile does not exist | 404 or empty Environment per server contract | Client handles according to configured policy |
+| Missing/invalid authentication | 401 | Controlled startup/refresh failure |
+| Insufficient permissions | 403 | No infinite retries; clear permission error logged |
+| Backend error | 500/503 | Retry/timeout/fail-fast as configured |
+| Network timeout | No response returned | Client stops or falls back per import policy |
+| Malformed JSON | Invalid body | Client reports a clear parse error |
+| Missing required property | 200 but source lacks key | Binding/validation fails |
+| Non-existent label | 404 or backend-defined response | Client does not silently fall back to the wrong label |
 
-Ví dụ WireMock trả 503:
+Example WireMock returning 503:
 
 ~~~java
 configServer.stubFor(get(urlPathEqualTo(
@@ -514,11 +514,11 @@ configServer.stubFor(get(urlPathEqualTo(
     .willReturn(aResponse().withStatus(503)));
 ~~~
 
-Với timeout, dùng delayed response hoặc dừng mock server sau khi client được tạo. Đặt timeout ngắn trong test để không làm suite kéo dài. Nếu test retry, verify số request và khoảng retry theo cấu hình thay vì dùng sleep dài không xác định.
+For timeouts, use delayed responses or stop the mock server after the client is created. Keep timeouts short in tests so the suite does not drag on. If testing retries, verify request counts and retry intervals as configured rather than sleeping for long arbitrary durations.
 
-## 12. Kiểm tra authentication và TLS
+## 12. Testing Authentication and TLS
 
-Nếu Config Server được bảo vệ bằng Basic Authentication hoặc OAuth2, test HTTP mock có thể xác nhận client gửi header đúng:
+If Config Server is protected with Basic Authentication or OAuth2, mock HTTP tests can verify that the client sends the expected header:
 
 ~~~java
 configServer.verify(getRequestedFor(urlPathEqualTo(
@@ -526,17 +526,17 @@ configServer.verify(getRequestedFor(urlPathEqualTo(
     .withHeader("Authorization", matching("Basic .+")));
 ~~~
 
-Không ghi giá trị Authorization thật vào test output. Dùng credential giả lập chỉ dành cho test và không tái sử dụng secret production.
+Do not log actual Authorization header values in test output. Use test-only dummy credentials and never reuse production secrets.
 
-Với TLS, nên có ít nhất một integration test xác nhận truststore/certificate được cấu hình đúng. Không tắt certificate validation trong test rồi coi như đã kiểm thử TLS. Có thể dùng test certificate riêng và truststore fixture, đồng thời kiểm tra hostname/SAN.
+For TLS, there should be at least one integration test confirming the truststore/certificate is configured properly. Do not disable certificate validation in tests and treat that as having tested TLS. Use dedicated test certificates and a truststore fixture, while checking hostname/SAN validation.
 
-Nếu dùng mutual TLS, kiểm tra cả client certificate và server trust chain. Quản lý fixture certificate riêng, có thời hạn rõ ràng và không dùng private key production.
+If using mutual TLS, verify both the client certificate and server trust chain. Manage dedicated test certificate fixtures with clear expiration dates and never use production private keys.
 
-## 13. Kiểm thử refresh sau khi cấu hình thay đổi
+## 13. Testing Refresh After Configuration Changes
 
-Config Client có thể làm mới Environment qua cơ chế refresh của Spring Cloud Context. Nếu ứng dụng expose Actuator refresh, chỉ expose trong mạng quản trị và kiểm thử endpoint bằng POST.
+Config Client can refresh the Environment via Spring Cloud Context's refresh mechanism. If the application exposes Actuator refresh, expose it only on management networks and test the endpoint with POST.
 
-Ví dụ bean cần cập nhật được đánh dấu refresh scope:
+Example bean that needs updating marked with refresh scope:
 
 ~~~java
 import org.springframework.cloud.context.config.annotation.RefreshScope;
@@ -558,103 +558,103 @@ public class OrderPolicy {
 }
 ~~~
 
-Một bài kiểm thử refresh nên:
+A refresh test should:
 
-1. Mock hoặc Config Server thật trả max-items = 100.
-2. Khởi động Config Client và xác nhận bean đọc 100.
-3. Thay response server để trả max-items = 150.
-4. Gửi refresh request hoặc gọi ContextRefresher theo cách ứng dụng vận hành.
-5. Xác nhận Environment và refresh-scoped bean đọc 150.
-6. Xác nhận các bean singleton đã sao chép giá trị cũ không tự đổi.
+1. Have the mock or real Config Server return `max-items = 100`.
+2. Start Config Client and verify the bean reads `100`.
+3. Change the server response to return `max-items = 150`.
+4. Send a refresh request or invoke `ContextRefresher` the way the application operates.
+5. Verify the Environment and refresh-scoped bean read `150`.
+6. Verify singleton beans that copied the old value do not change automatically.
 
-Endpoint refresh không tự bảo đảm mọi bean đều được tạo lại. Test cần kiểm tra đúng loại bean và consumer thực tế; với nhiều instance, kiểm thử Bus refresh là một bài integration khác.
+The refresh endpoint does not automatically guarantee every bean is recreated. Tests must verify the right bean types and actual consumers; across multiple instances, testing Bus refresh is a separate integration test.
 
-Trong ví dụ này, OrderProperties phải là bean được Spring Cloud Context rebind khi Environment thay đổi, hoặc bản thân nó phải thuộc refresh scope. Nếu OrderProperties là một object thường không được rebind, chỉ tạo lại OrderPolicy vẫn có thể giữ tham chiếu tới dữ liệu cũ. Hãy kiểm tra lifecycle của cả bean cấu hình lẫn bean tiêu thụ.
+In this example, `OrderProperties` must be a bean rebound by Spring Cloud Context when the Environment changes, or itself be in refresh scope. If `OrderProperties` is an ordinary object that is not rebound, recreating `OrderPolicy` alone can still hold a reference to stale data. Verify the lifecycle of both configuration beans and consuming beans.
 
-## 14. Kiểm thử retry và timeout
+## 14. Testing Retries and Timeouts
 
-Config Server có thể tạm thời không khả dụng khi client khởi động hoặc refresh. Nếu hệ thống cấu hình retry, test các thuộc tính retry đang dùng trong phiên bản Spring Cloud cụ thể, chẳng hạn số lần thử tối đa, khoảng chờ ban đầu và hệ số nhân.
+Config Server may be temporarily unavailable when the client starts or refreshes. If the system configures retries, test the retry properties used in the specific Spring Cloud version, such as max attempts, initial interval, and multiplier.
 
-Không nên kiểm thử bằng cách chờ vài chục giây thật nếu có thể dùng clock hoặc test harness phù hợp. Đặt timeout nhỏ, response có kiểm soát và verify số lần request. Cũng cần kiểm tra tình huống server phục hồi trước khi hết retry và tình huống hết retry mà server vẫn lỗi.
+Avoid testing by waiting tens of real seconds if an appropriate clock or test harness can be used. Configure small timeouts, controlled responses, and verify request counts. Also test both the case where the server recovers before retries are exhausted and the case where retries are exhausted while the server still fails.
 
-Retry không sửa được lỗi 401/403 do policy sai hoặc 404 do label không tồn tại. Phân loại lỗi trước khi cấu hình retry để tránh tạo tải không cần thiết lên Config Server.
+Retries cannot fix a 401/403 caused by a wrong policy or a 404 caused by a non-existent label. Classify errors before configuring retries to avoid generating unnecessary load on Config Server.
 
-## 15. Kiểm thử nhiều nguồn cấu hình
+## 15. Testing Multiple Configuration Sources
 
-Khi Config Client kết hợp local files, Config Server và Vault, test riêng từng nguồn và test hợp nhất:
+When Config Client combines local files, Config Server, and Vault, test each source individually as well as combined:
 
-- Config Server trả key không nhạy cảm theo application/profile/label.
-- Vault trả secret qua Config Data location riêng.
-- Local file cung cấp default phù hợp cho developer.
-- Environment variable hoặc command line override theo chính sách triển khai.
+- Config Server serves non-sensitive keys by application/profile/label.
+- Vault serves secrets through a separate Config Data location.
+- Local files provide sensible defaults for developers.
+- Environment variables or command-line arguments override according to deployment policy.
 
-Không đưa secret thật vào WireMock fixture, Git fixture hoặc test report. Dùng giá trị giả và xác nhận nguồn property bằng metadata thay vì in plaintext.
+Do not put real secrets into WireMock fixtures, Git fixtures, or test reports. Use dummy values and verify property sources via metadata rather than printing plaintext.
 
-Nếu cùng key tồn tại trong nhiều nguồn, viết test thể hiện rõ nguồn có thẩm quyền. Một thay đổi thứ tự imports có thể làm giá trị thắng thay đổi dù mọi server đều trả HTTP 200.
+If the same key exists in multiple sources, write tests that make the authoritative source explicit. A change in import ordering can alter the winning value even when every server returns HTTP 200.
 
-## 16. Test isolation và độ ổn định của suite
+## 16. Test Isolation and Suite Stability
 
-Config Client test dễ bị ảnh hưởng bởi state dùng chung:
+Config Client tests are susceptible to shared state issues:
 
-- WireMock server hoặc MockWebServer chưa dừng sau test.
-- System properties còn sót lại từ lần chạy trước.
-- Spring TestContext cache tái sử dụng context với Config Server URL cũ.
-- Port cố định bị test khác chiếm.
-- Nhiều test dùng chung stub và request journal.
-- Repository fixture bị sửa bởi test chạy song song.
+- WireMock server or MockWebServer left running after a test.
+- System properties left behind from an earlier run.
+- Spring TestContext cache reusing a context with an old Config Server URL.
+- Fixed port occupied by another test.
+- Multiple tests sharing stubs and request journals.
+- Repository fixture modified by tests running in parallel.
 
-Để giữ suite ổn định:
+To keep the suite stable:
 
-1. Dùng port ngẫu nhiên và khởi động server trước khi client context được tạo.
-2. Đóng Spring context và mock server trong finally hoặc lifecycle callback.
-3. Không dùng system property toàn cục nếu test có thể chạy song song; nếu buộc dùng, lưu và khôi phục giá trị cũ.
-4. Tách stub theo path hoặc scenario của từng test.
-5. Dùng repository fixture riêng hoặc khóa truy cập nếu test thay đổi chung.
-6. Không phụ thuộc Internet hoặc Git remote công khai trong test thường xuyên.
-7. Đặt timeout hữu hạn để suite không treo khi mock/server mất.
+1. Use dynamic random ports and start the server before the client context is created.
+2. Close Spring contexts and mock servers in `finally` or lifecycle callbacks.
+3. Avoid global system properties if tests may run in parallel; if unavoidable, save and restore prior values.
+4. Isolate stubs by path or scenario per test.
+5. Use separate repository fixtures or synchronize access if tests mutate shared state.
+6. Do not rely on the Internet or public Git remotes in regular tests.
+7. Set finite timeouts so the suite does not hang when a mock/server drops.
 
-## 17. Phân tầng test trong CI/CD
+## 17. Layering Tests in CI/CD
 
-| Loại test | Phụ thuộc | Mục tiêu | Thời điểm chạy |
+| Test Type | Dependencies | Objective | When to Run |
 |---|---|---|---|
-| Property binding unit test | Không cần server | Kiểu dữ liệu, validation và default | Mọi build |
-| Config Client + mock HTTP | WireMock/MockWebServer | URL, payload, lỗi HTTP và bootstrap | Mọi pull request |
-| Config Server integration | Config Server và repository fixture | Git/JDBC/backend, profile, label và precedence | Pull request hoặc pipeline integration |
-| Refresh integration | Config Client, mock/server và Actuator/ContextRefresher | Environment/bean cập nhật sau thay đổi | Pipeline integration |
-| Deployment smoke test | Config Server môi trường triển khai | TLS, auth, network và config release thực tế | Sau deploy |
+| Property binding unit test | No server needed | Data types, validation, and defaults | Every build |
+| Config Client + mock HTTP | WireMock/MockWebServer | URLs, payloads, HTTP errors, and bootstrap | Every pull request |
+| Config Server integration | Config Server and repository fixture | Git/JDBC/backend, profile, label, and precedence | Pull request or integration pipeline |
+| Refresh integration | Config Client, mock/server, and Actuator/ContextRefresher | Environment/bean updates after changes | Integration pipeline |
+| Deployment smoke test | Target environment Config Server | TLS, auth, network, and real config release | Post-deploy |
 
-Test thường xuyên nên deterministic và không cần tài nguyên hạ tầng dùng chung. Test môi trường thật cần có dữ liệu không nhạy cảm, timeout rõ ràng và cleanup để tránh để lại repository hoặc secret fixture.
+Frequent tests should be deterministic and avoid shared infrastructure dependencies. Live environment tests should use non-sensitive data, clear timeouts, and cleanup to avoid leaving behind test repositories or secret fixtures.
 
-## 18. Lỗi thường gặp
+## 18. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Mock server không nhận request | Import location chưa có trước Config Data bootstrap hoặc sai base URL | Khởi động mock trước client và cung cấp import khi tạo SpringApplication |
-| Client gọi sai application | spring.application.name hoặc config name khác dự kiến | Assert request path và cấu hình tên tường minh |
-| Profile không đúng | Active profiles bị test context khác ghi đè | Đặt profile trong test properties và kiểm tra request |
-| Label không đúng | Thiếu spring.cloud.config.label hoặc URL path encoding sai | Verify path và response metadata |
-| Response 200 nhưng property null | JSON sai cấu trúc hoặc key nằm ngoài propertySources.source | Dùng Environment JSON đúng schema |
-| Test pass nhưng production fail | Mock không kiểm tra TLS, auth, backend hoặc server repository | Bổ sung integration và deployment smoke test |
-| Test suite chập chờn | Port cố định, context cache hoặc shared stub | Dùng dynamic port và cleanup rõ ràng |
-| Refresh trả giá trị cũ | Bean không refresh scope hoặc client chưa nạp lại source | Kiểm tra Environment, refresh mechanism và proxy |
-| Test retry chạy quá lâu | Timeout/retry production quá lớn trong test | Dùng test-specific timeout và verify request count |
+| Mock server receives no requests | Import location not set before Config Data bootstrap or wrong base URL | Start mock before client and supply import when building `SpringApplication` |
+| Client requests wrong application | `spring.application.name` or config name differs from expectation | Assert request path and configure the name explicitly |
+| Wrong profile | Active profiles overridden by another test context | Set profile in test properties and inspect requests |
+| Wrong label | Missing `spring.cloud.config.label` or incorrect URL path encoding | Verify path and response metadata |
+| 200 response but property is null | Malformed JSON schema or keys outside `propertySources.source` | Use Environment JSON matching the expected schema |
+| Tests pass but production fails | Mocks do not verify TLS, auth, backend, or server repository | Add integration and deployment smoke tests |
+| Flaky test suite | Fixed ports, context caching, or shared stubs | Use dynamic ports and explicit cleanup |
+| Refresh returns old value | Bean not refresh-scoped or client did not reload sources | Check Environment, refresh mechanism, and proxies |
+| Retry tests take too long | Production timeouts/retries too large for tests | Use test-specific timeouts and verify request counts |
 
-## 19. Checklist kiểm thử Config Client
+## 19. Config Client Testing Checklist
 
-- [ ] Config Data import được cung cấp trước khi Spring context khởi động.
-- [ ] Đã kiểm tra đúng application, profile và label trong request.
-- [ ] Mock response tuân theo Environment JSON contract.
-- [ ] Property source được nạp vào Spring Environment.
-- [ ] ConfigurationProperties bind đúng kiểu và giá trị.
-- [ ] Đã kiểm tra thứ tự ưu tiên giữa local và remote source.
-- [ ] Đã kiểm tra thiếu key và validation failure.
-- [ ] Đã kiểm tra mandatory và optional import.
-- [ ] Đã kiểm tra 401, 403, 404, 5xx, timeout và JSON lỗi.
-- [ ] Authentication header và TLS được kiểm thử khi có sử dụng.
-- [ ] Đã kiểm tra refresh và bean lifecycle nếu ứng dụng hỗ trợ refresh.
-- [ ] Có integration test với Config Server thật và repository fixture.
-- [ ] Mock server, context và repository fixture được cleanup.
-- [ ] Test không dùng secret production hoặc phụ thuộc Internet.
-- [ ] Có deployment smoke test sau khi phát hành.
+- [ ] Config Data import is provided before the Spring context starts.
+- [ ] Correct application, profile, and label are verified in the request.
+- [ ] Mock responses follow the Environment JSON contract.
+- [ ] Property sources are loaded into the Spring Environment.
+- [ ] `ConfigurationProperties` binds the right types and values.
+- [ ] Precedence between local and remote sources is verified.
+- [ ] Missing keys and validation failures are tested.
+- [ ] Mandatory and optional imports are tested.
+- [ ] 401, 403, 404, 5xx, timeouts, and malformed JSON are tested.
+- [ ] Authentication headers and TLS are tested when used.
+- [ ] Refresh and bean lifecycle are tested if the application supports refresh.
+- [ ] Integration tests exist with a real Config Server and repository fixture.
+- [ ] Mock servers, contexts, and repository fixtures are cleaned up.
+- [ ] Tests use no production secrets and do not depend on the Internet.
+- [ ] Deployment smoke tests run after release.
 
-Kiểm thử Config Client cần xác minh toàn bộ đường đi từ Config Data import đến property được bind trong ứng dụng. HTTP giả lập giúp kiểm tra nhanh contract, request context và lỗi; Config Server thật xác minh backend cùng cách tạo Environment. Kết hợp hai loại test với kiểm tra validation, precedence, refresh và smoke test sau deploy giúp phát hiện sai lệch cấu hình trước khi chúng ảnh hưởng đến dịch vụ đang chạy.
+Testing Config Client must verify the entire path from Config Data import to bound properties in the application. Mock HTTP enables fast verification of contracts, request contexts, and errors; a real Config Server verifies the backend and Environment construction. Combining both approaches with validation, precedence, refresh, and post-deployment smoke tests catches configuration mismatches before they affect running services.

@@ -1,32 +1,32 @@
-# Dùng similarityThreshold và xử lý trường hợp không có kết quả
+# Using similarityThreshold and Handling No-Result Cases
 
-Tìm kiếm vector thường trả về những tài liệu gần với câu hỏi nhất, nhưng “gần nhất” không đồng nghĩa với “đủ liên quan để sử dụng”. Ngay cả khi kho vector không có tài liệu phù hợp, thuật toán vẫn có thể xếp hạng một vài vector đứng đầu. Nếu ứng dụng luôn dùng các kết quả đó để tạo câu trả lời, hệ thống có thể đưa nội dung lạc đề vào ngữ cảnh và khiến mô hình ngôn ngữ suy diễn.
+Vector search typically returns the documents closest to the question, but "closest" does not mean "relevant enough to use". Even when the vector store contains no matching documents, the algorithm can still rank a few top vectors. If an application always uses those results to generate an answer, the system may feed off-topic content into context and cause the language model to hallucinate.
 
-Spring AI cung cấp tham số **similarityThreshold** trong SearchRequest để giới hạn mức tương đồng tối thiểu của kết quả. Ứng dụng cần chọn ngưỡng dựa trên dữ liệu và mô hình thực tế, đồng thời xử lý rõ ràng khi truy vấn không trả về tài liệu nào. Một luồng tìm kiếm tốt phải phân biệt được truy vấn hợp lệ nhưng không có nội dung phù hợp, truy vấn quá hẹp, lỗi ingest và lỗi kết nối backend.
+Spring AI provides the **similarityThreshold** parameter in `SearchRequest` to enforce a minimum similarity level for results. The application must choose the threshold based on actual data and models, while explicitly handling cases where a query returns no documents. A solid search flow must distinguish between a valid query with no matching content, an overly narrow query, ingestion errors, and backend connection errors.
 
-## 1. Vì sao cần ngưỡng tương đồng?
+## 1. Why Is a Similarity Threshold Needed?
 
-Giả sử kho tri thức có các đoạn:
+Suppose a knowledge base contains these passages:
 
-- “Khách hàng có thể yêu cầu hoàn tiền trong vòng bảy ngày kể từ khi nhận hàng.”
-- “Sản phẩm bị lỗi được tiếp nhận để kiểm tra và đổi mới theo điều kiện bảo hành.”
-- “Đơn hàng được giao đến địa chỉ đã xác nhận trong thời gian dự kiến.”
+- "Customers may request a refund within seven days of receiving the goods."
+- "Defective products are accepted for inspection and replacement under warranty conditions."
+- "Orders are delivered to the confirmed address within the estimated timeframe."
 
-Người dùng hỏi: “Tôi muốn lấy lại tiền sau khi mua hàng.”
+A user asks: "I want to get my money back after buying an item."
 
-Tìm kiếm vector có thể xếp đoạn về hoàn tiền lên đầu vì cách diễn đạt gần nghĩa. Nhưng nếu người dùng hỏi “Có chỗ gửi xe máy qua đêm không?” và kho chỉ chứa chính sách hoàn tiền, bảo hành và giao hàng, vector store vẫn có thể trả về một đoạn có điểm cao nhất trong tập dữ liệu. Đoạn đó chỉ là kết quả gần nhất tương đối, không nhất thiết liên quan đến câu hỏi.
+Vector search can rank the refund passage at the top because the wording is semantically close. However, if the user asks "Is there overnight motorbike parking?" and the store only contains refund, warranty, and delivery policies, the vector store can still return a passage with the highest relative score in the dataset. That passage is merely the closest relative match, not necessarily relevant to the question.
 
-Ngưỡng tương đồng giúp loại những kết quả không đạt mức phù hợp tối thiểu. Nếu không có kết quả vượt ngưỡng, ứng dụng có thể thông báo rằng kho tri thức chưa có thông tin phù hợp, yêu cầu người dùng làm rõ hoặc chuyển sang một phương thức tìm kiếm khác.
+A similarity threshold helps exclude results that fail to meet a minimum relevance level. If no results exceed the threshold, the application can inform the user that the knowledge base lacks relevant information, ask the user for clarification, or switch to another search method.
 
-## 2. similarityThreshold là gì?
+## 2. What Is similarityThreshold?
 
-**similarityThreshold** là giá trị tối thiểu mà kết quả tìm kiếm phải đạt theo cách đánh giá tương đồng của vector store. Khi xây dựng SearchRequest, ứng dụng có thể chỉ định ngưỡng cùng câu truy vấn và số lượng kết quả tối đa.
+**similarityThreshold** is the minimum value that a search result must achieve according to the vector store's similarity evaluation. When building a `SearchRequest`, the application can specify the threshold alongside the query text and maximum result count.
 
-Ví dụ với Spring AI:
+Example with Spring AI:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Tôi có thể yêu cầu hoàn tiền trong bao lâu?")
+    .query("How long do I have to request a refund?")
     .topK(5)
     .similarityThreshold(0.72)
     .build();
@@ -34,44 +34,44 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Ví dụ sử dụng 0.72 làm ngưỡng minh họa, không phải giá trị phù hợp cho mọi mô hình. Cú pháp builder cần khớp phiên bản Spring AI mà dự án sử dụng.
+The example uses `0.72` as an illustrative threshold, not a value suitable for every model. The builder syntax must match the Spring AI version used by the project.
 
-Trong nhiều tích hợp Spring AI, ngưỡng được biểu diễn trên thang điểm từ 0 đến 1, với giá trị lớn hơn biểu thị yêu cầu tương đồng cao hơn. Tuy nhiên, cách backend tính, chuẩn hóa hoặc chuyển đổi điểm có thể khác nhau. Hãy kiểm tra tài liệu và implementation của vector store đang dùng trước khi diễn giải một giá trị cụ thể.
+In many Spring AI integrations, the threshold is expressed on a scale from 0 to 1, where higher values indicate stricter similarity requirements. However, how backends compute, normalize, or convert scores can differ. Check the documentation and implementation of the vector store in use before interpreting a specific value.
 
-### 2.1. Ngưỡng không phải xác suất đúng
+### 2.1. Threshold Is Not Correctness Probability
 
-Điểm tương đồng 0.8 không có nghĩa là tài liệu đúng 80%, cũng không có nghĩa mô hình chắc chắn trả lời chính xác. Đây là điểm dùng để xếp hạng hoặc lọc vector theo một phép đo nhất định.
+A similarity score of 0.8 does not mean the document is 80% accurate, nor does it mean the model is guaranteed to answer correctly. It is simply a score used to rank or filter vectors under a specific measurement.
 
-Ngưỡng chỉ giúp kiểm soát mức liên quan của các ứng viên. Nó không xác minh nội dung là đúng, còn hiệu lực, đủ điều kiện áp dụng hay có thẩm quyền. Ví dụ, hai chính sách có câu chữ gần nhau nhưng áp dụng cho hai nhóm khách hàng khác nhau vẫn có thể có điểm tương đồng cao. Ứng dụng phải kết hợp metadata, phạm vi truy cập và kiểm tra nội dung khi nghiệp vụ yêu cầu.
+The threshold only helps control candidate relevance. It does not verify that the content is accurate, still in effect, applicable, or authoritative. For example, two policies with similar wording that apply to two different customer groups can still achieve high similarity scores. The application must combine metadata, access scope, and content validation when business rules require it.
 
-### 2.2. Phân biệt topK và similarityThreshold
+### 2.2. Distinguishing topK and similarityThreshold
 
-Hai tham số giải quyết hai mục tiêu khác nhau:
+The two parameters address two different objectives:
 
-| Tham số | Vai trò | Tác động |
+| Parameter | Role | Effect |
 |---|---|---|
-| topK | Giới hạn số kết quả tối đa được trả về | Giảm hoặc tăng số ứng viên |
-| similarityThreshold | Đặt mức tương đồng tối thiểu | Loại kết quả không đạt ngưỡng |
+| topK | Limits the maximum number of returned results | Reduces or increases the number of candidates |
+| similarityThreshold | Sets the minimum similarity level | Excludes results below the threshold |
 
-Ví dụ, topK bằng 5 và threshold bằng 0.72 có nghĩa ứng dụng muốn nhận tối đa năm kết quả đạt điều kiện tương đồng. Có thể chỉ nhận ba kết quả hoặc danh sách rỗng nếu không đủ ứng viên đạt ngưỡng.
+For example, `topK` equal to 5 and threshold equal to 0.72 mean the application wants at most five results that satisfy the similarity condition. It may receive only three results or an empty list if not enough candidates meet the threshold.
 
-Tăng topK không thay thế việc đặt ngưỡng. Nếu topK quá lớn mà không có ngưỡng phù hợp, nhiều đoạn lạc đề có thể được đưa vào ngữ cảnh. Ngược lại, threshold quá cao có thể làm mất các tài liệu liên quan nhưng có cách diễn đạt khác câu hỏi.
+Increasing `topK` does not replace setting a threshold. If `topK` is too large without an appropriate threshold, many off-topic passages can enter the context. Conversely, a threshold that is too high can drop relevant documents phrased differently from the question.
 
-## 3. Chọn ngưỡng thấp hay cao?
+## 3. Choosing a Low or High Threshold?
 
-Ngưỡng thấp cho phép nhiều kết quả đi qua, thường giúp tăng khả năng tìm được tài liệu liên quan nhưng cũng có thể đưa thêm nội dung nhiễu. Ngưỡng cao yêu cầu kết quả gần hơn, thường giúp giảm kết quả lạc đề nhưng có thể bỏ sót tài liệu hữu ích.
+A low threshold lets more results through, which generally increases the chance of finding relevant documents but can also introduce noise. A high threshold requires closer matches, which generally reduces off-topic results but can miss useful documents.
 
-| Thiết lập | Ưu điểm | Rủi ro |
+| Setting | Advantages | Risks |
 |---|---|---|
-| Ngưỡng thấp | Bao phủ nhiều ứng viên, giảm nguy cơ bỏ sót | Có thể nhận nhiều nội dung không liên quan |
-| Ngưỡng cao | Kết quả thường tập trung hơn | Có thể trả danh sách rỗng dù kho có nội dung liên quan |
-| Ngưỡng trung gian | Cân bằng ban đầu giữa độ bao phủ và độ chính xác | Vẫn cần hiệu chỉnh theo dữ liệu thực tế |
+| Low threshold | Covers more candidates, reduces the risk of missing matches | May receive a lot of irrelevant content |
+| High threshold | Results are usually more focused | May return an empty list even when relevant content exists |
+| Moderate threshold | Initial balance between coverage and precision | Still requires calibration against real data |
 
-Không nên chọn ngưỡng chỉ bằng cảm giác hoặc lấy nguyên giá trị từ ví dụ trên mạng. Điểm số thay đổi theo embedding model, loại dữ liệu, ngôn ngữ, cách chunking, phép đo và backend. Ngưỡng tốt với bộ câu hỏi tiếng Anh có thể không phù hợp với kho tài liệu tiếng Việt.
+Do not choose a threshold solely by intuition or copy numbers directly from online examples. Scores vary with embedding model, data type, language, chunking strategy, metric, and backend. A threshold that works well for English questions may not suit a Vietnamese document corpus.
 
-## 4. Cấu hình SearchRequest trong Spring AI
+## 4. Configuring SearchRequest in Spring AI
 
-Một truy vấn thường xác định câu hỏi, số kết quả tối đa, ngưỡng và điều kiện lọc metadata:
+A query typically specifies the question, maximum result count, threshold, and metadata filtering condition:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -84,23 +84,23 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ~~~
 
-Trong ví dụ, filterExpression giới hạn phạm vi dữ liệu theo tenant. Biểu thức và tập toán tử được hỗ trợ phụ thuộc phiên bản Spring AI và backend. Điều kiện tenant phải được tạo từ danh tính đã xác thực ở phía máy chủ, không nhận trực tiếp giá trị quyền truy cập do client tự gửi.
+In the example, `filterExpression` restricts the data scope by tenant. Supported expressions and operators depend on the Spring AI version and backend. The tenant condition must be built from a server-side authenticated identity, never directly from access values submitted by the client.
 
-Một số lưu ý khi cấu hình:
+Configuration guidelines:
 
-- Câu truy vấn không được null hoặc chỉ chứa khoảng trắng.
-- topK phải phù hợp với giới hạn và mục đích sử dụng.
-- similarityThreshold cần được cấu hình theo kết quả đánh giá.
-- Filter phải giới hạn đúng tập tài liệu mà người dùng được phép truy cập.
-- Model tạo embedding cho truy vấn phải tương thích với model đã dùng khi lưu tài liệu.
+- The query must not be null or whitespace-only.
+- `topK` must align with limits and intended usage.
+- `similarityThreshold` must be configured based on evaluation results.
+- Filters must restrict strictly to the set of documents the user is authorized to access.
+- The model embedding the query must be compatible with the model used when storing documents.
 
-Nếu backend không hỗ trợ đầy đủ một tham số hoặc triển khai nó theo cách riêng, kiểm tra tài liệu implementation. Không giả định tất cả VectorStore có cùng hành vi chỉ vì đều nhận một SearchRequest.
+If a backend does not fully support a parameter or implements it differently, inspect the implementation documentation. Do not assume all `VectorStore` implementations behave identically just because they accept a `SearchRequest`.
 
-## 5. Xử lý danh sách rỗng một cách có chủ đích
+## 5. Handling Empty Lists Deliberately
 
-Khi gọi similaritySearch, ứng dụng cần kiểm tra danh sách kết quả trước khi chuyển tài liệu sang bước RAG hoặc hiển thị cho người dùng.
+When calling `similaritySearch`, the application must check the result list before passing documents to the RAG step or displaying them to the user.
 
-Ví dụ:
+Example:
 
 ~~~java
 public SearchResult search(String question) {
@@ -124,70 +124,70 @@ public SearchResult search(String question) {
 }
 ~~~
 
-**SearchResult** là kiểu kết quả do ứng dụng định nghĩa để phân biệt truy vấn không hợp lệ, không có tài liệu phù hợp và tìm thấy tài liệu. Đây không phải lớp có sẵn của Spring AI.
+**SearchResult** is an application-defined result type used to distinguish invalid queries, no matching documents, and found documents. It is not a built-in Spring AI class.
 
-Không nên xử lý danh sách rỗng bằng cách tự động tạo câu trả lời từ kiến thức chung của mô hình nếu yêu cầu nghiệp vụ là chỉ trả lời dựa trên kho tri thức. Trong RAG, danh sách rỗng thường phải dừng bước tạo câu trả lời có căn cứ từ tài liệu, hoặc chuyển sang một luồng được phép sử dụng nguồn khác.
+Do not handle an empty list by automatically generating an answer from the model's general knowledge if the business requirement is to answer strictly from the knowledge base. In RAG, an empty list should usually halt grounded answer generation from documents, or route to an authorized fallback flow using another source.
 
-## 6. Vì sao có thể không có kết quả?
+## 6. Why Might There Be No Results?
 
-Danh sách rỗng không phải lúc nào cũng có cùng một nguyên nhân. Cần phân loại trước khi quyết định giảm ngưỡng hoặc yêu cầu người dùng hỏi lại.
+An empty list does not always stem from the same cause. Classify the cause before deciding to lower the threshold or ask the user to rephrase.
 
-| Nguyên nhân | Dấu hiệu | Hướng kiểm tra |
+| Cause | Symptom | What to Check |
 |---|---|---|
-| Ngưỡng quá cao | Có ứng viên gần nhất nhưng không ứng viên nào đạt ngưỡng | Thử ngưỡng thấp hơn trên tập đánh giá |
-| Kho chưa có dữ liệu phù hợp | Tìm kiếm không có ứng viên liên quan | Kiểm tra nguồn đã ingest và phạm vi tri thức |
-| Filter quá hẹp | Bỏ filter hoặc dùng filter thử nghiệm thì có kết quả | Kiểm tra tenant, documentType, language và trạng thái |
-| topK hoặc giới hạn backend | Số ứng viên bị hạn chế hoặc truy vấn không trả đủ kết quả | Kiểm tra tham số và giới hạn của backend |
-| Chunking không phù hợp | Nội dung có trong nguồn nhưng chunk thiếu tiêu đề hoặc ngữ cảnh | Kiểm tra chunk và metadata đã lưu |
-| Model không tương thích | Vector truy vấn và vector tài liệu không cùng không gian embedding | Kiểm tra model, phiên bản và số chiều |
-| Dữ liệu chưa được ghi | Tài liệu nguồn tồn tại nhưng vector store không có chunk | Kiểm tra trạng thái ingest và số bản ghi |
-| Câu hỏi mơ hồ hoặc sai ngôn ngữ | Cách diễn đạt không gần nội dung được lưu | Yêu cầu làm rõ hoặc thử truy vấn được chuẩn hóa |
-| Lỗi backend hoặc kết nối | Có exception, timeout hoặc lỗi dịch vụ | Xử lý như lỗi kỹ thuật, không coi là không có tài liệu |
+| Threshold too high | Nearest candidates exist, but none reach the threshold | Test a lower threshold on an evaluation set |
+| Store lacks matching data | Search finds no relevant candidates | Check ingested sources and knowledge scope |
+| Filter too narrow | Removing the filter or using a test filter yields results | Check tenant, `documentType`, `language`, and status |
+| `topK` or backend limit | Candidate count is restricted or query returns too few results | Check backend parameters and limits |
+| Poor chunking | Content exists in source, but chunks lack titles or context | Inspect stored chunks and metadata |
+| Incompatible model | Query vector and document vectors are not in the same embedding space | Verify model, version, and dimensions |
+| Data not written | Source document exists, but vector store has no chunks | Check ingestion status and record count |
+| Ambiguous or wrong-language question | Phrasing is not close to stored content | Ask for clarification or try a normalized query |
+| Backend or connection error | Exceptions, timeouts, or service errors occur | Handle as a technical error, not as missing documents |
 
-Phân biệt kết quả rỗng với lỗi. Nếu database không kết nối được hoặc provider gặp lỗi, không được trả thông báo “không tìm thấy tài liệu” như thể truy vấn đã chạy thành công.
+Distinguish empty results from errors. If the database is unreachable or the provider fails, never return a "no documents found" message as if the query succeeded.
 
-## 7. Chiến lược xử lý khi không có tài liệu phù hợp
+## 7. Strategies for Handling No Matching Documents
 
-Một ứng dụng có thể chọn một hoặc kết hợp nhiều cách sau, tùy nghiệp vụ:
+An application can choose one or combine several approaches below, depending on business needs:
 
-### 7.1. Thông báo rõ giới hạn tri thức
+### 7.1. Clearly Communicate Knowledge Boundaries
 
-Nếu kho không có nội dung đạt ngưỡng, trả lời ngắn gọn rằng hệ thống chưa tìm thấy tài liệu đủ liên quan. Có thể hướng dẫn người dùng cung cấp tên sản phẩm, mã tài liệu, thời gian hoặc thuật ngữ cụ thể hơn.
+If the store has no content meeting the threshold, reply concisely that the system could not find sufficiently relevant documents. You can guide the user to provide a product name, document code, timeframe, or more specific terminology.
 
-Ví dụ:
+Example:
 
 ~~~text
-Hiện chưa tìm thấy tài liệu đủ liên quan để trả lời câu hỏi này.
-Bạn có thể bổ sung tên sản phẩm hoặc mô tả rõ trường hợp cần tra cứu.
+No sufficiently relevant documents were found to answer this question yet.
+You can add the product name or clearly describe the case you need to look up.
 ~~~
 
-Thông báo không nên khẳng định rằng thông tin không tồn tại ở mọi nơi. Nó chỉ phản ánh phạm vi kho dữ liệu và cấu hình tìm kiếm hiện tại.
+The message should not claim that the information does not exist anywhere. It only reflects the current data store scope and search configuration.
 
-### 7.2. Yêu cầu người dùng làm rõ
+### 7.2. Ask the User for Clarification
 
-Nếu câu hỏi quá ngắn hoặc có nhiều nghĩa, yêu cầu thêm một chi tiết có ích. Ví dụ, “thời hạn là bao lâu?” cần biết người dùng hỏi thời hạn hoàn tiền, bảo hành hay giao hàng.
+If the question is too short or ambiguous, ask for one helpful detail. For example, "how long is the period?" requires knowing whether the user is asking about refund, warranty, or delivery timeframes.
 
-Không nên tự mở rộng câu hỏi bằng cách đoán thông tin nhạy cảm hoặc tự chọn một chủ đề không có căn cứ. Nếu ứng dụng có thể nhận biết các cách hiểu khác nhau, hiển thị một câu hỏi làm rõ ngắn.
+Do not expand the question by guessing sensitive details or choosing an ungrounded topic automatically. If the application can recognize different interpretations, display a brief clarifying question.
 
-### 7.3. Thử lại với ngưỡng thấp hơn có kiểm soát
+### 7.3. Controlled Retry with a Lower Threshold
 
-Trong một số hệ thống, có thể thực hiện lượt tìm kiếm thứ hai với ngưỡng thấp hơn và ghi rõ đây là kết quả có mức tin cậy thấp hơn. Ví dụ, lượt đầu dùng 0.75; nếu không có kết quả, lượt sau thử 0.65 trên cùng phạm vi filter.
+In some systems, a second search pass with a lower threshold can be executed while explicitly marking those results as lower confidence. For example, the first pass uses 0.75; if no results are returned, the second pass tries 0.65 within the same filter scope.
 
-Không giảm ngưỡng vô hạn hoặc tự động bỏ điều kiện phân quyền để ép có kết quả. Nếu lượt hai tìm được tài liệu, ứng dụng vẫn cần kiểm tra xem nội dung có thực sự liên quan trước khi đưa vào câu trả lời.
+Do not lower the threshold indefinitely or automatically drop authorization filters to force results. If the second pass finds documents, the application still needs to check whether the content is genuinely relevant before including it in an answer.
 
-### 7.4. Kết hợp tìm kiếm từ khóa hoặc tìm kiếm lai
+### 7.4. Combine Keyword Search or Hybrid Search
 
-Vector search có thể bỏ lỡ mã định danh, tên riêng, số hiệu điều khoản hoặc cụm từ chính xác. Nếu người dùng tìm bằng mã sản phẩm hoặc tên class, tìm kiếm từ khóa có thể bổ sung ứng viên.
+Vector search can miss identifiers, proper nouns, clause numbers, or exact phrases. If the user searches by product code or class name, keyword search can supply additional candidates.
 
-Tìm kiếm lai kết hợp kết quả vector và kết quả từ khóa, sau đó hợp nhất và xếp hạng. Cần loại trùng theo ID, giữ nguồn và đánh giá cách xếp hạng trên tập truy vấn mẫu.
+Hybrid search combines vector results and keyword results, then merges and ranks them. Deduplicate by ID, preserve sources, and evaluate ranking behavior on a sample query set.
 
-### 7.5. Chuyển sang nguồn tri thức khác khi được phép
+### 7.5. Fall Back to Another Authorized Knowledge Source
 
-Một số ứng dụng có thể tìm trong kho dữ liệu khác hoặc gọi dịch vụ nghiệp vụ. Chỉ thực hiện khi nguồn đó nằm trong phạm vi được phép và có chính sách bảo mật phù hợp. Không âm thầm chuyển dữ liệu người dùng tới dịch vụ ngoài phạm vi đã cấu hình.
+Some applications can search another data store or invoke a business service. Only do so when that source is within authorized scope and complies with security policies. Never silently route user data to an unconfigured external service.
 
-## 8. Ví dụ triển khai lượt tìm kiếm dự phòng
+## 8. Example Implementation of a Fallback Search Pass
 
-Có thể biểu diễn các lượt tìm kiếm bằng cấu hình riêng để dễ hiệu chỉnh:
+Search passes can be represented with explicit configuration for easier tuning:
 
 ~~~java
 public List<Document> searchWithFallback(String question) {
@@ -215,109 +215,109 @@ private List<Document> searchAtThreshold(
 }
 ~~~
 
-Đây là ví dụ minh họa chính sách hai lượt, không phải cấu hình mặc định được khuyến nghị. Trong ứng dụng thật, hai ngưỡng phải được xác định bằng đánh giá thực nghiệm. Filter quyền truy cập và điều kiện tenant cần được truyền nhất quán vào cả hai lượt. Nếu lượt hai có kết quả, nên gắn trạng thái fallback vào SearchResult để bước sau có thể áp dụng kiểm tra chặt hơn hoặc yêu cầu xác nhận.
+This is an illustrative example of a two-pass policy, not a recommended default configuration. In a real application, both thresholds must be determined through empirical evaluation. Authorization filters and tenant conditions must be passed consistently to both passes. If the second pass returns results, attach a fallback status to `SearchResult` so downstream steps can apply stricter checks or require confirmation.
 
-Nếu vector store có lỗi kỹ thuật, không nên bắt lỗi rồi coi như danh sách rỗng để kích hoạt fallback. Hãy phân biệt exception do kết nối, xác thực, timeout hoặc quota với trường hợp tìm kiếm thành công nhưng không có tài liệu phù hợp.
+If the vector store throws a technical error, do not catch it and treat it as an empty list to trigger fallback. Distinguish exceptions caused by connectivity, authentication, timeouts, or quotas from a successful search with no matching documents.
 
-## 9. Đánh giá và hiệu chỉnh threshold
+## 9. Evaluating and Calibrating the Threshold
 
-Để chọn ngưỡng, cần có tập câu hỏi đại diện cho cách người dùng thực sự tìm kiếm. Mỗi câu hỏi nên có một hoặc nhiều tài liệu liên quan đã được xác định trước.
+To choose a threshold, you need a query set representative of how users actually search. Each question should have one or more pre-identified relevant documents.
 
-Một quy trình đánh giá:
+An evaluation process:
 
-1. Thu thập câu hỏi thật hoặc câu hỏi mô phỏng theo nhóm nghiệp vụ.
-2. Gắn nhãn tài liệu liên quan cho từng câu hỏi.
-3. Chạy tìm kiếm với nhiều ngưỡng và topK khác nhau.
-4. Ghi lại tài liệu được trả về, thứ hạng và trường hợp không có kết quả.
-5. Đo tỷ lệ tìm được tài liệu liên quan, tỷ lệ kết quả không liên quan và độ trễ.
-6. Chọn ngưỡng phù hợp với mức rủi ro của nghiệp vụ.
-7. Đánh giá lại khi thay embedding model, chunking, dữ liệu hoặc backend.
+1. Collect real questions or simulated questions grouped by business domain.
+2. Label relevant documents for each question.
+3. Run searches across multiple thresholds and `topK` values.
+4. Record returned documents, rankings, and no-result cases.
+5. Measure relevant document retrieval rate, irrelevant result rate, and latency.
+6. Choose a threshold aligned with the business risk level.
+7. Re-evaluate when changing the embedding model, chunking, data, or backend.
 
-Các chỉ số có thể sử dụng:
+Metrics you can use:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Precision@k | Tỷ lệ kết quả trong top-k thực sự liên quan |
-| Recall@k | Tỷ lệ tài liệu liên quan được tìm thấy trong top-k |
-| Hit Rate@k | Tỷ lệ câu hỏi có ít nhất một tài liệu liên quan trong top-k |
-| MRR | Đánh giá vị trí của kết quả liên quan đầu tiên |
-| nDCG@k | Đánh giá chất lượng thứ hạng khi có mức độ liên quan khác nhau |
-| Empty-result rate | Tỷ lệ truy vấn không có kết quả vượt ngưỡng |
-| Latency | Thời gian hoàn thành tìm kiếm |
+| Precision@k | Proportion of top-k results that are truly relevant |
+| Recall@k | Proportion of relevant documents found in top-k |
+| Hit Rate@k | Proportion of questions with at least one relevant document in top-k |
+| MRR | Evaluates the rank position of the first relevant result |
+| nDCG@k | Evaluates ranking quality when multiple relevance levels exist |
+| Empty-result rate | Proportion of queries returning no results above threshold |
+| Latency | Time to complete the search |
 
-Ngưỡng cao thường làm precision tăng và recall giảm; ngưỡng thấp thường làm recall tăng nhưng precision có thể giảm. Đây là xu hướng cần đo trên dữ liệu thực tế, không phải quy luật bảo đảm cho mọi hệ thống.
+A higher threshold generally increases precision and reduces recall; a lower threshold generally increases recall while precision may drop. This is a trend to measure on real data, not a guarantee for every system.
 
-### 9.1. Chọn ngưỡng theo mức rủi ro
+### 9.1. Choosing Thresholds by Risk Level
 
-Với kho tri thức hỗ trợ tra cứu thông thường, có thể ưu tiên khả năng tìm đủ ứng viên rồi kiểm tra nội dung ở bước sau. Với chính sách tài chính, pháp lý hoặc quy trình vận hành quan trọng, cần thận trọng hơn với kết quả gần nghĩa nhưng sai phạm vi. Ngưỡng phù hợp phụ thuộc hậu quả của việc đưa một tài liệu sai vào ngữ cảnh.
+For general lookup knowledge bases, you can prioritize finding enough candidates and validate content in a downstream step. For financial, legal, or critical operational procedures, be more cautious with semantically close results from the wrong scope. The right threshold depends on the consequence of putting a wrong document into context.
 
-Không nên dùng một threshold duy nhất cho mọi loại câu hỏi nếu chúng có phân bố điểm và mức rủi ro khác nhau. Có thể đánh giá riêng theo loại tài liệu, ngôn ngữ hoặc nhóm truy vấn, miễn là việc phân loại không làm suy yếu quyền truy cập.
+Do not use a single threshold for all question types if they have different score distributions and risk levels. You can evaluate separately by document type, language, or query group, provided classification does not weaken access controls.
 
-## 10. Theo dõi truy vấn không có kết quả
+## 10. Monitoring Queries with No Results
 
-Log tìm kiếm giúp nhận biết vì sao hệ thống thường xuyên không tìm được nội dung:
+Search logs help identify why the system frequently fails to find content:
 
-- Loại truy vấn hoặc mã truy vấn đã ẩn danh.
-- Model và phiên bản embedding.
-- Threshold, topK và filter đã áp dụng.
-- Thời gian xử lý và trạng thái backend.
-- Số ứng viên được trả về.
-- Lý do kết thúc: danh sách rỗng, lỗi kỹ thuật hay bị loại bởi chính sách.
-- Lượt fallback có chạy hay không và kết quả của lượt đó.
+- Query category or anonymized query identifier.
+- Embedding model and version.
+- Applied threshold, `topK`, and filter.
+- Processing time and backend status.
+- Number of candidates returned.
+- Termination reason: empty list, technical error, or excluded by policy.
+- Whether a fallback pass ran and its outcome.
 
-Không ghi toàn bộ câu hỏi hoặc nội dung tài liệu nhạy cảm vào log nếu không cần thiết. Có thể dùng ID truy vấn, hash, phân loại câu hỏi và số liệu tổng hợp theo chính sách lưu giữ.
+Do not log full sensitive questions or document contents unless necessary. Use query IDs, hashes, question categories, and aggregate metrics in accordance with retention policies.
 
-Theo dõi empty-result rate theo thời gian và theo nhóm tài liệu. Tỷ lệ tăng đột ngột có thể báo hiệu ingest thất bại, filter thay đổi, model bị đổi hoặc ngưỡng vừa được nâng lên. Tỷ lệ quá thấp cũng cần xem xét vì có thể ứng dụng đang nhận cả những kết quả không liên quan.
+Track the empty-result rate over time and by document group. A sudden spike may signal failed ingestion, filter changes, model changes, or a newly raised threshold. An excessively low rate also warrants inspection because the application might be admitting irrelevant results.
 
-## 11. Những lỗi cần tránh
+## 11. Pitfalls to Avoid
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Coi threshold là xác suất đúng | Đánh giá quá mức độ tin cậy | Hiệu chỉnh bằng tập truy vấn có nhãn |
-| Dùng một ngưỡng cho mọi model và backend | Chất lượng thay đổi khi chuyển hệ thống | Đánh giá lại sau mỗi thay đổi |
-| Tự động hạ threshold liên tục | Kết quả nhiễu được đưa vào RAG | Giới hạn số lượt và mức fallback |
-| Bỏ filter khi không có kết quả | Có thể lộ dữ liệu ngoài phạm vi | Giữ nguyên điều kiện phân quyền |
-| Coi lỗi backend là kết quả rỗng | Che giấu sự cố vận hành | Phân biệt exception với kết quả không khớp |
-| Luôn gọi LLM khi danh sách rỗng | Câu trả lời có thể không có căn cứ | Dừng RAG hoặc chuyển sang luồng được phép |
-| Chỉ tăng topK để tìm thêm nội dung | Có thể thêm nhiều kết quả lạc đề | Hiệu chỉnh topK và threshold cùng nhau |
-| Không ghi nhận truy vấn rỗng | Khó tìm nguyên nhân chất lượng thấp | Theo dõi empty-result rate và nguyên nhân |
+| Treating threshold as correctness probability | Overestimating reliability | Calibrate using a labeled query set |
+| Using one threshold across all models and backends | Quality shifts when switching systems | Re-evaluate after every change |
+| Repeatedly lowering threshold automatically | Noisy results enter RAG | Cap number of passes and fallback floor |
+| Dropping filters when no results appear | May leak out-of-scope data | Keep authorization conditions intact |
+| Treating backend errors as empty results | Masks operational incidents | Distinguish exceptions from non-matching searches |
+| Always calling the LLM on an empty list | Answers may be ungrounded | Halt RAG or switch to an authorized flow |
+| Increasing topK alone to find more content | May add more off-topic results | Calibrate topK and threshold together |
+| Not tracking empty queries | Hard to diagnose low quality | Monitor empty-result rate and causes |
 
-## 12. Quy trình xử lý tìm kiếm tương đồng
+## 12. Similarity Search Processing Flow
 
-Luồng xử lý có thể tổ chức như sau:
+The processing flow can be organized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận câu hỏi"] --> B["Kiểm tra truy vấn"]
-    B --> C["Tạo SearchRequest với topK, threshold và filter"]
+    A["Receive question"] --> B["Validate query"]
+    B --> C["Create SearchRequest with topK, threshold, and filter"]
     C --> D["VectorStore similaritySearch"]
-    D --> E{"Có tài liệu đạt điều kiện?"}
-    E -->|Có| F["Kiểm tra phạm vi và nội dung"]
-    F --> G["Đưa tài liệu phù hợp vào RAG"]
-    E -->|Không| H{"Có chính sách fallback?"}
-    H -->|Có| I["Thử ngưỡng thấp hơn hoặc tìm kiếm lai"]
-    I --> J{"Có kết quả phù hợp?"}
-    J -->|Có| F
-    J -->|Không| K["Yêu cầu làm rõ hoặc thông báo chưa có dữ liệu"]
-    H -->|Không| K
-    D -->|Lỗi kỹ thuật| L["Ghi nhận lỗi và xử lý sự cố"]
+    D --> E{"Matching documents found?"}
+    E -->|Yes| F["Verify scope and content"]
+    F --> G["Pass matching documents to RAG"]
+    E -->|No| H{"Fallback policy enabled?"}
+    H -->|Yes| I["Try lower threshold or hybrid search"]
+    I --> J{"Matching results found?"}
+    J -->|Yes| F
+    J -->|No| K["Ask for clarification or report missing data"]
+    H -->|No| K
+    D -->|Technical error| L["Log error and handle incident"]
 ~~~
 
-Ở bước kiểm tra nội dung, ứng dụng cần xác nhận tài liệu đúng tenant, đúng phiên bản và đúng phạm vi nghiệp vụ. Threshold chỉ là một điều kiện của truy xuất, không thay thế kiểm tra này.
+At the content verification step, the application must confirm that the document matches the right tenant, version, and business scope. Threshold is only one retrieval condition, not a replacement for this check.
 
-## 13. Nguyên tắc áp dụng với Spring AI
+## 13. Principles for Applying with Spring AI
 
-Khi dùng similarityThreshold và xử lý trường hợp không có kết quả, hãy áp dụng các nguyên tắc sau:
+When using `similarityThreshold` and handling no-result cases, apply these principles:
 
-1. Dùng similarityThreshold để loại ứng viên không đạt mức tương đồng tối thiểu.
-2. Hiểu topK là số kết quả tối đa và threshold là điều kiện lọc; hiệu chỉnh cả hai.
-3. Không diễn giải điểm tương đồng thành xác suất đúng.
-4. Xác minh cách từng backend tính và áp dụng threshold.
-5. Kiểm tra danh sách rỗng trước khi gọi mô hình ngôn ngữ.
-6. Phân biệt truy vấn không có tài liệu phù hợp với lỗi kỹ thuật.
-7. Nếu fallback, giới hạn số lượt, giữ nguyên filter phân quyền và đánh dấu kết quả fallback.
-8. Yêu cầu làm rõ hoặc thông báo giới hạn kho tri thức khi không tìm thấy tài liệu phù hợp.
-9. Dùng tìm kiếm từ khóa hoặc hybrid search khi cần khớp mã và tên chính xác.
-10. Đánh giá threshold trên tập truy vấn có nhãn và theo dõi empty-result rate.
+1. Use `similarityThreshold` to exclude candidates below minimum similarity.
+2. Understand `topK` as the maximum result count and threshold as a filter condition; calibrate both.
+3. Do not interpret similarity scores as correctness probabilities.
+4. Verify how each backend computes and applies thresholds.
+5. Check for an empty list before invoking the language model.
+6. Distinguish queries without matching documents from technical errors.
+7. If using fallback, limit retries, keep authorization filters intact, and flag fallback results.
+8. Ask for clarification or communicate knowledge-base limits when no matching documents are found.
+9. Use keyword or hybrid search when exact codes and names must match.
+10. Evaluate thresholds on a labeled query set and monitor the empty-result rate.
 
-Trong Spring AI, SearchRequest giúp đặt ngưỡng và giới hạn kết quả cho VectorStore. Khi ứng dụng xử lý đúng trường hợp danh sách rỗng, người dùng nhận được phản hồi trung thực về phạm vi tri thức hiện có và mô hình ngôn ngữ chỉ sử dụng những tài liệu đã qua bước truy xuất phù hợp.
+In Spring AI, `SearchRequest` helps set thresholds and result limits for `VectorStore`. When the application handles empty lists properly, users receive honest feedback about available knowledge scope and the language model only uses documents that passed an appropriate retrieval step.

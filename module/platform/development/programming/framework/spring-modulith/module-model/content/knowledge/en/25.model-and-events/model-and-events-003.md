@@ -1,14 +1,14 @@
-# Event listener tạo dependency không qua import
+# Event Listeners Create Dependencies Without Imports
 
-Trong một modular monolith, module phát event không cần biết module nào sẽ lắng nghe event đó. Tuy vậy, module khai báo event listener vẫn có quan hệ dependency với module sở hữu event contract. Spring Modulith nhận diện riêng quan hệ này bằng `DependencyType.EVENT_LISTENER`, dù publisher không inject hoặc import Spring bean của consumer.
+In a modular monolith, the module publishing an event does not need to know which modules will listen for that event. Nevertheless, a module declaring an event listener still has a dependency relationship with the module owning the event contract. Spring Modulith specifically identifies this relationship as `DependencyType.EVENT_LISTENER`, even though the publisher neither injects nor imports any Spring bean from the consumer.
 
-Hướng dependency được tính từ module listener tới module công bố event. Listener phải tham chiếu event type trong chữ ký phương thức, nhưng publisher không cần tham chiếu class listener hoặc service của module nhận. Đây là điểm khác biệt giữa dependency do event listener và dependency do component injection.
+The dependency direction points from the listener module to the module publishing the event. The listener must reference the event type in its method signature, whereas the publisher does not need to reference the listener class or any service in the receiving module. This is the distinction between an event listener dependency and a component injection dependency.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, mô hình này giúp các module nghiệp vụ phối hợp mà không tạo danh sách consumer cố định trong module phát event. `orders` chỉ công bố sự kiện `OrderCompleted`; `inventory`, `billing` hoặc các module khác có thể lắng nghe độc lập khi cần.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, this pattern lets business modules coordinate without maintaining a fixed list of consumers inside the event-publishing module. `orders` simply publishes the `OrderCompleted` event; `inventory`, `billing`, or other modules can listen independently whenever needed.
 
-## 1. Từ gọi bean trực tiếp sang phát event
+## 1. From Direct Bean Calls to Event Publication
 
-Giả sử sau khi hoàn tất đơn hàng, module `orders` cần cập nhật tồn kho. Cách gọi trực tiếp khiến `orders` phải inject bean của `inventory`:
+Suppose that after completing an order, the `orders` module needs to update inventory. Calling directly forces `orders` to inject a bean from `inventory`:
 
 ```java
 @Service
@@ -21,15 +21,15 @@ class OrderManagement {
     }
 
     void complete(Order order) {
-        // Cập nhật trạng thái đơn hàng.
+        // Update order status.
         inventory.updateStockFor(order);
     }
 }
 ```
 
-Quan hệ này tạo dependency `orders → inventory` kiểu `USES_COMPONENT`. Khi muốn thêm hành vi sau khi đơn hoàn tất, `OrderManagement` phải biết thêm bean tương ứng hoặc được sửa để gọi chúng. Điều đó làm module phát event tích tụ trách nhiệm điều phối.
+This relationship creates an `orders → inventory` dependency of type `USES_COMPONENT`. Whenever additional behavior is needed after an order completes, `OrderManagement` must learn about the corresponding beans or be modified to invoke them. That causes the event-publishing module to accumulate orchestration responsibilities.
 
-Có thể thay lời gọi trực tiếp bằng một sự kiện nghiệp vụ:
+The direct call can be replaced with a domain event:
 
 ```java
 @Service
@@ -42,17 +42,17 @@ class OrderManagement {
     }
 
     void complete(Order order) {
-        // Chuyển trạng thái đơn hàng và hoàn tất thay đổi aggregate.
+        // Transition order status and complete aggregate changes.
         events.publishEvent(new OrderCompleted(order.getId(), order.getSku()));
     }
 }
 ```
 
-`orders` chỉ dùng `ApplicationEventPublisher` và event type do chính module mình sở hữu. Nó không cần import `InventoryManagement`, `BillingManagement` hoặc listener implementation. Các module quan tâm tự đăng ký listener.
+`orders` uses only `ApplicationEventPublisher` and an event type owned by itself. It does not need to import `InventoryManagement`, `BillingManagement`, or any listener implementation. Interested modules register their listeners on their own.
 
-## 2. Công bố event contract từ module phát
+## 2. Exposing the Event Contract from the Publishing Module
 
-Event là hợp đồng mà module khác có thể sử dụng. Hãy đặt event type ở package được module phát công khai. Ví dụ, dùng named interface `events` trong module `orders`:
+An event is a contract that other modules can consume. Place the event type in a package exposed by the publishing module. For example, use a named interface `events` inside the `orders` module:
 
 ```text
 com.acme.shop.orders
@@ -79,13 +79,13 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId, String sku) {}
 ```
 
-Event nên mang dữ kiện cần thiết để consumer xử lý, chẳng hạn identifier, thời điểm, số lượng hoặc giá trị đã được xác nhận. Tránh truyền toàn bộ JPA entity hoặc aggregate đang được quản lý bởi persistence context. Payload gọn, ổn định giúp consumer không phụ thuộc vào cấu trúc nội bộ của module phát.
+The event should carry the facts consumers need to process it, such as identifiers, timestamps, quantities, or confirmed values. Avoid passing entire JPA entities or aggregates currently managed by a persistence context. A concise, stable payload keeps consumers independent of the publishing module's internal structure.
 
-`@NamedInterface("events")` công khai event contract. Nó không đăng ký event listener và cũng không tạo dependency ngược từ `orders` sang consumer.
+`@NamedInterface("events")` exposes the event contract. It does not register an event listener and does not create a reverse dependency from `orders` to consumers.
 
-## 3. Consumer khai báo event listener
+## 3. Consumer Declares an Event Listener
 
-Module `inventory` lắng nghe `OrderCompleted`. Listener có thể nằm trong package nội bộ của module nhận:
+The `inventory` module listens for `OrderCompleted`. The listener can live in an internal package of the receiving module:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -110,22 +110,22 @@ class OrderCompletedListener {
 }
 ```
 
-Listener import event type `OrderCompleted` để khai báo kiểu tham số, nhưng không import hoặc inject bean của module `orders`. Nó chỉ gọi service nội bộ `InventoryManagement` của chính module `inventory`.
+The listener imports the `OrderCompleted` event type to declare its parameter type, without importing or injecting any bean from the `orders` module. It calls only the internal service `InventoryManagement` belonging to `inventory` itself.
 
-`@ApplicationModuleListener` là cách Spring Modulith khuyến nghị để tích hợp application module qua event. Annotation này là tổ hợp của `@Async`, `@TransactionalEventListener` và `@Transactional(propagation = REQUIRES_NEW)`. Listener được xử lý sau khi transaction phát event hoàn tất thành công và chạy trong transaction riêng.
+`@ApplicationModuleListener` is Spring Modulith's recommended way to integrate application modules via events. This annotation combines `@Async`, `@TransactionalEventListener`, and `@Transactional(propagation = REQUIRES_NEW)`. The listener executes after the event-publishing transaction completes successfully and runs in a separate transaction.
 
-Nếu cần xử lý đồng bộ trong cùng luồng, Spring `@EventListener` có thể phù hợp. Nếu cần xử lý theo transaction commit nhưng tự cấu hình async/transaction, có thể dùng `@TransactionalEventListener` cùng các annotation tương ứng. Với giao tiếp liên module thông thường, `@ApplicationModuleListener` cung cấp cấu hình mặc định rõ ràng hơn.
+If synchronous execution on the same thread is required, Spring's `@EventListener` may be appropriate. If execution bound to transaction commit is needed with custom async/transaction settings, `@TransactionalEventListener` can be combined with the corresponding annotations. For typical cross-module communication, `@ApplicationModuleListener` provides clearer default semantics.
 
-## 4. Dependency được tạo theo hướng listener tới publisher
+## 4. Dependency Is Created in the Direction from Listener to Publisher
 
-Với ví dụ trên, module `inventory` phụ thuộc vào event contract `orders::events`. Đồ thị có hướng như sau:
+In the example above, the `inventory` module depends on the `orders::events` event contract. The directed graph looks like this:
 
 ```mermaid
 flowchart LR
     I[inventory<br/>listener] -->|EVENT_LISTENER| O[orders<br/>event publisher]
 ```
 
-Đọc cạnh theo nghĩa: `inventory` cần biết event type mà `orders` công bố để khai báo listener. `orders` không cần biết `inventory` tồn tại. Nếu sau này module `billing` cũng lắng nghe `OrderCompleted`, đồ thị thêm một cạnh khác:
+Read the edge as: `inventory` needs to know the event type published by `orders` in order to declare a listener. `orders` does not need to know `inventory` exists. If the `billing` module later listens for `OrderCompleted` as well, the graph gains another edge:
 
 ```mermaid
 flowchart LR
@@ -134,36 +134,36 @@ flowchart LR
     N[notifications] -->|EVENT_LISTENER| O
 ```
 
-Module `orders` vẫn chỉ phát event một lần. Nó không cần thêm constructor dependency hoặc sửa code khi một consumer mới được thêm.
+The `orders` module still publishes the event only once. It needs no additional constructor dependencies or code edits when a new consumer is added.
 
-Đây là dependency ở mức kiến trúc, không phải dependency component. Trong Spring Modulith, `DependencyType.EVENT_LISTENER` mô tả module phụ thuộc vào module khác bằng cách khai báo listener cho event mà module đích expose. Target module không cần được bootstrap để chạy source module, khác với dependency `USES_COMPONENT` do inject bean.
+This is an architectural-level dependency, not a component dependency. In Spring Modulith, `DependencyType.EVENT_LISTENER` describes a module depending on another module by declaring a listener for an event exposed by the target module. The target module does not need to be bootstrapped to run the source module, unlike a `USES_COMPONENT` dependency caused by bean injection.
 
-## 5. Phân biệt EVENT_LISTENER với USES_COMPONENT
+## 5. Distinguishing EVENT_LISTENER from USES_COMPONENT
 
-Hai module có thể liên hệ qua event hoặc gọi bean trực tiếp. Spring Modulith phân loại hai kiểu dependency này riêng:
+Two modules may interact via events or direct bean calls. Spring Modulith classifies these two dependency types separately:
 
-| Dependency type | Cách hình thành | Hướng cạnh | Target module có cần bootstrap để chạy source module? |
+| Dependency Type | How It Forms | Edge Direction | Must Target Module Be Bootstrapped to Run Source Module? |
 |---|---|---|---|
-| `EVENT_LISTENER` | Module khai báo listener cho event được module khác công bố | Listener module → publisher module | Không |
-| `USES_COMPONENT` | Spring bean trong module này inject component/bean của module khác | Consumer module → provider module | Có |
-| `DEFAULT` | Tham chiếu type thông thường giữa các module | Module chứa code tham chiếu → module sở hữu type | Tùy loại tham chiếu và ngữ cảnh sử dụng |
-| `ENTITY` | Module tham chiếu entity của module khác | Module tham chiếu → module sở hữu entity | Không phải component dependency |
+| `EVENT_LISTENER` | A module declares a listener for an event exposed by another module | Listener module → publisher module | No |
+| `USES_COMPONENT` | A Spring bean in this module injects a component/bean from another module | Consumer module → provider module | Yes |
+| `DEFAULT` | General type reference between modules | Referencing module → module owning the type | Depends on reference kind and usage context |
+| `ENTITY` | A module references an entity belonging to another module | Referencing module → module owning the entity | Not a component dependency |
 
-Ví dụ, nếu `inventory` inject `OrderManagement` và đồng thời lắng nghe `OrderCompleted`, nó có thể có cả `USES_COMPONENT` và `EVENT_LISTENER` dependency tới `orders`. Điều này thường cho thấy module đang dùng hai kiểu tích hợp song song; hãy xem xét có thể loại bỏ lời gọi bean trực tiếp để giảm coupling hay không.
+For example, if `inventory` injects `OrderManagement` and also listens for `OrderCompleted`, it may have both `USES_COMPONENT` and `EVENT_LISTENER` dependencies on `orders`. This often indicates the module is using two integration styles in parallel; consider whether the direct bean call can be removed to reduce coupling.
 
-## 6. Event type vẫn là hợp đồng cần tham chiếu
+## 6. Event Types Remain a Referenced Contract
 
-Tên bài học có cụm “không qua import” cần được hiểu chính xác:
+The phrase "without imports" in this lesson's title should be understood accurately:
 
-- Module phát không import listener hoặc bean của module nhận.
-- Module nhận vẫn cần tham chiếu event type trong chữ ký listener; nếu event ở package khác, code Java thường có một câu lệnh `import` cho event type.
-- Spring Modulith phân loại quan hệ đó là `EVENT_LISTENER`, không phải một component dependency thông thường.
+- The publishing module does not import the listener or any bean from the receiving module.
+- The receiving module still needs to reference the event type in the listener signature; if the event is in another package, the Java source typically contains an `import` statement for the event type.
+- Spring Modulith classifies that relationship as `EVENT_LISTENER`, not as an ordinary component dependency.
 
-Vì vậy, event không xóa mọi dependency. Nó thay dependency vào service implementation bằng dependency vào event contract ổn định. Nếu đặt event type trong package `internal` của publisher, consumer sẽ vi phạm module boundary. Hãy công khai event bằng package gốc hoặc `NamedInterface`.
+Thus, events do not remove all dependencies. They replace a dependency on a service implementation with a dependency on a stable event contract. If the event type is placed in an `internal` package of the publisher, consumers will violate module boundaries. Expose events via the root package or a `NamedInterface`.
 
-## 7. Giới hạn dependency bằng allowedDependencies
+## 7. Restricting Dependencies with allowedDependencies
 
-Nếu module `inventory` khai báo allowlist, hãy cho phép đúng named interface chứa event contract của `orders` trong `inventory/package-info.java`:
+If the `inventory` module declares an allowlist, permit only the named interface containing `orders`'s event contract in `inventory/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -172,13 +172,13 @@ Nếu module `inventory` khai báo allowlist, hãy cho phép đúng named interf
 package com.acme.shop.inventory;
 ```
 
-`orders::events` gồm logical identifier của module phát và tên named interface chứa event. Quy tắc được khai báo ở module consumer (`inventory`), vì listener module là bên phụ thuộc vào event contract.
+`orders::events` consists of the publishing module's logical identifier and the name of the named interface containing the event. The rule is declared on the consumer module (`inventory`), because the listener module is the side depending on the event contract.
 
-Nếu `inventory` cần thêm API khác của `orders`, hãy công khai API đó và cập nhật allowlist một cách tường minh. Không nên mở toàn bộ module chỉ để consumer có thể import một event class nằm sai package.
+If `inventory` needs another API from `orders`, expose that API and update the allowlist explicitly. Avoid opening an entire module solely so a consumer can import an event class placed in the wrong package.
 
-## 8. Kiểm tra event dependency bằng ApplicationModules
+## 8. Inspecting Event Dependencies with ApplicationModules
 
-Tạo mô hình từ lớp ứng dụng:
+Build the model from the application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -186,7 +186,7 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Lấy module nhận event và truy vấn các dependency thuộc `EVENT_LISTENER`:
+Retrieve the event-receiving module and query dependencies of type `EVENT_LISTENER`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -200,14 +200,14 @@ inventory.getDirectDependencies(modules, DependencyType.EVENT_LISTENER)
     .forEach(module -> System.out.println(module.getIdentifier()));
 ```
 
-Kết quả dự kiến có module `orders`, vì `inventory` khai báo listener cho event do `orders` expose. Có thể lấy các event type mà module đang lắng nghe:
+The expected output includes the `orders` module, because `inventory` declares a listener for an event exposed by `orders`. You can retrieve the event types a module listens to:
 
 ```java
 inventory.getEventsListenedTo(modules)
     .forEach(eventType -> System.out.println(eventType.getName()));
 ```
 
-Ở phía module phát, `getPublishedEvents()` trả về các event được module công bố:
+On the publishing module side, `getPublishedEvents()` returns the events published by the module:
 
 ```java
 ApplicationModule orders = modules.getModuleByName("orders")
@@ -216,11 +216,11 @@ ApplicationModule orders = modules.getModuleByName("orders")
 orders.getPublishedEvents().forEach(System.out::println);
 ```
 
-Các API này giúp đối chiếu publisher, listener và dependency graph khi một event không được nhận diện như mong đợi. `getDirectDependencies(..., EVENT_LISTENER)` lọc đúng loại cạnh; nếu bỏ bộ lọc, kết quả có thể bao gồm cả dependency do bean injection hoặc type reference khác.
+These APIs help cross-check publishers, listeners, and the dependency graph when an event is not recognized as expected. `getDirectDependencies(..., EVENT_LISTENER)` filters to the exact edge type; omitting the filter may include dependencies from bean injections or other type references.
 
-## 9. Kiểm chứng dependency và chu kỳ
+## 9. Verifying Dependencies and Cycles
 
-Đưa kiểm tra module vào test:
+Include module verification in tests:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -235,7 +235,7 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra dependency có tuân thủ API package, `allowedDependencies` và đồ thị module có chu kỳ hay không. Event listener dependency vẫn là một cạnh trong đồ thị. Ví dụ, nếu `inventory` lắng nghe event từ `orders`, nhưng `orders` lại inject bean nội bộ của `inventory`, đồ thị có thể thành:
+`verify()` checks whether dependencies comply with API packages, `allowedDependencies`, and whether the module graph has any cycles. An event listener dependency is still an edge in the graph. For example, if `inventory` listens for events from `orders`, yet `orders` injects an internal bean of `inventory`, the graph can become:
 
 ```mermaid
 flowchart LR
@@ -243,62 +243,62 @@ flowchart LR
     O -->|USES_COMPONENT| I
 ```
 
-Đây là chu kỳ dù hai module không gọi nhau bằng cùng một cơ chế. Việc chuyển một lời gọi sang event không tự động bảo đảm đồ thị không còn cycle; cần loại bỏ dependency ngược nếu không cần thiết.
+This is a cycle even though the two modules do not call each other using the same mechanism. Switching one call to an event does not automatically guarantee the graph is cycle-free; reverse dependencies must be removed if unnecessary.
 
-## 10. Ảnh hưởng tới module integration test
+## 10. Impact on Module Integration Tests
 
-Vì `EVENT_LISTENER` không yêu cầu target module được bootstrap để chạy source module, test riêng module listener không nhất thiết phải khởi tạo toàn bộ bean của module phát. Module listener chỉ cần event type trên compile/test classpath và các dependency nội bộ của chính nó.
+Because `EVENT_LISTENER` does not require the target module to be bootstrapped to run the source module, testing the listener module in isolation does not necessarily require instantiating all beans of the publishing module. The listener module only needs the event type on the compile/test classpath and its own internal dependencies.
 
-Điều này khác với `USES_COMPONENT`: nếu `inventory` inject bean từ `orders`, module `orders` cần có mặt hoặc bean được mock khi bootstrap test theo chế độ phù hợp. Event dependency giúp module nhận kiểm thử độc lập hơn và giảm số bean ngoài module cần tạo.
+This differs from `USES_COMPONENT`: if `inventory` injects a bean from `orders`, the `orders` module must be present or the bean must be mocked when bootstrapping tests in the corresponding mode. Event dependencies make the receiving module more independently testable and reduce the number of external-module beans that must be created.
 
-Trong integration test, có thể kiểm tra hành vi bằng cách phát event và xác nhận trạng thái mà listener tạo ra. Với event listener bất đồng bộ, test phải chờ hoặc đồng bộ theo cơ chế test support phù hợp; không nên giả định listener đã hoàn tất ngay sau `publishEvent()` trả về.
+In integration tests, behavior can be verified by publishing the event and asserting the state produced by the listener. For asynchronous event listeners, tests must wait or synchronize using appropriate test support; do not assume the listener has finished immediately after `publishEvent()` returns.
 
-## 11. Transaction, async và độ tin cậy của event
+## 11. Transactions, Async Execution, and Event Reliability
 
-Event publication trong Spring mặc định diễn ra đồng bộ. Nếu dùng `@EventListener`, listener có thể chạy ngay trong luồng publish và nằm trong cùng transaction tùy cách gọi. Điều này đơn giản nhưng có thể làm transaction của publisher kéo dài hoặc thất bại do logic phụ của listener.
+Event publication in Spring is synchronous by default. When using `@EventListener`, the listener may run immediately on the publishing thread and within the same transaction depending on how it is invoked. This is simple, but it can prolong the publisher's transaction or cause it to fail due to secondary listener logic.
 
-`@ApplicationModuleListener` dùng transactional event listener bất đồng bộ và transaction riêng. Nó giúp tách xử lý của listener khỏi transaction ban đầu, nhưng việc thực thi bất đồng bộ tạo ra nhu cầu xử lý lỗi và khôi phục.
+`@ApplicationModuleListener` uses an asynchronous transactional event listener and a separate transaction. It decouples listener execution from the initial transaction, but asynchronous execution introduces the need for error handling and recovery.
 
-Spring Modulith cung cấp Event Publication Registry để ghi nhận publication cho các transactional listener trong transaction gốc. Khi listener hoàn tất thành công, publication được đánh dấu hoàn tất; nếu listener lỗi, publication còn lại ở trạng thái chưa hoàn tất để có thể retry/resubmit theo cấu hình. Tài liệu Spring Modulith khuyến nghị kết hợp registry với `@ApplicationModuleListener` khi cần bảo đảm publication không bị mất do ứng dụng hoặc listener gặp lỗi.
+Spring Modulith provides the Event Publication Registry to record publications for transactional listeners within the originating transaction. When a listener completes successfully, the publication is marked completed; if the listener fails, the publication remains incomplete so it can be retried/resubmitted according to configuration. Spring Modulith documentation recommends combining the registry with `@ApplicationModuleListener` when publications must not be lost due to application or listener failures.
 
-Hãy phân biệt hai vấn đề:
+Distinguish between two concerns:
 
-- `DependencyType.EVENT_LISTENER` mô tả quan hệ kiến trúc giữa các module.
-- Event Publication Registry quản lý vòng đời publication ở runtime để hỗ trợ phát hiện lỗi và phục hồi.
+- `DependencyType.EVENT_LISTENER` describes the architectural relationship between modules.
+- Event Publication Registry manages publication lifecycle at runtime to support failure detection and recovery.
 
-Có dependency `EVENT_LISTENER` không tự động có nghĩa event đã được lưu bền vững hoặc listener chắc chắn sẽ xử lý thành công. Độ tin cậy runtime phụ thuộc vào transaction, registry, persistence implementation và chính sách retry.
+Having an `EVENT_LISTENER` dependency does not automatically mean events are durably persisted or that listeners are guaranteed to succeed. Runtime reliability depends on transactions, the registry, the persistence implementation, and retry policies.
 
-## 12. Quy trình thiết kế tích hợp liên module bằng event
+## 12. Process for Designing Cross-Module Event Integration
 
-Khi module cần phản ứng với một sự kiện nghiệp vụ do module khác công bố, hãy thực hiện:
+When a module needs to react to a business event published by another module, follow these steps:
 
-1. **Xác định sự kiện có ý nghĩa nghiệp vụ.** Chọn một sự kiện đã xảy ra, chẳng hạn `OrderCompleted`, thay vì phát event cho mọi thay đổi kỹ thuật.
-2. **Thiết kế payload ổn định.** Chỉ đưa dữ kiện consumer cần; ưu tiên identifier và value type thay cho entity hoặc object nội bộ.
-3. **Công khai event contract.** Đặt event ở package gốc hoặc named interface như `orders::events`.
-4. **Phát event từ module sở hữu.** Dùng `ApplicationEventPublisher` sau khi thay đổi trạng thái nghiệp vụ phù hợp.
-5. **Đăng ký listener ở module nhận.** Dùng `@ApplicationModuleListener` cho tích hợp bất đồng bộ, transactional theo cấu hình mặc định.
-6. **Khai báo allowlist.** Nếu consumer có `allowedDependencies`, cho phép đúng event interface của publisher.
-7. **Kiểm tra loại dependency.** Dùng `getDirectDependencies(modules, DependencyType.EVENT_LISTENER)` và `getEventsListenedTo(modules)`.
-8. **Chạy `ApplicationModules.verify()`.** Xác nhận event contract được expose, allowlist đúng và không tạo chu kỳ.
-9. **Kiểm thử xử lý lỗi.** Kiểm tra listener failure, retry và Event Publication Registry nếu luồng nghiệp vụ yêu cầu độ tin cậy cao.
+1. **Identify a meaningful business occurrence.** Choose something that has happened, such as `OrderCompleted`, rather than emitting events for every technical change.
+2. **Design a stable payload.** Include only the facts consumers need; prefer identifiers and value types over entities or internal objects.
+3. **Expose the event contract.** Place the event in the root package or a named interface such as `orders::events`.
+4. **Publish the event from the owning module.** Use `ApplicationEventPublisher` after completing the relevant business state change.
+5. **Register the listener in the receiving module.** Use `@ApplicationModuleListener` for asynchronous, transactional integration by default.
+6. **Declare the allowlist.** If the consumer uses `allowedDependencies`, allow only the publisher's event interface.
+7. **Inspect the dependency type.** Use `getDirectDependencies(modules, DependencyType.EVENT_LISTENER)` and `getEventsListenedTo(modules)`.
+8. **Run `ApplicationModules.verify()`.** Confirm the event contract is exposed, allowlists are valid, and no cycles are introduced.
+9. **Test failure handling.** Test listener failures, retries, and the Event Publication Registry if the business flow requires high reliability.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-- **“Event xóa mọi dependency giữa hai module.”** Không đúng. Listener module vẫn phụ thuộc vào event contract của publisher và Spring Modulith ghi nhận bằng `EVENT_LISTENER`.
-- **“Publisher phải import listener để event được nhận.”** Publisher chỉ publish event; Spring event infrastructure tìm listener đã đăng ký. Publisher không cần biết listener implementation.
-- **“Listener không cần import gì từ publisher.”** Listener vẫn tham chiếu event type trong method signature; điều được loại bỏ là dependency vào publisher bean/service.
-- **“EVENT_LISTENER giống USES_COMPONENT.”** Hai loại có hướng dependency và bootstrap semantics khác nhau. Target của event listener không cần bootstrap để chạy source module.
-- **“Event type có thể nằm trong package internal.”** Consumer phải tham chiếu event type, nên event cần được công khai qua API package hoặc named interface.
-- **“Chỉ cần thêm `allowedDependencies` là event hoạt động.”** Allowlist chỉ kiểm soát kiến trúc; Spring vẫn cần event publication và listener bean được đăng ký.
-- **“@ApplicationModuleListener chạy đồng bộ trong transaction publisher.”** Annotation này dùng async transactional event listener và transaction riêng; không nên giả định listener hoàn tất trước khi publisher trả về.
-- **“Có EVENT_LISTENER dependency thì event đã được lưu bền vững.”** Dependency graph không phải Event Publication Registry. Cần cấu hình registry và persistence phù hợp nếu cần retry/recovery.
-- **“Dùng event là không thể có dependency cycle.”** Listener edge vẫn tham gia module graph; nếu còn dependency ngược, cycle vẫn xuất hiện.
+- **"Events eliminate all dependencies between two modules."** Incorrect. The listener module still depends on the publisher's event contract, and Spring Modulith records it as `EVENT_LISTENER`.
+- **"The publisher must import the listener for events to be received."** The publisher only publishes the event; the Spring event infrastructure locates registered listeners. The publisher does not need to know the listener implementation.
+- **"The listener does not need to import anything from the publisher."** The listener still references the event type in its method signature; what is eliminated is the dependency on the publisher's bean/service.
+- **"`EVENT_LISTENER` is the same as `USES_COMPONENT`."** The two types have different dependency semantics and bootstrap requirements. The target of an event listener does not need to be bootstrapped to run the source module.
+- **"Event types can live in an internal package."** Consumers must reference the event type, so events must be exposed via an API package or named interface.
+- **"Adding `allowedDependencies` alone makes events work."** The allowlist only governs architecture checks; Spring still requires event publication and a registered listener bean.
+- **"`@ApplicationModuleListener` runs synchronously inside the publisher transaction."** This annotation uses an async transactional event listener and a separate transaction; do not assume the listener completes before the publisher returns.
+- **"Having an `EVENT_LISTENER` dependency means events are durably persisted."** The dependency graph is not the Event Publication Registry. Appropriate registry and persistence configuration is required if retry/recovery is needed.
+- **"Using events makes dependency cycles impossible."** Listener edges still participate in the module graph; if a reverse dependency remains, a cycle will still appear.
 
-## Kết luận
+## Conclusion
 
-Khi một module khai báo listener cho event được module khác công bố, Spring Modulith tạo dependency loại `EVENT_LISTENER` từ module listener tới module publisher. Publisher không cần import hoặc inject bean của consumer; listener vẫn tham chiếu event type công khai trong chữ ký phương thức. Dùng `@NamedInterface` để công khai event contract, `allowedDependencies` để giới hạn consumer, `@ApplicationModuleListener` để tích hợp bất đồng bộ trong transaction riêng, và `ApplicationModules.verify()` cùng `getDirectDependencies(..., EVENT_LISTENER)` để kiểm tra dependency graph. Event giúp giảm coupling component, nhưng event contract vẫn là dependency cần quản lý và có thể tham gia chu kỳ module.
+When one module declares a listener for an event published by another module, Spring Modulith creates a dependency of type `EVENT_LISTENER` from the listener module to the publisher module. The publisher does not need to import or inject beans from the consumer; the listener still references the public event type in its method signature. Use `@NamedInterface` to expose event contracts, `allowedDependencies` to constrain consumers, `@ApplicationModuleListener` for asynchronous integration in a separate transaction, and `ApplicationModules.verify()` alongside `getDirectDependencies(..., EVENT_LISTENER)` to inspect the dependency graph. Events reduce component coupling, but event contracts remain dependencies that must be managed and can participate in module cycles.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — DependencyType API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html)

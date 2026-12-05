@@ -1,52 +1,52 @@
-# Đọc, kiểm tra rồi ghi không tự trở thành một giao dịch nguyên tử
+# Read, Check, Then Write Does Not Automatically Become an Atomic Transaction
 
-Một request thường thực hiện ba bước trên trạng thái phiên: đọc giá trị hiện tại, kiểm tra điều kiện rồi ghi giá trị mới. Ba bước này nhìn giống một thao tác đơn giản, nhưng không tự động trở thành một giao dịch nguyên tử. Khi hai request cùng sử dụng một session, chúng có thể đọc cùng một giá trị cũ, cùng vượt qua điều kiện kiểm tra rồi ghi đè kết quả của nhau.
+A request often performs three steps on session state: read the current value, check a condition, and then write the new value. These three steps look like one simple operation, but they do not automatically become an atomic transaction. When two requests use the same session, they can read the same stale value, both pass the condition check, and overwrite each other's results.
 
-Spring Session giúp nhiều request và nhiều instance truy cập cùng một phiên qua repository dùng chung như Redis hoặc JDBC. Việc chia sẻ dữ liệu này không có nghĩa repository tự tuần tự hóa toàn bộ logic nghiệp vụ của ứng dụng. Nếu một quy tắc cần được bảo đảm nguyên tử, ứng dụng phải chọn cơ chế đồng bộ phù hợp ở nơi lưu dữ liệu có thẩm quyền.
+Spring Session enables multiple requests and multiple instances to access the same session through a shared repository such as Redis or JDBC. Sharing this data does not mean the repository automatically serializes all application business logic. If a rule must be guaranteed atomically, the application must choose an appropriate synchronization mechanism where authoritative data resides.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích race condition trong chuỗi read-check-write.
-- Nhận biết lost update và kiểm tra điều kiện dựa trên dữ liệu đã cũ.
-- Phân biệt thao tác ghi nguyên tử với một quy trình nhiều bước.
-- Hiểu vì sao session dùng chung không đồng nghĩa với khóa hoặc transaction cho mọi request.
-- Chọn atomic SQL, optimistic locking, pessimistic locking hoặc Redis atomic operation theo tình huống.
-- Thiết kế kiểm thử đồng thời trên nhiều request và nhiều instance.
+- Explain race conditions in a read-check-write sequence.
+- Identify lost updates and conditional checks based on stale data.
+- Distinguish an atomic write operation from a multi-step workflow.
+- Understand why a shared session does not mean a lock or transaction across all requests.
+- Choose atomic SQL, optimistic locking, pessimistic locking, or Redis atomic operations based on the scenario.
+- Design concurrency tests across multiple requests and multiple instances.
 
-## 1. Chuỗi read-check-write gồm những bước nào?
+## 1. What Steps Make Up a Read-Check-Write Sequence?
 
-Giả sử session chứa số lượt thử còn lại. Mỗi request muốn giảm số lượt nếu giá trị vẫn lớn hơn 0:
+Suppose a session stores the number of remaining attempts. Each request wants to decrement the count if the value is still greater than 0:
 
-1. Đọc `remainingAttempts` từ session.
-2. Kiểm tra `remainingAttempts > 0`.
-3. Ghi `remainingAttempts - 1` trở lại session.
+1. Read `remainingAttempts` from the session.
+2. Check `remainingAttempts > 0`.
+3. Write `remainingAttempts - 1` back to the session.
 
-Nếu chỉ có một request chạy tại một thời điểm, kết quả có vẻ đúng. Nhưng trình duyệt có thể gửi nhiều request đồng thời: người dùng mở hai tab, double-click nút, frontend phát request song song hoặc client retry khi mạng chập chờn.
+If only one request runs at a time, the outcome looks right. However, browsers can send multiple concurrent requests: a user opens two tabs, double-clicks a button, the frontend fires parallel requests, or a client retries on flaky connectivity.
 
-Ví dụ session ban đầu có `remainingAttempts = 1`:
+Example when the session starts with `remainingAttempts = 1`:
 
 ~~~text
 Request A                         Request B
 ---------                         ---------
-Đọc giá trị 1
-                                  Đọc giá trị 1
-Kiểm tra 1 > 0: đúng
-                                  Kiểm tra 1 > 0: đúng
-Ghi giá trị 0
-                                  Ghi giá trị 0
+Read value 1
+                                  Read value 1
+Check 1 > 0: true
+                                  Check 1 > 0: true
+Write value 0
+                                  Write value 0
 
-Kết quả: cả A và B đều nghĩ mình đã dùng lượt cuối.
-Giá trị lưu cuối cùng là 0, nhưng quy tắc "chỉ một request được dùng lượt cuối"
-đã bị vi phạm.
+Result: both A and B think they used the last attempt.
+The final stored value is 0, yet the rule "only one request may use the last attempt"
+has been violated.
 ~~~
 
-Vấn đề không nằm ở phép trừ. Vấn đề là việc đọc, kiểm tra và ghi không được thực hiện như một đơn vị nguyên tử.
+The problem is not subtraction. The problem is that reading, checking, and writing are not executed as a single atomic unit.
 
-## 2. Lost update: một request ghi đè kết quả của request khác
+## 2. Lost Update: One Request Overwrites Another's Result
 
-Một ví dụ phổ biến là bộ đếm:
+A common example is a counter:
 
 ~~~java
 HttpSession session = request.getSession();
@@ -59,89 +59,89 @@ if (count == null) {
 session.setAttribute("viewCount", count + 1);
 ~~~
 
-Giả sử hai request cùng đọc `viewCount = 10`:
+Suppose two requests both read `viewCount = 10`:
 
-| Thời điểm | Request A | Request B |
+| Timestamp | Request A | Request B |
 |---|---|---|
-| T1 | Đọc 10 | |
-| T2 | | Đọc 10 |
-| T3 | Tính 11 | |
-| T4 | | Tính 11 |
-| T5 | Ghi 11 | |
-| T6 | | Ghi 11 |
+| T1 | Read 10 | |
+| T2 | | Read 10 |
+| T3 | Compute 11 | |
+| T4 | | Compute 11 |
+| T5 | Write 11 | |
+| T6 | | Write 11 |
 
-Kết quả cuối cùng là 11, trong khi có hai request hợp lệ nên kết quả mong muốn là 12. Cập nhật của một request đã bị mất. Đây là lost update.
+The final result is 11, whereas two valid requests occurred so the expected result is 12. One request's update was lost. This is a lost update.
 
-Với Spring Session, cả hai request có thể cùng tải một snapshot của session. Việc repository dùng chung cho nhiều instance chỉ bảo đảm các node truy cập cùng kho dữ liệu; nó không tự biến đoạn code Java trên thành một phép tăng nguyên tử.
+With Spring Session, both requests can load the same snapshot of the session. Sharing a repository across instances only ensures nodes access the same datastore; it does not automatically turn the Java code above into an atomic increment.
 
-## 3. Kiểm tra điều kiện trên dữ liệu cũ
+## 3. Checking Conditions Against Stale Data
 
-Race condition nguy hiểm hơn khi điều kiện kiểm tra liên quan tới giới hạn hoặc quyền sử dụng:
+Race conditions are even more dangerous when the condition involves limits or usage entitlements:
 
 ~~~java
 Integer seats = (Integer) session.getAttribute("availableSeats");
 
 if (seats != null && seats > 0) {
     session.setAttribute("availableSeats", seats - 1);
-    return "Đã giữ chỗ";
+    return "Seat reserved";
 }
 
-return "Hết chỗ";
+return "Sold out";
 ~~~
 
-Hai request có thể cùng thấy còn một chỗ, cùng trả về “Đã giữ chỗ” và cùng ghi số chỗ còn lại bằng 0. Hệ thống đã xác nhận hai người trong khi chỉ có một chỗ.
+Two requests can both see one seat left, both return "Seat reserved", and both write zero remaining seats. The system confirmed two people when only one seat existed.
 
-Các biến thể tương tự:
+Similar variants:
 
-- Hai request cùng kiểm tra mã khuyến mại còn lượt sử dụng.
-- Hai tab cùng kiểm tra người dùng chưa vượt giới hạn phiên hoặc lượt thao tác.
-- Hai request cùng kiểm tra trạng thái đơn hàng là `PENDING` trước khi xác nhận.
-- Một request kiểm tra quyền trong session, request khác đồng thời thu hồi hoặc thay đổi quyền.
-- Hai request cùng cập nhật bước tiếp theo của một quy trình.
+- Two requests simultaneously check whether a promo code still has remaining uses.
+- Two tabs simultaneously check that a user has not exceeded a session or action limit.
+- Two requests simultaneously check that an order's status is `PENDING` before confirming.
+- One request checks a permission in the session while another concurrently revokes or changes it.
+- Two requests simultaneously update the next step of a workflow.
 
-Nếu điều kiện quyết định một quy tắc nghiệp vụ, việc kiểm tra phải được thực hiện cùng thao tác cập nhật tại nơi lưu dữ liệu có thẩm quyền. Chỉ kiểm tra trong Java rồi ghi session sau đó là chưa đủ.
+If a condition enforces a business rule, the check must execute together with the update at the authoritative datastore. Checking in Java and writing to the session afterward is insufficient.
 
-## 4. Vì sao Spring Session không tự cung cấp atomicity cho logic ứng dụng?
+## 4. Why Doesn't Spring Session Automatically Provide Atomicity for Application Logic?
 
-Spring Session cung cấp abstraction để tạo, tìm, lưu và xóa session. API `HttpSession` giúp ứng dụng đọc/ghi thuộc tính; repository chịu trách nhiệm lưu trạng thái phiên theo implementation đang dùng.
+Spring Session provides abstractions to create, find, save, and delete sessions. The `HttpSession` API lets applications read/write attributes; the repository persists session state according to its implementation.
 
-Các bảo đảm sau không tương đương nhau:
+The following guarantees are not equivalent:
 
-| Khả năng | Ý nghĩa | Có tự bảo đảm chuỗi read-check-write không? |
+| Capability | Meaning | Automatically Protects Read-Check-Write? |
 |---|---|---|
-| Session repository dùng chung | Các instance đọc/ghi cùng kho session | Không |
-| Một lệnh ghi đơn lẻ | Một thao tác lưu được repository thực hiện theo semantics của store | Không bảo vệ các bước đọc và kiểm tra trước đó |
-| Transaction JDBC | Nhóm thao tác database nằm trong transaction | Chỉ khi toàn bộ đọc, kiểm tra và ghi tham gia cùng transaction với mức cô lập phù hợp |
-| Redis command nguyên tử | Một lệnh Redis được thực hiện như một đơn vị không xen kẽ với lệnh khác | Có thể bảo vệ phép cập nhật đơn lẻ, không tự bao trùm code Java nhiều bước |
-| Distributed lock | Các tiến trình phối hợp để chỉ một bên vào vùng tới hạn | Có thể tuần tự hóa vùng code nếu lock được triển khai đúng và mọi bên cùng tuân thủ |
+| Shared session repository | Instances read/write the same session store | No |
+| Single write command | One save operation executed per store semantics | Does not protect prior read and check steps |
+| JDBC transaction | Group of database operations inside a transaction | Only if all reads, checks, and writes join the same transaction at a proper isolation level |
+| Atomic Redis command | A Redis command executed without interleaving with other commands | Can protect a single update, does not cover multi-step Java code automatically |
+| Distributed lock | Processes coordinate so only one enters a critical section | Can serialize a code block if properly implemented and respected by all callers |
 
-Ví dụ `session.setAttribute("viewCount", count + 1)` chỉ gửi một giá trị đã tính ở phía ứng dụng. Repository không thể suy ra rằng giá trị này được tính từ snapshot cũ hoặc cần cộng thêm một đơn vị vào giá trị mới nhất.
+For example, `session.setAttribute("viewCount", count + 1)` only sends a value computed on the application side. The repository cannot infer that this value came from a stale snapshot or that one should be added to the latest value.
 
-Các chi tiết lưu trữ của Spring Session có thể khác giữa JDBC và Redis, giữa repository tiêu chuẩn và repository tùy chỉnh, cũng như giữa các phiên bản. Không nên dựa vào cấu trúc key, câu SQL hoặc cách ghi field nội bộ để suy ra một bảo đảm đồng thời không được API cam kết.
+Spring Session storage details can differ between JDBC and Redis, between standard and custom repositories, and across versions. Never rely on internal key structures, SQL queries, or internal field-write mechanics to infer a concurrency guarantee not promised by the API.
 
-## 5. Session nên giữ trạng thái điều hướng, không làm kho dữ liệu nghiệp vụ
+## 5. Sessions Should Hold Navigation State, Not Serve as a Business Database
 
-Session phù hợp với dữ liệu nhỏ, tạm thời và gắn với tương tác của một client, ví dụ:
+Sessions fit small, temporary data tied to a single client's interaction, such as:
 
-- Ngôn ngữ hoặc lựa chọn giao diện.
-- ID giỏ hàng hoặc ID quy trình đang thực hiện.
-- Thông báo flash sau redirect.
-- Trạng thái điều hướng có thể tái tạo.
+- Language or UI preferences.
+- Current cart ID or active workflow ID.
+- Flash messages after a redirect.
+- Reconstructible navigation state.
 
-Các dữ liệu như số dư, số chỗ còn lại, tồn kho, số lượt khuyến mại, trạng thái thanh toán hoặc trạng thái đơn hàng cần nằm trong database nghiệp vụ hoặc một hệ thống có cơ chế cập nhật nguyên tử.
+Data such as balances, remaining seats, inventory, promo usage counts, payment status, or order status belong in the business database or a system with atomic update mechanisms.
 
-Ví dụ, thay vì lưu số chỗ còn lại trong session:
+For instance, instead of storing remaining seats in the session:
 
 ~~~java
-// Không dùng session làm nguồn có thẩm quyền cho số chỗ còn lại.
+// Do not use the session as the authoritative source for remaining seats.
 Integer remaining = (Integer) session.getAttribute("remainingSeats");
 ~~~
 
-Hãy lưu `remainingSeats` trong bảng nghiệp vụ và dùng một câu lệnh cập nhật có điều kiện. Session chỉ có thể giữ `reservationId` sau khi thao tác giữ chỗ thành công.
+Store `remainingSeats` in a business table and use a conditional update statement. The session can simply hold `reservationId` after the reservation succeeds.
 
-## 6. Giải pháp 1: cập nhật có điều kiện trong một câu SQL
+## 6. Solution 1: Conditional Update in a Single SQL Statement
 
-Nếu dữ liệu có thẩm quyền nằm trong database quan hệ, cách đơn giản và mạnh thường là đưa điều kiện vào chính câu lệnh cập nhật:
+If authoritative data lives in a relational database, the simplest and strongest approach is often placing the condition directly inside the update statement:
 
 ~~~sql
 UPDATE EVENT_SEAT
@@ -150,12 +150,12 @@ WHERE EVENT_ID = :eventId
   AND AVAILABLE > 0;
 ~~~
 
-Database thực hiện câu lệnh cập nhật như một thao tác nguyên tử đối với hàng được tác động. Ứng dụng kiểm tra số hàng bị cập nhật:
+The database executes the update atomically on the affected row. The application checks the updated row count:
 
-- `1`: giữ được một chỗ.
-- `0`: không còn chỗ hoặc không tìm thấy sự kiện phù hợp.
+- `1`: one seat was reserved.
+- `0`: no seats left or no matching event found.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @Transactional
@@ -171,9 +171,9 @@ public boolean reserveSeat(long eventId) {
 }
 ~~~
 
-Đây là mẫu minh họa với `JdbcTemplate`. Cú pháp text block yêu cầu Java 15 trở lên; với Java thấp hơn, dùng chuỗi SQL thông thường. Nếu việc giữ chỗ cần tạo reservation record, thao tác tạo bản ghi và cập nhật số lượng phải nằm trong cùng transaction nghiệp vụ.
+This illustrates the pattern with `JdbcTemplate`. Text block syntax requires Java 15+; for earlier Java versions, use ordinary SQL strings. If reserving requires creating a reservation record, creating that record and updating the count must live in the same business transaction.
 
-Một câu SQL khác có thể dùng để tăng bộ đếm:
+Another SQL statement can increment a counter:
 
 ~~~sql
 UPDATE USER_COUNTER
@@ -181,13 +181,13 @@ SET VALUE = VALUE + 1
 WHERE USER_ID = :userId;
 ~~~
 
-Không cần đọc giá trị cũ về Java rồi cộng một. Database thực hiện phép tăng trên giá trị hiện tại trong câu lệnh cập nhật.
+There is no need to read the old value into Java and add one. The database performs the increment against the current value inside the update statement.
 
-## 7. Giải pháp 2: optimistic locking bằng version
+## 7. Solution 2: Optimistic Locking via Version
 
-Khi cần đọc object, kiểm tra nhiều trường rồi ghi lại, optimistic locking có thể phát hiện request dùng snapshot cũ.
+When you need to read an object, inspect multiple fields, and write back, optimistic locking can detect requests operating on stale snapshots.
 
-Một bảng có thể có cột `VERSION`:
+A table can include a `VERSION` column:
 
 ~~~sql
 CREATE TABLE WORKFLOW_STATE (
@@ -197,7 +197,7 @@ CREATE TABLE WORKFLOW_STATE (
 );
 ~~~
 
-Ứng dụng đọc trạng thái cùng version, ví dụ `STATUS=PENDING`, `VERSION=7`. Khi cập nhật:
+The application reads the state along with its version, e.g., `STATUS=PENDING`, `VERSION=7`. When updating:
 
 ~~~sql
 UPDATE WORKFLOW_STATE
@@ -208,9 +208,9 @@ WHERE ID = :id
   AND STATUS = 'PENDING';
 ~~~
 
-Nếu chỉ một request cập nhật được version 7, request đó đổi version thành 8. Request khác vẫn dùng version 7 sẽ cập nhật 0 hàng và biết snapshot của nó đã cũ. Ứng dụng có thể tải lại trạng thái và trả lỗi xung đột hoặc thử lại theo chính sách.
+If only one request succeeds in updating version 7, that request bumps the version to 8. Another request still using version 7 updates 0 rows and knows its snapshot is stale. The application can reload state and return a conflict error or retry per policy.
 
-Với JPA, `@Version` hỗ trợ optimistic locking:
+With JPA, `@Version` supports optimistic locking:
 
 ~~~java
 @Entity
@@ -226,15 +226,15 @@ public class WorkflowState {
 }
 ~~~
 
-Khi hai transaction cùng cập nhật một entity, provider kiểm tra version. Một transaction có thể nhận `OptimisticLockException` hoặc exception tương ứng nếu version đã thay đổi.
+When two transactions concurrently update an entity, the provider checks the version. One transaction may receive `OptimisticLockException` or its corresponding translated exception if the version has changed.
 
-Optimistic locking phù hợp khi xung đột không thường xuyên và không muốn khóa hàng trong suốt quá trình xử lý. Nó cần xử lý conflict rõ ràng; không được bỏ qua exception rồi báo thành công.
+Optimistic locking fits when conflicts are infrequent and you do not want to hold row locks throughout processing. It requires explicit conflict handling; never swallow the exception and report success.
 
-## 8. Giải pháp 3: pessimistic locking khi cần khóa hàng
+## 8. Solution 3: Pessimistic Locking When Row Locks Are Needed
 
-Với quy trình mà nhiều transaction thường xuyên tranh chấp cùng một bản ghi, có thể dùng khóa pessimistic để tuần tự hóa việc đọc và cập nhật.
+For workflows where multiple transactions frequently contend for the same record, pessimistic locking can serialize reads and updates.
 
-Ví dụ SQL trong transaction:
+SQL example inside a transaction:
 
 ~~~sql
 SELECT AVAILABLE
@@ -243,28 +243,28 @@ WHERE EVENT_ID = :eventId
 FOR UPDATE;
 ~~~
 
-Sau khi lấy khóa:
+After acquiring the lock:
 
-1. Đọc số lượng hiện tại.
-2. Kiểm tra điều kiện.
-3. Cập nhật số lượng nếu điều kiện hợp lệ.
-4. Commit hoặc rollback transaction để giải phóng khóa.
+1. Read the current count.
+2. Check the condition.
+3. Update the count if the condition holds.
+4. Commit or roll back the transaction to release the lock.
 
-Khóa phải được lấy và giữ trong cùng transaction. Nếu đọc bằng một connection rồi cập nhật bằng transaction khác, bảo đảm khóa không còn hiệu lực.
+The lock must be acquired and held within the same transaction. Reading on one connection and updating in another transaction leaves the lock ineffective.
 
-Pessimistic locking có thể làm request khác chờ, giảm thông lượng hoặc gây deadlock nếu nhiều luồng khóa các hàng theo thứ tự khác nhau. Hãy giữ transaction ngắn, khóa theo thứ tự nhất quán và cấu hình timeout phù hợp. Không giữ khóa database trong khi gọi API ngoài, gửi email hoặc chờ người dùng.
+Pessimistic locking can block other requests, reduce throughput, or cause deadlocks if threads lock rows in inconsistent orders. Keep transactions short, lock in a consistent order, and configure appropriate timeouts. Never hold database locks while calling external APIs, sending emails, or waiting on users.
 
-## 9. Giải pháp 4: Redis atomic operations
+## 9. Solution 4: Redis Atomic Operations
 
-Nếu dữ liệu cần cập nhật nguyên tử thực sự nằm trong Redis, có thể dùng thao tác Redis phù hợp thay vì read-check-write trong Java.
+If data requiring atomic updates genuinely lives in Redis, use appropriate Redis operations instead of Java read-check-write.
 
-Với bộ đếm đơn giản, `INCR` hoặc `DECR` là lệnh nguyên tử ở cấp Redis:
+For a simple counter, `INCR` or `DECR` is atomic at the Redis level:
 
 ~~~text
 INCR feature:counter:user-42
 ~~~
 
-Nếu cần kiểm tra điều kiện và cập nhật trong cùng một thao tác, có thể dùng Lua script để Redis thực thi toàn bộ đoạn script như một đơn vị không xen kẽ với command khác:
+If you need to check a condition and update in one operation, use a Lua script so Redis executes the entire script as a unit without interleaving other commands:
 
 ~~~lua
 local current = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -278,15 +278,15 @@ end
 return -1
 ~~~
 
-Ứng dụng gọi script với key và giới hạn tương ứng. Script trả về giá trị mới nếu thành công hoặc `-1` nếu đã đạt giới hạn.
+The application invokes the script with the corresponding key and limit. The script returns the new value on success or `-1` if the limit has been reached.
 
-Không áp dụng `INCR`, `DECR` hoặc Lua trực tiếp lên các key nội bộ của Spring Session để sửa thuộc tính session. Cấu trúc lưu trữ và serialization do repository quản lý; thao tác ngoài có thể làm sai metadata, index hoặc định dạng dữ liệu. Nếu cần một bộ đếm nguyên tử, tạo key hoặc bảng riêng thuộc miền nghiệp vụ và quản lý TTL/namespace của nó một cách tường minh.
+Do not apply `INCR`, `DECR`, or Lua directly to Spring Session's internal keys to modify session attributes. Storage layouts and serialization are managed by the repository; external manipulation can corrupt metadata, indexes, or data formats. If you need an atomic counter, create a separate business-domain key or table and manage its TTL/namespace explicitly.
 
-Redis `WATCH` kết hợp `MULTI/EXEC` cũng có thể triển khai optimistic concurrency cho nhiều key. Ứng dụng phải xử lý trường hợp transaction bị abort và thử lại có giới hạn; không lặp vô hạn khi tải cao.
+Redis `WATCH` combined with `MULTI/EXEC` can also implement optimistic concurrency across keys. The application must handle aborted transactions and perform bounded retries; never loop infinitely under high load.
 
-## 10. Vì sao synchronized(session) không đủ?
+## 10. Why Isn't synchronized(session) Enough?
 
-Một số code thử bảo vệ vùng tới hạn bằng:
+Some code attempts to guard a critical section with:
 
 ~~~java
 synchronized (session) {
@@ -298,112 +298,112 @@ synchronized (session) {
 }
 ~~~
 
-Khối `synchronized` chỉ khóa object trong cùng JVM. Khi ứng dụng chạy nhiều instance, request A có thể vào instance 1 và request B vào instance 2. Mỗi JVM có object `session` riêng, nên hai monitor không phối hợp với nhau.
+A `synchronized` block only locks an object within the same JVM. When an application runs multiple instances, Request A may hit instance 1 and Request B may hit instance 2. Each JVM has its own `session` object, so the two monitors do not coordinate with each other.
 
-Ngay trong một JVM, wrapper hoặc object session có thể được tạo riêng theo từng request. Không nên giả định hai request cùng session ID sẽ dùng chung một object Java và cùng monitor.
+Even within a single JVM, session wrappers or objects can be created per request. Never assume two requests sharing a session ID share the same Java object and the same monitor.
 
-Nếu thực sự cần khóa phân tán, phải dùng cơ chế lock có phạm vi toàn cụm và có timeout/lease, xử lý owner token, gia hạn, giải phóng an toàn và trường hợp client bị dừng giữa chừng. Distributed lock tăng độ phức tạp và có thể làm giảm tính sẵn sàng. Với cập nhật dữ liệu quan hệ, atomic SQL hoặc optimistic/pessimistic locking thường dễ kiểm chứng hơn.
+If a distributed lock is genuinely needed, you must use a cluster-wide locking mechanism with timeout/lease, handling owner tokens, renewal, safe release, and mid-flight client crashes. Distributed locks add complexity and can reduce availability. For relational data updates, atomic SQL or optimistic/pessimistic locking is usually easier to verify.
 
-## 11. Transaction của service không tự bao trùm việc lưu session
+## 11. A Service Transaction Does Not Automatically Cover Session Persistence
 
-Trong ứng dụng Servlet dùng Spring Session JDBC, repository có thể flush thay đổi session ở giai đoạn hoàn tất request. Một service method có `@Transactional` thường kết thúc transaction trước khi filter lưu session ở cuối request.
+In a Servlet application using Spring Session JDBC, the repository may flush session changes during request completion. A `@Transactional` service method typically finishes its transaction before the filter saves the session at the end of the request.
 
-Do đó, không suy ra rằng:
+Therefore, do not assume that:
 
 ~~~java
 @Transactional
 public void update(HttpSession session) {
-    // đọc, kiểm tra, cập nhật database nghiệp vụ
-    // và setAttribute trong cùng method
+    // read, check, update business database
+    // and setAttribute in the same method
 }
 ~~~
 
-sẽ làm cho cả dữ liệu nghiệp vụ và session cùng commit/rollback như một transaction duy nhất. Ranh giới thực tế phụ thuộc transaction manager, repository, flush mode và vòng đời request.
+causes both business data and session state to commit/roll back as one single transaction. Actual boundaries depend on the transaction manager, repository, flush mode, and request lifecycle.
 
-Nếu một quy tắc cần atomicity, hãy đặt phần đọc/kiểm tra/ghi của quy tắc đó vào cùng transaction nghiệp vụ và cập nhật dữ liệu có thẩm quyền trong transaction ấy. Session chỉ nhận kết quả sau khi nghiệp vụ đã quyết định thành công hoặc thất bại.
+If a rule requires atomicity, place its read/check/write inside the same business transaction and update authoritative data there. The session only receives the outcome once the business operation has decided success or failure.
 
-## 12. Idempotency và retry
+## 12. Idempotency and Retries
 
-Race condition thường đi kèm retry. Người dùng double-click, reverse proxy retry request hoặc client gửi lại vì không nhận được response. Ngay cả khi cập nhật được bảo vệ bằng transaction, một thao tác có thể được thực hiện hai lần nếu API không có idempotency.
+Race conditions often accompany retries. Users double-click, reverse proxies retry requests, or clients resend when no response arrives. Even when updates are transaction-protected, an operation can execute twice if the API lacks idempotency.
 
-Với thao tác tạo reservation hoặc thanh toán, có thể dùng idempotency key:
+For creating a reservation or payment, you can use an idempotency key:
 
-1. Client gửi một key duy nhất cho một ý định thao tác.
-2. Server lưu key cùng kết quả xử lý trong database.
-3. Transaction kiểm tra key và tạo nghiệp vụ nếu key chưa tồn tại.
-4. Request lặp lại với cùng key nhận lại kết quả đã lưu, không tạo nghiệp vụ lần nữa.
+1. The client sends a unique key for a logical intent.
+2. The server stores the key along with the processing result in the database.
+3. The transaction checks the key and creates the business record only if the key does not exist yet.
+4. Repeated requests with the same key return the stored result without repeating the business action.
 
-Idempotency key nên gắn với người dùng và loại thao tác, có thời hạn lưu phù hợp và được kiểm tra bằng constraint/transaction ở database. Không chỉ lưu key trong session vì request đồng thời vẫn có thể cùng đọc trạng thái cũ và cùng vượt qua kiểm tra.
+Idempotency keys should be scoped to the user and operation type, have an appropriate retention window, and be enforced by database constraints/transactions. Do not store the key solely in the session, because concurrent requests can still read stale state and both pass the check.
 
-## 13. Kiểm thử read-check-write đồng thời
+## 13. Testing Concurrent Read-Check-Write
 
-Một test tuần tự không phát hiện được race condition. Cần khởi chạy nhiều request cùng thời điểm và xác minh invariant cuối cùng.
+A sequential test will not uncover race conditions. You must launch multiple requests simultaneously and verify the final invariant.
 
-Ví dụ với bộ đếm:
+Counter example:
 
-- Giá trị ban đầu là 0.
-- Gửi 100 request tăng đồng thời.
-- Kết quả mong đợi là 100.
-- Nếu kết quả nhỏ hơn 100, có thể đã xảy ra lost update.
+- Initial value is 0.
+- Send 100 concurrent increment requests.
+- Expected result is 100.
+- If the result is less than 100, a lost update likely occurred.
 
-Ví dụ với một chỗ còn lại:
+Single remaining seat example:
 
-- Giá trị ban đầu là 1.
-- Gửi 20 request giữ chỗ đồng thời.
-- Chính xác một request được thành công.
-- Số lượng còn lại không âm.
-- Chỉ có một reservation record được tạo.
+- Initial value is 1.
+- Send 20 concurrent reservation requests.
+- Exactly one request succeeds.
+- Remaining count never becomes negative.
+- Only one reservation record is created.
 
-Kịch bản test nên:
+Test scenarios should:
 
-1. Dùng database/Redis test instance thực tế.
-2. Dùng barrier hoặc latch để nhiều request cùng bắt đầu gần như đồng thời.
-3. Gửi cùng session cookie nếu kiểm tra cạnh tranh trên một session.
-4. Chạy qua nhiều instance hoặc nhiều application context khi cần xác minh cụm.
-5. Kiểm tra cả response từng request và trạng thái cuối trong kho dữ liệu.
-6. Lặp lại test nhiều lần với tải và độ trễ khác nhau.
+1. Use a real database/Redis test instance.
+2. Use a barrier or latch so multiple requests start almost simultaneously.
+3. Send the same session cookie when testing contention on a single session.
+4. Run across multiple instances or multiple application contexts when verifying cluster behavior.
+5. Check both individual request responses and the final state in the datastore.
+6. Repeat the test multiple times under varying load and latency.
 
-Với WebFlux, dùng `WebTestClient` hoặc HTTP client bất đồng bộ để phát request song song. Với Servlet, có thể dùng executor và HTTP client nhiều thread. Không chỉ gọi service method song song trong cùng JVM nếu mục tiêu là kiểm tra hành vi qua filter và session repository.
+With WebFlux, use `WebTestClient` or an async HTTP client to fire requests in parallel. With Servlet, use an executor and multi-threaded HTTP client. Do not merely invoke service methods in parallel inside the same JVM if your goal is to test behavior through filters and the session repository.
 
-## 14. Ma trận lựa chọn giải pháp
+## 14. Solution Selection Matrix
 
-| Yêu cầu | Giải pháp phù hợp để đánh giá | Lý do |
+| Requirement | Suitable Solution to Evaluate | Reason |
 |---|---|---|
-| Tăng/giảm một bộ đếm trong database | Atomic SQL `SET value = value + 1` | Không cần round trip đọc rồi ghi |
-| Giữ chỗ nếu số lượng còn lớn hơn 0 | SQL update có điều kiện | Kiểm tra và cập nhật cùng một câu lệnh |
-| Cập nhật entity có version | Optimistic locking | Phát hiện snapshot cũ |
-| Tranh chấp cao trên một hàng | Pessimistic row lock | Tuần tự hóa transaction trên hàng đó |
-| Bộ đếm Redis đơn giản | `INCR`/`DECR` | Một Redis command nguyên tử |
-| Kiểm tra điều kiện và cập nhật nhiều key Redis | Lua hoặc `WATCH`/`MULTI` | Thực hiện có điều kiện và xử lý conflict |
-| Lưu lựa chọn giao diện theo request | Session attribute | Dữ liệu tạm, không cần quy tắc nghiệp vụ nguyên tử |
+| Increment/decrement a database counter | Atomic SQL `SET value = value + 1` | Eliminates read-then-write round trip |
+| Reserve if count remains above 0 | Conditional SQL update | Checks and updates in one statement |
+| Update a versioned entity | Optimistic locking | Detects stale snapshots |
+| High contention on a single row | Pessimistic row lock | Serializes transactions on that row |
+| Simple Redis counter | `INCR`/`DECR` | Single atomic Redis command |
+| Conditional check and multi-key Redis update | Lua or `WATCH`/`MULTI` | Executes conditionally and handles conflicts |
+| Store per-request UI preference | Session attribute | Ephemeral data without atomic business invariants |
 
-Không có một cơ chế duy nhất phù hợp cho mọi trường hợp. Chọn nơi lưu dữ liệu có thẩm quyền trước, xác định invariant cần bảo vệ, sau đó chọn transaction hoặc atomic operation của chính kho dữ liệu đó.
+No single mechanism fits every case. Pick the authoritative datastore first, define the invariant to protect, and then choose the transaction or atomic operation provided by that datastore.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Bộ đếm tăng thiếu | Nhiều request cùng đọc một giá trị rồi ghi cùng kết quả | Dùng atomic increment tại database hoặc Redis |
-| Hai người cùng giữ một tài nguyên cuối | Điều kiện kiểm tra và cập nhật nằm ở hai bước riêng | Dùng conditional update hoặc lock trong transaction |
-| synchronized không ngăn được lỗi khi scale out | Monitor chỉ có phạm vi một JVM | Dùng atomic store operation hoặc distributed coordination |
-| Transaction service rollback nhưng session vẫn thay đổi | Session flush có transaction boundary riêng | Không lưu trạng thái nghiệp vụ có thẩm quyền trong session |
-| Retry tạo hai bản ghi nghiệp vụ | API không idempotent | Dùng idempotency key và unique constraint |
-| Test đơn lẻ luôn pass nhưng production mất cập nhật | Chưa test request song song hoặc nhiều instance | Tạo concurrency integration test với shared store |
-| Redis command trực tiếp làm session không đọc được | Tự sửa key/hash nội bộ của Spring Session | Chỉ cập nhật qua API repository; dùng key nghiệp vụ riêng cho atomic counter |
+| Counter under-increments | Multiple requests read one value and write the same result | Use atomic increments in the database or Redis |
+| Two users both reserve the last resource | Check and update occur in two separate steps | Use a conditional update or lock inside a transaction |
+| `synchronized` fails to prevent bugs when scaling out | Monitor scope is a single JVM | Use atomic store operations or distributed coordination |
+| Service transaction rolls back while session still changes | Session flush has a separate transaction boundary | Do not store authoritative business state in the session |
+| Retries create duplicate business records | Non-idempotent API | Use idempotency keys and unique constraints |
+| Single-threaded tests pass but production loses updates | Concurrent requests or multi-instance setup not tested | Add concurrency integration tests with a shared store |
+| Direct Redis commands break session reads | Manual edits to Spring Session internal keys/hashes | Update only via repository API; use separate business keys for atomic counters |
 
-## 16. Checklist trước khi triển khai
+## 16. Pre-Deployment Checklist
 
-- [ ] Xác định dữ liệu nào là trạng thái session và dữ liệu nào là sự thật nghiệp vụ.
-- [ ] Xác định invariant phải được bảo vệ khi nhiều request chạy đồng thời.
-- [ ] Không giả định chuỗi đọc–kiểm tra–ghi trong Java là nguyên tử.
-- [ ] Đưa điều kiện vào câu SQL cập nhật khi phù hợp.
-- [ ] Dùng optimistic hoặc pessimistic locking khi cần kiểm soát xung đột.
-- [ ] Dùng Redis atomic command/Lua cho dữ liệu Redis nghiệp vụ phù hợp.
-- [ ] Không dựa vào `synchronized(session)` để khóa giữa nhiều instance.
-- [ ] Không sửa key nội bộ của Spring Session bằng Redis command tùy tiện.
-- [ ] Kiểm tra transaction boundary giữa service và session repository.
-- [ ] Thiết kế idempotency cho thao tác có thể được retry.
-- [ ] Kiểm thử nhiều request cùng session cookie và nhiều instance.
-- [ ] Đo tỷ lệ conflict, số lần retry, độ trễ và lỗi lưu trữ.
+- [ ] Distinguish which data is session state and which is business truth.
+- [ ] Identify invariants that must hold under concurrent requests.
+- [ ] Never assume read–check–write in Java is atomic.
+- [ ] Move conditions into the SQL update statement where appropriate.
+- [ ] Use optimistic or pessimistic locking when conflict control is needed.
+- [ ] Use Redis atomic commands/Lua for appropriate business Redis data.
+- [ ] Never rely on `synchronized(session)` to lock across multiple instances.
+- [ ] Never modify Spring Session internal keys with ad-hoc Redis commands.
+- [ ] Verify transaction boundaries between services and the session repository.
+- [ ] Design idempotency for operations that can be retried.
+- [ ] Test multiple concurrent requests sharing a session cookie across multiple instances.
+- [ ] Measure conflict rates, retry counts, latency, and persistence errors.
 
-Đọc, kiểm tra rồi ghi là ba bước riêng biệt cho tới khi kho dữ liệu thực hiện chúng trong một transaction hoặc atomic operation có bảo đảm phù hợp. Spring Session chia sẻ trạng thái phiên giữa request và instance, nhưng không tự khóa toàn bộ logic ứng dụng. Hãy giữ session cho trạng thái tạm thời; với quy tắc nghiệp vụ, dùng conditional SQL, optimistic/pessimistic locking hoặc Redis atomic operation tại nơi lưu dữ liệu có thẩm quyền, rồi kiểm thử bằng request đồng thời để chứng minh invariant vẫn được giữ.
+Read, check, then write are three separate steps until the datastore executes them within a transaction or atomic operation with appropriate guarantees. Spring Session shares session state across requests and instances, but it does not automatically lock application logic. Keep sessions for temporary state; for business rules, use conditional SQL, optimistic/pessimistic locking, or Redis atomic operations at the authoritative datastore, and test with concurrent requests to prove invariants hold.

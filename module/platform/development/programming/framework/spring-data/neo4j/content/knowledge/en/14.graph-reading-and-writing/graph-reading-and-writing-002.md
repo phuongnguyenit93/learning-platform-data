@@ -1,36 +1,36 @@
-# Quyết định tạo mới hoặc cập nhật theo ID và version
+# Deciding Create vs. Update by ID and Version
 
-Khi gọi `save()` trên repository Spring Data Neo4j, ứng dụng cần xác định entity đang được lưu lần đầu hay đã tồn tại. ID giúp xác định entity nào đang được ánh xạ; version giúp nhận biết trạng thái persistence và kiểm soát cập nhật đồng thời. Hai thông tin này phối hợp để Spring Data Neo4j (SDN) chọn đường ghi phù hợp và phát hiện trường hợp một bản cập nhật dựa trên dữ liệu cũ.
+When calling `save()` on a Spring Data Neo4j repository, the application needs to determine whether the entity is being persisted for the first time or already exists. The ID identifies which entity is being mapped; the version indicates persistence state and guards concurrent updates. Together, these two pieces of information enable Spring Data Neo4j (SDN) to choose the appropriate write path and detect cases where an update is based on stale data.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào đọc và ghi đồ thị qua node entity, relationship, repository và Cypher. Ví dụ sử dụng node `Person` với ID sinh tự động hoặc ID nghiệp vụ được gán sẵn, sau đó so sánh cách SDN quyết định tạo mới, cập nhật và xử lý xung đột version.
+This lesson belongs to the **SPRING_DATA_NEO4J** module and focuses on reading and writing graphs through node entities, relationships, repositories, and Cypher. The examples use a `Person` node with either an auto-generated ID or an assigned business ID, then compare how SDN decides between creating, updating, and handling version conflicts.
 
-## 1. ID, trạng thái mới và version giải quyết ba câu hỏi khác nhau
+## 1. ID, New State, and Version Answer Three Different Questions
 
-Ba khái niệm cần được tách biệt:
+Three concepts must be kept distinct:
 
-- **ID** trả lời: đây là entity nào? Ví dụ `personId = "P-1042"` xác định một người trong miền nghiệp vụ.
-- **Trạng thái mới (`isNew`)** trả lời: entity này đang được persistence lưu lần đầu hay đã được lưu trước đó? Trạng thái này quyết định đường tạo mới hoặc cập nhật.
-- **Version** trả lời: entity đang được cập nhật dựa trên phiên bản nào? Version hỗ trợ optimistic locking để phát hiện thay đổi đồng thời.
+- **ID** answers: which entity is this? For example, `personId = "P-1042"` identifies a person in the business domain.
+- **New state (`isNew`)** answers: is this entity being persisted for the first time, or has it already been saved? This state determines the create or update path.
+- **Version** answers: which version is this update based on? The version supports optimistic locking to detect concurrent modifications.
 
-ID có giá trị không tự chứng minh node đã tồn tại. Một entity mới có thể được cấp ID nghiệp vụ trước khi ghi lần đầu. Ngược lại, một entity đã tồn tại có thể đang được cập nhật với ID và version được đọc từ database.
+Having a non-null ID does not by itself prove that a node already exists. A new entity can be assigned a business ID before its first write. Conversely, an existing entity may be updated with an ID and version read from the database.
 
-## 2. Cách Spring Data xác định entity mới
+## 2. How Spring Data Determines a New Entity
 
-Spring Data Commons cung cấp cơ chế nhận diện entity mới dùng chung cho các module Spring Data. Với entity SDN thông thường, cơ chế này ưu tiên kiểm tra trạng thái được cung cấp bởi `Persistable`, sau đó xét version property phù hợp, rồi mới xét ID.
+Spring Data Commons provides a shared new-entity detection mechanism across Spring Data modules. For a typical SDN entity, this mechanism prioritizes checking the state provided by `Persistable`, then evaluates an eligible version property, and finally checks the ID.
 
-| Cấu hình entity | Điều kiện thường được xem là mới |
+| Entity Configuration | Condition Normally Considered New |
 |---|---|
-| Entity triển khai `Persistable<ID>` | `isNew()` trả về `true` |
-| Có version property dạng đối tượng, ví dụ `Long` | Version đang là `null` |
-| Không có version property phù hợp | ID đang là `null` |
+| Entity implements `Persistable<ID>` | `isNew()` returns `true` |
+| Has an object-type version property, e.g. `Long` | Version is `null` |
+| No eligible version property | ID is `null` |
 
-Vì vậy, một entity có ID tự gán nhưng có `@Version Long version` đang là `null` vẫn có thể được nhận diện là entity mới. Khi version đã có giá trị, Spring Data xem entity là đã tồn tại và dùng thông tin version trong quá trình cập nhật.
+Therefore, an entity with an assigned ID but a `@Version Long version` that is currently `null` can still be recognized as a new entity. Once the version has a value, Spring Data treats the entity as existing and uses the version information during updates.
 
-Đây là quy tắc nhận diện trạng thái của object mapping. Nó không có nghĩa SDN luôn gửi một truy vấn kiểm tra sự tồn tại của node theo ID trước mỗi lần `save()`.
+This is the state-detection rule of object mapping. It does not mean SDN always sends a query to check whether a node exists by ID before every `save()`.
 
-## 3. Trường hợp ID được sinh tự động
+## 3. Auto-Generated IDs
 
-Với ID do Neo4j/SDN sinh, trường `@Id` thường bắt đầu bằng `null`. Điều này cho phép Spring Data nhận diện entity mới nếu không có cơ chế trạng thái khác chi phối.
+With IDs generated by Neo4j/SDN, the `@Id` field usually starts as `null`. This allows Spring Data to recognize the entity as new if no other state mechanism takes precedence.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -54,22 +54,22 @@ public class Person {
 }
 ```
 
-Lưu entity mới:
+Saving a new entity:
 
 ```java
 Person person = new Person("Keanu Reeves", 1964);
 Person saved = personRepository.save(person);
 ```
 
-Trước lần lưu đầu, `id` chưa có giá trị. SDN đi theo đường tạo node và gán ID được sinh. Hãy dùng đối tượng được trả về từ `save()` vì kết quả persistence có thể chứa ID và version mới được gán.
+Before the first save, `id` has no value. SDN follows the node creation path and populates the generated ID. Use the object returned from `save()` because the persistence result may contain the newly assigned ID and version.
 
-Ở lần lưu sau, entity đã có ID nên được nhận diện là entity đã tồn tại nếu không có cơ chế nhận diện khác. SDN thực hiện cập nhật node theo định danh và các quy tắc mapping của entity.
+On subsequent saves, the entity already has an ID and is recognized as an existing entity unless another detection mechanism overrides it. SDN updates the node according to its identifier and the entity's mapping rules.
 
-## 4. ID nghiệp vụ được gán sẵn cần version để nhận diện lần lưu đầu
+## 4. Assigned Business IDs Need Version to Detect the First Save
 
-Trong nhiều ứng dụng, ID đến từ hệ thống nghiệp vụ, ví dụ `personId = "P-1042"`. Entity có ID ngay từ lúc được tạo, nên nếu chỉ dựa vào việc ID có `null` hay không thì Spring Data có thể xem nó là entity đã tồn tại.
+In many applications, IDs come from a business system, such as `personId = "P-1042"`. The entity has an ID as soon as it is created, so relying solely on whether the ID is `null` would cause Spring Data to treat it as an existing entity.
 
-Một cách phổ biến là khai báo `@Version` bằng kiểu đối tượng như `Long`:
+A common approach is to declare `@Version` using an object type such as `Long`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -96,95 +96,95 @@ public class Person {
 }
 ```
 
-Lúc tạo entity:
+When creating the entity:
 
 ```java
 Person person = new Person("P-1042", "Keanu Reeves", 1964);
-// personId đã có giá trị, nhưng version vẫn null.
+// personId already has a value, but version is still null.
 
 Person saved = personRepository.save(person);
 ```
 
-`version == null` báo hiệu entity chưa được lưu. Sau khi tạo node, SDN quản lý version ban đầu. Những lần lưu tiếp theo sử dụng version đã đọc hoặc được trả về từ lần ghi trước để kiểm soát cập nhật.
+`version == null` signals that the entity has not been saved yet. After creating the node, SDN manages the initial version. Subsequent saves use the version read or returned from the previous write to control updates.
 
-Không dùng kiểu nguyên thủy `long` cho trường hợp cần trạng thái `null` ban đầu. `long` mặc định là `0`, không thể biểu diễn trạng thái chưa có version. Dùng `Long` để phân biệt rõ entity mới và entity đã được lưu.
+Do not use the primitive type `long` when an initial `null` state is required. `long` defaults to `0` and cannot represent the unversioned state. Use `Long` to clearly distinguish between a new entity and a persisted one.
 
-## 5. @Version và optimistic locking
+## 5. @Version and Optimistic Locking
 
-Optimistic locking giả định xung đột cập nhật không xảy ra thường xuyên. Thay vì khóa bản ghi trong suốt thời gian người dùng chỉnh sửa, ứng dụng đọc version hiện tại và chỉ cho phép cập nhật nếu version trong database vẫn khớp với version mà entity đang giữ.
+Optimistic locking assumes that update conflicts occur infrequently. Instead of locking a record while a user is editing it, the application reads the current version and only allows the update if the version in the database still matches the version held by the entity.
 
-Ví dụ:
+For example:
 
-1. Request A đọc `Person P-1042` với `version = 3`.
-2. Request B cũng đọc cùng node với `version = 3`.
-3. Request A cập nhật tên; database ghi thành công và version tăng lên `4`.
-4. Request B gửi cập nhật dựa trên version `3`; điều kiện version không còn khớp nên cập nhật bị từ chối.
+1. Request A reads `Person P-1042` with `version = 3`.
+2. Request B also reads the same node with `version = 3`.
+3. Request A updates the name; the database write succeeds and the version increments to `4`.
+4. Request B submits an update based on version `3`; the version condition no longer matches, so the update is rejected.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as Neo4j
-    A->>DB: Đọc Person, version 3
-    B->>DB: Đọc Person, version 3
-    A->>DB: Cập nhật nếu version = 3
-    DB-->>A: Thành công, version 4
-    B->>DB: Cập nhật nếu version = 3
-    DB-->>B: Không khớp version, xung đột
+    A->>DB: Read Person, version 3
+    B->>DB: Read Person, version 3
+    A->>DB: Update if version = 3
+    DB-->>A: Success, version 4
+    B->>DB: Update if version = 3
+    DB-->>B: Version mismatch, conflict
 ```
 
-SDN dùng `@Version` để đưa kiểm tra version vào thao tác persistence được framework quản lý. Nếu entity đã bị một tiến trình khác cập nhật, thao tác có thể phát sinh ngoại lệ optimistic locking, chẳng hạn `OptimisticLockingFailureException` hoặc ngoại lệ chuyên biệt tương ứng trong tầng Spring Data.
+SDN uses `@Version` to include version checking in framework-managed persistence operations. If the entity has already been updated by another process, the operation can raise an optimistic locking exception, such as `OptimisticLockingFailureException` or the corresponding specialized exception in the Spring Data layer.
 
-Không tự tăng version trong service và không nhận version tùy ý từ client rồi ghi đè lên entity. Hãy đọc entity cùng version hiện tại, áp dụng thay đổi nghiệp vụ và để SDN quản lý việc kiểm tra/cập nhật version.
+Do not manually increment the version in a service, and do not accept an arbitrary version from a client and overwrite the entity with it. Read the entity with its current version, apply business changes, and let SDN manage version checking and incrementing.
 
-## 6. Luồng quyết định tạo mới hay cập nhật
+## 6. Decision Flow for Create vs. Update
 
-Có thể hình dung đường đi của `save()` như sau:
+You can visualize the path of `save()` as follows:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng gọi repository.save(entity)] --> B{Entity có Persistable?}
-    B -->|Có| C[Đọc isNew()]
-    B -->|Không| D{Có version property dạng đối tượng?}
-    D -->|Có| E{version == null?}
-    D -->|Không| F{ID == null?}
-    C --> G{Entity mới?}
+    A[Application calls repository.save(entity)] --> B{Entity implements Persistable?}
+    B -->|Yes| C[Read isNew()]
+    B -->|No| D{Has object-type version property?}
+    D -->|Yes| E{version == null?}
+    D -->|No| F{ID == null?}
+    C --> G{New entity?}
     E --> G
     F --> G
-    G -->|Có| H[Tạo node và ghi graph mới]
-    G -->|Không| I[Cập nhật theo ID và kiểm tra version nếu có]
-    H --> J[Trả entity sau persistence]
+    G -->|Yes| H[Create node and write new graph]
+    G -->|No| I[Update by ID and check version if present]
+    H --> J[Return persisted entity]
     I --> J
 ```
 
-Đây là mô hình khái quát của cơ chế entity-state detection. Chi tiết triển khai có thể phụ thuộc phiên bản Spring Data và cấu hình mapping, nhưng nguyên tắc quan trọng là ID và version được dùng để quyết định trạng thái persistence, còn version hỗ trợ kiểm soát cập nhật cạnh tranh.
+This is a conceptual model of the entity-state detection mechanism. Implementation details may depend on the Spring Data version and mapping configuration, but the core principle is that ID and version determine persistence state, while version supports concurrent update control.
 
-## 7. ID tự gán nhưng không có @Version
+## 7. Assigned ID Without @Version
 
-Nếu entity có ID được gán sẵn và không có version property phù hợp, cơ chế mặc định có thể xem entity là đã tồn tại vì ID khác `null`. Khi đó, `save()` có thể đi theo nhánh cập nhật thay vì tạo mới.
+If an entity has a pre-assigned ID and no eligible version property, the default mechanism may treat the entity as existing because the ID is non-null. In that case, `save()` may follow the update branch instead of creating a new node.
 
-Ví dụ cần thận trọng:
+Example requiring caution:
 
 ```java
 @Node("Person")
 public class Person {
 
     @Id
-    private String personId; // Được gán trước lần save đầu tiên.
+    private String personId; // Assigned before the first save.
 
     private String name;
 }
 ```
 
-Nếu muốn tiếp tục dùng ID tự gán mà không có `@Version`, ứng dụng có thể triển khai `Persistable<String>` để cung cấp `isNew()` theo quy tắc của mình. Tuy nhiên, trạng thái này phải được quản lý đúng qua vòng đời đối tượng: entity mới trả về `true`, entity đã lưu hoặc được tải từ database trả về `false`.
+If you want to continue using an assigned ID without `@Version`, the application can implement `Persistable<String>` to provide `isNew()` according to its own rules. However, this state must be managed properly across the object's lifecycle: new entities return `true`, while saved entities or entities loaded from the database return `false`.
 
-Không nên triển khai một cờ `isNew` luôn là `true` mà không có cơ chế chuyển trạng thái. Nếu không, lần `save()` tiếp theo vẫn có thể đi theo đường tạo mới và gây lỗi uniqueness hoặc dữ liệu không mong muốn.
+Do not implement an `isNew` flag that always returns `true` without a state transition mechanism. Otherwise, subsequent `save()` calls may still follow the creation path and cause uniqueness errors or unintended data issues.
 
-Với nhiều ứng dụng, `@Version Long` là lựa chọn đơn giản hơn vì vừa giúp nhận diện entity mới khi ID tự gán, vừa cung cấp optimistic locking cho cập nhật đồng thời.
+For many applications, `@Version Long` is a simpler choice because it both helps detect new entities with assigned IDs and provides optimistic locking for concurrent updates.
 
-## 8. ID, uniqueness constraint và trạng thái mới
+## 8. ID, Uniqueness Constraints, and New State
 
-ID trong entity Java không tự tạo uniqueness constraint cho property nghiệp vụ. Nếu `personId` là mã duy nhất của node `Person`, cần khai báo constraint ở Neo4j:
+The ID in a Java entity does not automatically create a uniqueness constraint for a business property. If `personId` is the unique key of a `Person` node, a constraint must be declared in Neo4j:
 
 ```cypher
 CREATE CONSTRAINT person_person_id_unique IF NOT EXISTS
@@ -192,27 +192,27 @@ FOR (p:Person)
 REQUIRE p.personId IS UNIQUE;
 ```
 
-Constraint bảo vệ dữ liệu trước các lần ghi trùng, kể cả khi hai request cùng cố tạo một ID. `@Version` giải quyết vấn đề khác: phát hiện một entity đã tồn tại bị cập nhật dựa trên version cũ. Hai cơ chế bổ sung cho nhau:
+Constraints protect data against duplicate writes, including when two requests attempt to create the same ID simultaneously. `@Version` solves a different problem: detecting that an existing entity is being updated based on a stale version. The two mechanisms complement each other:
 
-| Cơ chế | Bảo vệ điều gì? |
+| Mechanism | What Does It Protect? |
 |---|---|
-| `@Id` | Định danh entity trong mapping SDN |
-| Uniqueness constraint | Không cho phép trùng giá trị khóa trong phạm vi label/property |
-| `@Version` | Phát hiện cập nhật dựa trên phiên bản cũ |
-| `Persistable.isNew()` | Cho phép ứng dụng quyết định trạng thái mới theo quy tắc riêng |
+| `@Id` | Entity identity in SDN mapping |
+| Uniqueness constraint | Prevents duplicate key values within the label/property scope |
+| `@Version` | Detects updates based on an outdated version |
+| `Persistable.isNew()` | Lets the application determine new state using custom rules |
 
-Không dùng version thay cho ID hoặc uniqueness constraint. Version có thể giống nhau trên nhiều node; nó chỉ có ý nghĩa trong phạm vi entity đang được quản lý.
+Do not use version as a substitute for an ID or a uniqueness constraint. Version numbers can be identical across different nodes; a version only has meaning within the scope of the managed entity.
 
-## 9. Phân biệt repository.save() với Cypher MERGE
+## 9. Distinguishing repository.save() from Cypher MERGE
 
-`repository.save(entity)` và Cypher `MERGE` đều có thể tham gia quy trình tạo mới hoặc cập nhật, nhưng chúng không phải cùng một cơ chế.
+Both `repository.save(entity)` and Cypher `MERGE` can participate in create-or-update workflows, but they are not the same mechanism.
 
-- `save()` dựa trên trạng thái mới của entity theo Spring Data, mapping metadata, ID và version.
-- `MERGE` tìm hoặc tạo một mẫu graph theo các property được chỉ định trong câu lệnh Cypher.
-- `@Version` được SDN áp dụng trong các thao tác persistence do framework quản lý. Một câu Cypher ghi tùy chỉnh không nên được giả định là tự động kiểm tra và tăng version như repository save.
-- Uniqueness constraint bảo vệ tính duy nhất ở database bất kể dữ liệu được ghi bằng repository hay Cypher.
+- `save()` relies on Spring Data's new-entity state, mapping metadata, ID, and version.
+- `MERGE` matches or creates a graph pattern based on the properties specified in the Cypher statement.
+- `@Version` is enforced by SDN in framework-managed persistence operations. A custom write Cypher query should not be assumed to automatically check and increment version like repository save does.
+- Uniqueness constraints protect uniqueness in the database regardless of whether data is written via a repository or Cypher.
 
-Ví dụ `MERGE` theo ID nghiệp vụ:
+Example of `MERGE` by business ID:
 
 ```cypher
 MERGE (p:Person {personId: $personId})
@@ -225,9 +225,9 @@ ON MATCH SET
 RETURN p;
 ```
 
-Đây chỉ là minh họa upsert theo ID. Với Cypher tùy chỉnh trong hệ thống có optimistic locking, không nên cập nhật node theo `MERGE` đơn thuần rồi bỏ qua version. Hãy kiểm tra version hiện tại, cập nhật có điều kiện và tăng version trong cùng một câu lệnh/transaction.
+This only illustrates an upsert by ID. With custom Cypher in a system using optimistic locking, you should not update a node with a plain `MERGE` and ignore the version. Check the current version, update conditionally, and increment the version in the same statement/transaction.
 
-Ví dụ compare-and-set cho một cập nhật có version kỳ vọng:
+Compare-and-set example for an update with an expected version:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -237,51 +237,51 @@ SET p.name = $name,
 RETURN p;
 ```
 
-Nếu truy vấn không trả về dòng nào, node có thể không tồn tại hoặc version đã thay đổi. Tầng dịch vụ có thể kiểm tra bổ sung để phân biệt không tìm thấy với xung đột cập nhật. Câu lệnh ghi tùy chỉnh phải được thực hiện trong transaction phù hợp.
+If the query returns no rows, the node may not exist or the version may have changed. The service layer can perform an additional check to distinguish not-found from an update conflict. Custom write statements must execute within an appropriate transaction.
 
-## 10. Xử lý xung đột version trong service
+## 10. Handling Version Conflicts in the Service Layer
 
-Khi optimistic locking phát hiện xung đột, service cần có chính sách nghiệp vụ rõ ràng. Một số lựa chọn thường gặp:
+When optimistic locking detects a conflict, the service needs a clear business policy. Common options include:
 
-- **Thông báo xung đột:** trả lỗi phù hợp để client tải dữ liệu mới và gửi lại thay đổi.
-- **Đọc lại rồi áp dụng lại:** tải entity/version mới nhất, kiểm tra thay đổi có còn hợp lệ và áp dụng lại nếu không làm mất dữ liệu của người khác.
-- **Gộp thay đổi:** nếu các trường thay đổi độc lập, có thể gộp theo quy tắc domain thay vì ghi đè toàn bộ entity.
-- **Từ chối cập nhật:** dùng khi thay đổi dựa trên trạng thái cũ không còn hợp lệ, chẳng hạn hai người cùng đặt một tài nguyên.
+- **Report the conflict:** Return an appropriate error so the client can reload fresh data and resubmit the change.
+- **Reload and reapply:** Load the latest entity/version, verify whether the change is still valid, and reapply it if doing so will not overwrite another user's data.
+- **Merge changes:** If the modified fields are independent, merge them according to domain rules rather than overwriting the entire entity.
+- **Reject the update:** Use when a change based on stale state is no longer valid, such as two users booking the same resource.
 
-Không nên tự động retry vô hạn. Retry chỉ phù hợp khi thao tác có thể thực hiện lại an toàn và service có thể đánh giá trạng thái mới. Với thao tác không idempotent như cộng điểm hoặc trừ số dư, cần thiết kế khóa idempotency hoặc cơ chế nghiệp vụ riêng.
+Do not retry indefinitely automatically. Retrying is only appropriate when the operation can be safely re-executed and the service can evaluate the new state. For non-idempotent operations such as adding points or deducting a balance, design an idempotency key or a dedicated business mechanism.
 
-## 11. Các tình huống thường gặp
+## 11. Common Scenarios
 
-| Tình huống | Trạng thái cần lưu ý | Hướng xử lý |
+| Scenario | State to Watch | Handling Approach |
 |---|---|---|
-| ID sinh tự động đang `null` | Entity mới theo ID | Gọi `save()` và dùng entity trả về |
-| ID nghiệp vụ đã có, version `null` | Entity mới nếu version được dùng để nhận diện | Dùng `@Version Long` và để framework quản lý |
-| ID và version đều đã có | Entity hiện hữu | Cập nhật dựa trên version đã đọc |
-| ID tự gán, không version | Có thể bị xem là entity hiện hữu | Thêm version hoặc triển khai `Persistable` đúng vòng đời |
-| Version cũ hơn database | Cập nhật cạnh tranh | Xử lý optimistic locking, đọc lại hoặc báo conflict |
-| Client gửi ID nhưng không có version | Không đủ thông tin để bảo vệ cập nhật đồng thời | Đọc entity mới nhất trước khi cập nhật hoặc yêu cầu version kỳ vọng |
-| Hai request tạo cùng ID | Cạnh tranh tạo mới | Dùng uniqueness constraint và xử lý lỗi trùng |
+| Auto-generated ID is `null` | New entity by ID | Call `save()` and use the returned entity |
+| Business ID is present, version is `null` | New entity if version is used for detection | Use `@Version Long` and let the framework manage it |
+| Both ID and version are present | Existing entity | Update based on the version that was read |
+| Assigned ID, no version | May be treated as an existing entity | Add version or implement `Persistable` with proper lifecycle |
+| Version is older than the database | Concurrent update | Handle optimistic locking, reload or report conflict |
+| Client sends ID without version | Insufficient information to guard concurrent updates | Load the latest entity before updating or require expected version |
+| Two requests create the same ID | Concurrent creation | Use a uniqueness constraint and handle duplicate errors |
 
-## 12. Checklist trước khi gọi save()
+## 12. Pre-save() Checklist
 
-- Trường `@Id` có giá trị đúng và có kiểu khớp với ID generic của repository.
-- Nếu ID được gán sẵn, đã xác định cách Spring Data nhận diện entity mới.
-- Nếu dùng `@Version`, trường version dùng kiểu đối tượng như `Long`, không tự tăng trong code nghiệp vụ.
-- Entity được tải từ database giữ version mới nhất trước khi cập nhật.
-- Có uniqueness constraint cho ID nghiệp vụ trong Neo4j.
-- Code dùng đối tượng trả về từ `save()` khi cần ID/version sau persistence.
-- Các relationship cần ghi đã được tải và thay đổi trong phạm vi phù hợp.
-- Ngoại lệ optimistic locking được chuyển thành hành vi nghiệp vụ có thể hiểu được.
-- Truy vấn Cypher tùy chỉnh tự quản lý điều kiện version nếu cần optimistic locking.
+- The `@Id` field has a valid value and its type matches the repository's generic ID type.
+- If the ID is pre-assigned, it is clear how Spring Data detects a new entity.
+- If using `@Version`, the version field uses an object type such as `Long` and is not incremented manually in business code.
+- The entity loaded from the database holds the latest version before updating.
+- A uniqueness constraint exists in Neo4j for any business ID.
+- Code uses the object returned from `save()` when post-persistence ID/version values are needed.
+- Relationships to be written have been loaded and modified within the appropriate scope.
+- Optimistic locking exceptions are translated into understandable business behavior.
+- Custom Cypher queries manage version conditions themselves if optimistic locking is required.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Tạo entity `Person` dùng ID sinh tự động; mô tả trạng thái `id` trước và sau lần `save()` đầu tiên.
-2. Chuyển sang ID nghiệp vụ `personId` kiểu `String`, thêm `@Version Long` và giải thích vì sao version `null` giúp nhận diện entity mới.
-3. Thử thay `Long version` bằng `long version`; phân tích vì sao kiểu nguyên thủy không thể biểu diễn trạng thái chưa có version.
-4. Viết một service cập nhật `Person` từ entity vừa đọc, sau đó mô phỏng hai request cùng đọc một version và giải thích kết quả optimistic locking.
-5. Tạo uniqueness constraint cho `personId`; phân biệt lỗi trùng ID với lỗi version cũ.
-6. Thiết kế `Persistable<String>` cho entity ID tự gán và mô tả cách chuyển `isNew` sau lần lưu đầu tiên.
-7. Viết Cypher compare-and-set có `expectedVersion`, rồi giải thích cách service phân biệt node không tồn tại với version conflict.
+1. Create a `Person` entity using an auto-generated ID; describe the state of `id` before and after the first `save()`.
+2. Switch to a `String` business ID `personId`, add `@Version Long`, and explain why a `null` version helps detect a new entity.
+3. Try replacing `Long version` with `long version`; analyze why the primitive type cannot represent an unversioned state.
+4. Write a service that updates `Person` from a freshly read entity, then simulate two requests reading the same version and explain the optimistic locking outcome.
+5. Create a uniqueness constraint for `personId`; distinguish a duplicate ID error from a stale version error.
+6. Design `Persistable<String>` for an entity with an assigned ID and describe how to transition `isNew` after the first save.
+7. Write a compare-and-set Cypher query with `expectedVersion`, then explain how the service distinguishes a missing node from a version conflict.
 
-Khi hoàn thành, bạn cần giải thích được vì sao ID có giá trị chưa đủ để kết luận node đã tồn tại, cách `@Version` giúp SDN nhận diện entity mới và bảo vệ cập nhật đồng thời, cũng như khi nào cần `Persistable` hoặc Cypher có kiểm tra version riêng. Đây là nền tảng để tầng đọc/ghi đồ thị xử lý đúng cả lần tạo đầu tiên lẫn các cập nhật về sau.
+Once completed, you should be able to explain why a populated ID alone is not enough to conclude a node already exists, how `@Version` helps SDN detect new entities and guard concurrent updates, as well as when `Persistable` or Cypher with explicit version checks is needed. This forms the foundation for a graph read/write layer that handles both initial creation and subsequent updates correctly.

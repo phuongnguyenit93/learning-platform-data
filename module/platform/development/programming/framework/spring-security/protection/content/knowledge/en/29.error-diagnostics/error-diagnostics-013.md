@@ -1,11 +1,11 @@
-# Thu thập log cần thiết mà không ghi token hay nội dung nhạy cảm
+# Collecting Essential Logs Without Recording Tokens or Sensitive Content
 
-> **Chương:** Chẩn đoán lỗi  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Error Diagnostics  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive stacks, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Tình huống: để tìm lỗi 403, đội vận hành vô tình lưu session cookie
+## 1. Scenario: While Chasing a 403, Operations Accidentally Logs Session Cookies
 
-Sau khi cập nhật Spring Security, người dùng không thể gửi biểu mẫu cập nhật hồ sơ. API trả `403 Forbidden`. Người vận hành bật logging chi tiết và ghi vào hệ thống tập trung:
+After updating Spring Security, users can no longer submit the profile update form. The API returns `403 Forbidden`. An operator turns on verbose logging and writes to the centralized log system:
 
 ~~~text
 2026-11-26T12:00:00Z ERROR POST /account/update?resetKey=<redacted>
@@ -15,15 +15,15 @@ X-CSRF-TOKEN: <redacted>
 requestBody: {"fullName":"<redacted>","address":"<redacted>"}
 ~~~
 
-Ví dụ đã thay nội dung bí mật bằng `<redacted>`, nhưng **trong một cấu hình ghi raw request thật**, các trường đó có thể bị lưu nguyên văn. Một log record tưởng chỉ phục vụ debug lại có nguy cơ chứa:
+This example already substitutes `<redacted>` for secrets, yet **in a real raw-request logging configuration**, those fields can be stored verbatim. A log record intended merely for debugging risks containing:
 
-- Bearer/access/refresh token, HTTP Basic credentials hoặc API key.
-- Session ID, cookie authentication, CSRF token, signed URL hoặc one-time code.
-- Mật khẩu, dữ liệu cá nhân, nội dung tài liệu, thông tin thanh toán.
-- Query string có token reset password, invitation code, OAuth `code`/`state`.
-- Response body chứa dữ liệu nghiệp vụ, exception message chứa URL/headers hoặc stack trace không được kiểm soát.
+- Bearer/access/refresh tokens, HTTP Basic credentials, or API keys.
+- Session IDs, authentication cookies, CSRF tokens, signed URLs, or one-time codes.
+- Passwords, personal data, document contents, or payment details.
+- Query strings carrying password-reset tokens, invitation codes, or OAuth `code`/`state`.
+- Response bodies containing business data, exception messages embedding URLs/headers, or unchecked stack traces.
 
-Điều cần biết để điều tra 403 có thể chỉ là:
+Everything needed to investigate the 403 may simply be:
 
 ~~~text
 timestamp=2026-11-26T12:00:00Z
@@ -38,34 +38,34 @@ security_chain=web
 duration_ms=18
 ~~~
 
-Không cần lưu giá trị token để xác định request bị CSRF filter từ chối. Nếu phải phân biệt **token vắng mặt** với **token có mặt nhưng sai**, lưu một trạng thái có tập giá trị cố định (`missing`/`invalid`/`accepted`/`not_checked`), không lưu token.
+You do not need to store the token value to tell that the request was rejected by the CSRF filter. If you must distinguish **a missing token** from **a present-but-invalid token**, record a state from a fixed set of values (`missing`/`invalid`/`accepted`/`not_checked`), never the token itself.
 
-**Mục tiêu bài:** xây dựng hệ thống quan sát và runbook đủ chẩn đoán phòng vệ HTTP/browser của Spring Security, đồng thời ngăn logs/metrics/traces trở thành nơi tập trung credentials và dữ liệu nhạy cảm.
+**Lesson goal:** build observability and runbooks capable of diagnosing Spring Security's HTTP/browser defenses while preventing logs, metrics, and traces from turning into a secondary store of credentials and sensitive data.
 
-## 2. Kết quả học tập
+## 2. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **diagnostic evidence** với dữ liệu nhạy cảm không cần thiết.
-2. Thiết kế security event schema tối thiểu dùng mã sự kiện, quyết định, route template, status, request ID, trace ID và thời gian.
-3. Chọn đúng log level/category cho Spring Security Servlet và Reactive/WebFlux, không bật DEBUG/TRACE đại trà ở production.
-4. Gắn request correlation có kiểm soát; hiểu giới hạn của `MDC` trên Servlet threads và Reactor async.
-5. Định vị lỗi 401/403, CSRF, CORS/preflight, HTTP firewall, security headers, CSP, HSTS và session mà không ghi token/cookie/body.
-6. Xử lý nguy cơ rò dữ liệu qua access logs, proxy/WAF/CDN, URL query, exception messages, tracing spans, baggage và log collectors.
-7. Thực hiện kiểm thử chống rò bí mật trên cả logs, traces, exports và đường báo cáo lỗi.
-8. Áp dụng chính sách retention, quyền truy cập, masking, sampling và incident response khi log bị lộ.
+1. Distinguish **diagnostic evidence** from unnecessary sensitive data.
+2. Design a minimal security event schema using event codes, decisions, route templates, status codes, request IDs, trace IDs, and timestamps.
+3. Pick appropriate log levels/categories for Spring Security Servlet and Reactive/WebFlux without turning on broad DEBUG/TRACE in production.
+4. Attach controlled request correlation, understanding `MDC` limits across Servlet threads and Reactor async execution.
+5. Pinpoint 401/403, CSRF, CORS/preflight, HTTP firewall, security headers, CSP, HSTS, and session failures without recording tokens, cookies, or bodies.
+6. Handle leakage risks across access logs, proxies/WAFs/CDNs, URL queries, exception messages, tracing spans, baggage, and log collectors.
+7. Run anti-leakage tests across logs, traces, exports, and error-reporting paths.
+8. Apply retention policies, access controls, masking, sampling, and incident response when logs are exposed.
 
-## 3. Mô hình an toàn: lưu *quyết định* thay vì lưu *bằng chứng bí mật*
+## 3. Safe Model: Record *Decisions* Instead of Recording *Secret Evidence*
 
-Một security log tốt trả lời:
+A good security log answers:
 
-- Request đi qua lớp nào và bị chặn ở đâu?
-- Kết quả là authentication challenge, authorization denied, CSRF failure, CORS rejection hay HTTP firewall rejection?
-- Thuộc chain/route/policy version nào?
-- Thời điểm, correlation ID, môi trường, latency và tần suất?
-- Có thể tái hiện bằng dữ liệu tổng hợp không?
+- Which layers did the request traverse, and where was it blocked?
+- Was the outcome an authentication challenge, authorization denial, CSRF failure, CORS rejection, or HTTP firewall rejection?
+- Which chain, route, and policy version applied?
+- Timestamp, correlation ID, environment, latency, and frequency?
+- Can it be reproduced using synthetic data?
 
-Nó **không cần** trả lời: mật khẩu người dùng là gì, session token nào đã gửi, bearer token có prefix nào, nội dung tài liệu trong request, địa chỉ của người dùng hoặc giá trị CSRF token.
+It **never needs** to answer: what the user's password was, which session token was sent, what prefix the bearer token had, the document contents in the request, the user's address, or the CSRF token value.
 
 ~~~mermaid
 flowchart LR
@@ -74,51 +74,51 @@ flowchart LR
     E --> P[Allowlisted metadata only]
     P --> L[Structured log / metric / trace]
     L --> A[Alert, dashboard, investigation]
-    R -. Không đưa credentials/body .-> L
+    R -. Never pass credentials/body .-> L
 ~~~
 
-### Ba lớp dữ liệu quan sát
+### Three Layers of Observability Data
 
-| Lớp | Mục đích | Ví dụ dữ liệu nên dùng |
+| Layer | Purpose | Examples of data to use |
 |---|---|---|
-| **Metric** | Xu hướng, cảnh báo, SLO | Số 401/403 theo route group và loại lỗi, latency histogram |
-| **Structured log** | Điều tra một sự kiện | Event code, sanitized route, status, request/trace ID |
-| **Distributed trace** | Tìm hop chặn request | Trace ID, span name theo route, service identity, duration, outcome |
+| **Metric** | Trends, alerting, SLOs | Counts of 401/403 by route group and failure category, latency histograms |
+| **Structured log** | Investigating a specific event | Event code, sanitized route, status, request/trace ID |
+| **Distributed trace** | Finding which hop blocked a request | Trace ID, route-based span name, service identity, duration, outcome |
 
-**Không coi trace là vùng an toàn hơn log.** Trace attributes, span events, HTTP URL, exception stacks và W3C baggage cũng có thể mang secrets; cùng nguyên tắc tối thiểu hóa phải áp dụng trên mọi luồng dữ liệu.
+**Do not treat traces as safer than logs.** Trace attributes, span events, HTTP URLs, exception stacks, and W3C baggage can all carry secrets; the same minimization discipline must apply across every telemetry stream.
 
-## 4. Phân loại dữ liệu: lưu gì, loại gì, và điều kiện nào?
+## 4. Data Classification: What to Keep, What to Exclude, and Under What Conditions?
 
-| Trường | Mặc định | Lý do |
+| Field | Default | Rationale |
 |---|---|---|
-| Thời điểm UTC, event code | **Cho phép** | Nhóm sự kiện và tạo timeline |
-| Service/environment/version | **Cho phép** | Phân biệt canary và chính sách đang áp |
-| HTTP method chuẩn hóa | **Cho phép** | Phân biệt safe/unsafe request |
-| Route template như `/users/{id}` | **Cho phép** | Không lưu giá trị ID trong actual path |
-| HTTP status, duration, outcome | **Cho phép** | Chẩn đoán mà không cần body |
-| Request ID mới do server tạo | **Cho phép** | Tương quan nhiều lớp |
-| Trace ID hợp lệ, không bị client nhúng dữ liệu | **Cho phép có kiểm soát** | Tìm span nhưng không dùng làm authorization |
-| Security chain/policy version code | **Cho phép có kiểm soát** | Tìm matcher/config regression |
-| CSRF token present? / failure reason enum | **Cho phép** | Không tiết lộ token |
-| Authentication present? / mechanism enum | **Cho phép** | Không ghi credential |
-| Origin allowed? / method/header classification | **Cho phép** | CORS diagnosis không cần raw Origin nếu có thể phân nhóm |
-| Raw URL path/query | **Mặc định không** | ID, email, token và dữ liệu nhạy cảm có thể nằm ở URL |
-| `Authorization`/`Proxy-Authorization` | **Cấm giá trị** | Bearer/Basic credentials |
-| `Cookie`/`Set-Cookie` | **Cấm giá trị** | Session, remember-me, CSRF, refresh tokens |
-| CSRF token header/parameter value | **Cấm** | Token bảo vệ request |
-| Password, access/refresh token, API key | **Cấm** | Bí mật tái sử dụng được |
-| Request/response body | **Mặc định không** | Có thể chứa PII, tài chính, tài liệu, password |
-| Raw stacktrace/exception message | **Chỉ qua chính sách giới hạn** | Có thể chứa URL, headers, input, SQL parameters |
-| Full IP, email, username, tenant ID | **Cần mục đích và review riêng** | Dữ liệu liên kết tới cá nhân; có thể là personal data |
-| User-Agent/Referer/Origin raw | **Hạn chế** | Client-controlled, có thể mang thông tin định danh hoặc URL |
+| UTC timestamp, event code | **Allowed** | Group events and build timelines |
+| Service/environment/version | **Allowed** | Distinguish canaries and active policies |
+| Normalized HTTP method | **Allowed** | Distinguish safe vs unsafe requests |
+| Route template such as `/users/{id}` | **Allowed** | Avoid storing concrete IDs from actual paths |
+| HTTP status, duration, outcome | **Allowed** | Diagnose without capturing bodies |
+| Server-generated request ID | **Allowed** | Correlate across layers |
+| Valid trace ID without client-injected data | **Conditionally allowed** | Locate spans, never use for authorization |
+| Security chain/policy version code | **Conditionally allowed** | Spot matcher/config regressions |
+| CSRF token present? / failure reason enum | **Allowed** | Reveals nothing about the token itself |
+| Authentication present? / mechanism enum | **Allowed** | Records no credentials |
+| Origin allowed? / method/header classification | **Allowed** | Diagnoses CORS without raw `Origin` when grouping works |
+| Raw URL path/query | **Denied by default** | IDs, emails, tokens, and sensitive data can live in URLs |
+| `Authorization`/`Proxy-Authorization` | **Values prohibited** | Bearer/Basic credentials |
+| `Cookie`/`Set-Cookie` | **Values prohibited** | Session, remember-me, CSRF, refresh tokens |
+| CSRF token header/parameter value | **Prohibited** | Request-protection token |
+| Passwords, access/refresh tokens, API keys | **Prohibited** | Reusable secrets |
+| Request/response body | **Denied by default** | May contain PII, financial data, documents, passwords |
+| Raw stack trace/exception message | **Restricted policy only** | May embed URLs, headers, input, SQL parameters |
+| Full IP, email, username, tenant ID | **Requires purpose and separate review** | Data linked to individuals; may constitute personal data |
+| Raw `User-Agent`/`Referer`/`Origin` | **Restricted** | Client-controlled; may carry identifiers or URLs |
 
-**“Không log token” không có nghĩa chỉ cần che `Authorization`.** Secrets có thể nằm trong query, path, body, response, exception text, custom headers, service mesh traces và data exports. Một giải pháp chỉ regex sau khi log đã ghi là lớp phòng vệ cuối, không phải bảo đảm chính.
+**"Do not log tokens" does not mean merely masking `Authorization`.** Secrets can reside in query strings, paths, bodies, responses, exception text, custom headers, service mesh traces, and data exports. Post-hoc regex scrubbing after logs are emitted is a last-resort safety net, not the primary guarantee.
 
-## 5. Các trường HTTP dễ trở thành nguồn rò rỉ
+## 5. HTTP Fields That Easily Become Leak Sources
 
-### 5.1. Authentication và session headers
+### 5.1. Authentication and Session Headers
 
-Không ghi:
+Never record:
 
 ~~~http
 Authorization: Bearer <secret>
@@ -131,20 +131,20 @@ X-CSRF-TOKEN: <secret>
 X-XSRF-TOKEN: <secret>
 ~~~
 
-Các dòng chỉ là ví dụ nhận diện **tên header nguy hiểm**, không phải gợi ý log nguyên giá trị. Header khác nhau giữa dự án: có thể có `X-Auth-Token`, `X-Session-ID` hoặc tên tùy chỉnh.
+These lines only illustrate **dangerous header names** to recognize, not suggestions to log raw values. Header names vary by project and may include `X-Auth-Token`, `X-Session-ID`, or custom names.
 
-### 5.2. URL query và path
+### 5.2. URL Queries and Paths
 
-Hai URL có thể trông giống routing thông thường:
+Two URLs can look like ordinary routing:
 
 ~~~text
 /reset-password?token=<secret>
 /login/oauth2/code/provider?code=<secret>&state=<secret>
 ~~~
 
-Vì thế không nên mặc định log `request.getRequestURI()` hoặc `request.getQueryString()`: dù path có thể không chứa query trong API cụ thể, path segment vẫn có thể chứa email, account ID hoặc recovery code.
+That is why you should not log `request.getRequestURI()` or `request.getQueryString()` by default: even if an API route omits query parameters, path segments themselves can still hold email addresses, account IDs, or recovery codes.
 
-**Ưu tiên route template** do server định nghĩa:
+**Prefer server-defined route templates:**
 
 ~~~text
 GET /users/{userId}
@@ -152,42 +152,42 @@ POST /reset-password
 GET /login/oauth2/code/{provider}
 ~~~
 
-Với request bị Spring Security chặn **trước handler mapping**, route template có thể chưa được xác định. Hãy dùng nhóm route/chain do application cấu hình, hoặc enum `unmatched_security_request`, **không rơi về raw URL**.
+When Spring Security blocks a request **before handler mapping**, no route template may be resolved yet. Use application-defined route groups/chains or an enum like `unmatched_security_request`—**never fall back to the raw URL**.
 
-### 5.3. Đừng xem User-Agent, Referer và Origin là vô hại
+### 5.3. Do Not Assume `User-Agent`, `Referer`, and `Origin` Are Harmless
 
-User-Agent/Referer/Origin có thể là dữ liệu client kiểm soát hoặc liên quan tới URL cá nhân. Việc ghi toàn bộ:
+`User-Agent`, `Referer`, and `Origin` may carry client-controlled data or personal URLs. Logging a full value such as:
 
 ~~~text
 Referer: https://app.example.com/account?invite=<secret>
 ~~~
 
-vẫn tiết lộ token. Để điều tra CORS, thường đủ ghi `origin_policy=allowed/rejected/absent` hoặc một **mã policy class**; nếu thật sự cần Origin, phải có allowlist/canonicalization, giới hạn độ dài, retention và security review.
+still leaks a token. To diagnose CORS, logging `origin_policy=allowed/rejected/absent` or a **policy class code** is usually enough; if raw `Origin` is genuinely necessary, apply allowlisting/canonicalization, length bounds, retention limits, and security review.
 
-## 6. Chọn mức log: ERROR/WARN/INFO so với DEBUG/TRACE
+## 6. Choosing Log Levels: ERROR/WARN/INFO vs DEBUG/TRACE
 
-Không nên bật:
+Never enable:
 
 ~~~properties
-# PHẢN VÍ DỤ: không bật rộng/lâu dài trong production.
+# ANTI-PATTERN: do not enable broadly or permanently in production.
 logging.level.root=TRACE
 logging.level.org.springframework=TRACE
 logging.level.org.springframework.security=TRACE
 logging.level.org.springframework.web=TRACE
 ~~~
 
-DEBUG/TRACE của framework có thể đưa thêm thông tin request, matcher, principal, exceptions hoặc headers vào hệ thống logs, tùy phiên bản và cấu hình. **Không thể mặc định mọi dòng framework log đều đã được redacted.**
+Framework DEBUG/TRACE output can write extra request details, matcher logic, principals, exceptions, or headers into logs depending on version and configuration. **Never assume all framework log lines are automatically redacted.**
 
-### Chiến lược phù hợp hơn
+### Better Strategy
 
-| Môi trường | Mức log | Cách điều tra |
+| Environment | Log level | Investigation approach |
 |---|---|---|
-| Production bình thường | INFO/WARN/ERROR theo policy | Structured events tối thiểu, metrics/traces đã sanitize |
-| Incident production | Bật tạm **logger cụ thể**, có phê duyệt | Sampling, giới hạn thời gian, phạm vi instance/route, rà soát field |
-| Staging có dữ liệu tổng hợp | DEBUG chọn lọc | Tái hiện request/chain/exception nhưng không in secrets |
-| Test/local | DEBUG/TRACE ngắn hạn | Dữ liệu giả, không copy logs thật vào issue |
+| Normal production | Policy-driven INFO/WARN/ERROR | Minimal structured events, sanitized metrics/traces |
+| Production incident | Temporarily enable a **specific logger**, with approval | Sampling, strict time box, instance/route scope, field audit |
+| Staging with synthetic data | Selective DEBUG | Reproduce request/chain/exception without printing secrets |
+| Test/local | Short-lived DEBUG/TRACE | Dummy data only; never copy real logs into issues |
 
-Một cấu hình an toàn mặc định:
+A safe baseline configuration:
 
 ~~~properties
 logging.level.root=INFO
@@ -195,11 +195,11 @@ logging.level.org.springframework.security=INFO
 logging.level.org.springframework.web=INFO
 ~~~
 
-Các cấu hình này chỉ hạn chế một phần rủi ro. Một custom filter dùng `logger.info("{}", request.getHeader("Authorization"))` vẫn làm lộ bí mật dù logger Spring Security ở INFO.
+These settings only mitigate part of the risk. A custom filter calling `logger.info("{}", request.getHeader("Authorization"))` still leaks secrets even with Spring Security set to `INFO`.
 
-## 7. Log mục tiêu thay vì “full request dump”
+## 7. Targeted Logs Instead of "Full Request Dumps"
 
-Giả sử cần biết Spring Security chain nào từ chối preflight. Thay vì log mọi headers và query, lưu:
+Suppose you need to know which Spring Security chain rejected a preflight request. Instead of dumping all headers and query strings, record:
 
 ~~~json
 {
@@ -217,17 +217,17 @@ Giả sử cần biết Spring Security chain nào từ chối preflight. Thay v
 }
 ~~~
 
-**Không cần** log `Origin` nguyên văn, `Access-Control-Request-Headers` raw, Cookie hoặc Authorization. Trong ví dụ, tên requested method lấy từ một tập method được kiểm soát; các header names cũng có thể phản ánh metadata nhạy cảm, nên ưu tiên tình trạng policy thay vì ghi toàn bộ danh sách từ client.
+You **do not need** to log raw `Origin`, raw `Access-Control-Request-Headers`, `Cookie`, or `Authorization`. Here, the requested method name comes from a controlled allowlist; header names themselves can also reveal sensitive metadata, so prefer policy evaluation outcomes over printing the client's full list.
 
-### Phân biệt diagnostic log và audit log
+### Distinguishing Diagnostic Logs from Audit Logs
 
-Diagnostic log giúp tìm nguyên nhân lỗi kỹ thuật, thường có retention ngắn. Audit log ghi những hành động quan trọng về bảo mật/tuân thủ, có policy bảo vệ, retention và người truy cập khác. **Không vì mục tiêu audit mà ghi mật khẩu, token, session cookie hoặc body nhạy cảm**.
+Diagnostic logs help pinpoint technical failures and typically carry short retention. Audit logs record security/compliance-critical actions under stricter protection, retention, and access rules. **Never use auditing as an excuse to log passwords, tokens, session cookies, or sensitive bodies.**
 
-Nếu bài toán cần liên kết một sự kiện với tài khoản để điều tra gian lận, phải thiết kế riêng cơ chế pseudonymous subject reference, phân quyền và retention. Mặc định bài này **không ghi user ID/username**.
+If a fraud-investigation requirement calls for linking events to an account, design a dedicated pseudonymous subject reference mechanism with proper authorization and retention. By default, this lesson **does not log user IDs or usernames**.
 
-## 8. Một schema sự kiện bảo mật tối thiểu, có thể kiểm thử
+## 8. A Minimal, Testable Security Event Schema
 
-Đề xuất schema cho Spring application:
+Proposed schema for a Spring application:
 
 ~~~json
 {
@@ -249,40 +249,40 @@ Nếu bài toán cần liên kết một sự kiện với tài khoản để đ
 }
 ~~~
 
-| Field | Ràng buộc |
+| Field | Constraint |
 |---|---|
-| `event`/`decision`/`reason` | **Enum allowlist**, không raw exception text |
-| `request_id` | Sinh server-side, không dùng làm quyền truy cập |
-| `trace_id` | Đúng định dạng, nhận từ trusted tracing pipeline khi áp dụng |
-| `method` | Chỉ chấp nhận method hợp lệ hoặc `OTHER` |
-| `route_template` | Do server định nghĩa, không chứa path params |
-| `security_chain` | Tên logic do application định nghĩa, không ghi filter internals tùy ý |
-| `duration_ms` | Số nguyên hợp lệ, không chứa request input |
-| `application_version` | Build identifier, không chứa commit URL/credentials |
-| `environment` | Giá trị cố định từ cấu hình server |
+| `event`/`decision`/`reason` | **Allowlisted enums**, never raw exception text |
+| `request_id` | Server-generated, never used as an access credential |
+| `trace_id` | Valid format, received from trusted tracing pipeline when applicable |
+| `method` | Only valid HTTP methods or `OTHER` |
+| `route_template` | Server-defined, without concrete path parameters |
+| `security_chain` | Application-defined logical name, not arbitrary filter internals |
+| `duration_ms` | Valid integer containing no request input |
+| `application_version` | Build identifier containing no commit URLs or credentials |
+| `environment` | Fixed value from server configuration |
 
-Không thêm trường `headers`, `cookies`, `body`, `exception.message` hoặc `url.raw` mặc định. Schema phải là **allowlist**: mọi trường mới cần review trước khi collector chấp nhận.
+Do not include `headers`, `cookies`, `body`, `exception.message`, or `url.raw` fields by default. The schema must be **allowlist-driven**: every new field requires review before collectors accept it.
 
-## 9. Ba mức nhận diện lỗi: status chưa phải nguyên nhân
+## 9. Three Levels of Error Identification: Status Alone Is Not Root Cause
 
-| HTTP/status | Nguồn có thể tạo | Event/metadata tối thiểu |
+| HTTP / event | Possible source | Minimal event/metadata |
 |---|---|---|
 | 401 | Authentication entry point | `authentication_required`, mechanism enum, request ID |
-| 403 | Authorization denied | `authorization_denied`, policy/role class (không username) |
+| 403 | Authorization denied | `authorization_denied`, policy/role class (no username) |
 | 403 | Missing/invalid CSRF | `csrf_rejected`, reason enum, unsafe method |
-| 403 | CORS processor từ chối | `cors_rejected`, origin/method/header policy flags |
-| 400 | HTTP firewall/rejected request | `request_rejected`, reason code đã phân loại |
-| 302 | Form login entry point | `authentication_redirect`, destination class (không raw URL) |
-| 429 | Rate limit/gateway | `rate_limited`, policy id |
-| Browser CSP violation | Trình duyệt, có thể không đến backend | `csp_violation`, directive/disp. đã chuẩn hóa |
-| Header HSTS thiếu | Ở app/proxy/edge response | `header_policy_missing`, header name enum, public HTTPS flag |
-| Session expired | Session/auth state | `session_unavailable` hoặc `authentication_required`, không session ID |
+| 403 | Rejected by CORS processor | `cors_rejected`, origin/method/header policy flags |
+| 400 | HTTP firewall / rejected request | `request_rejected`, classified reason code |
+| 302 | Form login entry point | `authentication_redirect`, destination class (no raw URL) |
+| 429 | Rate limiter / gateway | `rate_limited`, policy ID |
+| Browser CSP violation | Browser; may never hit backend | `csp_violation`, normalized directive/disposition |
+| Missing HSTS header | App/proxy/edge response | `header_policy_missing`, header name enum, public HTTPS flag |
+| Session expired | Session/auth state | `session_unavailable` or `authentication_required`, no session ID |
 
-**Không viết `403 = thiếu role` hoặc `400 = chắc chắn firewall`.** Cần bằng chứng từ filter/proxy/handler hoặc quy trình đối chứng, không chỉ một HTTP status.
+**Never assume `403 = missing role` or `400 = definitely firewall`.** Require evidence from the filter, proxy, handler, or controlled reproduction—not just an HTTP status code.
 
-## 10. Request ID: tương quan sự kiện mà không cần session ID
+## 10. Request ID: Correlating Events Without a Session ID
 
-Một request có thể đi qua:
+A request may flow through:
 
 ~~~mermaid
 flowchart LR
@@ -290,11 +290,11 @@ flowchart LR
     C --> G[Gateway]
     G --> S[Spring Security]
     S --> D[Controller / downstream]
-    C -. request ID, trace context đáng tin .-> G
-    G -. correlation đã kiểm soát .-> S
+    C -. trusted request ID, trace context .-> G
+    G -. controlled correlation .-> S
 ~~~
 
-Với một request ID không chứa dữ liệu cá nhân:
+With a non-PII request ID:
 
 ~~~text
 edge:   request_id=6c52f8... upstream_status=403
@@ -302,28 +302,28 @@ api:    request_id=6c52f8... event=csrf_rejected status=403
 client: X-Request-ID: 6c52f8...
 ~~~
 
-ta có thể ghép sự kiện mà không ghi raw path, account name hoặc token.
+you can join events across hops without recording raw paths, account names, or tokens.
 
-### Nguy cơ với request ID đến từ client
+### Risks with Client-Supplied Request IDs
 
-Một client có thể gửi:
+A client can send:
 
 ~~~http
 X-Request-ID: <client-controlled-value>
 ~~~
 
-Nếu ứng dụng ghi thẳng giá trị này, attacker có thể chèn chuỗi dài, newline, log forging payload hoặc cả secret vào logs. Vì vậy:
+If the application logs this value directly, an attacker can inject oversized strings, newlines, log-forging payloads, or even secrets into logs. Therefore:
 
-- **Đơn giản nhất:** sinh UUID ngẫu nhiên ở server, không tin ID từ client.
-- Nếu ingress đã sinh ID, chỉ nhận qua **trusted proxy** và kiểm tra định dạng/độ dài nghiêm ngặt.
-- Giới hạn một ID chuẩn; không dùng raw header làm tên file, metric label hay cấu trúc truy vấn.
-- Request ID là **correlation handle**, không phải authentication token, secret hoặc quyền truy cập dữ liệu.
+- **Simplest approach:** generate a random UUID server-side and ignore client-provided IDs.
+- If ingress generates the ID, accept it only from a **trusted proxy** with strict format and length validation.
+- Enforce one canonical ID; never use raw headers as file names, metric labels, or query builders.
+- A request ID is a **correlation handle**, never an authentication token, secret, or data-access capability.
 
-Trong hệ thống nhiều hops, đồng nhất quy tắc tạo/truyền ID và phản hồi cho browser. Một service sinh ID mới ở mọi hop có thể làm việc ghép logs khó khăn; trace context và mapping giữa IDs cần thiết kế trước.
+In multi-hop architectures, standardize ID creation/propagation rules and echo the safe ID back to the browser. Services regenerating fresh IDs at every hop make log correlation difficult; design trace context and ID mapping upfront.
 
-## 11. Servlet: một filter logging tối thiểu, không đụng request body/headers
+## 11. Servlet: A Minimal Logging Filter That Never Touches Request Body or Headers
 
-Đây là ví dụ Spring Boot Servlet dùng một filter ở tầng container để ghi **method, route template, status, duration và request ID**. Filter **không gọi** `getInputStream()`, `getReader()`, `getParameterMap()`, `getHeader("Authorization")`, `getCookies()`, `getQueryString()` hoặc log raw URI.
+Here is a Spring Boot Servlet example using a container-level filter to log **method, route template, status, duration, and request ID**. The filter **never calls** `getInputStream()`, `getReader()`, `getParameterMap()`, `getHeader("Authorization")`, `getCookies()`, or `getQueryString()`, and never logs the raw URI.
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -367,7 +367,7 @@ public final class SafeHttpRequestLogFilter
             ? request.getMethod() : "OTHER";
         long start = System.nanoTime();
 
-        // Request ID do server tạo, không lấy trực tiếp từ client header.
+        // Server-generated request ID, never copied blindly from client header.
         response.setHeader("X-Request-ID", requestId);
 
         try (MDC.MDCCloseable ignored =
@@ -396,50 +396,50 @@ public final class SafeHttpRequestLogFilter
 }
 ~~~
 
-**Điều kiện kỹ thuật:** ví dụ sử dụng Java có hỗ trợ pattern matching cho `instanceof`, và Spring MVC request mapping metadata phải được gắn khi có handler match. Trường `UNMAPPED` là **chủ ý** cho pre-security rejection, static/error route hoặc path chưa có pattern: không dùng raw URL làm fallback.
+**Technical prerequisites:** this snippet uses Java pattern matching for `instanceof`, and Spring MVC request-mapping metadata must be populated when a handler matches. `UNMAPPED` is **intentional** for pre-security rejections, static/error routes, or unmatched paths: never fall back to the raw URL.
 
-### Điều ví dụ này bảo đảm
+### What This Example Guarantees
 
-- Không tự log token, Cookie, query, body hoặc raw path.
-- Có request ID do server sinh để đối chiếu client/server.
-- Giữ route template do framework cung cấp nếu có.
-- Dọn `MDC` trong `try-with-resources`, tránh lây ID sang request khác trên worker thread.
+- Never logs tokens, cookies, queries, bodies, or raw paths itself.
+- Produces a server-generated request ID for client/server correlation.
+- Uses the framework-supplied route template when available.
+- Cleans up `MDC` via `try-with-resources`, preventing ID leakage onto reused worker threads.
 
-### Điều ví dụ này **không** tự bảo đảm
+### What This Example Does **Not** Automatically Guarantee
 
-- Nó không lọc bí mật từ **mọi logger khác** trong ứng dụng và dependencies.
-- Nếu exception phát sinh rồi error dispatch cập nhật status sau thời điểm filter ghi, status quan sát ở `finally` có thể chưa phản ánh final public response. Đối chiếu proxy/HTTP response.
-- Nếu request chuyển sang Servlet async dispatch, `MDC` thread-local không tự theo nhiệm vụ bất đồng bộ; log ở `finally` có thể đo giai đoạn chưa hoàn tất. Cần AsyncListener/Observation hoặc cơ chế lifecycle phù hợp cho độ chính xác.
-- Servlet filter được container đăng ký và Spring Security filter chain là **hai tầng khác nhau**. Một request bị `web.ignoring()` có thể vẫn vào filter này, nhưng **không** có nghĩa đã đi qua Spring Security.
-- Một request bị HTTP parser từ chối trước Servlet filter sẽ **không tạo record từ filter này**; tìm tại container/proxy.
+- It does not redact secrets emitted by **other loggers** in the app or third-party dependencies.
+- If an exception is thrown and an error dispatch updates the status after the filter's `finally` block runs, the logged status may not match the final public response. Cross-check proxy/HTTP responses.
+- If a request enters Servlet async dispatch, thread-local `MDC` does not automatically follow asynchronous work; `finally` logging may measure an incomplete phase. Use an `AsyncListener`, Observation, or appropriate lifecycle hooks for accuracy.
+- Container-registered Servlet filters and the Spring Security filter chain sit at **different layers**. Requests bypassed via `web.ignoring()` may still run this filter, which does **not** mean they passed through Spring Security.
+- Requests rejected by the HTTP parser before Servlet filters **produce no record from this filter**; inspect container/proxy logs instead.
 
-## 12. Servlet MDC: sử dụng đúng phạm vi và dọn sạch
+## 12. Servlet MDC: Scoped Usage and Reliable Cleanup
 
-`MDC` thường là thread-local context để formatter thêm request ID vào các log lines chạy trong cùng request thread:
+`MDC` is normally a thread-local map letting log formatters append the request ID to log lines emitted on the same request thread:
 
 ~~~properties
 logging.pattern.level=%5p [reqId:%X{requestId:-}]
 ~~~
 
-Khi có sự kiện:
+When an event fires:
 
 ~~~text
 WARN [reqId:6c52f8...] event=authorization_denied ...
 ~~~
 
-Điều cần nhớ:
+Key rules:
 
-1. **Chỉ đặt metadata không nhạy cảm** vào MDC.
-2. Dùng `try/finally` hoặc `MDC.putCloseable` để luôn xóa context.
-3. Thread pools tái sử dụng threads; thiếu cleanup có thể gắn request ID/username cũ vào request mới.
-4. Không nhét `sessionId`, `Authorization`, raw `Origin` hoặc request body vào MDC.
-5. Khi dùng `@Async`, `CompletableFuture`, Servlet async hoặc Reactor, thread có thể đổi; MDC không tự propagate đúng.
+1. **Place only non-sensitive metadata** into MDC.
+2. Use `try/finally` or `MDC.putCloseable` to always clear the context.
+3. Thread pools reuse threads; missing cleanup leaks a previous request's ID or username onto later requests.
+4. Never put `sessionId`, `Authorization`, raw `Origin`, or request bodies into MDC.
+5. With `@Async`, `CompletableFuture`, Servlet async, or Reactor, execution may switch threads; MDC will not propagate automatically.
 
-**Không sửa bằng cách đưa một singleton mutable `currentRequestId` vào application.** Nhiều requests đồng thời sẽ overwrite nhau; nguy cơ trộn dữ liệu và sai điều tra.
+**Never "fix" this by storing a mutable singleton `currentRequestId` in the app.** Concurrent requests will overwrite each other, corrupting data and breaking investigations.
 
-## 13. Servlet: ghi sự kiện 403 từ AccessDeniedHandler có phân loại
+## 13. Servlet: Recording Categorized 403 Events from AccessDeniedHandler
 
-Spring Security Servlet có thể chuyển `AccessDeniedException` (bao gồm một số lỗi CSRF) sang `AccessDeniedHandler`. Nếu muốn ghi một sự kiện chuyên biệt, **không log exception object hoặc message nguyên văn**.
+Spring Security Servlet forwards `AccessDeniedException` (including certain CSRF errors) to `AccessDeniedHandler`. To emit a dedicated diagnostic event, **never log the exception object or raw message**.
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -474,13 +474,13 @@ public final class SafeAccessDeniedHandler
         LOG.warn("event=security_request_denied reason={} " +
                  "status_expected=403", reason);
 
-        // Giữ HTTP denial behavior, không trả 200 để che lỗi.
+        // Preserve HTTP denial behavior; never return 200 to mask errors.
         delegate.handle(request, response, exception);
     }
 }
 ~~~
 
-Gắn vào **một chain Servlet có chủ đích**:
+Wire it intentionally into a **specific Servlet chain**:
 
 ~~~java
 http.exceptionHandling(handler -> handler
@@ -488,23 +488,23 @@ http.exceptionHandling(handler -> handler
 );
 ~~~
 
-**Đây là minh họa, không phải cấu hình cần copy vô điều kiện.** Với Bearer resource server, một custom `AccessDeniedHandlerImpl` có thể làm mất chi tiết challenge/error protocol mà OAuth2-specific handler lẽ ra phát. Nếu ứng dụng dùng OAuth2/Bearer, hãy **bọc/delegate cho đúng handler của cơ chế đó** (ví dụ Bearer-specific handler) để giữ tiêu chuẩn status/WWW-Authenticate khi cần.
+**This is illustrative, not a drop-in configuration.** For a Bearer resource server, a plain `AccessDeniedHandlerImpl` can strip OAuth2 challenge/error details that the Bearer handler would emit. When using OAuth2/Bearer, **wrap/delegate to that mechanism's proper handler** (e.g., the Bearer-specific handler) to preserve RFC-compliant status and `WWW-Authenticate` headers.
 
-### Không log exception message
+### Never Log Exception Messages Directly
 
-Không làm:
+Do not write:
 
 ~~~java
 LOG.warn("Access denied: " + exception.getMessage(), exception);
 ~~~
 
-Exception message và stack trace có thể chứa request URL, principal hoặc dữ liệu do user kiểm soát trong custom exceptions. Dùng **reason enum** và một request ID hợp lệ để lần tới bằng nguồn kỹ thuật khác khi cần.
+Exception messages and stack traces can embed request URLs, principals, or user-controlled values inside custom exceptions. Log an **allowlisted reason enum** and a valid request ID to correlate with safe technical records when needed.
 
-## 14. Servlet authentication failures: log kết quả, không principal/password
+## 14. Servlet Authentication Failures: Log Outcomes, Not Principals or Passwords
 
-Authentication events có thể phát sinh ở nhiều cơ chế: form login, HTTP Basic, Bearer/OAuth2, session, remember-me hoặc authentication entry point. Đừng mặc định 401 luôn là “user nhập sai mật khẩu”.
+Authentication events arise across many mechanisms: form login, HTTP Basic, Bearer/OAuth2, session, remember-me, or authentication entry points. Never assume every 401 means "user typed the wrong password."
 
-### Event code tối thiểu
+### Minimal Event Codes
 
 ~~~text
 event=authentication_required mechanism=bearer status=401
@@ -513,34 +513,34 @@ event=authentication_required mechanism=session reason=missing_session
 event=authorization_denied mechanism=authenticated reason=insufficient_authority
 ~~~
 
-**Không ghi** username/email trực tiếp, password đã gửi, raw `Authorization`, decoded JWT claims hoặc authentication object `toString()`.
+**Never log** raw usernames/emails, submitted passwords, raw `Authorization`, decoded JWT claims, or `Authentication.toString()`.
 
-### Tại sao exception object không phải field an toàn?
+### Why the Exception Object Is Not a Safe Field
 
-Một `AuthenticationException` có thể chứa nguyên nhân nested hoặc debug text, còn `Authentication`/`Credentials` object có thể lộ principal details khi tùy biến. Log **class/reason đã allowlist** (ví dụ `bad_credentials`, `invalid_token`, `session_missing`), không gọi `log.warn("{}", authentication)` hay dump toàn `SecurityContext`.
+An `AuthenticationException` can carry nested causes or debug details, while `Authentication`/`Credentials` objects may reveal principal details when customized. Log **allowlisted classes/reasons** (such as `bad_credentials`, `invalid_token`, `session_missing`); never call `log.warn("{}", authentication)` or dump the full `SecurityContext`.
 
-### Không thay đổi response để log đẹp hơn
+### Do Not Alter Responses Just to Make Logs Neater
 
-HTTP Basic cần challenge, Bearer resource server có yêu cầu RFC cho WWW-Authenticate, form-login có thể redirect. Diagnostic logging **không nên đổi cơ chế xác thực hoặc mã response** chỉ để tạo một event format chung.
+HTTP Basic requires a challenge, Bearer resource servers have RFC `WWW-Authenticate` requirements, and form login redirects. Diagnostic logging **must never change the authentication mechanism or status code** solely for uniform event formatting.
 
-## 15. Phân biệt 401, 403, CSRF và session bằng sự kiện không có token
+## 15. Distinguishing 401, 403, CSRF, and Session Errors Without Tokens
 
-| Sự cố | Tập dữ liệu nhỏ đủ chẩn đoán | Tránh |
+| Incident | Minimal dataset sufficient for diagnosis | Avoid |
 |---|---|---|
-| 401 chưa xác thực | Route group, entry point type, auth mechanism enum, status | Bearer token, password, username raw |
-| 403 thiếu role/scope | Decision `authorization_denied`, rule ID/role class | Full JWT claims/Authorities string không review |
+| Unauthenticated 401 | Route group, entry point type, auth mechanism enum, status | Bearer tokens, passwords, raw usernames |
+| Missing role/scope 403 | `authorization_denied` decision, rule ID/role class | Unreviewed full JWT claims / `Authorities` strings |
 | CSRF 403 | `csrf_state=missing/invalid`, method, route template | Header value, token cookie, session ID |
-| Session timeout | `session_state=not_found/expired` nếu xác định được, status | Session IDs, raw Set-Cookie |
-| Login redirect loop | Policy/chain, status, redirect target **class** | Full Location/query (OAuth code/state) |
-| Multiple SecurityFilterChains | Chain ID được chuẩn hóa, request group | Dump filter graph chứa raw request |
+| Session timeout | `session_state=not_found/expired` if determinable, status | Session IDs, raw `Set-Cookie` |
+| Login redirect loop | Policy/chain, status, redirect target **class** | Full `Location`/query (OAuth code/state) |
+| Multiple `SecurityFilterChain`s | Normalized chain ID, request group | Dumping filter graphs containing raw requests |
 
-### Thận trọng với log trạng thái CSRF
+### Caution When Logging CSRF State
 
-Không phải lúc nào cũng dễ xác định `missing` hay `invalid` ở mọi filter/stack. Nếu không có bằng chứng an toàn, ghi `csrf_rejected` thay vì đoán hoặc log token để phân tích. **Status 403 chưa đủ xác định CSRF**, vì authorization, CORS processor hoặc proxy cũng có thể trả 403.
+Determining `missing` vs `invalid` cleanly is not always trivial across every filter or stack. Without reliable evidence, log `csrf_rejected` rather than guessing or logging tokens to compare. **HTTP 403 alone is not proof of CSRF**, since authorization, the CORS processor, or a proxy can also return 403.
 
-## 16. CORS và preflight: log policy outcome, không log Origin và credentials thô
+## 16. CORS and Preflight: Log Policy Outcomes, Not Raw Origins or Credentials
 
-Preflight thường:
+A typical preflight request:
 
 ~~~http
 OPTIONS /api/orders
@@ -549,7 +549,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Một bản ghi gợi ý:
+Suggested event record:
 
 ~~~json
 {
@@ -563,7 +563,7 @@ Một bản ghi gợi ý:
 }
 ~~~
 
-Với Origin sai:
+When `Origin` fails policy:
 
 ~~~json
 {
@@ -574,22 +574,22 @@ Với Origin sai:
 }
 ~~~
 
-### Khi nào cần thêm chi tiết?
+### When More Detail Is Needed
 
-Trong staging với origins test có thể cho phép **nhãn** `origin_group=frontend_staging` hoặc `origin_group=unrecognized`; không in raw Origin, URL, Cookie hay Bearer để tìm mismatch. Với method/header names do client gửi, dùng allowlist và length limit.
+In staging with test origins, you may emit **labels** such as `origin_group=frontend_staging` or `origin_group=unrecognized`; never print raw `Origin`, URLs, `Cookie`, or `Bearer` just to spot a mismatch. For client-sent method/header names, enforce allowlists and length bounds.
 
-Phân biệt:
+Distinguish clearly:
 
-- OPTIONS 401/302 trước khi xử lý CORS.
-- OPTIONS 403 do CORS policy thật sự từ chối.
-- OPTIONS 403/405 do WAF/gateway, Spring không thấy.
-- OPTIONS chấp thuận nhưng actual POST bị 403 do CSRF hoặc authorization.
+- `OPTIONS` getting `401`/`302` before CORS processing.
+- `OPTIONS` getting `403` from an actual CORS policy denial.
+- `OPTIONS` getting `403`/`405` at the WAF/gateway without Spring ever seeing it.
+- `OPTIONS` accepted, followed by the actual `POST` getting `403` due to CSRF or authorization.
 
-Không gộp tất cả thành `cors_error` vì nó che mất tầng thực sự cần sửa.
+Do not lump all of these under `cors_error`, because that hides which layer actually needs fixing.
 
-## 17. HTTP firewall và RequestRejectedException: ít dữ liệu vẫn đủ
+## 17. HTTP Firewall and RequestRejectedException: Minimal Data Suffices
 
-Trong Spring Security Servlet, `StrictHttpFirewall` có thể từ chối URL không hợp lệ trước khi request đi sâu vào security chain, tùy container/filter order.
+In Spring Security Servlet, `StrictHttpFirewall` can reject invalid URLs before requests enter the security filter chain, depending on container and filter order.
 
 ~~~text
 event=http_request_rejected
@@ -600,7 +600,7 @@ status_class=4xx
 request_id=...
 ~~~
 
-**Không cần log URL rejected raw**. Một URL bất thường có thể chứa encoded secrets, username hoặc payload điều khiển log. Để điều tra một loại rejection, có thể dùng enum:
+**Never log the raw rejected URL.** Malformed URLs can carry encoded secrets, usernames, or log-forging payloads. To categorize rejections, use a fixed enum:
 
 ~~~text
 path_normalization
@@ -610,31 +610,31 @@ url_encoding
 other_request_rejection
 ~~~
 
-Đây là **nhãn nghiệp vụ tự định nghĩa**, không khẳng định Spring cung cấp sẵn chính xác các enum đó. Phân loại dựa trên bằng chứng/version cụ thể; nếu không phân loại an toàn được, dùng `other_request_rejection`.
+These are **custom domain labels**, not claims that Spring ships these exact enums out of the box. Classify only from verified version-specific evidence; when safe classification is uncertain, use `other_request_rejection`.
 
-### Lỗi xảy ra trước ứng dụng
+### Failures Before the Application
 
-HTTP parser của reverse proxy/container có thể từ chối request trước cả Spring Security. Khi đó app **không có log**; xem ingress/container metrics và sanitized rejection category. Không bật packet capture toàn traffic chứa credentials chỉ vì thiếu một application log.
+A reverse proxy or container HTTP parser can reject requests before Spring Security runs. In that case the app emits **no log**; consult ingress/container metrics and sanitized rejection categories. Never turn on full-traffic packet captures holding credentials just because an application log line is missing.
 
-## 18. Reactive/WebFlux: không phụ thuộc MDC thread-local cho toàn request
+## 18. Reactive/WebFlux: Do Not Rely on Thread-Local MDC Across a Request
 
-Reactive xử lý bất đồng bộ; request có thể đi qua nhiều event-loop threads hoặc scheduler. Nếu code:
+Reactive processing is asynchronous; one request can hop across multiple event-loop threads or schedulers. If code runs:
 
 ~~~java
 MDC.put("requestId", id);
 return chain.filter(exchange);
 ~~~
 
-rồi kỳ vọng mọi `flatMap`/`publishOn`/`subscribeOn` giữ cùng `MDC`, log có thể mất ID hoặc mang ID request khác khi threads được tái sử dụng.
+expecting every `flatMap`/`publishOn`/`subscribeOn` to keep the same `MDC`, logs can lose the ID or inherit another request's ID when threads are reused.
 
-Trong WebFlux:
+In WebFlux:
 
-- `ServerWebExchange` chứa attributes sống theo lifecycle exchange.
-- Reactor `Context` có thể mang metadata bất biến qua reactive chain.
-- Micrometer Tracing/Observation có cơ chế context propagation riêng, cần cấu hình/version phù hợp.
-- Nếu muốn tích hợp MDC, phải dùng **context propagation đã kiểm thử**, không tự giả định ThreadLocal là request-local trong Reactor.
+- `ServerWebExchange` holds attributes scoped to the exchange lifecycle.
+- Reactor `Context` carries immutable metadata downstream through the reactive chain.
+- Micrometer Tracing/Observation has its own context-propagation mechanisms requiring compatible config and versions.
+- If MDC integration is desired, use **verified context propagation**—never assume `ThreadLocal` is request-local in Reactor.
 
-### Một logger WebFilter không ghi header/body
+### A WebFilter Logger That Never Records Headers or Bodies
 
 ~~~java
 import java.util.Set;
@@ -707,19 +707,19 @@ public final class SafeReactiveRequestLogFilter
 }
 ~~~
 
-Ở đây:
+Notice here:
 
-- Mỗi exchange tự sinh ID, không lấy raw header client.
-- Không gọi `getQueryParams()`, `getHeaders()` để ghi values, không đọc request/response body.
-- Lấy route pattern do WebFlux handler mapping tạo; `UNMAPPED` khi request bị chặn sớm.
-- `signal.name()` là enum Reactor, giúp phân biệt complete/error/cancel mà không in exception.
-- `contextWrite(...)` cung cấp ID cho các phần reactive chain biết cách đọc Reactor Context; **nó không tự động nhét ID vào MDC**.
+- Each exchange generates its own ID rather than trusting a raw client header.
+- It never calls `getQueryParams()` or `getHeaders()` to log values, and never touches request/response bodies.
+- It reads the WebFlux handler-mapping `PathPattern`, defaulting to `UNMAPPED` when blocked early.
+- `signal.name()` is a Reactor enum distinguishing completion, error, or cancellation without printing exceptions.
+- `contextWrite(...)` provides the ID to reactive stages that read Reactor `Context`; **it does not automatically populate MDC**.
 
-**Giới hạn kỹ thuật:** `doFinally` diễn ra theo lifecycle của reactive publisher, không phải bảo đảm mọi bytes đã được network flush. Trên error path, status có thể chưa được set, hoặc response lỗi được tạo bởi outer handler; với response public cuối cùng hãy đối chiếu proxy/HTTP logs. Nếu `matched` là loại khác `PathPattern`, logger cố tình ghi `UNMAPPED` thay vì `toString()` dữ liệu không kiểm soát.
+**Technical limitations:** `doFinally` runs according to the reactive publisher lifecycle and does not guarantee all bytes flushed to the network. On error paths, the status code may still be unset or set by an outer handler; check proxy/HTTP logs for the final public status. If `matched` is not a `PathPattern`, the logger intentionally logs `UNMAPPED` instead of calling `toString()` on unchecked data.
 
-### WebFlux: logger an toàn không thay thế SecurityWebFilterChain
+### WebFlux: A Safe Logger Does Not Replace `SecurityWebFilterChain`
 
-Một `WebFilter` ghi event tối thiểu là **quan sát request**, không phải cấu hình authorization. Ứng dụng vẫn cần security chain đúng phạm vi:
+A minimal event-logging `WebFilter` provides **request observability**, not authorization configuration. The application still needs a properly scoped security chain:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -744,153 +744,153 @@ class ReactiveSecurityProtection {
 }
 ~~~
 
-Ví dụ sử dụng HTTP Basic cho minh họa authentication; với OAuth2 Bearer hoặc form/session cần cấu hình đúng cơ chế và CSRF threat model, không copy nguyên chain mà làm thay đổi chính sách ứng dụng. `SafeReactiveRequestLogFilter` ghi metadata riêng, không ghi credentials kể cả khi request bị 401/403.
+This example uses HTTP Basic purely to illustrate authentication; for OAuth2 Bearer or form/session apps, configure the appropriate mechanism and CSRF threat model rather than copying a chain blindly and altering policy. `SafeReactiveRequestLogFilter` logs metadata independently and never records credentials even on 401/403 responses.
 
-## 19. Reactor Context và request metadata an toàn
+## 19. Reactor Context and Safe Request Metadata
 
-Trong reactive service pipeline, code có thể đọc request ID từ Reactor context khi cần correlation:
+Inside a reactive service pipeline, code can read the request ID from Reactor `Context` when correlation is needed:
 
 ~~~java
 Mono<String> operation = Mono.deferContextual(ctx -> {
     String requestId = ctx.getOrDefault(
         "safeRequestId", "UNAVAILABLE"
     );
-    // Chỉ dùng requestId để correlation; không dùng làm quyền truy cập.
+    // Use requestId strictly for correlation, never for access control.
     return Mono.just("event=operation_started request_id=" + requestId);
 });
 ~~~
 
-Đoạn code này chỉ minh họa cách đọc Context, không khuyến nghị mỗi service tự viết log-string thay cho centralized structured logger.
+This snippet illustrates reading `Context`; it does not recommend building ad-hoc log strings manually instead of using a centralized structured logger.
 
-### Không dùng ThreadLocal thay cho Reactor Context
+### Never Substitute ThreadLocal for Reactor Context
 
-Một WebFlux request có thể tiếp tục ở thread khác sau DB call hoặc HTTP client request. Nếu muốn `traceId`/requestId đi xuyên các luồng, ưu tiên cơ chế Observation/Tracing và Reactor context propagation được hỗ trợ bởi stack/version dự án.
+A WebFlux request may resume on another thread after a DB query or HTTP client call. To carry `traceId`/request ID across threads, rely on stack-supported Observation/Tracing and Reactor context propagation.
 
-### Traces và baggage cũng cần allowlist
+### Traces and Baggage Need Allowlists Too
 
-W3C `traceparent` phục vụ tương quan trace, nhưng incoming trace context có thể đến từ client. Không dùng trace ID làm token hoặc assume caller đáng tin. `baggage` có thể chứa nhiều key-value tự khai; **không truyền nguyên baggage vào logs/metrics**. Chỉ lan truyền keys được chính sách cho phép, có giới hạn kích thước, retention và tránh chèn PII.
+W3C `traceparent` handles trace correlation, yet incoming trace headers can originate from clients. Never treat a trace ID as a token or assume the caller is trusted. `baggage` can carry arbitrary caller-defined key-value pairs; **never forward raw baggage into logs or metrics**. Propagate only policy-approved keys with strict size limits, retention, and no PII.
 
-## 20. Lấy correlation từ trusted edge khi có nhiều services
+## 20. Obtaining Correlation from a Trusted Edge Across Multiple Services
 
-Nếu gateway sinh request ID trước Spring, application có thể muốn giữ ID để ghép toàn hệ thống. Cách làm cần có trust boundary:
+If the gateway assigns request IDs upstream of Spring, the app may preserve that ID for system-wide correlation. Doing so requires an explicit trust boundary:
 
 ~~~text
-Internet client (headers không đáng tin)
+Internet client (untrusted headers)
    -> CDN/ingress:
-      xóa inbound X-Request-ID không hợp lệ
-      sinh hoặc validate ID chuẩn
-      thêm X-Request-ID internal
-   -> Spring (chỉ reachable từ ingress)
-      đọc ID do proxy đáng tin cấp
-      log field request_id
+      strip invalid inbound X-Request-ID
+      generate or strictly validate canonical ID
+      attach internal X-Request-ID
+   -> Spring (reachable ONLY from ingress)
+      read ID issued by trusted proxy
+      log request_id field
 ~~~
 
-Lỗi thường gặp:
+Common mistake:
 
 ~~~text
 X-Request-ID: <newline-or-long-user-controlled-string>
 ~~~
 
-được chèn nguyên vào log formatter. Điều đó có thể tạo log forging hoặc chứa secret. **Sự có mặt của header không đủ chứng minh nguồn đáng tin**.
+passed straight into a log formatter. That opens log forging or lets secrets enter logs. **Presence of a header does not prove it came from a trusted source.**
 
-### W3C traceparent không mang thông tin định danh người dùng
+### W3C `traceparent` Carries No User Identity
 
-Trace IDs được tạo ngẫu nhiên theo định dạng của tracing protocol. Đừng “mã hóa” user ID, token hoặc thông tin session vào trace ID. Tracing service có thể tạo root trace mới khi incoming context sai hoặc không đáng tin; chính sách sampling và upstream links phải được định nghĩa.
+Trace IDs are randomly generated per the tracing protocol specification. Never "encode" user IDs, tokens, or session information inside a trace ID. Tracing backends may start a fresh root trace if an incoming context is malformed or untrusted; define sampling and upstream-link policies explicitly.
 
-## 21. Spring Security logging categories: bật chính xác nơi cần tìm
+## 21. Spring Security Logging Categories: Enable Only What You Need
 
-Trong staging, có thể cân nhắc bật **một logger cụ thể** để chẩn đoán filter order:
+In staging, you can selectively enable **a targeted logger** to diagnose filter chain ordering:
 
 ~~~properties
-# Chỉ bật ngắn hạn ở staging/canary có dữ liệu tổng hợp.
+# Enable briefly ONLY in staging/canary with synthetic data.
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 ~~~
 
-Reactive có thành phần tương ứng:
+Reactive has the corresponding component:
 
 ~~~properties
 logging.level.org.springframework.security.web.server.WebFilterChainProxy=TRACE
 ~~~
 
-**Ràng buộc quan trọng:**
+**Key constraints:**
 
-- Các logger, thông điệp và nội dung được ghi thay đổi theo Spring Security/Boot version.
-- TRACE/DEBUG có thể tiết lộ URI, matcher hoặc principal details qua framework hoặc custom filters.
-- Không bật `org.springframework.security=TRACE` trên production traffic thật mà không có risk review.
-- Không log toàn `SecurityContext`, Authentication/Exception objects để thay thế chain-selection diagnostics.
-- Sau incident, **tắt lại** log level tạm, kiểm tra collector đã nhận những fields nào và retention.
+- Logger names, messages, and logged details vary across Spring Security/Boot versions.
+- TRACE/DEBUG can expose URIs, matchers, or principal details through framework or custom filters.
+- Never enable `org.springframework.security=TRACE` on live production traffic without a formal risk review.
+- Never log full `SecurityContext`, `Authentication`, or `Exception` objects in place of proper chain-selection diagnostics.
+- After resolving an incident, **revert** temporary log levels and verify what fields collectors received and their retention.
 
-### Logging để giải 401/403 nhưng không có token
+### Logging to Solve 401/403 Without Tokens
 
-Thu thập event classification **ở đúng điểm ra quyết định**:
+Capture event classification **right at the decision point**:
 
-| Điểm | Có thể ghi | Tránh ghi |
+| Point | Safe to record | Avoid recording |
 |---|---|---|
-| Authentication entry point | Mechanism, status, request ID | Token value, raw username |
-| AccessDeniedHandler | Reason class `csrf/authorization` | Exception message, CSRF token |
-| CORS processor | Origin/method/header allowlist decision | Raw origin/header values không review |
+| Authentication entry point | Mechanism, status, request ID | Token values, raw usernames |
+| `AccessDeniedHandler` | Reason class `csrf/authorization` | Exception message, CSRF token |
+| CORS processor | Origin/method/header allowlist decision | Unreviewed raw origin/header values |
 | HTTP firewall handler | Rejection category, status | Raw rejected URL |
-| Gateway/WAF | Rule code, correlation, upstream reachability | Full request dump, sensitive headers |
+| Gateway/WAF | Rule code, correlation, upstream reachability | Full request dumps, sensitive headers |
 | WebFlux security filters | Sanitized decision/event | `ServerWebExchange.toString()`, body |
 
-Không nhất thiết mọi component có sẵn điểm extension public để gắn logger. Nếu không có, dùng an toàn các metrics/test cases và chọn lọc logger của framework, không dựa vào reflection hoặc hack filter order.
+Not every internal component exposes a clean public extension hook for logging. Where none exists, rely on safe metrics, controlled tests, and selective framework loggers—never reflection or brittle filter-order hacks.
 
-## 22. Tomcat access log: đừng giữ query hay full request line mặc định
+## 22. Tomcat Access Logs: Do Not Keep Queries or Full Request Lines by Default
 
-Một số access-log patterns có thể đưa URL/query hoặc client IP vào log files. Với Spring Boot Servlet dùng embedded Tomcat, một mẫu **tối thiểu cho troubleshooting aggregate**:
+Certain access-log patterns write URLs, query parameters, or client IPs to disk. On Spring Boot Servlet with embedded Tomcat, a **minimal pattern for aggregate troubleshooting**:
 
 ~~~properties
 server.tomcat.accesslog.enabled=true
 server.tomcat.accesslog.pattern=%t %m %s %D
 ~~~
 
-Ở đây `%t` là timestamp, `%m` method, `%s` status và `%D` elapsed time theo mẫu Tomcat tương ứng. Cần xác minh placeholder/đơn vị theo container version thực tế.
+Here `%t` is the timestamp, `%m` is method, `%s` is status, and `%D` is elapsed time in Tomcat's pattern syntax. Verify placeholders and units against your exact container version.
 
-**Không đặt**:
+**Do not configure**:
 
 ~~~properties
-# PHẢN VÍ DỤ: %r/%q và header values có thể chứa secrets.
+# ANTI-PATTERN: %r/%q and header captures can record secrets.
 server.tomcat.accesslog.pattern=%h %l %u %t "%r" %s %b %{Authorization}i %{Cookie}i
 ~~~
 
-`%h` có thể là IP/hostname client, `%u` identity và `%r` thường chứa request line, bao gồm URL/query. Trong hệ thống dùng Netty/WebFlux, cấu hình Tomcat này **không điều khiển Reactor Netty access logging**.
+`%h` may log client IP/hostname, `%u` identity, and `%r` normally logs the request line including URL and query string. In Netty/WebFlux deployments, Tomcat access-log properties **do not govern Reactor Netty access logging**.
 
-### Giới hạn của access log tối thiểu
+### Limits of Minimal Access Logs
 
-Nó không cho route template hoặc CSRF reason. Đó là chủ ý: route classification nằm trong structured application event; access log chủ yếu kiểm tra traffic, method, status và thời gian. Khi cần ghép hai nguồn, dùng request/trace ID theo giải pháp được tin cậy.
+They omit route templates and CSRF reasons by design: route classification belongs in structured application events, while access logs track traffic, methods, statuses, and latency. Join the two sources via a trusted request/trace ID.
 
-## 23. Reverse proxy/WAF/CDN: bảo vệ log trước khi request đến Spring
+## 23. Reverse Proxy / WAF / CDN: Protect Logs Before Requests Reach Spring
 
-Một request có thể bị chặn trước Spring Security:
+A request can be blocked before Spring Security ever runs:
 
 ~~~text
-Browser -> CDN/WAF [403] -> không tới Spring Boot
-Browser -> Nginx [400] -> không tới FilterChainProxy
-Browser -> Gateway [302] -> không tới Controller
+Browser -> CDN/WAF [403] -> never reaches Spring Boot
+Browser -> Nginx [400] -> never reaches FilterChainProxy
+Browser -> Gateway [302] -> never reaches Controller
 ~~~
 
-Vì vậy một incident 403 không có Spring logs **không chứng minh client không gửi request**. Cần sanitized logs tại edge.
+Therefore, a 403 incident with zero Spring logs **does not prove the client never sent the request**. You need sanitized logs at the edge.
 
-### Mỗi tầng nên có cùng policy dữ liệu tối thiểu
+### Every Layer Should Enforce the Same Minimal Data Policy
 
-| Tầng | Dữ liệu hữu ích | Tránh |
+| Layer | Useful data | Avoid |
 |---|---|---|
-| CDN | Event, edge rule/policy ID, status, request ID, cache disposition | Cookies, auth headers, raw URL query |
-| WAF | Rule category, allow/block/challenge, request group | Captured malicious payload raw nếu không có sandbox an toàn |
+| CDN | Event, edge rule/policy ID, status, request ID, cache disposition | Cookies, auth headers, raw URL queries |
+| WAF | Rule category, allow/block/challenge, request group | Raw captured attack payloads outside a secure sandbox |
 | Ingress/Gateway | Upstream selected?, status, duration, route group | Full request/response bodies |
-| Servlet container/Netty | Parser rejection, status, method, timing | Raw request line có token |
-| Spring Security | Chain/decision reason enum, status, request ID | Authentication/CSRF objects |
-| App handler | Validation error code/class, route template | Form data, personal values |
+| Servlet container/Netty | Parser rejection, status, method, timing | Raw request lines containing tokens |
+| Spring Security | Chain/decision reason enum, status, request ID | `Authentication`/CSRF objects |
+| App handler | Validation error code/class, route template | Form fields, personal values |
 
-Nếu WAF cần lưu payload phục vụ forensic investigation, đó là **workflow riêng** có phê duyệt, access controls, encryption và thời gian lưu ngắn, không phải mặc định của ứng dụng hay toàn production traffic.
+If the WAF must store payloads for forensic analysis, treat that as a **separate approved workflow** with tight access controls, encryption, and short retention—never the default for normal traffic.
 
-### Proxy access log phải được rà riêng
+### Proxy Access Logs Must Be Audited Separately
 
-Nginx, Envoy, Apache, CDN và API Gateway có cấu hình log khác nhau. Đừng mặc định Spring không log headers thì proxy cũng không. Một dòng access log ở edge với `$request` có thể chứa query; một “debug capture” trên WAF có thể lưu toàn body. Cần audit **toàn đường thu thập**, không chỉ application code.
+Nginx, Envoy, Apache, CDNs, and API gateways each format logs differently. Never assume proxy logs are clean just because Spring avoids logging headers. An edge access log using `$request` can record queries; a WAF "debug capture" can archive entire bodies. Audit **the entire collection pipeline**, not just application code.
 
-## 24. CSP reports: report URL không nhất thiết vô hại
+## 24. CSP Reports: Report URLs Are Not Automatically Harmless
 
-Browser có thể gửi CSP violation reports để giúp điều tra:
+Browsers can send CSP violation reports to assist investigation:
 
 ~~~text
 event=csp_violation
@@ -900,22 +900,22 @@ resource_class=inline_script
 policy_version=csp-v12
 ~~~
 
-Report thô có thể chứa `document-uri`, `blocked-uri`, `source-file`, đôi khi `sample` tùy reporting policy và browser behavior. Những URL/code samples có thể tiết lộ đường dẫn riêng tư, query secrets hoặc nội dung mã được chèn.
+Raw reports may include `document-uri`, `blocked-uri`, `source-file`, and sometimes `sample` depending on reporting configuration and browser behavior. Those URLs and code samples can expose private routes, query secrets, or injected data.
 
-### Cách xử lý an toàn
+### Safe Handling Practices
 
-1. Chỉ chấp nhận các fields đã review, theo version/schema của browser.
-2. Trích `effectiveDirective`/`disposition`, phân loại resource; không lưu full `document-uri`/`blocked-uri` theo mặc định.
-3. Không bật `'report-sample'` trên diện rộng nếu nó làm lộ inline code/dữ liệu người dùng.
-4. Giới hạn kích thước, tốc độ và retention, vì collector nhận input không đáng tin.
-5. Đặt CSP report endpoint trong monitoring policy riêng, không tắt CSRF toàn API để nhận reports.
-6. Không tự đưa report đến bên thứ ba nếu nó chứa thông tin nhạy cảm chưa được xử lý.
+1. Accept only reviewed fields matching the browser schema/version.
+2. Extract `effectiveDirective`/`disposition` and classify the resource; do not store full `document-uri`/`blocked-uri` by default.
+3. Do not enable `'report-sample'` broadly if it risks exposing inline code or user data.
+4. Enforce payload size, rate limits, and short retention, as the collector receives untrusted input.
+5. Place the CSP report endpoint under its own monitoring policy; never disable CSRF across the whole API to ingest reports.
+6. Never forward raw reports to third-party vendors with unredacted sensitive URLs.
 
-**CSP report không phải bằng chứng script đã chạy.** Nó mô tả policy violation theo browser; với Report-Only, hành động có thể vẫn được thực hiện.
+**A CSP report is not proof an attack script executed.** It describes a browser policy check; in `Report-Only` mode, the action may still have been permitted.
 
-## 25. HSTS và security headers: ghi trạng thái chính sách, không ghi secrets
+## 25. HSTS and Security Headers: Record Policy State, Not Secrets
 
-Để chẩn đoán HSTS thiếu sau reverse proxy, không cần log cookie/session:
+To diagnose missing HSTS behind a reverse proxy, you do not need cookies or sessions:
 
 ~~~text
 event=header_policy_check
@@ -927,33 +927,33 @@ header_writer_enabled=true
 result=missing_on_public_response
 ~~~
 
-Những fields này là **kết quả phép đo ở môi trường được kiểm soát**, không phải mặc định Spring tự phát sẵn event như vậy. Cần đối chiếu:
+These fields come from **controlled environment measurements**, not built-in Spring events emitted automatically. Correlate:
 
 - Browser HTTPS → proxy TLS termination → HTTP upstream.
-- `Forwarded`/`X-Forwarded-Proto` do proxy **đáng tin** đặt.
-- Spring Servlet `request.isSecure()` hoặc Reactive URI scheme.
-- Selected security chain/header writer và HTTPS public response.
+- `Forwarded`/`X-Forwarded-Proto` inserted by a **trusted** proxy.
+- Servlet `request.isSecure()` or Reactive URI scheme.
+- Selected security chain/header writer and the public HTTPS response.
 
-**Không log raw `Forwarded` hay toàn `X-Forwarded-*` chỉ để sửa HSTS.** Các header này có thể do client giả mạo; đối chiếu proxy config và chỉ ghi trạng thái đã chuẩn hóa. Nếu browser HTTPS nhưng app secure flag false, hướng sửa có thể là forwarded processing hoặc HSTS edge owner — không phải tắt cookie `Secure`.
+**Never log raw `Forwarded` or all `X-Forwarded-*` headers just to debug HSTS.** Those headers can be spoofed by clients; check proxy config and log only normalized state. If the browser sees HTTPS while the app thinks `isSecure()` is false, fix trusted forwarding or designate edge-owned HSTS—never disable cookie `Secure`.
 
-## 26. Đường nhạy cảm: login, reset-password, OAuth và download
+## 26. Sensitive Routes: Login, Password Reset, OAuth, and Downloads
 
-Những routes này dễ chứa secrets trong URL, form hoặc response:
+These routes frequently carry secrets in URLs, forms, or responses:
 
-| Route group | Điều nên log | Dữ liệu đặc biệt cần tránh |
+| Route group | Safe to log | Data especially needing exclusion |
 |---|---|---|
-| `/login` | `authn_failure`/reason class, status | Username, password, Basic credential |
-| `/oauth2/authorization/{provider}` | Provider ID allowlist, event code | Raw authorization URL/query/state |
-| `/login/oauth2/code/{provider}` | Route template, callback result | OAuth authorization code, state |
+| `/login` | `authn_failure`/reason class, status | Username, password, Basic credentials |
+| `/oauth2/authorization/{provider}` | Allowlisted provider ID, event code | Raw authorization URL/query/state |
+| `/login/oauth2/code/{provider}` | Route template, callback outcome | OAuth authorization code, state |
 | `/reset-password` | Event code, outcome, rate limit | Reset token, email, secret URL |
-| `/download/{id}` | Route template, status/latency | Filename, file ID nếu nhạy cảm, file body |
+| `/download/{id}` | Route template, status/latency | Filename, sensitive file ID, file body |
 | `/api/payments/{id}` | Route template, status, outcome | Card/payment/financial details |
 | `/api/profile` | HTTP method, status/validation code | Name, address, phone, date of birth |
 | `/admin/**` | Policy class/denial type | Admin usernames, session IDs |
 
-### Không tự động log exception arguments
+### Never Automatically Log Validation Exception Arguments
 
-Một validation exception có thể chứa rejected field value. Ví dụ ghi `BindingResult.toString()`, `ConstraintViolation.toString()` hoặc toàn DTO có thể lộ PII. Ưu tiên:
+Validation exceptions often embed rejected field values. Logging `BindingResult.toString()`, `ConstraintViolation.toString()`, or an entire DTO can leak PII. Prefer:
 
 ~~~text
 event=request_validation_failed
@@ -963,106 +963,106 @@ field_class=contact_info
 status=400
 ~~~
 
-với enums được định nghĩa trước, thay vì in raw invalid value hay dynamic field path do client tạo.
+using pre-defined enums rather than printing raw invalid inputs or client-driven field paths.
 
-## 27. Request/response body logging: những tiện ích dễ bị dùng sai
+## 27. Request/Response Body Logging: Utilities Easily Misused
 
-Trong Spring MVC, developer có thể dùng `CommonsRequestLoggingFilter` hoặc `ContentCachingRequestWrapper` để debug request body. Trong WebFlux có thể dùng `WebFilter` kết hợp `ServerHttpRequestDecorator`/`ServerHttpResponseDecorator` hoặc framework codecs logging.
+In Spring MVC, developers sometimes reach for `CommonsRequestLoggingFilter` or `ContentCachingRequestWrapper` to inspect bodies. In WebFlux, they use a `WebFilter` with `ServerHttpRequestDecorator`/`ServerHttpResponseDecorator` or framework codec logging.
 
-**Không bật các tiện ích này để ghi toàn body trong production.** Một endpoint đăng nhập, upload, thanh toán, OTP, form profile hoặc OAuth exchange có thể chứa secrets. Việc cache/buffer body để log còn có thể:
+**Never enable these to dump full bodies in production.** Login, upload, payment, OTP, profile, or OAuth endpoints all carry secrets. Buffering bodies for logging also:
 
-- Tăng memory usage và latency với payload lớn.
-- Thay đổi đặc tính streaming/backpressure ở Reactive nếu triển khai sai.
-- Làm rò file upload hoặc response body được mã hóa.
-- Ghi lại payload không được phép lưu theo chính sách dữ liệu.
-- Khi lỗi xảy ra, khiến exception logger hoặc APM capture body ngoài dự kiến.
+- Raises memory pressure and latency on large payloads.
+- Breaks streaming/backpressure properties in Reactive apps if misimplemented.
+- Risks leaking uploaded files or encrypted response payloads.
+- Captures regulated payloads prohibited by data-governance rules.
+- Causes exception loggers or APMs to capture buffered bodies unexpectedly on failure.
 
-### Một cấu hình *không nên* đưa vào production
+### Configuration That *Must Not* Reach Production
 
 ~~~java
-// PHẢN VÍ DỤ: không bật broad payload logging.
+// ANTI-PATTERN: never enable broad payload logging.
 requestLoggingFilter.setIncludePayload(true);
 requestLoggingFilter.setIncludeHeaders(true);
 requestLoggingFilter.setIncludeQueryString(true);
 ~~~
 
-Nếu bắt buộc điều tra payload trong lab, dùng **dữ liệu tổng hợp**, phạm vi endpoint được duyệt, thời hạn ngắn và tắt sau điều tra. Ở production, ưu tiên business error code và trạng thái validation mà không chứa field values.
+If payload inspection is essential in a lab, use **synthetic data**, an approved endpoint allowlist, a short TTL, and turn it off immediately afterward. In production, rely on business error codes and field-value-free validation states.
 
-### Log được độ dài body có an toàn không?
+### Is Logging Body Length Safe?
 
-Ngay cả `Content-Length` cũng có thể trở thành tín hiệu nhạy cảm trong một số ứng dụng (ví dụ kích thước hồ sơ y tế/tệp riêng tư). Nếu dùng, làm tròn vào size buckets và chỉ cho mục đích quan sát đã duyệt. Không ghi hash tùy ý của body: hash có thể giúp liên kết/đoán dữ liệu entropy thấp.
+Even `Content-Length` can act as a side-channel in certain domains (e.g., private file or medical-record sizes). If needed, round into coarse size buckets strictly for approved observability. Never log raw hashes of arbitrary bodies: low-entropy inputs can be guessed and correlated via hashes.
 
-## 28. Redaction: ưu tiên không thu thập, không chỉ “che sau”
+## 28. Redaction: Prefer Not Collecting over "Masking Later"
 
-Có ba cấp kiểm soát:
+Three defense tiers apply:
 
-1. **Không thu thập**: code logging chỉ nhận các field allowlist không nhạy cảm.
-2. **Validate, phân loại trước khi ghi**: nếu thật sự cần một giá trị từ request, chuyển thành enum/bucket đã kiểm soát; giới hạn độ dài và encoding.
-3. **Redaction tại sink/collector**: lớp dự phòng để ngăn lỗi bất ngờ, không phải nguồn bảo vệ duy nhất.
+1. **Do not collect:** logging code reads only non-sensitive allowlisted fields.
+2. **Validate and classify before emitting:** if a request attribute is genuinely needed, map it to a controlled enum/bucket and enforce length/charset bounds.
+3. **Sink/collector redaction:** backup safeguard against accidental bugs, never the sole defense.
 
-### Vì sao regex đơn lẻ không đủ?
+### Why a Single Regex Is Never Enough
 
-Secrets xuất hiện dưới nhiều biến thể:
+Secrets take many forms:
 
 ~~~text
 authorization / Authorization / AUTHORIZATION
 X-API-Key / api_key / token / access_token / refreshToken
 Cookie / Set-Cookie / session / csrf / _csrf
 ?code=...&state=...
-JSON nested object, base64, URL-encoded, multipart
+Nested JSON objects, base64, URL-encoded, multipart
 ~~~
 
-Một regex tìm `Bearer ` có thể bỏ sót Basic credentials, signed URLs, custom headers, nested JSON hoặc secrets trong exception. Ngược lại, regex redaction quá rộng có thể phá cấu trúc logs và làm mất diagnostic value.
+A regex matching `Bearer ` misses Basic credentials, signed URLs, custom headers, nested JSON, and exception text. Conversely, an overly aggressive regex can shred structured logs and destroy diagnostic value.
 
-**Cách đúng:** serializer/schema whitelist mặc định; test với các secrets giả ở nhiều vị trí; collector redaction làm defense-in-depth; audit exporters/tracing/log shipping.
+**Right pattern:** allowlist serializer/schema by default; test with synthetic secrets in multiple positions; apply collector redaction as defense-in-depth; audit exporters, tracing, and log shipping.
 
-### Đừng hash token rồi ghi như thể hoàn toàn an toàn
+### Do Not Hash Tokens and Pretend They Are Completely Safe
 
-Hash không khóa của token/CSRF/session có thể cho phép liên kết hoạt động của người dùng hoặc nhận diện token có entropy thấp. Ngay cả HMAC với khóa bí mật vẫn tạo pseudonymous identifier có yêu cầu retention, key management và quyền truy cập; không mặc định ghi token fingerprint.
+Unsalted hashes of tokens/CSRF values/sessions allow cross-event user linkage and brute-forcing of low-entropy values. Even keyed HMAC produces pseudonymous identifiers requiring retention, key-management, and access policies; never log token fingerprints by default.
 
-Nếu một incident forensic thực sự cần token correlation, phải có **phê duyệt thiết kế riêng**, không làm chuẩn logging của hệ thống.
+If a forensic incident truly requires token correlation, require **explicit design review**, never baseline system-wide logging.
 
-## 29. Chống log forging và high-cardinality injection
+## 29. Defending Against Log Forging and High-Cardinality Injection
 
-Không nên đưa input tùy ý vào:
+Never concatenate arbitrary input into logs:
 
 ~~~java
 LOG.warn("invalid route=" + request.getRequestURI());
 LOG.warn("trace=" + request.getHeader("X-Request-ID"));
 ~~~
 
-Vì URL/header do client kiểm soát, chúng có thể chứa ký tự điều khiển, newline hoặc chuỗi cực dài; đặc biệt nguy hiểm khi log collector phân tích log text và tự tạo các fields.
+Because URLs and headers are client-controlled, they can inject control characters, newlines, or huge strings—especially dangerous when collectors parse plain text logs into structured fields.
 
-### Cách phòng vệ
+### Defenses
 
-- Không log raw user-controlled strings khi không cần.
-- Dùng route template/enum do server định nghĩa.
-- Nếu buộc phải ghi một giá trị đã review, giới hạn length, charset, validate và dùng structured serialization để escape ký tự điều khiển.
-- Không dùng raw Origin, path, token, user ID hoặc request ID làm **metric label**.
-- Không dùng exception messages làm tên event.
-- Bảo đảm log input không thể thay đổi field `event`, `severity` hay `service` do server xác định.
+- Never log raw user-controlled strings needlessly.
+- Use server-defined route templates and enums.
+- If a reviewed value must be logged, enforce length, charset, validation, and structured serialization that escapes control characters.
+- Never put raw `Origin`, paths, tokens, user IDs, or request IDs into **metric labels**.
+- Never derive event names from exception messages.
+- Ensure request input can never alter server-defined `event`, `severity`, or `service` fields.
 
-### Vì sao metrics còn nhạy cảm với cardinality?
+### Why Metrics Are Also Vulnerable to Cardinality Explosions
 
-Một metric:
+A metric such as:
 
 ~~~text
 http_requests_total{path="/users/123456",user="alice"}
 ~~~
 
-có thể tạo cardinality rất cao và lộ định danh. Ưu tiên:
+explodes label cardinality and leaks identifiers. Prefer:
 
 ~~~text
 http_requests_total{route="/users/{id}",outcome="4xx"}
 ~~~
 
-với một danh sách route template hữu hạn. Quy tắc tương tự cho trace span names và dashboards.
+drawn from a bounded list of route templates. Apply the same discipline to trace span names and dashboards.
 
-## 30. Structured logging: JSON không mặc định bảo đảm riêng tư
+## 30. Structured Logging: JSON Does Not Automatically Guarantee Privacy
 
-JSON logs có lợi vì các fields rõ ràng, nhưng điều đó không có nghĩa chúng đã được sanitize.
+JSON logs offer explicit field boundaries, not automatic sanitization.
 
-**Không nên:**
+**Do not emit:**
 
 ~~~json
 {
@@ -1074,7 +1074,7 @@ JSON logs có lợi vì các fields rõ ràng, nhưng điều đó không có ng
 }
 ~~~
 
-**Nên:**
+**Prefer:**
 
 ~~~json
 {
@@ -1087,96 +1087,96 @@ JSON logs có lợi vì các fields rõ ràng, nhưng điều đó không có ng
 }
 ~~~
 
-### Dữ liệu ngữ cảnh từ framework
+### Framework-Added Context Fields
 
-Một APM/OTel integration có thể tự thêm `http.url`, `url.full`, `http.target` hoặc exception attributes tùy phiên bản/instrumentation. Cần kiểm tra **dữ liệu được xuất thật** thay vì kết luận vì application log JSON không có query thì trace cũng không có.
+An APM or OTel agent may automatically attach `http.url`, `url.full`, `http.target`, or exception attributes depending on version/instrumentation. Inspect **the actual exported payloads** rather than assuming traces are clean just because application JSON logs omit queries.
 
-**Rà soát tất cả đường xuất dữ liệu:** stdout/files, sidecar logs, metrics, traces, alert webhooks, crash reports, support tickets và dashboard share links.
+**Audit all export paths:** stdout/files, sidecar logs, metrics, traces, alert webhooks, crash reports, support tickets, and shared dashboard links.
 
-## 31. Sampling: giảm tải nhưng không biến nó thành cách bảo mật
+## 31. Sampling: Reduces Volume Without Fixing Exposure
 
-Với traffic cao, có thể sample logs/traces:
+Under high traffic, logs/traces may be sampled:
 
-| Loại sự kiện | Gợi ý thu thập | Lưu ý |
+| Event category | Collection recommendation | Notes |
 |---|---|---|
-| Successful normal GET | Metrics tổng hợp + sample traces | Không thu body |
-| 401/403 spike | Events tối thiểu theo route group | Không đưa IP/token thành label |
-| CSRF rejects | Count theo route/method/reason | Không log CSRF token |
-| CORS preflight failures | Count theo policy version và outcome | Không raw Origin hoặc headers |
-| Firewall rejects | Count theo rejection category | Không raw malicious URI |
-| HSTS/CSP deployment regression | Synthetic checks + sanitized events | Không capture HTML chứa dữ liệu cá nhân |
-| Rare serious security event | Audit event có quyền truy cập giới hạn | Không tự động lưu đầy đủ payload |
+| Normal successful `GET` | Aggregate metrics + sampled traces | Never capture body |
+| 401/403 spikes | Minimal events by route group | No IP/token labels |
+| CSRF rejections | Counts by route/method/reason | Never log CSRF token |
+| CORS preflight failures | Counts by policy version and outcome | No raw `Origin` or headers |
+| Firewall rejections | Counts by rejection category | No raw malicious URI |
+| HSTS/CSP deployment regressions | Synthetic checks + sanitized events | Never capture HTML containing PII |
+| Rare critical security events | Restricted-access audit event | Never dump full payload automatically |
 
-**Sampling không khử nhạy cảm.** Một record có secret vẫn có thể bị leak dù chỉ giữ 1% request. Trước khi sampling, mọi event phải qua allowlist/minimization.
+**Sampling never sanitizes.** A single leaked secret in a 1%-sampled stream is still a breach. Every event must pass allowlisting/minimization before sampling.
 
-### Giới hạn kích thước record
+### Record Size Limits
 
-Đặt max event size, max field length và giới hạn nested data trước exporter. Không để một user-controlled header khiến log record hàng MB, tạo pressure lên logging queue/collector. Đối với error storms, sử dụng rate limiting và aggregation.
+Enforce max event size, max field length, and nesting depth before exporting. Never allow a user-controlled header to inflate a log record to megabytes and choke logging queues/collectors. Apply rate limiting and aggregation during error storms.
 
-## 32. Retention, access control và dữ liệu nhạy cảm trong log storage
+## 32. Retention, Access Control, and Sensitive Data in Log Storage
 
-Một hệ thống log an toàn cần:
+A sound log platform needs:
 
-- **Retention rõ ràng:** diagnostic log lưu vừa đủ điều tra; không kéo dài vô thời hạn.
-- **Role-based access:** chỉ người cần vận hành mới truy cập; quyền export/download riêng.
-- **Encryption in transit/at rest:** bảo vệ luồng và nơi lưu log.
-- **Audit truy cập logs:** ai đọc/export dữ liệu nào; tránh lặp chính nội dung nhạy cảm trong audit.
-- **Sửa/xóa theo chính sách:** khi lộ secret, có quy trình truy xuất và xử lý các bản sao/exports.
-- **Data residency và tuân thủ:** tùy hợp đồng, quốc gia, ngành và loại dữ liệu; không suy có một TTL chung cho mọi hệ thống.
-- **Dashboard guardrails:** không cho truy vấn tùy ý mở rộng phạm vi hoặc link public hóa records.
+- **Explicit retention:** keep diagnostic logs only long enough for investigation, never indefinitely.
+- **Role-based access:** restrict read access to operators who need it; gate export/download separately.
+- **Encryption in transit and at rest:** protect pipelines and storage.
+- **Log-access auditing:** track who queried/exported records, without duplicating sensitive content inside the audit log itself.
+- **Policy-driven deletion/remediation:** maintain workflows to purge leaked secrets across replicas and exports.
+- **Data residency and compliance:** follow contract, jurisdictional, sector, and data-class rules; never assume one universal TTL.
+- **Dashboard guardrails:** forbid arbitrary unbounded queries or publicly shared snapshot links.
 
-**Có masking nhưng cho tất cả nhân viên tải toàn bộ logs cũng chưa đủ.** Metadata như request route, request ID, thời điểm và policy decision vẫn có thể tiết lộ hoạt động của hệ thống; phải quản trị quyền truy cập và mục đích sử dụng.
+**Masking alone is insufficient if every employee can download full logs.** Even metadata like routes, request IDs, timestamps, and policy decisions reveals system activity; govern access and purpose explicitly.
 
-## 33. Bật debug tạm khi có incident: thủ tục có hạn định
+## 33. Temporary Debugging During Incidents: Time-Boxed Procedure
 
-Trước khi tăng mức log:
+Before raising log verbosity:
 
-1. Xác nhận có thể tái hiện bằng synthetic traffic trong staging hay không.
-2. Liệt kê chính xác logger, instance, route group, sự kiện và thời gian cần.
-3. Review rằng framework/custom logger không in secrets khi bật level đó.
-4. Dùng canary hoặc instance hạn chế và **không đưa traffic thật nhạy cảm vào test** nếu không cần thiết.
-5. Đặt TTL/rollback tự động theo quy trình vận hành; không để TRACE tồn tại sau incident.
-6. Kiểm tra actual exported log fields trong collector, không chỉ source config.
-7. Phân biệt lỗi framework, gateway và browser bằng request ID, không bật DEBUG toàn hệ thống.
-8. Sau khi hoàn tất, hạ level, đánh giá dữ liệu đã sinh ra và cập nhật runbook.
+1. Verify whether the bug reproduces with synthetic traffic in staging.
+2. Specify the exact logger, instance, route group, event scope, and duration required.
+3. Review that framework/custom loggers do not print secrets at that level.
+4. Target a canary or constrained instance and avoid capturing live sensitive traffic unless strictly required.
+5. Set an automatic TTL/rollback under change control; never leave TRACE running after the incident.
+6. Verify actual ingested fields in the collector, not just config files.
+7. Separate framework, gateway, and browser causes via request IDs instead of enabling global DEBUG.
+8. Afterward, lower the level, review what was collected, and update runbooks.
 
-Ví dụ lựa chọn tạm trong staging:
+Temporary targeted setting in staging:
 
 ~~~properties
-# Dùng cho mục đích minh họa, không phải default production.
+# Illustrative only; NOT a production default.
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 ~~~
 
-**Nếu bản thân TRACE logger có khả năng chứa secrets, phải từ chối cấu hình đó cho production.** Tạo một diagnostic event allowlist an toàn hơn hoặc tái hiện trong môi trường tổng hợp.
+**If a TRACE logger itself might emit secrets, reject using it in production.** Emit a safer allowlisted diagnostic event or reproduce synthetically instead.
 
-### Khi log level thay đổi động
+### Dynamic Log-Level Endpoints
 
-Spring Boot Actuator có thể hỗ trợ quản lý loggers theo cấu hình/version. Nếu expose endpoint thay log level, cần authentication/authorization quản trị và network restrictions. **Không expose endpoint thay log level công khai**; một người không được phép có thể bật debug để tạo rò rỉ dữ liệu hoặc làm giảm hiệu năng.
+Spring Boot Actuator can manage logger levels dynamically depending on config/version. If exposed, require administrative authentication/authorization and network isolation. **Never expose log-level mutation endpoints publicly**; unauthorized users could enable TRACE to trigger data leaks or degrade performance.
 
-## 34. Khi log nhạy cảm đã bị ghi: không chỉ xóa dòng trong code
+## 34. After Sensitive Data Has Been Logged: Deleting Code Lines Is Not Enough
 
-Giả sử phát hiện application/proxy đã ghi Bearer token hoặc session cookie. Các bước ứng phó được tổ chức theo quy trình incident:
+Suppose an app or proxy accidentally logged Bearer tokens or session cookies. Follow an incident-response sequence:
 
-1. **Ngăn ghi thêm:** tắt logger/filter/access-log field có lỗi, bảo đảm rollback an toàn.
-2. **Xác định phạm vi:** thời gian, services, indexes, exports, alert payload, backups và bên có quyền truy cập.
-3. **Đánh giá độ nhạy/khả năng sử dụng lại:** access/refresh token, session ID, OTP, credentials, PII.
-4. **Thu hồi/rotate credentials bị ảnh hưởng** khi cần và khả thi, tránh làm lộ chính token trong ticket.
-5. **Giới hạn truy cập/quarantine records** theo chính sách, không tiếp tục chia sẻ bản log thô.
-6. **Xử lý xóa/retention/bản sao** theo nghĩa vụ pháp lý và vận hành, ghi nhận hành động có kiểm soát.
-7. **Thông báo/escalate** theo quy trình security/privacy incident áp dụng.
-8. **Thêm regression tests** bảo đảm logging pipeline không còn lưu nhóm dữ liệu đó.
+1. **Stop further recording:** disable the offending logger, filter, or access-log field cleanly.
+2. **Determine scope:** time window, services, indexes, exports, alert webhooks, backups, and accessors.
+3. **Assess sensitivity and replayability:** access/refresh tokens, session IDs, OTPs, credentials, PII.
+4. **Revoke/rotate exposed credentials** as warranted and feasible, without pasting exposed tokens into tickets.
+5. **Restrict access / quarantine records** per policy; stop sharing raw log exports.
+6. **Execute purge/retention handling across copies** under legal/operational rules and document actions.
+7. **Notify/escalate** through applicable security/privacy incident channels.
+8. **Add regression tests** ensuring the logging pipeline never captures that data class again.
 
-**Không hứa “xóa log là token đã an toàn”.** Token có thể đã được export, cache hoặc người khác truy cập; cần xem xét thu hồi và scope của incident.
+**Never promise "we deleted the logs so the tokens are safe."** Tokens may already have been exported, cached, or read; evaluate revocation and incident scope thoroughly.
 
-## 35. Không sao chép log thô vào ticket, chat hay hệ thống hỗ trợ
+## 35. Never Paste Raw Logs into Tickets, Chat, or Support Tools
 
-Một thói quen nguy hiểm:
+A risky habit:
 
 ~~~text
-“Bạn gửi giúp tôi cURL từ browser hoặc toàn bộ request/response HAR để debug.”
+"Please send me the browser cURL or full request/response HAR so I can debug."
 ~~~
 
-Raw HAR/cURL có thể chứa `Authorization`, Cookie, `Set-Cookie`, token URL, form payload và dữ liệu người dùng. Thay bằng bộ chứng cứ đã lọc:
+Raw HAR/cURL exports carry `Authorization`, `Cookie`, `Set-Cookie`, URL tokens, form payloads, and personal data. Replace them with sanitized evidence:
 
 ~~~text
 Incident: POST /api/profile returns 403
@@ -1191,13 +1191,13 @@ Actual behavior: 403; request reached Spring security filter
 No token, cookie, body or user identifier attached
 ~~~
 
-Nếu bắt buộc chuyển tệp HAR/log cho security team, phải qua kênh được phê duyệt, redaction có kiểm chứng và retention/access controls phù hợp. Không xem việc người dùng “đã đồng ý chia sẻ” là lý do bỏ nguyên tắc bảo vệ secrets.
+If transferring a HAR/log archive to a security team is unavoidable, use an approved channel with verified redaction and strict access/retention controls. Never treat "the user consented to share it" as permission to waive secret protection.
 
-## 36. Kiểm thử Servlet: gắn secret giả và chứng minh logger an toàn
+## 36. Servlet Testing: Plant Fake Secrets and Prove the Logger Stays Clean
 
-Một phép thử quan trọng không chỉ hỏi “log có request ID không?”, mà còn hỏi: **khi request mang nhiều secrets giả, log output có chứa bất kỳ secret nào không?**
+A thorough test asks not just "did the log include a request ID?" but also: **when the request carries multiple fake secrets, does the log output contain any of them?**
 
-Trong ứng dụng Spring Boot Servlet, có thể kiểm tra riêng logger `SafeHttpRequestLogFilter` bằng Logback `ListAppender`:
+In Spring Boot Servlet, test `SafeHttpRequestLogFilter` directly using Logback's `ListAppender`:
 
 ~~~java
 import ch.qos.logback.classic.Logger;
@@ -1258,19 +1258,19 @@ class SafeLoggingServletTest {
 }
 ~~~
 
-**Giả định:** test project dùng Logback làm logging implementation, `SafeHttpRequestLogFilter` được đăng ký, có Spring MVC và Spring Security. `post("/api/profile")` có thể trả 403/401/404 tùy fixture; test này **chỉ tập trung output của một logger**, không khẳng định cả hệ thống đã an toàn. Cần cô lập tests nếu chạy song song vì appender gắn vào logger dùng chung.
+**Assumptions:** the test uses Logback, `SafeHttpRequestLogFilter` is registered, and Spring MVC + Spring Security are present. `post("/api/profile")` may return 403/401/404 depending on fixtures; this test **verifies only that single logger's output**, not the whole system. Isolate tests when running in parallel because appenders attach to shared loggers.
 
-### Vì sao nên dùng một sentinel giả?
+### Why Use a Synthetic Sentinel?
 
-Vì không cần secret thật để kiểm chứng rò rỉ. Chuỗi có format dễ nhận diện giúp assert trên log output. **Tuyệt đối không lấy production token làm test data**.
+You never need real secrets to prove non-leakage. An easily recognizable marker string lets assertions scan log outputs cleanly. **Never use production tokens as test data.**
 
-### Mở rộng test ra toàn logging pipeline
+### Extending Coverage Across the Full Pipeline
 
-ListAppender trên một logger **không bắt được** access logs Tomcat/Nginx, Reactor Netty wiretap, APM agent, trace exporter hoặc CDN. Với E2E staging test, cần truy vấn những sinks/log exports **được phép** và khẳng định sentinel không xuất hiện ở bất kỳ luồng nào có thể nhận request data.
+A `ListAppender` on one class **cannot see** Tomcat/Nginx access logs, Reactor Netty wiretap, APM agents, trace exporters, or CDNs. In staging E2E tests, query permitted downstream sinks/exports and assert the sentinel appears in zero streams exposed to request data.
 
-## 37. Kiểm thử WebFlux: asynchronous logging cũng phải không lộ bí mật
+## 37. WebFlux Testing: Asynchronous Logging Must Also Leak Zero Secrets
 
-Với Reactive, thử request chứa token giả trong query/header/body rồi kiểm tra event của `SafeReactiveRequestLogFilter`:
+In Reactive apps, send a request carrying fake tokens in query/headers/body and inspect `SafeReactiveRequestLogFilter` output:
 
 ~~~java
 String secret = "TEST_SECRET_DO_NOT_LOG_7319";
@@ -1289,48 +1289,48 @@ webTestClient.post()
     .expectStatus().is4xxClientError();
 ~~~
 
-Ví dụ giả định route yêu cầu xác thực/CSRF nên response là 4xx. **Cần gắn WebTestClient với application context có WebFilters và security WebFilterChain thật**, không chỉ bind trực tiếp controller.
+This snippet assumes the route requires authentication/CSRF so the status is 4xx. **Bind `WebTestClient` to the real application context with active `WebFilter`s and `SecurityWebFilterChain`**, not just a standalone controller.
 
-### Cách assert log Reactive
+### Asserting Reactive Logs
 
-Dùng một test appender đã cô lập và đồng bộ bằng một completion signal/latch hoặc await mechanism phù hợp, thay vì `Thread.sleep(...)` rồi đoán log đã flush. Kiểm tra:
+Attach an isolated test appender and synchronize on a completion signal/latch or await helper rather than guessing with `Thread.sleep(...)`. Verify:
 
-- Có event `http_request_end` với request ID và method.
-- Không có sentinel trong formatted message và structured arguments.
-- Không có raw URI/query/header/body được thêm bởi another filter.
-- MDC không lẫn ID giữa hai concurrent requests.
-- Nếu response bị hủy/cancel, event dùng `signal=CANCEL` hoặc outcome được chuẩn hóa mà không ghi Throwable raw.
+- An `http_request_end` event exists with request ID and method.
+- The sentinel is absent from both formatted messages and structured arguments.
+- No other filter appended raw URI/query/headers/body.
+- MDC/context never mixes IDs between concurrent requests.
+- On cancellation, the event records `signal=CANCEL` or a normalized outcome without logging raw `Throwable`s.
 
-**Lưu ý:** kiểm thử WebTestClient chỉ bắt các sinks trong test context; exporter/tracing/edge production vẫn cần regression riêng.
+**Note:** `WebTestClient` tests only capture in-process sinks; exporters, tracing, and edge proxies still require separate pipeline regression.
 
-## 38. Negative tests: chống log injection và dữ liệu tràn
+## 38. Negative Tests: Preventing Log Injection and Overflow
 
-Các ca kiểm thử giả lập trong môi trường an toàn:
+Safe-environment synthetic test cases:
 
-| Ca | Input tổng hợp | Kết quả mong đợi |
+| Case | Synthetic input | Expected result |
 |---|---|---|
-| Bearer token ở header | `Authorization: Bearer TEST_SECRET...` | Không có secret trong logs |
-| Session cookie | `Cookie: SESSION=TEST_SECRET...` | Không có cookie value |
-| CSRF token | `X-CSRF-TOKEN: TEST_SECRET...` | Chỉ có state/reason enum |
-| Query token | `?reset_token=TEST_SECRET...` | Không có raw query |
-| Path chứa email giả | `/users/user@example.invalid` | Chỉ route template hoặc UNMAPPED |
-| JSON password | `{"password":"TEST_SECRET..."}` | Không lưu body |
-| Multipart upload giả | File content chứa sentinel | Không log payload hoặc filename nhạy cảm |
-| Exception message giả | Exception chứa sentinel | Không log exception text |
-| User-Agent với newline | Chuỗi control characters | Không log raw User-Agent, không tạo record giả |
-| X-Request-ID cực dài | Nhiều ký tự không chuẩn | Server sinh hoặc reject, không ghi nguyên |
-| Client-supplied trace baggage | `baggage: user=...` | Không đưa raw baggage vào log/metric |
-| CORS Origin có subdomain PII | `https://user123.example.test` | Log allowed/rejected/policy group |
-| CSP report blockedURI có query | URL giả chứa sentinel | Không lưu full blockedURI |
-| 401/403/404/500 | Nhiều response paths | Không bypass safe logging |
-| Concurrent requests | Nhiều request IDs | Không lẫn metadata/MDC |
-| High-rate error burst | Hàng trăm lỗi tổng hợp | Rate limit/sample, không memory explosion |
+| Bearer token in header | `Authorization: Bearer TEST_SECRET...` | Zero secret in logs |
+| Session cookie | `Cookie: SESSION=TEST_SECRET...` | Zero cookie value |
+| CSRF token | `X-CSRF-TOKEN: TEST_SECRET...` | Only state/reason enum |
+| Query token | `?reset_token=TEST_SECRET...` | No raw query |
+| Path with synthetic email | `/users/user@example.invalid` | Only route template or `UNMAPPED` |
+| JSON password | `{"password":"TEST_SECRET..."}` | Body never logged |
+| Synthetic multipart upload | File content containing sentinel | Payload and sensitive filename not logged |
+| Synthetic exception message | Exception embedding sentinel | Exception text not logged |
+| `User-Agent` with newline | Control-character string | Raw `User-Agent` not logged; no forged records |
+| Oversized `X-Request-ID` | Long malformed characters | Server regenerates or rejects; never echoes raw value |
+| Client-supplied trace baggage | `baggage: user=...` | Raw baggage excluded from logs/metrics |
+| CORS `Origin` with PII subdomain | `https://user123.example.test` | Only allowed/rejected/policy group logged |
+| CSP `blockedURI` with query | Synthetic URL carrying sentinel | Full `blockedURI` never stored |
+| 401/403/404/500 | Diverse response paths | Safe logging never bypassed |
+| Concurrent requests | Distinct request IDs | Metadata/MDC never mixed |
+| High-rate error burst | Hundreds of synthetic errors | Rate-limited/sampled; no memory spike |
 
-**Chỉ dùng giá trị giả**, không tạo traffic tới các hệ thống ngoài phạm vi được cấp phép. Khi test 404/400 do parser/firewall, event từ app filter có thể không tồn tại; cần kiểm tra proxy/container sinks.
+**Use synthetic values exclusively**, and never send traffic against unauthorized targets. When testing container/firewall 404/400 rejections, app-filter events may not exist; verify proxy/container sinks instead.
 
-## 39. Một bộ test về quyết định bảo mật, không cần bí mật
+## 39. Keeping Functional Security Tests Secret-Free
 
-Các phép thử chức năng của Spring Security vẫn phải xác minh đúng kết quả:
+Functional Spring Security tests must still assert exact protection behavior:
 
 ### Servlet/MockMvc
 
@@ -1341,12 +1341,12 @@ import static org.springframework.security.test.web.servlet.request
     .SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-// Có user nhưng thiếu CSRF -> theo cấu hình Servlet session.
+// Authenticated user without CSRF -> denied per Servlet session config.
 mockMvc.perform(post("/api/profile")
         .with(user("lab-user").roles("USER")))
     .andExpect(status().isForbidden());
 
-// User + CSRF hợp lệ -> endpoint lab trả 204 nếu được cấp quyền.
+// User + valid CSRF -> lab endpoint returns 204 if authorized.
 mockMvc.perform(post("/api/profile")
         .with(user("lab-user").roles("USER"))
         .with(csrf()))
@@ -1371,46 +1371,46 @@ webTestClient.mutateWith(mockUser("lab-user").roles("USER"))
     .exchange().expectStatus().isNoContent();
 ~~~
 
-Các snippets giả định endpoint demo tồn tại và trả 204 khi hợp lệ; trong dự án thực, phải cấu hình controller/body/auth tương ứng. **Không dùng username production**, và không log principal do test inject. Spring Security test helpers mô phỏng authentication/CSRF; chúng **không chứng minh browser thật đã lấy token và gửi session đúng**.
+These snippets assume the demo endpoint exists and returns `204` on valid requests; match your real controller, body, and auth setup. **Never use production usernames** or log injected test principals. Spring Security test helpers simulate auth/CSRF; they **do not prove a real browser fetched a token and transmitted session cookies properly**.
 
-### Test logs và test chức năng là hai chiều độc lập
+### Log Safety Tests and Functional Tests Are Orthogonal
 
-Một test `POST no CSRF -> 403` PASS không chứng minh không có secret trong log. Một test log không chứa secret PASS cũng không chứng minh CSRF được bật. **Cần cả test security behavior và test telemetry minimization**.
+A passing `POST no CSRF -> 403` test does not prove logs are secret-free. A passing secret-free log test does not prove CSRF is enabled. **You need both security-behavior tests and telemetry-minimization tests.**
 
-## 40. Phát hiện secret qua log export: kiểm tra pipeline chứ không chỉ source
+## 40. Catching Secrets in Log Exports: Test the Pipeline, Not Just Source Code
 
-Đối với staging với synthetic requests:
+In staging using synthetic requests:
 
 ~~~text
 Synthetic client
   -> HTTPS edge / WAF / gateway
-  -> Spring (Servlet hoặc WebFlux)
+  -> Spring (Servlet or WebFlux)
   -> stdout / file / sidecar / collector
   -> log index / metrics / tracing backend
   -> alert webhook / dashboard / export
 ~~~
 
-Kiểm tra một chuỗi sentinel giả ở từng destination có quyền truy cập:
+Verify a synthetic sentinel string across every accessible destination:
 
 1. Application logger.
-2. Access log của container/Netty.
+2. Container/Netty access logs.
 3. Edge/CDN/WAF/Gateway logs.
 4. APM/traces/spans, baggage/attributes.
 5. Error-reporting platform.
-6. Alert messages và ticket/workflow tự động.
-7. Raw export/data lake/archive/backup theo quy trình.
+6. Alert messages and automated tickets/workflows.
+7. Raw exports/data lakes/archives/backups per process.
 
-**Đừng copy raw log export qua chat** để nhờ đánh giá; thay bằng kết quả kiểm thử `sentinel_found=true/false`, vị trí và loại field đã làm sạch.
+**Never paste raw log exports into chat** for review; report `sentinel_found=true/false`, location, and the sanitized field type instead.
 
-### Một tiêu chí PASS rõ ràng
+### Clear PASS Criterion
 
-> Không xuất hiện bất kỳ sentinel bí mật nào trong những sinks đã liệt kê; các sự kiện vẫn có timestamp, event code, request ID, route template, status và outcome đủ để chẩn đoán; 401/403/CSRF/CORS và các bảo vệ khác vẫn hoạt động.
+> Zero secret sentinels appear in any listed sink; events retain timestamps, event codes, request IDs, route templates, statuses, and outcomes sufficient for diagnosis; 401/403/CSRF/CORS and other defenses remain active.
 
-Nếu một sink chưa kiểm tra được, ghi **NOT VERIFIED**, không đánh dấu toàn hệ thống đạt chuẩn.
+Any unchecked sink must be recorded as **NOT VERIFIED**, never rolled into an overall pass claim.
 
-## 41. Truy vết một lỗi 403 trong production mà không thu full payload
+## 41. Tracing a Production 403 Without Capturing Full Payloads
 
-Giả sử backend nhận POST và trả 403:
+Suppose the backend receives a `POST` and returns 403:
 
 ~~~text
 request_id=req-safe-001
@@ -1420,33 +1420,33 @@ route_template=/api/profile
 status=403
 ~~~
 
-Runbook có thể tiến hành:
+The runbook proceeds as follows:
 
-1. Xác định response thực đến từ CDN/WAF, Spring Security hay application.
-2. Đối chiếu request ID với gateway log `upstream_reached=true`.
-3. Tìm một event `csrf_rejected`, `authorization_denied` hoặc `cors_rejected` do đúng component ghi.
-4. Nếu CSRF: xác nhận token **present/missing/invalid** theo diagnostic state; không yêu cầu giá trị.
-5. Nếu authorization: xem policy ID và required authority **class**, không dump JWT claims.
-6. Nếu CORS: so origin policy outcome với preflight method/header classification.
-7. Nếu không có Spring event: điều tra edge/HTTP firewall/container.
-8. Tái hiện bằng test credentials/token **tổng hợp**, đo lại sau bản sửa.
+1. Determine whether the actual response came from CDN/WAF, Spring Security, or the application.
+2. Check `upstream_reached=true` in gateway logs by request ID.
+3. Locate a `csrf_rejected`, `authorization_denied`, or `cors_rejected` event emitted by the corresponding component.
+4. If CSRF: confirm `present/missing/invalid` diagnostic state without requesting the token value.
+5. If authorization: inspect policy ID and required authority **class** without dumping JWT claims.
+6. If CORS: compare origin policy outcome with preflight method/header classifications.
+7. If no Spring event exists: inspect edge/HTTP firewall/container.
+8. Reproduce using **synthetic** credentials/tokens and re-measure after the fix.
 
-**Không yêu cầu người dùng gửi screenshot Cookie/Authorization từ DevTools**. Nếu phiên đăng nhập có thể bị ảnh hưởng, hướng dẫn thu thập request ID/time/status; người vận hành dùng logs đã làm sạch.
+**Never ask users to send DevTools screenshots showing `Cookie` or `Authorization`.** If a user session is affected, ask for timestamp, status, and server-returned request ID; operators investigate using sanitized logs.
 
-## 42. Kịch bản A — Bật DEBUG để tìm CSRF 403 nhưng log cả token
+## 42. Scenario A — Enabling DEBUG for a CSRF 403 Ends Up Logging Tokens
 
-**Hiện tượng:** Sau deploy, `POST /api/profile` trả 403. Developer thêm:
+**Symptom:** After a deploy, `POST /api/profile` returns 403. A developer adds:
 
 ~~~java
-// PHẢN VÍ DỤ: có nguy cơ lộ session/CSRF.
+// ANTI-PATTERN: risks exposing session/CSRF secrets.
 log.debug("headers={}", request.getHeaderNames());
 log.debug("csrf={}", request.getHeader("X-CSRF-TOKEN"));
 log.debug("body={}", requestBody);
 ~~~
 
-Ghi header names riêng có thể vẫn tiết lộ ứng dụng đang dùng cơ chế gì, nhưng nguy cơ chính ở đây là **giá trị token và body** được ghi không cần thiết.
+Even logging header names reveals mechanisms in use, while the primary exposure here is gratuitously logging **token values and bodies**.
 
-### Chẩn đoán đủ thông tin
+### Sufficient Diagnosis
 
 ~~~text
 event=csrf_rejected
@@ -1457,17 +1457,17 @@ csrf_state=missing
 status=403
 ~~~
 
-Tái hiện bằng MockMvc có và không có `with(csrf())`, xác nhận filter/handler ra quyết định đúng. Tránh lấy token thực để “so có trùng không”; nếu cần phân biệt missing/invalid, dùng enum được cung cấp bởi logic xử lý lỗi trong môi trường test.
+Reproduce with `MockMvc` with and without `with(csrf())`, confirming the filter/handler makes the right call. Avoid grabbing a live token to "check if they match"; if distinguishing missing vs invalid is required, rely on a test-environment error-handler enum.
 
-**Fix:** bỏ mọi log raw header/body, giữ event reason; kiểm thử sentinel trên logger/collector, không tắt CSRF để làm response 200.
+**Fix:** remove all raw header/body logs, retain only the reason event, run sentinel checks against logger and collector, and never turn off CSRF just to get a 200.
 
-## 43. Kịch bản B — CORS preflight lỗi nhưng người vận hành log Origin và mọi headers
+## 43. Scenario B — CORS Preflight Fails While Operators Log Origin and Every Header
 
-**Hiện tượng:** Browser báo CORS khi frontend staging gọi API. Spring nhận OPTIONS, đôi khi proxy trả 401 hoặc 403.
+**Symptom:** Browser reports a CORS error when staging frontend calls the API. Spring receives `OPTIONS`; occasionally the proxy returns 401 or 403.
 
-**Sai lầm:** ghi toàn bộ request headers/response headers, bao gồm Cookie, Authorization và Origin tùy ý, rồi kết luận mọi 403 là lỗi role.
+**Mistake:** dumping all request and response headers including `Cookie`, `Authorization`, and arbitrary `Origin`, then assuming every 403 is a role failure.
 
-### Chẩn đoán an toàn
+### Safe Diagnosis
 
 ~~~text
 event=cors_preflight_evaluated
@@ -1481,7 +1481,7 @@ status=403
 source=spring_cors_processor
 ~~~
 
-Nếu status 401 do Basic entry point, ghi:
+If 401 came from a Basic entry point, log:
 
 ~~~text
 event=authentication_required
@@ -1491,13 +1491,13 @@ chain=api
 status=401
 ~~~
 
-**Fix đúng:** xác minh nơi chặn preflight trước CORS hay CORS processor từ chối hợp lệ. Giữ Origin allowlist, chỉ mở origin/method/header được review; không đưa Cookie/Authorization vào preflight logs hoặc nới wildcard.
+**Proper fix:** verify whether preflight was blocked ahead of CORS or properly rejected by the CORS processor. Keep an `Origin` allowlist, permitting only reviewed origins/methods/headers; never record `Cookie`/`Authorization` in preflight logs or fall back to wildcards.
 
-## 44. Kịch bản C — Browser CSP chặn script nhưng Spring không có request
+## 44. Scenario C — Browser CSP Blocks a Script While Spring Sees Zero Requests
 
-**Hiện tượng:** nút trên trang bị vô hiệu sau khi bật CSP, Spring controller không ghi nhận POST.
+**Symptom:** A page button stops working after enabling CSP, and the Spring controller sees no `POST`.
 
-Nếu browser CSP chặn inline bootstrap script, **không có POST để log**, và không có CSRF rejection của POST. Ghi:
+When browser CSP blocks an inline bootstrap script, **no `POST` occurs to log**, and no `POST` CSRF rejection happens. Record:
 
 ~~~text
 event=csp_violation
@@ -1508,17 +1508,17 @@ page_group=checkout
 policy_version=csp-v12
 ~~~
 
-Không ghi nguyên `document-uri` chứa query, `blocked-uri`, `script-sample` hoặc toàn inline script. Khi dùng nonce, kiểm tra **CSP header và HTML của cùng document response** trong lab; không lưu nonce production vào logs.
+Never record full `document-uri` queries, `blocked-uri`, `script-sample`, or whole inline scripts. When using nonces, verify the **CSP header and HTML of the same document response** in the lab; never log production nonces.
 
-**Fix đúng:** sửa nonce/template/policy hoặc script loading, test browser allowed/blocked scripts. Không bật `'unsafe-inline'` chỉ để thấy chức năng chạy lại.
+**Proper fix:** fix nonce/template/policy or script loading and test both allowed and blocked scripts in a browser. Never add `'unsafe-inline'` just to make the button work again.
 
-## 45. Kịch bản D — HSTS thiếu sau reverse proxy và log Forwarded thô
+## 45. Scenario D — Missing HSTS Behind a Reverse Proxy Leads to Logging Raw Forwarded Headers
 
-**Hiện tượng:** Browser dùng HTTPS public, nhưng Spring `request.isSecure()==false`, HSTS không xuất hiện.
+**Symptom:** Browsers connect over public HTTPS, yet Spring sees `request.isSecure()==false` and omits HSTS.
 
-**Sai:** đưa toàn bộ `Forwarded`/`X-Forwarded-*` từ client vào logs và dùng chúng như sự thật, hoặc tự tin header `X-Forwarded-Proto: https` từ bất kỳ nguồn nào.
+**Mistake:** dumping raw client-supplied `Forwarded`/`X-Forwarded-*` headers into logs as ground truth, or blindly trusting `X-Forwarded-Proto: https` from any sender.
 
-### Những gì cần đo
+### What to Measure
 
 ~~~text
 event=hsts_policy_mismatch
@@ -1530,23 +1530,23 @@ response_hsts_present=false
 policy_owner=spring
 ~~~
 
-Các giá trị phải đến từ **nguồn đo và trust boundary được xác minh**, không tin raw client headers. So HTTPS public response, proxy config, Boot forwarded strategy và matching chain.
+Values must come from **verified measurements and trust boundaries**, never untrusted client headers. Compare public HTTPS responses, proxy settings, Boot's forwarded strategy, and the matched chain.
 
-**Fix đúng:** trusted forwarding hoặc edge-owned HSTS nhất quán; giữ cookie Secure, CSP và CSRF.
+**Proper fix:** configure trusted forwarding or consistent edge-owned HSTS while preserving cookie `Secure`, CSP, and CSRF.
 
-## 46. Kịch bản E — HTTP firewall từ chối request trước application filter
+## 46. Scenario E — HTTP Firewall Rejects Requests Before Application Filters
 
-**Hiện tượng:** client nhận 400, application logger không thấy event, đội vận hành muốn bật raw request capture.
+**Symptom:** Clients get 400, the application logger records zero events, and operators want to enable raw request capture.
 
-**Điều tra:**
+**Investigation:**
 
-1. Xác định response 400 do CDN, WAF, container HTTP parser hay Spring `RequestRejectedException`.
-2. Tìm sanitized rejection category tại tầng đã từ chối, không yêu cầu raw URL.
-3. Nếu request chưa tới Spring, application MDC/filter **không thể** tạo request ID; dùng edge ID.
-4. Tái hiện bằng một URL tổng hợp trong lab; dùng test logger category và status.
-5. Không giảm `StrictHttpFirewall` hoặc allow malformed path như cách làm hết lỗi log.
+1. Determine whether the 400 came from CDN, WAF, container HTTP parser, or Spring `RequestRejectedException`.
+2. Inspect the sanitized rejection category at the layer that rejected it without requesting raw URLs.
+3. If the request never reached Spring, application `MDC`/filters **cannot** assign a request ID; correlate via the edge ID.
+4. Reproduce using a synthetic URL in a lab and check test logger categories and status codes.
+5. Never weaken `StrictHttpFirewall` or permit malformed paths just to stop log gaps.
 
-Ví dụ record:
+Example record:
 
 ~~~text
 event=http_request_rejected
@@ -1556,216 +1556,216 @@ status=400
 edge_request_id=...
 ~~~
 
-**Không phải mọi 400 là firewall:** controller validation và malformed JSON cũng có thể trả 400. Phải xác định nơi sinh response.
+**Not every 400 is the firewall:** controller validation and malformed JSON also return 400. Always identify the component generating the response.
 
-## 47. Kịch bản F — Access log proxy chứa reset token dù Spring logging sạch
+## 47. Scenario F — Proxy Access Logs Capture Reset Tokens Despite Clean Spring Logs
 
-**Hiện tượng:** app đã dùng route template và không ghi body, nhưng một external collector vẫn tìm thấy URL reset password có token.
+**Symptom:** The app uses route templates and avoids logging bodies, yet an external log collector still surfaces a password-reset URL containing a token.
 
-**Nguyên nhân có thể:**
+**Possible causes:**
 
-- Nginx/Apache access log dùng raw request line.
-- CDN log full URL/query.
-- Tracing auto-instrumentation ghi `url.full` hoặc `http.target`.
-- Alert gửi raw exception message kèm URL.
-- HAR export của customer support mang query.
+- Nginx/Apache access logs record raw request lines.
+- CDN logs full URLs/queries.
+- Tracing auto-instrumentation attaches `url.full` or `http.target`.
+- Alerts embed raw exception messages with URLs.
+- Customer-support HAR exports carry query strings.
 
-**Fix:** rà ở **tầng tạo record** và exporter; thay raw URL bằng route group, strip query/route params, điều chỉnh trace semantic fields theo instrumentation version, rồi chạy E2E synthetic sentinel test. Nếu token thật đã vào logs, thực hiện quy trình incident và revocation theo mức độ.
+**Fix:** audit **at every emitter** and exporter; replace raw URLs with route groups, strip queries/route params, adjust trace semantic attributes per instrumentation version, and run an E2E synthetic sentinel test. If real tokens hit logs, run incident response and token revocation per severity.
 
-Không tuyên bố logging an toàn chỉ vì test unit của Spring filter đã PASS.
+Never claim logging is safe solely because a Spring filter unit test passed.
 
-## 48. Kịch bản G — Concurrent WebFlux requests trộn MDC
+## 48. Scenario G — Concurrent WebFlux Requests Mix Up MDC
 
-**Hiện tượng:** hai requests khác nhau có cùng request ID trong một vài downstream logs, dù gateway IDs đúng. Một custom WebFilter dùng mutable singleton hoặc raw MDC mà không propagation/cleanup.
+**Symptom:** Two unrelated requests share the same request ID in downstream logs even though gateway IDs are distinct. A custom `WebFilter` used a mutable singleton or raw MDC without propagation/cleanup.
 
-**Nguyên nhân:** Reactor có thể đổi threads giữa publishers; `ThreadLocal` không tự tương ứng với exchange lifetime. Nếu MDC bị bỏ lại trên event loop thread, một request khác có thể kế thừa metadata.
+**Cause:** Reactor hops threads across publishers; `ThreadLocal` does not align with exchange lifetimes. Any MDC value left on an event-loop thread leaks into the next request running there.
 
-### Cách sửa
+### How to Fix
 
-- Sinh ID theo exchange, lưu vào `ServerWebExchange` attribute hoặc Reactor Context.
-- Dùng Micrometer/OTel context propagation được cấu hình đúng, không tự gắn token vào ThreadLocal.
-- Dọn MDC theo lifecycle và scheduler/thread boundaries nếu có custom integration.
-- Test nhiều concurrent requests, cancellation, error và timeout.
-- Không dùng session ID làm correlation ID để “giữ ổn định”.
+- Generate IDs per exchange and store them in a `ServerWebExchange` attribute or Reactor `Context`.
+- Use properly configured Micrometer/OTel context propagation; never attach tokens to `ThreadLocal`.
+- Clean up MDC across lifecycle and scheduler/thread boundaries in any custom integration.
+- Test concurrent requests, cancellation, errors, and timeouts.
+- Never reuse session IDs as correlation IDs for "stability."
 
-Một log bị trộn request ID không chỉ gây khó debug; nó có thể khiến audit/forensic kết luận sai về hoạt động người dùng.
+Mixed request IDs do not just confuse debugging; they can invalidate forensic/audit conclusions about user actions.
 
-## 49. Bảng chẩn đoán theo nơi thiếu hoặc rò dữ liệu
+## 49. Diagnostic Table by Missing or Leaked Data Location
 
-| Triệu chứng | Nguồn khả dĩ | Phép thử ngắn |
+| Symptom | Likely source | Quick check |
 |---|---|---|
-| App 403, chỉ thấy generic log | Thiếu event classifier | Ghi CSRF/authz/CORS reason enum |
-| Log chứa Bearer dù code logger sạch | Framework TRACE, proxy, APM | Synthetic secret qua toàn pipeline |
-| Token lộ ở URL trong access log | Raw request line/query | Thay access-log pattern và source field |
-| Cookies xuất hiện trong traces | Instrumentation HTTP headers capture | Rà span attributes và exporter |
-| CSP report chứa token ở query | Raw document/blocked URI | Collector allowlist + remove URL query |
-| Không có Spring event, browser nhận 403 | Edge/WAF đã chặn | So edge request ID/upstream reached |
-| HTTP 400 không có Spring log | Container parser/firewall trước app | Sanitized parser/edge logs |
-| 401 nhưng log nói bad password | Phân loại authentication sai | Entry point/mechanism enum |
-| Request ID user chèn newline | Tin raw X-Request-ID | ID server-side, validate ingress |
-| WebFlux logs lẫn request IDs | MDC ThreadLocal sai | Reactor Context/concurrency test |
-| Tăng TRACE gây spike logs | Debug quá rộng, no sampling | Logger cụ thể/TTL/incident review |
-| App log không có Origin nhưng CDN log có | Edge policy riêng | Audit CDN fields/retention |
-| Tracing baggage có email | Baggage keys không allowlist | Loại/giới hạn metadata |
-| Metrics có hàng triệu labels | Raw path/user IDs | Route templates và enums |
-| Access log không có route template | Container trước Spring MVC mapping | Dùng application structured event riêng |
-| 500 logs đầy stacktrace có body | Raw exception logging | Sanitized error code + controlled diagnostics |
-| Lộ secret qua alert webhook | Alert dùng raw log message | Sanitized event schema và webhook payload |
-| Log đã bị chia sẻ ngoài nhóm | Access/export controls thiếu | Incident process và rotation nếu cần |
+| App 403 with only a generic log | Missing event classifier | Log CSRF/authz/CORS reason enums |
+| Logs show `Bearer` despite clean app logger | Framework TRACE, proxy, APM | Run synthetic secret across full pipeline |
+| Tokens exposed in URL access logs | Raw request line/query | Update access-log pattern and source fields |
+| Cookies appear in distributed traces | HTTP-header tracing capture | Audit span attributes and exporters |
+| CSP reports contain query tokens | Raw document/blocked URIs | Allowlist collector fields and strip queries |
+| No Spring event, browser sees 403 | Edge/WAF blocked upstream | Check edge request ID and `upstream_reached` |
+| HTTP 400 with no Spring logs | Pre-app container parser/firewall | Inspect sanitized parser/edge logs |
+| 401 logged as bad password | Wrong authentication categorization | Emit entry point/mechanism enums |
+| User-injected newline in request ID | Trusting raw `X-Request-ID` | Generate server-side or validate at ingress |
+| WebFlux logs swap request IDs | Broken `ThreadLocal` MDC | Test Reactor `Context` under concurrency |
+| Enabling TRACE causes log storm | Overly broad debug, zero sampling | Target specific logger with strict TTL |
+| App omits `Origin` but CDN logs it | Separate edge policy | Audit CDN fields and retention |
+| Tracing baggage contains email | Unallowlisted baggage keys | Drop/restrict metadata keys |
+| Metrics explode to millions of series | Raw paths/user IDs as labels | Use route templates and fixed enums |
+| Access log lacks route templates | Container sits before MVC mapping | Rely on separate app structured events |
+| 500 logs dump stack traces with bodies | Raw exception logging | Use sanitized error codes and bounded diagnostics |
+| Secrets leak via alert webhooks | Alerts forward raw log lines | Use sanitized event schemas and webhook payloads |
+| Logs shared outside authorized group | Weak access/export controls | Invoke incident response and rotate secrets if needed |
 
-### Khi nào cần thông tin nhận dạng người dùng?
+### When Is User Identity Actually Required?
 
-Một số kiểm toán có thể đòi subject linkage. Điều này **không hợp thức hóa logging trực tiếp session token**. Cần thiết kế data classification riêng: stable pseudonymous identifier nếu thực sự cần, khóa/rotation, retention và access controls; cân nhắc data privacy obligations. Với chẩn đoán một lỗi CSRF/CORS, thường không cần thông tin ấy.
+Certain audits require subject linkage. Even then, that **never justifies directly logging session tokens**. Design a dedicated data classification: a stable pseudonymous identifier if genuinely required, key management/rotation, retention limits, and strict access controls while honoring privacy duties. For diagnosing CSRF or CORS errors, identity linkage is normally unnecessary.
 
-## 50. Runbook chẩn đoán tám bước mà không ghi secrets
+## 50. Eight-Step Secret-Free Diagnostic Runbook
 
 ~~~mermaid
 flowchart TD
-    A[HTTP/browser security incident] --> B[Xác định request ID và public outcome]
-    B --> C{Spring có nhận request?}
-    C -- Không --> D[CDN/WAF/proxy/parser sanitized event]
-    C -- Có --> E[Route template, selected chain, decision enum]
-    E --> F{Lỗi loại nào?}
+    A[HTTP/browser security incident] --> B[Identify request ID and public outcome]
+    B --> C{Did Spring receive request?}
+    C -- No --> D[CDN/WAF/proxy/parser sanitized event]
+    C -- Yes --> E[Route template, selected chain, decision enum]
+    E --> F{Failure type?}
     F --> G[401 auth; 403 authz/CSRF/CORS; 400 firewall]
     F --> H[CSP/HSTS/header/session/browser]
-    G --> I[Reproduce với credentials/token tổng hợp]
+    G --> I[Reproduce with synthetic credentials/tokens]
     H --> I
     D --> I
-    I --> J[Test security behavior và log leakage]
-    J --> K[Fix nhỏ nhất và verify all telemetry sinks]
+    I --> J[Test security behavior and log leakage]
+    J --> K[Smallest fix and verify all telemetry sinks]
 ~~~
 
-### Bước 1 — Xác định triệu chứng, không xin request dump
+### Step 1 — Capture Symptoms Without Requesting Dumps
 
-Thu thập UTC timestamp, HTTP method, public hostname/path **theo route group**, status, user-visible error và request ID **do server/edge tạo**. Không yêu cầu người dùng gửi credentials, raw HAR hoặc screenshot Cookie từ DevTools.
+Gather UTC timestamp, HTTP method, public hostname/path **by route group**, status code, user-visible error, and **server/edge-generated** request ID. Never ask users for credentials, raw HAR files, or DevTools cookie screenshots.
 
-### Bước 2 — Xác định nơi tạo response
+### Step 2 — Identify Which Layer Generated the Response
 
-Browser CSP có thể chặn trước network; gateway/WAF có thể chặn trước Spring; Spring Security có thể chặn trước controller. So public response, edge upstream status và Spring event. Đừng bật DEBUG tất cả services chỉ vì thiếu app log.
+Browser CSP can block pre-network; gateways/WAFs can block pre-Spring; Spring Security can block pre-controller. Compare public response, edge upstream status, and Spring events. Never enable DEBUG everywhere just because an app log is missing.
 
-### Bước 3 — Xác định lớp bảo vệ theo event
+### Step 3 — Pinpoint the Defense Layer from the Event
 
-Ưu tiên:
+Look specifically for:
 
 - 401: authentication mechanism/entry point.
-- 403: CSRF, authorization, CORS processor hoặc edge rule.
-- 400: input validation, parser hoặc firewall.
+- 403: CSRF, authorization, CORS processor, or edge rule.
+- 400: input validation, parser, or firewall.
 - Browser CSP: directive, disposition, policy version.
 - HSTS/CSP header mismatch: HTTPS public response, proxy/chain/policy owner.
 
-Chỉ lưu **reason class** có tập giá trị cố định; không lưu token, user ID/raw URL để phân loại.
+Record only fixed **reason classes**; never store tokens, user IDs, or raw URLs for grouping.
 
-### Bước 4 — Liên kết các hops an toàn
+### Step 4 — Correlate Hops Safely
 
-Dùng request/trace IDs đã kiểm soát. Nếu ID từ client không được trust, tạo mới tại edge hoặc app; với hệ thống phân tán, có mapping giữa IDs và trace context. Không lưu `Cookie` hay token hash làm “correlation key”.
+Use controlled request/trace IDs. If client IDs are untrusted, generate fresh IDs at the edge or app; in distributed systems, document ID-to-trace mapping. Never use `Cookie` or token hashes as "correlation keys."
 
-### Bước 5 — Tái hiện bằng dữ liệu tổng hợp
+### Step 5 — Reproduce with Synthetic Data
 
-Tạo synthetic token/cookie/body có sentinel trong staging, test OPTIONS/POST/login/CSRF/CORS và browser CSP. Không dùng production secrets hay raw customer requests để tái hiện.
+Construct synthetic sentinel tokens/cookies/bodies in staging and test OPTIONS, POST, login, CSRF, CORS, and browser CSP. Never reproduce with production secrets or raw customer requests.
 
-### Bước 6 — Thu logs tối thiểu ở đúng nơi
+### Step 6 — Collect Minimal Logs at the Right Place
 
-Ghi event code, route template, status, policy/chain version, timestamps và latency. Nếu cần tăng log level, giới hạn logger, instance, thời gian, dữ liệu và review output. Không bật toàn HTTP body/wiretap.
+Log event code, route template, status, policy/chain version, timestamps, and latency. If verbosity must rise briefly, bound logger, instance, TTL, and fields, and review output. Never turn on full HTTP body/wiretap dumps.
 
-### Bước 7 — Test cả chức năng lẫn logging
+### Step 7 — Verify Both Security Behavior and Telemetry Cleanliness
 
-Security behavior phải đúng: anonymous request bị từ chối khi cần; CSRF token hợp lệ được chấp thuận; Origin không hợp lệ vẫn bị CORS từ chối. Đồng thời **không sentinel secret nào xuất hiện** trong logs/metrics/traces/alerts/export thuộc phạm vi kiểm tra.
+Confirm security rules hold: anonymous requests get denied appropriately, valid CSRF tokens pass, disallowed origins stay rejected by CORS. Simultaneously confirm **zero sentinel secrets appear** in any in-scope log, metric, trace, alert, or export.
 
-### Bước 8 — Bàn giao và thu hồi debug
+### Step 8 — Hand Off and Tear Down Debug Settings
 
-Hạ log level, đóng quyền tạm thời, lưu sanitized incident summary, retention và evidence scope. Nếu có bất kỳ credentials thật nào đã vào logs, kích hoạt security/privacy incident procedure; không tuyên bố xong chỉ vì code đã đổi.
+Restore normal log levels, revoke temporary permissions, and document a sanitized incident summary, retention, and verified scope. If any real credential entered logs, initiate the security/privacy incident procedure—never mark the issue resolved merely because code changed.
 
-## 51. Anti-pattern: những thói quen logging làm rủi ro lớn hơn sự cố
+## 51. Anti-Patterns: Logging Habits Riskier Than the Outage
 
-| Cách làm sai | Rủi ro | Hướng đúng |
+| Mistake | Risk | Right approach |
 |---|---|---|
-| `log.info("request={}", request)` | Wrapper/toString có thể chứa input | Schema allowlist, route template |
-| In tất cả request headers | Bearer, Cookie, CSRF/API key | Policy outcome và header presence enum |
-| In body để tìm CSRF | Password, dữ liệu cá nhân, upload | Reason class của CSRF filter |
-| Ghi response body lỗi 4xx/5xx | Thông tin người dùng, stack trace | Sanitized error code/status |
-| Log `SecurityContext`/Authentication object | Principal/credentials/details | Event code và mechanism |
-| Ghi `Exception.getMessage()` ở mọi lỗi | URL/query, rejected values | Enum/class allowlist |
-| Log raw URL query | OAuth code/state, reset token | Route template hoặc route group |
-| Bật `logging.level.root=TRACE` toàn prod | Không kiểm soát volume và dữ liệu | Logger cụ thể có TTL |
-| Bật HTTP body wiretap Netty | Streaming payload và secrets | Reactive safe event metadata |
-| Dùng session cookie làm correlation ID | Tiết lộ session và linkability | Random request ID |
-| Tin raw client `X-Request-ID` | Log forging, input injection | Generate/validate tại trust boundary |
-| Gắn userId/path raw vào metrics | High cardinality, PII | Route template và fixed labels |
-| Đưa raw CSP report vào analytics | Sensitive URLs/code samples | Schema allowlist và privacy filtering |
-| Copy HAR vào ticket công khai | Secrets/PII trong headers/body | Sanitized evidence |
-| Regex scrub sau khi log đã được gửi | Một sink có thể đã nhận secret | Không thu thập ngay tại source |
-| Hash JWT/token rồi lưu dài hạn | Linkability và token fingerprint risk | Không lưu token-derived IDs mặc định |
-| Dùng DEBUG để chứng minh role thiếu | Framework có thể ghi identity | Authorization reason class |
-| Bật Actuator loggers public | Attacker có thể kích hoạt TRACE | Authenticated admin-only access |
-| Tắt CSRF/CORS/firewall để giảm log error | Mất bảo vệ HTTP/browser | Sửa policy/config đúng lớp |
-| Giữ log “đề phòng” vô thời hạn | Tăng phạm vi rò rỉ và nghĩa vụ dữ liệu | Retention theo mục đích |
-| Chỉ test app logs | Bỏ sót CDN/WAF/tracing exports | E2E telemetry sentinel tests |
-| Bỏ log hoàn toàn để không lộ gì | Mất khả năng phát hiện sự cố | Event tối thiểu không chứa secrets |
+| `log.info("request={}", request)` | Wrapper/`toString` may include raw input | Schema allowlist, route template |
+| Printing all request headers | Captures Bearer, Cookie, CSRF/API keys | Policy outcomes and header-presence enums |
+| Printing body to debug CSRF | Captures passwords, PII, uploads | CSRF filter reason class |
+| Logging 4xx/5xx response bodies | Exposes user info and stack traces | Sanitized error code/status |
+| Logging `SecurityContext`/`Authentication` | Exposes principal/credentials/details | Event code and mechanism |
+| Logging `Exception.getMessage()` everywhere | Embeds URLs/queries and rejected values | Allowlisted enums/classes |
+| Logging raw URL query strings | Exposes OAuth code/state, reset tokens | Route template or route group |
+| Enabling `logging.level.root=TRACE` prod-wide | Unbounded volume and data capture | Targeted logger with strict TTL |
+| Enabling Netty HTTP body wiretap | Dumps streaming payloads and secrets | Safe Reactive event metadata |
+| Using session cookie as correlation ID | Exposes sessions and adds linkability | Random request ID |
+| Trusting raw client `X-Request-ID` | Log forging and input injection | Generate/validate at trust boundary |
+| Adding raw userId/path to metrics | High cardinality and PII | Route templates and fixed labels |
+| Feeding raw CSP reports into analytics | Captures sensitive URLs/code samples | Schema allowlist and privacy filtering |
+| Pasting HAR files in public tickets | Leaks secrets/PII in headers/body | Sanitized evidence only |
+| Relying on post-emit regex scrubbing | Upstream sinks already saw secrets | Avoid collecting at the source |
+| Hashing JWTs/tokens for long-term logs | Linkability and token fingerprint risks | Avoid token-derived log IDs by default |
+| Turning on DEBUG to prove missing roles | Framework may log identities | Authorization reason class |
+| Exposing Actuator loggers publicly | Attackers can flip TRACE on | Admin-only auth and network rules |
+| Disabling CSRF/CORS/firewall to quiet errors | Destroys HTTP/browser protection | Fix policies at the right layer |
+| Keeping logs indefinitely "just in case" | Expands breach radius and liability | Purpose-bound retention |
+| Testing only app logger output | Misses CDN/WAF/tracing exports | E2E telemetry sentinel tests |
+| Disabling logging completely to stay safe | Blind to attacks and outages | Minimal secret-free events |
 
-**Mục tiêu không phải “không có log”.** Mục tiêu là **khả năng giải thích mỗi quyết định bảo mật bằng dữ liệu ít nhất**, đủ cho triage, kiểm thử và vận hành mà không tạo kho credentials thứ hai.
+**The goal is not "zero logs."** The goal is **explaining every security decision with minimal data**, sufficient for triage, testing, and operations without creating a second credential vault.
 
-## 52. Bài thực hành tổng hợp: xây dựng secure diagnostics cho Servlet và WebFlux
+## 52. Capstone Lab: Building Secure Diagnostics for Servlet and WebFlux
 
-### Môi trường lab
+### Lab Environment
 
-Tạo hai biến thể Spring Boot độc lập:
+Create two independent Spring Boot variants:
 
 ~~~text
 Servlet:
   GET  /api/public/ping
   GET  /api/private
-  POST /api/profile       (session + CSRF trong lab)
+  POST /api/profile       (session + CSRF in lab)
 
 Reactive:
   GET  /api/public/ping
   GET  /api/private
   POST /api/profile       (reactive security)
 
-Hạ tầng:
-  HTTPS staging reverse proxy/WAF giả lập
-  Collector/test sink cho logs + traces
-  Browser automation trong môi trường kiểm soát
+Infrastructure:
+  Simulated HTTPS staging reverse proxy/WAF
+  Collector/test sink for logs + traces
+  Controlled browser automation environment
 ~~~
 
-Đây là môi trường và đường dẫn **minh họa**, không phải các endpoints đang tồn tại. Chỉ dùng tài khoản/test credentials và synthetic payloads.
+These endpoints and infrastructure are **illustrative**, not existing production endpoints. Use test accounts/credentials and synthetic payloads exclusively.
 
-### Nhiệm vụ bắt buộc
+### Required Tasks
 
-1. **Thiết kế schema:** định nghĩa event codes cho authentication required, authorization denied, CSRF rejected, CORS preflight rejected, request rejected và header policy mismatch.
-2. **Servlet:** thêm `SafeHttpRequestLogFilter` hoặc cách instrument tương đương, chỉ ghi request ID, method, route template, status/duration.
-3. Dùng MDC request ID với cleanup trong `try/finally`; chứng minh hai requests liên tiếp không bị lẫn ID.
-4. **Reactive:** dùng `SafeReactiveRequestLogFilter` với exchange attribute/Reactor Context; test concurrent requests và cancellation.
-5. **Auth/CSRF:** xác minh GET private anonymous bị chặn, POST thiếu CSRF bị 403 trong flow lab, POST hợp lệ được xử lý; event chỉ có reason class.
-6. **CORS:** gửi OPTIONS đúng Origin và Origin không được cấp phép. Event phải phân biệt policy rejection với authentication chặn sớm.
-7. **HTTP firewall:** dùng một request URL bất thường tổng hợp trong Servlet lab; nếu container chặn trước app, tìm sanitized edge/container event thay vì đòi log Spring.
-8. **CSP:** tạo violation từ một script inline thiếu nonce trong browser lab, thu `effectiveDirective`/`disposition` mà không lưu nguyên document URL/query.
-9. **HSTS:** cho TLS termination sau proxy; đo public HTTPS STS và secure-detection state, không log toàn `Forwarded` headers.
-10. **Access logs:** bật Tomcat log pattern an toàn (nếu Servlet dùng Tomcat); kiểm tra proxy/CDN logging fields không chứa query.
-11. **Sentinel test:** gửi cùng chuỗi giả vào Bearer, Cookie, CSRF header, query và body. Assert không xuất hiện trong logs/appender/tracing export.
-12. **Log injection:** gửi X-Request-ID với newline/chuỗi dài, User-Agent và custom header giả; kiểm tra không tạo records giả.
-13. **Metrics labels:** đo 401/403 theo route template và outcome; không có user ID, raw path, token fingerprint.
-14. **Trace:** bảo đảm trace ID hợp lệ được liên kết qua gateway, không propagate raw baggage nhạy cảm.
-15. **Incident drill:** tạm tăng một logger đúng phạm vi trong staging, sau đó tắt và xác minh collector fields.
-16. **Bàn giao:** lập bảng các sources/sinks đã kiểm tra, policy retention/access và các chỗ còn `NOT VERIFIED`.
+1. **Schema design:** define event codes for authentication required, authorization denied, CSRF rejected, CORS preflight rejected, request rejected, and header policy mismatch.
+2. **Servlet:** add `SafeHttpRequestLogFilter` or equivalent instrumentation capturing only request ID, method, route template, status, and duration.
+3. Clean up MDC request IDs inside `try/finally`; verify back-to-back requests never cross-contaminate IDs.
+4. **Reactive:** use `SafeReactiveRequestLogFilter` with exchange attributes and Reactor `Context`; test concurrent requests and cancellation.
+5. **Auth/CSRF:** verify anonymous private `GET` is blocked, `POST` without CSRF returns 403 in the lab flow, and valid `POST` succeeds; events hold only reason classes.
+6. **CORS:** send `OPTIONS` from both allowed and disallowed origins. Events must distinguish policy denials from early auth rejections.
+7. **HTTP firewall:** send a synthetic malformed URL in the Servlet lab; if the container rejects pre-app, locate the sanitized edge/container event rather than expecting a Spring log.
+8. **CSP:** trigger a violation from an inline script missing a nonce in the browser lab and extract `effectiveDirective`/`disposition` without storing full document URLs/queries.
+9. **HSTS:** terminate TLS behind the proxy; measure public HTTPS STS and secure-detection state without logging raw `Forwarded` headers.
+10. **Access logs:** enable a safe Tomcat pattern (when using Servlet Tomcat); confirm proxy/CDN log fields omit query strings.
+11. **Sentinel test:** inject the same synthetic secret into `Bearer`, `Cookie`, CSRF header, query, and body; assert zero occurrences across logs, appenders, and trace exports.
+12. **Log injection:** send `X-Request-ID` with newlines/oversized strings alongside synthetic `User-Agent`/custom headers; confirm no forged records appear.
+13. **Metrics labels:** measure 401/403 by route template and outcome with zero user IDs, raw paths, or token fingerprints.
+14. **Tracing:** ensure valid trace IDs propagate across the gateway without forwarding raw sensitive baggage.
+15. **Incident drill:** temporarily raise one scoped logger in staging, revert it, and verify collector fields.
+16. **Handoff:** document audited sources/sinks, retention/access policies, and any `NOT VERIFIED` gaps.
 
-### Bảng nghiệm thu
+### Acceptance Table
 
-| Tiêu chí | PASS khi |
+| Criterion | PASS condition |
 |---|---|
-| CSRF 403 được chẩn đoán | Có event `csrf_rejected` không chứa token |
-| Authentication/authorization phân biệt | Có reason/entry point class phù hợp |
-| CORS preflight diagnosis | Có origin/method/header allowlist outcome, không raw headers |
-| HTTP firewall/edge rejection | Tìm được nguồn rejection và sanitized category |
-| CSP/HSTS diagnosis | Có policy version và status/secure flag, không raw URL/query |
-| Request correlation | Request ID ngẫu nhiên, không phải cookie/client raw value |
-| MVC route representation | Route template hoặc `UNMAPPED`, không user path |
-| WebFlux propagation | Concurrent requests không lẫn context |
-| Token sentinel | Không ở bất kỳ sink đã kiểm tra |
-| Logging controls | Có TTL, role-based access, retention |
-| Security regression | 401/403/CSRF/CORS/firewall vẫn hoạt động đúng |
-| Reporting | Tickets chỉ chứa sanitized evidence; gap nêu rõ |
+| CSRF 403 diagnosed | `csrf_rejected` event logged without any token |
+| Authentication vs authorization distinguished | Appropriate reason/entry-point class emitted |
+| CORS preflight diagnosed | Origin/method/header allowlist outcomes logged without raw headers |
+| HTTP firewall / edge rejection | Rejecting layer and sanitized category identified |
+| CSP/HSTS diagnosed | Policy version and status/secure flags captured without raw URL/query |
+| Request correlation | Random server request ID, never cookies or raw client values |
+| MVC route representation | Route template or `UNMAPPED`, never user paths |
+| WebFlux propagation | Concurrent requests never mix contexts |
+| Token sentinel | Absent from every audited sink |
+| Logging controls | TTL, RBAC, and retention documented |
+| Security regression | 401/403/CSRF/CORS/firewall continue functioning properly |
+| Reporting | Tickets hold sanitized evidence only; gaps explicitly listed |
 
-### Mẫu kết quả sự cố
+### Sample Incident Report
 
 ~~~text
 Incident type: CSRF rejection spike
@@ -1786,47 +1786,47 @@ Post-fix behavior: valid CSRF -> expected success; invalid -> 403
 Log-leakage regression: PASS
 ~~~
 
-**Không copy nguyên bản mẫu số liệu này vào báo cáo sự cố thực.** Nó chỉ mô tả cấu trúc phù hợp và các giá trị giả dùng cho lab.
+**Never copy these sample numbers verbatim into a real incident report.** They illustrate format and synthetic lab values only.
 
-## 53. Câu hỏi tự đánh giá
+## 53. Self-Check Questions
 
-1. Những thông tin nào đủ để chẩn đoán CSRF 403 mà không cần token?
-2. Tại sao `request.getRequestURI()` có thể nhạy cảm dù không chứa query string?
-3. Route template khác raw path như thế nào khi một URL chứa user ID?
-4. Nếu security filter từ chối trước controller, phải làm gì khi chưa có route template?
-5. Vì sao ghi toàn bộ `Authorization` và Cookie nguy hiểm, kể cả khi DEBUG chỉ bật vài phút?
-6. Tại sao một số client headers như Origin/Referer/User-Agent vẫn cần review trước khi log?
-7. Request ID do client gửi có thể gây log forging như thế nào?
-8. Vì sao request ID không phải session ID và không được dùng làm authorization?
-9. Dùng MDC trong Servlet cần cleanup như thế nào?
-10. Vì sao raw MDC ThreadLocal không phù hợp mặc định với WebFlux Reactor?
-11. `ServerWebExchange` attributes và Reactor Context giúp bảo đảm điều gì?
-12. Nếu `doFinally` thấy status UNKNOWN, có nên tự bịa HTTP status cuối không?
-13. Vì sao bật framework TRACE không đồng nghĩa logs đã sanitized?
-14. Một HTTP 403 có thể đến từ những tầng nào?
-15. Nếu WAF trả 403 trước Spring, nên tìm event ở đâu?
-16. CSP violation report có thể chứa loại thông tin nhạy cảm nào?
-17. HSTS thiếu sau proxy có thể chẩn đoán qua các cờ nào mà không ghi raw Forwarded?
-18. Tại sao CORS preflight không cần Cookie/Authorization values để điều tra?
-19. Access logs mặc định có thể làm lộ reset/OAuth tokens ở đâu?
-20. Vì sao `Logback ListAppender` test trên một class không chứng minh toàn logging pipeline an toàn?
-21. Synthetic secret sentinel nên được chèn vào những vị trí nào?
-22. Làm sao kiểm thử concurrent WebFlux requests không bị lẫn request IDs?
-23. Tại sao hash token thường không phải giải pháp logging mặc định tốt?
-24. Một regex redact đơn giản có thể bỏ sót bí mật như thế nào?
-25. High-cardinality metrics labels liên quan PII và hiệu năng như thế nào?
-26. Sampling có khiến một log chứa secret trở nên an toàn không?
-27. Retention và RBAC có vai trò gì ngay cả khi logs đã được sanitize?
-28. Nếu token thật đã bị ghi vào SIEM, hành động cần làm ngoài sửa code là gì?
-29. Vì sao không nên yêu cầu người dùng gửi raw HAR/cURL để chẩn đoán?
-30. Những tiêu chí nào cần PASS để tuyên bố hệ thống có security diagnostics an toàn?
+1. What minimal data suffices to diagnose a CSRF 403 without capturing the token?
+2. Why can `request.getRequestURI()` be sensitive even without a query string?
+3. How does a route template differ from a raw path when URLs contain user IDs?
+4. When a security filter rejects before the controller, how should you log the route without a resolved template?
+5. Why is logging full `Authorization` and `Cookie` dangerous even if DEBUG stays on for just a few minutes?
+6. Why do client headers such as `Origin`, `Referer`, and `User-Agent` still need review before logging?
+7. How can a client-supplied request ID cause log forging?
+8. Why is a request ID not a session ID and never usable for authorization?
+9. What cleanup is mandatory when using `MDC` in Servlet?
+10. Why is raw thread-local `MDC` unsuitable by default in WebFlux Reactor?
+11. What guarantees do `ServerWebExchange` attributes and Reactor `Context` provide?
+12. If `doFinally` observes an `UNKNOWN` status, should your code invent a final HTTP status?
+13. Why does enabling framework TRACE not guarantee sanitized logs?
+14. Which layers can produce an HTTP 403?
+15. If a WAF returns 403 before Spring, where should you look for the event?
+16. What types of sensitive information can a CSP violation report contain?
+17. Which flags diagnose missing HSTS behind a proxy without logging raw `Forwarded` headers?
+18. Why doesn't investigating CORS preflight require `Cookie` or `Authorization` values?
+19. Where can default access logs leak password-reset or OAuth tokens?
+20. Why doesn't a `Logback ListAppender` test on a single class prove the entire logging pipeline is safe?
+21. In which request locations should a synthetic secret sentinel be planted?
+22. How do you verify concurrent WebFlux requests never cross-contaminate request IDs?
+23. Why is hashing tokens rarely a good default logging strategy?
+24. How can a simple redaction regex miss secrets?
+25. How do high-cardinality metric labels affect both PII exposure and system performance?
+26. Does sampling make a secret-bearing log safe?
+27. What role do retention and RBAC play even when logs are already sanitized?
+28. If live tokens were written into a SIEM, what actions are required beyond fixing code?
+29. Why shouldn't users be asked to send raw HAR/cURL captures for diagnosis?
+30. What criteria must pass before declaring a system's security diagnostics safe?
 
-## 54. Ghi nhớ
+## 54. Key Takeaways
 
-**Thu thập log cần thiết mà không ghi token hay nội dung nhạy cảm** là việc thiết kế observability theo **allowlist metadata**: request/trace ID, event code, route template, method, status, duration, selected security chain và decision reason. Để chẩn đoán 401/403, CSRF, CORS/preflight, HTTP firewall, CSP, HSTS và session, không cần ghi mật khẩu, Bearer token, Cookie/Set-Cookie, CSRF token, raw URL/query, request/response body hoặc Authentication/Exception objects.
+**Collecting essential logs without recording tokens or sensitive content** means designing observability around **allowlisted metadata**: request/trace ID, event code, route template, method, status, duration, selected security chain, and decision reason. Diagnosing 401/403, CSRF, CORS/preflight, HTTP firewall, CSP, HSTS, and sessions never requires passwords, Bearer tokens, `Cookie`/`Set-Cookie`, CSRF tokens, raw URLs/queries, request/response bodies, or `Authentication`/`Exception` objects.
 
-Trong **Servlet**, dùng request-scoped correlation và MDC có cleanup, hiểu giới hạn của `HeaderWriterFilter`/`FilterChainProxy`, MVC handler mapping, filter registration và servlet async. Trong **Reactive/WebFlux**, dùng `ServerWebExchange`/Reactor Context hoặc context propagation đã kiểm thử; không tin ThreadLocal MDC tự đi qua mọi event-loop thread. Cả hai cần events an toàn ở nơi ra quyết định, không chỉ broad DEBUG/TRACE logs.
+In **Servlet**, use request-scoped correlation and cleaned-up MDC while accounting for `HeaderWriterFilter`/`FilterChainProxy`, MVC handler mapping, filter registration, and Servlet async boundaries. In **Reactive/WebFlux**, rely on `ServerWebExchange`, Reactor `Context`, or verified context propagation instead of assuming `ThreadLocal` MDC follows event-loop hops. Both stacks need safe structured events at decision points rather than broad DEBUG/TRACE output.
 
-**Security logging là bài toán toàn đường đi:** browser → CDN/WAF/gateway → HTTP parser/container → Spring Security → application → logs/metrics/traces/APM/alerts/exports. Một secret có thể không xuất hiện trong application logger nhưng vẫn bị lưu tại access log, CSP report, tracing attributes hoặc ticket. Dùng synthetic sentinel tests, retention/access controls và incident process để kiểm chứng thực tế.
+**Security logging is an end-to-end problem:** browser → CDN/WAF/gateway → HTTP parser/container → Spring Security → application → logs/metrics/traces/APM/alerts/exports. A secret excluded from the application logger can still leak through access logs, CSP reports, trace attributes, or support tickets. Verify reality with synthetic sentinel tests, enforce retention and access controls, and keep incident response ready.
 
-Trong `SPRING_SECURITY_HTTP_PROTECTION`, bản sửa được coi là tốt khi người vận hành **nhìn rõ lớp phòng vệ nào từ chối request** mà không cần thu thập bí mật, đồng thời authentication, authorization, CSRF, CORS, security headers/CSP/HSTS, HTTP firewall và session protections **vẫn giữ nguyên hiệu lực**.
+Within `SPRING_SECURITY_HTTP_PROTECTION`, a diagnostic setup succeeds when operators **see clearly which defense layer rejected a request** without harvesting secrets—while authentication, authorization, CSRF, CORS, security headers/CSP/HSTS, HTTP firewall, and session protections **all remain fully enforced**.

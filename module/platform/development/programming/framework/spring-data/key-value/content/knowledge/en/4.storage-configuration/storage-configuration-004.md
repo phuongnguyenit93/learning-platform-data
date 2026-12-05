@@ -1,54 +1,54 @@
-# Kết nối KeyValueTemplate với MapKeyValueAdapter
+# Wiring KeyValueTemplate with MapKeyValueAdapter
 
-Spring Data KeyValue tách cách ứng dụng thao tác với dữ liệu khỏi cách dữ liệu được lưu. **KeyValueTemplate** cung cấp API làm việc với entity, còn **MapKeyValueAdapter** thực hiện các thao tác trên một cấu trúc Map trong bộ nhớ. Kết nối hai thành phần bằng Spring bean giúp service dùng chung một kho dữ liệu trong suốt vòng đời của application context.
+Spring Data KeyValue separates how an application interacts with data from how the data is stored. **KeyValueTemplate** provides the API for working with entities, while **MapKeyValueAdapter** executes operations against an in-memory Map structure. Wiring the two components as Spring beans allows services to share a single data store throughout the lifecycle of the application context.
 
-Cấu hình này thích hợp để học API KeyValue, viết thử nghiệm hoặc lưu dữ liệu tạm trong một tiến trình. Map adapter không ghi dữ liệu xuống đĩa, vì vậy nội dung trong Map không tự tồn tại sau khi ứng dụng dừng.
+This configuration is suitable for learning the KeyValue API, writing tests, or storing temporary data within a single process. The Map adapter does not write data to disk, so the contents of the Map do not persist automatically after the application stops.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của KeyValueAdapter, MapKeyValueAdapter và KeyValueTemplate.
-- Khai báo adapter và template thành Spring bean.
-- Tiêm KeyValueOperations vào service để lưu và đọc entity.
-- Hiểu cách metadata của entity xác định keyspace và key khi template gọi adapter.
-- Mô tả vòng đời của Map adapter và các giới hạn khi dùng dữ liệu trong bộ nhớ.
+- Explain the roles of KeyValueAdapter, MapKeyValueAdapter, and KeyValueTemplate.
+- Declare the adapter and template as Spring beans.
+- Inject KeyValueOperations into services to save and read entities.
+- Understand how entity metadata determines the keyspace and key when the template calls the adapter.
+- Describe the lifecycle of the Map adapter and the limitations of in-memory data.
 
-## 1. Vai trò của từng thành phần
+## 1. Role of Each Component
 
-Spring Data KeyValue tổ chức truy cập dữ liệu qua một lớp abstraction và một adapter cụ thể.
+Spring Data KeyValue organizes data access through an abstraction layer and a concrete adapter.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **KeyValueAdapter** | Hợp đồng thao tác lưu trữ mà template sử dụng. |
-| **MapKeyValueAdapter** | Cài đặt KeyValueAdapter bằng cấu trúc Map trong bộ nhớ. |
-| **KeyValueOperations** | Hợp đồng API cấp cao cho các thao tác với entity. |
-| **KeyValueTemplate** | Cài đặt KeyValueOperations, đọc metadata entity và chuyển thao tác tới adapter. |
-| **Entity metadata** | Cung cấp keyspace và thuộc tính định danh để xác định vị trí logic của entity. |
+| **KeyValueAdapter** | Storage operation contract used by the template. |
+| **MapKeyValueAdapter** | Implementation of KeyValueAdapter using an in-memory Map structure. |
+| **KeyValueOperations** | High-level API contract for operations on entities. |
+| **KeyValueTemplate** | Implementation of KeyValueOperations that reads entity metadata and delegates operations to the adapter. |
+| **Entity metadata** | Supplies the keyspace and identifier property to determine the entity's logical location. |
 
-Ứng dụng nên phụ thuộc vào API của template hoặc interface KeyValueOperations. Adapter là chi tiết cấu hình của kho lưu trữ. Khi đổi sang một adapter khác, service có thể tiếp tục sử dụng các thao tác KeyValue nếu adapter mới hỗ trợ cùng abstraction.
+Applications should depend on the template API or the KeyValueOperations interface. The adapter is a storage configuration detail. When switching to another adapter, services can continue using KeyValue operations if the new adapter supports the same abstraction.
 
-### Luồng xử lý
+### Processing Flow
 
-Khi service gọi template để lưu hoặc tìm một entity, luồng cơ bản như sau:
+When a service calls the template to save or find an entity, the basic flow is as follows:
 
 ~~~mermaid
 flowchart TD
     A["Spring application context"] --> B["MapKeyValueAdapter bean"]
     B --> C["KeyValueTemplate bean"]
-    C --> D["Service nhận KeyValueOperations"]
+    C --> D["Service receives KeyValueOperations"]
     D --> E["insert / findById"]
-    E --> F["Template đọc metadata entity"]
-    F --> G["Xác định keyspace và key"]
-    G --> H["MapKeyValueAdapter thao tác với Map"]
-    H --> I["Kết quả trả về service"]
+    E --> F["Template reads entity metadata"]
+    F --> G["Determines keyspace and key"]
+    G --> H["MapKeyValueAdapter operates on Map"]
+    H --> I["Result returned to service"]
 ~~~
 
-Template không cần biết adapter lưu dữ liệu bằng Map, cơ sở dữ liệu hay một hệ thống khác. Nó làm việc thông qua hợp đồng adapter.
+The template does not need to know whether the adapter stores data in a Map, a database, or another system. It works through the adapter contract.
 
-## 2. Khai báo cấu hình Spring
+## 2. Declaring the Spring Configuration
 
-Để Spring quản lý vòng đời và chia sẻ adapter, khai báo adapter thành bean rồi tạo template từ chính bean đó.
+For Spring to manage the lifecycle and share the adapter, declare the adapter as a bean and then create the template from that bean.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -74,28 +74,28 @@ public class KeyValueStorageConfiguration {
 }
 ~~~
 
-Có hai bean trong cấu hình:
+There are two beans in the configuration:
 
-1. **keyValueAdapter:** tạo một MapKeyValueAdapter và công bố nó qua interface KeyValueAdapter.
-2. **keyValueOperations:** nhận adapter do Spring inject rồi tạo KeyValueTemplate. Bean được công bố qua interface KeyValueOperations để service chỉ phụ thuộc vào hợp đồng thao tác.
+1. **keyValueAdapter:** creates a MapKeyValueAdapter and exposes it via the KeyValueAdapter interface.
+2. **keyValueOperations:** receives the adapter injected by Spring and creates a KeyValueTemplate. The bean is exposed via the KeyValueOperations interface so services depend only on the operations contract.
 
-Theo mặc định, Spring bean có scope singleton trong một application context. Vì vậy các service inject cùng bean KeyValueOperations sẽ dùng cùng KeyValueTemplate và cùng MapKeyValueAdapter. Đây là điều quan trọng: nếu mỗi service tự gọi new MapKeyValueAdapter(), mỗi instance sẽ có vùng Map riêng và dữ liệu ghi ở instance này không xuất hiện ở instance kia.
+By default, Spring beans have singleton scope within an application context. Therefore, services injecting the same KeyValueOperations bean share the same KeyValueTemplate and the same MapKeyValueAdapter. This is important: if each service calls `new MapKeyValueAdapter()` directly, each instance gets its own Map region and data written in one instance will not appear in another.
 
-### Vì sao inject adapter vào template?
+### Why Inject the Adapter into the Template?
 
-Đoạn cấu hình:
+The configuration line:
 
 ~~~java
 return new KeyValueTemplate(keyValueAdapter);
 ~~~
 
-thể hiện rõ quan hệ phụ thuộc. Template nhận adapter qua constructor, vì vậy mọi thao tác của template được chuyển tới adapter đã cấu hình. Spring chịu trách nhiệm tạo bean và giải quyết dependency.
+explicitly expresses the dependency relationship. The template receives the adapter via its constructor, so all template operations are forwarded to the configured adapter. Spring is responsible for creating the beans and resolving the dependency.
 
-Có thể khai báo kiểu trả về bean là KeyValueTemplate nếu ứng dụng cần truy cập trực tiếp các API riêng của lớp đó. Với service nghiệp vụ, KeyValueOperations thường là kiểu phụ thuộc phù hợp vì nó thể hiện đúng các thao tác mà service cần.
+The bean return type can be declared as KeyValueTemplate if the application needs direct access to methods specific to that class. For business services, KeyValueOperations is usually the right dependency type because it expresses the exact operations the service needs.
 
-## 3. Entity cần metadata keyspace và định danh
+## 3. Entities Need Keyspace and Identifier Metadata
 
-Adapter cần một địa chỉ để lưu và tìm entity. Spring Data KeyValue sử dụng metadata của entity để xác định keyspace và ID. Ví dụ:
+The adapter needs an address to store and look up entities. Spring Data KeyValue uses entity metadata to determine the keyspace and ID. For example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -127,17 +127,17 @@ public class Product {
 }
 ~~~
 
-Với entity trên:
+With the entity above:
 
-- **@KeySpace("products")** chỉ định keyspace của Product.
-- **@Id** đánh dấu thuộc tính id dùng làm key.
-- **name** là dữ liệu nằm trong value; nó không trở thành key chỉ vì được khai báo trên entity.
+- **@KeySpace("products")** specifies the keyspace for Product.
+- **@Id** marks the `id` property used as the key.
+- **name** is data stored in the value; it does not become a key just by being declared on the entity.
 
-Ví dụ một đối tượng có ID là **SKU-RED-01** được định vị theo cặp logic **(products, SKU-RED-01)**. Adapter quyết định cách biểu diễn cặp này trong cấu trúc Map của nó.
+For example, an object with ID **SKU-RED-01** is addressed by the logical pair **(products, SKU-RED-01)**. The adapter decides how to represent this pair in its Map structure.
 
-## 4. Sử dụng KeyValueOperations trong service
+## 4. Using KeyValueOperations in a Service
 
-Sau khi cấu hình bean, service có thể nhận KeyValueOperations bằng constructor injection. Service không cần tự tạo template hoặc adapter.
+Once the beans are configured, a service can receive KeyValueOperations via constructor injection. The service does not need to instantiate the template or adapter itself.
 
 ~~~java
 import java.util.Optional;
@@ -166,27 +166,27 @@ public class ProductCatalog {
 }
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 productCatalog.save(
-    new Product("SKU-RED-01", "Bàn phím cơ")
+    new Product("SKU-RED-01", "Mechanical keyboard")
 );
 
 Optional<Product> product =
     productCatalog.findById("SKU-RED-01");
 ~~~
 
-template sử dụng metadata của Product để xác định keyspace **products**, lấy ID **SKU-RED-01** làm key rồi giao thao tác cho MapKeyValueAdapter. Khi đọc, template yêu cầu adapter tìm value tương ứng và ánh xạ kết quả thành Product.
+the template uses Product's metadata to determine the **products** keyspace, takes the ID **SKU-RED-01** as the key, and delegates the operation to MapKeyValueAdapter. When reading, the template asks the adapter to find the corresponding value and maps the result back to Product.
 
-Ở ví dụ này, kết quả của KeyValueOperations.findById được bọc bằng Optional để service cung cấp API rõ ràng cho phần còn lại của ứng dụng. Nếu không tìm thấy entity, Optional sẽ rỗng.
+In this example, the result of KeyValueOperations.findById is wrapped in Optional so the service provides a clear API to the rest of the application. If the entity is not found, the Optional will be empty.
 
-### Kiểm tra dữ liệu trong cùng application context
+### Verifying Data Within the Same Application Context
 
-Một kiểm tra đơn giản có thể thực hiện ngay trong Spring Boot test hoặc khi chạy ứng dụng:
+A simple check can be run inside a Spring Boot test or while running the application:
 
 ~~~java
-Product product = new Product("SKU-RED-01", "Bàn phím cơ");
+Product product = new Product("SKU-RED-01", "Mechanical keyboard");
 
 keyValues.insert(product);
 
@@ -194,41 +194,41 @@ Product loaded =
     keyValues.findById("SKU-RED-01", Product.class);
 
 if (loaded == null) {
-    throw new IllegalStateException("Không tìm thấy Product");
+    throw new IllegalStateException("Product not found");
 }
 
 System.out.println(loaded.getName());
 ~~~
 
-Điểm cần quan sát là thao tác ghi và đọc dùng cùng một bean KeyValueOperations. Nếu test hoặc service tạo hai adapter độc lập, hai vùng Map sẽ không chia sẻ dữ liệu.
+The key point to observe is that both the write and read operations use the same KeyValueOperations bean. If a test or service creates two independent adapters, the two Map regions will not share data.
 
-## 5. Vòng đời của MapKeyValueAdapter
+## 5. Lifecycle of MapKeyValueAdapter
 
-MapKeyValueAdapter lưu dữ liệu trong bộ nhớ của tiến trình. Khi Spring khởi tạo application context, bean adapter được tạo và template nhận tham chiếu tới bean đó. Các thao tác ghi tiếp theo cập nhật vùng dữ liệu do adapter quản lý.
+MapKeyValueAdapter stores data in process memory. When Spring initializes the application context, the adapter bean is created and the template receives a reference to that bean. Subsequent write operations update the data region managed by the adapter.
 
-| Thời điểm | Điều xảy ra với dữ liệu |
+| Point in Time | What Happens to Data |
 |---|---|
-| Ứng dụng khởi động | Spring tạo adapter và vùng Map mới. |
-| Service ghi entity | Template chuyển thao tác tới adapter; dữ liệu được lưu trong Map. |
-| Service đọc entity | Template yêu cầu adapter tra cứu theo keyspace và key. |
-| Application context bị đóng | Bean adapter hết vòng đời cùng context. |
-| Tiến trình kết thúc | Dữ liệu trong bộ nhớ không còn được giữ lại. |
-| Ứng dụng khởi động lại | Một adapter mới được tạo; Map bắt đầu với trạng thái mới. |
+| Application starts | Spring creates the adapter and a new Map region. |
+| Service writes an entity | Template delegates the operation to the adapter; data is stored in the Map. |
+| Service reads an entity | Template asks the adapter to look up by keyspace and key. |
+| Application context closes | The adapter bean's lifecycle ends with the context. |
+| Process terminates | In-memory data is no longer retained. |
+| Application restarts | A new adapter is created; the Map starts with a fresh state. |
 
-Đặc điểm này tạo ra một số hệ quả:
+This behavior leads to several consequences:
 
-- **Không có độ bền qua lần khởi động:** Map adapter không tự ghi dữ liệu xuống file hoặc database.
-- **Không tự chia sẻ giữa các tiến trình:** hai instance ứng dụng có hai vùng nhớ riêng, trừ khi có cơ chế chia sẻ khác được bổ sung.
-- **Dữ liệu phụ thuộc application context:** nếu context được tạo lại, adapter mới có vùng Map mới.
-- **Phù hợp với dữ liệu tạm:** đây là lựa chọn thuận tiện cho demo, học API, kiểm thử hoặc dữ liệu có thể tái tạo.
+- **No durability across restarts:** The Map adapter does not automatically persist data to files or a database.
+- **Not automatically shared across processes:** Two application instances have two separate memory regions unless another sharing mechanism is added.
+- **Data depends on the application context:** If the context is recreated, the new adapter gets a new Map region.
+- **Suitable for temporary data:** This is a convenient choice for demos, learning the API, testing, or regenerable data.
 
-Đừng xem Map adapter như một cơ sở dữ liệu bền vững. Nếu dữ liệu cần tồn tại sau khi restart, cần chọn một adapter kết nối tới kho lưu trữ có độ bền phù hợp.
+Do not treat the Map adapter as a durable database. If data must survive restarts, choose an adapter that connects to a store with appropriate durability.
 
-## 6. Những lỗi cấu hình thường gặp
+## 6. Common Configuration Errors
 
-### Tạo adapter mới ở nhiều nơi
+### Creating a New Adapter in Multiple Places
 
-Ví dụ dưới đây tạo một adapter mới mỗi khi phương thức được gọi:
+The example below creates a new adapter every time the method is called:
 
 ~~~java
 public KeyValueOperations createOperations() {
@@ -236,50 +236,49 @@ public KeyValueOperations createOperations() {
 }
 ~~~
 
-Nếu service gọi phương thức này nhiều lần, mỗi template có thể làm việc với một vùng Map khác nhau. Dữ liệu đã ghi qua template trước không nhất thiết xuất hiện khi đọc bằng template sau.
+If a service calls this method multiple times, each template may work with a different Map region. Data written through an earlier template will not necessarily appear when reading through a later template.
 
-Hãy để Spring quản lý adapter và template dưới dạng bean dùng chung trong application context.
+Let Spring manage the adapter and template as shared beans in the application context.
 
-### Khai báo template nhưng không inject adapter đúng bean
+### Declaring a Template Without Injecting the Right Adapter Bean
 
-Nếu ứng dụng có nhiều bean KeyValueAdapter, Spring có thể không xác định được bean cần inject. Khi đó cần đặt tên bean rõ ràng hoặc dùng qualifier để chỉ định đúng adapter. Với cấu hình chỉ có một adapter như ví dụ, Spring có thể inject theo kiểu.
+If the application has multiple KeyValueAdapter beans, Spring may be unable to determine which bean to inject. In that case, assign explicit bean names or use qualifiers to specify the right adapter. With a configuration that has only one adapter as in the example, Spring can inject by type.
 
-### Thiếu metadata định danh
+### Missing Identifier Metadata
 
-Entity cần có thuộc tính ID được nhận diện để template xác định key. Nếu ID rỗng hoặc metadata không khớp với thiết kế entity, thao tác lưu và tra cứu sẽ không định vị được bản ghi như mong đợi. Hãy kiểm tra annotation **@Id**, kiểu dữ liệu ID và keyspace của entity.
+An entity needs a recognized ID property so the template can determine the key. If the ID is empty or the metadata does not match the entity design, save and lookup operations will not locate the record as expected. Check the **@Id** annotation, ID data type, and entity keyspace.
 
-### Nhầm truy vấn theo key với truy vấn theo thuộc tính
+### Confusing Lookup by Key with Query by Property
 
-**findById("SKU-RED-01", Product.class)** tra cứu theo ID. Nó không tìm sản phẩm có tên bằng chuỗi **SKU-RED-01**. Muốn tìm theo tên, cần dùng cơ chế truy vấn thuộc tính mà adapter hỗ trợ hoặc thiết kế khóa/chỉ mục phù hợp.
+**findById("SKU-RED-01", Product.class)** looks up by ID. It does not search for a product whose name equals the string **SKU-RED-01**. To search by name, use a property query mechanism supported by the adapter or design an appropriate key/index.
 
-### Mong dữ liệu tồn tại sau khi restart
+### Expecting Data to Survive a Restart
 
-Nếu một ứng dụng demo chạy đúng nhưng dữ liệu biến mất sau khi khởi động lại, đó là hành vi phù hợp với Map adapter trong bộ nhớ. Hãy xác định yêu cầu độ bền trước khi chọn adapter cho ứng dụng thực tế.
+If a demo application runs properly but data disappears after a restart, that is the expected behavior of an in-memory Map adapter. Clarify durability requirements before choosing an adapter for a production application.
 
-## 7. Khi nào nên dùng MapKeyValueAdapter?
+## 7. When Should You Use MapKeyValueAdapter?
 
-MapKeyValueAdapter phù hợp khi mục tiêu là thử nghiệm abstraction KeyValue hoặc cần một kho đơn giản trong cùng tiến trình. Ví dụ:
+MapKeyValueAdapter is appropriate when the goal is to experiment with the KeyValue abstraction or when you need a simple in-process store. For example:
 
-- Học cách KeyValueTemplate chuyển thao tác xuống adapter.
-- Viết ví dụ minh họa keyspace, key và value.
-- Kiểm thử service mà không cần khởi chạy một hệ thống lưu trữ ngoài.
-- Lưu dữ liệu tạm có thể tạo lại.
+- Learning how KeyValueTemplate delegates operations to an adapter.
+- Writing examples illustrating keyspaces, keys, and values.
+- Testing services without starting an external storage system.
+- Storing temporary, regenerable data.
 
-Cần chọn adapter khác khi ứng dụng yêu cầu lưu dữ liệu qua lần restart, chia sẻ dữ liệu giữa nhiều instance, sao lưu, phục hồi hoặc các đặc tính vận hành của một kho lưu trữ chuyên dụng.
+Choose a different adapter when the application requires persisting data across restarts, sharing data between multiple instances, backups, recovery, or the operational characteristics of a dedicated data store.
 
-Việc thay adapter nên được xem là thay đổi cấu hình lưu trữ có chủ đích. Cần kiểm tra adapter mới hỗ trợ các thao tác mà ứng dụng đang sử dụng, cách nó ánh xạ keyspace và ID, cũng như các đặc tính về độ bền và truy vấn.
+Changing adapters should be treated as an intentional storage configuration change. Verify that the new adapter supports the operations the application uses, how it maps keyspaces and IDs, as well as its durability and query characteristics.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. KeyValueTemplate và MapKeyValueAdapter đảm nhiệm hai vai trò khác nhau nào?
-2. Vì sao cấu hình adapter và template thành Spring bean giúp các service nhìn thấy cùng dữ liệu?
-3. Với Product có **@KeySpace("products")** và ID **SKU-RED-01**, địa chỉ logic của entity là gì?
-4. Điều gì xảy ra nếu mỗi service tự tạo một MapKeyValueAdapter mới?
-5. Vì sao Map adapter không phù hợp nếu dữ liệu phải tồn tại sau khi ứng dụng restart?
+1. What two distinct roles do KeyValueTemplate and MapKeyValueAdapter perform?
+2. Why does configuring the adapter and template as Spring beans allow services to see the same data?
+3. For a Product with **@KeySpace("products")** and ID **SKU-RED-01**, what is the logical address of the entity?
+4. What happens if each service creates its own new MapKeyValueAdapter?
+5. Why is the Map adapter unsuitable if data must persist after the application restarts?
 
-**Gợi ý trả lời:** template cung cấp API và điều phối thao tác, adapter thực thi lưu trữ; singleton bean được chia sẻ trong cùng context; địa chỉ là cặp keyspace và ID; mỗi adapter có vùng Map riêng; dữ liệu trong bộ nhớ tiến trình không tự được ghi bền vững.
+**Answer hints:** the template provides the API and coordinates operations while the adapter performs storage; singleton beans are shared within the same context; the address is the keyspace and ID pair; each adapter has its own Map region; in-process memory data is not automatically persisted durably.
 
-## Kết luận
+## Conclusion
 
-Để kết nối Spring Data KeyValue với Map, khai báo một MapKeyValueAdapter bean rồi tạo KeyValueTemplate từ adapter đó. Công bố template qua KeyValueOperations để service nhận bằng dependency injection. Entity cung cấp keyspace và ID qua metadata; template dùng thông tin này để ủy quyền thao tác tới adapter. Cấu hình Spring bean giúp các thành phần trong cùng application context dùng chung vùng Map, còn vòng đời trong bộ nhớ quyết định dữ liệu chỉ tồn tại trong tiến trình hiện tại.
-
+To connect Spring Data KeyValue to a Map, declare a MapKeyValueAdapter bean and create a KeyValueTemplate from that adapter. Expose the template via KeyValueOperations so services receive it through dependency injection. Entities provide keyspace and ID via metadata; the template uses this information to delegate operations to the adapter. Spring bean configuration ensures components in the same application context share the Map region, while the in-memory lifecycle means data exists only within the current process.

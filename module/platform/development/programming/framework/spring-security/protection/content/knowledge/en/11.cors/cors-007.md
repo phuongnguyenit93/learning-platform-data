@@ -1,63 +1,63 @@
-# CorsConfigurationSource và UrlBasedCorsConfigurationSource
+# CorsConfigurationSource and UrlBasedCorsConfigurationSource
 
-## 1. Bài toán: chọn đúng chính sách CORS cho từng URL
+## 1. The problem: selecting the right CORS policy per URL
 
-Một ứng dụng Spring Security phục vụ REST API ở `https://api.example.com`. Frontend chính thức ở `https://app.example.com` gọi `/api/orders`; giao diện quản trị ở `https://admin.example.com` gọi `/admin/reports`. Cả hai cần kết nối từ JavaScript trong trình duyệt, nhưng phạm vi tin cậy không giống nhau:
+A Spring Security application serves a REST API at `https://api.example.com`. The main frontend at `https://app.example.com` calls `/api/orders`; the admin interface at `https://admin.example.com` calls `/admin/reports`. Both need to connect from JavaScript in the browser, yet their trust scopes are not identical:
 
-- API nghiệp vụ cho frontend có thể hỗ trợ `GET`, `POST` với một số request header.
-- API quản trị chỉ nên cấp quyền CORS cho origin quản trị.
-- Những đường dẫn ngoài API có thể không cần chính sách CORS nào.
-- Preflight `OPTIONS` phải được xử lý đúng trước khi cơ chế xác thực chặn request vì không có cookie/token.
+- Business APIs for the main frontend may support `GET` and `POST` with certain request headers.
+- Admin APIs should grant CORS permissions only to the admin origin.
+- Non-API paths may not need any CORS policy at all.
+- `OPTIONS` preflights must be handled properly before authentication mechanisms reject the request for lacking cookies/tokens.
 
-Spring Framework giải quyết bài toán **chọn cấu hình phù hợp cho từng request** bằng giao diện `CorsConfigurationSource`. Một triển khai thường dùng là `UrlBasedCorsConfigurationSource`, cho phép đăng ký `CorsConfiguration` theo mẫu đường dẫn như `/api/**`.
+Spring Framework solves the problem of **selecting the right configuration per request** with the `CorsConfigurationSource` interface. A commonly used implementation is `UrlBasedCorsConfigurationSource`, which lets you register `CorsConfiguration` instances by path patterns such as `/api/**`.
 
-Trong mô-đun `SPRING_SECURITY_HTTP_PROTECTION`, đây là lớp cấu hình quan trọng để phối hợp CORS với authentication, authorization, CSRF, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Người học cần hiểu việc tích hợp trong **Servlet/Spring MVC** và **Reactive/WebFlux**, đồng thời phân biệt cấu hình CORS với bảo mật thực tế của endpoint.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, this is an essential configuration layer for coordinating CORS with authentication, authorization, CSRF, security headers, CSP, HSTS, HTTP firewall, and session protection. You need to understand integration in both **Servlet/Spring MVC** and **Reactive/WebFlux**, while distinguishing CORS configuration from actual endpoint security.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu chính xác trách nhiệm của `CorsConfiguration`, `CorsConfigurationSource`, `UrlBasedCorsConfigurationSource` và thành phần xử lý CORS.
-2. Dựng một nguồn cấu hình CORS theo đường dẫn URL, bật nó qua `HttpSecurity` hoặc `ServerHttpSecurity`.
-3. Giải thích luồng actual request và preflight `OPTIONS` đi qua chuỗi bảo mật.
-4. Tránh nhầm lẫn giữa source Servlet và source Reactive có tên lớp giống nhau.
-5. Xây ma trận kiểm thử theo origin, URL, method, header và credentials; chẩn đoán xung đột với gateway, Spring MVC và nhiều security chains.
+1. State the exact responsibilities of `CorsConfiguration`, `CorsConfigurationSource`, `UrlBasedCorsConfigurationSource`, and the CORS processing component.
+2. Build a URL-based CORS configuration source and enable it via `HttpSecurity` or `ServerHttpSecurity`.
+3. Explain the flow of actual requests and `OPTIONS` preflights through the security chain.
+4. Avoid confusing the Servlet source and Reactive source that share the same class name.
+5. Build a test matrix across origin, URL, method, header, and credentials; diagnose conflicts with gateways, Spring MVC, and multiple security chains.
 
-Các hostname thuộc `example.com` và `example.org` ở đây là ví dụ minh họa, không phải API có thể truy cập thực tế.
+Hostnames under `example.com` and `example.org` here are illustrative examples, not reachable live APIs.
 
-## 2. Bốn thành phần có trách nhiệm khác nhau
+## 2. Four components with distinct responsibilities
 
-| Thành phần | Thuộc lớp nào | Trả lời câu hỏi |
+| Component | Layer | Question answered |
 | --- | --- | --- |
-| `CorsConfiguration` | **Dữ liệu chính sách** | Origin, method, request header, response header và credentials nào được cho phép? |
-| `CorsConfigurationSource` | **Chọn chính sách** | Với request hiện tại, cần dùng `CorsConfiguration` nào? |
-| `UrlBasedCorsConfigurationSource` | **Cách chọn chính sách theo URL** | Path của request khớp với cấu hình đăng ký nào? |
-| `CorsFilter` / xử lý CORS của WebFlux và Spring Security | **Thực thi CORS** | Request/response có đạt kiểm tra CORS, có cần trả lời preflight và thêm header tương ứng không? |
+| `CorsConfiguration` | **Policy data** | Which origins, methods, request headers, response headers, and credentials are allowed? |
+| `CorsConfigurationSource` | **Policy selection** | For the current request, which `CorsConfiguration` should be used? |
+| `UrlBasedCorsConfigurationSource` | **URL-based policy selection** | Which registered configuration does the request's path match? |
+| `CorsFilter` / WebFlux & Spring Security CORS handling | **CORS enforcement** | Does the request/response pass CORS checks, and should a preflight reply or response headers be emitted? |
 
-Một điểm rất dễ nhầm: `UrlBasedCorsConfigurationSource` **không phải nơi xác thực user**, cũng không phải nơi browser thực thi Same-Origin Policy. Nó chủ yếu ánh xạ request path sang cấu hình CORS. Logic so khớp origin, method và headers được thực hiện bởi bộ xử lý CORS trên cấu hình đó.
+A very common misconception: `UrlBasedCorsConfigurationSource` is **not where users are authenticated**, nor where the browser enforces the Same-Origin Policy. It primarily maps a request path to a CORS configuration. Matching origin, method, and headers is performed by the CORS processor using that configuration.
 
-Mối quan hệ khái niệm:
+Conceptual relationship:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request tới Spring"] --> B["CORS filter / CORS integration"]
+    A["HTTP request to Spring"] --> B["CORS filter / CORS integration"]
     B --> C["CorsConfigurationSource"]
-    C --> D["UrlBasedCorsConfigurationSource: tìm policy theo path"]
-    D --> E{"Có CorsConfiguration phù hợp?"}
-    E -- "Có" --> F["CORS processor kiểm tra Origin, method, headers"]
-    E -- "Không" --> G["Không có policy CORS cho path này"]
-    F --> H{"Preflight hợp lệ?"}
-    H -- "Có" --> I["Trả lời OPTIONS bằng CORS headers"]
-    H -- "Không" --> J["Từ chối preflight"]
-    F --> K["Actual request: xử lý CORS và chuyển tiếp khi phù hợp"]
+    C --> D["UrlBasedCorsConfigurationSource: find policy by path"]
+    D --> E{"Matching CorsConfiguration found?"}
+    E -- "Yes" --> F["CORS processor checks Origin, method, headers"]
+    E -- "No" --> G["No CORS policy for this path"]
+    F --> H{"Valid preflight?"}
+    H -- "Yes" --> I["Reply to OPTIONS with CORS headers"]
+    H -- "No" --> J["Reject preflight"]
+    F --> K["Actual request: handle CORS and forward if valid"]
     K --> L["Authentication / authorization / CSRF / endpoint"]
 ~~~
 
-Đây là sơ đồ trách nhiệm logic; đường đi cụ thể phụ thuộc stack Servlet/Reactive và việc request là preflight hay actual request. Một request không mang `Origin` có thể là request HTTP thông thường và không cần xử lý như CORS request.
+This is a logical responsibility diagram; the exact execution path depends on the Servlet/Reactive stack and whether the request is a preflight or an actual request. A request carrying no `Origin` may be a regular HTTP request and need not be processed as a CORS request.
 
-### 2.1. `CorsConfiguration` mô tả cái gì?
+### 2.1. What does `CorsConfiguration` describe?
 
-Ví dụ một chính sách:
+Example of a policy:
 
 ~~~java
 import java.util.List;
@@ -74,20 +74,20 @@ config.setAllowCredentials(true);
 config.setMaxAge(600L);
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `allowedOrigins` là **origin của frontend** được browser cho phép đọc phản hồi cross-origin. Giá trị cần có scheme và host, thêm port nếu không dùng port mặc định.
-- `allowedMethods` liệt kê HTTP methods được phép qua kiểm tra preflight.
-- `allowedHeaders` liệt kê request headers được phép nếu preflight yêu cầu.
-- `exposedHeaders` cho phép JavaScript đọc thêm các **response headers** ngoài nhóm mặc định.
-- `allowCredentials(true)` hỗ trợ browser chia sẻ response của request ở credentials mode `include`, khi các điều kiện CORS còn lại đạt.
-- `maxAge` là số giây browser có thể cache kết quả preflight, chịu giới hạn của từng trình duyệt.
+- `allowedOrigins` lists the **frontend origins** the browser allows to read cross-origin responses. Values must include scheme and host, plus port if non-default.
+- `allowedMethods` lists HTTP methods permitted through the preflight check.
+- `allowedHeaders` lists request headers permitted if requested during preflight.
+- `exposedHeaders` lets JavaScript read additional **response headers** beyond the default group.
+- `allowCredentials(true)` enables the browser to expose responses for requests in credentials mode `include`, when remaining CORS conditions pass.
+- `maxAge` is the number of seconds the browser may cache the preflight result, subject to each browser's cap.
 
-Các trường trên là quyền CORS, **không** tạo user, session, endpoint hay quyền truy cập database.
+These fields are CORS permissions; they **do not** create users, sessions, endpoints, or database access rights.
 
-### 2.2. `CorsConfigurationSource` nhận request, trả chính sách
+### 2.2. `CorsConfigurationSource` takes a request, returns a policy
 
-Ở Servlet, giao diện dùng phương thức dạng:
+In Servlet, the interface defines a method of the form:
 
 ~~~java
 CorsConfiguration getCorsConfiguration(
@@ -95,9 +95,9 @@ CorsConfiguration getCorsConfiguration(
 );
 ~~~
 
-Nó trả một `CorsConfiguration` phù hợp hoặc `null` nếu không tìm thấy chính sách. `null` **không có nghĩa mọi origin được phép**. Khi một preflight đến đường dẫn không có cấu hình CORS, bộ xử lý CORS mặc định có thể từ chối nó; với actual request, kết quả phụ thuộc đường xử lý nhưng browser vẫn không được đọc response nếu thiếu CORS headers hợp lệ.
+It returns a matching `CorsConfiguration` or `null` if no policy is found. `null` **does not mean all origins are allowed**. When a preflight arrives at a path with no CORS configuration, the default CORS processor may reject it; for an actual request, the outcome depends on the processing path, yet the browser still cannot read the response without valid CORS headers.
 
-Ở Reactive, nguồn CORS dùng kiểu request khác:
+In Reactive, the CORS source uses a different request type:
 
 ~~~java
 CorsConfiguration getCorsConfiguration(
@@ -105,11 +105,11 @@ CorsConfiguration getCorsConfiguration(
 );
 ~~~
 
-Hai API không thể tùy tiện hoán đổi dù có cùng tên `CorsConfigurationSource`. Các import chính xác sẽ được minh họa ở phần Servlet và Reactive.
+The two APIs cannot be swapped arbitrarily even though they share the name `CorsConfigurationSource`. Exact imports are shown in the Servlet and Reactive sections.
 
-## 3. `UrlBasedCorsConfigurationSource` ánh xạ chính sách theo path
+## 3. `UrlBasedCorsConfigurationSource` maps policies by path
 
-Khi API có nhiều nhóm endpoint, bạn không cần tự viết `if/else` kiểm tra từng URL. Có thể đăng ký các mẫu đường dẫn:
+When an API has multiple endpoint groups, you do not need to write manual `if/else` checks per URL. You can register path patterns:
 
 ~~~java
 import org.springframework.web.cors.CorsConfiguration;
@@ -122,45 +122,45 @@ source.registerCorsConfiguration("/api/**", publicFrontendPolicy);
 source.registerCorsConfiguration("/admin/**", adminFrontendPolicy);
 ~~~
 
-Ở đây:
+Here:
 
-- Request `/api/orders` hoặc `/api/profile` nhận chính sách `publicFrontendPolicy`.
-- Request `/admin/reports` nhận chính sách `adminFrontendPolicy`.
-- Request `/assets/logo.svg` không nhận chính sách nào qua hai mục đăng ký trên.
+- Requests to `/api/orders` or `/api/profile` receive `publicFrontendPolicy`.
+- Requests to `/admin/reports` receive `adminFrontendPolicy`.
+- Requests to `/assets/logo.svg` match neither of those two registrations.
 
-Tên `publicFrontendPolicy` chỉ là biến Java minh họa; dù API gọi là public hay private, **bảo mật thực tế vẫn do authentication và authorization quyết định**.
+The name `publicFrontendPolicy` is merely an illustrative Java variable; whether an API is called public or private, **actual security is still determined by authentication and authorization**.
 
-**Phân biệt hai loại pattern:**
+**Distinguish the two types of patterns:**
 
-| Mục đích | Ví dụ | So khớp cái gì? |
+| Purpose | Example | What does it match? |
 | --- | --- | --- |
-| Đăng ký URL trong `UrlBasedCorsConfigurationSource` | `"/api/**"` | **Path request tới API**, chẳng hạn `/api/orders` |
-| `CorsConfiguration#setAllowedOrigins` | `"https://app.example.com"` | **Origin của trang gọi** |
-| `CorsConfiguration#setAllowedOriginPatterns` | `"https://*.ui.example.com"` | **Origin của trang gọi** theo pattern được Spring hỗ trợ |
+| URL registration in `UrlBasedCorsConfigurationSource` | `"/api/**"` | **Request path to the API**, such as `/api/orders` |
+| `CorsConfiguration#setAllowedOrigins` | `"https://app.example.com"` | **Origin of the calling page** |
+| `CorsConfiguration#setAllowedOriginPatterns` | `"https://*.ui.example.com"` | **Origin of the calling page** using Spring-supported patterns |
 
-Đưa `https://app.example.com/dashboard` vào `registerCorsConfiguration` là nhầm: giá trị đăng ký ở đây là **đường dẫn của API**, không phải URL đầy đủ của frontend.
+Passing `https://app.example.com/dashboard` to `registerCorsConfiguration` is a mistake: the value registered here is the **API path**, not the full frontend URL.
 
-### 3.1. Đường dẫn phải thực sự khớp
+### 3.1. The path must actually match
 
-Ví dụ một cấu hình chỉ đăng ký:
+For example, a configuration registers only:
 
 ~~~java
 source.registerCorsConfiguration("/api/**", config);
 ~~~
 
-Preflight tới `/api/orders` có cơ hội tìm thấy chính sách đó. Preflight tới `/admin/reports` hoặc `/health` không được cấu hình này bao phủ.
+A preflight to `/api/orders` can find that policy. A preflight to `/admin/reports` or `/health` is not covered by this configuration.
 
-Cần lưu ý khi hệ thống có servlet context path, reverse proxy rewrite, gateway prefix, router hoặc nhiều servlet mapping: đường dẫn mà nguồn CORS thực tế so khớp có thể khác URL mà frontend nhìn thấy. Hãy kiểm tra path được chuyển tới ứng dụng sau khi qua các lớp routing thay vì đoán theo địa chỉ bên ngoài.
+Be mindful when the system has a servlet context path, reverse proxy rewrite, gateway prefix, router, or multiple servlet mappings: the path that the CORS source actually matches against may differ from the URL seen by the frontend. Inspect the path delivered to the application after routing layers instead of guessing from the external URL.
 
-### 3.2. Không dựa vào thứ tự hoặc cách gộp cấu hình chồng lấn
+### 3.2. Do not rely on ordering or merging overlapping configurations
 
-Giả sử đăng ký cả `"/**"` và `"/admin/**"`. Đừng mặc định hai cấu hình sẽ được cộng dồn hay luôn chọn chính sách chặt hơn theo trực giác. Cách xác định cấu hình áp dụng còn liên quan cơ chế matching và thiết lập nguồn CORS ở phiên bản framework.
+Suppose both `"/**"` and `"/admin/**"` are registered. Do not assume the two configurations merge additively or always pick the stricter policy intuitively. How the active configuration is resolved depends on matching semantics and CORS source behavior in your framework version.
 
-Để dễ kiểm tra, ưu tiên **các tập path không chồng lấn**, chẳng hạn `/api/**` và `/admin/**`, hoặc xác minh bằng test rõ ràng khi buộc phải dùng các mẫu chồng lấn.
+For auditability, prefer **non-overlapping path sets**, such as `/api/**` and `/admin/**`, or verify explicitly with tests when overlapping patterns are unavoidable.
 
-## 4. Cấu hình đầy đủ cho Servlet / Spring MVC
+## 4. Complete configuration for Servlet / Spring MVC
 
-Dưới đây là cách thực tế để đưa chính sách CORS vào Spring Security Servlet. Ví dụ tạo nguồn cấu hình cho hai nhóm URL có quyền CORS khác nhau:
+Here is a practical way to wire CORS policies into Spring Security Servlet. This example creates a configuration source for two URL groups with different CORS permissions:
 
 ~~~java
 import java.util.List;
@@ -220,22 +220,22 @@ class ServletCorsSecurityConfiguration {
 }
 ~~~
 
-Các quyết định cần chú ý:
+Key decisions to note:
 
-1. `@Bean CorsConfigurationSource` tạo nguồn cấu hình để Spring Security sử dụng.
-2. `registerCorsConfiguration("/api/**", api)` ràng buộc **chính sách API** với các endpoint tương ứng; `"/admin/**"` được một chính sách khác.
-3. `http.cors(cors -> cors.configurationSource(...))` chỉ rõ nguồn CORS sử dụng trong **security filter chain**. Cách viết tường minh hữu ích nếu ứng dụng có nhiều nguồn cấu hình hoặc nhiều filter chains.
-4. `authorizeHttpRequests` tiếp tục kiểm tra **quyền truy cập endpoint**. CORS thành công không làm mất hiệu lực `authenticated()` hay `denyAll()`.
-5. Spring Security cần có cơ chế xác thực phù hợp với hệ thống thật (form login, session, OAuth2 resource server hoặc cách khác). Đoạn mã trên tập trung vào CORS nên **chưa triển khai toàn bộ cơ chế đăng nhập**.
-6. CSRF protection của Spring Security cần được cấu hình phù hợp với mô hình ứng dụng. **Không tắt CSRF chỉ để tránh lỗi preflight** khi API xác thực bằng cookie phiên.
+1. `@Bean CorsConfigurationSource` creates the configuration source for Spring Security to use.
+2. `registerCorsConfiguration("/api/**", api)` binds the **API policy** to the corresponding endpoints; `"/admin/**"` receives a separate policy.
+3. `http.cors(cors -> cors.configurationSource(...))` explicitly specifies the CORS source used in the **security filter chain**. Explicit wiring is helpful if the application has multiple configuration sources or multiple filter chains.
+4. `authorizeHttpRequests` continues checking **endpoint access permissions**. CORS succeeding does not override `authenticated()` or `denyAll()`.
+5. Spring Security still needs an authentication mechanism fitting the real system (form login, sessions, OAuth2 resource server, or another approach). The snippet above focuses on CORS and **does not yet implement the full login setup**.
+6. Spring Security's CSRF protection must be configured appropriately for the application model. **Do not disable CSRF just to avoid preflight errors** when the API authenticates via session cookies.
 
-Nếu ứng dụng chỉ có một nguồn `CorsConfigurationSource` phù hợp, có thể dùng `http.cors(Customizer.withDefaults())`. Cách cấu hình tường minh giúp người đọc biết chính xác policy nào đang được áp dụng, nhất là dự án có nhiều bean hoặc cấu hình MVC khác nhau.
+If the application has only a single matching `CorsConfigurationSource` bean, you can use `http.cors(Customizer.withDefaults())`. Explicit wiring helps readers know exactly which policy applies, especially in projects with multiple beans or MVC configurations.
 
-### 4.1. Không dùng wildcard origin cùng credentials
+### 4.1. Do not combine wildcard origin with credentials
 
-Với request `fetch(..., { credentials: "include" })`, response không được dùng `Access-Control-Allow-Origin: *` để cho JavaScript đọc dữ liệu.
+For `fetch(..., { credentials: "include" })` requests, the response cannot use `Access-Control-Allow-Origin: *` to let JavaScript read data.
 
-Sai:
+Wrong:
 
 ~~~java
 CorsConfiguration config = new CorsConfiguration();
@@ -243,27 +243,27 @@ config.setAllowedOrigins(List.of("*"));
 config.setAllowCredentials(true);
 ~~~
 
-Đây là kết hợp không hợp lệ; Spring có thể báo lỗi khi áp dụng chính sách. Trong ví dụ Servlet ở trên, `allowedOrigins` là danh sách các origin cụ thể. `allowedOriginPatterns` cũng có thể hoạt động với credentials vì Spring trả origin đã khớp, nhưng phải kiểm soát phạm vi hostname được tin cậy, đặc biệt khi có subdomain do người dùng tự quản lý.
+This is an invalid combination; Spring may throw an error when applying the policy. In the Servlet example above, `allowedOrigins` is a list of specific origins. `allowedOriginPatterns` can also work with credentials because Spring returns the matched origin, but you must govern the trusted hostname scope carefully, especially when user-managed subdomains exist.
 
-### 4.2. `applyPermitDefaultValues()` có phù hợp không?
+### 4.2. Is `applyPermitDefaultValues()` appropriate?
 
-`CorsConfiguration` có phương thức `applyPermitDefaultValues()` để tạo bộ giá trị mặc định tiện dùng, trong đó có phạm vi origin/header rộng cho nhiều trường hợp. Nó không phải một **mẫu chính sách an toàn mặc định cho API chứa dữ liệu cá nhân**.
+`CorsConfiguration` offers `applyPermitDefaultValues()` for convenient defaults, which includes a broad origin/header scope for many scenarios. It is not a **secure-by-default policy template for APIs carrying personal data**.
 
 ~~~java
 CorsConfiguration config = new CorsConfiguration();
 config.applyPermitDefaultValues();
 
-// Thu hẹp lại theo hệ thống thật trước khi dùng cho dữ liệu nhạy cảm.
+// Narrow down to the real system before using for sensitive data.
 config.setAllowedOrigins(List.of("https://app.example.com"));
 config.setAllowedMethods(List.of("GET", "POST"));
 config.setAllowedHeaders(List.of("Content-Type", "Authorization"));
 ~~~
 
-Cần hiểu chính xác những giá trị mà phương thức này đặt và kiểm tra lại policy sau khi ghi đè. Với API production, khai báo rõ từng quyền như ví dụ chính thường dễ kiểm soát hơn.
+Understand the exact values set by this method and re-check the policy after overriding them. For production APIs, explicitly declaring each permission as in the main example is usually easier to audit.
 
-## 5. Request đi qua nguồn CORS như thế nào?
+## 5. How does a request flow through the CORS source?
 
-Xét frontend tại `https://app.example.com` gọi API để cập nhật hồ sơ:
+Consider a frontend at `https://app.example.com` calling the API to update a profile:
 
 ~~~javascript
 await fetch("https://api.example.com/api/profile", {
@@ -277,7 +277,7 @@ await fetch("https://api.example.com/api/profile", {
 });
 ~~~
 
-Vì `PUT` và `Content-Type: application/json` không thuộc điều kiện CORS-safelisted tương ứng, browser cần preflight:
+Because `PUT` and `Content-Type: application/json` do not meet the corresponding CORS-safelisted conditions, the browser needs a preflight:
 
 ~~~http
 OPTIONS /api/profile HTTP/1.1
@@ -287,16 +287,16 @@ Access-Control-Request-Method: PUT
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Luồng logic trong Spring Security Servlet:
+Logical flow in Spring Security Servlet:
 
-1. Request `OPTIONS /api/profile` đến chuỗi filter có cấu hình CORS.
-2. Bộ xử lý CORS hỏi `CorsConfigurationSource` lấy chính sách cho request.
-3. `UrlBasedCorsConfigurationSource` thấy `/api/profile` khớp `/api/**` và trả về `api` `CorsConfiguration`.
-4. Bộ xử lý CORS kiểm tra `Origin` có được phép, `PUT` có trong `allowedMethods`, các header được hỏi có trong `allowedHeaders` không.
-5. Nếu hợp lệ, CORS trả lời preflight kèm các header được phép; browser có thể gửi actual `PUT`.
-6. **Actual PUT** mới đi qua các lớp authentication, authorization và CSRF thích hợp của ứng dụng.
+1. Request `OPTIONS /api/profile` reaches the filter chain configured with CORS.
+2. The CORS processor asks `CorsConfigurationSource` for the policy matching the request.
+3. `UrlBasedCorsConfigurationSource` sees `/api/profile` matches `/api/**` and returns the `api` `CorsConfiguration`.
+4. The CORS processor checks whether `Origin` is allowed, `PUT` is in `allowedMethods`, and requested headers are in `allowedHeaders`.
+5. If valid, CORS replies to the preflight with permitted headers; the browser can then send the actual `PUT`.
+6. Only the **actual PUT** passes through the application's authentication, authorization, and CSRF layers.
 
-Ví dụ preflight response:
+Example preflight response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -308,7 +308,7 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Trên actual response, API phải tiếp tục cho phép browser đọc theo CORS:
+On the actual response, the API must continue permitting browser reads under CORS:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -317,35 +317,35 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Preflight thông thường **không mang credentials của actual request**. Nếu security filter đòi cookie hoặc bearer token ngay ở bước OPTIONS, browser có thể không bao giờ gửi được request chính. Đó là lý do cần xử lý CORS **trước** các bước bảo mật yêu cầu xác thực.
+Preflights normally **do not carry the actual request's credentials**. If a security filter demands a cookie or bearer token at the OPTIONS step, the browser may never send the main request. That is why CORS must be handled **before** security steps requiring authentication.
 
-### 5.1. Source theo URL chỉ chọn policy; CORS processor quyết định chấp nhận
+### 5.1. The URL-based source only selects a policy; the CORS processor decides acceptance
 
-Nếu người dùng mở một trang tại `https://evil.example.org`, request có thể vẫn khớp **path** `/api/profile` và do đó source vẫn trả cùng cấu hình `api`. Nhưng `api.allowedOrigins` không có `https://evil.example.org`, nên bộ xử lý CORS từ chối preflight hoặc không cấp quyền đọc response.
+If a user opens a page at `https://evil.example.org`, the request may still match the `/api/profile` **path** and therefore the source still returns the same `api` configuration. However, `api.allowedOrigins` does not contain `https://evil.example.org`, so the CORS processor rejects the preflight or denies read permission on the response.
 
-Đây là sự khác biệt có chủ đích:
+This distinction is intentional:
 
-- **Path matching:** chọn tập quy tắc cần kiểm tra.
-- **Origin/method/header matching:** quyết định request CORS có được phép trong tập quy tắc đó không.
+- **Path matching:** selects the rule set to evaluate.
+- **Origin/method/header matching:** decides whether the CORS request is permitted under that rule set.
 
-### 5.2. Nếu URL không có cấu hình?
+### 5.2. What if a URL has no configuration?
 
-Giả sử chỉ đăng ký `/api/**` và `/admin/**`. Request tới `/internal/metrics` không nhận chính sách từ nguồn CORS đó.
+Suppose only `/api/**` and `/admin/**` are registered. A request to `/internal/metrics` receives no policy from that CORS source.
 
-Với preflight đến path không có CORS policy, xử lý mặc định có thể từ chối request. Với request thông thường, server có thể vẫn trả HTTP status/body tùy route và security chain, nhưng browser không chia sẻ cross-origin response nếu không có CORS header phù hợp.
+For a preflight hitting a path with no CORS policy, default handling may reject the request. For a regular request, the server may still return an HTTP status/body depending on routing and the security chain, but the browser will not expose the cross-origin response without appropriate CORS headers.
 
-**Không đánh đồng absence of CORS configuration với `permitAll()` hay `denyAll()` về authorization.** Đó là những quyết định bảo mật khác, cần cấu hình riêng.
+**Do not equate the absence of a CORS configuration with `permitAll()` or `denyAll()` for authorization.** Those are separate security decisions that must be configured independently.
 
-## 6. Reactive / WebFlux: cùng ý tưởng, kiểu request khác
+## 6. Reactive / WebFlux: same idea, different request type
 
-Trong Reactive stack, Spring dùng package:
+In the Reactive stack, Spring uses packages:
 
 - `org.springframework.web.cors.reactive.CorsConfigurationSource`
 - `org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource`
 
-Nguồn CORS ở đây làm việc với `ServerWebExchange`. Không nhập nhằng chúng với `org.springframework.web.cors.CorsConfigurationSource` và `org.springframework.web.cors.UrlBasedCorsConfigurationSource` của Servlet.
+The CORS source here works with `ServerWebExchange`. Do not mix them up with Servlet's `org.springframework.web.cors.CorsConfigurationSource` and `org.springframework.web.cors.UrlBasedCorsConfigurationSource`.
 
-Ví dụ cấu hình với `ServerHttpSecurity`:
+Configuration example with `ServerHttpSecurity`:
 
 ~~~java
 import java.util.List;
@@ -402,17 +402,17 @@ class ReactiveCorsSecurityConfiguration {
 }
 ~~~
 
-Luồng browser và ý nghĩa policy giống Servlet. Sự khác biệt quan trọng là cơ chế xử lý request trong WebFlux và các lớp nguồn CORS reactive.
+Browser flow and policy semantics are the same as Servlet. The key difference is the request processing model in WebFlux and the reactive CORS source classes.
 
-Trong ứng dụng Reactive, một cách tổ chức khác là dùng `CorsWebFilter` với nguồn CORS reactive. Khi đó phải kiểm soát **thứ tự filter** so với Spring Security và tránh cùng lúc chèn các response headers CORS từ nhiều nơi. Một ví dụ sử dụng trực tiếp qua `ServerHttpSecurity.cors(...)` như trên giúp nhìn thấy mối liên hệ giữa security chain và policy source.
+In Reactive applications, an alternative organization is using `CorsWebFilter` with a reactive CORS source. In that case, you must control **filter ordering** relative to Spring Security and avoid injecting CORS response headers from multiple places simultaneously. Passing it directly via `ServerHttpSecurity.cors(...)` as shown above makes the link between the security chain and policy source explicit.
 
-Session/CSRF trên Reactive cần được cấu hình theo các API bảo mật reactive tương ứng; không giả định cấu hình servlet session cookie sẽ tự áp dụng.
+Session/CSRF on Reactive must be configured using the corresponding reactive security APIs; do not assume servlet session cookie configuration applies automatically.
 
-## 7. Một source hay nhiều source? Những lựa chọn triển khai
+## 7. One source or multiple sources? Deployment choices
 
-### 7.1. Dùng một source có nhiều đường dẫn
+### 7.1. Using one source with multiple paths
 
-Khi các endpoint thuộc một ứng dụng và cấu hình CORS có thể phân chia theo path, một `UrlBasedCorsConfigurationSource` thường dễ quan sát:
+When endpoints belong to one application and CORS policies divide cleanly by path, a single `UrlBasedCorsConfigurationSource` is usually easy to inspect:
 
 ~~~java
 UrlBasedCorsConfigurationSource source =
@@ -422,30 +422,30 @@ source.registerCorsConfiguration("/api/**", apiCors);
 source.registerCorsConfiguration("/admin/**", adminCors);
 ~~~
 
-Mỗi cấu hình có thể chọn origin, method, headers và credentials khác nhau. Hãy giữ path patterns rõ ràng, test phản hồi tại **mỗi nhóm route** và xem chúng có cần được bảo vệ bởi các security chains khác nhau không.
+Each configuration can select different origins, methods, headers, and credentials settings. Keep path patterns clear, test responses on **each route group**, and consider whether they should be protected by separate security chains.
 
-### 7.2. Nếu có nhiều SecurityFilterChain
+### 7.2. When there are multiple `SecurityFilterChain` beans
 
-Một ứng dụng Servlet có thể có nhiều `SecurityFilterChain` với `securityMatcher(...)` khác nhau. Mỗi chain có thể có tập rule authorization và nguồn CORS riêng. Cần đảm bảo **chain thực sự khớp request** đã bật CORS hoặc có filter CORS phù hợp trong pipeline.
+A Servlet application may have multiple `SecurityFilterChain` beans with different `securityMatcher(...)` rules. Each chain can have its own authorization rules and CORS source. Make sure **the chain actually matching the request** has CORS enabled or has an appropriate CORS filter in its pipeline.
 
-Ví dụ về ý tưởng cấu hình:
+Configuration concept example:
 
 ~~~java
-// Minh họa ý tưởng: mỗi chain gắn với nguồn CORS đúng phạm vi.
+// Illustrates the idea: each chain binds to the CORS source for its scope.
 http.securityMatcher("/api/**")
     .cors(cors -> cors.configurationSource(apiCorsSource));
 ~~~
 
-Đoạn trên chỉ là một phần của cấu hình chain; một bean `SecurityFilterChain` hoàn chỉnh còn cần `build()` và các rule bảo mật liên quan. Đừng chỉ đăng ký `CorsConfigurationSource` bean rồi mặc định tất cả chains và gateway đều tự áp dụng giống nhau.
+The snippet above is only a fragment of a chain configuration; a complete `SecurityFilterChain` bean also requires `build()` and relevant security rules. Do not just register a `CorsConfigurationSource` bean and assume every chain and gateway automatically behaves identically.
 
-Nếu Spring context có **nhiều bean `CorsConfigurationSource`**, Spring Security không nhất thiết tự chọn đúng bean. Trong trường hợp đó, cấu hình tường minh `cors.configurationSource(...)` cho chain liên quan giúp tránh mơ hồ.
+If the Spring context contains **multiple `CorsConfigurationSource` beans**, Spring Security will not necessarily pick the right one automatically. In that case, explicitly configuring `cors.configurationSource(...)` on the relevant chain eliminates ambiguity.
 
-### 7.3. Nếu đã dùng `@CrossOrigin` hoặc `WebMvcConfigurer`
+### 7.3. When `@CrossOrigin` or `WebMvcConfigurer` is already used
 
-Spring MVC hỗ trợ khai báo CORS trong controller bằng `@CrossOrigin`, hoặc global MVC config qua `WebMvcConfigurer#addCorsMappings`:
+Spring MVC supports declaring CORS on controllers with `@CrossOrigin`, or global MVC configuration via `WebMvcConfigurer#addCorsMappings`:
 
 ~~~java
-// Ví dụ ý tưởng MVC (Servlet):
+// MVC (Servlet) concept example:
 @Override
 public void addCorsMappings(CorsRegistry registry) {
     registry.addMapping("/api/**")
@@ -454,62 +454,62 @@ public void addCorsMappings(CorsRegistry registry) {
 }
 ~~~
 
-Spring Security có thể tích hợp với cấu hình CORS của MVC trong trường hợp phù hợp (chẳng hạn khi MVC hiện diện và không có nguồn CORS riêng được cung cấp). Tuy nhiên khi hệ thống đã dùng `CorsConfigurationSource` riêng, cần xác định đâu là nguồn chính sách thực sự đang được Security sử dụng.
+Spring Security can integrate with MVC CORS configuration in appropriate setups (for example when MVC is present and no separate CORS source is provided). However, when the system already uses a dedicated `CorsConfigurationSource`, identify which policy source Security is actually executing.
 
-**Không mặc định cấu hình ở controller sẽ tự sửa mọi preflight bị filter xác thực chặn trước đó.** CORS phải được xử lý đủ sớm. Đồng thời tránh khai báo ở MVC, Spring Security, gateway và reverse proxy những allowlist khác nhau, dẫn đến response thiếu hoặc trùng `Access-Control-Allow-Origin`.
+**Do not assume controller-level configuration automatically fixes preflights blocked earlier by authentication filters.** CORS must be processed early enough. Also avoid declaring differing allowlists across MVC, Spring Security, gateways, and reverse proxies, which leads to missing or duplicate `Access-Control-Allow-Origin` headers.
 
-### 7.4. Khi cần chính sách động
+### 7.4. When a dynamic policy is needed
 
-Một ứng dụng đa tenant có thể cần allowlist origin phụ thuộc tenant đã được xác minh. Vì `CorsConfigurationSource` là giao diện, có thể xây dựng triển khai riêng theo route hoặc registry chính sách được quản trị.
+A multi-tenant application may need an origin allowlist dependent on verified tenants. Because `CorsConfigurationSource` is an interface, you can implement a custom source backed by routes or a governed policy registry.
 
-Nguyên tắc:
+Principles:
 
-- Chọn chính sách theo thông tin đáng tin cậy của ứng dụng và path/tenant được xác định.
-- Đối chiếu origin của request với **allowlist đã được xác minh và có cơ chế thu hồi**.
-- Không làm kiểu “đọc `Origin` nào thì lập tức tạo policy cho phép origin đó” khi API chứa dữ liệu nhạy cảm.
-- Vẫn kiểm soát quyền truy cập dữ liệu tenant bằng authentication và authorization; chỉ allowlist CORS là chưa đủ.
+- Select policies using trusted application state and identified path/tenant.
+- Match the request's origin against a **verified allowlist with a revocation mechanism**.
+- Never follow a pattern of "whatever `Origin` arrives, immediately generate a policy permitting it" when the API holds sensitive data.
+- Continue enforcing tenant data access via authentication and authorization; a CORS allowlist alone is never enough.
 
-Với nhiều tenant có hostname do họ tự vận hành, việc xác minh quyền sở hữu domain và phân quyền tenant quan trọng hơn việc viết một pattern mở toàn bộ `https://*`.
+With multiple tenants operating their own hostnames, verifying domain ownership and enforcing tenant authorization matter far more than writing a pattern that opens all of `https://*`.
 
-## 8. Sai khác giữa policy source và bảo mật endpoint
+## 8. Differences between the policy source and endpoint security
 
-Một số tình huống phải hiểu rõ:
+Several situations must be understood clearly:
 
-| Tình huống | Source / CORS xử lý | Bảo mật endpoint xử lý |
+| Situation | Source / CORS handling | Endpoint security handling |
 | --- | --- | --- |
-| Frontend đúng origin gọi `GET /api/products` | Chọn policy `/api/**`, cấp quyền đọc khi hợp lệ | Có thể cho phép public hoặc bắt login theo rule |
-| Frontend không tin cậy gọi `GET /api/me` | Không cấp quyền JavaScript đọc response | Vẫn phải xác thực và phân quyền request trên server |
-| Browser hỏi `OPTIONS /api/orders` | Preflight xét origin/method/headers và trả lời khi hợp lệ | Không nên đòi cookie/token của actual request tại bước preflight |
-| Người dùng thường thực hiện `PUT /admin/users` | Policy admin có thể cho origin quản trị qua CORS | Authorization vẫn từ chối nếu user không đủ quyền |
-| Actual `POST` thiếu CSRF token | CORS có thể hợp lệ | CSRF protection có thể trả 403 |
-| Request không có header `Origin` từ backend khác | Không phải trường hợp CORS browser thông thường | AuthN/AuthZ và kiểm soát API vẫn bắt buộc |
+| Frontend with valid origin calls `GET /api/products` | Selects `/api/**` policy, grants read access if valid | May allow public access or require login per rules |
+| Untrusted frontend calls `GET /api/me` | Does not grant JavaScript read permission | Server must still authenticate and authorize the request |
+| Browser asks `OPTIONS /api/orders` | Preflight checks origin/method/headers and replies if valid | Must not demand actual request's cookies/tokens at preflight |
+| Regular user executes `PUT /admin/users` | Admin policy may allow admin origin via CORS | Authorization still rejects if the user lacks privileges |
+| Actual `POST` lacks CSRF token | CORS may be valid | CSRF protection may return 403 |
+| Request without `Origin` header from another backend | Not a normal browser CORS case | AuthN/AuthZ and API controls remain mandatory |
 
-**CORS không phải firewall của server và không thay thế CSRF.** Một số request cross-site không cần preflight vẫn có thể tới backend; việc browser từ chối đọc body không ngăn hành vi thay đổi trạng thái nếu API thiếu bảo vệ CSRF thích hợp.
+**CORS is not a server firewall and does not replace CSRF.** Certain cross-site requests needing no preflight can still reach the backend; the browser blocking body reads does not prevent state-changing behavior if the API lacks appropriate CSRF protection.
 
-CSP `connect-src` là chính sách riêng do frontend nhận về, giới hạn nơi frontend có thể kết nối. HSTS và TLS giúp bảo vệ kết nối HTTPS; HTTP firewall xử lý những dạng request HTTP không hợp lệ/nguy hiểm; các cơ chế này bổ sung cho nhau chứ không được thay thế bằng `UrlBasedCorsConfigurationSource`.
+CSP `connect-src` is a separate policy received by the frontend limiting where the frontend may connect. HSTS and TLS protect HTTPS connections; the HTTP firewall handles invalid/dangerous HTTP request forms; these mechanisms complement each other and are never replaced by `UrlBasedCorsConfigurationSource`.
 
-## 9. Kiểm thử chọn đúng policy theo path và origin
+## 9. Testing policy selection by path and origin
 
-### 9.1. Ma trận kiểm thử
+### 9.1. Test matrix
 
-Với cấu hình hai path trong mục Servlet:
+With the two-path configuration in the Servlet section:
 
-| Request path | `Origin` | Method preflight | Kỳ vọng |
+| Request path | `Origin` | Preflight method | Expected outcome |
 | --- | --- | --- | --- |
-| `/api/profile` | `https://app.example.com` | `PUT` | Được phép nếu header được hỏi cũng hợp lệ |
-| `/api/profile` | `https://admin.example.com` | `PUT` | Bị từ chối: policy `/api/**` không cho origin admin |
-| `/admin/reports` | `https://admin.example.com` | `POST` | Được phép nếu header hợp lệ |
-| `/admin/reports` | `https://app.example.com` | `POST` | Bị từ chối: policy `/admin/**` không cho origin app |
-| `/admin/reports` | `https://admin.example.com` | `PUT` | Bị từ chối: admin policy không cho `PUT` |
-| `/api/profile` | `https://evil.example.org` | `PUT` | Bị từ chối: origin ngoài allowlist |
-| `/unknown/path` | `https://app.example.com` | `PUT` | Không tìm thấy CORS config trong nguồn minh họa |
-| `/api/profile` | `https://app.example.com` | `PUT` + `x-admin-override` | Bị từ chối: header không được phép |
+| `/api/profile` | `https://app.example.com` | `PUT` | Allowed if requested headers are also valid |
+| `/api/profile` | `https://admin.example.com` | `PUT` | Rejected: `/api/**` policy does not allow admin origin |
+| `/admin/reports` | `https://admin.example.com` | `POST` | Allowed if headers are valid |
+| `/admin/reports` | `https://app.example.com` | `POST` | Rejected: `/admin/**` policy does not allow app origin |
+| `/admin/reports` | `https://admin.example.com` | `PUT` | Rejected: admin policy does not allow `PUT` |
+| `/api/profile` | `https://evil.example.org` | `PUT` | Rejected: origin outside allowlist |
+| `/unknown/path` | `https://app.example.com` | `PUT` | No CORS config found in the sample source |
+| `/api/profile` | `https://app.example.com` | `PUT` + `x-admin-override` | Rejected: header not permitted |
 
-Bảng này mô tả kiểm tra **preflight**. Một actual request không cần preflight có thể được gửi đến server trước khi browser chặn quyền đọc, nên không thể diễn giải mọi dòng “bị từ chối” là server chắc chắn không nhận request.
+This table describes **preflight** tests. An actual request that needs no preflight can still be sent to the server before the browser blocks read permission, so not every "rejected" row means the server definitely never received a request.
 
-### 9.2. Kiểm tra bằng curl
+### 9.2. Testing with curl
 
-**Preflight hợp lệ với policy `/api/**`:**
+**Valid preflight for `/api/**` policy:**
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/profile" \
@@ -518,7 +518,7 @@ curl -i -X OPTIONS "https://api.example.com/api/profile" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-**Cùng path nhưng origin không được phép:**
+**Same path but disallowed origin:**
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/profile" \
@@ -527,7 +527,7 @@ curl -i -X OPTIONS "https://api.example.com/api/profile" \
   -H "Access-Control-Request-Headers: content-type"
 ~~~
 
-**Đúng admin origin nhưng method không được phép:**
+**Valid admin origin but disallowed method:**
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/admin/reports" \
@@ -536,13 +536,13 @@ curl -i -X OPTIONS "https://api.example.com/admin/reports" \
   -H "Access-Control-Request-Headers: content-type"
 ~~~
 
-Đối với preflight thành công, kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và `Access-Control-Allow-Credentials` nếu dùng credentials. Bộ xử lý mặc định có thể trả HTTP `200` hoặc một mã 2xx tương ứng; preflight lỗi trong Spring thường trả `403 Invalid CORS request`, nhưng proxy/filter tùy biến có thể gây trạng thái khác.
+For a successful preflight, inspect `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Allow-Credentials` when credentials are used. The default processor may return HTTP `200` or an equivalent 2xx code; failed preflights in Spring typically return `403 Invalid CORS request`, though custom proxies/filters can produce different statuses.
 
-`curl` chỉ cho biết server trả HTTP header gì. Nó **không thực thi CORS của browser**, do đó cần thử thêm từ đúng origin frontend trong DevTools.
+`curl` only reveals which HTTP headers the server returns. It **does not enforce browser CORS**, so also test from the real frontend origin in DevTools.
 
-### 9.3. Ví dụ kiểm thử Servlet bằng MockMvc
+### 9.3. Servlet testing example with MockMvc
 
-Với ứng dụng Spring Boot, Spring Security và cấu hình mục 4, kiểm thử preflight theo path:
+With a Spring Boot, Spring Security application configured per section 4, test preflight per path:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -594,85 +594,85 @@ class UrlBasedCorsConfigurationSourceTest {
 }
 ~~~
 
-Các assertion ví dụ giả định Spring Security đã nạp chính sách CORS như ở mục 4 và bộ xử lý mặc định trả status tương ứng. Đây là **mẫu kiểm thử chưa chạy trên dự án cụ thể**. Khi dùng filter/gateway khác, có thể cần chỉnh kỳ vọng HTTP status; luôn kiểm tra quyền CORS thực tế thay vì chỉ nhìn mã status.
+These example assertions assume Spring Security has loaded the CORS policy as in section 4 and the default processor returns the corresponding statuses. This is a **test template not yet run against a concrete project**. With different filters/gateways, HTTP status expectations may need adjustment; always assert actual CORS permissions rather than relying solely on status codes.
 
-Với Reactive, dùng `WebTestClient` gửi `OPTIONS` và cùng các request headers để xác minh `SecurityWebFilterChain` thực tế. Nên thêm bài test dương/âm cho `/api/**`, `/admin/**` và path không được đăng ký.
+With Reactive, use `WebTestClient` sending `OPTIONS` with the same request headers to verify the real `SecurityWebFilterChain`. Include positive/negative tests for `/api/**`, `/admin/**`, and unregistered paths.
 
-## 10. Những lỗi cấu hình phổ biến
+## 10. Common configuration mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Frontend gửi OPTIONS nhận 401 | CORS chưa chạy trước authentication, hoặc chain khớp request thiếu CORS | Kiểm tra `http.cors` / `ServerHttpSecurity.cors` và filter chain thực tế |
-| `OPTIONS /api/orders` 404/405 | Gateway/router chặn OPTIONS hoặc path rewrite sai | Xem path sau rewrite và lớp trả response |
-| Chỉ `/api/**` hoạt động, `/admin/**` lỗi | Chưa đăng ký policy admin hoặc origin không thuộc admin policy | Đối chiếu path với `registerCorsConfiguration` |
-| App hoạt động khi chạy thẳng, lỗi khi qua gateway | Header CORS bị xóa, chèn trùng hoặc gateway dùng policy khác | So response tại gateway và backend |
-| `GET` qua được nhưng `POST application/json` lỗi | Preflight không cho method/header hoặc bị auth chặn | Xem `Access-Control-Request-*` và `Access-Control-Allow-*` |
-| Cookie không được gửi dù CORS đúng | Fetch mặc định `credentials: "same-origin"` hoặc cookie `SameSite`/`Secure`/Domain/Path | Kiểm tra Network, tab Cookies và credentials mode |
-| Request credentials báo wildcard error | `allowedOrigins("*")` hoặc proxy trả `Allow-Origin: *` | Chọn origin cụ thể với `Allow-Credentials: true` khi cần |
-| Frontend thấy lỗi CORS nhưng API log 403 | Actual request bị authorization/CSRF chặn; error response thiếu header CORS | Kiểm tra error response và security chain |
-| Cấu hình ở MVC khác cấu hình Security | Nhiều nguồn CORS hoặc tích hợp MVC không đúng | Xác định nguồn CORS đang thực thi |
-| Nhiều `CorsConfigurationSource` beans | Cấu hình tự động không chọn được nguồn chính xác | Chỉ định `configurationSource(...)` cho từng chain |
-| Frontend đổi port thì lỗi | Origin có port không khớp allowlist | Xem header `Origin` và danh sách origin |
-| Lúc đúng lúc sai qua cache | Response thiếu `Vary: Origin` hoặc cache trộn dữ liệu theo user | Rà soát key cache, `Vary` và `Cache-Control` |
+| Frontend receives 401 on OPTIONS | CORS does not run before authentication, or matching chain lacks CORS | Inspect `http.cors` / `ServerHttpSecurity.cors` and the active filter chain |
+| `OPTIONS /api/orders` returns 404/405 | Gateway/router blocks OPTIONS or wrong path rewrite | Inspect path after rewrite and layer returning the response |
+| Only `/api/**` works, `/admin/**` fails | Admin policy not registered or origin missing from admin policy | Compare paths against `registerCorsConfiguration` |
+| App works directly, fails behind gateway | CORS headers stripped, duplicated, or gateway applies a different policy | Compare responses at gateway and backend |
+| `GET` passes yet JSON `POST` fails | Preflight disallows method/header or is blocked by auth | Inspect `Access-Control-Request-*` and `Access-Control-Allow-*` |
+| Cookies not sent despite valid CORS | Fetch defaults to `credentials: "same-origin"` or cookie `SameSite`/`Secure`/Domain/Path | Inspect Network, Cookies tab, and credentials mode |
+| Credentialed request reports wildcard error | `allowedOrigins("*")` or proxy returns `Allow-Origin: *` | Select specific origin with `Allow-Credentials: true` when needed |
+| Frontend sees CORS error yet API logs 403 | Actual request blocked by authorization/CSRF; error response lacks CORS headers | Inspect error response and security chain |
+| MVC config differs from Security config | Multiple CORS sources or improper MVC integration | Identify which CORS source is actually executing |
+| Multiple `CorsConfigurationSource` beans | Auto-configuration cannot pick the intended source | Specify `configurationSource(...)` explicitly per chain |
+| Fails when frontend changes port | Origin with new port does not match allowlist | Inspect `Origin` header and origin list |
+| Intermittent failures behind cache | Response lacks `Vary: Origin` or cache mixes per-user data | Review cache keys, `Vary`, and `Cache-Control` |
 
-### Quy trình chẩn đoán trong DevTools
+### Diagnostic workflow in DevTools
 
-1. Tìm request API trong Network và xác định method, path, origin thực tế.
-2. Nếu có preflight `OPTIONS`, đọc ba header `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers`.
-3. So sánh path với policy đăng ký trong `UrlBasedCorsConfigurationSource`; xác nhận security chain đang xử lý request đó.
-4. Đối chiếu preflight response: `Allow-Origin`, `Allow-Methods`, `Allow-Headers`, `Allow-Credentials` khi cần.
-5. Nếu preflight đạt, xem **actual request** có được gửi và response có header CORS tương ứng không, kể cả response 401/403/500.
-6. Nếu lỗi liên quan cookie, kiểm tra riêng `credentials` của Fetch, `SameSite`, `Secure`, Domain/Path và chính sách browser.
-7. Nếu chỉ lỗi sau proxy/CDN, kiểm tra path rewrite, biến thể cache và header CORS bị chèn trùng.
+1. Find the API request in Network and verify its actual method, path, and origin.
+2. If an `OPTIONS` preflight exists, read `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`.
+3. Compare the path against registered policies in `UrlBasedCorsConfigurationSource`; confirm which security chain handles that request.
+4. Check the preflight response: `Allow-Origin`, `Allow-Methods`, `Allow-Headers`, and `Allow-Credentials` if needed.
+5. If preflight passes, verify whether the **actual request** is sent and whether its response carries matching CORS headers, including 401/403/500 responses.
+6. If the issue involves cookies, separately check Fetch `credentials`, `SameSite`, `Secure`, Domain/Path, and browser policies.
+7. If failures occur only behind a proxy/CDN, inspect path rewrites, cache variants, and duplicate injected CORS headers.
 
-Không dùng `fetch(..., { mode: "no-cors" })` để né lỗi: response trở nên opaque và JavaScript không đọc JSON như mong muốn.
+Never use `fetch(..., { mode: "no-cors" })` to dodge errors: the response becomes opaque and JavaScript cannot read JSON as intended.
 
-## 11. Những nguyên tắc thiết kế trong hệ thống nhiều lớp bảo vệ
+## 11. Design principles in a multi-layer defense system
 
-Trước khi triển khai chính sách CORS, xác nhận:
+Before deploying a CORS policy, confirm:
 
-- [ ] Mỗi nhóm endpoint có một nguồn policy rõ ràng, đường dẫn và origin được phép được tách bạch.
-- [ ] Path pattern `/api/**`, `/admin/**` được kiểm tra với route thực tế sau proxy/rewrite.
-- [ ] Source trả `CorsConfiguration` thích hợp cho request và không vô tình mở mọi origin.
-- [ ] CORS được tích hợp vào đúng Servlet `SecurityFilterChain` hoặc Reactive `SecurityWebFilterChain` để preflight không bị xác thực chặn.
-- [ ] Các origin cấp quyền đọc dữ liệu có credentials đều được quản lý và tin cậy; không phản chiếu mọi `Origin`.
-- [ ] Với nhiều sources/chains, cấu hình tường minh và kiểm tra request đi qua chain nào.
-- [ ] Không định nghĩa các header CORS mâu thuẫn tại MVC, Security và gateway.
-- [ ] Đã có kiểm thử cả preflight hợp lệ, sai origin, sai method, sai header, sai path và actual response.
-- [ ] CSRF, authentication, authorization, CSP, HSTS và bảo vệ session được đánh giá độc lập với CORS.
+- [ ] Each endpoint group has a clear policy source with separated paths and allowed origins.
+- [ ] Path patterns `/api/**`, `/admin/**` are tested against real routes after proxy/rewrites.
+- [ ] The source returns an appropriate `CorsConfiguration` for the request and does not inadvertently open all origins.
+- [ ] CORS is integrated into the proper Servlet `SecurityFilterChain` or Reactive `SecurityWebFilterChain` so preflights are not blocked by authentication.
+- [ ] Origins granted permission to read credentialed responses are governed and trusted; never reflect arbitrary `Origin` headers.
+- [ ] With multiple sources/chains, wiring is explicit and verified for which chain processes each request.
+- [ ] Conflicting CORS headers are not defined across MVC, Security, and gateways.
+- [ ] Tests cover valid preflights, wrong origin, wrong method, wrong header, wrong path, and actual responses.
+- [ ] CSRF, authentication, authorization, CSP, HSTS, and session protections are evaluated independently of CORS.
 
-Một `CorsConfigurationSource` được cấu hình tốt giúp browser giao tiếp đúng với API; nó không thay thế bảo mật tài nguyên phía server.
+A well-configured `CorsConfigurationSource` lets browsers communicate properly with your API; it never replaces server-side resource security.
 
-## 12. Câu hỏi vận dụng
+## 12. Applied questions
 
-**Tình huống 1.** `UrlBasedCorsConfigurationSource` đăng ký `"/api/**"` với `allowedOrigins("https://app.example.com")`. Request `OPTIONS /api/orders` có `Origin: https://evil.example.org`. Source có trả policy không? Trình duyệt có được gửi actual request sau preflight không?
+**Scenario 1.** `UrlBasedCorsConfigurationSource` registers `"/api/**"` with `allowedOrigins("https://app.example.com")`. Request `OPTIONS /api/orders` carries `Origin: https://evil.example.org`. Does the source return a policy? Will the browser send the actual request after preflight?
 
-**Đáp án:** Source có thể trả policy do path khớp. Nhưng CORS processor từ chối origin không có trong policy, vì vậy preflight không thành công và browser không gửi actual request của luồng này.
+**Answer:** The source can return a policy because the path matches. However, the CORS processor rejects the origin not present in the policy, so the preflight fails and the browser does not send this flow's actual request.
 
-**Tình huống 2.** Cấu hình `registerCorsConfiguration("/api/**", policy)` nhưng request được proxy chuyển vào backend tại `/service/api/orders`. Vì sao có thể lỗi CORS?
+**Scenario 2.** Configuration calls `registerCorsConfiguration("/api/**", policy)`, yet the proxy forwards requests to the backend at `/service/api/orders`. Why might CORS fail?
 
-**Đáp án:** Policy theo path có thể không khớp đường dẫn mà backend CORS xử lý. Cần xác minh path sau rewrite, servlet context path và route thực tế, rồi điều chỉnh mapping một cách có chủ đích.
+**Answer:** The path-based policy may not match the path handled by the backend CORS layer. Verify the path after rewrites, servlet context paths, and real routing, then adjust mappings intentionally.
 
-**Tình huống 3.** API có hai nhóm `/api/**` và `/admin/**` với allowlist khác nhau. Có nên dùng hai pattern path không chồng lấn trong cùng `UrlBasedCorsConfigurationSource`?
+**Scenario 3.** An API has two groups `/api/**` and `/admin/**` with different allowlists. Should two non-overlapping path patterns be registered in the same `UrlBasedCorsConfigurationSource`?
 
-**Đáp án:** Đây là cách phù hợp để chọn cấu hình theo nhóm endpoint khi các rule có ranh giới rõ ràng. Cần test cả trường hợp origin frontend thường gọi nhầm đường dẫn admin và ngược lại.
+**Answer:** This is a clean way to select configurations by endpoint group when rules have clear boundaries. Test cases where the regular frontend origin mistakenly calls admin paths and vice versa.
 
-**Tình huống 4.** Ứng dụng có nhiều `SecurityFilterChain` và một `CorsConfigurationSource` bean. Preflight chỉ lỗi ở một nhóm route. Cần xem gì?
+**Scenario 4.** The application has multiple `SecurityFilterChain` beans and one `CorsConfigurationSource` bean. Preflights fail only on one route group. What should you inspect?
 
-**Đáp án:** Xác định chain nào khớp preflight ở route lỗi, chain đó đã tích hợp CORS đúng source chưa, và gateway có chặn OPTIONS không. Không mặc định một bean tự làm mọi chain hoạt động giống nhau.
+**Answer:** Identify which chain matches the preflight on the failing routes, whether that chain integrates CORS with the right source, and whether a gateway blocks OPTIONS. Never assume a single bean makes every chain behave identically.
 
-**Tình huống 5.** `CorsConfiguration` bật `allowedMethods("DELETE")` và browser qua preflight. Có nghĩa người dùng được xóa tài khoản không?
+**Scenario 5.** `CorsConfiguration` sets `allowedMethods("DELETE")` and the browser passes preflight. Does that mean users are allowed to delete accounts?
 
-**Đáp án:** Không. CORS chỉ cho phép browser gửi request theo điều kiện preflight. Authorization và quy tắc API vẫn phải xác định người dùng có được xóa hay không.
+**Answer:** No. CORS only allows the browser to send the request under preflight conditions. Authorization and API rules still determine whether the user is permitted to delete.
 
-**Tình huống 6.** Backend có `CorsConfigurationSource` Servlet, nhưng ứng dụng thực tế chạy WebFlux. Có thể giữ nguyên loại source không?
+**Scenario 6.** The backend has a Servlet `CorsConfigurationSource`, yet the application actually runs on WebFlux. Can the same source type be kept?
 
-**Đáp án:** Không. Reactive sử dụng nguồn CORS và `UrlBasedCorsConfigurationSource` thuộc package `org.springframework.web.cors.reactive`, làm việc với `ServerWebExchange`. Cần dùng API reactive tương ứng và tích hợp vào `ServerHttpSecurity`/pipeline WebFlux.
+**Answer:** No. Reactive uses the `CorsConfigurationSource` and `UrlBasedCorsConfigurationSource` from `org.springframework.web.cors.reactive`, working with `ServerWebExchange`. Use the reactive APIs and integrate them into `ServerHttpSecurity`/WebFlux pipeline.
 
-**Tình huống 7.** Một controller có `@CrossOrigin`, còn Spring Security dùng `CorsConfigurationSource` riêng. Response thỉnh thoảng có nhiều `Access-Control-Allow-Origin`. Nên xử lý thế nào?
+**Scenario 7.** A controller has `@CrossOrigin`, while Spring Security uses a separate `CorsConfigurationSource`. Responses occasionally carry multiple `Access-Control-Allow-Origin` headers. How should this be resolved?
 
-**Đáp án:** Kiểm kê các tầng đang xử lý CORS, xác định một chính sách thống nhất và tránh thêm header trùng. Kiểm thử với cả preflight và actual response sau khi qua MVC, Security và gateway.
+**Answer:** Audit all layers handling CORS, establish one unified policy, and avoid adding duplicate headers. Test both preflight and actual responses after passing through MVC, Security, and the gateway.
 
 ---
 
-**Ghi nhớ:** `CorsConfiguration` định nghĩa **quyền CORS**; `CorsConfigurationSource` chọn policy cho **request**; `UrlBasedCorsConfigurationSource` là cách phổ biến để chọn policy theo **URL path**. Bộ xử lý CORS thực sự xét origin/method/header và tạo response tương ứng. Trong Spring Security cần gắn source vào đúng Servlet hoặc Reactive security chain, xử lý preflight trước authentication và tiếp tục bảo vệ actual request bằng authentication, authorization, CSRF cùng các lớp phòng vệ HTTP khác.
+**Remember:** `CorsConfiguration` defines **CORS permissions**; `CorsConfigurationSource` selects a policy for a **request**; `UrlBasedCorsConfigurationSource` is the standard way to select policies by **URL path**. The CORS processor actually evaluates origin/method/headers and builds the corresponding response. In Spring Security, bind the source to the right Servlet or Reactive security chain, process preflights before authentication, and continue protecting actual requests with authentication, authorization, CSRF, and other HTTP defense layers.

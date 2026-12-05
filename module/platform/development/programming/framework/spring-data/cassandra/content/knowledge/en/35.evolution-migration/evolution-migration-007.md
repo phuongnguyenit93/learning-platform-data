@@ -1,49 +1,49 @@
-# Tiến độ, khả năng chạy lại và kiểm tra dữ liệu đã chuyển
+# Progress Tracking, Re-Runnability, and Validating Migrated Data
 
-## 1. Tại sao di trú dữ liệu Cassandra cần hơn một lệnh sao chép?
+## 1. Why Does Cassandra Data Migration Need More Than a Copy Command?
 
-Trong **Spring Data Cassandra**, ứng dụng truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate` và truy vấn CQL. Khi yêu cầu sản phẩm thay đổi, bảng Cassandra thường phải được thiết kế lại **theo truy vấn**: đổi partition key, thêm clustering key, phân bucket theo thời gian hoặc tách một bảng thành nhiều bảng phục vụ các cách đọc khác nhau.
+In **Spring Data Cassandra**, applications access Apache Cassandra through entity mapping, repositories, `CassandraTemplate`, and CQL queries. When product requirements change, Cassandra tables often must be redesigned **around queries**: changing partition keys, adding clustering keys, bucketing by time, or splitting one table into multiple tables serving distinct read patterns.
 
-Ví dụ hệ thống đang dùng bảng `event_by_account` với tất cả sự kiện của một tài khoản trong một partition. Để giảm partition quá rộng và đọc lịch sử theo ngày hiệu quả hơn, nhóm xây dựng bảng mới `event_by_account_day`, với partition key `(account_id, event_day)`. Chương trình cần đọc dữ liệu từ bảng cũ, biến đổi khóa, ghi vào bảng mới rồi chuyển truy vấn đọc sang bảng mới.
+For example, suppose a system currently uses `event_by_account` storing all events of an account inside a single partition. To avoid overly wide partitions and read history efficiently by day, the team creates a new table `event_by_account_day` with partition key `(account_id, event_day)`. The program must read data from the old table, transform the keys, write into the new table, and switch read queries to the new table.
 
-Nếu tiến trình ngắt ở 63% và chạy lại từ đầu mà không có kế hoạch, hệ thống có thể phát sinh những vấn đề:
+If the process is interrupted at 63% and restarted from scratch without a plan, the system can run into these problems:
 
-- Không biết đã chuyển xong những tài khoản hoặc token range nào.
-- Một số ghi đã thành công nhưng phản hồi timeout, dẫn đến ghi lặp.
-- Các sự kiện mới/đã sửa/đã xóa trong lúc backfill không được chuyển.
-- Tổng số bản ghi giữa hai bảng khác nhau nhưng không biết đó là lỗi, TTL hay thay đổi hợp lệ.
-- Chuyển luồng đọc quá sớm, dẫn đến màn hình thiếu dữ liệu hoặc nhận phiên bản cũ.
+- Not knowing which accounts or token ranges have finished migrating.
+- Some writes succeeding while their responses timed out, leading to duplicate writes.
+- Events created, updated, or deleted during backfill not being transferred.
+- Row totals differing between the two tables without knowing whether it is a bug, TTL expiration, or valid live mutation.
+- Switching the read path too early, causing screens to miss data or serve stale versions.
 
-Mục tiêu của bài thuộc chương **Tiến hóa và di trú** là tổ chức migration theo ba trụ cột: **tiến độ có thể quan sát**, **chạy lại an toàn**, và **kiểm tra được dữ liệu nguồn–đích**. Không giả định Cassandra hỗ trợ giao dịch nguyên tử bao trùm hai bảng, nhiều partition và hệ thống bên ngoài.
+The goal of this lesson in the **Evolution and Migration** chapter is to structure a migration around three pillars: **observable progress**, **safe re-runnability**, and **source-to-target data validation**. Never assume Cassandra supports atomic transactions spanning two tables, multiple partitions, and external systems.
 
-Sau bài, bạn có thể thiết kế checkpoint, chia nhỏ công việc theo partition/token range, ghi dữ liệu theo khóa ổn định, xử lý ghi đồng thời, đối soát sai lệch và lập điều kiện chuyển đổi/rollback.
+After this lesson, you will be able to design checkpoints, shard work by partition/token range, write data using stable keys, handle concurrent writes, reconcile discrepancies, and establish cutover/rollback criteria.
 
-## 2. Xác định thế nào là “đã chuyển xong”
+## 2. Defining What "Done" Means
 
-“Chạy hết các dòng nguồn” chỉ là một cột mốc kỹ thuật. Một migration có thể đọc được 100% bảng cũ mà vẫn thiếu dữ liệu mới phát sinh trong lúc sao chép hoặc chuyển sai khóa.
+"Finished scanning all source rows" is only one technical milestone. A migration can read 100% of the old table and still miss new data emitted during the copy or assign wrong keys.
 
-Nên định nghĩa bốn mức hoàn tất:
+Define four levels of completion:
 
-| Mức | Câu hỏi cần trả lời | Bằng chứng |
+| Level | Question to Answer | Evidence |
 |---|---|---|
-| **Backfill completed** | Mọi phạm vi dữ liệu nguồn trong kế hoạch đã được xử lý? | Manifest công việc, checkpoint `DONE`, số bản ghi đọc/ghi và lỗi. |
-| **Catch-up completed** | Các ghi/sửa/xóa phát sinh trong lúc backfill đã đến bảng mới? | Offset/điểm theo dõi thay đổi, backlog, cơ chế dual-write/CDC và đối soát. |
-| **Validated** | Bảng mới trả cùng kết quả nghiệp vụ dự kiến sau biến đổi mô hình? | Kiểm tra khóa, số lượng, giá trị, TTL, sự kiện thiếu/thừa, mẫu và full scan cần thiết. |
-| **Cutover accepted** | API đọc từ bảng mới đạt độ đúng và SLO? | Canary/shadow read, độ trễ, lỗi, tính đầy đủ, kế hoạch rollback. |
+| **Backfill completed** | Have all planned source data ranges been processed? | Job manifest, `DONE` checkpoints, rows read/written, and error counts. |
+| **Catch-up completed** | Have creates/updates/deletes during backfill reached the new table? | Change-tracking offsets/watermarks, backlog, dual-write/CDC mechanism, and reconciliation. |
+| **Validated** | Does the new table return the expected business results after model transformation? | Key, count, value, TTL, missing/extra event checks, sampling, and required full scans. |
+| **Cutover accepted** | Does the API reading from the new table meet correctness and SLOs? | Canary/shadow reads, latency, error rates, completeness, and rollback plan. |
 
-Các mức này liên quan nhưng **không thay thế nhau**. Tiến độ sao chép đạt 100% không đồng nghĩa dữ liệu đích nhất quán với các cập nhật đang diễn ra.
+These levels are related, yet **they do not substitute for one another**. Copy progress hitting 100% does not mean target data is consistent with ongoing updates.
 
-### 2.1. Phát biểu bất biến nghiệp vụ trước khi viết code
+### 2.1. State Business Invariants Before Writing Code
 
-Ví dụ chuyển lịch sử sự kiện cần có một định nghĩa rõ ràng:
+For example, migrating event history requires a clear definition:
 
-> Với mỗi sự kiện nguồn còn hiệu lực tại mốc đối soát, bảng đích phải tồn tại đúng một hàng có cùng `account_id`, `event_id`, `occurred_at` và `payload`, trong bucket ngày UTC của `occurred_at`. Các sự kiện đã xóa hoặc hết hạn phải được xử lý theo chính sách retention đã công bố.
+> For every source event still valid at the reconciliation watermark, the target table must contain exactly one row with the same `account_id`, `event_id`, `occurred_at`, and `payload`, placed in the UTC day bucket of `occurred_at`. Deleted or expired events must be handled per published retention policy.
 
-Nếu một sự kiện có thể bị sửa, định nghĩa cần thêm **phiên bản logic** hoặc thời điểm cập nhật để biết trạng thái nào mới hơn. Nếu `event_id` có thể không duy nhất trong tài khoản, phải chỉ rõ toàn bộ khóa nhận diện. Không thể đối soát nếu không thống nhất thế nào là “hai bản ghi tương đương”.
+If an event can be edited, the definition also needs a **logical version** or update timestamp to tell which state is newer. If `event_id` might not be unique within an account, specify the full identifying key. You cannot reconcile without agreeing on what "two equivalent records" means.
 
-## 3. Ví dụ mô hình nguồn và đích
+## 3. Sample Source and Target Models
 
-Giả sử phiên bản cũ lưu sự kiện theo tài khoản:
+Suppose the legacy schema stores events by account:
 
 ```sql
 CREATE TABLE app.event_by_account (
@@ -55,7 +55,7 @@ CREATE TABLE app.event_by_account (
 );
 ```
 
-Bảng mới phục vụ truy vấn “đọc các sự kiện của một tài khoản theo ngày, mới nhất trước”:
+The new table serves "read an account's events by day, newest first":
 
 ```sql
 CREATE TABLE app.event_by_account_day (
@@ -68,54 +68,54 @@ CREATE TABLE app.event_by_account_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Cùng một sự kiện `event_id` được chuyển sang `event_day` tính từ `occurred_at` theo **UTC**. Khi ghi lại cùng sự kiện với cùng `account_id`, ngày, timestamp và ID, Cassandra upsert đúng một hàng theo primary key đích; điều này là nền tảng để xây dựng thao tác có thể chạy lại.
+The same `event_id` is mapped to an `event_day` computed from `occurred_at` in **UTC**. Re-writing the same event with the same `account_id`, day, timestamp, and ID causes Cassandra to upsert the exact same target primary key row; this is the basis for building re-runnable operations.
 
-Tuy nhiên, nếu mã migration sinh lại `event_id` hoặc lấy ngày theo múi giờ máy chạy, thao tác ghi lại có thể tạo khóa khác. Nếu cùng `event_id` được phép thay đổi `occurred_at`, việc chuyển bucket có thể để lại hàng ở bucket cũ. Những trường hợp đó phải có quy tắc xóa/đối soát riêng; không thể giải quyết chỉ bằng upsert.
+However, if migration code regenerates `event_id` or computes the date using the worker machine's local time zone, re-runs may create different keys. If an existing `event_id` is allowed to change `occurred_at`, moving buckets can leave behind a row in the old bucket. Such cases require explicit deletion/reconciliation rules; upserts alone cannot solve them.
 
-### 3.1. Phạm vi nào phải được chuyển?
+### 3.1. Which Scope Must Be Migrated?
 
-Trước khi triển khai, ghi rõ:
+Before deploying, document explicitly:
 
-- **Nguồn dữ liệu:** keyspace, bảng, version schema, partitioner, consistency khi đọc và account nào thuộc phạm vi.
-- **Đích:** primary key mới, kiểu cột, quy tắc mapping, retention/TTL, cách tính ngày và thao tác xóa.
-- **Phạm vi thời gian:** toàn bộ lịch sử, 90 ngày gần nhất hay chỉ dữ liệu chưa hết hạn.
-- **Dữ liệu biến đổi:** trường đổi tên, đổi kiểu, chuẩn hóa, giá trị mặc định, loại bỏ trường.
-- **Thao tác đang chạy đồng thời:** insert, update, delete, TTL expiration và các nguồn ghi ngoài ứng dụng chính.
+- **Source data:** keyspace, table, schema version, partitioner, read consistency, and which accounts are in scope.
+- **Target:** new primary key, column types, mapping rules, retention/TTL, date calculation, and delete handling.
+- **Time scope:** full history, last 90 days, or only unexpired records.
+- **Transformed data:** renamed fields, type changes, normalization, defaults, and dropped fields.
+- **Concurrent operations:** inserts, updates, deletes, TTL expirations, and any writers outside the primary app.
 
-Không chuyển sang bước backfill khi các quy tắc này chưa đủ cụ thể để viết kiểm tra kết quả.
+Do not move to the backfill step until these rules are concrete enough to write verification checks against.
 
-## 4. Kiến trúc migration theo giai đoạn
+## 4. Phased Migration Architecture
 
-Một chiến lược phổ biến là **expand → backfill → catch up → validate → cut over → contract**:
+A common strategy is **expand -> backfill -> catch up -> validate -> cut over -> contract**:
 
 ```mermaid
 flowchart TD
-    A[Khảo sát dữ liệu và định nghĩa quy tắc mapping] --> B[Tạo bảng đích và công cụ checkpoint]
-    B --> C[Backfill dữ liệu lịch sử theo shard]
-    C --> D[Catch-up cập nhật, xóa và sự kiện phát sinh]
-    D --> E[Đối soát dữ liệu nguồn và đích]
-    E --> F{Đạt tiêu chí đúng dữ liệu?}
-    F -->|Chưa| G[Phân loại sai lệch, sửa và chạy lại shard]
+    A[Inspect data and define mapping rules] --> B[Create target table and checkpointing]
+    B --> C[Backfill historical data by shard]
+    C --> D[Catch up updates, deletes, and live events]
+    D --> E[Reconcile source and target data]
+    E --> F{Meets data correctness criteria?}
+    F -->|No| G[Classify discrepancies, repair, and re-run shard]
     G --> D
-    F -->|Đạt| H[Canary/shadow read rồi chuyển luồng đọc]
-    H --> I[Giám sát và duy trì đường rollback]
-    I --> J[Ngừng đường ghi cũ, lưu giữ rồi dọn schema cũ theo kế hoạch]
+    F -->|Yes| H[Canary/shadow read then switch read path]
+    H --> I[Monitor and maintain rollback path]
+    I --> J[Stop old write path, retain, then clean up old schema as planned]
 ```
 
-**Expand:** tạo schema mới mà chưa xóa bảng cũ. **Backfill:** đọc dữ liệu cũ và ghi vào bảng mới, có checkpoint. **Catch-up:** chuyển các thay đổi xảy ra trong lúc backfill. **Validate:** đối soát nội dung, không chỉ đếm hàng. **Cutover:** chuyển luồng đọc hoặc ghi theo cờ cấu hình có thể hoàn nguyên. **Contract:** ngừng và dọn đường cũ khi đã chứng minh hệ thống không còn phụ thuộc.
+**Expand:** create the new schema without removing the old table. **Backfill:** read old data and write to the new table with checkpoints. **Catch-up:** apply changes occurring during backfill. **Validate:** reconcile contents, not just row counts. **Cutover:** switch read or write paths via reversible configuration flags. **Contract:** stop and clean up the old path once zero dependencies remain proven.
 
-Không có một cơ chế catch-up phù hợp cho mọi ứng dụng. Những lựa chọn có thể là dual-write có đối soát, CDC/event log, hoặc tạm dừng ghi trong cửa sổ rất ngắn để lấy mốc nhất quán. Mỗi lựa chọn có chi phí và các khoảng thất bại cần kiểm soát.
+No single catch-up mechanism fits every application. Options include reconciled dual-write, CDC/event logs, or a very brief write pause to capture a consistent watermark. Each option carries costs and failure windows that must be controlled.
 
-## 5. Đo tiến độ theo đơn vị công việc có thể tiếp tục
+## 5. Measuring Progress in Resumable Work Units
 
-Không nên chỉ log “đã xử lý 18 triệu dòng”. Nếu tiến trình bị gián đoạn, số này không cho biết **phần nào** cần chạy lại.
+Do not merely log "processed 18 million rows." If the job is interrupted, that number does not tell you **which slice** needs re-running.
 
-Hãy chia dữ liệu thành các **shard** độc lập; mỗi shard phải có điều kiện chọn nguồn xác định và trạng thái riêng. Có hai cách phổ biến:
+Divide data into independent **shards**; each shard must have a deterministic source selection predicate and its own status. Two common ways:
 
-1. **Manifest khóa/bucket đã biết:** phân công theo `account_id`, `event_day` hoặc nhóm khóa nghiệp vụ khi có danh sách đầu vào đáng tin cậy.
-2. **Token range:** chia không gian token của partition key nguồn thành các khoảng không chồng lấn khi cần backfill cả bảng mà không có danh sách khóa đầy đủ.
+1. **Known key/bucket manifest:** assign work by `account_id`, `event_day`, or business key groups when a reliable input list exists.
+2. **Token range:** split the source partition key's token space into non-overlapping intervals when backfilling an entire table without a complete key list.
 
-Với Cassandra dùng Murmur3Partitioner, token thường là số nguyên có dấu 64 bit. Ví dụ truy vấn một khoảng token nguồn:
+With Cassandra using `Murmur3Partitioner`, tokens are typically 64-bit signed integers. Example query for a source token interval:
 
 ```sql
 SELECT account_id, event_id, occurred_at, payload
@@ -124,35 +124,35 @@ WHERE token(account_id) > ?
   AND token(account_id) <= ?;
 ```
 
-Cách dùng `token()` và kiểu giá trị biên phải phù hợp partitioner và phiên bản Cassandra. Các khoảng cần được chia để phủ hết vòng token, kể cả **điểm vòng lại**; một khoảng vượt ranh giới số token thường phải được tách thành các truy vấn không vòng. Hai khoảng liên tiếp phải dùng cùng quy ước `(start, end]` để tránh bỏ sót hoặc trùng ranh giới.
+How `token()` and boundary types are used must match your partitioner and Cassandra version. Intervals must cover the entire token ring, including the **wrap-around point**; an interval crossing the token numeric boundary typically must be split into non-wrapping queries. Adjacent intervals must follow the same `(start, end]` convention to prevent gaps or boundary overlaps.
 
-**Không giả định token range đều nhau thì số hàng cũng đều nhau.** Một partition khổng lồ có thể chiếm nhiều công việc dù chỉ thuộc một token. Nếu một shard quá lớn, hãy chia nhỏ hơn hoặc xử lý riêng theo clustering key trong partition.
+**Never assume equal token ranges contain equal row counts.** A massive partition can represent substantial work despite occupying a single token. If a shard is too large, split it smaller or process by clustering-key slices within the partition.
 
-### 5.1. Định nghĩa đơn vị hoàn tất
+### 5.1. Defining a Unit of Completion
 
-Một shard ở trạng thái `DONE` khi và chỉ khi:
+A shard reaches `DONE` if and only if:
 
-- Phạm vi nguồn của shard đã được đọc đầy đủ theo chính sách migration.
-- Mọi ghi đích tương ứng đã nhận **xác nhận thành công** hoặc đã được xử lý/đối soát theo chính sách lỗi.
-- Thống kê và lỗi thuộc shard đã được ghi lại.
-- Checkpoint `DONE` được cập nhật bền vững.
+- The shard's source range has been read in full per migration policy.
+- Every corresponding target write has received **success acknowledgment** or been processed/reconciled per error policy.
+- Shard counters and errors have been recorded.
+- The `DONE` checkpoint is durably persisted.
 
-Nếu shard ghi xong 90% đích rồi bị ngắt, chạy lại cả shard là chấp nhận được **khi phép ghi đích an toàn để lặp**. Nhờ đó không cần xây một bộ checkpoint đến từng dòng quá phức tạp ngay từ đầu.
+If a shard finishes 90% of target writes and crashes, re-running the whole shard is acceptable **when target writes are safe to repeat**. This avoids building an overly complex per-row checkpointing mechanism upfront.
 
-### 5.2. Trạng thái đề xuất
+### 5.2. Recommended States
 
-| Trạng thái | Ý nghĩa | Hướng xử lý |
+| State | Meaning | Handling |
 |---|---|---|
-| `PENDING` | Chưa có worker nhận | Có thể nhận công việc. |
-| `RUNNING` | Worker đang thực thi với lease/attempt ID | Theo dõi heartbeat và thời gian lease. |
-| `DONE` | Đã xử lý và xác nhận hoàn tất shard | Không cần backfill lại, trừ khi chạy kiểm tra/sửa chữa có chủ đích. |
-| `FAILED` | Lỗi đã được ghi nhận, cần retry hoặc xử lý thủ công | Phân loại lỗi và đặt lại `PENDING` sau khi đủ điều kiện. |
+| `PENDING` | Not yet claimed by any worker | Eligible to be claimed. |
+| `RUNNING` | Worker actively executing with a lease/attempt ID | Monitor heartbeat and lease expiration. |
+| `DONE` | Shard processed and completion confirmed | No re-backfill needed unless running targeted verification/repair. |
+| `FAILED` | Error recorded, needs retry or manual intervention | Classify error and reset to `PENDING` once eligible. |
 
-Nên bổ sung `attempt_id`, `lease_until`, thời gian bắt đầu/kết thúc, tổng dòng đọc/ghi, số retry và thông điệp lỗi đã làm sạch. Với nhiều worker, cần **cơ chế nhận shard có điều kiện** và cơ chế ngăn worker cũ hoàn tất checkpoint sau khi lease đã chuyển sang worker khác.
+Also record `attempt_id`, `lease_until`, start/end timestamps, total rows read/written, retry count, and sanitized error messages. With multiple workers, use **conditional shard claiming** and fencing to block an old worker from completing a checkpoint after its lease passed to another worker.
 
-## 6. Lưu checkpoint bên ngoài luồng xử lý dữ liệu
+## 6. Storing Checkpoints Outside the Data Stream
 
-Bảng checkpoint độc lập giúp khởi động lại worker mà không phụ thuộc RAM hoặc log console. Ví dụ schema minh họa:
+An external checkpoint table lets workers restart without depending on RAM or console logs. Illustrative schema:
 
 ```sql
 CREATE TABLE migration_control.shard_checkpoint (
@@ -172,9 +172,9 @@ CREATE TABLE migration_control.shard_checkpoint (
 );
 ```
 
-`run_id` nhận diện lần chạy/một version migration; `shard_id` nhận diện phạm vi xử lý đã khai báo trong manifest. Composite partition key khiến mỗi shard có một hàng checkpoint riêng; việc liệt kê toàn bộ shard nên dựa trên **manifest đầu vào** thay vì quét cả bảng checkpoint bằng truy vấn không khóa.
+`run_id` identifies the migration run/version; `shard_id` identifies the slice declared in the manifest. The composite partition key gives each shard its own checkpoint row; enumerating all shards should read the **input manifest** rather than scanning the entire checkpoint table with an unkeyed query.
 
-Nếu nhiều worker tranh cùng shard, có thể dùng LWT để nhận một hàng đang `PENDING`:
+When multiple workers contend for the same shard, LWT can claim a `PENDING` row:
 
 ```sql
 UPDATE migration_control.shard_checkpoint
@@ -187,7 +187,7 @@ WHERE run_id = ?
 IF state = 'PENDING';
 ```
 
-Khi hoàn thành, ràng buộc attempt hiện tại để worker đã mất quyền không thể đánh dấu `DONE`:
+On completion, condition on the active attempt so a worker that lost its lease cannot mark `DONE`:
 
 ```sql
 UPDATE migration_control.shard_checkpoint
@@ -202,40 +202,40 @@ IF state = 'RUNNING'
    AND attempt_id = ?;
 ```
 
-Luôn kiểm tra `[applied]` của các lệnh LWT. Đoạn trên minh họa **fencing ở hàng checkpoint**; để khôi phục từ lease hết hạn, cần một quy trình claim/reclaim dùng điều kiện có thể kiểm chứng và bảo đảm attempt mới thay thế attempt cũ. Giá trị `lease_until` chỉ có ý nghĩa khi hệ thống dùng nó trong quy tắc reclaim nhất quán; chỉ thêm cột thời gian không ngăn hai worker làm cùng shard.
+Always check `[applied]` on LWT statements. The snippet illustrates **fencing on the checkpoint row**; recovering from expired leases requires a verifiable claim/reclaim rule ensuring the new attempt supersedes the old one. A `lease_until` value only matters if the system enforces it in a consistent reclaim rule; merely storing a timestamp column does not prevent two workers from running the same shard.
 
-### 6.1. Checkpoint và ghi đích không chung giao dịch
+### 6.1. Checkpoints and Target Writes Do Not Share a Transaction
 
-Cassandra không cung cấp giao dịch nguyên tử tổng quát giữa một update checkpoint và toàn bộ các ghi ở nhiều partition đích. Vì vậy, thứ tự an toàn là:
+Cassandra does not provide a general atomic transaction spanning one checkpoint update and all writes across multiple target partitions. Therefore, the safe order is:
 
 ```text
 claim shard
-  -> đọc dữ liệu nguồn
-  -> ghi và xác nhận từng đơn vị dữ liệu đích
-  -> ghi metric/kết quả
-  -> đánh dấu checkpoint DONE (nếu attempt còn hợp lệ)
+  -> read source data
+  -> write and acknowledge each target data item
+  -> record metrics/results
+  -> mark checkpoint DONE (if attempt is still valid)
 ```
 
-Nếu tiến trình chết **sau khi ghi đích nhưng trước khi đánh dấu DONE**, shard vẫn chưa hoàn tất và sẽ được chạy lại. Đây là mô hình **at-least-once execution**. Tính đúng đắn phụ thuộc phép ghi đích có thể lặp lại hoặc có cơ chế chống trùng.
+If the process dies **after target writes but before marking DONE**, the shard remains incomplete and will be re-run. This is **at-least-once execution**. Correctness relies on repeatable target writes or deduplication.
 
-Nếu đánh dấu `DONE` trước khi xác nhận dữ liệu đích, một lỗi sau đó có thể khiến shard bị coi đã xong dù còn thiếu dữ liệu. Không dùng cách này.
+If you mark `DONE` before target writes are acknowledged, a subsequent failure can leave a shard marked finished while missing data. Never do this.
 
-### 6.2. Paging state không phải checkpoint bền vững mặc định
+### 6.2. Paging State Is Not a Default Durable Checkpoint
 
-Java Driver dùng **paging state** để đọc tiếp một truy vấn nhiều trang, nhưng paging state phụ thuộc statement và điều kiện driver/server. Nó không nên được coi là con trỏ vĩnh viễn có thể phục hồi tùy ý sau thay đổi schema, truy vấn hoặc phiên bản hạ tầng.
+The Java Driver uses **paging state** to continue a multi-page query, but paging state is tied to the statement and driver/server conditions. It should not be treated as a permanent cursor arbitrarily resumable across schema, query, or infrastructure changes.
 
-Với một migration lớn:
+For a large migration:
 
-- Giữ paging state trong **một lượt xử lý** để giới hạn bộ nhớ và network.
-- Checkpoint bền vững theo **shard nhỏ có thể replay** hoặc một khóa cursor logic được chứng minh ổn định.
-- Nếu cần resume trong một partition khổng lồ, thiết kế ranh giới theo clustering key cụ thể và xác minh quy tắc thứ tự, thay vì lưu một chuỗi paging state rồi hy vọng dùng lại sau mọi lần khởi động.
-- Thử nghiệm mất tiến trình ở giữa trang để chắc chắn không bỏ sót phần chưa ghi.
+- Keep paging state within **a single execution pass** to bound memory and network usage.
+- Checkpoint durably by **small replayable shards** or a logical cursor key proven stable.
+- If resuming within an enormous partition is necessary, define boundaries by concrete clustering keys and verify ordering rules instead of saving a paging state string expecting it to survive every restart.
+- Test mid-page process termination to verify unwritten rows are never skipped.
 
-## 7. Ước lượng phần trăm tiến độ mà không gây hiểu lầm
+## 7. Estimating Progress Percentage Without Misleading Anyone
 
-Không có một con số phần trăm tự động chính xác cho mọi migration Cassandra.
+No single automatic percentage is accurate for every Cassandra migration.
 
-Giả sử manifest có 200 shard:
+Suppose a manifest has 200 shards:
 
 ```text
 shards_total = 200
@@ -246,83 +246,83 @@ rows_written = 18,399,900
 rows_failed = 100
 ```
 
-Có thể báo `shards_done / shards_total = 60%` dưới nhãn **“phạm vi đã hoàn tất”**, nhưng **không** kết luận đã xử lý đúng 60% số hàng hay 60% thời gian. Các shard có kích thước chênh lệch lớn. `rows_written` cũng có thể gồm lần ghi lặp nếu đo số yêu cầu ghi thay vì số primary key duy nhất.
+You can report `shards_done / shards_total = 60%` labeled **"ranges completed"**, but **do not** conclude that 60% of rows or 60% of runtime is done. Shards vary drastically in size. `rows_written` can also include retries if it counts write requests rather than unique primary keys.
 
-### 7.1. Các chỉ số nên tách
+### 7.1. Metrics to Separate
 
-| Chỉ số | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Note |
 |---|---|---|
-| `shards_done / shards_total` | Tỷ lệ phạm vi hoàn tất | Cần biết cách chia shard có cân bằng không. |
-| `rows_read` | Tổng bản ghi nguồn đã đọc trong các attempt | Có thể tăng khi chạy lại shard. |
-| `writes_acknowledged` | Số lần ghi đích có phản hồi thành công | Không đồng nghĩa số hàng đích duy nhất. |
-| `unique_keys_validated` | Số khóa đã được đối soát theo định nghĩa | Cần quy trình validation và khử trùng. |
-| `retry_count` / `failed_shards` | Mức độ ổn định của migration | Theo dõi nguyên nhân, không chỉ tổng số. |
-| `backfill_lag` / `cdc_lag` | Mức độ bắt kịp thay đổi phát sinh | Không suy ra từ % shard đã xong. |
-| `rows_per_second` / `bytes_per_second` | Throughput theo cửa sổ thời gian | Đặt cùng CPU, network, read/write P95/P99. |
-| `estimated_remaining_time` | Dự báo thời gian còn lại | Là ước lượng thay đổi theo phân bố dữ liệu và tải. |
+| `shards_done / shards_total` | Fraction of ranges completed | Know whether shard sizing is balanced. |
+| `rows_read` | Total source rows read across attempts | Can rise when shards re-run. |
+| `writes_acknowledged` | Target writes acknowledged successfully | Does not equal unique target rows. |
+| `unique_keys_validated` | Keys reconciled per definition | Requires validation and deduplication logic. |
+| `retry_count` / `failed_shards` | Migration stability | Track root causes, not just totals. |
+| `backfill_lag` / `cdc_lag` | Progress catching up with live changes | Cannot be inferred from % of shards done. |
+| `rows_per_second` / `bytes_per_second` | Windowed throughput | View alongside CPU, network, and read/write P95/P99. |
+| `estimated_remaining_time` | Forecast of remaining duration | Estimate shifts with data skew and cluster load. |
 
-Nên thể hiện riêng **“backfill 100%”**, **“catch-up còn N sự kiện”** và **“validation đạt/chưa đạt”**. Một dashboard chỉ có thanh phần trăm duy nhất rất dễ khiến người vận hành cắt chuyển khi dữ liệu chưa bắt kịp.
+Display **"backfill 100%"**, **"catch-up N events remaining"**, and **"validation pass/fail"** separately. A dashboard with only a single progress bar easily tempts operators into cutting over before data has caught up.
 
-## 8. Nguyên tắc chạy lại an toàn
+## 8. Principles of Safe Re-Runnability
 
-**Idempotency** nghĩa là phát lại cùng một yêu cầu logic không làm thay đổi kết quả mong muốn so với thực hiện một lần. Với Cassandra, `INSERT` theo cùng primary key thường là upsert; nhưng không phải mọi lệnh ghi đều lũy đẳng.
+**Idempotency** means replaying the same logical request yields the same desired outcome as executing it once. In Cassandra, `INSERT` on the same primary key usually acts as an upsert; however, not every write operation is idempotent.
 
-| Kiểu ghi đích | Đánh giá khi retry | Ví dụ rủi ro |
+| Target Write Type | Retry Assessment | Example Risk |
 |---|---|---|
-| Gán cùng giá trị vào cùng primary key | Thường phù hợp nếu dữ liệu và thứ tự phiên bản ổn định | Concurrent writer có thể bị backfill ghi đè nếu timestamp backfill mới hơn. |
-| `INSERT` với `event_id` sinh lại mỗi lần | Không an toàn | Tạo thêm hàng mới. |
-| Counter `SET views = views + 1` | Không lũy đẳng | Phát lại làm tăng hai lần. |
-| Nối `list` | Không lũy đẳng | Tạo phần tử trùng; list trở nên ngày càng lớn. |
-| `USING TTL 3600` | Không lũy đẳng nghiêm ngặt theo thời gian | Retry có thể gia hạn hạn sống dữ liệu. |
-| `INSERT ... IF NOT EXISTS` | Có thể chống tạo khóa trùng, nhưng phải xử lý phản hồi điều kiện | Lần đầu đã thành công nhưng mất phản hồi; lần sau `applied = false`. |
-| Gọi API phát email/thanh toán trong mỗi lần copy | Không bảo đảm | Tác dụng phụ ngoài Cassandra bị lặp. |
+| Assigning same values to same primary key | Usually safe if data and version order are stable | Concurrent live writer can be overwritten by backfill if backfill carries a newer timestamp. |
+| `INSERT` regenerating `event_id` each attempt | Unsafe | Creates extra rows. |
+| Counter `SET views = views + 1` | Not idempotent | Replay increments twice. |
+| Appending to a `list` | Not idempotent | Introduces duplicates; list grows unboundedly. |
+| `USING TTL 3600` | Not strictly idempotent over time | Retry extends data lifetime. |
+| `INSERT ... IF NOT EXISTS` | Prevents duplicate key creation, yet must handle conditional responses | First attempt succeeded but response was lost; retry sees `applied = false`. |
+| Calling email/payment APIs per copied row | Unsafe | External side effects repeat. |
 
-### 8.1. Giữ nguyên khóa và payload
+### 8.1. Preserve Keys and Payloads
 
-Nếu `event_id` được tạo ở lần ghi nguồn, migration phải **dùng lại ID nguồn**. `event_day` phải được tính theo quy tắc UTC cố định; `occurred_at` và payload phải giữ đúng giá trị đã chọn cho phiên bản nguồn.
+If `event_id` was generated at the original source write, the migration must **reuse the source ID**. `event_day` must be computed with a fixed UTC rule; `occurred_at` and `payload` must retain the exact values selected for that source version.
 
-Không viết:
+Do not write:
 
 ```java
-// Không an toàn: mỗi lần retry có thể tạo một primary key mới.
+// Unsafe: every retry may generate a brand-new primary key.
 UUID targetEventId = UUID.randomUUID();
 ```
 
-Thay vào đó:
+Instead:
 
 ```java
-// eventId được đọc từ bản ghi nguồn, ổn định giữa các lần thử.
+// eventId is read from the source record, stable across attempts.
 UUID targetEventId = row.getUuid("event_id");
 ```
 
-Nếu dữ liệu đang bị thay đổi đồng thời, “cùng khóa” **chưa đủ** để tránh ghi đè phiên bản mới hơn; cần chính sách ordering/version riêng.
+If data is concurrently modified, "same key" **is not enough** to avoid overwriting newer versions; a dedicated ordering/versioning policy is required.
 
-### 8.2. Timestamp và last-write-wins
+### 8.2. Timestamps and Last-Write-Wins
 
-Cassandra giải quyết xung đột nhiều mutation bằng timestamp ở cấp cell. Nếu backfill đọc giá trị cũ rồi ghi đích với **timestamp mới**, nó có thể ghi đè một thay đổi mới hơn đã được đồng bộ sang bảng đích.
+Cassandra resolves multi-mutation conflicts using cell-level timestamps. If backfill reads an old value and writes to the target with a **newer timestamp**, it can overwrite a newer change already synced to the target table.
 
-Có thể xem xét các lựa chọn tùy bài toán:
+Options depending on the problem:
 
-1. **Cửa sổ ngừng ghi có kiểm soát:** tạo ảnh nguồn ổn định, backfill xong rồi cắt chuyển trước khi mở lại ghi.
-2. **Version/sequence logic và cơ chế ghi có điều kiện phù hợp:** chỉ chấp nhận cập nhật đúng phiên bản được phép; phải thiết kế rõ phạm vi LWT và đường ghi khác.
-3. **Thứ tự sự kiện từ nguồn thay đổi đáng tin cậy:** xử lý CDC/event log theo khóa và dùng phiên bản/offset để tránh áp dụng bản cũ sau bản mới.
-4. **Timestamp gốc được quản lý nghiêm ngặt:** khi phù hợp, dùng timestamp ghi gốc và bảo đảm chính sách timestamp không làm xáo trộn thứ tự; cần xét xóa/tombstone, clock skew và dữ liệu đổi partition.
+1. **Controlled write-pause window:** create a stable source snapshot, finish backfill, and cut over before resuming writes.
+2. **Logical version/sequence with matching conditional writes:** accept updates only for permitted versions; clearly design LWT scope and other write paths.
+3. **Ordered events from a reliable change stream:** process CDC/event logs by key and use version/offset to reject stale updates after newer ones.
+4. **Strictly managed original timestamps:** where appropriate, preserve original write timestamps while ensuring timestamp rules do not scramble ordering; account for deletes/tombstones, clock skew, and partition moves.
 
-Không mặc định có thể lấy `writetime()` của một cột làm phiên bản nghiệp vụ hoàn hảo cho mọi hàng. Timestamp ở cấp cell, TTL và tombstone có ngữ nghĩa riêng; cùng một hàng có thể có các cột mang timestamp khác nhau.
+Never assume `writetime()` of a single column serves as a universal business version for every row. Cell-level timestamps, TTLs, and tombstones have distinct semantics; columns in the same row can carry different timestamps.
 
-### 8.3. TTL và dữ liệu hết hạn
+### 8.3. TTL and Expired Data
 
-Dữ liệu được ghi với TTL cần có chính sách chuyển **thời hạn hết hiệu lực**. Ví dụ nguồn còn 5 phút TTL, ghi đích với `USING TTL 3600` sẽ kéo dài thời gian sống lên một giờ.
+Data written with a TTL needs an **expiration preservation** policy. For example, if a source row has 5 minutes of TTL left, writing to the target with `USING TTL 3600` extends its lifetime to one hour.
 
-Nếu ứng dụng cần deadline tuyệt đối, nên bảo tồn thời điểm hết hạn nghiệp vụ `expires_at`, tính TTL còn lại từ deadline khi ghi và bỏ qua bản ghi đã hết hiệu lực. Trong mô hình cần giữ chính xác TTL cell gốc, phải hiểu cách Cassandra lưu TTL/timestamp và khả năng đọc `TTL(column)`; một lần đọc TTL không tương đương snapshot nguyên tử của mọi cell. Đặc biệt thận trọng khi có ghi đồng thời, các cột khác TTL, hoặc dữ liệu đã xóa.
+If the application needs an absolute deadline, persist a business `expires_at` timestamp, compute remaining TTL from that deadline at write time, and skip already-expired records. When exact cell-level TTL preservation is required, understand how Cassandra stores TTL/timestamps and how `TTL(column)` reads work; reading TTL is not an atomic snapshot across all cells. Be especially careful with concurrent writes, columns with differing TTLs, and deleted data.
 
-Nếu retention của bảng mới **cố ý khác**, hãy mô tả đó là một phép biến đổi nghiệp vụ và đối soát theo **trạng thái kỳ vọng mới**, thay vì so sánh TTL thô bằng nhau.
+If the new table's retention is **intentionally different**, document it as a business transformation and validate against the **new expected state** rather than comparing raw TTL equality.
 
-## 9. Ví dụ backfill bằng Java Driver, dùng được cùng Spring Data Cassandra
+## 9. Backfill Example Using Java Driver Alongside Spring Data Cassandra
 
-Spring Data Cassandra thường tạo và sử dụng `CqlSession` bên dưới repository và `CassandraTemplate`. Với migration khối lượng lớn, có thể dùng trực tiếp `CqlSession` để kiểm soát statement, paging và tốc độ ghi. Không tạo session mới cho mỗi hàng; hãy dùng session được quản lý trong ứng dụng và đóng theo lifecycle.
+Spring Data Cassandra normally builds and uses a `CqlSession` beneath repositories and `CassandraTemplate`. For high-volume migrations, you can use `CqlSession` directly to control statements, paging, and write rate. Never create a new session per row; reuse the application-managed session and close it per lifecycle.
 
-Đoạn code sau minh họa **xử lý một token range** khi nguồn không bị ghi đồng thời hoặc đã có cơ chế bảo vệ thứ tự phiên bản. Nó **không** bao gồm checkpoint, retry và throttling; những bước đó phải bao quanh hàm như ở Mục 6 và 10.
+The following snippet illustrates **processing one token range** when the source has no concurrent writes or already has version-order protection. It **omits** checkpoints, retries, and throttling; those must wrap the method as shown in Sections 6 and 10.
 
 ```java
 import java.time.Instant;
@@ -365,8 +365,8 @@ public final class EventBackfill {
 
         long copied = 0L;
 
-        // ResultSet đồng bộ tự lấy trang tiếp khi lặp. Không gom tất
-        // cả bản ghi vào một List trong bộ nhớ.
+        // Synchronous ResultSet fetches next pages as you iterate.
+        // Do not collect all records into an in-memory List.
         for (Row row : source.execute(read)) {
             UUID accountId = row.getUuid("account_id");
             UUID eventId = row.getUuid("event_id");
@@ -380,7 +380,7 @@ public final class EventBackfill {
                     accountId, eventDay, occurredAt, eventId, payload)
                 .setIdempotent(true));
 
-            // Chỉ tăng sau khi driver nhận phản hồi ghi thành công.
+            // Increment only after the driver acknowledges the write.
             copied++;
         }
 
@@ -389,23 +389,23 @@ public final class EventBackfill {
 }
 ```
 
-**Các điều kiện của ví dụ:**
+**Preconditions of the example:**
 
-- Hai bảng `app.event_by_account` và `app.event_by_account_day` đã tồn tại; `occurred_at` và `event_id` phải hợp lệ, không null theo quy tắc nghiệp vụ.
-- Mỗi shard token range có `startToken < endToken` trong một đoạn không vòng; chia ranh giới vòng token thành các đoạn riêng.
-- Không có TTL/phép tăng/ghi cạnh tranh ngoài kiểm soát trong ví dụ. Nếu có, phải bổ sung logic tương ứng trước khi gọi ghi đích.
-- `setIdempotent(true)` **khai báo** tính lũy đẳng cho driver; driver không chứng minh dữ liệu thật sự lũy đẳng. Nếu thêm TTL, tạo ID mới hoặc tác dụng phụ, phải xem xét lại.
-- `setPageSize(500)` chỉ là kích thước trang fetch, **không phải** `LIMIT 500` cho toàn shard.
-- Một luồng thực thi đồng bộ dễ hiểu nhưng có thể quá chậm cho dữ liệu lớn; tối ưu bằng async/backpressure/bounded concurrency sau khi đã đo và kiểm soát lỗi.
+- Both `app.event_by_account` and `app.event_by_account_day` exist; `occurred_at` and `event_id` are valid and non-null per business rules.
+- Each token-range shard has `startToken < endToken` within a non-wrapping segment; split the token wrap-around boundary into separate segments.
+- No TTLs, increments, or uncontrolled concurrent writes occur in this simplified example. If they do, add the corresponding logic before issuing target writes.
+- `setIdempotent(true)` **declares** idempotency to the driver; the driver does not prove your data is truly idempotent. If adding TTLs, generating new IDs, or triggering side effects, reconsider.
+- `setPageSize(500)` sets the fetch page size only, **not** `LIMIT 500` for the entire shard.
+- Single-threaded synchronous execution is easy to follow but may be too slow for large datasets; optimize with async/backpressure/bounded concurrency only after measuring and securing error handling.
 
-Quy trình gọi hàm nên có dạng:
+The caller loop should follow this pattern:
 
 ```text
 if claim(shard, attemptId) was applied:
     try:
         count = copyRange(shard.start, shard.end)
         if every target write was acknowledged:
-            markDone(shard, attemptId, count)  // LWT điều kiện
+            markDone(shard, attemptId, count)  // conditional LWT
     catch recoverableError:
         recordFailure(shard, attemptId, error)
         retry later with bounded policy
@@ -413,127 +413,127 @@ if claim(shard, attemptId) was applied:
         quarantine record + mark shard blocked by policy
 ```
 
-Đừng đánh dấu shard `DONE` trong `finally`; làm vậy sẽ ghi nhận thành công cả khi mã ném ngoại lệ trước khi hoàn tất.
+Never mark a shard `DONE` in a `finally` block; doing so records success even when an exception was thrown mid-way.
 
-## 10. Retry, backpressure và xử lý bản ghi lỗi
+## 10. Retries, Backpressure, and Handling Bad Records
 
-Một chương trình migration chạy lâu có thể gặp timeout, `Unavailable`, lỗi mạng, quá tải, dữ liệu không hợp lệ hoặc lỗi mapping. Cần phân loại trước khi quyết định gửi lại:
+A long-running migration program can hit timeouts, `Unavailable`, network glitches, overload, malformed data, or mapping bugs. Classify errors before deciding to retry:
 
-| Lỗi | Phản ứng đề xuất |
+| Error | Recommended Response |
 |---|---|
-| Lỗi mạng tạm thời khi đọc shard | Thử lại có giới hạn theo retry policy và deadline; nếu không chắc đã đọc trọn, chạy lại shard. |
-| Write timeout sau khi có thể đã ghi thành công | Đối với upsert lũy đẳng, có thể phát lại có giới hạn; đối với ghi không lũy đẳng, phải đối soát. |
-| `Overloaded`, `Unavailable`, timeout do tải | Giảm concurrency, backoff có jitter, theo dõi cluster; không tăng tải bằng retry hàng loạt. |
-| Thiếu field bắt buộc, timestamp không hợp lệ, mapping không xác định | Đưa bản ghi vào luồng lỗi có danh tính ổn định, không retry vô hạn cùng dữ liệu. |
-| Schema nguồn hoặc đích thay đổi ngoài kế hoạch | Dừng hoặc tạm ngừng run, xác minh version schema và quy tắc mapping trước khi tiếp tục. |
-| Cassandra trả `[applied] = false` cho checkpoint LWT | Worker không sở hữu trạng thái mong đợi; không tự đánh dấu thành công. |
+| Transient network error reading shard | Bounded retry per policy and deadline; if uncertain whether the full read succeeded, re-run the shard. |
+| Write timeout when write might have succeeded | For idempotent upserts, bounded replay is fine; for non-idempotent writes, reconcile first. |
+| `Overloaded`, `Unavailable`, load-induced timeouts | Reduce concurrency, backoff with jitter, monitor cluster; never worsen load with retry storms. |
+| Missing required field, invalid timestamp, unmapped value | Route record to an error stream with a stable identifier; never infinitely retry identical bad data. |
+| Unplanned source or target schema change | Halt or pause the run; verify schema versions and mapping rules before resuming. |
+| Cassandra returns `[applied] = false` on checkpoint LWT | Worker lost expected ownership; never mark success anyway. |
 
-**Không cố gắng “exactly-once” bằng cách giả định hai ghi Cassandra ở hai partition là một transaction**. Cách thực tế hơn là phát lại *at least once* cùng một khóa ổn định, xử lý ghi trùng và đối soát kết quả.
+**Never chase "exactly-once" by assuming two Cassandra writes across two partitions form a transaction.** The practical approach is *at-least-once* replay with a stable key, handling duplicate writes, and reconciling results.
 
-### 10.1. Bounded concurrency
+### 10.1. Bounded Concurrency
 
-Tăng số thread không đồng nghĩa tăng throughput mãi mãi. Nếu migration tạo quá nhiều query, nó có thể gây hot partition, chiếm CPU/IO của node, làm latency production tăng và khiến bản thân migration timeout.
+Adding threads does not increase throughput indefinitely. Issuing too many queries can trigger hot partitions, saturate node CPU/IO, spike production latency, and cause the migration itself to time out.
 
-Một cơ chế điều khiển nên giới hạn:
+A control mechanism should bound:
 
-- Số shard hoạt động đồng thời.
-- Số request đọc/ghi đang chờ (`in-flight`).
-- Lưu lượng bản ghi hoặc byte mỗi giây.
-- Bộ nhớ buffer cho các page và batch dữ liệu.
-- Số retry tối đa và thời gian backoff.
+- Concurrent active shards.
+- In-flight read/write requests.
+- Throughput in records or bytes per second.
+- Buffer memory for pages and batches.
+- Maximum retries and backoff durations.
 
-Điều chỉnh theo số liệu **P95/P99 read/write latency, timeout rate, CPU/IO, pending compaction và tải người dùng**, không theo tốc độ migration đơn lẻ. Không dùng `LOGGED BATCH` xuyên nhiều partition như công cụ tối ưu throughput; batch nhiều partition có thể gây thêm chi phí.
+Tune based on **P95/P99 read/write latency, timeout rates, CPU/IO, pending compactions, and user load**, rather than raw migration speed alone. Never use cross-partition `LOGGED BATCH` as a throughput optimization; multi-partition batches add overhead.
 
-### 10.2. Error quarantine
+### 10.2. Error Quarantine
 
-Một bản ghi có payload sai định dạng không nên làm vô hiệu toàn bộ quá trình trong thời gian dài. Có thể lưu **định danh bản ghi, shard, loại lỗi, số attempt, phiên bản mapper** vào nơi xử lý lỗi có kiểm soát. Tránh ghi dữ liệu nhạy cảm hoặc toàn bộ payload vào log. Sau khi sửa mapper hoặc dữ liệu, chạy lại shard hoặc bản ghi theo cùng khóa.
+One malformed payload should not paralyze the entire migration for hours. Persist **record ID, shard, error type, attempt count, and mapper version** to a controlled error sink. Avoid logging sensitive data or full payloads. After fixing the mapper or data, re-run the shard or record using the same stable key.
 
-Nếu chính sách yêu cầu **không có dòng nào bị bỏ qua**, shard phải giữ trạng thái `FAILED` hoặc `BLOCKED` cho tới khi lỗi được giải quyết. Không được ghi `DONE` chỉ vì đã phát hiện và bỏ qua dòng lỗi.
+If policy requires **zero skipped rows**, the shard must remain `FAILED` or `BLOCKED` until the error is resolved. Never mark `DONE` merely because the bad row was detected and skipped.
 
-## 11. Các thay đổi phát sinh trong lúc backfill: dual-write và CDC
+## 11. Changes Occurring During Backfill: Dual-Write and CDC
 
-Nếu ứng dụng vẫn ghi vào bảng cũ trong lúc migration, backfill chỉ chụp được dữ liệu tại thời điểm từng hàng được đọc. Các thay đổi về sau có thể chưa nằm trong bảng mới.
+If the application continues writing to the old table during migration, backfill captures only each row's state at the moment it was read. Subsequent mutations may be missing from the new table.
 
-Có ba chiến lược chính:
+Three main strategies exist:
 
-### 11.1. Ngừng ghi tạm thời
+### 11.1. Temporary Write Pause
 
-Phù hợp khi tập dữ liệu nhỏ hoặc nghiệp vụ cho phép thời gian bảo trì. Ứng dụng ngừng nhận ghi, bảo đảm mọi lệnh đang chạy đã hoàn tất, thực hiện snapshot/backfill, validate rồi cutover. Cách này đơn giản về mô hình nhất quán nhưng có chi phí gián đoạn; **đọc tuần tự một bảng Cassandra đang có ghi** không phải snapshot toàn cục chỉ vì migration bắt đầu tại một thời điểm.
+Suitable for small datasets or when the business permits a maintenance window. The application stops accepting writes, drains in-flight commands, performs the snapshot/backfill, validates, and cuts over. This simplifies the consistency model at the cost of downtime; **sequentially scanning a live Cassandra table under active writes** is not a global snapshot merely because the migration began at a fixed time.
 
-### 11.2. Dual-write có đối soát
+### 11.2. Reconciled Dual-Write
 
-Trong giai đoạn chuyển tiếp, ứng dụng ghi cả bảng cũ lẫn bảng mới. Vì Cassandra không đảm bảo transaction nguyên tử qua hai bảng/partition bất kỳ, có thể xảy ra:
+During transition, the application writes to both the old and new tables. Because Cassandra does not guarantee atomic transactions across two arbitrary tables/partitions, failures can leave:
 
-- Ghi cũ thành công, ghi mới thất bại.
-- Ghi mới thành công, phản hồi mất rồi ứng dụng ghi lại.
-- Backfill cũ đến sau bản ghi mới và ghi đè dữ liệu mới hơn.
-- Một code path/batch job khác chỉ ghi một trong hai bảng.
+- Old write succeeds, new write fails.
+- New write succeeds, response drops, and the app retries.
+- Old backfill arrives after a new write and overwrites fresher data.
+- Another code path or batch job writes to only one of the two tables.
 
-Vì thế dual-write cần **record ID ổn định, cơ chế retry/outbox hoặc hàng đợi có kiểm soát, giám sát chênh lệch và reconciliation**. Không chỉ thêm hai lời gọi `save()` rồi coi migration an toàn.
+Consequently, dual-write requires **stable record IDs, retry/outbox or controlled queues, drift monitoring, and reconciliation**. Never just add two `save()` calls and assume the migration is safe.
 
-### 11.3. CDC hoặc event log làm nguồn bắt kịp
+### 11.3. CDC or Event Log as Catch-Up Source
 
-Nếu có CDC/event log đủ đầy về `insert`, `update`, `delete` và quy tắc thứ tự, migration có thể backfill lịch sử rồi áp các thay đổi từ một mốc xác định. Điều quan trọng là **không có khoảng trống** giữa mốc bắt đầu theo dõi thay đổi và dữ liệu mà backfill đã lấy.
+When a complete CDC/event log captures `insert`, `update`, and `delete` with clear ordering rules, the migration can backfill history and then apply changes from a defined watermark. Crucially, there must be **no gap** between the change-tracking start point and the data read by backfill.
 
-Cần xét rõ:
+Examine carefully:
 
-1. Offset/sequence đến từ nguồn có thứ tự đáng tin cậy ở phạm vi nào: toàn cục hay theo partition/key?
-2. Các event có thể giao lại nhiều lần, đến trễ hoặc bị đảo thứ tự không?
-3. Xóa/tombstone và TTL có được biểu diễn đủ để đích không giữ dữ liệu đã hết hiệu lực không?
-4. Khi một event đã ghi đích nhưng offset chưa commit, việc phát lại có an toàn không?
-5. Nếu đích đổi partition do thay đổi khóa phân vùng/ngày, có dọn đúng hàng ở partition cũ không?
+1. Over what scope are source offsets/sequences reliably ordered: globally or per partition/key?
+2. Can events be delivered multiple times, arrive late, or arrive out of order?
+3. Are deletes/tombstones and TTLs represented well enough so the target does not retain expired records?
+4. If an event wrote to the target before its offset committed, is replay safe?
+5. If a target row changes partitions due to a partition-key/day change, is the old partition row cleaned up properly?
 
-**Thứ tự xử lý offset:** ghi và xác nhận dữ liệu đích trước, sau đó commit offset theo chính sách. Nếu crash giữa hai bước, event được phát lại, vì vậy cần tính lũy đẳng. Nếu commit offset trước rồi chưa ghi đích, một event có thể bị mất khỏi luồng catch-up.
+**Offset commit order:** write and acknowledge target data first, then commit the offset per policy. Crashing between those two steps replays the event, requiring idempotency. Committing the offset before writing the target risks losing an event from the catch-up stream.
 
-## 12. Kiểm tra dữ liệu đã chuyển: nhiều lớp đối soát
+## 12. Validating Migrated Data: Multi-Layer Reconciliation
 
-Validation phải kiểm tra **nội dung và quan hệ nghiệp vụ**, không chỉ đếm tổng số hàng. Do mô hình đích có partition key khác, hai bảng có thể không so sánh trực tiếp bằng một truy vấn CQL duy nhất. Thường cần chương trình so khớp ngoại tuyến hoặc dịch vụ đối soát đọc theo khóa trong các phạm vi kiểm soát.
+Validation must inspect **contents and business relationships**, not just total row counts. Because the target model uses a different partition key, the two tables often cannot be compared directly with a single CQL query. Usually an offline comparison job or reconciliation service reading by key within controlled scopes is needed.
 
-### 12.1. Tầng 1 — Kiểm tra schema và khóa
+### 12.1. Layer 1 — Schema and Key Checks
 
-Kiểm tra:
+Verify:
 
-- Primary key đích được tính đúng: `(account_id, event_day, occurred_at, event_id)`.
-- Mọi bản ghi hợp lệ nguồn ánh xạ đến **một định danh nghiệp vụ** đích duy nhất.
-- Kiểu dữ liệu, độ chính xác timestamp, timezone UTC, decimal, null/empty và giá trị mặc định có cùng ý nghĩa.
-- Không mất cột cần thiết; cột cố ý bỏ đi có ghi rõ trong quy tắc mapping.
-- Nếu có TTL, xóa và retention, định nghĩa đúng “bản ghi còn hợp lệ” tại mốc đối soát.
+- Target primary key is computed accurately: `(account_id, event_day, occurred_at, event_id)`.
+- Every valid source record maps to a single unique target **business identifier**.
+- Data types, timestamp precision, UTC time zone, decimals, null/empty values, and defaults preserve meaning.
+- No required columns were dropped; intentionally omitted columns are documented in mapping rules.
+- If TTLs, deletes, and retention apply, define "currently valid record" precisely at the reconciliation watermark.
 
-Một sai khác nhỏ trong cách làm tròn timestamp hoặc timezone có thể làm sự kiện đi vào bucket sai mà tổng số hàng vẫn bằng nhau.
+A minor bug in timestamp rounding or time zones can place events into the wrong day bucket while leaving total row counts identical.
 
-### 12.2. Tầng 2 — Kiểm tra số lượng theo nhóm
+### 12.2. Layer 2 — Grouped Count Checks
 
-Thay vì chỉ so tổng toàn bảng, đếm số hàng theo **account + bucket ngày** từ kết quả đọc nguồn sau khi mapping và từ bảng đích tương ứng.
+Instead of comparing only whole-table totals, count rows by **account + day bucket** from mapped source reads and from the target table:
 
-| Account | Ngày UTC | Số nguồn kỳ vọng | Số đích quan sát | Kết quả |
+| Account | UTC Day | Expected Source Count | Observed Target Count | Result |
 |---|---|---:|---:|---|
-| A | 2026-11-23 | 120 | 120 | Khớp số lượng |
-| A | 2026-11-24 | 85 | 83 | Thiếu 2, cần điều tra |
-| B | 2026-11-24 | 41 | 42 | Thừa 1, có thể ghi trùng hoặc sai mapping |
+| A | 2026-11-23 | 120 | 120 | Counts match |
+| A | 2026-11-24 | 85 | 83 | Missing 2, investigate |
+| B | 2026-11-24 | 41 | 42 | Extra 1, possible duplicate or mapping bug |
 
-Các con số trên chỉ minh họa. **Không chạy `SELECT COUNT(*)` toàn keyspace/bảng lớn trong mỗi lần kiểm tra**: Cassandra không tối ưu phép đếm toàn bộ như cơ sở dữ liệu quan hệ; nó có thể gây full scan tốn tài nguyên. Dùng job đọc theo shard/partition có giới hạn, thống kê từ pipeline và kiểm tra có kiểm soát ở thời điểm thích hợp.
+These figures are illustrative. **Never run `SELECT COUNT(*)` across a large keyspace/table on every check**: Cassandra does not optimize full counts like relational databases; it triggers resource-heavy full scans. Use bounded per-shard/partition read jobs, pipeline statistics, and controlled checks at appropriate times.
 
-Số lượng bằng nhau **chưa chứng minh đúng nội dung**: một bản ghi thiếu có thể bị “bù” bởi một bản ghi thừa.
+Matching counts **do not prove matching content**: one missing record can be "offset" by one extra record.
 
-### 12.3. Tầng 3 — Đối soát từng định danh và giá trị
+### 12.3. Layer 3 — Per-Identifier and Value Reconciliation
 
-Chuẩn hóa mỗi bản ghi về biểu diễn logic đã định nghĩa, ví dụ:
+Normalize each record into a defined logical representation, e.g.:
 
 ```text
 logical_key = account_id + event_id
 canonical_value = account_id | event_id | occurred_at_utc | normalized_payload
 ```
 
-Sau đó ghép theo `logical_key`:
+Then join by `logical_key`:
 
-- **Missing:** nguồn kỳ vọng có khóa nhưng đích không có.
-- **Extra:** đích có khóa không còn hợp lệ theo nguồn/chính sách.
-- **Mismatch:** cùng khóa nhưng trường dữ liệu khác.
-- **Duplicate logical key:** nhiều hàng đích tương ứng một event logic, thường do ngày/timestamp/ID bị thay đổi.
+- **Missing:** source expects the key, target lacks it.
+- **Extra:** target holds a key no longer valid per source/policy.
+- **Mismatch:** same key, differing field values.
+- **Duplicate logical key:** multiple target rows correspond to one logical event, typically from mutated day/timestamp/ID.
 
-Nếu cần hiệu quả trên dữ liệu lớn, tính hash ổn định cho `canonical_value`, rồi gộp theo shard/bucket có **quy tắc sắp xếp ổn định**. Hash tổng hợp hỗ trợ phát hiện nhanh vùng khác nhau, nhưng khi một hash không khớp phải drill down tới từng khóa. Không dùng hash thay cho toàn bộ kiểm tra logic khi yêu cầu độ tin cậy cao; collision tuy hiếm vẫn có khả năng về lý thuyết.
+For efficiency on large datasets, compute stable hashes over `canonical_value` and aggregate by shard/bucket using a **deterministic sort order**. Aggregate hashes spot divergent regions quickly, but whenever a hash mismatches you must drill down to individual keys. Never rely exclusively on hashes where high assurance is required; though rare, collisions remain theoretically possible.
 
-Ví dụ biểu diễn báo cáo:
+Example report output:
 
 ```text
 run_id: migrate-events-v2
@@ -547,178 +547,177 @@ ttl_policy_violations: 0
 status: FAIL
 ```
 
-### 12.4. Tầng 4 — So sánh kết quả truy vấn nghiệp vụ
+### 12.4. Layer 4 — Business Query Output Comparison
 
-Đối soát trực tiếp qua API “50 sự kiện mới nhất ngày X của account A” bằng cả hai mô hình:
+Compare the actual API query "50 newest events on day X for account A" directly across both models:
 
-- Cùng danh sách `event_id` theo thứ tự đã định nghĩa.
-- Cùng timestamp, payload và quy tắc bỏ sự kiện hết hạn.
-- Cùng kết quả khi phân trang hoặc chuyển bucket ngày.
-- Không thiếu dữ liệu sau khi các thay đổi mới nhất đã được catch-up.
-- Latency và mức sử dụng tài nguyên của truy vấn đích đạt SLO.
+- Identical ordered list of `event_id`s.
+- Identical timestamps, payloads, and expired-event exclusion rules.
+- Identical pagination and day-bucket transitions.
+- No missing records once recent changes have caught up.
+- Target query latency and resource footprint meet SLOs.
 
-Một phép đối soát bằng truy vấn nghiệp vụ rất quan trọng vì bảng mới có thể chứa đầy đủ dữ liệu nhưng **không đáp ứng đúng thứ tự hoặc bộ lọc API**.
+Query-level reconciliation is essential because the new table might hold complete data yet **fail to match API ordering or filters**.
 
-### 12.5. Chọn consistency và mốc kiểm tra
+### 12.5. Choosing Consistency and Verification Watermarks
 
-Khi nguồn còn ghi đồng thời, hai truy vấn chạy cách nhau vài mili giây có thể thấy hai trạng thái hợp lệ khác nhau. `LOCAL_QUORUM` hay consistency khác ảnh hưởng độ nhất quán quan sát và availability, **không tự tạo snapshot nguyên tử xuyên nhiều partition**.
+When the source accepts concurrent writes, two queries run milliseconds apart can observe two different valid states. `LOCAL_QUORUM` or other consistency levels control replica visibility and availability, **not atomic multi-partition snapshots**.
 
-Muốn đối soát có thể kết luận, phải có một trong các điều kiện:
+To make reconciliation conclusive, establish one of:
 
-- Cửa sổ **quiescence**: ngừng ghi liên quan và chờ các thao tác đang chạy hoàn tất.
-- Mốc version/sequence và khả năng tái dựng trạng thái nguồn/đích tại cùng mốc.
-- Chiến lược so sánh sau catch-up có điều chỉnh những event đang in-flight, cộng với chạy kiểm tra lặp lại tới khi hội tụ theo tiêu chí đã thống nhất.
+- A **quiescence** window: pause relevant writes and drain in-flight operations.
+- A version/sequence watermark capable of reconstructing source/target state at the exact same point.
+- Post-catch-up comparison accounting for in-flight events, plus repeated verification runs until convergence meets agreed criteria.
 
-Không kết luận mất dữ liệu chỉ vì so một nguồn tại thời điểm T1 với đích tại T2 khi hai phía vẫn đang nhận ghi.
+Never declare data loss simply from comparing the source at time T1 with the target at T2 while both continue receiving writes.
 
-## 13. Sửa sai lệch có kiểm soát
+## 13. Controlled Discrepancy Repair
 
-Khi validation phát hiện thiếu/thừa/sai giá trị, cần sửa theo **một quy tắc thống nhất** và ghi nhận kết quả:
+When validation uncovers missing, extra, or mismatched records, repair them using **one unified rule** and audit the results:
 
 ```mermaid
 flowchart TD
-    A[Validation báo mismatch] --> B{Loại sai lệch}
-    B -->|Missing| C[Đọc lại nguồn, xác minh phiên bản rồi upsert đích]
-    B -->|Value mismatch| D[So sánh version/offset; áp bản mới hợp lệ]
-    B -->|Extra| E[Kiểm tra retention, delete và dữ liệu đang catch-up]
-    C --> F[Chạy lại đối soát phạm vi nhỏ]
+    A[Validation reports mismatch] --> B{Discrepancy type}
+    B -->|Missing| C[Re-read source, verify version, upsert target]
+    B -->|Value mismatch| D[Compare version/offset; apply valid newer state]
+    B -->|Extra| E[Check retention, deletes, and in-flight catch-up]
+    C --> F[Re-run reconciliation on narrow scope]
     D --> F
     E --> F
-    F --> G{Đạt bất biến?}
-    G -->|Có| H[Đóng discrepancy và ghi audit]
-    G -->|Chưa| I[Giữ blocker, điều tra nguyên nhân]
+    F --> G{Invariants satisfied?}
+    G -->|Yes| H[Close discrepancy and log audit]
+    G -->|No| I[Keep blocker, investigate root cause]
 ```
 
-Các thao tác sửa chữa cần có `discrepancy_id`/khóa ổn định để không sửa lặp mất kiểm soát. Đặc biệt, **không xóa ngay mọi hàng “extra”** khi chưa xác định đó là ghi mới hợp lệ mà nguồn đọc đối soát chưa kịp nhìn thấy.
+Repair actions need a `discrepancy_id`/stable key so repairs do not repeat uncontrollably. Specifically, **never immediately delete every "extra" row** before verifying it is not a legitimate fresh write that the reconciliation source read had not yet observed.
 
-Với dữ liệu chứa counter, TTL hoặc phép ghi list tích lũy, sửa chữa phải theo semantics tương ứng; không thể đơn giản chạy lại một câu `UPDATE ... + 1` nhiều lần. Nếu mapping sai toàn bộ trong một version, tốt hơn tạo `run_id` mới, sửa quy tắc và chạy lại phạm vi cần thiết theo kế hoạch, thay vì sửa thủ công từng dòng không có dấu vết.
+For counters, TTLs, or cumulative list appends, repairs must respect their semantics; you cannot blindly re-run `UPDATE ... + 1`. If an entire mapper version was buggy, create a new `run_id`, fix the rule, and re-run affected scopes systematically rather than ad-hoc untracked row edits.
 
-## 14. Điều kiện cutover và kế hoạch rollback
+## 14. Cutover Criteria and Rollback Planning
 
-Không nên cắt chuyển chỉ khi dashboard hiển thị 100% backfill. Trước cutover, cần có một **bộ tiêu chí chấp nhận** xác định được:
+Never cut over merely because a dashboard reads 100% backfill. Before cutover, establish measurable **acceptance criteria**:
 
-| Điều kiện | Cách chứng minh |
+| Criterion | How to Prove |
 |---|---|
-| Tất cả shard thuộc phạm vi đã `DONE` | Manifest và checkpoint được tổng hợp, không còn shard `PENDING/RUNNING/FAILED` ngoài ngoại lệ được phê duyệt. |
-| Backlog thay đổi đã bắt kịp mốc cutover | Offset/lag và bằng chứng mọi event cần thiết đã áp vào đích. |
-| Validation theo phạm vi bắt buộc đạt | Báo cáo missing/extra/mismatch, kiểm tra giá trị và TTL, danh sách ngoại lệ được giải quyết. |
-| Query API đích đúng và đạt SLO | Shadow read/canary, so sánh kết quả và P95/P99, tỷ lệ timeout/error. |
-| Có cách đảo chuyển | Feature flag/config chuyển về đường đọc cũ, giữ dữ liệu và đường ghi phù hợp trong giai đoạn rollback. |
-| Có người chịu trách nhiệm phê duyệt | Ghi version schema, mapper, run ID, mốc cutover, báo cáo và kế hoạch phản ứng. |
+| All in-scope shards are `DONE` | Manifest and checkpoints aggregated; zero `PENDING/RUNNING/FAILED` shards outside approved exceptions. |
+| Change backlog caught up to cutover mark | Offsets/lag and proof that all required events have been applied to target. |
+| Validation passes for required scope | Missing/extra/mismatch report, value and TTL checks, resolved exception list. |
+| Target API queries accurate and within SLO | Shadow reads/canary, result parity, P95/P99, timeout/error rates. |
+| Reversible routing exists | Feature flag/config reverts to old read path while preserving data and writes during rollback window. |
+| Named approval owner | Recorded schema version, mapper, run ID, cutover timestamp, reports, and incident response plan. |
 
-### 14.1. Canary và shadow read
+### 14.1. Canary and Shadow Reads
 
-Trước tiên có thể gửi một nhóm nhỏ traffic sang bảng mới và so sánh với kết quả từ bảng cũ. **Shadow read** không được gây side effect ngoài ý muốn; cần giới hạn lưu lượng để không nhân đôi tải Cassandra quá mức.
+First route a small slice of traffic or shadow reads to the new table and compare against the old table's response. **Shadow reads** must cause no unintended side effects; cap shadow volume so you do not double Cassandra load excessively.
 
-So sánh cần chuẩn hóa thứ tự, format, timestamp và retention. Không coi mọi khác biệt do eventual consistency là lỗi vĩnh viễn, nhưng cũng không bỏ qua mismatch lặp lại liên tục.
+Normalize sort order, formatting, timestamps, and retention before comparing. Do not classify every eventual-consistency delta as a permanent bug, yet do not ignore persistent recurring mismatches either.
 
-### 14.2. Rollback không đơn thuần là đổi feature flag
+### 14.2. Rollback Is Not Just Flipping a Feature Flag
 
-Nếu sau cutover **chỉ ghi vào bảng mới**, quay về đọc bảng cũ sẽ mất các sự kiện mới nhất. Muốn rollback hữu ích, phải xác định **trong cửa sổ rollback** có tiếp tục dual-write/catch-up vào bảng cũ hay không, và cách chứng minh bảng cũ vẫn có dữ liệu đủ mới.
+If post-cutover traffic **writes only to the new table**, reverting reads to the old table will lose the newest events. For rollback to work, decide **for the rollback window** whether dual-write or catch-up into the old table continues, and how to prove the old table remains sufficiently fresh.
 
-Có thể duy trì đường đồng bộ hai chiều hoặc một chiều phù hợp trong giai đoạn bảo vệ rollback; cần tránh vòng lặp event và ghi đè bản mới hơn. Chỉ dọn bảng cũ khi không còn phụ thuộc và đã kết thúc thời gian rollback theo chính sách lưu giữ.
+You can maintain suitable two-way or one-way synchronization during the rollback protection period while guarding against event loops and stale overwrites. Retire the old table only after dependencies vanish and the rollback window closes per retention policy.
 
-## 15. Kịch bản kiểm thử chịu lỗi
+## 15. Fault-Tolerance Test Scenarios
 
-Test migration cần mô phỏng lỗi ở **đúng ranh giới ghi/checkpoint**, không chỉ chạy qua bộ dữ liệu sạch.
+Migration tests must inject failures **right at write/checkpoint boundaries**, not only run against clean fixtures.
 
-| ID | Tình huống | Điều phải kiểm chứng |
+| ID | Scenario | Must Verify |
 |---|---|---|
-| M01 | Một shard đọc và ghi trọn vẹn | `DONE`, count hợp lệ, dữ liệu đích đúng khóa/giá trị. |
-| M02 | Crash trước khi ghi hàng đầu | Shard còn chạy lại được; không đánh dấu `DONE`. |
-| M03 | Crash sau khi ghi 70% nhưng trước checkpoint | Chạy lại shard không tạo duplicate logic, hoàn tất đủ dữ liệu. |
-| M04 | Ghi đích thành công nhưng phản hồi timeout | Retry/đối soát không nhân đôi dữ liệu hoặc tác dụng phụ. |
-| M05 | Hai worker cùng cố nhận một shard | Chỉ một attempt được nhận qua LWT; worker cũ không ghi checkpoint `DONE` sau khi mất quyền. |
-| M06 | Token range tiếp giáp hoặc vòng token | Phủ đủ partition, không bỏ sót ranh giới; xử lý token âm và wrap. |
-| M07 | Một partition rất lớn, nhiều trang | Không out-of-memory; restart giữa trang không bỏ sót. |
-| M08 | `event_id` và timestamp ổn định khi retry | Không có thêm hàng do sinh ID/ngày mới. |
-| M09 | Có concurrent update trong lúc backfill | Trạng thái đích không bị bản nguồn cũ ghi đè sau event mới. |
-| M10 | Delete/TTL trong thời gian chạy | Đích không giữ lâu hơn hoặc hiện lại dữ liệu trái retention. |
-| M11 | Payload sai/mapping lỗi | Có record lỗi, shard không bị báo `DONE` sai. |
-| M12 | Source và target lệch 1 giá trị nhưng tổng count bằng nhau | Validation phát hiện `value_mismatch`. |
-| M13 | Thực hiện cutover rồi rollback | Dữ liệu ghi mới trong cửa sổ rollback vẫn có đường truy cập hợp lệ. |
-| M14 | Throttle tăng/giảm theo tải | Migration giảm tốc khi cluster production tăng P99/timeout. |
+| M01 | Shard reads and writes cleanly | `DONE`, valid counts, accurate target keys/values. |
+| M02 | Crash before writing first row | Shard remains runnable; not marked `DONE`. |
+| M03 | Crash after 70% writes before checkpoint | Re-running shard introduces zero logical duplicates and finishes all rows. |
+| M04 | Target write succeeds but response times out | Retry/reconciliation does not duplicate data or side effects. |
+| M05 | Two workers contend for one shard | Only one attempt wins via LWT; old worker cannot mark `DONE` after losing lease. |
+| M06 | Contiguous token ranges and ring wrap | Full partition coverage, zero boundary gaps; handles negative tokens and wrap-around. |
+| M07 | Very large multi-page partition | No out-of-memory; mid-page restart skips zero rows. |
+| M08 | Stable `event_id` and timestamp across retries | No extra rows from regenerated IDs or dates. |
+| M09 | Concurrent update during backfill | Target state is not overwritten by stale source after newer event. |
+| M10 | Deletes/TTL during migration | Target does not extend retention or resurrect deleted rows. |
+| M11 | Bad payload/mapping error | Error recorded; shard is not falsely marked `DONE`. |
+| M12 | Source and target differ by 1 value with equal total count | Validation catches `value_mismatch`. |
+| M13 | Cutover followed by rollback | New writes during rollback window remain accessible. |
+| M14 | Dynamic load throttling | Migration slows down when production P99/timeouts climb. |
 
-Với Cassandra, một container một node có thể đủ để kiểm tra mapping, idempotent upsert và checkpoint cơ bản. Các trường hợp liên quan replica offline, repair, read/write consistency và sự cố mạng cần cụm nhiều node với fault injection phù hợp. Chạy test bằng dữ liệu có lệch phân bố giữa các partition, thay vì chỉ các shard đều và nhỏ.
+With Cassandra, a single-node container suffices to test mappings, idempotent upserts, and basic checkpoints. Scenarios involving offline replicas, repairs, read/write consistency, and network splits require multi-node clusters with proper fault injection. Test with skewed partition distributions rather than uniformly small shards.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-**“Chạy lại từ đầu là an toàn vì Cassandra không tạo hai hàng cùng primary key.”** Chỉ đúng khi khóa **và payload/phiên bản** được giữ ổn định, không có TTL mới, counter, append list hoặc ghi cạnh tranh sai timestamp.
+**"Starting over from scratch is safe because Cassandra never creates two rows with the same primary key."** True only when keys **and payloads/versions** stay deterministic, with no fresh TTLs, counters, list appends, or out-of-order concurrent writes.
 
-**“Lưu paging state là đủ để resume sau bất kỳ lần deploy nào.”** Không. Paging state phụ thuộc câu lệnh và điều kiện thực thi; checkpoint bền vững nên có phạm vi logic rõ ràng, có thể replay hoặc resume có kiểm chứng.
+**"Saving paging state is enough to resume across any deployment."** False. Paging state depends on the statement and execution context; durable checkpoints should track logical scopes that can be safely replayed or verified.
 
-**“Shard 100% nghĩa là migration đã xong.”** Không. Các cập nhật xảy ra trong lúc quét phải được catch-up; validation và cutover là các bước riêng.
+**"100% shards done means migration is finished."** False. Updates occurring during the scan must catch up; validation and cutover are separate phases.
 
-**“Cứ dùng `COUNT(*)` ở hai bảng để chứng minh đúng.”** Không. Đếm toàn bảng lớn rất tốn tài nguyên và count bằng nhau vẫn có thể sai khóa/giá trị.
+**"Just run `COUNT(*)` on both tables to prove correctness."** False. Whole-table counts are expensive and equal counts can still hide key/value mismatches.
 
-**“Dual-write hai lần `save()` bảo đảm hai bảng luôn giống nhau.”** Không. Hai ghi không tự trở thành transaction xuyên bảng và có thể chỉ một phía thành công.
+**"Dual-writing with two `save()` calls guarantees both tables always match."** False. Two writes do not form a cross-table transaction and can partially fail.
 
-**“Tăng concurrency sẽ hoàn thành nhanh hơn.”** Chỉ tới giới hạn thực tế. Quá nhiều request có thể gây timeout, compaction backlog và ảnh hưởng API người dùng.
+**"Increasing concurrency finishes faster."** Only up to real limits. Excessive requests trigger timeouts, compaction backlogs, and production API degradation.
 
-**“Lỗi một hàng có thể bỏ qua để đạt 100%.”** Chỉ khi yêu cầu nghiệp vụ cho phép và có ngoại lệ được phê duyệt. Không được che giấu missing data dưới nhãn `DONE`.
+**"Single-row errors can be skipped to reach 100%."** Only if business policy permits an approved exception. Never hide missing data under a `DONE` status.
 
-**“Rollback bằng cách đổi đường đọc về bảng cũ là đủ.”** Không, nếu bảng cũ đã ngừng nhận các ghi mới sau cutover.
+**"Rolling back by switching the read path back to the old table is enough."** False if the old table stopped receiving new writes after cutover.
 
-**“Consistency level mạnh là snapshot toàn bảng.”** Không. Consistency giúp chọn mức phản hồi đọc/ghi, không tạo giao dịch snapshot xuyên nhiều partition tại một mốc duy nhất.
+**"Strong consistency levels give a whole-table snapshot."** False. Consistency controls replica quorums per operation, not a multi-partition snapshot transaction at a single instant.
 
-## 17. Bảng kiểm vận hành theo từng giai đoạn
+## 17. Phased Operational Checklist
 
-### Trước khi backfill
+### Before Backfill
 
-- [ ] Khai báo `run_id`, version schema/mapping, dữ liệu nguồn–đích và quy tắc biến đổi.
-- [ ] Xác định phạm vi lịch sử, TTL, delete, giá trị null, timestamp/timezone và expected logical key.
-- [ ] Chọn shard manifest hoặc token range không chồng lấn; xử lý token wrap và partition quá lớn.
-- [ ] Tạo checkpoint có claim/lease/attempt, retry policy và metric.
-- [ ] Quyết định cách bắt kịp concurrent writes: pause writes, dual-write hoặc CDC/event log.
-- [ ] Định nghĩa ngưỡng dừng migration khi hệ thống production quá tải.
+- [ ] Declared `run_id`, schema/mapping versions, source/target datasets, and transformation rules.
+- [ ] Defined historical scope, TTLs, deletes, nulls, timestamps/time zones, and expected logical keys.
+- [ ] Built non-overlapping shard manifests or token ranges; handled token wrap-around and oversized partitions.
+- [ ] Created checkpoints with claim/lease/attempt fencing, retry policies, and metrics.
+- [ ] Chosen catch-up strategy for concurrent writes: write pause, dual-write, or CDC/event log.
+- [ ] Defined migration halt thresholds when production load degrades.
 
-### Trong khi backfill/catch-up
+### During Backfill / Catch-Up
 
-- [ ] Theo dõi `DONE/RUNNING/FAILED`, tiến độ theo shard và throughput thực.
-- [ ] Đảm bảo checkpoint chỉ `DONE` sau khi ghi đích được xác nhận.
-- [ ] Giữ khóa/payload/phiên bản ổn định giữa retry.
-- [ ] Giới hạn concurrency, retry, memory và tải cho từng node.
-- [ ] Phân loại bản ghi lỗi; không bỏ sót âm thầm.
-- [ ] Theo dõi CDC/dual-write lag và rủi ro ghi đè dữ liệu mới.
+- [ ] Monitored `DONE/RUNNING/FAILED`, per-shard progress, and actual throughput.
+- [ ] Enforced marking `DONE` only after target writes are acknowledged.
+- [ ] Kept keys/payloads/versions stable across retries.
+- [ ] Bounded concurrency, retries, memory, and per-node load.
+- [ ] Classified error records; zero silent skips.
+- [ ] Tracked CDC/dual-write lag and risks of overwriting newer writes.
 
-### Trước và sau cutover
+### Before and After Cutover
 
-- [ ] Đối soát số lượng theo phạm vi, logical key, giá trị, TTL và query nghiệp vụ.
-- [ ] Chạy shadow read/canary và xác minh P95/P99, timeout, consistency.
-- [ ] Chốt mốc cutover, người phụ trách, runbook và khả năng rollback.
-- [ ] Quan sát sai lệch sau cutover; duy trì đồng bộ nguồn cũ nếu rollback còn được phép.
-- [ ] Chỉ ngừng hoặc xóa schema cũ sau khi hết thời gian bảo vệ, đáp ứng retention và được phê duyệt.
+- [ ] Reconciled scoped counts, logical keys, values, TTLs, and business queries.
+- [ ] Ran shadow reads/canary and verified P95/P99, timeouts, and consistency.
+- [ ] Locked cutover timestamp, owners, runbooks, and rollback capability.
+- [ ] Monitored post-cutover drift; maintained legacy sync while rollback remains enabled.
+- [ ] Retired or dropped old schema only after protection window expires, retention is met, and approval is granted.
 
-## 18. Bài tập áp dụng
+## 18. Practice Exercises
 
-### Bài tập A — Tính tiến độ đúng cách
+### Exercise A — Calculating Progress Accurately
 
-Manifest có 100 shard; 90 shard `DONE`, nhưng 10 shard còn lại chứa 70% hàng của bảng. Hãy thiết kế dashboard trình bày **phần trăm phạm vi đã hoàn tất**, `rows_read`, `writes_acknowledged`, backlog catch-up và dự báo tiến độ. Giải thích vì sao “90% hoàn tất” không có nghĩa còn 10% thời gian.
+A manifest has 100 shards; 90 shards are `DONE`, yet the remaining 10 shards hold 70% of the table's rows. Design a dashboard showing **percentage of ranges completed**, `rows_read`, `writes_acknowledged`, catch-up backlog, and ETA. Explain why "90% done" does not mean 10% of runtime remains.
 
-### Bài tập B — Crash giữa ghi và checkpoint
+### Exercise B — Crash Between Write and Checkpoint
 
-Một shard chứa 10.000 sự kiện. Worker đã ghi thành công 9.000 sự kiện rồi bị dừng trước khi cập nhật checkpoint. Sau đó worker khác nhận lại shard. Hãy chỉ ra điều kiện để chạy lại cả 10.000 sự kiện không tạo duplicate logic; viết ba test liên quan khóa, timestamp và TTL.
+A shard holds 10,000 events. A worker writes 9,000 events successfully and stops before updating the checkpoint. Another worker then claims the shard. Specify the conditions for replaying all 10,000 events without logical duplicates; design three tests covering keys, timestamps, and TTLs.
 
-### Bài tập C — Chênh lệch count bằng không
+### Exercise C — Zero Count Difference
 
-Nguồn có các event ID `{A, B, C}`, đích có `{A, B, D}`. Tổng count hai bảng đều bằng ba. Hãy thiết kế đối soát phát hiện thiếu `C` và thừa `D`, rồi nêu cách xử lý nếu `D` là sự kiện vừa sinh trong lúc đối soát.
+Source has event IDs `{A, B, C}` and target has `{A, B, D}`. Both tables total three rows. Design reconciliation to detect missing `C` and extra `D`, and explain how to handle `D` if it is a newly created event emitted mid-reconciliation.
 
-### Bài tập D — Cutover có concurrent writes
+### Exercise D — Cutover with Concurrent Writes
 
-Một ứng dụng đang ghi booking vào bảng cũ; backfill chép sang bảng mới trong 4 giờ. Đề xuất cơ chế bắt kịp insert, update và delete, cách bảo vệ trước event đến sai thứ tự và quy trình rollback nếu 10 phút sau cutover phát hiện lỗi mapping.
+An application writes bookings to the old table while backfill copies to the new table over 4 hours. Propose how to catch up inserts, updates, and deletes, how to guard against out-of-order events, and the rollback procedure if a mapping bug surfaces 10 minutes after cutover.
 
-### Bài tập E — Token range và paging
+### Exercise E — Token Ranges and Paging
 
-Chia vòng token thành 16 shard, có một partition rất rộng và một worker bị dừng giữa page. Hãy mô tả cách ngăn phạm vi overlap, cách tiếp tục an toàn mà không dựa vào paging state vĩnh viễn, và cách đo tiến độ khi shard có số hàng lệch nhiều.
+Split the token ring into 16 shards with one very wide partition and a worker stopping mid-page. Describe how to prevent overlapping ranges, how to resume safely without relying on permanent paging states, and how to measure progress under skewed shard row counts.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **Tiến độ** phải gắn với đơn vị công việc và trạng thái bền vững. Phân biệt hoàn tất backfill, catch-up, validation và cutover.
-- **Checkpoint** ghi sau khi dữ liệu đích được xác nhận; crash trước checkpoint dẫn đến replay, vì vậy cần phép ghi lũy đẳng hoặc chống trùng.
-- **Token range, partition/bucket và paging** phải được thiết kế để quét đủ dữ liệu, giới hạn bộ nhớ và khởi động lại được. Paging state không phải một checkpoint dài hạn mặc định.
-- **Concurrent writes** là vấn đề thực sự: timestamp, version, delete, TTL và thứ tự CDC có thể khiến bảng đích khác nguồn nếu chỉ chạy backfill.
-- **Đối soát** cần kiểm tra theo khóa và giá trị, có thể thêm count/hash theo phạm vi và shadow read; count tổng bằng nhau chưa chứng minh dữ liệu đúng.
-- **Cutover** cần tiêu chí chấp nhận, quan sát SLO và kế hoạch rollback có dữ liệu mới đầy đủ.
+- **Progress** must tie to durable work units and states. Distinguish backfill completion, catch-up, validation, and cutover.
+- **Checkpoints** must be written after target writes succeed; crashing before checkpointing triggers replay, requiring idempotent writes or deduplication.
+- **Token ranges, partitions/buckets, and paging** must be designed for complete scans, bounded memory, and safe restarts. Paging state is not a default long-term checkpoint.
+- **Concurrent writes** are a real hazard: timestamps, versions, deletes, TTLs, and CDC ordering can make the target diverge from the source if you only run backfill.
+- **Reconciliation** must verify keys and values, optionally paired with scoped counts/hashes and shadow reads; matching total row counts does not prove data correctness.
+- **Cutover** requires acceptance criteria, SLO observability, and a rollback plan backed by up-to-date legacy data.
 
-Một migration Spring Data Cassandra chỉ đáng tin cậy khi nhóm vận hành có thể trả lời rõ: **đã chuyển phạm vi nào, có thể chạy lại an toàn sau lỗi nào, và bằng chứng nào cho thấy dữ liệu đích phục vụ đúng truy vấn nghiệp vụ?**
-
+A Spring Data Cassandra migration is trustworthy only when operations can clearly answer: **which scope has migrated, how failures can be safely re-run, and what evidence proves the target data serves business queries accurately?**

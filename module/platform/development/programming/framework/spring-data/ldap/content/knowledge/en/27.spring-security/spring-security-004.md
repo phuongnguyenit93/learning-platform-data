@@ -1,23 +1,23 @@
-# Vai trò tài khoản dịch vụ trong tìm kiếm người dùng
+# Role of the Service Account in User Search
 
-Khi người dùng đăng nhập vào một ứng dụng Spring Boot bằng tài khoản LDAP, ứng dụng thường chỉ nhận được **tên đăng nhập** như `lan` và **mật khẩu** do người dùng cung cấp. Trong khi đó, thao tác LDAP bind thường cần một **Distinguished Name (DN)** đầy đủ, chẳng hạn `uid=lan,ou=people,dc=example,dc=org`. Ai sẽ tìm ra DN của Lan khi ứng dụng chưa xác thực được Lan? Đây là một vai trò phổ biến của **tài khoản dịch vụ (service account, còn gọi là manager/bind account)**.
+When a user logs into a Spring Boot application with an LDAP account, the application typically receives only a **username** such as `lan` and the **password** supplied by the user. Meanwhile, an LDAP bind operation usually requires a full **Distinguished Name (DN)**, such as `uid=lan,ou=people,dc=example,dc=org`. Who locates Lan's DN before the application has authenticated Lan? That is a common role of the **service account (also known as a manager or bind account)**.
 
-Trong chương **Spring Security** của module **SPRING_DATA_LDAP**, cần phân biệt hai luồng: **Spring Security LDAP** tìm danh tính, kiểm tra credential và nạp quyền cho request; **Spring Data LDAP** dùng repository/`LdapTemplate` để đọc, tìm kiếm và CRUD entry theo DN, `objectClass` và schema. Hai luồng có thể dùng cùng directory, nhưng không được nhầm **tài khoản kết nối dịch vụ** với **người dùng đang đăng nhập**.
+In the **Spring Security** chapter of the **SPRING_DATA_LDAP** module, two flows must be distinguished: **Spring Security LDAP** locates the identity, verifies credentials, and loads authorities for the request; **Spring Data LDAP** uses repositories/`LdapTemplate` to read, search, and perform CRUD on entries according to DN, `objectClass`, and schema. Both flows can use the same directory, but **the service connection account** must never be confused with **the logging-in user**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao một ứng dụng có thể cần service account để **tìm entry/DN trước khi xác thực** người dùng.
-2. Phân biệt **bind tìm kiếm bằng service account**, **bind kiểm tra mật khẩu bằng user DN**, **tìm nhóm quyền** và **truy cập entry bằng repository**.
-3. Xác định trường hợp không cần tài khoản tìm kiếm (ví dụ biết chính xác DN pattern), đồng thời hiểu hạn chế của cách này.
-4. Cấu hình Spring Boot/Spring Security LDAP để tìm người dùng theo `uid` mà không đọc hay tự so sánh thuộc tính mật khẩu.
-5. Thiết kế quyền LDAP tối thiểu, TLS, quản lý secret, giới hạn search base/filter và chính sách phân quyền API.
-6. Kiểm thử riêng bind tài khoản dịch vụ, user search, user bind, group search và authorization; phân loại lỗi chính xác.
+1. Explain why an application may need a service account to **search for an entry/DN before authenticating** a user.
+2. Distinguish between **search bind via the service account**, **password-check bind via the user DN**, **group authority lookup**, and **entry access via repository**.
+3. Identify cases where a search account is not needed (for example, when an exact DN pattern is known), while understanding the limitations of that approach.
+4. Configure Spring Boot/Spring Security LDAP to locate users by `uid` without reading or manually comparing password attributes.
+5. Design least-privilege LDAP permissions, TLS, secret management, search base/filter restrictions, and API authorization policies.
+6. Separately test service account bind, user search, user bind, group search, and authorization, and classify failures accurately.
 
-## 2. Mô hình cây và các danh tính liên quan
+## 2. Tree Model and Involved Identities
 
-Giả sử một directory thử nghiệm có cấu trúc:
+Suppose a test directory has the following structure:
 
 ~~~text
 dc=example,dc=org
@@ -30,20 +30,20 @@ dc=example,dc=org
     └── cn=app-auth-search
 ~~~
 
-Những danh tính/giá trị sau có thể cùng xuất hiện trong một request đăng nhập:
+The following identities/values may all appear in a single login request:
 
-| Danh tính hoặc giá trị | Ví dụ | Dùng để làm gì? |
+| Identity or value | Example | What is it used for? |
 | --- | --- | --- |
-| **Tên đăng nhập từ client** | `lan` | Thông tin người dùng khai báo; chưa được xác thực. |
-| **DN service account** | `cn=app-auth-search,ou=services,dc=example,dc=org` | Bind vào directory để tìm entry người dùng và, khi cần, tìm nhóm. |
-| **DN thực của người dùng** | `uid=lan,ou=people,dc=example,dc=org` | Đích của phép **user bind authentication** sau khi tìm thấy entry. |
-| **Credential người dùng** | Mật khẩu được gửi qua kênh đăng nhập an toàn. | Được sử dụng để thử bind dưới DN người dùng; không phải mật khẩu service account. |
-| **Authority trong Spring Security** | `ROLE_DIRECTORY_READER` | Quyền mà ứng dụng dùng để cho phép hoặc từ chối endpoint. |
-| **DN tài khoản truy cập dữ liệu** | Có thể là `cn=app-data-reader,...` | Bind của `LdapTemplate`/repository để đọc entry nghiệp vụ, nếu được cấu hình riêng. |
+| **Client-supplied username** | `lan` | Claimed user identifier; not yet authenticated. |
+| **Service account DN** | `cn=app-auth-search,ou=services,dc=example,dc=org` | Binds to the directory to search for user entries and, when needed, groups. |
+| **User's actual DN** | `uid=lan,ou=people,dc=example,dc=org` | Target of the **user bind authentication** step after the entry is found. |
+| **User credentials** | Password sent over a secure login channel. | Used to attempt a bind under the user's DN; not the service account password. |
+| **Authority in Spring Security** | `ROLE_DIRECTORY_READER` | Permission the application uses to allow or deny endpoints. |
+| **Data-access account DN** | Possibly `cn=app-data-reader,...` | Bind used by `LdapTemplate`/repositories to read business entries, if configured separately. |
 
-**Service account không phải tài khoản đại diện cho mọi người dùng ở tầng nghiệp vụ.** Nó là một danh tính kỹ thuật được directory cấp quyền cụ thể. Một thao tác search được thực hiện thành công bởi `app-auth-search` không chứng tỏ người gọi HTTP là `lan`.
+**A service account does not represent end users at the business layer.** It is a technical identity granted specific permissions by the directory. A search operation executed successfully by `app-auth-search` does not prove that the HTTP caller is `lan`.
 
-### Entry minh họa
+### Illustrative Entries
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -57,7 +57,7 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-Nhánh nhóm có thể chứa:
+The groups branch might contain:
 
 ~~~ldif
 dn: cn=DIRECTORY_READER,ou=groups,dc=example,dc=org
@@ -67,80 +67,80 @@ cn: DIRECTORY_READER
 uniqueMember: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Các LDIF trên mô tả schema minh họa, không phải cấu hình chung cho mọi directory. Với Active Directory, user có thể có RDN `cn`, tên đăng nhập nằm ở `sAMAccountName`, nhóm sử dụng `member` hoặc đặc điểm khác. Cần kiểm tra schema và ACL thật trước khi thiết kế user search.
+These LDIF snippets describe an illustrative schema, not a universal configuration for every directory. In Active Directory, a user might have `cn` as the RDN, the login name in `sAMAccountName`, groups using `member`, or other differences. Inspect the real schema and ACLs before designing the user search.
 
-## 3. Tại sao chưa đăng nhập vẫn cần tìm người dùng?
+## 3. Why Is User Search Needed Before Login?
 
-Một request có thể chỉ mang username `lan`, nhưng DN có thể:
+A request may carry only the username `lan`, while the DN might:
 
-- Nằm trong `ou=people` hoặc các OU con theo bộ phận.
-- Dùng `cn` làm RDN thay vì `uid`, ví dụ `cn=Lan Nguyen,ou=employees,dc=example,dc=org`.
-- Thay đổi do rename hoặc move entry, mặc dù username vẫn giống nhau.
-- Được xác định thông qua thuộc tính như `uid`, `userPrincipalName` hoặc `sAMAccountName` tùy directory.
+- Live inside `ou=people` or department-specific sub-OUs.
+- Use `cn` as the RDN instead of `uid`, e.g., `cn=Lan Nguyen,ou=employees,dc=example,dc=org`.
+- Change due to entry renames or moves, even though the username remains the same.
+- Be identified via attributes such as `uid`, `userPrincipalName`, or `sAMAccountName` depending on the directory.
 
-Vì vậy, không phải ứng dụng nào cũng biết cách xây DN từ username bằng một mẫu cố định. Trong **search-based bind authentication**, Spring Security cần một context có khả năng **đọc/tìm entry trước khi user bind được xác thực**.
+Consequently, not every application can construct the DN from the username using a fixed pattern. In **search-based bind authentication**, Spring Security needs a context capable of **reading/searching entries before the user bind is authenticated**.
 
 ~~~mermaid
 flowchart TD
     A["HTTP login: username + password"] --> B["Spring Security LDAP authentication"]
     B --> C["Service bind: app-auth-search"]
-    C --> D["Search uid=lan trong ou=people"]
-    D --> E{"Tìm được đúng một DN phù hợp?"}
-    E -- "Không" --> F["Xác thực thất bại / lỗi tìm kiếm phù hợp"]
-    E -- "Có" --> G["Bind với DN của user + mật khẩu vừa nhập"]
-    G --> H{"Directory chấp nhận user bind?"}
-    H -- "Không" --> I["Xác thực thất bại"]
-    H -- "Có" --> J["Tìm nhóm/authority theo cấu hình"]
+    C --> D["Search uid=lan under ou=people"]
+    D --> E{"Found exactly one matching DN?"}
+    E -- "No" --> F["Authentication failed / appropriate search error"]
+    E -- "Yes" --> G["Bind with user DN + entered password"]
+    G --> H{"Directory accepts user bind?"}
+    H -- "No" --> I["Authentication failed"]
+    H -- "Yes" --> J["Search groups/authorities per configuration"]
     J --> K["Spring Security Authentication"]
-    K --> L{"User có quyền gọi API?"}
-    L -- "Không" --> M["Từ chối: HTTP 403 khi đã xác thực"]
-    L -- "Có" --> N["Controller / Service"]
+    K --> L{"User authorized to call API?"}
+    L -- "No" --> M["Denied: HTTP 403 once authenticated"]
+    L -- "Yes" --> N["Controller / Service"]
     N --> O["Spring Data LDAP Repository / LdapTemplate"]
-    O --> P["Directory kiểm tra ACL của bind dùng cho data access"]
+    O --> P["Directory checks ACL of the bind used for data access"]
 ~~~
 
-**Điểm then chốt:** service account giúp *xác định DN*; **phép bind dưới danh tính người dùng với mật khẩu được cung cấp** mới là bước xác thực trong cấu hình bind authentication. Việc tìm được entry không đủ để đăng nhập.
+**Key point:** the service account helps *locate the DN*; **binding under the user's identity with the supplied password** is the actual authentication step in bind authentication. Finding the entry alone is not enough to log in.
 
-### Ai thực hiện từng thao tác?
+### Who Performs Each Operation?
 
-| Bước | Ai đang bind với LDAP? | Kết quả cần kiểm tra |
+| Step | Who is bound to LDAP? | Outcome to verify |
 | --- | --- | --- |
-| Tìm DN theo `uid=lan` | Service account dùng trong `ContextSource` tìm kiếm. | Tìm được entry trong search base, có thể đọc DN. |
-| Xác thực mật khẩu | Kết nối/context được tạo để bind dưới **DN của Lan**. | Directory chấp nhận hoặc từ chối credential của Lan. |
-| Tra cứu nhóm | Thường là service account/manager context theo cấu hình authorities populator. | Membership được ánh xạ thành `GrantedAuthority`. |
-| `PersonRepository.findByUid("lan")` | Bind account của context dùng cho **data access**. | Entry dữ liệu được trả về nếu filter, base và ACL cho phép. |
+| Search DN by `uid=lan` | Service account used in the search `ContextSource`. | Finds entry within search base and can read its DN. |
+| Verify password | Connection/context created to bind under **Lan's DN**. | Directory accepts or rejects Lan's credentials. |
+| Group lookup | Usually the service account/manager context per authorities populator config. | Memberships are mapped to `GrantedAuthority`. |
+| `PersonRepository.findByUid("lan")` | Bind account of the context used for **data access**. | Data entry is returned if filter, base, and ACL allow. |
 
-Chi tiết context được tạo/reuse phụ thuộc phiên bản Spring Security LDAP và các thành phần đã cấu hình. Đừng suy rằng mọi thao tác LDAP đều tự động “mang theo” credential của người gọi HTTP.
+Exact context creation/reuse depends on the Spring Security LDAP version and configured components. Never assume all LDAP operations automatically "carry" the HTTP caller's credentials.
 
-## 4. Những quyền tối thiểu service account thực sự cần
+## 4. Minimum Permissions the Service Account Actually Needs
 
-Đối với **search-based bind authentication**, tài khoản kỹ thuật thường cần:
+For **search-based bind authentication**, the technical account typically needs:
 
-1. Có quyền **bind** theo chính sách directory.
-2. Có quyền **search** ở nhánh người dùng mà ứng dụng hỗ trợ, ví dụ `ou=people`.
-3. Có quyền đọc những thuộc tính cần cho việc định vị và ánh xạ danh tính (tùy server/cách tìm kiếm), chẳng hạn `uid` và DN của entry được trả về.
-4. Nếu dùng cùng context để tra cứu nhóm, có quyền search/read trên nhánh `ou=groups` và những attribute membership cần thiết như `uniqueMember`.
+1. **Bind** permission per directory policy.
+2. **Search** permission on the user branch supported by the application, such as `ou=people`.
+3. Read permission on attributes required to locate and map the identity (depending on server/search setup), such as `uid` and the returned entry's DN.
+4. If the same context is used to look up groups, search/read permission on `ou=groups` and required membership attributes such as `uniqueMember`.
 
-Nó **không cần**:
+It **does not need**:
 
-- Đọc `userPassword` chỉ để dùng cơ chế **bind authentication**.
-- Quyền sửa mật khẩu, vô hiệu hóa tài khoản, thêm người dùng vào nhóm quản trị.
-- Quyền đọc toàn bộ directory, entry dịch vụ khác hoặc dữ liệu nhạy cảm không liên quan.
-- Quyền tạo/xóa entry nếu nhiệm vụ chỉ là search.
+- Read access to `userPassword` when using **bind authentication**.
+- Permission to modify passwords, disable accounts, or add users to admin groups.
+- Read access to the entire directory, other service entries, or unrelated sensitive data.
+- Permission to create or delete entries if its only job is searching.
 
-Các quyền cụ thể do LDAP server thực thi qua ACL. Một tài khoản có thể bind thành công nhưng search trả kết quả rỗng hoặc lỗi `insufficientAccessRights` vì không được xem entry/thuộc tính tương ứng.
+Specific permissions are enforced by the LDAP server through ACLs. An account may bind successfully yet receive empty search results or `insufficientAccessRights` because it is not permitted to see the corresponding entries or attributes.
 
-### Khác biệt quan trọng: search DN và đọc password
+### Important Difference: Searching a DN vs. Reading a Password
 
-Nếu service account đọc `uid=lan` và DN của Lan, đây là **truy vấn định danh**. Trong **bind authentication**, Spring Security thử xác thực trực tiếp với server bằng DN + mật khẩu Lan cung cấp; ứng dụng không cần đọc hash mật khẩu từ entry, cũng không tự so sánh `userPassword` bằng chuỗi.
+When the service account reads `uid=lan` and Lan's DN, that is an **identity lookup**. In **bind authentication**, Spring Security authenticates directly against the server using that DN and the password Lan supplied; the application does not need to read a password hash from the entry or manually compare `userPassword` strings.
 
-Spring Security có thể hỗ trợ mô hình **password comparison** trong những cấu hình riêng, nhưng đó là cơ chế khác với user bind. Không dùng password comparison như một cách “sửa nhanh” khi search account thiếu quyền hoặc bind authentication đang cấu hình sai; phải hiểu schema, hashing, policy và an toàn credential trước khi chọn.
+Spring Security can support a **password comparison** model in dedicated configurations, but that is a different mechanism from user bind. Do not use password comparison as a "quick fix" when a search account lacks permissions or bind authentication is misconfigured; you must understand schema, hashing, policy, and credential safety before choosing it.
 
-## 5. Cấu hình Spring Boot và Spring Security LDAP
+## 5. Configuring Spring Boot and Spring Security LDAP
 
-Ví dụ dùng **Spring Boot 3.x / Spring Security 6.x** về mặt cách tổ chức API. Đối chiếu phiên bản chính xác trong dự án trước khi triển khai. Directory mẫu sử dụng `uid` trong `ou=people` và `groupOfUniqueNames` trong `ou=groups`.
+The example uses **Spring Boot 3.x / Spring Security 6.x** API organization. Verify the exact versions in your project before deploying. The sample directory uses `uid` under `ou=people` and `groupOfUniqueNames` under `ou=groups`.
 
-### 5.1. Dependency
+### 5.1. Dependencies
 
 Gradle Kotlin DSL:
 
@@ -153,9 +153,9 @@ dependencies {
 }
 ~~~
 
-Ở đây, **Spring Security LDAP** đảm nhận authentication/authority; **Spring Data LDAP** cung cấp repository/`LdapTemplate` phục vụ truy cập dữ liệu. Spring Boot quản lý phiên bản dependency tương thích nếu dùng đúng BOM/starter.
+Here, **Spring Security LDAP** handles authentication/authorities; **Spring Data LDAP** provides repositories/`LdapTemplate` for data access. Spring Boot manages compatible dependency versions when using the proper BOM/starters.
 
-### 5.2. Cấu hình địa chỉ và danh tính tìm kiếm
+### 5.2. Configuring the Address and Search Identity
 
 `application.yml`:
 
@@ -168,29 +168,29 @@ spring:
     password: ${LDAP_SEARCH_BIND_PASSWORD}
 ~~~
 
-Ví dụ giá trị môi trường:
+Example environment values:
 
 ~~~dotenv
 LDAP_URL=ldaps://ldap.example.org:636
 LDAP_BASE_DN=dc=example,dc=org
 LDAP_SEARCH_BIND_DN=cn=app-auth-search,ou=services,dc=example,dc=org
-LDAP_SEARCH_BIND_PASSWORD=<secret-do-he-thong-cap>
+LDAP_SEARCH_BIND_PASSWORD=<secret-provided-by-system>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Giá trị mẫu | Vai trò |
+| Property | Sample value | Role |
 | --- | --- | --- |
-| `spring.ldap.urls` | `ldaps://ldap.example.org:636` | Địa chỉ dịch vụ directory. |
-| `spring.ldap.base` | `dc=example,dc=org` | Root tương đối cho tìm kiếm và DN thao tác. |
-| `spring.ldap.username` | `cn=app-auth-search,ou=services,dc=example,dc=org` | Service account được dùng khi context cần bind với danh tính quản lý. |
-| `spring.ldap.password` | Lấy từ biến môi trường/secret manager. | Mật khẩu **của service account**, không phải mật khẩu của Lan. |
+| `spring.ldap.urls` | `ldaps://ldap.example.org:636` | Directory service address. |
+| `spring.ldap.base` | `dc=example,dc=org` | Relative root for searches and operational DNs. |
+| `spring.ldap.username` | `cn=app-auth-search,ou=services,dc=example,dc=org` | Service account used when the context binds with a manager identity. |
+| `spring.ldap.password` | Supplied via environment variable/secret manager. | Password **of the service account**, not Lan's password. |
 
-Ví dụ dùng một `ContextSource` được Spring Boot cấu hình để tập trung vào luồng authentication. Vì Spring Data LDAP cũng có thể sử dụng context này theo mặc định, quyền service account phải được giới hạn phù hợp; nếu yêu cầu đọc/ghi dữ liệu khác quyền tìm danh tính, nên thiết kế **các context/tài khoản riêng** như mục 8.
+The example uses a single `ContextSource` configured by Spring Boot to focus on the authentication flow. Because Spring Data LDAP can also use this context by default, the service account's permissions must be scoped appropriately; if data read/write requirements differ from identity lookup permissions, design **separate contexts/accounts** as described in section 8.
 
-**Kết nối an toàn:** `ldaps://` mã hóa từ đầu nếu TLS và chứng chỉ được cấu hình đúng. `ldap://` thường là kết nối không mã hóa trừ khi **StartTLS** được nâng cấp một cách tường minh. Không chuyển sang LDAP không mã hóa chỉ vì user bind lỗi hoặc chứng chỉ không được JVM tin cậy.
+**Secure connections:** `ldaps://` encrypts from the start when TLS and certificates are properly configured. `ldap://` is typically an unencrypted connection unless **StartTLS** is explicitly upgraded. Never fall back to unencrypted LDAP simply because a user bind fails or the JVM does not trust a certificate.
 
-### 5.3. Tìm DN theo username và bind người dùng
+### 5.3. Locating the DN by Username and Binding the User
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -213,11 +213,11 @@ public class LdapSecurityConfiguration {
 
         var factory = new LdapBindAuthenticationManagerFactory(contextSource);
 
-        // DN người dùng chưa biết: tìm bằng uid dưới nhánh people.
+        // User DN is unknown: search by uid under the people branch.
         factory.setUserSearchBase("ou=people");
         factory.setUserSearchFilter("(uid={0})");
 
-        // Sau khi user bind thành công, tìm các nhóm đã gán cho DN.
+        // After user bind succeeds, search for groups assigned to the DN.
         var groups = new DefaultLdapAuthoritiesPopulator(
                 contextSource, "ou=groups");
         groups.setGroupSearchFilter("(uniqueMember={0})");
@@ -247,27 +247,27 @@ public class LdapSecurityConfiguration {
 }
 ~~~
 
-**Đọc cấu hình theo trình tự:**
+**Reading the configuration in order:**
 
-1. Spring Boot tạo `ContextSource` từ URL, base DN và service account (nếu auto-configuration được kích hoạt và không có bean custom thay thế).
-2. `setUserSearchBase("ou=people")` giới hạn nhánh tìm user tương đối với `spring.ldap.base`.
-3. `setUserSearchFilter("(uid={0})")` định nghĩa điều kiện lấy DN của người dùng. `{0}` là tham số username được Spring Security LDAP xử lý theo cơ chế thay thế/escape filter; **không** tự nối chuỗi username vào filter.
-4. `LdapBindAuthenticationManagerFactory` dùng bind authenticator: sau khi tìm DN phù hợp, thử bind với DN và password người dùng cung cấp. Bind user thành công là cơ sở xác thực danh tính.
-5. `DefaultLdapAuthoritiesPopulator` tra cứu nhóm có `uniqueMember` chứa DN đầy đủ của user (tham số `{0}` trong group search) và chuyển `cn` thành authority có tiền tố `ROLE_`.
-6. `hasRole("DIRECTORY_READER")` đòi `ROLE_DIRECTORY_READER` trong `Authentication`. Người dùng bind thành công nhưng thiếu role vẫn không được phép gọi endpoint.
-7. `httpBasic(...)` được dùng để minh họa dễ kiểm thử. Trong ứng dụng thực, mọi request chứa credential phải qua HTTPS và có chiến lược authentication/session phù hợp.
+1. Spring Boot creates a `ContextSource` from the URL, base DN, and service account (when auto-configuration is active and no custom bean replaces it).
+2. `setUserSearchBase("ou=people")` limits the user search branch relative to `spring.ldap.base`.
+3. `setUserSearchFilter("(uid={0})")` defines the criteria to retrieve the user's DN. `{0}` is the username parameter handled by Spring Security LDAP's filter substitution/escaping mechanism; **never** concatenate the username string into a filter.
+4. `LdapBindAuthenticationManagerFactory` uses a bind authenticator: after finding a matching DN, it attempts to bind with that DN and the password supplied by the user. A successful user bind establishes identity authentication.
+5. `DefaultLdapAuthoritiesPopulator` looks up groups whose `uniqueMember` contains the user's full DN (`{0}` in group search) and turns `cn` into an authority prefixed with `ROLE_`.
+6. `hasRole("DIRECTORY_READER")` requires `ROLE_DIRECTORY_READER` in `Authentication`. A user who binds successfully without this role is still denied the endpoint.
+7. `httpBasic(...)` is used for easy testability in the illustration. In real applications, all requests carrying credentials must go over HTTPS with an appropriate authentication/session strategy.
 
-Nếu directory dùng `member` thay cho `uniqueMember`, hoặc dùng `sAMAccountName` thay `uid`, phải cập nhật cấu hình theo schema. Nhóm lồng nhau, group search base và cách ánh xạ authority trong Active Directory có thể cần xử lý riêng. Không mặc định role là danh tính hoặc tên OU.
+If the directory uses `member` instead of `uniqueMember`, or `sAMAccountName` instead of `uid`, update the configuration to match the schema. Nested groups, group search bases, and authority mapping in Active Directory may require specialized handling. Never assume a role equals an identity or OU name.
 
-### 5.4. Vì sao user search filter cần giới hạn?
+### 5.4. Why Must the User Search Filter Be Constrained?
 
-Không nên cấu hình search base quá rộng như toàn bộ `dc=example,dc=org` khi user chỉ ở `ou=people`. Search rộng có thể vô tình phát hiện account kỹ thuật, account ở OU không dành cho ứng dụng hoặc nhiều entry có cùng `uid`.
+Do not set an overly broad search base like all of `dc=example,dc=org` when users only reside in `ou=people`. A broad search can accidentally match technical accounts, accounts in non-application OUs, or multiple entries sharing the same `uid`.
 
-Cần bảo đảm filter chọn **đúng một người dùng** theo schema/khóa đăng nhập đã được quản trị. Nếu có nhiều entry phù hợp, phải xử lý như lỗi định danh/môi trường chứ không chọn ngẫu nhiên entry đầu tiên. Dùng `uid` vì directory ví dụ bảo đảm tính duy nhất trong nhánh của ứng dụng; LDAP nói chung không tự áp một quy tắc duy nhất cho mọi `uid` ở toàn cây.
+Ensure the filter selects **exactly one user** according to the managed schema/login key. If multiple entries match, treat it as an identity/environment error rather than picking the first entry arbitrarily. `uid` is used because the sample directory guarantees uniqueness within the application's branch; LDAP in general does not automatically enforce global `uid` uniqueness across the entire tree.
 
-## 6. Service account và tìm nhóm quyền
+## 6. The Service Account and Group Authority Lookup
 
-Sau khi xác thực Lan qua bind, Spring Security có thể cần biết Lan có quyền gì. Giả sử entry nhóm:
+After authenticating Lan via bind, Spring Security may need to know what permissions Lan has. Suppose the group entry is:
 
 ~~~ldif
 dn: cn=DIRECTORY_READER,ou=groups,dc=example,dc=org
@@ -276,75 +276,75 @@ cn: DIRECTORY_READER
 uniqueMember: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-`DefaultLdapAuthoritiesPopulator` có thể tìm nhóm bằng một context có quyền đọc nhánh `ou=groups`. Điều này thường đòi service account có quyền **search/read group membership**, dù việc user bind xác thực đã thành công.
+`DefaultLdapAuthoritiesPopulator` can search groups using a context permitted to read the `ou=groups` branch. This generally requires the service account to have **search/read group membership** permissions, even though the user bind authentication has already succeeded.
 
-| Tình huống | User bind | Group search | Kết quả ứng dụng |
+| Scenario | User bind | Group search | Application outcome |
 | --- | --- | --- | --- |
-| Lan đúng password, thuộc `DIRECTORY_READER`. | Thành công. | Trả nhóm. | Có `ROLE_DIRECTORY_READER`; có thể qua kiểm tra endpoint. |
-| Minh đúng password nhưng không thuộc nhóm. | Thành công. | Không có nhóm phù hợp. | Vẫn là danh tính đã xác thực; bị từ chối endpoint yêu cầu role. |
-| Lan đúng password, service account không đọc được `ou=groups`. | Có thể thành công. | Bị từ chối hoặc kết quả không đủ. | Không nên suy rằng đã có quyền; phải xử lý như thiếu authority/lỗi cấu hình theo chính sách. |
-| Sai mật khẩu user. | Thất bại. | Không tiếp tục nạp quyền cho một authentication thành công. | Đăng nhập bị từ chối. |
+| Lan, right password, in `DIRECTORY_READER`. | Succeeded. | Returns group. | Has `ROLE_DIRECTORY_READER`; passes endpoint check. |
+| Minh, right password, not in group. | Succeeded. | No matching group. | Remains an authenticated identity; denied endpoints requiring the role. |
+| Lan, right password, service account cannot read `ou=groups`. | May succeed. | Denied or incomplete results. | Must not assume role is present; handle as missing authority/config error per policy. |
+| Wrong user password. | Failed. | Does not proceed to load authorities for a successful authentication. | Login rejected. |
 
-**Vai trò của service account trong group search khác với quyền của người dùng HTTP.** Service account chỉ làm nguồn dữ liệu cho phép ánh xạ group. Quy tắc ai được gọi API thuộc Spring Security/authorization và quy định nghiệp vụ, không tự phát sinh từ việc user có mặt trong directory.
+**The service account's role in group search differs from the HTTP user's permissions.** The service account is merely a data source enabling group mapping. Rules governing who may call an API belong to Spring Security authorization and business rules, and do not arise automatically from a user's presence in the directory.
 
-### Vấn đề nhóm lồng nhau và dữ liệu quyền cũ
+### Nested Groups and Stale Authority Data
 
-Một số directory cho phép nhóm chứa nhóm, hoặc lưu membership qua `memberOf`/thuộc tính đặc thù. Filter `(uniqueMember={0})` trong ví dụ chỉ minh họa **nhóm trực tiếp** dùng schema `groupOfUniqueNames`; không mặc định hỗ trợ nested groups. Khi nhóm thay đổi, authority đã lưu trong session/JWT/cache có thể chưa được cập nhật ngay. Ứng dụng nhạy cảm cần chính sách làm mới quyền, thu hồi phiên và kiểm tra lại khi phù hợp.
+Some directories allow groups to contain other groups, or expose membership via `memberOf`/directory-specific attributes. The filter `(uniqueMember={0})` in the example only illustrates **direct groups** using the `groupOfUniqueNames` schema; it does not support nested groups out of the box. When group memberships change, authorities stored in a session, JWT, or cache may not refresh immediately. Sensitive applications need policies for refreshing authorities, revoking sessions, and re-checking when appropriate.
 
-## 7. Khi nào không cần service account để tìm DN?
+## 7. When Is a Service Account Not Needed for DN Lookup?
 
-Trong một số directory, DN được xây theo mẫu cố định:
+In some directories, DNs follow a fixed template:
 
 ~~~text
 uid={username},ou=people,dc=example,dc=org
 ~~~
 
-Nếu hệ thống **cam kết** mọi người dùng có RDN `uid` dưới `ou=people`, ứng dụng có thể thử **direct bind** theo DN pattern mà không cần search trước để tìm DN.
+If the system **guarantees** every user has a `uid` RDN directly under `ou=people`, the application can attempt a **direct bind** using a DN pattern without searching first to resolve the DN.
 
-Một ví dụ về lựa chọn cấu hình trong Spring Security LDAP là `setUserDnPatterns(...)` thay cho user search, tùy cách triển khai factory/provider. Tuy nhiên, điều kiện là ứng dụng **thực sự biết cách tạo DN của mọi user hợp lệ** và xử lý đúng escape cho RDN qua API thư viện.
+An example configuration option in Spring Security LDAP is `setUserDnPatterns(...)` instead of user search, depending on the factory/provider implementation. However, the precondition is that the application **truly knows how to construct every valid user's DN** and escapes RDNs properly via library APIs.
 
-| Cách xác định DN | Ưu điểm | Hạn chế |
+| DN resolution approach | Pros | Limitations |
 | --- | --- | --- |
-| **Search DN bằng service account** | Hỗ trợ user ở nhiều OU, DN không dự đoán được, RDN khác username. | Cần quyền search, secret, cấu hình ACL và xử lý lỗi/dữ liệu trùng. |
-| **DN pattern/direct bind** | Ít phụ thuộc vào manager search cho bước xác định DN. | Hỏng nếu DN đổi, user nằm ngoài pattern hoặc username không phải RDN; vẫn có thể cần context để tìm nhóm. |
-| **Identity provider bên ngoài (OIDC/SAML)** | Ứng dụng không cần trực tiếp nhận mật khẩu LDAP nếu ủy quyền đăng nhập cho IdP. | Cần thiết kế tích hợp token/claim/quyền, không phải mọi use case LDAP data access đều biến mất. |
+| **Search DN via service account** | Supports users across multiple OUs, unpredictable DNs, RDNs different from username. | Requires search permission, secrets, ACL setup, and error/duplicate handling. |
+| **DN pattern/direct bind** | Less dependent on manager search for the DN resolution step. | Breaks if DNs move, users fall outside the pattern, or username is not the RDN; may still need a context for group lookup. |
+| **External identity provider (OIDC/SAML)** | Application need not handle LDAP passwords directly when login is delegated to an IdP. | Requires token/claim/permission integration design; LDAP data access use cases do not necessarily disappear. |
 
-Không nên chọn DN pattern chỉ để tránh quản lý service account nếu directory thật có cấu trúc phức tạp. Ngược lại, không tạo thêm service account có quyền rộng nếu ứng dụng dùng direct bind và không cần tìm entry/nhóm.
+Do not choose a DN pattern solely to avoid managing a service account if the real directory has a complex structure. Conversely, do not create an overly privileged service account if the application uses direct bind and does not need to search entries or groups.
 
-## 8. Tài khoản tìm danh tính và tài khoản truy cập dữ liệu có cần tách?
+## 8. Should the Identity-Lookup Account and Data-Access Account Be Separate?
 
-**Có thể**, và thường nên tách khi trách nhiệm/quyền khác nhau.
+**They can be**, and often should be separated when responsibilities and permissions differ.
 
 ~~~mermaid
 flowchart LR
     A["HTTP login"] --> B["Spring Security LDAP"]
     B --> C["Auth search ContextSource<br/>cn=app-auth-search"]
-    C --> D["LDAP: user DN + group"]
-    A --> E["API nghiệp vụ sau authorization"]
+    C --> D["LDAP: user DN + groups"]
+    A --> E["Business API after authorization"]
     E --> F["Spring Data LDAP<br/>Repository / LdapTemplate"]
     F --> G["Data ContextSource<br/>cn=app-data-reader"]
-    G --> H["LDAP: các thuộc tính được phép đọc"]
+    G --> H["LDAP: permitted readable attributes"]
 ~~~
 
-Ví dụ phân chia:
+Example split:
 
-| Tài khoản | Phạm vi | Quyền tối thiểu mong muốn |
+| Account | Scope | Desired minimum permissions |
 | --- | --- | --- |
-| `app-auth-search` | `ou=people` và `ou=groups` | Search DN, các thuộc tính định danh và membership cần thiết. |
-| `app-data-reader` | Nhánh danh bạ được API sử dụng. | Chỉ đọc `uid`, `cn`, `mail` hoặc thuộc tính được duyệt. |
-| `app-directory-writer` (nếu có) | Nhánh quản trị cụ thể. | Ghi đúng attribute và entry được cấp phép, không phải quản trị toàn bộ directory. |
+| `app-auth-search` | `ou=people` and `ou=groups` | Search DNs, required identity attributes, and memberships. |
+| `app-data-reader` | Directory branch used by the API. | Read-only access to `uid`, `cn`, `mail`, or approved attributes. |
+| `app-directory-writer` (if any) | Specific administrative branch. | Write only authorized attributes and entries, not directory-wide administration. |
 
-Trong ví dụ ở mục 5, tất cả có thể dùng **một** `ContextSource` để đơn giản hóa bài học. Muốn tách trong ứng dụng thật, cần cấu hình nhiều `LdapContextSource`, gắn đúng context cho authentication provider/authorities populator và `LdapTemplate`/repository bằng bean/qualifier tương ứng. Đừng chỉ đặt hai biến mật khẩu trong YAML rồi mặc định Spring Boot tự định tuyến mỗi luồng sang tài khoản riêng.
+In section 5's example, everything can share **one** `ContextSource` to keep the lesson concise. To split them in a real application, configure multiple `LdapContextSource` beans and wire the right context into the authentication provider/authorities populator and `LdapTemplate`/repositories using explicit beans or qualifiers. Never just put two password properties in YAML and assume Spring Boot automatically routes each flow to its own account.
 
-### Cẩn thận với thao tác CRUD
+### Caution with CRUD Operations
 
-Spring Data LDAP repository có `save`, `delete`, còn `LdapTemplate` có `bind`/`modifyAttributes`/`unbind`. Việc service account tìm DN thành công **không** có nghĩa ứng dụng được phép thêm, sửa, xóa entry. Quyền CRUD phải được thiết kế riêng tại API/service và ACL của directory.
+Spring Data LDAP repositories expose `save` and `delete`, while `LdapTemplate` exposes `bind`/`modifyAttributes`/`unbind`. The fact that a service account can find a DN **does not** mean the application should be allowed to add, edit, or delete entries. CRUD permissions must be designed separately in the API/service layer and directory ACLs.
 
-Đừng dùng tài khoản service tìm danh tính để tự động sửa `userPassword`, đổi nhóm quản trị hay cập nhật account state. Đó là nghiệp vụ có đặc quyền cao cần quy trình, audit và phân quyền chuyên biệt.
+Never use the identity-lookup service account to automatically modify `userPassword`, alter admin groups, or update account state. Those are high-privilege operations requiring dedicated workflows, auditing, and authorization.
 
-## 9. Tìm entry qua Spring Data LDAP không phải phép xác thực
+## 9. Finding an Entry via Spring Data LDAP Is Not Authentication
 
-Giả sử ứng dụng có entity LDAP:
+Suppose the application has an LDAP entity:
 
 ~~~java
 import javax.naming.Name;
@@ -382,9 +382,9 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-`findByUid("lan")` trả về thông tin người dùng **nếu entry tồn tại, đúng filter/base, và bind account có quyền đọc**. Nó không biết ai đang gửi request và không nhận mật khẩu để xác thực Lan.
+`findByUid("lan")` returns user information **if the entry exists, the filter/base matches, and the bind account has read permission**. It does not know who is sending the request and does not take a password to authenticate Lan.
 
-Trong một service của API đã được bảo vệ:
+Inside a protected API service:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -404,49 +404,49 @@ public class DirectoryPeopleService {
     public PersonView getByUid(String uid) {
         PersonEntry person = repository.findByUid(uid)
             .orElseThrow(() -> new IllegalArgumentException(
-                "Khong tim thay entry"));
+                "Entry not found"));
         return new PersonView(person.getUid(), person.getCommonName());
     }
 }
 ~~~
 
-Để `@PreAuthorize` có hiệu lực, cần bật `@EnableMethodSecurity` và gọi service qua Spring-managed proxy; lời gọi nội bộ tự gọi phương thức trong cùng object có thể bỏ qua proxy. Mã ví dụ tập trung vào ranh giới trách nhiệm, chưa minh họa ánh xạ exception sang HTTP 404, kiểm tra ownership hoặc cấu hình security hoàn chỉnh cho các endpoint khác.
+For `@PreAuthorize` to take effect, `@EnableMethodSecurity` must be enabled and the service must be invoked through a Spring-managed proxy; internal self-invocation within the same object can bypass the proxy. The snippet focuses on responsibility boundaries and does not yet show exception mapping to HTTP 404, ownership checks, or full security configuration for other endpoints.
 
-**Hai quyền khác nhau:**
+**Two separate permission checks:**
 
-- Spring Security kiểm tra **principal HTTP** có `ROLE_DIRECTORY_READER`.
-- Directory server kiểm tra **bind account của repository** có thể đọc entry/attribute.
+- Spring Security checks that the **HTTP principal** has `ROLE_DIRECTORY_READER`.
+- The directory server checks that the **repository's bind account** can read the entry/attributes.
 
-Nếu service account có quyền xem tất cả nhưng người dùng HTTP không được phân quyền, API vẫn phải từ chối. Nếu người dùng HTTP được phép nhưng bind account bị hạn chế ACL, LDAP vẫn có thể không trả dữ liệu.
+If the service account can read everything but the HTTP user lacks authorization, the API must still deny the request. If the HTTP user is authorized but the bind account is restricted by an ACL, LDAP may still return no data.
 
-## 10. Những sai lầm bảo mật cần tránh
+## 10. Security Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Thiết kế đúng |
+| Mistake | Consequence | Proper design |
 | --- | --- | --- |
-| Dùng tài khoản quản trị directory làm search account. | Nếu credential lộ, phạm vi ảnh hưởng rất lớn. | Tài khoản kỹ thuật riêng, ACL đọc tối thiểu. |
-| Cho search account quyền đọc `userPassword` dù chỉ dùng bind authentication. | Mở rộng quyền truy cập dữ liệu nhạy cảm không cần thiết. | Xác thực qua user bind; không đọc hash mật khẩu. |
-| Chuyển credential của user sang repository mặc định. | Lẫn danh tính xác thực với context dữ liệu; khó quản lý pool và audit. | Cấu hình rõ context cho authentication và data access. |
-| Nhập mật khẩu service account vào `application.yml` rồi commit. | Lộ secret trong Git, bản build hoặc log. | Secret manager, biến môi trường, luân chuyển credential. |
-| Dùng `ldap://` không TLS để kiểm tra password. | Credential có thể bị nghe lén. | LDAPS/StartTLS đúng cách, xác minh CA/hostname. |
-| Tìm user từ directory root không giới hạn filter. | Tìm nhầm service account, trùng username, tải lớn. | Base hẹp, filter cụ thể, giới hạn search và dữ liệu. |
-| Tự ghép username thành filter. | LDAP filter injection hoặc sai ý nghĩa truy vấn. | Dùng `{0}` theo API Spring Security và query builder/escaping đúng ngữ cảnh. |
-| Báo “không tồn tại tài khoản” khác hẳn “sai mật khẩu”. | Tạo điều kiện dò tên người dùng hợp lệ. | Thông điệp đăng nhập chung cho caller, log nội bộ có kiểm soát. |
-| Cho rằng bind thành công đồng nghĩa có mọi quyền. | Người không thuộc nhóm vẫn truy cập API. | Kiểm tra authority và chính sách theo đối tượng. |
-| Không giới hạn retry khi LDAP từ chối bind. | Có thể gây khóa tài khoản hoặc quá tải directory. | Rate limit, chống brute force, backoff phù hợp, giám sát. |
+| Using a directory admin account as the search account. | If credentials leak, the blast radius is massive. | Dedicated technical account with minimal read ACLs. |
+| Granting the search account read access to `userPassword` when using bind auth. | Unnecessary exposure of sensitive data. | Authenticate via user bind; do not read password hashes. |
+| Passing the user's credentials into the default repository. | Mixes authentication identity with data context; complicates pooling and auditing. | Configure distinct contexts for authentication and data access. |
+| Putting the service account password in `application.yml` and committing it. | Secret leaked in Git, build artifacts, or logs. | Secret manager, environment variables, credential rotation. |
+| Using unencrypted `ldap://` to verify passwords. | Credentials can be eavesdropped. | Proper LDAPS/StartTLS with CA/hostname verification. |
+| Searching users from the directory root with an unconstrained filter. | Matches service accounts, duplicate usernames, heavy load. | Narrow base, specific filter, search and data limits. |
+| Concatenating username into a filter string. | LDAP filter injection or altered query semantics. | Use `{0}` with Spring Security APIs and context-appropriate query builders/escaping. |
+| Returning "account does not exist" distinctly from "wrong password". | Enables valid username enumeration. | Generic login message for callers, controlled internal logs. |
+| Assuming a successful bind grants all permissions. | Users outside groups still access APIs. | Check authorities and object-level policies. |
+| Unlimited retries when LDAP rejects a bind. | Can trigger account lockouts or directory overload. | Rate limiting, brute-force protection, backoff, monitoring. |
 
-### Filter escaping và phân quyền scope
+### Filter Escaping and Scope Restriction
 
-`(uid={0})` là template filter cho username, không phải quyền chọn tùy ý attribute/base. Nếu API có tham số chọn nhánh hoặc tên trường, phải dùng allowlist do server định nghĩa. Không cho người dùng điều khiển trực tiếp `userSearchBase` hoặc `userSearchFilter` từ request. DN và LDAP filter có quy tắc escaping khác nhau; dùng API phù hợp cho từng loại.
+`(uid={0})` is a filter template for usernames, not an authorization to choose arbitrary attributes or bases. If an API accepts a branch or field parameter, enforce a server-defined allowlist. Never let users directly control `userSearchBase` or `userSearchFilter` from a request. DNs and LDAP filters have different escaping rules; use the appropriate API for each.
 
-### Tài khoản kỹ thuật cũng có vòng đời
+### Technical Accounts Also Have a Lifecycle
 
-Service account cần người sở hữu, phạm vi sử dụng rõ ràng, quy trình cấp/thu hồi/đổi mật khẩu, audit bind và cảnh báo khi credential hết hạn. Khi luân chuyển secret, phải kiểm thử cả user search và group search trên từng endpoint LDAP dự phòng, tránh ứng dụng vẫn bind được ở một server nhưng lỗi ở server khác do replication hoặc ACL khác nhau.
+A service account needs an owner, a clear scope of use, processes for provisioning/revoking/rotating passwords, bind auditing, and alerts before credentials expire. When rotating secrets, test both user search and group search against every standby LDAP endpoint so the application does not succeed on one server while failing on another due to replication lag or differing ACLs.
 
-## 11. Kiểm chứng từng tầng bằng công cụ LDAP
+## 11. Verifying Each Layer with LDAP Tools
 
-Trước khi đổ lỗi cho Spring Security, hãy xác minh directory thử nghiệm độc lập với code Java. Các lệnh sau yêu cầu có OpenLDAP command-line tools và tài khoản được cấp quyền.
+Before blaming Spring Security, verify the test directory independently of Java code. The following commands require OpenLDAP command-line tools and an authorized account.
 
-### 11.1. Tài khoản dịch vụ có tìm được user không?
+### 11.1. Can the Service Account Find the User?
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -456,9 +456,9 @@ ldapsearch -LLL -x \
   "(&(objectClass=inetOrgPerson)(uid=lan))" dn uid cn
 ~~~
 
-`-W` hỏi password qua prompt, không ghi password trên command line. Thành công với entry Lan chứng minh **search account có khả năng đọc DN và các trường yêu cầu** theo base/filter đang dùng. Chưa chứng minh mật khẩu Lan hợp lệ.
+`-W` prompts for the password instead of putting it on the command line. Succeeding on Lan's entry proves **the search account can read the DN and requested fields** under the active base/filter. It does not prove Lan's password is valid.
 
-### 11.2. Bind bằng DN và password của người dùng
+### 11.2. Binding with the User's DN and Password
 
 ~~~bash
 ldapwhoami -x \
@@ -466,11 +466,11 @@ ldapwhoami -x \
   -D "uid=lan,ou=people,dc=example,dc=org" -W
 ~~~
 
-Ở bước này nhập **mật khẩu của Lan** vào prompt, không phải mật khẩu của `app-auth-search`. Nếu bind thành công, directory chấp nhận thông tin xác thực của Lan theo chính sách hiện tại. Không dùng tài khoản người khác hoặc directory production ngoài phạm vi được cấp phép.
+At this step, enter **Lan's password** at the prompt, not `app-auth-search`'s password. If the bind succeeds, the directory accepts Lan's credentials under current policy. Never use someone else's account or a production directory outside authorized scope.
 
-Nếu user có DN `cn=Lan Nguyen,ou=staff,...` thay vì `uid=lan,...`, dùng **DN thực tìm từ bước trước**; tự suy DN từ username có thể cho kết quả sai.
+If the user's DN is `cn=Lan Nguyen,ou=staff,...` rather than `uid=lan,...`, use the **actual DN retrieved from the previous step**; guessing the DN from the username can produce wrong results.
 
-### 11.3. Kiểm tra group search của service account
+### 11.3. Checking the Service Account's Group Search
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -480,72 +480,72 @@ ldapsearch -LLL -x \
   "(uniqueMember=uid=lan,ou=people,dc=example,dc=org)" dn cn
 ~~~
 
-Lệnh kiểm tra group thuộc schema minh họa. Nếu không thấy `DIRECTORY_READER`, kiểm tra `uniqueMember`, vị trí group, ACL, nested groups và cách Spring Security ánh xạ group thành authority. Việc group search trả rỗng không làm user bind biến thành sai mật khẩu; nó ảnh hưởng quyền được nạp sau xác thực.
+This command checks groups under the illustrative schema. If `DIRECTORY_READER` is missing, inspect `uniqueMember`, group location, ACLs, nested groups, and how Spring Security maps groups to authorities. An empty group search does not turn a user bind into a wrong-password error; it affects the authorities loaded after authentication.
 
-### 11.4. Thử qua HTTP
+### 11.4. Testing Over HTTP
 
-Với ứng dụng thử nghiệm đã bật HTTPS:
+With the test application running HTTPS:
 
 ~~~bash
 curl -i --user lan \
   https://localhost:8443/api/directory/people/lan
 ~~~
 
-`curl --user lan` sẽ yêu cầu mật khẩu qua prompt trong môi trường CLI thông thường. Kiểm thử Lan đúng mật khẩu/có nhóm; Minh đúng mật khẩu/không nhóm; sai mật khẩu; user không tồn tại và service account bị thu hồi quyền search.
+`curl --user lan` prompts for the password in a standard CLI environment. Test Lan with the right password and group; Minh with the right password and no group; a wrong password; a non-existent user; and a service account whose search permission has been revoked.
 
-Với cấu hình HTTP Basic điển hình, sai hoặc thiếu thông tin xác thực nhận **HTTP 401**, còn tài khoản đã xác thực nhưng không có role nhận **HTTP 403**. Lỗi backend LDAP do mạng, TLS hoặc service account không bind được có thể được ứng dụng ánh xạ thành lỗi dịch vụ; không kết luận tất cả lỗi LDAP đều là sai mật khẩu của người dùng.
+In a typical HTTP Basic configuration, wrong or missing credentials return **HTTP 401**, while an authenticated account lacking the role returns **HTTP 403**. Backend LDAP failures caused by network, TLS, or service account bind errors may be mapped by the application to service errors; do not conclude that every LDAP failure is a wrong user password.
 
-## 12. Phân tích sự cố theo từng bước
+## 12. Step-by-Step Troubleshooting
 
-| Dấu hiệu | Nghi ngờ trước tiên | Kiểm tra |
+| Symptom | Primary suspect | Check |
 | --- | --- | --- |
-| Service bind bằng `ldapsearch` thất bại với code **49**. | DN/secret tài khoản dịch vụ hoặc trạng thái account. | Xác minh credential qua secret manager, account policy và server. |
-| Bind service được, search user trả rỗng. | User search base/filter, schema, tên attribute, ACL hoặc thực sự không có entry. | Dùng cùng base/filter và tài khoản trên server. |
-| Search thấy nhiều entry có cùng username. | Định danh đăng nhập chưa duy nhất trong phạm vi search. | Thu hẹp base, sửa dữ liệu/quy ước identity; không chọn entry tùy ý. |
-| Search user thành công, user bind trả code **49**. | Password người dùng sai, tài khoản bị khóa/hết hạn hoặc policy từ directory. | Kiểm tra trạng thái user theo quy trình được phép. |
-| User bind thành công nhưng không có role. | Group search base/filter, `uniqueMember`, role prefix, nested groups, ACL. | Truy vấn group độc lập bằng service account. |
-| Login đúng nhưng endpoint trả **403**. | `hasRole` không khớp `GrantedAuthority` hoặc policy khác. | Kiểm tra authority ánh xạ trong test/debug có bảo vệ PII. |
-| LDAP code **50** khi tìm entry/nhóm. | ACL của tài khoản đang bind không đủ quyền. | Kiểm tra chính sách đọc/search của nhánh và attribute. |
-| LDAP code **32**. | DN/base không tồn tại, nhánh đã đổi hoặc chính sách ẩn entry. | Xác nhận cây DN, base tương đối và search scope. |
-| `SSLHandshakeException`/timeout. | TLS, DNS, tường lửa, truststore hoặc endpoint. | Kiểm tra chứng chỉ/hostname/mạng và cấu hình JVM. |
-| Repository trả rỗng dù user login thành công. | Data context khác auth context; base/ACL/filter của repository khác. | Tách và đối chiếu hai đường tìm kiếm. |
+| Service bind in `ldapsearch` fails with code **49**. | Service account DN/secret or account status. | Verify credentials via secret manager, account policy, and server. |
+| Service bind works, user search returns empty. | User search base/filter, schema, attribute name, ACL, or entry truly missing. | Run the exact base/filter with that account on the server. |
+| Search finds multiple entries with the same username. | Login identifier is not unique within search scope. | Narrow base, fix data/identity convention; never pick arbitrarily. |
+| User search succeeds, user bind returns code **49**. | Wrong user password, locked/expired account, or directory policy. | Check user status through an authorized procedure. |
+| User bind succeeds but user has no roles. | Group search base/filter, `uniqueMember`, role prefix, nested groups, ACL. | Query groups independently with the service account. |
+| Valid login but endpoint returns **403**. | `hasRole` mismatch with `GrantedAuthority` or another policy. | Inspect mapped authorities in tests/debug while protecting PII. |
+| LDAP code **50** during entry/group search. | ACL of the bound account lacks permission. | Check read/search policy on branch and attributes. |
+| LDAP code **32**. | DN/base does not exist, branch moved, or policy hides entry. | Confirm DN tree, relative base, and search scope. |
+| `SSLHandshakeException`/timeout. | TLS, DNS, firewall, truststore, or endpoint. | Verify certificates/hostname/network and JVM configuration. |
+| Repository returns empty even though user logged in. | Data context differs from auth context; repository base/ACL/filter differs. | Separate and compare both search paths. |
 
-**Mã 49/50/32 là LDAP result code**, còn 401/403 là HTTP status; chúng thuộc các tầng khác nhau. Một kết quả search rỗng không có nghĩa chắc chắn tài khoản không tồn tại, vì ACL và search base cũng có thể khiến entry không xuất hiện.
+**Codes 49/50/32 are LDAP result codes**, whereas 401/403 are HTTP status codes; they belong to different layers. An empty search result does not prove with certainty that an account does not exist, since ACLs and search bases can also prevent an entry from appearing.
 
-## 13. Thiết kế kiểm thử tích hợp
+## 13. Designing Integration Tests
 
-Chuẩn bị directory thử nghiệm với tối thiểu:
+Prepare a test directory containing at least:
 
-- User **Lan** có mật khẩu hợp lệ và là thành viên `DIRECTORY_READER`.
-- User **Minh** có mật khẩu hợp lệ nhưng không thuộc nhóm.
-- User nằm ở OU khác mà filter không được phép tìm.
-- Một service account đọc được user nhưng **không được đọc** group, để test hành vi thiếu quyền.
-- Một tài khoản chỉ đọc dùng cho truy vấn Spring Data LDAP và, nếu cần, một tài khoản ghi riêng.
+- User **Lan** with a valid password and membership in `DIRECTORY_READER`.
+- User **Minh** with a valid password who is not in the group.
+- A user in another OU that the filter is not permitted to search.
+- A service account that can read users but **cannot read** groups, to test missing permissions.
+- A read-only account for Spring Data LDAP queries and, if needed, a separate write account.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | User search bằng service account | User bind | Group search | Kỳ vọng |
+| Case | User search via service account | User bind | Group search | Expected outcome |
 | --- | --- | --- | --- | --- |
-| Lan đúng password, đúng nhóm. | Tìm đúng một DN. | Thành công. | Có `DIRECTORY_READER`. | Có quyền gọi GET được bảo vệ. |
-| Lan sai password. | Có thể tìm đúng DN. | Thất bại. | Không nạp authority cho login thành công. | Từ chối đăng nhập. |
-| Minh đúng password, không nhóm. | Tìm DN. | Thành công. | Không có role bắt buộc. | HTTP 403 ở endpoint cần role. |
-| User không nằm trong search base. | Không tìm thấy. | Không có DN phù hợp để bind theo luồng search. | Không nạp quyền. | Từ chối xác thực theo cấu hình; kiểm tra log nội bộ. |
-| Service account mất quyền search user. | Lỗi hoặc trả rỗng tùy server/ACL. | Có thể chưa tới bước bind. | Không xác định. | Không tự cấp quyền; báo lỗi vận hành. |
-| Service account mất quyền tìm group. | Vẫn có thể tìm DN. | Có thể thành công. | Thiếu/lỗi group. | Không cấp role bị thiếu; ghi nhận lỗi cấu hình. |
-| Nhóm bị đổi tên hoặc đổi attribute. | Vẫn tìm user. | Thành công. | Mapping không khớp. | Kiểm tra lại cấu hình `cn`/`member`/`uniqueMember`. |
-| Repository dùng bind account chỉ đọc. | Auth search độc lập. | Auth có thể thành công. | Mapping độc lập. | Chỉ đọc các thuộc tính do data account được cấp. |
+| Lan, right password, in group. | Finds one exact DN. | Succeeded. | Gets `DIRECTORY_READER`. | Authorized to call protected GET. |
+| Lan, wrong password. | May find exact DN. | Failed. | Does not load authorities for a valid login. | Login rejected. |
+| Minh, right password, no group. | Finds DN. | Succeeded. | Lacks required role. | HTTP 403 on role-protected endpoint. |
+| User outside search base. | Not found. | No matching DN to bind in search flow. | No authorities loaded. | Authentication rejected per config; inspect internal logs. |
+| Service account loses user search permission. | Error or empty per server/ACL. | May not reach bind step. | Undetermined. | Does not grant access; surfaces operational error. |
+| Service account loses group search permission. | Still finds DN. | May succeed. | Missing/errored groups. | Does not grant missing role; logs configuration error. |
+| Group renamed or attribute changed. | Still finds user. | Succeeded. | Mapping fails to match. | Re-check `cn`/`member`/`uniqueMember` settings. |
+| Repository uses read-only bind account. | Auth search independent. | Auth may succeed. | Mapping independent. | Reads only attributes granted to the data account. |
 
-Test cần quan sát cả **trạng thái HTTP** và những **LDAP bind/search thực sự xảy ra** (qua log server/proxy được phép) để không nhầm xác thực với đọc dữ liệu. Khi đo log, không in mật khẩu, token, hash hoặc toàn bộ thuộc tính cá nhân.
+Tests should observe both **HTTP status codes** and **actual LDAP binds/searches** (via permitted server/proxy logs) so authentication is not confused with data reads. When inspecting logs, never print passwords, tokens, hashes, or full personal attributes.
 
-### Unit test chính sách độc lập với directory
+### Directory-Independent Policy Unit Tests
 
-Nên có test bảo đảm `hasRole("DIRECTORY_READER")` cho phép Lan nhưng từ chối Minh, kể cả khi một repository giả lập có thể trả entry của cả hai. Điều này chứng minh **data access không thay thế authorization**.
+Include tests verifying that `hasRole("DIRECTORY_READER")` admits Lan and denies Minh, even when a stubbed repository returns entries for both. This proves **data access does not replace authorization**.
 
-Integration test mới kiểm tra được ACL directory thật, thao tác user bind, schema nhóm và việc Spring Security ánh xạ DN/authority. Không kết luận toàn bộ luồng đăng nhập đã an toàn chỉ vì mock `LdapRepository.findByUid` trả kết quả đúng.
+Integration tests are required to verify real directory ACLs, user bind behavior, group schemas, and Spring Security's DN/authority mapping. Never conclude the entire login flow is secure solely because a mocked `LdapRepository.findByUid` returns the expected result.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-Một ứng dụng nội bộ có LDAP:
+An internal application has the following LDAP layout:
 
 ~~~text
 dc=company,dc=internal
@@ -557,35 +557,35 @@ dc=company,dc=internal
     └── cn=app-searcher
 ~~~
 
-`cn=app-searcher,ou=technical,dc=company,dc=internal` có quyền tìm entry trong `ou=employees` và đọc membership của `ou=roles`. Nhân viên Mai đăng nhập bằng `uid=mai` nhưng DN đầy đủ là `cn=Mai Le,ou=employees,dc=company,dc=internal`.
+`cn=app-searcher,ou=technical,dc=company,dc=internal` has permission to search entries in `ou=employees` and read memberships in `ou=roles`. Employee Mai logs in with `uid=mai`, though her full DN is `cn=Mai Le,ou=employees,dc=company,dc=internal`.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Vì sao không thể luôn xây DN đăng nhập bằng mẫu `uid={0},ou=employees,...`? Trình bày cách dùng search base/filter để tìm DN thật.
-2. Trong search-based bind authentication, những bước nào chạy bằng service account và bước nào dùng DN + mật khẩu của Mai?
-3. Nếu service account có thể tìm user nhưng không được đọc group, login bằng mật khẩu đúng có tự động nhận `ROLE_HR_VIEWER` không?
-4. Nếu ứng dụng dùng `LdapRepository.findByUid("mai")` và thấy entry, có được coi request là Mai đã xác thực không?
-5. Nếu Mai đăng nhập thành công nhưng không có `HR_VIEWER`, hệ thống có được trả danh bạ HR chỉ vì tài khoản repository có ACL đọc không?
-6. Tạo ma trận kiểm thử cho các trường hợp: sai mật khẩu Mai, service account sai secret, sai user search base, group filter sai, quyền ACL thiếu và chứng chỉ LDAPS không tin cậy.
-7. Khi tổ chức quyết định chuyển từ một tài khoản kỹ thuật chung sang hai tài khoản `app-auth-search` và `app-data-reader`, phải thay đổi gì trong thiết kế context, quyền và kiểm thử?
+1. Why can't the login DN always be built using the pattern `uid={0},ou=employees,...`? Explain how to use search base/filter to find the real DN.
+2. In search-based bind authentication, which steps run with the service account and which step uses Mai's DN + password?
+3. If the service account can find users but cannot read groups, will logging in with the right password automatically grant `ROLE_HR_VIEWER`?
+4. If the application calls `LdapRepository.findByUid("mai")` and finds the entry, can the request be considered authenticated as Mai?
+5. If Mai logs in successfully without `HR_VIEWER`, may the system return the HR directory simply because the repository account has a read ACL?
+6. Build a test matrix covering: wrong password for Mai, wrong secret for service account, wrong user search base, wrong group filter, missing ACL permission, and untrusted LDAPS certificate.
+7. When the organization decides to split one shared technical account into `app-auth-search` and `app-data-reader`, what must change in contexts, permissions, and tests?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- DN thật dùng `cn=Mai Le`, không phải `uid=mai`; tìm trong `ou=employees` bằng filter `(uid={0})`, rồi bind với DN trả về.
-- Service account dùng để user search và có thể group search; user bind kiểm tra mật khẩu của Mai.
-- Không có kết quả group hợp lệ thì không tự tạo `ROLE_HR_VIEWER`.
-- Repository chỉ đọc dữ liệu; nó không xác thực caller HTTP.
-- Spring Security vẫn phải kiểm tra role/policy độc lập với ACL của data account.
-- Mỗi lỗi cần được kiểm tra ở đúng tầng: service bind, user search, user bind, group search, authorization và TLS.
-- Tách hai `ContextSource`/bind DN và gắn đúng vào auth/data component, cấp ACL tối thiểu và test cả hai luồng với directory thật.
+- The real DN uses `cn=Mai Le`, not `uid=mai`; search inside `ou=employees` with filter `(uid={0})`, then bind with the returned DN.
+- The service account performs user search and possibly group search; user bind verifies Mai's password.
+- Without a valid group result, `ROLE_HR_VIEWER` is not automatically created.
+- The repository only reads data; it does not authenticate the HTTP caller.
+- Spring Security must still enforce roles/policies independently of the data account's ACL.
+- Each failure must be verified at the proper layer: service bind, user search, user bind, group search, authorization, and TLS.
+- Separate the two `ContextSource`/bind DNs and wire each to the auth/data components, grant least-privilege ACLs, and test both flows against a real directory.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Trong LDAP bind authentication, **service account dùng để tìm người dùng** khi ứng dụng chỉ biết username và cần xác định DN thực. Sau đó **directory xác thực credential qua user bind**; Spring Security có thể tra cứu group rồi ánh xạ thành role/authority để quyết định quyền sử dụng API.
+In LDAP bind authentication, **the service account is used to locate the user** when the application only knows the username and needs to determine the actual DN. Afterward, **the directory verifies credentials via user bind**; Spring Security can look up groups and map them to roles/authorities to govern API access.
 
-**Service account tìm DN không phải người dùng đang đăng nhập; repository tìm thấy entry cũng không phải phép xác thực.** Hãy giới hạn search base, filter và ACL, dùng TLS, giữ secret an toàn, tách auth/data context khi quyền khác nhau, và kiểm thử lần lượt service bind → user search → user bind → group search → authorization → repository. Đó là cách áp dụng Spring Security cùng Spring Data LDAP an toàn và dễ chẩn đoán.
+**A service account finding a DN is not the logging-in user; a repository finding an entry is not authentication.** Restrict search bases, filters, and ACLs, enforce TLS, keep secrets safe, separate auth and data contexts when permissions differ, and verify step by step: service bind → user search → user bind → group search → authorization → repository. That is how to combine Spring Security with Spring Data LDAP safely and diagnosably.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html)
 - [Spring Security Reference — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html)

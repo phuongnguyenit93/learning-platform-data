@@ -1,26 +1,26 @@
-# Đánh giá API key nội bộ và giới hạn so với chuẩn ủy quyền MCP
+# Evaluating Internal API Keys and Their Limits Compared to the MCP Authorization Standard
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Xác thực và bảo vệ kết nối MCP** của module **SPRING_AI_MCP**, bài này tập trung vào một quyết định kiến trúc thường gặp: **có nên dùng API key nội bộ để bảo vệ một MCP Server không, và cơ chế đó còn thiếu những gì so với luồng ủy quyền HTTP theo MCP?**
+In the **MCP Authentication and Connection Security** chapter of the **SPRING_AI_MCP** module, this lesson focuses on a common architectural decision: **should an internal API key be used to protect an MCP Server, and what is that mechanism missing compared to MCP's HTTP authorization flow?**
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **xác thực một kết nối**, **ủy quyền một MCP client**, **ủy quyền người dùng cuối** và **kiểm quyền trên từng thao tác/dữ liệu**.
-- Giải thích khi nào **API key nội bộ** có thể là biện pháp tạm thời trong một môi trường tin cậy và vì sao nó không tự đáp ứng hợp đồng ủy quyền OAuth của MCP.
-- Mô tả các thành phần quan trọng của ủy quyền MCP qua HTTP: **OAuth-based authorization**, **Protected Resource Metadata**, **Authorization Server Metadata**, **Bearer token**, **scope**, **audience/resource** và vòng đời token.
-- Xây ranh giới trách nhiệm giữa **Spring AI MCP Client**, **MCP Server**, **authorization server**, **API gateway/Spring Security** và **service nghiệp vụ**.
-- Nhận biết rủi ro **token passthrough, khóa dùng chung, thiếu danh tính người dùng, token sai audience, lộ key qua URL/log, gọi tool sai tenant**.
-- Thiết kế kiểm soát kết nối phù hợp **Streamable HTTP**, **HTTP+SSE cũ** và **STDIO**, không áp nhầm OAuth HTTP lên mọi transport.
-- Lập kế hoạch bảo vệ môi trường nội bộ, chuyển đổi từ API key sang ủy quyền chuẩn và kiểm thử các trường hợp lỗi/không đủ quyền.
+- Distinguish **authenticating a connection**, **authorizing an MCP client**, **authorizing an end user**, and **checking permissions per operation and data object**.
+- Explain when an **internal API key** can serve as a temporary measure in a trusted environment and why it does not fulfill MCP's OAuth authorization contract.
+- Describe key components of MCP HTTP authorization: **OAuth-based authorization**, **Protected Resource Metadata**, **Authorization Server Metadata**, **Bearer tokens**, **scopes**, **audience/resource**, and token lifecycle.
+- Define responsibility boundaries across **Spring AI MCP Client**, **MCP Server**, **authorization server**, **API gateway/Spring Security**, and **business services**.
+- Recognize risks of **token passthrough, shared keys, missing user identity, wrong-audience tokens, key exposure in URLs/logs, and cross-tenant tool calls**.
+- Design connection controls tailored to **Streamable HTTP**, **legacy HTTP+SSE**, and **STDIO**, without misapplying HTTP OAuth to every transport.
+- Plan internal environment protections, migration from API keys to standard authorization, and testing for error and insufficient-permission cases.
 
-Ví dụ xuyên suốt là một **MCP Server đơn hàng** công bố `get_order_status` và `cancel_order` cho ứng dụng Spring AI `ChatClient`. Trong môi trường thử nghiệm ban đầu, host gửi header `X-API-Key`. Khi mở rộng sang nhiều ứng dụng, nhiều người dùng và dữ liệu nhiều tenant, doanh nghiệp cần một mô hình ủy quyền đầy đủ.
+The running example is an **orders MCP Server** exposing `get_order_status` and `cancel_order` to a Spring AI `ChatClient` application. In initial testing, the host sends an `X-API-Key` header. When scaling to multiple applications, multiple users, and multi-tenant data, the organization needs a complete authorization model.
 
-> **Lưu ý phiên bản:** MCP có các phiên bản đặc tả khác nhau và yêu cầu ủy quyền HTTP đã phát triển theo thời gian. Bài nêu các nguyên tắc và thành phần thường thấy trong cơ chế ủy quyền MCP dựa trên OAuth. Khi triển khai, phải đối chiếu phiên bản MCP đang thương lượng, đặc tả ủy quyền tương ứng, tài liệu của authorization server và API Spring AI/MCP Java SDK thật sự đang dùng. Ví dụ URL, scopes, token và cấu hình Java là **minh họa**, không tự nhận là cấu hình hoạt động trên mọi phiên bản hay một hệ thống cụ thể.
+> **Version note:** MCP spans different specification versions and HTTP authorization requirements have evolved over time. This lesson covers principles and components commonly found in OAuth-based MCP authorization. When implementing, cross-check the negotiated MCP version, its authorization specification, your authorization server docs, and the actual Spring AI/MCP Java SDK APIs in use. Example URLs, scopes, tokens, and Java configurations are **illustrative**, not claimed to work unchanged across every version or specific system.
 
-## 1. Vấn đề thực tế: một API key dùng chung cho cả tổ chức
+## 1. Practical Problem: One Shared API Key Across the Organization
 
-Giả sử ứng dụng hỗ trợ đơn hàng kết nối tới MCP Server qua HTTPS:
+Suppose an order-support application connects to an MCP Server over HTTPS:
 
 ```text
 Spring AI ChatClient / MCP Client
@@ -29,7 +29,7 @@ Spring AI ChatClient / MCP Client
     → OrderService / database
 ```
 
-Ở giai đoạn đầu, hai nhóm phát triển thống nhất bí mật dùng chung:
+Early on, two development teams agree on a shared secret:
 
 ```http
 POST /mcp HTTP/1.1
@@ -41,96 +41,96 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
 ```
 
-Nếu gateway chấp nhận khóa này, host gọi được `tools/list` và sau đó `tools/call`. Mô hình này có thể **xác thực ứng dụng sở hữu khóa**, nhưng chưa đủ để biết:
+If the gateway accepts this key, the host can call `tools/list` and then `tools/call`. This model can **authenticate the application holding the key**, but cannot answer:
 
-- Người dùng cuối của `ChatClient` là ai?
-- Caller được xem đơn hàng thuộc tenant nào?
-- Caller có quyền chỉ đọc hay cả hủy đơn?
-- Credential có dành riêng cho MCP Server đơn hàng hay dùng chung với API khác?
-- Khi khóa bị lộ, thu hồi một client bằng cách nào mà không làm gián đoạn các client còn lại?
-- Một ứng dụng khác có thể dùng cùng khóa để gọi `cancel_order` dù chỉ được cấp quyền tra cứu không?
+- Who is the end user of `ChatClient`?
+- Which tenant's orders is the caller allowed to view?
+- Does the caller have read-only rights or also cancellation rights?
+- Is the credential dedicated to the orders MCP Server or shared with another API?
+- If the key leaks, how do you revoke one client without breaking all other clients?
+- Can another application use the same key to call `cancel_order` even though it was only granted lookup access?
 
-**API key hợp lệ không đồng nghĩa với yêu cầu nghiệp vụ được phép.** Hơn nữa, một header `X-API-Key` do hai bên tự thỏa thuận là **một cơ chế riêng**, không tự biến hệ thống thành MCP HTTP Authorization tuân theo OAuth.
+**A valid API key does not mean a business request is permitted.** Moreover, a bilaterally agreed `X-API-Key` header is **a custom mechanism**, not OAuth-compliant MCP HTTP Authorization.
 
-### Bốn câu hỏi bảo mật cần trả lời riêng
+### Four Security Questions to Answer Separately
 
-| Tầng | Câu hỏi | Ví dụ với MCP Server đơn hàng |
+| Layer | Question | Example with Orders MCP Server |
 | --- | --- | --- |
-| **Xác thực (authentication)** | Ai/ứng dụng nào đang gọi? | Credential đến từ host được đăng ký hoặc token hợp lệ. |
-| **Ủy quyền client (client authorization)** | Client nào được phép dùng những khả năng nào? | Client chỉ đọc đơn hàng, không được hủy đơn. |
-| **Danh tính/ủy quyền người dùng cuối** | Người dùng nào đã cho phép client truy cập dữ liệu nào? | Nhân viên hỗ trợ có quyền đọc đơn thuộc khu vực được giao. |
-| **Ủy quyền nghiệp vụ (object-level authorization)** | Chính đơn hàng này có thuộc phạm vi caller được xem/sửa không? | `ORD-1001` thuộc tenant của caller và chưa bị hạn chế thao tác. |
+| **Authentication** | Who/which application is calling? | Credential comes from a registered host or valid token. |
+| **Client authorization** | Which capabilities may the client use? | Client may only read orders, not cancel orders. |
+| **End-user identity/delegation** | Which user authorized the client to access which data? | Support staff may read orders in their assigned region. |
+| **Business authorization (object-level)** | Is this specific order within the caller's allowed scope? | `ORD-1001` belongs to the caller's tenant and is not operation-locked. |
 
-Tầng cuối cùng luôn cần kiểm tra trong **service nghiệp vụ**, ngay cả khi token, session hoặc API key đã được chấp nhận ở gateway.
+The last layer must always be checked in the **business service**, even when a token, session, or API key has already been accepted at the gateway.
 
-## 2. API key nội bộ là gì và chứng minh được điều gì?
+## 2. What Is an Internal API Key and What Does It Prove?
 
-Một **API key** thường là một chuỗi bí mật có entropy cao, được cấp cho một ứng dụng hoặc dịch vụ. Client gửi khóa qua header; server/gateway đối chiếu với danh sách key còn hiệu lực hoặc bản ghi hash tương ứng để xác định **định danh client** và chính sách đi kèm.
+An **API key** is typically a high-entropy secret string issued to an application or service. The client sends the key in a header; the server/gateway compares it against an active key list or hashed key store to identify **the client identity** and its associated policy.
 
-Một cách triển khai riêng có thể dùng:
+A custom implementation might use:
 
 ```http
 X-API-Key: <random-high-entropy-secret>
 ```
 
-Hoặc một hệ thống cũ có thể đặt khóa trong header khác. **Tên header không phải yếu tố quyết định mức an toàn**: các vấn đề chính nằm ở vòng đời key, danh tính được đại diện, phạm vi quyền và nơi thực thi authorization.
+Or a legacy system might place the key in a different header. **The header name does not determine security strength**: the core issues lie in key lifecycle, represented identity, permission scope, and where authorization is enforced.
 
-### Điều API key có thể làm tốt
+### What an API Key Can Do Well
 
-- Xác định một **service/client nội bộ** khi mỗi client sở hữu một khóa riêng.
-- Làm tầng kiểm soát truy cập đơn giản cho một endpoint trong **mạng đã được bảo vệ**.
-- Hỗ trợ vô hiệu hóa một khóa cụ thể nếu registry lưu `keyId`/owner và có cơ chế revoke.
-- Hỗ trợ quota/rate limit theo client nếu gateway gắn metadata với key.
-- Phù hợp tạm thời cho một mô hình **service-to-service**, có ít bên gọi, quyền cố định và không yêu cầu OAuth delegation.
+- Identify an **internal service/client** when each client owns a distinct key.
+- Act as a simple access-control gate for an endpoint inside an **already protected network**.
+- Support revoking a specific key if a registry tracks `keyId`/owner and supports revocation.
+- Support per-client quotas/rate limits when the gateway binds metadata to the key.
+- Serve temporarily in a **service-to-service** model with few callers, static permissions, and no OAuth delegation needs.
 
-### Điều API key không tự cung cấp
+### What an API Key Does Not Provide Out of the Box
 
-| Nhu cầu | API key đơn giản | Điều cần thêm |
+| Need | Simple API Key | What Must Be Added |
 | --- | --- | --- |
-| Phân biệt từng người dùng cuối | Thường **không**, nhất là key dùng chung. | Xác thực caller, delegated identity hoặc policy server được xác minh. |
-| Giới hạn quyền theo tài nguyên/tác vụ | Không có sẵn trong một chuỗi key. | Registry scopes/roles và object-level authorization. |
-| Vòng đời credential ngắn | Key thường sống dài. | Hạn dùng, rotation, revoke và phát hiện lộ lọt. |
-| Người dùng chấp thuận một ứng dụng thứ ba | Không có luồng consent chuẩn. | Authorization flow phù hợp như OAuth. |
-| Khám phá authorization server chuẩn | Không. | Metadata/discovery theo hợp đồng MCP HTTP authorization. |
-| Ràng buộc token vào resource server | Không mặc định. | Audience/resource validation hoặc chính sách tương đương được kiểm chứng. |
-| Tương tác với MCP Client bên ngoài | Chỉ khi client biết quy ước riêng. | Cơ chế ủy quyền HTTP tương thích MCP/OAuth. |
-| Nhận diện chính xác thao tác bị cấp quyền | Không tự suy được từ key. | Per-tool và per-object authorization ở MCP Server. |
+| Distinguishing individual end users | Usually **no**, especially with shared keys. | Caller authentication, delegated identity, or verified policy server. |
+| Scoping rights by resource/operation | Not inherent in a raw key string. | Scopes/roles registry and object-level authorization. |
+| Short credential lifetimes | Keys are typically long-lived. | Expiration, rotation, revocation, and leak detection. |
+| User consenting to a third-party app | No standard consent flow. | Appropriate authorization flow such as OAuth. |
+| Standard authorization server discovery | No. | Metadata/discovery per the MCP HTTP authorization contract. |
+| Binding tokens to a resource server | Not by default. | Audience/resource validation or verified equivalent policy. |
+| Interoperating with external MCP Clients | Only if clients know the custom convention. | MCP/OAuth-compatible HTTP authorization mechanism. |
+| Identifying exact permitted operations | Cannot be inferred from the key alone. | Per-tool and per-object authorization on the MCP Server. |
 
-**Một API key riêng cho từng client, có scope, hết hạn và rotation có thể an toàn hơn nhiều so với key dùng chung.** Tuy nhiên, dù đã thêm các biện pháp ấy, nó vẫn là **giao thức riêng** nếu không hiện thực luồng OAuth/metadata mà client MCP tiêu chuẩn trông đợi.
+**A per-client API key with scopes, expiration, and rotation is far safer than a shared key.** Yet even with those measures added, it remains a **custom protocol** if it does not implement the OAuth/metadata flow standard MCP clients expect.
 
-## 3. API key nội bộ khác “chuẩn ủy quyền MCP” ở chỗ nào?
+## 3. How Internal API Keys Differ from the "MCP Authorization Standard"
 
-MCP truyền các thông điệp JSON-RPC qua transport. Với **HTTP transport**, phần ủy quyền theo đặc tả MCP hiện đại dựa trên các cơ chế của **OAuth 2.x/OAuth 2.1** và các chuẩn metadata liên quan.
+MCP carries JSON-RPC messages over a transport. For **HTTP transports**, authorization in modern MCP specifications builds on **OAuth 2.x/OAuth 2.1** mechanisms and related metadata standards.
 
-Các thành phần khái niệm:
+Conceptual components:
 
-- **MCP Client**: ứng dụng muốn truy cập MCP Server; có thể đại diện cho người dùng hoặc một service.
-- **MCP Server**: thường đóng vai trò **OAuth protected resource / resource server** đối với HTTP.
-- **Authorization Server (AS)**: bên xác thực và cấp access token; có thể là nhà cung cấp danh tính độc lập với MCP Server.
-- **Resource owner / principal**: bên có quyền cho phép truy cập, tùy loại grant và ứng dụng.
-- **Access token**: credential truy cập resource server, có hiệu lực và phạm vi cụ thể.
-- **Scope**: một thành phần diễn đạt quyền được cấp; **không thay object-level policy**.
-- **Resource indicator / audience**: giúp ràng buộc token với resource server dự kiến, tránh dùng token cấp cho API khác.
+- **MCP Client**: application wanting access to an MCP Server; may represent a user or a service.
+- **MCP Server**: typically acts as an **OAuth protected resource / resource server** over HTTP.
+- **Authorization Server (AS)**: party that authenticates and issues access tokens; may be an identity provider independent of the MCP Server.
+- **Resource owner / principal**: party authorized to grant access, depending on grant and application.
+- **Access token**: credential for accessing the resource server, with bounded lifetime and scope.
+- **Scope**: a way of expressing granted permissions; **does not replace object-level policy**.
+- **Resource indicator / audience**: binds the token to the intended resource server, preventing reuse of tokens issued for other APIs.
 
-### Không phải mọi MCP transport đều áp một yêu cầu OAuth giống nhau
+### Not Every MCP Transport Applies the Same OAuth Requirement
 
-| Transport/kịch bản | Cách bảo vệ chính | Điều cần tránh |
+| Transport / Scenario | Primary Protection | What to Avoid |
 | --- | --- | --- |
-| **Streamable HTTP** qua mạng | TLS, OAuth-based HTTP authorization khi triển khai theo chuẩn, kiểm token và quyền nghiệp vụ. | Chỉ tin `sessionId` hoặc API key dùng chung cho mọi người. |
-| **HTTP+SSE cũ** | Bảo vệ cả GET SSE và POST message, phiên/credential đồng nhất; xem tương thích phiên bản. | Xác thực GET nhưng bỏ kiểm POST, hoặc ngược lại. |
-| **STDIO** với process cục bộ | Quyền tiến trình, sandbox, môi trường chạy, filesystem và cách cấp secret. | Coi process STDIO tự biết identity của user cuối hoặc tự hỗ trợ HTTP OAuth. |
-| **Service nội bộ có API key riêng** | Secret management, mTLS/TLS, allowlist, scopes nội bộ, rotate, audit. | Gọi đó là OAuth/MCP authorization tiêu chuẩn khi chưa hỗ trợ metadata/token flow. |
+| **Streamable HTTP** over network | TLS, OAuth-based HTTP authorization when implemented per spec, token checks, business permissions. | Trusting only `sessionId` or an organization-wide shared API key. |
+| **Legacy HTTP+SSE** | Protect both GET SSE and POST message endpoints with consistent principal/credentials; check version compatibility. | Authenticating GET while leaving POST open, or vice versa. |
+| **STDIO** with local process | Process permissions, sandbox, runtime environment, filesystem, and secret injection. | Assuming STDIO processes automatically know end-user identity or speak HTTP OAuth. |
+| **Internal service with per-client API key** | Secret management, mTLS/TLS, allowlists, internal scopes, rotation, auditing. | Calling it standard OAuth/MCP authorization when metadata/token flows are absent. |
 
-**Điểm cân bằng:** MCP không buộc mọi ứng dụng cục bộ phải chạy OAuth qua STDIO. Ngược lại, **khả năng gọi HTTP MCP bằng header tự chế không chứng minh đã đáp ứng hợp đồng ủy quyền chuẩn cho các client cần tương tác OAuth**.
+**Balance point:** MCP does not force local apps to run OAuth over STDIO. Conversely, **being able to call HTTP MCP with a homegrown header does not prove compliance with the standard authorization contract for OAuth-capable clients**.
 
-### Tách xác thực kết nối khỏi cấp quyền thực thi
+### Separating Connection Authentication from Execution Authorization
 
-Giả sử MCP Client gửi bearer token hợp lệ và MCP Server công bố:
+Suppose the MCP Client sends a valid bearer token and the MCP Server advertises:
 
 ```json
 {
   "name": "cancel_order",
-  "description": "Hủy đơn hàng theo điều kiện nghiệp vụ",
+  "description": "Cancel order according to business conditions",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -141,45 +141,45 @@ Giả sử MCP Client gửi bearer token hợp lệ và MCP Server công bố:
 }
 ```
 
-Token hợp lệ chỉ là **điều kiện cần**. Service còn phải kiểm `order:cancel` (hoặc quyền tương đương), quyền đối với `ORD-1001`, trạng thái đơn và quy tắc xác nhận. **`tools/list` không phải danh sách thao tác mà caller mặc nhiên được phép thực hiện**; server/host có thể lọc để giảm bề mặt, nhưng kiểm quyền tại thực thi vẫn bắt buộc.
+A valid token is only a **necessary condition**. The service must still verify `order:cancel` (or equivalent permission), rights on `ORD-1001`, order status, and confirmation rules. **`tools/list` is not a list of operations the caller is automatically permitted to run**; the server/host may filter it to shrink surface area, yet execution-time checks remain mandatory.
 
-## 4. Các vai trò trong luồng ủy quyền HTTP MCP
+## 4. Roles in the HTTP MCP Authorization Flow
 
 ```mermaid
 flowchart LR
-    U["Người dùng / service principal"] --> H["Host / Spring AI MCP Client"]
-    H -->|"Khám phá resource + AS metadata"| M["MCP protected resource"]
+    U["User / service principal"] --> H["Host / Spring AI MCP Client"]
+    H -->|"Discover resource + AS metadata"| M["MCP protected resource"]
     H -->|"Authorization request / token request"| A["Authorization Server"]
-    A -->|"Access token cho MCP resource"| H
+    A -->|"Access token for MCP resource"| H
     H -->|"HTTPS Authorization: Bearer"| M
     M --> V["Token validation<br/>issuer, audience, expiry, scopes"]
     V --> S["MCP tools/resources/prompts"]
-    S --> B["Service kiểm quyền theo tenant và object"]
+    S --> B["Service checking tenant and object permissions"]
 ```
 
-Trong mô hình thường gặp:
+In the typical model:
 
-1. MCP Client tìm thông tin **protected resource** mà nó muốn gọi.
-2. Client xác định **authorization server** phù hợp từ metadata, theo quy tắc bảo mật và phiên bản giao thức.
-3. Client dùng một OAuth flow phù hợp để nhận access token; ví dụ **Authorization Code + PKCE** khi có người dùng tương tác.
-4. Token được cấp **cho đúng protected resource**, với scopes/phạm vi được cho phép.
-5. Client gửi token qua header **`Authorization: Bearer ...`** khi gọi MCP HTTP endpoint.
-6. MCP Server/resource server **tự kiểm token** và ánh xạ sang principal/quyền của request.
-7. Handler `tools/call`, `resources/read` hoặc `prompts/get` kiểm quyền nghiệp vụ trước khi truy cập dữ liệu/hành động.
+1. The MCP Client discovers information about the **protected resource** it wants to call.
+2. The Client identifies the matching **authorization server** from metadata per security rules and protocol version.
+3. The Client runs an appropriate OAuth flow to obtain an access token, such as **Authorization Code + PKCE** when an interactive user is present.
+4. The token is issued **for that exact protected resource**, with allowed scopes.
+5. The Client sends the token via the **`Authorization: Bearer ...`** header when calling the MCP HTTP endpoint.
+6. The MCP Server/resource server **verifies the token itself** and maps it to the request's principal/permissions.
+7. `tools/call`, `resources/read`, or `prompts/get` handlers check business permissions before accessing data or performing actions.
 
-**Không phải request nào cũng cần mở lại trang đăng nhập.** Client có thể quản lý token trong thời hạn cho phép, và refresh/reauthorize theo cơ chế được hỗ trợ. Ngược lại, **thời hạn sống của MCP HTTP session không được đồng nhất với thời hạn sống của access token**: một session còn tồn tại không làm token đã hết hạn tiếp tục hợp lệ.
+**Not every request re-opens a login screen.** The Client can manage tokens within their valid lifetime and refresh/re-authorize per supported mechanisms. Conversely, **the lifetime of an MCP HTTP session must never be equated with access token lifetime**: an active session does not keep an expired token valid.
 
-### OAuth là framework ủy quyền, không chỉ định mọi hệ thống phải có user consent UI
+### OAuth Is an Authorization Framework, Not a Mandate for User Consent UI Everywhere
 
-Trong một số dịch vụ máy–máy, có thể sử dụng **grant phù hợp cho service identity** nếu authorization server và chính sách triển khai hỗ trợ. Khi có người dùng cuối và bên thứ ba cần thay mặt họ truy cập dữ liệu, luồng tương tác và ủy quyền người dùng là quan trọng.
+In some machine-to-machine services, an **appropriate grant for service identity** can be used if supported by the authorization server and deployment policy. When end users are present and a third party accesses data on their behalf, interactive flows and user consent become vital.
 
-Không nên mô tả “OAuth = lúc nào cũng phải mở trình duyệt” hoặc “OAuth tự bảo vệ mọi hàng dữ liệu”. **Grant, consent, client authentication, token audience và object-level authorization là những phần khác nhau** cần thiết kế theo use case.
+Never summarize "OAuth = always pop open a browser" or "OAuth automatically protects every database row." **Grants, consent, client authentication, token audience, and object-level authorization are distinct pieces** that must be designed per use case.
 
-## 5. Protected Resource Metadata: server công bố nơi cần xin quyền
+## 5. Protected Resource Metadata: Server Publishes Where to Request Access
 
-Một khác biệt lớn giữa API key tự chế và ủy quyền chuẩn là **khả năng khám phá (discovery)**. Thay vì yêu cầu người tích hợp chép tay một `X-API-Key`, MCP HTTP authorization có thể sử dụng **OAuth Protected Resource Metadata** theo **RFC 9728**, để client biết resource đang được bảo vệ và những authorization servers được công bố.
+A major difference between homegrown API keys and standard authorization is **discoverability**. Instead of asking integrators to manually copy an `X-API-Key`, MCP HTTP authorization can use **OAuth Protected Resource Metadata** per **RFC 9728** so clients learn which resource is protected and which authorization servers are advertised.
 
-Ví dụ minh họa phản hồi metadata (URL và paths tùy server):
+Illustrative metadata response (URL and paths depend on server):
 
 ```http
 GET /.well-known/oauth-protected-resource HTTP/1.1
@@ -200,38 +200,38 @@ Accept: application/json
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `resource` | Định danh protected resource mà client muốn sử dụng. |
-| `authorization_servers` | Danh sách AS có thể cấp token phù hợp resource. |
-| `scopes_supported` | Gợi ý các scopes resource hỗ trợ, nếu được công bố. |
+| `resource` | Identifier of the protected resource the client wants to access. |
+| `authorization_servers` | List of AS instances able to issue tokens for the resource. |
+| `scopes_supported` | Hint of scopes supported by the resource, if published. |
 
-**Không suy rằng đường `/.well-known/oauth-protected-resource` duy nhất đúng cho mọi deployment.** RFC 9728 và các quy tắc của phiên bản MCP có thể yêu cầu biến thể well-known path theo resource URI; gateway và reverse proxy cần cấu hình chính xác. Quan trọng hơn là client có thể khám phá metadata hợp lệ mà **không gửi credential tới địa chỉ tùy ý từ nguồn không đáng tin**.
+**Do not assume a single `/.well-known/oauth-protected-resource` path works for every deployment.** RFC 9728 and MCP version rules may require path-based well-known variants matching the resource URI; gateways and reverse proxies must be configured accurately. More importantly, clients must be able to discover valid metadata **without sending credentials to arbitrary URLs from untrusted sources**.
 
-### WWW-Authenticate khi chưa đủ credential
+### WWW-Authenticate When Credentials Are Missing or Insufficient
 
-Một request chưa có token tới resource được bảo vệ có thể nhận:
+An unauthenticated request to a protected resource may receive:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer resource_metadata="https://mcp.orders.example/.well-known/oauth-protected-resource"
 ```
 
-Ví dụ nhằm diễn tả cách resource server hướng dẫn client khám phá metadata. Các tham số `WWW-Authenticate` khác như `error`, `scope` và cách thông báo thiếu quyền phụ thuộc chuẩn/phiên bản và tình huống.
+This illustrates how the resource server directs clients to discover metadata. Other `WWW-Authenticate` parameters such as `error`, `scope`, and insufficient-permission challenges depend on the standard/version and scenario.
 
-**Phân biệt status:**
+**Distinguish status codes:**
 
-- `401 Unauthorized` thường thể hiện credential không có, không hợp lệ hoặc hết hạn.
-- `403 Forbidden` thường thể hiện danh tính đã xác thực nhưng thiếu quyền theo policy.
-- Lỗi JSON-RPC của `tools/call` có thể phản ánh validation hoặc nghiệp vụ **sau khi HTTP authentication đã vượt qua**.
+- `401 Unauthorized` typically indicates missing, invalid, or expired credentials.
+- `403 Forbidden` typically indicates an authenticated identity lacking policy permission.
+- JSON-RPC errors from `tools/call` may reflect validation or business failures **after HTTP authentication has passed**.
 
-Một API key sai không tự được “sửa” bằng gọi metadata OAuth trừ khi server đã thực sự triển khai luồng đó.
+A bad API key is not automatically "fixed" by calling OAuth metadata unless the server actually implements that flow.
 
 ### Authorization Server Metadata
 
-Sau khi xác định AS được tin cậy, client có thể khám phá metadata của AS (ví dụ theo **RFC 8414** hoặc khả năng khám phá tương ứng của nhà cung cấp danh tính):
+After identifying a trusted AS, the client can discover AS metadata (for example per **RFC 8414** or the identity provider's equivalent discovery):
 
 ```json
 {
@@ -242,69 +242,69 @@ Sau khi xác định AS được tin cậy, client có thể khám phá metadata
 }
 ```
 
-Metadata này giúp client xác định các endpoints và khả năng hỗ trợ. **Không tùy tiện lấy `authorization_endpoint` từ một URL được người dùng hoặc model gợi ý rồi gửi thông tin đăng nhập**; cần kiểm issuer, HTTPS và chính sách trust/registration của ứng dụng.
+This metadata tells the client the endpoints and supported capabilities. **Never blindly take `authorization_endpoint` from a user- or model-suggested URL and send login credentials there**; verify issuer, HTTPS, and application trust/registration policies.
 
-## 6. Authorization Code + PKCE và token dùng đúng resource
+## 6. Authorization Code + PKCE and Resource-Bound Tokens
 
-Với một host có người dùng tương tác, luồng **Authorization Code + PKCE** là cách thường gặp để client nhận token mà không phải đưa password của người dùng cho MCP Server.
+For a host with interactive users, **Authorization Code + PKCE** is the standard way for a client to receive tokens without handing the user's password to the MCP Server.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Spring AI Host / MCP Client
     participant R as MCP Resource Server
     participant A as Authorization Server
-    C->>R: HTTP request chưa có token
+    C->>R: HTTP request without token
     R-->>C: 401 + WWW-Authenticate / metadata
     C->>R: GET protected resource metadata
     R-->>C: resource + authorization_servers
-    C->>A: Khám phá AS metadata / client registration
-    A-->>C: Endpoints và chính sách
-    C->>U: Yêu cầu đăng nhập/cho phép nếu cần
-    U->>A: Xác thực và phê duyệt
+    C->>A: Discover AS metadata / client registration
+    A-->>C: Endpoints and policies
+    C->>U: Prompt login/consent if needed
+    U->>A: Authenticate and approve
     C->>A: Authorization request + PKCE + resource
-    A-->>C: Authorization code qua redirect đã đăng ký
+    A-->>C: Authorization code via registered redirect
     C->>A: Token request + code verifier + resource
-    A-->>C: Access token (phạm vi/audience đã cấp)
+    A-->>C: Access token (granted scopes/audience)
     C->>R: Authorization: Bearer <token>
     R->>R: Validate token + scopes + object policy
-    R-->>C: MCP response hoặc lỗi đúng lớp
+    R-->>C: MCP response or layered error
 ```
 
-Sơ đồ mô tả luồng khái niệm; các bước redirect và trình tự trao đổi thực tế tuân OAuth cùng phiên bản MCP đang dùng. Không phải mọi AS hỗ trợ mọi phương thức đăng ký client; phải kiểm cơ chế **client registration** được phiên bản và AS hỗ trợ, có thể là client cấu hình trước hoặc cơ chế đăng ký động phù hợp.
+The diagram shows the conceptual flow; exact redirects and exchange sequencing follow OAuth and the active MCP version. Not every AS supports every client registration method; verify which **client registration** mechanism your spec version and AS support—whether pre-configured clients or an appropriate dynamic registration mechanism.
 
-### Resource Indicators và audience
+### Resource Indicators and Audience
 
-Một nội dung quan trọng của bảo mật OAuth cho MCP là **không dùng access token được cấp cho tài nguyên A để gọi tài nguyên B**.
+A core rule of MCP OAuth security is **never using an access token issued for resource A to call resource B**.
 
-Ví dụ:
+Example:
 
 ```text
 Resource A: https://mcp.orders.example/mcp
 Resource B: https://mcp.billing.example/mcp
 ```
 
-Một access token dành cho resource A **không được coi hợp lệ** tại B chỉ vì cùng AS ký token hoặc cả hai ở trong cùng tổ chức.
+An access token issued for resource A **must not be considered valid** at B merely because the same AS signed it or both belong to the same organization.
 
-Ở những phiên bản MCP ủy quyền HTTP liên quan, client sử dụng **resource indicator** theo **RFC 8707** khi xin quyền/token để chỉ rõ resource server dự định. Resource server phải kiểm **audience/đích sử dụng** của token theo loại token và AS đang triển khai.
+In applicable HTTP MCP authorization versions, clients include a **resource indicator** per **RFC 8707** when requesting authorization/tokens to name the intended resource server. The resource server must check the token's **audience/target** according to token type and AS implementation.
 
-Nếu token là JWT, kiểm tra không chỉ chữ ký và hết hạn mà còn cả **issuer**, **audience**, claims bắt buộc và scopes. Nếu là opaque access token, có thể cần cơ chế introspection tin cậy; **không mặc định mọi access token đều là JWT**.
+If the token is a JWT, validate not only signature and expiry, but also **issuer**, **audience**, required claims, and scopes. If it is an opaque access token, use a trusted introspection mechanism; **never assume every access token is a JWT**.
 
-### PKCE giải quyết vấn đề nào, không giải quyết vấn đề nào?
+### What Problems Does PKCE Solve, and What Does It Not Solve?
 
-**PKCE** giúp giảm rủi ro authorization code bị đánh cắp rồi đổi thành token bởi một bên khác, đặc biệt với public clients. Nó **không**:
+**PKCE** mitigates the risk of a stolen authorization code being redeemed for a token by another party, especially for public clients. It does **not**:
 
-- Thay thế HTTPS.
-- Thay thế kiểm redirect URI và issuer.
-- Chứng minh caller được xem mọi đơn hàng.
-- Cho phép client đưa token dành cho resource A tới B.
-- Thay thế kiểm người dùng/tenant khi thực thi tool.
+- Replace HTTPS.
+- Replace redirect URI and issuer validation.
+- Prove the caller may view every order.
+- Allow a client to send a token meant for resource A to B.
+- Replace user/tenant checks during tool execution.
 
-Mọi lớp bảo vệ phải giữ đúng trách nhiệm.
+Every defense layer must keep its own responsibilities.
 
-## 7. Gọi MCP Server với Bearer token và phân biệt header tự chế
+## 7. Calling the MCP Server with Bearer Tokens vs. Homegrown Headers
 
-Sau khi client nhận access token hợp lệ cho protected resource, lời gọi MCP HTTP có thể mang header:
+Once the client obtains a valid access token for the protected resource, the MCP HTTP call can carry:
 
 ```http
 POST /mcp HTTP/1.1
@@ -316,80 +316,80 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_order_status","arguments":{"orderId":"ORD-1001"}}}
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `Authorization: Bearer` là cách gửi token của OAuth Bearer token theo hợp đồng HTTP authorization.
-- `Accept` phù hợp với một MCP endpoint sử dụng Streamable HTTP có thể trả JSON hoặc SSE.
-- `orderId` là **đầu vào nghiệp vụ**, không phải principal có thể tin cậy.
-- MCP Server vẫn cần kiểm rằng caller được đọc chính `ORD-1001`.
+- `Authorization: Bearer` sends the OAuth Bearer token per the HTTP authorization contract.
+- `Accept` fits a Streamable HTTP MCP endpoint capable of returning JSON or SSE.
+- `orderId` is **business input**, not a trusted principal.
+- The MCP Server must still verify the caller is allowed to read `ORD-1001`.
 
-### “Bearer” không làm một chuỗi trở thành OAuth token
+### "Bearer" Does Not Make a String an OAuth Token
 
-Một tổ chức có thể dùng:
+An organization might send:
 
 ```http
 Authorization: Bearer <static-api-key>
 ```
 
-Về hình thức, header này giống cách chuyển bearer token. **Nhưng nếu giá trị chỉ là API key tĩnh được đối chiếu theo quy ước riêng**, không có AS, token issuance, resource binding, metadata và mô hình OAuth tương thích, thì đó vẫn là **API key nội bộ**, không tự động thành luồng OAuth được MCP client tiêu chuẩn hỗ trợ.
+Syntactically, this header looks like bearer token transport. **Yet if the value is merely a static API key checked by private convention**—with no AS, token issuance, resource binding, metadata, or compatible OAuth model—it remains an **internal API key**, not an OAuth flow supported by standard MCP clients.
 
-Ngược lại, OAuth access token có thể là chuỗi **opaque**, không cần giải mã thành JWT ở client; điều làm nó thuộc hệ thống OAuth là **cách cấp, phạm vi, xác minh và quản lý vòng đời**, không phải việc chuỗi trông giống ba phần Base64.
+Conversely, an OAuth access token can be an **opaque** string that the client need not decode as a JWT; what places it inside OAuth is **how it is issued, scoped, verified, and lifecycle-managed**, not whether the string has three Base64 segments.
 
-### Không chuyển token qua query string
+### Never Pass Tokens in Query Strings
 
-Tránh:
+Avoid:
 
 ```text
 https://mcp.orders.example/mcp?api_key=secret-value
 https://mcp.orders.example/mcp?access_token=secret-value
 ```
 
-Query string dễ lọt vào access logs, lịch sử trình duyệt, reverse proxy và telemetry. Với HTTP MCP, truyền credential qua **header được thiết kế phù hợp**, bảo đảm TLS và che log. Hãy chú ý cả URL của message endpoint trong legacy SSE; `sessionId` cũng có thể cần được che trong log.
+Query strings easily leak into access logs, browser history, reverse proxies, and telemetry. For HTTP MCP, pass credentials in **properly designed headers**, enforce TLS, and redact logs. Also watch the message endpoint URL in legacy SSE; `sessionId` may also require log redaction.
 
-## 8. Khi nào API key nội bộ có thể chấp nhận được?
+## 8. When Is an Internal API Key Acceptable?
 
-API key không mặc nhiên là “sai”. Nó có thể hữu dụng trong **môi trường đóng** khi:
+An API key is not inherently "wrong." It can be practical in a **closed environment** when:
 
-- Chỉ có vài ứng dụng nội bộ đã được kiểm soát chặt.
-- Các callers là **service identities** cố định, không cần ủy quyền thay từng người dùng.
-- Mạng nội bộ và transport có **TLS/mTLS** hoặc các lớp kiểm soát tương đương.
-- Mỗi ứng dụng có **key riêng**, không chia sẻ toàn tổ chức.
-- Key được lưu trong secret manager, cấp bởi quy trình chính thức, có **rotation/revoke**.
-- Server gắn key với phạm vi, quota và **policy nghiệp vụ** rõ ràng.
-- Đối tác/client đều biết đây là **giao thức xác thực riêng**, không hứa tự tương thích OAuth MCP.
+- Only a few tightly controlled internal applications exist.
+- Callers are fixed **service identities**, requiring no per-user delegation.
+- Internal networks and transport enforce **TLS/mTLS** or equivalent controls.
+- Each application has its **own key**, not shared organization-wide.
+- Keys live in a secret manager, are issued via formal process, and have **rotation/revocation**.
+- The server binds keys to explicit scopes, quotas, and **business policies**.
+- Partners/clients know this is a **private auth mechanism**, not claiming standard MCP OAuth interoperability.
 
-### Ba mức trưởng thành
+### Three Maturity Levels
 
-| Mức | Mô hình | Rủi ro chính | Đánh giá |
+| Level | Model | Key Risks | Assessment |
 | --- | --- | --- | --- |
-| **A — Key dùng chung** | Một key cho mọi host, quyền đầy đủ. | Không truy vết được caller; lộ một key ảnh hưởng tất cả; khó thu hồi. | Chỉ nên coi là demo/lab hoặc trạng thái cần thay thế. |
-| **B — Key theo ứng dụng** | Mỗi client một key, scopes/quota, rotate, TLS và audit. | Vẫn thiếu ủy quyền người dùng chuẩn, discovery/OAuth interoperability. | Có thể phù hợp tích hợp nội bộ đóng với rủi ro được chấp nhận. |
-| **C — OAuth-based HTTP authorization** | AS cấp token theo client/principal, resource/scopes; server validate. | Cấu hình và vận hành phức tạp hơn; vẫn cần per-object policy. | Phù hợp khi mở rộng đa client, đa tenant hoặc tích hợp MCP tiêu chuẩn. |
+| **A — Shared key** | One key for every host, full privileges. | No caller attribution; one leak compromises all; hard to revoke. | Suitable only for demo/lab or a state slated for replacement. |
+| **B — Per-application key** | Separate key per client, scopes/quotas, rotation, TLS, and audit. | Still lacks standard user delegation and discovery/OAuth interoperability. | Can fit closed internal integrations with accepted risk. |
+| **C — OAuth-based HTTP authorization** | AS issues tokens per client/principal, resource/scopes; server validates. | Higher setup and operational complexity; still needs per-object policy. | Appropriate when scaling multi-client, multi-tenant, or standard MCP integrations. |
 
-**Mức C không miễn trừ kiểm tra nghiệp vụ.** Một token có scope `mcp.tools.read` vẫn không chứng minh được caller được đọc đơn hàng của mọi khách hàng.
+**Level C does not exempt business checks.** A token with `mcp.tools.read` still does not prove the caller may read every customer's orders.
 
-### Điều tối thiểu phải làm nếu chưa bỏ API key
+### Minimum Controls If Keeping API Keys for Now
 
-- **Phát hành key ngẫu nhiên đủ entropy**, không dùng tên project, password hoặc chuỗi đoán được.
-- **Tách key theo client** và môi trường (dev/test/prod); không dùng chung.
-- **Lưu key trong secret manager**, đưa vào process qua cơ chế an toàn; không commit vào Git/YAML mẫu.
-- **Che key** trong logs, traces, lỗi, screenshots và crash reports.
-- **Xác định owner, scope, ngày hết hạn, thời điểm dùng cuối**, thu hồi/rotate có quy trình.
-- **Áp TLS**, hạn chế nguồn mạng, rate limit và phát hiện bất thường.
-- **Chặn theo thao tác**: key đọc không được gọi `cancel_order`.
-- **Chặn theo đối tượng**: kiểm tenant/order ownership trong service.
-- **Bảo vệ từng endpoint HTTP** của MCP transport, kể cả GET SSE và POST message nếu dùng legacy.
-- **Không coi key là user identity** trong ứng dụng ChatClient phục vụ nhiều người dùng.
+- **Issue random high-entropy keys**; never use project names, passwords, or guessable strings.
+- **Separate keys by client** and environment (dev/test/prod); never share them.
+- **Store keys in a secret manager** and inject safely into processes; never commit to Git or sample YAML.
+- **Redact keys** in logs, traces, errors, screenshots, and crash reports.
+- **Track owner, scopes, expiration date, and last-used time**, with formal rotation/revocation.
+- **Enforce TLS**, network source restrictions, rate limits, and anomaly detection.
+- **Restrict by operation**: read keys must not call `cancel_order`.
+- **Restrict by object**: check tenant/order ownership in services.
+- **Protect every HTTP endpoint** of the MCP transport, including GET SSE and POST message if using legacy.
+- **Never treat a key as user identity** in a multi-user ChatClient application.
 
-Một key mạnh về độ dài vẫn không giải quyết được việc nó đang đại diện cho **quá nhiều quyền**.
+Even a long, cryptographically strong key cannot fix the problem of representing **excessive privileges**.
 
-## 9. Thiết kế bảo vệ HTTP trong Spring Boot/Spring Security
+## 9. Designing HTTP Protection in Spring Boot / Spring Security
 
-Nếu MCP Server chạy trong Spring Boot, Spring Security có thể đóng vai trò **resource-server authentication filter** trước khi thông điệp JSON-RPC được chuyển tới MCP handler.
+If the MCP Server runs in Spring Boot, Spring Security can act as the **resource-server authentication filter** before JSON-RPC messages reach MCP handlers.
 
-### 9.1. Hình mẫu JWT resource server
+### 9.1. JWT Resource Server Pattern
 
-Ví dụ cho **Servlet stack**, không phải code cấu hình toàn dự án:
+Example for the **Servlet stack**, not full project configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -415,8 +415,8 @@ public class McpHttpSecurityConfiguration {
             .sessionManagement(session ->
                 session.sessionCreationPolicy(
                     SessionCreationPolicy.STATELESS))
-            // Ví dụ cho API chỉ dùng Authorization header;
-            // CSRF phải được thiết kế theo kiến trúc xác thực thực tế.
+            // Example for an API using only Authorization headers;
+            // CSRF must be designed per actual auth architecture.
             .csrf(csrf -> csrf.disable());
 
         return http.build();
@@ -424,25 +424,25 @@ public class McpHttpSecurityConfiguration {
 }
 ```
 
-**Những gì ví dụ thực hiện:** yêu cầu bearer authentication đối với các đường `/mcp` của filter chain này; dùng JWT resource-server support và không sử dụng HTTP session để duy trì identity.
+**What this example does:** requires bearer authentication for the `/mcp` paths in this filter chain, enables JWT resource-server support, and avoids using HTTP sessions to persist identity.
 
-**Những gì ví dụ CHƯA thực hiện:**
+**What this example does NOT yet do:**
 
-1. Chưa cấu hình `JwtDecoder`, issuer discovery hoặc key trust theo AS thực tế.
-2. Chưa thiết lập validator cho **audience/resource** phù hợp; **không mặc định Spring Security sẽ kiểm đúng audience của MCP Server chỉ vì chữ ký JWT hợp lệ**.
-3. Chưa định nghĩa ánh xạ scope → quyền tool/resource.
-4. Chưa kiểm tenant, order ownership hoặc điều kiện hủy đơn.
-5. Chưa công bố OAuth Protected Resource Metadata và phản hồi `WWW-Authenticate` theo đặc tả.
-6. Chưa xử lý đường ủy quyền/registration của MCP Client.
-7. Chưa tính tới **Spring WebFlux**; WebFlux dùng `SecurityWebFilterChain`/`ServerHttpSecurity` chứ không phải `HttpSecurity`.
-8. Chưa bảo vệ các endpoint HTTP khác nếu server triển khai route khác `/mcp`.
-9. Chưa phản ánh các trường hợp cookie/session-based auth hoặc web browser; khi dùng cookie, thiết kế CSRF phải được xem xét nghiêm túc thay vì tắt tùy tiện.
+1. Configure `JwtDecoder`, issuer discovery, or key trust for your real AS.
+2. Add a validator for the right **audience/resource**; **do not assume Spring Security checks the MCP Server's audience merely because the JWT signature is valid**.
+3. Define scope → tool/resource permission mappings.
+4. Check tenant, order ownership, or order cancellation rules.
+5. Publish OAuth Protected Resource Metadata and `WWW-Authenticate` responses per specification.
+6. Handle MCP Client authorization/registration flows.
+7. Cover **Spring WebFlux**; WebFlux uses `SecurityWebFilterChain`/`ServerHttpSecurity` rather than `HttpSecurity`.
+8. Protect other HTTP endpoints if the server exposes routes outside `/mcp`.
+9. Account for cookie/session-based auth or web browsers; when cookies are used, CSRF must be properly engineered instead of casually disabled.
 
-**Cảnh báo về CSRF:** `csrf.disable()` trong ví dụ chỉ nằm trong filter chain dành cho endpoint MCP xác thực bằng Authorization header theo giả định. Không sao chép cấu hình này để tắt CSRF toàn ứng dụng web có cookie/session. Với một ứng dụng nhiều security chains, cần kiểm thứ tự chain và coverage để tránh để lộ endpoint.
+**CSRF warning:** `csrf.disable()` here applies strictly inside the filter chain for an MCP endpoint assumed to authenticate via Authorization headers. Never copy this to disable CSRF across a web app with cookies/sessions. In multi-chain apps, verify chain ordering and coverage to avoid leaving endpoints exposed.
 
-### 9.2. Validate issuer, audience, scopes và thời hạn
+### 9.2. Validating Issuer, Audience, Scopes, and Lifetime
 
-Một access token chỉ được chấp nhận khi resource server xác minh đầy đủ điều kiện tương ứng với loại token:
+An access token is accepted only when the resource server verifies all conditions matching its token type:
 
 ```text
 TLS connection established
@@ -456,11 +456,11 @@ TLS connection established
   → execute tool / read resource
 ```
 
-Nếu backend chấp nhận **opaque token**, dùng cơ chế kiểm chứng/introspection được AS hỗ trợ, không cố parse theo cú pháp JWT. Nếu dùng JWT, cấu hình validator **issuer**, **audience** và claims liên quan theo AS thực tế; không chỉ xem phần payload tự decode mà chưa kiểm chữ ký.
+If the backend accepts **opaque tokens**, use AS-supported verification/introspection instead of trying to parse them as JWTs. With JWTs, configure **issuer**, **audience**, and relevant claim validators per your real AS; never inspect self-decoded payloads without signature verification.
 
-### 9.3. Scope tại HTTP path không đủ cho MCP tools
+### 9.3. HTTP-Path Scopes Are Not Enough for MCP Tools
 
-Một MCP HTTP endpoint có thể nhận **nhiều phương thức MCP cùng qua `POST /mcp`**. Ví dụ hai tool:
+One MCP HTTP endpoint can receive **many MCP methods over the same `POST /mcp`**. For example, two tools:
 
 ```json
 {
@@ -486,25 +486,25 @@ Một MCP HTTP endpoint có thể nhận **nhiều phương thức MCP cùng qua
 }
 ```
 
-**Cả hai đều vào cùng HTTP route**. Vì vậy, chỉ viết `requestMatchers("/mcp").hasAuthority("SCOPE_mcp.tools.read")` không thể phân biệt thao tác đọc với thao tác hủy. Phải kiểm scope/quyền **trong dispatcher/handler hoặc service** dựa trên tool name thực tế, hành động và đối tượng dữ liệu.
+**Both hit the same HTTP route.** Thus writing only `requestMatchers("/mcp").hasAuthority("SCOPE_mcp.tools.read")` cannot distinguish a read operation from a cancel operation. Scopes/permissions must be checked **inside the dispatcher/handler or service** based on the actual tool name, action, and data object.
 
-Quy tắc ánh xạ minh họa:
+Illustrative mapping rules:
 
-| MCP method/tool | Scope tối thiểu | Kiểm nghiệp vụ bắt buộc |
+| MCP Method/Tool | Minimum Scope | Mandatory Business Check |
 | --- | --- | --- |
-| `tools/list` | Có thể công bố theo quyền của caller. | Không đưa tools nhạy cảm cho principal ngoài phạm vi. |
-| `tools/call(get_order_status)` | `mcp.tools.read`. | Caller được đọc `orderId` và tenant liên quan. |
-| `tools/call(cancel_order)` | `mcp.tools.write` + quyền hủy. | Quyền hủy đúng đơn, trạng thái cho phép, xác nhận và idempotency. |
-| `resources/read` cho chính sách nội bộ | `mcp.resources.read` hoặc policy tương đương. | URI đúng phạm vi, tài liệu đã được phép công bố. |
-| `prompts/get` cho prompt đặc quyền | `mcp.prompts.read` hoặc policy tương đương. | Prompt trong allowlist của caller và data access nếu handler đọc dữ liệu. |
+| `tools/list` | May filter catalog by caller permissions. | Omit sensitive tools for out-of-scope principals. |
+| `tools/call(get_order_status)` | `mcp.tools.read`. | Caller permitted to read `orderId` and its tenant. |
+| `tools/call(cancel_order)` | `mcp.tools.write` + cancel rights. | Permission on that order, cancellable status, confirmation, and idempotency. |
+| `resources/read` for internal policies | `mcp.resources.read` or equivalent policy. | URI within scope, document approved for disclosure. |
+| `prompts/get` for privileged prompts | `mcp.prompts.read` or equivalent policy. | Prompt on caller's allowlist, plus data access checks if handler reads data. |
 
-Tên scopes trên là **do ứng dụng minh họa định nghĩa**, không phải danh sách scopes bắt buộc của MCP.
+The scope names above are **defined by the illustrative application**, not mandatory MCP defaults.
 
-## 10. Ví dụ Java: quyền tool và quyền đối tượng độc lập transport
+## 10. Java Example: Transport-Independent Tool and Object Permissions
 
-Thay vì cố đọc header `Authorization` trong từng method `@Tool`, nên dùng **identity được hạ tầng bảo mật xác minh** rồi truyền nó đến service nghiệp vụ bằng một cơ chế an toàn theo request context.
+Rather than trying to parse `Authorization` headers inside every `@Tool` method, rely on the **identity verified by the security infrastructure** and pass it safely into business services via request context.
 
-### Port quyền nghiệp vụ
+### Business Authorization Port
 
 ```java
 package com.example.orders.security;
@@ -579,309 +579,309 @@ public final class OrderToolAuthorization {
 }
 ```
 
-`VerifiedCaller` là **kiểu ứng dụng minh họa**, không phải class do Spring Security hoặc MCP Java SDK cung cấp. Nó phải được dựng từ **security context đã được chứng thực**, không từ trường `tenantId`/`clientId` mà model gửi trong `tools/call.arguments`.
+`VerifiedCaller` is an **illustrative application type**, not a class provided by Spring Security or the MCP Java SDK. Construct it from the **verified security context**, never from `tenantId`/`clientId` fields submitted by the model in `tools/call.arguments`.
 
-### Vì sao vẫn cần kiểm mỗi lần thực thi?
+### Why Must Checks Run on Every Execution?
 
-Giả sử key/token cho phép gọi `get_order_status`, nhưng client gửi `orderId=ORD-9999` thuộc tenant khác. Regex và scope đều có thể hợp lệ, còn `orders.belongsToTenant` vẫn phải trả `false`. Điều kiện này mới ngăn truy cập chéo tenant.
+Suppose a key/token permits calling `get_order_status`, yet the client sends `orderId=ORD-9999` belonging to another tenant. Both regex and scope may pass, while `orders.belongsToTenant` must still return `false`. That condition prevents cross-tenant access.
 
-Một mô hình tốt có thể tránh gọi sai tool trong phần lớn trường hợp, nhưng **không được dùng hành vi của mô hình làm cơ chế phân quyền**. Server phải kiểm ở tầng code ngay cả khi host chỉ công bố tool đọc.
+A capable model may avoid calling the wrong tool most of the time, yet **model behavior must never serve as an authorization mechanism**. The server must enforce checks in code even if the host advertises only read tools.
 
-### Đối với tool có tác động ghi
+### For Write-Action Tools
 
-`cancel_order` còn cần:
+`cancel_order` also requires:
 
-- Kiểm quyền thao tác theo role và đối tượng.
-- Kiểm trạng thái đơn cho phép hủy.
-- Quy trình xác nhận của người dùng/nghiệp vụ nếu yêu cầu.
-- Idempotency key/transaction hoặc API kiểm trạng thái để tránh hủy lặp.
-- Audit actor, operation, outcome và thời điểm thực hiện.
+- Checking operation permission by role and object.
+- Checking order state allows cancellation.
+- User/business confirmation workflow if required.
+- Idempotency key/transaction or status-check API to avoid duplicate cancellations.
+- Auditing actor, operation, outcome, and timestamp.
 
-Một bearer token có scope ghi **không tự thay thế bước xác nhận hành động**. Và nếu HTTP/SSE bị ngắt sau khi backend commit, client không nên retry mù tool ghi.
+A bearer token with write scope **does not automatically replace action confirmation**. And if HTTP/SSE drops after the backend commits, the client must not blindly retry the write tool.
 
-## 11. API key ở gateway: bảo vệ thế nào và không đánh lừa client
+## 11. Gateway API Keys: How to Protect Without Misleading Clients
 
-Nếu doanh nghiệp chưa chuyển được sang OAuth, có thể dùng API gateway kiểm `X-API-Key` trước khi chuyển tiếp MCP HTTP requests.
+If an organization cannot migrate to OAuth yet, an API gateway may validate `X-API-Key` before forwarding MCP HTTP requests.
 
-### Quy trình nội bộ đúng hơn một chuỗi if
+### Better Internal Pipeline Than a Chain of `if`s
 
 ```text
-Request tới HTTPS /mcp
-  → Gateway yêu cầu key trong header
-  → Tìm keyId / kiểm hash bí mật theo chính sách
-  → Kiểm key còn hiệu lực, owner và môi trường
-  → Áp rate limit và nguồn mạng được phép
-  → Gán service identity / scopes nội bộ tin cậy
-  → MCP Server xác minh trusted gateway boundary
-  → Handler kiểm quyền tool theo scopes
-  → Service kiểm tenant và đối tượng
-  → Trả MCP result hoặc lỗi phù hợp
+Request to HTTPS /mcp
+  → Gateway requires key in header
+  → Look up keyId / verify secret hash per policy
+  → Check key active status, owner, and environment
+  → Apply rate limits and allowed network sources
+  → Attach trusted internal service identity / scopes
+  → MCP Server verifies trusted gateway boundary
+  → Handler checks per-tool scope permissions
+  → Service checks tenant and object ownership
+  → Return MCP result or appropriate error
 ```
 
-**Không tin một header `X-Tenant-Id` do client tự gửi** nếu gateway chỉ kiểm API key nhưng không xác minh tenant. Nếu gateway truyền identity sang backend qua header nội bộ, cần bảo vệ đường truyền proxy→server (mTLS hoặc mạng được kiểm soát), xóa header giả mạo từ client và xác minh nguồn gateway. Một header có tên `X-Authenticated-User` vẫn là text nếu có thể được gửi trực tiếp từ bên ngoài.
+**Never trust a client-sent `X-Tenant-Id` header** when the gateway checks only an API key without verifying tenant. If the gateway passes identity downstream via internal headers, secure the proxy→server hop (mTLS or controlled network), strip spoofed client headers, and authenticate the gateway source. A header named `X-Authenticated-User` is still plain text if external clients can supply it directly.
 
-### Những việc không nên làm
+### What Never to Do
 
 ```text
-# Sai: key nằm trong URL, dễ lộ qua log.
+# Wrong: key in URL, easily leaks into logs.
 POST /mcp?apiKey=MY_STATIC_SECRET
 
-# Sai: dùng chung key với quyền đọc và hủy đơn cho mọi host.
+# Wrong: sharing one key with read and cancel rights across all hosts.
 X-API-Key: COMPANY_WIDE_ADMIN_KEY
 
-# Sai: tin tenant từ đối số do model tự tạo.
+# Wrong: trusting tenant from model-generated arguments.
 tools/call cancel_order {"orderId":"ORD-1001","tenantId":"finance"}
 
-# Sai: gửi key tới bất kỳ URL nào do tool/resource/server đưa ra.
+# Wrong: sending keys to arbitrary URLs surfaced by tools/resources/servers.
 Authorization: Bearer <company-secret>  → unknown-host
 ```
 
-Đây là **mẫu phản ví dụ**, không dùng các chuỗi giả định làm secret thật. Nếu key từng lộ trong repo, log hoặc URL, cần **thu hồi/rotate** thay vì chỉ xóa dòng log.
+These are **anti-examples**; never use placeholder strings as real secrets. If a key has leaked into a repo, log, or URL, **revoke/rotate it** rather than just deleting log lines.
 
-### Token passthrough là một rủi ro khác
+### Token Passthrough Is Another Risk
 
-Một ứng dụng có thể nhận access token từ người dùng dành cho **ứng dụng host**, rồi chuyển nguyên token đó cho MCP Server hoặc cho downstream API. Đây là **token passthrough** thiếu kiểm soát.
+An application might receive a user access token meant for the **host application** and pass that raw token straight to an MCP Server or downstream API. That is uncontrolled **token passthrough**.
 
-Tại sao nguy hiểm?
+Why is it dangerous?
 
-- Token có thể có **audience dành cho host**, không phải MCP Server.
-- MCP Server có thể vô tình dùng token để gọi tài nguyên khác ngoài phạm vi thiết kế.
-- Khó phân định bên nào chịu trách nhiệm về quyền và việc token được trao cho ai.
-- Có thể vượt qua mô hình consent/ủy quyền của tài nguyên đích.
+- The token's **audience may target the host**, not the MCP Server.
+- The MCP Server could inadvertently reuse the token to call unrelated resources beyond design boundaries.
+- Attribution of permissions and which party received the token becomes blurred.
+- It can bypass the target resource's consent/delegation model.
 
-Nguyên tắc: **không coi “có bearer token” là có thể gửi token đó tới mọi nơi**. Nếu phải gọi downstream API khác, dùng token được cấp/trao đổi đúng audience và scopes, theo cơ chế được AS cho phép. MCP Server phải **từ chối token không dành cho mình**, không chuyển tiếp bừa token nhận được sang dịch vụ thứ ba.
+Principle: **never treat "holding a bearer token" as license to forward it everywhere**. To call another downstream API, obtain/exchange a token scoped to the right audience and permissions per AS-sanctioned flows. The MCP Server must **reject tokens not intended for it** and never blindly forward received tokens to third-party services.
 
-## 12. STDIO, legacy SSE và Streamable HTTP có ranh giới khác nhau
+## 12. STDIO, Legacy SSE, and Streamable HTTP Have Different Boundaries
 
-### 12.1. STDIO giữa local client và server process
+### 12.1. STDIO Between Local Client and Server Process
 
-Một MCP Server chạy STDIO thường được host khởi chạy như process con; hai bên trao đổi JSON-RPC qua stdin/stdout. “Ai được chạy server?” phụ thuộc tài khoản hệ điều hành, executable đã duyệt, cấu hình môi trường và sandbox.
+A STDIO MCP Server is usually launched by the host as a child process; both sides exchange JSON-RPC over stdin/stdout. "Who can run the server?" depends on OS accounts, approved executables, environment config, and sandboxes.
 
-Các biện pháp:
+Controls:
 
-- Chỉ chạy executable đã kiểm duyệt, không lấy command tùy ý từ LLM.
-- Giới hạn quyền filesystem và network của process.
-- Chỉ cấp secrets cần thiết, phạm vi ngắn, không chép mọi biến môi trường.
-- Tránh log hoặc banner trên stdout làm hỏng MCP framing; dùng stderr cho log theo chính sách.
-- Kiểm đường truy cập local resources, tools ghi dữ liệu và user/tenant context.
-- Không mặc định process biết **người dùng cuối** đang trò chuyện nếu host phục vụ nhiều users.
+- Run only vetted executables; never execute arbitrary LLM-chosen commands.
+- Restrict the process's filesystem and network privileges.
+- Inject only necessary, narrowly scoped secrets; never copy all environment variables.
+- Avoid logs or banners on stdout that corrupt MCP framing; send logs to stderr per policy.
+- Control local resource paths, write tools, and user/tenant context.
+- Never assume the process automatically knows the **end user** chatting when a host serves multiple users.
 
-**OAuth HTTP authorization không phải cơ chế bắt buộc cho pipe STDIO cục bộ.** Nhưng một STDIO server vẫn có thể tự gọi remote APIs; các API bên ngoài đó lại cần credential và policy tương ứng.
+**HTTP OAuth authorization is not mandatory for local STDIO pipes.** However, a STDIO server can still call remote APIs itself; those external APIs require their own credentials and policies.
 
 ### 12.2. Legacy HTTP+SSE
 
-Trong transport SSE cũ, client thường mở `GET /sse` để nhận event `endpoint` và POST JSON-RPC đến message URL được server công bố. Bảo vệ cần áp dụng cho **cả GET và POST**, giữ cùng security principal/session, tránh một stream của user A được dùng với POST của user B.
+In legacy SSE transport, clients typically open `GET /sse` to receive an `endpoint` event and POST JSON-RPC to the server-announced message URL. Protection must cover **both GET and POST**, preserving the same security principal/session so User A's stream cannot be paired with User B's POSTs.
 
-Một lỗi phổ biến:
+A common bug:
 
 ```text
-GET /sse              → đã xác thực
-POST /message?...     → bị cấu hình permitAll()
+GET /sse              → authenticated
+POST /message?...     → accidentally left permitAll()
 ```
 
-Khi đó có thể xuất hiện đường gửi JSON-RPC không được kiểm quyền. Ngược lại, chỉ bảo vệ POST mà mở SSE tùy ý cũng có thể lộ nội dung server→client.
+This opens an unauthenticated path for sending JSON-RPC messages. Conversely, protecting only POST while leaving SSE open can leak server→client content.
 
-Không đồng nhất session ID của SSE với credential; URL message endpoint/session ID không có quyền thay thế OAuth token hoặc identity được xác thực.
+Never equate SSE session IDs with credentials; message endpoint URLs and session IDs must never replace OAuth tokens or verified identities.
 
 ### 12.3. Streamable HTTP
 
-Với Streamable HTTP, client gửi các MCP messages qua endpoint HTTP được cấu hình, chẳng hạn `POST /mcp`; response có thể là JSON hoặc SSE tùy loại thông điệp và phiên bản. Kết nối có thể dùng **`Mcp-Session-Id`** và những header liên quan.
+With Streamable HTTP, clients send MCP messages to the configured HTTP endpoint, such as `POST /mcp`; responses may be JSON or SSE depending on message type and version. Connections may use **`Mcp-Session-Id`** and related headers.
 
-**Session ID không phải access token.** Việc một request có session header hợp lệ không có nghĩa nó đủ quyền gọi tool đọc/ghi hoặc đọc tài liệu. Cần xác thực **mỗi request HTTP** theo cách đã thiết kế, đồng thời kiểm session binding với principal thích hợp và chống sử dụng chéo phiên.
+**A Session ID is not an access token.** Carrying a valid session header does not grant permission to call read/write tools or read documents. Authenticate **every HTTP request** as designed, verify proper session-to-principal binding, and prevent cross-session use.
 
-Cần có TLS, bảo vệ Origin/DNS rebinding phù hợp môi trường, giới hạn request body và xử lý CORS/CSRF khi browser tham gia. CORS **không phải authorization**; header Origin cũng không thay token validation.
+Enforce TLS, environment-appropriate Origin/DNS rebinding protections, request body limits, and CORS/CSRF handling when browsers participate. CORS **is not authorization**; Origin headers do not replace token validation.
 
-## 13. Chọn API key hay OAuth: ma trận quyết định
+## 13. API Keys vs. OAuth: Decision Matrix
 
-| Tiêu chí | API key nội bộ có kiểm soát | Ủy quyền HTTP dựa trên OAuth theo MCP |
+| Criterion | Controlled Internal API Key | OAuth-Based HTTP MCP Authorization |
 | --- | --- | --- |
-| Nhóm client | Ít service nội bộ, đăng ký cố định. | Nhiều ứng dụng/host, có thể có client bên thứ ba. |
-| Identity | Thường là **ứng dụng/service**, có thể key theo client. | Client identity và, khi phù hợp, user/resource owner hoặc workload identity. |
-| Credential | Chuỗi bí mật riêng do tổ chức phát hành. | Access token được AS cấp theo grant và phạm vi phù hợp. |
-| Discovery | Thỏa thuận riêng về header/key issuer. | Metadata về protected resource và AS theo chuẩn liên quan. |
-| Token/Key lifecycle | Phải tự xây rotate/revoke/expiry. | Hệ thống OAuth/AS cung cấp cơ chế vòng đời token và chính sách cấp quyền. |
-| Phân quyền theo resource | Phải tự thiết kế; key có thể quá rộng. | Scope/resource binding hỗ trợ; vẫn cần object-level checks. |
-| Tương tác với MCP clients chuẩn | Cần client hỗ trợ extension riêng. | Hướng đến interoperability theo phiên bản MCP authorization tương ứng. |
-| Multi-tenant và user consent | Khó nếu dùng key chung. | Hỗ trợ mô hình ủy quyền rõ hơn tùy flow và identity provider. |
-| Công sức triển khai | Bắt đầu nhanh nhưng chi phí vận hành key tăng dần. | Cần AS, metadata, token validation, client onboarding và kiểm thử. |
-| Rủi ro lộ credential | Key tĩnh sống lâu, có thể lan rộng. | Token có thời hạn/scope; vẫn phải chống lộ và token passthrough. |
-| Per-tool và per-order auth | **Bắt buộc** ở server. | **Cũng bắt buộc** ở server. |
+| Client base | Few internal services, static registration. | Many apps/hosts, potentially third-party clients. |
+| Identity | Usually **application/service**, optionally per-client keys. | Client identity and, where applicable, user/resource owner or workload identity. |
+| Credential | Organization-issued custom secret string. | Access token issued by AS per grant and scope. |
+| Discovery | Custom agreement on header/key issuer. | Protected resource and AS metadata per relevant standards. |
+| Token/key lifecycle | Must build rotation/revocation/expiry yourself. | OAuth/AS infrastructure provides token lifecycles and issuance policies. |
+| Resource scoping | Custom-built; keys easily grow too broad. | Scope/resource binding supported; object-level checks still needed. |
+| Interop with standard MCP clients | Requires clients to support custom extensions. | Targets interoperability per the corresponding MCP authorization version. |
+| Multi-tenant and user consent | Difficult with shared keys. | Cleaner delegation models depending on flow and IdP. |
+| Implementation effort | Fast to start, but key ops cost grows over time. | Requires AS, metadata, token validation, client onboarding, and testing. |
+| Credential leak blast radius | Static long-lived keys can spread widely. | Short-lived/scoped tokens; still must guard against leaks and passthrough. |
+| Per-tool and per-order auth | **Mandatory** on server. | **Equally mandatory** on server. |
 
-### Khi nào nên ưu tiên chuyển đổi?
+### When Should You Prioritize Migrating?
 
-Nên đánh giá triển khai OAuth-based MCP authorization khi xuất hiện ít nhất một điều kiện:
+Evaluate OAuth-based MCP authorization as soon as any of these conditions appear:
 
-- Có nhiều host hoặc khách hàng dùng MCP Server, cần onboarding/thu hồi riêng.
-- Có luồng nhân viên/người dùng cuối mà hành động phải gắn với danh tính cá nhân.
-- Có tools tác động ghi hoặc dữ liệu tài chính/nhân sự/khách hàng.
-- Cần cấp quyền **theo scope/resource**, thời hạn và quy trình consent rõ ràng.
-- Muốn MCP Client của các nhà phát triển khác kết nối bằng cơ chế tiêu chuẩn.
-- API key hiện được dùng chung, khó audit và khó rotate không gián đoạn.
-- Kiểm toán an ninh yêu cầu audience validation, least privilege và phân tách AS/resource server.
+- Multiple hosts or customers use the MCP Server and need independent onboarding/revocation.
+- Staff/end-user workflows require actions tied to individual identities.
+- Tools perform writes or touch financial, HR, or customer data.
+- Permissions must be bounded by **scope/resource**, lifetime, and explicit consent.
+- External developers' MCP Clients need to connect using standard mechanisms.
+- Existing API keys are shared, hard to audit, and hard to rotate without downtime.
+- Security audits require audience validation, least privilege, and separation of AS and resource server.
 
-Không nên **đổi sang OAuth chỉ vì tên tiêu chuẩn** rồi vẫn cấp một token toàn quyền cho mọi user, không kiểm audience hoặc bỏ qua object-level policy. Chất lượng thiết kế và vận hành quyết định mức an toàn.
+Never **switch to OAuth in name only** while issuing one omnipotent token to every user, skipping audience checks, or neglecting object-level policies. Design and operational rigor determine real security.
 
-## 14. Lộ trình chuyển từ API key riêng sang ủy quyền MCP chuẩn
+## 14. Migration Roadmap from Custom API Keys to Standard MCP Authorization
 
-Một cuộc chuyển đổi an toàn nên thực hiện theo từng chặng, tránh vừa đổi transport vừa đổi giao thức bảo mật rồi không biết lỗi nằm ở đâu.
+Migrate in stages rather than changing transport and security protocols simultaneously and losing track of failures.
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê API keys, clients, scopes,<br/>endpoints và tool permissions"] --> B["Thiết kế resource URI / AS /<br/>scope và audience policy"]
-    B --> C["Cấu hình AS và protected resource metadata"]
-    C --> D["MCP Server kiểm OAuth token +<br/>per-tool / per-object authorization"]
-    D --> E["MCP Client hỗ trợ discovery,<br/>onboarding và token lifecycle"]
+    A["Inventory API keys, clients, scopes,<br/>endpoints, and tool permissions"] --> B["Design resource URI / AS /<br/>scope and audience policy"]
+    B --> C["Configure AS and protected resource metadata"]
+    C --> D["MCP Server checks OAuth token +<br/>per-tool / per-object authorization"]
+    D --> E["MCP Client supports discovery,<br/>onboarding, and token lifecycle"]
     E --> F["Integration tests: valid/invalid<br/>token, scope, tenant, revoke"]
-    F --> G["Triển khai song song có phạm vi,<br/>theo dõi và chuyển từng client"]
-    G --> H["Thu hồi API keys cũ,<br/>xóa compatibility path"]
+    F --> G["Scoped parallel rollout,<br/>monitor and migrate client by client"]
+    G --> H["Revoke legacy API keys,<br/>remove compatibility path"]
 ```
 
-### Chặng 1 — Kiểm kê và thu hẹp nguy cơ hiện tại
+### Stage 1 — Inventory and Shrink Immediate Risk
 
-Liệt kê từng API key, client owner, server URL, scopes hiện có, nơi lưu bí mật, lần sử dụng, môi trường và quy trình thu hồi. Nếu đang dùng key chung, **ưu tiên phân tách key theo client** để giảm tác động khi một credential bị lộ, ngay cả trước khi hệ thống OAuth hoàn tất.
+List every API key, client owner, server URL, active scopes, secret storage location, last usage, environment, and revocation process. If using a shared key, **split keys per client first** to limit blast radius from a single leak even before OAuth is ready.
 
-### Chặng 2 — Định nghĩa phạm vi quyền
+### Stage 2 — Define Permission Boundaries
 
-Ví dụ:
+Example:
 
 ```text
 Protected resource:
   https://mcp.orders.example/mcp
 
-Scopes do ứng dụng định nghĩa:
+Application-defined scopes:
   mcp.tools.read
   mcp.tools.write
   mcp.resources.read
 
 Object policy:
-  orderId phải thuộc tenant/principal
-  cancel_order cần thêm quyền hủy và kiểm trạng thái
+  orderId must belong to tenant/principal
+  cancel_order requires cancel permission and status checks
 ```
 
-Scope đơn giản có thể áp cho nhiều tools; hệ thống cần cấu trúc chi tiết hơn nếu quyền mỗi tool khác nhau. Không trộn tên tool, scope và tên môi trường một cách tùy tiện; duy trì registry quyền nhất quán và kiểm toán được.
+Broad scopes can cover multiple tools; finer structure is needed when per-tool privileges diverge. Never mix tool names, scopes, and environment names haphazardly; maintain a consistent, auditable permission registry.
 
-### Chặng 3 — Thiết lập authorization server và resource metadata
+### Stage 3 — Set Up Authorization Server and Resource Metadata
 
-Chọn AS hỗ trợ flow phù hợp, kiểm yêu cầu PKCE, client registration, discovery, token lifetime và cách biểu diễn resource/audience theo đặc tả MCP đang dùng. MCP Server phải công bố protected resource metadata và kiểm issuer/audience/scopes đúng.
+Select an AS supporting the required flows and verify PKCE, client registration, discovery, token lifetimes, and resource/audience representation per your MCP specification version. The MCP Server must publish protected resource metadata and accurately check issuer/audience/scopes.
 
-### Chặng 4 — Tích hợp Spring AI MCP Client
+### Stage 4 — Integrate Spring AI MCP Client
 
-Đảm bảo SDK/starter đang dùng hỗ trợ luồng authorization cần thiết. Nếu SDK không có cơ chế OAuth phù hợp, cần nâng cấp hoặc dùng adapter tin cậy và test đầy đủ; không tự gửi `X-API-Key` rồi gán nhãn OAuth.
+Ensure your SDK/starter supports the needed authorization flow. If it lacks native OAuth support, upgrade or use a vetted adapter and test thoroughly—never send `X-API-Key` and label it OAuth.
 
-Client cần:
+The Client must:
 
-- Lưu/luân chuyển token bằng cơ chế an toàn.
-- Không đưa access token vào query string hoặc prompt của mô hình.
-- Không chuyển token giữa MCP Servers khác audience.
-- Xử lý 401/403 và reauthorization theo policy.
-- Giữ session/transport lifecycle tách biệt token lifetime.
+- Store/rotate tokens securely.
+- Never place access tokens in query strings or model prompts.
+- Never transfer tokens across MCP Servers with differing audiences.
+- Handle 401/403 and re-authorization per policy.
+- Keep session/transport lifecycles separate from token lifetimes.
 
-### Chặng 5 — Chuyển đổi từng client, không giữ cửa hậu lâu dài
+### Stage 5 — Migrate Client by Client Without Leaving Permanent Backdoors
 
-Trong thời gian chuyển tiếp, có thể phải hỗ trợ API key và OAuth song song. Khi đó:
+During transition, API keys and OAuth may coexist temporarily. When they do:
 
-- Tách rõ **security schemes** và policy của từng client.
-- Không để API key legacy trở thành đường **bypass scopes** của OAuth.
-- Theo dõi clients còn dùng key cũ để có kế hoạch thu hồi.
-- Kiểm các tool nhạy cảm qua cả hai đường xác thực.
-- Ghi thời hạn ngừng cơ chế key cũ theo quyết định vận hành.
+- Keep **security schemes** and per-client policies strictly separated.
+- Never allow legacy API keys to become a **scope-bypass path** around OAuth.
+- Track clients still on legacy keys with a scheduled deprecation plan.
+- Test sensitive tools across both authentication paths.
+- Set a firm cutoff date to retire the legacy key mechanism.
 
-Không dùng `permitAll()` tạm thời cho `/mcp` để “tránh lỗi khi cutover” vì có thể mở toàn bộ JSON-RPC endpoint.
+Never temporarily set `permitAll()` on `/mcp` to "avoid cutover errors," as that exposes the entire JSON-RPC endpoint.
 
-## 15. Lỗi triển khai thường gặp
+## 15. Common Implementation Mistakes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| MCP Client chuẩn yêu cầu đăng nhập nhưng server chỉ biết `X-API-Key`. | Server chưa hỗ trợ OAuth metadata/authorization flow cần thiết. | Xác định đây là private extension và cần adapter hay nâng cấp server. |
-| Token ký hợp lệ nhưng nhận 401. | Sai issuer, audience, hết hạn, khóa ký hoặc resource. | Kiểm validation và intended resource, không nới kiểm issuer/audience. |
-| Token đúng nhưng `cancel_order` bị 403. | Thiếu scope/role hoặc không đủ quyền trên đơn. | Phân biệt scope policy với object-level authorization. |
-| `tools/list` thành công nhưng `tools/call` bị từ chối. | Catalog công bố rộng hơn quyền thực thi hoặc input không đúng. | Kiểm per-tool policy, JSON Schema và principal. |
-| Một user đọc được đơn tenant khác. | Service tin `tenantId` trong arguments hoặc chỉ kiểm scope. | Lấy tenant từ identity đáng tin và kiểm ownership. |
-| Client chuyển token của server A tới server B. | Token passthrough và thiếu audience binding. | Kiểm resource indicator, aud và client token cache key. |
-| Key bị lộ trong log. | Credential đặt trong query/URL hoặc log mọi headers. | Thu hồi key, che log, đổi cách truyền và rotation. |
-| Spring Boot báo 401 cho mọi token JWT. | Chưa cấu hình issuer/JWK/decoder hoặc filter chain sai. | Kiểm security configuration, JWT validator và endpoint match. |
-| WebFlux server không áp cấu hình Servlet. | Dùng `SecurityFilterChain` thay vì `SecurityWebFilterChain`. | Chọn đúng stack Spring. |
-| POST `/mcp` được bảo vệ, GET SSE lại mở. | Rule bảo mật chỉ match một HTTP method/route. | Audit toàn bộ transport endpoints. |
-| Cấu hình CSRF khiến POST JSON bị 403. | Dùng security setup dành cho cookie web trên bearer API. | Thiết kế CSRF theo auth thực tế, không vô hiệu hóa toàn site bừa bãi. |
-| Session còn nhưng token đã hết hạn. | Coi MCP session là authentication credential. | Validate token mỗi request và kiểm session binding. |
-| Reverse proxy thêm `X-Authenticated-User` rồi backend tin vô điều kiện. | Header từ client có thể giả mạo hoặc trust boundary hở. | Strip user headers, xác thực gateway/mTLS và trusted principal mapping. |
-| 401 bị frontend tự retry liên tục. | Sai grant/token hoặc client không xử lý authorization. | Giới hạn retry, phân biệt reauthorize và lỗi cấu hình. |
-| Client đổi API key khi thấy lỗi 403. | Hiểu thiếu quyền nghiệp vụ thành sai credential. | Kiểm audit tool operation, scope, tenant và đối tượng. |
+| Standard MCP Client prompts login, server only knows `X-API-Key`. | Server lacks required OAuth metadata/authorization flow. | Recognize as private extension needing an adapter or server upgrade. |
+| Validly signed token receives 401. | Wrong issuer, audience, expired, wrong signing key or resource. | Check validation and intended resource; never relax issuer/audience checks. |
+| Valid token gets 403 on `cancel_order`. | Missing scope/role or lacking rights on that order. | Distinguish scope policy from object-level authorization. |
+| `tools/list` succeeds but `tools/call` is denied. | Catalog advertised wider than execution rights or invalid input. | Check per-tool policy, JSON Schema, and principal. |
+| User reads another tenant's order. | Service trusts `tenantId` in arguments or checks scope only. | Derive tenant from trusted identity and verify ownership. |
+| Client sends Server A's token to Server B. | Token passthrough and missing audience binding. | Check resource indicator, `aud`, and client token cache keys. |
+| Key leaked in logs. | Credential placed in query/URL or all headers logged. | Revoke key, redact logs, fix transport and rotation. |
+| Spring Boot returns 401 for all JWTs. | Unconfigured issuer/JWK/decoder or wrong filter chain. | Inspect security config, JWT validators, and endpoint matchers. |
+| WebFlux server ignores Servlet config. | Used `SecurityFilterChain` instead of `SecurityWebFilterChain`. | Match the active Spring stack. |
+| POST `/mcp` protected, GET SSE open. | Security rule matches only one HTTP method/route. | Audit all transport endpoints. |
+| CSRF setup returns 403 on JSON POST. | Cookie-web security config applied to bearer API. | Tailor CSRF to actual auth rather than disabling site-wide. |
+| Session active after token expires. | Treating MCP session as an auth credential. | Validate tokens per request and check session binding. |
+| Reverse proxy adds `X-Authenticated-User` and backend trusts it blindly. | Spoofable client header or open trust boundary. | Strip client headers, authenticate gateway/mTLS, and map principals securely. |
+| Frontend retries 401 endlessly. | Wrong grant/token or client skips authorization handling. | Cap retries; separate re-authorization from config errors. |
+| Client rotates API key upon seeing 403. | Confusing missing business rights with bad credentials. | Audit tool operation, scope, tenant, and object permissions. |
 
-### Không “sửa lỗi” bằng cách nới toàn bộ quyền
+### Never "Fix" Bugs by Dropping All Permissions
 
-Khi gặp 401/403, đôi lúc nhóm phát triển đổi:
+When hitting 401/403, teams sometimes change:
 
 ```text
 authenticated() → permitAll()
-requiredScope   → mọi scope
-audience check  → bỏ
-tenant check    → bỏ
+requiredScope   → any scope
+audience check  → removed
+tenant check    → removed
 ```
 
-Đây là cách che giấu lỗi nhưng phá ranh giới bảo mật. Hướng đúng là xác định **lỗi lớp nào**: credential, AS discovery, token validation, scope, request session, tool input hay object policy.
+That hides bugs by tearing down security boundaries. The right approach is identifying **which layer failed**: credentials, AS discovery, token validation, scopes, request sessions, tool inputs, or object policies.
 
-## 16. Ma trận kiểm thử API key và OAuth HTTP
+## 16. API Key and HTTP OAuth Test Matrix
 
-Cần kiểm thử cả **khả năng kết nối MCP** lẫn **bảo mật của thao tác**. Một request `initialize` thành công không đủ chứng minh `cancel_order` an toàn.
+Test both **MCP connectivity** and **operation security**. A passing `initialize` request does not prove `cancel_order` is secure.
 
-| Ca | Thiết lập | Kết quả mong đợi |
+| Case | Setup | Expected Result |
 | --- | --- | --- |
-| Thiếu credential | POST `/mcp` không có token/key. | Trả 401 phù hợp cơ chế đang bảo vệ; không dispatch tool. |
-| API key sai | `X-API-Key` không tồn tại hoặc đã revoke. | Từ chối, không log raw key. |
-| API key client A | Key chỉ có quyền đọc. | `get_order_status` được phép theo object; `cancel_order` bị từ chối. |
-| API key bị thu hồi | Key từng hợp lệ nhưng bị revoke. | Không tiếp tục dùng được, kể cả session còn tồn tại. |
-| Bearer token hợp lệ | Đúng issuer, audience, expiry và scopes. | Vượt xác thực HTTP, vẫn phải kiểm quyền nghiệp vụ. |
-| Token hết hạn | `exp` trước thời điểm hiện tại. | Từ chối; không lấy session ID làm ngoại lệ. |
-| Token issuer sai | Token từ AS không tin cậy. | Từ chối dù format là JWT. |
-| Token audience sai | Token dành cho billing được gửi orders MCP. | Từ chối; ngăn token passthrough. |
-| Token scope thiếu | Caller chỉ có `mcp.tools.read`, gọi tool ghi. | 403/lỗi quyền thích hợp; không thay đổi trạng thái đơn. |
-| Token signature sai | JWT bị sửa hoặc ký bằng key lạ. | Từ chối trước khi handler thực thi. |
-| Opaque token không hợp lệ | AS introspection xác nhận inactive. | Từ chối; không parse opaque token như JWT. |
-| Metadata discovery | Client tìm protected resource metadata. | Có resource, AS hợp lệ, URL HTTPS đáng tin. |
-| AS discovery | Metadata issuer/endpoints. | Issuer nhất quán, endpoints được kiểm theo policy. |
-| Resource indicator | Client xin token cho resource A. | Token dùng tại A, không dùng được tại B. |
-| Đọc đơn khác tenant | Token đọc hợp lệ nhưng `orderId` thuộc tenant khác. | Từ chối tại service, không lộ thông tin tồn tại nếu policy yêu cầu. |
-| Trùng session/identity | Sử dụng session của user A với token user B. | Không ghép chéo phiên, kiểm liên kết principal. |
-| Legacy SSE GET và POST | Một endpoint thiếu credential. | Cả hai chiều bảo vệ đúng; không có lối bypass. |
-| Header spoofing | Client gửi `X-Authenticated-User: admin`. | Không tin nếu gateway chưa xác thực/ghi đè theo boundary an toàn. |
-| Browser Origin không hợp lệ | Request từ origin trái policy. | Chặn khi phù hợp; không coi CORS là authorization. |
-| Tool input lỗi | `orderId` sai schema hoặc ngoài format. | Validation error, không tới database ghi dữ liệu. |
-| Tool ghi sau mất kết nối | Đã commit nhưng response bị mất. | Không retry mù; kiểm idempotency/trạng thái. |
-| Audit và rotate | Key/token thay đổi hoặc bị từ chối. | Có trace/source/status, không chứa secrets/PII không cần thiết. |
+| Missing credential | POST `/mcp` with no token/key. | Returns 401 per active protection; no tool dispatch. |
+| Invalid API key | Nonexistent or revoked `X-API-Key`. | Rejected; raw key never logged. |
+| Client A API key | Key holds read-only permission. | `get_order_status` allowed per object; `cancel_order` rejected. |
+| Revoked API key | Previously valid key now revoked. | Immediately unusable even if session persists. |
+| Valid Bearer token | Correct issuer, audience, expiry, and scopes. | Passes HTTP auth; still checks business permissions. |
+| Expired token | `exp` in the past. | Rejected; session ID grants no exception. |
+| Wrong issuer token | Token from untrusted AS. | Rejected despite valid JWT syntax. |
+| Wrong audience token | Billing token sent to orders MCP. | Rejected; prevents token passthrough. |
+| Insufficient scope token | Caller has only `mcp.tools.read`, calls write tool. | 403/proper permission error; order state unchanged. |
+| Bad token signature | Tampered JWT or unknown signing key. | Rejected before handler executes. |
+| Invalid opaque token | AS introspection reports inactive. | Rejected; never parsed as JWT. |
+| Metadata discovery | Client fetches protected resource metadata. | Returns valid resource, AS, and trusted HTTPS URLs. |
+| AS discovery | Issuer/endpoint metadata. | Consistent issuer; endpoints checked against policy. |
+| Resource indicator | Client requests token for resource A. | Token works at A, rejected at B. |
+| Cross-tenant order read | Valid read token but `orderId` belongs to another tenant. | Rejected at service; hides existence if policy requires. |
+| Session/identity collision | User A's session paired with User B's token. | No cross-session mixing; principal binding enforced. |
+| Legacy SSE GET and POST | One endpoint lacks credentials. | Both directions protected; no bypass path. |
+| Header spoofing | Client sends `X-Authenticated-User: admin`. | Untrusted unless gateway authenticates/overwrites across secure boundary. |
+| Disallowed browser Origin | Request from unauthorized origin. | Blocked where applicable; CORS not treated as authorization. |
+| Invalid tool input | `orderId` violates schema or format. | Validation error; never reaches database write. |
+| Write tool after disconnect | Backend committed but response lost. | No blind retry; checks idempotency/state. |
+| Audit and rotation | Key/token rotated or rejected. | Trace/source/status recorded without unnecessary secrets/PII. |
 
-### Given/When/Then tích hợp
+### Integration Given/When/Then
 
 ```text
-Given: MCP Server orders được cấu hình như OAuth protected resource
-And:   MCP Client đã tìm được protected resource / AS metadata
+Given: Orders MCP Server is configured as an OAuth protected resource
+And:   MCP Client has discovered protected resource / AS metadata
 
-When:  client dùng access token đúng issuer, audience và scope đọc
-And:   gửi tools/call get_order_status(orderId=ORD-1001)
-Then:  server xác thực bearer token
-And:   service kiểm quyền trên ORD-1001 theo tenant/principal
-And:   nếu hợp lệ, chỉ trả dữ liệu được phép đọc
+When:  client uses an access token with valid issuer, audience, and read scope
+And:   sends tools/call get_order_status(orderId=ORD-1001)
+Then:  server verifies the bearer token
+And:   service checks permissions on ORD-1001 by tenant/principal
+And:   if valid, returns only authorized readable fields
 
-When:  client dùng token dành cho MCP Server billing
-Then:  orders server từ chối vì token sai audience
-And:   không thực thi get_order_status
+When:  client uses a token issued for the billing MCP Server
+Then:  orders server rejects due to wrong audience
+And:   does not execute get_order_status
 
-When:  caller chỉ có scope đọc gọi cancel_order
-Then:  server từ chối trước khi thay đổi đơn hàng
+When:  caller with only read scope calls cancel_order
+Then:  server rejects before modifying the order
 
-When:  một API key legacy đã bị revoke còn nằm trong client config
-Then:  gateway từ chối request và không cấp quyền qua session cũ
+When:  a revoked legacy API key remains in client config
+Then:  gateway rejects the request and does not grant access via old session
 
-When:  client không đủ quyền đọc ORD-1001
-Then:  không có dữ liệu đơn hàng bị lộ
-And:   ChatClient không tự bịa rằng đã tra cứu thành công
+When:  client lacks permission to read ORD-1001
+Then:  no order data is leaked
+And:   ChatClient does not fabricate a successful lookup
 ```
 
-Nên thực hiện **unit test** validator và service policy, **HTTP integration test** cho Spring Security/gateway, và **MCP client test** cho `initialize`, `tools/list`, `tools/call` qua đúng transport. Khi có LLM, test hành vi mô hình là bổ sung, **không thay thế kiểm thử quyền ở server**.
+Implement **unit tests** for validators and service policies, **HTTP integration tests** for Spring Security/gateway, and **MCP client tests** for `initialize`, `tools/list`, and `tools/call` over the real transport. When an LLM is present, testing model behavior supplements—**never replaces**—server-side permission tests.
 
-## 17. Bài tập thực hành: nâng cấp MCP Server đơn hàng
+## 17. Lab Exercise: Upgrading the Orders MCP Server
 
-Một đội phát triển đang vận hành:
+A development team currently operates:
 
 ```text
 Spring AI Host A     ┐
@@ -890,28 +890,28 @@ Support Web App      ┘             → OrderService
           X-API-Key: COMPANY_SHARED_KEY
 ```
 
-MCP Server cung cấp các tools:
+The MCP Server provides:
 
-- `get_order_status(orderId)`: chỉ đọc.
-- `list_order_items(orderId)`: chỉ đọc, có thể chứa dữ liệu riêng tư.
-- `cancel_order(orderId)`: ghi dữ liệu, cần quyền/điều kiện.
-- `approve_refund(orderId, amount)`: tác động tài chính, cần quyền cao và xác nhận riêng.
+- `get_order_status(orderId)`: read-only.
+- `list_order_items(orderId)`: read-only, may contain private data.
+- `cancel_order(orderId)`: write operation, requires permission/conditions.
+- `approve_refund(orderId, amount)`: financial impact, requires elevated authority and explicit confirmation.
 
-**Yêu cầu bài làm:**
+**Exercise requirements:**
 
-1. Chỉ ra ít nhất **năm rủi ro** khi dùng một key chung, nhất là khi phục vụ nhiều người dùng và nhiều tenant.
-2. Đề xuất phương án giảm thiểu ngay cả khi chưa có OAuth: key riêng từng client, rotation, audit, quota, TLS, giới hạn nguồn và policy theo tool.
-3. Vẽ kiến trúc có **MCP Client, protected resource, authorization server, OrderService**, không đặt trách nhiệm token issuance vào `@Tool`.
-4. Mô tả flow discovery/authorization của một client OAuth có người dùng, gồm protected resource metadata, AS metadata, PKCE và token dành cho resource.
-5. Tạo mẫu request `tools/call` với `Authorization: Bearer <token>`; nêu vì sao token của `billing` không được phép gọi `orders`.
-6. Thiết kế hai scopes đọc/ghi và thêm quyền nghiệp vụ theo tenant/đơn; giải thích vì sao `approve_refund` cần hơn một scope chung.
-7. Phác thảo cấu hình Spring Security resource server và vị trí thực hiện **audience validator** cùng **per-object checks**.
-8. Lập chiến lược chuyển đổi từng host không để API key cũ đi vòng scope mới.
-9. Viết ít nhất **tám integration tests**: thiếu token, token hết hạn, audience sai, scope thiếu, tenant khác, key revoke, route SSE phụ chưa bảo vệ và thao tác ghi retry.
-10. Giải thích cách host tiếp tục giới hạn `ChatClient` chỉ nhìn thấy những tools đã được phê duyệt, dù MCP Server vẫn kiểm quyền khi thực thi.
+1. Identify at least **five risks** of using a single shared key, especially across multiple users and tenants.
+2. Propose mitigations even before OAuth arrives: per-client keys, rotation, auditing, quotas, TLS, source restrictions, and per-tool policies.
+3. Diagram an architecture with **MCP Client, protected resource, authorization server, and OrderService**, keeping token issuance responsibility out of `@Tool`.
+4. Describe the discovery/authorization flow for an interactive-user OAuth client, including protected resource metadata, AS metadata, PKCE, and resource-bound tokens.
+5. Craft a sample `tools/call` request with `Authorization: Bearer <token>`; explain why a `billing` token must not be allowed to call `orders`.
+6. Design two read/write scopes plus tenant/order business checks; explain why `approve_refund` needs more than a broad scope.
+7. Sketch a Spring Security resource server configuration showing where the **audience validator** and **per-object checks** execute.
+8. Plan a host-by-host migration strategy ensuring legacy API keys cannot bypass new scopes.
+9. Write at least **eight integration tests**: missing token, expired token, wrong audience, missing scope, cross-tenant, revoked key, unprotected secondary SSE route, and write-operation retry.
+10. Explain how the host continues restricting `ChatClient` to see only approved tools while the MCP Server still enforces execution-time permissions.
 
-**Tiêu chí đạt:** phân biệt được API key private extension với OAuth-based MCP HTTP authorization, bảo vệ đúng transport, không token passthrough, kiểm token đúng issuer/audience/scope, per-tool và per-object policy hoạt động và có lộ trình thu hồi khóa dùng chung.
+**Passing criteria:** clearly distinguishes private API-key extensions from OAuth-based MCP HTTP authorization, protects the real transport, prevents token passthrough, validates token issuer/audience/scopes, enforces per-tool and per-object policies, and establishes a retirement path for shared keys.
 
-## Ghi nhớ
+## Key Takeaways
 
-**API key nội bộ có thể xác thực một service trong hệ thống đóng nếu được quản lý cẩn thận, nhưng tự nó không phải hợp đồng ủy quyền HTTP dựa trên OAuth của MCP.** Khi mở rộng nhiều MCP Clients, người dùng, tenant hoặc tool có tác động ghi, cần xem xét **protected resource metadata, authorization server discovery, token issuance, PKCE/grant phù hợp, resource indicator/audience và scopes**, đồng thời bảo vệ HTTP transport bằng TLS và token validation đúng. Dù dùng API key hay OAuth, **MCP Server/service vẫn phải kiểm quyền từng tool và từng đối tượng**; tên tool, request arguments, session ID hoặc mô hình AI không thể thay thế principal đã xác thực. Không dùng token cho sai resource, không lộ key trong URL/log, không nới quyền để che lỗi tích hợp và không retry mù thao tác ghi.
+**An internal API key can authenticate a service inside a closed system if carefully managed, but by itself it is not MCP's OAuth-based HTTP authorization contract.** When scaling across multiple MCP Clients, users, tenants, or side-effecting tools, evaluate **protected resource metadata, authorization server discovery, token issuance, appropriate PKCE/grants, resource indicators/audience, and scopes**, while protecting HTTP transport with TLS and proper token validation. Whether using API keys or OAuth, **the MCP Server and business services must still enforce per-tool and per-object permissions**; tool names, request arguments, session IDs, or AI models cannot replace a verified principal. Never reuse tokens across wrong resources, leak keys in URLs/logs, relax permissions to hide integration bugs, or blindly retry write operations.

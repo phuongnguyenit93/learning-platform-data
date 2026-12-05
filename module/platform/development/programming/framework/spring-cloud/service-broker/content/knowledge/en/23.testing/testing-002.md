@@ -1,12 +1,12 @@
-# Kiểm thử đơn vị CatalogService và các quy tắc gói dịch vụ
+# Unit Testing CatalogService and Service Plan Rules
 
-Catalog là hợp đồng đầu tiên mà nền tảng đọc khi kết nối tới Open Service Broker. Từ catalog, platform biết broker cung cấp service nào, mỗi service có plan nào, plan có bindable hay không và những metadata/schema nào mô tả cách sử dụng. Nếu catalog sai, platform có thể không hiển thị dịch vụ, cho phép một thao tác không được hỗ trợ hoặc gửi request với plan không phù hợp.
+The catalog is the first contract a platform reads when connecting to an Open Service Broker. From the catalog, the platform learns which services the broker offers, which plans each service has, whether a plan is bindable, and what metadata/schemas describe usage. If the catalog is wrong, the platform may fail to display a service, allow an unsupported operation, or send requests with an inappropriate plan.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, CatalogService cần được kiểm thử như một phần của API contract và như nơi công bố chính sách dịch vụ. Unit test nên xác nhận cả cấu trúc catalog lẫn các quy tắc nghiệp vụ của plan: định danh ổn định, khả năng provision/bind, visibility, giới hạn tính năng, schema parameters và tính nhất quán giữa catalog với application service. Bài này dùng JUnit 5, Mockito và Reactor StepVerifier làm ví dụ; tên model/builder cụ thể cần khớp phiên bản Spring Cloud Open Service Broker mà dự án sử dụng.
+In the SPRING_CLOUD_SERVICE_BROKER module, CatalogService must be tested both as part of the API contract and as the place where service policies are published. Unit tests should verify both the catalog structure and plan business rules: stable identifiers, provision/bind capabilities, visibility, feature limits, parameter schemas, and consistency between the catalog and application services. This lesson uses JUnit 5, Mockito, and Reactor StepVerifier as examples; exact model/builder names must match the Spring Cloud Open Service Broker version used by the project.
 
-## 1. Vai trò của catalog trong OSB
+## 1. Role of the Catalog in OSB
 
-Nền tảng thường lấy catalog từ endpoint:
+The platform typically fetches the catalog from the endpoint:
 
 ~~~http
 GET /v2/catalog
@@ -14,40 +14,40 @@ X-Broker-API-Version: 2.17
 Authorization: Basic ...
 ~~~
 
-Broker trả về danh sách service definitions và plans. Một service definition thường mô tả:
+The broker returns a list of service definitions and plans. A service definition typically describes:
 
-- ID ổn định và tên hiển thị.
-- Description và metadata.
-- Danh sách plan được cung cấp.
-- Service có cho phép binding hay không.
-- Những capability liên quan như plan update, instances sharing hoặc route/volume binding nếu broker hỗ trợ.
-- Schema đầu vào cho provisioning và binding nếu có công bố.
+- Stable ID and display name.
+- Description and metadata.
+- List of offered plans.
+- Whether the service allows binding.
+- Related capabilities such as plan updates, instance sharing, or route/volume binding if supported by the broker.
+- Input schemas for provisioning and binding if published.
 
-Một plan mô tả biến thể dịch vụ mà platform có thể chọn, ví dụ Basic, Standard hoặc High Availability. Plan thường có ID, tên, mô tả, free flag, metadata và schema parameters. Platform dùng các thông tin này để hiển thị lựa chọn và xây dựng request; broker vẫn phải kiểm tra plan ở mọi thao tác thực tế.
+A plan describes a service variant that the platform can select, such as Basic, Standard, or High Availability. A plan typically has an ID, name, description, free flag, metadata, and parameter schemas. The platform uses this information to display options and build requests; the broker must still validate the plan on every actual operation.
 
-Catalog không phải nơi thay thế authorization hoặc validation. Việc một plan xuất hiện trong catalog không chứng minh caller có quyền sử dụng plan đó, và việc parameters được mô tả trong schema không loại bỏ việc broker phải validate lại khi nhận request.
+The catalog is not a substitute for authorization or validation. A plan appearing in the catalog does not prove the caller is authorized to use that plan, and parameters described in a schema do not eliminate the broker's obligation to re-validate upon receiving a request.
 
-## 2. Mục tiêu của unit test CatalogService
+## 2. Objectives of CatalogService Unit Tests
 
-Một bộ test có ích cần trả lời:
+A useful test suite needs to answer:
 
-1. Catalog có đúng số service và plan mà broker dự định công bố không?
-2. Mỗi service/plan có ID ổn định, duy nhất và tên/description hợp lệ không?
-3. Bindability và các capability có khớp với implementation không?
-4. Metadata có đúng kiểu dữ liệu và chứa thông tin cần thiết không?
-5. Schema parameters có mô tả đúng input được chấp nhận không?
-6. Plan bị ẩn, ngừng bán hoặc không khả dụng có bị loại khỏi catalog theo policy không?
-7. Catalog có deterministic giữa các lần gọi không?
-8. Publisher có phát đúng một catalog rồi complete, hoặc phát lỗi rõ ràng khi cấu hình hỏng không?
-9. Plan ID/service ID từ catalog có được các application service nhận diện nhất quán không?
+1. Does the catalog contain the exact number of services and plans the broker intends to advertise?
+2. Does each service/plan have a stable, unique ID and valid name/description?
+3. Do bindability and capabilities match the implementation?
+4. Does metadata have the right data types and contain required information?
+5. Do parameter schemas accurately describe accepted inputs?
+6. Are hidden, discontinued, or unavailable plans excluded from the catalog per policy?
+7. Is the catalog deterministic across calls?
+8. Does the publisher emit exactly one catalog and complete, or emit a clear error when configuration is broken?
+9. Are plan IDs/service IDs from the catalog recognized consistently by application services?
 
-Không nên chỉ kiểm tra Mono không null hoặc list có ít nhất một phần tử. Những assertion đó có thể pass dù platform nhận sai plan ID, plan bị thiếu hoặc capability bị công bố nhầm.
+Do not merely assert that `Mono` is non-null or that the list has at least one element. Those assertions can pass even if the platform receives the wrong plan ID, a plan is missing, or a capability is advertised erroneously.
 
-## 3. Tách catalog model khỏi nguồn cấu hình
+## 3. Separating the Catalog Model from Configuration Sources
 
-Trong ứng dụng thực tế, catalog có thể được xây dựng từ code, YAML configuration, database hoặc một catalog registry. Nên tách phần đọc cấu hình, validation và mapping sang model OSB.
+In a real application, the catalog may be built from code, YAML configuration, a database, or a catalog registry. You should separate configuration reading, validation, and mapping to OSB models.
 
-Ví dụ một mô hình nội bộ:
+Example internal model:
 
 ~~~java
 public record ServicePlanConfig(
@@ -70,9 +70,9 @@ public record ServiceConfig(
 }
 ~~~
 
-Đây là cấu trúc cấu hình do ứng dụng định nghĩa, không phải model OSB. Catalog assembler nhận các cấu hình đã validate, áp dụng visibility policy rồi tạo model ServiceDefinition/Plan của framework. Cách tách này giúp test quy tắc nghiệp vụ mà không cần khởi động toàn bộ Spring context.
+This is an application-defined configuration structure, not an OSB model. The catalog assembler takes validated configurations, applies visibility policies, and creates the framework's ServiceDefinition/Plan models. This separation lets you test business rules without starting the entire Spring context.
 
-CatalogService có thể trả Mono<Catalog> theo extension point của framework:
+CatalogService can return `Mono<Catalog>` according to the framework's extension point:
 
 ~~~java
 @Service
@@ -91,11 +91,11 @@ public class BrokerCatalogService implements CatalogService {
 }
 ~~~
 
-Đây là ví dụ theo kiểu API thường gặp của Spring Cloud Open Service Broker. Nếu phiên bản dependency có chữ ký hoặc model khác, dùng interface thực tế từ dependency thay vì sao chép ví dụ một cách máy móc.
+This example follows the typical Spring Cloud Open Service Broker API style. If your dependency version has different signatures or models, use the actual interfaces from the dependency instead of copying the example mechanically.
 
-## 4. Kiểm thử cấu trúc catalog cơ bản
+## 4. Testing Basic Catalog Structure
 
-Test đầu tiên xác nhận catalog có service mong đợi và không rỗng:
+The first test confirms the catalog contains the expected service and is non-empty:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -128,24 +128,24 @@ class BrokerCatalogServiceTest {
 }
 ~~~
 
-Test này xác nhận đường đi từ assembler tới publisher. Tuy nhiên, nó chưa kiểm tra assembler tạo catalog đúng. Cần có test riêng cho assembler và một contract test cho model cuối cùng.
+This test verifies the path from the assembler to the publisher. However, it does not test whether the assembler builds the catalog properly. You need separate tests for the assembler and a contract test for the final model.
 
-Nếu CatalogAssembler là dependency blocking hoặc build catalog tốn nhiều thời gian, cân nhắc khởi tạo catalog một lần khi startup và trả một object immutable. Không nên để mỗi request GET catalog gọi nhiều dịch vụ từ xa nếu catalog không cần thay đổi theo từng request.
+If CatalogAssembler is a blocking dependency or building the catalog is expensive, consider initializing the catalog once at startup and returning an immutable object. Avoid making every GET catalog request call multiple remote services if the catalog does not need to change per request.
 
-## 5. Kiểm thử service definition và plan identity
+## 5. Testing Service Definition and Plan Identity
 
-ID service và plan là định danh mà platform lưu lại rồi gửi trong các request provision/update/bind. Vì vậy, ID cần ổn định giữa các lần deploy. Không tạo ID bằng tên hiển thị, random UUID mỗi lần build hoặc index của phần tử trong list.
+Service and plan IDs are identifiers that the platform stores and sends in provision/update/bind requests. Therefore, IDs must remain stable across deployments. Do not generate IDs from display names, random UUIDs on every build, or list element indices.
 
-Các assertion nên có:
+Assertions should include:
 
-- Service ID không rỗng và duy nhất trong catalog.
-- Plan ID không rỗng và duy nhất trong phạm vi service theo quy tắc broker.
-- Tên hiển thị và description không rỗng nếu contract nội bộ yêu cầu.
-- Plan thuộc đúng service.
-- Thay đổi label hoặc description không làm thay đổi ID.
-- Thứ tự catalog deterministic nếu platform hoặc snapshot test phụ thuộc thứ tự.
+- Service ID is non-empty and unique within the catalog.
+- Plan ID is non-empty and unique within the scope of the service per broker rules.
+- Display name and description are non-empty if required by internal contracts.
+- Plan belongs to the right service.
+- Changing labels or descriptions does not change IDs.
+- Catalog ordering is deterministic if the platform or snapshot tests rely on ordering.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -166,24 +166,24 @@ void serviceAndPlanIdsAreStableAndUnique() {
 }
 ~~~
 
-Nếu dùng builder API khác, điều chỉnh accessor theo model thực tế. Điều cần kiểm tra là ID contract, không phải chi tiết implementation của builder.
+If using a different builder API, adjust accessors to match the actual model. What matters is testing the ID contract, not the builder's implementation details.
 
-## 6. Kiểm thử quy tắc bindable
+## 6. Testing `bindable` Rules
 
-Bindability có thể được công bố ở service definition và/hoặc ở plan tùy mô hình API, framework version và cách broker thiết kế. Test phải bảo đảm catalog không tuyên bố một khả năng mà implementation không hỗ trợ.
+Bindability can be declared on the service definition and/or on the plan depending on the API model, framework version, and broker design. Tests must ensure the catalog does not advertise a capability the implementation does not support.
 
-Ví dụ:
+Example:
 
-| Service/plan policy | Catalog kỳ vọng | Application behavior |
+| Service/plan policy | Expected catalog | Application behavior |
 |---|---|---|
-| Service cho phép bind | Service definition công bố bindable | Binding service triển khai create/unbind |
-| Service không cho bind | bindable=false | Request bind bị từ chối |
-| Plan chỉ hỗ trợ provision, không cấp credentials | Capability được mô tả đúng theo framework contract | Không trả binding credentials |
-| Plan yêu cầu app context | Catalog/schema/capability công bố đúng yêu cầu | Binding handler kiểm tra context |
+| Service allows binding | Service definition advertises bindable | Binding service implements create/unbind |
+| Service disallows binding | bindable=false | Bind request is rejected |
+| Plan supports provision only, no credentials issued | Capability described accurately per framework contract | Returns no binding credentials |
+| Plan requires app context | Catalog/schema/capability declares requirement properly | Binding handler validates context |
 
-Không giả định field bindable ở plan luôn có cùng ý nghĩa với field bindable ở service. Kiểm tra model và contract của phiên bản OSB/framework đang dùng. Unit test cần xác nhận mapping từ domain policy sang field framework; integration test xác nhận platform nhận được JSON đúng.
+Do not assume the `bindable` field on a plan always has the exact same meaning as the `bindable` field on a service. Check the model and contract of the OSB/framework version in use. Unit tests should verify mapping from domain policy to framework fields; integration tests verify the platform receives valid JSON.
 
-Một test cho service không bindable:
+A test for a non-bindable service:
 
 ~~~java
 @Test
@@ -195,35 +195,35 @@ void nonBindableServiceIsPublishedAsNonBindable() {
 }
 ~~~
 
-Test phía application service cũng phải xác nhận request bind vào service không bindable bị từ chối trước khi gọi provider adapter. Nếu chỉ test catalog, broker có thể công bố đúng nhưng handler vẫn cho phép bind do thiếu guard nghiệp vụ.
+Tests at the application service layer must also verify that a bind request to a non-bindable service is rejected before calling the provider adapter. If only the catalog is tested, the broker might advertise properly while the handler still permits binding due to a missing business guard.
 
-## 7. Kiểm thử quy tắc plan
+## 7. Testing Plan Rules
 
-Plan thường quyết định giới hạn tài nguyên, tính năng và giá. Một số quy tắc điển hình:
+Plans typically govern resource limits, features, and pricing. Typical rules include:
 
-| Quy tắc | Ví dụ | Assertion |
+| Rule | Example | Assertion |
 |---|---|---|
-| Plan ID ổn định | basic, standard, ha | ID không phụ thuộc display name |
-| Plan enabled | ha đang được bán | Plan xuất hiện trong catalog |
-| Plan disabled | legacy không nhận instance mới | Plan không được công bố theo visibility policy |
-| Giới hạn storage | Basic tối đa 100 GB | 101 GB bị từ chối |
-| Giới hạn replica | Standard tối đa 2 replica | 3 replica bị từ chối |
-| Feature entitlement | Backup nâng cao chỉ có ở HA | Basic không được bật feature |
-| Free flag | Basic miễn phí, HA tính phí | Metadata/free flag phản ánh đúng cấu hình |
-| Update policy | Chỉ cho phép nâng plan | Hạ plan bị từ chối nếu policy không cho phép |
-| Binding policy | Plan cho phép tối đa N binding | Binding thứ N+1 bị từ chối |
+| Stable Plan ID | basic, standard, ha | ID does not depend on display name |
+| Enabled plan | ha is actively offered | Plan appears in catalog |
+| Disabled plan | legacy does not accept new instances | Plan is omitted per visibility policy |
+| Storage limit | Basic max 100 GB | 101 GB is rejected |
+| Replica limit | Standard max 2 replicas | 3 replicas is rejected |
+| Feature entitlement | Advanced backup only in HA | Basic cannot enable the feature |
+| Free flag | Basic is free, HA is paid | Metadata/free flag reflects configuration |
+| Update policy | Only plan upgrades allowed | Downgrades rejected if policy forbids |
+| Binding policy | Plan allows at most N bindings | The (N+1)th binding is rejected |
 
-Test nên đặt ranh giới:
+Tests should target boundaries:
 
-- Giá trị nhỏ nhất được phép.
-- Giá trị lớn nhất được phép.
-- Giá trị thấp hơn min một đơn vị.
-- Giá trị cao hơn max một đơn vị.
-- Giá trị null hoặc thiếu.
-- Sai kiểu dữ liệu.
-- Giá trị âm, zero hoặc số quá lớn.
+- Minimum allowed value.
+- Maximum allowed value.
+- One unit below min.
+- One unit above max.
+- Null or missing value.
+- Wrong data type.
+- Negative, zero, or excessively large numbers.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ParameterizedTest
@@ -244,13 +244,13 @@ void validatesStorageAgainstPlanLimit(
 }
 ~~~
 
-Không chỉ test giá trị hợp lệ. Lỗi thường xuất hiện ở ranh giới max, khi conversion từ JSON number sang Integer/Long hoặc khi giá trị thiếu được gán default không đúng.
+Do not test only valid values. Bugs frequently occur at the max boundary, during conversion from JSON numbers to Integer/Long, or when missing values receive incorrect defaults.
 
-## 8. Kiểm thử schema parameters
+## 8. Testing Parameter Schemas
 
-OSB cho phép broker công bố schema cho parameters ở service/plan. Schema giúp platform tạo form và validation phía client; broker vẫn phải kiểm tra server-side khi nhận request.
+OSB allows brokers to publish parameter schemas at the service/plan level. Schemas help platforms render forms and perform client-side validation; the broker must still validate server-side when receiving requests.
 
-Ví dụ schema provision:
+Example provision schema:
 
 ~~~json
 {
@@ -272,59 +272,59 @@ Ví dụ schema provision:
 }
 ~~~
 
-Test schema nên xác nhận:
+Schema tests should verify:
 
-- Required fields đúng với use case.
-- Type đúng: integer không bị công bố thành string.
-- Min/max khớp PlanPolicy.
-- Enum values chỉ gồm giá trị backend hỗ trợ.
-- Default không làm thay đổi ý nghĩa nghiệp vụ ngoài dự kiến.
-- additionalProperties phản ánh chính sách unknown parameters.
-- Schema binding và schema provisioning không bị tráo.
-- Plan có giới hạn khác nhau thì schema cũng phản ánh đúng plan đó.
+- Required fields match the use case.
+- Types are accurate: integers are not published as strings.
+- Min/max match `PlanPolicy`.
+- Enum values contain only values supported by the backend.
+- Defaults do not unexpectedly alter business semantics.
+- `additionalProperties` reflects the unknown-parameters policy.
+- Binding schema and provisioning schema are not swapped.
+- Plans with different limits have schemas reflecting each specific plan.
 
-Không chỉ snapshot JSON schema rồi coi như đã test policy. Cần test validator thực tế với cùng bộ boundary cases để bảo đảm schema và server-side validation không lệch nhau.
+Do not just snapshot JSON schemas and assume the policy is tested. You must test the actual validator against the same set of boundary cases to ensure the schema and server-side validation do not diverge.
 
-## 9. Kiểm thử metadata
+## 9. Testing Metadata
 
-Metadata có thể được platform dùng để hiển thị display name, bullets, costs, documentation URL, support URL hoặc thông tin tùy chọn khác theo contract. Metadata phải có kiểu dữ liệu đúng và không chứa bí mật.
+Metadata can be used by the platform to display names, bullets, costs, documentation URLs, support URLs, or other optional information per contract. Metadata must have valid data types and contain no secrets.
 
-Một số kiểm tra:
+Some checks:
 
-- Display name/description là chuỗi dễ hiểu.
-- Cost là cấu trúc dữ liệu đúng schema mà platform mong đợi.
-- Documentation/support URL thuộc domain tin cậy.
-- Không có internal hostname, private endpoint hoặc credential.
-- Metadata không chứa tenant-specific value nếu catalog là chung cho mọi caller.
-- Metadata của plan không mâu thuẫn với service definition.
+- Display name/description are clear strings.
+- Cost structures match the schema expected by the platform.
+- Documentation/support URLs belong to trusted domains.
+- No internal hostnames, private endpoints, or credentials.
+- Metadata contains no tenant-specific values if the catalog is shared across all callers.
+- Plan metadata does not contradict the service definition.
 
-Nếu catalog có nội dung theo tenant hoặc authorization context, test phải xác định rõ catalog có được phép thay đổi theo caller không. Không cache catalog dùng chung nếu kết quả có dữ liệu nhạy cảm hoặc visibility khác nhau theo tenant.
+If the catalog has tenant- or authorization-context-specific content, tests must clearly establish whether the catalog is permitted to vary per caller. Do not cache a shared catalog globally if results contain sensitive data or tenant-specific visibility.
 
-## 10. Kiểm thử plan visibility và lifecycle
+## 10. Testing Plan Visibility and Lifecycle
 
-Plan có thể ở các trạng thái như enabled, deprecated, hidden hoặc retired trong domain model. Cần phân biệt:
+Plans in a domain model can be in states such as enabled, deprecated, hidden, or retired. Distinguish between:
 
-- Plan không còn nhận instance mới.
-- Plan vẫn tồn tại để hiển thị và hỗ trợ instance cũ.
-- Plan không còn được công bố trong catalog.
-- Plan không còn được phép dùng trong update.
+- Plan no longer accepts new instances.
+- Plan still exists to display and support legacy instances.
+- Plan is no longer advertised in the catalog.
+- Plan is no longer allowed for updates.
 
-Không nên dùng một boolean enabled cho mọi ý nghĩa nếu policy thực tế cần nhiều trạng thái. Ví dụ plan deprecated có thể vẫn xuất hiện trong catalog với metadata cảnh báo nhưng không cho provision mới. Một plan retired có thể bị ẩn khỏi catalog nhưng broker vẫn phải hiểu plan ID cũ khi deprovision instance đã tồn tại.
+Do not use a single `enabled` boolean for all meanings if real policies require multiple states. For example, a deprecated plan might remain in the catalog with warning metadata while rejecting new provisions. A retired plan might be hidden from the catalog, yet the broker must still recognize the old plan ID when deprovisioning existing instances.
 
-Bộ test nên kiểm tra:
+The test suite should verify:
 
-| Plan lifecycle | Catalog | Provision mới | Update instance cũ | Deprovision |
+| Plan lifecycle | Catalog | New Provision | Update Old Instance | Deprovision |
 |---|---|---|---|---|
-| ACTIVE | Hiển thị | Cho phép theo policy | Cho phép theo policy | Cho phép |
-| DEPRECATED | Hiển thị hoặc cảnh báo theo policy | Có thể từ chối hoặc cho phép trong grace period | Theo migration policy | Cho phép |
-| HIDDEN | Không hiển thị với catalog public | Theo policy; thường không nhận mới | Có thể cần cho instance cũ | Cho phép |
-| RETIRED | Không hiển thị | Từ chối | Từ chối hoặc yêu cầu migrate | Vẫn phải xử lý instance cũ |
+| ACTIVE | Visible | Allowed per policy | Allowed per policy | Allowed |
+| DEPRECATED | Visible or warned per policy | May reject or allow in grace period | Per migration policy | Allowed |
+| HIDDEN | Not visible in public catalog | Per policy; usually rejects new | May be needed for old instances | Allowed |
+| RETIRED | Not visible | Rejected | Rejected or requires migration | Must still handle old instances |
 
-Đây là ví dụ domain policy, không phải trạng thái chuẩn bắt buộc của OSB. Hành vi cuối cùng phải được định nghĩa rõ trong broker và kiểm thử nhất quán ở catalog lẫn handlers.
+These are example domain policies, not mandatory OSB standard states. Final behavior must be clearly defined in the broker and tested consistently across both the catalog and handlers.
 
-## 11. Kiểm thử CatalogService reactive
+## 11. Testing Reactive `CatalogService`
 
-Nếu CatalogService trả Mono<Catalog>, dùng StepVerifier để xác nhận signal:
+If `CatalogService` returns `Mono<Catalog>`, use `StepVerifier` to verify signals:
 
 ~~~java
 @Test
@@ -339,7 +339,7 @@ void emitsOneCatalogAndCompletes() {
 }
 ~~~
 
-Kiểm thử lỗi:
+Testing errors:
 
 ~~~java
 @Test
@@ -353,30 +353,30 @@ void propagatesInvalidCatalogConfiguration() {
 }
 ~~~
 
-Nếu implementation dùng Mono.defer hoặc fromSupplier, exception xảy ra khi subscribe và StepVerifier có thể quan sát nó. Nếu build catalog ngay trong constructor hoặc khi Spring startup, lỗi có thể xảy ra trước khi test subscribe; chọn thời điểm validation có chủ đích.
+If the implementation uses `Mono.defer` or `fromSupplier`, exceptions occur on subscription and `StepVerifier` can observe them. If the catalog is built inside the constructor or at Spring startup, errors may occur before the test subscribes; choose the validation timing intentionally.
 
-Catalog thông thường là dữ liệu cấu hình ít thay đổi. Có thể build và validate khi application startup để fail fast, sau đó phục vụ một object immutable. Nếu catalog được tải động, cần kiểm tra cache invalidation, refresh atomic và hành vi khi nguồn cấu hình unavailable.
+The catalog is typically low-churn configuration data. It can be built and validated at application startup to fail fast, then served as an immutable object. If the catalog is loaded dynamically, test cache invalidation, atomic refresh, and behavior when the configuration source is unavailable.
 
-Không tự subscribe trong CatalogService. Framework sẽ subscribe publisher để tạo HTTP response. Test cũng nên dùng StepVerifier thay vì gọi subscribe rồi kiểm tra biến mutable.
+Do not subscribe manually inside `CatalogService`. The framework subscribes to the publisher to produce the HTTP response. Tests should also use `StepVerifier` instead of calling `subscribe` and inspecting mutable variables.
 
-## 12. Kiểm thử lỗi cấu hình và dữ liệu trùng
+## 12. Testing Configuration Errors and Duplicate Data
 
-Catalog không nên được công bố một phần khi cấu hình sai. Một số lỗi cần phát hiện:
+The catalog should not be partially published when configuration is invalid. Errors to detect include:
 
-- Service ID trùng.
-- Plan ID trùng trong cùng service.
-- Plan tham chiếu service không tồn tại.
-- Plan thiếu name/description bắt buộc.
-- Max storage nhỏ hơn min storage.
-- Replica limit bằng zero hoặc âm.
-- Plan enabled nhưng backend adapter chưa được cấu hình.
-- Service bindable nhưng binding service chưa được triển khai.
-- Schema có enum/default không hợp lệ.
-- URL metadata dùng scheme hoặc host không được phép.
+- Duplicate Service IDs.
+- Duplicate Plan IDs within the same service.
+- Plan referencing a non-existent service.
+- Plan missing mandatory name/description.
+- Max storage smaller than min storage.
+- Replica limit equal to zero or negative.
+- Plan enabled while backend adapter is not configured.
+- Service marked bindable while binding service is not implemented.
+- Schema containing invalid enum/default values.
+- Metadata URLs using disallowed schemes or hosts.
 
-Nên validate toàn bộ catalog trước khi publish. Nếu catalog được tải từ database, build snapshot mới rồi swap atomically; không để platform đọc nửa catalog cũ, nửa catalog mới.
+Validate the entire catalog before publishing. If the catalog is loaded from a database, build a new snapshot and swap atomically; never let the platform read half old catalog and half new catalog.
 
-Ví dụ test cấu hình trùng:
+Example duplicate configuration test:
 
 ~~~java
 @Test
@@ -389,42 +389,42 @@ void rejectsDuplicatePlanIds() {
 }
 ~~~
 
-Thông báo lỗi startup có thể chứa service/plan ID để operator sửa cấu hình, nhưng không nên chứa credentials hoặc secret.
+Startup error messages can include service/plan IDs so operators can fix configuration, but should never contain credentials or secrets.
 
-## 13. Kiểm thử tính nhất quán giữa catalog và handlers
+## 13. Testing Consistency Between Catalog and Handlers
 
-Một lỗi thực tế là catalog công bố plan ID ha, nhưng provision handler chỉ chấp nhận high-availability; hoặc catalog nói bindable=true nhưng binding handler luôn từ chối.
+A real-world bug is when the catalog advertises plan ID `ha`, while the provision handler only accepts `high-availability`; or the catalog claims `bindable=true` while the binding handler always rejects requests.
 
-Tạo một contract fixture dùng chung cho catalog tests và application-service tests:
+Create a shared contract fixture used by both catalog tests and application-service tests:
 
-1. Đọc catalog được build.
-2. Lấy service ID và plan ID công bố.
-3. Gửi command provision với đúng định danh đó.
-4. Xác nhận plan resolver tìm được cùng PlanPolicy.
-5. Kiểm tra parameters trong schema được validator chấp nhận.
-6. Kiểm tra một giá trị ngoài schema bị từ chối.
-7. Nếu service công bố bindable, xác nhận binding use case được bật theo policy.
+1. Read the built catalog.
+2. Extract published service IDs and plan IDs.
+3. Dispatch a provision command with those exact identifiers.
+4. Confirm the plan resolver finds the same `PlanPolicy`.
+5. Verify parameters inside the schema are accepted by the validator.
+6. Verify a value outside the schema is rejected.
+7. If the service advertises bindable, confirm the binding use case is enabled per policy.
 
-Không nhất thiết phải gọi cloud provider thật. Dùng fake adapter hoặc mock ở ranh giới hạ tầng, nhưng giữ nguyên catalog assembler, plan resolver và validator thật để kiểm tra tính nhất quán.
+Calling a real cloud provider is unnecessary. Use a fake adapter or mock at the infrastructure boundary, while keeping the real catalog assembler, plan resolver, and validator intact to verify consistency.
 
-## 14. Unit test, slice test và contract test
+## 14. Unit Tests, Slice Tests, and Contract Tests
 
-Phân chia test theo mục tiêu:
+Organize tests by objective:
 
-| Loại test | Thành phần | Mục tiêu |
+| Test Type | Component | Objective |
 |---|---|---|
-| Unit test | PlanPolicy, CatalogValidator, CatalogAssembler | Quy tắc nghiệp vụ và mapping |
-| Unit test | BrokerCatalogService | Publisher trả đúng catalog và signal |
-| Repository test | Catalog/plan repository | Query, uniqueness và mapping persistence |
-| Spring slice/context test | Bean wiring và configuration properties | Framework nhận đúng CatalogService và config |
-| HTTP contract test | GET /v2/catalog | JSON response đúng OSB schema và status |
-| Integration test | Platform-facing flow với application service | Catalog ID/plan thực sự dùng được ở provision/bind |
+| Unit test | PlanPolicy, CatalogValidator, CatalogAssembler | Business rules and mapping |
+| Unit test | BrokerCatalogService | Publisher returns expected catalog and signals |
+| Repository test | Catalog/plan repository | Queries, uniqueness, and persistence mapping |
+| Spring slice/context test | Bean wiring and configuration properties | Framework picks up CatalogService and config properly |
+| HTTP contract test | GET /v2/catalog | JSON response matches OSB schema and status |
+| Integration test | Platform-facing flow with application service | Catalog IDs/plans actually work in provision/bind |
 
-Unit test nên nhanh, không cần khởi động toàn bộ application context. Một vài context/HTTP contract test có giá trị để xác minh Spring wiring và serialization. Không cần lặp lại cùng một assertion ở mọi tầng.
+Unit tests should be fast without booting the full application context. A few context/HTTP contract tests are valuable for verifying Spring wiring and serialization. Avoid repeating the exact same assertions across every layer.
 
-## 15. Ví dụ bộ test cho CatalogAssembler
+## 15. Example Test Suite for `CatalogAssembler`
 
-Một lớp test assembler có thể tập trung vào mapping và plan rules:
+An assembler test class can focus on mapping and plan rules:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -459,13 +459,13 @@ class CatalogAssemblerTest {
 }
 ~~~
 
-Đây là pseudocode minh họa; cấu trúc config và cách mock cần điều chỉnh theo constructor thật. Nếu CatalogAssembler chỉ nhận config bất biến và không có dependency ngoài, có thể không cần Mockito; tạo config trực tiếp sẽ làm test đơn giản và rõ hơn.
+This is illustrative pseudocode; config structures and mocking style should match the real constructor. If `CatalogAssembler` only takes immutable configuration and has no external dependencies, Mockito may not be needed; constructing configuration directly makes tests simpler and clearer.
 
-## 16. Test data builder và fixture
+## 16. Test Data Builders and Fixtures
 
-Catalog/plan model thường có nhiều field. Tạo fixture builder để giảm lặp, nhưng tránh builder test che mất giá trị đang được kiểm tra.
+Catalog/plan models often have many fields. Create fixture builders to reduce boilerplate, while avoiding builders that obscure the values under test.
 
-Ví dụ:
+Example:
 
 ~~~java
 private static ServicePlanConfig plan(
@@ -482,77 +482,77 @@ private static ServicePlanConfig plan(
 }
 ~~~
 
-Khi test min/max, hãy override rõ field liên quan trong test thay vì dựa vào default ẩn trong fixture. Fixture không nên chứa giá trị production secret hoặc endpoint thật. Dùng domain giả lập như example.test và resource ID tổng hợp.
+When testing min/max limits, explicitly override the relevant field in the test rather than relying on hidden fixture defaults. Fixtures should not contain production secrets or real endpoints. Use mock domains like `example.test` and synthetic resource IDs.
 
-Nếu catalog có nhiều service, đặt tên fixture theo mục đích như bindableService, nonBindableService, deprecatedPlan và planAtStorageLimit. Tên fixture giúp đọc test mà không phải mở helper để hiểu.
+If the catalog has multiple services, name fixtures by purpose such as `bindableService`, `nonBindableService`, `deprecatedPlan`, and `planAtStorageLimit`. Descriptive fixture names let readers understand the test without opening helper methods.
 
-## 17. Kiểm thử deterministic catalog và cache
+## 17. Testing Deterministic Catalogs and Caching
 
-GET catalog có thể được platform gọi nhiều lần. Nếu catalog được build từ map hoặc nguồn dữ liệu không có thứ tự, thứ tự service/plan có thể thay đổi giữa các request. Điều này gây snapshot noise và có thể làm khó debug.
+`GET` catalog can be called repeatedly by the platform. If the catalog is built from an unordered map or data source, service/plan order can vary across requests. This creates snapshot noise and complicates debugging.
 
-Test nên xác nhận:
+Tests should verify:
 
-- Cùng cấu hình tạo cùng service/plan IDs.
-- Thứ tự được sắp xếp theo quy tắc xác định nếu contract của broker yêu cầu deterministic ordering.
-- Hai lần gọi không tạo ID ngẫu nhiên hoặc metadata thời gian khác nhau.
-- Cache trả snapshot nhất quán.
-- Refresh catalog thay toàn bộ snapshot atomically.
-- Lỗi refresh không xóa catalog đang hoạt động nếu policy yêu cầu giữ bản cuối đã validate.
+- Identical configuration yields identical service/plan IDs.
+- Ordering is sorted deterministically if the broker contract requires deterministic ordering.
+- Two calls do not generate random IDs or varying timestamp metadata.
+- Cache returns a consistent snapshot.
+- Catalog refresh replaces the entire snapshot atomically.
+- Refresh failure does not wipe out the active catalog if policy requires retaining the last validated version.
 
-Không cache một catalog chứa thông tin riêng theo caller trong một cache global. Nếu catalog thực sự phụ thuộc tenant/authorization, cache key phải bao gồm scope thích hợp và dữ liệu nhạy cảm phải được tách riêng.
+Do not cache a catalog containing caller-specific data in a global cache. If the catalog genuinely depends on tenant/authorization, the cache key must include the appropriate scope and sensitive data must be isolated.
 
-## 18. Kiểm thử serialization của catalog
+## 18. Testing Catalog Serialization
 
-Model Java đúng chưa đủ; JSON serialize sai field hoặc sai cấu trúc vẫn làm platform hiểu nhầm. HTTP contract test nên kiểm tra:
+A correct Java model is not enough; mis-serialized JSON fields or structures will still mislead the platform. HTTP contract tests should verify:
 
-- Top-level có service definitions theo schema OSB.
-- Service ID, name, description và bindable serialize đúng.
-- Plan list nằm dưới đúng service.
-- Metadata và schemas dùng đúng cấu trúc.
-- Boolean không bị serialize thành string.
-- Số giới hạn không bị serialize sai kiểu.
-- Field optional bị lược bỏ hoặc null đúng theo framework contract.
-- Không có field nội bộ như database password, provider credential hoặc private endpoint.
+- Top-level contains service definitions per OSB schema.
+- Service ID, name, description, and bindable serialize properly.
+- Plan list sits under the correct service.
+- Metadata and schemas use the right structure.
+- Booleans are not serialized as strings.
+- Numeric limits are not serialized with wrong types.
+- Optional fields are omitted or null according to the framework contract.
+- No internal fields such as database passwords, provider credentials, or private endpoints appear.
 
-Dùng WebTestClient hoặc MockMvc tùy stack web/reactive của ứng dụng. Với broker reactive, WebTestClient phù hợp để gọi endpoint và kiểm tra JSON path. Không chỉ so sánh raw JSON snapshot nếu serializer có thể thay đổi thứ tự key; ưu tiên assertion theo JSON path/structure.
+Use `WebTestClient` or `MockMvc` depending on the application's web/reactive stack. For reactive brokers, `WebTestClient` is well suited for calling endpoints and checking JSON paths. Do not rely solely on raw JSON snapshot comparison if the serializer may alter key ordering; prefer JSON path/structure assertions.
 
-## 19. Bộ kiểm thử gợi ý
+## 19. Suggested Test Suite
 
-Một ma trận gọn có thể bắt đầu như sau:
+A concise matrix can start as follows:
 
-| Nhóm | Test quan trọng |
+| Group | Key Tests |
 |---|---|
-| Service identity | ID ổn định, duy nhất, không rỗng |
-| Plan identity | ID duy nhất trong service, mapping đúng |
-| Visibility | Disabled/hidden/deprecated theo policy |
-| Bindability | Catalog field khớp binding implementation |
-| Plan limits | Min/max storage, replica, connection và binding count |
-| Features | Feature entitlement theo plan |
+| Service identity | Stable, unique, non-empty ID |
+| Plan identity | Unique ID within service, accurate mapping |
+| Visibility | Disabled/hidden/deprecated per policy |
+| Bindability | Catalog field matches binding implementation |
+| Plan limits | Min/max storage, replica, connection, and binding count |
+| Features | Feature entitlement per plan |
 | Schema | Type, required, enum, default, additionalProperties |
-| Metadata | Display, costs, docs/support URL, không chứa secret |
-| Reactive behavior | Value, complete, error; không phát nhiều catalog |
+| Metadata | Display, costs, docs/support URL, no secrets |
+| Reactive behavior | Value, complete, error; does not emit multiple catalogs |
 | Configuration failure | Duplicate ID, invalid limit, missing adapter |
-| Consistency | Plan từ catalog được resolver và provision handler chấp nhận |
-| Serialization | JSON contract GET /v2/catalog |
-| Cache/refresh | Snapshot ổn định và refresh atomic |
+| Consistency | Plan from catalog accepted by resolver and provision handler |
+| Serialization | GET /v2/catalog JSON contract |
+| Cache/refresh | Stable snapshot and atomic refresh |
 
-Không cần tạo hàng trăm test cho mọi tổ hợp. Dùng parameterized test cho các boundary values và chọn các ca đại diện cho từng loại policy. Các quy tắc có rủi ro cao như plan visibility, bindability, quota và ID compatibility nên có test riêng dễ đọc.
+There is no need to write hundreds of tests for every combination. Use parameterized tests for boundary values and select representative cases for each policy type. High-risk rules like plan visibility, bindability, quotas, and ID compatibility deserve dedicated, readable tests.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Pitfalls
 
-- Chỉ kiểm tra catalog không rỗng.
-- Dùng display name làm service ID hoặc plan ID.
-- Sinh ID ngẫu nhiên mỗi lần build catalog.
-- Công bố plan/capability mà handler chưa triển khai.
-- Chỉ kiểm tra schema mà không test server-side validator.
-- Dùng một PlanPolicy cho mọi plan dù giới hạn khác nhau.
-- Coi plan disabled, deprecated, hidden và retired là cùng một trạng thái.
-- Dùng mock cho assembler trong mọi test nên không kiểm tra mapping thật.
-- Chỉ unit test model mà không kiểm tra JSON endpoint.
-- Cache catalog có dữ liệu theo tenant mà không scope cache key.
-- Nuốt lỗi cấu hình rồi trả catalog thiếu service/plan.
-- Đưa endpoint nội bộ hoặc secret vào metadata.
+- Checking only that the catalog is non-empty.
+- Using display names as service IDs or plan IDs.
+- Generating random IDs each time the catalog is built.
+- Publishing plans/capabilities not yet implemented by handlers.
+- Testing only the schema without testing the server-side validator.
+- Using one `PlanPolicy` for every plan despite differing limits.
+- Treating disabled, deprecated, hidden, and retired plans as the same state.
+- Mocking the assembler in every test so real mapping is never exercised.
+- Unit testing only the model without checking the JSON endpoint.
+- Caching tenant-specific catalog data without scoping the cache key.
+- Swallowing configuration errors and returning a catalog missing services/plans.
+- Putting internal endpoints or secrets into metadata.
 
-## Kết luận
+## Conclusion
 
-Unit test CatalogService cần bảo vệ catalog như một contract mà platform sử dụng để khám phá service và plan. Hãy kiểm tra định danh ổn định, metadata, bindability, visibility, schema và các giới hạn của từng plan; đồng thời bảo đảm những gì catalog công bố khớp với validator và handlers thực tế. JUnit 5 và Mockito phù hợp để kiểm tra mapping/policy, StepVerifier kiểm tra signal của Mono, còn WebTestClient hoặc MockMvc xác nhận JSON OSB ở HTTP boundary. Kết hợp unit test nhanh với một số contract/integration test có trọng điểm giúp phát hiện sớm catalog sai, plan không dùng được và capability bị công bố vượt quá khả năng triển khai của service broker Spring Cloud.
+Unit testing `CatalogService` protects the catalog as the contract platforms use to discover services and plans. Verify stable identifiers, metadata, bindability, visibility, schemas, and per-plan limits; while ensuring what the catalog advertises aligns with the actual validators and handlers. JUnit 5 and Mockito are well suited for testing mapping/policies, `StepVerifier` checks `Mono` signals, and `WebTestClient` or `MockMvc` verifies OSB JSON at the HTTP boundary. Combining fast unit tests with targeted contract/integration tests catches broken catalogs, unusable plans, and over-advertised capabilities early in a Spring Cloud service broker.

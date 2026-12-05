@@ -1,24 +1,24 @@
-# Giới hạn tập phương thức công khai theo ca sử dụng
+# Restricting Exposed Methods by Use Case
 
-Spring Data Neo4j (SDN) cung cấp repository abstraction để thao tác với entity graph. Các interface như `Neo4jRepository` đem lại nhiều phương thức CRUD sẵn dùng, nhưng một use case thường chỉ cần một phần nhỏ trong số đó. Màn hình tra cứu có thể chỉ cần đọc theo ID và tìm theo trạng thái; chức năng cập nhật hồ sơ cần đọc một entity và lưu; chức năng quản trị mới có thể cần xóa.
+Spring Data Neo4j (SDN) provides a repository abstraction for working with entity graphs. Interfaces such as `Neo4jRepository` expose many built-in CRUD methods, yet a given use case usually needs only a small subset of them. A lookup screen may only need reading by ID and searching by status; a profile update feature needs to read an entity and save it; only an administrative feature might need deletion.
 
-Nếu mọi thành phần ứng dụng đều phụ thuộc vào một repository công khai toàn bộ CRUD, chúng có thể gọi các thao tác vượt quá nhu cầu nghiệp vụ. Có thể giới hạn API repository bằng cách kế thừa marker `Repository<T, ID>` và chỉ khai báo những method cần thiết. Khi đó, hợp đồng Java thể hiện rõ các thao tác mà ca sử dụng được phép yêu cầu.
+If every application component depends on a repository exposing full CRUD, callers can invoke operations beyond what their business logic requires. You can restrict a repository's API by extending the `Repository<T, ID>` marker interface and declaring only the necessary methods. That way, the Java contract clearly expresses the operations a use case is permitted to request.
 
-## 1. Repository marker và CRUD repository
+## 1. Marker Repository and CRUD Repository
 
-`org.springframework.data.repository.Repository<T, ID>` là marker interface để Spring Data nhận diện repository. Nó không tự công khai toàn bộ các method CRUD. Ngược lại, `CrudRepository` cung cấp tập method CRUD cơ bản, còn `Neo4jRepository` là chuyên biệt cho Neo4j và mở rộng thêm các khả năng repository của Spring Data.
+`org.springframework.data.repository.Repository<T, ID>` is a marker interface that lets Spring Data recognize a repository. It does not expose any CRUD methods on its own. By contrast, `CrudRepository` provides the basic CRUD method set, while `Neo4jRepository` is specialized for Neo4j and further extends Spring Data's repository capabilities.
 
-| Kiểu interface | Ý nghĩa | Hệ quả với API ứng dụng |
+| Interface type | Meaning | Impact on application API |
 | --- | --- | --- |
-| `Repository<T, ID>` | Marker để Spring Data tạo repository proxy | Chỉ có các method được khai báo trong interface kế thừa |
-| `CrudRepository<T, ID>` | Cung cấp các thao tác CRUD tổng quát | Công khai các thao tác CRUD mà interface kế thừa |
-| `Neo4jRepository<T, ID>` | Repository chuyên biệt cho Neo4j | Cung cấp nhiều thao tác CRUD và chức năng Spring Data Neo4j |
+| `Repository<T, ID>` | Marker telling Spring Data to create a repository proxy | Only methods explicitly declared in the extending interface exist |
+| `CrudRepository<T, ID>` | Provides generic CRUD operations | Exposes all CRUD operations inherited by the interface |
+| `Neo4jRepository<T, ID>` | Neo4j-specialized repository | Exposes broad CRUD operations and Spring Data Neo4j features |
 
-Khi muốn giới hạn method, hãy dùng `Repository<T, ID>` làm nền và khai báo lại đúng các chữ ký cần dùng. Spring Data có thể cung cấp implementation cho các method chuẩn được chọn, ví dụ `findById`, `save` hoặc `deleteById`, miễn là chữ ký và kiểu dữ liệu phù hợp với repository của store.
+When you want to restrict methods, use `Repository<T, ID>` as the base and redeclare only the required signatures. Spring Data can provide implementations for selected standard methods—such as `findById`, `save`, or `deleteById`—as long as their signatures and types match the store's repository support.
 
-## 2. Thiết kế repository theo ca sử dụng
+## 2. Designing Repositories by Use Case
 
-Ví dụ ứng dụng quản lý `Person`. Chức năng danh bạ chỉ cần đọc hồ sơ và tìm người theo trạng thái. Repository đọc chỉ công khai những thao tác đó:
+Suppose an application manages `Person`. A directory feature only needs to read profiles and search people by status. The read repository exposes only those operations:
 
 ~~~java
 import java.util.List;
@@ -33,7 +33,7 @@ public interface PersonDirectoryRepository extends Repository<Person, String> {
 }
 ~~~
 
-Projection dùng cho danh sách chỉ chứa dữ liệu cần hiển thị:
+A projection used for the list contains only the data needed for display:
 
 ~~~java
 public interface PersonSummary {
@@ -42,9 +42,9 @@ public interface PersonSummary {
 }
 ~~~
 
-`PersonDirectoryRepository` không kế thừa `CrudRepository` hoặc `Neo4jRepository`, vì vậy caller không nhìn thấy `save`, `deleteAll` hay `findAll` thông qua interface này. Phương thức `findByStatus` là derived query: Spring Data phân tích tên method và tạo truy vấn dựa trên property `status` của entity.
+`PersonDirectoryRepository` does not extend `CrudRepository` or `Neo4jRepository`, so callers cannot see `save`, `deleteAll`, or `findAll` through this interface. The `findByStatus` method is a derived query: Spring Data parses the method name and builds a query based on the entity's `status` property.
 
-Nếu một ca sử dụng cần truy vấn graph riêng, có thể khai báo `@Query` trong cùng repository và trả về projection:
+If a use case needs a custom graph query, you can declare `@Query` on the same repository and return a projection:
 
 ~~~java
 import org.springframework.data.neo4j.repository.query.Query;
@@ -58,11 +58,11 @@ import org.springframework.data.repository.query.Param;
 List<PersonSummary> findMembersOfTeam(@Param("teamId") String teamId);
 ~~~
 
-Các alias `id` và `name` trong Cypher tương ứng với getter của projection. Query chỉ trả về các trường cần cho danh sách; nó không cần tải toàn bộ entity và các quan hệ khác của `Person`.
+The `id` and `name` aliases in Cypher correspond to the projection's getters. The query returns only the fields required for the list; it does not have to load the full entity and other relationships of `Person`.
 
-## 3. Tách quyền đọc và ghi
+## 3. Separating Read and Write Capabilities
 
-Khi các ca sử dụng đọc và ghi có yêu cầu khác nhau, có thể tạo interface riêng cho mỗi nhóm thao tác. Repository đọc tiếp tục dùng marker `Repository` và chỉ khai báo method truy vấn:
+When read and write use cases have different requirements, you can create separate interfaces for each group of operations. The read repository continues using the `Repository` marker and declares only query methods:
 
 ~~~java
 public interface PersonReadRepository extends Repository<Person, String> {
@@ -71,7 +71,7 @@ public interface PersonReadRepository extends Repository<Person, String> {
 }
 ~~~
 
-Repository ghi chỉ công khai thao tác lưu và xóa nếu nghiệp vụ thực sự cần:
+The write repository exposes only save and delete operations if business logic truly requires them:
 
 ~~~java
 public interface PersonWriteRepository extends Repository<Person, String> {
@@ -80,11 +80,11 @@ public interface PersonWriteRepository extends Repository<Person, String> {
 }
 ~~~
 
-Hai interface trên đều là repository Spring Data cho cùng entity nhưng có hợp đồng khác nhau. Các service tra cứu chỉ cần phụ thuộc vào `PersonReadRepository`; service chỉnh sửa có thể nhận cả repository đọc và ghi. Nếu dự án không cần tách bean, một interface marker duy nhất với một tập method nhỏ cũng là lựa chọn hợp lệ. Hãy chọn cách tổ chức ít phức tạp nhất mà vẫn làm rõ quyền thao tác của từng ca sử dụng.
+Both interfaces are Spring Data repositories for the same entity, but with different contracts. Lookup services only need to depend on `PersonReadRepository`; editing services can inject both read and write repositories. If a project does not need separate beans, a single marker interface with a small set of methods is also a valid choice. Choose the least complex organization that still clarifies the operational permissions of each use case.
 
-## 4. Đặt quy tắc nghiệp vụ ở service
+## 4. Placing Business Rules in the Service
 
-Repository giới hạn các thao tác persistence có thể gọi. Service vẫn chịu trách nhiệm thực thi quy tắc nghiệp vụ, kiểm tra dữ liệu đầu vào và quản lý transaction.
+Repositories limit which persistence operations can be called. Services remain responsible for enforcing business rules, validating input data, and managing transactions.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -104,7 +104,7 @@ public class PersonProfileService {
     @Transactional
     public void rename(String personId, String newName) {
         Person person = readRepository.findById(personId)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy Person"));
+            .orElseThrow(() -> new IllegalArgumentException("Person not found"));
 
         person.rename(newName);
         writeRepository.save(person);
@@ -112,25 +112,25 @@ public class PersonProfileService {
 }
 ~~~
 
-Ví dụ giả định entity `Person` có phương thức nghiệp vụ `rename`. Service đọc entity, kiểm tra sự tồn tại, gọi hành vi domain rồi lưu thay đổi trong transaction. Repository không quyết định tên mới có hợp lệ hay người gọi có quyền đổi tên hay không; những quy tắc đó thuộc tầng nghiệp vụ và bảo mật.
+This example assumes the `Person` entity has a business method `rename`. The service loads the entity, checks existence, invokes domain behavior, and persists the change inside a transaction. The repository does not decide whether the new name is valid or whether the caller is authorized to rename; those rules belong in the business and security layers.
 
-Nếu chỉ cập nhật một trường bằng Cypher tùy chỉnh, hãy cân nhắc một method command có tên thể hiện mục đích, ví dụ `changeDisplayName`, thay vì mở rộng `save` cho mọi caller. Với query ghi tùy chỉnh, kiểm tra cách phiên bản SDN đang dùng xử lý kết quả và transaction; không giả định rằng mọi truy vấn `@Query` đều tự động áp dụng optimistic locking như thao tác lưu entity.
+If you only update a single field via custom Cypher, consider a command method named after its intent, such as `changeDisplayName`, rather than exposing `save` to every caller. With custom write queries, verify how your SDN version handles results and transactions; do not assume every `@Query` automatically enforces optimistic locking the way entity saves do.
 
-## 5. Chỉ công khai method CRUD thực sự cần thiết
+## 5. Expose Only the CRUD Methods Truly Needed
 
-Không phải repository nào cũng cần toàn bộ CRUD. Có thể dùng các nguyên tắc sau:
+Not every repository needs full CRUD. You can follow these principles:
 
-- **Tra cứu:** công khai `findById`, các derived query hoặc truy vấn `@Query` cụ thể. Dùng projection khi caller chỉ cần một phần dữ liệu.
-- **Tạo hoặc cập nhật:** công khai `save` ở nơi thực sự cần lưu entity. Đặt kiểm tra nghiệp vụ trong service trước khi gọi.
-- **Xóa:** chỉ công khai `deleteById` hoặc method xóa chuyên biệt nếu có use case xóa rõ ràng. Tránh cung cấp `deleteAll` cho service thông thường.
-- **Kiểm tra tồn tại:** dùng `existsById` hoặc derived query `existsBy...` khi chỉ cần boolean, thay vì tải toàn bộ entity.
-- **Đọc theo lô:** chỉ thêm `findAllById` khi ca sử dụng cần đọc nhiều định danh. Nếu danh sách có thể lớn, hãy cân nhắc phân trang hoặc truy vấn có giới hạn.
+- **Lookups:** expose `findById`, derived queries, or specific `@Query` methods. Use projections when callers only need a subset of fields.
+- **Creates or updates:** expose `save` only where persisting entities is genuinely required. Perform business checks in the service before calling it.
+- **Deletes:** expose `deleteById` or a specialized delete method only when there is an explicit delete use case. Avoid exposing `deleteAll` to ordinary services.
+- **Existence checks:** use `existsById` or derived `existsBy...` queries when only a boolean is needed, instead of loading the entire entity.
+- **Batch reads:** add `findAllById` only when the use case needs to read multiple identifiers. If the list can be large, consider pagination or bounded queries.
 
-Một interface tối giản giúp compiler và IDE phát hiện sớm khi code cố gọi method không thuộc hợp đồng của ca sử dụng. Nó cũng giúp người đọc hiểu được repository đang hỗ trợ hành vi nào.
+A minimal interface helps the compiler and IDE catch early when code attempts to call a method outside the use case's contract. It also helps readers see which behaviors the repository supports.
 
-## 6. Tái sử dụng method chung mà vẫn giữ API nhỏ
+## 6. Reusing Common Methods While Keeping APIs Small
 
-Nếu nhiều repository cần một tập method cơ bản giống nhau, có thể tạo interface chung không được đăng ký thành repository độc lập bằng `@NoRepositoryBean`:
+If multiple repositories need the same small set of basic methods, you can create a shared interface that is not registered as a standalone repository using `@NoRepositoryBean`:
 
 ~~~java
 import java.util.Optional;
@@ -144,7 +144,7 @@ public interface ReadByIdRepository<T, ID> extends Repository<T, ID> {
 }
 ~~~
 
-Repository cụ thể kế thừa interface này:
+Concrete repositories extend this interface:
 
 ~~~java
 public interface PersonDirectoryRepository
@@ -153,47 +153,47 @@ public interface PersonDirectoryRepository
 }
 ~~~
 
-`@NoRepositoryBean` báo Spring Data không tạo bean repository cho interface generic trung gian. Các interface cụ thể mới được khởi tạo. Chỉ nên đưa vào interface chung những method thực sự phù hợp với tất cả repository kế thừa; đừng biến nó thành một CRUD base interface lớn rồi làm mất mục tiêu giới hạn API.
+`@NoRepositoryBean` instructs Spring Data not to create a repository bean for the intermediate generic interface. Only concrete interfaces are instantiated. Include in the shared interface only methods that genuinely fit every extending repository; do not turn it into a large CRUD base interface and defeat the goal of restricting the API.
 
-## 7. Repository API không thay thế phân quyền
+## 7. Repository APIs Do Not Replace Authorization
 
-Việc không khai báo `deleteById` trên một interface đọc giúp code dùng interface đó không gọi được method xóa qua hợp đồng này. Tuy nhiên, đây là giới hạn ở thiết kế code, không phải cơ chế bảo mật database. Một thành phần khác vẫn có thể inject repository ghi hoặc dùng `Neo4jClient` nếu ứng dụng cho phép.
+Omitting `deleteById` from a read interface prevents code using that interface from invoking deletion through that contract. However, this is a code-design boundary, not a database security mechanism. Another component can still inject a write repository or use `Neo4jClient` if the application allows it.
 
-Quyền truy cập cần được kiểm tra ở tầng service hoặc security phù hợp với ứng dụng. Tài khoản Neo4j cũng cần có quyền database tối thiểu theo vai trò triển khai. Không dùng việc ẩn method repository làm ranh giới xác thực người dùng.
+Access permissions must be enforced at the service or security layer appropriate to the application. Neo4j database accounts should also follow least-privilege permissions per deployment role. Never treat hiding repository methods as a user authorization boundary.
 
-Ngoài ra, nếu một interface kế thừa `Neo4jRepository<Person, String>`, tất cả method được kế thừa vẫn nằm trong API của interface đó. Khai báo thêm vài method chọn lọc không làm các method CRUD còn lại biến mất. Muốn giới hạn thực sự, hãy bắt đầu từ marker `Repository` hoặc một base interface nhỏ do ứng dụng định nghĩa.
+Furthermore, if an interface extends `Neo4jRepository<Person, String>`, all inherited methods remain part of that interface's API. Declaring a few selective methods does not make the rest of the CRUD methods disappear. To truly restrict the contract, start from the `Repository` marker or a narrow application-defined base interface.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Thiết kế | Vấn đề | Cách cải thiện |
+| Design | Issue | Improvement |
 | --- | --- | --- |
-| Mọi service đều inject `Neo4jRepository` đầy đủ | Caller có thể dùng nhiều thao tác không liên quan đến use case | Tạo repository marker với method cần thiết |
-| Repository đọc trả entity đầy đủ cho danh sách | Tải thêm property và relationship không cần thiết | Dùng projection hoặc DTO |
-| Đặt quy tắc nghiệp vụ trong tên method repository | Repository trở thành nơi chứa logic domain và khó kiểm thử | Đưa quy tắc vào service/domain, repository chỉ thực hiện truy vấn |
-| Dùng `deleteAll` cho thao tác xóa một nhóm nhỏ | Phạm vi xóa quá rộng và khó kiểm soát | Dùng method xóa theo ID hoặc điều kiện cụ thể |
-| Tưởng interface đọc không có `save` là bảo mật tuyệt đối | Component khác vẫn có thể dùng API ghi hoặc kết nối khác | Kiểm tra quyền tại service/security và database |
-| Kế thừa `Neo4jRepository` rồi chỉ gọi vài method | Toàn bộ method kế thừa vẫn được công khai | Dùng `Repository<T, ID>` nếu cần giới hạn hợp đồng |
+| Injecting full `Neo4jRepository` in every service | Callers can invoke operations unrelated to the use case | Create a marker repository with only required methods |
+| Read repository returning full entities for lists | Loads unnecessary properties and relationships | Use projections or DTOs |
+| Encoding business rules in repository method names | Repository absorbs domain logic and becomes hard to test | Move rules to service/domain; keep queries in repository |
+| Using `deleteAll` to delete a small subset | Deletion scope is too broad and hard to control | Use delete-by-ID or a targeted conditional method |
+| Assuming a read interface without `save` guarantees security | Other components can still use write APIs or direct connections | Enforce permissions at service/security and database layers |
+| Extending `Neo4jRepository` and calling only a few methods | All inherited methods remain publicly exposed | Use `Repository<T, ID>` when you need to restrict the contract |
 
-## 9. Quy trình thiết kế repository cho một use case
+## 9. Process for Designing a Repository for a Use Case
 
-Trước khi khai báo repository, hãy mô tả use case bằng động từ nghiệp vụ: xem hồ sơ, tìm người đang hoạt động, đổi tên, thêm thành viên, hoặc xóa một hồ sơ. Sau đó xác định dữ liệu đầu vào, kiểu dữ liệu cần trả về và thao tác ghi có cần thiết hay không.
+Before declaring a repository, describe the use case using business verbs: view profile, find active people, rename, add member, or delete a profile. Then determine the inputs, required return shape, and whether writes are necessary.
 
-Một quy trình ngắn:
+A short process:
 
-1. Xác định ca sử dụng là đọc, ghi hay kết hợp cả hai.
-2. Liệt kê method persistence tối thiểu cần dùng.
-3. Chọn `Repository<T, ID>` làm marker nếu cần ẩn các CRUD method không dùng.
-4. Chọn entity, projection hoặc DTO theo lượng dữ liệu cần trả về.
-5. Đặt validation, authorization và transaction ở tầng service phù hợp.
-6. Kiểm tra interface không vô tình kế thừa một CRUD API rộng hơn yêu cầu.
+1. Determine whether the use case is read-only, write-only, or combined.
+2. List the minimum persistence methods needed.
+3. Choose `Repository<T, ID>` as the marker if unused CRUD methods should be hidden.
+4. Choose entity, projection, or DTO based on the amount of data to return.
+5. Place validation, authorization, and transactions in the appropriate service layer.
+6. Verify that the interface does not accidentally inherit a broader CRUD API than required.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercise
 
-1. `Repository<T, ID>` khác `CrudRepository<T, ID>` ở vai trò nào?
-2. Vì sao thêm method `findById` và `save` vào một interface kế thừa `Repository` có thể tạo API hẹp hơn `Neo4jRepository`?
-3. Thiết kế repository chỉ cho phép tra cứu người theo trạng thái và xem hồ sơ theo ID. Những method nào cần công khai?
-4. Một service cần đổi tên `Person`. Vì sao nên đặt validation trong service/domain thay vì repository?
-5. `@NoRepositoryBean` có tác dụng gì với interface generic trung gian?
-6. Vì sao giới hạn method repository không thay thế authorization?
+1. How does `Repository<T, ID>` differ in role from `CrudRepository<T, ID>`?
+2. Why does adding `findById` and `save` to an interface extending `Repository` produce a narrower API than `Neo4jRepository`?
+3. Design a repository that only allows looking up people by status and viewing a profile by ID. Which methods should be exposed?
+4. A service needs to rename a `Person`. Why should validation live in the service/domain rather than in the repository?
+5. What effect does `@NoRepositoryBean` have on an intermediate generic interface?
+6. Why does restricting repository methods not replace authorization?
 
-Khi hoàn thành bài học, bạn cần có thể thiết kế repository theo nhu cầu cụ thể của từng ca sử dụng, chỉ công khai những thao tác persistence cần thiết và giữ rõ ranh giới giữa truy vấn dữ liệu, quy tắc nghiệp vụ, transaction và phân quyền trong ứng dụng Spring Data Neo4j.
+By the end of this lesson, you should be able to design repositories tailored to each use case's exact needs, exposing only necessary persistence operations while maintaining clear boundaries between data queries, business rules, transactions, and authorization in Spring Data Neo4j applications.

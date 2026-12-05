@@ -1,25 +1,25 @@
-# name của link
+# Link name
 
-## Mục tiêu
+## Objectives
 
-Trong Spring HATEOAS, một Link không chỉ chứa URI đích và quan hệ (relation). Link còn có thể mang các thuộc tính mô tả như name, title, type, hreflang, deprecation và profile. Thuộc tính name là một nhãn tùy chọn gắn với chính link; nó hữu ích khi cần phân biệt hoặc nhận diện một link trong nhóm link cùng quan hệ.
+In Spring HATEOAS, a `Link` does not only contain a target URI and a relation. A link can also carry descriptive attributes such as `name`, `title`, `type`, `hreflang`, `deprecation`, and `profile`. The `name` attribute is an optional label attached to the link itself; it is useful when you need to distinguish or identify a link within a group of links sharing the same relation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt link relation (rel) với thuộc tính name của link.
-- Tạo named link bằng API của Spring HATEOAS.
-- Kết hợp name với title, type và các metadata khác.
-- Dùng tên để phân biệt nhiều link cùng relation trong representation HAL.
-- Kiểm thử tên link trong JSON và giữ hợp đồng hypermedia ổn định.
+- Distinguish a link relation (`rel`) from a link's `name` attribute.
+- Create named links using the Spring HATEOAS API.
+- Combine `name` with `title`, `type`, and other metadata.
+- Use names to distinguish multiple links with the same relation in HAL representations.
+- Test link names in JSON and keep the hypermedia contract stable.
 
-## Relation và name có vai trò khác nhau
+## Relation and name have different roles
 
-Một link có thể được hiểu qua hai câu hỏi:
+A link can be understood through two questions:
 
-- rel: link này có quan hệ gì với tài nguyên hiện tại?
-- name: link cụ thể này được đặt tên hoặc nhận diện như thế nào trong nhóm quan hệ đó?
+- `rel`: what relationship does this link have with the current resource?
+- `name`: how is this specific link named or identified within that relation group?
 
-Ví dụ, một tài nguyên hóa đơn có thể công bố các link để tải bản PDF và XML. Cả hai đều có quan hệ download, vì chúng cùng là các cách tải nội dung hóa đơn. Thuộc tính name phân biệt biến thể cụ thể:
+For example, an invoice resource might publish links to download PDF and XML versions. Both share the `download` relation, because both are ways to download the invoice content. The `name` attribute distinguishes the specific variant:
 
 ~~~json
 {
@@ -28,13 +28,13 @@ Ví dụ, một tài nguyên hóa đơn có thể công bố các link để t�
       {
         "href": "/api/invoices/42/pdf",
         "name": "pdf",
-        "title": "Tải hóa đơn PDF",
+        "title": "Download PDF invoice",
         "type": "application/pdf"
       },
       {
         "href": "/api/invoices/42/xml",
         "name": "xml",
-        "title": "Tải hóa đơn XML",
+        "title": "Download XML invoice",
         "type": "application/xml"
       }
     ]
@@ -42,20 +42,20 @@ Ví dụ, một tài nguyên hóa đơn có thể công bố các link để t�
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- download là relation, mô tả ý nghĩa chung của các link.
-- pdf và xml là name, giúp nhận diện từng link trong nhóm download.
-- title là nhãn mô tả dành cho người dùng hoặc công cụ hiển thị.
-- type cho biết media type của nội dung mà link dẫn tới.
+- `download` is the relation, describing the general meaning of the links.
+- `pdf` and `xml` are `name` values, helping identify each link within the `download` group.
+- `title` is a descriptive label for users or display tools.
+- `type` indicates the media type of the content the link leads to.
 
-name không thay thế rel. Nếu đặt relation thành pdf và xml, client sẽ phải biết các loại file để hiểu quan hệ. Dùng relation chung download cùng name cụ thể giúp tách ngữ nghĩa hành động khỏi định dạng nội dung.
+`name` does not replace `rel`. If relations were named `pdf` and `xml`, clients would have to know file types to understand the relationship. Using a common `download` relation along with a specific `name` separates action semantics from content format.
 
-Không phải link nào cũng cần name. Với link self duy nhất, relation thường đã đủ để client tìm tài nguyên hiện tại. Hãy thêm name khi nó mang lại khả năng phân biệt hoặc ý nghĩa thực tế cho client.
+Not every link needs a `name`. For a single `self` link, the relation is usually sufficient for clients to find the current resource. Add `name` when it provides practical differentiation or meaning for clients.
 
-## Tạo named link trong Spring HATEOAS
+## Creating a named link in Spring HATEOAS
 
-Spring HATEOAS biểu diễn link bằng org.springframework.hateoas.Link. Có thể tạo link từ mapping của controller rồi gắn name bằng withName:
+Spring HATEOAS represents links using `org.springframework.hateoas.Link`. You can create a link from a controller mapping and attach `name` with `withName`:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -69,18 +69,18 @@ Link pdfLink = linkTo(methodOn(InvoiceController.class)
         .withName("pdf");
 ~~~
 
-linkTo(methodOn(...)) tạo URI dựa trên mapping của handler method. withRel("download") gán relation; withName("pdf") gán tên cho link. Các phương thức with... tạo Link mới với metadata tương ứng, nên có thể nối chuỗi để mô tả link:
+`linkTo(methodOn(...))` creates a URI based on the handler method's mapping. `withRel("download")` assigns the relation; `withName("pdf")` assigns a name to the link. The `with...` methods return a new `Link` with the corresponding metadata, so they can be chained to describe the link:
 
 ~~~java
 Link pdfLink = linkTo(methodOn(InvoiceController.class)
         .downloadPdf(invoiceId))
         .withRel("download")
         .withName("pdf")
-        .withTitle("Tải hóa đơn PDF")
+        .withTitle("Download PDF invoice")
         .withType("application/pdf");
 ~~~
 
-Để thêm link vào representation:
+To add the link to a representation:
 
 ~~~java
 EntityModel<InvoiceResponse> model = EntityModel.of(response)
@@ -89,7 +89,7 @@ EntityModel<InvoiceResponse> model = EntityModel.of(response)
         .add(pdfLink);
 ~~~
 
-Nếu cần thêm nhiều biến thể, tạo một Link cho mỗi endpoint rồi gắn cùng relation và name khác nhau:
+If you need to add multiple variants, create a `Link` for each endpoint and attach the same relation with different names:
 
 ~~~java
 Link pdf = linkTo(methodOn(InvoiceController.class)
@@ -107,11 +107,11 @@ Link xml = linkTo(methodOn(InvoiceController.class)
 model.add(pdf, xml);
 ~~~
 
-Khi serialize sang HAL, nhiều link cùng relation có thể được biểu diễn thành một mảng link object. Mỗi object giữ href và metadata của chính link đó. Client có thể lọc các link có relation download, sau đó dùng name hoặc type để chọn biến thể phù hợp.
+When serialized to HAL, multiple links with the same relation can be represented as an array of link objects. Each object preserves the `href` and metadata of that link. Clients can filter links by the `download` relation, then use `name` or `type` to choose the appropriate variant.
 
-## Dùng LinkRelation và quan hệ chuẩn IANA
+## Using LinkRelation and IANA standard relations
 
-Spring HATEOAS cung cấp LinkRelation để biểu diễn relation như một kiểu riêng thay vì truyền chuỗi tùy ý. Với các relation chuẩn đã được IANA đăng ký, nên ưu tiên hằng số trong IanaLinkRelations:
+Spring HATEOAS provides `LinkRelation` to represent a relation as its own type rather than passing arbitrary strings. For standard relations registered with IANA, prefer the constants in `IanaLinkRelations`:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -122,21 +122,21 @@ Link item = Link.of("/api/invoices/42", IanaLinkRelations.ITEM);
 Link collection = Link.of("/api/invoices", IanaLinkRelations.COLLECTION);
 ~~~
 
-Các quan hệ phổ biến gồm:
+Common relations include:
 
-| Relation | Ý nghĩa |
+| Relation | Meaning |
 |---|---|
-| self | Tài nguyên được biểu diễn bởi response hiện tại. |
-| item | Một phần tử thuộc collection. |
-| collection | Collection liên quan đến tài nguyên hoặc item. |
-| next, prev | Điều hướng tới trang kế tiếp hoặc trước đó. |
-| first, last | Điều hướng tới trang đầu hoặc cuối. |
-| edit | Liên kết tới thao tác chỉnh sửa theo hợp đồng API. |
-| related | Tài nguyên có liên quan. |
+| self | The resource represented by the current response. |
+| item | An element belonging to a collection. |
+| collection | The collection associated with the resource or item. |
+| next, prev | Navigation to the next or previous page. |
+| first, last | Navigation to the first or last page. |
+| edit | Link to the edit operation according to the API contract. |
+| related | A related resource. |
 
-Với relation nghiệp vụ riêng như download, approve hoặc cancel, hãy thống nhất tên và ghi tài liệu ngữ nghĩa cho client. Trong API công khai cần khả năng liên thông rộng, có thể dùng URI relation mở rộng theo quy ước Web Linking hoặc CURIE khi định dạng hypermedia hỗ trợ. Tên relation phải mô tả quan hệ; thuộc tính name chỉ bổ sung cách nhận diện link cụ thể.
+For custom business relations such as `download`, `approve`, or `cancel`, standardize the names and document their semantics for clients. In public APIs requiring broad interoperability, you can use extension relation URIs per Web Linking conventions or CURIEs when supported by the hypermedia format. The relation name must describe the relationship; the `name` attribute only adds a way to identify a specific link.
 
-Ví dụ dùng LinkRelation cho relation tùy chỉnh:
+Example using `LinkRelation` for a custom relation:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -148,41 +148,41 @@ Link cancel = Link.of(
         .withName("customer-request");
 ~~~
 
-## Phân biệt name, title và type
+## Distinguishing name, title, and type
 
-Spring HATEOAS hỗ trợ một số metadata tùy chọn cho link. Chọn đúng thuộc tính giúp client và công cụ hiển thị hiểu được link:
+Spring HATEOAS supports several optional metadata attributes on links. Choosing the right attribute helps clients and display tools understand the link:
 
-| Thuộc tính | Vai trò | Ví dụ |
+| Attribute | Role | Example |
 |---|---|---|
-| rel | Quan hệ của link với tài nguyên hiện tại. | download |
-| name | Tên nhận diện link trong quan hệ đó. | pdf |
-| title | Tiêu đề mô tả link, thường dùng để hiển thị. | Tải hóa đơn PDF |
-| type | Gợi ý media type của đích link. | application/pdf |
-| hreflang | Ngôn ngữ của tài nguyên đích. | vi |
-| deprecation | URI mô tả thông tin về việc link hoặc quan hệ bị deprecated. | https://api.example.com/docs/deprecations/old-download |
-| profile | URI mô tả profile của tài nguyên đích. | https://api.example.com/profiles/invoice-pdf |
+| rel | Relationship of the link to the current resource. | download |
+| name | Name identifying the link within that relation. | pdf |
+| title | Title describing the link, typically used for display. | Download PDF invoice |
+| type | Media type hint for the link target. | application/pdf |
+| hreflang | Language of the target resource. | vi |
+| deprecation | URI describing information about the link or relation being deprecated. | https://api.example.com/docs/deprecations/old-download |
+| profile | URI describing the profile of the target resource. | https://api.example.com/profiles/invoice-pdf |
 
-Ví dụ:
+Example:
 
 ~~~java
 Link vietnameseGuide = Link.of(
         "https://api.example.com/docs/invoices",
         LinkRelation.of("help"))
         .withName("invoice-guide")
-        .withTitle("Hướng dẫn hóa đơn")
+        .withTitle("Invoice guide")
         .withType("text/html")
         .withHreflang("vi");
 ~~~
 
-name nên ngắn, ổn định và phù hợp cho máy đọc. title có thể là văn bản thân thiện với người dùng và có thể được bản địa hóa. type là gợi ý định dạng, không bảo đảm server luôn trả đúng nội dung; client vẫn cần xử lý response thực tế và status HTTP.
+`name` should be short, stable, and suitable for machine consumption. `title` can be user-friendly text and can be localized. `type` is a format hint, not a guarantee that the server will always return that exact content; clients still need to handle the actual response and HTTP status.
 
-Các thuộc tính metadata là tùy chọn. Không nên điền name, title hoặc type chỉ để làm response dài hơn. Chỉ công bố thông tin có ý nghĩa cho client, công cụ hoặc giao diện sử dụng API.
+Metadata attributes are optional. Do not populate `name`, `title`, or `type` just to make responses longer. Only publish information that is meaningful to clients, tools, or UIs consuming the API.
 
-## Name trong HAL và hợp đồng API
+## Name in HAL and the API contract
 
-HAL JSON biểu diễn link dưới _links. Khi một relation chỉ có một link, giá trị thường là một link object. Khi có nhiều link cùng relation, giá trị có thể là mảng các link object. name là thuộc tính nằm trong từng link object, không phải một relation mới và cũng không phải trường dữ liệu của tài nguyên.
+HAL JSON represents links under `_links`. When a relation has only one link, the value is typically a single link object. When multiple links share a relation, the value can be an array of link objects. `name` is a property inside each link object, not a new relation and not a resource data field.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -206,13 +206,13 @@ Ví dụ:
 }
 ~~~
 
-Client có thể tìm relation download, sau đó chọn link có name là pdf hoặc xml. Nếu client dựa vào name, tên đó trở thành một phần hợp đồng API và cần được giữ ổn định. Đổi pdf thành portable-document có thể làm client cũ không tìm được biến thể mong đợi dù relation và URI vẫn còn.
+Clients can look up the `download` relation, then select the link whose `name` is `pdf` or `xml`. If clients rely on `name`, that name becomes part of the API contract and must remain stable. Changing `pdf` to `portable-document` can prevent existing clients from finding the expected variant even though the relation and URI still exist.
 
-Khi một media type khác được thương lượng, cách biểu diễn metadata link có thể khác. Không nên giả định mọi serializer hypermedia đều giữ nguyên toàn bộ thuộc tính như HAL. Hãy kiểm thử với media type thực tế mà client sử dụng.
+When a different media type is negotiated, how link metadata is represented may differ. Do not assume all hypermedia serializers preserve every attribute the same way HAL does. Test against the actual media types used by clients.
 
-## Kiểm thử named link
+## Testing named links
 
-MockMvc có thể xác minh relation, name và type trong response HAL. Ví dụ:
+MockMvc can verify the relation, `name`, and `type` in HAL responses. Example:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -233,27 +233,27 @@ mockMvc.perform(get("/api/invoices/{id}", invoiceId)
                 .value("application/xml"));
 ~~~
 
-Đoạn test trên minh họa trường hợp assembler có quy ước thứ tự ổn định. Thứ tự phần tử trong mảng link không nên là cơ chế lựa chọn duy nhất của client. Nếu API không cam kết thứ tự, test cũng không nên buộc PDF luôn ở vị trí 0 và XML ở vị trí 1; hãy tìm phần tử theo thuộc tính name bằng JSONPath phù hợp hoặc đọc JSON rồi kiểm tra tập giá trị.
+The test snippet above illustrates a case where the assembler follows a stable ordering convention. Element order in a link array should not be the client's sole selection mechanism. If the API does not guarantee order, tests should also not force PDF to always be at index 0 and XML at index 1; look up elements by the `name` property using an appropriate JSONPath filter or parse the JSON and assert the set of values.
 
-Ngoài serialization, nên kiểm thử rằng mỗi named link trỏ tới endpoint đúng và endpoint trả media type phù hợp. name và type là metadata mô tả link; chúng không thay thế kiểm thử hành vi của endpoint đích.
+Beyond serialization, test that each named link points to the right endpoint and that the endpoint returns the appropriate media type. `name` and `type` are metadata describing the link; they do not replace testing the behavior of the target endpoint.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Nhầm name với rel:** rel mô tả quan hệ ngữ nghĩa; name nhận diện link cụ thể. Không đổi relation thành tên định dạng chỉ để phân biệt các biến thể.
-- **Dùng name thay cho title:** name phù hợp cho định danh ổn định; title là nội dung mô tả để hiển thị.
-- **Dùng tên không ổn định:** client có thể phụ thuộc vào name. Đặt tên có chủ đích và quản lý thay đổi như một phần của hợp đồng.
-- **Gắn cùng name cho các link không liên quan:** client sẽ khó phân biệt. Name nên duy nhất trong phạm vi nhóm link cùng relation khi cần phân biệt.
-- **Giả định mọi serializer đều xuất name:** thuộc tính có thể được biểu diễn khác nhau theo media type. Kiểm thử đúng định dạng API thương lượng.
-- **Dựa vào thứ tự link trong mảng:** thứ tự không nên là khóa nhận diện. Dùng name, type hoặc metadata phù hợp.
-- **Công bố type như một bảo đảm tuyệt đối:** type chỉ là metadata gợi ý; endpoint vẫn cần trả nội dung và header chính xác.
+- **Confusing `name` with `rel`:** `rel` describes the semantic relationship; `name` identifies a specific link. Do not turn the relation into format names just to distinguish variants.
+- **Using `name` instead of `title`:** `name` is suited for stable identifiers; `title` is descriptive text for display.
+- **Using unstable names:** clients may depend on `name`. Choose names intentionally and manage changes as part of the contract.
+- **Assigning the same name to unrelated links:** clients will struggle to distinguish them. `name` should be unique within a group of links sharing the same relation when differentiation is needed.
+- **Assuming every serializer outputs `name`:** attributes may be represented differently depending on the media type. Test with the exact format negotiated by the API.
+- **Relying on link order in arrays:** ordering should not be the identification key. Use `name`, `type`, or appropriate metadata.
+- **Treating `type` as an absolute guarantee:** `type` is only advisory metadata; the endpoint still must return the correct content and headers.
 
-## Quy trình đặt tên link
+## Workflow for naming links
 
-1. Xác định quan hệ ngữ nghĩa của link và chọn relation chuẩn IANA hoặc relation tùy chỉnh phù hợp.
-2. Xác định có nhiều link cùng relation hay client cần nhận diện một biến thể cụ thể không.
-3. Nếu cần, đặt name ngắn, ổn định và duy nhất trong nhóm relation đó.
-4. Dùng title cho mô tả thân thiện, type cho media type và hreflang cho ngôn ngữ khi có ích.
-5. Tạo Link bằng API Spring HATEOAS và gắn vào RepresentationModel hoặc EntityModel.
-6. Kiểm thử HAL JSON để xác nhận rel, name và metadata; kiểm thử riêng endpoint đích.
+1. Determine the semantic relationship of the link and choose a standard IANA relation or an appropriate custom relation.
+2. Determine whether multiple links share the same relation or whether clients need to identify a specific variant.
+3. If needed, assign a short, stable `name` that is unique within that relation group.
+4. Use `title` for friendly descriptions, `type` for media type, and `hreflang` for language when helpful.
+5. Build the `Link` using Spring HATEOAS APIs and attach it to `RepresentationModel` or `EntityModel`.
+6. Test HAL JSON to verify `rel`, `name`, and metadata; test the target endpoint separately.
 
-Đặt tên link đúng cách giúp client nhận diện các biến thể liên kết mà vẫn giữ được ngữ nghĩa quan hệ nhất quán. Trong Spring HATEOAS, hãy dùng rel để diễn đạt mối quan hệ với tài nguyên và dùng name như metadata bổ sung cho từng link khi hợp đồng API thực sự cần nó.
+Properly naming links helps clients identify link variants while keeping relationship semantics consistent. In Spring HATEOAS, use `rel` to express the relationship to a resource and use `name` as additional metadata for each link when the API contract genuinely needs it.

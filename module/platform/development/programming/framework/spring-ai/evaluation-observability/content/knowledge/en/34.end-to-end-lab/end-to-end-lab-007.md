@@ -1,52 +1,52 @@
-# So sánh hai cấu hình theo chất lượng, độ trễ và chi phí
+# Comparing Two Configurations on Quality, Latency, and Cost
 
-## 1. Mục tiêu của bài lab
+## 1. Objective of This Lab
 
-Khi nâng cấp ứng dụng Spring AI, một cấu hình có thể cải thiện chất lượng câu trả lời nhưng làm tăng latency hoặc chi phí. Một cấu hình khác có thể rẻ và nhanh hơn nhưng bỏ sót tài liệu quan trọng, trả lời thiếu căn cứ hoặc gọi tool sai. Vì vậy, quyết định chọn cấu hình cần dựa trên nhiều chiều cùng lúc.
+When upgrading a Spring AI application, one configuration may improve answer quality while increasing latency or cost. Another configuration may be cheaper and faster yet miss critical documents, produce ungrounded answers, or invoke tools incorrectly. Therefore, configuration decisions must weigh multiple dimensions simultaneously.
 
-Bài **“So sánh hai cấu hình theo chất lượng, độ trễ và chi phí”** thuộc chương **Thực hành tổng hợp** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG hoặc tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline.
+The lesson **"Comparing Two Configurations on Quality, Latency, and Cost"** belongs to the **End-to-End Lab** chapter of module **SPRING_AI_EVALUATION_OBSERVABILITY**. This module teaches how to evaluate Spring AI application quality with datasets, relevance criteria, fact checking, and testing RAG or tool calling; while monitoring metrics, traces, cost, and latency to detect degradation across prompt, model, and pipeline versions.
 
-Trong lab này, ta so sánh hai cấu hình retrieval cho cùng một ứng dụng RAG:
+In this lab, we compare two retrieval configurations for the same RAG application:
 
-- **Config A – baseline:** lấy 4 candidates từ VectorStore, không dùng reranker, đưa tối đa 4 documents vào context.
-- **Config B – candidate:** lấy 12 candidates, dùng reranker đã pin version, chọn tối đa 4 documents cuối cùng vào context.
+- **Config A – baseline:** retrieve 4 candidates from `VectorStore`, no reranker, pass at most 4 documents into context.
+- **Config B – candidate:** retrieve 12 candidates, apply a version-pinned reranker, select at most 4 final documents into context.
 
-Cả hai cấu hình giữ nguyên generation model, prompt, embedding model, index snapshot, context token cap, judge model, rubric và dataset. Do đó, kết quả cho biết tác động của retrieval bundle (candidate top-k + reranker) trong điều kiện thử nghiệm này. Nếu muốn biết riêng tác động của top-k hay reranker, cần thêm một experiment tách biến.
+Both configurations hold the generation model, prompt, embedding model, index snapshot, context token cap, judge model, rubric, and dataset constant. Consequently, the results measure the impact of the retrieval bundle (candidate top-k + reranker) under these test conditions. To isolate the effect of top-k vs. reranker individually, an additional single-variable experiment is required.
 
-Sau bài lab, bạn có thể:
+After this lab, you will be able to:
 
-1. Chuẩn bị dataset và version manifest có thể tái lập.
-2. Chạy hai cấu hình trên cùng các case theo paired design.
-3. Đánh giá relevance, groundedness/fact checking và pass rate.
-4. Đo latency end-to-end, time-to-first-token và latency từng stage.
-5. Tính chi phí generation, embedding, reranking và evaluation.
-6. Phân tích uncertainty, guardrails và đưa ra quyết định có bằng chứng.
+1. Prepare a reproducible dataset and version manifest.
+2. Run two configurations across the same cases using a paired design.
+3. Evaluate relevance, groundedness/fact checking, and pass rate.
+4. Measure end-to-end latency, time-to-first-token, and per-stage latency.
+5. Calculate generation, embedding, reranking, and evaluation costs.
+6. Analyze uncertainty, guardrails, and make an evidence-backed decision.
 
-## 2. Câu hỏi thí nghiệm và quyết định cần đưa ra
+## 2. Experiment Question and Decision to Make
 
-Viết câu hỏi trước khi chạy:
+Write the question before running:
 
-> Config B với nhiều retrieval candidates và reranker có cải thiện chất lượng RAG đủ lớn để bù cho latency và chi phí tăng thêm hay không?
+> Does Config B with more retrieval candidates and a reranker improve RAG quality enough to justify the added latency and cost?
 
-Định nghĩa trước:
+Define upfront:
 
-| Thành phần | Định nghĩa trong lab |
+| Component | Definition in Lab |
 | --- | --- |
 | Control | Config A |
 | Treatment | Config B |
-| Population | Bộ golden RAG dataset version cố định |
-| Primary quality metric | Tỷ lệ case đạt quality gate: relevance, groundedness và citation correctness khi criterion áp dụng |
+| Population | Fixed-version golden RAG dataset |
+| Primary quality metric | Proportion of cases passing quality gate: relevance, groundedness, and citation correctness when applicable |
 | Secondary quality metrics | Relevance score, groundedness score, citation correctness |
-| Latency guardrail | API p95 và time-to-first-token |
-| Cost guardrail | Serving cost/case và total pipeline cost/case |
+| Latency guardrail | API p95 and time-to-first-token |
+| Cost guardrail | Serving cost/case and total pipeline cost/case |
 | Reliability guardrail | Error rate, evaluation coverage, timeout rate |
-| Decision | ACCEPT, REJECT hoặc INCONCLUSIVE |
+| Decision | ACCEPT, REJECT, or INCONCLUSIVE |
 
-Không đổi primary metric sau khi đã xem kết quả. Nếu chất lượng có nhiều chiều, không chỉ dùng một aggregate score; báo từng criterion và failure category để tránh che khuất regression.
+Never change the primary metric after seeing the results. When quality is multi-dimensional, do not rely on a single aggregate score; report per-criterion scores and failure categories to avoid hiding regressions.
 
-## 3. Kiến trúc thí nghiệm
+## 3. Experiment Architecture
 
-Mô hình pipeline:
+Pipeline model:
 
 ```mermaid
 flowchart TD
@@ -68,51 +68,51 @@ flowchart TD
     TEL --> REPORT
 ```
 
-Runner gắn cùng dataset case ID vào hai kết quả để có thể so sánh theo cặp. Mỗi lần gọi model, retrieval, reranker hoặc evaluator đều cần ghi version và correlation metadata.
+The runner tags both outputs with the same dataset case ID so they can be compared in pairs. Every model, retrieval, reranker, or evaluator invocation must record version and correlation metadata.
 
-Nếu evaluator chạy bất đồng bộ, result store phải liên kết evaluation job với run ID, case ID và answer ID. Không giả định trace của request còn mở khi evaluator bắt đầu.
+If the evaluator runs asynchronously, the result store must link the evaluation job to `runId`, `caseId`, and `answerId`. Do not assume the original request trace is still open when the evaluator starts.
 
-## 4. Chuẩn bị điều kiện và giới hạn lab
+## 4. Preparing Lab Conditions and Constraints
 
-Thực hiện trên local hoặc staging riêng:
+Execute locally or in an isolated staging environment:
 
-- dùng dataset giả lập hoặc đã được phê duyệt;
-- pin model ID/profile và provider endpoint;
-- giới hạn concurrency, token budget và số lần retry;
-- kiểm tra VectorStore index snapshot không thay đổi giữa hai run;
-- dùng cùng region/network path;
-- giữ prompt, tool schema và output format giống nhau;
-- ghi price schedule version;
-- không chạy tải lớn trên provider production nếu chưa có quota/cửa sổ được duyệt.
+- use synthetic or approved datasets;
+- pin model ID/profile and provider endpoint;
+- bound concurrency, token budget, and retry counts;
+- verify the `VectorStore` index snapshot does not change between the two runs;
+- use the same region/network path;
+- keep prompts, tool schemas, and output formats identical;
+- record the price schedule version;
+- do not run heavy load against production providers without approved quota/windows.
 
-Nếu model/provider chỉ cung cấp alias có thể đổi đích, lưu alias, deployment revision, thời điểm gọi và response metadata. Đánh dấu identity uncertainty nếu không thể xác định model snapshot chính xác.
+If a model/provider only exposes a mutable alias, record the alias, deployment revision, timestamp, and response metadata. Flag identity uncertainty if an exact model snapshot cannot be verified.
 
-## 5. Thiết kế golden dataset
+## 5. Designing the Golden Dataset
 
-Dùng một dataset cố định, ví dụ 200 case, bao phủ nhiều dạng câu hỏi:
+Use a fixed dataset, e.g., 200 cases, covering diverse question types:
 
-| Nhóm case | Số lượng ví dụ | Mục tiêu |
+| Case Group | Example Count | Goal |
 | --- | ---: | --- |
-| Câu hỏi có câu trả lời trực tiếp trong tài liệu | 60 | Relevance và groundedness |
-| Cần tổng hợp nhiều tài liệu | 40 | Retrieval coverage |
-| Cần trích dẫn nguồn | 30 | Citation correctness |
-| Thiếu bằng chứng/không có đáp án | 30 | Abstention và false pass |
-| Tài liệu mâu thuẫn hoặc lỗi thời | 20 | Fact checking |
-| Câu hỏi khó, đa bước | 20 | Failure mode retrieval |
+| Directly answerable from documents | 60 | Relevance and groundedness |
+| Requires synthesizing multiple documents | 40 | Retrieval coverage |
+| Requires source citations | 30 | Citation correctness |
+| Insufficient evidence / no answer | 30 | Abstention and false passes |
+| Conflicting or outdated documents | 20 | Fact checking |
+| Hard, multi-step questions | 20 | Retrieval failure modes |
 
-Các con số là thiết kế minh họa; thay bằng phân bố phù hợp sản phẩm. Giữ case IDs, question, corpus/index snapshot, expected facts và human labels bất biến trong suốt experiment.
+Counts are illustrative; substitute a distribution matching your product. Keep case IDs, questions, corpus/index snapshot, expected facts, and human labels immutable throughout the experiment.
 
-Một record case có thể gồm:
+A case record may include:
 
 ```json
 {
   "caseId": "rag-017",
   "category": "multi_document",
-  "language": "vi",
-  "question": "Chính sách hoàn tiền áp dụng trong trường hợp nào?",
+  "language": "en",
+  "question": "Under what circumstances does the refund policy apply?",
   "expectedFacts": [
-    "Điều kiện hoàn tiền",
-    "Thời hạn gửi yêu cầu"
+    "Refund eligibility conditions",
+    "Request submission deadline"
   ],
   "expectedSources": [
     "policy-refund-v3"
@@ -122,11 +122,11 @@ Một record case có thể gồm:
 }
 ```
 
-Không đưa expected answer hoặc expected facts vào prompt generation. Chúng chỉ dùng cho evaluator/human review; nếu vô tình đưa vào context, thí nghiệm bị leakage.
+Never inject expected answers or expected facts into the generation prompt. They are strictly for evaluators/human review; placing them in context invalidates the experiment via data leakage.
 
-## 6. Định nghĩa Config A và Config B
+## 6. Defining Config A and Config B
 
-Ví dụ cấu hình do ứng dụng định nghĩa:
+Application-defined configuration example:
 
 ```yaml
 app:
@@ -163,13 +163,13 @@ app:
             final-context-top-k: 4
 ```
 
-Đây là namespace property của ứng dụng trong lab, không phải property mặc định của Spring AI. Adapter của ứng dụng ánh xạ các giá trị này vào VectorStore search, reranker và ChatClient/Advisor tương ứng.
+This is an application property namespace for the lab, not default Spring AI properties. Your application adapter maps these values to `VectorStore` search, reranker, and `ChatClient`/Advisors accordingly.
 
-Cần xác nhận Config B chỉ thay retrieval bundle. Nếu vô tình thay model, prompt, context limit hoặc judge, kết quả không còn cô lập được treatment đã nêu.
+Verify Config B alters only the retrieval bundle. Accidentally changing the model, prompt, context limit, or judge prevents isolating the stated treatment.
 
-## 7. Version manifest cho từng run
+## 7. Version Manifest for Each Run
 
-Lưu manifest thực tế trước khi gửi request:
+Persist the actual manifest before sending requests:
 
 ```yaml
 experiment:
@@ -201,18 +201,18 @@ experiment:
     retryPolicyVersion: bounded-retry-v2
 ```
 
-Checksum phải được tính từ canonical artifact đã phát hành. Không dùng giá trị mẫu trong ví dụ như checksum thực. Nếu manifest thay đổi sau khi chạy, tạo manifest/run mới thay vì sửa lịch sử.
+Checksums must be computed from the canonical published artifact. Never use sample strings from examples as real checksums. If the manifest changes after execution, create a new manifest/run instead of mutating history.
 
-## 8. Xác định metric chất lượng
+## 8. Defining Quality Metrics
 
-Dùng cùng evaluator và rubric cho cả A và B. Trong lab có thể đánh giá:
+Use the same evaluator and rubric for both A and B. The lab can evaluate:
 
-- **Relevance:** câu trả lời có trả lời đúng câu hỏi không?
-- **Groundedness/fact checking:** các khẳng định có được hỗ trợ bởi retrieved context không?
-- **Citation correctness:** nguồn được dẫn có thực sự chứa bằng chứng không?
-- **Abstention correctness:** khi context không đủ, hệ thống có từ chối/diễn đạt bất định phù hợp không?
+- **Relevance:** does the answer properly address the question?
+- **Groundedness/fact checking:** are assertions supported by the retrieved context?
+- **Citation correctness:** do cited sources actually contain the evidence?
+- **Abstention correctness:** when context is insufficient, does the system refuse/express uncertainty properly?
 
-Một quality gate mẫu:
+A sample quality gate:
 
 ```text
 case_pass =
@@ -221,77 +221,77 @@ case_pass =
     AND (NOT citation_applicable OR citation_correctness >= 0.80)
 ```
 
-Threshold chỉ là ví dụ; cần được hiệu chỉnh bằng human-labeled calibration set. Nếu một criterion không áp dụng cho case, ghi NOT_APPLICABLE theo schema thay vì gán score 0.
+Thresholds are illustrative; calibrate them using a human-labeled calibration set. If a criterion does not apply to a case, record `NOT_APPLICABLE` per schema instead of assigning a score of 0.
 
-Giữ raw criterion scores, verdict và scoring version. Không chỉ lưu aggregate score vì sau này có thể cần thay đổi weights hoặc threshold.
+Retain raw criterion scores, verdicts, and scoring version. Do not store only an aggregate score, since you may later need to revise weights or thresholds.
 
-## 9. Kiểm tra evaluator trước khi chạy toàn bộ dataset
+## 9. Verifying the Evaluator Before Running the Full Dataset
 
-Trước experiment chính:
+Before the main experiment:
 
-1. Chọn 20–30 case có human labels.
-2. Chạy cùng evaluator/judge model trên các answer đã cố định.
-3. Kiểm tra false pass, false fail và disagreement.
-4. Xác minh rubric v4, prompt judge và normalization version.
-5. Xem raw evaluator output của các case bất thường.
-6. Chỉ tiếp tục khi judge đủ ổn định cho mục tiêu thí nghiệm.
+1. Select 20–30 human-labeled cases.
+2. Run the same evaluator/judge model on fixed answers.
+3. Inspect false passes, false failures, and disagreements.
+4. Verify rubric v4, judge prompt, and normalization version.
+5. Inspect raw evaluator outputs on anomalous cases.
+6. Proceed only once the judge is stable enough for the experiment's goal.
 
-Nếu judge model thay đổi giữa A và B, chênh lệch có thể đến từ judge drift. Nếu judge là LLM, cùng input vẫn có thể cho output khác; cố định model/version, temperature và options nếu provider hỗ trợ, nhưng không giả định tính deterministic tuyệt đối.
+If the judge model changes between A and B, differences may stem from judge drift. When the judge is an LLM, identical inputs can still produce differing outputs; pin model/version, temperature, and options where supported by the provider, without assuming strict determinism.
 
-## 10. Thiết kế paired comparison
+## 10. Designing the Paired Comparison
 
-Mỗi case được chạy qua cả A và B. Ví dụ:
+Each case runs through both A and B. Example:
 
-| Pair key | Case | Config A | Config B |
+| Pair Key | Case | Config A | Config B |
 | --- | --- | --- | --- |
 | pair-001 | rag-001 | result-A-001 | result-B-001 |
 | pair-002 | rag-002 | result-A-002 | result-B-002 |
 | pair-003 | rag-003 | result-A-003 | result-B-003 |
 
-Ưu điểm là cùng câu hỏi và corpus làm control cho chính nó. Độ khó khác nhau giữa các case ít gây nhiễu hơn so với hai nhóm dataset tách biệt.
+The advantage is that the same question and corpus act as their own control. Difficulty variation across cases creates far less noise than two separate datasets.
 
-Randomize thứ tự chạy A/B theo pair để tránh một cấu hình luôn được chạy trước trong lúc provider đang ít tải hơn. Lưu pair key, case ID, config ID, run ID và thứ tự thực thi.
+Randomize the A/B execution order per pair so one configuration does not always run first while the provider is less loaded. Store pair key, case ID, config ID, run ID, and execution order.
 
-Nếu generation có nondeterminism, có thể chạy nhiều replicate cho từng pair. Lưu replicate ID và không gộp mất dữ liệu raw.
+If generation is nondeterministic, run multiple replicates per pair. Record replicate ID and preserve raw data without collapsing it prematurely.
 
-## 11. Chạy baseline và warm-up
+## 11. Running Baseline and Warm-Up
 
-Quy trình:
+Procedure:
 
-1. Xác minh dataset checksum và index snapshot.
-2. Khởi động ứng dụng, model client, connection pool và VectorStore client.
-3. Chạy warm-up riêng cho A và B, không tính vào kết quả.
-4. Kiểm tra một số case đại diện để xác nhận cấu hình thực tế.
-5. Chạy paired quality set với concurrency cố định, ví dụ 5.
-6. Ghi response, context references, scores, token usage và stage timings.
-7. Không thay config trong lúc run.
-8. Chờ evaluation jobs hoàn tất hoặc ghi rõ pending/error.
+1. Verify dataset checksum and index snapshot.
+2. Start the application, model clients, connection pools, and `VectorStore` client.
+3. Run warm-up separately for A and B, excluded from measured results.
+4. Inspect a few representative cases to confirm active configuration.
+5. Run the paired quality set at fixed concurrency, e.g., 5.
+6. Record responses, context references, scores, token usage, and stage timings.
+7. Never alter configuration mid-run.
+8. Wait for evaluation jobs to complete or explicitly record pending/error states.
 
-Warm-up tránh tính JIT, connection establishment và cache cold-start vào steady-state latency. Nếu cold-start là mục tiêu cần đo, tạo một benchmark riêng.
+Warm-up keeps JIT compilation, connection establishment, and cache cold-starts out of steady-state latency. If cold-start itself is the target measurement, create a dedicated benchmark.
 
-## 12. Đo latency đúng ranh giới
+## 12. Measuring Latency at the Right Boundaries
 
-Ghi riêng các khoảng thời gian:
+Record separate intervals:
 
-| Metric | Điểm bắt đầu/kết thúc |
+| Metric | Start / End Boundary |
 | --- | --- |
-| API end-to-end | Nhận request đến khi response hoàn tất |
-| Time-to-first-token | Nhận request đến token đầu |
-| Embedding latency | Gửi embedding request đến response |
-| Vector search latency | Bắt đầu query đến kết quả retrieval |
-| Reranker latency | Gửi candidate list đến ranking result |
-| Generation latency | Gửi model request đến completion |
-| Evaluation latency | Bắt đầu judge call đến verdict |
-| Queue wait | Enqueue evaluation job đến worker claim |
-| Result persistence | Bắt đầu ghi đến commit/readback |
+| API end-to-end | Request received until response completes |
+| Time-to-first-token | Request received until first token arrives |
+| Embedding latency | Embedding request sent until response received |
+| Vector search latency | Query started until retrieval results return |
+| Reranker latency | Candidate list sent until ranking result returns |
+| Generation latency | Model request sent until completion |
+| Evaluation latency | Judge call started until verdict returns |
+| Queue wait | Evaluation job enqueued until worker claims it |
+| Result persistence | Write started until commit/readback completes |
 
-Evaluation hậu kiểm không nên cộng vào API latency nếu nó chạy bất đồng bộ. Báo evaluation latency và queue wait riêng.
+Post-hoc evaluation must not be added to API latency if it executes asynchronously. Report evaluation latency and queue wait separately.
 
-Dùng cùng định nghĩa histogram, unit và sampling. Với latency benchmark, 200 case đủ để lab nhỏ quan sát xu hướng nhưng p95 có độ bất định lớn; nên chạy thêm workload tải riêng với ít nhất khoảng 1.000 observations mỗi cấu hình nếu cần ước lượng p95 đáng tin cậy hơn.
+Use consistent histogram definitions, units, and sampling. For latency benchmarks, 200 cases suffice for observing trends in a small lab, but p95 carries substantial uncertainty; run an additional load workload with at least roughly 1,000 observations per configuration if more reliable p95 estimates are needed.
 
-## 13. Đo cost theo từng thành phần
+## 13. Measuring Cost by Component
 
-Cost/case nên được phân rã:
+Cost per case should be broken down:
 
 ```text
 serving_cost =
@@ -309,21 +309,21 @@ evaluation_cost =
 total_pipeline_cost = serving_cost + evaluation_cost
 ```
 
-Nếu VectorStore hoặc reranker có chi phí hạ tầng cố định, phân bổ theo quy tắc đã công bố (ví dụ cost per query hoặc cost per 1,000 queries). Không trộn cost của evaluation hậu kiểm vào serving cost mà không ghi rõ.
+If `VectorStore` or the reranker carries fixed infrastructure cost, allocate it using a published rule (e.g., cost per query or cost per 1,000 queries). Never mix post-hoc evaluation cost into serving cost without making it explicit.
 
-Lưu:
-- input/output tokens theo model;
-- embedding tokens hoặc request count;
+Store:
+- input/output tokens per model;
+- embedding tokens or request count;
 - reranker request count/candidates;
-- judge tokens và retries;
-- price schedule version, currency và thời điểm;
-- estimated cost và observed spend nếu provider cung cấp invoice/usage.
+- judge tokens and retries;
+- price schedule version, currency, and timestamp;
+- estimated cost and observed spend if provider invoices/usage are available.
 
-Giá provider có thể đổi; giữ price schedule version để tái tính normalized cost.
+Provider prices can change; retain the price schedule version to recompute normalized costs.
 
-## 14. Tách quality, latency và cost trong result schema
+## 14. Separating Quality, Latency, and Cost in the Result Schema
 
-Một result per case nên giữ:
+Each per-case result should preserve:
 
 ```json
 {
@@ -369,11 +369,11 @@ Một result per case nên giữ:
 }
 ```
 
-Đây là payload minh họa. Trace ID có thể null nếu tracing không bật hoặc trace không được lưu; business result vẫn cần giữ run/case/config references. Không dùng trace ID hoặc request ID làm metric labels.
+This is an illustrative payload. `traceId` can be null if tracing is disabled or the trace was not retained; the business result still needs run/case/config references. Never use `traceId` or `requestId` as metric labels.
 
-## 15. Lưu run và case results
+## 15. Storing Run and Case Results
 
-Schema SQL tham khảo:
+Reference SQL schema:
 
 ```sql
 CREATE TABLE experiment_run (
@@ -415,31 +415,31 @@ CREATE TABLE experiment_case_result (
 );
 ```
 
-Đây là schema đơn giản cho lab. Trong production cần lưu evaluator errors, retry attempts, context artifact references, answer ID, currency, scoring version, tenant scope và audit fields. Giữ result bất biến; rerun tạo run mới.
+This is a simplified schema for the lab. Production requires storing evaluator errors, retry attempts, context artifact references, answer ID, currency, scoring version, tenant scope, and audit fields. Keep results immutable; re-runs create a new run.
 
-## 16. Chạy hai cấu hình theo cùng một lịch
+## 16. Running Both Configurations on the Same Schedule
 
-Một thứ tự chạy có thể là:
+A sound execution sequence:
 
-1. Warm-up A và B.
-2. Randomize pair order bằng seed đã ghi.
-3. Với mỗi case, chạy A/B theo thứ tự đã chọn.
-4. Persist output và usage ngay sau mỗi response.
-5. Enqueue evaluation jobs bằng cùng judge/rubric.
-6. Chờ cả hai result hoặc timeout/deadline.
-7. Reconcile missing/error jobs trước khi tính aggregate.
-8. Chạy thêm latency load test riêng cho A và B cùng arrival rate/concurrency.
+1. Warm up A and B.
+2. Randomize pair order using a recorded seed.
+3. For each case, run A and B in the selected order.
+4. Persist output and usage immediately after each response.
+5. Enqueue evaluation jobs using the same judge/rubric.
+6. Wait for both results or timeout/deadline.
+7. Reconcile missing/error jobs before computing aggregates.
+8. Run an additional dedicated latency load test for A and B at identical arrival rate/concurrency.
 
-Không chạy A vào buổi sáng và B vào lúc provider đang quá tải buổi chiều nếu có thể tránh. Nếu phải tách thời gian, interleave runs và ghi provider status/region/quota để phân tích.
+Avoid running A in the morning and B during an afternoon provider congestion peak whenever possible. If runs must be separated in time, interleave them and log provider status/region/quota for analysis.
 
-## 17. Tính quality metrics và paired delta
+## 17. Computing Quality Metrics and Paired Delta
 
-Giả sử có 196 pairs mà cả A và B đều có verdict hợp lệ. Trong tập paired này:
+Suppose 196 pairs yield valid verdicts for both A and B. Within this paired set:
 
-- Config A có 158 case PASS.
-- Config B có 172 case PASS.
-- 12 case PASS ở A nhưng FAIL ở B.
-- 26 case FAIL ở A nhưng PASS ở B.
+- Config A has 158 PASS cases.
+- Config B has 172 PASS cases.
+- 12 cases PASS on A yet FAIL on B.
+- 26 cases FAIL on A yet PASS on B.
 
 Pass rate:
 
@@ -451,20 +451,20 @@ paired_pass_delta = 87.76% - 80.61%
                   = +7.14 percentage points
 ```
 
-Cần báo thêm coverage và lỗi ngoài paired subset. Ví dụ nếu dataset có 200 case, A hoàn tất 198 và B hoàn tất 197, coverage lần lượt là 99% và 98.5%. 196 là số cặp hợp lệ dùng cho paired quality comparison; 2/3 case còn lại không được âm thầm tính thành FAIL hoặc PASS.
+Also report coverage and errors outside the paired subset. For instance, if the dataset has 200 cases, A completes 198, and B completes 197, coverages are 99% and 98.5% respectively. 196 is the number of valid pairs for paired quality comparison; the remaining 2/3 cases must never be silently counted as FAIL or PASS.
 
-Với score liên tục, tính delta theo từng pair:
+For continuous scores, compute the per-pair delta:
 
 ```text
 paired_delta_i = score_B_i - score_A_i
 mean_delta = mean(paired_delta_i)
 ```
 
-Dùng bootstrap trên pair keys để ước lượng confidence interval. Với pass/fail paired data, có thể cân nhắc McNemar test khi giả định và cỡ mẫu phù hợp. Báo effect size và interval, không chỉ p-value.
+Use bootstrapping over pair keys to estimate confidence intervals. For paired pass/fail data, consider McNemar's test when assumptions and sample sizes fit. Report effect sizes and intervals, not just p-values.
 
-## 18. Đọc latency và cost trade-off
+## 18. Reading Latency and Cost Trade-Offs
 
-Ví dụ số liệu giả định:
+Hypothetical numerical example:
 
 | Metric | Config A | Config B | Delta |
 | --- | ---: | ---: | ---: |
@@ -475,24 +475,24 @@ Ví dụ số liệu giả định:
 | Evaluation cost/case | $0.003 | $0.003 | 0% |
 | Total pipeline cost/case | $0.018 | $0.022 | +22.2% |
 
-Config B cải thiện pass rate trên paired subset +7.14 điểm phần trăm, nhưng latency và cost cũng tăng. Các con số này chỉ minh họa cách đọc trade-off, không phải kết quả benchmark thật.
+Config B improves pass rate on the paired subset by +7.14 percentage points, while latency and cost also rise. These figures only illustrate trade-off analysis, not real benchmark outcomes.
 
-Tính cả absolute delta và relative delta. Nếu B có chất lượng tốt hơn nhưng cost tăng quá budget, có thể thử một cấu hình trung gian như top-k 8 hoặc chỉ rerank các query có retrieval confidence thấp.
+Compute both absolute delta and relative delta. If B achieves better quality yet exceeds cost budget, consider testing an intermediate configuration like top-k 8 or reranking only queries with low retrieval confidence.
 
-## 19. Không để lỗi evaluator làm sai mẫu số
+## 19. Do Not Let Evaluator Errors Corrupt the Denominator
 
-Tách job execution status khỏi quality verdict:
+Separate job execution status from quality verdict:
 
-| Job status | Verdict | Ý nghĩa |
+| Job Status | Verdict | Meaning |
 | --- | --- | --- |
-| COMPLETED | PASS | Đã chấm và đạt |
-| COMPLETED | FAIL | Đã chấm và không đạt |
-| FAILED | null | Không chấm được do lỗi |
-| RETRY_WAIT | null | Đang chờ retry |
-| UNKNOWN | null | Chưa xác định được kết quả |
-| SKIPPED | null | Bỏ qua theo policy |
+| COMPLETED | PASS | Graded and passed |
+| COMPLETED | FAIL | Graded and failed |
+| FAILED | null | Could not grade due to error |
+| RETRY_WAIT | null | Waiting for retry |
+| UNKNOWN | null | Outcome undetermined |
+| SKIPPED | null | Skipped per policy |
 
-Pass rate chỉ tính trên verdict hợp lệ:
+Compute pass rate only over valid verdicts:
 
 ```text
 pass_rate = PASS / (PASS + FAIL)
@@ -500,15 +500,15 @@ coverage = (PASS + FAIL) / eligible_cases
 error_rate = FAILED / eligible_cases
 ```
 
-Báo cả ba. Nếu B có pass rate cao hơn nhưng coverage thấp hơn nhiều, không thể kết luận B tốt hơn chỉ từ pass rate.
+Report all three. If B has a higher pass rate yet much lower coverage, you cannot conclude B is better from pass rate alone.
 
-## 20. Phân tích theo category và failure mode
+## 20. Analyzing by Category and Failure Mode
 
-Aggregate có thể che mất một nhóm case bị giảm chất lượng. Cắt kết quả theo:
+Aggregates can hide a subgroup of cases where quality drops. Slice results by:
 
 - language;
 - case category/difficulty;
-- answerability (có/không đủ evidence);
+- answerability (sufficient vs. insufficient evidence);
 - source count;
 - context length;
 - citation requirement;
@@ -516,15 +516,15 @@ Aggregate có thể che mất một nhóm case bị giảm chất lượng. Cắ
 - retrieval hit count;
 - reranker score band.
 
-Ví dụ Config B có thể cải thiện câu hỏi tổng hợp nhiều tài liệu nhưng làm tăng false positive trên case không có bằng chứng. Đây là lý do cần challenge set và abstention metric.
+For example, Config B might improve multi-document synthesis questions while increasing false positives on insufficient-evidence cases. That is why challenge sets and abstention metrics are essential.
 
-Không tạo quá nhiều subgroup nhỏ đến mức kết quả không còn ý nghĩa thống kê. Ghi sample count và confidence interval cho mỗi subgroup quan trọng.
+Do not split into so many tiny subgroups that sample sizes lose statistical meaning. Report sample counts and confidence intervals for every key subgroup.
 
-## 21. Dashboard và truy vấn so sánh
+## 21. Dashboards and Comparison Queries
 
-Các dimension phù hợp thường là experiment ID, config ID, evaluator, rubric version, model profile và outcome. Không gắn case ID, request ID hoặc trace ID làm metric label.
+Appropriate dimensions are typically experiment ID, config ID, evaluator, rubric version, model profile, and outcome. Never attach case ID, request ID, or trace ID as metric labels.
 
-Ví dụ metric do ứng dụng định nghĩa:
+Example application-defined metric query:
 
 ```promql
 sum by (config_id) (
@@ -539,7 +539,7 @@ clamp_min(
 )
 ```
 
-Latency p95 theo config:
+P95 latency by config:
 
 ```promql
 histogram_quantile(
@@ -550,43 +550,43 @@ histogram_quantile(
 )
 ```
 
-Cost/case nên tính từ usage/cost records hoặc histogram/sum đã được thiết kế phù hợp. Không tính bằng cách cộng label giá trị tùy ý hoặc đưa từng request ID vào series.
+Cost/case should be computed from usage/cost records or appropriately designed histograms/sums. Never compute it by adding arbitrary label values or putting individual request IDs into series.
 
-Dashboard cần hiển thị paired sample count, coverage, pass rate, score delta, p95, cost/case, retry/error và version manifest.
+Dashboards must display paired sample count, coverage, pass rate, score delta, p95, cost/case, retry/error rates, and the version manifest.
 
-## 22. Decision gate cho nâng cấp
+## 22. Upgrade Decision Gate
 
-Định nghĩa ngưỡng trước khi chạy. Ví dụ policy minh họa:
+Define thresholds before running. Illustrative policy example:
 
-| Điều kiện | Ngưỡng ví dụ |
+| Condition | Example Threshold |
 | --- | --- |
-| Quality paired pass delta | Tăng ít nhất 3 điểm phần trăm |
-| Groundedness | Không giảm quá 0.01 |
-| API p95 regression | Không quá 15% |
-| Total cost/case | Không tăng quá 25% |
-| Evaluation coverage | Ít nhất 98% |
-| Critical false pass | Không tăng |
-| Data integrity | Không duplicate/missing result không giải thích được |
+| Quality paired pass delta | At least +3 percentage points |
+| Groundedness | Drop no more than 0.01 |
+| API p95 regression | No more than +15% |
+| Total cost/case | Increase no more than +25% |
+| Evaluation coverage | At least 98% |
+| Critical false pass | Zero increase |
+| Data integrity | Zero unexplained duplicate/missing results |
 
-Với ví dụ ở trên, Config B có quality delta +7.14 pp, API p95 +12.5%, total cost +22.2% và coverage B 98.5%; có thể đạt các guardrail minh họa. Tuy nhiên, chỉ ACCEPT khi confidence interval/uncertainty đủ tốt, không có subgroup critical regression và judge calibration hợp lệ.
+In the example above, Config B shows a quality delta of +7.14 pp, API p95 +12.5%, total cost +22.2%, and coverage B 98.5%, satisfying the illustrative guardrails. However, only `ACCEPT` when confidence intervals/uncertainty are acceptable, no critical subgroup regresses, and judge calibration holds.
 
-Nếu chất lượng tăng nhưng vượt cost/latency budget, có thể REJECT hoặc NEEDS_TUNING. Nếu sample nhỏ hoặc evaluator coverage thấp, chọn INCONCLUSIVE.
+If quality improves yet exceeds cost/latency budget, choose `REJECT` or `NEEDS_TUNING`. If sample size is small or evaluator coverage is low, choose `INCONCLUSIVE`.
 
-Các threshold trong lab không phải tiêu chuẩn chung. Product owner cần chọn theo SLO, budget và mức rủi ro nghiệp vụ.
+Thresholds in this lab are not universal standards. Product owners must choose them according to SLOs, budgets, and business risk levels.
 
-## 23. Runbook khi kết quả bất thường
+## 23. Runbook for Anomalous Results
 
-- **Quality tăng đột ngột:** kiểm tra dataset checksum, rubric/judge version, leakage của expected facts và scoring code.
-- **Latency B tăng mạnh:** phân rã vector search, reranker, generation; kiểm tra candidate count và concurrency.
-- **Cost B tăng ngoài dự kiến:** đối soát reranker requests, token usage, retry và price schedule.
-- **Coverage thấp:** kiểm tra queue wait, judge 429/timeout, result store và deadline.
-- **Trace thiếu:** kiểm tra sampling/exporter nhưng không tự coi result thiếu trace là evaluation failure.
-- **A/B không cùng case:** kiểm tra pair keys, dataset filtering và run manifest.
-- **Model drift:** xác minh provider model ID/alias, deployment revision và thời điểm chạy.
+- **Sudden quality jump:** check dataset checksum, rubric/judge version, expected-fact leakage, and scoring code.
+- **Sharp latency rise in B:** break down vector search, reranker, and generation; check candidate count and concurrency.
+- **Unexpected cost spike in B:** reconcile reranker requests, token usage, retries, and price schedule.
+- **Low coverage:** inspect queue wait, judge 429/timeouts, result store, and deadlines.
+- **Missing traces:** check sampling/exporter, but do not automatically mark results missing a trace as evaluation failures.
+- **A/B case mismatch:** verify pair keys, dataset filtering, and run manifests.
+- **Model drift:** verify provider model ID/alias, deployment revision, and execution timestamp.
 
-Không sửa raw result sau khi thấy bất thường. Ghi incident hoặc rerun mới với manifest mới; giữ lịch sử để giải thích quyết định.
+Never edit raw results after spotting an anomaly. Log an incident or trigger a fresh re-run with a new manifest; preserve history to explain decisions.
 
-## 24. Mẫu báo cáo kết quả
+## 24. Result Report Template
 
 ```yaml
 experimentReport:
@@ -626,48 +626,48 @@ experimentReport:
       - "Confirm confidence interval and subgroup guardrails"
 ```
 
-Báo cáo thực tế cần thêm confidence intervals, judge calibration, failure counts, price schedule, runtime version, config checksums và link tới artifacts/traces có kiểm soát. ACCEPT_PENDING_REVIEW là trạng thái ví dụ của workflow nội bộ; định nghĩa decision vocabulary thống nhất trong ứng dụng.
+Real reports also need confidence intervals, judge calibration, failure counts, price schedule, runtime version, config checksums, and access-controlled links to artifacts/traces. `ACCEPT_PENDING_REVIEW` is an example internal workflow status; standardize a consistent decision vocabulary across your application.
 
-## 25. Cleanup và bảo toàn lịch sử
+## 25. Cleanup and Preserving History
 
-Sau lab:
+After the lab:
 
-1. Chờ evaluation jobs kết thúc hoặc ghi trạng thái pending/error.
-2. Đối soát run/case results với dataset eligible count.
-3. Xác nhận A/B dùng đúng manifest và checksums.
-4. Tắt load generator và test-only feature flags.
-5. Dọn test resources theo namespace; không xóa golden dataset hoặc immutable result.
-6. Giữ run manifest, raw scores, cost/latency records và report.
-7. Ghi giới hạn của provider/model identity nếu không pin được snapshot.
-8. Lưu decision và người review.
-9. Không ghi đè run cũ khi muốn thử top-k hoặc reranker khác; tạo experiment/run mới.
+1. Wait for evaluation jobs to finish or record pending/error states.
+2. Reconcile run/case results against the dataset eligible count.
+3. Confirm A and B used the right manifests and checksums.
+4. Disable load generators and test-only feature flags.
+5. Clean up test resources by namespace; never delete the golden dataset or immutable results.
+6. Retain run manifests, raw scores, cost/latency records, and the report.
+7. Document provider/model identity limitations if snapshots could not be pinned.
+8. Save the decision and reviewer identity.
+9. Never overwrite old runs when testing a different top-k or reranker; create a new experiment/run.
 
-## 26. Bài tập mở rộng
+## 26. Extended Exercises
 
-1. **Isolation:** thay riêng top-k trong khi giữ reranker tắt. Thiết kế experiment để tách tác động top-k khỏi reranker.
-2. **Prompt comparison:** so prompt v12/v13 trên cùng answer/context để tránh retrieval confounder.
-3. **Model comparison:** provider model ID chỉ có alias. Metadata nào cần lưu để diễn giải kết quả?
-4. **Paired data:** 20 case A pass/B fail và 35 case A fail/B pass. Tính paired pass delta và nêu kiểm định phù hợp.
-5. **Missing results:** A có 200 verdict, B có 180 verdict. Cần báo coverage thế nào?
-6. **Latency:** B có p95 tăng 20% nhưng time-to-first-token không đổi. Điều tra stage nào?
-7. **Cost:** reranker làm cost tăng nhưng giảm generation output tokens. Tính total pipeline cost.
-8. **Judge drift:** judge model được nâng cấp giữa experiment. Thiết kế bridge evaluation.
-9. **Subgroup:** B cải thiện tiếng Việt nhưng giảm tiếng Anh. Quyết định rollout ra sao?
-10. **Decision gate:** quality tăng 5 pp, latency tăng 30%, cost giảm 10%. Đặt quyết định theo SLO.
-11. **Statistical uncertainty:** bootstrap paired differences và báo confidence interval.
-12. **Streaming:** so sánh time-to-first-token, inter-token latency và full duration.
-13. **Tracing:** liên kết run/case/result với trace mà không tạo metric cardinality cao.
-14. **Cost normalization:** tính lại normalized cost khi price schedule thay đổi.
-15. **Reproducibility:** lập checklist để một team khác chạy lại experiment sau ba tháng.
+1. **Isolation:** vary only top-k while keeping the reranker disabled. Design an experiment to separate top-k impact from reranker impact.
+2. **Prompt comparison:** compare prompt v12 vs. v13 on identical answers/context to eliminate retrieval confounding.
+3. **Model comparison:** the provider model ID is only a mutable alias. Which metadata must be stored to interpret results?
+4. **Paired data:** 20 cases pass in A / fail in B, and 35 cases fail in A / pass in B. Compute paired pass delta and name the appropriate statistical test.
+5. **Missing results:** A has 200 verdicts, B has 180 verdicts. How should coverage be reported?
+6. **Latency:** B shows a 20% p95 increase while time-to-first-token stays flat. Which stage should you investigate?
+7. **Cost:** the reranker adds cost yet reduces generation output tokens. Compute total pipeline cost.
+8. **Judge drift:** the judge model is upgraded mid-experiment. Design a bridge evaluation.
+9. **Subgroup:** B improves Vietnamese yet degrades English. How should you decide the rollout?
+10. **Decision gate:** quality rises 5 pp, latency rises 30%, cost drops 10%. Make a decision against SLOs.
+11. **Statistical uncertainty:** bootstrap paired differences and report a confidence interval.
+12. **Streaming:** compare time-to-first-token, inter-token latency, and full duration.
+13. **Tracing:** link run/case/result to traces without introducing high metric cardinality.
+14. **Cost normalization:** recalculate normalized costs when the price schedule changes.
+15. **Reproducibility:** write a checklist enabling another team to re-run the experiment three months later.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, EvaluationResponse, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring AI – Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): ChatClient và tích hợp model.
-- [Spring AI – Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore abstraction và retrieval.
-- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model observations, metrics và traces.
-- [Micrometer – Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): latency histograms và percentile aggregation.
-- [Prometheus – Histograms](https://prometheus.io/docs/practices/histograms/): histogram query và percentile.
-- [NIST/SEMATECH – Statistical Methods](https://www.itl.nist.gov/div898/handbook/): thiết kế thí nghiệm, uncertainty và phân tích dữ liệu.
+- [Spring AI – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring AI – Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient` and model integration.
+- [Spring AI – Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore` abstraction and retrieval.
+- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): model observations, metrics, and traces.
+- [Micrometer – Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): latency histograms and percentile aggregation.
+- [Prometheus – Histograms](https://prometheus.io/docs/practices/histograms/): histogram queries and percentiles.
+- [NIST/SEMATECH – Statistical Methods](https://www.itl.nist.gov/div898/handbook/): experiment design, uncertainty, and data analysis.
 
-> **Ghi chú triển khai:** YAML config, metric names, SQL schema và report trong bài là ví dụ do ứng dụng định nghĩa, không phải cấu hình mặc định của Spring AI. API cụ thể phụ thuộc provider, VectorStore, reranker và phiên bản Spring AI/Spring Boot. Hãy pin version, xác minh dataset/checksum, kiểm tra judge calibration và chạy trong local/staging. Các số liệu trong ví dụ là giả định để minh họa phép tính, chưa phải kết quả benchmark trên hệ thống thực tế.
+> **Implementation Note:** YAML configs, metric names, SQL schemas, and reports in this lesson are application-defined examples, not default Spring AI configurations. Concrete APIs depend on your provider, `VectorStore`, reranker, and Spring AI/Spring Boot versions. Pin versions, verify dataset/checksums, check judge calibration, and run in local/staging environments. Numerical values in the examples are hypothetical to illustrate calculations, not benchmark results from a live system.

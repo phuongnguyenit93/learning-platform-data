@@ -1,12 +1,12 @@
-# Đường đi xử lý `save` từ entity gốc đến node và relationship liên quan
+# The `save` Processing Path from Root Entity to Related Nodes and Relationships
 
-Trong Spring Data Neo4j (SDN), gọi `save` trên repository của một entity gốc có thể ghi cả đồ thị đối tượng mà entity đó tham chiếu. SDN sử dụng metadata mapping để xác định node, property và relationship trong mô hình Java, sau đó phối hợp với Neo4j Java Driver để thực thi các thao tác Cypher trong transaction.
+In Spring Data Neo4j (SDN), calling `save` on a root entity's repository can persist the entire object graph referenced by that entity. SDN uses mapping metadata to identify nodes, properties, and relationships in the Java model, then coordinates with the Neo4j Java Driver to execute Cypher operations within a transaction.
 
-Điều này có nghĩa `save` không chỉ đơn giản ghi các field của một object Java. Nếu entity gốc chứa các entity liên quan qua `@Relationship`, SDN còn phải xử lý các node đích và các cạnh nối chúng. Với relationship có thuộc tính, framework cũng cần ghi các property của cạnh. Hiểu đường đi này giúp bạn dự đoán tác động của một lần lưu, tránh vô tình ghi một đồ thị không đầy đủ và chọn đúng API khi chỉ muốn cập nhật một phần dữ liệu.
+This means `save` does not simply write the fields of a single Java object. If the root entity contains related entities via `@Relationship`, SDN must also handle the target nodes and the edges connecting them. For relationships with properties, the framework also needs to write the edge properties. Understanding this path helps you predict the impact of a save operation, avoid accidentally writing an incomplete graph, and choose the right API when you only want to update part of the data.
 
-## 1. Mô hình đồ thị được lưu
+## 1. The Graph Model Being Saved
 
-Giả sử ứng dụng quản lý phòng ban và nhân viên. Một phòng ban có nhiều nhân viên, mỗi relationship `EMPLOYS` có thêm thông tin vai trò. Mô hình đồ thị có dạng:
+Suppose an application manages departments and employees. A department has multiple employees, and each `EMPLOYS` relationship includes role information. The graph model looks like this:
 
 ```mermaid
 flowchart LR
@@ -15,11 +15,11 @@ flowchart LR
     D -->|EMPLOYS {role}| E3[Employee]
 ```
 
-Trong Java, `Department` là entity gốc. Collection relationship trên entity này chứa các đối tượng `Employment`; mỗi đối tượng `Employment` giữ node đích `Employee` cùng property của relationship.
+In Java, `Department` is the root entity. The relationship collection on this entity holds `Employment` objects; each `Employment` object holds the target `Employee` node along with the relationship property.
 
-## 2. Khai báo entity gốc và các node liên quan
+## 2. Declaring the Root Entity and Related Nodes
 
-Entity `Employee` biểu diễn node ở đầu đích:
+The `Employee` entity represents the node at the target end:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -50,7 +50,7 @@ public class Employee {
 }
 ```
 
-Entity `Department` là node gốc mà repository sẽ lưu:
+The `Department` entity is the root node that the repository will save:
 
 ```java
 import java.util.ArrayList;
@@ -96,7 +96,7 @@ public class Department {
 }
 ```
 
-Lớp relationship properties mô tả cạnh `EMPLOYS`:
+The relationship properties class describes the `EMPLOYS` edge:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -132,11 +132,11 @@ public class Employment {
 }
 ```
 
-`@Relationship` trên `Department` xác định type và hướng cạnh. `@RelationshipProperties` mô tả dữ liệu gắn với cạnh; `@TargetNode` trỏ tới entity `Employee`; `@RelationshipId` là định danh persistence của relationship đã tồn tại. Các ID được sinh không cần được ứng dụng gán khi tạo graph mới.
+`@Relationship` on `Department` defines the edge type and direction. `@RelationshipProperties` describes the data attached to the edge; `@TargetNode` points to the `Employee` entity; `@RelationshipId` is the persistence identifier of an existing relationship. Generated IDs do not need to be assigned by the application when creating a new graph.
 
-## 3. Repository và thao tác lưu entity gốc
+## 3. Repository and Root Entity Save Operation
 
-Repository khai báo kiểu entity và kiểu ID tương ứng:
+The repository declares the entity type and its corresponding ID type:
 
 ```java
 import java.util.Optional;
@@ -150,7 +150,7 @@ public interface DepartmentRepository
 }
 ```
 
-Repository cho node liên quan có thể khai báo riêng:
+The repository for the related node can be declared separately:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -159,7 +159,7 @@ public interface EmployeeRepository extends Neo4jRepository<Employee, Long> {
 }
 ```
 
-Khi tạo một phòng ban cùng hai nhân viên mới, service xây dựng graph trong bộ nhớ rồi gọi `save` một lần trên entity gốc:
+When creating a department along with two new employees, the service builds the graph in memory and calls `save` once on the root entity:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -189,13 +189,13 @@ public class DepartmentService {
 }
 ```
 
-`departments.save(department)` là điểm bắt đầu của thao tác persistence. Vì hai đối tượng `Employee` được tham chiếu qua collection `employments`, chúng là một phần của graph mà SDN cần xử lý khi lưu entity gốc. Mỗi relationship cũng mang property `role` cần được ghi cùng cạnh.
+`departments.save(department)` is the starting point of the persistence operation. Because the two `Employee` objects are referenced through the `employments` collection, they are part of the graph that SDN needs to process when saving the root entity. Each relationship also carries the `role` property that must be written with the edge.
 
-Hãy dùng object được trả về từ `save`. Với ID được sinh, kết quả lưu có thể chứa định danh mà object ban đầu chưa có. Điều này cũng quan trọng với entity bất biến hoặc entity dùng cơ chế tạo bản sao khi gán ID.
+Use the object returned from `save`. With generated IDs, the saved result may contain identifiers that the original object did not yet have. This is also important for immutable entities or entities that use a copy mechanism when assigning IDs.
 
-## 4. Đường đi xử lý từ repository đến Neo4j
+## 4. Processing Path from Repository to Neo4j
 
-Ở mức khái niệm, một lần gọi `save` đi qua các bước sau:
+Conceptually, a `save` call goes through the following steps:
 
 ```mermaid
 sequenceDiagram
@@ -206,35 +206,35 @@ sequenceDiagram
     participant D as Neo4j Java Driver
     participant N as Neo4j
     S->>R: save(department)
-    R->>T: Yêu cầu lưu entity gốc
-    T->>M: Phân tích entity và graph tham chiếu
-    M-->>T: Node, property, relationship và target
-    T->>D: Thực thi các thao tác Cypher
-    D->>N: Ghi node và relationship trong transaction
-    N-->>D: Kết quả và ID được sinh
-    D-->>T: Kết quả thực thi
-    T-->>R: Entity đã lưu
-    R-->>S: Trả về entity
+    R->>T: Request to save root entity
+    T->>M: Analyze entity and referenced graph
+    M-->>T: Nodes, properties, relationships, and targets
+    T->>D: Execute Cypher operations
+    D->>N: Write nodes and relationships in transaction
+    N-->>D: Results and generated IDs
+    D-->>T: Execution result
+    T-->>R: Saved entity
+    R-->>S: Return entity
 ```
 
-Các bước mapping và ghi ở đây mô tả luồng trách nhiệm, không khẳng định SDN luôn phát đúng một câu Cypher hoặc luôn ghi từng node theo một thứ tự cố định. Tùy cấu trúc graph, metadata và phiên bản SDN, framework có thể tạo nhiều câu lệnh hoặc nhóm thao tác phù hợp để bảo đảm node và relationship được lưu nhất quán.
+The mapping and writing steps here describe the flow of responsibilities; they do not assert that SDN always emits exactly one Cypher statement or always writes each node in a fixed order. Depending on the graph structure, metadata, and SDN version, the framework may generate multiple statements or group operations appropriately to ensure nodes and relationships are persisted consistently.
 
-Các trách nhiệm chính:
+Key responsibilities:
 
-1. **Repository nhận entity gốc:** `save` nhận `Department` và chuyển yêu cầu xuống cơ chế persistence của SDN.
-2. **Mapping metadata phân tích graph:** SDN xác định label node, property, ID, quan hệ được khai báo và node đích được tham chiếu.
-3. **Chuyển đổi dữ liệu:** converter xử lý giá trị Java thành kiểu dữ liệu Neo4j có thể lưu, đồng thời xác định thông tin relationship properties.
-4. **Tạo thao tác ghi:** SDN xây dựng các thao tác Cypher cho node và relationship trong graph.
-5. **Driver thực thi:** Neo4j Java Driver gửi lệnh tới máy chủ trong transaction phù hợp.
-6. **Trả kết quả:** ID được sinh và dữ liệu cần thiết được phản ánh vào entity trả về.
+1. **Repository receives the root entity:** `save` takes `Department` and delegates the request to SDN's persistence mechanism.
+2. **Mapping metadata analyzes the graph:** SDN identifies node labels, properties, IDs, declared relationships, and referenced target nodes.
+3. **Data conversion:** Converters transform Java values into Neo4j-storable data types and extract relationship properties information.
+4. **Write operation generation:** SDN constructs Cypher operations for the nodes and relationships in the graph.
+5. **Driver execution:** The Neo4j Java Driver sends the commands to the server within the appropriate transaction.
+6. **Return result:** Generated IDs and necessary data are reflected in the returned entity.
 
-## 5. Node mới và node đã tồn tại
+## 5. New Nodes and Existing Nodes
 
-Trong graph có thể có cả node mới lẫn node đã tồn tại. Với entity dùng `@GeneratedValue`, object mới thường chưa có ID trước khi lưu. Khi được lưu, Neo4j tạo node và SDN nhận định danh để quản lý entity đó.
+A graph can contain both new nodes and existing nodes. For entities using `@GeneratedValue`, a new object typically has no ID before saving. When saved, Neo4j creates the node and SDN receives the identifier to manage that entity.
 
-Khi graph tham chiếu một entity đã có định danh, SDN có thông tin để nhận diện node đó trong quá trình persistence. Dữ liệu và trạng thái object cần phản ánh đúng những gì ứng dụng muốn lưu. Tránh tạo một object rút gọn chỉ có ID rồi đặt nó vào graph nếu bạn không chủ định cập nhật các property khác của node đó.
+When the graph references an entity that already has an identifier, SDN has the information needed to recognize that node during persistence. The object's data and state should accurately reflect what the application intends to save. Avoid creating a stripped-down object with only an ID and placing it in the graph if you do not intend to update the other properties of that node.
 
-Ví dụ, nếu nhân viên đã tồn tại và service muốn thêm họ vào phòng ban mới, hãy tải entity nhân viên cần dùng rồi tạo relationship tới chính entity đó:
+For example, if an employee already exists and the service wants to add them to a new department, load the employee entity first and create the relationship to that entity:
 
 ```java
 Employee employee = employeeRepository.findById(employeeId)
@@ -244,13 +244,13 @@ department.addEmployee(employee, "Reviewer");
 departments.save(department);
 ```
 
-Trong ví dụ, `employeeRepository` là repository của `Employee`. Việc tải entity giúp ứng dụng làm việc với dữ liệu hiện có và tránh vô tình ghi một object thiếu các property khác. Nếu nghiệp vụ chỉ cần tạo cạnh mà không cần tải entity đầy đủ, có thể dùng một truy vấn Cypher tường minh với định danh nghiệp vụ phù hợp.
+In this example, `employeeRepository` is the repository for `Employee`. Loading the entity ensures the application works with the existing data and avoids accidentally writing an object missing other properties. If the business logic only needs to create an edge without loading the full entity, an explicit Cypher query with the appropriate business identifier can be used.
 
-## 6. Relationship cũng là một phần của graph được lưu
+## 6. Relationships Are Also Part of the Saved Graph
 
-SDN không chỉ lưu hai node rồi bỏ qua cạnh. Relationship được khai báo trong entity gốc là một phần của mapping. Với relationship đơn giản, SDN đọc type và direction từ `@Relationship`. Với relationship properties, SDN còn ánh xạ các field như `role` từ object `Employment` thành property của cạnh.
+SDN does not just save two nodes and ignore the edge. Relationships declared in the root entity are part of the mapping. For simple relationships, SDN reads the type and direction from `@Relationship`. For relationship properties, SDN also maps fields like `role` from the `Employment` object into properties on the edge.
 
-Graph sau khi lưu có thể được quan sát bằng Cypher:
+The persisted graph can be inspected using Cypher:
 
 ```cypher
 MATCH (d:Department {code: 'ENG'})-[r:EMPLOYS]->(e:Employee)
@@ -259,13 +259,13 @@ RETURN d.name AS department,
        r.role AS role;
 ```
 
-Kết quả thể hiện ba phần riêng biệt: node `Department`, node `Employee` và relationship `EMPLOYS` mang property `role`. Nếu thiếu relationship mapping trong entity hoặc collection không chứa object relationship mong muốn, graph ghi ra có thể không giống cấu trúc nghiệp vụ dự kiến.
+The result shows three distinct parts: the `Department` node, the `Employee` node, and the `EMPLOYS` relationship carrying the `role` property. If the relationship mapping is missing in the entity or the collection does not contain the expected relationship objects, the persisted graph may not match the intended business structure.
 
-## 7. Cập nhật graph và ý nghĩa của collection relationship
+## 7. Updating the Graph and the Significance of Relationship Collections
 
-Khi đọc entity có các relationship rồi chỉnh sửa collection và gọi `save`, SDN có thể đồng bộ thay đổi theo trạng thái object graph được ánh xạ. Vì vậy, collection relationship không chỉ là dữ liệu phụ để hiển thị; nó tham gia vào trạng thái persistence của entity.
+When you read an entity with relationships, modify the collection, and call `save`, SDN can synchronize changes according to the state of the mapped object graph. Therefore, the relationship collection is not merely auxiliary data for display; it participates in the persistence state of the entity.
 
-Ví dụ, thêm một nhân viên vào phòng ban đã đọc:
+For example, adding an employee to a previously loaded department:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -297,50 +297,50 @@ public class DepartmentMembershipService {
 }
 ```
 
-Khi xóa một phần tử khỏi collection rồi lưu entity, relationship tương ứng có thể bị xóa theo trạng thái graph mà SDN quản lý; node đích không tự động bị xóa chỉ vì một relationship bị loại bỏ. Hãy phân biệt thao tác xóa cạnh với thao tác xóa node.
+When an element is removed from the collection and the entity is saved, the corresponding relationship may be deleted according to the graph state managed by SDN; the target node is not automatically deleted just because a relationship is removed. Distinguish between deleting an edge and deleting a node.
 
-Không nên tạo một entity gốc mới chỉ chứa `id` và một collection rỗng rồi lưu như thể đó là toàn bộ trạng thái của graph, nếu mục tiêu chỉ là đổi một thuộc tính. Một graph rút gọn có thể không mang đủ thông tin relationship để thể hiện ý định cập nhật. Với cập nhật có phạm vi hẹp, hãy dùng truy vấn Cypher rõ ràng hoặc đọc entity hiện có, sửa phần cần thay đổi rồi lưu.
+You should not create a new root entity containing only an `id` and an empty collection and save it as if it were the entire state of the graph, when the goal is only to change a single property. A stripped-down graph may not carry enough relationship information to express the intended update. For narrow updates, use an explicit Cypher query or read the existing entity, modify what needs to change, and then save.
 
-## 8. Transaction và tính nhất quán của graph
+## 8. Transactions and Graph Consistency
 
-Một lần lưu graph có thể bao gồm nhiều node và relationship. Các thao tác đó cần được thực thi trong transaction để tránh trạng thái ghi dở dang khi một bước thất bại. Các phương thức ghi của repository có transaction theo cấu hình Spring Data; với một use case gồm nhiều lần đọc/ghi hoặc nhiều repository, hãy đặt ranh giới transaction ở service bằng `@Transactional`.
+Saving a graph can involve multiple nodes and relationships. Those operations must execute within a transaction to avoid partial writes if a step fails. Repository write methods are transactional according to Spring Data configuration; for a use case involving multiple reads/writes or multiple repositories, place the transaction boundary at the service layer using `@Transactional`.
 
-Ví dụ `createDepartment` tạo một phòng ban, hai nhân viên và hai relationship. Nếu một thao tác ghi thất bại trong transaction, các thay đổi thuộc transaction đó sẽ rollback cùng nhau. Điều này giúp graph không bị lưu một phần theo ý định của use case.
+For example, `createDepartment` creates one department, two employees, and two relationships. If one write operation fails within the transaction, the changes belonging to that transaction roll back together. This prevents the graph from being partially saved relative to the use case's intent.
 
-Với ứng dụng reactive, hãy dùng reactive repository và transaction manager reactive tương ứng. Không trộn lời gọi imperative hoặc tự mở driver session bên ngoài vào một reactive transaction rồi giả định chúng tự tham gia cùng context.
+For reactive applications, use the corresponding reactive repository and reactive transaction manager. Do not mix imperative calls or manually open an external driver session inside a reactive transaction and assume they automatically participate in the same context.
 
-## 9. Khi nào nên dùng `save`, khi nào nên dùng Cypher trực tiếp?
+## 9. When to Use `save`, and When to Use Direct Cypher?
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Need | Appropriate Approach |
 |---|---|
-| Tạo hoặc cập nhật entity cùng graph relationship đã ánh xạ | `repository.save(entity)` |
-| Thêm một entity liên quan đã tải vào collection relationship | Sửa graph object rồi `save` entity gốc |
-| Cập nhật property của relationship đã ánh xạ | Sửa relationship properties rồi `save` entity gốc |
-| Cập nhật một property trên số lượng lớn node | Cypher trực tiếp qua `@Query` hoặc `Neo4jClient` |
-| Tạo hoặc xóa cạnh theo điều kiện phức tạp | Cypher tường minh qua repository/client |
-| Ghi graph rất lớn hoặc thao tác theo lô | Thiết kế truy vấn Cypher theo lô, tránh dựng toàn bộ graph trong bộ nhớ |
+| Create or update an entity along with its mapped relationship graph | `repository.save(entity)` |
+| Add a loaded related entity to a relationship collection | Modify the object graph, then `save` the root entity |
+| Update properties of a mapped relationship | Modify relationship properties, then `save` the root entity |
+| Update a property across a large number of nodes | Direct Cypher via `@Query` or `Neo4jClient` |
+| Create or delete edges based on complex conditions | Explicit Cypher via repository/client |
+| Write very large graphs or batch operations | Design batched Cypher queries; avoid building the entire graph in memory |
 
-`save` thuận tiện khi graph Java đã phản ánh đúng trạng thái muốn lưu. Cypher trực tiếp phù hợp khi thao tác có phạm vi hẹp, cần cập nhật hàng loạt hoặc cần điều khiển chính xác các cạnh bị tác động. Với Cypher tùy chỉnh, hãy bind tham số và kiểm tra rõ dữ liệu trả về.
+`save` is convenient when the Java graph accurately reflects the state you want to persist. Direct Cypher is suitable when the operation has a narrow scope, requires bulk updates, or needs precise control over which edges are affected. With custom Cypher, bind parameters properly and verify the returned data explicitly.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ `save(root)` chỉ ghi các field của node gốc | Các node và relationship tham chiếu có thể bị bỏ sót trong hiểu biết của người phát triển | Xem toàn bộ object graph được mapping là phạm vi persistence cần kiểm tra |
-| Đưa object target chỉ có ID vào graph mà không hiểu trạng thái của nó | Có thể ghi dữ liệu thiếu hoặc làm thay đổi property ngoài ý muốn | Tải entity hiện có hoặc dùng Cypher tạo cạnh theo ID nghiệp vụ |
-| Lưu entity gốc được tạo rời rạc với collection rỗng | Trạng thái relationship có thể không phản ánh graph hiện tại | Đọc entity hiện có rồi sửa collection hoặc dùng Cypher cập nhật có phạm vi rõ |
-| Quên khai báo `@TargetNode` trong relationship properties | SDN không xác định được node đích của relationship object | Khai báo target node rõ ràng |
-| Tự gán `@RelationshipId` | Can thiệp vào định danh nội bộ do Neo4j/SDN quản lý | Để framework quản lý ID relationship |
-| Thực hiện nhiều thao tác ghi nhưng không có transaction nghiệp vụ | Graph có thể ở trạng thái một phần khi lỗi xảy ra | Đặt `@Transactional` quanh use case |
-| Dùng `save` để cập nhật hàng loạt graph lớn | Tốn bộ nhớ và tạo nhiều thao tác persistence | Dùng Cypher theo lô hoặc thao tác set-based |
+| Assuming `save(root)` only writes the root node's fields | Referenced nodes and relationships may be overlooked in the developer's mental model | Treat the entire mapped object graph as the persistence scope to inspect |
+| Placing an ID-only target object into the graph without understanding its state | May write incomplete data or unintentionally alter properties | Load the existing entity or use Cypher to create the edge by business ID |
+| Saving a separately constructed root entity with an empty collection | Relationship state may not reflect the current graph | Read the existing entity and modify the collection, or use a scoped Cypher update |
+| Forgetting to declare `@TargetNode` in relationship properties | SDN cannot identify the target node of the relationship object | Declare the target node explicitly |
+| Manually assigning `@RelationshipId` | Interferes with internal identifiers managed by Neo4j/SDN | Let the framework manage relationship IDs |
+| Performing multiple write operations without a business transaction | Graph may end up in a partial state when an error occurs | Place `@Transactional` around the use case |
+| Using `save` for bulk updates on large graphs | High memory usage and many persistence operations | Use batched Cypher or set-based operations |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Khi gọi `departmentRepository.save(department)`, vì sao SDN còn phải xử lý các object `Employee` được tham chiếu?
-2. `@Relationship` và `@RelationshipProperties` cung cấp những thông tin gì cho quá trình lưu graph?
-3. Vì sao nên sử dụng entity được trả về từ `save` khi ID được sinh tự động?
-4. Khi muốn thêm một nhân viên đã tồn tại vào phòng ban, vì sao nên tải entity đó trước khi tạo relationship?
-5. Khác biệt giữa xóa relationship khỏi collection và xóa node đích là gì?
-6. Khi nào nên dùng Cypher trực tiếp thay vì lưu toàn bộ object graph bằng repository?
+1. When calling `departmentRepository.save(department)`, why must SDN also process the referenced `Employee` objects?
+2. What information do `@Relationship` and `@RelationshipProperties` provide for the graph-saving process?
+3. Why should you use the entity returned from `save` when IDs are auto-generated?
+4. When adding an existing employee to a department, why should you load that entity before creating the relationship?
+5. What is the difference between removing a relationship from a collection and deleting a target node?
+6. When should you use direct Cypher instead of saving the entire object graph via a repository?
 
-Khi hiểu `save` là thao tác persistence trên graph được ánh xạ từ entity gốc, bạn có thể kiểm soát phạm vi node và relationship bị tác động, tổ chức transaction đúng ranh giới và chọn giữa object mapping với Cypher trực tiếp theo nhu cầu nghiệp vụ.
+By understanding `save` as a persistence operation on the graph mapped from the root entity, you can control the scope of affected nodes and relationships, organize transaction boundaries properly, and choose between object mapping and direct Cypher based on business needs.

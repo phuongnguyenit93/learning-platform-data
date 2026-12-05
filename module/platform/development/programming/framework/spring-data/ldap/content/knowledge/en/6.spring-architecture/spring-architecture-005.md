@@ -1,28 +1,28 @@
-# LdapOperations và LdapTemplate
+# LdapOperations and LdapTemplate
 
-> **Chương:** Kiến trúc Spring  
-> **Module:** SPRING_DATA_LDAP — truy cập directory LDAP bằng repository Spring Data LDAP và Spring LDAP, ánh xạ LDAP entry phân cấp thành đối tượng Java, tìm kiếm/CRUD theo DN, objectClass và schema, kết nối bảo mật và kiểm thử với directory.
+> **Chapter:** Spring Architecture  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directories with Spring Data LDAP repositories and Spring LDAP, mapping hierarchical LDAP entries to Java objects, searching/CRUD by DN, objectClass, and schema, secure connections, and directory testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **`LdapOperations` là interface** với **`LdapTemplate` là implementation** và giải thích vì sao tầng service thường nên phụ thuộc vào abstraction.
-2. Trình bày chuỗi **Spring service → `LdapOperations`/`LdapTemplate` → `ContextSource` → JNDI `DirContext` → LDAP server**.
-3. Phân biệt `search`, `lookup`, `find` và cách chọn `AttributesMapper`, `ContextMapper` hoặc Object-Directory Mapping (ODM).
-4. Viết code tra cứu, tạo mới và cập nhật entry với `LdapOperations`, tạo DN/filter an toàn và hiểu giới hạn nguyên tử của thao tác.
-5. Cấu hình Spring Boot để nhận `LdapTemplate`, nhận diện lỗi bean và lỗi directory, đồng thời biết khi nào không nên thao tác `DirContext` thủ công.
-6. Thiết kế unit test dùng mock `LdapOperations` và integration test dùng directory thực nghiệm.
+1. Distinguish **`LdapOperations` as an interface** from **`LdapTemplate` as an implementation**, and explain why the service layer should generally depend on the abstraction.
+2. Describe the chain **Spring service → `LdapOperations`/`LdapTemplate` → `ContextSource` → JNDI `DirContext` → LDAP server**.
+3. Distinguish `search`, `lookup`, `find`, and how to choose `AttributesMapper`, `ContextMapper`, or Object-Directory Mapping (ODM).
+4. Write code to look up, create, and update entries with `LdapOperations`, construct safe DNs/filters, and understand the atomicity boundaries of operations.
+5. Configure Spring Boot to obtain `LdapTemplate`, recognize bean errors and directory errors, and know when not to manipulate `DirContext` manually.
+6. Design unit tests mocking `LdapOperations` and integration tests against an actual test directory.
 
-## 1. Vị trí của hai API trong kiến trúc Spring LDAP
+## 1. Position of the Two APIs in the Spring LDAP Architecture
 
-Trong một ứng dụng Java thuần sử dụng JNDI, lập trình viên cần tự lấy `DirContext`, gọi `search`/`lookup`/`modifyAttributes`, duyệt `NamingEnumeration`, đóng context và xử lý `NamingException`. Việc đó dễ dẫn đến mã lặp, quên giải phóng tài nguyên và khó kiểm thử.
+In a plain Java application using JNDI, a developer must manually acquire a `DirContext`, call `search`/`lookup`/`modifyAttributes`, iterate over `NamingEnumeration`, close contexts, and handle `NamingException`. That easily leads to boilerplate, forgotten resource cleanup, and hard-to-test code.
 
-Spring LDAP đưa vào hai khái niệm:
+Spring LDAP introduces two concepts:
 
-- **`LdapOperations`** — interface `org.springframework.ldap.core.LdapOperations` định nghĩa tập thao tác LDAP phổ biến. Nó mô tả **có thể làm gì** mà không bắt service phải biết cách mở/đóng context.
-- **`LdapTemplate`** — class `org.springframework.ldap.core.LdapTemplate` **triển khai `LdapOperations`**. Nó thực thi thao tác bằng `ContextSource` và các callback/mapper, quản lý vòng đời context/enumeration khi dùng các API template.
-- **`ContextSource`** — abstraction Spring LDAP cung cấp JNDI context với cấu hình URL, base DN, cách bind, TLS và các chiến lược liên quan. `LdapContextSource` là triển khai thường gặp.
+- **`LdapOperations`** — the `org.springframework.ldap.core.LdapOperations` interface defining the set of common LDAP operations. It describes **what can be done** without forcing services to know how contexts are opened or closed.
+- **`LdapTemplate`** — the `org.springframework.ldap.core.LdapTemplate` class that **implements `LdapOperations`**. It executes operations using `ContextSource` and callbacks/mappers, managing context and enumeration lifecycles when using template APIs.
+- **`ContextSource`** — the Spring LDAP abstraction providing JNDI contexts with configured URLs, base DN, bind method, TLS, and related strategies. `LdapContextSource` is the standard implementation.
 
 ```mermaid
 flowchart TD
@@ -35,27 +35,27 @@ flowchart TD
     H --> C
 ```
 
-**Spring LDAP và Spring Data LDAP không cùng một vai trò.** `LdapOperations`/`LdapTemplate` là API của **Spring LDAP**, còn `LdapRepository` và cơ chế repository proxy thuộc **Spring Data LDAP**. Repository giúp đơn giản hóa CRUD/truy vấn dựa trên ODM; template cho phép điều khiển base DN, scope, filter, attributes và LDAP controls chi tiết hơn.
+**Spring LDAP and Spring Data LDAP do not play the same role.** `LdapOperations`/`LdapTemplate` are APIs of **Spring LDAP**, whereas `LdapRepository` and the repository proxy mechanism belong to **Spring Data LDAP**. Repositories simplify CRUD/queries based on ODM; templates give finer control over base DNs, scopes, filters, attributes, and LDAP controls.
 
-**Không cần cài một LDAP server trong ứng dụng:** `LdapTemplate` là **client**, gửi LDAP requests đến một dịch vụ thư mục như OpenLDAP hoặc Active Directory Domain Services. LDAP server mới là nơi thực thi schema/ACL và lưu entry.
+**You do not install an LDAP server inside the application:** `LdapTemplate` is a **client** sending LDAP requests to a directory service such as OpenLDAP or Active Directory Domain Services. The LDAP server is where schemas/ACLs are enforced and entries are stored.
 
-## 2. Interface và implementation: so sánh trực tiếp
+## 2. Interface and Implementation: Direct Comparison
 
-| Khía cạnh | `LdapOperations` | `LdapTemplate` |
+| Aspect | `LdapOperations` | `LdapTemplate` |
 | --- | --- | --- |
-| Loại Java | Interface | Class triển khai interface |
+| Java kind | Interface | Class implementing the interface |
 | Package | `org.springframework.ldap.core` | `org.springframework.ldap.core` |
-| Vai trò | Định nghĩa contract cho thao tác LDAP | Thực hiện contract, đóng gói JNDI resource management |
-| Có khởi tạo trực tiếp bằng `new`? | Không | Có thể tạo bằng `new LdapTemplate(contextSource)` |
-| Có thể inject qua constructor? | Có, nếu Spring có bean implementation | Có |
-| Dùng cho unit test | Dễ mock/replace abstraction | Có thể mock, nhưng service phụ thuộc implementation cụ thể |
-| Thực thi `search`, `lookup`, `bind`, `modifyAttributes`? | Có, thông qua implementation | Có |
-| Lưu kết quả thành ODM entity | Có API `find`/`create`/`update` trong interface | Hiện thực các API đó |
-| Tạo LDAP connection? | Không, chỉ contract | Nhờ `ContextSource` cấp context khi gọi thao tác |
+| Role | Defines the contract for LDAP operations | Implements the contract, encapsulating JNDI resource management |
+| Can be instantiated directly with `new`? | No | Can be created via `new LdapTemplate(contextSource)` |
+| Can be injected via constructor? | Yes, if Spring has an implementation bean | Yes |
+| Use in unit tests | Easy to mock/replace the abstraction | Can be mocked, though the service depends on a concrete implementation |
+| Executes `search`, `lookup`, `bind`, `modifyAttributes`? | Yes, via the implementation | Yes |
+| Maps results to ODM entities | Has `find`/`create`/`update` APIs in the interface | Implements those APIs |
+| Creates LDAP connections? | No, only a contract | Relies on `ContextSource` to supply contexts when operations are called |
 
-Nhiều ứng dụng chỉ cần autowire `LdapOperations` ở tầng service và để Spring Boot tạo `LdapTemplate`. Điều này tương tự nguyên tắc “lập trình theo interface”, nhưng **không bắt buộc** mọi service phải đổi từ `LdapTemplate` sang interface nếu ứng dụng cần gọi method chỉ có trên implementation.
+Many applications simply autowire `LdapOperations` at the service layer and let Spring Boot provide `LdapTemplate`. This follows the "program to an interface" principle, though **not every service is required** to switch from `LdapTemplate` to the interface if the application needs methods only present on the implementation.
 
-Ví dụ constructor injection theo interface:
+Example of constructor injection against the interface:
 
 ```java
 package com.example.directory.service;
@@ -72,15 +72,15 @@ public class DirectoryPeopleService {
         this.ldap = ldap;
     }
 
-    // Các method của service sẽ dùng ldap.search/lookup/modifyAttributes...
+    // Service methods will use ldap.search/lookup/modifyAttributes...
 }
 ```
 
-Nếu ứng dụng có **nhiều `LdapOperations`/`LdapTemplate` bean** vì kết nối nhiều directory, Spring sẽ không biết nên inject bean nào nếu không có `@Qualifier` hoặc `@Primary`. Đó là vấn đề **wiring Spring**, khác với lỗi kết nối/bind LDAP server.
+If an application has **multiple `LdapOperations`/`LdapTemplate` beans** because it connects to multiple directories, Spring will not know which bean to inject without `@Qualifier` or `@Primary`. That is a **Spring wiring** issue, separate from LDAP server connection/bind errors.
 
-## 3. Spring Boot tự cấu hình `LdapTemplate` như thế nào?
+## 3. How Does Spring Boot Auto-Configure `LdapTemplate`?
 
-Với dự án Spring Boot có parent/BOM để quản lý dependency, thêm starter:
+For a Spring Boot project using a parent/BOM for dependency management, add the starter:
 
 ```xml
 <dependency>
@@ -89,7 +89,7 @@ Với dự án Spring Boot có parent/BOM để quản lý dependency, thêm sta
 </dependency>
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```groovy
 dependencies {
@@ -97,9 +97,9 @@ dependencies {
 }
 ```
 
-Spring Boot có thể tạo `LdapContextSource` dựa trên `spring.ldap.*` và cung cấp `LdapTemplate` khi classpath, auto-configuration và bean conditions phù hợp.
+Spring Boot can create an `LdapContextSource` from `spring.ldap.*` and provide `LdapTemplate` when the classpath, auto-configuration, and bean conditions match.
 
-Ví dụ `application.yml` cho **LDAP server thử nghiệm**:
+Example `application.yml` for a **test LDAP server**:
 
 ```yaml
 spring:
@@ -110,18 +110,18 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Giải thích:
+Explanation:
 
-- `urls` là endpoint LDAP. `localhost` chỉ đúng nếu LDAP server nằm trong cùng môi trường mạng với tiến trình ứng dụng.
-- `base` là **base DN** của `ContextSource`. Các DN truyền vào template thường được hiểu **tương đối với base này**.
-- `username` là danh tính bind (có thể là full DN, tùy server); `password` lấy từ biến môi trường/secret manager.
-- Với production, sử dụng **LDAPS hoặc StartTLS** theo directory, xác thực certificate/trust chain và giới hạn quyền tài khoản dịch vụ. Không gửi simple bind password qua kết nối không mã hóa trên mạng không tin cậy.
+- `urls` is the LDAP endpoint. `localhost` is only valid if the LDAP server runs on the same network host as the application process.
+- `base` is the **base DN** of the `ContextSource`. DNs passed to the template are generally interpreted **relative to this base**.
+- `username` is the bind identity (which can be a full DN, depending on the server); `password` comes from an environment variable or secret manager.
+- In production, use **LDAPS or StartTLS** per directory policy, verify certificates/trust chains, and restrict service account privileges. Never send simple bind passwords over unencrypted connections on untrusted networks.
 
-**Trong Boot thông thường, không cần khai báo thủ công `@Bean LdapTemplate`.** Hãy kiểm tra auto-configuration trước khi thêm bean, tránh tạo hai template hoặc làm template trỏ nhầm `ContextSource`.
+**In standard Boot apps, do not manually declare `@Bean LdapTemplate`.** Check auto-configuration before adding beans to avoid creating duplicate templates or pointing a template to the wrong `ContextSource`.
 
-### Khi không dùng auto-configuration
+### When not using auto-configuration
 
-Ví dụ nếu một hệ thống Spring không dùng Boot hoặc có nhiều source cần điều khiển rõ:
+Example if a Spring system does not use Boot or has multiple sources requiring explicit control:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -140,13 +140,13 @@ public class LdapTemplateConfiguration {
 }
 ```
 
-Đoạn này **giả định** bean `peopleContextSource` đã tồn tại và được chọn đúng. Nếu có nhiều source, thêm `@Qualifier("peopleContextSource")` cho tham số hoặc đặt tên/`@Primary` phù hợp. Với ví dụ đơn giản chỉ một `ContextSource`, có thể inject trực tiếp.
+This snippet **assumes** the `peopleContextSource` bean already exists and is uniquely resolved. If multiple sources exist, add `@Qualifier("peopleContextSource")` on the parameter or configure naming/`@Primary` appropriately. In a simple example with only one `ContextSource`, direct injection works.
 
-Khi tạo bean có kiểu khai báo `LdapOperations`, code chỉ inject `LdapOperations` vẫn hoạt động. Nếu các thành phần khác yêu cầu đúng `LdapTemplate`, cần khai báo bean với type phù hợp và tránh các vấn đề bean discovery theo kiểu. Khi dùng Spring Data LDAP repository có nhiều template, chọn rõ `ldapTemplateRef` trong `@EnableLdapRepositories` theo tên bean thực tế.
+When declaring a bean with return type `LdapOperations`, code injecting `LdapOperations` will work. If other components require the concrete `LdapTemplate` type, declare the bean with the appropriate type to avoid type-based bean discovery issues. When using Spring Data LDAP repositories with multiple templates, explicitly specify `ldapTemplateRef` in `@EnableLdapRepositories` matching the actual bean name.
 
-## 4. `ContextSource` và vòng đời `DirContext`
+## 4. `ContextSource` and the `DirContext` Lifecycle
 
-Quy trình đơn giản của `ldap.search(...)`:
+Simplified flow of `ldap.search(...)`:
 
 ```mermaid
 sequenceDiagram
@@ -156,27 +156,27 @@ sequenceDiagram
     participant LDAP as Directory server
     S->>T: search(query, mapper)
     T->>CS: getReadOnlyContext()
-    CS->>LDAP: Kết nối/bind theo cấu hình
+    CS->>LDAP: Connect/bind as configured
     LDAP-->>CS: LDAP context
     T->>LDAP: SearchRequest(base, scope, filter)
     LDAP-->>T: SearchResult entries
-    T->>T: Mapper chuyển attributes/context thành DTO
+    T->>T: Mapper converts attributes/context into DTO
     T->>CS: close / release context
     T-->>S: List<DTO>
 ```
 
-`LdapTemplate` quản lý phần “plumbing” thường gặp:
+`LdapTemplate` handles the routine plumbing:
 
-1. Mượn/tạo `DirContext` phù hợp từ `ContextSource`.
-2. Gọi operation JNDI.
-3. Duyệt và đóng `NamingEnumeration` sau search.
-4. Ánh xạ dữ liệu bằng callback/mapper được truyền vào.
-5. Giải phóng/đóng context trong luồng xử lý phù hợp.
-6. Chuyển các lỗi JNDI `NamingException` sang hệ exception của Spring LDAP.
+1. Borrows/creates an appropriate `DirContext` from `ContextSource`.
+2. Invokes the JNDI operation.
+3. Iterates and closes the `NamingEnumeration` after searching.
+4. Maps data using the supplied callback/mapper.
+5. Releases/closes the context within the proper execution flow.
+6. Translates JNDI `NamingException` errors into Spring LDAP's exception hierarchy.
 
-**Đóng context không nhất thiết đóng TCP socket vật lý.** Khi dùng `PooledContextSource`, `close()` trên context wrapper thường có ý nghĩa **trả context về pool**. Pooling, referral và TLS phải được cấu hình riêng; `LdapTemplate` không tự quyết định chính sách kết nối cho production.
+**Closing a context does not necessarily close a physical TCP socket.** When using `PooledContextSource`, calling `close()` on the context wrapper typically means **returning the context to the pool**. Pooling, referrals, and TLS must be configured separately; `LdapTemplate` does not decide production connection policies on its own.
 
-Nếu bạn **tự lấy context** từ `ContextSource`, trách nhiệm đóng context thuộc về code của bạn:
+If you **acquire a context directly** from `ContextSource`, closing it is your code's responsibility:
 
 ```java
 import javax.naming.NamingException;
@@ -186,37 +186,37 @@ import org.springframework.ldap.core.ContextSource;
 public void doLowLevelRead(ContextSource contextSource) throws NamingException {
     DirContext context = contextSource.getReadOnlyContext();
     try {
-        // Thực hiện thao tác JNDI thật sự khi cần API thấp hơn template.
+        // Perform actual JNDI operations when an API lower than template is needed.
     } finally {
         context.close();
     }
 }
 ```
 
-Đoạn trên chỉ minh họa lifecycle; không cần đi đường này để thực hiện một `search`/`lookup` thông thường. Đừng giữ `DirContext` trong field singleton hoặc chia sẻ giữa nhiều thread.
+The snippet above only illustrates lifecycle management; you do not need to go this route for an ordinary `search`/`lookup`. Never hold a `DirContext` in a singleton field or share it across multiple threads.
 
-## 5. `search`, `lookup`, `find`: chọn đúng API theo mục tiêu
+## 5. `search`, `lookup`, `find`: Choosing the Right API for the Goal
 
-| Mục tiêu | API `LdapOperations` | Dữ liệu đầu vào | Kết quả |
+| Goal | `LdapOperations` API | Input data | Result |
 | --- | --- | --- | --- |
-| Tìm nhiều entry theo điều kiện | `search(LdapQuery, AttributesMapper<T>)` | Base, scope, filter, attribute list | `List<T>` từ attributes |
-| Tìm nhiều entry và lấy thêm context/DN | `search(LdapQuery, ContextMapper<T>)` | `LdapQuery`, mapper | `List<T>` từ `DirContextOperations` |
-| Biết DN chính xác, muốn đọc attribute | `lookup(dn, AttributesMapper<T>)` | DN tương đối, mapper | Một object |
-| Biết DN, cần adapter để sửa | `lookupContext(dn)` | DN | `DirContextOperations` |
-| Tìm và tự ánh xạ sang ODM entity | `find(LdapQuery, Class<T>)` | Query, entity class có `@Entry`/`@Id` | `List<T>` |
-| Tìm **đúng một** ODM entity | `findOne(LdapQuery, Class<T>)` | Query, class entity | Entity hoặc exception nếu số match sai |
-| Tạo ODM entity mới | `create(entity)` | Object có ODM annotations | Thao tác thêm entry |
-| Cập nhật ODM entity | `update(entity)` | Object ánh xạ entry hiện có | Cập nhật; có thể gồm bước đọc/ghi |
-| Đọc/ghi attribute trực tiếp | `bind(ctx)`, `modifyAttributes(...)` | DN, objectClasses/attributes hoặc change list | LDAP Add/Modify |
-| Đổi tên/xóa | `rename(...)`, `unbind(...)` | DN | LDAP ModifyDN/Delete |
+| Find multiple entries matching criteria | `search(LdapQuery, AttributesMapper<T>)` | Base, scope, filter, attribute list | `List<T>` from attributes |
+| Find multiple entries and also read context/DN | `search(LdapQuery, ContextMapper<T>)` | `LdapQuery`, mapper | `List<T>` from `DirContextOperations` |
+| Know the exact DN and want to read attributes | `lookup(dn, AttributesMapper<T>)` | Relative DN, mapper | Single object |
+| Know the DN and need an adapter to edit | `lookupContext(dn)` | DN | `DirContextOperations` |
+| Find and auto-map to ODM entities | `find(LdapQuery, Class<T>)` | Query, entity class with `@Entry`/`@Id` | `List<T>` |
+| Find **exactly one** ODM entity | `findOne(LdapQuery, Class<T>)` | Query, entity class | Entity or exception if match count is wrong |
+| Create a new ODM entity | `create(entity)` | Object with ODM annotations | Add-entry operation |
+| Update an ODM entity | `update(entity)` | Object mapped to existing entry | Update; may involve read/write steps |
+| Read/write attributes directly | `bind(ctx)`, `modifyAttributes(...)` | DN, objectClasses/attributes or change list | LDAP Add/Modify |
+| Rename/delete | `rename(...)`, `unbind(...)` | DN | LDAP ModifyDN/Delete |
 
-**`lookup` khác `search`:** `lookup` dùng **DN cụ thể**, không cần filter lựa chọn nhiều entry. `search` duyệt tập entry từ search base với phạm vi và điều kiện. Nếu bạn đã biết DN chính xác và chỉ cần đọc một entry, dùng `lookup` thường biểu đạt ý định rõ hơn.
+**`lookup` vs. `search`:** `lookup` uses a **specific DN** and needs no filter to select among multiple entries. `search` scans a set of entries from a search base using a scope and filter. If you already know the exact DN and only need to read one entry, `lookup` usually expresses the intent more clearly.
 
-**`find` khác `search`:** `find` cần entity class có metadata ODM, dùng annotations để map LDAP entry sang Java object. `search` với mapper phù hợp khi chỉ cần một vài attribute, dữ liệu trả về không nhất thiết là entity đầy đủ, hoặc bạn cần điều khiển kết quả khác với mapping ODM.
+**`find` vs. `search`:** `find` requires an entity class with ODM metadata, using annotations to map LDAP entries to Java objects. `search` with a mapper is appropriate when you only need a few attributes, the returned data does not need to be a full entity, or you want control over results beyond ODM mapping.
 
-## 6. `AttributesMapper`: ánh xạ chỉ các thuộc tính cần đọc
+## 6. `AttributesMapper`: Mapping Only the Needed Attributes
 
-Giả sử directory có cây:
+Suppose the directory has the tree:
 
 ```text
 dc=example,dc=org
@@ -225,7 +225,7 @@ dc=example,dc=org
     └── uid=mai
 ```
 
-Entry mẫu:
+Sample entry:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -239,9 +239,9 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-`inetOrgPerson` kế thừa `cn` và `sn` bắt buộc từ `person`; `uid` và `mail` là thuộc tính được phép, còn `uid` trong ví dụ cũng tham gia RDN.
+`inetOrgPerson` inherits mandatory `cn` and `sn` from `person`; `uid` and `mail` are allowed attributes, and `uid` in the example also serves as the RDN.
 
-Tầng service chỉ cần `uid` và `cn`, không cần toàn bộ entry:
+The service layer only needs `uid` and `cn`, not the entire entry:
 
 ```java
 package com.example.directory.service;
@@ -266,7 +266,7 @@ public class DirectoryLookupService {
 
     public List<PersonSummary> findByUid(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         return ldap.search(
@@ -286,19 +286,19 @@ public class DirectoryLookupService {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `query().base("ou=people")` đặt search base **tương đối** với `spring.ldap.base=dc=example,dc=org`.
-- `attributes("uid","cn")` yêu cầu server chỉ trả những attribute cần dùng, giúp giảm dữ liệu truyền và hạn chế việc xử lý thông tin không cần thiết.
-- `where("uid").is(uid)` xây filter với giá trị được encode phù hợp, an toàn hơn nối `"(uid=" + uid + ")"` từ input.
-- `countLimit(25)` giới hạn số kết quả **của một search**, không cung cấp cookie trang kế của LDAP paging.
-- `AttributesMapper<T>` nhận `javax.naming.directory.Attributes` và trả một object Java. Khi field như `mail` là tùy chọn, phải kiểm tra `attributes.get("mail")` có null không trước khi gọi `get()`.
+- `query().base("ou=people")` sets the search base **relative** to `spring.ldap.base=dc=example,dc=org`.
+- `attributes("uid","cn")` instructs the server to return only the needed attributes, reducing data transfer and avoiding processing unnecessary fields.
+- `where("uid").is(uid)` builds a filter with properly encoded values, safer than concatenating `"(uid=" + uid + ")"` from input.
+- `countLimit(25)` limits the result count **of a single search**; it does not provide a next-page cookie for LDAP paging.
+- `AttributesMapper<T>` receives `javax.naming.directory.Attributes` and returns a Java object. When a field like `mail` is optional, check whether `attributes.get("mail")` is null before calling `get()`.
 
-Các phép cast `(String)` giả định server trả giá trị attribute kiểu chuỗi. Với binary attribute hoặc kiểu khác, mapper cần xử lý đúng kiểu dữ liệu và schema thực tế.
+The `(String)` casts assume the server returns string-typed attribute values. For binary attributes or other types, the mapper must handle the actual data types and schema.
 
-### `ContextMapper` khác gì?
+### How is `ContextMapper` different?
 
-`ContextMapper<T>` nhận đối tượng context của entry được trả về, thường là `DirContextAdapter`/`DirContextOperations` dưới cấu hình mặc định. Nó có ích khi cần đọc thêm thông tin context, DN hoặc sử dụng các convenience methods:
+`ContextMapper<T>` receives the returned entry's context object, typically `DirContextAdapter`/`DirContextOperations` under the default configuration. It is useful when you need additional context information, the DN, or convenience methods:
 
 ```java
 import org.springframework.ldap.core.ContextMapper;
@@ -313,13 +313,13 @@ List<String> names = ldap.search(
 );
 ```
 
-`AttributesMapper` phù hợp với DTO nhỏ chỉ dùng các attribute. `ContextMapper` phù hợp khi cần đối tượng context, DN và API của `DirContextOperations`. Tránh lưu `DirContextOperations` vừa nhận được vào một singleton để xử lý tùy ý sau này; ưu tiên chuyển đổi thành DTO bất biến.
+`AttributesMapper` suits small DTOs that only need attributes. `ContextMapper` suits cases needing the context object, DN, and `DirContextOperations` API. Avoid storing the received `DirContextOperations` into a singleton for later arbitrary processing; prefer converting it into an immutable DTO.
 
-Trong dự án có custom `DirObjectFactory`, object được truyền vào `ContextMapper` có thể khác `DirContextAdapter`; ví dụ trên dựa trên factory mặc định của Spring LDAP.
+In projects with a custom `DirObjectFactory`, the object passed to `ContextMapper` may differ from `DirContextAdapter`; the example above relies on Spring LDAP's default factory.
 
-## 7. Dùng ODM với `find` khi cần entity hoàn chỉnh
+## 7. Using ODM with `find` When a Complete Entity Is Needed
 
-`Spring LDAP ODM` ánh xạ entry theo annotations thay vì tự viết mapper cho từng query:
+`Spring LDAP ODM` maps entries via annotations instead of writing a custom mapper for every query:
 
 ```java
 package com.example.directory.ldap;
@@ -376,7 +376,7 @@ public class DirectoryPerson {
 }
 ```
 
-Dùng interface `LdapOperations` để truy vấn ODM:
+Using the `LdapOperations` interface for ODM queries:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -391,9 +391,9 @@ public List<DirectoryPerson> findNguyen(LdapOperations ldap) {
 }
 ```
 
-Phương thức `find` chỉ trả các entry vừa khớp điều kiện LDAP, vừa được ánh xạ đúng kiểu entity. **`@Entry` mô tả schema của entry**, không sinh ra `objectClass`/`cn`/`sn` khi dữ liệu LDAP đã thiếu. Khi tạo mới, directory server vẫn kiểm tra các thuộc tính `MUST` theo schema.
+The `find` method only returns entries that both match the LDAP condition and map cleanly to the entity type. **`@Entry` describes the entry's schema**; it does not fabricate `objectClass`/`cn`/`sn` when the LDAP data lacks them. When creating new entries, the directory server still enforces `MUST` attributes per schema.
 
-Nếu muốn mô hình repository:
+If you want the repository model:
 
 ```java
 package com.example.directory.ldap;
@@ -407,15 +407,15 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Repository là cách diễn đạt nghiệp vụ thuận tiện với truy vấn cố định và CRUD theo entity. Khi cần tùy chỉnh search scope, attributes, timeout, filter điều kiện phức tạp hoặc LDAP controls, `LdapOperations`/`LdapTemplate` là lựa chọn chủ động hơn.
+Repositories are convenient for expressing fixed queries and entity-based CRUD. When you need custom search scopes, attributes, timeouts, complex filter conditions, or LDAP controls, `LdapOperations`/`LdapTemplate` gives more direct control.
 
-**Không giả định repository LDAP có đầy đủ `JOIN`, `Pageable`, `Sort` hoặc transaction đa bảng như JPA**. LDAP thao tác trên cây entry và các search controls của giao thức.
+**Do not assume LDAP repositories provide full `JOIN`, `Pageable`, `Sort`, or multi-table transactions like JPA.** LDAP operates on entry trees and protocol search controls.
 
-## 8. Tạo entry mới bằng `bind(DirContextOperations)`
+## 8. Creating a New Entry with `bind(DirContextOperations)`
 
-Một entry LDAP cần **DN**, `objectClass` và các thuộc tính `MUST` hợp lệ. Nếu chỉ dùng `person`/`inetOrgPerson` mà bỏ `sn` hoặc `cn`, directory có thể trả `objectClassViolation (65)`.
+An LDAP entry requires a **DN**, `objectClass`, and valid `MUST` attributes. If you use `person`/`inetOrgPerson` and omit `sn` or `cn`, the directory may return `objectClassViolation (65)`.
 
-Mẫu tạo mới rõ ràng:
+Explicit creation pattern:
 
 ```java
 import javax.naming.Name;
@@ -437,7 +437,7 @@ public final class DirectoryPersonWriter {
                 || cn == null || cn.isBlank()
                 || sn == null || sn.isBlank()) {
             throw new IllegalArgumentException(
-                "uid, cn, sn là bắt buộc");
+                "uid, cn, and sn are required");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -457,17 +457,17 @@ public final class DirectoryPersonWriter {
 }
 ```
 
-DN tạo ra là `uid=linh,ou=people` **tương đối với** `spring.ldap.base=dc=example,dc=org`. `LdapNameBuilder` escape giá trị RDN đúng cách; **escaping của DN khác với escaping LDAP search filter**.
+The resulting DN is `uid=linh,ou=people` **relative to** `spring.ldap.base=dc=example,dc=org`. `LdapNameBuilder` escapes RDN values properly; **DN escaping is different from LDAP search filter escaping**.
 
-**`bind` là tạo mới, không phải upsert.** Nếu DN đã tồn tại, máy chủ thường trả LDAP result code 68 (`entryAlreadyExists`), Spring LDAP có thể dịch sang `NameAlreadyBoundException`. Không dùng `rebind` để tự động ghi đè entry hiện hữu nếu chưa xác minh identity và chính sách cập nhật.
+**`bind` is a create operation, not an upsert.** If the DN already exists, the server usually returns LDAP result code 68 (`entryAlreadyExists`), which Spring LDAP can translate to `NameAlreadyBoundException`. Never use `rebind` to silently overwrite existing entries without verifying identity and update policy.
 
-Cần tạo sẵn OU `ou=people,dc=example,dc=org` và có quyền ghi. Đoạn này không yêu cầu `@Entry` vì dùng `DirContextAdapter` để khai báo thuộc tính trực tiếp.
+The OU `ou=people,dc=example,dc=org` must already exist and the account must have write permission. This snippet does not require `@Entry` because it uses `DirContextAdapter` to declare attributes directly.
 
-## 9. Cập nhật một entry: `lookupContext` và `modifyAttributes`
+## 9. Updating an Entry: `lookupContext` and `modifyAttributes`
 
-Có hai cách phổ biến.
+There are two common approaches.
 
-### Cách A — Đọc adapter rồi chỉ sửa các thuộc tính thay đổi
+### Approach A — Read the adapter and modify only the changed attributes
 
 ```java
 import javax.naming.Name;
@@ -488,9 +488,9 @@ public void updatePhone(LdapOperations ldap, String uid, String phone) {
 }
 ```
 
-`lookupContext` **đọc entry trước**, `modifyAttributes` **ghi các modifications sau**. Đây là **hai LDAP operations**; client khác có thể sửa entry trong khoảng giữa. `DirContextOperations` theo dõi các thuộc tính đã thay đổi và truyền các `ModificationItem` tương ứng khi ghi.
+`lookupContext` **reads the entry first**, and `modifyAttributes` **writes the modifications afterward**. These are **two separate LDAP operations**; another client could modify the entry in between. `DirContextOperations` tracks changed attributes and sends the corresponding `ModificationItem` entries when writing.
 
-### Cách B — Gửi một `ModifyRequest` tường minh
+### Approach B — Send an explicit `ModifyRequest`
 
 ```java
 import javax.naming.Name;
@@ -516,32 +516,32 @@ public void updateContact(LdapOperations ldap, Name dn,
 }
 ```
 
-Đây là **một ModifyRequest trên một entry** chứa hai modification. Theo LDAPv3 RFC 4511, các thay đổi trong **cùng một ModifyRequest** được áp dụng **nguyên tử**. Nhưng **hai lời gọi `modifyAttributes` riêng rẽ**, hoặc một lời gọi sửa user tiếp theo bằng lời gọi sửa group, **không tự tạo một transaction đa entry**.
+This is **a single ModifyRequest on a single entry** containing two modifications. According to LDAPv3 RFC 4511, changes within the **same ModifyRequest** are applied **atomically**. However, **two separate `modifyAttributes` calls**, or one call modifying a user followed by one modifying a group, **do not automatically form a multi-entry transaction**.
 
-Khi cần xác nhận dữ liệu không bị người khác sửa giữa lúc đọc và ghi, dùng cơ chế kiểm tra cạnh tranh được directory hỗ trợ (ví dụ LDAP Assertion Control RFC 4528), thay vì chỉ so sánh trong Java rồi gửi request độc lập.
+When you need to ensure data was not modified by someone else between read and write, use concurrency checks supported by the directory (such as LDAP Assertion Control, RFC 4528), rather than only comparing values in Java and sending an independent request.
 
-**`rebind` khác `modifyAttributes`:** `rebind` thay thế entry và có thể làm mất dữ liệu không được ánh xạ; chỉ dùng khi có thiết kế thay thế hoàn chỉnh. Không dùng như một “cách sửa nhanh” cho duplicate DN.
+**`rebind` vs. `modifyAttributes`:** `rebind` replaces the entire entry and can discard unmapped attributes; only use it when full replacement is intentionally designed. Never use it as a "quick fix" for duplicate DNs.
 
-## 10. Cách xử lý exception của `LdapTemplate`
+## 10. How `LdapTemplate` Handles Exceptions
 
-JNDI có các exception checked như `javax.naming.NamingException` và các subtype. Template chuyển nhiều lỗi này thành exception **unchecked** của Spring LDAP thông qua cơ chế exception translation.
+JNDI defines checked exceptions such as `javax.naming.NamingException` and its subtypes. The template converts many of these errors into Spring LDAP **unchecked** exceptions via its exception translation mechanism.
 
-Bảng chẩn đoán:
+Diagnostic table:
 
-| Triệu chứng LDAP | Exception Spring LDAP thường gặp | Xử lý ưu tiên |
+| LDAP Symptom | Typical Spring LDAP Exception | First Action |
 | --- | --- | --- |
-| DN chưa tồn tại (`noSuchObject=32`) | `NameNotFoundException` | Kiểm tra base DN, OU, quyền đọc |
-| Tạo trùng DN (`entryAlreadyExists=68`) | `NameAlreadyBoundException` | Trả conflict/idempotency có xác minh |
-| Vi phạm `objectClass`/`MUST` (`65`) | `SchemaViolationException` | Soát `@Entry`, `cn`/`sn`, schema |
-| Quyền không đủ (`50`) | `NoPermissionException` | Kiểm tra bind identity và ACL |
-| Bind sai (`49`) | `AuthenticationException` | Kiểm tra thông tin xác thực/policy |
-| Mất mạng/LDAP server không sẵn sàng | `CommunicationException` hoặc lỗi kết nối liên quan | Kiểm tra DNS, port, TLS, timeout |
+| DN does not exist (`noSuchObject=32`) | `NameNotFoundException` | Check base DN, OU, read permissions |
+| Duplicate DN on create (`entryAlreadyExists=68`) | `NameAlreadyBoundException` | Return conflict / verified idempotency |
+| `objectClass`/`MUST` violation (`65`) | `SchemaViolationException` | Review `@Entry`, `cn`/`sn`, schema |
+| Insufficient permissions (`50`) | `NoPermissionException` | Check bind identity and ACLs |
+| Invalid bind (`49`) | `AuthenticationException` | Check credentials/policy |
+| Network outage / LDAP server unavailable | `CommunicationException` or related connection error | Check DNS, port, TLS, timeouts |
 
-**Không dựa tuyệt đối vào một ánh xạ exception class ↔ LDAP result code**: cách JNDI và server diễn giải có thể khác theo sản phẩm; phải xem **`Caused by`**, LDAP result code và thời điểm lỗi.
+**Do not rely rigidly on a 1:1 exception class ↔ LDAP result code mapping**: JNDI and servers may interpret codes differently depending on the product; always inspect **`Caused by`**, the LDAP result code, and when the error occurred.
 
-Nếu request bị timeout hoặc connection reset **trước khi nhận response**, không thể luôn biết server đã ghi hay chưa. Với Add, hãy đọc lại DN và xác minh identity trước khi retry; với Modify, so sánh trạng thái mong muốn để tránh ghi đè/cộng dồn sai.
+If a request times out or the connection resets **before receiving a response**, you cannot always know whether the server applied the write. For Add, re-read the DN and verify identity before retrying; for Modify, compare against the desired state to avoid incorrect overwrites or duplicate additions.
 
-Ví dụ phân loại lỗi tạo entry:
+Example of classifying entry-creation errors:
 
 ```java
 import org.springframework.ldap.NameAlreadyBoundException;
@@ -553,36 +553,36 @@ public void register(DirectoryPersonWriter writer,
         writer.create(uid, cn, sn);
     } catch (NameAlreadyBoundException ex) {
         throw new IllegalStateException(
-            "Định danh người dùng đã tồn tại", ex);
+            "User identifier already exists", ex);
     } catch (SchemaViolationException ex) {
         throw new IllegalArgumentException(
-            "Entry không đáp ứng objectClass/schema", ex);
+            "Entry does not satisfy objectClass/schema", ex);
     }
 }
 ```
 
-Code minh họa tầng service; với REST API, nên chuyển thành mã lỗi nghiệp vụ phù hợp thay vì trả toàn bộ exception/stack trace ra bên ngoài. Không log password, LDAP search filter chứa PII hoặc tên tài khoản bind nhạy cảm.
+This illustrates service-layer code; in a REST API, translate these into appropriate business error codes instead of exposing raw exceptions or stack traces externally. Never log passwords, LDAP search filters containing PII, or sensitive bind account names.
 
-## 11. LdapTemplate có thread-safe không? Có transaction tự động không?
+## 11. Is `LdapTemplate` Thread-Safe? Does It Have Automatic Transactions?
 
-`LdapTemplate` thường được dùng như **Spring singleton bean** bởi nhiều service/request. Với cách dùng thông thường, mỗi lời gọi template lấy context riêng từ `ContextSource` hoặc pool và quản lý tài nguyên trong phạm vi lời gọi. **Đừng giữ state riêng của một request trong field của singleton**; mapper không có state hoặc chỉ giữ state bất biến sẽ dễ tái sử dụng an toàn hơn.
+`LdapTemplate` is normally used as a **Spring singleton bean** across many services and requests. Under normal usage, each template call obtains its own context from `ContextSource` or a pool and manages resources within the scope of that call. **Never store per-request state in fields of a singleton**; stateless mappers or mappers holding only immutable state are safe to reuse.
 
-Nếu bạn tự duy trì một `DirContext` lấy từ pool rồi đưa cho nhiều thread, đây là lỗi quản lý tài nguyên — không phải yêu cầu của template. Pooling phải giới hạn kết nối, kiểm tra context hỏng và tránh tái sử dụng context bind bằng danh tính người dùng khác.
+If you manually hold onto a `DirContext` obtained from a pool and pass it to multiple threads, that is a resource-management bug — not a requirement of the template. Pooling must bound connections, validate broken contexts, and avoid reusing contexts bound under another user's identity.
 
-Về transaction:
+Regarding transactions:
 
-- Một `ModifyRequest` có nhiều thay đổi thuộc tính **của một entry** được LDAP xử lý nguyên tử.
-- Hai operation LDAP trên **hai entry** khác nhau không tự được rollback chung khi operation sau lỗi.
-- `@Transactional` của JPA/JDBC không tự bao phủ LDAP. Spring LDAP có **compensating transaction** tùy cấu hình nhưng không tương đương server-side ACID đa entry.
-- Một số directory hỗ trợ LDAP transaction extension RFC 5805, nhưng đây là tính năng **tùy chọn**, không phải `LdapTemplate` mặc định tự kích hoạt.
+- A single `ModifyRequest` with multiple attribute changes **on one entry** is processed atomically by LDAP.
+- Two LDAP operations on **two separate entries** are not automatically rolled back together if the second operation fails.
+- JPA/JDBC `@Transactional` does not automatically cover LDAP. Spring LDAP has **compensating transactions** depending on configuration, but they are not equivalent to server-side multi-entry ACID transactions.
+- Some directories support the LDAP transaction extension (RFC 5805), but this is an **optional** feature, not enabled automatically by `LdapTemplate`.
 
-Khi cần paging LDAP theo RFC 2696, không dùng `countLimit` như một “trang tiếp” và không giả định mỗi lần `search` sẽ giữ cùng kết nối qua nhiều request. Có thể cần LDAP paged results controls và `SingleContextSource` tùy API/phiên bản, đồng thời kiểm tra server thực sự hỗ trợ.
+When LDAP paging per RFC 2696 is required, do not treat `countLimit` as a "next page" and do not assume consecutive `search` calls keep the same connection across requests. You may need LDAP paged results controls and `SingleContextSource` depending on the API/version, and you must verify that the server actually supports them.
 
-## 12. Đơn vị kiểm thử: mock `LdapOperations` thay vì gọi directory thật
+## 12. Unit Testing: Mock `LdapOperations` Instead of Calling a Real Directory
 
-Vì service có constructor nhận interface, unit test có thể thay `LdapOperations` bằng mock. Điều này cho phép kiểm tra logic validation, mapping kết quả và cách xử lý lỗi **không phụ thuộc mạng LDAP**.
+Because the service constructor accepts the interface, unit tests can substitute `LdapOperations` with a mock. This lets you verify validation logic, result mapping, and error handling **without depending on an LDAP network connection**.
 
-Ví dụ JUnit 5 + Mockito, với `DirectoryLookupService` ở mục 6:
+JUnit 5 + Mockito example, using `DirectoryLookupService` from Section 6:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -639,11 +639,11 @@ class DirectoryLookupServiceTest {
 }
 ```
 
-Unit test mock **không chứng minh** rằng filter được LDAP server chấp nhận, DN được ghép đúng, schema `inetOrgPerson` tồn tại hay credentials có đủ quyền. Những phần đó cần **integration test** với directory.
+Mocked unit tests **do not prove** that the filter is accepted by the LDAP server, that the DN is assembled correctly, that the `inetOrgPerson` schema exists, or that credentials have sufficient permissions. Those aspects require **integration tests** against a directory.
 
-### Kiểm thử tích hợp với LDAP server dành cho test
+### Integration testing with a test LDAP server
 
-Spring Boot có hỗ trợ **UnboundID embedded LDAP** khi có dependency:
+Spring Boot supports **UnboundID embedded LDAP** when the dependency is present:
 
 ```xml
 <dependency>
@@ -653,7 +653,7 @@ Spring Boot có hỗ trợ **UnboundID embedded LDAP** khi có dependency:
 </dependency>
 ```
 
-Ví dụ `application-test.yml` (đọc cùng cấu hình của nhánh Spring Boot đang dùng):
+Example `application-test.yml` (verify against the exact configuration of the Spring Boot version in use):
 
 ```yaml
 spring:
@@ -664,112 +664,112 @@ spring:
     base: "dc=example,dc=org"
 ```
 
-Cần tạo **file `test-users.ldif`** hợp lệ trong test resources chứa OU, entry và các giá trị `objectClass`/`MUST` phù hợp; đây **không phải cấu hình có thể chạy độc lập** nếu file LDIF chưa được cung cấp.
+You must create a valid **`test-users.ldif` file** in test resources containing the OU, entries, and appropriate `objectClass`/`MUST` values; this is **not a standalone runnable configuration** if the LDIF file has not been provided.
 
-Các test nên có:
+Recommended test cases:
 
-1. Inject bean `LdapOperations` và xác minh nó do `LdapTemplate` thực thi khi sử dụng auto-configuration bình thường.
-2. `search` theo `uid` trả đúng DTO và chỉ các attributes dự kiến.
-3. `find` chuyển entry thành entity `@Entry`/`@Id` với DN và field đúng.
-4. `bind` tạo entry có `cn`/`sn`; tạo trùng DN báo lỗi phù hợp và không tự ghi đè.
-5. `modifyAttributes` thay `telephoneNumber` và `description`; kiểm tra đọc lại.
-6. Khi thử thiếu thuộc tính `MUST`, directory từ chối và không tạo entry.
-7. Thử query input có `*`, dấu ngoặc và backslash; bảo đảm filter không bị injection.
-8. Xác minh base DN không bị cộng hai lần và kết nối LDAP server dùng quyền tối thiểu.
+1. Inject the `LdapOperations` bean and verify it is backed by `LdapTemplate` under standard auto-configuration.
+2. `search` by `uid` returns the expected DTO and only the projected attributes.
+3. `find` maps entries to `@Entry`/`@Id` entities with accurate DN and fields.
+4. `bind` creates entries with `cn`/`sn`; creating a duplicate DN raises the expected error without silently overwriting.
+5. `modifyAttributes` updates `telephoneNumber` and `description`; verify by reading back.
+6. When a `MUST` attribute is omitted, the directory rejects the operation and creates no entry.
+7. Test query inputs containing `*`, parentheses, and backslashes; verify filters are not vulnerable to injection.
+8. Verify the base DN is not appended twice and the LDAP server connection uses least-privilege permissions.
 
-Với LDAPS, ACL, Active Directory referral hoặc timeout mạng, LDAP embedded chưa đủ; cần integration test với directory gần môi trường thật, không thử dữ liệu phá hoại trên production.
+For LDAPS, ACLs, Active Directory referrals, or network timeouts, embedded LDAP is insufficient; run integration tests against a directory resembling production, and never run destructive tests on production data.
 
-## 13. Chẩn đoán lỗi kiến trúc và chọn API
+## 13. Diagnosing Architecture Errors and Choosing an API
 
-| Hiện tượng | Khả năng đầu tiên | Cách xử lý |
+| Symptom | Most Likely Cause | How to Handle |
 | --- | --- | --- |
-| `No qualifying bean of type 'LdapOperations'` | Starter/auto-config thiếu hoặc bean template không được đăng ký | Kiểm tra `spring-boot-starter-data-ldap`, profile, Condition Evaluation Report |
-| `No qualifying bean of type 'LdapTemplate'` | Bean tự khai báo chỉ expose interface hoặc auto-config không chạy | Kiểm tra type bean và configuration |
-| `NoUniqueBeanDefinitionException` | Có nhiều template/source | `@Qualifier`, `@Primary`, repo `ldapTemplateRef` |
-| `CommunicationException` | URL/port/DNS/firewall/server | Kiểm tra mạng, URL, LDAPS/TLS |
-| `AuthenticationException` | Bind identity/password sai | Kiểm tra credentials, policy, không log secret |
-| `NameNotFoundException` | Base DN/OU không tồn tại hoặc không thể truy cập | Soát `spring.ldap.base`, search base, quyền |
-| `SchemaViolationException` | Thiếu `cn`/`sn`, objectClasses sai, attribute không được phép | Đọc LDAP schema, sửa payload/mapping |
-| Search trả rỗng | Filter, scope, ACL hoặc base không đúng | Dùng `ldapsearch` với cùng base/scope/filter để đối chiếu |
-| `lookupContext` sửa xong nhưng LDAP không đổi | Chưa gọi `modifyAttributes(ctx)` | Gọi thao tác ghi rõ ràng; đừng tưởng setter tự persist |
-| `find(...)` không map được object | `@Entry`, `@Id`, `@Attribute` thiếu hoặc sai | Kiểm tra ODM class và result attributes |
-| Lỗi filter hoặc trả quá nhiều entry | Nối chuỗi filter từ input, base quá rộng | `LdapQueryBuilder`, allowlist attribute, count/time limits |
-| Đọc rồi ghi bị lost update | `lookupContext` và `modifyAttributes` là hai requests | Dùng assertion/server-side concurrency control khi cần |
+| `No qualifying bean of type 'LdapOperations'` | Missing starter/auto-config or template bean not registered | Check `spring-boot-starter-data-ldap`, profiles, Condition Evaluation Report |
+| `No qualifying bean of type 'LdapTemplate'` | Custom bean only exposes the interface or auto-config did not run | Check bean return type and configuration |
+| `NoUniqueBeanDefinitionException` | Multiple templates/sources exist | `@Qualifier`, `@Primary`, repo `ldapTemplateRef` |
+| `CommunicationException` | URL/port/DNS/firewall/server | Check network, URL, LDAPS/TLS |
+| `AuthenticationException` | Wrong bind identity/password | Check credentials and policy; never log secrets |
+| `NameNotFoundException` | Base DN/OU does not exist or is inaccessible | Review `spring.ldap.base`, search base, permissions |
+| `SchemaViolationException` | Missing `cn`/`sn`, wrong objectClasses, disallowed attribute | Inspect LDAP schema; fix payload/mapping |
+| Search returns empty | Wrong filter, scope, ACL, or base | Cross-check with `ldapsearch` using the same base/scope/filter |
+| Edited via `lookupContext` but LDAP unchanged | Forgot to call `modifyAttributes(ctx)` | Call the write operation explicitly; setters do not auto-persist |
+| `find(...)` fails to map object | Missing or wrong `@Entry`, `@Id`, `@Attribute` | Check ODM class and returned attributes |
+| Filter error or too many entries returned | String-concatenating filter from input, overly broad base | Use `LdapQueryBuilder`, attribute allowlists, count/time limits |
+| Lost update on read-then-write | `lookupContext` and `modifyAttributes` are two requests | Use assertions/server-side concurrency control when needed |
 
-### Quy trình điều tra từng lớp
+### Layer-by-layer investigation workflow
 
 ```mermaid
 flowchart TD
-    A["Lỗi khi gọi LdapOperations"] --> B{"LdapTemplate bean có tồn tại?"}
-    B -->|"Không"| C["Starter / auto-configuration / wiring"]
-    B -->|"Có"| D{"Lấy được LDAP context?"}
-    D -->|"Không"| E["URL / TLS / bind / pool"]
-    D -->|"Có"| F{"Thực thi operation thành công?"}
-    F -->|"Không"| G["DN / scope / filter / schema / ACL"]
-    F -->|"Có"| H{"Đọc/mapping đúng?"}
-    H -->|"Không"| I["AttributesMapper / ContextMapper / ODM"]
-    H -->|"Có"| J["Trả DTO/entity cho service"]
+    A["Error calling LdapOperations"] --> B{"Does LdapTemplate bean exist?"}
+    B -->|"No"| C["Starter / auto-configuration / wiring"]
+    B -->|"Yes"| D{"Can acquire LDAP context?"}
+    D -->|"No"| E["URL / TLS / bind / pool"]
+    D -->|"Yes"| F{"Operation executes successfully?"}
+    F -->|"No"| G["DN / scope / filter / schema / ACL"]
+    F -->|"Yes"| H{"Read/mapping accurate?"}
+    H -->|"No"| I["AttributesMapper / ContextMapper / ODM"]
+    H -->|"Yes"| J["Return DTO/entity to service"]
 ```
 
-Với ứng dụng Boot, chạy `--debug` để xem **Condition Evaluation Report** khi thiếu bean. Nếu context khởi động rồi mới lỗi trong `search` hoặc `bind`, tập trung vào **directory server, cấu hình, filter, schema hoặc ACL** thay vì tạo thêm template.
+With Boot apps, run with `--debug` to view the **Condition Evaluation Report** when a bean is missing. If the context starts up and errors occur later during `search` or `bind`, focus on **directory server, configuration, filter, schema, or ACLs** instead of creating extra templates.
 
-## 14. Tình huống chọn abstraction
+## 14. Abstraction Selection Scenarios
 
-**Tình huống A — API tra cứu hồ sơ nhanh:** bạn chỉ trả `uid` và `cn` cho autocomplete. Dùng `LdapOperations.search(LdapQuery, AttributesMapper)` để chọn hai attributes, giới hạn base/scope và số kết quả.
+**Scenario A — Fast profile lookup API:** you only return `uid` and `cn` for autocomplete. Use `LdapOperations.search(LdapQuery, AttributesMapper)` to select just those two attributes, limiting base/scope and result count.
 
-**Tình huống B — Domain model người dùng:** bạn có `DirectoryPerson` với `@Entry`/`@Id`/`@Attribute` và CRUD đơn giản. Dùng Spring Data LDAP repository; khi cần query ODM tùy chỉnh có thể dùng `LdapOperations.find(...)`.
+**Scenario B — User domain model:** you have `DirectoryPerson` with `@Entry`/`@Id`/`@Attribute` and straightforward CRUD. Use a Spring Data LDAP repository; when custom ODM queries are needed, use `LdapOperations.find(...)`.
 
-**Tình huống C — Thay đúng hai attribute:** muốn sửa `telephoneNumber` và `description` trong **một ModifyRequest** để hưởng atomicity của LDAP. Dùng `modifyAttributes(dn, ModificationItem[])`, không gọi hai requests riêng nếu có thể gộp.
+**Scenario C — Updating exactly two attributes:** you want to change `telephoneNumber` and `description` in **one ModifyRequest** to benefit from LDAP atomicity. Use `modifyAttributes(dn, ModificationItem[])` instead of making two separate requests when they can be combined.
 
-**Tình huống D — Đăng nhập người dùng:** đừng so sánh password bằng cách đọc `userPassword`. Dùng cơ chế xác thực phù hợp như Spring Security LDAP/bind và bảo vệ kết nối. Việc có `LdapOperations.authenticate(...)` không thay thế thiết kế authentication/authorization đầy đủ.
+**Scenario D — User login:** do not compare passwords by reading `userPassword`. Use an appropriate authentication mechanism such as Spring Security LDAP/bind and secure the connection. Having `LdapOperations.authenticate(...)` does not replace a complete authentication/authorization design.
 
-**Tình huống E — Kiểm thử service:** service phụ thuộc `LdapOperations` giúp mock dễ; integration test vẫn cần LDAP server để xác minh filters, DN, schema và TLS.
+**Scenario E — Testing services:** services depending on `LdapOperations` are easy to mock; integration tests still need an LDAP server to verify filters, DNs, schemas, and TLS.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-**1. `LdapOperations` có phải một class tạo kết nối LDAP trực tiếp không?**  
-**Đáp án:** Không. Nó là interface; `LdapTemplate` là implementation thường dùng, còn `ContextSource` cung cấp `DirContext`.
+**1. Is `LdapOperations` a class that creates LDAP connections directly?**  
+**Answer:** No. It is an interface; `LdapTemplate` is the standard implementation, and `ContextSource` supplies `DirContext`.
 
-**2. Khi đã biết chính xác DN của người dùng, nên dùng `lookup` hay `search`?**  
-**Đáp án:** `lookup` biểu đạt thao tác lấy một entry theo DN trực tiếp. `search` dùng khi cần base DN, scope và filter tìm tập entry.
+**2. When you know a user's exact DN, should you use `lookup` or `search`?**  
+**Answer:** `lookup` expresses retrieving a single entry directly by DN. `search` is used when you need a base DN, scope, and filter to find matching entries.
 
-**3. `AttributesMapper` khác `ContextMapper` ở điểm nào?**  
-**Đáp án:** `AttributesMapper` nhận tập `Attributes`; `ContextMapper` nhận context của entry, thường là `DirContextOperations`/`DirContextAdapter` và có thể đọc thêm DN/metadata liên quan.
+**3. How does `AttributesMapper` differ from `ContextMapper`?**  
+**Answer:** `AttributesMapper` receives an `Attributes` collection; `ContextMapper` receives the entry's context, typically `DirContextOperations`/`DirContextAdapter`, allowing access to the DN and related metadata.
 
-**4. Vì sao `ldap.lookupContext(dn).setAttributeValue("cn", ...)` chưa đủ để persist?**  
-**Đáp án:** Setter chỉ thay đổi adapter trong Java; cần gọi `ldap.modifyAttributes(context)` để gửi LDAP ModifyRequest.
+**4. Why is `ldap.lookupContext(dn).setAttributeValue("cn", ...)` not enough to persist?**  
+**Answer:** The setter only mutates the adapter in Java; you must call `ldap.modifyAttributes(context)` to send an LDAP ModifyRequest.
 
-**5. Nếu muốn sửa hai thuộc tính một entry theo một request, nên dùng API nào?**  
-**Đáp án:** `ldap.modifyAttributes(dn, ModificationItem[])` với cả hai phần tử thay đổi trong cùng mảng.
+**5. If you want to modify two attributes of one entry in a single request, which API should you use?**  
+**Answer:** `ldap.modifyAttributes(dn, ModificationItem[])` with both modifications included in the same array.
 
-**6. `countLimit(50)` có tạo trang thứ hai không?**  
-**Đáp án:** Không. Nó giới hạn số entry được trả về trong một search; LDAP paging cần RFC 2696 control/cookie nếu server hỗ trợ.
+**6. Does `countLimit(50)` create a second page?**  
+**Answer:** No. It limits the number of entries returned in a single search; LDAP paging requires RFC 2696 controls/cookies if supported by the server.
 
-**7. Mock `LdapOperations` đã đủ chứng minh có thể kết nối LDAPS production chưa?**  
-**Đáp án:** Chưa. Mock chỉ thử logic Java; kết nối, bind, schema, filter, ACL và TLS cần integration test.
+**7. Is mocking `LdapOperations` sufficient to prove production LDAPS connectivity works?**  
+**Answer:** No. Mocks only test Java logic; connectivity, bind, schema, filters, ACLs, and TLS require integration tests.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Biết chính xác `LdapOperations` là interface và `LdapTemplate` là implementation của Spring LDAP.
-- [ ] `ContextSource` được cấu hình đúng URL, base DN, TLS và bind account quyền tối thiểu.
-- [ ] Không khai báo thêm bean `LdapTemplate` thủ công khi Boot đã auto-config, trừ khi có lý do rõ ràng.
-- [ ] Inject interface ở service khi có ích cho testability, dùng `@Qualifier`/`@Primary` với nhiều directory.
-- [ ] Chọn `search` cho filter/scope, `lookup` cho DN chính xác, `find` cho ODM entity.
-- [ ] Dùng `AttributesMapper` cho DTO gọn; `ContextMapper` nếu cần context/DN; xử lý nullable attributes.
-- [ ] Dùng `LdapQueryBuilder` để encode input filter; `LdapNameBuilder` cho DN, không ghép chuỗi từ input.
-- [ ] Với create, gửi đúng `objectClass`/`cn`/`sn` và không tự `rebind` nếu DN trùng.
-- [ ] Với update, phân biệt `lookupContext` và `modifyAttributes`; hiểu ranh giới LDAP requests.
-- [ ] Không giả định `@Transactional` JPA bao phủ LDAP nhiều entry; có chiến lược idempotency/retry với timeout.
-- [ ] Không chia sẻ `DirContext` giữa nhiều thread và đóng context khi tự làm JNDI mức thấp.
-- [ ] Đã kiểm thử bằng mock interface **và** directory test; không dùng dữ liệu thật cho ca lỗi có chủ đích.
+- [ ] Clearly understand `LdapOperations` is the interface and `LdapTemplate` is Spring LDAP's implementation.
+- [ ] `ContextSource` is configured with the right URL, base DN, TLS, and least-privilege bind account.
+- [ ] Do not manually declare an extra `LdapTemplate` bean when Boot auto-configures it, unless there is an explicit reason.
+- [ ] Inject the interface in services where helpful for testability; use `@Qualifier`/`@Primary` with multiple directories.
+- [ ] Choose `search` for filter/scope, `lookup` for exact DN, and `find` for ODM entities.
+- [ ] Use `AttributesMapper` for lean DTOs; `ContextMapper` when context/DN is needed; handle nullable attributes.
+- [ ] Use `LdapQueryBuilder` to encode filter inputs; `LdapNameBuilder` for DNs, never raw string concatenation from input.
+- [ ] On create, supply valid `objectClass`/`cn`/`sn` and do not blindly `rebind` on duplicate DNs.
+- [ ] On update, distinguish `lookupContext` and `modifyAttributes`; understand LDAP request boundaries.
+- [ ] Do not assume JPA `@Transactional` spans multiple LDAP entries; design idempotency/retry strategies for timeouts.
+- [ ] Never share `DirContext` across threads, and close contexts when performing low-level JNDI manually.
+- [ ] Tested with both interface mocks **and** a test directory; never use real data for intentional failure tests.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html)
 - [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
 - [Spring LDAP — ContextMapper API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextMapper.html)
 - [Spring LDAP — AttributesMapper API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/AttributesMapper.html)
-- [Spring LDAP — LdapQueryBuilder và Advanced Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html)
+- [Spring LDAP — LdapQueryBuilder and Advanced Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html)
 - [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html)
 - [Spring LDAP — DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html)
 - [Spring Boot — LDAP auto-configuration / LdapTemplate](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap)
@@ -777,4 +777,3 @@ Với ứng dụng Boot, chạy `--debug` để xem **Condition Evaluation Repor
 - [RFC 4511 — LDAPv3 Protocol](https://www.rfc-editor.org/rfc/rfc4511.html)
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html)
 - [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html)
-

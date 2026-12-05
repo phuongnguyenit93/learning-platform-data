@@ -1,23 +1,23 @@
-# Chọn span cần giữ trong trace
+# Choosing Spans to Keep in a Trace
 
-## 1. Tại sao phải chọn span có chủ đích?
+## 1. Why Must Spans Be Selected Intentionally?
 
-Một ứng dụng Spring Boot sử dụng **Spring Modulith** có thể chứa nhiều application module như `ordering`, `inventory`, `payment` và `notification`. Module graph mô tả ranh giới và quan hệ phụ thuộc; Actuator, event metrics và tracing giúp quan sát cách chúng tương tác khi ứng dụng chạy. Với mỗi yêu cầu hoặc sự kiện, trace trả lời: *luồng xử lý đi qua đâu, mất thời gian ở bước nào và lỗi bắt đầu từ đâu?*
+A Spring Boot application using **Spring Modulith** may contain multiple application modules such as `ordering`, `inventory`, `payment`, and `notification`. The module graph describes boundaries and dependency relationships; Actuator, event metrics, and tracing help observe how they interact at runtime. For each request or event, a trace answers: *where did execution flow, which step took time, and where did the error start?*
 
-Nếu chỉ thấy root span `POST /orders: 1.8s`, nhóm vận hành chưa biết 1.8 giây đó nằm ở inventory, database, payment gateway hay listener. Nếu tạo span cho mọi getter, mapper và vòng lặp, một request lại có hàng nghìn span, tốn tài nguyên và khó đọc.
+If you only see a root span `POST /orders: 1.8s`, the operations team cannot tell whether those 1.8 seconds were spent in inventory, the database, the payment gateway, or a listener. Conversely, if you create spans for every getter, mapper, and loop, a single request produces thousands of spans, wasting resources and hurting readability.
 
-Bài **“Chọn span cần giữ trong trace”**, thuộc chương **Thiết kế thực tế** của module `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, hướng dẫn cách chọn đúng ranh giới quan sát để có đủ dữ liệu chẩn đoán với chi phí hợp lý.
+The lesson **"Choosing Spans to Keep in a Trace"**, in the **Practical Design** chapter of module `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, explains how to choose the right observation boundaries to capture sufficient diagnostic data at reasonable cost.
 
-Phân biệt ngay hai quyết định:
+Separate two decisions right away:
 
-1. **Span nào nên được tạo?** Instrumentation xác định các bước có ý nghĩa về latency, lỗi, quan hệ nhân quả hoặc trách nhiệm module.
-2. **Trace nào nên được lưu?** Sampling và retention xác định phần dữ liệu được backend giữ lại theo ngân sách và mức độ quan trọng.
+1. **Which spans should be created?** Instrumentation defines steps that are meaningful for latency, errors, causality, or module ownership.
+2. **Which traces should be stored?** Sampling and retention determine which subset of data the backend keeps based on budget and importance.
 
-Một span được tạo tốt vẫn có thể bị sampling loại khỏi backend. Ngược lại, lưu 100% trace không giúp phân tích được gì nếu instrumentation chỉ tạo những span không phản ánh điểm nghẽn thực tế.
+A well-instrumented span can still be dropped from the backend by sampling. Conversely, keeping 100% of traces helps nothing if instrumentation only emits spans that fail to reflect real bottlenecks.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-Một **trace** mô tả một công việc logic gồm nhiều **span**. Một span thường có tên operation, thời gian bắt đầu/kết thúc, duration, status, thuộc tính và mốc sự kiện. Trong một trace có thể có quan hệ parent-child; các hoạt động bất đồng bộ hoặc retry cũng có thể được liên kết bằng **span links** khi cách biểu diễn đó phù hợp.
+A **trace** represents one logical unit of work composed of multiple **spans**. A span typically has an operation name, start/end timestamps, duration, status, attributes, and event markers. Within a trace there can be parent-child relationships; asynchronous work or retries can also be connected via **span links** when that representation fits better.
 
 ~~~text
 Trace T1
@@ -28,23 +28,23 @@ Trace T1
       DB ordering INSERT
 ~~~
 
-| Thuật ngữ | Ý nghĩa khi thiết kế |
+| Term | Design Meaning |
 | --- | --- |
-| Root span | Điểm vào request, message hoặc một tác vụ độc lập |
-| Child span | Một operation xảy ra trong ngữ cảnh của span cha |
-| Span link | Quan hệ nhân quả giữa những span/traces không phù hợp với cây cha-con thông thường |
-| Span event | Mốc tức thời nằm trong một span, không đo một khoảng thời gian riêng |
-| Span attributes | Thuộc tính hỗ trợ phân loại và chẩn đoán |
-| Trace ID | Mã liên kết các span của cùng trace; không dùng làm metric label |
-| Context propagation | Duy trì ngữ cảnh qua thread, async event hoặc process |
-| Sampling | Quy tắc quyết định trace/span được ghi hoặc giữ theo khả năng hệ thống |
-| Retention | Chính sách thời gian lưu và quyền truy cập dữ liệu trace |
+| Root span | Entrypoint of a request, message, or standalone task |
+| Child span | An operation occurring within the context of a parent span |
+| Span link | Causal relationship between spans/traces that does not fit a standard parent-child tree |
+| Span event | An instantaneous milestone inside a span, not measuring a separate duration |
+| Span attributes | Attributes supporting categorization and diagnosis |
+| Trace ID | Identifier linking spans of the same trace; do not use as a metric label |
+| Context propagation | Maintaining context across threads, async events, or processes |
+| Sampling | Rules deciding which traces/spans are recorded or kept within system capacity |
+| Retention | Policy governing storage duration and access permissions for trace data |
 
-Một domain event như `OrderPlaced` **không mặc nhiên phải là một span**. Nếu chỉ cần đánh dấu thời điểm công bố event, thêm span event vào operation đang tồn tại có thể đủ. Ngược lại, listener gửi email qua dịch vụ ngoài trong 500 ms thường đáng có span riêng vì đây là công việc có độ trễ và lỗi độc lập.
+A domain event like `OrderPlaced` **does not automatically have to be its own span**. If you only need to mark the moment an event was published, adding a span event to an existing operation can be enough. In contrast, a listener sending email via an external service in 500 ms usually deserves its own span because it has independent latency and failure modes.
 
-## 3. Bắt đầu từ module graph và đường nghiệp vụ
+## 3. Start from the Module Graph and Business Path
 
-Giả sử hệ thống bán hàng có bốn module:
+Suppose a retail system has four modules:
 
 ~~~text
 com.acme.shop
@@ -54,7 +54,7 @@ com.acme.shop
 └── notification
 ~~~
 
-Luồng đặt hàng:
+Order placement flow:
 
 ~~~mermaid
 flowchart LR
@@ -67,57 +67,57 @@ flowchart LR
     N --> M["email-provider"]
 ~~~
 
-Module graph của Spring Modulith giúp xác định `ordering` được phép phụ thuộc vào API nào của `inventory` và `payment`, module `notification` nhận loại event nào. Nhưng module graph là quan hệ **tĩnh**, không chứng minh mọi request đều đi qua mọi cạnh.
+Spring Modulith's module graph identifies which APIs of `inventory` and `payment` `ordering` is allowed to depend on, and which events `notification` subscribes to. However, the module graph is a **static** relationship; it does not prove every request traverses every edge.
 
-Trước khi chọn span, hãy ghi:
+Before choosing spans, list:
 
-- Entrypoint: HTTP, scheduler, command, message consumer hoặc event handler.
-- Ranh giới module: operation API nào cần quan sát riêng.
-- Dependency tốn thời gian: database, HTTP client, broker, filesystem, lock hoặc cache miss.
-- Bước có lỗi cần phân loại: timeout, hết hàng, payment declined, retries và publication failure.
-- Các đoạn đồng bộ/bất đồng bộ: listener chạy cùng thread, sau commit hay trên executor.
-- Instrumentation đã có: Spring Boot, Micrometer, HTTP client, JDBC, OpenTelemetry hoặc Spring Modulith observability.
+- Entrypoints: HTTP, schedulers, commands, message consumers, or event handlers.
+- Module boundaries: which API operations need distinct observation.
+- Time-consuming dependencies: databases, HTTP clients, brokers, filesystems, locks, or cache misses.
+- Error-prone steps needing classification: timeouts, out-of-stock, payment declined, retries, and publication failures.
+- Synchronous/asynchronous segments: listeners running on the same thread, post-commit, or on an executor.
+- Existing instrumentation: Spring Boot, Micrometer, HTTP clients, JDBC, OpenTelemetry, or Spring Modulith observability.
 
-**Nguyên tắc:** trước khi thêm span thủ công, xem trace thực tế của ứng dụng và tài liệu kiến trúc. Không nên tạo span thứ hai để đo đúng một HTTP call đã có client span với đủ thông tin.
+**Principle:** before adding manual spans, inspect actual traces from the application alongside architectural documentation. Do not create a second span to measure the exact same HTTP call that already has an informative client span.
 
-## 4. Quy tắc quyết định giữ hay bỏ một span
+## 4. Decision Rules: Keep or Drop a Span
 
-| Thao tác | Mặc định | Lý do |
+| Operation | Default | Reason |
 | --- | --- | --- |
-| HTTP server/consumer entrypoint | Giữ | Xác định điểm bắt đầu và request context |
-| HTTP client, database, message producer/consumer | Giữ instrumentation có sẵn khi cần | Phân biệt dependency gây latency |
-| Operation nghiệp vụ lớn ở ranh giới module | Giữ nếu có trách nhiệm/failure mode riêng | Xác định module chịu trách nhiệm |
-| Listener xử lý event với I/O hoặc retry | Giữ | Phân tích hậu xử lý bất đồng bộ |
-| Một retry attempt qua HTTP client | Giữ nếu giúp phân biệt attempts | Thấy lỗi và duration của từng lần gọi |
-| Getter, setter, mapper đơn giản | Không tạo | Nhiễu, ít giá trị |
-| Hàm tiện ích chạy hàng nghìn lần | Không tạo từng span | Dễ gây bùng nổ span |
-| Validation nhẹ trong bộ nhớ | Thường dùng span event khi lỗi | Không cần đo duration riêng |
-| Cache hit/miss liên tục | Ưu tiên metric tổng hợp | Tránh một span cho mỗi lookup |
-| Một mốc publish thành công | Ưu tiên span event | Là điểm thời gian, không phải một bước kéo dài |
-| Batch xử lý nhiều record | Một span theo batch/chunk | Chi phí không tăng tuyến tính theo item |
+| HTTP server / consumer entrypoint | Keep | Establishes the starting point and request context |
+| HTTP client, database, message producer/consumer | Keep existing instrumentation when needed | Isolates latency-causing dependencies |
+| Major business operation at a module boundary | Keep if it has distinct ownership/failure modes | Identifies the responsible module |
+| Event listener with I/O or retries | Keep | Analyzes asynchronous post-processing |
+| Individual retry attempt via HTTP client | Keep if helpful to distinguish attempts | Shows error and duration of each call |
+| Simple getters, setters, mappers | Do not create | Noisy, low diagnostic value |
+| Utility helper called thousands of times | Do not create per-call spans | Easily causes span explosion |
+| Lightweight in-memory validation | Usually use a span event on error | No separate duration needed |
+| Frequent cache hits/misses | Prefer aggregate metrics | Avoids one span per lookup |
+| A successful publish milestone | Prefer a span event | It is a point in time, not a sustained step |
+| Multi-record batch processing | One span per batch/chunk | Cost does not scale linearly per item |
 
-Năm câu hỏi để review một span dự kiến:
+Five questions to review a proposed span:
 
-1. Span giải thích câu hỏi chẩn đoán nào mà span cha chưa giải thích?
-2. Nó đại diện cho **trách nhiệm module** hay chỉ là chi tiết triển khai?
-3. Nó xuất hiện bao nhiêu lần trên một request, kể cả khi có retry và vòng lặp?
-4. Nó có thuộc tính nào nhạy cảm hoặc quá dài không?
-5. Nó đã được một instrumentation khác đo trùng chưa?
+1. Which diagnostic question does this span answer that its parent span does not?
+2. Does it represent **module ownership** or merely an implementation detail?
+3. How many times does it appear per request, including retries and loops?
+4. Does it carry any sensitive or overly long attributes?
+5. Is it already measured redundantly by another instrumentation layer?
 
-Nếu không thể trả lời rõ, ưu tiên metric aggregate hoặc log an toàn thay vì bổ sung span thường trực.
+If you cannot answer clearly, prefer an aggregate metric or safe log entry over adding a permanent span.
 
-## 5. Ba mức chi tiết của trace
+## 5. Three Levels of Trace Granularity
 
-### Mức tối thiểu
+### Minimal Level
 
 ~~~text
 SERVER POST /orders
   CLIENT payment-gateway/authorize
 ~~~
 
-Giúp theo dõi request và dependency ngoài nhưng khó phân biệt module nội bộ.
+Tracks the request and external dependency, but makes it hard to distinguish internal modules.
 
-### Mức cân bằng
+### Balanced Level
 
 ~~~text
 SERVER POST /orders
@@ -127,9 +127,9 @@ SERVER POST /orders
     DB ordering INSERT
 ~~~
 
-Đây là điểm xuất phát phù hợp cho nhiều hệ thống: mỗi span phản ánh một bước có latency hoặc trách nhiệm rõ ràng.
+This is an appropriate starting point for many systems: each span represents a step with clear latency or ownership.
 
-### Mức điều tra chuyên sâu
+### Deep Investigation Level
 
 ~~~text
 SERVER POST /orders
@@ -144,15 +144,15 @@ SERVER POST /orders
     EVENT OrderPlaced.published
 ~~~
 
-Mức điều tra có thể hữu ích khi lỗi chỉ xuất hiện ở một nhánh hiếm. Tuy nhiên, không nên mặc định thêm span vào từng rule hoặc từng item nếu thường xuyên có nhiều nghìn item.
+Deep investigation level can help when bugs only surface on a rare branch. However, do not add spans by default to every rule or every item when thousands of items are processed routinely.
 
-Không có một con số span tối ưu cho mọi hệ thống. Cần cân bằng **khả năng định vị lỗi** với số span/request, chi phí exporter/backend và tính dễ đọc của trace.
+There is no single optimal span count for every system. Balance **fault localization capability** against spans/request, exporter/backend cost, and trace readability.
 
-## 6. Đặt tên span ổn định, thuộc tính có chọn lọc
+## 6. Stable Span Names and Selective Attributes
 
-Tên span cần mô tả loại operation, không mô tả dữ liệu của từng request:
+Span names should describe the operation type, not per-request data:
 
-| Nên dùng | Tránh dùng |
+| Use | Avoid |
 | --- | --- |
 | `ordering.placeOrder` | `placeOrder-ORD-12345` |
 | `inventory.reserve` | `reserve-customer-2001` |
@@ -160,7 +160,7 @@ Tên span cần mô tả loại operation, không mô tả dữ liệu của t�
 | `notification.handleOrderPlaced` | `handle-<toString(event)>` |
 | `HTTP POST /orders/{id}` | `HTTP POST /orders/ORD-12345` |
 
-Ví dụ schema thuộc tính tự định nghĩa:
+Example custom attribute schema:
 
 ~~~text
 span.name = inventory.reserve
@@ -172,29 +172,29 @@ outcome = success
 retry.count = 0
 ~~~
 
-Các key trên mang tính **minh họa**; phải ưu tiên semantic conventions có sẵn trong tracing stack, rồi chỉ bổ sung những key ứng dụng thật sự cần. Tên module, operation, event type và outcome thường là tập giá trị nhỏ, ổn định.
+The keys above are **illustrative**; prioritize standard semantic conventions in your tracing stack, adding only application keys that are truly needed. Module names, operations, event types, and outcomes generally form small, stable value sets.
 
-Tránh đưa vào span name, events, attributes hoặc baggage: access token, email khách hàng, số thẻ, raw payload, HTTP authorization headers, cookie, mật khẩu, SQL parameters hoặc exception message chứa input từ người dùng.
+Avoid putting into span names, events, attributes, or baggage: access tokens, customer emails, card numbers, raw payloads, HTTP authorization headers, cookies, passwords, SQL parameters, or exception messages containing user input.
 
-Trace ID có thể được dùng để liên hệ trace với log theo chính sách; **không biến trace ID thành tag của Counter/Timer**, vì mỗi request tạo ra một giá trị mới, làm cardinality metrics tăng.
+Trace IDs can correlate traces with logs per policy; **never turn trace IDs into Counter/Timer tags**, because every request creates a new value and blows up metric cardinality.
 
-## 7. Khi nào Spring Modulith đã cung cấp đủ spans?
+## 7. When Does Spring Modulith Already Provide Enough Spans?
 
-Spring Modulith có thành phần observability tích hợp với hệ quan sát của Spring Boot/Micrometer, và Spring Boot có thể đã tạo spans cho HTTP, database hoặc messaging. Tên và số span thực tế phụ thuộc version, dependencies, phương thức gọi và configuration.
+Spring Modulith includes observability components integrating with Spring Boot/Micrometer, and Spring Boot may already emit spans for HTTP, databases, or messaging. Actual span names and counts depend on versions, dependencies, call styles, and configuration.
 
-Trước khi instrument thủ công, nên:
+Before adding manual instrumentation:
 
-1. Kiểm tra thành phần observability và tracing đang có hiệu lực trong ứng dụng.
-2. Tạo một request với dữ liệu kiểm thử.
-3. Mở trace trong backend và kiểm tra cây span, duration, attributes, status.
-4. Xác định span nào đã phản ánh chính xác API module và dependency đang gọi.
-5. Chỉ thêm span cho bước nghiệp vụ quan trọng chưa có, hoặc nơi cần phân biệt latency/failure.
+1. Inspect the active observability and tracing components in the application.
+2. Send a request with test data.
+3. Open the trace in your backend and inspect the span tree, durations, attributes, and statuses.
+4. Identify which spans already accurately reflect module APIs and called dependencies.
+5. Add spans only for critical missing business steps, or where latency/failure isolation is needed.
 
-Không được suy ra rằng cứ có một cạnh trên module graph thì Spring Modulith sẽ tự sinh một span trong mọi cấu hình. Một lời gọi qua API module có thể đã được đo; một callback hoặc self-invocation lại có thể không hiện lên như dự đoán. **Trace thực tế** là bằng chứng cần dùng.
+Do not assume that every edge on the module graph automatically causes Spring Modulith to emit a span in every configuration. A call through a module API may already be measured; a callback or self-invocation may not appear as expected. **Actual runtime traces** are the required proof.
 
-## 8. Ví dụ tạo observation cho operation nghiệp vụ
+## 8. Example: Creating an Observation for a Business Operation
 
-Khi cần một operation quan trọng chưa được quan sát, có thể sử dụng Micrometer Observation. Với các ObservationHandlers và tracing dependencies tương thích, observation được biểu diễn thành telemetry theo cấu hình.
+When an important operation is not yet observed, you can use Micrometer Observation. With compatible `ObservationHandlers` and tracing dependencies, the observation is exported as telemetry per configuration.
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -230,21 +230,21 @@ public final class OrderTracingFacade {
 }
 ~~~
 
-`OrderService`, `PlaceOrder` và `OrderReceipt` là kiểu minh họa của ứng dụng. Khi chạy thực tế, cần dependency Micrometer và các handlers/exporter phù hợp.
+`OrderService`, `PlaceOrder`, and `OrderReceipt` are illustrative application types. In production, you need Micrometer dependencies and appropriate handlers/exporters.
 
-Ý nghĩa:
+Key details:
 
-- `start()` và `stop()` đo vòng đời operation.
-- `openScope()` làm observation thành ngữ cảnh đang hoạt động trên đường xử lý đồng bộ, rồi đóng scope an toàn.
-- `observation.error(ex)` ghi nhận lỗi trong observation mà không nuốt exception.
-- Hai low-cardinality values chỉ là tên module/operation ổn định, không chứa ID đơn hàng.
-- Nếu Spring Modulith đã tạo một span cho đúng operation này, hãy xem xét bỏ wrapper để tránh đo trùng.
+- `start()` and `stop()` measure the operation's lifecycle.
+- `openScope()` makes the observation the active context along synchronous execution, then closes the scope safely.
+- `observation.error(ex)` records the failure on the observation without swallowing the exception.
+- The two low-cardinality values are stable module/operation names, containing no order ID.
+- If Spring Modulith already emits a span for this exact operation, consider removing the wrapper to avoid duplicate measurement.
 
-Với Reactor hoặc xử lý bất đồng bộ, scope ThreadLocal trong đoạn code không tự bảo đảm propagation qua mọi scheduler. Cần dùng integration với context propagation phù hợp và kiểm tra bằng trace.
+With Reactor or async execution, `ThreadLocal` scope in this snippet does not automatically propagate across all schedulers. Use compatible context propagation integration and verify via traces.
 
-## 9. Ranh giới module là điểm đặt span có giá trị
+## 9. Module Boundaries Are High-Value Span Placements
 
-Giả sử `ordering` gọi `inventory.reserve` và `payment.authorize`. Đây thường là hai ứng viên span vì mỗi module có trách nhiệm và failure mode khác nhau.
+Suppose `ordering` calls `inventory.reserve` and `payment.authorize`. These are usually good span candidates because each module has distinct ownership and failure modes.
 
 ~~~mermaid
 flowchart LR
@@ -254,19 +254,19 @@ flowchart LR
     P --> G["payment gateway"]
 ~~~
 
-Nếu `inventory.reserve` mất 400 ms do database lock, span của module và database giúp định vị lỗi. Nếu `payment.authorize` mất 800 ms do provider timeout, span client và retry cho biết nguồn chậm.
+If `inventory.reserve` takes 400 ms due to a database lock, the module and database spans localize the bottleneck. If `payment.authorize` takes 800 ms due to a provider timeout, the client and retry spans reveal the slow source.
 
-Ngược lại, nếu `ordering` gọi 500 getter của `inventory` trong một vòng lặp, giữ 500 spans nhỏ sẽ làm trace khó đọc. Có thể thiết kế API batch và một span `inventory.reserveBatch` với `batch.size` được phép, kết hợp metric tổng hợp.
+Conversely, if `ordering` calls 500 `inventory` getters in a loop, keeping 500 tiny spans makes traces unreadable. You can design a batch API and emit a single `inventory.reserveBatch` span with an allowed `batch.size`, paired with aggregate metrics.
 
-**Ranh giới module quan sát được không đồng nghĩa ranh giới hợp lệ về kiến trúc.** Nếu `ordering` gọi trực tiếp lớp `inventory.internal.StockRepository`, trace có thể cho thấy tương tác nhưng vẫn cần `ApplicationModules.verify()` để phát hiện vi phạm phụ thuộc và sửa thiết kế API.
+**An observable module boundary does not mean an architecturally valid boundary.** If `ordering` calls `inventory.internal.StockRepository` directly, a trace might show the interaction, yet `ApplicationModules.verify()` is still needed to catch the dependency violation and fix the API design.
 
-## 10. Event đồng bộ, bất đồng bộ và xử lý sau commit
+## 10. Synchronous, Asynchronous, and Post-Commit Events
 
-Tương tác theo domain event trong Spring Modulith cần được xem riêng vì **thời điểm xử lý và quan hệ nhân quả** có thể khác một lời gọi method thông thường.
+Domain event interactions in Spring Modulith require separate consideration because **execution timing and causality** can differ from a normal method call.
 
-### Listener đồng bộ
+### Synchronous Listeners
 
-Nếu một listener chạy cùng thread với publisher, trace context thường có thể được duy trì trong lời gọi đồng bộ:
+If a listener runs on the same thread as the publisher, trace context can generally be maintained within the synchronous call:
 
 ~~~text
 Trace T-order
@@ -275,11 +275,11 @@ Trace T-order
     notification.handleOrderPlaced
 ~~~
 
-Nếu listener chỉ cập nhật một biến trạng thái ngắn, span event có thể đủ. Nếu listener gọi email provider hoặc thực hiện truy vấn tốn thời gian, một span listener giúp xác định lỗi/latency riêng.
+If the listener only updates a brief state variable, a span event may suffice. If the listener calls an email provider or performs an expensive query, a listener span isolates its latency and failures.
 
-### Listener bất đồng bộ
+### Asynchronous Listeners
 
-Khi listener chạy trên executor khác, propagation không mặc nhiên đúng trong mọi cấu hình:
+When a listener runs on another executor, propagation is not guaranteed across every configuration:
 
 ~~~text
 HTTP request thread
@@ -291,50 +291,50 @@ executor thread
     email-provider.send
 ~~~
 
-Có thể sử dụng cơ chế context propagation tương thích với Micrometer, Spring Boot và executor của dự án để mang trace context đến listener. Cần kiểm tra thực tế: listener span nối vào trace gốc, xuất hiện trong trace khác có link hay hoàn toàn rời rạc?
+You can use a context propagation mechanism compatible with Micrometer, Spring Boot, and your project's executor to carry trace context into the listener. Verify in practice: does the listener span attach to the original trace, appear in a separate trace with a link, or appear completely disconnected?
 
-### Listener sau commit, retry hoặc replay lâu sau request
+### Post-Commit, Retry, or Delayed Replay Listeners
 
-Một event có thể được xử lý sau khi transaction gốc kết thúc hoặc replay từ publication registry nhiều phút sau. Cố kéo mọi bước vào cùng một parent-child tree có thể không phản ánh đúng vòng đời.
+An event may be processed after the original transaction finishes or replayed from a publication registry minutes later. Forcing every step into one parent-child tree may misrepresent the true lifecycle.
 
-**Span link** thích hợp khi muốn biểu diễn quan hệ giữa một lần publish và một hoạt động được khôi phục độc lập, nếu cơ chế publication cho phép lưu/khôi phục ngữ cảnh phù hợp. Nếu không có context gốc, nên lưu correlation identifier an toàn ở dữ liệu nghiệp vụ/registry để có thể tra cứu; không nên suy luận rằng luôn có một trace hoàn chỉnh xuyên thời gian.
+A **span link** is suitable for representing the relationship between a publication and an independently recovered execution, if the publication mechanism can store and restore appropriate context. Without original context, store a safe correlation identifier in business data/registry for lookup; do not assume a single unbroken trace always spans across long time gaps.
 
-| Bước event | Chọn cách ghi | Điều cần kiểm tra |
+| Event Step | Recording Choice | What to Check |
 | --- | --- | --- |
-| Tạo object `OrderPlaced` | Không tạo span | Đây thường là xử lý bộ nhớ ngắn |
-| Publish event thành công | Span event trên operation cha | Chỉ tạo span mới nếu cần đo độ trễ publish |
-| Ghi publication registry | Dùng DB instrumentation hoặc span có lý do | Không log payload/secret để debug |
-| Listener gửi email | Span listener và HTTP client | Có độ trễ/lỗi độc lập |
-| Retry HTTP client | Client span theo attempt khi có giá trị | Tránh span trùng lặp |
-| Retry sau commit | Trace riêng và span link nếu hỗ trợ | Không tạo quan hệ cha-con giả |
-| Batch xử lý N event | Span cho batch/chunk nếu phù hợp | Tránh span theo từng item không giới hạn |
+| Creating `OrderPlaced` object | No span | Usually brief in-memory work |
+| Event published successfully | Span event on parent operation | Create a dedicated span only if measuring publish latency |
+| Writing to publication registry | Rely on DB instrumentation or justified span | Do not log payloads/secrets for debugging |
+| Listener sending email | Listener span and HTTP client span | Independent latency and failure modes |
+| HTTP client retry | Per-attempt client span when valuable | Avoid duplicate wrapper spans |
+| Post-commit retry | Separate trace with span link if supported | Avoid fabricated parent-child links |
+| Batch processing N events | Span per batch/chunk if appropriate | Avoid unbounded per-item spans |
 
-Việc dùng `@ApplicationModuleListener`, `@Async`, transactional listeners hoặc event publication registry phải được xem theo cơ chế đang cấu hình; không thể áp một quy tắc propagation duy nhất cho mọi listener.
+Usage of `@ApplicationModuleListener`, `@Async`, transactional listeners, or the event publication registry must be evaluated per the configured mechanism; no single propagation rule fits every listener.
 
-## 11. Context propagation: giữ tương quan, không phát tán dữ liệu
+## 11. Context Propagation: Keep Correlation, Don't Leak Data
 
-Ngữ cảnh tracing gồm trace ID/span ID và các trường sampling cần thiết. Ngoài ra, hệ sinh thái Micrometer có thể chuyển thêm baggage, MDC hoặc dữ liệu quan sát tùy cấu hình. Các lớp này có phạm vi khác nhau:
+Tracing context consists of trace ID / span ID and required sampling fields. Depending on configuration, the Micrometer ecosystem can also propagate baggage, MDC, or observation context. These layers have different scopes:
 
-1. **Trace context:** dùng để nối hoặc liên kết spans.
-2. **Observation/baggage context:** thêm ngữ cảnh có thể lan qua thread/process; nên rất hạn chế về nội dung.
-3. **Security, transaction và request context:** có mục đích riêng; không tự động cần được truyền theo trace.
+1. **Trace context:** connects or links spans.
+2. **Observation/baggage context:** extra context that can travel across threads/processes; keep contents strictly limited.
+3. **Security, transaction, and request context:** serve separate purposes; do not automatically propagate them along with traces.
 
-Một anti-pattern là sao chép tất cả HTTP headers hoặc event payload vào baggage để bảo đảm listener “nhận đủ thông tin”. Điều đó có thể làm lộ authorization token, email hoặc dữ liệu khách hàng sang logs/traces/remote calls.
+An anti-pattern is copying all HTTP headers or event payloads into baggage to ensure listeners "receive enough info." That can leak authorization tokens, emails, or customer data into logs, traces, and outbound calls.
 
-### Test propagation với executor thực tế
+### Testing Propagation on a Real Executor
 
-1. Gửi request `A` vào `ordering`, ghi trace ID qua tracer với dữ liệu test.
-2. Cho request A phát `OrderPlaced` và để listener thực sự chạy bất đồng bộ.
-3. Xem span listener có liên kết theo thiết kế (cùng trace hoặc span link) không.
-4. Cho request `B` chạy trên cùng executor để xác minh không có MDC/baggage của A bị giữ lại.
-5. Tạo tình huống listener exception, timeout hoặc retry để kiểm tra context khi đường thoát khác thường.
-6. Nếu trace bị đứt, xem cấu hình task executor/context propagation trước khi tự tạo ID mới và gắn vào metrics.
+1. Send request `A` into `ordering`, capturing the trace ID via tracer with test data.
+2. Have request A publish `OrderPlaced` and ensure the listener truly runs asynchronously.
+3. Check whether the listener span connects as designed (same trace or span link).
+4. Run request `B` on the same executor to confirm none of A's MDC/baggage leaked into B.
+5. Simulate listener exceptions, timeouts, or retries to verify context behavior along abnormal exit paths.
+6. If traces split, inspect task executor/context propagation configuration before inventing custom IDs and attaching them to metrics.
 
-Trong mô hình reactive, sử dụng context integration tương thích với Reactor thay vì giả định `ThreadLocal` scope sẽ tự theo mọi operator. Một correlation link bị thiếu không đồng nghĩa listener chưa xử lý event; event metrics và publication state là nguồn kiểm tra bổ sung.
+In reactive models, use Reactor-compatible context integration rather than assuming `ThreadLocal` scopes follow every operator. A missing correlation link does not prove a listener failed to run; event metrics and publication state provide complementary checks.
 
-## 12. Span hay span event cho validation, retry và cache?
+## 12. Span or Span Event for Validation, Retry, and Cache?
 
-Một **span event** phù hợp cho mốc thời gian không cần đo duration riêng:
+A **span event** fits instantaneous milestones that do not need separate duration tracking:
 
 ~~~text
 ordering.placeOrder
@@ -342,11 +342,11 @@ ordering.placeOrder
   event OrderPlaced.published
 ~~~
 
-Nếu validation chỉ là vài phép so sánh hoặc gọi hàm trong bộ nhớ, thêm span riêng có thể không giúp phát hiện vấn đề. Nếu validation gọi external rules engine, có timeout và ảnh hưởng SLO, tạo span operation riêng hợp lý.
+If validation is just a few comparisons or an in-memory helper, adding a separate span may not help diagnose issues. If validation calls an external rules engine with timeouts and SLO impact, creating a separate operation span makes sense.
 
-### Retry có hai mức quan sát
+### Two Granularity Levels for Retries
 
-Nếu chỉ cần biết có retry, có thể ghi span event:
+If you only need to know retries occurred, record span events:
 
 ~~~text
 payment.authorize
@@ -354,7 +354,7 @@ payment.authorize
   event retry.scheduled: attempt=2
 ~~~
 
-Nếu cần biết từng request ra provider mất bao lâu, tận dụng client spans:
+If you need to know how long each outbound provider request took, leverage client spans:
 
 ~~~text
 payment.authorize
@@ -363,21 +363,21 @@ payment.authorize
   CLIENT POST payment-provider (attempt 3, success)
 ~~~
 
-Không tạo thêm một wrapper span cho đúng cùng khoảng HTTP I/O chỉ vì muốn hiển thị tên khác, trừ khi wrapper đại diện cho operation nghiệp vụ rộng hơn hoặc có thông tin riêng.
+Do not add an extra wrapper span covering the exact same HTTP I/O interval just to display a different name, unless the wrapper represents a broader business operation or carries distinct metadata.
 
 ### Cache
 
-Cache hit/miss thường nên đo bằng metric tổng hợp. Chỉ khi cache miss gây truy vấn tốn kém hoặc có lỗi đặc thù mới cần span giúp phân tích. Nếu cần, ghi thuộc tính có tập giá trị nhỏ như `cache.result=miss` lên operation hiện có.
+Cache hits/misses should generally be tracked with aggregate metrics. Only when a cache miss triggers an expensive query or exhibits specific failure behavior is a span helpful for diagnosis. If needed, attach a low-cardinality attribute such as `cache.result=miss` to an existing operation span.
 
-## 13. Sampling: trace nào đáng giữ?
+## 13. Sampling: Which Traces Are Worth Keeping?
 
-Chọn span cần tạo chỉ là một nửa bài toán. Hệ thống production có thể xử lý hàng triệu request; lưu tất cả trace ở mức chi tiết cao làm tăng chi phí, áp lực exporter và backend.
+Choosing which spans to create is only half the problem. Production systems can handle millions of requests; storing every trace at high detail drives up costs and pressures exporters and backends.
 
-### Head sampling
+### Head Sampling
 
-Head sampling ra quyết định sớm khi trace bắt đầu, thường theo tỷ lệ hoặc parent context. Ưu điểm: giảm dữ liệu từ nguồn. Hạn chế: chưa biết request cuối cùng sẽ lỗi hay chậm.
+Head sampling decides early when a trace begins, typically by probability or parent context. Advantage: reduces volume at the source. Limitation: does not yet know whether the request will ultimately fail or run slow.
 
-Ví dụ cấu hình Spring Boot với Micrometer tracing tương thích:
+Spring Boot configuration example with compatible Micrometer tracing:
 
 ~~~yaml
 management:
@@ -386,96 +386,96 @@ management:
       probability: 0.10
 ~~~
 
-Giá trị `0.10` là **ví dụ 10%**, không phải khuyến nghị cố định. Một lỗi hiếm có thể nằm trong 90% trace không được giữ; việc thiếu trace không chứng minh lỗi không xảy ra.
+The value `0.10` is a **10% example**, not a universal recommendation. A rare failure may fall into the 90% of dropped traces; the absence of a trace does not prove an error did not happen.
 
-### Tail sampling
+### Tail Sampling
 
-Tail sampling chọn trace sau khi đã nhận spans hoặc qua một khoảng đợi ở collector/backend. Có thể ưu tiên trace lỗi, latency cao, retry nhiều hoặc một operation quan trọng. Nhờ thấy kết quả cuối, nó hữu ích cho điều tra lỗi hiếm.
+Tail sampling selects traces after spans arrive or after a wait window in a collector/backend. It can prioritize error traces, high latency, multiple retries, or critical operations. Because it sees final outcomes, it excels at capturing rare failures.
 
-Nhược điểm là collector cần buffer, ghi nhận đủ spans, cấu hình routing và thời gian quyết định phù hợp. Trace dài/không kết thúc kịp hoặc dữ liệu đến nhiều collector khác nhau có thể làm quyết định không đầy đủ.
+The trade-off is that the collector must buffer spans, receive complete traces, and manage routing and decision timeouts. Long-running traces that finish late or spans split across multiple collectors can lead to incomplete decisions.
 
-**Quan trọng:** collector không thể khôi phục span đã bị upstream SDK head sampling loại bỏ trước khi gửi. Khi triển khai tail sampling, phải đảm bảo nguồn gửi dữ liệu cần thiết để collector ra quyết định.
+**Important:** a collector cannot recover spans already dropped by upstream SDK head sampling before transmission. When deploying tail sampling, ensure sources send the data needed for the collector to decide.
 
-### Một chính sách chọn trace minh họa
+### An Illustrative Trace Selection Policy
 
-| Trường hợp | Ưu tiên lưu | Mục đích |
+| Case | Storage Priority | Purpose |
 | --- | --- | --- |
-| Operation lỗi có status đáng tin cậy | Cao | Root cause |
-| Latency vượt ngưỡng SLO | Cao | Tìm dependency chậm |
-| Event publication lỗi hoặc retry | Cao | Điều tra luồng bất đồng bộ |
-| Request thành công phổ biến | Theo tỷ lệ | Baseline phân phối latency |
-| Health check/polling đều đặn | Thấp hoặc loại bỏ | Ít thông tin chẩn đoán |
-| Batch rất lớn | Theo batch/chunk | Hạn chế dữ liệu mỗi item |
-| Sau rollout instrumentation mới | Tăng tạm có giới hạn | Xác minh context và span names |
+| Failed operation with reliable status | High | Root cause analysis |
+| Latency exceeding SLO threshold | High | Pinpointing slow dependencies |
+| Event publication error or retry | High | Investigating async flows |
+| Common successful request | Sampled by percentage | Baseline latency distribution |
+| Routine health checks / polling | Low or drop | Little diagnostic value |
+| Very large batches | Per batch/chunk | Bound data per item |
+| After rolling out new instrumentation | Temporary bounded increase | Verify context and span names |
 
-Các chính sách chỉ áp dụng được nếu sampling stack có thuộc tính/status cần thiết ở đúng nơi ra quyết định. Phải thử nghiệm với exporter thật và kiểm tra tỷ lệ drop, không suy từ cấu hình YAML.
+Policies only work if the sampling stack has the required attributes/statuses at the decision point. Test against real exporters and monitor drop rates rather than assuming from YAML config.
 
-## 14. Giữ cấu trúc trace đủ để đọc nguyên nhân
+## 14. Keep Enough Trace Structure to Read Root Causes
 
-Một lỗi thường gặp là còn lại một span đơn lẻ:
+A common mistake is ending up with an isolated single span:
 
 ~~~text
 paymentGateway.authorize ERROR
 ~~~
 
-Thiếu root span, caller module và nhánh retry, người trực vận hành khó biết request nào gọi ra provider, có bao nhiêu attempts và lỗi ảnh hưởng nghiệp vụ gì.
+Without the root span, caller module, and retry branch, on-call responders cannot tell which request called the provider, how many attempts occurred, or which business flow was impacted.
 
-Mục tiêu nên là một trace có đủ:
+The target should be a trace preserving enough context:
 
-- Root/server hoặc consumer entrypoint.
-- Operation nghiệp vụ quan trọng ở module chủ trì.
-- Các bước ranh giới module có trách nhiệm độc lập.
-- Dependency thực sự gây latency/failure.
-- Status, error category và các mốc retry/publication có giá trị.
+- Root/server or consumer entrypoint.
+- Key business operation in the owning module.
+- Module-boundary steps with independent responsibilities.
+- Dependencies actually causing latency or failure.
+- Status, error category, and meaningful retry/publication milestones.
 
-Không nhất thiết giữ mọi span trong mọi trường hợp; nhưng **lọc span ngẫu nhiên, không xét quan hệ cha-con**, có thể tạo các cây trace khó hiểu. Ưu tiên chính sách sampling có nhận biết trace và dữ liệu đủ để kết luận.
+You do not have to keep every span in every situation; however, **randomly filtering spans without considering parent-child structure** yields confusing trees. Prefer trace-aware sampling policies that retain enough context to draw conclusions.
 
-Khi trace không đầy đủ, nguyên nhân có thể là sampling, propagation, exporter failure, pod restart, backend ingest limit hoặc do không có instrumentation. Đối chiếu log an toàn và metrics trước khi kết luận một operation không được chạy.
+When a trace is incomplete, causes can include sampling, propagation, exporter failures, pod restarts, backend ingest limits, or missing instrumentation. Cross-check safe logs and metrics before concluding an operation never ran.
 
-## 15. Giữ span trong ngân sách chi phí và an toàn dữ liệu
+## 15. Keep Spans Within Cost Budgets and Data Safety Rules
 
-Số traces không phải yếu tố chi phí duy nhất. Một trace gồm 500 span tốn hơn nhiều so với trace 10 span. Một span có attributes chứa JSON lớn cũng làm tăng byte volume và nguy cơ lộ dữ liệu.
+Trace count is not the only cost driver. A 500-span trace costs far more than a 10-span trace. A span carrying large JSON payloads in attributes also inflates byte volume and data-leak risk.
 
-| Nguồn chi phí/rủi ro | Điều chỉnh |
+| Cost / Risk Source | Adjustment |
 | --- | --- |
-| Quá nhiều spans per trace | Không instrument helper, loop, từng record |
-| Span names thay đổi theo orderId | Dùng tên operation ổn định |
-| Attributes/events quá dài | Thu tập field tối thiểu, có giới hạn |
-| Exception message chứa input | Ghi error category an toàn, kiểm tra nơi exporter lưu exception |
-| Trace ID chuyển thành metric tag | Loại khỏi low-cardinality key values |
-| Auto instrumentation trùng manual | Gỡ wrapper không bổ sung ý nghĩa |
-| Fan-out/retry bất đồng bộ lớn | Span theo batch/attempt quan trọng, theo dõi chi phí |
-| Tail sampling đệm quá nhiều traces | Đo RAM/queue, điều chỉnh ngưỡng, routing và thời gian đợi |
+| Too many spans per trace | Stop instrumenting helpers, loops, and individual records |
+| Span names varying by orderId | Use stable operation names |
+| Overly long attributes/events | Collect minimal, bounded fields |
+| Exception messages containing input | Record safe error categories; check how exporters store exceptions |
+| Trace ID turned into a metric tag | Remove from low-cardinality key values |
+| Manual instrumentation duplicating auto | Remove wrappers adding no new meaning |
+| Large async fan-out / retries | Emit spans per batch or key attempt; monitor cost |
+| Tail sampling buffering too many traces | Measure RAM/queues; tune thresholds, routing, and wait windows |
 
-**High-cardinality trace attributes không tự động trở thành Prometheus metric label.** Sự cố cardinality xảy ra nếu code hoặc collector tạo metrics từ các attributes động, chẳng hạn `customer.id` hay `trace.id`. Dù chỉ là trace attribute, thông tin cá nhân và bí mật vẫn không nên xuất ra backend.
+**High-cardinality trace attributes do not automatically become Prometheus metric labels.** Cardinality explosions happen if code or collectors derive metrics from dynamic attributes like `customer.id` or `trace.id`. Even as trace-only attributes, personal data and secrets must not be exported to backends.
 
-Nên theo dõi số spans/trace theo operation, spans/sec, byte volume, dropped spans, exporter queue, latency của exporter, tài nguyên collector và tỷ lệ trace đủ điều kiện để chẩn đoán. Dùng service metrics để kiểm chứng tracing có ảnh hưởng tới hành vi ứng dụng hay không.
+Track spans/trace by operation, spans/sec, byte volume, dropped spans, exporter queue depth, exporter latency, collector resources, and the percentage of traces sufficient for diagnosis. Use service metrics to confirm tracing does not degrade application behavior.
 
-## 16. Thiết kế theo môi trường và quy trình bật tracing sâu
+## 16. Environment-Based Design and Deep-Tracing Runbook
 
-| Môi trường | Cách tiếp cận |
+| Environment | Approach |
 | --- | --- |
-| Local | Có thể tăng span detail với dữ liệu giả để hiểu flow |
-| Staging/integration | Kiểm tra span names, propagation, sampling và context cleanup |
-| Production bình thường | Giữ operation/IO quan trọng, giới hạn byte volume và retention |
-| Production đang điều tra | Tăng sampling hoặc chi tiết một luồng trong thời hạn kiểm soát |
-| Batch tải rất cao | Ưu tiên span per batch/chunk và metrics aggregate |
+| Local | Can increase span detail with synthetic data to understand flows |
+| Staging / integration | Verify span names, propagation, sampling, and context cleanup |
+| Normal production | Keep key operations/I/O; bound byte volume and retention |
+| Production under investigation | Increase sampling or detail on one flow for a bounded time |
+| High-volume batch | Prefer per-batch/chunk spans and aggregate metrics |
 
-Nếu cần tăng tracing ở production:
+When temporarily increasing tracing in production:
 
-1. Định nghĩa lỗi cần phân tích, module/operation và thời hạn.
-2. Chọn span hoặc policy sampling hẹp nhất đủ thông tin.
-3. Kiểm tra thuộc tính không chứa token, email, payload hoặc dữ liệu thanh toán.
-4. Xác định exporter/backend, người truy cập và retention.
-5. Theo dõi số span, bytes và drop rate khi bật.
-6. Khôi phục cấu hình bình thường sau khi có kết quả.
-7. Đưa phát hiện thành kiểm thử hoặc metric ổn định để lần sau không cần bật trace sâu.
+1. Define the error to analyze, target module/operation, and time limit.
+2. Select the narrowest span or sampling policy providing enough information.
+3. Verify attributes contain no tokens, emails, payloads, or payment details.
+4. Identify the exporter/backend, authorized viewers, and retention.
+5. Watch span count, byte volume, and drop rate while active.
+6. Restore normal configuration once findings are captured.
+7. Convert findings into tests or stable metrics so deep tracing isn't needed next time.
 
-Sampling không phải cơ chế bảo vệ bí mật: một trace có token được lấy mẫu và lưu vẫn là dữ liệu nhạy cảm đã xuất.
+Sampling is not a security control: a sampled trace containing a token is still leaked sensitive data once exported.
 
-## 17. Một trace thiết kế tốt cho luồng đặt hàng
+## 17. A Well-Designed Trace for the Order Flow
 
-Ví dụ kỳ vọng, sử dụng tên và thời gian **minh họa**:
+Expected example, using **illustrative** names and timings:
 
 ~~~text
 Trace T-order-101
@@ -489,112 +489,112 @@ SERVER POST /orders                    490 ms
     EVENT OrderPlaced.published
 ~~~
 
-Nếu `notification` xử lý event sau commit với một lifecycle độc lập:
+If `notification` processes the event post-commit with an independent lifecycle:
 
 ~~~text
 Trace T-event-401
 CONSUMER notification.handleOrderPlaced 210 ms
   CLIENT email-provider.send            190 ms
-LINK -> context from T-order-101 (nếu có)
+LINK -> context from T-order-101 (if available)
 ~~~
 
-Đây là bản thiết kế cần kiểm tra bằng trace thực tế; không khẳng định Spring Modulith tự sinh đúng các tên span hoặc link như mô tả.
+This design must be verified with real traces; do not assume Spring Modulith automatically generates these exact span names or links out of the box.
 
-Từ trace đặt hàng, người vận hành thấy payment là dependency chiếm phần lớn thời gian. Từ trace listener, có thể điều tra lỗi gửi email mà không gắn nhầm nó vào latency HTTP nếu sự kiện thực sự được xử lý sau request. **Event metrics** nói listener lỗi bao nhiêu lần trên toàn bộ traffic; **trace** diễn giải một execution cụ thể.
+From the order trace, operators see payment is the dependency taking most of the time. From the listener trace, they can investigate email-sending errors without wrongly attributing them to HTTP latency when the event actually ran after the request returned. **Event metrics** report how often listeners fail across all traffic; **traces** explain one specific execution.
 
-## 18. Kiểm chứng trace đã chọn và khả năng chẩn đoán
+## 18. Verify Selected Spans and Diagnostic Utility
 
-Chạy các kịch bản có dữ liệu giả:
+Run scenarios with synthetic data:
 
-| Kịch bản | Điều cần thấy |
+| Scenario | What Must Be Observed |
 | --- | --- |
-| Đặt hàng thành công | Root span và các bước module quan trọng đúng quan hệ |
-| Hết tồn kho | Error category rõ, không lộ payload |
-| Payment timeout và retry | Dependency/attempt gây chậm được thể hiện |
-| Listener bất đồng bộ | Có parent/link/correlation phù hợp thiết kế |
-| Retry sau commit | Có thể tra cứu theo publication state và trace liên quan |
-| Request bị sampling bỏ | Error rate/latency tổng thể vẫn có trong metrics |
-| Batch có 1.000 item | Span count không tăng một-một theo item |
-| Marker dữ liệu nhạy cảm giả | Không xuất trong attributes, baggage hoặc span events |
-| Request A rồi B trên cùng executor | Không rò MDC/context từ A sang B |
+| Successful order | Root span and key module steps in proper hierarchy |
+| Out of stock | Clear error category, no leaked payload |
+| Payment timeout and retry | Slow dependency/attempts clearly shown |
+| Asynchronous listener | Parent/link/correlation matches design |
+| Post-commit retry | Lookup works across publication state and related trace |
+| Request dropped by sampling | Overall error rate/latency still captured in metrics |
+| 1,000-item batch | Span count does not scale 1-to-1 per item |
+| Synthetic sensitive data marker | Does not appear in attributes, baggage, or span events |
+| Request A then B on same executor | No MDC/context leakage from A to B |
 
-Kiểm tra bằng exporter/backend thật hoặc môi trường test có khả năng thu spans. Một test chỉ kiểm tra method `Observation` được gọi không đủ chứng minh spans đến được backend hoặc propagation đã hoạt động.
+Verify using a real exporter/backend or a test environment capturing emitted spans. A test that only checks `Observation` was called is insufficient to prove spans reach the backend or context propagated properly.
 
-Khi không thấy listener span, xác định đây là do listener chưa chạy, bị sampling loại, context đứt hay exporter lỗi. Đối chiếu với trạng thái event publication và metrics đã bật.
+When a listener span is missing, determine whether the listener didn't run, sampling dropped it, context broke, or the exporter failed. Cross-check against event publication state and active metrics.
 
-## 19. Kết hợp trace với module graph, Actuator và metrics
+## 19. Combine Traces with Module Graph, Actuator, and Metrics
 
-| Công cụ | Điều nó xác nhận tốt |
+| Tool | What It Confirms Well |
 | --- | --- |
-| `ApplicationModules.verify()` | Phụ thuộc tĩnh tuân thủ ranh giới module |
-| `Documenter` / module graph | Module có những cạnh dependency nào theo thiết kế |
-| Actuator/module metadata | Ứng dụng đã triển khai nhận diện module và health ra sao |
-| Event metrics/publication state | Event được phát/xử lý/retry/lỗi bao nhiêu lần |
-| Trace | Một request/event đã đi qua bước nào và mất bao lâu |
-| Context propagation test | Dữ liệu quan sát có nối qua thread/event đúng hay không |
+| `ApplicationModules.verify()` | Static dependencies obey module boundaries |
+| `Documenter` / module graph | Which dependency edges modules have by design |
+| Actuator / module metadata | How the deployed app recognizes modules and health |
+| Event metrics / publication state | How many times events were published/handled/retried/failed |
+| Trace | Which steps one request/event traversed and how long each took |
+| Context propagation tests | Whether observability context bridges threads/events properly |
 
-Chẳng hạn, module graph cho thấy `ordering → payment` hợp lệ, metrics báo lỗi payment tăng và một trace lỗi cho thấy `payment.authorize` timeout. Ba nguồn bằng chứng bổ sung nhau. Một trace bị sampling thiếu không thể chứng minh payment không được gọi; một module graph đúng cũng không thể chứng minh provider đang hoạt động.
+For instance, the module graph shows `ordering → payment` is permitted, metrics show payment errors rising, and an error trace reveals `payment.authorize` timing out. These three sources reinforce each other. One trace missing due to sampling cannot prove payment wasn't called; a valid module graph cannot prove the external provider is up.
 
-## 20. Các sai lầm hay gặp
+## 20. Common Mistakes
 
-**Span cho mọi method:** tăng nhiễu và chi phí, không tăng khả năng phân biệt lỗi.
+**A span for every method:** increases noise and cost without improving error isolation.
 
-**Span thủ công trùng với HTTP/DB auto instrumentation:** cây trace phình ra và khó đọc; chỉ giữ wrapper nếu nó có ý nghĩa nghiệp vụ rộng hơn.
+**Manual spans duplicating HTTP/DB auto-instrumentation:** bloats the span tree and hurts readability; keep wrappers only when they carry broader business meaning.
 
-**Đặt tên span bằng orderId hoặc serialized event:** làm tên động, tăng chi phí nhóm dữ liệu và có thể lộ PII.
+**Naming spans with orderId or serialized events:** makes names dynamic, increases grouping cost, and risks leaking PII.
 
-**Ép event replay vào trace ban đầu:** không phản ánh thời gian và khả năng tách biệt của xử lý sau commit; cân nhắc span link.
+**Forcing event replays into the original trace:** misrepresents timing and the independent lifecycle of post-commit execution; consider span links.
 
-**Giả định `@Async` luôn truyền trace:** thread mới cần propagation phù hợp, phải kiểm tra cleanup.
+**Assuming `@Async` always propagates traces:** new threads require proper propagation, and context cleanup must be tested.
 
-**Coi sampling là bảo mật:** dữ liệu nhạy cảm vẫn có thể được xuất trên trace được giữ.
+**Treating sampling as security:** sensitive data can still be exported on any trace that gets sampled.
 
-**Gắn traceId vào Timer:** khiến metrics cardinality tăng theo mỗi request.
+**Attaching `traceId` to Timers:** makes metric cardinality grow with every request.
 
-**Dùng trace thay metric:** tracing được sampling, không đủ để đếm mọi lỗi/SLO; cần metrics aggregate.
+**Using traces instead of metrics:** tracing is sampled and insufficient for counting all errors/SLOs; aggregate metrics are required.
 
-**Chỉ xem trace mà bỏ module graph:** lời gọi runtime thành công không bảo đảm module tuân thủ ranh giới kiến trúc.
+**Looking only at traces while ignoring the module graph:** a working runtime call does not guarantee modules obey architectural boundaries.
 
-## 21. Bài thực hành: chọn spans cho OrderPlaced
+## 21. Lab Exercise: Choosing Spans for OrderPlaced
 
-**Bối cảnh:** `ordering` gọi `inventory`, `payment`, lưu đơn, phát `OrderPlaced`. `notification` nhận event và gửi email sau commit.
+**Context:** `ordering` calls `inventory`, `payment`, saves the order, and publishes `OrderPlaced`. `notification` receives the event and sends an email post-commit.
 
-1. Vẽ module graph và chọn các ranh giới quan trọng.
-2. Thu một trace hiện hữu; ghi lại spans do Spring Boot/Modulith/HTTP client tự sinh.
-3. Đề xuất tối đa các spans thủ công thực sự cần để phân biệt latency và failure modes; giải thích từng span giúp trả lời câu hỏi gì.
-4. Chọn một thao tác chỉ cần span event và một thao tác cần listener span.
-5. Tạo tình huống payment timeout, có retry, xem thời gian của từng attempt.
-6. Cho listener chạy bất đồng bộ, xác minh propagation và chống rò context khi thread tái sử dụng.
-7. Thử head sampling trong môi trường test với tỉ lệ đã chọn và phân tích vì sao lỗi hiếm có thể không có trace.
-8. Đo spans/trace, volume exporter và kiểm tra không có PII/secret trong attributes.
-9. So sánh kết quả trace với event metrics và module graph.
-10. Loại một span dư thừa, xem khả năng phân tích latency có thay đổi đáng kể không.
+1. Draw the module graph and mark critical boundaries.
+2. Capture an existing trace; record spans emitted automatically by Spring Boot/Modulith/HTTP clients.
+3. Propose only the manual spans truly needed to isolate latency and failure modes; explain which question each span answers.
+4. Pick one action needing only a span event and one action needing a listener span.
+5. Simulate a payment timeout with retries, inspecting the timing of each attempt.
+6. Make the listener asynchronous, verifying propagation and protection against context leakage when threads are reused.
+7. Test head sampling in a test environment at a chosen rate and analyze why rare errors may lack traces.
+8. Measure spans/trace, exporter volume, and verify no PII/secrets appear in attributes.
+9. Compare trace findings against event metrics and the module graph.
+10. Remove one redundant span and check whether latency analysis capability degrades meaningfully.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao `inventory.reserve` có giá trị hơn hàng chục spans getter?
-- Khi nào nên dùng span event thay vì span riêng cho `OrderPlaced.published`?
-- Parent-child và span link khác nhau thế nào với event replay sau nhiều phút?
-- Vì sao một trace lỗi có thể không xuất hiện dù metrics báo lỗi?
-- Vì sao tăng sampling không giải quyết vấn đề lộ token trong attributes?
-- Làm sao giữ đủ telemetry cho SLO mà không tạo span theo từng item của batch?
+- Why is `inventory.reserve` more valuable than dozens of getter spans?
+- When should a span event be used instead of a dedicated span for `OrderPlaced.published`?
+- How do parent-child links and span links differ for event replays minutes later?
+- Why might an error trace be missing even when metrics report errors?
+- Why does raising sampling not fix token leaks in attributes?
+- How do you preserve enough telemetry for SLOs without emitting a span for every item in a batch?
 
-## 22. Checklist trước khi triển khai tracing vào production
+## 22. Pre-Production Tracing Checklist
 
-- [ ] Đã liệt kê ranh giới application module và các operation nghiệp vụ cần quan sát.
-- [ ] Đã kiểm tra spans có sẵn từ Spring Boot, Modulith, HTTP client, JDBC và messaging.
-- [ ] Mỗi span thủ công giải quyết được một câu hỏi về lỗi, latency hoặc quan hệ nhân quả.
-- [ ] Không tạo span mặc định cho getter, helper hoặc từng item trong vòng lặp lớn.
-- [ ] Tên span ổn định, attributes tối thiểu; không chứa raw payload, token hoặc PII.
-- [ ] Đã chọn rõ span event cho mốc tức thời và child span cho công việc có duration.
-- [ ] Đã thiết kế listener đồng bộ, async, after-commit, retry và replay phù hợp.
-- [ ] Context propagation/cleanup đã kiểm tra trên executor và event listener thật.
-- [ ] Hiểu rõ giới hạn head/tail sampling và dữ liệu cần được collector nhận.
-- [ ] Span count, byte volume, exporter queue/drop rate và collector resources trong ngân sách.
-- [ ] Không có trace ID, event ID hoặc customer ID trong low-cardinality metric tags.
-- [ ] Cấu trúc trace được giữ đủ để định vị dependency và operation gặp lỗi.
-- [ ] Module graph, Actuator và event metrics được đối chiếu độc lập với tracing.
-- [ ] Đã thử case thành công, lỗi, timeout, retry, batch và async bằng dữ liệu giả.
-- [ ] Có retention, quyền truy cập backend và cách tăng sampling có thời hạn khi điều tra.
+- [ ] Application module boundaries and business operations needing observation are listed.
+- [ ] Existing spans from Spring Boot, Modulith, HTTP clients, JDBC, and messaging are audited.
+- [ ] Every manual span answers a concrete question about errors, latency, or causality.
+- [ ] No default spans are created for getters, helpers, or individual items in large loops.
+- [ ] Span names are stable and attributes are minimal; no raw payloads, tokens, or PII.
+- [ ] Span events are used for instantaneous points and child spans for timed work.
+- [ ] Sync, async, after-commit, retry, and replay listeners are designed appropriately.
+- [ ] Context propagation and cleanup are tested on real executors and event listeners.
+- [ ] Head/tail sampling limits and collector ingest requirements are understood.
+- [ ] Span count, byte volume, exporter queue/drop rates, and collector resources fit budgets.
+- [ ] No trace ID, event ID, or customer ID appears in low-cardinality metric tags.
+- [ ] Trace structure retains enough context to pinpoint failing dependencies and operations.
+- [ ] Module graph, Actuator, and event metrics are cross-checked independently from tracing.
+- [ ] Success, error, timeout, retry, batch, and async cases are tested with synthetic data.
+- [ ] Retention, backend access controls, and a time-boxed sampling-increase procedure exist for investigations.
 
-**Tiêu chí hoàn thành:** Trace được giữ giúp giải thích **request hoặc event nào** đi qua **module/dependency nào**, **bước nào gây lỗi hoặc tốn thời gian** với số spans và lượng dữ liệu vừa đủ. Tracing cần kết hợp module graph để kiểm chứng ranh giới, Actuator để kiểm tra hệ thống đã triển khai và event metrics để đo hành vi tổng thể; không cần biến mọi method Java thành một span.
+**Completion criteria:** Kept traces explain **which request or event** passed through **which module/dependency**, and **which step failed or consumed time**, with reasonable span counts and data volume. Combine tracing with the module graph to verify boundaries, Actuator to inspect the deployed system, and event metrics to measure aggregate behavior—without turning every Java method into a span.

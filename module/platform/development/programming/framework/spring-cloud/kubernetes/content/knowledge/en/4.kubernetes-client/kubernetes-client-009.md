@@ -1,63 +1,63 @@
-# Khả năng tùy biến client và giới hạn theo bản phát hành
+# Client Customization Capabilities and Release-Specific Limits
 
-## 1. Tùy biến client có phạm vi
+## 1. Scoped Client Customization
 
-Trong `SPRING_CLOUD_KUBERNETES`, starter kết nối ứng dụng Spring với Kubernetes thông qua một lớp integration và một Kubernetes client. Ứng dụng có thể cần tùy biến namespace, authentication, TLS, timeout, retry, watch hoặc transport, nhưng mỗi điểm đều phụ thuộc vào version Spring Boot, Spring Cloud, Spring Cloud Kubernetes và client implementation đang dùng.
+In `SPRING_CLOUD_KUBERNETES`, starters connect Spring applications to Kubernetes via an integration layer and a Kubernetes client. An application may need to customize namespaces, authentication, TLS, timeouts, retries, watches, or transport, yet every customization point depends on the exact versions of Spring Boot, Spring Cloud, Spring Cloud Kubernetes, and the client implementation in use.
 
 ```mermaid
 flowchart TD
-    App[Ứng dụng Spring] --> Integration[Spring Cloud Kubernetes integration]
-    Integration --> Auto[Auto-configuration và properties]
+    App[Spring application] --> Integration[Spring Cloud Kubernetes integration]
+    Integration --> Auto[Auto-configuration and properties]
     Auto --> Client[Kubernetes client]
     Client --> API[Kubernetes API server]
-    Version[Version và Release Train] --> Integration
+    Version[Version and Release Train] --> Integration
     Version --> Client
 ```
 
-Ba lớp cần được phân biệt:
+Three layers must be distinguished:
 
-- Ứng dụng quyết định nhu cầu như DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer hoặc Configuration Watcher.
-- Lớp integration tạo abstraction, bean và cách gọi Kubernetes API.
-- Kubernetes client đảm nhiệm model resource, transport, TLS và một phần authentication.
+- The application determines requirements such as DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, or Configuration Watcher.
+- The integration layer supplies abstractions, beans, and how the Kubernetes API is called.
+- The Kubernetes client handles resource models, transport, TLS, and part of authentication.
 
-Không phải mọi bean, property hoặc class transitively được kéo vào đều là API ổn định. Một cách tùy biến chạy ở bản phát hành này có thể không còn đúng sau khi đổi Release Train hoặc đổi client implementation.
+Not every bean, property, or transitively pulled class is a stable public API. A customization that works in one release may stop working after changing Release Trains or switching client implementations.
 
-## 2. Khóa contract của bản phát hành
+## 2. Locking the Release Contract
 
-Trước khi viết cấu hình client, ghi rõ:
+Before writing client configuration, document:
 
-| Thành phần | Cần xác định |
+| Component | What to Identify |
 | --- | --- |
-| JDK | Compiler và runtime trong image |
-| Spring Boot | Dòng và patch |
-| Spring Cloud | Release Train tương thích |
-| Spring Cloud Kubernetes | Module và patch |
-| Kubernetes client | Implementation và version được kéo |
-| Cluster | API, authentication và policy |
-| Starter | Artifact, auto-configuration và properties |
+| JDK | Compiler and runtime inside the image |
+| Spring Boot | Release line and patch |
+| Spring Cloud | Compatible Release Train |
+| Spring Cloud Kubernetes | Module and patch |
+| Kubernetes client | Implementation and pulled version |
+| Cluster | API, authentication, and policies |
+| Starter | Artifact, auto-configuration, and properties |
 
-Quy trình chọn contract là: chọn Boot và Cloud trong ma trận tương thích; chọn dòng Spring Cloud Kubernetes được hỗ trợ; xác định client implementation; đọc configuration reference và migration notes; rồi kiểm tra dependency tree.
+The contract selection process is: pick Boot and Cloud inside the compatibility matrix; pick the supported Spring Cloud Kubernetes line; identify the client implementation; read the configuration reference and migration notes; then inspect the dependency tree.
 
-Không chọn property hoặc bean theo một bài hướng dẫn thuộc dòng version khác mà không đối chiếu tài liệu hiện tại. Tên class có thể giống nhau nhưng package, constructor, default hoặc cơ chế đăng ký bean có thể thay đổi.
+Do not copy properties or beans from a tutorial written for a different version line without verifying against current documentation. Class names may remain identical while packages, constructors, defaults, or bean registration mechanics change.
 
-## 3. Các điểm tùy biến thường gặp
+## 3. Common Customization Points
 
-| Nhóm | Ví dụ | Rủi ro |
+| Category | Example | Risk |
 | --- | --- | --- |
-| Namespace | Namespace mặc định hoặc phạm vi nhiều namespace | Đọc nhầm môi trường hoặc thiếu quyền |
-| Authentication | ServiceAccount, token, certificate | Lộ Secret hoặc client không xác thực |
-| TLS | CA, trust store, hostname verification | Handshake lỗi hoặc giảm an toàn |
-| Timeout | Connect, read, request timeout | Startup chậm hoặc request treo |
-| Retry | Backoff, số lần, loại lỗi | Tăng tải API hoặc lặp thao tác |
-| Watch | Resource, reconnect, resync | Mất event hoặc refresh sai phạm vi |
-| Transport | Pool, proxy, compression | Khác biệt local và cluster |
-| Serialization | Model resource và API version | Không tương thích server |
+| Namespace | Default namespace or multi-namespace scope | Reading the wrong environment or lacking permissions |
+| Authentication | ServiceAccount, token, certificate | Secret exposure or unauthenticated client |
+| TLS | CA, trust store, hostname verification | Handshake failures or weakened security |
+| Timeout | Connect, read, request timeout | Slow startup or stalled requests |
+| Retry | Backoff, attempts, error types | Amplified API load or duplicate operations |
+| Watch | Resource, reconnect, resync | Lost events or refreshing the wrong scope |
+| Transport | Pool, proxy, compression | Divergence between local and cluster |
+| Serialization | Resource models and API version | Server incompatibility |
 
-Không phải nhóm nào cũng được cấu hình bằng property. Một số cần customizer, factory hoặc bean extension point. Nếu extension point không được công bố, thay thế bean nội bộ là rủi ro nâng cấp.
+Not every category is configurable via properties. Some require customizers, factories, or bean extension points. If an extension point is not public, replacing internal beans creates upgrade risk.
 
-## 4. Namespace và authentication
+## 4. Namespaces and Authentication
 
-Discovery hoặc configuration integration có thể đọc namespace hiện tại, một namespace chỉ định hoặc nhiều namespace tùy version. Thiết kế an toàn thường bắt đầu bằng một namespace cụ thể rồi chỉ mở rộng khi có yêu cầu.
+Discovery or configuration integrations can read the current namespace, an explicit namespace, or multiple namespaces depending on the version. Safe design usually starts with one explicit namespace and expands only when required.
 
 ```yaml
 apiVersion: v1
@@ -80,109 +80,109 @@ spec:
           image: registry.example.invalid/team/order-service:replace-me
 ```
 
-Trong Pod, client thường dùng danh tính ServiceAccount. Không copy token production vào source hoặc image. Khi dùng token cho local, token phải thuộc secret store dành cho máy phát triển và có scope nhỏ.
+Inside a Pod, the client usually uses the ServiceAccount identity. Never copy production tokens into source code or images. When using tokens locally, keep them in a developer-machine secret store with narrow scope.
 
-Namespace không tự cấp quyền. Role, RoleBinding, ServiceAccount và phạm vi resource mới quyết định client được đọc gì. Kubeconfig local cũng không phải bằng chứng Pod production dùng cùng identity.
+A namespace does not grant permissions by itself. Role, RoleBinding, ServiceAccount, and resource scope determine what the client may read. A local kubeconfig does not prove production Pods run with the same identity.
 
-## 5. TLS, proxy và transport
+## 5. TLS, Proxies, and Transport
 
-Kubernetes API thường dùng HTTPS. Tùy biến CA, trust store hoặc proxy có thể cần khi cluster dùng CA riêng hoặc môi trường bắt buộc proxy. Tắt hostname verification để chữa lỗi local làm giảm an toàn và che nguyên nhân certificate.
+The Kubernetes API typically uses HTTPS. Customizing the CA, trust store, or proxy may be necessary when a cluster uses a private CA or requires a proxy. Disabling hostname verification to work around local errors weakens security and masks certificate problems.
 
-Cần kiểm tra:
+Verify:
 
-- CA được đọc từ đâu và có đúng cluster không.
-- Hostname trong certificate có khớp endpoint không.
-- Proxy có áp dụng cho API server không.
-- Connection pool có được đóng khi application context dừng không.
-- Connect timeout và read timeout có được tách không.
-- Log có in token hoặc header authorization không.
+- Where the CA is read from and whether it matches the cluster.
+- Whether the certificate hostname matches the endpoint.
+- Whether proxy settings apply to the API server.
+- Whether the connection pool closes when the application context stops.
+- Whether connect timeout and read timeout are separated.
+- Whether logs print tokens or authorization headers.
 
-Extension point cho transport phụ thuộc client implementation. Không truyền một HTTP client của thư viện khác vào factory nếu starter yêu cầu loại client cụ thể. Dùng property, bean hoặc customizer được version công bố.
+Transport extension points depend on the client implementation. Do not pass an HTTP client from an unrelated library into a factory if the starter expects a specific client type. Use properties, beans, or customizers documented for your version.
 
-## 6. Timeout và retry
+## 6. Timeouts and Retries
 
-API server là dependency ngoài tiến trình. Timeout giúp ứng dụng fail rõ ràng thay vì treo startup hoặc giữ request vô hạn. Retry cần phân biệt lỗi tạm thời với lỗi cấu hình và quyền.
+The API server is an out-of-process dependency. Timeouts let the application fail cleanly instead of hanging startup or holding requests forever. Retries must distinguish transient errors from configuration and permission errors.
 
-| Lỗi | Retry có thể phù hợp? | Lưu ý |
+| Error | Retry Potentially Appropriate? | Notes |
 | --- | --- | --- |
-| Kết nối tạm thời reset | Có thể | Backoff và tổng thời gian giới hạn |
-| API server bận | Có thể | Tránh mọi Pod retry cùng lúc |
-| `403 Forbidden` | Thường không | Kiểm tra RBAC |
-| `401 Unauthorized` | Thường không | Kiểm tra token hoặc certificate |
-| Resource không tồn tại | Thường không | Kiểm tra tên và namespace |
-| Validation lỗi | Không | Sửa request hoặc API model |
+| Transient connection reset | Possibly | Use backoff and a bounded total time |
+| Busy API server | Possibly | Avoid all Pods retrying simultaneously |
+| `403 Forbidden` | Usually no | Check RBAC |
+| `401 Unauthorized` | Usually no | Check token or certificate |
+| Missing resource | Usually no | Check name and namespace |
+| Validation error | No | Fix the request or API model |
 
-Discovery và watcher có thể tạo nhiều request nền. Retry nhanh từ mọi Pod có thể làm API server quá tải. Dùng backoff, jitter và giới hạn retry theo khả năng của version.
+Discovery and watchers can generate background requests. Aggressive retries across every Pod can overload the API server. Use backoff, jitter, and retry limits supported by your version.
 
-Retry cũng ảnh hưởng logic. Đọc resource có thể an toàn hơn thao tác ghi; reconnect watcher khác request nghiệp vụ. Không dùng một policy chung cho mọi request nếu không hiểu side effect.
+Retries also affect semantics. Reading resources is safer than mutating operations; watcher reconnects differ from business requests. Do not apply one blanket policy to all requests without understanding side effects.
 
-## 7. Watch và Configuration Watcher
+## 7. Watches and Configuration Watcher
 
-Watcher có thể giữ event stream hoặc reconnect khi resource thay đổi. Kết nối có thể bị đóng bởi API server, proxy, NetworkPolicy hoặc timeout. Thiết kế watcher phải trả lời:
+Watchers can maintain an event stream or reconnect when resources change. Connections can be closed by the API server, proxies, NetworkPolicies, or timeouts. A watcher design must answer:
 
-1. Resource và namespace nào được theo dõi?
-2. Thành phần nào nhận event?
-3. Event bị mất có được bù bằng list hoặc resync không?
-4. Reconnect dùng backoff nào?
-5. Khi refresh bean lỗi, hệ thống giữ giá trị cũ hay fail?
-6. Khi shutdown, watcher có được đóng không?
+1. Which resources and namespaces are watched?
+2. Which component receives events?
+3. Are missed events recovered via list or resync?
+4. What backoff does reconnect use?
+5. When bean refresh fails, does the system retain old values or fail?
+6. On shutdown, is the watcher closed?
 
-Không giả định mọi bản phát hành có cùng semantics. Một version có thể chạy watcher trong process; version khác có thể dùng Configuration Watcher riêng. Kiểm tra migration notes trước khi đổi cấu trúc.
+Do not assume every release shares the same semantics. One version may run watchers in-process; another may use a standalone Configuration Watcher. Check migration notes before changing architecture.
 
-Đổi ConfigMap không làm biến môi trường hiện có tự đổi. Nếu integration đọc ConfigMap hoặc Secret qua API, RBAC phải cho phép thao tác cần thiết. Nếu refresh bean không an toàn, rollout Pod thường dễ quan sát hơn.
+Updating a ConfigMap does not update existing environment variables automatically. If the integration reads ConfigMaps or Secrets via the API, RBAC must permit the required operations. If bean refresh is unsafe, Pod rollouts are often easier to observe.
 
-## 8. Tùy biến bean client
+## 8. Customizing Client Beans
 
-Trước khi định nghĩa bean client, xác định đó là public extension point hay bean nội bộ. Ưu tiên property được tài liệu hỗ trợ; tiếp theo là customizer hoặc factory được công bố.
+Before defining a client bean, determine whether it is a public extension point or an internal bean. Prefer documented properties first, followed by documented customizers or factories.
 
-Nguyên tắc:
+Principles:
 
-- Ghi rõ version mà custom code phụ thuộc.
-- Không thay bean nội bộ chỉ vì thấy tên trong log.
-- Kiểm tra `@ConditionalOnMissingBean` và điều kiện auto-configuration.
-- Test cả trường hợp auto-configuration bật và tắt.
-- Đóng resource và watcher khi application context dừng.
-- Cấp RBAC theo thao tác thực tế.
+- Document the exact version your custom code depends on.
+- Do not replace internal beans simply because you saw their names in logs.
+- Check `@ConditionalOnMissingBean` and auto-configuration conditions.
+- Test both with auto-configuration enabled and disabled.
+- Close resources and watchers when the application context stops.
+- Grant RBAC according to actual operations.
 
-Custom bean có thể khiến auto-configuration không tạo bean mặc định nữa. Điều này hữu ích khi có chủ ý nhưng dễ làm nâng cấp silently đổi behavior. Nếu startup lỗi sau nâng version, kiểm tra condition và thứ tự configuration trước khi thêm exclude.
+A custom bean can suppress auto-configuration's default bean. That is useful when intentional, yet it can silently change behavior across upgrades. If startup fails after upgrading, inspect conditions and configuration ordering before adding exclusions.
 
-Nếu không có extension point công bố, hãy giữ default hoặc tạo adapter ở phía ứng dụng. Adapter giúp che client implementation khỏi code nghiệp vụ và giảm phạm vi ảnh hưởng khi nâng version.
+If no public extension point exists, keep defaults or wrap behavior in an application-side adapter. An adapter hides client implementation details from business code and shrinks the blast radius during upgrades.
 
-## 9. Mock client và test integration
+## 9. Mocking Clients and Integration Testing
 
-Unit test không cần Kubernetes client thật. Mock abstraction mà service dùng hoặc fake adapter. Integration test mới kiểm tra HTTP, TLS, serialization, namespace và RBAC thật.
+Unit tests do not need a real Kubernetes client. Mock the abstraction used by services or provide a fake adapter. Integration tests should verify real HTTP, TLS, serialization, namespaces, and RBAC.
 
 ```java
 class ServiceDiscoveryAdapterTest {
-    // Mock abstraction discovery để kiểm tra fallback và timeout logic
+    // Mock discovery abstraction to test fallback and timeout logic
 }
 ```
 
-Không mock sâu từng class nội bộ của client nếu mục tiêu là integration; test sẽ phụ thuộc package và constructor có thể đổi theo version. Mock ở ranh giới mà ứng dụng sở hữu, dùng cluster test cho hành vi thật.
+Do not deeply mock internal client classes if your goal is integration testing; tests become tied to packages and constructors that change between versions. Mock at application-owned boundaries, and use a test cluster for real behavior.
 
-Trong test context, nếu starter tự tạo client khi không có cluster, dùng profile hoặc cơ chế disable được version hỗ trợ. Không tự đặt một property mà starter không đọc chỉ để làm test xanh.
+In a test context, if a starter tries to build a client without a cluster, use a profile or disable property supported by your version. Never invent a property the starter does not read just to make tests pass.
 
-## 10. Discovery và LoadBalancer
+## 10. Discovery and LoadBalancer
 
-DiscoveryClient có thể trả danh sách ServiceInstance cho Spring Cloud LoadBalancer. Khi custom client hoặc filter discovery, cần xác định địa chỉ là Service, Pod hay endpoint khác.
+DiscoveryClient can supply a list of ServiceInstance entries to Spring Cloud LoadBalancer. When customizing clients or discovery filters, verify whether addresses are Services, Pods, or other endpoints.
 
 ```text
-DiscoveryClient → danh sách ServiceInstance
+DiscoveryClient -> list of ServiceInstance
                     ↓
-Spring Cloud LoadBalancer → chọn instance
+Spring Cloud LoadBalancer -> selected instance
                     ↓
-HTTP client → endpoint đã chọn
+HTTP client -> selected endpoint
 ```
 
-Test cần kiểm tra instance không ready có bị loại, port lấy từ đâu, namespace có đúng, danh sách rỗng xử lý thế nào và retry HTTP có nhân với retry discovery không.
+Tests should verify whether non-ready instances are excluded, where ports are sourced from, whether namespaces match, how empty lists are handled, and whether HTTP retries multiply with discovery retries.
 
-Đừng dùng customizer để che một mô hình endpoint không rõ. Nếu Service DNS đã đáp ứng, không cần thêm discovery client chỉ vì ứng dụng chạy trong Kubernetes.
+Do not use customizers to mask an unclear endpoint model. If Service DNS already satisfies the requirement, do not add a discovery client just because the app runs in Kubernetes.
 
-## 11. ConfigMap, Secret và RBAC
+## 11. ConfigMap, Secret, and RBAC
 
-Đọc ConfigMap hoặc Secret qua env/volume và đọc qua API là hai đường khác nhau. Đường env/volume do Pod spec và kubelet phân phối; ứng dụng không cần quyền API chỉ để đọc giá trị đã được mount.
+Reading ConfigMaps or Secrets via env/volumes and reading via the API are two separate paths. The env/volume path is populated by Pod specs and kubelet; applications need no API permissions just to read mounted values.
 
-Nếu client đọc API, Role cần giới hạn resource và verb:
+If the client reads the API, the Role must constrain resources and verbs:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -197,32 +197,32 @@ rules:
     verbs: ["get"]
 ```
 
-Watcher có thể cần `watch` và có thể cần `list` để resync. Quyền chính xác phụ thuộc starter và cấu hình. Không cấp `cluster-admin` chỉ để sửa `403`.
+A watcher may need `watch` and possibly `list` for resyncing. Exact permissions depend on the starter and configuration. Never grant `cluster-admin` just to fix `403`.
 
-Secret không được in vào log, annotation hoặc error message. Client tùy biến không làm Secret tự an toàn; RBAC, bảo vệ lưu trữ và xử lý trong ứng dụng vẫn cần thiết.
+Secrets must never be printed to logs, annotations, or error messages. Customizing the client does not automatically make Secrets safe; RBAC, storage protection, and careful in-app handling remain essential.
 
-## 12. Giới hạn theo bản phát hành
+## 12. Release-Specific Limits
 
-Một bản phát hành có thể thay đổi:
+A release can change:
 
-| Hạng mục | Tác động |
+| Item | Impact |
 | --- | --- |
-| Tên starter | Artifact không tồn tại hoặc module khác được dùng |
-| Property | Cấu hình bị bỏ qua hoặc không bind |
-| Client implementation | Bean, model và transport khác |
-| Namespace handling | Phạm vi discovery/config thay đổi |
-| Watcher architecture | In-process hoặc thành phần riêng |
-| Default timeout | Startup và retry khác |
-| RBAC requirement | Resource hoặc verb cần cấp khác |
-| Extension point | Customizer cũ không còn được gọi |
+| Starter names | Artifact missing or a different module is used |
+| Properties | Settings ignored or fail to bind |
+| Client implementation | Different beans, models, and transport |
+| Namespace handling | Discovery/config scope changes |
+| Watcher architecture | In-process vs. separate component |
+| Default timeouts | Startup and retry behavior changes |
+| RBAC requirements | Different resources or verbs needed |
+| Extension points | Old customizers no longer invoked |
 
-Khi nâng version, đọc migration notes và configuration reference thay vì chỉ sửa version trong file build. Sau đó kiểm tra startup log, dependency tree, RBAC, discovery và test integration.
+When upgrading versions, read migration notes and the configuration reference rather than just bumping versions in build files. Then inspect startup logs, dependency trees, RBAC, discovery, and integration tests.
 
-Không dựa vào class internal để giữ compatibility. Nếu cần behavior ổn định qua nhiều release, tạo adapter của ứng dụng và tập trung dependency vào adapter.
+Do not rely on internal classes for compatibility. If you need stable behavior across multiple releases, build an application adapter and isolate client dependencies inside it.
 
-## 13. Dependency management
+## 13. Dependency Management
 
-BOM giúp các module Spring Cloud dùng mặt bằng version đã thiết kế. Khi thêm client trực tiếp, kiểm tra nó có được BOM quản lý hay không. Pin một transitive client lên version khác có thể làm compile thành công nhưng runtime lỗi method hoặc model.
+The BOM keeps Spring Cloud modules aligned on a tested version baseline. When adding a client directly, verify whether it is managed by the BOM. Pinning a transitive client to a different version may compile cleanly yet fail at runtime with missing methods or mismatched models.
 
 ```xml
 <dependencyManagement>
@@ -238,82 +238,81 @@ BOM giúp các module Spring Cloud dùng mặt bằng version đã thiết kế.
 </dependencyManagement>
 ```
 
-Dependency trực tiếp của client chỉ nên xuất hiện khi ứng dụng thật sự gọi API hoặc cần extension được tài liệu yêu cầu. Nếu starter đã cung cấp client, không thêm bản thứ hai để ép version.
+Direct client dependencies should appear only when the application genuinely calls the API or requires a documented extension. If the starter already provides the client, do not add a second copy to force a version.
 
-Các lệnh xem graph được nêu để người phát triển thực hiện trong môi trường build phù hợp:
+Commands for inspecting the dependency graph in an appropriate build environment:
 
 ```text
 Maven:  mvn dependency:tree
 Gradle: ./gradlew dependencies
 ```
 
-## 14. Quan sát và chẩn đoán
+## 14. Observability and Diagnostics
 
-| Hiện tượng | Kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| App không khởi động local | Auto-configuration, profile và client bật ngoài ý muốn |
-| `NoSuchBeanDefinition` | Starter thiếu, bean bị exclude hoặc implementation lệch |
-| `NoSuchMethodError` | Hai version client/Spring cùng xuất hiện |
-| `403 Forbidden` | ServiceAccount, Role, namespace và resource |
-| TLS handshake lỗi | CA, hostname, trust store và proxy |
-| Discovery rỗng | Namespace, selector, readiness và quyền |
-| Watcher không refresh | Resource scope, reconnect, event và bean áp dụng |
-| API request treo | Timeout transport, proxy và retry |
+| App fails to start locally | Auto-configuration, profiles, and unintentionally enabled client |
+| `NoSuchBeanDefinition` | Missing starter, excluded bean, or mismatched implementation |
+| `NoSuchMethodError` | Two client/Spring versions present together |
+| `403 Forbidden` | ServiceAccount, Role, namespace, and resource |
+| TLS handshake error | CA, hostname, trust store, and proxy |
+| Empty discovery | Namespace, selector, readiness, and permissions |
+| Watcher does not refresh | Resource scope, reconnects, events, and bean application |
+| API requests hang | Transport timeouts, proxy, and retries |
 
-Log nên chứa loại thao tác, resource và namespace ở mức an toàn. Không ghi token, Secret hoặc response nhạy cảm. Health endpoint phải phản ánh dependency theo mục tiêu vận hành, không biến mọi lỗi API tạm thời thành restart hàng loạt.
+Logs should record operation types, resources, and namespaces safely. Never log tokens, Secrets, or sensitive responses. Health endpoints should reflect dependencies according to operational goals without turning transient API errors into mass restarts.
 
-## 15. Quy trình tùy biến an toàn
+## 15. Safe Customization Workflow
 
 ```mermaid
 flowchart LR
-    Need[Nhu cầu] --> Ref[Tài liệu đúng version]
-    Ref --> Prop{Có property?}
-    Prop -- Có --> Config[Cấu hình và test]
-    Prop -- Không --> Ext{Có extension point?}
-    Ext -- Có --> Custom[Customizer/factory]
-    Ext -- Không --> Adapter[Adapter hoặc giữ default]
-    Config --> RBAC[Kiểm tra RBAC]
+    Need[Requirement] --> Ref[Version-specific docs]
+    Ref --> Prop{Property exists?}
+    Prop -- Yes --> Config[Configure and test]
+    Prop -- No --> Ext{Extension point exists?}
+    Ext -- Yes --> Custom[Customizer/factory]
+    Ext -- No --> Adapter[Adapter or keep default]
+    Config --> RBAC[Check RBAC]
     Custom --> RBAC
     Adapter --> RBAC
-    RBAC --> Runtime[Integration test namespace riêng]
+    RBAC --> Runtime[Integration test in isolated namespace]
 ```
 
-1. Mô tả behavior cần thay đổi bằng test hoặc yêu cầu đo được.
-2. Kiểm tra property trong đúng version.
-3. Nếu không đủ, tìm extension point công bố.
-4. Giữ một client implementation.
-5. Kiểm tra BOM và dependency tree.
-6. Cấp RBAC tối thiểu.
-7. Test local, integration và rollback.
-8. Ghi version contract cùng custom code.
+1. Describe the desired behavior change with tests or measurable requirements.
+2. Check properties in the exact target version.
+3. If insufficient, look for a documented extension point.
+4. Keep a single client implementation.
+5. Check the BOM and dependency tree.
+6. Grant least-privilege RBAC.
+7. Test locally, in integration, and verify rollback.
+8. Record the version contract alongside custom code.
 
-Ép bean nội bộ thường tiết kiệm ít thời gian lúc đầu nhưng tạo chi phí lớn khi nâng version. Nếu behavior đặc biệt không được hỗ trợ, adapter riêng thường bền hơn.
+Forcing internal beans often saves a bit of time initially but creates heavy upgrade costs later. When specialized behavior is unsupported, a dedicated adapter is usually more durable.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-### Có thể thay Kubernetes client bằng bất kỳ thư viện Java nào không?
+### Can the Kubernetes client be swapped for any arbitrary Java library?
 
-Không. Starter và integration có contract với implementation, model và factory cụ thể. Thay client cần extension point hoặc adapter được thiết kế rõ.
+No. Starters and integrations rely on contracts with specific implementations, models, and factories. Swapping clients requires documented extension points or a well-designed adapter.
 
-### Vì sao property hoạt động ở bản cũ nhưng bị bỏ qua ở bản mới?
+### Why would a property work in an older release but get ignored in a newer one?
 
-Property có thể đổi tên, đổi namespace cấu hình hoặc bị thay bằng cơ chế khác. Cần đọc migration notes và configuration reference của bản hiện tại.
+Properties can be renamed, moved to another configuration namespace, or replaced by a different mechanism. Read the migration notes and configuration reference for the current version.
 
-### Timeout có chỉ là vấn đề performance không?
+### Are timeouts purely a performance concern?
 
-Không. Timeout quyết định fail nhanh hay treo, ảnh hưởng readiness, retry và tải API server.
+No. Timeouts determine whether calls fail fast or hang, affecting readiness, retries, and API server load.
 
-### Có nên cấp quyền cluster để watcher hoạt động không?
+### Should cluster-wide permissions be granted to make a watcher work?
 
-Không mặc định. Xác định resource và namespace watcher cần theo dõi rồi cấp quyền hẹp nhất có thể.
+Not by default. Identify the exact resources and namespaces the watcher needs to monitor and grant the narrowest permissions possible.
 
-### Khi nào nên viết adapter riêng?
+### When should you write a dedicated adapter?
 
-Khi ứng dụng cần behavior ổn định qua nhiều phiên bản hoặc muốn che implementation client khỏi code nghiệp vụ. Adapter tập trung dependency và giúp nâng cấp dễ kiểm soát.
+When the application requires stable behavior across releases or wants to shield business code from client implementations. Adapters centralize dependencies and keep upgrades controllable.
 
-## Kết luận
+## Conclusion
 
-Khả năng tùy biến Kubernetes client luôn bị giới hạn bởi bản phát hành. Ưu tiên property được hỗ trợ, tiếp theo là extension point công bố; tránh thay bean nội bộ hoặc đưa nhiều implementation client vào cùng ứng dụng.
+Client customization is always bounded by the release in use. Prefer documented properties first, then documented extension points; avoid replacing internal beans or introducing multiple client implementations into the same application.
 
-Giữ một client implementation, quản lý version bằng BOM, cấp RBAC theo thao tác và kiểm tra timeout, TLS, namespace, watch, discovery cùng refresh. Khi cần behavior đặc biệt, adapter của ứng dụng thường bền hơn việc phụ thuộc chi tiết nội bộ của starter. Cách làm này giúp `SPRING_CLOUD_KUBERNETES` dễ nâng cấp, dễ chẩn đoán và giữ đúng phạm vi tích hợp cần thiết.
-
+Keep one client implementation, manage versions via the BOM, scope RBAC to actual operations, and verify timeouts, TLS, namespaces, watches, discovery, and refresh behavior. When specialized behavior is needed, an application adapter is usually more resilient than depending on starter internals. This approach keeps `SPRING_CLOUD_KUBERNETES` easier to upgrade, diagnose, and strictly scoped to what the application needs.

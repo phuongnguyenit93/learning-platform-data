@@ -1,18 +1,18 @@
-# Tiêu chí chọn kho vector theo quy mô, dữ liệu, vận hành và khả năng lọc
+# Vector Store Selection Criteria by Scale, Data, Operations, and Filtering Capabilities
 
-Khi xây dựng ứng dụng Spring AI, VectorStore là thành phần lưu embedding và cung cấp khả năng tìm kiếm các Document gần với câu truy vấn. Lựa chọn kho vector ảnh hưởng trực tiếp đến chất lượng retrieval, độ trễ, khả năng lọc metadata, chi phí vận hành và cách hệ thống mở rộng khi dữ liệu tăng.
+When building a Spring AI application, `VectorStore` is the component that stores embeddings and provides the ability to search for `Document`s close to a query. Choosing a vector store directly affects retrieval quality, latency, metadata filtering capabilities, operational costs, and how the system scales as data grows.
 
-Không có một kho vector phù hợp cho mọi hệ thống. Một ứng dụng nội bộ có vài nghìn đoạn tài liệu và đã vận hành PostgreSQL có thể chọn PGvector để tận dụng SQL, transaction và hạ tầng hiện có. Một hệ thống cần tìm kiếm hàng trăm triệu vector, ghi liên tục và mở rộng độc lập có thể cần vector database chuyên dụng. Nếu dữ liệu cần tìm kiếm kết hợp văn bản, bộ lọc và vector, search engine hỗ trợ hybrid search có thể phù hợp hơn. Dịch vụ managed giảm gánh nặng quản trị nhưng cần đánh giá chi phí, giới hạn dịch vụ và khả năng phụ thuộc nhà cung cấp.
+There is no single vector store suitable for every system. An internal application with a few thousand document chunks that already operates PostgreSQL might choose PGvector to leverage SQL, transactions, and existing infrastructure. A system requiring searches across hundreds of millions of vectors, continuous writes, and independent scaling might need a dedicated vector database. If the data requires combined text, filter, and vector search, a search engine supporting hybrid search might be more appropriate. Managed services reduce administrative burden, though you must evaluate costs, service limits, and potential vendor lock-in.
 
-Bài viết đưa ra một khung lựa chọn dựa trên quy mô, loại dữ liệu, workload, filter, vận hành, bảo mật và chi phí; giới thiệu các nhóm giải pháp phổ biến; và trình bày cách đánh giá chúng trong ứng dụng Spring AI thông qua abstraction VectorStore.
+This article presents a selection framework based on scale, data types, workload, filtering, operations, security, and cost; introduces common solution categories; and explains how to evaluate them in a Spring AI application through the `VectorStore` abstraction.
 
-## 1. Vai trò của VectorStore trong kiến trúc Spring AI
+## 1. The Role of VectorStore in Spring AI Architecture
 
-Trong pipeline RAG, ứng dụng thường trích xuất tài liệu thành Document, chia thành chunk, tạo embedding rồi lưu vào VectorStore. Khi người dùng gửi câu hỏi, hệ thống tạo query embedding và tìm các Document có vector gần với vector truy vấn.
+In a RAG pipeline, an application typically extracts documents into `Document`s, splits them into chunks, generates embeddings, and stores them in a `VectorStore`. When a user submits a question, the system generates a query embedding and searches for `Document`s whose vectors are close to the query vector.
 
 ~~~text
                     Ingestion
-Nguồn tài liệu -> Reader -> Chunking -> EmbeddingModel
+Document Source -> Reader -> Chunking -> EmbeddingModel
                                            |
                                            v
                                         VectorStore
@@ -21,7 +21,7 @@ Nguồn tài liệu -> Reader -> Chunking -> EmbeddingModel
                                        Vector Index
 
                      Retrieval
-Người dùng -> Query -> EmbeddingModel -> VectorStore Search
+User -> Query -> EmbeddingModel -> VectorStore Search
                                            |
                                     Metadata Filter
                                            |
@@ -32,257 +32,257 @@ Người dùng -> Query -> EmbeddingModel -> VectorStore Search
                                      Context / RAG
 ~~~
 
-VectorStore không chỉ là nơi chứa vector. Một lựa chọn thực tế cần xem xét:
+`VectorStore` is not just a container for vectors. A practical choice must consider:
 
-- Cách lưu vector, nội dung Document và metadata.
-- Metric khoảng cách và loại vector được hỗ trợ.
-- Index tìm kiếm exact hoặc approximate nearest neighbor (ANN).
-- Filter metadata và cách kết hợp filter với vector search.
-- Hybrid search giữa vector và từ khóa.
-- Throughput khi ingest và khi truy vấn.
-- Độ trễ p50, p95, p99 dưới tải đồng thời.
-- Tính sẵn sàng, backup, restore, replication và scaling.
-- Bảo mật, tenant isolation và quyền truy cập.
-- Chi phí lưu trữ, compute, network và vận hành.
+- How vectors, `Document` content, and metadata are stored.
+- Distance metrics and supported vector types.
+- Exact or approximate nearest neighbor (ANN) search indexes.
+- Metadata filtering and how filters combine with vector search.
+- Hybrid search between vectors and keywords.
+- Ingestion and query throughput.
+- p50, p95, and p99 latency under concurrent load.
+- Availability, backup, restore, replication, and scaling.
+- Security, tenant isolation, and access permissions.
+- Storage, compute, network, and operational costs.
 
-Trong Spring AI, interface VectorStore giúp tầng nghiệp vụ sử dụng các thao tác chung như add, similarity search và delete. Mỗi provider có module tích hợp và khả năng riêng. Abstraction giúp giảm phụ thuộc trực tiếp vào API backend, nhưng không làm mọi backend có cùng semantics hoặc cùng tính năng.
+In Spring AI, the `VectorStore` interface lets the business layer use common operations such as add, similarity search, and delete. Each provider has its own integration module and capabilities. The abstraction reduces direct coupling to backend APIs, but it does not give every backend identical semantics or identical features.
 
-## 2. Bắt đầu từ workload, không bắt đầu từ tên sản phẩm
+## 2. Start from the Workload, Not the Product Name
 
-Trước khi so sánh nhà cung cấp, cần mô tả hệ thống sẽ làm gì. Một bảng workload ngắn giúp loại bỏ những lựa chọn không phù hợp.
+Before comparing providers, describe what the system will do. A short workload table helps rule out unsuitable options.
 
-### 2.1. Quy mô dữ liệu
+### 2.1. Data Scale
 
-Ước lượng các chỉ số:
+Estimate these metrics:
 
-- Số tài liệu nguồn.
-- Số chunk/vector hiện tại.
-- Số vector dự kiến sau 6, 12 và 24 tháng.
-- Số chiều embedding.
-- Kích thước nội dung và metadata trung bình.
-- Tốc độ tăng dữ liệu mỗi ngày.
-- Tỷ lệ cập nhật và xóa.
-- Số tenant, collection hoặc namespace.
+- Number of source documents.
+- Current number of chunks/vectors.
+- Projected number of vectors in 6, 12, and 24 months.
+- Embedding dimensions.
+- Average content and metadata size.
+- Daily data growth rate.
+- Update and deletion rates.
+- Number of tenants, collections, or namespaces.
 
-Không nên chỉ dùng số tài liệu nguồn. Một tài liệu PDF có thể tạo hàng trăm chunk; một bản ghi FAQ có thể chỉ tạo một vector. Dung lượng và chi phí phụ thuộc nhiều vào số vector, dimension, metadata, index và bản sao dữ liệu.
+Do not rely solely on the number of source documents. One PDF document can produce hundreds of chunks; one FAQ record might produce only a single vector. Capacity and cost depend heavily on the number of vectors, dimensions, metadata, indexes, and data replicas.
 
-Có thể ước lượng dung lượng vector thô:
+You can estimate raw vector size:
 
 \[
 M_{\text{raw}} \approx N \times D \times B
 \]
 
-Trong đó:
+Where:
 
-- \(N\): số vector.
-- \(D\): số chiều mỗi vector.
-- \(B\): số byte cho mỗi phần tử, ví dụ 4 byte với float32.
+- \(N\): number of vectors.
+- \(D\): number of dimensions per vector.
+- \(B\): bytes per element, for example 4 bytes for float32.
 
-Đây chỉ là dung lượng phần giá trị vector. Tổng dung lượng còn có nội dung, metadata, ID, index, WAL, replication và overhead của backend.
+This covers only the vector values themselves. Total storage also includes content, metadata, IDs, indexes, WAL, replication, and backend overhead.
 
-### 2.2. Workload ghi và đọc
+### 2.2. Read and Write Workloads
 
-Phân loại hệ thống theo hoạt động chính:
+Classify the system by its primary operations:
 
-| Workload | Đặc điểm cần quan tâm |
+| Workload | Characteristics to Consider |
 |---|---|
-| Batch ingestion ban đầu | Ghi nhiều vector trong thời gian ngắn, index build và WAL |
-| Incremental ingestion | Ghi liên tục khi tài liệu mới hoặc thay đổi xuất hiện |
-| Query-heavy | QPS cao, cần p95/p99 thấp |
-| Mixed read/write | Search phải ổn định trong khi ingest |
-| Update/delete-heavy | Cần xóa revision cũ, cập nhật metadata và duy trì index |
-| Multi-tenant | Nhiều phạm vi dữ liệu, filter và yêu cầu cô lập |
+| Initial batch ingestion | Writing many vectors in a short time, index builds, and WAL |
+| Incremental ingestion | Continuous writes as new or modified documents arrive |
+| Query-heavy | High QPS, requiring low p95/p99 latency |
+| Mixed read/write | Search must remain stable during ingestion |
+| Update/delete-heavy | Deleting old revisions, updating metadata, and maintaining indexes |
+| Multi-tenant | Multiple data scopes, filters, and isolation requirements |
 
-Một kho tối ưu cho batch ingestion có thể không phải lựa chọn tốt nhất cho query latency. Tương tự, một backend có tốc độ truy vấn cao ở tải thấp có thể suy giảm mạnh khi nhiều writer cập nhật index cùng lúc.
+A store optimized for batch ingestion might not be the best choice for query latency. Similarly, a backend with high query speed under low load can degrade sharply when multiple writers update the index concurrently.
 
-### 2.3. Đặc điểm truy vấn
+### 2.3. Query Characteristics
 
-Ghi lại loại câu hỏi thực tế:
+Document actual question types:
 
-- Tìm đoạn có ý nghĩa gần với câu hỏi.
-- Tìm theo mã, tên class, ID, số hiệu hoặc từ khóa chính xác.
-- Tìm theo tenant, quyền truy cập, loại tài liệu hoặc phiên bản.
-- Kết hợp điều kiện ngày tháng, trạng thái và phạm vi hiệu lực.
-- Tìm kiếm kết hợp vector và full-text.
-- Tìm trong nhiều collection hoặc namespace.
-- Lấy nhiều đoạn có liên quan nhưng tránh trùng lặp.
-- Truy vấn đa phương thức như văn bản, ảnh hoặc dữ liệu có cấu trúc nếu ứng dụng cần.
+- Finding chunks semantically close to the question.
+- Searching by code, class name, ID, reference number, or exact keyword.
+- Filtering by tenant, access permissions, document type, or version.
+- Combining date, status, and validity range conditions.
+- Combining vector and full-text search.
+- Searching across multiple collections or namespaces.
+- Retrieving multiple relevant chunks while avoiding duplicates.
+- Multimodal queries such as text, images, or structured data if the application requires them.
 
-Nếu người dùng thường tìm tên API, mã lỗi, số hợp đồng hoặc mã sản phẩm, vector similarity đơn thuần có thể không đủ. Cần kiểm tra khả năng kết hợp lexical search, exact match và vector search.
+If users frequently search for API names, error codes, contract numbers, or product codes, pure vector similarity may not be enough. Verify support for combining lexical search, exact match, and vector search.
 
-## 3. Các nhóm kho vector phổ biến
+## 3. Common Categories of Vector Stores
 
-Có thể chia các lựa chọn thành bốn nhóm kiến trúc chính. Các sản phẩm nêu dưới đây là ví dụ đại diện; tính năng, phiên bản và module tích hợp Spring AI cần được kiểm tra theo release cụ thể.
+Options can be grouped into four main architectural categories. The products listed below are representative examples; features, versions, and Spring AI integration modules must be checked against specific releases.
 
-### 3.1. Vector extension trong relational database
+### 3.1. Vector Extensions in Relational Databases
 
-Ví dụ: PostgreSQL với PGvector.
+Example: PostgreSQL with PGvector.
 
-Đặc điểm:
+Characteristics:
 
-- Vector nằm cùng hệ quản trị quan hệ với dữ liệu nghiệp vụ.
-- Có thể kết hợp SQL, transaction, join và filter metadata.
-- Dễ tận dụng backup, replication, monitoring và kỹ năng DBA sẵn có.
-- Phù hợp khi hệ thống đã dùng PostgreSQL và quy mô vector còn nằm trong khả năng vận hành của database.
-- Có thể dùng exact search hoặc ANN index tùy cấu hình và extension.
+- Vectors reside in the same relational database management system as business data.
+- Can combine SQL, transactions, joins, and metadata filters.
+- Easily leverages existing backups, replication, monitoring, and DBA skills.
+- Suitable when the system already uses PostgreSQL and vector scale remains within the database's operational capacity.
+- Supports exact search or ANN indexes depending on configuration and extension version.
 
-Điểm cần cân nhắc:
+Considerations:
 
-- Vector workload cạnh tranh CPU, memory, I/O và connection với workload SQL khác.
-- Cần quản lý index, vacuum, WAL và dung lượng bảng.
-- Việc scale vector search độc lập với relational workload có thể khó hơn một dịch vụ chuyên dụng.
-- Filter phức tạp cần query plan và index phù hợp.
-- Batch ingestion lớn có thể ảnh hưởng latency của giao dịch nghiệp vụ.
+- Vector workloads compete for CPU, memory, I/O, and connections with other SQL workloads.
+- Requires managing indexes, vacuuming, WAL, and table size.
+- Scaling vector search independently from relational workloads can be harder than with a dedicated service.
+- Complex filters require appropriate query plans and indexes.
+- Large batch ingestion can affect the latency of business transactions.
 
-PGvector thường là lựa chọn hợp lý khi muốn giảm số hệ thống phải vận hành, cần tính nhất quán với dữ liệu quan hệ và đã có PostgreSQL trong kiến trúc.
+PGvector is often a sensible choice when you want to minimize the number of systems to operate, need consistency with relational data, and already have PostgreSQL in your architecture.
 
-### 3.2. Search engine có hỗ trợ vector
+### 3.2. Search Engines with Vector Support
 
-Ví dụ: Elasticsearch và OpenSearch.
+Examples: Elasticsearch and OpenSearch.
 
-Đặc điểm:
+Characteristics:
 
-- Có nền tảng tìm kiếm văn bản, inverted index và vector search.
-- Có thể kết hợp lexical relevance với vector similarity.
-- Hỗ trợ filter trên nhiều trường dữ liệu và các kiểu truy vấn tìm kiếm.
-- Phù hợp với hệ thống cần full-text, facets, ranking và vector trong cùng một search experience.
+- Built on text search foundations, inverted indexes, and vector search.
+- Can combine lexical relevance with vector similarity.
+- Supports filtering across many fields and diverse search query types.
+- Suitable for systems requiring full-text, facets, ranking, and vectors within a single search experience.
 
-Điểm cần cân nhắc:
+Considerations:
 
-- Phải hiểu mapping, shard, replica, refresh và lifecycle index.
-- Cấu hình vector index và filter có thể ảnh hưởng đến recall, latency và bộ nhớ.
-- Chi phí cluster và quản trị shard có thể tăng khi dữ liệu lớn.
-- Search engine có semantics scoring và filter riêng; không nên giả định threshold hoặc score có thể chuyển nguyên vẹn từ backend khác.
+- Requires understanding mappings, shards, replicas, refresh intervals, and index lifecycle.
+- Vector index and filter configurations can impact recall, latency, and memory usage.
+- Cluster costs and shard administration can grow as data scales.
+- Search engines have their own scoring and filtering semantics; do not assume thresholds or scores transfer unchanged from another backend.
 
-Nhóm này đáng xem xét khi ứng dụng cần cả tìm kiếm từ khóa và semantic search, đặc biệt khi người dùng cần tìm mã, tên riêng và cụm từ chính xác cùng với nội dung gần nghĩa.
+This category is worth considering when the application needs both keyword search and semantic search, especially when users search for codes, proper nouns, and exact phrases alongside semantically similar content.
 
-### 3.3. Vector database chuyên dụng
+### 3.3. Dedicated Vector Databases
 
-Ví dụ: Qdrant, Milvus và Weaviate.
+Examples: Qdrant, Milvus, and Weaviate.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Tập trung vào lưu trữ vector và nearest-neighbor search.
-- Có các cấu trúc index và cơ chế tối ưu cho vector workload.
-- Có thể hỗ trợ payload/metadata filtering, collection, partition hoặc multi-tenancy.
-- Có các tùy chọn triển khai phân tán và mở rộng theo kiến trúc sản phẩm.
+- Focused on vector storage and nearest-neighbor search.
+- Provide index structures and mechanisms optimized for vector workloads.
+- Often support payload/metadata filtering, collections, partitions, or multi-tenancy.
+- Offer distributed deployment and scaling options tailored to each product's architecture.
 
-Điểm cần cân nhắc:
+Considerations:
 
-- Cần vận hành thêm một hệ thống ngoài database nghiệp vụ.
-- Mỗi sản phẩm có semantics filter, consistency, replication và scaling riêng.
-- Cần hiểu giới hạn dimension, loại vector, index và cách cập nhật dữ liệu.
-- Cần lập kế hoạch backup, restore, upgrade, monitoring và capacity.
-- Chất lượng filter kết hợp ANN cần được benchmark với dữ liệu thật.
+- Requires operating an additional system alongside the business database.
+- Each product has distinct filtering, consistency, replication, and scaling semantics.
+- Must understand dimension limits, vector types, index types, and how data updates work.
+- Requires planning for backups, restores, upgrades, monitoring, and capacity.
+- Filter quality combined with ANN must be benchmarked on real data.
 
-Nhóm này phù hợp khi vector search là một workload trọng yếu, cần kiểm soát sâu về index, scale và hiệu năng, hoặc muốn tách tài nguyên vector khỏi database giao dịch.
+This category fits when vector search is a core workload, when you need deep control over indexing, scaling, and performance, or when you want to isolate vector resources from transactional databases.
 
-### 3.4. Dịch vụ vector managed
+### 3.4. Managed Vector Services
 
-Ví dụ: Pinecone và các dịch vụ vector/search được cung cấp bởi cloud provider.
+Examples: Pinecone and vector/search services offered by cloud providers.
 
-Đặc điểm:
+Characteristics:
 
-- Nhà cung cấp quản lý một phần hoặc phần lớn hạ tầng.
-- Có thể giảm công việc cài đặt, nâng cấp, backup và vận hành cluster.
-- Có thể cung cấp scaling, availability và monitoring theo gói dịch vụ.
-- Thường có API, quota, pricing model và giới hạn riêng.
+- The provider manages part or most of the infrastructure.
+- Can reduce setup, upgrade, backup, and cluster operations work.
+- Can provide scaling, availability, and monitoring according to service tiers.
+- Typically come with their own APIs, quotas, pricing models, and limits.
 
-Điểm cần cân nhắc:
+Considerations:
 
-- Chi phí theo dung lượng, compute, request, throughput hoặc tier.
-- Data egress, network region và độ trễ tới ứng dụng.
-- Giới hạn số vector, dimension, payload, namespace hoặc query.
-- Khả năng export dữ liệu và chuyển sang nhà cung cấp khác.
-- Phụ thuộc API, tính năng và chính sách của vendor.
-- Yêu cầu về data residency, compliance và hợp đồng dịch vụ.
+- Costs based on storage, compute, requests, throughput, or tiers.
+- Data egress, network region, and latency to your application.
+- Limits on vector count, dimensions, payload size, namespaces, or queries.
+- Ability to export data and migrate to another provider.
+- Dependency on vendor APIs, features, and policies.
+- Data residency, compliance, and service contract requirements.
 
-Managed service phù hợp khi đội ngũ muốn giảm gánh nặng vận hành database và chấp nhận mô hình chi phí, giới hạn cùng mức phụ thuộc nhà cung cấp.
+Managed services fit when teams want to offload database operations and accept the cost model, service limits, and degree of vendor dependency.
 
-### 3.5. Redis và các hệ thống có khả năng lưu vector
+### 3.5. Redis and Other Vector-Capable Systems
 
-Redis có thể cung cấp vector search trong hệ sinh thái Redis Stack hoặc dịch vụ tương ứng. Nhóm này đáng cân nhắc khi ứng dụng đã dùng Redis cho cache, dữ liệu realtime hoặc search nhẹ.
+Redis can provide vector search within the Redis Stack ecosystem or corresponding services. This group is worth considering when the application already uses Redis for caching, real-time data, or lightweight search.
 
-Cần đánh giá:
+Evaluate:
 
-- Bộ nhớ là thành phần chi phí lớn hay không.
-- Dataset có vừa ngân sách memory và replication không.
-- Persistence và durability có đáp ứng yêu cầu không.
-- Filter, index và query syntax có phù hợp không.
-- Vector workload có cạnh tranh với cache hoặc session workload không.
+- Whether memory is a major cost driver.
+- Whether the dataset fits within memory and replication budgets.
+- Whether persistence and durability meet requirements.
+- Whether filter, index, and query syntax are suitable.
+- Whether vector workloads compete with cache or session workloads.
 
-Không nên chọn một hệ thống chỉ vì nó đã tồn tại trong kiến trúc. Việc thêm vector vào Redis có thể ảnh hưởng đến workload cache nếu không tách tài nguyên hoặc đặt giới hạn phù hợp.
+Do not choose a system solely because it already exists in your architecture. Adding vectors to Redis can impact cache workloads if resources are not isolated or proper limits are not set.
 
-## 4. Ma trận so sánh theo tiêu chí
+## 4. Comparison Matrix by Criteria
 
-Bảng sau mô tả xu hướng kiến trúc, không phải bảng xếp hạng sản phẩm. Kết quả thực tế phụ thuộc phiên bản, cấu hình, dữ liệu và workload.
+The table below describes architectural trends, not a product ranking. Actual results depend on version, configuration, data, and workload.
 
-| Tiêu chí | Relational + vector extension | Search engine | Vector DB chuyên dụng | Managed vector service |
+| Criterion | Relational + Vector Extension | Search Engine | Dedicated Vector DB | Managed Vector Service |
 |---|---|---|---|---|
-| Tích hợp SQL/transaction | Mạnh | Hạn chế theo mô hình search | Tùy sản phẩm | Tùy dịch vụ |
-| Full-text search | Có full-text search của PostgreSQL; có thể kết hợp SQL/tsvector | Thường là thế mạnh | Có thể có, tùy sản phẩm | Tùy dịch vụ |
-| Vector index | Extension cung cấp | Có | Là trọng tâm | Là trọng tâm |
-| Metadata filter | SQL/JSON và index | Query/filter search | Payload filter | API filter riêng |
-| Scale vector độc lập | Có giới hạn theo database | Qua shard/cluster | Thường là mục tiêu chính | Theo tier/service |
-| Vận hành | Tận dụng DBA hiện có | Cần vận hành search cluster | Cần vận hành vector cluster | Vendor quản lý nhiều phần |
-| Backup/restore | Theo database | Theo snapshot/index lifecycle | Theo sản phẩm | Theo gói dịch vụ |
-| Chi phí | Hạ tầng DB và index | Cluster, shard, storage | Node, memory, storage | Pricing theo dịch vụ |
-| Phù hợp | SQL + vector, quy mô vừa | Hybrid lexical/vector | Vector search trọng yếu | Muốn giảm vận hành |
+| SQL/transaction integration | Strong | Limited by search model | Product-dependent | Service-dependent |
+| Full-text search | PostgreSQL full-text search; can combine SQL/tsvector | Typically a core strength | Possible, product-dependent | Service-dependent |
+| Vector index | Provided by extension | Yes | Primary focus | Primary focus |
+| Metadata filter | SQL/JSON and indexes | Query/filter search | Payload filter | Custom API filter |
+| Independent vector scaling | Limited by database | Via shards/cluster | Typically a primary goal | By tier/service |
+| Operations | Leverages existing DBAs | Requires operating a search cluster | Requires operating a vector cluster | Vendor-managed in large part |
+| Backup/restore | Database-level | Snapshot/index lifecycle | Product-specific | Service-tier-specific |
+| Cost | DB infrastructure and indexes | Cluster, shards, storage | Nodes, memory, storage | Service-based pricing |
+| Best fit | SQL + vectors, moderate scale | Hybrid lexical/vector | Vector search as core workload | Minimizing operational burden |
 
-Không có cột nào luôn tốt nhất. Chọn theo các yêu cầu bắt buộc trước, sau đó benchmark những ứng viên còn lại.
+No single column is always best. Filter by mandatory requirements first, then benchmark the remaining candidates.
 
-## 5. Đánh giá theo quy mô và khả năng mở rộng
+## 5. Evaluating by Scale and Scalability
 
-### 5.1. Quy mô nhỏ
+### 5.1. Small Scale
 
-Đặc điểm:
+Characteristics:
 
-- Ít Document và số vector có giới hạn.
-- QPS thấp hoặc vừa.
-- Ít writer đồng thời.
-- Chưa cần cluster vector độc lập.
-- Đội ngũ nhỏ, muốn đơn giản hóa vận hành.
+- Few `Document`s and limited vector counts.
+- Low or moderate QPS.
+- Few concurrent writers.
+- No need for a standalone vector cluster yet.
+- Small team aiming to keep operations simple.
 
-Lựa chọn có thể xem xét:
+Options to consider:
 
-- SimpleVectorStore cho demo, test hoặc dữ liệu tạm trong một tiến trình.
-- PGvector nếu ứng dụng đã có PostgreSQL và cần dữ liệu bền vững.
-- Một dịch vụ managed nhỏ nếu không muốn vận hành database.
+- `SimpleVectorStore` for demos, tests, or ephemeral single-process data.
+- PGvector if the application already uses PostgreSQL and requires persistent data.
+- A small managed service if you want to avoid operating a database.
 
-SimpleVectorStore là store trong bộ nhớ, không nên coi là database production cho dữ liệu cần tồn tại qua restart hoặc chia sẻ giữa nhiều instance.
+`SimpleVectorStore` is an in-memory store and should not be treated as a production database for data that must survive restarts or be shared across multiple instances.
 
-### 5.2. Quy mô trung bình
+### 5.2. Medium Scale
 
-Đặc điểm:
+Characteristics:
 
-- Số vector tăng đều.
-- Có query đồng thời và ingestion định kỳ.
-- Cần filter metadata đáng tin cậy.
-- Có yêu cầu backup/restore và monitoring.
-- Cần kiểm soát chi phí.
+- Steadily growing vector count.
+- Concurrent queries and periodic ingestion.
+- Reliable metadata filtering needed.
+- Backup/restore and monitoring requirements.
+- Need to control costs.
 
-PGvector, search engine hoặc vector DB chuyên dụng đều có thể phù hợp. Quyết định nên dựa trên query pattern, filter, index, tải đọc/ghi và năng lực vận hành.
+PGvector, a search engine, or a dedicated vector DB can all fit. The decision should rest on query patterns, filters, indexes, read/write load, and operational capability.
 
-Nếu dữ liệu nghiệp vụ đã nằm trong PostgreSQL, việc giữ vector trong cùng database có thể giảm độ phức tạp tích hợp. Nếu ứng dụng cần hybrid search nhiều và ranking văn bản phức tạp, search engine có thể có lợi thế.
+If business data already lives in PostgreSQL, keeping vectors in the same database can reduce integration complexity. If the application relies heavily on hybrid search and complex text ranking, a search engine may have an advantage.
 
-### 5.3. Quy mô lớn hoặc tăng trưởng nhanh
+### 5.3. Large Scale or Rapid Growth
 
-Đặc điểm:
+Characteristics:
 
-- Số vector lớn và tăng nhanh.
-- QPS cao, p95/p99 là yêu cầu quan trọng.
-- Nhiều ingestion worker.
-- Cần scale ngang hoặc tách workload.
-- Có yêu cầu HA, disaster recovery và multi-region.
-- Cần kiểm soát index build, compaction và data lifecycle.
+- Large and rapidly growing vector count.
+- High QPS, with p95/p99 latency as a critical requirement.
+- Multiple ingestion workers.
+- Need for horizontal scaling or workload isolation.
+- Requirements for HA, disaster recovery, and multi-region support.
+- Need to control index builds, compaction, and data lifecycle.
 
-Lúc này cần benchmark vector DB hoặc managed service chuyên dụng, đồng thời so sánh với khả năng mở rộng của search engine và PostgreSQL đã được tối ưu.
+At this stage, benchmark dedicated vector DBs or managed services, and compare them against the scalability of tuned search engines and PostgreSQL deployments.
 
-Không nên đặt một ngưỡng số vector cố định để kết luận phải chuyển backend. Một triệu vector nhỏ, dimension thấp và query ít khác hoàn toàn một triệu vector lớn, metadata nặng và QPS cao. Cần xét cả dimension, index, filter selectivity, concurrency, update rate và phần cứng.
+Do not set a fixed vector-count threshold to decide when to switch backends. One million small, low-dimension, infrequently queried vectors behave completely differently from one million large vectors with heavy metadata and high QPS. Consider dimensions, indexes, filter selectivity, concurrency, update rate, and hardware together.
 
-### 5.4. Ước lượng tăng trưởng
+### 5.4. Estimating Growth
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 N_{\text{future}} =
@@ -290,33 +290,33 @@ N_{\text{current}} +
 G_{\text{daily}} \times T
 \]
 
-Trong đó:
+Where:
 
-- \(N_{\text{current}}\): số vector hiện tại.
-- \(G_{\text{daily}}\): số vector tăng trung bình mỗi ngày.
-- \(T\): số ngày dự báo.
+- \(N_{\text{current}}\): current number of vectors.
+- \(G_{\text{daily}}\): average daily vector growth.
+- \(T\): forecast horizon in days.
 
-Nếu có xóa hoặc thay revision, cần trừ số vector được loại bỏ và tính phần dữ liệu cũ còn giữ theo retention policy.
+If deletions or revision replacements occur, subtract removed vectors and account for old data retained under your retention policy.
 
-Dự báo nên có ít nhất ba kịch bản: thấp, cơ sở và cao. Đừng chỉ dùng số trung bình nếu ingestion có các đợt tăng đột biến.
+Forecasts should cover at least three scenarios: low, baseline, and high. Do not rely solely on averages if ingestion experiences spikes.
 
-## 6. Đánh giá theo loại dữ liệu
+## 6. Evaluating by Data Type
 
-### 6.1. Văn bản thuần và tài liệu kỹ thuật
+### 6.1. Plain Text and Technical Documentation
 
-Cần xem:
+Consider:
 
-- Nội dung có nhiều heading, bảng, code và cấu trúc không?
-- Câu hỏi thường theo ngữ nghĩa hay exact keyword?
-- Có cần tìm tên class, method, package, error code?
-- Có cần highlight đoạn văn và citation về trang/section?
-- Có nhiều ngôn ngữ hay không?
+- Does the content contain many headings, tables, code blocks, and structure?
+- Are questions mostly semantic or exact-keyword based?
+- Do users need to search for class names, method names, packages, or error codes?
+- Are passage highlighting and page/section citations required?
+- Are multiple languages involved?
 
-Với tài liệu kỹ thuật, hybrid search thường đáng thử vì tên API, version và mã lỗi có ý nghĩa chính xác. Vector search giúp tìm câu diễn đạt khác; lexical search giúp bắt chuỗi định danh.
+For technical documentation, hybrid search is often worth testing because API names, versions, and error codes carry exact meaning. Vector search helps match differently phrased questions; lexical search catches identifier strings.
 
-### 6.2. Metadata nhiều và filter phức tạp
+### 6.2. Heavy Metadata and Complex Filters
 
-Ví dụ Document có:
+For example, a `Document` might contain:
 
 ~~~text
 tenantId
@@ -331,73 +331,73 @@ sourceSystem
 projectId
 ~~~
 
-Cần kiểm tra backend hỗ trợ:
+Verify whether the backend supports:
 
-- Equality và range filter.
-- AND/OR/NOT và biểu thức lồng.
-- Filter trên chuỗi, số, boolean, timestamp.
-- Array, nested object hoặc JSON.
-- Filter kết hợp với ANN search.
-- Index riêng cho metadata thường dùng.
-- Số lượng giá trị khác nhau (cardinality) lớn.
-- Filter trên nhiều tenant và phạm vi quyền.
+- Equality and range filters.
+- `AND`/`OR`/`NOT` and nested expressions.
+- Filtering on strings, numbers, booleans, and timestamps.
+- Arrays, nested objects, or JSON.
+- Filters combined with ANN search.
+- Dedicated indexes for frequently filtered metadata.
+- High cardinality of distinct values.
+- Filtering across multiple tenants and permission scopes.
 
-Nếu filter là yêu cầu bắt buộc, không chỉ kiểm tra cú pháp. Cần đo recall và latency khi filter có độ chọn lọc thấp, trung bình và cao.
+If filtering is a mandatory requirement, do not check syntax alone. Measure recall and latency under low, medium, and high filter selectivity.
 
-### 6.3. Code, log và dữ liệu định danh
+### 6.3. Code, Logs, and Identifier Data
 
-Code và log thường có nhiều chuỗi cần khớp chính xác như:
+Code and logs often contain many strings requiring exact matching, such as:
 
-- Tên class và method.
-- Stack trace.
-- Error code.
-- Request ID và trace ID.
-- Version, timestamp và số liệu.
+- Class and method names.
+- Stack traces.
+- Error codes.
+- Request IDs and trace IDs.
+- Versions, timestamps, and metrics.
 
-Vector similarity có thể giúp tìm lỗi có cách diễn đạt tương tự, nhưng exact search và filter có thể cần thiết hơn để định vị một ID hoặc mã lỗi cụ thể. Hãy kiểm tra khả năng hybrid search hoặc truy vấn nhiều bước.
+Vector similarity can help find similarly described errors, but exact search and filtering may be more essential for locating a specific ID or error code. Check support for hybrid search or multi-step queries.
 
-### 6.4. Dữ liệu đa phương thức
+### 6.4. Multimodal Data
 
-Nếu ứng dụng cần ảnh, audio, video hoặc vector nhiều modality, phải kiểm tra:
+If the application needs images, audio, video, or multi-modality vectors, check:
 
-- Loại vector được lưu và cách phân biệt modality.
-- Dimension và model tương ứng.
-- Có hỗ trợ nhiều vector trên một bản ghi không.
-- Có filter theo modality hoặc source type không.
-- Có thể truy vấn chéo modality không.
-- Payload và kích thước metadata có giới hạn không.
+- Supported vector types and how modalities are distinguished.
+- Dimensions and corresponding models.
+- Whether multiple vectors per record are supported.
+- Whether filtering by modality or source type is supported.
+- Whether cross-modal querying is possible.
+- Whether payload and metadata sizes have limits.
 
-Không nên chọn backend chỉ dựa trên hỗ trợ dense text embedding nếu roadmap cần multi-vector hoặc multimodal retrieval.
+Do not choose a backend solely on dense text embedding support if your roadmap requires multi-vector or multimodal retrieval.
 
-## 7. Khả năng filter metadata là tiêu chí kiến trúc
+## 7. Metadata Filtering as an Architectural Criterion
 
-### 7.1. Filter trước và sau vector search
+### 7.1. Pre-Filtering vs. Post-Filtering in Vector Search
 
-Filter có thể được áp dụng trước, trong hoặc sau bước tìm kiếm vector tùy backend và index.
+Filters may be applied before, during, or after the vector search step depending on the backend and index.
 
-- **Pre-filter:** giới hạn tập dữ liệu theo metadata trước hoặc trong quá trình tìm kiếm. Có thể giữ kết quả trong phạm vi cần thiết, nhưng hiệu năng phụ thuộc cách index kết hợp filter.
-- **Post-filter:** lấy candidate theo vector trước rồi lọc metadata. Có thể cần lấy nhiều candidate hơn vì một phần kết quả sẽ bị loại.
-- **Integrated filter:** index/search engine tối ưu việc kết hợp vector với điều kiện metadata theo cơ chế riêng.
+- **Pre-filter:** restricts the dataset by metadata before or during the search. Keeps results within the required scope, though performance depends on how the index integrates filtering.
+- **Post-filter:** retrieves vector candidates first and then filters by metadata. May require fetching more candidates because some results will be discarded.
+- **Integrated filter:** the index/search engine optimizes combining vectors with metadata conditions through its own mechanism.
 
-Không phải backend nào cũng có cùng semantics. Với ANN, filter có thể ảnh hưởng đến recall vì thuật toán tìm kiếm gần đúng trong không gian vector và cách áp dụng filter có thể làm thay đổi tập candidate.
+Not all backends share the same semantics. With ANN, filters can affect recall because approximate vector-space search and filter application interact to change the candidate set.
 
-### 7.2. Selectivity của filter
+### 7.2. Filter Selectivity
 
-Selectivity là tỷ lệ bản ghi còn lại sau khi áp dụng điều kiện.
+Selectivity is the proportion of records remaining after applying a condition.
 
-Ví dụ:
+For example:
 
-- Filter language=vi có thể giữ 70% corpus.
-- Filter tenantId=tenant-01 có thể giữ 5%.
-- Filter status=active và version=latest có thể giữ 1%.
+- Filter `language=vi` might retain 70% of the corpus.
+- Filter `tenantId=tenant-01` might retain 5%.
+- Filter `status=active` and `version=latest` might retain 1%.
 
-Một backend chạy tốt với filter rộng có thể chậm hoặc trả thiếu kết quả khi filter rất hẹp. Benchmark cần có cả filter phổ biến và trường hợp hiếm.
+A backend that performs well with broad filters may become slow or return too few results when filters are highly selective. Benchmarks must include both common filters and rare cases.
 
-### 7.3. Filter và bảo mật
+### 7.3. Filtering and Security
 
-Nếu dữ liệu được phân quyền, filter phải được tạo từ danh tính đã xác thực và chính sách server-side.
+If data is access-controlled, filters must be constructed from authenticated identity and server-side policies.
 
-Ví dụ một request nội bộ có thể cần:
+For example, an internal request might require:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -409,85 +409,85 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ~~~
 
-Đây là ví dụ biểu thức minh họa. tenantId và quyền truy cập thực tế phải được lấy từ security context hoặc policy engine, không tin trực tiếp giá trị client gửi lên.
+This expression is an illustrative example. Actual `tenantId` and access permissions must be obtained from the security context or policy engine, never trusting values sent directly by the client.
 
-Metadata filter không tự thay thế authorization. Cần bảo đảm:
+Metadata filters do not replace authorization on their own. Ensure that:
 
-- Filter được áp dụng cho mọi đường truy vấn.
-- Không có API phụ bỏ qua filter.
-- Citation và source lookup cũng kiểm tra quyền.
-- Không trả metadata của tenant khác.
-- Cache retrieval có key bao gồm phạm vi quyền phù hợp.
+- Filters are enforced on every query path.
+- No auxiliary API bypasses the filter.
+- Citation and source lookups also verify permissions.
+- Metadata from other tenants is never leaked.
+- Retrieval cache keys include the appropriate permission scope.
 
-### 7.4. Kiểm tra filter khi dữ liệu lớn
+### 7.4. Testing Filters at Scale
 
-Tạo tập test với các mức selectivity khác nhau và đo:
+Create test suites with varying selectivity levels and measure:
 
 - p50/p95/p99 latency.
-- Recall@k sau filter.
-- Số candidate được xét.
-- Số kết quả cuối.
-- CPU và memory.
-- Ảnh hưởng của filter lên ANN index.
-- Hành vi khi metadata có giá trị thiếu hoặc sai kiểu.
+- Recall@k after filtering.
+- Number of candidates evaluated.
+- Final result count.
+- CPU and memory usage.
+- Impact of filtering on the ANN index.
+- Behavior when metadata has missing values or mismatched types.
 
-Nếu filter là chức năng cốt lõi, hãy đưa nó vào tiêu chí bắt buộc trước khi chọn sản phẩm.
+If filtering is a core requirement, make it a hard gate before selecting a product.
 
-## 8. Metric, dimension và index
+## 8. Metrics, Dimensions, and Indexes
 
-### 8.1. Metric similarity
+### 8.1. Similarity Metrics
 
-Các metric thường gặp:
+Common metrics:
 
-| Metric | Cách hiểu | Khi cần kiểm tra |
+| Metric | Interpretation | When to Verify |
 |---|---|---|
-| Cosine similarity/distance | So sánh hướng của vector | Model hoặc pipeline thường dùng cosine |
-| Dot product / inner product | Tích vô hướng | Model được huấn luyện hoặc cấu hình cho inner product |
-| Euclidean/L2 distance | Khoảng cách hình học | Model và yêu cầu ranking dùng L2 |
+| Cosine similarity/distance | Compares vector direction | Model or pipeline commonly uses cosine |
+| Dot product / inner product | Scalar product | Model is trained or configured for inner product |
+| Euclidean/L2 distance | Geometric distance | Model and ranking requirements use L2 |
 
-Score cao hay thấp phụ thuộc metric và cách backend biểu diễn distance. Không chuyển một similarity threshold từ backend này sang backend khác mà không hiệu chỉnh.
+Whether higher or lower scores are better depends on the metric and how the backend represents distance. Never transfer a similarity threshold from one backend to another without recalibrating.
 
-### 8.2. Dimension và kiểu vector
+### 8.2. Dimensions and Vector Types
 
-Kiểm tra:
+Check:
 
-- Dimension tối đa mà backend hỗ trợ.
-- Kiểu số float32, float16, binary hoặc quantized nếu có.
-- Có hỗ trợ sparse vector không.
-- Có hỗ trợ nhiều vector field trên cùng một record không.
-- Giới hạn payload và kích thước metadata.
-- Có cần chuẩn hóa vector trước khi lưu không.
+- Maximum dimensions supported by the backend.
+- Numeric types such as float32, float16, binary, or quantized formats if available.
+- Support for sparse vectors.
+- Support for multiple vector fields on a single record.
+- Payload and metadata size limits.
+- Whether vectors must be normalized before storage.
 
-Dimension phải tương thích với EmbeddingModel. Khi đổi model hoặc dimension, thường cần tạo index mới hoặc re-embed dữ liệu.
+Dimensions must match the `EmbeddingModel`. When changing models or dimensions, you usually need to create a new index or re-embed the data.
 
-### 8.3. ANN index và trade-off
+### 8.3. ANN Indexes and Trade-offs
 
-Các backend có thể cung cấp HNSW, IVF hoặc thuật toán ANN khác. Cần xem:
+Backends may offer HNSW, IVF, or other ANN algorithms. Examine:
 
-- Recall so với exact search.
+- Recall compared to exact search.
 - Build time.
 - Insert/update/delete cost.
 - Memory overhead.
 - Index size.
-- Query latency dưới tải.
-- Khả năng filter kết hợp index.
-- Thời gian rebuild và phục hồi index.
+- Query latency under load.
+- Index compatibility with filtering.
+- Index rebuild and recovery time.
 
-ANN giúp giảm lượng so sánh khi dữ liệu lớn, nhưng thường có trade-off giữa recall, latency và tài nguyên. Cần đo trên corpus và query đại diện thay vì chọn index theo benchmark của nhà cung cấp.
+ANN reduces comparisons at scale, but typically trades off recall, latency, and resources. Measure on a representative corpus and query set rather than relying on vendor-published benchmarks.
 
-## 9. Hybrid search và reranking
+## 9. Hybrid Search and Reranking
 
-Nếu query có cả từ khóa chính xác và ý nghĩa ngữ nghĩa, hybrid search có thể cải thiện retrieval.
+When queries combine exact keywords and semantic meaning, hybrid search can improve retrieval.
 
-Ví dụ người dùng hỏi:
+For example, a user asks:
 
 ~~~text
-Tại sao lỗi PGVEC-042 xuất hiện khi dimension là 1536?
+Why does error PGVEC-042 appear when the dimension is 1536?
 ~~~
 
-Vector search có thể tìm tài liệu giải thích lỗi dimension. Lexical search giúp tìm đúng mã PGVEC-042. Kết hợp hai nguồn candidate có thể giúp kết quả tốt hơn.
+Vector search can find documents explaining dimension errors. Lexical search helps match the exact code `PGVEC-042`. Combining both candidate sources can yield better results.
 
-Một luồng tham khảo:
+A reference flow:
 
 ~~~text
                   User Query
@@ -511,23 +511,23 @@ Một luồng tham khảo:
                    RAG Context
 ~~~
 
-Khi so sánh backend, cần kiểm tra:
+When comparing backends, check:
 
-- Có hỗ trợ hybrid search native không?
-- Có thể kết hợp BM25/lexical với dense vector không?
-- Có hỗ trợ sparse vector hoặc learned sparse retrieval không?
-- Có score fusion hoặc reranking không?
-- Có thể áp dụng metadata filter xuyên suốt các nhánh không?
+- Is native hybrid search supported?
+- Can BM25/lexical search be combined with dense vectors?
+- Are sparse vectors or learned sparse retrieval supported?
+- Is score fusion or reranking built in?
+- Can metadata filters be applied consistently across all branches?
 
-Nếu backend không hỗ trợ hybrid native, ứng dụng vẫn có thể chạy hai truy vấn riêng rồi hợp nhất candidate, nhưng phải tự xử lý score normalization, dedup và ranking.
+If a backend lacks native hybrid search, the application can still run two separate queries and merge candidates, though you must handle score normalization, deduplication, and ranking yourself.
 
-## 10. Độ trễ, throughput và tính sẵn sàng
+## 10. Latency, Throughput, and Availability
 
-### 10.1. Độ trễ truy vấn
+### 10.1. Query Latency
 
-Đo p50, p95 và p99. Giá trị trung bình không thể hiện tốt các đợt query chậm.
+Measure p50, p95, and p99. Averages mask tail spikes of slow queries.
 
-Phân biệt:
+Distinguish between:
 
 - Query embedding latency.
 - Network latency.
@@ -536,86 +536,86 @@ Phân biệt:
 - Reranking latency.
 - Context assembly latency.
 
-Nếu chỉ đo tổng request, khó biết backend hay embedding provider là bottleneck.
+Measuring only total request time makes it hard to tell whether the backend or the embedding provider is the bottleneck.
 
 ### 10.2. Throughput
 
-Đo riêng:
+Measure separately:
 
-- Vector insert/second.
-- Query/second.
+- Vector inserts per second.
+- Queries per second.
 - Update/delete throughput.
-- Số batch ingest hoàn thành mỗi phút.
-- Token hoặc Document xử lý mỗi giây.
+- Ingestion batches completed per minute.
+- Tokens or `Document`s processed per second.
 
-Chạy tải hỗn hợp nếu production vừa ingest vừa phục vụ search. Một backend có write throughput cao khi không có query có thể ảnh hưởng mạnh đến latency khi có người dùng thật.
+Run mixed workloads if production serves search while ingesting data. A backend with high write throughput when idle can severely impact query latency when real users are active.
 
-### 10.3. Availability và recovery
+### 10.3. Availability and Recovery
 
-Đánh giá:
+Evaluate:
 
-- Multi-node hoặc replication.
+- Multi-node or replication setups.
 - Failover time.
 - Snapshot/backup frequency.
-- Restore time và điểm phục hồi dữ liệu (RPO).
-- Thời gian khôi phục dịch vụ (RTO).
-- Khả năng phục hồi index.
-- Behavior khi một node hoặc zone mất kết nối.
-- Data durability sau xác nhận ghi.
+- Restore time and Recovery Point Objective (RPO).
+- Recovery Time Objective (RTO).
+- Index recovery capability.
+- Behavior when a node or zone loses connectivity.
+- Data durability after write acknowledgment.
 
-Đừng chỉ hỏi vendor có backup hay không. Hãy thử restore một bản backup và đo thời gian phục hồi trong môi trường tương tự production.
+Do not merely ask whether a vendor supports backups. Test restoring a backup and measure recovery time in a production-like environment.
 
-## 11. Vận hành và bảo mật
+## 11. Operations and Security
 
-### 11.1. Self-hosted hay managed
+### 11.1. Self-Hosted vs. Managed
 
-| Yếu tố | Self-hosted | Managed |
+| Factor | Self-Hosted | Managed |
 |---|---|---|
-| Cài đặt và nâng cấp | Đội ngũ tự chịu trách nhiệm | Vendor quản lý một phần |
-| Tùy chỉnh cấu hình | Kiểm soát sâu hơn | Theo giới hạn dịch vụ |
-| Backup/restore | Tự thiết kế và kiểm thử | Theo tính năng/gói dịch vụ |
-| Capacity planning | Đội ngũ tự theo dõi | Có thể có autoscaling hoặc tier |
-| Chi phí | Hạ tầng và nhân lực vận hành | Pricing theo dịch vụ và usage |
-| Vendor dependency | Phụ thuộc dự án và hệ sinh thái | Có thể phụ thuộc API, format và contract |
+| Installation and upgrades | Team is fully responsible | Vendor manages a portion |
+| Configuration customization | Deeper control | Subject to service limits |
+| Backup/restore | Self-designed and tested | Based on features/service tier |
+| Capacity planning | Team monitors directly | May include autoscaling or tiers |
+| Cost | Infrastructure and ops staffing | Service and usage-based pricing |
+| Vendor dependency | Tied to project and ecosystem | May depend on APIs, formats, and contracts |
 
-Self-hosted phù hợp khi cần kiểm soát hạ tầng, dữ liệu và cấu hình; managed phù hợp khi giảm gánh nặng vận hành có giá trị hơn chi phí dịch vụ và mức phụ thuộc vendor.
+Self-hosted fits when you need control over infrastructure, data, and configuration; managed fits when reducing operational overhead outweighs service fees and vendor dependency.
 
-### 11.2. Security và data governance
+### 11.2. Security and Data Governance
 
-Cần đánh giá:
+Evaluate:
 
-- Authentication và authorization.
-- TLS in transit và encryption at rest.
+- Authentication and authorization.
+- TLS in transit and encryption at rest.
 - Secret rotation.
-- Network isolation và private connectivity.
-- Audit log.
+- Network isolation and private connectivity.
+- Audit logging.
 - Tenant isolation.
-- Data residency và retention.
-- Xóa dữ liệu theo yêu cầu.
-- Backup encryption và quyền truy cập backup.
-- Compliance theo ngành và hợp đồng.
+- Data residency and retention.
+- On-demand data deletion.
+- Backup encryption and backup access controls.
+- Industry and contractual compliance.
 
-Vector embedding vẫn có thể tiết lộ thông tin về nội dung nguồn trong một số tình huống. Không nên coi việc chuyển văn bản thành vector là biện pháp ẩn danh dữ liệu.
+Vector embeddings can still leak information about source content in certain scenarios. Converting text into vectors should not be treated as a data anonymization technique.
 
-### 11.3. Monitoring và alerting
+### 11.3. Monitoring and Alerting
 
-Cần có dashboard cho:
+Maintain dashboards for:
 
-- Query count và latency percentile.
+- Query count and latency percentiles.
 - Insert/update/delete throughput.
-- Error rate và timeout.
-- Active connections hoặc client sessions.
-- CPU, memory, disk và network.
-- Index size và build status.
+- Error rates and timeouts.
+- Active connections or client sessions.
+- CPU, memory, disk, and network.
+- Index size and build status.
 - Replication lag.
-- Queue depth và ingestion backlog.
-- Filter selectivity và số kết quả trả về.
+- Queue depth and ingestion backlog.
+- Filter selectivity and returned result counts.
 
-Một backend khó quan sát sẽ làm việc điều tra lỗi và capacity planning trở nên tốn kém.
+A backend with poor observability makes incident investigation and capacity planning expensive.
 
-## 12. Chi phí tổng thể (Total Cost of Ownership)
+## 12. Total Cost of Ownership (TCO)
 
-Không so sánh chỉ theo giá mỗi GB hoặc mỗi triệu vector. Tổng chi phí có thể gồm:
+Do not compare based solely on price per GB or per million vectors. Total cost can include:
 
 \[
 TCO =
@@ -627,23 +627,23 @@ C_{\text{operations}} +
 C_{\text{support}}
 \]
 
-Ngoài chi phí trực tiếp, cần tính:
+Beyond direct fees, account for:
 
-- Thời gian DBA/SRE để vận hành.
-- Thời gian nâng cấp và xử lý incident.
-- Chi phí reindex khi đổi model hoặc metric.
-- Chi phí backup và restore.
-- Data egress khi chuyển dữ liệu.
-- Chi phí tăng trưởng theo số vector và QPS.
-- Chi phí do query latency hoặc downtime không đạt SLA.
+- DBA/SRE operational time.
+- Time spent on upgrades and incident response.
+- Reindexing costs when changing models or metrics.
+- Backup and restore costs.
+- Data egress when transferring data.
+- Cost growth with vector count and QPS.
+- Costs from missing latency SLAs or downtime.
 
-Một managed service có đơn giá cao hơn có thể có TCO thấp hơn nếu giảm đáng kể nhân lực vận hành. Ngược lại, nếu workload nhỏ và đội ngũ đã có PostgreSQL, thêm một vector service có thể làm tăng cả chi phí và độ phức tạp.
+A managed service with higher unit pricing can have a lower TCO if it significantly reduces operational staffing. Conversely, if the workload is small and the team already runs PostgreSQL, adding a separate vector service can increase both cost and complexity.
 
-## 13. Tích hợp với Spring AI
+## 13. Integrating with Spring AI
 
-Spring AI cung cấp abstraction VectorStore để làm việc với nhiều backend. Mỗi tích hợp thường được cung cấp qua dependency hoặc starter tương ứng, cấu hình kết nối và các tùy chọn riêng.
+Spring AI provides the `VectorStore` abstraction for working with multiple backends. Each integration is typically supplied through a corresponding dependency or starter, with its own connection settings and options.
 
-Một service có thể phụ thuộc vào interface:
+A service can depend on the interface:
 
 ~~~java
 @Service
@@ -666,23 +666,23 @@ public class SemanticSearchService {
 }
 ~~~
 
-Tầng nghiệp vụ có thể dùng chung cách gọi cơ bản khi thay backend. Tuy nhiên, cần kiểm tra các điểm khác nhau:
+The business layer can share basic call patterns when switching backends. However, check these differences:
 
-- FilterExpression có hỗ trợ cùng cú pháp và toán tử không?
-- Similarity score có cùng ý nghĩa không?
-- Có hỗ trợ threshold không?
-- Delete theo ID có cùng semantics không?
-- Add có upsert hay insert behavior?
-- Batch size và embedding batching được cấu hình ở đâu?
-- Có native hybrid search hoặc reranking không?
-- Metadata type và nested field được lưu ra sao?
-- Có hỗ trợ collection/namespace và tenant isolation không?
+- Does `FilterExpression` support the same syntax and operators?
+- Do similarity scores share the same meaning?
+- Are thresholds supported?
+- Does delete by ID have identical semantics?
+- Does `add` exhibit upsert or insert behavior?
+- Where are batch size and embedding batching configured?
+- Is native hybrid search or reranking supported?
+- How are metadata types and nested fields stored?
+- Are collections/namespaces and tenant isolation supported?
 
-Không nên giả định thay dependency là hoàn tất migration. Các tính năng backend-specific có thể cần adapter hoặc logic riêng.
+Do not assume swapping a dependency completes a migration. Backend-specific features may require adapters or custom logic.
 
-### 13.1. Giữ cấu hình backend bên ngoài business logic
+### 13.1. Keep Backend Configuration Outside Business Logic
 
-Ví dụ cấu hình theo môi trường:
+Example environment configuration:
 
 ~~~yaml
 app:
@@ -692,11 +692,11 @@ app:
     default-language: vi
 ~~~
 
-Ứng dụng có thể chọn cấu hình VectorStore bean theo profile hoặc điều kiện cấu hình. Nên tránh rải tên backend, endpoint hoặc filter syntax riêng trong nhiều service nghiệp vụ.
+The application can select the `VectorStore` bean configuration via profiles or conditional properties. Avoid scattering backend names, endpoints, or vendor-specific filter syntax across business services.
 
-### 13.2. Tách capability khỏi abstraction chung
+### 13.2. Decouple Capabilities from the Generic Abstraction
 
-Có thể tạo interface ứng dụng cho tính năng nâng cao:
+You can define an application-level interface for advanced features:
 
 ~~~java
 public interface HybridSearchService {
@@ -704,214 +704,214 @@ public interface HybridSearchService {
 }
 ~~~
 
-Nếu một backend có hybrid search native còn backend khác cần hợp nhất hai truy vấn, phần khác biệt có thể nằm trong adapter. Business service gọi capability của ứng dụng thay vì phụ thuộc trực tiếp vào API vendor.
+If one backend supports native hybrid search while another must merge two queries, that difference can live inside an adapter. Business services invoke the application's capability rather than depending directly on vendor APIs.
 
-Không nên cố ép mọi backend vào một abstraction quá nhỏ nếu điều đó làm mất các khả năng quan trọng. Hãy xác định tập capability tối thiểu cần có và kiểm tra từng provider.
+Do not force every backend into an overly narrow abstraction if doing so sacrifices critical capabilities. Identify the minimum required capability set and verify each provider against it.
 
-### 13.3. Quản lý embedding model và dimension
+### 13.3. Managing Embedding Models and Dimensions
 
-Mỗi collection/index cần có thông tin:
+Each collection/index should record:
 
-- Embedding model ID và version.
-- Dimension.
+- Embedding model ID and version.
+- Dimensions.
 - Metric.
 - Chunking pipeline version.
 - Metadata schema version.
-- Ngày tạo index.
+- Index creation date.
 
-Khi thay model hoặc dimension, không nên ghi vector mới vào cùng index nếu chúng không tương thích. Có thể tạo collection/index mới, re-embed dữ liệu, benchmark rồi chuyển traffic.
+When changing models or dimensions, do not write new vectors into the same index if they are incompatible. Create a new collection/index, re-embed the data, benchmark, and then switch traffic.
 
-## 14. Ma trận quyết định mẫu
+## 14. Sample Decision Matrix
 
-Bảng dưới đây là ví dụ cách chấm điểm cho một ứng dụng RAG tài liệu kỹ thuật. Trọng số phải được điều chỉnh theo yêu cầu thật.
+The table below illustrates a scoring approach for a technical documentation RAG application. Weights must be adjusted to match actual requirements.
 
-| Tiêu chí | Trọng số mẫu | Câu hỏi đánh giá |
+| Criterion | Sample Weight | Evaluation Focus |
 |---|---:|---|
-| Retrieval quality | 25% | Recall@k, nDCG, hybrid và reranking |
-| Filter/authorization | 20% | Filter phức tạp, tenant và ACL |
-| Latency/throughput | 15% | p95/p99 và tải hỗn hợp |
+| Retrieval quality | 25% | Recall@k, nDCG, hybrid, and reranking |
+| Filter/authorization | 20% | Complex filters, tenant, and ACL |
+| Latency/throughput | 15% | p95/p99 and mixed load |
 | Operations/availability | 15% | Backup, restore, HA, monitoring |
-| Cost/TCO | 15% | Hạ tầng, managed fee và nhân lực |
-| Integration/migration | 10% | Spring AI support, API và export |
+| Cost/TCO | 15% | Infrastructure, managed fees, and staffing |
+| Integration/migration | 10% | Spring AI support, API, and export |
 
-Ví dụ bảng đánh giá sau benchmark:
+Example post-benchmark evaluation table:
 
-| Ứng viên | Retrieval | Filter | Latency | Ops | TCO | Integration |
+| Candidate | Retrieval | Filter | Latency | Ops | TCO | Integration |
 |---|---:|---:|---:|---:|---:|---:|
-| PGvector | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo |
-| Search engine | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo |
-| Vector DB | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo |
-| Managed service | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo | Điền số đo |
+| PGvector | Enter metric | Enter metric | Enter metric | Enter metric | Enter metric | Enter metric |
+| Search engine | Enter metric | Enter metric | Enter metric | Enter metric | Enter metric | Enter metric |
+| Vector DB | Enter metric | Enter metric | Enter metric | Enter metric | Enter metric | Enter metric |
+| Managed service | Enter metric | Enter metric | Enter metric | Enter metric | Enter metric | Enter metric |
 
-Có thể tính điểm có trọng số:
+A weighted score can be calculated as:
 
 \[
 Score_{\text{total}} =
 \sum_{i=1}^{m} w_i \times score_i
 \]
 
-Trong đó tổng trọng số \(w_i\) bằng 1. Điểm số phải dựa trên kết quả thử nghiệm và tiêu chí được định nghĩa trước, không dựa trên cảm nhận hoặc quảng cáo.
+Where the weights \(w_i\) sum to 1. Scores must be grounded in test results and predefined criteria rather than intuition or marketing claims.
 
-Một số yêu cầu nên được coi là điều kiện bắt buộc thay vì cộng điểm, ví dụ data residency, tenant isolation, backup/restore hoặc filter ACL. Nếu ứng viên không đáp ứng một yêu cầu bắt buộc, không nên bù bằng điểm latency cao.
+Certain requirements should be treated as mandatory gates rather than weighted points—for example, data residency, tenant isolation, backup/restore, or ACL filtering. If a candidate fails a mandatory requirement, a high latency score must not compensate for it.
 
-## 15. Quy trình benchmark trước khi quyết định
+## 15. Benchmarking Process Before Deciding
 
-### Bước 1: Tạo corpus đại diện
+### Step 1: Build a Representative Corpus
 
-Corpus nên gồm:
+The corpus should include:
 
-- Tài liệu ngắn và dài.
-- Markdown, PDF, HTML, code và dữ liệu có cấu trúc.
-- Nội dung tiếng Việt và tiếng Anh.
-- Metadata nhiều kiểu dữ liệu.
-- Bản cập nhật, bản trùng và tài liệu có version.
-- Các trường hợp filter selectivity cao và thấp.
+- Short and long documents.
+- Markdown, PDF, HTML, code, and structured data.
+- Both Vietnamese and English content.
+- Metadata across multiple data types.
+- Updates, duplicates, and versioned documents.
+- Cases with high and low filter selectivity.
 
-Giữ cố định extraction, chunking và embedding model khi so sánh backend.
+Keep extraction, chunking, and the embedding model fixed when comparing backends.
 
-### Bước 2: Chuẩn bị query và relevance labels
+### Step 2: Prepare Queries and Relevance Labels
 
-Tạo query theo nhóm:
+Organize queries into groups:
 
-- Câu hỏi ngữ nghĩa.
-- Exact keyword, API name và error code.
-- Query có filter.
-- Query cần nhiều bằng chứng.
-- Query đa ngôn ngữ.
-- Query không có kết quả phù hợp.
+- Semantic questions.
+- Exact keywords, API names, and error codes.
+- Filtered queries.
+- Queries requiring multiple pieces of evidence.
+- Multilingual queries.
+- Queries with no matching results.
 
-Gán nhãn tài liệu hoặc vùng nội dung liên quan. Tập query nên tách khỏi dữ liệu dùng để tinh chỉnh cấu hình nếu có thể.
+Label relevant documents or content spans. Keep the evaluation query set separate from data used to tune configuration where possible.
 
-### Bước 3: Đo chất lượng retrieval
+### Step 3: Measure Retrieval Quality
 
-Các chỉ số thường dùng:
+Common metrics:
 
 - Recall@k.
 - Precision@k.
 - MRR.
 - nDCG@k.
 - Context precision/recall.
-- Duplicate rate trong top-k.
-- Tỷ lệ query trả về rỗng.
-- Tỷ lệ kết quả vi phạm filter hoặc ACL.
+- Duplicate rate in top-k.
+- Empty result rate.
+- Rate of results violating filters or ACLs.
 
-Nếu ứng dụng dùng hybrid search hoặc reranker, cần benchmark cả pipeline cuối cùng chứ không chỉ vector search thô.
+If the application uses hybrid search or a reranker, benchmark the full end-to-end pipeline rather than raw vector search alone.
 
-### Bước 4: Đo hiệu năng
+### Step 4: Measure Performance
 
-Chạy ở các mức tải khác nhau:
+Run across varying load levels:
 
-- Query concurrency thấp, trung bình và cao.
-- Batch ingestion nhỏ và lớn.
+- Low, medium, and high query concurrency.
+- Small and large batch ingestion.
 - Mixed read/write.
-- Filter rộng và filter hẹp.
-- Cold cache và warm cache nếu có thể đo.
+- Broad and narrow filters.
+- Cold cache and warm cache where measurable.
 
-Ghi p50/p95/p99, QPS, write throughput, error rate, CPU, memory, disk, network và index size.
+Record p50/p95/p99, QPS, write throughput, error rate, CPU, memory, disk, network, and index size.
 
-### Bước 5: Kiểm tra vận hành
+### Step 5: Test Operations
 
-Thử:
+Exercise:
 
-- Restart node hoặc instance.
-- Mất kết nối tạm thời.
-- Backup và restore.
-- Reindex.
-- Xóa và cập nhật một tập Document lớn.
-- Tăng số vector.
-- Thay model hoặc metadata schema.
-- Chuyển traffic sang index mới.
+- Node or instance restarts.
+- Transient connection loss.
+- Backup and restore.
+- Reindexing.
+- Deleting and updating a large set of `Document`s.
+- Scaling vector counts.
+- Changing models or metadata schemas.
+- Switching traffic to a new index.
 
-Chỉ benchmark tốc độ mà không thử phục hồi sẽ bỏ qua một phần quan trọng của chi phí production.
+Benchmarking speed alone without testing recovery overlooks a major part of production cost.
 
-### Bước 6: Tính TCO và chọn
+### Step 6: Calculate TCO and Decide
 
-Tính chi phí theo workload dự kiến trong 12 tháng hoặc 24 tháng, gồm growth, backup, compute, support và nhân lực vận hành. Chọn ứng viên đáp ứng yêu cầu bắt buộc và có kết quả retrieval/operations tốt trong ngân sách.
+Calculate costs for projected 12-month or 24-month workloads, including growth, backups, compute, support, and operational staffing. Select the candidate that satisfies all mandatory requirements and delivers strong retrieval and operational outcomes within budget.
 
-## 16. Kế hoạch chuyển đổi giữa các VectorStore
+## 16. Migration Plan Between VectorStores
 
-Nếu cần thay backend, nên thực hiện theo các bước có thể kiểm soát:
+When switching backends, follow controlled steps:
 
-1. Lưu schema metadata, model version, dimension, metric và chunking version hiện tại.
-2. Export nguồn dữ liệu và mapping source-to-chunk từ hệ thống quản lý.
-3. Tạo collection/index mới ở backend đích.
-4. Re-embed nếu model hoặc dimension thay đổi; nếu giữ nguyên embedding, xác minh định dạng vector có thể chuyển.
-5. Nạp theo batch và kiểm tra số lượng, ID, metadata.
-6. Chạy cùng bộ query benchmark trên backend cũ và mới.
-7. So sánh ranking, filter, latency, cost và citation.
-8. Shadow query hoặc canary traffic nếu kiến trúc cho phép.
-9. Chuyển traffic khi đạt tiêu chí.
-10. Giữ backend cũ trong thời gian rollback.
-11. Chỉ xóa dữ liệu cũ sau khi xác nhận retention và backup.
+1. Record the current metadata schema, model version, dimensions, metric, and chunking version.
+2. Export source data and source-to-chunk mappings from your management system.
+3. Create the new collection/index on the target backend.
+4. Re-embed if the model or dimensions changed; if keeping existing embeddings, verify vector format compatibility.
+5. Ingest in batches and verify counts, IDs, and metadata.
+6. Run the same benchmark query suite against both old and new backends.
+7. Compare ranking, filtering, latency, cost, and citations.
+8. Use shadow queries or canary traffic if the architecture supports it.
+9. Cut over traffic once acceptance criteria are met.
+10. Retain the old backend during the rollback window.
+11. Delete old data only after confirming retention and backups.
 
-Không nên chuyển đổi bằng cách chỉ copy vector nếu metadata, ID, metric hoặc semantics filter khác nhau. Cần bảo đảm mỗi kết quả mới vẫn truy vết được về nguồn và đúng quyền truy cập.
+Do not migrate by merely copying vectors if metadata, IDs, metrics, or filter semantics differ. Ensure every new result remains traceable to its source and respects access permissions.
 
-## 17. Những sai lầm thường gặp khi chọn kho vector
+## 17. Common Mistakes When Choosing a Vector Store
 
-### 17.1. Chọn theo benchmark công bố của vendor
+### 17.1. Choosing Based on Vendor-Published Benchmarks
 
-Benchmark công bố có thể dùng dataset, dimension, query distribution, index và phần cứng khác hệ thống của bạn. Hãy chạy workload đại diện.
+Published benchmarks may use different datasets, dimensions, query distributions, indexes, and hardware than your system. Run a representative workload.
 
-### 17.2. Chỉ nhìn số vector tối đa
+### 17.2. Looking Only at Maximum Vector Count
 
-Capacity tối đa không nói lên latency, recall, filter performance hoặc chi phí ở mức tải thực tế.
+Maximum capacity reveals nothing about latency, recall, filter performance, or cost at actual load levels.
 
-### 17.3. Bỏ qua metadata filter
+### 17.3. Ignoring Metadata Filtering
 
-Một backend có vector search nhanh nhưng filter ACL không đáp ứng yêu cầu sẽ không phù hợp với ứng dụng đa tenant.
+A backend with fast vector search whose ACL filtering fails your requirements will not work for a multi-tenant application.
 
-### 17.4. Bỏ qua hybrid search
+### 17.4. Ignoring Hybrid Search
 
-Với tài liệu kỹ thuật, code và mã định danh, semantic search có thể bỏ sót chuỗi chính xác. Hãy thử lexical/vector hybrid nếu query có cả hai dạng.
+For technical docs, code, and identifiers, semantic search can miss exact strings. Test lexical/vector hybrid search if queries combine both forms.
 
-### 17.5. Chọn managed chỉ vì không phải quản trị
+### 17.5. Choosing Managed Solely to Avoid Administration
 
-Managed service vẫn cần capacity planning, security, cost monitoring, backup policy và kiểm tra khả năng export/restore.
+Managed services still require capacity planning, security, cost monitoring, backup policies, and export/restore verification.
 
-### 17.6. Chọn database hiện có mà không đo tải chung
+### 17.6. Choosing an Existing Database Without Measuring Shared Load
 
-PGvector trong PostgreSQL có thể chia sẻ tài nguyên với transaction nghiệp vụ. Nếu vector workload ảnh hưởng database chính, cần xem xét tách workload hoặc backend riêng.
+PGvector in PostgreSQL shares resources with business transactions. If vector workloads impact the primary database, consider workload isolation or a separate backend.
 
-### 17.7. Không kiểm tra khả năng chuyển đổi
+### 17.7. Failing to Check Portability
 
-Dữ liệu vector có thể gắn chặt với API, filter expression và metadata schema của vendor. Hãy kiểm tra export, ID và migration trước khi dữ liệu trở thành tài sản lớn.
+Vector data can become tightly coupled to vendor APIs, filter expressions, and metadata schemas. Verify export, IDs, and migration paths before data becomes a major asset.
 
-## 18. Checklist lựa chọn VectorStore
+## 18. VectorStore Selection Checklist
 
-- [ ] Đã ước lượng số vector hiện tại và tăng trưởng 12–24 tháng.
-- [ ] Đã đo dimension, kích thước metadata và dung lượng index.
-- [ ] Đã phân loại batch ingestion, incremental write, query-heavy và mixed workload.
-- [ ] Đã xác định QPS, concurrency và p95/p99 mục tiêu.
-- [ ] Đã xác định metric similarity và loại vector cần hỗ trợ.
-- [ ] Đã kiểm tra filter equality, range, boolean, nested và array nếu cần.
-- [ ] Đã benchmark filter selectivity thấp, vừa và cao.
-- [ ] Đã xác minh filter/ACL được áp dụng server-side cho mọi query.
-- [ ] Đã xác định có cần lexical/hybrid search, sparse hoặc reranking không.
-- [ ] Đã kiểm tra update/delete, upsert và semantics khi retry.
-- [ ] Đã đánh giá backup, restore, HA, failover và disaster recovery.
-- [ ] Đã kiểm tra monitoring, alerting, upgrade và capacity planning.
-- [ ] Đã đánh giá self-hosted so với managed.
-- [ ] Đã tính TCO gồm compute, storage, network, backup và nhân lực.
-- [ ] Đã kiểm tra module tích hợp Spring AI và feature parity theo version.
-- [ ] Đã kiểm tra export, migration và khả năng rollback.
-- [ ] Đã chạy benchmark trên corpus và query đại diện.
-- [ ] Đã kiểm tra workload đọc/ghi đồng thời và tình huống lỗi.
+- [ ] Estimated current vector count and 12–24 month growth.
+- [ ] Measured dimensions, metadata size, and index storage.
+- [ ] Classified batch ingestion, incremental writes, query-heavy, and mixed workloads.
+- [ ] Defined target QPS, concurrency, and p95/p99 latency.
+- [ ] Identified similarity metrics and required vector types.
+- [ ] Verified equality, range, boolean, nested, and array filters if needed.
+- [ ] Benchmarked low, medium, and high filter selectivity.
+- [ ] Confirmed server-side filter/ACL enforcement on every query.
+- [ ] Determined need for lexical/hybrid search, sparse vectors, or reranking.
+- [ ] Checked update/delete, upsert, and retry semantics.
+- [ ] Evaluated backup, restore, HA, failover, and disaster recovery.
+- [ ] Checked monitoring, alerting, upgrades, and capacity planning.
+- [ ] Evaluated self-hosted vs. managed options.
+- [ ] Calculated TCO including compute, storage, network, backup, and staffing.
+- [ ] Checked Spring AI integration modules and version-level feature parity.
+- [ ] Verified export, migration, and rollback capabilities.
+- [ ] Run benchmarks on a representative corpus and query set.
+- [ ] Tested concurrent read/write workloads and failure scenarios.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Chọn VectorStore dựa trên workload, dữ liệu, filter, vận hành và TCO; không có backend tốt nhất cho mọi hệ thống.
-- PGvector phù hợp khi cần kết hợp SQL/transaction và vector trong PostgreSQL; search engine phù hợp khi full-text và hybrid search quan trọng; vector database chuyên dụng tập trung vào vector workload; managed service giảm gánh nặng hạ tầng nhưng có pricing và vendor dependency riêng.
-- Quy mô cần tính số vector, dimension, metadata, index, QPS, tốc độ tăng và update/delete rate.
-- Khả năng filter cần được đánh giá theo semantics, selectivity, latency và cách kết hợp với ANN.
-- Filter metadata không thay thế authorization; tenant và ACL phải được áp dụng từ server-side policy.
-- Metric, dimension, vector type và index phải tương thích với EmbeddingModel và query workload.
-- Hybrid search hữu ích khi câu hỏi chứa cả ý nghĩa ngữ nghĩa và từ khóa chính xác như API, mã lỗi hoặc ID.
-- Đánh giá p50/p95/p99, throughput, recall, filter quality và mixed read/write trên dữ liệu đại diện.
-- Tính TCO gồm compute, storage, network, backup, support và nhân lực vận hành.
-- Spring AI VectorStore giúp chuẩn hóa thao tác cơ bản, nhưng filter syntax, score, upsert, batch, hybrid search và lifecycle vẫn khác nhau giữa provider.
-- Trước khi đổi backend, cần kiểm tra metadata, ID, dimension, model version, migration, rollback và khả năng truy vết nguồn.
+- Choose a `VectorStore` based on workload, data, filtering, operations, and TCO; there is no single best backend for every system.
+- PGvector fits when combining SQL/transactions and vectors in PostgreSQL; search engines fit when full-text and hybrid search matter; dedicated vector databases focus on vector workloads; managed services reduce infrastructure burden but carry distinct pricing and vendor dependencies.
+- Scale calculations must account for vector count, dimensions, metadata, indexes, QPS, growth rate, and update/delete rates.
+- Filtering must be evaluated on semantics, selectivity, latency, and interaction with ANN indexes.
+- Metadata filters do not replace authorization; tenant and ACL rules must come from server-side policies.
+- Metrics, dimensions, vector types, and indexes must be compatible with your `EmbeddingModel` and query workload.
+- Hybrid search helps when questions contain both semantic intent and exact keywords such as APIs, error codes, or IDs.
+- Evaluate p50/p95/p99, throughput, recall, filter quality, and mixed read/write load on representative data.
+- Calculate TCO across compute, storage, network, backups, support, and operational staffing.
+- Spring AI's `VectorStore` standardizes basic operations, yet filter syntax, scoring, upserts, batching, hybrid search, and lifecycle behavior still vary across providers.
+- Before switching backends, verify metadata, IDs, dimensions, model versions, migration, rollback, and source traceability.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [pgvector](https://github.com/pgvector/pgvector)
@@ -923,5 +923,4 @@ Dữ liệu vector có thể gắn chặt với API, filter expression và metad
 - [Pinecone Documentation](https://docs.pinecone.io/)
 - [Redis Vector Search](https://redis.io/docs/latest/develop/ai/search-and-query/vectors/)
 
-Tính năng, giới hạn và mức độ hỗ trợ trong Spring AI thay đổi theo phiên bản provider. Trước khi chốt lựa chọn, hãy đối chiếu tài liệu của đúng phiên bản đang dùng và chạy benchmark trên dữ liệu của ứng dụng.
-
+Features, limits, and support levels in Spring AI vary by provider version. Before finalizing your choice, cross-check documentation for your exact version and benchmark on your application's data.

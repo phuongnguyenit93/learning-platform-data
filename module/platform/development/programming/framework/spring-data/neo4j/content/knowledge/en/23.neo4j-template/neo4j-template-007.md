@@ -1,26 +1,26 @@
-# Kết hợp template với converter, callback và giao dịch
+# Combining Template with Converters, Callbacks, and Transactions
 
-`Neo4jTemplate` là API thao tác dữ liệu của Spring Data Neo4j dành cho những trường hợp cần gọi trực tiếp từ service hoặc custom repository fragment mà không muốn tự quản lý việc ánh xạ entity. Template dùng metadata domain để đọc, lưu và ánh xạ node cùng relationship. Khi kết hợp với custom converter, entity callback và transaction của Spring, ta có thể chuẩn hóa dữ liệu ở đúng thời điểm, xử lý kiểu Java riêng và gom nhiều thao tác đồ thị vào một đơn vị công việc nhất quán.
+`Neo4jTemplate` is Spring Data Neo4j's data access API for cases where you need to call operations directly from a service or custom repository fragment without managing entity mapping manually. The template uses domain metadata to read, save, and map nodes and relationships. When combined with custom converters, entity callbacks, and Spring transactions, you can normalize data at the right moment, handle custom Java types, and group multiple graph operations into a consistent unit of work.
 
-Bài học tập trung vào ba phần phối hợp: **converter** chuyển đổi kiểu dữ liệu giữa Java và Neo4j, **callback** can thiệp trước khi ghi hoặc sau khi đọc entity, và **transaction** xác định ranh giới commit/rollback cho các thao tác qua template.
+This lesson focuses on three collaborating mechanisms: **converters** transform data types between Java and Neo4j, **callbacks** intervene before writing or after reading entities, and **transactions** define commit/rollback boundaries for operations executed through the template.
 
-## 1. Vai trò của Neo4jTemplate
+## 1. Role of Neo4jTemplate
 
-Trong một ứng dụng Spring Data Neo4j, có thể truy cập dữ liệu qua repository hoặc `Neo4jTemplate`. Repository phù hợp với các thao tác theo hợp đồng CRUD và truy vấn đã đặt tên. Template phù hợp khi service cần gọi thao tác theo kiểu domain, kết hợp nhiều lần đọc/ghi hoặc chạy Cypher tùy chỉnh nhưng vẫn muốn SDN ánh xạ kết quả thành entity.
+In a Spring Data Neo4j application, data can be accessed via repositories or `Neo4jTemplate`. Repositories fit CRUD contracts and named queries. The template fits when a service needs domain-typed operations, combines multiple reads/writes, or runs custom Cypher while still wanting SDN to map results into entities.
 
-Một số thao tác imperative thường dùng:
+Some commonly used imperative operations:
 
-| Thao tác | API minh họa | Mục đích |
+| Operation | Example API | Purpose |
 |---|---|---|
-| Đọc theo ID | `findById(id, Person.class)` | Trả về `Optional<Person>` |
-| Đọc nhiều ID | `findAllById(ids, Person.class)` | Tải các entity theo danh sách định danh |
-| Đọc theo Cypher | `findAll(query, parameters, Person.class)` | Chạy custom Cypher và ánh xạ kết quả thành `Person` |
-| Lưu entity | `save(person)` | Lưu entity cùng các quan hệ được ánh xạ |
-| Lưu nhiều entity | `saveAll(people)` | Lưu một tập entity |
-| Đếm entity | `count(Person.class)` | Đếm số entity theo domain type |
-| Xóa entity | `delete(person)` | Xóa entity theo quy tắc mapping của SDN |
+| Read by ID | `findById(id, Person.class)` | Returns `Optional<Person>` |
+| Read multiple IDs | `findAllById(ids, Person.class)` | Loads entities by a list of identifiers |
+| Read by Cypher | `findAll(query, parameters, Person.class)` | Runs custom Cypher and maps results to `Person` |
+| Save entity | `save(person)` | Saves the entity along with its mapped relationships |
+| Save multiple entities | `saveAll(people)` | Saves a collection of entities |
+| Count entities | `count(Person.class)` | Counts entities by domain type |
+| Delete entity | `delete(person)` | Deletes an entity according to SDN mapping rules |
 
-Ví dụ sử dụng trong service:
+Example usage in a service:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jTemplate;
@@ -48,11 +48,11 @@ public class PersonService {
 }
 ```
 
-`Neo4jTemplate` biết kiểu domain `Person`, nên có thể dùng mapping metadata để chuyển dữ liệu từ Neo4j thành object Java và ngược lại. Nếu truy vấn trả về kết quả không phải entity hoặc cần ánh xạ từng cột theo ý muốn, `Neo4jClient` thường phù hợp hơn vì nó làm việc trực tiếp với record.
+`Neo4jTemplate` knows the `Person` domain type, so it can use mapping metadata to convert data from Neo4j into Java objects and vice versa. If a query returns non-entity results or requires custom per-column mapping, `Neo4jClient` is usually more appropriate because it works directly with records.
 
-## 2. Chạy custom Cypher nhưng vẫn ánh xạ entity
+## 2. Running custom Cypher while still mapping entities
 
-Template hỗ trợ truy vấn Cypher dạng chuỗi hoặc statement Cypher-DSL, kèm map tham số. Ví dụ tìm những người đang hoạt động:
+The template supports Cypher queries as strings or Cypher-DSL statements, along with a parameter map. Example of finding active people:
 
 ```java
 public List<Person> findActivePeople(String city) {
@@ -72,35 +72,35 @@ public List<Person> findActivePeople(String city) {
 }
 ```
 
-Các tham số được truyền riêng khỏi chuỗi Cypher. `RETURN p` trả node gốc để SDN ánh xạ thành `Person`. Nếu entity có relationship cần tải, truy vấn phải trả đủ node và relationship cần thiết cho mapping; trả về một phần đồ thị rồi dùng entity đó để ghi lại có thể làm mất những quan hệ chưa được tải.
+Parameters are passed separately from the Cypher string. `RETURN p` returns the root node so SDN maps it to `Person`. If the entity has relationships that must be loaded, the query must return enough nodes and relationships required for mapping; returning a partial graph and then using that entity to write back can lose unloaded relationships.
 
-Khi dùng template với Cypher-DSL, có thể xây dựng `Statement`, sau đó truyền statement cùng map tham số vào overload tương ứng của `findAll` hoặc `findOne`. Cách này hữu ích khi pattern được tạo động bằng code và muốn tránh nối chuỗi truy vấn.
+When using the template with Cypher-DSL, you can build a `Statement` and pass it together with the parameter map to the corresponding `findAll` or `findOne` overload. This is useful when patterns are constructed dynamically in code and you want to avoid query string concatenation.
 
-## 3. Converter mặc định và khi nào cần converter riêng
+## 3. Default converters and when a custom converter is needed
 
-Spring Data Neo4j đã hỗ trợ nhiều kiểu Java thông dụng như `String`, `Long`, `Integer`, `Double`, `Boolean`, `LocalDate`, `LocalDateTime`, `ZonedDateTime`, `UUID`, enum và các kiểu không gian được hỗ trợ. Trước khi viết converter mới, hãy kiểm tra kiểu hiện tại có được ánh xạ sẵn hay không.
+Spring Data Neo4j already supports many common Java types such as `String`, `Long`, `Integer`, `Double`, `Boolean`, `LocalDate`, `LocalDateTime`, `ZonedDateTime`, `UUID`, enums, and supported spatial types. Before writing a new converter, verify whether the type is already mapped out of the box.
 
-Converter riêng cần thiết khi:
+A custom converter is needed when:
 
-- Domain sử dụng value object riêng, ví dụ `EmailAddress`, `PhoneNumber` hoặc `Money`.
-- Dữ liệu trong Neo4j có định dạng legacy cần chuyển sang kiểu Java mới.
-- Một thuộc tính cần định dạng lưu trữ đặc thù, khác với cách chuyển đổi mặc định.
-- Tham số của custom query dùng kiểu riêng và cần chuyển thành kiểu `Value` của Neo4j Java Driver.
+- The domain uses custom value objects, such as `EmailAddress`, `PhoneNumber`, or `Money`.
+- Data in Neo4j is in a legacy format that needs conversion to a new Java type.
+- A property requires a specialized storage format differing from default conversion.
+- Custom query parameters use a custom type and need conversion into a Neo4j Java Driver `Value`.
 
-Có hai phạm vi cấu hình thường gặp:
+There are two common configuration scopes:
 
-1. Converter toàn cục cho một kiểu domain, đăng ký trong `Neo4jConversions`.
-2. Converter chỉ áp dụng cho một field cụ thể bằng `@ConvertWith`.
+1. A global converter for a domain type, registered in `Neo4jConversions`.
+2. A converter applied only to a specific field using `@ConvertWith`.
 
-## 4. Đăng ký converter toàn cục qua Neo4jConversions
+## 4. Registering a global converter via Neo4jConversions
 
-Giả sử domain dùng value object `EmailAddress`, nhưng Neo4j lưu email thành property chuỗi. Có thể triển khai `GenericConverter` để chuyển đổi hai chiều giữa `EmailAddress` và `Value` của Driver:
+Suppose the domain uses an `EmailAddress` value object, while Neo4j stores the email as a string property. You can implement `GenericConverter` to convert bidirectionally between `EmailAddress` and the Driver's `Value`:
 
 ```java
 public record EmailAddress(String value) {
     public EmailAddress {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Email không được để trống");
+            throw new IllegalArgumentException("Email must not be blank");
         }
     }
 }
@@ -138,12 +138,12 @@ public class EmailAddressConverter implements GenericConverter {
             return value.isNull() ? null : new EmailAddress(value.asString());
         }
 
-        throw new IllegalArgumentException("Không hỗ trợ chuyển đổi kiểu email này");
+        throw new IllegalArgumentException("Unsupported conversion for this email type");
     }
 }
 ```
 
-Đăng ký converter với Spring:
+Register the converter with Spring:
 
 ```java
 import java.util.List;
@@ -162,15 +162,15 @@ public class Neo4jConversionConfiguration {
 }
 ```
 
-Khi `EmailAddress` xuất hiện trong entity hoặc trong tham số truy vấn được hỗ trợ, SDN có thể dùng converter đã đăng ký để chuyển giữa kiểu domain và giá trị Neo4j. Với thuộc tính entity, cần có cả chiều ghi và chiều đọc. Nếu converter chỉ phục vụ một chiều ghi tham số cho custom query, có thể đăng ký cặp chuyển đổi một chiều phù hợp.
+When `EmailAddress` appears in an entity or in supported query parameters, SDN can use the registered converter to convert between the domain type and Neo4j values. For entity properties, both write and read directions are needed. If a converter only serves one-way parameter writing for custom queries, you can register the appropriate one-way conversion pair.
 
-Khi dùng converter giữa các kiểu Java thông thường thay vì Driver `Value`, cần khai báo rõ hướng đọc/ghi bằng các annotation `@ReadingConverter` hoặc `@WritingConverter` nếu Spring không thể tự xác định chiều chuyển đổi. Tránh đăng ký một converter mơ hồ như `String` sang `Long` mà không xác định rõ hướng, vì nó có thể ảnh hưởng các trường chuỗi khác trong ứng dụng.
+When converting between ordinary Java types instead of Driver `Value`, explicitly declare the read/write direction using `@ReadingConverter` or `@WritingConverter` if Spring cannot infer the direction automatically. Avoid registering an ambiguous converter such as `String` to `Long` without a clear direction, as it may affect other string fields across the application.
 
-## 5. Converter chỉ áp dụng cho một thuộc tính bằng @ConvertWith
+## 5. Applying a converter to a single property with @ConvertWith
 
-Nếu chỉ một field cần định dạng đặc biệt, không nên thay đổi cách ánh xạ toàn bộ thuộc tính cùng kiểu trong ứng dụng. `@ConvertWith` cho phép gắn `Neo4jPersistentPropertyConverter` trực tiếp lên field của node entity hoặc relationship properties.
+If only one field requires a special format, do not alter how every property of that type is mapped across the application. `@ConvertWith` lets you attach a `Neo4jPersistentPropertyConverter` directly to a field on a node entity or relationship properties class.
 
-Ví dụ, chỉ thuộc tính `contactEmail` của `Customer` dùng `EmailAddress`:
+For example, only `Customer`'s `contactEmail` property uses `EmailAddress`:
 
 ```java
 import org.neo4j.driver.Value;
@@ -195,7 +195,7 @@ public class EmailAddressPropertyConverter
 }
 ```
 
-Gắn converter vào field:
+Attach the converter to the field:
 
 ```java
 import org.springframework.data.neo4j.core.convert.ConvertWith;
@@ -215,17 +215,17 @@ public class Customer {
 }
 ```
 
-Converter cần có constructor mặc định nếu được tạo trực tiếp qua `converter`. Nếu cần phụ thuộc Spring bean hoặc cấu hình theo property, có thể dùng `converterRef` để tham chiếu bean triển khai `Neo4jPersistentPropertyConverter`, hoặc cung cấp factory tương ứng.
+The converter needs a default constructor if instantiated directly via `converter`. If it needs Spring bean dependencies or per-property configuration, you can use `converterRef` to reference a bean implementing `Neo4jPersistentPropertyConverter`, or provide an appropriate factory.
 
-`@ConvertWith` cũng có thể đặt trên field trong lớp `@RelationshipProperties`. Nhờ vậy, cùng một kiểu Java có thể được lưu theo quy tắc riêng tùy thuộc thuộc tính đang ánh xạ.
+`@ConvertWith` can also be placed on a field inside a `@RelationshipProperties` class. This allows the same Java type to be stored under custom rules depending on the mapped property.
 
-Lưu ý về tham số truy vấn: converter gắn riêng bằng `@ConvertWith` được áp dụng cho property và các tham số repository suy ra từ property đó, bao gồm derived query và Query by Example. Không nên mặc định converter riêng của field cũng tự áp dụng cho tham số của string-based `@Query`; với trường hợp này, dùng converter toàn cục hoặc chuyển giá trị sang kiểu mà truy vấn hỗ trợ trước khi bind.
+Note on query parameters: converters attached individually with `@ConvertWith` apply to the property and repository parameters derived from that property, including derived queries and Query by Example. Do not assume a field-level converter also applies automatically to parameters of a string-based `@Query`; in that case, use a global converter or convert the value to a query-supported type before binding.
 
-## 6. Callback trước khi ghi: BeforeBindCallback
+## 6. Callback before writing: BeforeBindCallback
 
-Entity callback cho phép can thiệp vào object tại một thời điểm xác định trong quá trình mapping. `BeforeBindCallback<T>` được gọi trước khi entity được chuyển thành record để lưu. Callback có thể trả lại chính object ban đầu hoặc một instance đã được sửa đổi.
+Entity callbacks let you intercept an object at a defined point during mapping. `BeforeBindCallback<T>` is called before the entity is converted into a record for saving. The callback can return the original object or a modified instance.
 
-Ví dụ chuẩn hóa tên người trước khi lưu:
+Example of normalizing a person's name before saving:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -245,9 +245,9 @@ public class PersonCallbackConfiguration {
 }
 ```
 
-Khi entity `Person` được lưu qua Spring Data Neo4j, callback chuẩn hóa khoảng trắng trước khi mapping tạo dữ liệu ghi. Vì callback chạy ở tầng mapping, nó có thể áp dụng nhất quán cho các thao tác lưu qua repository và template.
+When a `Person` entity is saved through Spring Data Neo4j, the callback normalizes whitespace before mapping builds the write payload. Because the callback runs in the mapping layer, it applies consistently to saves through both repositories and the template.
 
-Nếu cần tạo một instance mới thay vì sửa object hiện tại, callback cũng có thể trả về instance mới:
+If you need to create a new instance instead of mutating the existing object, the callback can also return a new instance:
 
 ```java
 @Bean
@@ -259,15 +259,15 @@ BeforeBindCallback<Person> normalizePerson() {
 }
 ```
 
-Ví dụ này giả định `Person` có constructor nhận `personId` và `name`. Với entity có nhiều thuộc tính hoặc relationship, phải bảo toàn những trường cần ghi khi tạo instance mới.
+This example assumes `Person` has a constructor accepting `personId` and `name`. For entities with many properties or relationships, make sure to preserve the fields to be written when creating a new instance.
 
-Có thể đăng ký nhiều callback. Nếu cần thứ tự xác định, triển khai `Ordered` hoặc dùng `@Order`. Hãy giữ callback ngắn, có tính xác định và tránh gọi dịch vụ bên ngoài hoặc thực hiện tác vụ kéo dài trong giai đoạn bind.
+Multiple callbacks can be registered. If deterministic ordering is needed, implement `Ordered` or use `@Order`. Keep callbacks short and deterministic, and avoid calling external services or performing long-running tasks during the bind phase.
 
-## 7. Callback sau khi đọc: AfterConvertCallback
+## 7. Callback after reading: AfterConvertCallback
 
-`AfterConvertCallback<T>` được gọi sau khi record Neo4j đã được chuyển thành entity và các association của entity đã được xử lý. Callback nhận ba đối số: instance đã ánh xạ, metadata entity và record nguồn.
+`AfterConvertCallback<T>` is invoked after a Neo4j record has been converted into an entity and the entity's associations have been processed. The callback receives three arguments: the mapped instance, entity metadata, and the source record.
 
-Ví dụ bổ sung nhãn hiển thị chỉ tồn tại trong bộ nhớ:
+Example of adding a display label that exists only in memory:
 
 ```java
 import org.springframework.data.annotation.Transient;
@@ -304,31 +304,31 @@ public class PersonReadCallbackConfiguration {
 }
 ```
 
-`displayName` được tính sau khi đọc và đánh dấu `@Transient`, nên không trở thành property được lưu trong Neo4j. `AfterConvertCallback` không có reactive variant riêng và có thể dùng cho cả luồng imperative lẫn reactive.
+`displayName` is computed after reading and marked `@Transient`, so it does not become a persisted property in Neo4j. `AfterConvertCallback` does not have a separate reactive variant and can be used for both imperative and reactive flows.
 
-Không dùng callback sau đọc để âm thầm sửa dữ liệu trong database. Nếu cần thay đổi dữ liệu đã lưu, hãy thực hiện một thao tác ghi có chủ đích trong service hoặc transaction riêng. Callback này nên phục vụ việc hoàn thiện object sau mapping, chẳng hạn tính trường dẫn xuất hoặc bổ sung dữ liệu không lưu trữ.
+Do not use post-read callbacks to silently mutate data in the database. If persisted data needs to change, perform an explicit write operation in a separate service or transaction. This callback should serve post-mapping object completion, such as computing derived fields or populating non-persisted data.
 
-## 8. Callback, auditing và application event khác nhau thế nào?
+## 8. How do callbacks, auditing, and application events differ?
 
-Spring Data Neo4j hỗ trợ auditing và entity callback. Các annotation như `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy` và `@LastModifiedBy` có thể được xử lý thông qua cấu hình auditing. `BeforeBindCallback` cũng có thể dùng để chuẩn hóa hoặc bổ sung dữ liệu trước khi entity được ghi.
+Spring Data Neo4j supports auditing and entity callbacks. Annotations such as `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy` can be handled via auditing configuration. `BeforeBindCallback` can also be used to normalize or populate data before the entity is written.
 
-Không nên nhầm entity callback với Spring application event:
+Do not confuse entity callbacks with Spring application events:
 
-| Cơ chế | Thời điểm | Mục đích phù hợp |
+| Mechanism | Timing | Suitable purpose |
 |---|---|---|
-| `BeforeBindCallback` | Trước khi entity được bind để ghi | Chuẩn hóa hoặc bổ sung field trước khi lưu |
-| `AfterConvertCallback` | Sau khi record đã được ánh xạ thành entity | Hoàn thiện object sau khi đọc |
-| Auditing | Trong luồng ghi entity | Tự động điền người tạo, thời điểm tạo và cập nhật |
-| Application event | Khi một sự kiện trong ứng dụng được phát | Thông báo cho thành phần khác, tích hợp hoặc xử lý hậu kỳ |
-| `DomainEvents` trên aggregate root | Theo vòng đời lưu aggregate | Công bố sự kiện miền gắn với thay đổi aggregate |
+| `BeforeBindCallback` | Before the entity is bound for writing | Normalize or populate fields prior to saving |
+| `AfterConvertCallback` | After the record has been mapped to an entity | Enrich or complete the object after reading |
+| Auditing | During the entity write flow | Automatically populate creator, creation timestamp, and updates |
+| Application event | When an application event is published | Notify other components, integrate, or trigger post-processing |
+| `DomainEvents` on aggregate root | Following the aggregate save lifecycle | Publish domain events tied to aggregate changes |
 
-Application event có thể được cấu hình chạy bất đồng bộ, vì vậy không nên dựa vào listener bất đồng bộ để sửa entity trước khi ghi hoặc thực hiện công việc bắt buộc nằm trong transaction. Nếu cần sửa object trước khi persist, entity callback là lựa chọn phù hợp hơn.
+Application events can be configured to run asynchronously, so do not rely on asynchronous listeners to mutate entities before writing or to perform work that must run within the transaction. If an object needs modification prior to persistence, entity callbacks are the better choice.
 
-## 9. Quản lý giao dịch bằng @Transactional
+## 9. Managing transactions with @Transactional
 
-Neo4j yêu cầu thao tác ghi chạy trong transaction. Spring Data Neo4j tích hợp với transaction manager của Spring, vì vậy service có thể xác định một đơn vị công việc bằng `@Transactional`.
+Neo4j requires write operations to execute within a transaction. Spring Data Neo4j integrates with Spring's transaction manager, so services can define a unit of work with `@Transactional`.
 
-Ví dụ tạo một người và một địa chỉ trong cùng transaction:
+Example of creating a person and an address in the same transaction:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jTemplate;
@@ -352,9 +352,9 @@ public class RegistrationService {
 }
 ```
 
-Hai thao tác lưu tham gia cùng transaction do Spring quản lý. Nếu một lỗi khiến transaction bị rollback, các thay đổi trong đơn vị công việc đó được rollback cùng nhau. Điều này giúp tránh trạng thái chỉ lưu được địa chỉ nhưng chưa tạo được người dùng liên kết với địa chỉ.
+Both save operations participate in the same Spring-managed transaction. If an error causes the transaction to roll back, all changes in that unit of work roll back together. This avoids a state where the address is saved while the user linked to that address is not created.
 
-Với luồng chỉ đọc, có thể đánh dấu:
+For read-only flows, you can mark:
 
 ```java
 @Transactional(readOnly = true)
@@ -363,13 +363,13 @@ public Optional<Person> getPerson(String personId) {
 }
 ```
 
-`readOnly = true` thể hiện ý định chỉ đọc và có thể giúp hệ thống Neo4j cluster định tuyến truy vấn phù hợp. Không dùng transaction read-only cho phương thức có thao tác ghi.
+`readOnly = true` expresses read-only intent and can help a Neo4j cluster route queries appropriately. Do not use a read-only transaction for methods that perform write operations.
 
-`@Transactional` được áp dụng thông qua Spring proxy. Vì vậy, lời gọi từ bên ngoài vào phương thức được quản lý mới kích hoạt transaction interceptor theo cách thông thường. Tự gọi một phương thức khác trong cùng class (self-invocation), hoặc đặt annotation trên phương thức private, không tạo ranh giới transaction như mong đợi.
+`@Transactional` is applied via Spring proxies. Therefore, external calls into a managed method trigger the transaction interceptor as expected. Calling another method within the same class (self-invocation), or placing the annotation on a private method, does not establish the expected transaction boundary.
 
-## 10. Dùng TransactionTemplate khi cần điều khiển tường minh
+## 10. Using TransactionTemplate when explicit control is needed
 
-Khi muốn chạy transaction trong một đoạn code nội bộ, private method hoặc trường hợp không thuận tiện dùng proxy, có thể dùng `TransactionTemplate`:
+When you want to run a transaction around an internal code block, a private method, or cases where proxying is inconvenient, you can use `TransactionTemplate`:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jTemplate;
@@ -399,86 +399,86 @@ public class ImportService {
 }
 ```
 
-`execute` mở transaction, chạy callback và commit khi hoàn tất bình thường. Nếu exception thoát khỏi callback, transaction bị rollback theo quy tắc transaction manager. `TransactionTemplate` cũng cho phép cấu hình read-only, isolation hoặc propagation khi nghiệp vụ cần.
+`execute` opens a transaction, runs the callback, and commits upon normal completion. If an exception escapes the callback, the transaction rolls back according to transaction manager rules. `TransactionTemplate` also lets you configure read-only mode, isolation, or propagation when business logic requires it.
 
-Nếu một service đã có `@Transactional`, các thao tác qua `Neo4jTemplate` và `Neo4jClient` có thể tham gia transaction hiện tại. Tránh tự mở session/transaction bằng Neo4j Java Driver rồi giả định nó tự tham gia transaction do Spring quản lý; giao dịch do Driver tự tạo là một phạm vi quản lý riêng.
+If a service already has `@Transactional`, operations via `Neo4jTemplate` and `Neo4jClient` can join the active transaction. Avoid opening a session/transaction manually with the Neo4j Java Driver and assuming it automatically participates in the Spring-managed transaction; a Driver-managed transaction is a separate management scope.
 
-## 11. Kết hợp converter, callback và transaction trong một luồng
+## 11. Combining converters, callbacks, and transactions in one flow
 
-Ba cơ chế có trách nhiệm khác nhau nhưng phối hợp trong cùng quy trình:
+The three mechanisms have distinct responsibilities yet collaborate in a single workflow:
 
-1. Service nhận dữ liệu đầu vào và kiểm tra quy tắc nghiệp vụ.
-2. `@Transactional` hoặc `TransactionTemplate` mở ranh giới giao dịch.
-3. Service gọi `Neo4jTemplate.save(entity)`.
-4. `BeforeBindCallback` chuẩn hóa entity trước khi mapping.
-5. Converter chuyển các value object thành kiểu Neo4j Driver `Value`.
-6. SDN tạo câu lệnh ghi và gửi đến Neo4j trong transaction hiện tại.
-7. Khi đọc lại, converter chuyển property thành kiểu Java và `AfterConvertCallback` hoàn thiện entity sau mapping.
+1. The service receives input data and checks business rules.
+2. `@Transactional` or `TransactionTemplate` opens the transaction boundary.
+3. The service calls `Neo4jTemplate.save(entity)`.
+4. `BeforeBindCallback` normalizes the entity before mapping.
+5. Converters transform value objects into Neo4j Driver `Value` types.
+6. SDN generates the write statements and sends them to Neo4j in the active transaction.
+7. When reading back, converters turn properties into Java types and `AfterConvertCallback` completes the entity after mapping.
 
-Ví dụ, entity có `EmailAddress` dùng `@ConvertWith`, đồng thời tên được chuẩn hóa bằng `BeforeBindCallback`. Khi service lưu entity, cả hai cơ chế đều được áp dụng mà service không phải tự chuyển email thành chuỗi hoặc trim tên ở từng vị trí gọi repository/template.
+For example, an entity has an `EmailAddress` using `@ConvertWith`, while the name is normalized by `BeforeBindCallback`. When the service saves the entity, both mechanisms run automatically without the service manually converting the email to a string or trimming the name at every repository/template call site.
 
-Để luồng này dễ bảo trì, hãy giữ validation nghiệp vụ ở service/domain model, converter tập trung vào chuyển đổi biểu diễn, callback tập trung vào thao tác mapping xuyên suốt và transaction bao quanh đơn vị công việc.
+To keep this flow maintainable, keep business validation in services/domain models, keep converters focused on representation conversion, keep callbacks focused on cross-cutting mapping hooks, and wrap units of work in transactions.
 
-## 12. Lựa chọn imperative hay reactive template
+## 12. Choosing imperative vs. reactive template
 
-Spring Data Neo4j cung cấp cả `Neo4jTemplate` và `ReactiveNeo4jTemplate`:
+Spring Data Neo4j provides both `Neo4jTemplate` and `ReactiveNeo4jTemplate`:
 
 | Imperative | Reactive |
 |---|---|
 | `Neo4jTemplate` | `ReactiveNeo4jTemplate` |
-| Trả về entity, `Optional`, `List` hoặc kiểu đồng bộ | Trả về `Mono<T>`, `Flux<T>` hoặc publisher tương ứng |
+| Returns entity, `Optional`, `List`, or synchronous types | Returns `Mono<T>`, `Flux<T>`, or corresponding publishers |
 | `BeforeBindCallback<T>` | `ReactiveBeforeBindCallback<T>` |
-| `AfterConvertCallback<T>` dùng được cho cả hai luồng | `AfterConvertCallback<T>` dùng được cho cả hai luồng |
-| `PlatformTransactionManager` và `TransactionTemplate` | Reactive transaction manager và `TransactionalOperator`/reactive transaction support |
+| `AfterConvertCallback<T>` works for both flows | `AfterConvertCallback<T>` works for both flows |
+| `PlatformTransactionManager` and `TransactionTemplate` | Reactive transaction manager and `TransactionalOperator`/reactive transaction support |
 
-Không gọi blocking `Neo4jTemplate` bên trong reactive pipeline. Hãy dùng `ReactiveNeo4jTemplate` cùng reactive transaction support để giữ luồng bất đồng bộ xuyên suốt. `AfterConvertCallback` là ngoại lệ có thể dùng chung vì callback này không có reactive variant riêng và được thiết kế để dùng ở cả hai loại workload.
+Do not call the blocking `Neo4jTemplate` inside a reactive pipeline. Use `ReactiveNeo4jTemplate` with reactive transaction support to keep the flow asynchronous end to end. `AfterConvertCallback` is the exception that can be shared because it has no separate reactive variant and is designed for both workload types.
 
-## 13. Kiểm thử converter, callback và transaction
+## 13. Testing converters, callbacks, and transactions
 
-Integration test với Neo4j cô lập nên kiểm tra riêng từng lớp và sau đó kiểm tra cách chúng phối hợp:
+Integration tests against an isolated Neo4j instance should test each layer individually and then verify how they work together:
 
-1. Lưu entity có value object, đọc lại và xác nhận converter khôi phục đúng kiểu Java.
-2. Kiểm tra converter xử lý null theo quy tắc đã định.
-3. Lưu entity có chuỗi thừa khoảng trắng và xác nhận `BeforeBindCallback` chuẩn hóa trước khi ghi.
-4. Đọc entity và xác nhận `AfterConvertCallback` tạo trường dẫn xuất đúng.
-5. Kiểm tra callback được áp dụng cho cả thao tác lưu qua repository và `Neo4jTemplate`.
-6. Tạo hai thao tác ghi trong một transaction, cố ý phát sinh lỗi ở thao tác thứ hai và xác nhận cả hai thay đổi được rollback.
-7. Kiểm tra transaction read-only không thực hiện thao tác ghi.
-8. Nếu có nhiều callback, xác nhận thứ tự bằng `@Order` hoặc `Ordered`.
+1. Save an entity with a value object, read it back, and verify the converter restores the right Java type.
+2. Verify that the converter handles null according to defined rules.
+3. Save an entity with extra whitespace and verify `BeforeBindCallback` normalizes it before writing.
+4. Read the entity and verify `AfterConvertCallback` populates derived fields properly.
+5. Verify that callbacks apply to saves via both repositories and `Neo4jTemplate`.
+6. Execute two write operations in one transaction, intentionally throw an error on the second operation, and verify both changes roll back.
+7. Verify that a read-only transaction does not perform write operations.
+8. If there are multiple callbacks, verify ordering with `@Order` or `Ordered`.
 
-Không chỉ kiểm tra object trong bộ nhớ. Hãy đọc lại property trong Neo4j bằng repository, template hoặc Cypher để xác nhận dữ liệu đã được lưu theo biểu diễn mong muốn.
+Do not inspect only in-memory objects. Query the properties back from Neo4j via repository, template, or Cypher to confirm data was stored in the intended representation.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common pitfalls and fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Field value object không ánh xạ được | Chưa đăng ký converter hoặc thiếu chiều đọc/ghi | Đăng ký trong `Neo4jConversions` hoặc gắn `@ConvertWith` cho field. |
-| Converter ảnh hưởng các field không liên quan | Đăng ký converter toàn cục quá rộng hoặc mơ hồ | Thu hẹp cặp kiểu và dùng qualifier đọc/ghi khi cần. |
-| `BeforeBindCallback` không chạy theo thứ tự mong muốn | Có nhiều callback nhưng chưa cấu hình order | Dùng `@Order` hoặc triển khai `Ordered`. |
-| Giá trị callback không được lưu | Callback không trả lại instance đã sửa hoặc sửa sai object | Trả về entity đã cập nhật; kiểm tra thứ tự callback. |
-| Trường dẫn xuất hiện trong Neo4j dù chỉ dùng khi đọc | Quên đánh dấu trường dẫn xuất là `@Transient` | Đánh dấu `@Transient` hoặc tính ở DTO/service. |
-| `@Transactional` không rollback nhiều thao tác | Gọi nội bộ qua self-invocation hoặc dùng transaction Driver độc lập | Đặt transaction ở public service method được proxy hoặc dùng `TransactionTemplate`. |
-| Một phần dữ liệu vẫn được ghi khi thao tác sau lỗi | Các thao tác không cùng transaction | Bảo đảm cùng Spring transaction manager và không mở transaction độc lập. |
-| Reactive pipeline bị chặn | Gọi `Neo4jTemplate` imperative trong luồng reactive | Dùng `ReactiveNeo4jTemplate` và reactive transaction support. |
+| Value object field fails to map | Converter not registered or missing read/write direction | Register in `Neo4jConversions` or attach `@ConvertWith` to the field. |
+| Converter affects unrelated fields | Global converter registered too broadly or ambiguously | Narrow type pairs and use read/write qualifiers when needed. |
+| `BeforeBindCallback` does not run in expected order | Multiple callbacks without configured order | Use `@Order` or implement `Ordered`. |
+| Callback changes are not saved | Callback did not return the modified instance or modified the wrong object | Return the updated entity; check callback ordering. |
+| Derived field appears in Neo4j despite being read-only | Forgot to mark the derived field `@Transient` | Mark `@Transient` or compute in DTO/service. |
+| `@Transactional` fails to roll back multiple operations | Internal call via self-invocation or using an independent Driver transaction | Place transaction on a proxied public service method or use `TransactionTemplate`. |
+| Partial data still gets written when a later operation fails | Operations are not in the same transaction | Ensure the same Spring transaction manager is used and no independent transaction is opened. |
+| Reactive pipeline gets blocked | Calling imperative `Neo4jTemplate` in a reactive flow | Use `ReactiveNeo4jTemplate` and reactive transaction support. |
 
-## 15. Quy trình áp dụng trong dự án
+## 15. Project adoption workflow
 
-1. Dùng `Neo4jTemplate` cho thao tác domain cần gọi từ service hoặc custom repository fragment.
-2. Kiểm tra kiểu Java có được SDN hỗ trợ mặc định trước khi viết converter.
-3. Chọn `Neo4jConversions` cho kiểu value object dùng chung, hoặc `@ConvertWith` cho field đặc thù.
-4. Dùng `BeforeBindCallback` để chuẩn hóa entity trước mapping; dùng `AfterConvertCallback` để hoàn thiện object sau đọc.
-5. Giữ callback ngắn, xác định và sắp xếp bằng `@Order` nếu có nhiều callback.
-6. Đặt `@Transactional` ở ranh giới nghiệp vụ; dùng `TransactionTemplate` khi cần điều khiển chương trình hoặc không đi qua proxy.
-7. Không trộn transaction do Driver tự quản lý với transaction Spring nếu kỳ vọng tính nguyên tử chung.
-8. Kiểm thử cả dữ liệu trong Neo4j, object sau mapping và hành vi rollback.
+1. Use `Neo4jTemplate` for domain operations invoked from services or custom repository fragments.
+2. Check whether a Java type is supported by SDN by default before writing a converter.
+3. Choose `Neo4jConversions` for shared value object types, or `@ConvertWith` for field-specific rules.
+4. Use `BeforeBindCallback` to normalize entities before mapping; use `AfterConvertCallback` to enrich objects after reading.
+5. Keep callbacks short, deterministic, and ordered with `@Order` when multiple exist.
+6. Place `@Transactional` at business boundaries; use `TransactionTemplate` when programmatic control is needed or calls bypass proxies.
+7. Do not mix manually managed Driver transactions with Spring transactions if shared atomicity is expected.
+8. Test database state in Neo4j, mapped objects, and rollback behavior.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-`Neo4jTemplate` cung cấp API domain-aware để đọc, lưu, đếm, xóa và chạy custom Cypher có ánh xạ về entity. Converter đảm nhiệm chuyển đổi biểu diễn dữ liệu: dùng `Neo4jConversions` cho kiểu dùng chung hoặc `@ConvertWith` cho một thuộc tính. `BeforeBindCallback` can thiệp trước khi entity được ghi, còn `AfterConvertCallback` chạy sau khi record và association đã được ánh xạ.
+`Neo4jTemplate` provides a domain-aware API to read, save, count, delete, and run custom Cypher mapped to entities. Converters handle data representation translation: use `Neo4jConversions` for shared types or `@ConvertWith` for a single property. `BeforeBindCallback` hooks in before an entity is written, while `AfterConvertCallback` runs after records and associations are mapped.
 
-Transaction xác định các thao tác nào phải commit hoặc rollback cùng nhau. `@Transactional` phù hợp với ranh giới service được Spring quản lý; `TransactionTemplate` phù hợp khi cần điều khiển tường minh. Khi kết hợp đúng ba cơ chế này, tầng dữ liệu Neo4j có thể giữ mapping nhất quán, xử lý kiểu domain rõ ràng và thực hiện các thay đổi đồ thị trong phạm vi giao dịch đáng tin cậy.
+Transactions define which operations must commit or roll back together. `@Transactional` suits Spring-managed service boundaries; `TransactionTemplate` suits explicit programmatic control. When these three mechanisms are combined properly, the Neo4j data layer keeps mapping consistent, handles domain types cleanly, and executes graph changes within reliable transaction boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Neo4jTemplate API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)
 - [Spring Data Neo4j – Conversions](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)

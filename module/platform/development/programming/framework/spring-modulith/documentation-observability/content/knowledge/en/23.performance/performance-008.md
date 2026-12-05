@@ -1,79 +1,79 @@
-# Không để quan sát tạo vòng lặp nghiệp vụ
+# Avoiding Business Loops Caused by Observability
 
-## 1. Mục tiêu
+## 1. Objective
 
-Quan sát ứng dụng giúp nhóm phát triển hiểu request đi qua module nào, event nào được công bố, thời gian xử lý ra sao và lỗi xuất hiện ở đâu. Trong Spring Boot, Micrometer, Spring Modulith, logging và tracing cung cấp nhiều điểm mở rộng để thu thập dữ liệu runtime.
+Application observability helps development teams understand which modules a request traverses, which events are published, how long processing takes, and where errors occur. In Spring Boot, Micrometer, Spring Modulith, logging, and tracing provide many extension points to collect runtime data.
 
-Tuy nhiên, instrumentation cũng là code chạy trong ứng dụng. Nếu một listener chỉ để ghi metric lại phát thêm domain event, gọi use case hoặc kích hoạt retry, đường quan sát có thể làm thay đổi nghiệp vụ. Một event được publish có thể kéo theo event thứ hai, event thứ hai kích hoạt listener đầu tiên, rồi chuỗi tiếp tục. Hệ thống có thể tạo nhiều event hơn, tăng tải, lặp side effect hoặc làm transaction và retry khó kiểm soát.
+However, instrumentation is also code running inside the application. If a listener meant only to record a metric publishes another domain event, invokes a use case, or triggers a retry, the observability path can alter business behavior. One published event can trigger a second event, which triggers the first listener again, and the chain continues. The system can emit extra events, amplify load, repeat side effects, or make transactions and retries hard to control.
 
-**Không để quan sát tạo vòng lặp nghiệp vụ** nghĩa là thiết kế telemetry theo hướng thụ động: thu thập thông tin về hành vi đã xảy ra, không tạo thêm hành vi nghiệp vụ để chứng minh rằng mình đã quan sát. Đường metrics/logs/traces cần tách khỏi luồng command và domain event.
+**Avoiding business loops caused by observability** means designing telemetry to be passive: recording information about behavior that already occurred without creating new business behavior to prove it was observed. The metrics/logs/traces path must stay decoupled from command and domain event flows.
 
-Bài học thuộc chương **Hiệu năng** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Học phần dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Performance** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** course. The course uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt domain event, telemetry signal và business command.
-2. Nhận diện vòng lặp trực tiếp và vòng lặp gián tiếp do observability tạo ra.
-3. Dùng Micrometer, Observation API, logging và tracing mà không phát thêm domain event.
-4. Thiết kế listener chỉ ghi nhận metric và không kích hoạt nghiệp vụ.
-5. Tách retry/failure handling khỏi telemetry pipeline.
-6. Kiểm tra tác động của instrumentation lên event count, transaction, latency và cardinality.
-7. Viết kiểm thử để xác nhận một event không bị phát lặp bởi đường quan sát.
-8. Dùng module boundaries và runbook để điều tra khi có dấu hiệu feedback loop.
+1. Distinguish domain events, telemetry signals, and business commands.
+2. Identify direct and indirect loops introduced by observability.
+3. Use Micrometer, the Observation API, logging, and tracing without publishing extra domain events.
+4. Design listeners that only record metrics and trigger no business logic.
+5. Separate retry/failure handling from the telemetry pipeline.
+6. Verify the impact of instrumentation on event counts, transactions, latency, and cardinality.
+7. Write tests confirming an event is not republished by the observation path.
+8. Use module boundaries and runbooks to investigate signs of a feedback loop.
 
-> **Nguyên tắc cốt lõi:** quan sát một sự kiện là hành động đọc/ghi telemetry. Nó không được tự biến thành một yêu cầu nghiệp vụ mới. Nếu cần một hành động nghiệp vụ, phải có use case và điều kiện nghiệp vụ riêng.
+> **Core principle:** observing an event is an action of reading/recording telemetry. It must never turn itself into a new business request. If a business action is needed, it must have its own use case and business conditions.
 
-## 2. Phân biệt business flow và observability flow
+## 2. Distinguishing Business Flow and Observability Flow
 
-### 2.1. Domain event mô tả điều đã xảy ra
+### 2.1. Domain Events Describe What Happened
 
-Domain event biểu đạt một sự kiện có ý nghĩa trong mô hình nghiệp vụ, ví dụ:
+A domain event expresses something meaningful in the business model, for example:
 
-- `OrderPlaced`: một đơn hàng đã được đặt.
-- `StockReserved`: hàng đã được giữ cho đơn.
-- `PaymentAuthorized`: khoản thanh toán đã được xác thực.
-- `ShipmentDispatched`: lô hàng đã được bàn giao cho đơn vị vận chuyển.
+- `OrderPlaced`: an order has been placed.
+- `StockReserved`: inventory has been reserved for the order.
+- `PaymentAuthorized`: payment has been authorized.
+- `ShipmentDispatched`: the shipment has been handed to the carrier.
 
-Domain event thường được publish sau khi một hành động nghiệp vụ xảy ra. Các module khác có thể lắng nghe để thực hiện phản ứng nghiệp vụ như giữ hàng, gửi hóa đơn hoặc cập nhật trạng thái giao hàng.
+Domain events are typically published after a business action completes. Other modules can listen to perform business reactions such as reserving stock, sending invoices, or updating delivery status.
 
-Một listener nghiệp vụ có thể tạo ra domain event tiếp theo nếu đó là bước hợp lệ trong quy trình. Ví dụ `OrderPlaced` dẫn tới `StockReserved`. Chuỗi này phải được định nghĩa trong business process và có điều kiện dừng rõ ràng.
+A business listener may produce a follow-up domain event when that is a valid step in the workflow. For example, `OrderPlaced` leads to `StockReserved`. This chain must be defined in the business process with clear termination conditions.
 
-### 2.2. Telemetry signal mô tả cách hệ thống vận hành
+### 2.2. Telemetry Signals Describe How the System Runs
 
-Telemetry signal là dữ liệu phục vụ quan sát, ví dụ:
+A telemetry signal is data used for observation, for example:
 
-- Counter tăng khi event được publish.
-- Timer đo thời gian xử lý listener.
-- Observation ghi nhận operation và context.
-- Span mô tả một đoạn công việc trong trace.
-- Log record ghi lại kết quả xử lý và correlation ID.
+- A counter incremented when an event is published.
+- A timer measuring listener execution duration.
+- An Observation recording an operation and its context.
+- A span describing a unit of work in a trace.
+- A log record capturing execution details and a correlation ID.
 
-Telemetry signal không đại diện cho một yêu cầu nghiệp vụ. Người dùng không đặt hàng vì hệ thống tạo một metric; module inventory không giữ hàng vì một span được kết thúc.
+Telemetry signals do not represent business requests. Users do not place orders because the system emitted a metric; the inventory module does not reserve stock because a span ended.
 
-### 2.3. Business command yêu cầu hệ thống thực hiện việc gì đó
+### 2.3. Business Commands Ask the System to Do Something
 
-Command như `PlaceOrder`, `ReserveStock` hoặc `AuthorizePayment` yêu cầu một use case thực hiện thay đổi trạng thái. Command có thể dẫn tới event sau khi hành động thành công.
+Commands like `PlaceOrder`, `ReserveStock`, or `AuthorizePayment` request a use case to perform a state change. Commands may result in events once the action succeeds.
 
-Một thành phần chỉ có nhiệm vụ quan sát không nên phát command. Nếu dashboard hoặc alert cần kích hoạt hành động, hãy chuyển quyết định đó qua một workflow vận hành có quyền hạn, điều kiện và audit riêng.
+A component whose sole responsibility is observation should not issue commands. If a dashboard or alert needs to trigger an action, route that decision through an operational workflow with its own permissions, conditions, and audit trail.
 
-### 2.4. Bảng phân biệt
+### 2.4. Comparison Table
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ | Có thay đổi trạng thái nghiệp vụ? |
+| Concept | Question It Answers | Example | Mutates Business State? |
 | --- | --- | --- | --- |
-| Domain event | Điều gì đã xảy ra? | `OrderPlaced` | Bản thân event là thông tin; listener có thể tạo side effect |
-| Business command | Hệ thống cần làm gì? | `ReserveStock` | Có thể thay đổi trạng thái |
-| Metric | Việc đó xảy ra bao nhiêu/lâu thế nào? | Counter `module.events.published` | Không |
-| Log | Chi tiết gì đã xảy ra? | “Order placed” kèm trace ID | Không |
-| Span/trace | Công việc đi qua những bước nào? | Span `orders.place` | Không |
-| Alert | Điều kiện vận hành nào cần chú ý? | Event rate giảm dưới ngưỡng | Không tự thực hiện business action nếu chưa có workflow riêng |
+| Domain event | What happened? | `OrderPlaced` | The event itself is informational; listeners may create side effects |
+| Business command | What should the system do? | `ReserveStock` | Can mutate state |
+| Metric | How often/how long did it happen? | Counter `module.events.published` | No |
+| Log | What details occurred? | "Order placed" with trace ID | No |
+| Span/trace | Which steps did the work pass through? | Span `orders.place` | No |
+| Alert | Which operational condition needs attention? | Event rate drops below threshold | Does not execute business actions without a separate workflow |
 
-Một event listener có thể ghi metric, nhưng metric handler không nên publish domain event. Sự khác biệt nằm ở side effect mà handler tạo ra.
+An event listener may record metrics, but a metric handler should not publish domain events. The distinction lies in the side effects the handler produces.
 
-## 3. Vòng lặp nghiệp vụ hình thành như thế nào?
+## 3. How Do Business Loops Form?
 
-### 3.1. Vòng lặp trực tiếp giữa các listeners
+### 3.1. Direct Loops Between Listeners
 
-Một listener nhận event A, publish event B. Listener B lại publish event A hoặc một event kích hoạt lại listener đầu tiên. Nếu không có điều kiện dừng, chuỗi có thể chạy mãi.
+A listener receives event A and publishes event B. Listener B then publishes event A or an event that re-triggers the first listener. Without a stopping condition, the chain can run indefinitely.
 
 ```mermaid
 flowchart TD
@@ -82,38 +82,38 @@ flowchart TD
     B --> L2["Listener B"]
     L2 --> A2["OrderPlaced"]
     A2 --> L1
-    A2 -. "lặp lại" .-> A
+    A2 -. "repeat" .-> A
 ```
 
-Nếu `OrderObserved` chỉ được tạo để đếm event hoặc ghi log, việc đưa nó vào application event bus tạo một đường kích hoạt mới mà telemetry không cần.
+If `OrderObserved` was created only to count events or write logs, putting it onto the application event bus introduces a new trigger path that telemetry does not need.
 
-### 3.2. Vòng lặp gián tiếp qua retry
+### 3.2. Indirect Loops via Retries
 
-Một telemetry listener gọi endpoint giám sát từ trong transaction. Endpoint timeout khiến listener thất bại. Event Publication Registry có thể ghi nhận publication chưa hoàn tất/thất bại; nếu ứng dụng cấu hình resubmission hoặc retry, lần xử lý tiếp theo lại gọi endpoint, tiếp tục timeout và làm tăng tải.
+A telemetry listener calls a monitoring endpoint from inside a transaction. Endpoint timeouts cause the listener to fail. The Event Publication Registry may record the publication as incomplete/failed; if the application is configured for resubmission or retries, the next attempt calls the endpoint again, times out again, and amplifies load.
 
-Ở đây vòng lặp không nhất thiết là event A phát lại event A. Feedback loop đến từ việc telemetry side effect làm listener thất bại, rồi retry tái thực hiện cả listener.
+Here, the loop is not necessarily event A re-emitting event A. The feedback loop comes from a telemetry side effect failing the listener, causing retries to re-execute the entire listener.
 
-### 3.3. Vòng lặp qua logging/error handling
+### 3.3. Loops Through Logging/Error Handling
 
-Một appender hoặc error handler ghi log. Khi log sink lỗi, handler lại ghi một log mới về lỗi của log sink. Nếu không có cơ chế chống đệ quy, hệ thống có thể tạo log vô hạn hoặc chiếm thread xử lý.
+An appender or error handler writes logs. When the log sink fails, the handler logs a new error about the log sink failing. Without recursion protection, the system can generate infinite logs or saturate worker threads.
 
-Tương tự, một listener ghi audit record bằng cách publish event audit, rồi chính audit listener lại ghi một audit event mới.
+Similarly, a listener writing an audit record by publishing an audit event causes the audit listener itself to emit another audit event.
 
-### 3.4. Vòng lặp do monitoring kích hoạt business action
+### 3.4. Loops from Monitoring Triggering Business Actions
 
-Một alert thấy event rate giảm, tự động gọi use case phát một event kiểm tra. Event kiểm tra lại được tính vào cùng metric, khiến dashboard cho rằng luồng nghiệp vụ đã hồi phục dù traffic thật vẫn không có. Alert có thể tự kích hoạt chính điều kiện mà nó đang đo.
+An alert detects a drop in event rate and automatically invokes a use case to emit a test event. That test event gets counted in the same metric, making the dashboard appear recovered even though real traffic is still absent. The alert ends up triggering the very signal it monitors.
 
-Nếu cần remediation tự động, phân biệt rõ synthetic check với business traffic, dùng metric riêng và không giả mạo event nghiệp vụ.
+If automated remediation is required, strictly separate synthetic checks from business traffic, use separate metrics, and never spoof business events.
 
-### 3.5. Vòng lặp do listener bắt event quá rộng
+### 3.5. Loops from Overly Broad Listeners
 
-Listener nhận mọi event hoặc nhiều event không liên quan rồi phát thêm event tổng hợp. Một thay đổi nhỏ ở module khác có thể kích hoạt listener ngoài dự kiến.
+A listener subscribes to all events or many unrelated events and publishes an aggregate event. A small change in another module can trigger the listener unexpectedly.
 
-Tránh listener kiểu `@EventListener(Object.class)` cho observability. Chọn đúng event type và module scope, hoặc dùng Observation/MeterRegistry để đo operation tại điểm thực thi.
+Avoid `@EventListener(Object.class)` style listeners for observability. Subscribe to the exact event type and module scope, or use Observation/MeterRegistry to measure operations directly at execution points.
 
-## 4. Kiến trúc an toàn: telemetry là nhánh quan sát
+## 4. Safe Architecture: Telemetry as a Passive Observation Branch
 
-Một luồng dễ hiểu có thể biểu diễn như sau:
+A clean flow can be represented as follows:
 
 ```mermaid
 flowchart LR
@@ -132,59 +132,59 @@ flowchart LR
     LOG --> LOGS["Log backend"]
 ```
 
-Các đường nét đứt là nhánh quan sát. Chúng ghi nhận hoạt động của luồng nghiệp vụ, không publish command hoặc domain event mới.
+The dashed lines represent the observation branch. They record activity from the business flow without publishing new commands or domain events.
 
-Một handler observability có thể được gọi khi event được công bố hoặc listener hoàn tất. Handler đó có thể cập nhật meter hoặc ghi log. Hãy giữ logic ngắn, không gọi use case, không ghi dữ liệu nghiệp vụ và không phát event khác.
+An observability handler may be invoked when an event is published or a listener finishes. That handler can update meters or write logs. Keep the logic brief, never invoke use cases, never mutate business data, and never emit other events.
 
-## 5. Các nguyên tắc thiết kế
+## 5. Design Principles
 
-### 5.1. Quan sát ở ranh giới operation
+### 5.1. Observe at Operation Boundaries
 
-Đặt Observation/Timer quanh use case, request handler hoặc listener cần đo. Dùng tên operation ổn định như `orders.place`, `inventory.reserve` và `payments.authorize`.
+Wrap Observations/Timers around use cases, request handlers, or listeners you need to measure. Use stable operation names such as `orders.place`, `inventory.reserve`, and `payments.authorize`.
 
-Không tạo một event chỉ để báo rằng operation bắt đầu hoặc kết thúc nếu hệ thống không có nhu cầu nghiệp vụ với event đó. Observation API đã có lifecycle start/stop cho telemetry.
+Do not create an event merely to signal that an operation started or finished when the system has no business need for that event. The Observation API already provides start/stop lifecycles for telemetry.
 
-### 5.2. Không dùng ApplicationEventPublisher cho telemetry
+### 5.2. Do Not Use ApplicationEventPublisher for Telemetry
 
-Không inject `ApplicationEventPublisher` vào module chỉ để publish `MetricRecorded`, `TraceCreated` hoặc `OperationObserved`. Dùng `MeterRegistry`, `ObservationRegistry` hoặc logging API trực tiếp.
+Do not inject `ApplicationEventPublisher` into a module just to publish `MetricRecorded`, `TraceCreated`, or `OperationObserved`. Use `MeterRegistry`, `ObservationRegistry`, or a logging API directly.
 
-Nếu cần chuyển telemetry sang backend khác, dùng exporter/collector phù hợp. Không chuyển dữ liệu metric thành domain event rồi để các module nghiệp vụ lắng nghe.
+When telemetry needs to be shipped to another backend, use an appropriate exporter/collector. Never turn metric data into domain events for business modules to consume.
 
-### 5.3. Giữ observability handler không có business side effects
+### 5.3. Keep Observability Handlers Free of Business Side Effects
 
-Handler chỉ quan sát nên giới hạn ở các thao tác:
+An observation-only handler should limit itself to:
 
-- Tăng counter hoặc record timer.
-- Gắn low-cardinality tags.
-- Ghi structured log.
-- Gắn trace/span context.
-- Gửi telemetry qua exporter đã được thiết kế riêng.
+- Incrementing a counter or recording a timer.
+- Attaching low-cardinality tags.
+- Writing structured logs.
+- Attaching trace/span context.
+- Dispatching telemetry via a dedicated exporter.
 
-Không thực hiện:
+Do not perform:
 
-- Tạo đơn, giữ hàng hoặc authorize payment.
-- Cập nhật business database.
-- Gửi email/SMS cho khách hàng.
-- Publish domain event hoặc command.
-- Gọi module nghiệp vụ để hỏi trạng thái.
-- Retry business action khi exporter lỗi.
+- Creating orders, reserving inventory, or authorizing payments.
+- Updating business databases.
+- Sending customer emails/SMS.
+- Publishing domain events or commands.
+- Calling business modules to query state.
+- Retrying business actions when an exporter fails.
 
-### 5.4. Tách failure domain
+### 5.4. Separate Failure Domains
 
-Lỗi exporter, log collector hoặc trace backend không nên làm use case nghiệp vụ thất bại nếu chính sách hệ thống không quy định khác. Dùng registry/exporter có buffering và failure handling phù hợp; không gọi remote telemetry endpoint đồng bộ trong transaction.
+Failures in an exporter, log collector, or trace backend should not fail business use cases unless system policy dictates otherwise. Use registries/exporters with appropriate buffering and failure handling; never call remote telemetry endpoints synchronously inside a transaction.
 
-### 5.5. Giữ cardinality hữu hạn
+### 5.5. Keep Cardinality Bounded
 
-Dùng module identifier, event type, operation và outcome có tập giá trị giới hạn. Không gắn order ID, customer ID, request ID hoặc trace ID thành metric tags. Correlation IDs thuộc logs/traces, không thuộc chiều phân loại metric có cardinality cao.
+Use module identifiers, event types, operations, and outcomes with bounded value sets. Never attach order IDs, customer IDs, request IDs, or trace IDs as metric tags. Correlation IDs belong in logs/traces, not high-cardinality metric dimensions.
 
-### 5.6. Chỉ một nơi sở hữu quyết định nghiệp vụ
+### 5.6. Single Owner for Business Decisions
 
-Nếu một event thất bại và cần retry, quyết định retry thuộc listener/use case hoặc event publication infrastructure đã cấu hình. Telemetry chỉ ghi nhận attempt, duration và failure. Đừng để metrics listener quyết định phát lại event vì nhìn thấy counter chưa tăng.
-## 6. Ví dụ: instrumentation an toàn
+If an event fails and needs retrying, the retry decision belongs to the listener/use case or configured event publication infrastructure. Telemetry only records attempts, durations, and failures. Never let a metrics listener re-emit an event because a counter did not increment.
+## 6. Examples: Safe Instrumentation
 
-### 6.1. Đo use case bằng Observation API
+### 6.1. Measuring a Use Case with the Observation API
 
-Có thể đặt Observation quanh một operation mà không publish thêm application event:
+You can wrap an Observation around an operation without publishing extra application events:
 
 ```java
 @Service
@@ -212,13 +212,13 @@ class OrderApplicationService {
 }
 ```
 
-Observation có lifecycle start/stop và có thể được bridge tới metrics/tracing qua handlers đã cấu hình. Tên operation và low-cardinality key-value phải ổn định. Không thêm order ID hoặc customer ID vào low-cardinality tags.
+Observation has a start/stop lifecycle and can bridge to metrics/tracing via configured handlers. Operation names and low-cardinality key-values must be stable. Never add order IDs or customer IDs to low-cardinality tags.
 
-Observation bọc use case để đo thời gian và tạo trace context. Nó không cần phát `OrderObserved` hoặc gọi một listener khác.
+The Observation wraps the use case to measure timing and establish trace context. It does not need to publish `OrderObserved` or invoke another listener.
 
-### 6.2. Đếm domain event bằng Counter
+### 6.2. Counting Domain Events with a Counter
 
-Nếu cần một metric riêng của ứng dụng để đếm event đã commit, có thể dùng listener chỉ cập nhật Counter:
+If you need a custom application metric counting committed events, use a listener that only updates a Counter:
 
 ```java
 @Component
@@ -240,21 +240,21 @@ class OrderPlacementMetrics {
 }
 ```
 
-Listener này chỉ tăng meter. Nó không inject `ApplicationEventPublisher`, không gọi `OrderService` và không ghi business database.
+This listener only increments a meter. It does not inject `ApplicationEventPublisher`, call `OrderService`, or write to a business database.
 
-Vì dùng `AFTER_COMMIT`, event cần được publish trong transaction đang hoạt động để listener được gọi theo lifecycle này. Nếu event có thể được phát ngoài transaction, hãy xác định rõ semantics và chọn listener phase phù hợp.
+Because it uses `AFTER_COMMIT`, the event must be published within an active transaction for the listener to fire under this lifecycle. If events may be published outside a transaction, define the semantics explicitly and select an appropriate listener phase.
 
-Counter trên đo số lần listener nhận event sau commit trong process đang chạy. Nó không đảm bảo số đơn duy nhất nếu event được giao lại hoặc listener chạy lại; cũng không phải nguồn dữ liệu kế toán bền vững. Nếu Spring Modulith đã cung cấp publication counter phù hợp, cân nhắc dùng metric framework đó thay vì tạo meter trùng ý nghĩa.
+This counter measures how many times the listener receives the event after commit in the running process. It does not guarantee unique order counts if events are redelivered or listeners re-run; nor is it a durable accounting source. If Spring Modulith already provides a suitable publication counter, consider using that framework metric instead of creating a redundant meter.
 
-### 6.3. Dùng metric có sẵn của Spring Modulith
+### 6.3. Using Built-in Spring Modulith Metrics
 
-Spring Modulith ghi nhận event publication metrics. Metric tổng hợp `module.events.published` có thể được dùng để quan sát event type/module mà không cần tạo một event telemetry mới.
+Spring Modulith records event publication metrics. The aggregate `module.events.published` metric can be used to observe event types/modules without creating a new telemetry event.
 
-Metric này phản ánh publication. Nó không chứng minh listener đã hoàn tất thành công. Nếu cần theo dõi listener completion/failure, dùng Event Publication Registry và các phép đo lifecycle phù hợp; không biến trạng thái đó thành một domain event mới chỉ để dashboard đọc.
+This metric reflects publication. It does not prove a listener completed successfully. When you need to track listener completion/failure, use the Event Publication Registry and appropriate lifecycle measurements; do not turn that state into a new domain event solely for dashboards to read.
 
-### 6.4. Ghi log có cấu trúc
+### 6.4. Writing Structured Logs
 
-Log trực tiếp tại operation hoặc listener:
+Log directly at the operation or listener:
 
 ```java
 private static final Logger log =
@@ -269,13 +269,13 @@ void logOrderPlaced(OrderPlaced event) {
 }
 ```
 
-Nếu tracing đã cấu hình, trace/span context có thể được đưa vào logging correlation pattern hoặc MDC theo convention của Spring Boot. Tránh đưa payload, email, access token hay ID nhạy cảm vào log nếu không có lý do và chính sách phù hợp.
+If tracing is configured, trace/span context can be included in the logging correlation pattern or MDC per Spring Boot conventions. Avoid writing payloads, emails, access tokens, or sensitive IDs into logs without explicit justification and policy compliance.
 
-Ghi log không cần publish `LogWritten`. Log appender chịu trách nhiệm chuyển record tới log sink.
+Logging does not require publishing `LogWritten`. The log appender is responsible for shipping records to the log sink.
 
-### 6.5. Tùy chỉnh metric Spring Modulith mà không phát event
+### 6.5. Customizing Spring Modulith Metrics Without Publishing Events
 
-Spring Modulith có extension point `ModulithEventMetricsCustomizer` để thêm tags cho individual event metrics:
+Spring Modulith provides the `ModulithEventMetricsCustomizer` extension point to add tags to individual event metrics:
 
 ```java
 public record OrderPlaced(
@@ -303,13 +303,13 @@ ModulithEventMetricsCustomizer eventMetricsCustomizer() {
 }
 ```
 
-Customizer chỉ bổ sung dimension vào meter theo extension point. Chọn giá trị có tập hữu hạn như `web`, `store`, `partner`. Không publish event, gọi use case hoặc thêm tag theo order ID.
+The customizer only adds dimensions to the meter via the extension point. Pick values from bounded sets such as `web`, `store`, `partner`. Do not publish events, call use cases, or add tags by order ID.
 
-Lưu ý: customizer này áp dụng cho individual event metrics. Không giả định tags tùy chỉnh tự động xuất hiện trên metric tổng hợp `module.events.published`.
+Note: this customizer applies to individual event metrics. Do not assume custom tags automatically appear on the aggregate `module.events.published` metric.
 
-## 7. Ví dụ vòng lặp và cách sửa
+## 7. Loop Examples and Fixes
 
-### 7.1. Sai: telemetry listener phát event mới
+### 7.1. Wrong: Telemetry Listener Publishes a New Event
 
 ```java
 @Component
@@ -330,9 +330,9 @@ class OrderTelemetryListener {
 }
 ```
 
-Nếu `OrderObserved` được dùng chỉ để ghi metric hoặc log, event mới này không đem lại giá trị nghiệp vụ. Nó làm tăng số event publication, thêm listener dispatch và tạo khả năng phát sinh chuỗi phản ứng ngoài dự kiến.
+If `OrderObserved` exists solely to record metrics or logs, this new event adds no business value. It inflates event publications, adds listener dispatch overhead, and risks triggering unintended reaction chains.
 
-### 7.2. Sai: event telemetry quay lại business flow
+### 7.2. Wrong: Telemetry Event Loops Back into Business Flow
 
 ```java
 @Component
@@ -346,7 +346,7 @@ class OrderObservedListener {
 
     @EventListener
     void on(OrderObserved event) {
-        // Ví dụ phản mẫu: phát lại business event từ telemetry event.
+        // Anti-pattern example: republishing a business event from a telemetry event.
         publisher.publishEvent(
             new OrderPlaced(event.orderNumber())
         );
@@ -354,9 +354,9 @@ class OrderObservedListener {
 }
 ```
 
-Chuỗi trên có thể tạo vòng lặp không dừng nếu listener đầu tiên tiếp tục phát `OrderObserved`. Trong hệ thống thực, vòng lặp có thể đi qua nhiều module nên khó nhận ra ngay.
+This chain can create an endless loop if the first listener keeps emitting `OrderObserved`. In a real system, the loop may cross multiple modules, making it harder to spot right away.
 
-### 7.3. Sửa: bỏ telemetry event, ghi trực tiếp meter
+### 7.3. Fix: Remove the Telemetry Event and Write Directly to a Meter
 
 ```java
 @Component
@@ -377,9 +377,9 @@ class OrderTelemetryListener {
 }
 ```
 
-Tên `orders.observed` ở ví dụ này là metric ứng dụng. Nếu metric muốn đo số lần event được publish, hãy chọn đúng điểm đo và semantics; listener nhận event có thể đo số lần listener nhận, không nhất thiết bằng số lần publisher gọi.
+`orders.observed` in this example is an application metric. If a metric is meant to count how many times an event is published, pick the right measurement point and semantics; a receiving listener counts listener deliveries, which does not necessarily equal publisher call count.
 
-### 7.4. Sai: gọi monitoring service đồng bộ trong listener
+### 7.4. Wrong: Calling a Monitoring Service Synchronously in a Listener
 
 ```java
 @EventListener
@@ -391,84 +391,84 @@ void on(OrderPlaced event) {
 }
 ```
 
-Nếu monitoring endpoint chậm hoặc timeout, listener có thể kéo dài hoặc thất bại. Khi listener nằm trong transaction hoặc event publication lifecycle, lỗi telemetry có thể ảnh hưởng thời gian xử lý và retry.
+If the monitoring endpoint slows down or times out, the listener can stall or fail. When the listener participates in a transaction or event publication lifecycle, telemetry failures can affect processing latency and retries.
 
-### 7.5. Sửa: dùng registry/exporter
+### 7.5. Fix: Use a Registry/Exporter
 
-Ghi metric vào MeterRegistry trong process. Registry/exporter chịu trách nhiệm xuất dữ liệu theo cơ chế pull hoặc push đã cấu hình. Không gọi remote backend trực tiếp từ listener nghiệp vụ.
+Write metrics to the in-process MeterRegistry. The registry/exporter handles shipping data via the configured pull or push mechanism. Never call remote backends directly from business listeners.
 
-Nếu telemetry exporter bị lỗi, ghi nhận tình trạng exporter bằng health/metrics riêng và để failure policy của telemetry pipeline xử lý. Không retry lại business command chỉ vì không gửi được metric.
+If a telemetry exporter fails, report exporter health via dedicated health/metrics signals and let the telemetry pipeline's failure policy handle it. Never retry a business command just because a metric failed to send.
 
-## 8. Những nguồn feedback loop thường gặp
+## 8. Common Sources of Feedback Loops
 
-| Nguồn | Cách tạo vòng lặp | Cách ngăn chặn |
+| Source | How It Creates a Loop | How to Prevent It |
 | --- | --- | --- |
-| Event listener | Listener quan sát publish event mới | Ghi meter/log trực tiếp |
-| Observation handler | Handler publish application event khi span kết thúc | Handler chỉ ghi telemetry |
-| Metrics exporter | Mỗi lần scrape tạo domain event | Exporter chỉ đọc registry |
-| Logging appender | Log lỗi của chính appender lặp vô hạn | Fallback riêng, giới hạn/loại bỏ log đệ quy |
-| Retry handler | Retry toàn bộ listener vì telemetry endpoint timeout | Tách lỗi telemetry khỏi business retry |
-| Alert remediation | Alert tự tạo business event để làm metric tăng | Dùng synthetic metric riêng và workflow có kiểm soát |
-| Broad event listener | Bắt mọi event rồi phát event tổng hợp | Subscribe đúng type, module và purpose |
-| Audit listener | Audit event lại được audit như business event | Phân loại audit pipeline và loại trừ event do chính nó tạo |
+| Event listener | Observing listener publishes a new event | Record meters/logs directly |
+| Observation handler | Handler publishes an application event when a span ends | Handler only records telemetry |
+| Metrics exporter | Each scrape triggers a domain event | Exporter only reads the registry |
+| Logging appender | Logs errors about the appender itself endlessly | Separate fallback, bound/suppress recursive logs |
+| Retry handler | Retries entire listener because telemetry endpoint timed out | Isolate telemetry errors from business retries |
+| Alert remediation | Alert emits business events to boost metrics | Use separate synthetic metrics and controlled workflows |
+| Broad event listener | Captures all events and emits summary events | Subscribe to exact type, module, and purpose |
+| Audit listener | Audit events get audited as business events | Classify audit pipeline and exclude self-emitted events |
 
-### 8.1. Observation handlers phải chỉ làm telemetry
+### 8.1. Observation Handlers Must Only Handle Telemetry
 
-Observation API có thể có handlers nhận notification khi observation bắt đầu, dừng hoặc xảy ra lỗi. Handler tùy chỉnh là điểm dễ vô tình thêm side effect.
+The Observation API can register handlers notified when an observation starts, stops, or errors. Custom handlers are an easy place to introduce side effects accidentally.
 
-Không gọi `ApplicationEventPublisher.publishEvent` từ handler chỉ để lưu observation thành event. Ghi dữ liệu vào meter, tracing exporter hoặc log sink phù hợp. Nếu cần lưu audit record theo yêu cầu pháp lý/nghiệp vụ, đó là một use case riêng với chính sách retry và ownership rõ ràng.
+Never call `ApplicationEventPublisher.publishEvent` from a handler just to persist an observation as an event. Record data to meters, tracing exporters, or log sinks instead. If legal/business audit records must be saved, model that as an explicit use case with clear retry policies and ownership.
 
-### 8.2. Exporter không được điều khiển business flow
+### 8.2. Exporters Must Not Drive Business Flow
 
-Prometheus thường scrape endpoint metrics. Scrape là hoạt động đọc dữ liệu, không nên làm phát event hoặc thay đổi trạng thái. Với push exporter, việc gửi batch cũng thuộc telemetry pipeline.
+Prometheus normally scrapes a metrics endpoint. Scraping is a read operation and should never emit events or mutate state. With push exporters, dispatching batches likewise stays inside the telemetry pipeline.
 
-Không viết endpoint `/actuator/prometheus` có logic gọi service nghiệp vụ, truy vấn từng đơn hàng hoặc phát event khi được scrape. Endpoint metrics nên phục vụ snapshot của meter registry.
+Never implement `/actuator/prometheus` with logic that calls business services, queries individual orders, or publishes events on scrape. Metrics endpoints should serve snapshots of the meter registry.
 
-### 8.3. Alert và auto-remediation cần tách biệt
+### 8.3. Alerts and Auto-Remediation Must Stay Separate
 
-Alert có thể gửi notification cho người trực. Nếu có auto-remediation, thiết kế một automation/workflow riêng:
+Alerts can notify on-call operators. If auto-remediation exists, design a dedicated automation/workflow with:
 
-- Có trigger rõ và chống lặp.
-- Có giới hạn số lần chạy.
-- Có idempotency.
-- Có audit trail.
-- Có điều kiện dừng và rollback.
-- Có phân biệt synthetic traffic với business traffic.
+- Clear triggers and loop prevention.
+- Execution count limits.
+- Idempotency.
+- An audit trail.
+- Stop conditions and rollback.
+- Clear separation between synthetic traffic and business traffic.
 
-Không để alert giả lập event nghiệp vụ nhằm làm dashboard xanh trở lại.
-## 9. Transaction, retry và idempotency
+Never let an alert fabricate business events just to turn a dashboard green again.
+## 9. Transactions, Retries, and Idempotency
 
-### 9.1. Đặt điểm đo đúng lifecycle
+### 9.1. Place Measurement Points at the Right Lifecycle Phase
 
-Một event có thể được publish trước khi transaction commit. Nếu metric được tăng ngay tại thời điểm publish, nó đo publication attempt/registration theo semantics của meter. Nếu metric chỉ tăng sau commit, nó đo event notification đã đến phase sau commit trong process hiện tại.
+An event can be published before a transaction commits. If a metric increments immediately at publish time, it measures publication attempts/registrations per meter semantics. If it increments only after commit, it measures event notifications reaching the post-commit phase in the current process.
 
-Không dùng hai tên metric giống nhau cho hai điểm đo khác nhau. Catalog phải ghi rõ metric tăng khi publisher gọi publish, khi transaction commit, khi listener bắt đầu, khi listener hoàn tất hay khi listener thất bại. Đây là các phép đo khác nhau. Dashboard không nên gộp chúng thành một “event success count”.
+Do not reuse the same metric name for two different lifecycle points. Your catalog must specify whether a metric increments when the publisher calls publish, when the transaction commits, when the listener starts, when the listener completes, or when the listener fails. These are distinct measurements. Dashboards should not lump them into one generic "event success count."
 
-### 9.2. Retry thuộc về business processing
+### 9.2. Retries Belong to Business Processing
 
-Retry có thể cần thiết khi listener gọi dịch vụ downstream hoặc ghi dữ liệu nghiệp vụ. Retry policy cần có số lần tối đa, backoff, phân loại lỗi và trạng thái cuối cùng.
+Retries may be necessary when a listener invokes downstream services or writes business state. Retry policies need maximum attempts, backoff, error classification, and terminal states.
 
-Telemetry không được quyết định retry business listener. Nếu exporter lỗi, đó là lỗi telemetry. Nếu listener không ghi được inventory, đó là lỗi xử lý nghiệp vụ. Hai lỗi cần metric, alert và retry policy riêng.
+Telemetry must never govern business listener retries. If an exporter fails, that is a telemetry error. If a listener fails to update inventory, that is a business processing error. The two failure classes require separate metrics, alerts, and retry policies.
 
-### 9.3. Listener phải idempotent khi có redelivery
+### 9.3. Listeners Must Be Idempotent Under Redelivery
 
-Một event có thể được giao lại do crash, retry hoặc cơ chế publication registry. Listener nghiệp vụ cần có idempotency phù hợp với use case. Việc tăng metric không làm cho handler idempotent.
+An event may be redelivered due to crashes, retries, or the publication registry mechanism. Business listeners must enforce idempotency suited to the use case. Incrementing a metric does not make a handler idempotent.
 
-Nếu counter tăng mỗi lần listener được gọi, số liệu phản ánh số lần xử lý/nhận, không nhất thiết là số event duy nhất. Muốn đo số event duy nhất, cần một định danh và nguồn dữ liệu có semantics deduplication; không đưa event ID thành metric tag.
+If a counter increments each time a listener is invoked, the number reflects processing/delivery attempts, not necessarily unique events. To measure unique events, you need an identifier and a data source with deduplication semantics; do not put event IDs into metric tags.
 
-### 9.4. Không phát lại event để sửa metric
+### 9.4. Do Not Replay Events to Fix Metrics
 
-Nếu counter bị thiếu do process restart hoặc exporter mất dữ liệu, đừng phát lại domain event để “bù số”. Counter in-memory và dữ liệu event bền vững có lifecycle khác nhau.
+If a counter misses counts due to a process restart or exporter data loss, never replay domain events to "make up the numbers." In-memory counters and durable event data have different lifecycles.
 
-Nếu cần số liệu chính xác để đối soát nghiệp vụ, dùng nguồn dữ liệu nghiệp vụ hoặc event store/publication registry phù hợp. Metrics chủ yếu phục vụ quan sát xu hướng và vận hành.
+When exact numbers are needed for business reconciliation, query business data sources or an appropriate event store/publication registry. Metrics primarily serve trend observation and operations.
 
-## 10. Async processing và context propagation
+## 10. Async Processing and Context Propagation
 
-### 10.1. Async không làm telemetry thành business event
+### 10.1. Async Does Not Turn Telemetry into Business Events
 
-Listener có thể chạy trên executor khác thread. Observation/tracing context cần được truyền qua ranh giới async để span và correlation context còn liên kết được. Context propagation là chuyển context, không phải publish domain event.
+A listener may run on a different executor thread. Observation/tracing context must propagate across async boundaries so spans and correlation contexts stay linked. Context propagation transfers context—it does not publish domain events.
 
-Ví dụ, cấu hình executor có task decorator để truyền context phù hợp:
+For example, configure an executor with a task decorator to propagate context properly:
 
 ```java
 @Bean
@@ -483,29 +483,29 @@ ThreadPoolTaskExecutor applicationTaskExecutor() {
 }
 ```
 
-Dùng executor và context propagation theo cấu hình Spring Boot/Micrometer của phiên bản đang chạy. Không tạo một event riêng chỉ để mang trace ID qua thread.
+Use executors and context propagation aligned with your running Spring Boot/Micrometer version. Never invent an extra event merely to carry a trace ID across threads.
 
-### 10.2. Không giữ transaction mở để chờ telemetry
+### 10.2. Do Not Hold Transactions Open Waiting for Telemetry
 
-Không gọi log backend, trace collector hoặc monitoring HTTP endpoint theo cách đồng bộ trong transaction nghiệp vụ. Việc chờ mạng làm tăng latency và có thể biến sự cố observability thành lỗi giao dịch.
+Never call a log backend, trace collector, or monitoring HTTP endpoint synchronously inside a business transaction. Network waits increase latency and can turn observability outages into transaction failures.
 
-Ưu tiên ghi vào MeterRegistry/ObservationRegistry trong process rồi để exporter chuyển dữ liệu theo cơ chế đã thiết kế. Nếu telemetry backend tạm ngừng, chính sách buffer/drop/retry thuộc telemetry pipeline.
+Prefer writing to the in-process MeterRegistry/ObservationRegistry and letting exporters ship data through their designed mechanisms. If the telemetry backend pauses temporarily, buffering/dropping/retrying belongs to the telemetry pipeline.
 
-### 10.3. Context không phải payload nghiệp vụ
+### 10.3. Context Is Not Business Payload
 
-Trace ID, span ID và correlation ID giúp liên kết log/trace. Chúng không nên được dùng làm domain event fields trừ khi có lý do tích hợp rõ ràng và contract được định nghĩa.
+Trace IDs, span IDs, and correlation IDs link logs and traces. They should not become domain event fields unless there is an explicit integration reason and a defined contract.
 
-Không dùng trace ID làm metric tag. Có thể thêm trace context vào logs hoặc span links theo cấu hình tracing.
+Never use trace IDs as metric tags. Trace context can be attached to logs or span links per tracing configuration.
 
-### 10.4. Tránh tự tạo span lồng nhau vô nghĩa
+### 10.4. Avoid Meaningless Nested Spans
 
-Nếu Observation/HTTP instrumentation đã tạo span cho một operation, không tạo thêm nhiều span tên gần giống chỉ để “đếm” mỗi callback. Chọn ranh giới span có ý nghĩa: use case, listener hoặc outbound call. Span phải mô tả công việc thực sự được thực hiện.
+If Observation/HTTP instrumentation already creates a span for an operation, do not add numerous near-identical spans just to "count" every callback. Pick meaningful span boundaries: use cases, listeners, or outbound calls. Spans should represent real work performed.
 
-## 11. Kiểm thử để phát hiện vòng lặp
+## 11. Testing to Catch Loops
 
-### 11.1. Unit test cho telemetry listener
+### 11.1. Unit Testing Telemetry Listeners
 
-Kiểm tra listener chỉ cập nhật meter:
+Verify that a listener only updates meters:
 
 ```java
 class OrderPlacementMetricsTest {
@@ -525,11 +525,11 @@ class OrderPlacementMetricsTest {
 }
 ```
 
-Bài test này xác nhận counter tăng. Thiết kế class cũng giúp kiểm tra dependency: telemetry listener không cần `ApplicationEventPublisher`, repository nghiệp vụ hoặc service thay đổi trạng thái.
+This test verifies the counter increments. The class design also checks dependencies: the telemetry listener needs no `ApplicationEventPublisher`, business repository, or state-mutating service.
 
-### 11.2. Integration test kiểm tra số event
+### 11.2. Integration Testing Event Counts
 
-Với Spring Test, có thể bật ghi nhận application events trong test context và xác minh số lần publish của domain event:
+With Spring Test, you can record application events in the test context and assert domain event publication counts:
 
 ```java
 @SpringBootTest
@@ -555,101 +555,101 @@ class OrderObservabilityIntegrationTest {
 }
 ```
 
-`OrderObserved` là event phản mẫu được dùng để chứng minh telemetry không cần phát event nghiệp vụ riêng. Nếu hệ thống không định nghĩa event đó, có thể thay assertion thứ hai bằng kiểm tra event type telemetry cụ thể mà nhóm muốn cấm.
+`OrderObserved` is an anti-pattern event used to demonstrate that telemetry does not need to emit dedicated business events. If your system does not define that event, replace the second assertion with a check for whatever telemetry event type the team wants to forbid.
 
-### 11.3. Kiểm tra cấu trúc module
+### 11.3. Checking Module Structure
 
-Có thể dùng Spring Modulith module verification:
+You can run Spring Modulith module verification:
 
 ```java
 ApplicationModules.of(Application.class).verify();
 ```
 
-Kiểm tra này giúp phát hiện vi phạm cấu trúc dependency giữa application modules và một số dependency cycles. Nó không chứng minh runtime event flow không thể lặp. Vẫn cần integration test hoặc scenario test cho event chain thực tế.
+This check catches structural dependency violations between application modules and certain dependency cycles. It does not prove runtime event flows cannot loop. You still need integration or scenario tests for actual event chains.
 
-### 11.4. Kiểm thử khi telemetry backend lỗi
+### 11.4. Testing Telemetry Backend Failures
 
-Mô phỏng exporter hoặc log sink chậm/ngừng hoạt động và xác nhận:
+Simulate a slow or stopped exporter or log sink and verify:
 
-- Use case vẫn hoàn tất theo chính sách đã chọn.
-- Transaction không bị giữ mở để chờ telemetry.
-- Listener nghiệp vụ không retry chỉ vì exporter lỗi.
-- Không có domain event mới được phát do telemetry failure.
-- Metrics/logs có thể mất hoặc bị trì hoãn theo failure policy đã tài liệu hóa.
+- Use cases still complete according to chosen policy.
+- Transactions are not held open waiting on telemetry.
+- Business listeners do not retry merely because an exporter failed.
+- No new domain events are published due to telemetry failures.
+- Metrics/logs may be lost or delayed according to the documented failure policy.
 
-### 11.5. Kiểm thử số lần xử lý và số lần publish riêng biệt
+### 11.5. Testing Processing Counts and Publication Counts Separately
 
-Theo dõi riêng số lần event được publish và số lần listener bắt đầu/hoàn tất/thất bại. Không suy ra listener success từ publication counter. Khi có retry, số lần listener được gọi có thể lớn hơn số event được publish.
-## 12. Điều tra dấu hiệu feedback loop khi vận hành
+Track event publication counts separately from listener start/completion/failure counts. Never infer listener success from publication counters. Under retries, listener invocation counts can exceed published event counts.
+## 12. Investigating Feedback Loop Signs in Operations
 
-### 12.1. Dấu hiệu thường gặp
+### 12.1. Common Symptoms
 
-- Event publication rate tăng nhanh dù traffic người dùng không tăng.
-- Một event type liên tục xuất hiện trong trace/log với cùng correlation context.
-- Listener invocation count cao hơn nhiều so với publication count.
-- Queue backlog hoặc pending event publications tăng.
-- CPU/thread pool bận với listener hoặc exporter.
-- Database ghi lặp cùng business state.
-- Log volume tăng đột ngột, đặc biệt là log của chính error handler.
-- Retry count tăng đồng thời với timeout ở telemetry backend.
+- Event publication rate rises rapidly without an increase in user traffic.
+- An event type appears repeatedly in traces/logs with the same correlation context.
+- Listener invocation count far exceeds publication count.
+- Queue backlogs or pending event publications grow.
+- CPU/thread pools stay busy running listeners or exporters.
+- The database repeatedly writes the same business state.
+- Log volume spikes suddenly, especially logs from the error handler itself.
+- Retry counts climb alongside telemetry backend timeouts.
 
-Một dấu hiệu đơn lẻ chưa chứng minh có vòng lặp. Đối chiếu event type, module, trace, thời điểm deploy và queue state.
+A single symptom does not prove a loop exists. Correlate event types, modules, traces, deployment timing, and queue state.
 
-### 12.2. Quy trình chẩn đoán
+### 12.2. Diagnostic Workflow
 
-1. Xác định event type có tốc độ tăng bất thường bằng metric tổng hợp.
-2. Group theo `module.identifier` để tìm module phát event.
-3. Mở trace mẫu và tìm chuỗi span lặp lại.
-4. Đối chiếu log theo trace ID/correlation ID.
-5. Kiểm tra listener nào publish event mới hoặc gọi use case.
-6. Kiểm tra retry policy và trạng thái Event Publication Registry.
-7. Kiểm tra exporter/log sink có timeout hoặc backlog không.
-8. Tạm ngắt instrumentation/handler nghi ngờ trên môi trường kiểm thử để so sánh.
-9. Sửa feedback path và thêm regression test.
+1. Identify the event type with an abnormal growth rate using the aggregate metric.
+2. Group by `module.identifier` to locate the publishing module.
+3. Open sample traces and look for repeating span chains.
+4. Correlate logs by trace ID/correlation ID.
+5. Inspect which listener publishes new events or invokes use cases.
+6. Check retry policies and Event Publication Registry state.
+7. Check whether exporters/log sinks have timeouts or backlogs.
+8. Temporarily disable the suspected instrumentation/handler in a test environment to compare.
+9. Fix the feedback path and add a regression test.
 
-### 12.3. Phân biệt business cascade hợp lệ với loop
+### 12.3. Distinguishing Valid Business Cascades from Loops
 
-Một chuỗi `OrderPlaced → StockReserved → PaymentAuthorized` có thể là business process hợp lệ nếu mỗi bước có điều kiện, state transition và điểm kết thúc rõ ràng.
+A chain like `OrderPlaced → StockReserved → PaymentAuthorized` can be a valid business process when each step has clear conditions, state transitions, and an endpoint.
 
-Một chuỗi `OrderPlaced → OrderObserved → OrderPlaced` chỉ để ghi telemetry là vòng lặp thiết kế. Kiểm tra mục đích của từng event và module owner trước khi kết luận.
+A chain like `OrderPlaced → OrderObserved → OrderPlaced` created solely to record telemetry is a design loop. Inspect each event's purpose and module owner before concluding.
 
-### 12.4. Dùng module graph và event publication registry đúng mục đích
+### 12.4. Using the Module Graph and Event Publication Registry Properly
 
-Module graph giúp thấy module nào phụ thuộc module nào. Event Publication Registry giúp kiểm tra publication lifecycle và listener completion/failure. Metrics cho biết số lượng và tốc độ; traces cho biết đường đi của một operation; logs cho biết chi tiết từng bước.
+The module graph shows which modules depend on which modules. The Event Publication Registry inspects publication lifecycles and listener completion/failure. Metrics reveal counts and rates; traces reveal the path of an operation; logs reveal step-by-step details.
 
-Kết hợp các nguồn này để tìm nguyên nhân. Không yêu cầu một dashboard publication tự trả lời cả câu hỏi listener completion và business outcome.
+Combine these sources to isolate root causes. Do not expect a single publication dashboard to answer both listener completion and business outcome questions on its own.
 
-## 13. Hiệu năng và độ tin cậy của đường quan sát
+## 13. Performance and Reliability of the Observation Path
 
-### 13.1. Giữ thao tác telemetry ngắn
+### 13.1. Keep Telemetry Operations Short
 
-Ghi counter hoặc thêm observation key-value trong process thường nhẹ hơn gọi remote service. Dù vậy, số lượng meters, tags, histogram buckets và spans vẫn có chi phí CPU, memory và network.
+Incrementing an in-process counter or adding an observation key-value is usually much lighter than calling a remote service. Still, meter counts, tags, histogram buckets, and spans all incur CPU, memory, and network costs.
 
-### 13.2. Tránh tạo meter theo từng event instance
+### 13.2. Avoid Creating Meters per Event Instance
 
-Không tạo metric name hoặc tag theo order ID, customer ID, event UUID hay request ID. Dùng event type/module làm dimension hữu hạn; dùng trace/log để điều tra từng instance.
+Never create metric names or tags using order IDs, customer IDs, event UUIDs, or request IDs. Use event type/module as bounded dimensions; use traces/logs to investigate individual instances.
 
-### 13.3. Không log toàn bộ payload
+### 13.3. Do Not Log Full Payloads
 
-Log payload lớn có thể làm tăng I/O, chi phí lưu trữ và rủi ro lộ dữ liệu. Ghi những trường chẩn đoán cần thiết, đã chuẩn hóa và tuân thủ chính sách bảo mật.
+Logging large payloads increases I/O, storage cost, and data exposure risk. Record only necessary diagnostic fields, normalized and compliant with security policies.
 
-### 13.4. Đặt sampling có chủ đích
+### 13.4. Configure Sampling Intentionally
 
-Tracing có thể sampling để kiểm soát overhead. Đừng thay sampling bằng cách phát event nghiệp vụ giả để “giữ lại” trace. Cấu hình sampler theo policy của telemetry backend và bảo đảm trace quan trọng có khả năng được giữ lại.
+Tracing can use sampling to bound overhead. Never work around sampling by publishing fake business events to "keep" a trace. Configure samplers according to your telemetry backend policy so important traces have the right chance of being retained.
 
-### 13.5. Theo dõi chính telemetry pipeline
+### 13.5. Monitor the Telemetry Pipeline Itself
 
-Có thể quan sát exporter queue, dropped spans, scrape failures và log shipping errors bằng metric riêng của telemetry pipeline. Những metric này vẫn phải là telemetry; không được kích hoạt domain command hoặc event.
+Monitor exporter queues, dropped spans, scrape failures, and log shipping errors using metrics dedicated to the telemetry pipeline. These metrics must remain telemetry; they must never trigger domain commands or events.
 
-## 14. Bài thực hành: loại bỏ vòng lặp do quan sát đơn hàng
+## 14. Lab: Eliminating an Order Observation Loop
 
-### 14.1. Bối cảnh
+### 14.1. Scenario
 
-Ứng dụng có ba module `orders`, `inventory` và `payments`. Khi đơn hàng được đặt, module orders publish `OrderPlaced`. Module inventory giữ hàng và publish `StockReserved`. Module payments authorize khoản thanh toán và publish `PaymentAuthorized`.
+An application has three modules: `orders`, `inventory`, and `payments`. When an order is placed, `orders` publishes `OrderPlaced`. `inventory` reserves stock and publishes `StockReserved`. `payments` authorizes payment and publishes `PaymentAuthorized`.
 
-Nhóm muốn đo số event theo type, thời gian xử lý listener và log có trace ID. Một developer đề xuất tạo event `OrderObserved` sau mỗi event để module analytics nhận và tăng metric.
+The team wants to measure event counts per type, listener processing durations, and logs with trace IDs. One developer proposes emitting an `OrderObserved` event after each event so an analytics module can receive it and increment metrics.
 
-### 14.2. Phân tích thiết kế ban đầu
+### 14.2. Analyzing the Initial Design
 
 ```mermaid
 flowchart TD
@@ -660,17 +660,17 @@ flowchart TD
     OP2 --> O
 ```
 
-Đây là vòng lặp vì analytics listener phát lại domain event và kích hoạt listener ban đầu. Việc đếm metric không cần event mới.
+This is a loop because the analytics listener republishes a domain event and re-triggers the original listener. Counting metrics does not require a new event.
 
-### 14.3. Thiết kế lại
+### 14.3. Redesigning the Flow
 
-- Giữ domain events phục vụ business flow.
-- Dùng `module.events.published` để quan sát publication theo event type/module.
-- Dùng Observation quanh use case và listener để đo duration.
-- Dùng structured logs có trace/correlation context.
-- Nếu cần metric riêng, listener chỉ cập nhật MeterRegistry.
-- Không gọi monitoring service đồng bộ trong transaction.
-- Không publish `OrderObserved`.
+- Keep domain events dedicated to the business flow.
+- Use `module.events.published` to observe publications by event type/module.
+- Use Observation around use cases and listeners to measure duration.
+- Use structured logs carrying trace/correlation context.
+- Where a custom metric is needed, have the listener only update MeterRegistry.
+- Never call monitoring services synchronously inside transactions.
+- Do not publish `OrderObserved`.
 
 ```mermaid
 flowchart LR
@@ -686,62 +686,62 @@ flowchart LR
     MET --> PROM["Prometheus"]
 ```
 
-### 14.4. Tiêu chí hoàn thành
+### 14.4. Completion Criteria
 
-1. Mỗi bước business event có mục đích và owner rõ.
-2. Không có telemetry event trong event chain.
-3. Publication metric tăng theo event thực tế.
-4. Listener duration được đo riêng.
-5. Trace liên kết được các bước qua async boundary nếu có.
-6. Exporter timeout không làm business listener retry.
-7. Module verification và integration tests đều đạt.
-8. Dashboard phân biệt publication, listener outcome và scrape health.
+1. Every business event step has a clear purpose and owner.
+2. No telemetry events appear in the event chain.
+3. Publication metrics increment with real events.
+4. Listener duration is measured separately.
+5. Traces link steps across async boundaries where present.
+6. Exporter timeouts do not cause business listeners to retry.
+7. Module verification and integration tests pass.
+8. Dashboards distinguish publications, listener outcomes, and scrape health.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-1. **Tạo event chỉ để ghi metric.** Dùng MeterRegistry hoặc Observation API.
-2. **Listener telemetry gọi lại use case.** Giữ handler chỉ đọc event và ghi telemetry.
-3. **Đưa remote monitoring call vào transaction.** Ghi telemetry trong process rồi export riêng.
-4. **Retry business event vì exporter lỗi.** Tách failure domain và retry policy.
-5. **Coi counter publication là listener success.** Đo publication và completion riêng.
-6. **Dùng listener bắt mọi event.** Subscribe đúng type và scope.
-7. **Dùng trace ID làm metric tag.** Giữ correlation ID trong logs/traces.
-8. **Để error handler log lỗi của chính nó vô hạn.** Có fallback và recursion guard.
-9. **Dùng synthetic event để làm dashboard tăng trở lại.** Tách synthetic telemetry khỏi business traffic.
-10. **Cho rằng module graph không có cycle nghĩa event flow không thể lặp.** Kiểm thử runtime event chain riêng.
-11. **Đo event duy nhất bằng số lần listener được gọi.** Redelivery/retry có thể làm số lần gọi lớn hơn.
-12. **Thêm nhiều span cho mỗi callback.** Chọn operation boundaries có ý nghĩa.
+1. **Creating an event just to record a metric.** Use MeterRegistry or the Observation API.
+2. **Telemetry listener calling back into a use case.** Keep handlers limited to reading the event and writing telemetry.
+3. **Putting remote monitoring calls inside a transaction.** Record telemetry in-process and export separately.
+4. **Retrying business events due to exporter errors.** Separate failure domains and retry policies.
+5. **Treating publication counters as listener success.** Measure publication and completion separately.
+6. **Using catch-all event listeners.** Subscribe to the exact type and scope.
+7. **Using trace IDs as metric tags.** Keep correlation IDs in logs/traces.
+8. **Letting an error handler log its own errors infinitely.** Add fallbacks and recursion guards.
+9. **Using synthetic events to push dashboard metrics back up.** Separate synthetic telemetry from business traffic.
+10. **Assuming an acyclic module graph means runtime event flows cannot loop.** Test runtime event chains separately.
+11. **Measuring unique events via listener invocation counts.** Redelivery/retries can inflate invocation counts.
+12. **Adding numerous spans for every callback.** Choose meaningful operation boundaries.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Domain event, business command và telemetry signal khác nhau ra sao?
-2. Vì sao instrumentation cần được xem là code chạy trong application?
-3. Vòng lặp trực tiếp giữa hai listeners hình thành như thế nào?
-4. Exporter timeout có thể gây retry listener theo cách nào?
-5. Vì sao không publish `OrderObserved` chỉ để ghi metric?
-6. Observation API giúp đo operation mà không cần application event như thế nào?
-7. Khi nào dùng `@TransactionalEventListener(AFTER_COMMIT)` để ghi counter?
-8. Counter đó đo event duy nhất hay số lần listener được gọi?
-9. Vì sao không gọi monitoring HTTP endpoint đồng bộ trong transaction?
-10. Customizer của Spring Modulith bổ sung tags cho metric family nào?
-11. Vì sao `module.events.published` không chứng minh listener hoàn tất?
-12. Trace ID nên nằm ở metrics, logs hay traces?
-13. Module verification có chứng minh runtime event flow không bị lặp không?
-14. Cần kiểm thử gì khi telemetry backend ngừng hoạt động?
-15. Dấu hiệu nào gợi ý event feedback loop đang xảy ra?
-16. Làm sao phân biệt business event cascade hợp lệ với loop do observability?
-17. Vì sao không phát lại event để bù metric bị thiếu?
-18. Khi điều tra, cần kết hợp module graph, metrics, traces, logs và publication registry như thế nào?
+1. How do domain events, business commands, and telemetry signals differ?
+2. Why must instrumentation be treated as code executing inside the application?
+3. How does a direct loop between two listeners form?
+4. How can an exporter timeout trigger listener retries?
+5. Why should you not publish `OrderObserved` solely to record a metric?
+6. How does the Observation API measure operations without requiring application events?
+7. When should `@TransactionalEventListener(AFTER_COMMIT)` be used to record a counter?
+8. Does that counter measure unique events or listener invocation count?
+9. Why should you not call a monitoring HTTP endpoint synchronously inside a transaction?
+10. Which metric family does Spring Modulith's customizer add tags to?
+11. Why does `module.events.published` not prove listener completion?
+12. Should trace IDs live in metrics, logs, or traces?
+13. Does module verification prove runtime event flows cannot loop?
+14. What should you test when the telemetry backend stops responding?
+15. Which symptoms suggest an event feedback loop is occurring?
+16. How do you distinguish a valid business event cascade from an observability loop?
+17. Why should you not replay events to make up for missing metrics?
+18. During an investigation, how should you combine the module graph, metrics, traces, logs, and publication registry?
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication registry, listener lifecycle và event processing.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): event publication metrics và observability support.
-- [Spring Modulith — Application Module Verification](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm tra cấu trúc module và dependency cycles.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation, metrics, tracing và context propagation.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, conventions và handlers.
-- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): cách ghi nhận số lần sự kiện xảy ra.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): listener gắn với transaction phase.
-- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events): publish và xử lý application events.
+- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): Event Publication Registry, listener lifecycles, and event processing.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): event publication metrics and observability support.
+- [Spring Modulith — Application Module Verification](https://docs.spring.io/spring-modulith/reference/verification.html): checking module structure and dependency cycles.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Observation, metrics, tracing, and context propagation.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, conventions, and handlers.
+- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): recording event occurrence counts.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): listeners bound to transaction phases.
+- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events): publishing and handling application events.
 
-> **Ghi nhớ:** Đường observability nên là nhánh thụ động: đọc operation/event rồi ghi metric, log hoặc trace. Không phát domain event, không gọi use case và không retry business action chỉ vì exporter lỗi. Đo publication, listener completion và business outcome thành các phép đo riêng; kiểm tra event chain ở runtime ngay cả khi module graph đã hợp lệ.
+> **Key takeaway:** The observability path should be a passive branch: read operations/events and record metrics, logs, or traces. Never publish domain events, call use cases, or retry business actions just because an exporter failed. Measure publication, listener completion, and business outcomes as distinct measurements; test runtime event chains even after the module graph passes verification.

@@ -1,62 +1,62 @@
-# Kiểm tra đầy đủ dữ liệu trước khi áp dụng thay đổi
+# Validating All Data Before Applying Changes
 
-## 1. Thu thập dữ liệu và áp dụng thay đổi là hai giai đoạn khác nhau
+## 1. Data collection and applying changes are two separate phases
 
-Một wizard thường hỏi người dùng nhiều thông tin liên quan với nhau. Ví dụ, khi tạo một project triển khai, người dùng có thể nhập tên project, email chủ sở hữu, vùng triển khai, ngày bắt đầu và ngày kết thúc.
+A wizard often asks the user for multiple interrelated pieces of information. For example, when creating a deployment project, the user might enter a project name, owner email, deployment region, start date, and end date.
 
-Mỗi component chỉ biết dữ liệu của bước hiện tại. `StringInput` có thể nhận một chuỗi, selector có thể trả về một lựa chọn, còn confirmation component nhận yes/no. Nhưng quy tắc nghiệp vụ thường phụ thuộc vào nhiều trường cùng lúc. Ví dụ:
+Each component only knows about the data of the current step. `StringInput` can receive a string, a selector can return a choice, and a confirmation component receives yes/no. However, business rules frequently depend on multiple fields at once. For example:
 
-- Tên project phải đúng định dạng và chưa được sử dụng.
-- Email chủ sở hữu phải hợp lệ.
-- Vùng triển khai phải được bật cho loại project đã chọn.
-- Ngày bắt đầu phải đứng trước ngày kết thúc.
-- Tổng hợp các trường phải thỏa chính sách triển khai hiện hành.
+- The project name must match the required format and not already be in use.
+- The owner email must be valid.
+- The deployment region must be enabled for the selected project type.
+- The start date must precede the end date.
+- The combined fields must satisfy current deployment policy.
 
-Vì vậy, không nên gọi service tạo hoặc cập nhật dữ liệu ngay sau khi một component riêng lẻ trả kết quả. Hãy thu thập đủ dữ liệu, kiểm tra toàn bộ bản nháp, hiển thị tất cả lỗi có thể sửa, rồi mới yêu cầu xác nhận và áp dụng thay đổi.
+Therefore, do not call a create or update service right after an individual component returns a result. Collect all data, validate the entire draft, display all fixable errors, and only then ask for confirmation and apply the changes.
 
-## 2. Luồng xử lý an toàn
+## 2. Safe processing flow
 
-Với Spring Shell 3.x, `ComponentFlow.run()` trả về `ComponentFlowResult`. Kết quả này cung cấp `ComponentContext` tổng hợp, nơi lưu dữ liệu của các component theo ID nếu `storeResult` được bật (mặc định là `true`).
+In Spring Shell 3.x, `ComponentFlow.run()` returns `ComponentFlowResult`. This result provides an aggregated `ComponentContext`, which stores component data by ID if `storeResult` is enabled (the default is `true`).
 
-Luồng đề xuất:
+Recommended flow:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng bắt đầu wizard] --> B[ComponentFlow thu thập tất cả trường]
-    B --> C[Đọc ComponentFlowResult.getContext]
-    C --> D[Tạo bản nháp bất biến]
-    D --> E[Kiểm tra từng trường và quy tắc liên trường]
-    E --> F{Có lỗi?}
-    F -->|Có| G[Hiển thị toàn bộ lỗi]
-    G --> H[Cho nhập lại dữ liệu]
+    A[User starts wizard] --> B[ComponentFlow collects all fields]
+    B --> C[Read ComponentFlowResult.getContext]
+    C --> D[Create immutable draft]
+    D --> E[Validate each field and cross-field rules]
+    E --> F{Any errors?}
+    F -->|Yes| G[Display all errors]
+    G --> H[Allow re-entering data]
     H --> B
-    F -->|Không| I[Hiển thị tóm tắt và hỏi xác nhận]
-    I --> J{Người dùng xác nhận?}
-    J -->|Không| K[Kết thúc, không thay đổi dữ liệu]
-    J -->|Có| L[Service kiểm tra lại quy tắc có thẩm quyền]
-    L --> M[Transaction áp dụng thay đổi]
-    M --> N[Thông báo kết quả]
+    F -->|No| I[Display summary and ask confirmation]
+    I --> J{User confirms?}
+    J -->|No| K[Exit without changing data]
+    J -->|Yes| L[Service re-validates authoritative rules]
+    L --> M[Transaction applies changes]
+    M --> N[Report result]
 ~~~
 
-Điểm kiểm soát quan trọng là service ghi dữ liệu chỉ được gọi sau khi toàn bộ dữ liệu đã hợp lệ và người dùng đã xác nhận. Các bước kiểm tra trước đó nên không có tác dụng phụ.
+The critical control point is that the write service is invoked only after all data is valid and the user has confirmed. Earlier validation steps should have no side effects.
 
-## 3. ComponentFlow chỉ thu thập dữ liệu; ứng dụng chịu trách nhiệm kiểm tra tổng thể
+## 3. ComponentFlow only collects data; the application is responsible for holistic validation
 
-Builder của `ComponentFlow` hỗ trợ các component như:
+The `ComponentFlow` builder supports components such as:
 
-- `withStringInput(id)` để nhập văn bản.
-- `withPathInput(id)` để nhập đường dẫn.
-- `withConfirmationInput(id)` để nhận xác nhận.
-- `withSingleItemSelector(id)` để chọn một mục.
-- `withMultiItemSelector(id)` để chọn nhiều mục.
+- `withStringInput(id)` for text input.
+- `withPathInput(id)` for path input.
+- `withConfirmationInput(id)` for confirmation.
+- `withSingleItemSelector(id)` for single-item selection.
+- `withMultiItemSelector(id)` for multi-item selection.
 
-Mỗi component có thể lưu kết quả vào context chung bằng ID được truyền khi tạo component. Ví dụ, `withStringInput("projectName")` lưu kết quả dưới key `projectName`; sau khi flow hoàn tất, có thể đọc bằng `result.getContext().get("projectName", String.class)`.
+Each component can store its result in the shared context under the ID passed when creating the component. For instance, `withStringInput("projectName")` stores the result under key `projectName`; once the flow completes, it can be read via `result.getContext().get("projectName", String.class)`.
 
-`preHandler` và `postHandler` của từng component nhận context riêng của component đó. Chúng phù hợp để thiết lập message, điều chỉnh trạng thái hiển thị hoặc ghi nhận sự kiện nhẹ. Nếu cần kiểm tra nhiều trường cùng lúc, hãy lấy context tổng hợp sau `flow.run()`; không cố kiểm tra quy tắc liên trường trong post-handler của một input riêng lẻ.
+Each component's `preHandler` and `postHandler` receive that component's own context. They are suited for setting messages, adjusting display state, or recording lightweight events. If you need to validate multiple fields together, retrieve the aggregated context after `flow.run()`; do not attempt to validate cross-field rules inside an individual input's post-handler.
 
-## 4. Khai báo flow thu thập một bản nháp
+## 4. Declaring a flow to collect a draft
 
-Ví dụ dưới đây thu thập năm trường cho yêu cầu tạo project. Các lựa chọn vùng được cung cấp dưới dạng `Map`, trong đó key là nhãn hiển thị và value là mã vùng được lưu vào context.
+The example below collects five fields for a project creation request. Region choices are provided as a `Map`, where keys are display labels and values are region codes stored in the context.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -73,36 +73,36 @@ private ComponentFlow buildProjectFlow(ProjectDraft previous) {
     return componentFlowBuilder.clone()
             .reset()
             .withStringInput("projectName")
-                .name("Tên project")
+                .name("Project name")
                 .defaultValue(previous == null ? "" : previous.projectName())
                 .and()
             .withStringInput("ownerEmail")
-                .name("Email chủ sở hữu")
+                .name("Owner email")
                 .defaultValue(previous == null ? "" : previous.ownerEmail())
                 .and()
             .withSingleItemSelector("region")
-                .name("Vùng triển khai")
+                .name("Deployment region")
                 .selectItems(regions)
                 .and()
             .withStringInput("startsOn")
-                .name("Ngày bắt đầu (yyyy-MM-dd)")
+                .name("Start date (yyyy-MM-dd)")
                 .defaultValue(previous == null ? "" : previous.startsOn())
                 .and()
             .withStringInput("endsOn")
-                .name("Ngày kết thúc (yyyy-MM-dd)")
+                .name("End date (yyyy-MM-dd)")
                 .defaultValue(previous == null ? "" : previous.endsOn())
                 .and()
             .build();
 }
 ~~~
 
-`componentFlowBuilder` là `ComponentFlow.Builder` được inject từ Spring. Gọi `clone().reset()` để tạo builder riêng cho lần chạy hiện tại. Khi người dùng cần nhập lại sau khi validation thất bại, có thể truyền bản nháp trước đó vào `buildProjectFlow(...)`; các trường văn bản sẽ hiển thị giá trị cũ làm mặc định để người dùng sửa. Selector vùng được hiển thị lại để người dùng xác nhận lựa chọn.
+`componentFlowBuilder` is a `ComponentFlow.Builder` injected from Spring. Call `clone().reset()` to create a separate builder for the current run. When the user needs to re-enter data after validation fails, you can pass the previous draft into `buildProjectFlow(...)`; text fields will display the prior values as defaults for the user to edit. The region selector is shown again for the user to confirm their choice.
 
-Ví dụ dùng `selectItems(Map<String, String>)`, API có sẵn trong Spring Shell 3.4. Có thể dùng `SelectItem.of(name, item)` nếu muốn tạo danh sách item tường minh.
+The example uses `selectItems(Map<String, String>)`, an API available in Spring Shell 3.4. You can use `SelectItem.of(name, item)` if you want to construct item lists explicitly.
 
-## 5. Đọc toàn bộ context và tạo đối tượng bản nháp
+## 5. Reading the entire context and creating a draft object
 
-Sau khi flow chạy xong, chuyển context thành một kiểu dữ liệu rõ ràng. Không truyền `ComponentContext` sâu vào tầng nghiệp vụ vì như vậy service sẽ phụ thuộc vào giao diện terminal.
+After the flow finishes, convert the context into a strongly typed data structure. Do not pass `ComponentContext` deep into the business layer, as doing so couples the service to the terminal UI.
 
 ~~~java
 import org.springframework.shell.component.context.ComponentContext;
@@ -129,11 +129,11 @@ private record ProjectDraft(
 }
 ~~~
 
-`ProjectDraft` là bản nháp dùng trong lớp giao diện. Nó giữ nguyên dữ liệu người dùng nhập để validation có thể báo lỗi theo từng trường. Sau khi hợp lệ, ứng dụng chuyển bản nháp thành request nghiệp vụ có kiểu ngày tháng rõ ràng.
+`ProjectDraft` is a draft used in the UI layer. It preserves the raw user input so validation can report errors per field. Once valid, the application converts the draft into a business request with proper date types.
 
-## 6. Kiểm tra tất cả trường và quy tắc liên trường
+## 6. Validating all fields and cross-field rules
 
-Hàm validation nên thu thập nhiều lỗi trong một lần chạy thay vì dừng ở lỗi đầu tiên. Điều này giúp người dùng sửa nhiều trường trong cùng một lượt.
+The validation function should collect multiple errors in a single pass instead of stopping at the first error. This allows the user to fix multiple fields in the same round.
 
 ~~~java
 import java.time.LocalDate;
@@ -157,22 +157,22 @@ private List<String> validate(ProjectDraft draft) {
     String endsOn = clean(draft.endsOn());
 
     if (!projectName.matches("[a-z][a-z0-9-]{2,29}")) {
-        errors.add("Tên project phải có 3-30 ký tự, bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch ngang.");
+        errors.add("Project name must be 3-30 characters, start with a lowercase letter, and contain only lowercase letters, digits, or hyphens.");
     }
 
     if (!ownerEmail.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
-        errors.add("Email chủ sở hữu không đúng định dạng.");
+        errors.add("Owner email format is invalid.");
     }
 
     if (!ALLOWED_REGIONS.contains(region)) {
-        errors.add("Vùng triển khai không được hỗ trợ.");
+        errors.add("Deployment region is not supported.");
     }
 
-    LocalDate start = parseDate(startsOn, "Ngày bắt đầu", errors);
-    LocalDate end = parseDate(endsOn, "Ngày kết thúc", errors);
+    LocalDate start = parseDate(startsOn, "Start date", errors);
+    LocalDate end = parseDate(endsOn, "End date", errors);
 
     if (start != null && end != null && !start.isBefore(end)) {
-        errors.add("Ngày bắt đầu phải trước ngày kết thúc.");
+        errors.add("Start date must be before end date.");
     }
 
     return errors;
@@ -183,7 +183,7 @@ private LocalDate parseDate(String value, String field, List<String> errors) {
         return LocalDate.parse(value);
     }
     catch (DateTimeParseException | NullPointerException ex) {
-        errors.add(field + " phải theo định dạng yyyy-MM-dd.");
+        errors.add(field + " must be in yyyy-MM-dd format.");
         return null;
     }
 }
@@ -193,16 +193,16 @@ private String clean(String value) {
 }
 ~~~
 
-Validation gồm hai nhóm:
+Validation consists of two groups:
 
-- **Kiểm tra từng trường:** tên project, email, vùng và định dạng ngày.
-- **Kiểm tra liên trường:** ngày bắt đầu phải trước ngày kết thúc.
+- **Per-field validation:** project name, email, region, and date format.
+- **Cross-field validation:** start date must be before end date.
 
-Hàm `validate(...)` chỉ đọc bản nháp và trả danh sách lỗi. Nó không lưu project, đặt trước tài nguyên, gửi email hoặc thay đổi cấu hình. Trong ứng dụng thực tế, có thể bổ sung các kiểm tra đọc dữ liệu như tên project đã tồn tại hay vùng có đang được phép tạo project hay không; các kiểm tra này vẫn chưa thay thế việc xác nhận lại trong service ghi dữ liệu.
+`validate(...)` only reads the draft and returns a list of errors. It does not save the project, reserve resources, send emails, or change configuration. In a real application, you can add read-only checks such as whether the project name already exists or whether the region currently permits project creation; these checks still do not replace re-validation inside the write service.
 
-## 7. Hiển thị tất cả lỗi và cho người dùng nhập lại
+## 7. Displaying all errors and letting the user re-enter
 
-Khi có lỗi, in toàn bộ danh sách, giữ bản nháp cũ làm giá trị mặc định và chạy lại flow. Không gọi service áp dụng thay đổi trong nhánh này.
+When errors exist, print the full list, retain the previous draft as default values, and re-run the flow. Do not call the service to apply changes in this branch.
 
 ~~~java
 private ProjectDraft collectValidDraft() {
@@ -216,9 +216,9 @@ private ProjectDraft collectValidDraft() {
             return draft;
         }
 
-        terminal.writer().println("Dữ liệu chưa hợp lệ:");
+        terminal.writer().println("Invalid data:");
         errors.forEach(error -> terminal.writer().println(" - " + error));
-        terminal.writer().println("Hãy nhập lại các trường cần sửa.");
+        terminal.writer().println("Please re-enter the fields that need correction.");
         terminal.flush();
 
         previous = draft;
@@ -226,17 +226,17 @@ private ProjectDraft collectValidDraft() {
 }
 ~~~
 
-`terminal` là JLine `Terminal` được inject vào command. Nếu người dùng nhập sai cả email và ngày, họ nhận được cả hai thông báo trong cùng lượt. Khi chạy lại, các trường văn bản được điền sẵn từ bản nháp trước để người dùng chỉ cần sửa nội dung chưa đúng.
+`terminal` is the JLine `Terminal` injected into the command. If the user enters both an invalid email and an invalid date, they receive both messages in the same pass. When re-running, text fields are pre-filled from the previous draft so the user only has to fix incorrect values.
 
-Vòng lặp này tiếp tục đến khi bản nháp hợp lệ. Nếu muốn hỗ trợ hủy wizard, hãy bổ sung một bước lựa chọn hủy hoặc xử lý tín hiệu thoát theo quy ước của ứng dụng; không coi một giá trị mặc định rỗng là dữ liệu hợp lệ.
+This loop continues until the draft is valid. If you want to support cancelling the wizard, add a cancel option step or handle an exit signal according to your application's conventions; never treat an empty default value as valid data.
 
-## 8. Chỉ hỏi xác nhận sau khi validation thành công
+## 8. Asking confirmation only after validation succeeds
 
-Confirmation nên xuất hiện sau khi tất cả kiểm tra đầu vào đã đạt. Khi đó người dùng có thể xem lại dữ liệu cuối cùng trước khi hệ thống thay đổi trạng thái.
+Confirmation should appear after all input checks have passed. At that point, the user can review the final data before the system changes state.
 
 ~~~java
 private boolean confirm(ProjectDraft draft) {
-    terminal.writer().println("Thông tin project sẽ được tạo:");
+    terminal.writer().println("Project details to be created:");
     terminal.writer().println("Name: " + clean(draft.projectName()));
     terminal.writer().println("Owner: " + clean(draft.ownerEmail()));
     terminal.writer().println("Region: " + clean(draft.region()));
@@ -247,7 +247,7 @@ private boolean confirm(ProjectDraft draft) {
     ComponentFlow confirmationFlow = componentFlowBuilder.clone()
             .reset()
             .withConfirmationInput("confirm")
-                .name("Áp dụng thay đổi này?")
+                .name("Apply these changes?")
                 .defaultValue(false)
                 .and()
             .build();
@@ -257,13 +257,13 @@ private boolean confirm(ProjectDraft draft) {
 }
 ~~~
 
-Đặt mặc định `false` để thao tác an toàn khi người dùng chỉ nhấn Enter. Nếu họ từ chối, command kết thúc mà không gọi service ghi dữ liệu.
+Default to `false` so the operation is safe if the user merely presses Enter. If they decline, the command exits without calling the write service.
 
-Không nên đưa confirmation vào trước validation rồi coi câu trả lời “yes” là bằng chứng dữ liệu hợp lệ. Confirmation chỉ thể hiện ý định của người dùng; ứng dụng vẫn phải kiểm tra dữ liệu trước đó.
+Do not place confirmation before validation and treat a “yes” answer as proof that data is valid. Confirmation only expresses user intent; the application must still validate the data beforehand.
 
-## 9. Chuyển bản nháp thành request nghiệp vụ và áp dụng thay đổi
+## 9. Converting the draft to a business request and applying changes
 
-Khi bản nháp hợp lệ và được xác nhận, chuyển nó thành kiểu dữ liệu nghiệp vụ. Ví dụ:
+Once the draft is valid and confirmed, convert it into a business data type. Example:
 
 ~~~java
 import java.time.LocalDate;
@@ -286,31 +286,31 @@ public record ProjectRequest(
 }
 ~~~
 
-Phương thức command có thể kết nối các giai đoạn như sau:
+The command method can connect the stages as follows:
 
 ~~~java
-@ShellMethod(key = "project provision", value = "Tạo project sau khi kiểm tra toàn bộ dữ liệu")
+@ShellMethod(key = "project provision", value = "Create project after validating all data")
 public String provision() {
     ProjectDraft draft = collectValidDraft();
 
     if (!confirm(draft)) {
-        return "Đã hủy. Không có thay đổi nào được áp dụng.";
+        return "Cancelled. No changes were applied.";
     }
 
     ProjectRequest request = toRequest(draft);
     ProjectReceipt receipt = projectProvisioningService.provision(request);
 
-    return "Đã tạo project " + receipt.projectId();
+    return "Created project " + receipt.projectId();
 }
 ~~~
 
-`ProjectProvisioningService` và `ProjectReceipt` là kiểu nghiệp vụ của ứng dụng ví dụ. Điểm quan trọng là chỉ có một vị trí gọi `provision(...)`, nằm sau khi dữ liệu hợp lệ và được xác nhận.
+`ProjectProvisioningService` and `ProjectReceipt` are business types of the example application. The key point is that there is only one call site for `provision(...)`, located after the data is validated and confirmed.
 
-## 10. Kiểm tra lại quy tắc trong service ghi dữ liệu
+## 10. Re-checking rules in the write service
 
-Validation ở command cải thiện trải nghiệm người dùng, nhưng không phải hàng rào bảo vệ cuối cùng. Giữa lúc flow kiểm tra dữ liệu và lúc service lưu dữ liệu, trạng thái hệ thống có thể thay đổi. Ví dụ, tên project có thể vừa được một người dùng khác tạo hoặc vùng triển khai vừa bị quản trị viên tắt.
+Validation in the command improves user experience, but it is not the final line of defense. Between the time the flow validates data and the time the service saves it, system state can change. For instance, another user may have just created the project name, or an administrator may have just disabled the deployment region.
 
-Service cần kiểm tra lại các quy tắc có thẩm quyền trong transaction trước khi ghi:
+The service must re-check authoritative rules within a transaction before writing:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -350,72 +350,72 @@ public class ProjectProvisioningService {
 }
 ~~~
 
-Các repository, policy, entity và exception là thành phần của ứng dụng ví dụ. Với quy tắc duy nhất như tên project, nên có thêm unique constraint ở database để bảo vệ trước race condition giữa hai request đồng thời. Transaction giúp gom các thao tác ghi liên quan; nó không tự bảo đảm mọi quy tắc nghiệp vụ nếu service không kiểm tra chúng.
+The repository, policy, entity, and exceptions are components of the example application. For uniqueness rules like project name, also add a unique constraint in the database to guard against race conditions between concurrent requests. Transactions group related writes together; they do not enforce business rules automatically unless the service checks them.
 
-## 11. Phân biệt lỗi nhập liệu và lỗi nghiệp vụ tại thời điểm ghi
+## 11. Distinguishing input errors from write-time business errors
 
-Không phải lỗi nào cũng có thể phát hiện trong wizard:
+Not every error can be detected inside the wizard:
 
-| Loại lỗi | Thời điểm phát hiện | Cách xử lý |
+| Error type | Detection time | Handling |
 |---|---|---|
-| Thiếu tên hoặc email sai định dạng | Sau khi thu thập flow | Hiển thị lỗi theo trường và cho nhập lại. |
-| Ngày bắt đầu sau ngày kết thúc | Sau khi thu thập flow | Hiển thị lỗi liên trường và cho nhập lại. |
-| Project đã tồn tại | Có thể kiểm tra trước, nhưng phải kiểm tra lại khi ghi | Service từ chối và command hiển thị thông báo nghiệp vụ. |
-| Vùng vừa bị vô hiệu hóa | Tại thời điểm service thực thi | Service từ chối; không áp dụng thay đổi. |
-| Lỗi database hoặc lỗi hạ tầng | Trong transaction | Rollback theo transaction và báo lỗi phù hợp. |
+| Missing name or invalid email format | After collecting flow | Display per-field errors and allow re-entry. |
+| Start date after end date | After collecting flow | Display cross-field error and allow re-entry. |
+| Project already exists | Can be pre-checked, but must be re-checked on write | Service rejects and command displays business message. |
+| Region was just disabled | At service execution time | Service rejects; no changes applied. |
+| Database or infrastructure error | Inside transaction | Roll back per transaction and report error appropriately. |
 
-Nếu service từ chối vì trạng thái hệ thống vừa thay đổi, không nên âm thầm bỏ qua hoặc dùng lại kết quả kiểm tra cũ. Hãy thông báo nguyên nhân và yêu cầu người dùng chạy lại wizard nếu cần.
+If the service rejects because system state just changed, do not silently ignore it or reuse old validation results. Report the reason and ask the user to re-run the wizard if needed.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-**Ghi dữ liệu trong postHandler của một component:** post-handler chỉ nhận context của component đó. Nếu ghi dữ liệu ở đây, những trường phía sau chưa được thu thập và kiểm tra. Hãy để handler xử lý message hoặc trạng thái giao diện; thực hiện mutation sau khi flow hoàn tất.
+**Writing data in a component's postHandler:** a post-handler only receives that component's context. If you write data there, subsequent fields have not yet been collected and validated. Let handlers manage messages or UI state; perform mutations after the flow completes.
 
-**Dùng `next(...)` để thay thế validation liên trường:** `next(...)` quyết định component tiếp theo dựa trên context của component hiện tại. Nó phù hợp để điều hướng nhánh wizard, nhưng không thay thế việc kiểm tra đầy đủ context tổng hợp sau `run()`.
+**Using `next(...)` to replace cross-field validation:** `next(...)` decides the next component based on the current component's context. It is suitable for routing wizard branches, but does not replace full validation of the aggregated context after `run()`.
 
-**Dừng ở lỗi đầu tiên:** người dùng phải chạy wizard nhiều lần để phát hiện từng lỗi. Hãy gom lỗi vào danh sách và hiển thị tất cả lỗi có thể xác định cùng lúc.
+**Stopping at the first error:** the user would have to run the wizard multiple times to discover each error. Collect errors into a list and show all identifiable errors at once.
 
-**Coi confirmation là validation:** người dùng có thể xác nhận một bản nháp sai. Luôn kiểm tra trước, xác nhận sau.
+**Treating confirmation as validation:** users can confirm an invalid draft. Always validate first, confirm later.
 
-**Chỉ kiểm tra ở command:** command có thể được gọi từ một đường khác hoặc dữ liệu hệ thống thay đổi sau validation. Service phải bảo vệ quy tắc nghiệp vụ tại điểm ghi.
+**Validating only in the command:** the command might be bypassed by another entry point, or system state may change after validation. The service must enforce business rules at the write point.
 
-**Đưa `ComponentContext` vào service:** service sẽ phụ thuộc Spring Shell và cấu trúc giao diện. Hãy chuyển context thành record/request thuần trước khi gọi service.
+**Passing `ComponentContext` into the service:** the service becomes coupled to Spring Shell and UI structures. Convert the context into a plain record/request before calling the service.
 
-**Tạo tác dụng phụ trong hàm validate:** validation có thể chạy lại nhiều lần. Hàm này nên thuần hoặc chỉ thực hiện các truy vấn đọc; không gửi email, tạo resource, giữ chỗ hoặc ghi database.
+**Causing side effects inside the validate function:** validation can run multiple times. This function should be pure or perform read-only queries only; do not send emails, create resources, reserve slots, or write to the database.
 
-## 13. Kiểm thử quy trình validate trước mutation
+## 13. Testing the validate-before-mutation workflow
 
-Nên kiểm tra thứ tự gọi và bảo đảm service không được gọi khi có lỗi:
+Verify the call sequence and ensure the service is never invoked when errors exist:
 
-1. Tất cả trường hợp lệ: flow trả request đúng và service chỉ được gọi sau confirmation.
-2. Một trường sai: hiển thị lỗi và không gọi service.
-3. Nhiều trường sai: hiển thị tất cả lỗi trong cùng một lượt và không gọi service.
-4. Lỗi liên trường: ngày bắt đầu bằng hoặc sau ngày kết thúc bị từ chối.
-5. Nhập lại: giá trị cũ được đề xuất để người dùng sửa, validation được chạy lại trên bản nháp mới.
-6. Người dùng từ chối confirmation: service không được gọi.
-7. Dữ liệu hợp lệ nhưng service phát hiện project đã tồn tại: mutation bị từ chối và lỗi nghiệp vụ được hiển thị.
-8. Hai request tạo cùng tên đồng thời: ràng buộc duy nhất ở database bảo vệ dữ liệu.
-9. Lỗi khi lưu: transaction rollback và command không báo thành công.
+1. All fields valid: flow produces the right request and service is called only after confirmation.
+2. One invalid field: error is displayed and service is not called.
+3. Multiple invalid fields: all errors are displayed in the same pass and service is not called.
+4. Cross-field error: start date equal to or after end date is rejected.
+5. Re-entry: previous values are suggested for editing, and validation re-runs on the new draft.
+6. User declines confirmation: service is not called.
+7. Valid data but service detects existing project: mutation is rejected and business error is displayed.
+8. Two concurrent requests with the same name: database unique constraint protects data.
+9. Save error: transaction rolls back and command does not report success.
 
-Trong unit test, dùng mock service để xác nhận `provision(...)` không được gọi ở mọi nhánh lỗi hoặc hủy. Trong integration test, kiểm tra dữ liệu cuối cùng trong database và các ràng buộc đồng thời.
+In unit tests, use a mock service to verify `provision(...)` is not called on any error or cancellation branch. In integration tests, verify the final state in the database and concurrency constraints.
 
-## 14. Checklist trước khi áp dụng thay đổi
+## 14. Checklist before applying changes
 
-- [ ] Đã thu thập mọi trường cần thiết.
-- [ ] Đã chuyển kết quả flow thành một request hoặc draft có kiểu rõ ràng.
-- [ ] Đã kiểm tra định dạng và giá trị từng trường.
-- [ ] Đã kiểm tra các quy tắc phụ thuộc nhiều trường.
-- [ ] Đã hiển thị tất cả lỗi có thể sửa cùng lúc.
-- [ ] Các bước validation không tạo tác dụng phụ.
-- [ ] Người dùng đã xem lại và xác nhận dữ liệu hợp lệ.
-- [ ] Service đã kiểm tra lại các quy tắc có thẩm quyền ngay trước khi ghi.
-- [ ] Các thay đổi liên quan được thực hiện trong transaction phù hợp.
-- [ ] Có ràng buộc ở database cho các bất biến cần bảo vệ trước request đồng thời.
+- [ ] All required fields have been collected.
+- [ ] Flow results are converted into a strongly typed request or draft.
+- [ ] Format and value of each field have been validated.
+- [ ] Multi-field rules have been validated.
+- [ ] All fixable errors are displayed at once.
+- [ ] Validation steps produce no side effects.
+- [ ] The user has reviewed and confirmed valid data.
+- [ ] The service re-checks authoritative rules right before writing.
+- [ ] Related changes execute within an appropriate transaction.
+- [ ] Database constraints protect invariants against concurrent requests.
 
-## Kết luận
+## Conclusion
 
-`ComponentFlow` giúp thu thập dữ liệu qua nhiều bước và gom kết quả vào `ComponentContext`. Để áp dụng thay đổi an toàn, hãy đợi `flow.run()` hoàn tất, chuyển context thành một bản nháp có kiểu, kiểm tra tất cả trường cùng quy tắc liên trường, hiển thị toàn bộ lỗi và cho nhập lại. Chỉ sau khi bản nháp hợp lệ mới hiển thị confirmation và gọi service ghi dữ liệu. Service vẫn phải kiểm tra lại các bất biến có thẩm quyền trong transaction vì trạng thái hệ thống có thể thay đổi sau lần validation ở giao diện.
+`ComponentFlow` helps collect data across multiple steps and aggregate results into `ComponentContext`. To apply changes safely, wait for `flow.run()` to finish, convert the context into a typed draft, validate all fields along with cross-field rules, display all errors, and allow re-entry. Only after the draft is valid should you display confirmation and call the write service. The service must still re-validate authoritative invariants inside a transaction because system state can change after UI validation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 – Component Flow](https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html)
 - [Spring Shell 3.4 API – ComponentFlow](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.html)

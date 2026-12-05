@@ -1,35 +1,35 @@
-# Phân biệt lỗi tạm thời có thể thử lại với lỗi nghiệp vụ
+# Distinguishing Retryable Transient Errors from Business Errors
 
-Trong ứng dụng Spring Data Neo4j (SDN), hai request có thể đồng thời cập nhật cùng node hoặc relationship. Một transaction có thể thất bại vì tranh chấp khóa, deadlock hoặc sự cố kết nối tạm thời. Một transaction khác có thể thất bại vì dữ liệu không hợp lệ, vi phạm constraint hoặc quy tắc nghiệp vụ không cho phép thao tác. Hai nhóm lỗi này cần cách xử lý khác nhau.
+In a Spring Data Neo4j (SDN) application, two requests can concurrently update the same node or relationship. One transaction may fail due to lock contention, deadlocks, or a brief connection glitch. Another transaction may fail due to invalid data, constraint violations, or a business rule disallowing the operation. These two error categories require different handling.
 
-Retry chỉ phù hợp khi nguyên nhân có khả năng tự biến mất sau một khoảng chờ và thao tác có thể được thực hiện lại an toàn. Lỗi nghiệp vụ cần được trả về hoặc xử lý theo quy tắc domain; lặp lại cùng một request thường chỉ tạo thêm tải và không làm kết quả hợp lệ hơn.
+Retries are only appropriate when the underlying cause is likely to clear after a brief wait and the operation can be executed again safely. Business errors should be returned or handled according to domain rules; repeating the same request usually adds load without making the outcome valid.
 
-Bài học này trình bày cách phân loại lỗi, giới hạn số lần thử, đặt retry bên ngoài ranh giới transaction, bảo vệ thao tác ghi bằng idempotency và phân biệt transient failure với optimistic locking conflict trong ứng dụng Spring Data Neo4j.
+This lesson covers how to classify errors, bound retry attempts, place retries outside transaction boundaries, protect writes with idempotency, and distinguish transient failures from optimistic locking conflicts in a Spring Data Neo4j application.
 
-## 1. Hai nhóm lỗi có ý nghĩa khác nhau
+## 1. Two Error Categories with Different Meanings
 
-Hãy bắt đầu bằng câu hỏi: nếu thực hiện lại cùng thao tác sau một khoảng chờ ngắn, liệu điều kiện khiến nó thất bại có thể tự biến mất không?
+Start by asking: if the exact same operation is re-executed after a short wait, could the condition that caused it to fail disappear on its own?
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý thường phù hợp |
+| Error Category | Examples | Typically Suitable Handling |
 | --- | --- | --- |
-| Lỗi hạ tầng tạm thời | Neo4j tạm thời không khả dụng, mất kết nối ngắn hạn, leader/routing thay đổi | Retry có giới hạn nếu thao tác an toàn |
-| Tranh chấp tài nguyên tạm thời | Deadlock hoặc lock contention trong transaction đồng thời | Rollback transaction hiện tại rồi retry toàn bộ nghiệp vụ |
-| Xung đột optimistic locking | Entity đang lưu có version cũ hơn version trong graph | Tải lại, hợp nhất hoặc từ chối theo nghiệp vụ; không retry mù |
-| Lỗi dữ liệu | Vi phạm uniqueness constraint, dữ liệu sai kiểu hoặc thiếu property bắt buộc | Trả lỗi dữ liệu hoặc xử lý xung đột |
-| Lỗi nghiệp vụ | Không đủ hàng, tài khoản bị khóa, khóa học đã đóng | Trả kết quả nghiệp vụ; không retry cùng điều kiện |
-| Lỗi lập trình hoặc truy vấn | Cypher sai cú pháp, tham số thiếu, lỗi chuyển đổi | Sửa code hoặc dữ liệu đầu vào; không retry |
+| Transient infrastructure errors | Neo4j temporarily unavailable, brief connection drop, leader/routing change | Bounded retry if the operation is safe |
+| Transient resource contention | Deadlock or lock contention across concurrent transactions | Roll back the current transaction and retry the whole business operation |
+| Optimistic locking conflict | Entity being saved has an older version than the version in the graph | Reload, merge, or reject per business rules; do not blindly retry |
+| Data errors | Uniqueness constraint violation, wrong data type, or missing required property | Return data error or handle conflict |
+| Business errors | Insufficient stock, locked account, closed course | Return business result; do not retry under identical conditions |
+| Programming or query errors | Invalid Cypher syntax, missing parameter, conversion error | Fix code or input data; do not retry |
 
-Một deadlock có thể biến mất khi transaction khác kết thúc. Ngược lại, nếu số lượng hàng tồn kho bằng không, gửi lại cùng lệnh đặt hàng ngay lập tức không làm hàng hóa xuất hiện. Phân loại đúng giúp hệ thống không retry những lỗi cần được giải quyết ở tầng nghiệp vụ.
+A deadlock can disappear once another transaction finishes. Conversely, if inventory stock is zero, immediately resending the exact same order command does not make inventory appear. Accurate classification keeps the system from retrying errors that belong to the business layer.
 
-## 2. Nhận diện transient failure trong Neo4j và Spring
+## 2. Identifying Transient Failures in Neo4j and Spring
 
-Neo4j phân loại lỗi bằng error code. Nhóm mã có tiền tố Neo.TransientError biểu thị lỗi tạm thời theo phân loại của server. Ví dụ, deadlock trong transaction là một tình huống có thể được báo bằng mã thuộc nhóm transient transaction error.
+Neo4j classifies errors by error code. Codes prefixed with `Neo.TransientError` denote temporary errors according to the server's classification. For example, a transaction deadlock is a situation that may be reported with a code in the transient transaction error group.
 
-Khi dùng Neo4j Java Driver trực tiếp, các lỗi server được biểu diễn bằng các exception của Driver, trong đó có nhóm TransientException. Khi đi qua SDN, Spring có thể dịch exception của Driver sang hệ DataAccessException. Những exception thuộc TransientDataAccessException biểu thị nhóm lỗi mà tầng persistence xem là tạm thời.
+When using the Neo4j Java Driver directly, server errors are represented by Driver exceptions, including the `TransientException` group. Through SDN, Spring can translate Driver exceptions into the `DataAccessException` hierarchy. Exceptions under `TransientDataAccessException` represent failures that the persistence layer considers temporary.
 
-Không nên xem mọi DataAccessException là retryable. Đây là lớp cha rộng, bao gồm cả lỗi dữ liệu và lỗi không thể giải quyết bằng cách thử lại. Cần phân loại theo subtype hoặc error code thực tế và kiểm tra cause chain khi Spring đã bọc exception của Driver.
+Do not treat every `DataAccessException` as retryable. It is a broad superclass that includes data errors and non-retryable failures. Classify by actual subtype or error code and inspect the cause chain when Spring wraps a Driver exception.
 
-Ví dụ phân loại ở mức khái niệm:
+Conceptual classification example:
 
 ~~~java
 import org.neo4j.driver.exceptions.Neo4jException;
@@ -65,13 +65,13 @@ public boolean isTransientFailure(Throwable failure) {
 }
 ~~~
 
-Đây là ví dụ classifier để minh họa việc kiểm tra subtype và error code. Trong ứng dụng thực tế, cần đối chiếu các exception được phiên bản SDN/Driver đang dùng dịch ra, tránh retry chỉ dựa vào thông điệp lỗi dạng text vì thông điệp có thể thay đổi theo phiên bản hoặc ngôn ngữ.
+This classifier example illustrates checking subtypes and error codes. In a real application, cross-check the exceptions translated by your specific SDN/Driver version and avoid retrying based solely on text error messages, as message wording can change across versions or locales.
 
-Một số lỗi kết nối có thể xảy ra trước khi server xác nhận transaction đã commit hay chưa. Khi client mất kết nối ở thời điểm nhận phản hồi commit, trạng thái kết quả có thể chưa rõ ràng. Trong tình huống này, idempotency là điều kiện quan trọng trước khi gửi lại lệnh ghi.
+Some connection failures can occur before the server confirms whether a transaction committed. When the client loses connection while receiving the commit response, the outcome status may be ambiguous. In this scenario, idempotency is an essential prerequisite before resending the write command.
 
-## 3. Phân biệt lỗi nghiệp vụ và lỗi dữ liệu
+## 3. Distinguishing Business Errors and Data Errors
 
-Lỗi nghiệp vụ biểu thị thao tác không hợp lệ theo trạng thái domain. Ví dụ:
+Business errors represent operations invalid under domain state. For example:
 
 ~~~java
 public class InsufficientStockException extends RuntimeException {
@@ -82,30 +82,30 @@ public class InsufficientStockException extends RuntimeException {
 
 public void validateOrder(OrderCommand command, Inventory inventory) {
     if (inventory.availableQuantity() < command.quantity()) {
-        throw new InsufficientStockException("Không đủ hàng trong kho");
+        throw new InsufficientStockException("Insufficient stock in inventory");
     }
 }
 ~~~
 
-Nếu số lượng tồn kho không đủ, retry cùng command với cùng quantity không giải quyết được nguyên nhân. API nên trả lỗi nghiệp vụ phù hợp, chẳng hạn conflict hoặc unprocessable request tùy hợp đồng của ứng dụng.
+If inventory stock is insufficient, retrying the same command with the same quantity will not resolve the root cause. The API should return an appropriate business error, such as conflict or unprocessable request depending on the application's contract.
 
-Lỗi dữ liệu thường gồm vi phạm uniqueness constraint, property không đáp ứng ràng buộc hoặc giá trị đầu vào không thể chuyển đổi. Ví dụ một node Person đã tồn tại với cùng email duy nhất. Retry cùng email sẽ tiếp tục vi phạm constraint.
+Data errors typically include uniqueness constraint violations, properties failing constraints, or unconvertible input values. For example, a `Person` node already exists with the same unique email. Retrying with the same email will continue violating the constraint.
 
-| Lỗi | Có nên retry tự động? | Lý do |
+| Error | Auto-Retry? | Reason |
 | --- | --- | --- |
-| Deadlock transient | Có thể, có giới hạn | Transaction cạnh tranh có thể đã kết thúc |
-| Server tạm thời unavailable | Có thể, có giới hạn và idempotency | Hạ tầng có thể phục hồi; kết quả commit có thể chưa rõ |
-| Thiếu hàng | Không | Điều kiện nghiệp vụ chưa thay đổi |
-| Email đã được sử dụng | Không | Constraint vẫn còn hiệu lực |
-| Cypher syntax error | Không | Lỗi truy vấn không tự biến mất |
-| Thiếu tham số bắt buộc | Không | Cần sửa request hoặc code |
-| Optimistic locking failure | Không retry mù | Entity đầu vào đã cũ; phải tải lại và đánh giá lại thay đổi |
+| Transient deadlock | Possible, bounded | Competing transaction may have finished |
+| Server temporarily unavailable | Possible, bounded and idempotent | Infrastructure may recover; commit outcome may be ambiguous |
+| Insufficient stock | No | Business condition has not changed |
+| Email already in use | No | Constraint remains in effect |
+| Cypher syntax error | No | Query error does not resolve itself |
+| Missing required parameter | No | Requires fixing the request or code |
+| Optimistic locking failure | Do not blindly retry | Input entity is stale; must reload and re-evaluate change |
 
-Không retry validation exception, authorization failure hoặc lỗi nghiệp vụ chỉ vì chúng kế thừa RuntimeException. Mặc định rollback và retry là hai quyết định riêng: một lỗi có thể cần rollback transaction nhưng không được thử lại.
+Do not retry validation exceptions, authorization failures, or business errors merely because they extend `RuntimeException`. Default rollback and retry are two separate decisions: an error may require rolling back a transaction without ever being retried.
 
-## 4. Optimistic locking là xung đột cần giải quyết
+## 4. Optimistic Locking Is a Conflict to Resolve
 
-SDN hỗ trợ optimistic locking bằng property Version. Khi hai request cùng đọc một entity ở version 4, request đầu có thể lưu thành công và tăng version lên 5. Request thứ hai vẫn mang version 4 nên thao tác lưu bị từ chối.
+SDN supports optimistic locking via a `Version` property. When two requests both read an entity at version 4, the first request can save successfully and increment the version to 5. The second request still carries version 4, so its save is rejected.
 
 ~~~java
 import org.springframework.data.annotation.Version;
@@ -129,44 +129,44 @@ public class Account {
 }
 ~~~
 
-Lỗi optimistic locking không giống một deadlock. Nó cho biết entity mà request đang giữ đã cũ so với graph hiện tại. Nếu tự động retry cùng object cũ, lần thử tiếp theo vẫn dùng version cũ và tiếp tục thất bại.
+An optimistic locking error is not like a deadlock. It tells you that the entity held by the request is stale relative to the current graph. Automatically retrying with the exact same stale object will keep using the old version and continue failing.
 
-Cách xử lý đúng phụ thuộc nghiệp vụ:
+Proper handling depends on business rules:
 
-1. Tải lại entity mới nhất.
-2. Kiểm tra thay đổi của request có còn hợp lệ trên trạng thái mới không.
-3. Hợp nhất thay đổi nếu không xung đột về ý nghĩa.
-4. Nếu hai thay đổi mâu thuẫn, trả conflict để caller quyết định.
-5. Chỉ thực hiện lại lệnh lưu sau khi đã tạo trạng thái domain mới hợp lệ.
+1. Reload the latest entity.
+2. Check whether the request's change is still valid on the new state.
+3. Merge the change if it does not semantically conflict.
+4. If the two changes conflict, return a conflict for the caller to decide.
+5. Only re-run the save command after constructing a valid new domain state.
 
-Vì OptimisticLockingFailureException là một dạng concurrency failure trong hệ exception Spring, nó có thể nằm dưới nhóm TransientDataAccessException. Nếu retry policy dùng nhóm cha này, hãy loại optimistic locking ra khỏi retry tự động hoặc xử lý nó bằng một policy riêng có bước reload/merge.
+Because `OptimisticLockingFailureException` is a concurrency failure in Spring's exception hierarchy, it can sit beneath `TransientDataAccessException`. If a retry policy targets that superclass, exclude optimistic locking from automatic retries or handle it via a separate policy with reload/merge steps.
 
-## 5. Retry toàn bộ transaction, không tiếp tục transaction đã lỗi
+## 5. Retry the Whole Transaction, Not a Failed Transaction
 
-Khi deadlock hoặc lỗi transient làm transaction thất bại, transaction đó có thể đã bị rollback hoặc không còn dùng được. Không nên bắt lỗi rồi chạy lại riêng câu lệnh cuối trong cùng transaction.
+When a deadlock or transient error causes a transaction to fail, that transaction may already be rolled back or unusable. Do not catch the error and re-run only the final statement inside the same transaction.
 
-Luồng retry an toàn thường là:
+A safe retry flow generally looks like:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận command"] --> B["Bắt đầu một transaction mới"]
-    B --> C["Đọc và kiểm tra trạng thái graph"]
-    C --> D["Thực hiện các thay đổi node/relationship"]
-    D --> E{"Transaction thành công?"}
-    E -->|Có| F["Commit và trả kết quả"]
-    E -->|Không| G{"Lỗi transient và còn lượt?"}
-    G -->|Có| H["Chờ backoff"]
+    A["Receive command"] --> B["Start a new transaction"]
+    B --> C["Read and validate graph state"]
+    C --> D["Apply node/relationship changes"]
+    D --> E{"Transaction succeeded?"}
+    E -->|Yes| F["Commit and return result"]
+    E -->|No| G{"Transient error and attempts left?"}
+    G -->|Yes| H["Wait for backoff"]
     H --> B
-    G -->|Không| I["Trả lỗi hoặc phục hồi"]
+    G -->|No| I["Return error or recover"]
 ~~~
 
-Mỗi lần thử phải chạy lại từ đầu trong transaction mới. Như vậy, dữ liệu được đọc lại theo trạng thái graph hiện tại và các thao tác persistence không tiếp tục sử dụng transaction đã bị đánh dấu rollback-only.
+Each attempt must start from the beginning in a new transaction. That way, data is re-read against the current graph state and persistence operations do not keep using a transaction already marked rollback-only.
 
-## 6. Đặt retry bên ngoài ranh giới Transactional
+## 6. Placing Retries Outside Transactional Boundaries
 
-Với Spring Retry, một cách rõ ràng là tách facade retry và service transaction thành hai bean. Facade không mở transaction; mỗi lần gọi service transaction sẽ đi qua proxy và tạo một transaction riêng.
+With Spring Retry, a clean pattern is separating the retry facade and the transactional service into two beans. The facade does not open a transaction; each call to the transactional service passes through the proxy and creates a separate transaction.
 
-Cấu hình bật Spring Retry:
+Configuration enabling Spring Retry:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -178,7 +178,7 @@ public class RetryConfiguration {
 }
 ~~~
 
-Facade chịu trách nhiệm retry:
+Facade responsible for retrying:
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -217,14 +217,14 @@ public class OrderRetryFacade {
             TransientDataAccessException exception,
             PlaceOrderCommand command) {
         throw new OrderTemporarilyUnavailableException(
-            "Neo4j tạm thời không xử lý được yêu cầu",
+            "Neo4j is temporarily unable to process the request",
             exception
         );
     }
 }
 ~~~
 
-Service transaction thực hiện một lần thử:
+Transactional service executing a single attempt:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -241,29 +241,29 @@ public class OrderTransactionService {
 
     @Transactional
     public OrderResult place(PlaceOrderCommand command) {
-        // Đọc trạng thái hiện tại, kiểm tra quy tắc nghiệp vụ,
-        // tạo/cập nhật node và relationship.
+        // Read current state, validate business rules,
+        // create/update nodes and relationships.
         Order order = orderRepository.createFor(command);
         return OrderResult.from(order);
     }
 }
 ~~~
 
-Ở ví dụ này, maxAttempts = 3 nghĩa là tối đa ba lần thực hiện, bao gồm lần đầu tiên. Backoff tăng thời gian chờ giữa các lần thử và random = true thêm yếu tố ngẫu nhiên để nhiều instance không đồng loạt retry cùng một thời điểm.
+In this example, `maxAttempts = 3` means at most three executions total, including the initial attempt. Backoff increases the wait between attempts, and `random = true` adds jitter so multiple instances do not retry at the exact same moment.
 
-noRetryFor giúp loại optimistic locking failure khỏi nhóm transient chung. Nếu dự án dùng phiên bản Spring Retry cũ chưa có thuộc tính này, cần cấu hình classifier tương đương bằng API retry policy phù hợp với phiên bản đang dùng.
+`noRetryFor` excludes optimistic locking failures from the general transient group. If the project uses an older Spring Retry version lacking this attribute, configure an equivalent classifier using the retry policy API appropriate for your version.
 
-Tách bean giúp mỗi lần gọi transactionService.place(...) đi qua transaction proxy. Tránh đặt Retryable và Transactional trên cùng một method rồi dựa vào thứ tự interceptor mặc định; nếu transaction bao ngoài toàn bộ retry, các lần thử có thể vẫn dùng chung một transaction.
+Separating beans ensures every call to `transactionService.place(...)` crosses the transaction proxy. Avoid placing `Retryable` and `Transactional` on the same method and relying on default interceptor ordering; if the transaction wraps the entire retry loop, attempts may still share a single transaction.
 
-Facade retry cũng cần được gọi từ ngoài một transaction đang mở. Nếu caller đã mở transaction với propagation REQUIRED, transaction của OrderTransactionService có thể tham gia transaction bên ngoài và các lần thử không còn độc lập. Hãy đặt retry facade ở ranh giới use case không có transaction bao ngoài, hoặc thiết kế propagation riêng sau khi đánh giá rõ tác động commit/rollback.
+The retry facade must also be called from outside an already-open transaction. If the caller already opened a transaction with propagation `REQUIRED`, `OrderTransactionService`'s transaction can join the outer transaction and attempts are no longer independent. Place the retry facade at a use-case boundary without an enclosing transaction, or design explicit propagation after carefully evaluating commit/rollback effects.
 
-Spring Retry là thư viện cần được thêm vào dự án nếu ứng dụng chưa sử dụng. Nó không phải thành phần tự động được bật chỉ vì đã thêm Spring Data Neo4j.
+Spring Retry is a library that must be added to the project if the application does not already use it. It is not automatically enabled just by adding Spring Data Neo4j.
 
-## 7. Bảo đảm idempotency trước khi retry thao tác ghi
+## 7. Ensuring Idempotency Before Retrying Writes
 
-Retry có thể gọi cùng một nghiệp vụ nhiều lần. Nếu mỗi lần đều tạo node hoặc relationship mới, hệ thống có thể sinh dữ liệu trùng.
+Retries can invoke the same business operation multiple times. If every execution creates a new node or relationship, the system can generate duplicate data.
 
-Ví dụ, một request tạo đơn hàng nên có request ID ổn định do caller hoặc service tạo trước lần thử đầu tiên. Neo4j có thể bảo vệ request ID bằng uniqueness constraint:
+For example, an order creation request should have a stable request ID generated by the caller or service before the first attempt. Neo4j can protect the request ID with a uniqueness constraint:
 
 ~~~cypher
 CREATE CONSTRAINT order_request_id_unique IF NOT EXISTS
@@ -271,7 +271,7 @@ FOR (order:Order)
 REQUIRE order.requestId IS UNIQUE
 ~~~
 
-Lệnh ghi dùng cùng request ID trong mọi lần thử:
+The write command uses the same request ID across all attempts:
 
 ~~~cypher
 MERGE (order:Order {requestId: $requestId})
@@ -282,15 +282,15 @@ ON CREATE SET
 RETURN order
 ~~~
 
-Cần kiểm tra rằng request ID được gắn với cùng payload nghiệp vụ. Nếu một request ID đã tồn tại nhưng payload mới khác payload ban đầu, service phải phát hiện xung đột thay vì âm thầm coi đó là cùng một yêu cầu.
+Verify that the request ID is bound to the same business payload. If a request ID already exists but the new payload differs from the original payload, the service must detect the conflict rather than silently treating it as the same request.
 
-Với relationship, xác định rõ một quan hệ là duy nhất theo cặp node hay mỗi lần phát sinh là một sự kiện riêng. Nếu nghiệp vụ chỉ cho phép một membership cho mỗi cặp team/person, có thể dùng pattern MERGE và constraint phù hợp cho các node định danh. Nếu mỗi lần tham gia cần lịch sử riêng, hãy dùng một node hoặc relationship event có khóa nghiệp vụ riêng thay vì gộp tất cả vào cùng một edge.
+For relationships, clarify whether a relationship is unique per node pair or whether each occurrence is a separate event. If business rules allow only one membership per team/person pair, you can use a `MERGE` pattern and appropriate constraints on the identifying nodes. If each join requires its own history, use an event node or relationship with its own business key instead of collapsing everything onto a single edge.
 
-Idempotency không chỉ là dùng MERGE. Nó là hợp đồng đảm bảo thực hiện lại cùng một command không tạo thêm hiệu ứng ngoài ý muốn.
+Idempotency is not just using `MERGE`. It is a contract guaranteeing that re-executing the same command produces no unintended extra effects.
 
-## 8. Không lặp lại side effect bên ngoài transaction
+## 8. Do Not Repeat External Side Effects Outside the Transaction
 
-Một retry có thể chạy lại toàn bộ method. Nếu method gửi email, gọi thanh toán hoặc publish message ngay bên trong, các side effect đó cũng có thể bị lặp dù transaction Neo4j đã rollback.
+A retry can re-run an entire method. If the method directly sends an email, calls a payment service, or publishes a message inside, those side effects may also repeat even if the Neo4j transaction rolled back.
 
 ~~~java
 @Retryable(retryFor = TransientDataAccessException.class, maxAttempts = 3)
@@ -300,109 +300,108 @@ public void createOrderAndNotify(PlaceOrderCommand command) {
 }
 ~~~
 
-Ví dụ trên không an toàn nếu retry facade lặp lại cả method sau khi email đã gửi nhưng một thao tác khác báo lỗi. Hãy để transaction service chỉ thực hiện công việc trong Neo4j và ghi một outbox event trong cùng transaction. Một worker riêng đọc outbox sau commit, gửi thông báo với idempotency key và đánh dấu event đã xử lý.
+The example above is unsafe if the retry facade repeats the entire method after the email was sent and another step failed. Keep the transactional service focused solely on Neo4j work and write an outbox event in the same transaction. A separate worker reads the outbox after commit, sends the notification with an idempotency key, and marks the event processed.
 
-Nếu phải gọi hệ thống ngoài trong cùng quy trình, cần thiết kế idempotency hoặc cơ chế bù trừ cho hệ thống đó. Rollback Neo4j không thể thu hồi một email hoặc thanh toán đã được chấp nhận.
+If an external system must be called in the same workflow, design idempotency or compensation mechanisms for that system. A Neo4j rollback cannot undo an email or payment that has already been accepted.
 
-## 9. Neo4j Driver managed retry và Spring transaction
+## 9. Neo4j Driver Managed Retries and Spring Transactions
 
-Neo4j Java Driver có managed transaction functions như executeRead và executeWrite. Driver có thể tự retry transaction function khi nhận lỗi transient phù hợp trong phạm vi retry time đã cấu hình. Callback có thể được thực thi nhiều lần, vì vậy callback phải an toàn khi chạy lặp.
+The Neo4j Java Driver provides managed transaction functions such as `executeRead` and `executeWrite`. The Driver can automatically retry a transaction function upon receiving an appropriate transient error within the configured retry time. The callback may execute multiple times, so it must be safe to re-run.
 
-Đây là cơ chế của Driver khi ứng dụng trực tiếp dùng managed transaction function. SDN imperative thông thường tích hợp transaction thông qua Spring Neo4jTransactionManager và Transactional; không nên mặc định rằng mọi method repository có annotation sẽ tự động nhận cơ chế retry của executeWrite.
+This is a Driver mechanism when the application directly uses managed transaction functions. Regular imperative SDN integrates transactions via Spring's `Neo4jTransactionManager` and `Transactional`; do not assume every annotated repository method automatically receives `executeWrite` retry behavior.
 
-Không lồng managed transaction function của Driver vào transaction Spring đang quản lý cho cùng một nghiệp vụ. Hãy chọn một ranh giới transaction rõ ràng:
+Do not nest Driver managed transaction functions inside a Spring-managed transaction for the same business operation. Choose one clear transaction boundary:
 
-| Cách tiếp cận | Ai quản lý transaction? | Retry |
+| Approach | Who Manages the Transaction? | Retry |
 | --- | --- | --- |
-| SDN repository/Neo4jTemplate với Transactional | Spring Neo4jTransactionManager | Cấu hình retry ở tầng service bên ngoài transaction |
-| Neo4jClient trong Spring transaction | Spring transaction manager dùng chung Driver | Theo retry policy ở tầng ứng dụng |
-| Driver executeWrite/executeRead trực tiếp | Neo4j Driver managed transaction | Driver tự retry lỗi transient theo cấu hình |
-| Reactive SDN | Reactive transaction infrastructure | Dùng cơ chế retry reactive phù hợp; không áp dụng ví dụ imperative này nguyên xi |
+| SDN repository/`Neo4jTemplate` with `Transactional` | Spring `Neo4jTransactionManager` | Configure retries at the service layer outside the transaction |
+| `Neo4jClient` inside a Spring transaction | Spring transaction manager sharing the Driver | Follow application-layer retry policy |
+| Direct Driver `executeWrite`/`executeRead` | Neo4j Driver managed transaction | Driver automatically retries transient errors per configuration |
+| Reactive SDN | Reactive transaction infrastructure | Use appropriate reactive retry mechanisms; do not apply this imperative example verbatim |
 
-Khi dùng Driver managed transaction, không gửi email hoặc thực hiện side effect ngoài database bên trong callback vì callback có thể được gọi lại.
+When using Driver managed transactions, do not send emails or perform external side effects inside the callback because the callback may be re-invoked.
 
-## 10. Thiết kế retry có giới hạn
+## 10. Designing Bounded Retries
 
-Retry không nên kéo dài vô hạn. Một policy thực tế cần xác định:
+Retries should not run indefinitely. A practical policy must specify:
 
-- **Nhóm exception:** chỉ retry các transient error đã được nhận diện.
-- **Số lần thử:** đặt số lần tối đa phù hợp với độ trễ API.
-- **Backoff:** tăng thời gian chờ giữa các lần thử.
-- **Jitter:** thêm ngẫu nhiên để giảm hiện tượng nhiều instance cùng retry.
-- **Thời hạn tổng:** không vượt quá timeout của request hoặc nghiệp vụ.
-- **Idempotency:** bảo vệ thao tác ghi trước khi cho phép chạy lại.
-- **Fallback:** khi hết lượt, trả lỗi tạm thời và ghi nhận nguyên nhân.
+- **Exception group:** retry only recognized transient errors.
+- **Attempt count:** set a maximum count aligned with API latency.
+- **Backoff:** increase wait time between attempts.
+- **Jitter:** add randomness to reduce multiple instances retrying simultaneously.
+- **Total deadline:** do not exceed the request or business timeout.
+- **Idempotency:** protect write operations before allowing re-execution.
+- **Fallback:** when attempts are exhausted, return a temporary error and log the cause.
 
-Ví dụ với ba lần thử, thời gian chờ có thể tăng khoảng 200 ms, 400 ms rồi tối đa 2 giây tùy backoff và jitter. Đây chỉ là cấu hình minh họa; cần đo độ trễ thực tế và giới hạn thời gian mà caller chấp nhận.
+For instance, with three attempts, wait times might increase around 200 ms, 400 ms, up to 2 seconds depending on backoff and jitter. This is only an illustrative configuration; measure actual latency and limits acceptable to callers.
 
-Không đặt retry nhiều tầng mà không tính tổng số lần thử. Ví dụ service retry ba lần, HTTP client retry ba lần và gateway retry ba lần có thể khiến một command được thực thi đến 27 lần. Hãy xác định một tầng sở hữu retry chính hoặc tính tổng retry budget xuyên suốt hệ thống.
+Do not stack retries across multiple layers without calculating the total number of attempts. For example, 3 retries in the service, 3 in the HTTP client, and 3 in the gateway can cause a single command to execute up to 27 times. Assign one layer as the primary retry owner or budget total retries across the system.
 
-## 11. Ghi log và quan sát retry
+## 11. Logging and Observing Retries
 
-Mỗi lần retry nên có thông tin đủ để phân tích mà không làm lộ dữ liệu nhạy cảm:
+Each retry should capture enough information for analysis without leaking sensitive data:
 
-| Trường log/metric | Mục đích |
+| Log/Metric Field | Purpose |
 | --- | --- |
-| Tên use case | Biết nghiệp vụ nào đang retry |
-| Attempt number | Biết đang ở lần thử thứ mấy |
-| Exception class và Neo4j error code | Phân loại nguyên nhân |
-| Thời gian chờ | Kiểm tra backoff có hoạt động |
-| Tổng thời gian transaction | Đo ảnh hưởng tới latency |
-| Kết quả cuối | Thành công, hết lượt hoặc lỗi không retry |
+| Use case name | Identify which business operation is retrying |
+| Attempt number | Know which attempt is executing |
+| Exception class and Neo4j error code | Classify the root cause |
+| Wait duration | Verify backoff is working |
+| Total transaction time | Measure impact on latency |
+| Final outcome | Succeeded, exhausted attempts, or non-retryable error |
 
-Theo dõi tỷ lệ retry, tỷ lệ retry thành công, số lần hết retry budget và thời gian chờ trung bình. Nếu retry tăng đột biến, đó có thể là dấu hiệu deadlock, lock contention, database quá tải hoặc lỗi mạng. Không nên chỉ tăng maxAttempts để che giấu vấn đề gốc.
+Monitor retry rate, retry success rate, retry budget exhaustion counts, and average wait time. A sudden spike in retries can indicate deadlocks, lock contention, database overload, or network failures. Do not simply raise `maxAttempts` to mask the underlying issue.
 
-Không ghi toàn bộ parameter map, token hoặc thông tin cá nhân vào log. Có thể dùng request ID đã được làm sạch hoặc correlation ID để liên kết các lần thử của cùng một command.
+Do not log entire parameter maps, tokens, or personal data. You can use a sanitized request ID or correlation ID to link attempts of the same command.
 
-## 12. Kiểm thử phân loại và retry
+## 12. Testing Classification and Retries
 
-Nên kiểm thử cả quyết định retry lẫn trạng thái graph sau các lần thử:
+Test both the retry decision and the graph state after attempts:
 
-1. **Transient failure rồi thành công:** lần đầu ném transient exception, lần sau thành công; xác nhận service transaction được gọi lại.
-2. **Hết số lần thử:** mọi lần đều ném transient exception; xác nhận số lần gọi không vượt maxAttempts và fallback được gọi.
-3. **Lỗi nghiệp vụ:** ném InsufficientStockException; xác nhận chỉ chạy một lần.
-4. **Constraint violation:** xác nhận lỗi không bị retry như transient.
-5. **Optimistic locking:** xác nhận policy không lặp lại entity cũ; use case reload/merge phải được kiểm thử riêng.
-6. **Idempotency:** gửi cùng request ID nhiều lần; xác nhận không tạo đơn hàng trùng.
-7. **Transaction boundary:** xác nhận mỗi attempt mở transaction mới và transaction thất bại không để lại thay đổi dở dang.
-8. **Side effect:** xác nhận email hoặc message không bị gửi lặp khi database retry.
+1. **Transient failure then success:** throw a transient exception on the first call, succeed on the next; verify the transactional service is invoked again.
+2. **Attempts exhausted:** throw transient exceptions on every attempt; verify invocation count does not exceed `maxAttempts` and fallback is invoked.
+3. **Business error:** throw `InsufficientStockException`; verify it executes only once.
+4. **Constraint violation:** verify the error is not retried as transient.
+5. **Optimistic locking:** verify the policy does not replay the stale entity; reload/merge use cases must be tested separately.
+6. **Idempotency:** submit the same request ID multiple times; verify no duplicate orders are created.
+7. **Transaction boundary:** verify each attempt opens a new transaction and failed transactions leave no partial changes.
+8. **Side effects:** verify emails or messages are not sent multiple times during database retries.
 
-Một unit test có thể dùng mock để kiểm tra số lần gọi, nhưng cần integration test với Neo4j để xác minh transaction rollback và constraint thực tế. Không dựa riêng vào mock để kết luận database đã rollback.
+A unit test can use mocks to verify invocation counts, but integration tests against Neo4j are required to verify real transaction rollbacks and constraints. Do not rely on mocks alone to conclude the database rolled back.
 
-## 13. Quy trình quyết định có retry hay không
+## 13. Decision Workflow for Whether to Retry
 
-Khi nhận exception từ một thao tác Neo4j, xử lý theo trình tự:
+When receiving an exception from a Neo4j operation, follow this sequence:
 
-1. Kiểm tra exception type và cause chain.
-2. Nếu có Neo4j error code, xác định nó có thuộc nhóm transient hay không.
-3. Nếu là lỗi nghiệp vụ hoặc dữ liệu, trả lỗi phù hợp và dừng retry.
-4. Nếu là optimistic locking, tải lại trạng thái và đánh giá xung đột theo domain.
-5. Nếu là transient, xác nhận transaction hiện tại đã kết thúc hoặc rollback.
-6. Kiểm tra command có idempotent và side effect ngoài database có được bảo vệ.
-7. Nếu còn retry budget, chờ backoff rồi chạy lại toàn bộ transaction mới.
-8. Nếu hết lượt, trả lỗi tạm thời và ghi nhận metric/log.
+1. Inspect the exception type and cause chain.
+2. If a Neo4j error code is present, determine whether it belongs to the transient group.
+3. If it is a business or data error, return an appropriate error and stop retrying.
+4. If it is optimistic locking, reload the state and evaluate the conflict per domain rules.
+5. If it is transient, verify the current transaction has ended or rolled back.
+6. Verify the command is idempotent and external side effects are protected.
+7. If retry budget remains, wait for backoff and run a brand new transaction.
+8. If attempts are exhausted, return a temporary error and record metrics/logs.
 
-Đừng retry một exception chỉ vì nó xảy ra trong lúc có tải cao. Cần xác định nguyên nhân và bảo đảm lặp lại command không tạo thêm hiệu ứng ngoài dự kiến.
+Do not retry an exception merely because it happened under high load. Identify the cause and ensure repeating the command creates no unintended effects.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Khác biệt cốt lõi giữa deadlock transient và lỗi thiếu hàng là gì?
-2. Vì sao không nên retry mọi DataAccessException?
-3. Optimistic locking failure khác deadlock như thế nào và vì sao không nên retry cùng entity cũ?
-4. Vì sao mỗi lần retry cần một transaction mới?
-5. maxAttempts = 3 trong Spring Retry có nghĩa là ba lần retry hay ba lần thực hiện tổng cộng?
-6. Vì sao retry một thao tác tạo node cần request ID hoặc idempotency key?
-7. Vì sao không nên gửi email trong một method có thể được Spring Retry gọi lại?
-8. Neo4j Driver executeWrite khác Spring Transactional trong SDN ở ranh giới retry như thế nào?
-9. Những metric nào giúp phát hiện retry đang che giấu vấn đề contention hoặc hạ tầng?
+1. What is the core difference between a transient deadlock and an insufficient stock error?
+2. Why should you not retry every `DataAccessException`?
+3. How does an optimistic locking failure differ from a deadlock, and why shouldn't you retry the same stale entity?
+4. Why does each retry attempt need a new transaction?
+5. Does `maxAttempts = 3` in Spring Retry mean three retries or three total executions?
+6. Why does retrying a node-creation operation require a request ID or idempotency key?
+7. Why should you not send an email inside a method that Spring Retry may re-invoke?
+8. How does Neo4j Driver `executeWrite` differ from Spring `Transactional` in SDN regarding retry boundaries?
+9. Which metrics help detect that retries are masking contention or infrastructure issues?
 
-Khi hoàn thành bài học, bạn cần phân biệt được lỗi transient, xung đột optimistic locking, lỗi dữ liệu và lỗi nghiệp vụ; biết đặt retry có giới hạn bên ngoài transaction; đồng thời bảo đảm command có thể chạy lại an toàn. Đây là nền tảng để xử lý tranh chấp đồng thời trong Spring Data Neo4j mà không tạo thêm dữ liệu trùng hoặc lặp side effect.
+Upon completing this lesson, you should be able to distinguish transient errors, optimistic locking conflicts, data errors, and business errors; place bounded retries outside transactions; and ensure commands can be safely re-executed. This is the foundation for handling concurrency contention in Spring Data Neo4j without creating duplicate data or repeating side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework – Data Access Exception Hierarchy](https://docs.spring.io/spring-framework/reference/data-access/dao.html)
 - [Spring Retry – Reference Documentation](https://github.com/spring-projects/spring-retry)
 - [Neo4j Java Driver – Transactions](https://neo4j.com/docs/java-manual/current/transactions/)
 - [Neo4j – Status Codes](https://neo4j.com/docs/status-codes/current/)
 - [Spring Data Neo4j – Transactions](https://docs.spring.io/spring-data/neo4j/reference/transactions.html)
-

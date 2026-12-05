@@ -1,24 +1,24 @@
-# Lưu dấu xử lý bằng ràng buộc duy nhất hoặc inbox
+# Tracking Processing Markers Using Unique Constraints or an Inbox
 
-Trong **Spring AMQP**, gọi `@RabbitListener` thành công không đồng nghĩa một message sẽ chỉ được xử lý đúng một lần trong toàn bộ vòng đời của hệ thống. Ví dụ, một consumer đã ghi thay đổi vào PostgreSQL, nhưng tiến trình bị dừng trước khi RabbitMQ nhận ACK: broker có thể giao lại message, kể cả cho một instance khác. Nếu listener cứ chạy lại lệnh `UPDATE stock SET reserved = reserved + 1`, số lượng đã đặt sẽ tăng lần nữa dù chỉ có một yêu cầu nghiệp vụ.
+In **Spring AMQP**, a `@RabbitListener` method returning normally does not mean a message will be processed only once across the system's lifetime. For example, a consumer might write changes to PostgreSQL, then the process stops before RabbitMQ receives the ACK: the broker can redeliver the message, even to a different instance. If the listener keeps running `UPDATE stock SET reserved = reserved + 1`, the reserved count increases again even though there was only one business request.
 
-Bài học thuộc chương **Độ tin cậy đầu cuối** của module **SPRING_AMQP**. Mục tiêu là xây dựng consumer *idempotent* bằng **ràng buộc duy nhất (unique constraint)** hoặc **inbox bền vững**, kết hợp `@RabbitListener`, ACK/NACK, retry, dead-letter, transaction và observability. Hai phương án có mức độ phức tạp khác nhau; phương án nào phù hợp phụ thuộc việc xử lý có thể hoàn tất ngay trong một transaction cơ sở dữ liệu hay cần tách bước nhận message khỏi bước xử lý nghiệp vụ dài hơn.
+This lesson belongs to the **End-to-End Reliability** chapter of the **SPRING_AMQP** module. The goal is to build an *idempotent* consumer using a **unique constraint** or a **durable inbox**, combining `@RabbitListener`, ACK/NACK, retries, dead-lettering, transactions, and observability. The two approaches have different levels of complexity; which one fits depends on whether processing can finish immediately in one database transaction or needs to decouple message receipt from longer business execution.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao message vẫn có thể được giao lại sau khi ghi dữ liệu thành công.
-2. Chọn định danh **event ID nghiệp vụ ổn định**, phân biệt nó với `deliveryTag`, `redelivered` và `messageId`.
-3. Dùng **unique constraint** ở bảng nghiệp vụ hoặc bảng `processed_messages` để ngăn tác động trùng, kể cả khi nhiều consumer chạy đồng thời.
-4. Đặt thao tác **ghi dấu đã xử lý** và **thay đổi nghiệp vụ** trong **cùng một database transaction**.
-5. Xây **inbox** lưu bền vững message trước khi ACK, rồi xử lý lại bằng worker có trạng thái, retry và lease.
-6. Phân tích các điểm crash, xử lý lỗi một phần, side effect bên ngoài database và chính sách giữ/xóa dấu vết.
-7. Kiểm chứng bằng bài thực hành có retry, concurrency và mô phỏng lỗi giữa commit và ACK.
+1. Explain why a message can still be redelivered after a successful database write.
+2. Choose a **stable business event ID** and distinguish it from `deliveryTag`, `redelivered`, and `messageId`.
+3. Use a **unique constraint** on a business table or `processed_messages` table to prevent duplicate effects, even under concurrent consumers.
+4. Place **recording the processed marker** and **applying business changes** inside **the same database transaction**.
+5. Build a **durable inbox** that persists messages before ACKing, then processes them with a stateful worker using retries and leases.
+6. Analyze crash points, partial failures, side effects outside the database, and marker retention/cleanup policies.
+7. Verify behavior with hands-on exercises involving retries, concurrency, and simulated crashes between commit and ACK.
 
-## 2. Vấn đề: ACK của broker và COMMIT của database là hai bước
+## 2. The Problem: Broker ACK and Database COMMIT Are Two Separate Steps
 
-Giả sử producer gửi sự kiện `InventoryReservationRequested` với `eventId=evt-1042`. Consumer nhận message, tăng số đơn vị hàng được giữ trong bảng `inventory` rồi xác nhận ACK.
+Suppose a producer emits `InventoryReservationRequested` with `eventId=evt-1042`. The consumer receives the message, increments the reserved unit count in the `inventory` table, and sends an ACK.
 
 ```mermaid
 sequenceDiagram
@@ -29,37 +29,37 @@ sequenceDiagram
     P->>Q: Publish eventId=evt-1042
     Q->>C: Deliver event
     C->>D: BEGIN; UPDATE inventory; COMMIT
-    D-->>C: COMMIT thành công
-    Note over C,Q: Consumer mất kết nối trước khi ACK tới broker
+    D-->>C: COMMIT succeeded
+    Note over C,Q: Consumer disconnects before ACK reaches broker
     Q-->>C: Redelivery eventId=evt-1042
-    C->>D: UPDATE lần nữa nếu không có idempotency
+    C->>D: UPDATE again if idempotency is missing
 ```
 
-**Tại sao vẫn xảy ra?**
+**Why does this still happen?**
 
-- RabbitMQ quản lý việc **giao message và consumer acknowledgement**; database quản lý **transaction của dữ liệu nghiệp vụ**.
-- Broker không biết một `UPDATE` đã commit hay chưa. Nếu channel/connection đóng khi delivery chưa được xác nhận, RabbitMQ sẽ đưa message trở lại queue để có thể giao lại.
-- Ngay cả publisher dùng **publisher confirms**, producer có thể phát lại message vì không nhận được confirm trong khi broker đã nhận message lần đầu.
-- Cờ `redelivered=true` chỉ là gợi ý về lịch sử giao lại. Không thể dùng nó làm tiêu chuẩn loại bỏ message: một message giao lại vẫn có thể **chưa từng** được xử lý thành công.
+- RabbitMQ manages **message delivery and consumer acknowledgements**; the database manages **business data transactions**.
+- The broker does not know whether an `UPDATE` has committed. If a channel/connection closes while a delivery is unacknowledged, RabbitMQ returns the message to the queue so it can be redelivered.
+- Even when a publisher uses **publisher confirms**, the producer may re-emit a message after missing a confirm even though the broker already accepted the first send.
+- The `redelivered=true` flag is only a hint about delivery history. You cannot use it as a criterion to discard messages: a redelivered message may still have **never** been processed successfully.
 
-Vì vậy, khi mô hình delivery cho phép redelivery, cần coi **một event có thể tới nhiều lần** và thiết kế thay đổi nghiệp vụ an toàn khi lặp lại.
+Therefore, whenever the delivery model permits redelivery, assume **an event can arrive multiple times** and design business mutations to be safe under repetition.
 
-### Bảng các thời điểm crash
+### Crash Timing Table
 
-| Thời điểm lỗi | Trạng thái broker | Trạng thái DB | Khi broker giao lại |
+| Failure timing | Broker state | DB state | When broker redelivers |
 | --- | --- | --- | --- |
-| Trước khi bắt đầu transaction DB | Chưa ACK | Chưa đổi | Consumer xử lý lại như lần đầu. |
-| Sau khi ghi DB nhưng trước COMMIT | Chưa ACK | Transaction rollback nếu tiến trình mất kết nối | Có thể xử lý lại an toàn sau rollback. |
-| **Sau COMMIT nhưng trước khi ACK được broker nhận** | Broker có thể chưa thấy ACK | **Đã đổi** | **Nguy cơ tác động trùng** nếu thiếu idempotency. |
-| Sau khi ACK được broker nhận | Đã xác nhận delivery | Đã đổi | Broker không tự giao lại delivery ấy; publisher vẫn có thể gửi event trùng ở thời điểm khác. |
+| Before starting DB transaction | Un-ACKed | Unchanged | Consumer processes normally as for the first time. |
+| After writing to DB but before COMMIT | Un-ACKed | Transaction rolls back if process disconnects | Safe to reprocess after rollback. |
+| **After COMMIT but before broker receives ACK** | Broker may not have seen ACK | **Changed** | **Risk of duplicate effect** without idempotency. |
+| After broker receives ACK | Delivery confirmed | Changed | Broker does not automatically redeliver that delivery; publisher can still send a duplicate event at another time. |
 
-Hệ thống xử lý đúng cần giữ invariant: **mỗi event ID chỉ gây hiệu ứng nghiệp vụ đã định tối đa một lần**, trong phạm vi lưu dấu và giả định transaction được nêu rõ. Đây là *effectively-once business effect* trên tài nguyên được bảo vệ, **không phải** lời hứa RabbitMQ giao đúng một lần ở cấp transport.
+A correct processing system maintains the invariant: **each event ID causes its intended business effect at most once**, within the explicitly stated marker retention and transaction assumptions. This is an *effectively-once business effect* on the protected resource, **not** a promise that RabbitMQ delivers once at the transport layer.
 
-## 3. Chọn khóa chống trùng: `eventId` phải ổn định
+## 3. Choosing a Deduplication Key: `eventId` Must Be Stable
 
-Khóa idempotency phải được tạo **trước khi publish** và giữ nguyên qua các lần retry/re-publish của **cùng sự kiện logic**.
+An idempotency key must be generated **before publishing** and preserved across retries/republishes of the **same logical event**.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -70,29 +70,29 @@ Ví dụ payload:
 }
 ```
 
-Trong đó `eventId` là định danh sự kiện, `orderId` là một thuộc tính nghiệp vụ, `sku` và `units` quyết định tác động. Nếu producer gặp timeout rồi phát lại **cùng yêu cầu**, nó phải dùng lại `eventId=evt-1042`; tự sinh ID mới ở mỗi lần retry sẽ vượt qua hàng rào chống trùng.
+Here `eventId` is the event identifier, `orderId` is a business attribute, and `sku` and `units` determine the effect. If the producer hits a timeout and resends **the same request**, it must reuse `eventId=evt-1042`; generating a new ID on every retry bypasses deduplication.
 
-| Trường | Dùng làm khóa chống trùng? | Lưu ý |
+| Field | Use as dedup key? | Notes |
 | --- | --- | --- |
-| `eventId`/`idempotencyKey` do nghiệp vụ tạo | **Nên dùng.** | Bắt buộc ổn định khi cùng event được gửi lại. |
-| `MessageProperties.getMessageId()` | Chỉ dùng khi có hợp đồng rõ ràng. | Header có thể vắng mặt hoặc thay đổi khi client tạo message mới. |
-| `deliveryTag` | **Không.** | Delivery tag chỉ có ý nghĩa trong phạm vi AMQP channel; không định danh nghiệp vụ. |
-| `redelivered` | **Không.** | Cờ boolean, không chứng minh event đã được DB commit. |
-| `correlationId` | Tùy giao thức. | Thường phục vụ ghép request–reply/trace; không mặc nhiên là khóa idempotency. |
+| Business-generated `eventId`/`idempotencyKey` | **Recommended.** | Must remain stable when the same event is resent. |
+| `MessageProperties.getMessageId()` | Only with an explicit contract. | Header may be absent or change when a client constructs a new message. |
+| `deliveryTag` | **No.** | Delivery tag is only meaningful within an AMQP channel; does not identify business work. |
+| `redelivered` | **No.** | Boolean flag; does not prove the event committed in the DB. |
+| `correlationId` | Protocol-dependent. | Usually used for request–reply matching/tracing; not an idempotency key by default. |
 
-### Phạm vi khóa chống trùng
+### Deduplication Key Scope
 
-Một event có thể được hai dịch vụ khác nhau xử lý hợp lệ, chẳng hạn `inventory-reserver` giữ hàng và `billing-ledger` ghi sổ. Không nên dùng một khóa `eventId` toàn cục khiến dịch vụ thứ hai nhầm event đã được xử lý.
+One event can legitimately be processed by two different services, such as `inventory-reserver` holding stock and `billing-ledger` recording an entry. Do not use a single global `eventId` key that would trick the second service into thinking the event was already handled.
 
-Dùng khóa tổng hợp **`(consumer_name, event_id)`**, hoặc bảng/trường riêng cho từng projection/nghiệp vụ. `consumer_name` nên là định danh logic của chức năng xử lý, không phải ID instance/pod thay đổi mỗi lần deploy. Nếu cùng một luồng có phiên bản handler mới với semantics khác, chiến lược đổi namespace/rebuild projection cần được quy định rõ.
+Use a composite key **`(consumer_name, event_id)`**, or dedicated tables/columns per projection or business capability. `consumer_name` should be the logical identifier of the processing function, not an instance/pod ID that changes on every deploy. If a new handler version introduces different semantics on the same stream, define a clear namespace/projection-rebuild strategy.
 
-**Không được mặc định** hai payload mang cùng `eventId` nhưng nội dung khác nhau là hợp lệ. Nên kiểm tra các thuộc tính bất biến hoặc fingerprint chuẩn hóa; nếu trùng ID nhưng khác nội dung, ghi nhận **idempotency-key collision** để điều tra thay vì âm thầm ACK như một bản sao hợp lệ.
+**Never assume** two payloads carrying the same `eventId` with different contents are valid. Check immutable fields or a canonical payload fingerprint; if the ID matches but content differs, record an **idempotency-key collision** for investigation instead of silently ACKing it as a valid duplicate.
 
-## 4. Phương án A — ràng buộc duy nhất ngay trên bảng nghiệp vụ
+## 4. Approach A — Unique Constraint Directly on the Business Table
 
-Nếu **một sự kiện tương ứng đúng một lần tạo bản ghi nghiệp vụ**, ràng buộc duy nhất trên bảng đó là cách đơn giản và hiệu quả.
+When **one event corresponds to creating a single business record once**, a unique constraint on that table is simple and effective.
 
-Ví dụ một event xác nhận giao hàng tạo bản ghi shipment:
+For example, a shipment confirmation event creating a shipment record:
 
 ```sql
 CREATE TABLE shipments (
@@ -104,7 +104,7 @@ CREATE TABLE shipments (
 );
 ```
 
-Consumer có thể thực hiện:
+The consumer can execute:
 
 ```sql
 INSERT INTO shipments (shipment_id, source_event_id, order_id, carrier)
@@ -112,21 +112,21 @@ VALUES (:shipmentId, :eventId, :orderId, :carrier)
 ON CONFLICT (source_event_id) DO NOTHING;
 ```
 
-Trong PostgreSQL, `ON CONFLICT ... DO NOTHING` cho phép xử lý event trùng mà không chèn thêm dòng. Ràng buộc `UNIQUE` do database thực thi **ngay cả khi hai consumer cùng INSERT đồng thời**, nên tốt hơn mẫu dễ race condition:
+In PostgreSQL, `ON CONFLICT ... DO NOTHING` handles duplicate events without inserting extra rows. The `UNIQUE` constraint is enforced by the database **even when two consumers execute `INSERT` concurrently**, making it superior to the race-prone pattern:
 
 ```text
-if (!exists(eventId)) {   // Consumer A và B đều thấy "chưa có"
-    insertShipment(...);  // Cả hai cùng cố tạo bản ghi
+if (!exists(eventId)) {   // Both Consumer A and B see "does not exist"
+    insertShipment(...);  // Both try to create the record
 }
 ```
 
-Mẫu `SELECT rồi INSERT` không có bảo vệ duy nhất hoặc khóa thích hợp **không an toàn dưới concurrency**. Cách đúng là đặt invariant ở database, không chỉ ở điều kiện `if` trong Java.
+A `SELECT` then `INSERT` pattern without uniqueness protection or proper locking **is not concurrency-safe**. The right way is to place the invariant in the database, not merely in a Java `if` statement.
 
-**Giới hạn của unique constraint ngay trên bảng nghiệp vụ:** khi một event phải chạy **nhiều thao tác** (ví dụ tăng số đã giữ, tạo lịch sử và cập nhật trạng thái đơn hàng), không phải lúc nào cũng có một bản ghi nghiệp vụ duy nhất để đại diện tất cả tác động. Khi đó, dùng **bảng dấu xử lý riêng**, vẫn dựa vào unique constraint và một DB transaction.
+**Limitation of a unique constraint directly on the business table:** when one event must perform **multiple operations** (such as incrementing reserved counts, writing history, and updating order status), there is not always a single business row representing all effects. In that case, use a **dedicated processed-markers table**, still relying on a unique constraint and one DB transaction.
 
-## 5. Bảng `processed_messages`: dấu xử lý và nghiệp vụ trong cùng transaction
+## 5. The `processed_messages` Table: Processing Marker and Business Logic in One Transaction
 
-Giả sử mỗi event giữ `units` đơn vị hàng. Gọi `UPDATE inventory SET reserved_units = reserved_units + 3` hai lần sẽ tăng gấp đôi. Ta tạo bảng bảo vệ:
+Suppose each event reserves `units` items. Running `UPDATE inventory SET reserved_units = reserved_units + 3` twice would double the reservation. Create a guard table:
 
 ```sql
 CREATE TABLE processed_messages (
@@ -147,13 +147,13 @@ INSERT INTO inventory (sku, reserved_units)
 VALUES ('SKU-42', 0);
 ```
 
-**Invariant:** chỉ transaction chèn thành công cặp `(consumer_name, event_id)` mới được thực hiện thay đổi `reserved_units`. Nếu thay đổi thất bại thì **cả marker lẫn business update rollback**. Không chèn marker rồi COMMIT trước khi thực hiện nghiệp vụ.
+**Invariant:** only the transaction that successfully inserts `(consumer_name, event_id)` is allowed to mutate `reserved_units`. If the mutation fails, **both the marker and business update roll back**. Never insert the marker and COMMIT before executing the business logic.
 
-### 5.1 Ví dụ Spring Boot + JDBC + PostgreSQL
+### 5.1 Spring Boot + JDBC + PostgreSQL Example
 
-Giả định dùng **Java 17+**, Spring Boot có `spring-boot-starter-amqp`, `spring-boot-starter-jdbc`, Jackson và PostgreSQL JDBC driver. Trong hệ thống này, `@Transactional` điều khiển **database transaction** của `JdbcTemplate` qua transaction manager phù hợp với datasource.
+Assumes **Java 17+**, Spring Boot with `spring-boot-starter-amqp`, `spring-boot-starter-jdbc`, Jackson, and the PostgreSQL JDBC driver. Here `@Transactional` manages the `JdbcTemplate` **database transaction** via the datasource's transaction manager.
 
-Record diễn đạt contract của payload:
+Record expressing the payload contract:
 
 ```java
 public record ReservationRequested(
@@ -163,7 +163,7 @@ public record ReservationRequested(
 ) {}
 ```
 
-Service bảo vệ nghiệp vụ bằng unique constraint:
+Service protecting business state with a unique constraint:
 
 ```java
 import java.util.Objects;
@@ -200,7 +200,7 @@ public class InventoryReservationService {
         );
 
         if (claimed == 0) {
-            // Cùng ID phải mang cùng nội dung nghiệp vụ.
+            // Same ID must carry the same business content.
             OriginalRequest original = jdbc.queryForObject(
                 """
                 SELECT sku, units FROM processed_messages
@@ -218,7 +218,7 @@ public class InventoryReservationService {
                 throw new IllegalStateException(
                     "Event ID collision: " + event.eventId());
             }
-            return; // Event đã được commit trước đó: không UPDATE nữa.
+            return; // Event already committed previously: do not UPDATE again.
         }
 
         int updated = jdbc.update(
@@ -230,7 +230,7 @@ public class InventoryReservationService {
             event.units(), event.sku()
         );
         if (updated != 1) {
-            // Exception khiến transaction rollback cả marker vừa INSERT.
+            // Exception rolls back the transaction including the inserted marker.
             throw new IllegalStateException(
                 "Inventory SKU not found: " + event.sku());
         }
@@ -238,11 +238,11 @@ public class InventoryReservationService {
 }
 ```
 
-**Vì sao ví dụ này chịu được concurrency?** Cặp `(consumer_name,event_id)` là **PRIMARY KEY**. Nếu hai consumer tranh cùng khóa, database giải quyết bằng cơ chế unique index/transaction. Khi giao dịch thắng đã commit, giao dịch còn lại nhận `claimed=0` và bỏ qua business update; nếu giao dịch đầu rollback, giao dịch còn lại có thể chèn và xử lý. Code không tách bước "check đã tồn tại?" rồi mới "insert" thiếu bảo vệ.
+**Why does this example withstand concurrency?** The pair `(consumer_name,event_id)` is a **PRIMARY KEY**. If two consumers contend for the same key, the database resolves it via unique index/transaction rules. Once the winning transaction commits, the other sees `claimed=0` and skips the business update; if the first transaction rolls back, the other can insert and process. The code does not split an unprotected "check if exists?" before "insert."
 
-**Vì sao phải dùng `@Transactional`?** Nếu lệnh `UPDATE inventory` lỗi, transaction rollback xóa cả marker vừa chèn. Lần giao lại còn cơ hội thực hiện đúng. Nếu ghi marker trong transaction riêng và commit trước, rồi nghiệp vụ lỗi, lần retry thấy marker và bỏ qua, gây **mất tác động nghiệp vụ**.
+**Why must `@Transactional` be used?** If `UPDATE inventory` fails, transaction rollback removes the newly inserted marker too. A redelivery still has a chance to succeed. If the marker were written in a separate transaction and committed first, and then the business logic failed, retries would see the marker and skip, causing **lost business effects**.
 
-### 5.2 Listener chỉ ACK sau khi service commit
+### 5.2 Listener ACKs Only After Service Commits
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -271,62 +271,62 @@ public class ReservationListener {
             ReservationRequested.class
         );
         service.reserveOnce(event);
-        // Chỉ trả về bình thường khi transaction DB đã commit.
+        // Only returns normally after the DB transaction has committed.
     }
 }
 ```
 
-Đoạn code giả định đã có queue `inventory.reserve.q`, binding và publisher gửi JSON đúng schema; tên exchange/routing key có thể được khai báo theo topology của hệ thống. Dùng `ObjectMapper` ở listener để tránh phụ thuộc cách converter mặc định diễn giải `contentType`. Bean `InventoryReservationService` riêng đảm bảo lời gọi `@Transactional` đi qua Spring proxy; **self-invocation** bên trong chính bean transaction có thể bỏ qua proxy nếu dùng cơ chế AOP mặc định.
+This snippet assumes `inventory.reserve.q`, bindings, and a publisher sending valid JSON schema already exist; exchange/routing key names can be declared according to your topology. Using `ObjectMapper` directly in the listener avoids relying on how a default converter interprets `contentType`. A separate `InventoryReservationService` bean ensures `@Transactional` goes through a Spring proxy; **self-invocation** within the same transactional bean can bypass the proxy under default AOP mode.
 
-Với listener container `AcknowledgeMode.AUTO` (mặc định phổ biến), container gửi ACK nếu phương thức listener hoàn tất bình thường; khi service ném exception, container xử lý reject/requeue theo cấu hình. Trong ví dụ, transaction DB commit trước khi phương thức listener trả về, rồi container mới xác nhận delivery. **ACK của RabbitMQ và COMMIT của PostgreSQL không tạo thành một distributed transaction**; cửa sổ mất ACK sau COMMIT vẫn tồn tại và được xử lý bằng marker unique.
+With `AcknowledgeMode.AUTO` on the listener container (the common default), the container sends an ACK if the listener method completes normally; if the service throws an exception, the container handles reject/requeue per configuration. Here, the DB transaction commits before the listener method returns, and only then does the container confirm the delivery. **RabbitMQ ACK and PostgreSQL COMMIT do not form a distributed transaction**; the window of losing an ACK after COMMIT still exists and is handled by the unique marker.
 
-Đừng dùng `AcknowledgeMode.NONE` cho bài toán này: broker coi message đã được ACK khi giao, nên consumer chết trước khi commit có thể mất dữ liệu. Nếu chuyển sang `MANUAL`, ứng dụng phải ACK **đúng delivery tag trên đúng channel sau commit**, và quản lý thất bại ACK/NACK; không trộn cả ACK thủ công lẫn AUTO.
+Do not use `AcknowledgeMode.NONE` for this problem: the broker considers the message ACKed upon dispatch, so a consumer dying before commit can lose data. If switching to `MANUAL`, the application must ACK **the exact delivery tag on the exact channel after commit**, and handle ACK/NACK failures; do not mix manual ACKs with AUTO.
 
-### 5.3 Dự đoán dữ liệu khi nhận bản sao
+### 5.3 Predicting Data State When Receiving a Duplicate
 
 ```text
-Trước khi nhận:
+Before receipt:
   inventory['SKU-42'].reserved_units = 0
-  processed_messages: rỗng
+  processed_messages: empty
 
-Nhận evt-1042 (units=3):
+Receive evt-1042 (units=3):
   INSERT marker -> claimed=1
   UPDATE reserved_units += 3
   COMMIT -> reserved_units=3
 
-Nhận lại evt-1042, cùng payload:
+Redeliver evt-1042, same payload:
   INSERT marker -> claimed=0
-  Kiểm tra nội dung trùng khớp
-  Không UPDATE -> reserved_units vẫn = 3
-  Listener trả về -> ACK bản sao
+  Verify matching payload fields
+  No UPDATE -> reserved_units remains = 3
+  Listener returns -> ACK duplicate
 ```
 
-Nếu cùng `eventId=evt-1042` nhưng `units=7`, ví dụ **ném lỗi collision** để điều tra; hệ thống cần phân loại lỗi này là **không thể sửa bằng retry vô hạn**, có thể đưa vào DLQ/quarantine cùng bằng chứng gốc.
+If `eventId=evt-1042` arrives with `units=7`, the example **throws a collision error** for investigation; the system must classify this error as **unfixable via infinite retries**, routing it to a DLQ/quarantine alongside original evidence.
 
-## 6. Phương án B — inbox bền vững để tách nhận message và thực thi
+## 6. Approach B — Durable Inbox to Decouple Message Receipt and Execution
 
-Với tác vụ ngắn, cập nhật một database, cách marker + unique constraint thường đủ. Nhưng có những công việc cần xử lý dài, giới hạn tốc độ hoặc làm việc qua nhiều giai đoạn. Khi đó có thể dùng **inbox pattern**: trước hết ghi toàn bộ yêu cầu vào database, **ACK message sau khi inbox COMMIT**, rồi một worker nội bộ lấy việc từ inbox để xử lý.
+For short tasks updating a single database, marker + unique constraint is usually sufficient. However, some jobs require long processing, rate limiting, or multi-stage execution. In those cases, use the **inbox pattern**: first persist the full request into the database, **ACK the message after the inbox COMMITs**, and then let an internal worker pick up items from the inbox to process.
 
 ```mermaid
 flowchart LR
     P[Producer] --> Q[RabbitMQ queue]
     Q --> L[Spring @RabbitListener]
     L --> D[(inbox_messages<br/>UNIQUE consumer,eventId)]
-    L --> A[ACK sau inbox COMMIT]
+    L --> A[ACK after inbox COMMIT]
     D --> W[Inbox worker]
     W --> B[(Business tables)]
     W --> S[PROCESSED / retry / FAILED]
 ```
 
-Khác biệt trọng tâm:
+Key differences:
 
-- Trong phương án **marker đồng bộ**, listener xử lý nghiệp vụ rồi mới được ACK; marker chứng minh **business effect đã hoàn tất** trong cùng transaction.
-- Trong phương án **inbox**, listener ACK sau khi **yêu cầu được lưu bền vững**, dù nghiệp vụ **chưa hoàn tất**. Inbox chứng minh hệ thống đã **nhận trách nhiệm tiếp tục xử lý**. Worker phải được giám sát và có cơ chế retry/quarantine riêng.
-- Inbox vẫn cần **unique constraint** để chống lưu trùng khi RabbitMQ redeliver. Nó không thay thế ràng buộc duy nhất; nó mở rộng thành một **quy trình xử lý bền vững có trạng thái**.
+- In the **synchronous marker** approach, the listener executes business logic and only then ACKs; the marker proves the **business effect completed** in the same transaction.
+- In the **inbox** approach, the listener ACKs after **the request is durably stored**, even though business logic **has not yet completed**. The inbox proves the system has **accepted responsibility to continue processing**. The worker must be monitored and have its own retry/quarantine mechanism.
+- The inbox still needs a **unique constraint** to prevent duplicate inserts when RabbitMQ redelivers. It does not replace uniqueness; it expands it into a **stateful durable processing workflow**.
 
-### 6.1 Thiết kế bảng inbox
+### 6.1 Designing the Inbox Table
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE inbox_messages (
@@ -350,24 +350,24 @@ CREATE INDEX inbox_ready_idx
     WHERE state IN ('RECEIVED', 'PROCESSING');
 ```
 
-Ý nghĩa các cột:
+Column meanings:
 
-| Cột | Mục đích |
+| Column | Purpose |
 | --- | --- |
-| `consumer_name, event_id` | Khóa chống trùng ổn định cho consumer logic. |
-| `payload` | Bản sao nội dung cần xử lý; worker không phải chờ RabbitMQ giao lại. |
-| `state` | Trạng thái bền vững của công việc. |
-| `attempts` | Số lần worker đã **claim** việc; **không phải** số lần broker redeliver. |
-| `available_at` | Thời điểm sớm nhất được thử lại, giúp thực hiện backoff. |
-| `lease_until` | Hạn một worker giữ quyền xử lý; giúp phát hiện worker chết. |
-| `processed_at` | Mốc hoàn tất nghiệp vụ. |
-| `last_error` | Lý do thất bại gần nhất; phải lọc thông tin nhạy cảm khi ghi. |
+| `consumer_name, event_id` | Stable deduplication key for the logical consumer. |
+| `payload` | Copy of payload to process; worker does not wait on RabbitMQ redelivery. |
+| `state` | Durable state of the job. |
+| `attempts` | Number of times a worker has **claimed** the job; **not** broker redelivery count. |
+| `available_at` | Earliest eligible retry time, enabling backoff. |
+| `lease_until` | Deadline for a worker holding processing ownership; detects dead workers. |
+| `processed_at` | Timestamp when business processing completed. |
+| `last_error` | Most recent failure reason; sanitize sensitive data before saving. |
 
-Nếu muốn xử lý lỗi không thể phục hồi, có thể đưa bản ghi sang `FAILED` hoặc một trạng thái `QUARANTINED` được định nghĩa rõ. Đừng để bản ghi bị kẹt `PROCESSING` mãi sau khi worker chết.
+To handle unrecoverable errors, transition records to `FAILED` or a clearly defined `QUARANTINED` state. Never leave rows stuck in `PROCESSING` forever after a worker crashes.
 
-### 6.2 Listener chỉ lưu inbox và ACK sau COMMIT
+### 6.2 Listener Only Saves to Inbox and ACKs After COMMIT
 
-Service ghi inbox bằng một database transaction:
+Service writing to the inbox in a database transaction:
 
 ```java
 import java.util.Objects;
@@ -414,13 +414,13 @@ public class InboxStore {
                 throw new IllegalStateException(
                     "Inbox event ID collision: " + eventId);
             }
-            // Cùng event đã lưu: không chèn thêm; vẫn ACK bản sao.
+            // Same event already stored: skip inserting; still ACK duplicate.
         }
     }
 }
 ```
 
-Listener phía RabbitMQ:
+RabbitMQ-side listener:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -448,24 +448,24 @@ public class InboxReceiver {
             message.getBody(), StandardCharsets.UTF_8);
 
         inboxStore.accept(eventId, rawJson);
-        // AUTO ACK chỉ sau khi accept() trả về (DB đã COMMIT).
+        // AUTO ACK only after accept() returns (DB has COMMITted).
     }
 }
 ```
 
-**Đây là phương án thay thế** `ReservationListener` ở mục 5.2. Không chạy đồng thời hai listener cùng queue khi mục tiêu là thử riêng một chiến lược, vì RabbitMQ sẽ phân phối message giữa các consumer cạnh tranh. Các ví dụ đều giả định listener container ở chế độ `AUTO`.
+**This is an alternative** to `ReservationListener` in section 5.2. Do not run both listeners concurrently on the same queue when testing one strategy in isolation, because RabbitMQ distributes messages across competing consumers. Both examples assume the listener container is in `AUTO` mode.
 
-Lợi ích của transaction:
+Benefits of the transaction:
 
-1. Nếu database lỗi hoặc INSERT rollback, listener ném exception, RabbitMQ có thể xử lý retry/redelivery theo chính sách queue.
-2. Nếu INSERT COMMIT rồi tiến trình chết trước ACK, broker có thể redeliver; `PRIMARY KEY` khiến thao tác INSERT lần sau thành no-op, và listener ACK bản sao.
-3. Nếu ACK thành công nhưng worker nghiệp vụ chưa chạy, bản ghi `RECEIVED` vẫn nằm bền vững trong database và sẵn sàng được worker tìm thấy.
+1. If the database fails or `INSERT` rolls back, the listener throws an exception, allowing RabbitMQ to handle retries/redeliveries per queue policy.
+2. If `INSERT` COMMITs and the process crashes before ACK, the broker can redeliver; `PRIMARY KEY` makes the next `INSERT` a no-op, and the listener ACKs the duplicate.
+3. If ACK succeeds before the business worker runs, the `RECEIVED` record persists safely in the database ready to be picked up.
 
-**Không đánh dấu `PROCESSED` ngay ở listener** trong phương án inbox này: listener mới chỉ lưu request. Đánh dấu xong quá sớm có thể khiến hệ thống tuyên bố nghiệp vụ thành công trong khi worker chưa làm gì.
+**Do not mark `PROCESSED` in the listener** in this inbox approach: the listener has only saved the request. Marking completion too early could make the system report business success before the worker has done anything.
 
-### 6.3 Worker claim công việc không đụng nhau
+### 6.3 Worker Claiming Jobs Without Contention
 
-Khi có nhiều instance, cần tránh hai worker cùng lấy một hàng inbox. Trong PostgreSQL có thể dùng một lệnh **claim atomically** với `FOR UPDATE SKIP LOCKED`:
+With multiple instances, prevent two workers from picking up the same inbox row. In PostgreSQL, use an **atomic claim** query with `FOR UPDATE SKIP LOCKED`:
 
 ```sql
 WITH candidate AS (
@@ -490,9 +490,9 @@ WHERE i.consumer_name = c.consumer_name
 RETURNING i.consumer_name, i.event_id, i.payload, i.attempts;
 ```
 
-Worker chạy lệnh này **trong transaction ngắn**, COMMIT trạng thái claim, rồi mới thực hiện nghiệp vụ. `SKIP LOCKED` bỏ qua những hàng đang bị transaction khác khóa, thích hợp cho workload dạng queue trong database. Nếu không có dòng nào thỏa điều kiện, worker chờ đến lần polling tiếp theo. Đừng giữ transaction claim mở trong suốt một cuộc gọi HTTP kéo dài.
+The worker runs this statement **in a short transaction**, COMMITs the claimed state, and only then executes business logic. `SKIP LOCKED` skips rows locked by other transactions, making it well-suited for database-backed queue workloads. If no rows qualify, the worker waits until the next poll cycle. Never hold the claim transaction open across a long HTTP call.
 
-**Lease không tự bảo đảm chỉ có một worker thực thi mã.** Nếu worker A bị treo lâu hơn 60 giây, worker B có thể reclaim cùng event. Với **business effect trong chính database**, cần khóa row inbox lại và kiểm tra *claim token/fencing* (ví dụ `attempts` hoặc một `claim_version` tăng đơn điệu) trong **cùng transaction** với thay đổi nghiệp vụ:
+**A lease alone does not guarantee only one worker executes code.** If worker A stalls longer than 60 seconds, worker B can reclaim the same event. For **business effects inside the same database**, lock the inbox row again and verify a *claim token/fencing check* (such as `attempts` or a monotonically increasing `claim_version`) in **the same transaction** as the business mutation:
 
 ```text
 BEGIN;
@@ -501,123 +501,123 @@ SELECT state, attempts
  WHERE consumer_name = ? AND event_id = ?
  FOR UPDATE;
 
-Nếu state != PROCESSING hoặc attempts != claimedAttempt:
-    ROLLBACK / bỏ qua (đã mất quyền xử lý).
+If state != PROCESSING or attempts != claimedAttempt:
+    ROLLBACK / skip (ownership lost).
 
-Nếu hợp lệ:
-    cập nhật bảng nghiệp vụ bằng logic idempotent;
+If valid:
+    update business tables using idempotent logic;
     UPDATE inbox_messages
        SET state='PROCESSED', processed_at=now(), lease_until=NULL
      WHERE consumer_name=? AND event_id=?;
 COMMIT;
 ```
 
-Nếu dùng một update có điều kiện thay cho `SELECT FOR UPDATE`, phải bảo đảm điều kiện quyền sở hữu được đánh giá trong cùng transaction với hiệu ứng nghiệp vụ. **Không** đánh dấu `PROCESSED` trong transaction khác sau khi đã commit side effect mà không có bảo vệ idempotency bổ sung; crash ở khoảng trống đó có thể làm worker chạy lại side effect.
+If you use a conditional update instead of `SELECT FOR UPDATE`, ensure ownership is checked inside the same transaction as the business effect. **Never** mark `PROCESSED` in a separate transaction after committing side effects without extra idempotency protection; crashing in that gap can make another worker re-run the side effect.
 
-Khi nghiệp vụ chỉ thao tác trên cùng PostgreSQL, cách thực tế là giữ cả **kiểm tra quyền sở hữu**, **cập nhật dữ liệu** và **đánh dấu PROCESSED** trong một transaction. Nếu tiến trình chết trước COMMIT, các thay đổi rollback; nếu commit thành công nhưng worker mất kết nối ngay sau đó, bản ghi đã ở `PROCESSED` và không bị xử lý lại.
+When business logic only touches the same PostgreSQL instance, the practical pattern is keeping **ownership check**, **data update**, and **marking `PROCESSED`** in one transaction. If the process crashes before COMMIT, changes roll back; if commit succeeds and the worker disconnects right afterward, the record is already `PROCESSED` and will not be re-executed.
 
-### 6.4 Retry, backoff và trạng thái lỗi
+### 6.4 Retries, Backoff, and Error States
 
-Khi worker xử lý thất bại:
+When a worker fails to process:
 
-- Lỗi tạm thời: rollback transaction nghiệp vụ, sau đó ghi lại `last_error` và đặt `state=RECEIVED`, `available_at` trong tương lai ở **transaction riêng** theo chính sách backoff; chỉ thực hiện cập nhật này nếu worker còn sở hữu claim hiện tại.
-- Worker chết bất ngờ trước khi kịp ghi lỗi: hàng vẫn `PROCESSING`; lease hết hạn cho phép retry/reclaim.
-- Quá số lần retry hoặc gặp lỗi dữ liệu cố định: chuyển sang `FAILED`/quarantine, thông báo người vận hành và lưu đủ metadata để xử lý.
-- Khi nghiệp vụ thành công: trong cùng transaction với thay đổi dữ liệu, đặt `state=PROCESSED`, `processed_at=now()` và dọn lease.
+- Transient error: roll back the business transaction, then record `last_error` and set `state=RECEIVED` with `available_at` in the future in a **separate transaction** per backoff policy; apply this update only if the worker still owns the current claim.
+- Worker dies unexpectedly before recording the error: the row stays `PROCESSING`; lease expiration enables retry/reclaim.
+- Retries exhausted or permanent data error: transition to `FAILED`/quarantine, alert operators, and preserve enough metadata to resolve it.
+- On business success: in the same transaction as data updates, set `state=PROCESSED`, `processed_at=now()`, and clear the lease.
 
-**Không nhầm retry của inbox với retry của RabbitMQ:** khi listener đã ACK sau khi lưu inbox, broker không còn quản lý công việc nghiệp vụ phía worker. Vì vậy **DLQ RabbitMQ không tự nhận** các lỗi phát sinh sau ACK. Inbox cần lịch retry, ngưỡng thất bại và khu vực điều tra **riêng**. RabbitMQ DLQ vẫn hữu ích cho lỗi xảy ra **trước khi inbox COMMIT/ACK**, như message không hợp lệ hoặc lỗi lặp lại trong giai đoạn ingest.
+**Do not confuse inbox retries with RabbitMQ retries:** once the listener ACKs after saving to the inbox, the broker no longer manages the worker's business execution. Therefore **a RabbitMQ DLQ will not automatically receive** errors occurring after ACK. The inbox needs its own retry schedule, failure thresholds, and investigation area. A RabbitMQ DLQ remains useful for failures occurring **before inbox COMMIT/ACK**, such as malformed messages or repeated failures during ingestion.
 
-## 7. So sánh hai chiến lược
+## 7. Comparing the Two Strategies
 
-| Tiêu chí | Unique constraint + xử lý đồng bộ | Inbox bền vững + worker |
+| Criterion | Unique constraint + synchronous processing | Durable inbox + worker |
 | --- | --- | --- |
-| Thời điểm RabbitMQ ACK | Sau khi business transaction hoàn tất. | Sau khi request được ghi bền vững vào inbox. |
-| Bảng lưu dấu | Unique key tại bảng nghiệp vụ hoặc bảng `processed_messages`. | Bảng `inbox_messages` có payload, trạng thái và unique key. |
-| Công việc thích hợp | Thao tác DB ngắn, có thể commit chung. | Công việc cần trì hoãn, polling, backoff, theo dõi tiến độ hoặc throughput khác nhịp broker. |
-| Khi service chết sau DB COMMIT trước ACK | Broker redeliver; unique marker giúp no-op. | Broker redeliver; unique inbox giúp no-op. |
-| Khi ACK xong rồi worker chết | Không có worker tách rời. | Inbox còn trạng thái và cơ chế reclaim. |
-| Quan sát retry | Chủ yếu qua broker, listener log, DLQ. | Theo dõi `state`, `attempts`, `last_error`, tuổi hàng inbox, riêng với broker. |
-| Độ phức tạp | Thấp hơn khi thao tác trong một DB. | Cao hơn: cần polling, lease, claim, fencing, cleanup, theo dõi hàng kẹt. |
-| Side effect bên ngoài DB | Vẫn cần idempotency/outbox bên ngoài. | Vẫn cần idempotency/outbox bên ngoài; inbox không tự tạo exactly-once. |
+| RabbitMQ ACK timing | After the business transaction completes. | After the request is durably saved to the inbox. |
+| Marker storage | Unique key on business table or `processed_messages` table. | `inbox_messages` table with payload, state, and unique key. |
+| Best-suited work | Short DB operations that can commit together. | Work needing deferral, polling, backoff, progress tracking, or throughput decoupled from broker pace. |
+| Service crashes after DB COMMIT before ACK | Broker redelivers; unique marker makes it a no-op. | Broker redelivers; unique inbox makes it a no-op. |
+| Worker crashes after ACK | No separate worker. | Inbox keeps state and supports reclaim. |
+| Retry observability | Mainly via broker, listener logs, and DLQ. | Track `state`, `attempts`, `last_error`, and inbox row age independently of the broker. |
+| Complexity | Lower when operating within one DB. | Higher: requires polling, leases, claiming, fencing, cleanup, and stuck-row monitoring. |
+| Side effects outside DB | Still needs external idempotency/outbox. | Still needs external idempotency/outbox; inbox does not create exactly-once by itself. |
 
-**Quy tắc chọn:** nếu nghiệp vụ chỉ gồm cập nhật vài bảng **trong cùng datasource**, marker + unique constraint trong một transaction là điểm xuất phát đơn giản. Nếu nhận message cần nhanh và công việc xử lý có vòng đời độc lập, inbox giúp tách thời điểm **durably accepted** và **processed** một cách minh bạch.
+**Selection rule:** if the business work only updates a few tables **in the same datasource**, marker + unique constraint in a single transaction is a simple starting point. If message ingestion must be fast and execution has an independent lifecycle, an inbox transparently separates **durably accepted** from **processed**.
 
-## 8. Trường hợp khó: HTTP, thanh toán và publish message mới
+## 8. Hard Cases: HTTP, Payments, and Publishing New Messages
 
-Unique constraint/transaction của PostgreSQL chỉ bảo vệ được những thay đổi **nằm trong transaction PostgreSQL đó**. Ví dụ:
+PostgreSQL unique constraints and transactions only protect changes **within that PostgreSQL transaction**. For example:
 
 ```text
 BEGIN database transaction
 INSERT processed_messages(eventId=evt-1042)
-POST /charge tới payment provider      <-- side effect bên ngoài DB
+POST /charge to payment provider      <-- side effect outside DB
 COMMIT database
 ```
 
-Nếu provider đã charge nhưng database rollback, lần retry có thể charge thêm lần nữa. Inbox không tự giải quyết được tình huống này: worker cũng có thể gọi provider xong rồi crash trước khi ghi `PROCESSED`.
+If the provider already charged the card and the database rolls back, a retry can charge a second time. An inbox alone does not solve this either: a worker could also call the provider and crash before writing `PROCESSED`.
 
-Với side effect bên ngoài, cần một hoặc nhiều cơ chế sau:
+For external side effects, use one or more of the following:
 
-1. **Idempotency key tại hệ thống đích:** truyền cùng `eventId` hoặc một mã nghiệp vụ được provider hỗ trợ, để yêu cầu lặp không tạo thêm hiệu ứng.
-2. **Transactional outbox** khi cần phát message ra RabbitMQ từ một transaction DB: lưu một bản ghi outbound trong **cùng transaction** với thay đổi nghiệp vụ, rồi publisher riêng gửi theo retry/publisher confirms. Consumer downstream vẫn phải idempotent vì outbox publisher có thể gửi lại.
-3. **Saga/compensation** nếu tác vụ liên quan nhiều dịch vụ với hiệu ứng không thể gói trong một transaction.
-4. **Tra cứu trạng thái bằng operation ID** trước khi retry một tác vụ có kết quả không chắc chắn, nếu hệ thống đích hỗ trợ.
+1. **Idempotency key at the target system:** pass the same `eventId` or a provider-supported business key so repeated requests produce no extra effect.
+2. **Transactional outbox** when publishing messages to RabbitMQ from a DB transaction: save an outbound record in **the same transaction** as business changes, then have a separate publisher send with retries and publisher confirms. Downstream consumers must still be idempotent because the outbox publisher may resend.
+3. **Saga/compensation** when a task spans multiple services with effects that cannot be wrapped in one transaction.
+4. **Status lookup by operation ID** before retrying an action with an uncertain outcome, if supported by the target system.
 
-**Inbox và outbox giải quyết hai hướng khác nhau:** inbox lưu dấu **message đến**; outbox lưu ý định **message cần phát đi** sau khi transaction nghiệp vụ commit. Một hệ thống độ tin cậy cao có thể dùng cả hai cùng với unique constraints và idempotency keys.
+**Inbox and outbox address opposite directions:** an inbox tracks **incoming messages**; an outbox records the intent for **outgoing messages** after a business transaction commits. A high-reliability system can combine both alongside unique constraints and idempotency keys.
 
-## 9. Những lỗi dễ mắc khi triển khai
+## 9. Common Implementation Mistakes
 
-| Lỗi thiết kế | Hậu quả | Cách sửa |
+| Design mistake | Consequence | Fix |
 | --- | --- | --- |
-| `if (!exists(eventId)) update()` nhưng thiếu unique key | Hai consumer cùng thấy "chưa có" và cùng xử lý. | Đặt unique constraint tại DB và insert/claim atomically. |
-| Commit marker trước business update | Business lỗi nhưng bản sao bị xem là đã xử lý. | Marker và business effect phải cùng transaction. |
-| ACK trước khi database COMMIT | Consumer chết khiến message mất trong khi DB chưa lưu. | Dùng AUTO ACK sau khi service transaction hoàn tất hoặc MANUAL ACK sau commit. |
-| Xóa marker quá sớm | Bản sao tới muộn vượt qua hàng rào chống trùng. | Chọn retention theo cửa sổ replay/retry và hợp đồng event ID. |
-| Mỗi lần retry tự tạo `eventId` mới | Cùng nghiệp vụ bị xử lý nhiều lần. | Giữ event ID ổn định qua mọi lần phát lại. |
-| Dùng `messageId` không có hợp đồng ổn định | Client republish tạo ID mới, dedup thất bại. | Dùng event ID nghiệp vụ tường minh. |
-| Cùng `eventId` nhưng payload khác, âm thầm bỏ qua | Che giấu xung đột dữ liệu hoặc lỗi producer. | Kiểm tra signature/payload và đưa collision vào quarantine. |
-| Inbox ACK rồi không có worker/retry | Inbox trở thành kho lưu công việc mãi không hoàn thành. | Có worker, health checks, lag metrics, retry và owner vận hành. |
-| Lease hết hạn nhưng worker cũ vẫn ghi dữ liệu | Hai worker có thể tạo side effect trùng. | Kiểm tra claim token/fencing trong transaction, kết hợp idempotency. |
-| Retry nóng vô hạn khi DB lỗi | Tăng CPU/network, làm queue nghẽn. | Backoff, giới hạn retry, DLQ hoặc trạng thái FAILED. |
-| Cho rằng DB transaction bao trùm HTTP/RabbitTemplate publish | Có thể tạo hiệu ứng ngoài DB mà transaction rollback không khôi phục được. | Idempotency ở đích, outbox hoặc saga. |
+| `if (!exists(eventId)) update()` without a unique key | Two consumers both see "not found" and both execute. | Enforce a unique constraint in the DB and insert/claim atomically. |
+| Commit marker before business update | Business fails while duplicate is treated as already processed. | Marker and business effect must share the same transaction. |
+| ACK before database COMMIT | Consumer crash loses message while DB has not saved it. | Use AUTO ACK after service transaction completes or MANUAL ACK after commit. |
+| Delete markers too early | Late duplicates bypass deduplication guards. | Size retention to the replay/retry window and event ID contract. |
+| Generate a new `eventId` on each retry | Same business work executes multiple times. | Keep event ID stable across all redeliveries/replays. |
+| Rely on `messageId` without a stable contract | Client republish generates a new ID, breaking dedup. | Use an explicit business event ID. |
+| Same `eventId`, different payload, silently ignored | Hides data corruption or producer bugs. | Verify signature/payload and quarantine collisions. |
+| Inbox ACKs without active worker/retry | Inbox becomes a graveyard of unfinished work. | Provide workers, health checks, lag metrics, retries, and an operational owner. |
+| Lease expires while old worker still writes | Two workers can cause duplicate side effects. | Check claim token/fencing inside the transaction alongside idempotency. |
+| Infinite hot retry on DB errors | Spikes CPU/network and clogs queues. | Use backoff, retry limits, DLQ, or `FAILED` state. |
+| Assuming DB transaction covers HTTP/`RabbitTemplate` publish | Can cause external effects that DB rollback cannot undo. | Target-side idempotency, outbox, or saga. |
 
-### Lưu dấu bao lâu?
+### How long should markers be retained?
 
-Không có TTL chung. Nếu message có thể bị phát lại theo lịch sử dài (replay, DLQ re-drive, migration, publisher retry kéo dài), xóa `processed_messages` ngay sau vài giờ có thể cho phép event cũ chạy lần hai. Có thể:
+There is no universal TTL. If messages can be replayed across long histories (replays, DLQ redrives, migrations, prolonged publisher retries), deleting `processed_messages` after a few hours lets old events run a second time. Options include:
 
-- Giữ marker ít nhất bằng **cửa sổ replay tối đa được hỗ trợ**, cộng biên an toàn.
-- Dùng khóa nghiệp vụ vĩnh viễn (như unique `orderId` hoặc `paymentOperationId`) nếu bất biến đó phải tồn tại mãi.
-- Partition/archive marker cũ theo chính sách, chỉ xóa khi có cơ chế khác ngăn event lịch sử chạy lại.
-- Tránh lưu payload chứa dữ liệu nhạy cảm không cần thiết; cân nhắc mã hóa, giới hạn quyền đọc và chính sách retention.
+- Keep markers for at least the **maximum supported replay window**, plus a safety margin.
+- Use permanent business keys (such as unique `orderId` or `paymentOperationId`) if that invariant must hold forever.
+- Partition/archive old markers per policy, deleting only when another mechanism prevents historical events from re-running.
+- Avoid storing payloads with unnecessary sensitive data; consider encryption, restricted read access, and retention policies.
 
-## 10. Quan sát và đo lường
+## 10. Observability and Measurement
 
-Một pipeline có marker/inbox cần biết **đã nhận**, **đã lưu**, **đã xử lý** và **đã ACK** là các mốc khác nhau.
+A pipeline using markers or an inbox must distinguish **received**, **persisted**, **processed**, and **ACKed** as separate milestones.
 
-Các metric/log hữu ích:
+Useful metrics/logs:
 
-- `consumer_name`, `event_id`, `order_id`, `messageId`, correlation ID và queue nguồn.
-- `dedup_hits_total`: số lần gặp event ID đã xử lý/lưu.
-- `id_collision_total`: số event ID trùng nhưng payload khác.
-- `business_processing_failed_total` và thời gian transaction DB.
-- Với inbox: số hàng theo `state`, tuổi hàng `RECEIVED` cũ nhất, `attempts`, số lease hết hạn, thời gian từ nhận đến `PROCESSED`.
-- Với RabbitMQ: queue depth, unacked, redeliveries, DLQ, consumer failures và tỷ lệ retry.
+- `consumer_name`, `event_id`, `order_id`, `messageId`, correlation ID, and source queue.
+- `dedup_hits_total`: count of encounters with an already-processed/stored event ID.
+- `id_collision_total`: count of duplicate event IDs with differing payloads.
+- `business_processing_failed_total` and DB transaction duration.
+- For inbox: row counts by `state`, age of oldest `RECEIVED` row, `attempts`, expired leases, and time from receipt to `PROCESSED`.
+- For RabbitMQ: queue depth, unacked count, redeliveries, DLQ depth, consumer failures, and retry rates.
 
-Các metric không thay thế invariant ở database. Đếm `redelivered=true` không đồng nghĩa đã xảy ra duplicate business effect. Nếu broker redelivery nhưng unique marker khiến tác động trở thành no-op, đó là **hành vi mong muốn**.
+Metrics do not replace database invariants. Counting `redelivered=true` does not mean a duplicate business effect happened. When the broker redelivers and the unique marker turns the operation into a no-op, that is the **intended behavior**.
 
-## 11. Bài thực hành: chứng minh tác động nghiệp vụ chỉ xảy ra một lần
+## 11. Hands-On Lab: Proving Business Effects Happen Only Once
 
-Dùng RabbitMQ thử nghiệm, PostgreSQL và ứng dụng Spring Boot theo mục 5. Những bước này có thể thực hiện với một hoặc nhiều instance consumer.
+Use a test RabbitMQ instance, PostgreSQL, and the Spring Boot application from section 5. These steps can be run with one or multiple consumer instances.
 
-### Phần A — unique marker
+### Part A — unique marker
 
-1. Tạo `inventory`, `processed_messages` và seed `SKU-42` với `reserved_units=0`.
-2. Publish JSON có `eventId=evt-1042`, `sku=SKU-42`, `units=3` qua `RabbitTemplate` tới `inventory.reserve.q`.
-3. Chờ listener hoàn tất, đọc lại bảng: `reserved_units=3`, tồn tại một marker `(inventory-reserver, evt-1042)`.
-4. Publish **y hệt** event lần thứ hai, giữ nguyên `eventId`. Giá trị `reserved_units` phải **vẫn là 3**.
-5. Publish `evt-1042` nhưng đổi `units=7`. Quan sát lỗi collision, không tăng `reserved_units`. Cấu hình giới hạn retry/DLQ để bản ghi dữ liệu sai không bị requeue nóng.
-6. Publish `evt-1043` với `units=2`. Giá trị mới phải là `5` nếu không có thao tác nào khác.
+1. Create `inventory` and `processed_messages`, and seed `SKU-42` with `reserved_units=0`.
+2. Publish JSON with `eventId=evt-1042`, `sku=SKU-42`, `units=3` via `RabbitTemplate` to `inventory.reserve.q`.
+3. Wait for the listener to finish and query the tables: `reserved_units=3`, and one marker `(inventory-reserver, evt-1042)` exists.
+4. Publish the **exact same** event a second time, preserving `eventId`. `reserved_units` must **still be 3**.
+5. Publish `evt-1042` with `units=7`. Observe the collision error without incrementing `reserved_units`. Configure retry limits/DLQ so invalid records do not hot-loop.
+6. Publish `evt-1043` with `units=2`. The new value should be `5` assuming no other operations ran.
 
-Truy vấn kiểm chứng:
+Verification queries:
 
 ```sql
 SELECT sku, reserved_units
@@ -629,42 +629,42 @@ FROM processed_messages
 ORDER BY processed_at;
 ```
 
-### Phần B — thử concurrency
+### Part B — concurrency test
 
-Chạy hai instance của cùng consumer logic, cùng nghe `inventory.reserve.q`. Publish nhiều bản sao của cùng một `eventId`, hoặc dùng công cụ test gọi hai transaction đồng thời. Kết quả mong muốn là **chỉ một transaction tạo marker và thực hiện business update**. Đừng chứng minh độ an toàn chỉ bằng cách thấy hai request "không trùng thời gian" trong log; thử tải đồng thời thực sự.
+Run two instances of the same consumer logic, both listening on `inventory.reserve.q`. Publish multiple copies of the same `eventId`, or use a test harness to fire two concurrent transactions. Expected outcome: **only one transaction creates the marker and performs the business update**. Do not claim safety merely because two requests happened "not to overlap in time" in logs; test under true concurrency.
 
-### Phần C — mô phỏng crash
+### Part C — crash simulation
 
-Đặt điểm dừng thử nghiệm **sau khi service transaction đã commit nhưng trước khi delivery được ACK**, ví dụ dùng container MANUAL trong một bản thử nghiệm riêng để cố tình bỏ ACK rồi đóng connection. Khi broker giao lại message, unique marker phải khiến nghiệp vụ no-op. Không dùng mã bỏ ACK trong hệ thống production.
+Insert a test breakpoint **after the service transaction commits but before the delivery is ACKed**, for instance using a `MANUAL` container in an isolated test to deliberately skip ACK and close the connection. When the broker redelivers the message, the unique marker must make the business operation a no-op. Never leave ACK-skipping code in production.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Crash trước COMMIT | Marker và business update rollback; redelivery thực hiện lại từ đầu. |
-| Crash sau COMMIT trước ACK | Redelivery; marker đã tồn tại; **không cộng units lần nữa**. |
-| Hai consumer chạy đồng thời | Unique constraint cho phép một tác động thành công. |
-| Duplicate cùng payload | Không có tác động mới; listener có thể ACK. |
-| Same ID khác payload | Báo collision; không thay đổi dữ liệu. |
+| Crash before COMMIT | Marker and business update roll back; redelivery executes from the beginning. |
+| Crash after COMMIT before ACK | Redelivery; marker already exists; **do not add units again**. |
+| Two consumers running concurrently | Unique constraint allows one effect to succeed. |
+| Duplicate with same payload | No new effect; listener can ACK. |
+| Same ID, different payload | Report collision; do not mutate data. |
 
-### Phần D — inbox
+### Part D — inbox
 
-Thay listener đồng bộ bằng `InboxReceiver` của mục 6. Publish một event, xác nhận đã có bản ghi `RECEIVED` **trước khi** chạy worker. Cho worker claim rồi xử lý cùng với việc cập nhật `PROCESSED` trong transaction. Thử tắt worker khi hàng đang `PROCESSING` và quan sát nó được reclaim sau `lease_until`. Thử gửi lại cùng event sau khi inbox đã commit: chỉ một hàng tồn tại, không tăng số lần tác động nghiệp vụ.
+Replace the synchronous listener with `InboxReceiver` from section 6. Publish an event and confirm a `RECEIVED` record exists **before** starting the worker. Let the worker claim and process it alongside updating `PROCESSED` in a transaction. Stop the worker while a row is `PROCESSING` and observe it get reclaimed after `lease_until`. Resend the same event after the inbox committed: only one row exists, and the business effect count does not increase.
 
-**Điều cần nộp khi tự học:** log có `eventId` và số lần delivery; ảnh chụp/truy vấn hai bảng; bảng mô tả các điểm crash; giải thích vì sao không cần broker đảm bảo exactly-once để business effect vẫn idempotent trong phạm vi DB.
+**Self-study deliverables:** logs containing `eventId` and delivery counts; query snapshots of both tables; a table describing crash points; an explanation of why broker-level exactly-once guarantees are unnecessary for database-scoped business effects to remain idempotent.
 
-## 12. Ghi nhớ cốt lõi
+## 12. Key Takeaways
 
-- RabbitMQ và database có hai cơ chế xác nhận riêng; **COMMIT rồi mất ACK** vẫn có thể dẫn đến redelivery.
-- **Event ID ổn định + unique constraint** là hàng rào chống trùng cốt lõi; đừng dùng `deliveryTag` hoặc `redelivered` làm khóa idempotency.
-- Với **marker đồng bộ**, ghi marker và thay đổi nghiệp vụ **trong cùng DB transaction**. Chỉ transaction insert marker thành công mới được phép tạo tác động.
-- Với **inbox**, listener ACK sau khi bản ghi inbox **đã lưu bền vững**; một worker khác xử lý nghiệp vụ và cập nhật trạng thái với retry, lease, fencing và transaction phù hợp.
-- **Inbox chưa xử lý xong không đồng nghĩa đã hoàn thành nghiệp vụ.** Phải giám sát các hàng tồn, hàng lỗi và quyền sở hữu worker.
-- Unique constraint/inbox không làm side effect HTTP, thanh toán hay publish RabbitMQ trở thành atomic với DB; cần **idempotency ở đích**, **outbox** hoặc giao thức bù trừ tương ứng.
+- RabbitMQ and the database have two separate confirmation mechanisms; **COMMIT followed by a lost ACK** can still cause redelivery.
+- **Stable event ID + unique constraint** is the core deduplication barrier; do not use `deliveryTag` or `redelivered` as an idempotency key.
+- With **synchronous markers**, write the marker and business changes **in the same DB transaction**. Only the transaction that successfully inserts the marker may apply the effect.
+- With an **inbox**, the listener ACKs after the inbox row **is durably persisted**; a separate worker executes the business logic and updates state with appropriate retries, leases, fencing, and transactions.
+- **An unprocessed inbox row does not mean business work is complete.** Monitor pending rows, failed rows, and worker ownership.
+- Unique constraints/inboxes do not make HTTP calls, payments, or RabbitMQ publishes atomic with the DB; pair them with **target-side idempotency**, an **outbox**, or compensating protocols.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK, redelivery, publisher confirms và tình huống duplicate.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): thiết kế consumer idempotent, publisher retry và ranh giới trách nhiệm.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode.AUTO`, `MANUAL`, `NONE` và hành vi container.
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): transaction của RabbitMQ, database và giới hạn của việc đồng bộ transaction.
-- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): unique constraint và xử lý trùng atomically.
-- [PostgreSQL — SELECT / FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html): khóa hàng và mô hình claim công việc song song.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK, redelivery, publisher confirms, and duplicate scenarios.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): designing idempotent consumers, publisher retries, and responsibility boundaries.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode.AUTO`, `MANUAL`, `NONE`, and container behavior.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): RabbitMQ transactions, database transactions, and transaction synchronization limits.
+- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): unique constraints and atomic duplicate handling.
+- [PostgreSQL — SELECT / FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html): row locking and parallel job-claiming patterns.

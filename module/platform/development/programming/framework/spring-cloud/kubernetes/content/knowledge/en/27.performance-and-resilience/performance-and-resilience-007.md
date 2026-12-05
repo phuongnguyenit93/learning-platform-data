@@ -1,165 +1,165 @@
-# Ứng xử với dữ liệu đã có khi API server tạm thời không truy cập được
+# Handling Existing Data When the API Server Is Temporarily Unreachable
 
-## 1. Mục tiêu và tình huống
+## 1. Objectives and Scenario
 
-Trong chương **Hiệu năng và độ bền** của module **SPRING_CLOUD_KUBERNETES**, bài này giải quyết một câu hỏi cụ thể: ứng dụng đã đọc được cấu hình và thông tin dịch vụ, sau đó mất kết nối với Kubernetes API server, thì nên tiếp tục phục vụ bằng dữ liệu nào?
+In the **Performance and Resilience** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson answers a specific question: once an application has already loaded configuration and service metadata and then loses connectivity to the Kubernetes API server, which data should it continue serving with?
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cấu hình đang có hiệu lực, cache discovery và dữ liệu do Kubernetes chiếu vào container.
-- Đặt giới hạn sử dụng dữ liệu cũ theo từng nghiệp vụ.
-- Tách lỗi đồng bộ nền khỏi lỗi xử lý yêu cầu.
-- Xử lý phục hồi mà không giữ lại endpoint đã bị xóa hoặc áp dụng cấu hình chưa hợp lệ.
-- Thiết kế liveness, readiness và quan sát trạng thái phù hợp.
+- Distinguish active configuration, discovery caches, and Kubernetes-projected container data.
+- Set staleness bounds per business capability.
+- Separate background synchronization failures from request-handling failures.
+- Handle recovery without retaining deleted endpoints or applying invalid configuration.
+- Design appropriate liveness, readiness, and state observability.
 
-Ví dụ xuyên suốt: `order-api` gọi `inventory-api`, đọc cấu hình hiển thị từ ConfigMap và dùng thông tin xác thực từ Secret. Lúc 10:00, ứng dụng đã hoạt động bình thường. Lúc 10:02, riêng đường kết nối từ ứng dụng tới API server bị gián đoạn; mạng tới các dịch vụ nghiệp vụ vẫn hoạt động.
+Running example: `order-api` calls `inventory-api`, reads display settings from a ConfigMap, and uses credentials from a Secret. At 10:00, the application is operating normally. At 10:02, only the connection path from the application to the API server is disrupted; networking to business services still works.
 
-Đây là sự cố ở đường quản lý. Nó chưa đủ để kết luận rằng các Pod đích, cơ sở dữ liệu hoặc toàn bộ mạng trong cluster đều hỏng. Ngược lại, việc một yêu cầu nghiệp vụ vẫn thành công cũng chưa chứng minh thông tin discovery và cấu hình đang mới.
+This is a control-plane path incident. It is not enough to conclude that target Pods, databases, or the entire cluster network are broken. Conversely, a business request succeeding does not prove discovery and configuration data are fresh.
 
-**Nguyên tắc của bài:** chỉ tiếp tục dùng dữ liệu đã được chấp nhận nếu dữ liệu đó còn phù hợp với hợp đồng nghiệp vụ, giới hạn độ cũ và yêu cầu bảo mật. Không biến việc mất kết nối thành giấy phép sử dụng mọi dữ liệu cũ vô thời hạn.
+**Lesson principle:** only continue using previously accepted data if it still satisfies the business contract, staleness limits, and security requirements. Never treat a disconnect as a license to use all stale data indefinitely.
 
-## 2. “Dữ liệu đã có” đang nằm ở đâu?
+## 2. Where Does "Existing Data" Live?
 
-Cần xác định đúng nơi giữ dữ liệu trước khi thiết kế fallback.
+Identify exactly where data is held before designing fallbacks.
 
-| Loại dữ liệu | Nơi thường tồn tại | Khi API server không truy cập được | Điều không thể suy ra |
+| Data type | Where it typically lives | When the API server is unreachable | What cannot be inferred |
 | --- | --- | --- | --- |
-| Cấu hình đã nạp vào Spring | `Environment`, đối tượng cấu hình hoặc bean đang dùng | Giá trị hiện hành có thể tiếp tục được dùng nếu ứng dụng chưa thay thế hoặc hủy nó | Giá trị đó vẫn là phiên bản được quản trị viên mong muốn |
-| Danh mục dịch vụ | Informer/lister hoặc cơ chế lưu trữ của discovery implementation | Kết quả phụ thuộc client, trạng thái đồng bộ và phiên bản | Mọi lời gọi `DiscoveryClient` đều có fallback thành công |
-| Danh sách instance trong LoadBalancer | Cache hoặc chuỗi `ServiceInstanceListSupplier` | Có thể vẫn còn danh sách trước đó | Các địa chỉ trong danh sách vẫn sống |
-| ConfigMap/Secret đã mount | Tệp trong container, do kubelet quản lý | Ứng dụng có thể còn đọc được nội dung đã chiếu | Tệp đã nhận được thay đổi mới nhất từ API |
-| Biến môi trường của tiến trình | Môi trường được thiết lập khi container khởi động | Giá trị hiện có không tự biến mất do lỗi API | Một lần refresh Spring sẽ cập nhật lại môi trường container |
-| Snapshot do ứng dụng quản lý | Bộ nhớ của tiến trình hoặc kho lưu riêng được thiết kế rõ ràng | Có thể dùng theo chính sách do ứng dụng đặt ra | Snapshot trong RAM sẽ tồn tại sau khi Pod bị thay thế |
+| Configuration loaded into Spring | `Environment`, config objects, or active beans | Active values may continue to be used if the app has not replaced or cleared them | Those values are still the administrator's desired version |
+| Service catalog | Informer/lister or storage mechanism of the discovery implementation | Results depend on client, sync state, and version | Every `DiscoveryClient` call has a working fallback |
+| LoadBalancer instance list | Cache or `ServiceInstanceListSupplier` chain | Previous list may still remain | Addresses in the list are still alive |
+| Mounted ConfigMap/Secret | Files in the container, managed by kubelet | Application may still read already-projected contents | Files have received the latest API changes |
+| Process environment variables | Environment set at container startup | Existing values do not vanish on API errors | A Spring refresh will update container env vars |
+| Application-managed snapshot | Process memory or an explicitly designed separate store | Can be used per application-defined policy | In-memory snapshots survive Pod replacement |
 
-Đối với ConfigMap, giá trị qua biến môi trường không tự cập nhật; volume thông thường có cơ chế cập nhật trễ và mount qua `subPath` không nhận cập nhật tự động. Các đường truyền này có hành vi khác nhau. Xem [ConfigMaps của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+For ConfigMaps, values passed via environment variables do not auto-update; normal volumes update asynchronously with delay, and `subPath` mounts do not receive automatic updates. These delivery paths behave differently. See [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Với Secret volume, Kubernetes cũng dùng cơ chế cập nhật nhất quán cuối cùng; Secret bắt buộc chưa có có thể ngăn container khởi động. Vì vậy, không coi việc Pod đang chạy bằng Secret đã mount là bảo đảm rằng Pod mới cũng khởi động được trong cùng sự cố. Xem [Secrets của Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
+For Secret volumes, Kubernetes also uses eventual consistency; a missing required Secret can block container startup. Therefore, do not treat a Pod running with a mounted Secret as proof that a new Pod can start during the same outage. See [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
 
-### 2.1. Phân biệt dữ liệu nghiệp vụ với metadata Kubernetes
+### 2.1. Distinguish Business Data from Kubernetes Metadata
 
-Cache service chỉ biết địa chỉ và metadata để chọn đích. Nó không chứng minh số lượng tồn kho còn đúng, quyền thanh toán còn hiệu lực hoặc một giao dịch đã hoàn tất.
+A service cache knows only addresses and metadata for target selection. It does not prove inventory counts are accurate, payment authorizations remain valid, or a transaction succeeded.
 
-Trong ví dụ:
+In our example:
 
-- Có thể dùng cấu hình banner đã nạp để tiếp tục trả trang.
-- Có thể thử gọi một instance `inventory-api` đã biết với timeout ngắn.
-- Không được suy từ “đã biết địa chỉ inventory” thành “hàng vẫn còn”.
-- Không được trả kết quả đặt hàng thành công nếu chưa có xác nhận nghiệp vụ cần thiết.
+- You may use an already-loaded banner configuration to keep rendering pages.
+- You may try calling a known `inventory-api` instance with a short timeout.
+- You must not infer from "inventory address is known" that "stock is still available."
+- You must not return order-placement success without required business confirmation.
 
-Fallback ở lớp hạ tầng phải giữ nguyên ý nghĩa của API nghiệp vụ.
+Infrastructure-layer fallbacks must preserve business API semantics.
 
-## 3. Phân biệt khởi động mới với tiến trình đang chạy
+## 3. Distinguish Fresh Startup from a Running Process
 
-### 3.1. Tiến trình đã có trạng thái hợp lệ
+### 3.1. Process Already Holding Valid State
 
-Ứng dụng đã hoàn tất khởi động và chấp nhận cấu hình `display-v12`. Khi lần đọc tiếp theo bị timeout, một chính sách do ứng dụng thiết kế có thể:
+The application has finished starting up and accepted configuration `display-v12`. When the next read times out, an application-designed policy can:
 
-1. Giữ nguyên cấu hình đang có hiệu lực.
-2. Ghi nhận việc mất khả năng xác nhận dữ liệu mới.
-3. Tiếp tục những chức năng được phép dùng cấu hình đó.
-4. Thử đồng bộ lại ở nền với nhịp hữu hạn.
-5. Chặn riêng chức năng vượt giới hạn an toàn.
+1. Keep the currently active configuration.
+2. Record the loss of ability to confirm fresh data.
+3. Continue functions permitted to use that configuration.
+4. Attempt background resynchronization at a bounded cadence.
+5. Block specific functions that exceed safety bounds.
 
-Chính sách này thường được gọi là sử dụng **last-known-good**, tức bản dữ liệu gần nhất đã được kiểm tra và chấp nhận. “Gần nhất” không đồng nghĩa với “vẫn đúng ở hiện tại”.
+This policy is commonly called using **last-known-good**, meaning the most recent dataset that was validated and accepted. "Most recent" does not mean "still currently accurate."
 
-### 3.2. Tiến trình chưa từng nạp được dữ liệu
+### 3.2. Process That Has Never Loaded Data
 
-Pod mới hoặc tiến trình vừa khởi động lại có thể chưa có cấu hình bắt buộc hay snapshot discovery. Khi đó không có dữ liệu tốt trước đó để dùng.
+A new Pod or recently restarted process may lack required configuration or a discovery snapshot. In that case, there is no prior good data to fall back to.
 
-Phân biệt ba lựa chọn triển khai:
+Distinguish these deployment choices:
 
-| Dữ liệu cần lúc khởi động | Cách xử lý hợp lý |
+| Data needed at startup | Reasonable handling |
 | --- | --- |
-| Cấu hình bắt buộc ảnh hưởng tính đúng đắn | Không nhận lưu lượng khi chưa có cấu hình hợp lệ; có thể dừng khởi động theo chính sách |
-| Cấu hình phụ trợ có giá trị mặc định được duyệt | Khởi động với mặc định và công bố rõ nguồn cấu hình |
-| Danh mục discovery chưa đồng bộ | Tuân theo yêu cầu khởi tạo của implementation; không giả lập thành đã đồng bộ |
-| Secret bắt buộc chưa khả dụng | Không thay bằng mật khẩu rỗng hoặc thông tin xác thực bịa ra |
+| Required config affecting correctness | Do not accept traffic until valid config exists; may fail startup per policy |
+| Secondary config with approved defaults | Start with defaults and explicitly expose the config source |
+| Unsynced discovery catalog | Follow the implementation's initialization contract; do not fake a synced state |
+| Required Secret unavailable | Never substitute empty passwords or fabricated credentials |
 
-Thuộc tính `spring.cloud.kubernetes.discovery.cache-loading-timeout-seconds` được tài liệu mô tả là thời hạn khởi tạo cache discovery, có thể làm ứng dụng dừng khởi động khi vượt hạn. Nó không phải thời gian cho phép sử dụng endpoint cũ khi ứng dụng đang chạy. Xem [phụ lục thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+The property `spring.cloud.kubernetes.discovery.cache-loading-timeout-seconds` is documented as the discovery cache initialization timeout, which can fail startup when exceeded. It is not a grace period allowing stale endpoints once the application is running. See [Spring Cloud Kubernetes properties appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Một Pod đang sống bằng dữ liệu trong RAM và một Pod mới chưa có RAM đó có thể biểu hiện rất khác nhau. Vì thế, restart hàng loạt trong sự cố API có thể làm giảm thêm năng lực phục vụ.
+A Pod surviving on in-RAM data and a new Pod lacking that RAM can behave very differently. Consequently, mass restarts during an API outage can further shrink serving capacity.
 
-## 4. Thiết kế chính sách độ cũ theo phạm vi dữ liệu
+## 4. Designing Staleness Policies by Data Scope
 
-### 4.1. Ba câu hỏi cần trả lời
+### 4.1. Three Questions to Answer
 
-Với mỗi nhóm dữ liệu, xác định:
+For each data group, determine:
 
-1. **Dữ liệu đã được chấp nhận chưa?** Một phản hồi có mã HTTP thành công nhưng nội dung không hợp lệ chưa phải dữ liệu dùng được.
-2. **Độ cũ được tính từ bằng chứng nào?** Đọc lại chính cache của mình không tạo bằng chứng về trạng thái API.
-3. **Hậu quả của việc dùng sai là gì?** Sai màu giao diện khác với sai quyền truy cập hoặc dùng credential đã bị thu hồi.
+1. **Has the data been accepted?** A response with a successful HTTP code but invalid content is not usable data.
+2. **What evidence establishes age?** Re-reading your own cache creates no evidence of API state.
+3. **What is the consequence of using wrong data?** A wrong UI color differs from wrong access permissions or using revoked credentials.
 
-Bảng sau là **chính sách minh họa do ứng dụng đặt ra**, không phải mặc định của Spring Cloud Kubernetes.
+The table below is an **illustrative application-defined policy**, not a Spring Cloud Kubernetes default.
 
-| Nhóm dữ liệu | Khi không xác nhận được bản mới | Giới hạn minh họa | Khi vượt giới hạn |
+| Data group | When a new version cannot be confirmed | Illustrative limit | When limit is exceeded |
 | --- | --- | --- | --- |
-| Cấu hình hiển thị không nhạy cảm | Giữ bản hợp lệ gần nhất | 30 phút | Dùng giao diện mặc định được duyệt |
-| Instance của dịch vụ đọc dữ liệu | Cho phép thử endpoint đã biết | 60 giây | Từ chối thao tác phụ thuộc discovery này hoặc dùng đường dự phòng đã thiết kế |
-| Cấu hình quyết định một thao tác nhạy cảm | Chỉ tiếp tục nếu hợp đồng cho phép độ trễ | Có thể bằng 0 | Chặn thao tác liên quan |
-| Credential đã nạp | Chỉ dùng trong thời hạn và chính sách còn hiệu lực | Không vượt hạn của credential; có thể ngắn hơn | Ngừng thao tác cần credential đó |
+| Non-sensitive display config | Retain last known valid copy | 30 minutes | Fall back to approved default UI |
+| Data-reading service instances | Allow trying known endpoints | 60 seconds | Reject operations depending on this discovery or use designed fallback path |
+| Config governing a sensitive operation | Continue only if contract permits lag | Can be 0 | Block the affected operation |
+| Loaded credentials | Use only while lifetime and policy remain valid | Never exceed credential expiry; may be shorter | Stop operations requiring those credentials |
 
-Các con số phải xuất phát từ đặc điểm hệ thống. Dịch vụ thay Pod thường xuyên cần cách xử lý endpoint khác dịch vụ có địa chỉ ít biến động.
+Numbers must derive from system characteristics. A service replacing Pods frequently needs different endpoint handling than one with relatively static addresses.
 
-### 4.2. Phân biệt những loại thời gian
+### 4.2. Distinguish Different Kinds of Time
 
-- **Thời điểm dữ liệu thay đổi:** lần cuối nội dung tài nguyên thay đổi.
-- **Thời điểm xác nhận đồng bộ:** lần cuối adapter xác nhận thành công trạng thái của đúng phạm vi dữ liệu.
-- **Thời điểm sử dụng:** lần cuối request đọc dữ liệu cục bộ.
-- **Thời điểm phát hiện lỗi:** lần đầu ứng dụng quan sát thấy một vấn đề.
+- **Data change time:** the last time the resource's contents changed.
+- **Sync confirmation time:** the last time the adapter successfully confirmed state for that exact data scope.
+- **Usage time:** the last time a request read local data.
+- **Error detection time:** when the application first observed a problem.
 
-Một ConfigMap không đổi trong nhiều ngày vẫn có thể đang hoàn toàn mới nếu trạng thái của nó vừa được xác nhận. Ngược lại, một cache được request đọc liên tục vẫn có thể đã mất đồng bộ từ lâu.
+A ConfigMap unchanged for days can still be completely fresh if its state was just confirmed. Conversely, a cache read continuously by requests may have lost synchronization long ago.
 
-Có thể tính ngân sách sử dụng dữ liệu theo:
+You can compute a data usage budget as:
 
 ~~~text
-tuổi_xác_nhận = thời_gian_đơn_điệu_hiện_tại - mốc_xác_nhận_thành_công
-được_phép_dùng = đã_có_snapshot_hợp_lệ
-                và tuổi_xác_nhận <= ngân_sách_của_nghiệp_vụ
-                và không_vi_phạm_điều_kiện_bảo_mật
+confirmation_age = current_monotonic_time - last_confirmed_timestamp
+allowed_to_use   = has_valid_snapshot
+                   and confirmation_age <= business_budget
+                   and no_security_condition_violated
 ~~~
 
-Đồng hồ đơn điệu phù hợp để đo khoảng thời gian trong cùng tiến trình. Thời gian UTC phù hợp cho log và đối chiếu vận hành. Nếu có lưu snapshot qua lần khởi động, phải thiết kế lại cách xác định tuổi; không lưu giá trị `System.nanoTime()` để dùng ở tiến trình khác.
+A monotonic clock suits measuring durations within the same process. UTC timestamps suit logs and operational correlation. If snapshots are persisted across restarts, redesign age tracking; never persist `System.nanoTime()` values for use in another process.
 
-### 4.3. Không dùng sự im lặng làm bằng chứng lỗi
+### 4.3. Do Not Use Silence as Proof of Failure
 
-Một watch không nhận sự kiện có thể chỉ vì tài nguyên không đổi. Không có sự kiện chưa đủ để kết luận watch đã hỏng; cũng không đủ để khẳng định watch còn khỏe.
+A watch receiving no events may simply mean resources have not changed. Silence alone neither proves a watch is broken nor proves it is healthy.
 
-Nếu chưa có tín hiệu xác nhận đủ tin cậy, có thể áp dụng giới hạn bảo thủ tính từ lần đồng bộ đầy đủ gần nhất và chấp nhận việc từ chối sớm hơn. Nếu cần xác nhận định kỳ, thực hiện ở nền trong phạm vi nhỏ và có ngân sách; không gọi API server từ mỗi request.
+If no sufficiently reliable confirmation signal exists, apply conservative bounds measured from the last full sync and accept earlier rejection. If periodic confirmation is needed, run it in the background within a narrow scope and budget; never call the API server per incoming request.
 
-## 5. Mô hình trạng thái cho khả năng sử dụng dữ liệu
+## 5. State Model for Data Usability
 
-Mô hình sau là thiết kế ở lớp ứng dụng, không phải danh sách trạng thái có sẵn của Spring Cloud Kubernetes.
+The model below is an application-layer design, not a built-in Spring Cloud Kubernetes state enum.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NO_SNAPSHOT
-    NO_SNAPSHOT --> CONFIRMED: Nạp đủ và kiểm tra thành công
-    CONFIRMED --> DEGRADED: Mất khả năng xác nhận đồng bộ
-    DEGRADED --> EXPIRED: Vượt ngân sách hoặc vi phạm chính sách
-    DEGRADED --> RECOVERING: Kết nối lại được
-    EXPIRED --> RECOVERING: Kết nối lại được
-    RECOVERING --> CONFIRMED: Đồng bộ đủ và chấp nhận bản mới
-    RECOVERING --> DEGRADED: Đồng bộ lỗi, bản cũ còn dùng được
-    RECOVERING --> EXPIRED: Không có bản nào được phép dùng
+    NO_SNAPSHOT --> CONFIRMED: Loaded and validated successfully
+    CONFIRMED --> DEGRADED: Lost sync confirmation ability
+    DEGRADED --> EXPIRED: Budget exceeded or policy violated
+    DEGRADED --> RECOVERING: Reconnected
+    EXPIRED --> RECOVERING: Reconnected
+    RECOVERING --> CONFIRMED: Fully synced and new copy accepted
+    RECOVERING --> DEGRADED: Sync failed, old copy still usable
+    RECOVERING --> EXPIRED: No copy permitted for use
 ~~~
 
-| Trạng thái | Hành vi dữ liệu | Hành vi phục vụ |
+| State | Data behavior | Serving behavior |
 | --- | --- | --- |
-| `NO_SNAPSHOT` | Chưa có bản hợp lệ | Không nhận thao tác bắt buộc phải có dữ liệu này |
-| `CONFIRMED` | Có xác nhận phù hợp với phạm vi và thời hạn | Phục vụ theo chức năng đã công bố |
-| `DEGRADED` | Có bản cũ còn được phép dùng | Phục vụ có giới hạn và ghi nhận chế độ suy giảm |
-| `EXPIRED` | Bản còn trong bộ nhớ nhưng không còn được phép sử dụng | Từ chối hoặc chuyển sang phương án nghiệp vụ được duyệt |
-| `RECOVERING` | Đang xây lại bằng chứng về trạng thái hiện hành | Chưa tuyên bố dữ liệu mới chỉ vì TCP đã kết nối |
+| `NO_SNAPSHOT` | No valid copy yet | Do not accept operations requiring this data |
+| `CONFIRMED` | Confirmed within scope and time bounds | Serve according to advertised capabilities |
+| `DEGRADED` | Old copy still permitted | Serve with limits and record degraded mode |
+| `EXPIRED` | Copy still in memory but no longer permitted | Reject or switch to approved business fallback |
+| `RECOVERING` | Rebuilding evidence of current state | Do not declare data fresh merely because TCP connected |
 
-Cần trạng thái riêng cho từng phạm vi, chẳng hạn danh mục `inventory-api` trong namespace `shop` và cấu hình banner của `order-api`. Một lỗi cập nhật banner không nên tự động làm vô hiệu mọi dữ liệu trong ứng dụng.
+Maintain separate state per scope, such as the `inventory-api` catalog in `shop` vs. `order-api` banner settings. A banner update error should not automatically invalidate every dataset in the application.
 
-Không nhất thiết xóa dữ liệu khỏi RAM khi hết ngân sách. Có thể giữ nó để chẩn đoán nhưng phải chặn việc sử dụng. Ngược lại, nếu có yêu cầu xóa bí mật hoặc thu hồi quyền, phải áp dụng chính sách đó ngay khi có bằng chứng tương ứng.
+You do not necessarily need to delete data from RAM when the budget expires. You may retain it for diagnostics while blocking usage. Conversely, if secret deletion or credential revocation is required, enforce that policy immediately upon receiving corresponding evidence.
 
-## 6. ConfigMap, Secret và Configuration Watcher
+## 6. ConfigMap, Secret, and Configuration Watcher
 
-### 6.1. Cấu hình đang có hiệu lực và lỗi đọc bản mới
+### 6.1. Active Config and Errors Reading a New Version
 
-Giả sử `order-api` đang dùng:
+Suppose `order-api` is using:
 
 ~~~yaml
 app:
@@ -168,23 +168,23 @@ app:
     show-recommendations: true
 ~~~
 
-Phiên bản `display-v12` là nhãn nghiệp vụ minh họa để quan sát cấu hình đã áp dụng. Nó không phải thuộc tính quản lý phiên bản do Spring Cloud Kubernetes tự cấp.
+The version `display-v12` is an illustrative business label for observing applied config. It is not an automatic versioning property supplied by Spring Cloud Kubernetes.
 
-Một cơ chế cập nhật do ứng dụng thiết kế nên tách ba bước:
+An application-designed update mechanism should separate three steps:
 
 ~~~text
-đọc ứng viên -> kiểm tra toàn bộ ứng viên -> công bố bản được chấp nhận
+read candidate -> validate entire candidate -> publish accepted copy
 ~~~
 
-Nếu đọc bị timeout, giữ nguyên bản đang có hiệu lực theo chính sách. Nếu ứng viên có giá trị không hợp lệ, không công bố một nửa cấu hình. Với nhiều trường phải thay đổi cùng nhau, có thể bind vào một đối tượng bất biến, kiểm tra ràng buộc và thay tham chiếu nguyên tử.
+If reading times out, keep the active copy per policy. If the candidate contains invalid values, never publish half a configuration. For multiple fields that must change together, bind them into an immutable object, validate constraints, and swap references atomically.
 
-Đây là yêu cầu thiết kế của ứng dụng. Không mặc định rằng mọi bean, mọi lần refresh Spring hoặc mọi lỗi bind đều tự rollback trọn vẹn về bản cũ. Nếu dựa vào refresh có sẵn, cần xác định chính xác những bean nào thay đổi và hành vi khi lỗi của phiên bản đang dùng.
+This is an application design requirement. Never assume every bean, every Spring refresh, or every binding failure automatically rolls back cleanly to the prior copy. If relying on built-in refresh, verify exactly which beans update and how failures behave in your version.
 
-### 6.2. Fail-fast giải quyết giai đoạn nạp cấu hình
+### 6.2. Fail-Fast Addresses the Config Loading Phase
 
-Spring Cloud Kubernetes cung cấp `spring.cloud.kubernetes.config.fail-fast` cho lỗi nạp ConfigMap lúc khởi động và các thuộc tính `spring.cloud.kubernetes.config.retry.*`. Retry cần dependency tương ứng với nhánh phiên bản. Xem [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+Spring Cloud Kubernetes provides `spring.cloud.kubernetes.config.fail-fast` for ConfigMap loading errors at startup along with `spring.cloud.kubernetes.config.retry.*` properties. Retries require the dependency matching the release branch. See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Ví dụ cho đường nạp ConfigMap qua API khi dự án đã cấu hình dependency retry phù hợp:
+Example for loading ConfigMaps via the API when the project includes the appropriate retry dependency:
 
 ~~~yaml
 spring:
@@ -200,98 +200,98 @@ spring:
           max-interval: 5000
 ~~~
 
-Các giá trị trên là lựa chọn minh họa. Chúng giới hạn số lần thử và khoảng chờ của đường nạp tương ứng, không bảo đảm tổng thời gian khởi động vì mỗi lần gọi còn có timeout riêng.
+These values are illustrative choices. They bound attempts and wait intervals for that loading path, without guaranteeing total startup duration because each attempt has its own timeout.
 
-`fail-fast: false` không tạo kho cấu hình offline bền vững. Retry khi khởi động cũng không phải cơ chế giữ endpoint cũ, gia hạn credential hoặc bảo đảm lần refresh thất bại sẽ giữ nguyên toàn bộ bean.
+`fail-fast: false` does not create a durable offline config store. Startup retries also do not preserve stale endpoints, extend credentials, or guarantee a failed refresh leaves all beans intact.
 
-Tên thuộc tính và dependency phải đối chiếu theo Spring Cloud BOM của dự án. Ví dụ được tham chiếu theo tài liệu nhánh 5.1; không sao chép dependency của nhánh này vào dự án nhánh 3.x mà chưa kiểm tra tương thích.
+Property names and dependencies must match your project's Spring Cloud BOM. Examples reference the 5.1 branch documentation; do not copy dependencies from that branch into a 3.x project without checking compatibility.
 
-### 6.3. Watcher thông báo thay đổi, không bảo đảm ứng dụng đã áp dụng
+### 6.3. Watcher Notifies Changes, Not Guaranteed Application
 
-Configuration Watcher có thể gửi thông báo refresh qua HTTP hoặc Spring Cloud Bus. Khi dùng HTTP, đường mặc định là `/actuator/refresh`; với cấu hình mount volume còn có độ trễ truyền tệp cần tính đến. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can send refresh notifications via HTTP or Spring Cloud Bus. With HTTP, the default path is `/actuator/refresh`; for volume-mounted config, file propagation delay also applies. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Trong tình huống mất kết nối, cần phân biệt:
+During a disconnect, distinguish:
 
-- Watcher chưa thấy thay đổi.
-- Watcher thấy thay đổi nhưng chưa thông báo được.
-- Ứng dụng nhận thông báo nhưng chưa đọc được nguồn cấu hình.
-- Ứng dụng đọc được nhưng chưa áp dụng thành công.
-- Các replica đã áp dụng những phiên bản khác nhau.
+- Watcher has not seen the change.
+- Watcher saw the change but could not notify.
+- Application received notification but could not read the config source.
+- Application read it but failed to apply it.
+- Replicas have applied different versions.
 
-Đây là các điểm lỗi có thể xảy ra trong chuỗi xử lý. Thông báo “đã gửi refresh” chưa đủ để xác nhận trạng thái cuối của mọi replica.
+These are distinct failure points along the pipeline. A "refresh sent" log is insufficient to confirm the final state of all replicas.
 
-Khi phục hồi, quy trình vận hành nên đọc phiên bản cấu hình **thực sự đang có hiệu lực** ở từng replica. Nếu còn chênh lệch, thực hiện đối soát và refresh hoặc rollout có kiểm soát. Không xây nghiệp vụ dựa trên giả định mọi sự kiện trung gian đều được phát lại, đúng một lần và đúng thứ tự sau một lần gián đoạn.
+Upon recovery, operational procedures should read the configuration version **actually active** in each replica. If drift remains, reconcile and perform controlled refreshes or rollouts. Never build business logic assuming all intermediate events are replayed, exactly once and in order, after a disconnect.
 
-### 6.4. Secret cần chính sách riêng
+### 6.4. Secrets Require a Dedicated Policy
 
-Tích hợp Secrets PropertySource có thể dùng nguồn mount hoặc API; đọc Secret qua API cần được bật và phân quyền phù hợp. Tài liệu khuyến nghị hạn chế quyền đọc và cân nhắc mount volume. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+Secrets PropertySource integration can use mounted sources or the API; reading Secrets via the API must be explicitly enabled and authorized. Documentation recommends limiting read permissions and considering volume mounts. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-Trong chính sách của `order-api`:
+In `order-api`'s policy:
 
-- Không ghi giá trị Secret vào log, response, nhãn metrics hoặc snapshot chẩn đoán.
-- Không kéo dài thời hạn credential chỉ vì API server đang lỗi.
-- Nếu backend từ chối thông tin xác thực, không diễn giải đó thành lỗi discovery rồi thử vô hạn.
-- Nếu thao tác cần xác nhận quyền mới mà không còn cách xác nhận, từ chối thao tác đó.
-- Không tự ghi Secret ra đĩa để vượt qua restart; lưu bền bí mật cần thiết kế bảo vệ, vòng đời và thu hồi riêng.
+- Never write Secret values to logs, responses, metric labels, or diagnostic snapshots.
+- Never extend credential lifetimes just because the API server is failing.
+- If a backend rejects credentials, do not misinterpret that as a discovery error and retry infinitely.
+- If an operation requires fresh authorization verification and cannot obtain it, reject the operation.
+- Never write Secrets to disk on your own to survive restarts; durable secret storage needs dedicated protection, lifecycle, and revocation design.
 
-## 7. DiscoveryClient và Spring Cloud LoadBalancer
+## 7. DiscoveryClient and Spring Cloud LoadBalancer
 
-### 7.1. Cache discovery phụ thuộc implementation
+### 7.1. Discovery Caching Depends on Implementation
 
-Spring Cloud Kubernetes hỗ trợ Fabric8, Kubernetes Java Client và HTTP DiscoveryClient. Tài liệu mô tả việc dùng lister/cache được nạp bất đồng bộ; HTTP client còn phụ thuộc DiscoveryServer. Vì vậy, phải xác định đúng đường xử lý trước khi kết luận mất API có ảnh hưởng thế nào. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes supports Fabric8, Kubernetes Java Client, and HTTP DiscoveryClient. Documentation describes asynchronously populated listers/caches; the HTTP client also depends on DiscoveryServer. Identify the exact execution path before concluding how an API outage affects behavior. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Với phiên bản và client cụ thể, cần quan sát bốn tình huống:
+For your specific version and client, observe four scenarios:
 
-1. Khởi tạo khi chưa từng có dữ liệu.
-2. Đọc instance khi đã có dữ liệu và watch bị ngắt.
-3. Đồng bộ lại khi API trở về.
-4. Nhận danh sách hợp lệ nhưng không còn instance.
+1. Initializing when no data has ever been loaded.
+2. Reading instances when data exists and the watch is disconnected.
+3. Resynchronizing when the API returns.
+4. Receiving a valid list with zero instances remaining.
 
-Không bọc mọi ngoại lệ thành danh sách rỗng. Ngoại lệ nghĩa là chưa đọc được trạng thái; danh sách rỗng thành công nghĩa là ở phạm vi đã truy vấn không có đích phù hợp. Hai trường hợp cần chính sách khác nhau.
+Never wrap every exception into an empty list. An exception means state could not be read; a successful empty list means no matching target exists in the queried scope. Both cases require different policies.
 
-Nếu adapter vừa xác nhận một danh sách rỗng hợp lệ, nó phải thay thế danh sách cũ tương ứng. Không phục hồi các IP trước đó chỉ vì “danh sách cũ có phần tử nên trông tốt hơn”.
+If the adapter just confirmed a valid empty list, it must replace the corresponding old list. Never restore previous IPs just because "the old list had entries so it looks better."
 
-### 7.2. Cache LoadBalancer không thay cho chính sách độ cũ
+### 7.2. LoadBalancer Cache Does Not Replace a Staleness Policy
 
-Spring Cloud LoadBalancer có thể cache danh sách instance và cho cấu hình TTL; có nhiều lớp cache thì phải xét khả năng dữ liệu bị giữ lâu hơn dự kiến. Xem [LoadBalancer caching](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html#loadbalancer-caching).
+Spring Cloud LoadBalancer can cache instance lists with a configurable TTL; multiple cache layers mean data can persist longer than expected. See [LoadBalancer caching](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html#loadbalancer-caching).
 
 ~~~text
 request
   -> LoadBalancer cache
   -> DiscoveryClient
-  -> informer/lister hoặc DiscoveryServer
+  -> informer/lister or DiscoveryServer
   -> Kubernetes API
 ~~~
 
-Ví dụ suy luận: cache LoadBalancer hết TTL rồi đọc lại từ một informer đã mất kết nối. Danh sách nhận được vẫn có thể là dữ liệu cũ. TTL của cache ngoài chỉ giới hạn tuổi entry trong lớp đó, không chứng minh tuổi dữ liệu tính từ API.
+Reasoning example: LoadBalancer cache expires its TTL and re-reads from a disconnected informer. The returned list can still be stale data. The outer cache TTL only bounds entry age within that layer, not data age relative to the API.
 
-Tương tự, tăng TTL để giảm gọi discovery không tự tạo cơ chế “khi lỗi thì phục vụ bản cũ”. Muốn hành vi đó, phải có hợp đồng và điểm tích hợp rõ ràng.
+Likewise, raising TTL to reduce discovery calls does not create a "serve stale on error" mechanism. Achieving that behavior requires an explicit contract and integration point.
 
-### 7.3. Endpoint cũ vẫn phải chịu kiểm soát ở đường gọi
+### 7.3. Stale Endpoints Must Still Be Controlled on the Call Path
 
-Giả sử snapshot còn `10.42.1.8:8080`, nhưng Pod đó đã kết thúc:
+Suppose the snapshot still contains `10.42.1.8:8080`, yet that Pod has terminated:
 
-- Đặt connect timeout, response timeout và deadline tổng phù hợp.
-- Giới hạn retry; các lớp HTTP client, LoadBalancer và nghiệp vụ không được cộng dồn retry ngoài dự kiến.
-- Có thể loại đích lỗi tạm thời ở lớp chọn instance nếu kiến trúc hỗ trợ.
-- Chỉ thử lại thao tác ghi khi đã bảo đảm tính idempotent hoặc có khóa chống trùng nghiệp vụ.
-- Không giữ request chờ API server khôi phục trước khi trả lỗi có kiểm soát.
+- Set appropriate connect timeouts, response timeouts, and overall deadlines.
+- Bound retries; HTTP client, LoadBalancer, and business layers must not stack retries unexpectedly.
+- Temporarily eject failing targets at the instance-selection layer if the architecture supports it.
+- Retry writes only when idempotency or business deduplication keys are guaranteed.
+- Never block requests waiting for the API server to recover before returning a controlled error.
 
-Địa chỉ cũ còn trả lời cũng không tự chứng minh đúng danh tính dịch vụ: IP có thể được tái sử dụng. Những đường gọi cần bảo đảm danh tính phải dựa vào cơ chế xác thực thích hợp, chẳng hạn xác minh TLS và thông tin nhận diện dịch vụ.
+An old address still responding also does not prove service identity: IPs can be reused. Call paths requiring identity assurance must rely on proper authentication such as TLS verification and service identity checks.
 
-### 7.4. Chọn mức phụ thuộc Kubernetes thực sự cần
+### 7.4. Choose the Level of Kubernetes Dependency Actually Needed
 
-Nếu ứng dụng chỉ cần gọi một Kubernetes Service đã biết, có thể cân nhắc URL DNS ổn định, chẳng hạn `http://inventory-api.shop.svc.cluster.local:8080`, bằng HTTP client thông thường. Service cung cấp cách truy cập tập Pod qua một điểm truy cập ổn định. Xem [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+If the application only needs to call a known Kubernetes Service, evaluate using a stable DNS URL such as `http://inventory-api.shop.svc.cluster.local:8080` with a plain HTTP client. A Service provides a stable access point across a Pod set. See [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Trong mô hình đó, request nghiệp vụ không cần tự truy vấn Kubernetes API. Đây là cách giảm phụ thuộc trực tiếp ở ứng dụng; nó vẫn cần DNS, mạng và trạng thái định tuyến của cluster hoạt động.
+In that model, business requests do not query the Kubernetes API themselves. This reduces direct application dependency; it still requires cluster DNS, networking, and routing state to work.
 
-Spring Cloud Kubernetes LoadBalancer phân biệt `POD` và `SERVICE`. Chuyển sang `SERVICE` không đồng nghĩa đã bỏ mọi thao tác tìm Service qua Kubernetes. Xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Spring Cloud Kubernetes LoadBalancer distinguishes `POD` and `SERVICE`. Switching to `SERVICE` does not mean every Kubernetes Service lookup is eliminated. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Từ đó có thể suy ra: mất API tạm thời chưa nhất thiết làm hỏng mọi kết nối đã có, nhưng khả năng nhận thay đổi mới của endpoint hoặc định tuyến có thể bị ảnh hưởng. Không dùng một thử nghiệm request thành công để bảo đảm toàn bộ data plane sẽ tiếp tục đúng khi cluster thay đổi.
+From this we can infer: a temporary API outage may not break existing connections, yet receiving new endpoint or routing updates can be impacted. Do not use one successful test request to guarantee the entire data plane stays accurate as the cluster changes.
 
-## 8. Ví dụ Java: giữ snapshot với ngân sách sử dụng
+## 8. Java Example: Holding a Snapshot with a Usage Budget
 
-Đoạn mã Java 17 sau minh họa **chính sách của ứng dụng**, không phải lớp có sẵn của Spring Cloud Kubernetes. Nó cũng không tự gắn vào DiscoveryClient, PropertySource hay Configuration Watcher.
+The Java 17 snippet below illustrates an **application policy**, not a built-in Spring Cloud Kubernetes class. It also does not attach itself automatically to DiscoveryClient, PropertySource, or Configuration Watcher.
 
 ~~~java
 import java.time.Duration;
@@ -310,8 +310,8 @@ public final class LastKnownGood<T> {
     private final AtomicReference<Snapshot<T>> current =
             new AtomicReference<>();
 
-    // Chỉ gọi sau khi adapter đã xác nhận đúng phạm vi dữ liệu
-    // và ứng dụng đã kiểm tra toàn bộ candidate.
+    // Call only after the adapter has confirmed the exact data scope
+    // and the application has validated the entire candidate.
     public void acceptConfirmed(T candidate, String version) {
         Objects.requireNonNull(candidate, "candidate");
         Objects.requireNonNull(version, "version");
@@ -322,7 +322,7 @@ public final class LastKnownGood<T> {
                 System.nanoTime()));
     }
 
-    // Đọc snapshot không làm mới confirmedAtNanos.
+    // Reading the snapshot does not refresh confirmedAtNanos.
     public Optional<Snapshot<T>> readWithin(Duration maxAge) {
         Objects.requireNonNull(maxAge, "maxAge");
         if (maxAge.isNegative()) {
@@ -344,44 +344,44 @@ public final class LastKnownGood<T> {
         return Optional.of(snapshot);
     }
 
-    // Dùng khi chính sách yêu cầu vô hiệu hóa ngay,
-    // chẳng hạn đã nhận được bằng chứng thu hồi.
+    // Use when policy requires immediate invalidation,
+    // such as receiving revocation evidence.
     public void invalidate() {
         current.set(null);
     }
 }
 ~~~
 
-Để dùng lớp này đúng ý nghĩa:
+To use this class meaningfully:
 
-1. Adapter phải công bố snapshot bất biến. Với danh sách, có thể sao chép bằng `List.copyOf` trước khi chấp nhận.
-2. Adapter phải xử lý tuần tự việc chấp nhận/vô hiệu hóa hoặc có cơ chế chống kết quả bất đồng bộ đến muộn ghi đè trạng thái mới. `AtomicReference` chỉ bảo đảm thay tham chiếu nguyên tử, không giải quyết thứ tự nghiệp vụ.
-3. Chỉ gọi `acceptConfirmed` khi có bằng chứng phù hợp về nguồn. Gọi `DiscoveryClient.getInstances()` thành công từ cache chưa đủ để đặt mốc “API vừa được xác nhận”.
-4. Timeout hoặc lỗi mạng không gọi `acceptConfirmed` và không tự xóa snapshot cũ.
-5. Danh sách rỗng đã được xác nhận là candidate hợp lệ; nếu không còn endpoint thì lớp gọi dịch vụ vẫn phải từ chối vì không có đích.
-6. Các điều kiện như hạn credential và thu hồi quyền phải được kiểm tra thêm. Giới hạn tuổi trong ví dụ chỉ giải quyết một phần của chính sách.
-7. Không dùng giá trị `version` như số tăng dần nếu đó là `resourceVersion` của Kubernetes. Hãy coi nó là token phục vụ đối chiếu; việc chấp nhận thứ tự thuộc trách nhiệm adapter.
+1. The adapter must publish immutable snapshots. For lists, copy with `List.copyOf` before accepting.
+2. The adapter must serialize accept/invalidate operations or prevent late async results from overwriting newer state. `AtomicReference` guarantees only atomic reference swaps, not business ordering.
+3. Call `acceptConfirmed` only with genuine source evidence. A `DiscoveryClient.getInstances()` call succeeding from cache is insufficient to stamp "API just confirmed."
+4. Timeouts or network errors neither call `acceptConfirmed` nor wipe the old snapshot automatically.
+5. A confirmed empty list is a valid candidate; when zero endpoints remain, the service call layer must still reject because no target exists.
+6. Conditions like credential expiry and permission revocation must be checked separately. Age limits here cover only part of the policy.
+7. Never treat `version` as an incrementing number if it is a Kubernetes `resourceVersion`. Treat it as a correlation token; ordering acceptance belongs to the adapter.
 
-Lớp trên không cung cấp tín hiệu sức khỏe watch. Nếu implementation đang dùng không cho truy cập bằng chứng đồng bộ cần thiết, phải bổ sung adapter quan sát phù hợp hoặc áp dụng chính sách bảo thủ. Không bịa một API kiểm tra độ mới chỉ để hoàn thành đoạn tích hợp.
+This class does not provide watch health signals. If your implementation does not expose required sync evidence, add an appropriate observation adapter or apply conservative policies. Never fabricate a freshness-check API just to complete an integration snippet.
 
-Bảng diễn giải khi ngân sách là 60 giây:
+Interpretation table when the budget is 60 seconds:
 
-| Tình huống | Kết quả chính sách |
+| Situation | Policy outcome |
 | --- | --- |
-| Chưa có lần chấp nhận nào | Không có snapshot dùng được |
-| Có snapshot được xác nhận cách đây 20 giây, lần đọc mới timeout | Có thể dùng snapshot nếu các điều kiện khác vẫn thỏa |
-| Request đọc snapshot liên tục trong 90 giây nhưng không có xác nhận mới | Snapshot không được tự gia hạn |
-| Nhận kết quả rỗng được xác nhận sau lần có hai endpoint | Snapshot hiện hành là rỗng |
-| Nhận ứng viên cấu hình lỗi validation | Không gọi `acceptConfirmed`; quyết định dùng bản trước theo ngân sách còn lại |
-| Nhận bằng chứng buộc vô hiệu hóa | Gọi luồng vô hiệu hóa; không chờ hết TTL |
+| No accepted snapshot yet | No usable snapshot |
+| Snapshot confirmed 20 seconds ago, new read times out | Snapshot may be used if other conditions still hold |
+| Requests read snapshot continuously for 90 seconds with no fresh confirmation | Snapshot is not automatically extended |
+| Confirmed empty result received after having two endpoints | Active snapshot becomes empty |
+| Config candidate fails validation | Do not call `acceptConfirmed`; decide whether to use prior copy within remaining budget |
+| Forced invalidation evidence received | Invoke invalidation immediately; do not wait for TTL expiry |
 
-## 9. Liveness, readiness và sức khỏe Pod
+## 9. Liveness, Readiness, and Pod Health
 
-Liveness trả lời tiến trình có cần khởi động lại hay không. Readiness trả lời instance có sẵn sàng nhận lưu lượng theo hợp đồng đã định hay không.
+Liveness answers whether the process needs restarting. Readiness answers whether the instance is ready to accept traffic per the defined contract.
 
-Spring Boot khuyến cáo liveness không phụ thuộc hệ thống bên ngoài; các dependency bổ sung trong readiness cần được lựa chọn theo vai trò thực tế. Xem [Kubernetes probes trong Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot recommends keeping liveness independent of external systems; additional dependencies in readiness should be chosen based on actual roles. See [Kubernetes probes in Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Ví dụ bật hai nhóm probe cơ bản:
+Example enabling the two basic probe groups:
 
 ~~~yaml
 management:
@@ -400,7 +400,7 @@ management:
         include: health,info
 ~~~
 
-Phần container, giả sử ứng dụng và Actuator phục vụ ở cổng 8080:
+In the container spec, assuming the application and Actuator serve on port 8080:
 
 ~~~yaml
 livenessProbe:
@@ -419,79 +419,79 @@ readinessProbe:
   failureThreshold: 3
 ~~~
 
-Những giá trị probe này là ví dụ. Nếu ứng dụng có giai đoạn khởi động dài, cần thiết kế thêm startup probe và thời hạn phù hợp.
+These probe values are examples. If the application has a long startup phase, design a startup probe and appropriate timeouts as well.
 
-Cấu hình trên **chưa tự kiểm tra snapshot**. Ứng dụng cần coordinator theo dõi dữ liệu bắt buộc, sau đó cập nhật `ReadinessState` qua cơ chế availability của Spring Boot hoặc cung cấp health contributor riêng và đưa nó vào nhóm readiness. Coordinator phải xét tất cả điều kiện cần để nhận lưu lượng trước khi công bố sẵn sàng.
+The configuration above **does not automatically inspect snapshots**. The application needs a coordinator tracking required data, then updating `ReadinessState` via Spring Boot's availability mechanism or providing a custom health contributor included in the readiness group. The coordinator must evaluate all conditions required to accept traffic before publishing readiness.
 
-Chính sách minh họa:
+Illustrative policy:
 
-| Tình huống | Liveness | Readiness hoặc hành vi endpoint |
+| Situation | Liveness | Readiness or endpoint behavior |
 | --- | --- | --- |
-| API lỗi, cấu hình phụ trợ cũ còn hợp lệ | Giữ theo sức khỏe nội tại | Có thể tiếp tục nhận lưu lượng |
-| API lỗi, chưa từng có cấu hình bắt buộc | Không coi lỗi API là lý do trực tiếp để restart | Chưa nhận lưu lượng |
-| Snapshot cho một chức năng phụ đã hết hạn | Không restart chỉ vì điều này | Có thể từ chối riêng chức năng đó |
-| Dữ liệu bắt buộc cho mọi request không còn dùng được | Không restart chỉ vì mất đồng bộ | Từ chối lưu lượng theo hợp đồng |
-| Deadlock hoặc lỗi nội tại khiến tiến trình không phục vụ | Đánh giá theo kiểm tra nội tại | Thường không sẵn sàng |
+| API error, stale secondary config still valid | Keep based on internal health | May continue accepting traffic |
+| API error, never obtained required config | Do not treat API error as a direct reason to restart | Do not accept traffic yet |
+| Snapshot for a secondary feature expired | Do not restart solely for this | Can reject that specific feature alone |
+| Required data for all requests unusable | Do not restart solely for losing sync | Reject traffic per contract |
+| Deadlock or internal failure stops process serving | Evaluate via internal checks | Typically not ready |
 
-Readiness là tín hiệu, không phải hàng rào duy nhất. Nếu đường cập nhật trạng thái endpoint qua control plane đang gián đoạn, việc loại Pod khỏi tuyến có thể chậm. Ứng dụng vẫn cần chặn thao tác không còn an toàn ngay trong đường xử lý request.
+Readiness is a signal, not the sole barrier. If endpoint status updates through the control plane are disrupted, removing the Pod from routing can be delayed. The application must still block unsafe operations directly inside the request-handling path.
 
-Đừng trỏ probe tới toàn bộ `/actuator/health` rồi vô tình đưa sức khỏe discovery hoặc API server vào liveness. Việc cần restart phải có căn cứ là trạng thái nội tại của tiến trình.
+Do not point probes at the full `/actuator/health` endpoint and accidentally pull discovery or API server health into liveness. Restart decisions must rest on the internal state of the process.
 
-## 10. Đồng bộ lại sau khi kết nối phục hồi
+## 10. Resynchronizing After Connectivity Recovers
 
-“Gọi được API” và “đã có dữ liệu hiện hành” là hai mốc khác nhau.
+"Able to call the API" and "holding current data" are two distinct milestones.
 
-Trình tự phục hồi nên được thiết kế như sau:
+The recovery sequence should be designed as follows:
 
-1. Kết nối lại với timeout và backoff phù hợp; tránh mọi replica thử liên tục cùng lúc.
-2. Hoàn tất cơ chế đồng bộ lại của client cho đúng namespace, selector và loại tài nguyên.
-3. Xử lý cả tài nguyên đã xóa và kết quả rỗng.
-4. Kiểm tra tính hợp lệ của dữ liệu trước khi chấp nhận.
-5. Công bố trạng thái mới theo đơn vị nhất quán của ứng dụng.
-6. Đối soát cache phụ thuộc và phiên bản cấu hình đang dùng.
-7. Chỉ khôi phục đầy đủ chức năng khi các điều kiện nghiệp vụ đã thỏa.
+1. Reconnect with appropriate timeouts and backoff; avoid all replicas retrying simultaneously.
+2. Complete the client's resynchronization mechanism for the right namespace, selector, and resource types.
+3. Process both deleted resources and empty results.
+4. Validate data before accepting it.
+5. Publish new state in the application's unit of consistency.
+6. Reconcile dependent caches and active configuration versions.
+7. Restore full functionality only after business conditions are satisfied.
 
-Với watch Kubernetes, lịch sử có thể không còn chứa `resourceVersion` mà client yêu cầu. Khi nhận `410 Gone`, client phải bỏ trạng thái watch/cache không còn hợp lệ, lấy lại trạng thái bằng GET/LIST phù hợp và bắt đầu watch từ phiên bản mới. Không bỏ qua lỗi rồi giả định đã nhận đủ thay đổi. Xem [Kubernetes API concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+With Kubernetes watches, history may no longer contain the `resourceVersion` requested by the client. Upon receiving `410 Gone`, the client must discard invalid watch/cache state, re-fetch state via appropriate GET/LIST, and start a watch from the new version. Never ignore the error and assume all changes were received. See [Kubernetes API concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
-Nếu ứng dụng giữ last-known-good riêng để phục vụ trong lúc xây lại cache, phải tách rõ hai lớp:
+If the application maintains a separate last-known-good copy to serve while rebuilding caches, keep the two layers strictly separate:
 
 ~~~text
-cache đồng bộ với API:
-    có thể cần xây lại để lấy trạng thái đúng
+API-synced cache:
+    may need rebuilding to obtain accurate state
 
-snapshot nghiệp vụ đã chấp nhận:
-    chỉ còn được phục vụ trong ngân sách và chính sách cho phép
+accepted business snapshot:
+    only served within permitted budget and policy
 ~~~
 
-Không chèn snapshot cũ trở lại cache đồng bộ để làm như việc relist đã thành công. Việc giữ bản phục vụ cũ cũng không được cản trở quyết định vô hiệu hóa theo bảo mật.
+Never inject the old snapshot back into the synced cache to make it look like a relist succeeded. Keeping a stale serving copy must also never block security-mandated invalidation.
 
-Một tập sự kiện riêng lẻ chưa chắc đủ xác nhận toàn bộ snapshot. Ví dụ, nhận thay đổi của Service A không tự làm mới bằng chứng về Service B. `BOOKMARK` đánh dấu tiến độ watch tới một `resourceVersion`, nhưng Kubernetes không bảo đảm gửi bookmark theo một chu kỳ cố định. Không đặt timeout sống/chết chỉ dựa trên khoảng cách giữa hai bookmark.
+A single stream of events is not necessarily enough to confirm an entire snapshot. For example, receiving a change for Service A does not automatically refresh evidence for Service B. `BOOKMARK` marks watch progress up to a `resourceVersion`, yet Kubernetes does not guarantee sending bookmarks on a fixed schedule. Do not base alive/dead timeouts solely on the gap between two bookmarks.
 
-Khi dùng informer do thư viện quản lý, ưu tiên cơ chế reconnect và relist của thư viện. Không xây thêm một vòng watch thủ công song song chỉ để giải quyết cùng một sự cố. Phần ứng dụng cần bổ sung là chính sách phục vụ, quan sát và điều kiện chấp nhận dữ liệu.
+When using a library-managed informer, prefer the library's reconnect and relist mechanisms. Do not build a parallel manual watch loop just to handle the same failure. What the application should add are serving policies, observability, and data acceptance rules.
 
-## 11. Phân loại lỗi trước khi retry
+## 11. Classify Errors Before Retrying
 
-| Dấu hiệu | Hướng phân tích | Hành động |
+| Symptom | Analysis direction | Action |
 | --- | --- | --- |
-| Connect timeout, connection refused, ngắt kết nối | Mạng hoặc đích API có vấn đề | Thử lại có backoff; dùng snapshot theo ngân sách |
-| `401 Unauthorized` | Thông tin xác thực không được chấp nhận | Kiểm tra token và luồng cập nhật credential |
-| `403 Forbidden` | Thiếu quyền cho tài nguyên hoặc phạm vi | Sửa RBAC đúng yêu cầu; không tăng retry để thay quyền |
-| Lỗi chứng thư/TLS | CA, tên máy chủ hoặc chuỗi tin cậy | Kiểm tra cấu hình; không tắt xác minh TLS |
-| `410 Gone` trên watch | Phiên bản lịch sử không còn dùng được | Để client xây lại đồng bộ đúng giao thức |
-| Danh sách rỗng thành công | Có thể không có đích phù hợp hoặc truy vấn sai phạm vi | Kiểm tra namespace/selector; không biến thành lỗi mạng |
-| Dữ liệu đọc được nhưng validation thất bại | Nguồn cấu hình có lỗi nội dung | Từ chối ứng viên và báo lỗi rõ ràng |
+| Connect timeout, connection refused, disconnect | Network or API target issue | Retry with backoff; use snapshot within budget |
+| `401 Unauthorized` | Credentials not accepted | Check tokens and credential refresh flow |
+| `403 Forbidden` | Missing permissions for resource or scope | Fix RBAC as required; do not increase retries instead of permissions |
+| Certificate/TLS error | CA, hostname, or trust chain | Fix configuration; never disable TLS verification |
+| `410 Gone` on watch | History version no longer usable | Let client rebuild sync per protocol |
+| Successful empty list | May have no matching targets or wrong scope queried | Check namespace/selector; do not turn into a network error |
+| Readable data fails validation | Config source has invalid content | Reject candidate and report error clearly |
 
-Các dấu hiệu trên định hướng điều tra; không thay cho việc đọc chi tiết lỗi và xác định thành phần đã trả phản hồi.
+These signs guide investigation; they do not replace reading detailed errors and identifying which component returned the response.
 
-Đối với RBAC, cấp quyền theo đường truy cập đang dùng:
+For RBAC, grant permissions matching the active access path:
 
-- Discovery có thể cần `get/list/watch` cho `services` và tài nguyên endpoint tương ứng.
-- Nếu dùng EndpointSlice, tài nguyên thuộc API group `discovery.k8s.io`; không cấu hình nhầm thành group lõi.
-- Chỉ thêm quyền đọc Pod khi tính năng metadata hoặc đường xử lý thực tế cần tới.
-- Việc đọc ConfigMap và Secret có phạm vi quyền riêng. Không cấp quyền Secret chỉ để chữa lỗi đọc Service.
-- Thử quyền với đúng ServiceAccount, namespace và động từ mà client sử dụng.
+- Discovery may need `get/list/watch` for `services` and the corresponding endpoint resource.
+- If using EndpointSlice, the resource belongs to the `discovery.k8s.io` API group; do not mistakenly place it in the core group.
+- Add Pod read permissions only when metadata features or the actual execution path require them.
+- ConfigMap and Secret reads have separate permission scopes. Never grant Secret permissions just to fix a Service read error.
+- Test permissions with the exact ServiceAccount, namespace, and verbs used by the client.
 
-Ví dụ chẩn đoán, chạy từ tài khoản quản trị có quyền impersonation trong môi trường lab:
+Diagnostic example, run from an admin account with impersonation permissions in a lab environment:
 
 ~~~powershell
 kubectl auth can-i list services --as=system:serviceaccount:resilience-lab:catalog-reader -n resilience-lab
@@ -499,28 +499,28 @@ kubectl auth can-i watch services --as=system:serviceaccount:resilience-lab:cata
 kubectl auth can-i list endpointslices.discovery.k8s.io --as=system:serviceaccount:resilience-lab:catalog-reader -n resilience-lab
 ~~~
 
-Các lệnh này kiểm tra quyền, không mô phỏng mất mạng và không chứng minh watch đang hoạt động.
+These commands check permissions; they do not simulate network outages and do not prove a watch is active.
 
-## 12. Quan sát khả năng phục vụ bằng dữ liệu cũ
+## 12. Observing Ability to Serve Using Stale Data
 
-Chỉ đếm số lỗi API chưa đủ. Cần biết ứng dụng còn dùng dữ liệu nào và được dùng đến bao giờ.
+Counting API errors alone is insufficient. You must know which data the application is still using and for how long it remains permitted.
 
-Các tên dưới đây là **metrics đề xuất của ứng dụng**, không phải tên metrics mặc định của Spring Cloud Kubernetes.
+The names below are **proposed application metrics**, not default Spring Cloud Kubernetes metric names.
 
-| Metric đề xuất | Ý nghĩa |
+| Proposed metric | Meaning |
 | --- | --- |
-| `k8s_snapshot_initialized` | Phạm vi dữ liệu đã từng có bản hợp lệ hay chưa |
-| `k8s_snapshot_confirmation_age_seconds` | Tuổi kể từ xác nhận thành công theo hợp đồng adapter |
-| `k8s_snapshot_reconcile_failures_total` | Số lần đồng bộ thất bại, phân loại lỗi ở mức hữu hạn |
-| `k8s_snapshot_stale_served_total` | Số lần phục vụ bằng snapshot trong chế độ suy giảm |
-| `k8s_snapshot_rejected_total` | Số lần bị chặn do hết ngân sách hoặc vi phạm chính sách |
-| `k8s_snapshot_recovery_duration_seconds` | Thời gian từ phát hiện sự cố tới khi dữ liệu được chấp nhận lại |
+| `k8s_snapshot_initialized` | Whether the data scope has ever received a valid copy |
+| `k8s_snapshot_confirmation_age_seconds` | Age since successful confirmation per adapter contract |
+| `k8s_snapshot_reconcile_failures_total` | Failed sync count, categorized by bounded error type |
+| `k8s_snapshot_stale_served_total` | Requests served using snapshot in degraded mode |
+| `k8s_snapshot_rejected_total` | Rejections due to budget exhaustion or policy violation |
+| `k8s_snapshot_recovery_duration_seconds` | Time from outage detection until data is accepted again |
 
-Khi chưa khởi tạo, không xuất tuổi bằng 0 làm người xem tưởng dữ liệu rất mới; dùng tín hiệu initialized riêng hoặc không xuất mẫu tuổi.
+Before initialization, never export age as 0 and mislead viewers into thinking data is brand new; use a separate initialized signal or omit age samples.
 
-Gắn nhãn theo phạm vi ổn định, chẳng hạn loại nguồn và tên dịch vụ trong danh sách giới hạn. Tránh dùng `resourceVersion`, IP thay đổi liên tục hoặc giá trị Secret làm nhãn.
+Label by stable scope, such as source kind and service name from a bounded list. Avoid using `resourceVersion`, constantly changing IPs, or Secret values as labels.
 
-Log nên thể hiện chuyển trạng thái, chẳng hạn:
+Logs should reflect state transitions, for example:
 
 ~~~text
 scope=inventory state=DEGRADED reason=api_timeout confirmationAgeSeconds=18
@@ -528,29 +528,29 @@ scope=inventory state=EXPIRED reason=age_budget_exceeded confirmationAgeSeconds=
 scope=inventory state=CONFIRMED reason=reconcile_completed instanceCount=1
 ~~~
 
-Giới hạn log lỗi lặp lại. Cảnh báo quan trọng là hết ngân sách dữ liệu bắt buộc hoặc nhiều replica cấu hình lệch nhau kéo dài; không nhất thiết phát cảnh báo nghiêm trọng cho mỗi lần watch reconnect ngắn.
+Rate-limit repeated error logs. Important alerts include exhausting required data budgets or prolonged config skew across replicas; paging severely on every brief watch reconnect is usually unnecessary.
 
-## 13. Thực hành gián đoạn và phục hồi trong lab
+## 13. Practicing Disruption and Recovery in the Lab
 
-Mục đích là quan sát hành vi thật của **đúng phiên bản, client và chuỗi cache** sẽ triển khai. Các bước dưới đây là hướng dẫn lab; không giả định bài viết này đã chạy một cluster.
+The goal is observing real behavior of the **exact version, client, and cache chain** you will deploy. Steps below are lab instructions; do not assume this article ran them against a live cluster.
 
-### 13.1. Chuẩn bị đường kiểm thử có thể kiểm soát
+### 13.1. Prepare a Controllable Test Path
 
-Trong namespace lab riêng:
+In a dedicated lab namespace:
 
-1. Chạy `order-api` và ít nhất hai instance `inventory-api`.
-2. Ghi nhận phiên bản Spring Cloud Kubernetes, client sử dụng, tài nguyên endpoint và các lớp cache.
-3. Đặt một ConfigMap phụ trợ có trường phiên bản ứng dụng quan sát được.
-4. Quan sát được danh sách instance ở ứng dụng, cấu hình có hiệu lực, số lần restart và các chỉ số độ cũ.
-5. Chuẩn bị fault injector hoặc proxy riêng cho kết nối Kubernetes client của ứng dụng; nếu kiểm tra Watcher thì kiểm soát đường kết nối của Watcher riêng.
+1. Run `order-api` and at least two `inventory-api` instances.
+2. Record Spring Cloud Kubernetes version, client in use, endpoint resource type, and cache layers.
+3. Place a secondary ConfigMap with an observable application version field.
+4. Observe the application's instance list, active config, restart count, and staleness metrics.
+5. Prepare a fault injector or dedicated proxy for the application's Kubernetes client connection; if testing Watcher, control Watcher's connection path separately.
 
-Cơ chế gây lỗi phải chặn đúng đường tới API, bao gồm kết nối watch đang mở, mà vẫn giữ được DNS, lưu lượng nghiệp vụ và đường quản trị phục vụ phục hồi. Cách thực hiện phụ thuộc CNI và Kubernetes client; không giả định một NetworkPolicy chặn `kubernetes.default.svc` sẽ bao phủ mọi đường tới API.
+The fault mechanism must block the exact API path, including active watch streams, while preserving DNS, business traffic, and admin recovery access. Implementation depends on CNI and the Kubernetes client; do not assume a NetworkPolicy blocking `kubernetes.default.svc` covers every path to the API.
 
-Không dừng API server của cluster dùng chung. Trước khi kích hoạt lỗi, xác nhận đã có cách gỡ lỗi độc lập với chính đường kết nối sắp bị chặn.
+Never stop a shared cluster's API server. Before triggering faults, confirm you have a way to remove the fault independently of the connection path about to be blocked.
 
-### 13.2. Quan sát trước, trong và sau sự cố
+### 13.2. Observe Before, During, and After the Incident
 
-Có thể dùng các lệnh đọc sau từ máy quản trị còn truy cập được cluster:
+You can run these read commands from an admin workstation that still has cluster access:
 
 ~~~powershell
 kubectl -n resilience-lab get pods -l app=order-api
@@ -558,47 +558,47 @@ kubectl -n resilience-lab get endpointslices -l kubernetes.io/service-name=inven
 kubectl -n resilience-lab logs deployment/order-api --since=5m
 ~~~
 
-Đồng thời, từ kênh truy cập ứng dụng đã chuẩn bị, gọi endpoint nghiệp vụ và hai endpoint probe. Không dùng riêng danh sách EndpointSlice từ máy quản trị để kết luận rằng ứng dụng đã thấy bản mới.
+At the same time, from the prepared application access channel, call business endpoints and both probe endpoints. Do not use the admin EndpointSlice listing alone to conclude the application has already seen the new copy.
 
-Tiến hành theo bảng:
+Proceed according to the table:
 
-| Giai đoạn | Thao tác trong lab | Điều cần ghi nhận |
+| Phase | Lab action | What to record |
 | --- | --- | --- |
-| Bình thường | Xác nhận cấu hình và hai instance | Mốc xác nhận, phiên bản đã áp dụng, request thành công |
-| Mất API từ ứng dụng | Kích hoạt lỗi đúng đường kết nối | Lỗi nền xuất hiện; tiến trình không restart chỉ do API lỗi |
-| Còn ngân sách | Gọi các chức năng được phép dùng dữ liệu cũ | Có thể phục vụ suy giảm; mốc xác nhận không tăng chỉ vì có request |
-| Quá ngân sách | Giữ lỗi qua giới hạn đã đặt | Thao tác liên quan bị chặn đúng chính sách |
-| Thay đổi phía cluster | Từ kênh quản trị, cập nhật ConfigMap phụ trợ và thay một Pod đích | Phân biệt trạng thái thật với trạng thái ứng dụng còn biết |
-| Phục hồi | Gỡ fault injector | Có đồng bộ lại, loại endpoint cũ và xác nhận cấu hình có hiệu lực |
-| Khởi động lạnh | Dùng một instance thử nghiệm chưa có snapshot, lặp lại lỗi | Hành vi thiếu dữ liệu ban đầu khác tiến trình đã chạy |
+| Normal | Confirm config and two instances | Confirmation timestamp, applied version, successful requests |
+| API lost from app | Activate fault on the exact connection path | Background errors appear; process does not restart solely due to API errors |
+| Within budget | Call functions permitted to use stale data | Degraded serving succeeds; confirmation timestamp does not advance from requests alone |
+| Over budget | Hold fault past the configured limit | Affected operations blocked per policy |
+| Cluster changes | From admin channel, update secondary ConfigMap and replace one target Pod | Distinguish true cluster state from state still known by the app |
+| Recovery | Remove fault injector | Resync occurs, stale endpoint is evicted, and active config is confirmed |
+| Cold start | Repeat fault with a test instance lacking any snapshot | Behavior without initial data differs from an already-running process |
 
-Nếu đường cập nhật cấu hình đi qua Watcher, thực hiện riêng tình huống Watcher bị cô lập trong khi ứng dụng vẫn còn truy cập API và tình huống ngược lại. Hai lỗi không có cùng đường truyền.
+If configuration updates flow through Watcher, run a separate test isolating Watcher while the application still reaches the API, and vice versa. Those two faults do not affect the same path.
 
-Sau thử nghiệm, gỡ toàn bộ fault injection và đối chiếu trạng thái của từng replica. Không kết luận đã phục hồi chỉ vì số lỗi mới giảm.
+After testing, remove all fault injection and reconcile state across every replica. Do not declare recovery merely because new errors stopped appearing.
 
-### 13.3. Tiêu chí quan sát đạt yêu cầu
+### 13.3. Satisfactory Observation Criteria
 
-- Request có thời hạn hữu hạn, không treo chờ API phục hồi.
-- Không có vòng lặp restart chỉ vì mất API.
-- Không đổi dữ liệu lỗi thành danh sách rỗng giả.
-- Dữ liệu cũ không được gia hạn bởi việc đọc cache.
-- Danh sách rỗng đã xác nhận thay thế được danh sách có endpoint.
-- Chức năng nhạy cảm bị chặn theo chính sách của nó.
-- Sau phục hồi, ứng dụng không giữ mãi endpoint đã bị xóa.
-- Phiên bản cấu hình có hiệu lực được xác minh ở từng replica.
-- Bí mật không xuất hiện trong dữ liệu quan sát.
+- Requests have finite deadlines and never hang waiting for API recovery.
+- No restart loop occurs solely from losing the API.
+- Error states are never turned into fake empty lists.
+- Stale data does not have its lifetime extended by cache reads.
+- Confirmed empty lists replace lists that previously held endpoints.
+- Sensitive functions are blocked per their policy.
+- After recovery, the application does not keep deleted endpoints forever.
+- Active config version is verified in every replica.
+- Secrets never appear in observability data.
 
-## 14. Những quyết định cần mang vào thiết kế triển khai
+## 14. Decisions to Bring Into Deployment Design
 
-Trước khi dựa vào dữ liệu đã có, nhóm triển khai cần chốt rõ:
+Before relying on existing data, the deployment team must lock down:
 
-1. Nguồn nào là bắt buộc lúc khởi động và nguồn nào có mặc định được duyệt?
-2. Ai xác nhận độ mới cho từng snapshot và bằng chứng đó có thực sự đi tới nguồn hay chỉ đọc cache?
-3. Ngân sách dữ liệu cũ cho từng chức năng là bao nhiêu?
-4. Trường hợp nào phải vô hiệu hóa ngay dù snapshot còn rất mới?
-5. Khi hết ngân sách, chặn từng thao tác hay rút cả instance khỏi phục vụ?
-6. Client chịu trách nhiệm reconnect/relist ra sao và ứng dụng quan sát nó bằng cách nào?
-7. Sau phục hồi, ai xác minh trạng thái hiện hành và cấu hình đã áp dụng ở mọi replica?
-8. Có thật sự cần DiscoveryClient và LoadBalancer ở ứng dụng, hay Kubernetes Service cùng DNS đã đáp ứng đủ nhu cầu?
+1. Which sources are mandatory at startup and which have approved defaults?
+2. Who confirms freshness for each snapshot, and does that evidence truly reach the source rather than just reading a cache?
+3. What is the stale-data budget for each capability?
+4. Under what conditions must data be invalidated immediately even if the snapshot is very recent?
+5. When the budget expires, do you reject individual operations or pull the entire instance out of service?
+6. How does the client handle reconnect/relist, and how does the application observe it?
+7. After recovery, who verifies current state and applied configuration across all replicas?
+8. Are DiscoveryClient and LoadBalancer genuinely needed in the application, or do Kubernetes Services and DNS already satisfy the need?
 
-Khả năng tiếp tục phục vụ trong sự cố API đến từ ranh giới dữ liệu và hợp đồng sử dụng rõ ràng. Một bản cấu hình đang có hiệu lực, một danh sách instance cũ và một credential còn hạn là ba loại bằng chứng khác nhau; mỗi loại cần chính sách sử dụng và phục hồi riêng.
+The ability to keep serving during an API outage comes from clear data boundaries and usage contracts. An active configuration, a stale instance list, and a still-valid credential are three distinct kinds of evidence; each needs its own usage and recovery policy.

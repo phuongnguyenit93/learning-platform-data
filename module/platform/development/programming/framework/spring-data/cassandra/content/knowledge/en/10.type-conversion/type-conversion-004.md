@@ -1,23 +1,23 @@
-# @ReadingConverter và @WritingConverter
+# @ReadingConverter and @WritingConverter
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Spring Data Cassandra, các kiểu Java thông dụng như `UUID`, `String`, `BigDecimal` và `Instant` thường đã có cách ánh xạ phù hợp với kiểu CQL tương ứng. Nhưng ứng dụng thực tế còn có **value object** biểu diễn quy tắc nghiệp vụ, chẳng hạn `Price`, `ProductCode` hay `DeviceIdentifier`. Những kiểu này không nhất thiết là kiểu mà Apache Cassandra Java Driver có thể ghi hoặc đọc trực tiếp.
+In Spring Data Cassandra, standard Java types such as `UUID`, `String`, `BigDecimal`, and `Instant` already have built-in mappings to their corresponding CQL types. Real-world applications, however, also use **value objects** representing business rules, such as `Price`, `ProductCode`, or `DeviceIdentifier`. These types are not necessarily types that the Apache Cassandra Java Driver can write or read directly.
 
-Hai annotation **`@WritingConverter`** và **`@ReadingConverter`** giúp chỉ rõ **hướng chuyển đổi tùy biến** cho Spring Data. Bài học thuộc chương **Chuyển đổi kiểu** của module `SPRING_DATA_CASSANDRA`, tập trung vào cách ứng dụng các converter đó khi dùng entity mapping, repository, `CassandraTemplate` và truy vấn CQL.
+The two annotations **`@WritingConverter`** and **`@ReadingConverter`** clearly specify **custom conversion directions** for Spring Data. This lesson belongs to the **Type Conversion** chapter of the `SPRING_DATA_CASSANDRA` module and focuses on applying those converters when using entity mapping, repositories, `CassandraTemplate`, and CQL queries.
 
-Học xong bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt đường đi **Java entity → giá trị CQL** với **hàng CQL → Java entity**.
-- Viết converter một chiều bằng `Converter<S, T>`, đặt đúng `@WritingConverter` hoặc `@ReadingConverter`.
-- Đăng ký converter với `CassandraCustomConversions` để mapping infrastructure của Spring Data Cassandra sử dụng.
-- Giải thích vì sao converter không tự sửa schema, thay thế driver codec hoặc làm cho truy vấn thiếu partition key trở nên hợp lệ.
-- Thiết kế phép chuyển đổi có khả năng **round-trip**, giữ đúng độ chính xác, xử lý `null` và không phá vỡ khóa phân vùng.
-- Kiểm tra những lỗi thường gặp: converter không được đăng ký, đảo nhầm chiều, dữ liệu cũ không đọc được hoặc phép chuyển không thể đảo ngược.
+- Distinguish the **Java entity → CQL value** path from the **CQL row → Java entity** path.
+- Write a unidirectional converter using `Converter<S, T>`, annotated appropriately with `@WritingConverter` or `@ReadingConverter`.
+- Register converters with `CassandraCustomConversions` for use by Spring Data Cassandra's mapping infrastructure.
+- Explain why converters do not alter schemas automatically, replace driver codecs, or make queries missing a partition key valid.
+- Design conversions capable of **round-tripping**, preserving precision, handling `null`, and not breaking partition keys.
+- Troubleshoot common issues: unregistered converters, inverted directions, unreadable legacy data, or irreversible conversions.
 
-## 1. Converter nằm ở đâu trong luồng truy cập Cassandra?
+## 1. Where do converters sit in the Cassandra access flow?
 
-Giả sử ứng dụng dùng Java class `ProductPrice` với thuộc tính `Price`, trong khi bảng CQL lưu giá tiền bằng `decimal`.
+Suppose an application uses a Java class `ProductPrice` with a `Price` property, while the CQL table stores prices using `decimal`.
 
 ```mermaid
 flowchart TD
@@ -30,22 +30,22 @@ flowchart TD
     F --> G["ProductPrice entity<br/>Price value object"]
 ```
 
-Sơ đồ mô tả **vai trò logic**; đường thực thi của framework có thể còn nhiều đối tượng trung gian. Các lớp chịu trách nhiệm:
+The diagram illustrates **logical roles**; the framework's actual execution path may involve additional intermediate objects. Responsible layers:
 
-| Lớp/khái niệm | Trách nhiệm chính | Ví dụ trong bài |
+| Layer/concept | Primary responsibility | Example in this lesson |
 | --- | --- | --- |
-| **CQL schema** | Định nghĩa cột và kiểu dữ liệu Cassandra. | `unit_price decimal`. |
-| **Java Driver codec** | Mã hóa/giải mã giá trị CQL với kiểu Java được driver hỗ trợ. | `decimal ↔ BigDecimal`. |
-| **Spring Data mapping** | Biết entity, thuộc tính, tên bảng/cột và khóa. | `@Table`, `@Column("unit_price")`, `@PrimaryKey`. |
-| **`@WritingConverter`** | Chuyển kiểu ứng dụng thành kiểu Java phù hợp để ghi vào cột CQL. | `Price → BigDecimal`. |
-| **`@ReadingConverter`** | Chuyển kiểu Java nhận được từ CQL thành kiểu của thuộc tính entity. | `BigDecimal → Price`. |
-| **`CassandraCustomConversions`** | Đăng ký các cặp chuyển đổi để mapping converter sử dụng. | Danh sách hai converter của `Price`. |
+| **CQL schema** | Defines Cassandra columns and data types. | `unit_price decimal`. |
+| **Java Driver codec** | Encodes/decodes CQL values to/from driver-supported Java types. | `decimal ↔ BigDecimal`. |
+| **Spring Data mapping** | Understands entities, properties, table/column names, and keys. | `@Table`, `@Column("unit_price")`, `@PrimaryKey`. |
+| **`@WritingConverter`** | Converts an application type into a Java type suitable for writing to the CQL column. | `Price → BigDecimal`. |
+| **`@ReadingConverter`** | Converts the Java type received from CQL into the entity property type. | `BigDecimal → Price`. |
+| **`CassandraCustomConversions`** | Registers conversion pairs for the mapping converter to use. | List containing both `Price` converters. |
 
-`CassandraMappingContext` và `MappingCassandraConverter` là những thành phần nền của Spring Data Cassandra. Converter tùy biến không tự chạy chỉ vì class có annotation: nó cần được **đăng ký trong hệ thống conversions** mà mapping infrastructure đang sử dụng.
+`CassandraMappingContext` and `MappingCassandraConverter` are core components of Spring Data Cassandra. A custom converter does not run automatically just because the class carries an annotation: it must be **registered in the conversion system** used by the mapping infrastructure.
 
-### Vì sao cần hai annotation khác nhau?
+### Why are two separate annotations needed?
 
-Spring có một abstraction chung, `org.springframework.core.convert.converter.Converter<S, T>`:
+Spring has a general abstraction, `org.springframework.core.convert.converter.Converter<S, T>`:
 
 ```java
 public interface Converter<S, T> {
@@ -53,20 +53,20 @@ public interface Converter<S, T> {
 }
 ```
 
-Tuy nhiên, với dữ liệu lưu trữ, hướng chuyển đổi có ý nghĩa rõ ràng:
+For persisted data, however, the conversion direction carries clear meaning:
 
-- **Ghi:** chuyển từ **kiểu domain của ứng dụng** sang **kiểu được datastore hỗ trợ**.
-- **Đọc:** chuyển từ **kiểu dữ liệu đã lấy ra** sang **kiểu domain của ứng dụng**.
+- **Write:** converts from the **application domain type** to a **datastore-supported type**.
+- **Read:** converts from the **retrieved data type** to the **application domain type**.
 
-Đánh dấu `@WritingConverter` và `@ReadingConverter` giúp Spring Data phân loại hướng chuyển đổi, đặc biệt khi một cặp kiểu có thể gây mơ hồ về bên nào là kiểu thuộc mô hình ứng dụng và bên nào là kiểu lưu trữ. Hai annotation nằm trong package `org.springframework.data.convert`.
+Annotating with `@WritingConverter` and `@ReadingConverter` helps Spring Data classify conversion direction, especially when a type pair might otherwise be ambiguous as to which side belongs to the application model and which belongs to storage. Both annotations reside in the `org.springframework.data.convert` package.
 
-**Không nên hiểu** `@WritingConverter` là “tự động chạy mọi lúc gọi `save()` bất kể kiểu dữ liệu”, hay `@ReadingConverter` là “bộ biến đổi toàn bộ hàng CQL theo ý muốn”. Chúng được chọn khi mapping system có đường chuyển đổi phù hợp giữa kiểu nguồn và kiểu đích.
+**Do not assume** `@WritingConverter` means "automatically runs on every `save()` regardless of type" or `@ReadingConverter` means "arbitrary whole-row CQL transformer". They are selected when the mapping system has a matching conversion path between source and target types.
 
-## 2. Ví dụ xuyên suốt: giá tiền dưới dạng value object
+## 2. Running example: monetary price as a value object
 
-Giả sử dịch vụ quản lý sản phẩm lưu đơn giá bằng CQL `decimal`. Ở tầng Java, nhóm phát triển muốn dùng value object `Price` để thống nhất quy tắc **không âm** và **hai chữ số thập phân**.
+Suppose a product management service stores unit prices as CQL `decimal`. On the Java side, the team wants to use a `Price` value object to enforce **non-negative** and **two-decimal-place** rules.
 
-### 2.1. Bảng CQL lưu kiểu chuẩn
+### 2.1. CQL table storing the standard type
 
 ```sql
 CREATE TABLE IF NOT EXISTS product_price_by_id (
@@ -76,11 +76,11 @@ CREATE TABLE IF NOT EXISTS product_price_by_id (
 );
 ```
 
-Đây là bảng đơn giản dành cho truy vấn **đọc giá theo `product_id`**. `product_id` là partition key. Chúng ta không cần biến `Price` thành một kiểu CQL mới; có thể lưu giá trị thập phân đã chuẩn hóa trong cột `decimal`.
+This is a simple table designed for **reading price by `product_id`**. `product_id` is the partition key. We do not need to turn `Price` into a new CQL type; we can store the normalized decimal value in a `decimal` column.
 
-### 2.2. Định nghĩa value object Price
+### 2.2. Defining the Price value object
 
-Ví dụ dưới đây sử dụng Java 17+ với `record`:
+The example below uses Java 17+ with a `record`:
 
 ```java
 import java.math.BigDecimal;
@@ -99,16 +99,16 @@ public record Price(BigDecimal amount) {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `Price` là **kiểu miền nghiệp vụ**, không phải kiểu CQL.
-- Hàm tạo chuẩn hóa scale về 2 chữ số. `RoundingMode.UNNECESSARY` báo lỗi nếu dữ liệu cần được làm tròn; đây là **quy tắc ví dụ**, không phải quy tắc mặc định của Spring Data.
-- `new Price(new BigDecimal("149.90"))` hợp lệ; `new Price(new BigDecimal("-1.00"))` bị từ chối.
-- `new Price(new BigDecimal("149.999"))` bị từ chối để tránh âm thầm mất chính xác.
+- `Price` is a **business domain type**, not a CQL type.
+- The constructor normalizes scale to 2 decimal places. `RoundingMode.UNNECESSARY` fails if rounding would be required; this is an **example rule**, not a Spring Data default.
+- `new Price(new BigDecimal("149.90"))` is valid; `new Price(new BigDecimal("-1.00"))` is rejected.
+- `new Price(new BigDecimal("149.999"))` is rejected to avoid silently losing precision.
 
-Trong ứng dụng thực tế có nhiều tiền tệ, một `Price` chỉ chứa số tiền có thể chưa đủ: cần xác định currency và scale theo nghiệp vụ. Cột `decimal` không tự giải quyết câu hỏi đơn vị tiền.
+In real multi-currency applications, a `Price` holding only an amount may be insufficient: currency and per-currency scale must be defined according to business rules. A `decimal` column alone does not solve currency unit questions.
 
-### 2.3. Entity ánh xạ vào bảng
+### 2.3. Entity mapped to the table
 
 ```java
 import java.util.UUID;
@@ -152,11 +152,11 @@ public class ProductPrice {
 }
 ```
 
-Entity cho biết tên cột bằng `@Column`; nó **chưa** đủ để chuyển một `Price` thành `BigDecimal`. Cần khai báo conversion.
+The entity declares column names via `@Column`; that alone is **not** enough to convert a `Price` to `BigDecimal`. Conversions must be declared.
 
-## 3. @WritingConverter: từ Price sang BigDecimal
+## 3. @WritingConverter: from Price to BigDecimal
 
-Khi Spring Data tạo lệnh ghi cho entity, giá trị của `unitPrice` phải được chuyển thành dạng driver có thể bind vào cột `decimal`.
+When Spring Data builds a write statement for the entity, the `unitPrice` value must be converted into a form the driver can bind to a `decimal` column.
 
 ```java
 import java.math.BigDecimal;
@@ -175,38 +175,38 @@ public final class PriceWriteConverter
 }
 ```
 
-Đọc định nghĩa `Converter<Price, BigDecimal>` theo thứ tự:
+Reading the `Converter<Price, BigDecimal>` definition in order:
 
-- **Source:** `Price` — kiểu Java mà entity đang dùng.
-- **Target:** `BigDecimal` — kiểu Java mà codec của cột CQL `decimal` có thể xử lý.
-- **Direction:** có annotation `@WritingConverter`, dùng cho đường ghi.
+- **Source:** `Price` — the Java type used by the entity.
+- **Target:** `BigDecimal` — the Java type handled by the CQL `decimal` column codec.
+- **Direction:** annotated with `@WritingConverter`, used on the write path.
 
-Ví dụ:
+Example:
 
 ```text
 product.unitPrice = Price(149.90)
        ↓ PriceWriteConverter
 BigDecimal("149.90")
        ↓ Java Driver codec
-decimal 149.90 trong Cassandra
+decimal 149.90 in Cassandra
 ```
 
-Ở ví dụ này, converter **không sinh câu lệnh INSERT/UPDATE**, không cần tự mở kết nối và cũng không nhận đối tượng `Row`. Spring Data đảm nhiệm mapping entity và thao tác dữ liệu; converter chỉ thực hiện phép biến đổi một giá trị.
+In this example, the converter **does not generate INSERT/UPDATE statements**, does not open connections, and does not receive a `Row`. Spring Data handles entity mapping and data operations; the converter only performs a single-value transformation.
 
-### Tránh đưa logic phụ thuộc hệ thống ngoài vào converter
+### Avoid putting external system dependencies inside converters
 
-Một converter tốt thường:
+A good converter is typically:
 
-- **Deterministic:** cùng input tạo cùng output.
-- **Không có side effect:** không gọi HTTP, database khác hoặc ghi log dữ liệu nhạy cảm ở mọi lần convert.
-- **Rõ ngữ nghĩa:** không biến giá chưa hợp lệ thành giá khác mà không báo.
-- **Nhanh:** phép biến đổi có thể được gọi rất nhiều lần khi đọc/ghi hàng loạt.
+- **Deterministic:** the same input produces the same output.
+- **Side-effect free:** does not make HTTP calls, query other databases, or log sensitive data on every conversion.
+- **Semantically clear:** does not silently turn an invalid price into a different price.
+- **Fast:** the transformation may be invoked many times during batch reads/writes.
 
-Không nên để một converter tự gọi Cassandra để tìm tỷ giá hoặc cập nhật tồn kho. Những việc đó thuộc tầng nghiệp vụ riêng và có mô hình lỗi/nhất quán khác hẳn việc ánh xạ một giá trị.
+Do not let a converter query Cassandra for exchange rates or update inventory. Those belong to separate business layers with completely different error and consistency models than value mapping.
 
-## 4. @ReadingConverter: từ BigDecimal về Price
+## 4. @ReadingConverter: from BigDecimal to Price
 
-Chiều đọc phải biến giá trị `BigDecimal` từ cột `decimal` thành `Price` mà ứng dụng mong muốn.
+The read direction must transform the `BigDecimal` value from the `decimal` column into the `Price` expected by the application.
 
 ```java
 import java.math.BigDecimal;
@@ -225,16 +225,16 @@ public final class PriceReadConverter
 }
 ```
 
-Đọc định nghĩa `Converter<BigDecimal, Price>`:
+Reading the `Converter<BigDecimal, Price>` definition:
 
-- **Source:** `BigDecimal` — kiểu được driver giải mã từ CQL `decimal`.
-- **Target:** `Price` — thuộc tính của entity.
-- **Direction:** annotation `@ReadingConverter` đánh dấu chuyển đổi khi đọc.
+- **Source:** `BigDecimal` — the type decoded by the driver from CQL `decimal`.
+- **Target:** `Price` — the entity property type.
+- **Direction:** `@ReadingConverter` marks the conversion for reading.
 
-Luồng:
+Flow:
 
 ```text
-decimal 149.90 trong Cassandra
+decimal 149.90 in Cassandra
        ↓ Java Driver codec
 BigDecimal("149.90")
        ↓ PriceReadConverter
@@ -243,21 +243,21 @@ Price(149.90)
 ProductPrice.unitPrice
 ```
 
-Điểm đáng chú ý: **dữ liệu lịch sử có thể không tuân thủ quy tắc mới**. Ví dụ, trước đây bảng cho phép ghi `149.999`; converter đọc mới sẽ gọi `new Price(...)` và ném exception do `RoundingMode.UNNECESSARY`. Đây không phải lỗi mạng hay thiếu partition key, mà là xung đột giữa dữ liệu đã lưu và invariant của value object.
+Notable caveat: **historical data may violate new rules**. For instance, if the table previously allowed writing `149.999`, the new reading converter calls `new Price(...)` and throws an exception due to `RoundingMode.UNNECESSARY`. This is not a network error or missing partition key, but a conflict between stored data and the value object's invariants.
 
-Trước khi áp dụng converter cho dữ liệu thực:
+Before applying a converter to live data:
 
-1. Đánh giá dữ liệu đã lưu có tuân thủ quy tắc mới không.
-2. Quyết định chính sách với bản ghi sai: làm sạch/backfill, từ chối, đưa vào luồng xử lý lỗi hoặc dùng phiên bản chuyển đổi tương thích.
-3. Không âm thầm biến `149.999` thành `150.00` nếu nghiệp vụ chưa cho phép.
+1. Assess whether existing stored data complies with the new rules.
+2. Decide a policy for non-conforming records: clean/backfill, reject, route to an error workflow, or use a compatible reader version.
+3. Do not silently turn `149.999` into `150.00` unless the business explicitly approves it.
 
-Một hệ thống có hàng triệu bản ghi cần chuẩn bị đặc biệt cho tình huống thay đổi logic đọc có thể làm nhiều trang kết quả lỗi liên tiếp.
+A system with millions of records must prepare specifically for cases where changing read logic causes consecutive pages of results to fail.
 
-## 5. Đăng ký bằng CassandraCustomConversions
+## 5. Registering with CassandraCustomConversions
 
-Viết hai class converter và đặt annotation **chưa đảm bảo chúng được dùng**. Spring Data Cassandra cần có một tập conversions được khai báo trong cấu hình mà `MappingCassandraConverter` thực sự sử dụng.
+Writing the two converter classes and adding annotations **does not guarantee they will be used**. Spring Data Cassandra needs a conversions set declared in the configuration that `MappingCassandraConverter` actually uses.
 
-Với tổ hợp phiên bản Spring Data Cassandra hỗ trợ constructor nhận danh sách converters, có thể khai báo cấu hình như sau:
+For Spring Data Cassandra version combinations supporting the converter list constructor, configuration can be declared as follows:
 
 ```java
 import java.util.List;
@@ -279,29 +279,29 @@ public class PriceConversionConfiguration {
 }
 ```
 
-**Kiểm tra cách tạo bean theo đúng phiên bản Spring Boot/Spring Data Cassandra đang dùng.** Các phiên bản và kiểu cấu hình Java-based có thể cung cấp extension point, factory method hoặc cách đăng ký khác. Nếu dự án đã kế thừa `AbstractCassandraConfiguration` hoặc có cấu hình conversions riêng, cần tích hợp vào **một nguồn cấu hình thống nhất**, không vô tình khai báo nhiều `CassandraCustomConversions` hay nhiều `MappingCassandraConverter`.
+**Verify bean creation for your exact Spring Boot/Spring Data Cassandra version.** Different versions and Java-based configuration styles may offer extension points, factory methods, or alternative registration APIs. If the project already extends `AbstractCassandraConfiguration` or has its own conversions configuration, integrate into **one unified configuration source** instead of accidentally declaring multiple `CassandraCustomConversions` or `MappingCassandraConverter` beans.
 
-### Vì sao không chỉ đánh dấu converter bằng @Component?
+### Why not just annotate converters with @Component?
 
-`@Component` (nếu dùng) chỉ khiến Spring phát hiện một bean thông thường. Điều quan trọng là **converter phải được đăng ký với hệ thống custom conversions** mà tầng mapping đang sử dụng. Không nên giả định mọi bean `Converter` trong application context sẽ tự động được dùng để chuyển CQL trong mọi cấu hình.
+`@Component` (if used) only lets Spring discover an ordinary bean. What matters is that **the converter must be registered with the custom conversions system** used by the mapping layer. Do not assume every `Converter` bean in the application context will automatically be used for CQL conversion under every configuration.
 
-Hãy xác minh converter đã được đưa vào `CassandraCustomConversions` bằng một phép đọc–ghi tích hợp, thay vì chỉ kiểm tra hai bean converter có tồn tại.
+Verify that the converters are wired into `CassandraCustomConversions` via an integration read–write test rather than merely checking that the two converter beans exist.
 
-### Cần đăng ký cả hai chiều không?
+### Do both directions need to be registered?
 
-Tùy bài toán:
+It depends on the use case:
 
-| Tình huống | Converter cần có |
+| Scenario | Converters needed |
 | --- | --- |
-| Chỉ chuyển giá trị để ghi, không ánh xạ ngược thành value object | `@WritingConverter` có thể đủ trong trường hợp dùng đúng đường ghi đó. |
-| Chỉ đọc dữ liệu cũ thành value object | `@ReadingConverter` có thể đủ nếu không có đường ghi tương ứng. |
-| Entity phải ghi rồi đọc lại cùng kiểu domain | **Cả hai chiều**, như ví dụ `Price ↔ BigDecimal`. |
+| Only converting values for writes, never mapping back to the value object | `@WritingConverter` may suffice on that write path. |
+| Only reading legacy data into a value object | `@ReadingConverter` may suffice if there is no corresponding write path. |
+| Entity must write and read back the same domain type | **Both directions**, as in the `Price ↔ BigDecimal` example. |
 
-Với entity dùng cho CRUD bình thường, thiếu chiều đọc có thể khiến lệnh `INSERT` chạy được nhưng `findById()` lỗi khi materialize entity. Ngược lại, thiếu chiều ghi có thể khiến dữ liệu đọc được nhưng `save()` không thể bind thuộc tính custom.
+For ordinary CRUD entities, omitting the read direction can let `INSERT` succeed while `findById()` fails during entity materialization. Conversely, omitting the write direction can let reads succeed while `save()` fails to bind the custom property.
 
-## 6. Dùng qua repository và CassandraTemplate
+## 6. Using via repositories and CassandraTemplate
 
-Sau khi schema, entity và conversions được cấu hình phù hợp, repository có thể thao tác với `ProductPrice` mà không cần gọi converter thủ công.
+Once the schema, entity, and conversions are properly configured, repositories can operate on `ProductPrice` without calling converters manually.
 
 ```java
 import java.util.UUID;
@@ -313,7 +313,7 @@ public interface ProductPriceRepository
 }
 ```
 
-Ví dụ service:
+Example service:
 
 ```java
 import java.math.BigDecimal;
@@ -329,7 +329,7 @@ public final class ProductPricingService {
 
     public Price saveAndReload(UUID productId) {
         Price value = new Price(new BigDecimal("149.90"));
-        repository.save(new ProductPrice(productId, "Cà phê rang xay", value));
+        repository.save(new ProductPrice(productId, "Roasted ground coffee", value));
         return repository.findById(productId)
                 .orElseThrow()
                 .getUnitPrice();
@@ -337,27 +337,27 @@ public final class ProductPricingService {
 }
 ```
 
-Để hoạt động, ứng dụng cần kết nối đến keyspace chứa bảng `product_price_by_id` và sử dụng cấu hình conversions đã đăng ký. `save()` thực hiện thao tác ghi theo semantics của Cassandra; đây **không phải giao dịch ORM quan hệ** và không ngầm tạo schema.
+To work, the application must connect to the keyspace containing `product_price_by_id` and use the registered conversions configuration. `save()` performs a write according to Cassandra semantics; this is **not a relational ORM transaction** and does not implicitly create schemas.
 
-Với `CassandraTemplate` cũng tương tự:
+The same applies to `CassandraTemplate`:
 
 ```java
-// Giả định biến template đã được inject, và product đã có khóa chính.
+// Assume template is injected and product already has a primary key.
 template.insert(product);
 
-// Kết quả truy vấn qua API mapping có thể được chuyển thành entity.
+// Query results through the mapping API can be converted into an entity.
 ProductPrice loaded = template.selectOneById(
         product.getProductId(), ProductPrice.class);
 ```
 
-Đoạn mã dùng API điển hình của `CassandraTemplate`; chữ ký cụ thể, các biến thể trả kết quả và sự khác biệt giữa insert/upsert cần được kiểm tra theo phiên bản đang dùng. Cả repository và template đều phải sử dụng **mapping converter có đăng ký custom conversions**.
+This snippet uses typical `CassandraTemplate` APIs; exact signatures, return variants, and insert/upsert differences must be checked for your version. Both repository and template must use a **mapping converter configured with the custom conversions**.
 
-### Điều gì xảy ra với CqlSession.execute trực tiếp?
+### What happens with direct CqlSession.execute?
 
-Nếu service tự gọi Java Driver:
+If a service calls the Java Driver directly:
 
 ```java
-// Driver thuần: Price không phải kiểu CQL có codec mặc định.
+// Raw driver: Price is not a CQL type with a default codec.
 PreparedStatement prepared = session.prepare("""
     UPDATE product_price_by_id
     SET unit_price = ?
@@ -365,146 +365,146 @@ PreparedStatement prepared = session.prepare("""
     """);
 
 BoundStatement bound = prepared.bind(
-        price.amount(),  // BigDecimal, không phải Price
+        price.amount(),  // BigDecimal, not Price
         productId
 );
 session.execute(bound);
 ```
 
-Ví dụ giả định đã có `session`, `price` và `productId` cùng các import driver. Khi gọi driver trực tiếp, cần bind một kiểu Java mà driver codec hỗ trợ. **Custom converter của Spring Data không mặc nhiên được Java Driver sử dụng** khi bạn gọi `session.execute()` bên ngoài Spring Data mapping.
+This example assumes `session`, `price`, `productId`, and driver imports are present. When calling the driver directly, bind a Java type supported by a driver codec. **Spring Data custom converters are not automatically used by the Java Driver** when you call `session.execute()` outside Spring Data mapping.
 
-Nếu bạn muốn hỗ trợ trực tiếp một kiểu Java tùy biến ở cấp driver, đó là một bài toán khác liên quan đến **TypeCodec của Java Driver** hoặc việc tự chuyển giá trị trước khi bind. Không nhầm lẫn giữa hai lớp extension:
+If you want direct support for a custom Java type at the driver level, that is a different task involving a **Java Driver `TypeCodec`** or manual value conversion prior to binding. Do not confuse the two extension layers:
 
-| Phương án | Tác động |
+| Approach | Scope of effect |
 | --- | --- |
-| Spring Data `@ReadingConverter`/`@WritingConverter` | Tầng ánh xạ entity của Spring Data Cassandra. |
-| Java Driver `TypeCodec` tùy biến | Cách driver mã hóa/giải mã kiểu Java với kiểu CQL. |
-| Chuyển giá trị thủ công trước khi bind | Chỉ áp dụng tại nơi lập trình viên gọi phép chuyển đổi. |
+| Spring Data `@ReadingConverter`/`@WritingConverter` | Spring Data Cassandra entity mapping layer. |
+| Custom Java Driver `TypeCodec` | How the driver encodes/decodes Java types with CQL types. |
+| Manual value conversion before binding | Applies only at the call sites where the developer invokes it. |
 
-## 7. Những nguyên tắc về độ chính xác và khả năng đảo ngược
+## 7. Principles of precision and reversibility
 
-Một thiết kế converter tốt thường có hai thuộc tính:
+A solid converter design generally has two properties:
 
-1. **Round-trip hợp lệ:** sau khi ghi và đọc lại, đối tượng có ý nghĩa nghiệp vụ tương đương ban đầu.
-2. **Quy tắc biểu diễn ổn định:** cùng giá trị domain sẽ được chuyển thành cùng biểu diễn CQL khi nghiệp vụ cần so sánh, làm khóa hoặc retry.
+1. **Valid round trip:** after writing and reading back, the object has domain meaning equivalent to the original.
+2. **Stable representation rules:** the same domain value converts to the same CQL representation when business logic needs comparisons, keys, or retries.
 
-### 7.1. Không mất độ chính xác khi chuyển kiểu số
+### 7.1. Do not lose precision on numeric conversions
 
-Giá tiền không nên được chuyển qua `double` rồi mới thành `BigDecimal`:
+Monetary prices must not go through `double` before becoming `BigDecimal`:
 
 ```java
-// Không nên: đi qua double có thể mang sai số nhị phân.
+// Avoid: going through double can introduce binary precision errors.
 BigDecimal unsafe = new BigDecimal(0.1);
 
-// Nên dùng: tạo trực tiếp từ biểu diễn thập phân.
+// Recommended: construct directly from a decimal string representation.
 BigDecimal exact = new BigDecimal("0.10");
 ```
 
-Với `Price ↔ BigDecimal`, cả hai chiều chỉ đi qua `BigDecimal`, không qua `Double`. Nhưng việc dùng `BigDecimal` không tự bảo đảm chính xác nếu converter tự làm tròn không theo chính sách nghiệp vụ.
+With `Price ↔ BigDecimal`, both directions stay within `BigDecimal`, never passing through `Double`. Even so, using `BigDecimal` does not automatically ensure precision if a converter applies rounding contrary to business policy.
 
-### 7.2. Không dùng múi giờ mặc định để chuyển giá trị thời gian
+### 7.2. Do not use the default timezone for temporal conversions
 
-Với các kiểu thời gian, hãy phân biệt `Instant` (thời điểm tuyệt đối), `LocalDate` (ngày không mang múi giờ) và `LocalDateTime` (thời gian địa phương không mang offset).
+For temporal types, distinguish `Instant` (absolute point in time), `LocalDate` (calendar date without timezone), and `LocalDateTime` (local wall-clock time without offset).
 
-Ví dụ, một converter biến `Instant` thành ngày bằng:
+For example, a converter turning `Instant` into a date via:
 
 ```java
-// Tạo bucket ngày cố định theo UTC:
+// Create a fixed date bucket in UTC:
 LocalDate day = instant.atZone(ZoneOffset.UTC).toLocalDate();
 ```
 
-sẽ ổn định hơn việc dùng `ZoneId.systemDefault()` nếu các service chạy ở nhiều múi giờ mà nghiệp vụ yêu cầu bucket UTC. Nhưng **chuyển Instant → LocalDate không thể đảo ngược**, vì đã mất thông tin giờ/phút/giây; không nên áp dụng làm phép đọc–ghi đối xứng khi cần bảo toàn thời điểm.
+is far more stable than `ZoneId.systemDefault()` if services run across timezones and business logic defines UTC buckets. However, **converting `Instant → LocalDate` is irreversible**, because hour/minute/second information is discarded; do not use it as a symmetric read–write pair when exact timestamps must be preserved.
 
-### 7.3. Chuẩn hóa chuỗi có thể thay đổi partition key
+### 7.3. String normalization can alter partition keys
 
-Nếu value object `ProductCode` được chuyển thành `String` bằng cách xóa khoảng trắng và chuyển chữ thường, cần áp dụng quy tắc đó **trước khi ghi và trong mọi dịch vụ liên quan**.
+If a `ProductCode` value object converts to `String` by trimming whitespace and lowercasing, that rule must be applied **consistently before writes and across all related services**.
 
-Ví dụ:
+Example:
 
 ```text
 "SKU-001"  -> "sku-001"
 "sku-001"  -> "sku-001"
 ```
 
-Hai giá trị Java khác nhau có thể bị gộp thành cùng giá trị lưu trữ nếu converter tự chuẩn hóa. Điều này có thể là chủ đích, nhưng cũng có thể gây trùng khóa chính hoặc mất phân biệt định danh. Thay đổi quy tắc chuẩn hóa khi hệ thống đã có dữ liệu cũ cần kế hoạch tương thích/migration.
+Two distinct Java values can collapse into the same stored value if the converter normalizes them. This may be intentional, or it may cause primary key collisions and lose identifier distinctions. Changing normalization rules when legacy data exists requires a compatibility/migration plan.
 
-## 8. Chuyển đổi cho thành phần khóa chính: cần thận trọng đặc biệt
+## 8. Conversions for primary key components: exercise extra caution
 
-Đối với Cassandra, **toàn bộ partition key quyết định cách định tuyến dữ liệu**; clustering columns quyết định định danh/thứ tự hàng trong partition. Một converter làm thay đổi biểu diễn của một giá trị khóa có thể làm ứng dụng không tìm lại được hàng đã ghi.
+In Cassandra, **the entire partition key determines data routing**; clustering columns determine row identity and ordering within a partition. A converter that alters how a key value is represented can prevent the application from ever finding previously written rows.
 
-Ví dụ, một trường `tenantId` kiểu miền riêng được lưu ở cột CQL `uuid`. Converter viết sang một UUID khác nhau mỗi lần gọi sẽ gây sai nghiêm trọng:
+For example, a domain `tenantId` field stored in a CQL `uuid` column. A converter writing a different UUID on every call causes severe bugs:
 
 ```java
-// Phản ví dụ, không dùng trong ứng dụng:
+// Anti-pattern, do not use in applications:
 @WritingConverter
 class BadTenantIdWriter implements Converter<TenantId, UUID> {
     @Override
     public UUID convert(TenantId value) {
-        return UUID.randomUUID(); // Cùng tenant nhưng mỗi lần ghi một khóa khác!
+        return UUID.randomUUID(); // Same tenant, yet a different key on every write!
     }
 }
 ```
 
-Những yêu cầu tối thiểu cho converter khóa:
+Minimum requirements for key converters:
 
-- **Ổn định:** cùng input luôn cho cùng giá trị CQL.
-- **Không đổi do cấu hình môi trường:** tránh phụ thuộc locale, múi giờ hay các giá trị ngẫu nhiên.
-- **Có thể tìm lại:** đường đọc/truy vấn và các service phải tính được khóa tương ứng.
-- **Không va chạm ngoài ý muốn:** hai định danh nghiệp vụ khác nhau không nên biến thành cùng khóa khi nghiệp vụ cần phân biệt.
-- **Có chiến lược migration:** đổi thuật toán viết khóa đồng nghĩa có thể phải chuyển dữ liệu sang partition khác.
+- **Deterministic:** the same input always yields the same CQL value.
+- **Environment-independent:** avoid depending on locale, timezone, or random values.
+- **Reproducible:** read/query paths and other services can compute the exact same key.
+- **Collision-free where unintended:** two distinct business identifiers must not collapse into the same key when business logic distinguishes them.
+- **Migration-planned:** changing a key-writing algorithm means records may need to move to different partitions.
 
-Converter không giúp Cassandra tự thực hiện `JOIN`, `ALLOW FILTERING` miễn phí hay đọc được dữ liệu nếu request thiếu thành phần partition key.
+Converters do not enable Cassandra to perform `JOIN`s, free `ALLOW FILTERING`, or read data when requests omit partition key components.
 
-### Khi nào nên tránh converter trên khóa?
+### When should converters on keys be avoided?
 
-Nếu CQL đã có kiểu `uuid` và ứng dụng cũng có thể dùng `UUID` trực tiếp, một converter không mang lại lợi ích nghiệp vụ rõ ràng có thể khiến hệ thống phức tạp hơn. Chỉ dùng value object ở khóa khi nó thực sự cải thiện tính đúng đắn của domain và có kiểm chứng về sự ổn định/khả năng đảo ngược.
+If CQL already uses `uuid` and the application can use `UUID` directly, adding a converter with no clear domain benefit only adds complexity. Use a value object in a key only when it genuinely improves domain correctness and has verified stability and reversibility.
 
-## 9. Xử lý null, dữ liệu thiếu và ngoại lệ
+## 9. Handling null, missing data, and exceptions
 
-Trong Java, `null` không phải là một instance của `Price`. Ở tầng mapping, Spring Data có thể xử lý giá trị `null` mà không gọi phương thức `convert()` của converter, tùy đường chuyển đổi. **Đừng xây dựng logic mặc định nghiệp vụ chỉ dựa vào kỳ vọng converter sẽ luôn nhận `null`**.
+In Java, `null` is not an instance of `Price`. At the mapping layer, Spring Data may handle `null` values without invoking the converter's `convert()` method, depending on the conversion path. **Do not build default business logic assuming a converter will always receive `null`**.
 
-Nên quy định rõ:
+Define clear policies for:
 
-| Trường hợp | Quyết định cần có |
+| Case | Decision required |
 | --- | --- |
-| Dữ liệu CQL thiếu giá trị `unit_price` | Entity cho phép `Price` là `null` hay phải báo lỗi nghiệp vụ? |
-| Dữ liệu lịch sử sai quy tắc mới | Backfill/sửa dữ liệu hay đọc bằng logic tương thích có phiên bản? |
-| Giá trị không hợp lệ ở API | Validate trước khi lưu, không đợi đến converter rồi mới phát hiện? |
-| Một request chỉ cập nhật một cột | Có dùng cập nhật cột mục tiêu để tránh ghi nhầm các trường `null`? |
-| Converter ném exception | Có ghi nhận lỗi rõ nguyên nhân và kiểm soát retry không? |
+| CQL row lacks `unit_price` | Should the entity allow `Price` to be `null` or raise a business error? |
+| Historical data violates new rules | Backfill/remediate data or read with version-compatible logic? |
+| Invalid input from API | Validate before saving instead of waiting for the converter to fail? |
+| Request updates only a single column | Use targeted column updates to avoid accidentally writing `null` fields? |
+| Converter throws an exception | Log the root cause clearly and control retry behavior? |
 
-Khi giao tiếp với Cassandra, ghi `null` ở regular column có thể có ngữ nghĩa xóa giá trị/tombstone tùy cách lập câu lệnh; `null` không đồng nghĩa “giữ nguyên giá trị cũ” trong mọi trường hợp. Đây là vấn đề thao tác ghi, không phải phần việc mà `@WritingConverter` tự xử lý.
+When talking to Cassandra, writing `null` to a regular column can carry deletion/tombstone semantics depending on how the statement is built; `null` does not mean "keep existing value" in all cases. This is a write-operation concern, not something `@WritingConverter` solves on its own.
 
-**Tuyệt đối tránh** quy tắc “không đọc được thì trả giá 0” khi cột đại diện giá tiền. Giá `0.00` là một giá trị nghiệp vụ có nghĩa, không nên che một bản ghi sai bằng cách tạo giá 0 giả.
+**Strictly avoid** a rule like "if unreadable, return price 0" for monetary columns. A price of `0.00` is a meaningful business value; never mask corrupt records by fabricating a zero price.
 
-## 10. Converter có thể ảnh hưởng toàn bộ entity hoặc chỉ một thuộc tính?
+## 10. Can a converter affect the whole entity or just one property?
 
-Trong ví dụ, cặp `Price ↔ BigDecimal` phục vụ các thuộc tính kiểu `Price` mà mapping infrastructure xác định cần chuyển sang/đọc từ `BigDecimal`. Converter không tự phân biệt `unitPrice` với `discountPrice` dựa vào tên thuộc tính.
+In our example, the `Price ↔ BigDecimal` pair serves `Price`-typed properties that the mapping infrastructure determines must be converted to/from `BigDecimal`. The converter does not automatically distinguish `unitPrice` from `discountPrice` by property name.
 
-Điều này quan trọng nếu **cùng một kiểu Java** được dùng cho hai trường với quy tắc lưu trữ khác nhau:
+This matters if the **same Java type** is used for two fields with different storage rules:
 
-- `unitPrice` cần lưu giá chính xác 2 chữ số.
-- `exchangeRate` cần lưu 6 chữ số.
-- Cả hai đều vô tình được mô hình hóa thành cùng kiểu `Price`.
+- `unitPrice` must store prices to 2 decimal places.
+- `exchangeRate` must store 6 decimal places.
+- Both are accidentally modeled with the same `Price` type.
 
-Một converter chung không thể đoán rằng mỗi cột có quy tắc scale khác nhau. Khi quy tắc khác nhau, cân nhắc **value object khác nhau**, thiết kế domain rõ hơn hoặc cách chuyển đổi riêng có ngữ cảnh phù hợp. Không đăng ký một conversion quá rộng rồi kỳ vọng nó chỉ chạy với một field cụ thể.
+A single shared type converter cannot guess that each column has a different scale rule. When rules differ, consider **distinct value objects**, clearer domain modeling, or dedicated context-aware conversions. Do not register an overly broad conversion expecting it to run for just one specific field.
 
-### Chuyển đổi cấu trúc phức tạp
+### Converting complex structures
 
-Đối với một tập thuộc tính như địa chỉ hoặc dữ liệu cấu trúc, trước khi viết converter biến cả object thành JSON/text, hãy xem xét:
+For a group of attributes like an address or structured payload, before writing a converter that serializes the entire object into JSON/text, consider:
 
-- CQL có kiểu phù hợp hơn như UDT/collection theo nhu cầu truy vấn không?
-- Có cần lọc theo từng thuộc tính bên trong không?
-- Định dạng JSON có phiên bản và khả năng tương thích với dữ liệu cũ chưa?
-- Kích thước payload có gây ảnh hưởng tới paging, partition và truyền dữ liệu không?
+- Does CQL have a better-suited type such as a UDT or collection for your query patterns?
+- Do you need to filter on individual inner attributes?
+- Does the JSON format have versioning and backward compatibility with old data?
+- Will payload size affect paging, partitions, and network transfer?
 
-Spring Data Cassandra hỗ trợ nhiều kiểu dữ liệu và cơ chế mapping khác nhau; **converter không phải luôn là lựa chọn đầu tiên** khi cần lưu một object.
+Spring Data Cassandra supports multiple data types and mapping mechanisms; **a custom converter is not always the first choice** for storing objects.
 
-## 11. Kiểm thử: unit test, round-trip và integration test
+## 11. Testing: unit tests, round-trip checks, and integration tests
 
-### 11.1. Unit test cho hai converter
+### 11.1. Unit tests for both converters
 
-Các phép chuyển đổi thuần túy nên có unit test không cần kết nối Cassandra:
+Pure transformations should have unit tests that do not require a Cassandra connection:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -537,84 +537,84 @@ class PriceConvertersTest {
 }
 ```
 
-Trong ví dụ, `setScale(2, RoundingMode.UNNECESSARY)` ném `ArithmeticException` khi bắt buộc phải làm tròn. Unit test này kiểm tra quy tắc của value object và converter, **chưa chứng minh** Spring Data đã chọn chúng trong runtime.
+In this example, `setScale(2, RoundingMode.UNNECESSARY)` throws `ArithmeticException` whenever rounding would be required. This unit test verifies value object and converter rules, **not** that Spring Data actually picks them up at runtime.
 
-### 11.2. Integration test qua Spring Data Cassandra
+### 11.2. Integration tests through Spring Data Cassandra
 
-Cần thêm test dùng môi trường Cassandra phù hợp (ví dụ một instance dành riêng cho test, container thử nghiệm hoặc môi trường integration đã chuẩn bị):
+Add tests using a real Cassandra environment (e.g., a dedicated test instance, test container, or provisioned integration environment):
 
-1. Tạo bảng `product_price_by_id` với cột `unit_price decimal`.
-2. Khởi động Spring context có `CassandraCustomConversions` vừa đăng ký.
-3. `repository.save(...)` một entity có `Price("149.90")`.
-4. Kiểm tra giá trị CQL thực là `decimal 149.90`.
-5. `repository.findById(...)` và xác nhận `Price` đọc về đúng.
-6. Kiểm tra dữ liệu thiếu, scale bất hợp lệ, nhiều lần ghi/đọc và trường hợp converter không được cấu hình.
+1. Create the `product_price_by_id` table with a `unit_price decimal` column.
+2. Boot the Spring context with the registered `CassandraCustomConversions`.
+3. Call `repository.save(...)` on an entity holding `Price("149.90")`.
+4. Verify the actual stored CQL value is `decimal 149.90`.
+5. Call `repository.findById(...)` and verify the read-back `Price` matches.
+6. Test missing data, invalid scales, repeated writes/reads, and the unconfigured-converter failure case.
 
-Không nên chỉ unit test `new PriceReadConverter().convert(...)` rồi kết luận rằng mọi repository đang dùng conversion đó. Cần test **wiring thực tế** của Spring Data.
+Do not run only `new PriceReadConverter().convert(...)` in a unit test and conclude every repository uses that conversion. Test Spring Data's **actual wiring**.
 
-### 11.3. Test thay đổi quy tắc qua phiên bản ứng dụng
+### 11.3. Testing rule changes across application versions
 
-Giả sử phiên bản cũ cho phép đơn giá âm để biểu diễn khoản hoàn trả, nhưng phiên bản mới cấm giá âm trong `Price`. Các hàng cũ có thể làm converter đọc mới lỗi. Trước khi rollout:
+Suppose an older version allowed negative unit prices to represent refunds, while the new version forbids negative values in `Price`. Old rows can crash the new reading converter. Before rolling out:
 
-- Kiểm kê dữ liệu lịch sử có còn giá trị âm không.
-- Quyết định có cần một kiểu khác cho khoản hoàn trả không.
-- Lên kế hoạch làm sạch, versioning hoặc read compatibility.
-- Kiểm tra rolling deployment khi instance cũ và mới cùng hoạt động.
+- Audit historical data for remaining negative values.
+- Decide whether refunds should use a separate type.
+- Plan data cleanup, versioning, or read compatibility.
+- Test rolling deployments when old and new instances run side by side.
 
-Converter là một phần của **hợp đồng lưu trữ**, không chỉ là một tiện ích viết Java.
+Converters are part of your **storage contract**, not merely a Java coding convenience.
 
-## 12. Những lỗi thường gặp và cách gỡ
+## 12. Common pitfalls and troubleshooting
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Lệnh `save()` báo không thể chuyển `Price` | Thiếu `@WritingConverter` hoặc không đăng ký đúng. | Kiểm tra `CassandraCustomConversions` được mapping converter đang dùng. |
-| Ghi thành công nhưng `findById()` thất bại | Thiếu `@ReadingConverter` hoặc dữ liệu không hợp lệ với value object. | Kiểm tra chiều `BigDecimal → Price`, dữ liệu thực và ngoại lệ gốc. |
-| Converter chạy trong unit test nhưng không chạy trong repository | Class không nằm trong cấu hình conversions thực tế, bean trùng hoặc context khác. | Kiểm tra cấu hình Boot, `MappingCassandraConverter` và integration test. |
-| Dùng `CqlSession.execute` không nhận kiểu `Price` | Driver codec không tự biết custom conversion của Spring Data. | Bind `BigDecimal` hoặc dùng extension point driver khi cần. |
-| Tiền bị sai số ở vài chữ số cuối | Chuyển qua `float/double` hoặc làm tròn không nhất quán. | Dùng `BigDecimal` và chính sách scale/rounding. |
-| Không đọc lại được dữ liệu cũ | Quy tắc validation/conversion mới không tương thích. | Kiểm thử dữ liệu lịch sử, migration/backfill hoặc logic tương thích. |
-| Truy vấn theo mã sản phẩm không tìm thấy bản ghi | Conversion của khóa thay đổi giá trị hoặc query thiếu partition key. | So sánh giá trị khóa Java–CQL và schema khóa chính. |
-| App khởi động lỗi do nhiều bean mapping/converter | Cấu hình thủ công đè hoặc mâu thuẫn autoconfiguration. | Hợp nhất cấu hình và dùng một nguồn `CassandraCustomConversions` rõ ràng. |
-| Truy vấn chậm sau khi thêm converter | Có thể do converter xử lý nặng, payload lớn hoặc chính mô hình partition. | Profile chuyển đổi, đo latency, page size, phân bố partition và network. |
+| `save()` fails unable to convert `Price` | Missing `@WritingConverter` or improper registration. | Inspect `CassandraCustomConversions` used by the mapping converter. |
+| Write succeeds yet `findById()` fails | Missing `@ReadingConverter` or stored data violates value object invariants. | Check `BigDecimal → Price` direction, actual row data, and root exception. |
+| Converter passes unit test yet does not run in repository | Class missing from active conversions config, duplicate beans, or different context. | Check Boot configuration, `MappingCassandraConverter`, and integration tests. |
+| `CqlSession.execute` does not recognize `Price` | Driver codecs do not automatically know Spring Data custom conversions. | Bind `BigDecimal` or use a driver extension point when needed. |
+| Monetary amounts drift in last decimal digits | Routed through `float/double` or inconsistent rounding. | Use `BigDecimal` and explicit scale/rounding policy. |
+| Cannot read legacy data back | New validation/conversion rules are incompatible. | Audit historical data, run migration/backfill, or add compatibility logic. |
+| Product lookup finds no records | Key conversion changed stored values or query misses partition key. | Compare Java–CQL key values and primary key schema. |
+| App fails startup due to multiple mapping/converter beans | Manual config overrides or conflicts with auto-configuration. | Consolidate configuration into a single clear `CassandraCustomConversions` source. |
+| Queries slow down after adding a converter | Heavy converter work, large payloads, or underlying partition design. | Profile conversion, measure latency, page size, partition distribution, and network. |
 
-Một quy trình debug hiệu quả:
+An effective debugging checklist:
 
-1. **Xác nhận schema CQL:** cột thực có đúng kiểu `decimal` hay không?
-2. **Xác nhận entity:** `@Table`, `@Column` và Java property đúng tên, đúng kiểu chưa?
-3. **Xác nhận registry:** hai converter có nằm trong `CassandraCustomConversions` được dùng thật không?
-4. **Xác nhận chiều:** `Price → BigDecimal` là writing, `BigDecimal → Price` là reading.
-5. **Xác nhận dữ liệu:** giá trị cũ có vi phạm invariant không?
-6. **Xác nhận truy vấn:** `WHERE product_id = ...` có định vị đúng partition không?
-7. **Xác nhận vận hành:** dùng page size, timeout, consistency và tải phù hợp; không quy mọi lỗi sang converter.
+1. **Verify CQL schema:** is the actual column really `decimal`?
+2. **Verify entity:** do `@Table`, `@Column`, and Java properties have the right names and types?
+3. **Verify registry:** are both converters in the `CassandraCustomConversions` actually in use?
+4. **Verify direction:** `Price → BigDecimal` is writing; `BigDecimal → Price` is reading.
+5. **Verify data:** do legacy values violate invariants?
+6. **Verify query:** does `WHERE product_id = ...` target the partition properly?
+7. **Verify operations:** use appropriate page sizes, timeouts, consistency, and load testing; do not blame converters for unrelated issues.
 
-## 13. Bài tập vận dụng
+## 13. Practice exercises
 
-**Câu 1.** Một entity có trường `ProductCode`, CQL lưu `sku text`. Converter `Converter<ProductCode, String>` cần annotation nào?
+**Question 1.** An entity has a `ProductCode` field, and CQL stores `sku text`. Which annotation does `Converter<ProductCode, String>` need?
 
-**Gợi ý:** `@WritingConverter`, vì chuyển giá trị ứng dụng thành kiểu Java được dùng để ghi vào `text`. Cần thêm `Converter<String, ProductCode>` với `@ReadingConverter` khi muốn đọc entity trở lại.
+**Hint:** `@WritingConverter`, because it converts the application value into the Java type used to write to `text`. You will also need `Converter<String, ProductCode>` with `@ReadingConverter` when reading entities back.
 
-**Câu 2.** Hai converter `Price ↔ BigDecimal` đã chạy đúng khi gọi trực tiếp trong unit test, nhưng `repository.findById()` vẫn lỗi. Bước tiếp theo là gì?
+**Question 2.** Both `Price ↔ BigDecimal` converters work when called directly in a unit test, yet `repository.findById()` still fails. What is the next step?
 
-**Gợi ý:** Kiểm tra `CassandraCustomConversions` đã được đăng ký đúng trong application context và `MappingCassandraConverter` của repository có sử dụng registry đó không; chạy integration test để xác minh.
+**Hint:** Verify `CassandraCustomConversions` is properly registered in the application context and that the repository's `MappingCassandraConverter` uses that registry; run an integration test to confirm.
 
-**Câu 3.** Nếu dữ liệu cũ có `unit_price = 149.999`, converter đọc hiện tại có trả `Price(150.00)` không?
+**Question 3.** If legacy data has `unit_price = 149.999`, will the current reading converter return `Price(150.00)`?
 
-**Gợi ý:** Không. Với ví dụ `RoundingMode.UNNECESSARY`, việc cần làm tròn làm hàm tạo ném ngoại lệ. Phải có quyết định nghiệp vụ về sửa hoặc đọc tương thích trước khi thay đổi quy tắc.
+**Hint:** No. With `RoundingMode.UNNECESSARY`, needing to round causes the constructor to throw an exception. A business decision on remediation or compatible reading is required before changing rules.
 
-**Câu 4.** Đăng ký `@WritingConverter` có khiến lệnh `session.prepare(...).bind(price, id)` tự dùng converter của Spring Data không?
+**Question 4.** Does registering `@WritingConverter` make `session.prepare(...).bind(price, id)` automatically use the Spring Data converter?
 
-**Gợi ý:** Không mặc nhiên. Java Driver có tầng codec riêng; hãy bind `price.amount()` kiểu `BigDecimal` hoặc dùng giải pháp chuyển đổi tại tầng driver khi có yêu cầu thực sự.
+**Hint:** Not automatically. The Java Driver has its own codec layer; bind `price.amount()` as `BigDecimal` or implement a driver-layer conversion solution when genuinely required.
 
-**Câu 5.** Có nên chuyển `TenantId` thành một UUID ngẫu nhiên mới ở mỗi lần ghi để “phân tán partition tốt hơn”?
+**Question 5.** Should `TenantId` be converted into a new random UUID on every write to "distribute partitions better"?
 
-**Gợi ý:** Không. Cùng tenant sẽ sinh ra các partition key khác nhau và không thể truy vấn lại theo cùng định danh. Phân vùng và shard phải được thiết kế ổn định theo mẫu truy vấn.
+**Hint:** No. The same tenant would produce different partition keys and could never be queried back by the same identifier. Partitioning and sharding must be designed deterministically around query patterns.
 
-**Câu 6.** Vì sao converter chạy đúng vẫn không bảo đảm query `WHERE unit_price > 100` hợp lệ và nhanh?
+**Question 6.** Why does a properly working converter still not guarantee `WHERE unit_price > 100` is valid and fast?
 
-**Gợi ý:** Converter chỉ xử lý biểu diễn giá trị. Bảng `product_price_by_id` định tuyến theo `product_id`; một điều kiện theo `unit_price` là bài toán thiết kế bảng/index/CQL riêng.
+**Hint:** Converters only handle value representation. The `product_price_by_id` table routes by `product_id`; filtering on `unit_price` is a separate table/index/CQL design problem.
 
-## Tổng kết
+## Summary
 
-`@WritingConverter` và `@ReadingConverter` xác định **hai hướng chuyển đổi** giữa kiểu domain Java và kiểu lưu trữ mà Spring Data Cassandra có thể xử lý. Với ví dụ `Price ↔ BigDecimal`, writing chuyển value object thành số `decimal`, reading dựng lại value object từ số thập phân mà driver đọc được. Để hoạt động trong repository hoặc `CassandraTemplate`, các converter phải được đăng ký trong cấu hình `CassandraCustomConversions` thích hợp.
+`@WritingConverter` and `@ReadingConverter` specify the **two conversion directions** between Java domain types and storage types supported by Spring Data Cassandra. In the `Price ↔ BigDecimal` example, the writing converter turns the value object into a `decimal`-compatible number, and the reading converter reconstructs the value object from the decimal read by the driver. To operate inside repositories or `CassandraTemplate`, converters must be registered in the appropriate `CassandraCustomConversions` configuration.
 
-Hãy thiết kế conversion **rõ hướng, ổn định, không làm mất thông tin và có kiểm thử round-trip**. Đặc biệt thận trọng khi converter tác động đến khóa phân vùng, số tiền, ngày giờ hoặc dữ liệu lịch sử. Spring Data mapping giúp ứng dụng sử dụng value object thuận tiện, nhưng không thay thế schema CQL, quy tắc truy vấn theo partition key, consistency, paging và kiểm soát hiệu năng của Apache Cassandra.
+Design conversions to be **explicit in direction, deterministic, lossless, and covered by round-trip tests**. Be especially careful when converters affect partition keys, monetary amounts, timestamps, or historical data. Spring Data mapping makes value objects convenient to use, yet it does not replace CQL schemas, partition-key query rules, consistency, paging, or Apache Cassandra performance tuning.

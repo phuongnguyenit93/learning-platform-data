@@ -1,12 +1,12 @@
-# NameClassPairMapper và kết quả search trong Spring LDAP
+# NameClassPairMapper and Search Results in Spring LDAP
 
-Một ứng dụng Spring LDAP có thể cần **liệt kê tên các entry con của một OU** hoặc **tìm các entry theo filter rồi chuyển kết quả thành đối tượng Java**. Hai nhu cầu đều liên quan đến đọc thư mục, nhưng dữ liệu trả về và kiểu mapper được dùng không giống nhau. Nhầm `NameClassPairMapper` với `AttributesMapper` hoặc `ContextMapper` thường dẫn đến lỗi thiếu thuộc tính, hiểu sai DN, hoặc sử dụng tên lớp Java như thể nó là LDAP object class.
+A Spring LDAP application may need to **list the names of child entries in an OU** or **find entries matching a filter and convert the results into Java objects**. Both needs involve reading from the directory, yet the returned data and the mapper type used are different. Confusing `NameClassPairMapper` with `AttributesMapper` or `ContextMapper` often leads to missing attributes, misinterpreting DNs, or treating a Java class name as if it were an LDAP object class.
 
-Bài học thuộc chương **Mapping kết quả** của SPRING_LDAP. Mục tiêu là hiểu `javax.naming.NameClassPair`, cách dùng `NameClassPairMapper` với `LdapTemplate.list(...)` và mối liên hệ với kết quả `search(...)`. Ta cũng thực hành phân biệt DN tương đối, chọn mapper thích hợp, xử lý thuộc tính tùy chọn/đa trị, kiểm soát filter, search scope và quyền truy cập. Nguyên tắc này vẫn hữu ích khi chuyển sang `LdapClient` hoặc ODM.
+This lesson belongs to the **Result Mapping** chapter of SPRING_LDAP. The goal is to understand `javax.naming.NameClassPair`, how to use `NameClassPairMapper` with `LdapTemplate.list(...)`, and how it relates to `search(...)` results. We also practice distinguishing relative DNs, selecting the right mapper, handling optional/multivalued attributes, and controlling filters, search scopes, and access permissions. These principles remain valuable when moving to `LdapClient` or ODM.
 
-## 1. Một thư mục, ba nhu cầu truy cập
+## 1. One Directory, Three Access Needs
 
-Giả sử LDAP server có cây thông tin thư mục (*DIT*):
+Suppose an LDAP server has a Directory Information Tree (*DIT*):
 
 ~~~text
 dc=example,dc=org
@@ -21,7 +21,7 @@ dc=example,dc=org
     └── cn=app-reader
 ~~~
 
-Entry An:
+An's entry:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -35,26 +35,26 @@ sn: Nguyen
 mail: an@example.org
 ~~~
 
-| Câu hỏi của ứng dụng | Thao tác điển hình | Kiểu thông tin cần |
+| Application Question | Typical Operation | Needed Information |
 | --- | --- | --- |
-| Có những entry con nào ngay dưới `ou=people`? | `list(...)` | Tên các binding trực tiếp |
-| Có bao nhiêu entry `inetOrgPerson` trong toàn bộ subtree? | `search(...)` | Entry khớp filter ở nhiều độ sâu |
-| Tìm người có `uid=an`, lấy `cn`, `mail` và DN? | `search(...)` | Attributes và định danh entry |
+| Which child entries sit directly under `ou=people`? | `list(...)` | Names of direct bindings |
+| How many `inetOrgPerson` entries exist across the entire subtree? | `search(...)` | Entries matching the filter across depths |
+| Find the person with `uid=an` and get `cn`, `mail`, and DN? | `search(...)` | Attributes and entry identity |
 
-Nếu chỉ muốn hiện tên các con trực tiếp, không nhất thiết tải cả email. Ngược lại, một đối tượng mô tả tên binding không đủ để tạo DTO nhân viên có thuộc tính nghiệp vụ.
+If you only want to display the names of direct children, there is no need to load email addresses. Conversely, an object describing only a binding name is not enough to build an employee DTO containing business attributes.
 
-## 2. `NameClassPair` ở tầng JNDI
+## 2. `NameClassPair` at the JNDI Layer
 
-JNDI (*Java Naming and Directory Interface*) cung cấp `javax.naming.NameClassPair` để biểu diễn **tên** cùng **tên lớp Java của đối tượng được gắn với tên đó** trong một naming context.
+JNDI (*Java Naming and Directory Interface*) provides `javax.naming.NameClassPair` to represent **the name** along with **the Java class name of the object bound to that name** in a naming context.
 
-| Thành viên | Giá trị trả về | Lưu ý |
+| Member | Returned Value | Notes |
 | --- | --- | --- |
-| `getName()` | Tên của binding/entry | Có thể là tên tương đối, không mặc định full DN |
-| `getClassName()` | Tên lớp Java theo JNDI provider | **Không phải** thuộc tính LDAP `objectClass` |
-| `isRelative()` | Có biểu diễn tương đối không | Cần xét trước khi diễn giải tên |
-| `getNameInNamespace()` | Tên trong namespace nếu được cung cấp | Khả năng có tên đầy đủ phụ thuộc provider/ngữ cảnh |
+| `getName()` | Name of the binding/entry | May be a relative name; not assumed to be a full DN |
+| `getClassName()` | Java class name per the JNDI provider | **Not** the LDAP `objectClass` attribute |
+| `isRelative()` | Whether it is represented relatively | Must be checked before interpreting the name |
+| `getNameInNamespace()` | Name in the namespace if provided | Availability of the full name depends on provider/context |
 
-Ví dụ tạo một `NameClassPair` thuần Java:
+Example of creating a pure-Java `NameClassPair`:
 
 ~~~java
 import javax.naming.NameClassPair;
@@ -65,30 +65,30 @@ NameClassPair example = new NameClassPair(
         true);
 
 System.out.println(example.getName());       // uid=an
-System.out.println(example.getClassName());  // Tên class Java minh họa
+System.out.println(example.getClassName());  // Illustrative Java class name
 System.out.println(example.isRelative());    // true
 ~~~
 
-Đây là **đối tượng giả lập**, không phải lời cam kết rằng một LDAP server hoặc JNDI provider luôn trả tên class Java như trong ví dụ.
+This is a **mock object**, not a guarantee that an LDAP server or JNDI provider always returns the exact Java class name shown in the example.
 
-### Cạm bẫy: hai nghĩa khác nhau của chữ “class”
+### Pitfall: Two Different Meanings of "Class"
 
-| `NameClassPair.getClassName()` | LDAP attribute `objectClass` |
+| `NameClassPair.getClassName()` | LDAP Attribute `objectClass` |
 | --- | --- |
-| Metadata thuộc mô hình JNDI naming | Dữ liệu LDAP của entry |
-| Mô tả class Java của đối tượng binding | Mô tả schema object class mà entry thuộc về |
-| Phụ thuộc cách provider biểu diễn object | Ví dụ `top`, `person`, `inetOrgPerson` |
-| Không cho biết người dùng hay nhóm | Được server dùng khi kiểm tra MUST/MAY |
-| Có ngay trên `NameClassPair` | Cần lấy attribute từ entry qua search/lookup |
+| Metadata from the JNDI naming model | LDAP data of the entry |
+| Describes the Java class of the bound object | Describes the schema object classes the entry belongs to |
+| Depends on how the provider represents the object | For example, `top`, `person`, `inetOrgPerson` |
+| Does not tell you whether it is a user or a group | Used by the server when checking MUST/MAY rules |
+| Available directly on `NameClassPair` | Must be retrieved from the entry via search/lookup |
 
-**Sai:** dùng `pair.getClassName().equals("inetOrgPerson")` để nhận dạng nhân viên. **Đúng:** tìm theo LDAP filter `(objectClass=inetOrgPerson)` hoặc đọc thuộc tính `objectClass` từ entry, nếu có quyền.
+**Wrong:** using `pair.getClassName().equals("inetOrgPerson")` to identify employees. **Right:** searching with the LDAP filter `(objectClass=inetOrgPerson)` or reading the `objectClass` attribute from the entry, if permitted.
 
-## 3. `NameClassPairMapper` ánh xạ dữ liệu nào?
+## 3. What Data Does `NameClassPairMapper` Map?
 
-Spring LDAP định nghĩa interface `org.springframework.ldap.core.NameClassPairMapper<T>`. Về mặt hợp đồng, mapper nhận một `NameClassPair` và tạo ra đối tượng kiểu `T`:
+Spring LDAP defines the `org.springframework.ldap.core.NameClassPairMapper<T>` interface. By contract, the mapper receives a `NameClassPair` and produces an object of type `T`:
 
 ~~~java
-// Chữ ký minh họa trách nhiệm của interface:
+// Signature illustrating the interface's responsibility:
 import javax.naming.NameClassPair;
 import javax.naming.NamingException;
 
@@ -98,28 +98,28 @@ public interface NameClassPairMapper<T> {
 }
 ~~~
 
-Đây là đoạn minh họa chữ ký, không phải yêu cầu khai báo lại interface trong dự án. Khi lập trình thực tế, **import interface do Spring LDAP cung cấp**.
+This snippet illustrates the signature, not a requirement to redeclare the interface in your project. In real code, **import the interface provided by Spring LDAP**.
 
-Mapper không tự truy vấn LDAP, không tự tạo context và không xác định filter. Nó chỉ chuyển đổi đối tượng mà thao tác đã lấy được thành DTO. Trong cách dùng điển hình, mapper được truyền vào `LdapTemplate.list(...)`.
+The mapper does not query LDAP itself, create contexts, or define filters. It only converts the object already retrieved by the operation into a DTO. In typical usage, the mapper is passed to `LdapTemplate.list(...)`.
 
 ~~~mermaid
 flowchart LR
     A["Service"] --> B["LdapTemplate.list"]
-    B --> C["JNDI list trên OU"]
-    C --> D["NameClassPair của từng child"]
+    B --> C["JNDI list on OU"]
+    C --> D["NameClassPair of each child"]
     D --> E["NameClassPairMapper"]
     E --> F["List<DTO>"]
 ~~~
 
-### Vì sao là list, không phải search?
+### Why list Instead of search?
 
-JNDI `DirContext.list(...)` trả một enumeration các `NameClassPair` đại diện cho **những binding con trực tiếp**. Nó phù hợp khi ứng dụng muốn đi từng cấp trong cây. Ngược lại, `DirContext.search(...)` dùng filter/scope và trả các `SearchResult` có thể chứa attributes.
+JNDI `DirContext.list(...)` returns an enumeration of `NameClassPair` objects representing **direct child bindings**. It fits when the application wants to walk the tree one level at a time. Conversely, `DirContext.search(...)` uses filters/scopes and returns `SearchResult` instances that can include attributes.
 
-Không mặc định rằng một mapper nhận `NameClassPair` có thể đọc toàn bộ thông tin một entry. Đó chính là lý do Spring LDAP cung cấp các mapper khác nhau.
+Never assume a mapper receiving `NameClassPair` can read all information of an entry. That is precisely why Spring LDAP provides different mappers.
 
-## 4. Ví dụ `LdapTemplate.list(...)` với `NameClassPairMapper`
+## 4. Example of `LdapTemplate.list(...)` with `NameClassPairMapper`
 
-Giả sử ứng dụng đã cấu hình `LdapContextSource` như sau:
+Suppose the application has configured `LdapContextSource` as follows:
 
 ~~~text
 URL:                ldaps://ldap.example.org:636
@@ -127,7 +127,7 @@ ContextSource base: dc=example,dc=org
 Service bind DN:    cn=app-reader,ou=services,dc=example,dc=org
 ~~~
 
-Tài khoản bind được cấp quyền đọc trong `ou=people`. Ta xây DTO chỉ chứa tên binding và metadata JNDI:
+The bind account is granted read permission under `ou=people`. We build a DTO containing only the binding name and JNDI metadata:
 
 ~~~java
 import java.util.List;
@@ -157,9 +157,9 @@ public class DirectoryTreeService {
 }
 ~~~
 
-Ví dụ sử dụng overload `LdapTemplate.list(String, NameClassPairMapper<T>)` thường gặp trong Spring LDAP; cần đối chiếu phiên bản thư viện của dự án khi tích hợp. `record` yêu cầu Java 16+ (thông thường Java 17).
+The example uses the `LdapTemplate.list(String, NameClassPairMapper<T>)` overload commonly found in Spring LDAP; verify against your project's library version during integration. `record` requires Java 16+ (typically Java 17).
 
-Với DIT ở mục 1, những tên con trực tiếp dự kiến là:
+With the DIT from section 1, the expected direct child names are:
 
 ~~~text
 uid=an
@@ -167,56 +167,56 @@ uid=binh
 ou=contractors
 ~~~
 
-**Không thấy `uid=chi`** bởi Chi nằm trong `ou=contractors`, tức ở hai cấp bên dưới `ou=people`. `list` ở đây không tự đệ quy. Các giá trị cụ thể của `javaClass` phụ thuộc JNDI provider, vì vậy không nên viết unit test khẳng định một class provider duy nhất.
+**`uid=chi` does not appear** because Chi sits inside `ou=contractors`, two levels below `ou=people`. Here `list` does not recurse automatically. Specific values of `javaClass` depend on the JNDI provider, so do not write unit tests asserting a single provider class name.
 
-### Search base và ContextSource base
+### Search Base and ContextSource Base
 
-Với `ContextSource.base=dc=example,dc=org`, lời gọi `list("ou=people", mapper)` thao tác tại:
+With `ContextSource.base=dc=example,dc=org`, calling `list("ou=people", mapper)` operates at:
 
 ~~~text
 ou=people,dc=example,dc=org
 ~~~
 
-`pair.getName()` trong ví dụ có thể là `uid=an`. Nó là tên con **tương đối với phép list**, không phải full DN `uid=an,ou=people,dc=example,dc=org`. Đừng nối suffix tùy ý nếu chưa xác định tên đang tương đối với ngữ cảnh nào.
+`pair.getName()` in the example may be `uid=an`. It is a child name **relative to the list operation**, not the full DN `uid=an,ou=people,dc=example,dc=org`. Do not append suffixes arbitrarily without first knowing which context the name is relative to.
 
-Nếu search/list base của một API đã được hiểu tương đối với `ContextSource`, truyền cả `ou=people,dc=example,dc=org` có nguy cơ lặp suffix `dc=example,dc=org` và trỏ tới DN sai.
+If an API's search/list base is already interpreted relative to `ContextSource`, passing `ou=people,dc=example,dc=org` risks duplicating the `dc=example,dc=org` suffix and pointing to the wrong DN.
 
-## 5. Giới hạn của việc liệt kê tên entry
+## 5. Limitations of Listing Entry Names
 
-| Thuộc tính của phép list | Ý nghĩa thực hành |
+| Property of list | Practical Implication |
 | --- | --- |
-| Chỉ thấy child trực tiếp | Không tự tìm vào mọi OU lồng nhau |
-| Không có filter LDAP trong thao tác list điển hình | Không chọn entry theo `uid` hay `objectClass` |
-| Không lấy attributes trong `NameClassPair` | Không đọc được `mail`, `cn` qua mapper này |
-| Không có full DN bảo đảm từ `getName()` | Phải hiểu tên tương đối và API/provider |
-| `getClassName()` chỉ là tên Java | Không thay cho LDAP schema |
-| Vẫn cần ACL | Không phải mọi danh tính đều được xem các entry |
+| Sees only direct children | Does not automatically traverse nested OUs |
+| No LDAP filter in typical list operations | Cannot select entries by `uid` or `objectClass` |
+| No attributes in `NameClassPair` | Cannot read `mail` or `cn` through this mapper |
+| No guaranteed full DN from `getName()` | Must understand relative names and API/provider behavior |
+| `getClassName()` is only a Java class name | Does not substitute for LDAP schema |
+| Still subject to ACLs | Not every identity can view all entries |
 
-Một ví dụ thực tế là giao diện duyệt cây LDAP: mỗi lần người dùng mở một OU, ứng dụng chỉ lấy các child của OU đó. Việc tải “theo nhu cầu” thường dễ kiểm soát hơn quét toàn subtree. Tuy nhiên, list trên OU có rất nhiều con vẫn có thể tốn tài nguyên; cần giới hạn truy cập và theo dõi tải thực tế.
+A real-world example is an LDAP tree browser UI: each time a user expands an OU, the application loads only that OU's children. Loading "on demand" is usually easier to control than scanning an entire subtree. However, listing an OU with very many children can still consume resources; restrict access and monitor actual load.
 
-Nếu muốn tìm các nhân viên có `mail` hoặc `uid` thỏa điều kiện, **search với filter** là lựa chọn đúng. Không sử dụng `list` rồi cố lấy `objectClass` từ `getClassName()`.
+If you want to find employees whose `mail` or `uid` meets a condition, **search with a filter** is the right choice. Do not use `list` and try to infer `objectClass` from `getClassName()`.
 
-## 6. JNDI `SearchResult` chứa những gì?
+## 6. What Does JNDI `SearchResult` Contain?
 
-JNDI trả các `javax.naming.directory.SearchResult` khi thực hiện tìm kiếm. `SearchResult` kế thừa trong họ `Binding`/`NameClassPair` nhưng có thêm **thuộc tính của entry** thông qua `getAttributes()`.
+JNDI returns `javax.naming.directory.SearchResult` objects when performing searches. `SearchResult` extends the `Binding`/`NameClassPair` hierarchy and adds **the entry's attributes** via `getAttributes()`.
 
-| Kiểu kết quả JNDI | Tên binding | Tên class Java | Attributes của LDAP entry |
+| JNDI Result Type | Binding Name | Java Class Name | LDAP Entry Attributes |
 | --- | --- | --- | --- |
-| `NameClassPair` | Có | Có | **Không** |
-| `Binding` | Có | Có | Không được cung cấp bởi giao diện cơ sở |
-| `SearchResult` | Có | Có | **Có**, qua `getAttributes()` |
+| `NameClassPair` | Yes | Yes | **No** |
+| `Binding` | Yes | Yes | Not provided by the base interface |
+| `SearchResult` | Yes | Yes | **Yes**, via `getAttributes()` |
 
-Phân biệt:
+Distinction:
 
-- `NameClassPair` là đối tượng metadata để liệt kê binding.
-- `SearchResult` mô tả một kết quả search có tập attribute; nó **không chỉ** là tên binding.
-- Spring LDAP cung cấp `AttributesMapper` và `ContextMapper` để giúp mapping kết quả search sang DTO.
+- `NameClassPair` is a metadata object for listing bindings.
+- `SearchResult` describes a search result carrying an attribute set; it is **not merely** a binding name.
+- Spring LDAP provides `AttributesMapper` and `ContextMapper` to help map search results into DTOs.
 
-Do đó, một dòng như `pair.getAttributes()` trên biến kiểu `NameClassPair` sẽ không biên dịch, vì interface/class đó **không có** phương thức này. Dù `SearchResult` nằm trong cùng hệ kế thừa, không mặc định rằng `NameClassPairMapper` là mapper đúng cho kết quả search có thuộc tính.
+Therefore, an expression like `pair.getAttributes()` on a variable of type `NameClassPair` will not compile, because that class/interface **does not have** that method. Even though `SearchResult` belongs to the same inheritance hierarchy, never assume `NameClassPairMapper` is the right mapper for search results that carry attributes.
 
-## 7. `AttributesMapper` cho kết quả search chỉ cần dữ liệu thuộc tính
+## 7. `AttributesMapper` for Search Results Needing Only Attribute Data
 
-Giả sử ứng dụng cần lấy `uid`, `cn`, `mail` từ toàn bộ nhánh nhân viên, gồm những OU lồng nhau. Dùng `LdapQueryBuilder` tạo query, rồi `AttributesMapper` biến tập thuộc tính thành DTO.
+Suppose the application needs `uid`, `cn`, and `mail` from the entire employee branch, including nested OUs. Use `LdapQueryBuilder` to construct the query, and `AttributesMapper` to convert the attribute set into a DTO.
 
 ~~~java
 import java.util.List;
@@ -257,22 +257,22 @@ public class PeopleService {
 }
 ~~~
 
-Ví dụ trả các entry mà server cho phép xem và có `objectClass=inetOrgPerson` trong subtree. Kết quả có thể bao gồm An, Bình và Chi; trong khi list chỉ thấy các entry con trực tiếp. `uid` là thuộc tính tùy chọn trong schema `inetOrgPerson` chuẩn, vì vậy mã cũng kiểm tra `uid` vắng mặt; `cn` được giả định có sẵn nhờ MUST của `person` và quyền đọc.
+This example returns entries that the server permits viewing and that have `objectClass=inetOrgPerson` in the subtree. Results may include An, Binh, and Chi, whereas `list` sees only direct child entries. `uid` is an optional attribute in the standard `inetOrgPerson` schema, so the code also checks for absent `uid`; `cn` is assumed present due to `person`'s MUST requirement and read permissions.
 
-**`AttributesMapper` nhận `Attributes`, không nhận DN.** Nếu DTO cần định danh để thực hiện lookup, sửa hoặc xóa sau đó, dùng `ContextMapper` hoặc một API có thông tin DN phù hợp.
+**`AttributesMapper` receives `Attributes`, not the DN.** If the DTO needs an identifier for subsequent lookup, update, or deletion, use `ContextMapper` or an API that provides appropriate DN information.
 
-### Search dựa trên cả base, scope và filter
+### Search Relies on Base, Scope, and Filter Together
 
-- `.base("ou=people")`: tìm từ OU nhân sự tương đối với base của `ContextSource`.
-- `.searchScope(SearchControls.SUBTREE_SCOPE)`: bao gồm các cấp bên dưới OU đó.
-- `.where("objectClass").is("inetOrgPerson")`: chỉ chọn entry có giá trị object class tương ứng.
-- `.attributes("uid", "cn", "mail")`: hạn chế tập thuộc tính trả về theo nhu cầu.
+- `.base("ou=people")`: searches starting from the people OU relative to the `ContextSource` base.
+- `.searchScope(SearchControls.SUBTREE_SCOPE)`: includes levels below that OU.
+- `.where("objectClass").is("inetOrgPerson")`: selects only entries with the matching object class value.
+- `.attributes("uid", "cn", "mail")`: restricts returned attributes to what is needed.
 
-Nếu chỉ dùng `ONELEVEL_SCOPE`, Chi sẽ nằm ngoài phạm vi search. Nếu chỉ dùng `NameClassPairMapper`, không có attribute `mail` để ánh xạ.
+If you only used `ONELEVEL_SCOPE`, Chi would fall outside the search scope. If you only used `NameClassPairMapper`, there would be no `mail` attribute to map.
 
-## 8. `ContextMapper` khi cần cả DN và thuộc tính
+## 8. `ContextMapper` When Both DN and Attributes Are Needed
 
-Một số DTO cần lưu tên entry cho các thao tác tiếp theo. `ContextMapper<T>` nhận ngữ cảnh của entry tìm được; trong Spring LDAP thường ép thành `DirContextOperations` để đọc DN và thuộc tính.
+Some DTOs must store the entry's name for follow-up operations. `ContextMapper<T>` receives the context of the found entry; in Spring LDAP it is typically cast to `DirContextOperations` to read the DN and attributes.
 
 ~~~java
 import java.util.List;
@@ -314,33 +314,33 @@ public class PeopleWithDnService {
 }
 ~~~
 
-`entry.getDn()` mô tả DN trong ngữ cảnh mà Spring LDAP đang dùng, thường tương đối với base của `ContextSource` trong luồng mapping. Không tự kết luận chuỗi đó luôn là full DN trên mọi API/provider. Khi chuyển DN sang service có base khác, phải xác định rõ cách diễn giải.
+`entry.getDn()` describes the DN in the context Spring LDAP is operating in, typically relative to the `ContextSource` base during the mapping flow. Never automatically conclude that this string is a full DN across every API/provider. When passing a DN to a service with a different base, define its interpretation explicitly.
 
-**Tóm lại:** dùng `NameClassPairMapper` cho dữ liệu tên từ list; dùng `AttributesMapper` cho nội dung thuộc tính; dùng `ContextMapper` khi cần cả dữ liệu và định danh entry.
-## 9. Bảng chọn mapper theo dữ liệu cần lấy
+**In summary:** use `NameClassPairMapper` for name data from `list`; use `AttributesMapper` for attribute contents; use `ContextMapper` when both entry data and entry identity are needed.
+## 9. Mapper Selection Table by Data Needed
 
-| Nhu cầu nghiệp vụ | API Spring LDAP | Mapper phù hợp | Đầu vào mapper |
+| Business Need | Spring LDAP API | Suitable Mapper | Mapper Input |
 | --- | --- | --- | --- |
-| Duyệt tên entry con trực tiếp trong một OU | `list(...)` | `NameClassPairMapper<T>` | `NameClassPair` |
-| Tìm mọi người có `mail` theo filter | `search(...)` | `AttributesMapper<T>` | `Attributes` |
-| Tìm người và lưu DN tương đối của entry | `search(...)` | `ContextMapper<T>` | Ngữ cảnh entry |
-| Lấy một entry xác định theo DN | `lookup(...)` / `lookupContext(...)` | Mapper hoặc `DirContextOperations` theo overload | Phụ thuộc API |
-| Mapping entry theo entity có annotation | ODM | Công cụ ODM | Entity/class theo mapping |
-| Chỉ cần kiểm tra sự hiện diện thuộc tính | `search(...)` với filter presence | `AttributesMapper` hoặc `ContextMapper` | Thuộc tính được yêu cầu |
+| Browse direct child entry names in an OU | `list(...)` | `NameClassPairMapper<T>` | `NameClassPair` |
+| Find everyone with `mail` via filter | `search(...)` | `AttributesMapper<T>` | `Attributes` |
+| Find people and store each entry's relative DN | `search(...)` | `ContextMapper<T>` | Entry context |
+| Retrieve one specific entry by DN | `lookup(...)` / `lookupContext(...)` | Mapper or `DirContextOperations` per overload | Depends on API |
+| Map entries to annotated entities | ODM | ODM facilities | Mapped entity/class |
+| Only check attribute presence | `search(...)` with presence filter | `AttributesMapper` or `ContextMapper` | Requested attributes |
 
-Phân biệt **mapper** với **truy vấn**. Mapper không quyết định search base, filter hay scope. Nó chỉ diễn giải kết quả sau khi server đã tìm kiếm và áp dụng ACL. Không thể sửa một search base sai bằng cách đổi mapper.
+Distinguish the **mapper** from the **query**. The mapper does not decide search base, filter, or scope. It only interprets results after the server has searched and applied ACLs. You cannot fix a wrong search base by swapping the mapper.
 
-### Ba sai lầm khi chọn mapper
+### Three Mistakes When Choosing a Mapper
 
-**Sai lầm 1 — Dùng tên lớp Java để lọc người dùng:** `getClassName()` phản ánh metadata của JNDI, không phải `inetOrgPerson` hay `groupOfNames`. Muốn lấy người dùng hãy dùng filter `(objectClass=inetOrgPerson)` và search.
+**Mistake 1 — Using Java class names to filter users:** `getClassName()` reflects JNDI metadata, not `inetOrgPerson` or `groupOfNames`. To retrieve users, use the `(objectClass=inetOrgPerson)` filter and search.
 
-**Sai lầm 2 — Dùng list để đếm toàn bộ subtree:** `list("ou=people", ...)` không tự tìm vào `ou=contractors`. Đếm các kết quả của list không phải số người trong cả subtree.
+**Mistake 2 — Using list to count an entire subtree:** `list("ou=people", ...)` does not automatically descend into `ou=contractors`. Counting `list` results is not the count of people across the whole subtree.
 
-**Sai lầm 3 — Dùng AttributesMapper khi DTO phải chứa DN:** `Attributes` không tự cung cấp DN; lấy `uid` rồi tự ghép một DN giả định sẽ sai với các OU lồng nhau. Với nhu cầu định danh entry, dùng `ContextMapper` và giữ rõ ngữ cảnh DN.
+**Mistake 3 — Using AttributesMapper when the DTO must include the DN:** `Attributes` does not provide the DN on its own; grabbing `uid` and manually piecing together an assumed DN breaks for nested OUs. When entry identity is required, use `ContextMapper` and keep the DN context explicit.
 
-## 10. Tên tương đối, search base và full DN
+## 10. Relative Names, Search Base, and Full DN
 
-Đây là phần dễ gây lỗi nhất khi trả kết quả từ LDAP sang API khác.
+This is the most error-prone area when passing results from LDAP to other APIs.
 
 ~~~text
 ContextSource base:
@@ -352,67 +352,67 @@ ou=people
 NameClassPair.getName():
 uid=an
 
-DN đầy đủ của entry:
+Entry's full DN:
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Có **hai loại “tương đối”**:
+There are **two kinds of "relative"**:
 
-- Tên của `NameClassPair` từ JNDI list thường là **tương đối với ngữ cảnh thao tác list**; ở đây một tên như `uid=an` có thể chỉ là RDN.
-- DN lấy từ `DirContextOperations.getDn()` qua Spring LDAP thường được dùng **tương đối với base của `ContextSource`**; có thể chứa `uid=an,ou=people`, không chỉ `uid=an`.
+- The name of a `NameClassPair` from JNDI `list` is usually **relative to the list operation's context**; here a name like `uid=an` may be just an RDN.
+- The DN obtained from `DirContextOperations.getDn()` via Spring LDAP is typically used **relative to the `ContextSource` base**; it may contain `uid=an,ou=people`, not just `uid=an`.
 
-Với JNDI thuần, `SearchResult.getName()` có thể tương đối với **search base** của thao tác, và provider có thể cung cấp `getNameInNamespace()` nếu hỗ trợ. Không trộn các biểu diễn này mà không đánh dấu gốc.
+In raw JNDI, `SearchResult.getName()` can be relative to the operation's **search base**, and the provider may offer `getNameInNamespace()` if supported. Do not mix these representations without tracking their root.
 
-| Giá trị | Ngữ cảnh phải biết |
+| Value | Context You Must Know |
 | --- | --- |
-| `uid=an` lấy từ phép list dưới `ou=people` | OU của phép list |
-| `uid=an,ou=people` lấy từ mapper Spring LDAP | Base `dc=example,dc=org` |
-| `uid=an,ou=people,dc=example,dc=org` | Full DN đã xác định |
-| `uid=chi,ou=contractors` | Vẫn cần base nếu là DN tương đối |
+| `uid=an` from `list` under `ou=people` | The OU of the list operation |
+| `uid=an,ou=people` from a Spring LDAP mapper | Base `dc=example,dc=org` |
+| `uid=an,ou=people,dc=example,dc=org` | Resolved full DN |
+| `uid=chi,ou=contractors` | Still needs base if it is a relative DN |
 
-Không dùng `String.split(",")` để bóc RDN: một DN có thể chứa dấu phẩy được escape trong **giá trị** RDN. Cũng không nối `"," + base` bằng tay cho mọi tên trả về mà không xét `isRelative()` hoặc nguồn phát sinh tên.
+Do not use `String.split(",")` to parse RDNs: a DN can contain escaped commas inside an RDN **value**. Likewise, do not manually append `"," + base` to every returned name without checking `isRelative()` or its origin.
 
-### Dựng DN đúng cách cho thao tác tiếp theo
+### Building a DN Properly for Follow-Up Operations
 
-Nếu đã có UID được kiểm tra theo chính sách ứng dụng và OU đích cố định, dùng `LdapNameBuilder`:
+If you already have a UID validated against application policy and a fixed target OU, use `LdapNameBuilder`:
 
 ~~~java
 import javax.naming.Name;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-String uid = "an"; // Giá trị nghiệp vụ đã được xác minh.
+String uid = "an"; // Verified business value.
 Name relativeDn = LdapNameBuilder.newInstance("ou=people")
         .add("uid", uid)
         .build();
 
-// uid=an,ou=people: tương đối với ContextSource base.
+// uid=an,ou=people: relative to ContextSource base.
 ~~~
 
-Trong ví dụ này, không phải cứ thấy `pair.getName()` bằng `uid=an` là suy ra UID luôn có dạng đơn giản; trước khi tạo DN cho entry ở OU lồng nhau, xác định **parent thực tế**. Khi đọc tên từ list và muốn kết hợp các thành phần, ưu tiên parser/builder hỗ trợ cú pháp LDAP DN, không nối text tùy tiện.
+In this example, seeing `pair.getName()` equal to `uid=an` does not mean every UID always follows a flat structure; before building a DN for an entry in a nested OU, determine the **actual parent**. When reading names from `list` and combining components, prefer a parser/builder that understands LDAP DN syntax rather than arbitrary text concatenation.
 
-**DN escaping khác filter escaping.** Dùng `LdapNameBuilder` cho tên DN; dùng `LdapQueryBuilder` hoặc filter builder cho assertion value của query.
+**DN escaping differs from filter escaping.** Use `LdapNameBuilder` for DN names; use `LdapQueryBuilder` or filter builders for query assertion values.
 
-## 11. Các trường hợp khó khi mapping thuộc tính từ search
+## 11. Tricky Cases When Mapping Attributes from Search
 
-### Thuộc tính `MAY` có thể vắng mặt
+### `MAY` Attributes Can Be Absent
 
-Trong schema `inetOrgPerson` phổ biến, `mail` không phải thuộc tính bắt buộc. Vì vậy:
+In the standard `inetOrgPerson` schema, `mail` is not a mandatory attribute. Therefore:
 
 ~~~java
-// Dễ lỗi nếu mail không được trả về:
+// Error-prone if mail is not returned:
 String mail = (String) attrs.get("mail").get();
 
-// Xử lý trường có thể vắng:
+// Handle potentially absent field:
 String safeMail = attrs.get("mail") == null
         ? null
         : (String) attrs.get("mail").get();
 ~~~
 
-Một attribute có thể không được trả về vì entry không có giá trị, vì query không yêu cầu nó hoặc vì ACL không cho đọc. **Không nhìn thấy thuộc tính không tự chứng minh rằng nó không tồn tại trên server.**
+An attribute may not be returned because the entry has no value, because the query did not request it, or because ACLs deny reading it. **Not seeing an attribute does not prove it does not exist on the server.**
 
-### Thuộc tính LDAP có thể đa trị
+### LDAP Attributes Can Be Multivalued
 
-`objectClass` và `member` thường có nhiều giá trị. Chỉ gọi `Attribute.get()` một lần sẽ không thu được cả tập.
+`objectClass` and `member` frequently have multiple values. Calling `Attribute.get()` once will not retrieve the entire set.
 
 ~~~java
 import java.util.ArrayList;
@@ -450,81 +450,81 @@ public final class LdapAttributeValues {
 }
 ~~~
 
-Code sử dụng pattern matching của Java 16+; dùng phiên bản Java phù hợp với dự án. Với các thuộc tính nhị phân, giá trị có thể là `byte[]` nên hàm trên **cố ý chỉ lấy String**. Không tự chuyển dữ liệu binary thành String. Đối với `member`, giá trị là một DN; muốn thao tác tên, hãy phân tích nó bằng API phù hợp sau khi đọc.
+This code uses Java 16+ pattern matching; adjust to your project's Java version. For binary attributes, values can be `byte[]`, so the helper above **intentionally collects only `String` values**. Never automatically convert binary data into `String`. For `member`, values are DNs; if you need to manipulate names, parse them with a proper DN API after reading.
 
-### Kết quả search có thể bị giới hạn
+### Search Results Can Be Limited
 
-`AttributesMapper` không tự bảo đảm sẽ nhận mọi entry của subtree. Kết quả có thể bị giới hạn bởi ACL, server-side size limit, time limit, referral hoặc cấu hình search scope. Nếu cần tải danh sách lớn, hãy xem cơ chế paging mà server/client hỗ trợ; không mặc định một danh sách rỗng hay bị cắt là lỗi mapper.
+`AttributesMapper` does not guarantee receiving every entry in the subtree. Results may be restricted by ACLs, server-side size limits, time limits, referrals, or search scope settings. If you need to load large lists, look into paging mechanisms supported by the server/client; never assume an empty or truncated list is a mapper bug.
 
-## 12. Bảo mật và hiệu năng khi duyệt/mapping kết quả
+## 12. Security and Performance When Listing/Mapping Results
 
-| Quyết định | Rủi ro nếu làm sai | Thực hành phù hợp |
+| Decision | Risk If Done Wrong | Recommended Practice |
 | --- | --- | --- |
-| List toàn bộ OU rất lớn | Trả nhiều binding, làm tăng tải | Giới hạn khu vực được duyệt, dùng tree view theo cấp |
-| Search từ naming context với subtree | Quét phạm vi rộng, có thể lộ nhiều metadata | Chỉ tìm dưới OU cần thiết |
-| Yêu cầu mọi attributes | Chuyển dữ liệu nhạy cảm không cần thiết | Dùng projection `.attributes(...)` |
-| Trả full DN ra API công khai | Tiết lộ topology hoặc định danh nội bộ | Chỉ trả theo nhu cầu và quyền |
-| Cho client gửi filter LDAP thô | Nguy cơ LDAP injection | Dùng filter/query builder và allowlist |
-| Dùng account quản trị để đọc | Vượt quyền tối thiểu | Service bind account chỉ đọc theo ACL |
-| Đọc LDAP không TLS | Có thể lộ credential/dữ liệu trên mạng | LDAPS hoặc StartTLS xác minh chứng chỉ |
+| Listing an entire huge OU | Returns many bindings, increasing load | Limit browsable areas; use level-by-level tree views |
+| Searching from the naming context with subtree | Broad scan; may expose excessive metadata | Search only under the required OU |
+| Requesting all attributes | Transfers unnecessary sensitive data | Use `.attributes(...)` projection |
+| Returning full DNs in public APIs | Exposes internal topology or identifiers | Return only when needed and authorized |
+| Letting clients send raw LDAP filters | Risk of LDAP injection | Use filter/query builders and allowlists |
+| Using an admin account for reads | Violates least privilege | Read-only service bind account governed by ACLs |
+| Reading LDAP without TLS | Can expose credentials/data on the wire | LDAPS or StartTLS with certificate verification |
 
-`NameClassPairMapper` không phải cơ chế bảo mật hoặc giới hạn truy vấn. Dù chỉ lấy tên entry, dữ liệu vẫn chịu chính sách LDAP ACL; đồng thời một tên OU hay RDN cũng có thể là thông tin nội bộ cần kiểm soát.
+`NameClassPairMapper` is not a security mechanism or query limiter. Even when reading only entry names, data remains subject to LDAP ACL policies; furthermore, an OU name or RDN itself can be internal information requiring access control.
 
-Khi gặp lỗi kết nối, xác thực hoặc truy vấn, phân biệt nhóm lỗi: `invalidCredentials (49)` cho bind, `noSuchObject (32)` thường liên quan tên/base, `insufficientAccessRights (50)` liên quan quyền, còn kết quả rỗng có thể chỉ do filter không khớp. Không thay mapper rồi coi đó là cách khắc phục một lỗi ACL hoặc search base.
+When connection, authentication, or query errors occur, distinguish error classes: `invalidCredentials (49)` for bind, `noSuchObject (32)` typically related to name/base, `insufficientAccessRights (50)` related to permissions, whereas empty results may simply mean no filter match. Never swap a mapper and treat it as a fix for an ACL or search base error.
 
-## 13. Tình huống thực tế: giao diện quản trị LDAP
+## 13. Real-World Scenario: LDAP Admin UI
 
-Một công cụ quản trị muốn có hai màn hình:
+An administration tool wants two screens:
 
-**Màn hình A — Duyệt cây.** Người vận hành bấm “People” để thấy `uid=an`, `uid=binh` và `ou=contractors`. Công cụ chỉ cần RDN và thông tin lớp Java do provider đưa ra nếu hữu ích cho chẩn đoán; **không** dựa vào lớp Java để quyết định icon người/nhóm.
+**Screen A — Tree Browser.** The operator clicks "People" to see `uid=an`, `uid=binh`, and `ou=contractors`. The tool only needs the RDNs and provider-supplied Java class info if helpful for diagnostics; **do not** rely on the Java class to decide whether to render a person or group icon.
 
-**Màn hình B — Tìm nhân viên.** Người vận hành nhập UID hoặc chọn bộ lọc; ứng dụng cần trả về `cn`, `mail` và DN để mở hồ sơ. Công cụ sử dụng search với filter được xây an toàn, scope được giới hạn và `ContextMapper` để lấy DN cùng thuộc tính.
+**Screen B — Employee Search.** The operator enters a UID or selects a filter; the app must return `cn`, `mail`, and the DN to open the profile. The tool uses a search with a safely built filter, constrained scope, and `ContextMapper` to retrieve both the DN and attributes.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng chọn chức năng"] --> B{"Cần tên hay dữ liệu?"}
-    B -->|Tên child trực tiếp| C["LdapTemplate.list"]
+    A["User chooses feature"] --> B{"Need names or data?"}
+    B -->|Direct child names| C["LdapTemplate.list"]
     C --> D["NameClassPairMapper"]
-    D --> E["DTO tên/RDN"]
-    B -->|Attributes theo filter| F["LdapTemplate.search"]
-    F --> G{"Có cần DN?"}
-    G -->|Không| H["AttributesMapper"]
-    G -->|Có| I["ContextMapper"]
-    H --> J["DTO dữ liệu"]
-    I --> K["DTO dữ liệu + DN"]
+    D --> E["Name/RDN DTO"]
+    B -->|Attributes by filter| F["LdapTemplate.search"]
+    F --> G{"Need DN?"}
+    G -->|No| H["AttributesMapper"]
+    G -->|Yes| I["ContextMapper"]
+    H --> J["Data DTO"]
+    I --> K["Data + DN DTO"]
 ~~~
 
-Sơ đồ thể hiện một nguyên tắc thiết kế: **chọn API phù hợp với lượng thông tin cần lấy**, thay vì luôn tải toàn bộ entry rồi bỏ phần không dùng.
+The diagram illustrates a design principle: **pick the API matching the amount of information needed**, rather than always loading the full entry and discarding unused parts.
 
-## 14. Bài thực hành: lựa chọn mapper và kiểm thử
+## 14. Hands-On Exercise: Choosing Mappers and Testing
 
-Chuẩn bị LDAP lab theo DIT ở mục 1. Dùng tài khoản đã được cấp quyền đọc dưới `ou=people` và kết nối TLS được kiểm chứng. Không chạy thử trên thư mục sản xuất.
+Set up an LDAP lab following the DIT in section 1. Use an account granted read permission under `ou=people` and a verified TLS connection. Never test against a production directory.
 
-### Nhiệm vụ
+### Tasks
 
-1. Dùng `NameClassPairMapper` viết một phương thức trả `name` và `relative` cho mọi child trực tiếp dưới `ou=people`.
-2. Giải thích vì sao kết quả của phép list không bao gồm `uid=chi`.
-3. Dùng `LdapQueryBuilder` search `(objectClass=inetOrgPerson)` trong subtree `ou=people`. Hãy chọn mapper để chỉ lấy `uid`, `cn` và `mail`.
-4. Nếu DTO còn cần DN để đổi email sau đó, nên chọn mapper nào?
-5. Tại sao `pair.getClassName()` không giúp xác nhận entry thuộc `inetOrgPerson`?
-6. Nếu nhóm `cn=developers` có ba DN thành viên trong `member`, mapper phải xử lý ra sao?
-7. Nêu hai rủi ro khi lấy DN từ list rồi nối chuỗi để xóa entry.
+1. Using `NameClassPairMapper`, write a method returning `name` and `relative` for all direct children under `ou=people`.
+2. Explain why the `list` result does not include `uid=chi`.
+3. Using `LdapQueryBuilder`, search `(objectClass=inetOrgPerson)` in the `ou=people` subtree. Choose a mapper to retrieve only `uid`, `cn`, and `mail`.
+4. If the DTO also needs the DN to update email later, which mapper should you choose?
+5. Why does `pair.getClassName()` fail to confirm an entry belongs to `inetOrgPerson`?
+6. If group `cn=developers` has three member DNs in `member`, how should the mapper handle them?
+7. State two risks of taking a DN from `list` and concatenating strings to delete an entry.
 
-### Đáp án
+### Answers
 
-| Nhiệm vụ | Cách giải |
+| Task | Solution |
 | --- | --- |
-| 1 | Gọi `ldapTemplate.list("ou=people", pair -> new Child(pair.getName(), pair.isRelative()))` với DTO thích hợp |
-| 2 | Vì `list` chỉ liệt kê con trực tiếp; Chi nằm trong `ou=contractors` |
-| 3 | Dùng `search` với `SUBTREE_SCOPE` và `AttributesMapper` |
-| 4 | Dùng `ContextMapper` lấy `DirContextOperations.getDn()` và các thuộc tính |
-| 5 | `getClassName()` là class Java/JNDI; `objectClass` là LDAP attribute |
-| 6 | Dùng `Attribute.getAll()`, mapping thành danh sách DN chứ không chỉ lấy một giá trị |
-| 7 | Có thể nhầm tên tương đối với full DN, hoặc escape sai RDN gây trỏ nhầm entry; cần xác minh base và dùng builder/parser |
+| 1 | Call `ldapTemplate.list("ou=people", pair -> new Child(pair.getName(), pair.isRelative()))` with an appropriate DTO |
+| 2 | Because `list` only lists direct children; Chi resides in `ou=contractors` |
+| 3 | Use `search` with `SUBTREE_SCOPE` and `AttributesMapper` |
+| 4 | Use `ContextMapper` to retrieve `DirContextOperations.getDn()` along with the attributes |
+| 5 | `getClassName()` is a Java/JNDI class name; `objectClass` is an LDAP attribute |
+| 6 | Use `Attribute.getAll()`, mapping into a list of DNs rather than reading only a single value |
+| 7 | You could confuse a relative name with a full DN, or mis-escape the RDN and target the wrong entry; verify the base and use a builder/parser |
 
-### Unit test logic `NameClassPairMapper`
+### Unit Testing `NameClassPairMapper` Logic
 
-Không cần LDAP server để kiểm thử một callback chỉ đọc các trường của `NameClassPair`:
+No LDAP server is needed to test a callback that only reads fields from `NameClassPair`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -558,30 +558,30 @@ class NameClassPairMapperTest {
 }
 ~~~
 
-Đây chỉ là unit test về **chuyển đổi đối tượng**, không chứng minh LDAP server thực tế trả đúng tên hoặc class trong dữ liệu giả lập.
+This is only a unit test of **object conversion**; it does not prove that a real LDAP server returns the exact names or class names used in the mock data.
 
-### Checklist integration test
+### Integration Test Checklist
 
-- [ ] `ContextSource.base` và base của list/search trỏ đến đúng OU.
-- [ ] List chỉ trả con trực tiếp; search subtree bao gồm những entry lồng sâu phù hợp.
-- [ ] Mapper không nhầm `getClassName()` với LDAP `objectClass`.
-- [ ] Search dùng filter/schema/ACL đúng để lấy các entry nhân viên.
-- [ ] `AttributesMapper` xử lý attribute có thể vắng mặt và đa trị.
-- [ ] `ContextMapper` trả DN theo ngữ cảnh đã biết, không nối lặp suffix.
-- [ ] Không dùng DN hay filter thô do người dùng nhập để truy cập entry ngoài phạm vi cho phép.
-- [ ] Kết nối LDAPS/StartTLS, tài khoản read-only, timeout và giới hạn search được kiểm tra.
+- [ ] `ContextSource.base` and the list/search base point to the intended OU.
+- [ ] List returns only direct children; subtree search includes matching nested entries.
+- [ ] Mapper does not confuse `getClassName()` with LDAP `objectClass`.
+- [ ] Search uses proper filter/schema/ACL to retrieve employee entries.
+- [ ] `AttributesMapper` handles potentially absent and multivalued attributes.
+- [ ] `ContextMapper` returns DNs in the known context without duplicating suffixes.
+- [ ] Raw user-supplied DNs or filters are never used to access out-of-scope entries.
+- [ ] LDAPS/StartTLS connection, read-only account, timeouts, and search limits are verified.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **`NameClassPairMapper`** ánh xạ một `NameClassPair`, hữu ích khi dùng **`LdapTemplate.list(...)`** để đọc tên các entry con trực tiếp.
-- **`getClassName()` không phải `objectClass` của LDAP.** Muốn nhận diện object class, sử dụng filter hoặc đọc attribute thật của entry.
-- **`list` khác `search`**: list thường duyệt một cấp, search kết hợp base, scope và filter để chọn entry ở độ sâu cần thiết.
-- **`AttributesMapper`** dành cho dữ liệu thuộc tính; **`ContextMapper`** phù hợp khi cần cả attributes và DN của kết quả.
-- Không tự suy ra một tên tương đối là full DN. Xác định đúng base/ngữ cảnh và dùng API DN để xử lý RDN có ký tự escape.
-- Với search thực tế, xử lý trường vắng mặt, thuộc tính đa trị, giới hạn kết quả và ACL; dùng filter builder cho input người dùng.
-- Spring LDAP hỗ trợ quản lý JNDI context, nhưng không thay thế schema, xác thực, TLS và kiểm thử directory có quyền phù hợp.
+- **`NameClassPairMapper`** maps a `NameClassPair`, useful with **`LdapTemplate.list(...)`** for reading direct child entry names.
+- **`getClassName()` is not the LDAP `objectClass`.** To identify object classes, use filters or read the entry's actual attribute.
+- **`list` differs from `search`**: `list` typically inspects one level, whereas `search` combines base, scope, and filter to select entries at the required depth.
+- **`AttributesMapper`** is for attribute data; **`ContextMapper`** fits when both attributes and the result's DN are needed.
+- Never assume a relative name is a full DN. Determine the proper base/context and use DN APIs to handle escaped RDN characters.
+- For real searches, handle absent fields, multivalued attributes, result limits, and ACLs; use filter builders for user input.
+- Spring LDAP helps manage JNDI contexts, but does not replace schema validation, authentication, TLS, and directory testing with appropriate permissions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/)
 - [JNDI `NameClassPair` — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/NameClassPair.html)

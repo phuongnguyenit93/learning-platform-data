@@ -1,27 +1,27 @@
-# Assembler và mapping DTO
+# Assembler and DTO Mapping
 
-Trong API dùng Spring HATEOAS, dữ liệu miền (domain model) và dữ liệu công bố qua HTTP thường có cấu trúc khác nhau. Entity JPA có thể chứa quan hệ persistence, trường nội bộ hoặc thuộc tính phục vụ nghiệp vụ; DTO phản hồi chỉ nên chứa những trường mà client cần. Sau khi chuyển entity thành DTO, ứng dụng còn phải gắn các liên kết hypermedia như `self`, `orders` hoặc `cancel`.
+In a Spring HATEOAS API, domain data (domain model) and data exposed over HTTP often have different structures. A JPA entity may contain persistence relationships, internal fields, or business-specific properties; a response DTO should only contain the fields clients need. After converting an entity into a DTO, the application also needs to attach hypermedia links such as `self`, `orders`, or `cancel`.
 
-`RepresentationModelAssembler<T, D>` gom bước chuyển một đối tượng nguồn `T` thành mô hình biểu diễn `D`. Khi `D` là `EntityModel<OrderResponse>`, assembler thực hiện hai việc phối hợp: gọi mapper để tạo DTO và thêm các liên kết phù hợp vào `EntityModel`. Nhờ vậy, controller có thể tập trung lấy dữ liệu và trả mô hình, còn quy tắc ánh xạ và tạo hypermedia được tái sử dụng.
+`RepresentationModelAssembler<T, D>` consolidates the step of converting a source object `T` into a representation model `D`. When `D` is `EntityModel<OrderResponse>`, the assembler coordinates two tasks: calling a mapper to build the DTO and adding the appropriate links to the `EntityModel`. As a result, the controller can focus on fetching data and returning the model, while mapping and hypermedia link-creation rules are reused.
 
-Bài học này thuộc chương **Representation assembler** trong module **SPRING_HATEOAS**, tập trung vào ranh giới giữa mapping DTO và assembly hypermedia, cách triển khai `RepresentationModelAssembler`, sử dụng assembler cho item, collection và trang phân trang, cũng như kiểm thử hợp đồng phản hồi.
+This lesson belongs to the **Representation assembler** chapter in the **SPRING_HATEOAS** module, focusing on the boundary between DTO mapping and hypermedia assembly, how to implement `RepresentationModelAssembler`, using the assembler for items, collections, and paginated pages, as well as testing the response contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mapper domain-to-DTO với `RepresentationModelAssembler`.
-- Thiết kế DTO phản hồi không phụ thuộc cấu trúc entity persistence.
-- Triển khai `RepresentationModelAssembler<T, EntityModel<D>>`.
-- Tạo link theo entity nguồn và dữ liệu DTO.
-- Tái sử dụng assembler cho endpoint chi tiết, collection và `PagedModel`.
-- Tách quy tắc link theo trạng thái khỏi controller.
-- Kiểm thử nội dung DTO, relation, media type và các trạng thái khác nhau.
+- Distinguish a domain-to-DTO mapper from `RepresentationModelAssembler`.
+- Design response DTOs decoupled from persistence entity structures.
+- Implement `RepresentationModelAssembler<T, EntityModel<D>>`.
+- Build links from the source entity and DTO data.
+- Reuse the assembler for detail, collection, and `PagedModel` endpoints.
+- Separate state-based link rules from the controller.
+- Test DTO content, relations, media types, and different states.
 
-## 1. Hai bước riêng biệt: mapping và assembly
+## 1. Two Distinct Steps: Mapping and Assembly
 
-Một endpoint HATEOAS thường cần chuyển đổi qua hai lớp:
+A HATEOAS endpoint typically transforms data across two layers:
 
-1. **Mapping dữ liệu:** chuyển domain object hoặc entity thành DTO phù hợp với hợp đồng API.
-2. **Assembly hypermedia:** bọc DTO vào `EntityModel` hoặc một kiểu `RepresentationModel` khác, sau đó gắn các link mô tả tài nguyên và khả năng điều hướng.
+1. **Data mapping:** convert a domain object or entity into a DTO matching the API contract.
+2. **Hypermedia assembly:** wrap the DTO in `EntityModel` or another `RepresentationModel` type, then attach links describing the resource and navigation capabilities.
 
 ```mermaid
 flowchart TD
@@ -35,21 +35,21 @@ flowchart TD
     G --> H[HAL / HTTP response]
 ```
 
-Hai bước này có trách nhiệm khác nhau:
+These two steps have different responsibilities:
 
-| Thành phần | Đầu vào | Đầu ra | Trách nhiệm |
+| Component | Input | Output | Responsibility |
 |---|---|---|---|
-| DTO mapper | Entity/domain object | DTO | Chọn và chuyển dữ liệu được công bố. |
-| `RepresentationModelAssembler` | Entity/domain object | Representation model | Tạo DTO, thêm link và trả mô hình hypermedia. |
-| Controller | HTTP request và service | HTTP response | Điều phối truy vấn, xử lý status và trả mô hình. |
+| DTO mapper | Entity/domain object | DTO | Selects and transforms exposed data. |
+| `RepresentationModelAssembler` | Entity/domain object | Representation model | Creates the DTO, adds links, and returns the hypermedia model. |
+| Controller | HTTP request and service | HTTP response | Coordinates queries, handles status codes, and returns the model. |
 
-Có thể viết mapper riêng rồi inject vào assembler, hoặc ánh xạ DTO trực tiếp trong `toModel` nếu logic rất nhỏ. Với hệ thống có nhiều trường, nested object hoặc quy tắc mapping dùng lại, tách mapper giúp assembler dễ đọc và dễ kiểm thử hơn.
+You can write a dedicated mapper and inject it into the assembler, or map the DTO directly inside `toModel` if the logic is minimal. For systems with many fields, nested objects, or reusable mapping rules, extracting a mapper makes the assembler easier to read and test.
 
-Không nên đặt quy tắc nghiệp vụ cốt lõi trong mapper hoặc assembler. Mapper chuyển dữ liệu; assembler tạo biểu diễn và link; service/domain layer vẫn quyết định nghiệp vụ như tính tổng tiền, xác nhận đơn hàng hoặc cho phép hủy.
+Do not place core business rules in the mapper or assembler. The mapper converts data; the assembler builds representations and links; the service/domain layer still decides business rules such as calculating totals, confirming orders, or allowing cancellation.
 
-## 2. Thiết kế DTO phản hồi
+## 2. Designing the Response DTO
 
-Giả sử entity đơn hàng có các trường `id`, `status`, `total`, `createdAt` và quan hệ tới khách hàng. API chỉ cần công bố mã đơn, trạng thái, tổng tiền và tên khách hàng:
+Suppose an order entity has `id`, `status`, `total`, `createdAt`, and a relationship to a customer. The API only needs to expose the order ID, status, total, creation timestamp, and customer name:
 
 ```java
 import java.math.BigDecimal;
@@ -64,21 +64,21 @@ public record OrderResponse(
 ) {}
 ```
 
-DTO này là hợp đồng dữ liệu của endpoint. Nó không cần kế thừa `RepresentationModel`, vì assembler sẽ bọc nó trong `EntityModel<OrderResponse>`. Cách này tách cấu trúc JSON của dữ liệu khỏi các liên kết hypermedia.
+This DTO is the endpoint's data contract. It does not need to extend `RepresentationModel`, because the assembler will wrap it in `EntityModel<OrderResponse>`. This separates the JSON data structure from hypermedia links.
 
-Một DTO tốt nên:
+A good DTO should:
 
-- Chỉ công bố các trường client được phép và thực sự cần.
-- Dùng kiểu dữ liệu rõ ràng, ổn định, không để lộ proxy hoặc collection persistence.
-- Tránh tham chiếu trực tiếp entity JPA khác nếu có nguy cơ lazy loading hoặc vòng tham chiếu.
-- Có thể bổ sung trường dẫn xuất như `customerName` mà không thay đổi schema entity.
-- Giữ tên và ý nghĩa trường ổn định theo hợp đồng API.
+- Expose only the fields clients are authorized to see and genuinely need.
+- Use clear, stable data types without leaking persistence proxies or collections.
+- Avoid referencing other JPA entities directly if there is a risk of lazy loading or circular references.
+- Support derived fields like `customerName` without modifying the entity schema.
+- Keep field names and semantics stable according to the API contract.
 
-Không nên trả trực tiếp entity chỉ để tiết kiệm một lớp DTO nếu entity chứa dữ liệu nội bộ, quan hệ phức tạp hoặc có vòng đời khác với API. DTO giúp kiểm soát chính xác dữ liệu được tuần tự hóa.
+Do not return entities directly just to save a DTO class if the entity contains internal data, complex relationships, or has a lifecycle different from the API. A DTO lets you control exactly what gets serialized.
 
-## 3. Tạo mapper từ entity sang DTO
+## 3. Creating an Entity-to-DTO Mapper
 
-Mapper chịu trách nhiệm chuyển dữ liệu. Có thể viết thủ công với một lớp hoặc phương thức đơn giản:
+The mapper is responsible for transforming data. It can be written manually with a simple class or method:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -99,7 +99,7 @@ public class DefaultOrderMapper implements OrderMapper {
 }
 ```
 
-Hợp đồng mapper là một interface nhỏ:
+The mapper contract is a small interface:
 
 ```java
 public interface OrderMapper {
@@ -107,9 +107,9 @@ public interface OrderMapper {
 }
 ```
 
-Ví dụ giả định `Order` có `getStatus()`, `getCustomer()` và các getter tương ứng; `getCustomer()` phải trả về quan hệ đã được tải trong phạm vi transaction hoặc được service chuẩn bị trước. Nếu không, việc truy cập `getCustomer().getName()` có thể gây lazy loading ngoài transaction hoặc phát sinh truy vấn không mong muốn.
+The example assumes `Order` has `getStatus()`, `getCustomer()`, and corresponding getters; `getCustomer()` must return a relationship loaded within the transaction scope or prepared beforehand by the service. Otherwise, accessing `getCustomer().getName()` can trigger lazy loading outside a transaction or cause unwanted queries.
 
-Nếu cần mapping phức tạp hoặc nhiều DTO, có thể dùng MapStruct. MapStruct sinh code mapper ở thời điểm biên dịch:
+If complex mapping or many DTOs are needed, you can use MapStruct. MapStruct generates mapper code at compile time:
 
 ```java
 import org.mapstruct.Mapper;
@@ -123,15 +123,15 @@ public interface OrderMapper {
 }
 ```
 
-Đoạn MapStruct là implementation thay thế cho interface `OrderMapper`; không đăng ký đồng thời `DefaultOrderMapper` và mapper MapStruct nếu cả hai cùng là bean cho một interface. MapStruct có thể chuyển enum sang tên chuỗi trong trường hợp cơ bản; với quy tắc hiển thị khác, hãy khai báo method chuyển đổi rõ ràng.
+The MapStruct snippet is an alternative implementation for the `OrderMapper` interface; do not register both `DefaultOrderMapper` and the MapStruct mapper at the same time if both are beans for the same interface. MapStruct can convert enums to string names in basic cases; for custom display rules, declare explicit conversion methods.
 
-MapStruct cần dependency và annotation processor tương ứng trong cấu hình Maven hoặc Gradle. Đây là lựa chọn của tầng mapping; Spring HATEOAS không yêu cầu MapStruct. Một mapper thủ công hoàn toàn phù hợp khi số lượng trường nhỏ và chuyển đổi dễ hiểu.
+MapStruct requires the corresponding dependency and annotation processor in your Maven or Gradle configuration. This is a mapping-layer choice; Spring HATEOAS does not require MapStruct. A manual mapper is completely suitable when the number of fields is small and transformations are straightforward.
 
-## 4. Triển khai RepresentationModelAssembler
+## 4. Implementing RepresentationModelAssembler
 
-`RepresentationModelAssembler<T, D>` nằm trong gói `org.springframework.hateoas.server`. Tham số `T` là đối tượng nguồn; `D` là kiểu mô hình biểu diễn, phải kế thừa `RepresentationModel`.
+`RepresentationModelAssembler<T, D>` is in the `org.springframework.hateoas.server` package. Parameter `T` is the source object; `D` is the representation model type, which must extend `RepresentationModel`.
 
-Với entity `Order` và DTO `OrderResponse`, có thể triển khai như sau:
+With the `Order` entity and `OrderResponse` DTO, it can be implemented as follows:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -166,18 +166,18 @@ public class OrderModelAssembler
 }
 ```
 
-Phương thức `toModel` là điểm chuyển một entity thành một representation. Nó gọi mapper để tạo content rồi gắn hai link:
+The `toModel` method is the entry point for converting one entity into one representation. It calls the mapper to produce the content and attaches two links:
 
-- `self` trỏ tới endpoint chi tiết của chính đơn hàng.
-- `orders` trỏ tới collection đơn hàng.
+- `self` pointing to the detail endpoint of the order itself.
+- `orders` pointing to the order collection.
 
-`methodOn(...)` dùng mapping controller để dựng URI. Lời gọi proxy này không chạy nghiệp vụ của controller. Assembler không truy vấn repository; đối tượng `Order` phải được controller hoặc service cung cấp trước.
+`methodOn(...)` uses controller mappings to build URIs. This proxy invocation does not execute controller business logic. The assembler does not query repositories; the `Order` object must already be supplied by the controller or service.
 
-Nếu không cần mapper riêng, có thể tạo DTO trực tiếp trong `toModel`. Tuy nhiên, khi logic mapping tăng lên, giữ mapper tách biệt giúp assembler tập trung vào link và biểu diễn.
+If you do not need a dedicated mapper, you can instantiate the DTO directly in `toModel`. However, as mapping logic grows, keeping the mapper separate lets the assembler focus on links and representations.
 
-## 5. Thêm link theo trạng thái tài nguyên
+## 5. Adding Links Based on Resource State
 
-Một representation có thể công bố các hành động khác nhau tùy trạng thái nghiệp vụ. Ví dụ, đơn hàng chỉ được phép hủy khi trạng thái là `PENDING`:
+A representation can expose different actions depending on business state. For example, an order may only be cancelled when its status is `PENDING`:
 
 ```java
 @Override
@@ -201,15 +201,15 @@ public EntityModel<OrderResponse> toModel(Order order) {
 }
 ```
 
-Client đọc relation `cancel` để biết thao tác hủy đang được công bố. Nếu đơn đã giao hoặc đã hủy, assembler không thêm link này.
+Clients inspect the `cancel` relation to know whether cancellation is advertised. If the order is already delivered or cancelled, the assembler omits this link.
 
-Việc ẩn link không thay thế bảo mật. Endpoint `cancel` vẫn phải kiểm tra quyền, trạng thái hiện tại và các điều kiện nghiệp vụ khi nhận request. Trạng thái có thể thay đổi giữa lúc client nhận biểu diễn và lúc gửi thao tác.
+Hiding a link does not replace security. The `cancel` endpoint must still check permissions, current state, and business preconditions upon receiving a request. State can change between the time a client receives a representation and the time it sends an action.
 
-Nếu quy tắc khả dụng phức tạp, chẳng hạn phụ thuộc quyền người dùng hoặc policy, có thể inject một policy/service chuyên trách vào assembler để xác định link cần công bố. Không nên để assembler tự triển khai lại các quy tắc nghiệp vụ vốn đã thuộc service/domain layer.
+If availability rules are complex—for instance depending on user permissions or policies—you can inject a dedicated policy/service into the assembler to determine which links to expose. Do not reimplement business rules inside the assembler that already belong in the service/domain layer.
 
-## 6. Dùng assembler trong controller cho một item
+## 6. Using the Assembler in a Controller for a Single Item
 
-Controller không cần biết cách tạo DTO hoặc link. Nó lấy entity từ service rồi gọi `toModel`:
+The controller does not need to know how DTOs or links are constructed. It fetches the entity from the service and calls `toModel`:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -250,11 +250,11 @@ public class OrderController {
 }
 ```
 
-Controller chịu trách nhiệm xử lý HTTP và trường hợp không tìm thấy. `OrderService` chịu trách nhiệm truy vấn và chuẩn bị dữ liệu cần thiết. `OrderModelAssembler` chịu trách nhiệm chuyển DTO và tạo link. Mỗi lớp có một nhiệm vụ rõ ràng nên có thể thay đổi độc lập hơn.
+The controller is responsible for HTTP handling and the not-found case. `OrderService` is responsible for querying and preparing required data. `OrderModelAssembler` is responsible for DTO conversion and link creation. Each class has one clear responsibility, so it can evolve more independently.
 
-## 7. Dùng assembler cho collection
+## 7. Using the Assembler for Collections
 
-`RepresentationModelAssembler` cung cấp phương thức `toCollectionModel(Iterable<? extends T>)` để chuyển nhiều đối tượng nguồn thành một `CollectionModel` chứa các mô hình phần tử. Phương thức này dùng `toModel` cho từng phần tử, vì vậy link của mỗi item được tạo theo cùng một quy tắc.
+`RepresentationModelAssembler` provides `toCollectionModel(Iterable<? extends T>)` to convert multiple source objects into a `CollectionModel` containing item models. This method uses `toModel` for each element, so each item's links follow the exact same rules.
 
 ```java
 @GetMapping
@@ -269,13 +269,13 @@ public CollectionModel<EntityModel<OrderResponse>> all() {
 }
 ```
 
-Đây là phần thân phương thức đặt bên trong `OrderController` ở phần trước; khai báo `CollectionModel`, `EntityModel`, `List` và static import `linkTo`, `methodOn` ở đầu file. `toCollectionModel` tạo mô hình cho từng item. Link `self` của collection được thêm riêng để biểu diễn URI của toàn bộ danh sách.
+This is a method body placed inside the `OrderController` from the previous section; import `CollectionModel`, `EntityModel`, `List`, and static imports `linkTo`, `methodOn` at the top of the file. `toCollectionModel` builds the model for each item. The collection's `self` link is added separately to represent the URI of the entire list.
 
-Không nên nhầm link `self` của collection với link `self` của từng item. Collection self link trỏ tới `/orders`; mỗi item self link trỏ tới `/orders/{id}`. Nếu endpoint collection có filter hoặc sort, self link cần giữ các tham số của request hiện tại.
+Do not confuse the collection's `self` link with an individual item's `self` link. The collection `self` link points to `/orders`; each item's `self` link points to `/orders/{id}`. If the collection endpoint supports filtering or sorting, the `self` link should preserve the current request parameters.
 
-## 8. Dùng assembler với PagedModel
+## 8. Using the Assembler with PagedModel
 
-Khi repository trả `Page<Order>`, `PagedResourcesAssembler<Order>` có thể kết hợp với cùng `OrderModelAssembler` để tạo `PagedModel<EntityModel<OrderResponse>>`:
+When the repository returns `Page<Order>`, `PagedResourcesAssembler<Order>` can work alongside the same `OrderModelAssembler` to produce `PagedModel<EntityModel<OrderResponse>>`:
 
 ```java
 @GetMapping("/page")
@@ -288,22 +288,22 @@ public PagedModel<EntityModel<OrderResponse>> page(
 }
 ```
 
-Đây là phần thân một phương thức phân trang riêng trong `OrderController`; khai báo `Page`, `Pageable`, `PagedResourcesAssembler`, `EntityModel` và `PagedModel` ở đầu file. `PagedResourcesAssembler` đảm nhiệm metadata trang và link điều hướng; `OrderModelAssembler` vẫn đảm nhiệm DTO cùng link của từng đơn hàng. Nhờ đó, logic ánh xạ entity sang DTO không bị lặp giữa endpoint chi tiết, collection và trang dữ liệu.
+This is the body of a separate pagination method inside `OrderController`; import `Page`, `Pageable`, `PagedResourcesAssembler`, `EntityModel`, and `PagedModel` at the top of the file. `PagedResourcesAssembler` handles page metadata and navigation links; `OrderModelAssembler` still handles the DTO and links for each order. Consequently, entity-to-DTO mapping logic is not duplicated across detail, collection, and paginated endpoints.
 
-Nếu cần giới hạn kích thước trang, sắp xếp hoặc filter, hãy cấu hình `Pageable` và service/repository tương ứng. Không nên lấy toàn bộ dữ liệu rồi mới phân trang trong bộ nhớ khi tập dữ liệu lớn.
+If you need to cap page size, sorting, or filtering, configure `Pageable` and the service/repository accordingly. Do not load all data and paginate in memory when datasets are large.
 
-## 9. Tách mapper và assembler khi mapping phức tạp
+## 9. Separating Mapper and Assembler When Mapping Is Complex
 
-Với API lớn, mapper và assembler có thể có nhiều trách nhiệm khác nhau:
+In large APIs, mappers and assemblers can have distinct responsibilities:
 
-| Thành phần | Ví dụ trách nhiệm |
+| Component | Example Responsibilities |
 |---|---|
-| `OrderMapper` | Entity sang DTO, enum sang chuỗi, nested customer sang `customerName`. |
-| `OrderModelAssembler` | Thêm `self`, `orders`, `customer`, `cancel` và các affordance. |
-| `OrderService` | Kiểm tra trạng thái, quyền nghiệp vụ, truy vấn và tính toán. |
-| `OrderController` | Nhận HTTP request, gọi service và trả representation. |
+| `OrderMapper` | Entity to DTO, enum to string, nested customer to `customerName`. |
+| `OrderModelAssembler` | Adding `self`, `orders`, `customer`, `cancel`, and affordances. |
+| `OrderService` | Checking state, business permissions, querying, and calculations. |
+| `OrderController` | Receiving HTTP requests, calling the service, and returning representations. |
 
-Nếu cần biểu diễn nhiều góc nhìn, có thể tạo nhiều DTO và mapper riêng, ví dụ `OrderSummaryResponse` cho collection và `OrderDetailResponse` cho trang chi tiết. Khi đó có thể tạo assembler tương ứng cho mỗi representation:
+If multiple views need to be represented, you can create separate DTOs and mappers—for example, `OrderSummaryResponse` for collections and `OrderDetailResponse` for detail pages. You can then create a corresponding assembler for each representation:
 
 ```java
 public interface OrderSummaryMapper {
@@ -315,24 +315,24 @@ public interface OrderDetailMapper {
 }
 ```
 
-Mỗi assembler có thể dùng mapper phù hợp nhưng vẫn chia sẻ quy tắc tạo link chung qua helper hoặc một thành phần link factory. Tránh gom mọi biến thể DTO vào một assembler lớn với nhiều cờ boolean, vì cách đó làm khó xác định endpoint nào công bố trường và relation nào.
+Each assembler can use the appropriate mapper while still sharing common link-building rules via helpers or a link factory component. Avoid cramming all DTO variants into one large assembler with many boolean flags, as that makes it hard to tell which endpoint exposes which fields and relations.
 
-## 10. Khi nào dùng RepresentationModelAssemblerSupport?
+## 10. When to Use RepresentationModelAssemblerSupport?
 
-Spring HATEOAS còn cung cấp lớp `RepresentationModelAssemblerSupport<T, D>` như một lớp cơ sở hỗ trợ tạo representation model và liên kết tới item. Đây là lựa chọn khi muốn kế thừa cơ chế tạo model gắn với controller và kiểu representation.
+Spring HATEOAS also provides `RepresentationModelAssemblerSupport<T, D>` as a base class to help instantiate representation models and link to items. This is an option when you want to inherit model instantiation tied to a controller and representation type.
 
-Tuy nhiên, với đa số ứng dụng hiện đại, triển khai trực tiếp interface `RepresentationModelAssembler<T, D>` thường dễ hiểu và linh hoạt hơn: mapper được inject rõ ràng, link được khai báo tường minh, và không phụ thuộc cấu trúc kế thừa của assembler.
+However, for most modern applications, directly implementing the `RepresentationModelAssembler<T, D>` interface is often simpler and more flexible: the mapper is injected explicitly, links are declared explicitly, and there is no coupling to an assembler inheritance hierarchy.
 
-Hãy chọn `RepresentationModelAssemblerSupport` khi quy ước của dự án đã sử dụng lớp này hoặc cần các helper mà nó cung cấp. Trước khi dùng, hãy đọc API theo phiên bản Spring HATEOAS của dự án vì một số dự án cũ có thể dùng tên lớp hoặc kiểu model theo phiên bản trước.
+Choose `RepresentationModelAssemblerSupport` when project conventions already use this class or you need the helpers it provides. Before using it, check the API for your project's Spring HATEOAS version, as older projects may use previous-version class names or model types.
 
-## 11. Kiểm thử mapper và assembler
+## 11. Testing the Mapper and Assembler
 
-Nên kiểm thử hai lớp theo hai mục tiêu khác nhau:
+Test the two layers with two different goals:
 
-- Mapper: xác nhận trường DTO được chuyển đúng, kể cả nested property, enum, null và trường dẫn xuất.
-- Assembler: xác nhận content được bọc đúng và các relation cần thiết được gắn theo dữ liệu/trạng thái.
+- Mapper: verify that DTO fields are transformed accurately, including nested properties, enums, nulls, and derived fields.
+- Assembler: verify that content is wrapped properly and required relations are attached according to data and state.
 
-Ví dụ unit test cho assembler:
+Unit test example for the assembler:
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -400,11 +400,11 @@ class OrderModelAssemblerTest {
 }
 ```
 
-`OrderFixtures` là helper của test tạo entity hợp lệ cùng customer và các trường bắt buộc. Ví dụ dùng lambda cho mapper để tập trung vào hành vi assembler; trong test mapper riêng, hãy kiểm tra trực tiếp từng trường được chuyển đổi.
+`OrderFixtures` is a test helper that creates valid entities with customers and required fields. The example uses a lambda for the mapper to focus on assembler behavior; in dedicated mapper tests, verify each transformed field directly.
 
-### Kiểm thử phản hồi HTTP
+### Testing the HTTP Response
 
-Unit test không xác nhận được serializer HAL và mapping controller. Nên có ít nhất một integration test qua MockMvc:
+Unit tests cannot verify the HAL serializer and controller mappings. Include at least one integration test using MockMvc:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -440,39 +440,39 @@ class OrderRepresentationTest {
 }
 ```
 
-Ví dụ giả định fixture cho đơn hàng `42` ở trạng thái `PENDING`, dữ liệu khách hàng đã được chuẩn bị và endpoint trả HAL JSON. Với đơn hàng đã giao, nên kiểm tra relation `cancel` không xuất hiện. Với collection hoặc page, kiểm tra thêm self link cấp collection và metadata phân trang.
+The example assumes a fixture for order `42` in `PENDING` status, customer data prepared, and the endpoint returning HAL JSON. For a delivered order, verify that the `cancel` relation is absent. For collections or pages, also verify the collection-level self link and pagination metadata.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Mapper trả về entity thay vì DTO | Persistence model bị đưa thẳng vào API. | Chuyển sang DTO có trường được kiểm soát. |
-| Assembler chứa toàn bộ logic nghiệp vụ | Quy tắc trạng thái và quyền bị lặp hoặc khó kiểm thử. | Đưa nghiệp vụ vào service/domain policy. |
-| Controller tự map DTO và tự tạo mọi link | Logic biểu diễn lặp ở nhiều endpoint. | Dùng mapper và `RepresentationModelAssembler` dùng chung. |
-| Assembler chỉ tạo DTO nhưng quên link | Phản hồi có dữ liệu nhưng thiếu hypermedia. | Kiểm thử relation `self` và link nghiệp vụ. |
-| Dùng một assembler quá lớn cho nhiều loại DTO | Nhiều nhánh điều kiện và trường không nhất quán. | Tạo assembler riêng theo representation/use case. |
-| Gọi lazy association trong mapper | N+1 query hoặc lỗi lazy loading. | Chuẩn bị dữ liệu trong service/query hoặc dùng projection phù hợp. |
-| Giả định `toCollectionModel` tự thêm link collection | Collection có thể thiếu self link. | Chủ động thêm link collection nếu hợp đồng yêu cầu. |
-| Dùng `EntityModel<List<DTO>>` cho collection | Mất mô hình collection và link từng item. | Dùng `CollectionModel<EntityModel<DTO>>`. |
-| Chỉ test mapper mà không test HAL | Lỗi serializer, media type hoặc relation không được phát hiện. | Bổ sung MockMvc integration test. |
+| Mapper returns an entity instead of a DTO | Persistence model leaks directly into the API. | Map to a DTO with controlled fields. |
+| Assembler contains all business logic | State and permission rules are duplicated or hard to test. | Move business logic into a service or domain policy. |
+| Controller maps DTOs and builds all links itself | Representation logic is duplicated across multiple endpoints. | Use a shared mapper and `RepresentationModelAssembler`. |
+| Assembler builds DTOs but forgets links | Response has data but lacks hypermedia. | Test the `self` relation and business links. |
+| One oversized assembler for multiple DTO types | Many conditional branches and inconsistent fields. | Create dedicated assemblers per representation/use case. |
+| Triggering lazy associations inside the mapper | N+1 queries or lazy-loading exceptions. | Prepare data in the service/query or use a suitable projection. |
+| Assuming `toCollectionModel` adds collection links automatically | Collection may lack a self link. | Explicitly add collection links if required by the contract. |
+| Using `EntityModel<List<DTO>>` for a collection | Loses collection semantics and per-item links. | Use `CollectionModel<EntityModel<DTO>>`. |
+| Testing only the mapper without testing HAL | Serializer, media type, or relation errors go undetected. | Add MockMvc integration tests. |
 
-## 13. Quy trình triển khai
+## 13. Implementation Workflow
 
-Khi tạo một endpoint trả DTO có hypermedia, có thể làm theo trình tự:
+When building an endpoint that returns a DTO with hypermedia, you can follow this sequence:
 
-1. Xác định dữ liệu client cần và thiết kế response DTO.
-2. Viết mapper từ entity/domain object sang DTO; xử lý nested property và null có chủ đích.
-3. Tạo `RepresentationModelAssembler<Entity, EntityModel<DTO>>` và inject mapper.
-4. Trong `toModel`, chuyển DTO rồi gắn self link và các relation liên quan.
-5. Thêm link hành động theo trạng thái hoặc policy đã được service/domain xác định.
-6. Dùng `toCollectionModel` cho collection và thêm self link cấp collection khi cần.
-7. Dùng `PagedResourcesAssembler` cho `Page<T>` để giữ metadata và link điều hướng.
-8. Giữ controller tập trung vào request, service và status code.
-9. Kiểm thử mapper, assembler và phản hồi HTTP theo các trạng thái khác nhau.
+1. Identify the data clients need and design the response DTO.
+2. Write the entity/domain-to-DTO mapper; handle nested properties and nulls intentionally.
+3. Create `RepresentationModelAssembler<Entity, EntityModel<DTO>>` and inject the mapper.
+4. In `toModel`, convert to the DTO, then attach the `self` link and related relations.
+5. Add action links based on state or policies determined by the service/domain.
+6. Use `toCollectionModel` for collections and add a collection-level self link when needed.
+7. Use `PagedResourcesAssembler` for `Page<T>` to preserve metadata and navigation links.
+8. Keep the controller focused on requests, services, and status codes.
+9. Test the mapper, assembler, and HTTP responses across different states.
 
-`RepresentationModelAssembler` là ranh giới chuyển domain object thành biểu diễn hypermedia. Khi mapper chịu trách nhiệm chọn dữ liệu DTO, còn assembler chịu trách nhiệm bọc DTO và tạo link, API có thể thay đổi cấu trúc persistence mà vẫn giữ hợp đồng HTTP rõ ràng. Controller cũng gọn hơn vì không phải lặp logic ánh xạ và liên kết ở từng endpoint.
+`RepresentationModelAssembler` serves as the boundary that turns domain objects into hypermedia representations. When the mapper handles selecting DTO data and the assembler handles wrapping the DTO and building links, the API can evolve its persistence structure while maintaining a clear HTTP contract. Controllers also stay cleaner because mapping and linking logic is not repeated in every endpoint.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Representation Model Assemblers](https://docs.spring.io/spring-hateoas/reference/server/representation-models.html#representation-model-assemblers)
 - [Spring HATEOAS – RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)

@@ -1,54 +1,54 @@
-# Kiểm tra cú pháp, kiểu dữ liệu và ràng buộc trước khi hợp nhất
+# Checking Syntax, Data Types, and Constraints Before Merging
 
-Trong hệ thống dùng Spring Cloud Config, một thay đổi YAML có thể được phân phối đến nhiều ứng dụng, profile và replica. Một file YAML parse thành công chưa có nghĩa ứng dụng có thể bind giá trị, cũng chưa chứng minh cấu hình hợp lệ về mặt nghiệp vụ. Ví dụ `retry-count: "three"` là YAML hợp lệ nhưng không thể bind vào `int`; `timeout: 0s` có thể bind được nhưng không đáp ứng yêu cầu vận hành.
+In a system using Spring Cloud Config, a YAML change can be distributed to multiple applications, profiles, and replicas. A YAML file that parses successfully does not mean the application can bind its values, nor does it prove the configuration is valid in business terms. For example, `retry-count: "three"` is valid YAML but cannot bind to an `int`; `timeout: 0s` may bind successfully but fail to meet operational requirements.
 
-Trước khi hợp nhất thay đổi vào Config repository, cần kiểm tra theo nhiều lớp: cú pháp YAML, cấu trúc và tên khóa, khả năng chuyển kiểu của Spring Boot Binder, ràng buộc validation, giá trị hiệu lực sau khi hợp nhất profile/property source và hành vi của ứng dụng. Config Server có thể đọc và phân phối property source, nhưng không tự động biết mọi quy tắc nghiệp vụ trong `@ConfigurationProperties` của từng Config Client. Vì vậy, pipeline cần kiểm tra cả repository lẫn consumer.
+Before merging changes into the Config repository, validation is needed across multiple layers: YAML syntax, structure and key names, Spring Boot Binder type conversion, validation constraints, effective values after merging profiles/property sources, and application behavior. Config Server can read and distribute property sources, but it does not automatically know every business rule in each Config Client's `@ConfigurationProperties`. Therefore, the pipeline must validate both the repository and its consumers.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt YAML parse, schema validation, Spring property binding và business validation.
-- Phát hiện indentation sai, duplicate key, kiểu dữ liệu mơ hồ và giá trị chưa được quote.
-- Thiết kế hợp đồng cấu hình với kiểu, đơn vị, default, phạm vi và giới hạn rõ ràng.
-- Dùng `@ConfigurationProperties`, Jakarta Bean Validation và nested validation.
-- Kiểm tra `Duration`, `DataSize`, enum, URI, list và map theo đúng kiểu ứng dụng.
-- Kiểm tra ràng buộc liên trường và điều kiện phụ thuộc giữa các thuộc tính.
-- Kiểm tra application/profile/label và property source precedence trước khi merge.
-- Tổ chức CI gate để lỗi cấu hình bị phát hiện trong pull request.
-- Kiểm tra placeholder, ciphertext và secret mà không in giá trị nhạy cảm.
-- Phân biệt lỗi cấu hình do repository với lỗi do phiên bản code hoặc môi trường triển khai.
+- Distinguish between YAML parsing, schema validation, Spring property binding, and business validation.
+- Detect invalid indentation, duplicate keys, ambiguous data types, and unquoted values.
+- Design a configuration contract with clear types, units, defaults, scopes, and bounds.
+- Use `@ConfigurationProperties`, Jakarta Bean Validation, and nested validation.
+- Validate `Duration`, `DataSize`, enums, URIs, lists, and maps according to the application's exact types.
+- Validate cross-field constraints and conditional dependencies between properties.
+- Verify application/profile/label combinations and property source precedence before merging.
+- Organize CI gates so configuration errors are caught in pull requests.
+- Validate placeholders, ciphertexts, and secrets without printing sensitive values.
+- Distinguish configuration errors caused by the repository from errors caused by code versions or deployment environments.
 
-## 2. Năm lớp kiểm tra cấu hình
+## 2. Five layers of configuration validation
 
-Một quy trình kiểm tra hoàn chỉnh nên tách các lớp sau:
+A complete validation process should separate the following layers:
 
-| Lớp | Câu hỏi | Ví dụ lỗi được phát hiện |
+| Layer | Question | Examples of errors detected |
 | --- | --- | --- |
-| 1. YAML syntax | File có parse được không? | Indentation sai, tab, dấu quote chưa đóng |
-| 2. Structure/schema | Cấu trúc và tên khóa có đúng hợp đồng không? | Sai prefix, khóa lạ, thiếu trường bắt buộc, duplicate key |
-| 3. Type binding | Spring có chuyển giá trị sang kiểu Java không? | Chuỗi không bind được vào `int`, `Duration`, `URI` |
-| 4. Constraint validation | Giá trị có nằm trong giới hạn hợp lệ không? | Retry âm, timeout bằng 0, URL rỗng |
-| 5. Effective/runtime behavior | Sau profile và override, ứng dụng có hoạt động đúng không? | Profile production thiếu khóa, local override ngoài dự kiến, hai timeout mâu thuẫn |
+| 1. YAML syntax | Can the file be parsed? | Invalid indentation, tabs, unclosed quotes |
+| 2. Structure/schema | Do the structure and key names match the contract? | Wrong prefix, unknown keys, missing required fields, duplicate keys |
+| 3. Type binding | Can Spring convert the values to Java types? | String cannot bind to `int`, `Duration`, `URI` |
+| 4. Constraint validation | Are values within valid bounds? | Negative retry count, zero timeout, blank URL |
+| 5. Effective/runtime behavior | After profiles and overrides, does the app behave properly? | Production profile missing key, unexpected local override, conflicting timeouts |
 
-Các lớp bổ sung cho môi trường production gồm secret scanning, policy kiểm soát nguồn cấu hình và phê duyệt của owner ứng dụng. Không lớp nào thay thế hoàn toàn lớp còn lại.
+Additional layers for production environments include secret scanning, policies controlling configuration sources, and approval from application owners. No single layer fully replaces the others.
 
 ```mermaid
 flowchart TD
-    A[Pull request thay đổi Config repository] --> B[YAML parser + duplicate key check]
+    A[Pull request modifying Config repository] --> B[YAML parser + duplicate key check]
     B --> C[Schema / naming / unknown-key checks]
     C --> D[Spring Boot Binder + Bean Validation]
-    D --> E[Matrix application / profile / label]
+    D --> E[Application / profile / label matrix]
     E --> F[Effective property precedence + integration test]
     F --> G[Secret scan + review + approval]
-    G --> H[Merge và phát hành cấu hình]
+    G --> H[Merge and release configuration]
 ```
 
-## 3. Kiểm tra cú pháp YAML trước tiên
+## 3. Checking YAML syntax first
 
-YAML dùng indentation để biểu diễn cấu trúc. Một thay đổi thụt lề sai có thể làm khóa chuyển sang cấp khác hoặc khiến parser từ chối file.
+YAML uses indentation to represent structure. A single misaligned indentation can move a key to a different level or cause the parser to reject the file.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```yaml
 orders:
@@ -59,7 +59,7 @@ orders:
       max-attempts: 3
 ```
 
-Ví dụ sai cấu trúc do indentation:
+Invalid structure due to indentation:
 
 ```yaml
 orders:
@@ -68,37 +68,37 @@ orders:
    read-timeout: 3s
 ```
 
-Các công cụ như `yamllint` hoặc YAML parser trong CI có thể phát hiện lỗi cú pháp và style. Cần cấu hình parser ở chế độ từ chối duplicate mapping key nếu công cụ mặc định cho phép key trùng ghi đè key trước đó.
+Tools such as `yamllint` or a YAML parser in CI can detect syntax and style errors. Configure the parser in a mode that rejects duplicate mapping keys if the tool defaults to allowing duplicate keys to overwrite earlier ones.
 
-Ví dụ chạy kiểm tra tĩnh:
+Example static check command:
 
 ```bash
 yamllint -s config-repo/
 ```
 
-Lệnh chỉ minh họa khi CI đã cài `yamllint` và có cấu hình phù hợp. Không phải mọi cảnh báo style đều là lỗi runtime, nhưng lỗi parse và duplicate key phải làm pipeline thất bại.
+This command is illustrative for when CI already has `yamllint` installed and properly configured. Not every style warning is a runtime error, but parse errors and duplicate keys must fail the pipeline.
 
-### Các lỗi YAML thường gặp
+### Common YAML pitfalls
 
-| Trường hợp | Ví dụ rủi ro | Cách viết an toàn |
+| Case | Risk example | Safe way to write it |
 | --- | --- | --- |
-| Indentation | Một key bị lệch cấp | Dùng spaces nhất quán, thường là 2 spaces |
-| Tab | Tab dùng để thụt lề | Chỉ dùng spaces |
-| Dấu `:` trong chuỗi | `url: https://host:8443/path` có thể gây khó đọc hoặc parse tùy ngữ cảnh | Quote chuỗi URL: `url: "https://host:8443/path"` |
-| Dấu `#` | `password: abc#123` giữ nguyên `#123` trong scalar; `password: abc # comment` bắt đầu inline comment | Quote nếu muốn biểu diễn rõ chuỗi có ký tự đặc biệt |
-| Boolean-like value | `enabled: on` có thể được parser cũ diễn giải như boolean | Dùng `true`/`false` cho boolean; quote nếu muốn chuỗi literal |
-| Null và chuỗi rỗng | `value:`, `value: null`, `value: ""` có semantics khác nhau | Chọn rõ null, empty hay absent |
-| ID có số 0 đầu | `postal-code: 00123` có thể bị chuyển kiểu | Quote ID: `"00123"` |
-| Số dạng exponent | `limit: 1e3` có thể bị parser/tool hiểu khác | Dùng số nguyên rõ ràng `1000` nếu trường là integer |
-| Chuỗi có khoảng trắng đầu/cuối | Giá trị bị trim hoặc giữ nguyên ngoài dự kiến | Quote và kiểm tra semantics |
+| Indentation | A key is shifted to the wrong level | Use consistent spaces, typically 2 spaces |
+| Tabs | Tabs used for indentation | Use spaces only |
+| `:` in strings | `url: https://host:8443/path` can be hard to read or parse depending on context | Quote URL strings: `url: "https://host:8443/path"` |
+| `#` character | `password: abc#123` preserves `#123` in scalar; `password: abc # comment` starts an inline comment | Quote when you want to clearly represent strings with special characters |
+| Boolean-like values | `enabled: on` may be interpreted as boolean by older parsers | Use `true`/`false` for booleans; quote if a literal string is intended |
+| Null and empty string | `value:`, `value: null`, `value: ""` have different semantics | Choose explicitly between null, empty, or absent |
+| IDs with leading zeros | `postal-code: 00123` may undergo type conversion | Quote IDs: `"00123"` |
+| Scientific notation | `limit: 1e3` may be interpreted differently by parsers/tools | Use an explicit integer `1000` if the field is an integer |
+| Leading/trailing whitespace | Value is unexpectedly trimmed or preserved | Quote and verify semantics |
 
-Không nên quote tất cả giá trị một cách máy móc. Kiểu YAML sau khi parse cần khớp kiểu hợp đồng: boolean nên là boolean, số nên là số; những giá trị định danh, URL, mã có số 0 đầu hoặc chuỗi có ký tự đặc biệt nên được quote rõ ràng.
+Do not mechanically quote every value. The YAML type after parsing should match the contract type: booleans should be booleans, numbers should be numbers; identifiers, URLs, codes with leading zeros, or strings containing special characters should be explicitly quoted.
 
-### Kiểm tra file `.properties`
+### Checking `.properties` files
 
-Config repository có thể chứa file `.properties` bên cạnh YAML. File này không có cấu trúc indentation; mỗi dòng biểu diễn một key/value, dấu `=` hoặc `:` phân tách key và value, còn dấu `#` hoặc `!` ở đầu dòng (sau khoảng trắng) mở đầu comment.
+A Config repository can contain `.properties` files alongside YAML. These files have no indentation structure; each line represents a key/value pair, `=` or `:` separates key and value, and `#` or `!` at the start of a line (after whitespace) begins a comment.
 
-Ví dụ:
+Example:
 
 ~~~properties
 orders.client.connect-timeout=500ms
@@ -106,20 +106,20 @@ orders.client.read-timeout=3s
 orders.client.region=ap-southeast-1
 ~~~
 
-Pipeline cần kiểm tra:
+The pipeline needs to verify:
 
-- Key/value có dấu phân tách hợp lệ; ký tự `=`, `:`, dấu cách và backslash trong value được escape đúng khi cần.
-- Escape Unicode và ký tự xuống dòng không làm thay đổi giá trị ngoài ý muốn.
-- Không có duplicate key. Java `Properties` thường giữ giá trị cuối khi key lặp, nên parse thành công chưa đủ để phát hiện lỗi này.
-- Dấu `#` hoặc `!` nằm ở đầu dòng mới được xem là comment; chúng nằm trong value không tự động biến phần còn lại thành comment.
+- Keys/values have valid separators; `=`, `:`, spaces, and backslashes in values are properly escaped when needed.
+- Unicode escapes and line continuations do not unintentionally alter values.
+- There are no duplicate keys. Java `Properties` typically keeps the last value when a key repeats, so successful parsing alone is not enough to catch this error.
+- Only `#` or `!` at the start of a line is treated as a comment; appearing inside a value does not automatically turn the rest of the line into a comment.
 
-Nên dùng parser/linter có chế độ duplicate-key rejection cho `.properties`, hoặc một bước kiểm tra riêng trên artifact cuối cùng. Đừng chỉ dựa vào việc ứng dụng có thể load file.
+Use a parser/linter with duplicate-key rejection for `.properties`, or a dedicated check step on the final artifact. Do not rely solely on whether the application can load the file.
 
-## 4. Phát hiện duplicate key
+## 4. Detecting duplicate keys
 
-YAML mapping không nên chứa cùng một key nhiều lần ở cùng cấp. Một số parser hoặc chế độ tương thích có thể âm thầm giữ giá trị cuối cùng, khiến người review đọc một giá trị nhưng ứng dụng nhận giá trị khác.
+A YAML mapping should not contain the same key multiple times at the same level. Some parsers or compatibility modes silently keep the last value, causing reviewers to read one value while the application receives another.
 
-Ví dụ không hợp lệ về mặt hợp đồng:
+Contract-invalid example:
 
 ```yaml
 orders:
@@ -127,47 +127,47 @@ orders:
   retry-count: 5
 ```
 
-Không dựa vào hành vi “last value wins”. Hãy bật duplicate-key rejection trong YAML parser/linter hoặc dùng validation tool có hỗ trợ. Kiểm tra này đặc biệt quan trọng khi merge hai nhánh cùng sửa một phần file.
+Do not rely on "last value wins" behavior. Enable duplicate-key rejection in your YAML parser/linter or use a validation tool that supports it. This check is especially important when merging two branches that edit the same section of a file.
 
-Duplicate key cũng có thể xuất hiện sau khi merge YAML fragments hoặc generate file. Vì vậy, nên chạy kiểm tra trên artifact cuối cùng mà Config Server sẽ đọc, không chỉ trên đoạn diff.
+Duplicate keys can also appear after merging YAML fragments or generating files. Therefore, run checks on the final artifact that Config Server will read, not only on the diff snippet.
 
-## 5. Thiết kế hợp đồng cấu hình
+## 5. Designing a configuration contract
 
-Trước khi viết schema hoặc validation, xác định hợp đồng của từng khóa:
+Before writing schemas or validations, define the contract for each key:
 
-- Tên và prefix thuộc application/domain nào.
-- Kiểu Java dự kiến sau binding.
-- Đơn vị và định dạng được chấp nhận.
-- Có bắt buộc hay có default.
-- Giới hạn min/max và tập giá trị cho phép.
-- Phụ thuộc vào khóa khác hay profile nào.
-- Có chứa thông tin nhạy cảm không.
-- Owner chịu trách nhiệm phê duyệt thay đổi.
+- Which application/domain owns the name and prefix.
+- Expected Java type after binding.
+- Accepted units and formats.
+- Whether it is required or has a default.
+- Min/max limits and allowed value set.
+- Dependencies on other keys or profiles.
+- Whether it contains sensitive information.
+- The owner responsible for approving changes.
 
-Ví dụ hợp đồng:
+Contract example:
 
-| Khóa | Kiểu | Quy tắc |
+| Key | Type | Rules |
 | --- | --- | --- |
-| `orders.client.base-url` | `URI` | Bắt buộc, scheme `https` trong production |
-| `orders.client.connect-timeout` | `Duration` | Bắt buộc, lớn hơn 0 |
-| `orders.client.read-timeout` | `Duration` | Bắt buộc, không nhỏ hơn connect timeout |
-| `orders.client.retry.max-attempts` | `int` | Từ 0 đến 5 |
-| `orders.client.retry.backoff` | `Duration` | Bắt buộc và lớn hơn 0 |
-| `orders.client.mode` | enum | Chỉ nhận các giá trị được code hỗ trợ |
+| `orders.client.base-url` | `URI` | Required, `https` scheme in production |
+| `orders.client.connect-timeout` | `Duration` | Required, greater than 0 |
+| `orders.client.read-timeout` | `Duration` | Required, not less than connect timeout |
+| `orders.client.retry.max-attempts` | `int` | Between 0 and 5 |
+| `orders.client.retry.backoff` | `Duration` | Required and greater than 0 |
+| `orders.client.mode` | enum | Only accepts values supported by code |
 
-Tên khóa nên mô tả semantics. `timeout` quá chung; `connect-timeout` và `read-timeout` rõ ràng hơn. Nếu thay đổi đơn vị hoặc ý nghĩa, đó là thay đổi hợp đồng cần migration riêng, không chỉ là sửa giá trị YAML.
+Key names should describe semantics. `timeout` is too generic; `connect-timeout` and `read-timeout` are clearer. Changing a unit or meaning is a contract change requiring a separate migration, not just a YAML value edit.
 
-## 6. Schema validation và giới hạn của nó
+## 6. Schema validation and its limitations
 
-Có thể chuyển YAML sang cấu trúc dữ liệu và kiểm tra bằng JSON Schema hoặc schema tương đương. Schema hữu ích để kiểm tra:
+YAML can be converted into a data structure and validated with JSON Schema or an equivalent schema. Schemas are useful for checking:
 
-- Các trường bắt buộc.
-- Kiểu string/number/boolean/array/object.
-- Enum, pattern, minimum/maximum.
-- Cấu trúc object và nested properties.
-- Trường không được phép xuất hiện nếu bật chế độ từ chối additional properties.
+- Required fields.
+- String/number/boolean/array/object types.
+- Enums, patterns, minimum/maximum.
+- Object structure and nested properties.
+- Disallowed fields if rejecting additional properties is enabled.
 
-Ví dụ JSON Schema rút gọn cho một nhóm cấu hình:
+Condensed JSON Schema example for a configuration group:
 
 ```json
 {
@@ -205,27 +205,27 @@ Ví dụ JSON Schema rút gọn cho một nhóm cấu hình:
 }
 ```
 
-Schema trên chỉ là ví dụ cấu trúc. JSON Schema không tự hiểu mọi quy tắc chuyển đổi của Spring Boot Binder; ví dụ `Duration` có thể chấp nhận nhiều dạng chuỗi theo converter và annotation. `format: uri` cũng cần validator bật format assertion nếu muốn coi format là lỗi bắt buộc.
+The schema above is only a structural example. JSON Schema does not automatically understand all conversion rules of Spring Boot Binder; for example, `Duration` can accept multiple string formats depending on converters and annotations. `format: uri` also requires the validator to enable format assertion if format violations are to be treated as hard errors.
 
-Có thể kiểm tra YAML bằng schema với `check-jsonschema`:
+You can validate YAML against a schema using `check-jsonschema`:
 
 ~~~bash
 check-jsonschema --schemafile schemas/orders-client.schema.json config-repo/orders-prod.yml
 ~~~
 
-Pin phiên bản `check-jsonschema` trong CI để kết quả ổn định. Với `format: uri`, xác nhận validator đang thực thi format assertion; không phải mọi JSON Schema validator đều coi `format` là ràng buộc bắt buộc theo mặc định. Format assertion chỉ kiểm tra hình dạng URI, không chứng minh host phân giải được hoặc endpoint có thể kết nối.
+Pin the `check-jsonschema` version in CI for consistent results. For `format: uri`, confirm that the validator is enforcing format assertions; not all JSON Schema validators treat `format` as a mandatory constraint by default. Format assertion only checks URI shape—it does not prove the host resolves or the endpoint is reachable.
 
-Regex `connect-timeout` trong schema là contract hẹp chỉ nhận hậu tố `ms`, `s` hoặc `m`. Spring Boot Binder còn hỗ trợ ISO-8601 như `PT30S`; nếu contract của repository muốn chấp nhận dạng này, hãy mở rộng pattern thay vì để schema và Binder có hai tập giá trị hợp lệ khác nhau.
+The `connect-timeout` regex in the schema is a narrow contract accepting only `ms`, `s`, or `m` suffixes. Spring Boot Binder also supports ISO-8601 such as `PT30S`; if the repository contract intends to allow this format, widen the pattern rather than letting the schema and Binder have two different valid value sets.
 
-Một schema chung có thể không phù hợp cho mọi service nếu mỗi ứng dụng có contract riêng. Có thể quản lý schema theo application hoặc module, sau đó kiểm tra đúng file/profile tương ứng.
+A single shared schema may not fit every service if each application has its own contract. Schemas can be managed per application or module, then validated against the corresponding files/profiles.
 
-Không coi schema validation là thay thế cho việc khởi tạo Config Client thật. Schema không kiểm tra bean validation custom, placeholder resolution, property precedence hoặc hành vi nghiệp vụ.
+Do not treat schema validation as a substitute for instantiating a real Config Client. Schemas do not check custom bean validation, placeholder resolution, property precedence, or business behavior.
 
-## 7. Kiểm tra kiểu dữ liệu Spring Boot Binder
+## 7. Validating Spring Boot Binder data types
 
-Spring Boot Binder chuyển giá trị từ `Environment` thành kiểu Java của `@ConfigurationProperties`. YAML parse thành công nhưng Binder vẫn có thể thất bại khi chuyển kiểu.
+Spring Boot Binder converts values from `Environment` into Java types of `@ConfigurationProperties`. YAML may parse cleanly yet Binder can still fail type conversion.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 orders:
@@ -239,7 +239,7 @@ orders:
       backoff: 250ms
 ```
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.net.URI;
@@ -290,44 +290,44 @@ public class OrdersClientProperties {
             return backoff == null || (!backoff.isNegative() && !backoff.isZero());
         }
 
-        // Getter và setter được lược bớt để tập trung vào contract.
+        // Getters and setters omitted to focus on the contract.
     }
 
-    // Getter và setter cho các property được lược bớt.
+    // Getters and setters for properties omitted.
 }
 ```
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(OrdersClientProperties.class)`. Cần dependency validation tương ứng, thường là `spring-boot-starter-validation` trong các ứng dụng dùng Jakarta Bean Validation.
+Register properties with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(OrdersClientProperties.class)`. The appropriate validation dependency is required, typically `spring-boot-starter-validation` in applications using Jakarta Bean Validation.
 
-Với prefix do ứng dụng sở hữu, có thể bật strict binding để phát hiện key gõ sai:
+For prefixes owned by the application, you can enable strict binding to catch misspelled keys:
 
 ~~~java
 @ConfigurationProperties(
         prefix = "orders.client",
         ignoreUnknownFields = false)
 public class OrdersClientProperties {
-    // Các field, getter và setter của nhóm orders.client.
+    // Fields, getters, and setters for the orders.client group.
 }
 ~~~
 
-`ignoreUnknownFields = false` chỉ áp dụng cho các property thuộc prefix được bind vào class này. Nó không phải cơ chế từ chối mọi key lạ trên toàn bộ Spring `Environment`; các prefix do thư viện khác quản lý cần schema, metadata hoặc contract test riêng. `ignoreInvalidFields` mặc định là `false`, vì vậy lỗi chuyển đổi kiểu thường đã làm binding thất bại.
+`ignoreUnknownFields = false` applies only to properties under the prefix bound to this class. It is not a mechanism to reject all unknown keys across the entire Spring `Environment`; prefixes managed by other libraries need separate schemas, metadata, or contract tests. `ignoreInvalidFields` defaults to `false`, so type conversion errors normally already cause binding to fail.
 
-Các lỗi kiểu thường gặp:
+Common type errors:
 
-| Kiểu Java | Giá trị YAML không phù hợp | Kết quả cần phát hiện |
+| Java type | Unsuitable YAML value | Error to catch |
 | --- | --- | --- |
-| `int` | `max-attempts: many` | Không chuyển được sang số nguyên |
-| `boolean` | `enabled: sometimes` | Không chuyển được sang boolean |
-| `Duration` | `read-timeout: soon` | Không parse được duration |
-| `URI` | `base-url: ://bad` | URI không hợp lệ hoặc không dùng được |
-| enum | `mode: ULTRA` khi code không có giá trị này | Không chuyển được sang enum |
-| `List<String>` | object thay vì sequence | Cấu trúc không khớp kiểu đích |
+| `int` | `max-attempts: many` | Cannot convert to integer |
+| `boolean` | `enabled: sometimes` | Cannot convert to boolean |
+| `Duration` | `read-timeout: soon` | Cannot parse duration |
+| `URI` | `base-url: ://bad` | Invalid or unusable URI |
+| enum | `mode: ULTRA` when code lacks this value | Cannot convert to enum |
+| `List<String>` | object instead of sequence | Structure does not match target type |
 
-## 8. Kiểm tra `Duration` và `DataSize`
+## 8. Checking `Duration` and `DataSize`
 
-Với timeout, backoff hoặc lease duration, dùng `java.time.Duration` thay cho số nguyên không có đơn vị.
+For timeouts, backoffs, or lease durations, use `java.time.Duration` instead of unitless integers.
 
-Ví dụ:
+Example:
 
 ```yaml
 http:
@@ -336,9 +336,9 @@ http:
   idle-timeout: PT30S
 ```
 
-Spring Boot hỗ trợ định dạng duration như `10s`, `500ms` hoặc ISO-8601 như `PT30S`. Nếu dùng số không có đơn vị, default unit có thể phụ thuộc annotation `@DurationUnit` hoặc quy tắc binding; vì vậy nên ghi đơn vị rõ ràng.
+Spring Boot supports duration formats like `10s`, `500ms`, or ISO-8601 such as `PT30S`. If an unadorned number is used, the default unit may depend on `@DurationUnit` or binding rules; therefore, always specify the unit explicitly.
 
-Với kích thước bộ đệm, payload hoặc file upload, dùng `org.springframework.util.unit.DataSize`:
+For buffer sizes, payloads, or upload limits, use `org.springframework.util.unit.DataSize`:
 
 ```yaml
 upload:
@@ -346,15 +346,15 @@ upload:
   memory-threshold: 512KB
 ```
 
-Các hậu tố thường dùng gồm `B`, `KB`, `MB`, `GB` và `TB` theo quy tắc của Spring Boot. Tránh dùng số trần nếu người đọc có thể nhầm byte với kilobyte hoặc megabyte.
+Common suffixes include `B`, `KB`, `MB`, `GB`, and `TB` following Spring Boot conventions. Avoid bare numbers if readers might confuse bytes with kilobytes or megabytes.
 
-Kiểm tra cả giới hạn vận hành. `read-timeout: 0s` có thể mang ý nghĩa đặc biệt trong một số thư viện (ví dụ vô hạn hoặc tắt timeout), nên không chỉ dựa vào việc Binder chấp nhận giá trị. Hợp đồng cần quy định rõ có cho phép zero hay không.
+Check operational limits as well. `read-timeout: 0s` can carry special meaning in some libraries (such as infinite or disabled timeout), so do not rely solely on Binder accepting the value. The contract must clearly specify whether zero is allowed.
 
-## 9. Kiểm tra enum, URI, list và map
+## 9. Checking enum, URI, list, and map
 
 ### Enum
 
-Khi cấu hình enum, giá trị phải nằm trong tập được code hỗ trợ:
+When configuring an enum, the value must belong to the set supported by the code:
 
 ```yaml
 orders:
@@ -362,7 +362,7 @@ orders:
     mode: STRICT
 ```
 
-Không tự thêm enum value vào Config repository trước khi code consumer đã hỗ trợ. Nếu Config Server phát `mode: STRICT` đến một replica chạy code cũ không có enum này, binding có thể thất bại và ứng dụng không khởi động được.
+Do not add a new enum value to the Config repository before consumer code supports it. If Config Server serves `mode: STRICT` to a replica running older code without that enum value, binding may fail and prevent the application from starting.
 
 ### URI
 
@@ -372,9 +372,9 @@ orders:
     base-url: "https://orders.internal.example/api"
 ```
 
-Kiểm tra không chỉ cú pháp URI mà cả scheme, host và policy môi trường. Ví dụ production có thể yêu cầu `https`, trong khi test cho phép HTTP loopback.
+Check not only URI syntax but also scheme, host, and environment policies. For example, production may require `https`, while tests allow loopback HTTP.
 
-### List và map
+### List and map
 
 ```yaml
 feature-flags:
@@ -387,13 +387,13 @@ tenant-limits:
   tenant-b: 250
 ```
 
-Xác định rõ semantics khi list/map bị override bởi profile hoặc property source khác:
+Clarify the semantics when lists/maps are overridden by profiles or other property sources:
 
-- Scalar như timeout dùng giá trị từ property source có độ ưu tiên cao hơn.
-- Map có thể hợp nhất các entry từ nhiều nguồn; nếu cùng key xuất hiện nhiều lần, giá trị từ nguồn ưu tiên cao hơn thắng.
-- List thường được thay thế như một khối bởi list ở nguồn ưu tiên cao hơn, không tự nối phần tử của list thấp hơn. Với indexed list, hãy kiểm tra kết quả Binder thực tế.
+- Scalars like timeout take the value from the higher-priority property source.
+- Maps can merge entries from multiple sources; if the same key appears multiple times, the value from the higher-priority source wins.
+- Lists are typically replaced as a whole by the list from the higher-priority source rather than appending elements from lower-priority lists. For indexed lists, verify the actual Binder result.
 
-Ví dụ file dùng chung:
+Shared file example:
 
 ~~~yaml
 service:
@@ -405,7 +405,7 @@ tenant-limits:
   tenant-b: 250
 ~~~
 
-File production có thể thay toàn bộ list nhưng vẫn kế thừa entry Map không bị ghi đè:
+The production file may replace the entire list while still inheriting non-overridden Map entries:
 
 ~~~yaml
 service:
@@ -415,27 +415,27 @@ tenant-limits:
   tenant-a: 150
 ~~~
 
-Profile đang active có độ ưu tiên cao hơn cấu hình mặc định; khi nhiều profile cùng active, profile được xét sau có thể ghi đè profile đứng trước. File theo application cụ thể hơn file dùng chung, và file profile-specific cụ thể hơn file không gắn profile. Vì vậy phải kiểm tra thứ tự profile thực tế mà client gửi đến Config Server.
+Active profiles take higher precedence than default configuration; when multiple profiles are active, profiles listed later can override earlier ones. Application-specific files are more specific than shared files, and profile-specific files are more specific than non-profile files. Therefore, check the exact profile order that clients send to Config Server.
 
-Các thuộc tính `spring.profiles.active`, `spring.profiles.default` và `spring.profiles.include` chỉ được khai báo trong tài liệu không đặc thù profile. Không đặt chúng trong file profile-specific hoặc document được kích hoạt bởi `spring.config.activate.on-profile`.
+The properties `spring.profiles.active`, `spring.profiles.default`, and `spring.profiles.include` may only be declared in profile-unspecific documents. Do not place them in profile-specific files or in documents activated by `spring.config.activate.on-profile`.
 
-## 10. Validation giới hạn bằng Jakarta Bean Validation
+## 10. Validating bounds with Jakarta Bean Validation
 
-Binding chỉ chứng minh giá trị có thể chuyển thành kiểu Java. Bean Validation kiểm tra ràng buộc trên giá trị đã bind.
+Binding only proves a value can be converted to a Java type. Bean Validation checks constraints on the bound values.
 
-Các annotation thường dùng:
+Common annotations:
 
-| Annotation | Mục đích | Ví dụ |
+| Annotation | Purpose | Example |
 | --- | --- | --- |
-| `@NotNull` | Giá trị không được null | `Duration connectTimeout` |
-| `@NotBlank` | Chuỗi phải có ký tự không phải whitespace | `String region` |
-| `@Min` / `@Max` | Giới hạn số nguyên/số | Số lần retry |
-| `@Positive` / `@PositiveOrZero` | Giá trị phải dương hoặc không âm | Pool size, attempt count |
-| `@Pattern` | Chuỗi khớp regex | Mã môi trường hoặc format ID |
-| `@Email` | Định dạng email | Địa chỉ thông báo |
-| `@Valid` | Validate object lồng nhau | Retry settings |
+| `@NotNull` | Value cannot be null | `Duration connectTimeout` |
+| `@NotBlank` | String must contain non-whitespace characters | `String region` |
+| `@Min` / `@Max` | Integer/numeric bounds | Retry count |
+| `@Positive` / `@PositiveOrZero` | Value must be positive or non-negative | Pool size, attempt count |
+| `@Pattern` | String matches regex | Environment code or ID format |
+| `@Email` | Email format | Notification address |
+| `@Valid` | Validate nested object | Retry settings |
 
-Ví dụ:
+Example:
 
 ```java
 @Validated
@@ -449,17 +449,17 @@ public class RetryProperties {
     @NotNull
     private Duration backoff = Duration.ofMillis(250);
 
-    // Getter/setter lược bớt.
+    // Getters/setters omitted.
 }
 ```
 
-Nếu giá trị không hợp lệ, Spring Boot sẽ báo lỗi khi bind/validate properties trong quá trình khởi tạo context. Hãy để ứng dụng fail-fast với cấu hình bắt buộc thay vì âm thầm thay bằng giá trị mặc định không được phê duyệt.
+If a value is invalid, Spring Boot reports an error when binding/validating properties during context initialization. Let the application fail fast on required configuration rather than silently falling back to an unapproved default value.
 
-## 11. Validate nested properties
+## 11. Validating nested properties
 
-`@Valid` yêu cầu validation đi sâu vào object con. Nếu thiếu annotation này, các constraint bên trong nested object có thể không được chạy như mong đợi.
+`@Valid` instructs validation to recurse into child objects. Without this annotation, constraints inside nested objects may not execute as expected.
 
-Ví dụ:
+Example:
 
 ```java
 @Validated
@@ -478,32 +478,32 @@ public class OrdersClientProperties {
         @NotNull
         private Duration backoff;
 
-        // Getter/setter lược bớt.
+        // Getters/setters omitted.
     }
 }
 ```
 
-Kiểm tra cả trường hợp object cha bị thiếu, object con null và một trường con có giá trị sai. Nếu default object được khởi tạo sẵn, xác nhận default đó thực sự phù hợp với mọi profile.
+Test cases where the parent object is missing, the child object is null, and a child field has an invalid value. If a default object is pre-initialized, confirm that those defaults are truly suitable for all profiles.
 
-## 12. Validation ràng buộc liên trường
+## 12. Validating cross-field constraints
 
-Nhiều quy tắc không thể biểu diễn bằng annotation đơn giản trên từng trường. Ví dụ:
+Many rules cannot be expressed with simple single-field annotations. For example:
 
-- `read-timeout` phải lớn hơn hoặc bằng `connect-timeout`.
-- Nếu retry được bật thì `max-attempts` phải lớn hơn 0.
-- Nếu TLS mode là `MUTUAL`, client certificate alias phải được khai báo.
-- Nếu cache được bật thì TTL phải lớn hơn 0.
-- Nếu endpoint production được cấu hình thì scheme phải là HTTPS.
+- `read-timeout` must be greater than or equal to `connect-timeout`.
+- If retry is enabled, `max-attempts` must be greater than 0.
+- If TLS mode is `MUTUAL`, a client certificate alias must be declared.
+- If caching is enabled, TTL must be greater than 0.
+- If a production endpoint is configured, the scheme must be HTTPS.
 
-Có thể dùng class-level constraint với custom `ConstraintValidator`, hoặc một phương thức kiểm tra tổng hợp khi phù hợp.
+You can use a class-level constraint with a custom `ConstraintValidator`, or a composite validation method where appropriate.
 
-Ví dụ dùng `@AssertTrue`:
+Example using `@AssertTrue`:
 
 ```java
 @AssertTrue(message = "read-timeout must be >= connect-timeout")
 public boolean isTimeoutConfigurationValid() {
     if (connectTimeout == null || readTimeout == null) {
-        return true; // @NotNull sẽ báo lỗi riêng.
+        return true; // @NotNull will report missing values separately.
     }
     return !connectTimeout.isNegative()
             && !connectTimeout.isZero()
@@ -513,15 +513,15 @@ public boolean isTimeoutConfigurationValid() {
 }
 ```
 
-Phương thức trên cần nằm trong properties class đã bật validation. Với quy tắc phức tạp, dùng annotation class-level và validator riêng để thông báo lỗi rõ ràng, có thể tái sử dụng và dễ unit test.
+The method above must reside inside a properties class with validation enabled. For complex rules, use a class-level annotation and dedicated validator so error messages are clear, reusable, and easy to unit test.
 
-Thông báo validation nên nêu tên thuộc tính và điều kiện, không in giá trị nhạy cảm. Ví dụ `payments.api-key must be configured` an toàn hơn thông báo chứa giá trị key thực tế.
+Validation messages should name the property and condition without printing sensitive values. For example, `payments.api-key must be configured` is safer than a message containing the actual key value.
 
-## 13. Validation theo profile và môi trường
+## 13. Validating by profile and environment
 
-Một cấu hình có thể hợp lệ ở `dev` nhưng sai ở `prod`. Ví dụ dev dùng endpoint local HTTP, còn production bắt buộc HTTPS.
+A configuration may be valid in `dev` but invalid in `prod`. For example, dev uses a local HTTP endpoint while production requires HTTPS.
 
-Repository có thể có:
+A repository may contain:
 
 ```text
 config-repo/
@@ -532,7 +532,7 @@ config-repo/
 └── orders-prod.yml
 ```
 
-Ví dụ:
+Example:
 
 ```yaml
 # orders.yml
@@ -560,15 +560,15 @@ orders:
       backoff: 250ms
 ```
 
-Hai fixture trên được viết đầy đủ để có thể kiểm tra độc lập bằng schema; trong repository thực tế, các key dùng chung có thể được kế thừa từ `application.yml`, nhưng pipeline cần kiểm tra Environment hiệu lực sau khi Config Server hợp nhất. CI cần kiểm tra cả hai profile. Không chỉ validate `application.yml` rồi cho rằng `orders-prod.yml` cũng hợp lệ.
+The two fixtures above are written completely so they can be validated independently by schema; in a real repository, shared keys might be inherited from `application.yml`, so the pipeline needs to validate the effective Environment after Config Server merges sources. CI must test both profiles. Do not validate only `application.yml` and assume `orders-prod.yml` is also valid.
 
-Một số ràng buộc phụ thuộc profile có thể nằm trong code validator hoặc test riêng theo profile. Ví dụ test profile `prod` phải xác nhận URI dùng HTTPS, TLS truststore được khai báo và không có default development.
+Some profile-dependent constraints may live in code validators or profile-specific tests. For example, a `prod` profile test should confirm the URI uses HTTPS, a TLS truststore is declared, and no development defaults remain.
 
-## 14. Kiểm tra property source precedence
+## 14. Checking property source precedence
 
-Config Server trả các property source theo application, profile và label. Config Client còn có local configuration, environment variables, system properties và command-line arguments. Một giá trị hợp lệ trong Git có thể bị override bởi nguồn khác.
+Config Server returns property sources by application, profile, and label. Config Client also has local configuration, environment variables, system properties, and command-line arguments. A valid value in Git can be overridden by another source.
 
-Ví dụ Git:
+Git example:
 
 ```yaml
 orders:
@@ -582,35 +582,35 @@ Environment variable:
 ORDERS_CLIENT_MAX_CONNECTIONS=500
 ```
 
-Ứng dụng có thể nhận `500` thay vì `100` tùy thứ tự ưu tiên nguồn cấu hình. Vì vậy, validation phải kiểm tra giá trị hiệu lực trong context của client, không chỉ parse file Git.
+The application may receive `500` instead of `100` depending on configuration source precedence. Therefore, validation must check the effective value in the client context, not just parse Git files.
 
-Quy trình kiểm tra:
+Verification steps:
 
-1. Ghi rõ application name, profile và label.
-2. Nạp cấu hình từ Config Server hoặc fixture tương ứng.
-3. Áp dụng các override được phép trong deployment.
-4. Bind vào `@ConfigurationProperties`.
-5. Chạy validation trên giá trị cuối cùng.
-6. Assert giá trị hiệu lực của các khóa quan trọng.
+1. Specify the application name, profile, and label.
+2. Load configuration from Config Server or the corresponding fixture.
+3. Apply permitted deployment overrides.
+4. Bind to `@ConfigurationProperties`.
+5. Run validation on the final values.
+6. Assert the effective values of critical keys.
 
-Không expose `/actuator/env` công khai để xem precedence. Dùng test context hoặc endpoint nội bộ đã được bảo vệ và giới hạn output.
+Do not expose `/actuator/env` publicly to inspect precedence. Use a test context or a secured internal endpoint with restricted output.
 
-## 15. Config Server không tự validate contract của mọi client
+## 15. Config Server does not validate every client's contract
 
-Config Server chịu trách nhiệm tổng hợp và trả `Environment` từ repository/backend. Nó có thể parse YAML hoặc định dạng cấu hình mà backend hỗ trợ, nhưng không tự khởi tạo toàn bộ bean `@ConfigurationProperties` của mọi ứng dụng client để chạy validation nghiệp vụ.
+Config Server is responsible for aggregating and returning `Environment` from the repository/backend. It can parse YAML or other backend-supported formats, but it does not instantiate all `@ConfigurationProperties` beans of every client application to run business validation.
 
-Do đó cần hai phía:
+Therefore, both sides are required:
 
-- **Repository pipeline:** kiểm tra YAML, duplicate key, schema, naming convention, secret scanning và cấu trúc application/profile/label.
-- **Consumer pipeline:** chạy Binder/Bean Validation với đúng code version, profile và property source mà ứng dụng sẽ dùng.
+- **Repository pipeline:** checks YAML, duplicate keys, schemas, naming conventions, secret scanning, and application/profile/label structure.
+- **Consumer pipeline:** runs Binder/Bean Validation with the exact code version, profile, and property sources the application will use.
 
-Nếu một thay đổi Config repository ảnh hưởng nhiều service, cần biết những consumer nào bị ảnh hưởng và chạy contract test tương ứng. Một khóa mới có thể hợp lệ với service A nhưng gây lỗi enum/binding ở service B nếu cả hai cùng kế thừa `application.yml`.
+If a Config repository change affects multiple services, identify which consumers are impacted and run their corresponding contract tests. A new key might be valid for service A while causing an enum/binding error in service B if both inherit `application.yml`.
 
-## 16. Kiểm tra bằng `ApplicationContextRunner`
+## 16. Testing with `ApplicationContextRunner`
 
-`ApplicationContextRunner` hữu ích để kiểm tra `@ConfigurationProperties` trong một Spring context nhỏ mà không cần khởi động toàn bộ web server.
+`ApplicationContextRunner` is useful for testing `@ConfigurationProperties` in a lightweight Spring context without starting an entire web server.
 
-Ví dụ cấu hình test:
+Test configuration example:
 
 ```java
 import java.time.Duration;
@@ -699,30 +699,30 @@ class OrdersClientPropertiesTest {
 }
 ```
 
-`ValidationAutoConfiguration` đăng ký Validator khi `spring-boot-starter-validation` và provider Jakarta Validation có mặt trên classpath. `TestConfiguration` bật `@EnableConfigurationProperties(OrdersClientProperties.class)`, nhờ đó test thực sự chạy Binder cùng Bean Validation thay vì chỉ kiểm tra một context không có validator.
+`ValidationAutoConfiguration` registers the Validator when `spring-boot-starter-validation` and a Jakarta Validation provider are on the classpath. `TestConfiguration` enables `@EnableConfigurationProperties(OrdersClientProperties.class)`, ensuring the test actually runs Binder together with Bean Validation rather than testing a context without a validator.
 
-`Duration` không được hỗ trợ trực tiếp bởi `@Positive` như các kiểu số. Vì vậy, nested `Retry` dùng `@AssertTrue` trên getter `isBackoffPositive()` để từ chối cả duration âm và zero; `@NotNull` vẫn chịu trách nhiệm báo lỗi khi backoff bị thiếu. Hai test riêng xác nhận `0ms` và `-1ms` đều làm context thất bại.
+`Duration` is not directly supported by `@Positive` like numeric types. Therefore, the nested `Retry` class uses `@AssertTrue` on `isBackoffPositive()` to reject both negative and zero durations; `@NotNull` remains responsible for reporting a missing backoff. Two separate tests verify that both `0ms` and `-1ms` cause the context to fail.
 
-Đây là ví dụ minh họa; bổ sung import và assertion theo test framework đang dùng. Cần thêm `spring-boot-starter-validation` nếu Bean Validation chưa có trong dependency graph. Có thể assert loại exception hoặc nội dung lỗi đã được redaction, nhưng tránh assert nguyên văn một thông báo chứa giá trị cấu hình nhạy cảm.
+This is an illustrative example; add imports and assertions according to your test framework. Include `spring-boot-starter-validation` if Bean Validation is not yet in the dependency graph. You can assert exception types or redacted error messages, but avoid asserting verbatim messages that contain sensitive configuration values.
 
-## 17. Kiểm tra tích hợp với Config Server
+## 17. Integration testing with Config Server
 
-Binder test chứng minh contract của code, nhưng chưa chứng minh Config Server trả đúng property source. Nên có integration test dùng Git repository tạm hoặc backend test riêng.
+Binder tests prove the code's contract, but they do not prove Config Server returns the expected property sources. You should have integration tests using a temporary Git repository or a dedicated test backend.
 
-Các bước kiểm tra:
+Verification steps:
 
-1. Tạo repository fixture với `application.yml`, application-specific file và profile-specific file.
-2. Tạo commit/tag/branch xác định cho test.
-3. Khởi động Config Server với Git backend trỏ đến repository tạm.
-4. Yêu cầu Environment theo application/profile/label.
-5. Kiểm tra property source và giá trị không nhạy cảm.
-6. Khởi động Config Client test với cùng application/profile/label.
-7. Chạy Binder và Bean Validation trên cấu hình đã nạp.
-8. Thay fixture hoặc label để kiểm tra profile/precedence và refresh nếu phạm vi test cần.
+1. Create a repository fixture with `application.yml`, application-specific files, and profile-specific files.
+2. Create a deterministic commit/tag/branch for the test.
+3. Start Config Server with its Git backend pointing to the temporary repository.
+4. Request the Environment by application/profile/label.
+5. Verify property sources and non-sensitive values.
+6. Start a test Config Client with the same application/profile/label.
+7. Run Binder and Bean Validation on the loaded configuration.
+8. Change the fixture or label to test profile/precedence and refresh if within test scope.
 
-Không dùng repository production hoặc branch đang được nhiều người cập nhật. Dùng random port và temp directory; dọn fixture sau test.
+Do not use production repositories or branches actively updated by multiple people. Use a random port and temporary directory; clean up fixtures after tests.
 
-Với Config Server dùng Git backend, nên kiểm tra endpoint bằng đúng application/profile/label mà client sẽ dùng:
+For Config Server with a Git backend, test the endpoint with the exact application/profile/label the client will use:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -730,7 +730,7 @@ curl --fail --silent --show-error \
   -o environment.json
 ~~~
 
-Kiểm tra HTTP status, `name`, `profiles`, `label`, `version`, các `propertySources` cần thiết và những key bắt buộc. HTTP 200 chưa chứng minh Environment có đủ property. Nếu muốn application không tồn tại trả HTTP 404 thay vì Environment rỗng, cấu hình trên Config Server:
+Verify HTTP status, `name`, `profiles`, `label`, `version`, required `propertySources`, and mandatory keys. HTTP 200 alone does not prove the Environment contains all required properties. If you want a missing application to return HTTP 404 instead of an empty Environment, configure Config Server with:
 
 ~~~yaml
 spring:
@@ -740,11 +740,11 @@ spring:
         accept-empty: false
 ~~~
 
-`accept-empty=false` giúp phát hiện application không được tìm thấy; nó không thay thế kiểm tra key bắt buộc trong một application đã tồn tại. Với release production, ưu tiên label bất biến như Git tag hoặc commit SHA. Branch như `main` có thể trỏ tới commit khác sau khi CI chạy, khiến cùng một label không còn tái lập được.
+`accept-empty=false` helps detect missing applications; it does not replace checking required keys in an existing application. For production releases, prefer immutable labels such as Git tags or commit SHAs. A branch like `main` can point to a different commit after CI runs, making the same label non-reproducible.
 
-## 18. Kiểm tra placeholder và secret an toàn
+## 18. Validating placeholders and secrets safely
 
-Cấu hình có thể chứa placeholder:
+Configuration can contain placeholders:
 
 ```yaml
 spring:
@@ -753,64 +753,64 @@ spring:
     password: ${DB_PASSWORD}
 ```
 
-Validation cần phân biệt placeholder được resolve ở đâu và khi nào. Nếu biến môi trường chưa được cấp trong test, Binder có thể nhận placeholder literal hoặc báo lỗi unresolved placeholder tùy cơ chế và thời điểm resolve.
+Validation needs to distinguish where and when placeholders are resolved. If an environment variable is not supplied in tests, Binder may receive the literal placeholder or throw an unresolved placeholder error depending on the resolution mechanism and timing.
 
-Nguyên tắc:
+Principles:
 
-- Dùng secret giả trong test, ví dụ `TEST_ONLY_NOT_A_REAL_SECRET`.
-- Không copy credential từ production vào fixture.
-- Kiểm tra placeholder bắt buộc có được cung cấp mà không in giá trị.
-- Kiểm tra `{cipher}` theo cơ chế encryption riêng; YAML parser không xác minh ciphertext có decrypt được.
-- Dùng test key/keystore riêng để kiểm tra decrypt integration.
-- Redact giá trị trong log, exception, CI report và test failure output.
-- Không đưa password/token vào metric tag hoặc label.
+- Use dummy secrets in tests, such as `TEST_ONLY_NOT_A_REAL_SECRET`.
+- Do not copy credentials from production into fixtures.
+- Verify required placeholders are supplied without printing their values.
+- Test `{cipher}` using its dedicated encryption mechanism; a YAML parser does not verify whether ciphertext can be decrypted.
+- Use a dedicated test key/keystore to verify decryption integration.
+- Redact values in logs, exceptions, CI reports, and test failure output.
+- Do not place passwords/tokens in metric tags or labels.
 
-Ví dụ thông báo lỗi an toàn:
+Safe error message example:
 
 ```text
 Missing required configuration: DB_PASSWORD
 ```
 
-Tránh thông báo dạng:
+Avoid messages like:
 
 ```text
 Invalid DB_PASSWORD value: <actual secret>
 ```
 
-Với cấu hình mã hóa, test cần xác nhận server giải mã thành công bằng fixture test-only, nhưng không in plaintext. Có thể kiểm tra client binding thành công hoặc một thuộc tính không nhạy cảm khác trong cùng context.
+For encrypted configuration, tests should confirm that the server decrypts successfully using a test-only fixture without printing plaintext. You can verify successful client binding or another non-sensitive property in the same context.
 
-## 19. Unknown key và cấu hình lỗi thời
+## 19. Unknown keys and obsolete configuration
 
-Một key không còn được code sử dụng có thể vẫn nằm trong Config repository. Nếu không phát hiện, nhóm vận hành có thể tưởng rằng thay đổi key đó ảnh hưởng đến ứng dụng trong khi thực tế không có consumer nào đọc.
+A key no longer used by code can remain in the Config repository. If undetected, operations teams may assume changing that key affects the application when in reality no consumer reads it.
 
-Có thể dùng:
+You can use:
 
-- Schema với `additionalProperties: false` cho các subtree có contract chặt.
-- Danh sách property được phép theo application.
-- Configuration metadata do Spring Boot tạo để hỗ trợ tài liệu và IDE.
-- Static scan đối chiếu key trong repository với code/config contract.
-- Review cảnh báo key deprecated hoặc không còn được consumer tham chiếu.
+- Schemas with `additionalProperties: false` for tightly contracted subtrees.
+- Allowlists of permitted properties per application.
+- Configuration metadata generated by Spring Boot to support documentation and IDEs.
+- Static scans comparing keys in the repository against code/config contracts.
+- Reviews flagging deprecated keys or keys no longer referenced by any consumer.
 
-Không nên cấm mọi unknown key ở root dùng chung nếu nhiều service cùng kế thừa `application.yml`. Áp dụng strict schema theo namespace/application để tránh một service vô tình chặn cấu hình hợp lệ của service khác.
+Do not forbid all unknown keys at the shared root if multiple services inherit `application.yml`. Apply strict schemas per namespace/application to avoid one service accidentally blocking valid configuration for another service.
 
-Spring configuration metadata giúp mô tả property và hỗ trợ tooling, nhưng không thay thế runtime binding/validation. Metadata có thể chưa phản ánh custom validator hoặc điều kiện liên trường.
+Spring configuration metadata helps describe properties and support tooling, but it does not replace runtime binding/validation. Metadata may not reflect custom validators or cross-field conditions.
 
-## 20. Tổ chức CI gate trước khi merge
+## 20. Organizing CI gates before merging
 
-Một pipeline hợp lý có thể gồm:
+A sensible pipeline can include:
 
-| Gate | Phạm vi | Điều kiện pass |
+| Gate | Scope | Pass condition |
 | --- | --- | --- |
-| Diff hygiene | Git diff | Không có whitespace error, file ngoài phạm vi hoặc secret rõ ràng |
-| YAML lint/parse | Tất cả file YAML thay đổi | Parse thành công, không duplicate key |
-| Schema validation | Application/profile files | Khớp schema và không có key lạ trong subtree được quản lý |
-| Contract test | Mỗi consumer bị ảnh hưởng | Binder và Bean Validation thành công |
-| Profile matrix | Các profile được hỗ trợ | Mỗi profile có cấu hình hiệu lực hợp lệ |
-| Config Server integration | Application/profile/label | Response đúng property source và revision |
-| Secret scan | Diff và repository | Không có credential thật hoặc secret không được phép |
-| Owner review | Pull request | Owner của service và config platform phê duyệt |
+| Diff hygiene | Git diff | No whitespace errors, out-of-scope files, or obvious secrets |
+| YAML lint/parse | All modified YAML files | Parses cleanly, no duplicate keys |
+| Schema validation | Application/profile files | Matches schema and no unknown keys in managed subtrees |
+| Contract test | Each affected consumer | Binder and Bean Validation succeed |
+| Profile matrix | Supported profiles | Each profile has a valid effective configuration |
+| Config Server integration | Application/profile/label | Response has expected property sources and revision |
+| Secret scan | Diff and repository | No real credentials or disallowed secrets |
+| Owner review | Pull request | Service owner and config platform owner approve |
 
-Ví dụ workflow GitHub Actions dưới đây giả định repository có thư mục `config-repo/`, `schemas/` và Maven project với test contract. Các tool CLI được pin phiên bản; action nên được pin theo full commit SHA nếu policy của tổ chức yêu cầu:
+The GitHub Actions workflow example below assumes the repository has `config-repo/`, `schemas/`, and a Maven project with contract tests. CLI tools are version-pinned; actions should be pinned to full commit SHAs if required by organizational policy:
 
 ~~~yaml
 name: config-validation
@@ -863,11 +863,11 @@ jobs:
         run: ./mvnw -B -Dtest=OrdersClientPropertiesTest test
 ~~~
 
-Gitleaks từ phiên bản 8.19.0 đã chuyển lệnh scan repository sang `gitleaks git`; lệnh `detect` cũ bị deprecated. Ví dụ workflow pin image ở `v8.24.2` và dùng cú pháp `git --redact`. `fetch-depth: 0` yêu cầu checkout toàn bộ lịch sử Git thay vì shallow clone mặc định, để scanner có thể kiểm tra các commit trước đó. Thay đường dẫn schema, config và test class theo repository thực tế.
+Starting from version 8.19.0, Gitleaks moved repository scanning to `gitleaks git`; the older `detect` command is deprecated. The example workflow pins the image to `v8.24.2` and uses `git --redact`. `fetch-depth: 0` checks out the full Git history instead of the default shallow clone so the scanner can inspect earlier commits. Replace schema paths, config paths, and test classes according to your actual repository.
 
-Đặt các job cần thiết thành required status checks trong branch protection/ruleset. Workflow trên không dùng `paths` filter nên check vẫn được tạo cho mọi pull request. Nếu thêm path filter ở cấp workflow, một PR không khớp filter có thể khiến required check không được tạo và bị treo ở trạng thái pending; nếu chỉ skip một job trong workflow, nền tảng có thể coi job đó là successful. Hãy thiết kế dependency/condition để thay đổi cấu hình không thể vô tình bỏ qua gate bắt buộc.
+Configure the required jobs as required status checks in branch protection/rulesets. The workflow above does not use a `paths` filter so checks are always created for every pull request. Adding a workflow-level path filter can prevent required checks from being created on non-matching PRs and leave them stuck pending; skipping a single job inside a workflow may be treated as successful by the platform. Design dependencies and conditions so configuration changes cannot accidentally bypass mandatory gates.
 
-Ví dụ các lệnh tổng quát trong CI:
+General CI command examples:
 
 ```bash
 git diff --check
@@ -875,11 +875,11 @@ yamllint -s config-repo/
 mvn -B test
 ```
 
-Đây chỉ là ví dụ. Thay bằng công cụ và module test của dự án. Pipeline nên chạy trên đúng artifact/commit sẽ được merge; không chỉ kiểm tra file đã thay đổi nếu schema hoặc contract phụ thuộc các file dùng chung.
+These are only examples. Replace them with your project's tools and test modules. Run the pipeline on the exact artifact/commit to be merged; do not check only modified files if schemas or contracts depend on shared files.
 
-### Ví dụ một pull request bị chặn trước khi merge
+### Example of a pull request blocked before merge
 
-Pull request thay đổi timeout và retry nhưng đưa vào giá trị không hợp lệ:
+A pull request changes timeout and retry settings but introduces invalid values:
 
 ~~~yaml
 orders:
@@ -891,19 +891,19 @@ orders:
       backoff: 0ms
 ~~~
 
-Kết quả mong đợi khi schema và consumer contract dùng cùng giới hạn:
+Expected results when the schema and consumer contract enforce the same limits:
 
-| Kiểm tra | Kết quả | Lý do |
+| Check | Result | Reason |
 | --- | --- | --- |
-| YAML parse | PASS | Cấu trúc YAML hợp lệ |
-| Schema | FAIL | `connect-timeout` và `backoff` không khớp pattern dương; `max-attempts` vượt maximum 5 |
-| Spring Binder | PASS | `0s`, `5s`, `99` và `0ms` đều chuyển được sang kiểu đích |
-| Bean Validation | FAIL | Validator từ chối `connect-timeout`/`backoff` bằng 0 và `max-attempts` ngoài giới hạn |
-| Secret scan | PASS | Ví dụ không chứa credential |
-| Contract test | FAIL | Cấu hình hiệu lực vi phạm contract |
-| Merge gate | BLOCKED | Required checks thất bại |
+| YAML parse | PASS | Valid YAML structure |
+| Schema | FAIL | `connect-timeout` and `backoff` do not match positive pattern; `max-attempts` exceeds maximum 5 |
+| Spring Binder | PASS | `0s`, `5s`, `99`, and `0ms` all convert to target types |
+| Bean Validation | FAIL | Validator rejects zero `connect-timeout`/`backoff` and out-of-range `max-attempts` |
+| Secret scan | PASS | Example contains no credentials |
+| Contract test | FAIL | Effective configuration violates contract |
+| Merge gate | BLOCKED | Required checks failed |
 
-Giá trị sửa phù hợp:
+Corrected valid values:
 
 ~~~yaml
 orders:
@@ -915,90 +915,90 @@ orders:
       backoff: 250ms
 ~~~
 
-Ví dụ này cho thấy YAML parse thành công và Binder chuyển kiểu thành công vẫn chưa đủ; schema cùng Bean Validation phải từ chối giá trị không an toàn.
+This example shows that successful YAML parsing and successful Binder type conversion are not enough; schema and Bean Validation must reject unsafe values.
 
-## 21. Ma trận kiểm tra application/profile/label
+## 21. Application/profile/label test matrix
 
-Một thay đổi có thể chỉ ảnh hưởng một tổ hợp application/profile/label. Hãy xác định ma trận thực tế thay vì chạy mọi tổ hợp không cần thiết hoặc chỉ kiểm tra một profile mặc định.
+A change might affect only one combination of application/profile/label. Define a realistic matrix instead of running every unnecessary combination or testing only a single default profile.
 
-Ví dụ:
+Example:
 
-| Application | Profile | Label | Kiểm tra |
+| Application | Profile | Label | Checks |
 | --- | --- | --- | --- |
-| `orders` | `dev` | `main` | Binding, endpoint local, timeout |
-| `orders` | `prod` | `release-2026.11` | HTTPS, TLS, giới hạn retry, required secrets |
-| `payments` | `prod` | `release-2026.11` | Payment endpoint, credential placeholder, timeout |
+| `orders` | `dev` | `main` | Binding, local endpoint, timeouts |
+| `orders` | `prod` | `release-2026.11` | HTTPS, TLS, retry limits, required secrets |
+| `payments` | `prod` | `release-2026.11` | Payment endpoint, credential placeholders, timeouts |
 | `inventory` | `staging` | `candidate` | Feature flags, schema compatibility |
 
-Nếu một file chung `application.yml` thay đổi, cần xác định tất cả service kế thừa file đó. Nếu chỉ một file `orders-prod.yml` thay đổi, tối thiểu phải test `orders/prod` cùng mọi override có liên quan.
+If a shared `application.yml` file changes, identify all services that inherit it. If only `orders-prod.yml` changes, at minimum test `orders/prod` along with any relevant overrides.
 
-Label cần trỏ đến commit/tag/branch có thật. Không dùng branch mutable trong kiểm thử tái lập nếu nội dung có thể thay đổi trong lúc CI chạy; ưu tiên fixture commit hoặc tag test bất biến.
+Labels must point to an actual commit/tag/branch. Avoid mutable branches in reproducible tests if content could change while CI runs; prefer fixture commits or immutable test tags.
 
-## 22. Những lỗi thường gặp khi kiểm tra trước merge
+## 22. Common pitfalls in pre-merge validation
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| YAML lint pass nhưng app không khởi động | Binder hoặc validation thất bại | Chạy Config Client context test với đúng profile |
-| Duplicate key không bị phát hiện | Parser không bật strict duplicate-key mode | Dùng linter/parser có duplicate key rejection |
-| Giá trị `on`/`off` đổi kiểu | YAML parser/schema version diễn giải khác | Dùng `true`/`false` cho boolean hoặc quote chuỗi |
-| Duration sai đơn vị | Dùng số trần hoặc thiếu suffix | Ghi rõ `ms`, `s`, `m` hoặc ISO-8601 |
-| Enum mới làm replica cũ lỗi | Config được phát hành trước code hỗ trợ enum | Triển khai code tương thích trước khi phát key mới |
-| Profile production thiếu key | Chỉ kiểm tra default/dev profile | Thêm profile matrix và validation production context |
-| Giá trị hiệu lực khác Git | Environment variable hoặc local property override | Kiểm tra Binder trên effective Environment |
-| Nested validation không chạy | Thiếu `@Valid` trên object cha | Thêm `@Valid` và test giá trị con sai |
-| Config Server trả cấu hình nhưng client fail | Server không chạy client-side Bean Validation | Thêm contract test của từng consumer |
-| CI log lộ secret | Assertion/log in toàn bộ properties hoặc exception | Dùng test secret, redact và assert metadata |
-| Key cũ vẫn được phát hành | Không có unknown/deprecated key check | Thêm schema/allowlist và owner review |
+| YAML lint passes but app fails to start | Binder or validation failed | Run Config Client context tests with the right profile |
+| Duplicate keys go undetected | Parser does not enable strict duplicate-key mode | Use a linter/parser with duplicate-key rejection |
+| `on`/`off` values change type | Different YAML parser/schema versions interpret them differently | Use `true`/`false` for booleans or quote strings |
+| Wrong Duration units | Bare numbers or missing suffixes | Explicitly specify `ms`, `s`, `m`, or ISO-8601 |
+| New enum breaks older replicas | Config released before code supporting the enum | Deploy compatible code before releasing the new key |
+| Production profile missing keys | Only testing default/dev profiles | Add profile matrix and production context validation |
+| Effective value differs from Git | Environment variables or local properties override it | Test Binder against the effective Environment |
+| Nested validation does not run | Missing `@Valid` on parent object | Add `@Valid` and test invalid child values |
+| Config Server serves config but client fails | Server does not run client-side Bean Validation | Add contract tests for each consumer |
+| CI logs leak secrets | Assertions/logs print all properties or exceptions | Use test secrets, redact, and assert metadata |
+| Obsolete keys still served | No unknown/deprecated key check | Add schemas/allowlists and owner reviews |
 
-## 23. Quy trình review một pull request cấu hình
+## 23. Process for reviewing a configuration pull request
 
-1. **Xác định phạm vi:** file nào đổi, application nào tiêu thụ và profile/label nào bị ảnh hưởng.
-2. **Kiểm tra cú pháp:** chạy parser/linter, bật duplicate key rejection.
-3. **Kiểm tra schema:** xác minh tên, cấu trúc và kiểu dữ liệu theo contract.
-4. **Kiểm tra binding:** khởi tạo consumer với đúng code version và cấu hình đã hợp nhất.
-5. **Kiểm tra validation:** chạy field-level, nested và cross-field constraints.
-6. **Kiểm tra precedence:** áp dụng local/environment/remote sources và xác nhận giá trị hiệu lực.
-7. **Kiểm tra profile matrix:** chạy các tổ hợp cần thiết, đặc biệt profile production.
-8. **Kiểm tra secret:** scan diff, xác minh placeholder/ciphertext và không in giá trị.
-9. **Review tác động:** xác định compatibility với phiên bản code đang chạy và rollback.
-10. **Phê duyệt:** owner ứng dụng và owner nền tảng duyệt thay đổi theo policy.
-11. **Phát hành:** merge, ghi revision và theo dõi Config Server/client sau refresh.
+1. **Determine scope:** which files changed, which applications consume them, and which profiles/labels are affected.
+2. **Check syntax:** run parser/linter with duplicate-key rejection enabled.
+3. **Check schema:** verify key names, structure, and data types against the contract.
+4. **Check binding:** instantiate consumers with the exact code version and merged configuration.
+5. **Check validation:** run field-level, nested, and cross-field constraints.
+6. **Check precedence:** apply local/environment/remote sources and verify effective values.
+7. **Check profile matrix:** run required combinations, especially the production profile.
+8. **Check secrets:** scan diffs, verify placeholders/ciphertexts, and never print values.
+9. **Review impact:** verify compatibility with running code versions and rollback readiness.
+10. **Approve:** application owners and platform owners approve according to policy.
+11. **Release:** merge, record revision, and monitor Config Server/clients after refresh.
 
-### Rollback và tác động runtime
+### Rollback and runtime impact
 
-Với Git backend, có thể chuyển client về tag/commit đã biết tốt hoặc revert commit cấu hình rồi phát hành revision mới. Ưu tiên label bất biến để có thể xác định chính xác cấu hình cần khôi phục. Với backend không có version control tích hợp, cần snapshot/backup và audit record trước khi sửa.
+With a Git backend, you can point clients back to a known-good tag/commit or revert the configuration commit and release a new revision. Prefer immutable labels so the exact configuration to restore can be identified. For backends without built-in version control, take snapshots/backups and audit records before editing.
 
-Sau rollback, gọi refresh hoặc restart theo cơ chế của ứng dụng, rồi kiểm tra giá trị hiệu lực trên từng instance. Không kết luận hoàn tất chỉ vì file đã được revert: bean có thể giữ snapshot cũ, connection pool có thể còn connection dùng credential cũ, và một số thay đổi có side effect như migration schema, gửi message hoặc rotate credential không thể được đảo ngược chỉ bằng cách khôi phục YAML. Kế hoạch rollback phải chỉ rõ bước bù trừ hoặc phục hồi riêng cho các side effect đó.
+After rolling back, trigger a refresh or restart according to the application's mechanism, then verify effective values on each instance. Do not assume rollback is complete just because a file was reverted: beans may hold old snapshots, connection pools may still hold connections using old credentials, and some changes with side effects such as schema migrations, emitted messages, or credential rotations cannot be reversed merely by restoring YAML. The rollback plan must specify separate compensating or recovery steps for those side effects.
 
-## 24. Checklist production
+## 24. Production checklist
 
-- [ ] Mọi file YAML và `.properties` thay đổi parse thành công.
-- [ ] Duplicate mapping keys và duplicate properties keys bị từ chối.
-- [ ] Chuỗi mơ hồ, ID và URL được quote phù hợp.
-- [ ] Tên khóa và cấu trúc khớp contract của application.
-- [ ] Kiểu Java bind thành công cho mọi property.
-- [ ] `Duration` và `DataSize` có đơn vị rõ ràng.
-- [ ] Enum chỉ dùng giá trị mà code hiện hành hỗ trợ.
-- [ ] Required, default, min/max và pattern được kiểm tra.
-- [ ] Nested properties có `@Valid` khi cần.
-- [ ] Cross-field constraints được kiểm tra.
-- [ ] Mọi profile/application/label bị ảnh hưởng đã được test.
-- [ ] Giá trị hiệu lực sau property source precedence đã được xác minh.
-- [ ] Config Server response và Config Client binding đều được kiểm tra.
-- [ ] Placeholder và `{cipher}` được kiểm tra bằng fixture test-only.
-- [ ] Secret scan pass; log/report không chứa plaintext hoặc credential.
-- [ ] Unknown/deprecated key được phát hiện theo policy của application.
-- [ ] CI gate chạy trên đúng commit và có kết quả tái lập.
-- [ ] Owner ứng dụng/platform đã review và phê duyệt.
-- [ ] Có revision, kế hoạch rollout và rollback tương thích.
+- [ ] All modified YAML and `.properties` files parse cleanly.
+- [ ] Duplicate mapping keys and duplicate properties keys are rejected.
+- [ ] Ambiguous strings, IDs, and URLs are properly quoted.
+- [ ] Key names and structure match the application's contract.
+- [ ] Java types bind successfully for every property.
+- [ ] `Duration` and `DataSize` have explicit units.
+- [ ] Enums use only values supported by currently running code.
+- [ ] Required fields, defaults, min/max, and patterns are validated.
+- [ ] Nested properties have `@Valid` where needed.
+- [ ] Cross-field constraints are tested.
+- [ ] Every affected profile/application/label has been tested.
+- [ ] Effective values after property source precedence are verified.
+- [ ] Both Config Server responses and Config Client binding are tested.
+- [ ] Placeholders and `{cipher}` values are tested using test-only fixtures.
+- [ ] Secret scan passes; logs/reports contain no plaintext or credentials.
+- [ ] Unknown/deprecated keys are caught according to application policy.
+- [ ] CI gates run on the exact commit with reproducible results.
+- [ ] Application/platform owners have reviewed and approved.
+- [ ] Revision, compatible rollout plan, and rollback plan are in place.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Kiểm tra cấu hình trước khi merge cần kết hợp parser cho YAML và `.properties`, schema cho cấu trúc và kiểu dữ liệu, Spring Boot Binder cho chuyển đổi sang kiểu Java, cùng Bean Validation cho giới hạn và quan hệ nghiệp vụ. Những bước này phải chạy trên cấu hình hiệu lực theo đúng application, profile và label, vì property source precedence có thể làm giá trị client nhận khác với nội dung của một file riêng lẻ.
+Pre-merge configuration validation must combine parsers for YAML and `.properties`, schemas for structure and data types, Spring Boot Binder for Java type conversion, and Bean Validation for bounds and business relationships. These steps must run on the effective configuration for the exact application, profile, and label, because property source precedence can cause the value a client receives to differ from any single file's contents.
 
-Config Server chỉ tổng hợp và phân phối Environment; từng consumer vẫn phải kiểm tra contract của `@ConfigurationProperties` và hành vi runtime. Required CI checks, secret scanning, review theo owner, label bất biến và kế hoạch rollback giúp phát hiện lỗi trước phát hành. Khi rollback, cần xác minh refresh trên từng instance và xử lý riêng các side effect như migration, credential rotation hoặc message đã gửi.
+Config Server only aggregates and distributes the Environment; each consumer still must validate its `@ConfigurationProperties` contract and runtime behavior. Required CI checks, secret scanning, owner reviews, immutable labels, and rollback plans catch errors before release. During rollback, verify refresh on every instance and handle side effects such as migrations, credential rotation, or already-sent messages separately.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot — Type-safe Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties)

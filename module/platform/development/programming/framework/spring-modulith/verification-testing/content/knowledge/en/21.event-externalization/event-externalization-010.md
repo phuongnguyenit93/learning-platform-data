@@ -1,37 +1,37 @@
-# Không để dữ liệu nội bộ lọt ra event công khai
+# Preventing internal data from leaking into public events
 
-Trong một ứng dụng Spring Modulith, một domain event có thể chứa nhiều dữ liệu hữu ích cho xử lý nội bộ: trạng thái đơn, email khách hàng, địa chỉ giao hàng, ghi chú nhân viên, mã đánh giá rủi ro hoặc liên kết đến JPA entity. Khi sự kiện được **externalize** sang Kafka, RabbitMQ hoặc hệ thống messaging khác, các trường đó có thể vượt qua ranh giới tin cậy của ứng dụng và trở thành dữ liệu mà consumer bên ngoài nhìn thấy, lưu lại hoặc chuyển tiếp.
+In a Spring Modulith application, a domain event may carry rich data useful for internal processing: order status, customer email, shipping address, staff notes, risk scoring codes, or references to JPA entities. When the event is **externalized** to Kafka, RabbitMQ, or another messaging system, those fields can cross the application's trust boundary and become data that external consumers inspect, store, or forward.
 
-Ví dụ, module `orders` chỉ muốn thông báo rằng một đơn đã được gửi đi, nhưng lại serialize nguyên `OrderShippedInternal`. Dịch vụ phân tích nhận được không chỉ `orderId` và `occurredAt`, mà còn cả `recipientEmail`, `streetAddress` và `fraudReviewFlag`. Consumer không cần các trường này; một khi dữ liệu đi vào broker, log, retry topic hay backup, việc thu hồi rất khó. Đây là **lỗi thiết kế hợp đồng công khai**, không chỉ là lỗi serializer.
+For example, the `orders` module only intends to announce that an order has shipped, yet serializes `OrderShippedInternal` as-is. The analytics service receives not only `orderId` and `occurredAt`, but also `recipientEmail`, `streetAddress`, and `fraudReviewFlag`. Consumers do not need those fields; once data enters a broker, logs, retry topics, or backups, revoking it is very difficult. This is a **public contract design flaw**, not merely a serializer glitch.
 
-**Không để dữ liệu nội bộ lọt ra event công khai** nghĩa là chủ động quản lý **event được phép gửi**, **trường được phép công bố**, **metadata/headers**, **dữ liệu được lưu tạm để retry** và **đích có quyền truy cập**. Định dạng JSON đúng hoặc code compile thành công chưa chứng minh hệ thống không rò rỉ thông tin.
+**Preventing internal data from leaking into public events** means intentionally governing **which events are allowed out**, **which fields are permitted in public contracts**, **metadata/headers**, **data retained temporarily for retries**, and **which destinations have access permissions**. Valid JSON formatting or successful compilation does not prove the system leaks no information.
 
-Bài thuộc chương **Externalization** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần hướng tới kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và dependency rules, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, kết hợp quality gate trong CI để chặn phụ thuộc sai và hồi quy. Ở đây, trọng tâm là **biên giới dữ liệu và kiểm thử âm (negative tests) cho những gì tuyệt đối không được externalize**.
+This lesson belongs to the **Externalization** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module aims at verifying architectural boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event, database, and integration testing, combined with CI quality gates to block invalid dependencies and regressions. Here, the focus is on **data boundaries and negative tests for what must never be externalized**.
 
-## 1. “Dữ liệu nội bộ” bao gồm những gì?
+## 1. What counts as "internal data"?
 
-Không nên chỉ hiểu dữ liệu nội bộ là một field mang tên `password`. Phạm vi rộng hơn:
+Do not think of internal data solely as a field named `password`. The scope is wider:
 
-| Nhóm dữ liệu | Ví dụ trong `orders` | Vì sao không tự đưa vào event công khai? |
+| Data category | Examples in `orders` | Why not auto-include in public events? |
 | --- | --- | --- |
-| **PII / thông tin cá nhân** | Email, số điện thoại, địa chỉ, tên đầy đủ | Consumer không nhất thiết được phép nhận hoặc lưu |
-| **Secrets / token** | API key, access token, payment token, credential | Có thể tạo khả năng truy cập trái phép |
-| **Quyết định nội bộ** | `fraudReviewFlag`, risk score, internal rule ID | Lộ phương thức kiểm soát hoặc logic kinh doanh |
-| **Ghi chú vận hành** | Nội dung chăm sóc khách hàng, ghi chú nhân viên | Có thể chứa dữ liệu nhạy cảm hoặc thông tin chưa kiểm chứng |
-| **Mô hình lưu trữ** | JPA entity, repository key, Hibernate proxy | Gây coupling, có thể serialize cả object graph |
-| **Hạ tầng nội bộ** | Hostname, IP private, trace baggage, exception stack | Không thuộc business contract, có thể lộ topology |
-| **Định danh gián tiếp** | Internal user ID, tracking code, raw session ID | Có thể liên kết được về cá nhân hoặc phiên sử dụng |
+| **PII / personal info** | Email, phone number, address, full name | Consumers are not necessarily authorized to receive or store it |
+| **Secrets / tokens** | API keys, access tokens, payment tokens, credentials | Can enable unauthorized access |
+| **Internal decisions** | `fraudReviewFlag`, risk score, internal rule IDs | Exposes control mechanisms or proprietary logic |
+| **Operational notes** | Customer support text, staff notes | May hold sensitive data or unverified claims |
+| **Persistence models** | JPA entities, repository keys, Hibernate proxies | Creates coupling, may serialize entire object graphs |
+| **Internal infrastructure** | Hostnames, private IPs, trace baggage, exception stacks | Not part of business contracts, may expose topology |
+| **Indirect identifiers** | Internal user IDs, tracking codes, raw session IDs | Can be linked back to individuals or sessions |
 
-**Nguyên tắc:** “Không phải secret” **không đồng nghĩa** “an toàn để công bố”. Một `orderId` hay `shipmentId` có thể ít nhạy cảm hơn địa chỉ đầy đủ, nhưng vẫn có thể trở thành dữ liệu nhận dạng khi kết hợp với các bộ dữ liệu khác. Mỗi trường phải có **mục đích sử dụng, consumer hợp lệ và chính sách lưu trữ**.
+**Principle:** "Not a secret" **does not mean** "safe to publish." An `orderId` or `shipmentId` may seem less sensitive than a full street address, yet can still become identifying data when joined with other datasets. Every field must have a **purpose, authorized consumer, and retention policy**.
 
-## 2. Bề mặt rò rỉ không dừng ở JSON payload
+## 2. The leak surface does not stop at the JSON payload
 
-Một event có thể được tiếp xúc ở nhiều nơi:
+An event passes through many points of exposure:
 
 ```mermaid
 flowchart LR
     O["orders domain"] --> P["Spring event"]
-    P --> R["Publication registry<br/>event/payload lưu chờ gửi"]
+    P --> R["Publication registry<br/>event/payload stored pending send"]
     R --> S["Mapper + serializer"]
     S --> B["Broker value + headers + key"]
     B --> C["Consumer"]
@@ -41,47 +41,47 @@ flowchart LR
     B -.-> M["Retention / backups / monitoring"]
 ```
 
-Để đánh giá an toàn dữ liệu, phải nhìn **toàn đường đi**:
+To evaluate data safety, examine the **entire path**:
 
-1. Event object được phát trong Spring context.
-2. Event nào được selection policy chọn để externalize.
-3. Event nguồn hoặc payload đã map có được lưu trong publication registry không.
-4. Serializer có thêm field, type metadata hoặc nested object không.
-5. Headers, broker key và destination có mang dữ liệu nhạy cảm không.
-6. Error logging, traces, retries, DLT và backup có giữ bản sao không.
-7. Consumer có quyền nhận và lưu trường nào theo hợp đồng?
+1. Event object published inside the Spring context.
+2. Which events the selection policy chooses for externalization.
+3. Whether the source event or mapped payload is persisted in the publication registry.
+4. Whether the serializer adds fields, type metadata, or nested objects.
+5. Whether headers, broker keys, and destinations carry sensitive data.
+6. Whether error logs, traces, retries, DLTs, and backups keep copies.
+7. Which fields consumers are authorized to receive and store per contract.
 
-Một test `assertFalse(json.has("customerEmail"))` trên payload hữu ích, **nhưng chưa đủ** nếu adapter lại đưa email vào Kafka header.
+A test `assertFalse(json.has("customerEmail"))` on the payload is useful, **yet insufficient** if the adapter puts the email into a Kafka header instead.
 
-## 3. Phân biệt private domain event và integration event
+## 3. Distinguishing private domain events from integration events
 
-Giả sử module `orders` có hai nhu cầu:
+Suppose the `orders` module has two needs:
 
-- Trong JVM, listener nghiệp vụ cần thông tin để hoàn tất xử lý vận hành đơn.
-- Ngoài JVM, analytics chỉ cần biết **đơn nào đã gửi đi, mã đơn vị vận chuyển nào và thời điểm nào**.
+- Inside the JVM, a business listener needs details to complete operational order handling.
+- Outside the JVM, analytics only needs to know **which order shipped, via which carrier code, and when**.
 
-Không nên bắt hai nhóm dùng chung một object đầy đủ.
+Do not force both groups onto one bloated object.
 
 ```mermaid
 flowchart TD
-    D["orders: OrderShippedInternal<br/>dữ liệu hạn chế"] --> M["OrderShippedMapper<br/>chọn trường và validate"]
-    M --> I["OrderShippedV1<br/>hợp đồng công khai tối thiểu"]
+    D["orders: OrderShippedInternal<br/>restricted data"] --> M["OrderShippedMapper<br/>selects fields & validates"]
+    M --> I["OrderShippedV1<br/>minimal public contract"]
     I --> X["Spring Modulith<br/>externalization adapter"]
     X --> B["Broker orders.shipped.v1"]
     B --> A["Analytics consumer"]
-    D -.->|"không được externalize nguyên object"| Z["Dữ liệu riêng tư"]
+    D -.->|"must not externalize raw object"| Z["Private data"]
 ```
 
-**Domain event nội bộ** có vòng đời gắn với thay đổi logic trong module. **Integration event** có vòng đời của một hợp đồng với consumer khác; việc thay đổi field, kiểu dữ liệu và ngữ nghĩa có thể đòi versioning.
+**Internal domain events** follow the lifecycle of logic changes inside the module. **Integration events** follow the lifecycle of a contract with other consumers; changing fields, types, or semantics may require versioning.
 
-Không phải mọi domain event đều chứa PII; tốt nhất là **ngay cả event nội bộ cũng chỉ mang dữ liệu cần thiết**. Tuy nhiên, khi nguồn sự kiện có nhiều dữ liệu vì yêu cầu thực tế, việc **tách public DTO** và map allowlist vẫn là một ranh giới phòng vệ quan trọng.
+Not every domain event contains PII; ideally **even internal events carry only necessary data**. However, when an event source holds rich data for practical reasons, **separating a public DTO** and using an allowlist mapper remains an essential defensive boundary.
 
-## 4. Phản ví dụ: externalize nguyên JPA entity
+## 4. Anti-example: externalizing a raw JPA entity
 
-Một cách viết nguy hiểm:
+A dangerous way to write it:
 
 ```java
-// PHẢN VÍ DỤ: đừng dùng làm integration contract.
+// ANTI-EXAMPLE: never use as an integration contract.
 @Externalized("orders.shipped.v1")
 public record OrderShippedBad(
         UUID eventId,
@@ -89,7 +89,7 @@ public record OrderShippedBad(
 ) {}
 ```
 
-`OrderEntity` có thể mang:
+`OrderEntity` might carry:
 
 ```text
 OrderEntity
@@ -104,13 +104,13 @@ OrderEntity
   orderLines[*]
 ```
 
-Tùy serializer, JPA entity có thể làm lộ object graph, gây truy cập lazy relation ngoài transaction, serialize field mới ngoài ý muốn hoặc thất bại với proxy. Ngay cả khi serializer hiện tại bỏ qua một vài field, thêm getter mới ở entity trong lần refactor tiếp theo có thể mở rộng JSON mà không ai nhận ra.
+Depending on the serializer, a JPA entity can expose object graphs, trigger lazy-relation reads outside transactions, serialize newly added fields unexpectedly, or fail on proxies. Even if the current serializer skips some fields, adding a new getter on the entity in the next refactoring can silently expand the JSON without anyone noticing.
 
-**Đừng dựa vào may mắn của serializer hoặc `@JsonIgnore` rải rác trong entity** để bảo vệ hợp đồng external event. Entity là mô hình lưu trữ/miền nghiệp vụ; public event phải là kiểu dữ liệu được thiết kế riêng và có **danh sách trường cho phép**.
+**Never rely on serializer luck or scattered `@JsonIgnore` annotations on entities** to protect external event contracts. Entities are persistence/domain models; public events must be purposefully designed types with an **explicit field allowlist**.
 
-## 5. Đặt ranh giới module trước khi viết mapper
+## 5. Setting module boundaries before writing the mapper
 
-Với Spring Modulith, có thể tổ chức:
+With Spring Modulith, you can organize:
 
 ```text
 com.example.shop
@@ -128,15 +128,15 @@ com.example.shop
         └── ShipmentReportListener.java
 ```
 
-Theo mô hình module đóng mặc định, `orders` là application module, package gốc `orders` là API mặc định, còn `orders.internal` không phải API để module khác tùy tiện import.
+Under the default closed module model, `orders` is an application module, the root package `orders` is the default API, and `orders.internal` is not an API for other modules to import freely.
 
-**Quy tắc sở hữu:** module `orders` quyết định sự kiện nào về đơn hàng có thể công bố và thông tin nào được phép công bố. Module `reporting` hoặc adapter Kafka **không nên đọc `orders.internal.OrderEntity`** để tự xây event bên ngoài.
+**Ownership rule:** `orders` decides which order events may be published and which information may be disclosed. Neither `reporting` nor a Kafka adapter **should read `orders.internal.OrderEntity`** to assemble external events itself.
 
-Nếu các module khác cần một API chuyên biệt, có thể thiết kế `@NamedInterface` phù hợp; đừng biến toàn bộ model nội bộ thành public chỉ vì “dễ import”.
+If other modules need a dedicated API, design an appropriate `@NamedInterface`; do not make the entire internal model public just because it is "easy to import."
 
-## 6. Event nội bộ minh họa
+## 6. Illustrative internal event
 
-Event sau chỉ tồn tại trong `orders.internal`:
+The following event exists only within `orders.internal`:
 
 ```java
 // orders/internal/OrderShippedInternal.java
@@ -158,15 +158,15 @@ record OrderShippedInternal(
 ) {}
 ```
 
-Record `package-private` không được module khác import như một API. Tuy nhiên, **Java visibility không phải bảo đảm bảo mật**: nếu một serializer hoặc listener có quyền truy cập event object và gửi ra ngoài, dữ liệu vẫn có thể rò rỉ. Spring events là cơ chế trong JVM, **không phải vùng lưu trữ bí mật**.
+A `package-private` record cannot be imported by other modules as an API. However, **Java visibility is not a security guarantee**: if a serializer or listener accesses the event object and sends it outward, data can still leak. Spring events are an in-JVM mechanism, **not a confidential vault**.
 
-Ví dụ này cố ý có nhiều trường để minh họa tình huống cần mapping. Trong sản phẩm thực, nên hỏi lại liệu `recipientEmail` hoặc `streetAddress` **có cần nằm trong một event nội bộ** hay có thể chỉ giữ reference và để listener có quyền tra cứu từ một service/port có kiểm soát.
+This example deliberately holds many fields to illustrate when mapping is needed. In real products, also question whether `recipientEmail` or `streetAddress` **even belong inside an internal event**, or whether keeping only a reference and letting authorized listeners look up via a controlled service/port is cleaner.
 
-Đặc biệt, **không đưa payment token, API key hay password vào event dù nó chỉ dự định dùng nội bộ**, nếu có thể tránh; các cơ chế log, debug, registry hoặc listener khác có thể làm tăng phạm vi tiếp xúc.
+Especially, **never put payment tokens, API keys, or passwords into events even if intended only for internal use**, whenever avoidable; logs, debuggers, registries, or other listeners can widen exposure.
 
-## 7. Integration event theo nguyên tắc allowlist
+## 7. Integration events following the allowlist principle
 
-Public DTO chỉ có các trường được duyệt:
+The public DTO declares only approved fields:
 
 ```java
 // orders/OrderShippedV1.java
@@ -186,13 +186,13 @@ public record OrderShippedV1(
 ) {}
 ```
 
-Không có `recipientEmail`, `streetAddress`, `fraudReviewFlag` hoặc `internalOperatorNote`. Không có `OrderEntity`, `CustomerEntity`, `Map<String,Object> internalData` hay field `extra` mơ hồ.
+There is no `recipientEmail`, `streetAddress`, `fraudReviewFlag`, or `internalOperatorNote`. There is no `OrderEntity`, `CustomerEntity`, `Map<String,Object> internalData`, or vague `extra` field.
 
-`@Externalized` đánh dấu loại event được chọn cho externalization theo cấu hình. Giá trị `"orders.shipped.v1"` trong ví dụ là route/destination mong muốn; cách ánh xạ sang Kafka topic, AMQP exchange/routing hoặc JMS destination **phụ thuộc adapter và phiên bản**.
+`@Externalized` marks the event type selected for externalization per configuration. The value `"orders.shipped.v1"` in the example is the desired route/destination; how it maps to a Kafka topic, AMQP exchange/routing, or JMS destination **depends on the adapter and version**.
 
-**Khi version v1 đã được công bố, record này là một hợp đồng.** Bất kỳ lần thêm field nào cũng phải đi qua review mục đích, quyền nhận dữ liệu, schema compatibility và kiểm thử payload; không được coi việc thêm một getter là thay đổi vô hại.
+**Once v1 is published, this record is a contract.** Every field addition must go through reviews for purpose, data authorization, schema compatibility, and payload testing; never treat adding a getter as harmless.
 
-## 8. Mapper Java thuần: chỉ chép những gì được phép
+## 8. Pure Java mapper: copy only what is permitted
 
 ```java
 // orders/internal/OrderShippedMapper.java
@@ -241,31 +241,31 @@ final class OrderShippedMapper {
 }
 ```
 
-Những tính chất quan trọng:
+Key properties:
 
-1. **Chỉ đọc năm trường có hợp đồng**. Không có phép `BeanUtils.copyProperties(source, target)` hoặc biến toàn object thành `Map` rồi xóa vài key.
-2. **Không tham chiếu** `source.recipientEmail()`, `source.streetAddress()`, `source.fraudReviewFlag()` hoặc `source.internalOperatorNote()`.
-3. **Normalize carrier code** vào một tập công khai hợp lệ. Trong ví dụ, `POST` và `EXPRESS` chỉ là mã giả; sản phẩm thực cần bảng mã được consumer hiểu.
-4. **Không tạo ID hoặc thời điểm mới** khi mapping. Cùng một event được retry phải giữ `eventId` và `occurredAt` ổn định.
-5. **Validate fail closed** khi dữ liệu bắt buộc không hợp lệ. Không tự dùng `"UNKNOWN"` hoặc rơi lại toàn bộ source event vì mapper gặp lỗi.
+1. **Reads only the five contracted fields.** No `BeanUtils.copyProperties(source, target)` or converting the whole object to a `Map` and deleting a few keys.
+2. **Never references** `source.recipientEmail()`, `source.streetAddress()`, `source.fraudReviewFlag()`, or `source.internalOperatorNote()`.
+3. **Normalizes carrier code** into a valid public set. In the example, `POST` and `EXPRESS` are placeholders; real products need codes agreed upon with consumers.
+4. **Never mints new IDs or timestamps** during mapping. Retries of the same event must keep `eventId` and `occurredAt` stable.
+5. **Fails closed on invalid required data.** Never substitute `"UNKNOWN"` or fall back to emitting the raw source event when the mapper errors.
 
-Vì mapper không gọi database, HTTP, log hoặc broker, unit test có thể kiểm toàn bộ chuyển đổi **không cần Spring context**.
+Because the mapper touches no database, HTTP, logs, or brokers, unit tests can verify the entire conversion **without a Spring context**.
 
-## 9. Allowlist thắng blacklist như thế nào?
+## 9. How allowlisting beats blacklisting
 
-Hai chiến lược:
+Two strategies:
 
 ```java
-// Không nên: copy toàn bộ rồi loại một vài trường đã biết.
+// Avoid: copy everything then remove a few known fields.
 Map<String, Object> payload = objectMapper.convertValue(
         internalEvent, new TypeReference<>() {});
 payload.remove("recipientEmail");
 payload.remove("streetAddress");
-// Còn fraudReviewFlag, internalOperatorNote hoặc field mới?
+// What about fraudReviewFlag, internalOperatorNote, or future fields?
 ```
 
 ```java
-// Nên: dựng public contract bằng field được duyệt rõ ràng.
+// Prefer: build the public contract from explicitly approved fields.
 return new OrderShippedV1(
         source.eventId(),
         source.orderId(),
@@ -275,15 +275,15 @@ return new OrderShippedV1(
 );
 ```
 
-**Blacklist** biết những field đã được phát hiện hôm nay. Khi domain model thêm `internalDiscountReason` ngày mai, nó có thể đi ra broker ngay nếu quy trình copy/serialize linh hoạt.
+A **blacklist** knows only the fields caught today. When the domain model adds `internalDiscountReason` tomorrow, it can slip straight to the broker if copy/serialization is permissive.
 
-**Allowlist** chỉ có năm trường cố định; thêm field nội bộ không làm public payload tự mở rộng. Muốn công bố field mới, developer buộc phải **sửa công khai hợp đồng** và chạy review/test.
+An **allowlist** fixes exactly five fields; adding internal fields never expands the public payload automatically. To publish a new field, a developer is forced to **explicitly modify the public contract** and run reviews/tests.
 
-`@JsonIgnore` và `@JsonView` vẫn có chỗ dùng trong hệ thống JSON, nhưng không nên xem chúng là **ranh giới duy nhất** bảo vệ toàn bộ pipeline. Những serializer, mapper, header adapter hoặc alternate serialization path có thể bỏ qua annotation Jackson.
+`@JsonIgnore` and `@JsonView` still have uses in JSON systems, yet should never be treated as the **sole boundary** protecting the entire pipeline. Other serializers, mappers, header adapters, or alternate serialization paths can ignore Jackson annotations.
 
-## 10. Cẩn trọng với `Map<String,Object>` và cấu trúc mở
+## 10. Be careful with `Map<String,Object>` and open structures
 
-Một contract kiểu:
+A contract like:
 
 ```java
 public record UnsafePublicEvent(
@@ -292,7 +292,7 @@ public record UnsafePublicEvent(
 ) {}
 ```
 
-có thể khiến event ngoài JVM trở thành một “hộp chứa bất kỳ dữ liệu”:
+can turn out-of-JVM events into an "arbitrary data bucket":
 
 ```json
 {
@@ -305,16 +305,16 @@ có thể khiến event ngoài JVM trở thành một “hộp chứa bất kỳ
 }
 ```
 
-Đây là **ví dụ dữ liệu không được phép gửi**, không phải payload chuẩn. Dùng `Map` là hợp lệ khi hợp đồng thật sự định nghĩa một tập extension đã quản lý với validation/schema, nhưng nếu mọi feature team có thể tự đặt key thì cần cơ chế allowlist, classification và review tương ứng.
+This is an **example of forbidden data**, not a standard payload. Using `Map` is valid when the contract genuinely defines a governed set of extensions with validation/schemas, yet if every feature team can invent arbitrary keys, matching allowlist, classification, and review controls are needed.
 
-**Đừng dùng `Object`, `Map` hoặc `JsonNode` như đường tắt để tránh quản lý schema**. Với event đã public, một record/DTO tường minh thường dễ kiểm soát hơn.
+**Never use `Object`, `Map`, or `JsonNode` as a shortcut to dodge schema governance.** For public events, an explicit record/DTO is far easier to control.
 
-## 11. Nested DTO cũng phải được duyệt theo từng trường
+## 11. Nested DTOs must also be reviewed field by field
 
-Ngay cả khi top-level event không chứa `customerEmail`, một nested DTO có thể làm lộ nó:
+Even when the top-level event omits `customerEmail`, a nested DTO can expose it:
 
 ```java
-// Phản ví dụ:
+// Anti-example:
 public record OrderShippedBad(
         UUID eventId,
         ShipmentDetails details
@@ -328,9 +328,9 @@ public record ShipmentDetails(
 ) {}
 ```
 
-Nếu consumer chỉ cần trạng thái giao hàng, không nên gửi `Address` hoặc số điện thoại chỉ vì chúng nằm trong một value object sẵn có.
+If consumers only need shipping status, never send `Address` or phone numbers simply because they sit inside an existing value object.
 
-Với nested contract được phép, test phải kiểm **đệ quy** cả structure, không chỉ tên field top-level:
+For allowed nested contracts, tests must inspect the structure **recursively**, not just top-level field names:
 
 ```text
 OrderShippedV1
@@ -340,7 +340,7 @@ OrderShippedV1
   carrierCode
   occurredAt
 
-Không được có:
+Forbidden:
   recipientAddress
   customer
   paymentDetails
@@ -348,11 +348,11 @@ Không được có:
   entityGraph
 ```
 
-Tương tự, tránh nhét nguyên domain entity vào một field mang tên trung tính như `details` hoặc `context`.
+Likewise, avoid stuffing an entire domain entity into an innocuously named field like `details` or `context`.
 
-## 12. Publish event đã map: rõ ràng hai lớp ý nghĩa
+## 12. Publishing mapped events: keeping two semantic layers clear
 
-Ví dụ một service trong `orders.internal`:
+Example service inside `orders.internal`:
 
 ```java
 // orders/internal/OrderShippingService.java
@@ -391,8 +391,8 @@ class OrderShippingService {
             String fraudReviewFlag,
             String internalOperatorNote) {
 
-        // Production: validate transition/idempotency, kiểm trạng thái,
-        // lưu shipment với đúng transaction manager.
+        // Production: validate transitions/idempotency, check state,
+        // save shipment under the right transaction manager.
         shipments.markShipped(orderId, shipmentId);
 
         var internal = new OrderShippedInternal(
@@ -407,10 +407,10 @@ class OrderShippingService {
                 internalOperatorNote
         );
 
-        // Nếu thật sự có listener nội bộ cần event nhiều trường:
+        // Only if an internal listener genuinely needs the rich event:
         events.publishEvent(internal);
 
-        // Chỉ public DTO theo allowlist mới được externalize.
+        // Only the allowlisted public DTO is externalized.
         events.publishEvent(mapper.toPublicEvent(internal));
 
         return internal.eventId();
@@ -418,7 +418,7 @@ class OrderShippingService {
 }
 ```
 
-Port nội bộ tối thiểu để biểu diễn phụ thuộc:
+Minimal internal port representing the dependency:
 
 ```java
 // orders/internal/ShipmentRepository.java
@@ -431,46 +431,46 @@ interface ShipmentRepository {
 }
 ```
 
-Ứng dụng thực phải có bean implement repository, `Clock`, dữ liệu test và quy tắc chuyển trạng thái. Code trên **minh họa ranh giới mapping**, không phải một workflow shipment production có sẵn transaction/idempotency hoàn chỉnh.
+A real application needs repository implementations, `Clock`, test data, and state-transition rules. The code above **illustrates the mapping boundary**, not a complete production shipment workflow with transactions/idempotency.
 
-**Cần đặc biệt chú ý hai event:** `OrderShippedInternal` chỉ phục vụ listener JVM nếu thật sự cần và **không được selection policy externalize**; `OrderShippedV1` có contract công khai và được chọn gửi. Nếu không có listener nội bộ nào cần email/địa chỉ, tốt hơn là **không phát `OrderShippedInternal` chứa những trường đó**; chỉ map từ dữ liệu nghiệp vụ trong phạm vi service rồi publish public event.
+**Pay special attention to the two events:** `OrderShippedInternal` serves only in-JVM listeners if truly needed and **must not be selected for externalization by policy**; `OrderShippedV1` has a public contract and is selected for sending. If no internal listener needs email/address, it is even better **not to publish `OrderShippedInternal` containing those fields at all**; map directly from business data inside the service and publish only the public event.
 
-Không được dùng đồng thời selector rộng và `@Externalized` theo cách khiến **cả event nội bộ cũng bị gửi**, hoặc gửi hai representation không được định nghĩa là một thay đổi có chủ đích.
+Never combine a broad selector with `@Externalized` in a way that causes **the internal event to be emitted too**, or sends two representations not explicitly defined as an intentional change.
 
-## 13. Một lỗi còn nghiêm trọng hơn: gửi trước khi transaction commit
+## 13. An even worse bug: sending before transaction commit
 
-`OrderShippingService.markShipped(...)` mang `@Transactional`, nhưng lời gọi `events.publishEvent(...)` diễn ra **trong transaction**; điều đó không tự chứng minh broker chỉ nhận message sau commit.
+`OrderShippingService.markShipped(...)` carries `@Transactional`, yet `events.publishEvent(...)` runs **inside the transaction**; that does not automatically prove the broker only receives the message after commit.
 
-Nếu một `@EventListener` thường gọi Kafka producer ngay, rồi database rollback, consumer có thể thấy một đơn “đã gửi” không tồn tại trong trạng thái commit:
+If a plain `@EventListener` calls the Kafka producer immediately and the database then rolls back, consumers see a "shipped" order that does not exist in committed state:
 
 ```text
 BEGIN DB transaction
   mark order SHIPPED
   publish Spring event
-  listener gọi broker ngay
-  broker nhận OrderShippedV1
+  listener calls broker immediately
+  broker receives OrderShippedV1
   exception -> ROLLBACK
 ```
 
-Phải kiểm **transaction-aware externalization adapter**, Event Publication Registry và sự kiện rollback theo stack thực tế. `@TransactionalEventListener(AFTER_COMMIT)` là cơ chế Spring hữu ích cho xử lý sau commit, nhưng **tự dùng một listener sau commit không bảo đảm durable recovery nếu process chết trong khoảng commit → listener chạy**.
+Verify the **transaction-aware externalization adapter**, Event Publication Registry, and rollback behavior for your actual stack. `@TransactionalEventListener(AFTER_COMMIT)` is a helpful Spring mechanism for post-commit handling, yet **a standalone post-commit listener does not guarantee durable recovery if the process dies between commit and listener execution**.
 
-Với event public, **tính đúng dữ liệu và tính đúng thời điểm** là hai lớp kiểm tra riêng:
+For public events, **data correctness and timing correctness** are two separate verification layers:
 
-- Event chỉ chứa trường được duyệt.
-- Event chỉ mô tả một business fact đã commit theo hợp đồng.
+- Events contain only approved fields.
+- Events describe only committed business facts per contract.
 
-## 14. Phương án khác: mapping trong externalization configuration
+## 14. Alternative approach: mapping in externalization configuration
 
-Thay vì publish hai loại Spring event, có thể lựa chọn kiến trúc:
+Instead of publishing two Spring event types, you can choose another architecture:
 
-1. Module nghiệp vụ publish một domain event nội bộ.
-2. Cấu hình externalization **select type** được phép.
-3. Cấu hình mapping **domain event → integration payload**.
-4. Adapter định tuyến và serialize mapped payload.
+1. Business module publishes one internal domain event.
+2. Externalization config **selects the allowed type**.
+3. Mapping config transforms **domain event → integration payload**.
+4. Adapter routes and serializes the mapped payload.
 
-Các phiên bản Spring Modulith có API cấu hình externalization theo chương trình, liên quan đến `EventExternalizationConfiguration` và tùy chọn selection/mapping/routing; **cần tra cứu API đúng phiên bản** trước khi sử dụng.
+Spring Modulith versions offer programmatic externalization configuration APIs around `EventExternalizationConfiguration` and selection/mapping/routing options; **consult the exact version's API** before using.
 
-Pseudocode sau **không phải Java API copy trực tiếp**:
+The pseudocode below is **not copy-pasteable Java API**:
 
 ```text
 externalization selection:
@@ -487,19 +487,19 @@ do not externalize:
   other internal events
 ```
 
-**Rủi ro khác phương án publish DTO:** tùy implementation, publication registry có thể lưu **event nguồn có dữ liệu nhạy cảm trước khi mapping**. Ngoài ra, mapped payload có thể không xuất hiện như một Spring application event riêng trong `PublishedEvents`; test phải phản ánh đúng kiến trúc đang dùng.
+**Different risk from publishing the DTO directly:** depending on implementation, the publication registry may store the **source event containing sensitive data before mapping**. Additionally, the mapped payload may not appear as a separate Spring application event in `PublishedEvents`; tests must match the architecture actually used.
 
-Nếu domain event chứa PII/ghi chú bí mật, cần biết **mapper chạy ở thời điểm nào và source được lưu tại đâu**. Một event không lộ trên Kafka vẫn có thể lộ trong registry database, error logs hoặc snapshot/test artifacts.
+If the domain event contains PII or secret notes, determine **when the mapper runs and where the source is persisted**. An event kept clean on Kafka can still leak in the registry database, error logs, or snapshots/test artifacts.
 
-## 15. Tránh selector “gửi mọi event trong package”
+## 15. Avoid selectors that "send every event in a package"
 
-Một chính sách nguy hiểm:
+A risky policy:
 
 ```text
 externalize every event under com.example.shop.orders
 ```
 
-Hôm nay package chỉ có `OrderShippedV1`; ngày mai developer thêm:
+Today the package holds only `OrderShippedV1`; tomorrow a developer adds:
 
 ```java
 record FraudReviewCompletedInternal(
@@ -509,36 +509,36 @@ record FraudReviewCompletedInternal(
 ) {}
 ```
 
-Nếu selector rộng không phân biệt intended public event, loại event mới có thể bị externalize ngoài ý muốn.
+If a broad selector fails to distinguish intended public events, the new event type can be externalized unintentionally.
 
-Nên dùng **selection theo loại/hợp đồng được phê duyệt** (ví dụ `@Externalized` cho public DTO và chính sách không mở rộng ngoài marker), hoặc một allowlist type được quản lý tập trung và có test âm.
+Use **type/contract-approved selection** (e.g., `@Externalized` on public DTOs with no selector expanding beyond the marker), or a centrally governed type allowlist backed by negative tests.
 
-**Test phải chứng minh cả hai mặt:**
+**Tests must prove both sides:**
 
-- `OrderShippedV1` được gửi đúng.
-- `OrderShippedInternal` và các event nhạy cảm khác **không được gửi**, kể cả khi được publish trong JVM.
+- `OrderShippedV1` is sent properly.
+- `OrderShippedInternal` and other sensitive events **are never sent**, even when published in the JVM.
 
-Không chỉ kiểm “topic có một event”, vì event nhạy cảm có thể đã bị gửi tới topic khác hoặc một route phụ.
+Do not merely assert "the topic has one event," because the sensitive event could have been sent to another topic or secondary route.
 
-## 16. Event type và Java package không phải quyền truy cập
+## 16. Event types and Java packages are not access control
 
-Một record `public` ở `orders` cho phép module Java khác tham chiếu theo API, nhưng **public Java visibility không có nghĩa mọi hệ thống ngoài doanh nghiệp được phép tiêu thụ nó**.
+Making a record `public` in `orders` lets other Java modules reference it as an API, yet **public Java visibility does not mean every external system is permitted to consume it**.
 
-Ngược lại, một record `package-private` hoặc trong `orders.internal` **không tự được bảo vệ khỏi serialization** nếu infrastructure có quyền truy cập object, reflection hoặc một custom mapper.
+Conversely, a `package-private` record or one inside `orders.internal` **is not automatically shielded from serialization** if infrastructure accesses the object via reflection or custom mappers.
 
-Cần phân biệt ba kiểm soát:
+Distinguish three controls:
 
-| Lớp | Công cụ thường dùng | Bảo vệ điều gì? |
+| Layer | Typical tools | What does it protect? |
 | --- | --- | --- |
-| Java/module boundary | Spring Modulith, `ApplicationModules.verify()`, `@NamedInterface` | Module nào import API/implementation của module khác |
-| Event externalization selection | `@Externalized` hoặc policy selector đã duyệt | Loại event nào được gửi ra khỏi JVM |
-| Data security | Contract field allowlist, ACL, encryption, retention và tests | Ai nhận được trường gì, ở đâu và trong bao lâu |
+| Java/module boundaries | Spring Modulith, `ApplicationModules.verify()`, `@NamedInterface` | Which modules import another module's API/implementation |
+| Event externalization selection | `@Externalized` or approved selector policy | Which event types leave the JVM |
+| Data security | Contract field allowlists, ACLs, encryption, retention, and tests | Who receives which fields, where, and for how long |
 
-**Không lớp nào thay thế hoàn toàn lớp còn lại.** Kiến trúc không có cycle vẫn có thể lộ PII; JSON payload sạch vẫn có thể bị gửi đến topic mà consumer không được phép truy cập.
+**No layer fully replaces the others.** A cycle-free architecture can still leak PII; a clean JSON payload can still be published to a topic accessible to unauthorized consumers.
 
-## 17. Nguy cơ từ metadata, header và broker key
+## 17. Risks from metadata, headers, and broker keys
 
-Ngay cả khi payload chỉ có field an toàn:
+Even when the payload contains only safe fields:
 
 ```json
 {
@@ -550,110 +550,110 @@ Ngay cả khi payload chỉ có field an toàn:
 }
 ```
 
-adapter có thể thêm những header không nên công bố:
+an adapter might attach headers that must not be exposed:
 
 ```text
-# Phản ví dụ về headers KHÔNG được phép đưa ra broker:
+# Anti-example of headers FORBIDDEN on the broker:
 recipientEmail: customer@example.test
 internalFraudFlag: MANUAL_REVIEW
 internalOperatorNote: call-before-delivery
 ```
 
-Message key, Kafka headers, AMQP properties, CloudEvents extensions, trace baggage hoặc routing labels đều là **dữ liệu đi theo message**. Consumer, broker tooling, log collector và DLT có thể lưu chúng.
+Message keys, Kafka headers, AMQP properties, CloudEvents extensions, trace baggage, or routing labels are all **data traveling with the message**. Consumers, broker tooling, log collectors, and DLTs can store them.
 
-**Chính sách:** cho phép một tập header tối thiểu như `eventType`, `schemaVersion`, `correlationId` nếu phù hợp; kiểm tính cần thiết và độ nhạy của từng giá trị. Dùng `orderId` làm key nếu có yêu cầu ordering không đồng nghĩa nó hoàn toàn không nhạy cảm; phải review quyền đọc topic và khả năng liên kết dữ liệu.
+**Policy:** allow a minimal header set such as `eventType`, `schemaVersion`, `correlationId` where appropriate; verify necessity and sensitivity of each value. Using `orderId` as a key for ordering does not mean it is completely non-sensitive; review topic read permissions and linkability risks.
 
-`@Externalized("orders.shipped.v1")` cũng **không mặc định cấu hình Kafka key bằng `orderId`**. Key và route phải được test với adapter/broker thực tế.
+`@Externalized("orders.shipped.v1")` also **does not automatically set the Kafka key to `orderId`**. Keys and routes must be tested against the real adapter/broker.
 
-## 18. Destination, topic và phân quyền consumer
+## 18. Destinations, topics, and consumer authorization
 
-Nếu một event được gửi tới topic mà nhiều nhóm hệ thống có quyền subscribe, **mọi field trong payload hoặc headers phải được phép chia sẻ với tất cả consumer đó** theo chính sách thực tế.
+If an event goes to a topic subscribed by multiple system teams, **every field in payloads or headers must be authorized for sharing with all those consumers** under real policy.
 
-Ví dụ:
+Examples:
 
-| Destination | Consumer dự kiến | Dữ liệu phù hợp |
+| Destination | Intended consumer | Appropriate data |
 | --- | --- | --- |
 | `orders.shipped.v1` | Analytics/fulfillment reporting | Event ID, order ID, shipment ID, carrier code, occurredAt |
-| `delivery.label.requests` | Service giao vận được ủy quyền | Có thể cần địa chỉ, qua hợp đồng và ACL riêng |
-| `risk.review.internal` | Dịch vụ nội bộ có quyền phù hợp | Chỉ thông tin rủi ro tối thiểu theo policy riêng |
+| `delivery.label.requests` | Authorized shipping service | May need address, via a separate contract and ACL |
+| `risk.review.internal` | Authorized internal service | Minimal risk info only under dedicated policy |
 
-**Không dùng một event analytics public làm đường tắt để gửi địa chỉ cho dịch vụ in nhãn.** Nếu một consumer cần PII chính đáng, tạo hợp đồng/destination **được phân quyền riêng** hoặc áp dụng API có authentication/authorization. Việc có quyền xử lý dữ liệu cần dựa trên mục đích, quy định và chính sách của tổ chức, không chỉ do một nhóm developer thấy “tiện”.
+**Never treat a public analytics event as a shortcut to send street addresses to a label-printing service.** If one consumer legitimately needs PII, create a **separately authorized contract/destination** or an authenticated/authorized API. Data processing permissions must rest on purpose, regulations, and organizational policy—not because a developer team found it "convenient."
 
-Mã hóa đường truyền và cơ chế broker ACL là bảo vệ cần thiết nhưng **không sửa lỗi công bố dữ liệu thừa**. Một consumer đã được cấp quyền vào topic vẫn có thể nhận mọi field thừa mà producer gửi.
+Transport encryption and broker ACLs are necessary protections, yet **do not fix publishing excess data**. A consumer authorized on the topic still receives every unnecessary field sent by the producer.
 
-## 19. “Ẩn danh” và “không gửi email” không hoàn toàn giống nhau
+## 19. "Anonymous" and "omitted email" are not the same
 
-Giả sử producer bỏ `recipientEmail` nhưng giữ `orderId`. Một consumer có thể tham chiếu `orderId` đến database khác và xác định khách hàng. Khi đó event có thể vẫn là dữ liệu **có khả năng liên kết tới cá nhân**, tùy bối cảnh.
+Suppose the producer omits `recipientEmail` yet keeps `orderId`. A consumer can join `orderId` against another database and identify the customer. Depending on context, the event may remain **data linkable to an individual**.
 
-Những thuật ngữ cần dùng chính xác:
+Use terminology accurately:
 
-- **Data minimization:** chỉ gửi trường thật sự cần.
-- **Pseudonymization:** thay danh tính trực tiếp bằng mã, nhưng có thể còn khóa liên kết để nhận dạng.
-- **Anonymization:** không còn khả năng nhận dạng theo tiêu chí đánh giá phù hợp; **không suy ra** chỉ bằng cách bỏ một trường.
-- **Encryption:** bảo vệ dữ liệu trong điều kiện cụ thể, không xóa mục đích sử dụng hoặc quyền nhận.
+- **Data minimization:** send only truly needed fields.
+- **Pseudonymization:** replaces direct identifiers with codes, while linkage keys to re-identify may still exist.
+- **Anonymization:** no longer identifiable under applicable evaluation criteria; **never inferred** merely by dropping one field.
+- **Encryption:** protects data under specific conditions without erasing purpose or authorization requirements.
 
-Không quảng bá `OrderShippedV1` là “anonymous” chỉ vì không có email/địa chỉ. Cần data classification và privacy/security review theo bối cảnh triển khai.
+Never advertise `OrderShippedV1` as "anonymous" solely because email/address are omitted. Data classification and privacy/security reviews in the deployment context are required.
 
-## 20. Publication Registry có thể là nơi lưu event trước khi map
+## 20. The Publication Registry may store events before mapping
 
-Spring Modulith **Event Publication Registry** có thể theo dõi publication tới target và hỗ trợ resubmission khi được cấu hình với persistence thích hợp. Với event externalization, phải đặt câu hỏi:
+Spring Modulith's **Event Publication Registry** can track publications to targets and support resubmission when configured with suitable persistence. For event externalization, ask:
 
 ```text
-Event nội bộ chứa email/địa chỉ
+Internal event containing email/address
     |
     v
-Registry có lưu event nguồn?
+Does registry persist source event?
     |
     v
-Adapter mới map public DTO?
+Adapter maps public DTO later?
     |
     v
-Broker payload không có email
+Broker payload has no email
 ```
 
-**Broker payload sạch không chứng minh registry database sạch.** Hình thức lưu event nguồn, serialization, mapping và completion **phụ thuộc phiên bản/adapter/storage**; không tự giả định mọi implementation lưu payload đã map.
+**A clean broker payload does not prove the registry database is clean.** How source events, serialization, mapping, and completion are stored **depends on version/adapter/storage**; never assume every implementation stores only the mapped payload.
 
-Nếu đã chủ động publish một `OrderShippedV1` không chứa PII để externalize, registry cho target public có thể giảm rủi ro dữ liệu nhạy cảm so với lưu `OrderShippedInternal`, **nhưng còn cần kiểm tra listener nội bộ, các publication khác và cơ chế logging**.
+If you intentionally publish a PII-free `OrderShippedV1` for externalization, the registry entry for the public target reduces sensitive data risk compared to storing `OrderShippedInternal`, **yet you must still inspect internal listeners, other publications, and logging**.
 
-Điều nên kiểm:
+Verify:
 
-1. Loại event nào được registry thực tế ghi nhận.
-2. Publication record chứa dạng dữ liệu gì và có field nhạy cảm không.
-3. Ai có quyền đọc table/store, backup và dumps?
-4. Retention và cleanup bản ghi complete/incomplete ra sao?
-5. Khi resubmit, event được map lại hay dùng payload đã lưu? Có thay đổi dữ liệu không?
-6. Khi serialization thất bại, exception/log có đưa nguyên source event ra ngoài không?
+1. Which event types the registry actually records.
+2. What data representation publication records hold and whether sensitive fields appear.
+3. Who has read access to tables/stores, backups, and dumps?
+4. How retention and cleanup work for completed/incomplete records?
+5. On resubmission, is the event re-mapped or is a stored payload reused? Could data drift?
+6. When serialization fails, do exceptions/logs expose the raw source event?
 
-Đừng tự viết SQL đoán cột `payload` hoặc `status` của registry; sử dụng schema/API chính thức **đúng phiên bản đang triển khai**.
+Never write SQL guessing `payload` or `status` columns of the registry; use the official schemas/APIs **for the exact version deployed**.
 
-## 21. Dead-letter queue, retry topic và backup cũng là bản công bố
+## 21. Dead-letter queues, retry topics, and backups are also publications
 
-Khi một consumer không xử lý được message, transport có thể chuyển nó sang **dead-letter topic/queue (DLT/DLQ)**. Nếu producer gửi PII thừa ở message ban đầu, dữ liệu đó có thể xuất hiện trong:
+When a consumer fails to process a message, the transport may route it to a **dead-letter topic/queue (DLT/DLQ)**. If the producer sent excess PII in the original message, that data can end up in:
 
-- Topic/queue gốc và các replica.
-- Retry topic/queue hoặc DLT/DLQ.
-- Broker retention và backups.
-- Consumer error logs, tracing, alert payload.
-- Message replay/export tool của operator.
+- Original topics/queues and replicas.
+- Retry topics/queues or DLTs/DLQs.
+- Broker retention and backups.
+- Consumer error logs, traces, and alert payloads.
+- Operator message replay/export tools.
 
-Mục tiêu không chỉ là “consumer production không hiển thị email”, mà là **ngăn email đi vào hệ thống ngoài khi nó không cần thiết**.
+The goal is not merely "production consumer UI hides the email," but **preventing the email from entering external systems when unnecessary**.
 
-Nếu một destination được phép mang dữ liệu nhạy cảm, cần ACL, encryption, retention và audit phù hợp **trên cả topic gốc lẫn retry/DLQ**. Không bỏ bảo mật ở DLT chỉ vì nơi đó “chỉ dùng khi lỗi”.
+If a destination is authorized to carry sensitive data, apply proper ACLs, encryption, retention, and auditing **across both original topics and retry/DLQs**. Never skip security on DLTs simply because they are "only for errors."
 
-Đối với retry của producer, registry/outbox storage cũng cần quyền truy cập, hạn lưu và xử lý sự cố phù hợp với dữ liệu thực sự được lưu.
+For producer retries, registry/outbox storage also requires access controls, retention limits, and incident procedures matching the data actually stored.
 
-## 22. Log, trace và exception thường làm lộ event mà không cần broker
+## 22. Logs, traces, and exceptions often leak events without a broker
 
-Java record tự tạo `toString()` hiển thị các record components:
+Java records auto-generate `toString()` displaying all record components:
 
 ```java
-// Phản ví dụ trong orders:
+// Anti-example inside orders:
 logger.info("Shipping event: {}", internalEvent);
 ```
 
-Với `OrderShippedInternal`, dòng log có thể in cả email, địa chỉ, risk flag và ghi chú. Các trường này có thể đi vào centralized logging, APM, trace export, error monitoring hoặc incident report.
+With `OrderShippedInternal`, that log line can print email, address, risk flag, and notes. Those fields flow into centralized logging, APM, trace exports, error monitoring, or incident reports.
 
-Nên log **các giá trị tối thiểu đã được duyệt**:
+Log **minimal approved values** instead:
 
 ```java
 logger.info(
@@ -664,11 +664,11 @@ logger.info(
 );
 ```
 
-Ngay cả `orderId`/`shipmentId` cũng cần classification và quyền truy cập log phù hợp. Không log `recipientEmail` chỉ để giúp tra cứu nhanh khi hệ thống đã có công cụ hỗ trợ theo ID.
+Even `orderId`/`shipmentId` require data classification and log access controls. Never log `recipientEmail` just for quick lookup when ID-based lookup tools already exist.
 
-### Lỗi mapper cũng có thể gây leak
+### Mapper errors can leak too
 
-Không ném:
+Do not throw:
 
 ```java
 throw new IllegalArgumentException(
@@ -676,15 +676,15 @@ throw new IllegalArgumentException(
 );
 ```
 
-Vì message có thể chứa toàn bộ `toString()` của event nguồn. Dùng thông báo lỗi **tĩnh, phân loại được**, ví dụ `"Unsupported public carrier code"` và log có kiểm soát cùng `eventId`. Exception cause/stack được gửi đến telemetry cũng phải tuân theo chính sách data classification.
+because the message can embed the entire `toString()` of the source event. Use **static, classifiable error messages** like `"Unsupported public carrier code"` alongside controlled logging of `eventId`. Exception causes/stacks exported to telemetry must also follow data classification policies.
 
-**Không dùng full event serialization trong log như một công cụ test duy nhất**; log vô tình có thể là nơi leak trước cả broker.
+**Never rely on dumping full serialized events to logs as your only test tool**; logs can leak sensitive data even before a broker is involved.
 
-## 23. Kiểu dữ liệu public có thể không an toàn vì ý nghĩa
+## 23. Public data types can still be unsafe due to meaning
 
-Không phải thêm field mới là rò rỉ chỉ khi tên field chứa chữ `internal`.
+Adding a field does not become a leak only when its name contains `internal`.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -695,22 +695,22 @@ Ví dụ:
 }
 ```
 
-`recipientRegion` có thể cần cho báo cáo thống kê, nhưng `deliveryInstruction` là thông tin vận hành về nơi nhận; `riskTier` có thể là quyết định nhạy cảm. Cả hai có thể rò rỉ thông tin dù kiểu JSON chỉ là `string`.
+`recipientRegion` may be needed for aggregate statistics, yet `deliveryInstruction` reveals operational location details, and `riskTier` may expose sensitive assessments. Both can leak private information even though their JSON types are plain `string`s.
 
-**Schema validation bảo vệ hình dạng dữ liệu, không tự đánh giá mục đích sử dụng.** Một field hợp lệ về schema vẫn có thể vi phạm chính sách quyền riêng tư, bảo mật hoặc nguyên tắc tối thiểu dữ liệu.
+**Schema validation protects data shape, not usage appropriateness.** A schema-valid field can still violate privacy, security, or data minimization policies.
 
-Khi review một field, trả lời ít nhất:
+When reviewing a field, answer at minimum:
 
-1. Consumer nào dùng field?
-2. Mục đích nghiệp vụ nào yêu cầu?
-3. Field có thể được liên kết với cá nhân hoặc hoạt động riêng tư không?
-4. Có cách biểu diễn ít chi tiết hơn không?
-5. Cần giữ trong broker/log/backup bao lâu?
-6. Ai phê duyệt và chịu trách nhiệm khi thay đổi?
+1. Which consumer uses the field?
+2. Which business purpose requires it?
+3. Can the field be linked to an individual or private activity?
+4. Is there a less granular representation?
+5. How long must it live in brokers/logs/backups?
+6. Who approves and owns changes to it?
 
-## 24. Unit test mapper: kiểm nội dung và tính ổn định
+## 24. Mapper unit tests: verifying content and stability
 
-Vì `OrderShippedMapper` là Java thuần, có thể test không cần Spring:
+Because `OrderShippedMapper` is plain Java, test it without Spring:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/OrderShippedMapperTests.java
@@ -781,16 +781,16 @@ class OrderShippedMapperTests {
 }
 ```
 
-Test này kiểm **nội dung đúng và tính deterministic**; dù mapper được gọi lại trong một lần retry, nó không tạo eventId mới hoặc thời điểm khác.
+This test verifies **accurate content and determinism**; even if the mapper is invoked again during a retry, it does not mint a new `eventId` or timestamp.
 
-**Lưu ý:** kiểm riêng trường `carrierCode` không thể thay thế data classification. Một mã carrier hợp lệ vẫn phải được phép công bố theo chính sách.
+**Note:** validating `carrierCode` alone does not replace data classification. Even a valid carrier code must be authorized for publication by policy.
 
-## 25. Test cấu trúc: public DTO chỉ có đúng năm trường
+## 25. Structural tests: the public DTO has exactly five fields
 
-Một kiểm thử quan trọng hơn việc chỉ assert một vài field nhạy cảm không tồn tại là **khóa allowlist ở mức cấu trúc**:
+Stronger than asserting a few known sensitive fields are missing is **locking the structural allowlist**:
 
 ```java
-// Thêm vào OrderShippedMapperTests:
+// Added to OrderShippedMapperTests:
 @Test
 void publicContractHasOnlyApprovedRecordComponents() {
     java.util.Set<String> actual =
@@ -811,15 +811,15 @@ void publicContractHasOnlyApprovedRecordComponents() {
 }
 ```
 
-Nếu developer thêm `recipientEmail` hoặc một field “vô hại” chưa được duyệt, test **fail ngay**, buộc nhóm xem lại contract.
+If a developer adds `recipientEmail` or an unapproved "harmless" field, the test **fails immediately**, forcing the team to review the contract.
 
-Đây là **tripwire**, không phải quyền phê duyệt tự động. Developer có thể sửa test cùng field mới; vì vậy phải kết hợp code review, schema governance và kiểm thử representation thật trên broker.
+This is a **tripwire**, not automatic approval authority. A developer can update the test alongside the new field; therefore combine it with code reviews, schema governance, and real broker representation tests.
 
-Kiểm reflection chỉ bao phủ **record components**. Custom serializer, Jackson mixin, virtual property hoặc message headers vẫn có thể thêm dữ liệu ở nơi khác; các phần tiếp theo kiểm thêm đường đó.
+Reflection checks cover only **record components**. Custom serializers, Jackson mixins, virtual properties, or message headers can still add data elsewhere; subsequent sections test those paths.
 
-## 26. Test JSON: kiểm danh sách field chính xác, không chỉ chuỗi cấm
+## 26. JSON tests: assert the exact field list, not just forbidden strings
 
-Với Jackson, test serialization có thể khẳng định **JSON output chỉ có năm key đã duyệt**:
+With Jackson, serialization tests can assert **the JSON output contains only the five approved keys**:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/OrderShippedJsonTests.java
@@ -883,13 +883,13 @@ class OrderShippedJsonTests {
 }
 ```
 
-**Ưu điểm:** test có cả **allowlist chính xác** lẫn **sentinel values**. Nếu thêm một field ngoài dự kiến vào JSON, assertion về key sẽ fail; nếu rò dữ liệu qua một representation không mong đợi, một số sentinel cũng giúp phát hiện.
+**Strength:** the test combines both an **exact allowlist** and **sentinel values**. If an unexpected field slips into JSON, the key assertion fails; if data leaks in an unexpected representation, sentinel assertions also help catch it.
 
-**Giới hạn:** `ObjectMapper` trong test là cấu hình minh họa. Spring Boot hoặc broker adapter có thể dùng **một ObjectMapper/message converter khác**, Avro/Protobuf hay custom serializer. Cần kiểm thử serialization bằng **cấu hình thực của production** và sau cùng bằng **message thật trên transport**.
+**Limitation:** the test's `ObjectMapper` is an illustrative configuration. Spring Boot or the broker adapter may use a **different `ObjectMapper`/message converter**, Avro/Protobuf, or a custom serializer. Test serialization using **actual production configuration** and ultimately **real wire messages on the transport**.
 
-## 27. JSON Schema: có thể khóa public payload theo allowlist
+## 27. JSON Schema: locking the public payload to an allowlist
 
-Một JSON Schema minh họa cho **payload phẳng**:
+An illustrative JSON Schema for the **flat payload**:
 
 ```json
 {
@@ -921,25 +921,25 @@ Một JSON Schema minh họa cho **payload phẳng**:
 }
 ```
 
-`additionalProperties: false` thể hiện **producer schema nghiêm ngặt**: không có field ngoài tập được duyệt. Một producer có `customerEmail`, `internalMetadata` hoặc nested key lạ sẽ không hợp lệ theo schema này.
+`additionalProperties: false` expresses a **strict producer schema**: no fields outside the approved set. A producer emitting `customerEmail`, `internalMetadata`, or unfamiliar nested keys fails this schema.
 
-**Lưu ý compatibility:** schema producer nghiêm ngặt không buộc mọi consumer phải từ chối unknown field. Một consumer v1 có chính sách bỏ qua trường mở rộng có thể dễ nâng cấp hơn, trong khi producer vẫn cần review field mới trước khi phát. Thay đổi `additionalProperties` hoặc thêm field vào schema phải theo versioning/approval, không được âm thầm nới quyền công bố.
+**Compatibility note:** a strict producer schema does not force every consumer to reject unknown fields. A v1 consumer configured to ignore extended fields can upgrade more smoothly, while the producer still reviews new fields before publishing. Changing `additionalProperties` or adding schema fields must go through versioning/approval, never silently widening publication scope.
 
-Tùy JSON Schema validator, `format: "uuid"`/`date-time"` có thể cần bật chế độ kiểm format riêng; phải test validator thật. Một schema valid **không tự bảo đảm** event được gửi đến đúng topic hoặc headers không chứa PII.
+Depending on the JSON Schema validator, `format: "uuid"`/`"date-time"` may require enabling explicit format checking; test the real validator. A valid schema **does not guarantee** the event goes to the right topic or that headers omit PII.
 
-## 28. Negative test: event nội bộ tuyệt đối không được externalize
+## 28. Negative tests: internal events must never be externalized
 
-Giả sử code publish **cả hai Spring events**:
+Suppose the code publishes **both Spring events**:
 
 ```text
-OrderShippedInternal     -> chỉ dùng trong JVM
-OrderShippedV1           -> được gửi ra broker
+OrderShippedInternal     -> in-JVM only
+OrderShippedV1           -> sent to broker
 ```
 
-Test âm cần xác định event nội bộ **không có đường outbound**. Một kiểm tra kiến trúc đơn giản:
+Negative tests must verify the internal event **has no outbound path**. A simple structural check:
 
 ```java
-// Đặt test trong package orders.internal để truy cập type nội bộ.
+// Place test in orders.internal package to access the internal type.
 @Test
 void internalEventIsNotDirectlyMarkedForExternalization() {
     assertNull(
@@ -949,21 +949,21 @@ void internalEventIsNotDirectlyMarkedForExternalization() {
 }
 ```
 
-**Đây chỉ là chốt đơn giản**, không phải chứng minh đầy đủ: một **programmatic selector quá rộng** vẫn có thể externalize `OrderShippedInternal` dù nó không có `@Externalized`. Cần kiểm tra selection configuration theo phiên bản thật và **broker integration test**.
+**This is only a basic tripwire**, not complete proof: an **overly broad programmatic selector** could still externalize `OrderShippedInternal` even without `@Externalized`. Inspect actual selection configuration for your version and run **broker integration tests**.
 
-Test đầy đủ nên assert:
+Full tests should assert:
 
-1. Khi service publish cả hai event, `OrderShippedV1` xuất hiện ở **destination đã duyệt**.
-2. `OrderShippedInternal` **không xuất hiện** ở broker, kể cả route phụ mà externalization policy có thể tạo.
-3. JSON/header/key **không có các trường hoặc sentinel values nhạy cảm**.
-4. Một internal event khác mới thêm vào `orders.internal` cũng không được chọn nếu chưa có chính sách công bố.
-5. Khi serializer lỗi, system **không fallback sang serialize nguyên event nguồn**.
+1. When the service publishes both events, `OrderShippedV1` appears at the **approved destination**.
+2. `OrderShippedInternal` **never appears** on the broker, including any secondary routes an externalization policy could create.
+3. JSON/headers/keys **contain none of the forbidden fields or sensitive sentinel values**.
+4. Another internal event newly added to `orders.internal` is likewise not selected without an explicit publication policy.
+5. When the serializer fails, the system **does not fall back to serializing the raw source event**.
 
-**Không xem “không đọc thấy event trong 1 ms” là bằng chứng tuyệt đối.** Với pipeline bất đồng bộ, cần consumer test cô lập, timeout hữu hạn và kiểm selector/adapter configuration.
+**Never treat "read nothing for 1 ms" as absolute proof.** With asynchronous pipelines, use isolated test consumers, finite timeouts, and selector/adapter configuration verification.
 
-## 29. `@ApplicationModuleTest` kiểm phạm vi nào?
+## 29. What scope does `@ApplicationModuleTest` verify?
 
-Một module test có thể chứng minh `orders` phát event công khai đúng, nhưng chưa chứng minh broker đã gửi:
+A module test can prove `orders` publishes the right public event, yet does not prove the broker sent it:
 
 ```java
 // src/test/java/com/example/shop/orders/internal/OrderShippingEventsTests.java
@@ -1004,82 +1004,82 @@ class OrderShippingEventsTests {
 }
 ```
 
-Test cần bean `ShipmentRepository`, `Clock` và dữ liệu nghiệp vụ/transaction thật hoặc test fixture hợp lệ. Đoạn code chỉ mô tả cấu trúc một module test; không phải toàn bộ project biên dịch độc lập.
+The test needs `ShipmentRepository`, `Clock` beans, and real business data/transactions or valid test fixtures. This snippet only outlines a module test structure; it is not a standalone compilable project.
 
-Đặt đúng kỳ vọng:
+Set expectations accurately:
 
-- `PublishedEvents` xác nhận Spring events **được publish trong application context**.
-- Nó không xác nhận internal event **có bị selector chọn** hay không.
-- Nó không chứng minh Kafka đã nhận payload gì, có header nào hoặc trạng thái publication registry ra sao.
+- `PublishedEvents` confirms Spring events **were published inside the application context**.
+- It does not confirm whether the internal event **was picked up by a selector**.
+- It does not prove what payload Kafka received, which headers appeared, or the publication registry state.
 
-Nếu chọn phương án **mapping trong adapter** và chỉ publish `OrderShippedInternal`, `OrderShippedV1` có thể **không tồn tại như Spring application event**; khi đó test `PublishedEvents` phải chuyển sang kiểm event nguồn, còn mapped outbound payload được kiểm ở test adapter/broker.
+If choosing **mapping inside the adapter** and publishing only `OrderShippedInternal`, `OrderShippedV1` may **not exist as a Spring application event**; in that case `PublishedEvents` tests inspect the source event, while mapped outbound payloads are verified in adapter/broker tests.
 
-## 30. Broker integration test là hàng rào quan trọng nhất
+## 30. Broker integration tests are the strongest barrier
 
-Để xác minh public data thật sự đi qua boundary, dùng Kafka/RabbitMQ Testcontainers hoặc broker test tương đương, với **externalization adapter và serializer thật**:
+To verify what public data actually crosses the boundary, use Kafka/RabbitMQ Testcontainers or an equivalent test broker with the **real externalization adapter and serializer**:
 
 ```text
 Given:
-  module orders, externalization adapter được cấu hình đúng
-  broker test có destination orders.shipped.v1
-  test consumer/queue được cô lập, có timeout hữu hạn
-  event nội bộ chứa sentinel values:
+  orders module and externalization adapter properly configured
+  test broker has destination orders.shipped.v1
+  test consumer/queue is isolated with finite timeout
+  internal event contains sentinel values:
     recipientEmail = "private@example.test"
     streetAddress = "Private delivery street"
     fraudReviewFlag = "MANUAL_REVIEW"
     internalOperatorNote = "Operator-only note"
 
 When:
-  business transaction markShipped COMMIT
+  markShipped business transaction COMMITs
 
 Then:
-  broker có đúng OrderShippedV1 hợp lệ theo hợp đồng
-  eventId/orderId/shipmentId/occurredAt giữ nguyên
-  payload có đúng 5 field đã duyệt
-  carrierCode được chuẩn hóa theo policy
-  headers và message key không có sentinel values
-  internal event không xuất hiện ở các route outbound khác
-  serializer/type metadata không lộ tên class hoặc field nội bộ
+  broker holds valid OrderShippedV1 per contract
+  eventId/orderId/shipmentId/occurredAt preserved
+  payload has exactly the 5 approved fields
+  carrierCode normalized per policy
+  headers and message key contain no sentinel values
+  internal event does not appear on other outbound routes
+  serializer/type metadata do not expose internal class or field names
 
 And:
-  transaction rollback không phát event "đã gửi" sai sự thật
+  transaction rollback emits no false "shipped" event
 ```
 
-**Kiểm cả body và metadata thật.** Nếu message dùng Avro/Protobuf, test phải deserialize bằng schema của hệ thống và kiểm field/headers thực tế; không chỉ giả định giá trị của record Java là những byte broker nhận được.
+**Inspect both real body and metadata.** If using Avro/Protobuf, deserialize with the system's schema and inspect actual fields/headers; never assume Java record values equal the wire bytes the broker receives.
 
-Với Kafka, xác nhận topic/key/header/serialized value. Với AMQP, xác nhận exchange/routing/queue/properties/body. Không suy rằng `@Externalized("orders.shipped.v1")` tự đặt message key, content-type hoặc ACL.
+For Kafka, verify topic/key/headers/serialized value. For AMQP, verify exchange/routing/queue/properties/body. Never assume `@Externalized("orders.shipped.v1")` automatically sets message keys, content types, or ACLs.
 
-### Tránh false negative
+### Avoiding false negatives
 
-Nếu test consumer không nhận event nhạy cảm, có thể do **đăng ký sai consumer group/offset**, không phải vì selector an toàn. Kết hợp:
+If the test consumer receives no sensitive event, it might be due to **subscribing with the wrong consumer group/offset**, not because the selector is safe. Combine:
 
-- Assertion positive rằng public event đã tới đích.
-- Assertion negative có timeout đủ hợp lý và cô lập test.
-- Kiểm tra policy selector/route đã được nạp.
-- Kiểm tra các destination mà adapter có quyền gửi.
+- Positive assertions that the public event reached its destination.
+- Negative assertions with reasonable timeouts and test isolation.
+- Inspection of loaded selector/route policies.
+- Checks on which destinations the adapter is authorized to send to.
 
-Một test không thể chứng minh tuyệt đối mọi cấu hình production trong tương lai, nhưng có thể chặn được những đường leak đã được xác định.
+No single test proves every future production configuration, yet it can block identified leak paths.
 
-## 31. Kiểm tra Event Publication Registry khi cần giữ bền vững
+## 31. Checking the Event Publication Registry when persistence is required
 
-Nếu pipeline dùng **persistent Event Publication Registry**, cần thêm integration tests kiểm:
+If the pipeline uses a **persistent Event Publication Registry**, add integration tests checking:
 
-| Kịch bản | Mục tiêu bảo vệ dữ liệu |
+| Scenario | Data protection goal |
 | --- | --- |
-| Public `OrderShippedV1` được đăng ký | Bản ghi publication phù hợp với contract và storage policy |
-| Internal `OrderShippedInternal` không được chọn externalize | Không tạo publication đến broker từ type nhạy cảm |
-| Broker outage | Retained publication/serialized form không chứa field cấm ngoài policy |
-| Recovery/resubmission | Event được gửi lại với public payload đã duyệt |
-| Serializer thất bại | Error record/log không dump nguyên internal event |
-| Cleanup/retention | Publication không bị giữ vô hạn ngoài quy định |
+| Public `OrderShippedV1` registered | Publication record aligns with contract and storage policy |
+| Internal `OrderShippedInternal` not selected for externalization | No broker publication created from the sensitive type |
+| Broker outage | Retained publication/serialized form contains no disallowed fields outside policy |
+| Recovery/resubmission | Event resent with approved public payload |
+| Serializer failure | Error records/logs do not dump the full internal event |
+| Cleanup/retention | Publications are not retained indefinitely beyond policy |
 
-**Không kết luận registry sạch chỉ vì message broker sạch.** Đặc biệt với mapping tại externalization, event nguồn có thể được lưu trước khi chuyển đổi. Nếu phải persist event nội bộ chứa PII, việc đó cần quyền truy cập, thời hạn lưu và mục đích sử dụng riêng.
+**Do not conclude the registry is clean just because the broker message is clean.** Especially with mapping during externalization, source events may be stored prior to transformation. If persisting an internal event containing PII is unavoidable, it needs separate access permissions, retention limits, and usage justification.
 
-Một phương án giảm rủi ro thường là **tạo và publish integration event tối thiểu ngay trong transaction**, để publication target outbound không cần giữ raw domain event nhạy cảm. Dù vậy, test vẫn phải xem cơ chế registry cụ thể thay vì suy từ sơ đồ.
+A common risk-reducing pattern is **creating and publishing the minimal integration event right inside the transaction**, so outbound target publications do not need to retain raw sensitive domain events. Even so, tests must inspect the concrete registry mechanism rather than inferring from diagrams.
 
-## 32. Bảo mật phải phù hợp với rollback và retry
+## 32. Security must align with rollbacks and retries
 
-Kiểm thử dữ liệu không bị lộ không thể bỏ qua transaction:
+Data-leak testing cannot ignore transactions:
 
 ```text
 BEGIN transaction
@@ -1088,23 +1088,23 @@ BEGIN transaction
   exception -> ROLLBACK
 
 Expected:
-  DB không commit trạng thái SHIPPED
-  broker không nhận "đã gửi" như một business fact thành công
-  registry không giữ publication có thể retry sai sự thật
+  DB does not commit SHIPPED state
+  broker receives no "shipped" as a successful business fact
+  registry holds no publication capable of falsely retrying
 ```
 
-Với test-managed transaction của Spring, một test `@Transactional` thường rollback mặc định. Vì vậy, test chỉ dùng `PublishedEvents` có thể PASS nhưng `AFTER_COMMIT` listener/adapter không chạy. Có thể dùng `TestTransaction.flagForCommit()/end()` và `flagForRollback()/end()` để điều khiển transaction khi cần.
+With Spring's test-managed transactions, `@Transactional` tests normally roll back by default. Hence tests using only `PublishedEvents` can pass while `AFTER_COMMIT` listeners/adapters never execute. Use `TestTransaction.flagForCommit()/end()` and `flagForRollback()/end()` to drive transactions when needed.
 
-**Hai thuộc tính phải được test tách:**
+**Two properties must be tested separately:**
 
-1. Không phát event sai khi rollback.
-2. Không leak dữ liệu nội bộ khi commit và externalize thật.
+1. No false event emitted on rollback.
+2. No internal data leaked on real commit and externalization.
 
-Một test payload clean nhưng gửi **trước commit** vẫn có lỗi nhất quán; một test after-commit đúng nhưng payload chứa email vẫn có lỗi bảo mật.
+A test with a clean payload sent **before commit** still fails consistency; a test with proper after-commit timing yet carrying an email in the payload still fails security.
 
-## 33. Quy tắc kiến trúc với `ApplicationModules.verify()`
+## 33. Architectural rules with `ApplicationModules.verify()`
 
-Spring Modulith kiểm soát phụ thuộc kiểu giữa application modules. Ví dụ `reporting` không được import `orders.internal.OrderShippedInternal` chỉ để đọc địa chỉ, nếu đó không phải API công khai của `orders`.
+Spring Modulith enforces type dependencies between application modules. For example, `reporting` must not import `orders.internal.OrderShippedInternal` just to read an address if that is not part of `orders`'s public API.
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -1122,19 +1122,19 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm các quy tắc kiến trúc áp dụng như **không có dependency cycle**, **không truy cập implementation nội bộ ngoài API được công bố**, và **tuân thủ `allowedDependencies` nếu được khai báo**.
+`verify()` checks applicable architectural rules such as **no dependency cycles**, **no access to internal implementations outside published APIs**, and **compliance with `allowedDependencies` if declared**.
 
-Nó giúp bảo vệ **Java-level module boundary**, nhưng **không thay thế payload privacy test**:
+It guards **Java-level module boundaries**, yet **does not replace payload privacy tests**:
 
-- Java API chỉ có `OrderShippedV1` vẫn có thể bị custom serializer thêm header nhạy cảm.
-- `ApplicationModules.verify()` PASS không chứng minh topic ACL đúng.
-- Kafka broker test PASS không chứng minh `reporting` không import `orders.internal` trái phép.
+- A Java API exposing only `OrderShippedV1` can still have a custom serializer attach sensitive headers.
+- `ApplicationModules.verify()` passing does not prove topic ACLs are right.
+- Kafka broker tests passing do not prove `reporting` isn't illegally importing `orders.internal`.
 
-Để tránh vòng phụ thuộc, nên để `orders` sở hữu integration contract, còn adapter/consumer trong JVM phụ thuộc `orders` API theo một chiều. Không cho `orders` import `reporting.internal` để tự tạo payload analytics theo nhu cầu consumer.
+To prevent dependency cycles, let `orders` own integration contracts while in-JVM adapters/consumers depend unidirectionally on the `orders` API. Never let `orders` import `reporting.internal` to assemble analytics payloads tailored to consumer internals.
 
-## 34. Named interface và `allowedDependencies`
+## 34. Named interfaces and `allowedDependencies`
 
-Nếu một module consumer JVM chỉ được dùng event API, có thể thiết kế một named interface thay vì mở quá rộng:
+If an in-JVM consumer module should only access an event API, design a named interface instead of opening too broadly:
 
 ```java
 // orders/events/package-info.java
@@ -1142,7 +1142,7 @@ Nếu một module consumer JVM chỉ được dùng event API, có thể thiế
 package com.example.shop.orders.events;
 ```
 
-Khi dùng bố cục này, đặt các **public event contracts** trong `orders.events` rồi khai báo module phụ thuộc:
+When using this layout, place **public event contracts** in `orders.events` and declare the module dependency:
 
 ```java
 // reporting/package-info.java
@@ -1152,271 +1152,271 @@ Khi dùng bố cục này, đặt các **public event contracts** trong `orders.
 package com.example.shop.reporting;
 ```
 
-**Đây là một bố cục thay thế** cho ví dụ `orders.OrderShippedV1` ở package gốc; muốn sử dụng, cần **di chuyển package/import của DTO nhất quán trong project thật**. Không giả định một record vẫn nằm ở `orders` sẽ tự thuộc named interface `orders::events`.
+**This is an alternative layout** to placing `orders.OrderShippedV1` in the root package; to adopt it, **move the DTO's package/imports consistently in the real project**. Do not assume a record still living in `orders` automatically belongs to `orders::events`.
 
-Mục tiêu kiến trúc: module `reporting` có thể đọc contract `orders.events.OrderShippedV1` nhưng không tùy tiện dùng `orders.internal.ShipmentRepository` hoặc `OrderShippedInternal`.
+Architectural goal: `reporting` can read the `orders.events.OrderShippedV1` contract without arbitrarily using `orders.internal.ShipmentRepository` or `OrderShippedInternal`.
 
-**Giới hạn:** named interface là quy tắc module Java, không phải chính sách phân quyền broker hoặc phép xác định PII. Cần layer bảo mật và test dữ liệu riêng.
+**Limitation:** named interfaces are Java module rules, not broker authorization policies or PII classifiers. Separate security layers and data tests remain necessary.
 
-## 35. Kiểm soát schema evolution và thay đổi có nguy cơ leak
+## 35. Governing schema evolution and leak-prone changes
 
-Giả sử developer muốn thêm trường `deliveryZone` vào `OrderShippedV1` để phân tích vùng giao hàng. Về kỹ thuật, đó có thể là một JSON field dạng string. Nhưng về quyền riêng tư, `deliveryZone` có thể chi tiết tới mức nhận diện một địa chỉ hoặc nhóm rất nhỏ.
+Suppose a developer wants to add `deliveryZone` to `OrderShippedV1` for delivery-region analytics. Technically, it may be a plain JSON string field. Privacy-wise, `deliveryZone` might be granular enough to identify an address or tiny group.
 
-**Trước khi merge**, yêu cầu:
+**Before merging**, require:
 
-1. Consumer owner giải thích mục đích dùng `deliveryZone`.
-2. Data owner đánh giá độ chi tiết được phép (quận/khu vực thay vì địa chỉ).
-3. Review API/schema version và compatibility với consumer cũ.
-4. Cập nhật allowlist trong unit test và JSON Schema có phê duyệt.
-5. Test broker payload thực, headers, DLT và registry khi cần.
-6. Cập nhật data catalog, access rights và retention.
+1. Consumer owner explains why `deliveryZone` is needed.
+2. Data owner assesses allowed granularity (district/region rather than street address).
+3. Review API/schema version and compatibility with older consumers.
+4. Update unit-test allowlists and approved JSON Schemas.
+5. Test real broker payloads, headers, DLTs, and registry where applicable.
+6. Update data catalog, access rights, and retention.
 
-**Thêm field optional** có thể là thay đổi tương thích về wire schema nhưng vẫn **không tương thích về quyền công bố dữ liệu**. CI schema compatibility PASS không có nghĩa security/privacy review PASS.
+**Adding an optional field** may be wire-schema compatible yet **incompatible with data publication permissions**. CI schema compatibility passing does not mean privacy/security review passed.
 
-Ngược lại, đổi `carrierCode` từ `POST` sang một mã nội bộ có chứa thông tin nhà cung cấp bí mật cũng là thay đổi ngữ nghĩa cần review, dù JSON field name không đổi.
+Conversely, changing `carrierCode` from `POST` to an internal code embedding confidential vendor info is a semantic change needing review, even if the JSON field name stays unchanged.
 
-## 36. Kiểm tra quyền truy cập và cấu hình hạ tầng
+## 36. Checking access permissions and infrastructure configuration
 
-Giữ payload tối thiểu là lớp phòng vệ đầu tiên, nhưng transport vẫn cần cấu hình:
+Keeping payloads minimal is the first line of defense, yet transport configuration is still required:
 
-- **Authentication/authorization:** producer nào có quyền publish, consumer nào được subscribe topic/queue?
-- **Least privilege:** không cấp quyền đọc mọi topic chỉ vì một service dùng Kafka.
-- **Encryption in transit:** TLS/transport bảo vệ đường truyền phù hợp.
-- **Encryption at rest:** broker store, registry DB, backup và DLT theo yêu cầu.
-- **Retention:** thời gian lưu event/publication/log phù hợp mục đích và quy định.
-- **Data catalog/ownership:** ai chịu trách nhiệm event schema và consumer list?
-- **Audit:** có thể kiểm thay đổi ACL, schema và resubmit/replay theo quy trình?
+- **Authentication/authorization:** which producers may publish and which consumers may subscribe to topics/queues?
+- **Least privilege:** never grant read access to every topic just because a service uses Kafka.
+- **Encryption in transit:** appropriate TLS/transport protection.
+- **Encryption at rest:** broker storage, registry DB, backups, and DLTs as required.
+- **Retention:** event/publication/log retention aligned with purpose and regulations.
+- **Data catalog/ownership:** who owns event schemas and consumer lists?
+- **Audit:** can ACL changes, schema changes, and resubmissions/replays be audited per process?
 
-Không dùng mã hóa như lý do để đưa toàn bộ `OrderEntity` vào event; consumer sau khi giải mã vẫn nhận dữ liệu không cần thiết.
+Never use encryption as an excuse to shove an entire `OrderEntity` into an event; once decrypted, consumers still receive unneeded data.
 
-Tránh đưa credential, token hoặc dữ liệu cá nhân trực tiếp vào **topic name, partition key, error message hoặc tracing baggage** vì metadata có thể được ghi ở nhiều nơi ngoài payload.
+Avoid putting credentials, tokens, or personal data directly into **topic names, partition keys, error messages, or tracing baggage**, since metadata gets recorded in many places outside payloads.
 
-## 37. Kịch bản kiểm thử hồi quy có chủ đích
+## 37. Intentional regression test scenarios
 
-Để biết quality gate thật sự chặn leak, có thể thử thay đổi trong nhánh kiểm thử:
+To verify quality gates actually catch leaks, try simulating changes in a test branch:
 
-| Thay đổi giả lập | Test nào phải fail? |
+| Simulated change | Which test must fail? |
 | --- | --- |
-| Thêm `recipientEmail` vào `OrderShippedV1` | Record component allowlist + JSON field allowlist |
-| Dùng `OrderEntity` thay DTO | Schema/serialization + architecture review |
-| Thêm email vào Kafka header | Broker metadata negative test |
-| Selector chọn toàn bộ `orders.internal` | Broker/selector negative test |
-| Log `internalEvent.toString()` | Log/data-leak policy test hoặc static analysis |
-| Externalize trước DB commit | Rollback/broker integration test |
-| Mapper fallback raw event khi exception | Mapping failure negative test |
-| DLT không có ACL | Hạ tầng security configuration check |
-| Thêm carrier code lạ | Mapper validation test |
-| Replay event qua serializer mới làm lộ field | Registry/replay contract test |
+| Add `recipientEmail` to `OrderShippedV1` | Record component allowlist + JSON field allowlist |
+| Use `OrderEntity` instead of DTO | Schema/serialization + architecture review |
+| Add email to Kafka header | Broker metadata negative test |
+| Selector picks all of `orders.internal` | Broker/selector negative test |
+| Log `internalEvent.toString()` | Log/data-leak policy test or static analysis |
+| Externalize before DB commit | Rollback/broker integration test |
+| Mapper falls back to raw event on exception | Mapping failure negative test |
+| DLT lacks ACL | Infrastructure security configuration check |
+| Add unknown carrier code | Mapper validation test |
+| Replay event through new serializer exposing fields | Registry/replay contract test |
 
-Không phải tất cả bài test đều chạy bằng JUnit: quyền broker và retention có thể nằm ở IaC/policy-as-code, và log/PII scan có thể là automated review kết hợp con người. Điều quan trọng là **có chủ sở hữu và bằng chứng kiểm chứng**.
+Not every check runs in JUnit: broker permissions and retention may live in IaC/policy-as-code, and log/PII scans may combine automation with human review. What matters is **clear ownership and verifiable evidence**.
 
-## 38. Quality gate CI: bảo vệ cả module và dữ liệu
+## 38. CI quality gate: protecting both modules and data
 
-Một pipeline phù hợp học phần:
+A pipeline fitting the module:
 
 ```text
 Pull request
     |
     v
 Compile + mapper unit tests
-    |-- Public DTO có đúng field allowlist?
-    |-- ID/time giữ nguyên, carrier được validate?
-    '-- Error message không lộ raw input?
+    |-- Public DTO has exact field allowlist?
+    |-- ID/time preserved, carrier validated?
+    '-- Error messages don't leak raw input?
     |
     v
 Schema + serialization contract tests
-    |-- JSON/Avro/Protobuf payload đúng?
-    '-- Không có field/metadata cấm?
+    |-- JSON/Avro/Protobuf payload accurate?
+    '-- No forbidden fields/metadata?
     |
     v
 ApplicationModules.verify()
-    |-- Không cycle?
-    '-- Không import orders.internal trái phép?
+    |-- No cycles?
+    '-- No illegal imports of orders.internal?
     |
     v
 @ApplicationModuleTest + PublishedEvents
-    '-- Business service phát đúng event contract?
+    '-- Business service emits right contract event?
     |
     v
 Broker integration (positive + negative)
-    |-- Public event tới đúng route?
-    |-- Internal event KHÔNG bị externalize?
-    '-- Body/key/headers không chứa thông tin cấm?
+    |-- Public event goes to right route?
+    |-- Internal event NOT externalized?
+    '-- Body/key/headers hold no forbidden info?
     |
     v
 Transaction + registry + replay tests
-    |-- Rollback không phát sai?
-    '-- Pending/retry data không leak theo policy?
+    |-- Rollback emits no false facts?
+    '-- Pending/retry data does not leak per policy?
     |
     v
 Security/IaC + human review
-    |-- Topic/queue/registry/DLT ACL và retention?
-    '-- Field mới được data owner duyệt?
+    |-- Topic/queue/registry/DLT ACLs and retention?
+    '-- New fields approved by data owner?
     |
     v
-Merge khi các gate bắt buộc PASS
+Merge when required gates PASS
 ```
 
-Nếu project chỉ dùng Spring Modulith adapter và không có event nội bộ chứa PII, một số test có thể đơn giản hơn. Tuy vậy, **không bỏ negative contract test**: nó giúp phát hiện khi một field nhạy cảm được thêm về sau.
+If a project uses only Spring Modulith adapters and has no internal events carrying PII, some checks may be simpler. Still, **never drop negative contract tests**: they catch sensitive fields added later.
 
-CI chỉ có giá trị khi tests thực sự chạy. Không bỏ qua `ModularityTests`, JSON schema test hoặc broker tests bằng `skipTests`/filter mà không có cơ chế thay thế. Một “security gate” chỉ tồn tại trên checklist không ngăn được leak.
+CI is valuable only when tests actually run. Never bypass `ModularityTests`, JSON schema tests, or broker tests with `skipTests`/filters without an equivalent replacement gate. A "security gate" existing only on a checklist cannot stop leaks.
 
-## 39. Checklist review sự kiện trước khi externalize
+## 39. Pre-externalization event review checklist
 
-| Câu hỏi | Kết quả cần có |
+| Question | Required outcome |
 | --- | --- |
-| **Business purpose** | Event được gửi cho consumer nào, để làm gì? |
-| **Public contract** | Tên, version, field, semantics được công bố rõ |
-| **Data minimization** | Không có trường thừa so với mục đích |
-| **Sensitive fields** | Không có email, địa chỉ, token, fraud notes nếu không cần/không được phép |
-| **Nested references** | Không có JPA entity, proxy, object graph nội bộ |
-| **Field allowlist** | Dựa vào public DTO và mapper tường minh |
-| **Selection policy** | Chỉ event public được externalize |
-| **Schema/serializer** | Payload thực chỉ có field được duyệt |
-| **Headers/key** | Không chứa dữ liệu riêng tư không được phép |
-| **Destination/ACL** | Chỉ consumer có quyền được subscribe |
-| **Registry/retry** | Dữ liệu trước/sau mapping có được lưu bền vững không? |
-| **DLT/log/backup** | Có retention và quyền truy cập phù hợp |
-| **Transaction** | Event phản ánh business fact đã commit |
-| **Versioning** | Thêm/đổi field đi qua compatibility + privacy review |
-| **Test** | Có allowlist, negative broker và architecture tests |
-| **CI** | Các gate quan trọng chạy và chặn merge khi fail |
+| **Business purpose** | Which consumer receives the event, and for what purpose? |
+| **Public contract** | Name, version, fields, and semantics clearly published |
+| **Data minimization** | No fields beyond what the purpose requires |
+| **Sensitive fields** | No email, address, tokens, or fraud notes unless needed and authorized |
+| **Nested references** | No JPA entities, proxies, or internal object graphs |
+| **Field allowlist** | Enforced via public DTO and explicit mapper |
+| **Selection policy** | Only public events are externalized |
+| **Schema/serializer** | Actual wire payload holds only approved fields |
+| **Headers/keys** | No unauthorized private data |
+| **Destination/ACL** | Only authorized consumers can subscribe |
+| **Registry/retries** | Is pre-/post-mapping data durably persisted? |
+| **DLT/logs/backups** | Appropriate retention and access permissions |
+| **Transaction** | Event reflects committed business facts |
+| **Versioning** | Field additions/changes pass compatibility + privacy reviews |
+| **Tests** | Allowlist, negative broker, and architecture tests exist |
+| **CI** | Critical gates execute and block merge on failure |
 
-Checklist này không thay thế luật/phân loại dữ liệu của tổ chức. Đặc biệt, trường có vẻ không nhạy cảm riêng lẻ vẫn có thể có rủi ro khi kết hợp với nguồn dữ liệu khác.
+This checklist does not replace organizational data classification rules/laws. Specifically, fields that look harmless alone can still carry risk when combined with other datasets.
 
-## 40. Bài tập và đáp án
+## 40. Exercises and answers
 
-### Bài 1 — Entity trong event công khai
+### Exercise 1 — Entity inside a public event
 
-Developer viết `@Externalized OrderShippedEvent(UUID eventId, OrderEntity order)`. Entity có `customer.email` và `payment.token`.
+A developer writes `@Externalized OrderShippedEvent(UUID eventId, OrderEntity order)`. The entity has `customer.email` and `payment.token`.
 
-**Hỏi:** Có thể giữ nguyên vì Jackson đã bỏ một vài field nhờ `@JsonIgnore` không?
+**Question:** Can we keep it as-is because Jackson already hides some fields with `@JsonIgnore`?
 
-**Đáp án:** **Không nên.** Integration event phải có DTO tường minh với danh sách field được duyệt. Entity có thể thay đổi, serializer khác có thể bỏ qua Jackson annotations, và object graph có thể làm lộ dữ liệu ngoài ý muốn.
+**Answer:** **No.** Integration events must use an explicit DTO with an approved field allowlist. Entities evolve, other serializers can ignore Jackson annotations, and object graphs can leak unexpected data.
 
-### Bài 2 — Mapper blacklist
+### Exercise 2 — Blacklist mapper
 
-Mapper convert nguyên `OrderShippedInternal` sang `Map`, sau đó xóa `recipientEmail` và `streetAddress`.
+A mapper converts the entire `OrderShippedInternal` to a `Map`, then removes `recipientEmail` and `streetAddress`.
 
-**Hỏi:** Khi domain thêm `internalOperatorNote`, liệu event ngoài có an toàn?
+**Question:** When the domain adds `internalOperatorNote`, is the external event safe?
 
-**Đáp án:** **Không bảo đảm.** Field mới có thể tự lọt vào Map. Nên dùng allowlist tạo `OrderShippedV1` chỉ từ những trường đã duyệt, khóa schema và test field chính xác.
+**Answer:** **Not guaranteed.** The new field can slip automatically into the Map. Use an allowlist building `OrderShippedV1` strictly from approved fields, lock the schema, and test exact fields.
 
-### Bài 3 — Broker JSON sạch nhưng header bẩn
+### Exercise 3 — Clean broker JSON yet dirty header
 
-JSON chỉ có `eventId/orderId`, nhưng Kafka header chứa `recipientEmail`.
+JSON contains only `eventId/orderId`, yet a Kafka header carries `recipientEmail`.
 
-**Hỏi:** Có thể tuyên bố event không lộ PII không?
+**Question:** Can we claim the event leaks no PII?
 
-**Đáp án:** **Không.** Headers, keys, routing metadata, DLT và log cũng thuộc bề mặt công bố. Cần test message thật ở broker, không chỉ serialize record.
+**Answer:** **No.** Headers, keys, routing metadata, DLTs, and logs are all part of the publication surface. Test real wire messages on the broker, not just record serialization.
 
-### Bài 4 — `@Externalized` trên public DTO, selector rộng
+### Exercise 4 — `@Externalized` on public DTO, broad selector
 
-`OrderShippedV1` có `@Externalized`; đồng thời app cấu hình chọn mọi event trong `orders.internal`.
+`OrderShippedV1` has `@Externalized`; simultaneously the app configures selecting every event in `orders.internal`.
 
-**Hỏi:** Internal event có thể bị gửi không?
+**Question:** Could internal events be sent out?
 
-**Đáp án:** **Có thể.** Selection policy programmatic có thể chọn các type không mang annotation, tùy cấu hình. Cần allowlist nhất quán và broker/selector negative tests.
+**Answer:** **Possibly.** Programmatic selection policies can select unannotated types depending on configuration. Maintain a consistent allowlist and run broker/selector negative tests.
 
-### Bài 5 — Package-private có an toàn tuyệt đối?
+### Exercise 5 — Is `package-private` completely safe?
 
-`OrderShippedInternal` là Java record package-private, nhưng một listener hạ tầng nhận được object rồi serialize.
+`OrderShippedInternal` is a package-private Java record, yet an infrastructure listener receives the object and serializes it.
 
-**Hỏi:** Package-private có ngăn data leak không?
+**Question:** Does `package-private` stop data leaks?
 
-**Đáp án:** **Không.** Java visibility hỗ trợ thiết kế API nhưng không phải cơ chế phân quyền serialization/transport. Phải kiểm selection và mapped payload thực.
+**Answer:** **No.** Java visibility supports API design, not serialization/transport authorization. Verify actual selection and mapped payloads.
 
-### Bài 6 — Registry lưu event nguồn
+### Exercise 6 — Registry stores the source event
 
-Mapper tạo public JSON chỉ có năm field. Event nguồn chứa email và địa chỉ, được lưu trong persistent publication registry trước mapping.
+The mapper produces clean 5-field public JSON. The source event contains email and address and is stored in the persistent publication registry before mapping.
 
-**Hỏi:** Việc Kafka không có email đã đủ kết luận an toàn chưa?
+**Question:** Does the absence of email in Kafka suffice to conclude safety?
 
-**Đáp án:** **Chưa.** Registry database, backups, logs và replay có thể lưu raw event. Cần xác minh persistence path và áp dụng data classification, ACL/retention hoặc thiết kế chỉ lưu public DTO khi phù hợp.
+**Answer:** **Not yet.** The registry database, backups, logs, and replays may retain the raw event. Inspect the persistence path and apply data classification, ACLs/retention, or persist only the public DTO when appropriate.
 
-### Bài 7 — Consumer thật sự cần địa chỉ
+### Exercise 7 — Consumer genuinely needs the address
 
-Một service giao vận cần nhận địa chỉ để in nhãn, trong khi topic `orders.shipped.v1` còn được analytics đọc.
+A shipping service needs the street address to print labels, while `orders.shipped.v1` is also read by analytics.
 
-**Hỏi:** Có nên thêm `streetAddress` vào topic chung?
+**Question:** Should `streetAddress` be added to the shared topic?
 
-**Đáp án:** **Không mặc định.** Tạo hợp đồng/destination riêng cho consumer có quyền cần thiết hoặc cơ chế truy xuất được ủy quyền, chỉ chia sẻ dữ liệu tối thiểu với ACL phù hợp.
+**Answer:** **Not by default.** Create a separate contract/destination for the authorized consumer or an authorized retrieval mechanism, sharing minimal data under proper ACLs.
 
-### Bài 8 — New optional field
+### Exercise 8 — New optional field
 
-Producer thêm `deliveryInstruction` dạng string, schema vẫn backward-compatible.
+The producer adds a string `deliveryInstruction`; the schema remains backward-compatible.
 
-**Hỏi:** Compatibility PASS có đủ cho merge?
+**Question:** Is passing compatibility enough to merge?
 
-**Đáp án:** **Không.** `deliveryInstruction` có thể chứa thông tin cá nhân/địa điểm. Cần review mục đích, consumer quyền nhận, retention và data minimization.
+**Answer:** **No.** `deliveryInstruction` can contain personal/location information. Review purpose, consumer permissions, retention, and data minimization.
 
-### Bài 9 — Event internal trong log
+### Exercise 9 — Internal event in logs
 
-Developer log `logger.info("{}", internalEvent)`; broker payload public vẫn sạch.
+A developer logs `logger.info("{}", internalEvent)` while the public broker payload remains clean.
 
-**Hỏi:** Có leak không?
+**Question:** Is there a leak?
 
-**Đáp án:** **Có thể**, vì record `toString()` có thể in tất cả components, bao gồm PII. Dùng structured logging với ID tối thiểu và kiểm log/telemetry.
+**Answer:** **Possibly**, because record `toString()` prints all components, including PII. Use structured logging with minimal IDs and audit logs/telemetry.
 
-### Bài 10 — Test `PublishedEvents`
+### Exercise 10 — `PublishedEvents` test
 
-`@ApplicationModuleTest` thấy `OrderShippedV1` đã được publish.
+`@ApplicationModuleTest` sees `OrderShippedV1` was published.
 
-**Hỏi:** Đã chứng minh `OrderShippedInternal` không ra Kafka chưa?
+**Question:** Has it proven `OrderShippedInternal` does not go to Kafka?
 
-**Đáp án:** **Chưa.** `PublishedEvents` quan sát Spring events, không chứng minh selection hoặc adapter/broker metadata. Cần negative broker integration test và kiểm policy thực tế.
+**Answer:** **Not yet.** `PublishedEvents` observes Spring events, not selection rules or adapter/broker metadata. Negative broker integration tests and policy checks are required.
 
-### Bài 11 — `ApplicationModules.verify()` PASS
+### Exercise 11 — `ApplicationModules.verify()` passes
 
-Module graph không có cycle và không import package nội bộ sai, nhưng event có `recipientPhone`.
+The module graph has no cycles and no illegal internal package imports, yet the event includes `recipientPhone`.
 
-**Hỏi:** `verify()` có bắt được rò rỉ PII không?
+**Question:** Does `verify()` catch PII leaks?
 
-**Đáp án:** **Không phải mục đích của nó.** Cần contract field allowlist, schema/data classification và broker/log/registry tests riêng.
+**Answer:** **That is not its purpose.** Separate contract field allowlists, schema/data classification, and broker/log/registry tests are required.
 
-### Bài 12 — Rollback và dữ liệu công khai
+### Exercise 12 — Rollback and public data
 
-Order transaction rollback sau khi một listener thường gửi `OrderShippedV1` ra broker.
+The order transaction rolls back after a plain listener sends `OrderShippedV1` to the broker.
 
-**Hỏi:** Payload không có PII thì luồng đã đúng chưa?
+**Question:** Since the payload has no PII, is the flow right?
 
-**Đáp án:** **Chưa.** Event mô tả một business fact chưa commit, gây lỗi tính nhất quán. Cần kiểm after-commit/transaction-aware externalization và rollback tests.
+**Answer:** **No.** The event describes an uncommitted business fact, causing a consistency bug. Verify after-commit/transaction-aware externalization and rollback tests.
 
-### Bài 13 — ID có phải vô danh?
+### Exercise 13 — Is an ID anonymous?
 
-Event chỉ có `orderId`, không có email.
+The event contains only `orderId`, no email.
 
-**Hỏi:** Có thể khẳng định event đã hoàn toàn anonymized không?
+**Question:** Can we declare the event completely anonymized?
 
-**Đáp án:** **Không.** `orderId` có thể liên kết tới cá nhân ở hệ thống khác. Data minimization/pseudonymization không tự đồng nghĩa anonymization.
+**Answer:** **No.** `orderId` may link to an individual in another system. Data minimization/pseudonymization does not automatically equal anonymization.
 
-### Bài 14 — Bảo mật DLT
+### Exercise 14 — DLT security
 
-Topic chính có ACL đúng, nhưng DLT chứa message đã lỗi được mọi developer đọc.
+The main topic has proper ACLs, yet the DLT holding failed messages is readable by every developer.
 
-**Hỏi:** Hệ thống có được coi là kiểm soát tốt dữ liệu không?
+**Question:** Is the system's data control sound?
 
-**Đáp án:** **Không**, nếu DLT có dữ liệu bị hạn chế nhưng quyền truy cập quá rộng. Phải áp dụng classification, ACL và retention cho cả topic gốc, retry/DLT và backup.
+**Answer:** **No**, if the DLT contains restricted data with overly broad access. Apply classification, ACLs, and retention across main topics, retry/DLTs, and backups.
 
-### Bài 15 — Kiểm chứng hồi quy hiệu quả
+### Exercise 15 — Effective regression verification
 
-Một test chỉ assert `!wireJson.contains("customerEmail")`.
+A test asserts only `!wireJson.contains("customerEmail")`.
 
-**Hỏi:** Có đủ bảo vệ khi field bị đổi tên thành `recipientContact` không?
+**Question:** Is that sufficient protection if the field gets renamed to `recipientContact`?
 
-**Đáp án:** **Chưa.** Khóa **danh sách field cho phép** và kiểm giá trị sentinel/metadata, thay vì chỉ blacklist tên trường nhạy cảm đã biết.
+**Answer:** **Not yet.** Lock the **approved field allowlist** and check sentinel values/metadata rather than blacklisting only known sensitive field names.
 
-## 41. Tổng kết
+## 41. Summary
 
-**Không để dữ liệu nội bộ lọt ra event công khai** là một vấn đề **thiết kế ranh giới dữ liệu**, không phải mẹo ẩn một vài JSON property. Module nghiệp vụ nên **sở hữu một integration event nhỏ và rõ hợp đồng**, dùng mapper **allowlist** thay vì serialize entity hoặc copy toàn object; selection policy chỉ externalize type đã được duyệt.
+**Preventing internal data from leaking into public events** is a **data boundary design** problem, not a trick of hiding a few JSON properties. Business modules should **own small, clear integration event contracts**, using **allowlist** mappers instead of serializing entities or copying whole objects; selection policies must externalize only approved types.
 
-Ranh giới thật kéo dài qua **application event, publication registry, mapper/serializer, broker body/headers/key, logs/traces, retry/DLT, retention/backup và consumer access**. Một public JSON sạch chưa chứng minh toàn bộ đường đi không có dữ liệu nhạy cảm; một `ApplicationModules.verify()` PASS chưa chứng minh event không lộ PII.
+The real boundary spans **application events, publication registries, mappers/serializers, broker bodies/headers/keys, logs/traces, retries/DLTs, retention/backups, and consumer access**. Clean public JSON does not prove the full path is free of sensitive data; passing `ApplicationModules.verify()` does not prove events do not leak PII.
 
-Trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`, hãy kết hợp **`ApplicationModules.verify()`** cho Java module boundary, **`@ApplicationModuleTest`/`PublishedEvents`** cho producer event, **unit/schema allowlist tests** cho payload, **broker positive/negative integration tests** cho event selection và metadata, cùng **registry/transaction/replay tests** khi có yêu cầu durability. Đặt chúng vào **quality gate CI** và review mục đích/ủy quyền cho mọi field mới trước khi merge.
+In `SPRING_MODULITH_VERIFICATION_TESTING`, combine **`ApplicationModules.verify()`** for Java module boundaries, **`@ApplicationModuleTest`/`PublishedEvents`** for producer events, **unit/schema allowlist tests** for payloads, **positive/negative broker integration tests** for event selection and metadata, and **registry/transaction/replay tests** where durability is required. Put them into **CI quality gates** and review purpose and authorization for every new field before merging.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Application Events và Event Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
+- [Spring Modulith — Application Events and Event Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)

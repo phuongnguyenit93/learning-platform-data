@@ -1,12 +1,12 @@
-# Ranh giới module không thay thế ranh giới database
+# Module Boundaries Do Not Replace Database Boundaries
 
-Spring Modulith giúp chia một ứng dụng Spring Boot thành các mô-đun có ranh giới rõ ràng ở cấp package, API và phụ thuộc mã nguồn. Tuy nhiên, một ranh giới mô-đun không tự động tạo ra một ranh giới database. Các mô-đun trong modular monolith thường vẫn chạy trong cùng tiến trình, dùng chung một database, cùng một tài khoản kết nối và có thể cùng tham gia một giao dịch. Vì vậy, việc tổ chức package tốt chưa đủ để bảo đảm dữ liệu của mô-đun này được cô lập khỏi mô-đun khác.
+Spring Modulith helps divide a Spring Boot application into modules with clear boundaries at the package, API, and source-code dependency levels. However, a module boundary does not automatically create a database boundary. Modules in a modular monolith typically still run in the same process, share a single database, use the same connection credentials, and can participate in the same transaction. Therefore, good package organization alone is not enough to guarantee that one module's data is isolated from another module.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, cần phân biệt hai câu hỏi: mô-đun nào được phép gọi API của mô-đun khác, và thành phần nào được phép đọc hoặc ghi dữ liệu trong database. `ApplicationModules.verify()` hỗ trợ kiểm tra phụ thuộc kiến trúc trong mã nguồn. Quyền truy cập database, quyền sở hữu bảng, schema, transaction và migration cần được thiết kế và kiểm soát bằng các cơ chế dữ liệu phù hợp.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, you need to separate two questions: which module is allowed to call another module's API, and which component is allowed to read or write data in the database. `ApplicationModules.verify()` supports checking architectural dependencies in source code. Database permissions, table ownership, schemas, transactions, and migrations must be designed and enforced using appropriate data-layer mechanisms.
 
-## 1. Ranh giới module và ranh giới database giải quyết hai vấn đề khác nhau
+## 1. Module boundaries and database boundaries solve two different problems
 
-Giả sử ứng dụng bán hàng có các mô-đun `orders`, `inventory` và `customers`:
+Suppose an e-commerce application has the modules `orders`, `inventory`, and `customers`:
 
 ```text
 com.acme.shop
@@ -25,9 +25,9 @@ com.acme.shop
         └── CustomerRepository.java
 ```
 
-Spring Modulith có thể mô hình hóa các package nghiệp vụ này thành application module và kiểm tra phụ thuộc giữa chúng. Chẳng hạn, `orders` được phép gọi API công khai của `inventory` nhưng không được tham chiếu trực tiếp vào package nội bộ của `inventory`.
+Spring Modulith can model these business packages as application modules and check dependencies between them. For instance, `orders` is allowed to call `inventory`'s public API but must not directly reference `inventory`'s internal package.
 
-Ở tầng database, cả ba mô-đun vẫn có thể dùng chung một database:
+At the database tier, all three modules may still share a single database:
 
 ```text
                          shop_db
@@ -42,20 +42,20 @@ Spring Modulith có thể mô hình hóa các package nghiệp vụ này thành 
                   module  module   module
 ```
 
-Việc các bảng được đặt trong cùng database không làm mất ranh giới mô-đun ở cấp mã nguồn. Ngược lại, việc chia package thành nhiều mô-đun cũng không tự tạo ra schema riêng, database user riêng hay quyền truy cập riêng.
+Placing tables in the same database does not erase module boundaries at the source-code level. Conversely, splitting packages into multiple modules does not automatically create separate schemas, separate database users, or separate access privileges.
 
-| Ranh giới | Điều nó kiểm soát | Cơ chế điển hình |
+| Boundary | What it controls | Typical mechanisms |
 |---|---|---|
-| Application module | Mô-đun nào được phụ thuộc vào package/API nào | Package structure, `NamedInterface`, `allowedDependencies`, `ApplicationModules.verify()` |
-| Data ownership | Mô-đun nào chịu trách nhiệm về dữ liệu và quy tắc ghi dữ liệu nào | Quy ước sở hữu bảng, repository nội bộ, API nghiệp vụ, quy trình migration |
-| Database access | Tài khoản hoặc ứng dụng nào được đọc/ghi schema, bảng hay cột nào | Database users, roles, grants, schema và quyền ở database |
-| Transaction boundary | Những thay đổi dữ liệu nào phải cùng commit hoặc rollback | Transaction manager, `@Transactional`, thiết kế use case và cơ chế nhất quán |
+| Application module | Which module may depend on which package/API | Package structure, `NamedInterface`, `allowedDependencies`, `ApplicationModules.verify()` |
+| Data ownership | Which module is responsible for which data and write rules | Table ownership conventions, internal repositories, business APIs, migration workflows |
+| Database access | Which account or app may read/write which schema, table, or column | Database users, roles, grants, schemas, and database-level permissions |
+| Transaction boundary | Which data changes must commit or roll back together | Transaction manager, `@Transactional`, use-case design, and consistency mechanisms |
 
-Các ranh giới này liên quan với nhau nhưng không thay thế nhau. Một dependency có thể hợp lệ theo package architecture nhưng vẫn vi phạm data ownership nếu nó chạy SQL trực tiếp trên bảng do mô-đun khác sở hữu.
+These boundaries are related but do not replace one another. A dependency can be valid under package architecture while still violating data ownership if it executes SQL directly against a table owned by another module.
 
-## 2. Vì sao package boundary không cô lập được dữ liệu?
+## 2. Why don't package boundaries isolate data?
 
-Giả sử `inventory` sở hữu bảng `inventory_stock`. Repository được đặt trong package nội bộ:
+Suppose `inventory` owns the `inventory_stock` table. Its repository sits in an internal package:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -82,7 +82,7 @@ class InventoryRepository {
 }
 ```
 
-Nếu `orders` tham chiếu trực tiếp đến class này, Spring Modulith có thể phát hiện dependency vào package nội bộ. Nhưng nếu `orders` có quyền dùng cùng `DataSource`, nó vẫn có thể tự viết SQL:
+If `orders` directly references this class, Spring Modulith can detect a dependency on an internal package. But if `orders` has access to the same `DataSource`, it can still write its own SQL:
 
 ```java
 package com.acme.shop.orders;
@@ -109,23 +109,23 @@ class OrderStockLookup {
 }
 ```
 
-Ở ví dụ thứ hai, `orders` không import class nào từ package `inventory.internal`. Kiểm tra phụ thuộc package có thể không nhìn thấy ý định truy cập bảng nằm trong chuỗi SQL. Nếu tài khoản database dùng chung có quyền đọc `inventory_stock`, câu truy vấn vẫn có thể chạy. Điều này cho thấy ranh giới mã nguồn và quyền dữ liệu là hai lớp kiểm soát độc lập.
+In the second example, `orders` does not import any class from `inventory.internal`. Package dependency checks cannot see the intent to access a table hidden inside a SQL string. If the shared database account has read permission on `inventory_stock`, the query can still run. This shows that source-code boundaries and data permissions are two independent layers of control.
 
-Vấn đề không chỉ là truy vấn đọc. Một mô-đun khác có thể cập nhật hoặc xóa dữ liệu trực tiếp, bỏ qua quy tắc nghiệp vụ, validation, audit, sự kiện và những bất biến mà mô-đun sở hữu dữ liệu cần duy trì.
+The problem goes beyond read queries. Another module could directly update or delete data, bypassing business rules, validation, auditing, events, and invariants that the data-owning module must uphold.
 
-## 3. Xác định data ownership cho từng mô-đun
+## 3. Defining data ownership for each module
 
-Mỗi mô-đun nên có trách nhiệm rõ ràng đối với một tập dữ liệu và các quy tắc thay đổi dữ liệu đó. Ví dụ:
+Each module should have clear responsibility over a set of data and the rules for modifying that data. For example:
 
-| Mô-đun sở hữu | Dữ liệu sở hữu minh họa | Trách nhiệm |
+| Owning module | Example owned data | Responsibilities |
 |---|---|---|
-| `orders` | `orders`, `order_items`, `order_status_history` | Tạo đơn, chuyển trạng thái, tính tổng tiền đơn hàng |
-| `inventory` | `inventory_stock`, `stock_reservations` | Theo dõi số lượng, giữ hàng, giải phóng hàng |
-| `customers` | `customers`, `customer_addresses` | Quản lý hồ sơ và địa chỉ khách hàng |
+| `orders` | `orders`, `order_items`, `order_status_history` | Create orders, transition states, calculate order totals |
+| `inventory` | `inventory_stock`, `stock_reservations` | Track quantities, reserve stock, release stock |
+| `customers` | `customers`, `customer_addresses` | Manage customer profiles and addresses |
 
-Data ownership có nghĩa mô-đun sở hữu là nơi định nghĩa quy tắc nghiệp vụ và chịu trách nhiệm cho các thao tác ghi dữ liệu đó. Mô-đun khác nên yêu cầu hành động thông qua API công khai hoặc thông báo sự kiện thay vì tự sửa bảng của chủ sở hữu.
+Data ownership means the owning module defines business rules and is responsible for those data write operations. Other modules should request actions through public APIs or event notifications rather than modifying the owner's tables directly.
 
-Ví dụ, khi đặt hàng, `orders` có thể yêu cầu `inventory` giữ hàng:
+For example, when placing an order, `orders` can ask `inventory` to reserve stock:
 
 ```java
 package com.acme.shop.inventory;
@@ -136,15 +136,15 @@ public interface InventoryOperations {
 }
 ```
 
-Phần triển khai bên trong `inventory` chịu trách nhiệm cập nhật `inventory_stock` và `stock_reservations`, kiểm tra số lượng còn lại và áp dụng quy tắc giữ hàng. `orders` nhận kết quả nghiệp vụ mà không cần biết tên bảng hay câu SQL.
+The internal implementation inside `inventory` is responsible for updating `inventory_stock` and `stock_reservations`, checking remaining quantities, and applying reservation rules. `orders` receives a business outcome without needing to know table names or SQL statements.
 
-Quy tắc hữu ích là: mô-đun có thể lưu một ID tham chiếu đến thực thể thuộc mô-đun khác, nhưng không nên coi việc biết ID đó là quyền sở hữu hoặc quyền sửa dữ liệu gốc. Ví dụ, `orders` có thể lưu `customerId` và `sku`; thông tin khách hàng và tồn kho vẫn do mô-đun tương ứng quản lý.
+A helpful rule is: a module can store an ID referencing an entity belonging to another module, but should not treat knowing that ID as ownership or permission to mutate the source data. For example, `orders` can store `customerId` and `sku`; customer details and inventory stock remain managed by their respective modules.
 
-## 4. Dùng API và sự kiện để giao tiếp qua ranh giới dữ liệu
+## 4. Using APIs and events to communicate across data boundaries
 
-### API công khai cho yêu cầu cần kết quả
+### Public APIs for requests needing an outcome
 
-Khi mô-đun gọi cần kết quả để quyết định bước tiếp theo, dùng API công khai. Ví dụ, thao tác giữ hàng cần biết có thành công hay không:
+When the calling module needs an outcome to decide the next step, use a public API. For example, a stock reservation operation needs to know whether it succeeded:
 
 ```java
 ReservationResult result = inventoryOperations.reserve(
@@ -158,25 +158,25 @@ if (!result.isAccepted()) {
 }
 ```
 
-Mô-đun `inventory` thực hiện thay đổi dữ liệu của mình và trả kết quả qua hợp đồng. API nên mô tả hành động hoặc truy vấn nghiệp vụ, thay vì phơi bày repository, entity persistence hay cấu trúc bảng.
+The `inventory` module performs its own data changes and returns the outcome via the contract. The API should describe business actions or queries rather than exposing repositories, persistence entities, or table structures.
 
-### Sự kiện cho bên nhận xử lý độc lập
+### Events for independent downstream handlers
 
-Khi một sự kiện đã xảy ra và các mô-đun khác cần phản ứng, có thể phát sự kiện nghiệp vụ. Ví dụ, sau khi đơn được xác nhận, mô-đun `orders` phát `OrderConfirmed`; `inventory` hoặc mô-đun thông báo có thể xử lý theo trách nhiệm của mình.
+When something has occurred and other modules need to react, you can publish a business event. For example, after an order is confirmed, the `orders` module publishes `OrderConfirmed`; `inventory` or a notification module can handle it according to their own responsibilities.
 
 ```java
 public record OrderConfirmed(String orderId) {}
 ```
 
-Với xử lý sự kiện bất đồng bộ, cần thiết kế cách xử lý lỗi, thử lại, chống xử lý trùng và theo dõi sự kiện chưa hoàn tất. Nếu cần đảm bảo sự kiện được ghi cùng transaction với dữ liệu nguồn, hãy cân nhắc cơ chế phát sự kiện gắn với transaction hoặc transactional outbox phù hợp với yêu cầu triển khai.
+With asynchronous event processing, you need to design error handling, retries, deduplication, and tracking of incomplete events. If you need to ensure an event is recorded in the same transaction as the source data, consider transaction-bound event publishing or a transactional outbox suited to your deployment requirements.
 
-Không nên chuyển một thao tác cần kết quả tức thời thành event chỉ để tránh truy cập bảng. Hãy chọn giao tiếp theo ngữ nghĩa nghiệp vụ và yêu cầu nhất quán.
+Do not turn an operation requiring an immediate result into an event solely to avoid table access. Choose communication style based on business semantics and consistency requirements.
 
-## 5. Một database chung vẫn có thể có ownership rõ ràng
+## 5. A single shared database can still have clear ownership
 
-Modular monolith thường bắt đầu với một database dùng chung để đơn giản hóa triển khai và transaction. Dùng chung database không bắt buộc mọi mô-đun được tự do đọc/ghi mọi bảng.
+A modular monolith often starts with a single shared database to simplify deployment and transactions. Sharing a database does not require every module to freely read/write every table.
 
-Có thể phân vùng ownership theo schema:
+You can partition ownership by schema:
 
 ```text
 shop_db
@@ -191,11 +191,11 @@ shop_db
     └── customer_addresses
 ```
 
-Hoặc dùng quy ước tên bảng theo mô-đun nếu database không dùng schema riêng. Điều quan trọng là ownership phải được ghi rõ và các đường ghi dữ liệu phải đi qua mô-đun sở hữu.
+Or use module-based table naming conventions if the database does not use separate schemas. What matters is that ownership is explicitly documented and all write paths go through the owning module.
 
-Schema riêng giúp tổ chức và quản lý quyền thuận tiện hơn, nhưng tự nó chưa phải là cách ly bảo mật. Nếu tất cả mô-đun dùng cùng một database user có quyền `SELECT`, `INSERT`, `UPDATE` và `DELETE` trên mọi schema, code vẫn có thể truy cập chéo. Muốn database thực sự từ chối truy cập, cần thiết lập roles/grants hoặc các quyền tương đương ở database.
+Separate schemas make organization and permission management more convenient, but on their own they are not security isolation. If all modules use the same database user with `SELECT`, `INSERT`, `UPDATE`, and `DELETE` privileges on every schema, code can still cross-access tables. For the database to actually deny access, you must configure roles/grants or equivalent database permissions.
 
-Ví dụ khái niệm với PostgreSQL:
+Conceptual example with PostgreSQL:
 
 ```sql
 CREATE ROLE orders_app LOGIN;
@@ -208,53 +208,53 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 REVOKE ALL ON SCHEMA inventory_schema FROM orders_app;
 ```
 
-Đây chỉ là minh họa cho nguyên tắc quyền tối thiểu. Cấu hình thực tế còn phải xem xét quyền mặc định cho object được tạo sau này, quyền sequence, function, view, migration owner và cách ứng dụng cấp credentials. Nếu cả modular monolith chỉ sử dụng một datasource và một database role chung, database không thể phân biệt request đến từ mô-đun `orders` hay `inventory` chỉ dựa trên package Java.
+This merely illustrates the principle of least privilege. Real-world configurations must also consider default privileges for future objects, sequence/function/view permissions, migration owners, and how the application provisions credentials. If the entire modular monolith uses a single datasource and a single shared database role, the database cannot distinguish requests coming from the `orders` module vs. `inventory` based solely on Java packages.
 
-## 6. Schema, database và mức độ cô lập
+## 6. Schemas, databases, and isolation levels
 
-Có nhiều mức tổ chức dữ liệu. Mỗi mức mang lại lợi ích và chi phí khác nhau:
+There are multiple levels of data organization. Each level carries different benefits and costs:
 
-| Cách tổ chức | Lợi ích | Chi phí hoặc giới hạn |
+| Organization style | Benefits | Costs or limitations |
 |---|---|---|
-| Chung database, chung schema | Đơn giản, dễ join và transaction, ít cấu hình | Ownership chủ yếu dựa vào quy ước và kiểm thử; quyền truy cập thường rộng nếu dùng chung credentials |
-| Chung database, schema theo mô-đun | Phân vùng bảng rõ, thuận tiện cấp quyền và quản lý migration theo schema | Vẫn dùng chung hạ tầng; join, transaction và quyền có thể tạo coupling giữa schema |
-| Database riêng theo mô-đun | Cô lập dữ liệu và quyền tốt hơn, có thể quản lý vòng đời độc lập | Vận hành, backup, monitoring, migration, giao tiếp và nhất quán phân tán phức tạp hơn |
+| Shared database, shared schema | Simple, easy joins and transactions, minimal setup | Ownership relies primarily on conventions and tests; permissions are often broad if sharing credentials |
+| Shared database, schema per module | Clear table partitioning, convenient for granting permissions and managing per-schema migrations | Still shares infrastructure; joins, transactions, and permissions can still create cross-schema coupling |
+| Separate database per module | Stronger data and permission isolation, enables independent lifecycle management | Operations, backups, monitoring, migrations, communication, and distributed consistency are more complex |
 
-Không cần tạo database riêng cho mỗi application module chỉ để gọi kiến trúc là modular. Ranh giới mô-đun có thể được thực thi ở cấp package và data ownership trong khi vẫn dùng chung một database. Chỉ nên tách database khi yêu cầu về bảo mật, mở rộng, quyền sở hữu, vòng đời dữ liệu hoặc triển khai độc lập đủ lớn để bù chi phí vận hành.
+You do not need a separate database for every application module just to call an architecture modular. Module boundaries can be enforced at the package and data ownership levels while still sharing a single database. Only split databases when requirements for security, scaling, ownership, data lifecycle, or independent deployment are large enough to justify operational overhead.
 
-## 7. Transaction không đồng nghĩa với module boundary
+## 7. Transactions are not synonymous with module boundaries
 
-Các mô-đun trong cùng ứng dụng có thể sử dụng cùng transaction manager và tham gia một transaction database. Điều đó có thể hữu ích khi một use case cần một thay đổi nguyên tử trên nhiều bảng. Tuy nhiên, khả năng kỹ thuật cùng transaction không có nghĩa mọi mô-đun nên sửa trực tiếp dữ liệu của nhau.
+Modules in the same application can use the same transaction manager and participate in a single database transaction. That can be useful when a use case requires an atomic change across multiple tables. However, the technical ability to share a transaction does not mean modules should directly mutate each other's data.
 
-Ví dụ, quy trình đặt hàng có thể gọi API của `inventory` để giữ hàng và sau đó ghi đơn hàng trong cùng một transaction, nếu kiến trúc transaction của ứng dụng được thiết kế như vậy. `inventory` vẫn phải thực hiện thao tác trên bảng mà nó sở hữu; `orders` điều phối use case qua hợp đồng công khai.
+For example, an order placement workflow can call `inventory`'s API to reserve stock and then persist the order in the same transaction, if the application's transaction architecture is designed that way. `inventory` must still perform operations on the tables it owns; `orders` orchestrates the use case through the public contract.
 
-Khi một use case cần thay đổi dữ liệu thuộc nhiều mô-đun, hãy làm rõ:
+When a use case needs to modify data belonging to multiple modules, clarify:
 
-- Mô-đun nào điều phối use case và mô-đun nào sở hữu từng thay đổi?
-- Các thao tác có cần cùng commit/rollback hay chấp nhận trạng thái trung gian?
-- Có thể gọi API đồng bộ trong cùng transaction hay cần quy trình theo sự kiện?
-- Nếu một bước thất bại, cần rollback, bù trừ hay retry như thế nào?
-- Có nguy cơ khóa dữ liệu lâu hoặc tạo coupling giữa các mô-đun không?
+- Which module orchestrates the use case and which module owns each change?
+- Must the operations commit/roll back together, or are intermediate states acceptable?
+- Can synchronous APIs be called within the same transaction, or is an event-driven workflow needed?
+- If a step fails, how should rollback, compensation, or retries work?
+- Is there a risk of long-held locks or coupling between modules?
 
-Nếu tất cả thao tác cần nguyên tử trên cùng một database, một transaction có thể phù hợp. Khi dữ liệu được tách sang nhiều database hoặc bước xử lý bất đồng bộ, transaction ACID cục bộ không còn bao phủ toàn bộ quy trình; cần cân nhắc saga, outbox, idempotency và cơ chế bù trừ. Đây là quyết định về tính nhất quán và vận hành, không được giải quyết chỉ bằng `ApplicationModule`.
+If all operations must be atomic on the same database, a single transaction can work well. When data is split across multiple databases or asynchronous steps, a local ACID transaction no longer covers the entire flow; consider sagas, outboxes, idempotency, and compensating actions. These are consistency and operational decisions, not something solved by `ApplicationModule` alone.
 
-## 8. Migration và thay đổi schema cần có chủ sở hữu
+## 8. Migrations and schema changes need an owner
 
-Một nguồn coupling thường bị bỏ qua là migration. Nếu mọi nhóm đều có thể sửa mọi bảng trong cùng database, một migration của mô-đun này có thể phá vỡ truy vấn của mô-đun khác mà không tạo ra lỗi package dependency.
+An often-overlooked source of coupling is database migrations. If any team can alter any table in the same database, a migration from one module can break queries in another module without triggering a package dependency error.
 
-Hãy xác định mô-đun sở hữu schema hoặc bảng và quy định rõ:
+Identify the module owning each schema or table and clearly establish:
 
-1. Migration nào được phép tạo, đổi tên, thay đổi hoặc xóa bảng thuộc mô-đun đó.
-2. Thay đổi nào ảnh hưởng đến hợp đồng dữ liệu mà mô-đun khác đang sử dụng.
-3. Cách triển khai thay đổi tương thích ngược, ví dụ thêm cột trước, cập nhật consumer, rồi mới loại bỏ cột cũ.
-4. Cách quản lý quyền của tài khoản migration so với tài khoản runtime.
-5. Cách kiểm thử migration và truy vấn của các mô-đun phụ thuộc.
+1. Which migrations are allowed to create, rename, alter, or drop tables belonging to that module.
+2. Which changes affect data contracts currently relied upon by other modules.
+3. How to roll out backward-compatible changes, such as adding a column first, updating consumers, and only then dropping the old column.
+4. How permissions for migration accounts are managed compared to runtime accounts.
+5. How to test migrations alongside queries of dependent modules.
 
-Không nên để mô-đun khác dựa vào cấu trúc bảng nội bộ như thể đó là API ổn định. Nếu có nhu cầu truy vấn dữ liệu xuyên mô-đun cho báo cáo, hãy tạo read model hoặc reporting projection có hợp đồng rõ ràng và được cập nhật theo một cơ chế có kiểm soát.
+Other modules should not rely on internal table structures as if they were stable APIs. If cross-module data queries are needed for reporting, build a read model or reporting projection with a clear contract updated through a controlled mechanism.
 
-## 9. Kiểm chứng kiến trúc và kiểm chứng database bổ trợ nhau
+## 9. Architectural verification and database testing complement each other
 
-Spring Modulith có thể kiểm tra ranh giới package và các phụ thuộc mà nó phát hiện trong mô hình ứng dụng:
+Spring Modulith can verify package boundaries and the dependencies it detects in the application model:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -269,29 +269,29 @@ class ModularityTests {
 }
 ```
 
-Kiểm tra này giúp phát hiện phụ thuộc vào package nội bộ, chu trình phụ thuộc và các vi phạm kiến trúc mà Spring Modulith hỗ trợ. Nó không thay thế các kiểm tra sau:
+This check helps catch dependencies on internal packages, dependency cycles, and architectural violations supported by Spring Modulith. It does not replace the following tests:
 
-- Database integration test để xác nhận truy vấn và cập nhật đúng dữ liệu.
-- Kiểm thử quyền database để xác nhận role không thể truy cập schema hoặc bảng ngoài phạm vi.
-- Migration test để phát hiện thay đổi schema phá vỡ consumer.
-- Test transaction để xác nhận rollback, commit và xử lý lỗi đúng yêu cầu.
-- Kiểm thử luồng sự kiện, retry và xử lý trùng nếu giao tiếp bất đồng bộ.
+- Database integration tests to confirm queries and updates handle data correctly.
+- Database permission tests to verify roles cannot access schemas or tables outside their scope.
+- Migration tests to detect schema changes that break consumers.
+- Transaction tests to verify rollback, commit, and error handling behave as required.
+- Event flow, retry, and deduplication tests when communicating asynchronously.
 
-Một bộ kiểm tra đầy đủ cần bảo vệ cả dependency mã nguồn và hành vi truy cập dữ liệu. Ví dụ, `ApplicationModules.verify()` có thể PASS trong khi một đoạn SQL native vẫn đọc bảng của mô-đun khác. Vì thế, cần có kiểm soát ở tầng database và test phù hợp với cách ứng dụng kết nối dữ liệu.
+A comprehensive test suite must protect both source-code dependencies and data access behavior. For instance, `ApplicationModules.verify()` can pass while a native SQL snippet still reads another module's table. Therefore, data-tier controls and tests aligned with how the application connects to data are essential.
 
-## 10. Checklist thiết kế ranh giới module và database
+## 10. Module and database boundary design checklist
 
-Khi thiết kế một modular monolith, hãy kiểm tra:
+When designing a modular monolith, verify:
 
-1. Mỗi mô-đun có tập dữ liệu và quy tắc ghi mà nó sở hữu rõ ràng.
-2. Mô-đun khác truy cập dữ liệu qua API công khai hoặc cơ chế sự kiện phù hợp.
-3. Repository và entity persistence nội bộ không trở thành hợp đồng liên mô-đun ngoài ý muốn.
-4. Schema hoặc bảng được phân vùng theo ownership và có người chịu trách nhiệm migration.
-5. Database credentials chỉ có quyền cần thiết; nếu cần cách ly thực sự, quyền được áp dụng ở database.
-6. Transaction boundary phản ánh yêu cầu nhất quán của use case, không chỉ phản ánh vị trí package.
-7. Báo cáo xuyên mô-đun dùng read model hoặc hợp đồng truy vấn được quản lý.
-8. `ApplicationModules.verify()` được chạy cùng với database integration, permission và migration tests phù hợp.
+1. Each module clearly owns a specific dataset and its write rules.
+2. Other modules access data through public APIs or appropriate event mechanisms.
+3. Internal repositories and persistence entities do not accidentally become cross-module contracts.
+4. Schemas or tables are partitioned by ownership with clear migration responsibility.
+5. Database credentials have only necessary privileges; when real isolation is required, enforce permissions at the database level.
+6. Transaction boundaries reflect use-case consistency requirements, not merely package placement.
+7. Cross-module reporting uses managed read models or query contracts.
+8. `ApplicationModules.verify()` is run alongside appropriate database integration, permission, and migration tests.
 
-## Kết luận
+## Conclusion
 
-Ranh giới application module bảo vệ cấu trúc và phụ thuộc trong mã nguồn; nó không tự cô lập bảng, schema, database credentials hay transaction. Một modular monolith có thể dùng chung database mà vẫn duy trì data ownership rõ ràng: mỗi mô-đun chịu trách nhiệm ghi dữ liệu của mình, công khai hợp đồng nghiệp vụ cho mô-đun khác và quản lý thay đổi schema có chủ đích. Khi cần mức cô lập mạnh hơn, hãy bổ sung schema, roles/grants hoặc database riêng theo yêu cầu thực tế. Kết hợp `ApplicationModules.verify()` với kiểm thử và quyền ở tầng database để bảo vệ cả ranh giới mã nguồn lẫn ranh giới dữ liệu.
+Application module boundaries protect source-code structure and dependencies; they do not automatically isolate tables, schemas, database credentials, or transactions. A modular monolith can share a database while maintaining clear data ownership: each module owns writes to its own data, exposes business contracts to other modules, and manages schema changes intentionally. When stronger isolation is needed, add separate schemas, roles/grants, or separate databases according to real requirements. Combine `ApplicationModules.verify()` with data-layer tests and permissions to protect both source-code boundaries and data boundaries.

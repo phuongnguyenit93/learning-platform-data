@@ -1,46 +1,46 @@
-# Tránh lưu kết nối, request, tài nguyên mở và thực thể phụ thuộc ngữ cảnh
+# Avoid Storing Connections, Requests, Open Resources, and Context-Bound Entities
 
-Spring Session cho phép ứng dụng giữ dữ liệu qua nhiều HTTP request bằng các thuộc tính của `HttpSession` hoặc `WebSession`. Khi dùng Redis, JDBC hay một repository dùng chung khác, dữ liệu phiên phải được chuyển thành dạng mà repository có thể lưu và khôi phục. Vì vậy, một thuộc tính session không chỉ cần dùng được trong request hiện tại; nó còn phải có thể serialize, tồn tại độc lập với vòng đời request và được đọc an toàn từ instance khác.
+Spring Session allows an application to retain data across multiple HTTP requests via `HttpSession` or `WebSession` attributes. When using Redis, JDBC, or another shared repository, session data must be converted into a form that the repository can store and restore. Consequently, a session attribute must not merely work inside the current request; it must also be serializable, exist independently of the request lifecycle, and be safely readable from another instance.
 
-Không lưu trực tiếp các đối tượng gắn với tài nguyên đang mở hoặc ngữ cảnh thực thi như `HttpServletRequest`, `HttpServletResponse`, JDBC `Connection`, `EntityManager`, Hibernate `Session`, stream, socket, file handle, thread hay thực thể ORM còn phụ thuộc persistence context. Các đối tượng này thường không serialize được; ngay cả khi một thư viện có thể serialize một phần, chúng vẫn có thể chứa tham chiếu tới container, transaction, connection pool hoặc tài nguyên chỉ tồn tại trong một tiến trình. Hãy lưu định danh và dữ liệu nhỏ, ổn định; khi request mới đến, dùng định danh đó để nạp tài nguyên hoặc thực thể trong đúng request và transaction.
+Never directly store objects tied to open resources or execution contexts, such as `HttpServletRequest`, `HttpServletResponse`, JDBC `Connection`, `EntityManager`, Hibernate `Session`, streams, sockets, file handles, threads, or ORM entities still bound to a persistence context. These objects are usually non-serializable; even if a library manages to serialize part of them, they may still carry references to a container, transaction, connection pool, or process-local resource. Store identifiers and small, stable data; when a new request arrives, use those identifiers to load resources or entities inside the proper request and transaction.
 
-## 1. Vì sao session cần dữ liệu có thể tồn tại độc lập?
+## 1. Why Does Session Data Need to Exist Independently?
 
-Trong ứng dụng chạy một máy chủ, đôi khi lập trình viên có thể vô tình dựa vào object còn nằm trong heap của một process. Với Spring Session, phiên có thể được lưu trong Redis hoặc JDBC và được khôi phục bởi một instance khác. Điều này làm rõ yêu cầu: session attributes phải là dữ liệu có thể chuyển qua ranh giới request, process và thời gian.
+In a single-server application, developers sometimes inadvertently rely on objects remaining on a single process's heap. With Spring Session, sessions can be stored in Redis or JDBC and restored by a different instance. This makes the requirement explicit: session attributes must be data capable of crossing request, process, and time boundaries.
 
-Ví dụ, request A lấy một `OrderEntity` từ JPA repository. Entity có thể chứa lazy proxy, tham chiếu tới persistence context hoặc quan hệ hai chiều tới nhiều entity khác. Nếu lưu nguyên entity vào session, request B có thể được xử lý bởi instance khác, nơi không còn `EntityManager` của request A. Khi mã truy cập thuộc tính lazy, ứng dụng có thể gặp `LazyInitializationException`; nếu serializer cố duyệt object graph, nó có thể tải quá nhiều dữ liệu hoặc gặp vòng tham chiếu.
+For example, request A loads an `OrderEntity` from a JPA repository. The entity may contain lazy proxies, a reference to the persistence context, or bidirectional relationships to many other entities. Storing the raw entity in the session means request B could land on another instance where request A's `EntityManager` no longer exists. When code accesses a lazy attribute, the application can throw `LazyInitializationException`; if the serializer attempts to traverse the object graph, it may load excessive data or hit circular references.
 
-Tương tự, một `Connection` được lấy từ connection pool chỉ có ý nghĩa trong khoảng thời gian được cấp phát và thường phải được đóng/trả về pool sau khi transaction hoặc thao tác hoàn tất. Lưu connection vào session có thể giữ tài nguyên quá lâu, không thể serialize và không thể sử dụng an toàn ở instance khác.
+Similarly, a `Connection` borrowed from a connection pool is only valid for its allocated span and must normally be closed/returned to the pool once the transaction or operation completes. Storing a connection in the session can hold the resource too long, fail serialization, and cannot be used safely on another instance.
 
-Nguyên tắc thiết kế là:
+The design principle is:
 
-- Session giữ trạng thái nghiệp vụ nhỏ cần thiết qua request, ví dụ ID của giỏ hàng, lựa chọn giao diện hoặc mã luồng xử lý.
-- Database và dịch vụ chuyên trách giữ dữ liệu bền vững, giao dịch và tài nguyên có vòng đời riêng.
-- Mỗi request mở, sử dụng và giải phóng tài nguyên trong đúng phạm vi quản lý của framework.
-- Request tiếp theo nạp lại dữ liệu cần thiết bằng ID, rồi chuyển thành DTO phù hợp với màn hình hoặc thao tác.
+- Sessions hold small business state needed across requests, such as a cart ID, UI preference, or workflow identifier.
+- Databases and dedicated services hold durable data, transactions, and resources with their own lifecycles.
+- Each request opens, uses, and releases resources within the framework-managed scope.
+- The next request reloads required data by ID, then maps it to a DTO suited to the screen or operation.
 
-## 2. Những loại đối tượng không nên đặt trong session
+## 2. Categories of Objects That Should Not Be Placed in Sessions
 
-| Loại đối tượng | Ví dụ | Vì sao không phù hợp |
+| Object Category | Examples | Why Unsuitable |
 | --- | --- | --- |
-| Servlet request/response | `HttpServletRequest`, `HttpServletResponse`, `ServletInputStream` | Gắn với một request/response cụ thể và vòng đời do container quản lý |
-| JDBC resource | `Connection`, `Statement`, `ResultSet` | Gắn với pool, transaction và trạng thái kết nối của một process |
-| JPA/Hibernate context | `EntityManager`, Hibernate `Session`, `PersistenceContext` | Quản lý identity map, dirty checking và lazy loading trong một transaction/context |
-| ORM entity phụ thuộc context | Entity có lazy proxy hoặc quan hệ lớn | Có thể chứa proxy, object graph lớn, trạng thái stale hoặc tham chiếu không serialize được |
-| I/O đang mở | `InputStream`, `OutputStream`, `Reader`, `Writer`, `Socket`, channel | Đại diện cho tài nguyên đang hoạt động, không phải dữ liệu có thể khôi phục từ session |
-| Tài nguyên hệ điều hành | `File`, file descriptor, lock, process handle | Phụ thuộc máy, đường dẫn, quyền và vòng đời của process hiện tại |
-| Đối tượng thực thi đồng thời | `Thread`, `ExecutorService`, `Future`, lock, semaphore | Không thể khôi phục ngữ nghĩa thực thi an toàn ở request hoặc instance khác |
-| Đối tượng framework theo request | Request context, transaction synchronization, security helper tạm thời | Có thể giữ tham chiếu tới thread, container hoặc tài nguyên có vòng đời ngắn |
+| Servlet request/response | `HttpServletRequest`, `HttpServletResponse`, `ServletInputStream` | Tied to a specific request/response and container-managed lifecycle |
+| JDBC resources | `Connection`, `Statement`, `ResultSet` | Tied to a single process's pool, transaction, and connection state |
+| JPA/Hibernate context | `EntityManager`, Hibernate `Session`, `PersistenceContext` | Manages identity map, dirty checking, and lazy loading within one transaction/context |
+| Context-bound ORM entities | Entities with lazy proxies or large graphs | Can carry proxies, large object graphs, stale state, or non-serializable references |
+| Open I/O | `InputStream`, `OutputStream`, `Reader`, `Writer`, `Socket`, channels | Represents active live resources, not state restorable from a session |
+| OS resources | `File`, file descriptors, locks, process handles | Dependent on host machine, paths, permissions, and current process lifecycle |
+| Concurrency primitives | `Thread`, `ExecutorService`, `Future`, locks, semaphores | Execution semantics cannot be safely restored on another request or instance |
+| Per-request framework objects | Request context, transaction synchronization, temporary security helpers | Can retain references to threads, containers, or short-lived resources |
 
-Không nên dùng khả năng `Serializable` của một lớp làm tiêu chí duy nhất. Một object có thể triển khai `Serializable` nhưng vẫn chứa trạng thái không có ý nghĩa khi khôi phục, dữ liệu quá lớn, tham chiếu tới tài nguyên bên ngoài hoặc cấu trúc không tương thích giữa các phiên bản ứng dụng.
+Do not use whether a class implements `Serializable` as the sole criterion. An object can implement `Serializable` yet still contain meaningless state when restored, excessive payload size, references to external resources, or a structure incompatible across application versions.
 
-Spring Security có thể lưu `SecurityContext` vào session như một phần của cơ chế đăng nhập dựa trên session. Đây là tích hợp được framework thiết kế để quản lý. Không nên tự sao chép các object authentication tùy biến hoặc token thô vào session ngoài cơ chế bảo mật đã cấu hình; hãy dùng `SecurityContextRepository` và các thành phần Spring Security phù hợp.
+Spring Security may store `SecurityContext` in the session as part of session-based authentication. This is an integration designed for the framework to manage. Do not manually copy custom authentication objects or raw tokens into the session outside the configured security mechanism; use `SecurityContextRepository` and appropriate Spring Security components.
 
-## 3. Request và response chỉ tồn tại trong một lượt xử lý
+## 3. Requests and Responses Exist Only for One Processing Turn
 
-`HttpServletRequest` và `HttpServletResponse` do Servlet container tạo cho từng request. Chúng cung cấp header, parameter, body, cookie, địa chỉ client và khả năng ghi response. Khi request kết thúc, container có thể tái sử dụng hoặc giải phóng các cấu trúc nội bộ. Không được coi request/response là object dữ liệu có thể giữ lại để sử dụng trong request sau.
+`HttpServletRequest` and `HttpServletResponse` are created by the Servlet container per request. They expose headers, parameters, body, cookies, client address, and response writing. When the request finishes, the container may reuse or release internal structures. Never treat request/response objects as data objects that can be retained for later requests.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 @PostMapping("/remember-request")
@@ -49,9 +49,9 @@ public void rememberRequest(HttpServletRequest request) {
 }
 ```
 
-Ví dụ này đưa một object gắn với container vào session. Repository có thể thất bại khi serialize; nếu một cơ chế tùy biến giữ được tham chiếu trong bộ nhớ, request tiếp theo vẫn không có quyền dùng request cũ như request hiện hành.
+This example places a container-bound object into the session. The repository may fail during serialization; even if a custom mechanism kept the reference in memory, the subsequent request has no valid way to use the old request as the current request.
 
-Hãy trích xuất giá trị cần giữ thành dữ liệu đơn giản:
+Extract only the values you need to keep as simple data:
 
 ```java
 @PostMapping("/remember-search")
@@ -62,17 +62,17 @@ public String rememberSearch(@RequestParam String keyword,
 }
 ```
 
-Nếu cần giữ thông tin về request để xử lý sau, chỉ lưu các trường đã được chọn lọc và chuẩn hóa, chẳng hạn mã correlation, URI nội bộ đã kiểm tra hoặc tham số tìm kiếm. Không lưu toàn bộ header, cookie, request body hoặc thông tin xác thực vào session. Những dữ liệu này có thể chứa bí mật, dữ liệu cá nhân hoặc nội dung lớn.
+If you must keep information about a request for later processing, store only selected and normalized fields, such as a correlation ID, a validated internal URI, or a search parameter. Never store full headers, cookies, request bodies, or credentials in the session. Those can contain secrets, personal data, or large payloads.
 
-Đối với xử lý bất đồng bộ, không đưa request/response vào tác vụ chạy nền rồi lưu chúng trong session. Hãy sao chép các giá trị cần thiết sang command/DTO bất biến, sau đó truyền DTO cho tác vụ. Nếu cần tiếp tục một quy trình sau khi request kết thúc, lưu trạng thái công việc và mã công việc trong database hoặc job store; request sau tra cứu trạng thái theo mã đó.
+For asynchronous processing, do not pass request/response into background tasks and store them in the session. Copy required values into an immutable command/DTO, then pass the DTO to the task. If a workflow must continue after the request finishes, store job state and job ID in a database or job store; subsequent requests look up status by that ID.
 
-## 4. Không lưu connection, transaction hoặc EntityManager
+## 4. Never Store Connections, Transactions, or EntityManager
 
-Một JDBC `Connection` thường được cấp phát từ pool trong phạm vi transaction hoặc thao tác dữ liệu. Khi hoàn tất, ứng dụng trả connection về pool. Đối tượng connection không phải dữ liệu; nó là handle tới tài nguyên đang hoạt động trong một process. Lưu nó vào session có thể khiến connection bị giữ qua nhiều request, gây cạn pool, deadlock hoặc lỗi serialize.
+A JDBC `Connection` is normally borrowed from a pool for the scope of a transaction or data operation. Upon completion, the application returns the connection to the pool. A connection object is not data; it is a handle to a live resource inside one process. Storing it in a session can hold connections across requests, causing pool exhaustion, deadlocks, or serialization failures.
 
-Tương tự, `EntityManager` và Hibernate `Session` quản lý persistence context: entity được theo dõi, trạng thái dirty, cache cấp một và quan hệ lazy. Persistence context được thiết kế theo phạm vi giao dịch/unit of work, không phải vòng đời người dùng đăng nhập. Giữ nó trong session có thể làm entity stale, giữ tham chiếu lớn và vi phạm ranh giới transaction.
+Similarly, `EntityManager` and Hibernate `Session` manage the persistence context: tracked entities, dirty state, first-level cache, and lazy relationships. A persistence context is designed around transaction/unit-of-work scope, not a user's login lifetime. Keeping it in a session causes stale entities, retains large references, and violates transaction boundaries.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 @Transactional
@@ -82,9 +82,9 @@ public void saveContextInHttpSession(HttpSession httpSession) {
 }
 ```
 
-Ngay cả khi đoạn mã có thể lấy được `EntityManager`, việc lưu nó vào session là sai vòng đời. Hãy để Spring quản lý transaction và persistence context thông qua `@Transactional` và dependency injection.
+Even when code can obtain an `EntityManager`, storing it in the session violates its lifecycle. Let Spring manage transactions and persistence contexts via `@Transactional` and dependency injection.
 
-Ví dụ đúng: lưu ID của đối tượng cần tiếp tục làm việc, rồi nạp entity trong transaction mới:
+Correct example: store the ID of the object to continue working on, then reload the entity in a fresh transaction:
 
 ```java
 @Service
@@ -109,47 +109,47 @@ class OrderQueryService {
 }
 ```
 
-Session chỉ cần lưu `orderId` nếu người dùng cần quay lại đơn hàng đó. Mỗi request gọi service, service mở transaction phù hợp, nạp entity và chuyển thành `OrderSummary`. Transaction kết thúc sau khi dữ liệu cần thiết đã được chuyển thành DTO.
+The session only needs to store `orderId` if the user needs to return to that order. Each request invokes the service, which opens an appropriate transaction, loads the entity, and maps it to `OrderSummary`. The transaction finishes once the required data has been converted into a DTO.
 
-## 5. Entity ORM và lazy proxy
+## 5. ORM Entities and Lazy Proxies
 
-JPA entity có thể triển khai `Serializable`, nhưng điều đó không biến entity thành session DTO tốt. Entity thường mô tả mô hình persistence, có thể chứa:
+A JPA entity may implement `Serializable`, yet that does not make an entity a good session DTO. Entities typically model persistence structures and can contain:
 
-- Quan hệ `@OneToMany`, `@ManyToOne`, `@ManyToMany` tạo object graph lớn hoặc vòng tham chiếu.
-- Lazy proxy phụ thuộc provider và persistence context.
-- Trạng thái dirty hoặc snapshot do Hibernate theo dõi.
-- Collection wrapper đặc thù của ORM.
-- Thuộc tính nhạy cảm hoặc trường nội bộ không cần gửi qua session.
+- `@OneToMany`, `@ManyToOne`, `@ManyToMany` associations creating large object graphs or circular references.
+- Lazy proxies tied to the ORM provider and persistence context.
+- Dirty tracking state or snapshots managed by Hibernate.
+- ORM-specific collection wrappers.
+- Sensitive attributes or internal fields unnecessary for session transport.
 
-Nếu serialize entity, có thể phát sinh lỗi khi proxy không serialize được, dữ liệu bị tải ngoài ý muốn hoặc session phình to. Nếu deserialize thành công, entity vẫn là dữ liệu tách rời khỏi persistence context cũ. Thay đổi object đó không tự động được JPA ghi xuống database; ứng dụng phải nạp entity trong transaction hiện tại và cập nhật thông qua repository/service.
+Serializing an entity can fail on unserializable proxies, trigger unintended data loading, or bloat the session. Even if deserialization succeeds, the entity remains detached from the old persistence context. Mutating that object will not automatically persist to the database; the application must load the entity inside a current transaction and update it through a repository/service.
 
-Ví dụ không nên làm:
+Anti-pattern:
 
 ```java
 OrderEntity order = orderRepository.findById(orderId).orElseThrow();
 session.setAttribute("currentOrder", order);
 ```
 
-Thay bằng một trong hai cách:
+Replace with one of two options:
 
 ```java
 session.setAttribute("currentOrderId", orderId);
 ```
 
-Hoặc nếu giao diện cần snapshot nhỏ và không nhạy cảm:
+Or if the UI needs a small, non-sensitive snapshot:
 
 ```java
 OrderSummary summary = orderQueryService.loadSummary(orderId);
 session.setAttribute("currentOrderSummary", summary);
 ```
 
-DTO snapshot chỉ nên dùng cho thông tin cần hiển thị tạm thời. Khi cần cập nhật đơn hàng, nạp lại entity theo ID trong transaction để xác minh quyền sở hữu, trạng thái hiện tại và điều kiện nghiệp vụ. Không tin một snapshot cũ trong session làm nguồn chân lý cho giá, số lượng tồn kho, trạng thái thanh toán hoặc quyền truy cập.
+A DTO snapshot should only be used for temporary display information. When updating an order, reload the entity by ID inside a transaction to verify ownership, current status, and business rules. Never trust an old session snapshot as the source of truth for prices, inventory counts, payment status, or access permissions.
 
-## 6. Tài nguyên mở phải có chủ sở hữu và điểm kết thúc rõ ràng
+## 6. Open Resources Must Have Clear Ownership and Closing Points
 
-Các tài nguyên như stream, socket, file handle và lock có vòng đời riêng. Chúng thường phải được mở, sử dụng và đóng trong cùng một luồng công việc hoặc một phạm vi quản lý xác định. Session có thể tồn tại hàng phút hoặc hàng giờ; tài nguyên mở không nên bị giữ lâu như vậy.
+Resources like streams, sockets, file handles, and locks have distinct lifecycles. They must normally be opened, used, and closed within the same execution flow or bounded management scope. A session can live for minutes or hours; open resources should never be held that long.
 
-Ví dụ đọc file nên dùng try-with-resources:
+File reads should use try-with-resources:
 
 ```java
 byte[] preview;
@@ -160,37 +160,37 @@ try (InputStream input = fileStorage.open(documentId)) {
 session.setAttribute("documentPreview", preview);
 ```
 
-Ở đây chỉ dữ liệu preview nhỏ được giữ lại; `InputStream` được đóng trước khi request kết thúc. Với file lớn, tốt hơn nên lưu `documentId` hoặc object key và đọc lại từ storage khi cần, thay vì lưu cả byte array vào session.
+Here only a small preview payload is kept; `InputStream` closes before the request finishes. For larger files, store `documentId` or an object key and read from storage again when needed rather than placing raw byte arrays into the session.
 
-Không lưu `Socket` để tiếp tục giao tiếp ở request sau. Dùng dịch vụ messaging hoặc connection manager có vòng đời và cơ chế reconnect riêng. Không lưu `Lock` hoặc `Semaphore` trong session để đồng bộ giữa các instance; các primitive đồng bộ trong JVM không tạo ra khóa phân tán. Nếu nghiệp vụ cần lock phân tán, dùng cơ chế chuyên trách có lease, timeout và xử lý mất kết nối.
+Never store a `Socket` to resume communication on a later request. Use a messaging service or connection manager with its own lifecycle and reconnect logic. Never store a `Lock` or `Semaphore` in a session to synchronize across instances; in-JVM synchronization primitives do not create distributed locks. If business logic needs distributed locking, use a dedicated mechanism with leases, timeouts, and disconnect handling.
 
-## 7. Chọn giữa ID, DTO và trạng thái nhỏ
+## 7. Choosing Between IDs, DTOs, and Small State
 
-Khi quyết định một thuộc tính có nên nằm trong session hay không, hãy xác định chính xác request tiếp theo cần biết điều gì.
+When deciding whether an attribute belongs in a session, identify precisely what the next request needs to know.
 
-| Dữ liệu cần giữ | Cách lưu phù hợp | Cách dùng ở request sau |
+| Data to Retain | Suitable Storage | How Next Request Uses It |
 | --- | --- | --- |
-| Đơn hàng đang xem | `orderId` | Nạp đơn hàng và kiểm tra quyền sở hữu |
-| Giỏ hàng nhỏ cần tiếp tục chỉnh sửa | Danh sách product ID và quantity | Xác minh sản phẩm/giá/tồn kho từ database trước khi thanh toán |
-| Bộ lọc tìm kiếm | DTO nhỏ gồm keyword, sort, page | Xây dựng truy vấn mới theo điều kiện đã lưu |
-| Tệp đang xử lý | Storage key hoặc job ID | Mở lại tệp hoặc tra cứu trạng thái job |
-| Kết quả hiển thị tạm thời | DTO snapshot nhỏ | Hiển thị như snapshot; nạp lại nguồn chính khi cần hành động |
-| JDBC connection | Không lưu | Lấy từ datasource trong transaction mới |
-| `HttpServletRequest` | Không lưu | Đọc request hiện tại; chỉ trích xuất trường cần thiết |
-| JPA entity/proxy | Không lưu trực tiếp | Nạp lại entity theo ID trong transaction |
+| Currently viewed order | `orderId` | Loads order and checks ownership |
+| Small cart being edited | List of product IDs and quantities | Verifies products/prices/stock from database before checkout |
+| Search filters | Small DTO with keyword, sort, page | Builds a new query from saved criteria |
+| File being processed | Storage key or job ID | Reopens file or checks job status |
+| Temporary display result | Small snapshot DTO | Displays as snapshot; reloads primary source for actions |
+| JDBC connection | Do not store | Borrows from data source inside a fresh transaction |
+| `HttpServletRequest` | Do not store | Reads current request; extracts only needed fields |
+| JPA entity/proxy | Do not store directly | Reloads entity by ID inside a transaction |
 
-Một DTO session tốt thường có các đặc điểm:
+A sound session DTO typically has these characteristics:
 
-- Chỉ chứa dữ liệu thực sự cần giữa các request.
-- Có kích thước nhỏ, không giữ object graph lớn.
-- Không chứa handle tới tài nguyên hoặc đối tượng framework có vòng đời ngắn.
-- Có cấu trúc ổn định và tương thích với serializer đang dùng.
-- Không chứa bí mật hoặc dữ liệu nhạy cảm không cần thiết.
-- Có thể được đọc bởi các instance khác trong cùng phiên bản hoặc giai đoạn rolling deployment.
+- Contains only data genuinely needed across requests.
+- Small size, holding no large object graph.
+- Contains no resource handles or short-lived framework objects.
+- Stable structure compatible with the active serializer.
+- Free of unnecessary secrets or sensitive data.
+- Readable by other instances running the same version or within a rolling deployment window.
 
-## 8. Ví dụ: lưu trạng thái giỏ hàng nhỏ thay vì entity và resource
+## 8. Example: Storing Compact Cart State Instead of Entities and Resources
 
-Ví dụ sau dùng DTO đơn giản cho session. Các kiểu được đánh dấu `Serializable` để phù hợp với những cấu hình serializer dựa trên Java serialization; nếu ứng dụng dùng JSON hoặc serializer khác, cần bảo đảm các kiểu này tương thích với serializer đó.
+The following example uses simple DTOs for a session. Types are marked `Serializable` to work with Java-serialization-based configurations; if the application uses JSON or another serializer, ensure these types are compatible with that serializer.
 
 ```java
 import java.io.Serializable;
@@ -208,7 +208,7 @@ public record CartState(List<CartLineState> lines)
 }
 ```
 
-Controller lưu trạng thái nhỏ:
+Controller storing compact state:
 
 ```java
 @PostMapping("/cart/items")
@@ -228,15 +228,15 @@ public String addItem(@RequestParam Long productId,
 }
 ```
 
-Khi hiển thị hoặc thanh toán, service phải nạp lại dữ liệu sản phẩm từ database để xác minh sản phẩm còn tồn tại, giá hiện tại và số lượng hợp lệ. Không lấy giá do trình duyệt gửi hoặc snapshot trong session làm nguồn quyết định thanh toán.
+When displaying or checking out, the service must reload product data from the database to verify that products still exist, check current prices, and validate quantities. Never treat browser-submitted prices or session snapshots as authoritative for payment decisions.
 
-Trong ví dụ thực tế, cần gộp dòng sản phẩm trùng ID, giới hạn số dòng và quantity, kiểm tra input và tránh session quá lớn. Đối với giỏ hàng có ý nghĩa nghiệp vụ hoặc cần tồn tại qua nhiều thiết bị, nên lưu giỏ hàng trong database theo user/cart ID; session chỉ giữ cart ID hoặc thông tin tham chiếu.
+In a real application, merge duplicate product IDs, cap line count and quantities, validate inputs, and prevent unbounded session growth. For carts with long-term business significance or cross-device persistence, store the cart in the database keyed by user/cart ID; keep only the cart ID or reference info in the session.
 
-## 9. Phạm vi request, session-scoped bean và các annotation MVC
+## 9. Request Scope, Session-Scoped Beans, and MVC Annotations
 
-Spring MVC có một số cơ chế tiện lợi có thể đưa dữ liệu vào session. Ví dụ `@SessionAttributes` giữ các model attribute được chỉ định giữa nhiều request trong một controller flow; `@SessionAttribute` đọc một thuộc tính đã có trong session. Các cơ chế này không làm object trở nên an toàn để serialize. Nếu model attribute là entity, request, stream hoặc connection, vấn đề vẫn tồn tại.
+Spring MVC offers convenient mechanisms that place data into sessions. For instance, `@SessionAttributes` preserves specified model attributes across multiple requests in a controller flow; `@SessionAttribute` reads an existing session attribute. These mechanisms do not make objects safe to serialize. If a model attribute is an entity, request, stream, or connection, the problem remains.
 
-Ví dụ:
+Example:
 
 ```java
 @Controller
@@ -250,70 +250,70 @@ class CheckoutController {
 }
 ```
 
-`CheckoutState` cần là DTO nhỏ, chứa các giá trị như bước checkout, lựa chọn giao hàng hoặc ID tham chiếu. Không thêm `EntityManager`, `OrderEntity` với lazy relations hoặc request hiện tại vào object này.
+`CheckoutState` must be a small DTO holding values such as checkout step, delivery option, or reference IDs. Do not add `EntityManager`, `OrderEntity` with lazy relations, or the current request to this object.
 
-Tương tự, bean có scope `session` có vòng đời dài hơn request và có thể được giữ trong session context. Các field của bean không nên giữ request, response, transaction hoặc tài nguyên mở. Nếu cần dùng request-scoped dependency, hãy để Spring giải quyết dependency theo đúng scope trong request hiện tại; không sao chép target object của request scope vào session-scoped bean.
+Similarly, a `session`-scoped bean outlives a single request and may be retained in the session context. Its fields must not hold requests, responses, transactions, or open resources. If you need a request-scoped dependency, let Spring resolve that dependency in the active request's scope; never copy a request-scoped target object into a session-scoped bean.
 
-Khi quy trình kết thúc, dùng cơ chế phù hợp như `SessionStatus#setComplete()` cho `@SessionAttributes`, hoặc xóa thuộc tính session không còn cần thiết. Dọn trạng thái giúp giảm kích thước session và hạn chế dữ liệu cũ tồn tại lâu hơn cần thiết.
+When a workflow finishes, use the appropriate cleanup mechanism such as `SessionStatus#setComplete()` for `@SessionAttributes`, or remove unneeded session attributes. Clearing stale state reduces session size and keeps old data from lingering longer than necessary.
 
-## 10. Serialization, rolling deployment và nhiều instance
+## 10. Serialization, Rolling Deployments, and Multi-Instance Setups
 
-Với Redis/JDBC, một instance ghi session và instance khác có thể đọc lại. Vì vậy, session attributes cần tương thích qua ranh giới process. Một object chỉ hoạt động vì còn class hoặc resource trong heap của instance A sẽ không có ý nghĩa với instance B.
+With Redis/JDBC, one instance writes the session and another may read it back. Session attributes must therefore remain compatible across process boundaries. An object that works only because a class or resource lives on Instance A's heap has no meaning on Instance B.
 
-Các lỗi thường gặp gồm:
+Common errors include:
 
-- `NotSerializableException` khi serializer Java gặp object hoặc field không serialize được.
-- Lỗi serialize do object graph chứa proxy, connection, stream hoặc tham chiếu vòng phức tạp.
-- Lỗi deserialize sau deploy vì class đổi package, cấu trúc hoặc serializer format.
-- `LazyInitializationException` khi code truy cập lazy relation sau khi persistence context đã đóng.
-- Dữ liệu session quá lớn làm tăng latency, Redis memory hoặc kích thước bản ghi JDBC.
+- `NotSerializableException` when a Java serializer encounters a non-serializable object or field.
+- Serialization failures because the object graph contains proxies, connections, streams, or complex circular references.
+- Deserialization failures after deploy due to renamed packages, structural changes, or serializer format mismatches.
+- `LazyInitializationException` when code accesses lazy relations after the persistence context has closed.
+- Oversized session payloads increasing latency, Redis memory, or JDBC record sizes.
 
-Trong rolling deployment, instance phiên bản mới và cũ có thể cùng đọc session được ghi bởi nhau. Dùng DTO phiên bản hóa nếu cấu trúc cần thay đổi, giữ khả năng đọc dữ liệu cũ trong giai đoạn chuyển tiếp và không lưu class nội bộ dễ thay đổi. Khi buộc phải thay đổi format, có thể đặt version trong DTO, chuyển đổi khi đọc hoặc chủ động vô hiệu hóa session cũ theo kế hoạch đã thông báo.
+During rolling deployments, old and new instances may read sessions written by each other. Use versioned DTOs if structures must evolve, preserve backward-reading support during transition, and avoid storing fast-changing internal classes. When an incompatible format change is unavoidable, version the DTO, convert on read, or proactively invalidate old sessions according to an announced plan.
 
-Không giả định Redis serialization tự động làm object tương thích giữa mọi phiên bản. Serializer JSON cũng cần quản lý type metadata, field rename, enum value và schema evolution. Test round-trip với dữ liệu được tạo bởi phiên bản trước trước khi triển khai.
+Never assume Redis serialization automatically keeps objects compatible across versions. JSON serializers also need governance for type metadata, field renames, enum values, and schema evolution. Run round-trip tests against data created by the previous version before deploying.
 
-## 11. Xử lý lỗi và quan sát
+## 11. Error Handling and Observability
 
-Khi lỗi xuất hiện lúc lưu session, phân biệt lỗi kết nối kho dữ liệu với lỗi serialize thuộc tính. Redis có thể trả timeout trong khi object hoàn toàn hợp lệ; ngược lại, Redis vẫn hoạt động nhưng serializer có thể thất bại vì một thuộc tính không tương thích.
+When errors occur while saving a session, distinguish data-store connectivity errors from attribute serialization errors. Redis may time out while the object is completely valid; conversely, Redis may be healthy while the serializer fails on an incompatible attribute.
 
-Quy trình điều tra:
+Investigation steps:
 
-1. Xác định request nào tạo hoặc cập nhật thuộc tính gây lỗi.
-2. Xem stack trace để phân biệt lỗi serialize, deserialize, lazy loading và kết nối Redis/JDBC.
-3. Liệt kê các session attribute được ghi trong request đó; tìm object framework, entity/proxy hoặc resource.
-4. Kiểm tra kích thước object graph và serializer đang cấu hình.
-5. Thay object không phù hợp bằng ID hoặc DTO nhỏ, rồi kiểm thử đọc lại ở request mới.
-6. Nếu lỗi xuất hiện sau deploy, kiểm tra tương thích class/schema giữa các phiên bản đang chạy.
+1. Identify which request created or updated the failing attribute.
+2. Inspect the stack trace to separate serialization, deserialization, lazy loading, and Redis/JDBC connectivity failures.
+3. List session attributes written during that request; check for framework objects, entities/proxies, or resources.
+4. Inspect object graph size and active serializer configuration.
+5. Replace unsuitable objects with IDs or compact DTOs, then test reading them on a new request.
+6. If the error began after a deployment, check class/schema compatibility across running versions.
 
-Không log toàn bộ session attributes để tìm object gây lỗi. Log tên thuộc tính, loại class ở mức cần thiết, mã correlation và loại lỗi; tránh in nội dung nhạy cảm, cookie hoặc session ID đầy đủ.
+Never log full session attributes just to locate a failing object. Log the attribute name, minimal class info, correlation ID, and error type; avoid printing sensitive payloads, cookies, or full session IDs.
 
-## 12. Kiểm thử session attributes an toàn
+## 12. Testing Safe Session Attributes
 
-Kiểm thử nên xác minh rằng dữ liệu được lưu và khôi phục qua một request mới, thay vì chỉ kiểm tra object trong cùng một method.
+Tests should verify that data persists and restores across a new request rather than merely inspecting an object within one method.
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Lưu DTO nhỏ vào session | Request tiếp theo đọc lại đúng dữ liệu |
-| Lưu ID của entity | Request mới nạp entity trong transaction mới và kiểm tra quyền |
-| Thử lưu request/response | Thiết kế hoặc kiểm thử phát hiện việc lưu object không phù hợp; không để vào production |
-| Thử lưu JDBC connection hoặc stream | Không lưu tài nguyên đang mở; tài nguyên được đóng đúng phạm vi |
-| Lưu entity có lazy relation | Ứng dụng không phụ thuộc proxy/persistence context cũ |
-| Đọc session ở instance khác | DTO được deserialize đúng và không cần heap của instance ban đầu |
-| Rolling deployment | Phiên bản mới đọc được dữ liệu cũ hoặc có migration/invalidation rõ ràng |
-| Kết thúc quy trình | Thuộc tính tạm được xóa để giảm dữ liệu tồn đọng |
+| Storing a small DTO in session | Next request reads back accurate data |
+| Storing an entity ID | Next request loads the entity in a fresh transaction and verifies permissions |
+| Attempting to store request/response | Design or tests catch improper object storage before production |
+| Attempting to store JDBC connection or stream | Open resources are not stored; resources close within scope |
+| Entity with lazy relations | Application does not rely on stale proxies or persistence contexts |
+| Reading session on another instance | DTO deserializes cleanly without the original instance's heap |
+| Rolling deployment | New version reads old data or follows clear migration/invalidation |
+| Workflow completion | Temporary attributes are removed to minimize leftover data |
 
-Với Redis/JDBC thật hoặc Testcontainers, tạo session qua HTTP, lưu cookie từ response, gửi request tiếp theo và xác minh trạng thái. Để kiểm tra nhiều instance, tạo session ở instance A rồi dùng cookie đó ở instance B. Thêm test cho serializer round-trip và dữ liệu được tạo bởi phiên bản ứng dụng trước nếu hệ thống hỗ trợ rolling deployment.
+Using real Redis/JDBC or Testcontainers, create a session via HTTP, capture the cookie from the response, send a subsequent request, and verify state. To test multi-instance behavior, create the session on Instance A and replay that cookie against Instance B. Add serializer round-trip tests and tests using payloads generated by the prior application version if rolling deployments are supported.
 
-## 13. Checklist trước khi lưu một thuộc tính vào session
+## 13. Checklist Before Storing an Attribute in a Session
 
-- Đây có thực sự là dữ liệu cần tồn tại qua nhiều request không?
-- Nó có phải dữ liệu nhỏ, ổn định và có thể serialize bằng serializer đang dùng không?
-- Nó có giữ tham chiếu tới request, response, thread, transaction, connection, stream, socket, file handle hoặc lock không?
-- Nó có phải entity/proxy phụ thuộc persistence context hoặc chứa object graph lớn không?
-- Có thể lưu ID hoặc DTO thay thế không?
-- Request tiếp theo có thể nạp lại dữ liệu từ database/storage trong transaction riêng không?
-- Các instance và phiên bản ứng dụng khác nhau có thể deserialize dữ liệu không?
-- Dữ liệu có nhạy cảm hoặc cần được xóa khi quy trình kết thúc không?
-- Kích thước và thời hạn của thuộc tính có phù hợp với giới hạn session không?
+- Does this data genuinely need to survive across multiple requests?
+- Is it small, stable, and serializable by the active serializer?
+- Does it hold references to requests, responses, threads, transactions, connections, streams, sockets, file handles, or locks?
+- Is it a persistence-context-bound entity/proxy or a large object graph?
+- Can an ID or DTO be stored instead?
+- Can the next request reload authoritative data from the database/storage in its own transaction?
+- Can different instances and application versions deserialize the data?
+- Is the data sensitive, or should it be deleted when the workflow finishes?
+- Are the attribute's size and lifetime appropriate for session limits?
 
-Đối với Spring Session, session là nơi lưu trạng thái nhỏ giữa các request. Connection, request, tài nguyên mở và persistence context thuộc các vòng đời khác, nên cần được tạo và giải phóng trong đúng phạm vi. Lưu ID hoặc DTO ổn định rồi nạp lại dữ liệu ở request tiếp theo giúp session có thể serialize, chia sẻ giữa nhiều instance và vận hành an toàn với Redis hoặc JDBC.
+In Spring Session, the session is a place for compact state spanning requests. Connections, requests, open resources, and persistence contexts belong to distinct lifecycles and must be created and released within their proper scopes. Storing IDs or stable DTOs and reloading data on subsequent requests keeps sessions serializable, shareable across instances, and safe to operate with Redis or JDBC.

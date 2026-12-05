@@ -1,41 +1,41 @@
-# ApplicationEvent được phát từ module nào?
+# Which Module Publishes an ApplicationEvent?
 
-## 1. Trả lời trực tiếp
+## 1. Direct Answer
 
-Trong ứng dụng Spring Modulith, **module phát sự kiện là module chứa mã nghiệp vụ thực sự gọi phương thức `ApplicationEventPublisher.publishEvent(...)`**. Để xác định module đó, cần tìm điểm gọi `publishEvent` rồi đối chiếu package của lớp gọi với ranh giới module được Spring Modulith phát hiện.
+In a Spring Modulith application, **the module that publishes an event is the module containing the business code that actually calls `ApplicationEventPublisher.publishEvent(...)`**. To identify that module, locate the `publishEvent` call site and match the caller class's package against the module boundaries detected by Spring Modulith.
 
-Điểm dễ nhầm là có **ba vai trò độc lập**:
+A common source of confusion is that there are **three independent roles**:
 
-| Vai trò | Cách xác định | Ví dụ |
+| Role | How to identify | Example |
 | --- | --- | --- |
-| **Module phát (publisher)** | Module chứa thành phần gọi `publishEvent(...)` | `order` gọi phát `OrderCompleted` |
-| **Module sở hữu kiểu sự kiện** | Module chứa lớp/record định nghĩa payload sự kiện | `order` công bố `order.events.OrderCompleted` |
-| **Module nhận (subscriber/listener)** | Module chứa phương thức `@EventListener`, `@TransactionalEventListener` hoặc `@ApplicationModuleListener` | `inventory` xử lý `OrderCompleted` |
+| **Publishing module (publisher)** | The module containing the component that calls `publishEvent(...)` | `order` publishes `OrderCompleted` |
+| **Event-type owning module** | The module containing the class/record that defines the event payload | `order` exposes `order.events.OrderCompleted` |
+| **Receiving module (subscriber/listener)** | The module containing an `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener` method | `inventory` handles `OrderCompleted` |
 
-Ba vai trò có thể nằm ở các module khác nhau. **Tên lớp sự kiện và thuộc tính `ApplicationEvent.getSource()` không phải bằng chứng đáng tin cậy về module đã phát sự kiện**. `getSource()` chỉ phản ánh đối tượng được truyền khi tạo một `ApplicationEvent`; nó không phải metadata do Spring Modulith tự động gắn vào để chỉ ra module nguồn.
+These three roles can reside in different modules. **Neither the event class name nor `ApplicationEvent.getSource()` is reliable proof of which module published the event**. `getSource()` only reflects the object passed when constructing an `ApplicationEvent`; it is not metadata automatically attached by Spring Modulith to indicate the source module.
 
-Trong phạm vi học phần **SPRING_MODULITH_VERIFICATION_TESTING**, câu hỏi này là bước đầu để kiểm chứng ranh giới kiến trúc, quy tắc phụ thuộc giữa module và luồng sự kiện, sau đó đưa kiểm thử vào quality gate của CI.
+Within the **SPRING_MODULITH_VERIFICATION_TESTING** module, this question is the first step toward verifying architectural boundaries, inter-module dependency rules, and event flows, and then integrating those tests into CI quality gates.
 
-### Mục tiêu thực hành
+### Practical Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Chỉ ra module phát một application event bằng cách đọc code và cấu trúc package.
-2. Phân biệt việc **phát sự kiện**, **định nghĩa kiểu sự kiện** và **lắng nghe sự kiện**.
-3. Thiết kế event API để các module trao đổi mà không phụ thuộc trực tiếp vào dịch vụ nội bộ của nhau.
-4. Dùng `ApplicationModules.verify()` và `@ApplicationModuleTest` để kiểm tra cả ranh giới kiến trúc lẫn hành vi phát sự kiện.
-5. Nhận diện điểm cần chú ý khi kiểm thử sự kiện có transaction, database và listener bất đồng bộ.
+1. Identify the module that publishes an application event by reading the code and package structure.
+2. Distinguish between **publishing an event**, **defining an event type**, and **listening to an event**.
+3. Design an event API so modules communicate without directly depending on each other's internal services.
+4. Use `ApplicationModules.verify()` and `@ApplicationModuleTest` to verify both architectural boundaries and event-publishing behavior.
+5. Recognize key considerations when testing events involving transactions, databases, and asynchronous listeners.
 
-## 2. Spring ApplicationEventPublisher có thuộc một module không?
+## 2. Does Spring ApplicationEventPublisher Belong to a Module?
 
-`ApplicationEventPublisher` là cơ chế của **Spring Framework**, được Spring cung cấp qua application context. Một service thuộc module bất kỳ có thể inject publisher và gọi `publishEvent(Object)`. Vì thế:
+`ApplicationEventPublisher` is a **Spring Framework** mechanism provided by Spring through the application context. A service in any module can inject the publisher and call `publishEvent(Object)`. Therefore:
 
-- Không có một “module trung tâm” mặc định sở hữu mọi application event chỉ vì Spring quản lý publisher.
-- Đối tượng được phát **không bắt buộc kế thừa `ApplicationEvent`**. Một Java record hay POJO thông thường cũng có thể là event.
-- Spring phân phối event tới các listener phù hợp trong application context. Ranh giới module là quy tắc kiến trúc được Spring Modulith mô hình hóa và kiểm chứng; nó không biến mỗi module thành một event bus tách biệt.
-- Khi code gọi `publishEvent` qua một abstraction do nhóm dự án tự viết, cần lần theo caller nghiệp vụ. Lớp adapter chung chỉ là nơi chuyển tiếp kỹ thuật, không đủ để kết luận ai khởi phát nghiệp vụ.
+- There is no default "central module" that owns every application event just because Spring manages the publisher.
+- The published object **does not have to extend `ApplicationEvent`**. A plain Java record or POJO can also serve as an event.
+- Spring dispatches events to matching listeners in the application context. Module boundaries are architectural rules modeled and verified by Spring Modulith; they do not turn each module into an isolated event bus.
+- When code calls `publishEvent` through a custom abstraction written by the team, trace back to the business caller. A shared adapter class is only a technical forwarder and is not enough to determine which module initiated the business action.
 
-Xét ví dụ sau:
+Consider the following example:
 
 ~~~text
 com.example.shop
@@ -50,9 +50,9 @@ com.example.shop
     └── InventoryEventHandler.java
 ~~~
 
-Giả sử `ShopApplication` là lớp ứng dụng nằm trong `com.example.shop`. Với cách tổ chức module mặc định theo các package con trực tiếp, Spring Modulith nhận diện `order` và `inventory` là hai application module. Trong cấu hình tùy biến, phải kiểm tra lại cách module được khai báo thay vì suy luận chỉ từ tên thư mục.
+Assume `ShopApplication` is the application class located in `com.example.shop`. With the default module layout based on direct sub-packages, Spring Modulith detects `order` and `inventory` as two application modules. Under custom configurations, you must check how modules are declared rather than inferring them solely from directory names.
 
-### 2.1. Module order định nghĩa sự kiện
+### 2.1. The order Module Defines the Event
 
 File `order/events/OrderCompleted.java`:
 
@@ -62,18 +62,18 @@ package com.example.shop.order.events;
 public record OrderCompleted(String orderId) {}
 ~~~
 
-`OrderCompleted` là sự kiện mô tả **đơn hàng đã hoàn tất**. Tên sự kiện nên biểu đạt sự thật nghiệp vụ đã xảy ra, không ra lệnh cho module nhận gọi một thao tác cụ thể.
+`OrderCompleted` is an event describing that **an order has been completed**. Event names should express a business fact that has already happened, rather than instructing the receiving module to invoke a specific operation.
 
-Nếu kiểu sự kiện nằm trong package con `order.events` và module khác cần import nó, hãy công bố package này thành một **named interface**. File `order/events/package-info.java`:
+If the event type lives in the `order.events` sub-package and another module needs to import it, expose this package as a **named interface**. File `order/events/package-info.java`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.order.events;
 ~~~
 
-Động tác trên biến package chứa event thành một phần API được công bố có chủ đích của module `order`. Điều này quan trọng vì Spring Modulith mặc định xem các package con bên trong module là chi tiết triển khai, không tự động công bố toàn bộ chúng.
+This makes the event-containing package part of the intentionally published API of the `order` module. This is important because Spring Modulith treats sub-packages inside a module as internal implementation details by default and does not automatically expose all of them.
 
-### 2.2. Module order phát sự kiện
+### 2.2. The order Module Publishes the Event
 
 File `order/OrderService.java`:
 
@@ -96,15 +96,15 @@ public class OrderService {
 
     @Transactional
     public void completeOrder(String orderId) {
-        // Trong ứng dụng thực: kiểm tra trạng thái và lưu thay đổi đơn hàng.
+        // In a real application: validate state and persist order changes.
         events.publishEvent(new OrderCompleted(orderId));
     }
 }
 ~~~
 
-**Đáp án cho ví dụ:** `order` là module phát sự kiện, bởi vì `OrderService` thuộc package `com.example.shop.order` và chính phương thức `completeOrder` gọi `events.publishEvent(...)`. `ApplicationEventPublisher` là hạ tầng chung của Spring; nó không làm thay đổi nguồn phát ở mức nghiệp vụ.
+**Answer for the example:** `order` is the publishing module because `OrderService` belongs to the `com.example.shop.order` package and its `completeOrder` method calls `events.publishEvent(...)`. `ApplicationEventPublisher` is shared Spring infrastructure; it does not change the publishing source at the business level.
 
-### 2.3. Module inventory lắng nghe sự kiện
+### 2.3. The inventory Module Listens to the Event
 
 File `inventory/InventoryEventHandler.java`:
 
@@ -120,15 +120,15 @@ class InventoryEventHandler {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Trong ứng dụng thực: cập nhật dữ liệu tồn kho tương ứng.
+        // In a real application: update the corresponding inventory data.
         System.out.println("Order completed: " + event.orderId());
     }
 }
 ~~~
 
-`inventory` là **module nhận**. Nó import kiểu sự kiện `OrderCompleted`, nhưng không gọi trực tiếp `OrderService.completeOrder(...)` và không cần truy cập repository nội bộ của module `order`.
+`inventory` is the **receiving module**. It imports the `OrderCompleted` event type, without directly calling `OrderService.completeOrder(...)` and without needing access to the `order` module's internal repositories.
 
-Nếu muốn mô tả chặt chẽ phụ thuộc được phép của module nhận, có thể đặt trong `inventory/package-info.java`:
+If you want to explicitly declare the allowed dependencies of the receiving module, you can place this in `inventory/package-info.java`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -137,9 +137,9 @@ Nếu muốn mô tả chặt chẽ phụ thuộc được phép của module nh�
 package com.example.shop.inventory;
 ~~~
 
-Ý nghĩa: module `inventory` được phép phụ thuộc vào named interface `events` của `order`. Nếu lập trình viên vô tình import lớp triển khai nội bộ khác của `order`, bước kiểm chứng kiến trúc cần phát hiện vi phạm. Cú pháp này giả định tên module do Spring Modulith nhận diện là `order`; với tên module tùy biến, hãy sử dụng đúng tên đã khai báo.
+Meaning: the `inventory` module is allowed to depend on the `events` named interface of `order`. If a developer accidentally imports another internal implementation class from `order`, architectural verification will detect the violation. This syntax assumes the module name detected by Spring Modulith is `order`; if custom module names are used, specify the exact declared name.
 
-### 2.4. Luồng chạy
+### 2.4. Execution Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -149,34 +149,34 @@ sequenceDiagram
     participant Inventory as inventory.InventoryEventHandler
 
     Client->>Order: completeOrder("O-42")
-    Order->>Order: Cập nhật trạng thái đơn hàng
+    Order->>Order: Update order status
     Order->>Publisher: publishEvent(OrderCompleted("O-42"))
-    Note over Publisher,Inventory: @ApplicationModuleListener xử lý sau commit của transaction
+    Note over Publisher,Inventory: @ApplicationModuleListener runs after transaction commit
     Publisher-->>Inventory: OrderCompleted("O-42")
-    Inventory->>Inventory: Xử lý dữ liệu tồn kho
+    Inventory->>Inventory: Process inventory data
 ~~~
 
-Đọc sơ đồ từ trái sang phải: lời gọi xuất phát từ API, **hành vi phát** ở `order`, việc phân phối do Spring thực hiện, và phần xử lý downstream thuộc `inventory`. Đối với `@ApplicationModuleListener`, việc xử lý có ngữ nghĩa listener theo transaction và bất đồng bộ; sơ đồ diễn tả quan hệ nhân quả chứ không cam kết thời điểm hoàn thành chính xác.
+Reading the diagram from left to right: the call originates from the API, the **publishing action** happens in `order`, Spring handles dispatching, and downstream processing belongs to `inventory`. For `@ApplicationModuleListener`, execution follows transactional and asynchronous listener semantics; the diagram illustrates causality rather than guaranteeing an exact completion time.
 
-## 3. Quy trình xác định module phát trong dự án thật
+## 3. Process for Identifying the Publishing Module in a Real Project
 
-Khi nhận câu hỏi “ApplicationEvent này được phát từ module nào?”, nên làm lần lượt:
+When asked "Which module publishes this ApplicationEvent?", follow these steps in order:
 
-**Bước 1 — Tìm điểm phát.** Tìm các lời gọi `publishEvent(...)` hoặc phương thức wrapper cuối cùng gọi đến publisher. Nếu cùng một kiểu event được phát ở nhiều điểm, nó có thể có **nhiều module phát**; phải đối chiếu từng call site. Không kết luận chỉ bằng cách tìm nơi khai báo class event.
+**Step 1 — Find the publication points.** Search for `publishEvent(...)` calls or the final wrapper method calling the publisher. If the same event type is published in multiple places, it may have **multiple publishing modules**; inspect each call site. Do not draw conclusions merely by finding where the event class is declared.
 
-**Bước 2 — Xác định lớp nghiệp vụ khởi phát.** Lấy package của service, aggregate hoặc thành phần đang thực thi lời gọi. Nếu lời gọi đi qua một event dispatcher dùng chung, xem service nào đã yêu cầu dispatcher phát sự kiện và ghi rõ sự khác biệt giữa nguồn nghiệp vụ với lớp hạ tầng thực hiện lệnh.
+**Step 2 — Identify the initiating business class.** Check the package of the service, aggregate, or component executing the call. If the call goes through a shared event dispatcher, check which service instructed the dispatcher to publish the event and clearly distinguish the business source from the infrastructure class executing the call.
 
-**Bước 3 — Đối chiếu ranh giới application module.** Với cách phát hiện module mặc định, package `com.example.shop.order` và các package con thuộc module `order`. Nếu hệ thống dùng named interface, explicit module detection hoặc cấu hình package đặc biệt, hãy dựa vào mô hình `ApplicationModules` của ứng dụng để xác định chính xác.
+**Step 3 — Map against application module boundaries.** With default module detection, the `com.example.shop.order` package and its sub-packages belong to the `order` module. If the system uses named interfaces, explicit module detection, or custom package configurations, rely on the application's `ApplicationModules` model to determine it accurately.
 
-**Bước 4 — Kiểm tra kiểu sự kiện và các listener.** Xác định module sở hữu event type, nó có được công bố qua API hay không, và những module nào import type để lắng nghe. Bước này làm rõ phụ thuộc giữa module nhưng **không thay thế** bằng chứng ở bước 1 về điểm phát.
+**Step 4 — Inspect the event type and listeners.** Identify which module owns the event type, whether it is exposed via an API, and which modules import the type to listen for it. This clarifies inter-module dependencies, but **does not replace** the call-site evidence from Step 1.
 
-**Bước 5 — Kiểm chứng hành vi.** Viết test kích hoạt đúng use case và khẳng định event đã được phát. Test kiến trúc xác nhận phụ thuộc hợp lệ; test hành vi xác nhận code thực sự tạo ra event.
+**Step 5 — Verify behavior.** Write a test that triggers the exact use case and asserts that the event was published. Architecture tests confirm valid dependencies; behavioral tests confirm that the code actually produces the event.
 
-Ví dụ, nếu lớp `com.example.shop.billing.InvoiceService` gọi `publishEvent(new OrderCompleted(...))` thì **module phát tại call site đó là `billing`**, dù `OrderCompleted` được định nghĩa trong `order.events`. Khi một listener ở `inventory` nhận event rồi phát tiếp `StockReserved`, lần phát `StockReserved` có nguồn nghiệp vụ ở `inventory`.
+For example, if `com.example.shop.billing.InvoiceService` calls `publishEvent(new OrderCompleted(...))`, then **the publishing module at that call site is `billing`**, even though `OrderCompleted` is defined in `order.events`. When a listener in `inventory` receives an event and subsequently publishes `StockReserved`, that `StockReserved` publication originates from `inventory`.
 
-## 4. Kiểm chứng ranh giới bằng ApplicationModules
+## 4. Verifying Boundaries with ApplicationModules
 
-Spring Modulith cung cấp mô hình `ApplicationModules` để phát hiện module từ ứng dụng và xác minh những quy tắc phụ thuộc kiến trúc. Một bài kiểm tra độc lập có thể là:
+Spring Modulith provides the `ApplicationModules` model to discover modules from the application and verify architectural dependency rules. A standalone test can look like this:
 
 ~~~java
 package com.example.shop;
@@ -193,13 +193,13 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-Lệnh `verify()` kiểm tra các quy tắc kiến trúc mà Spring Modulith áp dụng, ví dụ phụ thuộc vòng giữa module, truy cập vào kiểu không được công bố và các ràng buộc phụ thuộc đã khai báo. Trong ví dụ, dependency từ `inventory` sang `order.events` hợp lệ khi named interface được công bố và thuộc phạm vi `allowedDependencies`.
+Calling `verify()` checks the architectural rules enforced by Spring Modulith, such as cyclic dependencies between modules, access to unexposed types, and declared dependency constraints. In the example, the dependency from `inventory` to `order.events` is valid when the named interface is exposed and included in `allowedDependencies`.
 
-**Giới hạn cần hiểu rõ:** `ApplicationModules.verify()` không chứng minh rằng một lệnh `completeOrder` đã chạy hay một event đã được phát ở runtime. Nó cũng không tự gắn module nguồn vào từng `ApplicationEvent`. Vì vậy, kiểm chứng ranh giới và kiểm thử sự kiện cần bổ sung cho nhau.
+**Important limitation to understand:** `ApplicationModules.verify()` does not prove that a `completeOrder` command ran or that an event was published at runtime. Nor does it attach a source module to each `ApplicationEvent`. Therefore, boundary verification and event testing must complement each other.
 
-## 5. Kiểm thử module phát bằng @ApplicationModuleTest
+## 5. Testing the Publishing Module with @ApplicationModuleTest
 
-Đặt test dưới package của module `order` để `@ApplicationModuleTest` xác định module đích theo vị trí test:
+Place the test under the `order` module's package so `@ApplicationModuleTest` infers the target module from the test location:
 
 ~~~java
 package com.example.shop.order;
@@ -229,53 +229,53 @@ class OrderEventTests {
 }
 ~~~
 
-Trong ví dụ này, test kiểm tra hai điều:
+In this example, the test verifies two things:
 
-1. Khi use case `OrderService.completeOrder("O-42")` chạy, có sự kiện `OrderCompleted` được công bố.
-2. Payload sự kiện có `orderId` phù hợp, giúp tránh test chỉ đếm một sự kiện không liên quan.
+1. When the `OrderService.completeOrder("O-42")` use case runs, an `OrderCompleted` event is published.
+2. The event payload has the matching `orderId`, avoiding a test that merely counts an unrelated event.
 
-`PublishedEvents` là tiện ích kiểm thử của Spring Modulith để quan sát event đã phát trong lúc thực thi test. **Test không suy ra module nguồn chỉ từ `PublishedEvents`**: chính việc gọi use case thuộc `order`, cùng bằng chứng call site `publishEvent`, mới cho phép kết luận module nguồn. Trong hệ thống thực, nên chuẩn bị dữ liệu đơn hàng và kiểm tra trạng thái lưu trữ sau khi gọi use case, thay vì để ví dụ giả lập bước ghi database.
+`PublishedEvents` is Spring Modulith's testing utility for observing events published during test execution. **The test does not deduce the source module from `PublishedEvents` alone**: invoking the use case belonging to `order`, combined with the `publishEvent` call-site evidence, is what establishes the source module. In a real system, prepare order data and assert the persisted state after calling the use case, rather than letting the example stub out the database write step.
 
-Nếu cần kiểm chứng chuỗi xử lý bởi listener bất đồng bộ, hãy dùng API `Scenario` của Spring Modulith hoặc cơ chế chờ theo điều kiện. Tránh `Thread.sleep(...)` với thời lượng cố định vì kết quả phụ thuộc tốc độ máy chạy CI.
+If you need to verify a processing chain driven by asynchronous listeners, use Spring Modulith's `Scenario` API or condition-based waiting mechanisms. Avoid fixed-duration `Thread.sleep(...)` because results depend on CI runner speed.
 
-### Kiểm thử transaction và dữ liệu
+### Testing Transactions and Data
 
-Ví dụ sử dụng `@Transactional` ở `completeOrder`. Cần phân biệt các cách lắng nghe:
+The example uses `@Transactional` on `completeOrder`. You must distinguish between listener types:
 
-| Kiểu listener | Hệ quả đối với test |
+| Listener type | Impact on tests |
 | --- | --- |
-| `@EventListener` thông thường | Mặc định xử lý đồng bộ trong luồng phát sự kiện; nếu được gọi trong transaction thì thường tham gia ngữ cảnh transaction hiện tại. |
-| `@TransactionalEventListener` với pha mặc định `AFTER_COMMIT` | Chạy sau khi transaction commit thành công; nếu không có transaction thì mặc định listener không chạy, trừ khi cấu hình fallback. |
-| `@ApplicationModuleListener` | Tiện ích Spring Modulith cho listener theo transaction, xử lý bất đồng bộ; cần kiểm thử cả việc commit và xử lý hoàn tất. |
+| Standard `@EventListener` | Runs synchronously in the publishing thread by default; if invoked inside a transaction, it typically participates in the current transaction context. |
+| `@TransactionalEventListener` with default `AFTER_COMMIT` phase | Runs after the transaction commits successfully; if there is no active transaction, the listener does not run by default unless fallback execution is configured. |
+| `@ApplicationModuleListener` | Spring Modulith's convenience annotation for transactional, asynchronously processed listeners; requires testing both the commit and completion of processing. |
 
-Vì vậy, một test có `@Transactional` nhưng cuối test rollback có thể **không kích hoạt** listener `AFTER_COMMIT`. Để kiểm tra hiệu ứng downstream, cần bảo đảm transaction thực sự commit, có dữ liệu test phù hợp, và chờ kết quả xử lý bất đồng bộ. Khi kiểm tra dữ liệu của module nhận, dùng integration test phù hợp với database và cấu hình transaction thực tế.
+Therefore, a `@Transactional` test that rolls back at the end may **fail to trigger** an `AFTER_COMMIT` listener. To verify downstream effects, ensure the transaction actually commits, provide appropriate test data, and wait for asynchronous processing to complete. When verifying data in the receiving module, use integration tests tailored to the real database and transaction configuration.
 
-Nếu ứng dụng bật **Event Publication Registry** của Spring Modulith cùng hạ tầng lưu trữ tương ứng, còn có thể kiểm tra việc ghi nhận và hoàn tất các lần phát tới transactional listener. Registry giúp theo dõi quá trình giao sự kiện cho listener, nhưng **không thay thế** phép xác định module đã gọi `publishEvent`; cơ chế lưu trữ, retry và hoàn tất tùy thuộc cấu hình ứng dụng.
+If the application enables Spring Modulith's **Event Publication Registry** along with its corresponding storage infrastructure, you can also inspect the recording and completion of publications delivered to transactional listeners. The registry helps track event delivery to listeners, but **does not replace** identifying which module called `publishEvent`; persistence, retry, and completion mechanisms depend on the application configuration.
 
-## 6. Đưa kiểm chứng vào quality gate CI
+## 6. Integrating Verification into CI Quality Gates
 
-Đối với module học chuyên về verification/testing, một quality gate hữu ích cần bao phủ **kiến trúc** và **hành vi**:
+For a learning module focused on verification/testing, an effective quality gate needs to cover both **architecture** and **behavior**:
 
-| Kiểm tra trong CI | Mục đích | Tín hiệu thất bại |
+| Check in CI | Purpose | Failure signal |
 | --- | --- | --- |
-| `ApplicationModules.of(...).verify()` | Ngăn phụ thuộc vòng và truy cập API nội bộ trái quy tắc | `inventory` import trực tiếp một implementation class của `order` |
-| `@ApplicationModuleTest` + `PublishedEvents` | Xác minh use case của module nguồn phát đúng event và payload | `completeOrder` bị sửa và quên gọi `publishEvent` |
-| Integration test với listener và database | Kiểm tra hiệu ứng sau commit trên dữ liệu thực | Event được phát nhưng transaction rollback hoặc listener không cập nhật dữ liệu |
+| `ApplicationModules.of(...).verify()` | Prevent cyclic dependencies and unauthorized access to internal APIs | `inventory` directly imports an implementation class from `order` |
+| `@ApplicationModuleTest` + `PublishedEvents` | Verify the source module's use case publishes the right event and payload | `completeOrder` is modified and forgets to call `publishEvent` |
+| Integration test with listeners and database | Verify post-commit effects on real data | Event is published but the transaction rolls back or the listener fails to update data |
 
-Cho các test này chạy qua tác vụ test chuẩn của dự án trong CI (chẳng hạn `test` đối với Gradle hoặc Maven). Nếu một test thất bại, pipeline phải báo lỗi; như vậy thay đổi về phụ thuộc module hoặc luồng event sẽ bị phát hiện trước khi tích hợp.
+Run these tests through the project's standard test task in CI (such as `test` for Gradle or Maven). If any test fails, the pipeline must fail; this ensures changes to module dependencies or event flows are caught before integration.
 
-### Những ngộ nhận thường gặp
+### Common Misconceptions
 
-- **“Event nằm trong package order, chắc chắn order phát.”** Chưa đủ. Một lớp trong module khác vẫn có thể phát cùng một kiểu event; cần kiểm tra call site.
-- **“Bean ApplicationEventPublisher do Spring tạo nên sự kiện thuộc Spring hoặc infrastructure.”** Publisher là cơ chế phân phối; ý nghĩa nguồn phát phụ thuộc use case gọi nó.
-- **“Subscriber import sự kiện thì đã vi phạm ranh giới module.”** Phụ thuộc vào kiểu event công khai có thể là hợp lệ; cần thiết kế API và kiểm chứng bằng `ApplicationModules`.
-- **“Test kiến trúc pass là event đã được phát.”** Sai: `verify()` chỉ kiểm tra mô hình phụ thuộc. Test hành vi mới xác nhận event được xuất bản.
-- **“Gọi publishEvent là listener sau commit chắc chắn chạy ngay.”** Không đúng. Thời điểm xử lý phụ thuộc loại listener, transaction, cơ chế async và cấu hình.
-- **“ApplicationEvent tự mang tên module phát.”** Không có metadata module nguồn như vậy theo mặc định. Nếu cần audit runtime, ứng dụng phải thiết kế metadata nguồn rõ ràng, nhưng metadata đó vẫn cần được đối chiếu với call site khi kiểm chứng kiến trúc.
+- **"The event is in the order package, so order must be publishing it."** Not necessarily. A class in another module can still publish the same event type; check the call sites.
+- **"The ApplicationEventPublisher bean is created by Spring, so the event belongs to Spring or infrastructure."** The publisher is the dispatch mechanism; the publishing source meaning depends on the use case calling it.
+- **"A subscriber importing an event already violates module boundaries."** Depending on a public event type can be valid; design the API properly and verify it with `ApplicationModules`.
+- **"Passing the architecture test means the event was published."** False: `verify()` only checks the dependency model. Behavioral tests are what confirm the event is published.
+- **"Calling publishEvent means an after-commit listener runs immediately."** Incorrect. Execution timing depends on listener type, transaction state, async mechanisms, and configuration.
+- **"ApplicationEvent automatically carries the publishing module's name."** No such source-module metadata exists by default. If runtime auditing is needed, the application must explicitly design source metadata, and that metadata must still be cross-checked against call sites during architectural verification.
 
-## 7. Bài tập tự kiểm tra
+## 7. Self-Check Exercise
 
-Cho ba module `catalog`, `checkout`, `notification`:
+Given three modules `catalog`, `checkout`, and `notification`:
 
 ~~~java
 // com.example.shop.catalog.events.PriceChanged
@@ -286,21 +286,21 @@ events.publishEvent(new PriceChanged("SKU-1", 120_000L));
 
 // com.example.shop.notification.PriceChangeListener
 @EventListener
-void on(PriceChanged event) { /* gửi thông báo */ }
+void on(PriceChanged event) { /* send notification */ }
 ~~~
 
-Hãy trả lời: module nào **phát** event ở đoạn code trên; module nào **sở hữu kiểu event**; module nào **nhận** event; và vì sao một test chỉ có `ApplicationModules.verify()` không chứng minh thông báo đã được gửi?
+Answer the following: which module **publishes** the event in the snippet above; which module **owns the event type**; which module **receives** the event; and why does a test containing only `ApplicationModules.verify()` not prove that the notification was sent?
 
-**Đáp án:** `checkout` phát vì `CheckoutService` chứa call site; `catalog` sở hữu `PriceChanged`; `notification` nhận qua `@EventListener`. Test `verify()` chỉ xác nhận quan hệ phụ thuộc hợp lệ, còn việc gửi thông báo là hành vi runtime cần integration test riêng. Ngoài ra, nên kiểm tra xem `PriceChanged` đã nằm trong API được công bố của `catalog` hay chưa, và việc `checkout` tự phát sự kiện mang ý nghĩa thay đổi giá do `catalog` sở hữu có phù hợp nghiệp vụ không.
+**Answer:** `checkout` publishes the event because `CheckoutService` contains the call site; `catalog` owns `PriceChanged`; `notification` receives it via `@EventListener`. The `verify()` test only confirms that dependency relationships are valid, while sending the notification is runtime behavior requiring a separate integration test. Additionally, you should check whether `PriceChanged` is already part of `catalog`'s exposed API, and whether having `checkout` directly publish a price-change event owned by `catalog` makes business sense.
 
-## 8. Checklist khi điều tra một event
+## 8. Checklist When Investigating an Event
 
-- [ ] Xác định **mọi** nơi gọi `publishEvent` cho kiểu event đang xét.
-- [ ] Xác định package/module của service hoặc use case khởi phát từng lời gọi.
-- [ ] Phân biệt module nguồn, module sở hữu event type và các module listener.
-- [ ] Kiểm tra named interface/API công khai và quy tắc `allowedDependencies`.
-- [ ] Có test `ApplicationModules.verify()` để ngăn vi phạm ranh giới.
-- [ ] Có test `@ApplicationModuleTest` khẳng định sự kiện được phát với payload đúng.
-- [ ] Nếu listener dựa vào transaction/async/database, kiểm chứng sau commit bằng integration test phù hợp.
+- [ ] Locate **every** `publishEvent` call site for the event type under investigation.
+- [ ] Identify the package/module of the service or use case initiating each call.
+- [ ] Distinguish the source module, the event-type owning module, and the listener modules.
+- [ ] Check named interfaces / public APIs and `allowedDependencies` rules.
+- [ ] Have an `ApplicationModules.verify()` test to prevent boundary violations.
+- [ ] Have an `@ApplicationModuleTest` asserting that the event is published with the right payload.
+- [ ] If the listener relies on transactions/async/database, verify post-commit behavior with an appropriate integration test.
 
-**Ghi nhớ:** “ApplicationEvent được phát từ module nào?” là câu hỏi về **nơi hành vi phát xảy ra**. Hãy bắt đầu từ call site `publishEvent`, ánh xạ nó vào application module, rồi dùng kiểm thử kiến trúc và kiểm thử sự kiện để chứng minh kết luận.
+**Key takeaway:** "Which module publishes an ApplicationEvent?" is a question about **where the publishing action occurs**. Start from the `publishEvent` call site, map it to an application module, and then use architectural tests and event tests to prove your conclusion.

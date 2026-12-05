@@ -1,57 +1,57 @@
-# getModuleBasePackages(JavaPackage) và đầu vào strategy
+# `getModuleBasePackages(JavaPackage)` and Strategy Input
 
-Khi quy tắc phát hiện module mặc định hoặc **explicitly-annotated** không phù hợp với cấu trúc ứng dụng, Spring Modulith cho phép tự chọn package nào sẽ trở thành base package của Application Module. Điểm mở rộng đó là interface **ApplicationModuleDetectionStrategy**, với phương thức quan trọng:
+When the default or **explicitly-annotated** module detection rules do not match an application's structure, Spring Modulith lets you choose which packages become Application Module base packages. That extension point is the **ApplicationModuleDetectionStrategy** interface, with its core method:
 
 ~~~java
 Stream<JavaPackage> getModuleBasePackages(JavaPackage rootPackage);
 ~~~
 
-Phương thức nhận một đối tượng **JavaPackage** đại diện cho package gốc mà Spring Modulith được khởi tạo để phân tích, thường là package chứa class **@SpringBootApplication**. Strategy cần trả về một **Stream<JavaPackage>** gồm các package được chọn làm base package của module.
+The method takes a **JavaPackage** object representing the root package that Spring Modulith was initialized to analyze, typically the package containing the **@SpringBootApplication** class. The strategy must return a **Stream<JavaPackage>** consisting of the packages selected as module base packages.
 
-Bài học này giải thích dữ liệu đầu vào **JavaPackage**, cách duyệt và lọc package, cách viết strategy có quy tắc rõ ràng, cách đăng ký và cách kiểm chứng danh sách module được tạo ra.
+This lesson explains the **JavaPackage** input data, how to traverse and filter packages, how to write a strategy with clear rules, how to register it, and how to verify the resulting module list.
 
-## 1. Vai trò của getModuleBasePackages()
+## 1. The role of `getModuleBasePackages()`
 
-Spring Modulith xây dựng mô hình Application Module từ cấu trúc package của ứng dụng. Mặc định, mỗi package con trực tiếp của package chứa class ứng dụng Spring Boot được xem là một module. Khi cấu trúc thực tế có nhiều nhóm package hoặc quy tắc nghiệp vụ riêng, ta có thể thay đổi cách chọn module bằng **ApplicationModuleDetectionStrategy**.
+Spring Modulith builds the Application Module model from the application's package structure. By default, each direct subpackage of the package containing the Spring Boot application class is treated as a module. When the actual structure has multiple package groups or custom business conventions, you can change how modules are selected using **ApplicationModuleDetectionStrategy**.
 
-Interface này nằm trong package:
+This interface resides in the package:
 
 ~~~java
 org.springframework.modulith.core.ApplicationModuleDetectionStrategy
 ~~~
 
-Phương thức **getModuleBasePackages(…)** có hợp đồng:
+The **getModuleBasePackages(…)** method has the following contract:
 
-- Đầu vào là **JavaPackage rootPackage**, không phải tên package dạng **String**, **java.lang.Package** hay đường dẫn thư mục.
-- Đầu vào không được **null**.
-- Giá trị trả về là **Stream<JavaPackage>** không được **null**.
-- Mỗi phần tử trả về là một package mà Spring Modulith sẽ xem là base package của một Application Module.
+- The input is **JavaPackage rootPackage**, not a package name as a **String**, **java.lang.Package**, or directory path.
+- The input is never **null**.
+- The return value is a **Stream<JavaPackage>** that must not be **null**.
+- Each returned element is a package that Spring Modulith will treat as the base package of an Application Module.
 
-Spring Modulith gọi strategy với package mà mô hình được khởi tạo. Trong ứng dụng thông thường, đó là package của class **@SpringBootApplication**. Strategy có trách nhiệm kiểm tra các package bên dưới và chọn những package phù hợp với quy ước của ứng dụng.
+Spring Modulith invokes the strategy with the package from which the model is initialized. In a typical application, that is the package of the **@SpringBootApplication** class. The strategy is responsible for inspecting the packages underneath and selecting those that match the application's conventions.
 
-## 2. JavaPackage là gì?
+## 2. What is `JavaPackage`?
 
-**JavaPackage** là abstraction của Spring Modulith cho một Java package trong mô hình phân tích mã nguồn. Lớp này thuộc **org.springframework.modulith.core** và được xây dựng trên mô hình class mà ArchUnit cung cấp.
+**JavaPackage** is Spring Modulith's abstraction for a Java package in the source-analysis model. This class belongs to **org.springframework.modulith.core** and is built on top of the class model provided by ArchUnit.
 
-Không nên nhầm **JavaPackage** với:
+Do not confuse **JavaPackage** with:
 
-- **java.lang.Package**: metadata package mà JVM cung cấp tại runtime.
-- **String**: tên package như **"com.acme.shop.orders"**.
-- **Path** hoặc **File**: đường dẫn thư mục trên ổ đĩa.
+- **java.lang.Package**: package metadata provided by the JVM at runtime.
+- **String**: a package name such as **"com.acme.shop.orders"**.
+- **Path** or **File**: a directory path on disk.
 
-Một **JavaPackage** mang thông tin để strategy duyệt package và các type đã được mô hình phân tích. Các phương thức thường dùng gồm:
+A **JavaPackage** carries the information a strategy needs to traverse packages and analyzed types. Commonly used methods include:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| **getName()** | Lấy tên đầy đủ, ví dụ **com.acme.shop.orders** |
-| **getLocalName()** | Lấy segment cuối, ví dụ **orders** |
-| **getDirectSubPackages()** | Lấy các package con trực tiếp |
-| **getSubPackagesMatching(…)** | Tìm các package con khớp điều kiện |
-| **getSubPackagesAnnotatedWith(…)** | Tìm các package con có annotation được chỉ định |
-| **getClasses()** | Lấy các class thuộc package theo phạm vi của đối tượng |
-| **getExposedClasses()** | Lấy các class public được package expose |
+| **getName()** | Gets the fully qualified name, e.g., **com.acme.shop.orders** |
+| **getLocalName()** | Gets the last segment, e.g., **orders** |
+| **getDirectSubPackages()** | Gets direct subpackages |
+| **getSubPackagesMatching(…)** | Finds subpackages matching a predicate |
+| **getSubPackagesAnnotatedWith(…)** | Finds subpackages carrying the specified annotation |
+| **getClasses()** | Gets the classes belonging to the package within the object's scope |
+| **getExposedClasses()** | Gets the public classes exposed by the package |
 
-Ví dụ, nếu **rootPackage** đại diện **com.acme.shop**, các package con trực tiếp có thể là:
+For example, if **rootPackage** represents **com.acme.shop**, the direct subpackages might be:
 
 ~~~text
 com.acme.shop                 <- rootPackage
@@ -59,14 +59,14 @@ com.acme.shop                 <- rootPackage
 ├── inventory                 <- getDirectSubPackages()
 ├── payments                  <- getDirectSubPackages()
 └── infrastructure            <- getDirectSubPackages()
-    └── database              <- package con lồng sâu hơn
+    └── database              <- deeper nested subpackage
 ~~~
 
-**getDirectSubPackages()** chỉ trả về cấp con trực tiếp của package hiện tại. Nó không tự trả về toàn bộ hậu duệ lồng sâu. Nếu muốn xét package ở nhiều cấp, cần chọn API duyệt subpackage phù hợp và xác định rõ cấp nào thực sự là module boundary.
+**getDirectSubPackages()** only returns the immediate child level of the current package. It does not automatically return all deeply nested descendants. If you need to inspect packages across multiple levels, choose an appropriate subpackage traversal API and clearly define which level actually constitutes the module boundary.
 
-## 3. Đọc đầu vào strategy trước khi lọc
+## 3. Inspecting strategy input before filtering
 
-Một strategy tốt cần hiểu package gốc đang đại diện cho phạm vi nào. Có thể viết một đoạn kiểm tra đơn giản trong chính phương thức:
+A good strategy needs to understand the scope represented by the root package. You can write a simple inspection snippet right inside the method:
 
 ~~~java
 @Override
@@ -84,18 +84,18 @@ public Stream<JavaPackage> getModuleBasePackages(JavaPackage rootPackage) {
 }
 ~~~
 
-Đoạn mã chỉ minh họa cách đọc dữ liệu:
+This snippet simply illustrates how to read the data:
 
-- **rootPackage.getName()** cho biết package gốc mà Spring Modulith đưa vào strategy.
-- **getDirectSubPackages()** cho biết các package con trực tiếp mà mô hình nhận diện.
-- **getLocalName()** phù hợp khi quy tắc dựa trên segment cuối.
-- **getName()** phù hợp khi cần so khớp tên đầy đủ để tránh trùng segment giữa các nhóm package.
+- **rootPackage.getName()** tells you which root package Spring Modulith passes into the strategy.
+- **getDirectSubPackages()** shows the direct subpackages recognized by the model.
+- **getLocalName()** is suitable when the rule is based on the last segment.
+- **getName()** is suitable when you need to match the fully qualified name to avoid segment collisions across package groups.
 
-Trong strategy thực tế, không nên giữ **System.out.println()** như một cơ chế logging lâu dài. Hãy dùng debugger hoặc test để kiểm tra đầu vào, sau đó giữ phương thức tập trung vào việc chọn package.
+In a real strategy, do not keep **System.out.println()** as a permanent logging mechanism. Use a debugger or tests to inspect the input, then keep the method focused on selecting packages.
 
-## 4. Ví dụ: chỉ chọn các module nghiệp vụ được khai báo
+## 4. Example: selecting only declared business modules
 
-Giả sử package gốc của ứng dụng là **com.acme.shop**, trong đó có cả package nghiệp vụ lẫn package kỹ thuật:
+Suppose the application's root package is **com.acme.shop**, which contains both business packages and technical packages:
 
 ~~~text
 com.acme.shop
@@ -107,7 +107,7 @@ com.acme.shop
 └── common
 ~~~
 
-Ứng dụng chỉ muốn ba package nghiệp vụ trở thành module. Có thể viết strategy theo allowlist:
+The application only wants the three business packages to become modules. You can write an allowlist-based strategy:
 
 ~~~java
 package com.acme.shop.architecture;
@@ -133,24 +133,24 @@ public class BusinessModuleDetectionStrategy
 }
 ~~~
 
-Kết quả:
+Result:
 
-| Package | Có được trả về? | Lý do |
+| Package | Returned? | Reason |
 |---|---:|---|
-| **com.acme.shop.orders** | Có | Segment cuối là **orders** |
-| **com.acme.shop.inventory** | Có | Segment cuối là **inventory** |
-| **com.acme.shop.payments** | Có | Segment cuối là **payments** |
-| **com.acme.shop.config** | Không | Không thuộc allowlist |
-| **com.acme.shop.web** | Không | Không thuộc allowlist |
-| **com.acme.shop.common** | Không | Không thuộc allowlist |
+| **com.acme.shop.orders** | Yes | Last segment is **orders** |
+| **com.acme.shop.inventory** | Yes | Last segment is **inventory** |
+| **com.acme.shop.payments** | Yes | Last segment is **payments** |
+| **com.acme.shop.config** | No | Not in allowlist |
+| **com.acme.shop.web** | No | Not in allowlist |
+| **com.acme.shop.common** | No | Not in allowlist |
 
-Strategy không tạo **ApplicationModule** bằng cách gọi constructor. Nó chỉ trả về các **JavaPackage** đã chọn; Spring Modulith sử dụng những package này để xây dựng mô hình module.
+The strategy does not construct **ApplicationModule** instances by calling a constructor. It only returns the selected **JavaPackage** instances; Spring Modulith uses those packages to build the module model.
 
-## 5. Dùng tên đầy đủ khi quy tắc có nhiều nhóm package
+## 5. Using fully qualified names when rules span multiple package groups
 
-**getLocalName()** chỉ trả về segment cuối. Nếu cấu trúc có nhiều nhóm con, hai package ở hai nhánh khác nhau có thể có cùng local name.
+**getLocalName()** only returns the last segment. If the structure has multiple subgroups, two packages in different branches can share the same local name.
 
-Ví dụ:
+For example:
 
 ~~~text
 com.acme.shop
@@ -164,7 +164,7 @@ com.acme.shop
     └── payments
 ~~~
 
-Nếu chỉ kiểm tra **getLocalName().equals("orders")**, cả **business.orders** và **platform.orders** đều có thể được chọn nếu strategy duyệt tới các package đó. Khi cần giới hạn chính xác, hãy so khớp **getName()**:
+If you only check **getLocalName().equals("orders")**, both **business.orders** and **platform.orders** may be selected if the strategy traverses those packages. When you need an exact restriction, match **getName()**:
 
 ~~~java
 private static final Set<String> MODULE_BASE_PACKAGES = Set.of(
@@ -182,13 +182,13 @@ public Stream<JavaPackage> getModuleBasePackages(JavaPackage rootPackage) {
 }
 ~~~
 
-Ví dụ này duyệt hai cấp package vì các module nằm dưới **business** và **integrations**. Package **platform.orders** không được chọn vì tên đầy đủ không nằm trong allowlist.
+This example traverses two package levels because the modules sit under **business** and **integrations**. The **platform.orders** package is not selected because its fully qualified name is not in the allowlist.
 
-Hãy chọn cấp duyệt phù hợp với cấu trúc thực tế. Duyệt quá sâu có thể vô tình chọn **internal**, **persistence** hoặc package triển khai làm module riêng.
+Choose a traversal depth that matches the actual structure. Traversing too deeply may accidentally select **internal**, **persistence**, or implementation packages as standalone modules.
 
-## 6. Chọn package theo quy ước thay vì allowlist
+## 6. Selecting packages by convention instead of an allowlist
 
-Nếu tên package có quy ước ổn định, strategy có thể dùng predicate để chọn module. Ví dụ, ứng dụng đặt các module dưới nhánh **business**:
+If package naming follows a stable convention, the strategy can use a predicate to select modules. For example, the application places modules under a **business** branch:
 
 ~~~text
 com.acme.shop
@@ -198,7 +198,7 @@ com.acme.shop
     └── payments
 ~~~
 
-Có thể lấy package **business** trước rồi trả về các package con trực tiếp của nó:
+You can select the **business** package first and then return its direct subpackages:
 
 ~~~java
 @Override
@@ -209,7 +209,7 @@ public Stream<JavaPackage> getModuleBasePackages(JavaPackage rootPackage) {
 }
 ~~~
 
-Trong trường hợp cần tìm package lồng sâu theo một điều kiện, **getSubPackagesMatching(…)** nhận một **BiPredicate<JavaPackage, String>**. Tham số thứ hai là tên package tương đối (trailing name) tính từ package hiện tại:
+When you need to find nested packages matching a condition, **getSubPackagesMatching(…)** accepts a **BiPredicate<JavaPackage, String>**. The second argument is the relative package name (trailing name) computed from the current package:
 
 ~~~java
 return rootPackage.getSubPackagesMatching(
@@ -219,43 +219,43 @@ return rootPackage.getSubPackagesMatching(
 );
 ~~~
 
-Điều kiện thứ hai giới hạn kết quả ở đúng một segment bên dưới **business**, ví dụ **business.orders**; nó loại các package sâu hơn như **business.orders.internal**. Chỉ dùng cách duyệt đệ quy khi cấu trúc có quy ước rõ ràng và các package được chọn thực sự là module base package. Nếu không, allowlist các tên đầy đủ thường dễ đọc và ít bất ngờ hơn.
+The second condition restricts results to exactly one segment beneath **business**, such as **business.orders**; it excludes deeper packages like **business.orders.internal**. Only use recursive traversal when the structure follows a clear convention and the selected packages are genuinely module base packages. Otherwise, an allowlist of fully qualified names is usually easier to read and less surprising.
 
-## 7. getModuleBasePackages không phải nơi tạo Named Interface
+## 7. `getModuleBasePackages` is not the place to create Named Interfaces
 
-**getModuleBasePackages(…)** quyết định **package nào là module**. Nó không quyết định các subpackage nào của module được công bố thành Named Interface.
+**getModuleBasePackages(…)** decides **which packages are modules**. It does not decide which subpackages of a module are exposed as Named Interfaces.
 
-Interface **ApplicationModuleDetectionStrategy** còn có phương thức mặc định **detectNamedInterfaces(JavaPackage basePackage, ApplicationModuleInformation information)** để tùy chỉnh việc phát hiện Named Interface. Nếu chỉ override **getModuleBasePackages(…)**, Spring Modulith tiếp tục sử dụng cơ chế mặc định để phát hiện Named Interface.
+The **ApplicationModuleDetectionStrategy** interface also has a default method **detectNamedInterfaces(JavaPackage basePackage, ApplicationModuleInformation information)** to customize Named Interface detection. If you only override **getModuleBasePackages(…)**, Spring Modulith continues to use its default mechanism to detect Named Interfaces.
 
-Phân biệt:
+Distinction:
 
-| API | Trách nhiệm |
+| API | Responsibility |
 |---|---|
-| **getModuleBasePackages(rootPackage)** | Chọn các Application Module |
-| **detectNamedInterfaces(basePackage, information)** | Tùy chỉnh các Named Interface bên trong một module |
-| **@ApplicationModule** | Khai báo metadata và quy tắc của một module |
-| **@NamedInterface** | Công bố một package con của module dưới tên giao diện |
+| **getModuleBasePackages(rootPackage)** | Selects Application Modules |
+| **detectNamedInterfaces(basePackage, information)** | Customizes Named Interfaces inside a module |
+| **@ApplicationModule** | Declares metadata and rules for a module |
+| **@NamedInterface** | Exposes a module subpackage under an interface name |
 
-Không nên trả về **orders.spi** từ **getModuleBasePackages()** nếu mục tiêu chỉ là công bố SPI. Làm như vậy sẽ yêu cầu framework xem package đó là module base package riêng theo strategy, thay vì Named Interface thuộc **orders**.
+Do not return **orders.spi** from **getModuleBasePackages()** if the goal is only to expose an SPI. Doing so tells the framework to treat that package as its own module base package under the strategy, rather than as a Named Interface belonging to **orders**.
 
-## 8. Đăng ký strategy với Spring Modulith
+## 8. Registering the strategy with Spring Modulith
 
-Sau khi viết class triển khai, đăng ký nó bằng property:
+After writing the implementation class, register it with the property:
 
 ~~~properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.BusinessModuleDetectionStrategy
 ~~~
 
-Giá trị property là tên đầy đủ của class strategy. Đặt cấu hình ở nơi phù hợp với mục đích sử dụng:
+The property value is the fully qualified name of the strategy class. Place the configuration where appropriate for its intended usage:
 
-- Nếu strategy chỉ dùng cho kiểm chứng kiến trúc và tạo tài liệu trong test, có thể đặt class và cấu hình trong test sources.
-- Nếu các thành phần runtime của Spring Modulith cũng cần strategy, chẳng hạn **ApplicationModuleInitializer**, actuator hoặc observability support, cần khai báo **spring-modulith-core** như compile-time dependency và bảo đảm strategy có mặt trên runtime classpath.
+- If the strategy is only used for architecture verification and documentation generation in tests, you can place the class and configuration in test sources.
+- If Spring Modulith runtime components also need the strategy—such as **ApplicationModuleInitializer**, actuator, or observability support—you must declare **spring-modulith-core** as a compile-time dependency and ensure the strategy is present on the runtime classpath.
 
-Strategy được cấu hình phải có thể được nạp bởi classloader ở thời điểm Spring Modulith xây dựng mô hình. Nếu property sai tên class hoặc class không có trên classpath, quá trình tạo mô hình sẽ thất bại.
+The configured strategy must be loadable by the classloader at the time Spring Modulith builds the model. If the property has the wrong class name or the class is missing from the classpath, model creation will fail.
 
-## 9. Kiểm chứng đầu ra của strategy
+## 9. Verifying the strategy's output
 
-Sau khi đăng ký strategy, hãy tạo test để in danh sách module và kiểm tra cấu trúc:
+After registering the strategy, write a test to print or assert the module list and verify the structure:
 
 ~~~java
 package com.acme.shop;
@@ -289,47 +289,47 @@ class CustomModuleDetectionTests {
 }
 ~~~
 
-Test xác nhận hai điều riêng:
+The test confirms two separate things:
 
-1. Tập package được phát hiện đúng với danh sách module nghiệp vụ mong muốn.
-2. Dependency graph của mô hình đã phát hiện tuân thủ các quy tắc kiến trúc khi gọi **verify()**.
+1. The detected set of packages matches the expected list of business modules.
+2. The dependency graph of the detected model conforms to architectural rules when calling **verify()**.
 
-**verify()** không thể tự kết luận rằng allowlist trong custom strategy có phản ánh đúng nghiệp vụ hay không. Assertion về danh sách base package là cần thiết để phát hiện việc strategy vô tình bỏ sót module hoặc chọn nhầm package.
+**verify()** cannot determine on its own whether the allowlist in a custom strategy accurately reflects the business domain. An assertion on the list of base packages is necessary to catch cases where the strategy accidentally omits a module or picks the wrong package.
 
-## 10. Các lỗi thường gặp khi triển khai strategy
+## 10. Common mistakes when implementing a strategy
 
-**Trả về Stream<String> thay vì Stream<JavaPackage>.** Strategy phải trả về các đối tượng package nhận được từ mô hình, không phải tên package dạng chuỗi. Dùng **getName()** để so khớp, nhưng trả về chính **JavaPackage**.
+**Returning Stream<String> instead of Stream<JavaPackage>.** The strategy must return package objects obtained from the model, not package name strings. Use **getName()** for matching, but return the **JavaPackage** itself.
 
-**Trả về null.** Hợp đồng yêu cầu stream không null. Khi không tìm thấy module nào, trả về **Stream.empty()**; tuy nhiên, hãy xác nhận đó là kết quả có chủ đích.
+**Returning null.** The contract requires a non-null stream. When no modules are found, return **Stream.empty()**; however, confirm that this is the intended outcome.
 
-**Dùng getLocalName() khi tên segment có thể trùng.** So khớp tên đầy đủ bằng **getName()** nếu có nhiều nhánh package hoặc module có tên giống nhau.
+**Using getLocalName() when segment names can collide.** Match fully qualified names using **getName()** if there are multiple package branches or modules with identical names.
 
-**Duyệt đệ quy mà không xác định module boundary.** Có thể chọn nhầm **internal**, **api** hoặc **persistence** thành module. Hãy xác định rõ cấp package nào là module trước khi gọi các API duyệt sâu.
+**Traversing recursively without defining module boundaries.** You can mistakenly select **internal**, **api**, or **persistence** as modules. Clearly identify which package level represents a module before calling deep traversal APIs.
 
-**Nhầm package gốc với package của module.** Đầu vào **rootPackage** là package ứng dụng mà Spring Modulith được khởi tạo từ đó. Các package module được trả về phải là những base package bên dưới root theo cấu trúc ứng dụng.
+**Confusing the root package with a module package.** The **rootPackage** input is the application package from which Spring Modulith was initialized. The returned module packages must be the base packages beneath that root according to the application structure.
 
-**Cho rằng strategy tự cấu hình Spring component scan.** **ApplicationModuleDetectionStrategy** điều khiển mô hình module của Spring Modulith. Nó không tự thay đổi **@ComponentScan**, JPA entity scan hoặc cấu hình runtime của Spring Boot.
+**Assuming the strategy automatically configures Spring component scanning.** **ApplicationModuleDetectionStrategy** governs Spring Modulith's module model. It does not automatically change **@ComponentScan**, JPA entity scanning, or Spring Boot runtime configuration.
 
-**Quên kiểm tra Named Interface.** Chọn đúng module chưa có nghĩa các API subpackage đã được công bố đúng. Hãy kiểm tra riêng Named Interface và dependency rule của consumer.
+**Forgetting to check Named Interfaces.** Selecting the right modules does not mean API subpackages are exposed correctly. Verify Named Interfaces and consumer dependency rules separately.
 
-## 11. Quy trình thiết kế một custom strategy
+## 11. Workflow for designing a custom strategy
 
-Khi xây dựng strategy cho ứng dụng, hãy thực hiện theo trình tự:
+When building a strategy for an application, follow this sequence:
 
-1. Xác định package chứa class **@SpringBootApplication**; đó là đầu vào root của mô hình.
-2. Kiểm tra **rootPackage.getName()** và danh sách **getDirectSubPackages()**.
-3. Quyết định module base package nằm ở cấp trực tiếp hay cấp lồng sâu hơn.
-4. Chọn quy tắc lọc bằng local name, fully qualified name, annotation hoặc naming convention.
-5. Trả về **Stream<JavaPackage>** từ chính các package thuộc mô hình.
-6. Đăng ký strategy qua **spring.modulith.detection-strategy**.
-7. Viết assertion kiểm tra tập base package được phát hiện.
-8. Chạy **ApplicationModules.verify()** để kiểm tra dependency graph.
-9. Kiểm tra Named Interface riêng nếu ứng dụng cần tùy chỉnh API package được công bố.
+1. Identify the package containing the **@SpringBootApplication** class; that is the root input of the model.
+2. Inspect **rootPackage.getName()** and the list of **getDirectSubPackages()**.
+3. Decide whether module base packages sit at the direct level or a deeper nested level.
+4. Choose a filtering rule using local names, fully qualified names, annotations, or a naming convention.
+5. Return a **Stream<JavaPackage>** made up of packages from the model itself.
+6. Register the strategy via **spring.modulith.detection-strategy**.
+7. Write assertions verifying the detected set of base packages.
+8. Run **ApplicationModules.verify()** to check the dependency graph.
+9. Verify Named Interfaces separately if the application needs to customize exposed API packages.
 
-Một custom strategy tốt có đầu vào rõ ràng, quy tắc chọn package dễ giải thích và đầu ra có thể kiểm tra bằng test. Khi **getModuleBasePackages(…)** chỉ chọn đúng những package thực sự đại diện cho năng lực nghiệp vụ, các bước verification, tài liệu hóa và kiểm thử module của Spring Modulith sẽ dựa trên một mô hình nhất quán.
+A good custom strategy has clear input, an easily explainable package selection rule, and testable output. When **getModuleBasePackages(…)** selects only the packages that genuinely represent business capabilities, Spring Modulith's verification, documentation, and module testing steps will all rely on a consistent model.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals, Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html): đầu vào root package, cách triển khai và đăng ký **ApplicationModuleDetectionStrategy**.
-- [Javadoc — ApplicationModuleDetectionStrategy](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html): hợp đồng **getModuleBasePackages()** và phương thức tùy chỉnh Named Interface.
-- [Javadoc — JavaPackage](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/JavaPackage.html): **getName()**, **getLocalName()**, **getDirectSubPackages()** và các phương thức duyệt package.
+- [Spring Modulith Reference — Fundamentals, Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html): root package input, implementing and registering **ApplicationModuleDetectionStrategy**.
+- [Javadoc — ApplicationModuleDetectionStrategy](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html): the **getModuleBasePackages()** contract and Named Interface customization methods.
+- [Javadoc — JavaPackage](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/JavaPackage.html): **getName()**, **getLocalName()**, **getDirectSubPackages()**, and package traversal methods.

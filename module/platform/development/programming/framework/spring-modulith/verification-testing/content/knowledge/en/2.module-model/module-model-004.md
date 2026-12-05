@@ -1,23 +1,23 @@
-# Module base package và package con
+# Module Base Package and Sub-packages
 
-Một ứng dụng Spring Boot thường có hàng chục package: `order`, `order.internal`, `order.internal.persistence`, `inventory`, `inventory.events`... Nếu chỉ nhìn tên package, ta dễ nhầm mỗi package là một module độc lập, hoặc tưởng rằng mọi lớp `public` đều được module khác sử dụng. **Spring Modulith dùng _module base package_ làm điểm bắt đầu của ranh giới module; các package con thông thường thuộc cùng module và được xem là nội bộ.**
+A Spring Boot application typically has dozens of packages: `order`, `order.internal`, `order.internal.persistence`, `inventory`, `inventory.events`, and so on. Looking only at package names makes it easy to mistakenly assume each package is an independent module, or think every `public` class can be used by other modules. **Spring Modulith uses the _module base package_ as the starting point of a module boundary; regular sub-packages belong to the same module and are treated as internal.**
 
-Bài học thuộc chương **Mô hình module** trong **SPRING_MODULITH_VERIFICATION_TESTING**. Nắm vững quan hệ giữa base package và package con giúp kiểm chứng kiến trúc với `ApplicationModules`, thiết kế các phụ thuộc được phép, chọn đúng phạm vi `@ApplicationModuleTest` và bảo vệ mã nguồn bằng quality gate trong CI. Những phần kiểm thử sự kiện, cơ sở dữ liệu và tích hợp sau đó đều cần biết thành phần nào thuộc module nào.
+This lesson belongs to the **Module Model** chapter in **SPRING_MODULITH_VERIFICATION_TESTING**. Mastering the relationship between base packages and sub-packages helps you verify architecture with `ApplicationModules`, design allowed dependencies, choose the right `@ApplicationModuleTest` scope, and protect source code with CI quality gates. Subsequent sections on event, database, and integration testing all require knowing which components belong to which module.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt package gốc của ứng dụng, **base package** của một module và **package con** của module.
-2. Giải thích vì sao `order.internal.persistence` vẫn thuộc module `order` theo cấu hình mặc định.
-3. Xác định API được công khai mặc định và phần nội bộ của một application module.
-4. Sử dụng `@NamedInterface` khi thực sự muốn công khai một API trong package con.
-5. Dùng `ApplicationModules.of(...).verify()` phát hiện các tham chiếu vượt ranh giới.
-6. Tổ chức package giúp kiểm thử module, sự kiện và truy cập dữ liệu không kéo theo phụ thuộc sai.
+1. Distinguish the application root package, a module's **base package**, and a module's **sub-packages**.
+2. Explain why `order.internal.persistence` still belongs to the `order` module under default configuration.
+3. Identify the default exposed API and internal parts of an application module.
+4. Use `@NamedInterface` when you genuinely want to expose an API inside a sub-package.
+5. Use `ApplicationModules.of(...).verify()` to detect cross-boundary references.
+6. Organize packages so module, event, and data-access tests do not pull in invalid dependencies.
 
-## 2. Ba cấp package cần phân biệt
+## 2. Three Package Levels to Distinguish
 
-Giả sử ứng dụng đặt hàng có lớp Spring Boot chính tại `com.example.store`:
+Suppose an ordering application has its main Spring Boot class in `com.example.store`:
 
 ```text
 src/main/java/
@@ -45,7 +45,7 @@ src/main/java/
             └── EmailNotificationSender.java
 ```
 
-Với cách phát hiện module **mặc định**, sơ đồ cấp bậc là:
+With the **default** module detection strategy, the hierarchy diagram is:
 
 ```mermaid
 flowchart TB
@@ -53,9 +53,9 @@ flowchart TB
     ORDER["Module base package<br/>com.example.store.order"]
     INV["Module base package<br/>com.example.store.inventory"]
     NOTI["Module base package<br/>com.example.store.notification"]
-    OI["Package con của order<br/>internal, internal.domain,<br/>internal.persistence, events"]
-    II["Package con của inventory<br/>internal"]
-    NI["Package con của notification<br/>internal"]
+    OI["Sub-packages of order<br/>internal, internal.domain,<br/>internal.persistence, events"]
+    II["Sub-packages of inventory<br/>internal"]
+    NI["Sub-packages of notification<br/>internal"]
     APP --> ORDER
     APP --> INV
     APP --> NOTI
@@ -64,19 +64,19 @@ flowchart TB
     NOTI --> NI
 ```
 
-| Cấp | Ví dụ | Ý nghĩa |
+| Level | Example | Meaning |
 | --- | --- | --- |
-| Package gốc ứng dụng (*application root*) | `com.example.store` | Điểm xuất phát khi Spring Modulith tìm các module |
-| Base package của module | `com.example.store.order` | Ranh giới bắt đầu và tên mặc định của module `order` |
-| Package con của module | `com.example.store.order.internal` | Vẫn thuộc `order`; thông thường là phần nội bộ |
-| Package con nhiều cấp | `com.example.store.order.internal.persistence` | Vẫn thuộc `order`, không tự thành module mới |
-| Module ngang hàng | `com.example.store.inventory` | Module độc lập với `order` |
+| Application root package (*application root*) | `com.example.store` | Starting point when Spring Modulith searches for modules |
+| Module base package | `com.example.store.order` | Starting boundary and default name of the `order` module |
+| Module sub-package | `com.example.store.order.internal` | Still belongs to `order`; typically the internal part |
+| Multi-level sub-package | `com.example.store.order.internal.persistence` | Still belongs to `order`; does not automatically become a new module |
+| Peer module | `com.example.store.inventory` | Independent module alongside `order` |
 
-**Mấu chốt:** Spring Modulith mặc định chọn **các sub-package trực tiếp** dưới package chứa lớp ứng dụng làm application module. Vì thế `order`, `inventory` và `notification` là ba module ngang hàng, trong khi `order.internal` và `order.events` không tự biến thành module ngang hàng.
+**Key point:** Spring Modulith selects **direct sub-packages** under the package containing the application class as application modules by default. Therefore, `order`, `inventory`, and `notification` are three peer modules, whereas `order.internal` and `order.events` do not automatically turn into peer modules.
 
-### Cần phân biệt source root và package root
+### Distinguish Source Root and Package Root
 
-`src/main/java` là thư mục mã nguồn do Maven/Gradle cấu hình; nó **không** phải Java package. `com.example.store` là tên package khai báo trong source:
+`src/main/java` is a source directory configured by Maven/Gradle; it is **not** a Java package. `com.example.store` is the package name declared in source files:
 
 ```java
 package com.example.store;
@@ -88,11 +88,11 @@ public class StoreApplication {
 }
 ```
 
-Nếu đặt lớp `StoreApplication` trong `com.example.store.bootstrap` thì khi dùng `ApplicationModules.of(StoreApplication.class)`, điểm khởi đầu mặc định sẽ nằm ở `bootstrap`. Các package ngang hàng như `com.example.store.order` không nằm dưới gốc này. Vị trí của lớp ứng dụng có thể ảnh hưởng trực tiếp đến kết quả phát hiện module.
+If `StoreApplication` is placed in `com.example.store.bootstrap`, then when using `ApplicationModules.of(StoreApplication.class)`, the default starting point will be `bootstrap`. Sibling packages like `com.example.store.order` do not lie under that root. The location of the application class can directly affect module discovery results.
 
-## 3. Base package xác định vùng mã nguồn do module sở hữu
+## 3. The Base Package Defines the Source Region Owned by a Module
 
-Một `ApplicationModule` không chỉ đại diện cho một package duy nhất; nó quản lý **vùng package** bắt đầu từ base package. Với `order`, vùng đó bao gồm:
+An `ApplicationModule` does not represent just a single package; it manages a **package region** starting from the base package. For `order`, that region includes:
 
 ```text
 com.example.store.order.OrderFacade                    -> order
@@ -105,20 +105,20 @@ com.example.store.order.events.OrderPlaced             -> order
 com.example.store.inventory.InventoryQuery             -> inventory
 ```
 
-Việc một lớp có `@Service`, `@Entity`, `@Repository` hoặc không có annotation **không quyết định** nó thuộc module nào. Package chứa kiểu Java mới là thông tin chính để ánh xạ kiểu đó vào vùng module theo chiến lược phát hiện đã chọn.
+Whether a class carries `@Service`, `@Entity`, `@Repository`, or no annotation **does not decide** which module it belongs to. The package containing the Java type is the primary information used to map that type into a module region under the chosen detection strategy.
 
-Điều này cũng có nghĩa:
+This also means:
 
-- `order.internal.domain.Order` vẫn thuộc `order`, kể cả khi không phải Spring bean.
-- `order.internal.persistence.OrderRepository` vẫn thuộc `order`, dù được Spring Data tạo triển khai lúc chạy.
-- `order.events.OrderPlaced` vẫn thuộc `order`, dù được publish cho các listener ở module khác.
-- `inventory.internal.DefaultInventoryQuery` thuộc `inventory`, vì nó nằm dưới base package của `inventory`.
+- `order.internal.domain.Order` still belongs to `order`, even when it is not a Spring bean.
+- `order.internal.persistence.OrderRepository` still belongs to `order`, even though Spring Data generates its implementation at runtime.
+- `order.events.OrderPlaced` still belongs to `order`, even though it is published to listeners in other modules.
+- `inventory.internal.DefaultInventoryQuery` belongs to `inventory`, because it resides under `inventory`'s base package.
 
-> **Chú ý về tên package:** `com.example.store.ordering` không phải package con của `com.example.store.order`. Việc xác định quan hệ cha/con dựa vào các đoạn tên package được phân tách bằng dấu chấm, không phải so khớp một tiền tố chuỗi bất kỳ.
+> **Note on package names:** `com.example.store.ordering` is not a sub-package of `com.example.store.order`. Determining parent/child relationships is based on dot-separated package name segments, not arbitrary string prefix matching.
 
-### Mô hình hóa từ ApplicationModules
+### Modeling from ApplicationModules
 
-Một bài kiểm thử nhỏ có thể xác nhận những base package được nhận diện:
+A small test can confirm which base packages are recognized:
 
 ```java
 package com.example.store;
@@ -161,17 +161,17 @@ class ModulePackageModelTest {
 }
 ```
 
-`getBasePackage()` trả về biểu diễn `JavaPackage` làm gốc của module; `getModuleForPackage(...)` giúp tra module sở hữu một package cụ thể. Các assertion giả định dự án có cấu trúc package như sơ đồ ở trên.
+`getBasePackage()` returns the `JavaPackage` representation serving as the module's root; `getModuleForPackage(...)` helps look up the module owning a specific package. The assertions assume the project has the package structure shown in the diagram above.
 
-## 4. Base package là vị trí công khai API mặc định
+## 4. The Base Package Is the Default Location for Exposing APIs
 
-Với application module **đóng** theo mặc định, Spring Modulith phân biệt:
+For **closed** application modules by default, Spring Modulith distinguishes:
 
-1. **API công khai mặc định:** những kiểu Java `public` trong **base package**.
-2. **Phần nội bộ:** những kiểu nằm trong **package con**, trừ các nhóm được chủ động khai báo là *named interface*.
-3. **API được công khai bổ sung:** những kiểu `public` trong package con được đánh dấu bằng `@NamedInterface` phù hợp.
+1. **Default exposed API:** `public` Java types in the **base package**.
+2. **Internal part:** types located in **sub-packages**, except groups intentionally declared as *named interfaces*.
+3. **Additionally exposed API:** `public` types in sub-packages marked with an appropriate `@NamedInterface`.
 
-Ví dụ, module `inventory` công khai một hợp đồng truy vấn:
+For example, the `inventory` module exposes a query contract:
 
 ```java
 // com/example/store/inventory/InventoryQuery.java
@@ -182,7 +182,7 @@ public interface InventoryQuery {
 }
 ```
 
-Phần cài đặt của cùng module đặt trong package con:
+The implementation of the same module is placed in a sub-package:
 
 ```java
 // com/example/store/inventory/internal/DefaultInventoryQuery.java
@@ -196,13 +196,13 @@ class DefaultInventoryQuery implements InventoryQuery {
 
     @Override
     public boolean isAvailable(String sku) {
-        // Ví dụ đơn giản; bản thực tế sẽ đọc dữ liệu tồn kho.
+        // Simple example; a real version would read stock data.
         return true;
     }
 }
 ```
 
-Module `order` gọi đến **hợp đồng** `InventoryQuery`:
+The `order` module calls the **contract** `InventoryQuery`:
 
 ```java
 // com/example/store/order/internal/DefaultOrderFacade.java
@@ -222,13 +222,13 @@ class DefaultOrderFacade {
 
     void checkBeforeOrdering(String sku) {
         if (!inventory.isAvailable(sku)) {
-            throw new IllegalStateException("Sản phẩm hết hàng");
+            throw new IllegalStateException("Product is out of stock");
         }
     }
 }
 ```
 
-Sơ đồ phụ thuộc ở cấp module:
+Module-level dependency diagram:
 
 ```mermaid
 flowchart LR
@@ -237,11 +237,11 @@ flowchart LR
     ORDER -->|"InventoryQuery (API)"| INV
 ```
 
-Lớp `DefaultOrderFacade` thuộc `order.internal` nhưng quan hệ ra bên ngoài của nó tạo **cạnh `order → inventory`**. Khi phân tích, Spring Modulith có thể nhận diện tham chiếu này như một phụ thuộc giữa hai module.
+`DefaultOrderFacade` belongs to `order.internal`, yet its outgoing relationship creates **the edge `order → inventory`**. During analysis, Spring Modulith can recognize this reference as a dependency between the two modules.
 
-### Package con không công khai chỉ nhờ từ khóa public
+### A Sub-package Is Not Exposed Merely by the `public` Keyword
 
-Xét một lớp khác:
+Consider another class:
 
 ```java
 // com/example/store/inventory/internal/InventoryRepository.java
@@ -252,27 +252,27 @@ public interface InventoryRepository {
 }
 ```
 
-Trong Java, từ khóa `public` có thể cho phép module `order` import `InventoryRepository`. Nhưng trong mô hình Spring Modulith đóng mặc định, `inventory.internal` **không thuộc API công khai** của `inventory`. Nếu `order` phụ thuộc trực tiếp vào `InventoryRepository`, `ApplicationModules.verify()` có thể báo vi phạm truy cập kiểu nội bộ.
+In Java, the `public` keyword may allow the `order` module to import `InventoryRepository`. But in Spring Modulith's default closed model, `inventory.internal` **does not belong to the exposed API** of `inventory`. If `order` depends directly on `InventoryRepository`, `ApplicationModules.verify()` can report an internal type access violation.
 
-| Kiểu Java | Vị trí | Java `public` | API của module theo mặc định? |
+| Java Type | Location | Java `public` | Module API by Default? |
 | --- | --- | --- | --- |
-| `inventory.InventoryQuery` | Base package | Có | Có |
-| `inventory.internal.InventoryRepository` | Package con | Có | Không |
-| `inventory.internal.DefaultInventoryQuery` | Package con | Không | Không |
-| `order.OrderId` | Base package | Có | Có |
-| `order.events.OrderPlaced` | Package con | Có | Không, cho tới khi được công khai bằng named interface |
+| `inventory.InventoryQuery` | Base package | Yes | Yes |
+| `inventory.internal.InventoryRepository` | Sub-package | Yes | No |
+| `inventory.internal.DefaultInventoryQuery` | Sub-package | No | No |
+| `order.OrderId` | Base package | Yes | Yes |
+| `order.events.OrderPlaced` | Sub-package | Yes | No, until exposed via a named interface |
 
-**Quy tắc thực hành:** đặt interface hoặc DTO cần dùng xuyên module trong base package, còn domain model, repository, adapter, transaction service và các chi tiết hạ tầng trong package con. Mục tiêu là để các module khác phụ thuộc vào **hợp đồng ổn định**, thay vì cài đặt có thể thay đổi.
+**Practical rule:** place interfaces or DTOs needed across modules in the base package, while keeping domain models, repositories, adapters, transactional services, and infrastructure details in sub-packages. The goal is for other modules to depend on **stable contracts**, rather than implementations that may change.
 
-### Java package-private không giống Spring Modulith internal
+### Java package-private Is Not the Same as Spring Modulith Internal
 
-Từ khóa truy cập Java vẫn có hiệu lực bình thường: một lớp *package-private* ở `order` chỉ được truy cập bởi lớp khác cũng ở đúng package `order`, **không** tự truy cập được từ `order.internal`. Các package con của Java là **những package khác nhau** về khả năng truy cập.
+Java access modifiers still apply as usual: a *package-private* class in `order` is only accessible by another class in the exact `order` package, **not** automatically accessible from `order.internal`. Java sub-packages are **different packages** regarding Java visibility.
 
-Trong khi đó, “internal” của Spring Modulith là **quy tắc ranh giới giữa application module**. Hai lớp ở các package con khác nhau của cùng module có thể gọi nhau nếu Java cho phép; chúng không bị coi là phụ thuộc xuyên module chỉ vì nằm ở hai package khác nhau.
+Meanwhile, Spring Modulith's "internal" is a **boundary rule between application modules**. Two classes in different sub-packages of the same module can call each other if Java allows it; they are not treated as a cross-module dependency merely because they reside in two different packages.
 
-## 5. Tên package con không tự quyết định quyền công khai
+## 5. Sub-package Names Do Not Automatically Grant Exposure
 
-Cách tổ chức sau rất phổ biến:
+The following organization is very common:
 
 ```text
 com.example.store.order/
@@ -286,18 +286,18 @@ com.example.store.order/
     └── OrderJpaRepository.java
 ```
 
-Theo Spring Modulith mặc định, **cả bốn package con này đều nằm trong vùng nội bộ của `order`**. Package tên `api` không có ý nghĩa đặc biệt nếu chưa cấu hình nó thành một giao diện công khai.
+Under default Spring Modulith rules, **all four of these sub-packages lie within `order`'s internal region**. A package named `api` has no special meaning unless configured as an exposed interface.
 
-Có hai cách phổ biến để công khai `OrderOverview`:
+There are two common ways to expose `OrderOverview`:
 
-- **Cách A:** chuyển kiểu `public OrderOverview` lên base package `com.example.store.order`.
-- **Cách B:** giữ nó trong `com.example.store.order.api` và khai báo *named interface* cho package này.
+- **Option A:** move the `public OrderOverview` type up to the base package `com.example.store.order`.
+- **Option B:** keep it in `com.example.store.order.api` and declare a *named interface* for this package.
 
-Lựa chọn phụ thuộc độ lớn của API và cách nhóm các hợp đồng nghiệp vụ. Với API nhỏ, đặt ngay ở base package thường dễ hiểu. Với nhiều nhóm API khác nhau, named interface giúp quản lý chi tiết hơn.
+The choice depends on the size of the API and how business contracts are grouped. For small APIs, placing them directly in the base package is usually straightforward. For multiple distinct API groups, named interfaces enable finer-grained management.
 
-## 6. Công khai một package con bằng @NamedInterface
+## 6. Exposing a Sub-package with @NamedInterface
 
-Giả sử module `order` muốn công khai sự kiện `OrderPlaced` để module `notification` hoặc `billing` xử lý. Ta giữ sự kiện tại package `order.events`:
+Suppose the `order` module wants to expose the `OrderPlaced` event for `notification` or `billing` to handle. We keep the event in `order.events`:
 
 ```java
 // com/example/store/order/events/OrderPlaced.java
@@ -309,7 +309,7 @@ public record OrderPlaced(UUID orderId, String customerId) {
 }
 ```
 
-Khai báo package này là named interface:
+Declare this package as a named interface:
 
 ```java
 // com/example/store/order/events/package-info.java
@@ -317,9 +317,9 @@ Khai báo package này là named interface:
 package com.example.store.order.events;
 ```
 
-Từ thời điểm đó, `order :: events` là **giao diện được đặt tên** thuộc module `order`. Nó không tạo một module mới tên `events`; module sở hữu `OrderPlaced` vẫn là `order`.
+From that point on, `order :: events` is a **named interface** belonging to the `order` module. It does not create a new module named `events`; the module owning `OrderPlaced` remains `order`.
 
-Nếu `notification` chỉ cần sự kiện từ `order`, có thể cho phép đúng named interface này:
+If `notification` only needs events from `order`, you can allow just this named interface:
 
 ```java
 // com/example/store/notification/package-info.java
@@ -329,7 +329,7 @@ Nếu `notification` chỉ cần sự kiện từ `order`, có thể cho phép �
 package com.example.store.notification;
 ```
 
-Nếu `notification` còn cần API ở base package `order`, khai báo cả hai:
+If `notification` also needs the API in `order`'s base package, declare both:
 
 ```java
 // com/example/store/notification/package-info.java
@@ -339,21 +339,21 @@ Nếu `notification` còn cần API ở base package `order`, khai báo cả hai
 package com.example.store.notification;
 ```
 
-Hai đoạn `package-info.java` của `notification` trên minh họa **hai phương án thay thế nhau**; trong dự án chỉ giữ một phiên bản theo nhu cầu thực tế.
+The two `package-info.java` snippets for `notification` above illustrate **two alternative options**; in an actual project, keep only one version according to real needs.
 
-| Khai báo được cho phép | Có thể tham chiếu |
+| Allowed Declaration | Can Reference |
 | --- | --- |
-| `"order"` | API mặc định nằm ở base package `order` |
-| `"order :: events"` | API thuộc named interface `events` của `order` |
-| `{"order", "order :: events"}` | Cả hai nhóm API nói trên |
+| `"order"` | Default API located in the `order` base package |
+| `"order :: events"` | API belonging to the `events` named interface of `order` |
+| `{"order", "order :: events"}` | Both API groups above |
 
-Lưu ý hai điều kiện là **độc lập**: module nguồn phải được cho phép phụ thuộc vào API đích theo `allowedDependencies` (nếu khai báo), và kiểu đích phải nằm trong phần API công khai hợp lệ. Chỉ thêm `order` vào `allowedDependencies` không tự mở quyền truy cập `order.internal`.
+Note that the two conditions are **independent**: the source module must be permitted to depend on the target API per `allowedDependencies` (if declared), and the target type must belong to a valid exposed API part. Merely adding `order` to `allowedDependencies` does not automatically grant access to `order.internal`.
 
-### Khi sự kiện được publish nhưng kiểu chưa công khai
+### When an Event Is Published but the Type Is Not Yet Exposed
 
-Spring có thể publish một đối tượng sự kiện ở runtime, nhưng nếu một listener của module khác **khai báo tham số kiểu sự kiện** như `OrderPlaced`, mã nguồn của listener tạo ra phụ thuộc tĩnh tới kiểu đó. Khi kiểu đặt tại `order.events`, muốn tham chiếu hợp lệ theo quy tắc ranh giới mặc định cần công khai package bằng named interface.
+Spring can publish an event object at runtime, yet if a listener in another module **declares a parameter of the event type** like `OrderPlaced`, the listener's source code creates a static dependency on that type. When the type sits in `order.events`, validly referencing it under default boundary rules requires exposing the package via a named interface.
 
-Ví dụ listener ở module `notification`:
+Example listener in the `notification` module:
 
 ```java
 // com/example/store/notification/internal/OrderNotificationListener.java
@@ -368,41 +368,41 @@ class OrderNotificationListener {
 
     @EventListener
     void handle(OrderPlaced event) {
-        // Gửi thông báo là một ví dụ; xử lý lỗi, retry và giao dịch nằm
-        // trong phạm vi kiểm thử sự kiện/tích hợp riêng.
+        // Sending a notification is an example; error handling, retries, and transactions
+        // belong to separate event/integration tests.
     }
 }
 ```
 
-**Named interface giải quyết quyền phụ thuộc kiểu**; nó không bảo đảm event listener đã được đăng ký, sự kiện được phát đúng thời điểm hoặc transaction thành công. Các đặc tính runtime đó cần bài kiểm thử riêng.
+**A named interface solves type dependency permission**; it does not guarantee that the event listener is registered, that the event is published at the right time, or that the transaction succeeds. Those runtime properties require separate tests.
 
-## 7. @ApplicationModule và allowedDependencies ràng buộc từ phía module gọi
+## 7. @ApplicationModule and allowedDependencies Restrict from the Calling Module Side
 
-Nếu module `order` chỉ được gọi API của `inventory`, khai báo:
+If the `order` module may only call `inventory`'s API, declare:
 
 ```java
 // com/example/store/order/package-info.java
 @org.springframework.modulith.ApplicationModule(
-    displayName = "Quản lý đơn hàng",
+    displayName = "Order Management",
     allowedDependencies = "inventory"
 )
 package com.example.store.order;
 ```
 
-Khai báo đặt tại **base package của `order`**, thể hiện quy tắc về **các phụ thuộc đi ra từ module `order`**.
+This declaration sits at **the base package of `order`**, expressing rules for **outgoing dependencies from the `order` module**.
 
-| Tham chiếu từ `order` | Hợp lệ? | Giải thích |
+| Reference from `order` | Valid? | Explanation |
 | --- | --- | --- |
-| `inventory.InventoryQuery` | Có | Module `inventory` được cho phép; kiểu nằm ở API base package |
-| `inventory.internal.InventoryRepository` | Không | Truy cập kiểu nội bộ dù module đích có tên trong danh sách |
-| `notification.NotificationOperations` | Không | Module `notification` không được phép trong `allowedDependencies` |
-| `order.internal.domain.Order` | Có nếu Java cho phép | Tương tác nội bộ cùng module, không phải cạnh vượt ranh giới |
+| `inventory.InventoryQuery` | Yes | Module `inventory` is allowed; the type is in the base package API |
+| `inventory.internal.InventoryRepository` | No | Accesses an internal type even though the target module is in the list |
+| `notification.NotificationOperations` | No | Module `notification` is not permitted in `allowedDependencies` |
+| `order.internal.domain.Order` | Yes if Java permits | Internal interaction within the same module, not a cross-boundary edge |
 
-Khai báo `@ApplicationModule` không bắt buộc để các package con trực tiếp được nhận diện là module theo chiến lược mặc định. Nó được dùng khi muốn mô tả hoặc giới hạn module rõ hơn.
+Declaring `@ApplicationModule` is not required for direct sub-packages to be recognized as modules under the default strategy. It is used when you want to describe or constrain a module more explicitly.
 
-## 8. Kiểm chứng ranh giới package bằng ApplicationModules.verify()
+## 8. Verifying Package Boundaries with ApplicationModules.verify()
 
-Với module đóng mặc định, phép kiểm chứng cấu trúc quan trọng là:
+With default closed modules, the essential structural verification check is:
 
 ```java
 package com.example.store;
@@ -419,13 +419,13 @@ class ArchitectureVerificationTest {
 }
 ```
 
-`verify()` phân tích những quan hệ giữa kiểu Java và đối chiếu với mô hình module. Các nhóm vấn đề cần chú ý gồm:
+`verify()` analyzes relationships between Java types and checks them against the module model. Problem groups to watch for include:
 
-1. **Truy cập kiểu nội bộ từ module khác:** `order` import `inventory.internal.InventoryRepository`.
-2. **Không tuân thủ danh sách phụ thuộc được phép:** `order` gọi `notification.NotificationOperations` nhưng `allowedDependencies` chỉ cho phép `inventory`.
-3. **Phụ thuộc vòng giữa các module:** `order → inventory → order` khiến không thể duy trì chiều phụ thuộc rõ ràng.
+1. **Accessing internal types from another module:** `order` imports `inventory.internal.InventoryRepository`.
+2. **Not complying with the allowed dependencies list:** `order` calls `notification.NotificationOperations` while `allowedDependencies` only allows `inventory`.
+3. **Cyclic dependencies between modules:** `order → inventory → order` prevents maintaining a clear dependency direction.
 
-Ví dụ cố tình vi phạm thứ nhất, giả sử `InventoryRepository` được khai báo `public` nên mã vẫn có thể biên dịch:
+Intentionally violating example for the first case, assuming `InventoryRepository` is declared `public` so the code still compiles:
 
 ```java
 // com/example/store/order/internal/BadOrderService.java
@@ -433,7 +433,7 @@ package com.example.store.order.internal;
 
 import com.example.store.inventory.internal.InventoryRepository;
 
-// Minh họa SAI ranh giới: order truy cập thẳng repository nội bộ inventory.
+// Illustrates WRONG boundary: order directly accesses inventory's internal repository.
 class BadOrderService {
     private final InventoryRepository inventoryRepository;
 
@@ -443,9 +443,9 @@ class BadOrderService {
 }
 ```
 
-**Hướng sửa:** thay tham chiếu vào repository nội bộ bằng một phương thức thuộc hợp đồng `inventory.InventoryQuery` hoặc API có chủ đích của module `inventory`. Việc đưa `InventoryRepository` sang base package chỉ để làm test xanh sẽ làm lộ chi tiết hạ tầng và giảm tính đóng gói.
+**How to fix:** replace the reference to the internal repository with a method on the `inventory.InventoryQuery` contract or an intentional API of the `inventory` module. Moving `InventoryRepository` into the base package just to make the test green would leak infrastructure details and weaken encapsulation.
 
-### Phụ thuộc nội bộ và phụ thuộc giữa module là hai loại khác nhau
+### Internal Dependencies and Inter-Module Dependencies Are Two Different Things
 
 ```mermaid
 flowchart LR
@@ -460,32 +460,32 @@ flowchart LR
         IA["inventory.InventoryQuery"]
         II["inventory.internal.InventoryRepository"]
     end
-    OI -->|"được phép: API"| IA
-    OI -.->|"sai: nội bộ"| II
+    OI -->|"allowed: API"| IA
+    OI -.->|"invalid: internal"| II
 ```
 
-Các cạnh bên trong module `order` không gây vi phạm *cross-module* chỉ vì đi qua một package con. Cạnh từ `order` tới `inventory` mới cần kiểm tra phần API được công khai và `allowedDependencies`.
+Edges inside the `order` module do not cause a *cross-module* violation just because they traverse a sub-package. Only edges from `order` to `inventory` need to be checked against the exposed API and `allowedDependencies`.
 
-> `verify()` là **kiểm chứng kiến trúc từ mã**. Nó không thay thế các bài kiểm thử xác nhận kết quả xử lý nghiệp vụ, transaction, database migration hay event delivery. Phụ thuộc chỉ xuất hiện động qua reflection cũng không nhất thiết được mô hình phân tích tĩnh nhìn thấy đầy đủ.
+> `verify()` is **code-based architectural verification**. It does not replace tests confirming business processing results, transactions, database migrations, or event delivery. Dependencies that appear only dynamically via reflection are also not necessarily fully visible to static analysis.
 
-## 9. Tổ chức package để @ApplicationModuleTest và kiểm thử tích hợp dễ bảo trì
+## 9. Organizing Packages to Keep @ApplicationModuleTest and Integration Tests Maintainable
 
-Ranh giới package ảnh hưởng trực tiếp tới những gì được xem là một module khi viết kiểm thử tích hợp. Ví dụ với `order`:
+Package boundaries directly affect what is considered a module when writing integration tests. For example, with `order`:
 
 ```text
 src/main/java/com/example/store/order/
-├── OrderFacade.java                       # Hợp đồng công khai
-├── OrderId.java                           # Giá trị trả về công khai
+├── OrderFacade.java                       # Public contract
+├── OrderId.java                           # Public return value
 └── internal/
-    ├── DefaultOrderFacade.java            # Spring service nội bộ
-    ├── domain/Order.java                   # Miền nghiệp vụ
-    └── persistence/OrderRepository.java   # Repository nội bộ
+    ├── DefaultOrderFacade.java            # Internal Spring service
+    ├── domain/Order.java                   # Business domain
+    └── persistence/OrderRepository.java   # Internal repository
 
 src/test/java/com/example/store/order/
 └── OrderModuleIntegrationTest.java
 ```
 
-Bài kiểm thử tích hợp module có thể bắt đầu ở package thuộc `order`:
+A module integration test can start in a package belonging to `order`:
 
 ```java
 package com.example.store.order;
@@ -498,50 +498,50 @@ class OrderModuleIntegrationTest {
 
     @Test
     void startsOrderModuleContext() {
-        // Thêm assertion nghiệp vụ khi có dữ liệu và bean cần thiết.
+        // Add business assertions once required data and beans are available.
     }
 }
 ```
 
-`@ApplicationModuleTest` dựa trên mô hình module để xác định phần ứng dụng cần bootstrap. Tùy cách bootstrap, nếu `order` cần các bean của `inventory`, test có thể cần mock các cổng phụ thuộc hoặc cấu hình nạp thêm các module phụ thuộc được phép. Dù chọn cách nào, việc đặt API tại base package và giấu repository ở package con giúp phạm vi kiểm thử và trách nhiệm rõ ràng.
+`@ApplicationModuleTest` relies on the module model to determine which part of the application to bootstrap. Depending on the bootstrap mode, if `order` needs beans from `inventory`, the test may need to mock dependency ports or be configured to load additional permitted modules. Either way, placing APIs in the base package and hiding repositories in sub-packages keeps test scope and responsibilities clear.
 
-### Liên hệ kiểm thử database
+### Connection to Database Testing
 
-Khi repository của `order` nằm tại `order.internal.persistence`, nó vẫn là một phần của module `order`. Kiểm thử database của module có thể làm việc qua `OrderFacade` để kiểm tra thay đổi trạng thái dữ liệu, trong khi module `inventory` không được truy cập trực tiếp repository này.
+When `order`'s repository resides in `order.internal.persistence`, it remains part of the `order` module. Module database tests can work through `OrderFacade` to inspect data state changes, while the `inventory` module must not access this repository directly.
 
-**Tránh lỗi thiết kế:** “Muốn kiểm thử tích hợp cho tiện nên cho module khác gọi thẳng JPA repository.” Cách đó tạo coupling vượt ranh giới; ưu tiên kiểm thử qua API của module sở hữu dữ liệu và dùng test fixture phù hợp.
+**Avoid a design pitfall:** "To make integration testing convenient, let another module call the JPA repository directly." That creates cross-boundary coupling; prefer testing through the API of the module owning the data and using appropriate test fixtures.
 
-### Liên hệ kiểm thử sự kiện
+### Connection to Event Testing
 
-Sự kiện `order.events.OrderPlaced` vẫn được sở hữu bởi `order`, mặc dù listener thuộc `notification`. Kiểm thử sự kiện cần xác nhận event được phát và xử lý đúng; việc khai báo `@NamedInterface("events")` giúp mã listener có phụ thuộc kiến trúc hợp lệ đến kiểu sự kiện.
+The event `order.events.OrderPlaced` is still owned by `order`, even though the listener belongs to `notification`. Event tests need to verify that the event is published and processed properly; declaring `@NamedInterface("events")` gives the listener code a valid architectural dependency on the event type.
 
-Không nên nhầm hai câu hỏi:
+Do not confuse two questions:
 
-| Câu hỏi | Công cụ/đặc tính cần kiểm tra |
+| Question | Tool/Property to Check |
 | --- | --- |
-| “Listener có được phép tham chiếu kiểu `OrderPlaced`?” | `ApplicationModules.verify()` và named interface |
-| “Listener có thật sự nhận event, xử lý transaction/retry đúng?” | `@ApplicationModuleTest`, Spring Test và các phép kiểm tra event/integration phù hợp |
+| "Is the listener allowed to reference the `OrderPlaced` type?" | `ApplicationModules.verify()` and named interfaces |
+| "Does the listener actually receive the event and handle transactions/retries properly?" | `@ApplicationModuleTest`, Spring Test, and appropriate event/integration checks |
 
-### Đưa kiểm chứng vào CI
+### Adding Verification to CI
 
-Tạo bài kiểm thử `ArchitectureVerificationTest` trong tập test chuẩn của dự án. Khi pipeline chạy `mvn test` hoặc `./gradlew test` tùy build tool, bài kiểm thử sẽ gọi `verify()` và báo thất bại khi có phụ thuộc sai. Nếu CI tách unit test khỏi integration test, cần bảo đảm bài kiểm thử kiến trúc nằm trong nhóm **bắt buộc trước khi merge**.
+Create the `ArchitectureVerificationTest` test in the project's standard test suite. When the pipeline runs `mvn test` or `./gradlew test` depending on the build tool, the test invokes `verify()` and fails on invalid dependencies. If CI separates unit tests from integration tests, ensure the architectural test is in the **mandatory pre-merge** group.
 
-Có thể thêm bước xuất tài liệu cấu trúc module trong pipeline, nhưng tài liệu là để quan sát; **chính phép kiểm chứng chạy trong CI** mới là hàng rào ngăn thay đổi sai ranh giới.
+You can add a step to export module structure documentation in the pipeline, yet documentation is for observation; **it is the verification running in CI** that acts as the guardrail blocking boundary-breaking changes.
 
-## 10. Các trường hợp đặc biệt làm thay đổi cách hiểu package con
+## 10. Special Cases That Change How Sub-packages Are Interpreted
 
-Quy tắc nêu trên áp dụng cho **module đóng với chiến lược phát hiện mặc định**. Spring Modulith có những cơ chế đặc biệt:
+The rules above apply to **closed modules under the default detection strategy**. Spring Modulith has special mechanisms:
 
-| Cơ chế | Điều gì thay đổi? | Điều gì cần nhớ? |
+| Mechanism | What Changes? | What to Remember? |
 | --- | --- | --- |
-| `@NamedInterface` | Một hoặc nhiều package con được công khai như API được đặt tên | Vẫn thuộc module cha, không tự tạo module mới |
-| Module mở (`Type.OPEN`) | Nới quy tắc giới hạn truy cập phần nội bộ của module | Phù hợp một số giai đoạn chuyển đổi, nhưng giảm mức đóng gói |
-| Nested application module | Một vùng package con được khai báo thành module lồng nhau | Không tự động phát sinh từ mọi package con |
-| Chiến lược phát hiện tường minh | Module base package được lựa chọn theo các khai báo phù hợp | Không thể suy toàn bộ module chỉ từ package con trực tiếp |
-| `ApplicationModuleDetectionStrategy` tùy biến | Dự án chủ động chọn các JavaPackage làm base package | Cần truy vấn mô hình thực tế để xác định module sở hữu |
-| Nhiều gốc ứng dụng | Có thể phát hiện module dưới các package gốc bổ sung | Cần xem cấu hình điểm xuất phát, không giả định một gốc duy nhất |
+| `@NamedInterface` | One or more sub-packages are exposed as a named API | Still belongs to the parent module; does not create a new module |
+| Open module (`Type.OPEN`) | Relaxes access restriction rules for the module's internals | Suits certain migration phases, but weakens encapsulation |
+| Nested application module | A sub-package region is declared as a nested module | Does not arise automatically from every sub-package |
+| Explicit detection strategy | Module base packages are chosen based on explicit declarations | Cannot infer all modules solely from direct sub-packages |
+| Custom `ApplicationModuleDetectionStrategy` | The project actively selects which `JavaPackage`s act as base packages | Must query the actual model to identify the owning module |
+| Multiple application roots | Modules can be discovered under additional root packages | Must inspect starting-point configuration rather than assuming a single root |
 
-Ví dụ một module mở có thể khai báo ở base package:
+For example, an open module can be declared at its base package:
 
 ```java
 // com/example/store/order/package-info.java
@@ -551,17 +551,17 @@ Ví dụ một module mở có thể khai báo ở base package:
 package com.example.store.order;
 ```
 
-Việc mở module cần là **quyết định kiến trúc có chủ đích**. Không nên dùng nó chỉ để giải quyết nhanh một lỗi truy cập nội bộ trong `verify()`: làm vậy khiến hợp đồng giữa các module kém rõ ràng và mở rộng phạm vi thay đổi dễ gây hồi quy.
+Opening a module must be an **intentional architectural decision**. Do not use it merely as a quick workaround for an internal access error in `verify()`: doing so blurs contracts between modules and widens the blast radius of regression-prone changes.
 
-### Khi package con trở thành nested module
+### When a Sub-package Becomes a Nested Module
 
-Ở dự án có cấu hình nested application module, `order.fulfillment` có thể được xem là module lồng nhau với ranh giới riêng, tùy phiên bản Spring Modulith và cách khai báo. Khi đó một kiểu ở `order.fulfillment.internal` không nên được suy đoán bằng quy tắc “luôn thuộc module ngoài cùng `order`”.
+In projects configured with nested application modules, `order.fulfillment` can be treated as a nested module with its own boundary, depending on the Spring Modulith version and declaration. In that case, a type in `order.fulfillment.internal` should not be guessed by the rule "always belongs to the outermost module `order`".
 
-**Cách xác thực đáng tin cậy:** dựng `ApplicationModules` trong mã và tra cứu module sở hữu package hoặc kiểu. Mô hình đã được cấu hình của dự án là cơ sở để phân tích phụ thuộc, thay vì dựa hoàn toàn vào sơ đồ folder.
+**Reliable validation method:** build `ApplicationModules` in code and look up the module owning the package or type. The project's configured model is the authoritative source for dependency analysis rather than relying purely on folder diagrams.
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-Cho ứng dụng:
+Given the application:
 
 ```text
 com.acme.travel
@@ -584,42 +584,42 @@ com.acme.travel
         └── SmtpSender.java
 ```
 
-Giả sử sử dụng phát hiện mặc định, các kiểu có tên trong sơ đồ là `public`, module đóng và chưa có named interface.
+Assume default detection is used, the named types in the diagram are `public`, modules are closed, and there are no named interfaces yet.
 
-**Câu hỏi**
+**Questions**
 
-1. Có bao nhiêu application module? Base package của từng module là gì?
-2. `booking.internal.persistence.BookingRepository` thuộc module nào? `payment` có được import trực tiếp nó không?
-3. `booking.api.BookingSummary` đã công khai với module `email` chưa? Nêu hai cách hợp lệ để công khai.
-4. `booking.internal.BookingService` gọi `payment.PaymentGateway`. Cạnh phụ thuộc giữa các module có hướng nào?
-5. Nếu `booking` chỉ khai báo `allowedDependencies = "payment"`, liệu nó có được gọi `email.EmailOperations` không?
-6. Nếu muốn một listener trong `email` nhận sự kiện `BookingConfirmed` từ `booking.events`, cần tổ chức API package như thế nào?
+1. How many application modules are there? What is the base package of each module?
+2. Which module does `booking.internal.persistence.BookingRepository` belong to? Can `payment` import it directly?
+3. Is `booking.api.BookingSummary` already exposed to the `email` module? Name two valid ways to expose it.
+4. `booking.internal.BookingService` calls `payment.PaymentGateway`. What is the direction of the dependency edge between the modules?
+5. If `booking` only declares `allowedDependencies = "payment"`, can it call `email.EmailOperations`?
+6. If you want a listener in `email` to receive the `BookingConfirmed` event from `booking.events`, how should the API package be organized?
 
-**Đáp án gợi ý**
+**Suggested Answers**
 
-1. Ba module: `booking` ở `com.acme.travel.booking`; `payment` ở `com.acme.travel.payment`; `email` ở `com.acme.travel.email`.
-2. `BookingRepository` thuộc `booking`. `payment` không được truy cập nó từ bên ngoài vì đó là kiểu nội bộ, bất kể Java cho phép import.
-3. Chưa. Có thể đưa `BookingSummary` lên base package `booking`, hoặc đánh dấu `booking.api` là named interface và khai báo phụ thuộc tới named interface đó khi có giới hạn `allowedDependencies`.
-4. `booking → payment`, vì nguồn tham chiếu thuộc `booking` và kiểu đích thuộc `payment`.
-5. Không. Quy tắc đã giới hạn các module đích được phép từ `booking`, trong khi `email` chưa nằm trong danh sách.
-6. Tạo `booking.events.BookingConfirmed` là kiểu `public` và đánh dấu `booking.events` bằng `@NamedInterface("events")`; nếu `email` khai báo giới hạn phụ thuộc, cho phép `booking :: events`.
+1. Three modules: `booking` at `com.acme.travel.booking`; `payment` at `com.acme.travel.payment`; `email` at `com.acme.travel.email`.
+2. `BookingRepository` belongs to `booking`. `payment` cannot access it from outside because it is an internal type, regardless of whether Java allows importing it.
+3. Not yet. You can move `BookingSummary` up to the `booking` base package, or mark `booking.api` as a named interface and declare a dependency on that named interface if `allowedDependencies` restrictions exist.
+4. `booking → payment`, because the source of the reference belongs to `booking` and the target type belongs to `payment`.
+5. No. The rule restricts permitted target modules from `booking`, and `email` is not in the list.
+6. Create `booking.events.BookingConfirmed` as a `public` type and annotate `booking.events` with `@NamedInterface("events")`; if `email` declares dependency restrictions, allow `booking :: events`.
 
-**Thử mở rộng:** Di chuyển `PaymentGatewayAdapter` từ `payment.internal` sang `payment.internal.adapters.stripe`. Số application module theo mặc định có thay đổi không? **Không**: đây vẫn là một package con thuộc base package `payment`.
+**Extension test:** Move `PaymentGatewayAdapter` from `payment.internal` to `payment.internal.adapters.stripe`. Does the number of application modules under default detection change? **No**: this is still a sub-package belonging to the `payment` base package.
 
-## 12. Checklist khi review thay đổi package
+## 12. Checklist When Reviewing Package Changes
 
-- Xác định package chứa lớp ứng dụng và những base package được phát hiện thực sự.
-- Đảm bảo mỗi base package tương ứng với một trách nhiệm nghiệp vụ rõ ràng.
-- Đặt hợp đồng dự kiến dùng xuyên module tại base package hoặc named interface có chủ đích.
-- Giữ các loại domain model nội bộ, JPA repository, adapter và implementation trong những package con phù hợp.
-- Không cho rằng mọi lớp `public`, package tên `api` hoặc `events` đều tự động là public API của module.
-- Kiểm tra chiều phụ thuộc giữa các module và `allowedDependencies` khi thay đổi code.
-- Chạy `ApplicationModules.of(...).verify()` trong CI để phát hiện truy cập internal, phụ thuộc vòng hoặc phụ thuộc ngoài danh sách.
-- Dùng `@ApplicationModuleTest` và kiểm thử database/sự kiện bổ sung để xác nhận hành vi runtime của module.
+- Identify the package containing the application class and the base packages actually discovered.
+- Ensure each base package corresponds to a clear business responsibility.
+- Place contracts intended for cross-module use in the base package or an intentional named interface.
+- Keep internal domain models, JPA repositories, adapters, and implementations in appropriate sub-packages.
+- Do not assume every `public` class or package named `api` or `events` is automatically a module's public API.
+- Check dependency directions between modules and `allowedDependencies` when changing code.
+- Run `ApplicationModules.of(...).verify()` in CI to catch internal access, cyclic dependencies, or unlisted dependencies.
+- Use `@ApplicationModuleTest` and additional database/event tests to confirm module runtime behavior.
 
-**Ghi nhớ:** **Base package xác lập ranh giới sở hữu của application module; package con thông thường là nơi cài đặt nội bộ.** Các kiểu `public` trong base package tạo nên API mặc định, còn API đặt trong package con cần được công khai có chủ đích bằng named interface. Khi giữ đúng cấu trúc này, `ApplicationModules.verify()` có thể bảo vệ các ranh giới ngay từ lúc phát triển và trong CI.
+**Remember:** **The base package establishes the ownership boundary of an application module; sub-packages are typically where internal implementation lives.** `public` types in the base package form the default API, while APIs placed in sub-packages must be intentionally exposed with named interfaces. When this structure is preserved, `ApplicationModules.verify()` can protect boundaries right from development time and in CI.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

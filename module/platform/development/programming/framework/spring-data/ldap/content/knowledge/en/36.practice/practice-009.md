@@ -1,14 +1,14 @@
-# Viết kiểm thử tích hợp và mô phỏng lỗi kết nối
+# Writing Integration Tests and Simulating Connection Failures
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java dùng Spring Data LDAP repository, Spring LDAP ODM và `LdapTemplate` để truy cập directory theo DN (*Distinguished Name*), `objectClass` và schema. Unit test có thể xác nhận mapper hoặc service xử lý đúng một object giả lập, nhưng chưa chứng minh ứng dụng thực sự Bind, gửi LDAP Search, ánh xạ attribute hay xử lý lỗi từ directory server.
+In **SPRING_DATA_LDAP**, Java applications use Spring Data LDAP repositories, Spring LDAP ODM, and `LdapTemplate` to access directories by DN (*Distinguished Name*), `objectClass`, and schema. Unit tests can verify how a mapper or service handles a mocked object, but they cannot prove the application actually binds, sends LDAP Search requests, maps attributes, or handles errors from a directory server.
 
-Ở bài thực hành này, bạn sẽ dựng một LDAP server nhúng trong tiến trình test, nạp dữ liệu giả, kết nối bằng `LdapContextSource` và viết integration test với `LdapTemplate`. Sau khi kiểm tra luồng bình thường, bạn chủ động dừng server để mô phỏng mất kết nối và xác minh Spring LDAP chuyển lỗi JNDI thành `CommunicationException`. Một tình huống dùng sai mật khẩu giúp phân biệt lỗi mạng với lỗi xác thực.
+In this lab, you will spin up an embedded LDAP server inside the test process, load synthetic data, connect with `LdapContextSource`, and write integration tests with `LdapTemplate`. After verifying normal flows, you will deliberately stop the server to simulate a connection loss and confirm Spring LDAP translates the JNDI error into `CommunicationException`. A wrong-password scenario distinguishes network errors from authentication failures.
 
-**Kết quả cần đạt:** có bộ test tự chạy, không phụ thuộc LDAP server bên ngoài, bao phủ search, CRUD, filter an toàn, Bind sai thông tin và server ngừng hoạt động.
+**Expected outcome:** a self-contained test suite requiring no external LDAP server, covering search, CRUD, safe filters, invalid Bind credentials, and server downtime.
 
-## 1. Bối cảnh và yêu cầu thực hành
+## 1. Context and Lab Requirements
 
-Bạn đang xây dựng dịch vụ tra cứu nhân viên. Directory test có base DN:
+You are building an employee lookup service. The test directory has base DN:
 
 ```text
 dc=example,dc=org
@@ -25,23 +25,23 @@ dc=example,dc=org
         └── mail: binh@example.org
 ```
 
-Service cần tìm nhân viên theo `uid`, tạo entry mới, thay đổi `mail`, xóa entry và báo lỗi rõ khi directory không thể truy cập.
+The service must look up employees by `uid`, create new entries, update `mail`, delete entries, and report explicit errors when the directory is unreachable.
 
-Hãy chia test thành các nhóm:
+Organize the tests into groups:
 
-| Nhóm | Điều cần chứng minh |
+| Group | What to Prove |
 |---|---|
-| Search | Filter và base DN trả đúng entry |
-| Mapping | Attribute LDAP được ánh xạ sang Java object |
-| CRUD | Tạo, đọc, cập nhật và xóa entry hoạt động qua LDAP |
-| Filter safety | Giá trị đầu vào đặc biệt không thể biến thành một filter khác |
-| Authentication | Bind sai password tạo lỗi xác thực |
-| Connectivity | Server dừng tạo lỗi giao tiếp, không bị coi là kết quả rỗng |
-| Cleanup | Mỗi test có fixture riêng và không ảnh hưởng test kế tiếp |
+| Search | Filter and base DN return the expected entry |
+| Mapping | LDAP attributes map cleanly to Java objects |
+| CRUD | Creating, reading, updating, and deleting entries work over LDAP |
+| Filter safety | Special input values cannot alter the filter structure |
+| Authentication | Binding with a wrong password produces an authentication error |
+| Connectivity | Stopping the server raises a communication error, never an empty result |
+| Cleanup | Each test uses an isolated fixture and never affects subsequent tests |
 
-## 2. Chuẩn bị dependency kiểm thử
+## 2. Preparing Test Dependencies
 
-Ví dụ dùng Gradle và JUnit 5:
+Example using Gradle and JUnit 5:
 
 ```kotlin
 dependencies {
@@ -50,17 +50,17 @@ dependencies {
 }
 ```
 
-Nếu dự án không dùng Spring Boot, thay `spring-boot-starter-test` bằng các dependency test JUnit Jupiter và AssertJ mà dự án đang quản lý. Spring LDAP core và Spring Data LDAP đã có trong dependency chính của module; không thêm một phiên bản Spring LDAP khác chỉ để chạy test.
+If the project does not use Spring Boot, replace `spring-boot-starter-test` with the JUnit Jupiter and AssertJ dependencies managed by your build. Spring LDAP core and Spring Data LDAP are already included in the module's main dependencies; do not add a separate Spring LDAP version just for testing.
 
-UnboundID LDAP SDK cung cấp `InMemoryDirectoryServer`, một LDAP server nhúng hỗ trợ các thao tác LDAP phổ biến. Server có thể được tạo, nạp dữ liệu, mở listener trên cổng tự chọn và dừng ngay trong test. Cách này cho phép kiểm tra client LDAP qua kết nối mạng loopback thực tế mà không cần cài một directory server riêng.
+UnboundID LDAP SDK provides `InMemoryDirectoryServer`, an embedded LDAP server supporting standard LDAP operations. The server can be created, populated with data, opened on an ephemeral port, and shut down within the test. This tests the LDAP client over real loopback network sockets without installing an external directory server.
 
-Không cần dùng cổng cố định như `389` hoặc `1389`. Hãy để server chọn cổng trống tự động, sau đó đọc cổng thực tế qua `getListenPort()`.
+Do not hardcode ports such as `389` or `1389`. Let the server pick an available port automatically and read the bound port via `getListenPort()`.
 
-## 3. Dựng LDAP server cho mỗi test
+## 3. Starting an LDAP Server per Test
 
-Tạo class `PersonDirectoryIntegrationTest`. Mỗi test sẽ có một server mới và dữ liệu cố định. Cách này ngăn test dừng server làm hỏng những test khác.
+Create `PersonDirectoryIntegrationTest`. Each test receives a fresh server and deterministic fixture. This prevents a server-shutdown test from breaking other tests.
 
-### 3.1. Tạo fixture
+### 3.1. Setting Up the Fixture
 
 ```java
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
@@ -160,41 +160,41 @@ class PersonDirectoryIntegrationTest {
 }
 ```
 
-Các method test ở những phần tiếp theo được thêm vào bên trong `PersonDirectoryIntegrationTest` này; chúng dùng chung fixture và các static assertion import ở đầu class.
+The test methods in the following sections belong inside `PersonDirectoryIntegrationTest`; they share this fixture and the static assertion imports at the top of the class.
 
-Các chi tiết quan trọng:
+Important details:
 
-- `InMemoryDirectoryServerConfig` khai báo naming context gốc.
-- `addAdditionalBindCredentials` thêm một cặp DN/password dành riêng cho test.
-- `server.add(...)` nạp từng entry bằng LDIF.
-- `startListening()` mở LDAP listener; `getListenPort()` trả về cổng đã chọn.
-- `LdapContextSource` trỏ đến loopback và dùng đúng base DN.
-- `setPooled(false)` giúp test lỗi dừng server không vô tình tái sử dụng một kết nối đã mở từ trước.
-- `@AfterEach` dừng server để giải phóng listener sau từng test.
+- `InMemoryDirectoryServerConfig` declares the root naming context.
+- `addAdditionalBindCredentials` registers a test-only DN/password pair.
+- `server.add(...)` loads each entry using LDIF lines.
+- `startListening()` opens the LDAP listener; `getListenPort()` returns the chosen port.
+- `LdapContextSource` points to loopback and uses the matching base DN.
+- `setPooled(false)` ensures the server-shutdown test cannot accidentally reuse a previously opened connection.
+- `@AfterEach` shuts down the server to release the listener after each test.
 
-Password trong ví dụ chỉ là credential giả của directory nhúng. Không dùng password production trong test, log hoặc file fixture.
+The password in the example is a dummy credential for the embedded directory. Never use production passwords in tests, logs, or fixture files.
 
-### 3.2. Vì sao phải dùng server thật trong tiến trình test?
+### 3.2. Why Use a Real In-Process Server?
 
-Mock `LdapTemplate` có thể kiểm tra service phản ứng ra sao khi một method ném exception. Nhưng mock không kiểm tra được:
+Mocking `LdapTemplate` can verify how a service reacts when a method throws an exception. However, mocks cannot verify:
 
-- JNDI có kết nối được đến LDAP endpoint hay không.
-- Bind DN/password có được server chấp nhận không.
-- Filter có đúng cú pháp LDAP không.
-- Attribute có được trả và mapper có đọc được không.
-- Server dừng giữa môi trường test thì client nhận exception nào.
+- Whether JNDI can actually connect to the LDAP endpoint.
+- Whether the Bind DN/password is accepted by the server.
+- Whether the filter has valid LDAP syntax.
+- Whether attributes are returned and parsed cleanly by the mapper.
+- Which exception the client receives when the server shuts down mid-test.
 
-Embedded server xử lý các request LDAP thật qua socket loopback. Nó phù hợp cho integration test nhanh, có dữ liệu kiểm soát và dễ lặp lại.
+An embedded server processes real LDAP requests over loopback sockets. It enables fast, deterministic, repeatable integration tests.
 
-## 4. Viết integration test cho Search và mapping
+## 4. Writing Integration Tests for Search and Mapping
 
-Định nghĩa một kiểu dữ liệu chỉ giữ các thuộc tính service cần:
+Define a data type holding only the attributes needed by the service:
 
 ```java
 record PersonView(String uid, String cn, String mail) {}
 ```
 
-Thêm test tìm `uid=lan`:
+Add a test searching for `uid=lan`:
 
 ```java
 @Test
@@ -215,15 +215,15 @@ void findsPersonByUid() {
 }
 ```
 
-Test này đi qua toàn bộ đường đi:
+This test exercises the full path:
 
-1. `LdapTemplate` lấy một LDAP context từ `LdapContextSource`.
-2. Client gửi SearchRequest với base `ou=people` và filter đã khai báo.
-3. Server đánh giá filter và trả `SearchResultEntry`.
-4. `AttributesMapper` chuyển các attribute sang `PersonView`.
-5. AssertJ kiểm tra object nhận được.
+1. `LdapTemplate` acquires an LDAP context from `LdapContextSource`.
+2. The client sends a `SearchRequest` with base `ou=people` and the specified filter.
+3. The server evaluates the filter and returns `SearchResultEntry`.
+4. `AttributesMapper` converts the attributes into `PersonView`.
+5. AssertJ verifies the resulting object.
 
-Tiếp theo, kiểm tra một filter hợp lệ nhưng không match entry:
+Next, test a valid filter that matches no entries:
 
 ```java
 @Test
@@ -237,11 +237,11 @@ void returnsEmptyListWhenNoEntryMatches() {
 }
 ```
 
-Kết quả rỗng trong test này là hành vi bình thường: base DN tồn tại, filter hợp lệ và không có entry nào match. Hãy giữ trường hợp này tách biệt với lỗi không thể kết nối LDAP.
+An empty result here is normal behavior: the base DN exists, the filter is valid, and no entry matches. Keep this case strictly separate from an LDAP connectivity failure.
 
-## 5. Kiểm thử CRUD qua LdapTemplate
+## 5. Testing CRUD via LdapTemplate
 
-Tạo một entry mới trong OU `people`, đọc lại, cập nhật `mail`, rồi xóa entry.
+Create a new entry under `ou=people`, read it back, update `mail`, and then delete the entry.
 
 ```java
 @Test
@@ -299,22 +299,22 @@ void createsUpdatesAndDeletesPerson() {
 }
 ```
 
-DN truyền vào `LdapTemplate` ở ví dụ là DN tương đối so với base đã cấu hình trong `LdapContextSource`. DN đầy đủ của entry là `uid=minh,ou=people,dc=example,dc=org`.
+The DN passed to `LdapTemplate` in this example is relative to the base configured in `LdapContextSource`. The entry's full DN is `uid=minh,ou=people,dc=example,dc=org`.
 
-`bind` tạo entry mới và sẽ lỗi nếu DN đã tồn tại. `modifyAttributes` chỉ thay đổi attribute được chỉ định. `unbind` xóa entry lá. Hãy giữ các thao tác trong cùng test fixture để kết quả không phụ thuộc thứ tự chạy test.
+`bind` creates a new entry and fails if the DN already exists. `modifyAttributes` updates only the specified attribute. `unbind` deletes the leaf entry. Keep all steps within the same test fixture so results never depend on test execution order.
 
-## 6. Kiểm thử filter an toàn với giá trị đầu vào đặc biệt
+## 6. Testing Filter Safety with Special Input Values
 
-Không nối chuỗi trực tiếp từ input bên ngoài vào LDAP filter:
+Never concatenate external input directly into an LDAP filter:
 
 ```java
 String filter = "(uid=" + userInput + ")";
 ldapTemplate.search("ou=people", filter, mapper);
 ```
 
-Nếu `userInput` chứa ký tự filter đặc biệt như `*`, `(`, `)`, dấu gạch chéo ngược hoặc NUL, filter có thể thay đổi ý nghĩa.
+If `userInput` contains special filter characters such as `*`, `(`, `)`, backslashes, or NUL bytes, the filter's meaning can change.
 
-Hãy dùng `LdapQueryBuilder` để giá trị assertion được encode:
+Use `LdapQueryBuilder` so assertion values are encoded properly:
 
 ```java
 @Test
@@ -331,15 +331,15 @@ void treatsInputAsAnAssertionValue() {
 }
 ```
 
-Test này xác nhận chuỗi đặc biệt được coi là giá trị tìm kiếm. Nó không được biến thành filter mới có thể match tất cả nhân viên. Nếu service có nhiều loại query, hãy viết test tương tự cho từng input được đưa vào assertion value.
+This test confirms the special string is treated strictly as a literal lookup value. It cannot turn into a new filter matching every employee. If the service supports multiple query types, write a similar test for every input placed into an assertion value.
 
-## 7. Mô phỏng lỗi kết nối bằng cách dừng LDAP server
+## 7. Simulating Connection Failures by Stopping the LDAP Server
 
-Đây là phần trọng tâm của bài thực hành.
+This is the core of the lab.
 
-Một test có thể nhận list rỗng khi filter không match. Nhưng khi TCP connection không thể được thiết lập, JNDI ném `CommunicationException`; Spring LDAP chuyển exception này thành runtime exception `org.springframework.ldap.CommunicationException`.
+A test can receive an empty list when a filter matches nothing. However, when a TCP connection cannot be established, JNDI throws `CommunicationException`; Spring LDAP translates that into the runtime exception `org.springframework.ldap.CommunicationException`.
 
-Thêm test:
+Add the test:
 
 ```java
 @Test
@@ -354,17 +354,17 @@ void reportsCommunicationFailureWhenServerStops() {
 }
 ```
 
-`shutDown(true)` dừng listener và đóng các kết nối đang mở. Lời gọi `search` sau đó phải thiết lập kết nối mới; vì server không còn lắng nghe, thao tác thất bại ở tầng giao tiếp.
+`shutDown(true)` stops the listener and closes open connections. The subsequent `search` must establish a new connection; because the server is no longer listening, the operation fails at the communication layer.
 
-Test dùng `setPooled(false)` và không tạo request thành công trước khi dừng server. Điều đó tránh tình huống client tái sử dụng connection có sẵn rồi làm test không còn mô phỏng được kết nối mới.
+The test sets `setPooled(false)` and avoids making a successful request before stopping the server. That prevents the client from reusing an already-open pooled connection and failing to test a fresh connection attempt.
 
-Trong `@AfterEach`, gọi `shutDown(true)` thêm lần nữa là an toàn: server đã dừng sẽ không có listener đang hoạt động để dừng tiếp.
+Calling `shutDown(true)` again in `@AfterEach` is safe: a stopped server has no active listener left to stop.
 
-### 7.1. Phân biệt lỗi mạng với lỗi xác thực
+### 7.1. Distinguishing Network Errors from Authentication Errors
 
-Sai mật khẩu vẫn có thể kết nối được đến server. TCP và LDAP protocol hoạt động, nhưng Bind bị từ chối. Đây là lỗi khác với server không thể truy cập.
+With a wrong password, the client can still reach the server. TCP and the LDAP protocol work, but the Bind is rejected. That is a different failure mode from an unreachable server.
 
-Tạo một `LdapContextSource` riêng với password sai:
+Create a separate `LdapContextSource` with an invalid password:
 
 ```java
 @Test
@@ -388,25 +388,25 @@ void reportsAuthenticationFailureForWrongPassword() throws Exception {
 }
 ```
 
-Test này chạy khi server vẫn hoạt động. Server nhận Bind request nhưng từ chối credential. Vì vậy, Spring LDAP ánh xạ lỗi sang `AuthenticationException`.
+This test runs while the server is still up. The server receives the Bind request and rejects the credentials, so Spring LDAP maps the error to `AuthenticationException`.
 
-### 7.2. Bảng phân loại kết quả
+### 7.2. Result Classification Table
 
-| Tình huống | Kết quả ở tầng Spring LDAP | Ý nghĩa |
+| Scenario | Spring LDAP Layer Outcome | Meaning |
 |---|---|---|
-| Filter hợp lệ, không có entry match | List rỗng | Search hoàn tất, không có kết quả phù hợp |
-| LDAP server dừng hoặc endpoint từ chối kết nối | `CommunicationException` | Không thể giao tiếp với directory |
-| Bind DN/password không hợp lệ | `AuthenticationException` | Kết nối đến server được, nhưng xác thực thất bại |
-| Base DN không tồn tại và không bỏ qua lỗi | `NameNotFoundException` | Search base không tìm thấy |
-| Referral/continuation không được xử lý | Có thể là `PartialResultException` | Search có thể chỉ hoàn thành một phần |
+| Valid filter, no matching entries | Empty list | Search completed with zero matches |
+| LDAP server stopped or endpoint refuses connection | `CommunicationException` | Unable to communicate with the directory |
+| Invalid Bind DN/password | `AuthenticationException` | Connected to server, but authentication failed |
+| Base DN missing and not ignored | `NameNotFoundException` | Search base does not exist |
+| Unhandled referral/continuation | May throw `PartialResultException` | Search may have completed only partially |
 
-Đừng bắt tất cả exception rồi trả `Collections.emptyList()`. Cách làm đó biến lỗi mạng, sai credential hoặc partial result thành một kết quả nghiệp vụ có vẻ hợp lệ.
+Never catch all exceptions and return `Collections.emptyList()`. Doing so disguises network outages, invalid credentials, or partial results as valid business results.
 
-## 8. Áp dụng với Spring Boot và Spring Data LDAP Repository
+## 8. Applying with Spring Boot and Spring Data LDAP Repositories
 
-Nếu ứng dụng dùng Spring Boot, `@DataLdapTest` là test slice dành cho LDAP. Khi có embedded LDAP phù hợp trên test classpath, Spring Boot có thể cấu hình directory nhúng, `LdapTemplate`, quét các class `@Entry` và cấu hình Spring Data LDAP repositories.
+If the application uses Spring Boot, `@DataLdapTest` provides a dedicated LDAP test slice. When a compatible embedded LDAP library is on the test classpath, Spring Boot can auto-configure an embedded directory, `LdapTemplate`, `@Entry` entity scanning, and Spring Data LDAP repositories.
 
-Ví dụ khung repository test:
+Illustrative repository test skeleton:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -440,113 +440,113 @@ class PersonRepositoryIntegrationTest {
 }
 ```
 
-Ví dụ giả định dự án đã có `Person` được ánh xạ bằng `@Entry` và `PersonRepository` kế thừa `LdapRepository<Person>`. Hãy dùng đúng constructor/getter/setter và kiểu ID của entity trong module đang học.
+This example assumes the project already defines a `Person` entity mapped with `@Entry` and a `PersonRepository` extending `LdapRepository<Person>`. Match the exact constructors, getters/setters, and ID types of the entity in your module.
 
-`@DataLdapTest` phù hợp để kiểm tra repository và mapping. Test mô phỏng server ngừng hoạt động ở phần trước cần một test context riêng, vì test slice tự động cấu hình embedded server và không phải nơi thích hợp để dừng server dùng chung của Spring context.
+`@DataLdapTest` works well for testing repositories and ODM mapping. The server-shutdown test in the previous section needs an isolated test context because the slice auto-configures an embedded server and is not suited to tearing down a server shared across the Spring context.
 
-Nếu muốn chạy `@DataLdapTest` với LDAP server thật, loại embedded LDAP auto-configuration bằng `EmbeddedLdapAutoConfiguration` và cung cấp cấu hình kết nối test riêng. Không để test vô tình kết nối tới directory production.
+If running `@DataLdapTest` against an external test LDAP server, exclude `EmbeddedLdapAutoConfiguration` and supply dedicated test connection settings. Never let tests accidentally connect to a production directory.
 
-## 9. Mở rộng bài thực hành
+## 9. Extending the Lab
 
-Sau khi các test cơ bản chạy thành công, hoàn thành các nhiệm vụ sau:
+Once the core tests pass, complete the following tasks:
 
-### Nhiệm vụ A — Tách service khỏi test fixture
+### Task A — Decouple the Service from the Test Fixture
 
-Tạo `PersonDirectoryService` nhận `LdapTemplate` qua constructor. Di chuyển logic search vào service và để test gọi service thay vì gọi template trực tiếp. Giữ `LdapContextSource` và embedded server trong test configuration.
+Create `PersonDirectoryService` accepting `LdapTemplate` via its constructor. Move search logic into the service and have tests invoke the service instead of calling `LdapTemplate` directly. Keep `LdapContextSource` and the embedded server inside test configuration.
 
-### Nhiệm vụ B — Kiểm tra DN không tồn tại
+### Task B — Test Nonexistent Base DN
 
-Search một base DN không có trong fixture. Xác minh exception khi `ignoreNameNotFoundException` được cấu hình `false`. Sau đó thử cấu hình bỏ qua exception và ghi lại khác biệt với trường hợp filter hợp lệ nhưng không match.
+Search a base DN not present in the fixture. Verify the exception thrown when `ignoreNameNotFoundException` is set to `false`. Then test enabling the ignore flag and document how it differs from a valid filter with zero matches.
 
-### Nhiệm vụ C — Kiểm tra timeout
+### Task C — Test Timeouts
 
-Tạo một test profile riêng có server hoặc network proxy điều khiển được độ trễ. Đặt timeout phù hợp và xác minh exception/root cause của provider. Không dùng `Thread.sleep()` để tạo timing race; một timeout test phải có điều kiện tái lập và giới hạn thời gian tổng thể.
+Create a dedicated test profile with a server or network proxy capable of controlling latency. Configure appropriate timeouts and verify the provider exception/root cause. Never use `Thread.sleep()` to create timing races; a timeout test must have deterministic conditions and an overall time bound.
 
-### Nhiệm vụ D — Kiểm tra lỗi TLS
+### Task D — Test TLS Failures
 
-Nếu service dùng LDAPS hoặc StartTLS, dựng server test với certificate riêng. Kiểm tra cả trường hợp truststore đúng và certificate không được trust. Không tắt certificate verification để làm test pass.
+If the service uses LDAPS or StartTLS, start a test server with a dedicated certificate. Test both a valid truststore and an untrusted certificate. Never disable certificate verification to make a test pass.
 
-### Nhiệm vụ E — Kiểm tra retry có giới hạn
+### Task E — Test Bounded Retries
 
-Viết policy retry chỉ cho lỗi giao tiếp tạm thời, có số lần thử và backoff tối đa. Không retry vô hạn; không retry `AuthenticationException` hoặc lỗi filter/schema như thể chúng là lỗi mạng.
+Implement a retry policy strictly for transient communication errors with a maximum attempt count and backoff. Never retry indefinitely, and never retry `AuthenticationException` or filter/schema errors as if they were network glitches.
 
-### Nhiệm vụ F — Kiểm tra service không che lỗi
+### Task F — Verify the Service Never Masks Errors
 
-Viết test xác nhận service không chuyển `CommunicationException`, `AuthenticationException` hoặc `PartialResultException` thành danh sách rỗng. Nếu service chuyển exception thành exception nghiệp vụ riêng, hãy giữ cause gốc để log và điều tra.
+Write tests confirming the service never converts `CommunicationException`, `AuthenticationException`, or `PartialResultException` into an empty list. If the service wraps them into a custom domain exception, preserve the original cause for logging and diagnostics.
 
-## 10. Ma trận test cần hoàn thành
+## 10. Test Matrix to Complete
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-| INT-01 | Search theo UID có tồn tại | Trả đúng một `PersonView` |
-| INT-02 | Filter hợp lệ nhưng không match | List rỗng |
-| INT-03 | Search có attribute mapper | Giá trị UID/CN/mail đúng |
-| INT-04 | Tạo entry mới | Search thấy entry vừa tạo |
-| INT-05 | Thay đổi mail | Search trả mail mới |
-| INT-06 | Xóa entry | Search không còn entry |
-| INT-07 | Assertion value có ký tự filter đặc biệt | Không mở rộng filter |
-| ERR-01 | Server dừng trước Search | `CommunicationException` |
-| ERR-02 | Bind password sai | `AuthenticationException` |
-| ERR-03 | Base DN sai | `NameNotFoundException` hoặc hành vi ignore đã cấu hình |
-| ERR-04 | Referral chưa xử lý | Lỗi/partial result được nhận biết |
-| ERR-05 | TLS certificate không tin cậy | Kết nối bảo mật thất bại |
-| ERR-06 | Lỗi giao tiếp tạm thời | Retry có giới hạn nếu policy cho phép |
+| INT-01 | Search by existing UID | Returns exactly one `PersonView` |
+| INT-02 | Valid filter with no matches | Empty list |
+| INT-03 | Search with attribute mapper | Accurate UID/CN/mail values |
+| INT-04 | Create new entry | Search finds the newly created entry |
+| INT-05 | Update mail | Search returns the updated email |
+| INT-06 | Delete entry | Search no longer finds the entry |
+| INT-07 | Assertion value with special filter characters | Does not broaden the filter |
+| ERR-01 | Server stopped before Search | `CommunicationException` |
+| ERR-02 | Wrong Bind password | `AuthenticationException` |
+| ERR-03 | Wrong base DN | `NameNotFoundException` or configured ignore behavior |
+| ERR-04 | Unhandled referral | Error/partial result is surfaced |
+| ERR-05 | Untrusted TLS certificate | Secure connection fails |
+| ERR-06 | Transient communication failure | Bounded retry if permitted by policy |
 
-## 11. Các lỗi thường gặp khi viết integration test
+## 11. Common Mistakes When Writing Integration Tests
 
-| Cách làm | Vấn đề | Cách sửa |
+| Practice | Problem | Fix |
 |---|---|---|
-| Dùng cổng LDAP cố định | Test xung đột giữa tiến trình hoặc CI | Dùng cổng tự chọn và đọc bằng `getListenPort()` |
-| Dùng directory dùng chung cho nhiều test | Dữ liệu test ảnh hưởng lẫn nhau | Dựng server/fixture riêng mỗi test hoặc reset rõ ràng |
-| Không dừng server sau test | Rò rỉ listener và port | Dùng `@AfterEach`/`@AfterAll` để shutdown |
-| Dùng mock để khẳng định TCP đã hoạt động | Mock không tạo kết nối mạng | Dùng embedded LDAP server cho integration test |
-| Dùng `setPooled(true)` rồi dừng server | Client có thể dùng connection đã mở | Tắt pool trong test mô phỏng server unavailable |
-| Bắt mọi exception và trả list rỗng | Che lỗi hạ tầng và dữ liệu không đầy đủ | Phân loại exception và giữ cause |
-| Dùng password production trong fixture | Rò rỉ credential | Chỉ dùng credential giả |
-| Dùng filter nối chuỗi từ input | Có nguy cơ filter injection | Dùng `LdapQueryBuilder` hoặc encode assertion value |
-| Dùng `Thread.sleep()` để ép lỗi timeout | Test chập chờn | Dùng server/proxy có khả năng điều khiển delay |
-| Không test referral target | Không phát hiện lỗi DNS/TLS/Bind | Dùng topology nhiều server nếu referral thuộc scope |
-| Chỉ kiểm tra repository save | Không chứng minh entry có thể được đọc lại | Save rồi find/search và assert attribute |
+| Using a fixed LDAP port | Port conflicts across processes or CI | Use an ephemeral port and read `getListenPort()` |
+| Sharing one directory across tests | Tests pollute each other's state | Spin up a server/fixture per test or reset cleanly |
+| Not stopping the server after tests | Listener and port leaks | Shut down in `@AfterEach`/`@AfterAll` |
+| Using mocks to claim TCP works | Mocks do not open network sockets | Use an embedded LDAP server for integration tests |
+| Setting `setPooled(true)` then stopping server | Client may hit a pre-opened connection | Disable pooling in server-unavailable tests |
+| Catching all exceptions and returning empty list | Masks infrastructure outages and incomplete data | Classify exceptions and preserve causes |
+| Using production passwords in fixtures | Credential leakage | Use synthetic credentials only |
+| Concatenating filter strings from input | Risk of filter injection | Use `LdapQueryBuilder` or encode assertion values |
+| Using `Thread.sleep()` to force timeouts | Flaky tests | Use a delay-capable server or proxy |
+| Skipping referral target tests | Misses DNS/TLS/Bind bugs | Use multi-server topologies when referrals are in scope |
+| Testing only `repository.save` | Doesn't prove the entry can be read back | Save, then find/search and assert attributes |
 
-## 12. Tiêu chí hoàn thành
+## 12. Completion Criteria
 
-Bài thực hành được xem là hoàn thành khi:
+This lab is complete when:
 
-- [ ] Test server nhúng tự chọn cổng và nạp đúng base DN/OU/entry.
-- [ ] Search theo UID trả đúng object đã map.
-- [ ] Search không match trả list rỗng.
-- [ ] Test CRUD tạo, cập nhật và xóa entry thành công.
-- [ ] Filter builder xử lý assertion value có ký tự đặc biệt.
-- [ ] Dừng server làm phát sinh `CommunicationException`.
-- [ ] Bind sai password làm phát sinh `AuthenticationException`.
-- [ ] Cleanup dừng server sau từng test.
-- [ ] Service không biến lỗi kết nối hoặc partial result thành empty list.
-- [ ] Không dùng endpoint, credential hoặc dữ liệu production.
+- [ ] The embedded test server picks an ephemeral port and loads the base DN, OU, and entries.
+- [ ] Searching by UID returns the properly mapped object.
+- [ ] Non-matching searches return an empty list.
+- [ ] CRUD tests create, update, and delete entries successfully.
+- [ ] Filter builder handles assertion values containing special characters.
+- [ ] Stopping the server raises `CommunicationException`.
+- [ ] Binding with a wrong password raises `AuthenticationException`.
+- [ ] Cleanup stops the server after every test.
+- [ ] The service never converts connection errors or partial results into empty lists.
+- [ ] No production endpoints, credentials, or data are used.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. Vì sao unit test dùng mock `LdapTemplate` không đủ để chứng minh client có thể kết nối LDAP?
-2. `InMemoryDirectoryServer` giúp tạo integration test như thế nào?
-3. Vì sao nên để server chọn cổng động?
-4. `LdapContextSource.setPooled(false)` có ý nghĩa gì trong test mô phỏng server dừng?
-5. `CommunicationException` khác `AuthenticationException` ở đâu?
-6. Vì sao một filter hợp lệ không match phải trả list rỗng?
-7. Vì sao không nên chuyển mọi exception thành empty list?
-8. `bind`, `modifyAttributes` và `unbind` tương ứng với thao tác CRUD nào?
-9. Vì sao cần test filter assertion value có ký tự đặc biệt?
-10. `@DataLdapTest` giúp kiểm tra repository và ODM như thế nào?
-11. Vì sao test mô phỏng network outage nên có context/server riêng?
-12. Những lỗi nào có thể retry và những lỗi nào cần xử lý cấu hình/dữ liệu?
+1. Why are unit tests mocking `LdapTemplate` insufficient to prove a client can connect to LDAP?
+2. How does `InMemoryDirectoryServer` help build integration tests?
+3. Why should the server choose a dynamic port?
+4. What is the purpose of `LdapContextSource.setPooled(false)` in a server-shutdown test?
+5. How does `CommunicationException` differ from `AuthenticationException`?
+6. Why should a valid non-matching filter return an empty list?
+7. Why should you avoid converting all exceptions into an empty list?
+8. Which CRUD operations correspond to `bind`, `modifyAttributes`, and `unbind`?
+9. Why must you test filter assertion values containing special characters?
+10. How does `@DataLdapTest` help test repositories and ODM?
+11. Why should network outage simulation tests use an isolated context/server?
+12. Which errors are candidates for retry, and which require fixing configuration or data?
 
-**Ghi nhớ:** integration test LDAP cần một directory server có thể kiểm soát và dữ liệu xác định. Hãy kiểm tra cả đường đi thành công lẫn lỗi Bind/kết nối. Server dừng phải tạo lỗi giao tiếp; sai mật khẩu phải tạo lỗi xác thực; filter không match mới là list rỗng. Giữ các trạng thái này riêng biệt để service không che giấu sự cố directory.
+**Key takeaway:** LDAP integration tests require a controllable directory server and deterministic data. Test both happy paths and Bind/connection failures. A stopped server must produce a communication error; a wrong password must produce an authentication error; only a non-matching filter returns an empty list. Keep these outcomes distinct so services never mask directory incidents.
 
-### Tài liệu tham khảo
+### References
 
-- Spring LDAP Reference — [Testing](https://docs.spring.io/spring-ldap/reference/testing.html): embedded LDAP server và UnboundID test support.
-- Spring Boot Reference — [Auto-configured Data LDAP Tests](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.autoconfigured-data-ldap-tests): `@DataLdapTest`, `LdapTemplate`, `@Entry`, repository và embedded LDAP.
-- UnboundID LDAP SDK — [In-Memory Directory Server](https://docs.ldap.com/ldap-sdk/docs/in-memory-directory-server.html): tạo, nạp dữ liệu, mở listener, lấy cổng và dừng server trong Java test.
-- UnboundID LDAP SDK — [InMemoryDirectoryServer API](https://docs.ldap.com/ldap-sdk/docs/javadoc/com/unboundid/ldap/listener/InMemoryDirectoryServer.html): `add`, `getListenPort`, `startListening` và `shutDown`.
-- Spring LDAP API — [CommunicationException](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/CommunicationException.html): runtime exception tương ứng JNDI CommunicationException.
-- Spring LDAP API — [AbstractContextSource](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html): cấu hình URL, Bind identity, base DN và tùy chọn pooling.
-- Spring LDAP API — [LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): search, bind, modifyAttributes, unbind và exception translation.
-- Spring LDAP API — [LdapQueryBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html): xây dựng LDAP filter và encode assertion values an toàn.
+- Spring LDAP Reference — [Testing](https://docs.spring.io/spring-ldap/reference/testing.html): embedded LDAP server and UnboundID test support.
+- Spring Boot Reference — [Auto-configured Data LDAP Tests](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.autoconfigured-data-ldap-tests): `@DataLdapTest`, `LdapTemplate`, `@Entry`, repositories, and embedded LDAP.
+- UnboundID LDAP SDK — [In-Memory Directory Server](https://docs.ldap.com/ldap-sdk/docs/in-memory-directory-server.html): creating, loading data, listening, getting ports, and stopping servers in Java tests.
+- UnboundID LDAP SDK — [InMemoryDirectoryServer API](https://docs.ldap.com/ldap-sdk/docs/javadoc/com/unboundid/ldap/listener/InMemoryDirectoryServer.html): `add`, `getListenPort`, `startListening`, and `shutDown`.
+- Spring LDAP API — [CommunicationException](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/CommunicationException.html): runtime exception corresponding to JNDI `CommunicationException`.
+- Spring LDAP API — [AbstractContextSource](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html): URL, Bind identity, base DN, and pooling configuration.
+- Spring LDAP API — [LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): search, bind, modifyAttributes, unbind, and exception translation.
+- Spring LDAP API — [LdapQueryBuilder](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html): building LDAP filters and safely encoding assertion values.

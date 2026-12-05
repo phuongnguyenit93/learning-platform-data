@@ -1,40 +1,40 @@
-# PKCE khi luồng của ứng dụng yêu cầu
+# PKCE When Required by the Application Flow
 
-Trong một luồng OAuth 2.0 Authorization Code, ứng dụng chuyển browser tới **authorization endpoint** của nhà cung cấp danh tính (Authorization Server), nhận một **authorization code**, rồi đổi code lấy token tại **token endpoint**. Nếu kẻ tấn công lấy được code trong lúc nó đi qua browser hoặc ứng dụng trung gian, một luồng thiếu biện pháp bảo vệ thích hợp có thể tạo cơ hội để dùng lại code.
+In an OAuth 2.0 Authorization Code flow, the application redirects the browser to the identity provider's (Authorization Server) **authorization endpoint**, receives an **authorization code**, and then exchanges the code for tokens at the **token endpoint**. If an attacker intercepts the code while it travels through the browser or an intermediary app, a flow lacking proper safeguards can open an opportunity to reuse the code.
 
-**Proof Key for Code Exchange (PKCE, RFC 7636)** bổ sung bằng chứng rằng bên đổi authorization code chính là bên đã khởi tạo authorization request. Ứng dụng tạo một chuỗi bí mật tạm thời gọi là `code_verifier`, gửi giá trị dẫn xuất `code_challenge` ở bước authorization, rồi gửi **chính verifier đó** khi đổi code lấy token. Authorization Server phải kiểm tra sự khớp nhau trước khi phát hành token.
+**Proof Key for Code Exchange (PKCE, RFC 7636)** adds proof that the party exchanging the authorization code is the same party that initiated the authorization request. The application generates a temporary secret string called `code_verifier`, sends a derived `code_challenge` in the authorization step, and then sends **that exact verifier** when exchanging the code for tokens. The Authorization Server must verify the match before issuing tokens.
 
-Trong module `SPRING_SECURITY_TESTING`, chương **Luồng OAuth2 thực** tập trung vào kiểm chứng những hành vi bảo vệ xảy ra qua HTTP và security filter chain. Bài này đi sâu vào câu hỏi: **Khi ứng dụng hoặc nhà cung cấp yêu cầu PKCE, làm sao kiểm tra cả authorization redirect và token exchange bằng Spring Security Test?** Các ví dụ dùng Servlet, `MockMvc` và một HTTP stub cục bộ cho Authorization Server; cuối bài nêu cách chuyển tư duy sang ứng dụng Reactive.
+In the `SPRING_SECURITY_TESTING` module, the **Real OAuth2 Flows** chapter focuses on verifying protective behaviors that occur over HTTP and the security filter chain. This lesson dives into the question: **When an application or provider requires PKCE, how do you test both the authorization redirect and the token exchange using Spring Security Test?** The examples use Servlet, `MockMvc`, and a local HTTP stub for the Authorization Server; the end of the lesson outlines how to translate this mindset to Reactive applications.
 
-## 1. Hiểu đúng khi nào ứng dụng cần PKCE
+## 1. Understanding When an Application Needs PKCE
 
-PKCE đặc biệt quan trọng với các **public clients**: ứng dụng native, SPA dùng Authorization Code Flow, hoặc client khác không thể giữ bí mật client secret một cách đáng tin cậy. Với **confidential clients** (ví dụ backend có thể bảo vệ client secret), PKCE vẫn là một lớp bảo vệ nên dùng và có thể là yêu cầu bắt buộc của Authorization Server hoặc chính sách bảo mật.
+PKCE is especially important for **public clients**: native apps, SPAs using the Authorization Code Flow, or other clients that cannot reliably keep a client secret confidential. For **confidential clients** (such as a backend capable of protecting a client secret), PKCE remains a recommended layer of defense and may be mandated by the Authorization Server or security policy.
 
-Khi viết test, cần đọc chính sách của luồng ứng dụng đang triển khai:
+When writing tests, read the policy of the flow your application implements:
 
-- Nếu ClientRegistration là public client với `ClientAuthenticationMethod.NONE`, những phiên bản Spring Security OAuth2 Client hiện hành có hỗ trợ tự áp dụng PKCE. Không nên giả định điều này ở mọi phiên bản hoặc mọi resolver tùy biến; cần quan sát authorization request thực tế.
-- Nếu Authorization Server yêu cầu PKCE cho cả confidential client, ứng dụng phải tạo challenge/verifier phù hợp, chẳng hạn cấu hình `OAuth2AuthorizationRequestCustomizers.withPkce()` cho `DefaultOAuth2AuthorizationRequestResolver`.
-- Nếu luồng hiện tại chưa bật PKCE và chưa có chính sách yêu cầu, một test cố đòi `code_challenge` sẽ phản ánh **yêu cầu chưa được cấu hình**. Cần làm rõ chính sách trước khi coi đó là lỗi ứng dụng.
-- Nếu đã chọn PKCE, nên dùng phương thức `S256`. Phương thức `plain` không đem lại mức bảo vệ tương đương trước việc lộ authorization request.
+- If `ClientRegistration` is a public client with `ClientAuthenticationMethod.NONE`, current versions of Spring Security OAuth2 Client support applying PKCE automatically. Do not assume this across every version or custom resolver; observe the actual authorization request.
+- If the Authorization Server requires PKCE even for confidential clients, the application must generate the appropriate challenge/verifier, for instance by configuring `OAuth2AuthorizationRequestCustomizers.withPkce()` on `DefaultOAuth2AuthorizationRequestResolver`.
+- If the current flow does not enable PKCE and no policy requires it, a test demanding `code_challenge` reflects an **unconfigured requirement**. Clarify the policy before treating it as an application bug.
+- When PKCE is chosen, use the `S256` method. The `plain` method does not provide equivalent protection against authorization request exposure.
 
-**PKCE không thay thế `state`, `nonce` hay client authentication.** `state` liên kết callback với authorization request ban đầu và hỗ trợ chống CSRF trong login flow; `nonce` là ràng buộc riêng của OIDC khi dùng ID token; client secret (nếu có) vẫn phục vụ xác thực confidential client. PKCE có mục tiêu riêng: ràng buộc authorization code với `code_verifier` do client khởi tạo.
+**PKCE does not replace `state`, `nonce`, or client authentication.** `state` binds the callback to the initial authorization request and helps protect against CSRF in the login flow; `nonce` is OIDC's dedicated binding when using an ID token; a client secret (if present) still serves to authenticate a confidential client. PKCE has its own goal: binding the authorization code to the `code_verifier` created by the client.
 
-### Mục tiêu sau bài học
+### Learning Outcomes
 
-Bạn sẽ có thể:
+You will be able to:
 
-1. Nhận ra `code_challenge` và `code_challenge_method=S256` trên redirect đến Authorization Server.
-2. Giữ đúng HTTP session và `state` giữa bước bắt đầu login và callback trong `MockMvc`.
-3. Kiểm tra HTTP POST đến token endpoint chứa `code_verifier`, cùng `grant_type=authorization_code` và authorization code nhận được.
-4. Tính lại challenge từ verifier để chứng minh hai bước được liên kết bởi đúng một giá trị PKCE.
-5. Thiết kế test âm tính khi verifier sai, thiếu hoặc thuộc authorization request khác.
-6. Phân biệt test bằng `oauth2Login()`/`oidcLogin()` với một test chạy thật luồng Authorization Code + PKCE.
+1. Recognize `code_challenge` and `code_challenge_method=S256` on the redirect to the Authorization Server.
+2. Preserve the right HTTP session and `state` between login initiation and callback in `MockMvc`.
+3. Verify that the HTTP POST to the token endpoint contains `code_verifier`, along with `grant_type=authorization_code` and the received authorization code.
+4. Recompute the challenge from the verifier to prove both steps are linked by the exact same PKCE value.
+5. Design negative tests when the verifier is wrong, missing, or belongs to a different authorization request.
+6. Distinguish tests using `oauth2Login()`/`oidcLogin()` from a test that runs the real Authorization Code + PKCE flow.
 
-## 2. Cơ chế PKCE: verifier, challenge và so khớp
+## 2. How PKCE Works: Verifier, Challenge, and Matching
 
-Một PKCE flow dùng phương thức S256 có hai bước cốt lõi.
+A PKCE flow using the S256 method has two core steps.
 
-**Bước A — bắt đầu authorization:** Client tạo `code_verifier` đủ ngẫu nhiên, tính:
+**Step A — initiating authorization:** The client generates a sufficiently random `code_verifier`, computes:
 
 \[
 \text{code\_challenge} =
@@ -43,9 +43,9 @@ Một PKCE flow dùng phương thức S256 có hai bước cốt lõi.
 \bigr)
 \]
 
-Rồi chuyển browser đến authorization endpoint với tham số `code_challenge` và `code_challenge_method=S256`. **Không đưa `code_verifier` vào URL redirect.**
+Then it redirects the browser to the authorization endpoint with `code_challenge` and `code_challenge_method=S256`. **Never include `code_verifier` in the redirect URL.**
 
-**Bước B — đổi code lấy token:** Sau callback hợp lệ, client gửi `code_verifier` trong HTTP POST đến token endpoint. Authorization Server tự tính lại challenge từ verifier và so sánh với challenge đã gắn với authorization code.
+**Step B — exchanging the code for tokens:** After a valid callback, the client sends `code_verifier` in the HTTP POST to the token endpoint. The Authorization Server recomputes the challenge from the verifier and compares it with the challenge bound to the authorization code.
 
 ```mermaid
 sequenceDiagram
@@ -53,42 +53,42 @@ sequenceDiagram
     participant C as OAuth2 Client (Spring Security)
     participant S as Authorization Server
     B->>C: GET /oauth2/authorization/demo
-    C->>C: Tạo verifier ngẫu nhiên, tính S256 challenge, lưu state/verifier
+    C->>C: Generate random verifier, compute S256 challenge, save state/verifier
     C-->>B: 302 Location: /authorize?...state&code_challenge&method=S256
-    B->>S: Authorization request (qua browser)
-    S->>S: Ghi challenge cùng authorization code
+    B->>S: Authorization request (via browser)
+    S->>S: Record challenge alongside authorization code
     S-->>B: 302 /login/oauth2/code/demo?code=abc&state=xyz
-    B->>C: Callback code=abc&state=xyz, cùng session
-    C->>C: Đối chiếu state, lấy verifier đã lưu
+    B->>C: Callback code=abc&state=xyz, same session
+    C->>C: Match state, retrieve saved verifier
     C->>S: POST /token: code=abc, code_verifier=...
-    S->>S: S256(verifier) == challenge đã lưu?
-    alt Khớp
+    S->>S: S256(verifier) == stored challenge?
+    alt Match
         S-->>C: OAuth2 token response
-        C-->>B: Đăng nhập thành công
-    else Không khớp
+        C-->>B: Login succeeds
+    else Mismatch
         S-->>C: invalid_grant / OAuth2 error
-        C-->>B: Đăng nhập thất bại
+        C-->>B: Login fails
     end
 ```
 
-### Các giá trị cần hiểu chính xác
+### Values to Understand Precisely
 
-| Thành phần | Tạo và sử dụng ở đâu? | Có thể xuất hiện trên URL browser? |
+| Component | Where Created and Used? | Can It Appear in Browser URLs? |
 | --- | --- | --- |
-| `code_verifier` | Client tạo và giữ qua thời gian thực hiện flow; gửi khi gọi token endpoint | **Không** nên xuất hiện trên authorization redirect |
-| `code_challenge` | Client dẫn xuất từ verifier; Authorization Server gắn với code | **Có**, là tham số authorization request |
-| `code_challenge_method` | Chọn phép dẫn xuất, thông thường `S256` | **Có** |
-| `state` | Client tạo, lưu và so khớp callback | **Có**, trên authorization request và callback |
-| `code` | Authorization Server phát hành sau authorization | **Có**, trên callback; sử dụng một lần |
-| `client_secret` | Confidential client xác thực với token endpoint khi áp dụng | **Không** được lộ trên browser redirect |
+| `code_verifier` | Client creates and keeps throughout the flow; sent when calling the token endpoint | Must **not** appear on the authorization redirect |
+| `code_challenge` | Client derives from verifier; Authorization Server binds it to the code | **Yes**, as an authorization request parameter |
+| `code_challenge_method` | Selects derivation method, typically `S256` | **Yes** |
+| `state` | Client creates, stores, and matches on callback | **Yes**, on the authorization request and callback |
+| `code` | Authorization Server issues after authorization | **Yes**, on the callback; single-use |
+| `client_secret` | Confidential client authenticates at the token endpoint when applicable | Must **not** be exposed on browser redirects |
 
-`code_verifier` theo RFC 7636 là chuỗi **43 đến 128 ký tự** trong tập unreserved: chữ cái, chữ số, dấu `-`, `.`, `_` và `~`. Verifier phải có entropy phù hợp từ bộ sinh ngẫu nhiên mật mã, không được cố định hoặc đoán được. Với `S256`, challenge thường là chuỗi Base64URL dài 43 ký tự không có dấu padding `=`.
+Under RFC 7636, `code_verifier` is a string of **43 to 128 characters** from the unreserved set: letters, digits, `-`, `.`, `_`, and `~`. The verifier must have adequate entropy from a cryptographic random generator, never fixed or predictable. With `S256`, the challenge is typically a 43-character Base64URL string without `=` padding.
 
-PKCE chống việc dùng lại **code mà không có verifier đúng**. Nó không ngăn mọi hình thức đánh cắp token sau khi token đã phát hành; cũng không tự xác minh chữ ký ID token hay chứng minh Authorization Server thực sự có khả năng kiểm tra PKCE nếu test chỉ dựng mock ở phía Client.
+PKCE prevents reusing an **authorization code without the right verifier**. It does not prevent every form of token theft once a token has been issued; nor does it validate ID token signatures or prove that the Authorization Server actually enforces PKCE if the test only mocks the Client side.
 
-## 3. Ví dụ cấu hình OAuth2 Client cho Spring Boot Servlet
+## 3. Example OAuth2 Client Configuration for Spring Boot Servlet
 
-Các dependency thường cần:
+Commonly required dependencies:
 
 ```groovy
 dependencies {
@@ -101,9 +101,9 @@ dependencies {
 }
 ```
 
-Để kiểm tra HTTP token endpoint trong các ví dụ sâu hơn, ta có thể bổ sung một thư viện HTTP stub như MockWebServer hoặc WireMock. Hãy dùng phiên bản phù hợp với dependency management của dự án.
+To test the HTTP token endpoint in deeper examples, you can add an HTTP stub library such as MockWebServer or WireMock. Use a version compatible with your project's dependency management.
 
-### 3.1. Bảo vệ endpoint và bật OAuth2 login
+### 3.1. Protecting Endpoints and Enabling OAuth2 Login
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -131,9 +131,9 @@ class BrowserSecurityConfig {
 }
 ```
 
-Với cấu hình này, URL khởi động đăng nhập mặc định cho registrationId `demo` là:
+With this configuration, the default login initiation URL for registrationId `demo` is:
 
-Để các ví dụ về request sau đăng nhập có endpoint xác định, thêm một controller đơn giản vào cùng ứng dụng:
+So that post-login request examples have concrete endpoints, add a simple controller to the same application:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -155,23 +155,23 @@ class PkceDemoController {
 }
 ```
 
-Controller này chỉ đọc authentication sau khi filter chain đã xử lý, không thực hiện PKCE thay cho OAuth2 Client.
+This controller only reads authentication after the filter chain has processed it; it does not perform PKCE on behalf of the OAuth2 Client.
 
 ```http
 GET /oauth2/authorization/demo HTTP/1.1
 ```
 
-Callback mặc định nhận authorization code:
+Default callback receiving the authorization code:
 
 ```http
 GET /login/oauth2/code/demo?code=test-code&state=some-state HTTP/1.1
 ```
 
-Cả hai URL có thể được tùy biến qua cấu hình. Test phải dùng đường dẫn thực của ứng dụng.
+Both URLs can be customized via configuration. Tests must use the application's actual paths.
 
-### 3.2. Ví dụ ClientRegistration public client
+### 3.2. Public Client ClientRegistration Example
 
-Một `ClientRegistration` minh họa có thể được tạo bằng Java:
+An illustrative `ClientRegistration` can be constructed in Java:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -201,13 +201,13 @@ ClientRegistrationRepository clientRegistrationRepository() {
 }
 ```
 
-Hãy đặt method `@Bean` trong một class `@Configuration` thực tế. Các URL `example.test` chỉ để minh họa; chúng không phải Authorization Server đang chạy. Khi viết HTTP integration test, thay các URI đó bằng địa chỉ của **local stub server**.
+Place this `@Bean` method inside a real `@Configuration` class. The `example.test` URLs are illustrative only; they are not a running Authorization Server. When writing HTTP integration tests, replace those URIs with the address of a **local stub server**.
 
-Với public client, `ClientAuthenticationMethod.NONE` thể hiện rằng client không gửi client secret để xác thực ở token endpoint. Điều này càng làm PKCE quan trọng. Dù vậy, **việc có `NONE` không đủ để khẳng định PKCE hoạt động**: cần quan sát URL bắt đầu login và request token exchange trong phiên bản/cấu hình Spring Security đang dùng.
+For a public client, `ClientAuthenticationMethod.NONE` indicates that the client does not send a client secret to authenticate at the token endpoint. This makes PKCE even more important. Even so, **having `NONE` is not enough to assert PKCE works**: you must observe the login initiation URL and the token exchange request in the Spring Security version/configuration in use.
 
-### 3.3. Yêu cầu PKCE tường minh với authorization request resolver
+### 3.3. Explicitly Requiring PKCE with an Authorization Request Resolver
 
-Nếu ứng dụng cần bật PKCE cho những registration mà mặc định chưa bật (ví dụ confidential client theo chính sách IdP), có thể sử dụng authorization request customizer:
+If the application needs to enable PKCE for registrations where it is not enabled by default (e.g., confidential clients per IdP policy), you can use an authorization request customizer:
 
 ```java
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -215,7 +215,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestCustomizers;
 
-// Đặt trong cấu hình SecurityFilterChain, với registrations đã có.
+// Place inside the SecurityFilterChain configuration, with existing registrations.
 DefaultOAuth2AuthorizationRequestResolver resolver =
     new DefaultOAuth2AuthorizationRequestResolver(
         registrations, "/oauth2/authorization"
@@ -231,13 +231,13 @@ http.oauth2Login(oauth -> oauth
 );
 ```
 
-Đoạn trên là cấu hình thành phần để lắp vào một SecurityFilterChain, **không** phải đoạn `@Bean` độc lập có thể dán bên ngoài class. `registrations` là `ClientRegistrationRepository` của ứng dụng, được inject vào nơi tạo chain. Nếu đã sử dụng custom resolver khác, cần tích hợp PKCE vào resolver đó và giữ các customizations hợp lệ hiện có. Không khai báo hai SecurityFilterChain cạnh tranh cho cùng URL chỉ để thêm PKCE.
+The snippet above is a component configuration to plug into a `SecurityFilterChain`, **not** a standalone `@Bean` snippet you can paste outside a class. `registrations` is the application's `ClientRegistrationRepository`, injected where the chain is built. If another custom resolver is already in use, integrate PKCE into that resolver and preserve existing valid customizations. Never declare two competing `SecurityFilterChain` beans for the same URLs just to add PKCE.
 
-Các phiên bản Spring Security có cơ chế kích hoạt PKCE mặc định khác nhau theo client và cách cấu hình. Kết quả cuối cùng trên HTTP redirect/token request mới là điều test cần xác minh.
+Different Spring Security versions have different default PKCE activation rules depending on client type and configuration. The final outcome on the HTTP redirect and token request is what tests must verify.
 
-## 4. Kiểm tra bước đầu: redirect có code_challenge=S256
+## 4. Testing the First Step: Redirect Has code_challenge=S256
 
-Không cần gọi Authorization Server để kiểm tra **ứng dụng có tạo authorization request đúng hay không**. Chỉ cần gửi `GET /oauth2/authorization/demo` qua `MockMvc`, quan sát 302 và trích các query parameters từ header `Location`.
+You do not need to call an Authorization Server to test **whether the application generates the right authorization request**. Simply send `GET /oauth2/authorization/demo` through `MockMvc`, observe the 302, and extract the query parameters from the `Location` header.
 
 ```java
 import java.net.URI;
@@ -295,28 +295,28 @@ class PkceAuthorizationRedirectTest {
 }
 ```
 
-**Phạm vi chứng minh:** Spring Security đã đi qua `OAuth2AuthorizationRequestRedirectFilter` và tạo redirect có PKCE challenge phù hợp. Test cũng kiểm tra `state` và session tồn tại, là hai điều cần thiết để nối bước callback.
+**Scope proved:** Spring Security passed through `OAuth2AuthorizationRequestRedirectFilter` and produced a redirect with the appropriate PKCE challenge. The test also verifies that `state` and a session exist, which are both required to connect the callback step.
 
-**Phạm vi chưa chứng minh:** Đây chưa phải bằng chứng client sẽ gửi `code_verifier` khi đổi code, cũng chưa chứng minh Authorization Server kiểm tra challenge. `MockMvc` không tự mở URL `Location` hoặc tương tác với IdP.
+**Scope not proved:** This is not yet proof that the client will send `code_verifier` when exchanging the code, nor does it prove that the Authorization Server verifies the challenge. `MockMvc` does not automatically open the `Location` URL or interact with an IdP.
 
-Nếu `code_challenge` vắng mặt, hãy kiểm tra `ClientAuthenticationMethod`, phiên bản/config mặc định, resolver tùy biến và đường dẫn request đã khớp đúng filter chain hay chưa. Đừng “sửa” test bằng cách nhét trực tiếp một `code_challenge` cố định vào expected URL.
+If `code_challenge` is missing, check `ClientAuthenticationMethod`, version/default config, custom resolvers, and whether the request path matched the expected filter chain. Do not "fix" the test by stuffing a hardcoded `code_challenge` into the expected URL.
 
-### 4.1. Không hardcode state, challenge hay verifier
+### 4.1. Never Hardcode state, challenge, or verifier
 
-Các giá trị này nên khác nhau giữa các lần khởi tạo độc lập. Test tốt không so sánh với một literal cố định. Thay vào đó, nó kiểm tra:
+These values should differ across independent initiations. A good test never compares against a fixed literal. Instead, it checks:
 
-- `state` và `code_challenge` có mặt và không rỗng.
-- `code_challenge_method` đúng bằng `S256` khi đó là chính sách.
-- `code_verifier` không bị lộ trong redirect.
-- Một authorization request mới tạo ra challenge mới với xác suất áp đảo.
+- `state` and `code_challenge` are present and non-blank.
+- `code_challenge_method` equals `S256` when that is the policy.
+- `code_verifier` is not leaked in the redirect.
+- A new authorization request generates a new challenge with overwhelming probability.
 
-Việc so sánh hai challenge khác nhau trong hai lượt gọi có thể là một phép thử hỗ trợ, nhưng **không thay thế** kiểm tra độ ngẫu nhiên bằng thiết kế và không phải là phương pháp chứng minh mật mã. Điểm quan trọng của bài là mối liên hệ giữa challenge và verifier được sử dụng ở bước token exchange.
+Comparing two different challenges across two invocations can serve as a supporting sanity check, but **does not replace** verifying randomness by design and is not a cryptographic proof method. The key point of this lesson is the relationship between the challenge and the verifier used in the token exchange step.
 
-## 5. Giữ state và session cho callback thực
+## 5. Preserving State and Session for the Real Callback
 
-Authorization request thường được Spring Security lưu trong `AuthorizationRequestRepository`, mặc định phổ biến là `HttpSessionOAuth2AuthorizationRequestRepository`. Khi Authorization Server trả browser về callback, Spring Security tìm request đã lưu và kiểm tra `state` trước khi tiến hành code exchange.
+The authorization request is typically stored by Spring Security in an `AuthorizationRequestRepository`, commonly defaulting to `HttpSessionOAuth2AuthorizationRequestRepository`. When the Authorization Server returns the browser to the callback, Spring Security retrieves the saved request and validates `state` before proceeding to code exchange.
 
-Khi dùng `MockMvc`, **hai lần gọi `perform()` không tự động chia sẻ một browser session**. Cần truyền lại session nhận từ request bắt đầu login:
+When using `MockMvc`, **two calls to `perform()` do not automatically share a browser session**. You must pass back the session obtained from the login-initiation request:
 
 ```java
 MvcResult start = mockMvc.perform(
@@ -334,20 +334,20 @@ String state = UriComponentsBuilder
     .getQueryParams()
     .getFirst("state");
 
-// Authorization Server đã đồng ý, callback tới ứng dụng.
+// Authorization Server approved, callback to the application.
 mockMvc.perform(get("/login/oauth2/code/demo")
         .param("code", "authorization-code-from-test-idp")
         .param("state", state)
         .session(session));
 ```
 
-Đây mới là **khung callback**, chưa phải test thành công: callback sẽ cần một token endpoint trả response phù hợp, và có thể còn user-info endpoint hoặc OIDC ID token tùy ClientRegistration. Nếu không dựng HTTP stub, request có thể thử gọi đến URI không hoạt động.
+This is only a **callback skeleton**, not yet a passing test: the callback will need a token endpoint returning an appropriate response, and possibly a user-info endpoint or OIDC ID token depending on `ClientRegistration`. Without standing up an HTTP stub, the request may attempt to call an unreachable URI.
 
-Không được bỏ kiểm tra state, tái sử dụng sai session hoặc dựng authorization request giả một cách tùy tiện chỉ để lấy được status thành công. PKCE bảo vệ code exchange, còn state bảo vệ mối liên hệ callback với bước bắt đầu login.
+Never skip state validation, reuse the wrong session, or fabricate an arbitrary authorization request just to get a success status. PKCE protects the code exchange, while state protects the link between the callback and login initiation.
 
-### 5.1. Kiểm tra state sai
+### 5.1. Testing Wrong State
 
-Một ca âm tính quan trọng là callback có `state` không khớp với request đã lưu:
+An important negative case is a callback whose `state` does not match the saved request:
 
 ```java
 MvcResult start = mockMvc.perform(
@@ -364,15 +364,15 @@ mockMvc.perform(get("/login/oauth2/code/demo")
     .andExpect(status().is3xxRedirection());
 ```
 
-Với failure handler mặc định, login thường chuyển về trang lỗi. Muốn chắc chắn request đã bị từ chối, cần assert URL failure, xác nhận session không có authentication hợp lệ và **token endpoint không nhận POST**. Chỉ assert `302` là yếu: login thành công cũng có thể trả `302`.
+With the default failure handler, login typically redirects to an error page. To be sure the request was rejected, assert the failure URL, verify the session holds no valid authentication, and confirm **the token endpoint received no POST**. Asserting `302` alone is weak: successful login can also return `302`.
 
-Việc xử lý state sai xảy ra **trước** bước đối chiếu PKCE ở Authorization Server. Nếu callback bị chặn vì state, không được mô tả kết quả như “Authorization Server từ chối code_verifier”.
+Wrong-state handling happens **before** PKCE verification at the Authorization Server. If the callback was blocked due to state, never describe the outcome as "the Authorization Server rejected `code_verifier`."
 
-## 6. Kiểm tra token request chứa verifier khớp challenge
+## 6. Verifying That the Token Request Contains the Verifier Matching the Challenge
 
-Test ở mức HTTP cần một **introspection/token/authorization server stub** phù hợp; với PKCE, trọng tâm chính xác là **token endpoint** (không phải opaque-token introspection endpoint). Ta sẽ dùng local HTTP stub cho `/token` và `/userinfo`, còn redirect `/authorize` chỉ được quan sát qua `Location` chứ không cần browser mở thật.
+HTTP-level testing needs an appropriate **introspection/token/authorization server stub**; for PKCE, the exact focus is the **token endpoint** (not the opaque-token introspection endpoint). We will use a local HTTP stub for `/token` and `/userinfo`, while the `/authorize` redirect is only observed via `Location` without needing a real browser to open it.
 
-Giả sử OAuth2 Client có registrationId `demo`, `ClientAuthenticationMethod.NONE` và scope `profile` (không có `openid` để ví dụ tách riêng khỏi xác minh OIDC ID token). Với Spring Boot, các URI có thể được cung cấp bằng properties:
+Suppose the OAuth2 Client has registrationId `demo`, `ClientAuthenticationMethod.NONE`, and scope `profile` (without `openid` so the example stays separate from OIDC ID token validation). With Spring Boot, the URIs can be supplied via properties:
 
 ```yaml
 spring:
@@ -395,13 +395,13 @@ spring:
             user-name-attribute: sub
 ```
 
-Port `18080` chỉ mang tính minh họa. Test chạy song song hoặc CI nên dùng **port động** và truyền URI vào Spring context trước khi khởi tạo ClientRegistration.
+Port `18080` is illustrative only. Parallel test runs or CI should use a **dynamic port** and inject the URIs into the Spring context before `ClientRegistration` is initialized.
 
-### 6.1. Thiết kế một integration test có thể quan sát HTTP
+### 6.1. Designing an HTTP-Observable Integration Test
 
-Ví dụ sau dùng `okhttp3.mockwebserver.MockWebServer` (cần thêm `testImplementation` cho MockWebServer tương thích vào dependency test của dự án). Để đoạn mã gọn, nó giả định cấu hình `SecurityFilterChain` ở mục 3.1 và controller `GET /app/me` trả `Authentication.getName()`.
+The following example uses `okhttp3.mockwebserver.MockWebServer` (add a `testImplementation` dependency for a compatible MockWebServer to your project's test dependencies). To keep the code concise, it assumes the `SecurityFilterChain` configuration from section 3.1 and the `GET /app/me` controller returning `Authentication.getName()`.
 
-Spring Boot tạo `ClientRegistrationRepository` từ các properties trong `@DynamicPropertySource`; không đồng thời đăng ký thêm bean `ClientRegistrationRepository` minh họa ở mục 3.2 trong cùng context.
+Spring Boot creates `ClientRegistrationRepository` from the properties in `@DynamicPropertySource`; do not also register the illustrative `ClientRegistrationRepository` bean from section 3.2 in the same context.
 
 ```java
 import java.io.IOException;
@@ -497,7 +497,7 @@ class OAuth2PkceHttpFlowTest {
     void tokenRequestContainsVerifierMatchingRedirectChallenge()
             throws Exception {
 
-        // 1. Bắt đầu login: Spring Security tạo redirect PKCE.
+        // 1. Start login: Spring Security generates the PKCE redirect.
         MvcResult start = mockMvc.perform(
                 get("/oauth2/authorization/demo"))
             .andExpect(status().is3xxRedirection())
@@ -523,7 +523,7 @@ class OAuth2PkceHttpFlowTest {
             (MockHttpSession) start.getRequest().getSession(false);
         assertThat(session).isNotNull();
 
-        // 2. Xếp responses từ local token + user-info endpoints.
+        // 2. Queue responses from local token + user-info endpoints.
         idp.enqueue(new MockResponse()
             .setHeader("Content-Type", "application/json")
             .setBody("""
@@ -538,7 +538,7 @@ class OAuth2PkceHttpFlowTest {
             .setHeader("Content-Type", "application/json")
             .setBody("{\"sub\":\"alice\"}"));
 
-        // 3. Callback với code và state đúng của chính session.
+        // 3. Callback with valid code and state of the exact session.
         mockMvc.perform(get("/login/oauth2/code/demo")
                 .param("code", "code-abc")
                 .param("state", state)
@@ -546,7 +546,7 @@ class OAuth2PkceHttpFlowTest {
             .andExpect(status().is3xxRedirection())
             .andExpect(redirectedUrl("/app/home"));
 
-        // 4. Quan sát token endpoint nhận HTTP POST thực.
+        // 4. Observe the token endpoint receiving the real HTTP POST.
         RecordedRequest tokenRequest =
             idp.takeRequest(5, TimeUnit.SECONDS);
         assertThat(tokenRequest).isNotNull();
@@ -567,10 +567,10 @@ class OAuth2PkceHttpFlowTest {
         assertThat(verifier)
             .matches("[A-Za-z0-9._~-]{43,128}");
 
-        // Quan trọng: kiểm tra quan hệ S256 giữa hai request.
+        // Important: verify the S256 relationship between the two requests.
         assertThat(s256Challenge(verifier)).isEqualTo(challenge);
 
-        // 5. Client dùng access token để lấy user info.
+        // 5. Client uses the access token to fetch user info.
         RecordedRequest userInfoRequest =
             idp.takeRequest(5, TimeUnit.SECONDS);
         assertThat(userInfoRequest).isNotNull();
@@ -604,41 +604,41 @@ class OAuth2PkceHttpFlowTest {
 }
 ```
 
-**Cần để ý khi sử dụng ví dụ:**
+**Notes when using this example:**
 
-- `@DynamicPropertySource` ghi đè các URI trước khi ứng dụng tạo ClientRegistration; server stub phải được khởi động sẵn. Ví dụ dùng static server cho một class test độc lập; dự án có chạy nhiều context song song cần quản lý lifecycle cẩn thận.
-- Vì request không đi tới browser/IdP thật, test chủ động tạo callback `code-abc`. Đây là cách kiểm tra **Client gửi gì khi đổi code**; nó không mô phỏng người dùng thật vừa đăng nhập tại IdP.
-- Token endpoint stub ở đây **trả token mà không tự kiểm tra verifier**. Assertion `s256Challenge(verifier) == challenge` do test thực hiện chứng minh OAuth2 Client sinh và gửi đúng cặp giá trị. Muốn chứng minh phía Authorization Server thực thi PKCE, cần stub có logic kiểm tra hoặc tích hợp với server thực có quy tắc PKCE.
-- Response `/userinfo` dùng để hoàn tất OAuth2 login với principal `alice`. Khi sử dụng OIDC (scope `openid`), token response còn cần ID token phù hợp và một bộ xác minh ID token riêng.
-- `@AfterAll` dừng stub; không phụ thuộc Internet hay IdP production. Trong một bộ test có nhiều phương thức, nên đặt mỗi test trong context/fixture độc lập hoặc dọn queue/recorded requests theo cách rõ ràng để tránh phụ thuộc thứ tự chạy.
+- `@DynamicPropertySource` overrides the URIs before the application constructs `ClientRegistration`; the stub server must already be started. The example uses a static server for a standalone test class; projects running multiple contexts in parallel must manage lifecycle carefully.
+- Because the request does not go to a real browser/IdP, the test explicitly fabricates the callback `code-abc`. This tests **what the Client sends when exchanging the code**; it does not simulate a real user just having logged in at the IdP.
+- The token endpoint stub here **returns a token without verifying the verifier itself**. The `s256Challenge(verifier) == challenge` assertion performed by the test proves that the OAuth2 Client generated and sent the matching pair. To prove that the Authorization Server side enforces PKCE, you need a stub with verification logic or integration with a real server enforcing PKCE rules.
+- The `/userinfo` response completes OAuth2 login with principal `alice`. When using OIDC (scope `openid`), the token response also requires a valid ID token and dedicated ID token validation.
+- `@AfterAll` shuts down the stub; there is no dependency on the Internet or a production IdP. In a test suite with multiple methods, place each test in an isolated context/fixture or explicitly drain queues/recorded requests to avoid order-dependent behavior.
 
-### 6.2. Kết quả test trên chứng minh điều gì?
+### 6.2. What Does That Test Result Prove?
 
-Chứng cứ gồm hai mảnh liên kết:
+The evidence consists of two linked pieces:
 
-| Từ authorization redirect | Từ token request |
+| From Authorization Redirect | From Token Request |
 | --- | --- |
 | `code_challenge=C` | `code_verifier=V` |
 | `code_challenge_method=S256` | `SHA256(V) → Base64URL = C` |
-| `state=S` được tạo lúc bắt đầu login | Callback dùng đúng `S` và cùng session |
-| `code_verifier` không có trên URL | `code_verifier` có trong POST đến `/token` |
+| `state=S` created at login start | Callback uses matching `S` and same session |
+| `code_verifier` absent from URL | `code_verifier` present in POST to `/token` |
 
-Đây là bằng chứng client triển khai đúng phần việc PKCE trong một luồng Authorization Code. Để chứng minh Authorization Server buộc tuân thủ PKCE, phải kiểm tra thêm hành vi từ chối của server khi verifier sai/thiếu.
+This proves that the client properly implements its share of PKCE within an Authorization Code flow. To prove that the Authorization Server enforces PKCE compliance, you must additionally test the server's rejection behavior when the verifier is wrong or missing.
 
-## 7. Kiểm tra âm tính: sai verifier, thiếu verifier và token code bị đánh cắp
+## 7. Negative Testing: Wrong Verifier, Missing Verifier, and Stolen Code
 
-Một Authorization Server triển khai PKCE phải **ràng buộc challenge với authorization code** và từ chối token request nếu verifier không khớp. Các ca kiểm thử âm tính hữu ích gồm:
+An Authorization Server implementing PKCE must **bind the challenge to the authorization code** and reject the token request if the verifier does not match. Useful negative test cases include:
 
-| Tình huống | Request token endpoint | Kỳ vọng Authorization Server |
+| Situation | Token Endpoint Request | Authorization Server Expectation |
 | --- | --- | --- |
-| Đúng verifier | `code=abc, code_verifier=V` | Cấp token nếu các điều kiện khác hợp lệ |
-| Thiếu verifier | `code=abc` nhưng không có `code_verifier` khi PKCE được áp dụng | Từ chối token exchange |
-| Verifier sai một ký tự | `code=abc, code_verifier=V2`, `V2≠V` | Từ chối |
-| Verifier của flow khác | `code=abc, code_verifier=V_other` | Từ chối |
-| Code đã dùng rồi | Gửi lại `code=abc` dù verifier đúng | Từ chối vì code chỉ dùng một lần |
-| Redirect URI không khớp | `code=abc` nhưng `redirect_uri` sai | Từ chối theo quy tắc binding |
+| Valid verifier | `code=abc, code_verifier=V` | Issues token if other conditions are valid |
+| Missing verifier | `code=abc` without `code_verifier` when PKCE applies | Rejects token exchange |
+| Verifier off by one character | `code=abc, code_verifier=V2`, `V2≠V` | Rejects |
+| Verifier from another flow | `code=abc, code_verifier=V_other` | Rejects |
+| Already-used code | Resend `code=abc` even with valid verifier | Rejects because code is single-use |
+| Mismatched Redirect URI | `code=abc` with wrong `redirect_uri` | Rejects per binding rules |
 
-Ở token endpoint, lỗi OAuth2 phù hợp thường có dạng:
+At the token endpoint, the appropriate OAuth2 error typically takes the form:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -647,48 +647,48 @@ Content-Type: application/json
 {"error":"invalid_grant"}
 ```
 
-Một integration test tập trung vào **authorization server** cần gửi các cặp code/verifier như bảng trên rồi kiểm tra kết quả. Đối với ứng dụng Spring Security Client, có thể cấu hình stub trả `invalid_grant` và xác minh callback **không tạo phiên đăng nhập thành công**. Nhưng lưu ý: stub chỉ trả lỗi được lập trình sẵn không chứng minh server thật thực sự kiểm tra PKCE. Cần mô phỏng logic đối chiếu hoặc dùng Authorization Server thử nghiệm.
+An integration test focused on the **authorization server** must send code/verifier pairs like those in the table above and verify the outcomes. For a Spring Security Client application, you can configure the stub to return `invalid_grant` and verify that the callback **does not create a successful login session**. Note, however, that a stub merely returning a pre-programmed error does not prove the real server actually checks PKCE. You must simulate the matching logic or use a test Authorization Server.
 
-### 7.1. Cách thiết kế HTTP stub có kiểm tra PKCE
+### 7.1. Designing an HTTP Stub That Validates PKCE
 
-Nếu muốn kiểm thử cả hai phía trong môi trường cục bộ, stub cần ghi nhận code và challenge:
+If you want to test both sides locally, the stub must record codes and challenges:
 
-1. Khi bắt đầu authorization, stub lấy `code_challenge` và method `S256`, tạo một authorization code ngẫu nhiên và lưu record `code -> challenge, client_id, redirect_uri`.
-2. Khi nhận `POST /token`, stub lấy `code_verifier` và tính lại `S256(verifier)`.
-3. Nếu challenge khớp với record của code, client/redirect URI đúng và code chưa dùng, stub cấp token rồi đánh dấu code đã sử dụng.
-4. Nếu thiếu/sai verifier hoặc code đã dùng, stub trả lỗi `invalid_grant`, không cấp token.
-5. Test trên Spring Security Client gửi callback bằng code do stub phát hành, ghi nhận request và kiểm tra kết quả.
+1. Upon starting authorization, the stub captures `code_challenge` and method `S256`, generates a random authorization code, and stores a record `code -> challenge, client_id, redirect_uri`.
+2. Upon receiving `POST /token`, the stub reads `code_verifier` and recomputes `S256(verifier)`.
+3. If the challenge matches the code's record, client/redirect URI match, and the code has not been used, the stub issues tokens and marks the code as used.
+4. If the verifier is missing/wrong or the code was already used, the stub returns `invalid_grant` and issues no token.
+5. The Spring Security Client test sends the callback using the code issued by the stub, inspects requests, and checks the result.
 
-Nếu mục tiêu là xác minh bảo vệ PKCE ở Authorization Server thực sự triển khai, dùng một test server hỗ trợ OAuth2/OIDC hoặc môi trường IdP test là lựa chọn thích hợp hơn tự viết stub. Stub chỉ nên được xem là mô phỏng contract đã được xác định.
+If the goal is to verify PKCE enforcement on the Authorization Server actually being deployed, using a test server that supports OAuth2/OIDC or a test IdP environment is better than hand-rolling a stub. A stub should only be viewed as simulating a defined contract.
 
-## 8. PKCE, state, nonce và client authentication không trùng nhau
+## 8. PKCE, state, nonce, and Client Authentication Do Not Overlap
 
-Một số test báo “PKCE PASS” khi thực tế chỉ kiểm tra `state`. Hãy tách mục tiêu:
+Some tests report "PKCE PASS" when they actually only checked `state`. Separate the objectives:
 
-| Cơ chế | Dữ liệu chính | Phép kiểm tra | Chống/giảm rủi ro chính |
+| Mechanism | Primary Data | Check Performed | Main Risk Mitigated |
 | --- | --- | --- | --- |
-| `state` | Authorization request và callback | State callback khớp request đã lưu | Login CSRF, callback không thuộc phiên mở đầu |
-| PKCE S256 | Challenge ở authorization request, verifier ở token request | S256(verifier) khớp challenge đã gắn với code | Dùng lại authorization code bị đánh cắp khi không biết verifier |
-| OIDC `nonce` | Authorization request và ID token | Nonce ID token khớp nonce của flow | Một số kiểu replay/mix-up liên quan ID token |
-| Client authentication | Token endpoint | Client chứng minh danh tính bằng phương thức đã đăng ký | Giới hạn token exchange với client được xác thực |
-| Redirect URI binding | Authorization/token request | URI khớp registration và record | Ngăn đổi code trong ngữ cảnh redirect không hợp lệ |
+| `state` | Authorization request and callback | Callback state matches stored request | Login CSRF, callbacks outside the initiating session |
+| PKCE S256 | Challenge on authorization request, verifier on token request | S256(verifier) matches challenge bound to code | Reuse of a stolen authorization code without knowing the verifier |
+| OIDC `nonce` | Authorization request and ID token | ID token nonce matches flow nonce | Certain replay/mix-up attacks involving ID tokens |
+| Client authentication | Token endpoint | Client proves identity via registered method | Restricts token exchange to authenticated clients |
+| Redirect URI binding | Authorization/token requests | URI matches registration and record | Prevents code exchange in an invalid redirect context |
 
-PKCE bổ sung bảo vệ cho Authorization Code Flow ngay cả khi đã có client authentication. Ngược lại, chỉ dùng PKCE không có nghĩa có thể bỏ qua bảo vệ state/callback, validation của ID token hoặc kiểm tra redirect URI.
+PKCE adds protection to the Authorization Code Flow even when client authentication is already present. Conversely, using PKCE alone does not mean you can skip state/callback protection, ID token validation, or redirect URI checks.
 
-### 8.1. PKCE trong OIDC
+### 8.1. PKCE in OIDC
 
-Khi dùng OIDC Authorization Code Flow, authorization request thường thêm scope `openid`, và token response chứa `id_token`. PKCE vẫn là ràng buộc code/verifier; ngoài ra ứng dụng phải xác thực chữ ký, issuer, audience, thời hạn và nonce của ID token theo chính sách.
+When using the OIDC Authorization Code Flow, the authorization request typically adds scope `openid`, and the token response contains `id_token`. PKCE still acts as the code/verifier binding; in addition, the application must validate the ID token's signature, issuer, audience, expiration, and nonce per policy.
 
-Đối với OIDC, có thể tách hai nhóm test:
+For OIDC, tests can be split into two groups:
 
-- **PKCE test:** kiểm tra challenge trên authorization redirect và verifier trong token request. Nó vẫn có giá trị nếu token response được stub.
-- **OIDC validation test:** dùng ID token ký bằng test key/JWK và decoder/validator thật để kiểm tra ID token; không suy ra chữ ký hợp lệ chỉ vì challenge/verifier đã khớp.
+- **PKCE tests:** verify the challenge on the authorization redirect and the verifier in the token request. These remain valuable even when the token response is stubbed.
+- **OIDC validation tests:** use an ID token signed with a test key/JWK and a real decoder/validator to verify the ID token; never infer a valid signature just because challenge/verifier matched.
 
-Cả hai có thể cùng tồn tại trong một end-to-end test, nhưng assertion cần chỉ rõ thành phần nào được kiểm chứng.
+Both can coexist within an end-to-end test, but assertions must specify which component is being verified.
 
-## 9. Vì sao oauth2Login() và oidcLogin() không kiểm tra PKCE?
+## 9. Why Don't oauth2Login() and oidcLogin() Test PKCE?
 
-Spring Security Test có các helper:
+Spring Security Test provides these helpers:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -703,44 +703,44 @@ mockMvc.perform(get("/app/home").with(oidcLogin()))
     .andExpect(status().isOk());
 ```
 
-Chúng cung cấp authentication đã được tạo sẵn cho request kiểm thử. Request không bắt đầu ở `/oauth2/authorization/demo`, không đi qua redirect filter, không tạo authorization code và không gửi token request. Do đó:
+They inject a pre-built authentication into the test request. The request does not start at `/oauth2/authorization/demo`, does not pass through the redirect filter, does not produce an authorization code, and does not send a token request. Therefore:
 
-- Không thể khẳng định `code_challenge` đã được sinh.
-- Không thể khẳng định session giữ `code_verifier`.
-- Không thể khẳng định token request gửi verifier đúng.
-- Không thể khẳng định Authorization Server đã từ chối code không có verifier.
+- You cannot assert that `code_challenge` was generated.
+- You cannot assert that the session retained `code_verifier`.
+- You cannot assert that the token request sent the right verifier.
+- You cannot assert that the Authorization Server rejected a code without a verifier.
 
-Những helper này vẫn rất hữu ích để kiểm tra controller và authorization: ví dụ người dùng có scope được phép vào `/app/orders`, người dùng thiếu scope bị 403. Khi bài test yêu cầu **PKCE**, điểm khởi đầu phải là authorization request thực của OAuth2 Client hoặc một test trực tiếp cho thành phần tạo authorization request và token exchange.
+These helpers remain very useful for testing controllers and authorization: e.g., a user with a scope is allowed into `/app/orders`, while a user lacking the scope gets 403. When a test targets **PKCE**, the starting point must be the OAuth2 Client's real authorization request or a direct test of the components creating the authorization request and token exchange.
 
-## 10. Các lỗi hay gặp khiến test PKCE thiếu giá trị
+## 10. Common Mistakes That Render PKCE Tests Worthless
 
-### 10.1. Chỉ assert có code_challenge, bỏ qua token request
+### 10.1. Only Asserting code_challenge Exists, Skipping the Token Request
 
-Có challenge không đảm bảo client còn giữ đúng verifier để gửi khi đổi code. Nếu repository session bị mất hoặc code flow dùng custom token client không gửi `code_verifier`, token exchange có thể thất bại. Hãy kiểm tra hai bước bằng cùng state/session và công thức S256.
+Having a challenge does not guarantee the client still retains the right verifier to send when exchanging the code. If session repository state is lost or the code flow uses a custom token client that omits `code_verifier`, token exchange can fail. Verify both steps using the same state/session and the S256 formula.
 
-### 10.2. Hardcode verifier để test dễ đoán
+### 10.2. Hardcoding a Verifier to Make Tests Predictable
 
-`code_verifier` là bí mật tạm thời của từng authorization request, phải được sinh đủ ngẫu nhiên. Hardcode một verifier như `my-verifier` rồi chèn cùng challenge vào test có thể kiểm tra công thức, nhưng không kiểm tra cơ chế sinh và quản lý PKCE của Spring Security. Test redirect thực nên đọc verifier/challenge được ứng dụng sinh và kiểm tra quan hệ với token POST.
+`code_verifier` is a per-authorization-request temporary secret that must be generated sufficiently randomly. Hardcoding a verifier like `my-verifier` and injecting the matching challenge into a test may verify the formula, but it does not test Spring Security's PKCE generation and management mechanism. Real redirect tests should read the verifier/challenge generated by the application and verify their relationship in the token POST.
 
-### 10.3. Dùng callback không có session
+### 10.3. Calling the Callback Without a Session
 
-Nếu không mang session lưu authorization request sang callback, Spring Security có thể không tìm được `state` và verifier. Kết quả là thất bại trước token exchange; không thể dùng lỗi đó để kết luận Authorization Server từ chối PKCE.
+If you fail to carry the session storing the authorization request into the callback, Spring Security may not find `state` and the verifier. The result is a failure before token exchange; you cannot use that error to conclude the Authorization Server rejected PKCE.
 
-### 10.4. So sánh challenge với Base64 của verifier
+### 10.4. Comparing the Challenge Against Base64 of the Verifier
 
-Với `S256`, công thức đúng là **SHA-256 của ASCII verifier rồi Base64URL không padding**, không phải Base64 của chính verifier. Cũng không dùng Base64 chuẩn chứa `+`/`/` và `=` padding nếu đang kiểm tra S256 challenge.
+For `S256`, the right formula is **SHA-256 of the ASCII verifier then unpadded Base64URL**, not Base64 of the verifier itself. Also do not use standard Base64 containing `+`/`/` and `=` padding when checking an S256 challenge.
 
-### 10.5. Không kiểm tra code_challenge_method
+### 10.5. Failing to Check code_challenge_method
 
-Một request có `code_challenge` nhưng khai báo `plain` không đáp ứng chính sách bắt buộc S256. Test phải kiểm tra cả giá trị challenge và method.
+A request with `code_challenge` that declares `plain` does not satisfy a mandatory S256 policy. Tests must verify both the challenge value and the method.
 
-### 10.6. Nhầm HTTP 302 với login thành công
+### 10.6. Confusing HTTP 302 with Successful Login
 
-Bắt đầu login trả 302; login thành công cũng thường trả 302; login thất bại có thể trả 302 về `/login?error`. Do đó nên kiểm tra redirect đích, HTTP stub nhận token request, session authentication và quyền truy cập tài nguyên sau callback nếu mục tiêu là login thành công.
+Login initiation returns 302; successful login also often returns 302; failed login may return 302 to `/login?error`. Therefore, verify the redirect target, that the HTTP stub received the token request, session authentication, and post-callback resource access if testing successful login.
 
-### 10.7. Tắt Spring Security filter chain trong MockMvc
+### 10.7. Disabling the Spring Security Filter Chain in MockMvc
 
-Nếu dùng `MockMvcBuilders.standaloneSetup(controller)` đơn thuần hoặc `@AutoConfigureMockMvc(addFilters = false)`, request có thể không đi qua `OAuth2AuthorizationRequestRedirectFilter`/`OAuth2LoginAuthenticationFilter`. Với setup thủ công từ `WebApplicationContext`, cần:
+If using bare `MockMvcBuilders.standaloneSetup(controller)` or `@AutoConfigureMockMvc(addFilters = false)`, requests may bypass `OAuth2AuthorizationRequestRedirectFilter`/`OAuth2LoginAuthenticationFilter`. With manual setup from `WebApplicationContext`, include:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup
@@ -752,47 +752,46 @@ MockMvc securedMvc = MockMvcBuilders
     .build();
 ```
 
-Trong Spring Boot, `@SpringBootTest` + `@AutoConfigureMockMvc` thông thường tích hợp filters. Nếu hệ thống có nhiều `SecurityFilterChain`, URL test phải khớp chain có `oauth2Login()` và resolver PKCE mong muốn.
+In Spring Boot, `@SpringBootTest` + `@AutoConfigureMockMvc` normally integrates filters. If the system has multiple `SecurityFilterChain` beans, the test URL must match the chain carrying the desired `oauth2Login()` and PKCE resolver.
 
-### 10.8. Nhầm token endpoint với introspection endpoint
+### 10.8. Confusing the Token Endpoint with the Introspection Endpoint
 
-PKCE được xác minh **khi Authorization Server xử lý token request đổi authorization code**. Opaque-token introspection endpoint dùng để hỏi trạng thái access token đã có, không phải nơi so sánh `code_verifier` của PKCE. Test đi tới `/introspect` không thay thế test `POST /token`.
+PKCE is verified **when the Authorization Server processes the token request exchanging an authorization code**. The opaque-token introspection endpoint checks the status of an existing access token, not where PKCE `code_verifier` is compared. A test hitting `/introspect` does not replace a `POST /token` test.
 
-### 10.9. Tiết lộ verifier trong URL, log hoặc test output
+### 10.9. Exposing the Verifier in URLs, Logs, or Test Output
 
-`code_verifier` phải được lưu đủ để dùng ở token exchange nhưng không được đưa ra browser redirect, browser storage thiếu bảo vệ hoặc log production. Test có thể đọc verifier trong HTTP POST tới local stub để kiểm chứng, song phải tránh in giá trị đó ra báo cáo CI không cần thiết. Nếu ứng dụng đang ghi full token request body, hãy cân nhắc quy tắc che thông tin nhạy cảm trong logging.
+`code_verifier` must be stored long enough for token exchange, but must never be placed in browser redirects, unprotected browser storage, or production logs. Tests may read the verifier from the HTTP POST to a local stub for verification, yet should avoid printing that value unnecessarily into CI reports. If the application logs full token request bodies, consider sensitive-data masking rules in logging.
 
-## 11. Reactive WebFlux có cùng nguyên tắc kiểm thử
+## 11. Reactive WebFlux Follows the Same Testing Principles
 
-Trong ứng dụng Reactive, WebTestClient và Spring Security Test có thể tạo principal OAuth2 giả lập bằng configurer như `mockOAuth2Login()` hoặc `mockOidcLogin()`. Các configurer đó cũng **không tự chạy Authorization Code + PKCE**.
+In Reactive applications, WebTestClient and Spring Security Test can attach mocked OAuth2 principals via configurers such as `mockOAuth2Login()` or `mockOidcLogin()`. Those configurers likewise **do not run Authorization Code + PKCE**.
 
-Để kiểm chứng PKCE trên WebFlux, cần chạy qua các reactive security web filters, quan sát authorization redirect và callback, giữ trạng thái/cookie/session thích hợp, đồng thời kiểm tra token request gửi tới local HTTP stub. Các API lưu authorization request và token response client của Reactive khác Servlet; không được dán nguyên code `MockMvc` vào `WebTestClient`.
+To verify PKCE on WebFlux, run through the reactive security web filters, observe the authorization redirect and callback, preserve the appropriate state/cookie/session, and inspect the token request sent to a local HTTP stub. Reactive APIs for storing authorization requests and token response clients differ from Servlet; never paste `MockMvc` code verbatim into `WebTestClient`.
 
-Nguyên tắc chung vẫn là: **mock principal để kiểm tra quyền; chạy HTTP OAuth2 flow thật để kiểm tra redirect, state, code exchange và PKCE**.
+The general rule remains: **mock principals to test permissions; run the real HTTP OAuth2 flow to test redirects, state, code exchange, and PKCE**.
 
-## 12. Ma trận kiểm thử PKCE nên có
+## 12. Recommended PKCE Test Matrix
 
-| Ca kiểm thử | Tầng thực hiện | Assertion cốt lõi |
+| Test Case | Execution Layer | Core Assertion |
 | --- | --- | --- |
-| PKCE được bật theo chính sách | `MockMvc GET /oauth2/authorization/demo` | `code_challenge` hiện diện, method `S256` |
-| Không lộ verifier | Redirect HTTP | `code_verifier` không xuất hiện trên URL |
-| Callback dùng đúng state/session | MockMvc start + callback | Callback thuộc authorization request đã lưu |
-| Code exchange gửi verifier | MockMvc + HTTP token endpoint stub | `POST /token` có `code_verifier` |
-| Verifier khớp challenge | Cùng một test hai chặng | `BASE64URL(SHA256(verifier)) == challenge` |
-| Code exchange có đủ dữ liệu | HTTP token request | `grant_type=authorization_code`, code, redirect URI |
-| Thiếu/sai verifier bị từ chối | Authorization Server test hoặc stub có logic PKCE | Không cấp token, OAuth2 error |
-| State sai bị từ chối | OAuth2 login filter | Không nhận token/sinh session đã xác thực |
-| Token endpoint lỗi | Callback + stub | Không đăng nhập thành công |
-| Authorization theo user đã login | `oauth2Login()`/`oidcLogin()` | 200/403 theo authorities; **không kết luận PKCE** |
-| OIDC ID token bị sửa chữ ký | Decoder/validator thật + callback | Từ chối ID token (mục tiêu khác PKCE) |
+| PKCE enabled per policy | `MockMvc GET /oauth2/authorization/demo` | `code_challenge` present, method `S256` |
+| Verifier not leaked | HTTP redirect | `code_verifier` absent from URL |
+| Callback uses right state/session | MockMvc start + callback | Callback matches stored authorization request |
+| Code exchange sends verifier | MockMvc + HTTP token endpoint stub | `POST /token` contains `code_verifier` |
+| Verifier matches challenge | Two-stage same test | `BASE64URL(SHA256(verifier)) == challenge` |
+| Code exchange has complete data | HTTP token request | `grant_type=authorization_code`, code, redirect URI |
+| Missing/wrong verifier rejected | Test Authorization Server or PKCE-aware stub | No token issued, OAuth2 error |
+| Wrong state rejected | OAuth2 login filter | No token received / no authenticated session created |
+| Token endpoint error | Callback + stub | Login does not succeed |
+| Authorization for logged-in user | `oauth2Login()`/`oidcLogin()` | 200/403 per authorities; **do not conclude PKCE** |
+| OIDC ID token signature tampered | Real decoder/validator + callback | Rejects ID token (distinct goal from PKCE) |
 
-### Bài thực hành
+### Practice Exercise
 
-Hãy chọn registration của ứng dụng đang yêu cầu PKCE và hoàn thành ba phép kiểm chứng:
+Pick an application registration that requires PKCE and complete three verifications:
 
-1. **Authorization request:** Dùng `MockMvc` gọi URL khởi động OAuth2 login, lấy `state` và `code_challenge` trên redirect; xác nhận method `S256`, không có `code_verifier` trên URL và session đã được tạo.
-2. **Token exchange:** Tạo callback với authorization code kiểm thử, cùng `state` và session; dùng token endpoint HTTP stub để ghi lại `code_verifier`. Tính lại `S256(verifier)` và so với challenge ở bước trước. Kiểm tra có token request và callback không rơi vào failure handler.
-3. **Âm tính:** Cho stub hoặc Authorization Server test từ chối request có verifier sai/thiếu; xác nhận không có phiên đăng nhập thành công. Thử callback có state sai và kiểm tra request bị từ chối **trước khi** gọi token endpoint.
+1. **Authorization request:** Use `MockMvc` to call the OAuth2 login initiation URL, extract `state` and `code_challenge` from the redirect; confirm method `S256`, no `code_verifier` in the URL, and that a session was created.
+2. **Token exchange:** Issue a callback with a test authorization code, the same `state`, and session; use an HTTP token endpoint stub to capture `code_verifier`. Recompute `S256(verifier)` and compare it against the challenge from the previous step. Verify the token request occurred and the callback did not enter the failure handler.
+3. **Negative:** Have the stub or test Authorization Server reject requests with a wrong/missing verifier; confirm no successful login session is established. Try a callback with a wrong state and verify the request is rejected **before** calling the token endpoint.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được việc **Spring Security Client tạo challenge**, **Client gửi đúng verifier khi đổi code**, và **Authorization Server thực thi quy tắc đối chiếu verifier**. Một test chỉ thấy `302 Location` có challenge mới chứng minh bước đầu; một test dùng `with(oauth2Login())` trả 200 thì không chứng minh PKCE; và một integration test quan sát cả redirect lẫn token POST mới cung cấp bằng chứng đầy đủ về phần PKCE do Client chịu trách nhiệm.
-
+**Completion criteria:** You can distinguish between **the Spring Security Client generating a challenge**, **the Client sending the right verifier when exchanging the code**, and **the Authorization Server enforcing the verifier-matching rule**. A test that only sees `302 Location` with a challenge proves only the first step; a test using `with(oauth2Login())` returning 200 does not prove PKCE; and only an integration test observing both the redirect and the token POST provides complete evidence for the Client's share of PKCE.

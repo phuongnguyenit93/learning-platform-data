@@ -1,33 +1,33 @@
-# Phân biệt thời gian đến phần đầu tiên với tổng thời gian xử lý
+# Distinguishing Time to First Content from Total Processing Time
 
-Khi một ứng dụng Spring Boot dùng streaming để hiển thị câu trả lời dần dần, hai chỉ số quan trọng cần đo là **thời gian đến nội dung đầu tiên** (Time to First Token/Time to First Content, TTFT) và **tổng thời gian xử lý** (total latency). TTFT cho biết người dùng phải chờ bao lâu trước khi nhìn thấy phần trả lời đầu tiên. Tổng thời gian cho biết bao lâu thì toàn bộ luồng hoàn tất. Một request có TTFT thấp vẫn có thể mất nhiều thời gian để sinh xong; ngược lại, request có tổng thời gian tương đối ngắn vẫn có thể tạo cảm giác chậm nếu phần đầu tiên đến muộn.
+When a Spring Boot application uses streaming to display answers progressively, two key metrics to measure are **time to first content** (Time to First Token/Time to First Content, TTFT) and **total processing time** (total latency). TTFT tells you how long the user must wait before seeing the first part of the answer. Total time tells you how long it takes for the entire stream to complete. A request with low TTFT can still take a long time to finish generating; conversely, a request with relatively short total time can still feel slow if the first part arrives late.
 
-Trong Spring AI, phương thức streaming thường trả về một luồng phản hồi như Reactor `Flux`. Ứng dụng có thể đo thời điểm nhận chunk đầu tiên và thời điểm luồng kết thúc, sau đó đối chiếu với thời gian người dùng thực sự nhận dữ liệu qua HTTP/SSE. Cần xác định rõ ranh giới đo vì thời gian ở tầng model, tầng ứng dụng và tầng trình duyệt không giống nhau.
+In Spring AI, streaming methods typically return a response stream such as a Reactor `Flux`. The application can measure when the first chunk arrives and when the stream ends, then compare those with when the user actually receives data over HTTP/SSE. Measurement boundaries must be clearly defined because timings at the model layer, application layer, and browser layer are not identical.
 
-## 1. Hai câu hỏi hiệu năng khác nhau
+## 1. Two Different Performance Questions
 
-Hãy xem một trợ lý AI đang tạo câu trả lời dài. Nếu hệ thống bắt đầu gửi nội dung sau 700 ms nhưng mất thêm 6 giây để hoàn tất, người dùng có thể đọc ngay phần đầu trong lúc chờ phần còn lại. Nếu hệ thống mất 5 giây mới gửi nội dung đầu tiên rồi hoàn tất sau 5,5 giây, tổng thời gian ngắn hơn nhưng trải nghiệm chờ ban đầu lại kém hơn.
+Consider an AI assistant generating a long answer. If the system starts sending content after 700 ms but takes another 6 seconds to finish, the user can read the beginning right away while waiting for the rest. If the system takes 5 seconds to send the first content and finishes after 5.5 seconds, total time is shorter, yet the initial waiting experience is worse.
 
-| Chỉ số | Câu hỏi được trả lời | Mốc kết thúc |
+| Metric | Question Answered | Ending Milestone |
 |---|---|---|
-| TTFT | Bao lâu mới có nội dung đầu tiên? | Chunk đầu tiên có nội dung hiển thị |
-| Total latency | Bao lâu thì request/stream hoàn tất? | Sự kiện complete hoặc kết thúc response |
-| Inter-chunk latency | Khoảng cách giữa các phần nội dung liên tiếp là bao lâu? | Hai chunk liên tiếp |
-| Output throughput | Sau khi bắt đầu sinh, model tạo nội dung nhanh đến mức nào? | Số token chia cho thời gian sinh tương ứng |
+| TTFT | How long until the first content appears? | First chunk with displayable content |
+| Total latency | How long until the request/stream completes? | Complete event or end of response |
+| Inter-chunk latency | What is the interval between consecutive content chunks? | Two consecutive chunks |
+| Output throughput | Once generation starts, how fast does the model produce content? | Token count divided by the corresponding generation time |
 
-TTFT tập trung vào độ trễ ban đầu. Total latency phản ánh thời gian hoàn tất. Inter-chunk latency và throughput giúp giải thích điều gì xảy ra ở giữa hai mốc đó.
+TTFT focuses on initial delay. Total latency reflects completion time. Inter-chunk latency and throughput help explain what happens between those two milestones.
 
-## 2. Định nghĩa mốc thời gian
+## 2. Defining Time Milestones
 
-Để so sánh các lần chạy, phải thống nhất thời điểm bắt đầu và kết thúc. Với một lời gọi streaming trong ứng dụng, có thể định nghĩa:
+To compare runs, start and end points must be agreed upon. For a streaming call in an application, you can define:
 
-- **t0 – Request start:** thời điểm backend nhận request hoặc bắt đầu xử lý use case.
-- **t1 – Model call start:** thời điểm ứng dụng đã chuẩn bị prompt/ngữ cảnh và bắt đầu gọi provider.
-- **t2 – First content:** thời điểm ứng dụng nhận chunk đầu tiên có nội dung văn bản.
-- **t3 – Stream complete:** thời điểm luồng kết thúc bình thường sau chunk cuối.
-- **t4 – Client complete:** thời điểm trình duyệt nhận sự kiện kết thúc hoặc xác định response đã hoàn tất.
+- **t0 – Request start:** when the backend receives the request or starts processing the use case.
+- **t1 – Model call start:** when the application has prepared the prompt/context and begins calling the provider.
+- **t2 – First content:** when the application receives the first chunk containing text content.
+- **t3 – Stream complete:** when the stream terminates normally after the last chunk.
+- **t4 – Client complete:** when the browser receives the completion event or determines the response has finished.
 
-Từ đó có các khoảng đo:
+From these, we have the intervals:
 
 \[
 \text{TTFT}_{model}=t_2-t_1
@@ -45,66 +45,66 @@ Từ đó có các khoảng đo:
 \text{Total}_{end-to-end}=t_4-t_{\text{client-submit}}
 \]
 
-Nếu chỉ đo từ t1, thời gian truy vấn dữ liệu và chuẩn bị prompt trước khi gọi model không nằm trong TTFT. Nếu đo từ t0, các bước đó được tính vào trải nghiệm của request. Cả hai cách đều hữu ích, nhưng cần đặt tên rõ ràng để không so sánh hai metric có ranh giới khác nhau.
+If measured only from t1, data retrieval and prompt preparation time before calling the model are excluded from TTFT. If measured from t0, those steps are included in the request experience. Both approaches are useful, but they must be named clearly so metrics with different boundaries are not compared directly.
 
 ~~~mermaid
 flowchart LR
-    A["t0: nhận request"] --> B["Truy xuất dữ liệu / tạo prompt"]
-    B --> C["t1: gọi model"]
-    C --> D["t2: chunk đầu tiên có nội dung"]
-    D --> E["Các chunk tiếp theo"]
-    E --> F["t3: stream hoàn tất"]
-    F --> G["t4: client nhận kết thúc"]
+    A["t0: receive request"] --> B["Retrieve data / build prompt"]
+    B --> C["t1: call model"]
+    C --> D["t2: first content chunk"]
+    D --> E["Subsequent chunks"]
+    E --> F["t3: stream completes"]
+    F --> G["t4: client receives completion"]
 ~~~
 
-TTFT không nhất thiết bằng thời gian model bắt đầu tạo token bên trong runtime. Đây là thời gian đo ở một ranh giới quan sát được. Nó có thể bao gồm hàng đợi của provider, xử lý prompt (prefill), bước giải mã đầu tiên, mạng và chuyển đổi của adapter trước khi ứng dụng nhận chunk.
+TTFT is not necessarily equal to the time when the model begins generating tokens inside its runtime. It is a time measured at an observable boundary. It may include provider queueing, prompt processing (prefill), the initial decoding step, network transit, and adapter conversion before the application receives the chunk.
 
-## 3. Phân biệt TTFT, TTFB và thời gian đến token
+## 3. Distinguishing TTFT, TTFB, and Time to Token
 
-Các thuật ngữ dễ bị nhầm:
+Commonly confused terms:
 
-| Thuật ngữ | Định nghĩa thực tế | Lưu ý |
+| Term | Practical Definition | Notes |
 |---|---|---|
-| TTFB (Time to First Byte) | Thời gian từ khi bắt đầu request HTTP đến byte phản hồi đầu tiên | Có thể xảy ra trước khi model phát nội dung |
-| TTFT (Time to First Token) | Thời gian đến token/nội dung đầu tiên của model theo ranh giới đo đã chọn | Trong ứng dụng, thường đo chunk đầu tiên có nội dung |
-| First content latency | Thời gian đến phần nội dung đầu tiên mà client có thể hiển thị | Phụ thuộc flush, proxy, mạng và client |
-| Total latency | Thời gian đến khi toàn bộ request hoặc stream kết thúc | Phải nêu rõ đo ở server hay client |
+| TTFB (Time to First Byte) | Time from starting an HTTP request to receiving the first response byte | Can occur before the model emits any content |
+| TTFT (Time to First Token) | Time to the model's first token/content at the chosen measurement boundary | In applications, usually measured at the first chunk with content |
+| First content latency | Time until the first piece of content the client can display | Depends on flushing, proxies, network, and client |
+| Total latency | Time until the entire request or stream ends | Must specify whether measured on the server or client |
 
-Ví dụ, server có thể gửi HTTP headers hoặc một SSE comment để giữ kết nối trước khi model trả nội dung. TTFB khi đó đã xảy ra, nhưng người dùng vẫn chưa nhìn thấy câu trả lời. Một chunk đầu tiên cũng có thể chỉ chứa metadata hoặc chuỗi rỗng. Khi đo TTFT hướng đến trải nghiệm người dùng, nên chọn **chunk đầu tiên có nội dung thực sự hiển thị**, không đếm heartbeat, header hay chunk rỗng.
+For example, a server may send HTTP headers or an SSE comment to keep the connection alive before the model returns content. TTFB has occurred at that point, yet the user still sees no answer. A first chunk might also contain only metadata or an empty string. When measuring TTFT oriented toward user experience, choose the **first chunk with actually displayable content**, excluding heartbeats, headers, or empty chunks.
 
-Trong một số hệ thống, mỗi chunk không tương ứng với đúng một token. Adapter có thể gom nhiều token thành một chunk hoặc chia nội dung theo cách riêng. Vì vậy, tên “TTFT” thường được dùng theo nghĩa vận hành là thời gian đến phần nội dung đầu tiên; nếu cần đo chính xác token đầu tiên ở runtime, phải dùng telemetry của chính model server.
+In some systems, each chunk does not correspond to exactly one token. Adapters may batch multiple tokens into one chunk or split content in their own way. Therefore, the term “TTFT” is often used operationally to mean time to first content; if you need exact time to the first token inside the runtime, use telemetry from the model server itself.
 
-## 4. Điều gì ảnh hưởng đến TTFT?
+## 4. What Affects TTFT?
 
-TTFT phụ thuộc nhiều giai đoạn trước khi người dùng thấy nội dung:
+TTFT depends on multiple stages before the user sees content:
 
-1. **Xử lý tại ứng dụng:** xác thực, truy xuất dữ liệu, RAG, ghép lịch sử hội thoại và render prompt.
-2. **Mạng và gateway:** DNS, TLS, proxy, kết nối tới provider và độ trễ mạng.
-3. **Hàng đợi provider:** request chờ tài nguyên hoặc GPU trước khi được xử lý.
-4. **Prompt prefill:** model đọc và xử lý prompt đầu vào. Prompt dài thường làm giai đoạn này lâu hơn.
-5. **Token đầu tiên:** model thực hiện bước giải mã ban đầu và adapter/provider gửi phần nội dung đầu tiên về ứng dụng.
-6. **Buffering:** server, reverse proxy hoặc gateway có thể giữ chunk trước khi chuyển tiếp.
+1. **Application-side processing:** authentication, data retrieval, RAG, conversation history assembly, and prompt rendering.
+2. **Network and gateway:** DNS, TLS, proxies, connection to the provider, and network latency.
+3. **Provider queue:** requests waiting for resources or GPUs before being processed.
+4. **Prompt prefill:** the model reading and processing the input prompt. Longer prompts generally make this stage take longer.
+5. **First token:** the model performs the initial decode step and the adapter/provider sends the first content back to the application.
+6. **Buffering:** the server, reverse proxy, or gateway may hold chunks before forwarding them.
 
-Nếu TTFT tăng, hãy đo từng giai đoạn để tìm nguyên nhân. Không nên kết luận ngay model chậm: RAG truy vấn lâu, prompt quá dài hoặc proxy buffering cũng có thể làm phần đầu tiên đến muộn.
+If TTFT increases, measure each stage to find the cause. Do not immediately conclude the model is slow: slow RAG queries, overly long prompts, or proxy buffering can also delay the first chunk.
 
-## 5. Điều gì ảnh hưởng đến tổng thời gian?
+## 5. What Affects Total Time?
 
-Total latency bao gồm TTFT và khoảng thời gian cần để sinh phần còn lại. Các yếu tố thường gặp:
+Total latency includes TTFT plus the time required to generate the remainder. Common factors:
 
-- **Độ dài đầu ra:** càng nhiều token cần sinh thì thời gian hoàn tất thường càng tăng.
-- **Tốc độ sinh của model:** phụ thuộc model, phần cứng, batching, tải hệ thống và cấu hình runtime.
-- **Inter-token latency:** khoảng cách giữa các token/chunk có thể không đều.
-- **Tool calling:** nếu model yêu cầu tool, ứng dụng phải thực thi tool, gửi kết quả lại và có thể gọi model thêm một lượt.
-- **Backpressure và client chậm:** consumer đọc dữ liệu chậm có thể làm thay đổi thời gian hoàn tất của pipeline.
-- **Mạng và truyền tải:** chunk bị buffer, kết nối không ổn định hoặc client xử lý chậm có thể kéo dài thời gian người dùng nhận đủ nội dung.
+- **Output length:** more tokens to generate generally increases completion time.
+- **Model generation speed:** depends on the model, hardware, batching, system load, and runtime configuration.
+- **Inter-token latency:** spacing between tokens/chunks can be uneven.
+- **Tool calling:** if the model requests a tool, the application must execute it, send the result back, and possibly invoke the model for another turn.
+- **Backpressure and slow clients:** slow consumers reading data can affect pipeline completion time.
+- **Network and transport:** buffered chunks, unstable connections, or slow client processing can extend the time until the user receives all content.
 
-Với tác vụ không streaming, người dùng thường chỉ nhận response sau khi hoàn tất, nên total latency là chỉ số trải nghiệm chính. Với streaming, TTFT và total latency cần được xem cùng nhau.
+For non-streaming tasks, users typically receive the response only after completion, so total latency is the primary experience metric. For streaming, TTFT and total latency must be evaluated together.
 
-## 6. Đo TTFT và total latency bằng Reactor Flux
+## 6. Measuring TTFT and Total Latency with Reactor Flux
 
-Trong Spring AI 1.x, `ChatModel.stream(Prompt)` có thể trả về `Flux<ChatResponse>`. Ứng dụng cũng có thể dùng `ChatClient.stream().content()` để nhận các phần nội dung dạng `Flux<String>`.
+In Spring AI 1.x, `ChatModel.stream(Prompt)` can return `Flux<ChatResponse>`. Applications can also use `ChatClient.stream().content()` to receive content segments as `Flux<String>`.
 
-Ví dụ dưới đây đo thời điểm ứng dụng nhận chunk văn bản đầu tiên và thời điểm luồng kết thúc. Dùng `System.nanoTime()` để đo khoảng thời gian vì đây là đồng hồ đơn điệu phù hợp cho duration; không dùng `System.currentTimeMillis()` để trừ thời gian hiệu năng.
+The example below measures when the application receives the first text chunk and when the stream terminates. Use `System.nanoTime()` to measure intervals because it is a monotonic clock suitable for durations; do not use `System.currentTimeMillis()` to subtract performance timings.
 
 ~~~java
 import java.time.Duration;
@@ -137,14 +137,14 @@ public class StreamingAnswerService {
                     if (firstContentSeen.compareAndSet(false, true)) {
                         long ttftNanos = System.nanoTime() - startedAt;
                         long ttftMs = Duration.ofNanos(ttftNanos).toMillis();
-                        // Ghi metric TTFT ở ranh giới ứng dụng.
+                        // Record TTFT metric at the application boundary.
                         System.out.println("ttft_ms=" + ttftMs);
                     }
                 })
                 .doFinally(signalType -> {
                     long totalNanos = System.nanoTime() - startedAt;
                     long totalMs = Duration.ofNanos(totalNanos).toMillis();
-                    // Ghi total duration cùng trạng thái ON_COMPLETE/ON_ERROR/CANCEL.
+                    // Record total duration along with ON_COMPLETE/ON_ERROR/CANCEL status.
                     System.out.println(
                         "stream_total_ms=" + totalMs
                         + ", signal=" + signalType);
@@ -154,19 +154,19 @@ public class StreamingAnswerService {
 }
 ~~~
 
-Một số điểm quan trọng:
+Several important points:
 
-- `Flux.defer(...)` tạo mốc thời gian và cờ `firstContentSeen` riêng cho mỗi lần subscribe. Nếu đặt chúng bên ngoài `defer`, nhiều request có thể dùng chung trạng thái và metric bị sai.
-- `doOnNext(...)` chỉ ghi TTFT một lần, khi có chunk văn bản không rỗng đầu tiên.
-- `doFinally(...)` chạy khi luồng hoàn tất, lỗi hoặc bị hủy. Cần ghi kèm signal để phân biệt một stream thành công với một stream bị client hủy.
-- Thời gian ở ví dụ là từ lúc Flux được subscribe đến khi nhận nội dung đầu tiên ở tầng ứng dụng. Nó không bao gồm thời gian controller chuẩn bị request trước khi Flux được subscribe.
-- `doFinally` đo vòng đời subscription tại vị trí operator. Nó không tự chứng minh byte cuối đã được trình duyệt render.
+- `Flux.defer(...)` creates a separate timestamp and `firstContentSeen` flag for each subscription. Placing them outside `defer` can cause multiple requests to share state and skew metrics.
+- `doOnNext(...)` records TTFT only once, when the first non-blank text chunk arrives.
+- `doFinally(...)` runs when the stream completes, errors, or is cancelled. Record the signal as well to distinguish a successful stream from a client-cancelled stream.
+- The timing in this example runs from when the `Flux` is subscribed to until the first content is received at the application layer. It does not include time spent by the controller preparing the request before the `Flux` is subscribed.
+- `doFinally` measures subscription lifecycle at the operator's position. It does not by itself prove the final byte was rendered by the browser.
 
-Ví dụ dùng `System.out.println` chỉ để minh họa. Ứng dụng thật nên dùng Micrometer hoặc hệ thống metrics/logging có nhãn phù hợp, không ghi nội dung prompt hay chunk chứa dữ liệu nhạy cảm.
+Using `System.out.println` is only for illustration. Real applications should use Micrometer or a metrics/logging system with appropriate labels, avoiding logging prompt contents or chunks containing sensitive data.
 
-## 7. Đo trực tiếp ở ChatModel
+## 7. Measuring Directly at ChatModel
 
-Nếu muốn đo sát ranh giới gọi model hơn, có thể bọc `ChatModel.stream(prompt)`:
+If you want to measure closer to the model call boundary, you can wrap `ChatModel.stream(prompt)`:
 
 ~~~java
 import java.time.Duration;
@@ -197,24 +197,24 @@ public class MeasuredChatModelCall {
                     if (firstResponseSeen.compareAndSet(false, true)) {
                         long elapsed = System.nanoTime() - modelCallStartedAt;
                         long millis = Duration.ofNanos(elapsed).toMillis();
-                        // Ghi thời gian đến ChatResponse đầu tiên.
+                        // Record time to first ChatResponse.
                     }
                 })
                 .doFinally(signal -> {
                     long elapsed = System.nanoTime() - modelCallStartedAt;
                     long millis = Duration.ofNanos(elapsed).toMillis();
-                    // Ghi thời gian từ lúc gọi model đến khi Flux kết thúc.
+                    // Record time from model call until Flux terminates.
                 });
         });
     }
 }
 ~~~
 
-Ví dụ này đo **response đầu tiên** ở abstraction ChatModel. Nếu response đầu tiên không có text hoặc chỉ có metadata, nó chưa chắc là TTFT có nội dung. Muốn đo first content latency, cần kiểm tra output message và chỉ đánh dấu khi nhận text không rỗng. Đồng thời, nếu muốn biết thời gian đến token đầu tiên bên trong model server, cần dùng metric do provider/runtime cung cấp; `ChatModel.stream` chỉ cho biết thời điểm adapter phát response tới ứng dụng.
+This example measures the **first response** at the `ChatModel` abstraction. If the first response has no text or only metadata, it may not represent TTFT with content. To measure first content latency, inspect the output message and mark only when non-empty text is received. Likewise, to know time to the first token inside the model server, use metrics provided by the provider/runtime; `ChatModel.stream` only indicates when the adapter emits a response to the application.
 
-## 8. Đưa streaming ra HTTP và đo ở client
+## 8. Exposing Streaming over HTTP and Measuring on the Client
 
-Nếu controller trả về `Flux`, có thể sử dụng Server-Sent Events (SSE) để gửi từng phần nội dung đến trình duyệt:
+If a controller returns `Flux`, Server-Sent Events (SSE) can be used to push content parts to the browser:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -241,107 +241,107 @@ public class StreamingController {
 }
 ~~~
 
-Đây là ví dụ tối giản. API thực tế nên dùng POST nếu câu hỏi dài hoặc chứa dữ liệu nhạy cảm, xác thực người dùng, giới hạn kích thước input và không để dữ liệu cá nhân xuất hiện trong URL. Cần xử lý client disconnect, timeout và lỗi giữa luồng. Hạ tầng reverse proxy cũng phải được cấu hình để không buffer response streaming ngoài ý muốn.
+This is a minimal example. A production API should use POST if questions are long or contain sensitive data, authenticate users, limit input sizes, and keep personal data out of URLs. Handle client disconnects, timeouts, and mid-stream errors. Reverse proxy infrastructure must also be configured not to buffer streaming responses unintentionally.
 
-Đo ở backend cho biết khi nào ứng dụng nhận chunk từ Spring AI. Đo ở trình duyệt cho biết khi nào người dùng thật sự nhận được nội dung. Hai thời điểm có thể khác nhau vì server flush, proxy, mạng, SSE parser và cách UI render.
+Measuring on the backend shows when the application receives chunks from Spring AI. Measuring in the browser shows when the user actually receives content. The two times can differ due to server flushing, proxies, network, SSE parsers, and UI rendering.
 
-Phía client nên dùng một đồng hồ đơn điệu như `performance.now()` để ghi:
+On the client side, use a monotonic clock such as `performance.now()` to record:
 
-- Thời điểm người dùng gửi câu hỏi.
-- Thời điểm nhận SSE event `content` đầu tiên có dữ liệu.
-- Thời điểm nhận event kết thúc hoặc stream đóng bình thường.
+- When the user submits the question.
+- When the first SSE `content` event with data is received.
+- When the completion event is received or the stream closes normally.
 
-Không lấy timestamp server trừ timestamp browser vì hai máy có thể lệch đồng hồ. Hãy tính duration độc lập ở mỗi phía, rồi gửi các giá trị duration cùng correlation ID để đối chiếu.
+Do not subtract server timestamps from browser timestamps because the two machines may have clock skew. Compute durations independently on each side, then send duration values with a correlation ID for comparison.
 
-## 9. Inter-chunk latency và tốc độ sinh
+## 9. Inter-Chunk Latency and Generation Speed
 
-Chỉ đo TTFT và total latency vẫn chưa đủ để giải thích chất lượng streaming. Ví dụ, hai request cùng TTFT 500 ms và total 5 giây nhưng một request phát đều đặn, request còn lại có khoảng dừng 2 giây ở giữa. Người dùng sẽ cảm nhận hai luồng rất khác nhau.
+Measuring only TTFT and total latency is still insufficient to explain streaming quality. For example, two requests may both have a 500 ms TTFT and 5-second total time, yet one emits smoothly while the other pauses for 2 seconds in the middle. Users will perceive the two streams very differently.
 
-**Inter-chunk latency** là thời gian giữa hai chunk có nội dung liên tiếp:
+**Inter-chunk latency** is the time between two consecutive content chunks:
 
 \[
 \Delta_i=t_i-t_{i-1}
 \]
 
-Có thể theo dõi trung vị và percentile của khoảng cách chunk, số lần ngắt quãng dài và thời gian im lặng lớn nhất. Vì chunk không nhất thiết là một token, hãy gọi metric là inter-chunk latency nếu chưa có bộ đếm token chính xác.
+You can track median and percentile chunk intervals, counts of long stalls, and maximum silent gap. Since a chunk is not necessarily one token, name the metric inter-chunk latency if you do not have an exact token counter.
 
-**Output throughput** thường được biểu diễn bằng số token đầu ra trên giây. Một cách ước lượng:
+**Output throughput** is commonly expressed as output tokens per second. One way to estimate it:
 
 \[
 \text{Output tokens/s}=
-\frac{\text{Số token đầu ra}}{\text{Thời gian sinh sau nội dung đầu tiên}}
+\frac{\text{Output token count}}{\text{Generation time after first content}}
 \]
 
-Nếu provider trả usage token đáng tin cậy, có thể dùng số token đầu ra đó. Nếu không, việc đếm token tại ứng dụng cần tokenizer phù hợp với model; đếm ký tự hoặc chunk không tương đương đếm token. Khi đo throughput, cần nói rõ khoảng thời gian bắt đầu/kết thúc và cách tính token.
+If the provider returns reliable token usage, you can use that output token count. Otherwise, counting tokens in the application requires a tokenizer matching the model; counting characters or chunks is not equivalent to counting tokens. When measuring throughput, state the start/end interval and token counting method clearly.
 
-## 10. Phân tích một request chậm
+## 10. Analyzing a Slow Request
 
-Giả sử hệ thống ghi nhận:
+Suppose the system records:
 
-| Giai đoạn | Thời gian |
+| Stage | Duration |
 |---|---:|
-| Nhận request đến khi prompt sẵn sàng | 420 ms |
-| Gọi provider đến chunk đầu tiên ở backend | 1.180 ms |
-| Từ chunk đầu tiên đến khi model stream hoàn tất | 4.600 ms |
-| Từ backend phát chunk cuối đến client nhận kết thúc | 160 ms |
+| Receiving request until prompt is ready | 420 ms |
+| Calling provider until first chunk on backend | 1,180 ms |
+| From first chunk until model stream completes | 4,600 ms |
+| From backend emitting last chunk until client receives completion | 160 ms |
 
-Trong ví dụ này:
+In this example:
 
-- TTFT tính từ lúc gọi provider là 1.180 ms.
-- TTFT tính từ lúc nhận request ở backend xấp xỉ 1.600 ms.
-- Thời gian model stream ở tầng backend xấp xỉ 5.780 ms.
-- Total end-to-end từ lúc nhận request đến client kết thúc xấp xỉ 6.360 ms, chưa tính thời gian người dùng soạn câu hỏi.
+- TTFT measured from calling the provider is 1,180 ms.
+- TTFT measured from receiving the request on the backend is approximately 1,600 ms.
+- Model stream duration at the backend layer is approximately 5,780 ms.
+- Total end-to-end from receiving the request to client completion is approximately 6,360 ms, excluding the time the user spent composing the question.
 
-Các số liệu chỉ minh họa cách cộng các khoảng đo. Khi triển khai, hãy xác định các khoảng không chồng lặp và dùng cùng ranh giới giữa các lần đo.
+These numbers only illustrate how to sum intervals. When implementing, define non-overlapping intervals and use consistent boundaries across measurements.
 
-Nếu TTFT cao nhưng thời gian sinh sau chunk đầu thấp, hãy điều tra prompt prefill, hàng đợi provider, RAG và mạng. Nếu TTFT tốt nhưng total latency cao, hãy kiểm tra độ dài output, tốc độ sinh, tool calls, backpressure và buffering. Nếu backend có metric tốt nhưng trình duyệt nhận chậm, kiểm tra proxy, flush và mạng giữa server với client.
+If TTFT is high while generation time after the first chunk is low, investigate prompt prefill, provider queues, RAG, and network. If TTFT is good while total latency is high, inspect output length, generation speed, tool calls, backpressure, and buffering. If backend metrics look good while the browser receives slowly, check proxies, flushing, and the network between server and client.
 
-## 11. Dùng percentile thay vì chỉ nhìn trung bình
+## 11. Using Percentiles Instead of Averages Alone
 
-Thời gian AI thường biến động theo độ dài prompt, độ dài câu trả lời, model, tải provider và trạng thái mạng. Một giá trị trung bình có thể che giấu những request rất chậm.
+AI timings often vary by prompt length, answer length, model, provider load, and network conditions. A single average can hide very slow requests.
 
-Nên theo dõi:
+You should track:
 
-- **p50:** trải nghiệm của request ở giữa phân phối.
-- **p90/p95:** phần đuôi phản ánh các request chậm thường gặp.
-- **p99:** các trường hợp chậm hiếm nhưng có thể ảnh hưởng lớn đến người dùng.
-- Tỷ lệ timeout, error, cancel và stream không có nội dung.
+- **p50:** the experience of the median request in the distribution.
+- **p90/p95:** the tail reflecting commonly occurring slow requests.
+- **p99:** rare slow cases that can heavily impact users.
+- Rates of timeout, error, cancellation, and empty streams.
 
-Phân nhóm theo provider, model, use case, độ dài prompt, độ dài output và loại luồng (streaming/non-streaming). Tránh tạo metric label có cardinality cao như user ID, request ID hoặc toàn bộ prompt; dùng correlation ID trong trace/log thay vì làm label cho time series.
+Group by provider, model, use case, prompt length, output length, and call type (streaming/non-streaming). Avoid creating high-cardinality metric labels such as user ID, request ID, or full prompts; use correlation IDs in traces/logs rather than as time-series labels.
 
-## 12. Những lỗi đo lường thường gặp
+## 12. Common Measurement Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đếm chunk đầu tiên dù nội dung rỗng | TTFT thấp giả tạo | Chỉ ghi nhận chunk có nội dung hiển thị |
-| Dùng TTFB thay cho TTFT | Đo header/heartbeat thay vì nội dung model | Định nghĩa riêng HTTP TTFB và first content |
-| Đo từ model call nhưng gọi là end-to-end | Bỏ qua RAG, prompt build và xử lý backend | Đặt tên metric theo đúng mốc bắt đầu |
-| Dùng `currentTimeMillis()` để đo duration | Có thể bị ảnh hưởng bởi thay đổi đồng hồ hệ thống | Dùng `System.nanoTime()` ở JVM |
-| Coi mỗi chunk là một token | Throughput sai khi adapter gom hoặc chia chunk | Dùng usage/tokenizer phù hợp hoặc ghi inter-chunk |
-| Không phân biệt complete, error và cancel | Stream bị hủy bị tính như thành công | Ghi terminal signal cùng duration |
-| Đo chỉ một request | Bỏ qua biến thiên tải và tail latency | Chạy nhiều lần và báo percentile |
-| So sánh hai provider với prompt khác nhau | Kết luận không công bằng | Giữ input, prompt và điều kiện thử nghiệm tương đương |
+| Counting the first chunk even if content is empty | Artificially low TTFT | Only record chunks with displayable content |
+| Using TTFB instead of TTFT | Measures headers/heartbeats rather than model content | Define HTTP TTFB and first content separately |
+| Measuring from the model call yet calling it end-to-end | Ignores RAG, prompt building, and backend processing | Name metrics accurately after their start milestone |
+| Using `currentTimeMillis()` to measure duration | Can be affected by system clock adjustments | Use `System.nanoTime()` on the JVM |
+| Treating every chunk as one token | Incorrect throughput when adapters group or split chunks | Use appropriate usage/tokenizer or report inter-chunk metrics |
+| Failing to distinguish complete, error, and cancel | Cancelled streams counted as successful | Record terminal signal alongside duration |
+| Measuring only a single request | Misses load variation and tail latency | Run multiple iterations and report percentiles |
+| Comparing two providers with different prompts | Unfair conclusions | Keep inputs, prompts, and test conditions equivalent |
 
-## 13. Quy trình benchmark streaming
+## 13. Streaming Benchmark Process
 
-Để so sánh model hoặc provider, hãy chuẩn bị một quy trình có kiểm soát:
+To compare models or providers, prepare a controlled procedure:
 
-1. Chọn tập câu hỏi đại diện, gồm prompt ngắn/dài và output ngắn/dài.
-2. Giữ nguyên nội dung prompt, dữ liệu truy xuất và giới hạn output giữa các lần thử.
-3. Ghi TTFT tại tầng backend và client nếu cần đánh giá trải nghiệm thực tế.
-4. Ghi total latency, inter-chunk latency, output token count và trạng thái kết thúc.
-5. Chạy đủ số lần để tính p50, p95, p99; tách kết quả theo model và loại tác vụ.
-6. Ghi lại model ID, cấu hình, thời điểm, phiên bản prompt và tải thử nghiệm.
-7. So sánh chất lượng đầu ra cùng với tốc độ; model nhanh nhưng không đáp ứng chất lượng không phải lựa chọn tốt.
+1. Select a representative set of questions, including short/long prompts and short/long outputs.
+2. Keep prompt text, retrieved data, and output limits identical across runs.
+3. Record TTFT at both the backend and client layers if evaluating real user experience.
+4. Record total latency, inter-chunk latency, output token count, and terminal status.
+5. Run enough iterations to compute p50, p95, and p99; separate results by model and task type.
+6. Log the model ID, configuration, timestamp, prompt version, and test load.
+7. Evaluate output quality alongside speed; a fast model that fails quality requirements is not a good choice.
 
-Không nên chạy benchmark gây tải lớn trên production nếu chưa có kế hoạch và giới hạn phù hợp. Dùng môi trường staging hoặc cửa sổ thử nghiệm được kiểm soát, đồng thời lưu ý quota và chi phí của provider.
+Do not run heavy load benchmarks on production without proper planning and limits. Use a staging environment or a controlled testing window while staying mindful of provider quotas and costs.
 
-## 14. Nguyên tắc cải thiện
+## 14. Principles for Improvement
 
-- Nếu TTFT cao, xem xét rút gọn prompt, tối ưu truy xuất, giảm số lượt gọi trước model và kiểm tra hàng đợi/network.
-- Nếu total latency cao, xem xét giới hạn độ dài output, chọn model phù hợp, giảm vòng tool call không cần thiết và đo tốc độ sinh.
-- Nếu chunk đến không đều, kiểm tra provider, buffering, backpressure và đường truyền SSE.
-- Nếu metric backend tốt nhưng người dùng vẫn chờ, đo tại client và kiểm tra reverse proxy, flush, mạng và render UI.
-- Nếu cần độ tin cậy, không đánh đổi chất lượng đầu ra chỉ để giảm latency; đánh giá đồng thời chất lượng, chi phí và tốc độ.
+- If TTFT is high, consider shortening prompts, optimizing retrieval, reducing pre-model calls, and inspecting queues/network.
+- If total latency is high, consider capping output length, selecting an appropriate model, reducing unnecessary tool-call rounds, and measuring generation speed.
+- If chunks arrive unevenly, check the provider, buffering, backpressure, and SSE transport path.
+- If backend metrics are good while users still wait, measure on the client and inspect reverse proxies, flushing, network, and UI rendering.
+- If reliability is required, do not trade away output quality just to reduce latency; evaluate quality, cost, and speed together.
 
-TTFT và total latency mô tả hai phần khác nhau của trải nghiệm streaming. TTFT cho biết khi nào người dùng bắt đầu thấy nội dung; total latency cho biết khi nào toàn bộ câu trả lời hoàn tất. Khi đo thêm inter-chunk latency, throughput và các mốc ở cả backend lẫn client, đội ngũ có thể xác định đúng nút thắt và cải thiện streaming trong ứng dụng Spring AI dựa trên số liệu thay vì cảm giác.
+TTFT and total latency describe two different aspects of the streaming experience. TTFT tells you when users start seeing content; total latency tells you when the entire answer is complete. By additionally measuring inter-chunk latency, throughput, and milestones on both backend and client, teams can pinpoint true bottlenecks and improve streaming in Spring AI applications based on data rather than intuition.

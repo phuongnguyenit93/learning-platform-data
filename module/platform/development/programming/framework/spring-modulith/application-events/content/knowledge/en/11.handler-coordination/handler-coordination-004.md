@@ -1,18 +1,18 @@
-# Handler độc lập
+# Independent Handlers
 
-> **Chương:** Điều phối handler  
-> **Học phần:** `SPRING_MODULITH_APPLICATION_EVENTS` — giao tiếp giữa các module Spring Modulith bằng application events nhằm giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ; thực hành publisher, listener, xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát việc giao sự kiện đáng tin cậy.
+> **Chapter:** Handler Coordination  
+> **Module:** `SPRING_MODULITH_APPLICATION_EVENTS` — inter-module communication in Spring Modulith using application events to reduce coupling and protect business boundaries; practicing publishers, listeners, post-commit processing, the Event Publication Registry, retries, testing, and observability for reliable event delivery.
 
-## 1. Handler độc lập giải quyết vấn đề gì?
+## 1. What problem do independent handlers solve?
 
-Trong một ứng dụng bán hàng, khi **Orders** xác nhận đơn hàng, nhiều module cần phản ứng:
+In an e-commerce application, when **Orders** confirms an order, multiple modules need to react:
 
-- **Billing** lập hóa đơn cho đơn đã xác nhận.
-- **Notifications** gửi thông báo xác nhận đơn.
-- **Loyalty** tính điểm thưởng.
-- **Analytics** ghi nhận thống kê bán hàng.
+- **Billing** issues an invoice for the confirmed order.
+- **Notifications** sends an order confirmation notice.
+- **Loyalty** calculates reward points.
+- **Analytics** records sales statistics.
 
-Nếu `OrderService` gọi trực tiếp từng service, Orders sẽ biết cụ thể mọi bên nhận và phải tham gia điều phối công việc của chúng:
+If `OrderService` calls each service directly, Orders becomes aware of every recipient and must coordinate their work:
 
 ```java
 @Transactional
@@ -24,32 +24,32 @@ public void confirm(UUID orderId) {
 }
 ```
 
-Đây là đoạn **minh họa vấn đề**: tác vụ gửi email hoặc gọi hệ thống ngoài bên trong transaction nguồn còn tạo rủi ro không thể rollback side effect. Khi thêm Analytics hoặc thay cách gửi thông báo, code của Orders có thể phải sửa dù nghiệp vụ xác nhận đơn không đổi.
+This snippet **illustrates the problem**: sending emails or calling external systems inside the source transaction also creates the risk of non-rollbackable side effects. When adding Analytics or changing how notifications are sent, Orders code may have to change even though order confirmation business logic has not changed.
 
-Với **handler độc lập**, Orders chỉ công bố một sự thật nghiệp vụ: `OrderConfirmed`. Các module đăng ký listener và xử lý phản ứng do mình sở hữu:
+With **independent handlers**, Orders simply publishes a business fact: `OrderConfirmed`. Other modules register listeners and handle the reactions they own:
 
 ```mermaid
 flowchart LR
-    O["Orders\nXác nhận đơn"] --> E(("OrderConfirmed"))
-    E --> B["Billing handler\nTạo invoice"]
-    E --> N["Notifications handler\nGửi xác nhận"]
-    E --> L["Loyalty handler\nCộng điểm"]
-    E --> A["Analytics handler\nCập nhật số liệu"]
+    O["Orders\nConfirm order"] --> E(("OrderConfirmed"))
+    E --> B["Billing handler\nCreate invoice"]
+    E --> N["Notifications handler\nSend confirmation"]
+    E --> L["Loyalty handler\nAward points"]
+    E --> A["Analytics handler\nUpdate metrics"]
 ```
 
-**Handler độc lập** nghĩa là mỗi handler có **một trách nhiệm, dữ liệu và kết quả xử lý riêng**, không cần một handler khác phải chạy xong để chính nó hoàn thành phản ứng. Nhiều handler có thể nhận **cùng một event instance**, nhưng không chia sẻ một giao dịch hậu xử lý chung hay một cam kết hoàn tất đồng thời.
+**Independent handlers** means each handler has **its own responsibility, data, and processing outcome**, without requiring another handler to finish in order for it to complete its own reaction. Multiple handlers may receive the **same event instance**, but they do not share a common post-processing transaction or a simultaneous completion guarantee.
 
-Sự độc lập ở đây gồm ba chiều:
+Independence here has three dimensions:
 
-1. **Độc lập về code:** listener của Billing không import service/repository nội bộ của Notifications.
-2. **Độc lập về nghiệp vụ:** Billing không đòi Notifications gửi email thành công mới được lập hóa đơn.
-3. **Độc lập về xử lý lỗi:** Billing có thể hoàn tất khi Notifications thất bại, nếu cả hai phản ứng được thiết kế là hậu commit với transaction và cơ chế xử lý riêng.
+1. **Code independence:** Billing's listener does not import internal services or repositories from Notifications.
+2. **Business independence:** Billing does not require Notifications to succeed in sending an email before issuing an invoice.
+3. **Failure-handling independence:** Billing can complete while Notifications fails, provided both reactions are designed as post-commit with their own transactions and error-handling mechanisms.
 
-Đây là **mục tiêu kiến trúc**, không phải tính chất tự động của mọi `@EventListener`. Nếu dùng listener đồng bộ trước commit, exception của một handler vẫn có thể ảnh hưởng transaction publisher và các listener khác.
+This is an **architectural goal**, not an automatic property of every `@EventListener`. If you use synchronous pre-commit listeners, an exception in one handler can still affect the publisher's transaction and other listeners.
 
-## 2. Một event, nhiều handler: fan-out
+## 2. One event, multiple handlers: fan-out
 
-Mô hình một publisher phát sự kiện và nhiều consumer lắng nghe gọi là **fan-out**. Publisher công bố **điều đã xảy ra**, không gửi danh sách command cho từng handler.
+The pattern where one publisher emits an event and multiple consumers listen to it is called **fan-out**. The publisher announces **what happened**, rather than sending a list of commands to individual handlers.
 
 ```mermaid
 sequenceDiagram
@@ -58,68 +58,68 @@ sequenceDiagram
     participant B as Billing
     participant N as Notifications
     participant L as Loyalty
-    O->>DB: Xác nhận Order trong transaction A
+    O->>DB: Confirm Order in transaction A
     O->>O: publish OrderConfirmed
-    DB-->>O: Commit A thành công
-    par Các phản ứng độc lập sau commit
+    DB-->>O: Commit A succeeds
+    par Independent post-commit reactions
         O-->>B: OrderConfirmed
-        B->>B: Tạo invoice (transaction B)
+        B->>B: Create invoice (transaction B)
     and
         O-->>N: OrderConfirmed
-        N->>N: Gửi xác nhận
+        N->>N: Send confirmation
     and
         O-->>L: OrderConfirmed
-        L->>L: Cộng điểm (transaction L)
+        L->>L: Award points (transaction L)
     end
 ```
 
-Sơ đồ diễn tả **các nhánh xử lý độc lập về logic**. Nó **không khẳng định** ba handler luôn chạy trên ba thread khác nhau, luôn khởi động cùng lúc hoặc hoàn tất theo một thứ tự cố định. Điều đó phụ thuộc loại listener và cấu hình executor/transaction.
+The diagram depicts **logically independent processing branches**. It **does not claim** that all three handlers always run on three separate threads, always start at the same time, or finish in a fixed order. That depends on listener types and executor/transaction configuration.
 
-### 2.1. Những điều được phép và không được phép giả định
+### 2.1. What you may and may not assume
 
-| Nội dung | Có thể thiết kế/kỳ vọng | Không nên mặc định |
+| Aspect | Can be designed/expected | Should not be assumed |
 |---|---|---|
-| Publisher | Orders chỉ biết event contract | Mọi listener đều chạy xong khi request trả về |
-| Handler | Mỗi handler tự sở hữu dữ liệu và hành động | Handler khác đã xử lý thành công |
-| Transaction | Mỗi hậu xử lý có thể có transaction riêng | Tất cả handler cùng commit hoặc cùng rollback |
-| Thứ tự | Có thể mô tả rõ quan hệ phụ thuộc bằng event khác | `@Order` đảm bảo thứ tự hoàn tất async |
-| Lỗi | Có thể theo dõi/retry riêng từng handler | Lỗi một handler tự bị bỏ qua và không cần giám sát |
-| Delivery | Có thể tăng độ bền bằng publication store | Chỉ `publishEvent` đã bảo đảm delivery bền vững |
-| Xử lý lại | Có thể dùng idempotency chống trùng | Event chỉ được giao đúng một lần |
+| Publisher | Orders knows only the event contract | All listeners finish before the request returns |
+| Handler | Each handler owns its own data and actions | Another handler has already succeeded |
+| Transaction | Each post-processing step can have its own transaction | All handlers commit or roll back together |
+| Ordering | Dependencies can be expressed explicitly via another event | `@Order` guarantees async completion order |
+| Errors | Each handler can be tracked/retried separately | A handler failure is safely ignored without monitoring |
+| Delivery | Durability can be improved with a publication store | Calling `publishEvent` alone guarantees durable delivery |
+| Reprocessing | Idempotency can prevent duplicate effects | Events are delivered strictly once |
 
-Mục tiêu của bài là tổ chức fan-out sao cho **mỗi nhánh có thể phát triển, thử nghiệm, vận hành và phục hồi một cách rõ ràng**.
+The goal of this lesson is to organize fan-out so that **each branch can be developed, tested, operated, and recovered cleanly**.
 
-## 3. Xác định ranh giới trách nhiệm của từng handler
+## 3. Defining each handler's responsibility boundary
 
-Một handler độc lập nên trả lời được bốn câu hỏi:
+An independent handler should be able to answer four questions:
 
-1. **Tại sao** nó quan tâm đến sự kiện này?
-2. **Dữ liệu nào** thuộc quyền sở hữu của nó?
-3. **Kết quả hoàn tất** được xác định như thế nào?
-4. **Nếu xử lý lỗi hoặc lặp**, nó cần làm gì?
+1. **Why** does it care about this event?
+2. **Which data** does it own?
+3. **How is completion** defined?
+4. **If processing fails or repeats**, what must it do?
 
-Ví dụ:
+Example:
 
-| Module | Nhận `OrderConfirmed` để làm gì? | Tài nguyên sở hữu | Điều kiện thành công |
+| Module | Why does it consume `OrderConfirmed`? | Owned resource | Success condition |
 |---|---|---|---|
-| Billing | Tạo hóa đơn | Bảng invoice của Billing | Invoice hợp lệ đã được commit |
-| Notifications | Gửi xác nhận đơn | Trạng thái gửi thông báo, tích hợp mail | Gửi/ghi nhận trạng thái theo hợp đồng nhà cung cấp |
-| Loyalty | Ghi điểm thưởng | Ledger/điểm của Loyalty | Bút toán điểm hợp lệ đã commit |
-| Analytics | Cập nhật số liệu | Read model/report của Analytics | Projection được cập nhật hợp lệ |
+| Billing | Create an invoice | Billing's invoice table | Valid invoice is committed |
+| Notifications | Send order confirmation | Notification delivery state, mail integration | Sent/status recorded per provider contract |
+| Loyalty | Record reward points | Loyalty's points ledger | Valid points entry committed |
+| Analytics | Update metrics | Analytics read model/report | Projection updated validly |
 
-Điều cần tránh là để Billing trực tiếp sửa bảng Loyalty hoặc Notifications phụ thuộc vào việc `BillingInvoiceListener` đã chạy. Mỗi handler **chỉ nên cập nhật trạng thái mà module của mình sở hữu**.
+Avoid letting Billing modify Loyalty tables directly or letting Notifications depend on `BillingInvoiceListener` having run. Each handler **should update only state owned by its own module**.
 
-### 3.1. Độc lập không có nghĩa bỏ qua bất biến nghiệp vụ
+### 3.1. Independence does not mean ignoring business invariants
 
-Nếu việc lập hóa đơn **bắt buộc là điều kiện trước khi đơn được xác nhận**, thì không thể tùy ý đẩy nó sang một handler hậu commit độc lập mà vẫn hứa “xác nhận đơn và lập hóa đơn là một thao tác nguyên tử”. Khi đó cần xem lại ranh giới transaction và ngữ nghĩa trạng thái.
+If issuing an invoice **must be a prerequisite before the order is confirmed**, you cannot arbitrarily push it into an independent post-commit handler while still promising "confirming the order and issuing the invoice are atomic." In that case, revisit transaction boundaries and state semantics.
 
-Ngược lại, nếu nghiệp vụ chấp nhận “đơn đã xác nhận, hóa đơn đang được phát hành”, fan-out hậu commit là lựa chọn hợp lý. Hệ thống có thể biểu diễn trạng thái `invoiceStatus = PENDING` cho tới khi Billing hoàn tất.
+Conversely, if the business accepts "order confirmed, invoice being issued," post-commit fan-out is a reasonable choice. The system can represent `invoiceStatus = PENDING` until Billing finishes.
 
-## 4. Hợp đồng event chung nhưng không lộ implementation
+## 4. Shared event contract without leaking implementation
 
-Trong Spring Modulith, Orders sở hữu việc xác nhận đơn và công bố `OrderConfirmed`. Những module khác chỉ cần biết **sự kiện công khai**, không nên import entity hay repository nội bộ của Orders.
+In Spring Modulith, Orders owns order confirmation and publishes `OrderConfirmed`. Other modules only need to know the **public event**, and should not import internal entities or repositories of Orders.
 
-Một cấu trúc module minh họa:
+Illustrative module layout:
 
 ```text
 com.acme.shop
@@ -144,7 +144,7 @@ com.acme.shop
         └── OrderPointsHandler.java
 ```
 
-Đánh dấu package event là named interface:
+Mark the events package as a named interface:
 
 ```java
 // orders/events/package-info.java
@@ -152,7 +152,7 @@ com.acme.shop
 package com.acme.shop.orders.events;
 ```
 
-Hợp đồng bất biến, gọn và có danh tính:
+An immutable, concise contract with identity:
 
 ```java
 package com.acme.shop.orders.events;
@@ -176,9 +176,9 @@ public record OrderConfirmed(
 }
 ```
 
-`eventId` nhận diện một **lần phát sinh event**; `orderId` nhận diện đối tượng nghiệp vụ. `correlationId` giúp nối các bước trong cùng workflow. Không đồng nhất `eventId` với `orderId` vì một order có thể phát nhiều event ở các thời điểm khác nhau.
+`eventId` identifies a **single event occurrence**; `orderId` identifies the business entity. `correlationId` helps link steps within the same workflow. Do not equate `eventId` with `orderId`, because a single order can emit multiple events at different times.
 
-Nếu Billing chỉ được phụ thuộc vào interface `events` của Orders:
+If Billing is allowed to depend only on Orders' `events` interface:
 
 ```java
 // billing/package-info.java
@@ -188,11 +188,11 @@ Nếu Billing chỉ được phụ thuộc vào interface `events` của Orders:
 package com.acme.shop.billing;
 ```
 
-Tương tự, các module nhận khác có thể chỉ cho phép `orders::events`. Quy tắc này giúp bảo vệ ranh giới **phụ thuộc mã nguồn**; nó không tự quyết định thứ tự listener hay cách retry.
+Similarly, other receiving modules can allow only `orders::events`. This rule protects **source-code dependency boundaries**; it does not determine listener ordering or retry behavior.
 
-## 5. Publisher chỉ phát khi sự thật nghiệp vụ thực sự xảy ra
+## 5. The publisher emits only when the business fact actually occurs
 
-Ví dụ Orders xác nhận đơn trong transaction:
+Example of Orders confirming an order in a transaction:
 
 ```java
 package com.acme.shop.orders.internal;
@@ -226,7 +226,7 @@ public class OrderService {
     public void confirm(UUID orderId, UUID correlationId) {
         Order order = orders.findById(orderId).orElseThrow();
 
-        // Ví dụ API domain: true chỉ khi có chuyển trạng thái hợp lệ.
+        // Example domain API: true only when a valid state transition occurs.
         if (!order.confirmIfAllowed()) {
             return;
         }
@@ -241,15 +241,15 @@ public class OrderService {
 }
 ```
 
-Đây là code minh họa, giả định entity `Order` được quản lý và `confirmIfAllowed()` xử lý đầy đủ bất biến nghiệp vụ. Trong thực tế cần chống việc **hai request cạnh tranh** cùng tạo ra hai event cho một chuyển trạng thái; dùng optimistic locking, locking hoặc điều kiện cập nhật atomically tùy domain.
+This is illustrative code, assuming `Order` is a managed entity and `confirmIfAllowed()` enforces all business invariants. In practice, prevent **two concurrent requests** from emitting two events for the same state transition; use optimistic locking, pessimistic locking, or atomic conditional updates depending on the domain.
 
-**Publisher không inject `InvoiceService`, `EmailGateway` hoặc `PointsLedger`**. Việc thêm/bỏ một handler thuộc module khác không yêu cầu sửa phương thức `confirm(...)`.
+**The publisher does not inject `InvoiceService`, `EmailGateway`, or `PointsLedger`**. Adding or removing a handler in another module does not require editing `confirm(...)`.
 
-Việc gọi `publishEvent` trong transaction chưa chứng minh transaction đã commit. Đối với phản ứng chỉ hợp lệ sau commit, consumer cần lựa chọn listener theo transaction phase thích hợp.
+Calling `publishEvent` inside a transaction does not prove the transaction has committed. For reactions valid only after commit, consumers must choose listeners with the appropriate transaction phase.
 
-## 6. Triển khai hai handler độc lập bằng `@ApplicationModuleListener`
+## 6. Implementing two independent handlers with `@ApplicationModuleListener`
 
-### 6.1. Billing: tạo hóa đơn theo quyền sở hữu riêng
+### 6.1. Billing: creating an invoice under its own ownership
 
 ```java
 package com.acme.shop.billing.internal;
@@ -276,9 +276,9 @@ class OrderConfirmedHandler {
 }
 ```
 
-Billing chỉ tiêu thụ event contract, sau đó gọi service **thuộc module Billing**. Thời điểm commit hóa đơn và dữ liệu sử dụng do Billing sở hữu.
+Billing consumes only the event contract, then calls a service **belonging to the Billing module**. Billing owns the invoice commit timing and data.
 
-### 6.2. Notifications: gửi xác nhận mà không chờ Billing
+### 6.2. Notifications: sending confirmation without waiting for Billing
 
 ```java
 package com.acme.shop.notifications.internal;
@@ -305,55 +305,55 @@ class OrderConfirmationHandler {
 }
 ```
 
-`ConfirmationDeliveryService` là service do ứng dụng tự triển khai. Tên `sendIfNeeded` **không tự bảo đảm chống gửi email trùng**: nếu provider không hỗ trợ idempotency và handler có thể retry, cần thiết kế trạng thái gửi, khóa chống trùng, idempotency key hoặc đối soát tùy kênh.
+`ConfirmationDeliveryService` is an application-implemented service. The name `sendIfNeeded` **does not automatically prevent duplicate emails**: if the provider does not support idempotency and the handler can retry, you must design delivery state, deduplication keys, idempotency keys, or channel-specific reconciliation.
 
-Hai listener không gọi lẫn nhau. `BillingOrderConfirmedHandler` không cần biết `OrderConfirmationHandler` tồn tại. Chúng có thể được thêm, thay đổi hoặc vô hiệu hóa độc lập nếu hợp đồng và yêu cầu nghiệp vụ cho phép.
+The two listeners do not call each other. `BillingOrderConfirmedHandler` does not need to know `OrderConfirmationHandler` exists. They can be added, modified, or disabled independently if business contracts and requirements permit.
 
-### 6.3. Vì sao dùng `@ApplicationModuleListener`?
+### 6.3. Why use `@ApplicationModuleListener`?
 
-Spring Modulith cung cấp `@ApplicationModuleListener` như tiện ích kết hợp listener ràng buộc transaction với **pha sau commit**, thực thi **bất đồng bộ** và mở **transaction mới** cho phản ứng (theo semantics `REQUIRES_NEW`).
+Spring Modulith provides `@ApplicationModuleListener` as a convenience combining a transaction-bound listener with the **post-commit phase**, **asynchronous** execution, and a **new transaction** for the reaction (with `REQUIRES_NEW` semantics).
 
-Điều này phù hợp với fan-out giữa module vì:
+This fits cross-module fan-out because:
 
-- Khi Orders **rollback**, listener sau commit không được kích hoạt để tạo side effect hậu commit.
-- Billing và Notifications có thể làm việc trong transaction/bước xử lý **tách khỏi transaction Orders**.
-- Lỗi ở Billing **không thể quay ngược** giao dịch Orders đã commit.
-- Việc xử lý có thể tiếp tục sau khi request nguồn đã trả kết quả.
+- When Orders **rolls back**, post-commit listeners are not triggered to produce post-commit side effects.
+- Billing and Notifications can run in transactions/steps **isolated from Orders' transaction**.
+- A failure in Billing **cannot roll back** the already-committed Orders transaction.
+- Processing can continue after the source request has returned its response.
 
-Ứng dụng vẫn cần cấu hình xử lý bất đồng bộ phù hợp, chẳng hạn bật `@EnableAsync` và chọn executor có giới hạn. Các listener có thể cạnh tranh tài nguyên executor hoặc database nên “độc lập logic” **không có nghĩa không ảnh hưởng hiệu năng lẫn nhau**.
+The application still needs appropriate async configuration, such as enabling `@EnableAsync` and selecting a bounded executor. Listeners can compete for executor threads or database connections, so "logical independence" **does not mean zero mutual performance impact**.
 
-## 7. Handler độc lập và transaction: không có all-or-nothing xuyên handler
+## 7. Independent handlers and transactions: no all-or-nothing across handlers
 
-Một workflow fan-out sau commit có thể đạt những trạng thái:
+A post-commit fan-out workflow can reach these states:
 
-| Orders | Billing | Notifications | Đánh giá |
+| Orders | Billing | Notifications | Assessment |
 |---|---|---|---|
-| Chưa commit/rollback | Không chạy sau commit | Không chạy sau commit | Không có sự thật nguồn để phản ứng |
-| Đã commit | Đang xử lý | Đang xử lý | Hệ thống ở trạng thái trung gian |
-| Đã commit | Thành công | Thành công | Các phản ứng hoàn tất |
-| Đã commit | Thành công | Thất bại | Hóa đơn hợp lệ; thông báo cần retry |
-| Đã commit | Thất bại | Thành công | Đơn xác nhận; hóa đơn cần khôi phục |
-| Đã commit | Thất bại | Thất bại | Nguồn đã commit; các consumer cần xử lý lại |
+| Uncommitted/rolled back | Does not run post-commit | Does not run post-commit | No source fact to react to |
+| Committed | Processing | Processing | System in intermediate state |
+| Committed | Succeeded | Succeeded | Reactions complete |
+| Committed | Succeeded | Failed | Valid invoice; notification needs retry |
+| Committed | Failed | Succeeded | Order confirmed; invoice needs recovery |
+| Committed | Failed | Failed | Source committed; consumers must reprocess |
 
-Ví dụ, việc email thành công **không chứng minh** Billing đã tạo invoice. Nếu UI cần thể hiện trạng thái, nên mô hình hóa `invoiceStatus = PENDING/ISSUED/FAILED` hoặc các trạng thái tương ứng trong module sở hữu, tránh gộp mọi phản ứng vào một boolean “order completed”.
+For example, a successful email **does not prove** Billing created the invoice. If the UI needs to show status, model `invoiceStatus = PENDING/ISSUED/FAILED` or corresponding states in the owning module, avoiding collapsing all reactions into a single "order completed" boolean.
 
-### 7.1. So sánh ba loại listener
+### 7.1. Comparing three listener types
 
-| Loại | Thời điểm | Điểm cần lưu ý khi muốn độc lập |
+| Type | Timing | Notes when independence is desired |
 |---|---|---|
-| `@EventListener` | Thường chạy đồng bộ ngay khi publish | Exception có thể ảnh hưởng publisher và ngăn những listener chưa được gọi; chưa phải hậu commit |
-| `@TransactionalEventListener` | Mặc định `AFTER_COMMIT`, không tự async | Có thể dùng sau commit; để ghi dữ liệu mới cần transaction mới phù hợp |
-| `@ApplicationModuleListener` | Sau commit, async, transaction mới | Phù hợp fan-out liên module; vẫn cần cấu hình executor, registry/retry và idempotency |
+| `@EventListener` | Typically runs synchronously on publish | Exceptions can affect the publisher and block remaining listeners; not post-commit |
+| `@TransactionalEventListener` | Defaults to `AFTER_COMMIT`, not automatically async | Can be used post-commit; writing new data needs an appropriate new transaction |
+| `@ApplicationModuleListener` | Post-commit, async, new transaction | Suits cross-module fan-out; still needs executor, registry/retry, and idempotency setup |
 
-Với `@TransactionalEventListener`, event phát **ngoài một transaction** sẽ mặc định không kích hoạt listener nếu không bật `fallbackExecution = true`. Cần xác định cách publisher phát event và kiểm thử transaction thực.
+With `@TransactionalEventListener`, an event published **outside a transaction** does not trigger the listener by default unless `fallbackExecution = true` is set. Clarify how publishers emit events and test with real transactions.
 
-### 7.2. Không dùng ngoại lệ để “rollback tất cả”
+### 7.2. Do not use exceptions to "roll back everything"
 
-Nếu Billing thất bại sau commit, **throw exception** từ Billing không làm Orders rollback. Đây là hệ quả cố ý của lựa chọn tách transaction. Nếu một phản ứng thất bại đòi hỏi nghiệp vụ bù trừ, hãy mô hình hóa **hành động bù trừ rõ ràng**, ví dụ chuyển trạng thái xử lý invoice sang failed hoặc phát event kết quả thuộc quyền sở hữu Billing; không kỳ vọng transaction bao trùm mọi handler.
+If Billing fails post-commit, **throwing an exception** from Billing does not roll back Orders. This is an intentional consequence of separating transactions. If a failed reaction requires compensating business logic, model an **explicit compensating action**, such as transitioning invoice processing state to failed or emitting an outcome event owned by Billing; do not expect a single transaction to wrap every handler.
 
-## 8. Điều phối thứ tự: độc lập thật hay chỉ độc lập bề ngoài?
+## 8. Ordering coordination: truly independent or only superficially independent?
 
-**Phản ví dụ:** Notifications muốn gửi email *kèm số hóa đơn* nhưng chỉ lắng nghe `OrderConfirmed`:
+**Anti-example:** Notifications wants to email *including the invoice number* while listening only to `OrderConfirmed`:
 
 ```java
 @ApplicationModuleListener
@@ -363,46 +363,46 @@ public void on(OrderConfirmed event) {
 }
 ```
 
-Mã trên có ba vấn đề:
+The code above has three problems:
 
-1. Notifications đang phụ thuộc vào **kết quả nội bộ của Billing**.
-2. Billing có thể chưa tạo hóa đơn khi Notifications chạy.
-3. Notifications có thể phá ranh giới module nếu đọc trực tiếp repository/entity nội bộ Billing.
+1. Notifications depends on **Billing's internal output**.
+2. Billing may not have created the invoice yet when Notifications runs.
+3. Notifications may break module boundaries if it directly reads Billing's internal repositories/entities.
 
-Trong trường hợp này, hai phản ứng **không độc lập về nghiệp vụ**. Đừng thêm `@Order` rồi giả định Billing chắc chắn hoàn thành trước Notifications, bởi các handler hậu commit có thể async và retry khác nhau.
+In this case, the two reactions are **not independent in business terms**. Do not add `@Order` and assume Billing will definitely finish before Notifications, because post-commit handlers can run asynchronously and retry differently.
 
-### 8.1. Thiết kế đúng: phát event ở bước tạo ra sự thật tiếp theo
+### 8.1. Proper design: publish an event when the next fact is produced
 
-Nếu Notifications chỉ được gửi sau khi hóa đơn được phát hành:
+If Notifications must send only after the invoice is issued:
 
 ```mermaid
 flowchart LR
     O["Orders"] --> E1(("OrderConfirmed"))
-    E1 --> B["Billing\nPhát hành hóa đơn"]
+    E1 --> B["Billing\nIssue invoice"]
     B --> E2(("InvoiceIssued"))
-    E2 --> N["Notifications\nGửi hóa đơn"]
-    E1 --> L["Loyalty\nCộng điểm"]
+    E2 --> N["Notifications\nSend invoice"]
+    E1 --> L["Loyalty\nAward points"]
 ```
 
-Billing sở hữu `InvoiceIssued` và công bố khi việc phát hành hóa đơn đã diễn ra theo hợp đồng. Đối với phản ứng cần sự thật đã commit, Notifications lắng nghe event đó **sau commit của Billing**. Đây là choreography có quan hệ nhân quả **tường minh**, không phải một thứ tự ngầm giữa hai handler cùng nhận `OrderConfirmed`.
+Billing owns `InvoiceIssued` and publishes it once invoice issuance has occurred per contract. For reactions requiring a committed fact, Notifications listens to that event **after Billing's commit**. This is choreography with **explicit** causality, rather than an implicit order between two handlers both listening to `OrderConfirmed`.
 
-### 8.2. Khi nào nên dùng orchestration?
+### 8.2. When should you use orchestration?
 
-| Tình huống | Lựa chọn đáng cân nhắc |
+| Situation | Option worth considering |
 |---|---|
-| Analytics và Loyalty tự phản ứng, không đợi nhau | Các handler độc lập |
-| Gửi mail xác nhận đơn không cần hóa đơn | Handler Notifications độc lập trên `OrderConfirmed` |
-| Gửi PDF hóa đơn chỉ khi Billing phát hành xong | Lắng nghe `InvoiceIssued` |
-| Luồng có nhiều bước bắt buộc, timeout, retry, hủy/bù trừ | Process manager/orchestrator |
-| Yêu cầu kết quả tổng hợp tức thì từ nhiều tác vụ | API/luồng điều phối đồng bộ phù hợp hơn fan-out hậu commit |
+| Analytics and Loyalty react on their own without waiting for each other | Independent handlers |
+| Sending order confirmation email without needing the invoice | Independent Notifications handler on `OrderConfirmed` |
+| Sending invoice PDF only once Billing finishes issuing it | Listen to `InvoiceIssued` |
+| Flow with multiple mandatory steps, timeouts, retries, cancellation/compensation | Process manager/orchestrator |
+| Immediate aggregated result required from multiple tasks | Synchronous API/coordination flow fits better than post-commit fan-out |
 
-Một nguyên tắc dễ nhớ: **nếu một handler cần kiểm tra “handler khác đã chạy chưa?” để biết có thể làm việc của mình hay không, chúng chưa độc lập**. Hãy mô hình hóa sự thật trung gian, workflow hoặc orchestration cho đúng.
+A simple rule of thumb: **if one handler needs to check "has the other handler run yet?" to know whether it can do its work, they are not independent**. Model the intermediate fact, workflow, or orchestration properly.
 
-## 9. Độc lập về lỗi: tách trạng thái hoàn tất từng handler
+## 9. Failure independence: separating completion status per handler
 
-Với listener hậu commit, mỗi handler có thể thành công/thất bại riêng. Trong Spring Modulith, **Event Publication Registry** có thể hỗ trợ theo dõi publication tương ứng các transactional event listener khi được cấu hình với kho lưu thích hợp.
+With post-commit listeners, each handler can succeed or fail independently. In Spring Modulith, the **Event Publication Registry** can help track publications corresponding to transactional event listeners when configured with an appropriate store.
 
-Ở mức khái niệm, một event instance `OrderConfirmed(E-42)` có hai publication cần xử lý:
+Conceptually, one `OrderConfirmed(E-42)` event instance has two publications to handle:
 
 ```text
 Event instance: OrderConfirmed, eventId = E-42
@@ -410,51 +410,51 @@ Event instance: OrderConfirmed, eventId = E-42
   └── Listener Notifications  -> publication P-N  -> INCOMPLETE
 ```
 
-`P-B` và `P-N` là **ID giả định để diễn giải**. Chúng không nhất thiết trùng `eventId` trong payload hay tuân theo schema bảng cụ thể của Spring Modulith.
+`P-B` and `P-N` are **hypothetical IDs for illustration**. They do not necessarily match `eventId` in the payload or follow Spring Modulith's exact table schema.
 
-Điểm cốt lõi: một handler thành công **không xóa nghĩa vụ xử lý còn tồn của handler khác**. Publication cho Notifications cần được theo dõi/phục hồi theo chính sách mà không yêu cầu Billing tạo hóa đơn lại.
+Core point: one handler succeeding **does not erase the remaining processing obligation of another handler**. The publication for Notifications must be tracked/recovered according to policy without forcing Billing to recreate the invoice.
 
 ```mermaid
 flowchart TD
-    O["Orders thay đổi và publish"] --> R["Đăng ký publication bền vững\ncho từng transactional listener"]
-    R --> C{"Transaction nguồn commit?"}
-    C -->|Không| X["Rollback thay đổi và publication"]
-    C -->|Có| F["Fan-out sau commit"]
+    O["Orders changes and publishes"] --> R["Register durable publications\nfor each transactional listener"]
+    R --> C{"Source transaction commits?"}
+    C -->|No| X["Roll back changes and publications"]
+    C -->|Yes| F["Post-commit fan-out"]
     F --> B["Billing"]
     F --> N["Notifications"]
-    B --> BS{"Thành công?"}
-    N --> NS{"Thành công?"}
-    BS -->|Có| BC["Billing publication hoàn tất"]
-    BS -->|Không| BR["Billing còn pending/retry"]
-    NS -->|Có| NC["Notifications publication hoàn tất"]
-    NS -->|Không| NR["Notifications còn pending/retry"]
+    B --> BS{"Succeeded?"}
+    N --> NS{"Succeeded?"}
+    BS -->|Yes| BC["Billing publication completed"]
+    BS -->|No| BR["Billing remains pending/retry"]
+    NS -->|Yes| NC["Notifications publication completed"]
+    NS -->|No| NR["Notifications remains pending/retry"]
 ```
 
-**Lưu ý điều kiện:** Registry cần được **cấu hình với persistent event publication store** phù hợp và transaction nguồn thực tế; chỉ gọi `publishEvent` hoặc thêm `@ApplicationModuleListener` chưa tự bảo đảm phục hồi sau crash. Các hành vi đánh dấu hoàn tất, tự động resubmit và cleanup phụ thuộc phiên bản/cấu hình Spring Modulith. Không mặc định mọi `@EventListener` đồng bộ đều có publication bền vững.
+**Configuration caveat:** The registry must be **configured with an appropriate persistent event publication store** and a real source transaction; merely calling `publishEvent` or adding `@ApplicationModuleListener` does not automatically guarantee crash recovery. Marking completion, automatic resubmission, and cleanup behaviors depend on the Spring Modulith version and configuration. Do not assume every synchronous `@EventListener` has durable publications.
 
-## 10. Retry từng handler và nguy cơ xử lý trùng
+## 10. Per-handler retries and the risk of duplicate processing
 
-Một lần giao sự kiện **có thể xảy ra nhiều lần** nếu quá trình khôi phục thử lại. Giả sử:
+An event delivery **can happen more than once** if recovery retries. Suppose:
 
-1. Billing nhận `E-42` và lưu invoice thành công.
-2. Ứng dụng dừng trước khi publication Billing được đánh dấu hoàn tất.
-3. Registry phát hiện publication chưa hoàn tất và resubmit.
-4. Billing lại nhận `E-42`.
+1. Billing receives `E-42` and saves the invoice successfully.
+2. The application stops before Billing's publication is marked completed.
+3. The registry detects the incomplete publication and resubmits it.
+4. Billing receives `E-42` again.
 
-Nếu không chống trùng, hệ thống có thể tạo **hai hóa đơn cho một đơn hàng**.
+Without deduplication, the system could create **two invoices for one order**.
 
-### 10.1. Idempotency phải gắn với nghiệp vụ của từng handler
+### 10.1. Idempotency must align with each handler's business semantics
 
-| Handler | Bất biến nghiệp vụ | Khóa chống trùng khả dĩ |
+| Handler | Business invariant | Potential deduplication key |
 |---|---|---|
-| Billing | Một invoice cho mỗi order trong ví dụ | `orderId` với unique constraint |
-| Loyalty | Mỗi order được cộng một lần theo loại điểm | `(orderId, pointType)` hoặc `(consumerId, eventId)` |
-| Analytics | Một event chỉ được áp dụng một lần vào projection | `(projectionId, eventId)` |
-| Notifications | Một loại thông báo/đợt gửi theo chính sách | `(orderId, notificationType)` và idempotency phía provider khi có |
+| Billing | One invoice per order in the example | `orderId` with a unique constraint |
+| Loyalty | Each order credited once per point type | `(orderId, pointType)` or `(consumerId, eventId)` |
+| Analytics | An event is applied only once to a projection | `(projectionId, eventId)` |
+| Notifications | One notification/send per policy | `(orderId, notificationType)` plus provider-side idempotency when available |
 
-Không nhất thiết mọi handler dùng cùng một khóa. `eventId` phù hợp khi muốn ngăn xử lý lại **cùng event instance**. Khóa business phù hợp khi cần ngăn hai event khác ID cùng làm sai một **bất biến nghiệp vụ**.
+Not every handler needs the same key. `eventId` fits when preventing reprocessing of the **same event instance**. A business key fits when preventing two events with different IDs from violating a **business invariant**.
 
-Ví dụ service của Billing:
+Example Billing service:
 
 ```java
 package com.acme.shop.billing.internal;
@@ -483,9 +483,9 @@ public class InvoiceService {
 }
 ```
 
-`existsByOrderId` là một kiểm tra hỗ trợ dễ đọc nhưng **không chống được race condition** khi hai tiến trình cùng thấy “chưa tồn tại”. Trong mô hình mỗi order có tối đa một invoice, database phải có **unique constraint theo `orderId`** và code cần xử lý xung đột đúng cách. Nếu nghiệp vụ cho phép nhiều hóa đơn trên một đơn, phải chọn khóa khác phản ánh **đúng điều kiện duy nhất**.
+`existsByOrderId` is a readable helper check, but **it cannot prevent race conditions** when two processes both observe "does not exist yet." In a model with at most one invoice per order, the database must enforce a **unique constraint on `orderId`** and the code must handle conflicts properly. If business rules allow multiple invoices per order, choose a different key reflecting the **true uniqueness condition**.
 
-### 10.2. Không nuốt lỗi rồi vô tình báo thành công
+### 10.2. Do not swallow errors and accidentally report success
 
 ```java
 @ApplicationModuleListener
@@ -494,41 +494,41 @@ public void on(OrderConfirmed event) {
         invoices.issueIfAbsent(event.orderId(), event.eventId());
     } catch (Exception error) {
         log.error("Cannot issue invoice", error);
-        // Sai nếu cơ chế registry xem return bình thường là hoàn tất.
+        // Wrong if the registry treats a normal return as completed.
     }
 }
 ```
 
-Nếu listener chỉ log và trả về bình thường dù side effect thất bại, hạ tầng có thể đánh dấu publication là **hoàn tất** và không tự retry nữa. Handler cần phân biệt lỗi tạm thời với lỗi vĩnh viễn, ghi log có ngữ cảnh, sau đó **truyền lỗi ra ngoài** theo chính sách retry hoặc chuyển sang trạng thái xử lý lỗi được quản trị rõ ràng.
+If a listener merely logs and returns normally despite a failed side effect, the infrastructure may mark the publication **completed** and stop retrying. Handlers must distinguish transient errors from permanent errors, log with context, and then **propagate the error** per retry policy or transition to an explicitly managed error state.
 
-Với email/thanh toán qua provider bên ngoài, database transaction của handler **không bao trùm** side effect ở provider. Một lời gọi timeout có thể đã được phía nhận thực hiện. Vì vậy thiết kế idempotency phía ngoài, đối soát hoặc bù trừ là phần riêng không thể bỏ qua.
+For email/payment via external providers, the handler's database transaction **does not enclose** the provider-side effect. A timed-out call may have already succeeded on the receiver's side. Therefore, external idempotency design, reconciliation, or compensation is an essential part you cannot omit.
 
-### 10.3. Retry cần có giới hạn và khả năng quan sát
+### 10.3. Retries require bounds and observability
 
-Thiết kế một chính sách retry cho từng consumer:
+Design a retry policy for each consumer:
 
-- Phân loại **lỗi tạm thời** như timeout/connection pool và **lỗi lâu dài** như payload sai hợp đồng.
-- Dùng backoff và giới hạn tài nguyên, tránh hàng loạt publication cùng retry ngay khi service phục hồi.
-- Theo dõi số publication chưa hoàn tất, tuổi lớn nhất và số lần thử.
-- Có quy trình sửa dữ liệu, khôi phục/resubmit thủ công khi cần.
-- Có hướng xử lý event “độc hại” (poison event), không để một bản ghi lỗi vô hạn chặn toàn bộ luồng.
+- Classify **transient errors** such as timeouts/connection pool exhaustion versus **permanent errors** such as invalid contract payloads.
+- Use backoff and resource limits to avoid a thundering herd of publications retrying simultaneously when a service recovers.
+- Monitor incomplete publication count, oldest age, and attempt counts.
+- Maintain procedures for data fixes and manual recovery/resubmission when needed.
+- Plan how to handle "poison events" so one perpetually failing record does not block the entire stream.
 
-Không nên tuyên bố Event Publication Registry tự cung cấp một chính sách retry cụ thể nếu chưa kiểm tra **phiên bản và cấu hình đang triển khai**.
+Do not claim the Event Publication Registry inherently provides a specific retry policy without checking the **deployed version and configuration**.
 
-## 11. Độc lập logic vẫn có phụ thuộc tài nguyên
+## 11. Logical independence still shares resource dependencies
 
-Billing và Notifications không gọi lẫn nhau nhưng có thể cùng sử dụng:
+Billing and Notifications do not call each other, yet they may share:
 
-- Thread pool cho listener async.
-- Connection pool database.
-- CPU, memory, các giới hạn I/O của cùng ứng dụng Spring Boot.
-- Hệ thống log/metrics hoặc network.
+- The thread pool for async listeners.
+- The database connection pool.
+- CPU, memory, and I/O limits of the same Spring Boot application.
+- Logging/metrics pipelines or network bandwidth.
 
-Nếu Notifications gửi email chậm làm chiếm toàn bộ worker thread, Billing có thể **bị trễ** dù hai handler hoàn toàn độc lập về nghiệp vụ.
+If slow email sending in Notifications saturates all worker threads, Billing can **be delayed** even though the two handlers are completely independent in business logic.
 
-### 11.1. Thiết kế executor phù hợp
+### 11.1. Designing an appropriate executor
 
-Một cấu hình cơ sở:
+A baseline configuration:
 
 ```java
 package com.acme.shop.config;
@@ -555,17 +555,17 @@ class EventAsyncConfiguration {
 }
 ```
 
-Đây là **ví dụ cấu hình**, không phải thông số tối ưu. Khi dùng `@ApplicationModuleListener` (annotation chứa `@Async`), cần xác minh cách framework chọn executor trong phiên bản Spring đang chạy; tên bean `applicationTaskExecutor` ở ví dụ không tự chứng minh rằng mọi listener sẽ dùng executor đó. Nếu cần cách ly Billing và Notifications ở mức tài nguyên, có thể cấu hình executor phù hợp cho từng nhóm thông qua cơ chế async được hỗ trợ hoặc tách những công việc I/O dài sang hàng đợi/tác vụ riêng.
+This is an **example configuration**, not optimal sizing. When using `@ApplicationModuleListener` (an annotation meta-annotated with `@Async`), verify how the framework selects the executor in your running Spring version; naming a bean `applicationTaskExecutor` in the example does not automatically prove every listener will use it. If Billing and Notifications need resource isolation, configure separate executors per group through supported async mechanisms or offload long I/O tasks to dedicated queues/workers.
 
-**Cần quan sát cả việc executor từ chối task:** nếu queue đầy, một phản ứng chưa khởi chạy vẫn phải được ghi nhận và phục hồi theo bảo đảm đã cam kết. Persistent publication store có thể hỗ trợ theo dõi công việc chưa hoàn tất, nhưng retry/recovery phải được cấu hình và kiểm thử.
+**Also observe task rejections:** if the queue is full, an unstarted reaction must still be recorded and recovered per promised guarantees. A persistent publication store can help track incomplete work, but retry/recovery must be configured and tested.
 
-### 11.2. Tránh giữ lock lâu
+### 11.2. Avoid holding locks for too long
 
-Mỗi handler nên giới hạn phạm vi transaction DB và lock. Không giữ lock database qua một cuộc gọi email dài nếu không bắt buộc. Tách trạng thái gửi với việc gọi hệ thống ngoài khi cần, nhưng lúc đó cũng phải thiết kế trạng thái trung gian, idempotency và các điểm lỗi.
+Each handler should keep DB transactions and locks narrow. Do not hold a database lock across a slow email call unless strictly necessary. Separate delivery state persistence from external calls when needed, while also designing intermediate states, idempotency, and failure points.
 
-## 12. Eventual consistency giữa các handler
+## 12. Eventual consistency across handlers
 
-Với fan-out hậu commit, trạng thái của các module **không xuất hiện cùng một thời điểm**. Sau khi Orders đã commit:
+With post-commit fan-out, module states **do not appear simultaneously**. After Orders commits:
 
 ```text
 t0: Orders.status = CONFIRMED
@@ -574,25 +574,25 @@ t2: Billing.invoice = ISSUED, Notifications = PENDING
 t3: Billing.invoice = ISSUED, Notifications = SENT
 ```
 
-Thứ tự `t2` và `t3` có thể đổi. Không có bảo đảm mặc định rằng Billing hoàn tất trước Notifications.
+The order of `t2` and `t3` can swap. There is no default guarantee that Billing completes before Notifications.
 
-Đây là **eventual consistency** nếu hệ thống chấp nhận các trạng thái trung gian và có cơ chế tiến tới trạng thái mong muốn. Cần làm rõ:
+This is **eventual consistency** when the system tolerates intermediate states and converges toward the desired state. Clarify:
 
-1. Trạng thái nào được hiển thị cho người dùng ngay sau `confirmOrder`?
-2. Thời gian phản ứng tối đa được chấp nhận là bao lâu?
-3. Nếu một handler thất bại kéo dài, có cần báo trạng thái `FAILED_RETRYING` hoặc cảnh báo?
-4. Có nghiệp vụ nào cần dừng/đảo tác vụ vì handler khác thất bại không?
-5. Người vận hành có thể nhận biết và sửa publication tồn đọng không?
+1. Which state is displayed to the user immediately after `confirmOrder`?
+2. What is the maximum acceptable reaction latency?
+3. If a handler fails repeatedly, should a `FAILED_RETRYING` status or alert be surfaced?
+4. Does any business rule require halting/reversing work because another handler failed?
+5. Can operators detect and remediate stuck publications?
 
-Nếu một invariant yêu cầu tất cả bước **cùng commit** trước khi trả kết quả, handler fan-out độc lập sau commit **không phải** mô hình phù hợp cho invariant đó.
+If an invariant requires all steps to **commit together** before returning a result, independent post-commit fan-out handlers are **not** the right pattern for that invariant.
 
-## 13. Kiểm thử handler độc lập theo từng lớp bảo đảm
+## 13. Testing independent handlers across assurance layers
 
-Đừng chỉ test `publishEvent(...)` được gọi. Cần chứng minh **đúng event, đúng listener, đúng transaction, đúng kết quả, đúng cơ chế xử lý lỗi**.
+Do not test only that `publishEvent(...)` was called. Prove **right event, right listener, right transaction, right outcome, and right error handling**.
 
-### 13.1. Test publisher phát đúng event
+### 13.1. Testing that the publisher emits the right event
 
-Với Spring Modulith, `@ApplicationModuleTest` và `PublishedEvents` hỗ trợ xác minh event đã công bố:
+With Spring Modulith, `@ApplicationModuleTest` and `PublishedEvents` help verify published events:
 
 ```java
 @ApplicationModuleTest
@@ -615,15 +615,15 @@ class OrderPublicationTests {
     }
 
     private UUID createConfirmableOrder() {
-        // Thay bằng fixture thực tế trong dự án.
+        // Replace with actual fixture in the project.
         throw new UnsupportedOperationException("Provide test fixture");
     }
 }
 ```
 
-Đây là **khung minh họa**, cần imports, fixture và dependencies test phù hợp. Test thêm khi đơn đã confirmed, đơn không hợp lệ và yêu cầu cạnh tranh để không tạo event không có chuyển trạng thái.
+This is an **illustrative skeleton** requiring proper imports, fixtures, and test dependencies. Also test already-confirmed orders, invalid orders, and concurrent requests so no event is emitted without a valid state transition.
 
-### 13.2. Test module boundary
+### 13.2. Testing module boundaries
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -638,58 +638,58 @@ class ModuleBoundaryTests {
 }
 ```
 
-Kiểm thử này xác minh một phần ranh giới module: API/named interface, các phụ thuộc bị cấm và vòng phụ thuộc. Nó không kiểm chứng hai handler thực sự độc lập về **ý nghĩa nghiệp vụ**, không đo latency hay retry.
+This test verifies part of module boundaries: APIs/named interfaces, disallowed dependencies, and dependency cycles. It does not prove two handlers are genuinely independent in **business semantics**, nor does it measure latency or retries.
 
-### 13.3. Test một handler hỏng, handler còn lại vẫn hoàn tất
+### 13.3. Testing that when one handler fails, the other still completes
 
-Một integration test có giá trị cao:
+A high-value integration test:
 
-1. Dùng cơ sở dữ liệu test và transaction **thật sự commit** cho Orders.
-2. Cấu hình fake của Notifications **ném lỗi tạm thời**.
-3. Đợi Billing hoàn tất theo điều kiện, xác minh invoice đã được commit.
-4. Xác minh notification chưa gửi nhưng trạng thái/publication của nó còn cần xử lý.
-5. Sửa lỗi Notifications và resubmit publication tương ứng.
-6. Đợi Notifications hoàn tất; kiểm tra Billing không tạo thêm invoice.
+1. Uses a test database and **genuinely commits** the Orders transaction.
+2. Configures a Notifications fake to **throw a transient error**.
+3. Awaits Billing completion via a condition and verifies the invoice is committed.
+4. Verifies the notification has not been sent while its status/publication still needs processing.
+5. Clears the Notifications error and resubmits the corresponding publication.
+6. Awaits Notifications completion; verifies Billing did not create an extra invoice.
 
-Điều này chứng minh **failure isolation**, idempotency và khả năng khôi phục ở mức phù hợp với cấu hình thực tế.
+This proves **failure isolation**, idempotency, and recoverability under realistic configuration.
 
-### 13.4. Matrix các kịch bản kiểm thử
+### 13.4. Test scenario matrix
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to prove |
 |---|---|
-| Orders rollback | Không có side effect sau commit tại Billing/Notifications |
-| Orders commit; cả hai thành công | Invoice và thông báo hoàn tất |
-| Billing fail, Notifications success | Invoice còn pending/retry; Notifications không bị rollback |
-| Notifications fail, Billing success | Invoice vẫn hợp lệ; Notifications được theo dõi để retry |
-| Resubmit publication Billing | Không tạo invoice trùng |
-| Resubmit publication Notifications | Không gửi thông báo trùng vượt ngoài chính sách |
-| Chạy hai handler đồng thời | Không phụ thuộc thứ tự hoàn tất |
-| Executor bị quá tải | Có cảnh báo và kế hoạch recovery; không mất phản ứng quan trọng một cách âm thầm |
-| Publisher gửi cùng event theo retry | Duy trì `eventId` và idempotency riêng từng handler |
-| Dùng event contract cũ sau deployment mới | Serializer/handler vẫn hiểu hoặc có migration |
+| Orders rolls back | No post-commit side effects in Billing/Notifications |
+| Orders commits; both succeed | Both invoice and notification complete |
+| Billing fails, Notifications succeeds | Invoice remains pending/retrying; Notifications is not rolled back |
+| Notifications fails, Billing succeeds | Invoice remains valid; Notifications is tracked for retry |
+| Resubmit Billing publication | No duplicate invoice created |
+| Resubmit Notifications publication | No duplicate notification beyond policy |
+| Both handlers run concurrently | No dependency on completion order |
+| Executor overloaded | Alerting and recovery plan exist; critical reactions are not silently dropped |
+| Publisher retries sending the same event | Preserves `eventId` and per-handler idempotency |
+| Old event contract after new deployment | Serializer/handler still understands it or migration exists |
 
-Với listener sau commit, một test method nằm trong transaction test **rollback mặc định** có thể khiến callback `AFTER_COMMIT` không chạy. Đảm bảo transaction nguồn được commit thật. Với async, dùng cơ chế chờ theo điều kiện và timeout (ví dụ API `Scenario` của Spring Modulith) thay vì `Thread.sleep(...)` cố định.
+For post-commit listeners, a test method wrapped in a test transaction with **default rollback** can prevent `AFTER_COMMIT` callbacks from running. Ensure the source transaction actually commits. For async execution, use condition- and timeout-based waiting (such as Spring Modulith's `Scenario` API) instead of fixed `Thread.sleep(...)`.
 
-Test recovery thực tế cần persistent publication store, khả năng mô phỏng lỗi và quy trình resubmit; unit test mock publisher **không đủ**.
+Real recovery tests require a persistent publication store, failure simulation, and a resubmission workflow; unit tests mocking the publisher are **not enough**.
 
-## 14. Quan sát độc lập từng handler
+## 14. Observing each handler independently
 
-Một event được phát thành công không đồng nghĩa mọi handler xử lý thành công. Khi nhiều listener cùng nhận event, log/metric cần trả lời **nhánh nào hoàn tất, nhánh nào bị trễ và nhánh nào cần retry**.
+A successfully published event does not mean every handler processed it successfully. When multiple listeners subscribe to an event, logs and metrics must answer **which branch completed, which is delayed, and which needs retry**.
 
-| Dữ liệu theo dõi | Ví dụ | Mục đích |
+| Tracked data | Example | Purpose |
 |---|---|---|
-| Event type + ID | `OrderConfirmed`, `eventId` | Tìm đúng event instance |
-| Business ID | `orderId` | Liên hệ với đơn hàng |
-| Listener/consumer | `BillingOrderConfirmedHandler` | Tách nhánh lỗi |
-| Outcome | `COMPLETED`, `FAILED`, `RETRYING` | Biết trạng thái từng handler |
-| Tỷ lệ lỗi | Lỗi theo loại event và handler | Phát hiện suy giảm |
-| Processing latency | Từ nhận event đến hoàn tất | Đo hiệu suất xử lý |
-| End-to-end latency | Từ `occurredAt` tới consumer hoàn tất | Đo mức eventual consistency |
-| Backlog và tuổi publication | Số chưa hoàn tất, tuổi lâu nhất | Cảnh báo sự cố tích tụ |
-| Executor queue/rejection | Queue depth, rejected tasks | Nhận biết nghẽn tài nguyên chung |
-| Correlation | `correlationId`, tracing context | Kết nối request nguồn và phản ứng |
+| Event type + ID | `OrderConfirmed`, `eventId` | Locate the exact event instance |
+| Business ID | `orderId` | Correlate with the order |
+| Listener/consumer | `BillingOrderConfirmedHandler` | Isolate failing branches |
+| Outcome | `COMPLETED`, `FAILED`, `RETRYING` | Know each handler's status |
+| Error rate | Failures by event type and handler | Detect degradation |
+| Processing latency | From event receipt to completion | Measure handler throughput |
+| End-to-end latency | From `occurredAt` to consumer completion | Measure eventual consistency lag |
+| Backlog and publication age | Incomplete count, oldest age | Alert on accumulating failures |
+| Executor queue/rejection | Queue depth, rejected tasks | Spot shared-resource contention |
+| Correlation | `correlationId`, tracing context | Link source request to reactions |
 
-Một bản ghi structured log minh họa:
+Illustrative structured log record:
 
 ```json
 {
@@ -702,96 +702,96 @@ Một bản ghi structured log minh họa:
 }
 ```
 
-Đây là schema log **do dự án lựa chọn**, không phải format Spring Modulith tự sinh. Không ghi payload chứa PII/token không cần thiết. Không dùng `eventId`, `orderId` hoặc `correlationId` làm metrics label có cardinality cao; nên dùng chúng trong log/traces, còn metrics labels là các nhóm có giới hạn như `eventType`, `consumer`, `outcome`.
+This is a **project-chosen log schema**, not a format auto-generated by Spring Modulith. Avoid logging payloads containing unnecessary PII/tokens. Do not use `eventId`, `orderId`, or `correlationId` as high-cardinality metric labels; keep those in logs/traces, while using bounded dimensions like `eventType`, `consumer`, and `outcome` for metric labels.
 
-Khi listener async chạy thread khác hoặc publication được resubmit sau restart, MDC/trace context của HTTP request nguồn **có thể không còn**. Nếu cần correlation bền vững cho nghiệp vụ, truyền qua event contract hoặc metadata được lưu và khôi phục phù hợp.
+When an async listener runs on another thread or a publication is resubmitted after restart, the source HTTP request's MDC/trace context **may no longer be present**. If durable business correlation is needed, pass it via the event contract or persisted and restored metadata.
 
-## 15. Những cách làm khiến handler mất tính độc lập
+## 15. Practices that break handler independence
 
-| Anti-pattern | Vì sao có vấn đề | Cách xử lý |
+| Anti-pattern | Why it is problematic | Remediation |
 |---|---|---|
-| Handler A gọi trực tiếp bean nội bộ của handler B | Coupling xuyên module và phụ thuộc implementation | Chia trách nhiệm hoặc tạo event kết quả do owner phát |
-| Notifications dùng `@Order` để chờ Billing | Không có bảo đảm thứ tự hoàn tất async/retry | Nghe `InvoiceIssued` nếu cần hóa đơn |
-| Nhiều handler cùng cập nhật một bảng nghiệp vụ | Không rõ quyền sở hữu dữ liệu, tăng xung đột transaction | Đặt dữ liệu dưới một module owner |
-| Một handler bắt exception rồi bỏ qua | Publication có thể bị coi là completed dù nghiệp vụ thất bại | Propagate lỗi hoặc quản trị trạng thái lỗi rõ |
-| Thêm `@EventListener` đồng bộ cho tác vụ dài trước commit | Chặn request; lỗi consumer có thể làm rollback source | Cân nhắc listener sau commit hoặc cơ chế phù hợp |
-| Nghĩ async là tự động sau commit | Task có thể chạy khi transaction nguồn chưa commit | Dùng transactional event listener phù hợp |
-| Một registry dùng chung nghĩa là xử lý “all-or-nothing” | Publication/consumer có trạng thái độc lập | Theo dõi từng target và bù trừ khi cần |
-| Retry mà không có idempotency | Invoice/điểm/email có thể trùng | Dùng business key, unique constraint, key phía provider |
-| Để tất cả handler dùng executor không giới hạn | Thiếu tài nguyên, latency tăng, ảnh hưởng dây chuyền | Giới hạn queue/pool, giám sát và cân nhắc cách ly |
-| Payload chứa entity JPA của Orders | Consumer phụ thuộc lazy state/schema nguồn | Dùng immutable event contract công khai |
-| UI chỉ hiện “đơn thành công” và giấu handler lỗi | Người dùng/vận hành không thấy trạng thái trung gian | Có trạng thái tiến độ và cảnh báo phù hợp |
-| Test chỉ xác nhận publisher phát event | Không chứng minh rollback, retry, failure isolation | Viết integration test theo matrix |
+| Handler A directly calls handler B's internal bean | Cross-module coupling and implementation dependency | Split responsibilities or emit an outcome event from the owner |
+| Notifications uses `@Order` to wait for Billing | No completion-order guarantee under async/retry | Listen to `InvoiceIssued` if invoice is needed |
+| Multiple handlers update the same business table | Unclear data ownership, higher transaction contention | Place the data under one module owner |
+| A handler catches exceptions and ignores them | Publication may be marked completed despite business failure | Propagate errors or manage error state explicitly |
+| Adding synchronous `@EventListener` for slow pre-commit work | Blocks request; consumer failure can roll back source | Consider post-commit listeners or appropriate mechanisms |
+| Assuming async is automatically post-commit | Task may execute before the source transaction commits | Use an appropriate transactional event listener |
+| Assuming a shared registry means "all-or-nothing" | Publications/consumers have independent states | Track per target and compensate when required |
+| Retrying without idempotency | Invoices/points/emails may duplicate | Use business keys, unique constraints, provider keys |
+| Leaving all handlers on an unbounded executor | Resource exhaustion, higher latency, cascading impact | Bound queues/pools, monitor, and consider isolation |
+| Payload contains Orders JPA entities | Consumers depend on lazy state/source schema | Use public immutable event contracts |
+| UI shows only "order succeeded" and hides failed handlers | Users/operators miss intermediate states | Surface progress states and alerts appropriately |
+| Tests assert only that publisher emitted an event | Does not prove rollback, retries, or failure isolation | Write integration tests following the matrix |
 
-## 16. Khi nào không nên dùng nhiều handler độc lập?
+## 16. When should you NOT use multiple independent handlers?
 
-Fan-out độc lập phù hợp khi các phản ứng **không phụ thuộc vào kết quả của nhau** và nghiệp vụ chấp nhận eventual consistency. Không nên áp dụng máy móc trong các trường hợp:
+Independent fan-out fits when reactions **do not depend on each other's outcomes** and the business accepts eventual consistency. Do not apply it mechanically in these cases:
 
-- **Một bất biến cần atomicity:** tất cả cập nhật phải cùng thành công/thất bại trong một transaction. Cần xem lại ranh giới module hoặc giao tiếp đồng bộ có transaction phù hợp.
-- **Nhiều bước có thứ tự bắt buộc:** cần event kết quả tiếp theo, process manager hoặc orchestration.
-- **Người gọi phải nhận kết quả tổng hợp ngay:** fan-out async không phù hợp nếu HTTP response cam kết tất cả bước đã xong.
-- **Cần điều khiển timeout/bù trừ phức tạp:** dùng quy trình có trạng thái rõ thay vì chuỗi callback ngầm.
-- **Side effect bên ngoài không idempotent và không thể đối soát:** thiết kế giao nhận phải được đánh giá kỹ trước khi bật retry tự động.
+- **An invariant requires atomicity:** all updates must succeed/fail together in one transaction. Revisit module boundaries or use synchronous transactional communication.
+- **Multiple steps have mandatory ordering:** requires follow-up outcome events, a process manager, or orchestration.
+- **The caller needs an immediate aggregated result:** async fan-out does not fit if the HTTP response promises all steps are finished.
+- **Complex timeout/compensation control is needed:** use an explicit stateful workflow instead of an implicit chain of callbacks.
+- **External side effects are non-idempotent and cannot be reconciled:** delivery design must be carefully evaluated before enabling automatic retries.
 
-Đôi khi một API đồng bộ công khai giữa module lại rõ ràng và dễ kiểm soát hơn event. Mục tiêu là **giảm coupling không cần thiết** chứ không phải chuyển mọi lời gọi thành event.
+Sometimes a public synchronous API between modules is clearer and easier to control than an event. The goal is **reducing unnecessary coupling**, not turning every call into an event.
 
-## 17. Bài thực hành: chứng minh Billing và Notifications độc lập
+## 17. Practice exercise: proving Billing and Notifications are independent
 
-**Bối cảnh:** ứng dụng Spring Boot tổ chức bằng Spring Modulith có Orders, Billing, Notifications. Một đơn được xác nhận phải dẫn tới invoice và thông báo xác nhận; hai phản ứng độc lập về nghiệp vụ.
+**Context:** A Spring Boot application organized with Spring Modulith has Orders, Billing, and Notifications. A confirmed order must lead to an invoice and a confirmation notice; the two reactions are business-independent.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Định nghĩa `OrderConfirmed` bất biến tại API/named interface của Orders.
-2. Publisher phát event trong `@Transactional` **chỉ khi** đơn chuyển trạng thái `CONFIRMED` hợp lệ.
-3. Viết hai `@ApplicationModuleListener`, một ở Billing, một ở Notifications. Không cho hai handler inject service/repository nội bộ của nhau.
-4. Thiết kế Billing `issueIfAbsent` với **unique constraint theo khóa nghiệp vụ**.
-5. Thiết kế Notifications với cơ chế kiểm soát lần gửi phù hợp kênh gửi và quy tắc nghiệp vụ.
-6. Cấu hình executor có giới hạn, cùng chính sách xử lý đầy queue/rejection.
-7. Nếu yêu cầu không bỏ sót hậu xử lý, cấu hình Event Publication Registry với persistent store và quy trình recovery/resubmit.
-8. Viết kiểm thử **Notifications thất bại** nhưng **Billing vẫn hoàn tất**. Đổi lại **Billing thất bại** nhưng Notifications vẫn phản ứng.
-9. Resubmit event cùng `eventId`, kiểm tra cả hai handler không gây side effect trùng.
-10. Viết `ApplicationModules.verify()` và các integration test với **commit/rollback thật**.
-11. Thêm log/metric cho từng handler, publication backlog, tuổi publication và lỗi executor.
-12. Thay đổi yêu cầu: “chỉ gửi PDF sau khi invoice đã phát hành”. Thiết kế lại bằng `InvoiceIssued` thay vì cố ép thứ tự Billing/Notifications với `@Order`.
+1. Define an immutable `OrderConfirmed` in Orders' API/named interface.
+2. Have the publisher emit the event inside `@Transactional` **only when** the order validly transitions to `CONFIRMED`.
+3. Write two `@ApplicationModuleListener` methods—one in Billing, one in Notifications. Do not let either handler inject the other's internal services or repositories.
+4. Design Billing's `issueIfAbsent` with a **unique constraint on the business key**.
+5. Design Notifications with delivery-attempt controls suited to the channel and business rules.
+6. Configure a bounded executor along with a queue-full/rejection handling policy.
+7. If no post-processing may be lost, configure the Event Publication Registry with a persistent store and a recovery/resubmission procedure.
+8. Write a test where **Notifications fails** while **Billing still completes**. Conversely, test **Billing fails** while Notifications still reacts.
+9. Resubmit the event with the same `eventId`, verifying neither handler causes duplicate side effects.
+10. Write `ApplicationModules.verify()` and integration tests with **real commits and rollbacks**.
+11. Add logs/metrics for each handler, publication backlog, publication age, and executor errors.
+12. Change the requirement: "send PDF only after the invoice has been issued." Redesign using `InvoiceIssued` instead of trying to force Billing/Notifications order with `@Order`.
 
-### 17.1. Tiêu chí nghiệm thu
+### 17.1. Acceptance criteria
 
-| Tiêu chí | Cách kiểm chứng |
+| Criterion | Verification method |
 |---|---|
-| Orders không phụ thuộc service Billing/Notifications | Rà soát code và test kiến trúc |
-| Billing và Notifications không gọi lẫn nhau | Rà soát package/imports |
-| Event rollback không gây phản ứng hậu commit | Integration test rollback |
-| Hai handler có thể hoàn tất độc lập | Kiểm thử từng nhánh khi nhánh còn lại ném lỗi |
-| Một handler lỗi vẫn được theo dõi để retry khi cấu hình | Kiểm tra publication chưa hoàn tất của đúng listener |
-| Resubmit không tạo invoice trùng | Kiểm thử concurrency/idempotency và unique constraint |
-| Gửi thông báo không lặp ngoài chính sách | Test provider giả lập, retry và idempotency logic |
-| Không giả định thứ tự xử lý | Chạy test với thay đổi độ trễ/ngẫu nhiên thời gian xử lý |
-| Theo dõi được backlog từng handler | Metric, log, trace và cảnh báo theo consumer |
-| Khi cần invoice, Notifications đợi `InvoiceIssued` | Kiểm thử luồng event có quan hệ nhân quả rõ |
+| Orders does not depend on Billing/Notifications services | Code review and architecture tests |
+| Billing and Notifications do not call each other | Package/import review |
+| Rolled-back events cause no post-commit reactions | Rollback integration test |
+| Both handlers can complete independently | Test each branch while the other throws |
+| A failed handler remains tracked for retry when configured | Inspect incomplete publications for that listener |
+| Resubmission creates no duplicate invoices | Concurrency/idempotency tests and unique constraint |
+| Notifications are not duplicated beyond policy | Mock provider tests, retries, and idempotency logic |
+| No assumption on processing order | Run tests with varied delays/randomized execution times |
+| Per-handler backlog is observable | Per-consumer metrics, logs, traces, and alerts |
+| When invoice is needed, Notifications waits for `InvoiceIssued` | Test event flow with explicit causality |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Handler “độc lập” bao gồm những loại độc lập nào? Vì sao vẫn có thể tranh chấp thread pool?
-2. Vì sao hai handler cùng nhận `OrderConfirmed` **không** được mặc định cùng thành công hoặc cùng rollback?
-3. `@EventListener` khác `@ApplicationModuleListener` thế nào về transaction, async và xử lý lỗi?
-4. Vì sao `@Order` không giúp Notifications chờ Billing tạo xong hóa đơn trong fan-out async?
-5. Khi Billing thất bại còn Notifications thành công, trạng thái hệ thống nên được mô hình hóa thế nào?
-6. Event Publication Registry theo dõi publication theo listener giúp gì cho failure isolation?
-7. Tại sao handler vẫn cần idempotency dù có persistent publication store?
-8. Khóa chống trùng của Billing và Notifications có nhất thiết giống nhau không?
-9. Vì sao test chỉ mock `ApplicationEventPublisher` không đủ chứng minh handler độc lập khi lỗi?
-10. Trường hợp nào nên dùng event kết quả hoặc orchestration thay vì nhiều handler độc lập?
+1. What forms of independence does an "independent" handler encompass? Why can handlers still contend for thread pools?
+2. Why must two handlers receiving `OrderConfirmed` **not** be assumed to succeed or roll back together?
+3. How does `@EventListener` differ from `@ApplicationModuleListener` in transactions, asynchrony, and error handling?
+4. Why does `@Order` not make Notifications wait for Billing to finish creating an invoice in async fan-out?
+5. When Billing fails while Notifications succeeds, how should system state be modeled?
+6. How does the Event Publication Registry tracking publications per listener help failure isolation?
+7. Why do handlers still need idempotency even with a persistent publication store?
+8. Must Billing's and Notifications' deduplication keys necessarily be identical?
+9. Why is a test that only mocks `ApplicationEventPublisher` insufficient to prove handler independence under failure?
+10. When should you use outcome events or orchestration instead of multiple independent handlers?
 
-## 18. Ghi nhớ
+## 18. Remember
 
-**Handler độc lập** là mô hình mỗi consumer tự sở hữu phản ứng của mình đối với **một sự kiện chung**, không đòi hỏi handler khác đã chạy xong. Trong Spring Modulith, thiết kế này phát huy hiệu quả khi event contract được công khai qua ranh giới module, publisher chỉ chịu trách nhiệm sự thật nguồn và các consumer xử lý hậu commit theo transaction, dữ liệu và chính sách lỗi riêng.
+**Independent handlers** is a model where each consumer owns its own reaction to a **shared event**, without requiring other handlers to have finished first. In Spring Modulith, this design works effectively when event contracts are exposed across module boundaries, publishers own only the source truth, and consumers run post-commit with their own transactions, data, and error policies.
 
-Tuy nhiên, **fan-out không tạo ra transaction toàn cục, thứ tự hoàn tất cố định hay delivery exactly-once**. Muốn đáng tin cậy phải dùng Event Publication Registry với kho lưu phù hợp khi cần, thiết kế retry và idempotency theo từng handler, kiểm thử lỗi từng nhánh, quan sát backlog và chấp nhận eventual consistency. Nếu một phản ứng phải đợi kết quả phản ứng khác, hãy biểu diễn quan hệ nhân quả bằng **event kết quả** hoặc một **process manager/orchestrator**, thay vì giả vờ các handler là độc lập.
+However, **fan-out does not create a global transaction, fixed completion order, or exactly-once delivery**. For reliability, use the Event Publication Registry with an appropriate store where needed, design per-handler retries and idempotency, test individual branch failures, monitor backlogs, and embrace eventual consistency. If one reaction must wait for another reaction's outcome, express that causality with an **outcome event** or a **process manager/orchestrator**, rather than pretending the handlers are independent.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry và độ tin cậy của publication.
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): ranh giới module, named interfaces và các phụ thuộc được phép.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents` và `Scenario`.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và các phase sau commit.
-- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events): phân phối application event và `@EventListener`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, and publication reliability.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module boundaries, named interfaces, and allowed dependencies.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, and `Scenario`.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and post-commit phases.
+- [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events): application event dispatch and `@EventListener`.

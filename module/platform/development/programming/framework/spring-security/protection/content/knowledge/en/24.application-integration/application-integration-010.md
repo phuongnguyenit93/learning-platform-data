@@ -1,44 +1,44 @@
-# Phối hợp headers giữa ứng dụng chính và endpoint quản trị
+# Coordinating Headers Between the Main Application and Management Endpoints
 
-## 1. Bài toán: cùng một service, nhiều loại response bảo mật
+## 1. The Problem: One Service, Multiple Security Response Profiles
 
-Một ứng dụng Spring Boot vận hành API người dùng tại `/api/**`, giao diện quản trị nghiệp vụ ở `/admin/**` và Spring Boot Actuator tại `/actuator/**`. Đội ngũ đã cấu hình `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, HSTS và CSP cho web app. Khi chuyển Actuator sang management port riêng, một số response quản trị không còn bộ header như main application.
+A Spring Boot application exposes user-facing APIs at `/api/**`, a business admin UI at `/admin/**`, and Spring Boot Actuator at `/actuator/**`. The team configures `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, HSTS, and CSP for the web application. When Actuator is moved onto a dedicated management port, some management responses no longer carry the same header set as the main application.
 
-Nguyên nhân có thể là **security chain khác**, **management web context riêng**, **headers được controller/Actuator đặt lại**, hoặc **proxy thêm/xóa/ghi đè header**. Không giải quyết bằng cách bỏ `/actuator/**` khỏi Spring Security để health check hoạt động; bỏ qua filter chain có thể khiến authentication và header writers không chạy.
+Possible causes include a **different security chain**, a **separate management web context**, **headers overridden by a controller or Actuator**, or a **proxy adding, stripping, or overwriting headers**. Never resolve this by excluding `/actuator/**` from Spring Security just to make health checks succeed; bypassing the filter chain can prevent both authentication and header writers from running.
 
-Bài thuộc chương **Tích hợp ứng dụng** trong mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Mô-đun áp dụng lớp phòng vệ HTTP/trình duyệt — CSRF, CORS, security headers, CSP, HSTS, firewall và session — trên cả Servlet lẫn Reactive. Chủ đề này tập trung vào **phối hợp response headers giữa ứng dụng chính và endpoint quản trị**, đồng thời giữ ranh giới phân quyền và network topology.
+This lesson belongs to the **Application Integration** chapter in the **SPRING_SECURITY_HTTP_PROTECTION** module. The module covers HTTP and browser defense layers—CSRF, CORS, security headers, CSP, HSTS, firewalling, and sessions—across both Servlet and Reactive stacks. This topic focuses on **coordinating response headers between the main application and management endpoints**, while preserving authorization boundaries and network topology.
 
-### Kết quả học tập
+### Learning Outcomes
 
-1. Phân biệt **giao diện admin nghiệp vụ** `/admin/**` với **Actuator/operations endpoints** `/actuator/**`.
-2. Hiểu header được tạo tại Spring Security, controller, HTTP server, proxy/CDN và có thể bị ghi đè.
-3. Phân biệt Actuator **exposure**, authentication, authorization, header policy và network isolation.
-4. Cấu hình nhiều `SecurityFilterChain` hoặc `SecurityWebFilterChain` có thứ tự và default-deny.
-5. Áp `Cache-Control`/`nosniff`/CSP/HSTS/frame protection phù hợp nội dung và hostname.
-6. Kiểm tra management cùng cổng hoặc khác cổng, bao gồm các HTTP contexts riêng.
-7. Phối hợp CORS, CSRF, cookie/session và authentication khi có management operations.
-8. Test 200/401/403/404/5xx bằng MockMvc, WebTestClient, curl, reverse proxy.
-9. Thiết lập checklist rollout/rollback không làm lộ environment, metrics, logs hoặc heapdump.
+1. Distinguish **business admin UIs** (`/admin/**`) from **Actuator/operations endpoints** (`/actuator/**`).
+2. Understand how headers are generated across Spring Security, controllers, HTTP servers, and proxies/CDNs, and where overrides occur.
+3. Separate Actuator **exposure**, authentication, authorization, header policies, and network isolation.
+4. Configure multiple ordered `SecurityFilterChain` or `SecurityWebFilterChain` beans with deny-by-default fallbacks.
+5. Apply `Cache-Control`, `nosniff`, CSP, HSTS, and frame protections tailored to content type and hostname.
+6. Verify same-port and split-port management setups, including separate HTTP contexts.
+7. Coordinate CORS, CSRF, cookies/sessions, and authentication across management operations.
+8. Test 200/401/403/404/5xx responses with `MockMvc`, `WebTestClient`, `curl`, and a reverse proxy.
+9. Establish rollout and rollback checklists that avoid exposing environment details, metrics, logs, or heap dumps.
 
-## 2. Ba bề mặt cần chính sách rõ ràng
+## 2. Three Surfaces Requiring Explicit Policies
 
-| Bề mặt | URL ví dụ | Ai cần truy cập? | Điều bảo vệ trọng tâm |
+| Surface | Example URL | Intended Caller | Core Protections |
 | --- | --- | --- | --- |
-| API người dùng | `/api/me`, `/api/orders` | End user/client | Authn, object/tenant authz, CSRF theo credential model, no-store |
-| Giao diện admin nghiệp vụ | `/admin/dashboard` | `ROLE_APP_ADMIN` | Role/step-up, no-store, CSP cho HTML, clickjacking defense |
-| Actuator vận hành | `/actuator/health`, `/actuator/prometheus` | SRE, scraper, OPS | Exposure tối thiểu, OPS auth/mTLS, network boundary, không rò data |
+| User API | `/api/me`, `/api/orders` | End users / clients | Authn, object/tenant authz, credential-matched CSRF, `no-store` |
+| Business admin UI | `/admin/dashboard` | `ROLE_APP_ADMIN` | Role/step-up auth, `no-store`, HTML CSP, clickjacking defense |
+| Operational Actuator | `/actuator/health`, `/actuator/prometheus` | SRE, scrapers, OPS | Minimal exposure, OPS auth/mTLS, network boundary, no data leaks |
 
-**`/admin/**` không tự động là Actuator.** `ROLE_APP_ADMIN` không mặc nhiên có quyền đọc `/actuator/env` hoặc thay logging level. `ROLE_OPS` không mặc nhiên có quyền khóa user nghiệp vụ.
+**`/admin/**` is not automatically Actuator.** `ROLE_APP_ADMIN` does not implicitly grant permission to read `/actuator/env` or alter logging levels. `ROLE_OPS` does not implicitly grant permission to lock business user accounts.
 
-Với mỗi route, hỏi bốn câu khác nhau: **endpoint có HTTP exposure không; caller có quyền không; response có những headers gì; request đến qua port/host/proxy nào?** Header `X-Frame-Options` không thay cho authorization.
+For every route, ask four separate questions: **is the endpoint exposed over HTTP; is the caller authorized; which headers appear on the response; and which port, host, or proxy did the request arrive through?** An `X-Frame-Options` header is never a substitute for authorization.
 
-### 2.1. Health endpoint có thể được phép anonymous mà vẫn có security headers
+### 2.1. Health Endpoints Can Allow Anonymous Access While Keeping Security Headers
 
-`permitAll()` là một quyết định authorization **trong** security chain, nên Spring Security header writers vẫn có thể chạy. Trái lại `web.ignoring()` của Servlet bỏ qua filter chain; nếu dùng cho health, một số header/security instrumentation không được áp dụng.
+`permitAll()` is an authorization decision **inside** the security chain, so Spring Security's header writers still run. By contrast, Servlet `web.ignoring()` bypasses the filter chain; applying it to health omits security headers and filter instrumentation.
 
-Nếu `/actuator/health` đang DOWN, HTTP 503 là hành vi hợp lệ; không sửa health indicator để ép test header 200.
+If `/actuator/health` reports `DOWN`, HTTP `503` is expected behavior; never alter a health indicator just to force a `200` in header tests.
 
-## 3. Luồng tạo response headers
+## 3. Response Header Generation Flow
 
 ```mermaid
 flowchart LR
@@ -50,45 +50,45 @@ flowchart LR
     H --> E
     E --> C
     P -. "HSTS, CSP, no-store, nosniff..." .-> H
-    R -. "Content-Type và cache riêng" .-> H
+    R -. "Custom Content-Type and caching" .-> H
     E -. "TLS, edge errors, header rewrite" .-> C
 ```
 
-Một response từ edge 502, firewall/parser 400 hoặc management web context khác có thể **không đi qua security chain của main app**. Vì vậy phải test header ở **client-facing edge**, không chỉ assert bean config.
+An edge-generated `502`, a firewall/parser `400`, or a separate management web context might **never traverse the main app's security chain**. Always verify headers at the **client-facing edge**, not solely by asserting bean configuration.
 
-### 3.1. Tránh hai owner cho cùng security policy
+### 3.1. Avoid Competing Owners for the Same Security Policy
 
-| Header | Chủ sở hữu thường phù hợp | Lưu ý |
+| Header | Typical Rightful Owner | Notes |
 | --- | --- | --- |
-| HSTS | HTTPS TLS edge **hoặc** Spring | Theo hostname, không theo path; đừng có policy trùng/mâu thuẫn |
-| CSP cho HTML | Ứng dụng sở hữu HTML/template | Không thêm `default-src 'none'` toàn site ở proxy nếu admin UI cần JS |
-| Cache-Control dữ liệu riêng | Controller/Spring Security + CDN bypass | Spring có thể giữ header do controller đặt |
-| nosniff | Baseline Spring/edge | Kiểm tra Content-Type thực |
-| CORS | Lớp biết route/origin | Không mở management CORS chỉ vì app CORS đang mở |
-| Set-Cookie | Session/authn component | Secure/HttpOnly/SameSite; không dựa vào port để cô lập cookie |
-| WWW-Authenticate | Authentication entry point | Không ẩn sai 401 challenge khi qua proxy |
+| HSTS | HTTPS TLS edge **or** Spring | Scoped by hostname, not path; avoid duplicate/conflicting policies |
+| HTML CSP | Application owning the HTML/templates | Do not set site-wide `default-src 'none'` at the proxy if admin UI needs JS |
+| Private `Cache-Control` | Controller/Spring Security + CDN bypass | Spring may preserve controller-specified headers |
+| `nosniff` | Spring/edge baseline | Verify actual `Content-Type` |
+| CORS | Layer aware of routes and origins | Never enable management CORS simply because app CORS is enabled |
+| `Set-Cookie` | Session/authn layer | `Secure`/`HttpOnly`/`SameSite`; never rely on ports to isolate cookies |
+| `WWW-Authenticate` | Authentication entry point | Do not suppress valid `401` challenges at the proxy |
 
-## 4. Bảng header policy theo resource
+## 4. Header Policy Matrix by Resource Type
 
-| Header | API private | HTML admin | Actuator JSON/metrics |
+| Header | Private API | Admin HTML | Actuator JSON/Metrics |
 | --- | --- | --- | --- |
-| `Cache-Control: no-store` | Bắt buộc theo threat model | Bắt buộc cho nội dung nhạy cảm | Cần policy tươi/không shared-cache |
-| `X-Content-Type-Options: nosniff` | Nên có | Nên có | Nên có |
-| `X-Frame-Options: DENY` | Có thể giữ default | Chống clickjacking | Có thể giữ default |
-| `Content-Security-Policy` | Không thay API auth | Cần thiết kế cho HTML/scripts | Không phải biện pháp che dữ liệu khỏi API caller |
-| `Strict-Transport-Security` | Theo public HTTPS host | Theo cùng host | Chỉ áp khi HTTP client nhận HTTPS tin cậy |
-| `Referrer-Policy` | Theo browser threat model | Thường hữu ích | Không quan trọng bằng auth/network |
-| `Access-Control-Allow-Origin` | Frontend trusted origin khi cần | Theo UX | Tắt mặc định, chỉ mở nếu thật sự có browser management client |
-| `Set-Cookie` | Nếu session-based | Cookie admin session nếu dùng | Tránh chia sẻ browser session nghiệp vụ |
-| `Content-Type` | JSON đúng media type | `text/html` | JSON Actuator / Prometheus text / binary theo endpoint |
+| `Cache-Control: no-store` | Mandatory per threat model | Mandatory for sensitive pages | Freshness / no shared caching |
+| `X-Content-Type-Options: nosniff` | Recommended | Recommended | Recommended |
+| `X-Frame-Options: DENY` | Keep default | Clickjacking protection | Keep default |
+| `Content-Security-Policy` | Does not replace API auth | Tailored for HTML/scripts | Does not block authorized API callers from reading data |
+| `Strict-Transport-Security` | Per public HTTPS host | Same host policy | Only when HTTP clients use trusted HTTPS |
+| `Referrer-Policy` | Per browser threat model | Usually helpful | Secondary to auth and network isolation |
+| `Access-Control-Allow-Origin` | Trusted frontend origin when needed | Per UX requirements | Disabled by default; enable only for approved browser ops UI |
+| `Set-Cookie` | If session-based | Admin session cookie if used | Avoid sharing business browser sessions |
+| `Content-Type` | Proper JSON media type | `text/html` | Actuator JSON / Prometheus text / binary per endpoint |
 
-### 4.1. CSP không phải authorization
+### 4.1. CSP Is Not Authorization
 
-CSP điều khiển nhiều hành vi **browser render document**, không chặn một caller gọi `curl` hay đọc JSON nếu có quyền HTTP. `X-Frame-Options` và `frame-ancestors` bảo vệ giao diện admin trước framing trái phép; chúng cũng không thay `ROLE_APP_ADMIN`.
+CSP governs **browser document rendering behavior**—it never stops `curl` or any HTTP caller from reading JSON once HTTP authorization succeeds. `X-Frame-Options` and `frame-ancestors` defend the admin UI against unauthorized framing; they likewise never replace `ROLE_APP_ADMIN`.
 
-## 5. Spring Security defaults: cần hiểu giới hạn
+## 5. Spring Security Defaults: Know Their Boundaries
 
-Với Spring Security 6.5, một response đi qua security chain và header writers có các defaults điển hình:
+In Spring Security 6.5, a response traversing a security chain with default header writers typically receives:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -99,68 +99,68 @@ X-Frame-Options: DENY
 X-XSS-Protection: 0
 ```
 
-HSTS có thể được thêm trên HTTPS request:
+HSTS is added on HTTPS requests:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Spring Security **không thêm CSP mặc định** vì không thể tự biết resource/script nguồn nào của ứng dụng phải được phép. Không đọc danh sách headers rồi kết luận mọi 4xx/5xx từ proxy hoặc port management khác sẽ giống hệt.
+Spring Security **does not emit a default CSP** because it cannot infer which script and asset origins an application legitimately requires. Never inspect that header list and assume proxy-generated `4xx`/`5xx` responses or a separate management port will emit the exact same headers.
 
-`X-XSS-Protection: 0` không có nghĩa ứng dụng bỏ XSS protection; đó là quyết định đối với XSS filter lịch sử của browser. CSP, output encoding và validation theo context mới là biện pháp ứng dụng cần quan tâm.
+`X-XSS-Protection: 0` does not mean the app lacks XSS protection; it disables legacy browser XSS auditor heuristics. CSP, contextual output encoding, and input validation provide the actual XSS defenses.
 
-### 5.1. Cache headers do controller đặt
+### 5.1. Controller-Specified Cache Headers
 
-Spring Security có thể không ghi đè `Cache-Control` do controller/resource handler đã chủ động đặt. Điều này có ích cho hashed static assets nhưng nguy hiểm nếu `/api/me` hoặc `/actuator/env` bị đặt `public, max-age=3600`. Kiểm tra **response cuối** qua ingress/CDN.
+Spring Security preserves `Cache-Control` headers explicitly set by a controller or resource handler. That helps fingerprinted static assets, yet is dangerous if `/api/me` or `/actuator/env` sets `public, max-age=3600`. Inspect the **final response** through ingress/CDN.
 
-Không tắt `headers().cacheControl(...)` toàn cục chỉ để cho CSS/JS cache được. Set cache policy theo resource, không theo kiểu “bỏ toàn bộ baseline”.
+Never disable `headers().cacheControl(...)` globally just to cache CSS/JS files. Set cache rules per resource instead of stripping the security baseline everywhere.
 
-## 6. Actuator exposure, security và network là ba lớp độc lập
+## 6. Actuator Exposure, Security, and Network Isolation Are Three Independent Layers
 
-Spring Boot 3.5 chỉ expose `health` qua HTTP theo mặc định. Nếu ứng dụng có thêm `spring-boot-starter-actuator` và cần metrics scraping nội bộ:
+Spring Boot 3.5 exposes only `health` over HTTP by default. If your service includes `spring-boot-starter-actuator` and requires internal metrics scraping:
 
 ```properties
-# Chỉ expose những ID thật cần.
+# Expose only the exact endpoint IDs needed.
 management.endpoints.web.exposure.include=health,info,prometheus
 management.endpoint.health.show-details=never
 management.endpoint.health.show-components=never
 ```
 
-`prometheus` chỉ có khi dependency registry tương ứng được cấu hình. Không đặt `management.endpoints.web.exposure.include=*` chỉ vì `/actuator/prometheus` chưa hoạt động; nó có thể làm lộ `env`, `beans`, `configprops`, `mappings`, `httpexchanges`, `heapdump` hoặc operations `loggers`/`shutdown` nếu enable.
+`prometheus` exists only when the corresponding metrics registry dependency is present. Never set `management.endpoints.web.exposure.include=*` just because `/actuator/prometheus` is not responding; doing so can expose `env`, `beans`, `configprops`, `mappings`, `httpexchanges`, `heapdump`, or mutating `loggers`/`shutdown` endpoints if enabled.
 
-### 6.1. Spring Security auto-configuration có thể back off
+### 6.1. Spring Security Auto-Configuration Can Back Off
 
-Khi chưa có user-defined security chain, Boot có thể bảo vệ Actuator endpoints ngoài health theo auto-config. Khi ứng dụng định nghĩa `SecurityFilterChain` hay `SecurityWebFilterChain` riêng, phải chịu trách nhiệm chính sách **cả Actuator lẫn main**. Một chain match `EndpointRequest.toAnyEndpoint()` không tự bảo vệ mọi path ngoài Actuator.
+When no custom security chain exists, Boot auto-configures basic protection for non-health Actuator endpoints. As soon as your application defines its own `SecurityFilterChain` or `SecurityWebFilterChain`, you take responsibility for **both Actuator and main app policies**. A single chain matching `EndpointRequest.toAnyEndpoint()` does not protect non-Actuator paths.
 
-### 6.2. Vì sao no-store của Actuator vẫn quan trọng?
+### 6.2. Why `no-store` Still Matters on Actuator
 
-Health cần tươi cho probes; metrics, config, log và operational data không nên vào shared cache. `no-store` là baseline hữu ích nhưng không đủ: exposure tối thiểu, OPS/machine authentication, network isolation, rate limiting và auditing là nền tảng.
+Health checks require fresh data for probes, while metrics, configuration, logs, and operational payloads must stay out of shared caches. `no-store` is a helpful baseline, yet never enough on its own: minimal exposure, OPS/machine auth, network isolation, rate limiting, and auditing form the foundation.
 
-## 7. Management cùng cổng và management cổng riêng
+## 7. Same-Port vs. Split-Port Management
 
-### 7.1. Cùng cổng
+### 7.1. Same Port
 
 ```text
 Public/Private ingress -> server.port=8080
     /public/**  /api/**  /admin/**  /actuator/**
 ```
 
-Ở một web security context, thứ tự chains và matchers quyết định header policy. Phải có một chain cho Actuator, một chain cho main hoặc chiến lược có coverage tương đương, cùng default-deny.
+Within a single web security context, chain order and matchers govern header policies. Define distinct ordered chains covering Actuator and the main app, plus a deny-by-default fallback.
 
-### 7.2. Cổng riêng
+### 7.2. Dedicated Management Port
 
 ```text
 Public gateway  -> server.port=8080           -> main application
 Private network -> management.server.port=9090 -> management context
 ```
 
-Spring Boot có thể tạo management HTTP listener/web context riêng, tùy cấu hình. **Không suy rằng mọi header/filter của main chain tự động áp ở 9090.** Test trên từng cổng, từng context, cả 401/403 và 5xx.
+Depending on configuration, Spring Boot may stand up a separate management HTTP listener and web context. **Never assume every header or filter on the main chain automatically applies on port 9090.** Test every port and context individually across `200`, `401`/`403`, and `5xx`.
 
-Một management port khác **không phải ranh giới cookie**. Browser cookies được scope theo hostname/domain/path và các attributes, **không theo TCP port**. Dùng hostname/network/auth riêng, không dựa vào `8080` so với `9090` để ngăn session cookie.
+A separate management port **is not a cookie boundary**. Browser cookies are scoped by hostname/domain, path, and cookie attributes—**never by TCP port**. Isolate with distinct hostnames, networks, and auth mechanisms rather than relying on `8080` vs. `9090` to keep session cookies separate.
 
-## 8. Servlet: hai SecurityFilterChain cho Actuator và main
+## 8. Servlet: Two `SecurityFilterChain` Beans for Actuator and Main App
 
-Ví dụ Spring Boot 3.5 + Spring Security Servlet:
+Example using Spring Boot 3.5 + Spring Security Servlet:
 
 ```java
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
@@ -214,17 +214,17 @@ class ServletMainAndManagementSecurity {
 }
 ```
 
-**Giả định:** hai chains trong cùng security context/cổng, app có role OPS/APP_ADMIN và fixtures tương ứng. HTTP Basic chỉ để minh họa; hệ thống thật có thể dùng OIDC, mTLS, bearer hoặc session. CSRF không bị tắt trong ví dụ.
+**Assumptions:** both chains run in the same security context/port, and `OPS` / `APP_ADMIN` roles plus test fixtures exist. HTTP Basic is illustrative only; production systems commonly use OIDC, mTLS, bearer tokens, or sessions. CSRF remains enabled in this example.
 
-`EndpointRequest.toAnyEndpoint()` giúp nhận đúng Actuator endpoint mappings khi đổi base path, tốt hơn hardcode `/actuator/**`. Tuy nhiên nó không tự expose endpoint hay quyết định caller nào được phép.
+`EndpointRequest.toAnyEndpoint()` adapts automatically when the Actuator base path changes, making it safer than hardcoding `/actuator/**`. Still, it neither exposes endpoints on its own nor determines which callers are authorized.
 
-### 8.1. Vì sao hai CSP khác nhau?
+### 8.1. Why Emit Two Different CSPs?
 
-Actuator chủ yếu trả JSON/text, nên CSP `default-src 'none'` không thay auth; nó là baseline nếu có content được browser render. HTML admin cần script/css nguồn hợp lệ; CSP ở main chain phải được thử với thực tế giao diện, không áp chính sách Actuator lên toàn bộ HTML.
+Actuator primarily serves JSON and plain text, so `default-src 'none'` acts as a restrictive baseline if a browser ever renders an error or response, without replacing auth. Admin HTML requires legitimate script/style sources; tune the main chain's CSP against the actual UI rather than applying Actuator's locked-down policy across all HTML.
 
-## 9. Reactive: SecurityWebFilterChain tương ứng
+## 9. Reactive: Matching `SecurityWebFilterChain` Configuration
 
-WebFlux dùng `ServerHttpSecurity` và reactive `EndpointRequest`, không dùng import Servlet:
+WebFlux uses `ServerHttpSecurity` and reactive `EndpointRequest`—never Servlet imports:
 
 ```java
 import org.springframework.boot.actuate.autoconfigure.security.reactive.EndpointRequest;
@@ -276,34 +276,34 @@ class ReactiveMainAndManagementSecurity {
 }
 ```
 
-Với nhiều chains, **chain đầu tiên khớp** quyết định filters và header writers của request đó. `anyExchange().denyAll()` chỉ áp trong chain đã chọn; nếu cấu hình matchers sai và request không vào chain nào, nó không trở thành default-deny toàn cục một cách kỳ diệu.
+With multiple chains, the **first matching chain** dictates which filters and header writers execute. `anyExchange().denyAll()` only governs requests entering that selected chain; if misconfigured matchers let a request miss every chain, it will not magically hit `denyAll()`.
 
-Nếu management port riêng, context/chain có thể khác; phải test listener thực tế. Không đăng ký đồng thời Servlet và Reactive configs trong một app chỉ để “phủ cả hai”.
+When using a split management port, contexts and chains can diverge—verify the live management listener. Never register both Servlet and Reactive configs in one application just "to cover both."
 
-## 10. Các Actuator endpoints có rủi ro khác nhau
+## 10. Actuator Endpoints Carry Different Risk Profiles
 
-| Endpoint | Vì sao nhạy cảm? | Chính sách ưu tiên |
+| Endpoint | Why Sensitive? | Preferred Policy |
 | --- | --- | --- |
-| `health` | Lộ dependency status/details | Có thể permit status tổng quát trong mạng được duyệt |
-| `info` | Lộ version/build/commit | Cân nhắc OPS-only hoặc nội dung công khai tối thiểu |
-| `prometheus` | Metrics nội bộ/traffic/business | Scraper authentication, network-only, no-store |
-| `metrics` | Metric names/values | OPS, rate limit |
-| `env`/`configprops` | Cấu hình, nguy cơ lộ secrets | Không expose công khai |
-| `beans`/`mappings` | Sơ đồ ứng dụng, routes/filters | Hạn chế đặc quyền |
-| `httpexchanges` | Thông tin HTTP exchanges | Chỉ OPS, scrub headers/tokens |
-| `loggers` | Có thể thay runtime log level | Quyền thay đổi và audit, CSRF theo credential model |
-| `shutdown` | Có thể dừng service | Mặc định không enable/expose |
-| `heapdump`/`threaddump` | Nội dung bộ nhớ/threads nhạy cảm | Không public, đặc quyền cao |
+| `health` | Can reveal dependency statuses/details | Permit aggregate status on approved networks; hide details |
+| `info` | Reveals version/build/commit info | Restrict to OPS or expose minimal public metadata |
+| `prometheus` | Internal traffic and business metrics | Scraper auth, network isolation, `no-store` |
+| `metrics` | Metric names and values | OPS only, rate limited |
+| `env`/`configprops` | Configuration values, secret exposure risk | Never expose publicly |
+| `beans`/`mappings` | Application wiring, routes, filters | Strictly privileged access |
+| `httpexchanges` | HTTP request/response traces | OPS only, scrub headers and tokens |
+| `loggers` | Modifies runtime log levels | Strict write auth, audit trail, credential-matched CSRF |
+| `shutdown` | Halts the service | Disabled and unexposed by default |
+| `heapdump`/`threaddump` | Sensitive memory/thread contents | Never public, highest privilege |
 
-Header `nosniff` không khiến `heapdump` an toàn khi public. Trước hết phải loại khỏi exposure hoặc chặn mạng/authorization.
+Adding `nosniff` does not make a public `heapdump` safe. Prevent exposure first, backed by network isolation and strict authorization.
 
-## 11. Spring Boot management cổng riêng: cấu hình mẫu
+## 11. Sample Split-Port Management Configuration in Spring Boot
 
 ```properties
 # Main application.
 server.port=8080
 
-# Management listener riêng.
+# Dedicated management listener.
 management.server.port=9090
 management.server.address=127.0.0.1
 management.endpoints.web.base-path=/actuator
@@ -313,95 +313,95 @@ management.endpoint.health.show-details=never
 management.endpoint.health.show-components=never
 ```
 
-`management.server.address=127.0.0.1` chỉ phù hợp nếu scraper/sidecar ở cùng host hoặc network namespace. Khi metrics server nằm pod khác, cần bind phù hợp và **NetworkPolicy/firewall/mTLS**, không public port.
+Binding `management.server.address=127.0.0.1` only works if the scraper or sidecar runs on the same host or network namespace. If Prometheus runs in another pod, bind an internal interface secured by **NetworkPolicy, firewalls, and mTLS** rather than opening the port publicly.
 
-Spring Boot cho phép `management.server.ssl.*` khi cổng management khác main port. Chỉ tách TLS không có nghĩa đủ authentication; internal HTTP cần mạng tin cậy hay mTLS ở mesh khi thiết kế yêu cầu.
+Spring Boot supports `management.server.ssl.*` on separate management ports. Transport encryption alone is not caller authentication; combine internal HTTP security with trusted network boundaries or service-mesh mTLS as required.
 
-### 11.1. Luôn thử hai contexts
+### 11.1. Always Verify Both Contexts
 
-- `server.port` có bảo vệ `/api/**` và `/admin/**` đúng không?
-- `management.server.port` có đúng OPS rules/headers không?
-- `/actuator/env` có bị giới hạn exposure không?
-- Management health 503 còn phản ánh trạng thái đúng không?
-- Ingress có vô tình publish port 9090 hoặc route `/actuator/**` ra Internet không?
-- Error responses từ từng listener có no-store/nosniff và không rò thông tin không?
+- Does `server.port` properly protect `/api/**` and `/admin/**`?
+- Does `management.server.port` enforce OPS authorization and headers?
+- Is `/actuator/env` unexposed or blocked?
+- Does management `health` return `503` accurately when `DOWN`?
+- Could ingress accidentally publish port `9090` or route `/actuator/**` to the Internet?
+- Do error responses from both listeners emit `no-store`/`nosniff` without leaking internals?
 
-## 12. Liveness/readiness khi management ở cổng khác
+## 12. Liveness and Readiness Probes When Management Uses a Separate Port
 
-Một liveness probe trên management 9090 có thể trả OK trong khi main web server 8080 không nhận kết nối. Spring Boot 3.5 cho phép thêm health group paths vào main port:
+A liveness probe on management port `9090` can still return `OK` even if the main web server on `8080` stops accepting traffic. Spring Boot 3.5 supports adding probe paths onto the main port:
 
 ```properties
 management.endpoint.health.probes.enabled=true
 management.endpoint.health.probes.add-additional-paths=true
 ```
 
-Khi bật, thường có `/livez` và `/readyz` ở main port. **Những path này không nằm dưới `/actuator/**` theo string matching thông thường**, nên phải kiểm tra security chain/matcher và headers của main port.
+When enabled, `/livez` and `/readyz` are typically exposed on the main port. **These paths do not match `/actuator/**` via plain string patterns**, so inspect the main port's security matchers and response headers.
 
-Spring Boot có `EndpointRequest.toAdditionalPaths(...)` cho một số additional paths; không mở `/**` với `permitAll` chỉ để Kubernetes probes không bị 403. Liveness không nên phụ thuộc mọi hệ thống ngoài vì có thể gây restart dây chuyền; readiness dùng policy khác theo nhu cầu service.
+Spring Boot provides `EndpointRequest.toAdditionalPaths(...)` for additional probe paths; never permit `/**` just so Kubernetes probes stop returning `403`. Liveness probes should avoid depending on external dependencies that cause cascading restarts, while readiness follows your traffic-serving policy.
 
-## 13. Header cache: giữ no-store mà không phá static assets
+## 13. Cache Headers: Keep `no-store` Without Breaking Static Assets
 
-`Cache-Control: no-store` thường phù hợp cho:
+`Cache-Control: no-store` is normally required for:
 
-- `/api/me`, `/admin/dashboard` và HTML chứa dữ liệu riêng tư.
-- Token/CSRF endpoints, admin export CSV, internal audit API.
-- Management metrics/env/logs và health có yêu cầu freshness.
+- `/api/me`, `/admin/dashboard`, and HTML carrying private data.
+- Token/CSRF endpoints, CSV admin exports, and internal audit APIs.
+- Management metrics, env, logs, and freshness-sensitive health endpoints.
 
-Các hashed assets như `/assets/app.a1b2c3.js` có thể dùng cache mạnh vì không chứa dữ liệu user và URL thay đổi theo version. Controller có thể set `Cache-Control` riêng và Spring Security thường không ghi đè chủ động, nên test từng loại response.
+Content-hashed static assets such as `/assets/app.a1b2c3.js` carry no user-specific data and change URLs per version, so long-lived caching works safely. Controllers and resource handlers can emit explicit `Cache-Control` headers that Spring Security preserves; test each response category.
 
-**Không cấu hình** `headers(cache -> cache.disable())` trên tất cả chains để “cho static cache”, vì có thể làm user data/Actuator mất baseline. Và `no-store` tại origin không đủ nếu CDN đã lưu bản private từ cấu hình cũ; cần edge bypass và purge khi phù hợp.
+**Never** configure `headers(cache -> cache.disable())` globally across all chains just "for static caching," as that drops the baseline on private APIs and Actuator. Also note that adding `no-store` at the origin will not purge previously cached copies at a CDN—bypass and purge shared caches too.
 
-## 14. HSTS: theo hostname, không theo endpoint path
+## 14. HSTS Applies per Hostname, Not per Endpoint Path
 
-`Strict-Transport-Security` chỉ được browser học từ HTTPS hợp lệ. Một response HTTPS ở `app.example.test/admin` có thể tạo HSTS cho cả hostname `app.example.test`, không chỉ `/admin`. Với management ở `ops.example.test`, cần đánh giá host này riêng, hoặc ảnh hưởng từ parent `includeSubDomains`.
+Browsers only accept `Strict-Transport-Security` over valid HTTPS connections. An HTTPS response from `app.example.test/admin` establishes HSTS for the entire `app.example.test` hostname, not just `/admin`. If management lives on `ops.example.test`, evaluate that host separately along with any parent `includeSubDomains` impact.
 
-Chọn **một nơi chịu trách nhiệm HSTS**: Spring Security (nếu biết effective external scheme qua proxy tin cậy) hoặc TLS edge. Không thêm cùng policy khác nhau ở Spring và NGINX rồi để browser xử lý ngẫu nhiên.
+Designate **one HSTS owner**: either Spring Security (receiving accurate external scheme via trusted proxy headers) or the TLS edge. Never emit competing HSTS headers in both Spring and NGINX.
 
-Nếu TLS kết thúc ở NGINX nhưng upstream HTTP, Spring có thể không biết external HTTPS nếu forwarded headers chưa được xử lý. Không tin `X-Forwarded-Proto: https` do Internet client tự gửi. Proxy phải xóa/ghi đè headers không đáng tin trước khi chuyển tới origin.
+When TLS terminates at NGINX and forwards plain HTTP upstream, Spring will not detect external HTTPS unless forwarded headers are properly configured. Never trust client-supplied `X-Forwarded-Proto: https` from the Internet; the proxy must strip and overwrite untrusted forwarding headers.
 
-Đừng bật `preload` hoặc `includeSubDomains` nếu các ops/legacy subdomains chưa sẵn sàng HTTPS. Một HTTP-only management listener nội bộ không phải lý do để gửi HSTS qua HTTP rồi cho rằng browser đã được bảo vệ.
+Do not enable `preload` or `includeSubDomains` until every ops or legacy subdomain supports HTTPS. Likewise, emitting HSTS over plain HTTP on an internal management listener offers zero browser protection.
 
-## 15. CSP và frame policy: khác nhau giữa admin HTML và Actuator JSON
+## 15. CSP and Framing Policies: Admin HTML vs. Actuator JSON
 
-### 15.1. HTML admin cần CSP thực sự hoạt động
+### 15.1. Admin HTML Needs a Working CSP
 
-Ví dụ HTML admin với scripts/styles cùng origin:
+Example admin HTML policy for same-origin scripts and styles:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-Nội dung này là một **policy mẫu**. Nếu SPA dùng WebSocket, CDN fonts hoặc inline scripts với nonce/hash, cần mở `connect-src`/`font-src`/`script-src` hẹp theo tài nguyên thật. Nên thử `Content-Security-Policy-Report-Only` trước khi enforce, dùng báo cáo từ browser để tránh làm hỏng giao diện.
+This is an **illustrative baseline**. If an SPA uses WebSockets, CDN fonts, or nonce/hash-protected inline scripts, extend `connect-src`, `font-src`, or `script-src` narrowly for real assets. Start in `Content-Security-Policy-Report-Only` mode and inspect violation reports before enforcing so you do not break the admin UI.
 
-### 15.2. CSP trên Actuator JSON không cấp quyền
+### 15.2. CSP on Actuator JSON Grants No Data Protection Against API Callers
 
-`Content-Security-Policy: default-src 'none'` có thể là baseline bảo thủ trên response management, nhưng với API JSON hoặc metrics text nó **không ngăn** caller đọc dữ liệu qua HTTP. Phải có exposure, authentication, network policies, owner/tenant authorization nếu endpoint chứa dữ liệu nhiều tenant.
+`Content-Security-Policy: default-src 'none'` serves as a conservative baseline on management responses, yet **never prevents HTTP callers** from reading JSON or metrics text. Enforce minimal exposure, authentication, network rules, and tenant authorization if endpoints expose multi-tenant data.
 
-`X-Frame-Options: DENY` hoặc `frame-ancestors 'none'` chủ yếu chống clickjacking khi trang HTML được browser render. Nếu Actuator có custom UI HTML, cần policy theo UI đó thay vì mặc định “Actuator chỉ JSON”.
+`X-Frame-Options: DENY` and `frame-ancestors 'none'` prevent clickjacking on browser-rendered HTML. If Actuator exposes custom HTML UIs, apply an HTML-appropriate policy instead of assuming "Actuator is JSON-only."
 
-### 15.3. Hai CSP headers có thể làm trang bị chặn
+### 15.3. Duplicate CSP Headers Can Break Pages
 
-Nếu Spring thêm CSP `script-src 'self'` mà proxy thêm CSP `default-src 'none'`, browser có thể thực thi **cả hai**, khiến script bị chặn. Đừng xem “hai header đều hợp lệ” là an toàn. Chỉ định nơi sở hữu CSP cho HTML, kiểm tra headers cuối trên public HTTPS, và loại/điều chỉnh chính sách trùng theo thiết kế.
+If Spring emits `script-src 'self'` while a proxy adds `default-src 'none'`, browsers enforce **the intersection of both headers**, blocking legitimate scripts. Never treat "two valid headers" as extra security. Assign a single owner for HTML CSP, inspect final headers on public HTTPS, and eliminate unintended duplicates.
 
-## 16. MIME, nosniff và response tải tệp
+## 16. MIME Types, `nosniff`, and File Downloads
 
-`X-Content-Type-Options: nosniff` không thay `Content-Type`. Các endpoint khác nhau có media type riêng:
+`X-Content-Type-Options: nosniff` does not substitute for setting an accurate `Content-Type`. Different endpoints require distinct media types:
 
-| Endpoint | Response thường gặp | Kiểm thử thêm |
+| Endpoint | Typical Response | Additional Checks |
 | --- | --- | --- |
-| `/api/users/me` | `application/json` | Không rò data qua cache/JSONP |
-| `/admin/dashboard` | `text/html` | CSP, no-store, frame protections |
-| `/actuator/health` | Actuator JSON media type | Không đổi thành text/html vì error renderer |
-| `/actuator/prometheus` | Prometheus exposition text | Scraper chấp nhận media type/encoding |
-| `/admin/export.csv` | `text/csv` | `Content-Disposition`, no-store, auth |
-| `/actuator/heapdump` nếu enable | Binary download | Quyền rất cao, no-store, không public |
+| `/api/users/me` | `application/json` | Prevent cache leaks / JSONP risks |
+| `/admin/dashboard` | `text/html` | CSP, `no-store`, frame protections |
+| `/actuator/health` | Actuator JSON media type | Avoid error renderers rewriting to `text/html` |
+| `/actuator/prometheus` | Prometheus exposition text | Confirm scraper accepts media type/encoding |
+| `/admin/export.csv` | `text/csv` | `Content-Disposition`, `no-store`, auth |
+| `/actuator/heapdump` (if enabled) | Binary download | Highest privilege, `no-store`, never public |
 
-Với download, `Content-Disposition: attachment` có thể thích hợp, nhưng không bật attachment cho toàn bộ Actuator JSON hoặc Prometheus; client monitoring có thể không tương thích. Mọi định danh file/tên tải xuống phải được escape/validate theo chuẩn tránh response splitting.
+`Content-Disposition: attachment` fits file downloads like CSV exports or dumps, yet should not be added globally to Actuator JSON or Prometheus scrapes, which monitoring clients parse inline. Validate and sanitize filenames to prevent header/response splitting.
 
-## 17. CORS của main API và management phải tách riêng
+## 17. Separate Main API CORS from Management CORS
 
-Spring Boot Actuator hỗ trợ CORS khi cấu hình origins; mặc định không tự mở cho mọi origin. Ví dụ **chỉ khi OPS có browser console cross-origin hợp lệ**:
+Spring Boot Actuator supports CORS configuration when explicitly enabled, keeping cross-origin access disabled by default. Configure it **only when an approved cross-origin browser ops console requires it**:
 
 ```properties
 management.endpoints.web.cors.allowed-origins=https://ops-ui.example.test
@@ -409,47 +409,47 @@ management.endpoints.web.cors.allowed-methods=GET
 management.endpoints.web.cors.allowed-headers=Authorization
 ```
 
-Nếu không có browser gọi Actuator cross-origin, nên giữ CORS tắt. Prometheus/sidecar/curl không cần CORS để gọi HTTP API; chúng cần authentication và network route.
+Without a cross-origin browser client, leave management CORS disabled. Prometheus, sidecars, and `curl` do not use CORS—they rely on authentication and network connectivity.
 
-**CORS không phải authentication.** Một CORS allowlist không ngăn một HTTP client ngoài browser gọi endpoint. Một frontend được phép gọi `https://app.example.test/api/**` không mặc nhiên được gọi `/actuator/**`.
+**CORS is not authentication.** A CORS allowlist never blocks non-browser HTTP clients. Likewise, a frontend origin authorized for `https://app.example.test/api/**` must not automatically gain CORS access to `/actuator/**`.
 
-### 17.1. CORS preflight và cache
+### 17.1. CORS Preflight and Caching
 
-Khi thực sự có browser OPS UI:
+When a browser ops UI genuinely uses cross-origin Actuator calls:
 
-- Kiểm tra `OPTIONS` preflight từ origin được phép và bị từ chối từ origin khác.
-- Không dùng `Access-Control-Allow-Origin: *` cùng credentials.
-- Nếu response theo Origin, `Vary: Origin` và CDN cache key phải đúng.
-- CORS preflight pass nhưng actual GET không có role OPS vẫn phải bị từ chối.
-- Đừng `permitAll` mọi endpoint chỉ để preflight không 401/403; xử lý CORS ở thứ tự thích hợp.
+- Verify `OPTIONS` preflight succeeds for approved origins and fails for others.
+- Never pair `Access-Control-Allow-Origin: *` with credentials.
+- Emit `Vary: Origin` and ensure CDN cache keys account for `Origin`.
+- Ensure a passing preflight still results in `401`/`403` when the actual `GET` lacks `ROLE_OPS`.
+- Never use `permitAll()` on endpoints just to let preflights pass; integrate CORS at the proper filter order.
 
-## 18. CSRF với operation thay đổi trạng thái
+## 18. CSRF on Mutating Management Operations
 
-Actuator chủ yếu dùng read endpoints, nhưng một số operation như thay đổi log level hoặc shutdown có thể dùng POST/PUT/DELETE khi đã expose và enable. Spring Security có CSRF mặc định đối với unsafe methods.
+Most Actuator endpoints are read-only, yet enabled operations such as modifying log levels (`loggers`) or triggering `shutdown` accept `POST`/`PUT`/`DELETE`. Spring Security enforces CSRF protection on unsafe methods by default.
 
-| Mô hình | Quyết định CSRF |
+| Model | CSRF Decision |
 | --- | --- |
-| Admin HTML dựa trên cookie/session | Giữ CSRF trên state-changing methods |
-| Machine-to-machine OPS với mTLS/bearer header, không browser ambient credentials | Có thể xem xét ngoại lệ hẹp trên chain OPS sau security review |
-| Actuator chỉ expose GET `health/info/prometheus` | Giữ defaults; không cần nới unsafe operations |
-| Endpoint loggers/shutdown được mở có chủ đích | Auth mạnh, audit, network isolation và kiểm tra CSRF theo client |
+| Cookie/session-backed admin HTML | Keep CSRF enforced on all state-changing methods |
+| Machine-to-machine OPS via mTLS or bearer header (no ambient browser cookies) | Narrow CSRF exemption on the OPS chain only after security review |
+| Actuator exposing only GET `health`/`info`/`prometheus` | Keep defaults; no need to relax unsafe operations |
+| Intentionally exposed `loggers`/`shutdown` | Strong auth, audit logging, network isolation, and client-matched CSRF checks |
 
-Đừng tắt toàn bộ `csrf.disable()` để sửa `403` của endpoint loggers. Trước tiên xác định 403 đến từ **CSRF**, **thiếu role OPS**, hay proxy policy. Ngay cả khi một operation đã qua CSRF, vẫn phải phân quyền và audit thay đổi.
+Never call `csrf.disable()` globally to silence a `403` on `/actuator/loggers`. First diagnose whether the `403` stems from **missing CSRF token**, **missing `ROLE_OPS`**, or a **proxy rule**. Even when CSRF passes, enforce strict authorization and auditing.
 
-## 19. Reverse proxy, duplicate headers và early error responses
+## 19. Reverse Proxies, Duplicate Headers, and Early Error Responses
 
-Một client nhận response cuối theo chuỗi:
+Clients receive the final response across a multi-hop chain:
 
 ```text
-App/Actuator → container → internal proxy → TLS edge/CDN → client
+App/Actuator -> container -> internal proxy -> TLS edge/CDN -> client
 ```
 
-TLS edge có thể thêm HSTS, xóa CSP, thay Cache-Control hoặc trả `502` trước khi Spring nhận request. Phải kiểm chứng **ai sở hữu từng header** trên response cuối.
+The TLS edge can inject HSTS, strip CSP, rewrite `Cache-Control`, or return `502` before Spring ever sees the request. Verify **who owns every header** on the wire-level edge response.
 
-### 19.1. Cấu hình NGINX minh họa cho HTTPS edge
+### 19.1. Illustrative NGINX Configuration for an HTTPS Edge
 
 ```nginx
-# Mẫu staging: TLS edge làm owner HSTS.
+# Staging example: TLS edge owns HSTS.
 server {
     listen 443 ssl;
     server_name app.example.test;
@@ -457,7 +457,7 @@ server {
     ssl_certificate     /path/to/staging-fullchain.pem;
     ssl_certificate_key /path/to/staging-private-key.pem;
 
-    # HSTS trên HTTPS, kể cả edge-generated error responses.
+    # Emit HSTS over HTTPS, including edge-generated error responses.
     add_header Strict-Transport-Security "max-age=300" always;
 
     location / {
@@ -465,42 +465,42 @@ server {
         proxy_set_header Host app.example.test;
         proxy_set_header X-Forwarded-Proto https;
 
-        # Không nhân đôi HSTS nếu origin đã có.
+        # Avoid duplicating HSTS if the origin already emits one.
         proxy_hide_header Strict-Transport-Security;
     }
 }
 ```
 
-Đây không phải production-ready TLS config: còn cần TLS versions/certificate renewal, default virtual host, ACL/mTLS, rate limits, timeouts và forwarded-header trust boundary. **Không expose management HTTP port 9090 lên public edge** nếu chưa có nhu cầu và review.
+This is not a complete production TLS configuration—it omits TLS version/cipher hardening, certificate renewal, default catch-all virtual hosts, ACLs/mTLS, rate limits, timeouts, and forwarded-header trust boundaries. **Never expose management port `9090` through the public edge** without an explicit requirement and review.
 
-### 19.2. NGINX add_header inheritance
+### 19.2. NGINX `add_header` Inheritance
 
-`add_header ... always` giúp thêm header cho nhiều status codes kể cả 4xx/5xx, nhưng **các location/block khác có `add_header` riêng có thể làm thay đổi inheritance**. Test `200`, `302`, `401`, `403`, `404` và `502` ở thực tế. Không chỉ đọc config rồi kết luận edge-generated errors có HSTS.
+Using `add_header ... always` covers many error statuses (`4xx`/`5xx`), yet **any nested `location` block declaring its own `add_header` overrides inherited parent headers**. Test `200`, `302`, `401`, `403`, `404`, and `502` live rather than assuming from config files that edge errors include HSTS.
 
-Không thêm global `Content-Security-Policy: default-src 'none'` trên mọi path vì có thể làm hỏng HTML admin. Giữ CSP theo nội dung; nếu edge cần frame protection baseline, kiểm tra với policy tại app để tránh trùng/mâu thuẫn.
+Never apply a global `Content-Security-Policy: default-src 'none'` across every path if admin HTML runs on the same host. Scope CSP to content type, and reconcile edge baseline frame headers with application policies to prevent duplicates or conflicts.
 
-### 19.3. Cẩn trọng Cache-Control ở CDN
+### 19.3. Watch CDN `Cache-Control` Overrides
 
-Một `Cache-Control: no-store` của origin vẫn có thể bị CDN override bởi rule cấu hình. Kiểm tra với user A và B, với tài nguyên riêng và `Vary` cần thiết. Nếu từng có cache leak, việc sửa origin chưa gỡ bản dữ liệu đã nằm trong shared cache; phải có kế hoạch purge/expiry an toàn.
+Even when the origin emits `Cache-Control: no-store`, misconfigured CDN rules can still cache responses. Test private endpoints with User A and User B and verify `Vary` behavior. If a cache leak occurs, fixing origin headers alone will not clear already-cached objects—purge the CDN cache cleanly.
 
-## 20. Status và header không nhất thiết có cùng nguồn
+## 20. HTTP Status and Headers Do Not Always Share the Same Source
 
-| HTTP status | Tầng có thể phát | Kiểm tra |
+| HTTP Status | Possible Originating Layer | What to Check |
 | --- | --- | --- |
-| `200` health | Actuator | Chỉ status tối thiểu, headers theo policy |
-| `503` health DOWN | Actuator | Header/cache không lộ internals |
-| `401` | Authentication entry point | `WWW-Authenticate`/login redirect đúng, không lộ token |
-| `403` | Authorization/CSRF/WAF | Phân biệt nguồn và không lộ dữ liệu |
-| `404` | Endpoint không expose, sai path, edge | Không tự mở endpoint chỉ vì 404 |
-| `400` | HTTP firewall/parser | Selected chain headers có thể chưa chạy |
-| `502`/`503` | Edge/upstream | Spring có thể chưa nhận request |
-| `302` | Login/HTTPS redirect | Location đúng host/scheme, không cache nhầm |
+| `200` health | Actuator | Minimal status payload; expected baseline headers |
+| `503` health `DOWN` | Actuator | Headers and `no-store` intact; no internals leaked |
+| `401` | Authentication entry point | Valid `WWW-Authenticate` or login redirect; no leaked tokens |
+| `403` | Authorization / CSRF / WAF | Identify rejecting layer; no data leak |
+| `404` | Unexposed endpoint, bad path, or edge | Never expose endpoints just to clear a 404 |
+| `400` | HTTP firewall / request parser | Selected security chain headers might not run |
+| `502`/`503` | Edge / upstream failure | Spring might not have received the request |
+| `302` | Login or HTTPS redirect | Accurate `Location` host/scheme; never cache improperly |
 
-Một response thiếu CSP hoặc HSTS **không chứng minh security chain lỗi** nếu request bị proxy reject sớm. Đồng thời, không dùng lý do “đó là proxy 502” để bỏ qua header/cache/TLS policies của edge.
+A response missing CSP or HSTS **does not automatically mean Spring's security chain failed** if an upstream proxy rejected the request early. Equally, "it was an edge `502`" never excuses skipping baseline edge header, cache, and TLS checks.
 
-## 21. Servlet: kiểm thử MockMvc cho cả Actuator và admin
+## 21. Servlet: Testing Both Actuator and Admin with `MockMvc`
 
-Giả định sử dụng cấu hình `ServletMainAndManagementSecurity` ở mục 8, Actuator expose `health,info` và ứng dụng có `GET /public/ping`. Test cần dependency `spring-security-test`.
+Assuming `ServletMainAndManagementSecurity` from Section 8, Actuator exposing `health,info`, and `GET /public/ping` existing, add `spring-security-test`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -561,19 +561,19 @@ class ServletHeadersIntegrationTest {
 }
 ```
 
-**Điều kiện:** health status UP; khi DOWN có thể là 503. `@AutoConfigureMockMvc` phải tích hợp Spring Security filters. Test này chỉ chạy mock HTTP, không kiểm tra port riêng/TLS/CDN. `@WithMockUser` hoặc `user(...)` dùng danh tính giả kiểm tra authorization; không thay HTTP login production.
+**Conditions:** assumes health status is `UP` (returns `503` when `DOWN`), and `@AutoConfigureMockMvc` wires Spring Security filters. This exercises mock HTTP only—it does not verify separate management ports, TLS, or CDNs. `@WithMockUser` and `user(...)` supply synthetic test identities for authorization checks and never substitute for real production login verification.
 
-### 21.1. Khi Actuator không expose env
+### 21.1. When Actuator Does Not Expose `env`
 
-Với `management.endpoints.web.exposure.include=health,info`, `/actuator/env` không được truy xuất dữ liệu. Status cụ thể có thể là 401/403/404 tùy security matcher, fallback chain và error mapping. Invariant là **không lộ environment data**, không nhất thiết “đúng 404” trên mọi cấu hình.
+With `management.endpoints.web.exposure.include=health,info`, `/actuator/env` must not return environment properties. Depending on matchers, fallback rules, and error mappings, the exact status may be `401`, `403`, or `404`. The security invariant is **no environment data exposed**, not necessarily an exact `404` across every configuration.
 
-### 21.2. Không assert HSTS trong MockMvc HTTP thường
+### 21.2. Do Not Assert Edge-Owned HSTS in Plain `MockMvc`
 
-HSTS mặc định gắn với HTTPS. MockMvc có thể mô phỏng `secure(true)` nhưng không thực hiện TLS handshake. Nếu HSTS do edge làm owner, MockMvc sẽ không thấy header đó; test HSTS trên public HTTPS staging.
+HSTS applies only to HTTPS responses. While `MockMvc` can mock `secure(true)`, it performs no TLS handshake, and if the TLS edge owns HSTS, `MockMvc` will not observe that header. Verify HSTS against public HTTPS staging.
 
-## 22. WebFlux: kiểm thử WebTestClient
+## 22. WebFlux: Testing with `WebTestClient`
 
-Đối với cấu hình `ReactiveMainAndManagementSecurity` mục 9:
+Testing `ReactiveMainAndManagementSecurity` from Section 9:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -625,216 +625,216 @@ class ReactiveHeadersIntegrationTest {
 }
 ```
 
-**Lưu ý:** `@AutoConfigureWebTestClient` có thể bind vào mock WebFlux application context, không nhất thiết vào HTTP server thật. Nếu cần xác minh management 9090 hoặc Netty parsing, dùng `@SpringBootTest(RANDOM_PORT)` và `WebTestClient.bindToServer()` hoặc một E2E môi trường có cổng management đã biết.
+**Note:** `@AutoConfigureWebTestClient` binds to a mock WebFlux context rather than a real HTTP server. To test management port `9090` or Netty HTTP parsing, use `@SpringBootTest(RANDOM_PORT)` with `WebTestClient.bindToServer()` or run against an environment exposing the management port.
 
-### 22.1. Kiểm tra Actuator links và custom base path
+### 22.1. Test Actuator Links and Custom Base Paths
 
-`EndpointRequest.toAnyEndpoint()` hỗ trợ Actuator endpoint mappings, bao gồm links endpoint theo Javadoc. Khi đổi `management.endpoints.web.base-path=/manage`, test URLs thực và chain match; không chỉ assume mọi Actuator response vẫn ở `/actuator/**`.
+`EndpointRequest.toAnyEndpoint()` covers Actuator endpoint mappings including the links endpoint per its Javadoc. Whenever changing `management.endpoints.web.base-path=/manage`, test real URLs and chain matching rather than assuming Actuator always lives under `/actuator/**`.
 
-## 23. Test trên HTTP server thật, hai cổng và TLS proxy
+## 23. Testing Against a Real HTTP Server, Dual Ports, and a TLS Proxy
 
-Với staging chạy main 8080, management 9090:
+For staging running main on `8080` and management on `9090`:
 
 ```bash
-# Main API public.
+# Public main API.
 curl --silent --show-error \
   --dump-header - --output /dev/null \
   'http://127.0.0.1:8080/public/ping'
 
-# Management health: xem status lẫn headers.
+# Management health: inspect both status and headers.
 curl --silent --show-error \
   --dump-header - --output /dev/null \
   'http://127.0.0.1:9090/actuator/health'
 
-# Management info: caller thiếu OPS phải bị từ chối.
+# Management info: caller lacking OPS must be denied.
 curl --silent --show-error \
   --dump-header - --output /dev/null \
   'http://127.0.0.1:9090/actuator/info'
 
-# Public HTTPS admin: kiểm chứng certificate/Location/HSTS/CSP.
+# Public HTTPS admin: check certificate, Location, HSTS, and CSP.
 curl --silent --show-error \
   --dump-header - --output /dev/null \
   'https://app.example.test/admin/dashboard'
 ```
 
-Các lệnh không gửi credentials thật. Khi test operator auth, dùng identity test và secret injection an toàn; không in Authorization, cookie hay CSRF token trong console/CI logs. Không dùng `--insecure` để né lỗi certificate.
+These commands send no real credentials. When testing operator auth, use test identities with safe secret injection, never printing `Authorization`, cookies, or CSRF tokens into console or CI logs. Never pass `--insecure` to mask certificate failures.
 
-### 23.1. So header inventory qua nhiều hop
+### 23.1. Comparing Header Inventories Across Hops
 
-| Kiểm tra | Origin main | Origin management | TLS edge |
+| Check | Main Origin | Management Origin | TLS Edge |
 | --- | --- | --- | --- |
-| Đúng TCP port | 8080 | 9090 | 443 hoặc ingress port |
-| `X-Content-Type-Options` | Theo main chain | Theo management chain/context | Có bị đổi không |
-| `Cache-Control` | Private no-store | Operational no-store | Có shared-cache không |
-| `Content-Security-Policy` | HTML admin policy | JSON/ops policy nếu dùng | Có bị thêm policy trùng không |
-| HSTS | Có thể vắng vì origin HTTP | Có thể vắng vì management HTTP | Có và đúng khi public HTTPS |
-| CORS | Frontend allowlist | OPS UI allowlist hoặc tắt | Không wildcard auth |
-| Auth | APP_ADMIN/user | OPS/machine | Không bypass/forward sai |
-| Errors | 401/403/404 | 401/403/503 | 502/503 và security baseline |
+| Target TCP port | 8080 | 9090 | 443 or ingress port |
+| `X-Content-Type-Options` | Main chain policy | Management chain/context policy | Unmodified? |
+| `Cache-Control` | Private `no-store` | Operational `no-store` | Shared-cache bypassed? |
+| `Content-Security-Policy` | Admin HTML policy | JSON/ops policy if applied | Any conflicting duplicates added? |
+| HSTS | Absent if origin is HTTP | Absent if management is HTTP | Present and exact on public HTTPS |
+| CORS | Frontend allowlist | OPS UI allowlist or off | No wildcard auth |
+| Auth | `APP_ADMIN` / user | `OPS` / machine | No bypass or misforwarded identity |
+| Errors | `401`/`403`/`404` | `401`/`403`/`503` | `502`/`503` keep baseline headers |
 
-### 23.2. Test từ mạng không được phép
+### 23.2. Test from an Untrusted Network
 
-Từ một client staging nằm ngoài mạng quản trị, thử truy cập port 9090. Nó phải bị network layer chặn hoặc bị policy auth nghiêm ngặt, tùy thiết kế. Một cổng “khác 8080” không tự đóng trên Internet.
+From a client outside the management network, attempt to reach port `9090`. It must be blocked at the network layer or strictly denied by auth policy, depending on architecture. Simply picking "a port other than `8080`" does not close access from the Internet.
 
-### 23.3. Test Kubernetes probes trên main port
+### 23.3. Test Kubernetes Probes on the Main Port
 
-Khi bật `management.endpoint.health.probes.add-additional-paths=true`, kiểm tra `/livez` và `/readyz` ở 8080. Nếu 403 do fallback denyAll, chỉ sửa rule dành cho additional health paths sau khi review, **không** mở `/**` hay `/actuator/**` công khai.
+When `management.endpoint.health.probes.add-additional-paths=true` is enabled, test `/livez` and `/readyz` on port `8080`. If a fallback `denyAll` returns `403`, permit only the additional health paths after review—**never** expose `/**` or `/actuator/**` publicly.
 
-## 24. Chẩn đoán xung đột headers
+## 24. Troubleshooting Header Conflicts
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 | --- | --- | --- |
-| Main API có nosniff, Actuator không | Khác chain/context hoặc edge strip | Xác minh chain/port/headers cuối |
-| Actuator health 200 nhưng không cache headers | Ignore bypass hoặc controller/proxy override | Truy nguồn response |
-| Actuator info anonymous 200 | PermitAll quá rộng, Boot auto-config backoff | Kiểm tra custom chains/EndpointRequest |
-| Admin HTML không tải JS | CSP default-src none quá chặt | Browser console và policy trùng |
-| HTTPS 502 thiếu HSTS | Response do edge tạo, không phải Spring | NGINX add_header always/inheritance |
-| HSTS hai lần, khác max-age | Edge và Spring cùng owner | Gỡ một chính sách, test final headers |
-| HTTP management có HSTS | Phát header không đúng transport context | Browser không tin HTTP HSTS |
-| 403 khi PUT/POST Actuator | CSRF hoặc role OPS | Phân loại security exception |
-| /livez bị 403 | Additional path không được main chain permit | EndpointRequest additional paths |
-| metrics bị CDN cache | No-store/bypass rule sai | CDN rules/headers và purge |
-| Admin nghiệp vụ đọc được actuator | Role scopes bị gộp hoặc management route public | Tách OPS/APP_ADMIN, exposure và ACL |
-| Set-Cookie xuất hiện trên mgmt port | Same-host cookies không scope theo port | Đổi hostname/auth mechanism/cookie scope |
-| CORS error ở browser OPS UI | CORS disabled, preflight/auth/edge | Test Origin và actual request |
-| 404 cho env sau hardening | Endpoint không expose | Đó có thể là đúng, không bật expose để sửa |
-| Management health OK nhưng main app lỗi | Separate web context/port | Kiểm tra probes trên main port |
+| Main API sends `nosniff`, Actuator does not | Separate chain/context or edge stripping | Verify active chain, port, and final headers |
+| Actuator health `200` lacks cache headers | `ignoring` bypass or controller/proxy override | Trace response origin |
+| Actuator `info` returns `200` anonymously | Overbroad `permitAll` or Boot auto-config backoff | Inspect custom chains and `EndpointRequest` |
+| Admin HTML fails to load JS | Overly strict `default-src 'none'` CSP | Check browser console and duplicate policies |
+| HTTPS `502` lacks HSTS | Edge-generated error skipped Spring | Inspect NGINX `add_header ... always` inheritance |
+| Duplicate HSTS with differing `max-age` | Edge and Spring both emit HSTS | Remove one owner and verify final headers |
+| HTTP management emits HSTS | Header emitted over plain HTTP transport | Browsers ignore HSTS over HTTP |
+| `403` on Actuator `PUT`/`POST` | CSRF rejection or missing `ROLE_OPS` | Distinguish security exception cause |
+| `/livez` returns `403` | Additional probe path omitted from main chain | Match `EndpointRequest` additional paths |
+| Metrics cached by CDN | Missing `no-store` or CDN bypass rule | Fix CDN cache rules/headers and purge |
+| Business admin reads Actuator info | Merged roles or exposed management route | Separate `OPS` and `APP_ADMIN`, exposure, and ACLs |
+| `Set-Cookie` leaks to management port | Same-host cookies ignore TCP ports | Separate hostnames, auth mechanisms, or cookie scope |
+| CORS failure in browser ops UI | CORS disabled, preflight auth failure, or edge stripping | Test `OPTIONS` with `Origin` and follow-up request |
+| `404` on `env` after hardening | Endpoint unexposed | Expected behavior; never expose it to "fix" 404 |
+| Management health `OK` while main app fails | Separate web context/port | Verify probes on the main port |
 
-## 25. Regression test matrix
+## 25. Regression Test Matrix
 
-| ID | Request/tình huống | Kỳ vọng bảo mật |
+| ID | Request / Scenario | Security Expectation |
 | --- | --- | --- |
-| R01 | GET main public | Response đúng, header baseline |
-| R02 | GET main private anonymous | 401/login flow, không lộ data |
-| R03 | GET private user hợp lệ | No-store/tenant authz |
-| R04 | GET HTML admin thiếu APP_ADMIN | 401/403, không lộ HTML private |
-| R05 | GET HTML admin có APP_ADMIN | CSP/frame/no-store phù hợp |
-| R06 | OPS-only user gọi business admin | Không tự có APP_ADMIN |
-| R07 | Health anonymous | Chỉ status tối thiểu trong network cho phép |
-| R08 | Health DOWN | 503 hợp lệ, không lộ internals |
-| R09 | Info anonymous | Bị chặn theo policy |
-| R10 | Info OPS | Thành công, headers phù hợp |
-| R11 | APP_ADMIN gọi Actuator không OPS | Không tự có OPS |
-| R12 | Env/heapdump không expose | Không lộ dữ liệu |
-| R13 | Prometheus scraper được phép | Identity/network/caching đúng |
-| R14 | Actuator write không enable | Không thao tác được |
-| R15 | Actuator write dùng cookie thiếu CSRF | Bị CSRF theo policy |
-| R16 | Main/management same port | Matcher đúng, chain fallback tồn tại |
-| R17 | Main/management split port | Mỗi listener có đúng policy |
-| R18 | Management port ngoài mạng | Không public ngoài mục đích |
-| R19 | /livez, /readyz main port | Probe qua matcher đúng, không mở API |
-| R20 | HTTPS app | HSTS một owner, TLS hợp lệ |
-| R21 | HTTP tới edge | Redirect/reject có chủ đích |
-| R22 | CSP HTML admin | Không bị edge áp default-src none ngoài ý định |
-| R23 | JSON/metrics Content-Type | Đúng loại, nosniff |
-| R24 | 401/403 response | Không lộ token/PII, header phù hợp |
-| R25 | Edge 502 | Baseline error headers, không đòi Spring chain |
-| R26 | CORS frontend | Không mở management CORS |
-| R27 | CORS OPS browser | Chỉ origin/method được duyệt, vẫn auth |
-| R28 | Cookie chung hostname khác port | Không dùng port là isolation |
-| R29 | CDN với user A/B | Không shared private cache |
-| R30 | Boot/Security/NGINX upgrade | Tất cả invariants còn đúng |
+| R01 | `GET` main public endpoint | Expected response, baseline headers present |
+| R02 | `GET` main private anonymous | `401` or login redirect, no data leaked |
+| R03 | `GET` private authorized user | `no-store` and tenant authorization enforced |
+| R04 | `GET` admin HTML without `APP_ADMIN` | `401`/`403`, no private HTML leaked |
+| R05 | `GET` admin HTML with `APP_ADMIN` | Expected CSP, frame protection, `no-store` |
+| R06 | `OPS`-only user calls business admin | `OPS` does not imply `APP_ADMIN` |
+| R07 | Anonymous `health` | Minimal aggregate status on permitted networks |
+| R08 | `health` while `DOWN` | `503` valid, no internal details leaked |
+| R09 | Anonymous `info` | Blocked per policy |
+| R10 | `OPS` calls `info` | Succeeds with expected headers |
+| R11 | `APP_ADMIN` calls Actuator without `OPS` | `APP_ADMIN` does not imply `OPS` |
+| R12 | Unexposed `env`/`heapdump` | Zero data leaked |
+| R13 | Authorized Prometheus scraper | Identity, network isolation, `no-store` verified |
+| R14 | Unenabled Actuator write operations | Action rejected |
+| R15 | Cookie-based Actuator write missing CSRF | Blocked by CSRF per policy |
+| R16 | Main/management on same port | Correct matcher order and fallback chain |
+| R17 | Main/management on split ports | Each listener enforces its policy |
+| R18 | Management port probed from external network | Never reachable beyond intended network |
+| R19 | `/livez`, `/readyz` on main port | Probes permitted narrowly without exposing APIs |
+| R20 | HTTPS app | Single HSTS owner, valid TLS |
+| R21 | Plain HTTP to edge | Intentionally redirected or rejected |
+| R22 | Admin HTML CSP | Not broken by unintended edge `default-src 'none'` |
+| R23 | JSON/metrics `Content-Type` | Accurate media type plus `nosniff` |
+| R24 | `401`/`403` responses | No leaked tokens/PII; appropriate headers |
+| R25 | Edge `502` | Baseline edge error headers without needing Spring chain |
+| R26 | Frontend CORS | Does not expose management CORS |
+| R27 | OPS browser CORS | Approved origins/methods only; still authenticated |
+| R28 | Cookie on shared hostname across ports | Ports never relied upon for isolation |
+| R29 | CDN with User A / User B | Zero shared caching of private payloads |
+| R30 | Boot/Security/NGINX upgrade | All invariants remain true |
 
-Một assert “status không phải 200” chưa đủ: cũng phải xác định **handler nhạy cảm không được gọi** và dữ liệu/credentials không bị phản chiếu hoặc cache.
+Asserting "status is not 200" alone is insufficient: also verify **sensitive handlers did not execute** and credentials or private data were neither reflected nor cached.
 
-## 26. Triển khai, canary và rollback
+## 26. Deployment, Canary, and Rollback
 
-1. Inventory các web contexts, Actuator IDs đã expose, ops/admin roles, public domains, TLS termination và header owners.
-2. Khóa version Boot/Security và kiểm tra application type Servlet hay Reactive.
-3. Thiết lập exposure nhỏ nhất, network ACL, auth OPS và fallback denyAll.
-4. Thiết kế CSP theo HTML admin (khởi đầu Report-Only), không áp một CSP cứng cho toàn bộ JSON.
-5. Chọn owner HSTS và bảo đảm no-store/nosniff cho responses đi qua security chain.
-6. Chạy MockMvc/WebTestClient; sau đó test real HTTP main/management ports và edge HTTPS.
-7. So sánh 200/401/403/404/503/502, TLS, cache, cookies, CORS, CSP và no-store.
-8. Canary, quan sát CSP violations, health probe failures, authn/authz errors, cache hit bất thường và header duplication.
-9. Nếu lỗi, sửa **đúng lớp**: matcher, management context, proxy headers, CSP, CORS hoặc session policy — không tắt security filters toàn cục.
-10. Thu hồi cấu hình nới tạm thời, giữ audit decision và các negative regression tests.
+1. Inventory web contexts, exposed Actuator IDs, ops/admin roles, public domains, TLS termination points, and header owners.
+2. Pin Boot/Security versions and verify Servlet vs. Reactive runtime.
+3. Enforce minimal exposure, network ACLs, OPS authentication, and `denyAll` fallback.
+4. Tailor CSP for admin HTML (starting in Report-Only) rather than forcing one rigid CSP across JSON endpoints.
+5. Designate a single HSTS owner and ensure `no-store`/`nosniff` on security-chain responses.
+6. Run `MockMvc`/`WebTestClient` tests, then test live main/management HTTP ports and edge HTTPS.
+7. Verify `200`/`401`/`403`/`404`/`503`/`502`, TLS, caching, cookies, CORS, CSP, and `no-store`.
+8. Canary deploy and monitor CSP violations, probe failures, authn/authz errors, unexpected cache hits, and duplicate headers.
+9. Fix errors at the **right layer**—matchers, management context, proxy headers, CSP, CORS, or session policy—never globally disabling security filters.
+10. Clean up temporary relaxations while preserving audit logs and negative regression tests.
 
-Dừng rollout khi management data được truy cập anonymous ngoài ý định, một user nhận private data của user khác, hoặc management write operation chạy được bởi caller không có OPS quyền.
+Halt rollout immediately if management data becomes anonymously reachable, one user receives another user's cached response, or a non-`OPS` caller triggers a mutating management operation.
 
-## 27. Bài thực hành
+## 27. Hands-On Exercise
 
-Một dịch vụ Spring Boot 3.5 có `/api/**`, `/admin/**` và Actuator được dời sang port 9090. `/admin/dashboard` là HTML có JS. Prometheus scrape metrics trong mạng riêng. NGINX terminate TLS, bổ sung HSTS và một CSP `default-src 'none'` globally. Sau thay đổi, admin UI trắng, management health thiếu nosniff, metrics bị cache và một admin nghiệp vụ đọc được actuator info.
+A Spring Boot 3.5 service exposes `/api/**` and `/admin/**`, with Actuator moved onto port `9090`. `/admin/dashboard` serves HTML with JavaScript. Prometheus scrapes metrics over a private network. NGINX terminates TLS, adds HSTS, and applies `Content-Security-Policy: default-src 'none'` globally. After deployment, the admin UI renders blank, management health lacks `nosniff`, metrics get cached, and a business admin reads Actuator `info`.
 
-### Yêu cầu
+### Tasks
 
-1. Phân biệt business admin với Actuator management và vẽ luồng header ở từng port.
-2. Thiết kế exposure chỉ `health,info,prometheus`; làm rõ network/OPS auth.
-3. Viết hai security chains Servlet dùng `EndpointRequest` và default-deny main app.
-4. Viết cấu hình WebFlux tương đương, đúng reactive package.
-5. Giải thích vì sao `permitAll()` health khác `web.ignoring()`.
-6. Chọn nơi phát HSTS, sửa CSP global để HTML admin có policy phù hợp.
-7. Thiết lập no-store cho private/admin/metrics, cho phép caching riêng cho immutable hashed static assets.
-8. Kiểm tra Content-Type/nosniff và iframe protections.
-9. Phân biệt CORS app với Actuator CORS; test OPTIONS và Origin.
-10. Phân biệt CSRF 403 với authorization 403 khi gọi Actuator write.
-11. Test MockMvc health headers, OPS info, deny user thường, deny OPS trên business admin.
-12. Viết WebTestClient tests tương đương.
-13. Dùng curl kiểm thử main port, management port và HTTPS edge.
-14. Nếu bật additional health paths, test /livez và /readyz trên main listener.
-15. Phân biệt 502 edge với lỗi do Spring, kiểm tra NGINX `add_header ... always`.
-16. Kiểm tra session cookie không được scope theo port.
-17. Lập ma trận regression, alerts và rollback.
+1. Contrast business admin vs. Actuator management and diagram header flows per port.
+2. Configure exposure strictly to `health,info,prometheus` alongside network and OPS auth controls.
+3. Implement two Servlet security chains using `EndpointRequest` and a deny-by-default main chain.
+4. Implement the WebFlux equivalent using the proper reactive packages.
+5. Explain how `permitAll()` on `health` differs from `web.ignoring()`.
+6. Designate the HSTS owner and refine the global CSP so admin HTML receives a working policy.
+7. Enforce `no-store` on private, admin, and metrics responses while permitting caching on immutable hashed static assets.
+8. Verify `Content-Type`/`nosniff` and iframe clickjacking protections.
+9. Separate app CORS from Actuator CORS; test `OPTIONS` and `Origin` handling.
+10. Distinguish CSRF `403` from authorization `403` on mutating Actuator calls.
+11. Write `MockMvc` tests for health headers, `OPS` `info` access, ordinary user denial, and denying `OPS` on business admin.
+12. Write matching `WebTestClient` tests.
+13. Test the main port, management port, and HTTPS edge using `curl`.
+14. When additional probe paths are enabled, verify `/livez` and `/readyz` on the main listener.
+15. Distinguish edge `502` responses from Spring errors and inspect NGINX `add_header ... always`.
+16. Verify session cookies are not port-scoped.
+17. Build a regression matrix, monitoring alerts, and rollback plan.
 
-### Gợi ý đáp án
+### Guided Solution Hints
 
-- Expose khác authorization; phải có cả network isolation, OPS role và header policy.
-- Mỗi security chain có header writers riêng; port 9090 có thể dùng management context khác.
-- HSTS theo hostname/HTTPS; một owner, không duplicate.
-- CSP HTML admin phải tương thích ứng dụng; CSP Actuator JSON không thay authn/authz.
-- No-store trên dữ liệu riêng/metrics; static asset caching là policy ngoại lệ.
-- Khi /livez ở main port, matcher/chain main cần được kiểm chứng.
-- Không tắt CSRF toàn cục để giải quyết một 403.
-- Header trên NGINX 502 phải do edge bảo đảm, vì Spring chưa xử lý.
+- Exposure is distinct from authorization; combine network isolation, `ROLE_OPS`, and response header policies.
+- Each security chain owns its own header writers; port `9090` may run a separate management web context.
+- HSTS applies by hostname/HTTPS with a single owner and no duplicates.
+- Admin HTML needs an app-compatible CSP; Actuator JSON CSP never substitutes for authn/authz.
+- Keep `no-store` on private data and metrics; allow caching explicitly for fingerprinted static assets.
+- When `/livez` runs on the main port, explicitly verify main-chain matchers.
+- Never disable CSRF globally to clear a single `403`.
+- Headers on NGINX `502` responses must be guaranteed at the edge because Spring never handles the request.
 
-## 28. Checklist nghiệm thu
+## 28. Acceptance Checklist
 
-- [ ] Đã inventory main API, business admin và tất cả Actuator/custom management endpoints.
-- [ ] Đã xác minh Boot/Security version, Servlet hay WebFlux runtime.
-- [ ] Exposure management được giới hạn theo nhu cầu; không mặc định `*`.
-- [ ] OPS và APP_ADMIN không có quyền chồng lấn ngoài ý định.
-- [ ] Có EndpointRequest chain và fallback/default-deny cho main app.
-- [ ] Không bỏ health khỏi Spring Security bằng ignore nếu cần headers.
-- [ ] Split-port được test đúng management context/listener.
-- [ ] Management port không public ngoài mạng chính sách.
-- [ ] Health details chỉ cho người được phép; 503 phản ánh health đúng.
-- [ ] Probe main /livez /readyz được kiểm tra nếu enable.
-- [ ] No-store cho private/admin/operational data, CDN không shared-cache.
-- [ ] Static hashed assets có policy cache riêng, không tắt baseline toàn cục.
-- [ ] X-Content-Type-Options và Content-Type đúng với JSON/HTML/metrics/download.
-- [ ] Admin HTML có CSP và frame protections theo nhu cầu thực.
-- [ ] Không có CSP trùng mâu thuẫn do edge thêm vào.
-- [ ] HSTS có owner rõ, một policy cuối, chỉ browser HTTPS tin cậy được bảo vệ.
-- [ ] Forwarded/Host được proxy kiểm soát, không tin client spoof.
-- [ ] CORS của app và Actuator được xử lý độc lập, không wildcard với credentials.
-- [ ] CSRF cho cookie-based unsafe requests vẫn được bảo vệ.
-- [ ] Cookies Secure/HttpOnly/SameSite phù hợp, không dùng port làm security boundary.
-- [ ] Đã test MockMvc hoặc WebTestClient cho đúng stack.
-- [ ] Đã test real HTTP server, management port và public HTTPS reverse proxy.
-- [ ] 401/403/404/503/502/error responses được kiểm tra security headers.
-- [ ] Log/metric không chứa session cookies, bearer tokens, CSRF tokens hoặc PII.
-- [ ] Có rollout/canary, alert cho exposure/cache leak, và rollback.
+- [ ] Inventoried main APIs, business admin UI, and all Actuator/custom management endpoints.
+- [ ] Verified Boot/Security versions and Servlet vs. WebFlux runtime.
+- [ ] Management exposure minimized to actual requirements; `*` avoided.
+- [ ] `OPS` and `APP_ADMIN` roles strictly separated without unintended overlap.
+- [ ] `EndpointRequest` chain and deny-by-default main fallback configured.
+- [ ] Health endpoint not excluded via `ignoring` if security headers are required.
+- [ ] Split-port setup tested against the actual management context and listener.
+- [ ] Management port verified unreachable outside authorized networks.
+- [ ] Health details restricted to authorized callers; `503` reflects `DOWN` state cleanly.
+- [ ] Main `/livez` and `/readyz` probes tested if enabled.
+- [ ] `no-store` applied to private/admin/operational data with CDN shared-cache bypass.
+- [ ] Immutable hashed static assets given dedicated cache policies without disabling the global baseline.
+- [ ] `X-Content-Type-Options` and `Content-Type` validated across JSON, HTML, metrics, and downloads.
+- [ ] Admin HTML protected with tailored CSP and anti-framing headers.
+- [ ] No conflicting duplicate CSP injected by the edge.
+- [ ] Single explicit HSTS owner verified over trusted HTTPS.
+- [ ] `Forwarded` and `Host` headers controlled by proxy; spoofed client headers rejected.
+- [ ] App CORS and Actuator CORS handled independently without credentialed wildcards.
+- [ ] Cookie-based unsafe requests protected by CSRF.
+- [ ] Cookies configured with `Secure`/`HttpOnly`/`SameSite`; ports never used as an isolation boundary.
+- [ ] Verified via `MockMvc` or `WebTestClient` matching the runtime stack.
+- [ ] Tested against real HTTP server, management port, and public HTTPS reverse proxy.
+- [ ] Security headers inspected across `401`, `403`, `404`, `503`, `502`, and error responses.
+- [ ] Logs and metrics scrubbed of session cookies, bearer tokens, CSRF tokens, and PII.
+- [ ] Canary rollout, exposure/cache-leak alerting, and rollback plan ready.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.5 — Actuator Endpoints, exposure và security](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): defaults, EndpointRequest, CORS, CSRF, health probes.
-- [Spring Boot 3.5 — Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html): management port, address, base path và SSL.
-- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): Actuator, endpoint CORS/exposure và health settings.
-- [Spring Boot 3.5 — Servlet EndpointRequest Javadoc](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/security/servlet/EndpointRequest.html): Servlet matching.
-- [Spring Boot 3.5 — Reactive EndpointRequest Javadoc](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/security/reactive/EndpointRequest.html): Reactive matching và additional paths.
-- [Spring Security 6.5 — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/headers.html): cache, nosniff, HSTS, frame protection, CSP.
-- [Spring Security 6.5 — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/headers.html): WebFlux equivalents.
-- [Spring Security — Servlet HTTP Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): security chains, request matching và deny by default.
-- [Spring Security — Reactive HTTP Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): exchange matching, reactive authorization.
+- [Spring Boot 3.5 — Actuator Endpoints, Exposure, and Security](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): defaults, `EndpointRequest`, CORS, CSRF, and health probes.
+- [Spring Boot 3.5 — Monitoring and Management Over HTTP](https://docs.spring.io/spring-boot/3.5/reference/actuator/monitoring.html): management port, address, base path, and SSL.
+- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): Actuator, endpoint CORS/exposure, and health settings.
+- [Spring Boot 3.5 — Servlet `EndpointRequest` Javadoc](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/security/servlet/EndpointRequest.html): Servlet endpoint matching.
+- [Spring Boot 3.5 — Reactive `EndpointRequest` Javadoc](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/actuate/autoconfigure/security/reactive/EndpointRequest.html): Reactive matching and additional paths.
+- [Spring Security 6.5 — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/headers.html): caching, `nosniff`, HSTS, frame protection, and CSP.
+- [Spring Security 6.5 — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/headers.html): WebFlux header equivalents.
+- [Spring Security — Servlet HTTP Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): security chains, request matching, and deny-by-default.
+- [Spring Security — Reactive HTTP Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): exchange matching and reactive authorization.
 - [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): session/browser unsafe methods.
 - [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): WebFlux CSRF.
-- [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html): Servlet MVC integration tests.
-- [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): Reactive client and integration testing.
-- [NGINX — ngx_http_headers_module](https://nginx.org/en/docs/http/ngx_http_headers_module.html): add_header, always, inheritance.
-- [NGINX — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): proxy_pass, proxy_set_header, proxy_hide_header.
+- [Spring Framework — `MockMvc`](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html): Servlet MVC integration tests.
+- [Spring Framework — `WebTestClient`](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): Reactive client and integration testing.
+- [NGINX — `ngx_http_headers_module`](https://nginx.org/en/docs/http/ngx_http_headers_module.html): `add_header`, `always`, and inheritance.
+- [NGINX — `ngx_http_proxy_module`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_pass`, `proxy_set_header`, and `proxy_hide_header`.
 - [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797.html): HSTS hostname semantics.
-- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy): multiple policies, frame-ancestors, browser enforcement.
-- [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control): no-store, cache semantics.
+- [MDN — `Content-Security-Policy`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy): multiple policies, `frame-ancestors`, and browser enforcement.
+- [MDN — `Cache-Control`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control): `no-store` and caching semantics.
 - [OWASP — HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html): header purpose and deployment.
-- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): authentication, exposure và authorization.
+- [OWASP — REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): authentication, exposure, and authorization.
 - [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): CSP implementation patterns.

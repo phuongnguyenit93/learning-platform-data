@@ -1,57 +1,57 @@
-# Override cấu hình bằng biến môi trường
+# Overriding Configuration with Environment Variables
 
-## Mục tiêu và bối cảnh
+## Goals and Context
 
-Trong ứng dụng Spring Boot được tổ chức thành các application module bằng **Spring Modulith**, cùng một phiên bản chương trình có thể chạy ở máy phát triển, CI, staging và production. Mỗi môi trường cần những giá trị riêng cho tên ứng dụng, message broker, tỷ lệ lấy mẫu trace, endpoint quan sát và mức chi tiết của logging. Nếu phải sửa mã hoặc đóng gói lại JAR mỗi lần đổi môi trường, việc đối chiếu module graph, Actuator và số liệu vận hành trở nên khó khăn vì mỗi nơi có thể đang chạy một bản khác nhau.
+In a Spring Boot application organized into application modules with **Spring Modulith**, the exact same application build can run on developer machines, CI, staging, and production. Each environment needs distinct values for the application name, message broker, trace sampling rate, observability endpoints, and logging verbosity. If you had to edit code or repackage the JAR for every environment change, comparing the module graph, Actuator, and operational metrics would become difficult because each environment might be running a different build.
 
-Bài học thuộc chương **Cấu hình môi trường**, trong phạm vi **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: dùng Spring Modulith để tạo tài liệu ranh giới application module, quan sát tương tác qua Actuator, event metrics, tracing và context propagation. Chủ đề cụ thể là **override cấu hình bằng biến môi trường**, dựa trên cơ chế externalized configuration của Spring Boot.
+This lesson belongs to the **Environment Configuration** chapter under **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: using Spring Modulith to document application module boundaries and observe interactions via Actuator, event metrics, tracing, and context propagation. The specific topic is **overriding configuration with environment variables**, built on Spring Boot's externalized configuration mechanism.
 
-Sau khi học, bạn cần:
+After studying this lesson, you should be able to:
 
-1. Hiểu giá trị nào thắng khi cùng một property xuất hiện ở `application.yml`, profile, biến môi trường, Java system property và command line.
-2. Chuyển tên property sang biến môi trường theo quy tắc **relaxed binding**; nhận ra trường hợp dấu gạch ngang hoặc list gây nhầm lẫn.
-3. Cấu hình Spring Modulith/Actuator/metrics/tracing cho nhiều môi trường với cùng một artifact.
-4. Phân biệt override trực tiếp với placeholder trong YAML.
-5. Xác nhận cấu hình được process đọc và có ảnh hưởng thực sự đến telemetry.
-6. Chẩn đoán lỗi về precedence, profile, container, propagation và bảo mật.
+1. Understand which value wins when the same property appears in `application.yml`, profiles, environment variables, Java system properties, and command-line arguments.
+2. Convert property names into environment variables following **relaxed binding** rules; spot cases where hyphens or lists cause confusion.
+3. Configure Spring Modulith/Actuator/metrics/tracing across multiple environments using a single artifact.
+4. Distinguish direct overrides from YAML placeholders.
+5. Verify that configuration is read by the process and actually affects telemetry.
+6. Diagnose errors related to precedence, profiles, containers, propagation, and security.
 
-> **Giả định:** các ví dụ sử dụng Java 17+, Spring Boot có hỗ trợ `application.yml`, Spring Modulith và Micrometer. Tùy phiên bản Spring Boot/Modulith, tên property hoặc cách bật integration có thể khác. Hãy đối chiếu metadata và tài liệu của đúng phiên bản đang chạy; đặt biến môi trường không tự cài đặt dependency hoặc tạo endpoint chưa được đăng ký.
+> **Assumptions:** examples use Java 17+, Spring Boot with `application.yml` support, Spring Modulith, and Micrometer. Depending on Spring Boot/Modulith versions, property names or integration activation may differ. Cross-check configuration metadata and documentation for your exact running version; setting an environment variable does not automatically install dependencies or register missing endpoints.
 
-## 1. Bài toán thực tế
+## 1. Real-World Problem
 
-Giả sử ứng dụng `shop-modulith` có ba application module:
+Suppose the `shop-modulith` application has three application modules:
 
-- **orders** phát event `OrderCompleted`.
-- **billing** xử lý event và tạo hóa đơn.
-- **shipping** chuẩn bị giao hàng; một số event có thể được externalize sang broker.
+- **orders** publishes the `OrderCompleted` event.
+- **billing** processes the event and generates an invoice.
+- **shipping** prepares delivery; some events may be externalized to a broker.
 
-Spring Modulith giúp tài liệu hóa ranh giới và kiểm tra quan hệ giữa các module. Tại runtime, Spring Boot Actuator, event metrics và distributed tracing giúp quan sát những lời gọi hoặc event thực sự xảy ra. Các môi trường vận hành cần giá trị khác nhau:
+Spring Modulith documents boundaries and verifies relationships between modules. At runtime, Spring Boot Actuator, event metrics, and distributed tracing help observe which calls or events actually occur. Runtime environments require different values:
 
-| Thuộc tính | Local | Staging / production |
+| Property | Local | Staging / Production |
 |---|---|---|
-| Tên ứng dụng | `shop-local` | `shop-staging` / `shop-prod` |
-| Kafka bootstrap servers nếu dùng Kafka | `localhost:9092` | `kafka.internal:9092` |
-| Sampling probability | `1.0` để quan sát bài thực hành | Ví dụ `0.10` để giảm dữ liệu trace |
-| Actuator expose qua HTTP | `health,info,metrics,modulith` nếu endpoint khả dụng | Chỉ endpoint thực sự cần thiết, có bảo vệ |
-| Nguồn dữ liệu quan sát | Test trace, module metrics và event flow | Trace, metrics, logs, broker/registry theo chính sách |
+| Application name | `shop-local` | `shop-staging` / `shop-prod` |
+| Kafka bootstrap servers (if using Kafka) | `localhost:9092` | `kafka.internal:9092` |
+| Sampling probability | `1.0` to observe practice labs | For example `0.10` to reduce trace volume |
+| Actuator HTTP exposure | `health,info,metrics,modulith` if endpoints available | Only strictly needed endpoints, secured |
+| Observability data sources | Test traces, module metrics, and event flows | Traces, metrics, logs, broker/registry per policy |
 
-**Mục tiêu:** tạo một file JAR/container image rồi đưa cấu hình phù hợp vào môi trường lúc khởi động. Thay đổi sampling không làm đổi module graph; nó chỉ ảnh hưởng cách telemetry được lấy mẫu. Thay đổi địa chỉ Kafka có thể ảnh hưởng event externalization nhưng không thay thế việc kiểm chứng phát/nhận event.
+**Goal:** build one JAR/container image and inject appropriate environment values at startup. Changing sampling does not alter the module graph; it only affects how telemetry is sampled. Changing the Kafka address can affect event externalization, though it does not replace verifying event publish/consume behavior.
 
-## 2. Spring Boot ưu tiên các nguồn cấu hình thế nào?
+## 2. How Spring Boot Prioritizes Configuration Sources
 
-Spring Boot tập hợp property từ nhiều **PropertySource**. Khi cùng một key được khai báo ở nhiều nguồn, nguồn có độ ưu tiên cao hơn quyết định giá trị hiệu lực.
+Spring Boot aggregates properties from multiple **PropertySources**. When the same key is declared in multiple sources, the higher-precedence source determines the effective value.
 
-Với các nguồn phổ biến, hãy ghi nhớ thứ tự **từ thấp đến cao**:
+For common sources, remember the order **from lowest to highest**:
 
-1. **Config Data**: các file `application.yml`, `application.properties`, file theo profile và các vị trí cấu hình được import. Bên trong nhóm này có quy tắc riêng theo file, vị trí và profile.
-2. **Biến môi trường hệ điều hành** (OS environment variables).
-3. **Java system properties**, ví dụ `-Dmanagement.tracing.sampling.probability=0.5`.
-4. **SPRING_APPLICATION_JSON**, cung cấp một khối property dạng JSON.
-5. **Command-line arguments**, ví dụ `--management.tracing.sampling.probability=0.9`, khi được phép sử dụng.
+1. **Config Data:** `application.yml`, `application.properties`, profile-specific files, and imported config locations. Within this group, dedicated rules apply by file, location, and profile.
+2. **OS environment variables**.
+3. **Java system properties**, such as `-Dmanagement.tracing.sampling.probability=0.5`.
+4. **SPRING_APPLICATION_JSON**, supplying a block of properties as JSON.
+5. **Command-line arguments**, such as `--management.tracing.sampling.probability=0.9`, when enabled.
 
-Đây là tóm tắt của những nguồn thường gặp trong triển khai; Spring Boot còn có default properties, `@PropertySource`, JNDI/servlet sources, random values, nguồn riêng của test và DevTools. Các nguồn test có thể đứng cao hơn thứ tự runtime ở trên. Vì vậy, khi debug môi trường thật phải kiểm tra **nguồn nào đang thắng** thay vì chỉ nhìn `application.yml`.
+This summarizes common deployment sources; Spring Boot also includes default properties, `@PropertySource`, JNDI/servlet sources, random values, test-specific sources, and DevTools. Test sources can rank higher than the runtime order above. Therefore, when debugging real environments, always check **which source is winning** instead of looking solely at `application.yml`.
 
-Ví dụ mặc định:
+Default example:
 
 ~~~yaml
 # application.yml
@@ -65,7 +65,7 @@ management:
       probability: 0.10
 ~~~
 
-Chạy trên Linux/macOS:
+Running on Linux/macOS:
 
 ~~~bash
 SPRING_APPLICATION_NAME=shop-staging \
@@ -73,57 +73,57 @@ MANAGEMENT_TRACING_SAMPLING_PROBABILITY=0.25 \
 java -jar shop-modulith.jar
 ~~~
 
-Kết quả sau binding:
+Result after binding:
 
-| Property | File cấu hình | Biến môi trường | Giá trị thực |
+| Property | Config File | Environment Variable | Effective Value |
 |---|---|---|---|
 | `spring.application.name` | `shop-modulith` | `shop-staging` | `shop-staging` |
 | `management.tracing.sampling.probability` | `0.10` | `0.25` | `0.25` |
 
-Nếu thêm `-Dmanagement.tracing.sampling.probability=0.5` vào JVM thì giá trị thường là `0.5`. Nếu còn có `--management.tracing.sampling.probability=0.9` thì kết quả là `0.9`.
+Adding `-Dmanagement.tracing.sampling.probability=0.5` to the JVM typically yields `0.5`. Adding `--management.tracing.sampling.probability=0.9` yields `0.9`.
 
-**Sampling probability chỉ quyết định chiến lược lấy mẫu** khi ứng dụng đã có tracing instrumentation. Nó không tự bật Micrometer Tracing, không cấu hình exporter và không khắc phục lỗi mất trace context qua listener bất đồng bộ.
+**Sampling probability only governs the sampling strategy** when tracing instrumentation is already present. It does not enable Micrometer Tracing, configure an exporter, or fix lost trace context across async listeners.
 
-## 3. Đặt tên biến môi trường theo relaxed binding
+## 3. Naming Environment Variables with Relaxed Binding
 
-Spring Boot khuyến khích property canonical dạng chữ thường, các từ trong một cấp phân tách bằng dấu gạch ngang (**kebab-case**), ví dụ `management.tracing.sampling.probability`.
+Spring Boot recommends lowercase canonical property names with words within a segment separated by hyphens (**kebab-case**), such as `management.tracing.sampling.probability`.
 
-Khi chuyển từ tên canonical sang tên biến môi trường cho **Spring Boot Binder**:
+When converting a canonical name to an environment variable for the **Spring Boot Binder**:
 
-1. Thay các dấu chấm `.` bằng dấu gạch dưới `_`.
-2. Xóa dấu gạch ngang `-` trong từng tên property, **không thay mỗi dấu gạch ngang thành dấu gạch dưới**.
-3. Viết hoa toàn bộ.
+1. Replace dots `.` with underscores `_`.
+2. Remove hyphens `-` inside property segments—**do not replace every hyphen with an underscore**.
+3. Convert everything to uppercase.
 
-Ví dụ minh họa quy tắc chính thức:
+Example illustrating the official rule:
 
 ~~~text
 spring.main.log-startup-info
   -> SPRING_MAIN_LOGSTARTUPINFO
 ~~~
 
-Bảng áp dụng vào Spring Modulith và quan sát runtime:
+Table applied to Spring Modulith and runtime observability:
 
-| Property của Spring Boot | Tên biến môi trường canonical | Công dụng |
+| Spring Boot Property | Canonical Environment Variable | Purpose |
 |---|---|---|
-| `spring.application.name` | `SPRING_APPLICATION_NAME` | Tên service |
-| `spring.profiles.active` | `SPRING_PROFILES_ACTIVE` | Chọn profile |
-| `spring.kafka.bootstrap-servers` | `SPRING_KAFKA_BOOTSTRAPSERVERS` | Địa chỉ Kafka nếu có dùng broker |
-| `spring.kafka.template.observation-enabled` | `SPRING_KAFKA_TEMPLATE_OBSERVATIONENABLED` | Bật observation trên KafkaTemplate khi có hỗ trợ |
-| `spring.kafka.listener.observation-enabled` | `SPRING_KAFKA_LISTENER_OBSERVATIONENABLED` | Bật observation trên Kafka listener container khi có hỗ trợ |
-| `management.tracing.sampling.probability` | `MANAGEMENT_TRACING_SAMPLING_PROBABILITY` | Tỷ lệ lấy mẫu |
-| `management.endpoints.web.exposure.include` | `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` | Các Actuator endpoint expose qua HTTP |
+| `spring.application.name` | `SPRING_APPLICATION_NAME` | Service name |
+| `spring.profiles.active` | `SPRING_PROFILES_ACTIVE` | Active profile selection |
+| `spring.kafka.bootstrap-servers` | `SPRING_KAFKA_BOOTSTRAPSERVERS` | Kafka address if using a broker |
+| `spring.kafka.template.observation-enabled` | `SPRING_KAFKA_TEMPLATE_OBSERVATIONENABLED` | Enable observation on `KafkaTemplate` when supported |
+| `spring.kafka.listener.observation-enabled` | `SPRING_KAFKA_LISTENER_OBSERVATIONENABLED` | Enable observation on Kafka listener containers when supported |
+| `management.tracing.sampling.probability` | `MANAGEMENT_TRACING_SAMPLING_PROBABILITY` | Sampling rate |
+| `management.endpoints.web.exposure.include` | `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` | Actuator endpoints exposed over HTTP |
 | `management.metrics.tags.application` | `MANAGEMENT_METRICS_TAGS_APPLICATION` | Common metrics tag |
-| `management.otlp.tracing.endpoint` | `MANAGEMENT_OTLP_TRACING_ENDPOINT` | Tracing exporter endpoint ở Boot phiên bản hỗ trợ |
+| `management.otlp.tracing.endpoint` | `MANAGEMENT_OTLP_TRACING_ENDPOINT` | Tracing exporter endpoint on supported Boot versions |
 
-Lỗi dễ gặp là đặt `SPRING_KAFKA_BOOTSTRAP_SERVERS` bằng cách chuyển dấu gạch ngang sang dấu gạch dưới. Tên được xây dựng **trực tiếp theo quy tắc Binder** cho `spring.kafka.bootstrap-servers` là `SPRING_KAFKA_BOOTSTRAPSERVERS`; tương tự `observation-enabled` thành `OBSERVATIONENABLED`. Nếu môi trường có framework hoặc launcher bổ sung alias, hãy kiểm chứng giá trị đã bind thật sự, không suy diễn rằng mọi cách viết có dấu gạch dưới đều tương đương.
+A frequent mistake is writing `SPRING_KAFKA_BOOTSTRAP_SERVERS` by turning the hyphen into an underscore. The name derived **directly from Binder rules** for `spring.kafka.bootstrap-servers` is `SPRING_KAFKA_BOOTSTRAPSERVERS`; similarly, `observation-enabled` becomes `OBSERVATIONENABLED`. If an environment or launcher supplies extra aliases, verify the actually bound value instead of assuming every underscore variant behaves identically.
 
-Đối với list, property ví dụ `app.targets[0].name` có thể được biểu diễn như `APP_TARGETS_0_NAME` khi bind bằng `@ConfigurationProperties`. List từ một nguồn ưu tiên cao thường thay thế list cũ, chứ không gộp các phần tử từ nhiều nguồn. Map key có ký tự đặc biệt, tên logger, hay key cần giữ nguyên dấu chấm có các quy tắc riêng.
+For lists, a property like `app.targets[0].name` can be written as `APP_TARGETS_0_NAME` when bound with `@ConfigurationProperties`. A list from a higher-precedence source generally replaces the entire lower-precedence list rather than merging elements across sources. Map keys with special characters, logger names, or keys that must preserve dots follow separate rules.
 
-**Lưu ý API:** `@ConfigurationProperties` sử dụng Binder của Spring Boot. Đọc trực tiếp `System.getenv()` hoặc `Environment.getProperty()` không đồng nghĩa tất cả phép biến đổi relaxed binding của Binder đều được áp dụng giống hệt. Với các nhóm cấu hình nghiệp vụ, dùng `@ConfigurationProperties` và tên canonical là cách dễ duy trì.
+**API note:** `@ConfigurationProperties` uses Spring Boot's Binder. Reading `System.getenv()` or `Environment.getProperty()` directly does not automatically apply all Binder relaxed-binding transformations identically. For business configuration groups, `@ConfigurationProperties` with canonical names is easiest to maintain.
 
-## 4. Cấu hình mặc định và override cho observability
+## 4. Default Configuration and Overrides for Observability
 
-Một file `application.yml` có thể đặt các giá trị mặc định có thể chạy tại local:
+An `application.yml` file can provide defaults suitable for local runs:
 
 ~~~yaml
 spring:
@@ -145,12 +145,12 @@ management:
       application: ${spring.application.name}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Kafka chỉ cần thiết nếu ứng dụng dùng Kafka để gửi/nhận event; nếu không có tích hợp Kafka thì bỏ nhánh cấu hình này.
-- `health,info` chỉ expose những endpoint thường cần nhất. Muốn xem `metrics` hoặc `modulith` cần được cấu hình expose, có dependency tương ứng và vượt qua kiểm soát truy cập.
-- Common tag `application` lấy tên ứng dụng từ Spring Environment. Khi override `SPRING_APPLICATION_NAME`, tag tham chiếu đó cũng có thể mang tên mới.
-- Nếu không có Micrometer Tracing bridge, tracer hoặc exporter phù hợp thì thay đổi sampling không đồng nghĩa sẽ nhìn thấy distributed trace trong backend.
+- Kafka is needed only if the application uses Kafka to send/receive events; omit this block if there is no Kafka integration.
+- `health,info` exposes only the most essential endpoints. Viewing `metrics` or `modulith` requires explicit exposure, the corresponding dependencies, and passing access control.
+- The common tag `application` reads the application name from Spring Environment. Overriding `SPRING_APPLICATION_NAME` updates that referencing tag as well.
+- Without a Micrometer Tracing bridge, tracer, or compatible exporter, changing sampling will not make distributed traces appear in a backend.
 
 ### 4.1. Linux/macOS
 
@@ -161,7 +161,7 @@ MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,info,metrics,modulith \
 java -jar shop-modulith.jar
 ~~~
 
-Cú pháp trên truyền các biến cho **một process**. Có thể `export` để sử dụng trong phiên shell:
+This syntax passes variables to **a single process**. You can `export` them for the shell session:
 
 ~~~bash
 export SPRING_APPLICATION_NAME=shop-dev
@@ -183,7 +183,7 @@ Remove-Item Env:\MANAGEMENT_TRACING_SAMPLING_PROBABILITY
 Remove-Item Env:\MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE
 ~~~
 
-Các biến đặt trong PowerShell là của phiên PowerShell đó và các process con. Một ứng dụng khởi chạy từ IDE, Windows Service hoặc terminal khác không đương nhiên nhận các biến vừa đặt. Hãy kiểm tra đúng môi trường của **process đang chạy ứng dụng**.
+Variables set in PowerShell belong to that PowerShell session and its child processes. An application launched from an IDE, a Windows Service, or a separate terminal will not automatically inherit those variables. Always inspect the environment of **the process actually running the application**.
 
 ### 4.3. Docker Compose
 
@@ -199,13 +199,13 @@ services:
       MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info"
 ~~~
 
-Phần `environment:` truyền biến vào container. File `.env` cạnh `compose.yaml` thường phục vụ việc thay giá trị biến trong cấu hình Compose; nó không bảo đảm tất cả key trong file `.env` tự xuất hiện bên trong container. Muốn chuyển vào container phải dùng `environment`, `env_file` hoặc cơ chế triển khai tương ứng.
+The `environment:` block passes variables into the container. A `.env` file next to `compose.yaml` primarily performs variable substitution inside Compose configuration; it does not guarantee every key in `.env` automatically appears inside the container. To inject them into the container, use `environment`, `env_file`, or the corresponding deployment mechanism.
 
-Trong Docker network, `localhost` chỉ chính container. Địa chỉ `kafka:9092` là ví dụ khi broker có tên service DNS là `kafka` và có thể truy cập từ container của ứng dụng.
+Inside a Docker network, `localhost` refers to the container itself. `kafka:9092` is an example where the broker has DNS service name `kafka` reachable from the application container.
 
 ### 4.4. Kubernetes
 
-Ví dụ phần `env` trong pod template của Deployment:
+Example `env` section inside a Deployment pod template:
 
 ~~~yaml
 spec:
@@ -223,11 +223,11 @@ spec:
               value: health,info
 ~~~
 
-Đây chỉ là fragment, chưa phải manifest Deployment đầy đủ. Cập nhật cấu hình env trong Kubernetes cần tạo Pod mới hoặc rollout theo phương thức triển khai để JVM mới nhận giá trị; thay đổi ConfigMap/Secret không tự cập nhật các biến môi trường đã nằm trong process đang chạy.
+This is only a fragment, not a complete Deployment manifest. Updating env configuration in Kubernetes requires creating new Pods or triggering a rollout so a fresh JVM reads the values; editing a ConfigMap/Secret does not automatically update environment variables inside an already running process.
 
-## 5. Kết hợp profile với biến môi trường
+## 5. Combining Profiles with Environment Variables
 
-Spring Boot hỗ trợ file cấu hình theo profile:
+Spring Boot supports profile-specific configuration files:
 
 ~~~yaml
 # application.yml
@@ -248,23 +248,23 @@ management:
       probability: 0.20
 ~~~
 
-Khi đặt `SPRING_PROFILES_ACTIVE=staging`, giá trị trong `application-staging.yml` được áp dụng theo quy tắc của Config Data. Nếu đặt thêm `MANAGEMENT_TRACING_SAMPLING_PROBABILITY=0.35`, biến môi trường thắng giá trị `0.20` từ file theo profile.
+Setting `SPRING_PROFILES_ACTIVE=staging` applies the value in `application-staging.yml` according to Config Data rules. Adding `MANAGEMENT_TRACING_SAMPLING_PROBABILITY=0.35` lets the environment variable override the `0.20` value from the profile file.
 
-| Hoàn cảnh | Giá trị hiệu lực |
-|---|---:|
-| Chỉ `application.yml` | `0.10` |
-| Bật `staging`, không có override | `0.20` |
-| Bật `staging`, OS env `0.35` | `0.35` |
-| Như trên và system property `-D...=0.50` | `0.50` |
-| Như trên và thêm CLI `--management.tracing.sampling.probability=0.80` | `0.80` |
+| Condition | Effective Value |
+|---|---|
+| `application.yml` only | `0.10` |
+| `staging` active, no override | `0.20` |
+| `staging` active, OS env `0.35` | `0.35` |
+| Same as above plus system property `-D...=0.50` | `0.50` |
+| Same as above plus CLI `--management.tracing.sampling.probability=0.80` | `0.80` |
 
-Từ bảng này rút ra một điều quan trọng: **profile chọn nhóm cấu hình cần nạp**, còn biến môi trường có thể ghi đè property của cả nhóm đó. Không thể kết luận “đang chạy profile production” nghĩa là sampling chắc chắn bằng một con số cố định nếu có nguồn override khác.
+This table highlights an important rule: **a profile selects which config group to load**, while environment variables can override properties across that group. You cannot conclude "running the production profile" guarantees a fixed sampling value if other override sources exist.
 
-## 6. Override trực tiếp và placeholder trong YAML
+## 6. Direct Override vs. YAML Placeholders
 
-Có hai cách chuyển một giá trị ngoài ứng dụng vào Spring Environment.
+There are two ways to pass an external value into Spring Environment.
 
-### 6.1. Override trực tiếp
+### 6.1. Direct Override
 
 ~~~yaml
 management:
@@ -278,9 +278,9 @@ export MANAGEMENT_TRACING_SAMPLING_PROBABILITY=0.65
 java -jar shop-modulith.jar
 ~~~
 
-Binder ánh xạ biến `MANAGEMENT_TRACING_SAMPLING_PROBABILITY` sang `management.tracing.sampling.probability`, khiến giá trị hiệu lực là `0.65`. Không cần khai báo placeholder nào trong file YAML.
+The Binder maps `MANAGEMENT_TRACING_SAMPLING_PROBABILITY` to `management.tracing.sampling.probability`, yielding an effective value of `0.65`. No placeholder is needed in YAML.
 
-### 6.2. Dùng placeholder với giá trị mặc định
+### 6.2. Using a Placeholder with a Default Value
 
 ~~~yaml
 management:
@@ -294,22 +294,22 @@ export TRACE_SAMPLE_RATE=0.65
 java -jar shop-modulith.jar
 ~~~
 
-Ở đây `TRACE_SAMPLE_RATE` được sử dụng để giải quyết placeholder. Nó không phải tên biến ánh xạ trực tiếp cho `management.tracing.sampling.probability`. Phần sau dấu `:` là giá trị mặc định khi biến tham chiếu chưa được cung cấp.
+Here `TRACE_SAMPLE_RATE` resolves the placeholder. It is not a variable name directly bound to `management.tracing.sampling.probability`. The part after `:` is the default value when the referenced variable is unset.
 
-Nếu cùng lúc có:
+If both are set simultaneously:
 
 ~~~bash
 export TRACE_SAMPLE_RATE=0.65
 export MANAGEMENT_TRACING_SAMPLING_PROBABILITY=0.80
 ~~~
 
-thì **`0.80`** ở property trực tiếp thường thắng giá trị thuộc `application.yml` được lấy qua placeholder. Đây là một nguyên nhân phổ biến của việc đã đặt một biến nhưng runtime lại hiển thị giá trị khác.
+then **`0.80`** on the direct property generally overrides the value in `application.yml` resolved via the placeholder. This is a common reason why setting one variable leaves runtime showing a different value.
 
-**File .env không được Spring Boot nạp tự động chỉ vì nó nằm cùng thư mục với JAR.** Hãy đảm bảo launcher/container/CI thực sự chuyển các giá trị cần thiết vào process hoặc sử dụng một cơ chế Config Data được hỗ trợ.
+**A `.env` file is not loaded automatically by Spring Boot merely by sitting next to the JAR.** Ensure your launcher, container runtime, or CI actually passes the values into the process or uses a supported Config Data mechanism.
 
-## 7. Tạo nhóm cấu hình riêng cho application module
+## 7. Creating Custom Configuration Groups for Application Modules
 
-Spring Boot Binder cũng có thể bind các property do dự án tự định nghĩa. Ví dụ nhóm cấu hình chỉ phục vụ khả năng quan sát:
+Spring Boot's Binder also binds project-defined properties. Example configuration group purely for observability:
 
 ~~~yaml
 shop:
@@ -330,7 +330,7 @@ public record ShopObservabilityProperties(
 ) {}
 ~~~
 
-Đăng ký lớp cấu hình (nếu ứng dụng chưa dùng `@ConfigurationPropertiesScan`):
+Register the configuration class (if the app does not already use `@ConfigurationPropertiesScan`):
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -338,7 +338,7 @@ public record ShopObservabilityProperties(
 class ShopObservabilityConfiguration {}
 ~~~
 
-Biến môi trường tương ứng:
+Corresponding environment variables:
 
 ~~~bash
 SHOP_OBSERVABILITY_ENVIRONMENTLABEL=staging \
@@ -346,54 +346,54 @@ SHOP_OBSERVABILITY_EVENTAUDITENABLED=true \
 java -jar shop-modulith.jar
 ~~~
 
-**Giải thích:** vì `environment-label` chứa dấu gạch ngang nên khi chuyển sang biến môi trường phải xóa dấu ấy, tạo thành `ENVIRONMENTLABEL`. Cùng quy tắc áp dụng cho `event-audit-enabled` → `EVENTAUDITENABLED`.
+**Explanation:** because `environment-label` contains a hyphen, converting it to an environment variable removes the hyphen, producing `ENVIRONMENTLABEL`. The same rule turns `event-audit-enabled` into `EVENTAUDITENABLED`.
 
-Lớp record chỉ nhận dữ liệu đã bind; muốn `eventAuditEnabled` điều khiển logging/observation thì code của một bean khác phải **thực sự dùng giá trị này**. Đối với property bắt buộc, có thể sử dụng Bean Validation trên lớp cấu hình để fail fast nếu giá trị không hợp lệ.
+The record merely receives bound data; for `eventAuditEnabled` to control logging/observation, another bean's code must **actually read and act on this value**. For required properties, apply Bean Validation on the configuration class to fail fast on invalid values.
 
-Với event metrics, chỉ dùng tag có cardinality thấp (module, event type, outcome). EventId, orderId và traceId nên dùng trong structured logs/span attributes phù hợp; tránh đưa chúng làm metric labels vì có thể sinh số lượng chuỗi thời gian rất lớn.
+For event metrics, use only low-cardinality tags (module, event type, outcome). `eventId`, `orderId`, and `traceId` belong in structured logs or appropriate span attributes; avoid placing them in metric labels where they can trigger time-series explosions.
 
-## 8. Những gì biến môi trường có thể và không thể thay đổi
+## 8. What Environment Variables Can and Cannot Change
 
-Spring Modulith giúp nhìn ứng dụng qua hai lớp bằng chứng:
+Spring Modulith provides visibility through two layers of evidence:
 
-- **Module graph và tài liệu kiến trúc:** phản ánh ranh giới application module, API công khai và phụ thuộc tĩnh. Có thể sinh bằng **Documenter**.
-- **Actuator, metrics, logs và distributed tracing:** phản ánh những thao tác thực sự được ứng dụng ghi nhận ở runtime. Chúng phụ thuộc vào instrumentation, sampling, quyền truy cập và đường gửi telemetry.
+- **Module graph and architectural documentation:** reflect application module boundaries, public APIs, and static dependencies. Generated with **Documenter**.
+- **Actuator, metrics, logs, and distributed tracing:** reflect operations actually recorded at runtime. They depend on instrumentation, sampling, access controls, and telemetry delivery paths.
 
-| Override | Có thể tác động | Không bảo đảm |
+| Override | Can Affect | Does Not Guarantee |
 |---|---|---|
-| `SPRING_APPLICATION_NAME` | Tên dịch vụ và các tag/log tham chiếu tên đó | Thay đổi module graph hoặc API module |
-| `MANAGEMENT_TRACING_SAMPLING_PROBABILITY` | Tỷ lệ lấy mẫu trace | Tracing được cài, span được export, trace qua thread |
-| `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` | Endpoint Actuator nào được expose qua HTTP | Endpoint Modulith tồn tại hoặc người gọi được cấp quyền |
-| `SPRING_KAFKA_BOOTSTRAPSERVERS` | Broker mà Kafka client cố kết nối | Gửi event thành công, giữ thứ tự, exactly-once |
-| `SPRING_KAFKA_TEMPLATE_OBSERVATIONENABLED` | KafkaTemplate observation khi phiên bản hỗ trợ | Consumer luôn được propagate context |
-| `SPRING_KAFKA_LISTENER_OBSERVATIONENABLED` | Listener observation khi phiên bản hỗ trợ | Business consumer idempotent khi gặp event trùng |
+| `SPRING_APPLICATION_NAME` | Service name and tags/logs referencing it | Changing the module graph or module APIs |
+| `MANAGEMENT_TRACING_SAMPLING_PROBABILITY` | Trace sampling rate | Tracer installed, spans exported, or cross-thread trace continuity |
+| `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` | Which Actuator endpoints are exposed over HTTP | Modulith endpoint exists or caller has authorization |
+| `SPRING_KAFKA_BOOTSTRAPSERVERS` | Broker address Kafka clients try to reach | Successful delivery, ordering, or exactly-once semantics |
+| `SPRING_KAFKA_TEMPLATE_OBSERVATIONENABLED` | `KafkaTemplate` observation when supported | Consumers always receive propagated context |
+| `SPRING_KAFKA_LISTENER_OBSERVATIONENABLED` | Listener observation when supported | Business consumer idempotency on duplicate events |
 
-### 8.1. Event metrics và externalization
+### 8.1. Event Metrics and Externalization
 
-Ví dụ Spring Modulith có thể cung cấp metric `module.events.published` khi phần observability tương ứng được bật. Metric này nói về **application event được phát trong process**, không phải xác nhận rằng message đã ra Kafka hoặc được hệ thống khác xử lý thành công.
+For example, Spring Modulith may emit a `module.events.published` metric when its observability integration is enabled. This metric tracks **application events published in-process**, not confirmation that messages reached Kafka or were processed successfully by another system.
 
-Muốn phân tích lỗi sau khi đổi Kafka bootstrap servers, cần kết hợp producer errors, trạng thái Event Publication Registry (nếu dùng), broker metadata, consumer acknowledgements và log có `eventId`. Một giá trị env chính xác không chứng minh luồng externalization thành công.
+To investigate errors after changing Kafka bootstrap servers, combine producer errors, Event Publication Registry state (if used), broker metadata, consumer acknowledgements, and logs carrying `eventId`. A correct env var value does not prove the externalization pipeline works.
 
-### 8.2. Sampling khác context propagation
+### 8.2. Sampling Is Not Context Propagation
 
-Giả sử HTTP request phát event `OrderCompleted`; listener được xử lý bất đồng bộ trong thread khác. Dù sampling là `1.0`, trace vẫn có thể bị tách nếu executor không chuyển current observation/span context qua ranh giới thread.
+Suppose an HTTP request publishes `OrderCompleted` and an async listener runs on another thread. Even with sampling at `1.0`, the trace can still split if the executor fails to transfer the current observation/span context across the thread boundary.
 
-Cần cấu hình executor thực sự được `@Async` hoặc `@ApplicationModuleListener` sử dụng, ví dụ với **ContextPropagatingTaskDecorator** của Spring Framework hoặc cơ chế propagation được phiên bản Spring Boot hỗ trợ. Qua Kafka, producer/consumer phải inject và extract trace headers bằng instrumentation tương thích.
+Configure the executor actually used by `@Async` or `@ApplicationModuleListener`, such as with Spring Framework's **ContextPropagatingTaskDecorator** or propagation mechanisms supported by your Spring Boot version. Over Kafka, producer/consumer must inject and extract trace headers via compatible instrumentation.
 
-Không dùng một biến sampling để kết luận đã giải quyết vấn đề propagation. Khi event được phát lại sau restart, trace context gốc thường không còn active; sử dụng `eventId`/`correlationId` ổn định để truy dấu các lần xử lý của cùng một sự kiện.
+Never rely on a sampling variable to conclude propagation is solved. When an event replays after a restart, the original trace context is usually no longer active; rely on a stable `eventId`/`correlationId` to correlate attempts for the same event.
 
-## 9. Kiểm chứng cấu hình hiệu lực
+## 9. Verifying Effective Configuration
 
-Hãy kiểm tra theo bốn lớp:
+Check across four layers:
 
-1. **Process environment:** biến có mặt trong process đang chạy hay chỉ nằm ở shell/CI/Compose bên ngoài?
-2. **Property binding:** Spring Boot nhận đúng key, đúng value, đúng kiểu dữ liệu và không bị nguồn khác override?
-3. **Tính năng tương ứng:** dependency và bean cần thiết có tồn tại; endpoint hoặc producer/tracer đã được kích hoạt?
-4. **Hành vi runtime:** Actuator, metric, span, log, broker và publication registry có xác nhận sự thay đổi?
+1. **Process environment:** is the variable actually present inside the running process, or only in an outer shell/CI/Compose file?
+2. **Property binding:** did Spring Boot bind the right key, value, and type without another source overriding it?
+3. **Corresponding feature:** do the required dependencies and beans exist, and are the endpoint or producer/tracer active?
+4. **Runtime behavior:** do Actuator, metrics, spans, logs, brokers, and the publication registry confirm the change?
 
-### 9.1. Xem Actuator trong môi trường phát triển
+### 9.1. Inspecting Actuator in Development
 
-Ví dụ chạy thử:
+Example test run:
 
 ~~~bash
 SPRING_APPLICATION_NAME=shop-diagnostics \
@@ -402,7 +402,7 @@ MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,info,metrics,modulith \
 java -jar shop-modulith.jar
 ~~~
 
-Nếu dependency và quyền truy cập đã được thiết lập đúng:
+When dependencies and access controls are properly configured:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/health
@@ -410,79 +410,79 @@ curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-`/actuator/modulith` chỉ tồn tại khi Spring Modulith Actuator support được nạp; expose trong danh sách không tạo endpoint. HTTP 401/403 có thể là Spring Security hoạt động đúng, không phải thất bại của relaxed binding. Nếu HTTP 404, kiểm tra endpoint registration, exposure, management base-path và classpath.
+`/actuator/modulith` exists only when Spring Modulith Actuator support is loaded; listing it in exposure does not create the endpoint. HTTP 401/403 can indicate Spring Security working properly rather than a relaxed binding failure. On HTTP 404, check endpoint registration, exposure, management base-path, and classpath.
 
-`/actuator/env` và `/actuator/configprops` có thể giúp chẩn đoán property origin/binding trong môi trường quản trị được bảo vệ. Tuy nhiên, các endpoint này có thể tiết lộ thông tin nhạy cảm; không bật công khai hoặc tắt cơ chế che giá trị chỉ để debug. Cũng không nên in toàn bộ environment ra log khi chạy trên production.
+`/actuator/env` and `/actuator/configprops` help diagnose property origins and bindings in secured administrative environments. However, these endpoints can reveal sensitive details; never expose them publicly or disable value sanitization just to debug. Nor should you dump the entire environment into production logs.
 
-### 9.2. Ma trận xác minh tối thiểu
+### 9.2. Minimum Verification Matrix
 
-| Mã | Thao tác | Kết quả kỳ vọng |
+| ID | Action | Expected Result |
 |---|---|---|
-| C1 | Không đặt override | Lấy giá trị từ Config Data phù hợp |
-| C2 | Đặt `SPRING_APPLICATION_NAME=shop-test` | Service name/property được bind thành `shop-test` |
-| C3 | Đặt sampling `0.75` qua env | Binding nhận `0.75`; sampling hoạt động nếu tracer đã có |
-| C4 | Đặt `MANAGEMENT_TRACING_SAMPLE_PROBABILITY` (sai tên) | Không override đúng property, test phát hiện mismatch |
-| C5 | Đặt env `0.25` và system property `0.5` | System property thắng theo precedence runtime thông thường |
-| C6 | Expose thêm `metrics` trong môi trường test | `/actuator/metrics` khả dụng nếu Actuator có và security cho phép |
-| C7 | Thay env trong deployment khi process đang chạy | Process cũ chưa tự nhận; process/Pod mới nhận sau restart/rollout |
-| C8 | Đổi Kafka bootstrap servers rồi externalize event | Xác minh broker thật, trạng thái gửi, publication registry; không chỉ xem property |
-| C9 | Tăng sampling từ `0.1` lên `1.0` | Trace hiển thị nhiều hơn khi instrumentation hoạt động; không khẳng định tỷ lệ tuyệt đối từ mẫu nhỏ |
-| C10 | Phát event qua listener bất đồng bộ | Kiểm tra propagation bằng span/log thực tế, độc lập với sampling |
+| C1 | Set no overrides | Values come from matching Config Data |
+| C2 | Set `SPRING_APPLICATION_NAME=shop-test` | Service name/property binds to `shop-test` |
+| C3 | Set sampling `0.75` via env | Binding resolves `0.75`; sampling applies if tracer is active |
+| C4 | Set `MANAGEMENT_TRACING_SAMPLE_PROBABILITY` (typo) | Does not override target property; test catches mismatch |
+| C5 | Set env `0.25` and system property `0.5` | System property wins under standard runtime precedence |
+| C6 | Expose `metrics` in test environment | `/actuator/metrics` available if Actuator is present and security allows |
+| C7 | Change env in deployment while process runs | Old process ignores change; new process/Pod picks it up after restart/rollout |
+| C8 | Change Kafka bootstrap servers and externalize event | Verify real broker, send status, publication registry; not just property value |
+| C9 | Raise sampling from `0.1` to `1.0` | More traces appear when instrumentation works; do not infer exact ratio from tiny samples |
+| C10 | Publish event to async listener | Verify propagation via real spans/logs independently of sampling |
 
-Một test dạng sau chỉ chứng minh binding property khi chạy trong môi trường test:
+A test like the following only verifies property binding inside the test environment:
 
 ~~~java
 @SpringBootTest(properties = {
     "management.tracing.sampling.probability=0.75"
 })
 class ConfigurationTests {
-    // Đặt assertion trên bean cấu hình/hành vi phù hợp.
+    // Add assertions on the configuration bean or expected behavior.
 }
 ~~~
 
-Nó **không chứng minh** quy tắc ánh xạ từ OS environment, vì `@SpringBootTest(properties = ...)` đưa vào một test property source riêng. Để kiểm chứng end-to-end, cần khởi chạy process/container với biến môi trường thật rồi đọc kết quả từ ứng dụng đó.
+It **does not prove** OS environment variable mapping rules, because `@SpringBootTest(properties = ...)` injects a separate test property source. For end-to-end verification, start the actual process/container with real environment variables and inspect the running application.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách giải quyết |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Biến được đặt nhưng giá trị không đổi | Tên sai hoặc biến nằm ở terminal khác | Kiểm tra process env và quy tắc Binder |
-| Profile đúng nhưng giá trị sai | Env/system/CLI cao hơn Config Data | Xem lại toàn bộ PropertySource liên quan |
-| File `.env` không tác dụng | Chưa được nạp vào process | Dùng `environment`/`env_file` trong Compose hoặc launcher phù hợp |
-| Cấu hình sửa trên Kubernetes nhưng app vẫn cũ | Pod chưa được thay | Rollout và xác minh Pod mới |
-| Property kiểu boolean/số gây lỗi startup | Chuỗi không bind được hoặc validation không đạt | Kiểm tra kiểu và value; dùng fail-fast validation |
-| Actuator `modulith` trả 404 | Thiếu endpoint support hoặc sai management path | Kiểm tra classpath, endpoint registration, exposure |
-| Actuator trả 401/403 | Chưa xác thực | Kiểm tra security policy và network access |
-| Sampling tăng nhưng trace vẫn trống | Chưa có bridge/exporter, collector lỗi hoặc sampling không phải nguyên nhân | Kiểm tra tracer, exporter endpoint, instrumentation |
-| Trace bị đứt ở listener | Thiếu context propagation qua executor | Kiểm tra executor thực tế và span context |
-| App event metrics tăng nhưng broker không thấy message | Event publication trong app khác với broker acknowledgement | Kiểm tra externalizer, Kafka errors và registry |
-| Đổi cấu hình logger package bằng env không đúng | Tên package/log level có quy tắc đặc biệt | Dùng cấu hình file, system property hoặc `SPRING_APPLICATION_JSON` khi cần |
+| Variable set yet value unchanged | Wrong name or variable set in a different terminal | Check process env and Binder rules |
+| Right profile yet wrong value | Env/system/CLI overrides Config Data | Inspect all active PropertySources |
+| `.env` file has no effect | Not loaded into the process | Use `environment`/`env_file` in Compose or an appropriate launcher |
+| Kubernetes config edited yet app unchanged | Pods not replaced | Perform rollout and inspect new Pods |
+| Boolean/numeric property fails startup | Unparseable string or failed validation | Check types and values; use fail-fast validation |
+| Actuator `modulith` returns 404 | Missing endpoint support or wrong management path | Check classpath, endpoint registration, exposure |
+| Actuator returns 401/403 | Unauthenticated or unauthorized | Check security policy and network access |
+| Sampling increased yet traces remain empty | Missing bridge/exporter, broken collector, or unrelated cause | Check tracer, exporter endpoint, instrumentation |
+| Trace breaks at listener | Missing context propagation across executor | Check effective executor and span context |
+| App event metrics rise yet broker gets no messages | In-app event publication differs from broker acknowledgement | Check externalizer, Kafka errors, and registry |
+| Package logger config via env fails | Package names/log levels have special rules | Use config files, system properties, or `SPRING_APPLICATION_JSON` as needed |
 
-### 10.1. Bí mật và an toàn vận hành
+### 10.1. Secrets and Operational Safety
 
-Biến môi trường **không phải kho bí mật mặc định**: người có quyền đối với process/container hoặc hệ thống log/manifest có thể xem được thông tin nhạy cảm tùy cơ chế triển khai. Với password, access token, private key và credential của broker, cần dùng secret management phù hợp, hạn chế quyền đọc và tránh in giá trị ra log hoặc Actuator.
+Environment variables **are not a default secret vault**: anyone with access to the process/container or log/manifest systems may inspect sensitive values depending on deployment setup. For passwords, access tokens, private keys, and broker credentials, use proper secret management, restrict read permissions, and avoid printing values to logs or Actuator.
 
-Không đưa `eventId`, `traceId` hoặc dữ liệu khách hàng vào metric tag có cardinality cao. Với `/actuator/env`, `/actuator/configprops` và endpoints quan sát nội bộ, giới hạn exposure, yêu cầu xác thực và giữ cơ chế che giá trị nhạy cảm.
+Never put `eventId`, `traceId`, or customer data into high-cardinality metric tags. For `/actuator/env`, `/actuator/configprops`, and internal diagnostic endpoints, limit exposure, require authentication, and keep sensitive-value sanitization enabled.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Chuẩn bị một ứng dụng Spring Modulith có tối thiểu hai application module `orders` và `billing`, có event từ orders sang billing, Actuator và tracing instrumentation đã hoạt động.
+Prepare a Spring Modulith application with at least two application modules `orders` and `billing`, an event flowing from `orders` to `billing`, and active Actuator and tracing instrumentation.
 
-1. Tạo một `application.yml` dùng chung, với service name `shop-modulith`, sampling `0.10` và Actuator chỉ expose `health,info`.
-2. Chạy cùng JAR ở local bằng `SPRING_APPLICATION_NAME=shop-local`, `MANAGEMENT_TRACING_SAMPLING_PROBABILITY=1.0`, expose thêm `metrics,modulith` trong mạng test có bảo vệ.
-3. Chạy bản staging bằng **cùng artifact** và các biến `SPRING_APPLICATION_NAME=shop-staging`, sampling `0.20` cùng địa chỉ broker staging nếu có Kafka.
-4. Kiểm tra module graph để biết orders/billing được nhận diện đúng; kiểm tra Actuator và event metrics trong từng môi trường.
-5. Gửi một request làm phát event, ghi nhận trace và log; so sánh điều kiện trước/sau khi bật context propagation qua executor.
-6. Cố tình dùng tên biến sai rồi kiểm tra giá trị thực; sửa tên theo quy tắc relaxed binding.
-7. Nếu externalize event, cố tình làm broker không thể kết nối, ghi nhận lỗi và trạng thái publication; khôi phục broker rồi xác minh gửi lại không tạo hiệu ứng nghiệp vụ trùng.
+1. Create a shared `application.yml` with service name `shop-modulith`, sampling `0.10`, and Actuator exposing only `health,info`.
+2. Run the same JAR locally with `SPRING_APPLICATION_NAME=shop-local`, `MANAGEMENT_TRACING_SAMPLING_PROBABILITY=1.0`, exposing `metrics,modulith` on a secured test network.
+3. Run a staging instance using the **exact same artifact** and `SPRING_APPLICATION_NAME=shop-staging`, sampling `0.20`, plus the staging broker address if using Kafka.
+4. Check the module graph to confirm `orders`/`billing` are recognized accurately; verify Actuator and event metrics in each environment.
+5. Send a request that publishes an event, record traces and logs, and compare behavior before/after enabling context propagation across the executor.
+6. Intentionally supply a misspelled variable name and inspect the effective value; fix it according to relaxed binding rules.
+7. If externalizing events, intentionally make the broker unreachable, record errors and publication status; restore the broker and verify redelivery does not create duplicate business side effects.
 
-**Bằng chứng nghiệm thu:** bảng property ↔ biến môi trường, ảnh/log cấu hình đã loại bỏ bí mật, kết quả Actuator, sơ đồ module, một trace bình thường và một tình huống lỗi/retry. Chỉ kết luận thành công khi có **bằng chứng runtime**, không chỉ khi YAML hoặc manifest có giá trị mong muốn.
+**Acceptance evidence:** a property ↔ environment variable mapping table, redacted config screenshots/logs, Actuator outputs, the module diagram, one normal trace, and one failure/retry scenario. Conclude success only with **runtime evidence**, not merely because YAML or manifests show the desired values.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): nguồn property và thứ tự ưu tiên.
-- [Spring Boot — Binding From Environment Variables](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.environment-variables): quy tắc chuyển tên cho Binder.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): expose và bảo vệ endpoint.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): tracing, metrics, context propagation.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): endpoint Modulith và quan sát module.
-- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): tài liệu kiến trúc từ application module.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property sources and precedence order.
+- [Spring Boot — Binding From Environment Variables](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.environment-variables): Binder name-conversion rules.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing endpoints.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): tracing, metrics, and context propagation.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Modulith endpoints and module observability.
+- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): architectural documentation from application modules.

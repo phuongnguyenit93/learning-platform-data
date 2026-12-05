@@ -1,23 +1,23 @@
-# Thiết kế metadata cho nguồn, trang, mục, ngôn ngữ và phiên bản
+# Designing Metadata for Source, Page, Section, Language, and Version
 
-Trong hệ thống RAG, một vector tìm được chỉ hữu ích khi ứng dụng biết nó đến từ đâu, nằm ở phần nào của tài liệu, được viết bằng ngôn ngữ gì và thuộc phiên bản nội dung nào. Metadata cung cấp các thông tin đó cho từng `Document` hoặc chunk. Nhờ metadata, ứng dụng có thể giới hạn phạm vi tìm kiếm, tránh trộn các phiên bản đã cũ, tạo trích dẫn về trang/mục nguồn và hỗ trợ cập nhật hoặc xóa dữ liệu có kiểm soát.
+In a RAG system, a retrieved vector is only useful when the application knows where it came from, which part of the document it belongs to, what language it is written in, and which content version it represents. Metadata provides that information for each `Document` or chunk. Using metadata, the application can narrow search scope, avoid mixing outdated versions, build citations pointing to the source page/section, and support controlled data updates or deletions.
 
-Spring AI biểu diễn một đơn vị nội dung bằng `Document`, gồm ID, text hoặc media và một map metadata. Spring AI không áp đặt một schema metadata duy nhất cho mọi ứng dụng. Nhóm phát triển cần thiết kế bộ khóa nhất quán với nguồn dữ liệu, vector store và nhu cầu truy xuất. Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, các trường nguồn, trang, mục, ngôn ngữ và phiên bản là nền tảng để quản lý tài liệu sau khi chia chunk và lập chỉ mục.
+Spring AI represents a unit of content with `Document`, consisting of an ID, text or media, and a metadata map. Spring AI does not enforce a single metadata schema for every application. The development team needs to design a key set consistent with the data sources, vector store, and retrieval needs. For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, fields for source, page, section, language, and version form the foundation for managing documents after chunking and indexing.
 
-## 1. Metadata giải quyết vấn đề gì?
+## 1. What Problem Does Metadata Solve?
 
-Embedding mô tả nội dung theo dạng vector. Vector store tìm những vector gần với câu hỏi theo metric được cấu hình. Nhưng điểm tương đồng không cho biết người dùng cần xem bản chính sách nào, đoạn văn nằm ở trang mấy, tài liệu có thuộc tenant hiện tại hay không hoặc nguồn đã bị thay thế chưa.
+Embeddings represent content as vectors. The vector store finds vectors close to the query under the configured metric. However, similarity scores do not tell you which policy edition the user should read, which page the paragraph is on, whether the document belongs to the current tenant, or whether the source has been superseded.
 
-Metadata bổ sung ngữ cảnh có cấu trúc cho mỗi bản ghi. Một chunk có thể chứa nội dung về điều kiện nghỉ phép cùng các thuộc tính như:
+Metadata adds structured context to each record. A chunk might contain text about leave eligibility along with attributes such as:
 
 ```json
 {
   "source_id": "HR-LEAVE-2026",
-  "source_name": "Chinh-sach-nghi-phep.pdf",
+  "source_name": "Leave-policy.pdf",
   "page_number": 8,
   "end_page_number": 8,
   "section_id": "leave.annual.eligibility",
-  "section_path": "Nghỉ phép > Nghỉ phép năm > Điều kiện",
+  "section_path": "Leave > Annual Leave > Eligibility",
   "language": "vi",
   "document_version": "2026.03",
   "version_number": 3,
@@ -25,69 +25,69 @@ Metadata bổ sung ngữ cảnh có cấu trúc cho mỗi bản ghi. Một chunk
 }
 ```
 
-Đây là schema ví dụ do ứng dụng định nghĩa. Các khóa `source_id`, `section_id`, `language`, `document_version`, `version_number` và `is_current` là metadata tùy chỉnh. Với PDF, Spring AI `PagePdfDocumentReader` sử dụng các khóa trang `page_number`, `end_page_number` và `file_name`; các reader khác có thể bổ sung metadata riêng. Cần giữ nguyên các thông tin hữu ích do reader cung cấp rồi mới bổ sung metadata nghiệp vụ.
+This is an example schema defined by the application. The keys `source_id`, `section_id`, `language`, `document_version`, `version_number`, and `is_current` are custom metadata. For PDFs, Spring AI `PagePdfDocumentReader` uses the page keys `page_number`, `end_page_number`, and `file_name`; other readers may add their own metadata. Preserve useful metadata provided by the reader first before adding business metadata.
 
-Metadata thường được dùng cho năm mục đích:
+Metadata is typically used for five purposes:
 
-1. **Truy vết nguồn:** xác định file, URL hoặc bản ghi gốc của chunk.
-2. **Định vị nội dung:** tìm lại trang, tiêu đề, mục hoặc vị trí trong tài liệu.
-3. **Lọc phạm vi:** giới hạn theo tenant, ngôn ngữ, loại tài liệu, trạng thái hoặc phiên bản.
-4. **Quản lý vòng đời:** cập nhật, thay thế và xóa các chunk thuộc một tài liệu hoặc phiên bản.
-5. **Hiển thị bằng chứng:** tạo trích dẫn có tên tài liệu, trang và mục để người dùng kiểm tra.
+1. **Source traceability:** identify the original file, URL, or record for a chunk.
+2. **Content localization:** locate the page, heading, section, or position within the document.
+3. **Scope filtering:** restrict results by tenant, language, document type, status, or version.
+4. **Lifecycle management:** update, replace, and delete chunks belonging to a document or version.
+5. **Evidence display:** generate citations showing document name, page, and section for users to verify.
 
-## 2. Phân biệt nội dung, metadata và ID
+## 2. Distinguishing Content, Metadata, and ID
 
-Ba phần này có vai trò riêng:
+These three parts serve distinct roles:
 
-| Thành phần | Chứa gì? | Ví dụ | Dùng để |
+| Component | What It Holds | Example | Used For |
 |---|---|---|---|
-| `Document.text` | Nội dung ngôn ngữ tự nhiên của chunk | “Nhân viên được nghỉ phép năm…” | Tạo embedding, tìm kiếm và làm context cho LLM |
-| `Document.metadata` | Thuộc tính có cấu trúc về nguồn và chunk | `language=vi`, `page_number=8`, `document_version=2026.03` | Filter, quản lý dữ liệu, truy vết và hiển thị |
-| `Document.id` | Định danh duy nhất của một bản ghi trong vector store | `HR-LEAVE-2026:v2026.03:chunk-0008` | Upsert, xóa, đối chiếu và chống tạo bản ghi trùng |
+| `Document.text` | Natural language content of the chunk | “Employees are entitled to annual leave…” | Generating embeddings, searching, and LLM context |
+| `Document.metadata` | Structured attributes about source and chunk | `language=vi`, `page_number=8`, `document_version=2026.03` | Filtering, data management, traceability, and display |
+| `Document.id` | Unique identifier of a record in the vector store | `HR-LEAVE-2026:v2026.03:chunk-0008` | Upsert, deletion, reconciliation, and duplicate prevention |
 
-Không nên nhồi toàn bộ metadata vào `text` chỉ để phục vụ filter. Vector store cần lưu metadata có cấu trúc để truy vấn có điều kiện; nội dung text nên tập trung vào thông tin cần biểu diễn ngữ nghĩa. Nếu muốn đưa một phần metadata vào embedding, phải cấu hình có chủ đích và đánh giá ảnh hưởng đến token cũng như chất lượng tìm kiếm.
+Do not stuff all metadata into `text` solely for filtering. The vector store should store structured metadata for conditional queries; text content should focus on information that needs semantic representation. If you want part of the metadata included in embeddings, configure it intentionally and evaluate the impact on token count and search quality.
 
-`Document.id` không phải `source_id`. Một tài liệu gốc có thể được chia thành hàng trăm chunk, mỗi chunk có ID riêng nhưng cùng `source_id`. Một tài liệu được phát hành nhiều phiên bản vẫn có cùng định danh logic của nguồn, nhưng mỗi phiên bản có tập chunk riêng.
+`Document.id` is not `source_id`. A single source document may be split into hundreds of chunks, each with its own ID but sharing the same `source_id`. A document published across multiple versions still shares the same logical source identifier, while each version has its own set of chunks.
 
-## 3. Thiết kế bộ khóa metadata nhất quán
+## 3. Designing a Consistent Metadata Key Set
 
-Nên thống nhất quy ước khóa trước khi viết ingestion pipeline. Dùng tên khóa chữ thường theo `snake_case`, giữ kiểu dữ liệu ổn định và tránh nhiều tên khác nhau cho cùng một ý nghĩa.
+Establish key naming conventions before writing the ingestion pipeline. Use lowercase `snake_case` key names, keep data types consistent, and avoid multiple different names for the same concept.
 
-### 3.1. Metadata về nguồn tài liệu
+### 3.1. Source Document Metadata
 
-| Khóa đề xuất | Kiểu dữ liệu | Ý nghĩa |
+| Suggested Key | Data Type | Meaning |
 |---|---|---|
-| `source_id` | String | ID ổn định của tài liệu logic trong hệ thống nguồn |
-| `source_name` | String | Tên hiển thị của tài liệu |
-| `source_uri` | String | URI hoặc mã tham chiếu để ứng dụng tìm lại nguồn |
-| `source_type` | String | Loại nguồn như `pdf`, `html`, `docx`, `markdown`, `database` |
-| `source_checksum` | String | Hash của nội dung nguồn tại thời điểm ingest |
-| `source_owner` | String | Đơn vị hoặc hệ thống sở hữu nguồn, nếu cần |
+| `source_id` | String | Stable ID of the logical document in the source system |
+| `source_name` | String | Display name of the document |
+| `source_uri` | String | URI or reference key for the application to locate the source |
+| `source_type` | String | Source type such as `pdf`, `html`, `docx`, `markdown`, `database` |
+| `source_checksum` | String | Hash of the source content at ingestion time |
+| `source_owner` | String | Owning team or system of the source, if needed |
 
-`source_id` nên ổn định qua các lần cập nhật tên file hoặc vị trí lưu trữ. Không dùng tên file làm định danh duy nhất vì hai thư mục có thể chứa file trùng tên và tên file có thể thay đổi. `source_uri` nên là đường dẫn chuẩn hoặc mã tham chiếu do ứng dụng quản lý; tránh lưu URL ký số có thời hạn, token truy cập hoặc thông tin xác thực.
+`source_id` should remain stable across file renames or storage location changes. Do not use a file name as a unique identifier because two directories can contain files with the same name and file names can change. `source_uri` should be a canonical path or application-managed reference key; avoid storing expiring signed URLs, access tokens, or credentials.
 
-Một số reader có khóa riêng, chẳng hạn `TextReader` thêm `source` và `charset`, còn PDF reader có `file_name`. Nên giữ lại metadata gốc có ích và ánh xạ sang schema chuẩn của ứng dụng khi cần; tránh ghi đè cùng một khóa nhưng thay đổi ý nghĩa giữa các loại reader.
+Some readers have their own keys—for instance, `TextReader` adds `source` and `charset`, while PDF readers include `file_name`. Keep useful original metadata and map it to the application's standard schema when needed; avoid overwriting the same key with different meanings across different reader types.
 
-Hash giúp phát hiện nguồn có thay đổi. Có thể dùng SHA-256 trên byte gốc của file để nhận diện phiên bản nguồn, hoặc hash nội dung đã chuẩn hóa để phát hiện thay đổi về text. Cần ghi rõ cách tính hash vì hai loại checksum không có cùng ý nghĩa.
+Hashing helps detect whether a source changed. You can compute SHA-256 over raw file bytes to identify a source version, or hash normalized content to detect text changes. Document how the hash is computed because those two checksums do not mean the same thing.
 
-### 3.2. Metadata về trang và vị trí
+### 3.2. Page and Location Metadata
 
-| Khóa đề xuất | Kiểu dữ liệu | Ý nghĩa |
+| Suggested Key | Data Type | Meaning |
 |---|---|---|
-| `page_number` | Integer | Trang bắt đầu của chunk |
-| `end_page_number` | Integer | Trang kết thúc của chunk |
-| `printed_page_label` | String | Số trang in trên tài liệu, nếu khác số trang vật lý |
-| `section_id` | String | ID ổn định của mục hoặc heading |
-| `section_title` | String | Tiêu đề mục hiện tại |
-| `section_path` | String | Đường dẫn phân cấp từ chương đến mục |
-| `paragraph_index` | Integer | Vị trí đoạn văn trong phạm vi đã quy ước |
-| `char_start` / `char_end` | Integer | Offset ký tự trong nội dung chuẩn hóa, nếu có thể duy trì chính xác |
+| `page_number` | Integer | Starting page of the chunk |
+| `end_page_number` | Integer | Ending page of the chunk |
+| `printed_page_label` | String | Page number printed on the document, if different from the physical page number |
+| `section_id` | String | Stable ID of the section or heading |
+| `section_title` | String | Current section title |
+| `section_path` | String | Hierarchical path from chapter to section |
+| `paragraph_index` | Integer | Paragraph position within a defined scope |
+| `char_start` / `char_end` | Integer | Character offsets within normalized content, if accurately maintainable |
 
-Spring AI `PagePdfDocumentReader` có thể tạo một `Document` cho một hoặc nhiều trang tùy `pagesPerDocument`. Reader cung cấp `page_number` và `end_page_number` để biểu diễn khoảng trang của document. Nếu tài liệu có số trang in khác với chỉ số trang vật lý trong PDF, hãy lưu riêng `printed_page_label`; không ghi đè `page_number` do reader tạo.
+Spring AI `PagePdfDocumentReader` can produce one `Document` per page or per multiple pages depending on `pagesPerDocument`. The reader provides `page_number` and `end_page_number` to represent the document's page range. If a document's printed page number differs from the physical PDF page index, store `printed_page_label` separately; do not overwrite the reader-generated `page_number`.
 
-Với tài liệu HTML hoặc Markdown, khái niệm trang có thể không tồn tại. Không nên tự tạo `page_number` giả. Khi đó, dùng `section_path`, `heading_id`, URL fragment hoặc offset để định vị nội dung. Metadata không có giá trị nên được bỏ qua thay vì lưu `null` hoặc chuỗi rỗng.
+For HTML or Markdown documents, the concept of a page may not exist. Do not fabricate fake `page_number` values. Instead, use `section_path`, `heading_id`, URL fragments, or offsets to locate content. Metadata without a value should be omitted rather than stored as `null` or an empty string.
 
-Ví dụ đọc PDF theo từng trang để giữ thông tin vị trí:
+Example reading a PDF page by page to preserve location info:
 
 ```java
 import java.util.List;
@@ -112,72 +112,72 @@ public class PdfPageReaderExample {
 }
 ```
 
-Với `pagesPerDocument(1)`, mỗi `Document` đầu ra tương ứng một trang. Nếu cấu hình gom nhiều trang, `page_number` và `end_page_number` biểu diễn khoảng trang của document đó. Sau khi đọc, có thể lấy metadata từ `document.getMetadata()` để kế thừa khi tạo các chunk nhỏ hơn.
+With `pagesPerDocument(1)`, each output `Document` corresponds to a single page. When configured to group multiple pages, `page_number` and `end_page_number` represent that document's page range. After reading, you can extract metadata from `document.getMetadata()` to inherit when creating smaller chunks.
 
-### 3.3. Metadata về ngôn ngữ
+### 3.3. Language Metadata
 
-| Khóa đề xuất | Kiểu dữ liệu | Ý nghĩa |
+| Suggested Key | Data Type | Meaning |
 |---|---|---|
-| `language` | String | Mã ngôn ngữ của chunk theo BCP 47 |
-| `language_source` | String | Cách xác định ngôn ngữ, ví dụ `declared`, `detected`, `inherited` |
+| `language` | String | Language code of the chunk per BCP 47 |
+| `language_source` | String | How the language was determined, e.g., `declared`, `detected`, `inherited` |
 
-Nên dùng language tag chuẩn như `vi`, `en`, `en-US`, `zh-Hans` thay vì tự đặt các giá trị như `Vietnamese`, `VN` hoặc `tieng_viet`. Quy ước chuẩn giúp filter và thống kê không bị chia thành nhiều giá trị tương đương.
+Use standard language tags such as `vi`, `en`, `en-US`, `zh-Hans` instead of custom values like `Vietnamese`, `VN`, or `tieng_viet`. Standard conventions prevent filters and analytics from fragmenting across equivalent values.
 
-Ngôn ngữ cần được gán ở mức chunk khi một tài liệu có nhiều ngôn ngữ. Nếu toàn bộ tài liệu cùng một ngôn ngữ, có thể kế thừa giá trị từ metadata nguồn. Nếu một chunk chứa hai ngôn ngữ, cần có quy tắc rõ ràng: gán ngôn ngữ chính, tách chunk theo ngôn ngữ hoặc đánh dấu `mul` theo chính sách ứng dụng. Không nên gán ngôn ngữ của toàn file cho mọi chunk khi tài liệu có phần song ngữ đáng kể.
+Language should be assigned at the chunk level when a document contains multiple languages. If the entire document is in one language, the value can be inherited from source metadata. If a single chunk contains two languages, apply a clear rule: assign the primary language, split the chunk by language, or mark it `mul` per application policy. Do not assign the whole file's language to every chunk when a document has substantial bilingual sections.
 
-### 3.4. Metadata về phiên bản và hiệu lực
+### 3.4. Version and Validity Metadata
 
-| Khóa đề xuất | Kiểu dữ liệu | Ý nghĩa |
+| Suggested Key | Data Type | Meaning |
 |---|---|---|
-| `document_version` | String | Nhãn phiên bản hiển thị, ví dụ `2026.03` hoặc `v3.2` |
-| `version_number` | Integer | Số phiên bản dùng cho so sánh số học nếu quy trình có thứ tự tăng |
-| `is_current` | Boolean | Chunk thuộc phiên bản hiện hành hay không |
-| `published_at` | String | Thời điểm phát hành theo ISO 8601 |
-| `valid_from` / `valid_to` | Long (epoch milliseconds) | Khoảng thời gian nội dung có hiệu lực, thuận tiện cho phép so sánh số |
-| `ingested_at` | String | Thời điểm chunk được đưa vào vector store |
+| `document_version` | String | Display version label, e.g., `2026.03` or `v3.2` |
+| `version_number` | Integer | Numeric version used for numeric comparisons when workflows follow an increasing order |
+| `is_current` | Boolean | Whether the chunk belongs to the active version |
+| `published_at` | String | Publication timestamp in ISO 8601 |
+| `valid_from` / `valid_to` | Long (epoch milliseconds) | Time window when the content is effective, convenient for numeric comparisons |
+| `ingested_at` | String | Timestamp when the chunk was written to the vector store |
 
-`document_version` là nhãn nghiệp vụ; không nên dùng phép so sánh chuỗi để suy ra phiên bản mới nhất. Ví dụ, so sánh từ điển giữa `v10` và `v9` có thể không cho thứ tự mong muốn. Nếu cần so sánh hoặc filter theo thứ tự, lưu thêm `version_number` dạng số hoặc dùng timestamp có quy ước rõ ràng.
+`document_version` is a business label; do not use string comparison to infer the latest version. For example, lexicographical comparison between `v10` and `v9` may yield an unexpected order. If ordered comparison or filtering is needed, also store a numeric `version_number` or use consistently formatted timestamps.
 
-Với `valid_from` và `valid_to`, nên thống nhất một kiểu cho toàn index. Epoch milliseconds dạng `Long` phù hợp khi cần filter theo khoảng thời gian số. Với các mốc dùng để hiển thị như `published_at` và `ingested_at`, có thể lưu chuỗi ISO 8601 theo UTC, ví dụ `2026-11-28T08:00:00Z`; không trộn timezone hoặc định dạng ngày khác nhau trong cùng một khóa.
+For `valid_from` and `valid_to`, standardize on a single type across the entire index. `Long` epoch milliseconds work well for numeric range filtering. For display timestamps such as `published_at` and `ingested_at`, you can store UTC ISO 8601 strings such as `2026-11-28T08:00:00Z`; do not mix different timezones or date formats under the same key.
 
-`is_current` giúp filter chỉ lấy phiên bản hiện hành. Nếu cần truy vấn lịch sử, ứng dụng có thể bỏ filter này hoặc chỉ định `document_version` cụ thể. Với tài liệu có hiệu lực theo ngày, cần phân biệt ngày phát hành với khoảng thời gian hiệu lực: một chính sách được phát hành hôm nay có thể chỉ có hiệu lực từ tháng sau.
+`is_current` lets filters select only the currently active version. If historical queries are needed, the application can omit this filter or specify a particular `document_version`. For documents effective on specific dates, distinguish publication date from effective date range: a policy published today might only take effect next month.
 
-Không nên chỉ đổi metadata của một vài chunk khi phát hành phiên bản mới. Toàn bộ chunk của phiên bản cũ và mới cần được chuyển trạng thái nhất quán. Với index lớn, có thể tạo tập dữ liệu phiên bản mới, kiểm tra đủ số chunk rồi chuyển một con trỏ phát hành ở hệ thống quản lý nguồn để truy vấn không nhìn thấy trạng thái nửa cũ nửa mới.
+Do not update metadata on only a few chunks when releasing a new version. All chunks of the old and new versions must transition state consistently. For large indexes, you can build the new version's dataset, verify the chunk count, and then flip a release pointer in the source management system so queries never observe a half-old, half-new state.
 
-### 3.5. Metadata về chunk và phạm vi truy cập
+### 3.5. Chunk and Access Scope Metadata
 
-| Khóa đề xuất | Kiểu dữ liệu | Ý nghĩa |
+| Suggested Key | Data Type | Meaning |
 |---|---|---|
-| `chunk_index` | Integer | Thứ tự chunk trong tài liệu/phiên bản |
-| `chunk_count` | Integer | Tổng số chunk trong tài liệu/phiên bản sau khi ingest hoàn tất |
-| `chunking_version` | String | Phiên bản quy tắc chia chunk |
-| `chunk_checksum` | String | Hash của nội dung chunk đã chuẩn hóa |
-| `tenant_id` | String | Tenant sở hữu dữ liệu trong hệ thống nhiều tenant |
-| `collection_id` | String | Kho tri thức hoặc tập dữ liệu logic |
-| `access_scope` | String | Phạm vi truy cập do ứng dụng định nghĩa, nếu mô hình quyền đơn giản |
+| `chunk_index` | Integer | Sequence index of the chunk within the document/version |
+| `chunk_count` | Integer | Total number of chunks in the document/version once ingestion completes |
+| `chunking_version` | String | Version of the chunking rules |
+| `chunk_checksum` | String | Hash of the normalized chunk content |
+| `tenant_id` | String | Tenant owning the data in a multi-tenant system |
+| `collection_id` | String | Knowledge base or logical dataset |
+| `access_scope` | String | Application-defined access scope, for simple permission models |
 
-Mỗi chunk cần giữ `source_id`, phiên bản, vị trí và phạm vi truy cập của nguồn cha. Nếu metadata nguồn bị mất trong bước chunking, ứng dụng sẽ không thể tạo trích dẫn hoặc lọc đúng sau khi vector đã được lưu.
+Every chunk must retain the parent source's `source_id`, version, location, and access scope. If source metadata is lost during chunking, the application will not be able to generate citations or filter properly once vectors are stored.
 
-`tenant_id` và các thuộc tính quyền truy cập phải được tạo từ dữ liệu đã xác thực ở server. Không tin metadata do client tự gửi lên để quyết định phạm vi được phép tìm kiếm. Với ACL phức tạp, lưu quan hệ người dùng/nhóm/quyền trong hệ thống phân quyền chuyên biệt và áp dụng bộ lọc tương ứng trong retrieval. Metadata filter là một lớp giới hạn kết quả, không tự thay thế cơ chế xác thực và phân quyền.
+`tenant_id` and access-control attributes must come from server-side authenticated data. Never trust client-supplied metadata to determine allowed search scope. For complex ACLs, store user/group/permission relationships in a dedicated authorization system and apply the corresponding filter during retrieval. Metadata filters are a result-scoping layer and do not replace authentication and authorization on their own.
 
-## 4. Chọn kiểu dữ liệu để filter hoạt động ổn định
+## 4. Choosing Data Types for Reliable Filtering
 
-Spring AI lưu metadata của `Document` dưới dạng `Map<String, Object>`. Về mặt thiết kế, nên ưu tiên các giá trị đơn giản và nhất quán:
+Spring AI stores `Document` metadata as a `Map<String, Object>`. By design, prefer simple and consistent value types:
 
-- String cho ID, tên nguồn, language tag, loại tài liệu và nhãn phiên bản.
-- Integer hoặc Long cho số trang, số thứ tự, số phiên bản và timestamp số.
-- Boolean cho các cờ như `is_current` hoặc `is_public`.
-- Decimal cho giá trị số cần so sánh, nếu backend hỗ trợ đúng kiểu.
+- String for IDs, source names, language tags, document types, and version labels.
+- Integer or Long for page numbers, sequence indexes, version numbers, and numeric timestamps.
+- Boolean for flags such as `is_current` or `is_public`.
+- Decimal for numeric values needing comparisons, if properly supported by the backend.
 
-Không nên trộn kiểu dữ liệu của cùng một khóa giữa các document. Ví dụ, `version_number` không được lúc là chuỗi `"3"`, lúc là số `3`; `page_number` không nên có lúc là số nguyên, lúc là `"page 8"`. Metadata filter dùng toán tử so sánh sẽ khó dự đoán khi kiểu dữ liệu không thống nhất.
+Do not mix data types for the same key across documents. For example, `version_number` must not sometimes be the string `"3"` and other times the number `3`; `page_number` must not sometimes be an integer and other times `"page 8"`. Metadata filters using comparison operators become unpredictable when data types are inconsistent.
 
-Một số vector store có thể lưu metadata JSON lồng nhau hoặc danh sách, nhưng khả năng filter portable của các adapter không giống nhau. Nếu một trường cần được lọc thường xuyên, hãy ưu tiên scalar field. Dữ liệu mô tả phong phú hoặc cấu trúc ACL phức tạp có thể lưu trong cơ sở dữ liệu nghiệp vụ, chỉ giữ ID tham chiếu trong metadata.
+Some vector stores can store nested JSON metadata or lists, but portable filtering capabilities vary across adapters. If a field needs frequent filtering, prefer scalar fields. Rich descriptive data or complex ACL structures can reside in the business database while keeping only reference IDs in metadata.
 
-Không lưu giá trị `null` vào metadata. `Document.Builder` yêu cầu metadata key và value không null; `Map.of(...)` của Java cũng không cho phép key/value null. Khi một thuộc tính không có, hãy bỏ qua khóa đó. Nếu cần phân biệt “không có giá trị” với “không áp dụng”, dùng trạng thái có quy ước rõ ràng như `language_status=unknown` thay vì chuỗi rỗng.
+Do not store `null` values in metadata. `Document.Builder` requires non-null metadata keys and values; Java's `Map.of(...)` likewise disallows null keys/values. When an attribute is absent, omit the key. If you need to distinguish “no value” from “not applicable,” use a well-defined status convention such as `language_status=unknown` instead of an empty string.
 
-## 5. Xây dựng Document với metadata nguồn và vị trí
+## 5. Building a Document with Source and Location Metadata
 
-Ví dụ sau tạo một chunk từ nội dung trang PDF. Metadata trang đã được reader cung cấp; ứng dụng bổ sung định danh nguồn, mục, ngôn ngữ, phiên bản và tenant.
+The following example creates a chunk from PDF page content. Page metadata was supplied by the reader; the application adds source identifier, section, language, version, and tenant.
 
 ```java
 import java.util.HashMap;
@@ -194,26 +194,26 @@ public class KnowledgeDocumentFactory {
         String tenantId
     ) {
         if (chunkText == null || chunkText.isBlank()) {
-            throw new IllegalArgumentException("chunkText không được rỗng");
+            throw new IllegalArgumentException("chunkText cannot be blank");
         }
         if (chunkId == null || chunkId.isBlank()) {
-            throw new IllegalArgumentException("chunkId không được rỗng");
+            throw new IllegalArgumentException("chunkId cannot be blank");
         }
         if (readerMetadata == null) {
-            throw new IllegalArgumentException("readerMetadata không được null");
+            throw new IllegalArgumentException("readerMetadata cannot be null");
         }
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("tenantId phải lấy từ ngữ cảnh đã xác thực");
+            throw new IllegalArgumentException("tenantId must come from an authenticated context");
         }
 
         Map<String, Object> metadata = new HashMap<>(readerMetadata);
 
         metadata.put("source_id", "HR-LEAVE-2026");
-        metadata.put("source_name", "Chinh-sach-nghi-phep.pdf");
+        metadata.put("source_name", "Leave-policy.pdf");
         metadata.put("source_type", "pdf");
         metadata.put("section_id", "leave.annual.eligibility");
-        metadata.put("section_title", "Điều kiện nghỉ phép năm");
-        metadata.put("section_path", "Nghỉ phép > Nghỉ phép năm > Điều kiện");
+        metadata.put("section_title", "Annual leave eligibility");
+        metadata.put("section_path", "Leave > Annual Leave > Eligibility");
         metadata.put("language", "vi");
         metadata.put("document_version", "2026.03");
         metadata.put("version_number", 3);
@@ -229,32 +229,32 @@ public class KnowledgeDocumentFactory {
 }
 ```
 
-`readerMetadata` cần được lấy từ `Document` nguồn do reader tạo, chẳng hạn `page_number`, `end_page_number` và `file_name` của `PagePdfDocumentReader`. Ví dụ giả định `chunkText` đã được tách từ đúng trang hoặc khoảng trang tương ứng. Khi một chunk ghép nội dung từ nhiều trang, phải đặt `page_number` là trang bắt đầu và `end_page_number` là trang kết thúc; không gán một trang đơn lẻ nếu chunk trải qua nhiều trang.
+`readerMetadata` should come from the source `Document` produced by the reader, such as `page_number`, `end_page_number`, and `file_name` from `PagePdfDocumentReader`. The example assumes `chunkText` was split from the matching page or page range. When a chunk combines content across multiple pages, set `page_number` to the starting page and `end_page_number` to the ending page; do not assign a single page if the chunk spans multiple pages.
 
-ID `chunkId` phải duy nhất trong vector store. Có thể tạo theo cấu trúc `source_id:document_version:chunking_version:chunk_index`, hoặc dùng UUID/deterministic hash. Nếu quy tắc chunking thay đổi, đưa phiên bản chunking vào ID giúp tránh ghi đè nhầm chunk cũ khi số thứ tự vẫn giống nhau nhưng nội dung đã khác.
+`chunkId` must be unique in the vector store. It can be structured as `source_id:document_version:chunking_version:chunk_index`, or use a UUID/deterministic hash. If chunking rules change, including the chunking version in the ID prevents accidentally overwriting old chunks when sequence numbers stay the same while content differs.
 
-### Giữ metadata khi chia chunk
+### Preserving Metadata During Chunking
 
-Pipeline có thể bắt đầu bằng một `Document` đại diện cho trang hoặc tài liệu, rồi chia thành nhiều `Document` nhỏ. Hãy xác minh metadata được transformer giữ lại trong phiên bản Spring AI đang dùng. Nếu splitter hoặc transformer không giữ đầy đủ metadata, cần merge metadata nguồn vào từng chunk sau khi chia.
+A pipeline may start with a `Document` representing a page or full document, then split it into many smaller `Document` objects. Verify that metadata is preserved by transformers in the Spring AI version you are using. If a splitter or transformer does not retain full metadata, merge source metadata back into each chunk after splitting.
 
-Quy trình khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
-    A[DocumentReader đọc nguồn] --> B[Document nguồn + metadata]
-    B --> C[Trích xuất trang và heading]
-    C --> D[Chia nội dung thành chunk]
-    D --> E[Gắn source, page, section, language, version]
-    E --> F[Tạo chunk ID ổn định]
-    F --> G[Kiểm tra schema metadata]
-    G --> H[Embedding và ghi VectorStore]
+    A[DocumentReader reads source] --> B[Source Document + metadata]
+    B --> C[Extract page and heading]
+    C --> D[Split content into chunks]
+    D --> E[Attach source, page, section, language, version]
+    E --> F[Generate stable chunk ID]
+    F --> G[Validate metadata schema]
+    G --> H[Embed and write to VectorStore]
 ```
 
-Không lấy metadata của chunk trước rồi gắn nguyên vẹn cho mọi chunk sau nếu giá trị có tính định vị. `source_id`, `language` và `document_version` thường được kế thừa; `page_number`, `section_id`, `section_path`, `chunk_index`, `char_start` và `char_end` cần được xác định lại theo nội dung từng chunk.
+Do not take the previous chunk's metadata and copy it verbatim onto all subsequent chunks if values are positional. `source_id`, `language`, and `document_version` are usually inherited; `page_number`, `section_id`, `section_path`, `chunk_index`, `char_start`, and `char_end` must be recalculated per chunk.
 
-## 6. Dùng metadata để lọc tìm kiếm
+## 6. Using Metadata to Filter Search
 
-Khi truy vấn, metadata filter giới hạn tập vector được phép tham gia tìm kiếm tương đồng. Ví dụ, một hệ thống tri thức nội bộ chỉ muốn tìm tài liệu tiếng Việt, thuộc tenant hiện tại và đang là phiên bản hiện hành.
+During queries, metadata filters restrict the set of vectors eligible to participate in similarity search. For example, an internal knowledge system may want to search only Vietnamese documents belonging to the current tenant and active version.
 
 ```java
 import java.util.List;
@@ -294,9 +294,9 @@ public class KnowledgeSearchService {
 }
 ```
 
-Trong ví dụ, `authenticatedTenantId` phải được lấy từ principal hoặc security context ở server. Không nhận trực tiếp tenant ID từ query parameter rồi dùng làm ranh giới dữ liệu. Filter được xây dựng bằng `FilterExpressionBuilder`, tránh ghép chuỗi tùy ý và giúp biểu diễn điều kiện theo kiểu có cấu trúc.
+In this example, `authenticatedTenantId` must be obtained from the server-side principal or security context. Do not accept a tenant ID directly from a query parameter to enforce data boundaries. Filters are built with `FilterExpressionBuilder`, avoiding ad-hoc string concatenation and providing structured condition expressions.
 
-Có thể dùng thêm điều kiện về nguồn hoặc phiên bản:
+Additional conditions on source or version can be applied:
 
 ```java
 var filter = new FilterExpressionBuilder();
@@ -307,30 +307,30 @@ var expression = filter.and(
 ).build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("Điều kiện được nghỉ phép năm là gì?")
+    .query("What are the eligibility requirements for annual leave?")
     .topK(10)
     .filterExpression(expression)
     .build();
 ```
 
-Toán tử và kiểu dữ liệu được hỗ trợ có thể khác giữa các vector store. Spring AI cung cấp filter abstraction portable, nhưng adapter/backend vẫn cần hỗ trợ biểu thức cụ thể. Hãy kiểm tra tài liệu của vector store đang dùng và kiểm thử filter trên dữ liệu thật, nhất là các phép so sánh ngày, số và trạng thái null.
+Supported operators and data types can differ across vector stores. Spring AI provides a portable filter abstraction, but the underlying adapter/backend must still support the specific expression. Check the documentation for your vector store and test filters on real data, especially date, numeric, and null comparisons.
 
-Metadata được ghi vào lúc ingest phải hiện diện trên mọi chunk. Nếu chỉ gắn `tenant_id` cho một số chunk, các chunk còn lại không thể được lọc theo cùng quy tắc. Tương tự, nếu muốn xóa toàn bộ phiên bản tài liệu bằng filter, mọi chunk phải mang đủ `source_id` và `document_version`.
+Metadata written at ingestion time must be present on every chunk. If `tenant_id` is attached to only some chunks, the remaining chunks cannot be filtered under the same rule. Similarly, if you want to delete an entire document version using a filter, every chunk must carry both `source_id` and `document_version`.
 
-## 7. Quản lý phiên bản tài liệu và cập nhật index
+## 7. Managing Document Versions and Index Updates
 
-Giả sử chính sách nghỉ phép có phiên bản `2026.03` và sau đó được thay bằng `2026.07`. Có thể quản lý theo quy trình sau:
+Suppose the leave policy has version `2026.03` and is later replaced by `2026.07`. You can manage this with the following workflow:
 
-1. Giữ nguyên `source_id` để biểu thị cùng một tài liệu logic.
-2. Gán `document_version=2026.07` cho toàn bộ chunk mới.
-3. Đặt `version_number` tương ứng và `is_current=true` cho phiên bản mới.
-4. Xác nhận số chunk, metadata và embedding của phiên bản mới đã được ghi đầy đủ.
-5. Chuyển phiên bản cũ thành `is_current=false` hoặc xóa các chunk cũ theo chính sách lưu trữ.
-6. Chỉ chuyển trạng thái phát hành sau khi index mới đã sẵn sàng để truy vấn.
+1. Keep the same `source_id` to represent the same logical document.
+2. Assign `document_version=2026.07` to all new chunks.
+3. Set the corresponding `version_number` and `is_current=true` on the new version.
+4. Confirm that the chunk count, metadata, and embeddings of the new version are completely written.
+5. Flip the old version to `is_current=false` or delete old chunks according to retention policy.
+6. Switch the release state only after the new index is ready to serve queries.
 
-Không nên ghi đè nội dung phiên bản cũ mà vẫn giữ cùng chunk ID nếu cần khả năng audit hoặc truy xuất lịch sử. ID nên phân biệt phiên bản để hai bản không đè lên nhau. Nếu chỉ lưu bản hiện hành, có thể xóa phiên bản cũ sau khi xác nhận phiên bản mới đã được lập chỉ mục thành công.
+Do not overwrite old version content while keeping the same chunk IDs if auditing or historical retrieval is needed. IDs should differentiate versions so two editions do not overwrite each other. If only the active edition is kept, delete the old version after confirming the new version has been indexed successfully.
 
-Ví dụ xóa một phiên bản cụ thể bằng metadata filter:
+Example deleting a specific version via metadata filter:
 
 ```java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -355,11 +355,11 @@ public class DocumentVersionCleaner {
 }
 ```
 
-Đối với index lớn hoặc có yêu cầu sẵn sàng cao, cân nhắc index versioning hoặc blue-green ingestion. Tạo dữ liệu mới trong một collection/index riêng, kiểm tra chất lượng và số lượng chunk, rồi chuyển cấu hình truy vấn sang phiên bản index mới. Cách này tránh trạng thái trong đó một phần chunk mới đã được ghi nhưng phần còn lại vẫn là phiên bản cũ.
+For large indexes or high-availability requirements, consider index versioning or blue-green ingestion. Build new data in a separate collection/index, verify quality and chunk counts, then switch query configuration to the new index version. This prevents a state where some new chunks are written while the rest still belong to the old version.
 
-## 8. Dùng metadata để tạo trích dẫn nguồn
+## 8. Using Metadata to Build Source Citations
 
-Sau khi vector store trả về `Document`, ứng dụng có thể đọc metadata để hiển thị nguồn cho người dùng:
+After the vector store returns a `Document`, the application can read metadata to display the source to the user:
 
 ```java
 import java.util.Map;
@@ -394,77 +394,77 @@ public record SourceCitation(
 }
 ```
 
-Lớp citation chỉ trích xuất thông tin để hiển thị. Khi người dùng nhấn vào nguồn, backend nên dùng `source_id` và vị trí trang/mục để tìm tài liệu gốc qua dịch vụ đã kiểm tra quyền. Không nên trả trực tiếp đường dẫn nội bộ, bucket URI, file path hoặc URL có chữ ký truy cập trong metadata cho client.
+The citation class only extracts information for display. When a user clicks the source, the backend should use `source_id` and the page/section location to look up the original document through an authorization-checked service. Never return internal paths, bucket URIs, file paths, or signed access URLs directly from metadata to the client.
 
-Với PDF, citation có thể hiển thị `source_name`, `page_number` hoặc khoảng `page_number–end_page_number` và `section_path`. Với HTML, dùng tiêu đề và URL fragment. Với tài liệu trong cơ sở dữ liệu, dùng mã bản ghi và tên trường nghiệp vụ. Metadata nguồn cần đủ chính xác để người dùng mở đúng phiên bản đã được truy xuất.
+For PDFs, citations can display `source_name`, `page_number` or the range `page_number–end_page_number`, and `section_path`. For HTML, use headings and URL fragments. For database records, use the record ID and business field name. Source metadata must be accurate enough for the user to open the exact retrieved version.
 
-## 9. Lưu metadata trong PGvector và các vector store khác
+## 9. Storing Metadata in PGvector and Other Vector Stores
 
-Spring AI `PgVectorStore` lưu metadata trong cột JSONB mặc định có tên `metadata`. Các filter metadata portable được chuyển thành biểu thức JSON path của PostgreSQL để lọc. Điều này cho phép ứng dụng lưu nhiều khóa tùy chỉnh mà không cần tạo một cột SQL riêng cho từng thuộc tính.
+Spring AI `PgVectorStore` stores metadata in a default JSONB column named `metadata`. Portable metadata filters are translated into PostgreSQL JSON path expressions for filtering. This lets applications store many custom keys without creating a separate SQL column for every attribute.
 
-Tuy vậy, JSONB không làm cho mọi schema đều tự động hiệu quả. Cần:
+However, JSONB does not automatically make every schema efficient. You should:
 
-- Giữ tên khóa và kiểu dữ liệu nhất quán.
-- Chỉ lưu metadata cần cho truy xuất, quản lý và hiển thị.
-- Đánh giá hiệu năng của các filter thường dùng với dữ liệu có quy mô thật.
-- Cân nhắc index hoặc bảng quan hệ riêng cho các truy vấn nghiệp vụ phức tạp.
-- Kiểm tra khả năng filter của adapter khi chuyển từ PGvector sang backend khác.
+- Keep key names and data types consistent.
+- Store only metadata needed for retrieval, management, and display.
+- Benchmark performance of frequently used filters at realistic data scale.
+- Consider indexes or separate relational tables for complex business queries.
+- Verify adapter filter capabilities when migrating from PGvector to another backend.
 
-Các abstraction của Spring AI giúp viết filter dùng chung, nhưng không bảo đảm mọi vector store hỗ trợ mọi toán tử hoặc có cùng hiệu năng. Nếu ứng dụng phụ thuộc vào lọc phiên bản, ngôn ngữ hoặc tenant, cần đưa các điều kiện này vào bộ kiểm thử tích hợp khi đổi backend.
+Spring AI abstractions let you write shared filters, but they do not guarantee every vector store supports every operator or achieves identical performance. If your application relies on version, language, or tenant filtering, include those conditions in integration tests when switching backends.
 
-## 10. Những lỗi thiết kế metadata thường gặp
+## 10. Common Metadata Design Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Dùng tên file làm `source_id` | Trùng ID giữa thư mục hoặc nguồn khác nhau | Tạo ID ổn định từ hệ thống nguồn |
-| Chỉ lưu `source_id` trên document cha | Chunk sau chia không truy vết được nguồn | Kế thừa metadata nguồn vào mọi chunk |
-| Ghi đè `page_number` bằng số trang in | Citation mở sai trang PDF | Lưu số trang vật lý và nhãn trang in ở hai khóa riêng |
-| Dùng tên ngôn ngữ tự do | Filter bị phân mảnh giữa `Vietnamese`, `vi`, `VN` | Chuẩn hóa language tag BCP 47 |
-| Dùng chuỗi để so sánh phiên bản số | `v10` có thể bị sắp trước/sau `v9` sai mong muốn | Tách nhãn hiển thị và `version_number` dạng số |
-| Không có cờ phiên bản hiện hành | Kết quả trả cả chính sách cũ và mới | Lưu trạng thái hiệu lực và filter rõ ràng |
-| Metadata có kiểu dữ liệu không đồng nhất | Filter số hoặc boolean cho kết quả không dự đoán | Quy định kiểu dữ liệu cho từng khóa |
-| Tin tenant do client gửi | Có nguy cơ truy xuất chéo dữ liệu | Lấy tenant từ security context và áp dụng filter ở server |
-| Lưu URL ký số hoặc token trong metadata | Lộ thông tin truy cập, dữ liệu nhạy cảm | Lưu ID tham chiếu và resolve nguồn qua backend |
-| Đổi schema metadata mà không re-index | Một phần index thiếu khóa hoặc dùng tên khóa cũ | Có schema version và kế hoạch backfill/re-index |
+| Using file name as `source_id` | ID collisions across folders or different sources | Generate stable IDs from the source system |
+| Storing `source_id` only on the parent document | Post-split chunks cannot trace back to the source | Inherit source metadata onto every chunk |
+| Overwriting `page_number` with printed page number | Citations open the wrong PDF page | Store physical page number and printed page label in two separate keys |
+| Using free-form language names | Filters fragment across `Vietnamese`, `vi`, `VN` | Standardize on BCP 47 language tags |
+| Using strings to compare numeric versions | `v10` may sort unexpectedly relative to `v9` | Separate display label from numeric `version_number` |
+| Missing an active-version flag | Results return both old and new policies | Store validity status and filter explicitly |
+| Inconsistent metadata data types | Numeric or boolean filters produce unpredictable results | Enforce a strict data type per key |
+| Trusting client-sent tenant IDs | Risk of cross-tenant data leakage | Read tenant from security context and enforce filter server-side |
+| Storing signed URLs or tokens in metadata | Leaks access credentials or sensitive data | Store reference IDs and resolve sources via backend |
+| Changing metadata schema without re-indexing | Part of the index lacks keys or uses old key names | Maintain a schema version and backfill/re-index plan |
 
-## 11. Kiểm thử chất lượng metadata
+## 11. Testing Metadata Quality
 
-Metadata cần được kiểm tra ngay trong ingestion pipeline và trong truy vấn. Có thể xây dựng bộ kiểm thử theo các nhóm sau:
+Metadata should be validated both inside the ingestion pipeline and during queries. A test suite can be organized into the following groups:
 
-1. **Schema completeness:** mọi chunk có `source_id`, `language`, `document_version` và các trường định vị phù hợp với loại nguồn.
-2. **Type consistency:** `page_number`, `version_number`, `chunk_index` là số; `is_current` là boolean; các ID và language tag là chuỗi.
-3. **Page correctness:** trang bắt đầu không lớn hơn trang kết thúc; số trang nằm trong phạm vi nguồn; chunk nhiều trang có khoảng trang chính xác.
-4. **Section correctness:** `section_path` phản ánh đúng heading cha/con; chunk không vô tình kế thừa section của phần trước.
-5. **Language correctness:** ngôn ngữ của chunk phù hợp nội dung, đặc biệt với tài liệu song ngữ.
-6. **Version isolation:** truy vấn `is_current=true` không trả chunk từ phiên bản cũ; truy vấn lịch sử có thể chọn đúng `document_version`.
-7. **Tenant isolation:** truy vấn của tenant A không trả tài liệu của tenant B.
-8. **Lifecycle correctness:** cập nhật hoặc xóa một `source_id` và version không ảnh hưởng đến tài liệu khác.
-9. **Citation resolution:** metadata của kết quả tìm kiếm mở được đúng nguồn và đúng vị trí thông qua backend có kiểm tra quyền.
+1. **Schema completeness:** every chunk has `source_id`, `language`, `document_version`, and location fields appropriate for its source type.
+2. **Type consistency:** `page_number`, `version_number`, and `chunk_index` are numeric; `is_current` is boolean; IDs and language tags are strings.
+3. **Page correctness:** start page is not greater than end page; page numbers lie within the source's range; multi-page chunks have accurate page ranges.
+4. **Section correctness:** `section_path` accurately reflects parent/child headings; chunks do not accidentally inherit the previous section.
+5. **Language correctness:** chunk language matches content, especially for bilingual documents.
+6. **Version isolation:** `is_current=true` queries do not return chunks from old versions; historical queries can target a specific `document_version`.
+7. **Tenant isolation:** tenant A's queries never return tenant B's documents.
+8. **Lifecycle correctness:** updating or deleting one `source_id` and version does not affect other documents.
+9. **Citation resolution:** search result metadata opens the exact source and location through an authorization-checked backend.
 
-Nên dùng một tập tài liệu mẫu có PDF nhiều trang, HTML có heading lồng nhau, tài liệu đa ngôn ngữ và tài liệu có ít nhất hai phiên bản. Kiểm thử cả metadata lưu thực tế trong vector store và metadata được trả về sau `similaritySearch`, vì một số adapter có thể chuyển đổi kiểu dữ liệu hoặc giới hạn trường lưu trữ.
+Use a sample corpus containing multi-page PDFs, HTML with nested headings, multilingual documents, and documents with at least two versions. Test both the metadata actually stored in the vector store and the metadata returned from `similaritySearch`, because some adapters may convert types or restrict stored fields.
 
-## 12. Checklist thiết kế metadata trước khi ingest
+## 12. Pre-Ingestion Metadata Design Checklist
 
-- [ ] Có `source_id` ổn định, không phụ thuộc tên file hoặc URL tạm thời.
-- [ ] Mọi chunk giữ `source_id`, `document_version` và metadata phạm vi truy cập.
-- [ ] `source_uri` là tham chiếu an toàn, không chứa credential hoặc signed token.
-- [ ] Metadata trang dùng `page_number` và `end_page_number` nhất quán; phân biệt số trang vật lý với nhãn in.
-- [ ] Metadata mục có `section_id`, `section_title` và/hoặc `section_path`.
-- [ ] `language` dùng language tag chuẩn và được xác định ở mức chunk khi cần.
-- [ ] Phiên bản có nhãn hiển thị, số thứ tự hoặc timestamp rõ ràng và trạng thái hiện hành.
-- [ ] `Document.id` duy nhất cho từng chunk và phân biệt phiên bản/chunking version.
-- [ ] Kiểu dữ liệu của từng metadata key được thống nhất; không lưu null hoặc chuỗi rỗng tùy tiện.
-- [ ] Filter được kiểm thử trên vector store thật, gồm tenant, language, version và source.
-- [ ] Citation mở đúng tài liệu, trang và mục qua backend kiểm tra quyền.
-- [ ] Có chiến lược backfill, re-index, thay thế và xóa metadata khi schema thay đổi.
+- [ ] Stable `source_id` independent of file name or temporary URLs.
+- [ ] Every chunk retains `source_id`, `document_version`, and access scope metadata.
+- [ ] `source_uri` is a safe reference without credentials or signed tokens.
+- [ ] Page metadata uses `page_number` and `end_page_number` consistently; physical page numbers are separated from printed labels.
+- [ ] Section metadata includes `section_id`, `section_title`, and/or `section_path`.
+- [ ] `language` uses standard language tags and is determined at chunk level when needed.
+- [ ] Version includes display label, sequence number or clear timestamp, and active status.
+- [ ] `Document.id` is unique per chunk and distinguishes document versions and chunking versions.
+- [ ] Data type for each metadata key is standardized; no arbitrary nulls or empty strings stored.
+- [ ] Filters are tested against a real vector store, covering tenant, language, version, and source.
+- [ ] Citations open the exact document, page, and section through an authorization-checked backend.
+- [ ] A strategy exists for metadata backfill, re-indexing, replacement, and deletion when the schema changes.
 
-Thiết kế metadata tốt giúp mỗi vector có thể truy ngược về tài liệu gốc, vị trí và phiên bản cụ thể. Khi metadata được gắn nhất quán ở cấp chunk, Spring AI `VectorStore` có thể lọc kết quả theo phạm vi dữ liệu, còn ứng dụng có thể trình bày bằng chứng rõ ràng và quản lý vòng đời tài liệu một cách có kiểm soát.
+Good metadata design ensures every vector can be traced back to a specific source document, location, and version. When metadata is attached consistently at the chunk level, Spring AI `VectorStore` can filter results by data scope, while the application can present clear evidence and manage document lifecycles in a controlled manner.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring AI — Document API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/document/Document.html): cấu trúc ID, text/media và metadata của `Document`.
-- [Spring AI — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `DocumentWriter` và metadata từ reader.
-- [Spring AI — PagePdfDocumentReader API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/reader/pdf/PagePdfDocumentReader.html): cách reader nhóm trang và các khóa metadata trang.
-- [Spring AI — Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): filter string, `FilterExpressionBuilder` và cách phân vùng index dùng metadata.
-- [Spring AI — PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): lưu metadata và thực thi filter trên PostgreSQL JSONB.
-- [Spring AI — FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL tạo điều kiện metadata có cấu trúc.
+- [Spring AI — Document API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/document/Document.html): structure of ID, text/media, and metadata on `Document`.
+- [Spring AI — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `DocumentWriter`, and reader-provided metadata.
+- [Spring AI — PagePdfDocumentReader API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/reader/pdf/PagePdfDocumentReader.html): how the reader groups pages and sets page metadata keys.
+- [Spring AI — Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): filter strings, `FilterExpressionBuilder`, and index partitioning with metadata.
+- [Spring AI — PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): storing metadata and executing filters on PostgreSQL JSONB.
+- [Spring AI — FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL for building structured metadata conditions.

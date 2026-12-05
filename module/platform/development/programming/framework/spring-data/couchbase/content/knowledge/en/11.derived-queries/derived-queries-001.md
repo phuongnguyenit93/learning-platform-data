@@ -1,22 +1,22 @@
-# Tạo truy vấn từ tên phương thức repository
+# Creating Queries from Repository Method Names
 
-Trong **SPRING_DATA_COUCHBASE**, *derived query* (truy vấn dẫn xuất) là cách khai báo điều kiện truy vấn ngay trong **tên phương thức** của Spring Data repository. Spring Data phân tích tên đó, nhận diện các thuộc tính của document, dựng câu truy vấn tương ứng và ánh xạ kết quả về đối tượng Java. Cách làm này đặc biệt phù hợp với các thao tác tìm kiếm, đếm và kiểm tra sự tồn tại có điều kiện tương đối đơn giản.
+In **SPRING_DATA_COUCHBASE**, a *derived query* is a way to declare query conditions directly in the **method name** of a Spring Data repository. Spring Data parses that name, identifies the document properties, builds the corresponding query, and maps the results back to Java objects. This approach is especially well suited for find, count, and existence-check operations with relatively simple conditions.
 
-Bài học thuộc chương **Truy vấn dẫn xuất**, tập trung vào việc **tạo truy vấn từ tên phương thức repository**. Đây là một phần của tầng truy cập Couchbase bằng Spring Data: document mapping xác định dữ liệu được lưu ra sao; bucket, scope và collection xác định nơi truy vấn; index quyết định phần lớn hiệu năng của truy vấn SQL++; còn TTL, CAS, giao dịch và API reactive là các mối quan tâm khác cần phối hợp khi thiết kế tầng dữ liệu.
+This lesson belongs to the **Derived Queries** chapter, focusing on **creating queries from repository method names**. It is part of the Couchbase data access layer with Spring Data: document mapping determines how data is stored; bucket, scope, and collection determine where to query; indexes largely determine SQL++ query performance; and TTL, CAS, transactions, and reactive APIs are other concerns that must be coordinated when designing the data layer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc và đặt tên phương thức repository để biểu diễn bộ lọc, phép so sánh, phép kết hợp điều kiện và sắp xếp.
-2. Phân biệt truy cập document theo ID với truy vấn dẫn xuất cần thực thi qua dịch vụ truy vấn SQL++ của Couchbase.
-3. Dùng `Optional`, `List`, `Page`, `Pageable` và `Sort` phù hợp với số lượng kết quả mong đợi.
-4. Thiết kế index dựa trên điều kiện lọc và sắp xếp thực tế, đồng thời xử lý vấn đề nhất quán của chỉ mục sau khi ghi.
-5. Nhận biết khi nào tên phương thức đã quá phức tạp và nên chuyển sang `@Query` hoặc `CouchbaseTemplate`.
+1. Read and name repository methods to express filters, comparison operators, logical combinations, and sorting.
+2. Distinguish ID-based document access from derived queries that execute through the Couchbase SQL++ query service.
+3. Use `Optional`, `List`, `Page`, `Pageable`, and `Sort` appropriately according to the expected number of results.
+4. Design indexes based on actual filter and sort conditions, while handling index consistency issues after writes.
+5. Recognize when a method name has become too complex and when to switch to `@Query` or `CouchbaseTemplate`.
 
-## 2. Truy vấn dẫn xuất hoạt động như thế nào?
+## 2. How Do Derived Queries Work?
 
-Giả sử ứng dụng cần tìm khách hàng đang hoạt động có điểm tích lũy lớn hơn 100. Thay vì viết SQL++ trong từng lời gọi, ta khai báo:
+Suppose the application needs to find active customers with loyalty points greater than 100. Instead of writing SQL++ in every call, we declare:
 
 ```java
 List<Customer> findByStatusAndLoyaltyPointsGreaterThan(
@@ -24,42 +24,42 @@ List<Customer> findByStatusAndLoyaltyPointsGreaterThan(
 );
 ```
 
-Tên phương thức truyền tải ba thông tin:
+The method name conveys three pieces of information:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `find...By` | Yêu cầu truy xuất các entity thỏa điều kiện. |
-| `StatusAndLoyaltyPoints` | Hai thuộc tính Java trên entity, kết hợp bằng `AND`. |
-| `GreaterThan` | So sánh thuộc tính `loyaltyPoints` với tham số bằng toán tử `>`. |
+| `find...By` | Requests retrieving entities that match the conditions. |
+| `StatusAndLoyaltyPoints` | Two Java properties on the entity, combined with `AND`. |
+| `GreaterThan` | Compares the `loyaltyPoints` property with the parameter using the `>` operator. |
 
-Quy trình tư duy:
+Mental workflow:
 
 ```mermaid
 flowchart LR
-    A[Repository method] --> B[Phân tích tên và tham số]
-    B --> C[Ánh xạ thuộc tính Java sang trường JSON]
-    C --> D[Tạo truy vấn SQL++ và gắn tham số]
-    D --> E[Query Service và index Couchbase]
-    E --> F[Ánh xạ kết quả thành Customer]
+    A[Repository method] --> B[Parse name and parameters]
+    B --> C[Map Java properties to JSON fields]
+    C --> D[Build SQL++ query and bind parameters]
+    D --> E[Couchbase Query Service and index]
+    E --> F[Map results to Customer]
 ```
 
-Một cách hình dung truy vấn SQL++ được tạo ra là:
+One way to visualize the generated SQL++ query is:
 
 ```sql
--- Minh họa ý nghĩa, KHÔNG phải SQL++ chính xác mà mọi phiên bản sinh ra.
+-- Illustrative example, NOT the exact SQL++ generated by every version.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`status` = $status
   AND c.`loyalty_points` > $minPoints;
 ```
 
-Trong thực tế, Spring Data Couchbase có thể thêm phần chọn metadata của document và điều kiện phân biệt loại entity, đồng thời dùng cách đặt tên tham số khác. Không nên viết logic dựa trên giả định rằng SQL++ sinh ra luôn giống minh họa trên. Các giá trị đầu vào được binding qua cơ chế tham số của framework, không cần nối trực tiếp chuỗi người dùng vào câu SQL++.
+In practice, Spring Data Couchbase may add document metadata selection and an entity-type discriminator condition, as well as use a different parameter naming convention. You should not write logic based on the assumption that the generated SQL++ always looks like the illustration above. Input values are bound through the framework's parameterization mechanism, without directly concatenating user strings into SQL++.
 
-**Điểm phân biệt quan trọng:** `repository.findById(id)` thường đi theo đường **key-value** để lấy document bằng khóa. Trái lại, `repository.findByEmail(email)` là truy vấn theo một trường nội dung, thông thường dùng **SQL++ và index**. Hai phương thức có hình thức Java giống nhau nhưng đặc điểm vận hành khác nhau.
+**Key distinction:** `repository.findById(id)` typically takes the **key-value** path to fetch a document by its key. In contrast, `repository.findByEmail(email)` is a query on a content field, normally using **SQL++ and an index**. The two methods look similar in Java, but their operational characteristics are different.
 
-## 3. Chuẩn bị entity và repository
+## 3. Preparing the Entity and Repository
 
-Ví dụ dùng bucket `app`, scope `crm`, collection `customers`. Giả sử ứng dụng đã cấu hình kết nối Couchbase và tạo các tài nguyên này. Entity ánh xạ tên thuộc tính Java sang tên trường JSON:
+The example uses bucket `app`, scope `crm`, and collection `customers`. Assume the application has already configured the Couchbase connection and created these resources. The entity maps Java property names to JSON field names:
 
 ```java
 package example.customer;
@@ -91,14 +91,14 @@ public class Customer {
     private Instant joinedAt;
 
     protected Customer() {
-        // Dành cho cơ chế mapping.
+        // For the mapping mechanism.
     }
 
-    // Constructor nghiệp vụ và getters/setters được lược bỏ cho ngắn gọn.
+    // Business constructors and getters/setters omitted for brevity.
 }
 ```
 
-Repository có thể khai báo các phương thức từ tên:
+The repository can declare method-name queries:
 
 ```java
 package example.customer;
@@ -128,19 +128,19 @@ public interface CustomerRepository
 }
 ```
 
-Lưu ý về đặt tên: phương thức dùng **tên thuộc tính Java** `loyaltyPoints` và `joinedAt`, dù tên trường vật lý trong JSON lần lượt là `loyalty_points` và `joined_at`. Phần mapping giải quyết việc chuyển tên. Vì vậy `findByLoyalty_points...` không phải cách đặt tên đúng cho thuộc tính `loyaltyPoints` ở ví dụ này.
+Naming note: the methods use the **Java property names** `loyaltyPoints` and `joinedAt`, even though the physical JSON field names are `loyalty_points` and `joined_at`, respectively. The mapping layer handles the name translation. Therefore, `findByLoyalty_points...` is not the right naming style for the `loyaltyPoints` property in this example.
 
-Khi tạo entity mới, cần giữ thống nhất cấu hình bucket/scope/collection giữa ứng dụng, entity và các index được tạo ở Couchbase. Repository không thể tìm được dữ liệu đúng nếu truy vấn đang nhắm tới collection khác với nơi document được ghi.
+When creating a new entity, keep the bucket/scope/collection configuration consistent across the application, the entity, and the indexes created in Couchbase. A repository cannot find the right data if the query targets a different collection from the one where documents are written.
 
-## 4. Ngữ pháp cơ bản của tên phương thức
+## 4. Basic Syntax of Method Names
 
-Phần lớn phương thức có dạng:
+Most methods follow the form:
 
 ```text
-<động-từ-truy-vấn>[phần-bổ-nghĩa]By<thuộc-tính><toán-tử>...
+<query-verb>[modifier]By<property><operator>...
 ```
 
-Ví dụ:
+Examples:
 
 ```java
 findByEmail(String email)
@@ -148,34 +148,34 @@ findByStatusAndLoyaltyPointsGreaterThan(String status, Integer minPoints)
 findByStatusOrderByJoinedAtDesc(String status)
 ```
 
-Nhóm động từ thường gặp gồm `find...By`/`read...By`/`get...By` để lấy dữ liệu, `count...By` để đếm và `exists...By` để kiểm tra có kết quả hay không. Các phương thức được khai báo trong interface repository; Spring Data thực hiện phần triển khai khi ứng dụng khởi chạy.
+Common verb groups include `find...By`/`read...By`/`get...By` for retrieving data, `count...By` for counting, and `exists...By` for checking whether results exist. Methods are declared in the repository interface; Spring Data generates the implementation when the application starts up.
 
-### 4.1. Điều kiện bằng và kết hợp điều kiện
+### 4.1. Equality Conditions and Combining Conditions
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 | --- | --- |
 | `findByEmail(email)` | `email = ?` |
 | `findByStatusAndEmail(status, email)` | `status = ? AND email = ?` |
 | `findByStatusOrEmail(status, email)` | `status = ? OR email = ?` |
 | `findByStatusAndLoyaltyPointsGreaterThan(status, p)` | `status = ? AND loyaltyPoints > ?` |
 
-Thứ tự tham số Java phải khớp với thứ tự các điều kiện được phân tích từ tên phương thức. Các phép `And` và `Or` có thể tạo ra biểu thức dễ hiểu sai khi trộn nhiều nhánh; nếu cần nhiều mức ngoặc hoặc quy tắc nghiệp vụ phức tạp, một truy vấn SQL++ tường minh sẽ dễ đọc và kiểm soát hơn.
+The order of Java parameters must match the order of conditions parsed from the method name. Combining `And` and `Or` can produce expressions that are easy to misread when mixing multiple branches; if you need multiple levels of parentheses or complex business rules, an explicit SQL++ query will be easier to read and control.
 
-### 4.2. Phép so sánh, tập giá trị và giá trị khuyết
+### 4.2. Comparisons, Value Sets, and Missing Values
 
-Các từ khóa thường thấy trong cơ chế truy vấn dẫn xuất của Spring Data gồm:
+Keywords commonly seen in Spring Data's derived query mechanism include:
 
-| Từ khóa | Ví dụ với entity `Customer` | Ý định truy vấn |
+| Keyword | Example with `Customer` entity | Query intent |
 | --- | --- | --- |
-| `GreaterThan` | `findByLoyaltyPointsGreaterThan(p)` | Lớn hơn `p` (`>`). |
-| `GreaterThanEqual` | `findByLoyaltyPointsGreaterThanEqual(p)` | Lớn hơn hoặc bằng `p` (`>=`). |
-| `LessThan` | `findByLoyaltyPointsLessThan(p)` | Nhỏ hơn `p` (`<`). |
-| `Between` | `findByLoyaltyPointsBetween(a, b)` | Giá trị trong khoảng giới hạn. |
-| `In` | `findByStatusIn(statuses)` | Thuộc tập các trạng thái đầu vào. |
-| `IsNull` | `findByEmailIsNull()` | Kiểm tra giá trị `NULL` theo cách backend hỗ trợ. |
-| `IsNotNull` | `findByEmailIsNotNull()` | Kiểm tra giá trị khác `NULL`. |
+| `GreaterThan` | `findByLoyaltyPointsGreaterThan(p)` | Greater than `p` (`>`). |
+| `GreaterThanEqual` | `findByLoyaltyPointsGreaterThanEqual(p)` | Greater than or equal to `p` (`>=`). |
+| `LessThan` | `findByLoyaltyPointsLessThan(p)` | Less than `p` (`<`). |
+| `Between` | `findByLoyaltyPointsBetween(a, b)` | Value within a bounded range. |
+| `In` | `findByStatusIn(statuses)` | Belongs to the input set of statuses. |
+| `IsNull` | `findByEmailIsNull()` | Checks for a `NULL` value as supported by the backend. |
+| `IsNotNull` | `findByEmailIsNotNull()` | Checks for a value other than `NULL`. |
 
-Ví dụ chữ ký bổ sung:
+Additional signature examples:
 
 ```java
 List<Customer> findByLoyaltyPointsBetween(Integer min, Integer max);
@@ -183,33 +183,33 @@ List<Customer> findByLoyaltyPointsBetween(Integer min, Integer max);
 List<Customer> findByStatusIn(java.util.Collection<String> statuses);
 ```
 
-**Không suy diễn rằng mọi từ khóa trong Spring Data JPA đều có cùng ngữ nghĩa hoặc đều được hỗ trợ y hệt ở Couchbase.** Bộ từ khóa được hỗ trợ có thể phụ thuộc phiên bản Spring Data Couchbase đang chạy. Khi dùng từ khóa ít phổ biến như các biến thể tìm chuỗi, phủ định hay xử lý chữ hoa/chữ thường, hãy kiểm tra phiên bản thực tế và chạy thử trên dữ liệu đại diện.
+**Do not assume that every keyword in Spring Data JPA has the exact same semantics or is identically supported in Couchbase.** The supported keyword set can depend on the version of Spring Data Couchbase you are running. When using less common keywords such as string-matching variants, negation, or case-handling keywords, check your actual version and test against representative data.
 
-Đặc biệt, JSON và SQL++ phân biệt **trường tồn tại với giá trị `NULL`** và **trường không tồn tại (`MISSING`)**. Không mặc định rằng `IsNull` bao phủ cả hai trường hợp. Nếu nghiệp vụ cần phân biệt rõ hai trạng thái, hãy viết SQL++ tường minh và kiểm thử kết quả.
+In particular, JSON and SQL++ distinguish between **a field present with a `NULL` value** and **an absent field (`MISSING`)**. Do not assume `IsNull` covers both cases. If business logic needs to distinguish those two states explicitly, write explicit SQL++ and test the results.
 
-### 4.3. Sắp xếp và giới hạn kết quả
+### 4.3. Sorting and Limiting Results
 
-Đặt `OrderBy` ở cuối tên phương thức để có sắp xếp cố định:
+Place `OrderBy` at the end of the method name for fixed sorting:
 
 ```java
 List<Customer> findByStatusOrderByJoinedAtDesc(String status);
 ```
 
-Đọc là: tìm các `Customer` có `status` phù hợp, sắp xếp `joinedAt` giảm dần. Có thể dùng `Asc` cho tăng dần. Với một màn hình tìm kiếm thay đổi thứ tự sắp xếp theo yêu cầu người dùng, dùng tham số `Sort` hoặc `Pageable` sẽ linh hoạt hơn so với khai báo quá nhiều phương thức `OrderBy...`.
+Read as: find `Customer` entities with matching `status`, sorted by `joinedAt` descending. `Asc` can be used for ascending order. For a search screen whose sort order changes based on user input, passing a `Sort` or `Pageable` parameter is more flexible than declaring too many `OrderBy...` methods.
 
-Một số phiên bản và kiểu repository hỗ trợ các phần bổ nghĩa như `Top`/`First` để giới hạn số kết quả, ví dụ ý tưởng `findTop5ByStatusOrderByJoinedAtDesc`. Cần xác minh khả năng hỗ trợ của phiên bản Spring Data Couchbase đang sử dụng trước khi dựa vào chúng, đặc biệt khi kết hợp phân trang.
+Some versions and repository styles support modifiers such as `Top`/`First` to limit result counts, such as the idea of `findTop5ByStatusOrderByJoinedAtDesc`. Verify support in the Spring Data Couchbase version you are using before relying on them, especially when combining with pagination.
 
-## 5. Kiểu trả về quyết định ý nghĩa của phương thức
+## 5. Return Type Defines Method Semantics
 
-| Kiểu trả về | Khi nào dùng | Hành vi cần lưu ý |
+| Return type | When to use | Behavior to watch out for |
 | --- | --- | --- |
-| `Optional<Customer>` | Mong đợi 0 hoặc 1 kết quả. | Không có kết quả → `Optional.empty()`; nhiều kết quả có thể gây lỗi vì vi phạm kỳ vọng đơn trị. |
-| `List<Customer>` | Lấy nhiều kết quả. | Không có kết quả → danh sách rỗng; không tự giới hạn số lượng document. |
-| `Page<Customer>` | UI cần trang dữ liệu và tổng số phần tử. | Có thể cần thêm truy vấn `COUNT` để tính tổng số. |
-| `long` cho `countBy...` | Chỉ cần số lượng kết quả. | Tránh tải nguyên các entity chỉ để đếm. |
-| `boolean` cho `existsBy...` | Chỉ cần biết có tồn tại. | Không cần lấy danh sách document về ứng dụng. |
+| `Optional<Customer>` | Expecting 0 or 1 result. | No results → `Optional.empty()`; multiple results can throw an error because they violate the single-value expectation. |
+| `List<Customer>` | Fetching multiple results. | No results → empty list; does not automatically limit the number of documents. |
+| `Page<Customer>` | UI needs a page of data and the total element count. | May require an additional `COUNT` query to compute the total. |
+| `long` for `countBy...` | Only need the count of results. | Avoids loading full entities just to count them. |
+| `boolean` for `existsBy...` | Only need to know if a match exists. | Avoids fetching a list of documents back to the application. |
 
-Ví dụ sử dụng:
+Usage examples:
 
 ```java
 Optional<Customer> maybeCustomer = repository.findByEmail("lan@example.test");
@@ -221,9 +221,9 @@ long activeCount = repository.countByStatus("ACTIVE");
 boolean emailAlreadyUsed = repository.existsByEmail("lan@example.test");
 ```
 
-`Optional<Customer>` chỉ hợp lý nếu email được nghiệp vụ bảo đảm là duy nhất. Một secondary index thông thường **không tự bảo đảm uniqueness** của giá trị `email`. Nếu dữ liệu có hai document cùng email, lỗi trả về đơn trị là tín hiệu thiết kế dữ liệu hoặc validation chưa phù hợp. Với khóa document duy nhất, ưu tiên dùng ID làm định danh chính.
+`Optional<Customer>` only makes sense if `email` is guaranteed unique by business rules. A regular secondary index **does not automatically enforce uniqueness** for `email` values. If the data contains two documents with the same email, a single-result error signals an inadequate data design or validation check. For unique document keys, prefer using the ID as the primary identifier.
 
-### 5.1. Phân trang an toàn
+### 5.1. Safe Pagination
 
 ```java
 import org.springframework.data.domain.Page;
@@ -233,8 +233,8 @@ import org.springframework.data.domain.Sort;
 Page<Customer> page = repository.findByStatus(
     "ACTIVE",
     PageRequest.of(
-        0,                       // Trang đầu tiên, đếm từ 0.
-        20,                      // Kích thước trang.
+        0,                       // First page, 0-indexed.
+        20,                      // Page size.
         Sort.by(Sort.Direction.DESC, "joinedAt")
     )
 );
@@ -243,15 +243,15 @@ List<Customer> rows = page.getContent();
 long total = page.getTotalElements();
 ```
 
-`PageRequest.of(0, 20)` yêu cầu trang đầu tiên với tối đa 20 bản ghi. Không nên chạy `findByStatus(...)` trả về một `List` không giới hạn rồi tự cắt danh sách trong Java nếu collection có thể lớn.
+`PageRequest.of(0, 20)` requests the first page with at most 20 records. Do not run an unbounded `findByStatus(...)` returning a `List` and slice the list in Java if the collection can grow large.
 
-Khi nhiều bản ghi có cùng `joinedAt`, thứ tự giữa các bản ghi đó có thể không ổn định. Đối với phân trang mà người dùng di chuyển giữa nhiều trang, nên có thêm khóa sắp xếp xác định và kiểm tra số lượng/chi phí truy vấn `COUNT`. Phân trang dựa trên offset quá sâu cũng có thể tốn chi phí; với luồng dữ liệu lớn, cân nhắc cách phân trang dựa trên con trỏ hoặc điều kiện tiếp nối phù hợp với SQL++.
+When multiple records share the same `joinedAt`, the order among those records may be unstable. For pagination where users move across multiple pages, add a deterministic tie-breaker sort key and check the count and cost of the `COUNT` query. Deep offset-based pagination can also become expensive; for large data streams, consider cursor-based pagination or continuation conditions suited to SQL++.
 
-## 6. Index: yếu tố quyết định khả năng chạy và tốc độ truy vấn
+## 6. Indexes: The Decisive Factor for Query Execution and Speed
 
-Trong Couchbase, các truy vấn dẫn xuất lọc theo trường JSON thường được chuyển thành SQL++. Một truy vấn như `findByStatusAndLoyaltyPointsGreaterThan` cần được **hỗ trợ bởi index phù hợp**. Không có index phù hợp, truy vấn có thể thất bại với lỗi lập kế hoạch truy vấn hoặc buộc phải dùng đường quét kém hiệu quả nếu có index tổng quát.
+In Couchbase, derived queries filtering on JSON fields are usually translated into SQL++. A query like `findByStatusAndLoyaltyPointsGreaterThan` must be **backed by an appropriate index**. Without a suitable index, the query may fail with a query-planning error or be forced onto an inefficient scan path if a generic index exists.
 
-Ví dụ DDL dành cho bucket/scope/collection giả định trong bài:
+Example DDL for the hypothetical bucket/scope/collection in this lesson:
 
 ```sql
 CREATE INDEX ix_customers_email
@@ -264,16 +264,16 @@ CREATE INDEX ix_customers_status_joined
 ON `app`.`crm`.`customers`(`_class`, `status`, `joined_at` DESC);
 ```
 
-Các index trên **chỉ là điểm khởi đầu minh họa**. Một truy vấn entity do Spring Data sinh ra có thể thêm điều kiện về loại document, thường qua trường phân biệt kiểu như `_class`; ứng dụng có thể tùy biến tên trường này. Phải kiểm tra SQL++ thực tế, đường dẫn collection, dữ liệu, độ chọn lọc và kế hoạch thực thi trước khi chốt cấu trúc index.
+The indexes above are **only illustrative starting points**. An entity query generated by Spring Data may include a document-type condition, typically via a discriminator field like `_class`; applications can customize this field name. You must inspect the actual SQL++, collection path, data, selectivity, and execution plan before finalizing the index structure.
 
-Cách đánh giá:
+How to evaluate:
 
-1. Xác định bộ lọc thường gặp từ tên phương thức (`status`, `loyaltyPoints`, `email`).
-2. Đối chiếu với tên **trường JSON thật** (`loyalty_points`, `joined_at`) và điều kiện về loại entity nếu framework sinh ra.
-3. Tạo index có thứ tự trường phù hợp với bộ lọc và `ORDER BY` thường gặp; tránh tạo một index mới cho mọi phương thức một cách máy móc.
-4. Chạy `EXPLAIN` trên SQL++ tương đương, theo dõi index được chọn, số document quét và độ trễ với dữ liệu thực tế.
+1. Identify common filters from method names (`status`, `loyaltyPoints`, `email`).
+2. Cross-reference with the **actual JSON field names** (`loyalty_points`, `joined_at`) and any entity-type condition generated by the framework.
+3. Create indexes whose field order aligns with common filters and `ORDER BY` clauses; avoid mechanically creating a new index for every single method.
+4. Run `EXPLAIN` on the equivalent SQL++, observe the selected index, scanned document count, and latency on realistic data.
 
-Ví dụ phân tích kế hoạch theo SQL++ minh họa:
+Illustrative SQL++ execution plan analysis:
 
 ```sql
 EXPLAIN
@@ -283,68 +283,68 @@ WHERE c.`status` = "ACTIVE"
   AND c.`loyalty_points` > 100;
 ```
 
-Trong môi trường thật, bổ sung các điều kiện mà Spring Data đang sinh ra rồi mới so sánh kế hoạch. Index chính (`PRIMARY INDEX`) có thể hỗ trợ một số truy vấn nhưng không thay thế việc thiết kế secondary index cho các đường truy cập thường xuyên.
+In a real environment, include the conditions Spring Data actually generates before comparing plans. A `PRIMARY INDEX` may support some queries, but it does not replace designing secondary indexes for frequent access paths.
 
-### 6.1. Vì sao vừa `save` xong mà `findBy...` chưa thấy?
+### 6.1. Why Does `findBy...` Not See a Document Right After `save`?
 
-Couchbase tách hoạt động key-value và hệ thống index/truy vấn. Sau khi ghi document, việc cập nhật index có thể chưa kịp phản ánh ngay trong một truy vấn SQL++ ở mức nhất quán không đợi chỉ mục. Do đó có thể xảy ra:
+Couchbase separates key-value operations from the indexing/querying subsystem. After a document is written, index updates may not yet be reflected immediately in a SQL++ query running at a consistency level that does not wait for indexes. As a result, the following can happen:
 
 ```text
-save(customer)         → ghi document thành công
-findById(customer.id)  → có thể đọc bằng key-value
-findByEmail(email)     → có thể chưa thấy qua index ngay tức thì
+save(customer)         → document write succeeds
+findById(customer.id)  → can read via key-value
+findByEmail(email)     → may not yet appear via the index immediately
 ```
 
-Nếu luồng nghiệp vụ bắt buộc đọc ngay bản ghi vừa ghi bằng điều kiện khác ID, cần chọn mức nhất quán truy vấn thích hợp (ví dụ khả năng chờ cập nhật index như `REQUEST_PLUS`) qua tùy chọn mà phiên bản thư viện đang hỗ trợ, hoặc thiết kế lại luồng để đọc theo ID. Mức nhất quán cao hơn có chi phí thời gian chờ; tránh áp dụng tràn lan khi không cần.
+If a business flow requires immediately reading a newly written record by a condition other than its ID, choose an appropriate query scan consistency level (such as waiting for index updates like `REQUEST_PLUS`) through the options supported by your library version, or redesign the flow to read by ID. Higher consistency levels incur wait-time overhead; avoid applying them indiscriminately when unnecessary.
 
-## 7. Khi nào không nên tiếp tục kéo dài tên phương thức?
+## 7. When Should You Stop Extending Method Names?
 
-Truy vấn dẫn xuất phù hợp khi ý định được diễn đạt rõ bằng vài thuộc tính. Nhưng một phương thức kiểu:
+Derived queries fit well when the intent is clearly expressed with a few properties. However, a method like:
 
 ```text
 findByStatusAndLoyaltyPointsGreaterThanOrEmailAndJoinedAtBetween...
 ```
 
-khó đọc, khó kiểm soát nhóm điều kiện, dễ trở nên mong manh khi entity đổi thuộc tính. Nên chuyển sang SQL++ khai báo rõ khi cần:
+is hard to read, difficult to control condition grouping, and fragile when entity properties change. Switch to explicit SQL++ when you need:
 
-- Nhóm `AND`/`OR` có ngoặc phức tạp, biểu thức tính toán hoặc lọc theo cấu trúc mảng/JSON đặc thù.
-- `JOIN`, `UNNEST`, tổng hợp (`GROUP BY`), truy vấn toàn văn hoặc các hàm SQL++ chuyên dụng.
-- Điều khiển rõ projection, tối ưu index, hints hay tùy chọn truy vấn đặc biệt.
-- Truy vấn linh hoạt có nhiều bộ lọc tùy chọn khiến tên phương thức tăng theo số tổ hợp.
+- Complex parenthesized `AND`/`OR` groupings, computed expressions, or filtering on specialized array/JSON structures.
+- `JOIN`, `UNNEST`, aggregations (`GROUP BY`), full-text search, or specialized SQL++ functions.
+- Explicit control over projections, index optimization, hints, or special query options.
+- Flexible searches with many optional filters that cause method names to explode combinatorially.
 
-Hướng xử lý tương ứng là `@Query` để khai báo SQL++ rõ ràng, hoặc `CouchbaseTemplate` khi cần dựng truy vấn theo điều kiện động. Trong `@Query`, phải dùng cú pháp và cơ chế binding tham số do **Spring Data Couchbase** hỗ trợ; không thể sao chép nguyên một câu `@Query` dùng JPQL của Spring Data JPA sang đây.
+The corresponding approaches are `@Query` for declaring explicit SQL++, or `CouchbaseTemplate` when building dynamic conditional queries. In `@Query`, you must use the syntax and parameter-binding mechanism supported by **Spring Data Couchbase**; you cannot copy a Spring Data JPA JPQL `@Query` directly here.
 
-Để chọn API đúng, có thể đối chiếu:
+To choose the right API, compare:
 
-| Yêu cầu | API nên cân nhắc | Lý do |
+| Requirement | API to consider | Reason |
 | --- | --- | --- |
-| Lấy document biết ID | `findById` | Tận dụng đường truy cập key-value. |
-| Lọc theo 1–3 trường, điều kiện rõ | Derived query | Ngắn gọn, gắn chặt với thuộc tính entity. |
-| SQL++ nhiều cấu trúc đặc thù | `@Query` | Chủ động định nghĩa truy vấn. |
-| Tổ hợp điều kiện động | `CouchbaseTemplate` | Xây dựng truy vấn linh hoạt hơn. |
-| Luồng bất đồng bộ, non-blocking | `ReactiveCouchbaseRepository` | Sử dụng kiểu trả về reactive khi toàn bộ chuỗi xử lý tương thích. |
+| Fetch a document by known ID | `findById` | Uses the key-value access path. |
+| Filter on 1–3 fields, clear conditions | Derived query | Concise, tightly tied to entity properties. |
+| SQL++ with many specialized constructs | `@Query` | Explicit control over query definition. |
+| Dynamic combinations of conditions | `CouchbaseTemplate` | More flexible query construction. |
+| Asynchronous, non-blocking flow | `ReactiveCouchbaseRepository` | Uses reactive return types when the entire pipeline is compatible. |
 
-## 8. Cùng cú pháp, nhưng khác biệt trong mô hình dữ liệu Couchbase
+## 8. Same Syntax, Different Behavior in the Couchbase Data Model
 
-### 8.1. Phân vùng bucket, scope, collection
+### 8.1. Bucket, Scope, and Collection Partitioning
 
-Tên phương thức thể hiện **điều kiện lọc**, còn cấu hình và annotation mapping xác định collection được truy cập. `findByEmail` không tự biết phải tìm trong scope nào nếu mapping/configuration sai. Khi tách dữ liệu khách hàng, đơn hàng và phiên làm việc sang các collection khác nhau, cần khai báo entity/repository và index tương ứng; không nên kỳ vọng một derived query tự tìm xuyên nhiều collection.
+The method name expresses the **filter conditions**, while configuration and mapping annotations determine the target collection. `findByEmail` does not automatically know which scope to search if mapping/configuration is wrong. When separating customer, order, and session data into different collections, declare the corresponding entities/repositories and indexes; do not expect a single derived query to search across multiple collections automatically.
 
-### 8.2. TTL và dữ liệu hết hạn
+### 8.2. TTL and Expired Data
 
-Document có TTL có thể tự hết hạn. Truy vấn `findByStatus` không bảo đảm trả lại document đã hết hạn dù document từng tồn tại. TTL được quản lý trong cách ghi/cấu hình vòng đời document, **không phải một toán tử tự động nằm trong tên phương thức derived query**. Với dữ liệu phiên làm việc hoặc cache, phải thiết kế kiểm thử cả trường hợp document biến mất do hết hạn.
+Documents with a TTL can expire automatically. A `findByStatus` query is not guaranteed to return expired documents even if they once existed. TTL is managed in document write operations or lifecycle configuration, **not as an automatic operator inside a derived query method name**. For session or cache data, make sure to test the case where documents disappear due to expiration.
 
-### 8.3. CAS và cập nhật đồng thời
+### 8.3. CAS and Concurrent Updates
 
-Derived query giúp **tìm** document; nó không tự bảo vệ thao tác sửa cùng một document trước xung đột ghi. Với bài toán cập nhật điểm thưởng hay trạng thái cần tránh ghi đè, sử dụng cơ chế optimistic locking/CAS phù hợp ở bước cập nhật (chẳng hạn mapping version khi được cấu hình và hỗ trợ), xử lý xung đột và thử lại theo nghiệp vụ. Cần phân biệt tính chính xác của truy vấn lọc với tính đúng đắn của thao tác cập nhật.
+Derived queries help **find** documents; they do not protect modifications to the same document against write conflicts. When updating loyalty points or status and needing to prevent lost updates, use an appropriate optimistic locking/CAS mechanism during the update step (such as version mapping when configured and supported), handle conflicts, and retry according to business rules. Distinguish between the accuracy of a filter query and the correctness of an update operation.
 
-### 8.4. Giao dịch và nhất quán
+### 8.4. Transactions and Consistency
 
-Không suy luận rằng mọi chuỗi `findBy...` rồi `save(...)` là một giao dịch nguyên tử. Nếu nghiệp vụ cần nhiều thao tác nhất quán, phải kiểm tra mô hình giao dịch, phạm vi hỗ trợ và giới hạn của SDK/Spring Data Couchbase đang dùng. Đồng thời tách bạch **transaction** với **query scan consistency**: chúng giải quyết các câu hỏi khác nhau.
+Do not assume that every `findBy...` followed by `save(...)` sequence forms an atomic transaction. If a business operation requires multiple consistent operations, check the transaction model, supported scope, and limitations of the SDK/Spring Data Couchbase version in use. Also keep **transactions** distinct from **query scan consistency**: they solve different problems.
 
-### 8.5. Phiên bản reactive
+### 8.5. Reactive Variant
 
-Với ứng dụng dùng reactive end-to-end, repository có thể định nghĩa cùng ý tưởng tên phương thức nhưng dùng `Mono`/`Flux`:
+For applications using end-to-end reactive programming, repositories can define the same method-name patterns using `Mono`/`Flux`:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -360,27 +360,27 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-`Mono<Customer>` diễn tả tối đa một entity, `Flux<Customer>` diễn tả nhiều entity. Reactive không tự xóa bỏ nhu cầu về index hoặc tính nhất quán của SQL++; cũng không nên gọi `.block()` giữa luồng reactive của web request vì có thể làm mất lợi ích non-blocking.
+`Mono<Customer>` represents at most one entity, and `Flux<Customer>` represents multiple entities. Reactive APIs do not eliminate the need for indexes or SQL++ consistency; nor should you call `.block()` inside a reactive web request flow, as doing so defeats non-blocking benefits.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Khởi động lỗi vì không tìm được property | Sai chính tả tên thuộc tính Java trong tên phương thức. | So khớp với property của entity và mapping; `joinedAt` khác `joined_at`. |
-| Query báo không có index phù hợp | Chưa tạo index hoặc index không dùng được cho bộ lọc thực tế. | Kiểm tra collection, index, điều kiện phân biệt loại, `EXPLAIN`. |
-| `findByEmail` kỳ vọng một nhưng có nhiều kết quả | Dữ liệu không bảo đảm email duy nhất. | Kiểm tra dữ liệu trùng, ràng buộc nghiệp vụ và cách định danh document. |
-| Vừa lưu xong nhưng tìm theo trường chưa thấy | Chỉ mục truy vấn chưa phản ánh bản ghi mới ở mức nhất quán đang dùng. | So sánh với `findById`, kiểm tra query consistency và độ trễ index. |
-| Kết quả khác dự kiến khi trường không có trong JSON | Nhầm `MISSING`, `NULL`, chuỗi rỗng hoặc dữ liệu có kiểu không đồng nhất. | Xem document thực, SQL++ của điều kiện và phép so sánh tương ứng. |
-| Phân trang chậm khi chuyển tới trang sâu | Offset cao, sắp xếp/index chưa phù hợp hoặc đếm toàn tập lớn. | Xem truy vấn `COUNT`, index, kế hoạch và chiến lược phân trang. |
-| Tên phương thức dài và khó thay đổi | Cố diễn đạt nghiệp vụ phức tạp bằng keyword ghép nối. | Chuyển sang `@Query` hoặc `CouchbaseTemplate`. |
+| Startup fails because property cannot be found | Misspelled Java property name in the method name. | Match against entity properties and mappings; `joinedAt` differs from `joined_at`. |
+| Query reports no suitable index | Index not created or unusable for the actual filter. | Check collection, index, type discriminator condition, and `EXPLAIN`. |
+| `findByEmail` expects one result but gets many | Data does not guarantee unique emails. | Check duplicate data, business constraints, and document identification strategy. |
+| Saved just now, but field query does not find it | Query index has not yet reflected the new record under the current consistency level. | Compare with `findById`, check query consistency and index lag. |
+| Unexpected results when a field is absent in JSON | Confusing `MISSING`, `NULL`, empty string, or inconsistent field types. | Inspect the actual document, the SQL++ of the condition, and the corresponding comparison. |
+| Pagination slows down on deep pages | High offset, unsuitable sort/index, or counting a large dataset. | Inspect the `COUNT` query, indexes, execution plan, and pagination strategy. |
+| Method name becomes long and hard to change | Trying to express complex business logic with chained keywords. | Switch to `@Query` or `CouchbaseTemplate`. |
 
-Khi debug, nên bật log truy vấn ở mức phù hợp trong môi trường thử nghiệm, đối chiếu SQL++ sinh ra với tên thuộc tính và index. Tránh ghi ra log dữ liệu nhạy cảm hay toàn bộ tham số khách hàng trong môi trường sản xuất.
+When debugging, enable query logging at an appropriate level in test environments and compare the generated SQL++ against property names and indexes. Avoid logging sensitive data or full customer parameters in production environments.
 
-## 10. Bài tập áp dụng
+## 10. Practice Exercise
 
-Xét entity `Customer` ở trên và yêu cầu của trang quản trị: chỉ hiển thị khách hàng `ACTIVE` có trên 500 điểm tích lũy, mới tham gia trước thì xếp sau.
+Consider the `Customer` entity above and an admin page requirement: display only `ACTIVE` customers with more than 500 loyalty points, with newly joined customers first and earlier joiners later.
 
-**Bước 1 — Đặt tên phương thức:**
+**Step 1 — Name the method:**
 
 ```java
 List<Customer> findByStatusAndLoyaltyPointsGreaterThanOrderByJoinedAtDesc(
@@ -388,7 +388,7 @@ List<Customer> findByStatusAndLoyaltyPointsGreaterThanOrderByJoinedAtDesc(
 );
 ```
 
-**Bước 2 — Gọi và giải thích điều kiện:**
+**Step 2 — Call it and explain the condition:**
 
 ```java
 List<Customer> results = repository
@@ -397,18 +397,18 @@ List<Customer> results = repository
     );
 ```
 
-Diễn giải: `status = "ACTIVE" AND loyalty_points > 500`, sắp xếp theo `joined_at` giảm dần. Khách hàng **đúng 500 điểm** không thỏa `GreaterThan`; nếu nghiệp vụ muốn từ 500 điểm trở lên, cần thay bằng `GreaterThanEqual` và xác minh keyword đó trên phiên bản sử dụng.
+Interpretation: `status = "ACTIVE" AND loyalty_points > 500`, sorted by `joined_at` descending. A customer with **exactly 500 points** does not satisfy `GreaterThan`; if the business rule requires 500 points or more, replace it with `GreaterThanEqual` and verify that keyword on your version.
 
-**Bước 3 — Xác minh môi trường:** bảo đảm collection `app.crm.customers` tồn tại, có index hỗ trợ lọc `status`, `loyalty_points` và sắp xếp `joined_at`; kiểm tra bộ lọc loại entity do Spring Data sinh ra. Thử với ít nhất các bản ghi có điểm `499`, `500`, `501`, hai trạng thái khác nhau và hai thời điểm `joinedAt` khác nhau.
+**Step 3 — Verify the environment:** ensure the `app.crm.customers` collection exists and has an index supporting filtering on `status`, `loyalty_points`, and sorting by `joined_at`; check any entity-type filter generated by Spring Data. Test with at least records having `499`, `500`, and `501` points, two different statuses, and two different `joinedAt` timestamps.
 
-**Bước 4 — Xem xét tải lớn:** phương thức trả về `List` có thể tải nhiều document. Nếu đây là màn hình phân trang, bổ sung biến thể nhận `Pageable`/trả `Page` như phần 5 và đo chi phí của truy vấn lẫn count query.
+**Step 4 — Consider high load:** a method returning `List` may load many documents. If this is a paginated screen, add a variant accepting `Pageable`/returning `Page` as in Section 5 and measure the cost of both the query and the count query.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `findById("customer::42")` có đặc điểm vận hành khác `findByEmail("a@example.test")`? — Vì truy cập theo ID có thể dùng key-value, còn lọc theo trường nội dung thường đi qua SQL++ và index.
-2. Entity có `@Field("loyalty_points") private Integer loyaltyPoints;` thì tên phương thức dùng `LoyaltyPoints` hay `loyalty_points`? — Dùng `LoyaltyPoints`, tức tên property Java.
-3. Khi `findByStatus` trả về ít bản ghi hơn dự kiến ngay sau khi `save`, nên kiểm tra gì? — Kiểm tra key-value theo ID, trạng thái index và mức nhất quán truy vấn trước khi kết luận mất dữ liệu.
+1. Why does `findById("customer::42")` have different operational characteristics from `findByEmail("a@example.test")`? — Because ID-based access can use key-value, whereas filtering by content fields normally goes through SQL++ and an index.
+2. If an entity has `@Field("loyalty_points") private Integer loyaltyPoints;`, should the method name use `LoyaltyPoints` or `loyalty_points`? — Use `LoyaltyPoints`, i.e., the Java property name.
+3. When `findByStatus` returns fewer records than expected right after `save`, what should you check? — Check key-value access by ID, index status, and query scan consistency level before concluding data loss.
 
-## 11. Ghi nhớ để áp dụng
+## 11. Key Takeaways to Apply
 
-Derived query biến các điều kiện tìm kiếm phổ biến thành chữ ký phương thức dễ đọc, tận dụng document mapping và API repository của Spring Data Couchbase. Cách dùng hiệu quả là đặt tên theo **property Java**, chọn **kiểu trả về đúng**, tạo **index theo truy vấn thực tế** và hiểu sự khác biệt giữa **key-value** với **SQL++**. Với biểu thức phức tạp hoặc yêu cầu vận hành đặc biệt, chuyển sang `@Query`/`CouchbaseTemplate`; với API reactive, giữ nguyên tư duy về index và consistency dù kiểu trả về đổi sang `Mono`/`Flux`.
+Derived queries turn common search conditions into readable method signatures, leveraging Spring Data Couchbase's document mapping and repository API. To use them effectively, name methods after **Java properties**, choose the **right return type**, create **indexes aligned with actual queries**, and understand the difference between **key-value** and **SQL++**. For complex expressions or special operational requirements, switch to `@Query`/`CouchbaseTemplate`; for reactive APIs, keep the same mindset around indexes and consistency even though the return types change to `Mono`/`Flux`.

@@ -1,130 +1,130 @@
-# Nhất quán khi duyệt Map, thực thi truy vấn và phân trang
+# Consistency During Map Iteration, Query Execution, and Pagination
 
-Khi nhiều luồng cùng đọc và ghi một kho khóa–giá trị, một câu hỏi quan trọng xuất hiện: kết quả đọc có phản ánh cùng một trạng thái dữ liệu trong suốt thao tác hay không? Một cấu trúc Map có thể cho phép truy cập đồng thời an toàn ở mức collection, nhưng điều đó không tự bảo đảm một lần duyệt, truy vấn hoặc phân trang nhìn thấy một snapshot nhất quán.
+When multiple threads concurrently read and write to a key-value store, an important question arises: do read results reflect the same data state throughout an operation? A Map structure may allow safe concurrent access at the collection level, but that does not automatically guarantee that an iteration, query, or pagination sees a consistent snapshot.
 
-Trong `SPRING_DATA_KEY_VALUE`, Repository và `KeyValueTemplate` điều phối truy vấn thông qua `KeyValueAdapter`. Với `MapKeyValueAdapter`, dữ liệu được giữ trong bộ nhớ của tiến trình. Khi ứng dụng duyệt keyspace, lọc value hoặc tạo `Page`, dữ liệu có thể thay đổi giữa các bước nếu luồng khác đang ghi. Cần phân biệt an toàn luồng, khả năng nhìn thấy thay đổi, tính nguyên tử và tính nhất quán snapshot; đây là những bảo đảm khác nhau.
+In `SPRING_DATA_KEY_VALUE`, repositories and `KeyValueTemplate` coordinate queries through `KeyValueAdapter`. With `MapKeyValueAdapter`, data is held in process memory. When the application iterates over a keyspace, filters values, or creates a `Page`, data may change between steps if another thread is writing. Thread safety, visibility of changes, atomicity, and snapshot consistency must be distinguished; these are different guarantees.
 
-## 1. Bốn khái niệm cần phân biệt
+## 1. Four Concepts to Distinguish
 
-| Khái niệm | Câu hỏi | Điều nó không tự bảo đảm |
+| Concept | Question | What it does NOT automatically guarantee |
 |---|---|---|
-| Thread safety | Nhiều luồng truy cập cấu trúc dữ liệu có làm hỏng trạng thái nội bộ không? | Không bảo đảm một truy vấn thấy snapshot cố định |
-| Visibility | Thay đổi từ luồng ghi có được luồng đọc nhìn thấy theo quy tắc bộ nhớ không? | Không bảo đảm nhiều lần đọc thuộc cùng một phiên bản dữ liệu |
-| Atomicity | Một thao tác có được quan sát như một đơn vị hoàn chỉnh không? | Không tự mở rộng từ một key sang nhiều key hoặc toàn bộ query |
-| Snapshot consistency | Toàn bộ thao tác đọc nhìn thấy một trạng thái dữ liệu tại một thời điểm logic không? | Không có nếu adapter/backend không cung cấp hoặc ứng dụng không phối hợp đọc/ghi |
+| Thread safety | Does multi-thread access to the data structure corrupt internal state? | Does not guarantee a query sees a fixed snapshot |
+| Visibility | Are writes from a writing thread visible to reading threads per memory rules? | Does not guarantee multiple reads belong to the same data version |
+| Atomicity | Is an operation observed as a complete single unit? | Does not automatically extend from one key to multiple keys or an entire query |
+| Snapshot consistency | Does the entire read operation see data state at one logical point in time? | Not provided unless the adapter/backend supplies it or the application coordinates reads/writes |
 
-Ví dụ, một Map hỗ trợ truy cập đồng thời có thể cho phép hai luồng `get` và `put` mà không làm hỏng cấu trúc collection. Tuy vậy, nếu một luồng đang duyệt 100 value trong khi luồng khác thêm hoặc xóa value, tập phần tử được duyệt có thể không tương ứng với một snapshot cố định gồm đúng 100 phần tử tại một thời điểm.
+For example, a Map supporting concurrent access may allow two threads to call `get` and `put` without corrupting the collection structure. However, if one thread iterates over 100 values while another thread adds or deletes values, the set of iterated elements may not correspond to a fixed snapshot of exactly 100 elements at a single point in time.
 
-## 2. Duyệt Map trong khi có ghi đồng thời
+## 2. Iterating Over a Map During Concurrent Writes
 
-Hành vi iterator phụ thuộc implementation của Map:
+Iterator behavior depends on the Map implementation:
 
-- Iterator của các collection như `HashMap` thường là *fail-fast* theo cơ chế phát hiện sửa đổi cấu trúc. Nếu phát hiện sửa đổi ngoài iterator, nó có thể ném `ConcurrentModificationException`. Cơ chế này chỉ nhằm phát hiện lỗi lập trình; không phải bảo đảm đồng bộ và cũng không phải bằng chứng rằng mọi sửa đổi đồng thời đều được phát hiện.
-- Iterator của một số collection đồng thời, chẳng hạn `ConcurrentHashMap`, có tính *weakly consistent*: có thể phản ánh một phần thay đổi xảy ra trong lúc duyệt, không ném `ConcurrentModificationException` chỉ vì có cập nhật đồng thời, nhưng không đại diện cho snapshot bất biến tại một thời điểm duy nhất.
-- Collection có cơ chế snapshot có thể giữ một trạng thái ổn định trong lúc duyệt, nhưng việc tạo snapshot cũng cần được đồng bộ hoặc được backend hỗ trợ để bản sao không được tạo từ một trạng thái đang thay đổi.
+- Iterators of collections like `HashMap` are typically *fail-fast* via structural modification detection. If a modification outside the iterator is detected, it may throw `ConcurrentModificationException`. This mechanism is only meant to detect programming bugs; it is not a synchronization guarantee and not proof that all concurrent modifications are detected.
+- Iterators of some concurrent collections, such as `ConcurrentHashMap`, are *weakly consistent*: they may reflect some changes occurring during iteration, do not throw `ConcurrentModificationException` merely due to concurrent updates, yet do not represent an immutable snapshot at a single point in time.
+- Collections with snapshot mechanisms can preserve a stable state during iteration, but creating the snapshot must also be synchronized or backend-supported so the copy is not created from a mutating state.
 
-Không nên suy luận loại iterator chỉ từ việc ứng dụng đang dùng Spring Data KeyValue. Cần xem implementation adapter và collection nền của phiên bản thực tế. `KeyValueAdapter` là abstraction; hợp đồng chung không buộc mọi adapter dùng cùng một loại Map hoặc cùng một semantics iterator.
+Do not infer iterator behavior solely from the fact that the application uses Spring Data KeyValue. Inspect the actual adapter implementation and underlying collection of the version in use. `KeyValueAdapter` is an abstraction; its general contract does not force every adapter to use the same Map type or the same iterator semantics.
 
-### Ví dụ về kết quả duyệt không phải snapshot
+### Example of Non-Snapshot Iteration Results
 
-Giả sử keyspace `customers` ban đầu chứa `C-1`, `C-2`, `C-3`. Luồng A bắt đầu duyệt để đếm khách hàng. Trong khi đó, luồng B thêm `C-4` và xóa `C-1`.
+Suppose keyspace `customers` initially contains `C-1`, `C-2`, `C-3`. Thread A starts iterating to count customers. Meanwhile, Thread B inserts `C-4` and deletes `C-1`.
 
-Tùy collection nền và thời điểm iterator đi qua từng bucket/entry, luồng A có thể:
+Depending on the underlying collection and when the iterator passes each bucket/entry, Thread A may:
 
-- Ném `ConcurrentModificationException` nếu collection có cơ chế fail-fast và phát hiện thay đổi.
-- Nhìn thấy một phần cập nhật nếu iterator weakly consistent.
-- Nhìn thấy snapshot cũ nếu adapter tạo bản sao trước khi duyệt.
+- Throw `ConcurrentModificationException` if the collection is fail-fast and detects a modification.
+- See partial updates if the iterator is weakly consistent.
+- See an old snapshot if the adapter makes a copy before iterating.
 
-Vì thế, không nên dùng một lần duyệt không có bảo đảm snapshot để đưa ra quyết định nghiệp vụ đòi hỏi tổng số chính xác tại một thời điểm, ví dụ quyết định cấp quota hoặc xác nhận toàn bộ bản ghi đã được xử lý.
+Therefore, do not use an iteration lacking snapshot guarantees to make business decisions requiring an exact total at a point in time, such as quota allocation decisions or confirming all records have been processed.
 
-## 3. Collection an toàn luồng không làm value trở thành bất biến
+## 3. A Thread-Safe Collection Does Not Make Values Immutable
 
-Ngay cả khi Map nền hỗ trợ truy cập đồng thời, value được lưu vẫn có thể là object mutable. Nếu ứng dụng lưu một entity rồi tiếp tục sửa trực tiếp object đó từ một luồng khác, các luồng đọc có thể quan sát trạng thái thuộc tính ở những thời điểm khác nhau.
+Even when the underlying Map supports concurrent access, stored values can still be mutable objects. If the application saves an entity and then continues mutating that object directly from another thread, reading threads can observe property states at different points in time.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 Customer customer = new Customer("C-100", "Linh");
 customerRepository.save(customer);
 
-// Một luồng khác tiếp tục thay đổi object đang được tham chiếu.
+// Another thread continues modifying the referenced object.
 customer.setName("Linh Nguyen");
 ```
 
-Nếu adapter giữ trực tiếp tham chiếu object, việc sửa object sau khi lưu có thể làm thay đổi dữ liệu nhìn thấy qua Map mà không đi qua một thao tác Repository mới. Nếu adapter sao chép hoặc chuyển đổi value, hành vi sẽ khác. Không nên mặc định Map adapter luôn clone, serialize hoặc giữ nguyên tham chiếu nếu chưa kiểm tra implementation.
+If the adapter holds direct object references, mutating an object after saving can change data visible through the Map without going through a new Repository operation. If the adapter copies or converts values, behavior will differ. Do not assume the Map adapter always clones, serializes, or keeps direct references without checking the implementation.
 
-Các biện pháp giúp giảm rủi ro:
+Measures to reduce risk:
 
-- Dùng entity/value object bất biến sau khi được lưu.
-- Tạo bản sao khi cập nhật thay vì chia sẻ một object mutable giữa nhiều luồng.
-- Không sửa object đang được nhiều luồng sử dụng.
-- Thực hiện cập nhật qua một service/Repository facade có quy tắc đồng bộ rõ ràng.
-- Dùng version hoặc compare-and-set nếu backend cung cấp cơ chế cập nhật có điều kiện.
+- Use immutable entities/value objects once stored.
+- Create copies when updating instead of sharing a mutable object across multiple threads.
+- Do not mutate objects currently used by multiple threads.
+- Perform updates through a service/Repository facade with clear synchronization rules.
+- Use versioning or compare-and-set if the backend provides conditional update mechanisms.
 
-`final` trên biến tham chiếu chỉ ngăn gán biến sang object khác; nó không làm object mà biến tham chiếu tới trở thành immutable.
+`final` on a reference variable only prevents reassigning the variable to another object; it does not make the referenced object immutable.
 
-## 4. Truy vấn trên keyspace đang thay đổi
+## 4. Querying a Changing Keyspace
 
-Một query method như:
+A query method such as:
 
 ```java
 List<Customer> findByStatus(CustomerStatus status);
 ```
 
-có thể được phân tích thành điều kiện và thực thi trên các value trong keyspace. Nếu query engine phải duyệt dữ liệu trong khi luồng khác đang ghi, kết quả phụ thuộc cách adapter đọc collection và thời điểm đánh giá predicate.
+can be parsed into criteria and executed over the values in the keyspace. If the query engine has to scan data while another thread is writing, results depend on how the adapter reads the collection and when predicates are evaluated.
 
-Các tình huống có thể xảy ra:
+Possible situations:
 
-- Bản ghi được thêm sau khi iterator đã đi qua vị trí tương ứng có thể không xuất hiện trong kết quả hiện tại.
-- Bản ghi bị xóa trước khi được đọc có thể không xuất hiện.
-- Thuộc tính của entity mutable thay đổi trong khi predicate đang được đánh giá có thể khiến kết quả phản ánh trạng thái không đồng nhất.
-- Nếu query cần nhiều lượt duyệt hoặc nhiều bước xử lý, các lượt đó có thể nhìn thấy những trạng thái khác nhau.
+- A record added after the iterator has passed its position may not appear in the current results.
+- A record deleted before being read may not appear.
+- Properties of a mutable entity changing while the predicate is evaluated can cause results to reflect an inconsistent state.
+- If a query requires multiple passes or multiple processing steps, those passes may observe different states.
 
-Một query trả về danh sách không tự chứng minh danh sách được tính trên một snapshot. Tương tự, parser hiểu đúng `findByStatus` không nói lên semantics đồng thời của adapter.
+A query returning a list does not prove the list was computed over a snapshot. Likewise, the parser understanding `findByStatus` says nothing about the adapter's concurrency semantics.
 
-### Query và count có thể không cùng thời điểm
+### Query and Count May Not Come from the Same Point in Time
 
-Một số cách tạo `Page<T>` cần lấy nội dung trang và tổng số kết quả. Nếu adapter thực hiện truy vấn nội dung và đếm bằng hai thao tác riêng, một luồng khác có thể ghi dữ liệu giữa hai lần đó.
+Some ways of building `Page<T>` require fetching page content and total result count. If the adapter executes the content query and the count as two separate operations, another thread may write data in between.
 
-Ví dụ:
+For example:
 
-1. Query nội dung trang tìm thấy 20 khách hàng.
-2. Một luồng khác thêm 3 khách hàng thỏa điều kiện.
-3. Thao tác count trả tổng số 103.
-4. `Page` có thể chứa nội dung được lấy trước khi thêm dữ liệu nhưng metadata tổng số được tính sau khi thêm dữ liệu.
+1. The page content query finds 20 customers.
+2. Another thread inserts 3 matching customers.
+3. The count operation returns a total of 103.
+4. `Page` may contain content fetched before the additions while total metadata reflects state after the additions.
 
-Kết quả đó không nhất thiết là lỗi của `Page`; nó phản ánh việc nội dung và count không được đọc trong cùng một snapshot. Hành vi thực tế phụ thuộc cách query execution và adapter triển khai paging.
+That result is not necessarily a bug in `Page`; it reflects that content and count were not read within the same snapshot. Actual behavior depends on query execution and how the adapter implements paging.
 
-## 5. Phân trang offset có thể bị dịch chuyển khi dữ liệu thay đổi
+## 5. Offset Pagination Can Shift When Data Changes
 
-`PageRequest` thường biểu diễn phân trang bằng page number và page size. Với page size là 3, trang 0 tương ứng offset 0, còn trang 1 tương ứng offset 3.
+`PageRequest` typically expresses pagination using page number and page size. With a page size of 3, page 0 corresponds to offset 0, and page 1 corresponds to offset 3.
 
-Giả sử danh sách đã sắp xếp ban đầu là:
-
-```text
-Trang 0: A, B, C
-Trang 1: D, E, F
-Trang 2: G, H, I
-```
-
-Client đọc trang 0. Trước khi client yêu cầu trang 1, một bản ghi `X` được thêm vào đầu danh sách:
+Suppose the initial sorted list is:
 
 ```text
-Sau khi thêm X:
-Trang 0: X, A, B
-Trang 1: C, D, E
-Trang 2: F, G, H
+Page 0: A, B, C
+Page 1: D, E, F
+Page 2: G, H, I
 ```
 
-Khi client yêu cầu trang 1 bằng offset 3, bản ghi `C` có thể xuất hiện lần nữa dù đã nằm ở cuối trang 0 của lần đọc trước. Đây là hiện tượng lặp do offset dịch chuyển.
+The client reads page 0. Before the client requests page 1, a record `X` is inserted at the start of the list:
 
-Nếu một bản ghi ở trước offset bị xóa, phần tử ở đầu trang kế tiếp có thể dịch lên và bị bỏ qua khi client tiếp tục dùng offset cũ. Sort ổn định giúp thứ tự xác định khi các giá trị sort bằng nhau, nhưng không ngăn thay đổi vị trí do insert hoặc delete.
+```text
+After inserting X:
+Page 0: X, A, B
+Page 1: C, D, E
+Page 2: F, G, H
+```
 
-## 6. Vì sao cần sort có tiêu chí phân định?
+When the client requests page 1 using offset 3, record `C` may appear again even though it was at the end of page 0 in the previous read. This is duplicate items caused by offset shifting.
 
-Khi sắp xếp theo một thuộc tính không duy nhất, nhiều bản ghi có thể có cùng giá trị. Ví dụ, nhiều khách hàng có cùng `createdAt`. Nếu không có tiêu chí phụ, backend có thể trả các bản ghi bằng nhau theo thứ tự khác nhau giữa các lần truy vấn.
+If a record before the offset is deleted, the element at the start of the next page may shift upward and be skipped when the client continues using the old offset. Stable sorting makes ordering deterministic when sort values tie, but it does not prevent position shifts caused by inserts or deletes.
 
-Nên thêm ID duy nhất làm tiêu chí cuối:
+## 6. Why Is a Tie-Breaker Sort Needed?
+
+When sorting by a non-unique property, multiple records may share the same value. For instance, many customers share the same `createdAt`. Without a secondary criterion, the backend may return tied records in different orders across queries.
+
+Append a unique ID as the final tie-breaker:
 
 ```java
 Sort sort = Sort.by(
@@ -135,29 +135,29 @@ Sort sort = Sort.by(
 Pageable pageable = PageRequest.of(0, 20, sort);
 ```
 
-Với dữ liệu không thay đổi, sort `createdAt DESC, id ASC` tạo thứ tự toàn phần nếu ID là duy nhất trong phạm vi truy vấn. Điều đó giúp giảm nguy cơ bản ghi nhảy giữa các trang chỉ vì thứ tự không xác định của các giá trị bằng nhau.
+With unchanging data, sorting by `createdAt DESC, id ASC` creates a total ordering if IDs are unique within the query scope. That reduces the risk of records jumping between pages merely due to non-deterministic ordering of tied values.
 
-Tuy nhiên, tiêu chí phân định không tạo snapshot. Nếu một bản ghi mới được thêm với `createdAt` đứng trước các bản ghi đã đọc, offset vẫn có thể dịch chuyển. Nếu một bản ghi bị xóa hoặc thuộc tính sort được cập nhật, các trang tiếp theo vẫn có thể thay đổi.
+However, a tie-breaker does not create a snapshot. If a new record is inserted with a `createdAt` ahead of already-read records, offsets can still shift. If a record is deleted or the sort property is updated, subsequent pages can still change.
 
-## 7. Các mức bảo đảm khi đọc đồng thời
+## 7. Consistency Levels for Concurrent Reads
 
-Có thể mô tả những mức bảo đảm thường gặp như sau:
+Common guarantee levels can be described as follows:
 
-| Mức bảo đảm | Hành vi | Phù hợp với |
+| Guarantee level | Behavior | Suitable for |
 |---|---|---|
-| Không phối hợp đọc/ghi | Kết quả có thể phản ánh thay đổi ở những thời điểm khác nhau | Metrics gần đúng hoặc màn hình chấp nhận dữ liệu thay đổi |
-| Thread-safe collection | Cấu trúc collection được bảo vệ theo semantics của implementation | Tránh hỏng cấu trúc khi nhiều luồng truy cập |
-| Đồng bộ theo vùng dữ liệu | Các luồng đọc/ghi tuân theo cùng lock để tạo khoảng đọc ổn định | Tác vụ cần duyệt hoặc phân trang nhất quán trong một tiến trình |
-| Snapshot/versioned read | Reader làm việc trên một phiên bản dữ liệu cố định | Báo cáo hoặc export cần tập dữ liệu nhất quán |
-| Transactional snapshot của backend | Backend cung cấp isolation/snapshot trong transaction | Nghiệp vụ cần mức nhất quán do backend cam kết |
+| Uncoordinated read/write | Results may reflect changes from different points in time | Approximate metrics or screens accepting live-changing data |
+| Thread-safe collection | Collection structure is protected per implementation semantics | Avoiding structural corruption under multi-thread access |
+| Region synchronization | Reading/writing threads follow the same lock to create a stable read window | Tasks needing consistent iteration or pagination within one process |
+| Snapshot/versioned read | Readers work on a fixed data version | Reports or exports requiring a consistent dataset |
+| Backend transactional snapshot | Backend provides isolation/snapshot inside a transaction | Business logic needing backend-promised consistency |
 
-Không phải adapter nào cũng hỗ trợ tất cả các mức trên. Hãy chọn mức cần thiết theo nghiệp vụ, sau đó xác minh adapter/backend có cung cấp hay ứng dụng phải tự phối hợp.
+Not every adapter supports all levels above. Choose the required level based on business needs, then verify whether the adapter/backend provides it or the application must coordinate it itself.
 
-## 8. Đồng bộ đọc/ghi bằng lock trong một tiến trình
+## 8. Synchronizing Reads/Writes with Locks in a Single Process
 
-Nếu tất cả thao tác đọc và ghi đều đi qua cùng một service facade trong một JVM, ứng dụng có thể dùng read/write lock để bảo vệ một chuỗi thao tác. Nhiều reader được chạy đồng thời; writer cần quyền độc quyền.
+If all reads and writes go through the same service facade within a single JVM, the application can use a read/write lock to protect an operation sequence. Multiple readers can run concurrently; writers need exclusive access.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import java.util.List;
@@ -196,17 +196,17 @@ public class CustomerStoreFacade {
 }
 ```
 
-Ví dụ chỉ có tác dụng nếu mọi đường ghi và mọi thao tác cần phối hợp đều sử dụng cùng instance `CustomerStoreFacade` và cùng lock. Nếu service khác gọi trực tiếp Repository, nếu có một template khác dùng cùng dữ liệu nhưng không lấy lock, hoặc nếu một tiến trình khác truy cập backend, lock này không bảo vệ được những thao tác đó.
+This example only works if every write path and every operation needing coordination uses the same `CustomerStoreFacade` instance and the same lock. If another service calls the Repository directly, if another template accesses the same data without acquiring the lock, or if another process accesses the backend, this lock does not protect those operations.
 
-Ngoài ra, ví dụ `findAllConsistently` chỉ giữ lock trong lúc lấy danh sách. Nếu các object trong danh sách còn mutable và được chia sẻ tham chiếu, việc sửa thuộc tính sau khi trả về vẫn có thể làm thay đổi trạng thái quan sát được. Muốn snapshot thực sự, cần sao chép value hoặc dùng immutable object trong vùng được khóa.
+Additionally, the `findAllConsistently` example only holds the lock while fetching the list. If objects inside the list remain mutable and share references, modifying properties after returning can still alter observable state. For a true snapshot, copy values or use immutable objects inside the locked region.
 
-Lock trong JVM không phải distributed lock, không tồn tại qua restart và không đồng bộ các instance ứng dụng khác nhau.
+An in-JVM lock is not a distributed lock, does not survive restarts, and does not synchronize across different application instances.
 
-## 9. Tạo snapshot để duyệt hoặc phân trang
+## 9. Creating Snapshots for Iteration or Pagination
 
-Với tác vụ export hoặc báo cáo, một cách tiếp cận là tạo snapshot dữ liệu rồi thực hiện nhiều bước đọc trên snapshot đó. Snapshot có thể là bản sao bất biến của tập value hoặc một phiên bản dữ liệu được backend quản lý.
+For export or reporting tasks, one approach is creating a data snapshot and performing multiple reads over that snapshot. A snapshot can be an immutable copy of the value set or a data version managed by the backend.
 
-Ví dụ khái niệm trong một tiến trình:
+Conceptual single-process example:
 
 ```java
 import java.util.List;
@@ -224,84 +224,83 @@ try {
     lock.readLock().unlock();
 }
 
-// Các trang export được tạo từ cùng snapshot.
+// Export pages are generated from the same snapshot.
 ```
 
-`CustomerSnapshot` là DTO bất biến do ứng dụng định nghĩa. Việc sao chép các trường cần thiết giúp snapshot không phụ thuộc vào object mutable trong Map. Để snapshot phản ánh một trạng thái nhất quán, mọi writer phải sử dụng cùng lock trong lúc tạo bản sao.
+`CustomerSnapshot` is an immutable DTO defined by the application. Copying the necessary fields keeps the snapshot independent of mutable objects in the Map. For the snapshot to reflect a consistent state, all writers must use the same lock while the copy is being created.
 
-Với dữ liệu lớn, sao chép toàn bộ keyspace có thể tốn bộ nhớ. Có thể cân nhắc snapshot/version ở backend, export theo batch từ một cursor ổn định hoặc ghi dữ liệu vào vùng staging rồi đọc theo phiên bản. Cách triển khai phụ thuộc năng lực adapter/backend.
+With large datasets, copying the entire keyspace can consume significant memory. You may consider backend snapshots/versions, batched exports from a stable cursor, or writing data to a staging area and reading by version. Implementation depends on adapter/backend capabilities.
 
-## 10. Keyset/cursor pagination và dữ liệu thay đổi
+## 10. Keyset/Cursor Pagination and Changing Data
 
-Offset pagination cần bỏ qua số lượng phần tử bằng `pageNumber × pageSize`. Khi trang ở xa đầu danh sách, backend có thể phải duyệt hoặc bỏ qua nhiều phần tử. Dữ liệu mới/xóa trước offset cũng làm vị trí bị dịch chuyển.
+Offset pagination must skip a number of elements equal to `pageNumber × pageSize`. When a page is far from the start of the list, the backend may have to scan or skip many elements. Insertions/deletions before the offset also cause positions to shift.
 
-Keyset pagination dùng giá trị của bản ghi cuối trang trước làm mốc tiếp tục. Ví dụ với thứ tự `createdAt DESC, id ASC`, trang tiếp theo chỉ lấy các bản ghi đứng sau cặp `(lastCreatedAt, lastId)` theo đúng quy tắc thứ tự đó.
+Keyset pagination uses the values of the last record from the previous page as the continuation marker. For example, with `createdAt DESC, id ASC` ordering, the next page only fetches records coming after the `(lastCreatedAt, lastId)` pair according to that exact ordering rule.
 
-Ưu điểm:
+Advantages:
 
-- Không cần tăng offset theo số trang.
-- Ít bị ảnh hưởng bởi việc thêm bản ghi ở đầu danh sách.
-- Có thể hiệu quả hơn trên backend có index phù hợp với các trường cursor.
+- No need to increase offsets as page numbers grow.
+- Less affected by inserting records at the beginning of the list.
+- Can be more efficient on backends with appropriate indexes on cursor fields.
 
-Giới hạn:
+Limitations:
 
-- Cần một thứ tự ổn định và điều kiện tiếp tục tương ứng.
-- Nếu trường cursor bị cập nhật trong lúc duyệt, bản ghi vẫn có thể bị lặp hoặc bỏ qua.
-- Không tự tạo snapshot; bản ghi mới được thêm sau vị trí cursor vẫn có thể xuất hiện ở trang sau.
-- Cần adapter/query engine hỗ trợ điều kiện keyset; `PageRequest` không tự chuyển thành cursor pagination.
+- Requires a stable ordering and corresponding continuation condition.
+- If cursor fields are updated during traversal, records can still be duplicated or skipped.
+- Does not create a snapshot on its own; new records added after the cursor position can still appear on later pages.
+- Requires adapter/query engine support for keyset conditions; `PageRequest` does not automatically convert into cursor pagination.
 
-Nếu cần export nhất quán tại một thời điểm, keyset nên được kết hợp với snapshot/version hoặc điều kiện giới hạn dữ liệu theo một mốc đã xác định, nếu backend hỗ trợ.
+If a point-in-time consistent export is needed, keyset pagination should be combined with snapshots/versions or conditions bounding data to a fixed cutoff, if the backend supports it.
 
-## 11. Giới hạn riêng của MapKeyValueAdapter
+## 11. Specific Limitations of MapKeyValueAdapter
 
-`MapKeyValueAdapter` hữu ích để học, thử nghiệm và lưu dữ liệu tạm thời trong bộ nhớ. Khi đánh giá truy cập đồng thời, cần nhớ:
+`MapKeyValueAdapter` is useful for learning, experimenting, and temporary in-memory storage. When evaluating concurrent access, keep in mind:
 
-- Dữ liệu thuộc bộ nhớ của adapter trong một tiến trình; nhiều instance ứng dụng không tự chia sẻ cùng Map.
-- Không mặc định collection nền là `HashMap`, `ConcurrentHashMap` hay một loại cụ thể nếu chưa kiểm tra phiên bản implementation.
-- Không suy ra snapshot isolation từ việc adapter có thể xử lý nhiều lời gọi đồng thời.
-- Không mặc định một query, count và page content được thực thi trong cùng một snapshot.
-- Không coi thao tác `saveAll` hoặc một lời gọi `execute` là transaction nhiều key.
-- Việc tiến trình dừng làm mất trạng thái Map nếu không có cơ chế lưu bền riêng.
+- Data resides in the adapter's memory within a single process; multiple application instances do not automatically share the same Map.
+- Do not assume the underlying collection is `HashMap`, `ConcurrentHashMap`, or any specific type without checking the implementation version.
+- Do not infer snapshot isolation from the fact that the adapter can process multiple concurrent calls.
+- Do not assume a query, count, and page content execute within the same snapshot.
+- Do not treat `saveAll` or a single `execute` call as a multi-key transaction.
+- Stopping the process loses Map state unless a separate persistence mechanism exists.
 
-Nếu yêu cầu ứng dụng cần nhiều instance cùng đọc/ghi, transaction snapshot, khóa phân tán hoặc dữ liệu bền vững, cần chọn backend có các bảo đảm đó và dùng adapter tương ứng. Một Map trong JVM không thể cung cấp thay thế đầy đủ cho cơ chế đồng bộ giữa nhiều tiến trình.
+If application requirements demand multi-instance read/write, transactional snapshots, distributed locks, or durable data, choose a backend providing those guarantees and use the corresponding adapter. An in-JVM Map cannot serve as a complete replacement for multi-process synchronization mechanisms.
 
-## 12. Thiết kế theo nhu cầu nhất quán
+## 12. Designing for Consistency Requirements
 
-| Nhu cầu | Chiến lược có thể cân nhắc | Điều kiện cần xác minh |
+| Need | Strategy to consider | Conditions to verify |
 |---|---|---|
-| Màn hình danh sách chấp nhận dữ liệu thay đổi | Query và phân trang thông thường, sort ổn định | Adapter hỗ trợ sort/page; client chấp nhận dữ liệu dịch chuyển |
-| Đếm gần đúng để hiển thị metrics | Đếm định kỳ hoặc cache count | Độ trễ dữ liệu chấp nhận được |
-| Duyệt keyspace không bỏ sót trong một tác vụ ngắn | Lock chung hoặc snapshot trước khi duyệt | Tất cả writer cùng tuân theo lock; snapshot không chia sẻ value mutable |
-| Export nhiều trang từ cùng một trạng thái | Snapshot/version hoặc transaction snapshot | Backend hỗ trợ snapshot hoặc ứng dụng có thể giữ bản sao |
-| Nhiều instance cùng cập nhật | Backend hỗ trợ atomic update, version hoặc distributed coordination | Adapter phơi bày đúng cơ chế và kiểm thử trên môi trường nhiều instance |
-| Tập dữ liệu lớn, truy vấn liên tục | Index, cursor/keyset hoặc backend chuyên dụng | Query plan, index và semantics của adapter phù hợp |
+| List screen tolerating changing data | Standard query and pagination, stable sort | Adapter supports sort/page; client accepts shifting data |
+| Approximate counts for metrics display | Periodic counting or cached counts | Data staleness is acceptable |
+| Scanning a keyspace without missing items in a short task | Shared lock or snapshot before scanning | All writers follow the lock; snapshot does not share mutable values |
+| Multi-page export from the same state | Snapshot/version or transactional snapshot | Backend supports snapshots or app can hold a copy |
+| Multi-instance concurrent updates | Backend supporting atomic updates, versioning, or distributed coordination | Adapter exposes the mechanism properly and is tested across multiple instances |
+| Large dataset, continuous queries | Indexes, cursor/keyset, or dedicated backend | Query plan, indexes, and adapter semantics align |
 
-Không cần snapshot cho mọi màn hình. Một danh sách quản trị có thể chấp nhận thay đổi giữa các trang; một báo cáo đối soát tài chính có thể cần một phiên bản dữ liệu cố định. Hãy xác định yêu cầu nghiệp vụ trước khi chọn cơ chế đồng bộ.
+Not every screen needs a snapshot. An admin list may tolerate changes between pages; a financial reconciliation report may require a fixed data version. Determine business requirements before choosing a synchronization mechanism.
 
-## 13. Kiểm thử truy cập đồng thời và tính nhất quán
+## 13. Testing Concurrent Access and Consistency
 
-Test tuần tự không đủ để phát hiện mọi lỗi do race condition. Nên tạo các kịch bản nhiều luồng có thể lặp lại:
+Sequential tests are insufficient to detect every bug caused by race conditions. Repeatable multi-threaded scenarios should be created:
 
-1. Một nhóm writer thêm/xóa value trong khi reader duyệt keyspace.
-2. Một nhóm writer cập nhật trạng thái entity trong khi query lọc theo trạng thái.
-3. Reader lấy nội dung `Page` trong khi writer thêm hoặc xóa bản ghi phù hợp.
-4. Count và page content được tính khi có ghi xen giữa; xác định metadata có thể lệch trong mức nào.
-5. Sort nhiều trường có ID làm tie-breaker; xác nhận thứ tự khi dữ liệu không đổi.
-6. Hai writer cùng cập nhật một key; xác minh có mất cập nhật hay không.
-7. Nếu dùng lock facade, thử đường truy cập trực tiếp Repository để xác nhận mọi writer thực sự đi qua lock.
-8. Nếu dùng nhiều instance, chạy test với nhiều tiến trình trên cùng backend thay vì chỉ nhiều thread trong một JVM.
+1. A group of writers inserting/deleting values while readers scan the keyspace.
+2. A group of writers updating entity status while queries filter by status.
+3. Readers fetching `Page` contents while writers insert or delete matching records.
+4. Count and page content computed with interleaved writes; determine how much metadata can diverge.
+5. Multi-field sort with ID as tie-breaker; verify ordering when data is unchanged.
+6. Two writers updating the same key simultaneously; verify whether updates are lost.
+7. If using a lock facade, test direct Repository access paths to verify whether all writers actually go through the lock.
+8. If using multiple instances, run tests with multiple processes against the same backend instead of just multiple threads in one JVM.
 
-Khi test, không chỉ kiểm tra exception. Cần xác minh invariant nghiệp vụ, ví dụ số lượng không vượt quota, mỗi ID chỉ có một value trong keyspace, một export snapshot không chứa bản ghi lặp và không bỏ sót bản ghi thuộc phiên bản được chốt.
+When testing, do not check only for exceptions. Verify business invariants—for example, quantities do not exceed quotas, each ID has only one value in the keyspace, and an export snapshot contains no duplicate records and misses no records belonging to the locked version.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Thread-safe collection không đồng nghĩa với snapshot-consistent iteration, query hoặc pagination.
-- Iterator fail-fast chỉ phát hiện một số sửa đổi theo cơ chế best-effort; iterator weakly consistent có thể phản ánh thay đổi trong lúc duyệt mà không đại diện snapshot.
-- Map có thể giữ object mutable; cập nhật thuộc tính ngoài luồng Repository vẫn có thể ảnh hưởng dữ liệu được chia sẻ.
-- Query content và count có thể được thực hiện ở những thời điểm khác nhau, khiến metadata `Page` không cùng một snapshot với nội dung.
-- Offset pagination có thể lặp hoặc bỏ sót phần tử khi insert/delete xảy ra trước offset giữa các request.
-- Sort có ID làm tie-breaker tạo thứ tự xác định cho tập dữ liệu ổn định, nhưng không ngăn dịch chuyển do dữ liệu thay đổi.
-- Lock trong JVM chỉ có tác dụng khi mọi reader/writer cùng tuân theo cùng lock; nó không phối hợp nhiều instance.
-- Snapshot/version, transaction isolation hoặc keyset pagination cần được chọn theo semantics mà backend/adapter thực sự hỗ trợ.
-- `MapKeyValueAdapter` là lưu trữ trong bộ nhớ của tiến trình; không suy rộng khả năng đồng thời của collection thành durability, transaction hoặc distributed consistency.
-
+- A thread-safe collection does not equate to snapshot-consistent iteration, querying, or pagination.
+- Fail-fast iterators only detect some modifications on a best-effort basis; weakly consistent iterators may reflect changes during iteration without representing a snapshot.
+- Maps can hold mutable objects; property updates outside Repository flows can still affect shared data.
+- Query content and count may be executed at different times, causing `Page` metadata not to share the same snapshot as content.
+- Offset pagination can duplicate or skip elements when inserts/deletes occur before the offset between requests.
+- Sorting with ID as a tie-breaker produces deterministic order for a stable dataset, but does not prevent shifts when data changes.
+- In-JVM locks only take effect when all readers/writers adhere to the same lock; they do not coordinate multiple instances.
+- Snapshots/versions, transaction isolation, or keyset pagination must be chosen based on semantics actually supported by the backend/adapter.
+- `MapKeyValueAdapter` is in-process memory storage; do not extrapolate collection concurrency capabilities into durability, transactions, or distributed consistency.

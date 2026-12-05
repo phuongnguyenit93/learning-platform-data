@@ -1,125 +1,125 @@
-# Không skip lỗi hạ tầng tùy tiện trong Spring Batch
+# Never Arbitrarily Skip Infrastructure Errors in Spring Batch
 
-> **Chương:** Skip và recovery
+> **Chapter:** Skip and Recovery
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và xử lý phân tán. Bài này tập trung vào phân loại lỗi, retry/rollback/restart, giám sát sự cố và **không biến lỗi hệ thống thành việc mất item không được phép** khi tăng số worker.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing. This lesson focuses on error classification, retry/rollback/restart, incident monitoring, and **preventing system failures from turning into unauthorized item loss** as worker counts grow.
 
-Trong chunk-oriented processing, khả năng `skip` giúp một job tiếp tục khi gặp **bản ghi lỗi có thể chấp nhận loại khỏi luồng**. Nhưng nếu database mất kết nối, API đối tác timeout hoặc broker không nhận phản hồi, việc bỏ qua item chỉ vì “đã retry vài lần” có thể làm dữ liệu thiếu mà job vẫn báo `COMPLETED`. Lỗi hạ tầng thường không chứng minh item nghiệp vụ sai; ngược lại, nó cho thấy **hệ thống không đủ điều kiện xử lý hoặc chưa biết chắc kết quả**.
+In chunk-oriented processing, `skip` lets a job continue when encountering **a faulty record that is acceptable to drop from the flow**. Yet if a database disconnects, a partner API times out, or a broker drops a response, skipping items simply because "we retried a few times" can cause missing data while the job still reports `COMPLETED`. Infrastructure errors usually do not prove a business item is invalid; on the contrary, they indicate **the system lacks conditions to process it or its outcome is uncertain**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **lỗi dữ liệu có thể skip** với **lỗi hạ tầng tạm thời**, **lỗi hệ thống kéo dài** và **tác dụng phụ chưa rõ đã commit hay chưa**.
-2. Cấu hình `faultTolerant()` để chỉ skip exception có chủ đích, retry lỗi phù hợp có giới hạn và **fail step khi hạ tầng không phục hồi**.
-3. Giải thích vì sao `skipLimit` không bảo vệ dữ liệu nếu dùng `skip(Exception.class)`, đặc biệt với nhiều partition và các lần restart.
-4. Thiết kế transaction, checkpoint, idempotency và reconciliation cho lỗi xảy ra trong reader, processor, writer và remote worker.
-5. Kiểm thử hệ thống khi DB outage, timeout, rollback, retry exhausted, hai worker cùng lỗi và broker phát lại message.
-6. Xây dựng guardrails, cảnh báo và runbook để dừng job an toàn rồi khôi phục từ `JobRepository`, thay vì “skip cho job xanh”.
+1. Distinguish **skippable data errors** from **transient infrastructure errors**, **prolonged system errors**, and **uncertain side effects whose commit state is unknown**.
+2. Configure `faultTolerant()` to skip only intentional exceptions, retry eligible errors with bounds, and **fail the step when infrastructure does not recover**.
+3. Explain why `skipLimit` does not protect data if `skip(Exception.class)` is used, especially across multiple partitions and restarts.
+4. Design transactions, checkpoints, idempotency, and reconciliation for errors occurring in readers, processors, writers, and remote workers.
+5. Test the system under DB outages, timeouts, rollbacks, retry exhaustion, concurrent worker failures, and broker message redelivery.
+6. Build guardrails, alerts, and runbooks to halt jobs safely and recover from `JobRepository`, instead of "skipping until the job is green."
 
-## 1. Tình huống: 20 bản ghi xấu khác với 20.000 bản ghi không ghi được
+## 1. Scenario: 20 Bad Records Differ from 20,000 Unwritable Records
 
-Giả sử hệ thống nhập **2 triệu đơn hàng** chia thành 8 partition. Trong một lần chạy:
+Suppose a system imports **2 million orders** split into 8 partitions. During one run:
 
-- 12 dòng CSV sai định dạng ngày hoặc thiếu mã đơn hàng.
-- Database đích mất kết nối trong 3 phút khi worker đang ghi.
-- Một API làm giàu dữ liệu trả timeout, không rõ request đã được xử lý hay chưa.
+- 12 CSV lines have malformed dates or missing order codes.
+- The target database loses connectivity for 3 minutes while workers are writing.
+- An enrichment API times out, leaving it unclear whether requests were processed.
 
-Ba tình huống này **không thể dùng cùng một chính sách skip**:
+These three situations **cannot share the same skip policy**:
 
-| Sự cố | Bản chất | Hành động ưu tiên | Vì sao |
+| Incident | Nature | Priority Action | Why |
 | --- | --- | --- | --- |
-| Một dòng CSV sai format rõ ràng | Lỗi của **record cụ thể** | Skip có kiểm soát và quarantine, nếu nghiệp vụ cho phép | Chỉ một item không hợp lệ; cần sửa/replay |
-| Database không kết nối được | Lỗi hạ tầng có thể ảnh hưởng **mọi item** | Retry có giới hạn, rồi **fail/stop** nếu chưa phục hồi | Item có thể hoàn toàn hợp lệ |
-| API timeout sau khi đã gửi lệnh | **Trạng thái kết quả chưa rõ** | Reconcile theo business operation ID; fail/defer có trạng thái bền vững | Skip có thể che side effect đã xảy ra |
-| Schema DB thay đổi bất ngờ | Lỗi hệ thống/cấu hình | **Fail fast**, điều tra deploy/migration | Retry/skip từng item không sửa được nguyên nhân |
-| Hết dung lượng disk hoặc queue đầy | Lỗi tài nguyên dùng chung | Backpressure, alert, dừng/khôi phục | Skip sẽ làm thất lạc dữ liệu hợp lệ |
+| A clearly malformed CSV line | Error of a **specific record** | Controlled skip and quarantine, if business permits | Only one item is invalid; needs fix/replay |
+| Database unreachable | Infrastructure error potentially affecting **every item** | Bounded retry, then **fail/stop** if unrecovered | Items may be completely valid |
+| API times out after sending command | **Uncertain outcome state** | Reconcile by business operation ID; fail/defer with durable state | Skipping can hide side effects that already happened |
+| Unexpected DB schema change | System/configuration error | **Fail fast**, investigate deploy/migration | Retrying/skipping item by item will not fix root cause |
+| Disk full or queue full | Shared resource failure | Backpressure, alert, stop/recover | Skipping will lose valid data |
 
-Nếu cấu hình `skip(Exception.class)`, mỗi item gặp lỗi kết nối có thể trở thành một “item hỏng” giả. Job có thể tiếp tục đến khi chạm `skipLimit`, lãng phí tài nguyên, che nguyên nhân gốc và làm sai tỷ lệ lỗi nghiệp vụ.
+If `skip(Exception.class)` is configured, every item hitting a connection error can turn into a fake "bad item." The job may keep running until hitting `skipLimit`, wasting resources, hiding the root cause, and skewing business error rates.
 
-**Nguyên tắc nền tảng:** *“Không xử lý được lúc này” khác “bản ghi này không được phép xử lý”*. Chỉ nhóm thứ hai mới có thể cân nhắc skip.
+**Foundational principle:** *"Unable to process right now" differs from "this record is invalid to process."* Only the latter may be considered for skipping.
 
-## 2. Skip, retry, fail, filter và defer không thay thế cho nhau
+## 2. Skip, Retry, Fail, Filter, and Defer Do Not Replace One Another
 
 ~~~mermaid
 flowchart TD
-    A["Gặp exception trong reader / processor / writer"] --> B{"Lỗi thuộc về item hay hệ thống?"}
-    B -- "Dữ liệu sai xác định" --> C{"Nghiệp vụ cho phép skip?"}
-    C -- "Có và còn skip budget" --> Q["Skip item + ghi quarantine"]
-    C -- "Không / quá giới hạn" --> F["FAILED: không tự loại item"]
-    B -- "Hạ tầng tạm thời" --> R["Retry có timeout và backoff"]
-    R --> T{"Phục hồi trong budget?"}
-    T -- "Có" --> S["Commit kết quả hợp lệ"]
-    T -- "Không" --> F
-    B -- "Kết quả external không rõ" --> U["UNKNOWN + reconciliation / stop an toàn"]
-    B -- "Bug / schema / cấu hình" --> F
+    A["Exception in reader / processor / writer"] --> B{"Item error or system error?"}
+    B -- "Explicit invalid data" --> C{"Business permits skip?"}
+    C -- "Yes and skip budget left" --> Q["Skip item + write quarantine"]
+    C -- "No / limit exceeded" --> F["FAILED: do not drop item"]
+    B -- "Transient infrastructure" --> R["Retry with timeout and backoff"]
+    R --> T{"Recovered within budget?"}
+    T -- "Yes" --> S["Commit valid result"]
+    T -- "No" --> F
+    B -- "Uncertain external outcome" --> U["UNKNOWN + reconciliation / safe stop"]
+    B -- "Bug / schema / config" --> F
 ~~~
 
-Sơ đồ là **chính sách đề xuất**, không phải thứ tự callback cố định của mọi reader/writer trong framework. Với fault-tolerant chunk step, rollback, retry và cơ chế cô lập item lỗi có thể xen giữa các nhánh; phải kiểm thử trên cấu hình thực tế.
+This diagram depicts a **recommended policy**, not a fixed callback order for every reader/writer in the framework. In a fault-tolerant chunk step, rollbacks, retries, and item-isolation logic may interleave between branches; test against your actual configuration.
 
-| Cơ chế | Dùng khi nào? | Hệ quả đối với dữ liệu |
+| Mechanism | When to Use? | Impact on Data |
 | --- | --- | --- |
-| `skip(...)` | Một loại lỗi **cụ thể của item** được phép loại bỏ | Item đó chưa được áp dụng, cần dấu vết |
-| `retry(...)` | Một thao tác có khả năng thành công nếu thử lại | Attempt có thể lặp; phải xét transaction và idempotency |
-| `filter` bằng processor trả `null` | Item **hợp lệ** nhưng không thuộc tập phải ghi | Tăng `filterCount`, không phải skip |
-| Fail step/job | Không thể bảo đảm kết quả hợp lệ tại thời điểm chạy | Giữ metadata để điều tra và restart |
-| Defer/recovery | Hợp đồng nghiệp vụ cho phép công việc chờ xử lý sau | Phải lưu `PENDING/UNKNOWN` bền vững; không bỏ item âm thầm |
-| Rollback | Hủy các thay đổi **trong transaction chưa commit** | Không tự hoàn tác HTTP, email hoặc datasource ngoài transaction |
+| `skip(...)` | A **specific item-level error** allowed to be omitted | Item is not applied; requires an audit trail |
+| `retry(...)` | An operation likely to succeed if re-attempted | Attempts may repeat; must address transactions and idempotency |
+| `filter` via processor returning `null` | Item is **valid** yet outside the output scope | Increments `filterCount`, not a skip |
+| Fail step/job | Cannot guarantee valid results at runtime | Preserves metadata for investigation and restart |
+| Defer/recovery | Business contract allows deferring work for later | Must persist `PENDING/UNKNOWN` durably; never silently drop items |
+| Rollback | Reverts changes **inside an uncommitted transaction** | Does not auto-undo HTTP, email, or off-transaction datasources |
 
-Lỗi hạ tầng tạm thời thường nên **retry rồi fail**, không chuyển sang filter hay skip chỉ để step tiếp tục. Với một số workload không bắt buộc hoàn tất ngay, có thể chuyển toàn bộ công việc sang durable deferred queue, nhưng đó là **một hợp đồng workflow được thiết kế riêng**, không phải bỏ qua exception và trả `null`.
+Transient infrastructure errors should usually **retry then fail**, never switch to filter or skip just to keep the step moving. For workloads that do not require immediate completion, work can move to a durable deferred queue—but that is a **deliberately designed workflow contract**, not catching an exception and returning `null`.
 
-## 3. Phân loại exception theo nguyên nhân, không theo mức độ phiền toái
+## 3. Classify Exceptions by Root Cause, Not Annoyance
 
-### 3.1. Lỗi dữ liệu có thể skip
+### 3.1. Skippable Data Errors
 
-Ví dụ phù hợp:
+Suitable examples:
 
-- `FlatFileParseException` cho một dòng CSV không parse được và có file/line để sửa.
-- `InvalidOrderRecordException` do validator chủ động phát ra khi item thiếu trường bắt buộc.
-- Một exception **nghiệp vụ chuyên biệt** mô tả một record từ chối được xác định rõ, có định danh nguồn và cách replay.
+- `FlatFileParseException` for an unparseable CSV line with file/line info for fixing.
+- `InvalidOrderRecordException` explicitly thrown by a validator when an item lacks required fields.
+- A **dedicated business exception** describing a clearly defined record rejection with source identity and replay path.
 
-Điều kiện để skip có trách nhiệm:
+Conditions for responsible skipping:
 
-1. Quy tắc dữ liệu rõ ràng và lỗi **không ảnh hưởng khả năng xử lý những item khác**.
-2. Nghiệp vụ chấp nhận kết quả thiếu item tạm thời.
-3. Có `skipLimit` và giới hạn **toàn job/toàn snapshot** tương ứng.
-4. `SkipListener` ghi nhận source key, loại lỗi và tình trạng quarantine.
-5. Có quy trình sửa, replay hoặc quyết định từ chối vĩnh viễn.
+1. Data rules are explicit and the error **does not impair processing other items**.
+2. The business tolerates temporarily omitting the item.
+3. Both `skipLimit` and a **job-wide / snapshot-wide** limit exist.
+4. `SkipListener` records the source key, error type, and quarantine status.
+5. A workflow exists for repair, replay, or permanent rejection.
 
-### 3.2. Lỗi hạ tầng transient
+### 3.2. Transient Infrastructure Errors
 
-Ví dụ:
+Examples:
 
-- `TransientDataAccessException` và các subclass được Spring JDBC/DAO dịch đúng từ lỗi DB tạm thời.
-- Lỗi kết nối mạng ngắn, mất broker connection, rate limit có cơ chế thử lại.
-- Deadlock/lock contention nếu thao tác có thể retry trong transaction mới và không tạo side effect ngoài DB.
+- `TransientDataAccessException` and subclasses accurately translated by Spring JDBC/DAO from temporary DB faults.
+- Brief network blips, dropped broker connections, or rate limits with retry mechanisms.
+- Deadlocks/lock contention if the operation can retry in a fresh transaction without off-DB side effects.
 
-**Transient không đồng nghĩa chắc chắn retry an toàn.** Một lỗi mạng sau khi gửi request **không chứng minh** bên nhận chưa commit. Một lỗi DB commit timeout cũng có thể mang kết quả chưa rõ nếu caller không biết transaction đã hoàn tất hay chưa. Chọn retry dựa trên **semantics operation**, không chỉ tên exception.
+**Transient does not automatically mean safe to retry.** A network failure after sending a request **does not prove** the receiver did not commit. A DB commit timeout can also leave an unknown outcome if the caller cannot tell whether the transaction completed. Base retry decisions on **operation semantics**, not exception class names alone.
 
-### 3.3. Lỗi hệ thống không giải quyết được bằng retry item
+### 3.3. System Errors Unsolvable by Item Retries
 
-Ví dụ:
+Examples:
 
-- Sai credentials/permission; schema, migration hoặc SQL không tương thích.
-- Hết disk, thiếu quota không thể giải quyết nhanh, cấu hình Kafka topic/broker sai.
-- Bug lập trình: invariant vỡ, `NullPointerException` không mong đợi.
-- Thiếu dữ liệu tham chiếu dùng chung, chẳng hạn bảng tỷ giá bắt buộc trống do pipeline upstream thất bại.
+- Invalid credentials/permissions; incompatible schema, migration, or SQL.
+- Out of disk space, unrecoverable quota exhaustion, misconfigured Kafka topic/broker.
+- Programming bugs: broken invariants, unexpected `NullPointerException`.
+- Missing shared reference data, such as a mandatory FX rate table empty because an upstream pipeline failed.
 
-Các lỗi này cần **fail fast, alert và sửa nguyên nhân gốc**. Nhiều lần thử với cùng input và điều kiện hệ thống không đổi thường không làm lỗi biến mất.
+These errors must **fail fast, alert, and fix the root cause**. Repeating attempts with identical inputs and unchanged system conditions will not make the error disappear.
 
-### 3.4. Lỗi dữ liệu biểu hiện dưới dạng lỗi DB
+### 3.4. Data Errors Manifesting as DB Errors
 
-Đây là trường hợp tinh tế. Ví dụ unique constraint bị vi phạm vì record nguồn bị trùng theo business key. Tùy hợp đồng:
+This is a subtle case. For example, a unique constraint fails because a source record is duplicated by business key. Depending on contract:
 
-- Có thể là **duplicate replay hợp lệ**: writer idempotent phải xác nhận payload tương đương và no-op.
-- Có thể là **conflict dữ liệu nghiêm trọng**: cùng operation ID nhưng amount khác, phải fail/quarantine theo quy trình.
-- Có thể là **lỗi triển khai**: partition overlap hoặc writer đặt sai key.
+- It may be a **valid duplicate replay**: an idempotent writer confirms equivalent payload and no-ops.
+- It may be a **serious data conflict**: same operation ID with a different amount, requiring fail/quarantine per workflow.
+- It may be an **implementation bug**: partition overlap or wrong writer key.
 
-**Không** xử lý cả nhóm bằng `skip(DataIntegrityViolationException.class)`. Một lớp exception SQL có thể chứa nhiều nguyên nhân, và việc skip tất cả có thể che mất dữ liệu hoặc tác dụng phụ trùng.
+**Do not** handle the entire group with `skip(DataIntegrityViolationException.class)`. One SQL exception class covers many causes, and skipping all of them can hide missing data or duplicate side effects.
 
-## 4. Cấu hình chống skip lỗi hạ tầng bằng Spring Batch 5.x
+## 4. Configuration Preventing Infrastructure Skips in Spring Batch 5.x
 
-Ví dụ dưới đây giả định một chunk step đọc đơn hàng, xác thực dữ liệu và ghi database. Chỉ lỗi parse/validation **đã được định nghĩa** mới được skip; lỗi DB transient có một số lượt thử, rồi fail nếu không phục hồi.
+The example below assumes a chunk step reading orders, validating data, and writing to a database. Only **defined** parse/validation errors are skippable; transient DB errors get a bounded number of retries, then fail if unrecovered.
 
 ~~~java
 import org.springframework.batch.core.SkipListener;
@@ -156,63 +156,63 @@ Step importOrdersStep(
             .processor(processor)
             .writer(writer)
             .faultTolerant()
-            // Chỉ các lỗi DB được phân loại transient mới retry.
+            // Only DB errors classified as transient are retried.
             .retry(TransientDataAccessException.class)
             .retryLimit(3)
             .backOffPolicy(backoff)
-            // Bỏ qua lỗi của một record, không phải lỗi hạ tầng.
+            // Skip single-record errors, never infrastructure errors.
             .skip(FlatFileParseException.class)
             .skip(InvalidOrderRecordException.class)
             .skipLimit(10)
-            // Rào chắn tường minh: lỗi truy cập DB không skippable.
+            // Explicit guardrail: DB access errors are not skippable.
             .noSkip(DataAccessException.class)
             .listener(skipListener)
             .build();
 }
 ~~~
 
-`InputOrder`, `OutputOrder` và `InvalidOrderRecordException` là kiểu ứng dụng cần khai báo. Đoạn code minh họa **Spring Batch 5.x** cùng Spring Retry/Spring DAO tương thích và các bean reader/processor/writer phù hợp. Cần cấu hình transaction manager thực sự quản lý tài nguyên ghi nghiệp vụ.
+`InputOrder`, `OutputOrder`, and `InvalidOrderRecordException` are application-defined types. The snippet illustrates **Spring Batch 5.x** with compatible Spring Retry/Spring DAO and matching reader/processor/writer beans. Configure a transaction manager that actually manages the business write resource.
 
-### Hiểu chính xác từng cấu hình
+### Understanding Each Setting Precisely
 
-| Cấu hình | Chức năng |
+| Setting | Function |
 | --- | --- |
-| `.faultTolerant()` | Bật builder có retry/skip cho chunk processing |
-| `.retry(TransientDataAccessException.class)` | Cho phép retry loại lỗi DB transient đã phân loại |
-| `.retryLimit(3)` | Đặt giới hạn attempt theo retry policy của framework; kiểm thử số calls thực tế |
-| `.backOffPolicy(backoff)` | Giãn các lần retry; tránh retry dồn dập |
-| `.skip(FlatFileParseException.class)` | Có thể skip dòng parse lỗi nếu còn budget |
-| `.skip(InvalidOrderRecordException.class)` | Có thể skip record sai validation |
-| `.skipLimit(10)` | Tối đa 10 skip được chấp nhận **trong một StepExecution**, tính chung read/process/write |
-| `.noSkip(DataAccessException.class)` | Nhấn mạnh không skip nhóm lỗi DB, kể cả nếu policy khác mở rộng |
-| `.listener(skipListener)` | Ghi nhận **item thực sự được skip**, không phải mọi exception từng phát sinh |
+| `.faultTolerant()` | Enables builder supporting retry/skip for chunk processing |
+| `.retry(TransientDataAccessException.class)` | Enables retrying classified transient DB error types |
+| `.retryLimit(3)` | Sets attempt limit per framework retry policy; verify actual call counts in tests |
+| `.backOffPolicy(backoff)` | Spaces out retries; prevents tight retry loops |
+| `.skip(FlatFileParseException.class)` | Allows skipping malformed parse lines if budget remains |
+| `.skip(InvalidOrderRecordException.class)` | Allows skipping validation-error records |
+| `.skipLimit(10)` | At most 10 accepted skips **in one `StepExecution`**, combined across read/process/write |
+| `.noSkip(DataAccessException.class)` | Explicitly forbids skipping DB error hierarchy, even if another rule broadens |
+| `.listener(skipListener)` | Records **items actually skipped**, not every exception ever thrown |
 
-**Hai điểm cần kiểm tra tại runtime:**
+**Two things to verify at runtime:**
 
-1. Spring có thể bọc exception nhiều lớp hoặc dùng exception translator khác nhau. Nếu code chỉ retry `TransientDataAccessException` nhưng thực tế nhận loại `SQLTransientException` không được dịch, thao tác có thể fail ngay. Hãy quan sát **exception thực tế** và chỉ bổ sung loại retryable đã được chứng minh an toàn.
-2. Cơ chế read/process/write, cách retry, transaction và callback không hoàn toàn giống nhau. Ví dụ writer có thể bị gọi lại sau rollback để phân lập item lỗi. Không suy ra mọi item có đúng ba HTTP/SQL calls chỉ từ `retryLimit(3)`.
+1. Spring may wrap exceptions across layers or use varying exception translators. If code only retries `TransientDataAccessException` yet receives an untranslated `SQLTransientException`, the operation may fail immediately. Inspect **actual runtime exceptions** and add only proven-safe retryable types.
+2. Read/process/write mechanics, retries, transactions, and callbacks behave differently across phases. For instance, a writer can be re-invoked after rollback to isolate a faulty item. Do not infer every item gets exactly three HTTP/SQL calls solely from `retryLimit(3)`.
 
-### Vì sao không sử dụng các cấu hình này?
+### Why Must These Configurations Never Be Used?
 
 ~~~java
-// Nguy hiểm: chấp nhận skip cả lỗi hệ thống.
+// Dangerous: allows skipping system errors too.
 .faultTolerant()
 .skip(Exception.class)
 .skipLimit(100_000)
 ~~~
 
 ~~~java
-// Cũng nguy hiểm: coi mất kết nối database là lỗi item.
+// Equally dangerous: treats database disconnects as item errors.
 .faultTolerant()
 .skip(DataAccessException.class)
 .skipLimit(10_000)
 ~~~
 
-Hai ví dụ trên **không phải giải pháp recovery**. Chúng biến lỗi không xử lý được thành “dữ liệu nguồn lỗi”, rồi có thể gây mất dữ liệu hợp lệ. Hãy dùng exception whitelist hẹp và policy fail rõ ràng.
+These two examples **are not recovery solutions**. They turn unhandleable outages into "bad source data," risking widespread loss of valid records. Use a narrow exception allowlist and explicit fail policies.
 
-## 5. Phân biệt lỗi validation với lỗi hệ thống trong processor
+## 5. Separating Validation Errors from System Errors in the Processor
 
-Một processor nên phân loại lỗi tại ranh giới **được hiểu rõ**:
+A processor should classify errors at a **well-understood** boundary:
 
 ~~~java
 public final class InvalidOrderRecordException
@@ -230,12 +230,12 @@ public final class OrderValidator
         if (input.orderCode() == null
                 || input.orderCode().isBlank()) {
             throw new InvalidOrderRecordException(
-                    "Thiếu orderCode, sourceId=" + input.sourceId());
+                    "Missing orderCode, sourceId=" + input.sourceId());
         }
 
         if (input.amountMinor() <= 0) {
             throw new InvalidOrderRecordException(
-                    "Amount không hợp lệ, sourceId=" + input.sourceId());
+                    "Invalid amount, sourceId=" + input.sourceId());
         }
 
         return new OutputOrder(
@@ -246,109 +246,109 @@ public final class OrderValidator
 }
 ~~~
 
-`InputOrder` và `OutputOrder` là các record/POJO do dự án định nghĩa; ví dụ dùng `sourceId()`, `orderCode()` và `amountMinor()`. Cần thêm import `ItemProcessor`; khi viết class Java thật, đặt mỗi `public` top-level class vào file riêng. Mã exception message chỉ nên chứa source ID an toàn, không log số thẻ, tên người dùng hoặc dữ liệu nhạy cảm.
+`InputOrder` and `OutputOrder` are project-defined records/POJOs; the example uses `sourceId()`, `orderCode()`, and `amountMinor()`. Add the `ItemProcessor` import; in real Java code, place each `public` top-level class in its own file. Exception messages should include only safe source IDs—never log card numbers, usernames, or sensitive data.
 
-**Không nên viết:**
+**Do not write:**
 
 ~~~java
 try {
     return enrichFromDatabase(input);
 } catch (Exception ignored) {
-    return null; // Filter ngầm cả khi DB mất kết nối!
+    return null; // Silently filters even when the DB disconnects!
 }
 ~~~
 
-`ItemProcessor.process(...)` trả `null` sẽ tăng `filterCount`, **không tăng skipCount**, không gọi `SkipListener`. Đây là cách đặc biệt nguy hiểm để che sự cố hạ tầng: job có thể báo thành công nhưng tất cả dữ liệu đáng ra được ghi đều bị “lọc”.
+`ItemProcessor.process(...)` returning `null` increments `filterCount`, **does not increment `skipCount`**, and does not invoke `SkipListener`. This is an especially dangerous way to hide infrastructure outages: the job may report success while all data that should have been written was "filtered."
 
-Một thiết kế an toàn hơn: chỉ ném `InvalidOrderRecordException` khi **bản ghi** thật sự sai quy tắc; với lỗi DB hoặc API, để lỗi có kiểu riêng được xử lý bằng retry/fail/reconcile, không trả `null`.
+A safer design: throw `InvalidOrderRecordException` only when the **record** itself violates rules; for DB or API failures, propagate typed errors to be handled by retry/fail/reconcile—never return `null`.
 
-## 6. Khi hết retry: fail, không tự động skip
+## 6. When Retries Exhaust: Fail, Never Auto-Skip
 
-Với ví dụ trong phần 4:
+With the configuration in Section 4:
 
 ~~~text
-Worker ghi một chunk:
+Worker writes a chunk:
   Attempt #1 -> TransientDataAccessException
   Attempt #2 -> TransientDataAccessException
   Attempt #3 -> TransientDataAccessException
 
-Sau khi retry policy không cho thử tiếp:
-  - DataAccessException không skippable
-  - Worker step có thể FAILED
-  - Giữ metadata/checkpoint phục vụ restart
-  - Không tự xem 200 item trong chunk là "dữ liệu xấu"
+Once retry policy disallows further attempts:
+  - DataAccessException is not skippable
+  - Worker step becomes FAILED
+  - Metadata/checkpoint preserved for restart
+  - The 200 items in the chunk are not treated as "bad data"
 ~~~
 
-Con số attempts là **minh họa của chính sách được kiểm thử**, không phải cam kết số lần gọi writer tuyệt đối trong mọi điều kiện. Khi một chunk rollback, framework có thể thực thi thêm những lời gọi khác phụ thuộc reader/writer, retry/skip, transaction và lần restart.
+Attempt counts here are **illustrations of the tested policy**, not a guarantee of absolute writer invocation counts under all conditions. When a chunk rolls back, the framework may issue additional calls depending on reader/writer, retry/skip, transactions, and restarts.
 
-### Cảnh báo retry không an toàn
+### Warning on Unsafe Retries
 
-Ngay cả lỗi `TransientDataAccessException` cũng cần xét **tác dụng phụ**:
+Even `TransientDataAccessException` requires examining **side effects**:
 
-- Retry lại một transaction database đã rollback thường có thể an toàn nếu writer thuần DB và dữ liệu được bảo vệ bởi transaction.
-- Nếu processor/writer đã gửi email, message hoặc HTTP request trước khi DB lỗi, replay có thể gửi lại.
-- Nếu commit DB đã thành công nhưng caller bị timeout và không xác định được kết quả, cần idempotency key/kiểm tra business ledger trước khi thử lại.
+- Retrying a rolled-back database transaction is usually safe if the writer is pure DB and protected by the transaction.
+- If the processor/writer already sent emails, messages, or HTTP requests before the DB failed, replaying may resend them.
+- If the DB commit succeeded yet the caller timed out with an unknown result, check an idempotency key / business ledger before retrying.
 
-**Retry và fail không đủ để đạt exactly-once side effect.** Chúng chỉ là một phần của recovery; dữ liệu đích phải có unique business key/idempotent operation hoặc quy trình reconcile.
+**Retry and fail are not enough for exactly-once side effects.** They are only one piece of recovery; targets must enforce unique business keys/idempotent operations or reconciliation.
 
-## 7. Transaction: phân biệt rollback thực với kết quả chưa rõ
+## 7. Transactions: Distinguishing True Rollback from Uncertain Outcomes
 
-### 7.1. Writer và metadata cùng transaction phù hợp
+### 7.1. Writer and Metadata in the Same Matching Transaction
 
-Khi business database và checkpoint của `JobRepository` thực sự tham gia cùng transaction atomic phù hợp, rollback có thể đưa cả dữ liệu chưa commit và tiến độ step về trạng thái trước đó. Điều này hỗ trợ restart từ checkpoint.
+When the business database and `JobRepository` checkpoints genuinely participate in the same atomic transaction, rollback reverts both uncommitted data and step progress to the prior state. This supports restarting from the checkpoint.
 
 ~~~mermaid
 sequenceDiagram
     participant S as Worker chunk
     participant D as Business DB
     participant R as JobRepository
-    S->>D: Write 200 items trong transaction
-    S->>R: Lưu checkpoint/metadata theo lifecycle
-    Note over D,R: Atomic chỉ khi được điều phối cùng transaction
-    S--xD: Lỗi trước commit
+    S->>D: Write 200 items in transaction
+    S->>R: Save checkpoint/metadata per lifecycle
+    Note over D,R: Atomic only when coordinated in the same transaction
+    S--xD: Failure before commit
     D-->>S: Rollback
-    Note over S: Retry hoặc restart từ checkpoint trước
+    Note over S: Retry or restart from prior checkpoint
 ~~~
 
-**Không suy ra atomic chỉ từ tên `transactionManager` hoặc annotation `@Transactional`.** Nếu job dùng business DB và repository DB khác nhau, một transaction manager địa phương thường không bao trùm cả hai. Phải biết tài nguyên nào được enlist và kiểm thử crash windows.
+**Do not infer atomicity merely from the name `transactionManager` or `@Transactional`.** If a job uses separate business and repository DBs, a single local transaction manager usually does not span both. Know which resources are enlisted and test crash windows.
 
-### 7.2. Writer gọi HTTP hoặc message broker
+### 7.2. Writer Calling HTTP or a Message Broker
 
 ~~~text
-Item A -> Writer gọi HTTP API -> API commit thành công
+Item A -> Writer calls HTTP API -> API commits successfully
                                  |
-                                 +-- response bị mất
+                                 +-- response is lost
                                  |
-                                 +-- worker ném timeout
+                                 +-- worker throws timeout
                                  |
-                                 +-- chunk transaction rollback
+                                 +-- chunk transaction rolls back
                                  |
-                                 +-- item A được xử lý lại
+                                 +-- item A is reprocessed
 ~~~
 
-Lúc này:
+At this point:
 
-- Rollback của Batch **không** hoàn tác transaction HTTP đã commit ở đích.
-- Timeout không chứng minh API chưa thực thi.
-- Skip item A sau timeout cũng không chứng minh tác dụng phụ không xảy ra.
-- Retry bằng key mới có thể tạo side effect **lần thứ hai**.
+- Batch rollback **does not** undo the committed HTTP transaction at the target.
+- A timeout does not prove the API failed to execute.
+- Skipping item A after a timeout also does not prove no side effect occurred.
+- Retrying with a new key can trigger the side effect a **second time**.
 
-**Cách an toàn:** tạo stable business operation ID; phía nhận xử lý idempotent; với trạng thái không chắc chắn, tra cứu kết quả theo operation ID và lưu `UNKNOWN/PENDING_CONFIRMATION` cho tới khi xác nhận. Nếu API không hỗ trợ idempotency hoặc truy vấn trạng thái, không được hứa “exactly once” từ riêng Spring Batch.
+**Safe approach:** generate a stable business operation ID; have the receiver handle it idempotently; for uncertain outcomes, query status by operation ID and persist `UNKNOWN/PENDING_CONFIRMATION` until verified. If the API supports neither idempotency nor status lookup, never promise "exactly once" from Spring Batch alone.
 
-### 7.3. Dùng transactional outbox khi cần gửi event
+### 7.3. Use a Transactional Outbox When Emitting Events
 
-Nếu một chunk ghi database và phát sự kiện `OrderImported`:
+If a chunk writes to the database and emits an `OrderImported` event:
 
-1. Writer ghi business row và **outbox row** trong cùng transaction phù hợp.
-2. Sau commit, dispatcher đọc outbox và publish.
-3. Dispatcher có thể publish lại sau timeout; event ID phải **ổn định** qua retry.
-4. Consumer downstream dùng inbox/dedupe hoặc operation ID để chặn effect lặp.
+1. Writer inserts the business row and an **outbox row** in the same matching transaction.
+2. Post-commit, a dispatcher reads the outbox and publishes.
+3. The dispatcher may re-publish after timeouts; the event ID must remain **stable** across retries.
+4. Downstream consumers use an inbox/dedupe or operation ID to block duplicate effects.
 
-Outbox làm ý định gửi trở nên bền vững, **không tự biến broker delivery thành đúng một lần đến mọi hệ thống**. Ngược lại, “skip khi publish thất bại” mà không có outbox có thể làm mất event hợp lệ.
+An outbox makes send intent durable—**it does not turn broker delivery into exactly-once across every system by itself**. Conversely, "skipping when publish fails" without an outbox can lose valid events.
 
-## 8. SkipListener không phải nơi ghi lỗi DB như item hỏng
+## 8. `SkipListener` Is Not Where DB Errors Get Logged as Bad Items
 
-`SkipListener<I,O>` có ba callback:
+`SkipListener<I,O>` has three callbacks:
 
 ~~~java
 public interface SkipListener<I, O> {
@@ -358,9 +358,9 @@ public interface SkipListener<I, O> {
 }
 ~~~
 
-Callback nên được dùng cho **item thực sự được skip** sau khi framework xác định có thể bỏ qua. Retry transient thành công **không** phải skipped item. Một lỗi hạ tầng không skippable làm step fail và cần được ghi vào **log/metric/alert sự cố** hoặc `StepExecutionListener`, không tự đưa tất cả item lỗi DB vào quarantine như “bad record”.
+Callbacks should record **items actually skipped** once the framework decides skipping applies. A transient retry that succeeds is **not** a skipped item. A non-skippable infrastructure failure fails the step and belongs in **incident logs/metrics/alerts** or a `StepExecutionListener`, not dumping every DB-failed item into quarantine as a "bad record."
 
-### Ví dụ listener ghi lỗi dữ liệu
+### Example Listener Recording Data Errors
 
 ~~~java
 import org.springframework.batch.core.SkipListener;
@@ -386,7 +386,7 @@ public final class OrderDataSkipListener
     public void onSkipInRead(Throwable error) {
         if (!(error instanceof FlatFileParseException parsed)) {
             throw new IllegalStateException(
-                    "Read skip thiếu source position đáng tin", error);
+                    "Read skip lacks reliable source position", error);
         }
         String key = fileId + ":" + parsed.getLineNumber();
         sink.record(sourceVersion, key, "READ", "PARSE_ERROR");
@@ -406,62 +406,62 @@ public final class OrderDataSkipListener
 }
 ~~~
 
-`DataQuarantineSink` là contract do ứng dụng tự định nghĩa và phải lưu bền vững, idempotent. Trong dự án thật, mapping reason code cần kiểm tra exception chính xác; không gắn mọi write exception thành `REJECTED_ITEM`. Ví dụ giả định **chỉ các exception dữ liệu chuyên biệt** mới có thể đi qua listener.
+`DataQuarantineSink` is an application-defined contract that must persist durably and idempotently. In real projects, reason-code mapping must inspect exact exceptions; never tag every write exception as `REJECTED_ITEM`. The example assumes **only dedicated data exceptions** ever pass through the listener.
 
-### Lỗi đọc cần định danh vật lý
+### Read Errors Need Physical Identification
 
-Nếu reader parse CSV lỗi trước khi tạo `InputOrder`, không thể dùng business ID của một object chưa tồn tại. Dùng `sourceVersion + fileId + logicalRecordPosition`, với ngữ nghĩa record/dòng được kiểm tra trên parser thực tế. Một khóa chung `UNKNOWN` cho mọi read skip là sai vì nhiều dòng lỗi sẽ bị gộp.
+If a CSV reader fails parsing before creating `InputOrder`, you cannot use the business ID of a nonexistent object. Use `sourceVersion + fileId + logicalRecordPosition`, verifying record/line semantics on the actual parser. Using a shared `UNKNOWN` key for all read skips is wrong because multiple faulty lines collapse together.
 
-### Không để listener làm rò dữ liệu giữa worker
+### Never Let Listeners Leak Data Across Workers
 
-Trong local partitioning, nếu listener singleton giữ trường mutable `currentFileId` thay đổi ở `beforeStep`, worker B có thể ghi đè tên file mà worker A đang dùng. Dùng `@StepScope` để bind metadata per `StepExecution` hoặc viết listener stateless hoàn toàn. Quarantine sink phải thread-safe và dùng unique key ở database; scope của bean không thay thế transaction.
+In local partitioning, if a singleton listener holds a mutable `currentFileId` field mutated in `beforeStep`, worker B can overwrite the filename worker A is using. Use `@StepScope` to bind metadata per `StepExecution` or write a completely stateless listener. The quarantine sink must be thread-safe and enforce database unique keys; bean scope does not replace transactions.
 
-## 9. Vì sao skipLimit không đủ bảo vệ toàn job khi scale
+## 9. Why `skipLimit` Alone Cannot Protect the Whole Job at Scale
 
-Trong partitioned job, mỗi worker có `StepExecution` riêng với `readSkipCount`, `processSkipCount`, `writeSkipCount` và `skipLimit`.
+In a partitioned job, each worker has its own `StepExecution` with `readSkipCount`, `processSkipCount`, `writeSkipCount`, and `skipLimit`.
 
-Ví dụ manager tạo **16 worker**, mỗi worker cấu hình `skipLimit(10)`:
+For example, a manager spawns **16 workers**, each configured with `skipLimit(10)`:
 
 ~~~text
-Ngưỡng riêng worker = tối đa 10 skip được chấp nhận
-Số worker           = 16
+Per-worker threshold = max 10 accepted skips
+Worker count         = 16
 
-Nếu 16 worker đều dùng hết ngân sách:
-  Tổng số skip được chấp nhận trong những executions
-  có thể lên tới 160, không phải 10.
+If all 16 workers exhaust their budgets:
+  Total accepted skips across those executions
+  can reach 160, not 10.
 ~~~
 
-Nếu chuyển lỗi `DataAccessException` thành skippable, một outage chung có thể dẫn tới **nhiều worker cùng tiêu thụ ngân sách**, khiến số item bị bỏ đi tăng nhanh. Khi các worker khác đã commit, rollback riêng worker lỗi **không** hoàn tác dữ liệu từ worker đã hoàn thành.
+If `DataAccessException` is made skippable, a shared outage can cause **many workers to burn through budgets simultaneously**, rapidly inflating dropped items. Once other workers have committed, rolling back one failed worker **does not** undo data committed by completed workers.
 
-### Hai tầng guardrails
+### Two Layers of Guardrails
 
-| Tầng | Mục tiêu | Thiết kế |
+| Layer | Goal | Design |
 | --- | --- | --- |
-| **Worker StepExecution** | Chặn một partition có quá nhiều bản ghi sai | Exception whitelist + `skipLimit` thấp, cảnh báo |
-| **JobInstance/snapshot** | Chặn tổng chất lượng dữ liệu không đạt | Đếm item lỗi unique, tỷ lệ theo tenant/file, publish gate |
-| **Hạ tầng toàn cụm** | Dừng cả workload khi DB/API/broker chung bị lỗi | Circuit breaker/health gate/incident coordinator; worker failure propagation |
-| **Workflow downstream** | Không công bố dữ liệu thiếu/trùng | Staging, reconciliation, publish có kiểm soát |
+| **Worker `StepExecution`** | Stop a partition with too many bad records | Exception allowlist + low `skipLimit`, alerts |
+| **`JobInstance`/snapshot** | Block unacceptable overall data quality | Count unique faulty items, per-tenant/file rates, publish gate |
+| **Cluster-wide infrastructure** | Halt the workload when shared DB/API/broker fails | Circuit breaker / health gate / incident coordinator; worker failure propagation |
+| **Downstream workflow** | Prevent publishing missing/duplicate data | Staging, reconciliation, controlled publish |
 
-**Không dùng `static AtomicInteger` làm ngân sách toàn job**: nó mất khi restart và không chia sẻ qua nhiều JVM. Nếu nghiệp vụ cần quota toàn cục chính xác, dùng store có thao tác atomic, xem xét rollback/replay và identity của item; hoặc validate trước và publish sau khi đối soát.
+**Never use a `static AtomicInteger` as a job-wide budget**: it vanishes on restart and is not shared across JVMs. If the business needs an exact global quota, use an atomic durable store accounting for rollbacks/replays and item identity—or validate upfront and publish after reconciliation.
 
-## 10. Multi-threaded step và parallel steps: lỗi hạ tầng khuếch đại
+## 10. Multi-Threaded Steps and Parallel Steps: Amplified Infrastructure Errors
 
-### Multi-threaded step
+### Multi-Threaded Step
 
-Một `TaskExecutor` cho cùng một step có thể làm nhiều chunk xử lý đồng thời. Khi DB lỗi, nhiều thread có thể retry cùng lúc:
+A `TaskExecutor` on a single step runs multiple chunks concurrently. When the DB errors, multiple threads may retry at once:
 
-- Mỗi retry chiếm thread và một phần tài nguyên.
-- Connection pool hết slot có thể tạo thêm timeout, khiến lỗi lan rộng.
-- Reader/writer stateful không tự thread-safe; `@StepScope` là **theo StepExecution**, không phải theo chunk thread.
-- Một biến `lastProcessedId` được nhiều thread cập nhật có thể tạo checkpoint không đúng thứ tự.
+- Every retry occupies a thread and system resources.
+- Exhausting connection pool slots triggers cascading timeouts, spreading failures.
+- Stateful readers/writers are not automatically thread-safe; `@StepScope` is **per `StepExecution`**, not per chunk thread.
+- Updating a shared `lastProcessedId` variable from multiple threads can produce out-of-order checkpoints.
 
-**Đừng tăng retryLimit để bù thread starvation.** Đo queue, pool connection, lock wait, transaction latency và chọn giới hạn concurrency phù hợp.
+**Do not raise `retryLimit` to compensate for thread starvation.** Measure queue depths, connection pools, lock waits, and transaction latency, and pick appropriate concurrency limits.
 
-### Parallel steps
+### Parallel Steps
 
-Hai flow steps chạy song song có thể cùng dùng một database; một outage ảnh hưởng cả hai. Một step fail có thể kéo job về trạng thái không hoàn thành tùy flow và transition, trong khi step còn lại có thể đã commit nhiều chunk.
+Two parallel flow steps may share a database; one outage hits both. One step failing can pull the job into an incomplete state depending on flow transitions, while the sibling step may have already committed many chunks.
 
-Tránh cố skip hàng loạt exception để ép các bước độc lập tiếp tục: phải tách rõ **step nào cần dừng**, step nào có thể phục hồi an toàn và điều kiện tổng hợp khi job kết thúc.
+Avoid skipping broad exceptions just to force independent steps onward: clearly separate **which step must stop**, which can recover safely, and job-completion aggregation conditions.
 
 ### Partitioning
 
@@ -470,28 +470,28 @@ flowchart TB
     M["Partition manager"] --> A["Worker A: DB write OK<br/>COMPLETED"]
     M --> B["Worker B: DB timeout<br/>Retry → FAILED"]
     M --> C["Worker C: DB timeout<br/>Retry → FAILED"]
-    M --> D["Worker D: đã commit một số chunks"]
+    M --> D["Worker D: committed some chunks"]
     A --> R[("JobRepository / metadata")]
     B --> R
     C --> R
     D --> R
-    R --> S["Operator: điều tra & restart<br/>cùng JobInstance"]
+    R --> S["Operator: investigate & restart<br/>same JobInstance"]
 ~~~
 
-Một worker `FAILED` không đồng nghĩa các worker khác chưa ghi dữ liệu. Khi khôi phục, dùng `JobRepository`, checkpoint và business identity để xác định những phần cần xử lý lại; tránh chạy lại toàn bộ input dưới **JobInstance mới** mà không có kế hoạch idempotency.
+One `FAILED` worker does not mean other workers wrote nothing. During recovery, use `JobRepository`, checkpoints, and business identity to determine which slices need rerunning; avoid rerunning all inputs under a **new `JobInstance`** without an idempotency plan.
 
-## 11. Remote chunking/partitioning: khi timeout không đồng nghĩa worker thất bại
+## 11. Remote Chunking/Partitioning: When Timeouts Do Not Mean Worker Failure
 
-### Remote chunking
+### Remote Chunking
 
-Manager gửi chunk request qua broker; worker xử lý và trả reply. Một timeout ở manager có thể là:
+The manager sends chunk requests via a broker; workers process and return replies. A manager timeout can mean:
 
-1. Message chưa được broker giao.
-2. Worker đã nhận nhưng chưa xử lý.
-3. Worker đã ghi dữ liệu và commit, **reply/ACK bị mất**.
-4. Reply đã tới broker nhưng manager chưa nhận hoặc chưa cập nhật tiến độ.
+1. The broker never delivered the message.
+2. The worker received it but has not processed it yet.
+3. The worker wrote data and committed, and **the reply/ACK was lost**.
+4. The reply reached the broker, yet the manager has not consumed it or updated progress.
 
-**Không skip cả chunk vì manager không nhận reply đúng hạn**. Bản chất đây là sự cố giao tiếp/trạng thái chưa rõ, không phải 200 item của chunk đều không hợp lệ.
+**Never skip an entire chunk because the manager missed a timely reply.** This is fundamentally a communication/uncertain-state issue, not 200 invalid items in the chunk.
 
 ~~~mermaid
 sequenceDiagram
@@ -503,80 +503,80 @@ sequenceDiagram
     Q->>W: Deliver C-17
     W->>D: Process/write
     D-->>W: Commit
-    W--xM: Reply không tới
+    W--xM: Reply lost
     M->>M: Timeout
-    Note over M: Không được suy ra item sai
-    Q->>W: Redelivery nếu transport yêu cầu
-    W->>D: Dedupe theo business operation key
-    W-->>M: Reply/correlation hợp lệ
+    Note over M: Must not infer items are bad
+    Q->>W: Redelivery if transport requests
+    W->>D: Dedupe by business operation key
+    W-->>M: Valid reply/correlation
 ~~~
 
-Hành vi redelivery, ACK, reply correlation phụ thuộc broker và adapter thực tế, không phải một cam kết chung cho mọi cấu hình Spring Batch Integration.
+Redelivery, ACK, and reply correlation behaviors depend on your actual broker and adapters, not a universal guarantee across all Spring Batch Integration setups.
 
-### Remote partitioning
+### Remote Partitioning
 
-Một worker `StepExecution` chạy ở JVM khác có thể vẫn đang thực thi khi manager cho rằng worker timeout. Nếu khởi động worker mới, **hai owners** có thể cùng làm một partition.
+A worker `StepExecution` running in another JVM may still be executing when the manager assumes it timed out. Launching a new worker risks **two owners** working the same partition.
 
-Biện pháp:
+Safeguards:
 
-- Kiểm tra `StepExecution`/`JobRepository` và heartbeat/claim tùy kiến trúc.
-- Có lease/fencing khi cần ngăn worker cũ tiếp tục ghi sau failover.
-- Bảo vệ business effect tại đích bằng unique business operation key/idempotency.
-- Chỉ restart cùng `JobInstance` theo policy, giữ partition key → input range ổn định.
-- Đối soát dữ liệu trước khi chuyển trạng thái downstream/publish.
+- Inspect `StepExecution`/`JobRepository` and heartbeats/claims per architecture.
+- Use leases/fencing when needed to stop an old worker from writing after failover.
+- Protect target business effects with unique business operation keys / idempotency.
+- Restart only the same `JobInstance` per policy, keeping partition key → input range stable.
+- Reconcile data before advancing downstream/publish states.
 
-**Không coi metadata failure/timeout là bằng chứng external side effect chưa xảy ra.** Nếu worker đã gọi API ngoài transaction, phải tra cứu trạng thái thực tế tại đích.
+**Never treat a metadata failure/timeout as proof external side effects did not happen.** If a worker called an off-transaction API, query actual status at the target.
 
-## 12. Backoff, timeout, circuit breaker và fail-fast
+## 12. Backoff, Timeouts, Circuit Breakers, and Fail-Fast
 
-Một chính sách lỗi hạ tầng tốt không phải “retry thật nhiều”, mà là **retry có giới hạn và đo được**.
+A sound infrastructure error policy is not "retry endlessly," but **bounded, measurable retry**.
 
-### Backoff có giới hạn
+### Bounded Backoff
 
-Giả sử các attempts được cấu hình để chờ `200 ms → 400 ms` giữa những lần thử theo `ExponentialBackOffPolicy`. Các giá trị này **chỉ minh họa**, không phải khuyến nghị mặc định. Một outage kéo dài nhiều phút không tự được giải quyết bằng chờ vài trăm mili giây.
+Suppose attempts wait `200 ms → 400 ms` between retries under `ExponentialBackOffPolicy`. These values are **illustrative only**, not default recommendations. A multi-minute outage will not resolve in a few hundred milliseconds.
 
-Khi nhiều workers cùng retry, thêm **jitter** hoặc giải pháp throttling phù hợp để không khiến toàn bộ pods thức dậy và gọi cùng lúc. `ExponentialBackOffPolicy` cơ bản chỉ minh họa exponential backoff, **không mặc định hứa có jitter**.
+When many workers retry simultaneously, add **jitter** or appropriate throttling so pods do not wake up and strike at once. Basic `ExponentialBackOffPolicy` illustrates exponential backoff only and **does not promise jitter by default**.
 
-### Deadline cho mỗi request
+### Deadlines per Request
 
-Một thao tác có:
+Each operation has:
 
 - Connect timeout;
 - Read/response timeout;
-- Tổng deadline;
-- Retry budget và thời gian backoff;
-- Giới hạn concurrency.
+- Overall deadline;
+- Retry budget and backoff duration;
+- Concurrency limit.
 
-Không có timeout, một thread có thể treo lâu và chiếm connection slot. Không có budget, một item có thể thử liên tục khi hạ tầng đang lỗi.
+Without timeouts, threads hang indefinitely and pin connection slots. Without budgets, items retry continuously during an outage.
 
-### Circuit breaker và health gate
+### Circuit Breakers and Health Gates
 
-Khi tỉ lệ lỗi vượt ngưỡng chung:
+When error rates breach a shared threshold:
 
-1. Ngừng cấp thêm công việc mới cho những worker phụ thuộc dịch vụ lỗi.
-2. Cho phép inflight chunk hoàn tất/rollback theo ranh giới an toàn.
-3. Alert rõ backend nào lỗi, từ thời điểm nào, ảnh hưởng bao nhiêu partitions.
-4. Thử phục hồi với lưu lượng thấp khi dependency khỏe.
-5. Restart/resume từ checkpoint có thể tin cậy và đối soát business effects.
+1. Stop dispatching new work to workers dependent on the failing service.
+2. Let in-flight chunks complete/roll back along safe boundaries.
+3. Alert clearly on which backend failed, since when, and how many partitions are impacted.
+4. Probe recovery with low traffic once the dependency heals.
+5. Restart/resume from trustworthy checkpoints and reconcile business effects.
 
-**Circuit breaker không thay `JobRepository` hay transaction**; nó giúp ngăn khuếch đại outage và giảm request storm.
+**A circuit breaker does not replace `JobRepository` or transactions**; it prevents outage amplification and request storms.
 
-### Retry lồng nhau
+### Nested Retries
 
 ~~~text
 Spring Batch faultTolerant retryLimit(3)
   × HTTP client retry(2)
     × broker redelivery / job restart
 
-Tổng lời gọi thực tế có thể vượt xa số attempts
-người vận hành đọc từ cấu hình một tầng.
+Actual total calls can vastly exceed the attempt count
+an operator reads from any single layer's config.
 ~~~
 
-Phân công **tầng chịu trách nhiệm retry chính** và đo số requests thật. Không retry một lệnh thanh toán không idempotent chỉ vì một exception có chữ “Timeout”.
+Assign **one primary retry layer** and measure real request counts. Never retry a non-idempotent payment command merely because an exception contains the word "Timeout."
 
-## 13. Dùng metadata để điều tra thay vì biến lỗi thành skip
+## 13. Use Metadata to Investigate Instead of Converting Failures into Skips
 
-Trong schema mặc định, `BATCH_STEP_EXECUTION` lưu status và counters cho từng step/worker execution.
+In the default schema, `BATCH_STEP_EXECUTION` stores statuses and counters for each step/worker execution.
 
 ~~~sql
 SELECT
@@ -597,42 +597,42 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ~~~
 
-Chú ý table prefix có thể thay đổi so với `BATCH_`; nên dùng `JobExplorer` nếu muốn đọc metadata qua API. Manager và worker có executions riêng; **không cộng các counters của manager lẫn worker** rồi coi là số item duy nhất.
+Note that table prefixes may differ from `BATCH_`; use `JobExplorer` to read metadata via API. Managers and workers have distinct executions; **never sum manager and worker counters** and treat that as unique items.
 
-### Cần xem thêm những gì?
+### What Else to Inspect?
 
-| Tín hiệu | Cách hiểu |
+| Signal | Interpretation |
 | --- | --- |
-| `readSkipCount` / `processSkipCount` / `writeSkipCount` | Số skip được ghi nhận trong execution; dùng cho lỗi dữ liệu |
-| `rollbackCount` tăng mạnh | Writer/transaction có thể đang lỗi; cần kiểm tra exception |
-| `BatchStatus.FAILED` | Step/job không hoàn tất; cần điều tra và restart policy |
-| `ExitStatus`, failure exceptions | Mô tả nguyên nhân/exit rule; không thay thế xác minh transaction |
-| Kết nối DB đang cạn | Nhiều worker retry quá mức hoặc downstream chậm |
-| Queue lag, broker redelivery | Hệ thống message có thể đang phát lại work unit |
-| Số item `UNKNOWN`/reconcile pending | External effect chưa xác nhận, không nên publish |
-| Input/output unique business keys | Bằng chứng dữ liệu có đủ và không trùng |
+| `readSkipCount` / `processSkipCount` / `writeSkipCount` | Recorded skips in execution; reserved for data errors |
+| Spiking `rollbackCount` | Writer/transaction likely failing; inspect exceptions |
+| `BatchStatus.FAILED` | Step/job did not complete; inspect and follow restart policy |
+| `ExitStatus`, failure exceptions | Describes exit reason/rule; does not replace transaction verification |
+| Exhausted DB connections | Too many workers retrying or slow downstream |
+| Queue lag, broker redelivery | Messaging layer may be redelivering work units |
+| `UNKNOWN` / pending-reconcile items | Unconfirmed external effects; do not publish |
+| Unique input/output business keys | Proof of data completeness and zero duplicates |
 
-Một job có `BatchStatus.COMPLETED` và `readSkipCount=500` **không tự chứng minh** đã xử lý đủ 500 bản ghi lỗi. Cần kiểm toán source key và chính sách chất lượng đã duyệt.
+A job with `BatchStatus.COMPLETED` and `readSkipCount=500` **does not self-prove** all 500 bad records were handled properly. Audit source keys against approved quality policies.
 
-### Quy tắc cảnh báo cho hạ tầng
+### Alerting Rules for Infrastructure
 
-Không chờ tới khi `skipLimit` cạn mới phát hiện outage. Các alert nên dựa trên:
+Do not wait until `skipLimit` runs out to detect an outage. Alert on:
 
-- Tỉ lệ `DataAccessException`/connection timeout trên **nhiều workers**;
-- P95/P99 transaction latency, pool wait, lock wait;
-- Tốc độ rollback/retry và số `FAILED`/`STOPPED` partitions;
-- Tỉ lệ request lỗi 5xx/429, broker redelivery, DLQ depth;
-- Số business operations chưa xác nhận và mismatch sau reconciliation.
+- Rate of `DataAccessException`/connection timeouts across **multiple workers**;
+- P95/P99 transaction latency, pool waits, lock waits;
+- Rollback/retry rate and count of `FAILED`/`STOPPED` partitions;
+- 5xx/429 error rates, broker redeliveries, DLQ depth;
+- Unconfirmed business operations and post-reconciliation mismatches.
 
-Các chỉ số cần phân biệt **số attempts** với **số source/business IDs duy nhất**. Không đưa từng `sourceId` thành label time series vì cardinality lớn; dùng log/audit có kiểm soát để tra cứu.
+Metrics must separate **attempt counts** from **unique source/business IDs**. Never put individual `sourceId` values into time-series labels due to high cardinality; use controlled logs/audits for lookups.
 
-## 14. Kiểm thử: chứng minh lỗi DB không bị skip
+## 14. Testing: Proving DB Failures Are Not Skipped
 
-Một cấu hình trông hợp lý vẫn có thể phân loại exception sai do adapter, exception wrapper hoặc một đoạn code đã `catch (Exception)` rồi trả `null`. Cần test cả **hành vi framework** và **dữ liệu đích**.
+An apparently sound configuration can still misclassify exceptions due to adapters, wrapper exceptions, or code that did `catch (Exception)` and returned `null`. Test both **framework behavior** and **target data**.
 
-### 14.1. Unit test phân loại exception
+### 14.1. Unit Test for Exception Classification
 
-Giả sử ứng dụng tự viết một classifier thuần để giám sát/guardrail, test có thể kiểm tra danh sách lỗi:
+Suppose the application maintains a pure classifier for monitoring/guardrails; a unit test can verify the error lists:
 
 ~~~java
 import org.springframework.dao.DataAccessException;
@@ -652,7 +652,7 @@ public final class FailureClassifier {
 }
 ~~~
 
-`FailureClassifier` là **mã minh họa** và **không tự thay thế exception classifiers của Spring Batch**. Việc xác định toàn bộ transient infrastructure trong dự án thật phải dựa trên driver, exception translation và API đích. Ở ví dụ, một subclass DB transient được dùng để làm test dễ hiểu:
+`FailureClassifier` is **illustrative code** and **does not replace Spring Batch's exception classifiers**. Identifying all transient infrastructure errors in a real project depends on your driver, exception translation, and target APIs. In the test below, a transient DB subclass keeps the example clear:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -666,16 +666,16 @@ class FailureClassifierTest {
             new FailureClassifier();
 
     @Test
-    void loiDbKhongDuocCoiLaItemLoiDeSkip() {
+    void dbErrorMustNotBeTreatedAsSkippableItemError() {
         RuntimeException dbOutage =
-                new TransientDataAccessResourceException("DB tạm lỗi");
+                new TransientDataAccessResourceException("Temporary DB error");
 
         assertFalse(classifier.isDataErrorAllowedToSkip(dbOutage));
         assertTrue(classifier.isTransientInfrastructure(dbOutage));
     }
 
     @Test
-    void loiValidationCoTheDuocSkip() {
+    void validationErrorCanBeSkipped() {
         RuntimeException badRecord =
                 new InvalidOrderRecordException("sourceId=ORD-17");
 
@@ -685,11 +685,11 @@ class FailureClassifierTest {
 }
 ~~~
 
-Nếu lỗi DB được bọc trong một exception khác, cả phép `instanceof` ở trên và policy của step cần được kiểm chứng theo **đúng exception thực tế**. Không viết bộ duyệt `getCause()` tự động mở rộng mọi loại lỗi thành skippable; việc unwrap phải bảo tồn nguyên nhân và policy nghiệp vụ.
+If a DB error is wrapped inside another exception, both the `instanceof` check above and the step policy must be verified against **the actual thrown exception**. Never write a `getCause()` walker that automatically turns wrapped errors into skippable; unwrapping must preserve root cause and business policy.
 
-### 14.2. Integration test: DB outage vượt retry budget
+### 14.2. Integration Test: DB Outage Exceeding Retry Budget
 
-Với `spring-batch-test`, `@SpringBatchTest` và `JobLauncherTestUtils`, một khung test:
+With `spring-batch-test`, `@SpringBatchTest`, and `JobLauncherTestUtils`, a test skeleton:
 
 ~~~java
 @SpringBatchTest
@@ -700,11 +700,11 @@ class InfrastructureFailureIntegrationTest {
     private JobLauncherTestUtils jobLauncherTestUtils;
 
     @Test
-    void dbOutageKhongDuocSkip() throws Exception {
-        // Test config dùng processor/DAO giả lỗi transient có kiểm soát
-        // hoặc Testcontainers/proxy mô phỏng outage sau vài item.
-        // Reader/writer/transaction manager và JobRepository phải sẵn sàng
-        // để chính job có thể ghi nhận trạng thái FAILED.
+    void dbOutageMustNotBeSkipped() throws Exception {
+        // Test config uses a mock processor/DAO injecting controlled transient faults
+        // or Testcontainers/proxy simulating an outage after several items.
+        // Reader/writer/transaction manager and JobRepository must remain available
+        // so the job itself can persist FAILED status.
         JobParameters parameters = new JobParametersBuilder()
                 .addString("testRunId", "infra-outage-001")
                 .toJobParameters();
@@ -714,102 +714,102 @@ class InfrastructureFailureIntegrationTest {
 
         assertEquals(BatchStatus.FAILED, execution.getStatus());
 
-        // Hoàn thiện assertions cho worker step:
-        // - failure exception thuộc nhóm hạ tầng đúng mong đợi;
-        // - processSkipCount/writeSkipCount không tăng vì DB outage;
-        // - output/quarantine không có item được skip giả;
-        // - không có business effect ngoài transaction bị nhân đôi.
+        // Complete assertions for the worker step:
+        // - failure exception belongs to the expected infrastructure group;
+        // - processSkipCount/writeSkipCount did not increase due to DB outage;
+        // - output/quarantine contain no bogus skipped items;
+        // - no off-transaction business side effects were duplicated.
     }
 }
 ~~~
 
-Đây là **khung integration test**, không phải Java class độc lập: cần imports JUnit 5, Spring Batch Test, bean cấu hình/fixture và một fake fault injector hoặc cơ sở dữ liệu thử nghiệm. Khi test outage ở **database của JobRepository**, framework có thể không lưu được metadata cuối ngay lập tức; cần tách **lỗi business DB** khỏi **lỗi repository DB** và kiểm tra khả năng khôi phục khi repository sẵn sàng trở lại.
+This is an **integration test skeleton**, not a standalone Java class: it needs JUnit 5 and Spring Batch Test imports, configuration/fixture beans, and a fault injector or test database. When testing an outage on the **`JobRepository` database itself**, the framework may be unable to persist final metadata immediately; separate **business DB failures** from **repository DB failures** and verify recovery once the repository returns.
 
-### 14.3. Ma trận fault injection
+### 14.3. Fault Injection Matrix
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| Một dòng CSV sai định dạng | Được skip có audit nếu whitelist/limit cho phép |
-| Bản ghi thiếu mã bắt buộc | `InvalidOrderRecordException` và quarantine đúng source key |
-| DB timeout 1–2 attempts rồi phục hồi | Retry thành công; **không tăng skipCount** |
-| DB outage kéo dài vượt retry limit | Step `FAILED`; không skip toàn bộ item |
-| Sai schema/credentials | Fail fast hoặc thất bại rõ, không retry/skip vô hạn |
-| Driver trả exception bị wrapper | Classifier vẫn không bỏ qua lỗi hạ tầng |
-| Processor bắt exception rồi trả `null` | Test phát hiện `filterCount` tăng sai và input thiếu |
-| Lỗi writer khiến chunk rollback | Các item chưa commit không được xem đã áp dụng |
-| DB commit thành công nhưng response mất | Replay có unique operation key; không ghi effect hai lần |
-| HTTP timeout sau khi provider xử lý | Giữ same idempotency key, reconcile `UNKNOWN` |
-| Một worker fail, các partition khác complete | Metadata và output được đối soát trước restart |
-| Nhiều worker cùng DB outage | Retry bounded, không tạo request storm quá quota |
-| Remote chunk reply bị mất | Không coi chunk thành “bad data”; xử lý redelivery an toàn |
-| Worker cũ chưa dừng, worker mới chạy | Fencing/claim và idempotency tại đích bảo vệ effect |
-| Skip limit đúng ngưỡng với lỗi dữ liệu | Các skip được chấp nhận nằm trong giới hạn |
-| Một lỗi DB xảy ra khi vẫn còn skip budget | **Vẫn fail sau retry**, không tiêu thụ ngân sách skip |
-| Quarantine/audit store không hoạt động | Không âm thầm skip item nếu audit là điều kiện bắt buộc |
-| Restart từ checkpoint | Không thiếu/nhân đôi business key, không đổi partition plan |
+| One malformed CSV line | Skipped with audit if allowlist/limit permits |
+| Record missing mandatory code | `InvalidOrderRecordException` and quarantined with exact source key |
+| DB timeout 1–2 attempts then recovers | Retries succeed; **does not increment `skipCount`** |
+| Prolonged DB outage exceeding retry limit | Step `FAILED`; items not mass-skipped |
+| Wrong schema/credentials | Fails fast or cleanly, no endless retry/skip |
+| Driver returns wrapped exception | Classifier still refuses to skip infrastructure error |
+| Processor catches exception and returns `null` | Test detects inflated `filterCount` and missing input |
+| Writer error rolls back chunk | Uncommitted items not marked applied |
+| DB commits yet response lost | Replay uses unique operation key; effect not written twice |
+| HTTP timeout after provider processes | Keeps same idempotency key; reconciles `UNKNOWN` |
+| One worker fails, other partitions complete | Metadata and outputs reconciled prior to restart |
+| Multiple workers hit DB outage together | Bounded retries; no request storm exceeding quota |
+| Remote chunk reply lost | Chunk not treated as "bad data"; redelivery handled safely |
+| Old worker still running, new worker starts | Fencing/claims and target idempotency protect effects |
+| Skip limit right at threshold for data errors | Accepted skips stay within limit |
+| DB error occurs while skip budget remains | **Still fails after retries**, never consumes skip budget |
+| Quarantine/audit store down | Never silently skips items if auditing is mandatory |
+| Restart from checkpoint | No missing/duplicated business keys; partition plan unchanged |
 
-### 14.4. Không chỉ assert BatchStatus
+### 14.4. Do Not Assert Only `BatchStatus`
 
-Một test đáng tin cậy phải kiểm tra thêm:
+A trustworthy test must also verify:
 
-1. Tập source business keys được cố định bằng snapshot/manifest.
-2. Output duy nhất theo business operation key và có giá trị đúng.
-3. Item `QUARANTINED` là **lỗi dữ liệu được phép skip**, không phải DB/network outage.
-4. Những item chưa commit không bị đánh dấu `APPLIED`.
-5. Các `FAILED` partitions còn đường restart, các `COMPLETED` partitions không bị chạy lại vô cớ.
-6. Side effects ngoài transaction không bị gửi lặp không kiểm soát.
+1. The set of source business keys is pinned by snapshot/manifest.
+2. Outputs are unique per business operation key with accurate values.
+3. `QUARANTINED` items are **skippable data errors**, never DB/network outages.
+4. Uncommitted items are never marked `APPLIED`.
+5. `FAILED` partitions retain a restart path, and `COMPLETED` partitions are not needlessly rerun.
+6. Off-transaction side effects are not sent repeatedly without control.
 
-Nếu chỉ nhìn số `writeCount`, test có thể bỏ sót writer đã thực hiện upsert/no-op hoặc đã gửi HTTP nhiều lần. Đối soát tại **business store/receiver** mới là bằng chứng hiệu ứng thực.
+Checking only `writeCount` can miss writers that performed upserts/no-ops or fired multiple HTTP calls. Reconciling at the **business store/receiver** is the proof of real effects.
 
-## 15. Runbook vận hành: dừng và khôi phục lỗi hạ tầng
+## 15. Operations Runbook: Stopping and Recovering from Infrastructure Failures
 
-Khi xuất hiện hàng loạt `DataAccessException` hoặc timeout trong batch:
+When bursts of `DataAccessException` or timeouts occur in a batch:
 
-1. **Xác định phạm vi:** Ghi lại `JobInstance`, `JobExecution`, tên step/partition, input snapshot và khoảng thời gian outage.
-2. **Phân loại nguyên nhân:** Connection pool, DB restart, lock wait, disk, credentials, schema migration, broker/API hay lỗi mạng? Kiểm tra exception/cause thực tế.
-3. **Dừng cấp công việc mới nếu cần:** Hạn chế retry storm; bảo đảm in-flight chunks có đường rollback/commit rõ.
-4. **Đọc trạng thái workers:** `FAILED`, `STOPPED`, `COMPLETED`, checkpoint và số chunk đã commit; không giả định mọi worker thất bại đồng thời.
-5. **Kiểm tra hệ thống đích:** Có business effects đã commit nhưng Batch chưa ghi nhận? External API có trạng thái `UNKNOWN` cần reconcile?
-6. **Không tăng skipLimit như phản xạ đầu tiên:** Lỗi hạ tầng không trở thành lỗi item chỉ vì số lượng item lớn.
-7. **Khắc phục dependency:** Phục hồi database/broker/API, chỉnh pool/timeout/rate limit hoặc rollback deploy gây lỗi.
-8. **Kiểm thử phục hồi ở tải thấp:** Xác nhận health, transaction, query/SQL và idempotency trước khi mở rộng concurrency trở lại.
-9. **Restart đúng cơ chế:** Giữ cùng `JobInstance` và partition key → input range khi cần resume; dùng API vận hành được hỗ trợ thay vì sửa metadata DB.
-10. **Đối soát trước publish:** Tập source keys, output, filter hợp lệ, quarantine và các operation chưa xác nhận phải phù hợp hợp đồng dữ liệu.
+1. **Scope the incident:** Record `JobInstance`, `JobExecution`, step/partition names, input snapshot, and outage window.
+2. **Classify the root cause:** Connection pool, DB restart, lock waits, disk, credentials, schema migration, broker/API, or network failure? Inspect actual exception causes.
+3. **Halt new work dispatch if needed:** Curb retry storms; ensure in-flight chunks have clean rollback/commit paths.
+4. **Inspect worker states:** `FAILED`, `STOPPED`, `COMPLETED`, checkpoints, and committed chunks; never assume all workers failed identically.
+5. **Check target systems:** Were business effects committed without Batch recording them? Do external APIs hold `UNKNOWN` states needing reconciliation?
+6. **Never raise `skipLimit` as a knee-jerk reaction:** Infrastructure errors do not become item errors merely because item counts are high.
+7. **Repair dependencies:** Restore database/broker/API, tune pools/timeouts/rate limits, or roll back faulty deploys.
+8. **Verify recovery at low load:** Confirm health, transactions, SQL queries, and idempotency before scaling concurrency back up.
+9. **Restart properly:** Keep the same `JobInstance` and partition key → input range when resuming; use supported operational APIs instead of editing DB metadata.
+10. **Reconcile before publishing:** Source key sets, outputs, valid filters, quarantine, and unconfirmed operations must satisfy the data contract.
 
-### Khi nào cần ngừng publish?
+### When Must Publishing Be Blocked?
 
-Chặn publish nếu:
+Block publication if:
 
-- Lỗi hạ tầng làm không xác định được item nào đã commit;
-- Có output business thiếu/trùng hoặc `APPLIED` mà đích chưa xác nhận;
-- Một worker vẫn `FAILED/STOPPED` trong pipeline yêu cầu đầy đủ;
-- Có chuyển khoản/thanh toán/email ở trạng thái **chưa biết đã xảy ra hay chưa**;
-- Quarantine chứa quá nhiều item hoặc nguyên nhân lỗi không thuộc whitelist;
-- Partition plan/snapshot có thể đã thay đổi khiến checkpoint không còn hợp lệ.
+- Infrastructure failures leave uncertainty about which items committed;
+- Business outputs are missing/duplicated or `APPLIED` lacks target confirmation;
+- Any worker remains `FAILED/STOPPED` in a pipeline requiring completeness;
+- Transfers/payments/emails sit in **unknown execution state**;
+- Quarantine holds excessive items or non-allowlisted failure causes;
+- Partition plan/snapshot may have changed, invalidating checkpoints.
 
-Nếu pipeline đã phát ngay kết quả cho downstream, publish gate cuối job **không thể tự thu hồi side effects**; vì vậy cần staging, outbox hoặc cơ chế compensation/reconciliation từ đầu.
+If the pipeline already streamed results downstream, a final publish gate **cannot auto-recall side effects**; therefore build staging, outboxes, or compensation/reconciliation from the start.
 
-## 16. Checklist thiết kế trước production
+## 16. Pre-Production Design Checklist
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Passing Criterion |
 | --- | --- |
-| Exception whitelist | Chỉ lỗi dữ liệu được duyệt mới skippable |
-| No broad skip | Không `skip(Exception.class)`/`skip(DataAccessException.class)` bừa bãi |
-| Retry classifier | Có danh sách lỗi transient thực tế và điều kiện an toàn để retry |
-| Retry budget | Có limit, timeout, backoff và không nhân bội tầng retry vô tình |
-| Transaction | Biết rõ business DB, JobRepository và broker/API tham gia transaction nào |
-| Checkpoint | Reader `ItemStream`, input snapshot, sort key/partition plan ổn định |
-| Idempotency | Business operation key ổn định xuyên retry/restart/redelivery |
-| Audit | `SkipListener` lưu source key/lý do của item thật sự skip, không gán lỗi hệ thống vào bad records |
-| Partitioning | Mỗi worker độc lập state; lỗi chung được phát hiện ở cấp toàn job/cụm |
-| Remote delivery | Reply/ACK loss không khiến chunk bị skip hay effect bị nhân đôi |
-| Observability | Có rollback/retry/infrastructure error metrics và quality reconciliation |
-| Recovery | Có runbook fail/restart/reconcile; không sửa metadata thủ công |
-| Validation | Fault injection bao phủ DB outage, timeout sau commit và worker concurrency |
+| Exception allowlist | Only approved data errors are skippable |
+| No broad skips | No careless `skip(Exception.class)` / `skip(DataAccessException.class)` |
+| Retry classifier | Realistic transient error list and safe conditions for retry |
+| Retry budget | Limits, timeouts, backoff configured without accidental stacked retries |
+| Transactions | Clear which resources (business DB, `JobRepository`, broker/API) share transactions |
+| Checkpoints | `ItemStream` reader, immutable snapshot, stable sort key/partition plan |
+| Idempotency | Business operation key stable across retry/restart/redelivery |
+| Auditing | `SkipListener` logs source key/reason of genuinely skipped items; never tags system failures as bad records |
+| Partitioning | Independent worker state; shared outages detected at job/cluster level |
+| Remote delivery | Reply/ACK loss neither skips chunks nor duplicates effects |
+| Observability | Rollback/retry/infrastructure error metrics and quality reconciliation in place |
+| Recovery | Fail/restart/reconcile runbook documented; no manual metadata edits |
+| Validation | Fault injection covers DB outages, post-commit timeouts, and worker concurrency |
 
-## 17. Bài tập tình huống
+## 17. Case Study Exercise
 
-Một batch nhập **4 triệu bản ghi** từ 16 file CSV, chia 8 partitions. Worker step cấu hình:
+A batch imports **4 million records** from 16 CSV files across 8 partitions. The worker step configures:
 
 ~~~java
 .faultTolerant()
@@ -819,31 +819,31 @@ Một batch nhập **4 triệu bản ghi** từ 16 file CSV, chia 8 partitions. 
 .retryLimit(3)
 ~~~
 
-Sau 10 phút, database đích mất kết nối. Các worker tiếp tục thử ghi, rollback, rồi skip nhiều item. Dashboard vẫn hiển thị một số partition `COMPLETED`, còn `writeCount`/`skipCount` tăng bất thường. Nhóm vận hành đề xuất **tăng `skipLimit` lên 50.000** để job hoàn tất trước giờ mở cửa.
+After 10 minutes, the target database disconnects. Workers keep retrying writes, rolling back, and then skipping many items. Dashboards still show some partitions `COMPLETED`, while `writeCount`/`skipCount` spike abnormally. Ops suggests **raising `skipLimit` to 50,000** so the job finishes before market open.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao `skip(Exception.class)` nguy hiểm hơn một whitelist validation cụ thể?
-2. Sau ba attempts lỗi DB, điều đúng đắn nên xảy ra với worker là gì?
-3. Những item bị skip do lỗi DB có thể được xem là “data quality errors” không?
-4. Nếu DB đã commit một chunk nhưng worker mất reply, retry có thể gây gì?
-5. Khi 8 worker cùng retry DB, những tài nguyên nào có thể trở thành bottleneck?
-6. Nên thay cấu hình và quy trình vận hành thế nào để không mất hoặc nhân đôi dữ liệu?
-7. Cần đối soát những gì trước khi cho phép publish?
+1. Why is `skip(Exception.class)` more dangerous than a specific validation allowlist?
+2. After three DB failure attempts, what is the right thing to happen to the worker?
+3. Can items skipped due to DB failures be considered "data quality errors"?
+4. If the DB already committed a chunk yet the worker lost its reply, what can a retry cause?
+5. When 8 workers retry the DB simultaneously, which resources can bottleneck?
+6. How should configuration and operations be changed to prevent losing or duplicating data?
+7. What must be reconciled before permitting publication?
 
-**Định hướng trả lời:** Lỗi DB có thể ảnh hưởng item hoàn toàn hợp lệ, vì vậy broad skip chuyển lỗi hạ tầng thành mất dữ liệu. Hãy whitelist `InvalidOrderRecordException`/`FlatFileParseException` cho skip, dùng retry có giới hạn cho exception DB transient, fail step nếu dependency chưa phục hồi, điều tra `JobRepository` và commit. Business writer cần idempotency để chịu replay, đặc biệt khi DB/outbox/HTTP khác transaction. Giới hạn concurrency và backoff ngăn retry storm. Sau khắc phục, restart đúng `JobInstance`, giữ partition plan/snapshot và đối soát tập source business keys với output, filter, quarantine và các kết quả chưa xác nhận.
+**Answer Guidance:** DB errors affect completely valid items, so broad skipping converts infrastructure failures into data loss. Allowlist `InvalidOrderRecordException`/`FlatFileParseException` for skip, apply bounded retry to transient DB exceptions, fail the step if dependencies do not recover, and inspect `JobRepository` and commits. Business writers need idempotency to survive replay, especially when DB/outbox/HTTP sit in separate transactions. Concurrency caps and backoff prevent retry storms. After fixing the outage, restart the exact `JobInstance`, keep the partition plan/snapshot unchanged, and reconcile source business keys against outputs, filters, quarantine, and unconfirmed outcomes.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): exception classification, `skipLimit` và ví dụ.
-- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retry fault-tolerant chunk step.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint, `ItemStream` và restart.
-- [Spring Batch Reference — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): read/process/write/transaction.
-- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): listener và quan sát vòng đời.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel steps, partitioning.
-- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking/partitioning qua middleware.
-- [Spring Framework Reference — Data Access Exception Hierarchy](https://docs.spring.io/spring-framework/reference/data-access/dao.html): phân loại `DataAccessException` và nhóm transient.
-- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundary và rollback.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): status/counters trong `BATCH_STEP_EXECUTION`.
+- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): exception classification, `skipLimit`, and examples.
+- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retries in fault-tolerant chunk steps.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints, `ItemStream`, and restarts.
+- [Spring Batch Reference — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): read/process/write/transactions.
+- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): listeners and lifecycle observation.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, partitioning.
+- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking/partitioning via middleware.
+- [Spring Framework Reference — Data Access Exception Hierarchy](https://docs.spring.io/spring-framework/reference/data-access/dao.html): `DataAccessException` hierarchy and transient classification.
+- [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries and rollbacks.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): statuses/counters in `BATCH_STEP_EXECUTION`.
 
-> **Ghi nhớ:** **Lỗi hạ tầng không phải lỗi của item.** Với Spring Batch, hãy **skip có chọn lọc** những record sai dữ liệu được phép cách ly; **retry có giới hạn** cho lỗi transient mà thao tác thử lại an toàn; **fail và restart có kiểm soát** khi hạ tầng không phục hồi. Khi có API/broker/database ngoài transaction, phải bổ sung **idempotency, trạng thái UNKNOWN và đối soát**, nhất là khi job chạy song song hoặc phân tán. Không tăng `skipLimit` để che mất kết nối, timeout hoặc lỗi hệ thống.
+> **Key Takeaway:** **Infrastructure errors are not item errors.** With Spring Batch, **selectively skip** invalid data records approved for isolation; apply **bounded retries** for transient errors where re-attempting is safe; **fail and restart in a controlled manner** when infrastructure does not recover. Whenever off-transaction APIs, brokers, or databases are involved, add **idempotency, `UNKNOWN` states, and reconciliation**, especially in parallel or distributed jobs. Never raise `skipLimit` to mask disconnects, timeouts, or system failures.

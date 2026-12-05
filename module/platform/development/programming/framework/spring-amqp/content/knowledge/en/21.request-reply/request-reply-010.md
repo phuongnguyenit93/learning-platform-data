@@ -1,18 +1,18 @@
-# AsyncRabbitTemplate với CompletableFuture
+# AsyncRabbitTemplate with CompletableFuture
 
-## 1. Bài toán: gọi một dịch vụ qua RabbitMQ mà không chặn luồng
+## 1. Problem: Calling a Service via RabbitMQ Without Blocking the Thread
 
-Trong **Spring AMQP**, luồng xử lý bất đồng bộ thường dùng **RabbitTemplate** để gửi message đến exchange, **@RabbitListener** để nhận từ queue, và **binding** để định tuyến. Với tác vụ dạng sự kiện như “đơn hàng đã tạo”, producer thường không cần nhận kết quả ngay. Nhưng đôi khi một ứng dụng cần **gửi yêu cầu và lấy phản hồi tương ứng**: hỏi số lượng tồn kho, tính phí vận chuyển hoặc tra trạng thái đơn hàng.
+In **Spring AMQP**, asynchronous processing flows typically use **RabbitTemplate** to send messages to an exchange, **@RabbitListener** to receive from a queue, and **bindings** for routing. For event-style tasks such as "order created," the producer usually does not need an immediate return value. Sometimes, however, an application must **send a request and obtain the matching reply**: checking inventory stock, calculating shipping fees, or looking up order status.
 
-Mẫu này gọi là **request–reply**, hay RPC qua messaging. Nếu dùng **RabbitTemplate.convertSendAndReceive(...)**, luồng gọi phải đợi kết quả hoặc timeout. **AsyncRabbitTemplate** cung cấp API trả về **CompletableFuture** để ứng dụng tiếp tục xử lý trong lúc phản hồi đang được chờ.
+This pattern is called **request–reply**, or RPC over messaging. When using **RabbitTemplate.convertSendAndReceive(...)**, the calling thread blocks waiting for the result or a timeout. **AsyncRabbitTemplate** provides an API returning a **CompletableFuture** so the application can keep executing while the reply is in flight.
 
-Ví dụ: API nhận yêu cầu hỏi tồn kho mã **SKU-42**. Service A publish request tới RabbitMQ; service B xử lý và gửi reply; CompletableFuture tại service A hoàn tất khi nhận reply hoặc khi có lỗi/timeout. Service A có thể gắn callback hoặc trả future cho tầng HTTP phù hợp mà không cần gọi **get()** hay **join()** để chờ.
+For example: an API receives a request to check stock for **SKU-42**. Service A publishes a request to RabbitMQ; Service B processes it and sends a reply; the CompletableFuture on Service A completes when the reply arrives or when an error/timeout occurs. Service A can attach callbacks or return the future to a supporting HTTP layer without calling **get()** or **join()** to block.
 
-**Mục tiêu sau bài học:** thiết lập luồng request–reply bằng AsyncRabbitTemplate; khai báo exchange/queue/binding; trả lời tự động từ @RabbitListener; xử lý CompletableFuture, timeout, correlation ID, idempotency và lỗi; biết lúc nào nên dùng RPC và lúc nào nên dùng message bất đồng bộ một chiều.
+**Lesson objectives:** set up a request–reply flow with AsyncRabbitTemplate; declare exchanges/queues/bindings; return replies automatically from @RabbitListener; handle CompletableFuture, timeouts, correlation IDs, idempotency, and errors; and know when to choose RPC versus one-way asynchronous messaging.
 
-> **Phạm vi phiên bản:** Các ví dụ về **CompletableFuture** phù hợp với dòng **Spring AMQP 3.x trở lên**, nơi API bất đồng bộ sử dụng CompletableFuture. Nếu dự án dùng Spring AMQP 2.x, một số API từng trả về kiểu Future/ListenableFuture cũ; cần đối chiếu phiên bản thư viện trong dự án trước khi áp dụng nguyên mã ví dụ.
+> **Version scope:** Examples using **CompletableFuture** apply to **Spring AMQP 3.x and above**, where the asynchronous API uses CompletableFuture. If a project uses Spring AMQP 2.x, some APIs previously returned older Future/ListenableFuture types; check the library version in your project before applying sample code verbatim.
 
-## 2. Luồng request–reply diễn ra như thế nào?
+## 2. How Does the Request–Reply Flow Work?
 
 ~~~text
 Service A (client)               RabbitMQ                Service B (worker)
@@ -22,57 +22,57 @@ AsyncRabbitTemplate
     | 1. publish request
     |    exchange: stock.rpc.x
     |    routing key: stock.lookup
-    |    replyTo: địa chỉ phản hồi
-    |    correlationId: mã ghép cặp
+    |    replyTo: reply address
+    |    correlationId: pairing identifier
     |-----------------------------> exchange
     |                                  |
     |                              binding
     |                                  |
     |                               stock.rpc.q ---------> @RabbitListener
     |                                                         |
-    |                                                2. xử lý tồn kho
+    |                                                2. process inventory
     |                                                         |
-    |  4. nhận reply và                                         |
-    |     hoàn tất future <----- reply destination <------------|
+    |  4. receive reply and                                   |
+    |     complete future <----- reply destination <----------|
     |
-    | 5. whenComplete / thenApply / xử lý lỗi
+    | 5. whenComplete / thenApply / error handling
     v
-Kết quả bất đồng bộ
+Asynchronous result
 ~~~
 
-Thông điệp request chứa **replyTo** để server biết nơi gửi phản hồi và **correlationId** để client ghép đúng reply với lời gọi đang chờ. AsyncRabbitTemplate quản lý cơ chế tương quan cho các lời gọi được gửi bằng API request–reply của nó; không cần tự tạo một queue reply riêng cho mỗi request.
+The request message carries **replyTo** so the server knows where to send the reply and **correlationId** so the client matches the exact reply to the waiting call. AsyncRabbitTemplate manages correlation for calls made through its request–reply API; you do not need to create a separate reply queue for every request.
 
-Một request–reply có ít nhất bốn mốc khác nhau:
+A request–reply call has at least four distinct milestones:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| Client publish request | Client đã yêu cầu RabbitMQ chuyển thông điệp tới service B. |
-| Broker chấp nhận request | Có thể được xác nhận bằng publisher confirm nếu được cấu hình; chưa chứng minh service B xử lý. |
-| Worker xử lý và publish reply | Nghiệp vụ phía worker đã thực thi đến bước gửi kết quả; reply vẫn cần tới đúng client. |
-| CompletableFuture hoàn tất | Client nhận và chuyển đổi reply, hoặc future kết thúc vì timeout/lỗi. |
+| Client publishes request | Client asked RabbitMQ to deliver the message to Service B. |
+| Broker accepts request | Can be verified via publisher confirms if configured; does not prove Service B processed it. |
+| Worker processes and publishes reply | Worker business logic ran through to sending the result; the reply still needs to reach the client. |
+| CompletableFuture completes | Client received and converted the reply, or the future failed due to timeout/error. |
 
-Điểm quan trọng: **API của client không chặn** không có nghĩa worker tự động xử lý nhanh hơn. RPC qua RabbitMQ vẫn phụ thuộc thời gian định tuyến, tải queue, tài nguyên worker và việc reply được gửi đến nơi nhận.
+Key point: **a non-blocking client API** does not automatically make the worker faster. RPC over RabbitMQ still depends on routing latency, queue load, worker resources, and reply delivery to the caller.
 
-## 3. Chuẩn bị Spring Boot và topology
+## 3. Preparing Spring Boot and Topology
 
-Ví dụ tối thiểu dùng **spring-boot-starter-amqp**. Ứng dụng cần kết nối đến một RabbitMQ broker đang hoạt động; thông tin host, cổng, tài khoản và TLS được cấu hình theo môi trường.
+The minimal example uses **spring-boot-starter-amqp**. The application needs connectivity to a running RabbitMQ broker; host, port, credentials, and TLS are configured per environment.
 
 ~~~xml
-<!-- pom.xml: bên trong <dependencies> -->
+<!-- pom.xml: inside <dependencies> -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
 </dependency>
 ~~~
 
-Topology cho ví dụ:
+Topology for this example:
 
 - **Direct exchange**: stock.rpc.x
 - **Request queue**: stock.rpc.q, durable
 - **Routing key**: stock.lookup
-- **Reply destination**: được AsyncRabbitTemplate quản lý (thường là cơ chế **RabbitMQ Direct Reply-to** nếu broker và cấu hình hỗ trợ).
+- **Reply destination**: managed by AsyncRabbitTemplate (typically **RabbitMQ Direct Reply-to** when supported by broker and configuration).
 
-Khai báo ba thành phần request như các bài Spring AMQP thông thường:
+Declare the three request components just as in standard Spring AMQP setups:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -119,13 +119,13 @@ public class StockRpcConfig {
 }
 ~~~
 
-Trong ví dụ trên, **RabbitTemplate** và kết nối đến RabbitMQ được Spring Boot tự cấu hình từ starter/cấu hình ứng dụng. **AsyncRabbitTemplate** sử dụng RabbitTemplate đó để gửi request, nhưng tự quản lý việc chờ và khớp reply. **setReceiveTimeout(5_000L)** đặt giới hạn chờ phản hồi ở mức 5.000 ms. Nên xác định timeout theo SLA thực tế, không đặt tùy tiện hoặc vô hạn.
+In the example above, **RabbitTemplate** and the RabbitMQ connection are auto-configured by Spring Boot from the starter and application properties. **AsyncRabbitTemplate** uses that RabbitTemplate to send requests while managing waiting and reply matching itself. **setReceiveTimeout(5_000L)** caps how long it waits for a reply at 5,000 ms. Choose timeouts based on real SLAs rather than setting arbitrary or unbounded values.
 
-Đặt bean AsyncRabbitTemplate trong Spring context để vòng đời listener trả lời được quản lý cùng ứng dụng. Trong kiến trúc hai service, service A có producer/AsyncRabbitTemplate, service B có listener; topology request phải được khai báo thống nhất, thường bởi một bên sở hữu hạ tầng hoặc một module cấu hình dùng chung.
+Register the AsyncRabbitTemplate bean in the Spring context so the reply listener's lifecycle is managed alongside the application. In a two-service architecture, Service A holds the producer/AsyncRabbitTemplate and Service B holds the listener; request topology must be declared consistently, typically by an infrastructure owner or a shared configuration module.
 
-## 4. Worker trả kết quả bằng @RabbitListener
+## 4. Worker Returning Results via @RabbitListener
 
-Với lời gọi request–reply thông thường, client gửi sẵn địa chỉ **replyTo**. Phương thức **@RabbitListener** có kiểu trả về khác void sẽ được Spring AMQP dùng để phát reply đến địa chỉ này.
+In standard request–reply calls, the client already populates **replyTo**. A **@RabbitListener** method with a non-void return type is used by Spring AMQP to publish the reply to that address.
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -136,22 +136,22 @@ public class StockRpcListener {
 
     @RabbitListener(queues = StockRpcConfig.REQUEST_QUEUE)
     public String checkStock(String sku) {
-        // Demo để có thể chạy độc lập; thực tế hãy truy vấn
-        // một service hoặc repository quản lý số lượng tồn kho.
+        // Demo so it can run standalone; in production, query
+        // a service or repository managing inventory counts.
         return "SKU-42".equals(sku) ? "AVAILABLE" : "UNAVAILABLE";
     }
 }
 ~~~
 
-Không cần tự publish reply bằng RabbitTemplate trong ví dụ này và **không cần @SendTo** khi request đã cung cấp replyTo: Spring AMQP dùng replyTo của request để gửi kết quả. **@SendTo** hữu ích trong các trường hợp khác, chẳng hạn quy định sẵn reply destination hoặc khi message không có replyTo.
+You do not need to publish the reply manually via RabbitTemplate in this example, and **@SendTo is unnecessary** when the request already supplies replyTo: Spring AMQP uses the request's replyTo to send the result. **@SendTo** is useful in other situations, such as defining a default reply destination or handling messages without replyTo.
 
-Nếu listener trả về **null**, không nên mặc định client sẽ nhận một kết quả có giá trị null. Tùy cách xử lý reply, worker có thể không phát message reply và client sẽ chờ đến timeout. Với RPC, hãy định nghĩa **hợp đồng trả lời rõ ràng**, gồm trạng thái thành công, không tìm thấy, lỗi nghiệp vụ và dữ liệu phản hồi.
+If the listener returns **null**, do not assume the client will receive a result containing null. Depending on reply handling, the worker may emit no reply message and the client will wait until timeout. For RPC, define an **explicit reply contract**, covering success, not-found, business errors, and response data.
 
-Ví dụ String chỉ nhằm minh họa luồng. Khi sử dụng DTO/record, hai phía phải dùng **message converter** tương thích (thường là JSON), quy ước schema và tương thích phiên bản; không thể tùy ý gửi Object rồi giả định nó luôn trở thành cùng kiểu Java ở phía nhận.
+The String example only illustrates the flow. When using DTOs/records, both sides must use a compatible **message converter** (typically JSON), schema conventions, and version compatibility; you cannot arbitrarily send an Object and assume it always materializes as the same Java class on the receiving side.
 
-## 5. Client gửi request, nhận CompletableFuture
+## 5. Client Sending Requests and Receiving CompletableFuture
 
-Điểm khác biệt quan trọng nhất là lời gọi **convertSendAndReceive(...)** trả về một future cho reply được chuyển đổi, thay vì chờ reply ngay trên luồng gọi.
+The key difference is that **convertSendAndReceive(...)** returns a future for the converted reply instead of blocking the calling thread immediately.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -182,54 +182,54 @@ public class StockRpcClient {
 }
 ~~~
 
-Việc trả về **CompletableFuture<String>** giúp tầng gọi tiếp tục ghép công việc hoặc trả một kết quả bất đồng bộ cho framework HTTP hỗ trợ kiểu trả về này. Đoạn mã dùng **SimpleMessageConverter** mặc định với payload String; producer và listener nhất quán về dữ liệu.
+Returning **CompletableFuture<String>** lets the calling layer compose follow-up work or return an asynchronous result to HTTP frameworks that support this return type. The snippet uses the default **SimpleMessageConverter** with String payloads; producer and listener agree on the data format.
 
-Phân biệt hai nhóm API:
+Distinguishing the APIs:
 
-| API AsyncRabbitTemplate | Giá trị trả về | Dùng khi |
+| AsyncRabbitTemplate API | Return Value | Use When |
 | --- | --- | --- |
-| **sendAndReceive(...)** | Future chứa **Message** thô | Cần đọc properties/header hoặc tự giải mã body. |
-| **convertSendAndReceive(...)** | Future chứa object đã được **MessageConverter** chuyển đổi | Muốn lấy dữ liệu nghiệp vụ như String/DTO. |
-| **RabbitTemplate.convertSendAndReceive(...)** | Object kết quả theo kiểu gọi đồng bộ | Chấp nhận chặn luồng đến khi có reply/timeout. |
+| **sendAndReceive(...)** | Future holding raw **Message** | You need to inspect properties/headers or decode the body yourself. |
+| **convertSendAndReceive(...)** | Future holding an object converted by **MessageConverter** | You want business data such as a String or DTO. |
+| **RabbitTemplate.convertSendAndReceive(...)** | Synchronous result object | Blocking the thread until reply/timeout is acceptable. |
 
-Trong Spring AMQP 3.x+, các future đặc thù của AsyncRabbitTemplate thuộc họ **CompletableFuture**, do đó có thể sử dụng các toán tử CompletableFuture thông thường. Không giả định mọi đời Spring AMQP đều có cùng kiểu trả về.
+In Spring AMQP 3.x+, AsyncRabbitTemplate's specialized futures extend **CompletableFuture**, so standard CompletableFuture operators work directly. Do not assume every Spring AMQP major version shares the exact same return type.
 
-## 6. Xử lý kết quả mà không dùng get() hoặc join()
+## 6. Handling Results Without Calling get() or join()
 
-**CompletableFuture** đặc biệt hữu ích khi cần tiếp tục công việc sau khi reply đến. Các phương thức sau không cần chặn luồng hiện tại:
+**CompletableFuture** is especially useful when continuing work once the reply arrives. The following operators do not block the current thread:
 
 ~~~java
 CompletableFuture<String> future =
         stockRpcClient.checkStockAsync("SKU-42");
 
 future.thenApply(status -> {
-    // Biến đổi dữ liệu khi có reply.
+    // Transform data when reply arrives.
     return "AVAILABLE".equals(status);
 }).whenComplete((available, error) -> {
     if (error != null) {
-        // Log/metrics/ghi nhận lỗi; không log dữ liệu nhạy cảm.
+        // Log/metrics/record error; do not log sensitive data.
         System.err.println("Stock RPC failed: " + error.getMessage());
     } else {
         System.out.println("Available: " + available);
     }
 });
 
-// Luồng hiện tại đi tiếp, không cần chờ tương ứng.
+// Current thread continues without waiting here.
 ~~~
 
-Các thao tác thường dùng:
+Commonly used operators:
 
-| Phương thức | Công dụng | Lưu ý |
+| Method | Purpose | Caveat |
 | --- | --- | --- |
-| **thenApply(fn)** | Biến đổi reply thành kiểu dữ liệu khác. | Nếu fn ném exception, future tiếp theo thất bại. |
-| **thenCompose(fn)** | Gọi tiếp một thao tác khác cũng trả future, tránh future lồng nhau. | Phù hợp chuỗi yêu cầu phụ thuộc. |
-| **thenCombine(other, fn)** | Kết hợp kết quả của hai future độc lập. | Một trong hai lỗi sẽ ảnh hưởng kết quả kết hợp. |
-| **whenComplete(fn)** | Quan sát thành công/lỗi, thường dùng log và metrics. | Không dùng thay cho cơ chế xử lý lỗi thực sự. |
-| **exceptionally(fn)** | Chuyển thất bại thành giá trị dự phòng. | Giá trị dự phòng phải có ý nghĩa nghiệp vụ. |
-| **handle(fn)** | Tính ra kết quả mới cho cả hai trường hợp thành công/lỗi. | Cần tránh che giấu lỗi. |
-| **get() / join()** | Chờ future hoàn thành. | **Chặn luồng**; làm mất lợi ích của mô hình bất đồng bộ. |
+| **thenApply(fn)** | Transforms the reply into another data type. | If `fn` throws an exception, the downstream future fails. |
+| **thenCompose(fn)** | Chains another operation returning a future, avoiding nested futures. | Suited for sequential dependent requests. |
+| **thenCombine(other, fn)** | Combines results from two independent futures. | A failure in either affects the combined outcome. |
+| **whenComplete(fn)** | Observes success/failure, often for logging and metrics. | Do not use as a substitute for actual error handling. |
+| **exceptionally(fn)** | Maps a failure into a fallback value. | Fallback value must make business sense. |
+| **handle(fn)** | Computes a new result for both success and failure. | Avoid silently swallowing errors. |
+| **get() / join()** | Waits for the future to complete. | **Blocks the thread**, defeating the purpose of the async model. |
 
-Ví dụ ghép hai tra cứu độc lập để chỉ cho phép giao hàng khi cả hai kho đều còn hàng:
+Example combining two independent lookups to allow shipping only when both warehouses have stock:
 
 ~~~java
 CompletableFuture<String> north =
@@ -243,32 +243,32 @@ CompletableFuture<Boolean> inBothWarehouses =
                         && "AVAILABLE".equals(b));
 ~~~
 
-Đoạn trên chỉ minh họa **thenCombine**; để tra cứu hai kho thực, cần routing key/payload xác định kho tương ứng. Cả hai request trong ví dụ hiện tại vẫn đi tới cùng request queue.
+The snippet above only demonstrates **thenCombine**; to query two real warehouses, use routing keys/payloads identifying each warehouse. Both calls in the current example still go to the same request queue.
 
-**Chú ý về thread:** callback không có hậu tố **Async** có thể chạy trên luồng hoàn thành future, chẳng hạn luồng tiếp nhận reply. Không thực hiện xử lý nặng hoặc I/O chậm ngay trong **thenApply/whenComplete**. Nếu cần chuyển sang pool riêng, dùng **thenApplyAsync(..., executor)** hoặc **thenComposeAsync(..., executor)** với executor do ứng dụng quản lý; tránh tạo pool mới cho từng request.
+**Thread caution:** callbacks without the **Async** suffix may run on whichever thread completes the future, such as the reply-receiving thread. Do not run heavy computation or blocking I/O directly inside **thenApply/whenComplete**. When offloading to a dedicated pool, use **thenApplyAsync(..., executor)** or **thenComposeAsync(..., executor)** with an application-managed executor; avoid creating a new pool per request.
 
-## 7. Timeout, reply muộn và giới hạn trách nhiệm
+## 7. Timeouts, Late Replies, and Responsibility Boundaries
 
-Giả sử receiveTimeout được đặt là 5 giây:
+Suppose `receiveTimeout` is set to 5 seconds:
 
 ~~~text
-t = 0s    Client gửi request, future đang pending.
-t = 1s    Request nằm trong queue, worker chưa rảnh.
-t = 5s    Client hết thời gian chờ; future thất bại vì timeout.
-t = 7s    Worker xử lý xong và gửi reply.
-          Reply đã quá muộn đối với lời gọi này.
+t = 0s    Client sends request, future is pending.
+t = 1s    Request sits in queue, worker is busy.
+t = 5s    Client wait expires; future fails with timeout.
+t = 7s    Worker finishes and sends reply.
+          Reply is already too late for this call.
 ~~~
 
-Thông thường, khi quá thời gian chờ, future **hoàn tất ngoại lệ** (có thể gặp **AmqpReplyTimeoutException**, tùy phiên bản/cấu hình). **Không được hiểu timeout là worker chưa xử lý hoặc đã bị hủy**. Worker vẫn có thể cập nhật dữ liệu sau khi client ngừng chờ. Nếu reply đến sau khi correlation của lời gọi đã được giải phóng, nó không thể làm future đã timeout hoàn tất thành công lần nữa.
+Normally, when the wait time expires, the future **completes exceptionally** (for instance with **AmqpReplyTimeoutException**, depending on version/configuration). **Never interpret a timeout as meaning the worker did not process or was cancelled**. The worker may still update data after the client stops waiting. If a reply arrives after the call's correlation entry was cleaned up, it cannot retroactively complete the already timed-out future successfully.
 
-Khi xử lý lỗi:
+When handling errors:
 
 ~~~java
 stockRpcClient.checkStockAsync("SKU-42")
         .whenComplete((reply, error) -> {
             if (error != null) {
-                // Timeout, lỗi publish, lỗi giải mã... cần được
-                // phân loại theo loại exception và ngữ cảnh thực tế.
+                // Timeout, publish error, decoding error... must be
+                // classified by exception type and actual context.
                 System.err.println("RPC unavailable: " + error);
                 return;
             }
@@ -276,118 +276,118 @@ stockRpcClient.checkStockAsync("SKU-42")
         });
 ~~~
 
-Để không giữ request chờ quá lâu, đặt **AsyncRabbitTemplate.setReceiveTimeout(...)**. Có thể thêm deadline ở tầng API/gateway nhưng phải hiểu rõ tương tác: **CompletableFuture.orTimeout(...)** hoàn tất future tại phía Java; nó **không hủy message đang nằm trong RabbitMQ**, cũng không buộc worker ngừng xử lý. Nên có một deadline rõ ràng và chính sách xử lý khi kết quả muộn đến.
+To avoid keeping requests pending too long, set **AsyncRabbitTemplate.setReceiveTimeout(...)**. You can also add a deadline at the API/gateway layer, while understanding the interaction: **CompletableFuture.orTimeout(...)** completes the future on the Java side; it **does not cancel messages sitting in RabbitMQ**, nor does it stop the worker from processing. Establish a clear deadline and a policy for handling late outcomes.
 
-Không retry tự động vô hạn chỉ vì timeout. Đối với thao tác có tác dụng phụ như đặt hàng, trừ tiền hoặc gửi email, request ban đầu có thể đã thực hiện thành công. Retry mà không có **idempotency key** có thể gây hành động trùng.
+Never retry automatically and indefinitely just because of a timeout. For side-effecting operations such as placing orders, debiting funds, or sending emails, the original request may have already succeeded. Retrying without an **idempotency key** risks duplicate actions.
 
-## 8. Correlation ID, replyTo và Direct Reply-to
+## 8. Correlation ID, replyTo, and Direct Reply-to
 
-Một ứng dụng có thể gửi hàng trăm request đồng thời. Giả sử:
+An application can send hundreds of concurrent requests. Suppose:
 
 ~~~text
 Request A -- correlationId: c-101 --\
-                                     +--> cùng một worker pool
+                                     +--> same worker pool
 Request B -- correlationId: c-102 --/
 
-Reply B (c-102) đến trước -> hoàn tất future B.
-Reply A (c-101) đến sau   -> hoàn tất future A.
+Reply B (c-102) arrives first -> completes future B.
+Reply A (c-101) arrives later -> completes future A.
 ~~~
 
-Vì thứ tự hoàn tất không nhất thiết trùng thứ tự gửi, không được ghép reply chỉ bằng “message nào đến trước”. **AsyncRabbitTemplate** dùng thông tin tương quan để ánh xạ message trả về vào đúng future đang đợi.
+Because completion order does not necessarily match send order, you must never match replies by "whichever message arrived first." **AsyncRabbitTemplate** uses correlation metadata to map each returning message to the exact waiting future.
 
-RabbitMQ cung cấp **Direct Reply-to** với địa chỉ đặc biệt **amq.rabbitmq.reply-to**. Khi cơ chế này được hỗ trợ và sử dụng, client không phải tạo một reply queue durable riêng cho mỗi request. Đây là cách thuận tiện cho RPC ngắn có client còn đang kết nối, nhưng reply qua Direct Reply-to mang tính tạm thời, **best-effort/at-most-once**: khi client mất kết nối hoặc không còn chờ reply, không thể kỳ vọng broker giữ bền vững reply để giao lại sau.
+RabbitMQ offers **Direct Reply-to** via the special **amq.rabbitmq.reply-to** address. When supported and used, the client avoids declaring a dedicated durable reply queue per request. This is convenient for short RPCs while the client remains connected, though replies over Direct Reply-to are transient and **best-effort/at-most-once**: if the client disconnects or stops waiting, you cannot expect the broker to durably retain the reply for redelivery later.
 
-Một số hệ thống dùng **reply queue cố định** thay cho Direct Reply-to. Khi đó phải cấu hình AsyncRabbitTemplate và consumer reply tương thích, đồng thời tính đến các replica của client: nếu nhiều instance cùng tiêu thụ chung một reply queue mà mỗi instance chỉ giữ future của mình, reply có thể bị instance không sở hữu correlation đó nhận mất.
+Some systems use a **fixed reply queue** instead of Direct Reply-to. In that case, configure AsyncRabbitTemplate and the reply consumer compatibly, and account for client replicas: if multiple instances share one reply queue while each holds only its own futures, a reply can be consumed by an instance that does not own that correlation entry.
 
-**Correlation ID phục vụ ghép cặp giao thức, còn business request ID phục vụ idempotency.** Hai giá trị có thể liên quan nhưng không nên xem là một: một thao tác nghiệp vụ được retry có thể tạo request AMQP mới và correlation ID mới, trong khi **business request ID** vẫn phải ổn định để worker nhận ra thao tác đã thực hiện.
+**Correlation ID serves protocol matching, while business request ID serves idempotency.** The two values may be related, yet they should not be treated as one: a retried business operation may generate a new AMQP message and a new correlation ID, while the **business request ID** must remain stable so the worker recognizes the operation was already executed.
 
-## 9. Cách ứng phó với lỗi phổ biến
+## 9. Handling Common Failure Modes
 
-| Tình huống | Điều có thể xảy ra | Cách xử lý |
+| Scenario | What Can Happen | How to Handle |
 | --- | --- | --- |
-| Sai exchange hoặc routing key; không có binding | Request không tới được worker; future có thể timeout. | Kiểm tra topology, log broker; cấu hình publisher returns/confirm khi cần. |
-| Worker ném exception | Worker không gửi được reply bình thường; request có thể bị retry/requeue theo cấu hình listener, client chờ rồi timeout. | Định nghĩa hợp đồng lỗi nghiệp vụ; retry có giới hạn, DLQ; quan sát lỗi listener. |
-| Reply đến sau timeout | Worker có thể đã hoàn tất nhưng client xem lời gọi thất bại. | Idempotency, query trạng thái cuối, thiết kế xử lý kết quả muộn. |
-| Client mất kết nối trong lúc chờ | Future thất bại hoặc timeout; Direct Reply-to không lưu reply bền vững để chờ client hồi phục. | Xử lý reconnect; chọn chiến lược giao tiếp phù hợp SLA. |
-| MessageConverter không nhất quán | Sai kiểu payload, lỗi deserialization hoặc không nhận đúng nội dung. | Cấu hình converter và version schema thống nhất hai phía. |
-| Đột biến số request đồng thời | Nhiều future pending, queue backlog và timeout dây chuyền. | Hạn chế số request in-flight, giới hạn tải, scale worker và quan sát độ trễ. |
-| Retry request không có idempotency | Ghi dữ liệu hoặc tạo tác dụng phụ nhiều lần. | Thêm business request ID duy nhất và kiểm tra xử lý trùng ở worker. |
+| Wrong exchange or routing key; missing binding | Request never reaches worker; future may time out. | Check topology, broker logs; configure publisher returns/confirms where needed. |
+| Worker throws an exception | Worker sends no normal reply; request may retry/requeue per listener config while client waits and times out. | Define a business error contract; bounded retries, DLQ; monitor listener errors. |
+| Reply arrives after timeout | Worker may have succeeded while client treats call as failed. | Idempotency, final-state query, design for late results. |
+| Client disconnects while waiting | Future fails or times out; Direct Reply-to does not durably hold replies across client recovery. | Handle reconnects; pick a communication strategy matching SLAs. |
+| Mismatched MessageConverter | Wrong payload type, deserialization errors, or unreadable content. | Align converter configuration and schema versions on both sides. |
+| Surge in concurrent requests | Many pending futures, queue backlog, and cascading timeouts. | Bound in-flight requests, apply load shedding, scale workers, and track latency. |
+| Request retried without idempotency | Data written or side effects triggered multiple times. | Add a unique business request ID and deduplicate on the worker. |
 
-**@RabbitListener trả về exception** không mặc nhiên biến exception thành một reply nghiệp vụ mà client hiểu được. Nếu nghiệp vụ cần thông báo “SKU không tồn tại” hoặc “yêu cầu không hợp lệ”, thường nên trả một envelope rõ ràng, ví dụ **{success, data, errorCode}**, với JSON converter tương thích. Các lỗi hệ thống thực sự nên được giám sát riêng và không tự động chuyển mọi lỗi thành “hết hàng”.
+A **@RabbitListener throwing an exception** does not automatically turn into a business reply that the client understands. When business logic needs to report "SKU does not exist" or "invalid request," return a structured envelope such as **{success, data, errorCode}** with a compatible JSON converter. True system failures should be monitored separately rather than silently mapped to "out of stock."
 
-Về xác nhận giao nhận, cần phân biệt:
+Regarding delivery confirmations, distinguish carefully:
 
-- **Publisher confirm**: broker xác nhận đã xử lý publish theo cơ chế confirm, không chứng minh worker trả reply thành công.
-- **Publisher return**: nếu bật mandatory và returns, có thể phát hiện một số tình huống message không được định tuyến; không thay thế xác nhận nghiệp vụ.
-- **Consumer ACK**: liên quan message worker đã nhận và xử lý theo chế độ ACK của listener, không phải bằng chứng chắc chắn client đã nhận reply.
-- **Future completed normally**: client thực sự nhận được reply và chuyển đổi thành kết quả; vẫn cần kiểm tra nội dung nghiệp vụ của reply.
+- **Publisher confirm**: broker confirmed the publish per confirm rules; does not prove the worker returned a reply successfully.
+- **Publisher return**: with `mandatory` and returns enabled, detects some unroutable publishes; does not replace business confirmation.
+- **Consumer ACK**: pertains to the message the worker received and handled per listener ACK mode; not proof that the client received the reply.
+- **Future completed normally**: client actually received and converted the reply; still validate the business contents of the reply.
 
-Hệ thống cần **dead-letter queue** cho request lỗi không xử lý được, retry có backoff hợp lý và metric phân biệt số request gửi, reply thành công, reply lỗi, timeout, message bị dead-letter.
+Systems need a **dead-letter queue** for unprocessable failed requests, retries with sensible backoff, and metrics separating requests sent, successful replies, error replies, timeouts, and dead-lettered messages.
 
-## 10. Thông số vận hành và kiểm soát tải
+## 10. Operational Metrics and Load Control
 
-Một hệ thống RPC qua RabbitMQ nên theo dõi:
+An RPC system over RabbitMQ should monitor:
 
-| Chỉ số/cấu hình | Tại sao quan trọng |
+| Metric / Setting | Why It Matters |
 | --- | --- |
-| **receiveTimeout** | Giới hạn thời gian future chờ reply; cần ngắn hơn hoặc phù hợp deadline của caller. |
-| **Request queue depth và consumer lag** | Backlog có thể làm reply đến sau khi client timeout. |
-| **In-flight RPC requests** | Số request đang chờ reply ảnh hưởng bộ nhớ, connection và độ ổn định. |
-| **Latency p50/p95/p99** | Phân biệt đường đi bình thường với đuôi trễ và chọn timeout phù hợp. |
-| **Timeout, publish failure và reply conversion failure** | Các loại lỗi cần hướng xử lý khác nhau. |
-| **Consumer concurrency và thời gian xử lý** | Quyết định tốc độ đáp ứng request. |
-| **Duplicate request/business ID** | Cho biết retry có đang gây xử lý lặp. |
+| **receiveTimeout** | Bounds how long the future waits for a reply; must fit within the caller's deadline. |
+| **Request queue depth and consumer lag** | Backlog can push replies past the client's timeout. |
+| **In-flight RPC requests** | Number of calls waiting on replies affects memory, connections, and stability. |
+| **Latency p50/p95/p99** | Separates normal paths from tail latency and informs timeout sizing. |
+| **Timeouts, publish failures, and reply conversion failures** | Different error classes requiring different remediation. |
+| **Consumer concurrency and processing time** | Determines request throughput capacity. |
+| **Duplicate requests / business IDs** | Reveals whether retries are causing repeated processing. |
 
-Không để số request in-flight tăng không giới hạn. Ngay cả khi mỗi lời gọi nhanh chóng trả một CompletableFuture, template vẫn phải lưu thông tin tương quan của những lời gọi chưa hoàn tất. Có thể dùng rate limit, bulkhead hoặc semaphore giới hạn đồng thời tại client, đồng thời tăng worker concurrency có kiểm soát.
+Never let in-flight requests grow unbounded. Even when each call returns a CompletableFuture immediately, the template still retains correlation state for every unfinished call. Use rate limits, bulkheads, or semaphores to cap client concurrency while scaling worker concurrency safely.
 
-Nếu API HTTP trả về CompletableFuture, cần phối hợp **HTTP timeout**, **RPC receiveTimeout** và **thời gian xử lý worker**. HTTP gateway có thể ngắt kết nối trước khi RabbitMQ trả reply; future phía ứng dụng và request phía worker không tự động được hủy bởi việc client HTTP ngắt kết nối.
+If an HTTP API returns a CompletableFuture, align the **HTTP timeout**, **RPC receiveTimeout**, and **worker processing time**. An HTTP gateway may close the connection before RabbitMQ delivers the reply; neither the application future nor the worker request is automatically cancelled when the HTTP client disconnects.
 
-Nên ghi **requestId nghiệp vụ** và trace ID xuyên suốt request, worker, reply; tránh ghi payload nhạy cảm trong log. Correlation AMQP giúp map reply, còn tracing ứng dụng giúp tìm nguyên nhân trễ trên nhiều dịch vụ.
+Log the **business requestId** and trace ID across request, worker, and reply; keep sensitive payload fields out of logs. AMQP correlation maps replies, while application tracing pinpoints latency across multiple services.
 
-## 11. Kiểm thử hành vi
+## 11. Verifying Behavior
 
-Thực hành trên hai ứng dụng hoặc hai thành phần trong cùng ứng dụng:
+Practice across two applications or two components in one application:
 
-1. Khởi động RabbitMQ và service B; xác minh exchange **stock.rpc.x**, queue **stock.rpc.q** và binding **stock.lookup** tồn tại.
-2. Từ service A gọi **checkStockAsync("SKU-42")**. Xác nhận caller nhận CompletableFuture ngay và callback cuối cùng in **AVAILABLE**.
-3. Gọi đồng thời nhiều mã SKU. Cố tình cho worker xử lý khác thời gian để kiểm chứng reply vẫn ghép đúng request, không phụ thuộc thứ tự đến.
-4. Thêm độ trễ lớn hơn **receiveTimeout** bên worker. Quan sát future thất bại; sau đó kiểm tra worker có thể vẫn thực hiện công việc dù client đã timeout.
-5. Tạm dừng consumer và quan sát request queue tăng, nhiều future timeout. Khởi động lại consumer và quan sát request cũ còn trong queue có thể vẫn được xử lý.
-6. Gỡ binding ở môi trường test để mô phỏng request không được route. Xác minh metric, publisher return/confirm (nếu cấu hình) và phản ứng khi timeout.
-7. Với thao tác có tác dụng phụ, gửi hai request cùng **business request ID**; worker phải ghi nhận để chỉ thực hiện hiệu ứng một lần.
+1. Start RabbitMQ and Service B; verify that exchange **stock.rpc.x**, queue **stock.rpc.q**, and binding **stock.lookup** exist.
+2. From Service A, call **checkStockAsync("SKU-42")**. Verify the caller receives a CompletableFuture immediately and the final callback prints **AVAILABLE**.
+3. Call multiple SKUs concurrently. Intentionally vary worker processing times to verify replies still correlate to the right requests regardless of arrival order.
+4. Add a worker delay longer than **receiveTimeout**. Observe the future failing; then verify the worker may still complete the work despite the client timeout.
+5. Pause the consumer and observe request queue growth and multiple future timeouts. Restart the consumer and observe that old queued requests can still be processed.
+6. Remove the binding in a test environment to simulate an unroutable request. Verify metrics, publisher returns/confirms (if configured), and timeout behavior.
+7. For a side-effecting operation, send two requests with the same **business request ID**; the worker must deduplicate so the side effect executes only once.
 
-**Gợi ý unit test cho caller:** mock AsyncRabbitTemplate trả một future chưa hoàn tất; gọi client và xác nhận lời gọi trả về ngay; hoàn tất future bằng **complete("AVAILABLE")** hoặc **completeExceptionally(...)** để kiểm tra chuỗi xử lý. **Gợi ý integration test:** dùng RabbitMQ thật hoặc Testcontainers để kiểm chứng replyTo, correlation, timeout và lifecycle của reply listener. Mock đơn thuần không thay thế được việc kiểm tra định tuyến ở broker.
+**Unit test tip for the caller:** mock AsyncRabbitTemplate to return an incomplete future; invoke the client and assert it returns immediately; complete the future with **complete("AVAILABLE")** or **completeExceptionally(...)** to test downstream chaining. **Integration test tip:** use a real RabbitMQ broker or Testcontainers to verify replyTo, correlation, timeouts, and reply listener lifecycle. Pure mocks cannot verify broker routing.
 
-## 12. Khi nào nên và không nên dùng request–reply bất đồng bộ?
+## 12. When Should and Shouldn't You Use Async Request–Reply?
 
-| Nhu cầu | Phù hợp hơn | Lý do |
+| Need | Better Fit | Reason |
 | --- | --- | --- |
-| Phải trả lời một câu hỏi nghiệp vụ trong thời gian ngắn, không muốn chặn thread caller | **AsyncRabbitTemplate + CompletableFuture** | Có thể ghép callback và kiểm soát timeout, dùng RabbitMQ làm đường truyền. |
-| Hệ thống cũ có API đồng bộ, tải thấp và cần thao tác đơn giản | **RabbitTemplate.convertSendAndReceive(...)** | Dễ theo dõi nhưng chặn luồng trong lúc chờ. |
-| Phát sự kiện để nhiều dịch vụ xử lý độc lập | **Publish event, @RabbitListener** | Không cần một reply tương ứng; giảm phụ thuộc thời gian giữa dịch vụ. |
-| Công việc kéo dài nhiều phút hoặc phải tiếp tục khi client rời đi | **Job bất đồng bộ + lưu trạng thái + query/event kết quả** | Tránh giữ hàng loạt future đang chờ và phụ thuộc reply tạm thời. |
-| Giao dịch có tính nhất quán chặt, phải có kết quả bền vững và chống trùng | **Workflow/outbox/idempotent consumer kết hợp lưu trạng thái** | RPC một lần không tự cung cấp bảo đảm exactly-once hoặc transaction phân tán. |
+| Need a quick business answer without blocking the caller thread | **AsyncRabbitTemplate + CompletableFuture** | Allows callback composition and timeout control using RabbitMQ as transport. |
+| Legacy synchronous API with low traffic needing simple code | **RabbitTemplate.convertSendAndReceive(...)** | Easy to follow, though it blocks the thread while waiting. |
+| Broadcast an event for multiple services to react independently | **Publish event, @RabbitListener** | No single matching reply needed; reduces temporal coupling between services. |
+| Work lasting several minutes or needing to continue after client leaves | **Async job + persisted state + status query/result event** | Avoids holding large numbers of pending futures and relying on transient replies. |
+| Transactions needing strong consistency, durable outcomes, and deduplication | **Workflow/outbox/idempotent consumer with persisted state** | Single RPC calls do not provide exactly-once guarantees or distributed transactions. |
 
-AsyncRabbitTemplate giải quyết vấn đề **chờ reply mà không chiếm luồng gọi**, nhưng **không biến RPC thành xử lý độc lập hoàn toàn**: thời gian xử lý của worker vẫn ảnh hưởng câu trả lời cho client. Nếu mục tiêu là xử lý nền và có thể lấy kết quả rất lâu sau, mô hình lưu trạng thái tác vụ thường phù hợp hơn.
+AsyncRabbitTemplate solves **waiting for a reply without occupying the calling thread**, yet it **does not make RPC fully decoupled**: worker processing time still dictates when the client gets its answer. If the goal is background execution with results retrieved much later, persisting task state is usually a better match.
 
-## 13. Bài thực hành vận dụng
+## 13. Hands-On Exercise
 
-**Bối cảnh:** Service Đơn hàng cần hỏi service Kho xem sản phẩm còn đủ tồn để đặt hàng. Service Kho có thể mất 100 ms đến vài giây tùy tải. API Đơn hàng phải tránh giữ luồng chờ RabbitMQ và phải báo kết quả khi nhận được reply.
+**Context:** The Order service needs to ask the Inventory service whether enough stock exists to place an order. The Inventory service may take 100 ms to several seconds depending on load. The Order API must avoid blocking threads waiting on RabbitMQ and report the outcome once the reply arrives.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo request exchange, request queue, binding và bean AsyncRabbitTemplate có receiveTimeout 3–5 giây.
-2. Viết phương thức **checkStockAsync(sku)** trả **CompletableFuture<String>**, không gọi get() hoặc join().
-3. Viết **@RabbitListener** nhận SKU và trả một kết quả theo hợp đồng đã định.
-4. Gắn callback ghi kết quả hoặc lỗi, sau đó viết một phép biến đổi bằng **thenApply**; thử **thenCombine** cho hai lời gọi độc lập.
-5. Mô phỏng worker trả lời muộn, listener ném exception và binding sai. Ghi nhận mỗi kiểu lỗi và hành vi tương ứng.
-6. Bổ sung **requestId nghiệp vụ**, thử retry cùng requestId và giải thích cách chống tác dụng phụ trùng lặp.
-7. Giải thích vì sao **correlationId**, **publisher confirm**, **consumer ACK** và **CompletableFuture thành công** là bốn khái niệm khác nhau.
+1. Create the request exchange, request queue, binding, and an AsyncRabbitTemplate bean with a 3–5 second receiveTimeout.
+2. Write **checkStockAsync(sku)** returning **CompletableFuture<String>** without calling get() or join().
+3. Write a **@RabbitListener** receiving the SKU and returning a result per the defined contract.
+4. Attach a callback logging the result or error, then add a transformation with **thenApply**; test **thenCombine** across two independent calls.
+5. Simulate a slow worker reply, a listener throwing an exception, and a wrong binding. Document each error mode and its observed behavior.
+6. Add a **business requestId**, test retrying the same requestId, and explain how duplicate side effects are prevented.
+7. Explain why **correlationId**, **publisher confirm**, **consumer ACK**, and **CompletableFuture completion** are four distinct concepts.
 
-**Câu hỏi tự kiểm tra:** Client gửi request lúc 10:00:00, timeout lúc 10:00:05. Worker xử lý xong lúc 10:00:07 và đã cập nhật tồn kho. Client có nên gửi lại ngay một request “trừ 1 sản phẩm” với ID mới không?
+**Self-check question:** The client sends a request at 10:00:00 and times out at 10:00:05. The worker finishes at 10:00:07 and updates inventory. Should the client immediately resend a "deduct 1 item" request with a new ID?
 
-**Đáp án:** Không nên gửi lại một cách mù quáng. Timeout chỉ cho biết client không nhận reply đúng hạn, không chứng minh worker chưa cập nhật. Cần **idempotency key ổn định**, hoặc tra cứu trạng thái thao tác trước khi quyết định retry, tránh trừ tồn kho hai lần.
+**Answer:** No, it should not blindly resend. A timeout only tells the client it did not receive a reply in time; it does not prove the worker failed to update state. Use a **stable idempotency key** or query operation status before deciding to retry, avoiding double-deducting inventory.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**AsyncRabbitTemplate** là API request–reply của Spring AMQP cho phía gọi bất đồng bộ. Sau khi khai báo exchange, queue, binding và listener, client gọi **convertSendAndReceive(...)** để nhận **CompletableFuture**, còn worker có thể trả reply trực tiếp từ phương thức **@RabbitListener**. Template xử lý việc tương quan reply; ứng dụng phải tự chịu trách nhiệm về **timeout**, **ngữ nghĩa lỗi**, **idempotency**, **kiểm soát tải**, **quan sát** và lựa chọn mô hình phù hợp với tác vụ nghiệp vụ.
+**AsyncRabbitTemplate** is Spring AMQP's request–reply API for asynchronous callers. After declaring the exchange, queue, binding, and listener, the client calls **convertSendAndReceive(...)** to obtain a **CompletableFuture**, while the worker can return replies directly from a **@RabbitListener** method. The template handles reply correlation; the application remains responsible for **timeouts**, **error semantics**, **idempotency**, **load control**, **observability**, and choosing the right pattern for the business task.

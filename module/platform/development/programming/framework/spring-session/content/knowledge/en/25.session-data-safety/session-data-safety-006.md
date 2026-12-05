@@ -1,107 +1,107 @@
-# Quyền truy cập Redis, cơ sở dữ liệu và phạm vi tài khoản dịch vụ
+# Redis Access Permissions, Database Privileges, and Service Account Scope
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Session lưu trạng thái phiên ở một kho dữ liệu dùng chung như Redis hoặc JDBC. Kho dữ liệu này có thể chứa Session ID, thời hạn phiên, thuộc tính ứng dụng và cả thông tin xác thực được Spring Security lưu trong SecurityContext. Vì vậy, tài khoản kết nối của ứng dụng có quyền đọc hoặc sửa session cũng có thể tác động đến danh tính và quyền của người dùng đang đăng nhập.
+Spring Session stores session state in a shared data store such as Redis or JDBC. This data store can contain the Session ID, session expiration, application attributes, and even authentication details stored by Spring Security in the SecurityContext. Consequently, an application connection account with permissions to read or modify sessions can also affect the identity and privileges of logged-in users.
 
-Thiết kế quyền truy cập cần giới hạn chính xác tài nguyên, thao tác và môi trường mà mỗi tài khoản được phép sử dụng. Ứng dụng runtime cần quyền để đọc, tạo, cập nhật và xóa session theo hoạt động bình thường. Nó thường không cần quyền quản trị Redis, tạo schema, sửa bảng hoặc truy cập dữ liệu của ứng dụng khác. Tài khoản migration, quản trị và vận hành phải có phạm vi riêng.
+Access permission design must strictly limit the resources, operations, and environments each account is permitted to use. The runtime application needs permissions to read, create, update, and delete sessions during normal operation. It typically does not need permissions to administer Redis, create schemas, alter tables, or access another application's data. Migration, administrative, and operational accounts must have separate scopes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao quyền đọc/ghi session có ảnh hưởng trực tiếp đến bảo mật xác thực.
-- Thiết kế Redis ACL theo tài khoản ứng dụng, key namespace và channel cần thiết.
-- Cấp quyền SQL tối thiểu cho các bảng Spring Session.
-- Tách tài khoản runtime, migration, backup và break-glass.
-- Phân biệt service account của ứng dụng với danh tính người dùng cuối.
-- Giới hạn quyền theo môi trường, ứng dụng và tenant.
-- Quản lý credential, TLS, rotation và audit.
-- Kiểm thử cả thao tác được phép lẫn thao tác phải bị từ chối.
-- Tránh dùng namespace hoặc logical database như ranh giới bảo mật duy nhất.
+- Explain why session read/write permissions directly impact authentication security.
+- Design Redis ACLs by application account, key namespace, and required channels.
+- Grant least-privilege SQL permissions for Spring Session tables.
+- Separate runtime, migration, backup, and break-glass accounts.
+- Distinguish an application's service account from end-user identities.
+- Scope permissions by environment, application, and tenant.
+- Manage credentials, TLS, rotation, and auditing.
+- Test both allowed operations and operations that must be denied.
+- Avoid relying on namespaces or logical databases as the sole security boundary.
 
-## 1. Vì sao kho session là tài nguyên nhạy cảm?
+## 1. Why Is the Session Store a Sensitive Resource?
 
-Một session có thể chứa nhiều loại dữ liệu:
+A session can contain many kinds of data:
 
-- Định danh phiên do client gửi qua cookie hoặc header.
-- Thời gian tạo, thời gian truy cập gần nhất và thời hạn hết hiệu lực.
-- Thuộc tính ứng dụng như giỏ hàng, locale hoặc trạng thái quy trình.
-- Thông tin principal hoặc SecurityContext do Spring Security lưu.
-- Các thuộc tính tùy chỉnh mà ứng dụng đưa vào session.
+- The session identifier sent by the client via cookie or header.
+- Creation time, last access time, and expiration deadline.
+- Application attributes such as shopping cart, locale, or workflow state.
+- Principal or SecurityContext information stored by Spring Security.
+- Custom attributes placed into the session by the application.
 
-Nếu một tài khoản trái phép đọc được dữ liệu session, họ có thể thu thập thông tin nhạy cảm hoặc Session ID còn hiệu lực. Nếu tài khoản đó sửa được session, họ có thể thay đổi thuộc tính, làm sai trạng thái xác thực hoặc gây lỗi cho người dùng. Nếu xóa session, họ có thể buộc người dùng đăng nhập lại hoặc làm gián đoạn dịch vụ.
+If an unauthorized account reads session data, it can harvest sensitive information or still-valid Session IDs. If that account can modify sessions, it can tamper with attributes, corrupt authentication state, or cause errors for users. If it deletes sessions, it can force users to log in again or disrupt service.
 
-Quyền truy cập kho session vì thế gần với quyền truy cập vào một phần trạng thái bảo mật của ứng dụng. Không nên coi Redis hoặc các bảng JDBC session là cache vô hại.
+Access permissions to the session store are therefore close to access permissions over part of the application's security state. Redis or JDBC session tables should never be treated as a harmless cache.
 
-### Ba tác động chính của quyền quá rộng
+### Three Primary Impacts of Overly Broad Permissions
 
-| Quyền quá rộng | Tác động có thể xảy ra |
+| Overly Broad Permission | Potential Impact |
 |---|---|
-| Đọc mọi key hoặc mọi hàng session | Lộ Session ID, thuộc tính và dữ liệu xác thực |
-| Ghi hoặc sửa session ngoài phạm vi | Giả mạo trạng thái, làm hỏng phiên hoặc ảnh hưởng người dùng khác |
-| Xóa hàng loạt hoặc quản trị kho dữ liệu | Đăng xuất diện rộng, gián đoạn hoặc phá hủy dữ liệu |
+| Reading all keys or all session rows | Exposure of Session IDs, attributes, and authentication data |
+| Writing or modifying sessions out of scope | State tampering, session corruption, or impacting other users |
+| Bulk deletion or store administration | Widespread logouts, outages, or data destruction |
 
-Ứng dụng cần quyền đọc/ghi đủ để hoạt động, nhưng phạm vi quyền phải giới hạn theo đúng kho session mà ứng dụng sở hữu.
+The application needs sufficient read/write permissions to operate, yet permission scope must be bounded strictly to the session store owned by that application.
 
-## 2. Phân biệt service account và tài khoản người dùng
+## 2. Distinguishing Service Accounts and User Accounts
 
-Service account là danh tính kỹ thuật mà tiến trình ứng dụng dùng để kết nối đến Redis hoặc database. Nó đại diện cho workload Spring Session, không đại diện cho người dùng đang đăng nhập.
+A service account is the technical identity an application process uses to connect to Redis or a database. It represents the Spring Session workload, not an end user currently logged in.
 
-Ví dụ:
+Examples:
 
-- **spring-session-prod-runtime**: tài khoản runtime của ứng dụng production.
-- **spring-session-migration**: tài khoản dùng khi triển khai schema hoặc migration.
-- **platform-backup**: tài khoản của hệ thống backup theo chính sách riêng.
-- **operator-breakglass**: tài khoản khẩn cấp được cấp quyền có kiểm soát.
+- **spring-session-prod-runtime**: the production application's runtime account.
+- **spring-session-migration**: the account used when deploying schemas or migrations.
+- **platform-backup**: the backup system account governed by its own policy.
+- **operator-breakglass**: an emergency account granted controlled privileges.
 
-Người dùng cuối như Alice hoặc Bob được xác thực ở tầng Spring Security. Họ không cần và không nên nhận credential Redis hay database.
+End users such as Alice or Bob are authenticated at the Spring Security layer. They do not need and must never receive Redis or database credentials.
 
-### Hai lớp kiểm soát khác nhau
+### Two Distinct Control Layers
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế |
+| Layer | Question Answered | Mechanism |
 |---|---|---|
-| Hạ tầng dữ liệu | Tiến trình nào được kết nối và thao tác trên key/table nào? | Redis ACL, SQL grants, network policy, TLS |
-| Ứng dụng | Người dùng nào được xem hoặc thay đổi dữ liệu nghiệp vụ nào? | Authentication, authorization, tenant checks, service logic |
+| Data infrastructure | Which process may connect and operate on which keys/tables? | Redis ACLs, SQL grants, network policies, TLS |
+| Application | Which user may view or modify which business data? | Authentication, authorization, tenant checks, service logic |
 
-Redis ACL không thay thế authorization trong Spring Security. Ngược lại, việc Spring Security kiểm tra quyền người dùng cũng không làm cho tài khoản Redis được phép truy cập mọi key trở nên an toàn.
+Redis ACLs do not replace authorization in Spring Security. Conversely, Spring Security checking user permissions does not make a Redis account allowed to access every key safe.
 
-Nếu tất cả request của người dùng đều chạy qua một service account, database chỉ nhìn thấy tài khoản ứng dụng đó. Việc giới hạn dữ liệu theo user hoặc tenant vẫn phải được thực hiện ở tầng ứng dụng hoặc bằng thiết kế database riêng phù hợp.
+If all user requests run through a single service account, the database sees only that application account. Scoping data per user or tenant must still be enforced at the application layer or via an appropriate dedicated database design.
 
-## 3. Nguyên tắc least privilege
+## 3. Principle of Least Privilege
 
-Least privilege nghĩa là mỗi danh tính chỉ có những quyền cần thiết để hoàn thành nhiệm vụ được giao, trong thời gian và phạm vi cần thiết.
+Least privilege means each identity holds only the permissions needed to accomplish its assigned task, within the required time and scope.
 
-Áp dụng cho Spring Session:
+Applied to Spring Session:
 
-1. Một service account riêng cho mỗi ứng dụng hoặc workload cần ranh giới truy cập độc lập.
-2. Tách tài khoản theo môi trường dev, test, staging và production.
-3. Chỉ cho runtime truy cập key namespace hoặc schema của ứng dụng.
-4. Chỉ cấp các lệnh Redis và quyền SQL thực sự cần.
-5. Không cấp quyền quản trị server cho tiến trình web.
-6. Dùng tài khoản riêng cho schema migration và backup.
-7. Đặt thời hạn, rotation và quy trình thu hồi credential.
-8. Ghi nhận và rà soát thay đổi quyền.
-9. Kiểm thử rằng truy cập ngoài phạm vi bị từ chối.
-10. Định kỳ loại bỏ quyền không còn được sử dụng.
+1. Use a separate service account for each application or workload requiring an independent access boundary.
+2. Separate accounts across dev, test, staging, and production environments.
+3. Grant runtime access only to the application's key namespace or schema.
+4. Grant only the Redis commands and SQL privileges genuinely required.
+5. Never grant server administration rights to the web process.
+6. Use separate accounts for schema migrations and backups.
+7. Establish expiration, rotation, and credential revocation procedures.
+8. Log and review permission changes.
+9. Test that out-of-scope access is denied.
+10. Periodically remove privileges that are no longer used.
 
-Không cấp **ALL PRIVILEGES**, Redis **+@all** hoặc quyền owner database cho tài khoản runtime chỉ để tránh lỗi permission trong lúc triển khai.
+Never grant **ALL PRIVILEGES**, Redis **+@all**, or database owner privileges to a runtime account merely to avoid permission errors during deployment.
 
-### Ma trận danh tính và quyền
+### Identity and Permission Matrix
 
-| Danh tính | Quyền phù hợp | Không nên cấp mặc định |
+| Identity | Appropriate Permissions | Should Not Be Granted by Default |
 |---|---|---|
-| Runtime Spring Session | Đọc/ghi/xóa session trong phạm vi ứng dụng | Redis CONFIG, FLUSHALL, ACL SETUSER, DROP DATABASE |
-| Schema migration | Tạo/sửa schema và index trong cửa sổ triển khai | Dùng thường trực trong runtime |
-| Backup | Đọc dữ liệu hoặc snapshot theo công cụ backup | Ghi session nghiệp vụ hoặc sửa schema |
-| Monitoring | Đọc metric và health theo phạm vi | Đọc toàn bộ payload session |
-| Break-glass operator | Quyền khẩn cấp có phê duyệt, thời hạn và audit | Credential dùng chung, không giới hạn thời gian |
+| Spring Session Runtime | Read/write/delete sessions within application scope | Redis CONFIG, FLUSHALL, ACL SETUSER, DROP DATABASE |
+| Schema migration | Create/alter schemas and indexes within deployment windows | Routine runtime usage |
+| Backup | Read data or snapshots per backup tool requirements | Writing business sessions or altering schemas |
+| Monitoring | Read metrics and health within scope | Reading full session payloads |
+| Break-glass operator | Approved, time-bound, audited emergency access | Shared, indefinite credentials |
 
-Quyền chính xác phụ thuộc Redis version, Spring Session repository, driver, database và tính năng ứng dụng. Hãy đo và kiểm tra các thao tác thực tế trước khi chốt ACL/grants.
+Exact permissions depend on Redis version, Spring Session repository, driver, database engine, and application features. Measure and test actual operations before finalizing ACLs/grants.
 
-## 4. Tách môi trường và phạm vi ứng dụng
+## 4. Separating Environments and Application Scopes
 
-Không nên dùng cùng một credential cho dev, staging và production. Nếu credential của môi trường thử nghiệm bị lộ, nó không được phép mở đường vào kho session production.
+Do not share the same credential across dev, staging, and production. If a test environment credential leaks, it must never open a path into the production session store.
 
-Ví dụ cách phân chia:
+Example separation:
 
 ~~~text
 Redis production
@@ -121,103 +121,103 @@ Database staging
   schema: shop_session_staging
 ~~~
 
-Tên chỉ là ví dụ. Mỗi môi trường cần credential, secret, endpoint và quyền độc lập.
+Names are illustrative only. Every environment needs independent credentials, secrets, endpoints, and permissions.
 
-Nếu nhiều ứng dụng cùng dùng một Redis cluster, hãy cấp ACL key pattern riêng cho từng ứng dụng. Nếu cần ranh giới mạnh hơn hoặc ứng dụng có mức độ nhạy cảm khác nhau, dùng Redis deployment hoặc database/schema tách biệt thay vì dựa hoàn toàn vào quy ước tên key.
+If multiple applications share one Redis cluster, grant a distinct ACL key pattern to each application. If a stronger boundary is required or applications have differing sensitivity levels, use separate Redis deployments or databases/schemas rather than relying solely on key naming conventions.
 
-### Namespace không tự tạo ranh giới bảo mật
+### Namespaces Do Not Create a Security Boundary on Their Own
 
-Spring Session Redis có thể dùng namespace để thêm prefix vào key. Namespace giúp tránh va chạm key giữa các ứng dụng và môi trường. Nhưng namespace chỉ là quy ước đặt tên nếu ACL không giới hạn key tương ứng.
+Spring Session Redis can use a namespace to add a prefix to keys. Namespaces help prevent key collisions across applications and environments. However, a namespace is merely a naming convention if ACLs do not restrict keys accordingly.
 
-Nếu service account có quyền **~***, việc ứng dụng đặt namespace **shop:prod:spring-session** không ngăn credential đó đọc key của ứng dụng khác.
+If a service account has **~*** permission, configuring the application namespace **shop:prod:spring-session** does not stop that credential from reading another application's keys.
 
-Cần kết hợp namespace với Redis ACL key pattern hoặc tách hạ tầng khi cần isolation mạnh hơn.
+Combine namespaces with Redis ACL key patterns or isolate infrastructure when stronger isolation is required.
 
-### Logical database của Redis không phải biên bảo mật
+### Redis Logical Databases Are Not a Security Boundary
 
-Redis logical database (ví dụ DB 0, DB 1) chủ yếu là cách phân vùng keyspace trong cùng server. Nó không thay thế ACL key pattern, user riêng hoặc instance riêng. Một client có quyền rộng vẫn có thể có khả năng chuyển database hoặc truy cập tài nguyên khác tùy cấu hình.
+Redis logical databases (for example DB 0, DB 1) are primarily a way to partition the keyspace within the same server. They do not replace ACL key patterns, dedicated users, or dedicated instances. A client with broad permissions can still switch databases or access other resources depending on configuration.
 
-Trong Redis Cluster, logical database khác 0 không được hỗ trợ như standalone. Vì vậy, không thiết kế isolation production chỉ dựa vào số database.
+In Redis Cluster, logical databases other than 0 are not supported as in standalone mode. Therefore, never design production isolation around database numbers.
 
-## 5. Giới hạn quyền Redis bằng ACL
+## 5. Restricting Redis Permissions with ACLs
 
-Redis ACL cho phép tạo user với trạng thái bật/tắt, mật khẩu, key pattern, channel pattern và tập lệnh được phép.
+Redis ACLs allow creating users with enabled/disabled state, passwords, key patterns, channel patterns, and allowed command sets.
 
-Một ứng dụng Spring Session nên dùng user riêng thay vì dùng user **default** chung cho mọi workload. User runtime chỉ được truy cập key prefix mà ứng dụng sở hữu.
+A Spring Session application should use its own user instead of sharing the **default** user across all workloads. The runtime user must only access the key prefix owned by the application.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~text
 ACL SETUSER shop-session-prod reset on >LONG_RANDOM_SECRET ~shop:prod:spring-session:*
 ~~~
 
-Lệnh trên minh họa việc bật user, đặt mật khẩu và giới hạn key pattern. Nó chưa cấp command permissions, vì vậy chưa đủ để ứng dụng hoạt động. Cần bổ sung đúng lệnh mà repository và các tính năng đang bật sử dụng.
+The command above illustrates enabling a user, setting a password, and restricting the key pattern. It does not yet grant command permissions, so it is not enough for the application to function. You must add the exact commands used by the repository and enabled features.
 
-Redis ACL hỗ trợ pattern key. Với Redis version hỗ trợ read/write key pattern riêng, có thể phân biệt quyền đọc và ghi bằng cú pháp ACL tương ứng. Hãy kiểm tra tài liệu của đúng Redis version trước khi áp dụng.
+Redis ACLs support key patterns. In Redis versions supporting separate read/write key patterns, read and write permissions can be distinguished using the corresponding ACL syntax. Check the documentation for your exact Redis version before applying.
 
-### Vì sao không nên cấp +@all?
+### Why Avoid Granting +@all?
 
-**+@all** cho phép toàn bộ command mà Redis nhận diện cho user đó. Với tài khoản runtime, điều này có thể mở rộng quyền đến các thao tác quản trị, xóa dữ liệu hoặc thay đổi cấu hình không cần thiết.
+**+@all** allows every command recognized by Redis for that user. For a runtime account, this can expand privileges to administrative operations, data deletion, or unnecessary configuration changes.
 
-Tương tự, cấp **~*** cho phép truy cập key ngoài namespace của ứng dụng.
+Similarly, granting **~*** allows accessing keys outside the application's namespace.
 
-Một tài khoản session runtime không nên có quyền:
+A session runtime account should never be allowed to:
 
-- Thay đổi ACL user khác.
-- Thay đổi cấu hình server.
-- Dừng hoặc khởi động server.
-- Xóa toàn bộ keyspace hoặc database.
-- Truy cập key của ứng dụng khác.
-- Chạy command nguy hiểm không cần cho session repository.
+- Modify other ACL users.
+- Change server configuration.
+- Shut down or restart the server.
+- Flush the entire keyspace or database.
+- Access another application's keys.
+- Run dangerous commands unnecessary for the session repository.
 
-### Command permissions phải dựa trên repository thật
+### Command Permissions Must Be Based on the Real Repository
 
-Spring Session Redis có thể thao tác với hash, string, sorted set, set, expiration và pub/sub tùy repository, phiên bản và tính năng được bật. Các lệnh có thể gồm nhóm như GET, SET, DEL, EXISTS, EXPIRE/PEXPIRE, PTTL, HGETALL, HSET, HDEL, SADD, SREM, ZADD, ZREM, ZRANGE hoặc PUBLISH/SUBSCRIBE.
+Spring Session Redis may operate on hashes, strings, sorted sets, sets, expirations, and pub/sub depending on the repository, version, and enabled features. Commands can include groups such as GET, SET, DEL, EXISTS, EXPIRE/PEXPIRE, PTTL, HGETALL, HSET, HDEL, SADD, SREM, ZADD, ZREM, ZRANGE, or PUBLISH/SUBSCRIBE.
 
-Danh sách này chỉ minh họa các nhóm thao tác thường gặp; không phải ACL hoàn chỉnh để sao chép cho mọi phiên bản. Implementation có thể dùng thêm lệnh khác hoặc thay đổi cách lưu.
+This list illustrates common operation groups only; it is not a complete ACL to copy blindly for every version. Implementations may use additional commands or change storage layouts.
 
-Quy trình đúng:
+Proper workflow:
 
-1. Chọn chính xác Spring Session và Spring Data Redis version.
-2. Dùng repository, save/flush mode và expiration settings giống production.
-3. Chạy integration test với Redis ACL user giới hạn.
-4. Ghi nhận command bị từ chối và key pattern tương ứng trong môi trường test.
-5. Bổ sung từng command/key/channel cần thiết.
-6. Lặp lại toàn bộ luồng tạo, đọc, cập nhật, expire và xóa session.
-7. Xác nhận các command quản trị và key ngoài namespace vẫn bị từ chối.
+1. Pin the exact Spring Session and Spring Data Redis versions.
+2. Use the same repository, save/flush mode, and expiration settings as production.
+3. Run integration tests with a restricted Redis ACL user.
+4. Capture denied commands and corresponding key patterns in the test environment.
+5. Add each required command/key/channel incrementally.
+6. Repeat the full flow of creating, reading, updating, expiring, and deleting sessions.
+7. Confirm administrative commands and out-of-namespace keys remain denied.
 
-Không cấp rộng toàn bộ command categories chỉ để làm cho test pass.
+Do not broadly grant entire command categories merely to make tests pass.
 
-## 6. Key namespace và Redis ACL pattern
+## 6. Key Namespaces and Redis ACL Patterns
 
-Spring Session Redis có thể tạo nhiều key cho một session: dữ liệu session, thông tin expiration, index theo principal hoặc metadata phục vụ cleanup. Tên và cấu trúc key phụ thuộc repository, namespace và phiên bản.
+Spring Session Redis can create multiple keys per session: session data, expiration tracking, principal indexes, or cleanup metadata. Key names and structures depend on the repository, namespace, and version.
 
-Nếu namespace là **shop:prod:spring-session**, ACL key pattern có thể bắt đầu từ:
+If the namespace is **shop:prod:spring-session**, the ACL key pattern may start with:
 
 ~~~text
 ~shop:prod:spring-session:*
 ~~~
 
-Nhưng trước khi chốt pattern, hãy kiểm tra mọi key mà repository thực sự tạo. Một số cấu trúc phụ trợ có thể dùng prefix hoặc pattern khác theo cấu hình.
+Before finalizing the pattern, however, inspect every key the repository actually creates. Some auxiliary structures may use different prefixes or patterns depending on configuration.
 
-### Tránh pattern quá rộng
+### Avoid Overly Broad Patterns
 
-Ví dụ sau không có giới hạn hữu ích:
+The following example provides no useful restriction:
 
 ~~~text
 ~*
 ~~~
 
-Nó cho phép user truy cập toàn bộ key phù hợp với pattern. Nếu Redis dùng chung nhiều ứng dụng, rủi ro ảnh hưởng chéo tăng đáng kể.
+It lets the user access all keys matching the pattern. When Redis is shared by multiple applications, cross-impact risk rises sharply.
 
-Nên dùng prefix riêng theo:
+Use dedicated prefixes scoped by:
 
-- Tên ứng dụng.
-- Môi trường.
-- Loại dữ liệu.
-- Tenant hoặc vùng dữ liệu nếu kiến trúc yêu cầu.
+- Application name.
+- Environment.
+- Data type.
+- Tenant or data zone if architecture requires.
 
-Ví dụ:
+Examples:
 
 ~~~text
 shop:prod:spring-session:...
@@ -225,67 +225,67 @@ billing:prod:spring-session:...
 shop:staging:spring-session:...
 ~~~
 
-Key prefix giúp phân chia phạm vi, nhưng vẫn phải kết hợp ACL để server thực thi giới hạn.
+Key prefixes organize scope, but must still be paired with ACLs so the server enforces the boundaries.
 
-### Key pattern không thay authorization người dùng
+### Key Patterns Do Not Replace User Authorization
 
-Một service account có thể được phép đọc toàn bộ session của ứng dụng shop trong namespace production. Điều đó không có nghĩa user Alice được phép xem session của Bob.
+A service account may be allowed to read all sessions of the shop application in the production namespace. That does not mean user Alice is allowed to view Bob's session.
 
-Ứng dụng phải giữ Session ID trong cookie/header, không cung cấp API tùy tiện cho người dùng nhập Session ID khác. Endpoint quản trị session cần kiểm tra role, tenant, mục đích và audit.
+The application must keep Session IDs in cookies/headers and never expose an API letting arbitrary users supply another Session ID. Session administration endpoints must verify roles, tenants, purpose, and auditing.
 
-Nếu yêu cầu isolation theo tenant rất chặt, cân nhắc store/schema riêng hoặc một thiết kế dữ liệu cho phép thực thi tenant boundary ở tầng lưu trữ. Không giả định prefix theo tenant là đủ nếu tài khoản runtime có quyền trên tất cả prefix.
+If strict per-tenant isolation is required, consider separate stores/schemas or a data design that enforces tenant boundaries at the storage layer. Do not assume per-tenant prefixes are sufficient if the runtime account holds privileges across all prefixes.
 
-## 7. Redis Pub/Sub và keyspace notification
+## 7. Redis Pub/Sub and Keyspace Notifications
 
-Spring Session Redis có thể sử dụng keyspace notifications để nhận biết session hết hạn và phát sự kiện vòng đời. Việc này phụ thuộc repository, cấu hình và tính năng đang dùng.
+Spring Session Redis can use keyspace notifications to detect session expiration and publish lifecycle events. This depends on the repository, configuration, and enabled features.
 
-Redis cần được cấu hình để phát các event phù hợp. Trong một số triển khai, server setting **notify-keyspace-events** phải bật nhóm event expiration. Đây là cấu hình server, không nên giao quyền **CONFIG SET** cho tài khoản runtime của ứng dụng.
+Redis must be configured to emit the appropriate events. In some deployments, the server setting **notify-keyspace-events** must enable expiration events. That is a server configuration setting; never grant **CONFIG SET** permission to the application's runtime account.
 
-### Tách quyền quản trị và quyền subscribe
+### Separating Administrative and Subscription Permissions
 
-- Redis administrator cấu hình keyspace notification theo chính sách hạ tầng.
-- Runtime session user chỉ được subscribe đúng channel cần thiết nếu ứng dụng bật listener.
-- Runtime không cần quyền thay đổi cấu hình Redis.
-- ACL channel pattern cần giới hạn đúng channel cần thiết theo cấu hình Redis thực tế.
+- The Redis administrator configures keyspace notifications per infrastructure policy.
+- The runtime session user is permitted to subscribe only to the exact required channels if the application enables listeners.
+- Runtime never needs permission to alter Redis configuration.
+- ACL channel patterns must restrict subscriptions strictly to the channels required by the actual Redis configuration.
 
-Redis ACL có thể giới hạn channel bằng channel pattern. Cú pháp và yêu cầu quyền pub/sub phụ thuộc Redis version. Kiểm thử listener thực tế để xác nhận chỉ channel cần thiết được phép.
+Redis ACLs can restrict channels via channel patterns. Pub/sub syntax and permission requirements depend on the Redis version. Test the real listener to confirm only the required channels are allowed.
 
-Không cấp quyền subscribe toàn bộ channel nếu chỉ cần event expiration. Channel có thể chứa thông tin hoạt động của ứng dụng khác.
+Do not grant subscription permission to all channels if only expiration events are needed. Other channels may carry operational traffic from unrelated applications.
 
-### Sự kiện không thay thế kiểm tra trạng thái
+### Events Do Not Replace State Checks
 
-Keyspace notification là tín hiệu bất đồng bộ. Event có thể đến trễ hoặc bị mất trong một số tình huống vận hành. Không dùng một event duy nhất làm bằng chứng tuyệt đối rằng session chắc chắn còn hiệu lực hoặc đã bị hủy.
+Keyspace notifications are asynchronous signals. Events can arrive late or be lost under certain operational conditions. Never treat a single event as absolute proof that a session is definitely still valid or already destroyed.
 
-Khi xử lý request, repository vẫn phải kiểm tra trạng thái session trong kho dữ liệu theo semantics của nó. Sự kiện chủ yếu hỗ trợ cleanup, listener và thông báo vòng đời.
+When handling requests, the repository must still verify session state in the data store according to its semantics. Events primarily assist cleanup, listeners, and lifecycle notifications.
 
-## 8. Cấu hình tài khoản SQL riêng cho Spring Session JDBC
+## 8. Configuring a Dedicated SQL Account for Spring Session JDBC
 
-Với Spring Session JDBC, dữ liệu session thường được lưu trong các bảng như **SPRING_SESSION** và **SPRING_SESSION_ATTRIBUTES** theo schema do phiên bản Spring Session cung cấp.
+With Spring Session JDBC, session data is typically stored in tables such as **SPRING_SESSION** and **SPRING_SESSION_ATTRIBUTES** following the schema provided by the Spring Session version.
 
-Ứng dụng runtime cần các quyền thao tác dữ liệu phù hợp:
+The runtime application needs appropriate data manipulation privileges:
 
-- SELECT để đọc session.
-- INSERT để tạo session và thuộc tính.
-- UPDATE để cập nhật truy cập, expiration hoặc thuộc tính.
-- DELETE để invalidate và cleanup session hết hạn.
+- SELECT to read sessions.
+- INSERT to create sessions and attributes.
+- UPDATE to update access timestamps, expiration, or attributes.
+- DELETE to invalidate and clean up expired sessions.
 
-Các quyền chính xác cần kiểm tra với schema script và SQL mà repository phát ra trong phiên bản đang dùng.
+Exact privileges must be verified against the schema script and SQL statements issued by the repository in the version in use.
 
-### Tách tài khoản runtime và migration
+### Separating Runtime and Migration Accounts
 
-Tài khoản runtime thường không cần:
+The runtime account typically does not need:
 
 - CREATE TABLE.
 - ALTER TABLE.
 - DROP TABLE.
 - CREATE SCHEMA.
 - DROP SCHEMA.
-- Quyền owner database.
-- Quyền cấp quyền cho user khác.
+- Database owner rights.
+- Permission to grant privileges to other users.
 
-Migration user cần quyền DDL trong cửa sổ triển khai có kiểm soát. Sau migration, runtime tiếp tục dùng credential DML tối thiểu.
+The migration user needs DDL privileges inside controlled deployment windows. After migration, runtime continues using minimal DML credentials.
 
-Ví dụ PostgreSQL minh họa:
+Illustrative PostgreSQL example:
 
 ~~~sql
 CREATE ROLE shop_session_runtime
@@ -304,21 +304,21 @@ ON TABLE shop_session.spring_session_attributes
 TO shop_session_runtime;
 ~~~
 
-Tên bảng, schema và chữ hoa/thường phải khớp chính xác với migration của dự án. PostgreSQL phân biệt tên identifier được quote và không quote; hãy kiểm tra tên thực tế trước khi dùng.
+Table names, schema names, and casing must match your project's migrations exactly. PostgreSQL distinguishes quoted and unquoted identifiers; verify actual object names before applying.
 
-Đoạn SQL là ví dụ nguyên tắc, không phải script dùng nguyên trạng cho mọi database. Cần xem thêm quyền sequence nếu schema hoặc custom SQL sử dụng sequence. Các bảng session mặc định thường dùng ID do ứng dụng tạo, nhưng không giả định điều này cho mọi schema tùy chỉnh.
+This SQL snippet illustrates the principle, not a verbatim script for every database. Check sequence permissions as well if your schema or custom SQL uses sequences. Default session tables typically rely on application-generated IDs, but do not assume that for every custom schema.
 
-Không dùng role owner hoặc superuser cho datasource runtime.
+Never use an owner or superuser role for the runtime datasource.
 
-### Cleanup và quyền DELETE
+### Cleanup and DELETE Privileges
 
-Spring Session JDBC có thể xóa session hết hạn theo cơ chế cleanup. Nếu runtime hoặc scheduler của ứng dụng thực hiện cleanup, tài khoản cần quyền DELETE trên bảng liên quan.
+Spring Session JDBC can remove expired sessions via cleanup mechanisms. If the runtime or an application scheduler runs cleanup, that account needs DELETE privilege on the relevant tables.
 
-Nếu muốn tách cleanup thành job vận hành riêng, có thể dùng danh tính job riêng với quyền giới hạn. Tuy nhiên, cần bảo đảm session hết hạn được xử lý đúng và không cấp quyền rộng hơn cho ứng dụng web.
+If you want to isolate cleanup into a separate operational job, you can assign a dedicated job identity with restricted permissions. However, ensure expired sessions are still cleaned up properly without granting broader permissions to the web application.
 
-## 9. Schema riêng, bảng riêng và quyền theo tenant
+## 9. Separate Schemas, Separate Tables, and Tenant Permissions
 
-Một database có thể chứa dữ liệu của nhiều ứng dụng. Dùng schema riêng giúp giới hạn grants theo đối tượng:
+A single database can hold data for multiple applications. Using separate schemas lets you scope grants by object:
 
 ~~~text
 shopdb
@@ -331,301 +331,300 @@ shopdb
     SPRING_SESSION_ATTRIBUTES
 ~~~
 
-Tài khoản shop runtime chỉ có USAGE trên schema shop_session và DML trên các bảng session của shop. Tài khoản billing runtime có phạm vi tương tự trong schema riêng.
+The shop runtime account receives USAGE only on schema shop_session and DML only on shop's session tables. The billing runtime account has a parallel scope in its own schema.
 
-Đối với tenant, có một số cách:
+For tenants, several approaches exist:
 
-- Tách database hoặc schema theo tenant khi yêu cầu isolation mạnh và số tenant phù hợp.
-- Dùng cấu trúc bảng có tenant key và database row-level security nếu repository/schema hỗ trợ thiết kế đó.
-- Giữ tenant context và authorization ở tầng ứng dụng khi dùng một repository chung.
-- Dùng namespace riêng để phân biệt key Redis, kết hợp ACL nếu muốn giới hạn service account theo prefix.
+- Separate databases or schemas per tenant when strong isolation is required and tenant count is manageable.
+- Table designs with a tenant key and database row-level security if the repository/schema supports that model.
+- Keeping tenant context and authorization at the application layer when sharing a repository.
+- Using distinct namespaces for Redis keys combined with ACLs if limiting service accounts by prefix.
 
-Spring Session JDBC schema mặc định không tự cung cấp tenant isolation hoàn chỉnh chỉ bằng cách thêm một cột tùy ý. Nếu thay đổi schema/repository để có tenant key, cần đảm bảo mọi truy vấn load, save, cleanup và index đều áp dụng tenant constraint. Không chỉ thêm cột tenant rồi vẫn truy vấn bằng Session ID toàn cục.
+Spring Session's default JDBC schema does not automatically deliver full tenant isolation simply by adding an arbitrary column. If modifying the schema/repository to include a tenant key, ensure every load, save, cleanup, and index query enforces the tenant constraint. Never add a tenant column while still querying globally by Session ID alone.
 
-### Một service account không phải một tài khoản cho mỗi user
+### One Service Account Is Not One Account per User
 
-Thông thường ứng dụng dùng một service account runtime để thao tác session cho nhiều người dùng. Database không tự biết mỗi request thuộc Alice hay Bob trừ khi ứng dụng truyền thông tin đó qua một cơ chế được thiết kế rõ ràng.
+Applications normally use one runtime service account to manage sessions for many users. The database does not automatically know whether a request belongs to Alice or Bob unless the application passes that context via an explicitly designed mechanism.
 
-Không đưa database credential vào browser hoặc tạo một database user cho từng người dùng cuối chỉ để giới hạn session. Hãy dùng Spring Security authorization và tenant-aware service logic; chỉ dùng database row-level security nếu context được truyền an toàn và transaction luôn thiết lập đúng context.
+Never place database credentials in the browser or create a database user per end user just to isolate sessions. Use Spring Security authorization and tenant-aware service logic; use database row-level security only if context is propagated safely and every transaction sets the right context reliably.
 
-## 10. Tài khoản migration và quyền DDL
+## 10. Migration Accounts and DDL Privileges
 
-Spring Session JDBC cần bảng và index tương thích với version đang dùng. Việc tạo hoặc cập nhật schema nên nằm trong quy trình migration như Flyway hoặc Liquibase.
+Spring Session JDBC requires tables and indexes compatible with the active version. Creating or updating schemas should live inside a migration pipeline such as Flyway or Liquibase.
 
-Một quy trình tách quyền:
+A privilege-separated workflow:
 
-1. Migration job lấy credential DDL từ secret store.
-2. Job chạy migration đã review và có version.
-3. Migration xác nhận schema/index tương thích.
-4. Runtime deployment dùng credential DML riêng.
-5. Credential migration không được mount vào container web.
-6. Audit ghi nhận migration identity, thời điểm và version đã áp dụng.
+1. The migration job retrieves DDL credentials from the secret store.
+2. The job executes reviewed, versioned migrations.
+3. The migration verifies schema/index compatibility.
+4. Runtime deployment uses separate DML credentials.
+5. Migration credentials are never mounted into web containers.
+6. Auditing records the migration identity, timestamp, and applied version.
 
-Không để ứng dụng runtime tự động khởi tạo hoặc thay đổi schema production nếu không có yêu cầu vận hành rõ ràng. Quyền DDL thường có tác động lớn hơn nhiều so với thao tác session thông thường.
+Do not let the runtime application automatically initialize or alter production schemas unless there is a clear operational requirement. DDL privileges carry a far larger blast radius than ordinary session operations.
 
-Nếu dùng schema initialization của Spring Session trong môi trường dev/test, có thể dùng credential riêng có quyền phù hợp. Production nên có chính sách rõ ràng về ai quản lý schema và khi nào migration được chạy.
+If using Spring Session's schema initialization in dev/test environments, use a dedicated credential with appropriate rights. Production should have clear policies on who manages schemas and when migrations run.
 
-## 11. Tách quyền backup, restore và monitoring
+## 11. Separating Backup, Restore, and Monitoring Permissions
 
-Backup cần đọc dữ liệu session theo cách phù hợp với công cụ Redis/database, nhưng không nhất thiết dùng chung credential runtime.
+Backups need to read session data in a manner suited to the Redis/database tooling, but do not need to share the runtime credential.
 
-Tài khoản backup có thể cần quyền snapshot, replication hoặc đọc backup artifact tùy nền tảng. Hạn chế khả năng ghi session đang chạy và không cấp quyền truy cập không cần thiết vào ứng dụng.
+Backup accounts may need snapshot, replication, or backup-artifact read privileges depending on the platform. Restrict their ability to write live sessions and avoid granting unnecessary access to the application.
 
-Restore thường nguy hiểm hơn backup vì có thể ghi đè dữ liệu hiện hành. Hãy yêu cầu phê duyệt, kiểm tra môi trường đích, kiểm tra thời điểm snapshot và có kế hoạch rollback.
+Restores are typically riskier than backups because they can overwrite current data. Require approval, verify the target environment, verify the snapshot timestamp, and have a rollback plan.
 
-Monitoring chỉ cần các số liệu như:
+Monitoring only needs metrics such as:
 
-- Kết nối thành công/thất bại.
-- Số session hoặc kích thước kho dữ liệu theo metric tổng hợp.
-- Độ trễ lệnh Redis/JDBC.
+- Connection successes/failures.
+- Session counts or store size as aggregate metrics.
+- Redis/JDBC command latencies.
 - Connection pool usage.
-- Lỗi timeout và permission denied.
-- Tỷ lệ cleanup hoặc session expiration.
+- Timeout and permission-denied error rates.
+- Cleanup or session expiration rates.
 
-Không cấp quyền đọc payload session cho hệ thống monitoring nếu chỉ cần metric tổng hợp. Không log Session ID, SecurityContext, cookie hoặc thuộc tính session nhạy cảm.
+Do not grant monitoring systems permission to read session payloads when aggregate metrics suffice. Never log Session IDs, SecurityContexts, cookies, or sensitive session attributes.
 
-## 12. Quản lý credential và rotation
+## 12. Credential Management and Rotation
 
-Credential Redis và database là bí mật vận hành. Không commit vào Git, file cấu hình công khai, Docker image hoặc log.
+Redis and database credentials are operational secrets. Never commit them to Git, public configuration files, Docker images, or logs.
 
-Nguồn cấp credential nên là:
+Credential sources should be:
 
-- Secret manager của nền tảng.
-- Kubernetes Secret có mã hóa và RBAC phù hợp.
-- Vault hoặc dịch vụ quản lý bí mật tương đương.
-- Environment injection được bảo vệ theo hạ tầng.
+- The platform's secret manager.
+- Kubernetes Secrets with appropriate encryption and RBAC.
+- Vault or an equivalent secrets management service.
+- Infrastructure-protected environment injection.
 
-Không viết password trực tiếp trong application.properties được commit.
+Never write passwords directly in a committed application.properties file.
 
-### Rotation không làm gián đoạn session
+### Zero-Downtime Session Rotation
 
-Một quy trình rotation cần tính đến connection pool và kết nối đang mở:
+A rotation process must account for connection pools and open connections:
 
-1. Tạo credential mới với cùng phạm vi quyền tối thiểu.
-2. Cho phép credential cũ và mới cùng tồn tại trong khoảng chuyển tiếp.
-3. Cập nhật secret của workload.
-4. Khởi tạo lại hoặc refresh connection theo cơ chế được hỗ trợ.
-5. Xác minh mọi instance kết nối bằng credential mới.
-6. Thu hồi credential cũ.
-7. Kiểm tra metric authentication failure và session read/write.
+1. Create a new credential with the exact same least-privilege scope.
+2. Allow both old and new credentials to coexist during a transition window.
+3. Update the workload's secret.
+4. Reinitialize or refresh connections via a supported mechanism.
+5. Verify every instance connects using the new credential.
+6. Revoke the old credential.
+7. Check authentication-failure and session read/write metrics.
 
-Không xóa user cũ trước khi mọi instance đã chuyển, trừ khi có tình huống khẩn cấp cần thu hồi ngay. Nếu ứng dụng có nhiều replica, rotation cần được thực hiện có thứ tự và có khả năng rollback.
+Do not delete the old user before all instances have switched over, unless an emergency requires immediate revocation. When running multiple replicas, perform rotation in an orderly, rollback-capable manner.
 
-### Mật khẩu mạnh và ACL user
+### Strong Passwords and ACL Users
 
-Dùng secret ngẫu nhiên đủ mạnh, không dùng chung giữa môi trường. Nếu Redis hỗ trợ ACL user/password, không dựa vào user mặc định dùng chung cho mọi ứng dụng.
+Use sufficiently strong random secrets and never share them across environments. When Redis supports ACL users/passwords, do not rely on a shared default user across all applications.
 
-Database role nên dùng credential riêng. Hạn chế quyền tạo user/role và thay đổi grants ở runtime.
+Database roles should use dedicated credentials. Restrict privileges to create users/roles or alter grants at runtime.
 
-## 13. TLS và giới hạn mạng
+## 13. TLS and Network Restrictions
 
-ACL xác định client được phép làm gì sau khi kết nối. Network policy xác định client nào có thể tiếp cận endpoint. TLS bảo vệ dữ liệu trên đường truyền và xác thực server theo cấu hình.
+ACLs govern what a client may do after connecting. Network policies govern which clients can reach the endpoint. TLS protects data in transit and authenticates the server per configuration.
 
-Cần kết hợp:
+Combine:
 
-- Redis/database chỉ mở trong private network.
-- Firewall/security group chỉ cho workload cần thiết kết nối.
-- TLS bật khi kết nối qua mạng có nguy cơ bị nghe lén.
-- Client xác minh certificate của server.
-- Không tắt hostname verification để xử lý lỗi certificate.
-- Không expose Redis port hoặc database port ra Internet.
-- Giới hạn egress của container nếu nền tảng hỗ trợ.
+- Hosting Redis/databases inside private networks only.
+- Firewalls/security groups permitting connections solely from required workloads.
+- Enabling TLS when traversing networks susceptible to eavesdropping.
+- Client verification of server certificates.
+- Never disabling hostname verification to work around certificate errors.
+- Never exposing Redis or database ports to the Internet.
+- Restricting container egress where supported by the platform.
 
-TLS không thay ACL. ACL không thay network isolation. Cần nhiều lớp kiểm soát vì credential có thể bị lộ hoặc một workload có thể bị xâm nhập.
+TLS does not replace ACLs. ACLs do not replace network isolation. Layered controls are needed because credentials can leak or a single workload can be compromised.
 
-## 14. Quyền truy cập khi chạy nhiều instance
+## 14. Access Permissions in Multi-Instance Deployments
 
-Trong deployment nhiều nút, mỗi instance thường dùng cùng một loại service account runtime nhưng mỗi kết nối vẫn được xác thực độc lập với Redis/database.
+In multi-node deployments, each instance typically uses the same kind of runtime service account, yet every connection is authenticated independently against Redis/the database.
 
-Các instance cần:
+Instances require:
 
-- Cùng endpoint và môi trường.
-- Cùng namespace hoặc schema.
-- Credential có quyền tương đương.
-- Cùng serializer và repository tương thích.
-- Quyền đọc/ghi session cần thiết.
-- Không có quyền quản trị không cần thiết.
+- The same endpoint and environment.
+- The same namespace or schema.
+- Credentials with equivalent privileges.
+- The same compatible serializer and repository setup.
+- Necessary session read/write privileges.
+- No unnecessary administrative privileges.
 
-Nếu A dùng credential có quyền đầy đủ còn B dùng credential giới hạn, lỗi có thể chỉ xuất hiện khi load balancer chuyển request sang B. Vì vậy, phải kiểm tra cấu hình quyền trên mọi replica và mọi profile.
+If instance A uses an overly privileged credential while instance B uses a restricted credential, failures may appear only when the load balancer routes requests to B. Therefore, verify permission configurations across every replica and every profile.
 
-### Tách identity theo workload
+### Separating Identities by Workload
 
-Nếu một ứng dụng có nhiều workload, ví dụ web runtime, cleanup scheduler và migration job, cân nhắc tài khoản riêng:
+If an application comprises multiple workloads—such as web runtime, cleanup scheduler, and migration job—consider dedicated accounts:
 
-- Web runtime: thao tác session thông thường.
-- Cleanup job: xóa session hết hạn nếu được tách riêng.
+- Web runtime: normal session operations.
+- Cleanup job: deleting expired sessions when separated.
 - Migration job: DDL/schema changes.
-- Backup job: quyền snapshot/backup.
+- Backup job: snapshot/backup privileges.
 
-Không tạo quá nhiều tài khoản nếu không có ranh giới nhiệm vụ thực tế; mục tiêu là giảm blast radius và làm quyền dễ audit.
+Do not proliferate accounts unnecessarily without real task boundaries; the goal is shrinking blast radius and keeping permissions auditable.
 
-## 15. Kiểm thử quyền Redis
+## 15. Testing Redis Permissions
 
-Không chỉ kiểm tra user có thể kết nối. Cần xác minh thao tác đúng được cho phép và thao tác ngoài phạm vi bị từ chối.
+Do not merely test that a user can connect. Verify that legitimate operations succeed and out-of-scope operations are denied.
 
-Một bộ test:
+A test suite:
 
-1. Kết nối bằng user runtime.
-2. Tạo session qua ứng dụng Spring Session.
-3. Đọc session bằng request tiếp theo.
-4. Cập nhật thuộc tính và xác minh lưu thành công.
-5. Logout và xác minh session được xóa/invalidate.
-6. Thử truy cập key ngoài namespace và xác minh bị từ chối.
-7. Thử command quản trị như CONFIG hoặc ACL SETUSER và xác minh bị từ chối.
-8. Nếu có listener expiration, xác minh chỉ channel cần thiết được subscribe.
-9. Xác minh ứng dụng vẫn hoạt động khi ACL được bật thật.
+1. Connect as the runtime user.
+2. Create a session via the Spring Session application.
+3. Read the session on a subsequent request.
+4. Update attributes and verify persistence succeeds.
+5. Log out and verify the session is deleted/invalidated.
+6. Attempt to access a key outside the namespace and verify denial.
+7. Attempt administrative commands like CONFIG or ACL SETUSER and verify denial.
+8. If an expiration listener is present, verify only the required channels can be subscribed.
+9. Confirm the application still works with real ACLs enforced.
 
-Ví dụ kiểm tra một key ngoài phạm vi bằng redis-cli hoặc test client có kiểm soát:
+Example of probing an out-of-scope key with redis-cli or a controlled test client:
 
 ~~~text
 GET billing:prod:spring-session:sample
 ~~~
 
-User của shop không nên đọc được key của billing. Test phải xác minh kết quả permission denied theo policy Redis.
+The shop user must not be able to read billing keys. Tests must verify permission-denied responses per Redis policy.
 
-Có thể dùng ACL dry-run hoặc lệnh kiểm tra ACL phù hợp Redis version để đánh giá một command có được phép hay không. Tuy nhiên, test tích hợp qua ứng dụng mới chứng minh được toàn bộ tập lệnh repository thực sự cần.
+You can use ACL dry-run or ACL check commands supported by your Redis version to evaluate whether a command is permitted. However, full integration tests through the application are required to prove the exact command set the repository actually needs.
 
-Không bật Redis MONITOR công khai hoặc ghi toàn bộ lệnh có thể chứa dữ liệu nhạy cảm trong production chỉ để tìm command. Dùng môi trường test, instrumentation được bảo vệ hoặc log quyền bị từ chối đã được lọc.
+Never turn on public Redis MONITOR or log full commands potentially containing sensitive data in production just to discover commands. Use test environments, protected instrumentation, or filtered permission-denied logs.
 
-## 16. Kiểm thử quyền JDBC
+## 16. Testing JDBC Permissions
 
-Với database, chạy integration test bằng đúng runtime role, không dùng tài khoản owner mà test thường dùng.
+For databases, run integration tests using the actual runtime role rather than the owner account commonly used in tests.
 
-Kiểm tra:
+Verify:
 
-- Runtime role kết nối được database.
-- Có thể SELECT session.
-- Có thể INSERT session mới.
-- Có thể UPDATE session và attributes.
-- Có thể DELETE session khi logout/cleanup.
-- Không thể CREATE, ALTER hoặc DROP bảng.
-- Không thể đọc schema/bảng của ứng dụng khác.
-- Không thể cấp quyền cho role khác.
-- Migration job dùng credential riêng và chạy được DDL cần thiết.
+- The runtime role can connect to the database.
+- It can SELECT sessions.
+- It can INSERT new sessions.
+- It can UPDATE sessions and attributes.
+- It can DELETE sessions during logout/cleanup.
+- It cannot CREATE, ALTER, or DROP tables.
+- It cannot read schemas/tables belonging to other applications.
+- It cannot grant permissions to other roles.
+- The migration job uses its separate credential and can execute required DDL.
 
-Một test quan trọng là chạy Spring Session repository bằng runtime role từ đầu đến cuối. Nếu test chỉ kiểm tra SELECT 1, nó chưa chứng minh quyền cần thiết cho session lifecycle.
+A critical test is exercising the Spring Session repository end-to-end under the runtime role. A test that only runs SELECT 1 does not prove the permissions required for the session lifecycle.
 
-### Kiểm tra quyền theo môi trường
+### Testing Permissions Across Environments
 
-Chạy cùng test suite với:
+Run the same test suite against:
 
-- Redis/JDBC local test.
-- Staging credential.
-- Production-equivalent ACL/grants trong môi trường kiểm thử được bảo vệ.
+- Local Redis/JDBC tests.
+- Staging credentials.
+- Production-equivalent ACLs/grants in a protected test environment.
 
-Không dùng production credential trong unit test hoặc ghi credential vào CI output. CI nên lấy secret từ secret store và che output.
+Never put production credentials in unit tests or print credentials in CI logs. CI should fetch secrets from a secret store and mask output.
 
-## 17. Kiểm soát truy cập quản trị session
+## 17. Access Control for Session Administration
 
-Một số hệ thống có chức năng quản trị để xem session đang hoạt động, thu hồi session hoặc đăng xuất người dùng từ xa. Đây là API nhạy cảm.
+Some systems provide administrative features to inspect active sessions, revoke sessions, or remotely log out users. These are sensitive APIs.
 
-Cần bảo vệ bằng:
+Protect them with:
 
-- Role quản trị riêng.
-- Authorization theo tenant hoặc phạm vi người dùng.
-- Audit actor, mục đích và thời điểm.
-- CSRF protection nếu thao tác qua cookie/browser.
-- Rate limit và xác nhận bổ sung với thao tác diện rộng.
-- Không trả Session ID hoặc payload nhạy cảm ra UI/log.
-- Chỉ hiển thị dữ liệu tối thiểu cần cho support.
+- A dedicated administrative role.
+- Authorization scoped by tenant or user boundary.
+- Auditing of actor, purpose, and timestamp.
+- CSRF protection when invoked via cookies/browser.
+- Rate limits and extra confirmation for bulk operations.
+- Never returning Session IDs or sensitive payloads to the UI or logs.
+- Displaying only the minimum data needed for support.
 
-Không cho nhân viên support dùng tài khoản Redis trực tiếp để tìm và sửa key session. Hãy cung cấp công cụ quản trị ở tầng ứng dụng có authorization, audit và quy trình thu hồi.
+Do not let support staff use direct Redis accounts to search and edit session keys. Provide application-layer admin tools equipped with authorization, auditing, and revocation workflows.
 
-Nếu cần thao tác trực tiếp kho dữ liệu trong sự cố, dùng break-glass account có phê duyệt, thời hạn, logging và phạm vi được giới hạn.
+If direct store access is required during an incident, use an approved, time-limited, logged, and tightly scoped break-glass account.
 
-## 18. Xử lý permission denied trong vận hành
+## 18. Handling Permission Denied Errors in Operations
 
-Khi ứng dụng báo lỗi quyền Redis hoặc JDBC, không giải quyết bằng cách cấp **+@all**, **~*** hoặc database owner ngay lập tức.
+When the application reports Redis or JDBC permission errors, never fix them by immediately granting **+@all**, **~***, or database owner privileges.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Xác định workload và service account đang kết nối.
-2. Xác định thao tác bị từ chối và resource key/table/channel.
-3. Kiểm tra ứng dụng có đang dùng đúng môi trường/endpoint không.
-4. Đối chiếu thao tác với repository version và feature đang bật.
-5. Xác định quyền tối thiểu cần bổ sung.
-6. Thay đổi ACL/grant qua quy trình review.
-7. Chạy integration test bằng đúng account.
-8. Theo dõi permission denied sau rollout.
+1. Identify the workload and service account making the connection.
+2. Identify the denied operation and target key/table/channel.
+3. Verify the application is pointing at the right environment and endpoint.
+4. Cross-reference the operation with the repository version and enabled features.
+5. Determine the minimal missing permission.
+6. Apply the ACL/grant change through a reviewed process.
+7. Run integration tests using the exact account.
+8. Monitor permission-denied errors after rollout.
 
-Một lỗi có thể xuất phát từ việc ứng dụng dùng nhầm credential staging trong production, namespace thay đổi hoặc một tính năng expiration listener cần channel permission mới. Không mặc định rằng cần quyền quản trị rộng hơn.
+An error may stem from accidentally using staging credentials in production, a namespace change, or an expiration listener requiring a new channel permission. Never assume broader administrative permissions are the answer.
 
-### Phân biệt lỗi kết nối và lỗi quyền
+### Distinguishing Connection Errors from Permission Errors
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to Check |
 |---|---|
 | Connection refused | Network, port, service endpoint |
-| TLS handshake failure | Certificate, truststore, hostname |
+| TLS handshake failure | Certificates, truststore, hostname |
 | Authentication failed | Username/password, secret rotation |
-| Permission denied | ACL command/key/channel hoặc SQL grants |
-| Table not found | Migration/schema/search path |
-| Serialization error | Serializer, class version, dữ liệu cũ |
+| Permission denied | ACL command/key/channel or SQL grants |
+| Table not found | Migrations, schema, search path |
+| Serialization error | Serializer, class versions, legacy data |
 | Timeout | Latency, connection pool, backend load |
 
-Không ghi password, full connection URI chứa secret hoặc Session ID trong log khi điều tra.
+Never write passwords, full connection URIs containing secrets, or Session IDs into logs while investigating.
 
-## 19. Checklist triển khai production
+## 19. Production Deployment Checklist
 
-Trước khi phát hành Spring Session Redis/JDBC, xác nhận:
+Before releasing Spring Session Redis/JDBC, verify:
 
-- Mỗi ứng dụng và môi trường có service account riêng.
-- Runtime credential không có quyền admin hoặc DDL không cần thiết.
-- Redis ACL giới hạn key pattern theo namespace.
-- Redis channel permission chỉ cấp nếu listener thực sự cần.
-- Command permissions được xác minh với version repository thực tế.
-- Không dùng **+@all**, **~*** hoặc **FLUSHALL** cho runtime.
-- JDBC runtime role chỉ có DML trên bảng session cần thiết.
-- Migration credential được tách khỏi web workload.
-- Backup và monitoring dùng identity riêng theo nhiệm vụ.
-- Database/Redis endpoint nằm trong private network.
-- TLS và certificate validation được bật theo yêu cầu hạ tầng.
-- Secret được lấy từ secret manager và có rotation plan.
-- Các replica dùng cùng cấu hình quyền và endpoint.
-- Test được cả thao tác hợp lệ và thao tác ngoài phạm vi.
-- Quyền quản trị session được kiểm soát và audit.
-- Không log Session ID, cookie, SecurityContext hoặc credential.
+- Every application and environment has its own service account.
+- Runtime credentials have no unnecessary admin or DDL privileges.
+- Redis ACLs restrict key patterns to the application namespace.
+- Redis channel permissions are granted only if listeners genuinely require them.
+- Command permissions are verified against the actual repository version.
+- Runtime never uses **+@all**, **~***, or **FLUSHALL**.
+- The JDBC runtime role has DML only on the required session tables.
+- Migration credentials are separated from web workloads.
+- Backup and monitoring use dedicated task-specific identities.
+- Database/Redis endpoints live inside private networks.
+- TLS and certificate validation are enabled per infrastructure requirements.
+- Secrets come from a secret manager with an active rotation plan.
+- All replicas share identical permission configurations and endpoints.
+- Both valid operations and out-of-scope operations are tested.
+- Session administration privileges are access-controlled and audited.
+- Session IDs, cookies, SecurityContexts, or credentials are never logged.
 
-## 20. Tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao quyền đọc Redis session có thể ảnh hưởng đến bảo mật đăng nhập?
-2. Service account khác tài khoản người dùng cuối như thế nào?
-3. Least privilege có nghĩa gì với Spring Session runtime?
-4. Vì sao namespace Redis không tự tạo ranh giới bảo mật?
-5. Redis logical database có thay thế ACL key pattern không?
-6. Vì sao không nên cấp **+@all** cho runtime?
-7. Command permissions cần được xác định dựa trên điều gì?
-8. Vì sao runtime JDBC user thường không cần CREATE/ALTER/DROP?
-9. Tại sao cần tách migration user và runtime user?
-10. Keyspace notification có thể cần những quyền gì và ai nên cấu hình server setting?
-11. Vì sao service account chung không tự cung cấp tenant isolation?
-12. Credential rotation cần tính đến điều gì khi có nhiều replica?
-13. Làm sao chứng minh ACL chỉ cho phép truy cập namespace của ứng dụng?
-14. Làm sao chứng minh JDBC role không có quyền DDL?
-15. Vì sao monitoring không nên đọc payload session?
-16. Khi gặp permission denied, tại sao không nên cấp quyền rộng ngay?
+1. Why can Redis session read permissions affect login security?
+2. How does a service account differ from an end-user account?
+3. What does least privilege mean for Spring Session runtime?
+4. Why does a Redis namespace not create a security boundary on its own?
+5. Do Redis logical databases replace ACL key patterns?
+6. Why should **+@all** not be granted to runtime?
+7. What should command permissions be determined from?
+8. Why does a runtime JDBC user typically not need CREATE/ALTER/DROP?
+9. Why separate the migration user from the runtime user?
+10. What permissions might keyspace notifications require, and who should configure the server setting?
+11. Why does a shared service account not automatically provide tenant isolation?
+12. What must credential rotation account for when running multiple replicas?
+13. How do you prove an ACL permits access only to the application's namespace?
+14. How do you prove a JDBC role lacks DDL privileges?
+15. Why should monitoring not read session payloads?
+16. When encountering permission denied, why should you avoid immediately granting broad permissions?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Session có thể chứa Session ID và SecurityContext; đọc hoặc sửa chúng có thể làm lộ hoặc tác động trạng thái xác thực.
-2. Service account đại diện tiến trình ứng dụng kết nối kho dữ liệu; user cuối được xác thực và phân quyền trong ứng dụng.
-3. Chỉ cấp quyền cần để tạo, đọc, cập nhật, xóa session trong namespace hoặc bảng của workload.
-4. Namespace chỉ là prefix; nếu ACL cho phép mọi key thì user vẫn truy cập dữ liệu ngoài prefix.
-5. Không. Logical DB không phải ranh giới bảo mật đủ mạnh; cần ACL key patterns hoặc hạ tầng riêng.
-6. Vì runtime có thể thực hiện lệnh quản trị hoặc phá hủy dữ liệu không cần cho session.
-7. Repository implementation, version, save/flush mode, expiration/listener feature và command thực tế trong integration test.
-8. Runtime chỉ thao tác dữ liệu; DDL có blast radius lớn và thuộc trách nhiệm migration.
-9. Để ứng dụng web không thể tự sửa hoặc phá schema khi bị xâm nhập.
-10. Có thể cần subscribe đúng keyevent expiration channel; administrator cấu hình notification, runtime chỉ subscribe channel cần thiết.
-11. Database thấy một service account dùng chung; tenant authorization phải được thực thi ở ứng dụng hoặc bằng schema/RLS được thiết kế đúng.
-12. Tạo credential mới, chuyển mọi replica, xác minh kết nối mới rồi mới thu hồi credential cũ.
-13. Test đọc/ghi key trong namespace được phép và xác minh key ngoài namespace bị từ chối.
-14. Dùng đúng runtime role để thử DML thành công và CREATE/ALTER/DROP bị từ chối.
-15. Metric tổng hợp thường đủ; payload có thể chứa PII, Session ID và SecurityContext.
-16. Vì lỗi có thể do sai endpoint, secret, channel hoặc migration; cần xác định thao tác cụ thể rồi cấp đúng quyền tối thiểu.
+1. Sessions can contain Session IDs and SecurityContexts; reading or altering them can expose or tamper with authentication state.
+2. A service account represents the application process connecting to the data store; end users are authenticated and authorized inside the application.
+3. Granting only the privileges needed to create, read, update, and delete sessions within the workload's namespace or tables.
+4. A namespace is only a prefix; if ACLs allow all keys, the user can still access data outside that prefix.
+5. No. Logical DBs are not a strong security boundary; ACL key patterns or separate infrastructure are required.
+6. Because runtime could execute administrative commands or destroy data unrelated to sessions.
+7. Repository implementation, version, save/flush mode, expiration/listener features, and actual commands observed in integration tests.
+8. Runtime only manipulates data; DDL has a wide blast radius and belongs to migrations.
+9. So a compromised web application cannot alter or destroy the schema.
+10. Subscribing to the exact keyevent expiration channel may be needed; administrators configure notifications, while runtime only subscribes to required channels.
+11. The database sees one shared service account; tenant authorization must be enforced in the application or via properly designed schemas/RLS.
+12. Create the new credential, roll all replicas onto it, verify new connections, and only then revoke the old credential.
+13. Test reading/writing keys inside the allowed namespace and verify keys outside the namespace are denied.
+14. Use the exact runtime role to verify DML succeeds while CREATE/ALTER/DROP are denied.
+15. Aggregate metrics normally suffice; payloads can contain PII, Session IDs, and SecurityContexts.
+16. Because the error may stem from a wrong endpoint, secret, channel, or migration; identify the specific operation first and grant the exact minimal privilege.
 
-## Kết luận
+## Conclusion
 
-Kho Redis hoặc JDBC của Spring Session chứa trạng thái phiên có thể ảnh hưởng trực tiếp đến xác thực và quyền truy cập. Service account runtime vì vậy cần được giới hạn theo ứng dụng, môi trường, key namespace hoặc schema và tập thao tác thực sự cần. Redis ACL phải giới hạn key, command và channel; JDBC grants phải giới hạn bảng và quyền DML. Namespace và logical database hỗ trợ tổ chức dữ liệu nhưng không thay thế cơ chế authorization ở kho dữ liệu.
+Spring Session's Redis or JDBC store holds session state that can directly impact authentication and access control. Runtime service accounts must therefore be scoped by application, environment, key namespace or schema, and the exact set of needed operations. Redis ACLs must restrict keys, commands, and channels; JDBC grants must restrict tables and DML privileges. Namespaces and logical databases help organize data, yet do not replace data-store authorization mechanisms.
 
-Tách runtime, migration, backup, monitoring và break-glass identities để giảm blast radius. Quản lý credential bằng secret manager, bật TLS và network isolation, audit thay đổi quyền, kiểm thử cả thao tác được phép lẫn bị từ chối. Đặc biệt, không cấp quyền quản trị hoặc DDL cho tiến trình web chỉ để khắc phục nhanh lỗi permission. Một cấu hình an toàn phải chứng minh rằng ứng dụng vẫn thực hiện đầy đủ session lifecycle trong phạm vi của mình và không thể truy cập tài nguyên ngoài phạm vi đó.
-
+Separate runtime, migration, backup, monitoring, and break-glass identities to shrink blast radius. Manage credentials with a secret manager, enable TLS and network isolation, audit privilege changes, and test both allowed and denied operations. Above all, never grant administrative or DDL privileges to web processes merely as a quick fix for permission errors. A secure configuration must demonstrate that the application completes its full session lifecycle within its scope while remaining unable to access resources outside that scope.

@@ -1,31 +1,31 @@
-# PartitionHandler trong kiến trúc Spring Batch
+# PartitionHandler in Spring Batch Architecture
 
-> **Chương:** Partitioning
+> **Chapter:** Partitioning
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán phù hợp. Bài này giải thích vai trò điều phối của `PartitionHandler`, cách chọn thực thi cục bộ hay từ xa và các yêu cầu về thread safety, retry/restart, đo nút thắt và vận hành job.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads through multi-threaded steps, parallel steps, partitioning, and appropriate distributed processing models. This lesson explains the coordination role of `PartitionHandler`, how to choose between local and remote execution, and the requirements for thread safety, retry/restart, bottleneck measurement, and job operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đặt `PartitionHandler` vào đúng vị trí giữa **manager step**, **StepExecutionSplitter**, **Partitioner**, **worker step** và **JobRepository**.
-2. Phân biệt nhiệm vụ **chia dữ liệu** với nhiệm vụ **phân phối và thực thi các partition**.
-3. Cấu hình `TaskExecutorPartitionHandler` để chạy nhiều worker `StepExecution` trên một JVM bằng Spring Batch 5.x.
-4. Giải thích cách thay đổi sang **remote partitioning** với `MessageChannelPartitionHandler` và những yêu cầu bổ sung khi có message broker.
-5. Xác định giới hạn concurrency, nguy cơ chạy trùng, retry/restart, tình trạng partition và các metric quan trọng trước khi chọn kiến trúc.
+1. Place `PartitionHandler` accurately among the **manager step**, **StepExecutionSplitter**, **Partitioner**, **worker step**, and **JobRepository**.
+2. Separate the responsibility of **splitting data** from **distributing and executing partitions**.
+3. Configure `TaskExecutorPartitionHandler` to run multiple worker `StepExecution`s within one JVM using Spring Batch 5.x.
+4. Explain how switching to **remote partitioning** with `MessageChannelPartitionHandler` works and the additional requirements introduced by a message broker.
+5. Identify concurrency limits, duplicate-execution risks, retry/restart behavior, partition health, and key metrics before choosing an architecture.
 
-## 1. Bức tranh tổng thể: PartitionHandler nằm ở đâu?
+## 1. The Big Picture: Where Does PartitionHandler Fit?
 
-Trong mô hình partitioning, một step được chia thành nhiều **worker StepExecution**. Mỗi worker thực hiện một phần tập input, có `ExecutionContext` và trạng thái chạy riêng, giúp phân phối tải và checkpoint theo phần việc.
+In the partitioning model, a step is divided into multiple **worker StepExecution**s. Each worker processes a slice of the input set with its own `ExecutionContext` and execution status, enabling load distribution and per-slice checkpointing.
 
 ~~~mermaid
 flowchart TB
     J["Job"] --> M["Manager / PartitionStep"]
     M --> S["StepExecutionSplitter"]
-    S --> P["Partitioner<br/>Định nghĩa partition key + ExecutionContext"]
+    S --> P["Partitioner<br/>Defines partition keys + ExecutionContext"]
     P --> S
     S --> R[("JobRepository<br/>StepExecution + ExecutionContext")]
-    M --> H["PartitionHandler<br/>Phân phối và thu kết quả worker"]
+    M --> H["PartitionHandler<br/>Dispatches and collects worker results"]
     S --> H
     H --> A["Worker StepExecution 0"]
     H --> B["Worker StepExecution 1"]
@@ -33,22 +33,22 @@ flowchart TB
     A --> R
     B --> R
     C --> R
-    H --> AG["Kết quả các worker"]
+    H --> AG["Worker results"]
     AG --> M
 ~~~
 
-Đây là sơ đồ **logic**, không ràng buộc tất cả thành phần phải ở cùng JVM. Phần worker có thể chạy bằng các thread nội bộ hoặc trên nhiều tiến trình/máy.
+This is a **logical** diagram and does not require all components to reside in the same JVM. Workers may run on local threads or across multiple processes/machines.
 
-Trong chu trình này:
+In this lifecycle:
 
-1. **Manager step** (thường là một `PartitionStep`) được job khởi chạy và cần tổ chức các worker.
-2. **StepExecutionSplitter** sử dụng partitioner cùng metadata đã lưu để xác định các worker `StepExecution` cần chạy hoặc chạy lại.
-3. **Partitioner** mô tả các phần việc dưới dạng `Map<String, ExecutionContext>`. Key đặt tên partition; value chứa thông tin nguồn của partition, ví dụ ID range hay tên file.
-4. **PartitionHandler** nhận yêu cầu thực thi các worker từ manager/splitter. Nó quyết định **thực thi ở đâu, bằng cách nào và thu kết quả ra sao**.
-5. **Worker step** thực hiện `read → process → write` trên phạm vi được gán. `JobRepository` lưu các lần thực thi, counters, context và trạng thái phục vụ restart.
-6. Manager tổng hợp các trạng thái worker để xác định kết quả của bước partitioning.
+1. The **manager step** (typically a `PartitionStep`) is launched by the job and needs to orchestrate the workers.
+2. **StepExecutionSplitter** uses the partitioner together with persisted metadata to determine which worker `StepExecution`s must be run or rerun.
+3. **Partitioner** describes the work slices as a `Map<String, ExecutionContext>`. Each key names a partition; each value holds the partition's source parameters, such as an ID range or file name.
+4. **PartitionHandler** receives the request to execute workers from the manager/splitter. It decides **where to execute them, how to execute them, and how to collect the results**.
+5. **Worker step** performs `read → process → write` over its assigned range. `JobRepository` stores executions, counters, contexts, and status for restarts.
+6. The manager aggregates worker statuses to determine the outcome of the partitioning step.
 
-Về giao diện, `PartitionHandler` có phương thức cốt lõi tương đương:
+At the interface level, `PartitionHandler` has a core method equivalent to:
 
 ~~~java
 Collection<StepExecution> handle(
@@ -56,40 +56,40 @@ Collection<StepExecution> handle(
         StepExecution managerStepExecution) throws Exception;
 ~~~
 
-Handler nhận **splitter** thay vì tự đoán phạm vi dữ liệu. Kết quả là tập worker `StepExecution` sau khi được thực thi/thu thập; manager dùng các kết quả này để quyết định trạng thái tổng thể.
+The handler receives the **splitter** rather than guessing data ranges on its own. The result is the collection of worker `StepExecution`s after execution/collection; the manager uses these results to determine the overall step status.
 
-### So sánh trách nhiệm
+### Comparing Responsibilities
 
-| Thành phần | Trả lời câu hỏi | Trách nhiệm chính |
+| Component | Question Answered | Primary Responsibility |
 | --- | --- | --- |
-| `Partitioner` | “Dữ liệu được chia thành những phần nào?” | Tạo tên partition và `ExecutionContext` |
-| `StepExecutionSplitter` | “Phần việc nào cần có worker execution, kể cả khi restart?” | Tạo/chọn các worker `StepExecution` dựa vào partition và metadata |
-| `PartitionHandler` | “Worker được chạy ở đâu và kết quả về bằng cách nào?” | Điều phối thực thi cục bộ hoặc từ xa; trả tập kết quả |
-| Worker `Step` | “Làm gì với dữ liệu của một partition?” | Reader, processor, writer, chunk transaction, checkpoint |
-| `JobRepository` | “Đã chạy những gì và trạng thái ra sao?” | Lưu metadata `JobExecution`/`StepExecution` và context |
-| `TaskExecutor` hoặc message broker | “Cơ chế thực thi/truyền tải cụ thể là gì?” | Cấp thread hoặc gửi message; không tự tạo logic partition |
+| `Partitioner` | "Into which slices is the data divided?" | Generate partition names and `ExecutionContext` |
+| `StepExecutionSplitter` | "Which work slices need worker executions, including on restart?" | Create/select worker `StepExecution`s from partitions and metadata |
+| `PartitionHandler` | "Where are workers run and how do results return?" | Coordinate local or remote execution; return result collection |
+| Worker `Step` | "What happens to a partition's data?" | Reader, processor, writer, chunk transactions, checkpoints |
+| `JobRepository` | "What has run and what is its status?" | Store `JobExecution`/`StepExecution` metadata and context |
+| `TaskExecutor` or message broker | "What is the concrete execution/transport mechanism?" | Provide threads or deliver messages; does not create partition logic itself |
 
-**Điểm cần nhớ:** `PartitionHandler` không tự làm cho dữ liệu được chia chính xác. Nếu `Partitioner` tạo các khoảng ID chồng lấn, handler vẫn có thể điều phối hai worker cùng đọc một bản ghi.
+**Key point:** `PartitionHandler` does not make data splitting correct by itself. If `Partitioner` produces overlapping ID ranges, the handler can still dispatch two workers to read the same record.
 
-## 2. Hai hướng thực thi chính
+## 2. Two Main Execution Approaches
 
-Spring Batch hỗ trợ nhiều cách chạy worker tùy nguồn lực. Khác biệt chủ yếu nằm ở implementation của handler.
+Spring Batch supports multiple ways to run workers depending on available resources. The primary difference lies in the handler implementation.
 
-| Tiêu chí | Local partitioning | Remote partitioning |
+| Criterion | Local Partitioning | Remote Partitioning |
 | --- | --- | --- |
-| Handler thường dùng | `TaskExecutorPartitionHandler` | `MessageChannelPartitionHandler` trong Spring Batch Integration |
-| Nơi chạy worker | Các thread trong cùng JVM | Các JVM/container/máy worker riêng |
-| Cơ chế phân phối | `TaskExecutor` | Kênh message/broker và thành phần nhận request |
-| Metadata | `JobRepository` của ứng dụng | Manager và worker cần truy cập metadata nhất quán, thường dùng chung `JobRepository` |
-| Chi phí triển khai | Thấp hơn, ít hạ tầng | Cao hơn: broker, worker, kết nối, timeout, giám sát |
-| Giới hạn thường gặp | CPU, heap, DB pool, I/O của một JVM | Năng lực broker, số worker, DB pool tổng, mạng, độ tin cậy message |
-| Khi phù hợp | Một máy còn tài nguyên và dữ liệu chia được | Một máy đã thành nút thắt hoặc cần worker trên nhiều máy |
+| Typical handler | `TaskExecutorPartitionHandler` | `MessageChannelPartitionHandler` in Spring Batch Integration |
+| Where workers run | Threads within the same JVM | Separate worker JVMs/containers/machines |
+| Distribution mechanism | `TaskExecutor` | Message channels/broker and request receivers |
+| Metadata | Application's `JobRepository` | Manager and workers need consistent metadata access, usually a shared `JobRepository` |
+| Deployment cost | Lower, minimal infrastructure | Higher: broker, workers, connectivity, timeouts, monitoring |
+| Common bottlenecks | CPU, heap, DB pool, and I/O of a single JVM | Broker capacity, worker count, total DB pool, network, message reliability |
+| When suitable | One machine still has spare resources and data splits cleanly | One machine is the bottleneck or workers must span multiple machines |
 
-**Partitioning khác remote chunking:** Trong **remote partitioning**, mỗi worker chạy một **step** và tự đọc/xử lý/ghi phạm vi dữ liệu được phân. Trong **remote chunking**, manager thường đọc và gửi **các chunk item** cho worker xử lý/ghi. Việc chọn handler và topology phải đúng mô hình; hai cách này có chiến lược transaction, truyền tải và restart khác nhau.
+**Partitioning vs. remote chunking:** In **remote partitioning**, each worker runs a **step** and independently reads/processes/writes its assigned data range. In **remote chunking**, the manager typically reads and sends **item chunks** to workers for processing/writing. Your choice of handler and topology must match the model; the two approaches differ in transaction, transport, and restart strategies.
 
-## 3. Local: TaskExecutorPartitionHandler hoạt động thế nào?
+## 3. Local: How Does TaskExecutorPartitionHandler Work?
 
-`TaskExecutorPartitionHandler` là handler có sẵn để chạy các worker step bằng một `TaskExecutor` trong cùng JVM. Mỗi partition có một `StepExecution` riêng, ngay cả khi các worker dùng cùng định nghĩa `Step` trong Spring configuration.
+`TaskExecutorPartitionHandler` is the built-in handler for running worker steps via a `TaskExecutor` inside the same JVM. Each partition gets its own `StepExecution`, even though workers reuse the same `Step` definition in Spring configuration.
 
 ~~~mermaid
 flowchart LR
@@ -98,16 +98,16 @@ flowchart LR
     E --> W1["Thread A<br/>worker step: partition-0"]
     E --> W2["Thread B<br/>worker step: partition-1"]
     E --> W3["Thread C<br/>worker step: partition-2"]
-    W1 --> D[("Database đích")]
+    W1 --> D[("Target database")]
     W2 --> D
     W3 --> D
 ~~~
 
-Nếu cấu hình 12 partition nhưng thread pool chỉ có 4 worker đồng thời, những partition còn lại phải chờ được cấp thread. `gridSize` là gợi ý về mức chia công việc do handler/splitter truyền; **không nên đồng nhất** nó với số core CPU hay số thread được thực thi đồng thời.
+If 12 partitions are configured while the thread pool only allows 4 concurrent workers, the remaining partitions must wait for a thread. `gridSize` is a work-splitting hint passed through the handler/splitter; **never equate** it with CPU core count or the number of concurrently executing threads.
 
-### 3.1. Ví dụ cấu hình manager step
+### 3.1. Manager Step Configuration Example
 
-Ví dụ Spring Batch 5.x, giả định có `ordersWorkerStep` là chunk step riêng và việc phân chia ID đã được chốt từ trước theo một JobInstance.
+Spring Batch 5.x example, assuming `ordersWorkerStep` is a separate chunk step and ID splitting is already fixed for a JobInstance.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -132,8 +132,8 @@ class OrdersPartitionConfiguration {
         return gridSize -> {
             Map<String, ExecutionContext> partitions = new LinkedHashMap<>();
 
-            // Ví dụ: tập ID 1..100000 chia thành 4 range cố định.
-            // Trong production, lấy từ một kế hoạch phân vùng bền vững.
+            // Example: ID set 1..100000 split into 4 fixed ranges.
+            // In production, load from a persistent partition plan.
             for (int i = 0; i < 4; i++) {
                 long min = 1L + 25_000L * i;
                 long maxExclusive = min + 25_000L;
@@ -189,17 +189,17 @@ class OrdersPartitionConfiguration {
 }
 ~~~
 
-**Điều cần hiểu về mã:**
+**What to note in the code:**
 
-- `ordersPartitioner` tạo bốn partition có tên cố định và các khoảng nửa mở `[minId, maxIdExclusive)`, **không giao nhau**.
-- `ordersPartitionHandler` chịu trách nhiệm **chạy** worker bằng executor, không tạo lại các range.
-- Worker được cấu hình và truyền vào qua `ordersWorkerStep`. Đây là định nghĩa step được tái sử dụng; mỗi worker execution vẫn có context riêng.
-- `setGridSize(4)` và thread pool 4 thread là lựa chọn để minh họa; tăng `gridSize` không tự tăng giới hạn thread pool.
-- Ví dụ giữ cứng biên partition để dễ học. Với dữ liệu thực tế, đọc/snapshot tập nguồn và cố định kế hoạch theo job parameters hoặc metadata bền vững để tránh thay đổi phạm vi khi restart.
+- `ordersPartitioner` creates four partitions with fixed names and **non-overlapping** half-open intervals `[minId, maxIdExclusive)`.
+- `ordersPartitionHandler` is responsible for **running** workers via the executor, not regenerating ranges.
+- The worker is configured and passed via `ordersWorkerStep`. This is the reused step definition; each worker execution still has its own context.
+- `setGridSize(4)` and a 4-thread pool are illustrative choices; increasing `gridSize` does not automatically expand thread pool limits.
+- The example hardcodes partition bounds for learning clarity. With real data, read/snapshot the source set and fix the plan via job parameters or persistent metadata so ranges do not shift on restart.
 
-### 3.2. Worker lấy phạm vi từ ExecutionContext
+### 3.2. Worker Reading Its Range from ExecutionContext
 
-Reader trong worker chỉ nên chọn bản ghi thuộc partition mình sở hữu. Với nguồn JDBC theo ID, có thể cấu hình reader theo kiểu:
+A worker's reader should select only records belonging to its owned partition. For a JDBC source by ID, the reader can be configured like this:
 
 ~~~java
 @Bean
@@ -227,13 +227,13 @@ JdbcPagingItemReader<OrderRow> ordersWorkerReader(
 }
 ~~~
 
-Ở đây `OrderRow` là record/POJO nghiệp vụ, còn `DataSource`, `StepScope`, `Value`, `JdbcPagingItemReader`, `JdbcPagingItemReaderBuilder` và `Order` được import từ Java/Spring tương ứng. Ví dụ giả định `orders.id` là cột sắp xếp **duy nhất, ổn định** và kết nối database hỗ trợ câu SQL trên.
+Here `OrderRow` is a business record/POJO, while `DataSource`, `StepScope`, `Value`, `JdbcPagingItemReader`, `JdbcPagingItemReaderBuilder`, and `Order` are imported from Java/Spring accordingly. The example assumes `orders.id` is a **unique, stable** sort column and that the database connection supports the SQL above.
 
-`@StepScope` giúp tạo một reader cho **mỗi worker StepExecution**, tránh chia sẻ cursor giữa các partition. Mỗi worker có checkpoint trong `ExecutionContext` riêng. Tuy nhiên, nó không thay thế kiểm tra thread safety của writer hoặc các singleton được chia sẻ. Nếu một worker step tự gắn thêm `TaskExecutor` để xử lý nhiều chunk song song, các thread trong cùng worker có thể vẫn chia sẻ reader step-scoped, nên phải xem xét riêng.
+`@StepScope` instantiates one reader per **worker StepExecution**, preventing cursor sharing across partitions. Each worker has its own checkpoint in `ExecutionContext`. However, it does not replace thread-safety verification for shared writers or singletons. If a worker step attaches an internal `TaskExecutor` to process multiple chunks in parallel, threads within the same worker still share the step-scoped reader and must be evaluated separately.
 
-## 4. Remote: MessageChannelPartitionHandler trong kiến trúc
+## 4. Remote: MessageChannelPartitionHandler in the Architecture
 
-Khi một JVM không đủ CPU/RAM/I/O hoặc muốn mở rộng theo số lượng máy, có thể chạy **remote partitioning** qua Spring Batch Integration. `MessageChannelPartitionHandler` là handler phía manager để đưa yêu cầu thực thi worker lên một message channel và nhận/thu thập kết quả theo cơ chế tích hợp đang cấu hình.
+When a single JVM lacks sufficient CPU/RAM/I/O or needs to scale across multiple machines, you can run **remote partitioning** via Spring Batch Integration. `MessageChannelPartitionHandler` is the manager-side handler that sends worker execution requests onto a message channel and receives/collects results according to the configured integration strategy.
 
 ~~~mermaid
 sequenceDiagram
@@ -243,170 +243,170 @@ sequenceDiagram
     participant W as Remote worker
     participant R as JobRepository
     M->>H: handle(splitter, managerExecution)
-    H->>R: Chuẩn bị/lấy worker StepExecutions
+    H->>R: Prepare/fetch worker StepExecutions
     H->>Q: StepExecutionRequest
-    Q->>W: Giao request
-    W->>R: Lấy metadata + ExecutionContext
-    W->>W: Chạy worker Step (read/process/write)
-    W->>R: Cập nhật status/counters/checkpoint
-    W-->>H: Reply hoặc tín hiệu hoàn tất theo cấu hình
-    H-->>M: Trả các worker StepExecution
+    Q->>W: Deliver request
+    W->>R: Fetch metadata + ExecutionContext
+    W->>W: Run worker Step (read/process/write)
+    W->>R: Update status/counters/checkpoint
+    W-->>H: Reply or completion signal per config
+    H-->>M: Return worker StepExecutions
 ~~~
 
-Sơ đồ lược giản: chi tiết gửi reply, polling repository, timeout và mức độ bảo đảm truyền nhận phụ thuộc cấu hình Spring Batch Integration/message transport đang dùng.
+Simplified diagram: exact details of sending replies, polling the repository, timeouts, and delivery guarantees depend on the Spring Batch Integration and message transport configuration in use.
 
-### Các thành phần cần có
+### Required Components
 
-- **Manager** chứa `Partitioner`, splitter, `MessageChannelPartitionHandler` và kênh gửi yêu cầu.
-- **Message transport** mang yêu cầu được định danh theo job/step execution. Có thể dùng broker qua Spring Integration adapter hoặc transport phù hợp.
-- **Worker** có thành phần nhận yêu cầu (thường `StepExecutionRequestHandler`), định nghĩa worker `Step` giống tên mà manager yêu cầu và quyền truy cập metadata để tải `StepExecution` cùng `ExecutionContext`.
-- **JobRepository/JobExplorer** nhất quán giữa manager và các worker; ở triển khai phân tán, thường cần backend metadata dùng chung.
-- **Kênh/chiến lược phản hồi** để manager biết worker đã xong hoặc gặp lỗi. Phải cấu hình timeout, lỗi hạ tầng và giám sát request bị treo.
+- **Manager** contains the `Partitioner`, splitter, `MessageChannelPartitionHandler`, and outbound request channel.
+- **Message transport** carries requests identified by job/step execution. A broker via Spring Integration adapters or an appropriate transport can be used.
+- **Worker** has a request receiver (typically `StepExecutionRequestHandler`), a worker `Step` definition matching the name requested by the manager, and metadata access to load the `StepExecution` and `ExecutionContext`.
+- **JobRepository/JobExplorer** consistent between manager and workers; in distributed deployments, a shared metadata backend is typically needed.
+- **Reply channel/strategy** so the manager knows when workers succeed or fail. Configure timeouts, infrastructure error handling, and monitoring for stuck requests.
 
-**PartitionHandler không phải message broker:** Handler tạo/phát yêu cầu và thu kết quả, còn độ bền message, retry delivery, visibility timeout, acknowledgement, ordering và dead-letter queue là trách nhiệm cấu hình transport/worker đi kèm.
+**PartitionHandler is not a message broker:** the handler creates/emits requests and collects results, whereas message durability, delivery retries, visibility timeouts, acknowledgements, ordering, and dead-letter queues are responsibilities of the accompanying transport/worker configuration.
 
-### Ví dụ luồng thực tế
+### Practical Flow Example
 
-Giả sử có ba máy worker, mỗi máy xử lý tối đa hai partition đồng thời. Manager tạo 12 partition có ID cố định `range-0000` đến `range-0011`. Nó gửi yêu cầu tương ứng qua kênh request; các worker nhận và chạy theo năng lực của mình. Nếu một worker bị ngắt kết nối sau khi ghi thành công nhưng trước khi gửi phản hồi, request có thể được xử lý lại hoặc manager có thể coi lần chạy chưa rõ kết quả.
+Suppose there are three worker machines, each handling at most two partitions concurrently. The manager creates 12 partitions with fixed IDs `range-0000` through `range-0011`. It sends the corresponding requests over the request channel; workers pick them up and run within capacity. If a worker disconnects after writing successfully but before sending its reply, the request may be redelivered or the manager may treat the outcome as unknown.
 
-Vì vậy cần:
+Therefore, you need:
 
-1. Worker có **partition identity** ổn định và trạng thái trong repository để phân biệt đã hoàn thành/chưa hoàn thành.
-2. Writer có cơ chế **idempotency** tại đích, đặc biệt khi gọi HTTP, gửi event hoặc ghi sang hệ thống không cùng transaction.
-3. Timeout/retry message được cấu hình cùng việc kiểm tra metadata, tránh tạo hai worker cùng sửa một tài nguyên mà không có biện pháp chống cạnh tranh.
-4. Capacity planning theo **tổng số worker đang hoạt động**, không chỉ số thread ở manager.
+1. Workers with stable **partition identity** and repository status to distinguish completed from incomplete runs.
+2. Writers with target-side **idempotency**, especially when making HTTP calls, emitting events, or writing to systems outside the transaction.
+3. Message timeouts/retries paired with metadata checks to prevent two workers from mutating the same resource without concurrency protection.
+4. Capacity planning based on **total active workers**, not just manager thread count.
 
-Remote partitioning tăng khả năng mở rộng tài nguyên nhưng cũng tạo thêm điểm lỗi mạng, broker, container và lịch xử lý phân tán. Chỉ chuyển sang mô hình này khi số đo cho thấy lợi ích vượt chi phí vận hành.
+Remote partitioning expands resource scalability, but also introduces network, broker, container, and distributed scheduling failure points. Adopt this model only when measurements show the benefits outweigh operational overhead.
 
-## 5. PartitionHandler và retry/restart
+## 5. PartitionHandler and Retry/Restart
 
-Hệ thống có nhiều worker dễ gặp một số tình huống:
+Multi-worker systems commonly encounter several scenarios:
 
-| Sự cố | Điều có thể xảy ra | Hướng xử lý |
+| Incident | What Can Happen | Mitigation |
 | --- | --- | --- |
-| Worker thất bại trước commit chunk | Chunk chưa commit rollback; StepExecution thất bại | Retry/restart theo chính sách step và checkpoint |
-| Worker đã commit nhưng manager chưa nhận kết quả | Manager có thể tạm thấy trạng thái chưa rõ hoặc timeout | Đối chiếu metadata và trạng thái thực; tránh tự phát lại mù |
-| Manager dừng giữa lúc worker vẫn chạy | Một số worker có thể hoàn tất, một số chưa | Dựa vào JobRepository để khôi phục và chọn phần việc còn thiếu |
-| Broker giao lại request | Có nguy cơ cùng partition được yêu cầu thêm lần nữa | Dedup/claim phù hợp, ngăn chạy chồng, writer idempotent |
-| Kế hoạch phân vùng đổi khi restart | Tên partition cũ chỉ đến dữ liệu khác | Giữ ánh xạ key → input ổn định theo JobInstance |
-| Partition A xong, partition B lỗi | Các commit của A không tự rollback vì B lỗi | Restart B nếu thích hợp; đối soát kết quả toàn job |
+| Worker fails before chunk commit | Uncommitted chunk rolls back; StepExecution fails | Retry/restart per step policy and checkpoint |
+| Worker commits but manager has not received result | Manager may temporarily see unknown state or time out | Reconcile metadata and real state; avoid blind manual replay |
+| Manager stops while workers are still running | Some workers may finish while others do not | Rely on JobRepository to recover and select remaining slices |
+| Broker redelivers request | Risk of the same partition being requested again | Proper dedup/claiming, prevent concurrent overlap, idempotent writer |
+| Partition plan changes on restart | Old partition names point to different data | Keep key → input mapping stable per JobInstance |
+| Partition A succeeds, partition B fails | A's commits do not automatically roll back because B failed | Restart B when appropriate; reconcile job-wide results |
 
-Trong partitioning, **tên partition**, **ExecutionContext** và **trạng thái StepExecution** phải kết hợp nhất quán. `StepExecutionSplitter` sử dụng metadata để quyết định worker execution cần xử lý ở một lần thực thi; `PartitionHandler` điều phối phần việc đã được chọn. Việc restart có thể tạo các `StepExecution` mới cho phần việc cần chạy lại, nhưng **partition key và phạm vi dữ liệu** phải tiếp tục biểu diễn cùng công việc logic.
+In partitioning, **partition name**, **ExecutionContext**, and **StepExecution status** must align consistently. `StepExecutionSplitter` uses metadata to decide which worker executions must run in an execution pass; `PartitionHandler` coordinates the selected work slices. A restart may create new `StepExecution`s for slices needing rerun, yet the **partition key and data range** must continue representing the exact same logical work.
 
-### Một ví dụ lỗi nghiêm trọng
+### A Severe Failure Example
 
-Lần đầu, key `part-0` đại diện ID `[1, 1001)` và đã hoàn thành; `part-1` đại diện ID `[1001, 2001)` nhưng thất bại. Lần restart, partitioner thay cách chia, khiến `part-1` chuyển thành `[501, 1501)`. Khi worker được tái thực thi theo lịch sử `part-1`, nó có thể xử lý lại một phần công việc của `part-0` và bỏ thiếu dữ liệu cũ.
+On the first run, key `part-0` represents IDs `[1, 1001)` and succeeds; `part-1` represents IDs `[1001, 2001)` and fails. On restart, the partitioner changes its split so `part-1` becomes `[501, 1501)`. When the worker re-executes based on `part-1` history, it may reprocess part of `part-0`'s work while missing older records.
 
-Do đó, **không tạo partition key bằng UUID/time mới ở mỗi lần chạy** và không đổi biên dữ liệu âm thầm dưới cùng key trong cùng JobInstance. Nếu muốn chia lại, cần thiết kế kế hoạch job mới và quy tắc replay/dedup rõ ràng.
+Therefore, **never generate partition keys using fresh UUIDs/timestamps on each run** and never silently shift data boundaries under the same key within the same JobInstance. If re-splitting is required, design a new job plan with explicit replay/dedup rules.
 
-### Idempotency phải nằm ở nơi có hiệu lực giữa các worker
+### Idempotency Must Live Where It Applies Across Workers
 
-Đặt `synchronized` trên một method trong manager hoặc một worker JVM chỉ khóa các thread trong tiến trình đó; nó không chống ghi lặp giữa nhiều máy. Với database, unique constraint hoặc bảng ledger dùng chung trong cùng transaction với thay đổi nghiệp vụ thường là biện pháp thích hợp. Với API, dùng idempotency key ổn định và xác nhận hỗ trợ từ server. Với message, cân nhắc outbox/inbox và dedupe theo event ID.
+Putting `synchronized` on a method in the manager or one worker JVM only locks threads inside that process; it does not prevent duplicate writes across machines. For databases, a unique constraint or shared ledger table in the same transaction as business mutations is usually appropriate. For APIs, use a stable idempotency key and confirm server support. For messaging, consider outbox/inbox and deduplication by event ID.
 
-## 6. Grid size, thread pool và backpressure
+## 6. Grid Size, Thread Pool, and Backpressure
 
-Ba đại lượng hay bị nhầm lẫn:
+Three quantities are often confused:
 
-1. **Số partition logic:** Tổng số phần việc được phân chia, ví dụ 40 range.
-2. **Concurrency thực tế:** Số worker/chunk thực sự chạy đồng thời, ví dụ 8 thread hoặc 8 slot remote.
-3. **Chunk size:** Số item tối đa được gom để ghi/commit mỗi chunk, ví dụ 500 item, không phải số partition.
+1. **Logical partition count:** total number of divided work units, e.g., 40 ranges.
+2. **Actual concurrency:** number of workers/chunks truly executing simultaneously, e.g., 8 threads or 8 remote slots.
+3. **Chunk size:** maximum items batched per write/commit transaction, e.g., 500 items—not the partition count.
 
 ~~~text
 40 partitions
-  ├─ local executor: tối đa 8 worker chạy cùng lúc
-  │    └─ mỗi worker: chunk size 500
-  └─ hoặc remote workers: 5 máy × 2 worker slots = 10 slot đồng thời
+  ├─ local executor: at most 8 concurrent workers
+  │    └─ each worker: chunk size 500
+  └─ or remote workers: 5 machines × 2 worker slots = 10 concurrent slots
 ~~~
 
-Đây là ví dụ về giới hạn thiết kế, không phải công thức Spring Batch áp đặt cứng. Trong thực tế, executor có queue, broker có prefetch, database có connection pool và một worker có thể đợi đọc/ghi nên concurrency thay đổi theo thời gian.
+These are design-limit examples, not rigid formulas imposed by Spring Batch. In practice, executors have queues, brokers have prefetch, databases have connection pools, and workers wait on I/O, so effective concurrency varies over time.
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách đo và điều chỉnh |
+| Symptom | Common Cause | How to Measure and Tune |
 | --- | --- | --- |
-| Tăng partition nhưng throughput đứng yên | DB/source I/O hoặc writer đã bão hòa | Đo CPU, I/O, DB lock/pool, thời gian read/write |
-| Partition chạy xong không đều | Dữ liệu phân phối lệch hoặc query plan khác | Read/write count và duration theo từng partition |
-| Nhiều rollback/deadlock | Nhiều worker tranh chấp khóa ghi | Giảm concurrency, chia vùng ghi, index/transaction |
-| Thread pool có hàng đợi dài | Số partition vượt quá worker slots | Kiểm tra queue latency và capacity |
-| Manager/worker chờ broker | Message backlog, timeout, broker hạn chế | Lag, ack, retry, DLQ, bandwidth, số consumer |
-| Memory tăng mạnh | Quá nhiều chunk/partition có trạng thái đệm | Giới hạn queue, chunk size, vùng dữ liệu trong RAM |
+| Adding partitions leaves throughput flat | DB/source I/O or writer is saturated | Measure CPU, I/O, DB locks/pool, read/write latency |
+| Partitions finish unevenly | Skewed data distribution or varying query plans | Per-partition read/write counts and durations |
+| Frequent rollbacks/deadlocks | Multiple workers contending on write locks | Lower concurrency, partition write regions, tune indexes/transactions |
+| Thread pool queue grows long | Partitions exceed worker slots | Inspect queue latency and capacity |
+| Manager/workers wait on broker | Message backlog, timeouts, broker limits | Lag, acks, retries, DLQ, bandwidth, consumer count |
+| Memory usage spikes | Too many buffered chunks/partitions | Cap queue depth, chunk size, and in-RAM data regions |
 
-**Đo bottleneck trước khi scale:** so sánh throughput theo item/giây, p95 latency của read/process/write, thời gian chờ connection, số rollback và thời gian kết thúc job. Tăng worker có thể làm giảm hiệu năng nếu DB pool nhỏ hoặc lock contention tăng.
+**Measure bottlenecks before scaling:** compare throughput in items/sec, p95 read/process/write latency, connection wait time, rollback counts, and total job completion time. Adding workers can degrade performance if the DB pool is small or lock contention rises.
 
-## 7. Mối quan hệ với thread safety
+## 7. Relationship with Thread Safety
 
-Local partitioning có thể giúp tránh chia sẻ state của reader: mỗi worker `StepExecution` có `ExecutionContext` và reader `@StepScope` riêng. Nhưng không nên coi mọi bean trong worker tự an toàn:
+Local partitioning helps avoid sharing reader state: each worker `StepExecution` gets its own `ExecutionContext` and `@StepScope` reader. Even so, never assume every bean inside a worker is automatically thread-safe:
 
-- **Reader:** Nếu là `@StepScope`, thường có instance riêng cho mỗi worker StepExecution. Nếu bên trong worker còn đa luồng theo chunk thì vẫn phải xét chia sẻ reader trong phạm vi worker.
-- **Processor:** Singleton stateful có field mutable được dùng giữa nhiều worker có thể gây race condition. Ưu tiên stateless hoặc state theo step.
-- **Writer:** Dùng chung database không đồng nghĩa các thao tác ghi an toàn khi chạy cạnh tranh. Cần thread safety ở implementation và idempotency/transaction tại đích.
-- **External client:** HTTP client, message producer và connection pool cần cấu hình concurrency, timeout và retry phù hợp.
-- **StepExecution/ExecutionContext:** Không lấy shared mutable map trong singleton làm “trạng thái partition”; mỗi worker dùng context riêng của framework.
+- **Reader:** If `@StepScope`, it normally has one instance per worker StepExecution. If the worker also multi-threads chunks internally, reader sharing within the worker must still be evaluated.
+- **Processor:** A stateful singleton with mutable fields used across workers causes race conditions. Prefer stateless or step-scoped state.
+- **Writer:** Sharing a database does not make concurrent writes inherently safe. Ensure thread safety in the implementation and idempotency/transactions at the target.
+- **External clients:** HTTP clients, message producers, and connection pools require proper concurrency, timeout, and retry settings.
+- **StepExecution/ExecutionContext:** Never use a shared mutable map in a singleton as "partition state"; each worker uses the framework-managed context.
 
-Một `TaskExecutorPartitionHandler` có thể chạy 8 worker đồng thời nhưng reader thực tế truy vấn cùng toàn bộ bảng nếu không dùng predicate theo partition; trong trường hợp này, tăng thread chỉ làm tăng xử lý trùng.
+A `TaskExecutorPartitionHandler` can run 8 workers concurrently while every reader actually scans the entire table if partition predicates are omitted; in that case, adding threads only multiplies duplicate work.
 
-## 8. Quan sát PartitionHandler khi vận hành
+## 8. Observing PartitionHandler in Operations
 
-Nên theo dõi theo **manager** và **worker**:
+Monitor at both the **manager** and **worker** levels:
 
-| Phạm vi | Metric/trường quan trọng | Câu hỏi cần trả lời |
+| Scope | Key Metrics/Fields | Questions to Answer |
 | --- | --- | --- |
-| Manager step | JobExecutionId, StepExecutionId, status, thời gian tổng | Công việc phân vùng đã kết thúc chưa? |
-| Partition | Partition key, range/file ID, worker StepExecutionId, status | Partition nào đang chạy, xong, lỗi hay cần retry? |
-| Thông lượng | `readCount`, `writeCount`, Δitem/s của từng partition | Có partition chậm hoặc bị kẹt không? |
-| Lỗi | `readSkipCount`, `processSkipCount`, `writeSkipCount`, `rollbackCount` | Lỗi xuất hiện ở giai đoạn nào? |
-| Local resource | Executor active threads, queue length, CPU, heap/GC | JVM đã hết khả năng xử lý chưa? |
-| Remote resource | Message lag, số request pending, timeout, retry, worker health | Broker hoặc máy worker nào đang nghẽn? |
-| Database | Connection pool, lock wait, deadlocks, query latency | Tăng partition có gây tranh chấp DB không? |
-| Kết quả nghiệp vụ | Số business key duy nhất, duplicate/no-op, checksum/tổng tiền | Output có đủ và đúng sau retry/restart không? |
+| Manager step | JobExecutionId, StepExecutionId, status, total duration | Has the partitioned work finished? |
+| Partition | Partition key, range/file ID, worker StepExecutionId, status | Which partitions are running, done, failed, or pending retry? |
+| Throughput | `readCount`, `writeCount`, Δitems/s per partition | Are any partitions slow or stuck? |
+| Errors | `readSkipCount`, `processSkipCount`, `writeSkipCount`, `rollbackCount` | At which stage are failures occurring? |
+| Local resources | Executor active threads, queue length, CPU, heap/GC | Has the JVM exhausted processing capacity? |
+| Remote resources | Message lag, pending requests, timeouts, retries, worker health | Is the broker or a worker host bottlenecked? |
+| Database | Connection pool, lock waits, deadlocks, query latency | Did adding partitions trigger DB contention? |
+| Business outcome | Unique business keys, duplicates/no-ops, checksums/totals | Is output complete and accurate after retry/restart? |
 
-**Không dùng `writeCount` làm bằng chứng duy nhất về số hàng mới:** một writer dùng `INSERT ... ON CONFLICT DO NOTHING` có thể nhận item thành công nhưng không insert hàng mới. Ngoài ra, khi job restart, có thể có nhiều `StepExecution` cho cùng partition logic; dashboard cần phân biệt **công việc xử lý qua các lần chạy** với **kết quả nghiệp vụ duy nhất tại đích**.
+**Do not treat `writeCount` as sole proof of newly inserted rows:** a writer using `INSERT ... ON CONFLICT DO NOTHING` can accept items successfully without inserting new rows. Also, after a job restart, multiple `StepExecution`s may exist for the same logical partition; dashboards must distinguish **items processed across runs** from **unique business outcomes at the target**.
 
-Khi thu thập metric time-series, cân nhắc cardinality: partition ID/StepExecutionId hữu ích trong log hoặc truy vấn metadata, nhưng gắn vào mọi nhãn metric dài hạn có thể làm tăng số chuỗi dữ liệu rất lớn. Có thể tổng hợp metric theo job/worker pool và dùng trace/log để điều tra từng partition.
+When collecting time-series metrics, watch cardinality: partition ID/StepExecutionId are valuable in logs or metadata queries, but attaching them as labels on every long-lived metric can explode series counts. Aggregate metrics by job/worker pool and use traces/logs to investigate individual partitions.
 
-## 9. Chọn handler theo tài nguyên và yêu cầu
+## 9. Choosing a Handler Based on Resources and Requirements
 
-| Tiêu chí đánh giá | Hướng quyết định |
+| Evaluation Criterion | Decision Direction |
 | --- | --- |
-| Dữ liệu có thể chia thành các range/file/shard không giao nhau? | Nếu không, nên xử lý lại thiết kế nguồn trước khi chọn handler |
-| Một JVM còn đủ CPU/RAM/IO và dễ truy cập nguồn/đích? | Ưu tiên thử `TaskExecutorPartitionHandler` vì vận hành đơn giản hơn |
-| Nhu cầu worker vượt tài nguyên một máy, cần scale ngang? | Xem xét `MessageChannelPartitionHandler`/remote partitioning |
-| Database đích đang bão hòa? | Tăng worker từ xa thường không giải quyết bottleneck; tối ưu DB và số kết nối |
-| Restart sau lỗi một partition có bắt buộc chính xác? | Giữ partition key → input ổn định, checkpoint worker, writer idempotent |
-| Input liên tục thay đổi? | Cố định watermark/snapshot/manifest trước khi chia việc |
-| Side effect bên ngoài transaction? | Thiết kế idempotency key, outbox/inbox hoặc cơ chế xác nhận/dedup |
-| Có khả năng vận hành broker, nhiều worker và cảnh báo lỗi? | Nếu chưa, triển khai local và đo hiệu quả trước |
+| Can data be split into non-overlapping ranges/files/shards? | If not, redesign the source partitioning first before choosing a handler |
+| Does one JVM have enough CPU/RAM/I/O and easy source/target access? | Try `TaskExecutorPartitionHandler` first because operations are simpler |
+| Does worker demand exceed one machine and require horizontal scale? | Consider `MessageChannelPartitionHandler`/remote partitioning |
+| Is the target database already saturated? | Adding remote workers usually won't fix the bottleneck; optimize DB and connection counts |
+| Must restart after a single partition failure be exact? | Keep partition key → input stable, worker checkpoints, and idempotent writers |
+| Is the input continuously changing? | Lock a watermark/snapshot/manifest before splitting work |
+| Are there side effects outside the transaction? | Design idempotency keys, outbox/inbox, or confirmation/dedup mechanisms |
+| Can you operate a broker, multiple workers, and alerting? | If not, deploy locally and benchmark first |
 
-**Ví dụ quyết định:** Hệ thống import 10 triệu bản ghi mỗi đêm. Baseline tuần tự mất 5 giờ; phần xử lý CPU chiếm 75% thời gian, DB còn dư công suất. Thử local partitioning với 4 worker có thể là bước hợp lý. Nếu CPU một JVM bão hòa nhưng DB còn dư, mới cân nhắc remote partitioning. Nếu DB write latency và lock wait mới là bottleneck, thêm worker/máy có thể làm job chậm hơn. Cần xác nhận qua benchmark với dataset tương đương.
+**Decision example:** A system imports 10 million records nightly. The sequential baseline takes 5 hours; CPU processing accounts for 75% of time, and the DB has headroom. Trying local partitioning with 4 workers is a sensible first step. Only if single-JVM CPU saturates while the DB still has capacity should you consider remote partitioning. If DB write latency and lock waits are the bottleneck, adding workers/machines can slow the job down. Confirm via benchmarks on an equivalent dataset.
 
-## 10. Kiểm thử một thiết kế partitioning
+## 10. Testing a Partitioning Design
 
-### Các tình huống nên tái hiện
+### Scenarios to Reproduce
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| `Partitioner.partition(4)` gọi hai lần với cùng kế hoạch | Tập partition key và range giống nhau |
-| Các range ở sát biên | Không có item trùng hoặc bỏ sót giữa các khoảng |
-| 4 partition, executor tối đa 2 thread | Công việc được xếp lịch hữu hạn; kết quả đầy đủ |
-| Một worker throw và rollback giữa chunk | StepExecution của worker báo lỗi đúng; chunk chưa commit không bị coi đã hoàn thành |
-| Restart sau lỗi một partition | Partition đã thành công không bị xử lý lại trái chính sách; phần lỗi được khôi phục từ đúng context |
-| Worker remote chết sau khi DB commit nhưng trước khi reply | Cơ chế timeout/reconciliation và writer idempotent không tạo double side effect |
-| Cùng event được hai partition nhận | Unique business key/ledger ở đích chặn trùng, đồng thời ghi nhận lỗi overlap |
-| Tăng 2 → 4 → 8 worker | Throughput tăng theo số đo; không tăng lock wait, rollback quá mức |
-| Input thay đổi giữa chừng | Snapshot/cutoff/manifest nhất quán theo định nghĩa nghiệp vụ |
+| Calling `Partitioner.partition(4)` twice with the same plan | Identical partition keys and ranges |
+| Ranges right at boundaries | Zero duplicate or skipped items between intervals |
+| 4 partitions, executor max 2 threads | Work is scheduled finitely; complete output |
+| One worker throws and rolls back mid-chunk | Worker StepExecution reports failure accurately; uncommitted chunk is not marked done |
+| Restart after one partition fails | Succeeded partitions are not rerun against policy; failed slice recovers from the right context |
+| Remote worker dies after DB commit but before reply | Timeout/reconciliation and idempotent writer prevent double side effects |
+| Same event received by two partitions | Target unique business key/ledger blocks duplicates while logging the overlap bug |
+| Scaling 2 → 4 → 8 workers | Throughput scales per measurements; no excessive lock waits or rollbacks |
+| Input mutates mid-run | Snapshot/cutoff/manifest stays consistent per business definition |
 
-Đối soát kết quả bằng **tập business ID đầu vào và đầu ra**, không chỉ tổng `readCount`/`writeCount`. Với các sự kiện có hiệu ứng tiền tệ, còn phải kiểm tra tổng tiền, số event được xử lý đúng một lần và trạng thái giao dịch cuối cùng.
+Reconcile outputs using **input and output business ID sets**, not merely `readCount`/`writeCount` totals. For monetary events, also verify monetary sums, exactly-once processed event counts, and final transaction states.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Question
 
-Một job có manager step dùng `TaskExecutorPartitionHandler` và `gridSize = 8`. Tám partition có tên riêng, nhưng tất cả worker dùng chung reader singleton thực hiện `SELECT * FROM orders`. Job tạo ra bản ghi trùng tại đích. Nhóm kỹ thuật đề xuất đổi sang `MessageChannelPartitionHandler` để chạy trên bốn máy. Việc đổi handler có giải quyết lỗi dữ liệu không?
+A job has a manager step using `TaskExecutorPartitionHandler` and `gridSize = 8`. Eight partitions have distinct names, yet all workers share a singleton reader executing `SELECT * FROM orders`. The job produces duplicate records at the target. The engineering team proposes switching to `MessageChannelPartitionHandler` to run across four machines. Will switching the handler fix the data bug?
 
-**Định hướng trả lời:** Không. Handler điều phối nơi thực thi, **không tự sửa predicate đọc**. Phải tạo reader theo worker `StepExecution` và sử dụng `ExecutionContext` để giới hạn mỗi partition tới tập input không giao nhau. Đồng thời, writer phải idempotent nếu retry/restart hoặc message phát lại có thể xảy ra. Chỉ sau khi tính đúng đắn được kiểm chứng mới đánh giá nên giữ local hay chuyển remote dựa trên throughput, CPU/I/O/DB và chi phí vận hành.
+**Answer guidance:** No. The handler orchestrates where execution happens; **it does not fix the read predicate itself**. You must instantiate the reader per worker `StepExecution` and use `ExecutionContext` to restrict each partition to non-overlapping inputs. At the same time, the writer must be idempotent if retries, restarts, or message redeliveries can occur. Only after correctness is verified should you decide whether to stay local or move remote based on throughput, CPU/I/O/DB metrics, and operational cost.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): mô hình partitioning và các chiến lược scale.
-- [Spring Batch API — PartitionHandler](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/PartitionHandler.html): hợp đồng điều phối worker `StepExecution`.
-- [Spring Batch API — TaskExecutorPartitionHandler](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html): handler chạy worker bằng `TaskExecutor`.
-- [Spring Batch Integration — Remote Partitioning](https://docs.spring.io/spring-batch/reference/spring-batch-integration/remote-partitioning.html): kiến trúc manager/worker với message.
-- [Spring Batch Reference — Step Scope and Late Binding](https://docs.spring.io/spring-batch/reference/step/late-binding.html): bind `stepExecutionContext` cho reader theo partition.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning model and scaling strategies.
+- [Spring Batch API — PartitionHandler](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/PartitionHandler.html): coordination contract for worker `StepExecution`s.
+- [Spring Batch API — TaskExecutorPartitionHandler](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html): handler executing workers via `TaskExecutor`.
+- [Spring Batch Integration — Remote Partitioning](https://docs.spring.io/spring-batch/reference/spring-batch-integration/remote-partitioning.html): manager/worker architecture with messaging.
+- [Spring Batch Reference — Step Scope and Late Binding](https://docs.spring.io/spring-batch/reference/step/late-binding.html): binding `stepExecutionContext` for per-partition readers.
 
-> **Ghi nhớ:** `Partitioner` quyết định **chia việc gì**, `StepExecutionSplitter` xác định **worker execution nào cần chạy**, còn `PartitionHandler` chịu trách nhiệm **chạy ở đâu, phân phối thế nào và thu kết quả ra sao**. Muốn scale an toàn, luôn kiểm tra ranh giới dữ liệu, checkpoint/restart, thread safety, idempotency và giới hạn tài nguyên thực tế.
+> **Takeaway:** `Partitioner` decides **how to split the work**, `StepExecutionSplitter` determines **which worker executions need to run**, and `PartitionHandler` is responsible for **where they run, how they are dispatched, and how results are collected**. To scale safely, always verify data boundaries, checkpoint/restart behavior, thread safety, idempotency, and real resource limits.

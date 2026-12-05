@@ -1,18 +1,18 @@
-# Phân biệt hướng lưu quan hệ với hướng duyệt đồ thị
+# Distinguishing Stored Relationship Direction from Graph Traversal Direction
 
-Bài học này thuộc chương **Nền tảng đồ thị** của module **SPRING_DATA_NEO4J**. Module tập trung xây dựng tầng dữ liệu đồ thị với Spring Data Neo4j thông qua node entity, relationship, repository và truy vấn Cypher; đồng thời rèn cách mô hình hóa quan hệ, ánh xạ dữ liệu, quản lý transaction và tối ưu truy vấn trong ứng dụng sử dụng Neo4j.
+This lesson belongs to the **Graph Database Fundamentals** chapter of the **SPRING_DATA_NEO4J** module. The module focuses on building the graph data layer with Spring Data Neo4j through node entities, relationships, repositories, and Cypher queries, while practicing relationship modeling, data mapping, transaction management, and query optimization in applications using Neo4j.
 
-Khi làm việc với cơ sở dữ liệu đồ thị, ta thường thấy mũi tên trên một relationship và cũng dùng mũi tên trong câu lệnh Cypher. Hai cách dùng này có liên quan nhưng không cùng một ý nghĩa: **hướng lưu quan hệ** mô tả chiều của relationship trong mô hình đồ thị, còn **hướng duyệt đồ thị** mô tả chiều mà một truy vấn đi qua relationship để tìm dữ liệu. Hiểu rõ sự khác biệt giúp mô hình hóa đúng nghiệp vụ và viết truy vấn, ánh xạ entity chính xác.
+When working with a graph database, we frequently see arrows on a relationship and also use arrows in Cypher statements. These two usages are related, yet they do not mean the same thing: **stored relationship direction** describes the orientation of the relationship in the graph model, whereas **graph traversal direction** describes the direction in which a query walks across relationships to find data. Understanding this distinction helps you model the domain accurately and write correct queries and entity mappings.
 
-## 1. Relationship có hướng trong mô hình đồ thị
+## 1. Directed relationships in the graph model
 
-Trong mô hình property graph của Neo4j, dữ liệu được tổ chức quanh các thành phần chính:
+In Neo4j's property graph model, data is organized around core components:
 
-- **Node** biểu diễn một thực thể, chẳng hạn `Person`, `Product` hoặc `Order`.
-- **Relationship** biểu diễn mối liên hệ giữa hai node. Relationship có kiểu, có node bắt đầu, node kết thúc và có thể mang thuộc tính.
-- **Property** lưu các giá trị mô tả node hoặc relationship, chẳng hạn tên, thời điểm tạo hoặc trạng thái.
+- **Node**: represents an entity, such as `Person`, `Product`, or `Order`.
+- **Relationship**: represents a connection between two nodes. A relationship has a type, a start node, an end node, and can carry properties.
+- **Property**: stores values describing a node or relationship, such as name, creation timestamp, or status.
 
-Một relationship có hướng từ node bắt đầu đến node kết thúc. Ví dụ:
+A relationship is directed from its start node to its end node. For example:
 
 ```cypher
 CREATE (an:Person {name: 'An'})
@@ -20,51 +20,51 @@ CREATE (an:Person {name: 'An'})
        (binh:Person {name: 'Bình'});
 ```
 
-Đồ thị sau khi tạo có thể được đọc như sau:
+After creation, the graph can be read as:
 
 ```text
 (An:Person) -[:FOLLOWS {since: 2024}]-> (Bình:Person)
 ```
 
-Relationship `FOLLOWS` bắt đầu tại node An và kết thúc tại node Bình. Điều này thể hiện An theo dõi Bình. Nếu nghiệp vụ hỏi “ai theo dõi Bình?”, ta cần tìm các relationship `FOLLOWS` đi vào node Bình.
+The `FOLLOWS` relationship starts at node An and ends at node Bình. This expresses that An follows Bình. If a business requirement asks “who follows Bình?”, we need to look for `FOLLOWS` relationships incoming to node Bình.
 
-Trong bài học này, **hướng lưu quan hệ** là cách gọi ngắn cho chiều bắt đầu–kết thúc được xác định khi relationship được tạo và được biểu diễn trong mô hình đồ thị. Đây là ý nghĩa logic của relationship. Không nên suy diễn rằng mũi tên trong mô hình cho biết chính xác cách Neo4j bố trí từng byte trên thiết bị lưu trữ; chi tiết lưu trữ vật lý là phần triển khai nội bộ của cơ sở dữ liệu.
+In this lesson, **stored relationship direction** is shorthand for the start-to-end orientation defined when a relationship is created and represented in the graph model. This is the logical meaning of the relationship. Do not infer that the arrow in the model indicates the exact byte layout Neo4j uses on storage devices; physical storage layout is an internal database implementation detail.
 
-Hướng của relationship có ý nghĩa nghiệp vụ. Với các quan hệ bất đối xứng như `FOLLOWS`, `OWNS`, `PLACED` hoặc `REPORTS_TO`, đảo chiều sẽ làm thay đổi ý nghĩa. Ví dụ `An -[:OWNS]-> Laptop` có nghĩa An sở hữu Laptop; `Laptop -[:OWNS]-> An` biểu diễn một quan hệ khác và thường không đúng với mô hình đã chọn.
+A relationship's direction carries business meaning. For asymmetric relations such as `FOLLOWS`, `OWNS`, `PLACED`, or `REPORTS_TO`, reversing the arrow changes the meaning. For instance, `An -[:OWNS]-> Laptop` means An owns the Laptop; `Laptop -[:OWNS]-> An` expresses a different relationship and usually does not match the intended model.
 
-## 2. Hướng duyệt là lựa chọn của truy vấn
+## 2. Traversal direction is a query choice
 
-Hướng duyệt đồ thị là chiều mà truy vấn đi qua relationship từ một node đang xét. Truy vấn có thể đi theo chiều relationship, đi ngược chiều relationship hoặc chấp nhận cả hai chiều. Việc chọn chiều duyệt không làm thay đổi relationship đã lưu.
+Graph traversal direction is the direction in which a query crosses a relationship from the node under consideration. A query can follow the relationship's direction, go against the relationship's direction, or accept both directions. Choosing a traversal direction does not alter the stored relationship.
 
-Giả sử đồ thị có relationship:
+Suppose the graph contains the relationship:
 
 ```text
 (An) -[:FOLLOWS]-> (Bình)
 ```
 
-### Duyệt theo chiều relationship
+### Traversing along the relationship direction
 
-Để tìm những người mà An theo dõi, truy vấn đi từ An theo chiều mũi tên:
+To find the people An follows, the query starts from An and follows the arrow:
 
 ```cypher
 MATCH (an:Person {name: 'An'})-[:FOLLOWS]->(person:Person)
 RETURN person;
 ```
 
-Mẫu `(an)-[:FOLLOWS]->(person)` yêu cầu relationship đi ra từ `an` và đi vào `person`. Với dữ liệu ví dụ, kết quả là Bình.
+The pattern `(an)-[:FOLLOWS]->(person)` requires the relationship to leave `an` and enter `person`. With the example data, the result is Bình.
 
-### Duyệt ngược chiều relationship
+### Traversing against the relationship direction
 
-Để tìm những người theo dõi Bình, truy vấn bắt đầu ở Bình và đi ngược chiều mũi tên:
+To find the people who follow Bình, the query starts at Bình and traverses against the arrow:
 
 ```cypher
 MATCH (binh:Person {name: 'Bình'})<-[:FOLLOWS]-(follower:Person)
 RETURN follower;
 ```
 
-Mẫu `(binh)<-[:FOLLOWS]-(follower)` vẫn mô tả relationship bắt đầu ở `follower` và kết thúc ở `binh`. Nó chỉ yêu cầu truy vấn nhìn từ node Bình về phía các node nguồn. Với dữ liệu ví dụ, kết quả là An.
+The pattern `(binh)<-[:FOLLOWS]-(follower)` still describes a relationship starting at `follower` and ending at `binh`. It merely asks the query to look from node Bình back toward source nodes. With the example data, the result is An.
 
-Hai mẫu dưới đây mô tả cùng một chiều relationship, chỉ khác node được đặt ở vị trí bắt đầu trong mẫu truy vấn:
+The two patterns below describe the exact same relationship direction; only the node placed at the start of the query pattern differs:
 
 ```cypher
 MATCH (an)-[:FOLLOWS]->(binh)
@@ -74,45 +74,45 @@ MATCH (binh)<-[:FOLLOWS]-(an)
 RETURN an, binh;
 ```
 
-### Duyệt không chỉ định chiều
+### Traversing without specifying a direction
 
-Nếu câu hỏi nghiệp vụ chỉ cần tìm node có liên hệ với một node khác mà không quan tâm relationship đi vào hay đi ra, Cypher cho phép bỏ mũi tên ở hai đầu:
+If a business question only needs nodes connected to another node regardless of whether the relationship is incoming or outgoing, Cypher lets you omit the arrowheads on both ends:
 
 ```cypher
 MATCH (person:Person {name: 'An'})-[:FOLLOWS]-(connected:Person)
 RETURN connected;
 ```
 
-Mẫu không định hướng này có thể khớp relationship theo cả hai chiều. Tuy nhiên, relationship trong đồ thị vẫn có node bắt đầu và node kết thúc. Cú pháp truy vấn không chỉ định chiều **không biến relationship thành quan hệ vô hướng**, cũng không tạo thêm relationship đảo chiều.
+This undirected pattern can match relationships in either direction. However, the relationship in the graph still has a start node and an end node. An undirected query syntax **does not turn the relationship into an undirected relation**, nor does it create an additional reversed relationship.
 
-### Duyệt qua nhiều relationship
+### Traversing across multiple relationships
 
-Với mẫu quan hệ có độ dài thay đổi, mũi tên tiếp tục xác định hướng đi của đường dẫn. Ví dụ, tìm những node có thể đến từ An qua từ một đến ba bước `FOLLOWS`:
+With variable-length relationship patterns, arrows continue to specify the path direction. For example, to find nodes reachable from An through one to three `FOLLOWS` hops:
 
 ```cypher
 MATCH path = (an:Person {name: 'An'})-[:FOLLOWS*1..3]->(person:Person)
 RETURN path;
 ```
 
-Nếu bỏ mũi tên ở mẫu quan hệ có độ dài thay đổi, truy vấn có thể duyệt theo cả hai chiều. Hãy chọn hướng dựa trên câu hỏi nghiệp vụ để tránh lấy thêm đường dẫn không cần thiết.
+If you omit the arrow in a variable-length pattern, the query can traverse in both directions. Choose the direction based on the business question to avoid fetching unnecessary paths.
 
-## 3. So sánh hai khái niệm
+## 3. Comparing the two concepts
 
-| Khía cạnh | Hướng lưu quan hệ | Hướng duyệt đồ thị |
+| Aspect | Stored relationship direction | Graph traversal direction |
 |---|---|---|
-| Trả lời câu hỏi | Relationship đi từ node nào đến node nào? | Truy vấn đi từ node nào qua relationship theo chiều nào? |
-| Được xác định khi nào? | Khi mô hình hóa và tạo relationship | Khi viết mẫu truy vấn hoặc thực hiện thao tác duyệt |
-| Phạm vi tác động | Ý nghĩa của dữ liệu quan hệ trong đồ thị | Những đường đi mà truy vấn xem xét |
-| Có làm thay đổi dữ liệu không? | Có, nếu tạo relationship theo chiều khác | Không, chỉ chọn cách đọc/duyệt dữ liệu |
-| Ví dụ | `(An)-[:FOLLOWS]->(Bình)` | Từ An đi ra, từ Bình đi vào, hoặc khớp cả hai chiều |
+| Question answered | From which node to which node does the relationship go? | From which node and in which direction does the query cross the relationship? |
+| When is it determined? | When modeling and creating the relationship | When writing a query pattern or executing a traversal |
+| Scope of impact | Meaning of the relational data in the graph | Which paths the query considers |
+| Does it modify data? | Yes, if a relationship is created in a different direction | No, it only selects how data is read/traversed |
+| Example | `(An)-[:FOLLOWS]->(Bình)` | Outgoing from An, incoming to Bình, or matching both directions |
 
-Một cách kiểm tra nhanh là tự hỏi: “Tôi đang quyết định relationship sẽ mang ý nghĩa từ node nào đến node nào, hay chỉ đang quyết định truy vấn sẽ đi qua relationship theo chiều nào?”. Câu hỏi thứ nhất thuộc mô hình dữ liệu; câu hỏi thứ hai thuộc truy vấn.
+A quick sanity check is to ask yourself: “Am I deciding which node-to-node meaning the relationship carries, or am I only deciding which way the query should step across the relationship?” The first question belongs to data modeling; the second belongs to querying.
 
-## 4. Ánh xạ hướng relationship trong Spring Data Neo4j
+## 4. Mapping relationship direction in Spring Data Neo4j
 
-Spring Data Neo4j ánh xạ node thành các lớp có `@Node` và relationship thành thuộc tính được đánh dấu bằng `@Relationship`. Thuộc tính `direction` cho biết hướng relationship được ánh xạ **so với node chứa thuộc tính đó**.
+Spring Data Neo4j maps nodes to classes annotated with `@Node` and relationships to fields annotated with `@Relationship`. The `direction` attribute indicates the relationship direction **relative to the node holding that field**.
 
-Ví dụ, lớp `Person` có danh sách những người mà người đó theo dõi:
+For example, a `Person` class has a list of people that person follows:
 
 ```java
 import java.util.List;
@@ -136,13 +136,13 @@ public class Person {
 }
 ```
 
-Với `direction = OUTGOING`, mỗi phần tử trong `follows` được nối từ node `Person` hiện tại đi ra. Nếu An có Bình trong danh sách `follows`, relationship được hiểu là:
+With `direction = OUTGOING`, each element in `follows` is connected outward from the current `Person` node. If An has Bình in the `follows` list, the relationship is interpreted as:
 
 ```text
 (An:Person) -[:FOLLOWS]-> (Bình:Person)
 ```
 
-Nếu muốn ánh xạ các node có relationship `FOLLOWS` đi vào node hiện tại, có thể khai báo `direction = INCOMING`:
+If you want to map nodes whose `FOLLOWS` relationship points into the current node, declare `direction = INCOMING`:
 
 ```java
 @Relationship(
@@ -152,13 +152,13 @@ Nếu muốn ánh xạ các node có relationship `FOLLOWS` đi vào node hiện
 private List<Person> followers;
 ```
 
-Khi thuộc tính `followers` nằm trên node Bình, các phần tử trong danh sách là những node nguồn như An. Relationship vẫn có chiều từ An đến Bình. `INCOMING` chỉ diễn tả chiều relationship so với node Bình đang được ánh xạ.
+When the `followers` field is on node Bình, the elements in the list are source nodes such as An. The relationship itself still runs from An to Bình. `INCOMING` simply describes the relationship's orientation relative to node Bình being mapped.
 
-Nếu bỏ qua `direction`, Spring Data Neo4j mặc định sử dụng `OUTGOING`. Dù vậy, nên khai báo tường minh khi hướng có ý nghĩa quan trọng đối với nghiệp vụ, để người đọc entity dễ nhận ra node nguồn và node đích.
+If `direction` is omitted, Spring Data Neo4j defaults to `OUTGOING`. Even so, declare it explicitly when direction matters to the domain so readers of the entity can immediately distinguish source and target nodes.
 
-### Ánh xạ thuộc tính trên relationship
+### Mapping properties on a relationship
 
-Relationship có thể chứa dữ liệu riêng, ví dụ thời điểm bắt đầu theo dõi. Khi cần ánh xạ các thuộc tính này, dùng `@RelationshipProperties` và `@TargetNode`:
+A relationship can hold its own data, such as when a follow began. When you need to map those properties, use `@RelationshipProperties` and `@TargetNode`:
 
 ```java
 import java.time.LocalDate;
@@ -179,7 +179,7 @@ public class Follow {
 }
 ```
 
-Thuộc tính trên node nguồn có thể dùng lớp `Follow` thay cho `List<Person>`:
+The field on the source node can use `Follow` instead of `List<Person>`:
 
 ```java
 @Relationship(
@@ -189,13 +189,13 @@ Thuộc tính trên node nguồn có thể dùng lớp `Follow` thay cho `List<P
 private List<Follow> follows;
 ```
 
-Trong ánh xạ này, `person` là node đích của relationship và `since` là thuộc tính của chính relationship. Việc dùng lớp quan hệ không thay đổi nguyên tắc về hướng: `OUTGOING` vẫn được tính từ node chứa thuộc tính `follows`.
+In this mapping, `person` is the target node of the relationship and `since` is a property of the relationship itself. Using a relationship class does not change the direction rule: `OUTGOING` is still evaluated from the node containing the `follows` field.
 
-## 5. Kết hợp hướng duyệt với repository và Cypher
+## 5. Combining traversal direction with repositories and Cypher
 
-Repository của Spring Data Neo4j có thể dùng phương thức dẫn xuất hoặc truy vấn Cypher tùy nhu cầu. Khi nghiệp vụ cần một hướng cụ thể, mẫu Cypher trong `@Query` nên thể hiện rõ mũi tên.
+A Spring Data Neo4j repository can use derived methods or Cypher queries depending on requirements. When a business requirement calls for a specific direction, the Cypher pattern in `@Query` should show the arrow explicitly.
 
-Ví dụ, repository sau tìm những người đang theo dõi một người có `id` cho trước:
+For example, the following repository finds the users currently following a person with a given `id`:
 
 ```java
 import java.util.List;
@@ -213,60 +213,60 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Truy vấn bắt đầu ở `person` và tìm relationship đi vào node đó. Mũi tên `<-` thể hiện hướng duyệt ngược từ `person` về node nguồn `follower`; relationship trong dữ liệu vẫn có chiều `follower -[:FOLLOWS]-> person`.
+The query starts at `person` and looks for relationships entering that node. The `<-` arrow indicates traversing backward from `person` to the source node `follower`; the relationship in the data still runs `follower -[:FOLLOWS]-> person`.
 
-Khi cần truy vấn bằng `Neo4jClient` hoặc dùng trực tiếp Cypher ở nơi khác trong tầng dữ liệu, nguyên tắc cũng giống như trên: mẫu quan hệ quyết định hướng khớp, còn dữ liệu relationship đã lưu giữ nguyên chiều của nó.
+When querying with `Neo4jClient` or using Cypher directly elsewhere in the data layer, the same principle holds: the relationship pattern controls the matching direction, while the stored relationship data preserves its direction.
 
-## 6. Chọn hướng mô hình hóa phù hợp
+## 6. Choosing the right modeling direction
 
-Hãy bắt đầu từ ý nghĩa nghiệp vụ của quan hệ:
+Start from the business meaning of the relationship:
 
-1. **Xác định quan hệ có bất đối xứng hay không.** `FOLLOWS`, `OWNS` và `PLACED` thường có chiều rõ ràng. `KNOWS` hoặc `CONNECTED_TO` có thể được nghiệp vụ xem là đối xứng, nhưng relationship Neo4j vẫn được lưu với một chiều cụ thể.
-2. **Chọn quy ước chiều nhất quán.** Ví dụ, luôn tạo `(:Person)-[:FOLLOWS]->(:Person)` từ người theo dõi đến người được theo dõi. Quy ước này làm cho dữ liệu, entity và truy vấn dễ đọc hơn.
-3. **Chọn hướng duyệt theo câu hỏi.** Tìm người mà An theo dõi thì dùng `OUTGOING`; tìm người theo dõi An thì dùng `INCOMING`; tìm người có liên hệ bất kể chiều thì cân nhắc mẫu không định hướng.
-4. **Ánh xạ từ đúng góc nhìn của node.** Với `@Relationship`, hãy đọc `OUTGOING` hoặc `INCOMING` so với node đang khai báo thuộc tính, không phải so với toàn bộ ứng dụng hay node được truy vấn đầu tiên.
-5. **Đo hiệu năng trên truy vấn thực tế.** Khi đường đi dài hoặc đồ thị lớn, xem xét điểm bắt đầu, điều kiện lọc và số relationship được mở rộng. Dùng `EXPLAIN` để xem kế hoạch thực thi và `PROFILE` để đo truy vấn trên dữ liệu phù hợp.
+1. **Determine whether the relationship is asymmetric.** `FOLLOWS`, `OWNS`, and `PLACED` usually have a clear direction. `KNOWS` or `CONNECTED_TO` may be viewed as symmetric in the domain, yet Neo4j relationships are still stored with a specific direction.
+2. **Adopt a consistent direction convention.** For instance, always create `(:Person)-[:FOLLOWS]->(:Person)` from the follower to the followed user. This convention makes data, entities, and queries easier to read.
+3. **Choose traversal direction based on the question.** Finding who An follows uses `OUTGOING`; finding who follows An uses `INCOMING`; finding connected users regardless of direction calls for considering an undirected pattern.
+4. **Map from the declaring node's perspective.** With `@Relationship`, read `OUTGOING` or `INCOMING` relative to the node declaring the field—not relative to the whole application or the node queried first.
+5. **Measure performance on realistic queries.** When paths are long or graphs are large, evaluate the starting point, filter predicates, and number of expanded relationships. Use `EXPLAIN` to view the execution plan and `PROFILE` to measure the query on representative data.
 
-Với quan hệ có ý nghĩa đối xứng, không nhất thiết phải tạo hai relationship ngược chiều chỉ để có thể truy vấn từ cả hai phía. Có thể dùng mẫu không định hướng khi phù hợp với yêu cầu. Chỉ tạo relationship theo cả hai chiều khi hai chiều thực sự đại diện cho hai sự kiện hoặc hai ý nghĩa nghiệp vụ độc lập, và cần có quy tắc duy trì nhất quán cho chúng.
+For semantically symmetric relationships, you do not have to create two opposing relationships just to query from both sides. You can use an undirected pattern when appropriate for the requirement. Only create relationships in both directions when both directions genuinely represent two independent events or business meanings, and maintain clear consistency rules for them.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common misconceptions
 
-**Cho rằng truy vấn đi ngược sẽ đảo chiều dữ liệu.** Mẫu `(b)<-[:FOLLOWS]-(a)` chỉ tìm relationship có chiều từ `a` đến `b`. Nó không sửa relationship thành `b -> a`.
+**Assuming reverse traversal flips stored data.** The pattern `(b)<-[:FOLLOWS]-(a)` only matches relationships running from `a` to `b`. It does not modify the relationship into `b -> a`.
 
-**Cho rằng bỏ mũi tên nghĩa là relationship không có hướng.** Mẫu `(a)-[:FOLLOWS]-(b)` cho phép truy vấn khớp theo cả hai chiều. Bản thân relationship vẫn có node bắt đầu và node kết thúc.
+**Assuming omitting arrows makes a relationship undirected.** The pattern `(a)-[:FOLLOWS]-(b)` lets the query match in either direction. The relationship itself still has a start node and an end node.
 
-**Tạo hai relationship đối nghịch cho mọi quan hệ.** Với một quan hệ đối xứng, việc lưu hai bản sao có thể làm tăng dữ liệu trùng lặp và khiến việc cập nhật, xóa hoặc đếm quan hệ phức tạp hơn. Hãy xác định rõ liệu hai chiều có phải hai sự kiện riêng hay chỉ là hai góc nhìn của cùng một relationship.
+**Creating two opposing relationships for every relation.** For a symmetric relation, storing two copies can increase duplicate data and make updating, deleting, or counting relationships more complicated. Clarify whether both directions are two distinct events or just two viewpoints of the same relationship.
 
-**Đọc sai `direction` trong entity.** `OUTGOING` không có nghĩa là “đi ra khỏi ứng dụng” hay “đi theo thứ tự truy vấn”. Nó luôn được xác định từ node mà thuộc tính `@Relationship` đang thuộc về.
+**Misreading `direction` on an entity.** `OUTGOING` does not mean “leaving the application” or “following query order.” It is always evaluated from the node to which the `@Relationship` field belongs.
 
-**Dùng tên thuộc tính không thể hiện vai trò.** Các tên như `relatedPeople` thường không cho biết node nào là nguồn hay đích. Tên như `follows`, `followers`, `manager` hoặc `reports` giúp làm rõ góc nhìn của thuộc tính, miễn là nhất quán với mô hình nghiệp vụ.
+**Using field names that hide roles.** Names like `relatedPeople` rarely tell you which node is the source or target. Names like `follows`, `followers`, `manager`, or `reports` clarify the field's perspective, provided they stay consistent with the domain model.
 
-## 8. Tự kiểm tra cách hiểu
+## 8. Self-check
 
-Cho relationship:
+Given the relationship:
 
 ```text
 (Mai:Person) -[:REPORTS_TO]-> (Lan:Person)
 ```
 
-- Muốn tìm người mà Mai báo cáo cho, truy vấn đi từ Mai theo chiều `OUTGOING`.
-- Muốn tìm những người báo cáo cho Lan, truy vấn bắt đầu ở Lan và khớp relationship theo chiều `INCOMING`.
-- Muốn tìm node có quan hệ `REPORTS_TO` với Lan mà chưa quan tâm chiều, có thể dùng mẫu không định hướng; tuy nhiên kết quả cần được diễn giải theo chiều thật của relationship.
+- To find whom Mai reports to, the query goes from Mai in the `OUTGOING` direction.
+- To find who reports to Lan, the query starts at Lan and matches relationships in the `INCOMING` direction.
+- To find nodes related to Lan via `REPORTS_TO` without caring about direction yet, you can use an undirected pattern; however, the results must be interpreted according to the true direction of the relationship.
 
-Ba truy vấn minh họa:
+Three illustrative queries:
 
 ```cypher
-// Người mà Mai báo cáo cho
+// Whom Mai reports to
 MATCH (mai:Person {name: 'Mai'})-[:REPORTS_TO]->(manager:Person)
 RETURN manager;
 
-// Những người báo cáo cho Lan
+// People reporting to Lan
 MATCH (lan:Person {name: 'Lan'})<-[:REPORTS_TO]-(report:Person)
 RETURN report;
 
-// Các node liên hệ với Lan theo một trong hai chiều
+// Nodes connected to Lan in either direction
 MATCH (lan:Person {name: 'Lan'})-[:REPORTS_TO]-(person:Person)
 RETURN person;
 ```
 
-Điểm cần nhớ là mũi tên khi tạo relationship xác định ý nghĩa và chiều của dữ liệu. Mũi tên trong Cypher và `direction` trong Spring Data Neo4j cho biết cách truy vấn hoặc ánh xạ relationship từ góc nhìn của node đang xét. Phân biệt được hai lớp này là nền tảng để thiết kế đồ thị nhất quán và khai thác Neo4j chính xác.
+The key takeaway is that the arrow when creating a relationship defines the data's meaning and direction. Arrows in Cypher and `direction` in Spring Data Neo4j describe how to query or map the relationship from the perspective of the node under consideration. Distinguishing these two layers is foundational for designing consistent graphs and using Neo4j accurately.

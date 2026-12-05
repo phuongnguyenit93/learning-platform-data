@@ -1,36 +1,36 @@
-# @Secured và @RolesAllowed khi được cấu hình hỗ trợ
+# @Secured and @RolesAllowed When Enabled
 
-## 1. Khi nào dùng hai annotation này?
+## 1. When Should You Use These Two Annotations?
 
-Trong chương **Bảo mật phương thức** của module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng spring-security-test trên ứng dụng Servlet và Reactive. Trong Spring Security, ngoài các biểu thức linh hoạt như @PreAuthorize, ứng dụng còn có thể dùng hai kiểu annotation gọn hơn để biểu diễn quyền theo vai trò:
+In the **Method Security** chapter of the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive applications. In Spring Security, alongside flexible expressions such as `@PreAuthorize`, applications can also use two more concise annotation styles to express role-based permissions:
 
-- **@Secured** là annotation riêng của Spring Security, nhận các authority cần có để gọi method.
-- **@RolesAllowed** thuộc chuẩn JSR-250/Jakarta Annotations, mô tả danh sách role được phép gọi method.
+- **`@Secured`** is Spring Security's own annotation accepting the authorities required to invoke a method.
+- **`@RolesAllowed`** belongs to the JSR-250/Jakarta Annotations standard, listing the roles allowed to invoke a method.
 
-Hai annotation phù hợp khi chính sách đơn giản, chẳng hạn “chỉ ADMIN được duyệt” hoặc “ADMIN hay AUDITOR được xem báo cáo”. Chúng không có khả năng biểu đạt đầy đủ các điều kiện phức tạp theo tham số, chủ sở hữu hoặc kết quả trả về như SpEL của @PreAuthorize/@PostAuthorize.
+Both annotations fit simple policies, such as "only ADMIN may approve" or "ADMIN or AUDITOR may view reports." They cannot express complex conditions involving parameters, ownership, or return values the way SpEL in `@PreAuthorize`/`@PostAuthorize` does.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Bật riêng hỗ trợ @Secured và JSR-250 trong method security.
-- Phân biệt cách ghi authority của @Secured với role name của @RolesAllowed.
-- Dùng @PermitAll và @DenyAll như các annotation JSR-250 đi kèm.
-- Viết test được phép/bị từ chối bằng @WithMockUser và gọi Spring bean thật.
-- Kiểm chứng kết quả qua MockMvc, phân biệt 401, 403 và 200 theo cấu hình HTTP.
-- Nhận biết khác biệt namespace javax/jakarta và giới hạn khi chuyển cấu hình sang WebFlux.
+- Explicitly enable `@Secured` and JSR-250 support in method security.
+- Distinguish how `@Secured` specifies authorities versus how `@RolesAllowed` specifies role names.
+- Use `@PermitAll` and `@DenyAll` as companion JSR-250 annotations.
+- Write allowed/denied tests using `@WithMockUser` against real Spring beans.
+- Verify outcomes via `MockMvc`, distinguishing 401, 403, and 200 according to the HTTP configuration.
+- Recognize `javax`/`jakarta` namespace differences and limitations when moving configurations to WebFlux.
 
-> **Phạm vi phiên bản:** Ví dụ Servlet chính dùng Spring Security 6.x, Spring Boot 3.x và Jakarta Annotations. Spring Security 7.x tiếp tục hỗ trợ các annotation này. Với Spring Security 5.x, kiểm tra API đã resolve; dự án cũ thường dùng @EnableGlobalMethodSecurity. Cấu hình Servlet và Reactive là hai cơ chế khác nhau, không dùng lẫn annotation bật bảo mật.
+> **Version scope:** The main Servlet examples use Spring Security 6.x, Spring Boot 3.x, and Jakarta Annotations. Spring Security 7.x continues to support these annotations. For Spring Security 5.x, check the resolved APIs; older projects often use `@EnableGlobalMethodSecurity`. Servlet and Reactive configurations are two distinct mechanisms; do not mix their security-enabling annotations.
 
-## 2. So sánh @Secured, @RolesAllowed và @PreAuthorize
+## 2. Comparing `@Secured`, `@RolesAllowed`, and `@PreAuthorize`
 
-| Annotation | Thuộc hệ sinh thái | Cách khai báo quyền | Bật hỗ trợ trong Servlet |
+| Annotation | Ecosystem | How permissions are declared | Enabling support in Servlet |
 |---|---|---|---|
-| @Secured | Spring Security | Chuỗi authority so khớp trực tiếp, thường có tiền tố ROLE_ | @EnableMethodSecurity(securedEnabled = true) |
-| @RolesAllowed | JSR-250/Jakarta | Tên role; Spring Security mặc định thêm ROLE_ khi kiểm tra | @EnableMethodSecurity(jsr250Enabled = true) |
-| @PreAuthorize | Spring Security SpEL | Biểu thức role, authority, tham số, bean policy... | Bật mặc định bởi @EnableMethodSecurity |
+| `@Secured` | Spring Security | Literally matched authority strings, often prefixed with `ROLE_` | `@EnableMethodSecurity(securedEnabled = true)` |
+| `@RolesAllowed` | JSR-250/Jakarta | Role names; Spring Security adds `ROLE_` by default when checking | `@EnableMethodSecurity(jsr250Enabled = true)` |
+| `@PreAuthorize` | Spring Security SpEL | Expressions over roles, authorities, parameters, policy beans... | Enabled by default via `@EnableMethodSecurity` |
 
-Spring Security mô tả @Secured là lựa chọn legacy cho authorization. @PreAuthorize được khuyến nghị khi cần biểu đạt chính sách mới hoặc phức tạp hơn. JSR-250 là chuẩn annotation độc lập với Spring, hữu ích khi codebase cần annotation vai trò quen thuộc trong hệ sinh thái Jakarta.
+Spring Security describes `@Secured` as a legacy option for authorization. `@PreAuthorize` is recommended when expressing new or more complex policies. JSR-250 is a Spring-independent annotation standard, useful when a codebase wants familiar role annotations from the Jakarta ecosystem.
 
-Ví dụ cùng một ý định “chỉ admin được duyệt”:
+Example expressing the same intent ("only admin may approve"):
 
 ~~~java
 @Secured("ROLE_ADMIN")
@@ -53,11 +53,11 @@ public void approveWithExpression(String id) {
 }
 ~~~
 
-Các cách viết trên tương ứng với cấu hình role prefix mặc định. Tuy nhiên, cơ chế kiểm tra và cấu hình bật annotation khác nhau; không thay một annotation bằng annotation khác rồi giữ nguyên chuỗi quyền mà chưa kiểm tra.
+The styles above match the default role-prefix configuration. However, the checking mechanism and enablement settings differ; do not swap one annotation for another while keeping the permission string unchanged without verifying.
 
-## 3. Bật hỗ trợ annotation trong Servlet
+## 3. Enabling Annotation Support in Servlet
 
-Một điểm dễ bỏ sót: @EnableMethodSecurity mặc định bật nhóm annotation pre/post, nhưng **không tự bật @Secured hoặc JSR-250**. Hãy cấu hình rõ ràng:
+An easily missed detail: `@EnableMethodSecurity` enables pre/post annotations by default, but **does not automatically enable `@Secured` or JSR-250**. Configure them explicitly:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -72,18 +72,18 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-Hai thuộc tính có ý nghĩa riêng:
+The two attributes have distinct meanings:
 
-- **securedEnabled = true** đăng ký interceptor cho @Secured.
-- **jsr250Enabled = true** đăng ký interceptor cho @RolesAllowed, @PermitAll và @DenyAll.
+- **`securedEnabled = true`** registers the interceptor for `@Secured`.
+- **`jsr250Enabled = true`** registers the interceptor for `@RolesAllowed`, `@PermitAll`, and `@DenyAll`.
 
-Nếu chỉ dùng @Secured thì chỉ cần bật securedEnabled. Nếu chỉ dùng @RolesAllowed hoặc annotation JSR-250 khác thì chỉ cần bật jsr250Enabled. Có thể bật cả hai trong cùng application context nếu dự án thực sự dùng cả hai họ annotation.
+If you only use `@Secured`, only `securedEnabled` is needed. If you only use `@RolesAllowed` or other JSR-250 annotations, only `jsr250Enabled` is needed. Both can be enabled in the same application context if the project genuinely uses both annotation families.
 
-Spring Boot Starter Security không tự bật method-level authorization. Class cấu hình phải được nạp vào application context, service phải là Spring bean và lời gọi cần đi qua proxy/interceptor. Nếu test tự tạo service bằng new, annotation không được áp dụng theo proxy mode thông thường.
+Spring Boot Starter Security does not automatically enable method-level authorization. The configuration class must be loaded into the application context, the service must be a Spring bean, and calls must go through the proxy/interceptor. If a test creates the service with `new`, the annotations are not enforced in standard proxy mode.
 
-### Cấu hình cũ trong Spring Security 5.x
+### Legacy Configuration in Spring Security 5.x
 
-Trong một số dự án Spring Security 5.x, bạn sẽ thấy:
+In some Spring Security 5.x projects, you will encounter:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -98,15 +98,15 @@ public class LegacyMethodSecurityConfig {
 }
 ~~~
 
-@EnableMethodSecurity đã có từ Spring Security 5.6 và là cấu hình hiện đại. Với Spring Security 6/7, dùng @EnableMethodSecurity; tránh mang ví dụ cũ sang phiên bản mới mà không kiểm tra khả năng tương thích.
+`@EnableMethodSecurity` has been available since Spring Security 5.6 and is the modern configuration. For Spring Security 6/7, use `@EnableMethodSecurity`; avoid copying legacy examples into newer versions without checking compatibility.
 
-## 4. Khác biệt quan trọng: authority literal và role prefix
+## 4. Key Difference: Literal Authorities vs. Role Prefix
 
-Đây là chỗ dễ viết sai nhất trong test.
+This is the easiest place to make mistakes in tests.
 
-### 4.1. @Secured so khớp authority
+### 4.1. `@Secured` Matches Authorities
 
-@Secured nhận chuỗi authority cần có. Nếu khai báo:
+`@Secured` accepts the required authority strings. If you declare:
 
 ~~~java
 @Secured("ROLE_ADMIN")
@@ -115,13 +115,13 @@ public String adminDashboard() {
 }
 ~~~
 
-Authentication cần có GrantedAuthority chính xác là ROLE_ADMIN. Vì vậy:
+`Authentication` must carry the exact `GrantedAuthority` `ROLE_ADMIN`. Therefore:
 
-- @WithMockUser(roles = "ADMIN") tạo authority ROLE_ADMIN và phù hợp.
-- @WithMockUser(authorities = "ROLE_ADMIN") cũng phù hợp vì cấp đúng chuỗi.
-- @WithMockUser(authorities = "ADMIN") không phù hợp vì chuỗi thiếu ROLE_.
+- `@WithMockUser(roles = "ADMIN")` creates the `ROLE_ADMIN` authority and matches.
+- `@WithMockUser(authorities = "ROLE_ADMIN")` also matches because it grants the exact string.
+- `@WithMockUser(authorities = "ADMIN")` does not match because the string lacks `ROLE_`.
 
-@Secured cũng có thể kiểm tra authority nghiệp vụ không phải role:
+`@Secured` can also check non-role business authorities:
 
 ~~~java
 @Secured("invoice:approve")
@@ -130,9 +130,9 @@ public String approveInvoice(String id) {
 }
 ~~~
 
-Trong trường hợp này, principal phải có authority invoice:approve. Annotation có tên Secured nhưng không bắt buộc giá trị phải là role; nó kiểm tra các authority được khai báo.
+In this case, the principal must have the `invoice:approve` authority. Even though the annotation is named `Secured`, its values do not have to be roles; it checks the declared authorities.
 
-Nhiều giá trị trong @Secured được hiểu là các lựa chọn được phép: người gọi có một trong các authority phù hợp là đủ. Ví dụ:
+Multiple values in `@Secured` mean alternatives: having any one of the listed authorities is enough. Example:
 
 ~~~java
 @Secured({"ROLE_ADMIN", "ROLE_AUDITOR"})
@@ -141,9 +141,9 @@ public String auditReport() {
 }
 ~~~
 
-### 4.2. @RolesAllowed nhận tên role
+### 4.2. `@RolesAllowed` Accepts Role Names
 
-Với JSR-250, viết tên role không kèm tiền tố mặc định:
+With JSR-250, write the role name without the default prefix:
 
 ~~~java
 import jakarta.annotation.security.RolesAllowed;
@@ -154,11 +154,11 @@ public String adminDashboard() {
 }
 ~~~
 
-Spring Security mặc định ánh xạ tên ADMIN thành authority ROLE_ADMIN. Do đó @WithMockUser(roles = "ADMIN") phù hợp với @RolesAllowed("ADMIN").
+Spring Security maps `ADMIN` to the `ROLE_ADMIN` authority by default. Thus `@WithMockUser(roles = "ADMIN")` matches `@RolesAllowed("ADMIN")`.
 
-Không viết @RolesAllowed("ROLE_ADMIN") trong cấu hình mặc định, vì Spring Security sẽ thêm role prefix ROLE_ và khi đó chuỗi được kiểm tra có thể thành ROLE_ROLE_ADMIN. Chỉ dùng cách ghi khác khi bạn đã chủ động tùy biến role prefix và hiểu chính xác manager đang sử dụng.
+Do not write `@RolesAllowed("ROLE_ADMIN")` under default configuration, because Spring Security prepends the `ROLE_` role prefix and the checked string can become `ROLE_ROLE_ADMIN`. Only write something different if you have explicitly customized the role prefix and understand the exact manager in use.
 
-Nhiều tên role trong @RolesAllowed cũng biểu thị danh sách role được phép:
+Multiple role names in `@RolesAllowed` also represent a list of permitted roles:
 
 ~~~java
 @RolesAllowed({"ADMIN", "AUDITOR"})
@@ -167,30 +167,30 @@ public String auditReport() {
 }
 ~~~
 
-Người có một trong các role được khai báo có thể gọi method. @RolesAllowed mô tả role, nên với quyền kiểu document:read hoặc invoice:approve không có dạng role, hãy cân nhắc @Secured hoặc @PreAuthorize.
+Anyone holding one of the declared roles may invoke the method. Because `@RolesAllowed` describes roles, for non-role permissions like `document:read` or `invoice:approve`, consider `@Secured` or `@PreAuthorize`.
 
-### 4.3. Bảng đối chiếu dữ liệu test
+### 4.3. Test Data Comparison Table
 
-| Cấu hình method | Authentication trong test | Kết quả |
+| Method configuration | Authentication in test | Outcome |
 |---|---|---|
-| @Secured("ROLE_ADMIN") | @WithMockUser(roles = "ADMIN") | Cho phép |
-| @Secured("ROLE_ADMIN") | @WithMockUser(authorities = "ADMIN") | Từ chối |
-| @Secured("invoice:approve") | @WithMockUser(authorities = "invoice:approve") | Cho phép |
-| @RolesAllowed("ADMIN") | @WithMockUser(roles = "ADMIN") | Cho phép |
-| @RolesAllowed("ADMIN") | @WithMockUser(authorities = "ROLE_ADMIN") | Cho phép |
-| @RolesAllowed("ADMIN") | @WithMockUser(authorities = "ADMIN") | Từ chối với role prefix mặc định |
-| @RolesAllowed({"ADMIN", "AUDITOR"}) | @WithMockUser(roles = "AUDITOR") | Cho phép |
+| `@Secured("ROLE_ADMIN")` | `@WithMockUser(roles = "ADMIN")` | Allowed |
+| `@Secured("ROLE_ADMIN")` | `@WithMockUser(authorities = "ADMIN")` | Denied |
+| `@Secured("invoice:approve")` | `@WithMockUser(authorities = "invoice:approve")` | Allowed |
+| `@RolesAllowed("ADMIN")` | `@WithMockUser(roles = "ADMIN")` | Allowed |
+| `@RolesAllowed("ADMIN")` | `@WithMockUser(authorities = "ROLE_ADMIN")` | Allowed |
+| `@RolesAllowed("ADMIN")` | `@WithMockUser(authorities = "ADMIN")` | Denied under default role prefix |
+| `@RolesAllowed({"ADMIN", "AUDITOR"})` | `@WithMockUser(roles = "AUDITOR")` | Allowed |
 
-Thuộc tính roles và authorities của @WithMockUser phục vụ hai cách tạo GrantedAuthority khác nhau. Khi dùng roles, Spring Test tự thêm ROLE_. Khi dùng authorities, chuỗi được giữ nguyên. Không khai báo cả hai với các giá trị khác rỗng trong cùng một @WithMockUser.
+The `roles` and `authorities` attributes of `@WithMockUser` serve two different ways of building `GrantedAuthority`. With `roles`, Spring Test prepends `ROLE_`. With `authorities`, the string is kept verbatim. Do not specify non-empty values for both attributes in the same `@WithMockUser`.
 
-## 5. Annotation JSR-250 bổ sung: @PermitAll và @DenyAll
+## 5. Additional JSR-250 Annotations: `@PermitAll` and `@DenyAll`
 
-Khi đã bật jsr250Enabled, Spring Security cũng hỗ trợ hai annotation JSR-250:
+When `jsr250Enabled` is turned on, Spring Security also supports two companion JSR-250 annotations:
 
-- **@PermitAll** cho phép mọi caller gọi method theo chính sách method security.
-- **@DenyAll** từ chối mọi caller, kể cả principal có role quản trị.
+- **`@PermitAll`** allows any caller to invoke the method under the method security policy.
+- **`@DenyAll`** denies every caller, including principals with administrative roles.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.annotation.security.DenyAll;
@@ -223,42 +223,42 @@ public class Jsr250Operations {
 }
 ~~~
 
-@PermitAll chỉ mô tả quyết định ở tầng method. Nếu request HTTP vẫn bị URL rule, authentication entry point hoặc filter khác chặn, caller không nhất thiết truy cập được endpoint. Ngược lại, @DenyAll có thể hữu ích khi method cần bị khóa có chủ đích trong khi vẫn giữ lại implementation để tham chiếu hoặc phục vụ một luồng khác.
+`@PermitAll` only describes the decision at the method layer. If an HTTP request is still blocked by a URL rule, an authentication entry point, or another filter, callers will not necessarily reach the endpoint. Conversely, `@DenyAll` can be useful when a method must be intentionally locked down while keeping its implementation for reference or another flow.
 
-Không nhầm @PermitAll với @PreAuthorize("permitAll") trong mọi khía cạnh cấu hình; chúng thuộc các annotation/interceptor khác nhau. Nếu dùng nhiều loại method-security annotation trong một ứng dụng, hãy quy định rõ convention và tránh đặt nhiều họ annotation lên cùng một method để tạo các điều kiện khó hiểu.
+Do not confuse `@PermitAll` with `@PreAuthorize("permitAll")` in every configuration detail; they belong to different annotations and interceptors. If an application uses multiple kinds of method-security annotations, establish clear conventions and avoid stacking multiple annotation families onto the same method in ways that create confusing conditions.
 
-## 6. Namespace javax và jakarta của @RolesAllowed
+## 6. `javax` vs. `jakarta` Namespaces for `@RolesAllowed`
 
-Tên annotation vẫn là RolesAllowed, nhưng package phụ thuộc thế hệ Jakarta/Java EE mà ứng dụng dùng:
+The annotation name remains `RolesAllowed`, but its package depends on the Jakarta/Java EE generation your application uses:
 
-| Nền tảng thường gặp | Import |
+| Common platform | Import |
 |---|---|
-| Spring Boot 3.x / Spring Framework 6.x / Spring Security 6.x | jakarta.annotation.security.RolesAllowed |
-| Dự án Spring Boot 2.x / Spring Security 5.x còn dùng Java EE namespace | javax.annotation.security.RolesAllowed |
+| Spring Boot 3.x / Spring Framework 6.x / Spring Security 6.x | `jakarta.annotation.security.RolesAllowed` |
+| Spring Boot 2.x / Spring Security 5.x projects still using Java EE namespace | `javax.annotation.security.RolesAllowed` |
 
-Ví dụ import hiện đại:
+Modern import example:
 
 ~~~java
 import jakarta.annotation.security.RolesAllowed;
 ~~~
 
-Ví dụ import cũ:
+Legacy import example:
 
 ~~~java
 import javax.annotation.security.RolesAllowed;
 ~~~
 
-Không trộn hai package trong cùng một application context. Đây là hai class khác nhau dù cùng tên annotation. Nếu compiler không tìm thấy jakarta.annotation.security.RolesAllowed, kiểm tra dependency Jakarta Annotations; tùy dependency management của ứng dụng, có thể cần khai báo jakarta.annotation:jakarta.annotation-api. Với dự án Spring Security 5.x dùng javax, hãy giữ namespace tương ứng và đối chiếu phiên bản API.
+Do not mix both packages in the same application context. They are two distinct classes even though they share the same annotation name. If the compiler cannot find `jakarta.annotation.security.RolesAllowed`, check the Jakarta Annotations dependency; depending on your application's dependency management, you may need `jakarta.annotation:jakarta.annotation-api`. For Spring Security 5.x projects using `javax`, keep the corresponding namespace and check API versions.
 
-@Secured không thay đổi package theo chuyển đổi javax/jakarta:
+`@Secured` does not change packages across the `javax`/`jakarta` transition:
 
 ~~~java
 import org.springframework.security.access.annotation.Secured;
 ~~~
 
-## 7. Tổ chức service để kiểm thử
+## 7. Organizing Services for Testing
 
-Tách ví dụ thành hai service để mỗi họ annotation có cấu hình và test rõ ràng.
+Split the example into two services so each annotation family has clear configuration and tests.
 
 ~~~java
 // LegacyAuthorityService.java
@@ -317,11 +317,11 @@ public class Jsr250Service {
 }
 ~~~
 
-Các method được gọi thông qua bean do Spring inject. Không dùng new LegacyAuthorityService() hoặc new Jsr250Service() trong test để kết luận annotation có hiệu lực, vì như vậy bỏ qua method-security proxy.
+Methods are invoked through Spring-injected beans. Do not use `new LegacyAuthorityService()` or `new Jsr250Service()` in tests to claim annotations work, as doing so bypasses the method-security proxy.
 
-## 8. Kiểm thử trực tiếp bằng @WithMockUser
+## 8. Testing Directly with `@WithMockUser`
 
-Dùng @SpringBootTest để Spring nạp cấu hình method security và hai service thật. Các test dương tính và âm tính:
+Use `@SpringBootTest` so Spring loads the method security configuration and both real services. Positive and negative tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -409,20 +409,20 @@ class LegacyMethodAnnotationsTest {
 }
 ~~~
 
-Các test này chứng minh từng quy tắc độc lập:
+These tests prove each rule independently:
 
-- Test roles = ADMIN xác nhận @Secured("ROLE_ADMIN") và @RolesAllowed("ADMIN") có thể nhận cùng authority ROLE_ADMIN, dù hai annotation dùng cách khai báo khác nhau.
-- Test authorities = ADMIN cố ý tạo chuỗi không có ROLE_ để chứng minh sự khác biệt.
-- Test invoice:approve chứng minh @Secured có thể dùng custom authority, không chỉ role.
-- Test @PermitAll và @DenyAll chứng minh hai annotation JSR-250 có hiệu lực khi jsr250Enabled được bật.
+- The `roles = "ADMIN"` test confirms `@Secured("ROLE_ADMIN")` and `@RolesAllowed("ADMIN")` can accept the same `ROLE_ADMIN` authority, even though the two annotations use different declaration syntax.
+- The `authorities = "ADMIN"` test intentionally creates a string without `ROLE_` to demonstrate the difference.
+- The `invoice:approve` test proves `@Secured` can use custom business authorities, not only roles.
+- The `@PermitAll` and `@DenyAll` tests prove both JSR-250 annotations take effect when `jsr250Enabled` is enabled.
 
-Nếu bỏ securedEnabled hoặc jsr250Enabled trong cấu hình, các test tương ứng không còn chứng minh đúng chính sách; một method có thể được gọi như method bình thường vì interceptor chưa được đăng ký. Vì vậy, **test bị từ chối** là phần bắt buộc, không chỉ test admin thành công.
+If `securedEnabled` or `jsr250Enabled` is omitted from the configuration, the corresponding tests no longer verify the intended policy; a method can be called normally because the interceptor was never registered. Therefore, **denied tests** are mandatory, not just passing admin tests.
 
-## 9. Kiểm thử qua HTTP Servlet bằng MockMvc
+## 9. Testing Over HTTP Servlet with `MockMvc`
 
-Service test chứng minh method interceptor. MockMvc bổ sung kiểm tra controller, filter chain và cách lỗi authorization được ánh xạ sang HTTP.
+Service tests verify the method interceptor. `MockMvc` adds verification of the controller, filter chain, and how authorization errors are mapped to HTTP responses.
 
-Controller gọi service:
+Controller calling the services:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -460,7 +460,7 @@ public class LegacyAuthorizationController {
 }
 ~~~
 
-Để cô lập method authorization trong bài thực hành, cấu hình HTTP Basic và cho phép request tới controller:
+To isolate method authorization in this exercise, configure HTTP Basic and allow requests to reach the controller:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -484,9 +484,9 @@ public class DemoHttpSecurityConfig {
 }
 ~~~
 
-Cấu hình permitAll() toàn cục chỉ nhằm làm rõ lớp method security trong bài học. Ứng dụng thực tế vẫn cần quy tắc URL, xác thực, CSRF và xử lý lỗi phù hợp.
+Global `permitAll()` only serves to highlight the method security layer in this lesson. Real applications still need proper URL rules, authentication, CSRF, and error handling.
 
-Test MockMvc với Spring Boot 3.x:
+`MockMvc` test with Spring Boot 3.x:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -546,19 +546,19 @@ class LegacyMethodAnnotationsHttpTest {
 }
 ~~~
 
-Các status trong ví dụ phụ thuộc HTTP Basic và cấu hình filter chain đã nêu:
+The statuses in the example depend on HTTP Basic and the filter chain configuration shown:
 
-- **200 OK**: principal có authority phù hợp, method được gọi.
-- **403 Forbidden**: principal đã được xác thực nhưng thiếu authority/role.
-- **401 Unauthorized**: caller chưa xác thực; HTTP Basic entry point yêu cầu xác thực khi method security từ chối anonymous.
+- **200 OK**: the principal has a matching authority, and the method is invoked.
+- **403 Forbidden**: the principal is authenticated but lacks the required authority/role.
+- **401 Unauthorized**: the caller is unauthenticated; the HTTP Basic entry point challenges for authentication when method security denies an anonymous caller.
 
-Nếu ứng dụng dùng form login, entry point có thể redirect thay vì trả 401. Nếu URL rule chặn request trước controller, 403 có thể đến từ filter chain chứ không phải @Secured/@RolesAllowed. Vì vậy hãy kết hợp test trực tiếp service thật với test HTTP. Khi dùng @WebMvcTest và thay service bằng mock, test controller không còn chứng minh annotation trên service thật.
+If the application uses form login, the entry point may redirect instead of returning 401. If a URL rule blocks the request before reaching the controller, 403 may originate from the filter chain rather than `@Secured`/`@RolesAllowed`. Therefore, combine direct tests against the real service with HTTP tests. When using `@WebMvcTest` and replacing the service with a mock, controller tests no longer prove annotations on the real service.
 
-## 10. JWT, OAuth2 và OIDC: annotation kiểm tra authorities đã được cấp
+## 10. JWT, OAuth2, and OIDC: Annotations Check Granted Authorities
 
-@Secured và @RolesAllowed không đọc trực tiếp claim JWT. Chúng kiểm tra GrantedAuthority trong Authentication. Vì thế, khi dùng resource server, cần bảo đảm converter tạo đúng authority mà annotation đòi hỏi.
+`@Secured` and `@RolesAllowed` do not read JWT claims directly. They inspect `GrantedAuthority` instances on `Authentication`. Thus, when using a resource server, ensure the converter produces the exact authorities required by the annotations.
 
-Ví dụ method:
+Example method:
 
 ~~~java
 @Secured("ROLE_ADMIN")
@@ -567,7 +567,7 @@ public String approve() {
 }
 ~~~
 
-Nếu converter JWT tạo authority ROLE_ADMIN, có thể kiểm tra qua MockMvc:
+If the JWT converter produces the `ROLE_ADMIN` authority, it can be tested with `MockMvc`:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -582,13 +582,13 @@ mvc.perform(get("/legacy/secured")
     .andExpect(status().isOk());
 ~~~
 
-Đoạn trên cần endpoint thực sự gọi method có @Secured("ROLE_ADMIN"). jwt() tạo Authentication giả lập để kiểm tra authorization; nó không xác minh chữ ký token, issuer, audience hoặc việc gọi identity provider. OAuth2 Login/OIDC Login có helper riêng như oauth2Login() và oidcLogin(); các test đó cũng cần cấp authority phù hợp với annotation.
+The snippet above requires an endpoint that actually invokes the method annotated with `@Secured("ROLE_ADMIN")`. `jwt()` creates a mock `Authentication` to test authorization; it does not verify token signatures, issuer, audience, or identity provider calls. OAuth2 Login/OIDC Login have their own helpers such as `oauth2Login()` and `oidcLogin()`; those tests must also grant authorities matching the annotations.
 
-Một JWT có scope documents.read thường được chuyển thành SCOPE_documents.read, không tự động trở thành ROLE_ADMIN. Nếu endpoint dùng @RolesAllowed("ADMIN"), converter phải cấp ROLE_ADMIN (hoặc role prefix được tùy chỉnh). Hãy kiểm tra authority sau chuyển đổi thay vì giả định tên scope và tên role là một.
+A JWT carrying scope `documents.read` is normally converted to `SCOPE_documents.read`, not automatically turned into `ROLE_ADMIN`. If an endpoint uses `@RolesAllowed("ADMIN")`, the converter must grant `ROLE_ADMIN` (or match your customized role prefix). Verify the authorities produced after conversion rather than assuming scope names and role names are interchangeable.
 
-## 11. WebFlux/Reactive: cấu hình riêng và giới hạn annotation
+## 11. WebFlux/Reactive: Separate Configuration and Annotation Limits
 
-Reactive method security sử dụng Reactor Context và cần phương thức trả về Publisher như Mono hoặc Flux để tích hợp với context. Cấu hình cơ bản:
+Reactive method security uses Reactor Context and requires methods returning a `Publisher` such as `Mono` or `Flux` to integrate with that context. Basic configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -602,11 +602,11 @@ public class ReactiveSecurityConfig {
 }
 ~~~
 
-Trong Spring Security 6.x, Reactive AuthorizationManager mode được bật mặc định; với Spring Security 5.8 có thể gặp cấu hình tường minh useAuthorizationManager = true. Reactive method security có API và interceptor riêng, không dùng @EnableMethodSecurity(securedEnabled = true) như Servlet.
+In Spring Security 6.x, Reactive `AuthorizationManager` mode is enabled by default; in Spring Security 5.8 you may see explicit `useAuthorizationManager = true`. Reactive method security has its own API and interceptors and does not use Servlet's `@EnableMethodSecurity(securedEnabled = true)`.
 
-Tài liệu Reactive 6.5 mô tả AuthorizationManager mode là tương thích JSR-250, nhưng ví dụ Reactive chủ yếu trình bày @PreAuthorize và không cung cấp cờ securedEnabled tương đương của Servlet. Vì vậy, đừng sao chép cấu hình bật @Secured của Servlet sang Reactive hoặc suy luận từ một test Servlet rằng annotation đã được kích hoạt trên WebFlux. Nếu reactive service cần policy role có thể dùng nhất quán, @PreAuthorize("hasRole('ADMIN')") là lựa chọn biểu thức được tài liệu Reactive trình bày trực tiếp; nếu dự án muốn dùng @RolesAllowed, hãy xác minh với đúng phiên bản bằng integration test WebFlux.
+The Reactive 6.5 documentation describes `AuthorizationManager` mode as JSR-250 compatible, yet Reactive examples primarily demonstrate `@PreAuthorize` and do not provide a `securedEnabled` flag equivalent to Servlet. Therefore, do not copy Servlet's `@Secured` enablement configuration to Reactive or infer from a Servlet test that those annotations are active on WebFlux. If a reactive service needs a role policy that works consistently, `@PreAuthorize("hasRole('ADMIN')")` is the expression directly demonstrated in Reactive documentation; if a project wants to use `@RolesAllowed`, verify it against your exact version with a WebFlux integration test.
 
-Ví dụ reactive service dùng policy biểu thức:
+Example reactive service using an expression policy:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -623,7 +623,7 @@ public class ReactiveAdminService {
 }
 ~~~
 
-WebTestClient kiểm chứng đường đi HTTP với reactive mock user:
+`WebTestClient` verifying the HTTP path with a reactive mock user:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -672,46 +672,45 @@ class ReactiveAdminSecurityTest {
 }
 ~~~
 
-Ví dụ cần một controller WebFlux GET /reactive/admin gọi ReactiveAdminService.adminTask() và một SecurityWebFilterChain phù hợp. Test cần nạp đúng ReactiveSecurityConfig và Spring WebFlux application context. WebTestClient gửi request và subscribe Mono, vì vậy có thể quan sát quyết định authorization. Nếu gọi service trực tiếp, dùng StepVerifier trong reactive security context phù hợp.
+The example requires a WebFlux controller `GET /reactive/admin` invoking `ReactiveAdminService.adminTask()` and a matching `SecurityWebFilterChain`. The test must load `ReactiveSecurityConfig` and a Spring WebFlux application context. `WebTestClient` sends the request and subscribes to the `Mono`, allowing observation of the authorization decision. If calling the service directly, use `StepVerifier` in an appropriate reactive security context.
 
-**Phạm vi quan trọng:** đoạn WebFlux trên kiểm thử @PreAuthorize, không khẳng định @Secured đã được bật trong Reactive. Với bài toán cụ thể của @Secured và @RolesAllowed, phần kiểm thử đầy đủ và cấu hình cờ bật ở các mục trước là dành cho Servlet method security; Reactive cần xác nhận hỗ trợ annotation theo release và API riêng.
+**Important scope note:** The WebFlux snippet above tests `@PreAuthorize`, not claiming `@Secured` is enabled in Reactive. For the specific coverage of `@Secured` and `@RolesAllowed`, the full testing and flag configuration in earlier sections apply to Servlet method security; Reactive requires verifying annotation support per release and its own API.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân | Cách kiểm tra |
+| Symptom | Cause | How to check |
 |---|---|---|
-| @Secured có mặt nhưng user sai quyền vẫn gọi được. | Chưa bật securedEnabled hoặc bean không qua Spring proxy. | Kiểm tra @EnableMethodSecurity(securedEnabled = true), inject bean thật và thêm negative test. |
-| @RolesAllowed không có tác dụng. | Chưa bật jsr250Enabled hoặc import sai namespace. | Bật jsr250Enabled, kiểm tra jakarta/javax và dependency. |
-| @Secured("ROLE_ADMIN") từ chối @WithMockUser(roles = "ADMIN"). | Có thể test không gọi bean đã được proxy hoặc quyền thực tế bị thay đổi. | Kiểm tra authorities của Authentication và test trực tiếp service thật. |
-| @Secured("ADMIN") bị từ chối. | @Secured so khớp authority literal; test cấp ROLE_ADMIN. | Dùng @Secured("ROLE_ADMIN") hoặc cấp authority ADMIN có chủ đích. |
-| @RolesAllowed("ROLE_ADMIN") bị từ chối. | Role prefix mặc định thêm ROLE_ thành ROLE_ROLE_ADMIN. | Dùng @RolesAllowed("ADMIN") trong cấu hình mặc định. |
-| Test roles và authorities cho kết quả khác nhau. | roles tự thêm ROLE_; authorities giữ nguyên chuỗi. | Dùng đúng thuộc tính @WithMockUser cho annotation đang kiểm tra. |
-| @PermitAll không truy cập được qua HTTP. | HTTP filter chain vẫn yêu cầu authentication hoặc URL policy khác chặn. | Phân biệt quyết định method với quyết định request-level. |
-| @DenyAll không từ chối trong test. | JSR-250 interceptor chưa được bật hoặc test gọi đối tượng không qua proxy. | Bật jsr250Enabled và gọi bean thật. |
-| Test MockMvc nhận 302 thay vì 401. | Ứng dụng dùng form-login entry point. | Kiểm tra authentication entry point thay vì giả định HTTP Basic. |
-| Test MockMvc nhận 403 nhưng method annotation không chạy. | URL rule/CSRF chặn request trước khi vào service. | Kết hợp test service trực tiếp với test HTTP. |
-| JWT scope không qua @RolesAllowed. | Scope được ánh xạ thành SCOPE_..., không phải ROLE_ADMIN. | Kiểm tra JWT converter và GrantedAuthority thực tế. |
-| Chạy trên WebFlux nhưng annotation Servlet không hoạt động. | Reactive method security dùng cấu hình và interceptor riêng. | Kiểm tra API Reactive của phiên bản; dùng @PreAuthorize nếu cần policy portable. |
+| `@Secured` is present, yet users without permission can still call it. | `securedEnabled` not enabled, or bean bypasses the Spring proxy. | Check `@EnableMethodSecurity(securedEnabled = true)`, inject the real bean, and add negative tests. |
+| `@RolesAllowed` has no effect. | `jsr250Enabled` not enabled, or wrong namespace import. | Enable `jsr250Enabled`, check `jakarta`/`javax`, and inspect dependencies. |
+| `@Secured("ROLE_ADMIN")` denies `@WithMockUser(roles = "ADMIN")`. | Test may not call the proxied bean, or actual authorities were modified. | Inspect `Authentication` authorities and test the real service directly. |
+| `@Secured("ADMIN")` is denied. | `@Secured` matches literal authorities; test grants `ROLE_ADMIN`. | Use `@Secured("ROLE_ADMIN")` or intentionally grant the `ADMIN` authority. |
+| `@RolesAllowed("ROLE_ADMIN")` is denied. | Default role prefix prepends `ROLE_`, producing `ROLE_ROLE_ADMIN`. | Use `@RolesAllowed("ADMIN")` under default configuration. |
+| `roles` and `authorities` tests behave differently. | `roles` automatically prepends `ROLE_`; `authorities` preserves the string verbatim. | Use the matching `@WithMockUser` attribute for the annotation under test. |
+| `@PermitAll` is unreachable over HTTP. | HTTP filter chain still requires authentication or another URL policy blocks it. | Separate method-level decisions from request-level decisions. |
+| `@DenyAll` does not deny in tests. | JSR-250 interceptor not enabled, or test calls an unproxied object. | Enable `jsr250Enabled` and call the real bean. |
+| `MockMvc` test receives 302 instead of 401. | Application uses a form-login entry point. | Inspect the authentication entry point instead of assuming HTTP Basic. |
+| `MockMvc` test receives 403 without running the method annotation. | URL rule/CSRF blocked the request before reaching the service. | Combine direct service tests with HTTP tests. |
+| JWT scope fails `@RolesAllowed`. | Scope maps to `SCOPE_...`, not `ROLE_ADMIN`. | Inspect the JWT converter and actual `GrantedAuthority` instances. |
+| Running on WebFlux, but Servlet annotations do not work. | Reactive method security uses its own configuration and interceptors. | Check your version's Reactive API; use `@PreAuthorize` when portable policies are needed. |
 
-Không gắn @Secured và @RolesAllowed cùng lúc lên một method để mong hai điều kiện tự động kết hợp theo AND. Hai annotation thuộc hai interceptor khác nhau và có thể tạo cấu hình khó dự đoán hoặc xung đột. Nếu cần nhiều điều kiện cùng lúc, hãy biểu đạt rõ bằng một @PreAuthorize, ví dụ hasRole('ADMIN') and hasAuthority('invoice:approve').
+Do not place both `@Secured` and `@RolesAllowed` on the same method expecting two conditions to automatically combine with `AND`. The two annotations belong to different interceptors and can create unpredictable or conflicting setups. If multiple conditions are required simultaneously, express them clearly with a single `@PreAuthorize`, such as `hasRole('ADMIN') and hasAuthority('invoice:approve')`.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Practice Exercises and Completion Criteria
 
-1. Bật @EnableMethodSecurity(securedEnabled = true) và tạo một service có @Secured("ROLE_ADMIN"). Dùng @WithMockUser(roles = "ADMIN") để chứng minh được phép, roles = "USER" để chứng minh bị từ chối.
-2. Thêm @Secured("invoice:approve") và kiểm thử bằng authorities = "invoice:approve". Giải thích vì sao roles = "ADMIN" không tự cấp quyền nghiệp vụ này.
-3. Bật jsr250Enabled = true, tạo @RolesAllowed("ADMIN") và @RolesAllowed({"ADMIN", "AUDITOR"}). Kiểm tra role prefix mặc định qua roles và authorities.
-4. Thêm @PermitAll và @DenyAll. Kiểm tra anonymous được gọi method công khai và cả admin vẫn bị từ chối method đóng.
-5. Tạo MockMvc controller gọi service thật, kiểm tra 200/403/401 với HTTP Basic. Thử thay entry point và giải thích thay đổi phản hồi.
-6. Tạo JWT mock có ROLE_ADMIN rồi kiểm thử endpoint; đổi authority thành SCOPE_documents.read và quan sát kết quả khi policy vẫn đòi role.
-7. Với WebFlux, bật @EnableReactiveMethodSecurity, tạo method trả Mono có @PreAuthorize và dùng WebTestClient kiểm thử role admin/user. Nếu cần @RolesAllowed trên Reactive, xác minh hỗ trợ của release cụ thể thay vì dùng cấu hình Servlet.
-8. So sánh một policy đơn giản bằng @Secured/@RolesAllowed với biểu thức tương đương bằng @PreAuthorize; nêu trường hợp cần tham số hoặc nhiều điều kiện thì biểu thức có lợi hơn.
+1. Enable `@EnableMethodSecurity(securedEnabled = true)` and create a service with `@Secured("ROLE_ADMIN")`. Use `@WithMockUser(roles = "ADMIN")` to prove access is allowed, and `roles = "USER"` to prove access is denied.
+2. Add `@Secured("invoice:approve")` and test with `authorities = "invoice:approve"`. Explain why `roles = "ADMIN"` does not automatically grant this business authority.
+3. Enable `jsr250Enabled = true` and create `@RolesAllowed("ADMIN")` and `@RolesAllowed({"ADMIN", "AUDITOR"})`. Verify the default role prefix behavior using both `roles` and `authorities`.
+4. Add `@PermitAll` and `@DenyAll`. Verify anonymous callers can invoke the public method and even an administrator is denied on the closed method.
+5. Create a `MockMvc` controller calling the real service and verify `200`/`403`/`401` under HTTP Basic. Try swapping the entry point and explain how the response changes.
+6. Create a mock JWT carrying `ROLE_ADMIN` and test the endpoint; change the authority to `SCOPE_documents.read` and observe the outcome while the policy still requires the role.
+7. With WebFlux, enable `@EnableReactiveMethodSecurity`, create a `Mono`-returning method with `@PreAuthorize`, and use `WebTestClient` to test admin/user roles. If `@RolesAllowed` is needed on Reactive, verify support in your specific release rather than relying on Servlet configuration.
+8. Compare a simple policy written with `@Secured`/`@RolesAllowed` against the equivalent `@PreAuthorize` expression; identify cases involving parameters or multiple conditions where expressions are advantageous.
 
-**Tiêu chí hoàn thành:** Người học bật đúng interceptor cho từng annotation, phân biệt chính xác authority literal với role name có tiền tố, và chứng minh được cả ca được phép lẫn bị từ chối bằng bean Spring thật. Test HTTP cần phản ánh filter chain đang cấu hình; test Reactive phải dùng reactive context và WebTestClient đúng stack.
+**Completion criteria:** Learners enable the proper interceptor for each annotation, accurately distinguish literal authorities from prefixed role names, and prove both allowed and denied cases against real Spring beans. HTTP tests must reflect the active filter chain; Reactive tests must use a reactive context and `WebTestClient` appropriate to the stack.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security 6.5 — Servlet Method Security](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html)
 - [Spring Security 6.5 — EnableMethodSecurity API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/config/annotation/method/configuration/EnableMethodSecurity.html)
 - [Spring Security 6.5 — Jsr250AuthorizationManager API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authorization/method/Jsr250AuthorizationManager.html)
 - [Spring Security 6.5 — Reactive Method Security](https://docs.spring.io/spring-security/reference/6.5/reactive/authorization/method.html)
-

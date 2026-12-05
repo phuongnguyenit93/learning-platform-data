@@ -1,12 +1,12 @@
-# Ma trận khả năng: thời hạn, sự kiện, chỉ mục và chính sách lưu của từng repository
+# Capability Matrix: Expiration, Events, Indexes, and Save Policies by Repository
 
-Spring Session cung cấp một API chung để ứng dụng Servlet làm việc với session, trong khi repository quyết định session được lưu ở đâu và những khả năng vận hành nào đi kèm. Hai ứng dụng cùng dùng `HttpSession` có thể có hành vi khác nhau về dọn session hết hạn, tra cứu phiên theo người dùng, phát sự kiện và ghi thay đổi xuống kho dữ liệu, tùy repository được cấu hình.
+Spring Session provides a common API for Servlet applications to work with sessions, while the repository determines where sessions are stored and which operational capabilities accompany them. Two applications both using `HttpSession` can exhibit different behaviors regarding expired-session cleanup, user-based session lookups, event publishing, and flushing changes to the data store depending on the configured repository.
 
-Bài này so sánh các repository thường gặp khi triển khai Spring Session với Redis, JDBC hoặc Map. Trọng tâm là bốn câu hỏi: session hết hạn được xử lý thế nào, repository có phát sự kiện vòng đời không, có thể tìm session theo chỉ mục nào và dữ liệu được ghi xuống kho theo chính sách nào.
+This lesson compares common repositories when deploying Spring Session with Redis, JDBC, or Map. It focuses on four questions: how expired sessions are handled, whether the repository emits lifecycle events, which indexes can be queried, and under what policy data is written to the store.
 
-## 1. API chung và khả năng riêng của repository
+## 1. Shared API and Repository-Specific Capabilities
 
-API nền tảng là `SessionRepository<S extends Session>`. Nó cung cấp các thao tác tạo, lưu, tìm và xóa session:
+The foundational API is `SessionRepository<S extends Session>`. It provides operations to create, save, find, and delete sessions:
 
 ~~~java
 S createSession();
@@ -15,38 +15,38 @@ S findById(String id);
 void deleteById(String id);
 ~~~
 
-Đối tượng `Session` chứa ID, thời điểm tạo, thời điểm truy cập gần nhất, thời gian không hoạt động tối đa và các thuộc tính dạng key-value. Khi `findById` không tìm thấy session hoặc session đã hết hạn, repository trả về `null`.
+A `Session` object holds the ID, creation time, last accessed time, maximum inactive interval, and key-value attributes. When `findById` cannot find a session or the session has expired, the repository returns `null`.
 
-Một số repository còn triển khai `FindByIndexNameSessionRepository`. Giao diện này bổ sung khả năng tìm session theo tên chỉ mục và giá trị chỉ mục; trường hợp phổ biến nhất là tìm các session thuộc một principal bằng `findByPrincipalName`. Không phải mọi `SessionRepository` đều có khả năng tra cứu này.
+Some repositories also implement `FindByIndexNameSessionRepository`. This interface adds the ability to find sessions by index name and index value; the most common case is finding sessions belonging to a principal via `findByPrincipalName`. Not every `SessionRepository` supports this lookup capability.
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` kết nối repository với API `HttpSession`. Phần lớn controller và service nên tiếp tục dùng `HttpSession`; việc inject repository trực tiếp phù hợp hơn cho chức năng quản trị session, chẳng hạn xem các phiên đang hoạt động hoặc đăng xuất một phiên cụ thể.
+In a Servlet application, `SessionRepositoryFilter` connects the repository with the `HttpSession` API. Most controllers and services should continue using `HttpSession`; injecting the repository directly is better suited for session administration features, such as viewing active sessions or signing out a specific session.
 
-Điểm cần nhớ là API chung không tự cung cấp TTL, chỉ mục hay sự kiện. Những khả năng đó phụ thuộc implementation và cấu hình của kho dữ liệu.
+Keep in mind that the shared API does not automatically supply TTLs, indexes, or events. Those capabilities depend on the implementation and configuration of the data store.
 
-## 2. Ma trận khả năng của các repository
+## 2. Repository Capability Matrix
 
-| Repository | Thời hạn và dọn dữ liệu | Sự kiện vòng đời | Chỉ mục và tra cứu | Chính sách lưu |
+| Repository | Expiration and Cleanup | Lifecycle Events | Indexes and Lookups | Save Policy |
 |---|---|---|---|---|
-| `MapSessionRepository` | Session có `maxInactiveInterval`; Map được truyền vào phải tự chịu trách nhiệm dọn session hết hạn. Không có hạ tầng dọn dẹp được cấu hình tự động. | Không hỗ trợ `SessionDeletedEvent` hoặc `SessionExpiredEvent`. | Tra cứu theo session ID; implementation này chỉ triển khai `SessionRepository`. | Lưu vào Map khi gọi `save`. Không có cấu hình `FlushMode` hoặc `SaveMode` riêng. |
-| `RedisSessionRepository` | Redis đặt TTL cho key session theo thời gian không hoạt động tối đa. Session hết hạn không được trả về khi tra cứu. | Không hỗ trợ phát session event. | Không tạo chỉ mục phụ; tra cứu chính theo session ID. | Hỗ trợ `FlushMode` và `SaveMode`; mặc định thường là `ON_SAVE` và `ON_SET_ATTRIBUTE`. |
-| `RedisIndexedSessionRepository` | Dùng TTL cùng khóa đánh dấu hết hạn và lịch kiểm tra expiration. Hash session được giữ thêm khoảng 5 phút sau thời điểm hết hạn logic để xử lý sự kiện và dọn tài nguyên. | Hỗ trợ các sự kiện tạo, xóa và hết hạn session thông qua cơ chế message/keyspace notification của Redis. | Mặc định có chỉ mục principal name; có thể cấu hình `IndexResolver` để xây dựng chỉ mục khác. | Hỗ trợ `FlushMode` và `SaveMode`; mặc định thường là `ON_SAVE` và `ON_SET_ATTRIBUTE`. |
-| `JdbcIndexedSessionRepository` | Lưu `MAX_INACTIVE_INTERVAL` và `EXPIRY_TIME` trong bảng session. Job dọn session hết hạn mặc định chạy mỗi phút. | Không hỗ trợ phát session event. | Có chỉ mục theo `SESSION_ID`, `EXPIRY_TIME` và `PRINCIPAL_NAME`; hỗ trợ tra cứu theo principal name. | Hỗ trợ `FlushMode` và `SaveMode`. Thao tác JDBC được thực hiện trong transaction; mặc định propagation là `REQUIRES_NEW`. |
+| `MapSessionRepository` | Sessions have `maxInactiveInterval`; the supplied Map must take responsibility for purging expired sessions. No cleanup infrastructure is auto-configured. | Does not support `SessionDeletedEvent` or `SessionExpiredEvent`. | Lookup by session ID; this implementation only implements `SessionRepository`. | Saves to the Map when `save` is called. No separate `FlushMode` or `SaveMode` configuration. |
+| `RedisSessionRepository` | Redis sets a TTL on the session key based on the maximum inactive interval. Expired sessions are not returned on lookup. | Does not support publishing session events. | Creates no secondary indexes; primary lookup is by session ID. | Supports `FlushMode` and `SaveMode`; defaults are typically `ON_SAVE` and `ON_SET_ATTRIBUTE`. |
+| `RedisIndexedSessionRepository` | Uses TTL together with expiration marker keys and an expiration check schedule. The session hash is retained for roughly 5 minutes past logical expiration to handle events and resource cleanup. | Supports session created, deleted, and expired events via Redis message/keyspace notifications. | Indexes principal name by default; an `IndexResolver` can be configured to build additional indexes. | Supports `FlushMode` and `SaveMode`; defaults are typically `ON_SAVE` and `ON_SET_ATTRIBUTE`. |
+| `JdbcIndexedSessionRepository` | Stores `MAX_INACTIVE_INTERVAL` and `EXPIRY_TIME` in the session table. Expired-session cleanup job runs every minute by default. | Does not support publishing session events. | Indexed on `SESSION_ID`, `EXPIRY_TIME`, and `PRINCIPAL_NAME`; supports lookup by principal name. | Supports `FlushMode` and `SaveMode`. JDBC operations run inside transactions; default propagation is `REQUIRES_NEW`. |
 
-Ma trận cho thấy ba lựa chọn chính có đặc điểm khác nhau:
+The matrix highlights three main choices with distinct characteristics:
 
-- Chọn `RedisSessionRepository` khi ứng dụng chỉ cần lưu và lấy session theo ID, đồng thời muốn dùng TTL của Redis.
-- Chọn `RedisIndexedSessionRepository` khi cần tra cứu session theo principal hoặc cần nhận sự kiện vòng đời để quản lý tài nguyên gắn với session.
-- Chọn `JdbcIndexedSessionRepository` khi muốn lưu session trong cơ sở dữ liệu quan hệ, dùng chỉ mục principal có sẵn và tận dụng transaction cùng công cụ vận hành cơ sở dữ liệu. Cần thiết kế riêng nếu nghiệp vụ yêu cầu sự kiện vòng đời.
+- Choose `RedisSessionRepository` when the application only needs to save and fetch sessions by ID and wants to leverage Redis TTLs.
+- Choose `RedisIndexedSessionRepository` when you need to look up sessions by principal or receive lifecycle events to manage session-bound resources.
+- Choose `JdbcIndexedSessionRepository` when you want to store sessions in a relational database, use the built-in principal index, and leverage database transactions and operational tooling. Design a separate solution if business requirements demand lifecycle events.
 
-`MapSessionRepository` hữu ích cho kiểm thử hoặc ứng dụng đơn giản. Có thể truyền vào một Map phân tán, nhưng khả năng chia sẻ, xóa hết hạn và phát sự kiện khi đó phụ thuộc Map và phần tích hợp bên ngoài; bản thân repository không bổ sung các khả năng này.
+`MapSessionRepository` is useful for testing or simple applications. You can pass in a distributed Map, though sharing, expiration eviction, and event publishing then depend on that Map and external integration; the repository itself does not add those capabilities.
 
-## 3. Thời hạn session và thời điểm dọn dữ liệu
+## 3. Session Expiration and Cleanup Timing
 
-### Thời hạn không hoạt động
+### Inactivity Timeout
 
-`maxInactiveInterval` là khoảng thời gian session có thể không được truy cập trước khi hết hạn. Giá trị mặc định thường là 30 phút. Đây là thời hạn không hoạt động, không phải thời gian sống tuyệt đối kể từ lúc đăng nhập. Request tiếp tục sử dụng session sẽ cập nhật thời điểm truy cập gần nhất và kéo dài thời điểm hết hạn theo chính sách của repository.
+`maxInactiveInterval` is how long a session can remain unaccessed before expiring. The default value is typically 30 minutes. This is an inactivity timeout, not an absolute lifetime since login. Requests that continue using the session update the last accessed timestamp and extend the expiration time according to repository policy.
 
-Có thể đặt thời hạn mặc định ở cấu hình Spring Session hoặc cấu hình Spring Boot tương ứng. Với cấu hình annotation cho Servlet, ví dụ:
+You can set the default timeout in Spring Session configuration or the corresponding Spring Boot properties. With annotation-based Servlet configuration, for example:
 
 ~~~java
 @Configuration
@@ -55,17 +55,17 @@ class SessionConfiguration {
 }
 ~~~
 
-Nếu cần thay đổi thời hạn cho một session cụ thể, API `Session` có thao tác đặt `maxInactiveInterval`. Hãy chọn thời hạn theo rủi ro và trải nghiệm người dùng; session đăng nhập quản trị thường cần chính sách khác session lưu lựa chọn giao diện.
+If you need to adjust the timeout for a specific session, the `Session` API provides an operation to set `maxInactiveInterval`. Choose timeouts according to risk and user experience; administrative login sessions usually require a different policy from sessions storing UI preferences.
 
-### Hết hạn logic và dọn dữ liệu vật lý
+### Logical Expiration vs. Physical Data Cleanup
 
-Hai thời điểm này không nhất thiết trùng nhau. Khi hết hạn logic, repository phải xem session là không còn hợp lệ và không trả về nó. Việc xóa bản ghi hoặc key khỏi kho dữ liệu có thể diễn ra sau đó theo cơ chế cleanup.
+These two moments do not necessarily coincide. Upon logical expiration, the repository must consider the session invalid and refuse to return it. Deleting the record or key from the data store may happen later according to the cleanup mechanism.
 
-**RedisSessionRepository** dựa vào TTL của key session. Khi TTL kết thúc, Redis loại bỏ key. Repository không phát sự kiện vòng đời cho ứng dụng.
+**RedisSessionRepository** relies on the session key's TTL. When the TTL expires, Redis removes the key. The repository does not emit lifecycle events to the application.
 
-**RedisIndexedSessionRepository** cần giữ dữ liệu session đủ lâu để xử lý việc xóa chỉ mục và phát sự kiện. Repository tạo khóa expiration riêng với thời hạn logic; hash session có thể được giữ thêm khoảng 5 phút. `findById` vẫn không trả về session đã hết hạn logic, dù hash có thể còn tồn tại trong khoảng thời gian phục vụ cleanup. Repository cũng theo dõi các thời điểm hết hạn theo từng khoảng phút và có tác vụ nền truy cập các khóa expiration để Redis phát thông báo trong trường hợp key đã hết hạn nhưng chưa được Redis chủ động quét.
+**RedisIndexedSessionRepository** must retain session data long enough to clean up indexes and publish events. The repository creates separate expiration keys with the logical expiration time; the session hash may be kept for roughly 5 additional minutes. `findById` still does not return a logically expired session, even though the hash may temporarily remain for cleanup. The repository also tracks expiration times by minute buckets and runs a background task touching expiration keys so Redis emits notifications when keys have expired without Redis actively scanning them yet.
 
-**JdbcIndexedSessionRepository** ghi thời điểm hết hạn vào cột `EXPIRY_TIME`. Tác vụ cleanup mặc định chạy mỗi phút để xóa các session hết hạn cùng các thuộc tính liên quan. Có thể đổi lịch bằng thuộc tính `cleanupCron` của `@EnableJdbcHttpSession` hoặc cấu hình Spring Boot tương ứng. Ví dụ, biểu thức sau chạy vào đầu mỗi phút:
+**JdbcIndexedSessionRepository** records the expiration timestamp in the `EXPIRY_TIME` column. A cleanup task runs every minute by default to delete expired sessions along with their associated attributes. You can change the schedule via the `cleanupCron` attribute on `@EnableJdbcHttpSession` or the corresponding Spring Boot property. For example, the expression below runs at the top of every minute:
 
 ~~~java
 @Configuration
@@ -77,32 +77,32 @@ class SessionConfiguration {
 }
 ~~~
 
-Tác vụ cleanup chủ yếu quản lý dữ liệu tồn dư trong bảng. Không nên dùng thời điểm job chạy để quyết định quyền truy cập: ứng dụng phải coi session hết hạn là không hợp lệ ngay cả khi dòng dữ liệu chưa được dọn vật lý.
+The cleanup task primarily manages leftover rows in the table. Do not use the job's execution time to make access control decisions: the application must treat expired sessions as invalid even before the row is physically removed.
 
-**MapSessionRepository** không cung cấp job cleanup. Tài liệu API yêu cầu Map được truyền vào chịu trách nhiệm purge session hết hạn. Nếu dùng `ConcurrentHashMap` thông thường, cần tự xây dựng cơ chế dọn dữ liệu hoặc chỉ dùng trong kiểm thử ngắn hạn.
+**MapSessionRepository** provides no cleanup job. Its API documentation specifies that the passed-in Map is responsible for purging expired sessions. If using a standard `ConcurrentHashMap`, build your own cleanup mechanism or limit its use to short-lived tests.
 
-### Cookie không phải TTL của repository
+### Cookies Are Not Repository TTLs
 
-Cookie session quyết định trình duyệt giữ và gửi session ID trong bao lâu. TTL repository quyết định máy chủ còn chấp nhận session đó hay không. Hai cấu hình liên quan nhưng độc lập:
+The session cookie determines how long the browser retains and sends the session ID. The repository TTL determines whether the server still accepts that session. The two settings are related yet independent:
 
-- Cookie còn hạn nhưng session trong Redis/JDBC đã hết hạn: máy chủ không tìm thấy session hợp lệ và luồng xác thực phải xử lý lại.
-- Trình duyệt xóa cookie trước khi session hết hạn: dữ liệu session phía máy chủ có thể còn tồn tại cho đến khi TTL hoặc cleanup loại bỏ.
-- Đặt cookie sống lâu hơn không làm session phía máy chủ sống lâu hơn.
+- Cookie still valid while the session in Redis/JDBC has expired: the server finds no valid session and the authentication flow must handle re-authentication.
+- Browser deletes the cookie before the session expires: server-side session data may remain until TTL or cleanup removes it.
+- Giving the cookie a longer lifetime does not keep the server-side session alive longer.
 
-Khi thiết kế đăng nhập, cần phối hợp thời hạn cookie, timeout của Servlet/Spring Session và chính sách xác thực lại.
+When designing authentication, align cookie lifetime, Servlet/Spring Session timeout, and re-authentication policies.
 
-## 4. Sự kiện vòng đời: repository nào có thể phát?
+## 4. Lifecycle Events: Which Repositories Can Publish Them?
 
-Các sự kiện thường cần quan tâm gồm:
+Events commonly of interest include:
 
-- `SessionCreatedEvent`: session được tạo.
-- `SessionDeletedEvent`: session bị xóa chủ động.
-- `SessionExpiredEvent`: session hết hạn.
-- `SessionDestroyedEvent`: lớp sự kiện tổng quát cho các tình huống session bị hủy; hai sự kiện xóa và hết hạn là các dạng cụ thể.
+- `SessionCreatedEvent`: a session was created.
+- `SessionDeletedEvent`: a session was explicitly deleted.
+- `SessionExpiredEvent`: a session expired.
+- `SessionDestroyedEvent`: general parent event for scenarios where a session is destroyed; the deleted and expired events are concrete subtypes.
 
-Trong nhóm repository của bài này, `RedisIndexedSessionRepository` là lựa chọn hỗ trợ các sự kiện vòng đời. `RedisSessionRepository` và `JdbcIndexedSessionRepository` không hỗ trợ phát session event theo implementation hiện hành. `MapSessionRepository` cũng không phát `SessionDeletedEvent` hoặc `SessionExpiredEvent`.
+Among the repositories in this lesson, `RedisIndexedSessionRepository` is the option supporting lifecycle events. `RedisSessionRepository` and `JdbcIndexedSessionRepository` do not support publishing session events in their current implementations. `MapSessionRepository` also does not publish `SessionDeletedEvent` or `SessionExpiredEvent`.
 
-Có thể lắng nghe sự kiện trong Spring bằng `@EventListener`:
+You can listen for events in Spring using `@EventListener`:
 
 ~~~java
 @Component
@@ -110,47 +110,47 @@ public class SessionLifecycleListener {
 
     @EventListener
     public void onCreated(SessionCreatedEvent event) {
-        // Ghi nhận session mới hoặc cập nhật số liệu vận hành.
+        // Record new session or update operational metrics.
     }
 
     @EventListener
     public void onDeleted(SessionDeletedEvent event) {
-        // Dọn tài nguyên phụ gắn với session bị xóa.
+        // Clean up auxiliary resources attached to the deleted session.
     }
 
     @EventListener
     public void onExpired(SessionExpiredEvent event) {
-        // Dọn tài nguyên phụ gắn với session hết hạn.
+        // Clean up auxiliary resources attached to the expired session.
     }
 }
 ~~~
 
-### Điều kiện để nhận sự kiện từ Redis
+### Prerequisites for Receiving Events from Redis
 
-Với repository indexed, Spring Session đăng ký listener nhận message từ Redis. Để nhận sự kiện xóa và hết hạn, Redis cần bật keyspace notification cho lệnh tổng quát và sự kiện hết hạn. Cấu hình thường dùng là:
+With the indexed repository, Spring Session registers a listener to receive messages from Redis. To receive deletion and expiration events, Redis must enable keyspace notifications for generic commands and expired events. A common configuration is:
 
 ~~~text
 CONFIG SET notify-keyspace-events Egx
 ~~~
 
-Khi dùng annotation cấu hình indexed, Spring Session có thể tự cấu hình các keyspace notification cần thiết nếu Redis cho phép lệnh cấu hình. Với Redis được quản lý hoặc môi trường bảo mật không cho phép lệnh `CONFIG`, ứng dụng có thể cung cấp `ConfigureRedisAction.NO_OP` và nhờ quản trị viên cấu hình notification trên Redis.
+When using the indexed configuration annotation, Spring Session can configure the required keyspace notifications automatically if Redis permits the configuration command. On managed Redis or hardened environments where the `CONFIG` command is disallowed, the application can provide `ConfigureRedisAction.NO_OP` and ask administrators to configure notifications on Redis directly.
 
-Không nên coi event hết hạn của Redis là đồng hồ chính xác đến từng giây. Redis không cam kết phát sự kiện ngay đúng thời điểm TTL kết thúc nếu key chưa được truy cập; cơ chế expiration store và tác vụ nền của Spring Session giúp thời điểm phát sự kiện có tính xác định cao hơn. Trong Redis Cluster, cần kiểm tra giới hạn subscription theo node của phiên bản đang dùng, vì sự kiện từ node khác có thể không được listener nhận và chỉ mục liên quan có thể chưa được dọn.
+Do not treat Redis expiration events as a second-accurate clock. Redis does not guarantee emitting an event at the exact moment a TTL ends if the key has not been accessed; Spring Session's expiration store and background task help make event timing more predictable. In Redis Cluster, verify node-level subscription limitations in your version, because events from other nodes may not reach the listener and related indexes might not be cleaned up.
 
-Sự kiện qua Redis Pub/Sub phục vụ xử lý vòng đời, không phải hàng đợi nghiệp vụ bền vững. Listener có thể bị gián đoạn khi ứng dụng mất kết nối. Vì vậy:
+Events delivered over Redis Pub/Sub serve lifecycle handling, not durable business queues. Listeners can miss messages if the application loses connectivity. Therefore:
 
-- Listener nên idempotent: nhận cùng sự kiện nhiều lần không gây sai lệch.
-- Giữ listener ngắn và tránh chạy công việc dài ngay trên luồng nhận message.
-- Không dùng sự kiện session làm bằng chứng duy nhất cho giao dịch, kiểm toán hoặc nghĩa vụ nghiệp vụ.
-- Nếu cần xử lý chắc chắn, hãy ghi trạng thái vào cơ sở dữ liệu hoặc phát sự kiện nghiệp vụ qua outbox/hàng đợi bền vững.
+- Keep listeners idempotent: receiving the same event multiple times must not corrupt state.
+- Keep listeners short and avoid running long work directly on the message-receiving thread.
+- Never rely on session events as the sole proof for transactions, auditing, or business obligations.
+- When guaranteed processing is required, persist state in a database or emit business events via an outbox/durable queue.
 
-## 5. Chỉ mục và tra cứu session
+## 5. Indexes and Session Lookups
 
-### Chỉ mục principal name
+### The Principal Name Index
 
-Một yêu cầu quản trị thường gặp là xem người dùng đang đăng nhập trên bao nhiêu trình duyệt hoặc thiết bị, rồi cho phép đăng xuất một phiên cụ thể. Đây là lý do cần `FindByIndexNameSessionRepository`.
+A frequent administrative requirement is viewing how many browsers or devices a user is logged in on, then letting them sign out a specific session. This is why `FindByIndexNameSessionRepository` exists.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -174,24 +174,24 @@ public class SessionAdministration {
 }
 ~~~
 
-Ví dụ này kiểm tra session ID có thuộc principal trước khi xóa. Trong ứng dụng thực tế, quyền gọi chức năng quản trị và cách xác định principal phải được bảo vệ ở tầng service/controller; không cho phép người dùng gửi một session ID bất kỳ rồi xóa mà không kiểm tra quyền.
+This example checks that the session ID belongs to the principal before deleting it. In real applications, permission to call administrative actions and how the principal is determined must be protected at the service/controller layer; never allow users to submit arbitrary session IDs to delete without authorization checks.
 
-`RedisIndexedSessionRepository` và `JdbcIndexedSessionRepository` triển khai `FindByIndexNameSessionRepository`. `RedisSessionRepository` và `MapSessionRepository` không cung cấp tra cứu theo principal qua API này.
+`RedisIndexedSessionRepository` and `JdbcIndexedSessionRepository` implement `FindByIndexNameSessionRepository`. `RedisSessionRepository` and `MapSessionRepository` do not provide principal lookups through this API.
 
-### Redis: chỉ mục có thể tùy chỉnh
+### Redis: Customizable Indexes
 
-`RedisIndexedSessionRepository` mặc định sử dụng `PrincipalNameIndexResolver` để xây dựng chỉ mục principal name. Repository lưu các tập hợp ID session theo giá trị chỉ mục để có thể tra cứu mà không phải quét toàn bộ session.
+`RedisIndexedSessionRepository` uses `PrincipalNameIndexResolver` by default to build the principal name index. The repository maintains sets of session IDs keyed by index value so lookups avoid scanning every session.
 
-Có thể cấu hình `IndexResolver` riêng khi ứng dụng cần chỉ mục khác, ví dụ mã tenant hoặc một thuộc tính định danh đã được chuẩn hóa. Chỉ mục bổ sung làm tăng số cấu trúc Redis cần cập nhật và dọn dẹp. Chỉ nên tạo chỉ mục cho truy vấn vận hành thực sự cần, không biến mọi thuộc tính session thành một chỉ mục.
+You can configure a custom `IndexResolver` when the application needs another index, such as a tenant ID or a normalized identifier attribute. Extra indexes increase the number of Redis structures that must be updated and cleaned up. Create indexes only for genuinely needed operational queries; do not turn every session attribute into an index.
 
-### JDBC: chỉ mục từ schema quan hệ
+### JDBC: Indexes from the Relational Schema
 
-Schema mặc định của Spring Session JDBC tách dữ liệu session và thuộc tính thành hai bảng:
+Spring Session JDBC's default schema splits session metadata and attributes across two tables:
 
-- `SPRING_SESSION` lưu ID nội bộ, session ID, thời điểm tạo, lần truy cập gần nhất, thời hạn không hoạt động, thời điểm hết hạn và principal name.
-- `SPRING_SESSION_ATTRIBUTES` lưu từng thuộc tính theo session, thường dưới dạng mảng byte đã tuần tự hóa.
+- `SPRING_SESSION` stores the internal primary ID, session ID, creation time, last access time, max inactive interval, expiry time, and principal name.
+- `SPRING_SESSION_ATTRIBUTES` stores each attribute per session, typically as a serialized byte array.
 
-Với PostgreSQL, các chỉ mục mặc định quan trọng có dạng:
+For PostgreSQL, the key default indexes look like:
 
 ~~~sql
 CREATE UNIQUE INDEX SPRING_SESSION_IX1 ON SPRING_SESSION (SESSION_ID);
@@ -199,37 +199,37 @@ CREATE INDEX SPRING_SESSION_IX2 ON SPRING_SESSION (EXPIRY_TIME);
 CREATE INDEX SPRING_SESSION_IX3 ON SPRING_SESSION (PRINCIPAL_NAME);
 ~~~
 
-Chỉ mục `SESSION_ID` giúp tìm một session cụ thể; `EXPIRY_TIME` hỗ trợ cleanup; `PRINCIPAL_NAME` hỗ trợ truy vấn các phiên của người dùng. Bảng thuộc tính có khóa chính kết hợp session nội bộ và tên thuộc tính, nhờ đó mỗi thuộc tính có thể được lưu/cập nhật riêng.
+The `SESSION_ID` index speeds up finding a specific session; `EXPIRY_TIME` supports cleanup; `PRINCIPAL_NAME` supports querying a user's sessions. The attributes table has a composite primary key on the internal session ID and attribute name, allowing individual attributes to be saved/updated separately.
 
-`JdbcIndexedSessionRepository` không tự tạo chỉ mục cho mọi thuộc tính trong `SPRING_SESSION_ATTRIBUTES`. Nếu cần truy vấn theo tenant hoặc thuộc tính tùy chỉnh, phải thiết kế schema và câu SQL tương ứng, hoặc duy trì bảng tra cứu riêng. Không nên giả định rằng việc thêm thuộc tính vào `HttpSession` sẽ tự làm thuộc tính đó có thể truy vấn hiệu quả trong SQL.
+`JdbcIndexedSessionRepository` does not automatically index every attribute inside `SPRING_SESSION_ATTRIBUTES`. If you need queries by tenant or custom attributes, you must design an appropriate schema and SQL queries, or maintain a dedicated lookup table. Do not assume adding an attribute to `HttpSession` makes it efficiently queryable in SQL.
 
-## 6. Chính sách lưu: FlushMode và SaveMode
+## 6. Save Policies: FlushMode and SaveMode
 
-Hai khái niệm này giải quyết hai câu hỏi khác nhau:
+These two concepts address two distinct questions:
 
-- `FlushMode` quyết định **khi nào** thay đổi được ghi xuống kho.
-- `SaveMode` quyết định **những thuộc tính nào** được xem là cần ghi.
+- `FlushMode` decides **when** changes are written to the store.
+- `SaveMode` decides **which attributes** are considered in need of writing.
 
-Các repository Redis và JDBC hỗ trợ cả hai chế độ này. Giá trị mặc định thường là `FlushMode.ON_SAVE` và `SaveMode.ON_SET_ATTRIBUTE`.
+Both Redis and JDBC repositories support these two modes. Defaults are typically `FlushMode.ON_SAVE` and `SaveMode.ON_SET_ATTRIBUTE`.
 
 ### FlushMode
 
-| Chế độ | Hành vi | Khi nào cân nhắc |
+| Mode | Behavior | When to Consider |
 |---|---|---|
-| `ON_SAVE` | Ghi khi `SessionRepository.save(session)` được gọi; trong web request thường là gần thời điểm response được commit. | Lựa chọn mặc định phù hợp với phần lớn request Servlet, giảm số lần ghi. |
-| `IMMEDIATE` | Ghi xuống kho sớm nhất có thể sau thao tác thay đổi session. | Khi cần thay đổi được nhìn thấy sớm hơn giữa các request, chấp nhận thêm thao tác I/O. |
+| `ON_SAVE` | Writes when `SessionRepository.save(session)` is called; in a web request, typically close to when the response is committed. | Suitable default for most Servlet requests, minimizing write round-trips. |
+| `IMMEDIATE` | Writes to the store as soon as possible after a session-mutating operation. | When changes must become visible sooner across requests, accepting extra I/O operations. |
 
-`IMMEDIATE` không tự tạo giao dịch nghiệp vụ nguyên tử. Nó chỉ thay đổi thời điểm ghi session xuống repository. Nếu cần đồng bộ một cập nhật session với thay đổi đơn hàng hoặc thanh toán, phải thiết kế transaction và tính nhất quán ở tầng nghiệp vụ.
+`IMMEDIATE` does not create an atomic business transaction. It only changes when the session is written to the repository. If you must synchronize a session update with an order or payment change, design transactions and consistency at the business layer.
 
 ### SaveMode
 
-| Chế độ | Thuộc tính được ghi | Tác động |
+| Mode | Attributes Written | Impact |
 |---|---|---|
-| `ON_SET_ATTRIBUTE` | Thuộc tính được đặt hoặc thay đổi qua thao tác session. | Ghi ít dữ liệu hơn; giảm nguy cơ request song song ghi đè thuộc tính không liên quan. |
-| `ON_GET_ATTRIBUTE` | Như `ON_SET_ATTRIBUTE`, cộng thêm thuộc tính đã được đọc. | Hữu ích nếu code đọc một object rồi sửa object tại chỗ mà không gọi lại `setAttribute`. |
-| `ALWAYS` | Ghi tất cả thuộc tính mỗi lần lưu. | Đơn giản nhưng tăng lượng ghi và tăng nguy cơ ghi đè thay đổi từ request song song. |
+| `ON_SET_ATTRIBUTE` | Attributes explicitly set or changed via session operations. | Writes less data; reduces the risk of parallel requests overwriting unrelated attributes. |
+| `ON_GET_ATTRIBUTE` | Like `ON_SET_ATTRIBUTE`, plus attributes that were read. | Helpful if code reads an object and mutates it in place without calling `setAttribute` again. |
+| `ALWAYS` | Writes all attributes on every save. | Simple, but increases write volume and raises the risk of overwriting changes from parallel requests. |
 
-Ví dụ: controller lấy một danh sách từ session rồi thêm phần tử vào chính object đó. Với chính sách chỉ theo dõi thao tác set, repository có thể không biết thuộc tính đã thay đổi nếu code không gọi `setAttribute` lại. Cách rõ ràng hơn là tạo giá trị mới hoặc đặt lại thuộc tính sau khi sửa:
+Example: a controller retrieves a list from the session and appends an item to that same object. Under a policy tracking only set operations, the repository may not notice the attribute changed if code does not call `setAttribute` again. A clearer approach is to create a new value or re-set the attribute after modifying it:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -243,9 +243,9 @@ updated.add(itemId);
 session.setAttribute("app.recentItems", updated);
 ~~~
 
-Trong môi trường nhiều request đồng thời, `ON_SET_ATTRIBUTE` thường là điểm bắt đầu tốt. `ON_GET_ATTRIBUTE` và đặc biệt `ALWAYS` có thể làm tăng khả năng một request ghi lại snapshot cũ lên thay đổi mới hơn. Không chế độ lưu nào thay thế khóa, optimistic locking hoặc transaction cho dữ liệu nghiệp vụ cần tính nguyên tử.
+In environments with concurrent requests, `ON_SET_ATTRIBUTE` is usually a good starting point. `ON_GET_ATTRIBUTE` and especially `ALWAYS` increase the chance that one request overwrites newer changes with an older snapshot. No save mode replaces locks, optimistic locking, or transactions for business data requiring atomicity.
 
-### Cấu hình minh họa
+### Illustrative Configuration
 
 Redis indexed:
 
@@ -275,112 +275,112 @@ class JdbcSessionConfiguration {
 }
 ~~~
 
-Trong một ứng dụng Servlet, hãy chọn một repository làm nguồn session chính. Không bật đồng thời hai cấu hình để cùng quản lý một `HttpSession`. Nếu dùng Spring Boot, tên property và cách auto-configure có thể thay đổi theo phiên bản; cần đối chiếu với phiên bản Spring Boot/Spring Session được quản lý trong dependency BOM của dự án.
+In a Servlet application, choose one repository as the primary session source. Do not enable two configurations simultaneously to manage the same `HttpSession`. When using Spring Boot, property names and auto-configuration behavior can vary by version; verify against the Spring Boot/Spring Session versions managed in your project's dependency BOM.
 
-## 7. Chính sách tuần tự hóa và độ bền của dữ liệu
+## 7. Serialization Policies and Data Durability
 
-Chính sách lưu thay đổi không đồng nghĩa với định dạng dữ liệu và độ bền sau sự cố.
+Save policies are not the same as data format and crash durability.
 
 ### Redis
 
-Redis repository lưu mỗi session dưới dạng cấu trúc Redis, thường là hash. Thuộc tính Java cần được tuần tự hóa. Cấu hình mặc định của Spring Session Redis dùng Java serialization; có thể thay bằng `RedisSerializer` riêng thông qua bean có tên `springSessionDefaultRedisSerializer`.
+The Redis repository stores each session as a Redis structure, typically a hash. Java attributes must be serialized. Spring Session Redis's default configuration uses Java serialization; you can substitute a custom `RedisSerializer` via a bean named `springSessionDefaultRedisSerializer`.
 
-Nếu nhiều instance hoặc nhiều ứng dụng cùng đọc session, chúng phải tương thích về serializer, tên lớp và cấu trúc thuộc tính. Đổi class hoặc kiểu dữ liệu khi session cũ vẫn còn có thể làm deserialize thất bại. Namespace riêng giúp tách key giữa các ứng dụng cùng Redis instance.
+If multiple instances or multiple applications read the same sessions, they must stay compatible on serializer, class names, and attribute structure. Changing a class or data type while older sessions remain in the store can cause deserialization failures. Dedicated namespaces isolate keys across applications sharing a Redis instance.
 
-Việc Redis giữ dữ liệu qua restart phụ thuộc cấu hình persistence, replication và chính sách vận hành của Redis như RDB/AOF. Spring Session không tự quyết định các chính sách này.
+Whether Redis preserves data across restarts depends on Redis persistence, replication, and operational policies such as RDB/AOF. Spring Session does not determine these policies itself.
 
 ### JDBC
 
-Mặc định, JDBC repository chuyển thuộc tính thành byte array, thường bằng Java serialization, rồi lưu trong bảng thuộc tính. Có thể tùy biến `ConversionService` để dùng định dạng khác như JSON; nếu dùng kiểu JSON riêng của cơ sở dữ liệu, cần điều chỉnh kiểu cột và câu SQL insert/update tương ứng.
+By default, the JDBC repository converts attributes into byte arrays, typically via Java serialization, and stores them in the attributes table. You can customize `ConversionService` to use another format such as JSON; if using a database-specific JSON column type, adjust column types and insert/update SQL statements accordingly.
 
-Các thao tác JDBC của Spring Session được thực hiện trong transaction. Mặc định transaction propagation là `REQUIRES_NEW`, nhằm tránh bị ảnh hưởng ngoài ý muốn bởi transaction hiện tại, chẳng hạn một transaction chỉ đọc. Điều đó cũng có nghĩa là thay đổi session có thể commit độc lập với transaction nghiệp vụ bao quanh request. Không giả định rằng rollback của giao dịch đơn hàng sẽ tự động rollback mọi thay đổi session.
+Spring Session's JDBC operations execute inside transactions. Default transaction propagation is `REQUIRES_NEW` to avoid unintended interference from an active outer transaction, such as a read-only transaction. This also means session changes can commit independently of the business transaction surrounding the request. Never assume rolling back an order transaction automatically rolls back every session change.
 
-Độ bền cuối cùng phụ thuộc transaction log, replication, backup và chính sách khôi phục của cơ sở dữ liệu.
+Final durability depends on the database's transaction log, replication, backups, and recovery policies.
 
 ### Map
 
-Map chỉ giữ dữ liệu theo khả năng của Map được truyền vào. Với `ConcurrentHashMap` trong bộ nhớ, dữ liệu mất khi tiến trình dừng. Một Map phân tán có thể bổ sung khả năng chia sẻ và lưu trữ, nhưng các đặc tính đó thuộc implementation của Map, không phải cam kết chung của `MapSessionRepository`.
+Map retains data only to the extent supported by the passed-in Map. With an in-memory `ConcurrentHashMap`, data is lost when the process stops. A distributed Map can add sharing and persistence, yet those properties belong to that Map's implementation, not to `MapSessionRepository` as a general guarantee.
 
-## 8. Chọn repository theo yêu cầu vận hành
+## 8. Choosing a Repository by Operational Requirements
 
-| Yêu cầu | Lựa chọn phù hợp để đánh giá | Lý do |
+| Requirement | Suitable Option to Evaluate | Reason |
 |---|---|---|
-| Chỉ cần session chia sẻ giữa nhiều instance và tìm theo session ID | `RedisSessionRepository` | TTL của Redis, cấu trúc đơn giản, không phát sinh chỉ mục phụ. |
-| Cần xem hoặc xóa tất cả session theo người dùng | `RedisIndexedSessionRepository` hoặc `JdbcIndexedSessionRepository` | Cả hai hỗ trợ tra cứu principal name; chọn theo kho dữ liệu và yêu cầu vận hành. |
-| Cần nhận sự kiện tạo, xóa hoặc hết hạn session | `RedisIndexedSessionRepository` | Có cơ chế sự kiện Redis; cần cấu hình notification và chấp nhận đặc tính giao nhận của Pub/Sub. |
-| Muốn session nằm trong cơ sở dữ liệu quan hệ, có thể truy vấn principal và cleanup bằng SQL | `JdbcIndexedSessionRepository` | Có schema, chỉ mục session/principal/expiry và transaction JDBC. |
-| Cần kiểm thử nhanh hoặc chạy một tiến trình đơn giản | `MapSessionRepository` | Ít hạ tầng; phải tự quản lý cleanup nếu cần và không có session events tích hợp. |
-| Cần audit hoặc xử lý nghiệp vụ chắc chắn khi session hết hạn | Thiết kế thêm kho sự kiện bền vững | Không repository nào trong ma trận nên được xem là event log nghiệp vụ bền vững. |
+| Only need sessions shared across instances and looked up by session ID | `RedisSessionRepository` | Redis TTLs, simple structure, no secondary index overhead. |
+| Need to view or delete all sessions by user | `RedisIndexedSessionRepository` or `JdbcIndexedSessionRepository` | Both support principal-name lookups; choose based on data store and operational needs. |
+| Need to receive session created, deleted, or expired events | `RedisIndexedSessionRepository` | Has Redis event mechanism; requires configuring notifications and accepting Pub/Sub delivery characteristics. |
+| Want sessions in a relational database with SQL principal queries and cleanup | `JdbcIndexedSessionRepository` | Provides schema, session/principal/expiry indexes, and JDBC transactions. |
+| Need fast local tests or a simple single-process run | `MapSessionRepository` | Minimal infrastructure; must manage cleanup manually if needed and has no built-in session events. |
+| Need reliable auditing or guaranteed business processing on session expiration | Design an additional durable event store | No repository in this matrix should be treated as a durable business event log. |
 
-Không nên chọn repository chỉ dựa trên tốc độ đọc/ghi. Hãy cân nhắc cả khả năng khôi phục, cách quản trị đăng xuất nhiều thiết bị, chi phí cleanup, khả năng tìm session và những hành động cần thực hiện khi session bị hủy.
+Do not pick a repository solely on read/write speed. Also weigh recovery capabilities, multi-device sign-out administration, cleanup costs, session lookup needs, and actions required when a session is destroyed.
 
-## 9. Kiểm thử và giám sát theo từng khả năng
+## 9. Testing and Monitoring Each Capability
 
-Một bộ kiểm thử tích hợp nên kiểm tra các hành vi thực tế của repository, không chỉ kiểm thử controller với `MockHttpSession`.
+An integration test suite should verify real repository behavior rather than only testing controllers with `MockHttpSession`.
 
-**Kiểm tra thời hạn**
+**Expiration checks**
 
-- Tạo session với timeout ngắn, chờ quá thời hạn và xác nhận `findById` không còn trả session hợp lệ.
-- Với JDBC, xác nhận cleanup xóa cả dòng session và các thuộc tính liên quan sau khi job chạy.
-- Với Redis indexed, phân biệt thời điểm hết hạn logic với thời điểm hash vật lý được dọn.
-- Với Map, xác nhận cơ chế purge do ứng dụng hoặc Map cung cấp thực sự hoạt động.
+- Create a session with a short timeout, wait past expiration, and confirm `findById` no longer returns a valid session.
+- With JDBC, confirm cleanup deletes both the session row and its associated attribute rows after the job runs.
+- With Redis indexed, distinguish logical expiration time from when the physical hash is cleaned up.
+- With Map, confirm the purge mechanism supplied by the application or Map actually works.
 
-**Kiểm tra sự kiện**
+**Event checks**
 
-- Chỉ kỳ vọng các event tích hợp khi dùng repository hỗ trợ event.
-- Với Redis indexed, xác nhận keyspace notification, listener và cấu hình quyền Redis hoạt động trong môi trường triển khai.
-- Mô phỏng listener mất kết nối; bảo đảm nghiệp vụ không phụ thuộc duy nhất vào một event có thể bị bỏ lỡ.
-- Kiểm tra listener xử lý lặp lại an toàn.
+- Expect built-in events only when using a repository that supports events.
+- With Redis indexed, confirm keyspace notifications, listeners, and Redis permissions work in the target environment.
+- Simulate listener disconnection; ensure business logic never depends solely on an event that could be missed.
+- Verify listeners handle duplicate deliveries safely.
 
-**Kiểm tra chỉ mục**
+**Index checks**
 
-- Đăng nhập một principal trên nhiều client và xác nhận truy vấn trả đúng các session.
-- Xóa một session và xác nhận truy vấn principal không còn trả ID đó.
-- Thử session không có principal name để xác nhận hành vi phù hợp.
-- Với chỉ mục tùy chỉnh của Redis, kiểm tra cả cập nhật chỉ mục khi thuộc tính đổi và cleanup khi session bị xóa/hết hạn.
+- Sign in a single principal on multiple clients and confirm lookups return the right sessions.
+- Delete one session and confirm principal queries no longer return that ID.
+- Test a session without a principal name to verify appropriate behavior.
+- With custom Redis indexes, test both index updates when attributes change and cleanup when sessions are deleted/expired.
 
-**Kiểm tra chính sách lưu và đồng thời**
+**Save policy and concurrency checks**
 
-- Kiểm tra thuộc tính được thay đổi bằng `setAttribute` được lưu theo `SaveMode` đã chọn.
-- Nếu code sửa object tại chỗ, xác nhận cách lưu phù hợp hoặc chuyển sang đặt lại thuộc tính.
-- Gửi hai request đồng thời cùng sửa session để quan sát nguy cơ ghi đè.
-- Với JDBC, xác nhận transaction và `FlushMode` theo cấu hình.
-- Với Redis, xác nhận serializer đọc được dữ liệu do instance khác ghi.
+- Verify attributes modified via `setAttribute` are saved according to the selected `SaveMode`.
+- If code mutates objects in place, confirm an appropriate save policy or switch to re-setting the attribute.
+- Send two concurrent requests modifying the same session to observe overwrite risk.
+- With JDBC, verify transactions and `FlushMode` per configuration.
+- With Redis, verify the serializer reads data written by another instance.
 
-Nên theo dõi thời gian đọc/ghi repository, lỗi kết nối Redis/JDBC, lỗi serialize/deserialize, số session hết hạn nhưng chưa cleanup, số lượng session theo principal khi có chỉ mục, lỗi subscription Redis và kích thước dữ liệu session. Không ghi cookie hoặc session ID nguyên vẹn vào log; sử dụng mã tương quan đã được kiểm soát.
+Monitor repository read/write latency, Redis/JDBC connection errors, serialization/deserialization failures, expired sessions pending cleanup, session counts per principal when indexed, Redis subscription errors, and session payload sizes. Never log raw cookies or full session IDs; use controlled correlation identifiers.
 
-## 10. Những điểm cần xác nhận trước khi đưa vào production
+## 10. Checks Before Going to Production
 
-Trước khi triển khai, hãy trả lời các câu hỏi sau:
+Before deploying, answer these questions:
 
-1. Repository đang chạy là loại nào? Kiểm tra bean hoặc cấu hình auto-configuration thực tế, không suy đoán chỉ từ dependency.
-2. Timeout nào đang có hiệu lực? Kiểm tra cấu hình session, thời hạn theo từng session và cookie của trình duyệt.
-3. Dữ liệu hết hạn được dọn bởi TTL, job định kỳ hay Map bên ngoài? Ai chịu trách nhiệm nếu job ngừng chạy?
-4. Có cần tra cứu session theo principal hoặc tiêu chí khác không? Chỉ mục nào đã được tạo và được dọn như thế nào?
-5. Có cần sự kiện vòng đời không? Repository có phát sự kiện không, Redis notification đã bật chưa, và listener có xử lý lặp lại an toàn không?
-6. `FlushMode` và `SaveMode` có phù hợp với kiểu cập nhật thuộc tính và mức đồng thời của ứng dụng không?
-7. Serializer và schema có tương thích giữa các instance trong giai đoạn rolling deployment không?
-8. Redis hoặc cơ sở dữ liệu đã có chính sách persistence, backup, replication và khôi phục phù hợp chưa?
+1. Which repository is actually running? Inspect the actual bean or auto-configuration rather than guessing from dependencies alone.
+2. Which timeout is in effect? Check session config, per-session timeouts, and browser cookies.
+3. Is expired data cleaned up by TTL, a scheduled job, or an external Map? Who gets alerted if the job stops running?
+4. Do you need to look up sessions by principal or other criteria? Which indexes exist and how are they cleaned up?
+5. Are lifecycle events required? Does the repository emit them, are Redis notifications enabled, and are listeners idempotent?
+6. Do `FlushMode` and `SaveMode` match the application's attribute-mutation patterns and concurrency level?
+7. Are serializers and schemas compatible across instances during rolling deployments?
+8. Does Redis or the database have appropriate persistence, backup, replication, and recovery policies?
 
-Một luồng quản lý session theo principal có thể hình dung như sau:
+A principal-based session management flow can be pictured as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Request quản trị session] --> B[FindByIndexNameSessionRepository]
-    B --> C[Tra cứu theo principal name]
-    C --> D{Repository có hỗ trợ chỉ mục?}
-    D -->|Không| E[Không thể dùng API tra cứu principal]
-    D -->|Có| F[Nhận danh sách session ID]
-    F --> G[Kiểm tra quyền và chọn session]
+    A[Session management request] --> B[FindByIndexNameSessionRepository]
+    B --> C[Look up by principal name]
+    C --> D{Does repository support indexes?}
+    D -->|No| E[Cannot use principal lookup API]
+    D -->|Yes| F[Receive list of session IDs]
+    F --> G[Check authorization and select session]
     G --> H[deleteById]
-    H --> I{Repository hỗ trợ event?}
-    I -->|Có: Redis indexed| J[Phát sự kiện xóa]
-    I -->|Không: JDBC indexed| K[Session được xóa qua repository]
+    H --> I{Does repository support events?}
+    I -->|Yes: Redis indexed| J[Publish deletion event]
+    I -->|No: JDBC indexed| K[Session deleted via repository]
 ~~~
 
-Ma trận khả năng giúp chọn đúng repository và xác định phần vận hành phải cấu hình thêm. Với Spring Session, TTL, sự kiện, chỉ mục và chính sách ghi là các đặc tính liên quan nhưng độc lập; cần kiểm tra từng đặc tính theo implementation đang chạy thay vì suy ra từ tên API chung.
+The capability matrix helps choose the right repository and identify the operational pieces requiring extra configuration. In Spring Session, TTLs, events, indexes, and write policies are related yet independent properties; verify each one against the running implementation rather than inferring them from the shared API name.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session API](https://docs.spring.io/spring-session/reference/api.html)
 - [Spring Session Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
@@ -389,4 +389,3 @@ Ma trận khả năng giúp chọn đúng repository và xác định phần v�
 - [JdbcIndexedSessionRepository Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/jdbc/JdbcIndexedSessionRepository.html)
 - [FlushMode Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/FlushMode.html)
 - [SaveMode Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/SaveMode.html)
-

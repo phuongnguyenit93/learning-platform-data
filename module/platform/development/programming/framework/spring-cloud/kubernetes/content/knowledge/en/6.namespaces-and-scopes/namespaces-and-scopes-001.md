@@ -1,48 +1,48 @@
-# Namespace mặc định và cách xác định namespace của ứng dụng
+# Default Namespace and How to Determine the Application Namespace
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Namespace là một phần quan trọng của identity trong Kubernetes. Cùng một tên Service, ConfigMap hoặc Secret có thể tồn tại ở nhiều namespace và đại diện cho những resource khác nhau. Một lệnh kubectl, một Pod và một Kubernetes client có thể có namespace mặc định khác nhau; nếu không xác định rõ phạm vi, ứng dụng dễ đọc nhầm cấu hình, gọi nhầm Service hoặc nhận lỗi NotFound và Forbidden khó giải thích.
+A namespace is an important part of identity in Kubernetes. The same Service, ConfigMap, or Secret name can exist in multiple namespaces and represent different resources. A kubectl command, a Pod, and a Kubernetes client can have different default namespaces; without explicitly defining the scope, an application can easily read the wrong configuration, call the wrong Service, or receive hard-to-explain NotFound and Forbidden errors.
 
-Bài thuộc chương **Namespace và phạm vi** của module **SPRING_CLOUD_KUBERNETES**. Module học tích hợp ứng dụng Spring với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; đồng thời thực hành phân quyền RBAC, cập nhật cấu hình, theo dõi sức khỏe Pod và lựa chọn tính năng Spring Cloud Kubernetes thực sự cần cho triển khai.
+This lesson belongs to the **Namespaces and Scopes** chapter of the **SPRING_CLOUD_KUBERNETES** module. The module covers integrating Spring applications with Kubernetes via DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher, while practicing RBAC authorization, configuration updates, Pod health monitoring, and selecting the Spring Cloud Kubernetes features actually needed for deployment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt namespace mặc định của kubectl, Pod và Kubernetes client.
-- Xác định namespace của ứng dụng đang chạy từ Pod metadata hoặc file được mount.
-- Hiểu phạm vi namespaced và cluster-scoped.
-- Dùng namespace đúng khi gọi Service, ConfigMap, Secret và Kubernetes API.
-- Tránh lỗi do context, namespace, ServiceAccount và RBAC không cùng phạm vi.
-- Thiết kế cấu hình namespace rõ ràng cho Spring Cloud Kubernetes.
+- Distinguish the default namespaces of kubectl, Pod, and Kubernetes client.
+- Determine the namespace of a running application from Pod metadata or mounted files.
+- Understand namespaced and cluster-scoped scopes.
+- Use the correct namespace when calling Service, ConfigMap, Secret, and the Kubernetes API.
+- Avoid errors caused by mismatched scopes across context, namespace, ServiceAccount, and RBAC.
+- Design a clear namespace configuration for Spring Cloud Kubernetes.
 
-## 1. Namespace là gì?
+## 1. What is a Namespace?
 
-Namespace là một phạm vi logic để nhóm và cô lập nhiều resource trong cùng cluster. Một resource namespaced được xác định bởi cặp:
+A namespace is a logical scope for grouping and isolating multiple resources within the same cluster. A namespaced resource is identified by the pair:
 
     namespace + name
 
-Ví dụ:
+For example:
 
     team-a/order-service
     team-b/order-service
 
-Hai Service trên có cùng name nhưng là hai object khác nhau. DNS, RBAC, quota và NetworkPolicy có thể làm hành vi của chúng khác nhau.
+The two Services above have the same name but are two different objects. DNS, RBAC, quotas, and NetworkPolicies can make their behavior different.
 
-Namespace giúp:
+Namespaces help:
 
-- tách môi trường hoặc team;
-- giới hạn quyền bằng Role và RoleBinding;
-- áp quota và limit range;
-- tổ chức Service, Deployment, ConfigMap và Secret;
-- tách log, metric và quy trình vận hành.
+- separate environments or teams;
+- restrict permissions using Roles and RoleBindings;
+- apply quotas and limit ranges;
+- organize Services, Deployments, ConfigMaps, and Secrets;
+- separate logs, metrics, and operational processes.
 
-Namespace không phải một cluster độc lập. Pod ở hai namespace vẫn có thể giao tiếp nếu DNS, NetworkPolicy và quyền ứng dụng cho phép. Namespace cũng không tự mã hóa hoặc bảo vệ Secret; bảo mật còn phụ thuộc RBAC, storage encryption, audit và quy trình credential.
+A namespace is not an independent cluster. Pods in two namespaces can still communicate if DNS, NetworkPolicy, and application permissions allow it. A namespace also does not automatically encrypt or protect Secrets; security also depends on RBAC, storage encryption, auditing, and credential procedures.
 
-## 2. Namespaced và cluster-scoped
+## 2. Namespaced and cluster-scoped
 
-### 2.1. Resource namespaced
+### 2.1. Namespaced resources
 
-Các resource thường namespaced:
+Resources that are typically namespaced:
 
 - Pod;
 - Deployment;
@@ -56,11 +56,11 @@ Các resource thường namespaced:
 - Job;
 - HPA.
 
-Khi gọi API hoặc kubectl, các resource này thường cần namespace. Nếu không chỉ rõ, công cụ dùng namespace mặc định của context hoặc cấu hình client.
+When calling the API or kubectl, these resources usually require a namespace. If not explicitly specified, the tool uses the default namespace from the context or client configuration.
 
-### 2.2. Resource cluster-scoped
+### 2.2. Cluster-scoped resources
 
-Một số resource không thuộc namespace:
+Some resources do not belong to a namespace:
 
 - Node;
 - Namespace;
@@ -69,84 +69,84 @@ Một số resource không thuộc namespace:
 - PersistentVolume;
 - CustomResourceDefinition.
 
-Không thể sửa phạm vi của resource cluster-scoped bằng cách thêm namespace vào URL. RBAC cũng phân biệt Role trong namespace với ClusterRole có thể dùng cho phạm vi rộng hơn.
+You cannot change the scope of a cluster-scoped resource by adding a namespace to the URL. RBAC also distinguishes a Role within a namespace from a ClusterRole that can be used for a broader scope.
 
-### 2.3. Scope của Custom Resource
+### 2.3. Custom Resource Scope
 
-CRD có thể khai báo scope Namespaced hoặc Cluster. Client phải đọc schema CRD hoặc tài liệu resource để biết có truyền namespace hay không. Không suy ra scope chỉ từ tên kind.
+A CRD can declare a Namespaced or Cluster scope. Clients must read the CRD schema or resource documentation to know whether to pass a namespace. Do not infer the scope solely from the kind name.
 
-## 3. Có nhiều loại namespace mặc định
+## 3. Multiple types of default namespaces
 
-Từ mặc định cần được hiểu theo ngữ cảnh:
+The word "default" needs to be understood in context:
 
-| Ngữ cảnh | Namespace được xác định ở đâu | Ảnh hưởng |
+| Context | Where the namespace is determined | Impact |
 | --- | --- | --- |
-| kubectl | kubeconfig context | Lệnh get, describe, logs và apply |
-| Pod | metadata.namespace | Resource workload đang chạy |
-| Service DNS | namespace của Service | Tên phân giải và điểm gọi |
-| ServiceAccount | namespace của Pod và object | Authentication identity |
-| Kubernetes client | in-cluster config, kubeconfig hoặc code | Request API đến namespace nào |
-| Spring config | property hoặc nguồn cấu hình | Integration đọc resource ở đâu |
+| kubectl | kubeconfig context | Commands: get, describe, logs, and apply |
+| Pod | metadata.namespace | Resource of the running workload |
+| Service DNS | namespace of the Service | Resolution name and call target |
+| ServiceAccount | namespace of the Pod and object | Authentication identity |
+| Kubernetes client | in-cluster config, kubeconfig, or code | Which namespace API requests go to |
+| Spring config | property or configuration source | Where the integration reads resources from |
 
-Không được thấy kubectl đang ở namespace team-a rồi kết luận Pod cũng thuộc team-a. Kubectl là công cụ bên ngoài; Pod metadata mới là identity của workload.
+Do not see that kubectl is in namespace team-a and conclude that the Pod also belongs to team-a. kubectl is an external tool; Pod metadata is the workload's identity.
 
-## 4. Namespace mặc định của kubectl
+## 4. Default namespace of kubectl
 
-### 4.1. Context quyết định namespace
+### 4.1. Context determines the namespace
 
-kubectl dùng context trong kubeconfig. Context thường chứa cluster, user và namespace mặc định. Kiểm tra trước khi đọc hoặc thay đổi resource:
+kubectl uses a context in kubeconfig. A context usually contains a cluster, user, and default namespace. Check before reading or modifying resources:
 
     kubectl config current-context
     kubectl config get-contexts
     kubectl config view --minify
 
-Nếu context không có namespace, kubectl thường dùng namespace mặc định theo behavior của lệnh. Vì vậy, runbook nên ghi rõ namespace bằng tùy chọn -n:
+If the context does not have a namespace, kubectl usually uses the default namespace according to the command's behavior. Therefore, runbooks should explicitly specify the namespace using the -n option:
 
     kubectl get pods -n team-a
     kubectl get service inventory -n team-a
 
-### 4.2. Vì sao lệnh không thấy resource?
+### 4.2. Why doesn't the command see the resource?
 
-Lệnh sau có thể không trả về Pod dù Pod tồn tại:
+The following command may return no Pods even though the Pod exists:
 
     kubectl get pods
 
-Nguyên nhân có thể là:
+Possible causes are:
 
-- context đang ở namespace khác;
-- resource thuộc namespace khác;
-- user không có quyền list Pod ở namespace đó;
-- Pod không tồn tại hoặc đã bị xóa.
+- the context is currently in another namespace;
+- the resource belongs to another namespace;
+- the user does not have permission to list Pods in that namespace;
+- the Pod does not exist or has been deleted.
 
-Kiểm tra tất cả namespace chỉ khi user có quyền và phạm vi chẩn đoán cho phép:
+Check all namespaces only when the user has permission and the diagnostic scope allows it:
 
     kubectl get pods --all-namespaces
 
-Trong môi trường nhiều tenant, không nên mặc định yêu cầu quyền xem tất cả namespace chỉ để tiện thao tác.
+In a multi-tenant environment, you should not request permission to view all namespaces by default just for convenience.
 
-### 4.3. Tùy chọn -n
+### 4.3. The -n option
 
-Tùy chọn -n áp dụng cho command đang chạy. Nó không thay đổi namespace của Pod hoặc context lâu dài:
+The -n option applies to the running command. It does not change the Pod's namespace or the persistent context:
 
     kubectl get deployment order-service -n team-a
 
-Đặt -n rõ ràng giúp lệnh có thể đọc lại và giảm rủi ro chạy nhầm context. Khi áp dụng manifest, namespace trong file và namespace trên command cần được kiểm tra cùng nhau.
+Specifying -n explicitly makes commands repeatable and reduces the risk of running against the wrong context. When applying a manifest, the namespace in the file and the namespace on the command need to be checked together.
 
-## 5. Namespace của Pod
+## 5. Namespace of a Pod
 
 ### 5.1. metadata.namespace
 
-Pod namespaced có trường metadata.namespace:
+A namespaced Pod has the metadata.namespace field:
 
     metadata:
       name: order-service-abcde
       namespace: team-a
 
-Nếu manifest không ghi namespace, object có thể được tạo trong namespace mặc định của request hoặc namespace do công cụ triển khai chọn. Không nên bỏ qua field này trong manifest production nếu namespace là một phần của hợp đồng.
+If the manifest does not specify a namespace, the object may be created in the default namespace of the request or the namespace chosen by the deployment tool. Do not omit this field in production manifests if the namespace is part of the contract.
 
 ### 5.2. Downward API
 
-Pod có thể nhận namespace của chính mình qua Downward API:
+A Pod can receive its own namespace via the Downward API:
 
     env:
       - name: POD_NAMESPACE
@@ -154,138 +154,138 @@ Pod có thể nhận namespace của chính mình qua Downward API:
           fieldRef:
             fieldPath: metadata.namespace
 
-Ứng dụng Spring có thể dùng biến này để log context hoặc chọn scope của ConfigMap khi thiết kế cho phép:
+A Spring application can use this variable to log context or select the ConfigMap scope when the design allows:
 
     POD_NAMESPACE=team-a
 
-Không ghi đè namespace bằng giá trị build-time nếu ứng dụng được triển khai ở nhiều namespace. Runtime metadata phản ánh nơi Pod thực sự đang chạy.
+Do not override the namespace with a build-time value if the application is deployed across multiple namespaces. Runtime metadata reflects where the Pod is actually running.
 
 ### 5.3. ServiceAccount namespace file
 
-In-cluster client có thể đọc namespace được mount cùng ServiceAccount theo chính sách cluster. Đường dẫn và cơ chế mount có thể thay đổi theo token projection hoặc runtime, nên dùng helper chính thức hoặc kiểm tra path đã triển khai.
+An in-cluster client can read the namespace mounted along with the ServiceAccount according to cluster policy. The path and mount mechanism may vary depending on token projection or runtime, so use an official helper or verify the deployed path.
 
-File namespace chỉ cho biết Pod namespace. Nó không cấp quyền và không chứng minh ConfigMap hoặc Service cần dùng nằm cùng namespace.
+The namespace file only indicates the Pod namespace. It does not grant permissions and does not prove that the required ConfigMap or Service is in the same namespace.
 
-## 6. Namespace của Service và DNS
+## 6. Namespace of Service and DNS
 
-### 6.1. Tên ngắn trong cùng namespace
+### 6.1. Short name within the same namespace
 
-Nếu Service inventory nằm trong namespace team-a, Pod cùng namespace thường có thể gọi:
+If the inventory Service is in namespace team-a, a Pod in the same namespace can usually call:
 
     http://inventory
 
-DNS resolver của Pod bổ sung search domain theo namespace. Cùng tên ngắn có thể trỏ đến Service khác khi Pod ở namespace khác.
+The Pod's DNS resolver appends search domains based on the namespace. The same short name can point to a different Service when the Pod is in a different namespace.
 
-### 6.2. Gọi sang namespace khác
+### 6.2. Calling across namespaces
 
-Có thể dùng:
+You can use:
 
     http://inventory.team-a
 
-Hoặc tên đầy đủ theo cluster domain:
+Or the fully qualified name according to the cluster domain:
 
     http://inventory.team-a.svc.cluster.local
 
-Cluster domain có thể khác giữa môi trường. Không ghi cứng cluster.local nếu hạ tầng không cam kết giá trị đó.
+The cluster domain can differ between environments. Do not hardcode cluster.local if the infrastructure does not guarantee that value.
 
-### 6.3. Namespace không thay thế NetworkPolicy
+### 6.3. Namespace does not replace NetworkPolicy
 
-DNS phân giải được tên không có nghĩa request được phép đi qua. Cross-namespace call còn phụ thuộc NetworkPolicy, firewall, service mesh, port, protocol và readiness của backend.
+Being able to resolve a DNS name does not mean the request is allowed through. Cross-namespace calls also depend on NetworkPolicy, firewall, service mesh, port, protocol, and backend readiness.
 
-## 7. Namespace của ConfigMap và Secret
+## 7. Namespace of ConfigMap and Secret
 
-ConfigMap và Secret thường namespaced. Pod ở team-a không tự đọc được resource cùng tên ở team-b:
+ConfigMaps and Secrets are typically namespaced. A Pod in team-a cannot automatically read a resource of the same name in team-b:
 
     team-a/order-service-config
     team-b/order-service-config
 
-Nếu ứng dụng cần cấu hình ở namespace khác, cần thiết kế client namespace, ServiceAccount, RoleBinding, NetworkPolicy và phạm vi bảo mật rõ ràng. Đổi tên resource không tạo quyền cross-namespace.
+If the application needs configuration in another namespace, you must design the client namespace, ServiceAccount, RoleBinding, NetworkPolicy, and security scope explicitly. Renaming a resource does not grant cross-namespace permissions.
 
-Reference trong Pod spec thường được resolve trong namespace của Pod:
+References in the Pod spec are normally resolved in the Pod's namespace:
 
     volumes:
       - name: application-config
         configMap:
           name: order-service-config
 
-Resource được tham chiếu ở đây được tìm trong namespace của Pod. Volume reference không tự cross-namespace.
+The resource referenced here is looked up in the Pod's namespace. Volume references do not automatically cross namespaces.
 
-## 8. Namespace và ServiceAccount
+## 8. Namespace and ServiceAccount
 
-ServiceAccount cũng namespaced:
+ServiceAccounts are also namespaced:
 
     serviceAccountName: order-service
 
-Identity đầy đủ thường được biểu diễn như:
+The full identity is typically represented as:
 
     system:serviceaccount:team-a:order-service
 
-RoleBinding ở team-a có thể gán Role cho ServiceAccount team-a. Nếu cần đọc resource team-b, phải xem xét RoleBinding ở team-b hoặc cơ chế quyền rộng hơn theo chính sách. ServiceAccount cùng tên ở team-b không cấp quyền cho identity team-a.
+A RoleBinding in team-a can bind a Role to the team-a ServiceAccount. If it needs to read resources in team-b, you must review a RoleBinding in team-b or a broader permission mechanism according to policy. A ServiceAccount with the same name in team-b does not grant permissions to the team-a identity.
 
-Khi nhận 403, kiểm tra:
+When receiving a 403, check:
 
-1. Pod đang ở namespace nào?
-2. Pod dùng ServiceAccount nào?
-3. RoleBinding gán đúng subject namespace chưa?
-4. Resource đích nằm ở namespace nào?
-5. Rule có resource và verb phù hợp không?
+1. Which namespace is the Pod in?
+2. Which ServiceAccount does the Pod use?
+3. Does the RoleBinding assign the correct subject namespace?
+4. Which namespace is the target resource in?
+5. Does the rule have the appropriate resources and verbs?
 
-Không cấp cluster-admin chỉ vì client cần đọc một ConfigMap khác namespace.
+Do not grant cluster-admin just because a client needs to read one ConfigMap in another namespace.
 
-## 9. Namespace trong Kubernetes client
+## 9. Namespace in the Kubernetes client
 
-Client chạy trong Pod thường lấy API host, CA và ServiceAccount credential từ môi trường hoặc filesystem được mount. Namespace có thể lấy từ metadata của Pod, file namespace hoặc cấu hình explicit.
+A client running inside a Pod typically obtains the API host, CA, and ServiceAccount credentials from the environment or mounted filesystem. The namespace can be obtained from Pod metadata, the namespace file, or explicit configuration.
 
-Ứng dụng cần quyết định:
+The application needs to decide whether to:
 
-- chỉ đọc resource trong namespace hiện tại;
-- đọc một namespace cấu hình cố định;
-- đọc nhiều namespace;
-- đọc resource cluster-scoped.
+- read resources only in the current namespace;
+- read a single fixed configured namespace;
+- read multiple namespaces;
+- read cluster-scoped resources.
 
-Không để client tự suy đoán namespace từ tên Service. Namespace là field riêng và cần được truyền rõ trong API call.
+Do not let the client guess the namespace from the Service name. Namespace is a separate field and needs to be passed explicitly in API calls.
 
-Client chạy ngoài cluster thường dùng kubeconfig context. Namespace mặc định của kubeconfig có thể khác namespace Deployment. Một job CI có thể apply manifest vào namespace được truyền bởi pipeline, còn kubeconfig vẫn có default namespace khác.
+Clients running outside the cluster typically use the kubeconfig context. The kubeconfig default namespace may differ from the Deployment namespace. A CI job may apply manifests into a namespace passed by the pipeline, while kubeconfig still has a different default namespace.
 
-Spring Cloud Kubernetes có thể lấy namespace từ in-cluster metadata, property, client context hoặc implementation mặc định. Tên property và behavior phụ thuộc module và release. Khi cấu hình discovery hoặc config, phải xác định namespace hiệu lực bằng log, metric hoặc request an toàn.
+Spring Cloud Kubernetes can obtain the namespace from in-cluster metadata, properties, client context, or default implementations. Property names and behavior depend on the module and release. When configuring discovery or config, you must verify the effective namespace using logs, metrics, or a safe request.
 
-## 10. Namespace của DiscoveryClient và LoadBalancer
+## 10. Namespace of DiscoveryClient and LoadBalancer
 
-Discovery có thể được giới hạn trong namespace hiện tại hoặc mở rộng theo thiết kế:
+Discovery can be limited to the current namespace or expanded by design:
 
-| Phạm vi | Lợi ích | Chi phí và rủi ro |
+| Scope | Benefits | Costs and risks |
 | --- | --- | --- |
-| Namespace hiện tại | Quyền hẹp, tên service dễ hiểu | Không thấy service ở namespace khác |
-| Một namespace cố định | Hợp đồng rõ cho dependency | Cần cross-namespace RBAC |
-| Nhiều namespace | Hỗ trợ shared platform | Cache, quyền và tên service dễ nhầm |
-| Cluster-wide | Quan sát rộng | Quyền lớn và rủi ro lộ metadata |
+| Current namespace | Narrow permissions, easy-to-understand service names | Cannot see services in other namespaces |
+| Single fixed namespace | Clear contract for dependencies | Requires cross-namespace RBAC |
+| Multiple namespaces | Supports shared platforms | Cache, permissions, and service names are easily confused |
+| Cluster-wide | Broad visibility | Large permissions and risk of metadata exposure |
 
-Nếu hai namespace cùng có Service inventory, discovery multi-namespace cần metadata namespace để không trộn instance. Chỉ service ID inventory là chưa đủ nếu name không unique trên toàn cluster.
+If two namespaces both have an inventory Service, multi-namespace discovery needs namespace metadata so instances are not mixed. The service ID inventory alone is not enough if names are not unique across the cluster.
 
-Chuỗi:
+The string:
 
     http://inventory
 
-có thể là DNS Service trong namespace hiện tại hoặc service ID do DiscoveryClient trả về. Khi đổi namespace của dependency, kiểm tra URL, discovery scope, DNS search domain, NetworkPolicy, RBAC và cache instance cũ.
+can be a Service DNS in the current namespace or a service ID returned by DiscoveryClient. When changing a dependency's namespace, check the URL, discovery scope, DNS search domain, NetworkPolicy, RBAC, and old instance caches.
 
-## 11. Namespace và Configuration Watcher
+## 11. Namespace and Configuration Watcher
 
-Configuration Watcher cần biết resource nào được theo dõi. Nếu watcher quan sát namespace team-a còn ConfigMap nằm team-b, event sẽ không đến trừ khi scope và quyền phù hợp.
+Configuration Watcher needs to know which resources are being watched. If the watcher observes namespace team-a while the ConfigMap is in team-b, events will not arrive unless the scope and permissions match.
 
-Thiết kế cần nêu:
+The design needs to state:
 
-- watcher chạy ở namespace nào;
-- theo dõi ConfigMap và Secret nào;
-- ứng dụng nhận thông báo thuộc namespace nào;
-- Role hoặc ClusterRole cấp list/watch ở đâu;
-- cross-namespace event có được phép về bảo mật không;
-- mỗi replica nhận update bằng cách nào.
+- which namespace the watcher runs in;
+- which ConfigMaps and Secrets are watched;
+- which namespace the applications receiving notifications belong to;
+- where the Role or ClusterRole grants list/watch;
+- whether cross-namespace events are permitted for security;
+- how each replica receives updates.
 
-Tài nguyên cùng tên ở hai namespace có thể phát event khác nhau. Log watcher nên ghi namespace và resource name, nhưng không ghi Secret data.
+Resources with the same name in two namespaces can emit different events. Watcher logs should record the namespace and resource name, but must not log Secret data.
 
-## 12. Namespace, RBAC và phạm vi quyền
+## 12. Namespace, RBAC, and permission scope
 
-Role chỉ mô tả quyền trong một namespace:
+A Role only describes permissions within a single namespace:
 
     apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
@@ -297,27 +297,27 @@ Role chỉ mô tả quyền trong một namespace:
         resources: ["configmaps"]
         verbs: ["get"]
 
-Role trên không cấp quyền đọc ConfigMap team-b. RoleBinding cũng namespaced và cần gán đúng subject. ClusterRoleBinding có phạm vi rộng hơn và chỉ nên dùng khi có yêu cầu rõ.
+The Role above does not grant permission to read team-b ConfigMaps. RoleBindings are also namespaced and must bind the correct subject. ClusterRoleBindings have a broader scope and should only be used when explicitly required.
 
-Kiểm tra quyền theo đúng identity:
+Check permissions against the exact identity:
 
     kubectl auth can-i get configmaps \
       --as=system:serviceaccount:team-a:order-service \
       -n team-a
 
-Và kiểm tra namespace khác nếu use case có cross-namespace:
+And check another namespace if the use case involves cross-namespace access:
 
     kubectl auth can-i get configmaps \
       --as=system:serviceaccount:team-a:order-service \
       -n team-b
 
-Hai câu hỏi có thể cho kết quả khác. Không cấp cluster-admin chỉ vì client cần đọc một ConfigMap khác namespace.
+The two queries can yield different results. Do not grant cluster-admin just because a client needs to read one ConfigMap in another namespace.
 
-## 13. Namespace, quota và manifest
+## 13. Namespace, quota, and manifest
 
-Namespace còn liên quan đến quota và limit range. Pod có thể Pending vì namespace hết quota CPU, memory hoặc số lượng object. Khi điều tra, phân biệt quota namespace với capacity node.
+Namespaces are also tied to quotas and limit ranges. A Pod can be Pending because the namespace has exhausted its CPU, memory, or object count quota. When investigating, distinguish namespace quota from node capacity.
 
-Manifest production nên làm rõ namespace:
+Production manifests should make the namespace explicit:
 
     apiVersion: apps/v1
     kind: Deployment
@@ -325,24 +325,24 @@ Manifest production nên làm rõ namespace:
       name: order-service
       namespace: team-a
 
-Nếu manifest được render theo môi trường, pipeline phải bảo đảm namespace không rỗng và không trỏ nhầm production. Tùy chọn -n của kubectl chỉ áp dụng cho command; nó không thay đổi metadata của Pod hoặc context lâu dài.
+If manifests are rendered per environment, the pipeline must ensure the namespace is non-empty and does not accidentally point to production. kubectl's -n option only applies to the command; it does not change the Pod's metadata or the persistent context.
 
-Không dùng namespace name như một cơ chế bảo mật duy nhất. Credential và policy cần được bảo vệ độc lập.
+Do not rely on the namespace name as the sole security mechanism. Credentials and policies need to be protected independently.
 
-## 14. Quy trình xác định namespace của ứng dụng
+## 14. Process for determining the application's namespace
 
-Khi nhận một Pod hoặc service Spring, làm theo thứ tự:
+When inspecting a Pod or Spring service, follow this order:
 
-1. Xác định cluster và context đang quan sát.
-2. Đọc metadata.namespace của Deployment hoặc Pod.
-3. Đọc serviceAccountName và identity đầy đủ.
-4. Đọc Service, ConfigMap và Secret reference.
-5. Kiểm tra selector và Service endpoint trong đúng namespace.
-6. Kiểm tra discovery hoặc config integration được cấu hình scope nào.
-7. Kiểm tra RoleBinding và resource namespace.
-8. Thực hiện smoke test bằng DNS hoặc service ID đúng phạm vi.
+1. Identify the cluster and context being observed.
+2. Read metadata.namespace of the Deployment or Pod.
+3. Read serviceAccountName and the full identity.
+4. Read Service, ConfigMap, and Secret references.
+5. Check selectors and Service endpoints in the correct namespace.
+6. Check which scope discovery or config integration is configured with.
+7. Check RoleBindings and resource namespaces.
+8. Perform a smoke test using the properly scoped DNS or service ID.
 
-Các lệnh read-only thường dùng:
+Common read-only commands:
 
     kubectl get deployment order-service -n team-a -o yaml
     kubectl get pod -l app=order-service -n team-a -o wide
@@ -351,81 +351,81 @@ Các lệnh read-only thường dùng:
     kubectl get serviceaccount order-service -n team-a
     kubectl get rolebinding -n team-a
 
-Không kết luận từ kubectl context duy nhất. Hãy kiểm tra namespace thực trên object.
+Do not draw conclusions from the kubectl context alone. Inspect the actual namespace on the object.
 
-## 15. Tình huống chẩn đoán
+## 15. Diagnostic scenarios
 
 ### ConfigMap NotFound
 
-Kiểm tra Pod ở namespace nào, ConfigMap tồn tại ở đâu, client lấy namespace từ đâu, tên key có chính xác không và config integration có scope mặc định khác không. Copy tên resource sang cấu hình không tạo quyền cross-namespace.
+Check which namespace the Pod is in, where the ConfigMap exists, where the client obtains its namespace from, whether the key name is exact, and whether the config integration has a different default scope. Copying a resource name into configuration does not grant cross-namespace permissions.
 
-### Discovery không thấy inventory
+### Discovery does not see inventory
 
-Kiểm tra Service namespace, DNS hay service ID, discovery scope, endpoint Ready, quyền list/watch và NetworkPolicy. Service tồn tại ở namespace khác chưa đủ để request hoạt động.
+Check the Service namespace, DNS vs. service ID, discovery scope, Ready endpoints, list/watch permissions, and NetworkPolicy. A Service existing in another namespace is not enough for requests to work.
 
-### 403 khi đọc Secret
+### 403 when reading Secret
 
-Xác định identity theo dạng:
+Identify the identity in the form:
 
     system:serviceaccount:<pod-namespace>:<service-account>
 
-Sau đó kiểm tra RoleBinding tại namespace chứa Secret. Không sửa bằng quyền đọc mọi Secret trong cluster.
+Then check the RoleBinding in the namespace containing the Secret. Do not fix it by granting permission to read all Secrets in the cluster.
 
-### kubectl thấy Pod nhưng ứng dụng không thấy resource
+### kubectl sees the Pod but the application does not see the resource
 
-kubectl user và Pod ServiceAccount là hai danh tính khác nhau. Quyền của kubectl không đại diện cho ServiceAccount của ứng dụng.
+The kubectl user and the Pod ServiceAccount are two different identities. kubectl's permissions do not represent the application's ServiceAccount.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common misconceptions
 
-**Namespace của kubectl là namespace của ứng dụng.** Context chỉ là phạm vi mặc định của lệnh; Pod metadata mới xác định namespace workload.
+**kubectl's namespace is the application's namespace.** The context is only the command's default scope; Pod metadata determines the workload namespace.
 
-**Cùng tên Service nghĩa là cùng endpoint.** Service identity gồm namespace và name.
+**Same Service name means same endpoint.** Service identity includes both namespace and name.
 
-**Biết tên ConfigMap là mount được resource khác namespace.** Reference trong Pod spec thường được resolve trong namespace của Pod.
+**Knowing a ConfigMap name lets you mount a resource from another namespace.** References in a Pod spec are normally resolved within the Pod's namespace.
 
-**DNS thông suốt namespace thì RBAC cũng thông.** DNS và RBAC là hai lớp khác nhau.
+**If DNS works across namespaces, RBAC also works.** DNS and RBAC are two separate layers.
 
-**ServiceAccount cùng tên ở namespace khác là cùng identity.** ServiceAccount namespaced.
+**A ServiceAccount with the same name in another namespace is the same identity.** ServiceAccounts are namespaced.
 
-**ClusterRole luôn cần ClusterRoleBinding.** ClusterRole có thể được bind trong phạm vi namespace bằng RoleBinding tùy thiết kế.
+**A ClusterRole always requires a ClusterRoleBinding.** A ClusterRole can be bound within a namespace scope using a RoleBinding depending on the design.
 
-## 17. Checklist xác định namespace
+## 17. Checklist for determining namespace
 
-- [ ] Cluster và kubectl context đã xác nhận.
-- [ ] Namespace trên Deployment hoặc Pod đã đọc trực tiếp.
-- [ ] ServiceAccount và identity đầy đủ đã xác định.
-- [ ] Service name đi cùng namespace.
-- [ ] ConfigMap và Secret nằm ở namespace dự kiến.
-- [ ] Discovery và watcher có scope rõ.
-- [ ] Role và RoleBinding nằm đúng namespace.
-- [ ] Quyền cross-namespace được cấp có chủ ý.
-- [ ] NetworkPolicy cho phép đúng đường kết nối.
-- [ ] Runbook ghi namespace explicit.
+- [ ] Cluster and kubectl context confirmed.
+- [ ] Namespace on Deployment or Pod read directly.
+- [ ] ServiceAccount and full identity identified.
+- [ ] Service name paired with namespace.
+- [ ] ConfigMap and Secret located in the expected namespace.
+- [ ] Discovery and watcher have clear scopes.
+- [ ] Role and RoleBinding located in the right namespace.
+- [ ] Cross-namespace permissions granted intentionally.
+- [ ] NetworkPolicy allows the intended connection path.
+- [ ] Runbook records explicit namespaces.
 
-## 18. Tự kiểm tra mức độ hiểu
+## 18. Self-check for understanding
 
-**Câu 1: Resource namespaced được định danh thế nào?**
+**Question 1: How is a namespaced resource identified?**
 
-Bằng cặp namespace và name. Cùng name ở hai namespace là hai object khác nhau.
+By the pair of namespace and name. The same name in two namespaces represents two different objects.
 
-**Câu 2: Làm sao biết Pod đang chạy ở namespace nào?**
+**Question 2: How do you know which namespace a Pod is running in?**
 
-Đọc metadata.namespace của Pod hoặc Deployment, hoặc truyền namespace qua Downward API. Không suy ra chỉ từ namespace mặc định của kubectl.
+Read metadata.namespace of the Pod or Deployment, or pass the namespace via the Downward API. Do not infer it solely from kubectl's default namespace.
 
-**Câu 3: Service inventory trong team-a được gọi bằng tên ngắn từ Pod team-b có chắc đúng không?**
+**Question 3: Is calling the inventory Service in team-a by its short name from a Pod in team-b guaranteed to be correct?**
 
-Không. Tên ngắn dùng search domain của namespace hiện tại. Nên dùng tên có namespace hoặc DNS đầy đủ theo thiết kế, rồi kiểm tra NetworkPolicy và endpoint.
+No. A short name uses the current namespace's search domain. You should use a namespaced name or full DNS according to the design, and then verify NetworkPolicy and endpoints.
 
-**Câu 4: Vì sao kubectl đọc được ConfigMap nhưng Pod nhận 403?**
+**Question 4: Why can kubectl read a ConfigMap while the Pod gets a 403?**
 
-Kubectl và Pod dùng hai danh tính khác nhau. Quyền của kubectl không đại diện cho ServiceAccount của ứng dụng.
+kubectl and the Pod use two different identities. kubectl's permissions do not represent the application's ServiceAccount.
 
-**Câu 5: Namespace file của Pod có cấp quyền API không?**
+**Question 5: Does a Pod's namespace file grant API permissions?**
 
-Không. Nó chỉ cung cấp thông tin namespace. Authentication đến từ token hoặc credential, còn quyền do RBAC quyết định.
+No. It only provides namespace information. Authentication comes from the token or credentials, while permissions are determined by RBAC.
 
-## Kết luận
+## Conclusion
 
-Namespace là một phần của phạm vi và identity, không phải một giá trị trang trí trong manifest. Để xác định ứng dụng đang chạy ở đâu, hãy đọc metadata của Pod, ServiceAccount, Service, ConfigMap và Secret; đồng thời phân biệt namespace của kubectl với namespace runtime.
+A namespace is part of scope and identity, not a decorative value in a manifest. To determine where an application is running, inspect the metadata of the Pod, ServiceAccount, Service, ConfigMap, and Secret, while distinguishing the kubectl namespace from the runtime namespace.
 
-Spring Cloud Kubernetes, DiscoveryClient và Kubernetes client chỉ hoạt động đúng khi scope được thiết kế rõ: service ID phân giải trong namespace nào, ConfigMap và Secret được đọc ở đâu, watcher theo dõi resource nào, và ServiceAccount có quyền gì. Ghi namespace explicit, kiểm tra cross-namespace có chủ ý và dùng quyền tối thiểu sẽ làm hệ thống dễ vận hành hơn và tránh nhiều lỗi NotFound, 403, DNS cùng discovery rỗng.
+Spring Cloud Kubernetes, DiscoveryClient, and the Kubernetes client only work properly when scope is clearly designed: which namespace a service ID resolves in, where ConfigMaps and Secrets are read from, which resources the watcher monitors, and what permissions the ServiceAccount has. Writing explicit namespaces, verifying cross-namespace access intentionally, and using least privilege make the system easier to operate and prevent many NotFound, 403, DNS, and empty-discovery issues.

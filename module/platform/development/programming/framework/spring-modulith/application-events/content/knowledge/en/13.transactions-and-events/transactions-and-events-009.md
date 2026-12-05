@@ -1,51 +1,51 @@
-# Isolation trong giao dịch và Application Events của Spring Modulith
+# Transaction Isolation and Spring Modulith Application Events
 
-## 1. Isolation là gì?
+## 1. What Is Isolation?
 
-**Isolation** (tính cô lập giao dịch) là khả năng cơ sở dữ liệu kiểm soát việc một transaction nhìn thấy và tương tác với các thay đổi từ transaction khác. Đây là chữ **I** trong ACID. Trong ứng dụng có nhiều thao tác chạy đồng thời, isolation ảnh hưởng trực tiếp đến tính đúng đắn của số dư, điểm thưởng, tồn kho, đơn hàng và các phép tính dựa trên dữ liệu nhiều hàng.
+**Isolation** is the database's ability to control how one transaction sees and interacts with changes made by concurrent transactions. It is the **I** in ACID. In applications with concurrent operations, isolation directly governs the correctness of balances, reward points, inventory, orders, and multi-row calculations.
 
-Với **Spring Modulith Application Events**, phải phân biệt rõ hai ý nghĩa:
+With **Spring Modulith Application Events**, clearly distinguish two concepts:
 
-1. **Transaction isolation:** các mức `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE`... áp dụng trong phạm vi transaction do database và transaction manager quản lý.
-2. **Sự độc lập của các module/listener:** module `orders` có thể commit đơn hàng rồi các module `notifications`, `loyalty` xử lý sự kiện trong những transaction riêng.
+1. **Transaction isolation:** levels such as `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE`, etc., applied within the transaction managed by the database and transaction manager.
+2. **Independence of modules/listeners:** the `orders` module can commit an order while `notifications` and `loyalty` process the event in separate transactions.
 
-Đây là **hai chiều thiết kế khác nhau**. Listener chạy transaction riêng không có nghĩa nó chia sẻ snapshot dữ liệu với publisher, cũng không đồng nghĩa hệ thống có một distributed transaction.
+These are **two different design dimensions**. A listener running in its own transaction does not mean it shares a data snapshot with the publisher, nor does it mean the system has a distributed transaction.
 
 ~~~mermaid
 flowchart LR
     subgraph T1["T1 — orders"]
-        O["Lưu đơn"] --> P["publishEvent(OrderPlaced)"]
+        O["Save order"] --> P["publishEvent(OrderPlaced)"]
     end
     T1 -->|"Commit"| E(("AFTER_COMMIT"))
-    E --> T2["T2 — loyalty<br/>Ghi điểm"]
-    E --> T3["T3 — notifications<br/>Lưu trạng thái gửi"]
-    E --> T4["T4 — analytics<br/>Cập nhật projection"]
+    E --> T2["T2 — loyalty<br/>Award points"]
+    E --> T3["T3 — notifications<br/>Persist delivery status"]
+    E --> T4["T4 — analytics<br/>Update projection"]
 ~~~
 
-Sơ đồ mô tả luồng khi các consumer sử dụng `@ApplicationModuleListener` sau commit; nó không cam kết thứ tự thực thi giữa các listener.
+This diagram illustrates the flow when consumers use `@ApplicationModuleListener` after commit; it makes no promise about execution order among listeners.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài học thuộc chương **Giao dịch và event**, người học có thể:
+After this lesson in the **Transactions and Events** chapter, you will be able to:
 
-- Nhận diện dirty read, non-repeatable read, phantom read, lost update và write skew.
-- Phân biệt các mức transaction isolation của Spring/JDBC và giới hạn tùy hệ quản trị cơ sở dữ liệu.
-- Cấu hình `@Transactional(isolation = ...)` có xét propagation và Spring proxy.
-- Hiểu dữ liệu listener có thể đọc sau commit và tại sao event payload đôi khi cần snapshot.
-- Kết hợp isolation, optimistic locking, unique constraint, idempotency và Event Publication Registry.
-- Kiểm thử tranh chấp transaction và giám sát các publication xử lý thất bại.
+- Identify dirty reads, non-repeatable reads, phantom reads, lost updates, and write skew.
+- Distinguish Spring/JDBC transaction isolation levels and their database-specific limits.
+- Configure `@Transactional(isolation = ...)` while accounting for propagation and Spring proxies.
+- Understand what data a listener can read after commit and why event payloads sometimes need snapshots.
+- Combine isolation, optimistic locking, unique constraints, idempotency, and the Event Publication Registry.
+- Test transaction contention and monitor failed event publications.
 
-## 2. Tình huống: tạo đơn và cộng điểm ở hai transaction
+## 2. Scenario: Creating an Order and Awarding Points in Two Transactions
 
-Giả sử khách đặt đơn `O-100`. Module `orders` thực hiện:
+Suppose a customer places order `O-100`. The `orders` module performs:
 
-1. Kiểm tra yêu cầu, tính tổng tiền đã chốt.
-2. Lưu order vào database trong transaction **T1**.
-3. Công bố `OrderPlaced(eventId=E-100, orderId=O-100)` trong T1.
-4. T1 commit.
-5. Listener `loyalty` được kích hoạt sau commit và ghi điểm trong transaction **T2**.
+1. Validate request and compute the finalized total.
+2. Save the order to the database inside transaction **T1**.
+3. Publish `OrderPlaced(eventId=E-100, orderId=O-100)` inside T1.
+4. T1 commits.
+5. The `loyalty` listener triggers after commit and awards points inside transaction **T2**.
 
-Trong lúc listener chờ được thực thi, một request khác có thể sửa địa chỉ giao hàng hoặc trạng thái được phép sửa và commit ở transaction **T3**. Nếu T2 đọc order sau đó, nó có thể nhìn thấy trạng thái đã bị T3 thay đổi.
+While the listener is waiting to execute, another request may update the shipping address or a mutable status and commit in transaction **T3**. If T2 reads the order afterward, it may see the state already modified by T3.
 
 ~~~mermaid
 sequenceDiagram
@@ -54,74 +54,74 @@ sequenceDiagram
     participant O as orders / T1
     participant DB as Database
     participant E as Application Events
-    participant U as Request khác / T3
+    participant U as Another request / T3
     participant L as loyalty / T2
 
     C->>O: placeOrder()
     O->>DB: INSERT order O-100
     O->>E: publish OrderPlaced(E-100)
     O->>DB: COMMIT T1
-    E-->>L: Kích hoạt sau commit
+    E-->>L: Triggered after commit
     U->>DB: UPDATE O-100; COMMIT T3
     L->>DB: SELECT O-100
-    DB-->>L: Có thể thấy trạng thái từ T3
-    L->>DB: Ghi điểm; COMMIT T2
+    DB-->>L: May see state from T3
+    L->>DB: Award points; COMMIT T2
 ~~~
 
-Điều quan trọng: **AFTER_COMMIT chỉ nói event listener được kích hoạt sau commit của publisher; nó không đồng nghĩa T2 được đọc snapshot của T1 tại lúc phát event**.
+Crucial insight: **`AFTER_COMMIT` only states that the event listener triggers after the publisher's commit; it does not mean T2 reads T1's snapshot from when the event was emitted**.
 
-Nếu loyalty cần chính xác số tiền tại thời điểm đặt đơn, nên truyền số tiền đã chốt trong event. Nếu loyalty cần trạng thái hiện tại của đơn, truy vấn một API công khai có thể phù hợp hơn. Isolation level không tự quyết định yêu cầu nghiệp vụ này.
+If `loyalty` needs the exact order total at placement time, pass the finalized amount in the event. If `loyalty` needs the order's current state, querying a public API may fit better. The isolation level does not automatically decide this business requirement.
 
-## 3. Các hiện tượng tranh chấp khi transaction chạy đồng thời
+## 3. Concurrency Anomalies Across Concurrent Transactions
 
-### 3.1. Dirty read — đọc dữ liệu chưa commit
+### 3.1. Dirty Read — Reading Uncommitted Data
 
 ~~~text
 T1: BEGIN; UPDATE orders SET status='PAID' WHERE id='O-100';
-T2: SELECT status FROM orders WHERE id='O-100'; -- đọc PAID khi T1 chưa commit
+T2: SELECT status FROM orders WHERE id='O-100'; -- reads PAID while T1 is uncommitted
 T1: ROLLBACK;
 ~~~
 
-T2 đã dựa vào trạng thái chưa bao giờ được commit. Đây là dirty read. `READ_COMMITTED` thường ngăn hiện tượng này; một số hệ quản trị (như PostgreSQL) không cho dirty read ngay cả khi yêu cầu mức `READ_UNCOMMITTED`.
+T2 relied on a state that was never committed. That is a dirty read. `READ_COMMITTED` normally prevents this phenomenon; some engines (such as PostgreSQL) disallow dirty reads even when `READ_UNCOMMITTED` is requested.
 
-### 3.2. Non-repeatable read — cùng hàng, hai lần đọc khác nhau
+### 3.2. Non-Repeatable Read — Same Row, Two Different Reads
 
 ~~~text
 T1: BEGIN; SELECT status FROM orders WHERE id='O-100'; -- CREATED
 T2: BEGIN; UPDATE orders SET status='CANCELLED' ...; COMMIT;
-T1: SELECT status FROM orders WHERE id='O-100';        -- có thể CANCELLED
+T1: SELECT status FROM orders WHERE id='O-100';        -- may be CANCELLED
 T1: COMMIT;
 ~~~
 
-Với `READ_COMMITTED`, câu truy vấn thứ hai có thể thấy commit mới từ transaction khác. `REPEATABLE_READ` được thiết kế để các lần đọc trong một transaction ổn định hơn, nhưng chi tiết phụ thuộc database.
+Under `READ_COMMITTED`, the second query can observe new commits from other transactions. `REPEATABLE_READ` is designed to keep reads within a transaction more stable, though specifics depend on the database.
 
-**Chú ý JPA:** trong cùng persistence context, một entity đã load có thể được trả từ first-level cache. Việc `EntityManager.find` trả cùng object không chứng minh database đang ở `REPEATABLE_READ`; khi kiểm thử DB isolation, cần kiểm soát cache và câu SQL thực sự chạy.
+**JPA note:** within the same persistence context, an already loaded entity may be returned from the first-level cache. `EntityManager.find` returning the same instance does not prove the database is running in `REPEATABLE_READ`; when testing DB isolation, control caching and inspect actual SQL executed.
 
-### 3.3. Phantom read — tập kết quả truy vấn thay đổi
+### 3.3. Phantom Read — Query Result Set Changes
 
 ~~~text
 T1: SELECT COUNT(*) FROM orders WHERE status='NEW'; -- 10
 T2: INSERT INTO orders(status) VALUES('NEW'); COMMIT;
-T1: SELECT COUNT(*) FROM orders WHERE status='NEW'; -- có thể 11
+T1: SELECT COUNT(*) FROM orders WHERE status='NEW'; -- may be 11
 ~~~
 
-T1 nhìn thấy “hàng ma” vì T2 đã thêm một hàng thỏa predicate. Theo phân loại SQL truyền thống, `REPEATABLE_READ` không bắt buộc cấm mọi phantom; nhưng PostgreSQL `REPEATABLE READ` áp dụng snapshot theo transaction nên ngăn dạng phantom này. Phải đánh giá **hệ quản trị đang dùng**, không suy ra chỉ từ tên mức cô lập.
+T1 sees a "phantom row" because T2 inserted a row matching the predicate. Under traditional SQL definitions, `REPEATABLE_READ` does not necessarily forbid all phantoms; however, PostgreSQL `REPEATABLE READ` uses transaction-level snapshots and prevents this phantom form. Evaluate the **specific database engine in use**, rather than guessing from the isolation level name alone.
 
-### 3.4. Lost update — mất cập nhật
+### 3.4. Lost Update
 
-Hai listener hoặc request cùng đọc số điểm ban đầu 100, rồi cộng lần lượt 20 và 30:
+Two listeners or requests both read an initial balance of 100 points, then add 20 and 30 respectively:
 
 ~~~text
-T1: đọc points=100; chuẩn bị ghi 120
-T2: đọc points=100; chuẩn bị ghi 130
-T1: ghi 120; COMMIT
-T2: ghi 130; COMMIT
-Kết quả mong đợi = 150; thực tế có thể = 130
+T1: reads points=100; prepares to write 120
+T2: reads points=100; prepares to write 130
+T1: writes 120; COMMIT
+T2: writes 130; COMMIT
+Expected = 150; actual may be = 130
 ~~~
 
-Một số database/isolation tự phát hiện xung đột và làm một transaction thất bại. Trong ứng dụng, nên bảo vệ một cách tường minh bằng **atomic update**, `@Version`, khóa hàng hoặc ledger với unique constraint.
+Some databases/isolation levels automatically detect the conflict and abort one transaction. In your application, protect explicitly with **atomic updates**, `@Version`, row locking, or a unique-constrained ledger.
 
-Ví dụ cập nhật cộng nguyên tử:
+Example of an atomic additive update:
 
 ~~~sql
 UPDATE loyalty_accounts
@@ -129,37 +129,37 @@ SET points = points + :earnedPoints
 WHERE customer_id = :customerId;
 ~~~
 
-Lệnh này giúp tránh mô hình đọc-sửa-ghi giá trị cũ cho phép cộng đơn giản; vẫn cần bảo vệ trường hợp cùng **event** bị giao lại hai lần.
+This statement avoids the read-modify-write stale-value cycle for simple additions; you still must guard against the same **event** being delivered twice.
 
-### 3.5. Write skew — phá invariant trải trên nhiều hàng
+### 3.5. Write Skew — Breaking Multi-Row Invariants
 
-Hai transaction cùng kiểm tra có ít nhất một nhân viên trực ca. Mỗi transaction nhìn thấy hai nhân viên đang trực nên cho một người nghỉ; kết quả sau hai commit là không còn ai trực.
+Two transactions both check that at least one staff member is on call. Each sees two staff on call and lets one go off-duty; after both commit, nobody is on call.
 
-Write skew có thể xuất hiện trong một số triển khai **snapshot isolation**, dù không xảy ra dirty read. Với invariant xuyên hàng, cần constraint/lock hoặc mức `SERIALIZABLE` phù hợp, kèm xử lý khi transaction bị database yêu cầu retry.
+Write skew can occur in certain **snapshot isolation** implementations even without dirty reads. For cross-row invariants, use appropriate constraints/locks or `SERIALIZABLE` isolation, paired with retry logic when the database aborts a transaction for serialization conflict.
 
-## 4. Các mức isolation trong Spring/JDBC
+## 4. Isolation Levels in Spring/JDBC
 
-Spring cung cấp `org.springframework.transaction.annotation.Isolation`. Bảng dưới thể hiện **định hướng chung**; kết quả cụ thể tùy DB, driver, MVCC/locking và transaction manager.
+Spring defines `org.springframework.transaction.annotation.Isolation`. The table below shows **general guidance**; exact outcomes depend on DB, driver, MVCC/locking, and transaction manager.
 
-| Mức | Ý nghĩa thường gặp | Lưu ý thiết kế |
+| Level | Common meaning | Design considerations |
 | --- | --- | --- |
-| `READ_UNCOMMITTED` | Cho phép mức cô lập thấp theo chuẩn; dirty read có thể xảy ra. | Không phù hợp mặc định cho tiền/điểm; DB có thể thực thi mạnh hơn. |
-| `READ_COMMITTED` | Không đọc dữ liệu transaction khác chưa commit. | Các câu query khác nhau có thể thấy commit mới. |
-| `REPEATABLE_READ` | Đọc ổn định hơn trong một transaction. | Phantoms, write skew, lock và snapshot khác nhau giữa DB. |
-| `SERIALIZABLE` | Kết quả tương đương một thứ tự transaction tuần tự theo mô hình DB hỗ trợ. | Có thể tăng contention/abort, cần retry **toàn transaction** khi serialization failure. |
-| `DEFAULT` | Dùng mức mặc định của datasource/database. | Không đồng nghĩa cố định với `READ_COMMITTED` ở mọi DB. |
+| `READ_UNCOMMITTED` | Permits lowest standard isolation; dirty reads possible. | Unsuitable by default for money/points; DB may enforce stricter rules. |
+| `READ_COMMITTED` | Never reads uncommitted data from other transactions. | Separate queries can see newer commits. |
+| `REPEATABLE_READ` | More stable reads within a transaction. | Phantoms, write skew, locks, and snapshots vary across DBs. |
+| `SERIALIZABLE` | Outcome equivalent to a serial transaction order under the DB's model. | Can raise contention/aborts; requires retrying the **entire transaction** on serialization failure. |
+| `DEFAULT` | Uses the datasource/database default level. | Does not uniformly mean `READ_COMMITTED` on every DB. |
 
-Không nên tự động chọn mức cao nhất. Isolation càng mạnh có thể tạo thêm contention, deadlock hoặc serialization failures dưới tải lớn. Cần biết **invariant nghiệp vụ nào phải bảo vệ**, rồi lựa chọn transaction, constraint, lock và mức cô lập phù hợp.
+Do not blindly pick the highest level. Stronger isolation can increase contention, deadlocks, or serialization failures under load. Know **which business invariant must be protected**, then pick the right transaction, constraints, locks, and isolation level.
 
-### READ_COMMITTED có đủ cho đơn hàng không?
+### Is `READ_COMMITTED` Enough for Orders?
 
-Nhiều nghiệp vụ tạo đơn có thể hoạt động tốt với `READ_COMMITTED` kết hợp transaction, unique constraint và quy tắc cập nhật thích hợp. Nhưng nếu “chấp nhận đơn” còn yêu cầu giới hạn tồn kho hoặc ngân sách mà nhiều request cùng tranh chấp, một quy trình chỉ `SELECT` rồi `UPDATE` có thể chưa đủ. Cần atomic update có điều kiện, versioning/locking hoặc isolation mạnh hơn tùy DB.
+Many order-creation workflows run well on `READ_COMMITTED` combined with transactions, unique constraints, and proper update rules. Yet if "accepting an order" also enforces stock or budget limits under high contention, a plain `SELECT` followed by `UPDATE` may fall short. You need conditional atomic updates, versioning/locking, or stronger isolation depending on your DB.
 
-**Isolation không phải bảo đảm đúng một lần giao event.** Ngay cả với `SERIALIZABLE`, cùng một event được phát lại sau hai transaction tuần tự vẫn có thể tạo hai lần cộng điểm nếu thiếu idempotency.
+**Isolation does not guarantee once-only event delivery.** Even under `SERIALIZABLE`, replaying the same event across two sequential transactions can award points twice if idempotency is missing.
 
-## 5. Cấu hình `@Transactional(isolation = ...)`
+## 5. Configuring `@Transactional(isolation = ...)`
 
-Một phương thức nghiệp vụ có thể yêu cầu isolation:
+A business method can specify isolation:
 
 ~~~java
 package com.acme.shop.payments.internal;
@@ -186,34 +186,34 @@ public class LimitReservationService {
 }
 ~~~
 
-`CreditLimitRepository` và mô hình account là các thành phần minh họa do dự án định nghĩa. Với database chọn `SERIALIZABLE`, hệ thống cần có cách xử lý rollback khi gặp serialization conflict; không mặc định mọi request sẽ thành công ngay lần đầu.
+`CreditLimitRepository` and the account model are illustrative components defined by the project. When selecting `SERIALIZABLE`, the system needs rollback handling for serialization conflicts; never assume every request succeeds on the first try.
 
-**Các bẫy cần tránh:**
+**Pitfalls to avoid:**
 
-- Mức isolation được yêu cầu thường chỉ có hiệu lực khi **mở một transaction mới**. Với propagation `REQUIRED`, method tham gia transaction sẵn có thường dùng isolation của transaction đó thay vì âm thầm thay đổi mức.
-- Có thể cấu hình transaction manager để kiểm tra sự không nhất quán của khai báo isolation với transaction hiện có; không giả định việc kiểm tra này đã được bật.
-- `@Transactional` trong Spring AOP proxy thông thường chỉ có hiệu lực khi lời gọi đi qua proxy. Self-invocation có thể bỏ qua interceptor.
-- Không phải mọi driver/database hỗ trợ cùng một bộ isolation; phải thử trên DB thật.
-- Thay isolation của transaction publisher không làm transaction listener nhận cùng isolation.
+- Requested isolation normally applies only when **starting a new transaction**. With `REQUIRED` propagation, a method joining an existing transaction generally uses that transaction's isolation rather than silently switching levels.
+- A transaction manager can be configured to reject mismatched isolation declarations on an existing transaction; do not assume this validation is turned on.
+- Under standard Spring AOP proxies, `@Transactional` takes effect only when calls pass through the proxy. Self-invocation can skip the interceptor.
+- Not every driver/database supports the exact same isolation levels; verify on the real DB.
+- Changing the publisher transaction's isolation does not give the listener transaction the same isolation.
 
 ~~~java
 @Service
 class BadTransactionalCall {
 
     void outer() {
-        inner(); // Gọi nội bộ: có thể không đi qua proxy transaction.
+        inner(); // Internal call: may bypass the transaction proxy.
     }
 
     @Transactional(isolation = Isolation.SERIALIZABLE)
     public void inner() {
-        // Không nên giả định isolation này đã có hiệu lực.
+        // Do not assume this isolation took effect.
     }
 }
 ~~~
 
-## 6. Publisher và transaction T1
+## 6. Publisher and Transaction T1
 
-Trong module `orders`, sự kiện nên được phát từ một use case có transaction rõ ràng.
+In the `orders` module, events should be emitted from a use case with an explicit transaction.
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -276,17 +276,17 @@ public class OrderService {
 }
 ~~~
 
-`OrderRepository`, `Order` và `PlaceOrderCommand` là kiểu minh họa, cần được định nghĩa trong dự án; code giả định `save` trả về order có ID và giá trị đã chốt. Cần cấu hình `Clock` bean thích hợp.
+`OrderRepository`, `Order`, and `PlaceOrderCommand` are illustrative types to define in your project; the code assumes `save` returns the order with its finalized ID and values. Configure an appropriate `Clock` bean.
 
-**T1 chịu trách nhiệm tạo đơn**, không phải gửi email hay cộng điểm. `publishEvent` trong T1 là thao tác công bố application event, **không tự buộc tất cả listener chờ commit**:
+**T1 is responsible for creating the order**, not sending emails or awarding points. Calling `publishEvent` inside T1 publishes an application event and **does not automatically force every listener to wait for commit**:
 
-- `@EventListener` thông thường chạy đồng bộ ở lúc publish theo cấu hình mặc định, nên có thể đã chạy **trước khi T1 commit**.
-- `@TransactionalEventListener(AFTER_COMMIT)` kích hoạt sau commit.
-- `@ApplicationModuleListener` của Spring Modulith sử dụng kiểu xử lý sau commit, bất đồng bộ và transaction riêng.
+- A regular `@EventListener` runs synchronously at publish time by default, so it may run **before T1 commits**.
+- `@TransactionalEventListener(AFTER_COMMIT)` triggers after commit.
+- Spring Modulith's `@ApplicationModuleListener` uses post-commit, asynchronous, separate-transaction processing.
 
-Nếu T1 rollback, các listener gắn phase AFTER_COMMIT không xử lý sự kiện của T1, nhưng object `OrderPlaced` có thể đã được tạo trong bộ nhớ trước rollback. Vì vậy **object được tạo** không đồng nghĩa **sự thật nghiệp vụ đã commit**.
+If T1 rolls back, `AFTER_COMMIT` listeners do not process T1's event, though the `OrderPlaced` object may have been instantiated in memory before rollback. Thus **an object being created** does not equal **a business fact having committed**.
 
-## 7. Consumer và transaction T2 của `@ApplicationModuleListener`
+## 7. Consumer and Transaction T2 of `@ApplicationModuleListener`
 
 ~~~java
 package com.acme.shop.loyalty.internal;
@@ -317,21 +317,21 @@ class AwardPointsOnOrderPlaced {
 }
 ~~~
 
-`creditOnce` là API nội bộ **do dự án phải triển khai** với idempotency và transaction phù hợp, không phải hàm sẵn của Spring.
+`creditOnce` is an internal API **that the project must implement** with idempotency and appropriate transactions, not a built-in Spring method.
 
-Với `@ApplicationModuleListener`, listener sau commit xử lý trong **transaction riêng T2** so với T1 của publisher. Hệ quả:
+With `@ApplicationModuleListener`, the post-commit listener executes in its **own transaction T2**, separate from the publisher's T1. Consequences:
 
-1. T1 đã commit nên T2 không rollback ngược đơn được.
-2. Nếu T2 lỗi, notifications hoặc analytics vẫn có thể hoàn tất độc lập.
-3. T2 có isolation theo transaction manager/database mà nó dùng, không mang snapshot của T1.
-4. Nếu T2 thực hiện nhiều truy vấn, các hiện tượng concurrent read/write trong T2 vẫn cần được xử lý.
-5. Có thể có thời gian trễ giữa T1 commit và T2 bắt đầu; các transaction khác đã kịp cập nhật dữ liệu.
+1. Since T1 already committed, T2 cannot roll back the order retroactively.
+2. If T2 fails, `notifications` or `analytics` can still complete independently.
+3. T2 gets its isolation from its own transaction manager/database, without carrying T1's snapshot.
+4. If T2 runs multiple queries, concurrent read/write anomalies inside T2 still need handling.
+5. Delay can occur between T1 committing and T2 starting; other transactions may have already updated data.
 
-**Transaction riêng không đồng nghĩa cách ly nghiệp vụ tuyệt đối.** Nếu module loyalty cùng truy cập một bảng với các use case khác, khóa/constraint/versioning vẫn quan trọng.
+**A separate transaction does not equal total business isolation.** If `loyalty` shares tables with other use cases, locks, constraints, and versioning remain essential.
 
-## 8. `@TransactionalEventListener` và rủi ro ghi sau commit
+## 8. `@TransactionalEventListener` and Post-Commit Write Risks
 
-Spring Framework cung cấp transactional event listener:
+Spring Framework provides transactional event listeners:
 
 ~~~java
 import org.springframework.transaction.event.TransactionPhase;
@@ -339,13 +339,13 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderPlaced event) {
-    // Handler được gọi sau khi transaction phát hành commit.
+    // Handler invoked after the publishing transaction commits.
 }
 ~~~
 
-Tuy nhiên, **callback chạy sau commit không tự mở một transaction ghi database mới**. Trong quá trình transaction synchronization, một số resource của transaction đã commit có thể vẫn gắn với thread. Việc ghi dữ liệu từ callback theo cách không mở transaction mới phù hợp có thể gây kết quả khó hiểu hoặc không được commit như mong đợi.
+However, **a post-commit callback does not automatically open a new database write transaction**. During transaction synchronization, resources from the committed transaction may remain bound to the thread. Writing data from the callback without properly opening a new transaction can yield unexpected behavior or fail to commit as intended.
 
-Một giải pháp thường dùng là gọi một bean dịch vụ riêng có `REQUIRES_NEW`:
+A common solution is invoking a separate service bean configured with `REQUIRES_NEW`:
 
 ~~~java
 package com.acme.shop.audit.internal;
@@ -371,9 +371,9 @@ public class AuditWriteService {
 }
 ~~~
 
-`AuditRepository.insertIfAbsent` là thành phần minh họa. Gọi qua bean riêng giúp lời gọi đi qua Spring proxy, mở transaction độc lập.
+`AuditRepository.insertIfAbsent` is an illustrative component. Calling via a separate bean routes through the Spring proxy, opening an independent transaction.
 
-Khi **thật sự cần isolation riêng**, có thể khai báo trong service mở transaction mới:
+When **separate isolation is genuinely needed**, declare it on the service opening the new transaction:
 
 ~~~java
 @Transactional(
@@ -381,36 +381,36 @@ Khi **thật sự cần isolation riêng**, có thể khai báo trong service m�
         isolation = Isolation.READ_COMMITTED
 )
 public void record(UUID eventId, UUID orderId) {
-    // Một transaction mới với isolation được yêu cầu.
+    // A new transaction with the requested isolation level.
 }
 ~~~
 
-Không chồng annotation transaction tùy tiện lên `@ApplicationModuleListener`: annotation đó đã mang cơ chế transaction riêng. Nếu có nhu cầu chọn isolation đặc biệt cho một bước, cần tổ chức ranh giới transaction/proxy rõ ràng và kiểm tra bằng integration test.
+Do not arbitrarily stack transaction annotations onto `@ApplicationModuleListener`: that annotation already provides its own transaction semantics. If a step needs custom isolation, establish explicit transaction/proxy boundaries and verify with integration tests.
 
-| Listener | Quan hệ với T1 | Transaction để ghi DB |
+| Listener | Relationship to T1 | Transaction for DB writes |
 | --- | --- | --- |
-| `@EventListener` đồng bộ | Có thể chạy ngay trong T1. | Phụ thuộc transaction đang hoạt động. |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Được kích hoạt sau T1 commit. | Không mặc nhiên có T2 mới. |
-| `@ApplicationModuleListener` | Sau T1 commit, bất đồng bộ. | Có transaction riêng cho listener. |
+| Synchronous `@EventListener` | May run right inside T1. | Depends on currently active transaction. |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Triggered after T1 commits. | Does not open a new T2 by default. |
+| `@ApplicationModuleListener` | After T1 commits, asynchronous. | Has its own transaction for the listener. |
 
-Theo mặc định, `@TransactionalEventListener` không được kích hoạt khi publisher **không có transaction đang hoạt động**; `fallbackExecution = true` có thể thay đổi hành vi này khi được lựa chọn có chủ đích.
+By default, `@TransactionalEventListener` does not trigger when the publisher **has no active transaction**; `fallbackExecution = true` changes this behavior when deliberately opted in.
 
-## 9. READ_COMMITTED không tạo snapshot của thời điểm phát event
+## 9. `READ_COMMITTED` Does Not Create a Snapshot of Event-Publish Time
 
-Một lỗi thiết kế thường gặp: listener nghe `OrderPlaced(orderId)` rồi đọc bảng orders và coi đó là đúng trạng thái **tại lúc event xảy ra**.
+A frequent design mistake: a listener receives `OrderPlaced(orderId)`, queries the orders table, and assumes that reflects the exact state **at event creation time**.
 
 ~~~text
-10:00:00  T1 tạo Order O-1, total=500000; COMMIT
-10:00:01  OrderPlaced(E-1) chờ listener
-10:00:02  T3 điều chỉnh một trường của Order O-1; COMMIT
-10:00:03  T2 bắt đầu SELECT O-1 ở READ_COMMITTED
+10:00:00  T1 creates Order O-1, total=500000; COMMIT
+10:00:01  OrderPlaced(E-1) awaits listener
+10:00:02  T3 modifies a field of Order O-1; COMMIT
+10:00:03  T2 starts SELECT O-1 under READ_COMMITTED
 ~~~
 
-T2 có thể thấy bản ghi đã thay đổi bởi T3. **READ_COMMITTED không phải chức năng “quay về trạng thái ở thời điểm emit event”.** `REPEATABLE_READ` cũng không tự làm điều đó nếu T2 bắt đầu sau T3: nó có thể có một snapshot *ổn định hơn*, nhưng snapshot ấy vẫn mới hơn event.
+T2 can observe the row modified by T3. **`READ_COMMITTED` is not a "time-travel to emit-time state" feature.** Nor does `REPEATABLE_READ` achieve that if T2 starts after T3: it may hold a *steadier* snapshot, yet that snapshot is still newer than the event.
 
-### Hai chiến lược dữ liệu
+### Two Data Strategies
 
-**Snapshot trong event:**
+**Snapshot in the event:**
 
 ~~~java
 public record OrderPlaced(
@@ -422,21 +422,21 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Phù hợp khi loyalty cần tính từ **số tiền đã chốt lúc đặt đơn**, hoặc analytics cần một sự thật lịch sử. Record bất biến giảm phụ thuộc vào trạng thái mutable ở module publisher.
+Suitable when `loyalty` must compute from **the finalized amount at order placement**, or `analytics` needs a historical fact. Immutable records reduce coupling to mutable state in the publishing module.
 
-**Reference rồi truy vấn:**
+**Reference and query:**
 
 ~~~java
 public record OrderPlaced(UUID eventId, UUID orderId) {}
 ~~~
 
-Phù hợp khi consumer cần **trạng thái mới nhất**, với một API truy vấn công khai và khả năng xử lý lỗi/trễ phù hợp. Không truy cập trực tiếp repository thuộc package nội bộ của module khác chỉ vì cần tra cứu.
+Suitable when consumers need the **latest state**, using a public query API and appropriate error/latency handling. Never reach directly into another module's internal package repository just to perform a lookup.
 
-**Câu hỏi thiết kế quan trọng:** consumer cần dữ kiện lịch sử hay trạng thái mới nhất? Isolation level không thể tự trả lời câu hỏi nghiệp vụ này.
+**Key design question:** does the consumer need historical facts or the latest state? Isolation levels alone cannot answer this business question.
 
-## 10. Chống lost update bằng `@Version` và cập nhật nguyên tử
+## 10. Preventing Lost Updates with `@Version` and Atomic Updates
 
-Một cách bảo vệ các cập nhật đồng thời trong JPA là optimistic locking.
+One way to protect concurrent updates in JPA is optimistic locking.
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -465,29 +465,29 @@ public class LoyaltyAccount {
 }
 ~~~
 
-Khi hai transaction cùng đọc version cũ rồi đều muốn cập nhật, cơ chế optimistic locking có thể làm một transaction thất bại thay vì ghi đè im lặng. Ứng dụng cần lựa chọn **retry có giới hạn** hay trả lỗi. Không nên lặp vô hạn trong cùng transaction đã đánh dấu rollback-only.
+When two transactions read the same version and both attempt to update, optimistic locking causes one transaction to fail rather than silently overwriting. The application must decide between **bounded retries** or returning an error. Never retry indefinitely inside a transaction already marked rollback-only.
 
-Các cách bảo vệ khác gồm:
+Other safeguards include:
 
-- **Atomic SQL update:** tránh vòng đọc-ghi giá trị cũ nếu chỉ cần cộng điểm.
-- **Pessimistic locking:** khóa hàng/tài nguyên cần bảo vệ, có đánh đổi về throughput và deadlock.
-- **Unique constraint:** bảo vệ một quy tắc như “mỗi eventId chỉ tạo một khoản điểm”.
-- **Serializable transaction:** có ích cho một số invariant xuyên nhiều hàng, nhưng cần retry transaction khi bị abort.
+- **Atomic SQL updates:** avoid read-modify-write stale cycles for straightforward increments.
+- **Pessimistic locking:** locks rows/resources under protection, trading off throughput and deadlock risk.
+- **Unique constraints:** enforce rules such as "each `eventId` creates at most one points award."
+- **Serializable transactions:** helpful for multi-row invariants, requiring full-transaction retries on aborts.
 
-Không có một isolation level tự thay thế các invariant và constraint nghiệp vụ.
+No isolation level replaces business invariants and constraints on its own.
 
-## 11. Isolation không giải quyết giao event trùng: idempotency
+## 11. Isolation Does Not Solve Duplicate Event Delivery: Idempotency
 
-Giả sử:
+Suppose:
 
-1. T1 tạo đơn và commit `OrderPlaced(eventId=E-1)`.
-2. T2 (loyalty) cộng 20 điểm và commit.
-3. Ứng dụng dừng trước khi publication được đánh dấu hoàn tất.
-4. Hệ thống khôi phục và listener nhận lại `E-1` trong T3.
+1. T1 creates an order and commits `OrderPlaced(eventId=E-1)`.
+2. T2 (`loyalty`) awards 20 points and commits.
+3. The application stops before the publication is marked completed.
+4. On recovery, the listener receives `E-1` again in T3.
 
-Ngay cả khi T2 và T3 đều ở `SERIALIZABLE`, **T3 vẫn có thể cộng 20 điểm nữa**: hai transaction chạy tuần tự nhưng vẫn thực hiện một thao tác nghiệp vụ lặp lại.
+Even if both T2 and T3 run at `SERIALIZABLE`, **T3 can still award another 20 points**: the two transactions run sequentially yet execute a repeated business operation.
 
-Cần một khóa idempotency ổn định, ví dụ `(consumerName, eventId)` hoặc ledger với `event_id` duy nhất:
+You need a stable idempotency key, such as `(consumerName, eventId)` or a ledger with a unique `event_id`:
 
 ~~~sql
 CREATE TABLE loyalty_awards (
@@ -499,13 +499,13 @@ CREATE TABLE loyalty_awards (
 );
 ~~~
 
-Trong cùng transaction, consumer ghi khoản thưởng và điều chỉnh số dư một cách nguyên tử:
+Inside the same transaction, the consumer records the award and adjusts the balance atomically:
 
 ~~~java
 @Transactional
 public void creditOnce(OrderPlaced event) {
-    // API giả định: insertUnique thực hiện thao tác nguyên tử;
-    // trả false nếu eventId đã có trong ledger.
+    // Illustrative API: insertUnique executes atomically;
+    // returns false if eventId already exists in the ledger.
     boolean firstDelivery = awards.insertUnique(
             event.eventId(), event.orderId(), event.customerId()
     );
@@ -518,120 +518,120 @@ public void creditOnce(OrderPlaced event) {
 }
 ~~~
 
-`awards.insertUnique`, `balances.addPointsAtomically` và `calculatePoints` là API minh họa, cần triển khai và kiểm thử ở dự án thật. Một số database sẽ đánh dấu transaction lỗi khi vi phạm unique constraint; không được tùy tiện bắt duplicate-key exception rồi tiếp tục ghi trong transaction đã hỏng. Có thể dùng SQL insert-if-absent được DB hỗ trợ hoặc cơ chế giao dịch phù hợp.
+`awards.insertUnique`, `balances.addPointsAtomically`, and `calculatePoints` are illustrative APIs to implement and test in a real project. Some databases mark the current transaction aborted when a unique constraint fails; never carelessly catch duplicate-key exceptions and keep writing in a broken transaction. Use DB-supported insert-if-absent SQL or an appropriate transaction boundary.
 
-**Phân biệt vai trò:** isolation hạn chế tranh chấp giữa transaction; idempotency bảo vệ tác dụng phụ khi **cùng event được xử lý nhiều lần**.
+**Distinguish roles:** isolation limits contention between concurrent transactions; idempotency protects side effects when **the same event is processed multiple times**.
 
-## 12. Event Publication Registry và ranh giới độ tin cậy
+## 12. The Event Publication Registry and Reliability Boundaries
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi việc giao event tới các transactional event listener. Khi cấu hình persistence integration phù hợp, publication chưa hoàn tất có thể được ghi nhận, quan sát và phục hồi theo cơ chế recovery/republication mà hệ thống sử dụng.
+Spring Modulith provides the **Event Publication Registry** to track event delivery to transactional event listeners. When configured with a suitable persistence integration, incomplete publications can be recorded, observed, and recovered via the system's recovery/republication mechanisms.
 
 ~~~text
-OrderPlaced(E-1) — transaction orders COMMITTED
+OrderPlaced(E-1) — orders transaction COMMITTED
 ├── notifications listener: COMPLETED
 ├── loyalty listener      : INCOMPLETE
 └── analytics listener    : COMPLETED
 ~~~
 
-Đây là mô hình **logic theo từng consumer**, không phải schema bảng cố định. Một listener lỗi không tự rollback đơn đã commit hay listener khác đã hoàn tất.
+This is a **logical per-consumer model**, not a fixed table schema. One failing listener does not roll back the committed order or other completed listeners.
 
-| Vấn đề | Cơ chế liên quan |
+| Concern | Relevant mechanism |
 | --- | --- |
-| Tránh đọc dữ liệu DB chưa commit | Isolation của database transaction. |
-| Chỉ kích hoạt consumer sau commit | `@TransactionalEventListener` hoặc `@ApplicationModuleListener`. |
-| Biết listener nào chưa hoàn tất | Registry + storage phù hợp. |
-| Phát lại publication tồn | Recovery/republication đã cấu hình. |
-| Tránh ghi điểm hai lần | Idempotency + constraint trong consumer. |
-| Tránh email gửi trùng | Quy trình gửi và idempotency của hệ thống ngoài. |
-| Tránh import implementation của module khác | Named interface/module verification. |
+| Avoid reading uncommitted DB data | Database transaction isolation. |
+| Trigger consumers only after commit | `@TransactionalEventListener` or `@ApplicationModuleListener`. |
+| Know which listener has not finished | Registry + appropriate storage. |
+| Replay pending publications | Configured recovery/republication. |
+| Prevent awarding points twice | Idempotency + constraints inside consumer. |
+| Prevent duplicate emails | Delivery workflow and external system idempotency. |
+| Prevent importing another module's internals | Named interfaces / module verification. |
 
-**Registry không phải một isolation level và không mang lại exactly-once side effects.** Việc lưu event bền vững và tính nguyên tử giữa business data với publication còn phụ thuộc cách chọn storage và transaction manager. Không suy ra mọi ứng dụng chỉ cần thêm `@ApplicationModuleListener` là có persistent recovery hoặc tự retry với backoff.
+**The registry is not an isolation level and does not deliver exactly-once side effects.** Durable event persistence and atomicity between business data and publications also depend on storage and transaction manager choices. Never assume merely adding `@ApplicationModuleListener` gives every application persistent recovery or automatic retries with backoff.
 
-## 13. Fan-out: mỗi listener có transaction và nhu cầu isolation riêng
+## 13. Fan-Out: Each Listener Has Its Own Transaction and Isolation Needs
 
-Một `OrderPlaced` có thể được notifications, loyalty và analytics nhận độc lập.
+A single `OrderPlaced` event can be received independently by `notifications`, `loyalty`, and `analytics`.
 
-| Module | Tác vụ | Bảo vệ thường quan trọng |
+| Module | Task | Typically critical protections |
 | --- | --- | --- |
-| Orders | Tạo đơn, giữ invariant. | Transaction, unique constraint, lock/versioning khi có tranh chấp. |
-| Loyalty | Cộng điểm không trùng, không lost update. | Unique `eventId`, atomic update/optimistic lock. |
-| Analytics | Cập nhật projection có thể trễ. | Idempotent upsert, version khi event đến sai thứ tự. |
-| Notifications | Gửi xác nhận sau commit. | Delivery log, timeout, idempotency key và recovery. |
+| Orders | Create orders, enforce invariants. | Transactions, unique constraints, locking/versioning under contention. |
+| Loyalty | Award points without duplicates or lost updates. | Unique `eventId`, atomic updates / optimistic locking. |
+| Analytics | Update projections that may lag. | Idempotent upserts, versioning for out-of-order events. |
+| Notifications | Send confirmations after commit. | Delivery logs, timeouts, idempotency keys, and recovery. |
 
-Không cần mặc định mọi listener dùng `SERIALIZABLE` “cho chắc”. Isolation mạnh làm tăng chi phí nhưng vẫn không thay thế idempotency, error handling và các bảo đảm của downstream.
+Do not default every listener to `SERIALIZABLE` "just to be safe." Stronger isolation raises cost without replacing idempotency, error handling, or downstream guarantees.
 
-Nếu nghiệp vụ yêu cầu “thanh toán thành công **trước** khi vận chuyển”, không thể chỉ cho hai handler cùng nghe `OrderPlaced` và tin vào thứ tự callback. Cần event tiếp theo `PaymentCaptured` hoặc workflow điều phối trạng thái rõ ràng. **Eventual consistency** không đồng nghĩa sự phụ thuộc nghiệp vụ được tự động giải quyết.
+If business logic demands "payment succeeds **before** shipping," you cannot simply have two handlers listen to `OrderPlaced` and trust callback ordering. Emit a follow-up `PaymentCaptured` event or build an explicit state-coordinating workflow. **Eventual consistency** does not automatically resolve business ordering dependencies.
 
-## 14. Đọc từ replica sau commit cũng có thể chưa thấy dữ liệu
+## 14. Even Reading from a Replica After Commit Can Miss Fresh Data
 
-Một listener được kích hoạt sau T1 commit nhưng lại đọc từ **read replica** chưa đồng bộ:
+A listener triggered after T1 commits reads from an unsynchronized **read replica**:
 
 ~~~text
 Primary: T1 COMMIT Order O-100
-Replica: chưa nhận bản ghi O-100
-Listener AFTER_COMMIT: SELECT trên replica -> chưa thấy Order O-100
+Replica: has not yet received row O-100
+AFTER_COMMIT listener: SELECT on replica -> Order O-100 not found yet
 ~~~
 
-Đây là rủi ro **replication lag**, không chỉ do `READ_COMMITTED` hay `REPEATABLE_READ`. Cần lựa chọn phù hợp:
+This is **replication lag**, not merely `READ_COMMITTED` vs. `REPEATABLE_READ`. Choose an appropriate strategy:
 
-1. Đọc từ nguồn có bảo đảm read-after-write tương ứng nếu cần dữ liệu vừa commit ngay.
-2. Dùng snapshot trong event khi consumer cần dữ kiện lịch sử.
-3. Retry có giới hạn và theo dõi replica lag nếu trạng thái có thể đến trễ.
-4. Không suy ra một transaction annotation cục bộ tạo atomicity xuyên các datasource.
+1. Read from a source offering read-after-write consistency when newly committed data is needed immediately.
+2. Carry snapshots in events when consumers need historical facts.
+3. Use bounded retries and monitor replica lag if state may arrive slightly late.
+4. Never assume a local transaction annotation creates atomicity across separate datasources.
 
-Với DB khác nhau hoặc hệ thống ngoài (email, HTTP, broker), một `@Transactional` đơn lẻ không biến mọi tài nguyên thành một distributed transaction.
+Across distinct databases or external systems (email, HTTP, brokers), a single `@Transactional` never turns separate resources into a distributed transaction.
 
-## 15. Kiểm thử isolation cần transaction đồng thời thật
+## 15. Testing Isolation Requires Real Concurrent Transactions
 
-### 15.1. Test commit và rollback của publisher
+### 15.1. Testing Publisher Commit and Rollback
 
-- T1 lưu order rồi publish; nếu T1 commit, listener after-commit có thể được kích hoạt.
-- Cho T1 rollback sau publish; kiểm tra không có tác dụng phụ từ listener after-commit.
-- Test `@EventListener` đồng bộ riêng để chứng minh nó có thể chạy trước commit.
+- T1 saves an order then publishes; when T1 commits, post-commit listeners trigger.
+- Force T1 to roll back after publishing; assert no side effects from post-commit listeners.
+- Test synchronous `@EventListener` separately to demonstrate it can run before commit.
 
-Cẩn thận với `@Transactional` ở cấp test: nhiều test framework sẽ rollback khi test kết thúc. Nếu listener chờ after-commit mà transaction test chưa commit, việc “không thấy listener chạy” có thể chỉ là test chưa commit. Dùng transaction thực sự được commit hoặc `TestTransaction` khi phù hợp.
+Be careful with test-level `@Transactional`: many test frameworks roll back at the end of the test. When listeners wait for after-commit and the test transaction never commits, "listener didn't run" may simply mean the test didn't commit. Use truly committed transactions or `TestTransaction` when appropriate.
 
-### 15.2. Test non-repeatable read bằng hai transaction
+### 15.2. Testing Non-Repeatable Reads with Two Transactions
 
 ~~~text
 T1: BEGIN READ_COMMITTED; SELECT order.status;
-[đồng bộ để T1 chờ]
+[synchronize to pause T1]
 T2: BEGIN; UPDATE order.status; COMMIT;
-[cho T1 tiếp tục]
+[resume T1]
 T1: SELECT order.status; COMMIT;
 ~~~
 
-Kiểm tra kết quả theo database cụ thể; thử lại với `REPEATABLE_READ`. Có thể dùng `CountDownLatch` hoặc barrier để điều khiển thứ tự, **không dựa vào một `Thread.sleep` cố định**. Nếu dùng JPA, lưu ý first-level cache; cần truy vấn SQL/clear context phù hợp để quan sát chính database.
+Check the result on your specific database; repeat with `REPEATABLE_READ`. Use `CountDownLatch` or barriers to control ordering rather than **relying on fixed `Thread.sleep` calls**. When using JPA, watch out for the first-level cache; issue SQL queries or clear the persistence context appropriately to observe the real database.
 
-### 15.3. Test optimistic lock và giao trùng
+### 15.3. Testing Optimistic Locks and Duplicate Delivery
 
-- Hai transaction đồng thời cập nhật cùng `LoyaltyAccount`: bảo đảm `@Version` phát hiện xung đột hoặc lệnh SQL atomic cho kết quả đúng.
-- Hai lượt giao cùng `eventId`: bảo đảm ledger chỉ có một dòng và số điểm chỉ cộng một lần.
-- Test transaction retry khi serialization failure/optimistic conflict; không mặc định dùng lại transaction đã rollback.
-- Tạo listener lỗi rồi phục hồi publication với registry storage thực tế khi hệ thống cần bảo đảm này.
+- Two concurrent transactions updating the same `LoyaltyAccount`: verify `@Version` detects the conflict or atomic SQL computes the exact sum.
+- Two deliveries of the same `eventId`: verify the ledger holds one row and points are awarded once.
+- Test transaction retries on serialization failures / optimistic conflicts; never reuse a transaction already marked rolled-back.
+- Simulate a listener failure and recover the publication with real registry storage when the system requires that guarantee.
 
-### 15.4. Test snapshot và trạng thái mới nhất
+### 15.4. Testing Snapshots vs. Latest State
 
-Sau T1 commit, cho một transaction khác cập nhật đơn trước khi listener xử lý; kiểm tra listener tính điểm từ **snapshot event** nếu đó là hợp đồng, thay vì đọc nhầm trạng thái mới hơn. Nếu use case cần dữ liệu hiện tại, test đường truy vấn API công khai và các tình huống thông tin chưa có sẵn.
+After T1 commits, have another transaction update the order before the listener runs; verify the listener computes points from the **event snapshot** if that is the contract, rather than accidentally reading newer state. If the use case needs current data, test the public query API path and scenarios where data is not yet available.
 
-Unit test mock `ApplicationEventPublisher` không đủ để xác nhận isolation, after-commit hoặc recovery sau sự cố. Cần integration test tương đương hệ quản trị cơ sở dữ liệu production.
+Unit tests mocking `ApplicationEventPublisher` are insufficient to validate isolation, after-commit execution, or crash recovery. Write integration tests against a database engine matching production.
 
-## 16. Quan sát isolation và lỗi listener trong vận hành
+## 16. Observing Isolation and Listener Errors in Operations
 
-Một hệ thống thực tế cần biết **listener lỗi vì xung đột dữ liệu hay vì delivery**, không chỉ biết publisher đã phát event:
+A production system needs to know **whether a listener failed due to data contention or delivery issues**, not merely that the publisher emitted an event:
 
-| Tín hiệu | Tác dụng |
+| Signal | Purpose |
 | --- | --- |
-| `eventId`, `orderId`, `listenerName` | Truy vết cùng event qua các lần giao. |
-| `occurredAt`, `processedAt` | Đo độ trễ từ event tới consumer. |
-| `deadlocks`, `serializationFailures` | Theo dõi xung đột transaction DB. |
-| `optimisticLockFailures` | Phát hiện cập nhật cùng aggregate. |
-| `duplicateDeliverySkips` | Kiểm tra logic idempotency. |
-| `replicaLag` nếu có | Nhận diện read-after-write chưa nhất quán. |
-| `incompletePublications` | Biết consumer nào còn pending. |
-| `attempt`, `errorType` | Phân biệt lỗi tạm thời và lỗi cần can thiệp. |
+| `eventId`, `orderId`, `listenerName` | Trace the same event across deliveries. |
+| `occurredAt`, `processedAt` | Measure latency from event creation to consumer processing. |
+| `deadlocks`, `serializationFailures` | Track DB transaction conflicts. |
+| `optimisticLockFailures` | Detect concurrent updates to the same aggregate. |
+| `duplicateDeliverySkips` | Verify idempotency logic in action. |
+| `replicaLag` if applicable | Detect read-after-write inconsistencies. |
+| `incompletePublications` | Identify which consumers are still pending. |
+| `attempt`, `errorType` | Distinguish transient errors from faults needing intervention. |
 
-Ví dụ log do ứng dụng **tự thiết kế**, không phải output mặc định của Spring Modulith:
+Example **application-designed** log lines (not default Spring Modulith output):
 
 ~~~text
 event=OrderPlaced eventId=E-100 listener=loyalty attempt=1 status=FAILED reason=OPTIMISTIC_LOCK
@@ -639,52 +639,51 @@ event=OrderPlaced eventId=E-100 listener=loyalty attempt=2 status=COMPLETED
 event=OrderPlaced eventId=E-100 listener=notifications attempt=1 status=COMPLETED
 ~~~
 
-Đừng log nguyên payload có dữ liệu nhạy cảm để gỡ lỗi. Metrics về deadlock, retry, thời gian transaction, độ trễ listener và publication tồn đọng hữu ích hơn một dòng “event published”.
+Never log raw payloads containing sensitive data for debugging. Metrics on deadlocks, retries, transaction duration, listener latency, and incomplete publications tell you far more than a single `"event published"` line.
 
-## 17. Các hiểu lầm phổ biến
+## 17. Common Misconceptions
 
-1. **“AFTER_COMMIT luôn đọc đúng trạng thái khi publish.”** Sai. Listener có transaction khác, có thể chạy trễ và thấy commit mới hơn; dùng snapshot khi cần lịch sử.
-2. **“SERIALIZABLE ngăn xử lý event trùng.”** Sai. Hai transaction tuần tự vẫn có thể xử lý cùng event hai lần nếu thiếu idempotency.
-3. **“REQUIRES_NEW làm các module commit cùng nhau.”** Sai. Nó tạo transaction mới, không tạo distributed transaction.
-4. **“Thêm `@Transactional(isolation=...)` vào method con chắc chắn có hiệu lực.”** Sai khi method tham gia transaction cũ hoặc self-invocation bỏ qua proxy.
-5. **“REPEATABLE_READ giống nhau trên mọi database.”** Sai; MVCC, lock, phantom và write skew phụ thuộc DB.
-6. **“Publish trong transaction nghĩa mọi listener chỉ chạy sau commit.”** Sai; `@EventListener` mặc định có thể chạy ngay khi publish.
-7. **“Có Event Publication Registry là exactly-once.”** Sai; registry theo dõi publication, consumer cần idempotency riêng.
-8. **“Sau commit đọc replica chắc chắn thấy dữ liệu.”** Sai; replica lag có thể tồn tại.
-9. **“Module boundary là transaction isolation.”** Sai; module boundary kiểm soát phụ thuộc mã nguồn, transaction isolation kiểm soát tranh chấp dữ liệu.
+1. **"`AFTER_COMMIT` always reads the exact state at publish time."** False. Listeners run in a different transaction, may execute later, and can observe newer commits; use snapshots for historical facts.
+2. **"`SERIALIZABLE` prevents duplicate event processing."** False. Two sequential transactions can still process the same event twice without idempotency.
+3. **"`REQUIRES_NEW` makes modules commit together."** False. It opens a new transaction, not a distributed transaction.
+4. **"Adding `@Transactional(isolation=...)` on a child method always takes effect."** False when joining an existing transaction or when self-invocation bypasses the proxy.
+5. **"`REPEATABLE_READ` behaves identically on every database."** False; MVCC, locking, phantoms, and write skew depend on the DB engine.
+6. **"Publishing inside a transaction means all listeners run only after commit."** False; default `@EventListener` can run immediately upon publish.
+7. **"Having the Event Publication Registry means exactly-once."** False; the registry tracks publications while consumers need their own idempotency.
+8. **"Reading a replica after commit guarantees seeing the new data."** False; replication lag can still exist.
+9. **"Module boundaries equal transaction isolation."** False; module boundaries govern source-code dependencies, whereas transaction isolation governs concurrent data access.
 
-## 18. Ma trận lựa chọn thiết kế
+## 18. Design Choice Matrix
 
-| Nhu cầu | Biện pháp ưu tiên | Tránh ngộ nhận |
+| Requirement | Preferred measure | Misconception to avoid |
 | --- | --- | --- |
-| Chỉ phản ứng khi đơn đã commit | Listener sau commit | `publishEvent` tự đồng nghĩa commit |
-| Dùng giá đã chốt lúc đặt đơn | Snapshot bất biến trong event | Isolation DB tự giữ snapshot T1 cho T2 |
-| Tránh mất cập nhật điểm | Atomic update / optimistic lock | READ_COMMITTED tự ngăn mọi lost update |
-| Không cộng điểm hai lần | Unique constraint theo eventId | SERIALIZABLE thay cho idempotency |
-| Invariant nhiều hàng có tranh chấp | Constraint/lock hoặc SERIALIZABLE + retry | Mọi transaction đều thành công ở isolation mạnh |
-| Ghi DB sau `AFTER_COMMIT` | Transaction mới phù hợp | Callback luôn có transaction ghi hợp lệ |
-| Phục hồi listener lỗi | Registry/storage/recovery + monitoring | Annotation listener tự retry vô hạn |
-| Hạn chế phụ thuộc module | Event contract/named interface/verify | DB isolation bảo vệ Java package |
-| Đọc ngay dữ liệu vừa commit qua replica | Read source phù hợp hoặc retry/snapshot | Replica luôn nhất quán tức thì |
+| React only when order committed | Post-commit listener | Assuming `publishEvent` equals commit |
+| Use price finalized at order placement | Immutable snapshot in event | Assuming DB isolation preserves T1's snapshot for T2 |
+| Prevent lost point updates | Atomic update / optimistic lock | Assuming `READ_COMMITTED` blocks all lost updates |
+| Never award points twice | Unique constraint on `eventId` | Using `SERIALIZABLE` instead of idempotency |
+| Contested multi-row invariants | Constraints/locks or `SERIALIZABLE` + retry | Assuming every TX succeeds under strict isolation |
+| Write DB after `AFTER_COMMIT` | Appropriate new transaction | Assuming callbacks always hold a writable TX |
+| Recover failed listeners | Registry/storage/recovery + monitoring | Assuming listener annotations retry infinitely |
+| Restrict module coupling | Event contracts / named interfaces / verify | Assuming DB isolation protects Java packages |
+| Read freshly committed data via replica | Appropriate read source or retry/snapshot | Assuming replicas are instantaneously consistent |
 
-## 19. Bài thực hành: OrderPlaced và tranh chấp điểm thưởng
+## 19. Hands-On Exercise: `OrderPlaced` and Reward Points Contention
 
-**Bối cảnh:** Khách hàng `C-100` có 100 điểm. Đơn `O-100` trị giá 500.000 VND được tạo và đủ điều kiện cộng 20 điểm. Module loyalty phải bảo đảm cuối cùng khách có **120 điểm**, kể cả khi cùng `OrderPlaced` được giao nhiều lần.
+**Context:** Customer `C-100` has 100 points. Order `O-100` totaling 500,000 VND is created and eligible for 20 bonus points. The `loyalty` module must ensure the customer ends up with **120 points**, even when the same `OrderPlaced` event is delivered multiple times.
 
-Thực hiện:
+Steps:
 
-1. Tạo record `OrderPlaced(eventId, orderId, customerId, payableTotal, currencyCode, occurredAt)`.
-2. Trong `OrderService.placeOrder` có `@Transactional`, lưu đơn rồi publish event.
-3. Đăng ký `@ApplicationModuleListener` trong loyalty, nhận event và cập nhật điểm.
-4. Tạo ledger `loyalty_awards` với unique `event_id`, ghi ledger và cập nhật số dư nguyên tử trong transaction.
-5. Giao lại cùng `eventId`: số điểm cuối phải là **120**, không phải 140.
-6. Mở hai transaction đồng thời cập nhật điểm; kiểm chứng atomic update hoặc `@Version` ngăn lost update.
-7. Cho publisher rollback sau publish: listener after-commit không được cộng điểm.
-8. Cho T3 cập nhật order sau commit của T1 nhưng trước T2 đọc, rồi so sánh sử dụng snapshot và truy vấn DB hiện tại.
-9. Nếu có read replica, thử độ trễ sao chép và quyết định consumer cần read-after-write hay retry.
-10. Khi có Registry persistence/recovery, mô phỏng listener lỗi, phát lại publication và xác nhận không cộng trùng.
+1. Create record `OrderPlaced(eventId, orderId, customerId, payableTotal, currencyCode, occurredAt)`.
+2. In `OrderService.placeOrder` with `@Transactional`, save the order and publish the event.
+3. Register an `@ApplicationModuleListener` in `loyalty` to receive the event and update points.
+4. Create a `loyalty_awards` ledger with unique `event_id`, write the ledger entry, and update the balance atomically inside the transaction.
+5. Redeliver the same `eventId`: final points must be **120**, not 140.
+6. Open two concurrent transactions updating points; verify atomic updates or `@Version` prevent lost updates.
+7. Force the publisher to roll back after publishing: the post-commit listener must not award points.
+8. Have T3 update the order after T1 commits yet before T2 reads, then compare using an event snapshot vs. querying the live DB.
+9. If using a read replica, simulate replication lag and decide whether the consumer needs read-after-write or retries.
+10. With Registry persistence/recovery enabled, simulate a listener error, replay the publication, and verify no duplicate points are awarded.
 
-**Câu hỏi tự kiểm tra:** Vì sao T2 không có cùng snapshot với T1? Isolation và idempotency giải quyết hai vấn đề gì khác nhau? Khi nào `REPEATABLE_READ` chưa đủ cho invariant? Vì sao `SERIALIZABLE` có thể làm transaction thất bại để ứng dụng retry? Tại sao after-commit và read replica không tự tạo read-after-write guarantee?
+**Self-check questions:** Why doesn't T2 share T1's snapshot? What distinct problems do isolation and idempotency solve? When is `REPEATABLE_READ` insufficient for an invariant? Why can `SERIALIZABLE` abort transactions for the application to retry? Why don't after-commit and read replicas automatically guarantee read-after-write?
 
-**Ghi nhớ:** Isolation kiểm soát **các transaction truy cập dữ liệu đồng thời**, không tự biến các listener thành một giao dịch chung và không bảo đảm consumer đọc đúng trạng thái lịch sử khi event được phát. Trong Spring Modulith, xử lý sau commit tách transaction của publisher khỏi transaction listener. Để hệ thống đúng đắn và đáng tin cậy, cần kết hợp isolation phù hợp, event snapshot khi cần, optimistic locking/atomic update/constraint, idempotency, Event Publication Registry với recovery khi cần, cùng kiểm thử tranh chấp thực tế và observability.
-
+**Remember:** Isolation governs **concurrent transactions accessing data**—it does not combine listeners into a shared transaction or guarantee consumers read the historical state from when the event was published. In Spring Modulith, post-commit handling separates the publisher's transaction from listener transactions. To build a correct and reliable system, combine suitable isolation, event snapshots when needed, optimistic locking/atomic updates/constraints, idempotency, the Event Publication Registry with recovery where required, plus real concurrency testing and observability.

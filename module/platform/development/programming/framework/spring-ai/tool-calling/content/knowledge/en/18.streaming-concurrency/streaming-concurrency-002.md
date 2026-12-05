@@ -1,52 +1,52 @@
-# Gom đủ tên và đối số từ các phần tool call trước khi thực thi
+# Aggregating Full Tool Names and Arguments from Tool Call Parts Before Execution
 
-Khi dùng streaming, mô hình có thể tạo một tool call theo nhiều phần nhỏ. Một chunk có thể chỉ chứa một đoạn JSON arguments, một chunk khác mới bổ sung tên hoặc ID của lời gọi. Trong lúc mô hình vẫn đang sinh dữ liệu, chuỗi arguments có thể chưa phải JSON hợp lệ và tên công cụ có thể chưa hoàn chỉnh. Vì vậy, ứng dụng cần phân biệt **delta dùng để hiển thị tiến độ** với **tool call hoàn chỉnh đủ điều kiện thực thi**.
+When using streaming, the model can produce a tool call across many small parts. One chunk might only contain a fragment of JSON arguments, while another chunk supplies the name or ID of the call. While the model is still generating data, the arguments string may not yet be valid JSON and the tool name may still be incomplete. Therefore, the application must distinguish **deltas used for displaying progress** from **complete tool calls eligible for execution**.
 
-Trong Spring AI 2.1.0, các phần streaming được biểu diễn bằng `ToolCallPart`. Phần có cờ `partial` là delta để giao diện hiển thị khi mô hình đang viết lời gọi. Nó không phải một tool call hoàn chỉnh: `AssistantMessage.getToolCalls()` và `hasToolCalls()` bỏ qua các phần partial; `MessageAggregator` cũng bỏ qua partial `ToolCallPart`. Sau đó, model adapter phát một `ToolCallPart` hoàn chỉnh ở cùng vị trí. Chỉ lời gọi hoàn chỉnh này mới được dùng cho `ToolCallingManager`.
+In Spring AI 2.1.0, streaming parts are represented by `ToolCallPart`. A part flagged as `partial` is a delta for the UI to display while the model is writing the call. It is not a complete tool call: `AssistantMessage.getToolCalls()` and `hasToolCalls()` ignore partial parts; `MessageAggregator` also ignores partial `ToolCallPart` elements. Afterward, the model adapter emits a complete `ToolCallPart` at the same index. Only this complete call is passed to `ToolCallingManager`.
 
-## Vì sao không thực thi ngay khi nhận một chunk?
+## Why Not Execute Immediately Upon Receiving a Chunk?
 
-Giả sử mô hình cần gọi `lookupOrder` với đối số `orderId` và `includeItems`. Provider có thể phát nội dung theo nhiều delta:
+Suppose the model needs to call `lookupOrder` with arguments `orderId` and `includeItems`. The provider may emit the content across multiple deltas:
 
 ```text
 Chunk 1: tool id = call_91, name = lookupOrder, arguments = "{\"orderId\":"
 Chunk 2: tool id = call_91, name = lookupOrder, arguments = "\"ORD-2048\","
 Chunk 3: tool id = call_91, name = lookupOrder, arguments = "\"includeItems\":"
 Chunk 4: tool id = call_91, name = lookupOrder, arguments = "true}"
-Chunk cuối: tool call hoàn chỉnh
-            id = call_91
-            name = lookupOrder
-            arguments = {"orderId":"ORD-2048","includeItems":true}
+Final chunk: complete tool call
+             id = call_91
+             name = lookupOrder
+             arguments = {"orderId":"ORD-2048","includeItems":true}
 ```
 
-Nếu gọi service ở Chunk 1, JSON còn dang dở. Nếu chỉ nhìn Chunk 2, ứng dụng vẫn chưa biết toàn bộ đối số. Nếu thực thi sau Chunk 4 nhưng trước khi response kết thúc, ứng dụng có thể bỏ lỡ một tool call khác trong cùng phản hồi hoặc một phần dữ liệu cuối cùng mà provider chuẩn hóa thêm.
+If you call the service at Chunk 1, the JSON is still incomplete. If you only look at Chunk 2, the application still does not know all the arguments. If you execute after Chunk 4 but before the response ends, the application could miss another tool call in the same response or a final normalization step from the provider.
 
-Một tool call chỉ đủ điều kiện thực thi khi ứng dụng nhận được biểu diễn hoàn chỉnh với:
+A tool call is only eligible for execution when the application receives its complete representation with:
 
-- ID của tool call để liên kết tool result với yêu cầu ban đầu.
-- Tên công cụ đầy đủ để phân giải đúng `ToolCallback`.
-- Toàn bộ JSON arguments đã hoàn tất.
-- Kết thúc của phản hồi mô hình hoặc tín hiệu hoàn tất tương ứng từ adapter.
+- The tool call ID to correlate the tool result with the original request.
+- The full tool name to resolve the right `ToolCallback`.
+- The complete JSON arguments.
+- The end of the model response or the corresponding completion signal from the adapter.
 
-Không parse một đoạn arguments partial như JSON cuối cùng, không suy đoán phần còn thiếu và không gọi service bằng dữ liệu đang được sinh.
+Do not parse a partial arguments fragment as final JSON, do not guess the missing parts, and do not call services with in-flight data.
 
-## Các phần của tool call trong Spring AI 2.1.0
+## Tool Call Parts in Spring AI 2.1.0
 
-Spring AI 2.1.0 dùng mô hình message gồm các `MessagePart` có thứ tự. Nội dung assistant có thể chứa `TextPart`, `ReasoningPart`, `ToolCallPart` hoặc các phần khác. Khi stream, một phần có thể được phát thành delta trước khi phiên bản hoàn chỉnh của nó xuất hiện.
+Spring AI 2.1.0 uses a message model composed of ordered `MessagePart` elements. Assistant content can contain `TextPart`, `ReasoningPart`, `ToolCallPart`, or other parts. When streaming, a part may be emitted as deltas before its complete version appears.
 
-| Thành phần | Ý nghĩa | Cách sử dụng |
+| Component | Meaning | How to use |
 |---|---|---|
-| `ToolCallPart` partial | Một phần thông tin của tool call, thường gồm ID/tên và đoạn arguments mới | Hiển thị tiến độ; không thực thi |
-| `ToolCallPart` complete | Toàn bộ tool call đã hoàn tất | Dùng để tạo `AssistantMessage` có tool calls và chuyển tới manager |
-| `StreamingParts` | Thuộc tính đánh dấu phần partial/complete và vị trí của phần trong stream | Giúp phân biệt delta, phần hoàn chỉnh và vị trí content block |
-| `MessageAggregator` | Gom các chunk của một lần model response thành một `ChatResponse` | Chờ aggregation xong rồi mới kiểm tra `hasToolCalls()` |
-| `ToolCallingManager` | Tìm và gọi callback theo tool call hoàn chỉnh | Chỉ chạy sau khi response đã được tổng hợp |
+| `ToolCallPart` partial | Partial tool call information, usually including ID/name and a new arguments fragment | Display progress; do not execute |
+| `ToolCallPart` complete | The entire completed tool call | Used to build an `AssistantMessage` with tool calls and pass to the manager |
+| `StreamingParts` | Attributes marking partial/complete status and the part's position in the stream | Helps distinguish deltas, complete parts, and content block positions |
+| `MessageAggregator` | Aggregates chunks of a single model response into one `ChatResponse` | Wait for aggregation to finish before checking `hasToolCalls()` |
+| `ToolCallingManager` | Resolves and invokes callbacks for complete tool calls | Only runs after the response has been aggregated |
 
-Một phần partial có thể mang một đoạn arguments rất ngắn, thậm chí là chuỗi rỗng. Tên hoặc ID cũng có thể đến ở một delta riêng. Một số provider gửi cả tên và arguments ngay từ delta đầu tiên; một số khác chia nhỏ chúng. Ứng dụng không được giả định cấu trúc cố định cho từng chunk.
+A partial part may carry a very short arguments fragment, or even an empty string. The name or ID may also arrive in a separate delta. Some providers send both name and arguments in the very first delta; others split them. The application must not assume a fixed structure for every chunk.
 
-## Phân biệt delta tiến độ và tool call hoàn chỉnh
+## Distinguishing Progress Deltas from Complete Tool Calls
 
-Trong Spring AI 2.1.0, có thể nhận biết partial `ToolCallPart` bằng `StreamingParts.isPartial(part)`:
+In Spring AI 2.1.0, you can detect a partial `ToolCallPart` using `StreamingParts.isPartial(part)`:
 
 ```java
 chatModel.stream(prompt)
@@ -65,13 +65,13 @@ chatModel.stream(prompt)
         }));
 ```
 
-`progressPublisher` là thành phần giao diện hoặc SSE do ứng dụng định nghĩa. Đoạn code chỉ gửi thông tin tiến độ; nó không gọi `ToolCallback` và không chuyển `delta.arguments()` vào service. UI nên chấp nhận ID/tên chưa xuất hiện ở delta đầu tiên, hiển thị trạng thái đang tạo và cập nhật khi có thêm dữ liệu.
+`progressPublisher` is an application-defined UI or SSE component. This code only emits progress information; it does not call `ToolCallback` and does not pass `delta.arguments()` into a service. The UI should tolerate ID/name being absent in the first delta, show a generating state, and update as more data arrives.
 
-Không dùng `.stream().content()` nếu giao diện cần xem các phần tool call. Các delta arguments không phải text content, nên `content()` không phát chúng như nội dung văn bản. Hãy dùng `.stream().chatResponse()` hoặc `ChatModel.stream(...)` để quan sát cấu trúc message parts.
+Do not use `.stream().content()` if the UI needs to inspect tool call parts. Argument deltas are not text content, so `content()` does not emit them as text. Use `.stream().chatResponse()` or `ChatModel.stream(...)` to observe message part structure.
 
-## Nhiều tool call có thể được phát xen kẽ
+## Multiple Tool Calls Can Be Interleaved
 
-Một phản hồi có thể chứa nhiều tool call. Provider có thể phát các delta xen kẽ theo content block:
+A response can contain multiple tool calls. The provider may emit deltas interleaved by content block:
 
 ```text
 Response R-17
@@ -83,28 +83,28 @@ Response R-17
   index 1: complete lookupOrders(...)
 ```
 
-Không nối tất cả fragments thành một chuỗi duy nhất. Mỗi tool call phải giữ đúng nhóm và thứ tự của nó. Streaming metadata dùng chỉ số content block để phân biệt các phần, còn response ID phân biệt các lần model response khác nhau. Khi tự xây dựng một collector phục vụ UI hoặc adapter, khóa trạng thái theo response ID và index của part; trong phần trạng thái đó mới theo dõi ID, tên và arguments tương ứng.
+Do not concatenate all fragments into a single string. Each tool call must preserve its own grouping and ordering. Streaming metadata uses the content block index to distinguish parts, while the response ID distinguishes different model responses. When building your own collector for UI or adapter use, key state by response ID and part index; inside that state, track the corresponding ID, name, and arguments.
 
-ID của tool call dùng để liên kết kết quả thực thi với yêu cầu trong giao thức hội thoại. Index của part dùng để ghép các phần trong stream. Hai giá trị có mục đích khác nhau; không thay index bằng vị trí phần tử trong một `List` mới được tạo ở mỗi chunk.
+The tool call ID correlates execution results with requests in the conversation protocol. The part index is used to assemble parts within the stream. These two values serve different purposes; do not replace the index with an element's position in a new `List` created per chunk.
 
-## `MessageAggregator` xử lý phần streaming như thế nào?
+## How Does `MessageAggregator` Handle Streaming Parts?
 
-Với Spring AI 2.1.0, `MessageAggregator` tổng hợp các chunk của một lần gọi model thành một `ChatResponse`. Các phần có index được sắp theo vị trí content block và nhóm theo response ID. Tuy nhiên, partial `ToolCallPart` được bỏ qua trong message đã tổng hợp; model adapter cần phát thêm `ToolCallPart` hoàn chỉnh ở cùng index. Các delta partial vẫn có thể được quan sát trên stream thô để hiển thị tiến độ.
+In Spring AI 2.1.0, `MessageAggregator` aggregates the chunks of one model call into a single `ChatResponse`. Indexed parts are ordered by content block position and grouped by response ID. However, partial `ToolCallPart` elements are skipped in the aggregated message; the model adapter must emit an additional complete `ToolCallPart` at the same index. Partial deltas can still be observed on the raw stream to display progress.
 
-Điểm này quan trọng với custom `ChatModel` hoặc provider adapter:
+This matters for a custom `ChatModel` or provider adapter:
 
-- Nếu adapter chỉ phát các partial `ToolCallPart` mà không phát phần hoàn chỉnh, `getToolCalls()` sẽ không có lời gọi để thực thi.
-- Adapter phải phát tool call hoàn chỉnh sau các delta, ở cùng index tương ứng.
-- Phần hoàn chỉnh là dữ liệu chuẩn để framework tạo `AssistantMessage.ToolCall`.
-- Không tự ghép partial thêm lần nữa rồi cộng vào arguments của phần complete, nếu không arguments sẽ bị lặp.
+- If the adapter only emits partial `ToolCallPart` elements without emitting the complete part, `getToolCalls()` will have no calls to execute.
+- The adapter must emit the complete tool call after the deltas, at the matching index.
+- The complete part is the canonical source the framework uses to create `AssistantMessage.ToolCall`.
+- Do not re-assemble partials and append them to the complete part's arguments, or the arguments will be duplicated.
 
-Trong các phiên bản milestone/RC trước 2.1.0 GA, hành vi aggregation của partial tool call từng khác. Khi triển khai theo 2.1.0 GA, hãy tuân theo hợp đồng hiện hành: partial để hiển thị, complete để thực thi.
+In milestone/RC versions prior to 2.1.0 GA, partial tool call aggregation behaved differently. When implementing against 2.1.0 GA, follow the current contract: partial for display, complete for execution.
 
-Nếu tự viết provider adapter, phần chuyển đổi từ giao thức nhà cung cấp sang Spring AI cần có một accumulator nội bộ cho từng content block. Mỗi delta cập nhật ID, tên và arguments của đúng lời gọi; adapter có thể phát `ToolCallPart` partial để UI theo dõi. Khi provider báo function/tool input đã hoàn tất, adapter phát một `ToolCallPart` complete chứa toàn bộ ID, tên và JSON arguments ở cùng index. Nếu provider không cung cấp index, adapter cần tạo index ổn định theo thứ tự content block trước khi phát các phần. Không phát riêng các fragments như thể mỗi fragment là một tool call.
+If you write your own provider adapter, the translation layer from the provider protocol to Spring AI needs an internal accumulator per content block. Each delta updates the ID, name, and arguments of the matching call; the adapter can emit partial `ToolCallPart` elements for UI tracking. When the provider signals that function/tool input is finished, the adapter emits a complete `ToolCallPart` containing the full ID, name, and JSON arguments at the same index. If the provider does not supply an index, the adapter must assign a stable index in content block order before emitting parts. Do not emit individual fragments as if each fragment were a separate tool call.
 
-## Gom mỗi vòng streaming trước khi gọi ToolCallingManager
+## Aggregating Each Streaming Iteration Before Calling ToolCallingManager
 
-Khi tự điều khiển vòng lặp với `ChatModel`, ứng dụng cần tổng hợp stream của từng vòng trước khi kiểm tra tool call. Mẫu chính thức dùng `MessageAggregator`:
+When manually controlling the loop with `ChatModel`, the application needs to aggregate each iteration's stream before checking for tool calls. The standard pattern uses `MessageAggregator`:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -130,7 +130,7 @@ public String ask(String question) {
 
         ChatResponse response = aggregated.get();
         if (response == null) {
-            throw new IllegalStateException("Model stream kết thúc mà không có response.");
+            throw new IllegalStateException("Model stream ended without a response.");
         }
 
         if (!response.hasToolCalls()) {
@@ -149,28 +149,28 @@ public String ask(String question) {
 }
 ```
 
-`chatOptions` chứa các `ToolCallback` được phép, context và tùy chọn của request. `forwardChunkToClient(...)` có thể gửi text hoặc tool-call progress tới SSE/WebSocket. `convertDirectResult(...)` là hàm chuyển kết quả direct theo response contract của ứng dụng.
+`chatOptions` holds the permitted `ToolCallback` instances, context, and request options. `forwardChunkToClient(...)` can send text or tool-call progress to SSE/WebSocket. `convertDirectResult(...)` converts direct results according to the application's response contract.
 
-Ví dụ trên là vòng điều phối blocking nên dùng trên thread phù hợp. Không gọi `.blockLast()` trực tiếp trên Reactor event-loop của WebFlux; trong ứng dụng reactive, hãy compose aggregation, kiểm tra response và gọi manager bằng chuỗi reactive không blocking, hoặc chuyển phần blocking sang scheduler chuyên dụng.
+The example above is a blocking orchestration loop that should run on an appropriate thread. Do not call `.blockLast()` directly on the WebFlux Reactor event-loop; in a reactive application, compose aggregation, response inspection, and manager invocation using a non-blocking reactive chain, or offload blocking work to a dedicated scheduler.
 
-Trình tự cần giữ nguyên:
+Keep this sequence intact:
 
-1. Nhận các chunk của một model response.
-2. Forward chunk thô cho UI nếu cần hiển thị tiến độ.
-3. Đợi `MessageAggregator` hoàn tất và lấy `ChatResponse` đã tổng hợp.
-4. Kiểm tra `response.hasToolCalls()` trên response hoàn chỉnh.
-5. Chỉ khi có tool call hoàn chỉnh mới gọi `executeToolCalls(prompt, response)`.
-6. Dùng `conversationHistory()` cho vòng tiếp theo, trừ khi `returnDirect()` yêu cầu trả kết quả ngay.
+1. Receive chunks of a single model response.
+2. Forward raw chunks to the UI if progress display is needed.
+3. Wait for `MessageAggregator` to finish and obtain the aggregated `ChatResponse`.
+4. Check `response.hasToolCalls()` on the complete response.
+5. Only when complete tool calls exist, invoke `executeToolCalls(prompt, response)`.
+6. Use `conversationHistory()` for the next iteration, unless `returnDirect()` requires returning immediately.
 
-Không gọi `executeToolCalls(...)` bên trong `doOnNext` của từng chunk. Callback đó chạy nhiều lần và mỗi lần có thể chỉ có một phần của tool call; làm vậy có thể thực thi lặp, parse JSON lỗi hoặc gọi nhầm tool.
+Do not call `executeToolCalls(...)` inside `doOnNext` for each chunk. That callback runs multiple times and each invocation may only hold a fragment of a tool call; doing so can cause duplicate executions, JSON parse errors, or invoking the wrong tool.
 
-## Dùng ChatClient khi muốn framework tự chạy tool loop
+## Using ChatClient When You Want the Framework to Run the Tool Loop
 
-Với `ChatClient`, `ToolCallingAdvisor` mặc định quản lý vòng lặp. Advisor gửi tool definitions cho model, nhận phản hồi, chuyển tool call hoàn chỉnh tới `ToolCallingManager`, thêm tool result vào lịch sử và gọi model tiếp khi cần.
+With `ChatClient`, `ToolCallingAdvisor` manages the loop by default. The advisor sends tool definitions to the model, receives the response, forwards complete tool calls to `ToolCallingManager`, appends tool results to history, and calls the model again as needed.
 
 ```java
 chatClient.prompt()
-        .user("Kiểm tra đơn ORD-2048 và thông báo trạng thái")
+        .user("Check order ORD-2048 and report the status")
         .tools(orderTools)
         .stream()
         .chatResponse()
@@ -186,13 +186,13 @@ chatClient.prompt()
         }));
 ```
 
-Ở đây, ứng dụng quan sát delta để cập nhật giao diện; `ToolCallingAdvisor` thực thi lời gọi hoàn chỉnh theo vòng tự động. Không gọi manager lần nữa trong subscriber, vì như vậy có thể tạo một đường thực thi thứ hai song song với advisor.
+Here, the application observes deltas to update the UI; `ToolCallingAdvisor` executes complete calls through the automatic loop. Do not call the manager again inside the subscriber, as that could create a second execution path alongside the advisor.
 
-Nếu ứng dụng cần tự kiểm soát từng vòng, có thể tắt auto-registration của `ToolCallingAdvisor` cho request và triển khai vòng lặp riêng. Khi đó phải tự aggregate từng vòng, kiểm tra tool call hoàn chỉnh và gọi manager như ví dụ `ChatModel` ở phần trước. Không vừa để advisor tự chạy tool loop vừa tự thực thi tool call trong subscriber.
+If the application needs manual control over each iteration, you can disable auto-registration of `ToolCallingAdvisor` for the request and implement your own loop. In that case, you must aggregate each iteration, inspect complete tool calls, and invoke the manager like the `ChatModel` example above. Never both let the advisor run the tool loop automatically and execute tool calls manually inside the subscriber.
 
-## Tự tích lũy delta để hiển thị tiến độ
+## Accumulating Deltas Yourself to Display Progress
 
-Giao diện có thể cần ghép các đoạn arguments để hiển thị một JSON đang được tạo. Bộ tích lũy UI cần độc lập với bộ dữ liệu thực thi:
+The UI may need to assemble argument fragments to show JSON as it is being generated. The UI accumulator must remain independent from execution data:
 
 ```java
 public record ToolCallProgressKey(String responseId, String partIndex) {
@@ -217,59 +217,59 @@ public final class ToolCallProgress {
 }
 ```
 
-Đây là trạng thái tiến độ để UI hiển thị, không phải object dùng gọi service. Khi triển khai collector, lấy `responseId` từ metadata của response và `partIndex` từ streaming attributes của part; xóa trạng thái khi response kết thúc hoặc bị hủy. Không dùng một `StringBuilder` dùng chung cho mọi tool call.
+This is progress state for UI display, not an object for invoking services. When implementing a collector, retrieve `responseId` from response metadata and `partIndex` from the part's streaming attributes; clear the state when the response finishes or is canceled. Do not use a single shared `StringBuilder` for all tool calls.
 
-Đặc biệt, không chuyển `ToolCallProgress` thành `AssistantMessage.ToolCall` rồi gọi callback. Hãy dùng tool call hoàn chỉnh do adapter phát và message aggregator giữ lại. Arguments cuối có thể khác nhẹ so với cách UI ghép delta; ví dụ provider có thể chuẩn hóa một tool call không có arguments thành `{}` ở phần complete.
+In particular, do not convert `ToolCallProgress` into an `AssistantMessage.ToolCall` to invoke a callback. Use the complete tool call emitted by the adapter and retained by the message aggregator. Final arguments can differ slightly from UI-assembled deltas; for example, a provider may normalize an argumentless tool call to `{}` in the complete part.
 
-## Những khác biệt giữa provider cần tính đến
+## Provider Differences to Account For
 
-Không phải mọi provider đều phát tool-call arguments theo cùng cách:
+Not every provider emits tool-call arguments the same way:
 
-| Provider/adapter | Hành vi streaming có thể gặp | Điều ứng dụng cần làm |
+| Provider/adapter | Streaming behavior you may encounter | What the application should do |
 |---|---|---|
-| Anthropic | Phát từng input delta trong các `ToolCallPart` partial | Gom theo call/content block để hiển thị; đợi phần complete để thực thi |
-| OpenAI Chat Completions | Có thể phát tên/ID và arguments thành nhiều delta | Không giả định delta đầu tiên có đủ tên và arguments |
-| OpenAI Responses | Phát các phần tool call theo cấu trúc response item | Giữ response ID và index, đợi complete call |
-| Amazon Bedrock Converse | Phát tool use block và input delta; phần complete có thể chuẩn hóa arguments vắng mặt thành `{}` | Dùng complete call làm nguồn thực thi |
-| DeepSeek | Có thể phát argument delta; một số endpoint chỉ phát complete call | Hỗ trợ cả stream có delta và stream chỉ có phần complete |
-| OpenAI-compatible server khác | Có thể gửi ID và tên ở các delta tách rời hoặc không stream delta tool call | Không suy đoán từ một chunk; dựa vào complete call cuối cùng |
+| Anthropic | Emits individual input deltas in partial `ToolCallPart` elements | Group by call/content block for display; wait for complete part to execute |
+| OpenAI Chat Completions | May emit name/ID and arguments across multiple deltas | Do not assume the first delta contains both name and arguments |
+| OpenAI Responses | Emits tool call parts structured by response item | Preserve response ID and index, wait for complete call |
+| Amazon Bedrock Converse | Emits tool use block and input deltas; complete part may normalize missing arguments to `{}` | Use complete call as the execution source |
+| DeepSeek | May emit argument deltas; some endpoints only emit complete calls | Support both streams with deltas and streams with only complete parts |
+| Other OpenAI-compatible servers | May send ID and name in separate deltas or not stream tool call deltas | Do not guess from one chunk; rely on the final complete call |
 
-Danh sách provider hỗ trợ và hành vi cụ thể có thể thay đổi theo model/API version. Hãy kiểm thử adapter đang dùng thay vì giả định mọi OpenAI-compatible endpoint có cùng cách phát delta.
+Supported providers and specific behaviors can vary by model/API version. Test the actual adapter in use rather than assuming every OpenAI-compatible endpoint emits deltas the same way.
 
-## Xử lý stream kết thúc sớm, lỗi hoặc bị hủy
+## Handling Premature Stream End, Errors, or Cancellation
 
-Một tool call chưa có phần hoàn chỉnh không được thực thi. Các trường hợp cần dừng an toàn:
+An incomplete tool call without a complete part must never be executed. Cases where you must stop safely:
 
-- Stream bị hủy trước khi nhận complete `ToolCallPart`.
-- Provider trả lỗi giữa lúc đang phát arguments.
-- Response bị cắt cụt hoặc không có phần hoàn chỉnh tương ứng với các delta.
-- Custom adapter phát sai index, response ID hoặc không phát complete part.
-- JSON arguments hoàn chỉnh nhưng không hợp lệ theo schema hoặc không qua validation của tool.
+- The stream is canceled before receiving a complete `ToolCallPart`.
+- The provider returns an error while emitting arguments.
+- The response is truncated or lacks complete parts corresponding to the deltas.
+- A custom adapter emits an incorrect index, response ID, or fails to emit a complete part.
+- Complete JSON arguments are invalid against the schema or fail tool validation.
 
-Trong các trường hợp này, ứng dụng cần báo lỗi hoặc trạng thái hủy ở tầng hội thoại, giải phóng tài nguyên và không gọi downstream bằng phần JSON đang dang dở. Khi nhận complete tool call, callback vẫn phải parse và validate arguments như mọi request khác; hoàn chỉnh về mặt streaming không đồng nghĩa hợp lệ về nghiệp vụ.
+In these cases, the application must report an error or cancellation status at the conversation layer, release resources, and avoid calling downstream services with incomplete JSON. Upon receiving a complete tool call, the callback must still parse and validate arguments like any other request; streaming completeness does not guarantee business validity.
 
-Nếu một response có nhiều tool call và một call bị thiếu phần complete, không tự ghép call đó từ các mảnh còn lại để cố chạy một phần batch. Hãy xử lý theo hợp đồng của provider/adapter và chỉ thực thi những tool call mà framework xác định là hoàn chỉnh, đúng cấu trúc và có thể liên kết với phản hồi ban đầu.
+If a response has multiple tool calls and one call lacks a complete part, do not manually piece that call together from remaining fragments to force a partial batch run. Follow the provider/adapter contract and only execute tool calls that the framework identifies as complete, well-formed, and attributable to the original response.
 
-## Kiểm thử quá trình gom tool call
+## Testing Tool Call Aggregation
 
-Kiểm thử nên mô phỏng chunk sequence thay vì chỉ kiểm tra một `ChatResponse` đã hoàn chỉnh. Các ca quan trọng:
+Tests should simulate chunk sequences rather than only checking an already-completed `ChatResponse`. Key test cases:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Tên và arguments đến trong một chunk | Aggregator giữ một complete tool call |
-| Arguments đến qua nhiều partial chunks | UI nhận được từng delta; manager không chạy từ partial |
-| ID và tên đến ở các delta khác nhau | UI collector cập nhật cùng một progress entry; complete call có đủ metadata |
-| Hai tool call xen kẽ | Mỗi call giữ đúng index/ID; arguments không bị trộn |
-| Một response kết thúc với complete call | `hasToolCalls()` là true sau aggregation |
-| Chỉ có partial `ToolCallPart`, không có complete part | Aggregated message không có tool call để thực thi |
-| Complete call theo sau partial ở cùng index | Complete call là bản dùng cho execution; không cộng arguments lần hai |
-| Bedrock hoàn tất arguments rỗng thành `{}` | Callback nhận giá trị complete đã chuẩn hóa |
-| Provider không stream tool-call deltas | Tool loop vẫn chạy từ complete call |
-| Stream bị hủy hoặc lỗi trước complete | Không gọi callback |
-| Tool arguments complete nhưng JSON sai | Callback validation từ chối trước downstream |
-| Nhiều vòng tool calling | Mỗi vòng có aggregator riêng và prompt tiếp theo chứa tool results của vòng trước |
+| Name and arguments arrive in one chunk | Aggregator retains one complete tool call |
+| Arguments arrive across multiple partial chunks | UI receives each delta; manager does not run from partials |
+| ID and name arrive in different deltas | UI collector updates the same progress entry; complete call has full metadata |
+| Two interleaved tool calls | Each call keeps its own index/ID; arguments are not mixed |
+| A response ends with a complete call | `hasToolCalls()` is true after aggregation |
+| Only partial `ToolCallPart`s, no complete part | Aggregated message has no executable tool calls |
+| Complete call follows partials at the same index | Complete call is used for execution; arguments are not appended twice |
+| Bedrock normalizes empty arguments to `{}` | Callback receives the normalized complete value |
+| Provider does not stream tool-call deltas | Tool loop still runs from the complete call |
+| Stream canceled or errors before completion | Callback is not invoked |
+| Complete tool arguments with malformed JSON | Callback validation rejects before reaching downstream |
+| Multiple tool calling iterations | Each iteration has its own aggregator and the next prompt holds prior tool results |
 
-Ví dụ test nguyên tắc không thực thi từ partial:
+Example test verifying the rule of not executing from partials:
 
 ```java
 @Test
@@ -282,29 +282,29 @@ void partialToolCallDeltaIsNotExecutable() {
 }
 ```
 
-`assistantMessageWithPartialToolCall(...)` là helper test tạo message có `ToolCallPart` được đánh dấu partial. Trong integration test, tạo một stream có nhiều delta và một complete part, chạy `MessageAggregator`, rồi xác minh manager chỉ gọi callback một lần với tên và JSON arguments đầy đủ. Đồng thời test stream chỉ có partial và xác minh mock service không được gọi.
+`assistantMessageWithPartialToolCall(...)` is a test helper that builds a message with a `ToolCallPart` marked partial. In an integration test, construct a stream with multiple deltas and one complete part, run `MessageAggregator`, and verify that the manager calls the callback only once with the full name and JSON arguments. Also test a partial-only stream and verify the mock service is never called.
 
-## Checklist triển khai
+## Implementation Checklist
 
-1. Dùng `StreamingParts.isPartial(part)` để phân biệt delta với phần hoàn chỉnh khi quan sát stream.
-2. Chỉ dùng partial `ToolCallPart` cho progress UI; không parse hoặc thực thi chúng.
-3. Giữ các delta riêng theo response ID và content block index nếu tự tích lũy tiến độ.
-4. Không trộn fragments của nhiều tool call vào cùng một buffer.
-5. Đợi complete `ToolCallPart` được phát ở cùng index trước khi thực thi.
-6. Dùng `MessageAggregator` để tổng hợp mỗi vòng `ChatModel.stream(...)` trước khi kiểm tra `hasToolCalls()`.
-7. Với custom chat model, phát complete tool call; partial-only stream sẽ không tạo tool call có thể thực thi.
-8. Chọn `ChatClient`/`ToolCallingAdvisor` nếu muốn framework tự chạy tool loop; không gọi manager lần nữa trong subscriber.
-9. Xử lý cancellation, provider error, response truncation và validation failure mà không chạy tool call dở dang.
-10. Kiểm thử nhiều tool call xen kẽ, provider khác nhau và trường hợp thiếu complete part.
+1. Use `StreamingParts.isPartial(part)` to distinguish deltas from complete parts when observing the stream.
+2. Only use partial `ToolCallPart` elements for UI progress; do not parse or execute them.
+3. Keep deltas separated by response ID and content block index if accumulating progress yourself.
+4. Do not mix fragments of multiple tool calls into the same buffer.
+5. Wait for the complete `ToolCallPart` emitted at the same index before executing.
+6. Use `MessageAggregator` to aggregate each `ChatModel.stream(...)` iteration before checking `hasToolCalls()`.
+7. With a custom chat model, emit a complete tool call; a partial-only stream will not produce an executable tool call.
+8. Choose `ChatClient`/`ToolCallingAdvisor` if you want the framework to run the tool loop; do not invoke the manager again inside the subscriber.
+9. Handle cancellation, provider errors, response truncation, and validation failures without running incomplete tool calls.
+10. Test multiple interleaved tool calls, different providers, and missing complete-part scenarios.
 
-## Kết luận
+## Conclusion
 
-Trong streaming tool calling, các phần `ToolCallPart` partial chỉ phản ánh tiến độ mô hình đang tạo tên và arguments. Ứng dụng có thể chuyển chúng tới UI, nhưng không được xem chúng là yêu cầu thực thi. Spring AI 2.1.0 phát tool call hoàn chỉnh sau các delta; `getToolCalls()` và `hasToolCalls()` bỏ qua partial, còn `MessageAggregator` giữ complete part để tạo response có thể thực thi. Khi tự điều phối với `ChatModel`, hãy aggregate toàn bộ từng vòng rồi mới gọi `ToolCallingManager`. Khi dùng `ChatClient`, để `ToolCallingAdvisor` thực thi tool call hoàn chỉnh và chỉ quan sát partial để hiển thị tiến độ. Cách làm này giữ đúng tên, ID và toàn bộ arguments của từng tool call, kể cả khi nhiều lời gọi được phát xen kẽ.
+In streaming tool calling, partial `ToolCallPart` elements only reflect the model's progress while generating tool names and arguments. The application may forward them to the UI, but must never treat them as execution requests. Spring AI 2.1.0 emits the complete tool call after the deltas; `getToolCalls()` and `hasToolCalls()` skip partials, while `MessageAggregator` retains complete parts to form an executable response. When orchestrating `ChatModel` manually, aggregate each full iteration before calling `ToolCallingManager`. When using `ChatClient`, let `ToolCallingAdvisor` execute complete tool calls and observe partials strictly for progress display. This preserves the exact name, ID, and full arguments of each tool call, even when multiple calls are emitted interleaved.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — Streaming Tool Call Arguments, partial `ToolCallPart`, `ToolCallingAdvisor` và vòng thực thi.
-- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — aggregate từng vòng bằng `MessageAggregator` trước khi kiểm tra và thực thi tool call.
-- [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html) — streaming contract của message parts và thay đổi hành vi partial tool call trong 2.1.0 GA.
-- [Spring AI 2.1.0 GA Announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/) — các provider phát argument delta và complete tool call ở cùng index.
-- [Spring AI — StreamingParts API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/part/StreamingParts.html) — metadata đánh dấu partial/complete và index của message part.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — Streaming Tool Call Arguments, partial `ToolCallPart`, `ToolCallingAdvisor`, and the execution loop.
+- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html) — aggregating each iteration with `MessageAggregator` before inspecting and executing tool calls.
+- [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html) — streaming contract of message parts and partial tool call behavior changes in 2.1.0 GA.
+- [Spring AI 2.1.0 GA Announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/) — providers emitting argument deltas and complete tool calls at the same index.
+- [Spring AI — StreamingParts API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/part/StreamingParts.html) — metadata marking partial/complete status and message part index.

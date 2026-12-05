@@ -1,12 +1,12 @@
-# Dependency tới root package và named interface
+# Dependencies on Root Packages and Named Interfaces
 
-Trong Spring Modulith, một Application Module có thể công bố nhiều nhóm hợp đồng để module khác sử dụng. Nhóm mặc định nằm trong **root package (base package)** của module. Các package con chỉ trở thành API liên module khi được công bố thành **Named Interface**. Ở phía module tiêu thụ, **@ApplicationModule(allowedDependencies = …)** xác định module được phép phụ thuộc và giao diện nào của module đó được phép tham chiếu.
+In Spring Modulith, an Application Module can expose multiple groups of contracts for other modules to use. The default group resides in the module's **root package (base package)**. Subpackages only become inter-module APIs when exposed as a **Named Interface**. On the consuming module's side, **@ApplicationModule(allowedDependencies = …)** specifies which modules may be depended on and which interfaces of those modules may be referenced.
 
-Vì vậy, dependency tới **orders** và dependency tới **orders :: spi** là hai quyền khác nhau. Bài học này giải thích cách phân biệt chúng, cách khai báo allowlist ở đúng module, cách đọc các cú pháp **\*** và **\*\***, và cách kiểm tra dependency thực tế bằng **ApplicationModules.verify()**.
+Therefore, a dependency on **orders** and a dependency on **orders :: spi** are two different permissions. This lesson explains how to distinguish them, how to declare the allowlist on the right module, how to read the **\*** and **\*\*** syntax, and how to verify actual dependencies with **ApplicationModules.verify()**.
 
-## 1. Root package là API package mặc định
+## 1. The root package is the default API package
 
-Giả sử ứng dụng có package gốc **com.acme.shop** và module **orders**:
+Suppose the application has root package **com.acme.shop** and module **orders**:
 
 ~~~text
 com.acme.shop
@@ -26,14 +26,14 @@ com.acme.shop
     └── InventoryService.java
 ~~~
 
-Theo quy tắc mặc định của một module đóng:
+According to the default rules of a closed module:
 
-- **com.acme.shop.orders** là root package (base package) của module **orders**.
-- Các type public đặt trực tiếp trong root package thuộc API package mặc định, còn gọi là unnamed interface.
-- **orders.spi** và **orders.events** là subpackage. Chúng không tự động trở thành API chỉ vì tên package có ý nghĩa.
-- **orders.internal** là chi tiết triển khai và không được module khác tham chiếu theo quy tắc expose mặc định.
+- **com.acme.shop.orders** is the root package (base package) of the **orders** module.
+- Public types placed directly in the root package belong to the default API package, also called the unnamed interface.
+- **orders.spi** and **orders.events** are subpackages. They do not automatically become APIs just because their package names sound meaningful.
+- **orders.internal** holds implementation details and cannot be referenced by other modules under the default exposure rules.
 
-Ví dụ, module **orders** công bố hợp đồng nghiệp vụ trong root package:
+For example, the **orders** module exposes a business contract in its root package:
 
 ~~~java
 package com.acme.shop.orders;
@@ -44,19 +44,19 @@ public interface OrderManagement {
 }
 ~~~
 
-Module **inventory** có thể import **OrderManagement** khi được phép phụ thuộc vào API mặc định của **orders**:
+The **inventory** module can import **OrderManagement** when it is allowed to depend on the default API of **orders**:
 
 ~~~java
 import com.acme.shop.orders.OrderManagement;
 ~~~
 
-Root package là giao diện mặc định mà module cung cấp. Module tiêu thụ không cần khai báo Named Interface cho root package này.
+The root package is the default interface provided by a module. Consuming modules do not need to declare a Named Interface for this root package.
 
-## 2. Named Interface công bố một subpackage
+## 2. Named Interfaces expose a subpackage
 
-Nếu module muốn công bố thêm một nhóm hợp đồng nằm trong subpackage, hãy đánh dấu package đó bằng **@NamedInterface**.
+If a module wants to expose an additional group of contracts residing in a subpackage, mark that package with **@NamedInterface**.
 
-Ví dụ, module **orders** có một SPI để module khác cung cấp chính sách tính giá:
+For example, the **orders** module has an SPI for another module to provide a pricing policy:
 
 ~~~java
 package com.acme.shop.orders.spi;
@@ -69,25 +69,25 @@ public interface OrderPricingPolicy {
 }
 ~~~
 
-Tạo **package-info.java** trong **com.acme.shop.orders.spi**:
+Create **package-info.java** in **com.acme.shop.orders.spi**:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.orders.spi;
 ~~~
 
-Sau khai báo này, **orders.spi** trở thành Named Interface có tên **spi**. Module khác được phép tham chiếu type thuộc giao diện này nếu dependency rule của consumer cho phép.
+After this declaration, **orders.spi** becomes a Named Interface named **spi**. Other modules are allowed to reference types belonging to this interface if the consumer's dependency rules permit it.
 
-Một package khác có thể được công bố độc lập:
+Another package can be exposed independently:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ~~~
 
-Khi đó, module **orders** có hai Named Interface là **spi** và **events**, bên cạnh API package mặc định. Named Interface vẫn thuộc module **orders**; nó không tạo ra Application Module mới.
+Then, the **orders** module has two Named Interfaces, **spi** and **events**, alongside its default API package. A Named Interface still belongs to the **orders** module; it does not create a new Application Module.
 
-Với Kotlin, có thể khai báo metadata package bằng class có **@PackageInfo** và **@NamedInterface**:
+With Kotlin, you can declare package metadata using a class annotated with **@PackageInfo** and **@NamedInterface**:
 
 ~~~kotlin
 package com.acme.shop.orders.spi
@@ -100,11 +100,11 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ~~~
 
-## 3. allowedDependencies được khai báo ở module tiêu thụ
+## 3. allowedDependencies is declared on the consuming module
 
-**allowedDependencies** mô tả outgoing dependency mà module hiện tại được phép có. Vì vậy, annotation phải được đặt ở root package của **module tiêu thụ**, thường trong **package-info.java**.
+**allowedDependencies** describes the outgoing dependencies that the current module is permitted to have. Therefore, the annotation must be placed on the root package of the **consuming module**, typically in **package-info.java**.
 
-Ví dụ, **inventory** chỉ cần gọi API mặc định **OrderManagement** của **orders**. Trong **com.acme.shop.inventory/package-info.java**:
+For example, **inventory** only needs to call the default **OrderManagement** API of **orders**. In **com.acme.shop.inventory/package-info.java**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -113,9 +113,9 @@ Ví dụ, **inventory** chỉ cần gọi API mặc định **OrderManagement** 
 package com.acme.shop.inventory;
 ~~~
 
-Với cấu hình này, **inventory** được phép tham chiếu API package mặc định của **orders**. Nếu mã nguồn **inventory** import một type thuộc **orders.spi** hoặc **orders.events**, dependency đó không nằm trong allowlist vừa khai báo.
+With this configuration, **inventory** is permitted to reference the default API package of **orders**. If **inventory** source code imports a type belonging to **orders.spi** or **orders.events**, that dependency is not in the declared allowlist.
 
-Nếu **inventory** chỉ cần **OrderPricingPolicy** trong Named Interface **spi**, khai báo:
+If **inventory** only needs **OrderPricingPolicy** in the **spi** Named Interface, declare:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -124,38 +124,38 @@ Nếu **inventory** chỉ cần **OrderPricingPolicy** trong Named Interface **s
 package com.acme.shop.inventory;
 ~~~
 
-Khi đó, **inventory** được phép dùng type trong **orders.spi**, nhưng không được dùng **OrderManagement** trong root package chỉ nhờ khai báo này.
+Then, **inventory** is allowed to use types in **orders.spi**, but cannot use **OrderManagement** in the root package solely from this declaration.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- **orders** chọn API package mặc định.
-- **orders :: spi** chọn Named Interface **spi**.
-- **allowedDependencies** được khai báo ở consumer, không phải module cung cấp.
-- Allowlist không tự công bố package nội bộ. Package phải được expose trước bằng vị trí root package hoặc **@NamedInterface**.
+- **orders** selects the default API package.
+- **orders :: spi** selects the Named Interface **spi**.
+- **allowedDependencies** is declared on the consumer, not the providing module.
+- An allowlist does not itself expose an internal package. The package must be exposed first via root package placement or **@NamedInterface**.
 
-## 4. Cú pháp module :: interface
+## 4. The module :: interface syntax
 
-Cú pháp tổng quát để chọn một Named Interface là:
+The general syntax for selecting a Named Interface is:
 
 ~~~text
 <logical-module-name> :: <named-interface-name>
 ~~~
 
-Ví dụ:
+Examples:
 
-| Khai báo | Phạm vi được phép |
+| Declaration | Permitted scope |
 |---|---|
-| **"orders"** | API package mặc định của module **orders** |
-| **"orders :: spi"** | Named Interface **spi** của **orders** |
-| **"orders :: events"** | Named Interface **events** của **orders** |
+| **"orders"** | Default API package of the **orders** module |
+| **"orders :: spi"** | Named Interface **spi** of **orders** |
+| **"orders :: events"** | Named Interface **events** of **orders** |
 
-Phần trước **::** là tên module theo logical name mà Spring Modulith nhận diện. Mặc định, tên này thường là segment cuối của base package, ví dụ **com.acme.shop.orders** có logical name **orders**. Phần sau **::** là tên được khai báo trong **@NamedInterface("…")**.
+The part before **::** is the module's logical name as recognized by Spring Modulith. By default, this name is usually the last segment of the base package; for example, **com.acme.shop.orders** has logical name **orders**. The part after **::** is the name declared in **@NamedInterface("…")**.
 
-Không dùng tên class hoặc tên package con tùy ý thay cho tên Named Interface. Ví dụ, **orders :: OrderPricingPolicy** không đúng nếu giao diện được khai báo với tên **spi**. Hãy dùng chính tên **spi** trong metadata.
+Do not use arbitrary class names or subpackage names in place of the Named Interface name. For example, **orders :: OrderPricingPolicy** is incorrect if the interface is declared with the name **spi**. Use the exact name **spi** from the metadata.
 
-## 5. Cho phép root package và Named Interface cùng lúc
+## 5. Allowing both the root package and a Named Interface
 
-Một consumer đôi khi cần cả API mặc định lẫn một nhóm hợp đồng được công bố riêng. Có thể khai báo từng quyền:
+A consumer sometimes needs both the default API and a separately exposed contract group. Each permission can be declared explicitly:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -167,39 +167,39 @@ Một consumer đôi khi cần cả API mặc định lẫn một nhóm hợp đ
 package com.acme.shop.inventory;
 ~~~
 
-Trong ví dụ này, **inventory** được phép import cả:
+In this example, **inventory** is allowed to import both:
 
 ~~~java
 import com.acme.shop.orders.OrderManagement;
 import com.acme.shop.orders.spi.OrderPricingPolicy;
 ~~~
 
-Nếu consumer cần tất cả giao diện được công bố của module, Spring Modulith hỗ trợ wildcard:
+If a consumer needs all exposed interfaces of a module, Spring Modulith supports wildcards:
 
-| Khai báo | Phạm vi |
+| Declaration | Scope |
 |---|---|
-| **"orders :: \*"** | Tất cả Named Interface được khai báo tường minh; không bao gồm root package |
-| **"orders :: \*\*"** | Root package mặc định và tất cả Named Interface được khai báo |
+| **"orders :: \*"** | All explicitly declared Named Interfaces; excludes the root package |
+| **"orders :: \*\*"** | Default root package and all explicitly declared Named Interfaces |
 
-**orders :: \*\*** tương đương với việc cho phép root package và toàn bộ Named Interface của module **orders**. Nếu chỉ cần hai giao diện cụ thể, khai báo rõ từng mục thường giúp người đọc hiểu dependency intent dễ hơn.
+**orders :: \*\*** is equivalent to allowing the root package and every Named Interface of the **orders** module. If only two specific interfaces are needed, listing each entry explicitly usually makes the dependency intent easier for readers to understand.
 
-## 6. Phân biệt không khai báo, allowlist và danh sách rỗng
+## 6. Distinguishing undeclared, allowlist, and empty list
 
-Ba trường hợp sau có ý nghĩa khác nhau:
+The following three cases have different meanings:
 
-| Cấu hình ở module tiêu thụ | Ý nghĩa |
+| Configuration on consuming module | Meaning |
 |---|---|
-| Không khai báo **allowedDependencies** | Không bật giới hạn allowlist; module có thể tham chiếu các API đã expose của module khác theo quy tắc mặc định |
-| **allowedDependencies = "orders"** | Chỉ cho phép dependency tới API package mặc định của **orders** trong danh sách đã khai báo |
-| **allowedDependencies = {}** | Không cho phép dependency tới Application Module khác |
+| **allowedDependencies** not declared | Allowlist restriction is not enabled; the module can reference exposed APIs of other modules according to default rules |
+| **allowedDependencies = "orders"** | Only allows dependencies on the default API package of **orders** in the declared list |
+| **allowedDependencies = {}** | Allows no dependencies on any other Application Module |
 
-Không nên nhầm giá trị mặc định của annotation với một mảng rỗng tường minh. Bỏ thuộc tính **allowedDependencies** nghĩa là không giới hạn dependency bằng allowlist; đặt **{}** nghĩa là không cho phép module dependency nào.
+Do not confuse the annotation's default value with an explicit empty array. Omitting the **allowedDependencies** attribute means not restricting dependencies via an allowlist; setting **{}** means permitting no module dependencies at all.
 
-Khi allowlist được khai báo, mọi outgoing dependency liên module cần nằm trong danh sách. Mã nguồn vẫn có thể biên dịch nếu type được khai báo **public**, nhưng Spring Modulith sẽ phát hiện dependency không được phép khi chạy verification.
+When an allowlist is declared, every outgoing inter-module dependency must appear in the list. The code may still compile if types are declared **public**, but Spring Modulith will detect disallowed dependencies when running verification.
 
-## 7. Một ví dụ có nhiều consumer và nhiều interface
+## 7. An example with multiple consumers and multiple interfaces
 
-Giả sử **orders** công bố ba hợp đồng:
+Suppose **orders** exposes three contracts:
 
 ~~~text
 orders
@@ -214,10 +214,10 @@ orders
     └── JpaOrderRepository.java
 ~~~
 
-Các module tiêu thụ cần những quyền khác nhau:
+Consuming modules require different permissions:
 
 ~~~java
-// checkout chỉ gọi API nghiệp vụ mặc định.
+// checkout only calls the default business API.
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = "orders"
 )
@@ -225,7 +225,7 @@ package com.acme.shop.checkout;
 ~~~
 
 ~~~java
-// promotions triển khai SPI do orders sở hữu.
+// promotions implements the SPI owned by orders.
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = "orders :: spi"
 )
@@ -233,14 +233,14 @@ package com.acme.shop.promotions;
 ~~~
 
 ~~~java
-// shipping chỉ lắng nghe event được công bố.
+// shipping only listens to published events.
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = "orders :: events"
 )
 package com.acme.shop.shipping;
 ~~~
 
-Dependency graph thể hiện rõ từng hợp đồng:
+The dependency graph clearly depicts each contract:
 
 ~~~text
 checkout ─────────> orders (root API)
@@ -250,30 +250,30 @@ promotions ───────> orders :: spi
 shipping ─────────> orders :: events
 ~~~
 
-Nhờ tách quyền theo Named Interface, **checkout** không cần biết SPI, **promotions** không cần quyền gọi toàn bộ API nghiệp vụ và **shipping** chỉ phụ thuộc vào event contract. Module **orders** có thể duy trì từng nhóm hợp đồng theo mục đích sử dụng.
+By separating permissions via Named Interfaces, **checkout** does not need to know the SPI, **promotions** does not need permission to call the full business API, and **shipping** only depends on the event contract. The **orders** module can maintain each contract group according to its intended purpose.
 
-## 8. allowedDependencies không thay thế Java visibility
+## 8. allowedDependencies does not replace Java visibility
 
-**allowedDependencies** là quy tắc kiến trúc của Spring Modulith, không phải cơ chế kiểm soát truy cập của ngôn ngữ Java.
+**allowedDependencies** is a Spring Modulith architectural rule, not a Java language access control mechanism.
 
-Một class **public** trong package **orders.internal** có thể được Java compiler cho phép import. Tuy nhiên:
+A **public** class in the **orders.internal** package may be allowed to be imported by the Java compiler. However:
 
-- Nếu **orders** là module đóng, package **internal** không được công bố mặc định.
-- Thêm **"orders"** vào allowlist không làm **orders.internal** trở thành API.
-- Thêm **"orders :: spi"** chỉ cấp quyền với Named Interface **spi**, không cấp quyền cho **internal**.
-- Muốn công bố một subpackage, hãy đánh dấu nó bằng **@NamedInterface** và chỉ cấp quyền cho consumer cần dùng.
+- If **orders** is a closed module, the **internal** package is not exposed by default.
+- Adding **"orders"** to the allowlist does not make **orders.internal** an API.
+- Adding **"orders :: spi"** only grants access to the **spi** Named Interface, not to **internal**.
+- To expose a subpackage, annotate it with **@NamedInterface** and grant access only to consumers that need it.
 
-Ví dụ, import sau vẫn sai về ranh giới nếu **JpaOrderRepository** nằm trong package nội bộ:
+For example, the following import is still a boundary violation if **JpaOrderRepository** resides in an internal package:
 
 ~~~java
 import com.acme.shop.orders.internal.JpaOrderRepository;
 ~~~
 
-Giải pháp là để module sở hữu dữ liệu cung cấp API hoặc Named Interface phù hợp. Consumer nên phụ thuộc vào hợp đồng nghiệp vụ ổn định thay vì repository hay entity nội bộ.
+The solution is for the data-owning module to provide an appropriate API or Named Interface. Consumers should depend on stable business contracts rather than internal repositories or entities.
 
-## 9. Kiểm chứng dependency thực tế
+## 9. Verifying actual dependencies
 
-Tạo bài test kiến trúc để Spring Modulith phân tích toàn bộ Application Module:
+Create an architecture test so Spring Modulith analyzes all Application Modules:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -288,35 +288,35 @@ class ModularityTests {
 }
 ~~~
 
-**verify()** kiểm tra dependency thực tế trong mã nguồn so với các quy tắc module, bao gồm:
+**verify()** checks actual dependencies in the source code against module rules, including:
 
-1. Consumer có tham chiếu type thuộc package API hoặc Named Interface đã được công bố hay không.
-2. Consumer có dependency ngoài danh sách **allowedDependencies** hay không.
-3. Dependency graph có chu trình ở cấp Application Module hay không.
+1. Whether consumers reference types belonging to exposed API packages or Named Interfaces.
+2. Whether consumers have dependencies outside the **allowedDependencies** list.
+3. Whether the dependency graph contains cycles at the Application Module level.
 
-Khi test thất bại, đọc module tiêu thụ, module cung cấp và package của type được tham chiếu. Sau đó xác định một trong các cách sửa:
+When the test fails, inspect the consuming module, the providing module, and the package of the referenced type. Then decide on one of the fixes:
 
-- Chuyển type về root package nếu đó là API mặc định của module.
-- Công bố subpackage bằng **@NamedInterface** nếu đó là một nhóm hợp đồng riêng.
-- Thêm đúng module hoặc Named Interface vào allowlist của consumer nếu dependency là có chủ đích.
-- Xóa import vào package nội bộ nếu consumer đang phụ thuộc vào chi tiết triển khai.
+- Move the type to the root package if it is part of the module's default API.
+- Expose the subpackage with **@NamedInterface** if it is a separate contract group.
+- Add the exact module or Named Interface to the consumer's allowlist if the dependency is intentional.
+- Remove imports to internal packages if the consumer is depending on implementation details.
 
-## 10. Quy trình chọn dependency đúng
+## 10. Workflow for choosing the right dependency
 
-Khi một module cần sử dụng type từ module khác, hãy thực hiện:
+When a module needs to use a type from another module, follow these steps:
 
-1. Xác định module sở hữu type và base package của module đó.
-2. Kiểm tra type nằm trực tiếp trong root package hay trong subpackage.
-3. Nếu nằm trong subpackage, xác nhận package đã được công bố bằng Named Interface.
-4. Xác định consumer cần API mặc định, một Named Interface hay nhiều giao diện.
-5. Khai báo **allowedDependencies** tại root package của consumer.
-6. Dùng **\*** hoặc **\*\*** chỉ khi thật sự cần quyền rộng trên các Named Interface.
-7. Chạy **ApplicationModules.of(ShopApplication.class).verify()** để xác nhận các import thực tế tuân thủ ranh giới.
+1. Identify the module owning the type and that module's base package.
+2. Check whether the type resides directly in the root package or in a subpackage.
+3. If it is in a subpackage, verify that the package has been exposed with a Named Interface.
+4. Determine whether the consumer needs the default API, a single Named Interface, or multiple interfaces.
+5. Declare **allowedDependencies** on the consumer's root package.
+6. Use **\*** or **\*\*** only when broad access across Named Interfaces is genuinely needed.
+7. Run **ApplicationModules.of(ShopApplication.class).verify()** to confirm actual imports obey boundaries.
 
-Dependency tới root package thể hiện consumer đang sử dụng API chính của module. Dependency tới Named Interface thể hiện consumer chỉ cần một nhóm hợp đồng được công bố riêng. Khi khai báo đúng mức cần thiết, dependency graph trở nên dễ đọc, quyền phụ thuộc rõ ràng và module cung cấp có thể thay đổi phần triển khai nội bộ với ít ảnh hưởng hơn đến consumer.
+A dependency on the root package indicates the consumer is using the module's primary API. A dependency on a Named Interface indicates the consumer only needs a separately exposed contract group. When declared at the right granularity, the dependency graph becomes easy to read, dependency permissions are explicit, and the providing module can evolve its internal implementation with less impact on consumers.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): API package mặc định, Named Interfaces và cú pháp **allowedDependencies**.
-- [Spring Modulith Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html): thuộc tính **allowedDependencies**, tên module và tham chiếu Named Interface bằng **::**.
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm tra dependency thực tế và các quy tắc kiến trúc.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): default API package, Named Interfaces, and **allowedDependencies** syntax.
+- [Spring Modulith Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html): **allowedDependencies** attribute, module names, and referencing Named Interfaces with **::**.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): verifying actual dependencies and architectural rules.

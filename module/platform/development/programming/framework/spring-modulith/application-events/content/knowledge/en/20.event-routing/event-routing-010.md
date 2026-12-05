@@ -1,39 +1,39 @@
-# Kiểm tra đường đi event
+# Verifying the event path
 
-Trong Spring Modulith, một application event thường được phát từ module sở hữu nghiệp vụ và được giao đến một hoặc nhiều listener thuộc các module quan tâm. Kiểm tra đường đi event là xác nhận toàn bộ chuỗi đó hoạt động đúng: publisher tạo đúng event trong transaction, Spring tìm đúng listener, listener chạy đúng thời điểm, Event Publication Registry ghi nhận kết quả giao và hệ thống có đủ dấu vết để điều tra khi một chặng bị lỗi.
+In Spring Modulith, an application event is typically emitted by the module that owns the business operation and delivered to one or more listeners in interested modules. Verifying the event path means confirming that the entire chain works properly: the publisher creates the right event inside a transaction, Spring locates the right listeners, listeners execute at the right time, the Event Publication Registry records delivery outcomes, and the system leaves enough trace data to investigate when a stage fails.
 
-Đường đi event thể hiện cách các module giao tiếp qua hợp đồng sự kiện. Module phát event không cần gọi trực tiếp service của module nhận; module nhận chỉ cần lắng nghe loại event mà nó quan tâm. Cách tổ chức này giúp giảm phụ thuộc thời gian chạy và bảo vệ ranh giới nghiệp vụ. Phạm vi ở đây là application events trong cùng ứng dụng Spring Modulith. Chuyển event ra message broker hoặc hệ thống bên ngoài là một chặng tích hợp riêng, cần được cấu hình và quan sát riêng.
+The event path expresses how modules communicate through an event contract. The publishing module does not need to call the receiving module's service directly; the receiving module simply listens for the event type it cares about. This organization reduces runtime coupling and protects business boundaries. The scope here is application events inside the same Spring Modulith application. Forwarding events to a message broker or external system is a separate integration stage that must be configured and observed independently.
 
-## 1. Nhìn toàn bộ đường đi
+## 1. Looking at the end-to-end path
 
-Một luồng event nội bộ thường có các bước sau:
+An internal event flow typically consists of these steps:
 
-1. Use case trong module nguồn thay đổi trạng thái nghiệp vụ.
-2. Publisher phát event mô tả sự việc đã xảy ra.
-3. Spring tìm các listener có kiểu event phù hợp và đăng ký publication tương ứng.
-4. Listener transactional được gọi tại phase đã cấu hình; với `@ApplicationModuleListener`, việc xử lý diễn ra bất đồng bộ sau commit theo cơ chế của Spring Modulith.
-5. Listener xử lý nghiệp vụ trong transaction của nó và hoàn tất publication khi xử lý thành công.
-6. Nếu listener thất bại, publication chưa hoàn tất có thể được phát hiện và phục hồi theo cấu hình, phiên bản và chính sách vận hành của ứng dụng.
+1. A use case in the source module modifies business state.
+2. The publisher emits an event describing what happened.
+3. Spring locates listeners with a compatible event type and registers corresponding publications.
+4. Transactional listeners are invoked at the configured phase; with `@ApplicationModuleListener`, handling executes asynchronously after commit according to Spring Modulith's mechanism.
+5. Each listener performs its business logic inside its own transaction and completes its publication upon success.
+6. If a listener fails, the incomplete publication can be detected and recovered per the application's configuration, version, and operational policy.
 
 ```mermaid
 flowchart TD
-    A[Use case trong module nguồn] --> B[Commit thay đổi nghiệp vụ]
-    B --> C[ApplicationEventPublisher phát event]
-    C --> D[Spring tìm listener phù hợp]
-    D --> E[Event Publication Registry theo dõi publication]
-    E --> F[Listener của module nhận]
-    F --> G{Xử lý và commit thành công?}
-    G -->|Có| H[Publication được đánh dấu hoàn tất]
-    G -->|Không| I[Publication còn chưa hoàn tất]
-    I --> J[Quan sát và phục hồi theo chính sách]
+    A[Use case in source module] --> B[Commit business change]
+    B --> C[ApplicationEventPublisher emits event]
+    C --> D[Spring locates matching listeners]
+    D --> E[Event Publication Registry tracks publication]
+    E --> F[Receiving module listener]
+    F --> G{Processing and commit succeeded?}
+    G -->|Yes| H[Publication marked completed]
+    G -->|No| I[Publication remains incomplete]
+    I --> J[Observe and recover per policy]
     J --> F
 ```
 
-Sơ đồ biểu diễn luồng khái niệm. Chi tiết đăng ký publication, transaction và phục hồi phụ thuộc loại listener, cấu hình Event Publication Registry và phiên bản Spring Modulith đang dùng.
+The diagram shows the conceptual flow. Exact details of publication registration, transactions, and recovery depend on listener type, Event Publication Registry configuration, and the Spring Modulith version in use.
 
-## 2. Phát event từ module sở hữu nghiệp vụ
+## 2. Publishing events from the owning business module
 
-Publisher nên phát một sự kiện mô tả điều đã xảy ra, với dữ liệu bất biến đủ để listener hiểu ý nghĩa nghiệp vụ. Ví dụ, sau khi đơn hàng được xác nhận, module Order phát `OrderConfirmed`:
+A publisher should emit an event describing what happened, carrying immutable data sufficient for listeners to understand the business meaning. For example, after an order is confirmed, the Order module publishes `OrderConfirmed`:
 
 ```java
 public record OrderConfirmed(
@@ -43,7 +43,7 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Use case phát event qua `ApplicationEventPublisher` trong transaction thay đổi đơn hàng:
+The use case publishes the event through `ApplicationEventPublisher` within the transaction that updates the order:
 
 ```java
 @Service
@@ -76,13 +76,13 @@ public class ConfirmOrderService {
 }
 ```
 
-Phát event bên trong transaction cho phép listener transactional được gắn với kết quả commit của use case. Nếu transaction rollback, listener có phase `AFTER_COMMIT` không được chạy như thể nghiệp vụ đã thành công. Không nên phát event xác nhận một trạng thái trước khi trạng thái đó được lưu bền vững.
+Publishing the event inside the transaction ties transactional listeners to the commit outcome of the use case. If the transaction rolls back, `AFTER_COMMIT` listeners do not run as though the business operation succeeded. Never publish an event confirming a state before that state is durably saved.
 
-`ApplicationEventPublisher` chỉ phát application event trong process hiện tại. Lời gọi `publishEvent` không tự gửi message qua mạng và không tự biến event thành message của broker. Nếu cần giao ra ngoài ứng dụng, phải cấu hình externalization hoặc outbox/integration adapter phù hợp.
+`ApplicationEventPublisher` only emits application events within the current process. Calling `publishEvent` does not automatically send messages over the network or convert the event into a broker message. If external delivery is needed, configure appropriate externalization or an outbox/integration adapter.
 
-## 3. Xác định listener nhận event
+## 3. Identifying which listeners receive the event
 
-Spring chọn listener dựa trên kiểu event mà phương thức đăng ký. Một module có thể có listener riêng cho từng trách nhiệm:
+Spring selects listeners based on the event type declared on the listener method. Each module can define its own listener per responsibility:
 
 ```java
 @Component
@@ -118,23 +118,23 @@ public class BillingEventListener {
 }
 ```
 
-Khi `OrderConfirmed` được phát, cả hai listener phù hợp có thể nhận publication độc lập. Inventory và Billing không cần biết nhau; cả hai chỉ phụ thuộc vào hợp đồng `OrderConfirmed` do module nguồn công bố. Một event có thể tạo nhiều publication, mỗi publication tương ứng với một listener.
+When `OrderConfirmed` is published, both matching listeners receive independent publications. Inventory and Billing do not need to know about each other; both depend solely on the `OrderConfirmed` contract published by the source module. One event can produce multiple publications, one per listener.
 
-`@ApplicationModuleListener` là lựa chọn thường dùng cho giao tiếp giữa các module Spring Modulith. Annotation này kết hợp xử lý bất đồng bộ và transactional event listener theo cơ chế của framework. Theo mặc định của transactional event listener, việc xử lý gắn với transaction phase `AFTER_COMMIT`; listener có transaction riêng theo cấu hình annotation. Điều đó giúp listener chỉ xử lý sau khi thay đổi từ module nguồn đã commit.
+`@ApplicationModuleListener` is the standard choice for cross-module communication in Spring Modulith. This annotation combines asynchronous execution with a transactional event listener via the framework's mechanism. By the transactional event listener default, execution attaches to the `AFTER_COMMIT` transaction phase; the listener runs in its own transaction as configured by the annotation. That ensures the listener only executes after changes from the source module have committed.
 
-Một phương thức `@EventListener` thông thường có thể chạy đồng bộ ngay khi event được phát. Nếu listener cần chỉ chạy sau commit, hãy dùng cơ chế transactional event listener thích hợp thay vì giả định mọi listener đều đợi transaction kết thúc.
+A plain `@EventListener` method can run synchronously as soon as the event is published. If a listener must run only after commit, use an appropriate transactional event listener mechanism instead of assuming all listeners wait for the transaction to finish.
 
-## 4. Chọn chiến lược định tuyến
+## 4. Choosing a routing strategy
 
-Đường đi event cần được thể hiện rõ trong hợp đồng và cấu trúc listener. Có ba cách thường gặp:
+The event path should be explicit in the contract and listener structure. Three patterns are common:
 
-| Cách định tuyến | Khi phù hợp | Điều cần kiểm tra |
-| --- | --- | --- |
-| Theo kiểu event | Các module nhận cùng quan tâm một sự kiện nghiệp vụ. | Kiểu event được công bố đúng; mọi listener cần thiết đều đăng ký đúng kiểu. |
-| Theo event type riêng | Các luồng có ý nghĩa hoặc chính sách xử lý khác nhau. | Publisher phát đúng loại event; consumer không phải suy diễn quá nhiều từ payload. |
-| Theo điều kiện nghiệp vụ trong listener | Một listener chỉ xử lý một phần event theo dữ liệu rõ ràng. | Điều kiện có thể đọc, kiểm thử được; trường hợp bỏ qua được xem là kết quả hợp lệ. |
+| Routing approach | When appropriate | What to verify |
+|---|---|---|
+| By event type | Receiving modules all care about a single business event. | The right event type is published; all required listeners subscribe to that exact type. |
+| By distinct event types | Flows have different business meanings or handling policies. | Publisher emits the exact event type; consumers do not over-infer from payloads. |
+| By business condition in listener | A listener handles only a subset of events based on clear data. | Condition is readable and testable; skipping is treated as a valid outcome. |
 
-Ví dụ, nếu đơn hàng nội địa và đơn hàng quốc tế có quy tắc giao nhận khác hẳn nhau, có thể công bố hai event riêng như `DomesticOrderConfirmed` và `InternationalOrderConfirmed`. Nếu khác biệt chỉ là một thuộc tính nhỏ và cùng một listener sở hữu quyết định, listener có thể kiểm tra thuộc tính đó trước khi gọi service tương ứng.
+For instance, if domestic orders and international orders follow completely different fulfillment rules, you can publish two separate events such as `DomesticOrderConfirmed` and `InternationalOrderConfirmed`. If the difference is a minor attribute and the same listener owns the decision, the listener can check that attribute before calling the corresponding service.
 
 ```java
 @ApplicationModuleListener
@@ -147,22 +147,22 @@ public void on(OrderConfirmed event) {
 }
 ```
 
-Trong ví dụ này, listener vẫn nhận publication. Việc bỏ qua là quyết định nghiệp vụ có chủ đích và listener kết thúc bình thường, do đó publication được xem là đã xử lý. Không dùng `return` để che giấu lỗi hoặc điều kiện chưa được xử lý; nếu event cần được retry, hãy để lỗi truyền về cơ chế quản lý publication.
+In this example, the listener still receives the publication. Skipping is an intentional business decision and the listener returns normally, so the publication is considered handled. Never use `return` to hide errors or unhandled conditions; if the event should be retried, let the error propagate to the publication management mechanism.
 
-Tránh biến một event chung thành payload chứa nhiều cờ mơ hồ khiến mọi listener phải tự giải mã xem có nên chạy hay không. Nếu nhiều module cần cùng một quy tắc định tuyến phức tạp, hãy làm rõ quy tắc trong hợp đồng hoặc tách các event theo ý nghĩa nghiệp vụ. Đừng để module nguồn phụ thuộc trực tiếp vào tên class hoặc service của từng module nhận.
+Avoid turning a generic event into a payload full of ambiguous flags that force every listener to decode whether it should run. If multiple modules share a complex routing rule, clarify the rule in the contract or split events by business meaning. Never make the source module depend directly on class names or services of receiving modules.
 
-## 5. Giữ ranh giới module trong đường đi event
+## 5. Preserving module boundaries in the event path
 
-Event là một phần hợp đồng giao tiếp giữa các module. Module nguồn sở hữu định nghĩa và thời điểm phát event; module nhận sở hữu phản ứng của nó. Các quy tắc sau giúp đường đi dễ kiểm soát:
+An event is part of the communication contract between modules. The source module owns the event's definition and publish timing; receiving modules own their reactions. These rules keep the path manageable:
 
-- Công bố event qua API mà module khác được phép sử dụng. Không yêu cầu consumer truy cập package nội bộ hoặc repository của module nguồn.
-- Dùng dữ liệu bất biến, có ý nghĩa nghiệp vụ và đủ để listener thực hiện trách nhiệm của mình.
-- Không nhúng entity quản lý bởi persistence context hoặc truyền trực tiếp aggregate đang được sửa sang module khác.
-- Không để module nguồn gọi service của consumer để hỏi event đã được xử lý chưa. Trạng thái giao publication thuộc cơ chế registry và quan sát vận hành.
-- Đặt tên event theo sự kiện đã xảy ra, ví dụ `OrderConfirmed`, thay vì tên lệnh như `ConfirmOrder`.
-- Khi thay đổi cấu trúc event, cân nhắc tương thích ngược, phiên bản payload và các listener đang triển khai.
+- Expose events through an API that other modules are permitted to use. Never require consumers to access internal packages or repositories of the source module.
+- Use immutable, business-meaningful data sufficient for listeners to fulfill their responsibilities.
+- Never embed persistence-context-managed entities or pass mutable aggregates across modules directly.
+- Never have the source module call consumer services to ask whether an event has been processed. Publication delivery status belongs to the registry and operational observability.
+- Name events after what happened, e.g., `OrderConfirmed`, rather than commands like `ConfirmOrder`.
+- When evolving event structures, consider backward compatibility, payload versioning, and currently deployed listeners.
 
-Có thể dùng kiểm tra cấu trúc module của Spring Modulith để xác nhận các phụ thuộc module vẫn hợp lệ:
+You can use Spring Modulith's module structure verification to check that module dependencies remain valid:
 
 ```java
 class ModuleStructureTests {
@@ -174,86 +174,86 @@ class ModuleStructureTests {
 }
 ```
 
-Kiểm tra này xác nhận quy tắc cấu trúc và phụ thuộc module theo cấu hình Spring Modulith. Nó không chứng minh event đã được phát, listener đã được gọi hoặc publication đã hoàn tất. Cần kiểm thử hành vi event riêng cho từng luồng quan trọng.
+This test validates module structure and dependency rules according to Spring Modulith configuration. It does not prove that events were published, listeners were invoked, or publications completed. Test event behavior separately for each critical flow.
 
-## 6. Kiểm tra vai trò của Event Publication Registry
+## 6. Verifying the role of the Event Publication Registry
 
-Event Publication Registry theo dõi việc giao event đến các transactional listener. Với mỗi publication, registry ghi nhận listener liên quan và trạng thái hoàn tất. Khi listener hoàn tất thành công, publication được đánh dấu hoàn tất. Khi listener thất bại hoặc tiến trình dừng trước khi hoàn tất, publication còn dang dở có thể được truy vấn và phục hồi theo cơ chế được cấu hình.
+The Event Publication Registry tracks event delivery to transactional listeners. For each publication, the registry records the associated listener and completion status. When the listener finishes successfully, the publication is marked completed. When a listener fails or the process stops before completion, the incomplete publication can be queried and recovered per the configured mechanism.
 
-Registry giúp trả lời các câu hỏi như:
+The registry helps answer questions such as:
 
-- Event đã được giao đến listener nào?
-- Listener nào còn publication chưa hoàn tất?
-- Có publication nào tồn tại lâu hơn ngưỡng vận hành không?
-- Sau khi khắc phục lỗi, publication nào cần được gửi lại?
+- Which listeners received the event?
+- Which listeners still have incomplete publications?
+- Are any publications lingering beyond operational thresholds?
+- After fixing a bug, which publications need to be resubmitted?
 
-Registry không phải một router tùy biến để ánh xạ event đến URL hoặc queue tùy ý. Việc chọn listener nội bộ dựa trên cơ chế event listener của Spring; registry theo dõi vòng đời publication tương ứng. Registry cũng không thay thế nhật ký audit nghiệp vụ chi tiết nếu ứng dụng cần ghi mã lỗi, số lần thử, thời lượng, người vận hành hoặc lý do bù trừ.
+The registry is not a custom router for mapping events to arbitrary URLs or queues. Internal listener selection relies on Spring's event listener mechanism; the registry tracks the corresponding publication lifecycle. Nor does the registry replace detailed business audit logs if the application needs to record error codes, attempt counts, durations, operators, or compensation reasons.
 
-Khi kiểm tra registry, dùng API công khai như `EventPublicationRegistry` và cơ chế quản lý được hỗ trợ bởi phiên bản Spring Modulith đang sử dụng. Không phụ thuộc trực tiếp vào tên bảng hoặc cập nhật SQL nội bộ để ép publication hoàn tất. Cách đó có thể làm sai trạng thái mà framework dùng để phục hồi.
+When inspecting the registry, use public APIs such as `EventPublicationRegistry` and management mechanisms supported by your Spring Modulith version. Do not depend directly on internal table names or execute manual SQL updates to force publications complete. Doing so can corrupt the state the framework relies on for recovery.
 
-Một listener thất bại phải để lỗi được nhận biết bởi cơ chế transactional listener. Nếu bắt exception rồi trả về bình thường, framework có thể xem publication là hoàn tất mặc dù nghiệp vụ chưa xong. Chỉ bắt lỗi khi ứng dụng đã xử lý nó thành một kết quả hợp lệ và có thể giải thích rõ quyết định đó.
+A failing listener must allow the error to surface to the transactional listener mechanism. Catching an exception and returning normally makes the framework treat the publication as completed even though business work failed. Only catch an error when the application has handled it as a valid outcome and can justify that decision clearly.
 
-## 7. Phân biệt routing nội bộ và gửi event ra ngoài
+## 7. Distinguishing internal routing and sending events externally
 
-Định tuyến application event trong một ứng dụng và gửi message đến hệ thống bên ngoài là hai chặng khác nhau.
+Routing application events within an application and sending messages to external systems are two distinct stages.
 
-| Nhu cầu | Cơ chế thường dùng |
-| --- | --- |
-| Module Order thông báo cho Inventory và Billing trong cùng ứng dụng | `ApplicationEventPublisher` và các listener Spring Modulith. |
-| Theo dõi listener nội bộ đã xử lý event hay chưa | Event Publication Registry. |
-| Gửi event đến broker hoặc hệ thống khác | Event externalization, outbox/relay hoặc integration adapter. |
-| Đảm bảo consumer ngoài xử lý message lặp an toàn | Message ID ổn định, inbox/idempotency và chính sách retry của consumer. |
+| Need | Common mechanism |
+|---|---|
+| Order module notifies Inventory and Billing in the same app | `ApplicationEventPublisher` and Spring Modulith listeners. |
+| Track whether internal listeners have processed an event | Event Publication Registry. |
+| Send events to a broker or another system | Event externalization, outbox/relay, or integration adapters. |
+| Ensure external consumers handle duplicate messages safely | Stable message IDs, inbox/idempotency, and consumer retry policies. |
 
-Nếu ứng dụng externalize event, hãy xác định rõ event nào được phép rời khỏi process, đích nhận, hợp đồng payload và trách nhiệm retry. `@Externalized` là một trong các cơ chế Spring Modulith hỗ trợ đánh dấu event cần externalize; cách cấu hình adapter và đích nhận phụ thuộc broker, phiên bản và cấu hình ứng dụng. Việc một module nhận application event thành công không tự chứng minh broker hoặc consumer bên ngoài đã nhận message.
+If the application externalizes events, explicitly define which events may leave the process, their destinations, payload contracts, and retry responsibilities. `@Externalized` is one mechanism Spring Modulith supports for marking events to externalize; adapter and destination configuration depend on the broker, library version, and application setup. An internal module successfully receiving an application event does not by itself prove a broker or external consumer received the message.
 
-Khi có nhiều chặng, nên quan sát từng chặng bằng cùng `event_id` hoặc correlation ID. Ví dụ: publisher tạo `OrderConfirmed`, Inventory hoàn tất publication nội bộ, externalizer gửi message ra broker, rồi consumer bên ngoài ghi nhận message. Mỗi chặng có thể có trạng thái và retry riêng; không gộp chúng thành một trạng thái “event thành công” duy nhất.
+When multiple stages exist, observe each stage with the same `event_id` or correlation ID. For example: the publisher creates `OrderConfirmed`, Inventory completes its internal publication, the externalizer sends the message to the broker, and the external consumer records receipt. Each stage can have its own state and retries; do not collapse them into a single "event succeeded" status.
 
-## 8. Kiểm thử đường đi event
+## 8. Testing the event path
 
-Một bài kiểm thử tốt xác nhận cả publisher, listener phù hợp, tác động nghiệp vụ và trạng thái giao event. Với luồng `OrderConfirmed`, có thể tổ chức các trường hợp sau:
+A good test verifies the publisher, matching listeners, business effects, and event delivery status together. For the `OrderConfirmed` flow, organize cases such as:
 
-1. Khi use case xác nhận đơn commit, event được phát với đúng `orderId` và `eventId`.
-2. Khi transaction nguồn rollback, listener chỉ chạy sau commit không thực hiện tác động nghiệp vụ.
-3. Inventory listener nhận event và tạo reservation cho đúng đơn.
-4. Billing listener nhận cùng event và tạo invoice đúng một lần theo idempotency policy.
-5. Listener không liên quan không tạo tác động ngoài ý muốn.
-6. Khi listener ném exception, publication chưa hoàn tất và có thể được phát hiện để phục hồi.
-7. Khi publication được gửi lại, listener xử lý lặp an toàn và không tạo reservation hoặc invoice trùng.
-8. Nếu event được externalize, kiểm tra riêng việc tạo message, xác nhận broker và xử lý ở consumer ngoài.
+1. When the order confirmation use case commits, the event is published with the right `orderId` and `eventId`.
+2. When the source transaction rolls back, after-commit listeners perform no business side effects.
+3. The Inventory listener receives the event and creates a reservation for the right order.
+4. The Billing listener receives the same event and creates an invoice exactly once under the idempotency policy.
+5. Unrelated listeners produce no unintended side effects.
+6. When a listener throws an exception, its publication remains incomplete and can be discovered for recovery.
+7. When a publication is resubmitted, the listener handles redelivery safely without creating duplicate reservations or invoices.
+8. If the event is externalized, separately test message creation, broker acknowledgement, and external consumer handling.
 
-`@ApplicationModuleTest` có thể khởi động module cùng các module liên quan theo chế độ kiểm thử của Spring Modulith. Scenario API của Spring Modulith hỗ trợ mô tả việc publish event và chờ kết quả hoặc trạng thái mong đợi, phù hợp để kiểm tra hành vi bất đồng bộ mà không phải tự thêm các khoảng `sleep` tùy ý. Với từng phiên bản, dùng đúng API Scenario được cung cấp trong test support.
+`@ApplicationModuleTest` can boot a module together with related modules per Spring Modulith's test modes. Spring Modulith's Scenario API supports describing event publication and awaiting expected outcomes or states, making it well suited for testing asynchronous behavior without arbitrary `sleep` calls. Use the exact Scenario API provided by the test support for your library version.
 
-Ngoài kiểm thử hành vi, chạy `ApplicationModules.of(Application.class).verify()` để phát hiện phụ thuộc trái quy tắc. Hai loại kiểm tra bổ sung cho nhau: một loại kiểm tra cấu trúc module, loại còn lại kiểm tra đường đi và tác động của event.
+Alongside behavioral tests, run `ApplicationModules.of(Application.class).verify()` to catch rule-violating dependencies. Both test types complement each other: one verifies module structure, while the other verifies the event path and its effects.
 
-## 9. Quan sát và chẩn đoán khi event đi sai đường
+## 9. Observing and diagnosing misrouted events
 
-Khi một listener không chạy như mong đợi, lần lượt kiểm tra các điểm sau:
+When a listener does not run as expected, inspect the following points in order:
 
-| Dấu hiệu | Điểm cần kiểm tra |
-| --- | --- |
-| Không có event được phát | Nhánh use case, transaction rollback, vị trí gọi `publishEvent` và loại event thực tế. |
-| Event có phát nhưng listener không được gọi | Bean listener có được đăng ký không, kiểu tham số có khớp không, điều kiện lọc có loại event không, transaction phase có được kích hoạt không. |
-| Listener chạy trước khi dữ liệu nguồn commit | Có dùng listener đồng bộ thông thường thay vì transactional listener không. |
-| Listener chạy nhưng publication vẫn dang dở | Exception, rollback trong listener, lỗi lúc commit hoặc lỗi cập nhật registry. |
-| Listener chạy nhiều lần | Publication được retry, nhiều listener cùng xử lý, hoặc có thêm tầng retry ở client/broker. Kiểm tra idempotency và cấu hình. |
-| Module khác gọi trực tiếp service nội bộ | Rà soát hợp đồng event và quy tắc phụ thuộc module. |
-| Consumer ngoài không nhận message | Kiểm tra riêng externalization, adapter, broker, routing destination và xác nhận gửi. |
+| Symptom | What to check |
+|---|---|
+| No event was published | Use case branch, transaction rollback, placement of `publishEvent`, and actual event type. |
+| Event published but listener not invoked | Whether the listener bean is registered, parameter type matches, filter condition excludes the event, and transaction phase triggered. |
+| Listener ran before source data committed | Whether a plain synchronous listener was used instead of a transactional listener. |
+| Listener ran but publication stays incomplete | Exception, rollback inside listener, commit failure, or registry update failure. |
+| Listener ran multiple times | Publication retried, multiple listeners handling it, or extra retry layers at client/broker. Check idempotency and config. |
+| Another module called an internal service directly | Review event contracts and module dependency rules. |
+| External consumer did not receive message | Check externalization, adapter, broker, routing destination, and send acknowledgements separately. |
 
-Log nên chứa `event_id`, event type, module nguồn, listener ID, correlation/trace ID và thời điểm xử lý. Với mỗi listener, ghi thời điểm bắt đầu, thời điểm hoàn tất và lỗi đã được làm sạch. Không đưa toàn bộ payload hoặc dữ liệu nhạy cảm vào log.
+Logs should include `event_id`, event type, source module, listener ID, correlation/trace ID, and processing timestamps. For each listener, log start time, completion time, and sanitized errors. Never include full payloads or sensitive data in logs.
 
-Các chỉ số nên theo dõi gồm số publication chưa hoàn tất, tuổi publication lâu nhất, thời gian từ lúc commit nguồn đến lúc listener hoàn tất, tỷ lệ lỗi theo listener và số lần gửi lại. Với event externalized, bổ sung backlog và độ trễ riêng của broker/consumer. Tránh dùng event ID làm metric label có cardinality cao; dùng ID đó trong log và trace để truy vết.
+Metrics to track include incomplete publication count, age of the oldest publication, latency from source commit to listener completion, error rate per listener, and resubmission counts. For externalized events, add broker/consumer backlog and lag metrics. Avoid using event IDs as high-cardinality metric labels; keep those IDs in logs and traces for correlation.
 
-## 10. Checklist xác nhận một đường đi event
+## 10. Checklist for validating an event path
 
-- [ ] Publisher thuộc module sở hữu nghiệp vụ và phát event sau khi thay đổi đã sẵn sàng commit.
-- [ ] Event có tên mô tả sự kiện đã xảy ra, ID ổn định và payload bất biến.
-- [ ] Các listener phù hợp được Spring phát hiện và đăng ký đúng kiểu event.
-- [ ] Listener cần xử lý sau commit dùng transactional event listener hoặc `@ApplicationModuleListener` phù hợp.
-- [ ] Mỗi listener có trách nhiệm rõ ràng và xử lý lặp an toàn.
-- [ ] Event Publication Registry theo dõi publication và có quy trình phát hiện publication chưa hoàn tất.
-- [ ] Lỗi listener được truyền về cơ chế quản lý publication khi xử lý thực sự thất bại.
-- [ ] Quy tắc module được kiểm tra bằng `ApplicationModules.verify()`.
-- [ ] Kiểm thử xác nhận publisher, listener, transaction rollback, retry và tác động nghiệp vụ.
-- [ ] Routing nội bộ và externalization có quan sát, retry và định danh riêng cho từng chặng.
+- [ ] The publisher belongs to the business-owning module and emits the event once changes are ready to commit.
+- [ ] The event is named after what happened, has a stable ID, and carries an immutable payload.
+- [ ] Matching listeners are discovered by Spring and registered for the exact event type.
+- [ ] Listeners requiring post-commit execution use an appropriate transactional event listener or `@ApplicationModuleListener`.
+- [ ] Each listener has a clear responsibility and handles redelivery safely.
+- [ ] The Event Publication Registry tracks publications and has a procedure to detect incomplete publications.
+- [ ] Listener failures surface to the publication management mechanism when processing genuinely fails.
+- [ ] Module rules are verified using `ApplicationModules.verify()`.
+- [ ] Tests verify publisher, listeners, transaction rollback, retries, and business effects.
+- [ ] Internal routing and externalization have separate observability, retries, and identifiers for each stage.
 
-Kiểm tra đường đi event là kiểm tra một hợp đồng giao tiếp từ lúc nghiệp vụ phát sinh sự kiện đến khi từng listener hoàn tất trách nhiệm. Khi publisher, kiểu event, listener, transaction phase, registry và công cụ quan sát được xác định rõ, các module có thể phối hợp mà không cần phụ thuộc trực tiếp vào service nội bộ của nhau; đồng thời nhóm vận hành có thể xác định chính xác event dừng ở chặng nào và cần phục hồi ra sao.
+Verifying the event path means verifying a communication contract from the moment a business operation emits an event until every listener fulfills its responsibility. When publishers, event types, listeners, transaction phases, the registry, and observability are well defined, modules collaborate without depending directly on each other's internal services, while operators can pinpoint exactly which stage an event stopped at and how to recover it.

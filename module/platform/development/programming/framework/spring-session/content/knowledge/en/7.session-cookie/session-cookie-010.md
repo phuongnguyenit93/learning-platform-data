@@ -1,29 +1,29 @@
-# `domainNamePattern` và giới hạn ký tự khi suy ra miền cookie
+# `domainNamePattern` and Character Constraints When Deriving Cookie Domains
 
-Khi một ứng dụng Spring Session được truy cập qua nhiều tên miền con, cookie session có thể cần được chia sẻ ở phạm vi tên miền cha. `DefaultCookieSerializer` cung cấp `domainNamePattern` để suy ra thuộc tính `Domain` từ hostname của request. Cấu hình này hữu ích với các ứng dụng như `app.example.com` và `admin.example.com`, nhưng cần giới hạn chặt miền được phép, hiểu cách regex lấy kết quả và kiểm tra các quy tắc tên miền mà trình duyệt chấp nhận.
+When a Spring Session application is accessed across multiple subdomains, the session cookie may need to be shared at the parent domain scope. `DefaultCookieSerializer` provides `domainNamePattern` to derive the `Domain` attribute from the request hostname. This configuration is useful for applications such as `app.example.com` and `admin.example.com`, but requires tightly restricting allowed domains, understanding how the regex extracts its match, and checking domain rules accepted by browsers.
 
-`domainNamePattern` chỉ quyết định giá trị thuộc tính `Domain` của cookie. Nó không tạo session ID, không thay đổi nơi lưu session trong Redis/JDBC và không cấp quyền truy cập cho người dùng. Nếu suy ra sai miền, trình duyệt có thể từ chối cookie, gửi cookie đến nhiều máy chủ hơn dự kiến hoặc không gửi cookie ở request tiếp theo. Vì cookie session là thông tin mang quyền sử dụng phiên, phạm vi miền cần được thiết kế như một phần của ranh giới bảo mật.
+`domainNamePattern` only determines the cookie's `Domain` attribute value. It does not generate session IDs, does not change where sessions are stored in Redis/JDBC, and does not grant user permissions. If a wrong domain is derived, the browser may reject the cookie, send the cookie to more servers than intended, or omit the cookie on subsequent requests. Because a session cookie carries session access authority, domain scope must be designed as part of the security boundary.
 
-## 1. Cookie host-only và cookie có thuộc tính Domain
+## 1. Host-Only Cookies vs. Cookies with a Domain Attribute
 
-Khi server phát hành cookie mà không có thuộc tính `Domain`, trình duyệt lưu cookie dạng host-only. Cookie đó chỉ được gửi đến đúng host đã phát hành nó. Ví dụ, cookie được phát hành bởi `app.example.com` sẽ được gửi đến `app.example.com`, nhưng không tự động được gửi đến `admin.example.com`.
+When a server issues a cookie without a `Domain` attribute, the browser stores it as a host-only cookie. That cookie is sent only to the exact host that issued it. For example, a cookie issued by `app.example.com` will be sent to `app.example.com`, but will not automatically be sent to `admin.example.com`.
 
-Khi response có `Domain=example.com`, trình duyệt có thể gửi cookie đến `example.com` và các tên miền con phù hợp như `app.example.com`, `admin.example.com`. Điều này giúp nhiều ứng dụng con dùng chung session cookie nếu chúng được thiết kế để cùng chia sẻ phiên.
+When a response includes `Domain=example.com`, the browser can send the cookie to `example.com` and matching subdomains such as `app.example.com` and `admin.example.com`. This enables multiple sub-applications to share a session cookie if they are designed to share sessions.
 
-| Cách phát hành | Phạm vi gửi cookie |
+| Issuance Method | Cookie Transmission Scope |
 |---|---|
-| Không có `Domain` | Chỉ host đã phát hành cookie |
-| `Domain=example.com` | `example.com` và các subdomain hợp lệ của nó |
-| `Domain=app.example.com` | Host đó và các subdomain của nó, không phải sibling như `admin.example.com` |
-| `Domain=other.net` từ host `app.example.com` | Trình duyệt từ chối vì miền không phải host hiện tại hoặc miền cha phù hợp |
+| Without `Domain` | Only the host that issued the cookie |
+| `Domain=example.com` | `example.com` and its valid subdomains |
+| `Domain=app.example.com` | That host and its subdomains, not siblings like `admin.example.com` |
+| `Domain=other.net` from host `app.example.com` | Rejected by the browser because the domain is neither the current host nor a valid parent domain |
 
-Thuộc tính `Domain` mở rộng phạm vi cookie. Một ứng dụng dễ bị ảnh hưởng hơn nếu cookie được gửi đến nhiều subdomain, đặc biệt khi một subdomain do hệ thống khác hoặc bên thứ ba quản lý. Chỉ mở rộng cookie đến miền cha khi các ứng dụng con thực sự cần chia sẻ session và cùng tuân thủ chính sách bảo mật.
+The `Domain` attribute expands cookie scope. An application becomes more exposed if cookies are sent to many subdomains, especially when a subdomain is operated by another system or third party. Expand cookies to a parent domain only when sub-applications genuinely need to share sessions and follow the same security policy.
 
-## 2. `domainNamePattern` hoạt động như thế nào?
+## 2. How Does `domainNamePattern` Work?
 
-`DefaultCookieSerializer` có thể cấu hình một miền cố định bằng `setDomainName(...)` hoặc suy ra miền từ hostname bằng `setDomainNamePattern(...)`. Với pattern, serializer kiểm tra hostname của request và lấy miền từ nhóm bắt (capturing group) số 1 trong biểu thức chính quy.
+`DefaultCookieSerializer` can configure a fixed domain with `setDomainName(...)` or derive a domain from the hostname with `setDomainNamePattern(...)`. With a pattern, the serializer checks the request's hostname and extracts the domain from capturing group 1 in the regular expression.
 
-Ví dụ, ứng dụng nhận request ở `shop.example.com`, `admin.example.com` và `example.com`. Có thể dùng pattern cho phép các host thuộc `example.com`:
+For example, an application receives requests at `shop.example.com`, `admin.example.com`, and `example.com`. You can use a pattern allowing hosts under `example.com`:
 
 ```java
 DefaultCookieSerializer serializer = new DefaultCookieSerializer();
@@ -32,9 +32,9 @@ serializer.setDomainNamePattern(
 );
 ```
 
-Nhóm bắt thứ nhất là `(example\.com)`. Với hostname `shop.example.com`, serializer suy ra `example.com` và đặt `Domain=example.com`. Phần `(?:...)` là nhóm không bắt, dùng để khớp các nhãn subdomain mà không làm thay đổi số thứ tự của nhóm bắt cần lấy.
+Capturing group 1 is `(example\.com)`. For hostname `shop.example.com`, the serializer derives `example.com` and sets `Domain=example.com`. The `(?:...)` part is a non-capturing group used to match subdomain labels without shifting the index of the target capturing group.
 
-Ví dụ với hai miền gốc được cho phép:
+Example with two allowed root domains:
 
 ```java
 serializer.setDomainNamePattern(
@@ -42,80 +42,80 @@ serializer.setDomainNamePattern(
 );
 ```
 
-Pattern này cho phép hostname thuộc `example.com` hoặc `example.net`; nhóm bắt thứ nhất trả về một trong hai miền gốc. Trong ứng dụng thực tế, cần xác thực kỹ từng nhãn hostname và giới hạn danh sách miền theo những tên miền mà tổ chức kiểm soát.
+This pattern permits hostnames belonging to `example.com` or `example.net`; capturing group 1 returns one of those two root domains. In production applications, validate each hostname label carefully and restrict the domain list to domains controlled by your organization.
 
-Kết quả minh họa:
+Illustrative results:
 
-| Hostname của request | Giá trị nhóm bắt 1 | Domain cookie suy ra |
+| Request Hostname | Value of Capturing Group 1 | Derived Cookie Domain |
 |---|---|---|
 | `example.com` | `example.com` | `example.com` |
 | `shop.example.com` | `example.com` | `example.com` |
 | `admin.eu.example.com` | `example.com` | `example.com` |
 | `portal.example.net` | `example.net` | `example.net` |
-| `example.org` | Không khớp | Không đặt `Domain` theo pattern |
+| `example.org` | No match | `Domain` not set by pattern |
 
-Khi pattern không khớp, serializer có thể không đặt thuộc tính `Domain`; cookie khi đó trở thành host-only. Điều này có thể là hành vi an toàn mong muốn, nhưng phải được kiểm thử và hiểu rõ. Không nên mặc định rằng pattern không khớp sẽ luôn làm request thất bại hoặc xóa cookie cũ.
+When the pattern does not match, the serializer may omit the `Domain` attribute; the cookie then becomes host-only. This may be desirable safe behavior, but must be tested and understood. Do not assume an unmatched pattern will always fail the request or delete old cookies.
 
-### Vì sao phải dùng nhóm bắt thứ nhất?
+### Why Must Capturing Group 1 Be Used?
 
-Serializer lấy giá trị từ nhóm bắt đầu tiên. Nếu pattern có nhóm bắt phụ ở phía trước, nhóm 1 có thể trả về một phần hostname thay vì miền gốc. Dùng nhóm không bắt `(?:...)` cho các phần chỉ cần gom nhóm, và dành nhóm bắt đầu tiên cho giá trị miền muốn trả về.
+The serializer reads the value from the first capturing group. If the pattern has an extra capturing group earlier in the regex, group 1 may return a fragment of the hostname rather than the root domain. Use non-capturing groups `(?:...)` for grouping-only segments, and reserve the first capturing group for the domain value to return.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
-// Nhóm 1 chỉ bắt subdomain; nhóm 2 mới bắt miền gốc.
+// Group 1 captures only the subdomain; group 2 captures the root domain.
 serializer.setDomainNamePattern(
     "^([a-z0-9]+)\\.(example\\.com)$"
 );
 ```
 
-Với `shop.example.com`, nhóm 1 là `shop`, không phải `example.com`. Pattern đúng cần dùng nhóm không bắt cho subdomain và đặt miền gốc ở nhóm bắt đầu tiên.
+For `shop.example.com`, group 1 is `shop`, not `example.com`. A proper pattern uses a non-capturing group for the subdomain and places the root domain in the first capturing group.
 
-## 3. Pattern cần khớp toàn bộ hostname
+## 3. The Pattern Should Match the Entire Hostname
 
-`domainNamePattern` là biểu thức chính quy dùng để so khớp hostname. Nên viết pattern có `^` và `$` để thể hiện rõ ý định khớp toàn bộ tên máy chủ. Nếu chỉ tìm một chuỗi con như `example.com` ở bất kỳ vị trí nào, một hostname không thuộc miền được phép nhưng có chứa chuỗi đó vẫn có thể bị nhận nhầm.
+`domainNamePattern` is a regular expression used to match hostnames. Write the pattern with `^` and `$` to clearly enforce matching the entire hostname. If it only searches for a substring such as `example.com` anywhere, an unauthorized hostname containing that substring could still match accidentally.
 
-Ví dụ pattern quá rộng:
+Example of an overly broad pattern:
 
 ```java
-// Không an toàn: chỉ cần hostname chứa example.com ở đâu đó.
+// Unsafe: matches whenever the hostname contains example.com anywhere.
 serializer.setDomainNamePattern("(example\\.com)");
 ```
 
-Pattern này không thể hiện giới hạn hostname hoàn chỉnh. Một host như `example.com.attacker.net` có thể chứa chuỗi `example.com` nhưng không thuộc miền `example.com`. Hãy dùng pattern có neo đầu/cuối và allowlist rõ ràng.
+This pattern does not enforce full hostname boundaries. A host such as `example.com.attacker.net` contains the substring `example.com` without belonging to `example.com`. Use a pattern with start/end anchors and an explicit allowlist.
 
-Pattern cũng cần được thiết kế cho cấu trúc tên miền thật. Biểu thức `\w+\.\w+` thường quá đơn giản: nó có thể không chấp nhận dấu gạch nối hợp lệ trong nhãn DNS, chỉ lấy hai nhãn cuối và xử lý sai các public suffix nhiều cấp như `co.uk`. Không thể suy ra miền đăng ký được chỉ bằng cách luôn lấy hai nhãn cuối của mọi hostname.
+The pattern must also account for real domain structures. An expression like `\w+\.\w+` is usually too simplistic: it can reject valid hyphens in DNS labels, blindly capture only the last two labels, and mishandle multi-level public suffixes such as `co.uk`. You cannot derive a registrable domain simply by taking the last two labels of every hostname.
 
-## 4. Giới hạn ký tự của hostname và miền cookie
+## 4. Character Constraints of Hostnames and Cookie Domains
 
-`domainNamePattern` không tự cắt ngắn hostname để làm cho miền hợp lệ. Serializer lấy chuỗi từ nhóm bắt; trình duyệt sẽ áp dụng quy tắc cookie và hostname của nó. Vì vậy, pattern phải chỉ trả về một tên miền hợp lệ và ứng dụng nên xác thực độ dài trước khi phát hành cookie.
+`domainNamePattern` does not automatically truncate hostnames to make a domain valid. The serializer takes the string from the capturing group; the browser then enforces its cookie and hostname rules. Therefore, the pattern must return only a valid domain name, and the application should validate length before issuing the cookie.
 
-Đối với tên miền DNS thông thường, các giới hạn phổ biến cần nhớ là:
+For standard DNS domain names, common limits to keep in mind are:
 
-- Mỗi nhãn DNS (phần giữa hai dấu chấm) tối đa 63 octet.
-- Tên miền đầy đủ có giới hạn DNS khoảng 255 octet ở dạng wire format; dạng văn bản thường tối đa 253 ký tự ASCII khi không tính dấu chấm cuối cùng.
-- Nhãn hostname thông thường dùng chữ cái ASCII, chữ số và dấu gạch nối; dấu gạch nối không được đứng ở đầu hoặc cuối nhãn.
-- Tên miền nên được chuẩn hóa về chữ thường để so sánh và cấu hình nhất quán.
-- Tên miền quốc tế hóa cần được chuyển sang dạng ASCII IDNA/Punycode khi dùng trong giao thức và cấu hình cookie.
+- Each DNS label (the segment between two dots) is at most 63 octets.
+- A full domain name has a DNS limit of around 255 octets in wire format; in text form, typically at most 253 ASCII characters excluding a trailing dot.
+- Standard hostname labels use ASCII letters, digits, and hyphens; hyphens must not appear at the start or end of a label.
+- Domain names should be normalized to lowercase for consistent comparison and configuration.
+- Internationalized domain names must be converted to ASCII IDNA/Punycode form when used in cookie protocols and configuration.
 
-Các giới hạn trên là quy tắc của DNS/hostname, không phải một cơ chế giới hạn độ dài riêng của `domainNamePattern`. Giới hạn kích thước cookie là vấn đề khác: trình duyệt và hạ tầng HTTP có giới hạn cho toàn bộ cookie hoặc header, và các giới hạn cụ thể có thể khác nhau. Không nên lưu dữ liệu lớn trong cookie session; Spring Session thường chỉ cần cookie mang session ID.
+These constraints are DNS/hostname rules, not a separate length-limiting feature of `domainNamePattern`. Cookie size limits are a separate concern: browsers and HTTP infrastructure impose limits on total cookie or header size, and exact limits vary. Do not store large payloads in session cookies; Spring Session usually only needs the cookie to carry the session ID.
 
-### Các ký tự nên loại khỏi giá trị Domain
+### Characters to Exclude from the Domain Value
 
-Giá trị `Domain` là tên miền, không phải URL. Không đưa các thành phần sau vào nhóm bắt:
+A `Domain` value is a domain name, not a URL. Do not include any of the following in the capturing group:
 
-- Scheme như `https://` hoặc `http://`.
-- Port như `:8080`.
-- Path như `/app` hoặc `/`.
-- Ký tự wildcard `*` để biểu diễn subdomain.
-- Khoảng trắng, dấu gạch chéo, dấu hai chấm hoặc ký tự điều khiển.
-- Dấu gạch dưới trong hostname Internet thông thường.
+- Schemes such as `https://` or `http://`.
+- Ports such as `:8080`.
+- Paths such as `/app` or `/`.
+- Wildcard `*` characters to represent subdomains.
+- Whitespace, slashes, colons, or control characters.
+- Underscores in standard Internet hostnames.
 
-Ví dụ `example.com` là miền; `https://example.com:8443/app` là URL và không hợp lệ làm giá trị `Domain`. Dấu chấm đầu như `.example.com` từng được dùng trong ví dụ cũ, nhưng hành vi hiện đại coi dấu chấm đầu là không có ý nghĩa; nên cấu hình miền không có dấu chấm đầu.
+For example, `example.com` is a domain; `https://example.com:8443/app` is a URL and invalid as a `Domain` value. A leading dot such as `.example.com` appeared in older examples, but modern behavior treats leading dots as meaningless; configure domains without a leading dot.
 
-## 5. Giới hạn độ dài ngay trong regex
+## 5. Enforcing Length Limits Directly in the Regex
 
-Có thể giới hạn độ dài mỗi nhãn bằng regex, thay vì chấp nhận chuỗi bất kỳ. Ví dụ sau chỉ cho phép nhãn DNS ASCII dài từ 1 đến 63 ký tự, không bắt đầu hoặc kết thúc bằng dấu gạch nối; nhóm bắt 1 vẫn là miền gốc được cho phép:
+You can limit each label's length via regex instead of accepting arbitrary strings. The following example permits only ASCII DNS labels from 1 to 63 characters long, neither starting nor ending with a hyphen; capturing group 1 remains the allowed root domain:
 
 ```java
 String label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
@@ -125,27 +125,27 @@ DefaultCookieSerializer serializer = new DefaultCookieSerializer();
 serializer.setDomainNamePattern(domainPattern);
 ```
 
-Độ dài nhãn trong ví dụ được giới hạn, nhưng pattern vẫn chưa kiểm tra tổng chiều dài của toàn bộ hostname. Nếu ứng dụng nhận hostname từ nhiều nguồn hoặc có yêu cầu chặt chẽ, hãy xác thực cả tổng chiều dài và từng nhãn bằng một hàm kiểm tra riêng trước khi phát hành cookie. Không nên dùng regex quá phức tạp để thay thế một thư viện hostname/IDNA đã được kiểm chứng.
+Label length is constrained in the example, though the pattern still does not check the total length of the entire hostname. If the application receives hostnames from multiple sources or has strict requirements, validate both total length and individual labels in a dedicated check before issuing cookies. Do not use overly complex regexes to replace a proven hostname/IDNA validation library.
 
-Pattern ở trên cũng chỉ minh họa cho miền `example.com` và `example.net`. Hãy thay bằng danh sách miền thực tế do tổ chức kiểm soát. Không thay allowlist bằng `.*` hoặc một mẫu chỉ lấy hai nhãn cuối vì điều đó có thể mở rộng cookie sang miền không mong muốn.
+The pattern above also illustrates only `example.com` and `example.net`. Replace them with the actual domains controlled by your organization. Never replace the allowlist with `.*` or a pattern that blindly takes the last two labels, as that could extend cookies to unintended domains.
 
-## 6. Public suffix và miền gốc được phép
+## 6. Public Suffixes and Allowed Root Domains
 
-Trình duyệt không cho một website tùy ý đặt cookie trên public suffix như `com`, `net` hoặc `co.uk`. Public suffix là phần hậu tố mà người dùng có thể đăng ký tên miền trực tiếp bên dưới. Ví dụ, `example.co.uk` là miền đăng ký; `co.uk` là public suffix. Nếu ứng dụng suy ra `co.uk` làm cookie domain, trình duyệt thường từ chối cookie hoặc xử lý theo chính sách public suffix.
+Browsers do not allow an arbitrary website to set cookies on a public suffix such as `com`, `net`, or `co.uk`. A public suffix is the suffix under which users can directly register domain names. For instance, `example.co.uk` is a registrable domain; `co.uk` is a public suffix. If the application derives `co.uk` as the cookie domain, browsers typically reject the cookie or apply public suffix policies.
 
-Không có một quy tắc “lấy hai nhãn cuối” đúng cho tất cả quốc gia và loại tên miền. Ví dụ:
+There is no single "take the last two labels" rule that works for all countries and domain types. For example:
 
-| Hostname | Miền đăng ký cần cân nhắc | Public suffix |
+| Hostname | Registrable Domain to Consider | Public Suffix |
 |---|---|---|
 | `app.example.com` | `example.com` | `com` |
 | `shop.example.co.uk` | `example.co.uk` | `co.uk` |
 | `portal.example.com.au` | `example.com.au` | `com.au` |
 
-Với danh sách domain có cấu trúc khác nhau, cách an toàn thường là allowlist tường minh các miền gốc mà ứng dụng kiểm soát, hoặc dùng thư viện hiểu Public Suffix List khi cần xác định miền đăng ký động. Không tự suy đoán miền gốc bằng cách cắt chuỗi tại dấu chấm cuối hoặc lấy hai thành phần cuối.
+With domain lists of varying structures, the safe approach is usually an explicit allowlist of root domains controlled by the application, or using a Public Suffix List-aware library when registrable domains must be determined dynamically. Never guess root domains by splitting at the last dot or taking the last two segments.
 
-## 7. Cấu hình đầy đủ với Spring Session
+## 7. Complete Configuration with Spring Session
 
-Ví dụ sau cấu hình cookie cho các subdomain của hai miền do ứng dụng kiểm soát. `HttpSessionIdResolver` dùng cookie resolver và `DefaultCookieSerializer` để phát hành cookie với miền suy ra từ hostname:
+The following example configures cookies for subdomains of two domains controlled by the application. `HttpSessionIdResolver` uses the cookie resolver and `DefaultCookieSerializer` to issue cookies with the domain derived from the hostname:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -177,68 +177,68 @@ class SessionCookieConfiguration {
 }
 ```
 
-Đây là cấu hình minh họa; `example.com` và `example.net` phải được thay bằng các miền thật mà tổ chức kiểm soát. `Secure=true` phù hợp với môi trường HTTPS. Nếu ứng dụng chạy HTTP cục bộ, hãy cấu hình riêng cho profile phát triển thay vì hạ mức bảo vệ của production. `HttpOnly` ngăn JavaScript đọc cookie qua API trình duyệt thông thường; `SameSite` kiểm soát một phần cách cookie được gửi trong ngữ cảnh site khác.
+This is an illustrative configuration; `example.com` and `example.net` must be replaced with real domains controlled by your organization. `Secure=true` suits HTTPS environments. If the application runs locally over HTTP, configure a separate development profile instead of weakening production protections. `HttpOnly` prevents JavaScript from reading the cookie via standard browser APIs; `SameSite` partially controls how cookies are sent in cross-site contexts.
 
-Nếu đã cấu hình `setDomainName(...)` với một miền tĩnh, không nên đồng thời dựa vào `domainNamePattern` để suy ra một miền khác. Trong `DefaultCookieSerializer`, miền tĩnh có thể được ưu tiên; hãy chọn một cơ chế rõ ràng và xác minh hành vi theo phiên bản Spring Session đang dùng.
+If `setDomainName(...)` is already configured with a static domain, do not simultaneously rely on `domainNamePattern` to derive a different domain. In `DefaultCookieSerializer`, the static domain may take precedence; pick one clear mechanism and verify behavior for your Spring Session version.
 
-## 8. Hostname phía sau reverse proxy và nguy cơ Host header
+## 8. Hostnames Behind a Reverse Proxy and Host Header Risks
 
-`domainNamePattern` suy ra miền từ hostname mà ứng dụng nhìn thấy trong request. Khi ứng dụng chạy sau load balancer hoặc reverse proxy, hostname đó có thể chịu ảnh hưởng của header `Host` hoặc forwarded host header. Nếu proxy chuyển tiếp giá trị do client tự đặt mà không xác thực, client có thể thử làm ứng dụng phát hành cookie cho một miền khác.
+`domainNamePattern` derives the domain from the hostname the application observes on the request. When the application runs behind a load balancer or reverse proxy, that hostname can be influenced by the `Host` header or forwarded host headers. If the proxy forwards client-supplied values without validation, a client can try to make the application issue cookies for another domain.
 
-Các biện pháp cần áp dụng:
+Measures to apply:
 
-- Cấu hình reverse proxy chỉ chuyển tiếp host đã được xác thực và nằm trong danh sách domain phục vụ.
-- Chỉ tin `Forwarded` hoặc `X-Forwarded-Host` từ proxy đáng tin cậy; không bật xử lý forwarded header cho mọi nguồn Internet nếu kiến trúc không bảo đảm điều đó.
-- Dùng allowlist domain trong regex để hostname lạ không thể tạo ra cookie domain tùy ý.
-- Kiểm thử hostname mà Servlet request thực sự nhìn thấy khi đi qua proxy, thay vì chỉ kiểm thử khi gọi ứng dụng trực tiếp.
-- Không ghi nhận cookie session hoặc session ID đầy đủ trong log khi điều tra lỗi domain.
+- Configure the reverse proxy to forward only validated hosts belonging to the served domain list.
+- Trust `Forwarded` or `X-Forwarded-Host` only from trusted proxies; do not enable forwarded-header processing for arbitrary Internet sources unless the architecture guarantees isolation.
+- Use a domain allowlist in the regex so unfamiliar hostnames cannot produce arbitrary cookie domains.
+- Test the hostname the Servlet request actually sees through the proxy, rather than testing only direct calls to the application.
+- Never log full session cookies or session IDs when investigating domain issues.
 
-Regex allowlist là một lớp giới hạn, không thay thế cấu hình proxy và kiểm soát Host header. Nếu hostname không thuộc danh sách được phép, ưu tiên để cookie host-only hoặc từ chối request theo chính sách host của ứng dụng.
+A regex allowlist is one limiting layer, not a replacement for proxy configuration and Host header validation. If a hostname is not on the allowed list, prefer leaving the cookie host-only or rejecting the request per the application's host policy.
 
-## 9. Localhost, địa chỉ IP và nhiều miền không liên quan
+## 9. Localhost, IP Addresses, and Multiple Unrelated Domains
 
-Trong môi trường phát triển, ứng dụng thường chạy tại `localhost`, `127.0.0.1` hoặc một tên host nội bộ. Các host này không có miền cha công khai để chia sẻ cookie theo cách thông thường. Không nên cố suy ra `Domain=localhost` hoặc một domain cookie từ địa chỉ IP; để serializer không đặt `Domain` thường phù hợp hơn và cookie sẽ host-only.
+In development environments, applications often run at `localhost`, `127.0.0.1`, or an internal hostname. These hosts do not have a public parent domain for sharing cookies in the usual way. Do not try to derive `Domain=localhost` or a domain cookie from an IP address; letting the serializer omit `Domain` is usually more appropriate and keeps the cookie host-only.
 
-Hai miền không liên quan như `example.com` và `example.net` không thể dùng một cookie domain chung. Pattern có thể phát hành cùng tên cookie riêng trên mỗi miền, nhưng trình duyệt vẫn lưu cookie theo phạm vi từng miền. Người dùng không được tự động chia sẻ cookie giữa các miền đó. Nếu cần đăng nhập một lần qua nhiều miền, hãy dùng cơ chế xác thực liên miền phù hợp như OpenID Connect hoặc một luồng SSO, không cố mở rộng thuộc tính `Domain`.
+Two unrelated domains such as `example.com` and `example.net` cannot share a single cookie domain. A pattern can issue the same cookie name separately on each domain, yet the browser still stores cookies scoped per domain. Users do not automatically share cookies across those domains. If single sign-on across multiple domains is needed, use a suitable cross-domain authentication mechanism such as OpenID Connect or an SSO flow rather than trying to stretch the `Domain` attribute.
 
-## 10. Quan hệ với `__Host-` và `__Secure-` cookie prefix
+## 10. Relationship to `__Host-` and `__Secure-` Cookie Prefixes
 
-Trình duyệt hiện đại hỗ trợ các tiền tố cookie để áp dụng điều kiện bảo mật bổ sung:
+Modern browsers support cookie prefixes to enforce additional security conditions:
 
-- Cookie có tên bắt đầu bằng `__Secure-` cần được phát hành qua kết nối an toàn và có thuộc tính `Secure`.
-- Cookie có tên bắt đầu bằng `__Host-` cần có `Secure`, `Path=/` và không được có thuộc tính `Domain`.
+- A cookie whose name starts with `__Secure-` must be issued over a secure connection and include the `Secure` attribute.
+- A cookie whose name starts with `__Host-` must have `Secure`, `Path=/`, and must not have a `Domain` attribute.
 
-Vì `domainNamePattern` được dùng để phát hành thuộc tính `Domain`, nó không tương thích với mục tiêu dùng cookie `__Host-`. Nếu muốn dùng `__Host-APPSESSION`, phải bảo đảm serializer không đặt domain, đồng thời đặt `Secure=true` và `Path=/`. Nếu muốn chia sẻ cookie giữa subdomain, cần dùng cookie có `Domain` phù hợp và không dùng tiền tố `__Host-`.
+Because `domainNamePattern` is used to emit the `Domain` attribute, it is incompatible with using a `__Host-` cookie. If you want to use `__Host-APPSESSION`, ensure the serializer does not set a domain, while setting `Secure=true` and `Path=/`. If you need to share cookies across subdomains, use a cookie with an appropriate `Domain` and do not use the `__Host-` prefix.
 
-Đây là một quyết định kiến trúc: host-only cookie với tiền tố `__Host-` giới hạn cookie ở một host; cookie domain cho phép chia sẻ giữa subdomain nhưng mở rộng phạm vi tin cậy. Chọn theo mô hình triển khai và ranh giới bảo mật thực tế.
+This is an architectural decision: a host-only cookie with the `__Host-` prefix confines the cookie to a single host; a domain cookie enables subdomain sharing while widening the trust boundary. Choose based on the deployment model and actual security boundaries.
 
-## 11. Xóa cookie cần đúng domain và path
+## 11. Deleting Cookies Requires Matching Domain and Path
 
-Cookie được định danh bởi tổ hợp tên, domain và path. Khi hết hạn cookie, response cần phát hành cookie cùng tên với thời hạn hết hạn và phạm vi domain/path phù hợp với cookie đã lưu. Nếu lúc đăng nhập cookie có `Domain=example.com; Path=/` nhưng lúc logout chỉ phát hành cookie host-only hoặc path khác, trình duyệt có thể giữ lại cookie cũ.
+Cookies are identified by the combination of name, domain, and path. When expiring a cookie, the response must issue a cookie with the same name, an expired lifetime, and a domain/path scope matching the stored cookie. If at login the cookie had `Domain=example.com; Path=/` but at logout only a host-only cookie or a different path is issued, the browser may retain the old cookie.
 
-Với `domainNamePattern`, cần kiểm thử cả chiều phát hành và chiều hết hạn. Nếu ứng dụng có nhiều hostname, hãy bảo đảm request logout đi qua hostname phù hợp hoặc có logic xóa cookie tương ứng với các domain/path đã phát hành. Không nên phát hành một cookie domain rộng hơn chỉ để cố xóa cookie cũ; cần xác định đúng cookie scope.
+With `domainNamePattern`, test both issuance and expiration paths. If the application has multiple hostnames, ensure logout requests pass through the matching hostname or implement deletion logic matching the issued domains/paths. Do not issue a broader domain cookie just to try deleting an old cookie; target the exact cookie scope.
 
-Nếu đổi tên cookie hoặc thay đổi domain/path trong quá trình triển khai, người dùng có thể còn cookie cũ trong trình duyệt. Cần có kế hoạch chuyển đổi hoặc xóa cookie cũ trong một giai đoạn tương thích, đồng thời bảo đảm session cũ hết hạn theo TTL phía server.
+If you rename a cookie or change domain/path during deployment, users may still have old cookies in their browsers. Plan a migration or clear old cookies during a compatibility window, while ensuring old sessions expire according to server-side TTL.
 
-## 12. Kiểm thử pattern và cookie được phát hành
+## 12. Testing Patterns and Issued Cookies
 
-Đừng chỉ kiểm thử regex độc lập. Cần kiểm thử response `Set-Cookie` để biết serializer thực sự phát hành domain nào và trình duyệt có thể chấp nhận phạm vi đó hay không.
+Do not test the regex in isolation alone. Test `Set-Cookie` responses to see which domain the serializer actually emits and whether browsers accept that scope.
 
-Một bảng test tối thiểu nên bao gồm:
+A minimum test matrix should include:
 
-| Hostname đầu vào | Kết quả mong đợi |
+| Input Hostname | Expected Result |
 |---|---|
-| `example.com` | Domain là `example.com` |
-| `shop.example.com` | Domain là `example.com` |
-| `admin.eu.example.com` | Domain là `example.com` |
-| `portal.example.net` | Domain là `example.net` |
-| `example.org` | Không đặt Domain theo pattern |
-| `example.com.attacker.net` | Không đặt Domain theo pattern |
-| `localhost` | Không đặt Domain theo pattern |
-| `127.0.0.1` | Không đặt Domain theo pattern |
-| Host có port trong cấu hình sai | Phải được chuẩn hóa/loại bỏ port trước khi so khớp; không đưa port vào Domain |
+| `example.com` | Domain is `example.com` |
+| `shop.example.com` | Domain is `example.com` |
+| `admin.eu.example.com` | Domain is `example.com` |
+| `portal.example.net` | Domain is `example.net` |
+| `example.org` | Domain not set by pattern |
+| `example.com.attacker.net` | Domain not set by pattern |
+| `localhost` | Domain not set by pattern |
+| `127.0.0.1` | Domain not set by pattern |
+| Host containing port in misconfigured setup | Must normalize/strip port before matching; never place port into Domain |
 
-Trong integration test, gửi request với hostname mong muốn và kiểm tra header `Set-Cookie`:
+In an integration test, send a request with the target hostname and inspect the `Set-Cookie` header:
 
 ```java
 MvcResult result = mockMvc.perform(get("/session/start")
@@ -253,20 +253,20 @@ assertThat(setCookie).contains("HttpOnly");
 assertThat(setCookie).contains("Secure");
 ```
 
-Đoạn mã là minh họa cho test với MockMvc và AssertJ; endpoint phải tạo session để resolver phát hành cookie. Cấu hình MockMvc cần cài filter Spring Session. Một số phiên bản Servlet test framework có thể chuẩn hóa hoặc xử lý header `Host` khác nhau, vì vậy nên bổ sung kiểm thử end-to-end qua reverse proxy trong môi trường staging.
+This snippet illustrates testing with MockMvc and AssertJ; the endpoint must create a session for the resolver to issue a cookie. MockMvc setup must include Spring Session's filter. Some Servlet test framework versions may normalize or handle the `Host` header differently, so supplement with end-to-end tests through a reverse proxy in staging.
 
-Ngoài trường hợp khớp, cần kiểm tra pattern không khớp, miền public suffix, nhãn quá dài, hostname có ký tự lạ, IDN, logout và thay đổi domain/path. Nếu test chỉ xác nhận regex trả về chuỗi mà không kiểm tra header thực tế, lỗi cấu hình serializer hoặc cookie scope có thể bị bỏ sót.
+Beyond matching cases, test non-matching patterns, public suffix domains, overly long labels, hostnames with unusual characters, IDNs, logout, and domain/path changes. If tests only assert the regex returns a string without inspecting real headers, serializer configuration or cookie scope bugs may be missed.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-- Dùng `domainNamePattern` khi ứng dụng thực sự cần suy ra miền cookie từ nhiều hostname.
-- Dành capturing group số 1 cho miền gốc; dùng nhóm không bắt cho phần regex phụ.
-- Neo pattern bằng `^` và `$`, giới hạn theo allowlist domain mà tổ chức kiểm soát.
-- Không lấy hai nhãn cuối một cách máy móc; cân nhắc public suffix nhiều cấp như `co.uk`.
-- Tuân thủ giới hạn nhãn DNS 63 octet, tổng hostname và quy tắc ký tự; pattern không tự cắt ngắn hoặc làm sạch chuỗi.
-- Không suy domain từ Host/forwarded header không đáng tin cậy.
-- Giữ cookie host-only cho localhost, IP và trường hợp không cần chia sẻ subdomain.
-- Kiểm tra tương thích giữa `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite` và tiền tố `__Host-`/`__Secure-`.
-- Kiểm thử `Set-Cookie` cho cả hostname được phép, hostname bị từ chối, logout và các môi trường qua proxy.
+- Use `domainNamePattern` when the application genuinely needs to derive a cookie domain from multiple hostnames.
+- Reserve capturing group 1 for the root domain; use non-capturing groups for auxiliary regex segments.
+- Anchor the pattern with `^` and `$`, and restrict it to an allowlist of domains controlled by your organization.
+- Do not mechanically take the last two labels; account for multi-level public suffixes such as `co.uk`.
+- Respect the 63-octet DNS label limit, total hostname length, and character rules; the pattern does not truncate or sanitize strings itself.
+- Do not derive domains from untrusted Host/forwarded headers.
+- Keep cookies host-only for localhost, IP addresses, and cases where subdomain sharing is unnecessary.
+- Check compatibility among `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, and `__Host-`/`__Secure-` prefixes.
+- Test `Set-Cookie` for allowed hostnames, rejected hostnames, logout, and proxied environments.
 
-Với Spring Session, cookie chỉ cần mang session ID để `SessionRepository` tìm dữ liệu ở Redis hoặc JDBC. `domainNamePattern` giúp chọn phạm vi hostname phù hợp cho cookie đó, nhưng giá trị nhóm bắt phải là một miền hợp lệ, được cho phép và có độ dài đúng chuẩn. Một allowlist chặt cùng kiểm thử cookie thực tế sẽ giúp chia sẻ session giữa các subdomain mà không vô tình mở rộng quyền gửi cookie sang những host ngoài ý muốn.
+With Spring Session, the cookie only needs to carry the session ID so `SessionRepository` can find data in Redis or JDBC. `domainNamePattern` helps select the appropriate hostname scope for that cookie, provided the captured value is a valid, permitted domain of compliant length. A strict allowlist paired with real cookie testing enables sharing sessions across subdomains without accidentally extending cookie transmission to unintended hosts.

@@ -1,50 +1,50 @@
-# Cô lập queue, dữ liệu và tài nguyên giữa các lượt kiểm thử
+# Isolating Queues, Data, and Resources Between Test Runs
 
-## 1. Vấn đề: test đúng nhưng kết quả thay đổi theo thứ tự chạy
+## 1. The Problem: Correct Tests Whose Results Change Based on Execution Order
 
-Trong chương **Kiểm thử** của **Spring AMQP**, chúng ta kiểm tra các luồng bất đồng bộ sử dụng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, acknowledgement, retry và dead-letter. Các thành phần ấy giữ **trạng thái bên ngoài JVM**. Nếu nhiều bài kiểm thử dùng chung tài nguyên mà không có quy tắc cô lập, bài test có thể pass khi chạy riêng nhưng fail ngẫu nhiên khi chạy cả bộ hoặc chạy song song trong CI.
+In the **Testing** chapter of **Spring AMQP**, we test asynchronous flows using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, acknowledgements, retries, and dead-lettering. These components hold **state outside the JVM**. When multiple tests share resources without isolation rules, a test can pass in isolation yet fail intermittently when run as part of the full suite or in parallel in CI.
 
-Ví dụ hai test `A` và `B` đều gửi tới queue `orders.paid.test`:
+For example, tests `A` and `B` both send to queue `orders.paid.test`:
 
-1. Test A publish `OrderPaid(A-101)`, nhưng listener xử lý chậm.
-2. Test A hết thời gian chờ và kết thúc, **message của A vẫn còn trong queue**.
-3. Test B bắt đầu, publish `OrderPaid(B-202)` và gọi `RabbitTemplate.receive()`.
-4. Test B có thể nhận **message của A**; hoặc listener của A vẫn hoạt động và nhận mất message của B.
-5. Nếu B chỉ khẳng định “có message”, test báo pass dù kiểm sai dữ liệu. Nếu B kiểm đúng ID, test fail phụ thuộc vào thứ tự chạy.
+1. Test A publishes `OrderPaid(A-101)`, yet the listener processes slowly.
+2. Test A times out and exits; **A's message remains in the queue**.
+3. Test B starts, publishes `OrderPaid(B-202)`, and calls `RabbitTemplate.receive()`.
+4. Test B may pull **A's message**, or A's still-active listener may steal B's message.
+5. If B only checks "a message arrived", the test passes while inspecting the wrong data. If B checks the exact ID, the test fails depending on execution order.
 
-Một kiểu rò rỉ khác là test trước đưa message lỗi vào dead-letter queue, khiến test sau tưởng xử lý lỗi vừa chạy đã tạo ra DLQ record. Database cũng có thể lưu `eventId` cũ làm idempotency của test tiếp theo bỏ qua message hợp lệ.
+Another leak occurs when an earlier test routes a failed message into a dead-letter queue, tricking a later test into thinking its error handling produced that DLQ entry. Databases can also retain an old `eventId`, causing idempotency logic in the next test to ignore a valid message.
 
-**Mục tiêu bài học:** Mỗi lượt kiểm thử phải biết chính xác **queue/exchange/binding nào thuộc về mình, message nào do mình tạo, dữ liệu nghiệp vụ nào được phép sửa và ai chịu trách nhiệm dọn tài nguyên**. Khi test xong, nó không được ảnh hưởng đến lượt khác.
+**Lesson goal:** Every test run must know precisely **which queues/exchanges/bindings it owns, which messages it produced, which business rows it may mutate, and who is responsible for cleanup**. Once finished, it must never affect another run.
 
-### Sau bài học, bạn sẽ có thể
+### After This Lesson, You Will Be Able To
 
-- Lựa chọn cô lập ở mức **test method**, **test class**, **test suite/CI worker** hoặc **container/broker**.
-- Tạo tên tài nguyên duy nhất và định tuyến sao cho producer/consumer không đọc nhầm message.
-- Cấu hình Spring Boot Testcontainers, `@ServiceConnection`, `RabbitAdmin` và những thành phần cần thiết để kiểm thử RabbitMQ thật.
-- Quản lý lifecycle của listener, connection, queue, binding, retry queue, DLQ và database fixture.
-- Tránh hiểu lầm về `exclusive`, `autoDelete`, `purgeQueue`, `@Transactional` và Spring test context caching.
-- Viết bài test có deadline rõ ràng, chịu được thời gian xử lý bất đồng bộ và chạy song song có kiểm soát.
+- Choose isolation at the **test method**, **test class**, **test suite/CI worker**, or **container/broker** level.
+- Generate unique resource names and routing so producers/consumers never read the wrong messages.
+- Configure Spring Boot Testcontainers, `@ServiceConnection`, `RabbitAdmin`, and required components for testing real RabbitMQ.
+- Manage the lifecycle of listeners, connections, queues, bindings, retry queues, DLQs, and database fixtures.
+- Avoid misconceptions around `exclusive`, `autoDelete`, `purgeQueue`, `@Transactional`, and Spring test context caching.
+- Write tests with clear deadlines that tolerate asynchronous processing times and run safely in parallel.
 
-## 2. Ba trục cô lập: hạ tầng, message và trạng thái nghiệp vụ
+## 2. Three Isolation Axes: Infrastructure, Messages, and Business State
 
-Chỉ đặt `eventId` khác nhau **chưa đủ** khi hai test cùng dùng một queue với các consumer cạnh tranh. Ngược lại, dùng queue riêng vẫn có thể sai nếu database chung chứa dữ liệu trùng.
+Using distinct `eventId`s alone is **not enough** when two tests share a queue with competing consumers. Conversely, using separate queues can still fail if a shared database holds colliding data.
 
-| Trục | Các tài nguyên cần xem xét | Rủi ro khi không cô lập |
+| Axis | Resources to Consider | Risk Without Isolation |
 |---|---|---|
-| **RabbitMQ topology** | Exchange, queue, binding, virtual host, DLX/DLQ, retry queue | Message đi nhầm tuyến; binding cũ còn lại; DLQ bị nhiễu |
-| **Message / correlation** | `eventId`, `messageId`, `correlationId`, routing key, order ID, headers | Test B nhận event của A; bản retry bị nhầm thành nghiệp vụ mới |
-| **Trạng thái nghiệp vụ** | Database rows, idempotency/inbox, outbox, cache, object storage | Bản ghi còn từ test trước gây duplicate/no-op hoặc sai assertion |
-| **Runtime** | `@RabbitListener` container, connection/channel, scheduler, thread pool | Consumer cũ lấy message, reconnect/redeclare sau khi test dọn queue |
-| **Môi trường** | RabbitMQ container, PostgreSQL container, Spring context, CI worker | Hàng đợi/DB của nhiều test class hoặc job cùng tồn tại |
-| **Quan sát** | Logs, metrics, trace IDs, retry counters | Test đếm kết quả của một lượt khác, che giấu nguyên nhân lỗi |
+| **RabbitMQ topology** | Exchanges, queues, bindings, virtual hosts, DLX/DLQs, retry queues | Messages misroute; stale bindings persist; noisy DLQs |
+| **Messages / correlation** | `eventId`, `messageId`, `correlationId`, routing keys, order IDs, headers | Test B consumes A's event; retries look like fresh business work |
+| **Business state** | Database rows, idempotency/inbox, outbox, caches, object storage | Leftover rows from prior tests cause duplicates/no-ops or wrong assertions |
+| **Runtime** | `@RabbitListener` containers, connections/channels, schedulers, thread pools | Old consumers steal messages, or reconnect/redeclare after cleanup |
+| **Environment** | RabbitMQ containers, PostgreSQL containers, Spring contexts, CI workers | Queues/DBs from multiple test classes or CI jobs collide |
+| **Observability** | Logs, metrics, trace IDs, retry counters | Tests count outcomes from another run, masking root causes |
 
 ```mermaid
 flowchart TB
-    RUN["Lượt test: runId / caseId"] --> NS["Namespace riêng"]
-    NS --> EX["Exchange + routing key riêng"]
-    NS --> Q["Queue chính riêng"]
-    NS --> DLQ["DLX / DLQ riêng"]
-    RUN --> DATA["eventId / orderId / DB rows riêng"]
+    RUN["Test run: runId / caseId"] --> NS["Dedicated namespace"]
+    NS --> EX["Dedicated exchange + routing key"]
+    NS --> Q["Dedicated main queue"]
+    NS --> DLQ["Dedicated DLX / DLQ"]
+    RUN --> DATA["Dedicated eventId / orderId / DB rows"]
     RUN --> LIFE["Consumer + connection + cleanup"]
     EX --> Q
     Q -. "reject / dead-letter" .-> DLQ
@@ -52,23 +52,23 @@ flowchart TB
     LIFE --> DATA
 ```
 
-**Invariant quan trọng:** Một test chỉ được **consume, delete, purge và assert trên tài nguyên do nó sở hữu**, trừ khi đó là bài test được thiết kế riêng để kiểm một môi trường dùng chung.
+**Core invariant:** A test may only **consume, delete, purge, and assert on resources it owns**, unless explicitly designed to test a shared environment.
 
-## 3. Chọn ranh giới cô lập phù hợp
+## 3. Choosing the Right Isolation Boundary
 
-| Phạm vi | Cách cô lập | Ưu điểm | Cần lưu ý |
+| Scope | Isolation Approach | Advantages | Watch Out For |
 |---|---|---|---|
-| Một **method** | Tên exchange/queue/binding/routing key + ID riêng cho từng method | Chạy song song linh hoạt, không cần khởi tạo broker cho mỗi test | Listener đăng ký tĩnh trong Spring context cần quản lý động |
-| Một **class** | Một RabbitMQ container và topology riêng cho class, fixture mới cho mỗi method | Cân bằng tốc độ và độ độc lập | Không chạy song song các method dùng chung queue nếu cùng consume |
-| Một **test suite** | Một container hoặc vhost cho suite, namespace theo class/test | Ít tốn startup | Cần cleanup chặt; context/test process có thể dùng lại |
-| Một **CI worker / job** | Broker/vhost/DB độc lập theo job ID | Không ảnh hưởng giữa các pipeline | Tốn hạ tầng; phải quản lý quota và dọn khi job bị kill |
-| Một **broker/container mỗi test** | Testcontainers lifecycle per-method | Mức cô lập rất cao, hợp fault injection | Chậm, tiêu tốn CPU/RAM; không phải mặc định cho mọi test |
+| Per **method** | Unique exchange/queue/binding/routing key + unique IDs per method | Flexible parallel runs without booting a broker per test | Static listeners in Spring context need dynamic management |
+| Per **class** | Dedicated RabbitMQ container and topology per class, fresh fixtures per method | Good balance of speed and independence | Do not parallelize methods sharing a queue if they both consume |
+| Per **test suite** | One container or vhost per suite, namespaced per class/test | Lower startup overhead | Strict cleanup required; context/process may be reused |
+| Per **CI worker / job** | Isolated broker/vhost/DB per job ID | Zero cross-pipeline interference | Higher infra cost; manage quotas and cleanup on killed jobs |
+| Per-test **broker/container** | Testcontainers lifecycle per method | Highest isolation; great for fault injection | Slow, CPU/RAM heavy; not the default for every test |
 
-**Khuyến nghị thực hành:** Unit test dùng mock không cần broker; integration test với broker thật nên dùng **container riêng cho test class** và **tên queue/exchange riêng cho test method** khi test dùng `RabbitTemplate.receive()`. Với listener container đã khởi động và subscribe cố định, ưu tiên **queue riêng cho class**, test tuần tự hoặc tạo listener động có lifecycle rõ ràng. Dành broker riêng mỗi test cho các kịch bản restart, partition, disk alarm hoặc thay đổi cấu hình broker.
+**Practical recommendation:** mocked unit tests need no broker; real-broker integration tests should use a **dedicated container per test class** and **unique queue/exchange names per test method** when using `RabbitTemplate.receive()`. For long-lived started listener containers with fixed subscriptions, prefer **per-class queues**, sequential execution, or dynamically managed listeners with clear lifecycles. Reserve per-test brokers for restarts, partitions, disk alarms, or broker config changes.
 
-## 4. Quy ước đặt tên để tránh đụng nhau
+## 4. Naming Conventions to Prevent Collisions
 
-Thay vì khai báo mọi bài test dùng `orders.paid.queue`, tạo namespace gồm mục đích và giá trị duy nhất:
+Instead of pointing every test at `orders.paid.queue`, build a namespace combining purpose and a unique token:
 
 ```text
 it.<test-type>.<random-suffix>.<resource>
@@ -79,7 +79,7 @@ it.routing.a93b...dlq
 it.routing.a93b...retry
 ```
 
-Tên nên được sinh **một lần cho mỗi lượt test**, giữ lại để cleanup và ghi log chẩn đoán. Với những queue test dài hạn, thêm tên suite/run ID để hỗ trợ truy vết; nhưng tránh tên quá dài hoặc chứa dữ liệu cá nhân.
+Names should be generated **once per test run** and retained for cleanup and diagnostic logging. For longer-lived test queues, include suite/run IDs for traceability, while avoiding overly long names or sensitive data.
 
 ```java
 import java.util.UUID;
@@ -105,38 +105,38 @@ public final class AmqpTestNames {
 }
 ```
 
-Ví dụ trên dùng UUID có xác suất trùng cực thấp, thích hợp test isolation; không dùng `System.currentTimeMillis()` hoặc `Thread.currentThread().getId()` làm nguồn duy nhất khi nhiều process chạy cùng lúc. Nếu môi trường yêu cầu tên theo quy chuẩn nghiêm ngặt, có thể hash/giới hạn độ dài nhưng không được để hai test dùng lại cùng namespace.
+This uses a UUID with negligible collision probability, ideal for test isolation; avoid `System.currentTimeMillis()` or `Thread.currentThread().getId()` alone when multiple processes run concurrently. If strict naming standards cap length, hash/truncate safely while never allowing two tests to share a namespace.
 
-**Cần nhất quán:** Mọi thành phần của một bài test phải cùng dùng `AmqpTestNames` đó. Chỉ đổi tên queue mà vẫn dùng một routing key chung tới exchange chung có thể khiến **một publish được fan-out tới cả queue của test khác** nếu có nhiều binding trùng key.
+**Stay consistent:** Every component of a test must share that `AmqpTestNames` instance. Renaming only the queue while reusing a shared routing key on a shared exchange can cause **one publish to fan out into another test's queue** if multiple bindings share that key.
 
-## 5. Hiểu chính xác `durable`, `exclusive`, `autoDelete` và cleanup
+## 5. Understanding `durable`, `exclusive`, `autoDelete`, and Cleanup Accurately
 
-RabbitMQ cung cấp vài cơ chế có thể hỗ trợ tạo queue ngắn hạn, nhưng chúng có ý nghĩa khác nhau:
+RabbitMQ provides options for short-lived queues, though each carries distinct semantics:
 
-| Thuộc tính | Ý nghĩa | Có tự giải quyết toàn bộ isolation? |
+| Attribute | Meaning | Solves Full Isolation Alone? |
 |---|---|---|
-| `durable=true` | Định nghĩa queue tồn tại sau broker restart | Không; queue có thể còn lại và làm nhiễu test sau |
-| `exclusive=true` | Queue gắn với **connection khai báo**, connection khác không được sử dụng queue; sẽ bị xóa khi connection đó mất | Không phù hợp nếu admin/publisher/listener dùng các connection khác nhau |
-| `autoDelete=true` | Queue được xóa sau khi **đã từng có consumer** và consumer cuối rời đi | **Không** tự xóa queue chỉ được dùng qua `basic.get`/polling |
-| `x-expires` / queue TTL | Queue không được sử dụng trong thời gian cấu hình có thể bị xóa | Chỉ là cleanup dự phòng, không thay việc test dọn đúng lúc |
-| Xóa tường minh qua `AmqpAdmin.deleteQueue(...)` | Đề nghị broker xóa đúng queue đã tạo | Phải bảo đảm consumer đã ngừng và tên thuộc sở hữu của test |
+| `durable=true` | Queue definition survives broker restarts | No; leftover queues can pollute subsequent tests |
+| `exclusive=true` | Queue binds to the **declaring connection**; other connections cannot use it; deleted when that connection closes | Unsuitable when admin/publisher/listener use different connections |
+| `autoDelete=true` | Queue is deleted after **at least one consumer** subscribed and the last consumer leaves | Does **not** auto-delete queues accessed only via `basic.get`/polling |
+| `x-expires` / queue TTL | Idle queue deleted after configured inactivity | Fallback cleanup only; does not replace timely test teardown |
+| Explicit delete via `AmqpAdmin.deleteQueue(...)` | Tells broker to delete the exact owned queue | Must ensure consumers stopped and the test owns the name |
 
-RabbitMQ khuyến nghị queue **exclusive, server-named** cho tình huống temporary/reply-to phụ thuộc một connection. Tuy nhiên, với bài kiểm thử producer và listener ở các connection khác nhau, `exclusive` dễ gây `RESOURCE_LOCKED`. Vì vậy không “thêm `exclusive=true` cho an toàn” một cách máy móc.
+RabbitMQ recommends **exclusive, server-named** queues for single-connection temporary/reply-to usage. However, in tests where producer and listener use separate connections, `exclusive` easily causes `RESOURCE_LOCKED`. Never blindly add `exclusive=true` "to be safe".
 
-**Điểm dễ bỏ sót:** `RabbitTemplate.receive(queue)` dùng thao tác đọc một message theo nhu cầu, không đăng ký consumer dài hạn giống `@RabbitListener`. Một queue `autoDelete` **chưa từng có consumer** không nhất thiết được xóa khi test kết thúc. Dùng tên duy nhất và xóa tường minh trong `finally`. Ngoài ra, các phiên bản RabbitMQ hiện đại hạn chế/deprecate queue classic **non-durable, non-exclusive**; ví dụ dưới đây cố ý dùng queue durable nhưng **được xóa có kiểm soát** để tránh phụ thuộc hành vi queue tạm giữa các phiên bản.
+**Common oversight:** `RabbitTemplate.receive(queue)` pulls a single message on demand rather than registering a long-lived consumer like `@RabbitListener`. An `autoDelete` queue that **never had a consumer** is not guaranteed to vanish when the test ends. Use unique names and explicit deletion in `finally`. Additionally, modern RabbitMQ versions restrict/deprecate **non-durable, non-exclusive** classic queues; the example below intentionally uses durable queues with **controlled deletion** to avoid version-dependent transient-queue behavior.
 
-Không xóa queue production hay queue test của người khác chỉ vì nó có tiền tố `it.`. Chỉ xóa **tên được chính lượt test tạo và lưu lại**.
+Never delete production queues or another test's queues just because they start with `it.`. Delete only **the exact names created and saved by the current test run**.
 
-## 6. Integration test độc lập: Testcontainers + topology mỗi method
+## 6. Isolated Integration Test: Testcontainers + Per-Method Topology
 
-Khi cần kiểm broker thực sự định tuyến theo exchange và binding, hãy sử dụng RabbitMQ Testcontainers với Spring Boot. Ví dụ dùng:
+When verifying that the broker truly routes via exchanges and bindings, use RabbitMQ Testcontainers with Spring Boot. The example uses:
 
 - JUnit Jupiter;
-- Spring Boot với `spring-boot-starter-amqp` và `spring-boot-starter-test`;
-- `spring-boot-testcontainers`, Testcontainers RabbitMQ/JUnit module theo BOM;
-- RabbitMQ container với cổng được ánh xạ **động**.
+- Spring Boot with `spring-boot-starter-amqp` and `spring-boot-starter-test`;
+- `spring-boot-testcontainers`, Testcontainers RabbitMQ/JUnit modules per BOM;
+- A RabbitMQ container with **dynamically** mapped ports.
 
-Ví dụ dependency Maven (phiên bản và artifact ID Testcontainers phụ thuộc major version trong BOM):
+Maven dependency example (exact Testcontainers versions and artifact IDs depend on the BOM major version):
 
 ```xml
 <dependency>
@@ -149,13 +149,13 @@ Ví dụ dependency Maven (phiên bản và artifact ID Testcontainers phụ thu
     <artifactId>spring-boot-testcontainers</artifactId>
     <scope>test</scope>
 </dependency>
-<!-- Chọn đúng artifact Testcontainers RabbitMQ và JUnit Jupiter
-     theo major version/BOM dự án (1.x khác 2.x). -->
+<!-- Pick the exact Testcontainers RabbitMQ and JUnit Jupiter artifacts
+     matching your project's major version/BOM (1.x differs from 2.x). -->
 ```
 
-### 6.1. Một test không dùng listener cạnh tranh
+### 6.1. A Test Without Competing Listeners
 
-Ví dụ sau gửi qua **exchange và binding thật** rồi đọc chính queue của method. Vì không có `@RabbitListener` nào subscribe vào queue vừa tạo, `RabbitTemplate.receive()` không bị consumer khác “lấy mất” message.
+This example sends through a **real exchange and binding** and pulls from the method's own queue. Because no `@RabbitListener` subscribes to that queue, `RabbitTemplate.receive()` never loses messages to a competing consumer.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -214,7 +214,7 @@ class PerTestQueueIsolationIT {
             assertEquals(payload, new String(
                     received.getBody(), StandardCharsets.UTF_8));
         } finally {
-            // Xóa các tài nguyên của chính test này, kể cả khi assertion fail.
+            // Delete this test's own resources, even when assertions fail.
             admin.deleteQueue(names.queue());
             admin.deleteExchange(names.exchange());
         }
@@ -222,15 +222,15 @@ class PerTestQueueIsolationIT {
 }
 ```
 
-**Điều kiện chạy:** Spring context phải có `AmqpAdmin`/`RabbitAdmin` và `RabbitTemplate`; Spring Boot thường tạo khi dependency/cấu hình tương ứng có mặt. `@ServiceConnection` hỗ trợ cấu hình connection details từ container ở các phiên bản Spring Boot phù hợp (3.1+). Nếu không dùng `@ServiceConnection`, cấu hình host/port/credentials động bằng `@DynamicPropertySource`. Testcontainers cần Docker/compatible runtime trong máy local/CI.
+**Execution requirements:** the Spring context must provide `AmqpAdmin`/`RabbitAdmin` and `RabbitTemplate`; Spring Boot creates them when the corresponding dependencies/configs are present. `@ServiceConnection` injects connection details from the container in supported Spring Boot versions (3.1+). If not using `@ServiceConnection`, pass dynamic host/port/credentials via `@DynamicPropertySource`. Testcontainers requires a working Docker/compatible runtime locally and in CI.
 
-**Những gì test trên chứng minh:** Exchange tồn tại, binding nhận đúng routing key, message đến queue test và nội dung chưa bị trộn. Nó **không** kiểm `@RabbitListener`, retry, ack dưới lỗi hoặc database transaction; đó là những test khác.
+**What this test proves:** the exchange exists, the binding matches the routing key, the message reaches the test queue, and payloads are unmixed. It does **not** test `@RabbitListener`, retries, acks under failure, or database transactions; those belong to separate tests.
 
-**Lưu ý cleanup:** Nếu broker chết ngay khi test chạy, `deleteQueue/deleteExchange` trong `finally` cũng có thể thất bại. Trong suite production-grade, ghi lại cleanup failure và để Testcontainers phá hủy **container test thuộc sở hữu của nó** ở cuối class. Không bắt lỗi xóa rồi im lặng coi tài nguyên đã được dọn sạch.
+**Cleanup note:** if the broker crashes mid-test, `deleteQueue/deleteExchange` in `finally` will also fail. In production-grade suites, log cleanup failures and let Testcontainers destroy its **owned test container** at the end of the class. Never swallow deletion errors and silently assume resources are clean.
 
-### 6.2. Cô lập giữa hai bài test chạy song song
+### 6.2. Isolation Between Two Parallel Tests
 
-Hai method có thể chạy song song khi **cả hai** sinh namespace riêng như ví dụ và không cùng listener:
+Two methods can run in parallel when **both** generate distinct namespaces as shown and share no listeners:
 
 ```text
 test A:
@@ -247,11 +247,11 @@ A publish -> only A queue
 B publish -> only B queue
 ```
 
-Nếu phải dùng **exchange chung để kiểm một tính năng**, có thể dùng **routing key riêng theo test** và binding chính xác, nhưng cần chứng minh không có wildcard/topic binding khác vô tình bắt cả hai message. Đối với `fanout exchange`, chỉ đổi routing key **không đủ**, vì fanout không dựa vào routing key; hãy tạo exchange riêng hoặc dùng broker/vhost riêng.
+If you must use a **shared exchange to test a specific feature**, use **per-test routing keys** and exact bindings, verifying no wildcard/topic binding accidentally matches both messages. With a `fanout` exchange, changing the routing key is **not enough**, because fanout ignores routing keys; declare separate exchanges or use separate brokers/vhosts.
 
-## 7. Với @RabbitListener: queue phải tồn tại trước khi container subscribe
+## 7. With `@RabbitListener`: The Queue Must Exist Before the Container Subscribes
 
-Một listener dạng:
+A listener like:
 
 ```java
 @RabbitListener(queues = "orders.paid.test")
@@ -260,7 +260,7 @@ public void handle(String body) {
 }
 ```
 
-luôn subscribe cùng tên queue và dễ cạnh tranh message giữa các test. Muốn cô lập **mỗi test class** có thể khai báo queue có tên ngẫu nhiên trong `@TestConfiguration` rồi tham chiếu qua SpEL:
+always subscribes to the same queue name and easily contends across tests. To isolate **per test class**, declare a randomized queue bean inside `@TestConfiguration` and reference it via SpEL:
 
 ```java
 import java.util.UUID;
@@ -289,24 +289,24 @@ class IsolatedListener {
             id = "isolatedListener",
             queues = "#{@isolatedListenerQueue.name}")
     void onMessage(String payload) {
-        // Xử lý bằng fake/spy/DB fixture của đúng context test.
+        // Process using the fake/spy/DB fixture for this exact test context.
     }
 }
 ```
 
-Đây là **mảnh cấu hình minh họa** dùng trong test context có import `IsolatedListenerQueueConfiguration` và tạo/khai báo bean queue trước listener startup. Khi cần kiểm routing exchange thật, khai báo thêm exchange/binding cũng dùng namespace của class đó.
+This is an **illustrative configuration snippet** for a test context importing `IsolatedListenerQueueConfiguration` and declaring the queue bean before listener startup. When testing real exchange routing, also declare the exchange/binding using that class's namespace.
 
-**Bẫy Spring test context cache:** Spring Test có thể **tái sử dụng ApplicationContext** giữa nhiều test class có cấu hình giống nhau. Bean `isolatedListenerQueue` chỉ được tạo **một lần cho một context**, không phải một lần cho mỗi `@Test` hoặc mỗi class. Khi cần tách theo class, hãy cấu hình test context thực sự khác nhau hoặc dùng `@DirtiesContext(classMode = AFTER_CLASS)` có cân nhắc chi phí startup. Không gán nhãn “per-class isolation” chỉ vì bean dùng `UUID.randomUUID()`.
+**Spring test context cache trap:** Spring Test may **reuse an `ApplicationContext`** across multiple test classes with matching configurations. The `isolatedListenerQueue` bean is created **once per context**, not once per `@Test` or per class. When per-class separation is required, make test context configurations genuinely distinct or use `@DirtiesContext(classMode = AFTER_CLASS)` while weighing startup costs. Never label something "per-class isolation" just because a bean uses `UUID.randomUUID()`.
 
-### 7.1. Không xóa queue khi listener vẫn subscribe
+### 7.1. Never Delete a Queue While a Listener Is Subscribed
 
-Nếu test tự xóa queue trong lúc listener đang chạy, container có thể phát hiện missing queue rồi **cố gắng reconnect/redeclare**, làm test tiếp theo gặp queue bất ngờ. Quy trình shutdown đúng:
+If a test deletes a queue while the listener is running, the container may detect the missing queue and **attempt to reconnect/redeclare**, leaving unexpected queues for the next test. Proper shutdown sequence:
 
-1. Ngừng publish, chờ các message của test hoàn tất hoặc ghi trạng thái cần điều tra.
-2. Lấy đúng container qua `RabbitListenerEndpointRegistry` và gọi `stop()`, đợi thực sự dừng theo cơ chế callback/lifecycle.
-3. Xác minh không còn delivery in-flight do listener đó xử lý.
-4. Mới xóa queue, DLQ, exchange/bindings **thuộc sở hữu test**.
-5. Đóng Spring context/connection đúng phạm vi; không dừng listener dùng chung của test khác.
+1. Stop publishing and wait for the test's messages to finish or capture diagnostic state.
+2. Look up the container via `RabbitListenerEndpointRegistry`, call `stop()`, and wait for actual stop completion via its callback/lifecycle.
+3. Confirm no in-flight deliveries remain for that listener.
+4. Only then delete test-owned queues, DLQs, exchanges, and bindings.
+5. Close the Spring context/connection within scope; never stop a listener shared by other tests.
 
 ```java
 import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
@@ -317,17 +317,17 @@ MessageListenerContainer container =
 if (container != null) {
     container.stop();
 }
-// Sau khi xác nhận consumer đã ngừng và không còn công việc in-flight:
+// After confirming the consumer stopped and no in-flight work remains:
 // admin.deleteQueue(ownedQueueName);
 ```
 
-Đoạn này thuộc setup/teardown của test, chưa minh họa đầy đủ việc đợi asynchronous stop và kiểm broker consumer count. Nếu test dùng container/registry chung, **không dừng một listener production được nhiều test cùng dùng**. Cách đơn giản nhất vẫn là context, queue và container test chuyên biệt.
+This belongs in test setup/teardown and does not yet show awaiting async stop completion or checking broker consumer counts. If tests share a container/registry, **never stop a production-style listener shared by other tests**. The cleanest solution remains dedicated test contexts, queues, and containers.
 
-## 8. Cô lập DLQ, retry queue và message chưa ack
+## 8. Isolating DLQs, Retry Queues, and Unacked Messages
 
-Một test lỗi không chỉ đụng queue chính. Khi message bị reject, nack, hết retry hoặc chuyển qua TTL-based retry, nó có thể xuất hiện ở **DLQ hoặc retry queue** sau khi test đã hết thời gian chờ.
+A failure test touches more than just the main queue. When a message is rejected, nacked, exhausts retries, or enters TTL-based retries, it can land in a **DLQ or retry queue** after the test has timed out.
 
-Ví dụ một topology riêng cho test:
+Example isolated failure topology:
 
 ```text
 it.fail.<id>.exchange
@@ -360,7 +360,7 @@ Queue main = QueueBuilder.durable(names.queue())
         .build();
 Queue dlq = QueueBuilder.durable(names.dlq()).build();
 
-// Dùng cùng admin của test context:
+// Use the same admin from the test context:
 admin.declareExchange(input);
 admin.declareExchange(dead);
 admin.declareQueue(main);
@@ -371,32 +371,32 @@ admin.declareBinding(BindingBuilder.bind(dlq)
         .to(dead).with("failed"));
 ```
 
-Đây là đoạn setup đặt trong một test hoặc fixture class, phải giữ lại các tên đã tạo để teardown. Sau khi publish message lỗi, hãy **chờ đúng event ID xuất hiện trong DLQ thuộc test**, thay vì assert `DLQ message count > 0` trên queue chung. Nếu có consumer đang subscribe DLQ, đừng gọi `RabbitTemplate.receive()` cùng lúc rồi giả định mình sẽ đọc được record.
+This setup snippet belongs inside a test or fixture class, saving the generated names for teardown. After publishing a malformed message, **wait for that exact event ID to appear in the test's own DLQ**, instead of asserting `DLQ message count > 0` on a shared queue. If a consumer is actively subscribed to the DLQ, never call `RabbitTemplate.receive()` at the same time expecting to read the record reliably.
 
-### 8.1. Tại sao purge không phải isolation?
+### 8.1. Why Purging Is Not Isolation
 
-`AmqpAdmin.purgeQueue(queue, false)` xóa các message **ready** tại thời điểm purge; nó không thay thế việc dừng publisher/consumer hoặc bảo đảm những delivery chưa ack sẽ không xuất hiện lại. Cũng không thể chặn một delayed/retry message đến sau khi purge. Nếu test khác đang dùng queue, purge của bạn có thể xóa dữ liệu của họ.
+`AmqpAdmin.purgeQueue(queue, false)` deletes **ready** messages at the instant of the purge; it does not replace stopping publishers/consumers or prevent unacked deliveries from redelivering later. Neither can it stop a delayed/retry message arriving after the purge. If another test shares the queue, your purge deletes its data.
 
-**Không dùng `purgeQueue("orders.paid")` ở `@BeforeEach` trên môi trường chung.** Cách đúng là queue mới thuộc riêng test; sau khi hoàn tất, stop consumer và **delete chính queue đó**. Với test cố ý đo tác dụng của purge thì dùng queue riêng, ghi rõ precondition và xác minh bằng chứng.
+**Never call `purgeQueue("orders.paid")` in `@BeforeEach` on a shared environment.** The right way is giving the test a fresh queue; afterward, stop consumers and **delete that exact queue**. When deliberately testing purge behavior itself, use an isolated queue, state preconditions clearly, and verify evidence.
 
-### 8.2. Những trạng thái vẫn còn dù `ready=0`
+### 8.2. State That Persists Even When `ready=0`
 
-| Trạng thái | Vì sao có thể làm hỏng lượt sau? |
+| State | Why It Can Break the Next Run |
 |---|---|
-| `messages_unacknowledged > 0` | Consumer cũ còn xử lý; khi connection đóng, message có thể requeue |
-| Message trong DLQ | Test tiếp theo có thể đọc nhầm lỗi cũ |
-| Delayed/retry message | Có thể được chuyển trở lại queue sau khi test mới bắt đầu |
-| Publisher confirm pending | Producer cũ có thể retry cùng event sau timeout |
-| Container Spring còn running | Consumer có thể tự reconnect và subscribe lại |
-| Queue declaration do RabbitAdmin quản lý | Spring context reconnect có thể redeclare tài nguyên đã xóa |
+| `messages_unacknowledged > 0` | Old consumer is still processing; when connection closes, message may requeue |
+| Messages in DLQ | Next test may mistake stale failures for its own |
+| Delayed/retry messages | Can re-enter the queue after the next test starts |
+| Pending publisher confirms | Old producer may retry the same event after timeout |
+| Spring container still running | Consumer may reconnect and re-subscribe |
+| Queue declarations managed by `RabbitAdmin` | Spring context reconnect may redeclare deleted resources |
 
-Để kiểm các tình huống này, ưu tiên **namespace và lifecycle riêng** hơn một phép đo queue count tại một thời điểm.
+To prevent these issues, rely on **dedicated namespaces and lifecycles** rather than a point-in-time queue-count check.
 
-## 9. Cô lập dữ liệu database, idempotency và outbox
+## 9. Isolating Database Data, Idempotency, and Outbox
 
-Giả sử consumer xử lý `PaymentRecorded(eventId, orderId)` và ghi bảng `processed_events` để không cập nhật số dư hai lần. Nếu test A ghi `eventId=evt-1` rồi test B cũng dùng `evt-1`, test B có thể bị consumer xem là **duplicate hợp lệ**.
+Suppose a consumer processes `PaymentRecorded(eventId, orderId)` and writes `processed_events` so balances aren't updated twice. If Test A writes `eventId=evt-1` and Test B also uses `evt-1`, the consumer may treat Test B's event as a **valid duplicate**.
 
-Nên sinh ID riêng theo method:
+Generate unique IDs per method:
 
 ```java
 String suffix = UUID.randomUUID().toString();
@@ -404,22 +404,22 @@ String eventId = "it-event-" + suffix;
 String orderId = "it-order-" + suffix;
 ```
 
-Nếu một test **cố tình kiểm replay/duplicate**, hãy dùng **cùng eventId trong các lần gửi lại của chính test đó**, không tạo ID mới cho từng attempt.
+When a test **intentionally tests replay/duplicates**, reuse the **same `eventId` across retries within that test**, rather than minting a new ID per attempt.
 
-### 9.1. Đừng dựa hoàn toàn vào `@Transactional` ở method test
+### 9.1. Do Not Rely Solely on `@Transactional` on the Test Method
 
-`@Transactional` trên JUnit test thường rollback các thay đổi thực hiện trong **test thread**. Nhưng `@RabbitListener` xử lý ở **thread khác**, với transaction database khác. Nếu listener đã commit, rollback ở test thread **không rollback** dữ liệu của consumer. Vì vậy cần:
+`@Transactional` on a JUnit test normally rolls back changes executed on the **test thread**. However, `@RabbitListener` runs on a **different thread** with its own database transaction. Once the listener commits, a test-thread rollback **does not roll back** the consumer's writes. Therefore:
 
-- Dùng database Testcontainer riêng theo class/suite hoặc **schema/database riêng** khi cần độ cô lập cao.
-- Tạo `orderId`, `eventId` và row fixtures duy nhất cho từng test.
-- Đợi consumer commit và kết thúc; xóa dữ liệu **theo ID thuộc test** ở teardown.
-- Dùng unique constraint và transaction thực để kiểm idempotency/race condition, không chỉ mock repository.
-- Dọn cả outbox/inbox và bản ghi side effect, cache/test sink liên quan.
+- Use a dedicated database Testcontainer per class/suite or **separate schemas/databases** when strict isolation is required.
+- Generate unique `orderId`, `eventId`, and fixture rows per test.
+- Wait for the consumer to commit and finish; delete rows **matching the test's IDs** during teardown.
+- Use real unique constraints and transactions to test idempotency/race conditions, not just mocked repositories.
+- Clean up outbox/inbox rows, side-effect tables, and associated caches/test sinks.
 
-Ví dụ kế hoạch dữ liệu:
+Example data plan:
 
 ```sql
--- Lược đồ minh họa; trong hệ thống thật, kiểm cả FK và bảng phụ thuộc.
+-- Illustrative schema; in a real system, also check FKs and dependent tables.
 SELECT COUNT(*)
 FROM processed_events
 WHERE event_id = :owned_event_id;
@@ -428,41 +428,41 @@ SELECT status
 FROM orders
 WHERE order_id = :owned_order_id;
 
--- Teardown chỉ xóa những row thuộc chính test sau khi consumer đã dừng.
+-- Teardown deletes only rows belonging to this test after the consumer stops.
 DELETE FROM processed_events WHERE event_id = :owned_event_id;
 DELETE FROM orders WHERE order_id = :owned_order_id;
 ```
 
-**Không** dùng `TRUNCATE processed_events` hoặc `DELETE FROM orders` không có điều kiện khi nhiều test cùng database. Với quan hệ foreign key, trigger hoặc audit table, cần kế hoạch cleanup nhất quán hoặc đơn giản sử dụng **database/schema mới** cho mỗi môi trường test quan trọng.
+**Never** run `TRUNCATE processed_events` or unconditional `DELETE FROM orders` when multiple tests share a database. With foreign keys, triggers, or audit tables, follow a consistent cleanup order—or simply spin up a **fresh database/schema** per major test environment.
 
-### 9.2. Cache, scheduler và nguồn dữ liệu khác
+### 9.2. Caches, Schedulers, and Other Data Sources
 
-Kiểm thử đầy đủ có thể phải cô lập Redis keys, file test, S3 prefix, HTTP fake server state, scheduled outbox relay, dead-letter replay job và metrics in-memory. Một listener còn hoạt động sau assertion có thể ghi database hoặc cache **sau khi teardown**; thứ tự dọn phải phụ thuộc vào lifecycle:
+Thorough testing may require isolating Redis keys, test files, S3 prefixes, mock HTTP server state, scheduled outbox relays, dead-letter replay jobs, and in-memory metrics. A listener still running after an assertion can write to the database or cache **after teardown**; cleanup order must follow lifecycle dependencies:
 
 ```mermaid
 flowchart TD
-    A["Ngừng publish và scheduler thuộc test"] --> B["Chờ hoặc ghi nhận công việc in-flight"]
-    B --> C["Dừng listener/consumer riêng"]
-    C --> D["Xác nhận không còn xử lý trễ"]
-    D --> E["Dọn queue, DLQ, binding/exchange"]
-    E --> F["Dọn DB/cache/outbox theo namespace"]
-    F --> G["Đóng context/container thuộc test"]
+    A["Stop test-owned publishing and schedulers"] --> B["Await or record in-flight work"]
+    B --> C["Stop dedicated listener/consumer"]
+    C --> D["Confirm no delayed processing remains"]
+    D --> E["Clean up queue, DLQ, binding/exchange"]
+    E --> F["Clean up DB/cache/outbox by namespace"]
+    F --> G["Close test-owned context/container"]
 ```
 
-Nếu không thể bảo đảm test khác không chạy song song, ưu tiên tách tài nguyên thay vì cố dọn shared state thật nhanh.
+When you cannot guarantee other tests aren't running concurrently, separate resources rather than trying to wipe shared state quickly.
 
-## 10. Cô lập Spring Test context, Testcontainers và CI
+## 10. Isolating Spring Test Contexts, Testcontainers, and CI
 
-### 10.1. Vòng đời container không đồng nhất với vòng đời Spring context
+### 10.1. Container Lifecycle vs. Spring Context Lifecycle Mismatch
 
-Với `@Container static RabbitMQContainer`, Testcontainers thường quản lý broker ở **phạm vi test class**. Trong khi đó, Spring TestContext có thể **cache ApplicationContext** sau khi class kết thúc. Nếu class tiếp theo tái sử dụng context có connection details hoặc beans gắn với container trước **đã dừng**, các lỗi connection bất thường có thể xảy ra.
+With `@Container static RabbitMQContainer`, Testcontainers typically scopes the broker to the **test class**. Meanwhile, Spring TestContext can **cache the `ApplicationContext`** after the class finishes. If the next class reuses a cached context whose connection details or beans point to the previous **stopped** container, unexpected connection failures happen.
 
-Vì thế:
+Therefore:
 
-1. Với test class dùng container riêng, bảo đảm **context có vòng đời phù hợp**, ví dụ `@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)` khi cần cô lập hoàn toàn.
-2. Nếu chủ động chia sẻ một broker giữa nhiều class để tăng tốc, quản lý container ở scope suite và duy trì nó cho đến khi **toàn bộ context dùng nó** đã dừng.
-3. Không sử dụng `withReuse(true)` như một giải pháp mặc định cho CI: container có thể mang state giữa các lần chạy.
-4. Không giả định mỗi `@SpringBootTest` tạo một context mới; các class có cấu hình giống nhau có thể dùng chung bean/listener.
+1. For test classes owning a dedicated container, ensure **context lifecycle matches**, e.g. `@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)` when full isolation is required.
+2. When deliberately sharing one broker across classes for speed, manage the container at suite scope and keep it alive until **every context using it** has stopped.
+3. Do not enable `withReuse(true)` as a default in CI: reused containers can carry leftover state between runs.
+4. Never assume each `@SpringBootTest` gets a brand-new context; classes with identical config share beans/listeners.
 
 ```java
 import org.springframework.test.annotation.DirtiesContext;
@@ -470,41 +470,41 @@ import org.springframework.test.annotation.DirtiesContext;
 @DirtiesContext(
         classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ContextIsolatedIntegrationTest {
-    // Kết hợp với @SpringBootTest, @Testcontainers và topology riêng.
+    // Combine with @SpringBootTest, @Testcontainers, and dedicated topology.
 }
 ```
 
-`@DirtiesContext` có chi phí startup; chỉ áp dụng khi thực sự có lý do vòng đời, không bật trên mọi unit test. Nó **không tự dọn** exchange/queue durable còn trên broker dùng chung; tài nguyên RabbitMQ vẫn phải được dọn đúng sở hữu.
+`@DirtiesContext` incurs startup overhead; apply it only when lifecycle semantics require it, never on every unit test. It also **does not delete** durable exchanges/queues on a shared broker; RabbitMQ resources must still be cleaned up by ownership.
 
-### 10.2. Khi nhiều CI worker chạy song song
+### 10.2. When Multiple CI Workers Run in Parallel
 
-| Tình huống | Cách tránh xung đột |
+| Scenario | How to Prevent Collisions |
 |---|---|
-| Hai worker cùng dùng `localhost:5672` | Mỗi worker có Testcontainers broker riêng và port mapping động |
-| Hai job dùng RabbitMQ test server chung | Vhost hoặc broker namespace riêng, credentials hạn chế, tên queue/exchange riêng |
-| Test restart broker | Broker **riêng** cho test fault injection, tuyệt đối không restart shared broker |
-| Hai suite cùng database | Database/schema hoặc prefix key tách theo runId |
-| Hai class dùng chung ApplicationContext | Giữ lifecycle đồng bộ hoặc làm context khác nhau có kiểm soát |
-| Tests chạy trong cùng JVM bằng JUnit parallel | Không chia sẻ queue/listener/in-memory fake mutable mà thiếu đồng bộ |
+| Two workers both hit `localhost:5672` | Give each worker its own Testcontainers broker with dynamic port mapping |
+| Two jobs share a test RabbitMQ server | Separate vhosts or broker namespaces, scoped credentials, unique queue/exchange names |
+| Broker-restart tests | Use a **dedicated** broker for fault injection; never restart a shared broker |
+| Two suites share a database | Separate databases/schemas or key prefixes scoped by `runId` |
+| Two classes share `ApplicationContext` | Align lifecycles or intentionally differentiate context configs |
+| Parallel tests in one JVM via JUnit parallel | Never share mutable queues/listeners/in-memory fakes without synchronization |
 
-Nếu dùng chung một **virtual host**, mọi queue trong đó vẫn có thể nhìn thấy bằng quyền phù hợp; vhost riêng vừa cô lập tên tài nguyên vừa giới hạn quyền. Nhưng tạo/xóa vhost đòi quyền quản trị và có thể tốn thời gian, nên thực tế thường dùng **broker riêng hoặc vhost mỗi CI job**, cộng queue per-test khi cần parallelism.
+Within a shared **virtual host**, any user with broad permissions can still see all queues; separate vhosts both isolate resource names and restrict permissions. Creating/deleting vhosts requires admin rights and adds overhead, so in practice teams often use **a dedicated broker or vhost per CI job**, plus per-test queues for intra-job parallelism.
 
-### 10.3. Tên của kết nối và log chẩn đoán
+### 10.3. Connection Names and Diagnostic Logs
 
-Gắn test run ID, test case ID và event ID vào logs/metrics ở mức an toàn, nhưng không ghi token/password trong RabbitMQ URL. Với Testcontainers, ghi version image, mapped port (nếu không nhạy cảm), test class và namespace queue để debug. Không in toàn bộ message body chứa PII vào failure report.
+Attach test run ID, test case ID, and event ID safely to logs/metrics, while never logging passwords or tokens inside RabbitMQ URLs. With Testcontainers, log the image version, mapped port (if non-sensitive), test class, and queue namespace for debugging. Never dump full message bodies containing PII into failure reports.
 
-## 11. Kiểm thử bất đồng bộ: chờ điều kiện chứ không ngủ cố định
+## 11. Asynchronous Testing: Wait on Conditions, Never Fixed Sleeps
 
-Một test có thể đã route đúng nhưng consumer cần thời gian để xử lý. Việc dùng `Thread.sleep(1000)` vừa không bảo đảm đủ trên CI vừa làm test chậm khi hệ thống hoàn tất sớm.
+A test may route properly while the consumer simply needs time to process. `Thread.sleep(1000)` neither guarantees enough time in CI nor finishes promptly when processing completes early.
 
 ```java
-// DỄ FLAKY:
+// PRONE TO FLAKINESS:
 publisher.publish(event);
 Thread.sleep(1000);
 assertEquals("PAID", repository.findStatus(orderId));
 ```
 
-Thay bằng điều kiện có deadline rõ ràng, ví dụ **Awaitility** (thêm dependency test phù hợp):
+Replace it with a condition bounded by a clear deadline, such as **Awaitility** (add the matching test dependency):
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -519,115 +519,115 @@ await().atMost(Duration.ofSeconds(15))
                 assertEquals("PAID", repository.findStatus(orderId)));
 ```
 
-**Chờ kết quả bền**, không chỉ chờ listener được gọi. Nếu listener count-down latch trước khi DB commit, test có thể pass trong khi transaction rollback ngay sau đó.
+**Wait for durable outcomes**, not just listener entry. If a listener counts down a latch before the DB commits, the test can pass right before the transaction rolls back.
 
-### 11.1. Đừng dùng receive để “ngó queue” khi có active listener
+### 11.1. Never Use `receive` to "Peek at a Queue" with an Active Listener
 
-Nếu `@RabbitListener` đang tiêu thụ queue đó, `RabbitTemplate.receive(queue)` cạnh tranh cùng message. Bạn có thể vô tình lấy mất message cần test, dẫn đến lỗi giả. Thay vào đó:
+If a `@RabbitListener` is consuming that queue, `RabbitTemplate.receive(queue)` competes for messages. You can accidentally steal the test message and cause false failures. Instead:
 
-- Kiểm tra database/event sink/spy có correlation ID đúng.
-- Dùng một queue quan sát riêng qua binding phù hợp nếu contract yêu cầu **một bản sao** event (đây là test routing khác, không phải trộm message từ queue chính).
-- Khi kiểm chính nội dung queue, **không khởi động competing listener**.
+- Inspect the database/event sink/spy by correlation ID.
+- Bind a separate observation queue if the contract requires **a copy** of the event (which is a separate routing test, not stealing from the main queue).
+- When inspecting exact queue contents directly, **do not start competing listeners**.
 
-### 11.2. Thất bại cần có diagnostics đủ nhưng an toàn
+### 11.2. Failures Need Sufficient Yet Safe Diagnostics
 
-Nếu chờ hết hạn, ghi test class, `runId`, `eventId`, tên queue, retry attempts, consumer count, queue depth, DLQ depth và trạng thái DB liên quan. Không dump toàn bộ payload/token hoặc nội dung DLQ nhạy cảm vào CI logs.
+On timeout, log test class, `runId`, `eventId`, queue name, retry attempts, consumer count, queue depth, DLQ depth, and relevant DB state. Never dump raw payloads/tokens or sensitive DLQ contents into CI logs.
 
-Một bài test thất bại phải chỉ ra **bằng chứng nào thiếu**: không có binding, không consumer, đã vào DLQ, DB rollback, hoặc timeout. “Expected true but was false” không đủ để chẩn đoán bất đồng bộ.
+A failing test must reveal **what evidence is missing**: missing binding, zero consumers, routed to DLQ, DB rollback, or timeout. "Expected true but was false" is useless for diagnosing async bugs.
 
-## 12. Một kịch bản cô lập thật sự: retry, DLQ và database
+## 12. Truly Isolated Scenario: Retries, DLQ, and Database
 
-Giả sử hai integration test chạy đồng thời:
+Suppose two integration tests run concurrently:
 
 **Test A — happy path**
 
-- Tạo `AmqpTestNames("paid-ok")`, exchange/queue/binding riêng.
-- Tạo `eventId` và `orderId` mới trong DB.
-- Publish `OrderPaid`, chờ trạng thái `PAID`.
-- Kiểm đúng ID, không lấy tổng số message của mọi queue làm bằng chứng.
-- Ngừng listener thuộc A, cleanup topology và rows thuộc A.
+- Create `AmqpTestNames("paid-ok")` with dedicated exchange/queue/binding.
+- Generate fresh `eventId` and `orderId` in the DB.
+- Publish `OrderPaid`, wait for `PAID` status.
+- Assert exact IDs, never using total queue message count across queues as proof.
+- Stop A's listener, clean up A's topology and rows.
 
 **Test B — poison message**
 
-- Tạo `AmqpTestNames("paid-invalid")`, queue chính, DLX và DLQ riêng.
-- Publish event sai schema với `eventId` của B.
-- Khi listener reject không requeue, chờ **đúng ID** ở DLQ của B.
-- Kiểm không có side effect trong DB, không có retry vô hạn.
-- Ngừng listener thuộc B và cleanup cả retry queue/DLQ.
+- Create `AmqpTestNames("paid-invalid")` with dedicated main queue, DLX, and DLQ.
+- Publish a schema-invalid event with B's `eventId`.
+- Once the listener rejects without requeue, wait for **B's exact ID** in B's DLQ.
+- Assert zero DB side effects and no infinite retries.
+- Stop B's listener and clean up both retry queue and DLQ.
 
-Hai test dùng **khác queue, binding, ID và row**, nên không có lý do để cạnh tranh message. Nếu cả hai chạy trong cùng Spring context, cần đảm bảo **hai listener khác nhau được gắn đúng queue**; không để một `@RabbitListener(queues = "orders.paid.queue")` production còn hoạt động và đọc nhầm test message.
+Because both tests use **distinct queues, bindings, IDs, and rows**, they have zero reason to compete for messages. If both share one Spring context, ensure **each distinct listener binds strictly to its own queue**—never leave an active production-style `@RabbitListener(queues = "orders.paid.queue")` reading test messages by mistake.
 
-### Ma trận kiểm thử isolation
+### Isolation Test Matrix
 
-| Tình huống | Dấu hiệu lỗi nếu cô lập sai | Bằng chứng mong đợi |
+| Scenario | Failure Symptom If Poorly Isolated | Expected Evidence |
 |---|---|---|
-| Chạy riêng từng test rồi chạy chung | Chỉ fail khi chạy chung | Cả hai kết quả giống nhau |
-| Đổi thứ tự test A/B | B nhận message cũ từ A | Không có cross-talk, đúng event ID |
-| Chạy parallel trong cùng JVM | Hai listener lấy message của nhau | Queue/DB namespace độc lập |
-| Chạy hai CI jobs cùng lúc | `PRECONDITION_FAILED` hoặc cướp queue | Broker/vhost/port và names tách riêng |
-| Test A timeout, có retry đến muộn | DLQ B nhận lỗi của A | Retry/DLQ thuộc namespace A |
-| Restart broker ở fault test | Test B mất connection | Fault test dùng broker riêng |
-| Test A đã commit DB rồi teardown | Test B thấy duplicate | Rows/events riêng, cleanup theo ID |
-| Test kết thúc không bình thường | Resource còn tồn đọng | Container teardown hoặc TTL/quota dự phòng |
+| Run each test alone vs. together | Fails only when run together | Identical outcomes in both modes |
+| Reorder tests A and B | B receives stale message from A | Zero cross-talk, exact event IDs |
+| Run parallel within same JVM | Two listeners steal each other's messages | Independent queue/DB namespaces |
+| Run two CI jobs simultaneously | `PRECONDITION_FAILED` or queue hijacking | Separated brokers/vhosts/ports and names |
+| Test A times out with late retry | DLQ B receives A's error | Retries/DLQs scoped to A's namespace |
+| Restart broker in fault test | Test B loses connection | Fault test uses a dedicated broker |
+| Test A commits DB then tears down | Test B sees duplicate | Separate rows/events, ID-scoped cleanup |
+| Test aborts abnormally | Leftover resources linger | Container teardown or fallback TTL/quotas |
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gán mọi test vào `myapp.test.queue` | Message bị trộn, test phụ thuộc thứ tự | Queue/routing namespace riêng |
-| Đổi queue nhưng giữ routing key chung trên fanout exchange | Một event đi tới nhiều test | Exchange riêng hoặc vhost/broker riêng |
-| Tin `autoDelete` xóa queue polling | Queue chưa từng có consumer vẫn tồn tại | `deleteQueue` tường minh, fallback queue TTL |
-| Dùng `exclusive=true` với admin và listener khác connection | `RESOURCE_LOCKED` | Chỉ dùng exclusive khi đúng connection ownership |
-| `purgeQueue` trước mọi test trên broker chung | Xóa message của test khác, không xử lý unacked | Không purge shared queue; tạo queue riêng |
-| Tạo UUID trong bean Spring rồi cho rằng mỗi test có queue mới | Context caching tái dùng cùng bean | Xác định lifecycle thực; queue per-method hay context per-class |
-| Xóa queue trong khi listener chạy | Container reconnect/redeclare, message thất lạc | Dừng listener, đợi in-flight, rồi cleanup |
-| Rollback `@Transactional` ở test và nghĩ consumer cũng rollback | Listener thread đã commit riêng | DB namespace, cleanup rows và transaction thực |
-| Chỉ kiểm `queue_count=0` | DLQ, unacked, retry hay outbox vẫn còn | Kiểm toàn vòng đời và trạng thái nghiệp vụ |
-| Dùng fixed `Thread.sleep` | Test flaky/chậm | Awaitility/latch có deadline, assert trạng thái bền |
-| Chạy fault test trên broker chia sẻ | Làm hỏng nhiều test không liên quan | Broker container độc lập |
-| Dọn tài nguyên theo prefix quá rộng | Xóa tài nguyên người khác | Chỉ xóa names do test hiện tại sở hữu |
+| Pointing every test at `myapp.test.queue` | Messages mix; order-dependent tests | Dedicated queue/routing namespace |
+| Renaming queues while sharing a routing key on a fanout exchange | One event hits multiple tests | Dedicated exchange or dedicated vhost/broker |
+| Relying on `autoDelete` to clean up polling queues | Queues that never had consumers linger | Explicit `deleteQueue`, fallback queue TTL |
+| Using `exclusive=true` across separate admin and listener connections | `RESOURCE_LOCKED` | Use `exclusive` only with single-connection ownership |
+| Calling `purgeQueue` before every test on a shared broker | Deletes other tests' messages; misses unacked | Never purge shared queues; create dedicated queues |
+| Generating a UUID in a Spring bean thinking every test gets a fresh queue | Context caching reuses the same bean | Align real lifecycles: per-method queues or per-class contexts |
+| Deleting a queue while a listener is running | Container reconnects/redeclares; messages lost | Stop listener, await in-flight, then clean up |
+| Rolling back `@Transactional` on test expecting consumer rollback | Listener thread already committed separately | DB namespaces, row cleanup, real transactions |
+| Checking only `queue_count=0` | Messages still sit in DLQ, unacked, retry, or outbox | Verify the full lifecycle and business state |
+| Using fixed `Thread.sleep` | Flaky/slow tests | Deadline-bounded Awaitility/latch asserting durable state |
+| Running fault tests on a shared broker | Breaks unrelated tests | Isolated broker container |
+| Sweeping cleanup by overly broad prefixes | Deletes someone else's resources | Delete only names owned by the current test |
 
-## 14. Checklist áp dụng trong dự án
+## 14. Project Adoption Checklist
 
-Trước khi merge một integration/E2E test Spring AMQP, kiểm tra:
+Before merging a Spring AMQP integration/E2E test, verify:
 
-1. **Ownership:** Exchange, queue, binding, DLX/DLQ, retry queue có tên duy nhất theo test hoặc được cấp từ một broker/vhost riêng?
-2. **Message identity:** `eventId`, order ID, correlation ID không trùng với test khác; retry cùng nghiệp vụ giữ đúng ID cũ?
-3. **Topology:** Đã tạo exchange/queue/binding trước khi gửi/subscribe? Có loại binding nào route tới nhiều test không?
-4. **Broker lifecycle:** Container và Spring context có vòng đời nhất quán? Có dùng `@ServiceConnection`/`@DynamicPropertySource` đúng và không hardcode cổng?
-5. **Listener lifecycle:** Listener dành riêng cho test đã được stop trước khi delete? Có listener chung đang cạnh tranh trên queue không?
-6. **Database:** Không phụ thuộc rollback ở test thread cho dữ liệu consumer commit? Dọn cả inbox/outbox/cache?
-7. **Failure paths:** DLQ/retry state có namespace riêng, không bị bỏ sót sau test timeout?
-8. **Assertions:** Kiểm đúng event ID và trạng thái nghiệp vụ; không chỉ `messageCount > 0` hoặc method được gọi?
-9. **Parallelism:** Chạy test đảo thứ tự và song song vẫn cho cùng kết quả? Các test có dùng chung fake mutable không?
-10. **Cleanup:** Có `try/finally`/`@AfterEach` đúng scope, cleanup lỗi được báo, và container teardown làm lớp dự phòng?
-11. **Diagnostics:** Khi timeout có log metadata an toàn, không dump payload/token/PII?
-12. **CI:** Môi trường nhiều worker không đụng host/port/vhost/DB fixture; có giới hạn tài nguyên và deadline?
+1. **Ownership:** Are exchanges, queues, bindings, DLX/DLQs, and retry queues uniquely named per test or scoped to an isolated broker/vhost?
+2. **Message identity:** Do `eventId`, order ID, and correlation ID avoid colliding with other tests, while business retries keep the same ID?
+3. **Topology:** Were exchanges/queues/bindings declared before sending/subscribing? Could any binding route to multiple tests?
+4. **Broker lifecycle:** Do container and Spring context lifecycles align? Are `@ServiceConnection`/`@DynamicPropertySource` used properly without hardcoded ports?
+5. **Listener lifecycle:** Is the test's dedicated listener stopped before queue deletion? Are any shared listeners competing on the queue?
+6. **Database:** Does the test avoid relying on test-thread rollback for consumer-committed data? Are inbox/outbox/caches cleaned up?
+7. **Failure paths:** Are DLQ/retry states namespaced so they don't leak after timeouts?
+8. **Assertions:** Do assertions check exact event IDs and committed business state rather than `messageCount > 0` or method invocation alone?
+9. **Parallelism:** Do shuffled and parallel runs yield identical results? Do tests avoid sharing mutable fakes?
+10. **Cleanup:** Are `try/finally`/`@AfterEach` properly scoped, cleanup failures logged, and container teardown acting as a safety net?
+11. **Diagnostics:** Do timeouts log safe metadata without dumping raw payloads/tokens/PII?
+12. **CI:** Do concurrent workers avoid colliding on hosts/ports/vhosts/DB fixtures, with bounded resources and deadlines?
 
-## 15. Câu hỏi và bài tập ôn tập
+## 15. Review Questions and Exercises
 
-1. Vì sao `RabbitTemplate.receive(queue)` không làm `autoDelete` trở thành cơ chế cleanup đáng tin cậy cho queue chưa có consumer?
-2. Khi nào nên dùng queue `exclusive`, và vì sao `RabbitAdmin` với `@RabbitListener` trên những connection khác nhau có thể gặp `RESOURCE_LOCKED`?
-3. Hai test dùng queue khác nhau nhưng cùng topic exchange và binding `orders.#`. Có thể nhận nhầm message không? Hãy đề xuất binding/key an toàn.
-4. Viết một JUnit test tạo `DirectExchange`, `Queue` và `Binding` riêng bằng `AmqpAdmin`; dùng `finally` để dọn mà không xóa queue chung.
-5. Vì sao `@Transactional` trên test method không rollback thay đổi do một listener thread đã commit?
-6. Một DLQ chung chứa message từ test cũ. Làm sao cải tiến assertion để không pass nhầm?
-7. Spring TestContext cache có thể khiến `UUID.randomUUID()` trong `@Bean Queue` không tạo tên mới cho class tiếp theo như thế nào?
-8. Nếu test dừng publisher, nhưng còn message chưa ack và retry queue, thứ tự shutdown/cleanup nên như thế nào?
-9. Thiết kế isolation cho bốn CI worker chạy song song, mỗi worker thực hiện 100 test methods với RabbitMQ và PostgreSQL.
-10. Tại sao việc dùng `Thread.sleep(2000)` sau publish gây flaky? Hãy viết assertion Awaitility theo trạng thái database.
-11. Làm sao kiểm thử hệ thống với một consumer có chủ đích xử lý message trùng mà không làm ảnh hưởng lượt test kế tiếp?
-12. Nếu test cần restart RabbitMQ để kiểm reconnect, nó nên cô lập tới mức nào và vì sao?
+1. Why doesn't `RabbitTemplate.receive(queue)` make `autoDelete` a reliable cleanup mechanism for queues with no consumers?
+2. When should you use an `exclusive` queue, and why can `RabbitAdmin` plus `@RabbitListener` on separate connections trigger `RESOURCE_LOCKED`?
+3. Two tests use different queues yet share a topic exchange and `orders.#` binding. Can they receive the wrong messages? Propose safe bindings/keys.
+4. Write a JUnit test declaring a dedicated `DirectExchange`, `Queue`, and `Binding` via `AmqpAdmin`, using `finally` to clean up without touching shared queues.
+5. Why does `@Transactional` on a test method fail to roll back changes committed by a listener thread?
+6. A shared DLQ holds messages from an older test. How should you improve assertions so the test cannot falsely pass?
+7. How can Spring TestContext caching cause `UUID.randomUUID()` inside `@Bean Queue` to reuse the same queue name in the next test class?
+8. If a test stops the publisher yet unacked messages and retry-queue entries remain, what shutdown/cleanup order should you follow?
+9. Design isolation for four parallel CI workers, each executing 100 test methods with RabbitMQ and PostgreSQL.
+10. Why does `Thread.sleep(2000)` after publishing cause flakiness? Write an Awaitility assertion against database state instead.
+11. How do you test a consumer deliberately handling duplicate messages without affecting subsequent test runs?
+12. If a test must restart RabbitMQ to verify reconnects, how strictly should it be isolated and why?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `TestRabbitTemplate`, `@RabbitListenerTest`, `@RabbitAvailable` và test utilities.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `AmqpAdmin`/`RabbitAdmin`, khai báo và xóa queue, exchange, binding, `purgeQueue`.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): consumer/container concurrency ảnh hưởng việc test nhận message.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và lifecycle kết nối test.
-- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache `ApplicationContext` và tác động tới bean dùng chung.
-- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): chạy RabbitMQ cô lập cho integration tests.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): `durable`, `exclusive`, `autoDelete`, server-named queues, TTL và queue lifecycle.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `ready`/`unacked` và ý nghĩa của ack/confirm khi dọn test.
+- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `TestRabbitTemplate`, `@RabbitListenerTest`, `@RabbitAvailable`, and test utilities.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `AmqpAdmin`/`RabbitAdmin`, declaring/deleting queues, exchanges, bindings, and `purgeQueue`.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): how consumer/container concurrency affects message delivery in tests.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and test connection lifecycles.
+- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): `ApplicationContext` caching and its impact on shared beans.
+- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): running isolated RabbitMQ for integration tests.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): `durable`, `exclusive`, `autoDelete`, server-named queues, TTL, and queue lifecycles.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `ready`/`unacked` and what acks/confirms mean during test cleanup.
 
-**Ghi nhớ:** Kiểm thử bất đồng bộ đáng tin cậy đòi hỏi cô lập **cả topology, message identity, database state và lifecycle consumer**, không chỉ đổi tên queue. Mỗi test phải sở hữu rõ tài nguyên, dùng ID riêng, chờ kết quả nghiệp vụ với deadline, dừng consumer trước cleanup và không xóa/purge shared state. Khi ranh giới tài nguyên được quản lý đúng, integration test với RabbitMQ thật vẫn có thể chạy nhanh, ổn định và song song mà không phụ thuộc thứ tự thực thi.
+**Takeaway:** Reliable asynchronous testing requires isolating **topology, message identity, database state, and consumer lifecycles**—not merely renaming a queue. Every test must own its resources explicitly, use unique IDs, await business outcomes with a deadline, stop consumers before cleanup, and never purge/delete shared state. When resource boundaries are managed properly, real-broker RabbitMQ integration tests run fast, stably, and in parallel without execution-order dependencies.

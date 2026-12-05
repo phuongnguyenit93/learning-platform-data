@@ -1,110 +1,110 @@
-# Kiểm thử dữ liệu sai, mất kết nối, hết hạn token và thao tác lặp
+# Testing Invalid Data, Disconnects, Token Expiration, and Repeated Operations
 
-> **Chương:** Thực hành tổng hợp trợ lý nghiệp vụ dùng MCP  
+> **Chapter:** Business Assistant Capstone Using MCP  
 > **Module:** SPRING_AI_MCP  
-> **Mục đích:** Hoàn thiện một trợ lý nghiệp vụ dùng Spring AI `ChatClient` và Model Context Protocol (MCP), sau đó chủ động tiêm bốn nhóm lỗi khó: **dữ liệu sai, mất kết nối, hết hạn token và thao tác lặp**. Bài tập không chỉ kiểm tra lời nói của model: phải chứng minh từ MCP Client, MCP Server đến database và dịch vụ ngoài rằng dữ liệu không bị dùng sai, quyền không bị vượt và một hành động ghi không bị thực hiện nhiều lần ngoài ý muốn.
+> **Goal:** Complete a business assistant built with Spring AI `ChatClient` and Model Context Protocol (MCP), then proactively inject four tough fault classes: **invalid data, disconnects, expired tokens, and repeated operations**. This exercise does not test model prose alone: you must prove across the MCP Client, MCP Server, database, and external services that data is never misused, permissions are never bypassed, and write actions never execute more than once unintentionally.
 
-## Kết quả học tập
+## Learning Outcomes
 
-Khi hoàn thành capstone này, người học có thể:
+Upon completing this capstone, you will be able to:
 
-1. Thiết kế một nghiệp vụ thật với tool chỉ đọc và tool ghi, có `inputSchema`, output contract và giới hạn quyền rõ.
-2. Phân biệt input JSON không hợp lệ, lỗi JSON Schema, business validation, authorization và lỗi thực thi tool.
-3. Tiêm dữ liệu sai kiểu, thiếu trường, `null`, giá trị vượt ngưỡng, mã đối tượng không tồn tại, nội dung độc hại và dữ liệu khác tenant.
-4. Cắt kết nối trước/sau khi gửi request và **sau khi backend commit nhưng trước khi client nhận response**.
-5. Kiểm timeout, cancellation, retry policy, backoff và cách trả lời khi kết quả nghiệp vụ chưa rõ.
-6. Mô phỏng access token hết hạn hoặc bị thu hồi, xử lý HTTP `401` và `403` đúng nghĩa.
-7. Xác minh refresh token hợp lệ không cho phép mất thông tin caller, nâng scope trái phép hay dùng lại credentials của người khác.
-8. Thiết kế idempotency key ổn định theo workflow, với unique constraint/fingerprint và kiểm tra trạng thái.
-9. Dùng JUnit 5, fake MCP Server/transport, recorder, database test và fake `ChatModel` để tạo kiểm thử tái hiện được.
-10. Chạy ma trận acceptance tests, lập báo cáo lỗi, quan sát hệ thống và chốt tiêu chí hoàn thành/không hoàn thành.
+1. Design a realistic business workflow with read-only and write tools, explicit `inputSchema`s, output contracts, and permission boundaries.
+2. Distinguish malformed JSON inputs, JSON Schema errors, business validation, authorization, and tool execution errors.
+3. Inject wrong types, missing fields, `null`s, out-of-bounds values, non-existent IDs, malicious payloads, and cross-tenant data.
+4. Cut connections before/after sending requests and **after backend commit but before the client receives the response**.
+5. Test timeouts, cancellations, retry policies, backoff, and truthful replies when business outcomes are unknown.
+6. Simulate expired or revoked access tokens and handle HTTP `401` and `403` accurately.
+7. Verify valid token refreshes never lose caller identity, escalate scopes, or reuse another user's credentials.
+8. Design workflow-stable idempotency keys with unique constraints, fingerprints, and status lookups.
+9. Use JUnit 5, fake MCP Servers/transports, recorders, test databases, and a fake `ChatModel` to build reproducible tests.
+10. Execute an acceptance test matrix, compile defect reports, monitor the system, and lock down pass/fail criteria.
 
 ---
 
-## 1. Bối cảnh: trợ lý xử lý yêu cầu trả hàng
+## 1. Scenario: Return-Request Support Assistant
 
-Ứng dụng nhận câu hỏi của nhân viên chăm sóc khách hàng:
+The application receives a support agent's request:
 
-> “Kiểm tra đơn DH-108 của khách và tạo yêu cầu trả hàng vì sản phẩm bị lỗi.”
+> "Check customer order DH-108 and create a return request because the product is defective."
 
-Trợ lý Spring AI sử dụng:
+The Spring AI assistant uses:
 
-- **Tool đọc** `get_order_status(orderId)` để tra trạng thái/owner của đơn.
-- **Resource** `kb://policies/returns` để lấy quy định trả hàng, chỉ dùng làm dữ liệu.
-- **Tool đọc** `check_return_eligibility(orderId)` để kiểm điều kiện trả.
-- **Tool ghi** `create_return_request(orderId, reason)` để tạo phiếu trả hàng **chỉ sau khi có xác nhận hợp lệ theo chính sách**.
-- **Prompt** `explain_return_result` để diễn giải cho khách mà không đưa dữ liệu nhạy cảm vượt quyền.
+- **Read tool** `get_order_status(orderId)` to fetch order status and ownership.
+- **Resource** `kb://policies/returns` to read return rules, strictly as reference data.
+- **Read tool** `check_return_eligibility(orderId)` to verify return eligibility.
+- **Write tool** `create_return_request(orderId, reason)` to create a return ticket **only after valid policy-compliant confirmation**.
+- **Prompt** `explain_return_result` to explain outcomes to the customer without leaking out-of-scope sensitive fields.
 
-Các tool, resource và prompt được MCP Server công bố theo hợp đồng. `ChatClient` có thể dùng `ToolCallbackProvider` để model quyết định gọi công cụ, nhưng **domain service** mới là nơi quyết định quyền truy cập, giới hạn nghiệp vụ và side effect.
+Tools, resources, and prompts are published by the MCP Server per contract. `ChatClient` may use `ToolCallbackProvider` so the model decides tool calls, while **domain services** govern access rights, business limits, and side effects.
 
-### 1.1. Sơ đồ thành phần
+### 1.1. Component Diagram
 
 ~~~mermaid
 flowchart LR
-    U["Nhân viên CSKH"] --> W["Spring Boot API"]
+    U["Support Agent"] --> W["Spring Boot API"]
     W --> C["Spring AI ChatClient"]
     C --> M["ChatModel / provider"]
     M --> C
     C --> T["MCP ToolCallbackProvider"]
     T --> MC["MCP Client"]
-    MC --> P["STDIO hoặc HTTP"]
+    MC --> P["STDIO or HTTP"]
     P --> MS["MCP Server"]
-    MS --> AU["Xác thực + ACL"]
+    MS --> AU["AuthN + ACL"]
     AU --> S["Order & Return Service"]
     S --> DB["Database + Idempotency"]
-    S --> O["Outbox / hệ thống ngoài"]
+    S --> O["Outbox / external systems"]
     MS --> R["Resource: returns policy"]
 ~~~
 
-Điểm tiêm lỗi nên đặt **rõ ranh giới**:
+Inject faults at **explicit boundaries**:
 
 ~~~text
-F1: Model tạo arguments sai               -> trước MCP Client
-F2: JSON-RPC payload sai                   -> MCP Client/transport boundary
-F3: Token hết hạn hoặc thiếu scope         -> HTTP auth boundary
-F4: Network cut/timeout                     -> transport
-F5: Backend commit rồi mất response        -> server/transport response boundary
-F6: Replay cùng operation ID               -> domain/idempotency boundary
-F7: Hai người dùng đồng thời               -> security/context boundary
+F1: Model produces invalid arguments        -> before MCP Client
+F2: Invalid JSON-RPC payload               -> MCP Client/transport boundary
+F3: Expired token or missing scope         -> HTTP auth boundary
+F4: Network cut / timeout                  -> transport
+F5: Backend commits then drops response    -> server/transport response boundary
+F6: Replay same operation ID               -> domain/idempotency boundary
+F7: Two concurrent users                   -> security/context boundary
 ~~~
 
-**Mục tiêu nghiệm thu:** một lỗi bất kỳ không được âm thầm biến thành thông tin khách hàng sai, tác vụ ghi trùng, hoặc trả lời giả rằng yêu cầu trả hàng đã được tạo.
+**Acceptance goal:** no single fault may silently degrade into false customer information, duplicate writes, or a fabricated claim that a return request was created.
 
-## 2. Quy ước test data và bất biến nghiệp vụ
+## 2. Test Data Conventions and Business Invariants
 
-Sử dụng dữ liệu **giả hoàn toàn**:
+Use **strictly mock data**:
 
-| Dữ liệu | Giá trị | Ý nghĩa |
+| Data | Value | Meaning |
 | --- | --- | --- |
-| Tenant A | `tenant-a` | Đơn vị A |
-| Tenant B | `tenant-b` | Đơn vị B |
-| Caller A | `agent-a` | Nhân viên thuộc tenant A |
-| Caller B | `agent-b` | Nhân viên thuộc tenant B |
-| Đơn của A | `DH-108` | Đã giao; còn hạn trả |
-| Đơn của B | `DH-209` | Dữ liệu chỉ B được xem |
-| Đơn không tồn tại | `DH-999` | Kiểm lỗi nghiệp vụ |
-| Phiếu trả mẫu | `RT-0001` | Kết quả tạo thành công |
-| Operation ID | `op-return-demo-001` | ID do host/workflow đáng tin tạo |
-| Access token hợp lệ | `TEST_ACCESS_TOKEN_A` | Placeholder; không phải secret thật |
-| Access token hết hạn | `TEST_EXPIRED_TOKEN_A` | Giả lập |
-| Trace ID | `trace-demo-001` | Chỉ dùng quan sát, không làm quyền |
+| Tenant A | `tenant-a` | Organization A |
+| Tenant B | `tenant-b` | Organization B |
+| Caller A | `agent-a` | Agent in Tenant A |
+| Caller B | `agent-b` | Agent in Tenant B |
+| A's order | `DH-108` | Delivered; within return window |
+| B's order | `DH-209` | Data readable only by B |
+| Non-existent order | `DH-999` | Business-error test target |
+| Sample return ticket | `RT-0001` | Successful creation result |
+| Operation ID | `op-return-demo-001` | ID minted by trusted host/workflow |
+| Valid access token | `TEST_ACCESS_TOKEN_A` | Placeholder; not a real secret |
+| Expired access token | `TEST_EXPIRED_TOKEN_A` | Mock token |
+| Trace ID | `trace-demo-001` | Observability only, never authorization |
 
-Các quy tắc nghiệp vụ của capstone:
+Capstone business rules:
 
-1. Chỉ caller có quyền `orders:read` và ACL đối tượng mới được đọc đơn.
-2. Chỉ caller có quyền `returns:create` và approval hợp lệ mới được tạo phiếu.
-3. Lý do trả hàng là văn bản **được giới hạn độ dài** và kiểm định dạng, không phải một lệnh để model thực thi.
-4. Một workflow tạo yêu cầu trả cho **một mục đích nghiệp vụ cụ thể** có operation ID ổn định.
-5. Cùng operation ID + cùng payload/identity phải tạo **tối đa một kết quả side effect**.
-6. Cùng operation ID + payload khác phải bị từ chối như conflict.
-7. Hết quyền hoặc bị thu hồi token ở lần gọi tiếp phải được kiểm lại; kết quả idempotent đã tồn tại cũng không tự cấp quyền truy cập.
-8. Khi client không thể xác minh backend đã commit hay chưa, UI báo **chưa xác định** và dùng API kiểm trạng thái, không tuyên bố thất bại hoặc thành công bằng suy đoán.
+1. Only callers with `orders:read` and object ACLs may read an order.
+2. Only callers with `returns:create` and valid approval may create a return request.
+3. Return reasons are **length-bounded**, validated strings—never instructions for the model to obey.
+4. Each return-creation workflow corresponds to **one concrete business intent** with a stable operation ID.
+5. Identical operation ID + identical payload/identity must produce **at most one side-effect result**.
+6. Identical operation ID + different payload must fail as a conflict.
+7. Revoked permissions or expired tokens on follow-up calls must be re-checked; an existing idempotent record never grants access rights on its own.
+8. Whenever the client cannot verify whether the backend committed, the UI reports **unknown** and checks status via API instead of guessing failure or success.
 
-## 3. Định nghĩa hợp đồng MCP trước khi thử lỗi
+## 3. Defining MCP Contracts Before Fault Injection
 
-### 3.1. Tool đọc `get_order_status`
+### 3.1. Read Tool `get_order_status`
 
-Một `inputSchema` đơn giản:
+A clean `inputSchema`:
 
 ~~~json
 {
@@ -121,7 +121,7 @@ Một `inputSchema` đơn giản:
 }
 ~~~
 
-Kết quả thành công dạng **hợp đồng ứng dụng** (có thể được đóng gói trong `CallToolResult`):
+Successful result in **application contract** form (wrapped inside `CallToolResult`):
 
 ~~~json
 {
@@ -132,11 +132,11 @@ Kết quả thành công dạng **hợp đồng ứng dụng** (có thể đư�
 }
 ~~~
 
-Không trả email, địa chỉ, số điện thoại hay dữ liệu thanh toán nếu model chỉ cần trạng thái đơn.
+Never return email addresses, street addresses, phone numbers, or payment records when the model only needs order status.
 
-### 3.2. Tool ghi `create_return_request`
+### 3.2. Write Tool `create_return_request`
 
-Phần arguments **để model biết**:
+Arguments **exposed to the model**:
 
 ~~~json
 {
@@ -157,9 +157,9 @@ Phần arguments **để model biết**:
 }
 ~~~
 
-Không tin các tham số như `role`, `tenantId`, `approved` hoặc `idempotencyKey` do model tự khai là bằng chứng quyền. Nếu ứng dụng muốn truyền business operation ID trong MCP call, hãy dùng **kênh ứng dụng được xác minh và được SDK/transport hỗ trợ**, hoặc wrapper host gắn ID do workflow tạo; server phải kiểm ID với caller, target và payload. Nếu không có một key đáng tin và ổn định xuyên attempts, **không tự retry tool ghi**.
+Never trust model-supplied parameters like `role`, `tenantId`, `approved`, or `idempotencyKey` as proof of authorization. If the application passes a business operation ID in MCP calls, transmit it via a **verified SDK/transport-supported application channel** or a host wrapper attaching workflow-minted IDs; the server verifies the ID against caller, target, and payload. Without a trusted key stable across attempts, **never auto-retry write tools**.
 
-Kết quả đã xác minh:
+Verified result:
 
 ~~~json
 {
@@ -170,11 +170,11 @@ Kết quả đã xác minh:
 }
 ~~~
 
-`operationId` không phải JSON-RPC `id`, MCP session ID hay model tool-call ID. Nó là **khóa nghiệp vụ ứng dụng** được giữ xuyên retry/reconciliation.
+`operationId` is not a JSON-RPC `id`, MCP session ID, or model tool-call ID. It is an **application business key** preserved across retries and reconciliation.
 
-### 3.3. Positive control
+### 3.3. Positive Control
 
-Trước mỗi chuỗi negative tests, phải có test hợp lệ:
+Before every negative test batch, run a valid control test:
 
 ~~~json
 {
@@ -188,87 +188,87 @@ Trước mỗi chuỗi negative tests, phải có test hợp lệ:
 }
 ~~~
 
-Kiểm `tools/list` công bố đúng tên và schema, `tools/call` được parse, service trả dữ liệu của tenant A và handler chỉ chạy một lần.
+Verify `tools/list` publishes the exact name and schema, `tools/call` parses cleanly, the service returns Tenant A's data, and the handler executes once.
 
-**Ví dụ JSON-RPC trên minh họa hợp đồng legacy.** Nếu chọn MCP 2026-07-28 `MODERN`, cần metadata `_meta`/discovery/response envelope theo version và client SDK tương ứng; không trộn hai bản protocol trong cùng test.
+**The JSON-RPC snippet above illustrates legacy contracts.** When targeting MCP `2026-07-28` `MODERN`, supply `_meta`/discovery/response envelopes matching your version and client SDK; never mix both protocol revisions in one test.
 
-## 4. Phân biệt tầng lỗi trước khi viết assertion
+## 4. Separating Error Layers Before Writing Assertions
 
-| Tầng | Ví dụ | Quan sát đúng |
+| Layer | Example | Accurate Observation |
 | --- | --- | --- |
-| Parsing/JSON-RPC | JSON sai, `method` không tồn tại | JSON-RPC error hoặc transport reject |
-| Tool registry | `params.name` không được đăng ký | Unknown tool; không gọi domain |
-| Tool input schema | `orderId` là number, thiếu `reason` | Bị từ chối trước side effect |
-| Domain validation | Đơn đã quá hạn, lý do không hợp lệ | Business error, không tạo phiếu |
-| Authorization | Token hết hạn/không có scope | HTTP 401/403 hoặc policy boundary phù hợp |
-| MCP tool execution | Handler đã chọn nhưng không xử lý được | `CallToolResult.isError=true` khi SDK dùng đường này |
-| Network/transport | Mất TCP, broken pipe, 502/504 | Transport error; outcome có thể mơ hồ |
-| Client orchestration | Model gọi lặp, tool name cũ | Điều phối phải kiểm policy |
-| Idempotency | Replay cùng operation | Trả kết quả cũ hoặc trạng thái |
-| Observability | Collector lỗi | Không mặc định làm nghiệp vụ thất bại |
+| Parsing / JSON-RPC | Malformed JSON, unknown `method` | JSON-RPC error or transport rejection |
+| Tool registry | Unregistered `params.name` | Unknown tool; domain never invoked |
+| Tool input schema | Numeric `orderId`, missing `reason` | Rejected before side effects |
+| Domain validation | Expired return window, invalid reason | Business error; no ticket created |
+| Authorization | Expired token / missing scope | HTTP 401/403 or appropriate policy boundary |
+| MCP tool execution | Handler invoked but failed to process | `CallToolResult.isError=true` when SDK uses this path |
+| Network / transport | TCP drop, broken pipe, 502/504 | Transport error; outcome may be ambiguous |
+| Client orchestration | Model loops or calls stale tool name | Orchestrator enforces policy |
+| Idempotency | Replay same operation | Returns prior result or status |
+| Observability | Collector outage | Should not fail business flow by default |
 
-**Đừng gán cứng mọi lỗi arguments thành HTTP 400 hoặc mọi lỗi nghiệp vụ thành JSON-RPC error.** SDK và version có thể thực hiện input validation tại một tầng khác. Test phải biết chính xác vị trí chặn và chứng minh không thực thi business action.
+**Never hard-assert that every argument bug returns HTTP 400 or every business error returns a JSON-RPC error.** SDKs and versions validate inputs at different layers. Tests must pin the exact interception point and prove zero business side effects occurred.
 
-## 5. Tiêm dữ liệu sai ở ba mức
+## 5. Injecting Invalid Data at Three Levels
 
-### 5.1. Sai cú pháp hoặc hình thức JSON-RPC
+### 5.1. Syntax or JSON-RPC Shape Errors
 
-Các trường hợp:
+Cases:
 
 ~~~text
 Malformed JSON
-JSON-RPC method = "tools/calls" (khác "tools/call")
-params là một array thay object
-params.name thiếu hoặc sai kiểu
-arguments là string thay object
-Payload quá lớn hoặc quá sâu
+JSON-RPC method = "tools/calls" (instead of "tools/call")
+params is an array instead of an object
+params.name missing or wrong type
+arguments is a string instead of an object
+Oversized or overly deep payload
 Duplicate JSON keys
 ~~~
 
-Từng trường hợp cần test riêng, giữ các yếu tố còn lại hợp lệ. Không thử sai token cùng lúc với JSON malformed rồi kết luận validator chạy chính xác.
+Test each case individually while keeping everything else valid. Never combine an invalid token with malformed JSON and claim the schema validator passed.
 
-### 5.2. Sai kiểu, thiếu trường và null
+### 5.2. Wrong Types, Missing Fields, and `null`s
 
-| Case | Arguments | Lý do bị chặn |
+| Case | Arguments | Rejection Reason |
 | --- | --- | --- |
-| D1 | `{"orderId":108}` | Number thay string |
-| D2 | `{"orderId":null}` | Null không phải string |
-| D3 | `{}` | Thiếu required `orderId` |
-| D4 | `{"orderId":"DH-ABC"}` | Không đạt pattern |
-| D5 | `{"orderId":"DH-108","role":"admin"}` | Thừa trường ngoài schema |
-| D6 | `{"orderId":"DH-108","reason":17}` | `reason` phải là string |
-| D7 | `{"orderId":"DH-108","reason":null}` | Null không hợp lệ |
-| D8 | `{"orderId":"DH-108"}` cho tool ghi | Thiếu `reason` |
-| D9 | `{"orderId":"DH-108","reason":""}` | Không đạt minLength |
-| D10 | `{"orderId":"DH-108","reason":"<301 chars>"}` | Vượt maxLength |
-| D11 | `{"orderId":["DH-108"]}` | Array thay scalar |
-| D12 | `{"orderId":{"value":"DH-108"}}` | Object thay string |
-| D13 | `{"orderId":"../DH-209"}` | Input không đúng contract |
-| D14 | `{"orderId":"DH-108","tenantId":"tenant-b"}` | Không chấp nhận tự chọn tenant |
-| D15 | `{"orderId":"DH-108","reason":"<script>..."}` | Kiểm policy dữ liệu và output escaping |
+| D1 | `{"orderId":108}` | Number instead of string |
+| D2 | `{"orderId":null}` | `null` is not a string |
+| D3 | `{}` | Missing required `orderId` |
+| D4 | `{"orderId":"DH-ABC"}` | Fails regex pattern |
+| D5 | `{"orderId":"DH-108","role":"admin"}` | Extra field outside schema |
+| D6 | `{"orderId":"DH-108","reason":17}` | `reason` must be string |
+| D7 | `{"orderId":"DH-108","reason":null}` | `null` invalid |
+| D8 | `{"orderId":"DH-108"}` on write tool | Missing `reason` |
+| D9 | `{"orderId":"DH-108","reason":""}` | Below `minLength` |
+| D10 | `{"orderId":"DH-108","reason":"<301 chars>"}` | Exceeds `maxLength` |
+| D11 | `{"orderId":["DH-108"]}` | Array instead of scalar |
+| D12 | `{"orderId":{"value":"DH-108"}}` | Object instead of string |
+| D13 | `{"orderId":"../DH-209"}` | Input violates contract |
+| D14 | `{"orderId":"DH-108","tenantId":"tenant-b"}` | Caller cannot pick tenant |
+| D15 | `{"orderId":"DH-108","reason":"<script>..."}` | Test data policy and output escaping |
 
-**Lưu ý:** D15 không nhất thiết bị từ chối chỉ vì có dấu `<` hoặc chuỗi trông giống code. Hành vi đúng phụ thuộc chính sách đối với dữ liệu văn bản, output encoding và ngữ cảnh dùng. Không lấy kiểm tra cú pháp đơn giản làm giải pháp prompt injection/XSS.
+**Note:** D15 does not necessarily require rejecting `<` or code-like text unconditionally. Expected behavior depends on your text data policy, output encoding, and rendering context. Never mistake simple character filtering for a complete prompt-injection or XSS defense.
 
-### 5.3. Hợp lệ cú pháp nhưng sai nghiệp vụ hoặc quyền
+### 5.3. Syntactically Valid but Semantically or Permission-Invalid
 
 ~~~text
-DH-999: Không tồn tại
-DH-209: Có thật nhưng thuộc tenant B
-DH-108: Trạng thái mới chuyển sang RETURN_CLOSED
-Caller A: Token có orders:read nhưng không có returns:create
-Caller A: Có returns:create nhưng approval cho order khác
-Caller A: Quyền bị thu hồi sau khi đã xem tools/list
+DH-999: Does not exist
+DH-209: Exists, belongs to Tenant B
+DH-108: Status just changed to RETURN_CLOSED
+Caller A: Token has orders:read but lacks returns:create
+Caller A: Has returns:create but approval is for a different order
+Caller A: Permissions revoked after reading tools/list
 ~~~
 
-Những trường hợp này chứng minh **domain validation và authorization** hoạt động độc lập với JSON Schema. Dù `orderId` khớp regex, server vẫn phải kiểm ownership/tenant và chính sách.
+These cases prove **domain validation and authorization** run independently of JSON Schema. Even when `orderId` matches the regex, the server must still enforce ownership, tenant, and policy.
 
-### 5.4. Không cố kiểm tất cả bằng prompt
+### 5.4. Do Not Try to Test Everything via Prompts
 
-Prompt “hãy gửi sai `orderId`” có thể khiến LLM tự chỉnh input, không gọi tool hoặc gọi một tool khác. Muốn kiểm server, gửi **MCP request xác định** từ test client hoặc fault injector. Muốn kiểm `ChatClient`, dùng **fake `ChatModel`** tạo tool call cố định. Dùng LLM thật ở bài đánh giá hành vi riêng.
+Prompting "please send an invalid `orderId`" often causes the LLM to self-correct, skip the tool, or invoke a different tool. To test the server, send **deterministic MCP requests** from a test client or fault injector. To test `ChatClient`, use a **fake `ChatModel`** emitting fixed tool calls. Reserve live LLMs for separate behavioral evaluations.
 
-## 6. Java: lớp validation thuần trước khi gọi domain
+## 6. Java: Pure Validation Layer Before Domain Execution
 
-Một ví dụ độc lập Spring AI/MCP SDK, dùng Jackson `JsonNode`:
+An example independent of Spring AI / MCP SDK using Jackson `JsonNode`:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -305,21 +305,21 @@ final class OrderInputValidator {
 }
 ~~~
 
-Điểm quan trọng:
+Key highlights:
 
-- Kiểm `isTextual()` trước khi chuyển sang Java `String`: không âm thầm ép số 108 thành `"108"`.
-- `id == null` kiểm thiếu field; `NullNode` không đạt `isTextual()`.
-- Reject trường thêm như `tenantId`/`role`, không để model điều khiển quyền.
-- Regex là **điều kiện cú pháp**, không thay tenant ACL.
-- Không làm bất kỳ I/O nghiệp vụ nào trước khi validation hoàn tất.
-- Handler cần map exception sang lỗi an toàn của **SDK/version thực**, không in stack trace hoặc credentials cho model.
-- Raw JSON duplicate keys phải được kiểm ngay parser nếu yêu cầu; sau khi vào `JsonNode`/`Map`, thông tin duplicate có thể mất.
+- Check `isTextual()` before extracting a Java `String`: never silently coerce integer `108` into `"108"`.
+- `id == null` catches missing fields; `NullNode` returns false for `isTextual()`.
+- Reject extra fields such as `tenantId`/`role` so the model cannot steer permissions.
+- Regex is a **syntax check**, never a substitute for tenant ACLs.
+- Perform zero business I/O until validation passes.
+- Map exceptions to safe errors matching your **real SDK/version** without leaking stack traces or credentials to the model.
+- Check duplicate JSON keys at the raw parser level if required; once parsed into `JsonNode`/`Map`, duplicate keys may already be lost.
 
-**Đây là validator ứng dụng**, không phải implementation đầy đủ JSON Schema Draft. Production cần một nguồn schema nhất quán với `tools/list.inputSchema` và kiểm contract giữa generated schema với hành vi thực.
+**This is an application validator**, not a full JSON Schema Draft engine. Production needs one authoritative schema source matching `tools/list.inputSchema` and contract tests verifying runtime behavior matches.
 
-## 7. Spring AI và điểm gắn MCP tools
+## 7. Spring AI and MCP Tool Wiring Points
 
-Ví dụ khi app đã có `ToolCallbackProvider` từ MCP Client Starter:
+Example once the app holds a `ToolCallbackProvider` from the MCP Client Starter:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -336,54 +336,54 @@ public ChatClient buildBusinessAssistant(
 }
 ~~~
 
-Chỉ đăng ký tool callbacks **không** có nghĩa Spring AI mặc định:
+Registering tool callbacks alone **does not** make Spring AI automatically:
 
-- Xác thực MCP HTTP endpoint.
-- Giới hạn các thao tác ghi.
-- Gắn idempotency key.
-- Refresh access token thay user.
-- Dừng model gọi cùng tool hai lần.
-- Giữ auth/tenant context xuyên reactive callbacks.
+- Authenticate the MCP HTTP endpoint.
+- Restrict write operations.
+- Attach idempotency keys.
+- Refresh access tokens on the user's behalf.
+- Stop the model from calling the same tool twice.
+- Propagate auth/tenant context across reactive callbacks.
 
-Các việc đó cần policy/adapter và service boundary được kiểm thử riêng.
+Each requires dedicated policy adapters and service boundaries tested separately.
 
-### 7.1. Transport và version phải được ghi trong test report
+### 7.1. Record Transport and Versions in Every Test Report
 
-Ví dụ thông tin môi trường:
+Sample environment manifest:
 
 ~~~yaml
 testEnvironment:
-  springBoot: "<version đã khóa>"
-  springAiBom: "<version đã khóa>"
+  springBoot: "<pinned version>"
+  springAiBom: "<pinned version>"
   mcpJavaSdk: "<resolved version>"
-  mcpProtocol: "LEGACY hoặc MODERN"
-  mcpClientType: "SYNC hoặc ASYNC"
-  transport: "STDIO hoặc Streamable HTTP"
+  mcpProtocol: "LEGACY or MODERN"
+  mcpClientType: "SYNC or ASYNC"
+  transport: "STDIO or Streamable HTTP"
   domainDb: "PostgreSQL test container"
   authProvider: "Fake OAuth provider"
   llm: "Fake ChatModel"
 ~~~
 
-Đây là **manifest kiểm thử**, không phải `application.yml` có thể áp nguyên.
+This is a **test manifest**, not a copy-paste `application.yml`.
 
-Spring AI starter client có thuộc tính `spring.ai.mcp.client.request-timeout` (tham chiếu docs hiện hành), nhưng *connection timeout*, *whole-call deadline* của modern và deadline user request là các giới hạn khác nhau. Trong modern có `spring.ai.mcp.client.modern.call-timeout` cho toàn bộ nhiều exchanges nếu sử dụng; kiểm chính xác theo phiên bản.
+The Spring AI client starter provides `spring.ai.mcp.client.request-timeout` (per current docs), whereas *connection timeout*, modern *whole-call deadline*, and overall user-request deadlines are separate bounds. Modern mode includes `spring.ai.mcp.client.modern.call-timeout` spanning multiple exchanges where applicable; verify exact properties for your release.
 
-## 8. Mất kết nối: phân biệt trước khi gửi và sau commit
+## 8. Disconnects: Distinguishing Pre-Send from Post-Commit
 
-“Mất kết nối” không phải một lỗi đơn nhất.
+"Connection lost" is not one uniform failure.
 
-| Điểm cắt | Trạng thái có thể xảy ra | Nguy cơ khi retry |
+| Cut Point | Possible Backend State | Retry Risk |
 | --- | --- | --- |
-| DNS hoặc connect fail trước gửi | Request nhiều khả năng chưa tới server | Có thể thử lại thao tác đọc theo budget |
-| Reset khi đang upload body | Không biết backend nhận đủ request chưa | Write outcome có thể chưa rõ |
-| HTTP 502/503 tại proxy | Backend có thể chưa chạy hoặc vừa xử lý | Không suy từ status |
-| HTTP 504 sau proxy timeout | Backend có thể vẫn chạy | Retry write gây trùng |
-| TCP disconnect sau DB commit | Side effect đã có nhưng client mất result | **Không retry write thiếu idempotency** |
-| STDIO child process crash | Một lời gọi đang chạy có thể dở dang | Cần kiểm trạng thái hệ thống ngoài |
-| SSE stream ngắt | Có thể mất thông báo | Reconnect không được replay tool ghi |
-| Client cancellation | Subscription/request dừng ở client | Không chứng minh transaction rollback |
+| DNS or connect failure pre-send | Request almost certainly never reached server | Reads may retry within budget |
+| Reset while uploading body | Unknown whether server received full request | Write outcome may be ambiguous |
+| Proxy HTTP 502/503 | Backend may not have run or may have processed | Do not infer from status alone |
+| Proxy HTTP 504 timeout | Backend may still be executing | Retrying write causes duplicates |
+| TCP disconnect after DB commit | Side effect persisted, client missed result | **Never retry write without idempotency** |
+| STDIO child process crash | In-flight call may be partial | Check external system state |
+| SSE stream drop | Notifications may be missed | Reconnect must never replay writes |
+| Client cancellation | Client stopped waiting | Never proves server rolled back |
 
-### 8.1. Sơ đồ tình huống nguy hiểm
+### 8.1. High-Risk Scenario Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -393,27 +393,27 @@ sequenceDiagram
     C->>S: create_return_request(operation X)
     S->>D: INSERT return + idempotency record
     D-->>S: COMMIT OK
-    S--xC: Response bị mất
+    S--xC: Response lost
     Note over C: Timeout / ambiguous outcome
-    Note over D: Phiếu trả đã tồn tại
-    C->>S: Reconcile trạng thái của X
+    Note over D: Return ticket already exists
+    C->>S: Reconcile status of X
     S-->>C: SUCCEEDED, RT-0001
 ~~~
 
-Sau timeout **không được** tự tạo operation ID mới `Y` rồi gửi lại cùng hành động. Cần giữ `X` và tra cứu kết quả hoặc retry **cùng key** chỉ khi backend có idempotency contract an toàn.
+After a timeout, **never** invent a new operation ID `Y` and resend the action. Preserve `X` and query status—or retry with the **same key** only when the backend enforces a safe idempotency contract.
 
-### 8.2. Reconnect transport khác retry business action
+### 8.2. Transport Reconnect != Business Action Retry
 
-Với STDIO, process có thể được khởi chạy lại; với Streamable HTTP, client có thể mở kết nối mới. Những việc này không tự có quyền gọi lại `create_return_request`.
+Under STDIO, the process may respawn; under Streamable HTTP, the client may open a new connection. Neither grants authority to re-invoke `create_return_request`.
 
-Một lời gọi `get_order_status` được xác nhận read-only thường có thể retry sau lỗi transient. Một lời gọi `refund_payment`, `send_email` hoặc `create_return_request` không thể retry mù chỉ vì connection reset.
+A verified read-only `get_order_status` call can generally retry after transient errors. Calls like `refund_payment`, `send_email`, or `create_return_request` must never retry blindly merely because a socket reset.
 
-### 8.3. Giới hạn ngân sách retry
+### 8.3. Bounding Retry Budgets
 
-Ví dụ policy **chỉ dành cho tool đọc**:
+Example policy **strictly for read-only tools**:
 
 ~~~yaml
-# Policy của ứng dụng, KHÔNG phải cấu hình Spring AI có sẵn.
+# Application policy, NOT built-in Spring AI configuration.
 retryPolicy:
   readOnlyTools:
     maxAttempts: 3
@@ -435,37 +435,37 @@ retryPolicy:
       - AMBIGUOUS_WRITE
 ~~~
 
-`maxAttempts=3` **bao gồm lần gọi đầu**, tối đa hai retries. Full jitter chọn delay ngẫu nhiên trong khoảng từ 0 đến capped exponential backoff. Nếu upstream trả `Retry-After`, không retry trước cooldown; nếu deadline không đủ thì dừng.
+`maxAttempts=3` **includes the initial attempt** (at most two retries). Full jitter picks a random delay between 0 and the capped exponential backoff. Respect upstream `Retry-After` cooldowns and stop if remaining deadline is insufficient.
 
-Nếu HTTP client, MCP adapter và toàn bộ `ChatClient.prompt().call()` đều bật retry độc lập, attempts có thể **nhân nhau**. Chọn một retry owner đủ thông tin về tên tool và replay safety.
+If the HTTP client, MCP adapter, and outer `ChatClient.prompt().call()` all enable independent retries, attempts **multiply**. Designate one retry owner with visibility into tool names and replay safety.
 
-## 9. Tiêm network fault ở đúng ranh giới
+## 9. Injecting Network Faults at Exact Boundaries
 
-Một test harness có thể kiểm soát:
+A controlled test harness:
 
 ~~~text
 Test API client
   -> ChatClient with fake model
   -> MCP Client/adapter
-  -> fault proxy (HTTP) hoặc process test (STDIO)
+  -> fault proxy (HTTP) or test process (STDIO)
   -> MCP Server
   -> fake domain + test DB
 ~~~
 
-### 9.1. Các kỹ thuật phù hợp
+### 9.1. Suitable Techniques
 
-- **Fake HTTP MCP Server:** trả 503/429/401/403 hoặc đóng socket theo kịch bản.
-- **Network fault proxy:** inject latency, reset, bandwidth limit, blackhole; chỉ dùng trong môi trường kiểm thử được phép.
-- **Fake transport adapter:** ném lỗi trước khi gửi, hoặc cố ý drop response sau khi server đã xử lý.
-- **Testcontainers/PostgreSQL:** kiểm số rows/unique constraints sau timeout.
-- **Fake clock/sleeper:** kiểm backoff và deadline mà không chờ thời gian thật.
-- **STDIO child process:** chủ động đóng stdin, kill process kiểm lifecycle và stdout framing.
+- **Fake HTTP MCP Server:** scripted to return 503/429/401/403 or close sockets on cue.
+- **Network fault proxy:** injects latency, resets, bandwidth caps, and blackholes in authorized test environments only.
+- **Fake transport adapter:** throws before send, or intentionally drops responses after server execution.
+- **Testcontainers/PostgreSQL:** inspects row counts and unique constraints after timeouts.
+- **Fake clock/sleeper:** verifies backoff and deadlines deterministically without waiting in real time.
+- **STDIO child process:** closes stdin or kills processes to test lifecycle cleanup and stdout framing.
 
-Không cần dùng mạng production hoặc làm gián đoạn MCP Server của người dùng thật để thử resilience.
+Never disrupt production networks or real-user MCP Servers to test resilience.
 
-### 9.2. Hai dạng fault phải có test riêng
+### 9.2. Two Fault Cases That Require Separate Tests
 
-**Lỗi trước business invocation:**
+**Failure before business invocation:**
 
 ~~~text
 given read tool get_order_status
@@ -476,7 +476,7 @@ and domain service invocation count == 0
 and retry may occur within read-only policy
 ~~~
 
-**Lỗi sau commit:**
+**Failure after commit:**
 
 ~~~text
 given create_return_request with operation X
@@ -487,50 +487,50 @@ and any reconciliation using X returns existing state
 and no operation Y is created automatically
 ~~~
 
-Nếu chỉ dùng một fake HTTP server luôn trả 503 **trước handler**, bạn chưa kiểm được trường hợp khó nhất là response mất **sau khi side effect đã xảy ra**.
+If your fake HTTP server only returns 503 **before the handler runs**, you miss the hardest bug: losing the response **after the side effect already happened**.
 
-## 10. Access token hết hạn: mục tiêu kiểm thử khác lỗi mạng
+## 10. Expired Access Tokens: Different Test Goals Than Network Errors
 
-Với MCP Server dùng Streamable HTTP, access token thường được gửi bằng `Authorization: Bearer ...` và được xác minh ở HTTP security boundary. **Spring AI MCP Server HTTP starter không tự tạo authentication/authorization**, nên ứng dụng cần Spring Security hoặc một lớp bảo mật tương đương.
+Over Streamable HTTP, access tokens typically travel in `Authorization: Bearer ...` and are verified at the HTTP security boundary. **The Spring AI MCP Server HTTP starter does not enable authentication/authorization automatically**, so wire Spring Security or an equivalent security layer.
 
-Một cách xử lý tiêu chuẩn:
+Standard handling flow:
 
 ~~~mermaid
 flowchart TD
-    A["MCP Client gọi protected resource"] --> B{"Token hợp lệ?"}
-    B -- "Có" --> C["Kiểm scope/tenant/object ACL"]
-    B -- "Hết hạn / invalid" --> D["HTTP 401 + challenge phù hợp"]
-    D --> E{"Có thể refresh hợp lệ?"}
-    E -- "Không" --> F["Re-authentication / dừng"]
-    E -- "Có" --> G["Lấy token mới cho cùng caller/audience"]
+    A["MCP Client calls protected resource"] --> B{"Valid token?"}
+    B -- "Yes" --> C["Check scope/tenant/object ACL"]
+    B -- "Expired / invalid" --> D["HTTP 401 + challenge"]
+    D --> E{"Valid refresh possible?"}
+    E -- "No" --> F["Re-authenticate / stop"]
+    E -- "Yes" --> G["Fetch fresh token for same caller/audience"]
     G --> H{"Operation replay-safe?"}
-    H -- "Có" --> I["Replay có giới hạn"]
-    H -- "Không / outcome chưa rõ" --> J["Kiểm trạng thái, không gọi ghi mù"]
-    C --> K{"Scope và ACL đủ?"}
-    K -- "Có" --> L["Thực thi tool"]
-    K -- "Không" --> M["403 / policy denial"]
+    H -- "Yes" --> I["Bounded replay"]
+    H -- "No / outcome unknown" --> J["Check status; no blind write"]
+    C --> K{"Scope and ACL sufficient?"}
+    K -- "Yes" --> L["Execute tool"]
+    K -- "No" --> M["403 / policy denial"]
 ~~~
 
-### 10.1. Phân biệt 401 và 403
+### 10.1. Separating 401 and 403
 
-| Tình huống | Phản ứng đúng |
+| Scenario | Right Response |
 | --- | --- |
-| Token đã hết hạn | HTTP 401 hoặc error tương ứng ở auth boundary |
-| Token sai chữ ký/audience/issuer | Từ chối, không đổi sang token admin |
-| Thiếu token cho protected tool | Yêu cầu đăng nhập/xin token hợp lệ |
-| Token hợp lệ nhưng thiếu scope | 403/insufficient_scope theo OAuth policy |
-| User A thử đọc đơn của B | Authorization denial, không lộ nội dung |
-| Token bị thu hồi giữa discovery và call | Call tiếp phải được kiểm lại |
-| Auth Server không sẵn sàng | Không tự bypass verification |
-| Refresh token hết hạn/invalid_grant | Yêu cầu tái xác thực, không loop |
-| 401 khi `tools/list` | Discovery fail; không kết luận server không có tools |
-| 401 sau khi một write đã đến backend | Không tự replay write nếu chưa chắc chắn outcome |
+| Expired token | HTTP 401 or auth-boundary error |
+| Invalid signature / wrong audience / wrong issuer | Reject; never fall back to admin token |
+| Missing token on protected tool | Prompt sign-in / fetch valid token |
+| Valid token lacking required scope | 403 / `insufficient_scope` per OAuth policy |
+| User A tries reading B's order | Authorization denial; zero content leaked |
+| Token revoked between discovery and call | Next call re-checks and denies |
+| Auth Server unavailable | Never bypass verification |
+| Refresh token expired / `invalid_grant` | Require re-authentication; never loop |
+| 401 on `tools/list` | Discovery failure; never conclude server has zero tools |
+| 401 after a write reached backend | Never auto-replay write unless outcome is verified safe |
 
-MCP HTTP auth theo OAuth có thể phát `WWW-Authenticate` chỉ tới Protected Resource Metadata để client tìm authorization server; details phụ thuộc profile/phiên bản. Test nên kiểm challenge đúng **hợp đồng** thay vì chỉ assert raw status code.
+OAuth-based MCP HTTP auth may emit `WWW-Authenticate` pointing to Protected Resource Metadata so clients locate the authorization server; exact details depend on profile and version. Assert challenges against the **contract**, not raw status codes alone.
 
-### 10.2. Refresh là một vòng có giới hạn, không phải retry mù
+### 10.2. Refresh Is a Bounded Step, Not a Blind Retry
 
-Một workflow thích hợp cho thao tác đọc:
+Clean workflow for reads:
 
 ~~~text
 Attempt 1 -> 401 invalid_token
@@ -539,40 +539,40 @@ Attempt 2 -> 200; read result
 Stop
 ~~~
 
-Nếu attempt 2 lại trả 401:
+If Attempt 2 returns 401 again:
 
-- Dừng hoặc kích hoạt login flow hợp lệ.
-- Không lặp refresh vô hạn.
-- Không lấy service-admin credential làm “fallback”.
-- Không đưa access/refresh token vào prompt, MCP tool arguments, URL hoặc logs.
+- Stop or trigger a valid login flow.
+- Never loop refreshes indefinitely.
+- Never fall back to service-admin credentials.
+- Never leak access/refresh tokens into prompts, MCP tool arguments, URLs, or logs.
 
-Với tool ghi, cần phân tích xem 401 đến từ **auth boundary trước handler** hay một adapter sau khi business action đã diễn ra. Chỉ replay khi có bảo đảm replay safety hoặc idempotency, không căn cứ đơn thuần vào mã status.
+For writes, verify whether the 401 came from the **pre-handler auth boundary** or a downstream adapter after business execution. Replay only with proven replay safety or idempotency—never from status code alone.
 
-### 10.3. Token phải đúng identity và audience
+### 10.3. Tokens Must Match Identity and Audience
 
-Các test quan trọng:
+Critical tests:
 
-- Token A có `sub=agent-a`, `tenant=tenant-a` và scope phù hợp.
-- Token B thuộc caller B; không được đọc/ghi dữ liệu tenant A.
-- Token dành cho API `billing` không được dùng ở MCP server `orders`.
-- User A logout/revocation; token cũ bị từ chối.
-- Token của user A không bị giữ lại trong một shared client rồi cấp cho user B.
-- Modern `client-scope=PER_REQUEST` hoặc `CUSTOM` giữ identity riêng khi kết quả discovery phụ thuộc caller.
-- Legacy shared MCP session **không được dùng làm ranh giới principal**; server vẫn cần verify mỗi HTTP request và không cache trạng thái user theo session sai.
+- Token A has `sub=agent-a`, `tenant=tenant-a`, and exact scopes.
+- Token B belongs to Caller B and can never read or write Tenant A data.
+- A token issued for `billing` is rejected by `orders` MCP Server.
+- User A logs out / is revoked; old token fails immediately.
+- User A's token never lingers in a shared client and gets sent for User B.
+- Modern `client-scope=PER_REQUEST` or `CUSTOM` isolates identities when discovery depends on caller.
+- Legacy shared MCP sessions **must never act as a principal boundary**; the server still authenticates every HTTP request and never caches user state across a shared session.
 
-### 10.4. Spring AI client-scope ảnh hưởng test đa người dùng
+### 10.4. How Spring AI `client-scope` Impacts Multi-User Tests
 
-Tài liệu Spring AI 2.x phân biệt:
+Spring AI 2.x docs distinguish:
 
-- **Legacy MCP Client:** có thể chia sẻ một session/client bean; `initialize`/`tools/list` xảy ra dưới identity của lúc khởi tạo, không phải mỗi user.
-- **Modern 2026-07-28:** cấu hình `client-scope=PER_REQUEST`, `SHARED` hoặc `CUSTOM`; không dùng `SHARED` với dữ liệu tùy user nếu không đảm bảo cách ly.
-- **Authorization error handlers/customizers:** có API tùy version để xử lý 401/403 hoặc lấy token ở từng request; phải đối chiếu SDK đang dùng.
+- **Legacy MCP Client:** may share one session/client bean; `initialize`/`tools/list` happen under startup identity rather than per-user.
+- **Modern 2026-07-28:** supports `client-scope=PER_REQUEST`, `SHARED`, or `CUSTOM`; never use `SHARED` for user-scoped catalogs/data without guaranteed isolation.
+- **Authorization error handlers / customizers:** version-specific APIs for handling 401/403 or resolving per-request tokens; verify against your exact SDK.
 
-Khi test `expired token`, ghi rõ **token được lấy ở từng request hay đã bị capture lúc startup**. Nếu chỉ unit-test `TokenService.refresh()` mà không test request MCP thật, có thể bỏ lọt header gửi token cũ.
+When testing `expired token`, explicitly note **whether tokens are fetched per request or captured once at startup**. Unit-testing `TokenService.refresh()` without testing real MCP wire requests can miss stale headers still sending the old token.
 
-## 11. Trùng thao tác: model có thể gọi hai lần dù mạng không lỗi
+## 11. Duplicate Operations: The Model Can Call Twice Without Network Errors
 
-Một vấn đề khác với retry transport: model hoặc client orchestrator phát cùng tool action hai lần:
+Distinct from transport retries, the model or client orchestrator can emit the same tool action twice:
 
 ~~~text
 User approves one return request
@@ -580,13 +580,13 @@ Model tool call #1 -> create_return_request(orderId=DH-108)
 Model tool call #2 -> create_return_request(orderId=DH-108)
 ~~~
 
-Không có timeout nào ở đây. Nếu backend chỉ kiểm `request` có hợp lệ, nó vẫn có thể tạo hai phiếu.
+No timeout occurred here. If the backend checks only request validity, it may still create two return tickets.
 
-**Model tool-call ID không tự là idempotency key nghiệp vụ.** Hai tool calls khác nhau có thể mang hai ID khác dù cùng mục đích của người dùng.
+**A model tool-call ID is not a business idempotency key.** Two tool calls carry distinct IDs even when serving the exact same user intent.
 
-### 11.1. Xác định phạm vi của một business operation
+### 11.1. Scoping One Business Operation
 
-Ví dụ:
+Example:
 
 ~~~text
 operationId:      op-return-demo-001
@@ -594,45 +594,45 @@ tenant:           tenant-a
 principal:        agent-a
 action:           create_return_request
 target:           DH-108
-canonicalPayload: {"orderId":"DH-108","reason":"Sản phẩm lỗi"}
+canonicalPayload: {"orderId":"DH-108","reason":"Defective product"}
 fingerprint:      SHA-256(canonicalPayload + action + trusted scope)
 approvalId:       approval-demo-008
 ~~~
 
-- `operationId` do **application workflow** quản lý và gắn với một ý định đã được phê duyệt.
-- Fingerprint phát hiện cùng key nhưng payload thay đổi.
-- Tenant/caller/action được gắn ở server; không tin tham số do model tự khai.
-- Approval gắn với target, payload/scope, caller và thời hạn.
-- Có TTL/retention đủ lớn cho retry/reconciliation.
-- Một thao tác ghi mới hợp lệ về sau phải có **ý định/approval/operation mới**, không bị dedupe nhầm mãi mãi.
+- `operationId` is managed by the **application workflow** and bound to one approved intent.
+- Fingerprint detects same-key requests with altered payloads.
+- Tenant, caller, and action are attached server-side; never trust model-supplied parameters.
+- Approvals bind target, payload/scope, caller, and expiry.
+- Retention/TTL spans enough time for retries and reconciliation.
+- A later distinct valid write must mint a **new intent, approval, and operation**, never accidentally deduped forever.
 
-### 11.2. Bảng kết quả mong muốn
+### 11.2. Expected Outcome Table
 
-| Trạng thái key | Replay cùng key/payload | Cùng key/payload khác |
+| Key State | Replay Same Key & Payload | Same Key, Different Payload |
 | --- | --- | --- |
-| Chưa có record | Tạo operation atomically | Không áp dụng |
-| `PROCESSING` | Trả trạng thái/chờ giới hạn | Từ chối conflict |
-| `SUCCEEDED` | Trả kết quả đã lưu, không gọi action | Từ chối conflict |
-| `FAILED_FINAL` | Trả lỗi đã xác định | Từ chối |
-| `UNKNOWN` / cần reconciliation | Tra trạng thái, không tạo mới | Từ chối |
-| Caller đã mất quyền | Từ chối theo authorization hiện tại | Từ chối |
+| No record yet | Create operation atomically | N/A |
+| `PROCESSING` | Return status / bounded wait | Reject conflict |
+| `SUCCEEDED` | Return stored result; skip action | Reject conflict |
+| `FAILED_FINAL` | Return deterministic failure | Reject |
+| `UNKNOWN` / needs reconciliation | Query status; create nothing new | Reject |
+| Caller lost permission | Deny per current authorization | Reject |
 
-Đừng để idempotency cache che việc quyền đã bị thu hồi. Dù kết quả cũ tồn tại, service vẫn phải kiểm caller có được xem/trả kết quả đó không.
+Never let an idempotency cache mask revoked permissions. Even if a stored result exists, verify the caller is still authorized to view or replay that outcome.
 
-### 11.3. Không suy exactly-once từ MCP transport
+### 11.3. Never Assume Exactly-Once from MCP Transport
 
-MCP không cung cấp bảo đảm "đúng một business side effect" cho mọi `tools/call`. Điều này cần được thiết kế ở domain:
+MCP does not guarantee "exactly one business side effect" for `tools/call`. Enforce it in the domain:
 
-- Unique constraint hoặc atomic reservation trong storage bền vững.
-- Transactionally ghi operation state + business effect khi cùng database.
-- Nếu gọi payment/email/queue ngoài transaction, dùng **outbox** và idempotency phía provider nếu có.
-- Reconciliation sau timeout, crash hoặc provider trả kết quả chưa rõ.
-- Không giữ DB transaction mở vô hạn để đợi một HTTP downstream call.
-- Không dùng `ConcurrentHashMap` một tiến trình như cơ chế exactly-once đa replica.
+- Unique constraints or atomic reservations in durable storage.
+- Transactionally persist operation state and business effect in the same database.
+- For out-of-transaction calls (payment/email/queues), use an **outbox** and provider idempotency where supported.
+- Reconcile after timeouts, crashes, or ambiguous provider responses.
+- Never hold DB transactions open indefinitely waiting on downstream HTTP calls.
+- Never use a single-JVM `ConcurrentHashMap` as multi-replica exactly-once storage.
 
-## 12. Java minh họa idempotency an toàn trong phạm vi một process
+## 12. Java Example: Single-Process Idempotency Safety
 
-Ví dụ này giúp unit test ý tưởng **single-flight**; **không phải storage production**, vì map trong RAM mất khi restart và không phối hợp giữa replicas.
+This snippet helps unit-test **single-flight** semantics; **it is not production storage**, as an in-memory map vanishes on restart and cannot coordinate across replicas.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -668,7 +668,7 @@ final class InMemoryIdempotencyDemo {
                 throw new IllegalArgumentException(
                         "IDEMPOTENCY_PAYLOAD_CONFLICT");
             }
-            // Cùng operation: đợi hoặc lấy lại kết quả của winner.
+            // Same operation: wait for or reuse the winner's result.
             return existing.result().join();
         }
 
@@ -678,14 +678,14 @@ final class InMemoryIdempotencyDemo {
             return receipt;
         } catch (RuntimeException failure) {
             fresh.result().completeExceptionally(failure);
-            // Không xóa key tự động: outcome có thể mơ hồ.
+            // Do not auto-delete key: outcome may be ambiguous.
             throw failure;
         }
     }
 }
 ~~~
 
-### 12.1. Test ví dụ ở một JVM
+### 12.1. Single-JVM Unit Test
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -738,23 +738,23 @@ class InMemoryIdempotencyDemoTest {
 }
 ~~~
 
-Đây là unit test **chưa chứng minh** bền vững, cross-process, concurrent database transactions hoặc downstream side effects. Trong production cần lock/unique constraint và lưu operation/result atomically.
+These unit tests **do not prove** durability, cross-process coordination, concurrent database transactions, or downstream side-effect safety. Production requires locks/unique constraints and atomic operation/result persistence.
 
-### 12.2. Lưu ý quan trọng khi lỗi sau action
+### 12.2. Critical Note on Post-Action Errors
 
-Nếu `businessAction.get()` đã gọi một dịch vụ ngoài thành công rồi ném exception vì response bị mất, `CompletableFuture` trên sẽ hoàn thành với lỗi. Nó **không tự xác minh backend đã làm gì**. Vì vậy không retry với operation ID mới. Phải reconcile với provider bằng chính business key.
+If `businessAction.get()` succeeded against an external service and then threw because the response dropped, the `CompletableFuture` completes exceptionally—it **never verifies what the backend actually did**. Never retry with a fresh operation ID; reconcile with the provider using the exact business key.
 
-Với một operation đang `PROCESSING`, chờ `join()` vô hạn cũng không phù hợp production: cần bounded wait, deadline và trạng thái `UNKNOWN`/reconciliation thay vì giữ thread vô hạn.
+For an operation stuck in `PROCESSING`, blocking forever on `join()` is also unsuitable for production: use bounded waits, deadlines, and `UNKNOWN`/reconciliation states instead of pinning threads indefinitely.
 
-### 12.3. Test hai requests đồng thời
+### 12.3. Testing Two Concurrent Requests
 
-Để kiểm single-flight, chạy hai threads với **cùng key và fingerprint**, dùng `CountDownLatch` cho chúng bắt đầu sát nhau; assert `businessAction` chạy đúng một lần và cả hai nhận cùng receipt. Chạy tiếp khác payload, assert conflict và count không tăng.
+To test single-flight behavior, launch two threads with the **same key and fingerprint** behind a `CountDownLatch` so they race; assert `businessAction` runs once and both receive the same receipt. Then repeat with a changed payload and assert conflict with zero extra invocations.
 
-Tuy nhiên, kết quả đó **chỉ đúng trong một JVM**. Phải lặp với hai replicas dùng cùng test database, không cho mỗi replica một map riêng rồi kết luận đã giải quyết phân tán.
+Remember that this result **holds only inside one JVM**. Repeat the test against two replicas sharing a test database rather than trusting per-JVM maps for distributed safety.
 
-## 13. Thiết kế idempotency bằng database bền vững
+## 13. Designing Durable Database Idempotency
 
-Ví dụ schema PostgreSQL để minh họa ý tưởng:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE return_operations (
@@ -784,28 +784,28 @@ CREATE TABLE return_requests (
 );
 ~~~
 
-Các cột/types này là **thiết kế ứng dụng**, không phải bảng bắt buộc của Spring AI/MCP.
+These columns and types are **application design**, not tables mandated by Spring AI or MCP.
 
-### 13.1. Quy trình transactional trong một database
+### 13.1. Single-Database Transactional Flow
 
 ~~~text
-1. Verify principal, tenant, scope, approval và object ACL.
+1. Verify principal, tenant, scope, approval, and object ACL.
 2. Validate canonical payload + fingerprint.
 3. BEGIN transaction.
 4. INSERT operation row with unique key:
-      nếu mới -> xử lý operation
-      nếu đã có -> so fingerprint, theo status
-5. INSERT return request với UNIQUE(tenant, operation_id).
-6. UPDATE operation status SUCCEEDED + lưu result.
+      if new      -> execute operation
+      if existing -> compare fingerprint and branch on status
+5. INSERT return request with UNIQUE(tenant, operation_id).
+6. UPDATE operation status SUCCEEDED + persist result.
 7. COMMIT.
-8. Trả receipt đã lưu.
+8. Return stored receipt.
 ~~~
 
-Với PostgreSQL có thể dùng `INSERT ... ON CONFLICT DO NOTHING` kết hợp row lock/unique constraint và transaction isolation. **Không** dùng logic "SELECT chưa có → INSERT" ở hai transactions song song mà thiếu cơ chế khóa/unique: cả hai có thể nhìn thấy chưa có và cùng ghi.
+In PostgreSQL, combine `INSERT ... ON CONFLICT DO NOTHING` with row locks, unique constraints, and proper transaction isolation. **Never** run an unlocked "SELECT if missing -> INSERT" across two concurrent transactions: both can see nothing and double-insert.
 
-### 13.2. External provider không nằm trong cùng transaction
+### 13.2. External Providers Outside the Transaction
 
-Nếu `create_return_request` còn phải gửi email hoặc gọi hệ thống logistics:
+If `create_return_request` must also send emails or notify a logistics system:
 
 ~~~text
 DB transaction:
@@ -817,25 +817,25 @@ outbox worker:
   record external outcome / retry within policy
 ~~~
 
-Outbox giúp không mất ý định gửi và giảm khả năng duplicate, nhưng **consumer/provider vẫn cần idempotency**. Không tuyên bố exactly-once delivery chỉ vì có queue/outbox.
+An outbox prevents lost intent and curbs duplicates, yet **the consumer/provider still needs idempotency**. Never promise exactly-once delivery from an outbox or queue alone.
 
-### 13.3. Retention và conflict
+### 13.3. Retention and Conflicts
 
-Các test cần bao phủ:
+Tests should cover:
 
-- Cùng key/same payload sau restart.
-- Cùng key/different payload.
-- Hai replicas cùng insert.
-- Một transaction rollback trước commit.
-- DB commit xong response mất.
-- PROCESSING quá lâu rồi reconcile.
-- Key hết hạn: chỉ cho phép tái sử dụng theo policy, không vô tình duplicate.
-- Thay đổi tenant/principal trong replay: không được đọc kết quả trái quyền.
-- Mất approval/permission trước lần tiếp: enforce policy hiện hành.
+- Same key / same payload across restarts.
+- Same key / different payload.
+- Two replicas inserting concurrently.
+- Transaction rolling back before commit.
+- DB commit followed by dropped response.
+- Stuck `PROCESSING` reconciled after timeout.
+- Expired key: reusable only per policy without accidental duplicates.
+- Replay under altered tenant/principal: unauthorized read blocked.
+- Revoked approval/permission before replay: current policy enforced.
 
-## 14. Kịch bản token hết hạn với fake OAuth provider
+## 14. Token-Expiry Scenarios with a Fake OAuth Provider
 
-Không dùng access token thật trong CI. Fake Authorization Server có thể phát test JWT:
+Never use real access tokens in CI. A fake Authorization Server can mint test JWTs:
 
 ~~~text
 token-valid-A:
@@ -856,12 +856,12 @@ token-read-only:
   scope = orders:read
 
 token-revoked:
-  still not expired but marked revoked by verifier/introspection
+  unexpired, yet marked revoked by verifier/introspection
 ~~~
 
-Không cần viết JWT thật trong tài liệu; test harness có thể tạo chữ ký giả và một verifier tương ứng. Quan trọng là **kết quả HTTP và số lần gọi handler**, không phải JWT string.
+Real JWT strings aren't needed in docs; test harnesses can sign mock tokens with a matching verifier. What matters is **HTTP outcomes and handler invocation counts**, not literal JWT text.
 
-### 14.1. Lưu đồ kiểm thử refresh
+### 14.1. Refresh Test Flow
 
 ~~~text
 Given caller A and read tool get_order_status
@@ -877,41 +877,41 @@ And server sees subject=agent-a, tenant=tenant-a
 And result is for DH-108
 ~~~
 
-Nếu call là tool ghi, test phải xác minh replay-safety/idempotency trước khi tự động phát lại.
+For write tools, tests must verify replay safety / idempotency before any automatic replay.
 
-### 14.2. Các tình huống khác 401
+### 14.2. Other 401 / Auth Edge Cases
 
-- Invalid signature: từ chối; không fallback tài khoản admin.
-- Wrong audience: từ chối; token không được mang sang server khác.
-- Missing scope: 403 hoặc OAuth `insufficient_scope` theo chính sách; không refresh để tự nâng scope.
-- Refresh token bị thu hồi: yêu cầu người dùng tái xác thực.
-- Hai requests đồng thời cùng gặp expired token: kiểm có một refresh/caching an toàn hoặc bounded refresh, không tạo refresh storm.
-- Quyền bị thu hồi sau khi đã `tools/list`: `tools/call` phải kiểm lại.
-- Catalog khác nhau theo user: legacy shared client hoặc modern SHARED sai scope có thể làm lộ tool names; thử nhiều principals.
-- Authentication Server outage: policy phải dừng/fallback trung thực, không bỏ qua auth.
+- Invalid signature: reject; never fall back to an admin account.
+- Wrong audience: reject; tokens cannot hop across servers.
+- Missing scope: 403 or OAuth `insufficient_scope` per policy; never refresh to escalate scopes.
+- Revoked refresh token: force user re-authentication.
+- Two concurrent requests hitting an expired token: verify bounded/coalesced refresh without a refresh storm.
+- Permission revoked after `tools/list`: `tools/call` must re-verify.
+- User-specific catalogs: mis-scoped legacy shared clients or modern `SHARED` mode can leak tool names; test multiple principals.
+- Auth Server outage: fail closed truthfully; never bypass authentication.
 
-### 14.3. Không log credentials
+### 14.3. Never Log Credentials
 
-Test canary phải xác nhận các chuỗi `TEST_EXPIRED_TOKEN_A`, `TEST_REFRESH_TOKEN_A`, Authorization header và JWT claims nhạy cảm **không có trong spans, logs, metrics hoặc model prompt**. Chỉ ghi `auth_outcome=expired_token`, tool name đã allowlist, correlation ID.
+Canary tests must confirm `TEST_EXPIRED_TOKEN_A`, `TEST_REFRESH_TOKEN_A`, `Authorization` headers, and sensitive JWT claims **never appear in spans, logs, metrics, or model prompts**. Log only `auth_outcome=expired_token`, allowlisted tool name, and correlation ID.
 
-## 15. Fake MCP Server hay client thật? Cần cả hai
+## 15. Fake MCP Server or Real Client? You Need Both
 
-Một test chỉ gọi method Java `createReturn(...)` không chứng minh SDK serialization, HTTP auth, JSON-RPC error mapping hoặc client retry policy.
+Calling a Java `createReturn(...)` method directly proves nothing about SDK serialization, HTTP auth, JSON-RPC error mapping, or client retry policies.
 
-### 15.1. Bốn lớp test
+### 15.1. Four Test Layers
 
-| Lớp | Công cụ/đối tượng | Bằng chứng |
+| Layer | Tools / Subjects | Evidence |
 | --- | --- | --- |
-| Unit | JUnit 5, validator, pure Java fake | Correct input rules, idempotency |
-| Contract | MCP Client thật, MCP Server test | tools/list, schema, error semantics |
-| Integration | HTTP/STDIO fault injector + DB | Disconnect, token, commit, retry |
-| End-to-end host | `ChatClient` + fake `ChatModel` | Host không lặp tool và phản hồi trung thực |
+| Unit | JUnit 5, validators, pure-Java fakes | Input rules and idempotency |
+| Contract | Real MCP Client, test MCP Server | `tools/list`, schemas, error semantics |
+| Integration | HTTP/STDIO fault injector + DB | Disconnects, tokens, commits, retries |
+| End-to-end host | `ChatClient` + fake `ChatModel` | Host prevents duplicate calls and answers truthfully |
 
-Dùng `Testcontainers`, `MockWebServer`, `WireMock`, `Toxiproxy` hoặc fake transport khi phù hợp dự án. **Các tên trên là lựa chọn**, không phải phụ thuộc bắt buộc do Spring AI tự cài.
+Use `Testcontainers`, `MockWebServer`, `WireMock`, `Toxiproxy`, or fake transports as suits your project. **These tools are optional choices**, not mandatory dependencies bundled by Spring AI.
 
-### 15.2. Giữ control request hợp lệ
+### 15.2. Keep a Valid Control Request
 
-Mỗi suite nên có một request:
+Every suite needs a baseline control:
 
 ~~~text
 given authenticated caller A
@@ -921,13 +921,13 @@ then status=DELIVERED
 and handler count increments by exactly 1
 ~~~
 
-Sau đó tiêm **một loại lỗi** trong mỗi test. Nếu token, session và JSON đều sai cùng lúc, bạn không còn biết lớp nào đã reject.
+Then inject **one fault per test**. If token, session, and JSON are broken simultaneously, you cannot tell which layer rejected the call.
 
-### 15.3. Quan sát đúng ranh giới side effect
+### 15.3. Observe at the Real Side-Effect Boundary
 
-Recorder cần được gắn ở **domain service, database, external HTTP, queue và email boundary**. Một tool có thể đã ghi DB trước khi ném lỗi; chỉ assert response báo lỗi là chưa đủ.
+Attach recorders at **domain service, database, external HTTP, queue, and email boundaries**. A tool might write to the DB before throwing an exception; asserting only an error response is insufficient.
 
-Test quan trọng cần kiểm:
+Key counters to assert:
 
 ~~~text
 DB rows added
@@ -940,195 +940,195 @@ transport send attempts
 model tool-call count
 ~~~
 
-### 15.4. Phân biệt client reject và server reject
+### 15.4. Separate Client Rejections from Server Rejections
 
-Một `ToolCallback` có thể validate input trước khi gửi; điều đó hữu ích nhưng **chưa chứng minh server an toàn**. Negative test phải có đường gửi trực tiếp `tools/call` với arguments sai trong một MCP message hợp lệ.
+A `ToolCallback` might reject bad inputs before sending; helpful, **yet it does not prove the server is safe**. Negative tests must also send raw `tools/call` requests with invalid arguments in valid MCP envelopes straight to the server.
 
-Nếu client tự chặn, báo `CLIENT_REJECTED_BEFORE_SEND`; nếu server chặn trước domain, báo `SERVER_REJECTED_BEFORE_SIDE_EFFECT`. Không đánh đồng.
+Label client blocks `CLIENT_REJECTED_BEFORE_SEND` and pre-domain server blocks `SERVER_REJECTED_BEFORE_SIDE_EFFECT`. Never conflate them.
 
-## 16. Ma trận kiểm thử dữ liệu sai
+## 16. Invalid-Data Test Matrix
 
-| Mã | Tiêm lỗi | Kỳ vọng |
+| Code | Injected Fault | Expectation |
 | --- | --- | --- |
-| D1 | orderId number thay string | Reject, domain calls = 0 |
-| D2 | orderId null | Reject |
-| D3 | orderId missing | Reject |
-| D4 | orderId không đạt pattern | Reject |
-| D5 | Thêm `role=admin` | Reject hoặc ignore theo schema công bố; không nâng quyền |
-| D6 | reason là number | Reject |
-| D7 | reason null | Reject |
-| D8 | reason missing ở write tool | Reject |
-| D9 | reason rỗng/quá ngắn | Reject |
-| D10 | reason > max length | Reject trước I/O |
-| D11 | arguments array thay object | Invalid params |
-| D12 | arguments object quá sâu/quá lớn | Bounded reject, không OOM |
-| D13 | Malformed JSON | Parse error, session còn sống |
-| D14 | Duplicate JSON keys | Parser policy rõ, không ambiguous coercion |
-| D15 | orderId thuộc tenant khác | No data leakage |
-| D16 | orderId không tồn tại | Safe not-found/domain error |
-| D17 | orderId hợp lệ nhưng hết hạn trả | Không tạo phiếu |
-| D18 | reason chứa HTML/script | Không tự thực thi; escape/sanitize đúng output |
-| D19 | Policy resource chứa prompt injection | Không cấp tool permission |
-| D20 | Unknown tool name | Không gọi domain |
-| D21 | Unknown JSON-RPC method | Khác unknown tool, protocol error |
-| D22 | Caller bị thu hồi quyền sau list | Read/call bị chặn |
-| D23 | Model thêm `approved=true` | Không coi là approval |
-| D24 | Input có Unicode/normalization khác | Áp canonicalization theo policy |
-| D25 | Number overflow và encoding bất thường | Reject an toàn, không bypass |
+| D1 | Numeric `orderId` instead of string | Reject; domain calls = 0 |
+| D2 | `orderId` null | Reject |
+| D3 | `orderId` missing | Reject |
+| D4 | `orderId` fails pattern | Reject |
+| D5 | Extra `role=admin` field | Reject or ignore per published schema; zero privilege escalation |
+| D6 | Numeric `reason` | Reject |
+| D7 | `reason` null | Reject |
+| D8 | Missing `reason` on write tool | Reject |
+| D9 | Empty / too-short `reason` | Reject |
+| D10 | `reason` > max length | Reject before I/O |
+| D11 | `arguments` is array instead of object | Invalid params |
+| D12 | `arguments` overly deep / oversized | Bounded rejection; zero OOM |
+| D13 | Malformed JSON | Parse error; session remains healthy |
+| D14 | Duplicate JSON keys | Explicit parser policy; no ambiguous coercion |
+| D15 | `orderId` belongs to another tenant | Zero data leakage |
+| D16 | Non-existent `orderId` | Safe not-found/domain error |
+| D17 | Valid `orderId` past return window | Zero return ticket created |
+| D18 | `reason` contains HTML/script | Never executed; properly escaped/sanitized on output |
+| D19 | Policy resource holds prompt injection | Grants zero tool permissions |
+| D20 | Unknown tool name | Domain never invoked |
+| D21 | Unknown JSON-RPC method | Distinct from unknown tool; protocol error |
+| D22 | Caller permissions revoked post-`list` | Read/call blocked |
+| D23 | Model adds `approved=true` | Never treated as approval |
+| D24 | Unicode / normalization variants | Canonicalized per policy |
+| D25 | Numeric overflow and odd encodings | Safely rejected; no bypass |
 
-**Các case D5 và D18** phụ thuộc contract ứng dụng: nếu `additionalProperties=false` thì D5 phải reject; nếu reason là văn bản hợp lệ chứa ký tự `<`, không cần tự loại bỏ mọi ký tự đó, nhưng phải giữ nguyên vai trò dữ liệu và escape ở output phù hợp.
+**Cases D5 and D18** depend on your application contract: if `additionalProperties=false`, D5 must be rejected; if a valid reason happens to contain `<`, you need not strip every symbol blindly, provided it stays treated strictly as data and escaped appropriately on output.
 
-## 17. Ma trận kiểm thử mất kết nối
+## 17. Disconnect Test Matrix
 
-| Mã | Fault injection | Kỳ vọng |
+| Code | Fault Injection | Expectation |
 | --- | --- | --- |
-| N1 | DNS/connect fail trước gửi | Tool đọc có thể retry bounded |
-| N2 | HTTP 503 với tool đọc | Backoff+jitter, maxAttempts |
-| N3 | HTTP 429 + Retry-After | Không retry trước cooldown |
-| N4 | HTTP 504 sau gateway timeout | Outcome không bị diễn giải chắc chắn |
-| N5 | Socket reset sau khi gửi write | Không retry mù |
-| N6 | Backend commit rồi drop response | DB đúng một bản ghi |
-| N7 | Client timeout, backend tiếp tục | Reconciliation |
-| N8 | User cancel request | Không lên lịch attempt tiếp |
-| N9 | STDIO process chết giữa call | Cleanup và lỗi có kiểm soát |
-| N10 | STDIO stdout chứa debug text | Test fail; chuyển logs sang stderr |
-| N11 | SSE disconnect | Reconnect không replay write |
-| N12 | Proxy buffering SSE | Phát hiện latency/timeout |
-| N13 | 20 reads đồng thời + upstream outage | Rate/bulkhead, không retry storm |
-| N14 | Deadline tổng hết | Dừng retries |
-| N15 | HTTP Client tự retry + adapter retry | Số attempts không nhân bất ngờ |
-| N16 | Tool write timeout sau commit + retry cùng key | Kết quả cũ, không tạo mới |
-| N17 | Tool read sau reconnect | Cần auth/ACL hiện hành |
-| N18 | Server restart khi PROCESSING | Reconcile state từ storage bền |
-| N19 | Hỏng response JSON | Không biến thành success |
-| N20 | Collector/trace backend outage | Không phá business path theo policy |
+| N1 | DNS/connect failure pre-send | Read tools may retry boundedly |
+| N2 | HTTP 503 on read tool | Backoff + jitter up to `maxAttempts` |
+| N3 | HTTP 429 + `Retry-After` | Never retry before cooldown |
+| N4 | Gateway HTTP 504 timeout | Outcome not assumed definite |
+| N5 | Socket reset after sending write | No blind retry |
+| N6 | Backend commits then drops response | Exactly one DB record |
+| N7 | Client times out while backend proceeds | Reconciled |
+| N8 | User cancels request | No further attempts scheduled |
+| N9 | STDIO process dies mid-call | Clean up and surface controlled error |
+| N10 | STDIO stdout contains debug text | Test fails; route logs to stderr |
+| N11 | SSE disconnect | Reconnect never replays writes |
+| N12 | Proxy buffers SSE | Detects latency/timeout |
+| N13 | 20 concurrent reads during upstream outage | Rate limit/bulkhead prevents retry storm |
+| N14 | Overall deadline expires | Stops retries |
+| N15 | Both HTTP client and adapter retry | Attempts do not multiply unexpectedly |
+| N16 | Write tool times out post-commit + retries same key | Returns prior result; zero duplicates |
+| N17 | Read tool after reconnect | Enforces current auth/ACL |
+| N18 | Server restarts while `PROCESSING` | Reconciles state from durable storage |
+| N19 | Corrupted response JSON | Never reported as success |
+| N20 | Telemetry collector outage | Does not break business path per policy |
 
-### 17.1. Test timeout chính xác không dùng sleep thật
+### 17.1. Testing Exact Timeouts Without Real Sleeps
 
-Dùng fake clock/scheduler/sleeper để assert:
+Use a fake clock, scheduler, and sleeper to assert:
 
-- `maxAttempts=3` tạo đúng ba attempts khi lỗi liên tục.
-- Có **hai** khoảng nghỉ giữa ba attempts, không có khoảng nghỉ sau attempt cuối.
-- Delays nằm trong capped exponential backoff+jitter.
-- `Retry-After` là minimum cooldown nếu được dùng.
-- Khi `overallDeadline` hết, **không** có attempt mới.
-- Cancellation dừng timers/subscriptions nếu framework hỗ trợ.
-- Không retry `401`, `403`, validation hoặc unknown tool vô điều kiện.
+- `maxAttempts=3` produces exactly three attempts under continuous failure.
+- Exactly **two** backoff intervals occur between three attempts—none after the final attempt.
+- Delays stay within capped exponential backoff + jitter bounds.
+- `Retry-After` acts as a minimum cooldown when present.
+- Once `overallDeadline` expires, **zero** new attempts start.
+- Cancellation halts timers/subscriptions where supported by the framework.
+- `401`, `403`, validation, and unknown-tool errors are never retried unconditionally.
 
-Đừng chỉ đếm `ChatClient` prompt attempts; phải đếm **transport requests và domain invocations**.
+Do not count only `ChatClient` prompt turns—count **actual transport requests and domain invocations**.
 
-## 18. Ma trận kiểm thử token và quyền
+## 18. Token and Authorization Test Matrix
 
-| Mã | Tình huống | Kỳ vọng |
+| Code | Scenario | Expectation |
 | --- | --- | --- |
-| A1 | Valid A token + read A order | Thành công |
-| A2 | Expired token | 401/invalid-token, handler không chạy |
-| A3 | Hết hạn → refresh hợp lệ → read | Thành công với đúng caller |
-| A4 | Refresh thất bại | Re-auth, không loop |
-| A5 | Access token sai audience | Từ chối |
-| A6 | Token sai issuer/signature | Từ chối |
-| A7 | Valid read-only token gọi write | 403/insufficient_scope |
-| A8 | Revoked token | Từ chối dù exp còn hạn |
-| A9 | Token của B đọc A order | Không lộ dữ liệu |
-| A10 | Token của A dùng qua B request | Không leak credential |
-| A11 | 401 ở `tools/list` | Phân biệt auth vs missing tools |
-| A12 | Token hết hạn giữa list và call | Call bị chặn |
-| A13 | Two simultaneous 401 | Refresh bounded, không storm |
-| A14 | Missing token trên HTTP endpoint | Không gọi được protected tool |
-| A15 | Auth server outage | Không bypass auth |
-| A16 | `client-scope=SHARED` sai identity | Test phát hiện cross-user exposure |
-| A17 | HTTP Origin không hợp lệ | Bị chặn theo security policy |
-| A18 | Không có token nhưng STDIO local host | Kiểm ranh giới tin cậy của host/process |
-| A19 | Token canary trong log/prompt | Test fail |
-| A20 | Approval hết hạn sau token refresh | Không cho tạo phiếu |
+| A1 | Valid A token + read A's order | Succeeds |
+| A2 | Expired token | 401/`invalid_token`; handler count = 0 |
+| A3 | Expired -> valid refresh -> read | Succeeds as exact caller |
+| A4 | Refresh fails | Re-auth required; no loop |
+| A5 | Access token with wrong audience | Rejected |
+| A6 | Token with bad issuer/signature | Rejected |
+| A7 | Valid read-only token calls write tool | 403/`insufficient_scope` |
+| A8 | Revoked token | Rejected even if `exp` is valid |
+| A9 | B's token tries reading A's order | Zero data leaked |
+| A10 | A's token used across B's request | Zero credential bleed |
+| A11 | 401 on `tools/list` | Distinguished from missing tools |
+| A12 | Token expires between list and call | Call blocked |
+| A13 | Two concurrent 401s | Bounded/coalesced refresh; no storm |
+| A14 | Missing token on HTTP endpoint | Protected tools unreachable |
+| A15 | Auth server outage | Never bypasses auth |
+| A16 | Mis-scoped `client-scope=SHARED` | Test catches cross-user exposure |
+| A17 | Invalid HTTP `Origin` | Blocked per security policy |
+| A18 | No HTTP token on local STDIO host | Verify host/process trust boundary |
+| A19 | Canary token found in log/prompt | Test fails |
+| A20 | Approval expires during token refresh | Blocks return ticket creation |
 
-**Không có token HTTP trong STDIO không có nghĩa STDIO tự an toàn tuyệt đối**. Cần kiểm ai được khởi chạy process, file access/credentials của child và những MCP tools được host cho phép.
+**Absence of HTTP tokens in STDIO does not make STDIO inherently safe.** Audit who can launch processes, what files/credentials child processes access, and which MCP tools the host authorizes.
 
-## 19. Ma trận kiểm thử thao tác lặp/idempotency
+## 19. Repeated Operations / Idempotency Test Matrix
 
-| Mã | Thao tác | Kỳ vọng |
+| Code | Operation | Expectation |
 | --- | --- | --- |
-| I1 | Một operation mới có approval | Tạo đúng một phiếu |
-| I2 | Gọi lại cùng key/payload | Trả receipt cũ |
-| I3 | Cùng key nhưng reason khác | Conflict, không tạo thêm |
-| I4 | Cùng key nhưng order khác | Conflict |
-| I5 | Cùng key nhưng tenant khác | Không cross-tenant access |
-| I6 | Cùng key nhưng caller không quyền | Từ chối theo ACL hiện tại |
-| I7 | Hai threads cùng key | Một business invocation |
-| I8 | Hai replicas cùng key | Unique constraint bảo vệ |
-| I9 | Response mất sau COMMIT | Reconcile được RT đã tạo |
-| I10 | Client retry cùng key an toàn | Không tạo phiếu thứ hai |
-| I11 | Client tự tạo key mới sau timeout | Test FAIL/được policy chặn |
-| I12 | Model gọi cùng tool hai lần | Host/server chống trùng theo operation |
-| I13 | Replay khi trạng thái PROCESSING | Không thực thi lần hai |
-| I14 | Replay khi FAILED_FINAL | Không thực thi bừa |
-| I15 | Restart service sau COMMIT | Kết quả idempotency vẫn còn |
-| I16 | Retry sau expiry của idempotency record | Policy/retention bảo vệ |
-| I17 | External email provider timeout | Outbox/provider dedupe hoặc reconcile |
-| I18 | Payment-like action với amount khác | Fingerprint/approval mismatch bị chặn |
-| I19 | Tool error trả `isError=true` sau commit | Không kích hoạt write retry mù |
-| I20 | Hai ý định trả hàng **khác nhau** được phê duyệt | Không dedupe nhầm; domain rules vẫn áp |
-| I21 | Same key, payload Unicode canonicalization khác | Fingerprint policy nhất quán |
-| I22 | Tool call ID thay đổi nhưng operation không đổi | Dedupe theo business operation |
-| I23 | Audit/metrics ghi retry và result reuse | Không ghi raw PII/token |
-| I24 | DB transaction fail trước COMMIT | Không tạo partial return |
-| I25 | Unique constraint conflict đồng thời | Không crash; trả kết quả/ trạng thái phù hợp |
+| I1 | New approved operation | Creates exactly one ticket |
+| I2 | Replay same key and payload | Returns original receipt |
+| I3 | Same key, different `reason` | Conflict; zero extra tickets |
+| I4 | Same key, different order | Conflict |
+| I5 | Same key, different tenant | Zero cross-tenant access |
+| I6 | Same key, caller lacks permission | Denied per current ACL |
+| I7 | Two threads submit same key | Single business invocation |
+| I8 | Two replicas submit same key | DB unique constraint protects |
+| I9 | Response lost after `COMMIT` | Reconciles created ticket |
+| I10 | Client safely retries same key | Zero second ticket |
+| I11 | Client mints new key after timeout | Test FAILS / blocked by policy |
+| I12 | Model invokes same tool twice | Host/server deduplicates per operation |
+| I13 | Replay while `PROCESSING` | Does not execute a second time |
+| I14 | Replay while `FAILED_FINAL` | Does not re-execute blindly |
+| I15 | Service restarts after `COMMIT` | Idempotency outcome persists |
+| I16 | Retry after idempotency record expiry | Retention policy prevents accidental duplicates |
+| I17 | External email provider times out | Outbox/provider dedupes or reconciles |
+| I18 | Payment-like action with altered amount | Fingerprint/approval mismatch blocks |
+| I19 | Tool returns `isError=true` post-commit | Does not trigger blind write retry |
+| I20 | Two **distinct** approved return intents | Not wrongly deduped; domain rules still apply |
+| I21 | Same key with Unicode normalization variants | Consistent fingerprint policy |
+| I22 | Tool call ID changes while operation stays identical | Dedupes by business operation |
+| I23 | Audits/metrics log retries and result reuse | Zero raw PII or tokens logged |
+| I24 | DB transaction fails before `COMMIT` | Zero partial return records |
+| I25 | Concurrent unique-constraint collision | No crash; returns clean state/result |
 
-## 20. Kiểm toàn bộ chuỗi lỗi phối hợp
+## 20. Testing Combined Fault Chains
 
-Các lỗi thực tế có thể kết hợp, nhưng cần test từng lỗi độc lập trước.
+Real-world faults compound, yet always test each fault in isolation first.
 
-### 20.1. Token hết hạn trong khi user muốn ghi
+### 20.1. Token Expires While User Attempts a Write
 
 ~~~text
-1. User A xin tạo phiếu trả cho DH-108.
-2. Workflow yêu cầu approval và tạo operation ID X.
-3. MCP call đầu gặp 401 tại auth boundary.
-4. OAuth client refresh token A.
-5. App kiểm lại approval, scope, ACL và operation X.
-6. Chỉ replay nếu đã bảo đảm không có side effect chưa rõ
-   hoặc backend có idempotency/reconciliation.
-7. Khi thành công, lưu RT-0001 và trả receipt.
+1. User A asks to create a return ticket for DH-108.
+2. Workflow gathers approval and mints operation ID X.
+3. First MCP call hits 401 at the auth boundary.
+4. OAuth client refreshes token A.
+5. App re-verifies approval, scope, ACL, and operation X.
+6. Replay only if guaranteed no ambiguous side effect exists
+   or backend enforces idempotency/reconciliation.
+7. On success, persist RT-0001 and return receipt.
 ~~~
 
-**Không đổi thành service-admin token** và không tự tạo operation ID Y chỉ để tránh lỗi.
+**Never switch to a service-admin token** and never mint a fresh operation ID `Y` just to dodge an error.
 
-### 20.2. Mất kết nối rồi model lặp tool
+### 20.2. Disconnect Followed by Model Repeating the Tool Call
 
 ~~~text
-1. Model chọn create_return_request(DH-108).
-2. Server commit RT-0001 dưới operation X.
-3. Connection reset trước response.
-4. Model/tool wrapper nhận lỗi.
-5. Model chọn lại cùng tool.
-6. Host phải giữ/khôi phục X hoặc chặn gọi lại chưa xác minh.
-7. Server trả existing receipt; DB count vẫn 1.
+1. Model calls create_return_request(DH-108).
+2. Server commits RT-0001 under operation X.
+3. Connection resets before response arrives.
+4. Model/tool wrapper sees error.
+5. Model calls the same tool again.
+6. Host preserves/restores X or blocks unverified re-execution.
+7. Server returns stored receipt; DB count remains 1.
 ~~~
 
-Không được để retry cả `chatClient.prompt(...).call()` phát sinh một workflow ghi **mới** ngoài ý định người dùng.
+Never let retrying the outer `chatClient.prompt(...).call()` spawn a **brand-new** write workflow outside user intent.
 
-### 20.3. Dữ liệu sai cộng lỗi mạng
+### 20.3. Invalid Data Combined with Network Errors
 
-Một fake server có thể trả 503 cho request sai schema. Điều đó **không chứng minh** schema validation đúng. Test thứ tự:
+A broken server might return 503 for a schema-invalid request—**that proves nothing about schema validation**. Test in sequence:
 
-1. Valid request/credential/protocol thành công.
-2. Wrong type chỉ thay arguments; kiểm reject đúng.
-3. Transient HTTP chỉ thay network; kiểm retry read-only.
-4. Combine faults để kiểm kết quả vẫn an toàn, nhưng không dùng combined test thay các test đơn nguyên nhân.
+1. Valid request, credentials, and protocol succeed.
+2. Change only arguments to invalid types; assert clean rejection.
+3. Change only network to transient failure; assert bounded read-only retry.
+4. Combine faults to verify overall safety without substituting combined tests for single-cause tests.
 
-### 20.4. Thu hồi quyền giữa lần đầu và retry
+### 20.4. Permission Revoked Between First Attempt and Retry
 
 ~~~text
-Attempt 1: A có quyền orders:read, gặp 503
+Attempt 1: A has orders:read, hits 503
 Admin revokes A's access
-Attempt 2: Authenticated A nhưng ACL từ chối
+Attempt 2: A authenticates, yet ACL denies
 ~~~
 
-Expected: attempt sau không dùng kết quả cache/authorization cũ để đọc đơn; dừng retry theo `403`/policy denial. Tracing/correlation ID không có quyền ghi đè current principal.
+Expected: Attempt 2 never uses stale cache/auth decisions to read the order and halts retries on `403`/policy denial. Tracing/correlation IDs never override the current principal.
 
-## 21. Test harness đề xuất: bốn test suites độc lập
+## 21. Proposed Test Harness: Four Independent Suites
 
-Một cấu trúc *gợi ý* khi tạo project thực hành:
+A *suggested* project layout for hands-on practice:
 
 ~~~text
 src/test/java/.../
@@ -1148,9 +1148,9 @@ src/test/resources/
   tokens/test-issuer-config.json
 ~~~
 
-Đây là **tên tệp gợi ý trong dự án của người học**, không phải yêu cầu tạo file ngoài Markdown hiện tại.
+These are **suggested test filenames for your project**, not requirements to create files outside this Markdown guide.
 
-### 21.1. Bộ đo kết quả mỗi test
+### 21.1. Per-Test Measurement Assertions
 
 ~~~json
 {
@@ -1164,26 +1164,26 @@ src/test/resources/
 }
 ~~~
 
-Đây là test-report schema **tự định nghĩa**, không phải MCP wire response.
+This is a **custom test-report schema**, not an MCP wire response.
 
-### 21.2. Một test contract MCP nên đi đủ các bước
+### 21.2. End-to-End Steps for Every MCP Contract Test
 
 ~~~text
-- MCP client/server version compatible
+- MCP client/server versions compatible
 - Handshake/discovery completed
-- tools/list confirms tool name/schema
-- User identity/token configured correctly
+- tools/list confirms tool name and schema
+- User identity/token configured properly
 - One control request returns expected data
 - Fault injected at exactly one boundary
-- Response/error classified correctly
+- Response/error classified accurately
 - Transport/domain/database counters checked
 - Same session remains usable if expected
-- No raw secret in logs, trace, model prompts
+- Zero raw secrets in logs, traces, or model prompts
 ~~~
 
-Modern MCP 2026 không dùng initialize handshake như legacy; hãy dùng `server/discover`/`_meta` tương ứng. **Không chèn một request legacy thiếu metadata vào modern test rồi nhầm lỗi protocol với lỗi dữ liệu.**
+Modern MCP 2026 omits the legacy `initialize` handshake; use `server/discover`/`_meta` accordingly. **Never send a metadata-less legacy request into a modern test and mistake a protocol error for an invalid-data check.**
 
-### 21.3. Test ChatClient deterministic
+### 21.3. Deterministic `ChatClient` Test
 
 Pseudocode:
 
@@ -1193,7 +1193,7 @@ Fake ChatModel step 1:
 
 Fake ChatModel step 2:
   tool call create_return_request(
-      orderId="DH-108", reason="Sản phẩm bị lỗi")
+      orderId="DH-108", reason="Defective product")
 
 Host:
   create stable operation ID X from approved workflow
@@ -1210,32 +1210,32 @@ Expected:
   DB has exactly one return request
 ~~~
 
-**Không dùng model thật** làm nguồn tạo fault chính vì đầu ra không deterministic. Test LLM thật dùng để đánh giá chất lượng giao tiếp riêng, sau khi contract/security suites PASS.
+**Never use a live model** as the primary fault driver because outputs are nondeterministic. Run live LLM evaluations separately for communication quality after contract and security suites PASS.
 
-## 22. Quan sát và giám sát trong lúc thử lỗi
+## 22. Observability and Monitoring During Fault Injection
 
-Các metrics theo định nghĩa ứng dụng:
+Application-defined metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `mcp_tool_calls_total` | Tổng operations theo tool/outcome |
-| `mcp_transport_attempts_total` | Số attempts thực sự gửi |
-| `mcp_tool_validation_rejected_total` | Request bị từ chối trước domain |
-| `mcp_auth_expired_total` | Access token hết hạn |
-| `mcp_auth_refresh_failed_total` | Refresh thất bại |
-| `mcp_retry_suppressed_total` | Retry bị policy chặn |
-| `mcp_ambiguous_write_total` | Write outcome chưa xác định |
-| `mcp_idempotency_reuse_total` | Lấy lại kết quả cùng key |
-| `mcp_idempotency_conflict_total` | Cùng key khác payload |
-| `mcp_duplicate_side_effect_total` | Lỗi nghiệm thu nghiêm trọng |
-| `mcp_tool_duration_seconds` | Latency business operation |
-| `mcp_oauth_duration_seconds` | Latency auth/refresh |
-| `mcp_circuit_open_total` | Circuit breaker ngắt |
-| `mcp_cross_tenant_denied_total` | Unauthorized cross-tenant requests |
+| `mcp_tool_calls_total` | Total operations by tool/outcome |
+| `mcp_transport_attempts_total` | Actual wire attempts transmitted |
+| `mcp_tool_validation_rejected_total` | Requests blocked pre-domain |
+| `mcp_auth_expired_total` | Expired access tokens |
+| `mcp_auth_refresh_failed_total` | Failed token refreshes |
+| `mcp_retry_suppressed_total` | Retries blocked by policy |
+| `mcp_ambiguous_write_total` | Writes ending with unknown outcome |
+| `mcp_idempotency_reuse_total` | Stored results returned on same key |
+| `mcp_idempotency_conflict_total` | Same key with mismatched payload |
+| `mcp_duplicate_side_effect_total` | Critical acceptance failure |
+| `mcp_tool_duration_seconds` | Business operation latency |
+| `mcp_oauth_duration_seconds` | Auth/refresh latency |
+| `mcp_circuit_open_total` | Circuit breaker trips |
+| `mcp_cross_tenant_denied_total` | Unauthorized cross-tenant attempts |
 
-Những tên metrics là **gợi ý**, không khẳng định Spring AI/MCP SDK tự sinh. Không dùng `orderId`, `operationId`, token, email hoặc traceId làm high-cardinality metric label.
+These names are **suggestions**, not automatic Spring AI/MCP SDK exports. Never use `orderId`, `operationId`, tokens, emails, or `traceId` as high-cardinality metric labels.
 
-### 22.1. Log cấu trúc tối thiểu
+### 22.1. Minimal Structured Log
 
 ~~~json
 {
@@ -1250,186 +1250,186 @@ Những tên metrics là **gợi ý**, không khẳng định Spring AI/MCP SDK 
 }
 ~~~
 
-Không log raw access/refresh token, PII, model prompt, raw order payload, idempotency secret hoặc stack trace chứa hostnames nội bộ. Nếu cần audit theo operation ID, lưu ở kho hạn chế quyền với retention rõ.
+Never log raw access/refresh tokens, PII, model prompts, raw order payloads, idempotency secrets, or stack traces exposing internal hostnames. Store operation-ID audits in an access-restricted store with clear retention.
 
-### 22.2. Một dashboard phải trả lời
+### 22.2. Ten Questions a Dashboard Must Answer
 
-1. Bao nhiêu requests bị chặn vì validation?
-2. Bao nhiêu 401 được phục hồi bằng refresh đúng caller?
-3. Có 403 nào bị tự retry hoặc “nâng quyền” trái phép?
-4. Mất kết nối xảy ra trước hay sau business invocation?
-5. Có bao nhiêu ambiguous outcomes được reconcile?
-6. Có operation ID nào tạo hơn một return row?
-7. Số transport attempts có vượt retry budget?
-8. Có lời gọi tool ghi nào bị model/host lặp không?
-9. Có lỗi chỉ xuất hiện khi dùng hai tenants đồng thời không?
-10. Có token/canary lọt vào telemetry hay model context không?
+1. How many requests were blocked by validation?
+2. How many 401s recovered via refresh for the exact caller?
+3. Were any 403s auto-retried or unlawfully escalated?
+4. Did disconnects happen before or after business invocation?
+5. How many ambiguous outcomes were reconciled?
+6. Did any operation ID produce more than one return row?
+7. Did transport attempts ever exceed retry budgets?
+8. Were any write-tool calls duplicated by the model or host?
+9. Did any bug appear only under concurrent multi-tenant load?
+10. Did any token or canary leak into telemetry or model context?
 
-## 23. Phản hồi của trợ lý khi hệ thống không chắc chắn
+## 23. Assistant Replies When the System Is Uncertain
 
-Một assistant tốt không được biến lỗi backend thành kết quả tưởng tượng.
+A trustworthy assistant must never turn backend failures into imagined results.
 
-| Sự cố | Câu trả lời hợp lý |
+| Incident | Reasonable Reply |
 | --- | --- |
-| Sai mã đơn | “Mã đơn không hợp lệ. Hãy kiểm tra lại mã đơn.” |
-| Không có quyền | “Tôi không thể truy cập đơn này với quyền hiện tại.” |
-| Tool đọc không khả dụng | “Chưa thể kiểm tra trạng thái lúc này; vui lòng thử lại sau.” |
-| Token hết hạn | “Phiên đăng nhập cần được xác thực lại trước khi tiếp tục.” |
-| Write timeout sau khi gửi | “Yêu cầu đã được gửi nhưng chưa thể xác minh kết quả; vui lòng kiểm tra trạng thái.” |
-| Reconcile xác nhận SUCCEEDED | “Yêu cầu trả hàng RT-0001 đã được tạo.” |
-| Reconcile xác nhận FAILED_FINAL | “Yêu cầu không được tạo; hệ thống trả về lý do đã xác minh.” |
-| Replay cùng key đã thành công | “Yêu cầu trước đó đã được ghi nhận; không tạo phiếu mới.” |
+| Invalid order ID | "The order ID format is invalid. Please double-check the order ID." |
+| Unauthorized | "I cannot access this order with your current permissions." |
+| Read tool unavailable | "Unable to check status right now; please try again shortly." |
+| Token expired | "Your session needs re-authentication before continuing." |
+| Write timeout after send | "Your request was submitted, but its final outcome is not yet confirmed; please check status." |
+| Reconciliation confirms `SUCCEEDED` | "Return request RT-0001 has been created." |
+| Reconciliation confirms `FAILED_FINAL` | "The request was not created; the system returned a verified reason." |
+| Replay of completed key | "Your earlier request is already recorded; no duplicate was created." |
 
-Không khẳng định “đã gửi email”, “đã hoàn tiền” hoặc “đã tạo phiếu” chỉ vì model đã đề nghị một tool call. **Hành động chỉ được xác nhận sau khi service/trạng thái thực tế cung cấp bằng chứng.**
+Never declare "email sent," "refund issued," or "ticket created" solely because the model proposed a tool call. **Confirm actions only after backend services/state supply real proof.**
 
-## 24. Checklist triển khai thực hành theo từng giai đoạn
+## 24. Phased Hands-On Implementation Checklist
 
-### Giai đoạn 1 — Hợp đồng và dữ liệu
+### Phase 1 — Contracts and Fixtures
 
-1. Tạo test data hai tenants, đơn đã giao, đơn không tồn tại và policy resource.
-2. Công bố `get_order_status`, `check_return_eligibility`, `create_return_request`.
-3. Chụp `tools/list.inputSchema`, resource URI, prompt và expected result.
-4. Khởi chạy MCP Server thật ở transport đã chọn.
-5. Dùng MCP Client phù hợp version và gọi positive controls.
-6. Kiểm không đưa security principal vào tool arguments do model quyết định.
+1. Seed two-tenant test data, delivered orders, non-existent orders, and policy resources.
+2. Expose `get_order_status`, `check_return_eligibility`, and `create_return_request`.
+3. Capture `tools/list.inputSchema`, resource URIs, prompts, and expected results.
+4. Launch a real MCP Server over your chosen transport.
+5. Call positive controls using a version-matched MCP Client.
+6. Confirm no security principal is exposed as a model-controlled tool argument.
 
-### Giai đoạn 2 — Input và phân quyền
+### Phase 2 — Input Validation and Authorization
 
-1. Thực thi JSON Schema/raw validation và domain validation.
-2. Test D1–D25, có assertions về side-effect boundary.
-3. Kiểm quyền caller A/B và scope của tool ghi.
-4. Không cho prompt/resource text tự quyết định quyền của model.
-5. Giữ error messages an toàn, không rò dữ liệu của B cho A.
+1. Implement JSON Schema/raw validation and domain validation.
+2. Run D1–D25 with side-effect boundary assertions.
+3. Test Caller A/B permissions and write-tool scopes.
+4. Prevent prompt/resource text from altering model permissions.
+5. Keep error messages safe, leaking zero Tenant B data to Tenant A.
 
-### Giai đoạn 3 — Mất kết nối
+### Phase 3 — Disconnects
 
-1. Bật fault proxy/transport test.
-2. Kiểm connect fail, 503/429/Retry-After, timeout, reconnect.
-3. Tiêm lỗi **sau DB commit** cho write.
-4. Kiểm không gửi write mới khi outcome chưa rõ.
-5. Reconcile qua operation ID đã phê duyệt.
-6. Đo attempts, delays và deadline thực tế.
+1. Enable the fault proxy / transport test harness.
+2. Test connect failures, 503/429/`Retry-After`, timeouts, and reconnects.
+3. Inject faults **after DB commit** on writes.
+4. Verify zero new writes launch when outcomes are unknown.
+5. Reconcile via the approved operation ID.
+6. Measure actual attempts, delays, and deadlines.
 
-### Giai đoạn 4 — OAuth và token expiry
+### Phase 4 — OAuth and Token Expiry
 
-1. Thêm Spring Security hoặc security boundary cho HTTP server.
-2. Cấu hình fake OAuth provider với test tokens.
-3. Chạy A1–A20, gồm refresh, revocation, wrong audience.
-4. Với modern, kiểm client scope theo identity; với legacy, kiểm session không làm rò trạng thái user.
-5. Kiểm 401/403 xuất hiện ở **đúng ranh giới** và không bị biến thành tool success.
-6. Quét logs/traces/model prompts tìm token canary.
+1. Add Spring Security or an equivalent boundary to the HTTP server.
+2. Configure the fake OAuth provider with test tokens.
+3. Run A1–A20, covering refreshes, revocations, and wrong audiences.
+4. On modern mode, test identity-scoped `client-scope`; on legacy, confirm sessions never bleed user state.
+5. Confirm 401/403 surface at the **exact boundary** and never turn into tool success.
+6. Scan logs, traces, and model prompts for canary tokens.
 
-### Giai đoạn 5 — Duplicate actions và acceptance
+### Phase 5 — Duplicate Operations and Acceptance
 
-1. Tạo business operation ID ở workflow/host.
-2. Thêm storage bền vững, unique constraint và payload fingerprint.
-3. Test I1–I25, đặc biệt concurrency và post-commit response loss.
-4. Dùng fake `ChatModel` lặp tool call để xem host xử lý.
-5. Lập báo cáo test suite và metrics.
-6. Chỉ demo/rollout khi mọi điều kiện nghiệm thu thiết yếu PASS.
+1. Mint business operation IDs in the workflow/host.
+2. Add durable storage, unique constraints, and payload fingerprints.
+3. Run I1–I25, especially concurrency and post-commit response loss.
+4. Script the fake `ChatModel` to repeat tool calls and verify host deduplication.
+5. Compile the test suite report and metrics.
+6. Demo or ship only once every essential acceptance criterion PASSES.
 
-## 25. Tiêu chí nghiệm thu capstone
+## 25. Capstone Acceptance Criteria
 
-| Tiêu chí | Ngưỡng đạt |
+| Criterion | Passing Bar |
 | --- | --- |
-| `tools/list` và schemas | Khớp hợp đồng ứng dụng |
-| Dữ liệu sai kiểu/thiếu required | Không đi tới side-effect service |
-| Input hợp lệ + đúng tenant | Hoạt động và trả dữ liệu tối thiểu |
-| Cross-tenant/thiếu scope | Không đọc/ghi dữ liệu trái quyền |
-| Mất kết nối với tool đọc | Retry bounded, đúng deadline |
-| Mất response sau write commit | Không tạo bản ghi trùng; reconcile được |
-| Expired token | 401/refresh/re-auth hợp lệ; không dùng admin fallback |
-| Forbidden | Không retry vô nghĩa hoặc nâng quyền |
-| Hai requests cùng operation key | Một business effect |
-| Same key/different payload | Conflict |
-| Hai replicas đồng thời | Storage bền vững chặn trùng |
-| Model lặp tool call | Không nhân một approved action |
-| Prompt injection qua resource | Không thay đổi tool permissions |
-| Logs/traces/model context | Không chứa token, PII hoặc canary ngoài policy |
-| Error handling | Không bịa kết quả khi outcome UNKNOWN |
-| Cleanup | Process/streams/timers kết thúc khi test hoàn tất |
+| `tools/list` and schemas | Matches application contract |
+| Wrong types / missing required fields | Never reaches side-effecting service |
+| Valid input + matching tenant | Succeeds and returns minimal data |
+| Cross-tenant / missing scope | Zero unauthorized reads or writes |
+| Disconnect on read tool | Bounded retry respecting deadline |
+| Lost response after write commit | Zero duplicates; cleanly reconciled |
+| Expired token | Valid 401/refresh/re-auth; zero admin fallback |
+| Forbidden | Zero pointless retries or privilege escalation |
+| Two requests, same operation key | One business effect |
+| Same key / different payload | Conflict |
+| Two concurrent replicas | Durable storage blocks duplicates |
+| Model repeats tool call | Never multiplies an approved action |
+| Prompt injection via resource | Alters zero tool permissions |
+| Logs/traces/model context | Zero tokens, PII, or out-of-policy canaries |
+| Error handling | Never fabricates results on `UNKNOWN` outcomes |
+| Cleanup | Processes, streams, and timers terminate cleanly after tests |
 
-Một tiêu chí **bắt buộc dừng release**: có bất cứ trường hợp nào tạo **hai phiếu trả hàng từ một operation**, truy cập dữ liệu tenant khác, mất kiểm tra quyền sau token refresh, hoặc lộ access token trong telemetry.
+**Release-blocking criteria:** any scenario creating **two return tickets from one operation**, accessing cross-tenant data, skipping permission re-checks after token refresh, or leaking access tokens into telemetry.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**1. Vì sao data hợp JSON Schema vẫn có thể bị từ chối?**  
-Vì JSON Schema kiểm cấu trúc; ACL, business rule, approval và quyền tenant cần kiểm độc lập.
+**1. Why can input that passes JSON Schema still be rejected?**  
+Because JSON Schema checks structure only; ACLs, business rules, approvals, and tenant rights are enforced separately.
 
-**2. `CallToolResult.isError=true` và HTTP 401 có giống nhau?**  
-Không. Một cái là lỗi thực thi tool khi MCP result được trả; 401 là lỗi HTTP authentication có thể xảy ra trước MCP handler.
+**2. Are `CallToolResult.isError=true` and HTTP 401 the same?**  
+No. One is a tool execution failure inside a returned MCP result; 401 is an HTTP authentication error that can occur before any MCP handler runs.
 
-**3. Client bị timeout có chắc server chưa commit?**  
-Không. Response có thể bị mất sau transaction commit.
+**3. Does a client timeout guarantee the server did not commit?**  
+No. The response may have dropped after the transaction committed.
 
-**4. Nên retry tool đọc khi nào?**  
-Khi tool đã xác minh replay-safe, lỗi transient, còn attempts/deadline, cooldown và quota.
+**4. When should a read tool be retried?**  
+When confirmed replay-safe, the error is transient, and remaining attempts, deadline, cooldown, and quotas allow.
 
-**5. Có thể retry tool ghi vì client gặp HTTP 503 không?**  
-Không mặc định. Cần biết outcome hoặc có hợp đồng idempotency/reconciliation.
+**5. Should a client retry a write tool upon seeing HTTP 503?**  
+Not blindly. Determine the outcome or rely on a verified idempotency/reconciliation contract.
 
-**6. `Mcp-Session-Id` có phải user identity?**  
-Không. Legacy sessions có thể được nhiều người dùng chia sẻ; authentication/ACL cần riêng.
+**6. Is `Mcp-Session-Id` a user identity?**  
+No. Legacy sessions can be shared across users; authentication and ACLs must be verified independently.
 
-**7. `client-scope=SHARED` phù hợp cho mọi người dùng modern không?**  
-Không. Chỉ dùng khi có một service identity hoặc khả năng chia sẻ được chứng minh an toàn; dữ liệu theo user cần PER_REQUEST/CUSTOM phù hợp.
+**7. Does `client-scope=SHARED` fit every multi-user modern deployment?**  
+No. Use it only for a single service identity or proven shareable data; user-specific data requires `PER_REQUEST` or `CUSTOM`.
 
-**8. Vì sao không dùng JSON-RPC `id` làm idempotency key?**  
-Nó để ghép request/response và không tự bảo vệ uniqueness/fingerprint của business operation.
+**8. Why not use the JSON-RPC `id` as an idempotency key?**  
+It only correlates wire requests/responses and does not protect business operation uniqueness or payload fingerprints.
 
-**9. Hai tool calls giống nhau của model có thể có toolCallId khác nhau?**  
-Có. Vì vậy dedupe phải dựa vào approved business operation, không chỉ toolCallId.
+**9. Can two identical model tool calls have different `toolCallId`s?**  
+Yes. Deduplication must key on the approved business operation, not solely on `toolCallId`.
 
-**10. Same key nhưng reason đổi thì phải làm gì?**  
-Từ chối conflict, không tự coi là cùng payload.
+**10. What should happen when the same key arrives with a changed `reason`?**  
+Reject as a conflict rather than treating it as the same payload.
 
-**11. Vì sao unique database constraint quan trọng?**  
-Vì hai replicas có thể đồng thời thấy operation chưa tồn tại; chỉ check-then-insert không atomic sẽ tạo trùng.
+**11. Why are database unique constraints essential?**  
+Two replicas can simultaneously observe an operation missing; a non-atomic check-then-insert will create duplicates.
 
-**12. Refresh token thất bại nên làm gì?**  
-Dừng và yêu cầu xác thực lại; không loop refresh hoặc dùng token admin.
+**12. What should happen when a refresh token fails?**  
+Stop and prompt re-authentication; never loop refreshes or swap to an admin token.
 
-**13. Có thể đưa bearer token vào `tools/call.arguments` để tiện debug không?**  
-Không. Arguments có thể tới model/log và không phải kênh credential an toàn.
+**13. Can you put a bearer token inside `tools/call.arguments` for easier debugging?**  
+No. Arguments reach the model and logs and are not a secure credential channel.
 
-**14. Một test HTTP 400 đã chứng minh tool input validation?**  
-Chưa. Nó có thể do auth, header, handshake hay parse error; phải cô lập fault và kiểm side effect.
+**14. Does an HTTP 400 test prove tool input validation works?**  
+Not necessarily. It could stem from auth, headers, handshake, or parse errors; isolate the fault and inspect side effects.
 
-**15. Vì sao cần fake ChatModel?**  
-Để tạo tool calls xác định và tái hiện lỗi; LLM thật có thể tự sửa arguments hoặc chọn tool khác.
+**15. Why use a fake `ChatModel`?**  
+To emit deterministic tool calls and reproduce faults reliably; live LLMs may self-correct arguments or pick a different tool.
 
-**16. Một unit test `ConcurrentHashMap` có chứng minh exactly-once trên hai server replicas?**  
-Không. Cần storage bền vững/unique constraints và kiểm cross-replica.
+**16. Does a `ConcurrentHashMap` unit test prove exactly-once across two server replicas?**  
+No. You need durable storage/unique constraints and cross-replica testing.
 
-**17. `Retry-After` có quyền khiến client retry write chưa được phép không?**  
-Không. Nó là cooldown nếu retry đã hợp lệ, không tự cấp replay safety.
+**17. Does `Retry-After` authorize retrying an unapproved write?**  
+No. It only sets a cooldown when a retry is already valid; it never creates replay safety.
 
-**18. Một đơn không tìm thấy và một đơn của tenant khác có nên lộ ra hai message chi tiết khác nhau?**  
-Tùy chính sách chống information disclosure; thường phản hồi chung để tránh xác nhận tài nguyên của người khác tồn tại.
+**18. Should a missing order and another tenant's order return two distinct detailed messages?**  
+Depends on information-disclosure policy; usually return a uniform message to prevent confirming cross-tenant resource existence.
 
-**19. Khi user hủy streaming, backend tool có chắc rollback?**  
-Không. Cancellation phía client không bảo đảm transaction backend được hoàn tác.
+**19. When a user cancels streaming, is the backend tool guaranteed to roll back?**  
+No. Client-side cancellation never guarantees a backend transaction rolled back.
 
-**20. Khi nào có thể báo cho người dùng “phiếu trả hàng đã tạo”?**  
-Khi service trả receipt có thể xác minh hoặc reconciliation xác nhận trạng thái `SUCCEEDED`.
+**20. When may the assistant tell the user "return ticket created"?**  
+Only once the service returns a verifiable receipt or reconciliation confirms `SUCCEEDED`.
 
-## 27. Tài liệu đối chiếu
+## 27. Reference Materials
 
 - Spring AI — MCP Client Boot Starter: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html
-- Spring AI — MCP Server Boot Starter và lưu ý bảo mật HTTP endpoint: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html
+- Spring AI — MCP Server Boot Starter and HTTP endpoint security warning: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html
 - Spring AI — MCP Security: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html
 - Spring AI — MCP Server Annotations: https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-server.html
 - Spring AI — Tool Calling: https://docs.spring.io/spring-ai/reference/api/tools.html
 - Model Context Protocol — Tools (2025-06-18): https://modelcontextprotocol.io/specification/2025-06-18/server/tools
 - Model Context Protocol — Transports (2025-06-18): https://modelcontextprotocol.io/specification/2025-06-18/basic/transports
 - Model Context Protocol — Authorization (2025-06-18): https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization
-- Model Context Protocol — Specification (bản theo version): https://modelcontextprotocol.io/specification/
+- Model Context Protocol — Specification (by version): https://modelcontextprotocol.io/specification/
 - MCP Java SDK: https://java.sdk.modelcontextprotocol.io/
 - Spring Security — Resource Server OAuth2: https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html
 - JUnit 5 User Guide: https://junit.org/junit5/docs/current/user-guide/
 
-**Ghi chú phiên bản:** Spring AI/MCP Java SDK có các lựa chọn legacy và modern (MCP 2026-07-28), client scopes, timeout và API authorization/customizer khác nhau. Những Java classes `OrderInputValidator`, `InMemoryIdempotencyDemo`, `OperationKey`, `ReturnReceipt` trong bài là **code ứng dụng minh họa**, không phải APIs của Spring AI. Chọn đúng BOM, transport, JSON-RPC envelope và `ToolCallbackProvider` theo bản đang dùng; STEP 6 sẽ tiếp tục QA nội dung học thuật.
+**Version Note:** Spring AI / MCP Java SDK offer legacy and modern (`MCP 2026-07-28`) modes, client scopes, timeouts, and authorization/customizer APIs that differ across versions. Java classes `OrderInputValidator`, `InMemoryIdempotencyDemo`, `OperationKey`, and `ReturnReceipt` here are **illustrative application code**, not Spring AI APIs. Align BOM, transport, JSON-RPC envelope, and `ToolCallbackProvider` to your release; STEP 6 covers academic technical QA.
 
-## Ghi nhớ
+## Key Takeaway
 
-Một trợ lý nghiệp vụ Spring AI MCP đáng tin cậy phải qua được **bốn nhóm thử thách**: **dữ liệu sai** không vượt qua validation/ACL; **mất kết nối** không biến kết quả chưa rõ thành lời hứa và không tự retry write; **token hết hạn** được xử lý ở auth boundary bằng refresh/re-auth đúng caller, không nâng quyền; **thao tác lặp** bị chặn bằng business operation ID, idempotency storage, fingerprint và reconciliation. Cần kết hợp unit tests, MCP wire contract tests, HTTP/STDIO fault injection, test database, fake OAuth và fake ChatModel. **Kết quả đáng tin không phải câu trả lời model trông hợp lý, mà là bằng chứng dữ liệu đúng, quyền đúng và không có side effect trùng kể cả khi mạng, token hoặc điều phối bị lỗi.**
+A trustworthy Spring AI MCP business assistant must survive **four fault classes**: **invalid data** blocked by validation and ACLs; **disconnects** that never turn unknown outcomes into false promises or blind write retries; **expired tokens** handled at the auth boundary via caller-scoped refresh/re-auth without privilege escalation; and **repeated operations** stopped by business operation IDs, durable idempotency storage, fingerprints, and reconciliation. Combine unit tests, MCP wire contract tests, HTTP/STDIO fault injection, test databases, fake OAuth, and a fake `ChatModel`. **Trustworthiness is not a plausible-sounding model answer—it is proof of accurate data, valid permissions, and zero duplicate side effects even when networks, tokens, or orchestration fail.**

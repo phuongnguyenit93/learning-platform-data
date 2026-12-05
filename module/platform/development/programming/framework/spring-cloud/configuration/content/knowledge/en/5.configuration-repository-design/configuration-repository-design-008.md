@@ -1,26 +1,26 @@
-# Đặt giá trị mặc định an toàn và ghi rõ đơn vị của tham số
+# Setting Safe Default Values and Explicitly Specifying Parameter Units
 
-Kho cấu hình tập trung thường chứa nhiều tham số ảnh hưởng trực tiếp đến độ ổn định và bảo mật của ứng dụng: timeout, kích thước request, số kết nối đồng thời, số lần retry, giới hạn bộ nhớ hay trạng thái của tính năng. Một giá trị thiếu hoặc khó hiểu về đơn vị có thể khiến dịch vụ chờ quá lâu, tạo tải lớn lên hệ thống phụ thuộc hoặc hoạt động khác nhau giữa các môi trường.
+A centralized configuration repository often contains many parameters that directly affect application stability and security: timeouts, request sizes, concurrent connections, retry counts, memory limits, or feature states. A missing value or an unclear unit can cause a service to wait too long, overload downstream dependencies, or behave differently across environments.
 
-Khi thiết kế repository cho Spring Cloud Config, cần xác định giá trị mặc định có hành vi an toàn, ghi đơn vị ngay trong giá trị hoặc tên key, và kiểm tra ràng buộc trước khi ứng dụng nhận cấu hình. Cấu hình chung nên cung cấp baseline có thể vận hành; cấu hình theo profile hoặc ứng dụng chỉ ghi đè khi có lý do cụ thể và đã được kiểm tra.
+When designing a repository for Spring Cloud Config, define default values with safe behavior, specify units directly in the value or key name, and validate constraints before the application applies the configuration. Shared configuration should provide an operable baseline; profile-specific or application-specific configuration should override it only when there is a specific, tested reason.
 
-## 1. Vì sao giá trị mặc định và đơn vị quan trọng?
+## 1. Why Do Default Values and Units Matter?
 
-Giả sử hai ứng dụng cùng đọc key `client.timeout` nhưng một nhóm hiểu số `500` là mili giây, nhóm khác hiểu là giây. Một thay đổi tưởng như nhỏ có thể làm request timeout sau nửa giây hoặc sau hơn tám phút. Tương tự, `max-size: 10` không cho biết đó là 10 byte, 10 KB hay 10 MB.
+Suppose two applications both read the key `client.timeout`, but one team interprets `500` as milliseconds while the other interprets it as seconds. A seemingly minor change could make requests time out after half a second or after more than eight minutes. Likewise, `max-size: 10` does not say whether it means 10 bytes, 10 KB, or 10 MB.
 
-Giá trị mặc định giúp ứng dụng có hành vi dự đoán được khi người triển khai chưa khai báo một tham số tùy chọn. Đơn vị rõ ràng giúp người viết cấu hình, người review và chương trình cùng hiểu một ý nghĩa. Hai nguyên tắc này cần đi cùng nhau:
+Default values give an application predictable behavior when deployers omit an optional parameter. Explicit units ensure configuration authors, reviewers, and programs share the exact same interpretation. These two principles go together:
 
-- Mặc định phải có giới hạn và phù hợp với hành vi an toàn của tính năng.
-- Đơn vị phải thể hiện rõ trong tên key hoặc giá trị, và kiểu dữ liệu trong Java cần phản ánh đúng đại lượng đó.
-- Tham số bắt buộc cho bảo mật hoặc kết nối quan trọng phải được kiểm tra khi khởi động; không tự thay bằng một giá trị dễ dãi chỉ để ứng dụng chạy tiếp.
+- Defaults must be bounded and aligned with safe feature behavior.
+- Units must appear clearly in the key name or value, and the Java data type must accurately reflect that quantity.
+- Mandatory parameters for security or critical connections must be validated at startup; never substitute a permissive placeholder just to let the application keep running.
 
-Không có một bộ giá trị mặc định phù hợp cho mọi dịch vụ. Các con số trong bài là baseline minh họa để bắt đầu thiết kế; cần điều chỉnh theo SLA, lưu lượng, giới hạn tài nguyên và kết quả kiểm thử tải của hệ thống.
+No single set of default values fits every service. The numbers in this lesson are illustrative baselines to start designing from; adjust them according to your system's SLAs, traffic, resource limits, and load-test results.
 
-## 2. Đặt baseline trong kho cấu hình
+## 2. Establishing a Baseline in the Configuration Repository
 
-Với Spring Cloud Config dùng Git, có thể đặt các giá trị dùng chung trong `application.yml`, sau đó chỉ ghi đè phần cần thiết ở cấu hình theo môi trường hoặc theo ứng dụng.
+With Spring Cloud Config backed by Git, you can place shared values in `application.yml` and override only what is needed in environment-specific or application-specific configuration.
 
-Ví dụ cấu trúc repository:
+Example repository structure:
 
 ```text
 config-repo/
@@ -31,17 +31,17 @@ config-repo/
 └── order-service-prod.yml
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `application.yml`: baseline dùng chung cho các ứng dụng.
-- `application-dev.yml`: giá trị phù hợp với môi trường phát triển.
-- `application-prod.yml`: giá trị chung đã được duyệt cho production.
-- `order-service.yml`: tham số riêng của `order-service`.
-- `order-service-prod.yml`: phần ghi đè chỉ dành cho `order-service` ở production.
+- `application.yml`: shared baseline for applications.
+- `application-dev.yml`: values suited for the development environment.
+- `application-prod.yml`: approved shared values for production.
+- `order-service.yml`: parameters specific to `order-service`.
+- `order-service-prod.yml`: overrides exclusively for `order-service` in production.
 
-Đặt key có cùng ý nghĩa tại cùng một vị trí logic trong các tệp. Không tạo các tên như `timeout`, `timeoutValue`, `request-time` ở những ứng dụng khác nhau nếu chúng thực sự biểu diễn cùng một loại thời gian. Quy ước thống nhất giúp có thể so sánh, rà soát và tự động kiểm tra cấu hình.
+Place keys with the same meaning at the same logical path across files. Do not invent names like `timeout`, `timeoutValue`, and `request-time` across different applications when they represent the same kind of duration. A consistent convention enables comparison, auditing, and automated configuration checks.
 
-Ví dụ baseline trong `application.yml`:
+Example baseline in `application.yml`:
 
 ```yaml
 app:
@@ -60,26 +60,26 @@ app:
     bulk-import-enabled: false
 ```
 
-Các key được đặt tên theo ý nghĩa: timeout là thời lượng, `max-connections` là số lượng kết nối, `max-request-size` là kích thước dữ liệu và `bulk-import-enabled` là cờ bật/tắt. Giá trị mặc định giới hạn kết nối, request size và số lần retry; tính năng có thể tạo tải lớn được tắt cho đến khi có quyết định bật rõ ràng.
+The keys are named by meaning: timeouts are durations, `max-connections` is a connection count, `max-request-size` is a data size, and `bulk-import-enabled` is an on/off flag. Defaults cap connections, request size, and retry attempts; a feature capable of generating heavy load stays disabled until explicitly enabled.
 
-## 3. Thế nào là một giá trị mặc định an toàn?
+## 3. What Makes a Default Value Safe?
 
-Giá trị an toàn phụ thuộc vào tác động khi tham số được dùng. Hãy xem xét hậu quả của giá trị đó khi ứng dụng gặp lỗi, khi tải tăng và khi hệ thống phụ thuộc không phản hồi.
+Whether a value is safe depends on its impact when used. Consider the consequences of that value when the application encounters errors, when traffic spikes, and when downstream dependencies become unresponsive.
 
-### 3.1. Đặt giới hạn thay vì vô hạn
+### 3.1. Set Finite Bounds Instead of Unbounded Values
 
-Các tham số tài nguyên nên có giới hạn hữu hạn:
+Resource parameters should have finite limits:
 
-- Timeout kết nối và timeout đọc cần có giá trị hữu hạn để request không chờ mãi.
-- Connection pool cần giới hạn số kết nối để tránh tạo tải không kiểm soát lên database hoặc dịch vụ bên ngoài.
-- Kích thước request, upload và message cần có giới hạn để tránh tiêu thụ bộ nhớ quá mức.
-- Retry cần giới hạn số lần thử và khoảng chờ; retry vô hạn có thể làm hệ thống phụ thuộc quá tải nặng hơn.
+- Connection and read timeouts must be finite so requests do not hang indefinitely.
+- Connection pools must cap connection counts to avoid generating uncontrolled load on databases or external services.
+- Request, upload, and message sizes must be bounded to prevent excessive memory consumption.
+- Retries must cap attempt counts and wait intervals; unbounded retries can worsen overload on downstream dependencies.
 
-Không dùng `0`, số âm hoặc giá trị rất lớn nếu thư viện hiểu chúng là vô hạn, tắt timeout hoặc bỏ giới hạn. Ý nghĩa của `0` khác nhau giữa các thư viện; phải kiểm tra tài liệu của thành phần sử dụng trước khi chọn giá trị này.
+Do not use `0`, negative numbers, or huge values if a library interprets them as infinite, disabling timeouts, or removing limits. The meaning of `0` varies across libraries; check the documentation of the underlying component before choosing it.
 
-### 3.2. Chọn mặc định theo hướng an toàn khi chưa có quyết định
+### 3.2. Default Toward Safety When No Decision Has Been Made
 
-Với các tính năng có thể phát sinh chi phí, thay đổi dữ liệu hoặc mở rộng bề mặt truy cập, trạng thái mặc định thường nên là tắt hoặc hạn chế. Ví dụ:
+For features that incur cost, mutate data, or expand access surface area, the default state should generally be disabled or restricted. For example:
 
 ```yaml
 app:
@@ -91,30 +91,30 @@ app:
     allow-anonymous: false
 ```
 
-Đây là các key do ứng dụng định nghĩa; chúng chỉ có hiệu lực khi mã nguồn bind và thực thi chúng. `allow-anonymous: false` thể hiện lựa chọn mặc định yêu cầu xác thực. Không được coi việc đặt key trong Git là đủ để bảo vệ endpoint nếu security configuration không sử dụng key đó.
+These are application-defined keys; they only take effect when source code binds and enforces them. `allow-anonymous: false` expresses a default choice requiring authentication. Never treat setting a key in Git as sufficient to protect an endpoint if security configuration does not actually consult that key.
 
-Không dùng giá trị mặc định yếu cho thông tin bảo mật như mật khẩu, signing key, token, hoặc danh sách quyền. Bí mật phải được cấp từ secret manager hoặc cơ chế bảo mật tương ứng. Nếu thiếu một bí mật bắt buộc, ứng dụng nên báo lỗi rõ ràng thay vì dùng chuỗi rỗng, mật khẩu mẫu hoặc credential mặc định.
+Do not use weak defaults for security settings such as passwords, signing keys, tokens, or permission lists. Secrets must come from a secret manager or equivalent security mechanism. If a required secret is missing, the application should fail clearly rather than falling back to an empty string, sample password, or default credential.
 
-### 3.3. Phân biệt mặc định với cấu hình bắt buộc
+### 3.3. Distinguish Defaults from Required Configuration
 
-Một tham số tùy chọn có thể có mặc định hợp lý, chẳng hạn kích thước request tối đa. Một tham số bắt buộc để xác thực hoặc kết nối tới hệ thống quan trọng có thể không có mặc định an toàn. Cần phân loại rõ:
+An optional parameter can have a sensible default, such as maximum request size. A required parameter for authenticating or connecting to a critical system may have no safe default. Classify them explicitly:
 
-| Loại tham số | Cách xử lý khi thiếu | Ví dụ |
+| Parameter Category | Handling When Missing | Example |
 |---|---|---|
-| Tùy chọn, có thể hoạt động an toàn với baseline | Dùng mặc định hữu hạn | `read-timeout: 3s` |
-| Bắt buộc theo môi trường | Kiểm tra và dừng khởi động nếu thiếu | URL database production, issuer xác thực |
-| Bí mật | Lấy từ secret manager; lỗi nếu thiếu | Password, private key, API token |
-| Tính năng rủi ro cao | Mặc định tắt, chỉ bật qua thay đổi được duyệt | Bulk import, thao tác ghi hàng loạt |
+| Optional, safe to operate with baseline | Use a finite default | `read-timeout: 3s` |
+| Required per environment | Validate and halt startup if missing | Production database URL, auth issuer |
+| Secrets | Fetch from secret manager; fail if missing | Password, private key, API token |
+| High-risk features | Disabled by default; enabled only via approved change | Bulk import, batch write operations |
 
-Nếu client dùng `optional:configserver:`, ứng dụng có thể khởi động khi Config Server không truy cập được. Chỉ dùng cách này khi các giá trị mặc định trong ứng dụng đủ để hoạt động an toàn và không bỏ qua tham số bắt buộc. Nếu cấu hình từ xa là điều kiện bắt buộc để kết nối hoặc bảo vệ dịch vụ, hãy để ứng dụng thất bại sớm khi không nạp được cấu hình.
+If a client uses `optional:configserver:`, the application can start up even when Config Server is unreachable. Use this only when in-application defaults suffice for safe operation and no required parameter is skipped. If remote configuration is mandatory for connecting or securing the service, let the application fail fast when it cannot load configuration.
 
-## 4. Ghi rõ đơn vị của tham số
+## 4. Explicitly Specifying Parameter Units
 
-Có hai cách phổ biến để tránh nhập nhằng: dùng kiểu dữ liệu có đơn vị và hậu tố trong giá trị, hoặc ghi đơn vị trong tên key khi buộc phải dùng số nguyên.
+There are two common ways to eliminate ambiguity: use unit-aware data types with suffixes in values, or embed the unit in the key name when an integer is required.
 
-### 4.1. Thời lượng: dùng hậu tố `ms`, `s`, `m`, `h`
+### 4.1. Durations: Use `ms`, `s`, `m`, `h` Suffixes
 
-Spring Boot có thể bind chuỗi thời lượng vào `java.time.Duration`. Ví dụ:
+Spring Boot can bind duration strings to `java.time.Duration`. For example:
 
 ```yaml
 app:
@@ -126,11 +126,11 @@ app:
     max-backoff: 2s
 ```
 
-Các giá trị này biểu diễn rõ mili giây và giây. Tránh cấu hình `timeout: 500` nếu không có quy ước đơn vị đi kèm. Khi cần dùng số nguyên theo mili giây, đặt tên key như `connect-timeout-ms: 500` và bind thành kiểu số nguyên có tên rõ ràng.
+These values explicitly indicate milliseconds and seconds. Avoid configuring `timeout: 500` without an accompanying unit convention. When an integer in milliseconds is needed, name the key clearly such as `connect-timeout-ms: 500` and bind it to an appropriately named integer field.
 
-### 4.2. Kích thước: dùng hậu tố và kiểu `DataSize`
+### 4.2. Sizes: Use Suffixes and the `DataSize` Type
 
-Với kích thước request, file hoặc buffer, có thể dùng các giá trị như `2MB`, `512KB` và bind vào `org.springframework.util.unit.DataSize`:
+For request, file, or buffer sizes, you can use values such as `2MB`, `512KB` and bind them to `org.springframework.util.unit.DataSize`:
 
 ```yaml
 app:
@@ -139,11 +139,11 @@ app:
     upload-chunk-size: 512KB
 ```
 
-Nếu một API hoặc thư viện chỉ nhận số byte, dùng key `max-request-size-bytes` và ghi rõ giá trị đã quy đổi. Không để `max-request-size: 2` rồi dựa vào việc người đọc tự đoán đơn vị.
+If an API or library only accepts byte counts, use a key like `max-request-size-bytes` and state the converted value clearly. Never write `max-request-size: 2` and rely on readers guessing the unit.
 
-### 4.3. Số lượng, tốc độ và tỷ lệ
+### 4.3. Counts, Rates, and Ratios
 
-Không phải tham số nào cũng là thời lượng hay kích thước. Với số lượng, tên key nên nói rõ đó là số phần tử hoặc kết nối:
+Not every parameter is a duration or size. For counts, the key name should make clear that it counts items or connections:
 
 ```yaml
 app:
@@ -157,27 +157,27 @@ app:
     hit-ratio-threshold: 0.85
 ```
 
-`requests-per-second` nêu rõ tốc độ theo số request mỗi giây. `hit-ratio-threshold` dùng tỷ lệ từ `0` đến `1`; cần ghi rõ quy ước này trong tài liệu hoặc đổi tên thành `hit-ratio-percent` nếu muốn lưu giá trị từ `0` đến `100`. Tránh trộn hai quy ước trong các ứng dụng.
+`requests-per-second` states the rate in requests per second. `hit-ratio-threshold` uses a ratio from `0` to `1`; document this convention explicitly or rename it to `hit-ratio-percent` if storing values from `0` to `100`. Avoid mixing both conventions across applications.
 
-Với tiền tệ, luôn xác định đơn vị tiền tệ bằng trường riêng hoặc mã ISO như `VND`, `USD`; không lưu một số tiền đơn lẻ mà không cho biết loại tiền. Với thời điểm lịch, xác định múi giờ hoặc dùng UTC để tránh diễn giải khác nhau giữa các môi trường.
+For monetary amounts, always specify the currency using a separate field or an ISO code such as `VND`, `USD`; never store a bare monetary number without indicating the currency. For calendar timestamps, specify the time zone or use UTC to prevent differing interpretations across environments.
 
-### 4.4. Chọn kiểu dữ liệu Java tương ứng
+### 4.4. Choosing the Matching Java Data Type
 
-Khi bind cấu hình, chọn kiểu dữ liệu phản ánh đúng đại lượng:
+When binding configuration, select a Java type that accurately models the quantity:
 
-| Đại lượng | Kiểu Java gợi ý | Ví dụ giá trị cấu hình |
+| Quantity | Suggested Java Type | Example Configuration Value |
 |---|---|---|
-| Thời lượng | `java.time.Duration` | `500ms`, `3s`, `2m` |
-| Kích thước dữ liệu | `org.springframework.util.unit.DataSize` | `512KB`, `2MB` |
-| Số kết nối, số lần retry | `int` hoặc `long` | `50`, `2` |
-| Tỷ lệ | `BigDecimal` hoặc `double` theo yêu cầu | `0.85` hoặc `85` nếu key ghi rõ percent |
-| Bật/tắt tính năng | `boolean` | `true`, `false` |
+| Duration | `java.time.Duration` | `500ms`, `3s`, `2m` |
+| Data size | `org.springframework.util.unit.DataSize` | `512KB`, `2MB` |
+| Connection count, retry count | `int` or `long` | `50`, `2` |
+| Ratio | `BigDecimal` or `double` as required | `0.85`, or `85` if key states percent |
+| Feature toggle | `boolean` | `true`, `false` |
 
-Không nên bind một thời lượng vào `long` rồi để mọi nơi tự hiểu đơn vị. Nếu dùng `long`, hãy quy định đơn vị ngay trong tên thuộc tính, ví dụ `readTimeoutMs` hoặc `read-timeout-ms`.
+Do not bind a duration to `long` and leave everyone to guess the unit. If using `long`, encode the unit directly in the property name, such as `readTimeoutMs` or `read-timeout-ms`.
 
-## 5. Bind và xác thực cấu hình bằng `@ConfigurationProperties`
+## 5. Binding and Validating Configuration with `@ConfigurationProperties`
 
-`@ConfigurationProperties` gom các key liên quan vào một đối tượng có kiểu dữ liệu. Ví dụ record sau nhận các tham số trong nhóm `app.http`:
+`@ConfigurationProperties` groups related keys into a typed object. The following record binds parameters under `app.http`:
 
 ```java
 import java.time.Duration;
@@ -200,7 +200,7 @@ public record HttpProperties(
 }
 ```
 
-Đăng ký properties scan ở lớp ứng dụng:
+Register properties scanning on the application class:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -217,15 +217,15 @@ public class OrderServiceApplication {
 }
 ```
 
-Để validation được kích hoạt, project cần có Jakarta Bean Validation implementation, thường được thêm qua `spring-boot-starter-validation`. Các ràng buộc `@NotNull`, `@Min` và `@Max` giúp ứng dụng từ chối cấu hình thiếu hoặc vượt giới hạn ngay khi khởi động. Có thể bổ sung kiểm tra quan hệ giữa các giá trị, ví dụ `max-backoff` phải lớn hơn hoặc bằng `initial-backoff`.
+For validation to activate, the project needs a Jakarta Bean Validation implementation, typically added via `spring-boot-starter-validation`. Constraints like `@NotNull`, `@Min`, and `@Max` allow the application to reject missing or out-of-bounds configuration immediately at startup. You can add cross-field validation too—for example, requiring `max-backoff` to be greater than or equal to `initial-backoff`.
 
-Record trên coi các trường là bắt buộc: repository cần cung cấp đủ key. Với tham số tùy chọn, có thể đặt giá trị mặc định trong class cấu hình bằng field initializer hoặc dùng `@DefaultValue` trên constructor binding ở phiên bản Spring Boot hỗ trợ. Dù dùng cách nào, cần có một nguồn xác định duy nhất cho giá trị baseline và kiểm tra rằng fallback trong binary không lệch khỏi baseline trong Git.
+The record above treats its fields as required: the repository must supply all keys. For optional parameters, you can define defaults in the configuration class via field initializers or `@DefaultValue` on constructor binding in supported Spring Boot versions. Whichever mechanism you use, maintain a single authoritative source for baseline values and ensure fallbacks inside the binary do not drift from the baseline in Git.
 
-## 6. Ghi đè theo profile mà vẫn giữ baseline
+## 6. Overriding by Profile While Preserving the Baseline
 
-Các môi trường có tải và giới hạn khác nhau có thể cần giá trị riêng. Hãy bắt đầu từ baseline chung rồi chỉ ghi đè các key thực sự cần thay đổi.
+Environments with different loads and limits may need distinct values. Start from the shared baseline and override only the keys that genuinely need to change.
 
-Ví dụ `application-prod.yml` tăng giới hạn kết nối sau khi đã kiểm thử tải:
+Example `application-prod.yml` raising the connection limit after load testing:
 
 ```yaml
 app:
@@ -234,7 +234,7 @@ app:
     max-request-size: 2MB
 ```
 
-Ví dụ `order-service-prod.yml` điều chỉnh thời gian đọc vì dịch vụ phụ thuộc có độ trễ cao hơn:
+Example `order-service-prod.yml` adjusting read timeout because a downstream dependency has higher latency:
 
 ```yaml
 app:
@@ -242,13 +242,13 @@ app:
     read-timeout: 5s
 ```
 
-Không sao chép toàn bộ `application.yml` vào từng tệp profile. Khi baseline được cải thiện, các profile kế thừa sẽ nhận thay đổi mà không phải cập nhật nhiều bản sao. Chỉ ghi đè khi có dữ liệu vận hành hoặc yêu cầu môi trường chứng minh cần thiết.
+Do not copy the entire `application.yml` into each profile file. When the baseline improves, inheriting profiles receive the improvement without updating multiple duplicates. Override only when operational data or environment requirements prove it is necessary.
 
-Khi nhiều property source cùng khai báo một key, thứ tự ưu tiên quyết định giá trị cuối cùng. Biến môi trường, JVM system property, command-line argument và chính sách override của Spring Cloud Config cũng có thể tác động đến giá trị hiệu lực. Vì vậy, hãy kiểm tra Environment và `PropertySource` thực tế của client khi cần xác nhận, không chỉ đọc một tệp YAML.
+When multiple property sources declare the same key, precedence order determines the final value. Environment variables, JVM system properties, command-line arguments, and Spring Cloud Config override policies can also affect the effective value. Therefore, inspect the client's actual Environment and `PropertySource` list when confirming values, rather than reading a single YAML file.
 
-## 7. Ví dụ đầy đủ: timeout và retry có giới hạn
+## 7. Complete Example: Bounded Timeouts and Retries
 
-Một cấu hình HTTP client có thể được tổ chức như sau:
+An HTTP client configuration can be structured as follows:
 
 ```yaml
 # application.yml
@@ -264,50 +264,50 @@ app:
     max-backoff: 2s
 ```
 
-Ý nghĩa vận hành:
+Operational meaning:
 
-- Kết nối mới phải hoàn tất trong khoảng thời gian hữu hạn.
-- Một lần đọc response có giới hạn thời gian riêng.
-- Pool không mở số lượng kết nối vô hạn.
-- Request lớn hơn giới hạn phải bị từ chối hoặc xử lý theo chính sách upload riêng.
-- Retry có số lần tối đa và thời gian chờ có trần.
+- New connections must complete within a finite duration.
+- Reading a response has its own bounded timeout.
+- The pool cannot open an unbounded number of connections.
+- Requests larger than the limit must be rejected or handled by a dedicated upload policy.
+- Retries have a maximum attempt count and a capped backoff duration.
 
-Retry chỉ nên áp dụng cho thao tác có thể thử lại an toàn, thường là request idempotent hoặc có idempotency key. Không retry mù quáng các thao tác ghi tiền, tạo đơn hàng hoặc thanh toán vì có thể tạo tác dụng phụ trùng lặp. Khi dịch vụ phụ thuộc đang quá tải, retry dồn dập còn có thể làm sự cố lan rộng; nên kết hợp backoff, jitter và circuit breaker theo đặc điểm hệ thống.
+Retries should apply only to operations safe to retry—typically idempotent requests or requests carrying an idempotency key. Never blindly retry balance debits, order creation, or payments, as that can cause duplicate side effects. When a downstream service is overloaded, aggressive retries can amplify cascading failures; combine backoff, jitter, and circuit breakers suited to your system characteristics.
 
-## 8. Xử lý khi cấu hình từ xa thiếu hoặc không truy cập được
+## 8. Handling Missing or Unreachable Remote Configuration
 
-Thiết kế giá trị mặc định cần tính đến thời điểm Config Client không lấy được cấu hình từ Config Server:
+Default value design must account for moments when a Config Client cannot retrieve configuration from Config Server:
 
-- Nếu mọi giá trị cần thiết đã có fallback an toàn trong ứng dụng, có thể cân nhắc `optional:configserver:` cho môi trường phù hợp.
-- Nếu thiếu cấu hình sẽ khiến xác thực, kết nối database hoặc định tuyến sai, hãy coi remote config là bắt buộc và để ứng dụng dừng khởi động.
-- Không dùng giá trị mặc định để che giấu lỗi cú pháp, sai profile, sai label hoặc thiếu secret.
-- Ghi log lỗi theo key và nguồn cấu hình ở mức đủ chẩn đoán; không in giá trị bí mật.
+- If every necessary setting has a safe in-application fallback, you may consider `optional:configserver:` for suitable environments.
+- If missing configuration would break authentication, database connectivity, or routing, treat remote config as mandatory and let the application halt startup.
+- Do not use default values to mask syntax errors, wrong profiles, wrong labels, or missing secrets.
+- Log errors by key and configuration source with enough detail for diagnosis; never print secret values.
 
-Ví dụ: nếu `app.http.read-timeout` có mặc định `3s`, client vẫn có thể phục vụ an toàn khi thiếu override theo môi trường. Nhưng nếu `security.jwt.issuer-uri` bắt buộc cho xác minh token, không nên thay bằng một issuer giả hoặc tắt xác minh để ứng dụng tiếp tục chạy.
+For example, if `app.http.read-timeout` defaults to `3s`, the client can still serve safely if an environment override is missing. However, if `security.jwt.issuer-uri` is mandatory for token verification, never substitute a dummy issuer or disable verification just to keep the application running.
 
-## 9. Quy trình review thay đổi giá trị mặc định
+## 9. Review Workflow for Default Value Changes
 
-Trước khi merge một thay đổi vào kho cấu hình, reviewer nên kiểm tra:
+Before merging a change into the configuration repository, reviewers should check:
 
-1. **Ý nghĩa và đơn vị:** tên key, giá trị và kiểu Java cùng biểu diễn một đại lượng; không dùng số không có đơn vị cho thời lượng hoặc kích thước.
-2. **Giới hạn:** timeout, số lần retry, số kết nối và kích thước payload có giới hạn hữu hạn, hợp lý.
-3. **Hành vi khi thiếu:** phân biệt tham số tùy chọn, tham số bắt buộc và secret; không fallback sang giá trị yếu.
-4. **Phạm vi ảnh hưởng:** xác định thay đổi nằm ở `application.yml`, profile hay ứng dụng cụ thể; kiểm tra các client khác có kế thừa key đó không.
-5. **Tương thích:** xác minh mã nguồn đang bind key và kiểu dữ liệu tương ứng; kiểm tra thư viện sử dụng tham số có cùng đơn vị hay không.
-6. **Kiểm thử:** kiểm tra cấu hình trong từng profile, validation khi thiếu/vượt giới hạn và hành vi dưới tải.
-7. **Truy vết và rollback:** ghi nhận commit/label được phát hành và biết cách quay về phiên bản trước.
+1. **Meaning and units:** key name, value, and Java type represent the same quantity; no unitless numbers for durations or sizes.
+2. **Bounds:** timeouts, retry counts, connection counts, and payload sizes have finite, reasonable limits.
+3. **Behavior when missing:** distinguish optional parameters, required parameters, and secrets; never fall back to weak values.
+4. **Impact scope:** identify whether the change is in `application.yml`, a profile file, or an application-specific file; check whether other clients inherit that key.
+5. **Compatibility:** verify source code binds the corresponding key and data type; check whether the consuming library expects the same unit.
+6. **Testing:** verify configuration across each profile, validation on missing/out-of-bounds values, and behavior under load.
+7. **Traceability and rollback:** record the released commit/label and know how to revert to the previous version.
 
-Không đưa mật khẩu, token, private key hoặc certificate private vào Git. Các giá trị bảo mật phải được lấy từ secret manager và có quyền truy cập tối thiểu. Repository cấu hình cần review tương tự mã nguồn vì một giá trị sai có thể làm thay đổi hành vi của nhiều ứng dụng mà không cần build artifact mới.
+Never put passwords, tokens, private keys, or private certificates in Git. Security values must come from a secret manager with least-privilege access. Configuration repositories require source-code-level reviews because a single bad value can alter the behavior of multiple applications without building a new artifact.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-- **`timeout: 500`:** không biết đơn vị; đổi thành `timeout: 500ms` hoặc `timeout-ms: 500`.
-- **`max-size: 10`:** không rõ byte hay MB; dùng `max-request-size: 10MB` hoặc `max-request-size-bytes`.
-- **Retry không giới hạn:** có thể làm hệ thống phụ thuộc quá tải; giới hạn số lần và backoff.
-- **Dùng `0` để biểu thị mặc định:** thư viện có thể hiểu là vô hạn hoặc tắt tính năng; đọc tài liệu và chọn giá trị tường minh.
-- **Cấu hình bắt buộc có fallback yếu:** có thể khiến dịch vụ khởi động trong trạng thái không an toàn; xác thực và dừng sớm khi thiếu.
-- **Sao chép toàn bộ baseline vào từng profile:** tạo nhiều bản sao dễ lệch nhau; chỉ ghi đè phần khác biệt.
-- **Không kiểm tra kiểu bind:** YAML có giá trị nhưng ứng dụng không dùng được hoặc diễn giải sai; dùng `@ConfigurationProperties` và validation.
-- **Cho rằng Git là giá trị cuối cùng:** property source khác có thể ghi đè; kiểm tra Environment thực tế.
+- **`timeout: 500`:** unit unknown; change to `timeout: 500ms` or `timeout-ms: 500`.
+- **`max-size: 10`:** unclear whether bytes or MB; use `max-request-size: 10MB` or `max-request-size-bytes`.
+- **Unbounded retries:** can overload downstream systems; cap attempt count and backoff.
+- **Using `0` to mean default:** a library might interpret it as infinite or disabled; read documentation and choose an explicit value.
+- **Weak fallbacks for required configuration:** can let services start in an unsafe state; validate and fail fast when missing.
+- **Copying the entire baseline into every profile:** creates multiple copies that easily drift; override only differences.
+- **Not testing binding types:** YAML has a value, yet the application ignores or misinterprets it; use `@ConfigurationProperties` and validation.
+- **Assuming Git holds the final value:** another property source may override it; inspect the actual client Environment.
 
-Một kho cấu hình tốt giúp người vận hành hiểu ngay mỗi tham số kiểm soát điều gì, được đo bằng đơn vị nào, có giới hạn ra sao và hành vi nào xảy ra khi thiếu. Với Spring Cloud Config, baseline dùng chung, override theo profile có kiểm soát và validation ở Config Client tạo nên cấu hình dễ review, dễ truy vết và an toàn hơn khi phân phối đến nhiều ứng dụng Spring Boot.
+A well-designed configuration repository lets operators immediately understand what each parameter controls, what unit it is measured in, what limits apply, and what happens when it is missing. With Spring Cloud Config, a shared baseline, controlled profile overrides, and Config Client validation yield configuration that is easier to review, easier to trace, and safer to distribute across multiple Spring Boot applications.

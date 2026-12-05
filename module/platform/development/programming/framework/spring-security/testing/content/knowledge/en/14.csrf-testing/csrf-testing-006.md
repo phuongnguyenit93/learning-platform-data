@@ -1,60 +1,60 @@
-# Kết hợp CSRF với người dùng có và không có quyền
+# Combining CSRF with Authorized and Unauthorized Users
 
-Khi kiểm thử CSRF, mã trạng thái `403 Forbidden` có thể xuất hiện vì nhiều lý do: request thiếu CSRF token, token không hợp lệ, hoặc người dùng đã đăng nhập nhưng không có quyền thực hiện thao tác. Để đọc đúng kết quả, cần kiểm tra **CSRF và phân quyền như hai lớp bảo vệ độc lập**, đồng thời giữ danh tính người dùng ổn định giữa các ca thử.
+When testing CSRF, a `403 Forbidden` status code can occur for several reasons: the request is missing a CSRF token, the token is invalid, or the user is authenticated but lacks permission to perform the operation. To interpret results accurately, you must test **CSRF and authorization as two independent security layers**, while keeping the user identity stable across test cases.
 
-Trong **Spring Security Testing**, `@WithMockUser` giúp thiết lập người dùng và quyền trong `SecurityContext` của test Servlet; `@WithAnonymousUser` mô phỏng người dùng chưa đăng nhập. Kết hợp chúng với `csrf()` của MockMvc sẽ cho thấy request bị chặn ở lớp nào và vì sao. Với ứng dụng Reactive, `WebTestClient` dùng mutator riêng để mô phỏng user và CSRF.
+In **Spring Security Testing**, `@WithMockUser` configures the user and authorities in the Servlet test's `SecurityContext`; `@WithAnonymousUser` simulates an unauthenticated user. Combining them with MockMvc's `csrf()` reveals which layer blocked the request and why. For Reactive applications, `WebTestClient` uses separate mutators to simulate users and CSRF.
 
-## 1. CSRF token không cấp quyền cho người dùng
+## 1. A CSRF token does not grant user permissions
 
-CSRF bảo vệ ứng dụng khỏi request thay đổi trạng thái được trình duyệt gửi kèm thông tin xác thực ngoài ý muốn. Token CSRF chứng minh request có giá trị token phù hợp với ngữ cảnh server mong đợi. Nó **không xác nhận người dùng có quyền nghiệp vụ**.
+CSRF protects the application from state-changing requests sent by a browser alongside unintended credentials. A CSRF token proves the request carries a token value matching the server's expected context. It **does not confirm that the user has business permissions**.
 
-Phân quyền (authorization) trả lời một câu hỏi khác: danh tính hiện tại có role, authority hoặc scope được yêu cầu cho endpoint hay không? Ví dụ:
+Authorization answers a different question: does the current identity have the role, authority, or scope required by the endpoint? For example:
 
-- Người dùng `EDITOR` có CSRF token hợp lệ: có thể được phép tạo báo cáo.
-- Người dùng `VIEWER` có CSRF token hợp lệ: CSRF được chấp nhận, nhưng phân quyền vẫn từ chối nếu endpoint yêu cầu `EDITOR`.
-- Người dùng `VIEWER` không có token: request có thể bị từ chối ngay ở CSRF trước khi quy tắc role được xét.
-- Người dùng chưa đăng nhập có token hợp lệ: request đi qua bước CSRF, nhưng vẫn cần xác thực; với HTTP Basic, kết quả thường là `401 Unauthorized`.
+- An `EDITOR` user with a valid CSRF token: may be allowed to create reports.
+- A `VIEWER` user with a valid CSRF token: CSRF passes, but authorization still rejects the request if the endpoint requires `EDITOR`.
+- A `VIEWER` user without a token: the request can be rejected immediately at CSRF before role rules are evaluated.
+- An unauthenticated user with a valid token: the request passes the CSRF step, but still needs authentication; with HTTP Basic, the result is typically `401 Unauthorized`.
 
-Vì vậy, không thể kết luận “user không có quyền” chỉ từ một response `403`. Cần thử lại **cùng user, cùng method, cùng URL và cùng dữ liệu nhưng thêm token hợp lệ** để tách nhánh CSRF khỏi nhánh phân quyền.
+Therefore, you cannot conclude "the user lacks permission" from a single `403` response. You must re-test with **the same user, method, URL, and payload, adding a valid token** to separate the CSRF branch from the authorization branch.
 
-## 2. Thứ tự xử lý giải thích vì sao hai lỗi có thể cùng trả 403
+## 2. Processing order explains why two errors can both return 403
 
-Trong chuỗi filter Servlet tiêu chuẩn của Spring Security, `CsrfFilter` kiểm tra request trước khi quy tắc phân quyền ở `AuthorizationFilter` được thực thi. Nếu request thuộc diện cần CSRF mà token thiếu hoặc sai, bộ lọc CSRF từ chối request. Khi token hợp lệ, request mới tiếp tục đến các bước xác thực/phân quyền tiếp theo.
+In Spring Security's standard Servlet filter chain, `CsrfFilter` checks the request before authorization rules in `AuthorizationFilter` are enforced. If a request requires CSRF and the token is missing or invalid, the CSRF filter rejects it. Only when the token is valid does the request continue to subsequent authentication/authorization steps.
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Nạp SecurityContext nếu đã có]
-    B --> C{Request cần CSRF?}
-    C -- Không --> E[Authentication nếu cần]
-    C -- Có --> D{CSRF token hợp lệ?}
-    D -- Không --> X[CSRF từ chối: thường 403]
-    D -- Có --> E
-    E --> F{User đã đăng nhập?}
-    F -- Không --> Y[Authentication entry point: 401 hoặc redirect]
-    F -- Có --> G{Có role/authority cần thiết?}
-    G -- Không --> Z[Authorization từ chối: thường 403]
-    G -- Có --> H[Controller và nghiệp vụ]
+    A[HTTP request] --> B[Load SecurityContext if present]
+    B --> C{Request requires CSRF?}
+    C -- No --> E[Authentication if needed]
+    C -- Yes --> D{CSRF token valid?}
+    D -- No --> X[CSRF rejects: typically 403]
+    D -- Yes --> E
+    E --> F{User authenticated?}
+    F -- No --> Y[Authentication entry point: 401 or redirect]
+    F -- Yes --> G{Has required role/authority?}
+    G -- No --> Z[Authorization rejects: typically 403]
+    G -- Yes --> H[Controller and business logic]
 ```
 
-Sơ đồ khái quát việc nạp `SecurityContext`, kiểm tra CSRF rồi đi tiếp tới xác thực/phân quyền. Trong filter chain tiêu chuẩn, `CsrfFilter` chạy trước `AuthorizationFilter`; cơ chế xác thực như HTTP Basic có thể được thực hiện ở filter phía sau CSRF. `@WithMockUser` thiết lập context cho test trước khi request được thực thi. Ứng dụng có thể thay đổi entry point, access denied handler, matcher, filter hoặc nhiều `SecurityFilterChain`; khi đó response cụ thể phụ thuộc cấu hình đang chạy.
+The diagram outlines loading `SecurityContext`, checking CSRF, and proceeding to authentication/authorization. In the standard filter chain, `CsrfFilter` runs before `AuthorizationFilter`; authentication mechanisms like HTTP Basic may execute in filters after CSRF. `@WithMockUser` populates the test context before the request runs. Applications can customize entry points, access denied handlers, matchers, filters, or multiple `SecurityFilterChain` beans; in those cases, the exact response depends on the running configuration.
 
-Với request `POST` cần CSRF, một số kết quả thường gặp:
+For a `POST` request requiring CSRF, common outcomes include:
 
-| Danh tính | CSRF token | Lớp quyết định kết quả | Kết quả điển hình với HTTP Basic |
+| Identity | CSRF token | Deciding layer | Typical outcome with HTTP Basic |
 | --- | --- | --- | --- |
-| EDITOR, đủ quyền | Thiếu | CSRF | `403` |
-| EDITOR, đủ quyền | Sai | CSRF | `403` |
-| EDITOR, đủ quyền | Hợp lệ | Controller | Thành công, ví dụ `204` |
-| VIEWER, thiếu quyền | Thiếu | CSRF trước phân quyền | `403` |
-| VIEWER, thiếu quyền | Hợp lệ | Authorization | `403` |
-| Anonymous | Thiếu | CSRF | `403` |
-| Anonymous | Hợp lệ | Authentication | `401` với HTTP Basic; có thể redirect nếu dùng form login |
+| EDITOR, authorized | Missing | CSRF | `403` |
+| EDITOR, authorized | Invalid | CSRF | `403` |
+| EDITOR, authorized | Valid | Controller | Success, e.g. `204` |
+| VIEWER, unauthorized | Missing | CSRF before authorization | `403` |
+| VIEWER, unauthorized | Valid | Authorization | `403` |
+| Anonymous | Missing | CSRF | `403` |
+| Anonymous | Valid | Authentication | `401` with HTTP Basic; may redirect if using form login |
 
-Hai hàng của VIEWER đều có thể trả `403` nhưng ý nghĩa khác nhau. Chỉ khi so sánh request token hợp lệ mới biết user đã vượt qua CSRF nhưng không đủ quyền.
+Both rows for VIEWER can return `403`, yet their meanings differ. Only by comparing the valid-token request do you know the user passed CSRF but lacked permissions.
 
-## 3. Cấu hình ví dụ: chỉ EDITOR được tạo báo cáo
+## 3. Example configuration: only EDITOR can create reports
 
-Ví dụ dùng ứng dụng Servlet, CSRF bật và HTTP Basic để kết quả của người dùng anonymous dễ dự đoán:
+This example uses a Servlet application with CSRF enabled and HTTP Basic so anonymous user outcomes are predictable:
 
 ~~~java
 @Configuration
@@ -80,25 +80,25 @@ class ReportController {
 
     @PostMapping("/reports")
     ResponseEntity<Void> createReport() {
-        // Ví dụ minh họa: thao tác tạo báo cáo.
+        // Illustrative example: report creation operation.
         return ResponseEntity.noContent().build();
     }
 }
 ~~~
 
-Endpoint `POST /reports` yêu cầu role `EDITOR`. CSRF không bị tắt và không có matcher miễn trừ. Với HTTP Basic, request anonymous đi đến entry point sẽ nhận `401 Unauthorized` khi CSRF token hợp lệ.
+Endpoint `POST /reports` requires the `EDITOR` role. CSRF is not disabled and there are no exemption matchers. With HTTP Basic, an anonymous request reaching the entry point receives `401 Unauthorized` when the CSRF token is valid.
 
-Trong dự án thật, thay cấu hình và kết quả controller bằng chính sách của ứng dụng. Nếu dùng form login, anonymous có thể được chuyển hướng tới trang đăng nhập thay vì nhận `401`.
+In a real project, replace the configuration and controller outcome with your application's policies. If using form login, anonymous users may be redirected to the login page instead of receiving `401`.
 
-## 4. Thiết lập danh tính trong MockMvc
+## 4. Setting up identity in MockMvc
 
-Dependency kiểm thử cần có `spring-security-test`. Ví dụ dùng Spring Boot:
+Test dependencies must include `spring-security-test`. Example with Spring Boot:
 
 ~~~groovy
 testImplementation 'org.springframework.security:spring-security-test'
 ~~~
 
-MockMvc phải chạy qua filter bảo mật, thường bằng `@SpringBootTest` và `@AutoConfigureMockMvc`:
+MockMvc must run through security filters, typically via `@SpringBootTest` and `@AutoConfigureMockMvc`:
 
 ~~~java
 @SpringBootTest
@@ -110,20 +110,20 @@ class ReportSecurityTest {
 }
 ~~~
 
-Các annotation phổ biến:
+Common annotations:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 | --- | --- |
-| `@WithMockUser(username = "editor", roles = "EDITOR")` | Tạo user đã xác thực với authority `ROLE_EDITOR`. |
-| `@WithMockUser(username = "viewer", roles = "VIEWER")` | Tạo user đã xác thực nhưng chỉ có `ROLE_VIEWER`. |
-| `@WithMockUser(authorities = "reports:write")` | Tạo user với authority chính xác `reports:write`. |
-| `@WithAnonymousUser` | Thiết lập ngữ cảnh anonymous cho test. |
+| `@WithMockUser(username = "editor", roles = "EDITOR")` | Creates an authenticated user with authority `ROLE_EDITOR`. |
+| `@WithMockUser(username = "viewer", roles = "VIEWER")` | Creates an authenticated user with only `ROLE_VIEWER`. |
+| `@WithMockUser(authorities = "reports:write")` | Creates a user with the exact authority `reports:write`. |
+| `@WithAnonymousUser` | Sets up an anonymous context for the test. |
 
-Spring Security Test thiết lập `SecurityContext` trước test và dọn ngữ cảnh sau đó. Mỗi test nên khai báo danh tính rõ ràng để không phụ thuộc vào trạng thái từ test khác. `@WithMockUser` và `@WithAnonymousUser` là tiện ích mô phỏng trong test; chúng không đăng nhập thật hoặc tạo session trình duyệt.
+Spring Security Test sets up `SecurityContext` before the test and clears it afterward. Each test should declare its identity explicitly so it does not depend on state from other tests. `@WithMockUser` and `@WithAnonymousUser` are test simulation utilities; they do not perform a real login or create a browser session.
 
-## 5. Ba ca cơ bản: đủ quyền, thiếu quyền và anonymous
+## 5. Three core cases: authorized, unauthorized, and anonymous
 
-### 5.1 EDITOR có token hợp lệ: request được phép
+### 5.1 EDITOR with valid token: request allowed
 
 ~~~java
 @Test
@@ -134,9 +134,9 @@ void editorWithValidToken_canCreateReport() throws Exception {
 }
 ~~~
 
-User có authority `ROLE_EDITOR` nên thỏa `hasRole("EDITOR")`. `csrf()` thêm token hợp lệ, request vượt qua CSRF và quy tắc phân quyền, rồi controller trả `204 No Content`.
+The user has authority `ROLE_EDITOR`, satisfying `hasRole("EDITOR")`. `csrf()` adds a valid token, the request passes CSRF and authorization rules, and the controller returns `204 No Content`.
 
-### 5.2 VIEWER có token hợp lệ: CSRF qua, phân quyền từ chối
+### 5.2 VIEWER with valid token: CSRF passes, authorization rejects
 
 ~~~java
 @Test
@@ -147,9 +147,9 @@ void viewerWithValidToken_isForbiddenByAuthorization() throws Exception {
 }
 ~~~
 
-Đây là ca quan trọng để kiểm tra **người dùng đã xác thực nhưng thiếu quyền**. Token hợp lệ khiến request qua bước CSRF; `hasRole("EDITOR")` từ chối VIEWER. Response mặc định là `403 Forbidden`.
+This is the key test case for **an authenticated user lacking permissions**. The valid token allows the request past CSRF; `hasRole("EDITOR")` rejects VIEWER. The default response is `403 Forbidden`.
 
-### 5.3 VIEWER không có token: CSRF từ chối trước
+### 5.3 VIEWER without token: CSRF rejects first
 
 ~~~java
 @Test
@@ -160,9 +160,9 @@ void viewerWithoutToken_isForbiddenByCsrf() throws Exception {
 }
 ~~~
 
-Ca này cũng trả `403`, nhưng không chứng minh quy tắc role đã được thực thi. Vì thiếu token, request bị CSRF từ chối trước khi tới bước phân quyền. Muốn kiểm tra thiếu quyền của VIEWER, phải dùng token hợp lệ như ca 5.2.
+This case also returns `403`, but it does not prove the role rule was enforced. Because the token is missing, CSRF rejects the request before reaching authorization. To verify VIEWER's lack of permission, you must supply a valid token as in case 5.2.
 
-### 5.4 EDITOR thiếu token hoặc token sai: lỗi CSRF độc lập với role
+### 5.4 EDITOR missing or invalid token: CSRF error independent of role
 
 ~~~java
 @Test
@@ -181,9 +181,9 @@ void editorWithInvalidToken_isForbiddenByCsrf() throws Exception {
 }
 ~~~
 
-Ngay cả user đủ quyền cũng không được bỏ qua CSRF. Phân quyền đúng không thay thế token; token sai cũng không được chấp nhận chỉ vì user là EDITOR.
+Even a fully authorized user cannot bypass CSRF. Proper permissions do not substitute for a token; nor is an invalid token accepted simply because the user is EDITOR.
 
-### 5.5 Anonymous có token hợp lệ: cần xác thực
+### 5.5 Anonymous with valid token: authentication required
 
 ~~~java
 @Test
@@ -194,9 +194,9 @@ void anonymousWithValidToken_requiresAuthentication() throws Exception {
 }
 ~~~
 
-Ví dụ cấu hình `httpBasic()` nên entry point trả `401 Unauthorized`. Nếu ứng dụng dùng form login, kết quả có thể là redirect tới trang đăng nhập. Token CSRF hợp lệ chỉ cho phép request tiếp tục đến bước xác thực; nó không biến anonymous thành user đã đăng nhập.
+Because the example configures `httpBasic()`, the entry point returns `401 Unauthorized`. If the application uses form login, the result may be a redirect to the login page. A valid CSRF token only lets the request proceed to authentication; it does not turn an anonymous caller into an authenticated user.
 
-### 5.6 Anonymous không có token: CSRF có thể trả 403 trước
+### 5.6 Anonymous without token: CSRF can return 403 first
 
 ~~~java
 @Test
@@ -207,34 +207,34 @@ void anonymousWithoutToken_isRejectedByCsrf() throws Exception {
 }
 ~~~
 
-Trong cấu hình ví dụ, request thuộc diện CSRF nhưng thiếu token nên bị từ chối tại bộ lọc CSRF. Vì vậy, response có thể là `403` thay vì `401` dù người gọi chưa đăng nhập. Đây là lý do cần tách test xác thực và CSRF, thay vì dựa vào một status duy nhất để suy ra nguyên nhân.
+In the example configuration, the request is subject to CSRF and missing a token, so it is rejected at the CSRF filter. Consequently, the response can be `403` instead of `401` even though the caller is unauthenticated. This is why authentication and CSRF tests should be separated instead of inferring the cause from a single status code.
 
-## 6. Tổng hợp ma trận kiểm thử
+## 6. Combined test matrix
 
-Với cùng endpoint `POST /reports` và chain ở mục 3:
+For the same `POST /reports` endpoint and the chain in section 3:
 
-| User giả lập | Token | Assertion | Ý nghĩa |
+| Mock user | Token | Assertion | Meaning |
 | --- | --- | --- | --- |
-| EDITOR | Không có | `403 Forbidden` | CSRF bắt buộc token. |
-| EDITOR | Không hợp lệ | `403 Forbidden` | CSRF kiểm tra giá trị token. |
-| EDITOR | Hợp lệ | `204 No Content` | Vượt CSRF và đủ quyền. |
-| VIEWER | Không có | `403 Forbidden` | Bị CSRF chặn; chưa kiểm tra role. |
-| VIEWER | Hợp lệ | `403 Forbidden` | Vượt CSRF nhưng thiếu role. |
-| Anonymous | Không có | `403 Forbidden` | CSRF chặn trước bước xác thực. |
-| Anonymous | Hợp lệ | `401 Unauthorized` | Vượt CSRF nhưng chưa xác thực; do HTTP Basic. |
+| EDITOR | Missing | `403 Forbidden` | CSRF requires a token. |
+| EDITOR | Invalid | `403 Forbidden` | CSRF validates the token value. |
+| EDITOR | Valid | `204 No Content` | Passes CSRF and has sufficient permissions. |
+| VIEWER | Missing | `403 Forbidden` | Blocked by CSRF; role not yet checked. |
+| VIEWER | Valid | `403 Forbidden` | Passes CSRF but lacks role. |
+| Anonymous | Missing | `403 Forbidden` | CSRF blocks before authentication step. |
+| Anonymous | Valid | `401 Unauthorized` | Passes CSRF but unauthenticated; from HTTP Basic. |
 
-Đối với VIEWER, hai ca thiếu token và token hợp lệ cùng trả `403`. Bằng chứng phân biệt nằm ở phép thử có token hợp lệ: nó loại bỏ CSRF khỏi nguyên nhân, để kết quả còn lại phản ánh phân quyền. Với anonymous, dùng token hợp lệ để kiểm tra authentication entry point và kỳ vọng status theo cơ chế đăng nhập của ứng dụng.
+For VIEWER, both missing-token and valid-token cases return `403`. The distinguishing evidence lies in the valid-token test: it rules out CSRF as the cause so the remaining result reflects authorization. For anonymous users, use a valid token to test the authentication entry point and expect the status matching the application's login mechanism.
 
-## 7. Role và authority: chọn đúng cách mô phỏng quyền
+## 7. Roles and authorities: choosing the right way to simulate permissions
 
-Spring Security phân biệt role và authority:
+Spring Security distinguishes between roles and authorities:
 
-- `hasRole("EDITOR")` thường kiểm tra authority `ROLE_EDITOR`.
-- `hasAuthority("reports:write")` kiểm tra đúng chuỗi `reports:write`.
-- `@WithMockUser(roles = "EDITOR")` tự thêm tiền tố `ROLE_`.
-- `@WithMockUser(authorities = "reports:write")` sử dụng authority đúng như khai báo, không tự thêm tiền tố role.
+- `hasRole("EDITOR")` normally checks for authority `ROLE_EDITOR`.
+- `hasAuthority("reports:write")` checks for the exact string `reports:write`.
+- `@WithMockUser(roles = "EDITOR")` automatically adds the `ROLE_` prefix.
+- `@WithMockUser(authorities = "reports:write")` uses the authority exactly as declared without adding a role prefix.
 
-Ví dụ nếu endpoint dùng authority nghiệp vụ:
+For example, if the endpoint uses a business authority:
 
 ~~~java
 http.authorizeHttpRequests(auth -> auth
@@ -243,7 +243,7 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().denyAll());
 ~~~
 
-Test user đủ quyền phải khai báo:
+The authorized user test must declare:
 
 ~~~java
 @Test
@@ -254,9 +254,9 @@ void userWithWriteAuthority_canCreateReport() throws Exception {
 }
 ~~~
 
-Nếu thay thành `@WithMockUser(roles = "reports:write")`, authority được tạo sẽ là `ROLE_reports:write` và **không khớp** với `hasAuthority("reports:write")`. Đây là lỗi cấu hình test thường gặp khiến người học tưởng CSRF từ chối, trong khi nguyên nhân thực là thiếu authority.
+If changed to `@WithMockUser(roles = "reports:write")`, the generated authority becomes `ROLE_reports:write` and **does not match** `hasAuthority("reports:write")`. This is a common test setup mistake that misleads developers into blaming CSRF when the actual cause is a missing authority.
 
-Có thể khai báo nhiều quyền cùng lúc:
+Multiple authorities can be declared together:
 
 ~~~java
 @WithMockUser(authorities = {
@@ -266,11 +266,11 @@ Có thể khai báo nhiều quyền cùng lúc:
 })
 ~~~
 
-Khi endpoint kiểm tra scope JWT, hãy tạo authority đúng định dạng mà resource server converter sinh ra, ví dụ `SCOPE_reports.write` nếu ứng dụng dùng quy ước scope mặc định. Đừng thay thế quyền thật của ứng dụng bằng một role gần giống chỉ để test vượt qua.
+When an endpoint checks a JWT scope, create authorities matching the exact format produced by your resource server converter, such as `SCOPE_reports.write` if using default scope conventions. Never substitute a similar-looking role for the application's real authority just to make a test pass.
 
-## 8. Kết hợp CSRF với JWT, OAuth2 và OIDC giả lập
+## 8. Combining CSRF with mock JWT, OAuth2, and OIDC
 
-Các post-processor như `jwt()`, `oauth2Login()` và `oidcLogin()` mô phỏng kiểu xác thực hoặc principal tương ứng. Chúng **không tự tạo CSRF token**. Nếu request đi qua chain Servlet đang bật CSRF, hãy cung cấp token riêng:
+Post-processors such as `jwt()`, `oauth2Login()`, and `oidcLogin()` simulate the corresponding authentication type or principal. They **do not automatically generate a CSRF token**. If the request travels through a Servlet chain with CSRF enabled, supply the token separately:
 
 ~~~java
 @Test
@@ -284,13 +284,13 @@ void jwtWithCsrf_canReachProtectedEndpoint() throws Exception {
 }
 ~~~
 
-Ví dụ giả định chain resource server chấp nhận JWT, endpoint yêu cầu `ROLE_EDITOR` và CSRF vẫn bật. Nếu ứng dụng cấu hình API Bearer token riêng với CSRF bị tắt, test phải phản ánh chính sách của chain đó. Không kết luận CSRF bật/tắt chỉ từ việc principal là JWT, OAuth2 hay OIDC.
+The example assumes a resource server chain accepting JWTs, an endpoint requiring `ROLE_EDITOR`, and CSRF still enabled. If the application configures a separate Bearer-token API with CSRF disabled, tests must reflect that chain's policy. Never conclude CSRF is enabled or disabled solely because the principal is JWT, OAuth2, or OIDC.
 
-Với OAuth2/OIDC login, cũng cần đảm bảo authority được ánh xạ đúng như cấu hình ứng dụng. Một principal được giả lập thành công nhưng không có role/scope cần thiết vẫn bị phân quyền từ chối sau khi CSRF hợp lệ.
+With OAuth2/OIDC login, also verify that authorities are mapped as configured by the application. A successfully mocked principal lacking the required role/scope will still be rejected by authorization after passing CSRF.
 
-## 9. Chứng minh request bị từ chối không làm thay đổi dữ liệu
+## 9. Proving rejected requests do not modify data
 
-Assertion status nên đi cùng kiểm tra tác dụng phụ. Ví dụ controller gọi `reportService.create()`, có thể dùng mock service để xác minh:
+Status assertions should be paired with side-effect checks. For example, if the controller invokes `reportService.create()`, use a mock service to verify:
 
 ~~~java
 @Test
@@ -303,21 +303,21 @@ void viewerWithValidToken_doesNotCallCreateService() throws Exception {
 }
 ~~~
 
-Ở đây user đã có token hợp lệ nhưng thiếu role; controller không được gọi. Với test tích hợp dùng database, thay assertion mock bằng cách đọc lại dữ liệu và xác nhận báo cáo không được tạo.
+Here the user has a valid token but lacks the role; the controller is never called. In integration tests backed by a database, replace the mock assertion by reading data back and confirming no report was created.
 
-Nên xác minh riêng:
+Verify separately:
 
-- Token thiếu/sai: service không được gọi và dữ liệu không đổi.
-- Token hợp lệ, user thiếu quyền: service không được gọi và dữ liệu không đổi.
-- Token hợp lệ, user đủ quyền: service được gọi đúng với dữ liệu dự kiến và trạng thái được cập nhật.
+- Missing/invalid token: service is not called and data is unchanged.
+- Valid token, unauthorized user: service is not called and data is unchanged.
+- Valid token, authorized user: service is called with expected data and state is updated.
 
-Nếu chỉ kiểm tra `403`, test có thể vẫn xanh dù controller đã chạy một phần logic trước khi lỗi xảy ra hoặc exception handler thay đổi response. Kiểm tra trạng thái nghiệp vụ làm rõ hơn ranh giới bảo vệ.
+If you check only `403`, a test could still pass even if the controller ran partial logic before throwing an error or an exception handler altered the response. Checking business state clarifies the protection boundary.
 
-## 10. Đối chiếu trên Reactive với WebTestClient
+## 10. Comparison with Reactive WebTestClient
 
-Với ứng dụng WebFlux, dùng `SecurityWebFilterChain` và `WebTestClient`. API mô phỏng user và CSRF là mutator của Reactive, không dùng `@WithMockUser` hay `RequestPostProcessor` của MockMvc cho client này.
+With WebFlux applications, use `SecurityWebFilterChain` and `WebTestClient`. The APIs for simulating users and CSRF are Reactive mutators; do not use `@WithMockUser` or MockMvc's `RequestPostProcessor` with this client.
 
-Ví dụ user đủ quyền:
+Authorized user example:
 
 ~~~java
 webTestClient
@@ -329,7 +329,7 @@ webTestClient
     .expectStatus().isNoContent();
 ~~~
 
-Ví dụ user thiếu quyền nhưng có token hợp lệ:
+Unauthorized user with valid token example:
 
 ~~~java
 webTestClient
@@ -341,34 +341,34 @@ webTestClient
     .expectStatus().isForbidden();
 ~~~
 
-Hai ca này thể hiện cùng mục tiêu: tách danh tính/quyền khỏi CSRF token. Cần bảo đảm WebTestClient đã được cấu hình tích hợp Spring Security, endpoint và policy Reactive tương ứng tồn tại. Khi test qua HTTP thật, hãy giữ cookie/session và lấy token theo repository/request handler của ứng dụng.
+Both cases serve the same purpose: decoupling identity/permissions from the CSRF token. Ensure `WebTestClient` is configured with Spring Security integration and the corresponding Reactive endpoint and policy exist. When testing over real HTTP, preserve cookies/sessions and retrieve the token according to the application's repository/request handler.
 
-## 11. Những lỗi dễ làm sai kết luận
+## 11. Mistakes that lead to wrong conclusions
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| EDITOR có token hợp lệ vẫn `403` | Role mapping sai, chain khác được chọn, rule khác từ chối | Kiểm tra `hasRole`/`hasAuthority` và authority trong SecurityContext. |
-| VIEWER không token và có token đều `403` | Một ca do CSRF, ca còn lại do phân quyền | So sánh với EDITOR có token hợp lệ; xác minh từng điều kiện. |
-| Anonymous có token hợp lệ trả redirect thay vì `401` | Ứng dụng dùng form login | Assert redirect hoặc cấu hình HTTP Basic trong test riêng. |
-| Anonymous thiếu token trả `403` | CSRF filter chặn trước authorization | Gửi token hợp lệ để kiểm tra nhánh authentication. |
-| Mọi request đều thành công dù thiếu token | CSRF tắt, endpoint miễn trừ hoặc filter không chạy | Kiểm tra chain, matcher và cấu hình MockMvc. |
-| Test user có role nhưng không khớp quyền | Dùng `roles` trong khi endpoint yêu cầu authority tùy chỉnh | Dùng `authorities` với đúng chuỗi. |
-| JWT test bị `403` | JWT principal thiếu authority hoặc CSRF chưa được cung cấp | Kiểm tra converter/authority và thêm token nếu chain yêu cầu. |
+| EDITOR with valid token still gets `403` | Wrong role mapping, different chain selected, another rule rejects | Check `hasRole`/`hasAuthority` and authorities in `SecurityContext`. |
+| VIEWER with and without token both return `403` | One caused by CSRF, the other by authorization | Compare with EDITOR + valid token; verify each condition separately. |
+| Anonymous with valid token redirects instead of `401` | Application uses form login | Assert redirect or configure HTTP Basic in a dedicated test. |
+| Anonymous without token returns `403` | CSRF filter blocks before authorization | Send a valid token to inspect the authentication branch. |
+| Every request succeeds even without a token | CSRF disabled, endpoint exempted, or filters not running | Inspect chain, matchers, and MockMvc setup. |
+| Test user has role but fails permission check | Used `roles` when endpoint requires a custom authority | Use `authorities` with the exact string. |
+| JWT test returns `403` | JWT principal lacks authority or CSRF not supplied | Check converter/authorities and add a token if the chain requires it. |
 
-Khi có nhiều `SecurityFilterChain`, cùng một user và endpoint tương tự có thể nhận chính sách CSRF hoặc phân quyền khác nhau tùy chain được chọn. Luôn xác định matcher và thứ tự chain trước khi sửa test.
+When there are multiple `SecurityFilterChain` beans, the same user and similar endpoints can receive different CSRF or authorization policies depending on which chain is matched. Always check matchers and chain ordering before changing the test.
 
-## Bài tập thực hành
+## Practice exercise
 
-Một ứng dụng có endpoint `POST /invoices` với chính sách `hasAuthority("invoice:approve")` và CSRF bật. Viết các ca kiểm thử sau bằng MockMvc:
+An application has endpoint `POST /invoices` with policy `hasAuthority("invoice:approve")` and CSRF enabled. Write the following MockMvc tests:
 
-1. User có authority `invoice:approve`, không token: bị CSRF từ chối.
-2. User có authority `invoice:approve`, token hợp lệ: request thành công.
-3. User chỉ có authority `invoice:read`, token hợp lệ: bị từ chối do phân quyền.
-4. User chỉ có authority `invoice:read`, token sai: bị CSRF từ chối trước phân quyền.
-5. Anonymous có token hợp lệ: yêu cầu xác thực; kiểm tra status theo entry point.
+1. User with authority `invoice:approve`, no token: rejected by CSRF.
+2. User with authority `invoice:approve`, valid token: request succeeds.
+3. User with only authority `invoice:read`, valid token: rejected by authorization.
+4. User with only authority `invoice:read`, invalid token: rejected by CSRF before authorization.
+5. Anonymous user with valid token: requires authentication; verify status according to the entry point.
 
-**Tự kiểm tra:** Vì sao ca 3 và ca 4 đều có thể trả `403`? Câu trả lời cần chỉ ra ca 3 đã vượt CSRF nhưng thiếu authority, còn ca 4 bị chặn ở CSRF trước khi authorization được đánh giá.
+**Self-check:** Why can both case 3 and case 4 return `403`? Your answer should point out that case 3 passed CSRF but lacked the authority, whereas case 4 was blocked at CSRF before authorization was evaluated.
 
-## Ghi nhớ
+## Key Takeaways
 
-CSRF token và quyền người dùng là hai điều kiện độc lập. Để kiểm tra chính xác, hãy giữ user cố định và so sánh token thiếu, sai, hợp lệ; sau đó giữ token hợp lệ và so sánh user đủ quyền, thiếu quyền, anonymous. `@WithMockUser`/`@WithAnonymousUser` thiết lập SecurityContext cho MockMvc, còn `csrf()` kiểm tra token. Một response `403` chỉ có ý nghĩa khi biết request bị chặn ở lớp CSRF hay authorization.
+The CSRF token and user permissions are two independent conditions. To test accurately, hold the user constant and compare missing, invalid, and valid tokens; then hold a valid token constant and compare authorized, unauthorized, and anonymous users. `@WithMockUser`/`@WithAnonymousUser` configure the SecurityContext for MockMvc, while `csrf()` validates the token. A `403` response is only meaningful when you know whether the request was blocked by the CSRF layer or the authorization layer.

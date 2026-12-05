@@ -1,83 +1,83 @@
-# Phân biệt luồng token của mô hình với tiến trình thực thi công cụ
+# Distinguishing the Model Token Stream from Tool Execution Progress
 
-Khi dùng streaming trong Spring AI, ứng dụng nhận các phần phản hồi của mô hình dần dần thay vì chờ toàn bộ câu trả lời. Tuy nhiên, một lượt tool calling không chỉ là một luồng token liên tục. Mô hình có thể phát nội dung văn bản, phát từng mảnh arguments của tool call, hoàn tất một tool call, chờ ứng dụng thực thi công cụ, nhận kết quả rồi tiếp tục sinh văn bản ở lượt mô hình kế tiếp.
+When using streaming in Spring AI, the application receives parts of the model's response incrementally instead of waiting for the entire answer. However, a tool calling turn is not just a single continuous stream of tokens. The model may emit text content, emit fragments of tool call arguments, complete a tool call, wait for the application to execute the tool, receive the result, and then continue generating text in the next model turn.
 
-Hai tiến trình cần được quan sát riêng:
+Two processes need to be observed separately:
 
-- **Luồng phản hồi của mô hình:** các chunk/delta được phát khi provider tạo nội dung. Chunk có thể chứa text, metadata hoặc một phần tool-call arguments. Một chunk không nhất thiết tương ứng đúng một token tokenizer.
-- **Tiến trình thực thi công cụ:** ứng dụng nhận tool call hoàn chỉnh, kiểm tra và gọi callback/service, thu kết quả rồi đưa kết quả đó trở lại mô hình hoặc trả trực tiếp cho caller.
+- **Model response stream:** chunks/deltas emitted as the provider generates content. A chunk may contain text, metadata, or a portion of tool-call arguments. A chunk does not necessarily correspond to an exact tokenizer token.
+- **Tool execution progress:** the application receives a complete tool call, validates and invokes the callback/service, collects the result, and then returns that result to the model or directly to the caller.
 
-Việc nhìn thấy arguments đang được tạo không có nghĩa công cụ đã chạy. Việc stream văn bản cũng không có nghĩa ứng dụng đã hoàn thành thao tác nghiệp vụ. Muốn giao diện hiển thị chính xác, hãy phát sự kiện riêng cho từng giai đoạn và chỉ xác nhận thành công sau khi callback/service trả kết quả.
+Seeing arguments being generated does not mean the tool has run. Streaming text also does not mean the application has completed the business operation. For the UI to display accurate status, emit separate events for each stage and only confirm success after the callback/service returns a result.
 
-Bài này lấy Spring AI 2.1.0 làm mốc API, tập trung vào ChatClient.stream(), ToolCallingAdvisor, các phần ToolCallPart được stream, cơ chế gom chunk, tiến trình tool execution, concurrency và cách điều phối tiến độ qua SSE/WebSocket.
+This guide uses Spring AI 2.1.0 as its API baseline, focusing on `ChatClient.stream()`, `ToolCallingAdvisor`, streamed `ToolCallPart` elements, chunk aggregation, tool execution progress, concurrency, and coordinating progress over SSE/WebSocket.
 
-## Một lượt streaming có tool calling diễn ra như thế nào?
+## How Does a Streaming Turn with Tool Calling Work?
 
-Với ChatClient, ToolCallingAdvisor quản lý vòng tool calling cho cả .call() và .stream(). Trong một iteration, Spring AI gửi prompt và tool definitions đến model. Model có thể trả văn bản hoặc tool call. Nếu có tool call, advisor chuyển request đến ToolCallingManager, nhận kết quả, thêm tool response vào conversation history rồi gọi model tiếp.
+With ChatClient, ToolCallingAdvisor manages the tool calling loop for both `.call()` and `.stream()`. In an iteration, Spring AI sends the prompt and tool definitions to the model. The model can return text or a tool call. If there is a tool call, the advisor forwards the request to ToolCallingManager, receives the result, appends the tool response to the conversation history, and calls the model again.
 
 ~~~mermaid
 sequenceDiagram
-    participant UI as Giao diện
-    participant App as Ứng dụng
+    participant UI as UI
+    participant App as Application
     participant Model as Model Provider
     participant Advisor as ToolCallingAdvisor
     participant Tool as ToolCallback / Service
 
     App->>Advisor: Prompt + tool definitions
-    Advisor->>Model: Gửi request
-    loop Các chunk của model response
-        Model-->>Advisor: Text delta hoặc tool-argument delta
-        Advisor-->>UI: Chunk/progress phù hợp
+    Advisor->>Model: Send request
+    loop Model response chunks
+        Model-->>Advisor: Text delta or tool-argument delta
+        Advisor-->>UI: Appropriate chunk/progress
     end
-    Model-->>Advisor: Tool call hoàn chỉnh
-    Note over Advisor: Gom response và kiểm tra tool calls
-    Advisor->>Tool: Thực thi callback
+    Model-->>Advisor: Complete tool call
+    Note over Advisor: Aggregate response and inspect tool calls
+    Advisor->>Tool: Execute callback
     Tool-->>Advisor: Tool result
     Advisor->>Model: Tool response + conversation history
-    loop Các chunk của câu trả lời tiếp theo
+    loop Next answer chunks
         Model-->>Advisor: Text delta
         Advisor-->>UI: Text delta
     end
-    Model-->>Advisor: Response cuối
-    Advisor-->>UI: Hoàn tất lượt
+    Model-->>Advisor: Final response
+    Advisor-->>UI: Turn completed
 ~~~
 
-Một lượt có thể có nhiều iteration:
+A turn can have multiple iterations:
 
-1. Model stream một phần arguments.
-2. Model hoàn tất tool call.
-3. Ứng dụng thực thi công cụ.
-4. Tool result được gửi lại model.
-5. Model stream câu trả lời tiếp theo hoặc yêu cầu công cụ khác.
-6. Quá trình lặp đến khi model trả lời cuối hoặc ứng dụng dừng.
+1. The model streams partial arguments.
+2. The model completes the tool call.
+3. The application executes the tool.
+4. The tool result is sent back to the model.
+5. The model streams the follow-up answer or requests another tool.
+6. The process repeats until the model gives a final answer or the application stops.
 
-Nếu tool call trả về returnDirect, vòng lặp có thể kết thúc ngay sau khi công cụ chạy; model không cần nhận kết quả để tạo thêm câu trả lời.
+If the tool call specifies returnDirect, the loop can finish immediately after the tool runs; the model does not need to receive the result to generate an additional response.
 
-## Chunk streaming không đồng nghĩa một token hoàn chỉnh
+## Streaming Chunks Do Not Equal Complete Tokens
 
-API streaming thường trả Flux<String>, Flux<ChatResponse> hoặc Flux<ChatClientResponse>. Các phần tử trong Flux là chunk/delta mà model provider phát ra. Một chunk có thể chứa một phần từ, nhiều token, metadata hoặc một phần cấu trúc message. Không nên giả định mỗi phần tử Flux tương ứng một token theo tokenizer.
+Streaming APIs typically return `Flux<String>`, `Flux<ChatResponse>`, or `Flux<ChatClientResponse>`. The elements in the Flux are chunks/deltas emitted by the model provider. A chunk may contain part of a word, multiple tokens, metadata, or part of a message structure. You should not assume each Flux element corresponds to a single token according to the tokenizer.
 
-Các lựa chọn thường dùng:
+Common options:
 
-| API | Dữ liệu nhận được | Khi nên dùng |
+| API | Data received | When to use |
 |---|---|---|
-| .stream().content() | Các phần văn bản được sinh ra. | UI chỉ cần hiển thị nội dung trả lời. |
-| .stream().chatResponse() | ChatResponse chunks, gồm output parts và metadata. | Cần đọc text, tool-call deltas, finish reason hoặc metadata. |
-| .stream().chatClientResponse() | ChatClientResponse chunks, gồm ChatResponse và advisor execution context. | Cần quan sát thêm dữ liệu từ advisor chain. |
+| .stream().content() | Generated text segments. | The UI only needs to display the response text. |
+| .stream().chatResponse() | ChatResponse chunks, including output parts and metadata. | Need to read text, tool-call deltas, finish reason, or metadata. |
+| .stream().chatClientResponse() | ChatClientResponse chunks, including ChatResponse and advisor execution context. | Need to observe additional data from the advisor chain. |
 
-.content() chỉ stream text. Tool-call argument deltas không phải text nên không xuất hiện trong Flux<String>. Nếu muốn hiển thị công cụ mà model đang chuẩn bị gọi, hãy dùng chatResponse() hoặc chatClientResponse() để đọc output parts.
+.content() only streams text. Tool-call argument deltas are not text, so they do not appear in `Flux<String>`. If you want to display the tool that the model is preparing to call, use chatResponse() or chatClientResponse() to read output parts.
 
-## Tool-call arguments có thể được stream từng phần
+## Tool-Call Arguments Can Be Streamed Incrementally
 
-Với các provider hỗ trợ streaming tool arguments, mỗi delta có thể mang một ToolCallPart được đánh dấu partial. Phần đầu có thể có ID và tên tool nhưng chưa có arguments; các phần sau chỉ chứa fragment mới của arguments.
+With providers that support streaming tool arguments, each delta may carry a `ToolCallPart` marked as partial. The first part may contain the ID and tool name without arguments; subsequent parts contain only new fragments of the arguments.
 
-Spring AI 2.1.0 hỗ trợ việc stream các delta này với các tích hợp như Anthropic, OpenAI Chat Completions, OpenAI Responses, Amazon Bedrock Converse và DeepSeek. Các provider khác có thể chỉ trả tool call hoàn chỉnh ở cuối response. Khả năng thực tế còn phụ thuộc model và endpoint đang dùng.
+Spring AI 2.1.0 supports streaming these deltas with integrations such as Anthropic, OpenAI Chat Completions, OpenAI Responses, Amazon Bedrock Converse, and DeepSeek. Other providers may only return the complete tool call at the end of the response. Actual capability also depends on the model and endpoint in use.
 
-Ví dụ quan sát các phần arguments:
+Example of observing argument parts:
 
 ~~~java
 chatClient.prompt()
-        .user("Tra cứu thời tiết tại Hà Nội")
+        .user("Look up the weather in Hanoi")
         .tools(weatherTools)
         .stream()
         .chatResponse()
@@ -98,36 +98,36 @@ chatClient.prompt()
         }));
 ~~~
 
-Đây là sự kiện cho biết model đang tạo một yêu cầu gọi công cụ. Arguments có thể chưa đầy đủ và thường chưa phải JSON hợp lệ. Nếu cần hiển thị arguments, hãy ghép các fragment theo tool-call ID và chỉ hiển thị các trường đã được phép công khai.
+This is an event indicating that the model is constructing a tool call request. Arguments may be incomplete and are usually not valid JSON yet. If you need to display arguments, assemble fragments by tool-call ID and only expose fields permitted for public display.
 
-**Không parse hoặc thực thi một partial ToolCallPart.** Trong Spring AI:
+**Do not parse or execute a partial ToolCallPart.** In Spring AI:
 
-- AssistantMessage.getToolCalls() và hasToolCalls() bỏ qua partial parts.
-- ToolCallingManager chỉ thực thi tool call hoàn chỉnh.
-- MessageAggregator không coi partial part là một tool call hoàn chỉnh để lưu vào conversation history.
-- Model phát tool call hoàn chỉnh sau các delta; tool calling loop xử lý ở thời điểm đó.
+- AssistantMessage.getToolCalls() and hasToolCalls() ignore partial parts.
+- ToolCallingManager only executes complete tool calls.
+- MessageAggregator does not treat a partial part as a complete tool call to store in conversation history.
+- The model emits the complete tool call after the deltas; the tool calling loop processes it at that point.
 
-Không tự ghép fragment rồi gọi callback sớm. Phần cuối có thể bổ sung arguments, thay đổi cách biểu diễn hoặc hoàn tất một call không có arguments bằng object rỗng tùy provider.
+Do not assemble fragments yourself to invoke the callback early. The final part may add arguments, change the representation, or complete an argumentless call with an empty object depending on the provider.
 
-## ToolCallingAdvisor giữ riêng vòng model stream và vòng thực thi
+## ToolCallingAdvisor Keeps the Model Stream Loop and Execution Loop Separate
 
-Trong Spring AI 2.1.0, ToolCallingAdvisor triển khai cả call path và stream path. Khi dùng:
+In Spring AI 2.1.0, ToolCallingAdvisor implements both the call path and the stream path. When using:
 
 ~~~java
 Flux<ChatResponse> stream = chatClient.prompt()
-        .user("Tìm đơn hàng và cho biết trạng thái giao hàng.")
+        .user("Find the order and tell me the shipping status.")
         .tools(orderTools, shippingTools)
         .stream()
         .chatResponse();
 ~~~
 
-advisor tự xử lý tool call hoàn chỉnh. Nó gom response của iteration, gọi ToolCallingManager, thêm tool response vào lịch sử rồi gửi request tiếp theo. Caller nhận stream nội dung cuối; các chunk tool-call arguments có thể được quan sát như tiến độ, trong khi chunk tool call hoàn chỉnh được advisor dùng cho dispatch thay vì hiển thị như câu trả lời văn bản.
+the advisor handles complete tool calls automatically. It aggregates the iteration's response, invokes ToolCallingManager, adds the tool response to the history, and sends the next request. The caller receives the final content stream; tool-call argument chunks can be observed as progress, while complete tool call chunks are used by the advisor for dispatch rather than displayed as text replies.
 
-Tool result không phải một luồng token của model. Callback thường trả kết quả theo hợp đồng thực thi của tool; ToolCallResultConverter chuyển kết quả đó thành nội dung tool response. Sau đó model mới tiếp tục stream nội dung hoặc tool call khác.
+A tool result is not a model token stream. The callback typically returns a result according to the tool's execution contract; ToolCallResultConverter converts that result into tool response content. Only after that does the model resume streaming content or another tool call.
 
-### Quan sát từng iteration bằng custom StreamAdvisor
+### Observing Each Iteration with a Custom StreamAdvisor
 
-Nếu cần ghi nhận hoặc đẩy tiến độ của mọi iteration, có thể đặt một custom StreamAdvisor bên trong vòng ToolCallingAdvisor. Ví dụ, advisor có order HIGHEST_PRECEDENCE + 400 sẽ chạy bên trong tool loop mặc định có order HIGHEST_PRECEDENCE + 300.
+If you need to record or push progress for every iteration, you can place a custom StreamAdvisor inside the ToolCallingAdvisor loop. For example, an advisor with order HIGHEST_PRECEDENCE + 400 runs inside the default tool loop whose order is HIGHEST_PRECEDENCE + 300.
 
 ~~~java
 public final class ToolProgressStreamAdvisor implements StreamAdvisor {
@@ -155,7 +155,7 @@ public final class ToolProgressStreamAdvisor implements StreamAdvisor {
 }
 ~~~
 
-Đăng ký advisor:
+Registering the advisor:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -163,30 +163,30 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-Advisor nằm trong loop có thể quan sát các chunk của từng iteration, kể cả chunk tool-call request. Caller bên ngoài vẫn nhận stream cuối theo quy tắc của ToolCallingAdvisor. Nếu chỉ cần đẩy tiến độ trung gian, đây thường là cách dễ kết hợp với advisor chain hơn là tắt vòng lặp tự động.
+An advisor inside the loop can observe chunks from each iteration, including tool-call request chunks. The outer caller still receives the final stream according to ToolCallingAdvisor's rules. If you only need to push intermediate progress, this is usually easier to compose with the advisor chain than disabling the automatic loop.
 
-Khi cần cả blocking và streaming, advisor nên triển khai cả CallAdvisor và StreamAdvisor; mỗi nhánh cần hook tương ứng. Không gọi cùng một observer hai lần cho cùng một sự kiện nếu cả hai advisor được đăng ký.
+When both blocking and streaming are needed, the advisor should implement both CallAdvisor and StreamAdvisor; each branch needs its corresponding hook. Do not invoke the same observer twice for the same event if both advisors are registered.
 
-## Tiến trình thực thi công cụ là một chuỗi sự kiện riêng
+## Tool Execution Progress Is a Separate Event Sequence
 
-Một callback có thể gọi database, HTTP API, hệ thống thanh toán hoặc một service nội bộ. Thời gian thực thi bắt đầu sau khi model đã hoàn tất tool call và ứng dụng dispatch callback. Callback không tự động phát token hoặc tiến độ từng phần.
+A callback may call a database, HTTP API, payment system, or internal service. Execution time starts after the model has completed the tool call and the application dispatches the callback. The callback does not automatically emit tokens or incremental progress.
 
-Nên mô hình hóa tiến trình thành các sự kiện có trạng thái rõ:
+You should model progress as events with clear states:
 
-| Sự kiện | Ý nghĩa | Nguồn phát |
+| Event | Meaning | Emitter |
 |---|---|---|
-| MODEL_STREAMING | Model đang phát text hoặc dữ liệu cấu trúc. | Model stream subscriber/advisor. |
-| TOOL_CALL_DRAFT | Model đang tạo tên tool hoặc arguments từng phần. | Partial ToolCallPart. |
-| TOOL_CALL_READY | Model đã trả tool call hoàn chỉnh. | Response đã aggregate và có hasToolCalls(). |
-| TOOL_EXECUTION_STARTED | Ứng dụng bắt đầu dispatch callback. | Tool execution observer hoặc wrapper callback. |
-| TOOL_EXECUTION_SUCCEEDED | Callback hoàn tất và có kết quả. | Tool execution observer/wrapper. |
-| TOOL_EXECUTION_FAILED | Callback thất bại. | Error handler/observer. |
-| MODEL_RESUMED | Tool result đã được gửi lại model và iteration mới bắt đầu. | Tool loop advisor. |
-| RUN_COMPLETED | Model trả lời cuối hoặc workflow kết thúc. | Lớp điều phối. |
+| MODEL_STREAMING | The model is emitting text or structured data. | Model stream subscriber/advisor. |
+| TOOL_CALL_DRAFT | The model is generating a tool name or partial arguments. | Partial ToolCallPart. |
+| TOOL_CALL_READY | The model has returned a complete tool call. | Aggregated response with hasToolCalls(). |
+| TOOL_EXECUTION_STARTED | The application begins dispatching the callback. | Tool execution observer or wrapper callback. |
+| TOOL_EXECUTION_SUCCEEDED | The callback finished and produced a result. | Tool execution observer/wrapper. |
+| TOOL_EXECUTION_FAILED | The callback failed. | Error handler/observer. |
+| MODEL_RESUMED | The tool result was sent back to the model and a new iteration started. | Tool loop advisor. |
+| RUN_COMPLETED | The model returned the final answer or the workflow ended. | Orchestration layer. |
 
-Đừng phát TOOL_EXECUTION_STARTED ngay khi nhận partial arguments; lúc đó model vẫn đang viết yêu cầu. Đừng phát TOOL_EXECUTION_SUCCEEDED chỉ vì model đã phát hết token; callback có thể chưa chạy hoặc còn thất bại.
+Do not emit TOOL_EXECUTION_STARTED as soon as partial arguments arrive; at that moment the model is still writing the request. Do not emit TOOL_EXECUTION_SUCCEEDED just because the model finished emitting tokens; the callback may not have run yet or may still fail.
 
-Ví dụ event DTO:
+Example event DTO:
 
 ~~~java
 public record ToolProgressEvent(
@@ -206,13 +206,13 @@ public enum ToolProgressStatus {
 }
 ~~~
 
-runId và toolCallId giúp UI ghép sự kiện đúng request và đúng tool call. Không đưa raw arguments, access token, dữ liệu cá nhân hoặc nội dung nội bộ vào sự kiện gửi tới browser nếu chưa được lọc.
+runId and toolCallId help the UI correlate events to the right request and the right tool call. Do not include raw arguments, access tokens, personal data, or internal content in events sent to the browser without filtering them first.
 
-### Phát tiến độ của một tool chạy lâu
+### Emitting Progress for a Long-Running Tool
 
-Nếu callback gọi một công việc dài, ứng dụng có thể phát tiến độ qua một side channel như Reactor Sinks.Many, application event, message broker hoặc WebSocket. Đó là tiến độ do ứng dụng/service tạo, không phải token stream của model.
+If a callback invokes a long-running job, the application can emit progress through a side channel such as Reactor `Sinks.Many`, application events, a message broker, or WebSocket. That is progress produced by the application/service, not a model token stream.
 
-Ví dụ wrapper ở tầng ứng dụng:
+Example wrapper at the application layer:
 
 ~~~java
 public ToolResult executeReport(String reportId, String runId) {
@@ -233,13 +233,13 @@ public ToolResult executeReport(String reportId, String runId) {
 }
 ~~~
 
-Callback cuối cùng vẫn trả tool result theo hợp đồng Spring AI. Side channel chỉ cập nhật trạng thái cho UI; nó không thay thế tool response message gửi lại model.
+The callback still returns the final tool result according to the Spring AI contract. The side channel only updates status for the UI; it does not replace the tool response message sent back to the model.
 
-## Dùng MessageAggregator khi tự điều phối streaming
+## Using MessageAggregator When Self-Orchestrating Streaming
 
-Nếu tắt auto-registration của ToolCallingAdvisor để tự kiểm tra và thực thi từng tool call, mỗi iteration streaming phải được gom thành một response hoàn chỉnh trước khi dispatch tool.
+If you disable auto-registration of ToolCallingAdvisor to inspect and execute each tool call yourself, each streaming iteration must be aggregated into a complete response before dispatching tools.
 
-Với ChatClient, dùng ChatClientMessageAggregator:
+With ChatClient, use ChatClientMessageAggregator:
 
 ~~~java
 AtomicReference<ChatClientResponse> aggregated = new AtomicReference<>();
@@ -266,188 +266,188 @@ if (chatResponse != null && chatResponse.hasToolCalls()) {
 }
 ~~~
 
-aggregateChatClientResponse(...) nhận các chunk và cung cấp response đã aggregate cho callback khi iteration kết thúc. Chỉ sau bước này mới kiểm tra hasToolCalls() và gọi manager. Với đường ChatModel trực tiếp, dùng MessageAggregator để gom Flux<ChatResponse> thành ChatResponse hoàn chỉnh.
+aggregateChatClientResponse(...) receives chunks and provides the aggregated response to the callback when the iteration completes. Only after this step should you check hasToolCalls() and call the manager. On the direct ChatModel path, use MessageAggregator to aggregate `Flux<ChatResponse>` into a complete ChatResponse.
 
-Ví dụ trên dùng blockLast() để minh họa một flow imperative. Không gọi blocking operation trên Reactor Netty event-loop trong WebFlux. Trong ứng dụng reactive, hãy compose aggregation và bước thực thi tiếp theo bằng Mono/Flux, hoặc chuyển phần blocking sang scheduler phù hợp.
+The example above uses blockLast() to illustrate an imperative flow. Do not invoke blocking operations on the Reactor Netty event-loop in WebFlux. In a reactive application, compose aggregation and subsequent execution using Mono/Flux, or offload blocking work to an appropriate scheduler.
 
-Sau khi thực thi, dùng ToolExecutionResult.conversationHistory() để tạo prompt của iteration tiếp theo. Mỗi iteration mới cần stream và aggregate lại; không dùng các chunk của iteration trước để suy luận rằng tool call tiếp theo đã hoàn tất.
+After execution, use ToolExecutionResult.conversationHistory() to build the prompt for the next iteration. Each new iteration must be streamed and aggregated again; do not use chunks from a previous iteration to infer that the next tool call is complete.
 
-## Streaming và thực thi tool trong cùng request
+## Streaming and Tool Execution in the Same Request
 
-Spring AI 2.1.0 hỗ trợ stream path cho ToolCallingAdvisor, nhưng tool execution vẫn là hoạt động imperative và có thể blocking. Trong streaming call, tool execution được chạy trên Reactor bounded-elastic scheduler theo cơ chế của framework. Điều này giúp tránh chạy trực tiếp tác vụ blocking trên event-loop, nhưng không biến callback đồng bộ thành một API reactive.
+Spring AI 2.1.0 supports the stream path for ToolCallingAdvisor, yet tool execution remains an imperative operation and can be blocking. During a streaming call, tool execution runs on the Reactor bounded-elastic scheduler according to the framework's mechanism. This avoids running blocking tasks directly on the event-loop, but it does not turn a synchronous callback into a reactive API.
 
-Hãy thiết kế callback/service với:
+Design callbacks/services with:
 
-- Timeout cho HTTP/database call.
-- Giới hạn concurrency và connection pool.
-- Cancellation policy nếu người dùng ngắt stream.
-- Idempotency cho thao tác ghi có thể được retry.
-- Không giữ lock trong lúc chờ model stream hoặc dịch vụ bên ngoài.
-- Không dùng chung mutable request state giữa nhiều subscriber.
+- Timeouts for HTTP/database calls.
+- Concurrency limits and connection pools.
+- Cancellation policy if the user disconnects the stream.
+- Idempotency for write operations that may be retried.
+- No holding locks while waiting for a model stream or external service.
+- No sharing mutable request state across multiple subscribers.
 
-Nếu một tool thực sự cần stream dữ liệu lớn, cân nhắc để tool tạo một job và trả về jobId, sau đó ứng dụng stream tiến độ job qua side channel. Đừng cố nhét một luồng tiến độ dài vào String tool result.
+If a tool genuinely needs to stream large amounts of data, consider having the tool create a job and return a jobId, then let the application stream job progress over a side channel. Do not try to stuff a long progress stream into a String tool result.
 
-## Phân biệt parallel tool calls và concurrent execution
+## Distinguishing Parallel Tool Calls from Concurrent Execution
 
-Một response của model có thể chứa nhiều tool call. Một số provider có tùy chọn như parallelToolCalls để cho phép model trả nhiều tool call trong cùng một response. Tùy chọn này điều khiển khả năng tạo batch của model; nó không tự động bảo đảm các callback ở phía ứng dụng chạy đồng thời.
+A model response can contain multiple tool calls. Some providers offer an option like parallelToolCalls to allow the model to return multiple tool calls in the same response. This option controls the model's ability to batch-generate calls; it does not automatically guarantee that callbacks on the application side execute concurrently.
 
-Trong implementation DefaultToolCallingManager của Spring AI 2.1.0, các tool call trong cùng assistant response được dispatch lần lượt theo thứ tự trong danh sách. Vì vậy, nếu ba tool độc lập mỗi tool mất khoảng hai giây, tổng thời gian thực thi có thể gần sáu giây dù model trả cả ba trong cùng một response.
+In the DefaultToolCallingManager implementation of Spring AI 2.1.0, tool calls within the same assistant response are dispatched sequentially in list order. Thus, if three independent tools each take about two seconds, total execution time can be nearly six seconds even though the model returned all three in the same response.
 
-Phân biệt:
+Distinguish between:
 
-| Khái niệm | Nơi xảy ra | Ý nghĩa |
+| Concept | Where it happens | Meaning |
 |---|---|---|
-| Parallel tool-call generation | Model/provider | Model được phép đề xuất nhiều tool call trong một response. |
-| Sequential tool execution | Ứng dụng/manager | Callback chạy lần lượt; kết quả được ghép theo tool call tương ứng. |
-| Concurrent tool execution | Ứng dụng/custom manager | Nhiều callback được chạy đồng thời bằng executor hoặc cơ chế async do ứng dụng quản lý. |
-| Concurrent chat requests | Server ứng dụng | Nhiều người dùng/request khác nhau đang chạy cùng lúc. |
+| Parallel tool-call generation | Model/provider | The model is allowed to propose multiple tool calls in a single response. |
+| Sequential tool execution | Application/manager | Callbacks run one after another; results are matched to the corresponding tool call. |
+| Concurrent tool execution | Application/custom manager | Multiple callbacks run concurrently using an executor or async mechanism managed by the application. |
+| Concurrent chat requests | Application server | Multiple different users/requests are running at the same time. |
 
-Không suy ra concurrency của callback từ tên option parallelToolCalls. Hãy kiểm tra implementation ToolCallingManager thực tế của phiên bản đang dùng.
+Do not infer callback concurrency from the option name parallelToolCalls. Check the actual ToolCallingManager implementation of the version you are using.
 
-### Khi nào nên thực thi đồng thời?
+### When Should Tools Execute Concurrently?
 
-Chỉ chạy đồng thời các tool call độc lập, không phụ thuộc kết quả hoặc thứ tự của nhau. Ví dụ:
+Only run tool calls concurrently when they are independent and do not rely on each other's results or ordering. For example:
 
-- Tra cứu tồn kho ở hai kho độc lập.
-- Lấy tỷ giá và thời tiết từ hai dịch vụ không liên quan.
-- Đọc hồ sơ khách hàng và trạng thái giao hàng khi hai truy vấn không phụ thuộc nhau.
+- Checking inventory across two independent warehouses.
+- Fetching exchange rates and weather from two unrelated services.
+- Reading a customer profile and shipping status when the two queries do not depend on each other.
 
-Không chạy đồng thời khi:
+Do not run concurrently when:
 
-- Tool B cần ID do Tool A tạo ra.
-- Hai tool cập nhật cùng một bản ghi hoặc cùng một aggregate.
-- Thứ tự thao tác có ý nghĩa nghiệp vụ.
-- Một tool có thể hủy hoặc thay đổi điều kiện để tool khác chạy.
-- Cả batch cần một transaction thống nhất nhưng các service không hỗ trợ transaction chung.
+- Tool B requires an ID created by Tool A.
+- Two tools update the same record or the same aggregate.
+- Operation order has business significance.
+- One tool can cancel or alter the condition for another tool to run.
+- The entire batch requires a unified transaction, but the services do not support a shared transaction.
 
-### Nếu cần concurrent execution
+### If Concurrent Execution Is Needed
 
-Ứng dụng có thể triển khai custom ToolCallingManager hoặc một tầng dispatch riêng dùng bounded executor. Thiết kế cần bảo đảm:
+The application can implement a custom ToolCallingManager or a dedicated dispatch layer using a bounded executor. The design must ensure:
 
-1. Kiểm tra allowlist, authorization, confirmation và giới hạn trước khi dispatch.
-2. Chỉ chạy song song các call độc lập đã được xác định an toàn.
-3. Giới hạn số tác vụ đồng thời bằng thread pool/semaphore; không tạo thread không giới hạn theo số tool call.
-4. Giữ index ban đầu để ghép ToolResponse theo đúng thứ tự tool call mà model yêu cầu.
-5. Thu thập lỗi của từng tool theo chính sách đã chọn; không làm mất kết quả đã hoàn tất.
-6. Xử lý returnDirect nhất quán cho toàn batch.
-7. Bảo đảm callback, client và dữ liệu ToolContext an toàn khi được truy cập đồng thời.
-8. Áp timeout, cancellation và idempotency cho thao tác có side effect.
+1. Checking the allowlist, authorization, confirmation, and limits before dispatch.
+2. Only running independent calls that have been verified as safe in parallel.
+3. Limiting concurrent tasks via a thread pool/semaphore; do not spawn unbounded threads per number of tool calls.
+4. Preserving the original index to assemble ToolResponse entries in the exact tool call order requested by the model.
+5. Collecting per-tool errors according to the chosen policy; do not lose completed results.
+6. Handling returnDirect consistently across the whole batch.
+7. Ensuring callbacks, clients, and ToolContext data are thread-safe under concurrent access.
+8. Applying timeouts, cancellation, and idempotency for operations with side effects.
 
-Không tự chạy song song mọi tool call chỉ để giảm latency. Concurrency có thể làm tăng tải đột biến lên database hoặc API bên ngoài, gây race condition và khiến kết quả trả về không còn đúng thứ tự.
+Do not blindly parallelize every tool call just to reduce latency. Concurrency can cause sudden load spikes on databases or external APIs, trigger race conditions, and leave returned results out of order.
 
-## Concurrency giữa nhiều request và nhiều session
+## Concurrency Across Multiple Requests and Multiple Sessions
 
-Concurrency giữa các request độc lập khác với nhiều tool call trong cùng một response. Một server có thể xử lý nhiều người dùng đồng thời, nhưng mỗi conversation/session vẫn cần quản lý lịch sử theo đúng thứ tự.
+Concurrency across independent requests differs from multiple tool calls within a single response. A server can handle many users concurrently, but each conversation/session still needs its history managed in the proper order.
 
-Nếu hai request cùng session chạy song song:
+If two requests in the same session run in parallel:
 
-- Cả hai có thể đọc cùng một conversation history.
-- Mỗi request có thể tạo assistant message/tool call riêng.
-- Tool response của request này có thể bị nối vào lịch sử của request kia.
-- Kết quả đến sau có thể ghi đè hoặc làm sai thứ tự hội thoại.
+- Both may read the same conversation history.
+- Each request may generate its own assistant message/tool call.
+- One request's tool response may be appended to the other request's history.
+- A later-arriving result may overwrite or corrupt conversation ordering.
 
-Hãy serialize các lượt ghi vào cùng một session hoặc dùng optimistic locking/version check ở tầng session store. Với các session khác nhau, có thể xử lý song song nếu callback, memory store và dependency dùng chung được thiết kế thread-safe.
+Serialize turns writing to the same session or use optimistic locking/version checks at the session store layer. For different sessions, requests can be processed in parallel if shared callbacks, memory stores, and dependencies are designed to be thread-safe.
 
-Mỗi request cần có runId riêng; mỗi tool call cần có ID riêng. Không dùng một biến AtomicReference, StringBuilder, danh sách events hoặc conversation history dùng chung cho tất cả request.
+Each request needs its own runId; each tool call needs its own ID. Do not use a single AtomicReference, StringBuilder, event list, or conversation history shared across all requests.
 
-## Backpressure, cancellation và lỗi khi stream
+## Backpressure, Cancellation, and Stream Errors
 
-Flux cho phép downstream nhận dữ liệu theo nhịp của subscriber. Khi xây dựng SSE/WebSocket:
+Flux allows downstream consumers to receive data at the subscriber's pace. When building SSE/WebSocket:
 
-- Tránh giữ toàn bộ token/chunk trong bộ nhớ nếu chỉ cần chuyển tiếp.
-- Giới hạn buffer của event queue; có chính sách khi client đọc chậm.
-- Phân biệt client ngắt kết nối với model trả lỗi.
-- Khi stream bị cancel, không khởi tạo iteration model mới.
-- Tool đang chạy có thể không dừng ngay nếu client/service không hỗ trợ cancellation; đặt timeout và kiểm tra trạng thái trước khi retry.
-- Nếu tool đã tạo side effect trước khi stream bị ngắt, không giả định việc cancel sẽ rollback thao tác.
-- Không retry một tool ghi dữ liệu nếu chưa có idempotency key hoặc cơ chế xác định lần chạy trước đã thành công hay chưa.
+- Avoid buffering all tokens/chunks in memory if you only need to forward them.
+- Bound the event queue buffer; have a policy for slow-reading clients.
+- Distinguish client disconnection from model errors.
+- When a stream is canceled, do not start a new model iteration.
+- A running tool may not stop immediately if the client/service does not support cancellation; set timeouts and check state before retrying.
+- If a tool has already produced side effects before the stream is interrupted, do not assume cancellation rolls back the operation.
+- Do not retry a write tool without an idempotency key or a mechanism to verify whether the previous run succeeded.
 
-Khi model stream lỗi giữa chừng, response có thể chưa đủ để xác định một tool call hoàn chỉnh. Không thực thi tool dựa trên các partial arguments còn lại. Ghi nhận iteration thất bại và quyết định tiếp tục, retry hoặc dừng theo policy của ứng dụng.
+When a model stream errors mid-flight, the response may not be complete enough to determine a valid tool call. Do not execute a tool based on leftover partial arguments. Record the failed iteration and decide whether to continue, retry, or stop according to the application's policy.
 
-## Giao diện nên hiển thị gì?
+## What Should the UI Display?
 
-Một giao diện tốt phân biệt trạng thái model với trạng thái tool:
+A good UI distinguishes model state from tool state:
 
-| Trạng thái nội bộ | Nội dung có thể hiển thị |
+| Internal state | Displayable content |
 |---|---|
-| Model đang tạo text | Hiển thị text delta dần dần. |
-| Model đang tạo tool arguments | “Đang chuẩn bị tra cứu đơn hàng…” nếu tên tool đã được xác định và được phép hiển thị. |
-| Tool call hoàn chỉnh | “Đã xác định yêu cầu tra cứu…” |
-| Callback đang chạy | “Đang tra cứu dữ liệu…” dựa trên TOOL_EXECUTION_STARTED. |
-| Callback hoàn tất | “Đã lấy được trạng thái đơn hàng.” dựa trên kết quả service. |
-| Model đang tổng hợp | Tiếp tục hiển thị text delta của model. |
-| Hoàn tất | Đánh dấu hoàn tất sau khi response cuối đã kết thúc. |
-| Lỗi | Hiển thị trạng thái lỗi an toàn, không để lộ stack trace hoặc arguments nội bộ. |
+| Model generating text | Display text deltas incrementally. |
+| Model generating tool arguments | "Preparing to look up order..." if the tool name has been identified and is allowed to be shown. |
+| Complete tool call | "Lookup request identified..." |
+| Callback running | "Looking up data..." based on TOOL_EXECUTION_STARTED. |
+| Callback completed | "Order status retrieved." based on the service result. |
+| Model synthesizing | Continue displaying the model's text deltas. |
+| Completed | Mark as completed after the final response has ended. |
+| Error | Display a safe error status without exposing stack traces or internal arguments. |
 
-Không hiển thị “Đã gửi email”, “Đã thanh toán” hoặc “Đã đặt lịch” chỉ vì model đã phát tool call tương ứng. Chỉ xác nhận sau khi service trả kết quả thành công và trạng thái nghiệp vụ đã được xác minh.
+Do not display "Email sent", "Payment completed", or "Appointment scheduled" merely because the model emitted the corresponding tool call. Only confirm after the service returns a successful result and the business state has been verified.
 
-## Kiểm thử streaming và tiến trình thực thi
+## Testing Streaming and Execution Progress
 
-Kiểm thử cần phân biệt chunk model, partial tool-call arguments, tool dispatch và tool result:
+Tests need to distinguish model chunks, partial tool-call arguments, tool dispatch, and tool results:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected result to verify |
 |---|---|
-| Model stream text bình thường | UI nhận các text delta và kết thúc đúng. |
-| Provider stream partial ToolCallPart | UI có thể nhận progress draft; callback chưa chạy. |
-| Arguments bị chia thành nhiều fragment | Không parse/dispatch cho đến khi có tool call hoàn chỉnh. |
-| Provider không stream tool arguments | UI vẫn hoạt động khi chỉ nhận complete tool call. |
-| Tool call hoàn chỉnh xuất hiện | ToolCallingManager dispatch đúng callback. |
-| Tool chạy lâu | Có sự kiện started/progress/succeeded riêng; token stream không giả lập tiến độ tool. |
-| Tool thất bại | UI nhận trạng thái lỗi an toàn; model tiếp tục hoặc dừng theo exception policy. |
-| Nhiều tool call trong một response | Xác minh thứ tự dispatch mặc định hoặc concurrency policy của custom manager. |
-| parallelToolCalls bật | Không mặc định callback được thực thi đồng thời. |
-| Custom concurrent manager | Kết quả được ghép đúng thứ tự, lỗi và cancellation được xử lý. |
-| Hai request khác session | Không trộn event, context hoặc conversation history. |
-| Hai request cùng session | Lượt được serialize hoặc version conflict được xử lý. |
-| Client hủy SSE | Không khởi tạo model iteration tiếp theo; side effect đang chạy được quản lý. |
-| Model stream kết thúc bất thường | Partial tool call không được thực thi. |
-| Tool đã chạy nhưng model call sau thất bại | Trạng thái tool đã hoàn tất được lưu để tránh retry side effect ngoài ý muốn. |
+| Model streams text normally | UI receives text deltas and finishes cleanly. |
+| Provider streams partial ToolCallPart | UI can receive draft progress; callback has not run yet. |
+| Arguments split across fragments | Do not parse/dispatch until a complete tool call is available. |
+| Provider does not stream tool arguments | UI still works when receiving only a complete tool call. |
+| Complete tool call appears | ToolCallingManager dispatches the right callback. |
+| Long-running tool | Separate started/progress/succeeded events exist; token stream does not fake tool progress. |
+| Tool fails | UI receives a safe error status; model continues or stops per exception policy. |
+| Multiple tool calls in one response | Verify default dispatch order or custom manager concurrency policy. |
+| parallelToolCalls enabled | Do not assume callbacks are executed concurrently by default. |
+| Custom concurrent manager | Results are assembled in order; errors and cancellation are handled. |
+| Two requests in different sessions | No mixing of events, context, or conversation history. |
+| Two requests in the same session | Turns are serialized or version conflicts are handled. |
+| Client cancels SSE | No next model iteration is started; in-flight side effects are managed. |
+| Model stream terminates abnormally | Partial tool calls are not executed. |
+| Tool ran but subsequent model call failed | Completed tool state is persisted to avoid unintended side-effect retries. |
 
-Nên dùng model giả lập phát ra chuỗi chunk cố định: text delta, tool-call partial delta, complete tool call, rồi text delta sau tool response. Dùng callback giả có thời gian chạy xác định để kiểm tra thứ tự, concurrency và event lifecycle. Không dựa vào model thật để tái hiện chính xác thứ tự chunk trong unit test.
+Use a mock model emitting a fixed sequence of chunks: text delta, partial tool-call delta, complete tool call, then text delta after tool response. Use mock callbacks with deterministic runtimes to test ordering, concurrency, and event lifecycle. Do not rely on a real model to reproduce exact chunk ordering in unit tests.
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Xây dựng endpoint SSE tra cứu đơn hàng:
+Build an SSE endpoint for order lookup:
 
-1. Tạo tool getOrderStatus(orderId) và getShipmentTracking(orderId).
-2. Dùng ChatClient.stream().chatResponse() để quan sát text và partial ToolCallPart.
-3. Khi thấy partial tool call, phát TOOL_CALL_DRAFT; không thực thi callback.
-4. Dùng ToolCallingAdvisor mặc định để quản lý vòng tool calling.
-5. Bọc service để phát TOOL_EXECUTION_STARTED, SUCCEEDED hoặc FAILED.
-6. Phát text delta của model và tool progress bằng hai loại event riêng.
-7. Thử một provider có stream tool arguments và một provider chỉ trả tool call hoàn chỉnh.
-8. Tạo response chứa hai tool call độc lập; đo thời gian thực thi mặc định và xác minh thứ tự callback.
-9. Nếu cần concurrency, tạo custom dispatcher có bounded executor, giữ thứ tự ToolResponse và kiểm thử lỗi/cancellation.
-10. Mở hai request đồng thời; xác minh event và conversation history không bị trộn.
-11. Ngắt SSE trong khi tool đang chạy; xác minh ứng dụng không phát model iteration tiếp theo và không retry side effect mù quáng.
+1. Create tools `getOrderStatus(orderId)` and `getShipmentTracking(orderId)`.
+2. Use `ChatClient.stream().chatResponse()` to observe text and partial ToolCallPart elements.
+3. When seeing a partial tool call, emit TOOL_CALL_DRAFT; do not execute the callback.
+4. Use the default ToolCallingAdvisor to manage the tool calling loop.
+5. Wrap the service to emit TOOL_EXECUTION_STARTED, SUCCEEDED, or FAILED.
+6. Emit model text deltas and tool progress as two separate event types.
+7. Test with one provider that streams tool arguments and one provider that only returns complete tool calls.
+8. Create a response containing two independent tool calls; measure default execution time and verify callback order.
+9. If concurrency is needed, build a custom dispatcher with a bounded executor, preserve ToolResponse ordering, and test errors/cancellation.
+10. Open two concurrent requests; verify events and conversation history are not mixed.
+11. Disconnect SSE while a tool is running; verify the application does not trigger the next model iteration and does not blindly retry side effects.
 
-Bạn hoàn thành khi có thể giải thích chính xác thời điểm model đang stream, thời điểm tool call đã hoàn chỉnh, thời điểm callback bắt đầu/kết thúc và cách kết quả quay lại model. Giao diện phải thể hiện đúng tiến trình mà ứng dụng thực sự quan sát được.
+You are done when you can accurately explain when the model is streaming, when a tool call is complete, when a callback starts/finishes, and how the result returns to the model. The UI must reflect the actual progress observed by the application.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-Implementation Checklist
 
-- [ ] Đã chọn đúng API stream: content(), chatResponse() hoặc chatClientResponse().
-- [ ] Không giả định một chunk tương ứng chính xác một token.
-- [ ] Dùng chatResponse()/chatClientResponse() nếu cần quan sát tool-call parts.
-- [ ] Partial ToolCallPart chỉ dùng cho progress draft; không parse hoặc thực thi.
-- [ ] Chỉ dispatch tool call sau khi response iteration đã aggregate và có tool call hoàn chỉnh.
-- [ ] Đã hiểu ToolCallingAdvisor quản lý loop cho cả call và stream.
-- [ ] Tiến trình tool execution được phát bằng event riêng từ ứng dụng/service.
-- [ ] Không tuyên bố thao tác nghiệp vụ thành công trước khi service xác nhận.
-- [ ] Nếu tự điều phối, dùng ChatClientMessageAggregator hoặc MessageAggregator để gom từng iteration.
-- [ ] Không gọi blockLast() trên Reactor event-loop.
-- [ ] Callback blocking có timeout và được chạy trên scheduler phù hợp.
-- [ ] Đã phân biệt parallelToolCalls với concurrent execution ở phía ứng dụng.
-- [ ] Nếu chạy song song, chỉ dispatch call độc lập bằng bounded executor và giữ thứ tự kết quả.
-- [ ] Context, callback và dependency dùng chung an toàn khi concurrent.
-- [ ] Các lượt cùng session được serialize hoặc bảo vệ bằng version/locking.
-- [ ] Có cancellation, backpressure, timeout và idempotency policy.
-- [ ] Không log hoặc gửi raw arguments/result nhạy cảm tới browser.
-- [ ] Có unit/integration test cho partial arguments, complete call, tool lifecycle và nhiều request đồng thời.
+- [ ] Selected the right stream API: content(), chatResponse(), or chatClientResponse().
+- [ ] Did not assume one chunk corresponds to exactly one token.
+- [ ] Used chatResponse()/chatClientResponse() if tool-call parts need to be observed.
+- [ ] Partial ToolCallPart used only for draft progress; not parsed or executed.
+- [ ] Tool calls dispatched only after the iteration response is aggregated and contains a complete tool call.
+- [ ] Understood that ToolCallingAdvisor manages the loop for both call and stream.
+- [ ] Tool execution progress emitted via separate events from the application/service.
+- [ ] No business operation claimed successful before service confirmation.
+- [ ] If self-orchestrating, used ChatClientMessageAggregator or MessageAggregator to aggregate each iteration.
+- [ ] Did not call blockLast() on the Reactor event-loop.
+- [ ] Blocking callbacks have timeouts and run on an appropriate scheduler.
+- [ ] Distinguished parallelToolCalls from application-side concurrent execution.
+- [ ] If running in parallel, only independent calls dispatched via bounded executor with result ordering preserved.
+- [ ] Shared context, callbacks, and dependencies are thread-safe under concurrency.
+- [ ] Turns in the same session are serialized or protected with versioning/locking.
+- [ ] Cancellation, backpressure, timeout, and idempotency policies are in place.
+- [ ] Sensitive raw arguments/results are not logged or sent to the browser.
+- [ ] Unit/integration tests cover partial arguments, complete calls, tool lifecycle, and concurrent requests.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Tool Calling và Streaming Tool Call Arguments](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 – ToolCallingAdvisor và User-Controlled Streaming](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1.0 – Tool Calling and Streaming Tool Call Arguments](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 – ToolCallingAdvisor and User-Controlled Streaming](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 – ChatClient Streaming API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI 2.1.0 – ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI 2.1.0 – Spring AI 2.1.0 GA Release Notes](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)

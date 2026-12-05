@@ -1,19 +1,19 @@
-# Mẫu synchronizer token và cách gắn token với phiên người dùng
+# The Synchronizer Token Pattern and Binding Tokens to User Sessions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Cơ chế CSRF**, người học có thể:
+After this lesson in the **CSRF Mechanism** chapter, learners can:
 
-- Giải thích **Synchronizer Token Pattern** (mẫu token đồng bộ) bảo vệ một yêu cầu HTTP thay đổi trạng thái như thế nào.
-- Phân biệt **session ID**, **CSRF token lưu phía máy chủ** và **token được đưa vào form/header**; mô tả mối quan hệ giữa chúng.
-- Trình bày quy trình **sinh token → lưu theo phiên → chuyển cho client hợp lệ → gửi lại → kiểm chứng → xử lý hoặc từ chối**.
-- Phân tích lựa chọn token theo phiên hay theo yêu cầu, vòng đời token khi đăng nhập, đăng xuất, hết hạn phiên và chạy nhiều instance.
-- Vận dụng cơ chế mặc định và cấu hình rõ ràng trên **Spring Security Servlet** và **Spring Security Reactive/WebFlux**, cùng cách thử request hợp lệ, thiếu token, sai token hoặc không khớp phiên.
-- Nhận diện các lỗi triển khai như lưu token trong cookie mà không kiểm chứng, dùng token chung cho mọi tài khoản, đưa token vào URL hoặc tắt CSRF để tránh lỗi `403`.
+- Explain how the **Synchronizer Token Pattern** protects a state-changing HTTP request.
+- Distinguish the **session ID**, the **server-stored CSRF token**, and the **token embedded in forms/headers**, and describe their relationships.
+- Describe the workflow: **generate token → store per session → deliver to legitimate client → submit back → verify → process or reject**.
+- Analyze the choice between per-session and per-request tokens, as well as token lifecycles across login, logout, session expiration, and multi-instance deployments.
+- Apply default mechanisms and explicit configuration on **Spring Security Servlet** and **Spring Security Reactive/WebFlux**, along with testing valid requests, missing tokens, invalid tokens, or session mismatches.
+- Identify implementation flaws such as storing tokens in cookies without verification, sharing a global token across accounts, placing tokens in URLs, or disabling CSRF to bypass `403` errors.
 
-## 1. Vì sao cần Synchronizer Token Pattern?
+## 1. Why Do We Need the Synchronizer Token Pattern?
 
-Giả sử ứng dụng có endpoint đổi email:
+Suppose an application exposes an email-change endpoint:
 
 ~~~http
 POST /profile/email HTTP/1.1
@@ -24,68 +24,68 @@ Content-Type: application/x-www-form-urlencoded
 email=new@example.test
 ~~~
 
-Máy chủ kiểm tra cookie và xác định được đây là phiên đã đăng nhập của người dùng A. Nhưng **chỉ biết request mang phiên A không đủ để biết người dùng A chủ động thực hiện thao tác**. Trình duyệt có thể tự gắn cookie khi nhận yêu cầu gửi form từ một trang khác, nếu chính sách cookie và ngữ cảnh request cho phép.
+The server inspects the cookie and determines that this is user A's logged-in session. However, **knowing the request carries session A is not enough to know that user A intentionally initiated the operation**. The browser can automatically attach the cookie when submitting a form from another page, if cookie policies and request context permit.
 
-**Synchronizer Token Pattern** bổ sung một bằng chứng mà trang hợp lệ có thể nhận được còn một website ở origin khác thường không thể đọc được: **CSRF token được máy chủ phát hành và liên kết với phiên của người dùng**. Khi gửi request thay đổi trạng thái, client hợp lệ gửi lại token này trong trường form hoặc header. Server chỉ cho qua nếu token khớp giá trị đã lưu cho **chính phiên của request**.
+The **Synchronizer Token Pattern** adds a piece of proof that a legitimate page can obtain while a website on another origin ordinarily cannot read: **a CSRF token issued by the server and bound to the user's session**. When sending a state-changing request, the legitimate client submits this token back in a form field or header. The server allows the request through only if the token matches the value stored for **that request's own session**.
 
-Đây là một cơ chế **xác minh tính hợp lệ của request**. Nó không thay thế xác thực, phân quyền hay kiểm tra dữ liệu đầu vào.
+This is a mechanism for **verifying request legitimacy**. It does not replace authentication, authorization, or input validation.
 
-> **Mối quan hệ cốt lõi:** Cookie/session ID giúp server tìm *phiên nào* đang gửi request; CSRF token giúp server xác minh request thay đổi trạng thái này có mang bằng chứng do ứng dụng phát hành cho *đúng phiên đó* hay không.
+> **Core Relationship:** The cookie/session ID helps the server locate *which session* is sending the request; the CSRF token helps the server verify whether this state-changing request carries proof issued by the application for *that exact session*.
 
-Mẫu này đặc biệt phù hợp với ứng dụng web dùng phiên HTTP. Trong module **SPRING_SECURITY_HTTP_PROTECTION**, nó là một lớp phòng vệ HTTP/trình duyệt bên cạnh CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Cơ chế áp dụng cho cả ứng dụng **Servlet** lẫn **Reactive**, dù API triển khai khác nhau.
+This pattern is especially suited to web applications using HTTP sessions. Within the **SPRING_SECURITY_HTTP_PROTECTION** module, it is an HTTP/browser defense layer alongside CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. The mechanism applies to both **Servlet** and **Reactive** applications, even though their implementation APIs differ.
 
-## 2. Ba thành phần dễ bị nhầm lẫn
+## 2. Three Commonly Confused Components
 
-| Thành phần | Nằm ở đâu? | Mục đích | Ai gửi trong request? |
+| Component | Where Does It Live? | Purpose | Who Sends It in the Request? |
 |---|---|---|---|
-| **Session ID** (ví dụ `JSESSIONID`) | Cookie ở trình duyệt; server tra thông tin phiên tương ứng | Định danh phiên để tra trạng thái đăng nhập và dữ liệu liên quan | **Trình duyệt tự gửi** nếu cookie phù hợp |
-| **CSRF token gốc (token kỳ vọng)** | Kho lưu phía server, gắn với một phiên cụ thể | Giá trị dùng làm chuẩn khi kiểm chứng | **Không cần gửi như một cookie tự động** trong mẫu synchronizer |
-| **CSRF token đưa cho client** | Trong HTML form hoặc được client hợp lệ đưa vào header | Cho phép client chủ động chứng minh request được tạo từ luồng ứng dụng | **Form/client hợp lệ chủ động gửi** |
+| **Session ID** (e.g., `JSESSIONID`) | Cookie in the browser; server looks up corresponding session data | Identifies the session to look up login state and associated data | **Browser sends it automatically** if cookie rules match |
+| **Canonical CSRF token (expected token)** | Server-side store, bound to a specific session | Reference value used during verification | **Does not need to be sent as an automatic cookie** in the synchronizer pattern |
+| **CSRF token given to the client** | Inside an HTML form or placed into a header by a legitimate client | Lets the client actively prove the request originated from the application flow | **Form/legitimate client actively sends it** |
 
-Với triển khai đơn giản, token gốc và token hiển thị trong form là cùng một chuỗi. Trong Spring Security hiện đại, token **hiển thị** có thể được **che bằng một giá trị ngẫu nhiên (XOR masking)** nhằm giảm nguy cơ khai thác nén phản hồi kiểu BREACH. Khi đó giá trị được gửi qua form có thể thay đổi qua từng lần hiển thị mặc dù token gốc trong phiên không đổi. Handler của Spring Security giải mã biểu diễn đó trước khi kiểm chứng.
+In a simple implementation, the canonical token and the token rendered in the form are the exact same string. In modern Spring Security, the **rendered** token may be **masked with a random value (XOR masking)** to mitigate BREACH-style response-compression attacks. In that case, the value submitted in the form can vary across renders even though the canonical token in the session remains unchanged. Spring Security's handler decodes that representation before verification.
 
-Điều quan trọng là **sự liên kết logic**, không phải việc phải nhúng session ID vào token. Thông thường server quản lý một bản ghi như sau:
+What matters is the **logical binding**, not embedding the session ID inside the token. Typically, the server manages records structured as follows:
 
 ~~~text
-Session store phía server
+Server-side session store
 ┌────────────────────────────────────────────────────┐
-│ Session A (khóa tra cứu từ cookie SESSION_A)         │
+│ Session A (lookup key from cookie SESSION_A)       │
 │   principal: alice                                  │
 │   csrfToken: random-secret-for-A                    │
 │                                                    │
-│ Session B (khóa tra cứu từ cookie SESSION_B)         │
+│ Session B (lookup key from cookie SESSION_B)       │
 │   principal: bob                                    │
 │   csrfToken: random-secret-for-B                    │
 └────────────────────────────────────────────────────┘
 ~~~
 
-Một request mang cookie của phiên A nhưng gửi token của phiên B **phải bị từ chối**. Nếu mọi phiên đều chấp nhận cùng một token toàn cục, attacker có thể lấy token ở phiên của họ và sử dụng nó để giả mạo request cho phiên của nạn nhân; như vậy đã đánh mất một thuộc tính bảo vệ trọng yếu.
+A request carrying session A's cookie while submitting session B's token **must be rejected**. If all sessions accepted the same global token, an attacker could grab a token from their own session and use it to forge requests for a victim's session, forfeiting a critical security property.
 
-## 3. Quy trình hoạt động từ đầu đến cuối
+## 3. End-to-End Workflow
 
-### 3.1. Phát hành token khi hiển thị trang hợp lệ
+### 3.1. Issuing the Token When Rendering a Legitimate Page
 
-1. Người dùng mở một trang có form thay đổi trạng thái, ví dụ `GET /profile/edit`, kèm cookie phiên nếu có.
-2. Server xác định phiên đang xử lý; nếu chưa có CSRF token cho phiên, repository **sinh token khó đoán** và lưu theo phiên. Việc phát hành có thể **trì hoãn đến lúc trang thực sự cần token**.
-3. Server đưa một biểu diễn token vào form HTML, thường là trường ẩn `_csrf`. Trang này được phục vụ từ ứng dụng đích.
-4. Browser hiển thị form và giữ cookie phiên theo cơ chế cookie thông thường.
+1. The user opens a page containing a state-changing form, such as `GET /profile/edit`, accompanied by a session cookie if present.
+2. The server identifies the active session; if no CSRF token exists for the session yet, the repository **generates an unpredictable token** and stores it per session. Generation may be **deferred until a page actually needs the token**.
+3. The server places a token representation into the HTML form, usually a hidden `_csrf` field. This page is served from the target application.
+4. The browser renders the form and retains the session cookie under normal cookie rules.
 
-Ví dụ phản hồi HTML:
+Example HTML response:
 
 ~~~html
 <form method="post" action="/profile/email">
-  <label for="email">Email mới</label>
+  <label for="email">New email</label>
   <input id="email" name="email" type="email" required>
-  <input type="hidden" name="_csrf" value="TOKEN_DA_DUOC_SERVER_PHAT_HANH">
-  <button type="submit">Lưu thay đổi</button>
+  <input type="hidden" name="_csrf" value="SERVER_ISSUED_TOKEN">
+  <button type="submit">Save changes</button>
 </form>
 ~~~
 
-`TOKEN_DA_DUOC_SERVER_PHAT_HANH` là ký hiệu minh họa. Ứng dụng phải đặt **giá trị thực** theo cách mà cơ chế token handler của Spring Security mong đợi; không tự viết một chuỗi cố định vào form.
+`SERVER_ISSUED_TOKEN` is an illustrative symbol. The application must insert the **real value** as expected by Spring Security's token handler mechanism; never hardcode a static string in a form.
 
-### 3.2. Kiểm chứng trên request thay đổi trạng thái
+### 3.2. Verification on State-Changing Requests
 
-Khi người dùng gửi form:
+When the user submits the form:
 
 ~~~http
 POST /profile/email HTTP/1.1
@@ -93,54 +93,54 @@ Host: app.example.com
 Cookie: JSESSIONID=SESSION_A
 Content-Type: application/x-www-form-urlencoded
 
-email=new@example.test&_csrf=TOKEN_CUA_PHIEN_A
+email=new@example.test&_csrf=SESSION_A_TOKEN
 ~~~
 
-Server lần lượt:
+The server proceeds step by step:
 
-1. Xác định phiên A từ request; **nếu không có phiên hợp lệ** thì không được suy ra quyền của nạn nhân.
-2. Lấy token kỳ vọng đã lưu **cho phiên A**.
-3. Đọc token client gửi qua **form field hoặc header được cấu hình**.
-4. Giải mã biểu diễn token nếu handler đang sử dụng masking; so khớp token được gửi với token kỳ vọng theo cơ chế của framework.
-5. **Thiếu, sai hoặc không khớp phiên:** từ chối request trước khi thực hiện thay đổi nghiệp vụ, thường với HTTP `403 Forbidden` theo cấu hình Spring Security.
-6. **Token hợp lệ:** request qua được bước kiểm tra CSRF nhưng vẫn phải đáp ứng **xác thực, phân quyền, validation và quy tắc nghiệp vụ**.
+1. Identifies session A from the request; **if no valid session exists**, no victim authority may be assumed.
+2. Retrieves the expected token stored **for session A**.
+3. Reads the token sent by the client via the **configured form field or header**.
+4. Decodes the token representation if the handler uses masking; compares the submitted token against the expected token using the framework's mechanism.
+5. **Missing, invalid, or mismatched with session:** rejects the request before performing business modifications, typically with HTTP `403 Forbidden` under Spring Security defaults.
+6. **Valid token:** the request passes the CSRF check, yet must still satisfy **authentication, authorization, validation, and business rules**.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant S as Ứng dụng Spring Security
-    participant R as Session/token repository
+    actor U as User
+    participant B as Browser
+    participant S as Spring Security Application
+    participant R as Session/Token Repository
 
-    U->>B: Mở /profile/edit
+    U->>B: Open /profile/edit
     B->>S: GET + session cookie
-    S->>R: Đọc token gắn với phiên
-    opt Phiên chưa có CSRF token
-        S->>R: Sinh và lưu token cho phiên
+    S->>R: Read token bound to session
+    opt Session has no CSRF token yet
+        S->>R: Generate and store token for session
     end
     R-->>S: CSRF token
-    S-->>B: HTML form chứa token
-    U->>B: Bấm Lưu thay đổi
-    B->>S: POST + session cookie + token form/header
-    S->>R: Đọc token kỳ vọng của phiên hiện tại
-    R-->>S: Token kỳ vọng
-    alt Token hợp lệ và khớp phiên
-        S->>S: Kiểm tra quyền, dữ liệu và cập nhật
-        S-->>B: Phản hồi nghiệp vụ
-    else Thiếu/sai token
+    S-->>B: HTML form containing token
+    U->>B: Click Save changes
+    B->>S: POST + session cookie + form/header token
+    S->>R: Read expected token of current session
+    R-->>S: Expected token
+    alt Token valid and matches session
+        S->>S: Check permissions, data, and update
+        S-->>B: Business response
+    else Missing/invalid token
         S-->>B: 403 Forbidden
     end
 ~~~
 
-**Tại sao attacker thường không có token?** Trang tấn công có thể khiến trình duyệt gửi form liên trang nhưng thông thường không được đọc nội dung HTML do `app.example.com` trả về vì Same-Origin Policy. Cookie có thể tự đi cùng request; token nằm trong form hoặc được client hợp lệ chủ động đặt vào header thì **không tự đi theo yêu cầu từ website ngoài**.
+**Why does an attacker typically lack the token?** An attack page can make the browser submit a cross-site form, yet ordinarily cannot read the HTML returned by `app.example.com` due to the Same-Origin Policy. Cookies can travel automatically with the request; a token embedded in a form or actively placed in a header by a legitimate client **does not automatically accompany requests from external websites**.
 
-Đây là lý do mẫu synchronizer token có hiệu lực ngay cả khi attacker **không cần biết session cookie** của nạn nhân.
+This is why the synchronizer token pattern works effectively even though the attacker **does not need to know the victim's session cookie**.
 
-## 4. “Gắn token với phiên” chính xác là gắn như thế nào?
+## 4. What Exactly Does "Binding the Token to the Session" Mean?
 
-### 4.1. Liên kết bằng trạng thái phía máy chủ
+### 4.1. Binding via Server-Side State
 
-Với synchronizer token, token kỳ vọng được lưu **cùng ngữ cảnh phiên** hoặc trong một kho phía server có khóa tra cứu gắn với phiên. Cách hoạt động có thể hình dung bằng mã giả:
+With a synchronizer token, the expected token is stored **within the session context** or in a server-side store keyed by the session. You can visualize the operation in pseudocode:
 
 ~~~text
 GET /profile/edit
@@ -170,76 +170,76 @@ POST /profile/email
     validateInputAndApplyChange()
 ~~~
 
-Đây là **mô hình khái niệm**, không phải bản cài đặt trực tiếp cho Spring Security. Khi dùng framework, nên để các filter/repository/handler quản lý sinh, lưu, đọc và so khớp token; tránh tự xây logic bảo mật trùng lặp.
+This is a **conceptual model**, not a direct Spring Security implementation. When using the framework, let its filters/repositories/handlers manage generating, storing, reading, and comparing tokens; avoid writing duplicate custom security logic.
 
-Token **không nhất thiết chứa** username, session ID, thời điểm hay JWT claims. Một chuỗi ngẫu nhiên đủ khó đoán, gắn với phiên và được so khớp phía server là thiết kế cơ bản. Việc thêm dữ liệu nhận diện vào token không thay thế được kiểm chứng token theo phiên.
+The token **does not need to contain** a username, session ID, timestamp, or JWT claims. A sufficiently unpredictable random string bound to the session and compared server-side is the fundamental design. Adding identity metadata into the token does not replace per-session token verification.
 
-### 4.2. Một người dùng có thể có nhiều phiên
+### 4.2. One User Can Have Multiple Sessions
 
-Ví dụ cùng tài khoản `alice` đăng nhập trên hai thiết bị:
+For example, the same account `alice` logged in on two devices:
 
-| Ngữ cảnh | Session | CSRF token kỳ vọng |
+| Context | Session | Expected CSRF Token |
 |---|---|---|
 | Laptop | A | `T_A` |
-| Điện thoại | B | `T_B` |
+| Phone | B | `T_B` |
 
-Cả hai phiên đều được xác thực là `alice`, nhưng **token A không được tự động chấp nhận trong phiên B**. Gắn token với tài khoản (username) mà không gắn với phiên có thể cho phép sử dụng chéo token giữa các session.
+Both sessions are authenticated as `alice`, yet **token A must not be accepted in session B**. Binding a token to an account (username) without binding it to the session can allow cross-session token reuse.
 
-Đồng thời, **hai tab cùng chia sẻ một phiên trình duyệt** thường dùng cùng token gốc nếu chọn chính sách token theo phiên. Điều đó thuận tiện cho trải nghiệm người dùng; không cần phát token gốc hoàn toàn mới trên mọi lần mở tab.
+At the same time, **two tabs sharing the same browser session** typically share the same canonical token when using a per-session token policy. That provides a smooth user experience without issuing a brand-new canonical token every time a tab opens.
 
-### 4.3. Session ID có phải là CSRF token không?
+### 4.3. Is the Session ID a CSRF Token?
 
-**Không.** Session ID là credential để định danh/truy xuất phiên, vốn thường do browser **tự gửi**. Dùng session ID làm token gắn trong form sẽ khiến một bí mật xác thực rất nhạy cảm bị đưa vào HTML/DOM và có thể lộ qua các luồng không mong muốn.
+**No.** The session ID is a credential used to identify/retrieve a session and is typically **automatically sent** by the browser. Using the session ID as a form token exposes a highly sensitive authentication secret inside the HTML/DOM, risking leakage through unintended channels.
 
-Một token chống CSRF nên **được sinh độc lập**, có mục đích kiểm chứng request và được bảo vệ khỏi rò rỉ. Kẻ tấn công không cần đoán được session ID nếu có thể khai thác việc browser tự gửi cookie.
+An anti-CSRF token should be **independently generated**, dedicated to verifying request legitimacy, and protected against disclosure. An attacker does not need to guess the session ID if they can exploit the browser's automatic cookie transmission.
 
-## 5. Thuộc tính bảo mật của token tốt
+## 5. Security Properties of a Good Token
 
-| Thuộc tính | Vì sao cần |
+| Property | Why It Is Needed |
 |---|---|
-| **Không dự đoán được** | Kẻ tấn công không thể tạo token hợp lệ từ những giá trị biết trước. Dùng nguồn số ngẫu nhiên mật mã (CSPRNG) đủ mạnh. |
-| **Ràng buộc với phiên phù hợp** | Token lấy từ phiên của attacker không dùng được trong phiên nạn nhân. |
-| **Kiểm chứng ở server** | Server so sánh với token kỳ vọng; chỉ nhìn thấy trường `_csrf` tồn tại là chưa đủ. |
-| **Truyền qua kênh được bảo vệ** | Dùng HTTPS; tránh truyền token trong URL/query string vì có thể lộ qua lịch sử, log hoặc `Referer`. |
-| **Có vòng đời rõ ràng** | Khi phiên hết hạn hoặc token bị vô hiệu hóa, request mang token cũ phải bị từ chối. |
-| **Không chia sẻ tùy ý với bên thứ ba** | Không đưa token vào mã nhúng, telemetry, URL hoặc tài nguyên cache công khai. |
-| **Có lớp phòng vệ bổ sung** | Kết hợp chống XSS, kiểm soát session, cookie `Secure`/`HttpOnly`/`SameSite` và kiểm soát nguồn request phù hợp. |
+| **Unpredictable** | Attackers cannot craft a valid token from known values. Use a sufficiently strong cryptographic random number generator (CSPRNG). |
+| **Properly bound to the session** | A token obtained from an attacker's session cannot be used in a victim's session. |
+| **Verified on the server** | The server compares against the expected token; merely checking that a `_csrf` field exists is insufficient. |
+| **Transmitted over a protected channel** | Use HTTPS; avoid passing tokens in URLs/query strings because they can leak via history, logs, or `Referer`. |
+| **Clear lifecycle** | When a session expires or a token is invalidated, requests carrying the old token must be rejected. |
+| **Not arbitrarily shared with third parties** | Do not place tokens in embedded third-party scripts, telemetry, URLs, or publicly cached resources. |
+| **Supported by additional defense layers** | Combine with XSS prevention, session controls, `Secure`/`HttpOnly`/`SameSite` cookies, and appropriate origin controls. |
 
-Đối với logic so sánh token tự triển khai, có thể cân nhắc phép so sánh có thời gian thực thi ít phụ thuộc dữ liệu. Với Spring Security, hãy sử dụng **cơ chế kiểm tra của framework**. Bảo vệ token khỏi bị lộ quan trọng hơn việc tự thay đổi thuật toán so khớp mà không có lý do rõ ràng.
+For custom token-comparison logic, constant-time-like comparison strategies that minimize data-dependent timing may be considered. With Spring Security, use the **framework's verification mechanism**. Protecting the token from leakage matters more than modifying matching algorithms without a clear reason.
 
-### 5.1. Token theo phiên so với token theo từng yêu cầu
+### 5.1. Per-Session Tokens vs. Per-Request Tokens
 
-**Token theo phiên (per-session):** Một token gốc được lưu trong phiên và có thể được sử dụng lại cho nhiều form/request cho đến khi hết hiệu lực. Cách này thường đơn giản, dễ dùng cho nhiều tab và form cũ.
+**Per-session tokens:** One canonical token is stored in the session and can be reused across multiple forms/requests until it expires or is rotated. This approach is typically simpler and works well across multiple tabs and older open forms.
 
-**Token theo yêu cầu (per-request):** Giá trị token gốc thay đổi hoặc bị tiêu thụ sau một request theo thiết kế. Giới hạn cơ hội tái sử dụng nếu token bị lộ, nhưng cần xử lý cạnh tranh giữa các tab, nút Back, gửi lại form, nhiều request song song và retry.
+**Per-request tokens:** The canonical token value changes or is consumed after a single request by design. This limits reuse windows if a token leaks, but requires handling contention across tabs, the browser Back button, form resubmissions, concurrent requests, and retries.
 
-Đừng nhầm **token gốc mới mỗi request** với **biểu diễn token được XOR/mask lại mỗi lần render**: trong Spring Security, một token gốc của phiên có thể được render thành các chuỗi khác nhau mà vẫn kiểm chứng với cùng giá trị kỳ vọng.
+Do not confuse **a new canonical token per request** with **a token representation re-masked via XOR on each render**: in Spring Security, a single per-session canonical token can be rendered as different strings while still validating against the same expected value.
 
-Chọn vòng đời token căn cứ mô hình đe dọa và trải nghiệm người dùng; việc luân phiên token gốc không phải lúc nào cũng cần thiết cho mọi request.
+Choose the token lifecycle based on your threat model and user experience; rotating the canonical token on every single request is not always necessary.
 
-### 5.2. Token có phải “bằng chứng người dùng đã bấm nút” tuyệt đối?
+### 5.2. Is a Token Absolute "Proof the User Clicked the Button"?
 
-**Không.** Synchronizer token là bằng chứng request sở hữu một giá trị mà trang hợp lệ được cấp, rất hữu ích chống website ngoài không đọc được dữ liệu ứng dụng đích. Nó không thay thế:
+**No.** A synchronizer token proves that the request possesses a value issued to a legitimate page, which is very effective against external websites unable to read target application data. It does not replace:
 
-- **Xác thực và phân quyền**: người dùng vẫn cần quyền thực hiện thao tác.
-- **Chống XSS**: mã độc chạy cùng origin của ứng dụng có thể đọc hoặc sử dụng token.
-- **Xác nhận thao tác nhạy cảm**: những nghiệp vụ có rủi ro cao có thể cần nhập lại mật khẩu, MFA hoặc xác nhận bổ sung.
-- **Validation/idempotency**: token CSRF không ngăn gửi trùng hoặc sửa nội dung dữ liệu khi client hợp lệ gửi yêu cầu.
+- **Authentication and authorization:** the user still needs permission to perform the operation.
+- **XSS prevention:** malicious scripts running in the application's own origin can read or use the token.
+- **Sensitive action confirmation:** high-risk operations may still require password re-entry, MFA, or explicit confirmation.
+- **Validation/idempotency:** a CSRF token does not prevent duplicate submissions or altered payloads sent by a legitimate client.
 
-## 6. Mẫu synchronizer token trong Spring Security Servlet
+## 6. Synchronizer Token Pattern in Spring Security Servlet
 
-### 6.1. Các thành phần chính
+### 6.1. Key Components
 
-Trong Spring Security phía Servlet:
+In Servlet-based Spring Security:
 
-- `CsrfFilter` thực thi kiểm tra CSRF trên các request cần bảo vệ.
-- `CsrfTokenRepository` quản lý việc tạo, lưu và tải token.
-- `HttpSessionCsrfTokenRepository` lưu token trong `HttpSession`, nên token được liên kết với **phiên đang xử lý**.
-- `CsrfTokenRequestHandler` điều phối cách đưa token đến request và cách trích token phía client. Cấu hình mặc định của các phiên bản Spring Security 6 hiện đại có thể **mask token khi render** bằng handler kiểu `XorCsrfTokenRequestAttributeHandler` để bảo vệ trước BREACH.
+- `CsrfFilter` enforces CSRF validation on protected requests.
+- `CsrfTokenRepository` manages token creation, persistence, and loading.
+- `HttpSessionCsrfTokenRepository` stores the token inside `HttpSession`, tying it to the **active session**.
+- `CsrfTokenRequestHandler` coordinates how the token is exposed to the request and extracted from client submissions. The default configuration in modern Spring Security 6 versions can **mask tokens when rendering** via a handler like `XorCsrfTokenRequestAttributeHandler` to protect against BREACH.
 
-Spring Security mặc định bật CSRF cho cấu hình web điển hình; về nguyên tắc, các phương thức được xem là an toàn (`GET`, `HEAD`, `TRACE`, `OPTIONS`) thường không phải gửi CSRF token. Bởi vậy **endpoint GET không được tạo thay đổi trạng thái**.
+Spring Security enables CSRF by default for standard web configurations; in principle, methods considered safe (`GET`, `HEAD`, `TRACE`, `OPTIONS`) normally do not require a CSRF token. Hence, **`GET` endpoints must not cause state changes**.
 
-Một cấu hình rõ ràng cho ứng dụng session/form login:
+An explicit configuration for a session/form-login application:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -269,31 +269,31 @@ class SecurityConfig {
 }
 ~~~
 
-Đây là ví dụ **cấu hình tường minh repository theo session**; ứng dụng sử dụng cơ chế mặc định có thể không cần khai báo repository này. Không cần tự tạo CSRF token trong controller nếu Spring Security đã chịu trách nhiệm quản lý.
+This example **explicitly configures a session-backed repository**; applications using the default setup may not need to declare this repository manually. Controllers do not need to generate CSRF tokens themselves when Spring Security manages them.
 
-### 6.2. Đưa token vào HTML form
+### 6.2. Embedding the Token in an HTML Form
 
-Spring MVC + Thymeleaf có thể hiển thị token được Spring Security cung cấp qua request attribute `_csrf`:
+Spring MVC + Thymeleaf can render the token provided by Spring Security via the `_csrf` request attribute:
 
 ~~~html
 <!-- templates/profile/edit.html -->
 <form th:action="@{/profile/email}" method="post">
-  <label for="email">Email mới</label>
+  <label for="email">New email</label>
   <input id="email" name="email" type="email" required>
 
   <input type="hidden"
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
 
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-`_csrf.parameterName` thường có giá trị `_csrf`, còn `_csrf.token` là giá trị cần gửi trong form theo handler đang áp dụng.
+`_csrf.parameterName` typically evaluates to `_csrf`, and `_csrf.token` is the value to submit in the form under the active handler.
 
-Với tích hợp Spring MVC/Thymeleaf phù hợp, framework có thể **tự thêm hidden CSRF field** khi xử lý `th:action`. Vì vậy khi dùng đoạn minh họa trên, hãy kiểm tra HTML cuối cùng trong trình duyệt để tránh thêm trường trùng lặp không cần thiết. Điểm quan trọng là **form thực sự gửi đúng token do Spring Security cung cấp**.
+With proper Spring MVC/Thymeleaf integration, the framework can **automatically insert a hidden CSRF field** when processing `th:action`. Therefore, when using the snippet above, inspect the final rendered HTML in the browser to avoid unnecessary duplicate fields. What matters is that **the form actually submits the exact token provided by Spring Security**.
 
-Ví dụ controller nghiệp vụ:
+Example business controller:
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -311,21 +311,21 @@ class ProfileController {
 
     @PostMapping("/profile/email")
     String updateEmail(@RequestParam String email) {
-        // Ví dụ: xác thực người dùng hiện tại, kiểm tra quyền,
-        // validate email và cập nhật dữ liệu trong service.
+        // Example: authenticate current user, check authorization,
+        // validate email, and update data in the service.
         return "redirect:/profile/edit?updated";
     }
 }
 ~~~
 
-Controller không cần tự kiểm tra trường `_csrf`; kiểm tra này xảy ra trong chuỗi filter **trước khi request đến controller**, nếu CSRF đang được bật và request thuộc phạm vi bảo vệ.
+The controller does not need to manually check the `_csrf` field; verification occurs in the filter chain **before the request reaches the controller**, provided CSRF is enabled and the request falls within its protection scope.
 
-### 6.3. Token qua header khi dùng JavaScript
+### 6.3. Sending the Token via Header When Using JavaScript
 
-Khi ứng dụng dùng JavaScript gửi `POST`, client hợp lệ có thể gửi CSRF token bằng header mà `CsrfTokenRepository`/request handler đang mong đợi, chẳng hạn `X-CSRF-TOKEN` trong cấu hình thông thường:
+When an application uses JavaScript to send a `POST`, a legitimate client can pass the CSRF token via the header expected by `CsrfTokenRepository`/the request handler, such as `X-CSRF-TOKEN` in standard setups:
 
 ~~~javascript
-// Giá trị lấy từ HTML do chính ứng dụng phát hành.
+// Values retrieved from HTML served by the application itself.
 const token = document.querySelector('meta[name="_csrf"]').content;
 const headerName = document.querySelector('meta[name="_csrf_header"]').content;
 
@@ -340,25 +340,25 @@ await fetch("/profile/email", {
 });
 ~~~
 
-Để ví dụ này hoạt động, template cần **thực sự render** hai meta tag tương ứng từ các thuộc tính CSRF của Spring Security, và endpoint phải hỗ trợ JSON. Chẳng hạn:
+For this example to work, the template must **actually render** both meta tags from Spring Security's CSRF attributes, and the endpoint must accept JSON. For example:
 
 ~~~html
 <meta name="_csrf" th:content="${_csrf.token}">
 <meta name="_csrf_header" th:content="${_csrf.headerName}">
 ~~~
 
-Header name phải lấy từ cấu hình framework; tránh giả định mọi ứng dụng đều dùng cùng tên. Nếu ứng dụng có frontend ở origin khác, cần xử lý CORS, cookie, `credentials` và mô hình phát token tương ứng; **cho phép CORS không thay thế kiểm tra CSRF**.
+The header name must come from framework configuration; avoid assuming every application uses the same name. If an application has a frontend on a different origin, CORS, cookies, `credentials`, and the token issuance model must be handled accordingly; **allowing CORS does not replace CSRF verification**.
 
-## 7. Mẫu synchronizer token trong Spring Security Reactive/WebFlux
+## 7. Synchronizer Token Pattern in Spring Security Reactive/WebFlux
 
-WebFlux có cùng mô hình bảo mật nhưng sử dụng API reactive:
+WebFlux shares the same security model while using reactive APIs:
 
-- `CsrfWebFilter` kiểm tra CSRF cho các request thuộc phạm vi áp dụng.
-- `ServerCsrfTokenRepository` quản lý token trong ngữ cảnh `ServerWebExchange`.
-- `WebSessionServerCsrfTokenRepository` lưu token trong **WebSession**, tương ứng synchronizer token gắn với phiên reactive.
-- Để template hiển thị token, có thể lấy một `Mono<CsrfToken>` từ thuộc tính `ServerWebExchange` rồi giải quyết giá trị này theo luồng reactive.
+- `CsrfWebFilter` performs CSRF validation for requests within scope.
+- `ServerCsrfTokenRepository` manages tokens within the `ServerWebExchange` context.
+- `WebSessionServerCsrfTokenRepository` stores the token in **`WebSession`**, corresponding to a reactive session-bound synchronizer token.
+- For templates to render the token, a `Mono<CsrfToken>` can be retrieved from `ServerWebExchange` attributes and resolved reactively.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -389,9 +389,9 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-`WebSessionServerCsrfTokenRepository` là repository theo phiên cho WebFlux. Ví dụ chỉ minh họa cách chọn repository, không giả định mọi ứng dụng WebFlux đều xác thực bằng session; API chỉ dùng bearer header chủ động cần được đánh giá theo mô hình xác thực thực tế.
+`WebSessionServerCsrfTokenRepository` is the session-based repository for WebFlux. This example only illustrates selecting the repository and does not assume every WebFlux application authenticates via sessions; APIs relying solely on explicitly sent bearer headers must be assessed according to their actual authentication model.
 
-Với một handler WebFlux cần chủ động chuyển token vào model cho view:
+For a WebFlux handler that needs to explicitly pass the token into the view model:
 
 ~~~java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -417,98 +417,98 @@ class ReactiveProfilePage {
 }
 ~~~
 
-Ví dụ giả định request đã đi qua Spring Security `CsrfWebFilter`, nơi đặt `Mono<CsrfToken>` vào exchange attribute. Việc **subscribe/giải quyết Mono** giúp token sẵn sàng cho view trong trường hợp repository tải hoặc sinh token theo yêu cầu. Nhiều tích hợp template cung cấp sẵn cơ chế gắn token; hãy dùng cơ chế thích hợp với stack thay vì tự tạo token ngẫu nhiên trong handler.
+This example assumes the request has passed through Spring Security's `CsrfWebFilter`, which populates `Mono<CsrfToken>` as an exchange attribute. **Subscribing to/resolving the Mono** makes the token ready for the view when the repository loads or generates tokens on demand. Many template integrations provide built-in mechanisms for attaching tokens; use the mechanism suited to your stack rather than generating random tokens manually in handlers.
 
-Ở cả Servlet và Reactive, điểm kiểm chứng bất biến là: **server tra token gốc theo phiên hiện tại và đối chiếu với token request đưa lên**.
+In both Servlet and Reactive, the invariant checkpoint is: **the server looks up the canonical token for the current session and compares it against the token submitted with the request**.
 
-## 8. Vòng đời token và những tình huống triển khai thường gặp
+## 8. Token Lifecycle and Common Deployment Scenarios
 
-### 8.1. Lần đầu truy cập và deferred token
+### 8.1. First Visit and Deferred Tokens
 
-Một số cơ chế Spring Security hiện đại **trì hoãn việc tạo/tải token** đến khi token thực sự cần dùng. Khi một GET chỉ trả về dữ liệu công khai và không hiển thị form, có thể chưa phải tạo session chỉ để lưu CSRF token. Khi render form cần token hoặc nhận request thay đổi trạng thái, framework xử lý token theo cấu hình.
+Modern Spring Security setups **defer token creation/loading** until the token is actually needed. When a GET simply returns public data and renders no form, a session does not yet need to be created solely to store a CSRF token. When rendering a form requiring a token or receiving a state-changing request, the framework handles the token according to configuration.
 
-Hệ quả: **không nên tự giả định cứ có GET là token đã được lưu ngay**. Khi xây SPA, cần thiết kế cách nhận token theo cơ chế token handler/repository tương ứng.
+Consequence: **do not assume every GET immediately stores a token**. When building an SPA, design token acquisition according to the active token handler/repository mechanism.
 
-### 8.2. Đăng nhập và đăng xuất
+### 8.2. Login and Logout
 
-Tại ranh giới xác thực, việc vô hiệu hóa token cũ giúp tránh dùng token phát sinh trong ngữ cảnh phiên trước đó. Với Spring Security phía Servlet, các thành phần như `CsrfAuthenticationStrategy` và `CsrfLogoutHandler` tham gia xóa token ở các thời điểm xác thực/đăng xuất phù hợp; token mới được sinh khi cần tiếp.
+At authentication boundaries, invalidating old tokens prevents reusing a token issued in a prior session context. In Servlet-based Spring Security, components such as `CsrfAuthenticationStrategy` and `CsrfLogoutHandler` participate in clearing tokens at authentication/logout boundaries; a fresh token is generated when needed next.
 
-Vì vậy có thể xảy ra tình huống:
+Consequently, this sequence can occur:
 
-1. Client tải trang hoặc nhận token trước khi đăng nhập.
-2. Đăng nhập thành công làm vô hiệu hóa token cũ.
-3. Client gửi một POST mới với token trước đăng nhập.
-4. Server từ chối vì token không còn khớp.
+1. A client loads a page or obtains a token before logging in.
+2. Successful login invalidates the old token.
+3. The client sends a new POST with the pre-login token.
+4. The server rejects it because the token no longer matches.
 
-Cách xử lý là **tải/nhận token mới theo thiết kế ứng dụng**, không phải tắt CSRF chỉ để tránh `403`. Tương tự, các tab giữ form cũ lâu ngày có thể phải tải lại sau khi phiên thay đổi.
+The proper resolution is to **fetch/refresh a new token according to application design**, not to disable CSRF just to avoid `403`. Similarly, tabs keeping old forms open for a long time may need to reload after session state changes.
 
-**Chính request đăng nhập/đăng xuất cũng cần xem xét CSRF.** Ví dụ login CSRF có thể khiến nạn nhân đăng nhập vào tài khoản do attacker kiểm soát. Không mặc định miễn kiểm tra chỉ vì người dùng chưa đăng nhập.
+**Login and logout requests themselves also require CSRF consideration.** For instance, login CSRF can cause a victim to log into an attacker-controlled account. Do not skip checks by default simply because the user is not yet authenticated.
 
-### 8.3. Hết hạn phiên hoặc thay session ID
+### 8.3. Session Expiration or Session ID Rotation
 
-Khi session hết hạn, repository không còn token kỳ vọng cũ; một token từ HTML form mở sẵn không đủ làm request mới hợp lệ. Nếu phiên bị thay hoặc token bị xóa tại thời điểm chuyển trạng thái đăng nhập, form ở tab khác có thể chứa token cũ.
+When a session expires, the repository no longer holds the old expected token; a token from an already-open HTML form cannot make a new request valid. If the session is rotated or the token is cleared upon login state transitions, a form in another tab may hold a stale token.
 
-Thông báo cho người dùng tải lại form hoặc làm mới token là giải pháp phù hợp. Không được chấp nhận token của một phiên cũ chỉ vì cookie/token cũ còn trong trình duyệt.
+Prompting the user to reload the form or refresh the token is the appropriate solution. Never accept a token from an expired session merely because old cookies/tokens remain in the browser.
 
-### 8.4. Nhiều tab và nhiều request đồng thời
+### 8.4. Multiple Tabs and Concurrent Requests
 
-Một token gốc theo phiên giúp nhiều tab cùng dùng form mà không làm token vô hiệu hóa lẫn nhau sau mỗi lần gửi. Tuy nhiên, khi ứng dụng **chủ động thay token gốc** (sau đăng nhập, đăng xuất hoặc theo chính sách tùy biến), cần tính đến:
+A per-session canonical token allows multiple tabs to use forms without invalidating each other's tokens on every submission. However, when the application **actively rotates the canonical token** (after login, logout, or via custom policy), you must account for:
 
-- Form được mở trước khi thay token;
-- Nhiều request bất đồng bộ gửi song song;
-- Nút Back và thao tác gửi lại form;
-- Tải lại nội dung sau khi phiên được tạo mới.
+- Forms opened before token rotation;
+- Multiple asynchronous requests sent concurrently;
+- The browser Back button and form resubmission;
+- Reloading content after a new session is created.
 
-Đây là vấn đề về **vòng đời token**. Không nên thay token sau mọi POST theo cách làm hỏng form cũ khi chưa có chiến lược đồng bộ phía client.
+This is a **token lifecycle** issue. Do not rotate the canonical token after every POST in a way that breaks open forms without a client-side synchronization strategy.
 
-### 8.5. Triển khai nhiều instance và session store
+### 8.5. Multi-Instance Deployments and Session Stores
 
-Nếu token nằm trong `HttpSession` hoặc `WebSession`, mọi instance có khả năng xử lý cùng phiên cần nhìn thấy trạng thái token nhất quán. Hệ thống có thể dùng **session affinity** hoặc một giải pháp **lưu phiên dùng chung** theo kiến trúc của mình.
+If tokens reside in `HttpSession` or `WebSession`, every instance capable of handling the same session must observe consistent token state. Systems can use **session affinity** or a **shared session store** matching their architecture.
 
-Ví dụ: GET form đến node A tạo token và ghi vào session tại A; POST đến node B không thấy token tương ứng sẽ bị từ chối. Cần kiểm tra cấu hình session store/replication, load balancer và chiến lược quản lý phiên. Không nên “khắc phục” bằng cách bỏ qua kiểm tra token.
+For example: a GET for a form hits node A, which creates a token and writes it to node A's session; a POST routed to node B does not see that token and gets rejected. Check session store/replication settings, load balancer rules, and session management strategy. Never "fix" this by bypassing token verification.
 
-### 8.6. BREACH masking và giá trị token trong HTML
+### 8.6. BREACH Masking and Token Values in HTML
 
-Trong Spring Security Servlet hiện đại, request handler có thể đưa ra giá trị token đã XOR/mask khi render. Khi xem nguồn HTML qua hai lần tải, người học có thể nhận thấy token **khác nhau** dù đang dùng cùng phiên.
+In modern Servlet-based Spring Security, the request handler can emit an XOR/masked token value upon rendering. When viewing HTML source across two page loads, learners may notice the token **looks different** even within the same session.
 
-Điều này không nhất thiết có nghĩa repository đã sinh token gốc mới. Cơ chế masking tách **biểu diễn token trên response** với **token gốc lưu trong session**, và request handler phục hồi giá trị để kiểm tra. Nếu frontend đọc token rồi gửi qua header theo cách tùy biến, cần hiểu handler đang cấu hình để tránh lỗi token không hợp lệ.
+This does not necessarily mean the repository generated a new canonical token. The masking mechanism separates **the token representation in the response** from **the canonical token stored in the session**, and the request handler decodes the submitted value during validation. If a frontend reads the token and sends it in a custom header, you must understand the configured handler to avoid invalid-token errors.
 
-Không tự lấy token gốc từ session để lắp vào request theo một định dạng khác với định dạng mà request handler đang kiểm chứng.
+Do not extract the raw canonical token directly from the session and send it in a format different from what the request handler expects to validate.
 
-## 9. So sánh với các biện pháp thường bị nhầm
+## 9. Comparison with Commonly Confused Measures
 
-| Cơ chế | Token được lưu/kiểm tra thế nào? | Khác biệt đáng nhớ |
+| Mechanism | How Is the Token Stored/Checked? | Key Difference to Remember |
 |---|---|---|
-| **Synchronizer token (server-side session)** | Server lưu token kỳ vọng theo phiên; form/header gửi lại để đối chiếu với đúng phiên đó. | Cần trạng thái phía server hoặc kho token có thể tra theo phiên. |
-| **Double-submit cookie** | Client gửi token theo **cookie và form/header**; server so khớp theo thiết kế, loại mạnh thường dùng token ký/ràng buộc session. | Cần thận trọng với nguy cơ cookie injection và token không được ràng buộc; **không giống** lưu token gốc trong server session. |
-| **SameSite cookie** | Trình duyệt hạn chế gửi cookie tùy ngữ cảnh site/điều hướng. | Là lớp phòng vệ bổ sung; không thay kiểm chứng CSRF token cho mọi tình huống. |
-| **Kiểm tra Origin/Referer** | Server xác minh nguồn request theo header. | Hữu ích bổ sung hoặc trong mô hình bảo vệ phù hợp; cần xử lý header thiếu và proxy. |
-| **CORS** | Kiểm soát truy cập phản hồi cross-origin và preflight của một số request JavaScript. | Không tự chặn được mọi form submission cross-site và không phải synchronizer token. |
-| **Content Security Policy (CSP)** | Hạn chế nguồn tài nguyên/script được chạy theo chính sách. | Hỗ trợ giảm nguy cơ XSS; không trực tiếp ràng buộc mọi POST với CSRF token. |
+| **Synchronizer token (server-side session)** | Server stores expected token per session; form/header submits it back to match that exact session. | Requires server-side state or a session-indexed token store. |
+| **Double-submit cookie** | Client sends token via both **cookie and form/header**; server matches per design, with stronger variants signing/binding to session. | Must guard against cookie injection and unbound tokens; **not the same** as storing canonical tokens in a server session. |
+| **SameSite cookie** | Browser restricts sending cookies depending on site/navigation context. | Supplementary defense layer; does not replace CSRF token verification in all situations. |
+| **Origin/Referer checking** | Server verifies request source via headers. | Useful as defense-in-depth or in suitable models; must handle missing headers and proxies. |
+| **CORS** | Controls cross-origin response access and preflight for certain JavaScript requests. | Does not automatically block all cross-site form submissions and is not a synchronizer token. |
+| **Content Security Policy (CSP)** | Restricts allowed resource/script sources by policy. | Helps reduce XSS risk; does not directly bind every POST to a CSRF token. |
 
-**Lưu ý quan trọng với Spring Security:** `CookieCsrfTokenRepository` là lựa chọn phổ biến cho một số SPA cần đọc token từ cookie, nhưng nó thuộc **mô hình token trong cookie** và không đồng nhất với `HttpSessionCsrfTokenRepository`/`WebSessionServerCsrfTokenRepository`. Khi bài toán yêu cầu “mẫu synchronizer token gắn token với phiên”, cần nhận diện rõ repository nào đang thực sự dùng.
+**Important note for Spring Security:** `CookieCsrfTokenRepository` is a popular option for certain SPAs that need to read tokens from cookies, yet it belongs to the **cookie-based token model** and is not identical to `HttpSessionCsrfTokenRepository`/`WebSessionServerCsrfTokenRepository`. When a requirement calls for a "session-bound synchronizer token pattern", clearly identify which repository is actually configured.
 
-## 10. Thực hành kiểm thử mẫu synchronizer token
+## 10. Practicing and Testing the Synchronizer Token Pattern
 
-Hãy chỉ thử trên ứng dụng/môi trường được phép, với một endpoint thực sự đi qua chuỗi bảo mật. Có thể bắt đầu từ form `POST /profile/email`.
+Test only against authorized applications/environments and endpoints that actually pass through the security filter chain. You can start with a `POST /profile/email` form.
 
-### 10.1. Ma trận hành vi kỳ vọng
+### 10.1. Expected Behavior Matrix
 
-| Trường hợp | Cookie phiên | CSRF token gửi lên | Kỳ vọng |
+| Case | Session Cookie | Submitted CSRF Token | Expected Outcome |
 |---|---|---|---|
-| Form hợp lệ | Phiên A | Token đúng của A | Qua kiểm tra CSRF; vẫn cần authentication/authorization/validation. |
-| Thiếu token | Phiên A | Không có | Từ chối (thường `403`). |
-| Token sai | Phiên A | Chuỗi ngẫu nhiên không khớp | Từ chối (thường `403`). |
-| Dùng token phiên khác | Phiên A | Token đúng của B | Từ chối: không khớp phiên. |
-| Phiên hết hạn | Cookie cũ | Token cũ | Không thực hiện thao tác dưới phiên đã hết hạn. |
-| GET đọc dữ liệu | Có thể có phiên | Không có token | Theo mặc định không yêu cầu token, **với điều kiện GET không thay đổi trạng thái**. |
-| XSS chạy được trong origin đích | Phiên nạn nhân | Có thể lấy/dùng token hợp lệ | Synchronizer token **không thay thế** phòng vệ XSS. |
+| Valid form | Session A | Valid token for A | Passes CSRF check; still requires authentication/authorization/validation. |
+| Missing token | Session A | None | Rejected (usually `403`). |
+| Wrong token | Session A | Non-matching random string | Rejected (usually `403`). |
+| Token from another session | Session A | Valid token for B | Rejected: session mismatch. |
+| Expired session | Old cookie | Old token | Must not execute operation under expired session. |
+| Data-reading GET | May have session | No token | By default does not require a token, **provided GET does not modify state**. |
+| XSS executing in target origin | Victim session | Can read/use valid token | Synchronizer tokens **do not replace** XSS protection. |
 
-Kết quả HTTP cụ thể có thể khác do entry point xác thực, failure handler hoặc yêu cầu nghiệp vụ. Đừng suy ra nguyên nhân chỉ từ `403`.
+Exact HTTP responses may vary depending on authentication entry points, failure handlers, or business requirements. Do not infer causes from `403` alone.
 
-### 10.2. Kiểm thử Servlet bằng Spring Security Test
+### 10.2. Testing Servlet with Spring Security Test
 
-Với một `MockMvc` được cấu hình áp dụng security filters và controller POST trả redirect như ví dụ ở trên:
+With `MockMvc` configured to apply security filters and a POST controller returning a redirect as shown earlier:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -557,13 +557,13 @@ class CsrfServletTests {
 }
 ~~~
 
-`with(csrf())` là hỗ trợ của Spring Security Test giúp tạo request mang token hợp lệ; nó không cần trích token thủ công từ HTML như một browser thật. Test cuối giả định controller hợp lệ chuyển hướng khi hoàn thành. Khi có kiểm tra nghiệp vụ hoặc quyền khác, cần điều chỉnh kết quả kỳ vọng phù hợp.
+`with(csrf())` is a Spring Security Test helper that creates a request carrying a valid token without manually extracting a token from HTML like a real browser. The final test assumes a valid controller redirects on completion. Adjust assertions accordingly when other business or authorization checks apply.
 
-Để kiểm chứng **ràng buộc token với phiên**, cần thêm kiểm thử tích hợp qua flow tải form với session A/B rồi hoán đổi token của chúng; chỉ gọi một `csrf()` mới chưa đủ chứng minh không có lỗ hổng sử dụng token chung.
+To verify **token-to-session binding**, add integration tests covering the flow of loading forms in sessions A and B and swapping their tokens; a single `csrf()` call alone is insufficient to prove there is no shared-token flaw.
 
-### 10.3. Kiểm thử WebFlux bằng WebTestClient
+### 10.3. Testing WebFlux with WebTestClient
 
-Với `WebTestClient` đã gắn Spring Security test configurer, có thể minh họa:
+With `WebTestClient` configured with Spring Security test configurers, you can illustrate:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -610,53 +610,53 @@ class CsrfWebFluxTests {
 }
 ~~~
 
-Ví dụ cuối giả định ứng dụng WebFlux có endpoint tương ứng và trả redirect nếu hợp lệ; nếu endpoint nhận JSON/form hoặc trả status khác, cần điều chỉnh `Content-Type`, body và assertion. Các test này minh họa **cách gắn security test support** trên reactive; chúng không thay cho bài kiểm thử token của hai WebSession thực sự.
+The last example assumes the WebFlux application exposes the matching endpoint and redirects when valid; if the endpoint accepts JSON/forms or returns another status, adjust `Content-Type`, body, and assertions. These tests illustrate **wiring security test support** on reactive stacks; they do not replace testing tokens across two real `WebSession` instances.
 
-### 10.4. Kiểm thử luồng thực tế trong trình duyệt
+### 10.4. Testing Real Flows in the Browser
 
-Ngoài unit/integration test, hãy dùng DevTools để kiểm tra:
+In addition to unit/integration tests, use DevTools to verify:
 
-1. Mở form hợp lệ, xem trường/token được render và cookie phiên được gửi tới ứng dụng.
-2. Submit form đúng, xác nhận request mang field/header CSRF và đạt kết quả nghiệp vụ mong đợi.
-3. Xóa hoặc đổi token rồi submit lại, xác nhận server không cập nhật dữ liệu.
-4. Đăng xuất, đăng nhập lại hoặc để phiên hết hạn; thử submit form cũ và xem ứng dụng hướng dẫn làm mới token thế nào.
-5. Kiểm tra hai phiên độc lập. Token của phiên A không được hợp lệ khi request đi cùng cookie phiên B.
-6. Trong kịch bản cross-site, kiểm tra **cookie có thực sự được browser gửi** theo `SameSite`/chính sách bên thứ ba hay không, thay vì mô phỏng bằng một HTTP client có thể tùy ý ép header `Cookie`.
+1. Open the valid form, inspect the rendered field/token, and confirm the session cookie is sent to the application.
+2. Submit the form properly, verifying the request carries the CSRF field/header and achieves the expected business result.
+3. Remove or alter the token and resubmit, confirming the server does not update data.
+4. Log out, log back in, or let the session expire; try submitting an old form and observe how the application guides refreshing the token.
+5. Test two independent sessions. Session A's token must not be valid when the request carries session B's cookie.
+6. In cross-site scenarios, verify **whether the cookie is actually sent by the browser** under `SameSite`/third-party policies rather than simulating with an HTTP client that can forcibly inject any `Cookie` header.
 
-## 11. Chẩn đoán khi triển khai thất bại
+## 11. Diagnosing Implementation Failures
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| GET form thành công, POST trả `403` | Form thiếu token, field/header sai tên, token không đúng phiên hoặc handler decode không khớp. | Kiểm tra HTML đã render, request thực tế, repository và request handler. |
-| Chỉ lỗi sau đăng nhập | Token cũ bị xóa/rotate khi xác thực. | Cấp lại token cho các form/SPA sau đăng nhập. |
-| Chỉ lỗi sau một thời gian | Phiên hết hạn, form cũ hoặc session store mất trạng thái. | Làm mới form/token; rà soát timeout và lưu phiên. |
-| Lỗi thất thường sau khi tăng node | Một node không đọc được session/token của node khác. | Kiểm tra session affinity hoặc kho phiên dùng chung. |
-| Token nhìn khác sau mỗi GET | Token được mask khi render để giảm BREACH; không nhất thiết token gốc thay đổi. | Kiểm chứng bằng luồng handler chuẩn, không so bằng mắt chuỗi HTML. |
-| Chỉ frontend SPA lỗi | Header token thiếu, token không được làm mới, browser không gửi cookie, hoặc cấu hình CORS/credentials lệch. | Kiểm tra riêng cookie, token, header và phản hồi preflight. |
-| Tắt CSRF thì request chạy | Có thể đúng là token bị thiếu/sai, nhưng cũng có thể cấu hình đang quá rộng. | Xác định nguyên nhân và phạm vi áp dụng; tránh tắt toàn bộ chỉ để qua lỗi. |
+| GET form succeeds, POST returns `403` | Form missing token, wrong field/header name, token belongs to wrong session, or handler decoding mismatch. | Inspect rendered HTML, actual request, repository, and request handler. |
+| Fails only after login | Old token cleared/rotated upon authentication. | Reissue/refresh tokens for forms/SPAs after login. |
+| Fails only after some time | Session expired, stale form, or session store lost state. | Refresh form/token; review timeouts and session persistence. |
+| Intermittent failures after adding nodes | One node cannot read sessions/tokens created on another node. | Check session affinity or shared session store. |
+| Token looks different on every GET | Token is masked on render to mitigate BREACH; canonical token has not necessarily changed. | Verify through standard handler flow rather than eyeballing HTML strings. |
+| Only SPA frontend fails | Missing header token, unrefreshed token, browser omitting cookies, or misaligned CORS/`credentials` config. | Separately inspect cookies, token, headers, and preflight responses. |
+| Disabling CSRF makes request work | May confirm missing/wrong token, or configuration may be overly broad. | Identify root cause and scope; avoid disabling globally just to bypass the error. |
 
-Nếu cần miễn CSRF cho một endpoint đặc biệt (ví dụ webhook xác thực bằng chữ ký riêng, không dựa cookie trình duyệt), hãy lập luận từ **cơ chế xác thực và mô hình đe dọa của chính endpoint đó**, rồi cấu hình phạm vi bỏ qua thật hẹp. Không suy luận rằng toàn bộ REST API đều miễn CSRF.
+If a specific endpoint must be exempted from CSRF (for example, a webhook authenticated via its own signature without relying on browser cookies), justify it from **that endpoint's authentication mechanism and threat model**, and configure a narrowly scoped exclusion. Do not conclude that all REST APIs are exempt from CSRF.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Alice có phiên A, Bob có phiên B. Server chấp nhận token do Bob lấy trong form của phiên B khi Alice gửi cookie phiên A. Vấn đề là gì?
+**Question 1.** Alice has session A and Bob has session B. The server accepts a token Bob obtained from a form in session B when Alice sends session A's cookie. What is the issue?
 
-**Đáp án:** Token không được kiểm chứng theo **đúng phiên**; mẫu synchronizer token bị triển khai sai. Cần mỗi phiên có token kỳ vọng riêng và server tra theo session của request.
+**Answer:** The token is not verified against **the exact session**; the synchronizer token pattern is misimplemented. Each session must have its own expected token and the server must look it up by the request's session.
 
-**Câu 2.** Người dùng mở hai tab form. Token trong HTML thay đổi qua hai lần tải nhưng cả hai form hợp lệ. Có chắc server dùng per-request token gốc không?
+**Question 2.** A user opens two form tabs. The token in HTML changes across two loads, yet both forms succeed. Does that prove the server uses per-request canonical tokens?
 
-**Đáp án:** Không. Spring Security có thể dùng **masking** cho biểu diễn token trên response; token gốc lưu theo session vẫn giữ nguyên.
+**Answer:** No. Spring Security can use **masking** for the token representation in responses; the canonical token stored per session stays the same.
 
-**Câu 3.** API lưu JWT trong cookie `HttpOnly` và không lưu phiên phía server. Synchronizer token mặc định theo session có phù hợp không?
+**Question 3.** An API stores a JWT in an `HttpOnly` cookie and stores no server-side session. Is a default session-based synchronizer token suitable?
 
-**Đáp án:** JWT trong cookie vẫn là credential browser tự gửi và có thể gây CSRF. Tuy nhiên, synchronizer token **đòi hỏi trạng thái liên kết phiên phía server**, nên API thực sự stateless cần chọn chiến lược phòng vệ phù hợp khác hoặc thiết kế nơi lưu token kỳ vọng. Không được kết luận API an toàn chỉ vì nó dùng JWT.
+**Answer:** A JWT in a cookie is still an automatically sent browser credential and can enable CSRF. However, a synchronizer token **requires server-side session-bound state**, so a truly stateless API needs another suitable defense strategy or a designed store for expected tokens. You must not conclude the API is safe merely because it uses JWTs.
 
-**Câu 4.** Vì sao form GET không cần CSRF token theo mặc định, và nguy cơ nằm ở đâu?
+**Question 4.** Why does a GET form not require a CSRF token by default, and where is the risk?
 
-**Đáp án:** Spring Security mặc định coi GET là phương thức an toàn. Nếu một GET thực tế xóa dữ liệu, thiết kế endpoint đã vi phạm giả định này; cần sửa để hành động thay đổi trạng thái dùng phương thức phù hợp và được bảo vệ CSRF.
+**Answer:** Spring Security treats GET as a safe method by default. If a GET actually deletes data, the endpoint design violates this assumption; it must be fixed so state-changing actions use an appropriate method and receive CSRF protection.
 
-## Kết luận
+## Conclusion
 
-**Synchronizer Token Pattern** bảo vệ request thay đổi trạng thái bằng một token khó đoán được **lưu và kiểm chứng gắn với phiên người dùng**. Browser có thể tự gửi session cookie nhưng một website ngoài thường không thể đọc token được cấp trong trang hợp lệ để gắn vào form/header. Server phải so khớp token request với token kỳ vọng của **chính session hiện tại** và từ chối request thiếu, sai hoặc không khớp.
+The **Synchronizer Token Pattern** protects state-changing requests using an unpredictable token **stored and verified against the user's session**. A browser can automatically send session cookies, yet an external website ordinarily cannot read tokens issued inside legitimate pages to attach them to forms or headers. The server must match the request's token against the expected token of **the exact current session** and reject missing, invalid, or mismatched requests.
 
-Trên Spring Security **Servlet**, mô hình này thường dựa vào `CsrfFilter` và `HttpSessionCsrfTokenRepository`; trên **Reactive/WebFlux**, các thành phần tương ứng là `CsrfWebFilter` và `WebSessionServerCsrfTokenRepository`. Cấu hình đúng còn cần quản lý vòng đời token khi xác thực, hết hạn phiên, nhiều tab/nhiều node và các request handler bảo vệ biểu diễn token. Đây là một lớp trong phòng vệ HTTP tổng thể, được hỗ trợ thêm bởi kiểm soát session, cookie, CORS, security headers, CSP, HSTS và thiết kế endpoint an toàn.
+On Spring Security **Servlet**, this model typically relies on `CsrfFilter` and `HttpSessionCsrfTokenRepository`; on **Reactive/WebFlux**, the corresponding components are `CsrfWebFilter` and `WebSessionServerCsrfTokenRepository`. Correct configuration also requires managing token lifecycles across authentication, session expiration, multi-tab/multi-node setups, and request handlers protecting token representations. This is one layer within comprehensive HTTP defense, complemented by session controls, cookies, CORS, security headers, CSP, HSTS, and safe endpoint design.

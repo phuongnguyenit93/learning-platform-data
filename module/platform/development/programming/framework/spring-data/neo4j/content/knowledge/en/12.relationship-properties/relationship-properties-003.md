@@ -1,34 +1,34 @@
-# `@RelationshipId` và nhận diện relationship đã tồn tại
+# `@RelationshipId` and Identifying Existing Relationships
 
-Trong Neo4j, relationship là một thành phần đồ thị độc lập nối node nguồn với node đích. Relationship có type, hướng và có thể mang các property riêng. Khi ánh xạ relationship có thuộc tính thành Java object bằng Spring Data Neo4j (SDN), framework cần nhận diện được relationship cụ thể đã được đọc từ cơ sở dữ liệu để có thể cập nhật hoặc xóa đúng cạnh khi lưu entity.
+In Neo4j, a relationship is an independent graph element connecting a source node to a target node. A relationship has a type, a direction, and can carry its own properties. When mapping a relationship with properties into a Java object with Spring Data Neo4j (SDN), the framework needs to identify the specific relationship read from the database so it can update or delete the right edge when saving the entity.
 
-`@RelationshipId` đánh dấu thuộc tính chứa định danh nội bộ của relationship trong mô hình `@RelationshipProperties`. SDN sử dụng định danh này để theo dõi relationship đã tồn tại trong quá trình mapping và persistence. Đây là metadata phục vụ tầng dữ liệu; ứng dụng không nên xem giá trị này là mã nghiệp vụ hoặc tự gán nó.
+`@RelationshipId` marks the field holding the internal identifier of the relationship in a `@RelationshipProperties` model. SDN uses this identifier to track existing relationships during mapping and persistence. This is metadata for the data layer; the application should not treat this value as a business code or assign it manually.
 
-## 1. Vì sao relationship cần định danh?
+## 1. Why Does a Relationship Need an Identifier?
 
-Một relationship trong Neo4j có thể được mô tả bằng node nguồn, node đích, type và các property. Tuy nhiên, hai node có thể được nối bởi nhiều relationship cùng type, thậm chí cùng hướng. Ví dụ, hai người có thể có nhiều lần tương tác hoặc nhiều loại ngữ cảnh quan hệ `KNOWS`.
+A relationship in Neo4j can be described by its source node, target node, type, and properties. However, two nodes can be connected by multiple relationships of the same type, and even in the same direction. For example, two people can have multiple interactions or multiple contexts of a `KNOWS` relationship.
 
-Nếu chỉ nhìn vào node nguồn và node đích, SDN không thể luôn phân biệt được hai relationship riêng biệt giữa cùng một cặp node. Mỗi relationship có định danh nội bộ riêng trong Neo4j. Khi SDN đọc relationship vào một object, `@RelationshipId` giúp lưu lại định danh đó để framework nhận ra cạnh nào đang được chỉnh sửa.
+By looking only at the source node and target node, SDN cannot always distinguish two separate relationships between the same pair of nodes. Each relationship has its own internal identifier in Neo4j. When SDN reads a relationship into an object, `@RelationshipId` preserves that identifier so the framework recognizes which edge is being modified.
 
-Điều này đặc biệt quan trọng với relationship có property. Khi một thuộc tính như `note` hoặc `since` thay đổi, SDN cần biết relationship hiện có nào cần được cập nhật. Khi một relationship bị loại khỏi collection, framework cần xác định cạnh cần xóa theo mô hình persistence.
+This is especially important for relationships with properties. When an attribute such as `note` or `since` changes, SDN needs to know which existing relationship must be updated. When a relationship is removed from a collection, the framework needs to identify which edge to delete according to the persistence model.
 
-## 2. Phân biệt `@Id`, `@RelationshipId` và `@TargetNode`
+## 2. Distinguishing `@Id`, `@RelationshipId`, and `@TargetNode`
 
-Ba annotation này có vai trò khác nhau:
+These three annotations serve different roles:
 
-| Annotation | Dùng ở đâu | Ý nghĩa |
+| Annotation | Where Used | Meaning |
 |---|---|---|
-| `@Id` | Entity node được đánh dấu bằng `@Node` | Định danh entity node trong mô hình SDN |
-| `@RelationshipId` | Thuộc tính của lớp `@RelationshipProperties` | Định danh nội bộ của relationship đã được ánh xạ |
-| `@TargetNode` | Thuộc tính trong lớp `@RelationshipProperties` | Node đích mà relationship đang trỏ tới |
+| `@Id` | Node entity annotated with `@Node` | Identifies the node entity in the SDN model |
+| `@RelationshipId` | Field of a `@RelationshipProperties` class | Internal identifier of the mapped relationship |
+| `@TargetNode` | Field inside a `@RelationshipProperties` class | The target node that the relationship points to |
 
-`@RelationshipId` không thay thế `@TargetNode`: một thuộc tính cho biết relationship cụ thể nào đang được theo dõi, thuộc tính kia chứa entity ở đầu đích. Nó cũng không thay thế `@Relationship` trên node nguồn, vì `@Relationship` xác định type và direction của mối quan hệ trong mô hình.
+`@RelationshipId` does not replace `@TargetNode`: one field indicates which specific relationship is being tracked, while the other holds the entity at the target end. Nor does it replace `@Relationship` on the source node, because `@Relationship` specifies the type and direction of the relationship in the model.
 
-## 3. Khai báo relationship có thuộc tính
+## 3. Declaring a Relationship with Properties
 
-Khi relationship mang dữ liệu riêng, hãy khai báo một lớp được đánh dấu `@RelationshipProperties`. Lớp này có một trường `@RelationshipId` và một trường `@TargetNode`.
+When a relationship carries its own data, declare a class annotated with `@RelationshipProperties`. This class has a `@RelationshipId` field and a `@TargetNode` field.
 
-Ví dụ mô hình hai người có quan hệ `KNOWS`, trong đó cạnh lưu thời điểm quen biết và ghi chú:
+Example modeling two people with a `KNOWS` relationship, where the edge stores when they met and a note:
 
 ```java
 import java.time.LocalDate;
@@ -80,7 +80,7 @@ public class Friendship {
 }
 ```
 
-Node nguồn khai báo collection relationship bằng `@Relationship`:
+The source node declares the relationship collection using `@Relationship`:
 
 ```java
 import java.time.LocalDate;
@@ -125,33 +125,33 @@ public class Person {
 }
 ```
 
-Trong ví dụ, mỗi phần tử `Friendship` biểu diễn một relationship `KNOWS` đi từ `Person` hiện tại tới một `Person` khác. `since` và `note` là property của relationship. `person` là node đích. `id` là định danh nội bộ do Neo4j/SDN quản lý khi relationship được lưu.
+In this example, each `Friendship` element represents a `KNOWS` relationship going from the current `Person` to another `Person`. `since` and `note` are relationship properties. `person` is the target node. `id` is the internal identifier managed by Neo4j/SDN when the relationship is saved.
 
-Khi dùng đoạn mã này, lớp `Person` cần import `java.time.LocalDate` như lớp `Friendship`. Trong dự án thực tế, có thể tách mỗi lớp public vào một file Java riêng.
+When using this code, the `Person` class needs to import `java.time.LocalDate` just like `Friendship`. In a real project, each public class can be placed in its own Java file.
 
-## 4. Relationship mới và relationship đã tồn tại
+## 4. New Relationships and Existing Relationships
 
-Trước khi lưu, một object `Friendship` mới chưa có định danh relationship được cấp từ Neo4j. Sau khi lưu và đọc lại graph, SDN có thể gắn định danh nội bộ vào trường `id` được đánh dấu `@RelationshipId`.
+Before saving, a new `Friendship` object does not yet have a relationship identifier assigned by Neo4j. After saving and reading back from the graph, SDN can populate the internal identifier into the `id` field annotated with `@RelationshipId`.
 
-Quá trình có thể hình dung như sau:
+The process can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Tạo Friendship mới] --> B[id chưa được cấp]
-    B --> C[Lưu Person qua repository]
-    C --> D[Neo4j tạo relationship]
-    D --> E[SDN đọc relationship đã lưu]
-    E --> F[Relationship có @RelationshipId]
-    F --> G[Theo dõi cạnh hiện có khi cập nhật]
+    A[Create new Friendship] --> B[id not yet assigned]
+    B --> C[Save Person via repository]
+    C --> D[Neo4j creates relationship]
+    D --> E[SDN reads saved relationship]
+    E --> F[Relationship has @RelationshipId]
+    F --> G[Track existing edge on update]
 ```
 
-Khi SDN đọc một relationship đã tồn tại, trường `@RelationshipId` chứa định danh mà framework dùng để nhận diện chính relationship đó. Khi thay đổi property của object relationship rồi lưu lại entity nguồn, SDN có cơ sở để cập nhật relationship đã được đọc.
+When SDN reads an existing relationship, the `@RelationshipId` field holds the identifier that the framework uses to recognize that exact relationship. When modifying a property on the relationship object and saving the source entity again, SDN has the identity needed to update the relationship that was read.
 
-Không tự gán giá trị cho trường `@RelationshipId` khi tạo relationship mới. Hãy để SDN và Neo4j quản lý trường này. Nếu ứng dụng cần một mã quan hệ có ý nghĩa nghiệp vụ, hãy khai báo một property riêng, chẳng hạn `referenceCode` hoặc `externalKey`, với quy tắc tạo và kiểm tra duy nhất phù hợp.
+Do not manually assign a value to the `@RelationshipId` field when creating a new relationship. Let SDN and Neo4j manage this field. If the application needs a relationship code with business meaning, declare a separate property, such as `referenceCode` or `externalKey`, with appropriate generation and uniqueness rules.
 
-## 5. Cập nhật property của relationship đã tồn tại
+## 5. Updating Properties of an Existing Relationship
 
-Giả sử một người đã có relationship `KNOWS` với người khác và ứng dụng cần cập nhật ghi chú trên relationship. Service có thể đọc entity nguồn, sửa object relationship tương ứng rồi lưu lại entity:
+Suppose a person already has a `KNOWS` relationship with another person and the application needs to update the note on the relationship. A service can read the source entity, modify the corresponding relationship object, and save the entity again:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -182,13 +182,13 @@ public class FriendshipService {
 }
 ```
 
-Ở đây, service thao tác với relationship object được SDN ánh xạ từ dữ liệu hiện có. Trường `@RelationshipId` trên object đó được giữ lại trong quá trình cập nhật để SDN nhận diện cạnh cần ghi.
+Here, the service works with the relationship object mapped by SDN from existing data. The `@RelationshipId` field on that object is preserved during the update so SDN identifies the edge to write.
 
-Ví dụ lọc theo `friendId` giả định chỉ có một relationship phù hợp giữa hai người. Nếu mô hình cho phép nhiều relationship `KNOWS` giữa cùng một cặp node, cần thêm điều kiện nghiệp vụ để chọn đúng object relationship, chẳng hạn loại tương tác hoặc mã tham chiếu. Không nên dùng `@RelationshipId` làm tiêu chí nghiệp vụ để chọn quan hệ.
+The example filtering by `friendId` assumes there is only one matching relationship between the two people. If the model allows multiple `KNOWS` relationships between the same pair of nodes, add business criteria to select the right relationship object, such as interaction type or reference code. Do not use `@RelationshipId` as a business criterion to select a relationship.
 
-## 6. Xóa một relationship và giữ các relationship còn lại
+## 6. Deleting One Relationship While Keeping Others
 
-Khi relationship được quản lý trong collection của entity nguồn, việc loại object relationship khỏi collection rồi lưu entity nguồn là một cách biểu đạt thay đổi đồ thị qua SDN. Framework dựa vào metadata và định danh relationship đã đọc để xác định cạnh cần loại bỏ.
+When relationships are managed in a collection on the source entity, removing a relationship object from the collection and saving the source entity is one way to express a graph change through SDN. The framework relies on metadata and the read relationship identifier to determine which edge to remove.
 
 ```java
 @Transactional
@@ -204,13 +204,13 @@ public void removeFriendship(Long personId, Long friendId) {
 }
 ```
 
-Đoạn mã trên cũng giả định chỉ cần loại tất cả relationship trong collection có target ID bằng `friendId`. Nếu có nhiều cạnh giữa cùng hai node và chỉ muốn xóa một cạnh, hãy xác định object relationship cụ thể bằng thuộc tính nghiệp vụ phù hợp trước khi xóa.
+The snippet above also assumes you want to remove all relationships in the collection whose target ID equals `friendId`. If there are multiple edges between the same two nodes and you only want to delete one edge, identify the specific relationship object using an appropriate business property before removing it.
 
-Việc xóa relationship không đồng nghĩa với xóa node đích. Node `Person` được tham chiếu vẫn có thể tồn tại và được nối với các node khác. Đây là điểm quan trọng khi thao tác trên đồ thị: relationship và node có vòng đời độc lập.
+Deleting a relationship does not mean deleting the target node. The referenced `Person` node can still exist and remain connected to other nodes. This is an important point when working with graphs: relationships and nodes have independent lifecycles.
 
-## 7. Nhiều relationship giữa cùng một cặp node
+## 7. Multiple Relationships Between the Same Pair of Nodes
 
-Neo4j cho phép nhiều relationship nối cùng một cặp node. Ví dụ, hai người có thể có nhiều cạnh `KNOWS` được tạo trong các ngữ cảnh khác nhau. Nếu ứng dụng lưu nhiều object `Friendship`, mỗi object được SDN theo dõi như một relationship riêng.
+Neo4j allows multiple relationships connecting the same pair of nodes. For example, two people can have multiple `KNOWS` edges created in different contexts. If the application stores multiple `Friendship` objects, each object is tracked by SDN as a separate relationship.
 
 ```cypher
 MATCH (a:Person {name: 'An'}), (b:Person {name: 'Binh'})
@@ -219,38 +219,38 @@ CREATE (a)-[:KNOWS {context: 'community'}]->(b)
 RETURN a, b;
 ```
 
-Hai cạnh trên có cùng source, target và type nhưng có property `context` khác nhau. Khi mô hình hóa bằng relationship properties, mỗi cạnh cần có object tương ứng và định danh riêng. `@RelationshipId` giúp SDN phân biệt các relationship đã tồn tại khi ánh xạ và ghi lại graph.
+The two edges above have the same source, target, and type, but different `context` properties. When modeling with relationship properties, each edge needs a corresponding object and its own identifier. `@RelationshipId` helps SDN distinguish existing relationships when mapping and writing back to the graph.
 
-Nếu nghiệp vụ cần tìm một cạnh cụ thể, hãy sử dụng property có ý nghĩa nghiệp vụ như `context`, `since` hoặc `referenceCode` để chọn. Internal relationship ID chỉ là chi tiết persistence.
+If the business needs to find a specific edge, use a business-meaningful property such as `context`, `since`, or `referenceCode` to select it. The internal relationship ID is only a persistence detail.
 
-## 8. Giới hạn và lưu ý khi sử dụng `@RelationshipId`
+## 8. Limitations and Notes When Using `@RelationshipId`
 
-- Chỉ khai báo `@RelationshipId` trong lớp relationship properties được SDN quản lý; không dùng nó thay cho `@Id` của node entity.
-- Không tự tạo hoặc chỉnh sửa giá trị ID nội bộ. Để framework quản lý giá trị này trong quá trình đọc và ghi.
-- Không đưa internal relationship ID vào URL công khai, hợp đồng API hoặc dữ liệu đồng bộ giữa các hệ thống.
-- Không giả định ID nội bộ là định danh nghiệp vụ bền vững qua export/import, xóa rồi tạo lại relationship hoặc di chuyển dữ liệu giữa môi trường.
-- Nếu cần một mã quan hệ ổn định, khai báo property riêng trên lớp `@RelationshipProperties` và xác định rõ quy tắc tạo, tra cứu và uniqueness.
-- `@RelationshipId` không tạo type hoặc direction. Hai thông tin đó thuộc về khai báo `@Relationship` trên node nguồn.
-- Với quan hệ không có property riêng, có thể mô hình hóa trực tiếp collection các node đích bằng `@Relationship`; không cần tạo lớp relationship properties chỉ để chứa một ID nội bộ.
+- Only declare `@RelationshipId` in a relationship properties class managed by SDN; do not use it in place of `@Id` on a node entity.
+- Do not generate or modify the internal ID value yourself. Let the framework manage this value during reads and writes.
+- Do not expose the internal relationship ID in public URLs, API contracts, or data synchronized between systems.
+- Do not assume the internal ID is a durable business identifier across exports/imports, deleting and recreating relationships, or data migrations between environments.
+- If you need a stable relationship code, declare a separate property on the `@RelationshipProperties` class and clearly define rules for generation, lookup, and uniqueness.
+- `@RelationshipId` does not define type or direction. Those two details belong to the `@Relationship` declaration on the source node.
+- For relationships without their own properties, you can model a collection of target nodes directly with `@Relationship`; there is no need to create a relationship properties class just to hold an internal ID.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Dùng `@Id` trong lớp relationship properties thay cho `@RelationshipId` | Metadata định danh không đúng vai trò của relationship | Dùng `@RelationshipId` cho định danh relationship |
-| Tự gán ID khi tạo relationship mới | Can thiệp vào metadata persistence do SDN quản lý | Để trường ID ở trạng thái chưa được cấp khi tạo mới |
-| Dùng relationship ID làm mã nghiệp vụ | Phụ thuộc vào chi tiết nội bộ của Neo4j | Tạo property nghiệp vụ riêng |
-| Chỉ dựa vào source và target để xác định cạnh | Có thể chọn nhầm khi tồn tại nhiều cạnh giữa cùng hai node | Lọc theo thuộc tính nghiệp vụ hoặc ngữ cảnh của relationship |
-| Xóa node đích khi chỉ muốn bỏ một relationship | Làm mất node và có thể ảnh hưởng các quan hệ khác | Chỉ loại relationship khỏi collection hoặc xóa cạnh bằng thao tác phù hợp |
-| Quên `@TargetNode` trong lớp relationship properties | SDN không biết entity ở đầu đích của relationship | Khai báo thuộc tính target với `@TargetNode` |
+| Using `@Id` in a relationship properties class instead of `@RelationshipId` | Identifier metadata does not match the relationship's role | Use `@RelationshipId` for relationship identification |
+| Assigning an ID manually when creating a new relationship | Interferes with persistence metadata managed by SDN | Leave the ID field unassigned when creating a new relationship |
+| Using the relationship ID as a business code | Couples to Neo4j internal details | Create a separate business property |
+| Relying only on source and target to identify an edge | May pick the wrong one when multiple edges exist between the same two nodes | Filter by business attributes or the context of the relationship |
+| Deleting the target node when only intending to remove a relationship | Removes the node and may affect other relationships | Only remove the relationship from the collection or delete the edge with an appropriate operation |
+| Forgetting `@TargetNode` in a relationship properties class | SDN does not know the entity at the target end of the relationship | Declare the target field with `@TargetNode` |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao SDN cần định danh cho relationship đã được đọc từ Neo4j?
-2. `@RelationshipId` khác `@Id` và `@TargetNode` như thế nào?
-3. Khi tạo relationship mới, ứng dụng có nên tự gán giá trị cho trường `@RelationshipId` không?
-4. Nếu hai node có nhiều relationship cùng type và cùng hướng, cần dùng thông tin nào để chọn đúng cạnh theo nghiệp vụ?
-5. Khi xóa một object relationship khỏi collection và lưu entity nguồn, node đích có bị xóa theo không?
-6. Nếu cần mã quan hệ ổn định để trao đổi với hệ thống ngoài, nên thiết kế property nào?
+1. Why does SDN need an identifier for a relationship read from Neo4j?
+2. How does `@RelationshipId` differ from `@Id` and `@TargetNode`?
+3. When creating a new relationship, should the application manually assign a value to the `@RelationshipId` field?
+4. If two nodes have multiple relationships of the same type and direction, what information should be used to select the right edge for business logic?
+5. When removing a relationship object from a collection and saving the source entity, is the target node deleted as well?
+6. If a stable relationship code is needed for integration with external systems, what kind of property should be designed?
 
-`@RelationshipId` giúp SDN nhận diện relationship đã tồn tại trong đồ thị để quản lý cập nhật và xóa đúng cạnh. Hãy giữ nó ở tầng persistence, dùng `@TargetNode` để biểu diễn node đích và dùng property riêng cho mọi định danh có ý nghĩa nghiệp vụ.
+`@RelationshipId` helps SDN recognize existing relationships in the graph so it can manage updates and deletions on the right edge. Keep it in the persistence layer, use `@TargetNode` to represent the target node, and use separate properties for any identifiers with business meaning.

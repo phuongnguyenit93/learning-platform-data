@@ -1,28 +1,28 @@
-# CqlTemplate và giao diện CqlOperations
+# CqlTemplate and the CqlOperations Interface
 
-Khi xây dựng ứng dụng truy cập **Apache Cassandra bằng Spring Data Cassandra**, không phải thao tác dữ liệu nào cũng cần ánh xạ thành entity. Có lúc chúng ta chỉ muốn đọc một số cột, chạy CQL đã được tối ưu theo partition key, xử lý trực tiếp `Row` hoặc thực thi một câu lệnh điều kiện. **`CqlTemplate`** giải quyết nhóm nhu cầu này bằng một API mức CQL của Spring Data; **`CqlOperations`** là giao diện mô tả các thao tác mà template cung cấp.
+When building applications that access **Apache Cassandra with Spring Data Cassandra**, not every data operation needs to map to an entity. Sometimes you only want to read a few columns, run CQL optimized by partition key, process `Row` directly, or execute a conditional statement. **`CqlTemplate`** addresses these needs with Spring Data's CQL-level API; **`CqlOperations`** is the interface defining the operations the template provides.
 
-Đây là một tầng thấp hơn `CassandraTemplate`. Ta vẫn hưởng lợi từ việc quản lý `CqlSession`, API callback và dịch ngoại lệ sang hệ thống `DataAccessException` của Spring, nhưng **phải tự viết CQL và tự quyết định cách chuyển dữ liệu hàng CQL thành đối tượng Java**. Những annotation `@Table`, `@PrimaryKey` hay custom entity converters không tự động được áp dụng cho một `RowMapper` viết tay.
+This is a lower layer than `CassandraTemplate`. You still benefit from `CqlSession` management, callback APIs, and exception translation into Spring's `DataAccessException` hierarchy, but **you must write CQL yourself and decide how to turn CQL rows into Java objects**. Annotations such as `@Table`, `@PrimaryKey`, or custom entity converters are not automatically applied to a hand-written `RowMapper`.
 
-Bài này dùng tình huống **đọc và cập nhật đăng ký khóa học của một học viên**. Từ đó ta sẽ thực hành `CqlOperations.query(...)`, `queryForObject(...)`, `queryForRows(...)`, `execute(...)`, parameter binding, callback và kiểm soát các giới hạn về paging, consistency, hiệu năng trong hệ dữ liệu phân tán.
+This lesson uses the scenario of **reading and updating a student's course enrollments**. From there we practice `CqlOperations.query(...)`, `queryForObject(...)`, `queryForRows(...)`, `execute(...)`, parameter binding, callbacks, and controlling paging, consistency, and performance limits in a distributed data system.
 
-## 1. Phân biệt bốn thành phần dễ nhầm
+## 1. Distinguishing Four Easily Confused Components
 
-Trong một dự án Spring Data Cassandra, các API có quan hệ nhưng không hoàn toàn tương đương:
+In a Spring Data Cassandra project, these APIs are related but not fully equivalent:
 
-| Thành phần | Công dụng | Mức trừu tượng |
+| Component | Purpose | Abstraction Level |
 | --- | --- | --- |
-| `CassandraRepository` | CRUD và query methods cho entity đã mapping | Cao |
-| `CassandraTemplate` / `CassandraOperations` | Thao tác entity bằng mapping metadata, Query/Update API | Cao – trung |
-| **`CqlTemplate` / `CqlOperations`** | Thực thi CQL trực tiếp, bind tham số, lấy dữ liệu qua callback và `RowMapper` | Trung – thấp |
-| `CqlSession` của Java Driver | Truy cập driver trực tiếp, tự quản lý statement, kết quả và tùy chọn | Thấp |
+| `CassandraRepository` | CRUD and query methods for mapped entities | High |
+| `CassandraTemplate` / `CassandraOperations` | Entity operations using mapping metadata, Query/Update API | High–medium |
+| **`CqlTemplate` / `CqlOperations`** | Direct CQL execution, parameter binding, reading via callbacks and `RowMapper` | Medium–low |
+| Java Driver `CqlSession` | Direct driver access, manually managing statements, results, and options | Low |
 
 ```mermaid
 flowchart TD
     A["Application service / DAO"] --> R["CassandraRepository"]
     A --> CT["CassandraTemplate"]
     A --> CQ["CqlOperations"]
-    A --> JS["CqlSession trực tiếp"]
+    A --> JS["Direct CqlSession"]
     R --> CT
     CT --> MD["Spring Data entity mapping"]
     CQ --> RM["CQL + RowMapper / ResultSetExtractor"]
@@ -32,27 +32,27 @@ flowchart TD
     DR --> DB["Apache Cassandra cluster"]
 ```
 
-`CassandraTemplate` thường phù hợp khi cần lưu/đọc `Course`, `Enrollment` hay một entity có composite primary key. `CqlTemplate` phù hợp khi câu truy vấn trả **projection** nhỏ, khi code muốn kiểm soát CQL hoặc xử lý dữ liệu từ `Row` mà không cần lập một entity đầy đủ.
+`CassandraTemplate` is usually appropriate when saving/reading `Course`, `Enrollment`, or an entity with a composite primary key. `CqlTemplate` fits when a query returns a small **projection**, when code needs direct control over CQL, or when processing `Row` data without defining a full entity.
 
-**CqlOperations là interface, không phải lớp thực thi.** Trong ứng dụng có thể inject `CqlOperations` để giảm sự phụ thuộc vào class cụ thể, còn một bean `CqlTemplate` thực thi các method đó. Cách này cũng giúp thay thế bằng stub/mock trong unit test.
+**`CqlOperations` is an interface, not an implementation class.** An application can inject `CqlOperations` to decouple from the concrete class, while a `CqlTemplate` bean implements those methods. This also makes it easy to swap in a stub/mock in unit tests.
 
-### CqlTemplate không thay thế thiết kế bảng theo truy vấn
+### CqlTemplate Does Not Replace Query-Driven Table Design
 
-Dù gọi bằng API nào, Cassandra vẫn áp dụng quy tắc CQL: partition key giúp định vị partition, clustering key quyết định thứ tự hàng trong partition, secondary index có giới hạn và `ALLOW FILTERING` không phải giải pháp mặc định cho truy vấn thiếu đường truy cập.
+Regardless of which API is called, Cassandra still enforces CQL rules: partition keys locate partitions, clustering keys determine row order within a partition, secondary indexes have limitations, and `ALLOW FILTERING` is not a default solution for queries lacking an access path.
 
-`CqlTemplate` **không tự tạo partition key, index, JOIN, offset pagination hoặc transaction ACID xuyên nhiều bảng**. Việc chọn API là quyết định ở tầng Java; cách lưu và truy vấn dữ liệu phân tán vẫn phải được thiết kế ở CQL.
+`CqlTemplate` **does not automatically create partition keys, indexes, JOINs, offset pagination, or multi-table ACID transactions**. API choice is a Java-layer decision; how distributed data is stored and queried must still be designed in CQL.
 
-## 2. Ví dụ xuyên suốt: đăng ký khóa học theo học viên
+## 2. Running Example: Course Enrollments by Student
 
-API cần phục vụ yêu cầu:
+The API needs to serve:
 
 ```text
 GET /tenants/{tenantId}/students/{studentId}/enrollments
 ```
 
-Dữ liệu được sắp xếp từ đăng ký mới nhất đến cũ nhất. Một khóa học có thể có nhiều học viên, nhưng ở đây ta chọn hướng đọc **các khóa học của một học viên trong một tenant**.
+Data is ordered from newest enrollment to oldest. A course can have many students, but here we choose the read direction of **courses for a given student within a tenant**.
 
-Giả sử keyspace `learning` đã được triển khai:
+Assume the `learning` keyspace is already deployed:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -66,14 +66,14 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, course_id ASC);
 ```
 
-Ý nghĩa từng phần:
+Meaning of each part:
 
-- **`(tenant_id, student_id)`** là partition key ghép. Đọc danh sách đăng ký của một học viên cần biết đủ hai giá trị.
-- **`enrolled_at`** là clustering column sắp giảm dần; không cần sort dữ liệu trên toàn cluster sau khi đọc.
-- **`course_id`** là clustering column tiếp theo, phân biệt các đăng ký có cùng thời điểm.
-- **`enrollment_status`** và **`teacher_note`** là regular columns, có thể không có giá trị sống.
+- **`(tenant_id, student_id)`** is the composite partition key. Reading a student's enrollment list requires knowing both values.
+- **`enrolled_at`** is a descending clustering column; no cluster-wide post-read sorting is needed.
+- **`course_id`** is the next clustering column, distinguishing enrollments sharing the same timestamp.
+- **`enrollment_status`** and **`teacher_note`** are regular columns, which may lack live values.
 
-CQL phù hợp với API:
+CQL matching the API:
 
 ```sql
 SELECT enrolled_at, course_id, enrollment_status
@@ -82,15 +82,15 @@ WHERE tenant_id = ? AND student_id = ?
 LIMIT ?;
 ```
 
-Query có đầy đủ partition key, số hàng tối đa được kiểm soát và chỉ chọn những cột cần trả về. Các dấu `?` là **bind variables**, không phải vị trí để ghép thẳng input HTTP thành chuỗi CQL.
+The query specifies the full partition key, caps the maximum row count, and selects only the columns needed in the response. The `?` markers are **bind variables**, not slots for concatenating HTTP input into CQL strings.
 
-Nếu API cần “tất cả học viên của một khóa học”, ta phải cân nhắc một bảng khác được thiết kế với partition key `(tenant_id, course_id)`. Không đổi `CqlTemplate` sang `CassandraTemplate` rồi mong cùng bảng tự trả lời được hướng truy vấn mới.
+If an API needs “all students of a course,” you must consider a different table designed with partition key `(tenant_id, course_id)`. Do not switch from `CqlTemplate` to `CassandraTemplate` expecting the same table to answer a new query direction.
 
-## 3. Đưa CqlTemplate vào ứng dụng Spring Boot
+## 3. Bringing CqlTemplate into a Spring Boot Application
 
-### 3.1. Bean CqlSession và CqlOperations
+### 3.1. CqlSession and CqlOperations Beans
 
-Khi dùng Spring Boot với starter Spring Data Cassandra, framework thường cấu hình `CqlSession` dựa trên những thông số như contact points, local datacenter và keyspace. Nếu ứng dụng chưa có một bean `CqlOperations` phù hợp, có thể tạo tường minh:
+When using Spring Boot with the Spring Data Cassandra starter, the framework typically configures `CqlSession` from properties like contact points, local datacenter, and keyspace. If the application does not already have a suitable `CqlOperations` bean, you can declare one explicitly:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -109,11 +109,11 @@ public class CqlAccessConfiguration {
 }
 ```
 
-Constructor `new CqlTemplate(session)` nhận `CqlSession` hiện có. **Không tự tạo một session mới cho từng lời gọi repository**: session của Java Driver quản lý kết nối và metadata, có chi phí khởi tạo lớn và phải được quản lý theo vòng đời ứng dụng.
+The `new CqlTemplate(session)` constructor takes an existing `CqlSession`. **Never create a new session per repository call**: the Java Driver session manages connections and metadata, carries significant initialization cost, and must be managed for the application lifecycle.
 
-Nếu Spring context **đã** cung cấp bean `CqlTemplate` hoặc `CqlOperations`, không cần thêm một bean trùng. Kiểm tra cấu hình và phiên bản Spring Boot/Spring Data đang sử dụng trước khi khai báo. Trong ứng dụng nhiều cluster, cần chọn đúng session và bean bằng qualifier/configuration rõ ràng.
+If the Spring context **already** provides a `CqlTemplate` or `CqlOperations` bean, do not add a duplicate bean. Check your Spring Boot/Spring Data configuration and version before declaring one. In multi-cluster applications, select the right session and bean using explicit qualifiers/configuration.
 
-Ví dụ cấu hình local:
+Local configuration example:
 
 ```yaml
 spring:
@@ -125,9 +125,9 @@ spring:
     schema-action: none
 ```
 
-Tên `datacenter1` chỉ là ví dụ cho một cluster local phù hợp; môi trường thực phải dùng tên datacenter mà Cassandra quảng bá. `schema-action: none` có nghĩa schema cần được tạo bằng CQL migration/bootstrap trước khi ứng dụng phụ thuộc vào nó.
+The name `datacenter1` is only an example for a matching local cluster; real environments must use the datacenter name advertised by Cassandra. `schema-action: none` means the schema must be created via CQL migrations/bootstrapping before the application relies on it.
 
-### 3.2. Inject interface vào DAO
+### 3.2. Injecting the Interface into a DAO
 
 ```java
 import org.springframework.data.cassandra.core.cql.CqlOperations;
@@ -141,19 +141,19 @@ public class EnrollmentCqlDao {
         this.cql = cql;
     }
 
-    // Các phương thức truy cập dữ liệu được bổ sung ở phần sau.
+    // Data access methods are added in later sections.
 }
 ```
 
-Điểm mạnh của interface `CqlOperations` là DAO chỉ phụ thuộc một hợp đồng thao tác CQL. Khi viết integration test, ta dùng implementation thật; khi unit test business validation, có thể thay dependency bằng fake/mock.
+The strength of the `CqlOperations` interface is that the DAO depends only on a CQL operations contract. In integration tests, use the real implementation; when unit-testing business validation, swap the dependency with a fake/mock.
 
-Không nhất thiết tất cả truy vấn phải đưa vào cùng một DAO. Nên nhóm method theo **bảng/đường truy cập và trách nhiệm dữ liệu**, giữ logic HTTP, kiểm tra quyền và orchestration ở service.
+Not all queries belong in one DAO. Group methods by **table/access path and data responsibility**, keeping HTTP logic, authorization checks, and orchestration in services.
 
-## 4. Truy vấn nhiều hàng với query và RowMapper
+## 4. Querying Multiple Rows with query and RowMapper
 
-`RowMapper<T>` là callback chuyển một hàng `com.datastax.oss.driver.api.core.cql.Row` thành một đối tượng Java kiểu `T`. Nó không yêu cầu `@Table` hoặc một entity đầy đủ.
+`RowMapper<T>` is a callback converting a `com.datastax.oss.driver.api.core.cql.Row` into a Java object of type `T`. It does not require `@Table` or a full entity.
 
-Định nghĩa DTO chỉ chứa ba trường của API:
+Define a DTO containing only the three API fields:
 
 ```java
 import java.time.Instant;
@@ -166,9 +166,9 @@ public record EnrollmentSummary(
 }
 ```
 
-`CqlOperations.query(String, RowMapper<T>, Object... args)` chuẩn bị và bind truy vấn, rồi gọi mapper cho từng hàng kết quả.
+`CqlOperations.query(String, RowMapper<T>, Object... args)` prepares and binds the query, then invokes the mapper for each result row.
 
-Ví dụ một DAO hoàn chỉnh cho thao tác đọc:
+Example of a complete read DAO:
 
 ```java
 import java.util.List;
@@ -219,30 +219,30 @@ public class EnrollmentReadDao {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. **CQL được giữ cố định.** Tham số đến từ HTTP chỉ đi vào bind variables.
-2. **Đầy đủ partition key** nên query định vị được dữ liệu của học viên.
-3. **`LIMIT` kiểm soát tổng số hàng**, không phải số trang hay giá trị OFFSET.
-4. **`RowMapper` đọc bằng tên cột**. Trong ví dụ, `row.getInstant("enrolled_at")` phù hợp CQL `timestamp` và Java Driver 4.x.
-5. `query` trả một `List<EnrollmentSummary>`, không tự biến `EnrollmentSummary` thành Spring Data entity.
-6. `RowMapper` nên stateless và có thể tái sử dụng. Tham số `rowNum` là thứ tự hàng **trong result đang được mapper xử lý**, không phải clustering key hay vị trí hàng trên toàn cluster.
+1. **The CQL string stays fixed.** Parameters arriving from HTTP only enter bind variables.
+2. **Full partition key** lets the query locate the student's data.
+3. **`LIMIT` controls total row count**, not page number or an OFFSET value.
+4. **`RowMapper` reads by column name.** In this example, `row.getInstant("enrolled_at")` matches CQL `timestamp` and Java Driver 4.x.
+5. `query` returns a `List<EnrollmentSummary>` and does not automatically turn `EnrollmentSummary` into a Spring Data entity.
+6. `RowMapper` should be stateless and reusable. The `rowNum` parameter is the row index **within the result currently being mapped**, not a clustering key or cluster-wide row position.
 
-### Xử lý NULL khi đọc
+### Handling NULL When Reading
 
-Nếu `enrollment_status` là CQL NULL, `getString("enrollment_status")` trả về `null`. Khi trường cần thể hiện trạng thái thiếu, DTO có thể giữ `String status` nullable hoặc dùng trạng thái miền rõ ràng.
+If `enrollment_status` is CQL NULL, `getString("enrollment_status")` returns `null`. When a field represents missing state, the DTO can keep `String status` nullable or use an explicit domain state.
 
-Với getter primitive như `row.getInt(...)` hay `row.getBoolean(...)`, Java Driver có thể trả giá trị primitive mặc định khi CQL NULL. Nếu nghiệp vụ cần phân biệt `NULL` với `0`/`false`, sử dụng `row.isNull("column")` hoặc object getter.
+For primitive getters such as `row.getInt(...)` or `row.getBoolean(...)`, the Java Driver may return default primitive values on CQL NULL. If business logic must distinguish `NULL` from `0`/`false`, use `row.isNull("column")` or boxed object getters.
 
-**Một RowMapper viết tay không tự chạy các custom conversions đăng ký bằng `CassandraCustomConversions`**. Nếu entity dùng value object, cần chuyển đổi trong mapper hoặc chọn `CassandraTemplate` khi muốn mapping entity tự động.
+**A hand-written RowMapper does not automatically run custom conversions registered via `CassandraCustomConversions`.** If an entity uses value objects, convert them inside the mapper or choose `CassandraTemplate` when automatic entity mapping is desired.
 
-## 5. Đọc đúng một hàng hoặc một giá trị
+## 5. Reading Exactly One Row or One Value
 
-`CqlOperations` có các biến thể `queryForObject` phù hợp khi query được mong đợi trả về **chính xác một hàng**.
+`CqlOperations` provides `queryForObject` variants suited when a query is expected to return **exactly one row**.
 
-### 5.1. Đọc một giá trị scalar
+### 5.1. Reading a Scalar Value
 
-Nếu đã biết **đầy đủ primary key** của một đăng ký, ta có thể đọc trạng thái của đúng hàng:
+When the **full primary key** of an enrollment is known, you can read the exact row's status:
 
 ```java
 import java.time.Instant;
@@ -273,18 +273,18 @@ public class EnrollmentStatusLookup {
 }
 ```
 
-Ở phiên bản Spring Data Cassandra hiện đại, biến thể `queryForObject(cql, String.class, args...)` kỳ vọng **một hàng, một cột**:
+In modern Spring Data Cassandra versions, the `queryForObject(cql, String.class, args...)` variant expects **one row, one column**:
 
-- Nếu có đúng một hàng và giá trị không NULL, trả về `String`.
-- Nếu có đúng một hàng nhưng cột được đọc là CQL NULL, giá trị kết quả có thể là Java `null`.
-- Nếu query trả **0 hàng hoặc nhiều hơn 1 hàng**, API này có thể ném `IncorrectResultSizeDataAccessException`.
-- Nếu query trả hơn một cột trong khi yêu cầu scalar, cũng không phù hợp với hợp đồng.
+- If there is exactly one row and the value is non-NULL, returns `String`.
+- If there is exactly one row but the read column is CQL NULL, the result may be Java `null`.
+- If the query returns **0 rows or more than 1 row**, this API can throw `IncorrectResultSizeDataAccessException`.
+- If the query returns more than one column when a scalar is requested, it likewise violates the contract.
 
-Vì vậy, **đừng dùng `queryForObject` như `findById` có kết quả tùy chọn** nếu chuyện “không có hàng” là bình thường. Với nhu cầu đó, dùng `query` trả danh sách rồi kiểm tra số lượng, hoặc chọn API repository `findById` thích hợp.
+Therefore, **do not use `queryForObject` like an optional `findById`** if “no row found” is normal. For that case, use `query` returning a list and check its size, or choose an appropriate repository `findById` API.
 
-### 5.2. Đọc một hàng thành DTO
+### 5.2. Reading One Row into a DTO
 
-Nếu muốn một DTO có nhiều field, dùng overload nhận `RowMapper`:
+If you want a multi-field DTO, use the overload taking a `RowMapper`:
 
 ```java
 EnrollmentSummary one = cql.queryForObject(
@@ -301,21 +301,21 @@ EnrollmentSummary one = cql.queryForObject(
     tenantId, studentId, enrolledAt, courseId);
 ```
 
-Đây là **đoạn thân method** giả định đã có `cql`, `tenantId`, `studentId`, `enrolledAt` và `courseId`. Hành vi khi không đủ/chưa đúng một hàng tương tự `queryForObject` khác.
+This is a **method-body snippet** assuming `cql`, `tenantId`, `studentId`, `enrolledAt`, and `courseId` are already in scope. Behavior when zero or multiple rows are returned mirrors other `queryForObject` overloads.
 
-### 5.3. Đừng dùng COUNT trên toàn bộ bảng để lấy số hàng rẻ
+### 5.3. Do Not Use COUNT Across an Entire Table for Cheap Row Counts
 
-`queryForObject("SELECT COUNT(*) ...", Long.class, args...)` có thể hợp lệ khi câu CQL dùng partition key phù hợp. Nhưng `COUNT(*)` của Cassandra không phải cơ chế đếm metadata miễn phí: với lượng dữ liệu lớn, nó có thể quét nhiều hàng và tạo tải đáng kể.
+`queryForObject("SELECT COUNT(*) ...", Long.class, args...)` can be valid when the CQL uses a suitable partition key. However, Cassandra's `COUNT(*)` is not a free metadata count: on large datasets, it can scan many rows and generate substantial load.
 
-Nếu API cần thống kê số lượng thường xuyên, cân nhắc bảng/projection counter có thiết kế riêng, hoặc giới hạn vùng đếm và tần suất truy vấn. Không dùng `COUNT(*)` trên dữ liệu lớn để mô phỏng phân trang kiểu SQL.
+If an API frequently needs counts, consider a dedicated counter table/projection, or bound the counted range and query frequency. Do not use `COUNT(*)` on large tables to emulate SQL-style pagination.
 
-## 6. queryForRows và queryForList: lấy dữ liệu không cần entity
+## 6. queryForRows and queryForList: Fetching Data Without Entities
 
-Ngoài callback `RowMapper`, `CqlOperations` cho phép trả dữ liệu gần hơn với định dạng CQL.
+Besides `RowMapper` callbacks, `CqlOperations` lets you return data closer to CQL format.
 
 ### 6.1. queryForRows
 
-`queryForRows(String cql, Object... args)` trả một `Iterable<Row>`. Khi logic cần truy cập cột của Java Driver trực tiếp:
+`queryForRows(String cql, Object... args)` returns an `Iterable<Row>`. When logic needs direct Java Driver column access:
 
 ```java
 import java.util.ArrayList;
@@ -343,44 +343,44 @@ public List<UUID> findCourseIds(
 }
 ```
 
-Đoạn này được đặt **bên trong class có field `CqlOperations cql`**. Không ép toàn bộ `Iterable<Row>` thành `List` rất lớn khi kết quả không có giới hạn. Việc duyệt `ResultSet`/`Iterable<Row>` có thể khiến driver lấy thêm page trong nền theo cơ chế fetch; **không nhầm kiểu Iterable với việc chỉ đọc một page**.
+This snippet sits **inside a class with field `CqlOperations cql`**. Do not collect an unbounded `Iterable<Row>` into a massive `List`. Iterating `ResultSet`/`Iterable<Row>` can trigger the driver to fetch additional pages in the background; **do not mistake `Iterable` for reading only a single page**.
 
 ### 6.2. queryForList
 
-`CqlOperations.queryForList(...)` có thể trả danh sách biểu diễn các hàng dưới dạng `Map<String,Object>` theo API hỗ trợ của phiên bản. Nó hữu ích cho công cụ kiểm tra dữ liệu hoặc truy vấn ad hoc có cấu trúc động.
+`CqlOperations.queryForList(...)` can return a list representing rows as `Map<String,Object>` according to the version's supported APIs. It is useful for data inspection tools or ad hoc queries with dynamic shapes.
 
-Nhược điểm là:
+Drawbacks include:
 
-- Tên cột được truy cập bằng chuỗi, ít an toàn kiểu hơn DTO/record.
-- Cần tự chuyển kiểu và kiểm tra null.
-- Trả về nhiều cột không cần thiết làm tăng payload.
-- Không nên lạm dụng để tránh định nghĩa hợp đồng dữ liệu rõ ràng.
+- Column names are accessed by string, less type-safe than DTOs/records.
+- Requires manual casting and null checks.
+- Returning unnecessary columns inflates payloads.
+- Should not be overused to avoid defining clear data contracts.
 
-Khi endpoint đã có contract cố định, **`RowMapper<EnrollmentSummary>` là lựa chọn dễ bảo trì hơn**.
+When an endpoint already has a fixed contract, **`RowMapper<EnrollmentSummary>` is far easier to maintain**.
 
-## 7. Callback của CqlOperations
+## 7. CqlOperations Callbacks
 
-Để xử lý trực tiếp kết quả CQL mà không muốn viết vòng lặp ở mỗi DAO, `CqlTemplate` cung cấp một số callback:
+To process CQL results directly without writing loops in every DAO, `CqlTemplate` offers several callbacks:
 
-| Callback | Mục đích | Tình huống |
+| Callback | Purpose | Scenario |
 | --- | --- | --- |
-| `RowMapper<T>` | Từ mỗi `Row` tạo một đối tượng | DTO/projection dạng danh sách |
-| `RowCallbackHandler` | Xử lý từng `Row` mà không buộc API trả về list đối tượng | Tính tổng nhỏ, xử lý từng hàng |
-| `ResultSetExtractor<T>` | Đọc toàn bộ `ResultSet` theo cách ứng dụng muốn và trả một kết quả | Tổng hợp, dựng cấu trúc tùy biến |
-| `PreparedStatementBinder` | Tùy biến cách bind tham số cho prepared statement | Trường hợp cần kiểu bind đặc thù/statement options |
-| `PreparedStatementCreator` | Tùy biến việc chuẩn bị statement | Câu lệnh cần kiểm soát khâu prepare |
-| `SessionCallback<T>` | Thực hiện logic trực tiếp trên session trong phạm vi template | Tương tác driver đặc biệt |
+| `RowMapper<T>` | Creates one object from each `Row` | List-based DTOs/projections |
+| `RowCallbackHandler` | Processes each `Row` without requiring the API to return an object list | Small aggregations, per-row processing |
+| `ResultSetExtractor<T>` | Reads the entire `ResultSet` as the app chooses and returns one result | Aggregation, building custom structures |
+| `PreparedStatementBinder` | Customizes binding parameters to a prepared statement | Special bind types or statement options |
+| `PreparedStatementCreator` | Customizes preparing the statement | Statements needing control over preparation |
+| `SessionCallback<T>` | Runs logic directly on the session within template scope | Special driver interactions |
 
 ### 7.1. RowCallbackHandler
 
-Ví dụ xử lý trạng thái của tối đa 20 đăng ký:
+Example processing statuses of up to 20 enrollments:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.data.cassandra.core.cql.RowCallbackHandler;
 
-// Trích đoạn trong DAO với field cql và hai UUID đầu vào:
+// Snippet inside a DAO with field cql and two input UUIDs:
 List<String> statuses = new ArrayList<>();
 
 cql.query(
@@ -395,17 +395,17 @@ cql.query(
     tenantId, studentId);
 ```
 
-Callback xử lý từng hàng; nó **không đảm bảo giảm tải nếu câu CQL vẫn quét hàng triệu kết quả**. Luôn đặt giới hạn phù hợp hoặc thiết kế API phân trang thật.
+The callback processes each row; it **does not guarantee lower load if the CQL query still scans millions of results**. Always apply appropriate bounds or build true pagination APIs.
 
 ### 7.2. ResultSetExtractor
 
-Một extractor có thể trả cấu trúc tổng hợp khác `List`. Ví dụ minh họa đếm số hàng `ACTIVE` trong **tối đa 50 hàng đã chọn**:
+An extractor can return an aggregate structure other than `List`. Illustrative example counting `ACTIVE` rows among **at most 50 selected rows**:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.Row;
 import org.springframework.data.cassandra.core.cql.ResultSetExtractor;
 
-// Trích đoạn trong DAO với field cql và hai UUID:
+// Snippet inside a DAO with field cql and two UUIDs:
 Integer activeAmongFirst50 = cql.query(
     """
     SELECT enrollment_status
@@ -425,13 +425,13 @@ Integer activeAmongFirst50 = cql.query(
     tenantId, studentId);
 ```
 
-Đây là số hàng ACTIVE **trong 50 hàng truy vấn trả về**, không phải tổng số đăng ký ACTIVE của học viên. Một API thống kê toàn bộ cần thiết kế dữ liệu/đường đọc phù hợp, thay vì lặp lại `COUNT` hoặc quét dữ liệu không giới hạn.
+This is the count of ACTIVE rows **within the 50 returned rows**, not the student's total ACTIVE enrollments. An API providing full totals needs a suitable data/read-path design rather than repeated `COUNT`s or unbounded scans.
 
-**Lưu ý:** `RowCallbackHandler`, `ResultSetExtractor` và `RowMapper` là các interface khác nhau; chọn đúng overload và kiểu callback. Một lambda có thể trở nên mơ hồ nếu compiler nhìn thấy nhiều overload nhận functional interface, nên có thể khai báo biến callback với kiểu cụ thể hoặc ép kiểu tường minh như ví dụ.
+**Note:** `RowCallbackHandler`, `ResultSetExtractor`, and `RowMapper` are distinct interfaces; pick the right overload and callback type. A lambda can become ambiguous if the compiler sees multiple overloads taking functional interfaces, so declare a typed callback variable or cast explicitly as shown above.
 
-## 8. Ghi dữ liệu bằng execute
+## 8. Writing Data with execute
 
-`CqlOperations.execute(...)` có thể thực thi CQL `INSERT`, `UPDATE`, `DELETE` hoặc DDL. Các overload có tham số dạng `Object... args` dùng prepared statement và bind giá trị theo thứ tự.
+`CqlOperations.execute(...)` can run CQL `INSERT`, `UPDATE`, `DELETE`, or DDL. Overloads accepting `Object... args` use prepared statements and bind values in order.
 
 ### 8.1. INSERT
 
@@ -454,11 +454,11 @@ public void insertEnrollment(
 }
 ```
 
-Đây là đoạn thân class đã có `CqlOperations cql`. `INSERT` của Cassandra thường có tính chất **upsert**: ghi vào cùng primary key có thể cập nhật các cột được chỉ định. Nó không mặc định báo lỗi nếu khóa đã tồn tại.
+This is a body snippet inside a class holding `CqlOperations cql`. Cassandra `INSERT` typically behaves as an **upsert**: writing to an existing primary key can update the specified columns. It does not fail by default if the key already exists.
 
-Nếu cần đảm bảo “chỉ tạo khi chưa có”, có thể xét `IF NOT EXISTS` (LWT) với chi phí và yêu cầu consistency tương ứng.
+If you need “create only if absent,” consider `IF NOT EXISTS` (LWT) with its corresponding cost and consistency implications.
 
-### 8.2. UPDATE chỉ cột cần thay
+### 8.2. UPDATE Only Changed Columns
 
 ```java
 public void changeStatus(
@@ -477,9 +477,9 @@ public void changeStatus(
 }
 ```
 
-Câu `UPDATE` nhắm tới **đầy đủ primary key** và không động vào `teacher_note`. Nếu muốn sửa một field của hàng, dạng này thường dễ kiểm soát hơn việc tạo entity thiếu dữ liệu rồi gọi `save()` khiến các field NULL không mong muốn có thể bị ghi đi.
+The `UPDATE` targets the **full primary key** and leaves `teacher_note` untouched. When modifying a single field of a row, this form is often easier to control than constructing a partially populated entity and calling `save()`, which might write unintended NULLs.
 
-Nhưng lưu ý: Cassandra `UPDATE` thông thường cũng có thể **tạo hàng mới** nếu khóa chưa tồn tại. Sự thành công của lệnh không phải bằng chứng trước đó đã có enrollment.
+Note, however, that a regular Cassandra `UPDATE` can also **create a new row** if the key did not exist. Command success is not proof that an enrollment already existed beforehand.
 
 ### 8.3. DELETE
 
@@ -498,17 +498,17 @@ public void deleteEnrollment(
 }
 ```
 
-Xóa một hàng tạo tombstone theo cơ chế Cassandra. Không đặt `DELETE` thiếu clustering key nếu mục tiêu chỉ là một enrollment, vì một câu lệnh theo partition key có thể xóa **cả partition**.
+Deleting a row creates a tombstone under Cassandra's storage model. Never issue a `DELETE` missing the clustering key if the goal is deleting a single enrollment, because a statement with only the partition key can delete **the entire partition**.
 
-### 8.4. Boolean từ execute nói lên điều gì?
+### 8.4. What Does the Boolean from execute Tell Us?
 
-`CqlOperations.execute(...)` trả **`boolean` biểu thị kết quả `applied` của statement**, không phải `int` số hàng bị ảnh hưởng kiểu JDBC.
+`CqlOperations.execute(...)` returns a **`boolean` indicating the statement's `applied` status**, not a JDBC-style `int` affected-row count.
 
-Đối với CQL ghi thường (không có `IF`), `true` không chứng minh rằng có một hàng cũ để cập nhật, có đúng một row thay đổi, hay mọi projection khác đã đồng bộ.
+For regular writes (without `IF`), `true` does not prove an existing row was updated, that strictly one row changed, or that any other projections are synchronized.
 
-Đối với conditional statement có `IF`, giá trị `applied` có ý nghĩa trực tiếp: điều kiện được thỏa để mutation được áp dụng hay không.
+For conditional statements with `IF`, `applied` carries direct meaning: whether the condition held so the mutation was applied.
 
-Ví dụ chỉ chuyển trạng thái ACTIVE sang CANCELLED khi dữ liệu đang phù hợp:
+Example transitioning status from ACTIVE to CANCELLED only when the current state matches:
 
 ```java
 public boolean cancelIfActive(
@@ -529,15 +529,15 @@ public boolean cancelIfActive(
 }
 ```
 
-LWT có cơ chế phối hợp và chi phí khác ghi bình thường; không dùng chỉ để “an tâm hơn” khi API không cần compare-and-set. Nếu một timeout xảy ra, vẫn cần chiến lược retry/kiểm tra kết quả đúng nghiệp vụ.
+LWTs have different coordination and cost than regular writes; do not add them merely for “peace of mind” when the API does not need compare-and-set. If a timeout occurs, you still need a business-appropriate retry/verification strategy.
 
-## 9. Statement, PreparedStatement và binding an toàn
+## 9. Statement, PreparedStatement, and Safe Binding
 
-### 9.1. Khi nào CqlTemplate dùng prepared statement?
+### 9.1. When Does CqlTemplate Use Prepared Statements?
 
-Theo tài liệu Spring Data Cassandra, các overload **có `Object... args`** như `query(cql, mapper, args...)` hoặc `execute(cql, args...)` dùng cơ chế prepared statement/bind. Overload chỉ có một chuỗi CQL tĩnh có thể thực thi trực tiếp dưới dạng statement không bind.
+Per Spring Data Cassandra documentation, overloads **taking `Object... args`** such as `query(cql, mapper, args...)` or `execute(cql, args...)` use the prepared-statement/binding mechanism. An overload taking only a static CQL string may execute directly as an unbound statement.
 
-Vì vậy, ưu tiên:
+Therefore, prefer:
 
 ```java
 cql.query(
@@ -547,27 +547,27 @@ cql.query(
     tenantId, studentId);
 ```
 
-Thay vì:
+Over:
 
 ```java
-// KHÔNG LÀM: nối giá trị người dùng vào câu CQL.
+// DO NOT DO THIS: concatenating user values into CQL.
 String unsafeCql =
     "SELECT course_id FROM learning.enrollments_by_student " +
     "WHERE tenant_id = " + tenantId +
     " AND student_id = " + studentId;
 ```
 
-Ngay cả khi ví dụ hiện tại dùng UUID được xác thực, giữ quy tắc bind tránh lỗi định dạng, quoting và injection khi mã nguồn được tái sử dụng với text hoặc giá trị khác.
+Even when the current example uses validated UUIDs, keeping the binding rule prevents formatting bugs, quoting issues, and injection when code is later reused with strings or other inputs.
 
-### 9.2. Bind giá trị khác với bind tên bảng/cột
+### 9.2. Binding Values vs. Binding Table/Column Names
 
-Prepared statements bind **giá trị CQL**, không bind tùy ý identifier như tên keyspace, bảng hay cột. Nếu ứng dụng thực sự cần chọn bảng theo môi trường/tenant, phải có danh sách định danh được kiểm soát và validate nghiêm ngặt; **không đưa tên bảng nhận từ request trực tiếp vào CQL**.
+Prepared statements bind **CQL values**, not arbitrary identifiers such as keyspace, table, or column names. If an application genuinely needs to pick a table by environment/tenant, maintain a tightly controlled allowlist of identifiers and validate strictly; **never put table names from requests directly into CQL**.
 
-Với mô hình multi-tenant, ưu tiên tổ chức partition key có `tenant_id` khi phù hợp và áp dụng kiểm tra quyền riêng, thay vì để client tự quyết định keyspace/tên bảng.
+In multi-tenant designs, prefer putting `tenant_id` into the partition key where appropriate and enforcing separate authorization checks, rather than letting clients pick keyspaces or table names.
 
-### 9.3. Tùy chọn ở mức Statement
+### 9.3. Statement-Level Options
 
-Ngoài overload chuỗi CQL, `CqlOperations` nhận `Statement<?>` của Java Driver. Cách này hữu ích khi cần page size, execution profile hoặc một số thuộc tính cụ thể:
+Besides CQL string overloads, `CqlOperations` accepts Java Driver `Statement<?>` objects. This helps when you need page size, execution profiles, or specific attributes:
 
 ```java
 import java.util.UUID;
@@ -592,47 +592,47 @@ public List<UUID> readFewIds(
 }
 ```
 
-Lưu ý `SimpleStatement.newInstance(...)` trong ví dụ tạo statement với các giá trị bind kiểu driver; đó là cơ chế ở Java Driver, không giống converter entity. Khi thực thi một query nhiều lần, cân nhắc prepared statements và execution profile có chủ đích.
+Note that `SimpleStatement.newInstance(...)` in this example builds a statement with driver-level bound values; that is a Java Driver mechanism, not an entity converter. When running a query repeatedly, consider deliberate prepared statements and execution profiles.
 
-Nếu muốn áp dụng consistency, timeout và retry policy riêng, phải cân nhắc **replication factor, datacenter, SLA và loại thao tác**; không hardcode ngẫu nhiên các mức `LOCAL_ONE` hoặc `LOCAL_QUORUM` chỉ vì có API set trong statement.
+If applying custom consistency, timeouts, and retry policies, weigh **replication factor, datacenters, SLAs, and operation type**; do not randomly hardcode `LOCAL_ONE` or `LOCAL_QUORUM` just because a setter exists on the statement.
 
-## 10. Paging: tránh hiểu sai LIMIT và page size
+## 10. Paging: Avoiding Confusion Between LIMIT and Page Size
 
-Dữ liệu Cassandra có thể trải trên nhiều page. Cần phân biệt:
+Cassandra data can span multiple pages. Distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| `LIMIT 50` | Số hàng tối đa mà toàn bộ query trả về |
-| `pageSize = 25` | Kích thước trang mong muốn khi driver lấy dữ liệu |
-| **Paging state** | Thông tin tiếp diễn của cùng query/bind parameters |
-| `OFFSET 25` | Không phải cơ chế phân trang tùy ý được Cassandra hỗ trợ như một số RDBMS |
+| `LIMIT 50` | Maximum number of rows returned by the entire query |
+| `pageSize = 25` | Desired page size when the driver fetches data |
+| **Paging state** | Continuation marker for the exact same query and bind parameters |
+| `OFFSET 25` | Not an arbitrary pagination mechanism supported by Cassandra like some RDBMSs |
 
-Một điểm quan trọng: **`CqlOperations.query(...)` trả `List`**, và quá trình mapper đọc có thể tiếp tục lấy nhiều page để dựng kết quả. Đặt page size nhỏ **không** tự ngăn ứng dụng tải toàn bộ tập kết quả nếu không có giới hạn CQL hoặc nếu code duyệt hết.
+A critical point: **`CqlOperations.query(...)` returns a `List`**, and mapping may keep fetching multiple pages to build the result. Setting a small page size **does not** prevent the application from loading the entire result set if there is no CQL limit or if code consumes everything.
 
-`CqlOperations.queryForRows(...)` trả `Iterable<Row>` nhưng iterator cũng có thể đi qua các page. Đừng mặc định `Iterable` là “chỉ page đầu”.
+`CqlOperations.queryForRows(...)` returns `Iterable<Row>`, yet the iterator can also advance across pages. Do not assume `Iterable` means “only the first page.”
 
-### 10.1. API cần trang tiếp theo thì làm sao?
+### 10.1. How Should an API Fetch the Next Page?
 
-Nếu sản phẩm cần “Xem thêm” với `nextPageToken`:
+If a product requires “Load more” with `nextPageToken`:
 
-1. Xác định CQL và bind parameters ổn định theo partition key/clustering.
-2. Chọn API hỗ trợ paging state của Java Driver hoặc các abstraction paging của Spring Data phù hợp.
-3. Giới hạn số hàng và kích thước mỗi trang.
-4. Duy trì chính xác CQL, giá trị bind, quyền truy cập và ngữ cảnh token khi truy vấn tiếp.
-5. Không coi paging state là số trang có thể nhảy tùy ý.
-6. Chấp nhận hoặc xử lý việc dữ liệu thay đổi giữa hai lần lấy trang theo hợp đồng API.
+1. Keep the CQL statement and bind parameters stable by partition key/clustering.
+2. Choose a Java Driver paging-state API or suitable Spring Data paging abstraction.
+3. Cap row counts and each page's size.
+4. Preserve the exact CQL, bind values, authorization checks, and token context on subsequent requests.
+5. Do not treat paging state as an arbitrary jumpable page number.
+6. Handle or accept data changes between page fetches per the API contract.
 
-`CqlTemplate` là lớp thuận tiện cho CQL nhưng **không tự định nghĩa hợp đồng HTTP cursor cho ứng dụng**. Nếu API đòi điều khiển chính xác từng trang và lấy paging state, có thể dùng `CqlSession` và result-set API hoặc cơ chế paging chuyên biệt phù hợp. Tránh viết code lấy một `List` rất lớn rồi chia nhỏ để giả lập paging.
+`CqlTemplate` is convenient for CQL execution, yet **does not define an HTTP cursor contract for your application**. When an API requires exact per-page control and extracting paging state, use `CqlSession` and result-set APIs or a dedicated paging mechanism. Avoid fetching a huge `List` and slicing it to fake pagination.
 
-### 10.2. Đọc đúng partition vẫn có thể chậm
+### 10.2. Reading the Right Partition Can Still Be Slow
 
-Partition key giúp định vị nhưng một partition quá lớn hoặc quá nóng vẫn có thể gây độ trễ. Cần cân nhắc bucket, retention/TTL, thiết kế clustering và hạn mức query trước khi cố tối ưu Java mapper.
+The partition key locates data, yet an oversized or hot partition can still cause latency. Evaluate bucketing, retention/TTL, clustering design, and query caps before trying to micro-optimize the Java mapper.
 
-Hiệu năng quan trọng hơn số dòng Java: đo p95/p99 latency, số hàng/page, kích thước partition, timeout, tombstone/compaction và tải trên replica.
+Runtime performance matters more than Java line count: measure p95/p99 latency, rows per page, partition sizes, timeouts, tombstones/compaction, and replica load.
 
-## 11. So sánh CqlTemplate với CassandraTemplate
+## 11. Comparing CqlTemplate and CassandraTemplate
 
-Giả sử cả hai API đều đọc danh sách của cùng một học viên:
+Suppose both APIs read the same student's enrollment list:
 
 ### CqlTemplate
 
@@ -657,7 +657,7 @@ import org.springframework.data.cassandra.core.CassandraTemplate;
 import org.springframework.data.cassandra.core.query.Criteria;
 import org.springframework.data.cassandra.core.query.Query;
 
-// Giả định EnrollmentByStudent là entity đã ánh xạ bảng/CQL đúng.
+// Assumes EnrollmentByStudent is an entity mapped properly to the table/CQL.
 Query query = Query.query(Criteria.where("tenant_id").is(tenantId))
     .and(Criteria.where("student_id").is(studentId))
     .limit(20);
@@ -666,74 +666,74 @@ List<EnrollmentByStudent> entities =
     cassandraTemplate.select(query, EnrollmentByStudent.class);
 ```
 
-Đoạn code thứ hai là **minh họa trong method** có `CassandraTemplate cassandraTemplate` và các input cần thiết; kết quả là entity đã mapping, không phải DTO được dựng trực tiếp như với `RowMapper`.
+The second snippet is an **in-method illustration** assuming `CassandraTemplate cassandraTemplate` and required inputs; the result is mapped entities, not a directly built DTO as with `RowMapper`.
 
-| Tiêu chí | CqlTemplate | CassandraTemplate |
+| Criterion | CqlTemplate | CassandraTemplate |
 | --- | --- | --- |
-| Đầu vào chính | CQL string hoặc `Statement<?>` | Entity, `Query`, `Update` và mapping API |
-| Kết quả thông dụng | Scalar, `List<T>` qua mapper, `Row`, callback | Entity/đối tượng được Spring Data mapping |
-| Annotation mapping | Không tự dùng `@Table`/`@Column` trong mapper viết tay | Có dùng metadata mapping của entity |
-| Custom conversions | Không tự gọi `CassandraCustomConversions` trong `RowMapper` | Có thể áp dụng trong đường entity mapping |
-| Kiểm soát CQL | Tường minh do lập trình viên viết | Có thể dùng query fluent và SQL/CQL-specific API |
-| Phù hợp | CQL projection, truy vấn tùy biến, callback | CRUD/entity-oriented data access |
+| Primary input | CQL string or `Statement<?>` | Entity, `Query`, `Update`, and mapping APIs |
+| Typical output | Scalar, `List<T>` via mapper, `Row`, callback | Entities/objects mapped by Spring Data |
+| Annotation mapping | Does not automatically use `@Table`/`@Column` in manual mappers | Uses entity mapping metadata |
+| Custom conversions | Does not automatically invoke `CassandraCustomConversions` in `RowMapper` | Applied along the entity mapping path |
+| CQL control | Explicit, written by the developer | Can use fluent queries and CQL-specific APIs |
+| Best fit | CQL projections, custom queries, callbacks | Entity-oriented CRUD and data access |
 
-**Không cần chọn duy nhất một API cho cả dự án**. Có thể dùng repository cho CRUD, `CassandraTemplate` cho truy vấn entity tùy chỉnh, và `CqlTemplate` cho các projection CQL chuyên biệt. Điều quan trọng là không duplicate logic binding và validation một cách khó kiểm soát.
+**You do not need to pick only one API for an entire project.** You can use repositories for CRUD, `CassandraTemplate` for custom entity queries, and `CqlTemplate` for specialized CQL projections. What matters is avoiding uncontrolled duplication of binding and validation logic.
 
-## 12. Ngoại lệ: CqlTemplate giúp gì và không giúp gì?
+## 12. Exceptions: What CqlTemplate Helps With and What It Does Not
 
-`CqlTemplate` bắt các ngoại lệ driver phù hợp rồi **dịch sang hệ `org.springframework.dao.DataAccessException`**. Điều này giúp code ứng dụng xử lý lỗi theo nhóm Spring data-access thay vì phải phụ thuộc hoàn toàn vào chi tiết của Java Driver.
+`CqlTemplate` catches driver exceptions where appropriate and **translates them into `org.springframework.dao.DataAccessException`**. This lets application code handle errors through Spring's data-access hierarchy instead of coupling tightly to Java Driver internals.
 
-Ví dụ những tình huống cần xử lý:
+Examples of situations to handle:
 
-| Tình huống | Biểu hiện | Cách phản hồi hợp lý |
+| Scenario | Symptom | Reasonable Response |
 | --- | --- | --- |
-| Keyspace/bảng chưa có | CQL thất bại khi prepare/execute | Kiểm tra migration, tên keyspace, không tạo bảng tùy tiện ở request |
-| Sai partition/clustering predicate | Query bị Cassandra từ chối hoặc chạy không hiệu quả | Sửa mô hình bảng/truy vấn thay vì bật `ALLOW FILTERING` |
-| `queryForObject` trả 0 hoặc nhiều hàng | `IncorrectResultSizeDataAccessException` | Chọn method phù hợp và xác định đúng số hàng mong đợi |
-| Timeout đọc/ghi | Data-access exception liên quan timeout | Đo cluster/driver, timeout policy và bảo đảm retry an toàn |
-| Cột/kiểu không khớp | Driver mapping/getter lỗi | Đối chiếu schema với tên cột, kiểu CQL và DTO |
-| Network/availability | Không có node khả dụng hoặc replica không đáp ứng | Theo dõi topology, consistency, retry có giới hạn |
-| Dữ liệu CQL NULL | Getter trả null hoặc mặc định primitive | Dùng wrapper/`isNull`, không đánh đồng với giá trị hợp lệ |
+| Missing keyspace/table | CQL fails at prepare/execute | Check migrations and keyspace names; never create tables ad hoc per request |
+| Invalid partition/clustering predicate | Query rejected by Cassandra or runs inefficiently | Fix table/query model instead of enabling `ALLOW FILTERING` |
+| `queryForObject` returns 0 or many rows | `IncorrectResultSizeDataAccessException` | Choose the right method and clarify expected row count |
+| Read/write timeout | Timeout-related data-access exception | Inspect cluster/driver metrics, timeout policy, and safe retries |
+| Column/type mismatch | Driver mapping/getter error | Cross-check schema against column names, CQL types, and DTO |
+| Network/availability | No available nodes or insufficient replicas | Monitor topology, consistency, and bounded retries |
+| CQL NULL data | Getter returns null or primitive default | Use boxed wrappers/`isNull`, never conflate with valid values |
 
-**Template không tự retry vô hạn, không bảo đảm mọi exception đều có thể retry, và không biến timeout thành “ghi chắc chắn thất bại”.** Cassandra có thể đã áp dụng mutation dù client không nhận được xác nhận. Khi retry ghi, cần idempotency, khóa ổn định, quy tắc thứ tự sự kiện và khả năng đối soát.
+**The template does not retry infinitely, guarantee every exception is retryable, or turn a timeout into “write definitely failed.”** Cassandra may have applied a mutation even if the client never received acknowledgment. Retrying writes requires idempotency, stable keys, event ordering rules, and reconciliation.
 
-### Đừng nuốt ngoại lệ để “trả về danh sách rỗng”
+### Do Not Swallow Exceptions to “Return an Empty List”
 
-Ví dụ sai về mặt nghiệp vụ:
+Business-incorrect example:
 
 ```java
 try {
     return enrollmentReadDao.findRecent(tenantId, studentId, 20);
 } catch (Exception ignored) {
-    return List.of();  // Sai: lỗi cluster trông giống không có dữ liệu.
+    return List.of();  // Wrong: cluster errors look like missing data.
 }
 ```
 
-Nếu cluster unavailable, HTTP API nên báo lỗi phù hợp hoặc dùng fallback được thiết kế có chủ đích; không biến lỗi dữ liệu thành “học viên chưa đăng ký khóa nào”.
+If the cluster is unavailable, the HTTP API should return an appropriate error or use a deliberately designed fallback; never turn data errors into “the student has not enrolled in any courses.”
 
-## 13. CQL nhất quán với mô hình phân tán
+## 13. CQL Consistent with the Distributed Model
 
-Tầng Java không thay thế các đặc tính của Cassandra:
+The Java layer does not replace Cassandra's distributed properties:
 
 ### 13.1. Consistency
 
-Mức như `LOCAL_ONE` hoặc `LOCAL_QUORUM` quyết định các điều kiện phối hợp replica cho từng thao tác, phụ thuộc vào replication factor và datacenter. Chúng không biến ghi nhiều bảng phi chuẩn hóa thành một transaction.
+Levels such as `LOCAL_ONE` or `LOCAL_QUORUM` govern replica coordination per operation, depending on replication factor and datacenter layout. They do not turn writes across multiple denormalized tables into a single transaction.
 
-Nếu một enrollment cũng được ghi ở bảng `students_by_course`, việc `cql.execute(...)` thành công trên `enrollments_by_student` **không chứng minh** bảng thứ hai đã được cập nhật. Cần thiết kế luồng đồng bộ, retry, đối soát hoặc cơ chế sự kiện phù hợp.
+If an enrollment is also written to `students_by_course`, a successful `cql.execute(...)` on `enrollments_by_student` **does not prove** the second table was updated. Design proper sync flows, retries, reconciliation, or event mechanisms.
 
-### 13.2. Upsert và LWT
+### 13.2. Upsert and LWT
 
-`INSERT`/`UPDATE` thông thường có thể ghi vào primary key đã có hoặc tạo row tương ứng. Chỉ dùng `IF NOT EXISTS`/`IF...` khi nghiệp vụ thực sự cần điều kiện đồng thời; điều đó có chi phí cao hơn và không thay thế transaction đa bảng.
+Regular `INSERT`/`UPDATE` statements write to an existing primary key or create the row. Only use `IF NOT EXISTS`/`IF...` when business rules truly need concurrency conditions; it costs more and does not replace multi-table transactions.
 
-### 13.3. TTL, NULL và tombstone
+### 13.3. TTL, NULL, and Tombstones
 
-Ghi regular column bằng CQL `NULL` có ngữ nghĩa xóa giá trị và thường tạo tombstone. Nếu muốn **không thay đổi** một cột trong PATCH, chỉ đưa cột thực sự cần sửa vào câu `UPDATE` hoặc dùng bind variable `UNSET` được driver hỗ trợ.
+Writing a regular column as CQL `NULL` has deletion semantics and typically creates a tombstone. To leave a column **unchanged** during a PATCH, include only columns actually being modified in `UPDATE` or use driver-supported `UNSET` bind values.
 
-Đặt TTL khi dữ liệu có vòng đời rõ ràng; không dùng TTL ngẫu nhiên để kiểm soát kích thước partition khi chưa tính đến nhu cầu đọc dữ liệu cũ, tombstone và consistency.
+Apply TTLs when data has a clear lifecycle; do not add arbitrary TTLs solely to shrink partitions without accounting for historical reads, tombstones, and consistency.
 
-### 13.4. Không tự đặt transaction kiểu RDBMS
+### 13.4. Do Not Assume RDBMS-Style Transactions
 
-Một method Java:
+A Java method:
 
 ```java
 void updateTwoProjections() {
@@ -742,38 +742,38 @@ void updateTwoProjections() {
 }
 ```
 
-**không tự mang lại rollback ACID giữa hai bảng**. Phần trên chỉ là pseudo-code minh họa hành vi hai statement, không phải câu CQL hoàn chỉnh. Cần thiết kế luồng cập nhật projection độc lập và cơ chế phục hồi sau lỗi một phần.
+**does not provide ACID rollback across two tables**. The above is pseudo-code illustrating two statements, not complete CQL. Design independent projection update flows and recovery for partial failures.
 
-## 14. Kiểm thử CqlOperations đúng mức
+## 14. Testing CqlOperations at the Right Level
 
-### 14.1. Unit test
+### 14.1. Unit Tests
 
-Với DAO chỉ inject interface `CqlOperations`, unit test có thể mock interface để kiểm tra:
+For a DAO injecting the `CqlOperations` interface, unit tests can mock the interface to verify:
 
-- Query CQL có đúng câu `WHERE` mong muốn?
-- Tham số bind có đúng thứ tự `tenantId`, `studentId`, `limit`?
-- Validation từ chối `limit <= 0` hoặc `limit > 100`?
-- DAO xử lý `DataAccessException` theo chính sách hay chỉ để exception propagate?
+- Does the CQL query contain the expected `WHERE` clause?
+- Are bound parameters passed in the exact order `tenantId`, `studentId`, `limit`?
+- Does validation reject `limit <= 0` or `limit > 100`?
+- Does the DAO handle `DataAccessException` per policy or propagate it?
 
-Nhưng mock không chứng minh CQL hợp lệ trên cluster hoặc mapping CQL type hoạt động. Đừng dùng unit test làm bằng chứng đã kiểm chứng hiệu năng.
+However, mocks do not prove the CQL is valid on a cluster or that CQL type mappings work. Never use unit tests as proof of runtime performance.
 
-### 14.2. Integration test với Cassandra thật
+### 14.2. Integration Tests with Real Cassandra
 
-Một integration test nên dùng **Testcontainers** hoặc cluster test cô lập và schema tạo bằng CQL rõ ràng.
+An integration test should use **Testcontainers** or an isolated test cluster with schemas created via explicit CQL.
 
-Kịch bản đề xuất:
+Suggested scenario:
 
-1. Dựng Cassandra test có keyspace/bảng `enrollments_by_student`.
-2. Seed hai hàng trong cùng partition với `enrolled_at` khác nhau.
-3. Tạo `CqlTemplate` từ `CqlSession` test và inject vào `EnrollmentReadDao`.
-4. Gọi `findRecent(tenantId, studentId, 1)`, kiểm tra trả khóa học mới hơn.
-5. Kiểm tra học viên/tenant khác không lấy được dữ liệu của partition test.
-6. Thử `queryForObject` trên hàng tồn tại và hàng không tồn tại; xác minh exception đúng contract.
-7. Thử `execute` với `UPDATE ... IF enrollment_status = ?` cho cả điều kiện đúng và sai.
-8. Thử cột `teacher_note` NULL và giá trị cụ thể, kiểm tra `RowMapper`/getter.
-9. Dùng UUID test riêng và dọn chính xác dữ liệu do test tạo, không gọi `DELETE` trên cluster chia sẻ.
+1. Start a test Cassandra instance with the `learning` keyspace and `enrollments_by_student` table.
+2. Seed two rows in the same partition with distinct `enrolled_at` timestamps.
+3. Construct `CqlTemplate` from the test `CqlSession` and inject it into `EnrollmentReadDao`.
+4. Call `findRecent(tenantId, studentId, 1)` and verify the newer course is returned.
+5. Verify a different student/tenant cannot read the test partition's data.
+6. Test `queryForObject` on an existing row and a missing row; confirm exception behavior matches the contract.
+7. Test `execute` with `UPDATE ... IF enrollment_status = ?` for both matching and non-matching conditions.
+8. Test `teacher_note` as NULL and non-null, checking `RowMapper`/getters.
+9. Use dedicated test UUIDs and clean up only test-created data; never run `DELETE` on shared clusters.
 
-Ví dụ assertion trên DAO khi đã có setup Cassandra test:
+Example assertion on the DAO once test Cassandra setup is in place:
 
 ```java
 List<EnrollmentSummary> recent =
@@ -783,49 +783,49 @@ assertThat(recent).hasSize(1);
 assertThat(recent.get(0).courseId()).isEqualTo(newerCourseId);
 ```
 
-Đoạn test này giả định đã khai báo `enrollmentReadDao`, `tenantId`, `studentId`, `newerCourseId` trong test class. Các lớp/nơi tạo schema và fixture cần được bổ sung theo dự án. **Không chạy test truy cập dữ liệu trên production**.
+This snippet assumes `enrollmentReadDao`, `tenantId`, `studentId`, and `newerCourseId` are declared in the test class. Schema creation and fixtures must be wired per project conventions. **Never run data-access tests against production.**
 
-### 14.3. Bài test về paging và hiệu năng
+### 14.3. Paging and Performance Tests
 
-Một node Cassandra trong Testcontainers phù hợp để kiểm tra CQL, type mapping và callback, nhưng **không mô phỏng đầy đủ replica failures hoặc consistency của cluster nhiều node**. Với các thay đổi về RF, retry và timeout, cần môi trường/topology test thích hợp.
+A single-node Cassandra container is well suited for checking CQL, type mapping, and callbacks, yet **does not fully simulate replica failures or multi-node cluster consistency**. For RF, retry, and timeout verification, use an appropriate test environment/topology.
 
-Hãy tạo nhiều hơn một page dữ liệu để quan sát `ResultSet` fetch, đo số hàng thực sự được xử lý khi `query` trả `List` và khi `queryForRows` trả `Iterable<Row>`, tránh kết luận sai rằng page size là LIMIT.
+Seed more than one page of data to observe `ResultSet` fetching, measuring how many rows are processed when `query` returns `List` versus `queryForRows` returning `Iterable<Row>`, avoiding the false assumption that page size equals `LIMIT`.
 
-## 15. Lỗi thường gặp và cách debug
+## 15. Common Errors and How to Debug
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước xử lý đầu tiên |
+| Symptom | Likely Cause | First Step |
 | --- | --- | --- |
-| Spring không inject được `CqlOperations` | Chưa tạo bean hoặc có cấu hình trùng/không đúng session | Kiểm tra bean graph và `@Configuration` |
-| `Unknown keyspace` / `Unconfigured table` | Schema chưa migration hoặc sai môi trường | Xác minh keyspace, DC và schema thực tế |
-| `RowMapper` báo sai tên cột | `SELECT` không trả cột cần đọc, alias sai | So sánh CQL, metadata result và getter |
-| `getInt` trả 0 dù CQL thiếu giá trị | Primitive getter không biểu diễn NULL | Kiểm tra `row.isNull` hoặc object getter |
-| `queryForObject` ném exception vì không có row | Method mong đợi chính xác một hàng | Dùng `query`/repository Optional khi row có thể vắng |
-| `execute` trả true nhưng hàng không “đổi” | Ghi thường không là phép đếm affected rows | Kiểm tra idempotency, khóa, điều kiện CQL |
-| CQL truy vấn theo cột regular bị từ chối | Bảng không được thiết kế cho query đó | Thiết kế bảng theo truy vấn; không mặc định `ALLOW FILTERING` |
-| Có page size nhưng API tiêu thụ nhiều RAM | `query` materialize toàn bộ kết quả hoặc duyệt iterator hết trang | LIMIT, paging state/cursor và giới hạn DTO |
-| Lỗi khi bind đối tượng custom | `CqlTemplate` không dùng entity converter như dự đoán | Chuyển về kiểu Java Driver hỗ trợ hoặc dùng entity mapping |
-| Timeout xuất hiện sau deploy | Partition lớn, hot key, network, RF/consistency, tải node | Kiểm tra p95/p99, driver/cluster metrics |
-| Ghi hai bảng nhưng dữ liệu lệch | Không có transaction đa projection | Retry, reconciliation và nguồn sự thật |
-| Lỗi chỉ trên reactive endpoint | Gọi blocking `CqlTemplate` trên event loop | Dùng API reactive/async phù hợp |
+| Spring cannot inject `CqlOperations` | Bean missing or duplicate/wrong session configuration | Inspect bean graph and `@Configuration` |
+| `Unknown keyspace` / `Unconfigured table` | Schema not migrated or wrong environment | Verify actual keyspace, DC, and schema |
+| `RowMapper` reports invalid column name | `SELECT` omits column or alias differs | Compare CQL, result metadata, and getters |
+| `getInt` returns 0 even when CQL lacks a value | Primitive getters cannot represent NULL | Check `row.isNull` or use boxed getters |
+| `queryForObject` throws exception on missing row | Method expects strictly one row | Use `query`/repository Optional when rows may be absent |
+| `execute` returns true yet row didn't “change” | Regular writes do not count affected rows | Check idempotency, keys, and CQL conditions |
+| CQL filtering regular column is rejected | Table is not designed for that query | Redesign table per query; do not default to `ALLOW FILTERING` |
+| Page size set yet API consumes lots of RAM | `query` materializes all rows or iterator consumes all pages | Use LIMIT, paging state/cursors, and bounded DTOs |
+| Error binding custom object | `CqlTemplate` does not invoke entity converters as assumed | Convert to Java Driver-supported types or use entity mapping |
+| Timeouts appear after deploy | Large/hot partitions, network, RF/consistency, node load | Inspect p95/p99 and driver/cluster metrics |
+| Writing two tables yields inconsistent data | No cross-projection transaction | Implement retries, reconciliation, and source of truth |
+| Error only on reactive endpoint | Calling blocking `CqlTemplate` on an event loop | Use appropriate reactive/async APIs |
 
-Quy trình debug hiệu quả: kiểm tra **profile/session → keyspace/schema → CQL và partition key → bind types → callback/mapping → driver/cluster metrics**. Chỉ điều chỉnh timeout sau khi có dữ liệu đo; tăng timeout không giải quyết được schema sai hoặc query fan-out vô hạn.
+Effective debugging flow: check **profile/session → keyspace/schema → CQL and partition key → bind types → callback/mapping → driver/cluster metrics**. Only tune timeouts after collecting measurements; raising timeouts cannot fix broken schemas or unbounded fan-out queries.
 
-## 16. Reactive và bất đồng bộ
+## 16. Reactive and Asynchronous Usage
 
-`CqlTemplate` dùng mô hình **blocking**. Với ứng dụng reactive, không gọi trực tiếp các method blocking trong event loop rồi hy vọng reactor tự chuyển chúng thành non-blocking.
+`CqlTemplate` uses a **blocking** model. In reactive applications, never call blocking methods directly on an event loop hoping Reactor will magically make them non-blocking.
 
-Spring Data Cassandra còn có các biến thể như:
+Spring Data Cassandra also provides variants such as:
 
-- `AsyncCqlTemplate` cho mô hình bất đồng bộ dựa trên `CompletableFuture`.
-- `ReactiveCqlTemplate` cho Reactive Streams/Project Reactor.
+- `AsyncCqlTemplate` for `CompletableFuture`-based asynchronous programming.
+- `ReactiveCqlTemplate` for Reactive Streams/Project Reactor.
 
-Lựa chọn phụ thuộc loại ứng dụng và cách quản lý `CqlSession`, mapper, backpressure cũng như paging. Không trộn tự do `Mono`, blocking `query(...)` và driver async trong một method thiếu ranh giới rõ ràng.
+Your choice depends on application architecture and how `CqlSession`, mappers, backpressure, and paging are managed. Never freely mix `Mono`, blocking `query(...)`, and async driver calls inside one method without clear boundaries.
 
-**Hành vi CQL bên dưới vẫn giống nhau về thiết kế dữ liệu**: query phải có đường truy cập hợp lệ, consistency theo replica, giới hạn partition và xử lý ghi đa bảng vẫn do ứng dụng chịu trách nhiệm.
+**Underlying CQL behavior remains identical regarding data design**: queries still require valid access paths, replica consistency, partition bounds, and application-level handling of multi-table writes.
 
-## 17. Bài tập tự thực hành
+## 17. Practice Exercise
 
-Giả sử Cassandra có bảng:
+Suppose Cassandra has the table:
 
 ```sql
 CREATE TABLE learning.progress_by_student (
@@ -838,48 +838,48 @@ CREATE TABLE learning.progress_by_student (
 );
 ```
 
-Ứng dụng cần lấy tiến độ của một học viên và cập nhật số bài học hoàn thành.
+The application needs to fetch a student's progress and update completed lesson counts.
 
-Hãy trả lời:
+Answer:
 
-1. Khi dùng `CqlOperations.query(...)`, vì sao phải truyền cả `tenant_id` và `student_id`?
-2. Viết `RowMapper` trả về record `ProgressSummary(UUID courseId, Integer completedLessons, Double scorePercent)`. Làm sao xử lý một cột `completed_lessons` chưa có giá trị?
-3. Khi muốn cập nhật `completed_lessons = 0`, CQL `UPDATE` nên chứa những điều kiện khóa nào?
-4. `cql.execute(updateCql, 0, tenantId, studentId, courseId)` trả true có chứng minh row đã tồn tại trước đó không?
-5. Nếu query chỉ cần 50 bản ghi đầu tiên, `LIMIT 50` và `pageSize=50` có cùng ý nghĩa không?
-6. Khi query không trả row nào, `queryForObject` có phải lựa chọn tốt cho endpoint trả danh sách không?
-7. Tại sao `@Table` trên `Progress` không khiến `CqlOperations.query(...)` tự trả về entity?
-8. Nếu cần đọc từng trang với `nextPageToken`, nên sử dụng khái niệm Cassandra nào thay vì `OFFSET`?
-9. Nếu cập nhật hai bảng phi chuẩn hóa bằng hai lần `cql.execute`, có transaction đa bảng không?
-10. Test trên Cassandra thật cần xác minh điều gì mà mock `CqlOperations` không thể xác minh?
+1. When using `CqlOperations.query(...)`, why must both `tenant_id` and `student_id` be passed?
+2. Write a `RowMapper` returning record `ProgressSummary(UUID courseId, Integer completedLessons, Double scorePercent)`. How do you handle an unset `completed_lessons` column?
+3. When updating `completed_lessons = 0`, which key conditions must the CQL `UPDATE` include?
+4. Does `cql.execute(updateCql, 0, tenantId, studentId, courseId)` returning `true` prove the row existed beforehand?
+5. If a query only needs the first 50 records, do `LIMIT 50` and `pageSize=50` mean the same thing?
+6. When a query returns zero rows, is `queryForObject` a good choice for a list-returning endpoint?
+7. Why doesn't `@Table` on `Progress` make `CqlOperations.query(...)` return entities automatically?
+8. If page-by-page reading with `nextPageToken` is needed, which Cassandra concept should replace `OFFSET`?
+9. If updating two denormalized tables with two `cql.execute` calls, is there a multi-table transaction?
+10. What must tests on real Cassandra verify that mocking `CqlOperations` cannot?
 
-**Gợi ý lời giải:** truy vấn theo đúng partition key `(tenant_id, student_id)`. Với kiểu số có thể thiếu, dùng wrapper và `row.isNull(...)` hoặc getter object. `UPDATE` một hàng cần đầy đủ primary key, gồm `course_id`. `execute` trả applied flag chứ không phải affected rows; `LIMIT` giới hạn tổng số hàng còn page size định cỡ mỗi lượt fetch. `queryForObject` phù hợp khi mong chính xác một hàng. API dùng cursor/paging state, và hai câu ghi không có transaction ACID xuyên bảng. Integration test phải thực sự bind CQL, kiểm chứng kiểu và mapping.
+**Solution hints:** Query using the exact partition key `(tenant_id, student_id)`. For nullable numeric columns, use boxed wrappers and `row.isNull(...)` or object getters. A single-row `UPDATE` requires the full primary key including `course_id`. `execute` returns an applied flag rather than affected rows; `LIMIT` caps total rows while page size sizes each fetch round-trip. `queryForObject` suits cases expecting strictly one row. The API should use cursors/paging state, and two write statements share no cross-table ACID transaction. Integration tests must genuinely bind CQL and verify types and mappings.
 
-## 18. Checklist áp dụng CqlTemplate trong production
+## 18. Checklist for Production CqlTemplate Adoption
 
-- [ ] Đã thiết kế CQL theo **partition key và clustering columns**, không né lỗi bằng `ALLOW FILTERING`.
-- [ ] Có bean `CqlOperations`/`CqlTemplate` dùng `CqlSession` được quản lý đúng lifecycle.
-- [ ] Tham số được bind; không ghép input người dùng vào CQL.
-- [ ] Đã chọn đúng API `query`, `queryForObject`, `queryForRows` hay `execute` theo contract kết quả.
-- [ ] `RowMapper` xử lý cột nullable, schema và kiểu Java Driver đúng.
-- [ ] Không nhầm `CqlTemplate` với entity mapping của `CassandraTemplate`.
-- [ ] Không diễn giải boolean từ `execute` là số hàng cập nhật.
-- [ ] Có `LIMIT`/page size/paging state phù hợp; không tự materialize kết quả không giới hạn.
-- [ ] Xử lý timeout và retry an toàn, không giả định mutation chưa được áp dụng khi client timeout.
-- [ ] Đã xác minh RF/datacenter/consistency và quyền truy cập trên môi trường triển khai.
-- [ ] Có integration test với Cassandra thật, bao gồm dữ liệu NULL, nhiều hàng và query không có kết quả.
-- [ ] Không dùng blocking `CqlTemplate` trong luồng reactive cần non-blocking.
-- [ ] Có metrics và ngưỡng cảnh báo cho latency, timeout, hot/large partitions và tombstone.
+- [ ] Designed CQL around **partition keys and clustering columns**, not bypassing errors with `ALLOW FILTERING`.
+- [ ] Configured a `CqlOperations`/`CqlTemplate` bean using a lifecycle-managed `CqlSession`.
+- [ ] Bound all parameters; never concatenated user input into CQL.
+- [ ] Selected the right API (`query`, `queryForObject`, `queryForRows`, or `execute`) for the result contract.
+- [ ] Handled nullable columns, schema types, and Java Driver types properly in `RowMapper`.
+- [ ] Avoided confusing `CqlTemplate` with `CassandraTemplate`'s entity mapping.
+- [ ] Avoided interpreting `execute`'s boolean return as an updated row count.
+- [ ] Configured appropriate `LIMIT`/page size/paging state; never materialized unbounded results.
+- [ ] Handled timeouts and retries safely, never assuming a mutation was not applied on client timeout.
+- [ ] Verified RF/datacenter/consistency settings and permissions in the deployment environment.
+- [ ] Added integration tests against real Cassandra, covering NULL data, multi-row reads, and empty results.
+- [ ] Avoided calling blocking `CqlTemplate` inside reactive non-blocking flows.
+- [ ] Established metrics and alert thresholds for latency, timeouts, hot/large partitions, and tombstones.
 
-## Ghi nhớ
+## Remember
 
-**`CqlTemplate` là lớp thực thi CQL mức thấp của Spring Data Cassandra, còn `CqlOperations` là hợp đồng API để ứng dụng gọi các thao tác đó.** Chúng giúp giảm mã lặp cho chuẩn bị statement, binding, xử lý `ResultSet` và dịch ngoại lệ, nhưng không tự ánh xạ entity theo metadata Spring Data như `CassandraTemplate`.
+**`CqlTemplate` is Spring Data Cassandra's low-level CQL execution class, and `CqlOperations` is the API contract applications use to invoke those operations.** They eliminate boilerplate for preparing statements, binding parameters, handling `ResultSet`s, and translating exceptions, but do not automatically map entities using Spring Data metadata like `CassandraTemplate` does.
 
-**`query` + `RowMapper` phù hợp với danh sách DTO**, `queryForObject` yêu cầu kết quả đúng kích thước, `queryForRows` trả hàng driver để xử lý trực tiếp, còn `execute` áp dụng mutation/DDL và trả cờ `applied` — **không phải affected-row count**.
+**`query` + `RowMapper` fits DTO lists**, `queryForObject` requires exact result cardinality, `queryForRows` exposes driver rows for direct processing, and `execute` runs mutations/DDL while returning an `applied` flag—**not an affected-row count**.
 
-Sau cùng, mọi truy vấn vẫn phải phù hợp với **partition key, clustering, consistency, paging và giới hạn của Cassandra phân tán**. Chọn đúng API Java chỉ là một phần; mô hình dữ liệu theo truy vấn và kế hoạch vận hành quyết định hiệu năng và tính đúng đắn của hệ thống.
+Ultimately, every query must still respect **partition keys, clustering, consistency, paging, and distributed Cassandra constraints**. Picking the right Java API is only part of the work; query-driven data modeling and operational planning determine system performance and correctness.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Data Cassandra — CQL Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html)
 - [Spring Data Cassandra — CqlOperations API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/cql/CqlOperations.html)

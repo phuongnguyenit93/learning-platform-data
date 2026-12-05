@@ -1,31 +1,31 @@
-# Ánh xạ dữ liệu Secret sang thuộc tính ứng dụng
+# Mapping Secret Data to Application Properties
 
-## Mục tiêu và tình huống thực tế
+## Scope and Real-World Scenario
 
-Trong module SPRING_CLOUD_KUBERNETES, ứng dụng Spring có thể tích hợp DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Bài này tập trung vào đường đi của dữ liệu Secret đến cấu hình mà mã Java sử dụng. Chọn đúng đường đi giúp ứng dụng nhận đủ thông tin xác thực và xác định có thực sự cần quyền gọi Kubernetes API hay không.
+In the SPRING_CLOUD_KUBERNETES module, a Spring application can integrate DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher. This lesson focuses on the path of Secret data to the configuration used by Java code. Choosing the right path ensures the application receives the required credentials and clarifies whether permissions to call the Kubernetes API are actually needed.
 
-Giả sử `orders-service` cần tên đăng nhập và mật khẩu để gọi hệ thống thanh toán. Nhóm vận hành quản lý Secret `payment-credentials` trong namespace `training`. Hợp đồng cấu hình của ứng dụng gồm:
+Suppose `orders-service` needs a username and password to call a payment system. The operations team manages the `payment-credentials` Secret in the `training` namespace. The application's configuration contract consists of:
 
-| Thuộc tính ứng dụng | Kiểu dữ liệu | Ý nghĩa |
+| Application Property | Data Type | Meaning |
 | --- | --- | --- |
-| `payment.username` | `String` | Tên đăng nhập vào hệ thống thanh toán |
-| `payment.password` | `String` | Mật khẩu tương ứng |
+| `payment.username` | `String` | Login username for the payment system |
+| `payment.password` | `String` | Corresponding password |
 
-Sau bài học, bạn có thể nối key của Secret với hai thuộc tính này qua biến môi trường, file được mount hoặc Secret PropertySource; giải thích quyền cần thiết và lý do cập nhật Secret chưa làm bean đang chạy nhận giá trị mới.
+After this lesson, you will be able to connect Secret keys to these two properties via environment variables, mounted files, or Secret PropertySource; explain the required permissions; and explain why updating a Secret does not immediately give a running bean the new value.
 
-Các ví dụ dùng dữ liệu giả dành cho phòng thực hành. Phần đọc trực tiếp API sử dụng cú pháp **Spring Cloud Kubernetes 3.3.x**, cơ chế Config Data và một Spring Cloud BOM tương thích với Spring Boot của dự án. Khi dùng nhánh khác, đối chiếu tài liệu tương ứng vì tên thuộc tính và mặc định có thể thay đổi.
+The examples use dummy data for a lab environment. The direct API-reading section uses **Spring Cloud Kubernetes 3.3.x** syntax, the Config Data mechanism, and a Spring Cloud BOM compatible with the project's Spring Boot version. When using another branch, consult the corresponding documentation because property names and defaults may change.
 
-## 1. Ba tên độc lập trong một phép ánh xạ
+## 1. Three Independent Names in One Mapping
 
-Phân biệt:
+Distinguish between:
 
-- `payment-credentials`: tên tài nguyên Kubernetes.
-- `username` và `password`: key bên trong tài nguyên đó.
-- `payment.username` và `payment.password`: tên thuộc tính mà Spring phải cung cấp cho mã Java.
+- `payment-credentials`: the Kubernetes resource name.
+- `username` and `password`: keys inside that resource.
+- `payment.username` and `payment.password`: property names that Spring must provide to Java code.
 
-Tên Secret không tự động trở thành prefix của thuộc tính. Namespace Kubernetes `training` cũng không tương đương prefix `payment` của Spring.
+The Secret name does not automatically become the property prefix. The Kubernetes namespace `training` is also not equivalent to Spring's `payment` prefix.
 
-Đọc key `password` từ Secret `payment-credentials` chưa đủ để suy ra `payment.password`. Phải có quy tắc chuyển tên: tên biến môi trường, đường dẫn file, placeholder hoặc cấu hình prefix.
+Reading the `password` key from Secret `payment-credentials` is not enough to infer `payment.password`. There must be a name transformation rule: environment variable name, file path, placeholder, or prefix configuration.
 
 ```mermaid
 flowchart LR
@@ -38,14 +38,14 @@ flowchart LR
     C --> P
     K --> P
     P --> B["PaymentProperties"]
-    B --> A["Client gọi hệ thống thanh toán"]
+    B --> A["Client calling payment system"]
 ```
 
-Ba nhánh là ba phương án thay thế cho cùng hợp đồng cấu hình. Khi thực hành, chọn một phương án để dễ xác định nguồn cung cấp giá trị.
+The three branches are three alternative approaches for the same configuration contract. During practice, pick one approach so it is easy to trace the source providing the values.
 
-## 2. Chuẩn bị Secret dùng chung
+## 2. Preparing the Shared Secret
 
-Manifest phòng thực hành:
+Lab manifest:
 
 ```yaml
 apiVersion: v1
@@ -59,15 +59,15 @@ stringData:
   password: "lab-only-change-me"
 ```
 
-`stringData` cho phép khai báo chuỗi thông thường; Kubernetes chuyển chúng thành dữ liệu trong `data` có biểu diễn Base64. Base64 là cách biểu diễn dữ liệu, không phải mã hóa bảo mật. Khi dùng các cơ chế tích hợp trong bài, Java nhận giá trị đã được giải mã; không giải mã Base64 lần thứ hai. Xem quy tắc `data`/`stringData` trong [tài liệu Secret của Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/).
+`stringData` allows declaring plain strings; Kubernetes converts them into data inside `data` with Base64 representation. Base64 is a data representation, not security encryption. When using the integration mechanisms in this lesson, Java receives the decoded values; do not Base64-decode them a second time. See the `data`/`stringData` rules in the [Kubernetes Secret documentation](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Namespace `training` phải tồn tại trước khi áp dụng manifest. `secretKeyRef` và Secret volume tham chiếu tài nguyên trong cùng namespace với Pod. Với phương án đọc API, namespace mà client tìm kiếm và quyền được cấp phải phù hợp.
+The `training` namespace must exist before applying the manifest. `secretKeyRef` and Secret volumes reference resources in the same namespace as the Pod. For the API-reading approach, the namespace the client searches and the granted permissions must match.
 
-Secret tồn tại chưa chứng minh phép ánh xạ đúng. Bạn còn phải xác minh key, tên thuộc tính đích và kiểu dữ liệu.
+The Secret existing does not prove the mapping is correct. You must also verify the keys, target property names, and data types.
 
-## 3. Ràng buộc hợp đồng cấu hình trong Java
+## 3. Enforcing the Configuration Contract in Java
 
-Cả ba phương án đều đưa dữ liệu về cùng lớp cấu hình. Ví dụ dùng Java record và Jakarta Validation:
+All three approaches feed data into the same configuration class. Example using a Java record and Jakarta Validation:
 
 ```java
 package example.orders;
@@ -90,7 +90,7 @@ public record PaymentProperties(
 }
 ```
 
-Đăng ký lớp cấu hình tại ứng dụng:
+Register the configuration class in the application:
 
 ```java
 package example.orders;
@@ -122,7 +122,7 @@ public class OrdersApplication {
 }
 ```
 
-Dự án cần một triển khai Bean Validation, thường được cung cấp qua dependency:
+The project needs a Bean Validation implementation, usually provided via this dependency:
 
 ```xml
 <dependency>
@@ -131,15 +131,15 @@ Dự án cần một triển khai Bean Validation, thường được cung cấp
 </dependency>
 ```
 
-`@NotBlank` làm khởi động thất bại khi thuộc tính thiếu hoặc chỉ chứa khoảng trắng. Dòng log cố định xác nhận đối tượng cấu hình đã được tạo; nó không chứng minh hệ thống thanh toán chấp nhận credential. Record ghi đè `toString()` để tránh vô tình hiển thị hai giá trị khi log đối tượng.
+`@NotBlank` causes startup to fail when a property is missing or contains only whitespace. The fixed log line confirms the configuration object was created; it does not prove the payment system accepts the credentials. The record overrides `toString()` to avoid accidentally displaying both values when logging the object.
 
-Lớp nghiệp vụ nhận `PaymentProperties` qua constructor và sử dụng `username()`, `password()` để tạo client. Việc chọn nguồn Secret nằm ở cấu hình triển khai, không nằm trong logic gọi dịch vụ.
+Business classes receive `PaymentProperties` via constructor injection and use `username()` and `password()` to build clients. Choosing the Secret source belongs in deployment configuration, not in service-calling logic.
 
-Spring Boot cung cấp binding và validation cho `@ConfigurationProperties`, cũng như quy tắc ánh xạ biến môi trường và cây file. Xem [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Spring Boot provides binding and validation for `@ConfigurationProperties`, as well as mapping rules for environment variables and file trees. See [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-## 4. Phương án A: ánh xạ qua biến môi trường
+## 4. Approach A: Mapping via Environment Variables
 
-Kubernetes lấy từng key và đặt tên biến môi trường theo hợp đồng Spring:
+Kubernetes extracts each key and names the environment variable according to Spring's contract:
 
 ```yaml
 apiVersion: apps/v1
@@ -175,23 +175,23 @@ spec:
                   key: password
 ```
 
-Thay `orders-service:secrets-lab` bằng image của ứng dụng đã có trong registry hoặc được nạp vào cluster thực hành. Ở phương án này, ứng dụng không tự gọi Kubernetes API để lấy Secret. Phần binding cần Spring Boot; không cần thêm starter cấu hình Kubernetes chỉ để sử dụng `secretKeyRef`.
+Replace `orders-service:secrets-lab` with an application image already present in a registry or loaded into the lab cluster. In this approach, the application does not call the Kubernetes API itself to fetch the Secret. Binding requires Spring Boot; you do not need to add a Kubernetes config starter just to use `secretKeyRef`.
 
-Chuỗi ánh xạ của mật khẩu:
+The password mapping chain:
 
 ```text
 Secret training/payment-credentials
   key password
-    -> biến môi trường PAYMENT_PASSWORD
-      -> thuộc tính payment.password
+    -> environment variable PAYMENT_PASSWORD
+      -> property payment.password
         -> PaymentProperties.password()
 ```
 
-`secretKeyRef.name` chọn tài nguyên; `secretKeyRef.key` chọn dữ liệu; `env.name` quyết định tên biến mà tiến trình nhận. Cú pháp được mô tả trong [hướng dẫn đưa Secret vào container](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+`secretKeyRef.name` selects the resource; `secretKeyRef.key` selects the entry; `env.name` determines the variable name the process receives. The syntax is described in [Kubernetes Distribute Credentials Securely](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-### Tên biến hiện có không khớp hợp đồng
+### Existing Variable Names Do Not Match the Contract
 
-Nếu nền tảng đã chuẩn hóa hai biến `PAYMENT_LOGIN` và `PAYMENT_TOKEN`, giữ hợp đồng Java bằng placeholder trong `application.yaml`:
+If the platform has already standardized on two variables `PAYMENT_LOGIN` and `PAYMENT_TOKEN`, keep the Java contract using placeholders in `application.yaml`:
 
 ```yaml
 payment:
@@ -199,11 +199,11 @@ payment:
   password: ${PAYMENT_TOKEN}
 ```
 
-Hai placeholder nối tên biến của nền tảng với thuộc tính của ứng dụng. Deployment phải khai báo `PAYMENT_LOGIN` và `PAYMENT_TOKEN` tương ứng.
+The two placeholders link the platform's variable names to the application's properties. The Deployment must declare `PAYMENT_LOGIN` and `PAYMENT_TOKEN` accordingly.
 
-Không đặt mật khẩu mặc định để ứng dụng tiếp tục chạy khi Secret bắt buộc bị thiếu. Validation giúp phát hiện ngay lỗi cung cấp cấu hình.
+Do not set a default password so the application keeps running when a required Secret is missing. Validation helps catch configuration delivery errors immediately.
 
-### Vì sao envFrom có thể không cho kết quả mong muốn?
+### Why `envFrom` Might Not Give the Expected Result
 
 ```yaml
 envFrom:
@@ -211,15 +211,15 @@ envFrom:
       name: payment-credentials
 ```
 
-Đoạn này lấy tên key làm tên biến môi trường. Với Secret mẫu, container nhận `username` và `password`; chúng không tự trở thành `PAYMENT_USERNAME` và `PAYMENT_PASSWORD`.
+This snippet uses the key names as environment variable names. With the sample Secret, the container receives `username` and `password`; they do not automatically become `PAYMENT_USERNAME` and `PAYMENT_PASSWORD`.
 
-Nếu muốn dùng `envFrom`, cần thiết kế key phù hợp hoặc thêm quy tắc chuyển tên. Khi chỉ có vài thuộc tính, `secretKeyRef` thể hiện rõ từng ánh xạ ngay trong Deployment.
+If you want to use `envFrom`, design matching key names or add name translation rules. When there are only a few properties, `secretKeyRef` makes each mapping explicit right inside the Deployment.
 
-## 5. Phương án B: mount Secret và nhập bằng configtree:
+## 5. Approach B: Mounting the Secret and Importing with `configtree:`
 
-Mỗi giá trị được đưa vào một file. Spring Boot dùng tên file làm tên thuộc tính và nội dung file làm giá trị.
+Each value is placed into a file. Spring Boot uses the file name as the property name and the file contents as the value.
 
-Thay phần `spec.template.spec` của Deployment phương án A bằng đoạn sau, giữ nguyên metadata, selector và label:
+Replace the `spec.template.spec` section of Approach A's Deployment with the following snippet, keeping metadata, selector, and labels unchanged:
 
 ```yaml
 containers:
@@ -245,7 +245,7 @@ volumes:
           path: payment.password
 ```
 
-Kết quả trong container:
+Result inside the container:
 
 ```text
 /etc/secrets/payment/
@@ -253,38 +253,38 @@ Kết quả trong container:
 └── payment.password
 ```
 
-`items[].path` đổi key `username` thành file `payment.username`. Với root import `/etc/secrets/payment/`, tên thư mục `payment` không được cộng thêm vào thuộc tính; chính tên file cung cấp prefix.
+`items[].path` maps key `username` to file `payment.username`. With import root `/etc/secrets/payment/`, the directory name `payment` is not prepended to the property; the file name itself provides the prefix.
 
-| Key của Secret | File tương đối trong volume | Thuộc tính đích |
+| Secret Key | Relative File in Volume | Target Property |
 | --- | --- | --- |
 | `username` | `payment.username` | `payment.username` |
 | `password` | `payment.password` | `payment.password` |
 
-Bỏ `PAYMENT_USERNAME` và `PAYMENT_PASSWORD` của phương án A khi muốn quan sát riêng nguồn file. Nếu chúng còn tồn tại, chúng có thể che giá trị được import.
+Remove `PAYMENT_USERNAME` and `PAYMENT_PASSWORD` from Approach A when you want to observe the file source in isolation. If they remain, they can shadow the imported values.
 
-Ví dụ dùng import bắt buộc, không thêm `optional:`. Validation vẫn cần thiết để phát hiện thiếu một thuộc tính cụ thể dù thư mục import tồn tại.
+The example uses a mandatory import without adding `optional:`. Validation is still necessary to detect a missing specific property even if the import directory exists.
 
-### Root import quyết định tên thuộc tính
+### The Import Root Determines the Property Name
 
-Nếu giữ tên file `username` và `password` rồi import chính thư mục `/etc/secrets/payment/`, ứng dụng nhận `username` và `password`. Muốn tạo prefix từ tên thư mục, cần chọn root ở mức cha và bố trí cây tương ứng.
+If you keep file names `username` and `password` and import `/etc/secrets/payment/` itself, the application receives `username` and `password`. To derive the prefix from a directory name, choose the parent directory as the root and arrange the tree accordingly.
 
-Hãy xác định rõ phép biến đổi:
+Make the transformation explicit:
 
 ```text
-root import + đường dẫn tương đối -> tên thuộc tính Spring
+import root + relative path -> Spring property name
 ```
 
-Với mật khẩu, nội dung file là dữ liệu cần bảo toàn. Ký tự xuống dòng ngoài ý muốn có thể trở thành một phần giá trị. Không tự động `trim()` mọi Secret để che lỗi ở bước cung cấp dữ liệu.
+For passwords, file contents are data that must be preserved verbatim. An unintended newline character can become part of the value. Do not automatically `trim()` every Secret and thereby mask errors in the data delivery step.
 
-## 6. Phương án C: Secret PropertySource của Spring Cloud Kubernetes
+## 6. Approach C: Spring Cloud Kubernetes Secret PropertySource
 
-Khi ứng dụng cần tự lấy cấu hình từ Kubernetes API, Spring Cloud Kubernetes đưa dữ liệu Secret vào `Environment`. Phương án này cần xem xét quyền ServiceAccount và hành vi client.
+When an application needs to fetch configuration directly from the Kubernetes API, Spring Cloud Kubernetes feeds Secret data into `Environment`. This approach requires reviewing ServiceAccount permissions and client behavior.
 
-Các đoạn dưới dùng **nhánh 3.3.x**. Trong nhánh này, bật Secret PropertySource và cho phép đọc qua API là hai thiết lập riêng: `enabled` và `enable-api`. Ví dụ viết tường minh cả hai. Xem [Secrets PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+The snippets below use **branch 3.3.x**. In this branch, enabling the Secret PropertySource and allowing API reads are two separate settings: `enabled` and `enable-api`. The example writes both explicitly. See [Secrets PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-### Dependency và cấu hình nguồn
+### Dependencies and Source Configuration
 
-Ví dụ chọn Fabric8:
+Example choosing Fabric8:
 
 ```xml
 <dependency>
@@ -293,9 +293,9 @@ Ví dụ chọn Fabric8:
 </dependency>
 ```
 
-Version của dependency do Spring Cloud BOM phù hợp quản lý. Nếu dự án đã chọn Kubernetes Java Client, dùng starter tương ứng của cùng họ client. Không ghép hai họ client hoặc thêm starter `all` chỉ để đọc cấu hình. Các nhóm starter được liệt kê trong [tài liệu Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/getting-started.html).
+The dependency version is managed by the appropriate Spring Cloud BOM. If the project uses the Kubernetes Java Client, use the corresponding starter from the same client family. Do not mix two client families or add the `all` starter just to read configuration. Starter groups are listed in the [Spring Cloud Kubernetes documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/getting-started.html).
 
-Cấu hình `application.yaml` cho phòng thực hành:
+`application.yaml` configuration for the lab:
 
 ```yaml
 spring:
@@ -318,31 +318,31 @@ spring:
             explicit-prefix: payment
 ```
 
-| Thiết lập | Vai trò trong ví dụ |
+| Setting | Role in Example |
 | --- | --- |
-| `spring.config.import: "kubernetes:"` | Kích hoạt Config Data cho nguồn Kubernetes |
-| `config.enabled: false` | Phòng thực hành chỉ lấy nguồn Secret |
-| `secrets.enabled: true` | Cho phép tạo Secret PropertySource |
-| `secrets.enable-api: true` | Cho phép đọc API ở nhánh 3.3.x |
-| `sources[].name` và `namespace` | Chọn Secret đã chuẩn bị |
-| `sources[].explicit-prefix: payment` | Đưa `username` về `payment.username` |
-| `include-profile-specific-sources: false` | Không tìm thêm nguồn theo profile trong ví dụ |
-| `fail-fast: true` | Dừng khởi động khi có lỗi tải nguồn Secret |
+| `spring.config.import: "kubernetes:"` | Activates Config Data for Kubernetes sources |
+| `config.enabled: false` | Lab only loads the Secret source |
+| `secrets.enabled: true` | Allows creating the Secret PropertySource |
+| `secrets.enable-api: true` | Permits API reading in branch 3.3.x |
+| `sources[].name` and `namespace` | Selects the prepared Secret |
+| `sources[].explicit-prefix: payment` | Maps `username` to `payment.username` |
+| `include-profile-specific-sources: false` | Does not search for additional profile-specific sources in the example |
+| `fail-fast: true` | Stops startup if loading the Secret source fails |
 
-Kết quả:
+Result:
 
 ```text
 Secret payment-credentials, key username -> payment.username
 Secret payment-credentials, key password -> payment.password
 ```
 
-`explicit-prefix` là prefix do ứng dụng lựa chọn. `use-name-as-prefix` dùng tên tài nguyên và có thể tạo thuộc tính dạng `payment-credentials.username`. Không tự thêm `payment.` vào key rồi tiếp tục dùng `explicit-prefix: payment`, vì có thể tạo tên `payment.payment.username`. Quy tắc prefix cho Secret được giải thích cùng [cấu hình nhiều PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+`explicit-prefix` is an application-chosen prefix. `use-name-as-prefix` uses the resource name and would produce properties like `payment-credentials.username`. Do not add `payment.` to the key itself and also set `explicit-prefix: payment`, as that would create `payment.payment.username`. Prefix rules for Secrets are explained alongside [configuring multiple PropertySources](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-`fail-fast` xử lý lỗi tải nguồn; nó không thay thế validation hợp đồng. Nguồn tồn tại nhưng thiếu một key vẫn cần bị phát hiện ở lớp cấu hình.
+`fail-fast` handles source-loading errors; it does not replace contract validation. A source that exists but is missing a key must still be caught at the configuration layer.
 
-### Phân quyền theo yêu cầu API thực tế
+### Authorizing According to Actual API Requests
 
-Ví dụ tạo ServiceAccount và cấp quyền `get` cho một Secret:
+Example creating a ServiceAccount and granting `get` permission for one Secret:
 
 ```yaml
 apiVersion: v1
@@ -377,7 +377,7 @@ roleRef:
   name: read-payment-credentials
 ```
 
-Gắn danh tính đó vào Pod template của Deployment:
+Attach that identity to the Deployment's Pod template:
 
 ```yaml
 spec:
@@ -386,15 +386,15 @@ spec:
       serviceAccountName: orders-secret-reader
 ```
 
-Role này phục vụ yêu cầu đọc theo tên. Nếu phiên bản hoặc chế độ client dùng `list` hay `watch`, quyền trên chưa đủ. Kiểm tra loại yêu cầu bị từ chối trước khi đổi quyền. Chọn theo label thường cần truy vấn danh sách; label selector không phải ranh giới RBAC giới hạn Secret được đọc. Xem quy tắc `resourceNames` và giới hạn của `list`/`watch` trong [tài liệu RBAC Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+This Role serves read-by-name requests. If a client version or mode uses `list` or `watch`, the permissions above are insufficient. Check which request type is denied before changing permissions. Selecting by label typically requires list queries; label selectors are not an RBAC boundary limiting which Secrets can be read. See `resourceNames` rules and `list`/`watch` limitations in the [Kubernetes RBAC documentation](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Khi chuyển từ phương án B sang C, bỏ biến `SPRING_CONFIG_IMPORT=configtree:...`, các biến credential và volume của ví dụ trước. Đưa cấu hình API vào image hoặc một nguồn có sẵn trước bước import. Không đặt tên Secret cần tìm bên trong chính Secret chưa được tải.
+When switching from Approach B to C, remove `SPRING_CONFIG_IMPORT=configtree:...`, the credential environment variables, and the volume from the previous example. Put the API configuration in the image or a source available before the import step. Do not place the name of the Secret to look up inside the very Secret that has not been loaded yet.
 
-Config Data sử dụng `spring.config.import` không được ghép đồng thời với legacy bootstrap. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Config Data using `spring.config.import` must not be combined simultaneously with legacy bootstrap. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-## 7. Một file YAML chứa nhiều giá trị khác với configtree
+## 7. One YAML File Containing Multiple Values Differs from `configtree`
 
-Có thể chứa toàn bộ cấu hình dưới một key:
+An entire configuration can be stored under a single key:
 
 ```yaml
 apiVersion: v1
@@ -410,7 +410,7 @@ stringData:
       password: "lab-only-change-me"
 ```
 
-Nếu mount Secret này tại `/etc/secrets/payment-document/`, kết quả là file `application.yaml`. Với cách đọc file của Spring Boot, import tài liệu đó:
+If this Secret is mounted at `/etc/secrets/payment-document/`, the result is the file `application.yaml`. With Spring Boot's file reading, import that document:
 
 ```yaml
 spring:
@@ -418,83 +418,83 @@ spring:
     import: "file:/etc/secrets/payment-document/application.yaml"
 ```
 
-YAML được phân tích để tạo `payment.username` và `payment.password`. Nếu dùng `configtree:` cho thư mục chỉ chứa file ấy, bạn yêu cầu dùng tên file làm tên thuộc tính, không yêu cầu phân tích cấu trúc YAML bên trong.
+YAML is parsed to produce `payment.username` and `payment.password`. If you use `configtree:` for a directory containing only that file, you are asking Spring to use the file name as the property name rather than parsing the YAML structure inside.
 
-| Dữ liệu được mount | Cách import phù hợp |
+| Mounted Data | Appropriate Import |
 | --- | --- |
-| Mỗi file chứa một giá trị | `configtree:/đường/dẫn/thư/mục/` |
-| Một file chứa tài liệu YAML | `file:/đường/dẫn/application.yaml` |
-| Một file chứa tài liệu properties | `file:/đường/dẫn/application.properties` |
+| Each file contains one value | `configtree:/path/to/directory/` |
+| One file contains a YAML document | `file:/path/to/application.yaml` |
+| One file contains a properties document | `file:/path/to/application.properties` |
 
-Nếu đọc tài liệu nhúng qua Secret PropertySource, theo quy tắc xử lý tài liệu của phiên bản Spring Cloud Kubernetes đang dùng. Ví dụ API trong bài chọn các key đơn để phép chuyển prefix dễ theo dõi.
+If reading an embedded document via Secret PropertySource, follow the document-processing rules of the Spring Cloud Kubernetes version in use. The API example in this lesson uses single keys so the prefix transformation is easy to follow.
 
-## 8. Trùng thuộc tính và thứ tự ưu tiên
+## 8. Property Collisions and Precedence Order
 
-Giả sử file Secret cung cấp `payment.password` mới nhưng Deployment còn biến `PAYMENT_PASSWORD` cũ. Theo cơ chế Config Data, biến môi trường có ưu tiên cao hơn dữ liệu import. Ứng dụng có thể tiếp tục sử dụng giá trị cũ dù file đúng.
+Suppose a Secret file provides a new `payment.password`, but the Deployment still has an old `PAYMENT_PASSWORD` variable. Under Config Data rules, environment variables have higher precedence than imported data. The application may keep using the old value even though the file is correct.
 
-Với `spring.config.import`, dữ liệu import có thể ghi đè tài liệu khai báo import; import đứng sau có ưu tiên cao hơn import đứng trước; biến môi trường, Java system properties và đối số dòng lệnh có thể tiếp tục ghi đè dữ liệu import. Xem [thứ tự PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+With `spring.config.import`, imported data can override the document declaring the import; later imports have higher precedence than earlier imports; environment variables, Java system properties, and command-line arguments can further override imported data. See [PropertySource order](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Khi chẩn đoán đúng thuộc tính `payment.password`, kiểm tra:
+When diagnosing the exact `payment.password` property, check:
 
-| Nguồn | Câu cần xác minh |
+| Source | Question to Verify |
 | --- | --- |
-| Secret được chọn | Đúng namespace, tên và key chưa? |
-| Biến môi trường của Pod template | Còn `PAYMENT_PASSWORD` hoặc placeholder trỏ đến biến khác không? |
-| File import | Có file khác khai báo cùng key không? |
-| Tham số khởi chạy | Script có thêm thuộc tính ghi đè không? |
-| Profile active | Có làm thay đổi tập nguồn được tải không? |
+| Selected Secret | Are the namespace, name, and key right? |
+| Pod template environment variables | Does `PAYMENT_PASSWORD` or a placeholder pointing to another variable still exist? |
+| File import | Does another file declare the same key? |
+| Launch arguments | Does a script pass an overriding property? |
+| Active profiles | Do they alter the set of loaded sources? |
 
-Với nhiều Secret, dùng các prefix nghiệp vụ như `payment` và `messaging` thay vì đưa mọi key `username`, `password` vào cùng vùng tên. Cách tổ chức này làm rõ bên sở hữu thuộc tính và giảm phụ thuộc vào thứ tự nguồn.
+With multiple Secrets, use business prefixes such as `payment` and `messaging` instead of placing all `username` and `password` keys in the same namespace. This organization clarifies property ownership and reduces dependence on source ordering.
 
-## 9. Binding thành công chưa đồng nghĩa cập nhật động
+## 9. Successful Binding Does Not Mean Dynamic Updates
 
-Ba thời điểm cần phân biệt:
+Distinguish three points in time:
 
-1. Kubernetes nhận phiên bản mới của Secret.
-2. Nguồn dữ liệu mà tiến trình có thể đọc được cập nhật.
-3. Bean hoặc client đang chạy sử dụng credential mới.
+1. Kubernetes receives a new version of the Secret.
+2. The data source readable by the process is updated.
+3. The running bean or client uses the new credential.
 
-| Phương án | Khi Secret thay đổi | Việc ứng dụng cần tính đến |
+| Approach | When the Secret Changes | What the Application Must Account For |
 | --- | --- | --- |
-| Biến môi trường | Tiến trình giữ giá trị môi trường cũ | Tạo lại Pod hoặc restart container theo kế hoạch |
-| Secret volume | File có thể cập nhật sau một khoảng trễ; `subPath` không nhận cập nhật tự động | Bean đã bind và client đang giữ mật khẩu cần cơ chế cập nhật hoặc khởi động lại |
-| API PropertySource | Tải lúc khởi động không tự tạo luồng theo dõi | Cần thiết kế thêm phát hiện thay đổi, refresh và tạo lại đối tượng liên quan |
+| Environment variables | Process keeps old environment values | Recreate the Pod or restart the container as planned |
+| Secret volume | Files may update after a delay; `subPath` does not receive automatic updates | Bound beans and clients holding passwords need an update or restart mechanism |
+| API PropertySource | Startup loading does not automatically create a watch stream | Additional design needed for change detection, refresh, and recreating related objects |
 
-Kubernetes mô tả cập nhật volume và ngoại lệ `subPath` trong [tài liệu Secret volume](https://kubernetes.io/docs/concepts/configuration/secret/). Hành vi của biến môi trường được nêu trong [hướng dẫn phân phối credential](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+Kubernetes describes volume updates and the `subPath` exception in the [Secret volume documentation](https://kubernetes.io/docs/concepts/configuration/secret/). Environment variable behavior is noted in [Distribute Credentials Securely](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-Với `PaymentProperties` là record, coi giá trị đã bind là ảnh chụp khi tạo bean. Một HTTP client hoặc connection pool còn có thể giữ bản sao credential. Thấy file mới chưa đủ để khẳng định request tiếp theo dùng mật khẩu mới.
+With `PaymentProperties` as a record, treat the bound values as a snapshot captured at bean creation. An HTTP client or connection pool may also hold copies of credentials. Seeing the new file is not enough to conclude the next request uses the new password.
 
-Configuration Watcher là tính năng khác trong module. Khi sử dụng, phải quyết định bean nào có thể refresh và client nào phải tạo lại. Bài thực hành này yêu cầu binding đúng khi khởi động; rolling restart là cách áp dụng thay đổi rõ ràng.
+Configuration Watcher is a separate feature in the module. When using it, you must decide which beans can refresh and which clients must be recreated. This lab requires correct binding at startup; a rolling restart is an explicit way to apply changes.
 
-Health probe có ý nghĩa riêng. Pod `Running` hoặc liveness probe thành công chưa chứng minh credential gọi hệ thống ngoài là hợp lệ.
+Health probes have their own meaning. A Pod being `Running` or a liveness probe succeeding does not prove credentials for calling external systems are valid.
 
-## 10. Chẩn đoán theo từng ranh giới
+## 10. Diagnosing Across Each Boundary
 
-Kiểm tra lần lượt:
+Check step by step:
 
 ```text
-Secret tồn tại
-  -> key tồn tại
-    -> container nhận đúng biến/file hoặc API đọc được
-      -> tên thuộc tính đúng
-        -> nguồn không bị ghi đè
-          -> binding thành công
-            -> hệ thống ngoài xác thực thành công
+Secret exists
+  -> key exists
+    -> container receives expected env/file or API read succeeds
+      -> property name is correct
+        -> source is not overridden
+          -> binding succeeds
+            -> external system authenticates successfully
 ```
 
-| Hiện tượng | Khả năng cần kiểm tra |
+| Symptom | Possibility to Check |
 | --- | --- |
-| `CreateContainerConfigError` | Secret hoặc key mà `secretKeyRef` yêu cầu không tồn tại |
-| `FailedMount` | Tên Secret, key trong `items` hoặc điều kiện mount chưa đúng |
-| Không bind được `payment.username` | Dữ liệu đang có tên `username` hoặc prefix khác |
-| API trả `403 Forbidden` | ServiceAccount, namespace, RoleBinding hoặc verb không khớp |
-| API đọc được nhưng property thiếu | Import chưa kích hoạt, sai nguồn hoặc prefix |
-| Có file YAML nhưng thiếu thuộc tính con | Đã dùng `configtree:` trong khi cần import tài liệu YAML |
-| Secret mới nhưng giá trị sử dụng chưa đổi | Biến môi trường cũ, bean chưa tạo lại hoặc nguồn ưu tiên cao hơn |
-| Giá trị giống Base64 hoặc xác thực thất bại bất thường | Encode hai lần hoặc ký tự xuống dòng ngoài ý muốn |
-| Binding thành công nhưng hệ thống đích trả `401` | Credential không hợp lệ ở hệ thống đích; kiểm tra vòng đời ở cả hai phía |
+| `CreateContainerConfigError` | Secret or key requested by `secretKeyRef` does not exist |
+| `FailedMount` | Secret name, key in `items`, or mount conditions are incorrect |
+| Cannot bind `payment.username` | Data is named `username` or has a different prefix |
+| API returns `403 Forbidden` | ServiceAccount, namespace, RoleBinding, or verb mismatch |
+| API read succeeds but property is missing | Import not enabled, wrong source, or wrong prefix |
+| YAML file present but child properties missing | `configtree:` was used when a YAML document import was needed |
+| New Secret but active value unchanged | Old environment variable, bean not recreated, or higher-precedence source |
+| Value looks like Base64 or auth fails unexpectedly | Double-encoded or unintended newline character |
+| Binding succeeds but target returns `401` | Credential invalid at target system; check lifecycle on both sides |
 
-Các lệnh xem metadata và trạng thái triển khai:
+Commands to inspect metadata and deployment status:
 
 ```bash
 kubectl get secret payment-credentials -n training
@@ -504,27 +504,27 @@ kubectl describe pod POD_NAME -n training
 kubectl logs deployment/orders-service -n training
 ```
 
-Thay `POD_NAME` bằng Pod cần kiểm tra. Dòng `PAYMENT_CONFIGURATION_BOUND` là dấu hiệu của binding. Khi chia sẻ log, chỉ trích phần lỗi cần thiết và kiểm tra nội dung trước khi gửi.
+Replace `POD_NAME` with the Pod to inspect. The `PAYMENT_CONFIGURATION_BOUND` line is the sign of binding. When sharing logs, extract only the needed error portion and review content before sending.
 
-Với phương án API, người có quyền impersonation có thể kiểm tra danh tính ServiceAccount:
+With the API approach, someone with impersonation permission can check the ServiceAccount identity:
 
 ```bash
 kubectl auth can-i get secret/payment-credentials -n training --as=system:serviceaccount:training:orders-secret-reader
 ```
 
-`yes` chỉ xác nhận phép kiểm tra quyền đó, không thay thế kiểm tra binding hoặc xác thực hệ thống thanh toán. Lệnh có thể bị từ chối nếu người chạy không có quyền impersonation.
+`yes` only confirms that permission check; it does not replace checking binding or payment system authentication. The command may be denied if the caller lacks impersonation permission.
 
-## 11. Thực hành kiểm chứng hợp đồng ánh xạ
+## 11. Practice: Verifying the Mapping Contract
 
-Thực hiện trong namespace thực hành với image ứng dụng đã chuẩn bị. Lưu các đoạn manifest thành file trong môi trường thực hành của bạn và áp dụng chúng bằng `kubectl apply -f`:
+Perform this in the lab namespace with the prepared application image. Save the manifest snippets as files in your lab environment and apply them with `kubectl apply -f`:
 
-1. **Chạy phương án A.** Tạo namespace `training` nếu chưa có, áp dụng Secret và Deployment. Chờ rollout và tìm dấu hiệu binding thành công.
-2. **Làm sai tên biến đích.** Đổi `PAYMENT_PASSWORD` thành `UNUSED_PAYMENT_PASSWORD` trong Deployment thực hành rồi áp dụng. Khi không có nguồn credential khác, validation của `payment.password` phải làm ứng dụng khởi động thất bại. Khôi phục tên đúng.
-3. **Chuyển sang phương án B.** Thay Pod spec bằng ví dụ volume, bỏ biến credential cũ. Ứng dụng phải bind được cùng lớp `PaymentProperties` mà không sửa logic nghiệp vụ.
-4. **Làm sai tên file.** Đổi `items[].path` của key `password` thành `password`. File vẫn có dữ liệu nhưng `payment.password` bị thiếu. Khôi phục tên `payment.password`.
-5. **Thay mật khẩu giả trong Secret.** Sau khi áp dụng thay đổi, rolling restart để tạo bean từ nguồn mới. Xác minh rollout và binding; dùng hệ thống thanh toán thử nghiệm nếu cần kiểm tra credential được chấp nhận.
+1. **Run Approach A.** Create the `training` namespace if it does not exist, and apply the Secret and Deployment. Wait for the rollout and look for the successful binding sign.
+2. **Break the target variable name.** Change `PAYMENT_PASSWORD` to `UNUSED_PAYMENT_PASSWORD` in the lab Deployment and apply it. With no other credential source, validation of `payment.password` should cause application startup to fail. Restore the correct name.
+3. **Switch to Approach B.** Replace the Pod spec with the volume example and remove the old credential variables. The application must bind the same `PaymentProperties` class without modifying business logic.
+4. **Break the file name.** Change `items[].path` for the `password` key to `password`. The file still has data, yet `payment.password` is missing. Restore the name `payment.password`.
+5. **Change the dummy password in the Secret.** After applying the change, run a rolling restart to create beans from the new source. Verify rollout and binding; use a test payment system if you need to confirm the credential is accepted.
 
-Theo dõi vòng triển khai:
+Track the deployment cycle:
 
 ```bash
 kubectl rollout status deployment/orders-service -n training
@@ -532,18 +532,18 @@ kubectl rollout restart deployment/orders-service -n training
 kubectl rollout status deployment/orders-service -n training
 ```
 
-Chỉ chạy `rollout restart` sau khi áp dụng thay đổi cần thử nghiệm. Nếu thử phương án API, thực hiện riêng với cấu hình và ServiceAccount ở mục 6, đồng thời loại bỏ những nguồn còn lại.
+Run `rollout restart` only after applying the change you want to test. If testing the API approach, do so separately with the configuration and ServiceAccount from section 6, while removing the remaining sources.
 
-Kết quả cần mô tả cho mỗi phương án:
+Expected description for each approach:
 
 ```text
-Nguồn: Secret training/payment-credentials
+Source: Secret training/payment-credentials
 Key: password
-Đường chuyển: secretKeyRef -> PAYMENT_PASSWORD
-Thuộc tính: payment.password
-Đối tượng nhận: PaymentProperties.password()
-Thời điểm nhận: khi ứng dụng khởi động
-Áp dụng thay đổi: tạo lại Pod theo kế hoạch triển khai
+Delivery path: secretKeyRef -> PAYMENT_PASSWORD
+Property: payment.password
+Target: PaymentProperties.password()
+Time received: at application startup
+Applying changes: recreate Pod according to deployment plan
 ```
 
-Mô tả này nối công việc cung cấp Secret của người vận hành với hợp đồng Java của người phát triển. Nó cũng là căn cứ để quyết định có cần Secret PropertySource và Configuration Watcher, hay các cơ chế sẵn có của Kubernetes cùng Spring Boot đã đáp ứng yêu cầu.
+This description connects the operator's Secret provisioning work with the developer's Java contract. It is also the basis for deciding whether Secret PropertySource and Configuration Watcher are needed, or whether Kubernetes and Spring Boot's built-in mechanisms already meet the requirement.

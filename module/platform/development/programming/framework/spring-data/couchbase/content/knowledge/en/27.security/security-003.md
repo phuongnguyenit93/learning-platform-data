@@ -1,42 +1,42 @@
-# Quản lý mật khẩu, chuỗi kết nối và chứng chỉ bằng cấu hình bí mật
+# Managing Passwords, Connection Strings, and Certificates via Secret Configuration
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một ứng dụng **Spring Data Couchbase**, thông tin để kết nối database thường bao gồm **connection string**, **username**, **password** và đôi khi là **CA certificate**, **client certificate**, **private key** hoặc mật khẩu của keystore. Chỉ cần cấu hình sai một yếu tố, `CouchbaseRepository` có thể gặp lỗi authentication/TLS trước khi truy cập document; nguy hiểm hơn, nếu lưu bí mật trong Git hoặc container image, một lần rò rỉ có thể cho phép truy cập dữ liệu ở nhiều bucket.
+In a **Spring Data Couchbase** application, database connection details typically include the **connection string**, **username**, **password**, and sometimes a **CA certificate**, **client certificate**, **private key**, or keystore password. Misconfiguring just one element can cause `CouchbaseRepository` to hit authentication/TLS errors before reaching any document; worse, storing secrets in Git or container images means a single leak can expose data across multiple buckets.
 
-Bài thuộc chương **Bảo mật** của module `SPRING_DATA_COUCHBASE` hướng dẫn cách **nhận dạng, lưu trữ, cung cấp, kiểm thử và xoay vòng** những giá trị này. Mục tiêu là dùng cùng một mã nguồn Spring Boot cho Docker local, integration test, staging và Couchbase Capella mà không hardcode bí mật. Sau khi kết nối an toàn, ứng dụng mới thực hiện document mapping, `CouchbaseTemplate`, repository, SQL++, chỉ mục, TTL, CAS, transaction và reactive API theo quyền đã được cấp.
+This lesson in the **Security** chapter of the `SPRING_DATA_COUCHBASE` module shows how to **classify, store, supply, test, and rotate** these values. The goal is to use the same Spring Boot codebase across local Docker, integration tests, staging, and Couchbase Capella without hardcoding secrets. Only after connecting securely does the application execute document mapping, `CouchbaseTemplate`, repositories, SQL++, indexes, TTL, CAS, transactions, and reactive APIs within its granted permissions.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-- Phân loại chính xác **secret**, **thông tin cấu hình**, **trust certificate** và **private key**.
-- Dùng **Spring Boot Externalized Configuration**, biến môi trường, mounted files/`configtree:` và secret manager mà không ghi password vào artifact.
-- Chọn `couchbase://` cho lab không TLS trong mạng được cô lập, `couchbases://` cho Capella/TLS; hiểu bootstrap, DNS SRV và hostname verification.
-- Cấu hình **CA tin cậy**, **SSL bundle PEM/JKS** khi cần, đồng thời nhận diện các tình huống yêu cầu **client certificate authentication (mTLS)**.
-- Tách credentials giữa application runtime, admin, migrator; local/test/staging/prod có bí mật riêng.
-- Thiết kế xoay **database password**, **CA/trust** và **client certificate/private key** mà không mặc định SDK sẽ reload tự động.
-- Kiểm tra kết nối KV/SQL++ mà không log mật khẩu, chuỗi cấu hình nhạy cảm hoặc private key.
-- Viết checklist GO/NO-GO và quy trình phản ứng khi credential hoặc khóa bị rò rỉ.
+- Accurately classify **secrets**, **configuration values**, **trust certificates**, and **private keys**.
+- Use **Spring Boot Externalized Configuration**, environment variables, mounted files/`configtree:`, and a secret manager without baking passwords into artifacts.
+- Choose `couchbase://` for non-TLS labs on isolated networks and `couchbases://` for Capella/TLS; understand bootstrap, DNS SRV, and hostname verification.
+- Configure a **trusted CA**, **PEM/JKS SSL bundles** when needed, and identify scenarios requiring **client certificate authentication (mTLS)**.
+- Separate credentials between application runtime, admin, and migrator; keep separate secrets for local/test/staging/prod.
+- Design rotation for **database passwords**, **CA/trust**, and **client certificates/private keys** without assuming the SDK reloads automatically.
+- Verify KV/SQL++ connectivity without logging passwords, sensitive config strings, or private keys.
+- Write a GO/NO-GO checklist and incident response plan when credentials or keys are leaked.
 
-> **Điều kiện nền:** Ví dụ dùng Spring Boot và Couchbase Java SDK 3.x tương thích với nhau. Cluster đã có bucket `training`, scope `commerce`, collection `orders`; user runtime có quyền phù hợp. Mọi giá trị mật khẩu trong ví dụ là **tên biến/placeholder**, không phải credential thật. TLS phía Couchbase Server self-managed cần edition, certificate và cấu hình hỗ trợ tương ứng; **không** kết luận một Server Community Docker không cấu hình TLS có thể được bảo mật chỉ bằng cách đổi URI.
+> **Prerequisites:** Examples use compatible Spring Boot and Couchbase Java SDK 3.x versions. The cluster already has bucket `training`, scope `commerce`, and collection `orders`; the runtime user has appropriate permissions. All password values in examples are **variable names/placeholders**, not real credentials. TLS on self-managed Couchbase Server requires a supporting edition, certificates, and configuration; **do not** conclude that a Community Docker Server without TLS configured can be secured merely by changing the URI.
 
-## 1. Phân loại những giá trị phải quản lý
+## 1. Classifying Values That Must Be Managed
 
-| Giá trị | Có phải secret? | Được phép nằm ở đâu? | Sai lầm thường gặp |
+| Value | Is It a Secret? | Where Is It Allowed? | Common Mistakes |
 | --- | --- | --- | --- |
-| **Application password** (`CB_APP_PASSWORD`) | **Có** | Vault/secret manager hoặc mounted secret, giới hạn quyền | Hardcode trong `application-prod.yml`, truyền qua URL hoặc commit `.env` |
-| **Admin/provisioning password** | **Có, đặc biệt nhạy cảm** | Secret manager riêng, chỉ cấp cho job/người được ủy quyền | Đưa vào container API để lúc startup tự tạo index/user |
-| **Connection string** | Thường là cấu hình; vẫn có thể nhạy cảm về hạ tầng | Config không bí mật hoặc secret store theo chính sách tổ chức | Nhúng `user:pass@host`, in cả URI có token/parameters ra log |
-| **Bucket/scope/collection name** | Thường không phải secret | Config theo môi trường | Chọn nhầm bucket production trong test |
-| **CA/root certificate (public)** | **Không chứa khóa riêng**, nhưng cần kiểm tra tính xác thực/toàn vẹn | Config volume, truststore, artifact được quản lý, nguồn đã xác minh | Coi nó là password hoặc tải từ nguồn không tin cậy |
-| **Client certificate (public)** | Bản thân certificate không bí mật, nhưng có tính định danh | TLS config/cert manager | Nhầm client certificate với server CA |
-| **Client private key** | **Có, cực kỳ nhạy cảm** | Secret manager/HSM hoặc volume mount bảo vệ chặt | Commit `client.key`, đưa vào image, chia sẻ kèm certificate |
-| **Keystore/truststore password** | **Có** (nếu bảo vệ khóa/keystore) | Secret manager / configtree | Hardcode vào YAML hoặc dòng lệnh `-D...password=...` |
-| **JWT/API key của secret provider** | **Có** | Workload identity/short-lived token/secret manager | Thêm credential cloud dài hạn vào pod để đọc secret khác |
-| **Server certificate public** | Không phải secret | Chuỗi TLS do Server gửi, được CA xác nhận | "Khắc phục" hostname mismatch bằng tắt verification |
+| **Application password** (`CB_APP_PASSWORD`) | **Yes** | Vault/secret manager or mounted secret with restricted access | Hardcoding in `application-prod.yml`, passing via URI, or committing `.env` |
+| **Admin/provisioning password** | **Yes, especially sensitive** | Separate secret manager, granted only to authorized jobs/operators | Putting it in API containers to auto-create indexes/users at startup |
+| **Connection string** | Usually config; may still reveal infra details | Non-secret config or secret store per org policy | Embedding `user:pass@host`, logging full URIs containing tokens/parameters |
+| **Bucket/scope/collection name** | Usually not a secret | Per-environment config | Targeting the production bucket during tests |
+| **CA/root certificate (public)** | **No private key**, yet authenticity/integrity must be verified | Config volume, truststore, managed artifact, verified source | Treating it as a password or downloading from untrusted sources |
+| **Client certificate (public)** | Cert itself is not secret, though it identifies the client | TLS config/cert manager | Confusing the client certificate with the server CA |
+| **Client private key** | **Yes, extremely sensitive** | Secret manager/HSM or tightly protected volume mount | Committing `client.key`, baking into images, sharing alongside certificate |
+| **Keystore/truststore password** | **Yes** (if protecting keys/keystores) | Secret manager / configtree | Hardcoding in YAML or command-line `-D...password=...` |
+| **Secret provider JWT/API key** | **Yes** | Workload identity/short-lived token/secret manager | Putting long-lived cloud credentials in pods to fetch other secrets |
+| **Public server certificate** | Not a secret | TLS chain sent by Server, verified against CA | "Fixing" hostname mismatch by disabling verification |
 
-**Nguyên tắc:** *Secret cần bảo mật tính bí mật; CA/trust certificate cần bảo mật tính xác thực và toàn vẹn.* Một file `ca.pem` công khai không nguy hiểm như `client.key` bị lộ, nhưng tin cậy nhầm CA cũng có thể khiến app kết nối vào server giả.
+**Principle:** *Secrets require confidentiality; CA/trust certificates require authenticity and integrity.* A public `ca.pem` file is not as dangerous to expose as a leaked `client.key`, yet trusting the wrong CA can trick an app into connecting to a rogue server.
 
-### 1.1. Luồng đi của bí mật phải được kiểm soát
+### 1.1. Secret Flow Must Be Controlled
 
 ```mermaid
 flowchart LR
@@ -46,52 +46,52 @@ flowchart LR
     APP["Spring Boot Runtime"]
     SDK["Couchbase Java SDK"]
     DB["Couchbase Server / Capella"]
-    OPS -->|"Tạo, phân quyền, xoay"| VAULT
-    VAULT -->|"Inject password/keys qua cơ chế được phép"| APP
+    OPS -->|"Create, authorize, rotate"| VAULT
+    VAULT -->|"Inject passwords/keys via approved mechanism"| APP
     CFG -->|"Endpoint, bucket, profile, trust path"| APP
     APP -->|"Spring Environment / SSL bundle"| SDK
-    SDK -->|"TLS + xác thực + RBAC"| DB
+    SDK -->|"TLS + auth + RBAC"| DB
 ```
 
-Không đưa secret qua repo/CI log/image registry chỉ để rút ngắn đường triển khai. Một secret đã đọc vào process memory vẫn có nguy cơ bị người có quyền host/container truy cập; **Externalized Configuration giảm nơi phân phối bí mật, không làm bí mật biến mất khỏi runtime**.
+Never route secrets through repos, CI logs, or image registries just to shorten deployment steps. Once a secret is read into process memory, anyone with host/container privileges can still access it; **Externalized Configuration reduces where secrets are distributed, not their presence in runtime memory**.
 
-## 2. Phân biệt connection string và credential
+## 2. Distinguishing Connection Strings from Credentials
 
-### 2.1. Chọn scheme theo môi trường
+### 2.1. Choosing the Scheme by Environment
 
-| Môi trường | Connection string ví dụ | Yêu cầu kèm theo |
+| Environment | Example Connection String | Accompanying Requirements |
 | --- | --- | --- |
-| Couchbase Server local chạy Docker, app trên host | `couchbase://127.0.0.1` | Chỉ lab loopback/cô lập; 8091/11210/8093 và cluster đã thiết lập |
-| Spring Boot ở container cùng Docker network | `couchbase://couchbase` | `couchbase` là tên service DNS, node advertise địa chỉ truy cập được |
-| Self-managed Enterprise có TLS | `couchbases://cb.internal.example` | TLS trên cluster, tên máy hợp lệ trong certificate, CA đáng tin |
-| Capella public | **Chuỗi `couchbases://...` từ Connect → SDK** | DNS SRV, TLS, public egress IP allowlist, cluster access credential |
-| Capella private | **Chuỗi private do Capella cung cấp** | Private DNS/route/endpoint được cấu hình đúng, TLS |
+| Local Docker Couchbase Server, app on host | `couchbase://127.0.0.1` | Isolated/loopback lab only; 8091/11210/8093 and cluster initialized |
+| Spring Boot in a container on the same Docker network | `couchbase://couchbase` | `couchbase` is the DNS service name; node advertises reachable addresses |
+| Self-managed Enterprise with TLS | `couchbases://cb.internal.example` | TLS enabled on cluster, valid hostname in cert, trusted CA |
+| Capella public | **`couchbases://...` string from Connect → SDK** | DNS SRV, TLS, public egress IP allowlist, cluster access credential |
+| Capella private | **Private string provided by Capella** | Private DNS/routing/endpoint properly configured, TLS |
 
-`couchbase://` thường dùng giao thức không TLS trong lab. `couchbases://` buộc giao thức TLS phía client; **không** thay nó bằng `couchbase://` để bỏ qua lỗi chứng chỉ. Đối với Capella, endpoint có thể được khám phá qua **DNS SRV**; khi có một hostname không kèm port, Java SDK có thể tìm các service nodes/ports thích hợp. **Không tự suy hostname từ bucket hoặc username.**
+`couchbase://` typically uses the non-TLS protocol in labs. `couchbases://` enforces TLS on the client side; **never** switch it to `couchbase://` to bypass certificate errors. For Capella, endpoints can be discovered via **DNS SRV**; given a hostname without ports, the Java SDK locates the appropriate service nodes and ports. **Never guess a hostname from a bucket or username.**
 
-### 2.2. Không nhét username/password vào URI
+### 2.2. Never Put Username/Password in the URI
 
-**Không làm:**
+**Do not do this:**
 
 ```text
 couchbases://orders-api:<password>@cb.example.invalid
 ```
 
-Ví dụ trên thể hiện anti-pattern; đừng dùng cấu trúc `user:password@...` làm connection string của Couchbase SDK. Hãy truyền **connection string chỉ chứa địa chỉ và tham số SDK hợp lệ**, còn username/password trong các nguồn cấu hình riêng. URI có chứa secret rất dễ bị in qua exception, log startup, tracing, command history hoặc monitoring.
+The example above is an anti-pattern; do not use `user:password@...` as a Couchbase SDK connection string. Pass a **connection string containing only valid addresses and SDK parameters**, keeping username/password in separate config sources. URIs containing secrets easily leak through exceptions, startup logs, tracing, command history, or monitoring.
 
-**Kể cả URI không chứa mật khẩu**, hostname cluster, query options và đường private endpoint có thể là thông tin nội bộ. Ghi log ở mức **environment alias** và fingerprint đã được phê duyệt thay vì đưa toàn bộ endpoint vào log công khai.
+**Even without passwords in the URI**, cluster hostnames, query options, and private endpoint paths can still be internal infrastructure details. Log at the level of approved **environment aliases** and fingerprints rather than printing full endpoints into public logs.
 
-### 2.3. Bootstrap thành công chưa đủ
+### 2.3. Successful Bootstrap Is Not Enough
 
-Java SDK dùng seed address để nhận topology rồi kết nối đến các **Data/Query/Index service nodes**. Nếu app chạy ngoài Docker network nhưng Couchbase quảng bá IP bridge nội bộ, SDK vẫn có thể timeout dù Web Console 8091 mở được. Đây là vấn đề **DNS/NAT/alternate addresses**, không phải password.
+The Java SDK uses a seed address to fetch cluster topology and then connects to **Data/Query/Index service nodes**. If an app runs outside the Docker network while Couchbase advertises internal bridge IPs, the SDK can still time out even when Web Console port 8091 opens. That is a **DNS/NAT/alternate addresses** issue, not a password error.
 
-Tương tự, Capella có thể trả lỗi network khi IP public egress chưa nằm trong Allowed IP Addresses. Hãy tách rõ thứ tự chẩn đoán: network/DNS → TLS → authentication → authorization/RBAC → bucket/collection/index → nghiệp vụ.
+Similarly, Capella returns network failures when the public egress IP is not yet in Allowed IP Addresses. Keep diagnostics strictly ordered: network/DNS → TLS → authentication → authorization/RBAC → bucket/collection/index → business logic.
 
-Nguồn: [Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html), [Capella — Connect](https://docs.couchbase.com/cloud/get-started/connect.html), [Capella — Allowed IP Addresses](https://docs.couchbase.com/cloud/clusters/allow-ip-address.html).
+Source: [Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html), [Capella — Connect](https://docs.couchbase.com/cloud/get-started/connect.html), [Capella — Allowed IP Addresses](https://docs.couchbase.com/cloud/clusters/allow-ip-address.html).
 
-## 3. Cấu hình chung Spring Boot bằng placeholders
+## 3. Shared Spring Boot Configuration Using Placeholders
 
-Với `spring-boot-starter-data-couchbase` và BOM phù hợp, một file `application.yml` an toàn có thể là:
+With `spring-boot-starter-data-couchbase` and a compatible BOM, a safe `application.yml` looks like:
 
 ```yaml
 # src/main/resources/application.yml
@@ -107,21 +107,21 @@ spring:
       bucket-name: ${CB_BUCKET_NAME}
 ```
 
-Các placeholder `${CB_...}` do Spring Boot giải từ môi trường/chế độ cấu hình đã thiết lập. **Không dùng default password** như `${CB_APP_PASSWORD:admin123}`. Khi thiếu một giá trị bắt buộc, startup hoặc lần khởi tạo bean cần giá trị đó phải **FAIL**; không tự fallback tới Administrator.
+`${CB_...}` placeholders are resolved by Spring Boot from the configured environment/property sources. **Never set default passwords** like `${CB_APP_PASSWORD:admin123}`. When a required value is missing, startup or initialization of the bean needing it must **FAIL**; never fall back to Administrator.
 
-### 3.1. Tách cấu hình chung và profile
+### 3.1. Separating Common and Profile Configuration
 
 ```text
 src/main/resources/
-  application.yml          # Placeholder chung; không chứa secret
-  application-local.yml    # Endpoint/bucket lab; không có password
-  application-staging.yml  # Non-secret differences ở staging
-  application-prod.yml     # Non-secret policies/timeout prod
+  application.yml          # Shared placeholders; no secrets
+  application-local.yml    # Lab endpoints/buckets; no passwords
+  application-staging.yml  # Non-secret staging overrides
+  application-prod.yml     # Non-secret prod policies/timeouts
 src/test/resources/
-  application-test.yml     # Dùng credentials / cluster test chuyên biệt
+  application-test.yml     # Uses dedicated test credentials / cluster
 ```
 
-Ví dụ cấu hình **lab host-only**:
+Example **host-only lab** profile:
 
 ```yaml
 # application-local.yml
@@ -136,9 +136,9 @@ spring:
       bucket-name: ${CB_BUCKET_NAME:training}
 ```
 
-Chỉ `connection-string` và bucket lab có **default không bí mật**. Username/password luôn đến từ secret/config riêng. Không đặt `spring.profiles.active: local` trong file chung để tránh khởi chạy nhầm ở production; chọn profile từ deployment với `SPRING_PROFILES_ACTIVE`.
+Only `connection-string` and the lab bucket have **non-secret defaults**. Username/password always come from separate secret/config sources. Never set `spring.profiles.active: local` in the shared base file to avoid activating it in production; choose profiles via deployment `SPRING_PROFILES_ACTIVE`.
 
-Ví dụ profile `test` cần các biến riêng:
+Example `test` profile requiring dedicated variables:
 
 ```yaml
 # src/test/resources/application-test.yml
@@ -155,83 +155,83 @@ spring:
       bucket-name: ${CB_IT_BUCKET_NAME}
 ```
 
-**Lưu ý:** test profile không tự chặn truy cập prod. CI runner phải được cấp network/credentials **chỉ cho môi trường test**; các bài có mutation phải có data fixture và guard độc lập. Chỉ thay tên `CB_IT_*` mà vẫn dùng production secret là không an toàn.
+**Note:** a test profile does not automatically block access to prod. The CI runner must be granted network/credentials **only for the test environment**; mutating tests must have isolated fixtures and guards. Merely renaming variables to `CB_IT_*` while passing production secrets is unsafe.
 
-### 3.2. Nguồn cấu hình và thứ tự ưu tiên
+### 3.2. Configuration Sources and Precedence
 
-Spring Boot áp dụng thứ tự `PropertySource` có quy tắc. Dạng rút gọn:
+Spring Boot applies an ordered `PropertySource` hierarchy. Simplified view:
 
 ```text
-application.yml trong JAR
+application.yml inside JAR
    ↓
-application-{profile}.yml trong JAR
+application-{profile}.yml inside JAR
    ↓
-application.yml và file profile ở external config location
+application.yml and profile files in external config location
    ↓
 OS environment variables
    ↓
 Java system properties / command-line arguments
    ↓
-Test properties / DynamicPropertySource (trong test context, theo cơ chế riêng)
+Test properties / DynamicPropertySource (in test contexts, per test rules)
 ```
 
-**Đây là mô hình giản lược**, không thay thế danh sách độ ưu tiên đầy đủ của Spring Boot; `spring.config.import`, `configtree:`, `SPRING_APPLICATION_JSON` và profile groups còn có quy tắc khác. Ví dụ command-line `--spring.couchbase.password=...` thường override file config, nhưng **không nên truyền secret theo command line** vì lộ qua process listing, shell history và audit/CI logs.
+**This is a simplified model**, not a replacement for Spring Boot's complete precedence list; `spring.config.import`, `configtree:`, `SPRING_APPLICATION_JSON`, and profile groups follow additional rules. For example, command-line `--spring.couchbase.password=...` normally overrides config files, yet **secrets should never be passed on the command line** because they leak through process listings, shell history, and audit/CI logs.
 
-Khi dùng `spring.config.import`, cấu hình được import có thể ưu tiên hơn tài liệu khai báo nó; phải review **effective config** mà không in secret. Với các biến OS và placeholders, nên dùng tên thuộc tính thống nhất/đúng relaxed binding và tránh khai báo hai nguồn xung đột.
+When using `spring.config.import`, imported configs can take precedence over the file declaring them; review **effective config** without printing secrets. For OS variables and placeholders, use consistent property names/relaxed binding and avoid conflicting dual declarations.
 
-### 3.3. Fail-closed và kiểm tra sớm
+### 3.3. Fail-Closed and Early Checks
 
-Ứng dụng cần coi cấu hình thiếu hoặc rõ ràng không an toàn là lỗi deploy, ví dụ:
+The application should treat missing or blatantly unsafe configuration as a deployment error, such as:
 
-- Production đang dùng `couchbase://` khi policy yêu cầu TLS.
-- `CB_APP_USERNAME` là `Administrator` hoặc trùng migration/admin identity.
-- Test job có credential hoặc endpoint production.
-- Không có password trong secret store hoặc certificate path trống.
-- SSL trust config chỉ hoạt động khi tắt hostname validation.
+- Production using `couchbase://` when policy requires TLS.
+- `CB_APP_USERNAME` set to `Administrator` or matching a migration/admin identity.
+- A test job holding production credentials or endpoints.
+- Missing password in the secret store or an empty certificate path.
+- SSL trust config working only when hostname validation is disabled.
 
-**Đừng log value để kiểm tra đã nạp được hay chưa.** Có thể ghi `hasCredential = true`, profile, tên bucket đã được phê duyệt và trạng thái TLS, nhưng không ghi `CB_APP_PASSWORD`, full `Environment`, private key hoặc PEM contents.
+**Never log values to verify they were loaded.** You may log `hasCredential = true`, active profile, approved bucket name, and TLS status—never `CB_APP_PASSWORD`, the full `Environment`, private keys, or PEM contents.
 
-Nguồn: [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html), [Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html).
+Source: [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html), [Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html).
 
-## 4. Biến môi trường: thực dụng nhưng không phải secret manager
+## 4. Environment Variables: Practical, Not a Secret Manager
 
-Biến môi trường dễ dùng với IntelliJ, Gradle, Docker và cloud runtime. Chúng **không tự được mã hóa** và có thể bị đọc qua quyền OS/container, process inspection, diagnostic dump hoặc công cụ orchestration.
+Environment variables are convenient with IntelliJ, Gradle, Docker, and cloud runtimes. They are **not encrypted at rest or in process** and can be read via OS/container privileges, process inspection, diagnostic dumps, or orchestration tools.
 
-### 4.1. Ví dụ local qua IDE hoặc terminal
+### 4.1. Local Example via IDE or Terminal
 
-Trên máy phát triển, cấu hình **tên biến** trong Run Configuration:
+On a developer machine, configure **variable names** in the Run Configuration:
 
 ```text
 SPRING_PROFILES_ACTIVE=local
 CB_CONNECTION_STRING=couchbase://127.0.0.1
 CB_BUCKET_NAME=training
 CB_APP_USERNAME=orders-api
-CB_APP_PASSWORD=<giá trị lấy từ password manager, không đưa vào Git>
+CB_APP_PASSWORD=<value from password manager, never commit to Git>
 ```
 
-Đây là **bảng minh họa**, không phải file `.env` nên commit hoặc một câu lệnh shell hoàn chỉnh. Nếu IDE lưu giá trị trong cấu hình project được chia sẻ, cần chuyển secret sang cấu hình private của người dùng hoặc secret provider. Nếu phải chạy từ terminal, tránh đặt mật khẩu thật ngay trong lệnh được lưu history; với CI, dùng kho secret của nền tảng và quyền job hẹp.
+This is an **illustrative table**, not a `.env` file to commit or a complete shell command. If the IDE stores values in shared project config files, move secrets into private user config or a secret provider. When running from a terminal, avoid putting real passwords directly in commands saved to history; in CI, use the platform's secret store with narrow job permissions.
 
-### 4.2. Những nơi dễ lộ environment
+### 4.2. Common Environment Exposure Surfaces
 
-| Bề mặt | Nguy cơ | Kiểm soát |
+| Surface | Risk | Control |
 | --- | --- | --- |
-| `Dockerfile ENV`, `ARG` lúc build | Lộ qua image/layers/history/registry | Chỉ inject ở runtime; build dùng bí mật tạm thời qua cơ chế secret mount của build system nếu thật cần |
-| `docker compose config` | Có thể in giá trị đã nội suy | Không đưa output lên CI log hoặc ticket |
-| `ps`/command-line `-Dpassword=...` | Người có quyền OS/agent có thể đọc | Không đặt secret trong tham số process |
-| IDE/terminal history | Secret lưu lại ngoài ý muốn | Dùng secret prompt/provider và xóa/rotate nếu đã lộ |
-| Spring Actuator `/env`, `/configprops` | Có thể tiết lộ nguồn cấu hình hoặc dữ liệu nhạy cảm | Giới hạn quyền endpoint; kiểm tra sanitization theo phiên bản |
-| Exception/diagnostic logs | Chuỗi URI, headers hoặc contents bị in khi lỗi | Redact và giới hạn log level/time-to-live |
-| Heap dump/core dump | Secret tồn tại trong memory | Bảo vệ dump, hạn chế người có quyền download, retention ngắn |
+| `Dockerfile ENV`, `ARG` at build | Exposed via image layers/history/registries | Inject only at runtime; if build really needs a temporary secret, use the build system's secret mount |
+| `docker compose config` | Can print interpolated values | Never paste output into CI logs or tickets |
+| `ps`/command-line `-Dpassword=...` | Readable by OS users/agents | Never place secrets in process arguments |
+| IDE/terminal history | Secrets accidentally persisted | Use secret prompts/providers and clear/rotate if exposed |
+| Spring Actuator `/env`, `/configprops` | Can reveal config sources or sensitive data | Restrict endpoint access; verify sanitization for your version |
+| Exception/diagnostic logs | URIs, headers, or contents printed on error | Redact and limit log levels/retention |
+| Heap dump/core dump | Secrets reside in memory | Protect dumps, restrict download rights, short retention |
 
-**Không chạy `printenv` hoặc xuất full config vào ticket** để chứng minh ứng dụng có biến môi trường: hãy chỉ in **danh sách tên biến đã được set**, không in giá trị.
+**Never run `printenv` or paste full configs into tickets** to prove environment variables exist: print only the **list of set variable names**, never their values.
 
-## 5. Mounted secrets và Spring Boot `configtree:`
+## 5. Mounted Secrets and Spring Boot `configtree:`
 
-Nếu nền tảng cung cấp secret dưới dạng **file trong volume**, Spring Boot có thể đọc qua `configtree:`. Giá trị mỗi file trở thành một property. Cách này tránh gắn toàn bộ secret vào biến môi trường, nhưng **quyền đọc volume, encryption-at-rest và quyền trên host vẫn cần kiểm soát**.
+When the platform provides secrets as **files in a volume**, Spring Boot can read them via `configtree:`. Each file's contents become a property value. This avoids attaching every secret to environment variables, though **volume read permissions, encryption at rest, and host access still require controls**.
 
-### 5.1. Một phương án thay thế cho `CB_APP_PASSWORD`
+### 5.1. An Alternative to `CB_APP_PASSWORD`
 
-Trên runtime có thể mount cấu trúc:
+On the runtime, a directory can be mounted as:
 
 ```text
 /run/secrets/couchbase/
@@ -239,11 +239,11 @@ Trên runtime có thể mount cấu trúc:
   spring.couchbase.password
 ```
 
-Nội dung mỗi file là giá trị cần bind; tên file có dấu chấm hợp lệ với `configtree:`. Khi sử dụng mô hình này, tạo **một nhánh cấu hình dành cho deployment dùng mounted secrets**, thay vì buộc cả hai biến `CB_APP_USERNAME` và `CB_APP_PASSWORD`:
+Each file holds the bound value; filenames with dots are valid with `configtree:`. When using this pattern, create a **dedicated config branch for mounted-secret deployments** instead of also requiring `CB_APP_USERNAME` and `CB_APP_PASSWORD`:
 
 ```yaml
-# Ví dụ application-secrets.yml dùng cùng ứng dụng,
-# chỉ activate qua deployment profile đã định nghĩa rõ.
+# Example application-secrets.yml for the same application,
+# activated only via an explicitly defined deployment profile.
 spring:
   config:
     import: "configtree:/run/secrets/couchbase/"
@@ -254,13 +254,13 @@ spring:
       bucket-name: ${CB_BUCKET_NAME}
 ```
 
-**Điều kiện:** Đừng đồng thời import file trên và giữ một cấu hình bắt buộc `spring.couchbase.password: ${CB_APP_PASSWORD}` từ base một cách không được kiểm thử. Nguồn nào thắng tùy property precedence; cần chủ động thiết kế **một nguồn credential có hiệu lực**, xem giá trị có mặt hay không theo cách redact. Với production, không thêm `optional:` vào `configtree:` nếu thiếu volume phải làm startup FAIL.
+**Requirement:** Do not simultaneously import the directory above while leaving a mandatory `spring.couchbase.password: ${CB_APP_PASSWORD}` in the base file without testing precedence. Which source wins depends on property precedence; intentionally design **one active credential source** and check presence in a redacted way. For production, do not add `optional:` to `configtree:` if a missing volume must fail startup.
 
-Mounted secret không bắt buộc phải tên `spring.couchbase.password`; có thể đặt `CB_APP_PASSWORD` rồi tham chiếu với placeholder, nhưng cần bảo đảm Spring Environment đọc tên file và placeholder theo đúng trường hợp. Mô hình property name trực tiếp thường ít tầng dịch hơn.
+Mounted secrets do not have to be named `spring.couchbase.password`; they could be named `CB_APP_PASSWORD` and referenced via placeholder, provided you verify Spring Environment resolves filenames and placeholders cleanly. Direct property-name files typically involve fewer indirection layers.
 
-### 5.2. Docker Compose: secret ở file local vẫn là plaintext
+### 5.2. Docker Compose: Local Secret Files Are Still Plaintext
 
-Compose có thể mount một file local vào `/run/secrets/...`. Ví dụ **mảnh cấu hình** (không phải toàn bộ Compose file):
+Compose can mount a local file under `/run/secrets/...`. Example **config snippet** (not a full Compose file):
 
 ```yaml
 services:
@@ -283,7 +283,7 @@ secrets:
     file: ./local-private/couchbase-password.txt
 ```
 
-Trong mảnh này, secret targets mặc định nằm dưới `/run/secrets/`. Vì thế ví dụ Compose dùng **profile `compose-secrets` riêng** với file `application-compose-secrets.yml`:
+In this snippet, secret targets default to `/run/secrets/`. Therefore the Compose example uses a **separate `compose-secrets` profile** with `application-compose-secrets.yml`:
 
 ```yaml
 # src/main/resources/application-compose-secrets.yml
@@ -292,13 +292,13 @@ spring:
     import: "configtree:/run/secrets/"
 ```
 
-Profile `secrets` ở mục 5.1/5.3 dành cho mount `/run/secrets/couchbase/` của Kubernetes. **Hai đường mount khác nhau, không dùng chung một configtree path nếu file không nằm ở đó.** Trong cả hai trường hợp, thử cấu hình hiệu lực bằng test không tiết lộ secret và tránh các property password placeholder xung đột từ base.
+The `secrets` profile in Sections 5.1/5.3 targets Kubernetes's `/run/secrets/couchbase/` mount. **The two mount paths differ; do not share one configtree path if the files do not reside there.** In both cases, test effective config without revealing secrets and avoid conflicting password placeholders in base config.
 
-**Cảnh báo bảo mật:** Docker Compose `secrets: file:` trên máy dev **không biến file nguồn thành secret được mã hóa tại nguồn**. File `./local-private/*.txt` là plaintext trên host; phải đặt trong `.gitignore`, giới hạn ACL, không chia sẻ và tránh backup/sync công khai. Production nên dùng secret manager hoặc hệ thống cấp secret được kiểm soát phù hợp nền tảng.
+**Security warning:** Docker Compose `secrets: file:` on a dev host **does not encrypt the source file at rest**. `./local-private/*.txt` is plaintext on the host; put it in `.gitignore`, restrict ACLs, never share it, and exclude it from public backups/sync. Production should use a secret manager or controlled platform secret injection.
 
-### 5.3. Kubernetes: mount Secret bằng volume
+### 5.3. Kubernetes: Mounting a Secret as a Volume
 
-Ví dụ **mảnh Pod/Deployment spec**:
+Example **Pod/Deployment spec snippet**:
 
 ```yaml
 spec:
@@ -318,15 +318,15 @@ spec:
         secretName: orders-couchbase-credentials
 ```
 
-Kubernetes Secret `orders-couchbase-credentials` phải được tạo **trước** bằng quy trình an toàn có các key `spring.couchbase.username` và `spring.couchbase.password`. **Không commit một Kubernetes Secret YAML chứa giá trị `data:` base64**: base64 chỉ là encoding, **không phải encryption**. Bảo vệ etcd/encryption-at-rest, namespace RBAC, service account, quyền `get/list/watch secrets`, admission/policy và volume mount. Cân nhắc CSI Secret Store/external secrets operator khi tổ chức sử dụng vault/cloud provider.
+The Kubernetes Secret `orders-couchbase-credentials` must be created **beforehand** via a secure workflow with keys `spring.couchbase.username` and `spring.couchbase.password`. **Never commit a Kubernetes Secret YAML containing base64 `data:` values**: base64 is encoding, **not encryption**. Secure etcd encryption at rest, namespace RBAC, service accounts, `get/list/watch secrets` permissions, admission policies, and volume mounts. Consider CSI Secret Store or External Secrets Operator when integrating with a vault or cloud secret provider.
 
-Trong Kubernetes, cập nhật Secret được mount vào volume có thể được phản ánh lên file sau một khoảng thời gian (trừ các cách mount như `subPath`), nhưng **ứng dụng Java SDK không mặc nhiên reload password hoặc TLS trust** chỉ vì byte trong file thay đổi. Thiết kế rollout/connection recreation và kiểm thử thực tế.
+In Kubernetes, updates to a volume-mounted Secret eventually propagate to the mounted files (unless mounted via `subPath`, etc.), yet **the Java SDK application does not automatically reload passwords or TLS trust** merely because file bytes changed. Plan rollouts/connection recreation and test in practice.
 
-Nguồn: [Spring Boot — Configuration Trees](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtree), [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Source: [Spring Boot — Configuration Trees](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtree), [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-## 6. TLS và certificate: ai xác thực ai?
+## 6. TLS and Certificates: Who Authenticates Whom?
 
-**TLS** bảo vệ dữ liệu trên đường truyền và giúp client xác minh đúng Couchbase Server khi kiểm tra certificate chain/hostname. **Username/password** hoặc **client certificate authentication** xác định danh tính ứng dụng với Server. Hai cơ chế có trách nhiệm khác nhau:
+**TLS** protects data in transit and lets the client verify the genuine Couchbase Server via certificate chain and hostname checks. **Username/password** or **client certificate authentication** proves the application's identity to the Server. The two mechanisms have distinct responsibilities:
 
 ```mermaid
 sequenceDiagram
@@ -335,66 +335,66 @@ sequenceDiagram
     App->>Server: Connect couchbases:// (TLS ClientHello)
     Server-->>App: Server certificate chain
     Note over App: Verify CA/trust, expiry, hostname/SAN
-    opt Server có cấu hình xác thực client certificate
+    opt Server configured for client certificate auth
       Server->>App: Request client certificate
       App-->>Server: Client certificate + proof of private key
       Note over Server: Verify cert, extract identity, enforce RBAC
     end
-    opt Xác thực bằng username/password thay cho client certificate
+    opt Authenticating via username/password instead of client certificate
       App->>Server: Authenticate account over TLS
-      Note over Server: Verify credential và RBAC
+      Note over Server: Verify credential and RBAC
     end
     App->>Server: KV GET / SQL++ SELECT
-    Server-->>App: Result hoặc error
+    Server-->>App: Result or error
 ```
 
-| Vật liệu TLS | Chứa gì? | Bên nào dùng? | Cần lưu secret? |
+| TLS Material | Contains | Used By | Store as Secret? |
 | --- | --- | --- | --- |
-| **Server certificate** | Public key, hostname/SAN, thời hạn, issuer | Server gửi; client xác minh | **Không**, nhưng phải xác minh CA/hostname |
-| **Root/intermediate CA certificate** | Public key + thông tin CA | Client truststore để xác minh server; Server truststore khi xác minh client certificate | Không phải secret; phải lấy đúng nguồn |
-| **Server private key** | Khóa riêng ký handshake của Server | Cluster/operator hoặc dịch vụ Capella quản lý | **Có**; không bao giờ cấp cho Spring Boot client |
-| **Client certificate** | Định danh client đã được CA ký | App gửi khi Server yêu cầu client-certificate auth | Public cert; hạn chế lộ danh tính |
-| **Client private key** | Khóa riêng tương ứng client certificate | App chứng minh sở hữu khi mTLS | **Có**; bảo vệ nghiêm ngặt |
-| **Keystore/truststore password** | Mật khẩu bảo vệ store nếu có | App khi load store | **Có** |
+| **Server certificate** | Public key, hostname/SAN, validity, issuer | Sent by Server; verified by client | **No**, but CA/hostname must be verified |
+| **Root/intermediate CA certificate** | Public key + CA details | Client truststore to verify server; Server truststore to verify client cert | Not a secret; must come from a verified source |
+| **Server private key** | Private key signing Server handshake | Managed by cluster/operator or Capella service | **Yes**; never given to Spring Boot clients |
+| **Client certificate** | CA-signed client identity | Sent by app when Server requests client-cert auth | Public cert; limit identity exposure |
+| **Client private key** | Private key matching client certificate | App proves possession during mTLS | **Yes**; protect strictly |
+| **Keystore/truststore password** | Password protecting store if applicable | App when loading store | **Yes** |
 
-### 6.1. Capella: dùng CA tích hợp sẵn khi phù hợp
+### 6.1. Capella: Use Built-in CA When Appropriate
 
-Java SDK hiện đại **đóng gói root certificate tiêu chuẩn của Capella**; với cấu hình thông thường, đủ để dùng:
+Modern Java SDKs **bundle Capella's standard root certificates**; in standard setups, it is enough to configure:
 
 ```text
-CB_CONNECTION_STRING=couchbases://<endpoint-do-Capella-Connect-cung-cap>
+CB_CONNECTION_STRING=couchbases://<endpoint-provided-by-Capella-Connect>
 CB_APP_USERNAME=<cluster-access-credential>
-CB_APP_PASSWORD=<secret-tu-vault>
+CB_APP_PASSWORD=<secret-from-vault>
 ```
 
-**Không cần import thêm root certificate nếu SDK đã hỗ trợ và cluster dùng CA tiêu chuẩn.** Capella Console cũng cung cấp root certificate tại phần security certificate cho trường hợp cần trust riêng, non-SDK client hoặc môi trường đặc biệt. Khi tải, cần kiểm tra đúng **cluster và nguồn tin cậy**; tài liệu Capella cung cấp tệp X.509 dạng `.txt`, có thể lưu lại `.pem`/`.crt` nếu ứng dụng yêu cầu.
+**No extra root certificate import is required if the SDK supports it and the cluster uses the standard CA.** The Capella Console also provides the root certificate under security certificates for special trust cases, non-SDK clients, or custom environments. When downloading, verify the exact **cluster and trusted source**; Capella provides an X.509 `.txt` file that can be saved as `.pem`/`.crt` if needed.
 
-Nếu tự cấu hình trust material mới và **thay** store mặc định, bạn có thể vô tình bỏ CA Capella đã được SDK tin cậy. **Đừng thêm custom SSL bundle khi không cần**; trước tiên thử `couchbases://` với SDK version tương thích, sau đó mới cấu hình CA riêng theo lỗi được quan sát.
+If you configure custom trust material that **replaces** the default store, you might accidentally drop the Capella CA already trusted by the SDK. **Do not add a custom SSL bundle unnecessarily**; test `couchbases://` with a compatible SDK version first, and only configure a custom CA based on observed errors.
 
-Nguồn: [Java SDK — Managing Connections / Secure Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html), [Capella — Root Certificates](https://docs.couchbase.com/cloud/security/security-certificates.html).
+Source: [Java SDK — Managing Connections / Secure Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html), [Capella — Root Certificates](https://docs.couchbase.com/cloud/security/security-certificates.html).
 
-### 6.2. Self-managed Enterprise: CA riêng hoặc JVM truststore
+### 6.2. Self-Managed Enterprise: Custom CA or JVM Truststore
 
-Khi Server dùng certificate do **CA được JVM tin cậy** ký, Couchbase Java SDK **3.4+** có thể xác minh thông qua JVM truststore mà không cần khai báo `securityConfig` riêng. Với CA nội bộ/self-signed chưa được JVM tin, bạn cần **xác minh nguồn CA certificate** và cấp trust đúng cách. Có thể:
+When the Server uses a certificate signed by a **CA trusted by the JVM**, Couchbase Java SDK **3.4+** can verify it via the JVM truststore without custom `securityConfig`. For internal/self-signed CAs not trusted by the JVM, you must **verify the CA certificate source** and supply trust properly. Options include:
 
-1. Đưa CA vào JVM truststore theo quy trình platform, hoặc
-2. Cấu hình SSL bundle/trust riêng cho kết nối Couchbase, hoặc
-3. Customizer của Java SDK để chỉ định trust certificate/manager theo version.
+1. Adding the CA to the JVM truststore via platform procedures, or
+2. Configuring a dedicated SSL bundle/trust for Couchbase connections, or
+3. Using a Java SDK customizer to specify trust certificates/managers per version.
 
-**Không copy khóa riêng của Server sang client.** Ứng dụng chỉ cần public **CA trust anchor** và credential của chính nó (password hoặc client certificate+private key, nếu Server yêu cầu).
+**Never copy the Server's private key to the client.** The application only needs the public **CA trust anchor** and its own credentials (password or client certificate + private key, if required by Server).
 
-Khi kết nối bằng hostname `cb.internal.example`, certificate phải hợp lệ với hostname/SAN mà SDK kiểm tra. Trust một CA không sửa được lỗi **hostname mismatch**. Trong Docker/NAT, SDK có thể khám phá thêm node names; tất cả địa chỉ được client dùng phải tương thích network và certificate để tránh chỉ một node bị TLS error.
+When connecting via hostname `cb.internal.example`, the certificate must match the hostname/SAN checked by the SDK. Trusting a CA does not fix a **hostname mismatch**. Under Docker/NAT, the SDK may discover additional node names; all client-facing addresses must align with both networking and certificates so no single node fails TLS.
 
-## 7. Cách cấu hình SSL bundle trong Spring Boot
+## 7. Configuring SSL Bundles in Spring Boot
 
-Spring Boot hỗ trợ **SSL bundles** cho nhiều client connections, gồm Couchbase trong các phiên bản có property `spring.couchbase.env.ssl.bundle`. Chỉ áp dụng khi phiên bản Spring Boot và Couchbase Java SDK của dự án hỗ trợ các property tương ứng.
+Spring Boot supports **SSL bundles** for multiple client connections, including Couchbase in versions supporting `spring.couchbase.env.ssl.bundle`. Use only when your project's Spring Boot and Couchbase Java SDK versions support these properties.
 
-### 7.1. Dùng PEM CA certificate cho Couchbase Server tự quản lý
+### 7.1. Using a PEM CA Certificate for Self-Managed Couchbase Server
 
-Giả sử platform đã mount file **CA công khai nhưng đã xác minh nguồn** vào `/etc/certs/couchbase/ca.pem`; tách khỏi file chứa username/password:
+Suppose the platform mounted a **public, source-verified CA file** at `/etc/certs/couchbase/ca.pem`, separate from username/password files:
 
 ```yaml
-# Cấu hình TLS cho Couchbase Server Enterprise có CA riêng.
+# TLS configuration for Couchbase Server Enterprise with a custom CA.
 spring:
   couchbase:
     connection-string: ${CB_CONNECTION_STRING}
@@ -415,13 +415,13 @@ spring:
       bucket-name: ${CB_BUCKET_NAME}
 ```
 
-Trong môi trường này, `CB_CONNECTION_STRING` phải trỏ đến một cluster **thực sự đã cấu hình TLS**, ví dụ `couchbases://cb.internal.example`. PEM truststore chỉ xác định server nào đáng tin, **không** là client certificate và **không** thay thế `CB_APP_USERNAME`/`CB_APP_PASSWORD`. Nếu team dùng Capella với CA tiêu chuẩn, **không cần tự thêm** phần bundle này.
+In this environment, `CB_CONNECTION_STRING` must point to a cluster **actually configured for TLS**, such as `couchbases://cb.internal.example`. A PEM truststore only specifies which server is trusted; it is **not** a client certificate and does **not** replace `CB_APP_USERNAME`/`CB_APP_PASSWORD`. If using Capella with the standard CA, **do not add** this bundle block yourself.
 
-**Nếu hệ thống đã có `spring.couchbase.env.ssl.enabled: false` từ profile khác**, phải xóa override mâu thuẫn. Ưu tiên scheme `couchbases://` là biểu thị TLS rõ ràng theo Java SDK. Không dùng `http://`/`https://` thay cho Couchbase connection string.
+**If another profile sets `spring.couchbase.env.ssl.enabled: false`**, remove the conflicting override. Prefer the `couchbases://` scheme as the explicit TLS indicator per the Java SDK. Never use `http://`/`https://` as a Couchbase connection string.
 
-### 7.2. Dùng PKCS12/JKS truststore khi tổ chức yêu cầu
+### 7.2. Using a PKCS12/JKS Truststore When Required by Organization Policy
 
-Giả sử platform đã tạo truststore chứa CA đúng và đặt dưới volume:
+Suppose the platform created a truststore containing the valid CA on a mounted volume:
 
 ```yaml
 spring:
@@ -446,29 +446,29 @@ spring:
       bucket-name: ${CB_BUCKET_NAME}
 ```
 
-`CB_TRUSTSTORE_PASSWORD` là **mật khẩu mở truststore**, khác với `CB_APP_PASSWORD` để xác thực Couchbase. Không tái sử dụng mật khẩu giữa các loại bí mật. Nếu truststore không cần password theo định dạng/cấu hình thực tế, không bịa một mật khẩu trong source; đối chiếu SSL bundle documentation.
+`CB_TRUSTSTORE_PASSWORD` is the **password to open the truststore**, distinct from `CB_APP_PASSWORD` used to authenticate to Couchbase. Never reuse passwords across secret types. If the truststore does not require a password in your actual format/setup, do not invent a dummy password in source; consult the SSL bundle documentation.
 
-**Lưu ý cấu hình:** Các ví dụ PEM và JKS ở trên là **hai phương án thay thế**, không khai báo hai bundle trùng tên trong cùng ứng dụng rồi để precedence tự quyết định. Khi dùng SSL bundle, kiểm tra certificate chain, hostname, quyền đọc file và version Boot. Trường hợp có **nhiều CA trong thời gian rotation**, hãy thiết kế truststore/bundle chứa đúng tập CA được phê duyệt, tránh chỉ pin một leaf certificate sắp hết hạn.
+**Config note:** The PEM and JKS examples above are **two mutually exclusive alternatives**; do not declare two bundles with the same name in one app and leave precedence to chance. When using SSL bundles, verify certificate chains, hostnames, file read permissions, and Boot version. During **multi-CA rotation overlaps**, build the truststore/bundle with the approved set of CAs rather than pinning a single soon-to-expire leaf certificate.
 
-Nguồn: [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html), [Spring Boot — Couchbase SSL Bundles](https://docs.spring.io/spring-boot/reference/data/nosql.html).
+Source: [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html), [Spring Boot — Couchbase SSL Bundles](https://docs.spring.io/spring-boot/reference/data/nosql.html).
 
-## 8. Chỉ dùng client certificate/private key khi Server yêu cầu
+## 8. Use Client Certificate/Private Key Only When Required by Server
 
-Couchbase Server hỗ trợ **X.509 client-certificate authentication** khi được cấu hình phù hợp. Đây là chế độ mà **client chứng minh danh tính bằng certificate + private key**, ngoài việc client xác minh server. Nó khác với TLS thông thường dùng username/password:
+Couchbase Server supports **X.509 client-certificate authentication** when properly configured. In this mode, the **client proves its identity using a certificate + private key**, in addition to verifying the server. This differs from standard TLS with username/password:
 
-| Chế độ | App xác minh server bằng | Server xác thực app bằng |
+| Mode | App Verifies Server With | Server Authenticates App With |
 | --- | --- | --- |
-| TLS thông thường + password | Server certificate/CA trust | Username/password |
-| TLS + client certificate authentication | Server certificate/CA trust | Certificate có định danh được Server map tới user/RBAC + proof of private key |
+| Standard TLS + password | Server certificate/CA trust | Username/password |
+| TLS + client certificate authentication | Server certificate/CA trust | Certificate whose identity Server maps to user/RBAC + proof of private key |
 
-Đừng "bật mTLS" chỉ bằng cách gửi certificate bất kỳ; Server phải tin CA ký client certificate, có cơ chế ánh xạ identity từ certificate và cấp RBAC phù hợp. Mật khẩu Couchbase và private key client là **hai phương thức authentication khác nhau**, không mặc định phải cấu hình đồng thời.
+Do not try to "enable mTLS" just by sending an arbitrary certificate; the Server must trust the CA signing the client certificate, map an identity from the certificate, and assign matching RBAC. Couchbase passwords and client private keys are **two distinct authentication methods**, not normally configured simultaneously.
 
-### 8.1. PEM certificate authentication (một cấu hình thay thế)
+### 8.1. PEM Certificate Authentication (An Alternative Configuration)
 
-Spring Boot hỗ trợ các property PEM authentication khi Server và ứng dụng đã chủ động cấu hình phương án này:
+Spring Boot supports PEM authentication properties when both Server and app actively adopt this mechanism:
 
 ```yaml
-# Chỉ dùng nếu server đã được cấu hình xác thực bằng client certificate.
+# Use only if the server is configured for client-certificate authentication.
 spring:
   couchbase:
     connection-string: ${CB_CONNECTION_STRING}
@@ -491,11 +491,11 @@ spring:
       bucket-name: ${CB_BUCKET_NAME}
 ```
 
-**Không thêm `spring.couchbase.username/password` vào cùng ví dụ** khi mục tiêu là xác thực bằng PEM client certificate. `client.key` là secret và phải được mount với quyền tối thiểu; `client.crt` là certificate public nhưng vẫn là định danh cần quản trị. Ví dụ này dành cho **Couchbase Server self-managed đã được bật client-certificate auth**, không áp dụng mặc định cho Capella cluster access credentials.
+**Do not add `spring.couchbase.username/password` to the same example** when authenticating via PEM client certificates. `client.key` is a secret and must be mounted with minimal permissions; `client.crt` is a public certificate yet still an identity to govern. This example applies to **self-managed Couchbase Server with client-certificate auth enabled**, not by default to Capella cluster access credentials.
 
-### 8.2. JKS/PKCS12 chứa client identity
+### 8.2. JKS/PKCS12 Containing Client Identity
 
-Nếu đội platform cấp **keystore có client certificate và private key**, Spring Boot cũng có các property:
+If the platform team supplies a **keystore holding the client certificate and private key**, Spring Boot provides:
 
 ```yaml
 spring:
@@ -513,127 +513,127 @@ spring:
       bucket-name: ${CB_BUCKET_NAME}
 ```
 
-Nếu Server CA không nằm trong JVM truststore, cần thêm **truststore/SSL bundle** như mục 7.2; keystore **client identity** không tự đồng nghĩa với **trusted CA**. Keystore password là secret riêng. Cần xác minh định dạng PKCS12/JKS và alias theo version Boot/SDK trước triển khai.
+If the Server CA is not in the JVM truststore, also add a **truststore/SSL bundle** as in Section 7.2; a **client identity** keystore does not imply a **trusted CA**. Keystore passwords are separate secrets. Verify PKCS12/JKS format and alias compatibility with your Boot/SDK version before deploying.
 
-### 8.3. Cấm những cách "sửa" TLS không an toàn
+### 8.3. Forbidden Unsafe TLS "Fixes"
 
-- Không vô hiệu hóa certificate validation, hostname verification hoặc dùng một `trust-all TrustManager`.
-- Không chuyển từ `couchbases://` sang `couchbase://` chỉ vì bắt gặp `SSLHandshakeException`.
-- Không đưa Server private key hoặc CA private signing key vào application image/secret volume.
-- Không hardcode nội dung `-----BEGIN PRIVATE KEY-----` trong mã nguồn, ticket hoặc log.
-- Không chấp nhận certificate có hostname không khớp DNS chỉ bằng cách gọi IP khác không nằm trong SAN.
-- Không nhầm TLS certificate hết hạn với password/user bị từ chối; xem exception chain, cert validity và network.
+- Never disable certificate validation, hostname verification, or install a `trust-all TrustManager`.
+- Never switch from `couchbases://` to `couchbase://` just because `SSLHandshakeException` occurred.
+- Never place the Server private key or CA private signing key inside an application image or secret volume.
+- Never hardcode `-----BEGIN PRIVATE KEY-----` contents in source code, tickets, or logs.
+- Never work around a DNS-mismatched certificate by calling another IP absent from SANs.
+- Never confuse an expired TLS certificate with a rejected password/user; inspect exception chains, cert validity, and networking.
 
-Nguồn: [Couchbase Java SDK — Authentication](https://docs.couchbase.com/java-sdk/current/howtos/sdk-authentication.html), [Couchbase Server — Configure Client Certificates](https://docs.couchbase.com/server/current/manage/manage-security/configure-client-certificates.html), [Spring Boot — Couchbase](https://docs.spring.io/spring-boot/reference/data/nosql.html).
+Source: [Couchbase Java SDK — Authentication](https://docs.couchbase.com/java-sdk/current/howtos/sdk-authentication.html), [Couchbase Server — Configure Client Certificates](https://docs.couchbase.com/server/current/manage/manage-security/configure-client-certificates.html), [Spring Boot — Couchbase](https://docs.spring.io/spring-boot/reference/data/nosql.html).
 
-## 9. Phân tách bí mật theo vai trò và môi trường
+## 9. Separating Secrets by Role and Environment
 
-Thiết kế least privilege cho các danh tính:
+Least-privilege design for each identity:
 
-| Account/secret | Nơi được phép tồn tại | Quyền trong Couchbase | Không nên có |
+| Account/Secret | Where It May Exist | Permissions in Couchbase | Should Not Have |
 | --- | --- | --- | --- |
-| `orders-api-local` | Máy dev/lab secret store | Chỉ các KV/SQL++ operations cần cho `training.commerce.orders` | Full Admin trong app |
-| `orders-api-staging` | Staging secret namespace | App data permissions trên bucket staging | Prod bucket hoặc credentials |
-| `orders-api-prod` | Production vault và pods runtime được phép | KV Data Reader/Writer, Query Select khi cần, đúng collection | User Admin, Manage Index, Bucket Admin |
-| `orders-migrator-prod` | Migration job có approval | Schema/index DDL trên resource được duyệt | Mount thường trực vào API pods |
-| `security-operator` | System quản trị danh tính có audit | Quản lý users/roles theo nhiệm vụ | Dùng như password fallback của API |
-| `client-key-orders-prod` | Secret store/HSM, workload TLS auth tương ứng | Chỉ danh tính X.509 của service này | Chia sẻ private key giữa nhiều service/cluster |
+| `orders-api-local` | Dev machine/lab secret store | Only KV/SQL++ operations needed for `training.commerce.orders` | Full Admin in app |
+| `orders-api-staging` | Staging secret namespace | App data permissions on staging bucket | Prod bucket or credentials |
+| `orders-api-prod` | Production vault and authorized runtime pods | KV Data Reader/Writer, Query Select when needed, exact collection | User Admin, Manage Index, Bucket Admin |
+| `orders-migrator-prod` | Approved migration job | Schema/index DDL on approved resources | Persistent mount in API pods |
+| `security-operator` | Audited identity management system | Manage users/roles per assigned duties | Used as API fallback password |
+| `client-key-orders-prod` | Secret store/HSM, matching TLS-auth workload | Only this service's X.509 identity | Sharing private key across services/clusters |
 
-**Cấp quyền DB là bước khác với lưu trữ secret**. Secret manager có thể cấp một password đúng, nhưng user vẫn cần RBAC đúng thao tác và collection. Trên Enterprise/Capella, tách `data_reader`/`data_writer` (KV) khỏi `query_select` (SQL++); index provisioning cần quyền khác. Community Edition có tập role hạn chế, không dùng admin như workaround cho ứng dụng production.
+**Granting DB permissions is distinct from storing secrets.** A secret manager can issue a valid password, yet the user still needs RBAC for the exact operations and collections. On Enterprise/Capella, separate `data_reader`/`data_writer` (KV) from `query_select` (SQL++); index provisioning requires separate roles. Community Edition has a restricted role set; never use admin as a production workaround.
 
-### 9.1. Tại sao `_class` và metadata không phải secret?
+### 9.1. Why Aren't `_class` and Metadata Secrets?
 
-Spring Data Couchbase có thể ghi metadata loại entity (`_class`), document ID, CAS/`@Version` và expiry. Chúng **không phải password hay TLS certificate**; nhưng document body và metadata có thể chứa PII, session tokens hoặc thông tin nghiệp vụ nhạy cảm. Đừng dump raw JSON chỉ để debug secret config. Trong session collection, token/refresh token nếu được lưu là **dữ liệu bí mật cần bảo vệ**; TTL không thay mã hóa/authorization và không ngăn đọc trước khi hết hạn.
+Spring Data Couchbase may write entity type metadata (`_class`), document IDs, CAS/`@Version`, and expiry. These are **not passwords or TLS certificates**; however, document bodies and metadata can contain PII, session tokens, or sensitive business fields. Never dump raw JSON just to debug secret config. In a sessions collection, stored tokens/refresh tokens are **sensitive data requiring protection**; TTL does not replace encryption/authorization and does not prevent reads before expiration.
 
-### 9.2. Connection không tạo ra quyền nâng cao
+### 9.2. Connecting Does Not Grant Elevated Privileges
 
-Kết nối thành công với `couchbases://` không chứng minh user có thể chạy `findByStatus`, `@Query`, mutation với CAS, transaction hoặc SQL++ query qua Index Service. TLS xác minh Server và bảo vệ giao tiếp; RBAC quyết định operation được phép; index, consistency và topology quyết định đúng semantics/performance.
+Connecting successfully over `couchbases://` does not prove a user can run `findByStatus`, `@Query`, CAS mutations, transactions, or SQL++ queries via the Index Service. TLS verifies the Server and protects transport; RBAC governs allowed operations; indexes, consistency, and topology determine correctness and performance.
 
-## 10. Xoay password mà không dùng chung tài khoản Administrator
+## 10. Rotating Passwords Without Sharing the Administrator Account
 
-Đổi password trên cluster là **một thay đổi phân phối secret**. Người vận hành phải biết **ai đang dùng secret cũ** và liệu client có cần tạo lại connection. Chỉ sửa một biến môi trường ở deployment không bảo đảm mọi Java SDK `Cluster` đang sống sẽ tự authenticate bằng giá trị mới.
+Changing a password on a cluster is a **secret distribution change**. Operators must know **who is using the old secret** and whether clients must recreate connections. Merely editing an environment variable in a deployment does not guarantee every live Java SDK `Cluster` automatically re-authenticates with the new value.
 
-### 10.1. Mô hình hai credentials A → B
+### 10.1. Two-Credential A → B Model
 
-Khi môi trường cho phép tạo hai account/credential ứng dụng với quyền tương đương:
+When the environment allows creating two application accounts/credentials with equivalent roles:
 
 ```mermaid
 flowchart LR
-    A["A: credential hiện hữu"]
-    B["Provision B: secret mới và RBAC hẹp"]
-    V["Canary kiểm chứng KV/SQL++ và DENY admin"]
-    D["Rollout workloads sang B"]
-    I["Inventory consumers còn dùng A"]
-    R["Thu hồi A + audit"]
+    A["A: existing credential"]
+    B["Provision B: new secret and narrow RBAC"]
+    V["Canary verifies KV/SQL++ and DENY admin"]
+    D["Roll out workloads to B"]
+    I["Inventory consumers still on A"]
+    R["Revoke A + audit"]
     A --> B --> V --> D --> I --> R
 ```
 
-**Quy trình có kiểm soát:**
+**Controlled procedure:**
 
-1. **Lập danh sách consumers của A:** API pods, batch jobs, cronjobs, CI jobs, automation và môi trường nào có thể đang sử dụng cùng credential. Ghi owner, TTL và đầu mối liên hệ.
-2. **Tạo B:** secret ngẫu nhiên mạnh, không reuse password; cấp role giới hạn ở đúng bucket/scope/collection như yêu cầu hiện tại. Nếu A đang có role quá rộng, thiết kế B với quyền **thật sự cần**, không copy nguyên quyền admin vô điều kiện.
-3. **Cấp secret B** trong vault/secret manager cho workload được phép. Không gửi giá trị qua chat hoặc shell history. Có thể dùng version/alias secret để điều phối việc rollout.
-4. **Canary:** khởi động một instance với B; thử `get(id)`, SQL++ `SELECT` khi cần và negative test trên collection khác. Không ghi document production chỉ để test secret.
-5. **Rollout:** thay secret reference hoặc deployment revision, khởi động lại connection/process theo cơ chế đã thử nghiệm; quan sát authentication failures, latency, error rate và readiness.
-6. **Kiểm tra mọi consumer:** đừng thu hồi A chỉ vì 12 API pods đã chuyển, trong khi job chạy hằng tuần còn dùng A.
-7. **Revoke/Delete A:** khi không còn consumer hợp lệ hoặc theo quyết định ứng phó sự cố; xác minh A không authenticate được, B vẫn hoạt động và lưu audit.
+1. **Inventory consumers of A:** API pods, batch jobs, cronjobs, CI jobs, automations, and any environment that might use the same credential. Record owners, TTL, and contacts.
+2. **Create B:** strong random secret, never reusing passwords; grant narrow roles on the exact bucket/scope/collection currently required. If A had overly broad roles, design B with **only what is genuinely needed**, never blindly copying admin privileges.
+3. **Provision secret B** in vault/secret manager for authorized workloads. Never send values over chat or shell history. Secret versions/aliases can help coordinate rollouts.
+4. **Canary:** start one instance with B; verify `get(id)`, SQL++ `SELECT` if needed, and negative tests on another collection. Never write production documents merely to test a secret.
+5. **Rollout:** update secret references or deployment revisions, restart connections/processes via the tested mechanism; monitor authentication failures, latency, error rates, and readiness.
+6. **Verify all consumers:** never revoke A just because 12 API pods migrated while a weekly job still relies on A.
+7. **Revoke/Delete A:** once no legitimate consumer remains or per incident response; verify A fails authentication while B keeps working, and record audit evidence.
 
-**Khi không thể có hai credentials cùng lúc:** lập kế hoạch password change trực tiếp, phối hợp rollout và dự đoán khoảng gián đoạn. Với **Capella**, thay password Cluster Access Credentials yêu cầu **cập nhật ứng dụng** dùng secret mới; xóa credential có thể làm ứng dụng ngừng hoạt động. Đừng khẳng định zero downtime nếu chưa có canary, rollback và cơ chế phối hợp phía client.
+**When two concurrent credentials are not possible:** plan a direct password change, coordinate rollout, and anticipate brief disruption. For **Capella**, changing Cluster Access Credential passwords requires **updating applications** to the new secret; deleting a credential can stop running apps. Never promise zero downtime without canary testing, rollback, and client-side coordination.
 
-### 10.2. Rotation trong secret manager có đồng nghĩa connection tự cập nhật?
+### 10.2. Does Rotating in a Secret Manager Auto-Update Connections?
 
-Không. Một secret được rotate trong Vault/Cloud Secret Manager/Kubernetes Secret **không tự buộc** Couchbase Java SDK đang mở kết nối đọc lại password. Tương tự, một Spring Boot `@ConfigurationProperties` bind lúc startup có thể giữ giá trị ban đầu. Cần kiểm tra thực tế cách:
+No. Rotating a secret in Vault, Cloud Secret Manager, or a Kubernetes Secret **does not automatically force** an already-connected Couchbase Java SDK to re-read the password. Likewise, Spring Boot `@ConfigurationProperties` bound at startup may retain initial values. Verify in practice how:
 
-- Secret volume/env được cập nhật hay tạo một deployment revision mới.
-- Application đọc lại giá trị ở thời điểm nào.
-- `Cluster`/SDK connection pool được tái xác thực, tái tạo hoặc restart theo lifecycle nào.
-- Quá trình chuyển đổi có ảnh hưởng background workers và in-flight requests/transactions hay không.
+- Secret volumes/env vars update or trigger a new deployment revision.
+- The application re-reads values and when.
+- `Cluster`/SDK connection pools re-authenticate, recreate, or restart across their lifecycle.
+- Transitions affect background workers and in-flight requests/transactions.
 
-Không tự tạo `Cluster.connect(...)` cho **mỗi request** nhằm "luôn lấy mật khẩu mới": điều đó phá lợi ích connection pooling và có thể tăng tải/timeout. Thay thế theo **rollout có kiểm soát** là hướng an toàn thường gặp.
+Never call `Cluster.connect(...)` per **request** just to "always grab the latest password": that destroys connection pooling and causes load/timeouts. A **controlled rollout** is the standard safe approach.
 
-### 10.3. Credential động và thời hạn ngắn
+### 10.3. Dynamic Short-Lived Credentials
 
-Một số tổ chức dùng **Vault** hoặc secret provider hỗ trợ cấp credential động có TTL. Couchbase Capella có tài liệu về tích hợp **HashiCorp Vault** để quản lý credentials và có thể tạo credential ngắn hạn. Nếu áp dụng:
+Some organizations use **Vault** or secret providers supporting dynamic TTL-bound credentials. Couchbase Capella documents **HashiCorp Vault** integration for managing credentials and generating short-lived credentials. If used:
 
-- Phân biệt **TTL của database credential** với **TTL của document Couchbase**; chúng hoàn toàn khác nhau.
-- Thiết kế renew/revoke của secret lease và thời gian cập nhật client.
-- Không để một transaction dài vượt thời hạn credential mà không có kế hoạch recovery.
-- Chỉ cấp Vault policy cho đúng service identity và cluster, không đưa Vault root token vào container.
+- Distinguish **database credential TTL** from **Couchbase document TTL**; they are completely different.
+- Design secret lease renew/revoke and client refresh timing.
+- Never allow a long-running transaction to outlive credential expiration without recovery handling.
+- Scope Vault policies strictly to the exact service identity and cluster; never put a Vault root token in a container.
 
-Nguồn: [Capella — Manage Cluster Access Credentials](https://docs.couchbase.com/cloud/clusters/manage-database-users.html), [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
+Source: [Capella — Manage Cluster Access Credentials](https://docs.couchbase.com/cloud/clusters/manage-database-users.html), [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
 
-## 11. Xoay certificate và trust chain
+## 11. Rotating Certificates and Trust Chains
 
-Certificate có **notBefore/notAfter**, issuer, chain, key usage, SAN/hostname và fingerprint. Khi CA hoặc Server certificate thay đổi, client có thể ngừng kết nối nếu truststore chưa cập nhật, dù username/password vẫn đúng. Phải lập kế hoạch trước khi certificate hết hạn hoặc sau khi nghi ngờ khóa riêng bị xâm nhập.
+Certificates carry **notBefore/notAfter**, issuer, chain, key usage, SAN/hostname, and fingerprint. When a CA or Server certificate changes, clients can fail to connect if truststores are stale, even with valid usernames/passwords. Plan rotation before expiration or whenever private key compromise is suspected.
 
-### 11.1. Thứ tự xử lý khi đổi CA
+### 11.1. Order of Operations When Changing a CA
 
-Nếu tổ chức **chủ động đổi CA** cho Couchbase Server self-managed, một quy trình có thể là:
+If an organization **proactively rotates a CA** for self-managed Couchbase Server, a standard sequence is:
 
-1. **Inventory** các node, hostname/SAN, certificate chains, ứng dụng kết nối, truststores và JVM versions; xác minh CA mới được phê duyệt.
-2. **Chuẩn bị trust ở client** chứa **CA cũ + CA mới** trong giai đoạn overlap, nếu chính sách và công nghệ cho phép. Rollout client trỏ tới truststore mới trước khi Server cắt sang certificate chỉ ký bởi CA mới.
-3. **Cập nhật Server/node certificates** theo trình tự được Couchbase hỗ trợ; xác minh node-to-node trust, DNS/SAN, cổng TLS và trạng thái cluster.
-4. **Thử app canary:** TLS handshake, KV read, SQL++ SELECT, các node/port thực được SDK truy cập. Không chỉ thử Web Console HTTPS.
-5. **Quan sát và rollout** toàn bộ workloads, including batch/cron và các môi trường chạy Java JDK/truststore riêng.
-6. **Gỡ CA cũ** khỏi truststores khi chắc không còn chứng chỉ hợp lệ phụ thuộc vào nó và thời hạn rollback đã kết thúc. Ghi lại ngày hết hạn, fingerprint, owner và change record.
+1. **Inventory** nodes, hostnames/SANs, certificate chains, client apps, truststores, and JVM versions; verify the new CA is approved.
+2. **Prepare client trust** containing **old CA + new CA** during the overlap window, if policy and tooling allow. Roll out clients pointing to the updated truststore before the Server switches to certificates signed solely by the new CA.
+3. **Update Server/node certificates** following Couchbase's supported sequence; verify node-to-node trust, DNS/SANs, TLS ports, and cluster health.
+4. **Canary test apps:** TLS handshake, KV read, SQL++ SELECT, and actual nodes/ports reached by the SDK—not just Web Console HTTPS.
+5. **Monitor and roll out** all workloads, including batch/cron jobs and environments running custom Java JDKs/truststores.
+6. **Remove the old CA** from truststores once no valid cert relies on it and the rollback window closes. Record expiry dates, fingerprints, owners, and change tickets.
 
-**Nếu private key hoặc CA đã bị lộ:** quy trình khác rotation thông thường; có thể phải **thu hồi trust ngay**, phát hành keypair/certificate mới và chấp nhận gián đoạn nhằm hạn chế nguy cơ. Không kéo dài overlap với một CA đã bị xâm nhập chỉ để tránh downtime.
+**If a private key or CA is compromised:** the workflow differs from routine rotation; you may have to **revoke trust immediately**, issue new keypairs/certificates, and accept downtime to contain risk. Never prolong an overlap with a compromised CA just to avoid downtime.
 
-### 11.2. Xoay client certificate/private key
+### 11.2. Rotating Client Certificates / Private Keys
 
-Với xác thực bằng client X.509:
+For X.509 client authentication:
 
-- Tạo **keypair mới** trong secret manager/HSM; không reuse private key cũ.
-- Cấp client certificate mới với identity/issuer/extension mà Couchbase Server đã cấu hình tin cậy và map đến user có RBAC đúng.
-- Đưa `client.crt` và `client.key` phiên bản mới tới canary; kiểm tra server trust client identity trước khi rollout.
-- Khi tất cả workload dùng key mới, vô hiệu hóa/thu hồi key và certificate cũ theo chính sách certificate management.
-- Đảm bảo files private key có quyền đọc tối thiểu và không xuất hiện trong Docker image, configmaps, logs, snapshots công khai.
+- Generate a **new keypair** in the secret manager/HSM; never reuse the old private key.
+- Issue a new client certificate with the identity/issuer/extensions configured as trusted on Couchbase Server and mapped to a user with matching RBAC.
+- Deploy new `client.crt` and `client.key` to canary; verify the server trusts the client identity before full rollout.
+- Once all workloads use the new key, disable/revoke the old key and certificate per certificate management policy.
+- Ensure private key files have minimal read permissions and never appear in Docker images, configmaps, logs, or public snapshots.
 
-**Không trộn nhầm:** `client.key` không phải `ca.pem` và không được đưa vào `truststore.certificate`. Nếu chỉ cần TLS + password, **không phải** tự tạo client cert/key cho mọi service.
+**Do not mix them up:** `client.key` is not `ca.pem` and must never go into `truststore.certificate`. If you only need TLS + password, **do not** generate client certs/keys for every service unnecessarily.
 
-### 11.3. Lệnh kiểm tra thông tin CA public, không in private key
+### 11.3. Inspecting Public CA Info Without Printing Private Keys
 
-Nếu có `openssl` và một public CA certificate được cấp theo đường tin cậy:
+With `openssl` and a public CA certificate delivered via a trusted channel:
 
 ```bash
 openssl x509 \
@@ -641,32 +641,32 @@ openssl x509 \
   -noout -subject -issuer -dates -fingerprint -sha256
 ```
 
-Lệnh này chỉ in **metadata của public certificate**. So sánh SHA-256 fingerprint với giá trị được phê duyệt qua **kênh độc lập** (platform/security team). Một fingerprint tự tính từ file tải về **không chứng minh** file ấy là CA thật nếu chưa có nguồn đối chiếu đáng tin.
+This command prints only **public certificate metadata**. Compare the SHA-256 fingerprint against the approved value via an **independent channel** (platform/security team). Computing a fingerprint from a downloaded file alone **does not prove** the file is the genuine CA without a trusted reference to compare against.
 
-**Đừng dùng `openssl rsa -text` hoặc in private key** để debug trên log/ticket; làm vậy có thể lộ khóa riêng. Certificate chain phải được xác minh trong TLS handshake thực tế với hostname, truststore và SDK đang dùng. Cần cảnh báo hết hạn trước khi thời điểm `notAfter` tới.
+**Never run `openssl rsa -text` or print private keys** to debug in logs/tickets; doing so exposes the private key. Certificate chains must be verified in real TLS handshakes against the hostname, truststore, and SDK in use. Set expiration alerts well ahead of `notAfter`.
 
-Nguồn: [Couchbase Server — Configure Server Certificates](https://docs.couchbase.com/server/current/manage/manage-security/configure-server-certificates.html), [Certificate Management API](https://docs.couchbase.com/server/current/rest-api/rest-certificate-management.html), [Couchbase Server — Certificates](https://docs.couchbase.com/server/current/learn/security/certificates.html).
+Source: [Couchbase Server — Configure Server Certificates](https://docs.couchbase.com/server/current/manage/manage-security/configure-server-certificates.html), [Certificate Management API](https://docs.couchbase.com/server/current/rest-api/rest-certificate-management.html), [Couchbase Server — Certificates](https://docs.couchbase.com/server/current/learn/security/certificates.html).
 
-## 12. Test kết nối bằng credential thật nhưng không in secret
+## 12. Testing Connectivity with Real Credentials Without Printing Secrets
 
-Một bài kiểm tra cấu hình bí mật phải xác nhận rằng **Spring Boot thực sự đọc được secret và Java SDK sử dụng chúng**, không phải chỉ có biến môi trường. Đồng thời phép thử nên **read-only** và không làm lộ tên, dữ liệu hoặc password.
+A secret-configuration test must confirm that **Spring Boot actually reads the secrets and the Java SDK uses them**, not merely that environment variables exist. At the same time, the probe should be **read-only** and avoid exposing names, data, or passwords.
 
-### 12.1. Xác minh môi trường trước khi tạo connection
+### 12.1. Pre-Connection Environment Checks
 
-Kiểm tra:
+Verify:
 
-- Application profile đang bật là `local`, `test`, `staging` hoặc `prod` đúng deployment contract.
-- Biến/secret volume tồn tại, permission đủ đọc, không mount nhầm namespace/cluster.
-- `CB_APP_USERNAME` **không phải Administrator**; bí mật provisioning/admin không được đưa vào runtime.
-- Capella dùng `couchbases://` và đúng hostname từ Console; private/public endpoint và egress IP policy đúng.
-- Nếu cấu hình CA riêng, file path/tên bundle khớp nhau, certificate còn hạn và có thể được tin cậy.
-- Bucket/scope/collection được provision, RBAC data/query phù hợp; index online khi dùng derived query.
+- The active Spring profile is `local`, `test`, `staging`, or `prod` matching the deployment contract.
+- Variables/secret volumes exist with read permissions and are not mounted from the wrong namespace/cluster.
+- `CB_APP_USERNAME` is **not Administrator**; provisioning/admin secrets are absent from runtime.
+- Capella uses `couchbases://` and the exact hostname from Console; private/public endpoints and egress IP policies match.
+- If using a custom CA, file paths/bundle names match, certificates are unexpired, and trust works.
+- Bucket/scope/collection are provisioned with matching data/query RBAC; indexes are online when using derived queries.
 
-**Không bao giờ log** `spring.couchbase.password`, `CB_APP_PASSWORD`, `CB_CLIENT_KEYSTORE_PASSWORD` hoặc nội dung raw secret files. Log chỉ kết quả kiểm tra **có/không**, loại môi trường đã được phê duyệt và mã lỗi đã redact.
+**Never log** `spring.couchbase.password`, `CB_APP_PASSWORD`, `CB_CLIENT_KEYSTORE_PASSWORD`, or raw secret file contents. Log only boolean **present/missing** checks, approved environment labels, and redacted error codes.
 
-### 12.2. Java SDK qua Spring Boot: KV read-only
+### 12.2. Java SDK via Spring Boot: Read-Only KV
 
-Ví dụ test dùng `@SpringBootTest` khi ứng dụng đã có starter Couchbase; thông tin `Cluster` được Spring Boot auto-configure. Fixture `order::demo-1001` phải tồn tại trong `training.commerce.orders` **trên môi trường lab/test dành riêng**.
+Example test using `@SpringBootTest` in an app with the Couchbase starter; `Cluster` is auto-configured by Spring Boot. Fixture `order::demo-1001` must exist in `training.commerce.orders` **in a dedicated lab/test environment**.
 
 ```java
 package com.example.orders;
@@ -694,7 +694,7 @@ class CouchbaseSecretConfigIT {
 
     @Test
     void canReadSeedWithoutLoggingCredentials() {
-        // Chỉ chạy trên bucket test được provision theo policy.
+        // Run only against a test bucket provisioned per policy.
         assertEquals("it_orders", bucketName);
         var bucket = cluster.bucket(bucketName);
         bucket.waitUntilReady(Duration.ofSeconds(30));
@@ -706,11 +706,11 @@ class CouchbaseSecretConfigIT {
 }
 ```
 
-**Quan trọng:** Test trên dùng `@ActiveProfiles("test")` và kỳ vọng bucket `it_orders` với fixture `order::it-1001`. Cần provision fixture trước; nếu test fail vì không có key, chưa đủ để kết luận mật khẩu sai. Cần xem cause thật (network, TLS, authentication, RBAC, seed). Không chuyển test sang production chỉ để "dễ có dữ liệu".
+**Important:** The test above activates `@ActiveProfiles("test")` and expects bucket `it_orders` with fixture `order::it-1001`. Provision fixtures beforehand; if the test fails due to a missing key, that alone does not prove the password is wrong. Check the true cause (network, TLS, authentication, RBAC, seed). Never point tests at production just to "have data available".
 
-### 12.3. SQL++ read-only để phân biệt role
+### 12.3. Read-Only SQL++ to Distinguish Roles
 
-Nếu account test có **Query Select** trên `it_orders.commerce.orders`, có thể thêm một test trong cùng class:
+If the test account has **Query Select** on `it_orders.commerce.orders`, you can add a test method to the same class:
 
 ```java
 @Test
@@ -729,183 +729,183 @@ void canQueryByIdWithoutRequiringAnIndex() {
 }
 ```
 
-Đây là **đoạn method** để thêm vào class `CouchbaseSecretConfigIT` đã có import `@Test` và `assertEquals`, không phải class độc lập. `USE KEYS` không cần secondary index, phù hợp tách **Query connectivity + authentication/authorization** khỏi tình trạng index. Nếu repo dùng `findByStatus`, cần thêm index/`EXPLAIN` và test query thực theo metadata Spring Data.
+This is a **method snippet** to add inside `CouchbaseSecretConfigIT` (which already imports `@Test` and `assertEquals`), not a standalone class. `USE KEYS` needs no secondary index, making it ideal for separating **Query connectivity + authentication/authorization** from index state. If repositories use `findByStatus`, also verify indexes/`EXPLAIN` and real queries against Spring Data metadata.
 
-**Kết quả PASS chỉ cho các thao tác đã test**: không chứng minh credential có quyền ghi, transaction metadata collection, client-certificate auth hoặc khả năng chịu lỗi. Với quyền hạn chế, cần negative test xác nhận account **không** thể truy cập collection khác và không quản trị index/user. Kiểm thử denial phải phân biệt 403 authorization với `DocumentNotFound`/timeout.
+**A PASS proves only the tested operations:** it does not prove write permissions, transaction metadata collections, client-certificate auth, or fault tolerance. For least privilege, add negative tests confirming the account **cannot** access other collections or manage indexes/users. Denial assertions must distinguish 403 authorization from `DocumentNotFound`/timeouts.
 
-### 12.4. Kiểm thử certificate rotation trên canary
+### 12.4. Testing Certificate Rotation on Canary
 
-Sau thay CA hoặc client certificate:
+After rotating a CA or client certificate:
 
-1. Canary load secret bundle version mới và khởi tạo connection.
-2. Kiểm tra TLS handshake thành công, certificate/SAN đúng tên miền được dùng.
-3. KV `get/exists` thành công trên fixture hợp lệ.
-4. SQL++ `SELECT ... USE KEYS` thành công nếu app có Query Select.
-5. Kiểm tra client không vô tình trust một CA ngoài danh sách được duyệt.
-6. Rollout cùng cơ chế cho app/batch jobs; chỉ gỡ CA/key cũ khi chính sách cho phép.
+1. Canary loads the new secret bundle version and initializes connections.
+2. Verify TLS handshake succeeds and certificate/SAN matches the target domain.
+3. KV `get/exists` succeeds on valid fixtures.
+4. SQL++ `SELECT ... USE KEYS` succeeds if the app has Query Select.
+5. Verify the client does not accidentally trust an unapproved CA.
+6. Roll out the same mechanism to app pods and batch jobs; remove the old CA/key only when policy allows.
 
-**Không dùng `curl -k`, `openssl s_client -verify 0` hoặc trust-all code làm tiêu chí PASS.** Chúng có thể khiến kết nối "thành công" bằng cách bỏ qua kiểm tra bạn đang cần chứng minh.
+**Never use `curl -k`, `openssl s_client -verify 0`, or trust-all code as PASS criteria.** They make connections "succeed" by skipping the very check you need to prove.
 
-## 13. Chẩn đoán sự cố secret, kết nối và chứng chỉ
+## 13. Troubleshooting Secret, Connection, and Certificate Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý đúng |
+| Symptom | Possible Cause | Proper Fix |
 | --- | --- | --- |
-| App không khởi động vì `CB_APP_PASSWORD` chưa có | Secret chưa được inject, profile sai, configtree path không tồn tại | Kiểm tra secret provider/mount và effective property **không in giá trị**; FAIL sớm thay vì thêm password mặc định |
-| Secret file tồn tại nhưng Spring báo missing password | Tên file không phải `spring.couchbase.password`, import path sai, precedence xung đột | Kiểm tra `spring.config.import`, filename, mountPath, profile và quyền đọc |
-| `AuthenticationFailureException` ngay sau rotation | App instance/batch job còn dùng A, B chưa provision/role sai | Inventory consumers, secret version và rollout; xác minh bằng canary credential mới |
-| Capella kết nối bằng `couchbase://` bị lỗi | Scheme không TLS hoặc endpoint không phù hợp | Dùng `couchbases://` do Capella Connect cung cấp |
-| `SSLHandshakeException` do certificate unknown | CA không nằm trong truststore, bundle không được load, certificate chain thiếu | Xác minh CA nguồn, mount/truststore/SSL bundle, server certificate chain |
-| TLS hostname mismatch | Kết nối bằng IP/alias không có trong SAN, Docker advertise hostname khác | Dùng DNS hostname phù hợp certificate và sửa topology/alternate addresses đúng thiết kế |
-| Certificate hết hạn | Server/client certificate vượt `notAfter` | Lập kế hoạch cấp certificate/keypair mới và rollout; không tắt validation |
-| Chuyển CA Server rồi client không kết nối | Client chưa trust CA mới hoặc đã gỡ CA cũ quá sớm | Chuẩn bị trust overlap theo policy, canary và rollout đúng thứ tự |
-| Java SDK có TLS nhưng `findByStatus` trả 403 | User không có Query Select, query truy cập collection khác | Kiểm tra RBAC/statement thực; TLS không cấp Query role |
-| KV hoạt động nhưng SQL++ timeout | Query Service/port 8093 hoặc 18093/network không đến được, hoặc Query Service quá tải | Kiểm tra service endpoints, firewall, topology; không suy password sai |
-| `DocumentNotFoundException` khi smoke test | Fixture sai ID, collection khác, TTL hết hạn | Kiểm tra seed bằng provisioner; không coi là lỗi certificate |
-| Đọc được secret trong `docker compose config` | Compose đã nội suy biến env, CI log quá rộng | Ngừng log cấu hình giải mã, rà soát quyền log, rotate nếu đã lộ |
-| Key bị lộ qua image hoặc Git | Secret nằm trong layer/history/revision | Revoke/rotate ngay, review truy cập; dọn nguồn/lịch sử theo quy trình |
-| Basic password auth và client certificate cùng cấu hình mâu thuẫn | Trộn hai mô hình authentication mà không xác định mode | Chọn phương thức Server hỗ trợ, cấu hình Boot phù hợp và test identity/RBAC |
-| CA truststore có nhưng Query node thứ hai lỗi | Node certificate/SAN/chain không đồng nhất, node address SDK khám phá khác | Kiểm tra tất cả service nodes, SAN/CA và endpoints thực; không chỉ test bootstrap |
-| Store password đúng nhưng app vẫn không đọc được file `.p12` | File permissions, path, định dạng/alias sai | Kiểm tra mount, process uid, format, truststore vs keystore và Boot version |
-| Transaction thất bại dù KV GET PASS | Chưa cấp quyền Query/ATR metadata, topology/durability không phù hợp | Tách lỗi quyền/tính năng, không tăng quyền Admin hay tắt TLS |
+| App fails to start because `CB_APP_PASSWORD` is missing | Secret not injected, wrong profile, missing configtree path | Inspect secret provider/mount and effective properties **without printing values**; FAIL fast rather than adding a default password |
+| Secret file exists yet Spring reports missing password | Filename is not `spring.couchbase.password`, wrong import path, precedence conflict | Check `spring.config.import`, filename, mountPath, profile, and read permissions |
+| `AuthenticationFailureException` right after rotation | App instance/batch job still on A, B not provisioned/wrong roles | Inventory consumers, secret versions, and rollout; verify canary with new credential |
+| Capella connection using `couchbase://` fails | Non-TLS scheme or invalid endpoint | Use `couchbases://` provided by Capella Connect |
+| `SSLHandshakeException` due to unknown certificate | CA missing from truststore, bundle not loaded, incomplete certificate chain | Verify CA source, mount/truststore/SSL bundle, server certificate chain |
+| TLS hostname mismatch | Connecting via IP/alias missing from SAN, Docker advertising different hostname | Use DNS hostname matching certificate and fix topology/alternate addresses properly |
+| Certificate expired | Server/client certificate past `notAfter` | Issue new certificate/keypair and roll out; never disable validation |
+| Client fails to connect after Server CA switch | Client does not trust new CA yet or old CA removed too early | Prepare trust overlap per policy, canary, and roll out in order |
+| Java SDK has TLS yet `findByStatus` returns 403 | User lacks Query Select, or query touches another collection | Check RBAC and actual statement; TLS does not grant Query roles |
+| KV works yet SQL++ times out | Query Service/port 8093 or 18093/network unreachable, or Query Service overloaded | Check service endpoints, firewall, topology; do not assume wrong password |
+| `DocumentNotFoundException` during smoke test | Wrong fixture ID, wrong collection, TTL expired | Check seed via provisioner; do not treat as a certificate error |
+| Secret visible in `docker compose config` | Compose interpolated env vars, CI logs overly broad | Stop logging resolved configs, tighten log access, rotate if exposed |
+| Key leaked via image or Git | Secret in image layers/history/revision | Revoke/rotate immediately, audit access; clean sources/history per procedure |
+| Conflicting basic password auth and client certificate config | Mixed two auth models without selecting one mode | Choose a Server-supported method, configure Boot cleanly, test identity/RBAC |
+| CA truststore works on bootstrap yet second Query node fails | Inconsistent node cert/SAN/chain, SDK discovered different node address | Check every service node, SAN/CA, and advertised endpoints—not just bootstrap |
+| Store password is correct yet app cannot read `.p12` | Wrong file permissions, path, format/alias | Check mount, process UID, format, truststore vs keystore, and Boot version |
+| Transaction fails despite KV GET PASS | Missing Query/ATR metadata permissions, unsuitable topology/durability | Separate permission vs feature errors; never escalate to Admin or disable TLS |
 
-### 13.1. Quy trình điều tra sáu bước
+### 13.1. Six-Step Investigation Workflow
 
-1. **Đúng runtime?** Xác nhận active Spring profile, namespace, cluster alias và bucket nhưng không log secret/URI có thông tin nhạy cảm.
-2. **Đúng đường mạng?** DNS, advertised node addresses, Docker NAT, TCP/TLS ports, Capella Allowed IP của public egress thực.
-3. **Đúng TLS?** `couchbases://` khi cần, CA chain, hostname/SAN, certificate expiry, truststore/bundle và version SDK.
-4. **Đúng authentication?** Runtime identity là app user hay client certificate identity, secret version mới hay cũ; không dùng admin để thử thay.
-5. **Đúng authorization/resource?** KV Data Reader/Writer, SQL++ Query Select, đúng bucket/scope/collection, Index Service/index online khi truy vấn theo thuộc tính.
-6. **Đúng fixture/semantics?** Document ID, expiry, CAS, `_class` metadata, scan consistency và transaction metadata collection.
+1. **Right runtime?** Confirm active Spring profile, namespace, cluster alias, and bucket without logging secrets or sensitive URIs.
+2. **Right network path?** DNS, advertised node addresses, Docker NAT, TCP/TLS ports, Capella Allowed IP for real public egress.
+3. **Right TLS?** `couchbases://` where required, CA chain, hostname/SAN, certificate expiry, truststore/bundle, and SDK version.
+4. **Right authentication?** App user or client-certificate identity, new vs old secret version; never test with admin instead.
+5. **Right authorization/resource?** KV Data Reader/Writer, SQL++ Query Select, exact bucket/scope/collection, Index Service/online index for attribute queries.
+6. **Right fixture/semantics?** Document ID, expiry, CAS, `_class` metadata, scan consistency, and transaction metadata collection.
 
-**Kỷ luật:** Giữ mã lỗi, timestamp, SDK/Server version và context **đã redact**. Một kết nối thành công với Administrator không chứng minh secret ứng dụng đúng; một `SELECT` thành công bằng admin không chứng minh Query Select trên user runtime.
+**Discipline:** Retain error codes, timestamps, SDK/Server versions, and **redacted** context. A connection succeeding as Administrator does not prove app secrets work; a `SELECT` succeeding as admin does not prove runtime Query Select.
 
-## 14. Khi secret hoặc private key có thể bị rò rỉ
+## 14. When a Secret or Private Key May Have Been Leaked
 
-Rotation định kỳ có thể có thời gian overlap. **Incident do lộ secret/khóa riêng** đòi hỏi phản ứng ưu tiên containment:
+Scheduled rotation can include overlap windows. **A leaked secret/private key incident** requires containment-first response:
 
-1. **Kích hoạt quy trình incident:** Xác định giá trị nào bị lộ (password app/admin, Vault token, truststore password, client private key hay Server private key), môi trường và quyền hiệu lực. Không copy lại secret vào ticket.
-2. **Thu hồi hoặc thay thế credential nhanh chóng** theo quyền của security/on-call, phối hợp gián đoạn có thể xảy ra. Với admin credential hoặc CA private key, ưu tiên containment do blast radius cao.
-3. **Giảm phạm vi truy cập:** Giới hạn network, xóa vai trò rộng không cần thiết, vô hiệu credential bị lộ và triển khai secret/keypair mới.
-4. **Audit:** Xem authentication attempts, role/user changes, bucket/index management và dữ liệu nhạy cảm có thể bị truy cập theo log có sẵn; đừng giả định audit tự ghi mọi KV GET nếu chưa bật cơ chế phù hợp.
-5. **Xử lý nguồn rò rỉ:** Dọn secret trong CI config, log, container layers, Git history, snapshot và máy dev theo chính sách. **Xóa plaintext ở commit hiện tại không làm secret đã từng public trở nên an toàn**.
-6. **Kiểm chứng phục hồi:** Canary B/CA mới/mTLS key mới thành công, secret cũ không dùng được, no additional permissions, giám sát không còn login bất thường.
-7. **Rút kinh nghiệm:** Bổ sung secret scanning, pre-commit/CI policies, ownership và expire/rotation schedules.
+1. **Trigger incident response:** Identify which material leaked (app/admin password, Vault token, truststore password, client private key, or Server private key), environment, and effective privileges. Never copy secrets into tickets.
+2. **Revoke or replace credentials rapidly** per security/on-call authority, coordinating potential disruption. Admin credentials or CA private keys take higher priority due to high blast radius.
+3. **Shrink access surface:** Restrict networking, remove unnecessary broad roles, invalidate leaked credentials, and deploy new secrets/keypairs.
+4. **Audit:** Review authentication attempts, role/user changes, bucket/index management, and potentially accessed sensitive data within available logs; never assume every KV GET is logged unless auditing is configured.
+5. **Remediate leak sources:** Scrub secrets from CI configs, logs, container layers, Git history, snapshots, and dev laptops per policy. **Deleting plaintext in a later commit does not make an already-exposed secret safe.**
+6. **Verify recovery:** Canary on B/new CA/new mTLS key succeeds, old secrets fail, no unintended roles remain, and monitoring shows no anomalous logins.
+7. **Post-incident improvements:** Add secret scanning, pre-commit/CI checks, ownership tracking, and expiration/rotation schedules.
 
-### 14.1. Mỗi loại lộ lọt có biện pháp khác nhau
+### 14.1. Different Exposures Require Different Responses
 
-| Vật liệu bị lộ | Mức độ ảnh hưởng | Phản ứng chính |
+| Exposed Material | Impact Level | Primary Response |
 | --- | --- | --- |
-| Password ứng dụng | Truy cập trong phạm vi RBAC của user | Revoke/rotate user secret, review operations và data access |
-| Admin/provisioner credential | Có thể thay role/schema/cluster, phạm vi rộng | Incident ưu tiên cao, đổi secret/role, audit admin actions |
-| Client private key | Có thể mạo danh client certificate identity khi Server tin CA/map user | Revoke cert/identity, tạo keypair mới, review server trust/roles |
-| Server private key | Có thể mạo danh Server nếu điều kiện network/trust bị khai thác | Phát hành cert/key mới, phối hợp Trust/CA và TLS migration |
-| CA private signing key | Có thể ký chứng chỉ giả cho nhiều hệ thống tin CA đó | Thay trust anchor, revoke CA theo policy, triển khai rotation khẩn cấp |
-| Public CA certificate | Thông thường không cấp quyền mạo danh nếu **không có private key** | Kiểm tra toàn vẹn/nguồn nếu file bị thay, không coi chỉ việc lộ public CA là lộ secret |
+| Application password | Access within user's RBAC scope | Revoke/rotate user secret, review operations and data access |
+| Admin/provisioner credential | Can alter roles/schemas/clusters, wide blast radius | High-priority incident, rotate secrets/roles, audit admin actions |
+| Client private key | Can impersonate client certificate identity where Server trusts CA/maps user | Revoke cert/identity, generate new keypair, review server trust/roles |
+| Server private key | Can impersonate Server if network/trust conditions are exploited | Issue new cert/key, coordinate Trust/CA and TLS migration |
+| CA private signing key | Can sign forged certificates for any system trusting that CA | Replace trust anchor, revoke CA per policy, execute emergency rotation |
+| Public CA certificate | Normally grants no impersonation power **without the private key** | Check integrity/source if tampered with; do not treat public CA exposure alone as a secret leak |
 
-## 15. Bài tập thực hành và câu hỏi tình huống
+## 15. Practice Exercises and Scenario Questions
 
-### Bài 1 — Phân loại bí mật
+### Exercise 1 — Classifying Secrets
 
-Bạn có bốn tệp `ca.pem`, `orders-client.key`, `orders-client.crt` và `application-prod.yml` chứa `CB_APP_PASSWORD` bằng plaintext. Tệp nào là bí mật và bạn phải làm gì?
+You have four files: `ca.pem`, `orders-client.key`, `orders-client.crt`, and `application-prod.yml` containing `CB_APP_PASSWORD` in plaintext. Which items are secrets and what must you do?
 
-**Đáp án gợi ý:** `orders-client.key` là private key, phải ở secret store/HSM hoặc mount bảo vệ; password trong YAML là secret và cần rotate nếu đã commit/lộ. `ca.pem` và `orders-client.crt` là public certificates, nhưng phải kiểm tra nguồn/integrity. Đưa password vào secret manager và chỉ để placeholder trong `application-prod.yml`.
+**Suggested answer:** `orders-client.key` is a private key and must live in a secret store/HSM or protected mount; the password in YAML is a secret and must be rotated if committed/exposed. `ca.pem` and `orders-client.crt` are public certificates, yet require source/integrity verification. Move the password to a secret manager and leave only a placeholder in `application-prod.yml`.
 
-### Bài 2 — Vì sao TLS chưa đủ?
+### Exercise 2 — Why Is TLS Not Enough?
 
-Một ứng dụng kết nối Capella bằng `couchbases://`, TLS handshake thành công nhưng `findByStatus("NEW")` bị từ chối quyền. Có nên cấp trust CA mới?
+An app connects to Capella via `couchbases://`, the TLS handshake succeeds, yet `findByStatus("NEW")` is denied permissions. Should a new CA trust be installed?
 
-**Đáp án gợi ý:** Chưa có bằng chứng lỗi certificate. TLS đã thành công; kiểm tra Query Select trên collection đích, Query Service, query generated by Spring Data và index. CA không cấp quyền SQL++.
+**Suggested answer:** There is no evidence of a certificate error. TLS already succeeded; check Query Select on the target collection, Query Service, the Spring Data-generated query, and indexes. A CA does not grant SQL++ permissions.
 
-### Bài 3 — Secret trong Docker Compose
+### Exercise 3 — Secrets in Docker Compose
 
-Developer tạo `./local-private/couchbase-password.txt` và khai báo `secrets: file:` trong Compose. Anh ấy nói rằng vì tên là "Docker Secret", file nguồn đã được mã hóa hoàn toàn, có thể commit lên Git.
+A developer creates `./local-private/couchbase-password.txt` and declares `secrets: file:` in Compose. They claim that because it is called a "Docker Secret", the source file is completely encrypted and safe to commit to Git.
 
-**Đáp án gợi ý:** Sai. Với Compose file-backed secrets trên dev host, file nguồn vẫn là plaintext. Phải `.gitignore`, giới hạn ACL và không log `docker compose config`. Production dùng secret manager/hệ thống cấp secret được kiểm soát.
+**Suggested answer:** False. With Compose file-backed secrets on a dev host, the source file remains plaintext. Put it in `.gitignore`, restrict ACLs, and do not log `docker compose config`. Production must use a secret manager or controlled platform secret system.
 
-### Bài 4 — Kubernetes Secret là base64
+### Exercise 4 — Kubernetes Secrets Are Base64
 
-Một CI job lưu toàn bộ manifest `kind: Secret` trong repo với field `data` base64. Nhóm cho rằng mã hóa đã an toàn. Nhận định đúng không?
+A CI job stores a full `kind: Secret` manifest in the repo with base64 `data` fields. The team considers the encryption secure. Is that accurate?
 
-**Đáp án gợi ý:** Base64 là **encoding**, không phải encryption. Cần bảo vệ Secret source, etcd encryption-at-rest, RBAC/namespace, CI IAM, secret manager/CSI và quyền mount; không commit manifest chứa giá trị thật lên repo dùng chung.
+**Suggested answer:** Base64 is **encoding**, not encryption. Protect the Secret source, etcd encryption at rest, RBAC/namespaces, CI IAM, secret manager/CSI, and mount permissions; never commit manifests containing real values to shared repos.
 
-### Bài 5 — Capella có cần tải root cert về mọi máy?
+### Exercise 5 — Does Capella Require Manually Downloading Root Certs Everywhere?
 
-Nhóm ứng dụng Java SDK 3.x được hỗ trợ đang dùng `couchbases://` chuẩn Capella nhưng định tải certificate công khai bằng tay rồi cấu hình custom truststore cho mọi pod.
+An app team on a supported Java SDK 3.x using standard Capella `couchbases://` plans to manually download the public certificate and configure a custom truststore for every pod.
 
-**Đáp án gợi ý:** Java SDK hiện đại đã tin cậy root cert Capella tiêu chuẩn; thông thường không cần truststore riêng. Chỉ dùng certificate từ Capella UI khi có yêu cầu đặc biệt/non-SDK client hoặc lỗi trust thực, đồng thời kiểm tra đừng override mất bundled CA.
+**Suggested answer:** Modern Java SDKs already trust standard Capella root certs; normally no custom truststore is required. Only use the certificate from Capella UI for special cases/non-SDK clients or real trust failures, and take care not to override the bundled CAs.
 
-### Bài 6 — Đổi password trong secret manager
+### Exercise 6 — Rotating a Password in the Secret Manager
 
-Secret manager đã cập nhật `CB_APP_PASSWORD` phiên bản mới, nhưng các pods Spring Boot vẫn xác thực bằng mật khẩu cũ. Có phải secret manager hoạt động sai?
+The secret manager updated `CB_APP_PASSWORD` to a new version, yet Spring Boot pods still authenticate with the old password. Is the secret manager broken?
 
-**Đáp án gợi ý:** Không nhất thiết. Secret store đã cập nhật nhưng process/JVM/Spring Environment/SDK có thể giữ giá trị lúc khởi tạo; env var cũng thường không tự cập nhật trong container đang chạy. Dùng rollout/new connection lifecycle theo runbook và quan sát authentication failures.
+**Suggested answer:** Not necessarily. The secret store updated, yet running processes/JVMs/Spring Environments/SDKs may retain startup values; env vars also typically do not live-update in running containers. Execute a rollout/new connection lifecycle per runbook and monitor authentication failures.
 
-### Bài 7 — Xoay CA theo thứ tự nào?
+### Exercise 7 — In What Order Should a CA Be Rotated?
 
-Cluster tự quản lý chuẩn bị đổi root CA. Nhóm vận hành thay certificate Server chỉ ký bằng CA mới rồi hôm sau mới cập nhật truststore client. Rủi ro gì?
+A self-managed cluster is about to switch root CAs. Operations replaces Server certificates signed only by the new CA today and plans to update client truststores tomorrow. What is the risk?
 
-**Đáp án gợi ý:** Ứng dụng có thể mất TLS handshake trong khoảng chênh lệch. Với rotation bình thường, chuẩn bị trust CA mới (và CA cũ nếu policy cho phép) ở client trước, sau đó đổi Server certificate, canary, rồi gỡ CA cũ khi an toàn. Nếu CA cũ bị lộ private key thì phải thay đổi quy trình để thu hồi nhanh, chấp nhận gián đoạn có kiểm soát.
+**Suggested answer:** Applications can fail TLS handshakes during the gap. For normal rotation, deploy client trust for the new CA (plus old CA if policy allows) first, then switch Server certificates, canary, and finally remove the old CA when safe. If the old CA's private key was leaked, change the workflow to revoke rapidly while coordinating controlled downtime.
 
-### Bài 8 — mTLS khác truststore
+### Exercise 8 — mTLS vs. Truststore
 
-Bạn đặt `ca.pem` vào `spring.couchbase.authentication.pem.private-key` và đặt `client.key` vào `truststore.certificate`, nhưng handshake fail. Sai ở đâu?
+You put `ca.pem` into `spring.couchbase.authentication.pem.private-key` and `client.key` into `truststore.certificate`, and the handshake fails. What is wrong?
 
-**Đáp án gợi ý:** `ca.pem` là public CA trust, không phải client private key; `client.key` là secret chứng minh danh tính, không phải public CA. Nếu Server yêu cầu client certificate auth, cần client.crt + client.key phù hợp, còn truststore phải chứa public CA Server đáng tin. Với TLS + password đơn thuần không nhất thiết cần client cert.
+**Suggested answer:** `ca.pem` is public CA trust, not a client private key; `client.key` is an identity-proving secret, not a public CA. If Server requires client-certificate auth, provide matching `client.crt` + `client.key`, while the truststore must hold the trusted Server public CA. Standard TLS + password does not require client certs.
 
-### Bài 9 — Chứng chỉ đúng CA nhưng sai hostname
+### Exercise 9 — Valid CA Certificate, Wrong Hostname
 
-Ứng dụng kết nối `couchbases://10.10.20.5`; Server trả certificate có SAN `cb.internal.example`, được ký bởi CA nội bộ đã tin. Có thể bỏ qua hostname verification để chạy ngay?
+The app connects to `couchbases://10.10.20.5`; Server returns a certificate with SAN `cb.internal.example` signed by a trusted internal CA. Can we disable hostname verification to get it working immediately?
 
-**Đáp án gợi ý:** Không. Dùng DNS hostname phù hợp SAN hoặc cấp certificate/advertised address chính xác cho topology; trust CA chỉ xác minh chuỗi ký, không làm IP tự khớp hostname. Không tắt verification.
+**Suggested answer:** No. Use the DNS hostname matching the SAN or issue a certificate/advertised address suited to the topology; trusting the CA only verifies the signing chain, it does not make an IP match a hostname. Never disable verification.
 
-### Bài 10 — Code khởi động bằng Administrator
+### Exercise 10 — Startup Falling Back to Administrator
 
-Service thiếu `CB_APP_PASSWORD`, nên người viết thêm logic fallback sang admin credential từ biến `CB_ADMIN_PASSWORD`. Hệ quả?
+A service is missing `CB_APP_PASSWORD`, so someone adds fallback logic to an admin credential from `CB_ADMIN_PASSWORD`. What is the consequence?
 
-**Đáp án gợi ý:** Đây là privilege escalation đường mặc định nguy hiểm. Cấu hình thiếu phải làm startup fail, báo tình trạng credential (không in secret), và operator sửa secret distribution. Account admin/provisioner không được mount vào API runtime.
+**Suggested answer:** That creates a dangerous default privilege-escalation path. Missing config must fail startup, report credential status (without printing secrets), and let operators fix secret distribution. Admin/provisioner accounts must never be mounted into API runtimes.
 
-### Bài 11 — Secret tốt nhưng pipeline vẫn nguy hiểm
+### Exercise 11 — Good Secrets, Dangerous Pipeline
 
-CI có `CB_APP_PASSWORD` production trong secret store, nhưng integration test có thể chạy lệnh `UPSERT` vào `orders_prod` và job in toàn bộ `env` khi gặp lỗi. Cần sửa ở đâu?
+CI keeps production `CB_APP_PASSWORD` in a secret store, yet integration tests can run `UPSERT` against `orders_prod` and jobs print full `env` on failure. What needs fixing?
 
-**Đáp án gợi ý:** Tách credential/network của test để **không thể** chạm production; dùng `CB_IT_*` và bucket/cluster cô lập; cấm log full env, redact outputs và chỉ dùng read-only smoke khi cần production. Secret manager **không thay thế** RBAC và isolation.
+**Suggested answer:** Isolate test credentials and networking so tests **cannot** touch production; use `CB_IT_*` against an isolated bucket/cluster; prohibit printing full `env`, redact outputs, and use read-only smoke checks if production verification is needed. A secret manager **does not replace** RBAC and environment isolation.
 
-## 16. Checklist GO / NO-GO trước khi phát hành
+## 16. Pre-Release GO / NO-GO Checklist
 
-### Cấu hình và phân phối secret
+### Secret Configuration and Distribution
 
-- [ ] Không có password, API token, client private key, keystore password trong Git/JAR/image/CI log/ticket.
-- [ ] Application, migrator và admin dùng credentials khác nhau, môi trường local/test/staging/prod tách biệt.
-- [ ] Spring Boot dùng placeholders hoặc configtree/secret provider đã chọn rõ ràng, **không** default admin password.
-- [ ] Secret volume có mount path, filename, permissions, owner và lifecycle được xác nhận.
-- [ ] Secret provider chỉ cấp quyền đọc cho workload identity thực sự cần.
-- [ ] `.env`, files mật khẩu local và debug dumps bị loại khỏi Git và backup/sync công khai.
-- [ ] Có cơ chế rà quét secret ở pre-commit/CI và quy trình xử lý false positives/historical leaks.
+- [ ] No passwords, API tokens, client private keys, or keystore passwords in Git/JARs/images/CI logs/tickets.
+- [ ] Application, migrator, and admin use distinct credentials; local/test/staging/prod are isolated.
+- [ ] Spring Boot uses explicitly chosen placeholders or configtree/secret providers, with **no** default admin password.
+- [ ] Secret volumes have verified mount paths, filenames, permissions, owners, and lifecycles.
+- [ ] Secret providers grant read access only to workload identities that genuinely need them.
+- [ ] `.env`, local password files, and debug dumps are excluded from Git and public backups/sync.
+- [ ] Pre-commit/CI secret scanning and processes for false positives/historical leaks are in place.
 
-### TLS và chứng chỉ
+### TLS and Certificates
 
-- [ ] Capella dùng `couchbases://` từ Connect → SDK, DNS SRV, TLS và Allowed IP/public egress đúng.
-- [ ] Self-managed có TLS khi yêu cầu; certificate chain đáng tin, hostname/SAN hợp lệ.
-- [ ] Với Java SDK Capella tiêu chuẩn, không thêm custom truststore vô cớ.
-- [ ] Nếu CA riêng, SSL bundle/truststore và path được xác nhận, certificate chưa hết hạn.
-- [ ] Client certificate/private key chỉ có khi Server cấu hình X.509 auth; file private key không nằm trong image.
-- [ ] Không có trust-all, bỏ hostname verification hoặc `curl -k` làm đường kết nối production.
-- [ ] Có lịch theo dõi hạn certificate và runbook xoay CA/keypair theo đúng thứ tự.
+- [ ] Capella uses `couchbases://` from Connect → SDK, with valid DNS SRV, TLS, and Allowed IP/public egress.
+- [ ] Self-managed clusters enable TLS where required; certificate chains are trusted and hostnames/SANs match.
+- [ ] For standard Capella Java SDK setups, no unnecessary custom truststore overrides are added.
+- [ ] If using a custom CA, SSL bundle/truststore and paths are verified and certificates are unexpired.
+- [ ] Client certificates/private keys exist only when Server configures X.509 auth; private key files never reside in images.
+- [ ] No trust-all, disabled hostname verification, or `curl -k` in production connection paths.
+- [ ] Certificate expiration monitoring and properly ordered CA/keypair rotation runbooks exist.
 
-### Kiểm thử và vận hành
+### Testing and Operations
 
-- [ ] Smoke test **KV** bằng user runtime thành công trên môi trường được phép.
-- [ ] Smoke test **SQL++** riêng thành công nếu app dùng repository query; Index Service/index được kiểm tra khi cần.
-- [ ] Negative test xác nhận user runtime không có quyền admin/index DDL/collection ngoài phạm vi.
-- [ ] Application logs, Actuator và error diagnostics không lộ secret hoặc dữ liệu nhạy cảm.
-- [ ] Có inventory consumer, version secret, owner và quy trình xoay A → B; xác minh revoke credential cũ.
-- [ ] Đã thử restart/rollout `Cluster` khi đổi password/trust; không giả định file thay đổi là SDK tự reload.
-- [ ] Test/CI không thể mutate production bằng credentials hoặc network production.
-- [ ] Có incident response nếu lộ password, client private key hoặc CA/server signing key.
+- [ ] **KV** smoke test succeeds using the runtime user in an authorized environment.
+- [ ] Separate **SQL++** smoke test succeeds if the app uses repository queries; Index Service/indexes verified as needed.
+- [ ] Negative tests confirm the runtime user lacks admin, index DDL, and out-of-scope collection access.
+- [ ] Application logs, Actuator, and error diagnostics never leak secrets or sensitive data.
+- [ ] Consumer inventories, secret versions, owners, and A → B rotation runbooks exist; old credential revocation is verified.
+- [ ] Tested `Cluster` restart/rollout on password/trust rotation; never assume file edits auto-reload the SDK.
+- [ ] Tests/CI cannot mutate production via production credentials or network paths.
+- [ ] Incident response plans cover leaked passwords, client private keys, and CA/server signing keys.
 
-**GO** khi credentials và trust material được cấp đúng từ nguồn bảo vệ, TLS/RBAC/kv/query tests đạt theo nhu cầu, và đội vận hành có thể xoay/thu hồi bí mật mà không dựa vào tài khoản quản trị trong app. **NO-GO** khi production có password hardcode, dùng `Administrator`, bỏ TLS validation, hoặc secret manager có giá trị nhưng không ai biết process nào đang giữ secret phiên bản cũ.
+**GO** when credentials and trust material are delivered securely from protected sources, TLS/RBAC/KV/query tests meet requirements, and operations can rotate/revoke secrets without relying on administrative accounts inside apps. **NO-GO** when production has hardcoded passwords, uses `Administrator`, disables TLS validation, or a secret manager holds values while nobody knows which processes still hold stale secret versions.
 
-## 17. Tài liệu chính thức để tra cứu
+## 17. Official References
 
 1. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 2. [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html).
@@ -926,8 +926,8 @@ CI có `CB_APP_PASSWORD` production trong secret store, nhưng integration test 
 17. [Spring Data Couchbase — Repository Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 18. [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
 
-## Tổng kết
+## Summary
 
-**Quản lý mật khẩu, chuỗi kết nối và chứng chỉ bằng cấu hình bí mật** không chỉ là thay password cứng trong YAML bằng một biến môi trường. Thiết kế đúng cần phân loại secret/trust material, đưa bí mật vào secret provider phù hợp, tách quyền ứng dụng và quản trị, bảo đảm TLS/hostname/CA được xác minh, và có cơ chế cập nhật SDK khi rotation.
+**Managing passwords, connection strings, and certificates via secret configuration** is not just replacing a hardcoded YAML password with an environment variable. Proper design classifies secrets and trust material, places secrets in an appropriate provider, separates application and admin privileges, ensures TLS/hostname/CA verification, and provides mechanisms to update SDK connections on rotation.
 
-Khi hoàn thành, Spring Data Couchbase có thể dùng cùng mã cho Docker local, test và Capella; `CouchbaseRepository`, `CouchbaseTemplate`, truy vấn SQL++, CAS/TTL, giao dịch và reactive vẫn tuân thủ quyền dữ liệu theo RBAC **mà không buộc tiết lộ password hoặc private key** trong repository, build artifact hay log.
+When done properly, Spring Data Couchbase can run identical code across local Docker, tests, and Capella; `CouchbaseRepository`, `CouchbaseTemplate`, SQL++ queries, CAS/TTL, transactions, and reactive APIs all obey RBAC data boundaries **without exposing passwords or private keys** in repositories, build artifacts, or logs.

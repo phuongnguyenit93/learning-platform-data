@@ -1,14 +1,14 @@
-# Mapping binary attribute và giá trị null
+# Mapping Binary Attributes and Null Values
 
-Trong **Spring LDAP**, thao tác `LdapTemplate.search(...)` hoặc `lookup(...)` thường trả entry ở dạng thuộc tính LDAP/JNDI. Một số thuộc tính là văn bản, chẳng hạn `uid`, `cn`, `mail`; những thuộc tính khác có thể mang **dữ liệu nhị phân** như `jpegPhoto` hoặc chứng chỉ X.509. Đồng thời, một thuộc tính có thể **không xuất hiện trong kết quả**, kể cả khi nó có thật trên server nhưng không được yêu cầu trong projection hoặc tài khoản LDAP thiếu quyền đọc.
+In **Spring LDAP**, `LdapTemplate.search(...)` or `lookup(...)` typically returns entries as LDAP/JNDI attributes. Some attributes are text, such as `uid`, `cn`, and `mail`; others can carry **binary data** such as `jpegPhoto` or X.509 certificates. Meanwhile, an attribute may **not appear in the result**, even when it actually exists on the server, if it was omitted from the projection or the LDAP account lacks read permission.
 
-Khi ánh xạ sang Java domain object, hai câu hỏi tưởng nhỏ lại có ý nghĩa lớn: **“Giá trị này có phải `byte[]` không?”** và **“`null` có thật sự đồng nghĩa thuộc tính không tồn tại?”**. Nếu xử lý thiếu cẩn thận, ứng dụng có thể làm hỏng ảnh/chứng chỉ, nhầm dữ liệu thiếu với dữ liệu rỗng, che giấu lỗi quyền truy cập hoặc trả về mảng byte có thể bị mã bên ngoài thay đổi.
+When mapping to Java domain objects, two seemingly small questions carry big consequences: **"Is this value a `byte[]`?"** and **"Does `null` truly mean the attribute does not exist?"**. If handled carelessly, the application can corrupt photos/certificates, confuse missing data with empty data, hide permission errors, or return byte arrays mutable by external callers.
 
-Bài thuộc chương **Mapping kết quả** trong module **SPRING_LDAP**, tập trung vào `AttributesMapper`, `ContextMapper`, `DirContextOperations`, ánh xạ binary attribute, chính sách giá trị thiếu/rỗng, defensive copying, lựa chọn thuộc tính khi search và kiểm thử cùng LDAP server thật. Những nguyên tắc này cũng hữu ích khi dùng `LdapClient` hoặc LDAP ODM để đọc entry qua `ContextSource` đã cấu hình TLS, pooling và danh tính bind.
+This lesson belongs to the **Result Mapping** chapter in the **SPRING_LDAP** module, focusing on `AttributesMapper`, `ContextMapper`, `DirContextOperations`, binary attribute mapping, missing/empty value policies, defensive copying, attribute projection in searches, and testing against a real LDAP server. These principles also help when using `LdapClient` or LDAP ODM to read entries through a `ContextSource` configured with TLS, pooling, and bind identity.
 
-## 1. Dữ liệu mẫu: văn bản, nhiều giá trị và nhị phân
+## 1. Sample Data: Text, Multivalued, and Binary
 
-Giả sử directory có nhân viên sau:
+Suppose the directory has the following employee:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -23,7 +23,7 @@ mail: linh@example.org
 mail: linh.work@example.org
 ~~~
 
-Bản ghi này chưa có `jpegPhoto`. Một bản ghi nhân viên khác có thể chứa ảnh JPEG dưới dạng octet, nhưng **không nên ghi dữ liệu JPEG thật thành chuỗi văn bản thông thường** trong LDIF. Với LDIF, giá trị nhị phân thường được biểu diễn bằng **base64 sau dấu `::`**:
+This record does not yet have `jpegPhoto`. Another employee record might store a JPEG photo as octets, though **you should never write raw JPEG data as an ordinary plain-text string** in LDIF. In LDIF, binary values are typically encoded in **base64 after a double colon `::`**:
 
 ~~~ldif
 dn: uid=mai,ou=people,dc=example,dc=org
@@ -37,60 +37,60 @@ sn: Tran
 jpegPhoto:: /9j/4AAQSkZJRgABAQ==
 ~~~
 
-Giá trị sau `::` ở ví dụ là **đoạn base64 minh họa**, không phải một ảnh JPEG hoàn chỉnh để sử dụng trong sản phẩm. Khi nhập LDIF, LDAP server lưu dữ liệu theo **kiểu/syntax của thuộc tính**, không có nghĩa client JNDI sẽ nhận được nguyên chuỗi base64 trong LDIF.
+The value after `::` in the example is an **illustrative base64 snippet**, not a complete production JPEG image. Upon importing LDIF, the LDAP server stores data according to **the attribute's type/syntax**, which does not mean the JNDI client receives the raw base64 string from the LDIF.
 
-| Thuộc tính | Dữ liệu LDAP | Giá trị Java thường thấy | Điểm cần lưu ý |
+| Attribute | LDAP Data | Common Java Type | Points to Watch |
 | --- | --- | --- | --- |
-| `uid` | Văn bản, một hoặc nhiều giá trị tùy schema | `String` | Quy định thuộc tính bắt buộc trong DTO |
-| `cn` | Văn bản | `String` | Có thể bị thiếu trong response do projection/ACL |
-| `mail` | Có thể đa trị | `String[]` hoặc danh sách | Không mặc định chọn phần tử đầu |
-| `jpegPhoto` | Octet nhị phân | `byte[]` khi provider cấu hình/nhận diện đúng | Không giải mã tùy tiện sang `String` |
-| `userCertificate;binary` | Chứng chỉ dạng nhị phân, tùy server và cách yêu cầu attribute | `byte[]` hoặc các giá trị nhị phân | Tên có option `;binary` cần được xét cùng provider/server |
-| `objectGUID` | Nhị phân đặc thù trên một số LDAP server như Active Directory | `byte[]` | Định dạng và diễn giải là đặc thù sản phẩm |
+| `uid` | Text, single or multivalued depending on schema | `String` | Specify required attributes in the DTO |
+| `cn` | Text | `String` | May be missing in response due to projection/ACL |
+| `mail` | May be multivalued | `String[]` or list | Do not default to picking the first element |
+| `jpegPhoto` | Binary octets | `byte[]` when provider is properly configured/aware | Never decode arbitrarily to `String` |
+| `userCertificate;binary` | Binary certificate, depending on server and attribute request | `byte[]` or binary values | Names with the `;binary` option must match provider/server |
+| `objectGUID` | Server-specific binary on certain LDAP servers like Active Directory | `byte[]` | Format and interpretation are product-specific |
 
-Vì schema và JNDI provider có thể khác nhau, **không khẳng định mọi binary attribute trên mọi server luôn được trả về dưới dạng `byte[]`**. Phải kiểm tra loại đối tượng thực tế, cấu hình provider và cách yêu cầu thuộc tính.
+Because schemas and JNDI providers vary, **never assert that every binary attribute on every server is always returned as `byte[]`**. Verify the actual runtime object type, provider configuration, and attribute request syntax.
 
-## 2. Ba trạng thái dễ nhầm: thiếu, rỗng và có dữ liệu
+## 2. Three Easily Confused States: Missing, Empty, and Populated
 
-Hãy phân biệt:
+Distinguish the following:
 
-| Trạng thái trong đối tượng mapper | Ví dụ | Ý nghĩa có thể kết luận |
+| State in Mapper Object | Example | What Can Be Concluded |
 | --- | --- | --- |
-| **Không có trong kết quả** | `attributes.get("jpegPhoto") == null` | Response không cung cấp thuộc tính này |
-| **Có giá trị nhị phân độ dài 0** | Một `byte[]` có `length == 0`, nếu nguồn/schema cho phép | Có một payload rỗng ở tầng Java; **không giống `null`** |
-| **Có payload nhị phân** | `byte[]` có `length > 0` | Có dữ liệu octet cần giải thích theo loại attribute |
-| **Giá trị trả về sai kiểu** | Đọc được `String` nơi mapper kỳ vọng `byte[]` | Có vấn đề mapping, provider hoặc hợp đồng schema |
-| **Thao tác LDAP thất bại** | Thiếu quyền, timeout, TLS, referral | Không thể kết luận thuộc tính có/không có từ dữ liệu chưa nhận hợp lệ |
+| **Absent from result** | `attributes.get("jpegPhoto") == null` | The response did not provide this attribute |
+| **Zero-length binary value** | A `byte[]` with `length == 0`, if allowed by source/schema | An empty payload exists at the Java layer; **not the same as `null`** |
+| **Non-empty binary payload** | `byte[]` with `length > 0` | Octet data present to interpret per attribute type |
+| **Unexpected value type** | Reading a `String` where the mapper expects `byte[]` | Mapping, provider, or schema-contract issue |
+| **LDAP operation failed** | Insufficient permissions, timeout, TLS, referral | Cannot conclude presence/absence from an invalid/failed response |
 
-Đặc biệt, **“không có trong kết quả” không chứng minh “không tồn tại trên LDAP server”**. Có ít nhất ba nguyên nhân: entry thực sự thiếu thuộc tính, query không yêu cầu trường đó, hoặc quyền đọc của bind account không cho phép trả thuộc tính đó. Một số server còn áp chính sách riêng khi trả thuộc tính bị hạn chế.
+In particular, **"absent from result" does not prove "does not exist on the LDAP server"**. There are at least three causes: the entry genuinely lacks the attribute, the query did not request that field, or the bind account's read permissions forbid returning it. Some servers also apply custom policies when returning restricted attributes.
 
-Với kiểu `jpegPhoto`, byte array có độ dài 0 **không phải JPEG hợp lệ**; một ứng dụng hiển thị ảnh nên coi đây là dữ liệu không hợp lệ hoặc xử lý theo chính sách cụ thể. Tùy schema, server có thể không chấp nhận giá trị octet rỗng ngay từ đầu. Dù vậy, **ở tầng mapping và test**, việc phân biệt `null` với một `byte[0]` vẫn quan trọng.
+For `jpegPhoto`, a zero-length byte array is **not a valid JPEG**; an image-displaying application should treat it as invalid data or handle it per a specific policy. Depending on schema, the server may reject empty octet values upfront. Even so, **at the mapping and test layers**, distinguishing `null` from `byte[0]` remains important.
 
-### 2.1. `null` không phải “LDAP NULL”
+### 2.1. `null` Is Not "LDAP NULL"
 
-LDAP thông thường mô hình hóa **thuộc tính có hoặc không có giá trị được trả**, chứ không sử dụng giá trị `NULL` theo cách một cột SQL có thể mang `NULL`. Trong API Java, `null` thường là dấu hiệu mapper **không lấy được giá trị** tại thời điểm đọc.
+Standard LDAP models **an attribute having or not having returned values**, rather than using a `NULL` marker the way a SQL column can hold `NULL`. In Java APIs, `null` usually indicates the mapper **could not obtain a value** at read time.
 
-Ví dụ:
+Example:
 
 ~~~java
 Object raw = entry.getObjectAttribute("jpegPhoto");
 
 if (raw == null) {
-    // Không có giá trị jpegPhoto trong kết quả mà mapper nhận.
-    // Chưa kết luận được lý do.
+    // No jpegPhoto value in the result received by the mapper.
+    // Cannot conclude the reason yet.
 }
 ~~~
 
-Nếu nghiệp vụ cần biết **lý do** không có dữ liệu, mapper một mình thường không đủ. Cần nhìn cả requested attributes của query, quyền ACL, schema và kết quả thực tế của server. Không tự đoán rằng `raw == null` là “người dùng chưa tải ảnh” rồi lưu một trạng thái vĩnh viễn như vậy.
+If business logic needs to know **why** data is missing, the mapper alone is usually not enough. You must examine the query's requested attributes, ACL permissions, schema, and actual server results. Never assume `raw == null` means "user has not uploaded a photo" and persist that permanently.
 
-## 3. Đọc thuộc tính từ JNDI và Spring LDAP
+## 3. Reading Attributes from JNDI and Spring LDAP
 
-Spring LDAP cung cấp hai callback ánh xạ quan trọng:
+Spring LDAP provides two key mapping callbacks:
 
-- **`AttributesMapper<T>`** nhận `javax.naming.directory.Attributes`; thích hợp khi chỉ cần đọc giá trị thuộc tính.
-- **`ContextMapper<T>`** nhận đối tượng context (trong cách dùng thông thường là `DirContextOperations`), từ đó đọc thuộc tính và tên entry.
+- **`AttributesMapper<T>`** receives `javax.naming.directory.Attributes`; ideal when only attribute values are needed.
+- **`ContextMapper<T>`** receives a context object (typically `DirContextOperations`), allowing you to read both attributes and the entry's name.
 
-Ví dụ `ContextMapper` tối giản:
+Minimal `ContextMapper` example:
 
 ~~~java
 import org.springframework.ldap.core.ContextMapper;
@@ -102,9 +102,9 @@ ContextMapper<Object> photoMapper = context -> {
 };
 ~~~
 
-Giá trị trả về là `Object` nên **phải kiểm tra kiểu** trước khi xem đó là JPEG, chứng chỉ hoặc dữ liệu binary khác. Code phía trên chỉ minh họa API; không nên trả raw `Object` tới controller.
+The returned value is `Object`, so **you must check its type** before treating it as a JPEG, certificate, or other binary payload. The snippet above illustrates the API only; never return raw `Object` to a controller.
 
-Tương tự, với `AttributesMapper`:
+Similarly, with `AttributesMapper`:
 
 ~~~java
 import javax.naming.directory.Attribute;
@@ -116,25 +116,25 @@ AttributesMapper<Object> photoMapper = attrs -> {
 };
 ~~~
 
-`Attribute.get()` có thể ném `NamingException`. `AttributesMapper.mapFromAttributes` được thiết kế để làm việc với ngoại lệ này, còn các giá trị thường cần được chuyển thành DTO ngay trong callback.
+`Attribute.get()` can throw `NamingException`. `AttributesMapper.mapFromAttributes` is designed to propagate this exception, while values should normally be converted into DTOs directly inside the callback.
 
-### 3.1. Khi nào chọn mapper nào?
+### 3.1. When to Choose Which Mapper?
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Option |
 | --- | --- |
-| Chỉ lấy `uid` và `jpegPhoto` | `AttributesMapper` đủ dùng |
-| Cần DN entry cùng với ảnh | `ContextMapper` và `DirContextOperations.getDn()` |
-| Cần ánh xạ trực tiếp thành thực thể ODM | Cơ chế mapping của LDAP ODM nếu phù hợp |
-| Cần API fluent để query | `LdapClient` ở phiên bản hỗ trợ, nhưng quy tắc binary/null vẫn phải xử lý |
-| Cần đọc theo JNDI controls đặc thù | Xem API mức thấp/callback phù hợp, không mặc định dùng cho mọi tìm kiếm |
+| Read only `uid` and `jpegPhoto` | `AttributesMapper` is sufficient |
+| Need the entry's DN along with the photo | `ContextMapper` and `DirContextOperations.getDn()` |
+| Map directly to an ODM entity | LDAP ODM mapping mechanism if suitable |
+| Need a fluent query API | `LdapClient` in supported versions, though binary/null rules still require handling |
+| Read with specialized JNDI controls | Use appropriate low-level APIs/callbacks, not by default for every search |
 
-**Không giữ `DirContextOperations` hoặc JNDI context trong DTO.** Mapper nên tạo dữ liệu Java độc lập trước khi `LdapTemplate` hoàn tất thao tác và giải phóng context.
+**Do not retain `DirContextOperations` or a JNDI context inside a DTO.** The mapper should build independent Java data before `LdapTemplate` finishes the operation and releases the context.
 
-## 4. Xây DTO không làm lộ mảng `byte[]` có thể sửa đổi
+## 4. Building DTOs Without Exposing Mutable `byte[]` Arrays
 
-Mảng Java là **mutable**. Nếu DTO giữ nguyên tham chiếu `byte[]` và getter trả lại cùng mảng, code bên ngoài có thể thay đổi ảnh/chứng chỉ của DTO mà không đi qua validation.
+Java arrays are **mutable**. If a DTO keeps a direct `byte[]` reference and a getter returns the same array, external code can mutate the DTO's photo/certificate without going through validation.
 
-Giải pháp là **defensive copy** ở cả lúc nhận vào và lúc trả ra. Ví dụ một domain object chỉ có ảnh tùy chọn:
+The solution is **defensive copying** both on construction and on retrieval. Example of a domain object with an optional photo:
 
 ~~~java
 import java.util.Objects;
@@ -142,11 +142,11 @@ import java.util.Optional;
 
 public final class EmployeeAvatar {
     private final String uid;
-    private final byte[] jpegPhoto; // null = không có giá trị trong kết quả.
+    private final byte[] jpegPhoto; // null = absent in the result.
 
     public EmployeeAvatar(String uid, byte[] jpegPhoto) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
         this.uid = uid;
         this.jpegPhoto = jpegPhoto == null
@@ -174,35 +174,35 @@ public final class EmployeeAvatar {
 }
 ~~~
 
-Dùng `Optional.empty()` giúp tầng gọi biết không có giá trị trong kết quả. Phương thức `hasPhoto()` còn phân biệt được `null` với mảng độ dài 0, trong khi `photoSize()` trả `0` cho cả hai nên **không thể tự dùng kích thước để kết luận trạng thái**.
+Using `Optional.empty()` signals to callers that no value was present in the result. The `hasPhoto()` method also distinguishes `null` from a zero-length array, whereas `photoSize()` returns `0` for both and therefore **cannot be used alone to infer state**.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] bytes = {1, 2, 3};
 EmployeeAvatar avatar = new EmployeeAvatar("linh", bytes);
 
-bytes[0] = 99; // Không thay đổi mảng bên trong avatar.
+bytes[0] = 99; // Does not mutate the array inside avatar.
 
 byte[] copied = avatar.jpegPhoto().orElseThrow();
-copied[1] = 88; // Cũng không thay đổi mảng bên trong avatar.
+copied[1] = 88; // Also does not mutate the array inside avatar.
 ~~~
 
-Nếu dùng Java `record` có field `byte[]`, cần **tự viết defensive copy** cho constructor và accessor; record không tự biến mảng thành bất biến. `List.copyOf(...)` với một `List<byte[]>` cũng chỉ copy cấu trúc danh sách, **không copy từng mảng byte**.
+If you use a Java `record` with a `byte[]` field, you must **write defensive copies yourself** in the compact constructor and accessor; records do not make arrays immutable automatically. Similarly, `List.copyOf(...)` on a `List<byte[]>` copies only the list structure, **not each individual byte array**.
 
-### 4.1. Không trả ảnh nhị phân trong mọi response JSON
+### 4.1. Do Not Return Binary Photos in Every JSON Response
 
-Đối với API danh bạ, thường nên tách:
+For directory APIs, it is generally best to separate:
 
-- API danh sách nhân viên: chỉ trả `uid`, `cn` và metadata ảnh cho phép.
-- Endpoint ảnh chuyên biệt: trả bytes đã kiểm tra kiểu/nội dung, đặt content type phù hợp, kiểm tra authorization và chính sách cache.
-- API nội bộ lấy chứng chỉ: chỉ trả dữ liệu theo nhu cầu nghiệp vụ và quyền truy cập.
+- Employee list API: returns only `uid`, `cn`, and allowed photo metadata.
+- Dedicated photo endpoint: returns validated bytes with the proper content type, authorization checks, and cache policies.
+- Internal certificate API: returns data only per business need and access permissions.
 
-Gửi hàng trăm ảnh trong một JSON có thể tăng băng thông/bộ nhớ; một số serializer còn tự chuyển `byte[]` thành base64, làm payload lớn hơn. **Base64 là cách biểu diễn dữ liệu**, không phải mã hóa bảo mật, nén hoặc thay thế TLS.
+Sending hundreds of photos in a single JSON payload inflates bandwidth and memory; some serializers also base64-encode `byte[]`, enlarging the payload further. **Base64 is a data representation**, not security encryption, compression, or a substitute for TLS.
 
-## 5. Viết `ContextMapper` cho ảnh tùy chọn
+## 5. Writing a `ContextMapper` for an Optional Photo
 
-Ví dụ mapper có validation rõ ràng về loại dữ liệu, độ dài và giá trị `null`:
+Example mapper with explicit validation for data type, length, and `null`:
 
 ~~~java
 import org.springframework.ldap.core.ContextMapper;
@@ -220,7 +220,7 @@ public final class EmployeeAvatarMapper
         String uid = entry.getStringAttribute("uid");
         if (uid == null || uid.isBlank()) {
             throw new IllegalStateException(
-                    "LDAP entry thiếu uid trong kết quả mapping");
+                    "LDAP entry is missing uid in mapping result");
         }
 
         Object raw = entry.getObjectAttribute("jpegPhoto");
@@ -231,16 +231,16 @@ public final class EmployeeAvatarMapper
 
         if (!(raw instanceof byte[] bytes)) {
             throw new IllegalStateException(
-                    "jpegPhoto không có kiểu byte[] theo cấu hình hiện tại");
+                    "jpegPhoto is not of type byte[] under the current configuration");
         }
 
         if (bytes.length == 0) {
             throw new IllegalStateException(
-                    "jpegPhoto rỗng, không phải nội dung JPEG hợp lệ");
+                    "jpegPhoto is empty, not valid JPEG content");
         }
 
         if (bytes.length > MAX_PHOTO_BYTES) {
-            throw new IllegalStateException("jpegPhoto vượt giới hạn ứng dụng");
+            throw new IllegalStateException("jpegPhoto exceeds application limit");
         }
 
         return new EmployeeAvatar(uid, bytes);
@@ -248,34 +248,34 @@ public final class EmployeeAvatarMapper
 }
 ~~~
 
-**Giới hạn 1 MB chỉ là chính sách minh họa.** Nó chặn DTO chứa payload quá lớn sau khi đọc, nhưng **không ngăn LDAP server truyền payload đó qua mạng trước khi mapper kiểm tra**. Muốn giảm tải, cần kiểm soát requested attributes, quy trình tải ảnh và chính sách server; LDAP search thông thường không có phép “cắt byte[] chỉ còn 1 MB” tự động tương đương.
+**The 1 MB limit is solely an illustrative policy.** It blocks the DTO from holding an oversized payload after reading, yet **does not stop the LDAP server from sending that payload over the wire before the mapper checks it**. To reduce load, control requested attributes, image-loading workflows, and server policies; standard LDAP searches have no equivalent automatic "truncate `byte[]` at 1 MB" feature.
 
-Các lựa chọn thiết kế:
+Design choices:
 
-1. `uid` bắt buộc đối với DTO ví dụ; thiếu thì báo lỗi, không tạo `EmployeeAvatar` mơ hồ.
-2. `jpegPhoto` không có trong kết quả được ánh xạ thành `null` bên trong DTO và `Optional.empty()` khi đọc.
-3. `byte[0]` bị từ chối vì không phải ảnh JPEG hợp lệ theo yêu cầu nghiệp vụ.
-4. Kiểu không phải `byte[]` bị từ chối thay vì tự `toString()`/`getBytes()`.
-5. Mảng được sao chép ở constructor, không lưu tham chiếu mutable do mapper/JNDI cấp.
+1. `uid` is required for the example DTO; if missing, fail explicitly instead of creating an ambiguous `EmployeeAvatar`.
+2. Absent `jpegPhoto` in the result maps to `null` inside the DTO and `Optional.empty()` when read.
+3. `byte[0]` is rejected as an invalid JPEG image per business rules.
+4. Non-`byte[]` types are rejected instead of calling `toString()`/`getBytes()`.
+5. The array is cloned in the constructor rather than keeping a mutable reference supplied by the mapper/JNDI.
 
-**Một giới hạn quan trọng:** đoạn mapper này **không xác minh định dạng JPEG hoàn chỉnh**. Một mảng byte bất kỳ có kích thước khác 0 vẫn có thể là ảnh lỗi hoặc payload không phải JPEG. Khi nội dung ảnh được dùng hoặc phục vụ cho người dùng, cần kiểm tra định dạng bằng thư viện xử lý ảnh phù hợp, giới hạn kích thước pixel và xử lý an toàn.
+**An important limitation:** this mapper **does not validate full JPEG format compliance**. An arbitrary non-empty byte array could still be a corrupted image or non-JPEG payload. Whenever images are processed or served to users, verify the format with an image library, enforce pixel dimension limits, and handle safely.
 
-### 5.1. Không tự chuyển binary thành text
+### 5.1. Do Not Convert Binary to Text Arbitrarily
 
-Đoạn sau làm hỏng dữ liệu khi bytes không biểu diễn chuỗi văn bản đúng charset:
+The snippet below corrupts data when bytes do not represent valid text in that charset:
 
 ~~~java
-// Không dùng để chuyển ảnh/chứng chỉ thành nội dung dạng text.
+// Do not use to turn photos/certificates into text content.
 String wrong = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
 ~~~
 
-Tương tự, gọi `someString.getBytes()` không phục hồi được `byte[]` gốc nếu chuỗi đã bị chuyển đổi sai trước đó. Với JPEG, dùng bytes gốc; với chứng chỉ, dùng parser chứng chỉ trên bytes; với dữ liệu **thực sự là văn bản**, chỉ giải mã khi schema/hợp đồng quy định rõ charset.
+Likewise, calling `someString.getBytes()` cannot recover the original `byte[]` once the data was wrongly converted into a string. For JPEGs, keep raw bytes; for certificates, run a certificate parser on the bytes; for **genuinely textual** data, decode only when the schema/contract specifies the charset explicitly.
 
-## 6. Nếu thuộc tính nhị phân có nhiều giá trị thì sao?
+## 6. What If a Binary Attribute Has Multiple Values?
 
-Không phải mọi binary attribute đều đơn trị. Một thuộc tính chứng chỉ có thể có nhiều giá trị; đọc `getObjectAttribute(...)` hoặc `Attribute.get()` một lần có thể chỉ cho **một giá trị** và làm mất dữ liệu còn lại.
+Not all binary attributes are single-valued. A certificate attribute may hold multiple values; calling `getObjectAttribute(...)` or `Attribute.get()` once may return **only one value** and discard the rest.
 
-Khi cần tất cả giá trị, làm việc với `Attribute.getAll()` rồi copy từng `byte[]`:
+When all values are needed, work with `Attribute.getAll()` and clone each `byte[]`:
 
 ~~~java
 import java.util.ArrayList;
@@ -306,7 +306,7 @@ public final class BinaryAttributeValues {
                     Object raw = items.next();
                     if (!(raw instanceof byte[] bytes)) {
                         throw new IllegalStateException(
-                                "Sai kiểu binary attribute: " + attributeName);
+                                "Wrong binary attribute type: " + attributeName);
                     }
                     values.add(bytes.clone());
                 }
@@ -315,7 +315,7 @@ public final class BinaryAttributeValues {
             }
         } catch (NamingException error) {
             throw new IllegalStateException(
-                    "Không thể đọc các giá trị binary attribute", error);
+                    "Failed to read binary attribute values", error);
         }
 
         return List.copyOf(values);
@@ -323,18 +323,18 @@ public final class BinaryAttributeValues {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Truyền `attributeName` từ **allowlist do ứng dụng kiểm soát**, không cho client tùy ý yêu cầu mọi thuộc tính LDAP nhạy cảm.
-- Danh sách trả về không cho phép thay đổi cấu trúc, nhưng **các phần tử `byte[]` vẫn mutable** khi getter cho phép truy cập trực tiếp. Khi đưa `List<byte[]>` vào domain object lâu dài, nên copy ở đầu vào **và** trả bản copy khi lấy ra.
-- Dữ liệu có thể đa trị nhưng **thứ tự các giá trị LDAP không nên được coi là thứ tự nghiệp vụ** nếu schema không quy định.
-- `NamingEnumeration` của JNDI nên được đóng trong `finally`; `LdapTemplate` quản lý context của nó nhưng không có nghĩa callback được phép bỏ qua mọi tài nguyên phụ.
+- Pass `attributeName` from an **application-controlled allowlist**; never let clients request arbitrary sensitive LDAP attributes.
+- The returned list is structurally unmodifiable, yet **its `byte[]` elements remain mutable** if accessed directly. When storing `List<byte[]>` in a long-lived domain object, copy on input **and** return copies on output.
+- Data may be multivalued, yet **LDAP value order should not be treated as business order** unless the schema defines it.
+- JNDI `NamingEnumeration` should be closed in `finally`; `LdapTemplate` manages its own context, which does not excuse callbacks from closing auxiliary resources.
 
-### 6.1. Thuộc tính chứng chỉ và các option
+### 6.1. Certificate Attributes and Options
 
-Ví dụ LDAP có thể yêu cầu `userCertificate;binary` trong danh sách thuộc tính muốn nhận, tùy schema/server/provider. Không được giả định rằng yêu cầu `userCertificate` và `userCertificate;binary` luôn có hành vi giống nhau.
+LDAP may require `userCertificate;binary` in the requested attribute list, depending on schema, server, and provider. Never assume requesting `userCertificate` and `userCertificate;binary` always behaves identically.
 
-Với dữ liệu thực sự là một chứng chỉ X.509 DER, một bước xử lý chuyên biệt có thể dùng:
+For data that is genuinely a DER-encoded X.509 certificate, a dedicated parsing step can be used:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -346,7 +346,7 @@ public final class CertificateParser {
 
     public static X509Certificate parseDer(byte[] encoded) throws Exception {
         if (encoded == null || encoded.length == 0) {
-            throw new IllegalArgumentException("Thiếu dữ liệu chứng chỉ");
+            throw new IllegalArgumentException("Missing certificate data");
         }
         CertificateFactory factory =
                 CertificateFactory.getInstance("X.509");
@@ -356,13 +356,13 @@ public final class CertificateParser {
 }
 ~~~
 
-`CertificateFactory` xác minh **cú pháp và khả năng parse** của chứng chỉ, **không đồng nghĩa chứng chỉ đáng tin cậy**. Nếu dùng chứng chỉ để xác thực, cần kiểm tra trust chain, hiệu lực, mục đích sử dụng, revocation theo chính sách và danh tính người dùng. Đừng coi “parse được” là “đủ quyền truy cập”.
+`CertificateFactory` verifies the certificate's **syntax and parseability**, which **does not mean the certificate is trusted**. If certificates are used for authentication, verify the trust chain, validity period, key usage, revocation per policy, and user identity. Never treat "parseable" as "authorized".
 
-## 7. Cấu hình JNDI binary attributes và kiểm tra kiểu runtime
+## 7. Configuring JNDI Binary Attributes and Runtime Type Checks
 
-JNDI LDAP provider có thể suy đoán thuộc tính nhị phân dựa trên schema/tên thuộc tính hoặc cấu hình riêng. Trong một số tình huống, cần khai báo những tên attribute mà provider nên trả ở dạng nhị phân thông qua environment property `java.naming.ldap.attributes.binary` (đặc thù JNDI LDAP provider thuộc JDK).
+The JNDI LDAP provider can infer binary attributes from schemas/attribute names or custom settings. In some scenarios, you must declare which attribute names the provider should return in binary form via the environment property `java.naming.ldap.attributes.binary` (specific to the JDK JNDI LDAP provider).
 
-Ví dụ cấu hình mang tính minh họa:
+Illustrative configuration example:
 
 ~~~java
 import java.util.Map;
@@ -375,27 +375,27 @@ source.setBaseEnvironmentProperties(Map.of(
         "java.naming.ldap.attributes.binary",
         "jpegPhoto userCertificate objectGUID"
 ));
-// Các thiết lập bind identity, secret và TLS trust còn cần cấu hình riêng.
+// Bind identity, secret, and TLS trust settings still require separate configuration.
 ~~~
 
-**Không sao chép danh sách trên một cách máy móc.** Tập attribute và cách đặt tên có option `;binary` thay đổi theo directory server, schema và JNDI provider. Một số attribute đã được provider nhận diện là binary mà không cần khai báo thêm. Hãy xác minh các attribute thật sự cần, cách server trả dữ liệu và version đang dùng.
+**Never copy the list above mechanically.** Attribute sets and `;binary` option naming vary by directory server, schema, and JNDI provider. Some attributes are already recognized as binary by the provider without extra configuration. Verify the exact attributes needed, how the server returns them, and the version in use.
 
-Trong ứng dụng, nên có bước kiểm tra hoặc test tích hợp để xác nhận:
+In the application, include checks or integration tests to confirm:
 
 ~~~java
 Object value = entry.getObjectAttribute("jpegPhoto");
 if (value != null && !(value instanceof byte[])) {
-    throw new IllegalStateException("Binary attribute không được map thành byte[]");
+    throw new IllegalStateException("Binary attribute was not mapped to byte[]");
 }
 ~~~
 
-Không dùng `String.valueOf(value)` để “chữa” một binary type mismatch. Nếu server trả `String` cho một attribute vốn cần binary, nên sửa cấu hình/attribute request và kiểm thử lại, thay vì đoán encoding của chuỗi.
+Never use `String.valueOf(value)` to "patch over" a binary type mismatch. If the server returns a `String` for an attribute that should be binary, fix the configuration/attribute request and re-test instead of guessing string encodings.
 
-Khi dùng **LDAP ODM** hoặc `LdapClient`, cần kiểm tra cơ chế chuyển đổi binary của phiên bản library; framework không thể tự biết một thuộc tính tùy biến phải được xử lý như ảnh, chứng chỉ hay mã định danh nhị phân nếu schema và mapping không quy định rõ.
+When using **LDAP ODM** or `LdapClient`, verify the binary conversion support of your library version; the framework cannot automatically know whether a custom attribute should be handled as an image, certificate, or binary identifier unless schema and mapping specify it clearly.
 
-## 8. Truy vấn `LdapTemplate` phải yêu cầu đúng thuộc tính
+## 8. `LdapTemplate` Queries Must Request the Right Attributes
 
-Mapper chỉ có thể đọc những giá trị mà search/lookup trả về. Với `LdapContextSource` có base `dc=example,dc=org`, một query tải ảnh riêng có thể là:
+A mapper can only read values returned by the search or lookup. With an `LdapContextSource` whose base is `dc=example,dc=org`, a dedicated photo-loading query can be written as:
 
 ~~~java
 import java.util.List;
@@ -415,7 +415,7 @@ public final class EmployeeAvatarRepository {
 
     public List<EmployeeAvatar> findByUid(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         LdapQuery query = LdapQueryBuilder.query()
@@ -432,18 +432,18 @@ public final class EmployeeAvatarRepository {
 }
 ~~~
 
-**Bốn điều cần hiểu:**
+**Four things to understand:**
 
-1. **Base DN:** `ou=people` được hiểu tương đối với base `dc=example,dc=org` của `ContextSource`. Nếu chuyển source base tới `ou=people`, phải điều chỉnh query.
-2. **Filter:** `.is(uid)` diễn đạt equality với input là giá trị, không nối chuỗi chưa escape gây LDAP injection.
-3. **Projection:** `attributes("uid", "jpegPhoto")` yêu cầu đủ trường cho mapper; nếu bỏ `jpegPhoto`, mapper sẽ thấy thiếu giá trị dù entry có thể chứa ảnh.
-4. **Limit/timeout:** giới hạn số entry/thời gian search được client yêu cầu. Server vẫn có giới hạn riêng; kết quả bị cắt ngắn không được coi là dữ liệu đầy đủ.
+1. **Base DN:** `ou=people` is interpreted relative to `ContextSource` base `dc=example,dc=org`. If the source base changes to `ou=people`, adjust the query accordingly.
+2. **Filter:** `.is(uid)` expresses equality with escaped input values, preventing unescaped string concatenation that causes LDAP injection.
+3. **Projection:** `attributes("uid", "jpegPhoto")` requests all fields needed by the mapper; if `jpegPhoto` is omitted, the mapper will see a missing value even when the entry has a photo.
+4. **Limit/timeout:** entry count and search time limits are requested by the client. The server also enforces its own limits; truncated results must never be treated as complete data.
 
-**Quan trọng với dữ liệu lớn:** Query trên có thể tải ảnh cho mọi entry phù hợp. Khi xây trang danh bạ, thường nên có **hai bước**: search metadata nhỏ để liệt kê nhân viên, rồi fetch riêng ảnh của một người dùng sau khi kiểm tra quyền. Như vậy ít chuyển binary payload không cần thiết hơn.
+**Important for large payloads:** The query above can download photos for every matching entry. When building a directory listing page, a **two-step** approach is usually better: search minimal metadata to list employees, then fetch a single user's photo after checking authorization. This avoids transferring unnecessary binary payloads.
 
-### 8.1. `lookup` khác `search`
+### 8.1. `lookup` vs `search`
 
-Nếu đã biết DN từ một quy tắc định danh đáng tin cậy, `LdapTemplate.lookup` đọc một entry cụ thể, thay vì search nhiều entry theo filter. Ví dụ:
+If the DN is already known from a reliable naming rule, `LdapTemplate.lookup` reads a single specific entry instead of searching multiple entries by filter. For example:
 
 ~~~java
 import javax.naming.Name;
@@ -456,57 +456,57 @@ Name relativeDn = LdapNameBuilder.newInstance("ou=people")
 EmployeeAvatar avatar = template.lookup(relativeDn, mapper);
 ~~~
 
-Trong cấu hình có base, truyền **DN tương đối** phù hợp để tránh lặp suffix. Tùy overload `lookup` và version Spring LDAP, có thể chỉ định tập thuộc tính cần trả; hãy ưu tiên projection nhỏ nếu chỉ cần ảnh.
+In configurations with a base, pass the appropriate **relative DN** to avoid duplicating the suffix. Depending on the `lookup` overload and Spring LDAP version, you can specify the attribute set to return; prefer a small projection when only the photo is needed.
 
-`lookup` trả kết quả có entry hoặc phát ngoại lệ; nó không tự xác thực người dùng. Nếu DN không tồn tại, phân biệt `NameNotFoundException` với thiếu quyền, sai TLS, bind failure hoặc timeout.
+`lookup` returns the entry or throws an exception; it does not authenticate the user. When a DN does not exist, distinguish `NameNotFoundException` from insufficient permissions, invalid TLS, bind failure, or timeout.
 
-## 9. Chính sách giá trị null cho domain và API
+## 9. Null-Value Policies for Domains and APIs
 
-Không phải ứng dụng nào cũng muốn biểu diễn “không có ảnh” bằng `null`. Có thể chọn một mô hình dễ diễn giải hơn:
+Not every application wants to represent "no photo" as `null`. You can choose a more expressive model:
 
-| Domain/API | Cách biểu diễn | Khi phù hợp |
+| Domain/API | Representation | When Suitable |
 | --- | --- | --- |
-| `Optional<byte[]>` | Không có giá trị hoặc có dữ liệu | Service đọc tùy chọn; nhớ defensive copy |
-| `byte[]` có thể null | Phân biệt qua hợp đồng rõ ràng | DTO nội bộ đơn giản, nhưng phải tránh getter mutable |
-| `enum` trạng thái + payload | `NOT_RETURNED`, `PRESENT`, `INVALID` | Cần phân biệt projection/chính sách với dữ liệu |
-| `List<byte[]>` | Nhiều giá trị nhị phân | Thuộc tính certificate đa trị |
-| DTO metadata + URL tải ảnh | Chỉ trả tham chiếu được cấp quyền | API danh bạ và hệ thống tải file riêng |
+| `Optional<byte[]>` | Absent or data present | Service reading optional data; remember defensive copy |
+| Nullable `byte[]` | Distinguished via clear contract | Simple internal DTO, while avoiding mutable getters |
+| Status `enum` + payload | `NOT_RETURNED`, `PRESENT`, `INVALID` | Need to distinguish projection/policy from data |
+| `List<byte[]>` | Multiple binary values | Multivalued certificate attributes |
+| Metadata DTO + photo URL | Returns only authorized references | Directory APIs and separate file-serving systems |
 
-Lưu ý: **`NOT_RETURNED` không xác định được nguyên nhân** nếu mapper chỉ nhìn entry mà không biết query. Để phân biệt “không yêu cầu” với “đã yêu cầu nhưng không được trả”, tầng repository phải cung cấp metadata về projection/cách truy vấn. Và ngay cả khi đã yêu cầu, không được tự kết luận thiếu vì ACL hay vì entry không có giá trị nếu server không cung cấp thông tin đủ để phân biệt.
+Note: **`NOT_RETURNED` cannot identify the cause** if the mapper inspects only the entry without knowing the query. To distinguish "not requested" from "requested but not returned", the repository layer must supply projection/query metadata. Even when requested, never guess whether it was hidden by ACLs or missing on the entry unless the server provides enough information to tell.
 
-Ví dụ một kiểu trạng thái chuyên biệt:
+Example of a dedicated status enum:
 
 ~~~java
 public enum PhotoMappingStatus {
-    NOT_RETURNED,   // Không có giá trị trong phản hồi; nguyên nhân chưa xác định.
-    PRESENT,        // Có byte[] phù hợp chính sách.
-    INVALID         // Có giá trị nhưng sai kiểu/không hợp lệ.
+    NOT_RETURNED,   // No value in response; cause undetermined.
+    PRESENT,        // byte[] present conforming to policy.
+    INVALID         // Value present but wrong type/invalid.
 }
 ~~~
 
-Trong ví dụ `EmployeeAvatarMapper` ở mục 5, chính sách là **fail-fast đối với ảnh rỗng hoặc sai kiểu**, thay vì đưa `INVALID` xuống API. Cả hai cách đều có thể hợp lý; quan trọng là **thống nhất hợp đồng** và không che giấu dữ liệu lỗi.
+In the `EmployeeAvatarMapper` example from section 5, the policy is **fail-fast for empty or wrongly typed photos** instead of passing `INVALID` down to the API. Both approaches can be valid; what matters is **a consistent contract** without hiding corrupt data.
 
-### 9.1. Null, empty và giá trị mặc định
+### 9.1. Null, Empty, and Default Values
 
-Các cách làm dễ gây nhầm lẫn:
+Error-prone patterns:
 
 ~~~java
-// Không nên tự thay mọi thuộc tính thiếu bằng dữ liệu byte rỗng.
+// Do not replace every missing attribute with empty byte data.
 byte[] photo = raw == null ? new byte[0] : (byte[]) raw;
 
-// Không nên tự biến byte[] thành String để so sánh hoặc lưu DB.
+// Do not turn byte[] into String for comparison or DB storage.
 String photoText = String.valueOf(raw);
 ~~~
 
-Trong dòng đầu, ứng dụng đánh mất khả năng phân biệt “không có ảnh” với “có mảng rỗng”. Dòng thứ hai tạo chuỗi mô tả đối tượng như `[B@...` chứ không phải nội dung ảnh.
+In the first line, the application loses the ability to tell "no photo" apart from "empty array". The second line produces an object descriptor string such as `[B@...` rather than image content.
 
-Nếu hệ thống thật sự muốn một **ảnh mặc định**, nên quyết định ở tầng trình bày hoặc API trả ảnh, không ghi dữ liệu giả vào domain mapper rồi khiến người dùng hiểu rằng LDAP entry có ảnh.
+If the system genuinely wants a **default avatar**, decide that at the presentation layer or image-serving API rather than injecting fake bytes in the domain mapper and misleading consumers into thinking the LDAP entry holds an image.
 
-## 10. Kiểm thử mapper với `DirContextAdapter`
+## 10. Testing the Mapper with `DirContextAdapter`
 
-`DirContextAdapter` có thể mô phỏng `DirContextOperations` ở mức Java, giúp test logic mapping mà không gọi LDAP server.
+`DirContextAdapter` can simulate `DirContextOperations` at the Java layer, enabling mapping tests without calling an LDAP server.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -582,111 +582,111 @@ class EmployeeAvatarMapperTest {
 }
 ~~~
 
-Mẫu này kiểm tra sự khác nhau giữa **missing**, **zero-length**, **wrong type** và **valid binary byte[]**; đồng thời xác minh DTO không để lộ mảng mutable. Các byte `{1,2,3}` chỉ là payload phục vụ **unit test mapping**, không phải dữ liệu JPEG thật. Nếu muốn kiểm thử bước xử lý ảnh, phải bổ sung fixture JPEG hợp lệ.
+This suite tests the differences between **missing**, **zero-length**, **wrong type**, and **valid binary `byte[]`**, while also confirming the DTO does not expose mutable arrays. The bytes `{1,2,3}` are strictly a payload for **mapping unit tests**, not real JPEG data. To test image-processing steps, supply a valid JPEG fixture.
 
-Đây là test **thuần Java**. Nó không chứng minh provider JNDI thực sự trả `jpegPhoto` thành `byte[]`, schema cho phép lưu ảnh, hay server áp ACL đúng. Phải bổ sung kiểm thử tích hợp.
+These are **pure Java** tests. They do not prove the JNDI provider actually returns `jpegPhoto` as `byte[]`, that the schema allows storing photos, or that the server enforces ACLs properly. Integration tests must complement them.
 
-## 11. Test tích hợp và xử lý lỗi khi đọc binary
+## 11. Integration Testing and Error Handling When Reading Binary Data
 
-### 11.1. Ma trận tích hợp
+### 11.1. Integration Matrix
 
-Chuẩn bị LDAP server thử nghiệm, tài khoản đọc với ACL tối thiểu, base `dc=example,dc=org` và entry nhân viên thử nghiệm. Không dùng ảnh người dùng thật hoặc chứng chỉ nhạy cảm để tạo dữ liệu test.
+Prepare a test LDAP server, a read account with least-privilege ACLs, base `dc=example,dc=org`, and test employee entries. Never use real user photos or sensitive certificates for test data.
 
-| Ca | Thiết lập | Kỳ vọng |
+| Case | Setup | Expectation |
 | --- | --- | --- |
-| A | Query có `uid` và `jpegPhoto`, entry có ảnh hợp lệ | Mapper nhận `byte[]` và tạo DTO đúng |
-| B | Entry không có `jpegPhoto` | Mapper trả trạng thái thiếu theo hợp đồng |
-| C | Query chỉ trả `uid`, không yêu cầu `jpegPhoto` | Mapper cũng thấy thiếu; không kết luận entry không có ảnh |
-| D | Bind account không được đọc `jpegPhoto` | Kết quả bị giới hạn theo ACL; ứng dụng không bịa lý do thiếu |
-| E | JNDI trả binary attribute dưới kiểu không mong đợi | Test phát hiện type mismatch, kiểm tra provider config |
-| F | Binary payload lớn hơn giới hạn ứng dụng | Mapper từ chối sau khi nhận, ghi nhận metric không nhạy cảm |
-| G | Thuộc tính chứng chỉ có nhiều giá trị | Mapper đọc đủ và không dựa vào thứ tự |
-| H | DN/OU sai base | Lookup/search được phân loại lỗi riêng |
-| I | LDAP TLS hoặc bind account thất bại | Trả lỗi hạ tầng/xác thực, không biến thành “không có ảnh” |
-| J | Search bị size/time limit hoặc referral | Không coi kết quả từng phần là toàn bộ dữ liệu |
-| K | Ảnh có bytes không hợp lệ | Kiểm tra ảnh chuyên biệt phát hiện payload lỗi |
-| L | Mảng bytes của DTO được dùng bởi nhiều luồng | Không có rò rỉ mutation qua API domain |
+| A | Query requests `uid` and `jpegPhoto`; entry has a valid photo | Mapper receives `byte[]` and creates DTO properly |
+| B | Entry lacks `jpegPhoto` | Mapper returns missing status per contract |
+| C | Query returns only `uid`, omitting `jpegPhoto` | Mapper also sees it missing; do not conclude entry lacks a photo |
+| D | Bind account cannot read `jpegPhoto` | Result constrained by ACL; app does not fabricate a reason |
+| E | JNDI returns binary attribute as an unexpected type | Test catches type mismatch; inspect provider config |
+| F | Binary payload exceeds application limit | Mapper rejects after receiving; records non-sensitive metric |
+| G | Certificate attribute is multivalued | Mapper reads all values without relying on order |
+| H | Wrong DN/OU base | Lookup/search errors classified separately |
+| I | LDAP TLS or bind account fails | Returns infrastructure/authentication error, not "no photo" |
+| J | Search hits size/time limit or referral | Partial results are not treated as complete data |
+| K | Photo contains invalid bytes | Dedicated image validation catches corrupt payload |
+| L | DTO byte array accessed across multiple threads | No mutation leakage through domain APIs |
 
-Chỉ dùng **test server** để tạo/xóa fixture hoặc thay ACL. Các thao tác phá hoại kết nối/cấu hình nhằm mô phỏng lỗi không được làm trên directory production.
+Use only a **test server** to create/delete fixtures or adjust ACLs. Disruptive tests simulating connection/configuration failures must never run against a production directory.
 
-### 11.2. Lỗi không được gộp thành `null`
+### 11.2. Errors Must Not Be Collapsed into `null`
 
-| Tình huống | Hành vi nên có |
+| Scenario | Expected Behavior |
 | --- | --- |
-| `jpegPhoto` không có trong kết quả thành công | Trả `Optional.empty()` hoặc trạng thái theo hợp đồng |
-| `uid` bắt buộc bị thiếu | Báo lỗi mapping; điều tra projection/schema/ACL |
-| Kiểu `String` thay cho `byte[]` | Báo lỗi mapping/provider, không tự chuyển charset |
-| LDAP báo `NameNotFoundException` | Phân biệt DN không tồn tại với thuộc tính thiếu |
-| LDAP báo thiếu quyền | Báo lỗi authorization/ACL phù hợp |
-| Server không kết nối được hoặc TLS sai | Báo lỗi hạ tầng, không giả như entry thiếu ảnh |
-| Search bị cắt bởi size/time limit | Ghi nhận không đầy đủ, không dùng để kết luận phủ định |
-| JPEG bytes không giải mã được | Xử lý như dữ liệu ảnh không hợp lệ, không trả ảnh hỏng công khai |
+| `jpegPhoto` absent in a successful result | Return `Optional.empty()` or status per contract |
+| Required `uid` missing | Report mapping error; investigate projection/schema/ACL |
+| `String` returned instead of `byte[]` | Report mapping/provider error; do not guess charset conversion |
+| LDAP reports `NameNotFoundException` | Distinguish non-existent DN from missing attribute |
+| LDAP reports insufficient permissions | Report appropriate authorization/ACL error |
+| Server unreachable or TLS mismatch | Report infrastructure error; do not pretend entry lacks photo |
+| Search truncated by size/time limit | Record incompleteness; do not use for negative conclusions |
+| JPEG bytes fail decoding | Handle as invalid image data; do not serve corrupted images publicly |
 
-Trong Spring LDAP, `LdapTemplate` thường chuyển lỗi JNDI sang nhóm ngoại lệ truy cập LDAP của Spring. Không bắt mọi `RuntimeException` rồi trả `null`, vì điều đó xóa dấu vết khác biệt giữa **dữ liệu tùy chọn** và **truy cập thất bại**.
+In Spring LDAP, `LdapTemplate` typically translates JNDI failures into Spring's LDAP data access exception hierarchy. Never catch every `RuntimeException` and return `null`, because doing so erases the difference between **optional data** and **failed access**.
 
-## 12. Bảo mật và vận hành khi xử lý ảnh/chứng chỉ
+## 12. Security and Operations When Handling Photos/Certificates
 
-Binary attribute có thể chứa dữ liệu cá nhân hoặc thông tin phục vụ bảo mật, nên quy trình đọc cần tuân thủ:
+Binary attributes can contain personal data or security-critical material, so reading pipelines should follow these rules:
 
-- **Quyền tối thiểu:** tài khoản dịch vụ chỉ đọc các thuộc tính/OU cần thiết. Không cấp quyền đọc chứng chỉ, ảnh hoặc thuộc tính nhạy cảm nếu chức năng không yêu cầu.
-- **TLS có xác minh:** dùng LDAPS/StartTLS theo chính sách; xác minh CA và hostname. Không dùng kênh không mã hóa chỉ để debug.
-- **Không log nội dung binary:** không đưa base64 ảnh, chứng chỉ, token, password hoặc toàn bộ entry vào log, exception message và metric label.
-- **Giới hạn kích thước:** tránh tải media không cần thiết; tách endpoint ảnh, hạn chế số entry và giới hạn request/bộ nhớ.
-- **Defensive copy:** tránh để bộ nhớ dữ liệu ảnh/chứng chỉ bị sửa ngoài ý muốn sau mapping.
-- **Kiểm tra định dạng:** byte[] đúng kiểu không chứng minh ảnh JPEG an toàn hoặc chứng chỉ đáng tin.
-- **Cache phù hợp:** dữ liệu ảnh có thể bị thay đổi/thu hồi; áp quy tắc cache theo quyền và quyền riêng tư.
-- **Phân biệt authentication:** lookup được một binary attribute không xác thực người gọi; quyền xem ảnh thuộc quyết định riêng của ứng dụng và LDAP server.
+- **Least privilege:** service accounts read only required attributes/OUs. Never grant read permission on certificates, photos, or sensitive attributes if features do not need them.
+- **Verified TLS:** use LDAPS/StartTLS per policy; verify CA and hostname. Never drop down to unencrypted channels just for debugging.
+- **Never log binary contents:** never put base64 photos, certificates, tokens, passwords, or full entries into logs, exception messages, or metric labels.
+- **Limit payload sizes:** avoid loading unnecessary media; separate image endpoints, cap entry counts, and enforce request/memory limits.
+- **Defensive copying:** prevent photo/certificate byte arrays from unintended mutation after mapping.
+- **Format validation:** a matching `byte[]` type does not prove a JPEG is safe or a certificate is trusted.
+- **Appropriate caching:** image data can be updated or revoked; apply caching rules aligned with authorization and privacy.
+- **Distinguish authentication:** looking up a binary attribute does not authenticate the caller; permission to view photos is decided independently by the application and LDAP server.
 
-Pooling ở `ContextSource` giúp tái sử dụng kết nối nhưng không thay việc bảo vệ **danh tính bind** và lifecycle. Mapper không giữ `DirContextOperations` hay kết nối. Khi có referral, không tự chuyển tiếp credential đến máy chủ chưa được phép chỉ để lấy dữ liệu binary còn thiếu.
+Pooling on `ContextSource` enables connection reuse but does not replace protecting **bind identities** and lifecycles. Mappers must not retain `DirContextOperations` or connections. When referrals occur, never automatically forward credentials to untrusted servers merely to fetch missing binary data.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-**Tình huống:** API danh bạ nhân viên cần hiển thị tên và một biểu tượng cho biết nhân viên có ảnh hay không. Người dùng được phép mở ảnh khi xem hồ sơ, nhưng trang danh sách có hàng trăm người và không cần tải ảnh đầy đủ.
+**Scenario:** An employee directory API needs to display names and an icon showing whether an employee has a photo. Users are allowed to open the photo when viewing a profile, yet the listing page displays hundreds of people and must not load full photos.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo một query metadata chỉ trả `uid`, `cn` và thuộc tính cần thiết cho màn hình danh sách. Không tải `jpegPhoto` của toàn bộ nhân viên chỉ để dựng danh sách.
-2. Thiết kế API tải ảnh cho một `uid`, kiểm tra authorization trước khi đọc binary attribute.
-3. Viết `EmployeeAvatarMapper` theo mục 5, giữ `null` khác với mảng rỗng và từ chối sai kiểu.
-4. Thêm unit test cho `null`, `byte[0]`, `byte[]` hợp lệ và mutation sau khi tạo DTO.
-5. Dùng LDAP server test có một nhân viên có ảnh và một người không có ảnh; xác minh projection và ACL.
-6. Giả lập TLS hoặc bind failure, kiểm tra service trả lỗi phụ thuộc thay vì ảnh mặc định không có giải thích.
-7. Nếu có certificate attribute đa trị, mở rộng mapper để đọc tất cả giá trị và kiểm tra parser trên fixture chứng chỉ thử nghiệm.
+1. Create a metadata query returning only `uid`, `cn`, and fields needed for the listing screen. Never load `jpegPhoto` for every employee just to build the list.
+2. Design a photo download API for a single `uid`, enforcing authorization before reading the binary attribute.
+3. Implement `EmployeeAvatarMapper` per section 5, keeping `null` distinct from empty arrays and rejecting wrong types.
+4. Add unit tests for `null`, `byte[0]`, valid `byte[]`, and post-construction DTO mutation attempts.
+5. Use a test LDAP server with one employee having a photo and one without; verify projections and ACLs.
+6. Simulate TLS or bind failure and verify the service returns a dependency error instead of an unexplained default image.
+7. If a multivalued certificate attribute exists, extend the mapper to read all values and test the parser on a test certificate fixture.
 
-**Kết quả mong đợi:** API không đánh đồng lỗi LDAP với “không có ảnh”, tránh tải media thừa và không làm hỏng bytes do chuyển sai kiểu. Domain object được tách khỏi JNDI và an toàn trước thay đổi mảng từ bên ngoài.
+**Expected result:** The API never equates LDAP errors with "no photo", avoids unnecessary media transfers, and avoids corrupting bytes via bad type conversions. Domain objects remain decoupled from JNDI and protected against external array mutation.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Check Questions
 
-**Câu 1.** `getObjectAttribute("jpegPhoto") == null` có chắc entry không có ảnh trên LDAP server không?
+**Question 1.** Does `getObjectAttribute("jpegPhoto") == null` prove the entry has no photo on the LDAP server?
 
-**Đáp án:** Không. Query có thể không yêu cầu attribute, ACL không cho trả dữ liệu hoặc entry thực sự không có giá trị. Mapper chỉ biết giá trị không xuất hiện trong kết quả đang nhận.
+**Answer:** No. The query may not have requested the attribute, ACLs may deny returning it, or the entry may actually lack a value. The mapper only knows the value did not appear in the received result.
 
-**Câu 2.** `byte[0]` có giống `null` không?
+**Question 2.** Is `byte[0]` the same as `null`?
 
-**Đáp án:** Không. `null` biểu thị thiếu giá trị ở tầng Java; `byte[0]` là một mảng có độ dài 0. Với `jpegPhoto`, mảng 0 byte không phải ảnh hợp lệ và thường nên bị từ chối theo chính sách.
+**Answer:** No. `null` represents an absent value at the Java layer; `byte[0]` is a zero-length array. For `jpegPhoto`, a 0-byte array is not a valid image and should normally be rejected per policy.
 
-**Câu 3.** Tại sao cần `byte[].clone()` cả ở constructor và getter?
+**Question 3.** Why is `byte[].clone()` needed in both the constructor and the getter?
 
-**Đáp án:** Vì `byte[]` là mutable. Clone khi nhận tránh giữ tham chiếu có thể bị sửa; clone khi trả tránh caller sửa dữ liệu bên trong domain object.
+**Answer:** Because `byte[]` is mutable. Cloning on input avoids retaining a reference that could be mutated; cloning on output prevents callers from mutating data inside the domain object.
 
-**Câu 4.** Một binary attribute đa trị có thể được map đầy đủ bằng một lần gọi `getObjectAttribute(...)` không?
+**Question 4.** Can a multivalued binary attribute be mapped completely with a single `getObjectAttribute(...)` call?
 
-**Đáp án:** Không nên giả định. Cần dùng API đọc các giá trị, chẳng hạn `Attribute.getAll()`, và xác định cách xử lý thứ tự/kiểu của mỗi giá trị.
+**Answer:** Do not assume so. Use APIs that read all values, such as `Attribute.getAll()`, and define how ordering and types of each value are handled.
 
-**Câu 5.** Có thể dùng `new String(bytes, UTF_8)` để biến chứng chỉ hay JPEG thành text và lưu lại không?
+**Question 5.** Can `new String(bytes, UTF_8)` be used to turn a certificate or JPEG into text for storage?
 
-**Đáp án:** Không. Binary payload không nhất thiết là văn bản UTF-8; chuyển kiểu như vậy có thể làm mất dữ liệu. Dùng parser thích hợp hoặc giữ bytes nguyên vẹn.
+**Answer:** No. Binary payloads are not necessarily valid UTF-8 text; such conversions can corrupt data. Use an appropriate parser or preserve the raw bytes.
 
-**Câu 6.** `CertificateFactory.generateCertificate(...)` thành công có đủ chứng minh chứng chỉ được tin cậy không?
+**Question 6.** Is a successful `CertificateFactory.generateCertificate(...)` call enough to prove a certificate is trusted?
 
-**Đáp án:** Không. Parse chỉ xác minh nội dung đọc được theo định dạng chứng chỉ. Xác thực còn cần trust chain và các kiểm tra theo chính sách bảo mật.
+**Answer:** No. Parsing only verifies the payload is readable according to certificate format rules. Verification also requires trust-chain validation and security policy checks.
 
-**Câu 7.** Unit test trên `DirContextAdapter` có xác nhận mọi LDAP server sẽ trả `jpegPhoto` thành `byte[]` không?
+**Question 7.** Do `DirContextAdapter` unit tests confirm that every LDAP server returns `jpegPhoto` as `byte[]`?
 
-**Đáp án:** Không. Unit test kiểm tra logic Java; phải kiểm thử tích hợp cùng provider, schema, projection và ACL của server thật.
+**Answer:** No. Unit tests verify Java logic; integration tests are required alongside the real server's provider, schema, projection, and ACLs.
 
-**Câu 8.** Nếu mapper gặp timeout và trả `Optional.empty()` để API tiếp tục hoạt động, điều gì sai?
+**Question 8.** If a mapper hits a timeout and returns `Optional.empty()` to keep the API running, what is wrong?
 
-**Đáp án:** Ứng dụng đã che lỗi hạ tầng thành dữ liệu thiếu, khiến caller có thể tin sai rằng nhân viên không có ảnh. Timeout cần được phân loại và xử lý riêng.
+**Answer:** The application disguises an infrastructure failure as missing data, misleading callers into believing the employee has no photo. Timeouts must be classified and handled separately.
 
-**Ghi nhớ:** **Binary mapping** phải giữ nguyên octet, kiểm tra kiểu dữ liệu, sao chép `byte[]` ở ranh giới domain và xử lý thuộc tính đa trị đúng cách. **Giá trị `null`** chỉ cho biết mapper không nhận được giá trị, không đủ để khẳng định nguyên nhân. Kết hợp projection đúng, validation, TLS, ACL, xử lý lỗi phân biệt và kiểm thử LDAP thực tế để ánh xạ kết quả an toàn.
+**Key takeaway:** **Binary mapping** must preserve octets verbatim, validate data types, copy `byte[]` across domain boundaries, and handle multivalued attributes properly. A **`null` value** indicates only that the mapper received no value, not its root cause. Combine accurate projections, validation, TLS, ACLs, distinct error handling, and real LDAP testing to map results safely.

@@ -1,97 +1,97 @@
-# Đọc tài liệu và Javadoc đúng phiên bản đang sử dụng
+# Reading Documentation and Javadoc for the Exact Version in Use
 
-## 1. Vì sao cùng một ví dụ Spring AI lại chạy ở máy này nhưng lỗi ở máy khác?
+## 1. Why Does the Same Spring AI Example Work on One Machine and Fail on Another?
 
-Giả sử nhóm phát triển đang xây chatbot có ghi nhớ hội thoại bằng `ChatClient`, `MessageChatMemoryAdvisor` và `ChatMemoryRepository`. Một thành viên sao chép mẫu Java trên mạng nhưng IDE báo `Cannot resolve method 'conversationId'`. Người khác sửa lại được, ứng dụng khởi động, đến khi gọi memory thì nhận `IllegalArgumentException` vì chưa truyền conversation ID. Trên môi trường staging, lỗi thứ ba xuất hiện: `NoSuchMethodError` ở một lớp Spring AI dù code đã biên dịch.
+Suppose a development team is building a chatbot with conversation memory using `ChatClient`, `MessageChatMemoryAdvisor`, and `ChatMemoryRepository`. One team member copies a Java snippet from the internet, and the IDE reports `Cannot resolve method 'conversationId'`. Another fixes it, the application starts, and when memory is invoked it throws `IllegalArgumentException` because no conversation ID was passed. On staging, a third failure appears: `NoSuchMethodError` in a Spring AI class even though the code compiled.
 
-Ba lỗi này có thể cùng bắt nguồn từ việc **đọc ví dụ của một phiên bản, nhưng build hoặc chạy một phiên bản khác**.
+All three errors can stem from the same root cause: **reading an example written for one version, while building or running a different version**.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, chương **Tương thích phiên bản**, bài **“Đọc tài liệu và Javadoc đúng phiên bản đang sử dụng”** hướng dẫn một quy trình có thể lặp lại để xác nhận chính xác:
+In the **SPRING_AI_MEMORY_ADVISORS** module, chapter **Version Compatibility**, the lesson **"Reading Documentation and Javadoc for the Exact Version in Use"** walks through a repeatable process to verify accurately:
 
-1. Dự án đang **khai báo**, **resolve** và **chạy** Spring AI/Spring Boot phiên bản nào.
-2. Trang Reference Documentation đang hiển thị phiên bản nào, có phải stable, milestone hay snapshot.
-3. Javadoc có đúng **class, package, method, tham số, giá trị mặc định** của binary đang dùng không.
-4. Mã nguồn theo **release tag** có tương ứng với JAR đã phát hành hay không.
-5. Ví dụ memory, advisor, tool loop, Vector Store và repository có đổi API hoặc đổi **hành vi** giữa các nhánh không.
-6. Cách viết kiểm thử và checklist trước khi lấy một đoạn code trên Internet vào dự án thực tế.
+1. Which Spring AI / Spring Boot version the project **declares**, **resolves**, and **runs**.
+2. Which version the Reference Documentation page displays, and whether it is stable, milestone, or snapshot.
+3. Whether the Javadoc matches the exact **class, package, method, parameters, and default values** of the binary in use.
+4. Whether the source code at the **release tag** corresponds to the published JAR.
+5. Whether memory, advisor, tool loop, Vector Store, and repository examples changed APIs or **behavior** across branches.
+6. How to write tests and a checklist before bringing any code snippet from the internet into a real project.
 
-**Bối cảnh thời điểm biên soạn:** Tháng 11/2026, các nhánh thường gặp là Spring AI **1.1.x, 2.0.x và 2.1.x**. Bài sử dụng những ví dụ đã đối chiếu với tài liệu chính thức của Spring AI đến **2.1.0**. Không suy ra rằng một phiên bản phát hành trong tương lai sẽ có cùng API; người học phải kiểm tra lại artifact và Javadoc khi thực hành.
+**Context at the time of writing:** As of November 2026, the commonly encountered branches are Spring AI **1.1.x, 2.0.x, and 2.1.x**. This lesson uses examples cross-checked against official Spring AI documentation up to **2.1.0**. Do not assume that a future release will have the same API; learners must re-verify the artifact and Javadoc during practice.
 
-> **Nguyên tắc gốc:** *Phiên bản thư viện mà trình build đã resolve* là đối tượng cần đối chiếu; trang web mới nhất chỉ là một nguồn tham khảo, không phải bằng chứng rằng code của dự án có API đó.
+> **Core principle:** *The library version resolved by your build tool* is the source of truth to compare against; the latest website page is only a reference, not proof that your project's code has that API.
 
-## 2. Phân biệt năm khái niệm “phiên bản”
+## 2. Distinguishing Five "Version" Concepts
 
-| Khái niệm | Ví dụ | Trả lời câu hỏi |
+| Concept | Example | Answers the Question |
 | --- | --- | --- |
-| **Phiên bản khai báo** | `spring-ai-bom:2.1.0` trong `pom.xml` hoặc Gradle | Nhóm muốn dùng nhánh nào? |
-| **Phiên bản được resolve** | `spring-ai-model:2.1.0` trong dependency tree | Build thực sự dùng artifact nào, sau BOM và dependency conflict resolution? |
-| **Phiên bản runtime** | JAR được classloader nạp trong artifact triển khai | Container thực sự chạy bytecode nào? |
-| **Phiên bản tài liệu Reference** | Header `Spring AI 2.1.0` trên docs | Hướng dẫn, kiến trúc và ví dụ đang mô tả release nào? |
-| **Phiên bản Javadoc/source** | Javadoc `Spring AI Parent 2.1.0 API`, tag `v2.1.0` | Chữ ký method/package và implementation thuộc bản nào? |
+| **Declared version** | `spring-ai-bom:2.1.0` in `pom.xml` or Gradle | Which branch does the team intend to use? |
+| **Resolved version** | `spring-ai-model:2.1.0` in the dependency tree | Which artifact does the build actually use after BOM import and dependency conflict resolution? |
+| **Runtime version** | JAR loaded by the classloader in the deployed artifact | Which bytecode does the container actually execute? |
+| **Reference Documentation version** | Header `Spring AI 2.1.0` on docs | Which release are the guide, architecture, and examples describing? |
+| **Javadoc / source version** | Javadoc `Spring AI Parent 2.1.0 API`, tag `v2.1.0` | Which release do the method/package signatures and implementation belong to? |
 
-Ba dòng đầu **có thể khác nhau**. Ví dụ:
+The first three rows **can differ**. For example:
 
-- Dự án khai BOM 2.1.0 nhưng một dependency khác khai explicit version 2.0.x, dẫn tới graph có module Spring AI lệch phiên bản.
-- IDE còn cache dependency cũ, trong khi CI resolve lại.
-- Một Spring Boot fat JAR cũ được deploy sau khi mã nguồn đã cập nhật.
-- Docs dạng `/reference/` chuyển sang phiên bản mới nhất, còn dự án vẫn ở 1.1.
-- Javadoc đường `/docs/2.1.x/` có thể chỉ tới **bản patch đang được xuất bản**, không phải mọi patch đã phát hành.
+- The project declares BOM 2.1.0, but another dependency declares an explicit version 2.0.x, resulting in a graph with mismatched Spring AI module versions.
+- The IDE still caches old dependencies, while CI resolves fresh ones.
+- An older Spring Boot fat JAR is deployed after the source code was updated.
+- Docs URLs like `/reference/` redirect to the latest version, while the project is still on 1.1.
+- Javadoc paths like `/docs/2.1.x/` may point to **the currently published patch**, not every patch ever released.
 
-**Không đủ** nếu chỉ đọc `<spring-ai.version>` trong build file. Hãy xác nhận **dependency graph** và **artifact deploy**.
+It is **not enough** to read only `<spring-ai.version>` in the build file. Verify the **dependency graph** and the **deployed artifact**.
 
-## 3. Sơ đồ quy trình chọn đúng nguồn
+## 3. Workflow Diagram for Choosing the Right Source
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu: ví dụ không chạy / cần API memory"] --> B["Xác định build Maven hay Gradle"]
-    B --> C["Đọc version Spring AI BOM + Spring Boot"]
+    A["Start: example fails / need memory API"] --> B["Identify Maven or Gradle build"]
+    B --> C["Read Spring AI BOM + Spring Boot versions"]
     C --> D["Dependency tree / dependencyInsight"]
-    D --> E{"Các module Spring AI cùng nhánh?"}
-    E -->|"Không"| F["Sửa BOM/overrides/exclusions và build lại"]
-    E -->|"Có"| G["Đọc Reference, kiểm tra banner version"]
-    G --> H["Mở Javadoc class + Builder + interface"]
-    H --> I{"Method/package thật sự tồn tại?"}
-    I -->|"Không"| J["Chọn API đúng version hoặc nâng cấp có kế hoạch"]
-    I -->|"Có"| K["Đối chiếu upgrade notes + release-tag source"]
+    D --> E{"All Spring AI modules on same branch?"}
+    E -->|"No"| F["Fix BOM/overrides/exclusions and rebuild"]
+    E -->|"Yes"| G["Read Reference, verify version banner"]
+    G --> H["Open Javadoc for class + Builder + interface"]
+    H --> I{"Method/package actually exists?"}
+    I -->|"No"| J["Use version-matching API or plan upgrade"]
+    I -->|"Yes"| K["Cross-check upgrade notes + release-tag source"]
     K --> L["Compile + deterministic tests + runtime smoke"]
     F --> D
     J --> L
-    L --> M["Ghi lại evidence: version, link, test result"]
+    L --> M["Record evidence: version, link, test result"]
 ```
 
-Quy trình này được áp dụng cho mọi câu hỏi dạng:
+This process applies to every question such as:
 
-- “Tại sao `MessageChatMemoryAdvisor.Builder` không có method trong blog?”
-- “Vì sao API `ChatMemory.CONVERSATION_ID` báo thiếu?”
-- “Làm thế nào lưu tool calls qua nhiều lượt?”
-- “Tại sao JDBC memory đổi thứ tự sau upgrade?”
-- “`SessionAdvisors` ở dependency nào?”
-- “Tài liệu đang nói `order(...)` hay `advisorOrder(...)`?”
+- "Why does `MessageChatMemoryAdvisor.Builder` not have the method shown in a blog post?"
+- "Why is `ChatMemory.CONVERSATION_ID` reported missing?"
+- "How do I persist tool calls across multiple turns?"
+- "Why did JDBC memory ordering change after upgrading?"
+- "Which dependency provides `SessionAdvisors`?"
+- "Does the documentation say `order(...)` or `advisorOrder(...)`?"
 
-## 4. Chọn cặp Spring AI – Spring Boot phù hợp
+## 4. Choosing a Compatible Spring AI – Spring Boot Pair
 
-Theo bảng tương thích hiện tại của dự án Spring AI:
+According to the current compatibility table of the Spring AI project:
 
-| Nhánh Spring AI | Nhánh Spring Boot được dự án ghép tương ứng | Hướng dẫn chọn tài liệu |
+| Spring AI Branch | Paired Spring Boot Branch | Documentation Guidance |
 | --- | --- | --- |
-| **1.1.x** | **3.5.x** | Reference 1.1 và Javadoc 1.1.x |
-| **2.0.x** | **4.1.x** trong bảng dự án; tài liệu Getting Started cũng nêu hỗ trợ 4.0.x | Release/upgrade notes 2.0, đối chiếu Javadoc/build cụ thể |
+| **1.1.x** | **3.5.x** | Reference 1.1 and Javadoc 1.1.x |
+| **2.0.x** | **4.1.x** in the project matrix; Getting Started docs also state support for 4.0.x | Release/upgrade notes 2.0, cross-check specific Javadoc/build |
 | **2.1.x** | **4.2.x** | Reference 2.1, Javadoc 2.1.x, Session Memory |
 
-Đây là **bảng mapping nhánh ở thời điểm biên soạn**, không phải cam kết mọi bản patch tương thích với mọi bản patch khác. Khi nâng Spring AI, hãy kiểm tra Spring Boot, Java, Spring Framework, starter và driver database tương ứng.
+This is a **branch mapping table at the time of writing**, not a guarantee that every patch version is compatible with every other patch version. When upgrading Spring AI, check the corresponding Spring Boot, Java, Spring Framework, starter, and database driver versions.
 
-Spring AI BOM và Spring Boot BOM **khác vai trò**:
+The Spring AI BOM and Spring Boot BOM serve **different roles**:
 
-- `spring-ai-bom` quản lý phiên bản những artifact thuộc Spring AI.
-- Spring Boot parent POM hoặc `spring-boot-dependencies` BOM quản lý hệ sinh thái Spring Boot và nhiều thư viện phụ thuộc.
-- Cập nhật **chỉ** Spring AI BOM lên 2.1.0 nhưng giữ Boot 3.5.x **không phải kế hoạch nâng cấp được khuyến nghị**.
-- Dùng phiên bản milestone/snapshot có thể cần repository riêng và có API thay đổi; không lẫn bản preview với bản GA.
+- `spring-ai-bom` manages the versions of artifacts belonging to Spring AI.
+- The Spring Boot parent POM or `spring-boot-dependencies` BOM manages the Spring Boot ecosystem and many transitive libraries.
+- Updating **only** the Spring AI BOM to 2.1.0 while keeping Boot 3.5.x is **not a recommended upgrade plan**.
+- Using milestone/snapshot versions may require separate repositories and have changing APIs; do not mix preview releases with GA releases.
 
-Nguồn: [Spring AI GitHub — README / compatibility](https://github.com/spring-projects/spring-ai), [Spring AI — Getting Started](https://docs.spring.io/spring-ai/reference/getting-started.html), [Upgrading to 2.1.0](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html).
+Sources: [Spring AI GitHub — README / compatibility](https://github.com/spring-projects/spring-ai), [Spring AI — Getting Started](https://docs.spring.io/spring-ai/reference/getting-started.html), [Upgrading to 2.1.0](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html).
 
-## 5. Bước một: đọc BOM và dependency tree trong Maven
+## 5. Step One: Reading the BOM and Dependency Tree in Maven
 
-### 5.1. Ví dụ Maven cho Spring AI 2.1.0
+### 5.1. Maven Example for Spring AI 2.1.0
 
 ```xml
 <properties>
@@ -119,26 +119,26 @@ Nguồn: [Spring AI GitHub — README / compatibility](https://github.com/spring
 </dependencies>
 ```
 
-**Đây là đoạn `pom.xml` minh họa, không phải toàn bộ POM chạy độc lập**; dự án vẫn phải dùng Spring Boot parent/BOM phù hợp (ví dụ Boot 4.2.x với Spring AI 2.1.x) và cấu hình provider. Giá trị Java 17 ở đây minh họa baseline; kiểm tra yêu cầu của đúng bản Spring Boot/JDK đang triển khai.
+**This is an illustrative `pom.xml` snippet, not a complete standalone POM**; the project still needs an appropriate Spring Boot parent/BOM (for example Boot 4.2.x with Spring AI 2.1.x) and provider configuration. The Java 17 value here illustrates a baseline; check the requirements of the exact Spring Boot/JDK version you are deploying.
 
-Nguyên tắc quan trọng: khi BOM đã quản lý một dependency, thường **không ghi `<version>` cho từng starter Spring AI**. Nếu cần override có chủ đích, hãy ghi lý do, phạm vi và test lại toàn bộ graph.
+Key rule: once a BOM manages a dependency, you normally **do not specify `<version>` on individual Spring AI starters**. If an intentional override is needed, document the reason, scope, and re-test the entire graph.
 
-### 5.2. Tìm phiên bản Maven thực sự dùng
+### 5.2. Finding the Version Maven Actually Uses
 
 ```bash
-# Chạy trong thư mục dự án CỦA BẠN, không phải ví dụ này.
+# Run in YOUR project directory, not this example.
 ./mvnw dependency:tree -Dincludes=org.springframework.ai
 
-# Kiểm tra POM sau khi kế thừa parent và import dependencyManagement.
+# Inspect the POM after parent inheritance and dependencyManagement import.
 ./mvnw help:effective-pom
 
-# Kiểm tra riêng version đã resolve cho module cụ thể.
+# Check the resolved version for a specific module.
 ./mvnw dependency:tree -Dincludes=org.springframework.ai:spring-ai-model
 ```
 
-Trên Windows có Maven Wrapper, dùng `mvnw.cmd` thay `./mvnw`; nếu dự án không có wrapper, dùng `mvn` phù hợp. Với dự án nhiều module, chạy tại module ứng dụng đúng hoặc chọn module bằng `-pl`; không lấy dependency tree của một module khác rồi suy ra runtime của server.
+On Windows with the Maven Wrapper, use `mvnw.cmd` instead of `./mvnw`; if the project has no wrapper, use the appropriate `mvn` command. In multi-module projects, run inside the right application module or select it with `-pl`; do not inspect the dependency tree of a different module and infer the server's runtime classpath.
 
-Ví dụ kết quả **minh họa**:
+Example **illustrative** output:
 
 ```text
 org.springframework.ai:spring-ai-starter-model-openai:jar:2.1.0
@@ -146,23 +146,23 @@ org.springframework.ai:spring-ai-starter-model-openai:jar:2.1.0
   \- org.springframework.ai:spring-ai-model:jar:2.1.0
 ```
 
-Mục tiêu không phải tên mọi artifact phải xuất hiện giống đúng ba dòng trên (cây thật phức tạp hơn), mà là **phiên bản các module Spring AI được resolve phải nằm trên nhánh mà bạn chủ đích dùng**.
+The goal is not for every artifact name to match those exact three lines (real trees are more complex), but that **the resolved versions of all Spring AI modules belong to the branch you intend to use**.
 
-### 5.3. Nếu POM khai 2.1.0 nhưng runtime vẫn dùng 2.0.x?
+### 5.3. What If the POM Declares 2.1.0, Yet Runtime Still Uses 2.0.x?
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Có dependency Spring AI nào khai version **tường minh** ở một submodule khác không?
-2. Có parent/BOM khác quản lý hoặc ghi đè cùng artifact không?
-3. Có dependency bắc cầu kéo module Spring AI cũ vào không?
-4. CI và IDE có resolve từ cùng settings/mirror, repository, profile và lock/cached artifact không?
-5. Artifact được deploy có đúng phiên bản vừa build không?
+1. Does any Spring AI dependency declare an **explicit** version in another submodule?
+2. Does another parent/BOM manage or override the same artifact?
+3. Does a transitive dependency pull in an older Spring AI module?
+4. Do CI and the IDE resolve from the same settings/mirror, repositories, profiles, and locked/cached artifacts?
+5. Does the deployed artifact match the version just built?
 
-**Không dùng `-U`/xóa toàn bộ cache như phản xạ đầu tiên.** Trước hết xem graph và provenance, sau đó mới quyết định refresh cache có kiểm soát.
+**Do not use `-U` / wipe the entire cache as a knee-jerk first reaction.** Inspect the graph and provenance first, then decide on a controlled cache refresh.
 
-## 6. Bước một với Gradle: platform và dependencyInsight
+## 6. Step One with Gradle: platform and dependencyInsight
 
-Ví dụ `build.gradle` Groovy DSL:
+Groovy DSL `build.gradle` example:
 
 ```groovy
 plugins {
@@ -182,9 +182,9 @@ dependencies {
 }
 ```
 
-Đây là **ví dụ dành cho nhánh Spring AI 2.1.x**, không phải hướng dẫn thay version trong mọi dự án; xem lại plugin Java/Boot, dependency management và quy định Gradle wrapper của repo đang dùng.
+This is an **example for the Spring AI 2.1.x branch**, not an instruction to change versions in every project; check your repository's Java/Boot plugins, dependency management, and Gradle wrapper rules.
 
-Xem graph:
+Inspect the graph:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -198,69 +198,69 @@ Xem graph:
     --configuration runtimeClasspath
 ```
 
-Trên Windows, dùng `gradlew.bat` và đặt lệnh `dependencyInsight` trên **một dòng** hoặc dùng cú pháp xuống dòng hợp lệ của PowerShell/cmd; ký tự `\` phía trên dùng để xuống dòng trong shell Unix. Kiểm tra cả `compileClasspath` và `runtimeClasspath` nếu nghi lệch phiên bản compile/runtime.
+On Windows, use `gradlew.bat` and put the `dependencyInsight` command on **a single line** or use valid PowerShell/cmd line continuation; the `\` character above is for Unix shell line continuation. Check both `compileClasspath` and `runtimeClasspath` if you suspect a compile/runtime version mismatch.
 
-### Cách đọc `dependencyInsight`
+### Reading `dependencyInsight`
 
-- `Selected by rule`/`By constraint`/`By conflict resolution` cho biết Gradle chọn version từ đâu.
-- Nếu graph cho thấy một Spring AI module 2.0.x trong khi các module khác 2.1.x, đừng bắt đầu bằng việc đổi imports tùy tiện.
-- `implementation platform(...)` đảm bảo version constraints theo BOM, nhưng explicit dependency/force/constraints khác vẫn có thể ảnh hưởng graph.
-- Ở dự án multi-project, chạy `:my-app:dependencyInsight ...` hoặc chọn module chạy runtime, không chỉ root project.
+- `Selected by rule` / `By constraint` / `By conflict resolution` shows where Gradle picked the version from.
+- If the graph shows one Spring AI module at 2.0.x while others are at 2.1.x, do not start by arbitrarily changing imports.
+- `implementation platform(...)` applies version constraints from the BOM, but explicit dependencies, `force`, or other constraints can still affect the graph.
+- In multi-project builds, run `:my-app:dependencyInsight ...` or target the runtime application module, not just the root project.
 
-### Chốt version trong build reproducible
+### Pinning Versions in Reproducible Builds
 
-Ngoài BOM, có thể sử dụng dependency locking, version catalog và CI validation của Gradle. Đặc biệt **không** đưa dependency `2.1.1-SNAPSHOT` vào production chỉ vì reference hiện đang hiển thị mã mới hơn. Snapshot có thể thay đổi mà không đổi tên version.
+Beyond the BOM, you can use Gradle dependency locking, version catalogs, and CI validation. Specifically, **do not** put a `2.1.1-SNAPSHOT` dependency into production just because the reference docs currently show newer code. Snapshots can change without changing the version string.
 
-## 7. Bước hai: chọn đúng trang Reference Documentation
+## 7. Step Two: Selecting the Right Reference Documentation Page
 
-### 7.1. Reference không phải Javadoc
+### 7.1. Reference Is Not Javadoc
 
-**Reference Documentation** giải thích kiến trúc, use case, cấu hình, hành vi và những giới hạn của một tính năng. Ví dụ trang Chat Memory trình bày:
+**Reference Documentation** explains architecture, use cases, configuration, behavior, and feature limitations. For example, the Chat Memory page covers:
 
-- Sự khác nhau giữa memory window và full chat history.
-- `MessageChatMemoryAdvisor` đưa lịch sử thành typed messages.
-- `VectorStoreChatMemoryAdvisor` đưa ký ức gần nghĩa vào system text.
-- Cách `conversationId` được truyền theo từng request.
-- Repository có thể lưu lại những loại message nào.
+- The difference between a memory window and full chat history.
+- `MessageChatMemoryAdvisor` adding history as typed messages.
+- `VectorStoreChatMemoryAdvisor` injecting semantic memories into system text.
+- How `conversationId` is passed per request.
+- Which message types a repository can persist.
 
-**Javadoc** trả lời câu hỏi ở mức chữ ký Java: class thuộc package nào, có builder/method/constant nào, kiểu tham số và return type là gì, `@Deprecated` từ phiên bản nào.
+**Javadoc** answers Java-signature questions: which package a class belongs to, what builders/methods/constants exist, parameter and return types, and `@Deprecated` since which version.
 
-**Upgrade Notes** giải thích vì sao một API bị đổi, ảnh hưởng và cách migrate.
+**Upgrade Notes** explain why an API changed, its impact, and how to migrate.
 
-**Release notes/GitHub tag** bổ sung trạng thái phát hành, bug fixes, implementation và commit tương ứng.
+**Release notes / GitHub tags** add release status, bug fixes, implementations, and corresponding commits.
 
-Để sửa một lỗi cụ thể, thường phải dùng **cả bốn**. Chỉ đọc một bài blog hoặc tài liệu “latest” là chưa đủ.
+To fix a concrete bug, you often need **all four**. Reading only a blog post or the "latest" docs is not enough.
 
-### 7.2. Link quan trọng và cách kiểm tra header
+### 7.2. Key Links and How to Verify Headers
 
-| Nguồn | Điểm bắt đầu | Phải tự kiểm tra |
+| Source | Starting Point | Must Verify Yourself |
 | --- | --- | --- |
-| Reference mới nhất | https://docs.spring.io/spring-ai/reference/ | Header thực tế; nó có thể đổi sang release mới |
-| Reference nhánh 1.1 | https://docs.spring.io/spring-ai/reference/1.1/index.html | Header release 1.1.x được chọn |
-| Reference nhánh 2.0 | https://docs.spring.io/spring-ai/reference/2.0/index.html | **Không chỉ tin URL:** xem header/milestone thực tế |
-| Reference 2.1 | Chọn bản stable 2.1.0 từ selector trên trang Reference | Header có phải 2.1.0 hay một SNAPSHOT? |
-| Javadoc 1.1.x | https://docs.spring.io/spring-ai/docs/1.1.x/api/ | Header “Spring AI Parent” và patch được xuất bản |
-| Javadoc 2.1.x | https://docs.spring.io/spring-ai/docs/2.1.x/api/ | Header class cụ thể, chữ ký và `Since` |
-| Upgrade Notes | https://docs.spring.io/spring-ai/reference/upgrade-notes.html | Năm/nhánh thay đổi và context của mục |
-| Release tags | https://github.com/spring-projects/spring-ai/tags | Tag nào tương ứng artifact đang dùng? |
+| Latest Reference | https://docs.spring.io/spring-ai/reference/ | Actual header; it may switch to a new release |
+| 1.1 Branch Reference | https://docs.spring.io/spring-ai/reference/1.1/index.html | Selected 1.1.x release header |
+| 2.0 Branch Reference | https://docs.spring.io/spring-ai/reference/2.0/index.html | **Do not trust the URL alone:** inspect the actual header/milestone |
+| 2.1 Reference | Select stable 2.1.0 from the version selector on Reference | Is the header 2.1.0 or a SNAPSHOT? |
+| Javadoc 1.1.x | https://docs.spring.io/spring-ai/docs/1.1.x/api/ | "Spring AI Parent" header and published patch |
+| Javadoc 2.1.x | https://docs.spring.io/spring-ai/docs/2.1.x/api/ | Specific class header, signatures, and `Since` |
+| Upgrade Notes | https://docs.spring.io/spring-ai/reference/upgrade-notes.html | Year/branch of change and entry context |
+| Release tags | https://github.com/spring-projects/spring-ai/tags | Which tag corresponds to the artifact in use? |
 
-**Ví dụ bẫy đã kiểm chứng:** Tại thời điểm biên soạn, đường `/reference/2.0/index.html` có thể trả header `Spring AI 2.0.0-RC2` dù phần điều hướng liệt kê 2.0.2 là stable. Tương tự, `/reference/2.1-SNAPSHOT/` có header `2.1.1-SNAPSHOT`, **không phải** 2.1.0 GA. Vì vậy sau khi mở link phải đọc **header và cảnh báo “still in development”**, không chỉ slug URL.
+**Verified trap example:** At the time of writing, `/reference/2.0/index.html` can display the header `Spring AI 2.0.0-RC2` even though the navigation selector lists 2.0.2 as stable. Likewise, `/reference/2.1-SNAPSHOT/` has the header `2.1.1-SNAPSHOT`, **not** 2.1.0 GA. Therefore, after opening a link you must read the **header and any "still in development" banner**, not just the URL slug.
 
-**Quy tắc xử lý khi docs không khớp:** Dùng Javadoc của artifact/patch phù hợp và **release-tag source** để quyết định chữ ký API; dùng Reference gần nhất trong cùng nhánh để hiểu semantics nhưng ghi rõ bất kỳ khác biệt nào. Đừng sửa build theo một trang RC/SNAPSHOT khi dự án chạy GA.
+**Rule when docs mismatch:** Use the Javadoc of the matching artifact/patch and **release-tag source** to decide API signatures; use the closest Reference within the same branch to understand semantics, while noting any differences. Do not modify your build to chase an RC/SNAPSHOT page when the project runs GA.
 
-### 7.3. Đọc nhãn stable, preview, snapshot
+### 7.3. Reading Stable, Preview, and Snapshot Labels
 
-| Nhãn | Ý nghĩa | Cách dùng đúng |
+| Label | Meaning | Proper Usage |
 | --- | --- | --- |
-| **GA/stable** (`2.1.0`) | Artifact phát hành ổn định | Mặc định cho hệ thống production, theo chính sách hỗ trợ |
-| **RC/Milestone** (`2.1.0-RC1`) | Bản thử trước GA; API vẫn có thể thay đổi | Chỉ dùng khi chủ động tham gia đánh giá, không suy ra API GA giống hệt |
-| **SNAPSHOT** (`2.1.1-SNAPSHOT`) | Bản phát triển chưa cố định theo cùng version string | Chỉ tham khảo roadmap hoặc thử nghiệm có khóa artifact/commit |
-| **Nhánh x** (`1.1.x`, `2.1.x`) | Alias tới patch hiện được xuất bản trong nhánh | Phải kiểm tra patch cụ thể và JAR đã resolve |
-| **latest/current** | Alias chuyển theo thời gian | Phù hợp để khám phá, không đủ làm nguồn duy nhất khi sửa bug legacy |
+| **GA/stable** (`2.1.0`) | Stable released artifact | Default for production systems, per support policy |
+| **RC/Milestone** (`2.1.0-RC1`) | Pre-GA preview; APIs may still change | Use only when intentionally evaluating; do not assume GA API is identical |
+| **SNAPSHOT** (`2.1.1-SNAPSHOT`) | Unfrozen development build under the same version string | Only for roadmap reference or pinned artifact/commit experiments |
+| **x branch** (`1.1.x`, `2.1.x`) | Alias to the currently published patch in the branch | Must verify the exact patch and resolved JAR |
+| **latest/current** | Time-shifting alias | Good for exploration, insufficient as sole source when fixing legacy bugs |
 
-## 8. Bước ba: đọc Javadoc từ package đến method
+## 8. Step Three: Reading Javadoc from Package to Method
 
-Một đường Javadoc thường có cấu trúc:
+A Javadoc URL typically has this structure:
 
 ```text
 https://docs.spring.io/spring-ai/docs/<version>/api/
@@ -270,40 +270,40 @@ https://docs.spring.io/spring-ai/docs/<version>/api/
 .../MessageChatMemoryAdvisor.Builder.html
 ```
 
-Đọc lần lượt:
+Read in order:
 
-1. **Header/version**: `Spring AI Parent 1.1.8 API` hay `2.1.0 API`?
-2. **Package**: copy đúng `package org.springframework.ai....`; tên class giống nhưng package khác có thể khiến import sai.
+1. **Header/version**: `Spring AI Parent 1.1.8 API` or `2.1.0 API`?
+2. **Package**: copy the exact `package org.springframework.ai....`; identical class names in different packages can cause wrong imports.
 3. **Declaration**: `class`, `interface`, `final`, extends/implements?
-4. **Since/Deprecated**: được giới thiệu từ phiên bản nào, có `forRemoval` hay replacement không?
-5. **Nested Class Summary**: builder nằm ở nested class hay class khác?
-6. **Method Summary và Details**: method có overload nào, tham số `String` hay `PromptTemplate`, return builder hay value?
-7. **Inherited methods**: method có thể đến từ interface/superclass; tìm cả trang Javadoc của supertype.
-8. **Mô hình hành vi**: Javadoc mô tả contract, chưa chắc nêu hết side effects — phải xem Reference/source/test khi quan trọng.
+4. **Since/Deprecated**: introduced in which version, is there `forRemoval` or a replacement?
+5. **Nested Class Summary**: is the builder a nested class or a separate class?
+6. **Method Summary and Details**: what overloads exist, `String` or `PromptTemplate` parameter, returns builder or value?
+7. **Inherited methods**: a method may come from an interface/superclass; check the supertype's Javadoc page too.
+8. **Behavioral model**: Javadoc states the contract, not necessarily all side effects — check Reference/source/tests when it matters.
 
-### Một ví dụ Javadoc cụ thể
+### A Concrete Javadoc Example
 
-Ở [Javadoc `MessageChatMemoryAdvisor` 1.1.x](https://docs.spring.io/spring-ai/docs/1.1.x/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.html), header hiển thị `Spring AI Parent 1.1.8 API`. Ở [Builder 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html), danh sách method có `build()`, `order(int)`, `scheduler(Scheduler)`; **không có `conversationId(String)`**.
+In [Javadoc `MessageChatMemoryAdvisor` 1.1.x](https://docs.spring.io/spring-ai/docs/1.1.x/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.html), the header displays `Spring AI Parent 1.1.8 API`. In [Builder 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html), the method list includes `build()`, `order(int)`, `scheduler(Scheduler)`; **there is no `conversationId(String)`**.
 
-Kết luận đúng:
+Correct conclusion:
 
-- Với **artifact 2.1.0**, không tự gọi `.conversationId("abc")` trên builder.
-- Phải truyền ID ở **request advisor context** khi dùng API này.
-- Nếu tìm thấy ví dụ cũ có `.conversationId(...)`, hãy kiểm tra **chữ ký và release chính xác của ví dụ đó**. Upgrade notes nêu method này đã bị loại bỏ ở 2.0; một số ví dụ cũ hoặc trang tài liệu dùng alias có thể không phản ánh patch đang resolve.
-- Không suy rằng **mọi** bản patch 1.1.x có cùng builder chỉ dựa vào một bài blog: chính Javadoc hiện tại của 1.1.x cũng cần đọc header patch.
+- With **artifact 2.1.0**, do not call `.conversationId("abc")` on the builder.
+- You must pass the ID in the **request advisor context** when using this API.
+- If you find an old example with `.conversationId(...)`, verify **the exact signature and release of that example**. Upgrade notes state this method was removed in 2.0; some older examples or docs using aliases may not reflect the resolved patch.
+- Do not assume **every** 1.1.x patch has the same builder based solely on a blog post: even the current 1.1.x Javadoc requires checking the patch header.
 
-Đặc biệt: **`@Deprecated` không có nghĩa method lập tức không tồn tại**. Nó có thể vẫn compile và chạy trong phiên bản hiện tại nhưng có lộ trình loại bỏ. Ngược lại, một method **đã removed** thường gây lỗi compile ngay.
+Notably: **`@Deprecated` does not mean a method immediately ceases to exist**. It may still compile and run in the current version while scheduled for removal. Conversely, a **removed** method usually fails compilation immediately.
 
-## 9. Ví dụ đổi API thật: conversation ID giữa 1.1 và 2.0
+## 9. Real API Change Example: Conversation ID Between 1.1 and 2.0
 
-Upgrade Notes của Spring AI 2.0 ghi nhận:
+Spring AI 2.0 Upgrade Notes record:
 
-- `ChatMemory.DEFAULT_CONVERSATION_ID` bị loại bỏ.
-- `MessageChatMemoryAdvisor` và `VectorStoreChatMemoryAdvisor` **yêu cầu** `ChatMemory.CONVERSATION_ID` ở mỗi request; thiếu ID gây `IllegalArgumentException`.
-- Builder method `.conversationId(String)` để gắn ID mặc định đã bị loại bỏ.
-- `BaseChatMemoryAdvisor.getConversationId(context, default)` đổi sang phương thức chỉ nhận context.
+- `ChatMemory.DEFAULT_CONVERSATION_ID` was removed.
+- `MessageChatMemoryAdvisor` and `VectorStoreChatMemoryAdvisor` **require** `ChatMemory.CONVERSATION_ID` on every request; missing ID throws `IllegalArgumentException`.
+- Builder method `.conversationId(String)` for setting a default ID was removed.
+- `BaseChatMemoryAdvisor.getConversationId(context, default)` changed to a method taking only context.
 
-Đoạn code theo **hướng áp dụng Spring AI 2.0.x**:
+Code following the **Spring AI 2.0.x approach**:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -316,7 +316,7 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String answer = client.prompt()
-        .user("Giải thích bộ nhớ hội thoại")
+        .user("Explain conversation memory")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID,
                 authorizedConversationId))
@@ -324,12 +324,12 @@ String answer = client.prompt()
         .content();
 ```
 
-`chatModel`, `chatMemory` và `authorizedConversationId` là các dependency/tham số của ứng dụng; **ID phải được server xác minh quyền sở hữu**, không phải default chung. Đoạn code này minh họa **cách gọi API**, chưa phải một class Java có đầy đủ bean/security config.
+`chatModel`, `chatMemory`, and `authorizedConversationId` are application dependencies/parameters; **the ID must have its ownership verified by the server**, not a shared default. This snippet illustrates **how to call the API**, not a complete Java class with full bean/security configuration.
 
-Code không nên sao chép sang Spring AI 2.0+:
+Code you should NOT copy to Spring AI 2.0+:
 
 ```java
-// SAI trên phiên bản đã bỏ method/constant.
+// WRONG on versions where the method/constant was removed.
 var memoryAdvisor = MessageChatMemoryAdvisor.builder(chatMemory)
         .conversationId("default")
         .build();
@@ -337,13 +337,13 @@ var memoryAdvisor = MessageChatMemoryAdvisor.builder(chatMemory)
 String id = ChatMemory.DEFAULT_CONVERSATION_ID;
 ```
 
-**Cách đọc lỗi:** Nếu compiler báo `cannot find symbol: method conversationId(java.lang.String)`, đối chiếu `MessageChatMemoryAdvisor.Builder` của JAR đang resolve; không cần cài thêm thư viện chỉ để “tạo lại” method đã bị loại bỏ. Nếu compile được nhưng gọi `.call()` thiếu `ChatMemory.CONVERSATION_ID` gây lỗi runtime, đó là **điều kiện hợp đồng request** — không liên quan tới việc dùng JDBC hay InMemory.
+**How to read the error:** If the compiler reports `cannot find symbol: method conversationId(java.lang.String)`, cross-check `MessageChatMemoryAdvisor.Builder` in the resolved JAR; do not add extra libraries just to "recreate" a removed method. If it compiles but calling `.call()` without `ChatMemory.CONVERSATION_ID` fails at runtime, that is a **request contract precondition** — unrelated to whether you use JDBC or InMemory.
 
-## 10. Ví dụ đổi kiến trúc thật: Chat Memory → Session Memory 2.1
+## 10. Real Architectural Change Example: Chat Memory → Session Memory 2.1
 
-Ở Spring AI 2.1.0, `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và các repository Chat Memory tích hợp được **deprecated**, dự kiến bỏ ở **3.0.0**. `VectorStoreChatMemoryAdvisor` **không** nằm trong nhóm deprecated đó.
+In Spring AI 2.1.0, `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and the built-in Chat Memory repositories were **deprecated**, scheduled for removal in **3.0.0**. `VectorStoreChatMemoryAdvisor` is **not** in that deprecated group.
 
-### Cách cũ: Chat Memory 1.1.x/2.0.x
+### Old Way: Chat Memory 1.1.x/2.0.x
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -363,7 +363,7 @@ String answer = client.prompt()
         .content();
 ```
 
-### Hướng mới: Session Memory 2.1.0+
+### New Direction: Session Memory 2.1.0+
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -382,52 +382,52 @@ String answer = client.prompt()
         .content();
 ```
 
-`sessionService` phải được cấu hình từ `SessionRepository` phù hợp (ví dụ starter JDBC Session trên Spring AI 2.1). Session Memory lưu **event log append-only** và dựng **active view**, không chỉ là thay tên `ChatMemoryRepository`.
+`sessionService` must be configured from an appropriate `SessionRepository` (for example, the JDBC Session starter in Spring AI 2.1). Session Memory stores an **append-only event log** and materializes an **active view**, rather than simply renaming `ChatMemoryRepository`.
 
-| Thành phần cũ | Tương đương về mục đích trên 2.1 | Lưu ý |
+| Old Component | Equivalent in Purpose on 2.1 | Notes |
 | --- | --- | --- |
-| `MessageChatMemoryAdvisor.builder(memory)` | `SessionAdvisors.builder(sessionService).build()` | Hai session advisors cùng quản lý turn và memory |
-| `ChatMemory.CONVERSATION_ID` | `MemoryAdvisor.CONVERSATION_ID` hoặc `SessionAdvisors.session(id)` | Key tương thích về giá trị nhưng không tự phân quyền |
-| `MessageWindowChatMemory.maxMessages(n)` | Event filter/window/compaction | **Không** phải đơn giản thay `maxMessages` bằng một field mới |
-| `ChatMemory.get/add/clear` | `SessionService` active messages / append / delete | Semantics log khác snapshot |
-| `JdbcChatMemoryRepository` | `JdbcSessionRepository` | Bảng và migration khác nhau |
+| `MessageChatMemoryAdvisor.builder(memory)` | `SessionAdvisors.builder(sessionService).build()` | Two session advisors jointly manage turns and memory |
+| `ChatMemory.CONVERSATION_ID` | `MemoryAdvisor.CONVERSATION_ID` or `SessionAdvisors.session(id)` | Compatible key value, but does not authorize access automatically |
+| `MessageWindowChatMemory.maxMessages(n)` | Event filter/window/compaction | **Not** simply replacing `maxMessages` with one new field |
+| `ChatMemory.get/add/clear` | `SessionService` active messages / append / delete | Log semantics differ from snapshot semantics |
+| `JdbcChatMemoryRepository` | `JdbcSessionRepository` | Different tables and migrations |
 
-**Không được kết luận “deprecated = lỗi runtime”.** API Chat Memory cũ vẫn dùng được trong Spring AI 2.1.0, nhưng nên có kế hoạch migration khi tính toán tuổi thọ sản phẩm. Nếu ứng dụng đang chạy 2.0.x, ví dụ `SessionAdvisors` là **API phiên bản khác** chứ không phải một import cần tự sửa.
+**Do not conclude "deprecated = runtime error".** The legacy Chat Memory API still works in Spring AI 2.1.0, though you should plan migration based on product lifespan. If an application runs 2.0.x, a `SessionAdvisors` example is a **different version's API**, not an import you should try to patch around.
 
-Và **không** đổi starter rồi nghĩ lịch sử cũ tự xuất hiện: `JdbcSessionRepository` không tự đọc bảng `SPRING_AI_CHAT_MEMORY`. Phải thiết kế migration dữ liệu, test replay, kiểm tra quyền, backup và rollback.
+And **do not** swap starters and expect old history to appear automatically: `JdbcSessionRepository` does not automatically read the `SPRING_AI_CHAT_MEMORY` table. You must design data migration, test replay, verify authorization, and prepare backups and rollback.
 
-## 11. Những thay đổi hành vi mà chữ ký Javadoc không nói hết
+## 11. Behavioral Changes That Javadoc Signatures Do Not Reveal
 
-Người học thường tập trung vào “code compile không?” nhưng có thể bỏ qua **behavioral compatibility**. Một số ví dụ thực:
+Learners often focus on "does the code compile?" while overlooking **behavioral compatibility**. Real examples include:
 
-| Khía cạnh | Thay đổi theo nhánh | Test bắt buộc |
+| Aspect | Change Across Branches | Mandatory Test |
 | --- | --- | --- |
-| `conversationId` | Từ 2.0 bắt buộc trên từng call với memory advisors | Gọi thiếu ID phải lỗi; ID hợp lệ không lẫn |
-| Advisor order | Spring AI 2.0 điều chỉnh default memory order thành `HIGHEST_PRECEDENCE + 200` | Quan sát prompt/chain order; kiểm tra before/after |
-| `ToolCallingAdvisor` | 2.0 tool loop di chuyển vào advisor; order mặc định `+300` | Kiểm tra history trong và ngoài vòng tool |
-| Tool transcript | Với memory ngoài tool loop, thường chỉ ghi user và assistant final | Test repository sau tool, không suy từ prompt round hai |
-| `MessageWindowChatMemory` | Cắt theo message nhưng giữ **ranh giới lượt** | Test window/role, nhất là nhiều tool messages |
-| JDBC ordering | 2.0 thêm `sequence_id` bên cạnh timestamp | Schema migration và test nhiều message liên tiếp |
-| Mongo ordering | 2.0 sửa kết quả từ reverse order sang chronological | Bỏ `Collections.reverse` workaround cũ nếu có |
-| `ChatOptions` trong ChatClient | 2.0 thay quy ước nhận builder cho `.options(...)` | Kiểm tra overload và builder trên Javadoc |
-| `PromptChatMemoryAdvisor` | Removed trong 2.0; dùng `MessageChatMemoryAdvisor` | Compile và so role/text trong prompt |
-| `MessagePart` | 2.1 thêm nội dung có thứ tự/parts cho message | Kiểm tra tool/media/reasoning và equality |
-| Session Memory | 2.1 đưa event log, active view và session advisors | Test lifecycle, tool replay, repository contract |
+| `conversationId` | Required per call from 2.0 onward for memory advisors | Call without ID must fail; valid IDs must stay isolated |
+| Advisor order | Spring AI 2.0 adjusted default memory order to `HIGHEST_PRECEDENCE + 200` | Observe prompt/chain order; verify before/after |
+| `ToolCallingAdvisor` | 2.0 moved tool loop into an advisor; default order `+300` | Inspect history inside and outside the tool loop |
+| Tool transcript | With memory outside the tool loop, usually only user and final assistant are saved | Query repository after tools; do not infer from round-two prompt |
+| `MessageWindowChatMemory` | Trims by message while preserving **turn boundaries** | Test window/roles, especially with multiple tool messages |
+| JDBC ordering | 2.0 added `sequence_id` alongside timestamp | Schema migration and test consecutive rapid messages |
+| Mongo ordering | 2.0 fixed results from reverse order to chronological | Remove old `Collections.reverse` workarounds if present |
+| `ChatOptions` in ChatClient | 2.0 changed conventions to accept builders for `.options(...)` | Check overloads and builders in Javadoc |
+| `PromptChatMemoryAdvisor` | Removed in 2.0; use `MessageChatMemoryAdvisor` | Compile and compare roles/text in prompt |
+| `MessagePart` | 2.1 added ordered content/parts for messages | Test tool/media/reasoning parts and equality |
+| Session Memory | 2.1 introduced event log, active view, and session advisors | Test lifecycle, tool replay, repository contract |
 
-**Ví dụ JDBC:** Một database có thể biên dịch/chạy tốt khi nâng Spring AI, nhưng schema cũ chưa có `sequence_id` sẽ làm câu query hoặc insert thất bại. Đây là **schema compatibility**, không phải lỗi Javadoc. Kiểm tra upgrade notes, schema script, migration Flyway/Liquibase và thứ tự dữ liệu trước khi deploy.
+**JDBC example:** A database-backed app may compile/start fine after upgrading Spring AI, yet an old schema lacking `sequence_id` will cause queries or inserts to fail. This is **schema compatibility**, not a Javadoc issue. Check upgrade notes, schema scripts, Flyway/Liquibase migrations, and row ordering before deploying.
 
-**Ví dụ MongoDB:** Nếu ứng dụng từng tự `Collections.reverse(...)` vì bản cũ trả newest-to-oldest, khi repository được sửa trả oldest-to-newest, workaround sẽ làm lịch sử **đảo lần nữa**. Không thể phát hiện lỗi này chỉ bằng việc gọi method cùng tên.
+**MongoDB example:** If an app previously called `Collections.reverse(...)` because an older version returned newest-to-oldest, once the repository is fixed to return oldest-to-newest, that workaround will **reverse the history again**. You cannot detect this bug simply by calling a method of the same name.
 
-## 12. Advisor order và tool loop: kiểm tra tài liệu theo bản
+## 12. Advisor Order and Tool Loop: Checking Version-Specific Docs
 
-Spring AI 2.0+ đưa `ToolCallingAdvisor` vào advisor chain. Ở cấu hình 2.0/2.1 thường gặp:
+Spring AI 2.0+ puts `ToolCallingAdvisor` into the advisor chain. In common 2.0/2.1 setups:
 
 ```text
 MessageChatMemoryAdvisor: HIGHEST_PRECEDENCE + 200
 ToolCallingAdvisor:       HIGHEST_PRECEDENCE + 300
 ```
 
-Advisor có **order nhỏ hơn chạy vòng ngoài**; với thứ tự mặc định, Memory Advisor nằm ngoài tool loop:
+An advisor with a **smaller order runs on the outer ring**; with the default order, the Memory Advisor sits outside the tool loop:
 
 ```mermaid
 sequenceDiagram
@@ -436,8 +436,8 @@ sequenceDiagram
     participant T as ToolCallingAdvisor +300
     participant L as ChatModel
     participant X as Tool
-    U->>M: Turn mới + conversationId
-    M->>M: Nạp history một lần
+    U->>M: New turn + conversationId
+    M->>M: Load history once
     M->>T: Forward prompt
     T->>L: Model round 1
     L-->>T: Tool call
@@ -446,19 +446,19 @@ sequenceDiagram
     T->>L: Model round 2 (internal history)
     L-->>T: Assistant final
     T-->>M: Final response
-    M->>M: Ghi user + assistant cuối
+    M->>M: Save user + final assistant
     M-->>U: Answer
 ```
 
-Nếu chuyển memory advisor **vào** tool loop, nó có thể lưu tool messages nhưng cần cấu hình tránh prompt bị lặp giữa internal history và memory. API, tên builder method, auto-registration và mức hỗ trợ của repository **phải được đối chiếu với Javadoc đúng patch**.
+If you move the memory advisor **inside** the tool loop, it can store tool messages, but it requires configuration to avoid duplicating prompts between internal history and memory. The API, builder method names, auto-registration, and repository support level **must be cross-checked against the exact patch's Javadoc**.
 
-Một ví dụ đặc biệt cho việc **không tin blog cũ**:
+A specific example of **not trusting old blogs**:
 
-- Có tài liệu mô tả builder method `.advisorOrder(...)`.
-- Javadoc `MessageChatMemoryAdvisor.Builder` của Spring AI **2.1.0** lại hiển thị `.order(int)`.
-- **Chỉ dùng tên method mà Javadoc artifact đang dùng thực sự cung cấp**. Đọc đoạn hướng dẫn trước–sau của upgrade notes để biết ngữ cảnh, không bỏ qua mâu thuẫn này.
+- Some documentation describes a builder method `.advisorOrder(...)`.
+- The `MessageChatMemoryAdvisor.Builder` Javadoc in Spring AI **2.1.0** shows `.order(int)`.
+- **Only use method names actually provided by the Javadoc of the artifact in use.** Read the surrounding upgrade notes for context instead of ignoring this discrepancy.
 
-Với code của dự án dùng 2.1.0:
+For project code using 2.1.0:
 
 ```java
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -469,20 +469,20 @@ var innerAdvisor = MessageChatMemoryAdvisor.builder(chatMemory)
         .build();
 ```
 
-Đây chỉ là **một phần cấu hình**; muốn history trong tool loop chính xác còn phải kiểm soát `ToolCallingAdvisor`, cách auto-register và repository tool-message support. **Không** lấy `.order(+400)` làm “thuốc sửa” khi chưa có integration test.
+This is only **part of the configuration**; ensuring accurate history inside the tool loop also requires controlling `ToolCallingAdvisor`, auto-registration, and repository tool-message support. **Do not** treat `.order(+400)` as a "silver bullet" without integration tests.
 
-## 13. VectorStoreChatMemoryAdvisor: builder template khác phiên bản
+## 13. VectorStoreChatMemoryAdvisor: Builder Templates Differ Across Versions
 
-`VectorStoreChatMemoryAdvisor` lưu/truy hồi ký ức theo vector và đưa memory vào text của system prompt. Nó khác `MessageChatMemoryAdvisor` ở cách dựng prompt, khả năng giữ role/thứ tự và chi phí embedding.
+`VectorStoreChatMemoryAdvisor` stores/retrieves memories via vectors and injects memory into system prompt text. It differs from `MessageChatMemoryAdvisor` in prompt construction, role/order preservation, and embedding cost.
 
-Trong Javadoc Spring AI **2.1.0**, builder ở package:
+In Spring AI **2.1.0** Javadoc, the builder resides in package:
 
 ```text
 org.springframework.ai.chat.client.advisor.vectorstore
     .VectorStoreChatMemoryAdvisor
 ```
 
-Javadoc liệt kê:
+The Javadoc lists:
 
 ```java
 VectorStoreChatMemoryAdvisor.builder(vectorStore)
@@ -491,37 +491,37 @@ VectorStoreChatMemoryAdvisor.builder(vectorStore)
         .build();
 ```
 
-Trong đó `memoryTemplate` là `PromptTemplate` có các placeholder yêu cầu `{instructions}` và `{long_term_memory}` theo bản 2.1.0. Nếu gặp blog gợi ý `promptTemplate(...)` hay `withTopK(...)`, **đừng tự tin dùng** khi chưa kiểm tra method summary của Builder đúng phiên bản.
+Here `memoryTemplate` is a `PromptTemplate` with required placeholders `{instructions}` and `{long_term_memory}` in 2.1.0. If you encounter a blog suggesting `promptTemplate(...)` or `withTopK(...)`, **do not trust it blindly** without checking the Builder's method summary for your exact version.
 
-Lộ trình xác minh:
+Verification path:
 
-1. Mở [Javadoc VectorStoreChatMemoryAdvisor.Builder 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/vectorstore/VectorStoreChatMemoryAdvisor.Builder.html).
-2. Xác định package, `systemPromptTemplate(PromptTemplate)` và `defaultTopK(int)`.
-3. Mở Reference 2.1 về định dạng memory entry, XML escaping và placeholders.
-4. Kiểm tra phiên bản `spring-ai-vector-store-advisor` đã resolve, không chỉ `spring-ai-model`.
-5. Viết test template + metadata filter `conversationId` và quyền sở hữu tenant; code compile **không** chứng minh tránh rò dữ liệu.
+1. Open [Javadoc VectorStoreChatMemoryAdvisor.Builder 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/vectorstore/VectorStoreChatMemoryAdvisor.Builder.html).
+2. Confirm package, `systemPromptTemplate(PromptTemplate)`, and `defaultTopK(int)`.
+3. Open Reference 2.1 for memory entry format, XML escaping, and placeholders.
+4. Check the resolved version of `spring-ai-vector-store-advisor`, not just `spring-ai-model`.
+5. Write tests for the template + `conversationId` metadata filter and tenant ownership; compiling code does **not** prove data-leak prevention.
 
-## 14. Phân biệt lỗi compile, lỗi linkage và lỗi behavior
+## 14. Distinguishing Compile, Linkage, and Behavioral Errors
 
-| Triệu chứng | Nguyên nhân cần ưu tiên nghi ngờ | Cách xác minh |
+| Symptom | Primary Suspected Cause | How to Verify |
 | --- | --- | --- |
-| `Cannot resolve symbol SessionAdvisors` | Dự án chưa ở 2.1 hoặc thiếu `spring-ai-session-advisor` | Dependency tree, Javadoc Since=2.1.0, đúng starter |
-| `Cannot find symbol conversationId(...)` | Builder version hiện tại không có method | Javadoc Builder của exact JAR, upgrade notes |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Class không nằm trong runtime classpath hoặc đã chuyển module | Runtime dependency graph, packaged JAR, import/package |
-| `NoSuchMethodError` | Compile với API có method nhưng runtime nạp class không có method tương ứng | So compile/runtime dependency versions, duplicate JAR, deployment |
-| `NoSuchFieldError` | Field/constant không khớp binary runtime | Javadoc field, binary signatures, dependency conflict |
-| `IllegalArgumentException: conversationId missing` | Request không truyền key bắt buộc, dù class/method tồn tại | Trace advisor context theo mỗi call |
-| `UnsatisfiedDependencyException` | Starter/bean condition hoặc Boot–AI mismatch | Auto-config report, dependency graph và starter docs |
-| `SQL column sequence_id not found` | JDBC schema chưa migrate cho Spring AI 2.0+ | Schema catalog, Flyway/Liquibase, upgrade notes |
-| Tool transcript mất | Memory ngoài tool loop hoặc repository không lưu tool types | Order, prompt round capture, repository readback |
-| Model đọc history sai thứ tự | Workaround cũ, backend/order thay đổi | Test exact role/order trên repository mới |
-| Hai prompt giống nhau trong một turn | Manual history + advisor nạp trùng hoặc nhiều tool rounds | Capture prompt, đếm advisor executions và request ID |
+| `Cannot resolve symbol SessionAdvisors` | Project is not on 2.1 yet or lacks `spring-ai-session-advisor` | Dependency tree, Javadoc `Since=2.1.0`, right starter |
+| `Cannot find symbol conversationId(...)` | Current version's Builder lacks that method | Builder Javadoc of exact JAR, upgrade notes |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Class missing from runtime classpath or moved module | Runtime dependency graph, packaged JAR, import/package |
+| `NoSuchMethodError` | Compiled against API with method, but runtime loaded class without matching signature | Compare compile/runtime dependency versions, duplicate JARs, deployment |
+| `NoSuchFieldError` | Field/constant mismatches runtime binary | Field Javadoc, binary signatures, dependency conflicts |
+| `IllegalArgumentException: conversationId missing` | Request omitted required key, even though class/method exist | Trace advisor context on each call |
+| `UnsatisfiedDependencyException` | Starter/bean condition or Boot–AI mismatch | Auto-config report, dependency graph, and starter docs |
+| `SQL column sequence_id not found` | JDBC schema not migrated for Spring AI 2.0+ | Schema catalog, Flyway/Liquibase, upgrade notes |
+| Tool transcript missing | Memory outside tool loop or repository does not store tool types | Order, prompt round capture, repository readback |
+| Model reads history out of order | Legacy workaround, backend/order changed | Test exact roles/order on the new repository |
+| Duplicate prompts in one turn | Manual history + duplicate advisor loading or multiple tool rounds | Capture prompts, count advisor executions and request IDs |
 
-**`NoSuchMethodError` không nên chữa bằng cách sửa ngay câu lệnh Java** nếu source đã compile. Nó thường là **binary incompatibility ở runtime**: phải xác định JAR thực được nạp từ classpath/container.
+**`NoSuchMethodError` should not be "fixed" by immediately editing Java statements** if the source already compiled. It is usually a **runtime binary incompatibility**: identify the actual JAR loaded from the classpath/container.
 
-### Tìm binary class thực tế (không chỉnh code trước)
+### Finding the Actual Binary Class (Before Editing Code)
 
-Trong một Java project có quyền debug, có thể xem đường nạp class:
+In a Java project where debugging is permitted, you can inspect where the class is loaded from:
 
 ```java
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -544,21 +544,21 @@ public final class SpringAiBinaryProbe {
 }
 ```
 
-**Lưu ý:** `getImplementationVersion()` có thể trả `null` nếu JAR/manifest không cung cấp thuộc tính tương ứng. Không coi giá trị null là lỗi. `getCodeSource()` và đường dẫn có thể không phản ánh đầy đủ nested JAR/classloader của mọi hình thức deploy; kết hợp với build artifact listing và dependency graph.
+**Note:** `getImplementationVersion()` may return `null` if the JAR/manifest does not provide that attribute. Do not treat `null` as an error. `getCodeSource()` and paths may not fully reflect nested JARs/classloaders across all deployment styles; combine this with build artifact listings and the dependency graph.
 
-Nếu cần kiểm tra chữ ký ở JAR đã resolve, công cụ JDK `javap` có thể hỗ trợ:
+If you need to inspect signatures in a resolved JAR, the JDK `javap` tool can help:
 
 ```bash
-# Thay path-to-exact-jar.jar bằng JAR cụ thể đã resolve.
+# Replace path-to-exact-jar.jar with the exact resolved JAR.
 javap -classpath path-to-exact-jar.jar \
   'org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor$Builder'
 ```
 
-**Không dùng output Javadoc “current” để bác bỏ `javap` của JAR thực đang chạy**. Nếu `javap` cho thấy method vắng mặt, code phải dùng API đúng bản hoặc phải đổi artifact có kế hoạch.
+**Do not use "current" Javadoc output to override `javap` of the actual JAR running.** If `javap` shows a method is absent, the code must use the version-appropriate API or you must perform a planned artifact upgrade.
 
-## 15. Checklist khi đọc một ví dụ trên mạng
+## 15. Checklist When Reading an Online Example
 
-Giả sử bạn tìm một đoạn code:
+Suppose you find a snippet:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -567,30 +567,30 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 ```
 
-Đoạn này có thể tương thích với nhiều phiên bản, nhưng **chưa đủ để đưa vào production**. Hãy điền bảng provenance:
+This snippet may be compatible across multiple versions, yet it is **still not ready for production**. Fill out a provenance table:
 
-| Câu hỏi | Cách xác minh | Evidence cần giữ |
+| Question | How to Verify | Evidence to Keep |
 | --- | --- | --- |
-| Ví dụ viết cho bản nào? | Header URL, commit/tag trong bài viết | Link chính xác và ngày kiểm tra |
-| Dự án đang chạy bản nào? | BOM, Maven/Gradle resolved graph | Module versions thực |
-| Class ở package nào? | Javadoc class declaration | Fully qualified class name |
-| Builder có method này không? | Javadoc nested Builder và `javap` | Method signature |
-| Có cần conversation ID không? | Reference + upgrade notes | Request precondition |
-| Có thay đổi default order không? | Javadoc/Reference/tool loop docs | Expected advisor chain |
-| Repository lưu được những message types nào? | Repository docs + round-trip tests | Backend support matrix |
-| Có data migration không? | Upgrade Notes, schema script | Migration plan |
-| Lỗi ở compile hay runtime? | Build log, loaded JAR | Error class và root cause |
-| Security/isolation đã đúng chưa? | Test cross-tenant và tool auth | Test results, không dùng dữ liệu thật |
+| Which version was the example written for? | URL header, commit/tag in the article | Exact link and verification date |
+| Which version does the project run? | BOM, Maven/Gradle resolved graph | Actual module versions |
+| Which package holds the class? | Javadoc class declaration | Fully qualified class name |
+| Does the Builder have this method? | Nested Builder Javadoc and `javap` | Method signature |
+| Is a conversation ID required? | Reference + upgrade notes | Request precondition |
+| Did the default order change? | Javadoc/Reference/tool loop docs | Expected advisor chain |
+| Which message types does the repository store? | Repository docs + round-trip tests | Backend support matrix |
+| Is a data migration needed? | Upgrade Notes, schema scripts | Migration plan |
+| Is the error at compile time or runtime? | Build log, loaded JAR | Error class and root cause |
+| Are security/isolation correct? | Cross-tenant and tool auth tests | Test results, using no real user data |
 
-Không nên suy luận “API có mặt nên chức năng tự động được bật”. Ví dụ có `MessageChatMemoryAdvisor` trong classpath không có nghĩa ứng dụng đã gắn advisor vào `ChatClient`; có `JdbcChatMemoryRepository` không có nghĩa schema/index đã được migrate; có `SessionAdvisors` không có nghĩa dữ liệu cũ tự chuyển sang Session.
+Do not infer "the API is present, so the feature is automatically enabled." Having `MessageChatMemoryAdvisor` on the classpath does not mean the app attached the advisor to `ChatClient`; having `JdbcChatMemoryRepository` does not mean schema/indexes were migrated; having `SessionAdvisors` does not mean legacy data automatically moved to Session.
 
-## 16. Kiểm chứng bằng compile và test độc lập với LLM
+## 16. Verifying via Compilation and LLM-Independent Tests
 
-Sau khi chọn đúng API, hãy kiểm chứng ở ba lớp:
+After choosing the right API, verify across three layers:
 
-### 16.1. Kiểm tra chữ ký ở compile time
+### 16.1. Compile-Time Signature Verification
 
-Ví dụ với **Spring AI 2.0.x**:
+Example for **Spring AI 2.0.x**:
 
 ```java
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -604,11 +604,11 @@ public final class MemoryAdvisorApiCheck {
 }
 ```
 
-Code compile giúp xác minh **class/method hiện có trong compile classpath**; nó **không** bảo đảm runtime load đúng cùng JAR. Với `SessionAdvisors`, tạo test compile riêng chỉ trên module 2.1.x; không dùng code này làm nguồn import cho dự án 1.1/2.0.
+Compiling code verifies that **the classes/methods exist on the compile classpath**; it does **not** guarantee runtime loads the exact same JAR. For `SessionAdvisors`, create a separate compile test only on a 2.1.x module; do not use it as an import source for 1.1/2.0 projects.
 
-### 16.2. Kiểm tra hợp đồng conversation ID
+### 16.2. Testing the Conversation ID Contract
 
-Với `ChatClient` có `MessageChatMemoryAdvisor` trên Spring AI 2.0+, một test đơn giản dùng `ChatModel` giả:
+With `ChatClient` and `MessageChatMemoryAdvisor` on Spring AI 2.0+, a simple test using a mocked `ChatModel`:
 
 ```java
 package com.example.versionchecks;
@@ -649,136 +649,136 @@ class ConversationIdContractTest {
                 .build();
 
         assertThrows(IllegalArgumentException.class, () ->
-                client.prompt().user("Xin chào").call().content());
+                client.prompt().user("Hello").call().content());
     }
 }
 ```
 
-**Phạm vi:** Test này dùng API từ 2.0.x trở lên, không áp ngược cho mọi bản 1.1.x. Nó kiểm tra điều kiện bắt buộc; nên thêm positive test truyền `ChatMemory.CONVERSATION_ID` đúng và test hai conversation keys không trộn lịch sử.
+**Scope:** This test uses APIs from 2.0.x onward and does not apply retroactively to all 1.1.x versions. It tests the mandatory precondition; you should add a positive test passing a valid `ChatMemory.CONVERSATION_ID` and a test ensuring two conversation keys do not mix history.
 
-### 16.3. Kiểm tra hành vi khi có tool, DB và stream
+### 16.3. Testing Behavior with Tools, Databases, and Streaming
 
-Sau compile/test cơ bản, chạy các test tương ứng sản phẩm:
+After basic compilation/unit tests, run product-relevant tests:
 
-- Một lượt không tool → repository có đúng user/final assistant.
-- Một lượt có tool → kiểm tra **mấy model rounds** và **những message types thực sự được lưu** theo advisor order.
-- JDBC schema từ 1.x nâng 2.0 → có `sequence_id`, thứ tự role đúng và metadata timestamp không làm equality test thất bại ngoài dự kiến.
-- Hai conversation IDs thuộc hai người khác nhau → không có cross-tenant leak.
-- `.stream()` hoàn tất, lỗi hoặc cancel → không tuyên bố assistant final đã persist khi chưa xác minh.
-- Với 2.1 Session Memory → đọc active messages, event log, tool replay và phiên bản repository; kiểm tra migration dữ liệu thực.
+- Single turn without tools → repository contains the exact user/final assistant messages.
+- Single turn with tools → verify **how many model rounds** occur and **which message types are actually saved** given the advisor order.
+- JDBC schema upgraded from 1.x to 2.0 → `sequence_id` exists, role ordering is correct, and timestamp metadata does not unexpectedly break equality assertions.
+- Two conversation IDs belonging to two different users → zero cross-tenant leaks.
+- `.stream()` completion, error, or cancellation → never claim the final assistant response was persisted without verifying it.
+- With 2.1 Session Memory → inspect active messages, event log, tool replay, and repository version; test real data migration.
 
-**Không dùng lời đáp ngẫu nhiên của LLM làm assertion duy nhất.** Capture prompt gửi model, repository readback và số lần gọi model; test behavior nên có khả năng tái hiện khi đổi provider.
+**Do not use stochastic LLM replies as your sole assertion.** Capture the prompt sent to the model, read back from the repository, and count model invocations; behavior tests should remain reproducible when switching providers.
 
-## 17. Quy trình nâng cấp phiên bản không mất dữ liệu
+## 17. Zero-Data-Loss Version Upgrade Workflow
 
-### Tình huống giả định
+### Hypothetical Scenario
 
-Ứng dụng đang có:
+An application currently runs:
 
 ```text
 Spring Boot 3.5.x
 Spring AI 1.1.x
 ChatMemory + MessageChatMemoryAdvisor
-JdbcChatMemoryRepository (lưu nhiều conversation IDs)
+JdbcChatMemoryRepository (storing multiple conversation IDs)
 ```
 
-Nhóm muốn chuyển lên Spring AI 2.1.x với Session Memory và Spring Boot 4.2.x.
+The team wants to upgrade to Spring AI 2.1.x with Session Memory and Spring Boot 4.2.x.
 
-Không nên xem đây là một thao tác “đổi số version trong POM”; cần chia thành các giai đoạn:
+Do not treat this as a single "bump the version number in POM" action; break it into stages:
 
-1. **Chụp baseline:** Ghi resolved dependencies, schema/index, số message/conversation, test role/window/tool behavior.
-2. **Đọc upgrade notes 1.1 → 2.0:** Tìm `PromptChatMemoryAdvisor` removed, `conversationId` bắt buộc, `ToolCallingAdvisor` và `sequence_id`.
-3. **Đọc upgrade notes 2.0 → 2.1:** Tìm Session Memory, deprecation, `MessagePart`, builder/properties và Spring Boot 4.2.
-4. **Lập ma trận dependency:** Spring AI BOM, Boot parent/plugin, model provider, vector starter, JDBC driver và test dependencies phải phù hợp.
-5. **Chạy compile/unit test ở nhánh nâng cấp:** Sửa imports và builder methods theo Javadoc của exact version.
-6. **Làm migration schema và dữ liệu:** JDBC Chat Memory → Session JDBC không chung bảng. Thực hiện trên bản sao, verify order/role/tool types, có backup/rollback.
-7. **Test hành vi kết hợp:** tool loop, streaming, concurrency, cross-tenant, retention, token budget.
-8. **Canary:** So read/write latency, error rate, prompt tokens, correctness và số lượt mất/trùng.
-9. **Cutover có kiểm soát:** Chỉ đưa lên production sau khi dữ liệu và API mới đã được xác minh.
+1. **Capture baseline:** Record resolved dependencies, schema/indexes, message/conversation counts, and role/window/tool behavior tests.
+2. **Read 1.1 → 2.0 upgrade notes:** Look for removed `PromptChatMemoryAdvisor`, mandatory `conversationId`, `ToolCallingAdvisor`, and `sequence_id`.
+3. **Read 2.0 → 2.1 upgrade notes:** Look for Session Memory, deprecations, `MessagePart`, builders/properties, and Spring Boot 4.2.
+4. **Build a dependency matrix:** Spring AI BOM, Boot parent/plugin, model providers, vector starters, JDBC drivers, and test dependencies must align.
+5. **Run compile/unit tests on the upgrade branch:** Update imports and builder methods according to the exact version's Javadoc.
+6. **Execute schema and data migration:** JDBC Chat Memory → Session JDBC do not share tables. Run on a clone, verify order/role/tool types, and keep backups/rollback ready.
+7. **Run combined behavioral tests:** tool loop, streaming, concurrency, cross-tenant isolation, retention, and token budgets.
+8. **Canary:** Compare read/write latency, error rate, prompt tokens, correctness, and dropped/duplicated turns.
+9. **Controlled cutover:** Only roll out to production after both new data and new APIs are verified.
 
-Một sơ đồ ngắn:
+A short diagram:
 
 ```mermaid
 flowchart LR
-    A["1.1.x + Boot 3.5"] --> B["Đọc upgrade 2.0: API + sequence_id"]
-    B --> C["2.0.x + Boot 4.1: chạy tests"]
-    C --> D["Đọc upgrade 2.1: Session + MessagePart"]
+    A["1.1.x + Boot 3.5"] --> B["Read 2.0 upgrade: API + sequence_id"]
+    B --> C["2.0.x + Boot 4.1: run tests"]
+    C --> D["Read 2.1 upgrade: Session + MessagePart"]
     D --> E["2.1.x + Boot 4.2: migration"]
     E --> F["Contract tests + canary"]
     F --> G["Cutover / rollback-ready"]
 ```
 
-**Cân nhắc:** Không nhất thiết phải **deploy sản phẩm trung gian 2.0** nếu đội có thể test/migrate tuần tự trong nhánh nâng cấp, nhưng phải đọc và xử lý đầy đủ **cả hai tập breaking changes**. Việc đi thẳng 1.1 → 2.1 chỉ qua một lần đổi BOM dễ bỏ sót lỗi tiềm ẩn.
+**Consideration:** You do not necessarily have to **deploy an intermediate 2.0 release to production** if the team can test and migrate sequentially on an upgrade branch, but you must read and address **both sets of breaking changes**. Jumping straight from 1.1 → 2.1 with just a single BOM bump easily misses latent bugs.
 
-## 18. Ma trận tra cứu nhanh cho bài thực hành
+## 18. Quick Lookup Matrix for Hands-On Practice
 
-| ID | Câu hỏi / lỗi | Trang đầu tiên nên đọc | Bằng chứng tiếp theo |
+| ID | Question / Error | First Page to Read | Next Evidence |
 | --- | --- | --- | --- |
-| V01 | `ChatMemory.CONVERSATION_ID` có bắt buộc không? | Reference Chat Memory đúng nhánh | Upgrade Notes 2.0 và test missing ID |
-| V02 | `conversationId(...)` không compile | Javadoc Builder đúng patch | Dependency tree, removed API |
-| V03 | `PromptChatMemoryAdvisor` ở đâu? | Upgrade Notes 2.0 | Javadoc 1.x và replacement |
-| V04 | `SessionAdvisors` không tìm thấy | Javadoc 2.1, Session Reference | BOM, dependency `spring-ai-session-advisor` |
-| V05 | Không biết `.order` hay `.advisorOrder` | Javadoc exact Builder | `javap` của resolved JAR |
-| V06 | Tool call được lưu khác nhau | Tool Calling Loop theo version | Capture prompts, repository/tool tests |
-| V07 | JDBC báo thiếu `sequence_id` | Upgrade Notes 2.0 | Schema migration + SQL catalog |
-| V08 | MongoDB lịch sử bị đảo | Upgrade Notes 2.0 | Repository round-trip test |
-| V09 | `VectorStoreChatMemoryAdvisor` thiếu template method | Javadoc vectorstore Builder | Module version/required placeholders |
-| V10 | `getText()` không còn đủ cho message | Upgrade Notes 2.1 MessagePart | Test ordered parts/media/tool |
-| V11 | `NoSuchMethodError` ở production | Dependency tree + runtime classpath | Loaded code source, `javap` |
-| V12 | `NoClassDefFoundError` sau nâng starter | Modules/Starters Reference | Runtime classpath/auto-config report |
-| V13 | Lịch sử biến mất sau đổi Session JDBC | Migrating to Session Memory | Kiểm tra bảng cũ/mới và dữ liệu migration |
-| V14 | Memory context quá dài | Chat Memory/Session Memory version đúng | Window/compaction, token usage |
-| V15 | Hai user có cùng conversation ID | Memory API + kiến trúc phân quyền | Test ACL trước gọi memory/model |
-| V16 | Snapshot hoặc Javadoc nói khác blog | Javadoc patch / release tag | API contract test và ghi chú mâu thuẫn |
+| V01 | Is `ChatMemory.CONVERSATION_ID` required? | Branch-matching Chat Memory Reference | 2.0 Upgrade Notes and missing-ID test |
+| V02 | `conversationId(...)` fails to compile | Patch-matching Builder Javadoc | Dependency tree, removed APIs |
+| V03 | Where is `PromptChatMemoryAdvisor`? | 2.0 Upgrade Notes | 1.x Javadoc and replacement |
+| V04 | `SessionAdvisors` not found | 2.1 Javadoc, Session Reference | BOM, `spring-ai-session-advisor` dependency |
+| V05 | Unsure between `.order` and `.advisorOrder` | Exact Builder Javadoc | `javap` on the resolved JAR |
+| V06 | Tool calls saved differently | Version-specific Tool Calling Loop | Prompt capture, repository/tool tests |
+| V07 | JDBC reports missing `sequence_id` | 2.0 Upgrade Notes | Schema migration + SQL catalog |
+| V08 | MongoDB history is reversed | 2.0 Upgrade Notes | Repository round-trip test |
+| V09 | `VectorStoreChatMemoryAdvisor` missing template method | vectorstore Builder Javadoc | Module version / required placeholders |
+| V10 | `getText()` is no longer sufficient for messages | 2.1 MessagePart Upgrade Notes | Ordered parts/media/tool tests |
+| V11 | `NoSuchMethodError` in production | Dependency tree + runtime classpath | Loaded code source, `javap` |
+| V12 | `NoClassDefFoundError` after upgrading starter | Modules/Starters Reference | Runtime classpath / auto-config report |
+| V13 | History disappeared after switching to Session JDBC | Migrating to Session Memory | Inspect old/new tables and data migration |
+| V14 | Memory context is too long | Version-matching Chat Memory/Session Memory | Window/compaction, token usage |
+| V15 | Two users share the same conversation ID | Memory API + authorization architecture | ACL tests before calling memory/model |
+| V16 | Snapshot or Javadoc differs from blog | Patch Javadoc / release tag | API contract test and discrepancy log |
 
-### Bài tập 1 — Xác định version từ build
+### Exercise 1 — Identify Versions from the Build
 
-Với một dự án Maven/Gradle thử nghiệm, ghi lại Spring Boot version, Spring AI BOM version, version thực của `spring-ai-model` và module advisor. Ghi chính xác command/bằng chứng, phân biệt version **khai báo** và **được resolve**.
+In a sample Maven/Gradle project, record the Spring Boot version, Spring AI BOM version, actual version of `spring-ai-model`, and advisor module version. Record the exact commands/evidence, distinguishing **declared** vs. **resolved** versions.
 
-### Bài tập 2 — Đối chiếu hai Javadocs
+### Exercise 2 — Compare Two Javadocs
 
-Mở Javadoc `MessageChatMemoryAdvisor.Builder` ở 1.1.x và 2.1.x. Ghi header version, package, method summary, method `order(int)` và việc có/không có `conversationId(String)` trên những patch đang được xuất bản. Đối chiếu Upgrade Notes 2.0 và giải thích vì sao **không nên kết luận theo một đường URL chứa “x”**.
+Open the `MessageChatMemoryAdvisor.Builder` Javadoc for 1.1.x and 2.1.x. Record the version header, package, method summary, `order(int)` method, and presence/absence of `conversationId(String)` on the currently published patches. Cross-check 2.0 Upgrade Notes and explain why **you should not draw conclusions solely from a URL containing "x"**.
 
-### Bài tập 3 — Viết test missing conversation ID
+### Exercise 3 — Write a Missing Conversation ID Test
 
-Trên Spring AI 2.0.x/2.1.0, dùng mock `ChatModel`, `MessageChatMemoryAdvisor` và `ChatClient`. Test một request thiếu `ChatMemory.CONVERSATION_ID` phải ném lỗi; test request có key được cấp quyền thì thành công.
+On Spring AI 2.0.x/2.1.0, use a mocked `ChatModel`, `MessageChatMemoryAdvisor`, and `ChatClient`. Test that a request missing `ChatMemory.CONVERSATION_ID` throws an error; test that a request with an authorized key succeeds.
 
-### Bài tập 4 — Tìm thay đổi behavior
+### Exercise 4 — Spot Behavioral Changes
 
-Đọc upgrade notes về `sequence_id` của JDBC và thứ tự MongoDB. Tạo fixture nhiều user/assistant messages, kiểm tra role/order sau reload. Giải thích vì sao “code compile” không phải đủ để xác nhận migration thành công.
+Read the upgrade notes on JDBC `sequence_id` and MongoDB ordering. Create a fixture with multiple user/assistant messages and verify roles/order after reloading. Explain why "the code compiles" is not enough to confirm a successful migration.
 
-### Bài tập 5 — Phân biệt snapshot Chat Memory và event log Session
+### Exercise 5 — Distinguish Chat Memory Snapshots from Session Event Logs
 
-Trên Spring AI 2.1.0, đặt `SessionAdvisors` vào một ứng dụng thử và ghi một lượt có tool read-only. So event log/active view với `MessageWindowChatMemory` cũ. Chứng minh cần migration dữ liệu và ACL riêng, không chỉ thay class.
+On Spring AI 2.1.0, wire `SessionAdvisors` into a sample app and record a turn with a read-only tool call. Compare the event log/active view with the legacy `MessageWindowChatMemory`. Demonstrate that data migration and separate ACL checks are required, not just swapping classes.
 
-## 19. Checklist cuối cùng và tài liệu tham khảo
+## 19. Final Checklist and Reference Links
 
-### Checklist 10 điểm trước khi sao chép một ví dụ
+### 10-Point Checklist Before Copying an Example
 
-- [ ] Đã xác định **Spring AI version khai báo, được resolve và runtime**.
-- [ ] Đã xác định **Spring Boot version**, mapping compatibility và dependency management.
-- [ ] Đã mở Reference đúng nhánh và **đọc header**, không chỉ nhìn URL.
-- [ ] Đã phân biệt GA/RC/Milestone/SNAPSHOT và alias `current`/`x`.
-- [ ] Đã mở Javadoc của **class, nested Builder, interface và package** liên quan.
-- [ ] Đã so method signatures/overloads/`Since`/`Deprecated` với JAR đang dùng.
-- [ ] Đã đọc upgrade notes cho **mọi bước phiên bản trung gian**.
-- [ ] Đã kiểm tra advisor order, repository capability, conversation ID và tool loop.
-- [ ] Đã test compile, request preconditions, history isolation, DB schema và runtime.
-- [ ] Đã ghi lại **nguồn + version + ngày kiểm tra + kết quả test** để người khác tái lập.
+- [ ] Identified **declared, resolved, and runtime Spring AI versions**.
+- [ ] Identified **Spring Boot version**, compatibility mapping, and dependency management.
+- [ ] Opened Reference for the right branch and **read the header**, not just the URL.
+- [ ] Distinguished GA/RC/Milestone/SNAPSHOT and `current`/`x` aliases.
+- [ ] Opened Javadoc for the relevant **class, nested Builder, interface, and package**.
+- [ ] Compared method signatures/overloads/`Since`/`Deprecated` against the JAR in use.
+- [ ] Read upgrade notes for **every intermediate version step**.
+- [ ] Checked advisor order, repository capabilities, conversation ID, and tool loop.
+- [ ] Tested compilation, request preconditions, history isolation, DB schema, and runtime.
+- [ ] Recorded **source + version + check date + test results** so others can reproduce.
 
-### Tài liệu chính thức để tiếp tục
+### Official Documentation to Continue
 
-1. [Spring AI Reference — bản hiện hành](https://docs.spring.io/spring-ai/reference/): chọn đúng release trong version selector; **đọc header** trước khi dùng.
-2. [Spring AI Reference — 1.1](https://docs.spring.io/spring-ai/reference/1.1/index.html): ví dụ API trên nhánh 1.1 và tài liệu tương ứng.
-3. [Spring AI Reference — 2.0](https://docs.spring.io/spring-ai/reference/2.0/index.html): lưu ý URL nhánh có thể hiện banner bản RC; phải đối chiếu Javadoc/patch.
-4. [Spring AI — Getting Started và BOM](https://docs.spring.io/spring-ai/reference/getting-started.html): dependency management và repository dùng cho GA/snapshot.
-5. [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): breaking changes về `conversationId`, advisor, tool loop, Mongo/JDBC, Session.
-6. [Spring AI — Upgrading to 2.1.0](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html): Spring Boot 4.2, `MessagePart`, deprecation và Session Memory; xem banner để tránh nhầm snapshot với GA.
-7. [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): mapping API cũ/mới và lưu ý không chung bảng.
-8. [Javadoc `MessageChatMemoryAdvisor` — 1.1.x](https://docs.spring.io/spring-ai/docs/1.1.x/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.html): chữ ký class và Builder theo patch.
+1. [Spring AI Reference — current](https://docs.spring.io/spring-ai/reference/): pick the right release in the version selector; **read the header** before using.
+2. [Spring AI Reference — 1.1](https://docs.spring.io/spring-ai/reference/1.1/index.html): API examples on the 1.1 branch and corresponding documentation.
+3. [Spring AI Reference — 2.0](https://docs.spring.io/spring-ai/reference/2.0/index.html): note that branch URLs may display an RC banner; cross-check Javadoc/patch.
+4. [Spring AI — Getting Started and BOM](https://docs.spring.io/spring-ai/reference/getting-started.html): dependency management and repositories for GA/snapshot.
+5. [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): breaking changes for `conversationId`, advisors, tool loop, Mongo/JDBC, Session.
+6. [Spring AI — Upgrading to 2.1.0](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html): Spring Boot 4.2, `MessagePart`, deprecations, and Session Memory; check the banner to avoid confusing snapshot with GA.
+7. [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): old/new API mapping and note on separate tables.
+8. [Javadoc `MessageChatMemoryAdvisor` — 1.1.x](https://docs.spring.io/spring-ai/docs/1.1.x/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.html): class and Builder signatures per patch.
 9. [Javadoc `MessageChatMemoryAdvisor.Builder` — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html): `order(int)`, `scheduler(Scheduler)`, `build()`.
-10. [Javadoc `VectorStoreChatMemoryAdvisor.Builder` — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/vectorstore/VectorStoreChatMemoryAdvisor.Builder.html): `systemPromptTemplate(PromptTemplate)` và `defaultTopK(int)`.
-11. [Javadoc `SessionAdvisors` — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/advisor/SessionAdvisors.html): class có `Since: 2.1.0` và cách cấu hình session.
-12. [Spring AI GitHub — Tags](https://github.com/spring-projects/spring-ai/tags): đối chiếu source của release, không dùng branch `main` làm bằng chứng duy nhất cho bản cũ.
+10. [Javadoc `VectorStoreChatMemoryAdvisor.Builder` — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/vectorstore/VectorStoreChatMemoryAdvisor.Builder.html): `systemPromptTemplate(PromptTemplate)` and `defaultTopK(int)`.
+11. [Javadoc `SessionAdvisors` — 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/advisor/SessionAdvisors.html): class with `Since: 2.1.0` and session configuration.
+12. [Spring AI GitHub — Tags](https://github.com/spring-projects/spring-ai/tags): inspect source at release tags; do not use the `main` branch as sole proof for older releases.
 
-**Kết luận:** Học Spring AI Memory Advisors bền vững đòi hỏi đọc đúng **phiên bản của build và binary**, không chỉ phiên bản của một trang hướng dẫn. Khi Reference, Javadoc, upgrade notes và dependency tree cùng chỉ về một release, bạn mới có cơ sở chắc chắn để quyết định tên API, package, cấu hình advisor, hợp đồng repository và chiến lược nâng cấp. Kết thúc bằng **kiểm thử hành vi**, vì có những thay đổi như tool loop, message ordering và schema database không thể phát hiện qua chữ ký Java đơn thuần.
+**Conclusion:** Learning Spring AI Memory Advisors sustainably requires reading the exact **version of your build and binaries**, not just the version of a guide page. Only when Reference, Javadoc, upgrade notes, and the dependency tree all point to the same release do you have solid grounds for deciding API names, packages, advisor configuration, repository contracts, and upgrade strategies. Finish with **behavioral testing**, because changes such as the tool loop, message ordering, and database schema cannot be detected through Java signatures alone.

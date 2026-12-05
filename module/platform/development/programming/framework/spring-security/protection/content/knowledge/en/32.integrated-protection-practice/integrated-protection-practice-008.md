@@ -1,58 +1,58 @@
-# Triển khai HTTPS qua reverse proxy và xác minh HSTS
+# Deploying HTTPS Behind a Reverse Proxy and Verifying HSTS
 
-## 1. Bối cảnh bài thực hành
+## 1. Practice Context
 
-Trong hệ thống dùng Spring Security, trình duyệt thường kết nối HTTPS đến **reverse proxy** (Nginx, ingress, load balancer hoặc CDN), còn ứng dụng Spring Boot chạy HTTP trên mạng nội bộ. Cấu hình này hợp lý khi TLS được kết thúc ở biên tin cậy, nhưng nó tạo ra một ranh giới quan trọng: **trình duyệt đang dùng HTTPS, trong khi ứng dụng Java có thể nhìn thấy một kết nối HTTP**.
+In a Spring Security system, browsers typically connect via HTTPS to a **reverse proxy** (Nginx, ingress, load balancer, or CDN), while the Spring Boot application runs HTTP on an internal network. This is valid when TLS terminates at a trusted edge, yet it creates a critical boundary: **the browser is using HTTPS while the Java application sees an HTTP connection**.
 
-Nếu xử lý ranh giới sai, ứng dụng có thể tạo URL chuyển hướng về `http://`, cookie không mang thuộc tính cần thiết, hoặc Spring Security không ghi `Strict-Transport-Security` (HSTS) vì request không được nhận diện là secure. Kiểm thử chỉ bằng `MockMvc` hoặc kiểm tra cấu hình Nginx không đủ để khẳng định trình duyệt đã nhận và ghi nhớ HSTS.
+If that boundary is mishandled, the app may generate `http://` redirect URLs, omit required cookie attributes, or fail to emit `Strict-Transport-Security` (HSTS) because Spring Security does not recognize the request as secure. Testing only with `MockMvc` or inspecting an Nginx config is insufficient to prove browsers actually received and cached HSTS.
 
-Bài thực hành này nằm trong nhóm **Thực hành tổng hợp** của `SPRING_SECURITY_HTTP_PROTECTION`. Người học sẽ triển khai một luồng HTTPS, giữ nguyên các lớp bảo vệ HTTP của Spring Security, kiểm tra các request đi qua proxy và chứng minh HSTS có hiệu lực trên trình duyệt thật. Ví dụ sử dụng Nginx và Spring Boot Servlet; một phần riêng mô tả cấu hình WebFlux/Reactive.
+This exercise belongs to the **Integrated Practice** chapter of `SPRING_SECURITY_HTTP_PROTECTION`. Learners will deploy an HTTPS flow while keeping Spring Security HTTP defenses intact, inspect proxied requests, and verify HSTS enforcement in a real browser. Examples use Nginx and Spring Boot Servlet; a dedicated section covers WebFlux/Reactive.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-Sau bài thực hành, người học cần chứng minh được:
+After completing this practice, learners should be able to demonstrate:
 
-1. Trình duyệt kết nối đến `https://app.example.com` bằng **TLS và chứng chỉ hợp lệ**.
-2. Yêu cầu `http://app.example.com` ban đầu nhận redirect rõ ràng sang HTTPS khi trình duyệt chưa có chính sách HSTS.
-3. Ứng dụng Spring Security được reverse proxy truyền **scheme/host/port bên ngoài** chính xác, qua những forwarded header được kiểm soát.
-4. Phản hồi HTTPS thực tế chứa **một chính sách HSTS nhất quán**, chẳng hạn `Strict-Transport-Security: max-age=300` ở giai đoạn thử nghiệm.
-5. Trình duyệt đã nhận HSTS sẽ tự nâng cấp những lần truy cập HTTP sau đó thành HTTPS **trước khi gửi HTTP request qua mạng**, trong thời gian chính sách còn hiệu lực.
-6. Chức năng đăng nhập, đăng xuất, cookie phiên, CSRF, các security header khác và request qua proxy vẫn hoạt động đúng.
+1. The browser connects to `https://app.example.com` with **valid TLS and certificate**.
+2. An initial `http://app.example.com` request receives an explicit redirect to HTTPS when the browser has not cached HSTS yet.
+3. The reverse proxy passes the exact **external scheme/host/port** to Spring Security via controlled forwarded headers.
+4. Actual HTTPS responses carry **one consistent HSTS policy**, such as `Strict-Transport-Security: max-age=300` during testing.
+5. Once HSTS is cached, subsequent HTTP visits upgrade to HTTPS inside the browser **before sending an HTTP request over the wire**, for the duration of the policy.
+6. Login, logout, session cookies, CSRF, other security headers, and proxied requests continue working properly.
 
-**Phạm vi:** hướng dẫn là mẫu lab có thể thích nghi, không phải cấu hình production đầy đủ cho mọi CA, DNS, firewall, CDN hay TLS policy. Các hostname, đường dẫn chứng chỉ và endpoint là ví dụ; phải thay bằng giá trị đã được cấp phát trong môi trường thử nghiệm.
+**Scope:** This guide is an adaptable lab template, not a complete production configuration covering every CA, DNS, firewall, CDN, or TLS policy. Hostnames, certificate paths, and endpoints are illustrative; replace them with provisioned values from your test environment.
 
-## 2. Hiểu đúng HTTPS, redirect và HSTS
+## 2. Understanding HTTPS, Redirects, and HSTS Correctly
 
-HTTPS mã hóa và xác thực kết nối bằng TLS. HSTS là **chính sách trình duyệt ghi nhớ** từ một response HTTPS hợp lệ: trong một khoảng thời gian, trình duyệt sẽ dùng HTTPS cho các yêu cầu tiếp theo đến host đó, ngay cả khi người dùng nhập `http://`.
+HTTPS encrypts and authenticates transport using TLS. HSTS is a **browser-remembered policy** delivered over a valid HTTPS response: for a specified duration, the browser automatically uses HTTPS on subsequent visits to that host even when the user types `http://`.
 
-Một quá trình điển hình:
+Typical flow:
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt mới
-    participant N as Nginx (biên TLS)
+    participant B as Fresh browser
+    participant N as Nginx (TLS edge)
     participant S as Spring Security
     B->>N: GET http://app.example.com/login
     N-->>B: 308 Location: https://app.example.com/login
     B->>N: TLS handshake + GET https://app.example.com/login
-    N->>S: HTTP nội bộ + X-Forwarded-Proto: https
+    N->>S: Internal HTTP + X-Forwarded-Proto: https
     S-->>N: 200 + Strict-Transport-Security: max-age=300
     N-->>B: 200 HTTPS + Strict-Transport-Security
-    Note over B: Ghi nhớ HSTS cho app.example.com
-    B->>B: Lần sau: đổi http:// thành https:// trước khi kết nối
+    Note over B: Remember HSTS for app.example.com
+    B->>B: Next visit: rewrite http:// to https:// before connecting
     B->>N: TLS handshake + GET https://app.example.com/account
 ```
 
-### Redirect và HSTS giải quyết hai thời điểm khác nhau
+### Redirects and HSTS Act at Two Different Moments
 
-| Cơ chế | Thời điểm tác động | Điều cần hiểu |
+| Mechanism | When It Acts | Key Distinction |
 | --- | --- | --- |
-| HTTP → HTTPS redirect (301/302/307/308) | Khi server **đã nhận** request HTTP | Không ngăn được kẻ trung gian sửa phản hồi HTTP ở lần truy cập đầu tiên. |
-| HSTS đã ghi nhớ | Trước khi trình duyệt gửi request mới | Nâng cấp sang HTTPS ngay tại client; thường không gửi request HTTP ra mạng. |
-| HSTS preload | Trước lần kết nối đầu tiên, nếu domain đã có trong danh sách preload của browser | Đòi hỏi cam kết HTTPS nghiêm ngặt cho domain và các subdomain; khó hoàn tác ngay lập tức. |
-| Cookie `Secure` | Khi browser quyết định có gửi cookie trên kết nối hay không | Là phòng vệ riêng, không thay thế redirect/HSTS. |
+| HTTP → HTTPS redirect (301/302/307/308) | After the server **receives** an HTTP request | Does not stop an active MitM from tampering with the first HTTP response. |
+| Cached HSTS | Before the browser sends a new request | Upgrades to HTTPS client-side; avoids sending plain HTTP over the network. |
+| HSTS preload | Before the very first connection, if listed in browser preload lists | Requires strict long-term HTTPS commitment for the domain and all subdomains; slow to undo. |
+| `Secure` cookie flag | When the browser decides whether to attach a cookie to a request | An independent defense; does not replace redirects or HSTS. |
 
-Ví dụ cú pháp:
+Syntax examples:
 
 ```http
 Strict-Transport-Security: max-age=300
@@ -60,52 +60,52 @@ Strict-Transport-Security: max-age=31536000; includeSubDomains
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-Đây là **ba lựa chọn riêng**, không phát cả ba cùng lúc. `max-age` tính bằng **giây**; ví dụ `300` là 5 phút, còn `31536000` xấp xỉ một năm. `includeSubDomains` mở rộng hiệu lực xuống mọi subdomain của host đã gửi chính sách; `preload` là tín hiệu cho quy trình preload, **tự thêm chữ `preload` không đưa domain vào danh sách trình duyệt**.
+These are **three distinct options**—never emit all three at once. `max-age` is measured in **seconds** (e.g., `300` is 5 minutes, `31536000` is roughly one year). `includeSubDomains` extends enforcement to every subdomain of the issuing host; `preload` signals eligibility for the preload process, and **merely adding `preload` does not enroll the domain in browser lists**.
 
-Trình duyệt chỉ tiếp nhận HSTS từ **kết nối HTTPS đáng tin cậy**; header gửi trên HTTP bị bỏ qua. HSTS áp dụng cho **hostname**, không dùng để đánh dấu địa chỉ IP là HSTS host. Khi TLS chứng chỉ sai với một HSTS host, browser thường không cho người dùng bấm bỏ qua lỗi chứng chỉ.
+Browsers accept HSTS only over a **trusted HTTPS connection**; headers sent over HTTP are ignored. HSTS applies to **hostnames**, not IP addresses. When a certificate error occurs on an HSTS-protected host, browsers generally disallow clicking through the warning.
 
-**Giới hạn quan trọng:** HSTS không mã hóa hop HTTP nội bộ từ proxy tới Spring, không thay thế kiểm tra chứng chỉ, không ngăn CSRF/XSS và không thay thế `CSP`, `SameSite` hay authorization. Nó xử lý việc trình duyệt chọn HTTPS khi kết nối tới host.
+**Important limits:** HSTS does not encrypt the internal HTTP hop from proxy to Spring, does not replace certificate validation, does not prevent CSRF/XSS, and does not replace `CSP`, `SameSite`, or authorization. It governs whether the browser chooses HTTPS when connecting to the host.
 
-## 3. Thiết kế lab và quyết định ai quản lý HSTS
+## 3. Lab Design and Deciding Who Owns HSTS
 
-### 3.1. Kiến trúc giả định
+### 3.1. Assumed Architecture
 
-| Thành phần | Giá trị mẫu | Ràng buộc |
+| Component | Sample Value | Constraints |
 | --- | --- | --- |
-| Public hostname | `app.example.com` | DNS trỏ đúng địa chỉ reverse proxy. |
-| Client → Nginx | HTTPS cổng `443` | Chứng chỉ có SAN chứa `app.example.com`, còn hạn, được CA mà browser tin cậy ký. |
-| HTTP → HTTPS | HTTP cổng `80` → redirect 308 | Chỉ giữ lại nếu hệ thống có nhu cầu nhận HTTP ban đầu; không dùng HTTP để gửi HSTS. |
-| Nginx → Spring Boot | `http://127.0.0.1:8080` | Chỉ truy cập từ proxy cùng host trong lab; **không công khai port 8080**. |
-| Ứng dụng | Spring Boot + Spring Security | Form login hoặc endpoint HTML công khai `/login` dùng để kiểm tra HSTS. |
-| HSTS thử nghiệm | `max-age=300`, chưa bật `includeSubDomains` | Giảm phạm vi ảnh hưởng trong giai đoạn lab; không phải giá trị cuối cho production. |
+| Public hostname | `app.example.com` | DNS points cleanly to the reverse proxy. |
+| Client → Nginx | HTTPS port `443` | Certificate SAN includes `app.example.com`, unexpired, signed by a browser-trusted CA. |
+| HTTP → HTTPS | HTTP port `80` → 308 redirect | Keep only if initial HTTP access must be supported; never rely on HTTP to deliver HSTS. |
+| Nginx → Spring Boot | `http://127.0.0.1:8080` | Reachable only from the local proxy in the lab; **never expose port 8080 publicly**. |
+| Application | Spring Boot + Spring Security | Form login or public HTML endpoint `/login` used to verify HSTS. |
+| Trial HSTS | `max-age=300`, `includeSubDomains` off | Limits blast radius during lab testing; not the final production value. |
 
-Trong lab, **Spring Security là bên sở hữu header HSTS**; Nginx làm nhiệm vụ TLS termination, redirect và truyền forwarded headers. Sau khi hoàn tất, phần 9 trình bày phương án ngược lại, để **proxy/CDN sở hữu HSTS** nếu phù hợp với hệ thống vận hành.
+In this lab, **Spring Security owns the HSTS header**; Nginx handles TLS termination, redirects, and forwarding metadata. Afterward, Section 9 shows the alternative where the **proxy/CDN owns HSTS** when operationally preferable.
 
-Đừng để cả Spring và proxy phát hai header HSTS khác chính sách. Một số trình duyệt có cách xử lý các trường header trùng nhau khác với điều người triển khai suy đoán; tốt nhất phải xác định một tầng chịu trách nhiệm và kiểm tra response cuối cùng.
+Never let both Spring and the proxy emit two HSTS headers with conflicting policies. Browsers may handle duplicate headers differently from what operators assume; designate a single owner layer and inspect the final response.
 
-### 3.2. Điều kiện cần chuẩn bị
+### 3.2. Prerequisites
 
-- Có quyền cấu hình DNS, cổng HTTPS, certificate và Nginx trên môi trường thử nghiệm.
-- Có Spring Boot ứng dụng chạy cổng 8080 trong mạng tin cậy, được bảo vệ bởi Spring Security Servlet **hoặc** Reactive.
-- Có `curl` và trình duyệt với DevTools; Playwright chỉ cần khi muốn tự động hóa.
-- Có cách xem log reverse proxy và ứng dụng nhưng không ghi mật khẩu, cookie phiên hay token vào báo cáo.
-- Chọn một domain thử nghiệm có TLS hợp lệ. Nếu dùng chứng chỉ self-signed chưa được browser tin cậy, kết quả **không chứng minh** trình duyệt nhận HSTS trong điều kiện production.
+- Permission to configure DNS, HTTPS ports, certificates, and Nginx in the test environment.
+- Spring Boot running on port 8080 on a trusted network, protected by Spring Security Servlet **or** Reactive.
+- `curl` and a browser with DevTools; Playwright only if automating checks.
+- Access to reverse proxy and application logs without copying passwords, session cookies, or tokens into reports.
+- A test domain with valid TLS. Using an untrusted self-signed certificate **does not prove** browsers accept HSTS under production conditions.
 
-Với một máy Nginx và Spring riêng, thay địa chỉ `127.0.0.1:8080` bằng địa chỉ backend nội bộ được kiểm soát. Nếu Nginx chạy trong container khác, `127.0.0.1` chỉ trỏ đến **chính container Nginx**, không trỏ sang Spring; dùng tên dịch vụ trong mạng riêng và bảo vệ cổng backend tương ứng.
+When Nginx and Spring run on separate machines, replace `127.0.0.1:8080` with the controlled internal backend address. If Nginx runs in a separate container, `127.0.0.1` refers to **the Nginx container itself**, not Spring; use the private network service name and lock down the backend port.
 
-## 4. Triển khai Nginx làm reverse proxy HTTPS
+## 4. Configuring Nginx as an HTTPS Reverse Proxy
 
-Giả sử chứng chỉ và private key đã được cài tại đường dẫn lab tương ứng. Cấu hình server minh họa:
+Assume certificates and private keys are installed at the lab paths. Example server blocks:
 
 ```nginx
-# HTTP ban đầu: chỉ redirect tới hostname HTTPS đã biết.
+# Initial HTTP: redirect only to the known HTTPS hostname.
 server {
     listen 80;
     server_name app.example.com;
     return 308 https://app.example.com$request_uri;
 }
 
-# Reverse proxy phục vụ HTTPS công khai.
+# Public HTTPS reverse proxy.
 server {
     listen 443 ssl;
     server_name app.example.com;
@@ -118,16 +118,16 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
 
-        # Canonical host/scheme/port của request public.
+        # Canonical public host/scheme/port.
         proxy_set_header Host app.example.com;
         proxy_set_header X-Forwarded-Host app.example.com;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Port 443;
 
-        # Ở mô hình 1 proxy, không giữ X-Forwarded-For do client tự gửi.
+        # In a single-proxy setup, do not preserve client-supplied X-Forwarded-For.
         proxy_set_header X-Forwarded-For $remote_addr;
 
-        # Chặn header khai báo scheme/prefix không được xác thực từ client.
+        # Strip unverified scheme/prefix headers from the client.
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Prefix "";
         proxy_set_header X-Forwarded-Ssl "";
@@ -135,57 +135,57 @@ server {
 }
 ```
 
-**Giải thích từng quyết định:**
+**Rationale for each decision:**
 
-1. `listen 80` chỉ thực hiện redirect cố định đến hostname mong đợi, tránh xây URL redirect từ một giá trị `Host` chưa kiểm soát.
-2. `listen 443 ssl` và cặp `ssl_certificate`/`ssl_certificate_key` phục vụ TLS cho domain công khai. Phải bảo vệ quyền đọc private key và có quy trình gia hạn chứng chỉ.
-3. `proxy_pass` dùng HTTP nội bộ **chỉ khi hop này nằm trong cùng vùng mạng được tin cậy**. Nếu đi qua mạng không tin cậy, dùng HTTPS/mTLS đến backend theo mô hình triển khai.
-4. `X-Forwarded-Proto: https` cho phép Spring hiểu yêu cầu của client đã dùng HTTPS, **nếu** ứng dụng cấu hình chỉ tin proxy hợp lệ. `X-Forwarded-Host` và `X-Forwarded-Port` phục vụ URL/redirect đúng public origin.
-5. Các giá trị forwarded được **ghi đè tại biên tin cậy**. Không chuyển tiếp nguyên `Forwarded` hoặc `X-Forwarded-Proto` từ client; nếu không, client có thể giả mạo request secure/host.
-6. Không có lệnh `add_header Strict-Transport-Security ...` trong cấu hình chính, vì bài lab đã chọn **Spring Security phát HSTS**.
+1. `listen 80` redirects strictly to the fixed expected hostname, avoiding building redirects from an untrusted `Host` header.
+2. `listen 443 ssl` and `ssl_certificate`/`ssl_certificate_key` serve TLS for the public domain. Protect private key permissions and maintain certificate renewal.
+3. `proxy_pass` uses internal HTTP **only when this hop sits inside a trusted network zone**. Across untrusted networks, use HTTPS/mTLS to the backend per deployment model.
+4. `X-Forwarded-Proto: https` tells Spring the client used HTTPS, **provided** the app trusts only this proxy. `X-Forwarded-Host` and `X-Forwarded-Port` keep URLs/redirects aligned to the public origin.
+5. Forwarded values are **overwritten at the trusted edge**. Never pass raw client `Forwarded` or `X-Forwarded-Proto` through; otherwise clients can spoof secure state or hosts.
+6. No `add_header Strict-Transport-Security ...` appears here because this lab designates **Spring Security as the HSTS emitter**.
 
-Ở mô hình CDN → Nginx → Spring, ví dụ trên **không được sao chép nguyên xi** nếu Nginx không còn là điểm TLS termination bên ngoài. Khi CDN kết thúc HTTPS và chuyển HTTP tới Nginx, `$scheme` trong Nginx có thể là `http`; khi đó phải thiết kế chuỗi forwarded headers từ **proxy đáng tin cậy**, làm sạch giá trị do client tự gửi và chỉ truyền scheme public đã được xác minh. Không hardcode `https` cho một cổng có thể bị gọi trực tiếp qua HTTP công khai.
+In a CDN → Nginx → Spring topology, **do not copy the snippet above verbatim** if Nginx is no longer the outer TLS terminator. When the CDN terminates HTTPS and forwards HTTP to Nginx, Nginx's `$scheme` is `http`; configure the forwarded-header chain from the **trusted proxy**, scrub client headers, and pass only the verified public scheme. Never hardcode `https` on a port directly reachable via public HTTP.
 
-### 4.1. Xác minh cấu hình Nginx trước khi áp dụng
+### 4.1. Validate Nginx Configuration Before Reloading
 
-Trong môi trường bạn quản trị, kiểm tra syntax và sau đó mới reload:
+In an environment you manage, test syntax before reloading:
 
 ```bash
 nginx -t
 nginx -s reload
 ```
 
-Các lệnh trên là thao tác vận hành **minh họa**, không được thực thi trong bài viết. Trong sản phẩm dùng service manager hoặc Kubernetes ingress, triển khai qua cơ chế tương ứng rồi kiểm tra trạng thái rollout, kết nối TLS và access logs.
+These commands are **illustrative** operational steps not executed here. In production with service managers or Kubernetes ingress, roll out via your standard mechanism and verify rollout health, TLS connectivity, and access logs.
 
-Nếu domain không khớp `server_name` hoặc có nhiều virtual host, cần kiểm tra thứ tự/default server và quy tắc từ chối host không hợp lệ. Nếu có WAF/CDN, hãy kiểm tra cả chính sách ở tầng đó vì response cuối cùng có thể khác cấu hình Nginx ở origin.
+If a domain fails to match `server_name` or multiple virtual hosts exist, check default-server ordering and reject unknown hosts. Behind a WAF/CDN, verify that layer's policies too because the final response may differ from origin Nginx settings.
 
-## 5. Cho Spring Boot nhận biết đúng HTTPS ở biên
+## 5. Teaching Spring Boot to Recognize Edge HTTPS Accurately
 
-### 5.1. Vì sao forwarded headers quyết định sự xuất hiện của HSTS?
+### 5.1. Why Forwarded Headers Determine Whether HSTS Appears
 
-Ở Servlet, Spring Security thường chỉ ghi HSTS khi request được xem là secure, ví dụ `request.isSecure() == true`. Nếu TLS kết thúc ở Nginx và servlet request tới Spring là HTTP nội bộ, kết quả mặc định có thể là `false`.
+In Servlet, Spring Security emits HSTS only when the request is considered secure, e.g., `request.isSecure() == true`. When TLS terminates at Nginx and Spring receives internal HTTP, `isSecure()` defaults to `false`.
 
-Spring Boot có cơ chế xử lý forwarded headers để sửa biểu diễn scheme/host/port khi request đi qua proxy:
+Spring Boot provides forwarded-header handling to restore external scheme/host/port behind a proxy:
 
 ```properties
-# Ví dụ cho Spring Boot 3.x/4.0 với Spring Framework xử lý forwarded headers
+# Example for Spring Boot 3.x/4.0 using Spring Framework forwarded header handling
 server.forward-headers-strategy=framework
 ```
 
-Trong các bản tham chiếu Spring Boot mới hơn, đường dẫn property có thể xuất hiện dưới dạng:
+In newer Spring Boot references, the property path may appear as:
 
 ```properties
-# Dạng được mô tả trong tài liệu Spring Boot mới hơn:
+# Format described in newer Spring Boot documentation:
 server.request.header.forwarded.strategy=framework
 ```
 
-**Chỉ sử dụng property phù hợp với phiên bản Spring Boot của dự án**, không thêm cả hai rồi giả định chúng cùng được áp dụng. Tài liệu Spring Boot 3.5/4.0 dùng `server.forward-headers-strategy` với các giá trị như `NATIVE`/`FRAMEWORK`; tài liệu mới mô tả cấu trúc `server.request.header.forwarded.strategy` cùng các giá trị như `web-server`/`framework`. Nếu dùng native/web-server, phải đối chiếu hành vi container (Tomcat, Jetty, Netty...) và mạng proxy thực tế. Spring Framework có `ForwardedHeaderFilter` cho Servlet và `ForwardedHeaderTransformer` cho Reactive.
+**Use only the property matching your project's Spring Boot version**—never set both assuming they stack. Spring Boot 3.5/4.0 documentation uses `server.forward-headers-strategy` with values like `NATIVE`/`FRAMEWORK`; newer docs describe `server.request.header.forwarded.strategy` with `web-server`/`framework`. When using `native`/`web-server`, verify container behavior (Tomcat, Jetty, Netty, etc.) against your real proxy network. Spring Framework provides `ForwardedHeaderFilter` for Servlet and `ForwardedHeaderTransformer` for Reactive.
 
-**Ranh giới tin cậy bắt buộc:** chỉ bật xử lý forwarded headers khi ingress/proxy xóa hoặc ghi đè các trường `Forwarded` và `X-Forwarded-*` không đáng tin cậy. Đồng thời, phải chặn truy cập trực tiếp vào cổng backend từ Internet; cấu hình property đơn lẻ không biến header do client gửi thành thông tin đáng tin cậy.
+**Mandatory trust boundary:** enable forwarded-header processing only when the ingress/proxy strips or overwrites untrusted `Forwarded` and `X-Forwarded-*` headers. Also block direct Internet access to the backend port; a Spring property alone cannot make client-supplied headers trustworthy.
 
-### 5.2. Cấu hình Spring Security Servlet sở hữu HSTS
+### 5.2. Configuring Spring Security Servlet to Own HSTS
 
-Ví dụ Java DSL cho một `SecurityFilterChain` sử dụng form login, CSRF mặc định và HSTS ngắn hạn khi thử nghiệm:
+Java DSL example for a `SecurityFilterChain` using form login, default CSRF, and short-lived trial HSTS:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -215,7 +215,7 @@ class HttpProtectionConfig {
 }
 ```
 
-Khi request được nhận diện là HTTPS, response mong đợi:
+When the request is recognized as HTTPS, expected response:
 
 ```http
 HTTP/1.1 200 OK
@@ -225,13 +225,13 @@ X-Frame-Options: DENY
 ...
 ```
 
-Ví dụ không thay đổi toàn bộ security header mặc định. Tùy phiên bản và ứng dụng, các header về cache, content type, frame options và những header khác có thể đi kèm; **không nên dùng `headers().disable()`** chỉ để xử lý HSTS. Phải chạy request qua đúng filter chain và đúng HTTPS public domain mới kết luận được.
+This example keeps all default security headers intact. Depending on version and app, cache, content-type, frame-options, and other headers accompany it; **never use `headers().disable()`** just to configure HSTS. Verify by routing requests through the real filter chain and public HTTPS domain.
 
-Nếu ứng dụng có **nhiều `SecurityFilterChain`**, phải xem chain nào khớp request. Một route public hoặc route login được một chain khác xử lý có thể trả HSTS khác hoặc không có. Trang lỗi do proxy/CDN tự tạo cũng không đi qua filter chain của Spring.
+If the app defines **multiple `SecurityFilterChain` beans**, check which chain matches the request. A public or login route handled by another chain may emit different HSTS or none at all. Error pages generated by a proxy/CDN also bypass Spring's filter chain.
 
-### 5.3. Biến thể Reactive WebFlux
+### 5.3. Reactive WebFlux Variant
 
-WebFlux dùng `ServerHttpSecurity` và writer dành cho Reactive; API cấu hình HSTS cũng khác tên phương thức:
+WebFlux uses `ServerHttpSecurity` and Reactive header writers with different HSTS method names:
 
 ```java
 import java.time.Duration;
@@ -261,44 +261,44 @@ class ReactiveHttpProtectionConfig {
 }
 ```
 
-Không dùng `HttpSecurity`, `HttpServletRequest` hoặc `ForwardedHeaderFilter` của Servlet để cấu hình một ứng dụng WebFlux thuần. Với WebFlux, phải kiểm tra scheme của `ServerHttpRequest` sau khi `ForwardedHeaderTransformer` hoặc cơ chế native xử lý forwarded headers, rồi xác minh header cuối cùng qua proxy giống như Servlet.
+Never use Servlet's `HttpSecurity`, `HttpServletRequest`, or `ForwardedHeaderFilter` in a pure WebFlux app. In WebFlux, inspect the `ServerHttpRequest` scheme after `ForwardedHeaderTransformer` or native handling runs, then verify final proxied headers just like Servlet.
 
-## 6. Kiểm tra chức năng trước khi kiểm tra HSTS
+## 6. Verify Functional Flows Before Verifying HSTS
 
-### 6.1. TLS và redirect trên public hostname
+### 6.1. TLS and Redirects on the Public Hostname
 
-Từ máy thử nghiệm có truy cập public domain:
+From a test host with access to the public domain:
 
 ```bash
-# Yêu cầu HTTP đầu vào: kỳ vọng một redirect tới HTTPS.
+# Initial HTTP request: expect a redirect to HTTPS.
 curl --silent --show-error --dump-header - --output /dev/null \
   http://app.example.com/login
 
-# Yêu cầu HTTPS: curl phải xác minh chứng chỉ thành công.
+# HTTPS request: curl must verify the certificate cleanly.
 curl --silent --show-error --dump-header - --output /dev/null \
   https://app.example.com/login
 
-# Theo dõi toàn bộ các response trong chuỗi redirect.
+# Follow all responses along the redirect chain.
 curl --silent --show-error --location --dump-header - --output /dev/null \
   http://app.example.com/login
 ```
 
-Kỳ vọng ở request HTTP ban đầu là `308 Permanent Redirect` và `Location: https://app.example.com/login`. HSTS **không cần** có trên response HTTP; nếu có, trình duyệt vẫn bỏ qua header đó.
+The initial HTTP call should return `308 Permanent Redirect` with `Location: https://app.example.com/login`. HSTS **is not needed** on HTTP responses; if present, browsers ignore it anyway.
 
-Ở request HTTPS, phải kiểm tra chứng chỉ hợp lệ, URL cuối thuộc đúng domain, không có redirect lặp và có header HSTS từ Spring. Không dùng `curl -k`/`--insecure` để làm bằng chứng chứng chỉ TLS đúng. Việc `curl` có thể kiểm tra response chứng minh server gửi HSTS, **chưa chứng minh trình duyệt đã ghi nhớ và thực thi**.
+On the HTTPS call, confirm a valid certificate, the final URL matches the target domain, no redirect loops occur, and Spring's HSTS header appears. Never use `curl -k`/`--insecure` as TLS verification evidence. Note that `curl` proves the server emits HSTS, **not that a browser has cached and enforced it**.
 
-Nếu cần kiểm tra thông tin chứng chỉ/TLS bằng OpenSSL:
+To inspect certificate/TLS details with OpenSSL:
 
 ```bash
 openssl s_client -connect app.example.com:443 \
   -servername app.example.com -verify_return_error
 ```
 
-Trong thực tế cần xem certificate chain, hostname/SAN, CA tin cậy, ngày hết hạn và giao thức TLS được thương lượng. Lệnh trên giúp quan sát bắt tay TLS; kết quả xác minh hostname cụ thể còn phụ thuộc tùy chọn và phiên bản OpenSSL, vì vậy nên kết hợp kiểm tra bằng browser/curl.
+Inspect the certificate chain, hostname/SANs, trusted CA, expiration date, and negotiated TLS protocol. This observes the TLS handshake; exact hostname validation depends on OpenSSL flags and version, so combine it with browser and `curl` checks.
 
-### 6.2. Kiểm tra body/header của đúng response
+### 6.2. Inspect Headers on the Exact Response
 
-Ví dụ output dự kiến khi truy cập trực tiếp qua HTTPS:
+Expected output when hitting HTTPS directly:
 
 ```http
 GET /login HTTP/1.1
@@ -311,44 +311,44 @@ X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
 ```
 
-Nếu request nhận `302`, `401`, `403` hoặc lỗi từ gateway, vẫn cần xem **header trên response chính xác**. Đừng chỉ mở trang login cuối sau redirect rồi cho rằng mọi response trong chuỗi đều có HSTS.
+If a request returns `302`, `401`, `403`, or a gateway error, inspect **headers on that exact response**. Do not look solely at the final post-redirect login page assuming every hop carried HSTS.
 
-Đối với login/logout, đồng thời xác nhận cookie có `Secure`/`HttpOnly`/`SameSite` phù hợp, form submit gửi CSRF token hợp lệ và redirect `Location` giữ đúng scheme HTTPS. Việc HSTS xuất hiện không chứng minh session/cookie an toàn nếu các kiểm tra này thất bại.
+For login/logout, also verify cookies carry appropriate `Secure`/`HttpOnly`/`SameSite` flags, form submissions carry valid CSRF tokens, and `Location` redirects preserve HTTPS. Seeing HSTS does not prove session/cookie safety if those fail.
 
-## 7. Xác minh HSTS bằng trình duyệt thực
+## 7. Verifying HSTS in a Real Browser
 
-### 7.1. Lượt truy cập đầu và lượt tiếp theo
+### 7.1. First Visit and Subsequent Visits
 
-Sử dụng profile trình duyệt mới hoặc môi trường thử nghiệm không có HSTS đã lưu cho domain:
+Use a fresh browser profile or test environment with no saved HSTS for the domain:
 
-1. Mở DevTools → **Network**, bật **Preserve log**.
-2. Điều hướng tới `http://app.example.com/login`. Nếu chưa có HSTS/preload, browser phải đi qua redirect HTTP → HTTPS. Chọn từng request để xem status và `Location`.
-3. Trên response HTTPS cuối, xác minh `Strict-Transport-Security: max-age=300` ở **Response Headers**. Đồng thời xem tab **Security** để xác nhận TLS/chứng chỉ.
-4. Mở một tab mới và nhập lại `http://app.example.com/login` trước khi `max-age` hết hạn.
-5. Kiểm tra browser dùng HTTPS. Một số trình duyệt hiển thị **307 Internal Redirect** hoặc thông báo HSTS nội bộ trong DevTools; cách biểu diễn phụ thuộc engine/phiên bản.
-6. Để chứng minh yêu cầu HTTP **không đi qua mạng** sau khi ghi nhớ HSTS, đối chiếu access log ở cổng 80 của proxy cho lượt thứ hai, hoặc dùng công cụ network capture phù hợp trong môi trường test.
+1. Open DevTools → **Network** and enable **Preserve log**.
+2. Navigate to `http://app.example.com/login`. Without cached HSTS/preload, the browser should hit the HTTP → HTTPS redirect. Click each entry to inspect status and `Location`.
+3. On the final HTTPS response, confirm `Strict-Transport-Security: max-age=300` in **Response Headers**. Also inspect the **Security** tab to confirm valid TLS/certificate.
+4. Open a new tab and type `http://app.example.com/login` again before `max-age` expires.
+5. Verify the browser upgrades to HTTPS. Browsers may show **307 Internal Redirect** or an internal HSTS note in DevTools depending on engine and version.
+6. To prove HTTP traffic **no longer crosses the network** once HSTS is cached, check the proxy's port-80 access log during the second visit or use packet capture in the test lab.
 
-**Chú ý:** test chỉ assert URL cuối bắt đầu bằng `https://` có thể **đạt dù HSTS không hoạt động**, vì Nginx vẫn có thể trả redirect 308. Cần thêm bằng chứng rằng HTTPS được chọn tại browser trước khi HTTP request được gửi, hoặc browser ghi nhận HSTS host.
+**Caution:** a test asserting only that the final URL starts with `https://` can **pass even if HSTS is broken**, because Nginx still issues a 308 redirect. Gather proof that the browser chose HTTPS before sending an HTTP request, or recorded the HSTS entry.
 
-Browser đã dùng HSTS trước đó do preload, parent domain có `includeSubDomains` hoặc profile đã truy cập site trước sẽ không đại diện cho “first visit”. Vì vậy, cần ghi rõ trạng thái profile, domain và cache/HSTS policy trong báo cáo.
+Browsers already enforcing HSTS via preload, a parent domain with `includeSubDomains`, or a previously visited profile do not represent a "first visit." Document the profile state, domain, and cache/HSTS state in your test report.
 
-### 7.2. Một tab khác, logout và subdomain
+### 7.2. Different Tabs, Logout, and Subdomains
 
-HSTS là chính sách theo host, không theo user/session. Đăng xuất, đóng tab hoặc xóa cookie phiên **không mặc định xóa HSTS**. Các tab trong cùng browser profile dùng chung chính sách HSTS đang được lưu theo cơ chế browser.
+HSTS is scoped per host, not per user or session. Logging out, closing a tab, or clearing session cookies **does not clear HSTS by default**. All tabs in the same browser profile share the stored HSTS policy.
 
-Với `includeSubDomains`, thử domain con thật sự có HTTPS và certificate hợp lệ; không chỉ test hostname chính. Một server legacy chạy HTTP-only tại `legacy.app.example.com` sẽ không còn truy cập được bằng HTTP khi host cha `app.example.com` được browser ghi nhớ với `includeSubDomains`. Cần kiểm tra danh sách subdomain trước khi bật.
+When using `includeSubDomains`, test real subdomains with valid HTTPS and certificates—not just the apex/primary hostname. A legacy HTTP-only server at `legacy.app.example.com` becomes unreachable over HTTP once `app.example.com` is cached with `includeSubDomains`. Audit every subdomain before enabling it.
 
-### 7.3. HSTS, cache và Service Worker
+### 7.3. HSTS, Browser Cache, and Service Workers
 
-Nếu browser trả HTML từ cache, bạn có thể đang đọc một response cũ. Trong DevTools cần phân biệt **network response**, **disk/memory cache** và **Service Worker**. Không suy ra policy mới đã tới người dùng chỉ từ code đã deploy. Dùng profile sạch hoặc tắt/bypass cache và Service Worker trong lúc đo, sau đó thử lại với cấu hình thông thường để bảo đảm không làm hỏng chức năng offline.
+If the browser serves HTML from cache, you may be reading a stale response. In DevTools, distinguish **network responses**, **disk/memory cache**, and **Service Workers**. Never assume a newly deployed policy reached users just because code shipped. Test with a clean profile or cache/Service Worker bypass during measurement, then re-test normal mode to confirm offline features still work.
 
-`max-age=0` qua **HTTPS hợp lệ** có thể xóa chính sách động của host đã phát header khi browser nhận response đó. Tuy nhiên, nó không tự xóa HSTS do parent domain còn hiệu lực với `includeSubDomains`, và **không loại bỏ ngay** một domain khỏi danh sách preload đã nằm trong browser. Đây là lý do phải triển khai HSTS theo giai đoạn.
+Sending `max-age=0` over **valid HTTPS** clears dynamic HSTS for that issuing host once received. However, it does not clear HSTS inherited from an active parent domain with `includeSubDomains`, and **does not immediately remove** a domain from browser preload lists. That is why staged HSTS rollouts matter.
 
-## 8. Kiểm thử ở tầng Spring Security
+## 8. Testing at the Spring Security Layer
 
-### 8.1. Servlet: xác nhận Spring gửi header khi request secure
+### 8.1. Servlet: Confirm Spring Emits the Header on Secure Requests
 
-Với Spring Boot Test, `MockMvc` và `spring-security-test` được cấu hình cho ứng dụng, ví dụ:
+With Spring Boot Test, `MockMvc`, and `spring-security-test` wired to the app:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -385,16 +385,16 @@ class HstsServletTest {
 }
 ```
 
-Test giả định trang `/login` do `formLogin` cung cấp và các filter đã được tích hợp với `MockMvc`. Nếu ứng dụng tùy chỉnh login URL hoặc dùng chain khác, thay endpoint/kỳ vọng tương ứng.
+This test assumes `/login` is served by `formLogin` with security filters integrated into `MockMvc`. If the app customizes the login URL or uses another chain, adjust endpoints and expectations accordingly.
 
-Phép thử `secure(true)` chỉ mô phỏng request đã được coi là HTTPS. Nó không đi qua Nginx hay xác nhận forwarded headers an toàn. Một test local thành công mà browser không có HSTS thường cho thấy vấn đề ở **chuỗi proxy, scheme nhận diện, filter chain hoặc response do edge tự tạo**.
+`secure(true)` merely simulates a request already treated as HTTPS. It does not traverse Nginx or verify safe forwarded headers. When local tests pass yet live browsers lack HSTS, look at **the proxy chain, scheme detection, filter chain selection, or edge-generated responses**.
 
-### 8.2. Reactive: kiểm tra response từ WebTestClient
+### 8.2. Reactive: Verify Response with WebTestClient
 
-Với ứng dụng WebFlux, xác nhận trên một HTTPS URI trong test dùng `WebTestClient` đã gắn Spring Security:
+For WebFlux, assert against an HTTPS URI using `WebTestClient` wired with Spring Security:
 
 ```java
-// Trong lớp test đã khởi tạo WebTestClient client với WebFlux Security:
+// Inside a test class that initialized WebTestClient client with WebFlux Security:
 client.get()
     .uri("https://app.example.com/login")
     .exchange()
@@ -403,18 +403,18 @@ client.get()
         "Strict-Transport-Security", "max-age=300");
 ```
 
-Cách `WebTestClient` mô phỏng URI/scheme phụ thuộc cách bind server/controller/test context; cần kiểm tra client và endpoint thực tế. Dù PASS, vẫn phải kiểm thử riêng request qua reverse proxy.
+How `WebTestClient` simulates URIs/schemes depends on how the server, controller, and test context are bound; verify against your actual client and endpoint. Even if passing, still test separately through the reverse proxy.
 
-### 8.3. Playwright: kiểm tra header cuối ở browser
+### 8.3. Playwright: Verify Final Headers in the Browser
 
-Ví dụ TypeScript cho môi trường test đã triển khai và có chứng chỉ hợp lệ:
+TypeScript example for a deployed environment with a valid certificate:
 
 ```typescript
 import { test, expect } from "@playwright/test";
 
 const BASE = "https://app.example.com";
 
-test("HTML qua proxy nhận một chính sách HSTS", async ({ page }) => {
+test("HTML through proxy receives a single HSTS policy", async ({ page }) => {
   const response = await page.goto(BASE + "/login", {
     waitUntil: "domcontentloaded",
   });
@@ -430,160 +430,160 @@ test("HTML qua proxy nhận một chính sách HSTS", async ({ page }) => {
   expect(new URL(page.url()).protocol).toBe("https:");
 });
 
-test("lượt truy cập HTTP kết thúc ở HTTPS", async ({ page }) => {
+test("HTTP visit ends at HTTPS", async ({ page }) => {
   await page.goto("http://app.example.com/login");
   await expect(page).toHaveURL(/^https:\/\/app\.example\.com\/login/);
 });
 ```
 
-Playwright hỗ trợ `response.headerValues(...)`, phù hợp để phát hiện nhiều dòng HSTS cùng tên khi browser cung cấp chúng. Bài test thứ hai chỉ xác nhận **kết quả HTTPS cuối**; cần thêm quan sát Network/proxy logs ở phần 7 để phân biệt HSTS internal upgrade với redirect HTTP của server.
+Playwright's `response.headerValues(...)` catches duplicate HSTS headers when exposed by the browser. The second test proves only **the final HTTPS destination**; pair it with Network/proxy log checks from Section 7 to distinguish browser HSTS upgrades from server HTTP redirects.
 
-Để test reverse proxy thực sự, không route Playwright tới một mock HTTP handler thay thế server thật. Nếu test có cookie/đăng nhập, dùng tài khoản thử và bảo vệ các file `storageState`, HAR hoặc trace vì chúng có thể chứa session token.
+To test the real reverse proxy, never intercept Playwright routes with a mock HTTP handler in place of the live server. If tests use cookies/login, use synthetic test accounts and protect `storageState`, HAR, or trace files because they contain session tokens.
 
-## 9. Phương án thay thế: để Nginx/CDN sở hữu HSTS
+## 9. Alternative: Let Nginx/CDN Own HSTS
 
-Trong hệ thống có nhiều ứng dụng dưới cùng biên TLS, đội vận hành có thể chọn Nginx hoặc CDN phát HSTS để chính sách nhất quán kể cả với trang lỗi do proxy tạo. Khi đó, ví dụ ở khối HTTPS Nginx:
+In architectures hosting multiple apps under one TLS edge, operations may prefer Nginx or the CDN to emit HSTS consistently—including on proxy-generated error pages. Example Nginx HTTPS block:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name app.example.com;
-    # ssl_certificate, ssl_certificate_key và các cấu hình TLS khác...
+    # ssl_certificate, ssl_certificate_key, and other TLS settings...
 
-    # Một chính sách HSTS tại edge, áp dụng cả response lỗi.
+    # One HSTS policy at the edge, including error responses.
     add_header Strict-Transport-Security "max-age=300" always;
 
     location / {
         proxy_pass http://127.0.0.1:8080;
-        # Các proxy_set_header giống cấu hình ở mục 4.
+        # proxy_set_header directives same as Section 4.
 
-        # Không chuyển tiếp HSTS do Spring gửi để tránh trùng.
+        # Do not forward Spring's HSTS to avoid duplicates.
         proxy_hide_header Strict-Transport-Security;
     }
 }
 ```
 
-Đây là **biến thể thay thế** cho cấu hình ở mục 4, không phải một `server` thứ hai để thêm vào cùng hostname. Đội vận hành có thể tắt riêng HSTS ở Spring Security, nhưng vẫn giữ các security header khác:
+This is an **alternative variant** to Section 4, not a second `server` block to add alongside it for the same hostname. Operations can also disable HSTS specifically in Spring Security while keeping all other security headers intact:
 
 ```java
-// Servlet, trong cấu hình HttpSecurity hiện có:
+// Servlet, inside existing HttpSecurity configuration:
 http.headers(headers -> headers
     .httpStrictTransportSecurity(hsts -> hsts.disable()));
 ```
 
-Không được tắt tất cả headers theo kiểu `headers.disable()` vì mục đích này. Với Reactive, cấu hình vô hiệu hóa riêng HSTS phải dùng customizer tương ứng của `ServerHttpSecurity`.
+Never disable all headers via `headers.disable()` for this purpose. In Reactive, disable HSTS specifically using `ServerHttpSecurity`'s matching customizer.
 
-**Lưu ý riêng Nginx:** `add_header ... always` cho phép phát header trên nhiều status, kể cả 4xx/5xx. Trong nhiều phiên bản Nginx, việc thêm `add_header` ở `location` có thể làm các header kế thừa từ `server` không còn được kế thừa; ở phiên bản mới có cơ chế `add_header_inherit`. Phải kiểm tra cấu hình thực tế và thử response 200, 302, 403, 404, 502. Không giả định HSTS luôn có ở mọi route chỉ vì thấy một lệnh `add_header` ở cấp server.
+**Nginx-specific caveat:** `add_header ... always` emits headers across statuses including 4xx/5xx. In many Nginx versions, defining `add_header` inside a `location` block suppresses `add_header` inheritance from the outer `server` block (newer versions offer `add_header_inherit`). Inspect the live config and test 200, 302, 403, 404, and 502 responses—never assume HSTS appears on every route solely because a server-level `add_header` exists.
 
-Nếu CDN/WAF tạo response riêng trước khi request tới Nginx, header của Nginx **không xuất hiện** trên response đó. Muốn edge CDN sở hữu HSTS thì phải cấu hình ở CDN và đo trên đúng public hostname. Không cho nhiều tầng cùng viết HSTS khác giá trị rồi suy đoán thứ tự ghi đè.
+If a CDN/WAF generates responses before requests reach Nginx, Nginx headers **will not appear** on those responses. If the CDN owns HSTS, configure it at the CDN and measure against the public hostname. Never let multiple layers emit differing HSTS values and guess override order.
 
-## 10. Chẩn đoán lỗi triển khai
+## 10. Diagnosing Deployment Failures
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hướng xử lý |
+| Symptom | Hypothesis to Check | Resolution |
 | --- | --- | --- |
-| HTTPS hoạt động nhưng thiếu HSTS từ Spring | Backend thấy HTTP do chưa tin forwarded header hoặc chain header writer không chạy. | Kiểm tra `X-Forwarded-Proto` do proxy đặt, cấu hình Boot phù hợp phiên bản, `request.isSecure()` và SecurityFilterChain khớp. |
-| HSTS chỉ có khi gọi trực tiếp backend | Proxy/CDN xóa hoặc thay header, cache response cũ. | So sánh response tại origin và public edge; kiểm tra rule header/cache. |
-| Trang cứ redirect HTTP ↔ HTTPS | Backend tự tạo redirect HTTP vì nhận scheme sai hoặc proxy tạo redirect trùng. | Kiểm tra `Location` từng hop, forwarded host/proto/port và canonical URL. |
-| `Location` chuyển sang host lạ | Trust `Host`/`X-Forwarded-Host` không đúng, rewrite host tùy ý. | Whitelist host và ghi đè forwarded headers ở ingress; không dùng giá trị client để xây redirect. |
-| Cookie phiên mất sau login | `Secure`/`Domain`/`Path`/`SameSite` không khớp, proxy rewrite cookie hoặc HTTPS nhận diện sai. | Kiểm tra `Set-Cookie` trong Network và cookie thật được browser lưu; kiểm tra callback và CSRF. |
-| HTTP có HSTS nhưng browser vẫn dùng HTTP | Header gửi qua HTTP bị bỏ qua; browser chưa nhận chính sách HTTPS. | Đảm bảo header HSTS trên response HTTPS với certificate hợp lệ. |
-| Nhiều header HSTS khác nhau | Spring, Nginx và CDN cùng sinh header. | Chọn một tầng sở hữu và kiểm tra `headerValues`/Network cho mọi response. |
-| Trang lỗi 502 không có HSTS | HSTS chỉ phát ở Spring; lỗi được proxy tạo trước khi gọi backend. | Xác định chính sách cho response do edge sinh; nếu edge sở hữu HSTS dùng `always` và kiểm tra kế thừa. |
-| Sau bật `includeSubDomains` site cũ không truy cập được | Subdomain HTTP-only hoặc chứng chỉ TLS không hợp lệ. | Khảo sát mọi subdomain trước khi mở rộng; đưa chúng lên HTTPS hoặc điều chỉnh chiến lược trước rollout. |
-| Browser vẫn ép HTTPS sau khi bỏ header | Chính sách HSTS đã lưu vẫn còn đến khi hết `max-age` hoặc bị preload/parent chi phối. | Gửi `max-age=0` qua HTTPS cho host khi phù hợp, kiểm tra parent/preload; chuẩn bị kế hoạch hồi phục trước. |
-| Test `curl` PASS nhưng browser FAIL | Browser dùng cache/HSTS cũ, mixed content, cookie policy hoặc CSP khác với HTTP client. | Dùng browser profile sạch, DevTools Network/Security và kiểm tra hành vi thật. |
-| Header thiếu chỉ ở một số URL | Route khác `SecurityFilterChain`, proxy location, CDN cache hoặc trang lỗi. | Lập ma trận theo path/status, đối chiếu owner ở từng tầng. |
+| HTTPS works, but Spring omits HSTS | Backend sees HTTP because forwarded headers aren't trusted or the header writer chain didn't run. | Inspect proxy-set `X-Forwarded-Proto`, version-matched Boot config, `request.isSecure()`, and matched `SecurityFilterChain`. |
+| HSTS appears only when hitting backend directly | Proxy/CDN strips or alters the header, or serves a cached stale response. | Compare origin vs. public edge responses; check header and cache rules. |
+| Page loops HTTP ↔ HTTPS | Backend redirects to HTTP due to wrong scheme, or proxy adds duplicate redirects. | Inspect `Location` at every hop, forwarded host/proto/port, and canonical URLs. |
+| `Location` redirects to an unknown host | Untrusted `Host`/`X-Forwarded-Host` or arbitrary host rewriting. | Allowlist hosts and overwrite forwarded headers at ingress; never build redirects from client values. |
+| Session cookie vanishes after login | Mismatched `Secure`/`Domain`/`Path`/`SameSite`, proxy rewriting cookies, or bad HTTPS detection. | Inspect `Set-Cookie` in Network and stored browser cookies; check callbacks and CSRF. |
+| HTTP carries HSTS, yet browser stays on HTTP | HSTS over HTTP is ignored; browser has not received an HTTPS policy. | Emit HSTS on valid HTTPS responses with a trusted certificate. |
+| Multiple differing HSTS headers | Spring, Nginx, and CDN are all emitting HSTS. | Pick a single owner and verify `headerValues`/Network across all responses. |
+| 502 error page lacks HSTS | Only Spring emits HSTS; proxy generated the error before calling backend. | Define edge error-response policy; if edge owns HSTS, use `always` and verify inheritance. |
+| Legacy site breaks after enabling `includeSubDomains` | HTTP-only subdomain or invalid TLS certificate. | Audit all subdomains before expanding; migrate them to HTTPS or adjust strategy pre-rollout. |
+| Browser still forces HTTPS after removing header | Cached HSTS remains active until `max-age` expires, or preload/parent governs it. | Send `max-age=0` over HTTPS for the host if appropriate, check parent/preload, and plan rollback ahead of time. |
+| `curl` passes, but browser fails | Browser uses stale cache/HSTS, mixed content, cookie policy, or CSP differences. | Test with a clean browser profile, DevTools Network/Security, and inspect live behavior. |
+| Header missing only on specific URLs | Route hits a different `SecurityFilterChain`, proxy location, CDN cache, or error page. | Build a path/status matrix and verify the owner at each tier. |
 
-### Kiểm tra an toàn forwarded headers
+### Testing Forwarded-Header Security
 
-Trong môi trường test được phép, thử gửi header giả mạo từ phía client:
+In an authorized test environment, send spoofed headers from the client:
 
 ```bash
-# Proxy phải ghi đè/loại bỏ giá trị X-Forwarded-Proto do client gửi.
+# Proxy must overwrite/strip client-supplied X-Forwarded-Proto.
 curl --silent --show-error --dump-header - --output /dev/null \
   --header "X-Forwarded-Proto: http" \
   https://app.example.com/login
 ```
 
-Với cấu hình Nginx ở phần 4, proxy gửi giá trị công khai đã xác minh `https` lên backend, nên hành vi HSTS/redirect không phụ thuộc header giả mạo từ client. Cần kiểm thử thêm `Forwarded`, `X-Forwarded-Host` và các biến thể tương ứng nếu ingress chấp nhận. Không mở port backend ra Internet để thực hiện bài test.
+With Section 4's Nginx config, the proxy sends the verified public `https` value upstream, so HSTS and redirects ignore the spoofed client header. Also test `Forwarded`, `X-Forwarded-Host`, and related variants if accepted by the ingress. Never expose the backend port to the Internet just to run this test.
 
-Đối với chuỗi nhiều proxy, không thể xử lý an toàn chỉ bằng việc tin mặc định mọi `X-Forwarded-*`: phải xác định các hop tin cậy, cách chuẩn hóa tại từng lớp và cấu hình mạng tương ứng.
+In multi-proxy chains, trusting all `X-Forwarded-*` headers by default is unsafe: define every trusted hop, how each tier normalizes headers, and enforce matching network rules.
 
-## 11. Chiến lược đưa HSTS vào production
+## 11. Strategy for Rolling Out HSTS to Production
 
-HSTS có thể khiến người dùng không truy cập được ứng dụng nếu HTTPS hoặc chứng chỉ bị lỗi. Triển khai có kiểm soát theo độ trưởng thành của hệ thống:
+HSTS can lock users out of an application if HTTPS or certificates break. Roll out incrementally based on operational maturity:
 
-| Giai đoạn | Header ví dụ trên HTTPS | Việc phải hoàn tất trước khi tăng phạm vi |
+| Stage | Sample Header on HTTPS | Prerequisites Before Expanding Scope |
 | --- | --- | --- |
-| Lab / thử nghiệm giới hạn | `max-age=300` | Chứng chỉ hợp lệ, route/redirect/cookie hoạt động, browser nhận HSTS. |
-| Pilot | `max-age=86400` | Giám sát TLS, redirect, các endpoint và môi trường vận hành quan trọng. |
-| Dùng ổn định cho host | `max-age=31536000` | Khả năng duy trì HTTPS, renew certificate, xử lý downtime, kiểm tra URL phụ trợ. |
-| Mở rộng sang subdomain | `max-age=31536000; includeSubDomains` | Kiểm kê tất cả subdomain và bảo đảm chúng phục vụ HTTPS đúng. |
-| Xem xét preload | `max-age=63072000; includeSubDomains; preload` | Thỏa yêu cầu hiện hành trên `https://hstspreload.org/` và được phê duyệt cam kết dài hạn. |
+| Lab / limited trial | `max-age=300` | Valid certificate, working routes/redirects/cookies, browser caches HSTS. |
+| Pilot | `max-age=86400` | Monitoring for TLS, redirects, key endpoints, and operations. |
+| Stable single-host | `max-age=31536000` | Proven HTTPS uptime, certificate renewal, outage runbooks, auxiliary URL checks. |
+| Expand to subdomains | `max-age=31536000; includeSubDomains` | Complete subdomain inventory serving valid HTTPS. |
+| Consider preload | `max-age=63072000; includeSubDomains; preload` | Meets current criteria at `https://hstspreload.org/` with long-term approval. |
 
-Các mốc trên là lộ trình minh họa, không có nghĩa phải đi qua đúng thời gian cố định. Khi nâng `max-age`, trình duyệt đã nhận policy sẽ tiếp tục ghi nhớ cho đến khi hết hạn, ngay cả khi bạn tạm thời gỡ header. Với preload, việc gỡ khỏi browser list còn phụ thuộc quy trình cập nhật bản phát hành browser và có thể mất lâu.
+These milestones illustrate a phased path, not rigid fixed waiting periods. Once `max-age` increases, browsers that received it continue enforcing HTTPS until expiry even if you remove the header. For preload, removal depends on browser release cycles and can take a long time.
 
-**Phát HSTS trên subdomain độc lập cũng cần thiết:** browser có thể lần đầu truy cập trực tiếp `login.example.com` trước khi từng nhìn thấy HSTS của `example.com`. Không giả định header trên apex domain bảo vệ mọi người dùng trước khi họ tải domain đó (trừ trường hợp preload hợp lệ).
+**Subdomains still need independent HSTS:** a browser may visit `login.example.com` directly before ever seeing HSTS on `example.com`. Never assume an apex domain header protects users before they load that domain (unless legitimately preloaded).
 
-Kế hoạch vận hành nên bao gồm giám sát ngày hết hạn chứng chỉ, auto-renewal, TLS availability, redirect, log HSTS header, lỗi browser, CDN/invalidation và người chịu trách nhiệm rollback cấu hình. HSTS không thay thế việc gia hạn chứng chỉ và duy trì dịch vụ HTTPS.
+Operations plans should cover certificate expiry alerts, auto-renewal, TLS availability, redirect checks, HSTS header logging, browser error monitoring, CDN invalidation, and designated rollback owners. HSTS never replaces certificate renewal or HTTPS uptime.
 
-## 12. Ma trận nghiệm thu thực hành
+## 12. Practice Acceptance Matrix
 
-| ID | Thao tác | Kết quả PASS | Công cụ/quan sát |
+| ID | Action | Passing Result | Tool / Observation |
 | --- | --- | --- | --- |
-| T01 | Truy cập `https://app.example.com/login` | TLS hợp lệ, không có cảnh báo certificate | Browser Security, `curl` không dùng `-k` |
-| T02 | Gọi `http://app.example.com/login` với client chưa có HSTS | Nhận redirect 308 tới HTTPS canonical host | `curl`, DevTools profile mới |
-| T03 | Gọi HTTPS qua proxy và xem response | Có đúng HSTS `max-age=300` trên document | Network Response Headers |
-| T04 | Kiểm tra HTTP response | Không coi HSTS trên HTTP là hiệu lực; redirect vẫn hoạt động | `curl -D -` |
-| T05 | Truy cập HTTP lần hai từ browser đã nhận HSTS | Browser nâng cấp lên HTTPS trước khi gửi HTTP, trong thời hạn `max-age` | DevTools và log cổng 80 |
-| T06 | Kiểm tra login/logout/CSRF | Session được xác thực, POST hợp lệ, redirect HTTPS và cookie đúng | Browser Network/Application |
-| T07 | Giả mạo `X-Forwarded-Proto` từ client | Proxy không cho client thay đổi scheme backend tin cậy | Gửi test header qua public HTTPS |
-| T08 | Kiểm tra các response 200, 302, 403, 404, 502 | Chính sách header đúng với tầng sinh response | DevTools, edge logs |
-| T09 | Kiểm tra browser riêng / profile sạch | Kết quả thống nhất; phân biệt redirect server và upgrade HSTS | Browser test trên nhiều engine |
-| T10 | Nếu bật `includeSubDomains` | Mọi subdomain dự kiến đều có HTTPS/cert hợp lệ | Inventory, DNS, TLS test |
-| T11 | Nếu dùng CDN | Cache hit/miss và POP khác nhau không làm mất/nhân đôi HSTS | So sánh Network và edge |
-| T12 | Kiểm thử Servlet/Reactive tại app | HSTS chỉ xuất hiện khi request được xem là secure | `MockMvc` / `WebTestClient` |
+| T01 | Visit `https://app.example.com/login` | Valid TLS, zero certificate warnings | Browser Security tab, `curl` without `-k` |
+| T02 | Request `http://app.example.com/login` with no cached HSTS | Receives 308 redirect to canonical HTTPS host | `curl`, fresh DevTools profile |
+| T03 | Request HTTPS via proxy and inspect response | Exact `max-age=300` HSTS on document | Network Response Headers |
+| T04 | Inspect HTTP response | HTTP HSTS not treated as valid; redirect works | `curl -D -` |
+| T05 | Second HTTP visit from HSTS-primed browser | Browser upgrades to HTTPS before sending HTTP, within `max-age` | DevTools and port-80 proxy logs |
+| T06 | Test login/logout/CSRF | Session authenticates, valid POSTs pass, HTTPS redirects, proper cookies | Browser Network/Application tabs |
+| T07 | Spoof `X-Forwarded-Proto` from client | Proxy prevents client from altering backend-trusted scheme | Send test header over public HTTPS |
+| T08 | Inspect 200, 302, 403, 404, 502 responses | Header policy matches generating tier | DevTools, edge logs |
+| T09 | Test incognito / clean profiles | Consistent behavior; distinguishes server redirect from HSTS upgrade | Multi-engine browser tests |
+| T10 | If `includeSubDomains` enabled | Every target subdomain serves valid HTTPS/cert | Inventory, DNS, TLS checks |
+| T11 | If behind CDN | Cache hit/miss and POPs neither drop nor duplicate HSTS | Compare Network vs. edge |
+| T12 | App-level Servlet/Reactive tests | HSTS emitted only on requests treated as secure | `MockMvc` / `WebTestClient` |
 
-**Điều kiện nghiệm thu:** có bằng chứng ở **ba nơi**: kiểm thử ứng dụng, response qua public reverse proxy và hành vi trình duyệt. Kết quả cuối phải chứng minh HTTPS đúng, HSTS được nhận, không có xung đột giữa các tầng và các luồng xác thực cơ bản vẫn hoạt động.
+**Acceptance criteria:** gather evidence across **three places**: app-level tests, responses through the public reverse proxy, and live browser behavior. Final evidence must prove valid HTTPS, browser receipt of HSTS, zero cross-tier conflicts, and intact core authentication flows.
 
-## 13. Bài tập mở rộng
+## 13. Extension Exercises
 
-### Bài A — Tìm lỗi HSTS bị mất sau proxy
+### Exercise A — Debugging HSTS Lost Behind a Proxy
 
-Một nhóm có `MockMvc` PASS với `secure(true)`, nhưng response từ `https://app.example.com/login` không có HSTS. Hãy lập chuỗi bằng chứng:
+A team has passing `MockMvc` tests with `secure(true)`, yet `https://app.example.com/login` returns no HSTS header. Build an evidence chain:
 
-1. Response HTML có qua đúng Spring Security chain không?
-2. Backend xem `request.isSecure()` là gì khi đi qua proxy?
-3. Forwarded headers được ai phát, có bị client sửa được không?
-4. Spring Security hay CDN có vô tình bị tắt/ghi đè HSTS không?
-5. Sau khi sửa, test browser thật có ghi nhận HSTS không?
+1. Did the HTML response traverse the expected Spring Security chain?
+2. What does the backend observe for `request.isSecure()` behind the proxy?
+3. Who emits forwarded headers, and can clients tamper with them?
+4. Did Spring Security or the CDN accidentally disable or overwrite HSTS?
+5. After fixing, did a real browser record HSTS?
 
-Trả lời cần nêu **nguyên nhân cụ thể**, không chỉ nêu “thêm HSTS vào Nginx”.
+Answers must identify **the exact root cause**, not just say "add HSTS in Nginx."
 
-### Bài B — Hai tầng phát HSTS không nhất quán
+### Exercise B — Two Tiers Emit Conflicting HSTS
 
-Spring gửi `max-age=300`, còn CDN gửi `max-age=31536000; includeSubDomains`. Hãy thiết kế chính sách một owner, kiểm tra trường header thực nhận được, khảo sát domain con và kế hoạch rollout trước khi chấp nhận cấu hình dài hạn.
+Spring emits `max-age=300`, while the CDN emits `max-age=31536000; includeSubDomains`. Design a single-owner policy, inspect delivered header fields, audit subdomains, and outline a rollout plan before adopting the long-lived policy.
 
-### Bài C — Đang chuyển ứng dụng Servlet sang WebFlux
+### Exercise C — Migrating from Servlet to WebFlux
 
-Giữ nguyên mục tiêu HTTPS, nhưng thay filter Servlet bằng `SecurityWebFilterChain` và cách xử lý forwarded headers tương ứng. Viết hai test: một test response ở Reactive application, một test browser qua proxy. Giải thích vì sao chỉ test `ServerHttpSecurity` không xác nhận TLS/cookie/redirect thực tế.
+Preserve the HTTPS goal while replacing Servlet filters with `SecurityWebFilterChain` and Reactive forwarded-header handling. Write two tests: one testing the Reactive application response, and one testing a browser behind the proxy. Explain why testing `ServerHttpSecurity` alone does not verify real TLS, cookies, or redirects.
 
-## 14. Những điểm phải nhớ
+## 14. Key Takeaways
 
-1. **HTTPS là điều kiện nền; HSTS là bộ nhớ chính sách ở trình duyệt.** HTTP redirect không tự tạo được bảo vệ cho những lần kết nối đầu tiên, còn HSTS chỉ có hiệu lực khi được browser nhận đúng qua HTTPS.
-2. **Reverse proxy là ranh giới tin cậy.** Chuẩn hóa scheme/host/port từ phía ingress, hạn chế đường vào backend và không cho client giả mạo forwarded headers.
-3. **Chọn một owner cho HSTS.** Spring Security có thể phát HSTS theo request secure; Nginx/CDN có thể phát ở biên, kể cả trang lỗi. Không để policy nhân đôi khó kiểm soát.
-4. **Kiểm thử đầu cuối là bắt buộc.** `MockMvc`/`WebTestClient`, `curl` và DevTools/Playwright cung cấp các loại bằng chứng khác nhau; không công cụ nào thay thế toàn bộ công cụ khác.
-5. **Triển khai HSTS theo phạm vi đã được kiểm kê.** Bắt đầu với `max-age` ngắn trong lab, rồi mở rộng sau khi HTTPS, chứng chỉ, subdomain và khả năng vận hành đã ổn định.
+1. **HTTPS is the foundation; HSTS is browser-side policy memory.** HTTP redirects cannot protect first-hop plaintext connections, and HSTS takes effect only when delivered over valid HTTPS.
+2. **Reverse proxies are a trust boundary.** Normalize scheme/host/port at the ingress, restrict direct backend access, and prevent clients from spoofing forwarded headers.
+3. **Pick one owner for HSTS.** Spring Security can emit HSTS on secure requests, or Nginx/CDN can emit it at the edge including on error pages. Avoid unmanaged duplicate policies.
+4. **End-to-end verification is mandatory.** `MockMvc`/`WebTestClient`, `curl`, and DevTools/Playwright provide complementary evidence; none replaces the others completely.
+5. **Roll out HSTS against an inventoried scope.** Start with a short `max-age` in the lab, then expand once HTTPS, certificates, subdomains, and operations are solid.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): cấu hình HSTS bằng `HttpSecurity`, header mặc định và secure request.
-- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): HSTS với `ServerHttpSecurity` và `Duration`.
-- [Spring Boot 3.5 — Running Behind a Front-end Proxy Server](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): `server.forward-headers-strategy` và các lựa chọn xử lý forwarded headers.
-- [Spring Boot — Embedded Web Servers (tài liệu hiện hành)](https://docs.spring.io/spring-boot/how-to/webserver.html): tùy chọn forwarded headers của phiên bản mới; cần đối chiếu với bản dùng thực tế.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): cơ chế nhớ HSTS, HTTPS, `includeSubDomains`, `max-age=0` và preload.
-- [MDN — TLS configuration](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/TLS): nguyên tắc cấu hình và vận hành HTTPS.
-- [Nginx — ngx_http_headers_module](https://nginx.org/en/docs/http/ngx_http_headers_module.html): `add_header ... always`, quy tắc kế thừa và ghi header ở biên.
-- [Playwright — Response API](https://playwright.dev/docs/api/class-response): `headerValue`, `headerValues` và kiểm tra response qua browser.
-- [HSTS Preload](https://hstspreload.org/): tiêu chí và quy trình preload cần kiểm tra trước khi triển khai.
+- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): configuring HSTS via `HttpSecurity`, default headers, and secure requests.
+- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): HSTS with `ServerHttpSecurity` and `Duration`.
+- [Spring Boot 3.5 — Running Behind a Front-end Proxy Server](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): `server.forward-headers-strategy` and forwarded-header options.
+- [Spring Boot — Embedded Web Servers (current docs)](https://docs.spring.io/spring-boot/how-to/webserver.html): forwarded-header options in newer releases; verify against your running version.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): HSTS caching, HTTPS requirement, `includeSubDomains`, `max-age=0`, and preload.
+- [MDN — TLS configuration](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/TLS): HTTPS setup and operational guidance.
+- [Nginx — ngx_http_headers_module](https://nginx.org/en/docs/http/ngx_http_headers_module.html): `add_header ... always`, inheritance rules, and edge headers.
+- [Playwright — Response API](https://playwright.dev/docs/api/class-response): `headerValue`, `headerValues`, and verifying browser responses.
+- [HSTS Preload](https://hstspreload.org/): preload eligibility criteria and submission workflow to review before rollout.

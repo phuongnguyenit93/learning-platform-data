@@ -1,61 +1,61 @@
-# Chuyển bộ lọc chung sang cú pháp gốc và nhận diện giới hạn tích hợp
+# Translating Portable Filters to Native Syntax and Identifying Integration Limitations
 
-Spring AI cung cấp một cách mô tả metadata filter tương đối độc lập với nhà cung cấp. Ứng dụng có thể tạo điều kiện bằng Filter.Expression hoặc viết biểu thức dạng chuỗi rồi truyền vào SearchRequest. Khi truy vấn chạy, VectorStore implementation chuyển biểu thức chung sang dạng mà backend hiểu, chẳng hạn SQL/JSON path của PostgreSQL, filter object của Qdrant hoặc filter map của Pinecone.
+Spring AI provides a relatively vendor-independent way to describe metadata filters. Applications can build conditions with `Filter.Expression` or write string expressions and pass them into `SearchRequest`. When a query runs, the `VectorStore` implementation translates the portable expression into a form understood by the backend, such as PostgreSQL SQL/JSON path, Qdrant's filter object, or Pinecone's filter map.
 
-Lớp trừu tượng này giúp mã nghiệp vụ ít phụ thuộc vào một vector database. Tuy nhiên, không phải mọi toán tử và kiểu dữ liệu đều được mọi backend hỗ trợ giống nhau. Một biểu thức parse thành công chưa chắc được dịch chính xác hoặc có thể thực thi trên mọi integration. Khi cần chức năng đặc thù, ứng dụng có thể dùng native client, nhưng phải chấp nhận ranh giới phụ thuộc backend và kiểm soát an toàn truy vấn.
+This abstraction reduces business logic coupling to a single vector database. However, not every operator and data type is supported identically by every backend. An expression that parses successfully is not guaranteed to translate accurately or execute on every integration. When proprietary features are needed, applications can use a native client, while accepting backend coupling boundaries and enforcing query safety.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi từ Filter.Expression đến filter native của VectorStore.
-- Viết bộ lọc bằng FilterExpressionBuilder hoặc text DSL của Spring AI.
-- Đối chiếu một điều kiện chung với cú pháp native của PGvector, Qdrant và Pinecone.
-- Nhận diện giới hạn về toán tử, kiểu dữ liệu, null, nested metadata và index.
-- Chọn thời điểm dùng portable filter và thời điểm cần native client.
-- Thiết kế adapter, kiểm thử tương thích và bảo vệ filter phân quyền tenant.
+- Describe the path from `Filter.Expression` to a `VectorStore`'s native filter.
+- Write filters using `FilterExpressionBuilder` or Spring AI's text DSL.
+- Map a portable condition to native syntax for PGvector, Qdrant, and Pinecone.
+- Identify limitations regarding operators, data types, nulls, nested metadata, and indexes.
+- Choose when to use portable filters and when a native client is needed.
+- Design adapters, write compatibility tests, and protect tenant authorization filters.
 
-## 1. Vì sao cần chuyển bộ lọc chung sang cú pháp gốc?
+## 1. Why Translate Portable Filters to Native Syntax?
 
-Metadata của Document có thể chứa tenant, loại tài liệu, trạng thái, ngày cập nhật hoặc nhóm quyền. Khi tìm kiếm, ứng dụng thường cần kết hợp hai điều kiện:
+A `Document`'s metadata can contain tenant, document type, status, update date, or permission groups. When searching, applications typically combine two criteria:
 
-1. Tìm các vector gần query vector theo metric.
-2. Chỉ xét những Document có metadata thỏa điều kiện nghiệp vụ.
+1. Find vectors close to the query vector according to the metric.
+2. Only consider `Document`s whose metadata satisfies business conditions.
 
-Ví dụ, một ứng dụng quản lý tri thức muốn tìm các chính sách được phát hành từ năm 2024 trong tenant hiện tại. Điều kiện logic có thể viết:
+For example, a knowledge management application wants to find policies published from 2024 onward within the current tenant. The logical condition can be written as:
 
     tenant_id == 'tenant-42'
     AND document_type == 'policy'
     AND status == 'published'
     AND year >= 2024
 
-Spring AI biểu diễn điều kiện này bằng Filter.Expression. VectorStore implementation nhận biểu thức và dịch nó thành dạng phù hợp với backend:
+Spring AI represents this condition using `Filter.Expression`. The `VectorStore` implementation receives the expression and translates it into a form suited for the backend:
 
 ~~~mermaid
 flowchart TD
-    A[Điều kiện nghiệp vụ] --> B[FilterExpressionBuilder hoặc text DSL]
+    A[Business condition] --> B[FilterExpressionBuilder or text DSL]
     B --> C[Filter.Expression]
     C --> D[VectorStore implementation]
     D --> E[Native filter translator]
     E --> F[PostgreSQL JSON path / SQL]
     E --> G[Qdrant filter object]
     E --> H[Pinecone filter map]
-    F --> I[Similarity search có metadata filter]
+    F --> I[Similarity search with metadata filter]
     G --> I
     H --> I
 ~~~
 
-Ứng dụng giữ một biểu thức logic ở tầng Spring AI. Phần chuyển đổi phụ thuộc vào integration cụ thể. Đây là lợi ích chính của portable filter: phần lớn logic nghiệp vụ không phải tự tạo SQL hoặc JSON riêng cho từng backend.
+The application maintains a single logical expression at the Spring AI layer. The translation depends on the specific integration. This is the primary benefit of portable filters: most business logic does not have to hand-craft SQL or JSON per backend.
 
-## 2. Hai cách tạo filter trong Spring AI
+## 2. Two Ways to Build Filters in Spring AI
 
-Spring AI hỗ trợ biểu thức dạng chuỗi và API builder có kiểu. Cả hai đều tạo ra cấu trúc Filter.Expression trước khi VectorStore thực thi truy vấn.
+Spring AI supports string expressions and a typed builder API. Both produce a `Filter.Expression` structure before `VectorStore` executes the query.
 
 ### 2.1. Text DSL
 
-Text DSL có cú pháp gần với điều kiện SQL:
+The text DSL has syntax close to SQL conditions:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Quy trình phê duyệt quyền truy cập")
+    .query("Access approval procedure")
     .topK(10)
     .filterExpression(
         "tenant_id == 'tenant-42' && document_type == 'policy' && year >= 2024"
@@ -65,24 +65,24 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Khi truyền chuỗi, SearchRequest sử dụng FilterExpressionTextParser để phân tích biểu thức. Đây là DSL riêng của Spring AI, không phải SQL đầy đủ và cũng không phải JSON filter của một backend.
+When passing a string, `SearchRequest` uses `FilterExpressionTextParser` to parse the expression. This is Spring AI's own DSL, not full SQL and not a backend's JSON filter.
 
-Ví dụ toán tử thường gặp:
+Common operator examples:
 
-| Nhóm | Toán tử DSL | Ví dụ |
+| Group | DSL operator | Example |
 |---|---|---|
-| So sánh | ==, != | status == 'published' |
-| So sánh số | >, >=, <, <= | year >= 2024 |
-| Kết hợp | &&, AND, ||, OR | active == true && year > 2023 |
-| Tập giá trị | in, nin | category in ['security', 'platform'] |
-| Phủ định | not | not (status == 'draft') |
+| Equality | ==, != | status == 'published' |
+| Numeric comparison | >, >=, <, <= | year >= 2024 |
+| Logical combinators | &&, AND, ||, OR | active == true && year > 2023 |
+| Value sets | in, nin | category in ['security', 'platform'] |
+| Negation | not | not (status == 'draft') |
 | Null | is null, is not null | expires_at is null |
 
-Danh sách toán tử thực thi được còn phụ thuộc translator và backend. Tài liệu Spring AI ghi nhận IS NULL và IS NOT NULL chưa được triển khai trên tất cả VectorStore. Không suy luận rằng một toán tử có trong parser là mọi integration đều hỗ trợ.
+The set of executable operators still depends on the translator and backend. Spring AI documentation notes that `IS NULL` and `IS NOT NULL` are not yet implemented across all `VectorStore`s. Do not infer that an operator accepted by the parser is supported by every integration.
 
 ### 2.2. FilterExpressionBuilder
 
-Builder giúp tạo biểu thức bằng Java, giảm việc ghép chuỗi và xử lý dấu nháy:
+The builder constructs expressions in Java, reducing manual string concatenation and quote handling:
 
 ~~~java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -107,47 +107,47 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Các phương thức phổ biến gồm eq, ne, gt, gte, lt, lte, in, nin, and, or, not, isNull và isNotNull. Tên phương thức cụ thể cần đối chiếu Javadoc của phiên bản Spring AI trong dự án.
+Common methods include `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `nin`, `and`, `or`, `not`, `isNull`, and `isNotNull`. Verify exact method names against the Javadoc of the Spring AI version in your project.
 
-Builder đặc biệt hữu ích khi giá trị đến từ biến ứng dụng. Dù vậy, tên field vẫn cần được kiểm soát bằng allowlist; không nên để người dùng tự chọn một metadata key tùy ý.
+The builder is especially helpful when values come from application variables. Even so, field names must still be controlled via an allowlist; do not let users pick arbitrary metadata keys.
 
-### 2.3. So sánh hai cách
+### 2.3. Comparing the Two Approaches
 
-| Tiêu chí | Text DSL | FilterExpressionBuilder |
+| Criterion | Text DSL | FilterExpressionBuilder |
 |---|---|---|
-| Dễ đọc trong cấu hình | Tốt | Cần code Java |
-| Giá trị động | Cần xử lý quoting cẩn thận | Truyền giá trị qua phương thức builder |
-| Kiểm tra cấu trúc | Được parser kiểm tra lúc chạy | Cấu trúc được tạo từ các method |
-| Tái sử dụng | Có thể lưu biểu thức cấu hình | Có thể đóng gói thành hàm/factory |
-| Phụ thuộc backend | Translator của VectorStore | Translator của VectorStore |
+| Readability in config | Good | Requires Java code |
+| Dynamic values | Requires careful quoting | Passes values via builder methods |
+| Structural validation | Checked by parser at runtime | Structure built from method calls |
+| Reusability | Can store configured expressions | Can encapsulate into functions/factories |
+| Backend dependency | VectorStore translator | VectorStore translator |
 
-Hai cách không loại bỏ giới hạn của backend. Builder giúp tạo biểu thức rõ ràng hơn, nhưng không tự bổ sung operator mà integration chưa hỗ trợ.
+Neither approach eliminates backend limitations. The builder makes constructing expressions cleaner, yet it does not add operators that an integration does not support.
 
-## 3. Từ Filter.Expression đến native filter
+## 3. From Filter.Expression to Native Filters
 
-Filter.Expression là cây biểu thức logic, không phải chuỗi SQL hay object JSON của database. VectorStore implementation duyệt cây biểu thức và chuyển từng thành phần sang cú pháp riêng.
+`Filter.Expression` is a logical expression tree, not a SQL string or database JSON object. The `VectorStore` implementation traverses the expression tree and translates each component into its own syntax.
 
-Ví dụ điều kiện:
+Example condition:
 
     tenant_id == 'tenant-42' AND year >= 2024
 
-Có thể được diễn giải theo các backend:
+This can be interpreted across backends as:
 
-| Tầng | Cách biểu diễn |
+| Layer | Representation |
 |---|---|
-| Nghiệp vụ | Tài liệu thuộc tenant-42 và năm từ 2024 |
+| Business | Documents belonging to tenant-42 from year 2024 onward |
 | Spring AI DSL | tenant_id == 'tenant-42' && year >= 2024 |
-| PostgreSQL | Điều kiện trên metadata JSON/JSONB hoặc JSON path |
-| Qdrant | Filter có must chứa match và range condition |
-| Pinecone | Filter map có $and, $eq và $gte |
+| PostgreSQL | Conditions on JSON/JSONB metadata or JSON path |
+| Qdrant | Filter with `must` containing `match` and `range` conditions |
+| Pinecone | Filter map with `$and`, `$eq`, and `$gte` |
 
-Translator chịu trách nhiệm chuyển kiểu giá trị, kết hợp AND/OR và tên field. Nếu một biểu thức không thể biểu diễn bằng native API, integration có thể từ chối, không áp dụng một phần hoặc có hành vi riêng được tài liệu hóa. Không nên giả định mọi translator có cùng cách xử lý lỗi.
+The translator handles value type conversion, AND/OR combinations, and field names. If an expression cannot be represented via the native API, an integration may reject it, partially apply it, or exhibit documented custom behavior. Never assume every translator handles errors the same way.
 
-## 4. Ví dụ chuyển đổi với PostgreSQL và PGvector
+## 4. Translation Example with PostgreSQL and PGvector
 
-PGvector lưu embedding trong cột vector; metadata thường nằm trong cột JSON hoặc JSONB. Spring AI PgVectorStore chuyển portable filter expression sang PostgreSQL JSON path expressions để lọc metadata.
+PGvector stores embeddings in a vector column; metadata typically resides in a JSON or JSONB column. Spring AI `PgVectorStore` converts portable filter expressions into PostgreSQL JSON path expressions to filter metadata.
 
-Ví dụ dùng Spring AI:
+Example using Spring AI:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -159,7 +159,7 @@ Filter.Expression filter = b.and(
 ).build();
 
 SearchRequest request = SearchRequest.builder()
-    .query("Chính sách quản lý quyền truy cập")
+    .query("Access permission management policy")
     .topK(8)
     .filterExpression(filter)
     .build();
@@ -167,7 +167,7 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = pgVectorStore.similaritySearch(request);
 ~~~
 
-Ở tầng PostgreSQL, điều kiện tương đương về mặt ý nghĩa có thể được viết bằng toán tử JSON:
+At the PostgreSQL layer, the semantically equivalent condition can be written with JSON operators:
 
 ~~~sql
 SELECT id, content, metadata
@@ -177,23 +177,23 @@ WHERE metadata ->> 'tenant_id' = :tenant_id
   AND (metadata ->> 'year')::integer >= :minimum_year;
 ~~~
 
-Đây là SQL minh họa cho cách truy cập metadata, không phải câu SQL chính xác mà Spring AI luôn sinh ra. Cú pháp named parameter phụ thuộc công cụ truy cập JDBC được dùng. Khi tự viết SQL, bind giá trị qua PreparedStatement hoặc NamedParameterJdbcTemplate; không nối trực tiếp dữ liệu người dùng vào chuỗi SQL.
+This is illustrative SQL showing how metadata is accessed, not the exact SQL Spring AI always generates. Named parameter syntax depends on the JDBC access tool in use. When writing custom SQL, bind values via `PreparedStatement` or `NamedParameterJdbcTemplate`; never concatenate user input directly into SQL strings.
 
-### Giới hạn cần lưu ý
+### Limitations to Watch For
 
-- Metadata field phải tồn tại với kiểu dữ liệu phù hợp. Nếu year lúc là chuỗi số, lúc là object hoặc null, phép ép kiểu có thể lỗi.
-- Truy vấn JSON path và toán tử JSON phụ thuộc kiểu cột, PostgreSQL version và index.
-- Filter portable của Spring AI không đồng nghĩa mọi toán tử PostgreSQL đều dùng được.
-- Nếu cần truy vấn JSON path phức tạp, full-text search hoặc kết hợp bảng quan hệ, có thể cần SQL riêng qua JdbcTemplate.
-- Filter SQL tự viết phải giữ cùng điều kiện phân quyền và cùng quy tắc với đường VectorStore.
+- Metadata fields must exist with appropriate data types. If `year` is sometimes a numeric string, sometimes an object, or null, casting can fail.
+- JSON path queries and JSON operators depend on column type, PostgreSQL version, and indexes.
+- Spring AI's portable filters do not mean every PostgreSQL operator is available.
+- If complex JSON path queries, full-text search, or relational table joins are needed, custom SQL via `JdbcTemplate` may be required.
+- Custom SQL filters must preserve the same authorization conditions and rules as the `VectorStore` path.
 
-Một số field được lọc thường xuyên nên được đánh giá index riêng. GIN index hoặc expression index có thể phù hợp với các mẫu truy vấn JSON cụ thể, nhưng cần benchmark với dữ liệu và query plan thực tế.
+Frequently filtered fields should be evaluated for dedicated indexing. GIN indexes or expression indexes can suit specific JSON query patterns, though they should be benchmarked against real data and query plans.
 
-## 5. Ví dụ chuyển đổi với Qdrant
+## 5. Translation Example with Qdrant
 
-Qdrant lưu metadata dưới dạng payload gắn với point. Native filter của Qdrant dùng các nhóm điều kiện như must, should, must_not; điều kiện scalar có thể dùng match hoặc range.
+Qdrant stores metadata as a payload attached to each point. Qdrant's native filter uses condition clauses such as `must`, `should`, and `must_not`; scalar conditions can use `match` or `range`.
 
-Điều kiện Spring AI:
+Spring AI condition:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -213,7 +213,7 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = qdrantVectorStore.similaritySearch(request);
 ~~~
 
-Native Qdrant filter có thể biểu diễn cùng ý nghĩa:
+An equivalent native Qdrant filter can express the same meaning:
 
 ~~~json
 {
@@ -240,20 +240,20 @@ Native Qdrant filter có thể biểu diễn cùng ý nghĩa:
 }
 ~~~
 
-Đây là cấu trúc native Qdrant để minh họa; không truyền JSON này vào SearchRequest.filterExpression(String). Portable filter của Spring AI được QdrantVectorStore chuyển đổi sang filter riêng của Qdrant.
+This is an illustrative native Qdrant structure; do not pass this JSON into `SearchRequest.filterExpression(String)`. Spring AI portable filters are translated by `QdrantVectorStore` into Qdrant's native filter.
 
-### Giới hạn cần lưu ý
+### Limitations to Watch For
 
-- Qdrant có các kiểu payload và điều kiện riêng; một biểu thức portable có thể chỉ ánh xạ được một phần chức năng native.
-- Với field được lọc thường xuyên, nên xem xét payload index để giảm chi phí lọc.
-- Nested payload, array, null và điều kiện đặc thù cần kiểm tra theo Qdrant version và translator của Spring AI.
-- Nếu cần tính năng Qdrant chưa được bộc lộ qua VectorStore, có thể lấy QdrantClient từ native client của implementation.
+- Qdrant has its own payload types and conditions; a portable expression may map only a subset of native capabilities.
+- For frequently filtered fields, consider payload indexes to reduce filtering overhead.
+- Nested payloads, arrays, nulls, and specialized conditions must be checked against your Qdrant version and Spring AI translator.
+- If you need Qdrant capabilities not exposed through `VectorStore`, you can obtain `QdrantClient` from the implementation's native client.
 
-## 6. Ví dụ chuyển đổi với Pinecone
+## 6. Translation Example with Pinecone
 
-Pinecone metadata filter dùng một object dạng JSON với các toán tử như $eq, $ne, $gt, $gte, $lt, $lte, $in, $nin, $and và $or, tùy quy tắc API hiện hành.
+Pinecone metadata filters use a JSON-like object with operators such as `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$and`, and `$or`, subject to current API rules.
 
-Điều kiện Spring AI:
+Spring AI condition:
 
 ~~~java
 FilterExpressionBuilder b = new FilterExpressionBuilder();
@@ -273,7 +273,7 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = pineconeVectorStore.similaritySearch(request);
 ~~~
 
-Native Pinecone filter tương đương có dạng:
+The equivalent native Pinecone filter looks like:
 
 ~~~json
 {
@@ -297,109 +297,109 @@ Native Pinecone filter tương đương có dạng:
 }
 ~~~
 
-Spring AI PineconeVectorStore chuyển portable filter expression thành filter tương ứng của Pinecone. Nếu dùng Pinecone native client trực tiếp, ứng dụng phải tự tạo đúng cấu trúc theo SDK/API và index/namespace đang truy vấn.
+Spring AI `PineconeVectorStore` converts portable filter expressions into the corresponding Pinecone filter. If using Pinecone's native client directly, the application must construct the proper structure per the SDK/API and target index/namespace.
 
-### Giới hạn cần lưu ý
+### Limitations to Watch For
 
-- Metadata phải tuân thủ kiểu dữ liệu và giới hạn được Pinecone công bố cho index/plan hiện hành.
-- Native filter hỗ trợ các toán tử và kiểu nhất định; không giả định có thể truy vấn tùy ý mọi object lồng nhau.
-- Namespace và metadata filter là hai cách phân vùng khác nhau. Chọn namespace khi muốn tách phạm vi lưu trữ; dùng filter cho thuộc tính của record trong phạm vi index/namespace.
-- Filter trên field có cardinality hoặc phân bố đặc biệt có thể ảnh hưởng hiệu năng và số kết quả; cần benchmark với dữ liệu thực tế.
+- Metadata must comply with the data types and limits published by Pinecone for your current index/plan.
+- Native filters support specific operators and types; do not assume arbitrary nested objects can be queried.
+- Namespaces and metadata filters are two distinct partitioning mechanisms. Choose namespaces when separating storage scope; use filters for record attributes within an index/namespace.
+- Filtering on fields with special cardinality or distributions can affect performance and result counts; benchmark with realistic data.
 
-## 7. So sánh cách chuyển đổi giữa các backend
+## 7. Comparing Translation Across Backends
 
-| Nhu cầu | PGvector | Qdrant | Pinecone |
+| Need | PGvector | Qdrant | Pinecone |
 |---|---|---|---|
-| Bằng scalar | SQL/JSON path trên metadata | match condition | $eq |
-| So sánh số | JSON path hoặc biểu thức SQL | range | $gt/$gte/$lt/$lte |
-| AND | SQL AND hoặc JSON path | must | $and |
-| OR | SQL OR hoặc JSON path | should với semantics phù hợp | $or |
-| Danh sách giá trị | IN hoặc JSON path | match any/has id tùy kiểu | $in |
-| Field null/vắng mặt | JSON null/missing và SQL semantics | is_null/is_empty hoặc điều kiện riêng | phụ thuộc operator và metadata schema |
-| Native extension | SQL, JSONB, join và index PostgreSQL | payload filter, nested condition và QdrantClient | native filter map và Pinecone client |
+| Scalar equality | SQL/JSON path on metadata | match condition | $eq |
+| Numeric comparison | JSON path or SQL expression | range | $gt/$gte/$lt/$lte |
+| AND | SQL AND or JSON path | must | $and |
+| OR | SQL OR or JSON path | should with matching semantics | $or |
+| Value list | IN or JSON path | match any/has id depending on type | $in |
+| Null/missing field | JSON null/missing and SQL semantics | is_null/is_empty or custom condition | depends on operator and metadata schema |
+| Native extension | SQL, JSONB, joins, and PostgreSQL indexes | payload filter, nested condition, and QdrantClient | native filter map and Pinecone client |
 
-Bảng chỉ là định hướng khái niệm. Ví dụ OR trong Qdrant có thể có thêm điều kiện minimum_should hoặc kết hợp must/should; không nên chuyển máy móc mọi OR sang should mà không kiểm tra semantics của API. Tương tự, null và field không tồn tại có thể được xử lý khác nhau giữa các backend.
+This table is a conceptual guide. For example, OR in Qdrant may involve `minimum_should` or a `must`/`should` combination; do not mechanically map every OR to `should` without verifying API semantics. Likewise, null and non-existent fields may be handled differently across backends.
 
-## 8. Những giới hạn của portable filter
+## 8. Limitations of Portable Filters
 
-Portable filter giúp giữ logic chung nhưng phải giới hạn vào phần giao nhau của các integration.
+Portable filters help keep logic shared, yet they must stay within the intersection of supported integrations.
 
-### 8.1. Toán tử không đồng nhất
+### 8.1. Non-Uniform Operators
 
-Các toán tử so sánh cơ bản và AND/OR thường được hỗ trợ rộng hơn. Những toán tử như IS NULL, IS NOT NULL, NIN, NOT hoặc biểu thức phủ định phức tạp có thể không được hỗ trợ trên mọi store.
+Basic comparison operators and AND/OR enjoy broader support. Operators such as `IS NULL`, `IS NOT NULL`, `NIN`, `NOT`, or complex negated expressions may not be supported on every store.
 
-Trước khi dùng một operator:
+Before using an operator:
 
-1. Kiểm tra parser của phiên bản Spring AI.
-2. Kiểm tra translator của VectorStore đang dùng.
-3. Kiểm tra backend native API có biểu diễn được điều kiện đó không.
-4. Viết integration test trên đúng server/SDK version.
+1. Check the parser for your Spring AI version.
+2. Check the translator of the `VectorStore` in use.
+3. Verify the backend's native API can express that condition.
+4. Write an integration test against the exact server/SDK version.
 
-Nếu parser chấp nhận nhưng backend không hỗ trợ, lỗi có thể chỉ xuất hiện lúc chạy truy vấn.
+If the parser accepts an expression that the backend does not support, errors may only surface at query execution time.
 
-### 8.2. Kiểu dữ liệu và so sánh
+### 8.2. Data Types and Comparisons
 
-Một field có thể được lưu thành chuỗi ở backend này nhưng là số ở backend khác. Điều kiện year >= 2024 có ý nghĩa số học khi year là numeric. Nếu year được lưu thành chuỗi, thứ tự từ điển có thể khác thứ tự số.
+A field might be stored as a string in one backend and a number in another. The condition `year >= 2024` has numeric semantics when `year` is numeric. If `year` is stored as a string, lexicographical order can differ from numeric order.
 
-Ví dụ, so sánh chuỗi "100" và "20" không tương đương so sánh số 100 và 20. Vì vậy:
+For example, comparing strings `"100"` and `"20"` does not match comparing numbers `100` and `20`. Therefore:
 
-- Dùng một kiểu dữ liệu nhất quán cho mỗi metadata key.
-- Không trộn null, chuỗi rỗng và field vắng mặt.
-- Chuẩn hóa thời gian về một quy ước, ví dụ UTC ISO-8601 hoặc epoch.
-- Kiểm tra backend có ép kiểu ngầm hay không; không dựa vào coercion không được bảo đảm.
+- Use one consistent data type per metadata key.
+- Do not mix null, empty strings, and absent fields.
+- Standardize timestamps to one convention, such as UTC ISO-8601 or epoch.
+- Check whether the backend performs implicit casting; do not rely on unguaranteed coercion.
 
-### 8.3. Null và field không tồn tại
+### 8.3. Null and Non-Existent Fields
 
-Null, missing và empty không phải cùng một trạng thái. Một backend có thể không lưu field null; backend khác có thể giữ null trong JSON. Một native filter có thể phân biệt is_empty với is_null, trong khi portable DSL không thể diễn đạt đầy đủ khác biệt đó.
+Null, missing, and empty are not the same state. One backend may omit null fields; another may retain null inside JSON. A native filter may distinguish `is_empty` from `is_null`, whereas the portable DSL cannot fully express that distinction.
 
-Nếu nghiệp vụ cần phân biệt, nên dùng một field trạng thái rõ ràng như has_expiration hoặc expiration_state thay vì dựa vào semantics null khác nhau giữa các backend.
+If business logic needs to distinguish them, use an explicit status field such as `has_expiration` or `expiration_state` rather than relying on differing null semantics across backends.
 
-### 8.4. Nested object và array
+### 8.4. Nested Objects and Arrays
 
-Portable filter không nhất thiết hỗ trợ truy cập đường dẫn lồng nhau như source.owner.department hoặc điều kiện phức tạp trên từng phần tử array. Một backend có thể hỗ trợ JSON path hoặc nested payload, nhưng integration chung có thể không cung cấp cách biểu diễn tương ứng.
+Portable filters do not necessarily support nested path access such as `source.owner.department` or complex conditions over individual array elements. A backend may support JSON paths or nested payloads, while the generic integration provides no corresponding representation.
 
-Nếu một field cần filter thường xuyên, cân nhắc làm phẳng metadata thành scalar field như owner_department. Cách này thường dễ di chuyển và index hơn.
+If a field needs frequent filtering, consider flattening metadata into scalar fields like `owner_department`. That approach is generally easier to migrate and index.
 
-### 8.5. Index và hiệu năng
+### 8.5. Indexes and Performance
 
-Một filter hợp lệ về cú pháp chưa chắc hiệu quả. Filter trên field không được index có thể cần quét nhiều metadata record hoặc làm tăng thời gian ANN search. Cách backend kết hợp metadata filter với nearest-neighbor search cũng khác nhau:
+A syntactically valid filter is not guaranteed to perform well. Filtering on unindexed fields may scan many metadata records or increase ANN search latency. How backends combine metadata filtering with nearest-neighbor search also differs:
 
-- Pre-filter giới hạn tập record trước hoặc trong khi tìm nearest neighbors.
-- Post-filter lấy ứng viên vector trước rồi mới loại record không đạt điều kiện.
-- Một số backend có chiến lược iterative scan hoặc mở rộng candidate set.
+- Pre-filtering restricts the record set before or during nearest-neighbor search.
+- Post-filtering retrieves vector candidates first, then discards records failing the condition.
+- Some backends use iterative scans or candidate-set expansion strategies.
 
-Pre-filter và post-filter có thể cho số kết quả và recall khác nhau khi filter chọn lọc mạnh. Cần kiểm tra query plan, index metadata và số ứng viên thực tế.
+Pre-filtering and post-filtering can yield different result counts and recall when filters are highly selective. Inspect query plans, metadata indexes, and actual candidate counts.
 
-## 9. Khi nào nên dùng native filter?
+## 9. When Should You Use Native Filters?
 
-Ưu tiên portable filter khi điều kiện nằm trong tập operator chung, ứng dụng có thể đổi backend hoặc muốn giữ logic nghiệp vụ độc lập với database.
+Prefer portable filters when conditions fall within the common operator set, when the application may switch backends, or when keeping business logic database-agnostic.
 
-Dùng native filter khi có yêu cầu cụ thể mà abstraction chung chưa biểu diễn được, ví dụ:
+Use native filters when specific requirements cannot yet be expressed by the generic abstraction, such as:
 
-- Nested payload hoặc JSON path phức tạp.
-- Full-text hoặc hybrid condition đặc thù backend.
-- Geo filter, array operator hoặc điều kiện chuyên biệt.
-- Tối ưu truy vấn bằng index hint hoặc tham số native.
-- Tận dụng tính năng mới của backend trước khi Spring AI integration hỗ trợ.
+- Complex nested payloads or JSON paths.
+- Backend-specific full-text or hybrid conditions.
+- Geo filters, array operators, or specialized predicates.
+- Query tuning via index hints or native parameters.
+- Leveraging new backend features before Spring AI integration adds support.
 
-Spring AI VectorStore có phương thức getNativeClient() tùy implementation. Phương thức này có thể trả về client gốc để thực hiện thao tác riêng. Không phải mọi store đều cung cấp cùng native client hoặc cùng khả năng.
+Spring AI `VectorStore` exposes `getNativeClient()` depending on the implementation. This method can return the underlying client to execute custom operations. Not every store exposes the same native client or the same capabilities.
 
-### Đánh đổi khi dùng native filter
+### Trade-offs of Native Filters
 
-| Lợi ích | Chi phí |
+| Benefit | Cost |
 |---|---|
-| Dùng được đầy đủ tính năng backend | Mã phụ thuộc backend và SDK |
-| Tối ưu chính xác theo query engine | Cần bảo trì theo phiên bản server/client |
-| Diễn đạt điều kiện phức tạp | Khó chuyển sang backend khác |
-| Truy cập API chưa có trong VectorStore | Có thể phải tự xử lý mapping kết quả, lỗi và quan sát |
+| Full access to backend capabilities | Code coupled to backend and SDK |
+| Precise tuning for the query engine | Must maintain across server/client upgrades |
+| Expressing complex predicates | Harder to migrate to another backend |
+| Accessing APIs absent from VectorStore | May require custom result mapping, error handling, and observability |
 
-Không nên để cú pháp native rải rác trong nhiều service. Hãy đặt nó sau một interface hoặc adapter có tên rõ ràng, ví dụ TenantDocumentFilterRepository hoặc NativeMetadataQueryAdapter.
+Do not scatter native syntax across multiple services. Place it behind a clearly named interface or adapter, such as `TenantDocumentFilterRepository` or `NativeMetadataQueryAdapter`.
 
-## 10. Thiết kế adapter cho portable và native filter
+## 10. Designing Adapters for Portable and Native Filters
 
-Ứng dụng có thể định nghĩa một mô hình điều kiện nghiệp vụ độc lập với Spring AI, sau đó có adapter chuyển thành Filter.Expression hoặc native request tùy backend.
+An application can define a Spring AI–independent business condition model, with adapters translating it into `Filter.Expression` or native requests depending on the backend.
 
-Ví dụ một factory tạo filter portable:
+Example factory creating portable filters:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -429,7 +429,7 @@ public final class PolicyFilterFactory {
 }
 ~~~
 
-Service tìm kiếm sử dụng filter:
+Search service using the filter:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -443,33 +443,33 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ~~~
 
-authenticatedTenantId phải lấy từ security context đã xác thực, không nhận từ tham số tùy ý của client. Factory tập trung quy tắc filter để mọi đường truy vấn dùng cùng điều kiện.
+`authenticatedTenantId` must come from the authenticated security context, never from an arbitrary client parameter. The factory centralizes filter rules so every query path applies identical conditions.
 
-Nếu một use case cần native filter, tạo implementation riêng của interface ứng dụng. Không nên âm thầm chuyển sang native query khi portable filter không hỗ trợ vì hành vi có thể khác giữa môi trường. Hãy fail rõ ràng hoặc định tuyến tới adapter đã được kiểm thử.
+If a use case needs native filters, create a dedicated implementation of the application interface. Do not silently fall back to native queries when a portable filter is unsupported, as behavior may diverge across environments. Fail explicitly or route to a tested adapter.
 
-## 11. Bảo mật khi tạo filter
+## 11. Security When Building Filters
 
-Metadata filter có thể quyết định người dùng được phép nhìn thấy tài liệu nào. Với hệ thống nhiều tenant, lỗi filter có thể làm lộ dữ liệu giữa các khách hàng.
+Metadata filters can determine which documents a user is allowed to see. In multi-tenant systems, filter bugs can leak data across customers.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Tenant ID và quyền truy cập lấy từ principal đã xác thực ở server.
-- Mọi Document phải được gắn tenant/access metadata khi ingestion.
-- Mọi đường similarity search và delete đều áp dụng scope phù hợp.
-- Không nối chuỗi filter từ dữ liệu người dùng không tin cậy.
-- Với native SQL, dùng bind parameter; với native JSON filter, tạo object bằng SDK thay vì nối JSON thủ công.
-- Metadata key động phải nằm trong allowlist.
-- Khi filter không thể chuyển đổi hoặc backend báo lỗi, xử lý theo hướng fail closed.
+- Obtain tenant ID and access permissions from the server-side authenticated principal.
+- Every `Document` must receive tenant/access metadata at ingestion.
+- All similarity search and delete paths must enforce appropriate scope.
+- Never concatenate filter strings from untrusted user input.
+- For native SQL, use bind parameters; for native JSON filters, build objects via the SDK instead of manual JSON concatenation.
+- Dynamic metadata keys must belong to an allowlist.
+- When a filter cannot be translated or the backend errors, fail closed.
 
-Không dùng metadata filter làm lớp bảo vệ duy nhất nếu có endpoint khác truy cập trực tiếp VectorStore hoặc native client. Kiểm thử cách ly tenant bằng dữ liệu của ít nhất hai tenant và xác minh cả search lẫn delete.
+Do not rely on metadata filters as the sole protection layer if other endpoints access `VectorStore` or the native client directly. Test tenant isolation using data from at least two tenants and verify both search and delete operations.
 
-## 12. Kiểm thử tính tương thích giữa portable và native filter
+## 12. Testing Compatibility Between Portable and Native Filters
 
-Một bộ test tốt nên chạy trên đúng phiên bản backend và Spring AI integration mà ứng dụng triển khai. Không chỉ kiểm tra parser tạo được biểu thức.
+A solid test suite should run against the exact backend and Spring AI integration versions your application deploys. Do not only verify that the parser builds an expression.
 
-### Bộ dữ liệu kiểm thử
+### Test Dataset
 
-Tạo các Document có metadata:
+Create `Document`s with metadata:
 
 | ID | tenant_id | year | status | document_type |
 |---|---|---:|---|---|
@@ -479,72 +479,72 @@ Tạo các Document có metadata:
 | doc-4 | tenant-b | 2025 | published | policy |
 | doc-5 | tenant-a | 2025 | published | guide |
 
-Với filter tenant-a, policy, published và year từ 2024, kết quả kỳ vọng chỉ chứa doc-1. Chạy cùng tập dữ liệu trên các backend cần hỗ trợ và so sánh ID trả về.
+With the filter for `tenant-a`, `policy`, `published`, and `year` >= 2024, the expected result contains only `doc-1`. Run the same dataset on every backend you need to support and compare the returned IDs.
 
-### Ma trận test
+### Test Matrix
 
-- EQ và NE với string, number và boolean.
-- GT/GTE/LT/LTE với số và thời gian.
-- AND, OR, NOT và IN/NIN.
-- Null, missing và empty.
-- Field không tồn tại hoặc sai kiểu.
-- Giá trị có dấu nháy, ký tự Unicode và chuỗi dài.
-- Nested object và array nếu ứng dụng sử dụng.
-- Tenant filter trên search và delete.
-- Filter chọn lọc mạnh kết hợp ANN.
+- EQ and NE with strings, numbers, and booleans.
+- GT/GTE/LT/LTE with numbers and timestamps.
+- AND, OR, NOT, and IN/NIN.
+- Null, missing, and empty values.
+- Non-existent fields or mismatched types.
+- Values with quotes, Unicode characters, and long strings.
+- Nested objects and arrays if used by the application.
+- Tenant filters across search and delete.
+- Highly selective filters combined with ANN.
 
-Nếu một operator không được backend hỗ trợ, test phải thể hiện rõ integration từ chối hoặc ứng dụng không cho phép dùng operator đó. Không chấp nhận tình trạng filter bị bỏ qua nhưng truy vấn vẫn trả kết quả như thể đã lọc.
+If an operator is unsupported by a backend, tests must demonstrate that the integration explicitly rejects it or the application disallows using it. Never accept a situation where a filter is silently ignored and queries return results as if filtering had occurred.
 
-### Kiểm tra hiệu năng
+### Performance Testing
 
-Đo latency với và không có metadata filter, so sánh field có index và chưa có index, đồng thời kiểm tra pre-filter/post-filter nếu backend cung cấp lựa chọn. Theo dõi số ứng viên và số kết quả cuối cùng để biết filter ảnh hưởng đến recall ra sao.
+Measure latency with and without metadata filters, compare indexed versus unindexed fields, and inspect pre-filter/post-filter behavior if the backend offers options. Track candidate counts and final result counts to understand how filtering affects recall.
 
-## 13. Quy trình chuyển backend
+## 13. Backend Migration Workflow
 
-Khi chuyển từ PGvector sang Qdrant hoặc Pinecone:
+When migrating from PGvector to Qdrant or Pinecone:
 
-1. Liệt kê tất cả filter expression đang được sử dụng.
-2. Phân loại biểu thức theo operator, kiểu metadata và độ sâu field.
-3. Xác định phần thuộc portable subset và phần đang dùng native API.
-4. Đối chiếu semantics null, array, nested object và kiểu số ở backend đích.
-5. Tạo schema và index cho field được filter thường xuyên.
-6. Viết adapter native cho các điều kiện không portable.
-7. Chạy cùng bộ test dữ liệu trên backend cũ và mới.
-8. So sánh ID kết quả, quyền tenant, latency và chi phí.
-9. Chuyển traffic có kiểm soát và giữ khả năng quay lui.
+1. Inventory all filter expressions currently in use.
+2. Categorize expressions by operator, metadata type, and field nesting depth.
+3. Identify which parts belong to the portable subset and which use native APIs.
+4. Cross-check semantics for nulls, arrays, nested objects, and numeric types on the target backend.
+5. Create schemas and indexes for frequently filtered fields.
+6. Write native adapters for non-portable conditions.
+7. Run the same test dataset on both old and new backends.
+8. Compare returned IDs, tenant permissions, latency, and cost.
+9. Shift traffic in a controlled manner while preserving rollback capability.
 
-Không chỉ chuyển cú pháp. Hai backend có thể hiểu cùng một điều kiện theo cách khác nhau, nhất là khi field bị thiếu, giá trị null hoặc array có nhiều phần tử. Cần xác minh kết quả thực tế theo nghiệp vụ.
+Do not merely translate syntax. Two backends can interpret the same condition differently, especially when fields are missing, values are null, or arrays have multiple elements. Verify actual results against business requirements.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng text DSL là SQL | Dùng cú pháp SQL không được parser hỗ trợ | Dùng đúng grammar Filter DSL |
-| Cho rằng mọi backend hỗ trợ mọi operator | Lỗi runtime hoặc filter bị giới hạn | Kiểm tra translator và integration test |
-| Truyền native JSON vào filterExpression | Parser Spring AI từ chối hoặc hiểu sai | Chỉ truyền DSL/Filter.Expression; native JSON dùng native client |
-| Trộn string và number trong cùng metadata key | So sánh khác nhau giữa backend | Chuẩn hóa schema và kiểu dữ liệu |
-| Dùng IS NULL mà không kiểm tra | Một số store không thực thi được | Kiểm tra support hoặc mô hình hóa trạng thái rõ ràng |
-| Dùng nested path không portable | Chuyển backend thất bại | Làm phẳng field hoặc dùng native adapter |
-| Filter field không có index | Truy vấn chậm khi dữ liệu lớn | Thiết kế metadata index theo query pattern |
-| Nối tenant vào chuỗi filter | Rủi ro injection hoặc sai phạm vi | Dùng builder và security context |
-| Dùng native filter ở nhiều service | Khó bảo trì và chuyển backend | Đóng gói native adapter |
-| Không so sánh kết quả giữa backend | Sai lệch filter hoặc lộ dữ liệu sau migration | Chạy contract test và test cách ly tenant |
+| Assuming the text DSL is SQL | Using SQL syntax rejected by the parser | Use the proper Filter DSL grammar |
+| Assuming every backend supports all operators | Runtime errors or restricted filters | Check the translator and write integration tests |
+| Passing native JSON into `filterExpression` | Spring AI parser rejects or misinterprets it | Pass only DSL/`Filter.Expression`; use native client for native JSON |
+| Mixing strings and numbers under the same metadata key | Divergent comparisons across backends | Standardize schema and data types |
+| Using IS NULL without checking | Some stores cannot execute it | Verify support or model states explicitly |
+| Using non-portable nested paths | Backend migration fails | Flatten fields or use a native adapter |
+| Filtering on unindexed fields | Queries slow down at scale | Design metadata indexes around query patterns |
+| Concatenating tenant into filter strings | Injection risk or scope bypass | Use the builder and security context |
+| Scattering native filters across services | Hard to maintain and switch backends | Encapsulate in a native adapter |
+| Failing to compare results across backends | Filter drift or data leaks after migration | Run contract tests and tenant isolation tests |
 
-## Ghi nhớ
+## Takeaways
 
-- Spring AI cung cấp Filter.Expression và text DSL để mô tả điều kiện metadata độc lập tương đối với backend.
-- SearchRequest.filterExpression(String) phân tích DSL thành biểu thức; nó không nhận SQL hay native JSON.
-- VectorStore implementation chuyển Filter.Expression sang native syntax của backend.
-- PGvector dùng cơ chế PostgreSQL JSON path; Qdrant dùng payload filter; Pinecone dùng metadata filter object.
-- Không phải mọi integration hỗ trợ cùng operator; IS NULL và IS NOT NULL chưa có ở tất cả VectorStore.
-- Kiểu dữ liệu, null/missing, nested object, array và index ảnh hưởng tính tương thích và hiệu năng.
-- Dùng native client khi cần tính năng riêng, nhưng đặt sau adapter để cô lập phụ thuộc.
-- Filter tenant phải lấy từ security context phía server; không ghép dữ liệu không tin cậy vào SQL, JSON hoặc DSL.
-- Kiểm thử cùng bộ dữ liệu trên các backend để xác minh kết quả, semantics và quyền truy cập.
+- Spring AI provides `Filter.Expression` and a text DSL to describe metadata conditions relatively independently of the backend.
+- `SearchRequest.filterExpression(String)` parses the DSL into an expression; it does not accept SQL or native JSON.
+- `VectorStore` implementations translate `Filter.Expression` into the backend's native syntax.
+- PGvector uses PostgreSQL JSON path mechanisms; Qdrant uses payload filters; Pinecone uses metadata filter objects.
+- Not every integration supports the same operators; `IS NULL` and `IS NOT NULL` are not available across all `VectorStore`s.
+- Data types, null/missing, nested objects, arrays, and indexes impact compatibility and performance.
+- Use native clients when proprietary features are required, but isolate them behind adapters to contain coupling.
+- Tenant filters must come from the server-side security context; never concatenate untrusted input into SQL, JSON, or DSL.
+- Test the same dataset across backends to verify results, semantics, and access controls.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Vector Databases và Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): SearchRequest, Filter.Expression, text DSL, operator và giới hạn hỗ trợ.
-- [Spring AI – PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): chuyển portable filter sang PostgreSQL JSON path expressions.
-- [Spring AI – Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html): chuyển portable filter sang native Qdrant filter và truy cập QdrantClient.
-- [Spring AI – Pinecone](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html): chuyển portable filter sang Pinecone filter.
+- [Spring AI – Vector Databases and Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest`, `Filter.Expression`, text DSL, operators, and support limits.
+- [Spring AI – PGvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): translating portable filters to PostgreSQL JSON path expressions.
+- [Spring AI – Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html): translating portable filters to native Qdrant filters and accessing `QdrantClient`.
+- [Spring AI – Pinecone](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html): translating portable filters to Pinecone filters.

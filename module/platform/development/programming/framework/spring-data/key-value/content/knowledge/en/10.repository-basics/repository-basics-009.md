@@ -1,12 +1,12 @@
-# Xử lý giá trị trả về, đối tượng không tồn tại và thứ tự kết quả
+# Handling Return Values, Missing Entities, and Result Ordering
 
-Repository của Spring Data KeyValue giúp ứng dụng thao tác với entity qua một hợp đồng thống nhất. Tuy nhiên, mỗi phương thức có kiểu trả về và ý nghĩa riêng: `findById` trả về `Optional`, `findAll` trả về `Iterable`, còn các thao tác xóa thường không trả về entity. Ngoài ra, một truy vấn có thể không tìm thấy kết quả, tìm thấy nhiều kết quả hoặc trả về dữ liệu theo thứ tự không xác định.
+Spring Data KeyValue repositories allow applications to interact with entities through a unified contract. However, each method has its own return type and meaning: `findById` returns `Optional`, `findAll` returns `Iterable`, and delete operations typically do not return entities. In addition, a query may find no results, find multiple results, or return data in an unspecified order.
 
-Khi viết service hoặc API, cần xử lý rõ ba việc: diễn giải đúng giá trị trả về, xác định hành vi khi entity không tồn tại và chỉ dựa vào thứ tự kết quả khi thứ tự đó đã được yêu cầu rõ ràng. Những quy tắc này đặc biệt quan trọng với Map-backed repository, vì thứ tự duyệt Map không phải là thứ tự nghiệp vụ.
+When writing services or APIs, you must explicitly address three concerns: interpreting return values properly, defining behavior when an entity does not exist, and relying on result ordering only when that ordering has been explicitly requested. These rules are especially important with Map-backed repositories because Map iteration order is not business ordering.
 
-## 1. Repository và hợp đồng kiểu trả về
+## 1. Repository and Return Type Contract
 
-Một repository cơ bản có thể kế thừa `CrudRepository`:
+A basic repository can extend `CrudRepository`:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -16,25 +16,25 @@ public interface ProductRepository
 }
 ```
 
-Hai tham số generic lần lượt là kiểu entity và kiểu ID. `CrudRepository` định nghĩa các thao tác cơ bản, trong đó kiểu trả về giúp người gọi hiểu kết quả:
+The two generic parameters are the entity type and the ID type, respectively. `CrudRepository` defines basic operations whose return types convey the outcome to callers:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return Type | Meaning |
 |---|---|---|
-| `save(entity)` | `S` | Entity được lưu |
-| `saveAll(entities)` | `Iterable<S>` | Các entity được lưu |
-| `findById(id)` | `Optional<T>` | Có hoặc không có entity mang ID đó |
-| `existsById(id)` | `boolean` | ID có tồn tại hay không |
-| `findAll()` | `Iterable<T>` | Các entity hiện có |
-| `findAllById(ids)` | `Iterable<T>` | Các entity tìm thấy trong tập ID được yêu cầu |
-| `count()` | `long` | Số entity hiện có |
-| `deleteById(id)` | `void` | Yêu cầu xóa theo ID |
-| `delete(entity)` | `void` | Yêu cầu xóa entity |
+| `save(entity)` | `S` | The saved entity |
+| `saveAll(entities)` | `Iterable<S>` | The saved entities |
+| `findById(id)` | `Optional<T>` | Presence or absence of an entity with that ID |
+| `existsById(id)` | `boolean` | Whether the ID exists |
+| `findAll()` | `Iterable<T>` | Currently available entities |
+| `findAllById(ids)` | `Iterable<T>` | Entities found among the requested IDs |
+| `count()` | `long` | Current number of entities |
+| `deleteById(id)` | `void` | Request deletion by ID |
+| `delete(entity)` | `void` | Request deletion of the entity |
 
-Đừng coi mọi phương thức đọc đều trả về một collection có thể truy cập theo chỉ số. `Iterable` chỉ cam kết khả năng duyệt; nếu cần sắp xếp, lấy phần tử theo vị trí hoặc xử lý bằng Stream, service có thể chuyển kết quả sang `List`.
+Do not assume every read method returns an index-accessible collection. `Iterable` only guarantees traversal; if sorting, positional access, or Stream processing is needed, the service can convert the result into a `List`.
 
-## 2. Xử lý Optional khi tìm theo ID
+## 2. Handling Optional When Finding by ID
 
-`findById` không trả về `null` trực tiếp. Phương thức trả về `Optional<Product>` để biểu đạt hai trường hợp: có entity hoặc không tìm thấy entity.
+`findById` does not return `null` directly. It returns `Optional<Product>` to represent two outcomes: an entity exists or no entity was found.
 
 ```java
 Optional<Product> result = repository.findById("p-100");
@@ -43,11 +43,11 @@ if (result.isPresent()) {
     Product product = result.get();
     System.out.println(product.getName());
 } else {
-    System.out.println("Không tìm thấy sản phẩm");
+    System.out.println("Product not found");
 }
 ```
 
-Không gọi `get()` trước khi xác nhận Optional có giá trị. Trong code nghiệp vụ, các phương thức của Optional thường giúp diễn đạt ý định ngắn gọn hơn:
+Never call `get()` before confirming the `Optional` holds a value. In business code, `Optional` methods usually express intent more concisely:
 
 ```java
 public Product findOrNull(String id) {
@@ -60,34 +60,34 @@ public Product requireProduct(String id) {
 }
 ```
 
-`orElse(null)` chỉ phù hợp khi hợp đồng của phương thức gọi cho phép kết quả `null`. Với service cần một sản phẩm bắt buộc phải tồn tại, `orElseThrow` giúp chuyển trường hợp thiếu dữ liệu thành lỗi nghiệp vụ rõ ràng.
+`orElse(null)` is only appropriate when the caller's method contract allows a `null` result. For a service requiring that a product must exist, `orElseThrow` turns missing data into an explicit business exception.
 
-Ví dụ exception riêng:
+Example custom exception:
 
 ```java
 public class ProductNotFoundException extends RuntimeException {
 
     public ProductNotFoundException(String id) {
-        super("Không tìm thấy sản phẩm với ID: " + id);
+        super("Product not found with ID: " + id);
     }
 }
 ```
 
-Ở tầng web, exception này có thể được ánh xạ thành HTTP `404 Not Found` bằng `@ExceptionHandler` hoặc cơ chế xử lý lỗi chung của ứng dụng. Tầng repository chỉ thông báo rằng không có entity; tầng service/controller quyết định ý nghĩa nghiệp vụ và phản hồi phù hợp.
+At the web layer, this exception can be mapped to HTTP `404 Not Found` via `@ExceptionHandler` or the application's global error-handling mechanism. The repository layer merely reports that no entity exists; the service/controller layer decides its business meaning and appropriate response.
 
-## 3. Chọn hành vi khi entity không tồn tại
+## 3. Choosing Behavior When an Entity Does Not Exist
 
-Không phải trường hợp thiếu entity nào cũng là lỗi. Hành vi cần phụ thuộc vào mục đích của thao tác:
+Not every missing entity is an error. Behavior should depend on the operation's purpose:
 
-| Nghiệp vụ | Hành vi thường phù hợp |
+| Operation | Typically Appropriate Behavior |
 |---|---|
-| Xem chi tiết theo ID | Trả về `404` hoặc kết quả không có dữ liệu |
-| Cập nhật theo ID | Báo lỗi không tìm thấy trước khi cập nhật |
-| Xóa theo ID | Xác định rõ xóa lặp lại là thành công hay cần báo không tìm thấy |
-| Tìm kiếm danh sách | Trả về collection rỗng khi không có kết quả |
-| Kiểm tra điều kiện tồn tại | Dùng `existsById` nếu chỉ cần câu trả lời đúng/sai |
+| View details by ID | Return `404` or an empty/no-data result |
+| Update by ID | Report a not-found error before updating |
+| Delete by ID | Define explicitly whether repeated deletion succeeds or reports not found |
+| List search | Return an empty collection when there are no matches |
+| Existence check | Use `existsById` if only a true/false answer is needed |
 
-Ví dụ cập nhật cần entity tồn tại:
+Example update requiring an existing entity:
 
 ```java
 public Product changePrice(String id, long newPrice) {
@@ -99,9 +99,9 @@ public Product changePrice(String id, long newPrice) {
 }
 ```
 
-Đoạn code không tạo sản phẩm mới khi ID không tồn tại. Đây là lựa chọn phù hợp khi nghiệp vụ yêu cầu cập nhật một sản phẩm đã có. Nếu yêu cầu là *upsert* (có thì cập nhật, chưa có thì tạo), hãy thể hiện hành vi đó rõ ràng trong service thay vì vô tình dựa vào cách adapter xử lý một lệnh lưu.
+This snippet does not create a new product when the ID does not exist. That is the right choice when business logic requires updating an existing product. If the requirement is an *upsert* (update if present, create if absent), express that behavior explicitly in the service rather than accidentally relying on how an adapter processes a save call.
 
-Với xóa, `deleteById` trả về `void`, vì vậy người gọi không thể biết từ giá trị trả về rằng có entity đã bị xóa hay không. Nếu nghiệp vụ cần phân biệt hai trường hợp, có thể kiểm tra trước:
+For deletion, `deleteById` returns `void`, so the caller cannot tell from the return value whether an entity was actually deleted. If business logic needs to distinguish the two cases, check beforehand:
 
 ```java
 public boolean deleteIfPresent(String id) {
@@ -115,13 +115,13 @@ public boolean deleteIfPresent(String id) {
 }
 ```
 
-Kiểm tra rồi xóa là hai thao tác riêng. Nếu nhiều luồng có thể thay đổi cùng dữ liệu, entity có thể bị xóa sau lần kiểm tra hoặc thay đổi trước lệnh xóa. Vì vậy, giá trị `true` ở ví dụ thể hiện rằng service đã tìm thấy entity và gửi yêu cầu xóa; nó không phải một bảo đảm giao dịch nguyên tử cho mọi adapter.
+Checking then deleting are two separate operations. If multiple threads can modify the same data, the entity could be deleted after the check or modified before the delete call. Thus, returning `true` in this example indicates that the service found the entity and issued a delete request; it is not an atomic transaction guarantee across all adapters.
 
-## 4. Kết quả rỗng khi tìm kiếm nhiều entity
+## 4. Empty Results When Querying Multiple Entities
 
-Với truy vấn có thể trả về nhiều entity, nên dùng `Iterable<T>`, `Collection<T>` hoặc kiểu collection phù hợp với hợp đồng repository. Khi không có kết quả, cách xử lý thông thường là duyệt một collection rỗng, thay vì ném lỗi “không tìm thấy” như truy vấn chi tiết.
+For queries that can return multiple entities, use `Iterable<T>`, `Collection<T>`, or a collection type matching the repository contract. When there are no results, the standard handling is returning an empty collection rather than throwing a "not found" error as in detail lookups.
 
-Ví dụ repository khai báo truy vấn theo trạng thái:
+Example repository declaring a query by status:
 
 ```java
 public interface ProductRepository
@@ -131,7 +131,7 @@ public interface ProductRepository
 }
 ```
 
-Service có thể trả nguyên tập kết quả:
+A service can return the result collection as-is:
 
 ```java
 public Iterable<Product> findActiveProducts() {
@@ -139,24 +139,24 @@ public Iterable<Product> findActiveProducts() {
 }
 ```
 
-Nếu không có sản phẩm `ACTIVE`, kết quả là tập rỗng. Ở API danh sách, trả về HTTP `200 OK` cùng mảng rỗng thường phù hợp hơn `404`, vì tài nguyên danh sách vẫn tồn tại dù hiện không có phần tử phù hợp.
+If there are no `ACTIVE` products, the result is an empty collection. In list APIs, returning HTTP `200 OK` with an empty array is generally more appropriate than `404`, because the list resource itself exists even when no items currently match.
 
-Nếu phương thức truy vấn được khai báo trả về `Optional<Product>`, điều đó thể hiện rằng nghiệp vụ mong đợi tối đa một kết quả. Không có kết quả thì Optional rỗng; nếu truy vấn thực tế khớp nhiều entity, Spring Data có thể báo `IncorrectResultSizeDataAccessException`. Chỉ dùng kiểu trả về đơn trị khi tính duy nhất được bảo đảm bởi dữ liệu hoặc quy tắc nghiệp vụ.
+If a query method is declared to return `Optional<Product>`, that expresses a business expectation of at most one result. If there are no matches, the `Optional` is empty; if the query actually matches multiple entities, Spring Data may throw `IncorrectResultSizeDataAccessException`. Only use a single-valued return type when uniqueness is guaranteed by data or business rules.
 
-## 5. Hiểu đúng findAllById
+## 5. Understanding findAllById Properly
 
-`findAllById(ids)` nhận một tập ID và trả về các entity tìm thấy. Hợp đồng của `CrudRepository` cho phép kết quả có ít phần tử hơn số ID đầu vào vì ID không tồn tại sẽ bị bỏ qua. Thứ tự các entity trả về cũng không được bảo đảm trùng với thứ tự ID đầu vào.
+`findAllById(ids)` takes a collection of IDs and returns the entities found. The `CrudRepository` contract allows the result to contain fewer elements than the input IDs because missing IDs are omitted. The order of returned entities is also not guaranteed to match the order of input IDs.
 
-Ví dụ đầu vào:
+Example input:
 
 ```java
 List<String> ids = List.of("p-200", "p-100", "p-404");
 Iterable<Product> found = repository.findAllById(ids);
 ```
 
-Giả sử `p-404` không tồn tại. Kết quả chỉ chứa hai sản phẩm tìm được; không có phần tử placeholder cho `p-404`. Cũng không nên giả định sản phẩm `p-200` luôn đứng trước `p-100` chỉ vì ID đó đứng trước trong danh sách đầu vào.
+Suppose `p-404` does not exist. The result contains only the two products found; there is no placeholder element for `p-404`. You also must not assume `p-200` will always appear before `p-100` just because that ID came first in the input list.
 
-Nếu service cần giữ thứ tự ID do caller yêu cầu, hãy lập chỉ mục kết quả theo ID rồi dựng lại danh sách theo thứ tự đầu vào:
+If the service needs to preserve the caller's requested ID order, index the results by ID and reconstruct the list in input order:
 
 ```java
 public List<Product> findInRequestedOrder(List<String> ids) {
@@ -176,13 +176,13 @@ public List<Product> findInRequestedOrder(List<String> ids) {
 }
 ```
 
-Danh sách sau khi dựng lại giữ thứ tự ID đầu vào và bỏ qua ID không tìm thấy. Nếu cần thông báo đầy đủ ID thiếu, có thể thu thập các ID không có trong `byId` trong cùng vòng lặp. Nếu đầu vào có ID lặp, ví dụ trên cũng lặp lại entity tương ứng; hãy loại trùng trước nếu hợp đồng nghiệp vụ yêu cầu mỗi entity xuất hiện tối đa một lần.
+The reconstructed list preserves the input ID order and skips missing IDs. If you need to report all missing IDs, you can collect IDs absent from `byId` in the same loop. If the input contains duplicate IDs, the example above also duplicates the corresponding entity; deduplicate beforehand if the business contract requires each entity to appear at most once.
 
-## 6. Không mặc định thứ tự của findAll
+## 6. Do Not Assume Ordering for findAll
 
-`findAll()` trả về các entity hiện có, nhưng hợp đồng `CrudRepository` không cam kết thứ tự kết quả. Với Map-backed storage, thứ tự duyệt còn phụ thuộc loại Map và cách adapter lưu dữ liệu. `HashMap` và `ConcurrentHashMap` không cam kết thứ tự nghiệp vụ; ngay cả khi một lần chạy cho kết quả có vẻ ổn định, không nên dựa vào thứ tự đó.
+`findAll()` returns the currently available entities, but the `CrudRepository` contract makes no guarantee about result order. With Map-backed storage, iteration order further depends on the Map type and how the adapter stores data. `HashMap` and `ConcurrentHashMap` do not promise business ordering; even if one run produces a seemingly stable order, do not rely on it.
 
-Nếu danh sách nhỏ và ứng dụng chỉ cần sắp xếp cho mục đích hiển thị, có thể chuyển sang `List` rồi sắp xếp ở service:
+If the list is small and the application only needs sorting for display purposes, you can copy to a `List` and sort in the service:
 
 ```java
 public List<Product> findAllSortedByName() {
@@ -200,22 +200,22 @@ public List<Product> findAllSortedByName() {
 }
 ```
 
-Comparator sắp xếp tên không phân biệt chữ hoa/thường, đưa tên `null` xuống cuối và dùng ID làm tiêu chí phụ để kết quả ổn định khi hai sản phẩm có cùng tên. Hãy chọn tiêu chí phụ phù hợp với dữ liệu và quy tắc hiển thị của ứng dụng.
+The comparator sorts names case-insensitively, places `null` names last, and uses the ID as a tie-breaker so the result is deterministic when two products share the same name. Choose a tie-breaker suited to your application's data and display rules.
 
-Sắp xếp ở service yêu cầu tải toàn bộ kết quả về bộ nhớ. Với tập dữ liệu lớn, nên dùng khả năng sắp xếp hoặc phân trang do adapter/query API hỗ trợ, nếu có, để tránh đọc toàn bộ dữ liệu cho mỗi request. Không nên tự tuyên bố kết quả đã sắp xếp nếu code chưa áp dụng một tiêu chí thứ tự cụ thể.
+Sorting in the service requires loading all results into memory. For large datasets, prefer sorting or paging capabilities supported by the adapter/query API, if available, to avoid reading the entire dataset on every request. Do not claim results are sorted unless the code explicitly applies an ordering criterion.
 
-## 7. Sắp xếp, phân trang và hợp đồng API
+## 7. Sorting, Pagination, and API Contracts
 
-Một API danh sách nên xác định rõ thứ tự mặc định. Ví dụ, danh sách sản phẩm có thể sắp theo tên tăng dần, sau đó theo ID để phá hòa. Nếu người gọi được chọn tiêu chí sắp xếp, service cần giới hạn các property được phép dùng và kiểm tra hướng tăng/giảm trước khi áp dụng.
+A list API should explicitly define its default order. For instance, a product list might sort by name ascending, then by ID to break ties. If callers are allowed to choose sort criteria, the service must restrict allowed properties and validate ascending/descending direction before applying them.
 
-Khi repository chỉ cung cấp `CrudRepository`, không có phương thức phân trang trong hợp đồng CRUD cơ bản. Có thể chuyển kết quả sang danh sách rồi cắt trang cho tập nhỏ, nhưng cách này vẫn tải toàn bộ dữ liệu. Nếu adapter hoặc repository mở rộng cung cấp sorting/paging, hãy dùng đúng API của adapter và kiểm tra giới hạn của nó. Không giả định mọi KeyValue adapter hỗ trợ cùng khả năng hoặc có hiệu năng như nhau.
+When a repository only exposes `CrudRepository`, there are no pagination methods in the basic CRUD contract. You can copy results into a list and slice pages for small sets, though this still loads all data. If the adapter or an extended repository provides sorting/paging, use the adapter's proper API and verify its limitations. Do not assume all KeyValue adapters support identical capabilities or have the same performance.
 
-Ví dụ cắt một trang sau khi đã có danh sách được sắp xếp:
+Example slicing a page after already having a sorted list:
 
 ```java
 public List<Product> page(List<Product> sorted, int page, int size) {
     if (page < 0 || size <= 0) {
-        throw new IllegalArgumentException("page/size không hợp lệ");
+        throw new IllegalArgumentException("Invalid page/size");
     }
 
     long startLong = (long) page * size;
@@ -229,35 +229,35 @@ public List<Product> page(List<Product> sorted, int page, int size) {
 }
 ```
 
-Đây là phân trang trên danh sách đã nạp trong bộ nhớ, phù hợp với tập dữ liệu nhỏ hoặc ví dụ học tập. Nó không thay thế phân trang tại kho dữ liệu khi dữ liệu lớn.
+This is in-memory pagination over an already loaded list, suitable for small datasets or learning examples. It does not replace store-level pagination when data grows large.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-**Gọi `Optional.get()` mà không kiểm tra.** Khi ID không tồn tại, `get()` ném `NoSuchElementException`. Dùng `orElse`, `orElseGet`, `orElseThrow` hoặc kiểm tra `isPresent()` theo nhu cầu.
+**Calling `Optional.get()` without checking.** When the ID does not exist, `get()` throws `NoSuchElementException`. Use `orElse`, `orElseGet`, `orElseThrow`, or check `isPresent()` as needed.
 
-**Ném lỗi khi danh sách rỗng.** Một truy vấn danh sách không có kết quả thường nên trả collection rỗng. Chỉ coi đó là lỗi khi nghiệp vụ quy định phải có ít nhất một phần tử.
+**Throwing an error on an empty list.** A list query with no matches should normally return an empty collection. Only treat it as an error when business logic requires at least one element.
 
-**Giả định `findAllById` trả đúng thứ tự đầu vào.** Hợp đồng không bảo đảm thứ tự và có thể bỏ qua ID thiếu. Nếu thứ tự đầu vào quan trọng, hãy dựng lại kết quả theo danh sách ID ban đầu.
+**Assuming `findAllById` preserves input order.** The contract does not guarantee ordering and may omit missing IDs. If input order matters, reconstruct the result from the original ID list.
 
-**Dựa vào thứ tự Map.** Thứ tự duyệt Map không phải hợp đồng sắp xếp của repository. Hãy áp dụng Comparator hoặc API sort được adapter hỗ trợ.
+**Relying on Map iteration order.** Map iteration order is not a repository sorting contract. Apply a `Comparator` or a sort API supported by the adapter.
 
-**Dùng Optional cho truy vấn có nhiều kết quả.** Optional thể hiện tối đa một kết quả. Nếu nhiều entity có thể phù hợp, dùng `Iterable` hoặc collection.
+**Using Optional for multi-result queries.** `Optional` expresses at most one result. If multiple entities can match, use `Iterable` or a collection.
 
-**Cho rằng `deleteById` cho biết có xóa được hay không.** Phương thức trả về `void`; nếu cần phân biệt entity tồn tại hay không, service phải xác định hành vi đó bằng logic riêng và lưu ý vấn đề thay đổi đồng thời.
+**Assuming `deleteById` reports whether anything was deleted.** The method returns `void`; if you need to distinguish whether the entity existed, the service must determine that via separate logic and account for concurrent modifications.
 
-**Tải toàn bộ dữ liệu để phân trang ở quy mô lớn.** Cách chuyển `findAll()` sang List rồi cắt trang tiêu tốn bộ nhớ theo kích thước toàn bộ tập dữ liệu. Hãy chọn adapter có truy vấn/phân trang phù hợp khi quy mô tăng.
+**Loading all data to paginate at large scale.** Converting `findAll()` to a `List` and slicing pages consumes memory proportional to the entire dataset. Choose an adapter with suitable querying/pagination as scale grows.
 
-## 9. Checklist khi xử lý kết quả repository
+## 9. Checklist for Handling Repository Results
 
-Trước khi hoàn thiện service hoặc API, hãy kiểm tra:
+Before finalizing a service or API, check:
 
-1. Phương thức có thể trả về một entity hay nhiều entity?
-2. Nếu dùng `Optional`, trường hợp không có dữ liệu được xử lý bằng `orElseThrow` hay một kết quả rỗng phù hợp?
-3. Nếu entity bắt buộc tồn tại để cập nhật, service có phát ra lỗi nghiệp vụ rõ ràng không?
-4. Với truy vấn danh sách, collection rỗng có được xử lý như một kết quả hợp lệ không?
-5. Với `findAllById`, code có chấp nhận ID thiếu và thứ tự không được bảo đảm không?
-6. Với `findAll`, code có áp dụng sắp xếp rõ ràng khi giao diện cần thứ tự ổn định không?
-7. Nếu cần phân trang, adapter có hỗ trợ truy vấn/phân trang phù hợp với quy mô dữ liệu không?
-8. Với thao tác xóa, hợp đồng nghiệp vụ có xác định rõ cách xử lý ID không tồn tại không?
+1. Can the method return one entity or multiple entities?
+2. If using `Optional`, is missing data handled with `orElseThrow` or an appropriate empty outcome?
+3. If an entity must exist for an update, does the service raise a clear business error?
+4. For list queries, is an empty collection handled as a valid result?
+5. For `findAllById`, does the code handle missing IDs and unguaranteed ordering?
+6. For `findAll`, does the code apply explicit sorting when the interface requires a stable order?
+7. If pagination is needed, does the adapter support querying/pagination suited to the data scale?
+8. For delete operations, does the business contract clearly specify how non-existent IDs are handled?
 
-Khi hiểu rõ kiểu trả về và giới hạn thứ tự, repository trở thành ranh giới dữ liệu dễ dự đoán. Service có thể quyết định khi nào thiếu entity là lỗi, khi nào danh sách rỗng là bình thường và khi nào phải áp dụng sắp xếp để kết quả đáp ứng đúng yêu cầu nghiệp vụ.
+When return types and ordering guarantees are clearly understood, the repository becomes a predictable data boundary. The service can decide when a missing entity is an error, when an empty list is normal, and when sorting must be applied so results satisfy business requirements.

@@ -1,89 +1,89 @@
-# Thu hồi lặp lại, instance không còn tồn tại và phản hồi phù hợp
+# Repeated Deprovisioning, Non-Existent Instances, and Appropriate Responses
 
-Deprovision là thao tác yêu cầu service broker thu hồi một service instance đã được cấp phát. Trong thực tế, request có thể được gửi nhiều lần: nền tảng timeout dù broker đã xóa tài nguyên, worker hoàn tất cleanup nhưng chết trước khi ghi trạng thái, hoặc người vận hành chạy lại thao tác sau khi không nhận được kết quả. Broker phải xử lý những lần gọi lặp sao cho không tạo lỗi giả, không xóa nhầm tài nguyên và không để nền tảng hiểu sai trạng thái instance.
+Deprovisioning is the operation that asks the service broker to reclaim a provisioned service instance. In practice, a request may be sent multiple times: the platform times out even though the broker already deleted the resource, a worker finishes cleanup but crashes before persisting state, or an operator re-runs the operation after failing to receive a result. The broker must handle these repeated calls without raising false errors, accidentally deleting unrelated resources, or misleading the platform about instance state.
 
-Với module SPRING_CLOUD_SERVICE_BROKER, deprovision cần được thiết kế theo hướng idempotent. Cùng một yêu cầu thu hồi có thể được gửi lại mà kết quả cuối cùng vẫn là instance đã được thu hồi. Khi instance không còn tồn tại, broker cần nhận diện đây là trạng thái đã đạt được và trả phản hồi phù hợp với hợp đồng Open Service Broker API (OSB API). Khi thao tác chưa hoàn tất, broker phải lưu operation, tiếp tục cleanup an toàn và báo tiến độ theo cơ chế bất đồng bộ nếu được hỗ trợ.
+In the SPRING_CLOUD_SERVICE_BROKER module, deprovision must be designed to be idempotent. Resending the same reclamation request still brings the system to the same final state of the instance being deprovisioned. When an instance no longer exists, the broker needs to recognize this as an achieved state and return a response compliant with the Open Service Broker API (OSB API) contract. When the operation is not yet complete, the broker must persist the operation, continue cleanup safely, and report progress asynchronously if supported.
 
-## 1. Hợp đồng deprovision của OSB
+## 1. The OSB deprovision contract
 
-Nền tảng gọi thao tác deprovision bằng HTTP DELETE trên service instance:
+The platform invokes the deprovision operation using HTTP DELETE on the service instance:
 
     DELETE /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}
     X-Broker-API-Version: 2.17
     Authorization: Basic ...
 
-Các định danh có vai trò khác nhau:
+The identifiers serve distinct roles:
 
-| Giá trị | Ý nghĩa | Cách broker sử dụng |
+| Value | Meaning | How the broker uses it |
 |---|---|---|
-| instance_id | Định danh instance trong broker | Tra cứu bản ghi và tài nguyên cần thu hồi |
-| service_id | Service definition mà instance thuộc về | Đối chiếu với dữ liệu đã lưu |
-| plan_id | Plan mà instance đã được tạo theo | Kiểm tra tính nhất quán và áp dụng cleanup phù hợp |
-| accepts_incomplete | Cho biết nền tảng có chấp nhận thao tác bất đồng bộ hay không | Quyết định có thể trả accepted operation khi cleanup chưa xong |
+| instance_id | Instance identifier in the broker | Looks up the record and resources to reclaim |
+| service_id | Service definition the instance belongs to | Cross-checks against stored data |
+| plan_id | Plan under which the instance was created | Verifies consistency and applies matching cleanup |
+| accepts_incomplete | Indicates whether the platform accepts async operations | Decides whether an accepted operation can be returned while cleanup is unfinished |
 
-Broker phải xác thực caller và kiểm tra các định danh trước khi xóa. Không dùng service_id hoặc plan_id từ query string làm nguồn duy nhất để chọn tài nguyên backend. Bản ghi instance đã lưu mới là nguồn có thẩm quyền về tenant, resource reference, plan hiện tại và các binding liên quan.
+The broker must authenticate the caller and validate identifiers before deleting. Never use `service_id` or `plan_id` from the query string as the sole source for choosing backend resources. The stored instance record is the authoritative source for tenant, resource reference, current plan, and associated bindings.
 
-Các phản hồi thường gặp của deprovision:
+Common deprovision responses:
 
-| HTTP response | Ý nghĩa | Hành vi của nền tảng |
+| HTTP response | Meaning | Platform behavior |
 |---|---|---|
-| 200 OK | Thu hồi đã hoàn tất đồng bộ | Có thể xem instance đã được deprovision |
-| 202 Accepted | Broker đã nhận thao tác và đang xử lý bất đồng bộ | Nền tảng truy vấn last operation theo operation key |
-| 410 Gone | Instance đã được thu hồi hoặc không còn tồn tại theo ngữ nghĩa deprovision của OSB | Nền tảng có thể xem instance đã biến mất và ngừng gửi lại yêu cầu thu hồi |
+| 200 OK | Deprovisioning completed synchronously | Can treat the instance as deprovisioned |
+| 202 Accepted | Broker accepted the operation and is processing asynchronously | Platform polls last operation by operation key |
+| 410 Gone | Instance has been deprovisioned or no longer exists per OSB deprovision semantics | Platform treats the instance as gone and stops resending deprovision requests |
 
-Phản hồi lỗi khác phải được ánh xạ theo phiên bản OSB và framework mà broker công bố hỗ trợ. Không trả 200 khi cleanup còn đang chạy; không trả 202 nếu broker không lưu operation đủ bền vững để tiếp tục sau khi tiến trình khởi động lại. Với instance đã biến mất, 410 Gone là tín hiệu giao thức hữu ích để nền tảng kết thúc vòng đời instance thay vì tiếp tục retry một tài nguyên không còn tồn tại.
+Other error responses must be mapped according to the OSB version and framework supported by the broker. Do not return 200 while cleanup is still running; do not return 202 if the broker does not persist the operation durably enough to resume after a process restart. For vanished instances, 410 Gone is a useful protocol signal allowing the platform to close out the instance lifecycle instead of continually retrying a non-existent resource.
 
-## 2. Idempotency của thao tác thu hồi
+## 2. Idempotency of the deprovision operation
 
-Một thao tác là idempotent khi thực hiện một lần hay nhiều lần đều đưa hệ thống đến cùng trạng thái cuối. Với deprovision, trạng thái cuối mong muốn là:
+An operation is idempotent when executing it once or multiple times leaves the system in the same final state. For deprovision, the desired final state is:
 
-- Tài nguyên thuộc instance đã được thu hồi hoặc được xác nhận là không còn tồn tại.
-- Các binding và credential cần thu hồi đã được xử lý theo chính sách.
-- Broker không còn xem instance là active.
-- Reservation/quota được giải phóng đúng một lần về mặt hiệu lực.
-- Các request lặp không tạo thêm lỗi hoặc tác dụng phụ nguy hiểm.
+- Resources belonging to the instance have been reclaimed or confirmed absent.
+- Bindings and credentials requiring revocation have been processed per policy.
+- The broker no longer treats the instance as active.
+- Reservations/quotas are effectively released exactly once.
+- Duplicate requests do not introduce additional errors or dangerous side effects.
 
-Idempotency không có nghĩa mọi lần gọi đều phải trả cùng một mã HTTP. Lần đầu có thể trả 202 vì cleanup đang chạy; lần gọi sau có thể trả 202 cùng operation đang hoạt động; sau khi hoàn tất, request lặp có thể nhận 410 Gone. Điều cần giữ nhất quán là trạng thái cuối và ý nghĩa mà nền tảng nhận được.
+Idempotency does not mean every call must return the exact same HTTP code. The first call may return 202 while cleanup runs; a subsequent call may return 202 with the active operation; after completion, a duplicate request may receive 410 Gone. What must remain consistent is the final state and the semantic meaning received by the platform.
 
-Ví dụ:
+Example:
 
-| Lần gọi | Trạng thái broker/backend | Hành vi phù hợp |
+| Call | Broker/backend state | Appropriate behavior |
 |---|---|---|
-| DELETE lần đầu | Instance đang active, cleanup hoàn tất nhanh | Cleanup và trả 200 |
-| DELETE lần đầu | Instance active, cleanup kéo dài | Lưu operation và trả 202 nếu request cho phép async |
-| DELETE lặp khi operation đang chạy | Đã có operation deprovision cho instance | Không tạo operation xóa thứ hai; trả trạng thái operation đang chạy theo hợp đồng |
-| DELETE sau khi cleanup hoàn tất | Instance đã được xác nhận không còn | Trả 410 Gone theo semantics deprovision |
-| DELETE sau timeout nhưng backend đã xóa tài nguyên | State store chưa kịp cập nhật | Reconcile backend, hoàn tất state và trả kết quả phù hợp |
+| First DELETE | Instance active, cleanup finishes quickly | Clean up and return 200 |
+| First DELETE | Instance active, cleanup takes time | Persist operation and return 202 if request allows async |
+| Duplicate DELETE while operation runs | Deprovision operation already exists for instance | Do not create a second delete operation; return running operation state per contract |
+| DELETE after cleanup completes | Instance confirmed gone | Return 410 Gone per deprovision semantics |
+| DELETE after timeout while backend already deleted resource | State store has not yet updated | Reconcile backend, complete state, and return appropriate outcome |
 
-Nếu một request lặp được xử lý như một thao tác mới mà không kiểm tra trạng thái hiện tại, broker có thể gửi nhiều lệnh delete, giải phóng quota nhiều lần hoặc xóa nhầm tài nguyên được tạo lại với cùng tên.
+If a duplicate request is treated as a brand-new operation without checking current state, the broker could issue multiple delete commands, release quota multiple times, or accidentally delete a recreated resource with the same name.
 
-## 3. Phân biệt instance không tồn tại và lỗi tra cứu tạm thời
+## 3. Distinguishing non-existent instances from transient lookup failures
 
-Không phải mọi trường hợp repository không trả về bản ghi đều có cùng ý nghĩa. Broker cần phân biệt:
+Not every case where a repository returns no record carries the same meaning. The broker must distinguish:
 
-| Tình huống | Ý nghĩa | Hướng xử lý |
+| Scenario | Meaning | Handling direction |
 |---|---|---|
-| Instance đã deprovision và có tombstone | Broker biết instance đã được thu hồi | Trả 410 Gone |
-| Instance chưa từng tồn tại trong phạm vi broker | Không có bản ghi hoặc dấu vết hợp lệ | Áp dụng semantics not-found của OSB, thường kết thúc deprovision theo trạng thái đã biến mất nếu xác định chắc chắn |
-| Bản ghi tạm thời không đọc được | Database timeout, lỗi kết nối hoặc lỗi replica | Không kết luận instance đã biến mất; trả lỗi phụ thuộc phù hợp để nền tảng retry |
-| Bản ghi có nhưng backend resource không tồn tại | Tài nguyên đã bị xóa ngoài broker hoặc cleanup trước đó thành công | Reconcile, đánh dấu đã thu hồi và trả kết quả deprovision phù hợp |
-| Backend không truy cập được | Chưa xác định tài nguyên còn hay mất | Giữ operation/state để retry hoặc báo lỗi tạm thời |
-| ID thuộc tenant/caller khác | Caller không có quyền trên instance | Từ chối theo chính sách authorization, không tiết lộ dữ liệu của tenant khác |
+| Instance already deprovisioned with tombstone | Broker knows the instance was reclaimed | Return 410 Gone |
+| Instance never existed within broker scope | No valid record or trace | Apply OSB not-found semantics, typically ending deprovision as gone if verified |
+| Record temporarily unreadable | Database timeout, connection error, or replica lag | Do not conclude the instance is gone; return appropriate dependency error so platform retries |
+| Record exists but backend resource does not | Resource was deleted outside the broker or earlier cleanup succeeded | Reconcile, mark deprovisioned, and return appropriate deprovision result |
+| Backend unreachable | Unclear whether resource remains or is gone | Keep operation/state for retry or report transient error |
+| ID belongs to another tenant/caller | Caller lacks permission on the instance | Reject per authorization policy, do not leak another tenant's data |
 
-Điểm mấu chốt là không biến lỗi hạ tầng thành “instance không tồn tại”. Ví dụ, repository timeout không chứng minh bản ghi đã bị xóa; Kubernetes API trả 503 không chứng minh pod hoặc volume đã biến mất. Chỉ trả trạng thái đã thu hồi khi broker có đủ bằng chứng từ state store hoặc backend.
+The key rule is never to turn an infrastructure failure into "instance does not exist". For instance, a repository timeout does not prove the record was deleted; a Kubernetes API returning 503 does not prove the pod or volume vanished. Only return a deprovisioned status when the broker has sufficient evidence from the state store or backend.
 
-Nếu broker lưu tombstone, tombstone nên giữ tối thiểu instance ID, service ID, tenant scope cần thiết, operation ID cuối cùng, thời điểm hoàn tất và kết quả cleanup. Không cần giữ lại secret hoặc toàn bộ parameters. Tombstone giúp phân biệt một instance đã xóa với một ID hoàn toàn không được biết đến và hỗ trợ trả lời request lặp.
+If the broker stores a tombstone, the tombstone should retain at minimum the instance ID, service ID, necessary tenant scope, last operation ID, completion timestamp, and cleanup outcome. It does not need to keep secrets or full parameters. A tombstone helps distinguish a deleted instance from a completely unknown ID and supports answering duplicate requests.
 
-## 4. State machine cho deprovision
+## 4. State machine for deprovision
 
-Một state machine rõ ràng giúp xử lý request lặp và phục hồi sau lỗi:
+A clear state machine helps handle duplicate requests and recover from failures:
 
     ACTIVE
       -> DEPROVISION_REQUESTED
       -> DEPROVISIONING
       -> DEPROVISIONED
 
-Các nhánh lỗi có thể được biểu diễn như sau:
+Error branches can be represented as:
 
     DEPROVISIONING
       -> DEPROVISION_RETRYABLE
@@ -92,62 +92,62 @@ Các nhánh lỗi có thể được biểu diễn như sau:
     DEPROVISIONING
       -> DEPROVISION_FAILED
       -> RECONCILING
-      -> DEPROVISIONING hoặc DEPROVISIONED
+      -> DEPROVISIONING or DEPROVISIONED
 
-Ý nghĩa trạng thái:
+State meanings:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| ACTIVE | Instance đang hoạt động và có thể nhận yêu cầu deprovision |
-| DEPROVISION_REQUESTED | Broker đã ghi nhận yêu cầu, chưa bắt đầu cleanup |
-| DEPROVISIONING | Worker hoặc tiến trình đồng bộ đang thu hồi tài nguyên |
-| DEPROVISION_RETRYABLE | Gặp lỗi tạm thời, có thể tiếp tục |
-| DEPROVISION_FAILED | Không thể hoàn tất tự động; cần phân loại hoặc can thiệp |
-| RECONCILING | Đối chiếu trạng thái broker với backend sau lỗi hoặc timeout |
-| DEPROVISIONED | Đã xác nhận tài nguyên được thu hồi hoặc không còn tồn tại |
+| ACTIVE | Instance is active and can accept a deprovision request |
+| DEPROVISION_REQUESTED | Broker recorded the request, cleanup not yet started |
+| DEPROVISIONING | Worker or synchronous process is reclaiming resources |
+| DEPROVISION_RETRYABLE | Encountered a transient error, can continue |
+| DEPROVISION_FAILED | Cannot complete automatically; needs triage or intervention |
+| RECONCILING | Reconciling broker state with backend after error or timeout |
+| DEPROVISIONED | Confirmed resources have been reclaimed or no longer exist |
 
-Không nhất thiết phải dùng đúng tên trạng thái trên. Điều cần có là phân biệt “đang xóa”, “lỗi có thể thử lại”, “cần đối soát” và “đã xóa chắc chắn”. Nếu chỉ có một cờ boolean deleted, broker khó biết lần gọi lặp nên tiếp tục cleanup, trả operation hiện có hay kết thúc bằng 410.
+You do not have to use these exact state names. What matters is distinguishing "currently deleting", "retryable error", "needs reconciliation", and "confirmed deleted". With only a single boolean `deleted` flag, the broker struggles to know whether a duplicate call should resume cleanup, return an existing operation, or terminate with 410.
 
-## 5. Lưu operation trước khi thực hiện cleanup
+## 5. Persisting the operation before executing cleanup
 
-Với cleanup bất đồng bộ, broker cần ghi nhận operation bền vững trước khi trả 202. Bản ghi operation nên chứa:
+For asynchronous cleanup, the broker must durably record the operation before returning 202. The operation record should contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| operationId | Định danh duy nhất cho lần thu hồi được chấp nhận |
-| instanceId | Instance cần thu hồi |
+| operationId | Unique identifier for the accepted deprovision attempt |
+| instanceId | Instance to reclaim |
 | operationType | DEPROVISION |
-| status | PENDING, IN_PROGRESS, SUCCEEDED hoặc FAILED |
-| attempt | Số lần worker đã thử |
-| idempotencyKey | Khóa nhận diện request lặp nếu có |
-| startedAt/completedAt | Thời điểm bắt đầu và hoàn tất |
-| lastErrorCode | Mã lỗi đã chuẩn hóa, không lưu secret |
-| version | Phiên bản bản ghi để kiểm soát cập nhật cạnh tranh |
+| status | PENDING, IN_PROGRESS, SUCCEEDED, or FAILED |
+| attempt | Number of worker attempts so far |
+| idempotencyKey | Key identifying duplicate requests if applicable |
+| startedAt/completedAt | Start and completion timestamps |
+| lastErrorCode | Normalized error code, storing no secrets |
+| version | Record version for concurrency control |
 
-Khi nhận DELETE đầu tiên, application service nên dùng transaction để:
+Upon receiving the first DELETE, the application service should use a transaction to:
 
-1. Khóa hoặc kiểm tra version của instance.
-2. Xác nhận không có operation vòng đời khác đang chạy.
-3. Tạo operation deprovision.
-4. Chuyển instance sang DEPROVISION_REQUESTED hoặc DEPROVISIONING.
-5. Ghi outbox event để worker nhận việc.
-6. Commit transaction.
+1. Lock or check the version of the instance.
+2. Confirm no other lifecycle operation is currently running.
+3. Create the deprovision operation.
+4. Transition the instance to DEPROVISION_REQUESTED or DEPROVISIONING.
+5. Write an outbox event for a worker to pick up.
+6. Commit the transaction.
 
-Worker đọc outbox, nhận operation và thực hiện cleanup. Nếu broker chết sau khi commit nhưng trước khi gửi message, outbox vẫn còn để worker xử lý sau khi khởi động lại. Nếu broker trả 202 trước khi lưu operation, nền tảng có thể polling một operation key mà broker không thể tìm thấy.
+The worker reads the outbox, claims the operation, and performs cleanup. If the broker crashes after commit but before sending the message, the outbox remains for the worker to process after restart. If the broker returns 202 before persisting the operation, the platform may poll an operation key that the broker cannot find.
 
-## 6. Xử lý request lặp khi operation đang chạy
+## 6. Handling duplicate requests while an operation is running
 
-Khi một DELETE khác đến trong lúc instance đã ở DEPROVISION_REQUESTED hoặc DEPROVISIONING, broker cần tìm operation đang hoạt động thay vì tạo một operation mới.
+When another DELETE arrives while the instance is already in DEPROVISION_REQUESTED or DEPROVISIONING, the broker must find the active operation instead of creating a new one.
 
-Một quy tắc xử lý:
+A handling rule:
 
-1. Tra cứu instance theo ID và xác định tenant/caller.
-2. Nếu instance có operation deprovision đang hoạt động, trả lại kết quả chấp nhận/operation tương ứng theo khả năng của framework và hợp đồng OSB.
-3. Không phát thêm lệnh cleanup song song cho cùng một resource reference.
-4. Nếu operation đã hoàn tất và instance có tombstone, trả 410 Gone.
-5. Nếu operation thất bại tạm thời, tiếp tục cùng operation hoặc tạo lần thử mới có liên kết với operation trước theo chính sách.
+1. Look up the instance by ID and determine tenant/caller.
+2. If the instance has an active deprovision operation, return the corresponding accepted/operation result per framework capabilities and OSB contract.
+3. Do not issue extra parallel cleanup commands for the same resource reference.
+4. If the operation already completed and the instance has a tombstone, return 410 Gone.
+5. If the operation suffered a transient failure, resume the same operation or create a retry linked to the previous operation per policy.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
     public Mono<DeprovisionDecision> requestDeprovision(
             String instanceId,
@@ -171,42 +171,42 @@ Ví dụ pseudocode:
                         .defaultIfEmpty(DeprovisionDecision.notFound()));
     }
 
-Đây là pseudocode mô tả quyết định nghiệp vụ, không phải implementation hoàn chỉnh. Cần xử lý lỗi repository riêng để tránh switchIfEmpty bị hiểu nhầm thành lỗi truy cập database. Trong môi trường nhiều replica, việc đọc trạng thái rồi tạo operation phải được bảo vệ bằng transaction, unique constraint hoặc optimistic locking; kiểm tra trong bộ nhớ không đủ để ngăn hai request đồng thời.
+This is pseudocode describing business decisions, not a complete implementation. Handle repository errors separately so `switchIfEmpty` is not triggered mistakenly on database access errors. In a multi-replica environment, reading state and creating an operation must be protected by transactions, unique constraints, or optimistic locking; in-memory checks cannot prevent two concurrent requests.
 
-## 7. Cleanup tài nguyên theo thứ tự và có thể chạy lại
+## 7. Ordered and re-runnable resource cleanup
 
-Một service instance có thể sở hữu nhiều tài nguyên:
+A service instance can own multiple resources:
 
-- Database hoặc cluster database.
-- Volume và snapshot.
-- Secret, user, role và credential.
-- Network policy, firewall rule hoặc endpoint.
-- Backup schedule và monitoring registration.
-- Binding hoặc quyền truy cập của ứng dụng.
+- Databases or database clusters.
+- Volumes and snapshots.
+- Secrets, users, roles, and credentials.
+- Network policies, firewall rules, or endpoints.
+- Backup schedules and monitoring registrations.
+- Bindings or application access permissions.
 
-Cleanup nên được chia thành các bước có định danh ổn định. Ví dụ:
+Cleanup should be split into steps with stable identifiers. Example:
 
-| Bước | Tác vụ | Điều kiện hoàn tất |
+| Step | Task | Completion condition |
 |---|---|---|
-| 1 | Ngăn instance nhận operation mới | Instance được đánh dấu đang deprovision |
-| 2 | Thu hồi binding/credential theo chính sách | Binding không còn quyền truy cập |
-| 3 | Xóa workload hoặc database resource | Backend xác nhận tài nguyên không còn |
-| 4 | Xóa volume/snapshot/network phụ thuộc nếu thuộc quyền sở hữu instance | Tài nguyên phụ thuộc đã được xử lý |
-| 5 | Xóa hoặc thu hồi secret | Không còn credential có hiệu lực |
-| 6 | Giải phóng quota/reservation | Usage được cập nhật đúng một lần |
-| 7 | Ghi tombstone và hoàn tất operation | State store ghi nhận DEPROVISIONED |
+| 1 | Prevent instance from receiving new operations | Instance marked as deprovisioning |
+| 2 | Revoke bindings/credentials per policy | Bindings no longer hold access permissions |
+| 3 | Delete workload or database resource | Backend confirms resource is gone |
+| 4 | Delete dependent volumes/snapshots/networks if owned by instance | Dependent resources handled |
+| 5 | Delete or revoke secrets | No valid credentials remain |
+| 6 | Release quota/reservation | Usage updated exactly once |
+| 7 | Write tombstone and complete operation | State store records DEPROVISIONED |
 
-Thứ tự thực tế phụ thuộc loại dịch vụ. Một số tài nguyên cần giữ snapshot trước khi xóa; một số credential phải bị thu hồi sớm để chặn truy cập trong lúc cleanup. Broker cần định nghĩa thứ tự theo dependency graph và chính sách lưu giữ dữ liệu.
+Actual ordering depends on the service type. Some resources require keeping snapshots before deletion; some credentials must be revoked early to block access during cleanup. The broker must define order according to the dependency graph and data retention policy.
 
-Mỗi bước phải an toàn khi chạy lại. Nếu xóa secret lần đầu thành công nhưng worker timeout trước khi ghi checkpoint, lần thử sau cần coi “secret đã không còn” là kết quả đạt được. Không coi resource not found từ backend là lỗi nghiêm trọng nếu mục tiêu của bước là bảo đảm resource không tồn tại và broker xác minh đúng resource reference.
+Every step must be safe to re-run. If deleting a secret succeeded the first time but the worker timed out before saving the checkpoint, the next attempt must treat "secret already absent" as an achieved result. Do not treat a resource-not-found response from the backend as a fatal error when the step's goal is ensuring the resource does not exist and the broker verified the right resource reference.
 
-Không xóa tài nguyên chỉ dựa vào tên do client cung cấp. Dùng resource ID hoặc metadata ownership do broker tạo, ví dụ instance ID, broker ID và operation ID. Điều này tránh xóa nhầm tài nguyên dùng chung hoặc tài nguyên của instance khác có tên tương tự.
+Do not delete resources solely by a client-supplied name. Use resource IDs or broker-created ownership metadata such as instance ID, broker ID, and operation ID. This avoids accidentally deleting shared resources or another instance's resource with a similar name.
 
-## 8. Xử lý lỗi một phần và reconcile
+## 8. Handling partial failures and reconciliation
 
-Deprovision hiếm khi là một lệnh xóa đơn giản. Có thể database đã bị xóa nhưng volume vẫn còn; secret đã thu hồi nhưng network rule chưa xóa; backend trả timeout dù thao tác đã thành công.
+Deprovisioning is rarely a single delete command. A database may be deleted while a volume remains; secrets may be revoked while network rules remain; the backend may time out even though the operation succeeded.
 
-Broker nên lưu checkpoint cho từng nhóm tài nguyên hoặc bước cleanup:
+The broker should save checkpoints per resource group or cleanup step:
 
     {
       "instanceId": "instance-123",
@@ -219,31 +219,31 @@ Broker nên lưu checkpoint cho từng nhóm tài nguyên hoặc bước cleanup
       }
     }
 
-Đây là dữ liệu minh họa. State store thật nên dùng cấu trúc có kiểu và kiểm soát version. Khi worker chạy lại, nó chỉ tiếp tục bước chưa hoàn tất hoặc đối chiếu lại những bước có kết quả không chắc chắn.
+This is illustrative data. A real state store should use typed structures and version control. When a worker reruns, it resumes only incomplete steps or reconciles steps with uncertain outcomes.
 
-Reconcile cần phân biệt:
+Reconciliation must distinguish:
 
-- Backend xác nhận resource tồn tại: tiếp tục xóa.
-- Backend xác nhận resource không tồn tại: đánh dấu bước cleanup thành công.
-- Backend không truy cập được: giữ trạng thái retryable, không kết luận đã xóa.
-- Backend trả lỗi quyền: dừng retry tự động nếu credential hoặc policy cần sửa.
-- Backend trả lỗi xung đột: đọc lại trạng thái và xác định có thể tiếp tục hay cần can thiệp.
+- Backend confirms resource exists: continue deleting.
+- Backend confirms resource does not exist: mark cleanup step succeeded.
+- Backend unreachable: keep retryable state, do not conclude deleted.
+- Backend returns permission error: stop automatic retries if credentials or policies require fixing.
+- Backend returns conflict error: re-read state and determine whether to continue or intervene.
 
-Không đánh dấu instance DEPROVISIONED chỉ vì database broker đã xóa bản ghi chính. Trạng thái hoàn tất cần dựa trên chính sách cleanup và bằng chứng rằng các tài nguyên thuộc phạm vi thu hồi đã được xử lý.
+Do not mark the instance DEPROVISIONED merely because the broker database deleted the primary record. Completion state must rely on the cleanup policy and evidence that all resources within reclamation scope have been handled.
 
-## 9. Idempotency ở infrastructure adapter
+## 9. Idempotency in the infrastructure adapter
 
-Application service có thể bảo đảm một operation đang hoạt động cho mỗi instance, nhưng adapter cũng cần chịu được retry. Một số kỹ thuật:
+The application service can guarantee one active operation per instance, yet the adapter must also tolerate retries. Key techniques:
 
-- Dùng resource ID ổn định để gọi delete; tránh tạo resource name mới mỗi lần thử.
-- Trước khi xóa, tra cứu resource theo ownership metadata của broker.
-- Coi phản hồi “not found” là thành công nếu xác định đúng resource đích và mục tiêu là bảo đảm resource không còn.
-- Gửi idempotency key hoặc operation ID đến backend nếu API hỗ trợ.
-- Lưu checkpoint sau từng bước có tác dụng phụ.
-- Không retry vô hạn lỗi authorization, validation hoặc resource conflict không thể tự khắc phục.
-- Dùng backoff và jitter cho lỗi tạm thời như rate limit hoặc service unavailable.
+- Use stable resource IDs when calling delete; avoid generating new resource names per attempt.
+- Before deleting, look up the resource via broker ownership metadata.
+- Treat a "not found" response as success once the target resource is verified and the goal is ensuring its absence.
+- Send an idempotency key or operation ID to the backend if the API supports it.
+- Save checkpoints after every side-effecting step.
+- Do not retry authorization, validation, or unrecoverable resource conflict errors indefinitely.
+- Use backoff and jitter for transient errors such as rate limits or service unavailable.
 
-Ví dụ adapter giả định:
+Hypothetical adapter example:
 
     public Mono<CleanupResult> deleteDatabase(
             String resourceId,
@@ -257,108 +257,108 @@ Ví dụ adapter giả định:
                                 .thenReturn(CleanupResult.alreadyAbsent()));
     }
 
-Adapter chỉ được coi not found là thành công sau khi xác minh resource ID thuộc instance đang xử lý. Nếu resource ID sai hoặc không thể xác minh quyền sở hữu, không được bỏ qua lỗi vì có nguy cơ xóa nhầm hoặc che giấu lỗi ánh xạ.
+The adapter may treat not found as success only after verifying that the resource ID belongs to the instance being processed. If the resource ID is wrong or ownership cannot be verified, never swallow the error since it risks mis-deletion or masking mapping bugs.
 
-## 10. Phản hồi đồng bộ và bất đồng bộ
+## 10. Synchronous and asynchronous responses
 
-Nếu cleanup hoàn tất trong request và broker đã cập nhật state, có thể trả 200 OK. Nếu cleanup kéo dài và nền tảng gửi accepts_incomplete=true, broker có thể lưu operation và trả 202 Accepted kèm operation key theo hợp đồng OSB.
+If cleanup completes within the request and the broker has updated state, it can return 200 OK. If cleanup takes time and the platform sends `accepts_incomplete=true`, the broker can persist the operation and return 202 Accepted with an operation key per the OSB contract.
 
-Nếu nền tảng không chấp nhận thao tác bất đồng bộ, broker không nên trả 202. Khi không thể hoàn tất trong chế độ đồng bộ, hãy trả lỗi phù hợp với quy tắc OSB/framework cho trường hợp thao tác cần async nhưng request không cho phép; không tự tạo response thành công giả.
+If the platform does not accept asynchronous operations, the broker must not return 202. When unable to complete synchronously, return the appropriate error per OSB/framework rules for operations requiring async when the request disallows it; never fabricate a fake success response.
 
-Một luồng async:
+An async flow:
 
     Platform -> Broker: DELETE service instance
-    Broker -> State store: Ghi DEPROVISIONING + operation
+    Broker -> State store: Persist DEPROVISIONING + operation
     Broker -> Platform: 202 Accepted + operation key
-    Worker -> Infrastructure: Thu hồi từng tài nguyên
-    Infrastructure -> Worker: Kết quả từng bước
-    Worker -> State store: Cập nhật checkpoint và operation
+    Worker -> Infrastructure: Reclaim resources one by one
+    Infrastructure -> Worker: Per-step results
+    Worker -> State store: Update checkpoint and operation
     Platform -> Broker: GET last_operation
-    Broker -> Platform: IN_PROGRESS hoặc SUCCEEDED
-    Worker -> State store: Ghi DEPROVISIONED + tombstone
+    Broker -> Platform: IN_PROGRESS or SUCCEEDED
+    Worker -> State store: Persist DEPROVISIONED + tombstone
 
-Khi operation thành công, endpoint last operation trả trạng thái hoàn tất theo OSB. Request DELETE lặp sau đó có thể nhận 410 Gone. Không dùng response 202 cho một operation không có worker/reconciler chịu trách nhiệm tiếp tục.
+When the operation succeeds, the last operation endpoint returns the completed state per OSB. Subsequent duplicate DELETE requests can receive 410 Gone. Do not return 202 for an operation that lacks a worker/reconciler responsible for continuing it.
 
-## 11. Giải phóng quota và cập nhật trạng thái đúng một lần
+## 11. Releasing quota and updating state exactly once
 
-Deprovision thường giải phóng quota hoặc reservation mà instance đang chiếm dụng. Nếu request lặp khiến broker trừ usage nhiều lần, quota của tenant có thể bị sai. Cần gắn việc giải phóng với operation hoặc một transition trạng thái có tính nguyên tử.
+Deprovision typically releases quotas or reservations held by the instance. If duplicate requests cause the broker to subtract usage multiple times, tenant quotas become inaccurate. Tie quota release to the operation or an atomic state transition.
 
-Một cách thực hiện:
+One way to implement this:
 
-1. Khi instance chuyển sang DEPROVISIONING, đánh dấu quota allocation đang chờ giải phóng.
-2. Chỉ sau khi cleanup đạt điều kiện hoàn tất, chuyển allocation sang RELEASED.
-3. Dùng unique key theo instance/allocation để thao tác release có thể chạy lặp mà không trừ usage lần thứ hai.
-4. Cập nhật instance, operation, allocation và tombstone trong transaction phù hợp.
-5. Nếu quota service độc lập, dùng outbox/inbox hoặc idempotency key để đồng bộ eventual consistency.
+1. When the instance moves to DEPROVISIONING, mark the quota allocation as pending release.
+2. Only after cleanup satisfies completion criteria, transition the allocation to RELEASED.
+3. Use a unique key per instance/allocation so the release step can re-run without subtracting usage a second time.
+4. Update instance, operation, allocation, and tombstone in an appropriate transaction.
+5. If the quota service is separate, use outbox/inbox or idempotency keys to synchronize eventual consistency.
 
-Không giải phóng quota ngay khi bắt đầu DELETE nếu backend có thể thất bại và instance vẫn còn tài nguyên. Nếu sản phẩm cần giữ quota trong lúc cleanup, state phải thể hiện rõ reservation đang được giải phóng. Sau khi xác nhận resource không còn, broker mới chốt usage về trạng thái đã giải phóng.
+Do not release quota immediately when starting DELETE if the backend might fail and the instance still holds resources. If the product needs to hold quota during cleanup, state must clearly show the reservation is being released. Only after confirming resources are gone does the broker finalize usage to released.
 
-## 12. Giữ tombstone và chính sách lưu trữ
+## 12. Retaining tombstones and retention policy
 
-Tombstone là dấu vết tối thiểu cho biết một instance đã được thu hồi. Nó hỗ trợ xử lý request lặp, điều tra sự cố và tránh tạo lại operation không cần thiết.
+A tombstone is a minimal trace indicating an instance has been reclaimed. It supports handling duplicate requests, investigating incidents, and avoiding unnecessary recreation of operations.
 
-Một tombstone có thể chứa:
+A tombstone can contain:
 
-- Instance ID và service ID.
-- Tenant scope hoặc khóa tham chiếu đã được bảo vệ.
-- Operation ID cuối cùng.
-- Thời điểm deprovision hoàn tất.
-- Kết quả cleanup và phiên bản trạng thái.
+- Instance ID and service ID.
+- Tenant scope or protected reference key.
+- Last operation ID.
+- Deprovision completion timestamp.
+- Cleanup outcome and state version.
 
-Không lưu password, token, private key hoặc toàn bộ parameters vào tombstone. Thời gian lưu tombstone cần cân bằng giữa khả năng nhận diện request lặp, yêu cầu kiểm toán và chính sách lưu trữ dữ liệu. Khi tombstone hết hạn, broker vẫn cần có cách xử lý an toàn nếu một DELETE cũ xuất hiện; không được suy ra resource ID backend chỉ từ instance ID tùy ý.
+Never store passwords, tokens, private keys, or full parameters in a tombstone. Tombstone retention duration should balance recognizing duplicate requests, audit requirements, and data retention policies. When a tombstone expires, the broker still needs safe handling if a stale DELETE arrives; never derive backend resource IDs solely from an arbitrary instance ID.
 
-Nếu instance ID có thể được tái sử dụng, cần có generation hoặc internal resource identity để tombstone cũ không ảnh hưởng đến instance mới. Thực tế thường đơn giản hơn nếu instance ID được coi là duy nhất và không tái sử dụng trong suốt vòng đời hệ thống.
+If instance IDs can be reused, a generation or internal resource identity is required so an old tombstone does not affect a new instance. In practice, it is usually simpler if instance IDs are treated as unique and never reused across the system's lifetime.
 
-## 13. Tích hợp với Spring Cloud Open Service Broker
+## 13. Integration with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp extension point cho deprovision trong service xử lý vòng đời instance, thường là ServiceInstanceService. Handler nhận request model của framework, chuyển thành command và trả kết quả theo kiểu response mà phiên bản thư viện yêu cầu.
+Spring Cloud Open Service Broker provides an extension point for deprovisioning in the instance lifecycle service, typically `ServiceInstanceService`. The handler receives the framework's request model, translates it into a command, and returns a result matching the response type required by the library version.
 
-Application service nên chịu trách nhiệm:
+The application service should be responsible for:
 
-- Xác minh caller và quyền trên instance.
-- Đối chiếu service ID, plan ID và tenant với bản ghi đã lưu.
-- Phát hiện instance đã deprovision hoặc operation đang chạy.
-- Tạo hoặc tìm operation idempotent.
-- Điều phối cleanup và reconcile.
-- Cập nhật state, quota allocation và tombstone.
-- Chọn kết quả nghiệp vụ để OSB adapter ánh xạ thành 200, 202 hoặc 410 theo hợp đồng.
+- Authenticating the caller and checking permissions on the instance.
+- Cross-checking service ID, plan ID, and tenant against stored records.
+- Detecting already-deprovisioned instances or running operations.
+- Creating or locating idempotent operations.
+- Coordinating cleanup and reconciliation.
+- Updating state, quota allocations, and tombstones.
+- Selecting the business outcome so the OSB adapter maps it to 200, 202, or 410 per contract.
 
-Không đặt toàn bộ logic cleanup trong controller hoặc trực tiếp trong method handler. Cách đó khiến retry, worker và thao tác vận hành khó dùng chung logic. Cũng không để infrastructure adapter tự tạo HTTP response OSB; adapter chỉ trả kết quả kỹ thuật đã chuẩn hóa.
+Do not put all cleanup logic in the controller or directly inside the handler method. Doing so makes sharing logic across retries, workers, and operational tasks difficult. Nor should infrastructure adapters craft OSB HTTP responses directly; adapters should only return standardized technical results.
 
-## 14. Kiểm thử deprovision lặp và phản hồi
+## 14. Testing repeated deprovision and responses
 
-Các test cần bao phủ cả kết quả giao thức và trạng thái backend:
+Tests must cover both protocol responses and backend states:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| DELETE instance active, cleanup hoàn tất đồng bộ | Trả 200 và state chuyển DEPROVISIONED |
-| DELETE instance active, cleanup cần async và request cho phép | Trả 202, operation được lưu bền vững |
-| DELETE lặp trong khi operation đang chạy | Không tạo operation cleanup song song |
-| DELETE sau khi instance đã deprovision | Trả 410 Gone theo semantics OSB |
-| Backend đã xóa resource nhưng worker timeout | Retry/reconcile xác nhận resource vắng mặt và tiếp tục |
-| Repository timeout | Không kết luận instance đã bị xóa |
-| Backend API unavailable | Operation được giữ để retry hoặc trả lỗi tạm thời phù hợp |
-| Một bước cleanup thành công, bước tiếp theo thất bại | Checkpoint giữ kết quả; retry không lặp tác dụng phụ nguy hiểm |
-| Quota release được gửi hai lần | Usage chỉ được giải phóng một lần về mặt hiệu lực |
-| Hai DELETE đồng thời | Chỉ một operation deprovision hoạt động cho instance |
-| Instance ID thuộc tenant khác | Không tiết lộ thông tin và không xóa tài nguyên |
-| Tombstone đã tồn tại | Request lặp được nhận diện mà không gọi backend delete mới |
+| DELETE active instance, cleanup completes synchronously | Returns 200 and state moves to DEPROVISIONED |
+| DELETE active instance, cleanup needs async and request allows | Returns 202, operation persisted durably |
+| Repeated DELETE while operation is running | Does not create parallel cleanup operation |
+| DELETE after instance already deprovisioned | Returns 410 Gone per OSB semantics |
+| Backend deleted resource but worker timed out | Retry/reconcile confirms resource absent and proceeds |
+| Repository timeout | Does not conclude instance was deleted |
+| Backend API unavailable | Operation kept for retry or returns appropriate transient error |
+| One cleanup step succeeds, next fails | Checkpoint keeps outcome; retry avoids dangerous side-effect repetition |
+| Quota release sent twice | Usage effectively released only once |
+| Two concurrent DELETEs | Only one active deprovision operation for the instance |
+| Instance ID belongs to another tenant | Does not leak info and does not delete resources |
+| Tombstone already exists | Duplicate request recognized without issuing new backend delete |
 
-Nên dùng integration test với repository thật hoặc database test để kiểm tra unique constraint, optimistic locking và transaction. Adapter test cần mô phỏng cả phản hồi delete thành công, not found, timeout sau khi backend đã xóa và lỗi quyền. Contract test xác nhận response HTTP và body operation key đúng phiên bản OSB.
+Use integration tests with a real repository or test database to verify unique constraints, optimistic locking, and transactions. Adapter tests should simulate successful deletes, not found, timeouts after backend deletion, and permission errors. Contract tests verify HTTP responses and operation key bodies match the OSB version.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- Trả 404 hoặc 500 cho mọi lần DELETE lặp dù instance đã được thu hồi.
-- Trả 200 ngay khi mới ghi nhận yêu cầu, trong khi cleanup chưa hoàn tất.
-- Trả 202 nhưng không lưu operation bền vững.
-- Tạo một operation mới cho mỗi request lặp.
-- Coi database timeout hoặc backend unavailable là bằng chứng instance không tồn tại.
-- Xóa bản ghi broker trước khi có đủ thông tin để thu hồi resource backend.
-- Coi mọi lỗi not found từ adapter là thành công mà không xác minh ownership.
-- Giải phóng quota nhiều lần hoặc quá sớm.
-- Không giữ tombstone nên không phân biệt được instance đã xóa với ID chưa từng tồn tại.
-- Cho phép hai worker xóa cùng tài nguyên mà không có khóa hoặc checkpoint.
+- Returning 404 or 500 for every duplicate DELETE even after the instance has been reclaimed.
+- Returning 200 immediately upon recording the request while cleanup is still unfinished.
+- Returning 202 without durably persisting the operation.
+- Creating a new operation for every duplicate request.
+- Treating a database timeout or backend unavailability as proof the instance does not exist.
+- Deleting broker records before retaining enough info to reclaim backend resources.
+- Treating every not-found error from an adapter as success without verifying ownership.
+- Releasing quota multiple times or prematurely.
+- Failing to keep tombstones, making deleted instances indistinguishable from never-seen IDs.
+- Allowing two workers to delete the same resource without locks or checkpoints.
 
-## Kết luận
+## Conclusion
 
-Thu hồi lặp lại là tình huống bình thường trong hệ thống phân tán vì request và response có thể bị mất, timeout hoặc được retry. Service broker cần làm cho deprovision idempotent từ application service đến từng infrastructure adapter: nhận diện operation đang chạy, xác minh tài nguyên thực tế, coi resource đã vắng mặt là trạng thái đạt được khi ownership được xác nhận và giải phóng quota đúng một lần. Với OSB, 200 biểu thị cleanup đồng bộ đã hoàn tất, 202 biểu thị operation bất đồng bộ đã được lưu và tiếp nhận, còn 410 Gone cho biết instance đã không còn và nền tảng có thể kết thúc việc thu hồi. State machine, checkpoint, tombstone và reconcile giúp broker duy trì trạng thái nhất quán ngay cả khi nhiều request DELETE đến cùng lúc hoặc worker gặp lỗi giữa chừng.
+Repeated deprovisioning is normal in distributed systems because requests and responses can be lost, time out, or be retried. A service broker must make deprovision idempotent from the application service down to every infrastructure adapter: recognize running operations, verify actual resources, treat an absent resource as an achieved state once ownership is verified, and release quota exactly once. In OSB, 200 indicates completed synchronous cleanup, 202 indicates a persisted and accepted asynchronous operation, and 410 Gone informs the platform that the instance is gone and reclamation can conclude. State machines, checkpoints, tombstones, and reconciliation help the broker maintain consistent state even when multiple DELETE requests arrive simultaneously or workers fail mid-way.

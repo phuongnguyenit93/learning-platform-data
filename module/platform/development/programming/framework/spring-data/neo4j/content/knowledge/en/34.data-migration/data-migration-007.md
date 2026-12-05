@@ -1,51 +1,51 @@
-# Nhập dữ liệu lặp an toàn bằng MERGE kết hợp constraint
+# Safe Re-Runnable Data Imports with MERGE and Constraints
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một job nhập dữ liệu có thể bị chạy lại vì timeout, lỗi mạng, worker khởi động lại hoặc người vận hành cần nạp lại một file. Nếu mỗi lần chạy đều dùng `CREATE`, cùng một dòng nguồn có thể sinh thêm node và relationship trùng lặp. Điều này làm sai số liệu, tăng chi phí lưu trữ và khiến truy vấn graph trả về kết quả không mong muốn.
+A data import job can be re-run due to timeouts, network errors, worker restarts, or an operator needing to reload a file. If every run uses `CREATE`, the same source row can spawn duplicate nodes and relationships. This skews counts, increases storage costs, and causes graph queries to return unintended results.
 
-Trong Neo4j, `MERGE` là nền tảng để tìm hoặc tạo một pattern. Tuy nhiên, muốn nhập lặp an toàn trong môi trường có nhiều transaction đồng thời, cần kết hợp `MERGE` với khóa định danh ổn định và uniqueness constraint. Đồng thời phải chuẩn hóa dữ liệu đầu vào, tách bước nhập node và relationship, cập nhật có kiểm soát, và thiết kế batch có thể chạy lại.
+In Neo4j, `MERGE` is the foundation for matching or creating a pattern. However, safe re-imports in an environment with concurrent transactions require combining `MERGE` with stable identity keys and uniqueness constraints. At the same time, you must normalize input data, separate node and relationship import steps, perform controlled updates, and design re-runnable batches.
 
-Bài học này trình bày cách xây dựng một quy trình import có thể chạy lại nhiều lần mà không tạo dữ liệu trùng, cách tích hợp Cypher vào Spring Data Neo4j (SDN), và cách kiểm thử tính idempotent của toàn bộ job.
+This lesson shows how to build an import workflow that can be re-run multiple times without creating duplicate data, how to integrate Cypher with Spring Data Neo4j (SDN), and how to test the idempotency of the entire job.
 
-## 1. Idempotent import là gì?
+## 1. What Is an Idempotent Import?
 
-Một thao tác import được xem là idempotent khi chạy lại cùng một dữ liệu nguồn không làm thay đổi kết quả graph đã đạt được sau lần chạy thành công đầu tiên. Nếu gọi `F_D` là thao tác import dữ liệu `D` lên graph, tính chất này có thể viết:
+An import operation is considered idempotent when re-running the same source data does not alter the graph state already achieved after the first successful run. If we denote `F_D` as the operation of importing data `D` onto a graph, this property can be expressed as:
 
 ```text
 F_D(F_D(G)) = F_D(G)
 ```
 
-Ví dụ, file có một khách hàng với khóa `ERP_A + C-100`. Sau lần đầu, graph có một node Customer tương ứng. Khi chạy lại cùng file, job phải khớp node đó và cập nhật có kiểm soát; nó không tạo node thứ hai.
+For example, a file contains a customer with key `ERP_A + C-100`. After the first run, the graph has one corresponding Customer node. When the same file is run again, the job must match that node and perform controlled updates; it must not create a second node.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Idempotency | Chạy lại cùng yêu cầu không tạo thêm hiệu ứng ngoài ý muốn |
-| Upsert | Tìm bản ghi đã có để cập nhật, hoặc tạo mới nếu chưa có |
-| Uniqueness constraint | Database từ chối dữ liệu vi phạm quy tắc duy nhất |
+| Idempotency | Re-running the same request produces no unintended additional effects |
+| Upsert | Match an existing record to update, or create a new one if absent |
+| Uniqueness constraint | Database rejects data violating a uniqueness rule |
 
-`MERGE` thường được dùng để triển khai upsert. Constraint bảo vệ khóa định danh khi có nhiều luồng ghi. Cả hai cùng hỗ trợ idempotency, nhưng không tự làm cho mọi câu lệnh trong job trở nên idempotent.
+`MERGE` is commonly used to implement upserts. Constraints protect identity keys across concurrent writers. Both support idempotency, though neither makes every statement in a job idempotent on its own.
 
-Ví dụ, `SET c.lastImportedAt = datetime()` làm thay đổi node ở mỗi lần chạy lại. `SET c.importCount = c.importCount + 1` cũng tạo hiệu ứng lặp. Nếu cần cùng đầu vào cho ra cùng trạng thái, hãy chỉ cập nhật property theo dữ liệu nguồn hoặc chỉ đặt metadata tạo mới bằng `ON CREATE`.
+For example, `SET c.lastImportedAt = datetime()` mutates the node on every re-run. `SET c.importCount = c.importCount + 1` also introduces a cumulative side effect. If identical inputs must produce the exact same state, update properties solely from source data or set creation metadata only inside `ON CREATE`.
 
-## 2. Chọn khóa định danh ổn định trước khi nhập
+## 2. Choosing Stable Identity Keys Before Importing
 
-Mỗi loại node cần một khóa cho phép xác định cùng một thực thể qua các lần import. Khóa này thường là business key từ hệ thống nguồn.
+Each node type needs a key that identifies the same entity across import runs. This key is typically a business key from the source system.
 
-Ví dụ:
+Examples:
 
-| Node | Khóa định danh |
+| Node | Identity Key |
 |---|---|
 | Customer | `sourceSystem + externalId` |
 | Product | `supplierId + productCode` |
 | Order | `sourceSystem + externalOrderId` |
 | Account | `tenantId + accountNumber` |
 
-Không nên dùng tên hiển thị, địa chỉ hoặc trạng thái làm khóa nếu các thuộc tính đó có thể thay đổi. Cũng không nên đưa toàn bộ property của node vào pattern `MERGE`: một thay đổi nhỏ ở property mô tả có thể khiến pattern không còn khớp node cũ.
+Do not use display names, addresses, or statuses as keys if those attributes can change. Nor should you put all node properties into the `MERGE` pattern: a minor change in a descriptive property would stop the pattern from matching the existing node.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -67,21 +67,21 @@ public class Customer {
 
     private long sourceVersion;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `id` là định danh persistence do SDN quản lý.
-- `sourceSystem + externalId` là khóa nghiệp vụ của dữ liệu nhập.
-- `sourceVersion` là phiên bản hoặc số thứ tự cập nhật từ hệ thống nguồn.
+- `id` is the persistence identifier managed by SDN.
+- `sourceSystem + externalId` is the business key for the imported data.
+- `sourceVersion` is the update version or sequence number from the source system.
 
-Nếu hệ thống nguồn không cung cấp version, có thể dùng timestamp cập nhật đáng tin cậy hoặc quy tắc ưu tiên nguồn. Không dùng thời gian nhận message ở worker làm version nếu các worker có thể xử lý sai thứ tự.
+If the source system does not provide a version, you can use a reliable update timestamp or a source precedence rule. Do not use the worker's message reception time as a version if workers can process messages out of order.
 
-## 3. Tạo uniqueness constraint trước khi import
+## 3. Creating Uniqueness Constraints Before Importing
 
-Tạo composite uniqueness constraint trên đúng khóa nghiệp vụ:
+Create a composite uniqueness constraint on the exact business key:
 
 ```cypher
 CREATE CONSTRAINT customer_source_external_unique IF NOT EXISTS
@@ -89,9 +89,9 @@ FOR (c:Customer)
 REQUIRE (c.sourceSystem, c.externalId) IS UNIQUE;
 ```
 
-Constraint bảo đảm hai node mang label `Customer` không thể có cùng tổ hợp `sourceSystem + externalId` khi cả hai property hiện diện. Constraint cũng tạo backing index để Neo4j tra cứu khóa hiệu quả hơn khi chạy `MERGE`.
+The constraint ensures two nodes with the `Customer` label cannot share the same `sourceSystem + externalId` combination when both properties are present. The constraint also creates a backing index so Neo4j can look up keys efficiently during `MERGE`.
 
-Nếu mọi Customer bắt buộc phải có cả hai property, có thể dùng node key constraint khi edition và phiên bản Neo4j hỗ trợ:
+If every Customer must carry both properties, you can use a node key constraint when your Neo4j edition and version support it:
 
 ```cypher
 CREATE CONSTRAINT customer_business_key IF NOT EXISTS
@@ -99,32 +99,32 @@ FOR (c:Customer)
 REQUIRE (c.sourceSystem, c.externalId) IS NODE KEY;
 ```
 
-Node key constraint bảo đảm cả sự tồn tại và uniqueness của các property trong tổ hợp. Tính năng này phụ thuộc edition; nếu không khả dụng, hãy kết hợp uniqueness constraint với validation ở mọi luồng ghi.
+A node key constraint enforces both existence and uniqueness of the properties in the combination. This feature is edition-dependent; if unavailable, combine a uniqueness constraint with validation across all write paths.
 
-Kiểm tra constraint sau khi triển khai:
+Verify constraints after deployment:
 
 ```cypher
 SHOW CONSTRAINTS;
 ```
 
-Không đợi đến lúc import mới tạo constraint. Nếu graph đã có dữ liệu, hãy kiểm tra và xử lý duplicate trước khi tạo constraint. Dùng migration có version để quản lý schema, thay vì để từng job tự ý tạo hoặc xóa constraint khi chạy.
+Do not wait until import time to create constraints. If the graph already contains data, check for and clean duplicates before creating constraints. Use versioned migrations to manage schema instead of letting individual jobs arbitrarily create or drop constraints at runtime.
 
-### Vì sao constraint cần thiết dù đã dùng MERGE?
+### Why Are Constraints Needed Even When Using MERGE?
 
-`MERGE` tìm pattern rồi tạo nếu chưa có. Khi các transaction chạy tuần tự, cùng một pattern thường được khớp ở lần chạy tiếp theo. Nhưng nếu hai transaction đồng thời cùng tìm một khóa chưa tồn tại, `MERGE` riêng lẻ không bảo đảm node duy nhất.
+`MERGE` searches for a pattern and creates it if absent. When transactions run sequentially, the same pattern usually matches on subsequent runs. However, if two concurrent transactions look up a non-existent key at the same time, `MERGE` alone does not guarantee a single node.
 
-Constraint là hàng rào ở database: nó bảo vệ identity kể cả khi có nhiều request, import worker hoặc ứng dụng khác cùng ghi. Vì vậy, quy tắc thực hành là tạo constraint trước, sau đó mới nhập dữ liệu bằng `MERGE`.
+A constraint is the database-level guardrail: it protects identity even across concurrent requests, import workers, or other applications writing simultaneously. Therefore, the practical rule is to create constraints first, then import data using `MERGE`.
 
-## 4. Chuẩn hóa và kiểm tra dữ liệu nguồn
+## 4. Normalizing and Validating Source Data
 
-`MERGE` so khớp theo giá trị và kiểu dữ liệu thực tế. Các giá trị sau có thể không được xem là cùng một khóa:
+`MERGE` matches by actual value and data type. The following values may not be treated as the same key:
 
-- `"C-100"` và `"C-100 "` (có khoảng trắng cuối).
-- `"erp_a"` và `"ERP_A"` nếu quy tắc khóa phân biệt casing.
-- Chuỗi `"00125"` và số nguyên `125`.
-- Unicode có cách biểu diễn khác nhau dù nhìn giống nhau.
+- `"C-100"` and `"C-100 "` (trailing whitespace).
+- `"erp_a"` and `"ERP_A"` if key rules are case-sensitive.
+- String `"00125"` and integer `125`.
+- Unicode strings with different representations despite looking identical.
 
-Hãy chuẩn hóa trước khi tạo pattern:
+Normalize before building patterns:
 
 ```java
 import java.util.Locale;
@@ -139,19 +139,19 @@ public String normalizeExternalId(String raw) {
 }
 ```
 
-Đây là ví dụ cho mã được quy định không phân biệt hoa thường. Không chuyển mọi khóa sang chữ hoa một cách máy móc; dùng đúng quy tắc của hệ thống nguồn. Nếu số 0 ở đầu có ý nghĩa, giữ mã dưới dạng chuỗi và không ép sang số.
+This is an example for codes defined as case-insensitive. Do not convert every key to uppercase mechanically; follow the exact rules of the source system. If leading zeros are significant, keep the code as a string and do not coerce it to a number.
 
-Kiểm tra các trường định danh bắt buộc trước khi chạy Cypher. `MERGE` không chấp nhận property null trong pattern. Với composite key, nếu thiếu một thành phần thì không được tự ý thay bằng chuỗi rỗng hoặc một giá trị giả, vì các bản ghi khác nhau có thể bị gộp thành cùng identity.
+Validate mandatory identity fields before running Cypher. `MERGE` does not allow null properties inside the pattern. For composite keys, if one component is missing, do not substitute an empty string or placeholder value, because distinct records could collapse into the same identity.
 
-Nên tách dữ liệu đầu vào thành ba nhóm:
+Split input data into three groups:
 
-1. Hợp lệ và có thể nhập.
-2. Trùng khóa trong cùng file, cần khử trùng hoặc xác định quy tắc ưu tiên.
-3. Không hợp lệ, cần ghi nhận để sửa hoặc đưa vào vùng cách ly.
+1. Valid and ready to import.
+2. Duplicate keys within the same file, requiring deduplication or a precedence rule.
+3. Invalid, requiring logging for correction or routing to quarantine.
 
-## 5. MERGE node theo khóa, cập nhật property bên ngoài pattern
+## 5. MERGE Nodes by Key, Update Properties Outside the Pattern
 
-Ví dụ import Customer:
+Example Customer import:
 
 ```cypher
 MERGE (c:Customer {
@@ -168,15 +168,15 @@ SET
 RETURN c;
 ```
 
-Pattern `MERGE` chỉ chứa các property định danh. Các property mô tả được cập nhật ở `ON CREATE` hoặc `SET`.
+The `MERGE` pattern contains only the identity properties. Descriptive properties are updated in `ON CREATE` or `SET`.
 
-Tuy nhiên, query trên vẫn ghi đè `name` theo mỗi lần chạy. Nếu dữ liệu nguồn có thể đến sai thứ tự, một bản ghi cũ được import sau có thể ghi đè dữ liệu mới. Để tránh việc này, dùng version hoặc timestamp có thứ tự rõ ràng.
+However, the query above still overwrites `name` on every run. If source data can arrive out of order, an older record imported later can overwrite newer data. To prevent this, use a strictly ordered version or timestamp.
 
-### Chỉ áp dụng bản cập nhật mới hơn
+### Applying Only Newer Updates
 
-Ví dụ `sourceVersion` là số nguyên tăng dần ở hệ thống nguồn:
+Suppose `sourceVersion` is a monotonically increasing integer in the source system:
 
-Quy ước trong ví dụ là version không âm; giá trị `-1` được dùng làm mốc cho node cũ chưa có version.
+The convention in this example is non-negative versions; `-1` is used as a sentinel for legacy nodes lacking a version.
 
 ```cypher
 MERGE (c:Customer {
@@ -196,18 +196,18 @@ SET
 RETURN c;
 ```
 
-Cách hoạt động:
+How it works:
 
-- Node mới được tạo với version và dữ liệu của dòng nguồn.
-- Dòng có version lớn hơn cập nhật node hiện tại.
-- Dòng có version bằng hoặc nhỏ hơn không thay đổi node.
-- Chạy lại cùng một dòng không làm thay đổi trạng thái sau lần ghi đầu tiên.
+- New nodes are created with the source row's version and data.
+- Rows with a higher version update the existing node.
+- Rows with an equal or lower version leave the node unchanged.
+- Re-running the same row causes no state change after the first write.
 
-Nếu hai dòng cùng version nhưng có payload khác nhau, đó là xung đột dữ liệu nguồn. Hãy phát hiện và xử lý theo quy tắc nghiệp vụ thay vì để kết quả phụ thuộc thứ tự dòng.
+If two rows have the same version but different payloads, that is a source data conflict. Detect and resolve it via business rules rather than letting the outcome depend on row order.
 
-### Cập nhật một phần property bằng SET +=
+### Partial Property Updates Using SET +=
 
-Khi dữ liệu đầu vào là map và chỉ muốn cập nhật các key được cung cấp:
+When input data is a map and you only want to update supplied keys:
 
 ```cypher
 MATCH (c:Customer {
@@ -217,17 +217,17 @@ MATCH (c:Customer {
 SET c += $properties;
 ```
 
-`SET c += map` chỉ áp dụng các key trong map; property khác được giữ nguyên. Ngược lại, `SET c = map` thay thế toàn bộ property map và có thể xóa các property không có trong map. Với import tăng dần, `+=` thường an toàn hơn.
+`SET c += map` applies only the keys present in the map; other properties are preserved. By contrast, `SET c = map` replaces the entire property map and can remove properties missing from the map. For incremental imports, `+=` is usually safer.
 
-Không đưa các property định danh như `sourceSystem` và `externalId` vào map cập nhật nếu chúng không được phép thay đổi. Hãy tạo map từ danh sách field được phép ghi để tránh một payload ngoài ý muốn sửa khóa nghiệp vụ.
+Do not include identity properties such as `sourceSystem` and `externalId` in the update map if they must not change. Build the map from an allowlist of writable fields to prevent an unintended payload from altering business keys.
 
-Lưu ý: giá trị null trong map có thể xóa property tương ứng. Hãy xác định rõ null nghĩa là “xóa dữ liệu”, “không cập nhật” hay “dữ liệu nguồn không biết”. Nếu null nghĩa là không cập nhật, hãy loại key đó khỏi map trước khi bind hoặc xử lý bằng điều kiện Cypher rõ ràng.
+Note: null values in the map can delete the corresponding properties. Clearly define whether null means "delete value," "do not update," or "source unknown." If null means do not update, strip those keys from the map before binding or handle them with explicit Cypher conditions.
 
-## 6. Khử trùng các dòng nguồn trước khi ghi
+## 6. Deduplicating Source Rows Before Writing
 
-Ngay cả khi database có constraint, một file có thể chứa nhiều dòng cùng business key. Nếu các dòng đó có payload khác nhau, việc xử lý tuần tự có thể khiến dòng sau ghi đè dòng trước.
+Even when the database has constraints, a file may contain multiple rows sharing the same business key. If those rows have differing payloads, sequential processing can cause a later row to overwrite an earlier one.
 
-Trước khi import, kiểm tra duplicate trong nguồn. Với danh sách đã được bind vào Cypher:
+Before importing, check for duplicates in the source. For a list already bound in Cypher:
 
 ```cypher
 UNWIND $rows AS row
@@ -239,25 +239,25 @@ RETURN sourceSystem, externalId, occurrences
 ORDER BY occurrences DESC;
 ```
 
-Nếu có duplicate, chọn một trong các chính sách:
+If duplicates exist, choose one of these policies:
 
-- Khử trùng trước khi gửi vào database, giữ dòng có version mới nhất.
-- Từ chối cả nhóm khóa có xung đột và ghi vào báo cáo lỗi.
-- Nếu nhiều dòng đại diện cho các sự kiện khác nhau, mô hình hóa từng sự kiện thành node riêng có event ID thay vì gộp thành một Customer.
+- Deduplicate before sending to the database, keeping the row with the latest version.
+- Reject the entire conflicting key group and record it in an error report.
+- If multiple rows represent distinct events, model each event as a separate node with an event ID rather than merging into one Customer.
 
-Không dùng `DISTINCT` một cách tùy tiện để che duplicate. Hai dòng có cùng khóa nhưng dữ liệu khác nhau cần một quy tắc nghiệp vụ xác định dòng nào có quyền cập nhật.
+Do not carelessly use `DISTINCT` to mask duplicates. Two rows with the same key but different data require a business rule determining which row has authority to update.
 
-## 7. Nhập node trước, relationship sau
+## 7. Importing Nodes First, Relationships Second
 
-Với graph có Customer, Order và relationship `PLACED`, nên chia import thành các pha:
+For a graph with Customer, Order, and `PLACED` relationships, split the import into phases:
 
-1. Tạo hoặc cập nhật Customer.
-2. Tạo hoặc cập nhật Order.
-3. Sau khi hai loại node đã tồn tại, tạo relationship giữa chúng.
+1. Create or update Customers.
+2. Create or update Orders.
+3. After both node types exist, create relationships between them.
 
-Không gộp toàn bộ node và relationship vào một pattern `MERGE` dài nếu từng node có identity độc lập. Nếu một phần pattern không khớp, Cypher có thể cố tạo toàn bộ pattern và gây xung đột với node đã tồn tại hoặc tạo node ngoài ý muốn.
+Do not combine all nodes and relationships into one long `MERGE` pattern when each node has an independent identity. If part of the pattern fails to match, Cypher may attempt to create the entire pattern and conflict with existing nodes or create unintended nodes.
 
-### Import Customer và Order
+### Importing Customers and Orders
 
 ```cypher
 UNWIND $customers AS row
@@ -278,11 +278,11 @@ SET o.status = row.status,
     o.total = row.total;
 ```
 
-Mỗi loại node cần uniqueness constraint trên khóa riêng. Các câu lệnh này có thể chạy lại mà không tạo node mới cho cùng identity.
+Each node type needs a uniqueness constraint on its own key. These statements can be re-run without creating duplicate nodes for the same identity.
 
-## 8. MERGE relationship theo hai endpoint đã tồn tại
+## 8. MERGE Relationships Between Two Existing Endpoints
 
-Sau khi node được nhập, dùng `MATCH` để tìm hai endpoint rồi `MERGE` relationship:
+After nodes are imported, use `MATCH` to locate both endpoints and then `MERGE` the relationship:
 
 ```cypher
 MATCH (c:Customer {
@@ -298,9 +298,9 @@ ON CREATE SET r.createdAt = $createdAt
 SET r.channel = $channel;
 ```
 
-`MATCH` xác định rõ Customer và Order đã tồn tại. `MERGE` tạo relationship nếu chưa có, hoặc khớp cạnh đã có nếu pattern tương ứng tồn tại.
+`MATCH` explicitly confirms that Customer and Order already exist. `MERGE` creates the relationship if absent, or matches the existing edge if the corresponding pattern already exists.
 
-Nếu một cặp Customer và Order chỉ được có một relationship `PLACED`, pattern trên biểu đạt quy tắc đó. Nếu cùng hai endpoint có thể có nhiều sự kiện đặt hàng, hãy đưa định danh sự kiện ổn định vào relationship:
+If a Customer and Order pair may have at most one `PLACED` relationship, the pattern above expresses that rule. If the same two endpoints can have multiple ordering events, put a stable event identifier on the relationship:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})
@@ -310,15 +310,15 @@ ON CREATE SET r.createdAt = $createdAt
 SET r.channel = $channel;
 ```
 
-Nếu `eventId` phải duy nhất trên toàn bộ relationship `PLACED`, hãy dùng relationship uniqueness constraint khi phiên bản và edition Neo4j hỗ trợ, hoặc mô hình hóa sự kiện thành node có uniqueness constraint. Nếu không có ràng buộc phù hợp, bảo đảm uniqueness ở tầng import và kiểm thử mọi luồng ghi.
+If `eventId` must be unique across all `PLACED` relationships, use a relationship uniqueness constraint if supported by your Neo4j version and edition, or model the event as a node with a uniqueness constraint. If no suitable constraint is available, enforce uniqueness in the import layer and test all write paths.
 
-Neo4j có cơ chế khóa riêng cho `MERGE` relationship giữa hai endpoint đã được bind trước: khi pattern chưa tồn tại, database khóa các endpoint rồi kiểm tra lại để tránh hai transaction đồng thời tạo cùng relationship theo pattern đó. Đây là hành vi của mẫu relationship MERGE cụ thể; không thay thế constraint cho identity của node.
+Neo4j applies dedicated locking for `MERGE` of a relationship between two already-bound endpoints: when the pattern does not yet exist, the database locks the endpoints and re-checks to prevent two concurrent transactions from creating the same relationship for that pattern. This behavior is specific to that relationship `MERGE` pattern; it does not replace constraints for node identities.
 
-## 9. Kiểm tra endpoint bị thiếu trước khi nhập relationship
+## 9. Checking for Missing Endpoints Before Importing Relationships
 
-Một `MATCH` không tìm thấy endpoint sẽ làm dòng đó không đi tiếp đến `MERGE`. Vì vậy, relationship có thể bị bỏ qua mà query không báo lỗi theo cách người viết mong đợi.
+A `MATCH` that fails to find an endpoint stops that row from proceeding to `MERGE`. Consequently, relationships may be skipped without the query throwing an error in the way the author might expect.
 
-Trước khi tạo cạnh, kiểm tra các dòng có Customer hoặc Order chưa tồn tại:
+Before creating edges, check for rows whose Customer or Order does not yet exist:
 
 ```cypher
 UNWIND $rows AS row
@@ -336,21 +336,21 @@ RETURN row, c IS NULL AS missingCustomer,
        o IS NULL AS missingOrder;
 ```
 
-Quy trình import nên có báo cáo số lượng:
+The import workflow should produce a count report:
 
-- Số dòng nguồn đọc được.
-- Số dòng hợp lệ.
-- Số node tạo mới.
-- Số node khớp/cập nhật.
-- Số relationship tạo mới.
-- Số dòng bị bỏ qua do thiếu endpoint.
-- Số dòng lỗi hoặc xung đột khóa.
+- Source rows read.
+- Valid rows.
+- Nodes created.
+- Nodes matched/updated.
+- Relationships created.
+- Rows skipped due to missing endpoints.
+- Rows with errors or key conflicts.
 
-Nếu không có báo cáo này, job có thể kết thúc thành công về mặt kỹ thuật nhưng graph vẫn thiếu relationship.
+Without this report, a job might finish technically successfully while the graph is still missing relationships.
 
-## 10. Dùng LOAD CSV cho file nhỏ và vừa
+## 10. Using LOAD CSV for Small and Medium Files
 
-`LOAD CSV` là cơ chế tích hợp của Neo4j để đọc CSV từ đường dẫn local hoặc URL. Trước khi ghi, hãy chạy dry-run để xác nhận header, delimiter và kiểu dữ liệu:
+`LOAD CSV` is Neo4j's built-in mechanism for reading CSV from a local path or URL. Before writing, perform a dry run to verify headers, delimiters, and data types:
 
 ```cypher
 LOAD CSV WITH HEADERS
@@ -359,7 +359,7 @@ RETURN row
 LIMIT 5;
 ```
 
-Đếm số dòng:
+Count rows:
 
 ```cypher
 LOAD CSV WITH HEADERS
@@ -367,7 +367,7 @@ FROM 'file:///customers.csv' AS row
 RETURN count(row) AS totalRows;
 ```
 
-Neo4j đọc giá trị CSV dưới dạng chuỗi. Cần chuyển đổi có chủ đích các trường số, ngày giờ và boolean. Ví dụ:
+Neo4j reads CSV values as strings. Explicitly convert numeric, date/time, and boolean fields. Example:
 
 ```cypher
 LOAD CSV WITH HEADERS
@@ -378,7 +378,7 @@ RETURN row.externalId AS externalId,
 LIMIT 10;
 ```
 
-Dùng `linenumber()` để tìm dòng lỗi:
+Use `linenumber()` to locate invalid rows:
 
 ```cypher
 LOAD CSV WITH HEADERS
@@ -390,9 +390,9 @@ WHERE row.externalId IS NULL
 RETURN line, row;
 ```
 
-Với Neo4j tự quản lý, file local thường phải nằm trong thư mục import được phép. Neo4j Aura không truy cập filesystem local của máy người dùng; hãy đặt file ở nơi instance có thể truy cập qua URL được hỗ trợ.
+In self-managed Neo4j, local files usually must reside in the permitted import directory. Neo4j Aura does not access your local machine filesystem; place files somewhere the instance can reach via a supported URL.
 
-### Import Customer bằng MERGE
+### Importing Customers with MERGE
 
 ```cypher
 LOAD CSV WITH HEADERS
@@ -421,13 +421,13 @@ CALL (row, sourceSystem, externalId, sourceVersion) {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-Ví dụ dùng `sourceVersion` để không cho bản ghi cũ ghi đè bản ghi mới. Trước khi chạy, phải kiểm tra và báo cáo các dòng bị loại bởi điều kiện `WHERE`; không nên âm thầm bỏ qua dữ liệu thiếu khóa hoặc sai kiểu.
+This example uses `sourceVersion` to prevent older records from overwriting newer ones. Before running, inspect and report rows filtered out by the `WHERE` clause; do not silently ignore records missing keys or having wrong types.
 
-## 11. Chia batch và xử lý import lớn
+## 11. Batching and Handling Large Imports
 
-Một câu `UNWIND $rows` quá lớn có thể giữ nhiều trạng thái transaction trong bộ nhớ. Với import lớn, chia dữ liệu thành các batch vừa phải và commit từng batch.
+An excessively large `UNWIND $rows` statement can hold a lot of transaction state in memory. For large imports, split data into moderately sized batches and commit each batch.
 
-Ví dụ:
+Example:
 
 ```cypher
 UNWIND $rows AS row
@@ -440,17 +440,17 @@ CALL (row) {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-`CALL { ... } IN TRANSACTIONS` tạo transaction con và commit theo batch. Kích thước mặc định là 1000 dòng; có thể điều chỉnh theo số thao tác mỗi dòng, kích thước property, thời gian transaction và giới hạn bộ nhớ.
+`CALL { ... } IN TRANSACTIONS` creates sub-transactions and commits in batches. The default size is 1000 rows; adjust it based on operations per row, property sizes, transaction duration, and memory limits.
 
-Cú pháp `CALL (row) { ... }` là variable scope clause của các phiên bản Neo4j mới. Nếu phiên bản đang dùng chưa hỗ trợ, hãy dùng dạng importing `WITH row` bên trong `CALL { ... }` theo tài liệu Cypher của phiên bản đó.
+The `CALL (row) { ... }` syntax is the variable scope clause introduced in newer Neo4j versions. If your deployed version does not support it yet, use an importing `WITH row` inside `CALL { ... }` per that version's Cypher documentation.
 
-Có một giới hạn quan trọng: `CALL { ... } IN TRANSACTIONS` chỉ chạy trong implicit transaction. Không bọc câu lệnh này bên trong explicit transaction do `@Transactional` hoặc một transaction driver đã mở. Với Neo4j Browser, dùng chế độ `:auto` cho câu lệnh phù hợp; với Java Driver, chạy bằng auto-commit `session.run(...)` thay vì `executeWrite(...)`.
+There is an important limitation: `CALL { ... } IN TRANSACTIONS` only runs in an implicit transaction. Do not wrap this statement inside an explicit transaction opened by `@Transactional` or a driver transaction. In Neo4j Browser, use `:auto` mode for the relevant query; in the Java Driver, execute via auto-commit `session.run(...)` instead of `executeWrite(...)`.
 
-Mỗi batch đã commit sẽ vẫn tồn tại nếu batch sau thất bại. Đây là lý do job cần có khả năng chạy lại an toàn. Khi chạy lại từ đầu, `MERGE` và constraint giúp các batch đã hoàn tất được khớp lại thay vì tạo node trùng.
+Each committed batch persists even if a subsequent batch fails. That is why jobs must be designed for safe re-runs. When re-running from the beginning, `MERGE` and constraints ensure already-completed batches match existing nodes rather than creating duplicates.
 
-### Batch bằng Spring Data Neo4j
+### Batching with Spring Data Neo4j
 
-Với batch được gửi từ ứng dụng, có thể dùng `Neo4jClient` để bind danh sách map vào tham số `$rows`:
+For batches sent from the application, you can use `Neo4jClient` to bind a list of maps to the `$rows` parameter:
 
 ```java
 import java.util.List;
@@ -485,68 +485,68 @@ public class CustomerBatchWriter {
 }
 ```
 
-Một coordinator chia danh sách thành các batch, sau đó gọi `writeBatch()` qua bean Spring cho từng batch. Không đặt một transaction ngoài bao trùm toàn bộ vòng lặp nếu mục tiêu là commit độc lập từng batch. Nếu cần bảo đảm mỗi lần gọi tạo transaction riêng, hãy để lời gọi đi qua proxy của bean writer hoặc dùng `TransactionTemplate` cho từng batch.
+A coordinator splits the list into batches, then calls `writeBatch()` through the Spring bean for each batch. Do not place an outer transaction spanning the entire loop if the goal is independent per-batch commits. To guarantee each call creates a separate transaction, invoke the method through the writer bean's proxy or use `TransactionTemplate` per batch.
 
-`Neo4jClient` tích hợp với transaction management của Spring và hỗ trợ bind tham số. Không nối trực tiếp giá trị CSV vào chuỗi Cypher; dùng parameter binding để tránh lỗi quoting và injection.
+`Neo4jClient` integrates with Spring transaction management and supports parameter binding. Do not concatenate CSV values directly into Cypher strings; use parameter binding to avoid quoting bugs and injection risks.
 
-## 12. Có nên nhập song song không?
+## 12. Should You Import Concurrently?
 
-Sau khi quy trình tuần tự hoạt động ổn định, có thể cân nhắc `IN CONCURRENT TRANSACTIONS` để tăng throughput. Tuy nhiên, các batch song song có thể cùng cập nhật node nóng hoặc cùng tạo relationship đến một node có rất nhiều cạnh. Điều này làm tăng lock contention và nguy cơ deadlock.
+Once the sequential workflow runs reliably, you can consider `IN CONCURRENT TRANSACTIONS` to increase throughput. However, concurrent batches may update the same hot nodes or create relationships pointing to the same high-degree node simultaneously. This increases lock contention and deadlock risk.
 
-Bắt đầu bằng batch tuần tự. Chỉ bật concurrency khi đã đo được nút thắt và có test dữ liệu đại diện. Khi nhập song song:
+Start with sequential batches. Enable concurrency only after measuring bottlenecks and testing on representative data. When importing concurrently:
 
-- Tạo trước các node danh mục được nhiều dòng tham chiếu, chẳng hạn Country hoặc Category.
-- Phân vùng hoặc sắp xếp dữ liệu theo endpoint thường xuyên bị ghi để giảm tranh chấp.
-- Chọn batch size dựa trên số thao tác mỗi dòng và mức độ tranh chấp.
-- Dùng chính sách retry dành cho lỗi transient/deadlock; không retry lỗi dữ liệu cố định như vi phạm constraint.
-- Theo dõi trạng thái batch và lưu lại lỗi theo dòng nguồn.
+- Pre-create reference/lookup nodes referenced by many rows, such as Country or Category.
+- Partition or sort data by frequently written endpoints to reduce contention.
+- Pick batch sizes based on operations per row and contention levels.
+- Use a retry policy intended for transient/deadlock errors; do not retry permanent data errors such as constraint violations.
+- Monitor batch status and persist per-row source errors.
 
-Các cú pháp `IN CONCURRENT TRANSACTIONS`, `ON ERROR RETRY` và `REPORT STATUS` phụ thuộc phiên bản Neo4j. Hãy kiểm tra Cypher Manual của phiên bản triển khai trước khi dùng.
+Clauses such as `IN CONCURRENT TRANSACTIONS`, `ON ERROR RETRY`, and `REPORT STATUS` depend on the Neo4j version. Check the Cypher Manual for your deployed version before using them.
 
-## 13. Xử lý lỗi và chạy lại job
+## 13. Error Handling and Job Re-Runs
 
-Một job import an toàn cần phân loại lỗi:
+A safe import job must classify errors:
 
-| Loại lỗi | Hành động |
+| Error Type | Action |
 |---|---|
-| Thiếu business key | Đưa dòng vào báo cáo lỗi, không tạo node |
-| Trùng key nhưng payload xung đột | Áp dụng quy tắc ưu tiên hoặc cách ly |
-| Vi phạm uniqueness constraint | Kiểm tra identity, chuẩn hóa và dữ liệu hiện có |
-| Sai kiểu dữ liệu | Sửa hoặc loại dòng nguồn theo chính sách |
-| Thiếu endpoint khi nhập relationship | Đưa vào danh sách chờ hoặc chạy lại sau khi node được nhập |
-| Deadlock/transient error | Retry batch theo giới hạn và backoff |
-| Cypher syntax/authentication error | Dừng job và sửa cấu hình/query |
+| Missing business key | Add row to error report, do not create node |
+| Duplicate key with conflicting payload | Apply precedence rule or quarantine |
+| Uniqueness constraint violation | Inspect identity, normalization, and existing data |
+| Data type mismatch | Fix or exclude source row per policy |
+| Missing endpoint during relationship import | Queue for retry or re-run after nodes are imported |
+| Deadlock/transient error | Retry batch with bounded attempts and backoff |
+| Cypher syntax/authentication error | Stop job and fix configuration/query |
 
-Nếu job dừng sau một số batch, có thể chạy lại toàn bộ file khi các bước ghi đã idempotent. Với dữ liệu rất lớn, có thể lưu checkpoint gồm file ID, checksum, batch range, trạng thái và thời điểm commit. Checkpoint giúp tiếp tục từ phần chưa hoàn thành; nó không thay thế tính idempotent vì batch có thể đã commit nhưng worker chưa kịp ghi checkpoint.
+If a job stops after several batches, the entire file can be re-run when write steps are idempotent. For very large datasets, persist checkpoints containing file ID, checksum, batch range, status, and commit timestamp. Checkpoints allow resuming from unfinished sections; they do not replace idempotency because a batch may have committed right before the worker recorded its checkpoint.
 
-Không retry vô hạn. Lỗi constraint hoặc dữ liệu không hợp lệ sẽ không tự biến mất sau vài lần chạy lại.
+Do not retry infinitely. Constraint errors or invalid data will not magically disappear after several retries.
 
-## 14. Những trường hợp MERGE chưa đủ
+## 14. Cases Where MERGE Alone Is Not Enough
 
-`MERGE` giải quyết việc tìm hoặc tạo pattern theo identity. Nó không tự xử lý mọi yêu cầu đồng bộ:
+`MERGE` solves finding or creating a pattern by identity. It does not automatically handle every synchronization requirement:
 
-- **Xóa dữ liệu đã biến mất khỏi nguồn:** MERGE không xóa node không còn xuất hiện. Cần tombstone, trạng thái inactive hoặc quy trình đối soát snapshot riêng.
-- **Cập nhật bản ghi theo thứ tự sự kiện:** cần source version hoặc timestamp đáng tin cậy.
-- **Một khóa có nhiều sự kiện:** mô hình hóa event riêng thay vì gộp vào một node.
-- **Side effect ngoài Neo4j:** gửi email hoặc gọi payment không được rollback cùng transaction graph. Dùng outbox và consumer idempotent.
-- **Payload thay đổi cùng một identity:** cần quy tắc nguồn nào có quyền ghi và cách xử lý version conflict.
+- **Deleting data that disappeared from the source:** MERGE does not delete nodes that no longer appear. You need tombstones, an inactive status, or a separate snapshot reconciliation process.
+- **Applying updates in event order:** requires a reliable source version or timestamp.
+- **Multiple events for one key:** model separate event nodes instead of collapsing into one node.
+- **Side effects outside Neo4j:** sending emails or calling payment APIs will not roll back with a graph transaction. Use an outbox and idempotent consumers.
+- **Payload variations sharing one identity:** requires rules defining which source has write authority and how version conflicts are resolved.
 
-Nếu nguồn là snapshot đầy đủ, có thể dùng một `importRunId` để đánh dấu node được nhìn thấy trong lần chạy. Sau khi import hoàn tất và xác minh đủ dữ liệu, job mới xử lý node không được đánh dấu. Không xóa ngay khi một batch kết thúc vì các batch sau có thể chưa được xử lý.
+If the source is a full snapshot, you can use an `importRunId` to mark nodes seen during the run. After the import finishes and data completeness is verified, the job processes unmarked nodes. Do not delete immediately as each batch finishes, because subsequent batches may not have been processed yet.
 
-## 15. Kiểm thử tính idempotent
+## 15. Testing Idempotency
 
-Một test chỉ xác nhận lần đầu tạo được node chưa đủ. Cần chạy lại cùng dữ liệu và so sánh trạng thái graph.
+A test that only verifies nodes are created on the first run is not enough. Re-run the exact same data and compare graph states.
 
-### Kiểm thử node
+### Testing Nodes
 
-1. Tạo uniqueness constraint.
-2. Import một batch Customer.
-3. Đếm số node theo business key.
-4. Chạy lại chính batch đó.
-5. Đếm lại node và so sánh property.
-6. Xác nhận không có node trùng và metadata tạo mới không bị thay đổi.
+1. Create the uniqueness constraint.
+2. Import a Customer batch.
+3. Count nodes by business key.
+4. Re-run the exact same batch.
+5. Re-count nodes and compare properties.
+6. Confirm no duplicate nodes exist and creation metadata did not change.
 
-Query kiểm tra:
+Verification query:
 
 ```cypher
 MATCH (c:Customer {
@@ -556,88 +556,88 @@ MATCH (c:Customer {
 RETURN count(c) AS count;
 ```
 
-Kỳ vọng `count = 1` sau cả lần đầu và lần chạy lại.
+Expect `count = 1` after both the initial run and the re-run.
 
-### Kiểm thử relationship
+### Testing Relationships
 
-1. Tạo trước hai endpoint.
-2. Import relationship theo stable pattern.
-3. Chạy lại cùng batch.
-4. Đếm relationship theo hai endpoint và event ID.
-5. Xác nhận không phát sinh cạnh trùng.
+1. Pre-create both endpoints.
+2. Import relationships using a stable pattern.
+3. Re-run the same batch.
+4. Count relationships by both endpoints and event ID.
+5. Confirm no duplicate edges were created.
 
-### Kiểm thử cập nhật đến sai thứ tự
+### Testing Out-of-Order Updates
 
-1. Import Customer với `sourceVersion = 5`.
-2. Import lại version 5 với cùng payload.
-3. Import version 4 sau đó.
-4. Xác nhận node vẫn giữ version 5.
-5. Import version 6 và xác nhận node được cập nhật.
+1. Import Customer with `sourceVersion = 5`.
+2. Re-import version 5 with the same payload.
+3. Import version 4 afterward.
+4. Confirm the node retains version 5.
+5. Import version 6 and confirm the node updates.
 
-### Kiểm thử concurrent import
+### Testing Concurrent Imports
 
-Dùng hai transaction độc lập cùng import một business key. Sau khi cả hai hoàn tất, xác nhận constraint không cho phép hai node trùng. Kiểm tra ứng dụng xử lý conflict hoặc đọc lại node theo business key đúng cách.
+Use two independent transactions importing the same business key concurrently. After both finish, confirm the constraint prevents duplicate nodes. Verify the application handles conflicts or reads back the node by business key properly.
 
-Integration test nên chạy trên Neo4j thật hoặc Testcontainers/Test Harness tương thích. Test mock repository không chứng minh constraint và transaction locking thực sự hoạt động.
+Integration tests should run against a real Neo4j instance or a compatible Testcontainers/Test Harness setup. Mocked repository tests do not prove constraints and transaction locking actually work.
 
-## 16. Quy trình triển khai thực tế
+## 16. Practical Implementation Workflow
 
-Một quy trình import có thể chạy lại an toàn thường đi theo thứ tự:
+A safely re-runnable import pipeline typically follows this sequence:
 
-1. Xác định business key cho từng loại node và relationship/event.
-2. Chuẩn hóa casing, khoảng trắng, Unicode và kiểu dữ liệu.
-3. Kiểm tra dòng thiếu key, sai kiểu và duplicate trong file.
-4. Làm sạch dữ liệu cũ và tạo uniqueness constraint.
-5. Kiểm tra index và dùng `EXPLAIN` cho các pattern `MERGE`.
-6. Nhập node theo từng loại trước.
-7. Xác minh số lượng node và các khóa bị bỏ qua.
-8. Nhập relationship bằng cách MATCH endpoint rồi MERGE cạnh.
-9. Chia batch và ghi checkpoint nếu quy mô yêu cầu.
-10. Chỉ bật import song song sau khi đo throughput và lock contention.
-11. Chạy lại cùng dữ liệu để xác nhận không tạo duplicate.
-12. Ghi báo cáo import, lỗi và version nguồn để có thể truy vết.
+1. Define business keys for each node type and relationship/event.
+2. Normalize casing, whitespace, Unicode, and data types.
+3. Check for rows missing keys, wrong types, and duplicates in the file.
+4. Clean legacy data and create uniqueness constraints.
+5. Inspect indexes and run `EXPLAIN` on `MERGE` patterns.
+6. Import nodes by type first.
+7. Verify node counts and skipped keys.
+8. Import relationships by MATCHing endpoints and MERGEing edges.
+9. Batch and record checkpoints if scale demands it.
+10. Enable concurrent imports only after measuring throughput and lock contention.
+11. Re-run the exact same data to confirm zero duplicates are created.
+12. Save import reports, error logs, and source versions for traceability.
 
-Hãy lưu lại checksum hoặc version của file nguồn. Điều đó giúp phân biệt “chạy lại cùng snapshot” với “nhập một snapshot mới có thay đổi”. Khi nguồn thay đổi, job cần chính sách update và delete rõ ràng; không nên coi mọi lần chạy lại là cùng một dữ liệu.
+Store the checksum or version of the source file. That helps distinguish "re-running the same snapshot" from "importing a new snapshot with changes." When the source changes, the job needs explicit update and delete policies; do not treat every re-run as identical data.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Dùng `CREATE` cho job sẽ chạy lại | Mỗi lần chạy tạo thêm node/cạnh | Dùng `MERGE` theo khóa ổn định |
-| Chỉ dùng `MERGE` mà không có constraint | Concurrent transactions có thể tạo duplicate | Tạo uniqueness/key constraint trước import |
-| Đưa mọi property vào pattern `MERGE` | Property thay đổi làm pattern không khớp | Chỉ merge theo identity |
-| Không chuẩn hóa khóa | Casing, whitespace hoặc kiểu dữ liệu khác nhau | Canonicalize và validate trước khi bind |
-| Dùng `datetime()` hoặc counter ở mọi lần chạy | Tạo side effect khi replay | Dùng `ON CREATE` hoặc timestamp/version từ nguồn |
-| Dòng trùng trong cùng file có payload khác nhau | Kết quả phụ thuộc thứ tự xử lý | Deduplicate hoặc quy định precedence |
-| Nhập relationship cùng lúc tạo endpoint bằng full pattern | Có thể tạo node ngoài ý muốn | Nhập node trước, MATCH endpoint rồi MERGE relationship |
-| Bỏ qua endpoint không tồn tại | `MATCH` không trả dòng nên cạnh không được tạo | Kiểm tra missing endpoint và báo cáo |
-| Dùng `SET n = map` cho import tăng dần | Property không có trong map bị xóa | Dùng `SET n += map` khi cần cập nhật một phần |
-| Dùng `CALL IN TRANSACTIONS` trong `@Transactional` | Subquery yêu cầu implicit transaction | Chạy bằng auto-commit/implicit transaction |
-| Một transaction chứa toàn bộ file lớn | Transaction state có thể tiêu tốn nhiều bộ nhớ | Chia batch và commit từng phần |
-| Bật concurrent import quá sớm | Lock contention và deadlock | Đo trước, phân vùng và retry có giới hạn |
-| Retry lỗi constraint như transient | Lỗi dữ liệu lặp lại mãi | Phân loại lỗi trước khi retry |
-| Xóa node vắng khỏi một batch | Batch chưa đại diện snapshot hoàn chỉnh | Chỉ đối soát delete sau khi toàn bộ snapshot hoàn tất |
+| Using `CREATE` for a re-runnable job | Each run creates extra nodes/edges | Use `MERGE` on a stable key |
+| Using `MERGE` without constraints | Concurrent transactions can create duplicates | Create uniqueness/key constraints before importing |
+| Putting all properties in the `MERGE` pattern | Property changes prevent the pattern from matching | Merge strictly by identity |
+| Not normalizing keys | Differences in casing, whitespace, or data types | Canonicalize and validate before binding |
+| Running `datetime()` or counters on every execution | Creates side effects on replay | Use `ON CREATE` or source timestamps/versions |
+| Duplicate rows in the same file with different payloads | Result depends on processing order | Deduplicate or define precedence |
+| Creating endpoints and relationships together in one full pattern | May create unintended nodes | Import nodes first, MATCH endpoints, then MERGE relationships |
+| Silently ignoring non-existent endpoints | `MATCH` returns no rows so edges are skipped | Check for missing endpoints and report them |
+| Using `SET n = map` for incremental imports | Properties absent from the map are deleted | Use `SET n += map` for partial updates |
+| Using `CALL IN TRANSACTIONS` inside `@Transactional` | Subquery requires an implicit transaction | Run in auto-commit/implicit transaction |
+| Wrapping an entire large file in one transaction | Transaction state can consume huge memory | Batch and commit incrementally |
+| Enabling concurrent imports too early | Lock contention and deadlocks | Measure first, partition, and use bounded retries |
+| Retrying constraint errors as transient | Data error fails repeatedly forever | Classify errors before retrying |
+| Deleting nodes absent from a single batch | One batch does not represent the complete snapshot | Reconcile deletions only after the full snapshot completes |
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Idempotent import khác upsert như thế nào?
-2. Vì sao `MERGE` cần đi cùng uniqueness constraint?
-3. Tại sao business key phải ổn định và được chuẩn hóa?
-4. Vì sao không nên đưa `name` hoặc `status` vào pattern `MERGE`?
-5. `ON CREATE` và `ON MATCH` giúp kiểm soát việc chạy lại như thế nào?
-6. Làm sao tránh bản ghi nguồn cũ ghi đè dữ liệu mới?
-7. Vì sao nên khử trùng dòng nguồn trước khi ghi?
-8. Tại sao nhập node trước relationship?
-9. Vì sao phải MATCH endpoint trước khi MERGE relationship?
-10. `SET +=` khác `SET =` như thế nào?
-11. `CALL { ... } IN TRANSACTIONS` có giới hạn transaction nào?
-12. Vì sao batch đã commit vẫn cần được thiết kế để chạy lại?
-13. Khi nào nên bật concurrent transactions?
-14. Làm thế nào kiểm thử cùng một file chạy hai lần mà graph không tăng node/cạnh trùng?
+1. How does an idempotent import differ from an upsert?
+2. Why must `MERGE` be paired with a uniqueness constraint?
+3. Why must business keys be stable and normalized?
+4. Why should `name` or `status` not be included in a `MERGE` pattern?
+5. How do `ON CREATE` and `ON MATCH` help control re-runs?
+6. How do you prevent older source records from overwriting newer data?
+7. Why should source rows be deduplicated before writing?
+8. Why are nodes imported before relationships?
+9. Why must endpoints be MATCHed before MERGEing relationships?
+10. How does `SET +=` differ from `SET =`?
+11. What transaction limitation does `CALL { ... } IN TRANSACTIONS` have?
+12. Why must committed batches still be designed to be re-runnable?
+13. When should concurrent transactions be enabled?
+14. How do you test running the same file twice without increasing duplicate nodes/edges in the graph?
 
-Hãy tạo Customer với khóa `sourceSystem + externalId`, tạo composite uniqueness constraint và nhập dữ liệu bằng `MERGE`. Chạy cùng batch hai lần rồi xác nhận chỉ có một node cho mỗi khóa. Tiếp theo nhập Order, sau đó tạo `PLACED` relationship bằng cách MATCH hai endpoint và MERGE cạnh. Thử đưa vào dòng trùng, khóa có khoảng trắng, version cũ và endpoint không tồn tại; ghi nhận cách job xử lý từng trường hợp.
+Create a Customer with key `sourceSystem + externalId`, create a composite uniqueness constraint, and import data with `MERGE`. Run the same batch twice and confirm only one node exists per key. Next, import Orders, then create `PLACED` relationships by MATCHing both endpoints and MERGEing the edge. Try introducing duplicate rows, keys with whitespace, stale versions, and non-existent endpoints; observe how the job handles each case.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Data Ingestion Guide — Optimized Cypher patterns for ingestion](https://neo4j.com/docs/data-ingestion-guide/best-practices/optimized-cypher/)
 - [Neo4j Data Ingestion Guide — Schema and indexes](https://neo4j.com/docs/data-ingestion-guide/best-practices/schema-and-indexes/)

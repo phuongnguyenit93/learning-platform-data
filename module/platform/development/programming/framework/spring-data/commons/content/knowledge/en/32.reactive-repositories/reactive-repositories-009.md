@@ -1,52 +1,52 @@
-# Kết hợp callback và auditing reactive
+# Composing Reactive Callbacks and Auditing
 
-Một thao tác lưu reactive thường cần nhiều bước: chuẩn hóa dữ liệu, xác định người thực hiện, điền thời điểm tạo hoặc sửa, chuyển thực thể sang định dạng của kho dữ liệu rồi ghi. Nếu các bước này được viết như những lời gọi rời rạc, ứng dụng dễ lưu trước khi lấy được auditor, bỏ qua lỗi callback hoặc đánh mất thực thể mới được tạo trong quá trình xử lý immutable entity.
+A reactive save operation often requires multiple steps: normalizing data, identifying the actor, populating creation or modification timestamps, converting the entity to the data store's format, and writing it. When these steps are written as disconnected calls, the application can easily save before obtaining the auditor, skip callback errors, or lose newly constructed instances when handling immutable entities.
 
-Trong phần **Repository reactive** của **Spring Data Commons**, callback và auditing nên được hiểu như những bước hợp thành trong publisher của thao tác persistence. Commons cung cấp metadata, các hợp đồng callback và hạ tầng auditing dùng chung; module cụ thể quyết định callback nào tồn tại, được gọi ở giai đoạn nào và nối với driver ra sao.
+In the **Reactive Repositories** section of **Spring Data Commons**, callbacks and auditing should be understood as composable steps inside the persistence operation's publisher. Commons provides metadata, callback contracts, and shared auditing infrastructure; the specific module decides which callbacks exist, at which stage they run, and how they connect to the driver.
 
-Bài học dùng **Spring Data R2DBC** làm ví dụ xuyên suốt. Các nguyên tắc về composition và auditor có thể áp dụng rộng hơn, nhưng tên callback, tham số, cấu hình kích hoạt và thứ tự tích hợp phải theo đúng module đang dùng.
+This lesson uses **Spring Data R2DBC** as its running example. The principles of composition and auditors apply more broadly, though callback names, parameters, enablement configuration, and integration ordering must follow the actual module in use.
 
-## 1. Callback và auditing giải quyết những việc gì?
+## 1. What Do Callbacks and Auditing Solve?
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Entity callback | Can thiệp vào một giai đoạn vòng đời persistence | Chuẩn hóa tiêu đề trước khi chuyển sang dữ liệu lưu |
-| Auditing | Điền metadata người/thời điểm tạo hoặc sửa | `createdBy`, `createdAt`, `lastModifiedBy`, `lastModifiedAt` |
-| Repository reactive | Biểu diễn thao tác và kết quả bằng publisher | `Mono<Note> save(Note note)` |
-| Module persistence | Chọn điểm gọi callback và thực hiện mapping/I/O | R2DBC chuyển thực thể sang dữ liệu hàng |
-| Transaction | Điều phối tính nguyên tử trên tài nguyên hỗ trợ | Rollback thao tác ghi khi luồng thực thi thất bại |
+| Entity callback | Intervenes at a persistence lifecycle stage | Normalizes a title before converting to stored data |
+| Auditing | Populates creator/modifier and timestamp metadata | `createdBy`, `createdAt`, `lastModifiedBy`, `lastModifiedAt` |
+| Reactive repository | Represents the operation and result as a publisher | `Mono<Note> save(Note note)` |
+| Persistence module | Chooses callback invocation points and handles mapping/I/O | R2DBC converts entities into row data |
+| Transaction | Coordinates atomicity over supported resources | Rolls back writes when the execution stream fails |
 
-Auditing có thể được module triển khai bằng một entity callback. Vì vậy, callback tùy biến và auditing không phải hai thế giới tách rời: chúng có thể cùng xuất hiện trong một chuỗi xử lý trước khi ghi.
+Auditing may be implemented by a module using an entity callback. Thus, custom callbacks and auditing are not two separate worlds: they can coexist in the same processing chain prior to writing.
 
-Cũng cần phân biệt entity callback với application event hoặc aggregate event. Một listener nhận sự kiện ứng dụng không tự có hợp đồng “trả lại thực thể đã biến đổi để persistence dùng tiếp”. `@DomainEvents` của aggregate cũng không phải annotation kích hoạt auditing.
+Also distinguish entity callbacks from application events or aggregate events. A listener receiving an application event does not inherently have a contract to "return the transformed entity for persistence to continue using". `@DomainEvents` on an aggregate is also not an annotation that enables auditing.
 
-## 2. Luồng reactive phải giữ cả dữ liệu lẫn tín hiệu lỗi
+## 2. Reactive Streams Must Preserve Both Data and Error Signals
 
-Một mô hình đơn giản cho thao tác lưu:
+A simplified model for a save operation:
 
 ```mermaid
 flowchart TD
-    A[Subscriber yêu cầu lưu] --> B[Callback chuẩn hóa]
-    B --> C[Callback auditing]
-    C --> D[Callback kiểm tra sau auditing nếu có]
-    D --> E[Mapping và ghi bằng module]
-    E --> F[Callback sau ghi nếu module hỗ trợ]
-    F --> G[Phát thực thể kết quả cho bên gọi]
+    A[Subscriber requests save] --> B[Normalization callback]
+    B --> C[Auditing callback]
+    C --> D[Post-auditing validation callback if any]
+    D --> E[Module mapping and write]
+    E --> F[Post-write callback if supported by module]
+    F --> G[Emit resulting entity to caller]
 ```
 
-Đây là sơ đồ khái niệm. Trong triển khai thực tế, module còn có các giai đoạn chuyển đổi, callback trước ghi hoặc callback sau đọc. Những giai đoạn đó không thể hoán đổi tùy ý chỉ bằng một số thứ tự.
+This is a conceptual diagram. In actual implementations, modules also have conversion stages, pre-write callbacks, or post-read callbacks. Those stages cannot be arbitrarily reordered solely via a sequence number.
 
-Ba yêu cầu quan trọng:
+Three important requirements:
 
-1. Mỗi callback phải trả lại thực thể cần dùng cho bước tiếp theo.
-2. Nếu một bước cần kết quả bất đồng bộ, publisher đó phải nằm trong chuỗi persistence.
-3. Nếu một bước thất bại, lỗi phải được truyền về publisher của thao tác lưu theo chính sách mong muốn.
+1. Each callback must return the entity to be used by the next step.
+2. If a step requires an asynchronous result, that publisher must participate in the persistence chain.
+3. If a step fails, the error must propagate to the save operation's publisher per the desired policy.
 
-Đối với immutable entity, callback có thể tạo một instance mới. Nếu hạ tầng hoặc mã ứng dụng tiếp tục dùng instance đầu vào, các trường đã được bổ sung trên instance mới sẽ bị bỏ qua.
+For immutable entities, a callback can create a new instance. If the infrastructure or application code continues using the input instance, fields populated on the new instance will be lost.
 
-## 3. Annotation dùng chung không thay thế cấu hình module
+## 3. Shared Annotations Do Not Replace Module Configuration
 
-Các annotation auditing thường dùng thuộc Spring Data Commons:
+Commonly used auditing annotations belong to Spring Data Commons:
 
 ```java
 @CreatedDate
@@ -55,21 +55,21 @@ Các annotation auditing thường dùng thuộc Spring Data Commons:
 @LastModifiedBy
 ```
 
-Chúng xác định thuộc tính cần được điền. Để có hành vi thực tế, còn cần:
+They identify which properties should be populated. To get actual behavior, you also need:
 
-- Module có tích hợp auditing cho đường persistence đang gọi.
-- Cấu hình bật auditing phù hợp với API reactive.
-- Nguồn auditor nếu cần ghi người thực hiện.
-- Kiểu dữ liệu và mapping phù hợp với kho dữ liệu.
-- Cách xác định thực thể mới/cũ đúng với mô hình.
+- Auditing integration in the module for the persistence path being called.
+- Auditing configuration enabled appropriately for the reactive API.
+- An auditor source if recording the actor is required.
+- Data types and mappings compatible with the data store.
+- A new/existing entity detection strategy suited to the model.
 
-`AuditorAware<T>` và `ReactiveAuditorAware<T>` là hai hợp đồng khác nhau. Không nên lấy một provider imperative, gọi `block()` để sử dụng provider reactive hoặc chuyển đổi qua lại tùy tiện. Phải chọn hợp đồng mà phần tích hợp auditing đang dùng hỗ trợ.
+`AuditorAware<T>` and `ReactiveAuditorAware<T>` are two different contracts. Do not take an imperative provider, call `block()` to adapt a reactive provider, or convert back and forth arbitrarily. Choose the contract supported by the auditing integration in use.
 
-Tương tự, callback của API imperative không mặc nhiên chạy trong API reactive. Với R2DBC, callback đã thuộc mô hình reactive dù tên interface có thể không chứa tiền tố `Reactive`; không suy luận chỉ từ tên class.
+Likewise, callbacks of an imperative API do not automatically run in a reactive API. With R2DBC, callbacks already belong to the reactive model even though interface names may not carry a `Reactive` prefix; do not infer solely from class names.
 
-## 4. Mô hình ví dụ: ghi chú có metadata kiểm toán
+## 4. Example Model: A Note with Audit Metadata
 
-Ví dụ dưới đây dùng record để làm rõ việc thực thể có thể được thay bằng instance mới. Nó giả định một phiên bản Spring Data R2DBC hỗ trợ mapping record và một schema tương ứng đã tồn tại.
+The following example uses a record to highlight that an entity can be replaced with a new instance. It assumes a Spring Data R2DBC version supporting record mapping and an existing matching schema.
 
 ```java
 import java.time.Instant;
@@ -109,7 +109,7 @@ public record Note(
 }
 ```
 
-Repository dùng hợp đồng CRUD reactive:
+The repository uses the reactive CRUD contract:
 
 ```java
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
@@ -119,21 +119,21 @@ public interface NoteRepository
 }
 ```
 
-Các cột, kiểu thời gian và chiến lược sinh ID cần khớp schema thực tế. Ví dụ chỉ trình bày phần domain, repository và các thành phần tích hợp liên quan tới bài học, không phải toàn bộ ứng dụng R2DBC.
+Columns, temporal types, and ID generation strategies must match the actual schema. The example shows only the domain, repository, and integration components relevant to this lesson, not a complete R2DBC application.
 
-Để sửa tiêu đề, `withTitle(...)` giữ nguyên ID, version và thông tin tạo. Nó không dựng một thực thể thiếu metadata từ một request chỉ chứa ID và tiêu đề mới.
+To change the title, `withTitle(...)` preserves the ID, version, and creation information. It does not construct an entity missing metadata from a request containing only the ID and new title.
 
-## 5. Lấy auditor từ Reactor Context tại thời điểm thực thi
+## 5. Retrieving the Auditor from Reactor Context at Execution Time
 
-### 5.1. Vì sao không chỉ dùng ThreadLocal?
+### 5.1. Why Not Rely Solely on ThreadLocal?
 
-Một pipeline reactive có thể tiếp tục trên thread khác. Nguồn người dùng hiện tại chỉ dựa vào `ThreadLocal` có thể không còn giá trị đúng tại thời điểm auditing chạy.
+A reactive pipeline can resume on another thread. A current-user source backed solely by `ThreadLocal` may no longer hold the right value by the time auditing runs.
 
-Ngoài ra, việc lấy người dùng khi tạo publisher có thể quá sớm. Cùng một publisher có thể được tạo trước khi context phù hợp được gắn vào subscription.
+Moreover, reading the user when constructing the publisher may be too early. The same publisher might be constructed before the appropriate context is attached to the subscription.
 
-`ReactiveAuditorAware<T>` cho phép trả về `Mono<T>`. Khi auditor nằm trong Reactor Context, nên đọc nó bằng `deferContextual` để việc truy xuất diễn ra theo context của subscription.
+`ReactiveAuditorAware<T>` allows returning `Mono<T>`. When the auditor resides in Reactor Context, read it using `deferContextual` so retrieval happens against the subscription's context.
 
-### 5.2. Cấu hình minh họa với chính sách bắt buộc có auditor
+### 5.2. Illustrative Configuration Requiring a Mandatory Auditor
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -155,20 +155,20 @@ public class AuditConfiguration {
                 Mono.justOrEmpty(context.<String>getOrEmpty(AUDITOR_KEY))
                         .filter(actor -> !actor.isBlank())
                         .switchIfEmpty(Mono.error(
-                                new IllegalStateException("Thiếu auditor hợp lệ"))));
+                                new IllegalStateException("Missing valid auditor"))));
     }
 }
 ```
 
-Ở đây, lỗi khi thiếu auditor là **chính sách của ứng dụng trong ví dụ**, không phải yêu cầu mặc định của Commons. Hợp đồng `ReactiveAuditorAware` cho phép không có auditor bằng một publisher rỗng; trong trường hợp đó, không nên kỳ vọng trường người tạo/người sửa sẽ tự được điền đầy đủ.
+Here, erroring when the auditor is missing is an **application policy in this example**, not a default requirement of Commons. The `ReactiveAuditorAware` contract permits having no auditor via an empty publisher; in that case, do not expect creator/modifier fields to always be populated automatically.
 
-Nếu nghiệp vụ cho phép tác vụ hệ thống, hãy gắn một auditor hệ thống đã được xác định rõ. Không tự đổi mọi trường hợp thiếu danh tính thành `SYSTEM`, vì như vậy có thể che một lỗi truyền context hoặc xác thực.
+If business rules allow system jobs, attach an explicitly defined system auditor. Do not automatically turn every missing-identity case into `SYSTEM`, as doing so can mask a context-propagation or authentication bug.
 
-Trong ứng dụng dùng Spring Security reactive, nguồn auditor cũng có thể được xây dựng từ reactive security context. Danh tính phải đến từ nguồn được tin cậy; một header tùy ý hoặc trường `createdBy` trong request không tự trở thành auditor hợp lệ.
+In applications using reactive Spring Security, the auditor source can also be built from the reactive security context. Identity must come from a trusted source; an arbitrary header or a `createdBy` field in a request does not automatically become a valid auditor.
 
-### 5.3. Gắn context vào chuỗi chứa thao tác lưu
+### 5.3. Attaching Context to the Chain Containing the Save Operation
 
-Giả sử `verifiedActor` đã được xác thực ở ranh giới ứng dụng:
+Suppose `verifiedActor` has already been authenticated at the application boundary:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -180,15 +180,15 @@ Mono<Note> createNote(String title, String verifiedActor) {
 }
 ```
 
-`contextWrite` làm context khả dụng cho phần chuỗi phía upstream trong subscription tương ứng. Callback auditing nằm trong thao tác `save` có thể đọc được giá trị đó khi nó được thực thi qua chuỗi này.
+`contextWrite` makes the context available to the upstream portion of the chain in that subscription. Auditing callbacks inside `save` can read that value when executed through this chain.
 
-Cần kiểm tra actor không `null` và hợp lệ trước khi đưa vào context. Reactor Context không phải Map dùng chung toàn ứng dụng, cũng không tự lấy giá trị từ một biến tĩnh hoặc ThreadLocal bất kỳ.
+Verify that the actor is non-null and valid before placing it in context. Reactor Context is not an application-wide shared Map, nor does it automatically pull values from any static variable or `ThreadLocal`.
 
-Các ranh giới như `subscribe()` thủ công, chuyển sang một tác vụ ngoài chuỗi hoặc tự quản lý callback của thư viện khác có thể làm mất đường truyền context mong muốn. Không cache kết quả lấy auditor trên một publisher dùng chung cho nhiều người dùng: dữ liệu danh tính phải gắn với đúng subscription và đơn vị công việc.
+Boundaries such as manual `subscribe()`, handing off to an out-of-band task, or another library's self-managed callbacks can break the intended context propagation path. Never cache the retrieved auditor on a publisher shared across multiple users: identity data must stay bound to the right subscription and unit of work.
 
-## 6. Viết callback chuẩn hóa đúng kiểu reactive của R2DBC
+## 6. Writing a Normalization Callback in R2DBC's Reactive Style
 
-Với R2DBC, một callback trước chuyển đổi có thể triển khai `BeforeConvertCallback<T>` và trả `Publisher<T>`. Trong ví dụ, phương thức dùng kiểu cụ thể hơn là `Mono<Note>`.
+With R2DBC, a pre-conversion callback can implement `BeforeConvertCallback<T>` and return `Publisher<T>`. In the example, the method uses the more specific type `Mono<Note>`.
 
 ```java
 import org.springframework.core.Ordered;
@@ -212,7 +212,7 @@ public class NormalizeNoteCallback
         return Mono.defer(() -> {
             if (note.title() == null || note.title().isBlank()) {
                 return Mono.error(new IllegalArgumentException(
-                        "Tiêu đề không được rỗng"));
+                        "Title must not be blank"));
             }
 
             return Mono.just(note.withTitle(note.title().strip()));
@@ -221,77 +221,77 @@ public class NormalizeNoteCallback
 }
 ```
 
-Callback này:
+This callback:
 
-- Chỉ làm công việc nhẹ trong bộ nhớ.
-- Trả lại instance chứa tiêu đề chuẩn hóa.
-- Giữ nguyên ID, version và metadata auditing đang có.
-- Truyền lỗi qua publisher thay vì tự subscribe một tác vụ kiểm tra.
+- Performs only lightweight in-memory work.
+- Returns an instance containing the normalized title.
+- Preserves existing ID, version, and auditing metadata.
+- Propagates errors through the publisher instead of manually subscribing to a validation task.
 
-`Mono.defer` giúp phần xử lý trong lambda diễn ra khi publisher của callback được subscribe. Nó không cần thiết cho mọi phép biến đổi thuần túy, nhưng làm rõ thời điểm thực thi trong ví dụ.
+`Mono.defer` ensures the logic inside the lambda runs when the callback's publisher is subscribed to. It is not required for every pure transformation, but clarifies execution timing in the example.
 
-Các callback phải là bean được hạ tầng của module phát hiện hoặc được đăng ký theo cách module hỗ trợ. Chỉ viết một class triển khai interface rồi không đăng ký không bảo đảm nó sẽ được gọi.
+Callbacks must be beans discovered by the module's infrastructure or registered in a module-supported way. Merely writing a class that implements the interface without registering it does not guarantee it will be invoked.
 
-## 7. Thứ tự callback và auditing
+## 7. Ordering Callbacks and Auditing
 
-Thứ tự có hai chiều khác nhau:
+Ordering has two distinct dimensions:
 
-1. **Thứ tự giai đoạn:** trước convert, trước save, sau save hoặc sau convert.
-2. **Thứ tự trong cùng một loại callback:** callback nào chạy trước callback nào tại giai đoạn đó.
+1. **Stage order:** before convert, before save, after save, or after convert.
+2. **Order within the same callback type:** which callback runs before which other callback at that stage.
 
-`Ordered` hoặc `@Order` điều khiển thứ tự thích hợp trong chuỗi callback; giá trị nhỏ hơn có mức ưu tiên cao hơn. Một số thứ tự không thể làm callback sau save chạy trước callback trước convert.
+`Ordered` or `@Order` controls relative order within a callback chain; lower values have higher precedence. Ordering numbers cannot make an after-save callback run before a before-convert callback.
 
-Trong tích hợp R2DBC thông thường, auditing được gắn bằng `ReactiveAuditingEntityCallback` ở giai đoạn trước convert, với order `100`. Callback chuẩn hóa ở trên dùng `50` để chạy trước nó. Đây là chi tiết của phần tích hợp R2DBC, không phải một con số chung áp dụng cho mọi module Spring Data.
+In standard R2DBC integration, auditing is attached via `ReactiveAuditingEntityCallback` at the before-convert stage with order `100`. The normalization callback above uses `50` to run before it. This is a detail of R2DBC integration, not a universal number applicable to every Spring Data module.
 
-Một chuỗi chủ đích có thể là:
+An intentional sequence might look like:
 
-| Giai đoạn | Order minh họa | Công việc |
+| Stage | Illustrative Order | Work |
 |---|---|---|
-| Before convert | 50 | Chuẩn hóa tiêu đề, không đổi trạng thái mới/cũ |
-| Before convert | 100 | Auditing của R2DBC lấy auditor và điền metadata |
-| Before convert | 200 | Kiểm tra invariant cần có metadata auditing, nếu ứng dụng đăng ký thêm |
-| Mapping và ghi | Theo vòng đời module | Chuyển dữ liệu và thực hiện persistence |
+| Before convert | 50 | Normalize title without changing new/existing state |
+| Before convert | 100 | R2DBC auditing fetches auditor and populates metadata |
+| Before convert | 200 | Validate invariants requiring auditing metadata, if registered by the application |
+| Mapping and write | Per module lifecycle | Convert data and perform persistence |
 
-Nếu cần kiểm tra `createdBy` đã có sau auditing, callback kiểm tra phải đứng sau auditing trong đúng giai đoạn thích hợp. Nếu nó chạy trước, dữ liệu mới chưa được điền auditor có thể bị từ chối nhầm.
+If you need to validate that `createdBy` is populated after auditing, the validation callback must come after auditing in the appropriate stage. If it runs beforehand, new data that has not yet received an auditor could be wrongly rejected.
 
-Khi hai callback có cùng order, không nên dựa vào thứ tự phát hiện bean như một quy tắc nghiệp vụ. Hãy đặt thứ tự rõ ràng nếu kết quả của callback này là đầu vào bắt buộc cho callback khác.
+When two callbacks have the same order, do not rely on bean discovery order as a business rule. Set explicit orders whenever the output of one callback is a required input for another.
 
-Đặc biệt, một callback chạy sau auditing không nên vô tình tạo lại entity từ vài field nghiệp vụ rồi bỏ các trường audit. Với immutable entity, đây là cách làm mất metadata dù auditing đã chạy đúng.
+In particular, a callback running after auditing must not accidentally reconstruct the entity from a few business fields and drop the audit fields. With immutable entities, that drops metadata even though auditing ran properly.
 
-## 8. Auditing cần kết quả isNew nhất quán
+## 8. Auditing Requires Consistent isNew Results
 
-Hạ tầng auditing reactive có nhận biết trạng thái mới/cũ cần chọn nhánh tạo hay sửa theo metadata/chiến lược mà module dùng. Việc lấy auditor bất đồng bộ không thay đổi ý nghĩa của ID, version hoặc `Persistable.isNew()`.
+Reactive auditing infrastructure that distinguishes new vs. existing state must pick the creation or modification branch according to the metadata/strategy used by the module. Fetching the auditor asynchronously does not alter the meaning of ID, version, or `Persistable.isNew()`.
 
-Trong ví dụ `Note`:
+In the `Note` example:
 
 ```text
-Bản nháp:
+Draft:
     id      = null
     version = null
 
-Thực thể đã đọc để sửa:
-    id      = ID đang tồn tại
-    version = version đang có
+Entity read for editing:
+    id      = existing ID
+    version = current version
 ```
 
-Tùy chiến lược và module, version nullable có thể được ưu tiên khi xác định trạng thái mới. Vì vậy, một callback trước auditing làm mất version hoặc một mapper dựng lại entity sai có thể khiến thao tác sửa bị xem là tạo.
+Depending on the strategy and module, a nullable version may take precedence in determining newness. Thus, a pre-auditing callback that drops the version or a mapper that reconstructs the entity incorrectly can cause an update to be treated as a creation.
 
-Những nguyên tắc cần giữ:
+Principles to maintain:
 
-- Không dùng `createdAt == null` như định nghĩa mặc định của `isNew`.
-- Không đổi ID/version chỉ để ép callback auditing đi vào nhánh mong muốn.
-- Nếu dùng `Persistable`, quản lý đúng trạng thái khi tạo, khi đọc và sau persistence.
-- Khi cập nhật, giữ metadata tạo và version từ thực thể hiện có hoặc từ quy trình cập nhật đã thiết kế rõ.
+- Do not use `createdAt == null` as the default definition of `isNew`.
+- Do not mutate ID/version merely to force the auditing callback into a desired branch.
+- If using `Persistable`, manage state properly on creation, on read, and after persistence.
+- When updating, preserve creation metadata and version from the existing entity or from a clearly designed update flow.
 
-Ở nhánh tạo, auditing có thể điền cả thông tin tạo và thông tin sửa theo cấu hình. Ở nhánh sửa, thông tin tạo được giữ lại; auditing không tự truy vấn dữ liệu cũ để khôi phục `createdBy` hoặc `createdAt` bị mapper làm mất.
+On the creation branch, auditing can populate both creation and modification information per configuration. On the modification branch, creation information is preserved; auditing does not query old data itself to restore `createdBy` or `createdAt` dropped by a mapper.
 
-Do đó, yêu cầu cập nhật nên được xử lý bằng cách đọc thực thể rồi thay đổi các field được phép:
+Accordingly, update requests should be handled by reading the entity and modifying permitted fields:
 
 ```java
 Mono<Note> renameNote(Long id, String newTitle, String verifiedActor) {
     return repository.findById(id)
             .switchIfEmpty(Mono.error(
-                    new IllegalArgumentException("Không tìm thấy ghi chú")))
+                    new IllegalArgumentException("Note not found")))
             .map(note -> note.withTitle(newTitle))
             .flatMap(repository::save)
             .contextWrite(context ->
@@ -299,30 +299,30 @@ Mono<Note> renameNote(Long id, String newTitle, String verifiedActor) {
 }
 ```
 
-Đây là phần xử lý persistence của ví dụ; ranh giới transaction và chính sách version từ client vẫn cần đáp ứng yêu cầu đồng thời của ứng dụng. `@Version` không chỉ là dấu hiệu mới/cũ mà còn phục vụ optimistic locking khi module hỗ trợ.
+This is the persistence-handling portion of the example; transaction boundaries and client-supplied version policies must still meet the application's concurrency requirements. `@Version` is not only a new/existing marker, but also supports optimistic locking when supported by the module.
 
-## 9. Lấy auditor reactive không có nghĩa mọi việc trong callback đều không chặn
+## 9. Reactive Auditor Retrieval Does Not Mean Everything Inside a Callback Is Non-Blocking
 
-Một callback có thể trả `Mono` nhưng vẫn gọi một API chặn trước đó:
+A callback can return a `Mono` while still calling a blocking API beforehand:
 
 ```java
-// Mẫu cần tránh nếu loadPolicy là lời gọi chặn.
+// Pattern to avoid if loadPolicy is a blocking call.
 Policy policy = legacyClient.loadPolicy(note.id());
 return Mono.just(applyPolicy(note, policy));
 ```
 
-Lời gọi đã xảy ra trước khi `Mono.just` được tạo. Một cách sai khác là gọi `block()` bên trong callback để chờ reactive auditor hoặc một dịch vụ reactive khác.
+The call already ran before `Mono.just` was created. Another mistake is calling `block()` inside a callback to wait for a reactive auditor or another reactive service.
 
-Nếu cần một bước bất đồng bộ, ghép publisher của nó vào publisher callback:
+If an asynchronous step is needed, compose its publisher into the callback's publisher:
 
 ```java
 return policyClient.loadPolicy(note.id())
         .map(policy -> applyPolicy(note, policy));
 ```
 
-Đoạn này giả định `policyClient.loadPolicy` thực sự trả publisher phù hợp và `applyPolicy` chỉ biến đổi dữ liệu trong bộ nhớ. Nếu policy không tồn tại, cần quy định rõ callback phải thất bại hay dùng một mặc định hợp lệ; không vô tình để toàn bộ bước xử lý kết thúc rỗng.
+This snippet assumes `policyClient.loadPolicy` genuinely returns an appropriate publisher and `applyPolicy` only transforms data in memory. If the policy does not exist, specify explicitly whether the callback should fail or use a valid default; do not inadvertently let the entire processing step complete empty.
 
-Nếu chỉ có client đồng bộ, có thể dùng một cầu nối có giới hạn:
+If only a synchronous client exists, a bounded bridge can be used:
 
 ```java
 return Mono.fromCallable(() -> legacyClient.loadPolicy(note.id()))
@@ -330,82 +330,82 @@ return Mono.fromCallable(() -> legacyClient.loadPolicy(note.id()))
         .map(policy -> applyPolicy(note, policy));
 ```
 
-Worker vẫn có thể chờ I/O; đây là cách cách ly điểm chặn, không biến driver hoặc SDK thành không chặn. Callback persistence cũng không phải nơi lý tưởng cho mọi lời gọi mạng: nó có thể kéo dài thời gian giữ transaction/kết nối và bị chạy lại khi thao tác được retry.
+A worker thread can still wait on I/O; this isolates the blocking point rather than making the driver or SDK non-blocking. Persistence callbacks are also not ideal places for arbitrary network calls: they can prolong transaction/connection hold times and re-execute when operations are retried.
 
-Ưu tiên chuẩn bị dữ liệu cần thiết ở application service khi phù hợp, giữ callback nhỏ, rõ và gắn với trách nhiệm persistence.
+Prefer preparing needed data in the application service where appropriate, keeping callbacks small, clear, and focused on persistence responsibilities.
 
-## 10. Những lỗi composition cần tránh
+## 10. Composition Mistakes to Avoid
 
-### 10.1. Subscribe thủ công rồi trả entity ngay
+### 10.1. Manually Subscribing and Immediately Returning the Entity
 
-Mã giả sau không đưa việc lấy auditor vào chuỗi persistence:
+The following pseudocode fails to include auditor retrieval in the persistence chain:
 
 ```java
-// Sai về cấu trúc: thao tác bên trong có vòng đời tách rời.
+// Structurally incorrect: the inner operation has a detached lifecycle.
 auditorProvider.getCurrentAuditor()
         .subscribe(actor -> assignAuditorSomewhere(actor));
 
 return Mono.just(note);
 ```
 
-Thao tác lưu có thể tiếp tục trước khi có actor. Lỗi trong subscription riêng không tự trở thành lỗi của `save`, và context/transaction cũng có thể không còn như người viết mong muốn.
+Saving can proceed before the actor is resolved. Errors in the separate subscription do not automatically become `save` errors, and context/transactions may no longer behave as the author intended.
 
-### 10.2. Bỏ publisher của bước biến đổi
+### 10.2. Discarding the Transformation Step's Publisher
 
 ```java
-// Mã giả: gọi một phương thức trả publisher rồi bỏ kết quả.
+// Pseudocode: calling a method returning a publisher and discarding the result.
 normalizeAsynchronously(note);
 return Mono.just(note);
 ```
 
-Publisher có thể chưa được subscribe nên không thực hiện công việc. Cần trả nó hoặc kết hợp bằng `map`/`flatMap` tùy kiểu kết quả.
+The publisher may never be subscribed to and thus performs no work. Return it or compose it using `map`/`flatMap` depending on the result type.
 
-### 10.3. Dùng thenReturn với instance cũ
+### 10.3. Using thenReturn with the Old Instance
 
 ```java
-// Có thể bỏ mất instance mới mà normalize trả về.
+// Can lose the new instance returned by normalize.
 return normalize(note).thenReturn(note);
 ```
 
-Nếu `normalize(note)` phát một `Note` mới, `thenReturn(note)` bỏ kết quả đó và trả lại instance đầu vào. Callback cần giữ đúng thực thể kết quả, thường bằng cách trả `normalize(note)` hoặc biến đổi tiếp instance nó phát.
+If `normalize(note)` emits a new `Note`, `thenReturn(note)` discards that result and returns the input instance. The callback must preserve the resulting entity, usually by returning `normalize(note)` or transforming the instance it emits further.
 
-`thenReturn` vẫn phù hợp khi bước trước chỉ thực hiện tác vụ không thay đổi đối tượng kết quả. Vấn đề là dùng nó khi bước trước có nghĩa vụ tạo entity mới cần được giữ.
+`thenReturn` remains appropriate when the preceding step only performs work that does not alter the result object. The issue is using it when the preceding step is responsible for creating a new entity that must be kept.
 
-### 10.4. Nuốt lỗi kiểm toán
+### 10.4. Swallowing Auditing Errors
 
 ```java
-// Có thể làm mất chính sách bắt buộc có auditor.
+// Can break the policy requiring an auditor.
 return resolveAuditorAndApply(note)
         .onErrorReturn(note);
 ```
 
-Nếu auditor bắt buộc, fallback này biến lỗi danh tính thành một lần lưu thiếu metadata. Chỉ fallback khi nghiệp vụ có quy tắc rõ và kết quả fallback vẫn hợp lệ.
+If an auditor is required, this fallback turns an identity error into a save missing metadata. Only fall back when business rules have explicit provisions and the fallback result remains valid.
 
-### 10.5. Trả Mono.empty như tín hiệu “đã xử lý xong”
+### 10.5. Returning Mono.empty as a "Done Processing" Signal
 
-Callback biến đổi entity cần cung cấp entity cho bước tiếp theo. Không dùng publisher rỗng như một dấu hoàn thành thay cho entity hợp lệ, cũng không dùng nó như cách từ chối âm thầm mà không xác định hành vi của module.
+An entity-transforming callback must supply an entity to the next step. Do not use an empty publisher as a completion marker in place of a valid entity, nor use it as a silent rejection without knowing the module's behavior.
 
-Nếu dữ liệu bị từ chối, `Mono.error(...)` thường thể hiện ý định rõ hơn. Nếu xử lý thành công, trả lại đúng instance cần ghi.
+If data is rejected, `Mono.error(...)` usually expresses intent more clearly. If processing succeeds, return the exact instance to be written.
 
-## 11. Thời gian auditing và nguồn auditor là hai phần riêng
+## 11. Auditing Timestamps and Auditor Sources Are Two Separate Parts
 
-`ReactiveAuditorAware<T>` cung cấp người thực hiện, không cung cấp thời gian tạo hoặc sửa. Hạ tầng auditing có nguồn thời gian riêng, chẳng hạn `DateTimeProvider` của Commons.
+`ReactiveAuditorAware<T>` supplies the actor, not creation or modification timestamps. The auditing infrastructure has its own time source, such as Commons' `DateTimeProvider`.
 
-Dù auditing là reactive, hợp đồng `DateTimeProvider` thông thường vẫn cung cấp giá trị thời gian theo API của nó, không tự đổi thành một `Mono<Instant>`. Việc đọc đồng hồ cục bộ là công việc ngắn, không cần một lời gọi mạng chỉ để điền timestamp.
+Even when auditing is reactive, the standard `DateTimeProvider` contract still provides time values per its API rather than changing into a `Mono<Instant>`. Reading a local clock is brief work that does not need a network call just to fill in a timestamp.
 
-Khi cần thời gian có thể kiểm soát trong thiết kế, có thể đưa `Clock` vào provider theo cấu hình module. Cần phân biệt:
+When controllable time is needed in a design, a `Clock` can be injected into the provider per module configuration. Distinguish between:
 
-- Thời điểm callback gán metadata.
-- Thời điểm câu lệnh được thực thi.
-- Thời điểm transaction commit.
+- The moment the callback assigns metadata.
+- The moment the statement executes.
+- The moment the transaction commits.
 
-Một giá trị `createdAt` do callback gán không phải chứng nhận rằng transaction đã commit vào chính thời điểm đó. Nếu cần thời gian do máy chủ dữ liệu quyết định hoặc nhật ký kiểm toán bất biến, phải thiết kế cơ chế phù hợp và tránh để hai nguồn cùng ghi đè một field mà không có quy tắc.
+A `createdAt` value assigned by a callback is not a guarantee that the transaction committed at that exact instant. If database-server time or an immutable audit log is required, design an appropriate mechanism and avoid having two sources overwrite the same field without clear rules.
 
-## 12. Transaction, lỗi và rollback
+## 12. Transactions, Errors, and Rollback
 
-Khi thao tác lưu nằm trong reactive transaction phù hợp, một lỗi được truyền từ callback trước ghi có thể làm thao tác thất bại và transaction rollback theo chính sách. Publisher lỗi phải nằm trong chuỗi mà transaction quản lý.
+When a save operation runs inside an appropriate reactive transaction, an error propagated from a pre-write callback can cause the operation to fail and the transaction to roll back per policy. The erroring publisher must belong to the chain managed by the transaction.
 
-Ví dụ cấu trúc với `TransactionalOperator`:
+Structural example with `TransactionalOperator`:
 
 ```java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -423,91 +423,91 @@ Mono<Note> createInTransaction(
 }
 ```
 
-Operator phải sử dụng transaction manager và tài nguyên tương thích với repository. Nó không tự bao phủ một client HTTP hoặc một repository imperative khác gọi bên trong callback.
+The operator must use a transaction manager and resources compatible with the repository. It does not automatically cover an HTTP client or another imperative repository invoked inside a callback.
 
-Các giới hạn quan trọng:
+Important limitations:
 
-- Callback sau ghi không mặc nhiên có nghĩa là sau commit.
-- Rollback cơ sở dữ liệu không hoàn tác một email đã gửi hoặc lời gọi API đã thành công.
-- Với mutable entity, các field audit đã được gán trong bộ nhớ không tự trở lại giá trị cũ sau rollback.
-- Với immutable entity, không được xem instance có timestamp là bằng chứng đã lưu bền vững.
-- Retry có thể chạy lại callback, lấy auditor và gán thời gian lần nữa.
+- A post-write callback does not automatically mean post-commit.
+- A database rollback does not undo an already-sent email or a succeeded API call.
+- With mutable entities, audit fields assigned in memory do not automatically revert to old values after a rollback.
+- With immutable entities, an instance holding a timestamp must not be treated as proof of durable persistence.
+- Retries can re-run callbacks, re-fetch the auditor, and re-assign timestamps.
 
-Không đặt tác dụng phụ bên ngoài không chịu được lặp vào callback chỉ vì nó có tên “sau lưu”. Nếu công việc sau commit bắt buộc phải phục hồi được, cần cơ chế bền vững như outbox phù hợp với kho dữ liệu; auditing metadata không thay thế cơ chế giao nhận công việc đó.
+Do not place unrepeatable external side effects in a callback merely because it is named "after save". If post-commit work must be reliably recoverable, a durable mechanism such as a store-appropriate outbox is needed; auditing metadata does not replace that work-delivery mechanism.
 
-## 13. Dùng kết quả save và xác định đường ghi nào có callback
+## 13. Using the Save Result and Identifying Which Write Paths Trigger Callbacks
 
-Với record `Note`, kết quả thực tế có thể chứa ID, version và metadata khác với bản nháp:
+With the `Note` record, the actual result may contain an ID, version, and metadata different from the draft:
 
 ```java
-Mono<Note> result = repository.save(Note.draft("  Ghi chú mới  "))
+Mono<Note> result = repository.save(Note.draft("  New note  "))
         .contextWrite(context ->
                 context.put(AuditConfiguration.AUDITOR_KEY, "user-42"));
 ```
 
-Sau khi luồng được subscribe và lưu thành công, bên gọi phải dùng entity do `result` phát. Không giữ bản nháp rồi suy ra callback không chạy vì bản nháp vẫn có các field `null`.
+After the stream is subscribed to and saved successfully, the caller must use the entity emitted by `result`. Do not hold onto the draft and infer callbacks did not run because the draft still has `null` fields.
 
-Ngoài repository, một số API template của module cũng có tích hợp callback. Tuy nhiên, không thể suy rộng sang tất cả đường ghi:
+Besides repositories, some module template APIs also integrate callbacks. However, do not generalize across all write paths:
 
-| Đường ghi | Câu hỏi cần xác định |
+| Write Path | Question to Determine |
 |---|---|
-| `repository.save(entity)` | Module có cấu hình auditing/callback đúng chưa? |
-| Custom repository fragment | Nó có đi qua template hoặc API tích hợp callback không? |
-| Truy vấn cập nhật trực tiếp | Có entity instance để auditing xử lý hay chỉ có câu lệnh? |
-| Bulk operation | Module có gọi callback cho từng entity ở API đó không? |
-| Driver hoặc SQL trực tiếp | Ai chịu trách nhiệm gán metadata và kiểm tra version? |
+| `repository.save(entity)` | Are module auditing/callbacks properly configured? |
+| Custom repository fragment | Does it go through a template or callback-integrated API? |
+| Direct update query | Is there an entity instance for auditing to process, or only a statement? |
+| Bulk operation | Does the module invoke callbacks per entity on that API? |
+| Direct driver or raw SQL | Who is responsible for setting metadata and checking versions? |
 
-Đối với derived query, projection, phân trang hoặc sắp xếp, các abstraction chung giúp truy vấn và trình bày dữ liệu nhưng không tự bổ sung auditing cho một đường ghi bỏ qua vòng đời entity.
+For derived queries, projections, pagination, or sorting, shared abstractions help query and present data but do not automatically add auditing to a write path that bypasses the entity lifecycle.
 
-Không giả định một projection đọc có thể đem lưu như aggregate đầy đủ. Nếu projection thiếu version hoặc thông tin tạo, việc chuyển nó thành entity cập nhật cần quy tắc rõ để tránh mất metadata.
+Do not assume a read projection can be saved like a full aggregate. If a projection lacks version or creation information, converting it into an update entity requires explicit rules to avoid losing metadata.
 
-## 14. Chẩn đoán theo đúng vị trí trong chuỗi
+## 14. Diagnosing by Exact Chain Position
 
-| Hiện tượng | Nguyên nhân cần xem xét | Hướng xử lý |
+| Symptom | Cause to Examine | How to Handle |
 |---|---|---|
-| Ngày giờ có nhưng người tạo rỗng | Provider không có auditor hoặc không được chọn đúng | Kiểm tra cấu hình `ReactiveAuditorAware` và chính sách empty |
-| Provider luôn báo thiếu actor | Context không nằm trên chuỗi subscribe thực tế | Gắn context quanh publisher chứa persistence, tránh subscribe rời |
-| Trường audit có lúc thuộc người dùng khác | Cache hoặc trạng thái dùng chung sai phạm vi | Giữ auditor theo subscription/đơn vị công việc |
-| Callback chuẩn hóa chạy nhưng auditing không chạy | Auditing chưa bật hoặc đường ghi khác cơ chế hỗ trợ | Kiểm tra cấu hình module và API đang dùng |
-| Validation nói thiếu `createdBy` ở entity mới | Validation chạy trước auditing | Điều chỉnh thứ tự trong cùng giai đoạn thích hợp |
-| Audit đã được gán rồi lại mất | Callback sau tạo instance mới thiếu field | Bảo toàn metadata khi copy immutable entity |
-| Bản nháp không có ID hoặc timestamp sau lưu | Đang quan sát instance đầu vào | Dùng instance mà publisher `save` phát |
-| Event loop chậm khi callback chạy | Có `block()`, API đồng bộ hoặc công việc CPU nặng | Tách công việc và chọn ranh giới thực thi phù hợp |
-| Cập nhật bị xem thành tạo | Mapper/callback làm mất version hoặc sai `isNew` | Giữ metadata trạng thái và sửa chiến lược nhận biết mới |
-| Callback sau lưu đã gửi thông báo nhưng giao dịch rollback | Nhầm sau ghi với sau commit | Tách tác dụng phụ theo yêu cầu transaction và độ tin cậy |
+| Timestamps present but creator empty | Provider returned no auditor or was not selected | Check `ReactiveAuditorAware` configuration and empty policy |
+| Provider always reports missing actor | Context is not on the actual subscribed chain | Attach context around the publisher containing persistence; avoid detached subscribes |
+| Audit fields sometimes belong to another user | Incorrectly scoped cache or shared state | Keep auditor bound per subscription/unit of work |
+| Normalization callback runs but auditing does not | Auditing not enabled or write path bypasses supported mechanism | Check module configuration and API used |
+| Validation says `createdBy` missing on new entity | Validation ran before auditing | Adjust ordering within the appropriate stage |
+| Audit fields assigned then lost | Later callback created a new instance missing fields | Preserve metadata when copying immutable entities |
+| Draft lacks ID or timestamps after save | Observing the input instance | Use the instance emitted by the `save` publisher |
+| Event loop slows when callback runs | `block()`, synchronous API, or heavy CPU work | Isolate work and choose an appropriate execution boundary |
+| Update treated as creation | Mapper/callback dropped version or broke `isNew` | Preserve state metadata and fix newness strategy |
+| Post-save callback sent notification despite rollback | Confusing after-save with after-commit | Separate side effects according to transaction and reliability needs |
 
-Khi ghi log để chẩn đoán, có thể quan sát ID, version, tên callback và trạng thái có/không có auditor. Không cần ghi token xác thực hoặc toàn bộ payload để xác định thứ tự callback. Việc quan sát cũng phải giữ publisher nguyên vẹn; không subscribe thêm chỉ để in một giá trị.
+When logging for diagnostics, you can observe ID, version, callback name, and whether an auditor is present. You do not need to log auth tokens or full payloads to determine callback order. Observation must also leave the publisher intact; never add a subscribe call just to print a value.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Tình huống 1: Ghi chú mới có auditor trong Context
+### Scenario 1: New Note with Auditor in Context
 
-Một bản nháp có ID/version rỗng, tiêu đề chứa khoảng trắng ở hai đầu và actor hợp lệ đã được gắn vào chuỗi lưu.
+A draft has null ID/version, a title with leading/trailing spaces, and a valid actor attached to the save chain.
 
-**Phân tích:** callback chuẩn hóa trả lại instance có tiêu đề đã strip; auditing xử lý instance đó và điền metadata theo nhánh tạo; persistence dùng kết quả của chuỗi. Bên gọi lấy entity từ publisher trả về để thấy ID/version/auditing sau lưu.
+**Analysis:** the normalization callback returns an instance with the stripped title; auditing processes that instance and populates metadata via the creation branch; persistence uses the chain's output. The caller takes the entity from the returned publisher to see the post-save ID/version/auditing fields.
 
-### Tình huống 2: Không có actor trong một tác vụ nền
+### Scenario 2: No Actor in a Background Job
 
-Tác vụ nền gọi repository nhưng không gắn actor. Nó dùng cấu hình provider bắt buộc có auditor ở trên.
+A background job calls the repository without attaching an actor. It uses the configuration above requiring a mandatory auditor.
 
-**Phân tích:** publisher phát lỗi thiếu auditor, thay vì âm thầm lưu metadata rỗng. Nếu đây là tác vụ hệ thống hợp lệ, cần gắn danh tính hệ thống theo quy tắc đã thiết kế; không bỏ chính sách bằng cách nuốt mọi lỗi.
+**Analysis:** the publisher emits a missing-auditor error instead of silently saving empty metadata. If this is a valid system job, attach a system identity according to designed rules; do not bypass the policy by swallowing all errors.
 
-### Tình huống 3: Callback trả instance cũ sau bước auditing
+### Scenario 3: Callback Returns Stale Instance After Auditing
 
-Một callback sau auditing chỉ copy ID và title để tạo entity mới.
+A post-auditing callback copies only ID and title to create a new entity.
 
-**Phân tích:** instance mới làm mất các trường đã được auditing điền. Cần copy đầy đủ field cần bảo toàn hoặc chỉ thay đổi đúng thuộc tính thuộc trách nhiệm callback.
+**Analysis:** the new instance drops the fields populated by auditing. Copy all fields that must be preserved, or modify only the property belonging to that callback's responsibility.
 
-### Tình huống 4: Provider được subscribe riêng
+### Scenario 4: Provider Subscribed Separately
 
-Callback gọi `getCurrentAuditor().subscribe(...)` rồi trả `Mono.just(entity)` ngay.
+A callback calls `getCurrentAuditor().subscribe(...)` and immediately returns `Mono.just(entity)`.
 
-**Phân tích:** có hai vòng đời thực thi. Persistence không chờ lấy actor và không nhận lỗi theo chuỗi mong muốn. Cần ghép publisher thay vì tự subscribe bên trong callback.
+**Analysis:** there are two execution lifecycles. Persistence does not wait to resolve the actor and does not receive errors along the expected chain. Compose the publisher instead of subscribing manually inside the callback.
 
-### Tình huống 5: SQL update không đi qua entity
+### Scenario 5: SQL Update Bypassing the Entity
 
-Một custom fragment chạy câu SQL cập nhật tiêu đề trực tiếp và ứng dụng mong `@LastModifiedBy` tự thay đổi.
+A custom fragment executes a SQL statement updating the title directly and the application expects `@LastModifiedBy` to change automatically.
 
-**Phân tích:** annotation trên domain không đủ để chứng minh callback được gọi. Phải xác định API đó có hỗ trợ auditing không; nếu bỏ qua entity lifecycle thì đường cập nhật cần tự thực hiện chính sách metadata/version hoặc chuyển sang API tích hợp phù hợp.
+**Analysis:** domain annotations are not enough to prove callbacks are invoked. Determine whether that API supports auditing; if it bypasses the entity lifecycle, the update path must enforce metadata/version policies itself or switch to an appropriately integrated API.
 
-Khi kết hợp callback và auditing reactive, hãy giữ **đúng entity, đúng auditor, đúng thứ tự và cùng một chuỗi thực thi**. Tính reactive giúp hợp thành các bước, còn tính chính xác của metadata phụ thuộc vào mapping, nhận biết trạng thái mới/cũ, context và điểm tích hợp mà module lưu trữ thực sự cung cấp.
+When composing reactive callbacks and auditing, preserve **the right entity, the right auditor, the right order, and a single execution chain**. Reactivity enables composing the steps, while metadata accuracy depends on mapping, new/existing detection, context, and the integration points the storage module actually provides.
